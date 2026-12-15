@@ -1,257 +1,257 @@
-# Key management policy theo NIST
+# Key Management Policy According to NIST
 
-**Key management policy (chính sách quản lý khóa mật mã)** là tập hợp các quy tắc cấp tổ chức xác định khóa nào được phép sử dụng, ai chịu trách nhiệm, khóa phải được bảo vệ ra sao và các hoạt động trong vòng đời khóa phải tuân theo kiểm soát nào. Chính sách tạo ra một chuẩn chung để các nhóm phát triển, vận hành, an ninh, kiểm toán và nhà cung cấp dịch vụ cùng quản lý khóa nhất quán.
+A **key management policy** is an organization-level set of rules defining which keys are permitted, who is accountable, how keys must be protected, and which controls must govern activities across the key lifecycle. Policy establishes a common baseline so development, operations, security, audit teams, and service providers manage keys consistently.
 
-NIST cung cấp hướng dẫn và khung kiểm soát để tổ chức xây dựng chính sách. Các tài liệu quan trọng gồm NIST SP 800-57 Part 1 về quản lý khóa, SP 800-130 về thiết kế hệ thống quản lý khóa mật mã (CKMS), SP 800-152 về yêu cầu CKMS trong phạm vi hệ thống liên bang Hoa Kỳ, SP 800-53 về kiểm soát an ninh và SP 800-131A về chuyển đổi thuật toán/độ dài khóa. Tổ chức cần xác định tài liệu nào áp dụng cho môi trường của mình; không phải mọi khuyến nghị NIST đều tự động trở thành nghĩa vụ pháp lý cho mọi tổ chức.
+NIST provides guidance and control frameworks for building such policies. Key publications include NIST SP 800-57 Part 1 on key management, SP 800-130 on designing Cryptographic Key Management Systems (CKMS), SP 800-152 on CKMS requirements for U.S. federal systems, SP 800-53 on security controls, and SP 800-131A on transitioning algorithms and key lengths. Organizations must determine which documents apply to their environment; not all NIST recommendations automatically become legal mandates for every organization.
 
-Chính sách phải kết nối yêu cầu bảo vệ dữ liệu với các quyết định kỹ thuật: tạo khóa, phân phối, lưu trữ, cấp quyền sử dụng, cryptoperiod, rotation, backup, recovery, xử lý compromise, thu hồi và destruction. Một chính sách tốt nêu rõ kết quả bắt buộc và trách nhiệm; tiêu chuẩn kỹ thuật cùng quy trình vận hành sẽ cụ thể hóa cách thực hiện trong KMS, HSM, Java KeyStore và ứng dụng.
+Policy must connect data protection requirements with technical decisions: key generation, distribution, storage, usage authorization, cryptoperiods, rotation, backup, recovery, compromise handling, revocation, and destruction. A sound policy states mandatory outcomes and responsibilities; technical standards and operational procedures specify how to implement them in KMS, HSM, Java KeyStores, and applications.
 
-## 1. Vai trò của Key management policy
+## 1. Role of a Key Management Policy
 
-Khóa mật mã là tài sản có thể bảo vệ nhiều loại dữ liệu và dịch vụ. Nếu mỗi nhóm tự chọn thuật toán, tự lưu khóa hoặc tự quyết định thời hạn sử dụng, tổ chức dễ xuất hiện khóa trùng mục đích, khóa không có owner, quyền truy cập quá rộng, backup không kiểm soát và dữ liệu không thể giải mã sau khi thay đổi hệ thống.
+Cryptographic keys are assets that can protect numerous data sets and services. If every team chooses its own algorithms, stores keys ad hoc, or sets arbitrary lifetimes, the organization risks duplicate-purpose keys, ownerless keys, overly broad access, uncontrolled backups, and data that cannot be decrypted after system changes.
 
-Key management policy giải quyết các vấn đề này bằng cách:
+A key management policy addresses these issues by:
 
-- Xác định phạm vi hệ thống, dữ liệu, môi trường và loại khóa phải tuân theo chính sách.
-- Quy định vai trò, quyền hạn và trách nhiệm trong từng giai đoạn vòng đời.
-- Đặt yêu cầu tối thiểu về thuật toán, độ dài, sinh khóa, lưu trữ và sử dụng.
-- Kiểm soát truy cập, phân tách nhiệm vụ và phê duyệt thao tác đặc quyền.
-- Quy định cryptoperiod, rotation, backup, recovery, compromise, revocation và destruction.
-- Bảo đảm hoạt động khóa có audit, monitoring và bằng chứng kiểm toán.
-- Quản lý ngoại lệ, rủi ro còn lại và kế hoạch nâng cấp thuật toán.
+- Defining the scope of systems, data, environments, and key types governed by the policy.
+- Specifying roles, authorities, and responsibilities across every lifecycle phase.
+- Setting minimum requirements for algorithms, key lengths, generation, storage, and usage.
+- Controlling access, separation of duties, and approvals for privileged operations.
+- Governing cryptoperiods, rotation, backup, recovery, compromise, revocation, and destruction.
+- Ensuring key activities have auditing, monitoring, and audit-ready evidence.
+- Managing exceptions, residual risks, and algorithm upgrade plans.
 
-Chính sách không nên chỉ nói “mọi khóa phải được bảo vệ an toàn”. Mỗi yêu cầu cần có phạm vi áp dụng, chủ thể chịu trách nhiệm, cách kiểm chứng và bằng chứng có thể thu thập.
+Policy should not merely say "all keys must be securely protected." Each requirement needs an applicability scope, accountable owner, verification method, and collectable evidence.
 
-## 2. NIST cung cấp hướng dẫn nào cho quản lý khóa?
+## 2. What Guidance Does NIST Provide for Key Management?
 
-Các tài liệu NIST có vai trò khác nhau và nên được dùng đúng mục đích:
+NIST publications serve distinct purposes and should be used appropriately:
 
-| Tài liệu | Vai trò trong xây dựng chính sách |
+| Publication | Role in Building Policy |
 |---|---|
-| **SP 800-57 Part 1 Rev. 5** | Hướng dẫn chung về quản lý khóa: loại khóa, mục đích sử dụng, bảo vệ, cryptoperiod, backup, recovery, compromise và destruction |
-| **SP 800-130** | Khung thiết kế hệ thống quản lý khóa mật mã (CKMS), giúp xác định các chủ đề và yêu cầu cần xem xét trong thiết kế |
-| **SP 800-152** | Yêu cầu đối với CKMS trong hệ thống liên bang Hoa Kỳ; hữu ích làm tham chiếu assurance khi phạm vi áp dụng phù hợp |
-| **SP 800-53 Rev. 5** | Danh mục kiểm soát an ninh và quyền riêng tư; có các kiểm soát liên quan quản lý khóa và bảo vệ mật mã như SC-12, SC-13 |
-| **SP 800-131A Rev. 2** | Hướng dẫn chuyển đổi việc sử dụng thuật toán và độ dài khóa khi mức an toàn hoặc khuyến nghị thay đổi |
-| **FIPS 140-3** | Yêu cầu bảo mật đối với cryptographic module; có thể được yêu cầu trong môi trường hoặc hợp đồng cần module được xác nhận phù hợp |
+| **SP 800-57 Part 1 Rev. 5** | General guidance on key management: key types, intended uses, protection, cryptoperiods, backup, recovery, compromise, and destruction |
+| **SP 800-130** | Framework for designing a Cryptographic Key Management System (CKMS), helping identify topics and requirements to consider during design |
+| **SP 800-152** | Requirements for CKMS in U.S. federal systems; useful as an assurance reference when scope is appropriate |
+| **SP 800-53 Rev. 5** | Catalog of security and privacy controls, including controls related to key management and cryptographic protection such as SC-12 and SC-13 |
+| **SP 800-131A Rev. 2** | Guidance on transitioning cryptographic algorithms and key lengths as security strength or recommendations change |
+| **FIPS 140-3** | Security requirements for cryptographic modules; may be mandated in environments or contracts requiring suitably validated modules |
 
-SP 800-57 là nguồn nền tảng để xây dựng quy tắc quản lý khóa. SP 800-130 giúp thiết kế CKMS; SP 800-152 hướng đến bối cảnh liên bang; SP 800-53 hỗ trợ ánh xạ kiểm soát; SP 800-131A hỗ trợ quản lý thay đổi thuật toán. FIPS 140-3 đánh giá cryptographic module, không thay thế toàn bộ chính sách quản lý khóa của tổ chức.
+SP 800-57 is the foundational source for crafting key management rules. SP 800-130 aids CKMS design; SP 800-152 targets federal contexts; SP 800-53 supports control mapping; SP 800-131A supports managing algorithm transitions. FIPS 140-3 evaluates cryptographic modules and does not replace an organization's overall key management policy.
 
-## 3. Phân biệt policy, standard, procedure và key management practice
+## 3. Distinguishing Policy, Standard, Procedure, and Key Management Practices
 
-Tổ chức nên tách yêu cầu cấp chính sách khỏi thông số kỹ thuật và hướng dẫn thao tác để dễ quản trị thay đổi.
+Organizations should separate policy-level requirements from technical specifications and operational instructions to simplify change governance.
 
-| Tài liệu | Trả lời câu hỏi | Ví dụ |
+| Document | Question Answered | Example |
 |---|---|---|
-| **Policy** | Điều gì bắt buộc và ai chịu trách nhiệm? | Khóa production phải có owner, được quản lý tập trung và có audit |
-| **Standard** | Mức kỹ thuật tối thiểu là gì? | Thuật toán, độ dài khóa, module, KDF, nonce và cryptoperiod được chấp thuận |
-| **Procedure / runbook** | Thực hiện công việc theo bước nào? | Tạo key version, cấp policy, canary, cutover, verify và retire key cũ |
-| **Key management practices** | Tổ chức thực tế vận hành, bảo vệ và kiểm soát khóa ra sao? | Mô tả KMS/HSM, phân quyền, backup, recovery, audit và xử lý incident |
-| **Evidence / records** | Làm sao chứng minh đã tuân thủ? | Key inventory, approval, audit event, rotation report và recovery test |
+| **Policy** | What is mandatory and who is accountable? | Production keys must have an owner, centralized management, and auditing |
+| **Standard** | What is the minimum technical baseline? | Approved algorithms, key lengths, modules, KDFs, nonces, and cryptoperiods |
+| **Procedure / runbook** | Which steps execute the task? | Create key version, apply policy, canary, cutover, verify, and retire old key |
+| **Key management practices** | How does the organization actually operate, protect, and control keys? | Description of KMS/HSM, authorization, backup, recovery, auditing, and incident handling |
+| **Evidence / records** | How is compliance demonstrated? | Key inventory, approvals, audit events, rotation reports, and recovery tests |
 
-Một thay đổi về số vòng PBKDF2 hoặc cấu hình provider có thể cần cập nhật standard và procedure mà không phải viết lại policy. Ngược lại, nếu tổ chức quyết định cho phép một nhóm mới export private key, đó là thay đổi rủi ro và quyền hạn, cần xem xét ở cấp policy và phê duyệt tương ứng.
+Changing PBKDF2 iteration counts or provider configurations may require updating standards and procedures without rewriting policy. Conversely, allowing a new team to export private keys changes risk and authority, requiring review and approval at the policy level.
 
-## 4. Phạm vi và phân loại khóa
+## 4. Scope and Key Classification
 
-Chính sách cần xác định khóa nào thuộc phạm vi quản lý, kể cả khóa do ứng dụng, nhà cung cấp, cloud KMS hoặc HSM tạo và vận hành. Phạm vi nên bao gồm production, non-production, backup, disaster recovery, CI/CD, endpoint, thiết bị và hệ thống bên thứ ba có xử lý key material.
+Policy must specify which keys fall under management, including keys generated and operated by applications, vendors, cloud KMS, or HSMs. Scope should encompass production, non-production, backup, disaster recovery, CI/CD, endpoints, devices, and third parties handling key material.
 
-Khóa nên được phân loại theo nhiều chiều:
+Keys should be classified across multiple dimensions:
 
-- **Theo thuật toán:** symmetric, asymmetric, key agreement, key wrapping, MAC và signing key.
-- **Theo chức năng:** DEK, KEK, master/root key, TLS key, code-signing key, certificate private key, HMAC key.
-- **Theo mức độ nhạy cảm:** khóa công khai, khóa bí mật thông thường, khóa có ảnh hưởng rộng, khóa gốc hoặc khóa điều khiển hệ thống.
-- **Theo môi trường:** development, test, staging, production và disaster recovery.
-- **Theo chủ sở hữu:** ứng dụng, dịch vụ, tenant, nhóm nghiệp vụ hoặc tổ chức.
+- **By algorithm:** symmetric, asymmetric, key agreement, key wrapping, MAC, and signing keys.
+- **By function:** DEK, KEK, master/root key, TLS key, code-signing key, certificate private key, HMAC key.
+- **By sensitivity:** public keys, standard secret keys, high-impact keys, root keys, or system control keys.
+- **By environment:** development, test, staging, production, and disaster recovery.
+- **By owner:** application, service, tenant, business unit, or organization.
 
-Không phải mọi secret đều là encryption key. API token, password database và OAuth client secret cũng cần được quản lý, nhưng có thể có chính sách lưu trữ khác. Public key và certificate có thể được phân phối công khai, song nguồn gốc, tính toàn vẹn và trạng thái tin cậy vẫn phải được xác minh.
+Not every secret is an encryption key. API tokens, database passwords, and OAuth client secrets also require management, though their storage policies may differ. Public keys and certificates may be distributed openly, yet their origin, integrity, and trust state must still be verified.
 
-## 5. Vai trò và phân tách nhiệm vụ
+## 5. Roles and Separation of Duties
 
-Chính sách cần gán trách nhiệm rõ ràng. Một người hoặc một workload không nên tự tạo, tự phê duyệt, export, sử dụng và hủy khóa có ảnh hưởng cao mà không có kiểm soát độc lập.
+Policy must assign clear responsibilities. No single individual or workload should create, approve, export, use, and destroy high-impact keys without independent oversight.
 
-| Vai trò | Trách nhiệm chính |
+| Role | Primary Responsibilities |
 |---|---|
-| Business/data owner | Xác định dữ liệu, mục đích bảo vệ, mức độ quan trọng và yêu cầu sẵn sàng |
-| Key owner | Chịu trách nhiệm vòng đời của key ID/version và xác nhận dependency |
-| Key custodian / KMS administrator | Vận hành kho khóa, tạo/cấp phát/rotate/disable theo policy |
-| Security architect | Phê duyệt thiết kế mật mã, phân loại, key hierarchy và rủi ro |
-| Application/workload owner | Tích hợp API, quản lý metadata và dùng khóa đúng mục đích |
-| Auditor | Kiểm tra bằng chứng, quyền truy cập, audit trail và ngoại lệ |
-| Incident responder | Điều phối compromise response, revoke, recovery và điều tra |
+| Business/data owner | Define data, protection purpose, criticality, and availability requirements |
+| Key owner | Accountable for the lifecycle of a key ID/version and confirming dependencies |
+| Key custodian / KMS administrator | Operate key stores; create/provision/rotate/disable per policy |
+| Security architect | Approve cryptographic design, classification, key hierarchy, and risk |
+| Application/workload owner | Integrate APIs, manage metadata, and use keys strictly for intended purpose |
+| Auditor | Inspect evidence, access permissions, audit trails, and exceptions |
+| Incident responder | Coordinate compromise response, revocation, recovery, and investigation |
 
-Với thao tác nhạy cảm như export, phục hồi root key, thay đổi policy của KEK hoặc destruction không thể đảo ngược, chính sách có thể yêu cầu dual control, quorum hoặc phê duyệt độc lập. Phân tách nhiệm vụ cần được thực thi bằng IAM/policy, quy trình phê duyệt và audit; chỉ ghi tên vai trò trong tài liệu là chưa đủ.
+For sensitive operations such as exports, root key recovery, KEK policy changes, or irreversible destruction, policy may require dual control, quorum, or independent approval. Separation of duties must be enforced through IAM/policies, approval workflows, and auditing; merely listing role titles in a document is insufficient.
 
-## 6. Quy định về tạo khóa và lựa chọn thuật toán
+## 6. Rules for Key Generation and Algorithm Selection
 
-Chính sách nên yêu cầu key material được sinh bằng nguồn ngẫu nhiên mật mã và cryptographic module/provider phù hợp. Không dùng password, timestamp, UUID không phù hợp, số ngẫu nhiên thông thường hoặc dữ liệu nghiệp vụ làm key material.
+Policy should mandate generating key material using cryptographic random sources and appropriate cryptographic modules/providers. Never use passwords, timestamps, unsuitable UUIDs, ordinary PRNGs, or business data as key material.
 
-Các yêu cầu nên được chuẩn hóa:
+Requirements to standardize:
 
-- Chỉ dùng thuật toán, mode, curve, key size và tham số được tổ chức chấp thuận.
-- Chọn mức bảo mật dựa trên loại dữ liệu, thời gian cần bảo vệ và hướng dẫn hiện hành.
-- Dùng CSPRNG hoặc cơ chế tạo khóa đã được provider/KMS/HSM hỗ trợ.
-- Tách khóa theo mục đích; không tái sử dụng một key cho encryption, MAC, wrapping và signing nếu thiết kế không cho phép rõ ràng.
-- Dùng AEAD cho mã hóa dữ liệu khi phù hợp; quản lý nonce/IV và authentication tag theo yêu cầu thuật toán.
-- Lưu metadata đủ để xác định thuật toán, key version và định dạng dữ liệu trong tương lai.
-- Có kế hoạch crypto agility để thay thuật toán hoặc provider mà không mất khả năng đọc dữ liệu.
+- Use only algorithms, modes, curves, key sizes, and parameters approved by the organization.
+- Select security strength based on data type, required protection lifetime, and current guidance.
+- Use CSPRNGs or key generation mechanisms supported by the provider/KMS/HSM.
+- Separate keys by purpose; do not reuse a single key for encryption, MAC, wrapping, and signing unless explicitly allowed by the design.
+- Use AEAD for data encryption where appropriate; manage nonces/IVs and authentication tags per algorithm requirements.
+- Store sufficient metadata to identify algorithms, key versions, and data formats in the future.
+- Maintain a crypto agility plan to swap algorithms or providers without losing data readability.
 
-SP 800-131A hỗ trợ đánh giá việc tiếp tục, hạn chế hoặc ngừng sử dụng thuật toán/độ dài khóa. Chính sách không nên đóng cứng một danh sách thuật toán vĩnh viễn; cần có standard được rà soát định kỳ và quy trình chuyển đổi khi khuyến nghị thay đổi.
+SP 800-131A supports evaluating whether to continue, restrict, or deprecate algorithms and key lengths. Policy should not hardcode a permanent algorithm list; maintain standards reviewed periodically alongside a transition process when recommendations evolve.
 
-## 7. Phân phối, cấp phát và lưu trữ khóa
+## 7. Key Distribution, Provisioning, and Storage
 
-Khóa phải được phân phối qua kênh xác thực và được bảo vệ. Với khóa đối xứng, cần bảo đảm chỉ các bên được phép nhận key material hoặc gọi thao tác qua KMS. Với khóa bất đối xứng, public key có thể phân phối rộng nhưng phải xác minh nguồn gốc; private key cần được bảo vệ nghiêm ngặt.
+Keys must be distributed over authenticated, protected channels. For symmetric keys, ensure only authorized parties receive key material or invoke operations via KMS. For asymmetric keys, public keys may be distributed widely provided origin is authenticated; private keys require strict protection.
 
-Chính sách nên quy định:
+Policy should stipulate:
 
-- Ưu tiên KMS/HSM hoặc hệ thống quản lý khóa tập trung cho khóa production.
-- Khóa có giá trị cao nên được tạo và giữ trong ranh giới bảo vệ phù hợp; cân nhắc non-exportable.
-- Dùng envelope encryption cho dữ liệu cần mã hóa ở quy mô lớn: DEK mã hóa payload, KEK bảo vệ DEK.
-- Không lưu key material rõ trong source code, repository, image, log, ticket, email hoặc cấu hình thông thường.
-- Tách key material khỏi ciphertext và metadata; bảo vệ KEK độc lập với nơi lưu dữ liệu.
-- Không dùng cùng một master secret cho nhiều môi trường hoặc tenant.
-- Quản lý backup, replica và disaster recovery như các bản sao nhạy cảm của khóa.
+- Prefer KMS/HSM or centralized key management systems for production keys.
+- High-value keys should be generated and kept inside suitable protection boundaries; consider non-exportable settings.
+- Use envelope encryption for large-scale data encryption: DEKs encrypt payloads, KEKs protect DEKs.
+- Never store plaintext key material in source code, repositories, images, logs, tickets, emails, or ordinary configuration files.
+- Separate key material from ciphertext and metadata; protect KEKs independently from data storage locations.
+- Do not share the same master secret across environments or tenants.
+- Govern backups, replicas, and disaster recovery copies as sensitive key replicas.
 
-Java KeyStore có thể phù hợp với một số trường hợp lưu khóa ở cấp ứng dụng, nhưng password bảo vệ keystore không biến nó thành HSM. Nếu cần chống trích xuất key material hoặc kiểm soát tập trung, cân nhắc KMS/HSM và provider tương ứng.
+A Java KeyStore may suit certain application-level storage scenarios, but its protecting password does not turn it into an HSM. When extraction resistance or centralized control is required, consider a KMS/HSM and corresponding provider.
 
-## 8. Access control và sử dụng khóa
+## 8. Access Control and Key Usage
 
-Chính sách cần xác định ai được gọi thao tác nào trên key ID/version nào. Cấp quyền theo least privilege và default deny; tách quyền quản trị khóa khỏi quyền sử dụng khóa.
+Policy must specify who may invoke which operations on which key ID/version. Grant permissions using least privilege and default deny; separate key administration permissions from key usage permissions.
 
-Ví dụ phân tách action:
+Example action separation:
 
-| Action | Quyền cần quản lý riêng |
+| Action | Permission Managed Separately |
 |---|---|
-| `Encrypt` / `Decrypt` | Workload cần mã hóa hoặc giải mã đúng loại dữ liệu |
-| `Sign` / `Verify` | Dịch vụ ký và bên xác minh; private signing key phải được kiểm soát chặt |
-| `WrapKey` / `UnwrapKey` | Dịch vụ quản lý DEK/KEK và quy trình migration được phê duyệt |
-| `ExportKey` / `ImportKey` | Quy trình di chuyển hoặc recovery đặc biệt; ưu tiên wrapped export và dual control |
-| `Disable` / `Rotate` | Key custodian hoặc automation được ủy quyền |
-| `ScheduleDeletion` / `Destroy` | Quyền đặc biệt, có kiểm tra dependency và phê duyệt độc lập |
+| `Encrypt` / `Decrypt` | Workloads needing to encrypt or decrypt specific data types |
+| `Sign` / `Verify` | Signing services and verifiers; private signing keys must be tightly controlled |
+| `WrapKey` / `UnwrapKey` | DEK/KEK management services and approved migration workflows |
+| `ExportKey` / `ImportKey` | Special migration or recovery workflows; prefer wrapped export and dual control |
+| `Disable` / `Rotate` | Key custodians or authorized automation |
+| `ScheduleDeletion` / `Destroy` | Privileged permission requiring dependency checks and independent approval |
 
-Policy nên giới hạn principal, resource, action, environment, tenant, region, purpose và thời hạn. Một workload có quyền `Decrypt` không tự động được quyền `ExportKey`; quyền đọc metadata không đồng nghĩa quyền lấy key material. Các quyết định allow/deny phải được ghi audit.
+Policies should constrain principal, resource, action, environment, tenant, region, purpose, and time window. A workload with `Decrypt` permission does not automatically gain `ExportKey`; reading metadata does not imply extracting key material. All allow/deny decisions must be audited.
 
-## 9. Cryptoperiod và rotation
+## 9. Cryptoperiod and Rotation
 
-**Cryptoperiod** là khoảng thời gian khóa được phép dùng cho một mục đích mật mã. Chính sách cần xác định cách chọn cryptoperiod theo loại khóa, thuật toán, lượng dữ liệu, tần suất sử dụng, mức độ nhạy cảm, khả năng compromise và yêu cầu lưu giữ.
+A **cryptoperiod** is the time span during which a key may be used for a cryptographic purpose. Policy must define how to select cryptoperiods based on key type, algorithm, data volume, usage frequency, sensitivity, compromise likelihood, and retention requirements.
 
-Không nên áp dụng một thời hạn duy nhất cho mọi loại khóa. Khóa dùng mã hóa dữ liệu lớn, khóa ký, KEK, khóa TLS và khóa xác thực có vai trò cùng rủi ro khác nhau. SP 800-57 cung cấp hướng dẫn để xem xét thời gian sử dụng khóa; tổ chức cần lập standard cụ thể dựa trên đánh giá rủi ro và môi trường triển khai.
+Do not apply a single duration to every key type. Keys encrypting bulk data, signing keys, KEKs, TLS keys, and authentication keys have distinct roles and risks. SP 800-57 provides guidance on key usage periods; organizations should establish concrete standards based on risk assessments and deployment environments.
 
-Chính sách nên quy định:
+Policy should specify:
 
-- Khi nào tạo version mới: định kỳ, đạt hạn mức sử dụng, thay đổi thuật toán, thay đổi owner hoặc có dấu hiệu compromise.
-- Khi nào ngừng dùng khóa cũ cho thao tác tạo dữ liệu/chữ ký mới.
-- Có cho phép decrypt/verify dữ liệu cũ trong giai đoạn chuyển tiếp hay không.
-- Cách dual-read/single-write, rewrap DEK hoặc re-encrypt payload.
-- Tiêu chí xác minh trước khi retire và destroy khóa cũ.
-- Cách rollback rotation khi lỗi, và điều kiện bắt buộc forward recovery khi khóa cũ không còn tin cậy.
+- When to create a new version: periodic schedule, usage quota reached, algorithm change, owner change, or signs of compromise.
+- When to stop using the old key for generating new data or signatures.
+- Whether decrypting/verifying old data is permitted during the transition window.
+- How dual-read/single-write, DEK rewrapping, or payload re-encryption works.
+- Verification criteria before retiring and destroying the old key.
+- How to roll back rotation upon failure, and conditions requiring forward recovery when the old key is no longer trusted.
 
-Với khóa ký, cần xem xét thời điểm tạo chữ ký và thời gian xác minh chữ ký lịch sử. Với khóa mã hóa, dữ liệu có thể cần giải mã lâu sau khi khóa ngừng dùng để mã hóa mới. Vì vậy, end-of-use không nhất thiết đồng nghĩa destroy ngay.
+For signing keys, consider both signature creation time and historical verification duration. For encryption keys, data may need decryption long after the key stops encrypting new records. Thus, end-of-use does not automatically mean immediate destruction.
 
-## 10. Backup, escrow và recovery
+## 10. Backup, Escrow, and Recovery
 
-Mất khóa có thể khiến dữ liệu không thể giải mã hoặc dịch vụ không thể ký/xác thực. Tuy nhiên, backup khóa tạo thêm bản sao nhạy cảm và có thể làm tăng phạm vi compromise. Chính sách cần quy định khóa nào được backup, ai có quyền phục hồi và cách bảo vệ bản sao.
+Losing a key can render data undecryptable or prevent services from signing/authenticating. However, key backups create extra sensitive copies that can expand compromise scope. Policy must define which keys are backed up, who can recover them, and how copies are protected.
 
-Các yêu cầu nên có:
+Required provisions:
 
-- Chỉ backup khóa có nhu cầu phục hồi được phê duyệt; không mặc định export mọi khóa.
-- Bảo vệ backup bằng wrapping/encryption độc lập và lưu ở miền kiểm soát phù hợp.
-- Tách quyền tạo backup, truy cập backup và thực hiện recovery.
-- Dùng dual control/quorum cho root key hoặc khóa có ảnh hưởng rộng.
-- Ghi nhận key ID/version, thời gian, nguồn, checksum/fingerprint và người thực hiện.
-- Kiểm thử recovery định kỳ trong môi trường kiểm soát.
-- Đảm bảo backup, metadata và wrapping key cùng tồn tại trong thời gian dữ liệu cần được bảo vệ.
-- Hủy bản backup hết hạn theo chính sách retention và destruction.
+- Back up only keys with approved recovery requirements; do not export all keys by default.
+- Protect backups with independent wrapping/encryption and store them in an appropriate control domain.
+- Separate backup creation, backup access, and recovery execution permissions.
+- Require dual control/quorum for root keys or wide-impact keys.
+- Record key ID/version, timestamp, origin, checksum/fingerprint, and operator.
+- Periodically test recovery in a controlled environment.
+- Ensure backups, metadata, and wrapping keys coexist throughout the data protection lifetime.
+- Destroy expired backups per retention and destruction policy.
 
-Escrow hoặc recovery key có thể hỗ trợ phục hồi nhưng phải được thiết kế cẩn thận. Nếu một cá nhân hoặc một hệ thống duy nhất có thể khôi phục mọi khóa, escrow trở thành điểm tập trung rủi ro. Chính sách cần giới hạn mục đích, số người phê duyệt, phạm vi và audit.
+Escrow or recovery keys can aid recovery but must be carefully designed. If one individual or system can recover every key, escrow becomes a single point of risk concentration. Policy must restrict purpose, number of approvers, scope, and auditing.
 
-## 11. Xử lý khóa bị compromise và thu hồi
+## 11. Handling Compromised Keys and Revocation
 
-Khi nghi ngờ key material bị lộ, tổ chức cần xác định phạm vi dữ liệu, workload, bản sao và thao tác có thể bị ảnh hưởng. Chính sách phải chỉ rõ ai được kích hoạt incident response, quyền disable/revoke khẩn cấp và cách phối hợp thay thế khóa.
+When key material exposure is suspected, the organization must scope affected data, workloads, copies, and operations. Policy must designate who activates incident response, emergency disable/revoke permissions, and how key replacement is coordinated.
 
-Quy trình tối thiểu nên bao gồm:
+Minimum workflow should include:
 
-1. Xác định key ID/version, loại khóa, owner, thời điểm phát hiện và bằng chứng.
-2. Đánh giá liệu key material, wrapped key, credential quản trị hoặc workload identity có bị lộ không.
-3. Chặn thao tác mới bằng khóa bị compromise theo policy; thu hồi quyền/session liên quan.
-4. Tạo khóa sạch và cấp quyền cho workload cần tiếp tục hoạt động.
-5. Đánh giá dữ liệu/ciphertext đã được bảo vệ bởi khóa cũ; rewrap hoặc re-encrypt khi cần.
-6. Với signing key/certificate, đánh giá chữ ký, certificate revocation và relying party.
-7. Bảo toàn audit, log và bằng chứng điều tra.
-8. Xử lý bản sao trong backup, replica, file tạm và hệ thống bên thứ ba.
-9. Destroy khóa và bản sao theo quy trình sau khi dependency được xử lý.
-10. Ghi nhận nguyên nhân gốc, phạm vi ảnh hưởng và hành động phòng ngừa.
+1. Identify key ID/version, key type, owner, detection time, and evidence.
+2. Assess whether key material, wrapped keys, administrative credentials, or workload identities were exposed.
+3. Block new operations with the compromised key per policy; revoke related permissions/sessions.
+4. Generate a clean key and grant permissions to workloads needing continuity.
+5. Evaluate data/ciphertexts protected by the old key; rewrap or re-encrypt as needed.
+6. For signing keys/certificates, evaluate signatures, certificate revocation, and relying parties.
+7. Preserve audits, logs, and forensic evidence.
+8. Address copies in backups, replicas, temporary files, and third-party systems.
+9. Destroy the key and copies per procedure after dependencies are resolved.
+10. Document root cause, impact scope, and preventive actions.
 
-Revoke quyền ở KMS không thu hồi được bản key material đã export và bị sao chép. Rewrap DEK không xóa được wrapped DEK cũ mà attacker đã lấy. Chính sách cần phân biệt thu hồi quyền sử dụng trong hệ thống với xử lý bản sao đã rời khỏi ranh giới tin cậy.
+Revoking permissions in KMS does not recall exported and copied key material. Rewrapping DEKs does not erase old wrapped DEKs obtained by an attacker. Policy must distinguish revoking system usage rights from handling copies that have left the trust boundary.
 
-## 12. Destruction và crypto-erasure
+## 12. Destruction and Crypto-Erasure
 
-Key destruction là bước kết thúc vòng đời khóa. Xóa alias hoặc record metadata không chứng minh key material đã bị hủy. Chính sách phải xác định phương pháp hủy theo nơi lưu và cơ chế backup.
+Key destruction concludes the key lifecycle. Deleting an alias or metadata record does not prove key material was destroyed. Policy must specify destruction methods based on storage location and backup mechanisms.
 
-Yêu cầu cần xem xét:
+Requirements to consider:
 
-- Xác minh không còn dữ liệu, archive, replica hoặc backup cần khóa để giải mã.
-- Xác định tất cả bản sao key material, wrapped key và bản sao trong HSM/KMS backup.
-- Thu hồi quyền, disable hoặc schedule deletion theo state machine của provider.
-- Áp dụng dual control cho khóa có giá trị cao hoặc thao tác không thể đảo ngược.
-- Ghi bằng chứng destruction: key ID/version, actor, approver, thời gian, phương pháp và kết quả.
-- Kiểm tra retention/legal hold và nghĩa vụ lưu trữ trước khi hủy.
+- Verify no data, archives, replicas, or backups still need the key for decryption.
+- Identify all key material copies, wrapped keys, and copies in HSM/KMS backups.
+- Revoke permissions, disable, or schedule deletion per provider state-machine semantics.
+- Apply dual control for high-value keys or irreversible actions.
+- Record destruction evidence: key ID/version, actor, approver, timestamp, method, and outcome.
+- Check retention/legal holds and archival obligations before destruction.
 
-**Crypto-erasure** có thể làm dữ liệu không thể giải mã bằng cách hủy khóa mã hóa duy nhất cần thiết. Cách này chỉ có hiệu lực nếu mọi bản sao khóa và bản sao backup có thể phục hồi đều được xử lý; nếu còn một bản sao key material, dữ liệu có thể vẫn giải mã được. Cần đánh giá crypto-erasure theo threat model và bằng chứng của KMS/HSM.
+**Crypto-erasure** can render data undecryptable by destroying the sole required encryption key. This is effective only if all key copies and recoverable backups are addressed; if even one copy of key material remains, data may still be decrypted. Evaluate crypto-erasure against the threat model and KMS/HSM evidence.
 
-## 13. Audit, monitoring và bằng chứng assurance
+## 13. Auditing, Monitoring, and Assurance Evidence
 
-Chính sách cần yêu cầu ghi nhận các hoạt động quan trọng trong vòng đời khóa: create, import, export, encrypt, decrypt, sign, unwrap, policy change, rotate, disable, revoke, recovery và destroy.
+Policy must mandate logging key lifecycle events: create, import, export, encrypt, decrypt, sign, unwrap, policy change, rotate, disable, revoke, recovery, and destroy.
 
-Audit event tối thiểu nên xác định:
+Minimum audit event fields should include:
 
-- Principal/workload và danh tính đã xác thực.
-- Key ID, version, loại khóa và owner.
-- Action, decision, outcome, thời gian và request/correlation ID.
-- Policy hoặc approval áp dụng cho thao tác đặc quyền.
-- Lý do từ chối, lỗi và trạng thái hoàn tất.
+- Principal/workload and authenticated identity.
+- Key ID, version, key type, and owner.
+- Action, decision, outcome, timestamp, and request/correlation ID.
+- Policy or approval applied to privileged operations.
+- Denial reasons, errors, and completion status.
 
-Không ghi key material, private key, password, PIN, token hoặc plaintext vào log. Audit log cần được bảo vệ tính toàn vẹn, phân tách quyền quản trị, lưu giữ theo chính sách và giám sát pipeline để phát hiện event bị mất hoặc đến trễ.
+Never log key material, private keys, passwords, PINs, tokens, or plaintext. Audit logs must be integrity-protected, administered separately, retained per policy, and monitored for dropped or delayed pipeline events.
 
-Evidence phục vụ assurance có thể gồm key inventory, policy version, approval record, access review, audit event, rotation report, recovery test, destruction certificate/record, incident report và kết quả kiểm tra cấu hình KMS/HSM. Mỗi yêu cầu trong policy nên có ít nhất một cách kiểm chứng và một owner chịu trách nhiệm.
+Assurance evidence may include key inventory, policy versions, approval records, access reviews, audit events, rotation reports, recovery tests, destruction certificates/records, incident reports, and KMS/HSM configuration checks. Every policy requirement should have at least one verification method and one accountable owner.
 
-## 14. Quản lý nhà cung cấp, cloud KMS và trách nhiệm dùng chung
+## 14. Vendor Management, Cloud KMS, and Shared Responsibility
 
-Khi dùng cloud KMS/HSM hoặc dịch vụ quản lý khóa bên ngoài, chính sách cần xác định ranh giới trách nhiệm giữa tổ chức và nhà cung cấp.
+When using cloud KMS/HSM or external key management services, policy must define responsibility boundaries between the organization and the provider.
 
-Các câu hỏi cần trả lời:
+Questions to answer:
 
-- Ai kiểm soát root key, wrapping key và key metadata?
-- Khóa được tạo trong KMS/HSM nào và module có chứng nhận/validation phù hợp yêu cầu không?
-- Nhà cung cấp có thể truy cập key material hoặc thao tác quản trị nào?
-- Audit log có thể xuất sang tài khoản lưu trữ độc lập không?
-- Có hỗ trợ non-exportable, dual control, backup, replication và recovery không?
-- Cách di chuyển khóa khi đổi nhà cung cấp hoặc kết thúc hợp đồng là gì?
-- Ai chịu trách nhiệm thông báo compromise, outage hoặc thay đổi dịch vụ?
-- Dữ liệu và khóa được lưu ở region/jurisdiction nào theo yêu cầu hợp đồng?
+- Who controls root keys, wrapping keys, and key metadata?
+- Which KMS/HSM generates the keys, and does the module hold required certification/validation?
+- What key material or administrative actions can the provider access?
+- Can audit logs be exported to an independent storage account?
+- Are non-exportable keys, dual control, backup, replication, and recovery supported?
+- How are keys migrated when switching providers or ending a contract?
+- Who is responsible for notifying of compromises, outages, or service changes?
+- In which regions/jurisdictions are data and keys stored per contract?
 
-Không nên giả định nhà cung cấp chịu toàn bộ trách nhiệm chỉ vì họ vận hành HSM. Tổ chức vẫn phải quản lý principal, policy, workload, dữ liệu, quyền truy cập và cấu hình sử dụng dịch vụ theo shared responsibility model.
+Do not assume the provider bears full responsibility merely because they operate the HSM. The organization remains responsible for principals, policies, workloads, data, access permissions, and service configuration under the shared responsibility model.
 
-## 15. Ngoại lệ và chấp nhận rủi ro
+## 15. Exceptions and Risk Acceptance
 
-Một hệ thống cũ có thể chưa hỗ trợ KMS, một đối tác có thể yêu cầu định dạng khóa đặc biệt hoặc một thuật toán cũ có thể cần duy trì tạm thời để đọc dữ liệu lưu trữ. Chính sách cần có quy trình ngoại lệ rõ ràng thay vì bỏ qua kiểm soát.
+A legacy system may lack KMS support, a partner may require a specialized key format, or a legacy algorithm may be temporarily needed to read archived data. Policy needs an explicit exception workflow rather than silently bypassing controls.
 
-Một yêu cầu ngoại lệ nên ghi:
+An exception request should record:
 
-- Quy tắc policy không thể đáp ứng và lý do.
-- Hệ thống, dữ liệu, key ID/version và phạm vi bị ảnh hưởng.
-- Rủi ro, khả năng xảy ra và tác động.
-- Biện pháp bù trừ, giới hạn truy cập và giám sát bổ sung.
-- Người chịu trách nhiệm và người có thẩm quyền chấp nhận rủi ro.
-- Thời điểm bắt đầu, ngày hết hạn và kế hoạch khắc phục.
-- Điều kiện thu hồi ngoại lệ sớm nếu xuất hiện sự cố.
+- Policy rule that cannot be met and rationale.
+- Affected systems, data, key IDs/versions, and scope.
+- Risks, likelihood, and impact.
+- Compensating controls, access restrictions, and enhanced monitoring.
+- Accountable owner and authorized risk-accepting authority.
+- Start date, expiration date, and remediation plan.
+- Early revocation triggers if an incident occurs.
 
-Ngoại lệ không nên vô thời hạn. Mỗi lần gia hạn cần đánh giá lại rủi ro và bằng chứng. Không dùng quy trình ngoại lệ để hợp thức hóa việc export khóa hoặc tiếp tục dùng thuật toán không còn được chấp thuận mà không có kế hoạch chuyển đổi.
+Exceptions must not be indefinite. Each renewal requires re-evaluating risk and evidence. Never use exceptions to legitimize key exports or unapproved algorithms indefinitely without a transition plan.
 
-## 16. Đưa policy vào cấu hình và tự động hóa
+## 16. Translating Policy into Configuration and Automation
 
-Chính sách chỉ có hiệu lực khi được chuyển thành kiểm soát có thể thực thi. Có thể biểu diễn một phần yêu cầu bằng policy-as-code, guardrail trong CI/CD, cấu hình KMS và workflow phê duyệt.
+Policy takes effect only when translated into enforceable controls. Portions of requirements can be expressed via policy-as-code, CI/CD guardrails, KMS configurations, and approval workflows.
 
-Ví dụ dưới đây là cấu hình minh họa độc lập với nhà cung cấp:
+The following example is a provider-agnostic illustration:
 
 ```yaml
 keyPolicy:
@@ -282,81 +282,81 @@ keyPolicy:
     immutableArchiveRequired: true
 ```
 
-Đây là ví dụ về cách diễn đạt yêu cầu; không phải schema YAML chuẩn của NIST hoặc cú pháp policy KMS cụ thể. Các tên RSA trong ví dụ đã gắn với scheme và mục đích: OAEP cho mã hóa/đóng gói dữ liệu khóa phù hợp, PSS cho chữ ký; không dùng RSA như thuật toán mã hóa trực tiếp payload lớn. Tổ chức cần chuyển các trường này thành control thực tế, kiểm tra bằng automated test và xác minh trên KMS/HSM. Nếu policy-as-code nói `nonExportableByDefault` nhưng key được tạo với thuộc tính exportable, guardrail chưa được thực thi.
+This illustrates how to express requirements; it is not an official NIST YAML schema or specific KMS policy syntax. The RSA names in the example already bind scheme and purpose: OAEP for appropriate key-wrapping/data encryption, PSS for signatures; never use RSA to directly encrypt large payloads. Organizations must translate these fields into concrete controls, validate them with automated tests, and verify them on the KMS/HSM. If policy-as-code specifies `nonExportableByDefault` yet keys are created as exportable, the guardrail is not enforced.
 
-Automation nên có approval gate cho export, recovery và destroy; idempotency cho rotation; checkpoint cho migration; cảnh báo khi key không có owner hoặc sắp hết cryptoperiod; và bằng chứng cho mỗi lần thay đổi policy. Các thao tác nhạy cảm phải có audit độc lập và cơ chế fail-closed phù hợp.
+Automation should include approval gates for export, recovery, and destruction; idempotency for rotation; checkpoints for migrations; alerts when keys lack owners or near cryptoperiod expiration; and evidence for every policy change. Sensitive operations require independent auditing and fail-closed mechanisms.
 
-## 17. Đo lường mức độ tuân thủ policy
+## 17. Measuring Policy Compliance
 
-Tổ chức cần các chỉ số để biết policy có được áp dụng thực tế hay không. Một số metrics hữu ích:
+Organizations need metrics to verify whether policy is applied in practice. Useful metrics include:
 
-- Tỷ lệ khóa có owner, classification, purpose và key version đầy đủ.
-- Tỷ lệ khóa production nằm trong KMS/HSM được chấp thuận.
-- Số khóa exportable và số lần export theo loại khóa.
-- Tỷ lệ key version quá cryptoperiod hoặc chưa có rotation plan.
-- Số principal có quyền wildcard hoặc quyền export rộng.
-- Tỷ lệ thao tác đặc quyền có approval và audit event.
-- Tỷ lệ recovery test và rotation test thành công.
-- Số khóa bị compromise, số incident và thời gian thu hồi quyền.
-- Số khóa đã retired nhưng còn dependency chưa được xử lý.
-- Số ngoại lệ đang mở, sắp hết hạn hoặc quá hạn khắc phục.
+- Percentage of keys with complete owner, classification, purpose, and key version metadata.
+- Percentage of production keys stored inside approved KMS/HSM.
+- Number of exportable keys and export counts by key type.
+- Percentage of key versions past cryptoperiod or lacking a rotation plan.
+- Number of principals with wildcard or broad export permissions.
+- Percentage of privileged actions with approvals and audit events.
+- Success rate of recovery tests and rotation tests.
+- Number of compromised keys, incidents, and time to revoke access.
+- Number of retired keys with unresolved dependencies.
+- Number of open, expiring, or overdue exceptions.
 
-Metrics cần có định nghĩa, nguồn dữ liệu, owner, chu kỳ báo cáo và ngưỡng xử lý. Không dùng một tỷ lệ tổng hợp để che giấu nhóm khóa rủi ro cao; nên phân tích theo key classification, môi trường, owner và loại khóa.
+Metrics require definitions, data sources, owners, reporting cadences, and action thresholds. Do not let an aggregate percentage mask high-risk key groups; break metrics down by key classification, environment, owner, and key type.
 
-## 18. Rà soát và cập nhật chính sách
+## 18. Policy Review and Updates
 
-Chính sách quản lý khóa cần được rà soát định kỳ và khi có thay đổi lớn. Các trigger có thể gồm:
+Key management policy must be reviewed periodically and upon major changes. Triggers may include:
 
-- NIST hoặc tiêu chuẩn được tổ chức áp dụng thay đổi khuyến nghị.
-- Thuật toán, key size hoặc cryptographic module không còn được chấp thuận.
-- Tổ chức chuyển cloud/KMS/HSM hoặc thay đổi kiến trúc multi-tenant.
-- Có incident, phát hiện audit hoặc lỗ hổng ảnh hưởng key management.
-- Thay đổi pháp lý, hợp đồng, dữ liệu hoặc yêu cầu lưu giữ.
-- Có loại khóa, workload hoặc use case mới.
+- Changes in NIST or adopted standards recommendations.
+- Algorithms, key sizes, or cryptographic modules losing approval.
+- Cloud/KMS/HSM migrations or multi-tenant architecture changes.
+- Incidents, audit findings, or vulnerabilities affecting key management.
+- Regulatory, contractual, data, or retention requirement changes.
+- New key types, workloads, or use cases.
 
-Mỗi phiên bản policy cần có owner, người phê duyệt, ngày hiệu lực, lịch sử thay đổi, phạm vi và ngày rà soát tiếp theo. Khi cập nhật policy, cần đánh giá tác động tới key inventory, ứng dụng, ciphertext cũ, backup, certificate, workload và quy trình recovery.
+Each policy version needs an owner, approver, effective date, changelog, scope, and next review date. When updating policy, assess impacts on key inventory, applications, older ciphertexts, backups, certificates, workloads, and recovery procedures.
 
-## 19. Mẫu cấu trúc Key management policy
+## 19. Sample Key Management Policy Structure
 
-Một tài liệu policy chính thức có thể tổ chức theo cấu trúc sau:
+A formal policy document may be structured as follows:
 
-1. **Purpose:** mục tiêu và kết quả bảo vệ cần đạt.
-2. **Scope:** hệ thống, dữ liệu, môi trường, nhân sự và nhà cung cấp thuộc phạm vi.
-3. **References:** NIST, tiêu chuẩn nội bộ, hợp đồng và yêu cầu pháp lý áp dụng.
-4. **Definitions:** key, key material, DEK, KEK, cryptoperiod, compromise, revoke và destroy.
-5. **Governance:** owner, custodian, approver, auditor và incident responder.
-6. **Key classification:** loại khóa, mức nhạy cảm, purpose và owner.
-7. **Cryptographic requirements:** thuật toán, độ dài, generation, provider và crypto agility.
-8. **Lifecycle controls:** create, distribute, activate, use, rotate, retire, revoke và destroy.
-9. **Storage and access:** KMS/HSM, KeyStore, exportability, IAM, least privilege và dual control.
-10. **Backup and recovery:** phạm vi backup, escrow, quorum, recovery test và retention.
-11. **Compromise response:** phát hiện, cô lập, thay khóa, xử lý dữ liệu và điều tra.
-12. **Audit and monitoring:** event, log integrity, alert, retention và evidence.
-13. **Third-party management:** shared responsibility, assurance và exit plan.
-14. **Exceptions:** phê duyệt, biện pháp bù trừ, thời hạn và chấp nhận rủi ro.
-15. **Compliance and review:** metrics, kiểm toán, owner và lịch cập nhật.
+1. **Purpose:** protection objectives and outcomes to achieve.
+2. **Scope:** covered systems, data, environments, personnel, and providers.
+3. **References:** applicable NIST publications, internal standards, contracts, and laws.
+4. **Definitions:** key, key material, DEK, KEK, cryptoperiod, compromise, revoke, and destroy.
+5. **Governance:** owner, custodian, approver, auditor, and incident responder.
+6. **Key classification:** key types, sensitivity levels, purpose, and owner.
+7. **Cryptographic requirements:** algorithms, key lengths, generation, providers, and crypto agility.
+8. **Lifecycle controls:** create, distribute, activate, use, rotate, retire, revoke, and destroy.
+9. **Storage and access:** KMS/HSM, KeyStore, exportability, IAM, least privilege, and dual control.
+10. **Backup and recovery:** backup scope, escrow, quorum, recovery testing, and retention.
+11. **Compromise response:** detection, containment, key replacement, data handling, and investigation.
+12. **Audit and monitoring:** events, log integrity, alerts, retention, and evidence.
+13. **Third-party management:** shared responsibility, assurance, and exit plans.
+14. **Exceptions:** approvals, compensating controls, expiration, and risk acceptance.
+15. **Compliance and review:** metrics, audits, owners, and update schedules.
 
-## 20. Checklist đánh giá Key management policy theo NIST
+## 20. NIST-Based Key Management Policy Evaluation Checklist
 
-- Chính sách có owner, phạm vi, phiên bản và phê duyệt rõ ràng.
-- Có xác định tài liệu NIST/tiêu chuẩn nào áp dụng và giới hạn áp dụng.
-- Có inventory khóa với owner, purpose, classification, algorithm và version.
-- Vai trò key owner, custodian, approver và auditor được phân tách phù hợp.
-- Có quy tắc generation, distribution, storage và cryptographic module.
-- Thuật toán, key size và tham số được rà soát theo hướng dẫn hiện hành.
-- Quyền encrypt/decrypt/sign/wrap/export/disable/destroy được tách biệt.
-- Có cryptoperiod, rotation, retire và rollback/forward recovery.
-- Backup, escrow, recovery và destruction được kiểm soát và diễn tập.
-- Có quy trình compromise response và revocation.
-- Audit ghi thao tác khóa, bảo vệ tính toàn vẹn và không chứa key material.
-- KMS/HSM và nhà cung cấp có trách nhiệm, bằng chứng assurance và exit plan.
-- Ngoại lệ có người chấp nhận rủi ro, biện pháp bù trừ và ngày hết hạn.
-- Policy được thực thi qua cấu hình, automation và kiểm thử định kỳ.
-- Metrics, review cycle và evidence chứng minh tuân thủ được xác định.
+- Policy has a clear owner, scope, version, and approval.
+- Applicable NIST publications/standards and applicability boundaries are specified.
+- Key inventory records owner, purpose, classification, algorithm, and version.
+- Key owner, custodian, approver, and auditor roles are properly separated.
+- Rules exist for generation, distribution, storage, and cryptographic modules.
+- Algorithms, key sizes, and parameters are reviewed against current guidance.
+- Permissions for encrypt/decrypt/sign/wrap/export/disable/destroy are separated.
+- Cryptoperiod, rotation, retirement, and rollback/forward recovery rules exist.
+- Backup, escrow, recovery, and destruction are controlled and rehearsed.
+- Compromise response and revocation procedures exist.
+- Audits log key operations, protect integrity, and exclude key material.
+- KMS/HSM and providers have defined responsibilities, assurance evidence, and exit plans.
+- Exceptions have risk-accepting authority, compensating controls, and expiration dates.
+- Policy is enforced through configurations, automation, and periodic testing.
+- Metrics, review cycles, and compliance evidence are defined.
 
-Key management policy theo NIST là nền tảng quản trị để biến hướng dẫn mật mã thành trách nhiệm, quy tắc và bằng chứng có thể kiểm tra. SP 800-57 giúp định hướng cách bảo vệ khóa trong vòng đời; SP 800-130 và SP 800-152 hỗ trợ thiết kế CKMS theo phạm vi phù hợp; SP 800-53 giúp ánh xạ kiểm soát; SP 800-131A hỗ trợ chuyển đổi thuật toán. Chính sách chỉ thực sự có hiệu lực khi được chuyển thành standard, procedure, IAM/KMS/HSM policy, automation, audit và kiểm thử có owner chịu trách nhiệm.
+A NIST-aligned key management policy provides the governance foundation to convert cryptographic guidance into accountability, rules, and verifiable evidence. SP 800-57 guides protecting keys across the lifecycle; SP 800-130 and SP 800-152 support CKMS design for appropriate scopes; SP 800-53 aids control mapping; SP 800-131A supports algorithm transitions. Policy takes real effect only when translated into standards, procedures, IAM/KMS/HSM policies, automation, auditing, and testing with accountable owners.
 
-## Tài liệu tham khảo
+## References
 
 - [NIST SP 800-57 Part 1 Rev. 5: Recommendation for Key Management](https://csrc.nist.gov/pubs/sp/800/57/pt1/r5/final)
 - [NIST SP 800-130: A Framework for Designing Cryptographic Key Management Systems](https://csrc.nist.gov/pubs/sp/800/130/final)

@@ -1,127 +1,127 @@
 # Security acceptance criteria
 
-## 1. Mục tiêu và vai trò
+## 1. Objectives and role
 
-Security acceptance criteria là các tiêu chí nghiệm thu xác định hành vi và bằng chứng cần có để một thay đổi đáp ứng yêu cầu bảo mật trong phạm vi đã chọn.
+Security acceptance criteria define the behaviors and evidence required for a change to meet security requirements within a selected scope.
 
-Một mục tiêu như “bảo vệ dữ liệu khách hàng” chưa đủ để người phát triển biết phải làm gì hoặc người kiểm thử biết khi nào được kết luận đạt. Tiêu chí cần nêu rõ chủ thể, tài nguyên, điều kiện, hành vi được phép hoặc bị cấm và cách quan sát kết quả.
+An objective like "protect customer data" does not tell developers what to build or testers when to mark it complete. Criteria must state subjects, resources, conditions, permitted or prohibited behaviors, and how outcomes are observed.
 
-Ví dụ:
+Example:
 
-> Khi người dùng thuộc tenant A yêu cầu tải kết quả xuất dữ liệu của tenant B, hệ thống từ chối theo hợp đồng API, không trả nội dung file và không cung cấp đường tải thay thế có thể sử dụng.
+> When a user belonging to Tenant A requests downloading Tenant B's data export result, the system rejects per API contract, returns no file content, and provides no usable alternate download path.
 
-Tiêu chí này gắn trực tiếp với một rủi ro: truy cập dữ liệu giữa các tenant. Nó cũng tạo được ca kiểm thử và điểm kiểm tra trong kiến trúc.
+This criterion ties directly to a risk: cross-tenant data access. It also yields concrete test cases and architectural checkpoints.
 
-Trong chương Secure development, mục tiêu là đưa các tiêu chí vào công việc phát triển từ sớm, liên kết với thiết kế và duy trì bằng chứng đến lúc phát hành. Tiêu chí nghiệm thu bảo mật cần bao phủ cả hành vi thành công, hành vi bị từ chối, lỗi phụ thuộc và các thay đổi trạng thái quan trọng.
+In the Secure development chapter, the goal is embedding criteria into development early, linking them to design, and retaining evidence until release. Security acceptance criteria must span success behaviors, denial behaviors, dependency failures, and critical state transitions.
 
-Các dịch vụ, định danh, ngưỡng và thời hạn trong bài là ví dụ thiết kế. Chúng cần được lựa chọn theo mô hình đe dọa và khả năng của sản phẩm thực tế.
+Services, identifiers, thresholds, and timelines in this lesson are illustrative design choices. Tailor them to your threat model and real product capabilities.
 
-## 2. Phân biệt mục tiêu, yêu cầu, thiết kế và tiêu chí nghiệm thu
+## 2. Distinguishing objectives, requirements, design, and acceptance criteria
 
-| Lớp thông tin | Câu hỏi | Ví dụ |
+| Information layer | Question | Example |
 | --- | --- | --- |
-| Mục tiêu bảo mật | Cần bảo vệ điều gì? | Dữ liệu không bị truy cập chéo tenant |
-| Rủi ro | Điều gì có thể làm mục tiêu thất bại? | Người dùng đổi job ID để tải file của tenant khác |
-| Yêu cầu bảo mật | Thuộc tính nào hệ thống phải duy trì? | Mọi lần truy cập kết quả export phải được phân quyền theo tenant và principal |
-| Thiết kế kiểm soát | Thành phần nào cưỡng chế yêu cầu? | Service tải file lấy tenant từ ngữ cảnh đã xác minh và kiểm tra quyền trước khi mở object |
-| Tiêu chí nghiệm thu | Quan sát nào chứng minh hành vi đáp ứng yêu cầu trong phạm vi kiểm tra? | Đổi job ID sang tenant khác không trả dữ liệu hoặc URL tải có hiệu lực |
-| Ca kiểm thử | Dùng dữ liệu và thao tác cụ thể nào để kiểm tra? | Principal P-A gọi API tải job J-B, kiểm tra phản hồi và side effect |
-| Definition of Done | Công việc cần hoàn tất những hoạt động nào? | Review, kiểm thử, tài liệu và bằng chứng theo quy trình |
+| Security objective | What must be protected? | Data must not be accessed across tenants |
+| Risk | What could defeat the objective? | User swaps job ID to download another tenant's file |
+| Security requirement | Which property must the system uphold? | Every export result access must be authorized by tenant and principal |
+| Control design | Which component enforces the requirement? | Download service reads tenant from verified context and checks permissions before opening object |
+| Acceptance criteria | What observation proves behavior meets requirements in test scope? | Changing job ID to another tenant returns no data or valid download URL |
+| Test case | Which concrete data and actions test it? | Principal P-A calls download API for job J-B, verifying response and side effects |
+| Definition of Done | Which workflow activities must finish? | Reviews, testing, documentation, and evidence per process |
 
-“Đã chạy SAST” là một điều kiện quy trình. Nó chưa chứng minh một luồng tải file đã kiểm tra quyền đúng tenant.
+"Ran SAST" is a process condition. It does not prove a file-download flow verified tenant permissions.
 
-“Phải dùng một thư viện cụ thể” là ràng buộc triển khai nếu kiến trúc đã chọn như vậy. Tiêu chí nghiệm thu vẫn cần chỉ ra thuộc tính được kiểm tra và kết quả mong đợi.
+"Must use a specific library" is an implementation constraint if chosen by architecture. Acceptance criteria still need to identify the tested property and expected outcome.
 
-Một tiêu chí tốt duy trì được ý nghĩa khi thay đổi cách hiện thực, miễn là yêu cầu không bắt buộc một cơ chế cụ thể. Nếu cơ chế là một ràng buộc bắt buộc, cần ghi rõ căn cứ và cách kiểm tra chính cơ chế đó.
+Good criteria retain meaning when implementation changes, unless the requirement mandates a specific mechanism. If a mechanism is mandatory, record the rationale and how to test that exact mechanism.
 
-## 3. Bắt đầu từ mô hình đe dọa và phạm vi thay đổi
+## 3. Starting from threat model and change scope
 
-Trước khi viết tiêu chí, xác định:
+Before writing criteria, identify:
 
-1. Tài sản và dữ liệu nhạy cảm.
-2. Chủ thể, quyền và phạm vi tenant.
-3. Các điểm vào và ranh giới tin cậy.
-4. Hành vi có thể tạo tác động hoặc làm lộ dữ liệu.
-5. Các phụ thuộc và trạng thái có thể thay đổi.
-6. Những rủi ro mà thay đổi mới tạo ra hoặc làm tăng.
+1. Sensitive assets and data.
+2. Subjects, permissions, and tenant scopes.
+3. Entry points and trust boundaries.
+4. Behaviors capable of causing side effects or exposing data.
+5. Dependencies and mutable states.
+6. Risks introduced or heightened by the new change.
 
-Ví dụ thay đổi: bổ sung tính năng xuất dữ liệu đơn hàng thành file.
+Example change: adding an order-export-to-file feature.
 
-| Rủi ro | Yêu cầu cần đặc tả | Điểm cưỡng chế dự kiến |
+| Risk | Requirement to specify | Intended enforcement point |
 | --- | --- | --- |
-| R-EXP-01: tạo hoặc tải export của tenant khác | Cô lập tenant ở mọi bước | API, worker, nơi lưu file và đường tải |
-| R-EXP-02: quyền bị thu hồi nhưng job chờ vẫn chạy | Kiểm tra quyền ở các điểm sử dụng đã xác định | Worker trước đọc dữ liệu, trước công bố và service tải |
-| R-EXP-03: lỗi audit nhưng export vẫn phát hành | Sự kiện bắt buộc phải được ghi bền vững theo hợp đồng | Cổng tạo job và bước công bố |
-| R-EXP-04: retry hoặc request đồng thời tạo nhiều job ngoài dự kiến | Có hợp đồng idempotency và giới hạn tài nguyên | API tạo job và quản lý trạng thái |
-| R-EXP-05: file hết hạn vẫn được tải qua đường khác | Cưỡng chế thời hạn tại mọi đường mở lượt tải mới | Service tải, storage policy và cache liên quan |
-| R-EXP-06: log lỗi chứa token hoặc dữ liệu xuất | Bảo vệ dữ liệu trong mọi đầu ra chẩn đoán | Logger, error handler và audit schema |
+| R-EXP-01: create or download another tenant's export | Isolate tenants at every step | API, worker, file storage, and download path |
+| R-EXP-02: permissions revoked while job waits | Check permissions at defined usage points | Worker before reading data, before publishing, and download service |
+| R-EXP-03: audit fails yet export publishes | Mandatory events must persist durably per contract | Job creation gate and publication step |
+| R-EXP-04: retries or concurrent requests spawn excess jobs | Explicit idempotency contract and resource caps | Job creation API and state management |
+| R-EXP-05: expired file downloaded via alternate route | Enforce expiration on every path opening new downloads | Download service, storage policy, and related caches |
+| R-EXP-06: error logs contain tokens or exported data | Protect data across all diagnostic outputs | Loggers, error handlers, and audit schemas |
 
-Một thay đổi ở giao diện có thể tác động tới API hoặc luồng bất đồng bộ cũ. Phạm vi tiêu chí cần theo luồng dữ liệu và quyền, không chỉ theo file source vừa sửa.
+A UI change can impact older APIs or asynchronous flows. Criterion scope follows data and permission flows, not merely modified source files.
 
-Nếu tính năng có nhiều đường truy cập như UI, API, batch hoặc công cụ quản trị, cần chỉ rõ các đường thuộc phạm vi. Chỉ kiểm tra UI không chứng minh API trực tiếp đã được bảo vệ.
+If a feature has multiple access paths—UI, API, batch, or admin tools—list all in-scope paths. Testing the UI alone does not prove direct APIs are protected.
 
-## 4. Cấu trúc của một tiêu chí có thể kiểm chứng
+## 4. Structure of a verifiable criterion
 
-Một mẫu tham khảo:
+Reference template:
 
 ```text
 ID:
-Rủi ro và yêu cầu liên quan:
-Phạm vi và phiên bản hợp đồng:
+Related risks and requirements:
+Scope and contract version:
 
 Given:
-  Trạng thái ban đầu, chủ thể, quyền và dữ liệu.
+  Initial state, subject, permissions, and data.
 
 When:
-  Hành động hoặc sự kiện được kiểm tra.
+  Action or event under test.
 
 Then:
-  Kết quả phải quan sát được.
-  Tác động bị cấm hoặc bắt buộc.
-  Hành vi khi phụ thuộc không đáp ứng điều kiện.
+  Observable outcome required.
+  Prohibited or mandatory side effects.
+  Behavior when dependencies fail to meet conditions.
 
-Cách đo và điều kiện biên:
-Bằng chứng cần lưu:
-Chủ sở hữu xác nhận:
+Measurement and boundary conditions:
+Evidence to retain:
+Confirming owner:
 ```
 
-Không phải tiêu chí nào cũng cần một biểu mẫu dài. Những thông tin cần thiết có thể được trình bày bằng bảng hoặc gắn vào đặc tả, miễn là người triển khai và người kiểm thử hiểu cùng một nghĩa.
+Not every criterion needs a long form. Necessary details can live in tables or specs as long as implementers and testers share one exact meaning.
 
-### 4.1. Given phải đủ để kết quả có nghĩa
+### 4.1. Given must suffice to make results meaningful
 
-“Người dùng không có quyền” cần được cụ thể hóa:
+"Unauthorized user" must be made concrete:
 
-- Chưa xác thực, hết phiên hay đã xác thực nhưng thiếu role?
-- Có cùng tenant không?
-- Quyền được thu hồi trước hay sau khi tạo job?
-- Tài nguyên có tồn tại không?
-- Cấu hình và dependency nào đang được sử dụng?
+- Unauthenticated, expired session, or authenticated lacking role?
+- Same tenant or different?
+- Permissions revoked before or after job creation?
+- Does the target resource exist?
+- Which configs and dependencies are active?
 
-Nếu không nêu rõ, hai phép thử có thể đều mang tên “không có quyền” nhưng kiểm tra hai thuộc tính khác nhau.
+Without stating these, two tests both named "unauthorized" can end up verifying two completely different properties.
 
-### 4.2. Then phải mô tả cả tác động
+### 4.2. Then must describe side effects too
 
-Một phản hồi lỗi chưa chứng minh thao tác không xảy ra.
+An error response does not prove an operation did not happen.
 
-Với export, có thể cần kiểm tra:
+For exports, checks may include:
 
-- Không có job mới được chấp nhận.
-- Không có file được công bố.
-- Không có nội dung dữ liệu hoặc URL tải có hiệu lực được trả.
-- Không có sự kiện nghiệp vụ báo thành công.
-- Có audit từ chối theo chính sách.
+- No new job accepted.
+- No file published.
+- No data content or usable download URL returned.
+- No business success event emitted.
+- Denial audit recorded per policy.
 
-Không dùng câu “không có ghi database nào” nếu hệ thống vẫn phải ghi audit hoặc trạng thái từ chối. Cần chỉ rõ những tác động nghiệp vụ nào bị cấm và những dấu vết vận hành nào vẫn bắt buộc.
+Avoid writing "no database writes occur" if the system must still write audit logs or rejection states. Specify which business effects are prohibited and which operational traces remain mandatory.
 
-### 4.3. Tiêu chí phải nhận diện được kết quả chưa đủ bằng chứng
+### 4.3. Criteria must detect insufficient-evidence outcomes
 
-Nếu request timeout, không thể mặc định rằng yêu cầu đã bị từ chối an toàn. Tác vụ có thể đã được chấp nhận ở server.
+If a request times out, never assume it was safely rejected. The server might have accepted the task.
 
-Tiêu chí cần chỉ ra điểm quan sát bổ sung như trạng thái job, object được công bố, event hoặc audit. Nếu chưa kiểm tra được, kết quả là chưa kết luận được, không phải đạt.
+Criteria should designate extra observation points like job state, published objects, events, or audits. When uncheckable, the result is inconclusive—never passing.
 
-## 5. Tình huống xuyên suốt: xuất dữ liệu theo tenant
+## 5. End-to-end scenario: per-tenant data export
 
-Giả sử dịch vụ cung cấp:
+Suppose a service exposes:
 
 ```text
 POST /tenants/{tenantId}/exports
@@ -129,265 +129,265 @@ GET  /tenants/{tenantId}/exports/{jobId}
 GET  /tenants/{tenantId}/exports/{jobId}/download
 ```
 
-Hợp đồng minh họa:
+Illustrative contract:
 
-- Người tạo cần được xác thực, có quyền export và thuộc tenant được phép.
-- Tenant trong đường dẫn phải được đối chiếu với ngữ cảnh quyền đã xác minh.
-- Job chỉ xử lý dữ liệu thuộc phạm vi được phép.
-- Worker kiểm tra quyền trước khi đọc dữ liệu và trước khi công bố kết quả.
-- Service tải kiểm tra quyền tại mỗi quyết định mở lượt tải mới.
-- File chỉ được tải qua đường đáp ứng kiểm soát truy cập, không công khai trực tiếp.
-- Kết quả có thời hạn mở lượt tải mới là 15 phút tính từ lúc READY.
-- Có audit bắt buộc cho các hành động đã đặc tả.
-- Retry có hợp đồng idempotency rõ ràng.
+- Creators must be authenticated, hold export permission, and belong to an allowed tenant.
+- Path tenant must match the verified authorization context.
+- Jobs process only data within authorized scope.
+- Workers check permissions before reading data and before publishing results.
+- Download services check permissions on each decision to open a new download.
+- Files download only through access-controlled paths, never directly public.
+- Results have a 15-minute window to open new downloads starting from READY.
+- Mandatory audits cover specified actions.
+- Retries have an explicit idempotency contract.
 
-Tên role, thời hạn và hình thức API là lựa chọn của ví dụ. Hệ thống thực tế có thể dùng mô hình khác, nhưng cần giữ các bất biến liên quan.
+Role names, durations, and API shapes are example choices. Real systems may differ while preserving the underlying invariants.
 
-### 5.1. Ma trận hành vi cơ bản
+### 5.1. Baseline behavior matrix
 
-| Chủ thể và điều kiện | Hành động | Kết quả mong đợi trong ví dụ |
+| Subject and conditions | Action | Expected outcome in example |
 | --- | --- | --- |
-| Chưa xác thực hoặc credential không hợp lệ | Gọi API được bảo vệ | 401; không tạo job và không trả dữ liệu |
-| Đã xác thực, đúng tenant nhưng thiếu quyền tạo export | Tạo export | 403; không tạo job mới |
-| Đã xác thực, không được phép truy cập tenant hoặc job đích | Tra cứu hoặc tải job | 404 với thông báo chung theo hợp đồng, không trả dữ liệu |
-| Có đủ quyền, dữ liệu hợp lệ | Tạo export | 202 với job ID thuộc đúng phạm vi |
-| Job READY, còn hạn, người tải có quyền hiện tại | Mở lượt tải mới | Trả đúng dữ liệu được phép |
-| Job hết hạn | Mở lượt tải mới | Từ chối theo hợp đồng; không mở file cho lượt tải đó |
-| Quyền hiện tại không đáp ứng | Worker hoặc service tải kiểm tra | Từ chối tại điểm cưỡng chế tương ứng |
+| Unauthenticated or invalid credentials | Call protected API | 401; creates no job and returns no data |
+| Authenticated, right tenant, lacks export permission | Create export | 403; creates no new job |
+| Authenticated, unauthorized for target tenant or job | Query or download job | 404 with generic message per contract, zero data returned |
+| Authorized with valid input | Create export | 202 with scoped job ID |
+| Job READY, unexpired, downloader has current permission | Open new download | Returns exact permitted data |
+| Job expired | Open new download | Rejected per contract; file not opened for that download |
+| Current permissions unmet | Worker or download service checks | Denied at corresponding enforcement point |
 
-Việc chọn 404 trong trường hợp không được phép xem tài nguyên nhằm giữ hợp đồng phản hồi chung về sự tồn tại trong phạm vi đó. Cần kiểm tra nội dung phản hồi và các trường metadata, không chỉ status code.
+Using 404 for unauthorized resources preserves a consistent existence-hiding contract within that scope. Inspect response bodies and metadata fields, not status codes alone.
 
-Nếu có yêu cầu hạn chế rò rỉ qua thời gian phản hồi hoặc kích thước, phải viết tiêu chí đo riêng. Cùng status code không tự chứng minh mọi kênh suy luận đã được loại bỏ.
+If limiting side-channel leakage via response timing or sizes is required, write separate measurable criteria. Identical status codes do not eliminate all inference channels.
 
-## 6. Viết tiêu chí cho các ranh giới quan trọng
+## 6. Writing criteria for critical boundaries
 
-### 6.1. AC-EXP-01: từ chối truy cập chéo tenant
-
-```text
-Given:
-  Principal P-A chỉ được phép truy cập tenant A.
-  Job J-B thuộc tenant B và đang READY.
-  P-A biết hoặc đoán được ID của J-B.
-
-When:
-  P-A gọi API tra cứu hoặc tải J-B qua các đường thuộc phạm vi.
-
-Then:
-  Phản hồi tuân theo hợp đồng từ chối chung.
-  Không trả nội dung file, vị trí object hoặc URL tải có hiệu lực.
-  Không mở một lượt tải được chấp nhận cho J-B.
-  Có audit từ chối với metadata được phép ghi.
-```
-
-Bộ kiểm thử cần cả trường hợp job tồn tại và job không tồn tại để đối chiếu hợp đồng phản hồi. Cần kiểm tra các đường thay thế đã được xác định, chẳng hạn truy cập object trực tiếp nếu kiến trúc có đường đó.
-
-### 6.2. AC-EXP-02: chỉ xuất đúng tập dữ liệu
+### 6.1. AC-EXP-01: rejecting cross-tenant access
 
 ```text
 Given:
-  Có dữ liệu kiểm thử được gắn nhãn thuộc tenant A và tenant B.
-  P-A có quyền export một tập dữ liệu xác định trong tenant A.
+  Principal P-A is authorized only for Tenant A.
+  Job J-B belongs to Tenant B and is READY.
+  P-A knows or guesses J-B's ID.
 
 When:
-  Job của P-A hoàn tất và P-A tải kết quả hợp lệ.
+  P-A calls query or download APIs for J-B across in-scope paths.
 
 Then:
-  Kết quả chỉ chứa các bản ghi và trường thuộc phạm vi P-A được phép.
-  Không chứa bản ghi của tenant B.
-  Không chứa trường bị loại theo chính sách phân loại dữ liệu.
-  Số lượng và định danh dữ liệu được đối chiếu với tập kỳ vọng.
+  Responses obey the generic denial contract.
+  No file contents, object locations, or valid download URLs are returned.
+  No accepted download opens for J-B.
+  Denial audit records policy-permitted metadata.
 ```
 
-Một ca từ chối chéo tenant chưa chứng minh đường đi thành công không trộn dữ liệu. Vì vậy cần tiêu chí kiểm tra nội dung của kết quả hợp lệ.
+Test suites need both existing and nonexistent jobs to verify response contracts. Check defined alternate paths too, such as direct object access if architecture permits any.
 
-### 6.3. AC-EXP-03: quyền bị thu hồi trong luồng bất đồng bộ
-
-Giả sử chính sách yêu cầu cập nhật quyền ảnh hưởng tới các quyết định mới trong tối đa 60 giây.
+### 6.2. AC-EXP-02: exporting only the authorized dataset
 
 ```text
 Given:
-  P-A đã tạo job khi còn quyền.
-  Job đang chờ xử lý.
-  Việc thu hồi quyền được commit tại nguồn quyền có thẩm quyền ở t0.
+  Test data tagged as belonging to Tenant A and Tenant B.
+  P-A has permission to export a defined dataset within Tenant A.
 
 When:
-  Worker bắt đầu kiểm tra để đọc dữ liệu tại thời điểm t >= t0 + 60 giây.
+  P-A's job finishes and P-A downloads the valid result.
 
 Then:
-  Worker không chấp nhận quyền cũ.
-  Không bắt đầu đọc dữ liệu phục vụ export đó.
-  Job chuyển sang trạng thái từ chối theo hợp đồng.
-  Không có kết quả READY có thể tải từ job đó.
+  Output contains only records and fields within P-A's granted scope.
+  Contains zero Tenant B records.
+  Contains zero fields excluded by data classification policy.
+  Record counts and identifiers match the expected dataset.
 ```
 
-Phạm vi đo là quyết định của worker trước khi đọc dữ liệu, không phải thời điểm client nhận thông báo.
+A cross-tenant rejection test does not prove happy-path exports avoid mixing data. Include criteria verifying valid export contents.
 
-Với job đã chạy trước khi thu hồi, ví dụ chọn thêm yêu cầu kiểm tra quyền trước khi công bố kết quả. Service tải cũng kiểm tra quyền hiện tại khi mở lượt tải mới. Nếu chính sách đòi hủy ngay cả xử lý đang chạy, cần tiêu chí riêng cho tín hiệu hủy và giới hạn thời gian thực thi.
+### 6.3. AC-EXP-03: permissions revoked in asynchronous flows
 
-Nếu dùng cache quyền, lỗi kết nối nguồn quyền và tuổi cache phải có hành vi xác định. Khi không bảo đảm độ mới theo hợp đồng, worker không tự dùng dữ liệu quá hạn để cho phép.
-
-### 6.4. AC-EXP-04: audit không thể được bảo đảm
+Suppose policy requires permission updates to take effect for new decisions within at most 60 seconds.
 
 ```text
 Given:
-  Một hành động yêu cầu audit bền vững trước khi được chấp nhận.
-  Cơ chế ghi audit bắt buộc không thể xác nhận ghi bền vững.
-  Không còn cơ chế đệm được phê duyệt đáp ứng hợp đồng.
+  P-A created a job while still authorized.
+  The job is queued pending execution.
+  Permission revocation commits at the authoritative source at t0.
 
 When:
-  Hệ thống xử lý hành động đó.
+  The worker checks permissions before reading data at time t >= t0 + 60 seconds.
 
 Then:
-  Không chấp nhận tạo job hoặc công bố kết quả tại điểm được bảo vệ.
-  Trả lỗi vận hành theo hợp đồng.
-  Không báo thành công rồi bỏ mất audit.
-  Có tín hiệu vận hành qua kênh còn khả dụng theo thiết kế.
+  The worker rejects the stale permission.
+  Does not begin reading data for that export.
+  Transitions the job to denied state per contract.
+  Zero downloadable READY results are produced from that job.
 ```
 
-Nếu thiết kế cho phép bộ đệm bền vững, tiêu chí cần nêu dung lượng, giới hạn tồn đọng và hành vi khi đầy. Một lệnh gửi log không lỗi chưa đủ chứng minh đã đáp ứng yêu cầu bền vững.
+Measurement targets the worker's decision before reading data, not when clients receive notifications.
 
-### 6.5. AC-EXP-05: không lộ bí mật qua log và lỗi
+For jobs already running prior to revocation, the example adds a permission check before publishing results. Download services also verify current permissions when opening new downloads. If policy demands canceling mid-flight jobs too, write dedicated criteria for cancel signals and execution bounds.
+
+When using permission caches, define exact behaviors for authority-source connection failures and cache age. When contracted freshness cannot be assured, workers must never rely on stale data to allow.
+
+### 6.4. AC-EXP-04: when audit cannot be guaranteed
 
 ```text
 Given:
-  Request thử nghiệm chứa canary không có quyền thực,
-  đại diện cho token hoặc dữ liệu cần bảo vệ.
-  Các nhánh lỗi xác thực, validation, worker và storage được kích hoạt.
+  An action requires durable audit prior to acceptance.
+  The mandatory audit writer cannot confirm durable persistence.
+  No approved compliant buffer mechanism remains available.
 
 When:
-  Hệ thống xử lý các request và job thử nghiệm.
+  The system processes that action.
 
 Then:
-  Đầu ra lỗi và log thuộc phạm vi không chứa giá trị canary thô.
-  Không ghi toàn bộ request hoặc nội dung file export ngoài chính sách.
-  Audit vẫn có các trường cần thiết đã được phép,
-  như action, kết quả, định danh liên quan và correlation ID.
+  Do not accept job creation or result publication at the protected point.
+  Return an operational error per contract.
+  Never report success and silently drop the audit.
+  Emit an operational signal over an available channel per design.
 ```
 
-Bằng chứng cần kiểm tra nhiều kênh: log ứng dụng, log proxy nếu thuộc phạm vi, telemetry, báo cáo lỗi và artifact chẩn đoán. Không dùng token hoặc dữ liệu khách hàng thật để tạo phép thử rò rỉ.
+If design permits durable buffering, criteria must specify capacity, backlog limits, and full-buffer behavior. Sending a log call without error does not prove durable persistence requirements were met.
 
-## 7. Viết tiêu chí đo được cho thời gian, retry và giới hạn
-
-### 7.1. Thời hạn cần có mốc bắt đầu và điểm cưỡng chế
-
-Tiêu chí “file hết hạn sau 15 phút” còn mơ hồ. Cần xác định:
-
-- Tính từ lúc tạo job, lúc READY hay lần tải đầu tiên?
-- Đo bằng đồng hồ nào?
-- Thời điểm bị kiểm tra là lúc mở lượt tải hay trong suốt stream?
-- Các đường cache hoặc storage trực tiếp có nằm trong phạm vi không?
-
-Ví dụ hợp đồng:
+### 6.5. AC-EXP-05: no secrets leaked in logs or errors
 
 ```text
-readyAt là thời điểm server chuyển job sang READY.
-expiresAt = readyAt + 15 phút.
+Given:
+  Test requests contain unprivileged canaries,
+  representing tokens or protected data.
+  Auth, validation, worker, and storage error branches are triggered.
 
-Mọi quyết định mở lượt tải mới tại t >= expiresAt phải bị từ chối.
-Request bắt đầu ngay trước mốc và tại đúng mốc được kiểm thử riêng.
+When:
+  The system processes test requests and jobs.
+
+Then:
+  In-scope error outputs and logs contain zero raw canary values.
+  Never log full requests or export file contents outside policy.
+  Audits still retain permitted required fields,
+  such as action, outcome, relevant identifiers, and correlation ID.
 ```
 
-Tiêu chí này nói về việc mở lượt tải mới. Nếu cần giới hạn stream đã mở, phải xác định hành vi và điểm kiểm soát tương ứng; không suy ra điều đó từ TTL của job.
+Evidence checks multiple channels: app logs, proxy logs if in scope, telemetry, error reports, and diagnostic artifacts. Never use real tokens or real customer data for leak tests.
 
-Quyền truy cập hết hạn và xóa vật lý là hai yêu cầu cần đo riêng. Thời hạn dọn object, bản sao hoặc backup phải có phạm vi và chính sách của từng lớp lưu trữ.
+## 7. Writing measurable criteria for time, retries, and limits
 
-### 7.2. Idempotency phải gắn với ngữ cảnh
+### 7.1. Expiration needs a start anchor and enforcement point
 
-Ví dụ hợp đồng tạo job:
+"File expires after 15 minutes" is vague. Specify:
 
-- Key được ràng buộc với tenant, principal và loại thao tác.
-- Trong 24 giờ, cùng key và cùng nội dung yêu cầu theo quy tắc chuẩn hóa trả cùng job ID.
-- Cùng key nhưng nội dung khác trả 409 và không tạo job thứ hai.
-- Các request đồng thời cùng key chỉ tạo một job nghiệp vụ được chấp nhận.
-- Retry sau khi client timeout phải tra lại kết quả hoặc dùng cùng key theo hợp đồng.
+- Measured from job creation, READY, or first download?
+- Measured by which clock?
+- Checked when opening a download or throughout streaming?
+- Are caches or direct storage paths in scope?
 
-Không yêu cầu “worker chỉ chạy đúng một lần” nếu hệ thống queue có thể giao lại message. Tiêu chí cần tập trung vào tác động nghiệp vụ: không công bố nhiều kết quả ngoài hợp đồng hoặc tạo thêm job do retry.
+Contract example:
 
-Nếu key hết hạn sau 24 giờ và có thể được dùng lại, hành vi đó phải được ghi rõ. Không mặc định nó bảo đảm chống lặp vô thời hạn.
+```text
+readyAt is the server timestamp when the job transitions to READY.
+expiresAt = readyAt + 15 minutes.
 
-### 7.3. Giới hạn tốc độ phải có đơn vị và quy tắc đếm
+Every decision to open a new download at t >= expiresAt must be denied.
+Requests just before and right at the boundary are tested separately.
+```
 
-Ví dụ:
+This criterion governs opening new downloads. Limiting open streams requires defining matching behaviors and controls rather than inferring from job TTL.
 
-> Với mỗi cặp tenant–principal, không chấp nhận quá 5 job mới trong bất kỳ cửa sổ trượt 60 giây nào. Retry hợp lệ trả lại cùng job không được tính là một job mới.
+Access expiration and physical deletion are separate measurable requirements. Cleanup timelines for objects, replicas, and backups need scope and policies per storage tier.
 
-Tiêu chí kiểm thử cần có:
+### 7.2. Idempotency must bind to context
 
-- Request ngay dưới và tại ngưỡng.
-- Request vượt ngưỡng.
-- Request đồng thời.
-- Sự kiện ngay trước và sau biên cửa sổ.
-- Hành vi khi kho bộ đếm không khả dụng.
-- Kết quả từ chối, ví dụ 429 theo hợp đồng API, và việc không tạo thêm job.
+Example job-creation contract:
 
-Nếu thuật toán thực tế dùng cửa sổ cố định hoặc token bucket, phải đặc tả đúng ngữ nghĩa đó. Không dùng một câu mô tả cửa sổ trượt để nghiệm thu một thuật toán có hành vi khác mà chưa đánh giá.
+- Keys bind to tenant, principal, and operation type.
+- Within 24 hours, identical keys and canonicalized payloads return the same job ID.
+- Identical keys with differing payloads return 409 without creating a second job.
+- Concurrent requests with the same key create at most one accepted business job.
+- Retries after client timeouts query status or reuse the same key per contract.
 
-### 7.4. Ngưỡng thống kê và bất biến cứng
+Never require "worker runs strictly once" if queue infrastructure can redeliver messages. Focus criteria on business effects: never publishing extra out-of-contract results or creating duplicate jobs on retry.
 
-“P95 thời gian phản hồi đạt ngưỡng” là điều kiện thống kê trong một mô hình tải. “Không trả bản ghi của tenant khác” là bất biến bảo mật.
+If keys expire after 24 hours and become reusable, document that behavior explicitly. Never assume perpetual deduplication.
 
-Không dùng một tỷ lệ thành công tổng để che vi phạm cô lập dữ liệu. Tương tự, việc mọi mẫu đo đều đạt giới hạn thời gian chỉ cung cấp bằng chứng cho phạm vi quan sát; cần thiết kế và giám sát tương ứng để duy trì cam kết khi vận hành.
+### 7.3. Rate limits require units and counting rules
 
-## 8. Từ tiêu chí tới kế hoạch kiểm thử
+Example:
 
-Một tiêu chí có thể cần nhiều phép thử ở các tầng khác nhau:
+> Per tenant–principal pair, accept at most 5 new jobs in any sliding 60-second window. Valid retries returning the same job do not count as new jobs.
 
-| Tầng kiểm tra | Điều có thể chứng minh | Ví dụ |
+Test criteria must cover:
+
+- Requests just under and at threshold.
+- Requests exceeding threshold.
+- Concurrent requests.
+- Events just before and after window boundaries.
+- Behavior when counter storage is unavailable.
+- Rejection outcome, e.g., 429 per API contract, creating zero extra jobs.
+
+If actual algorithms use fixed windows or token buckets, specify those exact semantics. Never use a sliding-window description to accept an algorithm behaving differently without evaluation.
+
+### 7.4. Statistical thresholds vs. hard invariants
+
+"P95 response time meets threshold" is a statistical condition under a load model. "Never return another tenant's records" is a hard security invariant.
+
+Never let an aggregate success rate mask data-isolation failures. Likewise, all measured samples passing timing limits gives evidence only for observed scope; design and monitoring remain necessary to sustain commitments in operations.
+
+## 8. From criteria to test plans
+
+One criterion may require multiple tests across layers:
+
+| Test layer | What it can prove | Example |
 | --- | --- | --- |
-| Kiểm tra rule hoặc policy thuần | Quyết định với các tổ hợp điều kiện cụ thể | Role, tenant, trạng thái job và thời hạn |
-| Kiểm thử service | Điểm cưỡng chế và tác động trong nghiệp vụ | Không tạo job khi thiếu quyền |
-| Kiểm thử tích hợp | Liên kết API, worker, storage, audit và cache | Thu hồi quyền khi job đang chờ |
-| Kiểm thử qua API | Hợp đồng quan sát từ bên gọi | Status, body, dữ liệu và URL |
-| Kiểm thử lỗi, thời gian và cạnh tranh | Hành vi khi phụ thuộc lỗi hoặc nhiều thao tác cùng lúc | Audit gián đoạn, retry và expiry |
-| Review thiết kế và cấu hình | Các đường đi không thể hiện đầy đủ trong một ca chạy | Storage không có đường công khai ngoài service |
+| Pure rule or policy check | Decisions on specific condition combos | Roles, tenants, job states, and expirations |
+| Service testing | Enforcement points and business side effects | No job created when lacking permission |
+| Integration testing | Coordination of API, worker, storage, audit, and cache | Revoking permissions while job waits |
+| API testing | External caller-observable contract | Status, body, data, and URLs |
+| Fault, timing, and concurrency testing | Behavior under dependency failure or parallel ops | Interrupted audits, retries, and expiry |
+| Design and config review | Paths not fully visible in a single run | Storage lacks public paths outside service |
 
-Mỗi tầng nên có mục đích rõ ràng. Không cần nhân bản cùng một kiểm tra ở mọi tầng chỉ để tăng số lượng test.
+Each layer should have a clear purpose. Avoid duplicating identical checks across every layer just to inflate test counts.
 
-### 8.1. Thiết kế ma trận chủ thể–tài nguyên–hành động
+### 8.1. Designing subject–resource–action matrices
 
-Đối với phân quyền, có thể kết hợp:
+For authorization, combine:
 
-- Chưa xác thực, hợp lệ, hết hạn, bị thu hồi.
-- Cùng tenant, tenant khác, không có membership.
-- Có role, thiếu role, role bị thay.
-- Tài nguyên tồn tại, không tồn tại, đã xóa, hết hạn.
-- Thao tác tạo, xem trạng thái, tải, hủy.
-- API trực tiếp, worker, đường storage liên quan.
+- Unauthenticated, valid, expired, revoked.
+- Same tenant, other tenant, no membership.
+- Has role, lacks role, role altered.
+- Resource exists, nonexistent, deleted, expired.
+- Create, status check, download, cancel actions.
+- Direct API, worker, relevant storage paths.
 
-Chọn các lớp tương đương và trường hợp biên dựa trên rủi ro. Không tuyên bố kiểm tra toàn bộ không gian trạng thái chỉ vì mỗi role có một ca thử.
+Select equivalence classes and edge cases by risk. Never claim full state-space coverage simply because each role got one case.
 
-### 8.2. Dữ liệu thử phải tạo được phân biệt
+### 8.2. Test data must enable discrimination
 
-Dữ liệu nên có các bản ghi và trường được gắn nhãn theo tenant, quyền và độ nhạy. Nếu cả hai tenant đều có dữ liệu giống nhau, một phép thử có thể không phát hiện trộn dữ liệu.
+Data should carry fields and records tagged by tenant, permission, and sensitivity. If both tenants share identical records, a test may miss data mixing.
 
-Với audit, cần kiểm tra cả sự kiện bắt buộc có mặt và dữ liệu bị cấm không xuất hiện. Với job bất đồng bộ, cần quan sát trạng thái, nội dung object và các event liên quan.
+For audits, check both presence of mandatory events and absence of prohibited fields. For async jobs, observe states, object contents, and emitted events.
 
-### 8.3. Kiểm tra sức mạnh của phép thử
+### 8.3. Testing test strength
 
-Trong môi trường thử được kiểm soát, có thể dùng một cấu hình hoặc biến thể cố ý vi phạm tiêu chí để xác nhận phép thử thật sự thất bại.
+In controlled test environments, use a config or variant intentionally violating a criterion to verify the test genuinely fails.
 
-Ví dụ, nếu kiểm thử cô lập tenant vẫn đạt khi điểm kiểm soát bị vô hiệu hóa trong fixture thử nghiệm, bằng chứng chưa đủ mạnh.
+For example, if tenant-isolation tests still pass when the check is disabled in a test fixture, the evidence is too weak.
 
-Mục tiêu là kiểm tra khả năng phát hiện vi phạm, không tạo một phép thử chỉ lặp lại điều kiện nội bộ của implementation.
+The goal is verifying violation-detection capability, not writing tests coupled to internal implementation wiring.
 
-## 9. Quản lý bằng chứng và trạng thái nghiệm thu
+## 9. Managing evidence and acceptance statuses
 
-### 9.1. Bằng chứng phải gắn với đối tượng được xét
+### 9.1. Evidence must bind to the target under review
 
-Cần lưu các định danh phù hợp:
+Record appropriate identifiers:
 
-- Tiêu chí và phiên bản đặc tả.
-- Candidate source và artifact được kiểm tra.
-- Phiên bản policy, cấu hình và các phụ thuộc có ảnh hưởng.
-- Môi trường, dữ liệu thử, cách chạy và thời điểm.
-- Kết quả, log hoặc artifact quan sát cần thiết.
-- Người hoặc cơ chế đưa ra kết luận.
+- Criteria and specification version.
+- Inspected source candidate and artifact.
+- Policy version, configuration, and influencing dependencies.
+- Environment, test data, execution method, and timestamp.
+- Required outcomes, logs, or observed artifacts.
+- Person or mechanism issuing the conclusion.
 
-Một báo cáo của candidate A không tự chứng minh candidate B đã đáp ứng tiêu chí. Thay đổi source, cấu hình, quyền hoặc đường triển khai có thể làm bằng chứng cũ mất liên quan.
+A report for candidate A does not prove candidate B satisfies criteria. Edits to source, configs, permissions, or deployment paths can invalidate prior evidence.
 
-### 9.2. Tách kết quả test khỏi quyết định
+### 9.2. Separating test results from decisions
 
-Một mô hình minh họa:
+Illustrative model:
 
 ```text
 testExecution:
@@ -400,149 +400,149 @@ releaseDecision:
   READY | NOT_READY | NEEDS_EVIDENCE | READY_WITH_EXCEPTION
 ```
 
-Một test PASSED không tự làm tiêu chí VERIFIED nếu còn đường bắt buộc chưa kiểm tra.
+A PASSED test does not make a criterion VERIFIED if mandatory paths remain untested.
 
-NOT_APPLICABLE cần có căn cứ về phạm vi, không phải cách thay thế cho việc chưa làm test. INCONCLUSIVE không được đổi thành VERIFIED chỉ vì chưa có bằng chứng thất bại.
+NOT_APPLICABLE requires scope justification, never substituting for unexecuted tests. INCONCLUSIVE must never flip to VERIFIED just because no failure evidence appeared.
 
-Ngoại lệ rủi ro là một quyết định riêng. Nếu tiêu chí đang VIOLATED nhưng ngoại lệ hợp lệ cho phép phát hành, phải giữ rõ kết luận thực tế và ghi READY_WITH_EXCEPTION theo policy.
+Risk exceptions are separate decisions. If a criterion is VIOLATED yet a valid exception permits release, preserve the true assessment and record READY_WITH_EXCEPTION per policy.
 
-### 9.3. Đo độ bao phủ theo tiêu chí
+### 9.3. Measuring coverage by criteria
 
-Có thể theo dõi:
+Track:
 
 ```text
-Độ bao phủ xác minh =
-  Số tiêu chí áp dụng đã VERIFIED
-  / Tổng số tiêu chí áp dụng trong phạm vi
+Verification coverage =
+  Count of applicable VERIFIED criteria
+  / Total applicable criteria in scope
 ```
 
-Cần báo kèm:
+Report alongside:
 
-- Tiêu chí chưa kiểm tra hoặc chưa đủ bằng chứng.
-- Tiêu chí vi phạm.
-- Tiêu chí có ngoại lệ.
-- Tiêu chí không áp dụng cùng lý do.
-- Các khoảng trống về môi trường hoặc đường truy cập.
+- Criteria untested or lacking sufficient evidence.
+- Violated criteria.
+- Exempted criteria.
+- Non-applicable criteria with rationale.
+- Environment or access-path gaps.
 
-Không chỉ báo tỷ lệ test đạt. Một nghìn test chức năng đạt không bù được việc thiếu một tiêu chí cô lập tenant bắt buộc.
+Never report only test pass rates. A thousand passing functional tests do not compensate for missing one mandatory tenant-isolation criterion.
 
-## 10. Điều kiện chặn phát hành và ngoại lệ
+## 10. Release blocking conditions and exceptions
 
-Một policy minh họa:
+An illustrative policy:
 
-| Tình trạng | Quyết định |
+| Condition | Decision |
 | --- | --- |
-| Mọi tiêu chí bắt buộc áp dụng đều VERIFIED, bằng chứng còn phù hợp | READY |
-| Có vi phạm tiêu chí thuộc nhóm không được miễn | NOT_READY |
-| Có tiêu chí bắt buộc chưa đủ bằng chứng | NEEDS_EVIDENCE |
-| Có ngoại lệ hợp lệ cho điều kiện được phép miễn | READY_WITH_EXCEPTION |
-| Ngoại lệ hết hạn, sai candidate hoặc sai môi trường | Không áp dụng ngoại lệ; đánh giá theo trạng thái thực tế |
+| All applicable mandatory criteria VERIFIED with valid evidence | READY |
+| Any non-exemptible criterion violated | NOT_READY |
+| Any mandatory criterion lacking sufficient evidence | NEEDS_EVIDENCE |
+| Valid exception for an exemptible condition | READY_WITH_EXCEPTION |
+| Expired, wrong-candidate, or wrong-environment exception | Exception inapplicable; evaluate against true status |
 
-Nhóm tiêu chí không được miễn cần được xác định theo chính sách của tổ chức và rủi ro sản phẩm. Không để công cụ tự suy ra thẩm quyền chấp nhận rủi ro chỉ từ một nhãn ticket.
+Non-exemptible criteria tiers must be defined by organizational policy and product risk. Never let tools infer risk-acceptance authority solely from a ticket label.
 
-Hồ sơ ngoại lệ tối thiểu cần nêu:
+Minimum exception records state:
 
-- Tiêu chí và yêu cầu liên quan.
-- Vi phạm hoặc phần bằng chứng còn thiếu.
-- Candidate, môi trường và thời hạn áp dụng.
-- Rủi ro còn lại và biện pháp bù.
-- Chủ sở hữu khắc phục và người có thẩm quyền chấp nhận.
-- Điều kiện đánh giá lại và kế hoạch kết thúc.
+- Related criteria and requirements.
+- Violation or missing evidence slice.
+- Candidate, environment, and active duration.
+- Residual risk and compensating controls.
+- Remediation owner and approving authority.
+- Re-evaluation triggers and exit plan.
 
-Không sửa tiêu chí sau khi test thất bại chỉ để biến kết quả thành đạt. Nếu yêu cầu ban đầu không phù hợp, cần quyết định thay đổi có căn cứ, cập nhật mô hình rủi ro và lưu lịch sử.
+Never edit criteria after test failures just to turn results green. If original requirements were unsuitable, make justified change decisions, update risk models, and preserve history.
 
-Việc thắt chặt hoặc điều chỉnh tiêu chí là một phần của quản lý yêu cầu. Nó phải thể hiện rõ tác động tới thiết kế, kiểm thử và các bản phát hành liên quan.
+Tightening or adjusting criteria is part of requirements management. It must reflect impacts on design, testing, and affected releases.
 
-## 11. Bộ tiêu chí rút gọn và chuỗi truy vết
+## 11. Compact criterion set and traceability chain
 
-Ví dụ bảng theo dõi cho tính năng export:
+Example tracking table for the export feature:
 
-| ID | Tiêu chí | Rủi ro | Điểm cưỡng chế | Bằng chứng chính |
+| ID | Criterion | Risk | Enforcement point | Primary evidence |
 | --- | --- | --- | --- | --- |
-| AC-EXP-01 | Không truy cập kết quả chéo tenant | R-EXP-01 | API và service tải | Matrix quyền, phản hồi và không có dữ liệu/URL sử dụng được |
-| AC-EXP-02 | Kết quả chỉ chứa tập dữ liệu được phép | R-EXP-01 | Query và bộ tạo export | Đối chiếu nội dung với dataset phân loại |
-| AC-EXP-03 | Quyền bị thu hồi có hiệu lực ở các điểm đã đặc tả | R-EXP-02 | Worker, bước công bố và tải | Test cache, thời gian và job chờ |
-| AC-EXP-04 | Không chấp nhận hành động cần audit khi không bảo đảm audit | R-EXP-03 | Cổng tạo job và công bố | Fault injection và trạng thái nghiệp vụ |
-| AC-EXP-05 | Không lộ bí mật qua đầu ra chẩn đoán | R-EXP-06 | Logger và error handler | Canary, log và schema đầu ra |
-| AC-EXP-06 | Retry cùng ngữ cảnh không tạo thêm job | R-EXP-04 | API và quản lý idempotency | Test đồng thời, timeout và xung đột payload |
-| AC-EXP-07 | Giới hạn tạo job áp dụng đúng hợp đồng | R-EXP-04 | Bộ đếm và quyết định nhận job | Test biên cửa sổ, cạnh tranh và lỗi bộ đếm |
-| AC-EXP-08 | Không mở lượt tải mới sau expiresAt | R-EXP-05 | Service tải và đường storage | Test trước, tại và sau mốc, gồm đường thay thế |
+| AC-EXP-01 | No cross-tenant access to results | R-EXP-01 | API and download service | Permission matrix, responses, and zero usable data/URLs |
+| AC-EXP-02 | Results hold only authorized dataset | R-EXP-01 | Query and export builder | File contents reconciled against classified dataset |
+| AC-EXP-03 | Revoked permissions apply at specified points | R-EXP-02 | Worker, publish step, and download | Cache, timing, and pending-job tests |
+| AC-EXP-04 | Reject auditable actions when audit cannot be guaranteed | R-EXP-03 | Job creation gate and publication | Fault injection and business state |
+| AC-EXP-05 | Zero secrets leaked via diagnostic outputs | R-EXP-06 | Loggers and error handlers | Canaries, logs, and output schemas |
+| AC-EXP-06 | Same-context retries create no extra jobs | R-EXP-04 | API and idempotency manager | Concurrency, timeout, and payload-conflict tests |
+| AC-EXP-07 | Job creation caps apply per contract | R-EXP-04 | Counters and job acceptance decision | Window-boundary, race, and counter-failure tests |
+| AC-EXP-08 | No new downloads opened past expiresAt | R-EXP-05 | Download service and storage paths | Pre-, at-, and post-boundary tests, including alternate paths |
 
-Chuỗi truy vết tham khảo:
+Reference traceability chain:
 
 ```mermaid
 flowchart LR
-    R[Rủi ro] --> Q[Yêu cầu bảo mật]
-    Q --> A[Tiêu chí nghiệm thu]
-    A --> T[Ca kiểm thử và review]
-    T --> E[Bằng chứng theo candidate]
-    E --> D[Quyết định phát hành]
-    D --> O[Giám sát và tái đánh giá]
+    R[Risk] --> Q[Security requirements]
+    Q --> A[Acceptance criteria]
+    A --> T[Test cases and reviews]
+    T --> E[Candidate-bound evidence]
+    E --> D[Release decision]
+    D --> O[Monitoring and re-evaluation]
 ```
 
-Nếu một tiêu chí chưa có điểm cưỡng chế trong thiết kế, cần xử lý khoảng trống đó trước khi coi việc bổ sung test là đủ.
+If a criterion lacks an architectural enforcement point, address that design gap before assuming adding tests suffices.
 
-Nếu một test không liên kết được với tiêu chí, nó vẫn có thể có giá trị khác, nhưng không nên dùng số lượng test đó để chứng minh một yêu cầu bảo mật đã hoàn tất.
+If a test links to no criterion, it may still hold other value, yet its count cannot prove a security requirement is complete.
 
-## 12. Ma trận kiểm tra chất lượng đặc tả
+## 12. Specification quality check matrix
 
-| Tình huống | Điều cần quan sát | Kết luận kỳ vọng |
+| Scenario | What to observe | Expected conclusion |
 | --- | --- | --- |
-| Thiếu hoặc sai credential | API, job và dữ liệu trả về | Không chấp nhận hành động được bảo vệ |
-| Principal đúng tenant nhưng thiếu quyền | Quyết định và tác động | Từ chối theo hợp đồng, không tạo job |
-| Đổi tenant hoặc job ID | Body, object, URL và audit | Không có dữ liệu chéo tenant |
-| Export hợp lệ với dữ liệu nhiều tenant | Nội dung file | Chỉ có bản ghi và trường được phép |
-| Quyền bị thu hồi khi job chờ | Thời điểm kiểm tra và dữ liệu đọc | Áp dụng mốc hiệu lực đã chọn |
-| Cache quyền quá hạn hoặc nguồn quyền lỗi | Quyết định tại worker/tải | Không cho phép bằng dữ liệu ngoài hợp đồng |
-| Audit không xác nhận được ghi bền vững | Trạng thái tạo/công bố và lỗi | Không báo thành công trái yêu cầu |
-| Hai request cùng key chạy đồng thời | Job ID và tác động nghiệp vụ | Một job được chấp nhận theo hợp đồng |
-| Cùng key nhưng payload khác | Phản hồi và số job | Xung đột, không tạo thêm job |
-| Client timeout sau khi gửi request | Tra cứu trạng thái và retry | Không suy ra chưa có tác động chỉ từ timeout |
-| Vượt ngưỡng tạo job | Quyết định và bộ đếm | Từ chối đúng phạm vi, không tạo job vượt hợp đồng |
-| Tải ngay trước và tại expiresAt | Đồng hồ và điểm mở lượt tải | Đúng điều kiện biên |
-| Dùng đường storage hoặc cache thay thế | Quyền và dữ liệu | Không vượt thời hạn hoặc phân quyền |
-| Gây lỗi ở các tầng | Log, telemetry và output lỗi | Không phát tán canary đại diện bí mật |
-| Một test bị skip hoặc môi trường lỗi | Báo cáo nghiệm thu | Không tự kết luận VERIFIED |
-| Candidate đổi sau khi có bằng chứng | Revision, artifact và cấu hình | Đánh giá lại phần liên quan |
-| Ngoại lệ hết hạn | Gate và lý do quyết định | Không dùng lại ngoại lệ để vượt policy |
-| Khôi phục hoặc rollback bản cũ | Policy, quyền và kiểm soát hiện tại | Không dùng quyết định lịch sử vô điều kiện |
+| Missing or invalid credentials | API, jobs, and returned data | Protected actions rejected |
+| Same-tenant principal lacking permission | Decisions and side effects | Denied per contract, creates zero jobs |
+| Swapped tenant or job ID | Body, object, URL, and audit | Zero cross-tenant data |
+| Valid export with multi-tenant dataset | File contents | Only permitted records and fields |
+| Permissions revoked while job waits | Check timestamps and data read | Selected effective deadline enforced |
+| Stale permission cache or authority error | Decisions at worker/download | Never permits using out-of-contract data |
+| Audit cannot confirm durable persistence | Creation/publish state and errors | Never reports success against requirement |
+| Two concurrent requests with identical key | Job ID and business side effects | One job accepted per contract |
+| Identical key with different payload | Response and job count | Conflict; creates no extra job |
+| Client times out after sending request | Status lookup and retry | Never assumes zero impact from timeout alone |
+| Job creation threshold exceeded | Decisions and counters | Denied within scope, no excess jobs |
+| Download right before and at expiresAt | Clock and download-opening point | Accurate boundary handling |
+| Alternate storage or cache paths used | Permissions and data | Never bypasses expiration or authorization |
+| Errors induced across layers | Logs, telemetry, and error outputs | Zero leakage of secret-representing canaries |
+| Skipped test or broken environment | Acceptance report | Never auto-concludes VERIFIED |
+| Candidate altered after evidence | Revision, artifact, and config | Re-evaluate affected scope |
+| Expired exception | Gate and decision rationale | Cannot reuse exception to bypass policy |
+| Restore or rollback of older build | Policy, permissions, and active controls | Historical decisions do not apply unconditionally |
 
-Ma trận giúp phát hiện các nhánh bị bỏ sót trước khi viết test chi tiết. Nó cũng chỉ ra những quan sát ngoài status code cần được chuẩn bị.
+This matrix uncovers missed branches before writing detailed tests. It also highlights observations needed beyond status codes.
 
-Đối với tiêu chí vận hành như phục hồi hoặc thay khóa, cần có diễn tập phù hợp với môi trường và phạm vi được phép. Một mô tả quy trình chưa chứng minh đội ngũ có thể đáp ứng thời hạn khi thực hiện.
+For operational criteria like recovery or key rotation, conduct drills fitting permitted environments and scopes. Process descriptions alone do not prove teams can meet deadlines under execution.
 
-## 13. Lỗi thường gặp khi viết tiêu chí
+## 13. Common mistakes when writing criteria
 
-| Cách viết hoặc cách dùng còn yếu | Cách hoàn thiện |
+| Weak phrasing or practice | How to strengthen |
 | --- | --- |
-| “Tính năng phải an toàn” | Nêu tài sản, rủi ro, hành động và kết quả quan sát |
-| “Chỉ người có quyền được truy cập” | Xác định chủ thể, tài nguyên, tenant, hành động và trạng thái quyền |
-| Chỉ có happy path | Thêm từ chối, lỗi phụ thuộc, thay đổi quyền và điều kiện biên |
-| Chỉ kiểm tra status code | Kiểm tra dữ liệu, job, object, event và audit liên quan |
-| “Có log đầy đủ” | Xác định sự kiện, trường bắt buộc, dữ liệu bị cấm và độ bền vững |
-| “Thu hồi ngay lập tức” | Chọn mốc thời gian, nguồn sự kiện và điểm cưỡng chế có thể đo |
-| “Retry không được lặp” | Nêu đơn vị tác động, ngữ cảnh key, thời hạn và hành vi đồng thời |
-| “Xóa sau 15 phút” | Phân biệt hết quyền tải, dọn object và phạm vi bản sao/backup |
-| “Đã chạy công cụ bảo mật” | Nối kết quả công cụ với yêu cầu cụ thể và kiểm tra khoảng trống |
-| Test skip được tính đạt | Giữ NOT_RUN hoặc INCONCLUSIVE và áp gate tương ứng |
-| Ngoại lệ được ghi như đã đạt | Giữ kết luận thực tế và hiển thị quyết định có ngoại lệ |
-| Sửa câu chữ sau khi thất bại mà không có căn cứ | Quản lý thay đổi yêu cầu, rủi ro và lịch sử quyết định |
-| Dùng báo cáo của candidate cũ | Ràng buộc bằng chứng với đúng revision, artifact và cấu hình |
+| "Feature must be secure" | State assets, risks, actions, and observable outcomes |
+| "Only authorized users may access" | Specify subject, resource, tenant, action, and permission state |
+| Happy paths only | Add denials, dependency errors, permission changes, and boundary cases |
+| Checking status codes only | Check data, jobs, objects, events, and related audits |
+| "Comprehensive logging" | Specify events, required fields, forbidden data, and durability |
+| "Immediate revocation" | Choose measurable time bounds, event sources, and enforcement points |
+| "Retries must not duplicate" | Specify effect unit, key context, lifetime, and concurrency behavior |
+| "Deleted after 15 minutes" | Separate download access expiry, object cleanup, and replica/backup scope |
+| "Security tools ran" | Link tool results to specific criteria and examine gaps |
+| Skipped tests counted as passing | Keep NOT_RUN or INCONCLUSIVE and apply corresponding gates |
+| Exceptions recorded as passed | Keep true outcomes and display decisions with exceptions |
+| Editing wording post-failure without basis | Govern requirement changes, risks, and decision history |
+| Reusing old candidate reports | Bind evidence to exact revision, artifact, and configuration |
 
-Không phải mọi tiêu chí đều cần một con số. Với một bất biến như không trả dữ liệu chéo tenant, điều cần chính xác là phạm vi và kết quả bị cấm. Với thời gian hoặc giới hạn tài nguyên, con số chỉ có ý nghĩa khi đơn vị, mốc và cách đo được xác định.
+Not every criterion needs a number. For an invariant like zero cross-tenant data leakage, precision lies in scope and prohibited outcomes. For durations or resource caps, numbers carry meaning only when units, anchors, and measurement methods are defined.
 
-## 14. Duy trì tiêu chí trong vòng đời phát triển
+## 14. Maintaining criteria across the development lifecycle
 
-Khi phân tích yêu cầu, đội sản phẩm và bảo mật chuyển rủi ro thành thuộc tính bắt buộc. Trong thiết kế, đội kỹ thuật xác định các điểm cưỡng chế và hành vi lỗi. Khi triển khai, người phát triển và kiểm thử dùng cùng hợp đồng để tạo mã và bằng chứng. Trước phát hành, người có trách nhiệm đánh giá kết quả, phần chưa đủ và ngoại lệ.
+During requirements analysis, product and security teams convert risks into mandatory properties. During design, engineering defines enforcement points and failure behaviors. During implementation, developers and testers share one contract to build code and evidence. Prior to release, accountable roles review outcomes, gaps, and exceptions.
 
-Sau phát hành, một thay đổi về quyền, cache, worker, storage hoặc mô hình triển khai có thể làm tiêu chí cũ chưa còn đủ. Sự cố và phát hiện mới cần được chuyển thành tiêu chí hoặc phép thử hồi quy có phạm vi rõ.
+Post-release, shifts in permissions, caches, workers, storage, or deployment models can render old criteria incomplete. Incidents and new findings should feed back into scoped criteria or regression tests.
 
-Các nhóm yêu cầu khác cũng áp dụng cùng phương pháp:
+Other requirement groups follow the same approach:
 
-- Xác thực: khi nào credential được chấp nhận, từ chối hoặc thu hồi.
-- Phân quyền: ai được tác động tới tài nguyên nào và tại điểm nào.
-- Dữ liệu: dữ liệu nào được trả, lưu, chuyển hoặc xóa trong phạm vi nào.
-- Logging: sự kiện nào phải có và dữ liệu nào không được ghi.
-- Phục hồi: trạng thái bảo mật nào phải được duy trì sau restore hoặc rollback.
+- Authentication: when credentials are accepted, rejected, or revoked.
+- Authorization: who may affect which resources and at which points.
+- Data: which data is returned, stored, transmitted, or deleted within which scope.
+- Logging: which events must exist and which data must not be recorded.
+- Recovery: which security states must hold after restore or rollback.
 
-Một bộ security acceptance criteria đủ rõ tạo được thỏa thuận chung giữa phát triển, kiểm thử, bảo mật và vận hành. Mỗi quyết định nghiệm thu phải nối được mục tiêu bảo vệ với điều kiện quan sát, bằng chứng cụ thể và rủi ro còn lại của đúng candidate được xét.
+Clear security acceptance criteria establish shared agreement across development, testing, security, and operations. Every acceptance decision must connect protection goals to observable conditions, concrete evidence, and residual risks for the exact candidate under review.

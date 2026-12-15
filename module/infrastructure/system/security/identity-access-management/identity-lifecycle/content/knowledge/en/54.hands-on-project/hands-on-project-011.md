@@ -1,39 +1,39 @@
-# Dự án thực hành: Viết runbook IAM
+# Hands-on Project: Writing an IAM Runbook
 
-## 1. Bối cảnh và sản phẩm cần bàn giao
+## 1. Context and Deliverables
 
-**Runbook IAM** là tài liệu thao tác vận hành có thể thực hiện lặp lại, giúp nhóm phụ trách danh tính xử lý sự kiện **Joiner–Mover–Leaver (JML)**, sự cố cấp/thu hồi quyền, yêu cầu khẩn cấp và đối soát trạng thái. Một runbook tốt phải trả lời: **khi nào kích hoạt, ai được làm, kiểm tra điều kiện gì, thực hiện bước nào, xác minh bằng chứng gì, xử lý lỗi ra sao và khi nào được đóng yêu cầu**.
+An **IAM runbook** is a repeatable operational procedure enabling identity teams to handle **Joiner–Mover–Leaver (JML)** events, grant/revocation failures, emergency requests, and state reconciliation. A strong runbook answers: **when to trigger, who is authorized, what preconditions to check, what steps to run, what evidence verifies success, how to handle failures, and when a request may close**.
 
-Đây là dự án thực hành trong module `SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE`. Hệ thống giả lập tích hợp HRIS, bộ điều phối IAM, Identity Provider (IdP), SSO, SCIM, chính sách RBAC/ABAC, ứng dụng đích, tài khoản dịch vụ và hệ thống audit. Mục đích không phải viết hướng dẫn bấm nút cho một sản phẩm cụ thể mà là thiết kế **runbook an toàn, có thể kiểm thử, có trách nhiệm rõ ràng**, đặc biệt giảm quyền truy cập tồn dư khi nhân sự thay đổi vai trò hoặc rời tổ chức.
+This is a hands-on project in module `SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE`. The simulated environment integrates HRIS, an IAM orchestrator, Identity Provider (IdP), SSO, SCIM, RBAC/ABAC policies, target applications, service accounts, and an auditing system. The goal is not writing button-click guides for one vendor product, but designing **safe, testable, accountable runbooks**—especially to eliminate residual access when staff change roles or depart.
 
-**Đầu ra tối thiểu cần nộp**:
+**Minimum deliverables to submit**:
 
-1. Một runbook vận hành chính gồm phiên bản, owner, phạm vi, điều kiện kích hoạt, bước triển khai, điểm dừng, đường escalation và rollback/compensation.
-2. Ba thủ tục JML: tạo quyền cho Joiner, cập nhật quyền cho Mover, thu hồi quyền cho Leaver.
-3. Một thủ tục xử lý lỗi SCIM/IdP và một thủ tục emergency disable.
-4. Bảng kiểm tra kết quả ở IdP và ứng dụng đích, không chỉ trạng thái workflow.
-5. Ma trận RACI, ma trận test case, mẫu audit evidence và báo cáo diễn tập.
+1. A master operations runbook containing version, owner, scope, triggers, execution steps, stop points, escalation paths, and rollback/compensation.
+2. Three JML procedures: provisioning Joiner access, updating Mover access, and revoking Leaver access.
+3. One SCIM/IdP failure-handling procedure and one emergency disable procedure.
+4. A verification table checking outcomes at the IdP and target apps, not merely workflow state.
+5. A RACI matrix, test case matrix, audit evidence template, and drill report.
 
-Đây là bài thực hành với dữ liệu giả; mọi yêu cầu sửa quyền trên hệ thống sản xuất phải theo quy trình phê duyệt và phân quyền thực tế.
+This exercise uses dummy data; any permission changes in real production systems must follow real approval and authorization processes.
 
-## 2. Tình huống giả lập
+## 2. Simulated Scenario
 
-Tổ chức giả định **Northwind Labs** có khoảng 500 nhân sự, một HRIS làm nguồn dữ liệu chuẩn, một IdP dùng SSO/MFA, ứng dụng CRM qua SCIM, ứng dụng Finance qua API riêng và một bot triển khai CI/CD.
+Hypothetical organization **Northwind Labs** has around 500 staff, an authoritative HRIS, an IdP for SSO/MFA, a CRM app via SCIM, a Finance app via proprietary API, and a CI/CD deployment bot.
 
-Chính sách giả lập:
+Simulated policies:
 
-| Đối tượng | Điều kiện | Quyền được phép |
+| Subject | Condition | Permitted Access |
 |---|---|---|
-| Sales VN | Active, phòng Sales, vùng VN | Đọc CRM VN; không xuất toàn bộ dữ liệu |
-| Finance | Active, thuộc Finance, được duyệt | Xem báo cáo Finance; không giữ quyền Sales không cần thiết |
-| Admin tạm thời | Phê duyệt riêng, có thời hạn | Quyền đúng phạm vi; hết hạn phải thu hồi |
-| Contractor | Hợp đồng còn hiệu lực | Chỉ quyền dự án được duyệt |
-| Leaver | Đã đến thời điểm chấm dứt | Không còn quyền truy cập tương tác; session/token theo SLA |
-| Bot CI/CD | Có owner và mục đích rõ ràng | Quyền máy tối thiểu, quản lý credential riêng |
+| Sales VN | Active, Sales dept, VN region | Read VN CRM; no full data export |
+| Finance | Active, Finance dept, approved | View Finance reports; do not retain unneeded Sales rights |
+| Temporary Admin | Separate approval, time-bound | Strictly scoped rights; must revoke upon expiry |
+| Contractor | Active contract | Approved project access only |
+| Leaver | Termination effective time reached | Zero interactive access; sessions/tokens per SLA |
+| CI/CD Bot | Explicit owner and purpose | Least-privilege machine access, separate credential management |
 
-Những role, ngày hiệu lực và SLA trong bài là **giả định để luyện tập**, không phải chính sách chuẩn cho doanh nghiệp khác.
+Roles, effective dates, and SLAs in this exercise are **lab assumptions for practice**, not standard policy for other enterprises.
 
-Các sự kiện mẫu:
+Sample events:
 
 ~~~yaml
 events:
@@ -59,28 +59,28 @@ events:
     effectiveAt: "2026-12-04T18:00:00+07:00"
 ~~~
 
-Không dùng email/tên hiển thị làm khóa liên kết duy nhất; nên dùng `personId` hoặc ID nguồn ổn định. Các mốc thời gian phải có timezone và được đối chiếu với đồng hồ nhất quán.
+Do not use email or display name as the sole join key; use `personId` or a stable source ID. Timestamps must carry timezones and be evaluated against a consistent clock.
 
-## 3. Cấu trúc chuẩn của một runbook
+## 3. Standard Structure of a Runbook
 
-Mỗi runbook phải chứa metadata và các phần sau:
+Every runbook must contain metadata and the following sections:
 
-| Trường | Nội dung bắt buộc |
+| Field | Required Content |
 |---|---|
-| `runbookId`, `version` | Mã định danh và phiên bản tài liệu |
-| `owner`, `reviewer` | Nhóm chịu trách nhiệm và người duyệt nội dung |
-| `scope` | Ứng dụng, danh tính, môi trường nằm trong phạm vi |
-| `trigger` | Event HRIS, cảnh báo, ticket hoặc lệnh khẩn cấp hợp lệ |
-| `prerequisites` | Xác minh danh tính, thẩm quyền, policy, phê duyệt, kết nối |
-| `safetyChecks` | Điểm kiểm tra tránh thao tác sai người, sai quyền, sai hệ thống |
-| `procedure` | Bước thực thi cụ thể, đầu vào và kết quả từng bước |
-| `verification` | Readback, thử truy cập ALLOW/DENY, SLA |
-| `failureHandling` | Retry, cảnh báo, escalation, compensation |
-| `evidence` | Correlation ID, event ID, audit, timestamp, kết quả |
-| `closureCriteria` | Điều kiện PASS và người xác nhận |
-| `reviewCycle` | Ngày rà soát lại tài liệu sau thay đổi hệ thống |
+| `runbookId`, `version` | Document identifier and revision |
+| `owner`, `reviewer` | Accountable team and content reviewer |
+| `scope` | In-scope applications, identities, and environments |
+| `trigger` | Valid HRIS event, alert, ticket, or emergency order |
+| `prerequisites` | Identity verification, authority, policy, approvals, connectivity |
+| `safetyChecks` | Checkpoints preventing acting on wrong person, rights, or system |
+| `procedure` | Concrete execution steps, inputs, and per-step outputs |
+| `verification` | Readback, ALLOW/DENY access checks, SLAs |
+| `failureHandling` | Retries, alerts, escalation, compensation |
+| `evidence` | Correlation ID, event ID, audit trail, timestamps, outcomes |
+| `closureCriteria` | PASS criteria and sign-off owner |
+| `reviewCycle` | Next review date or triggers after system changes |
 
-### Mẫu đầu runbook
+### Runbook Header Template
 
 ~~~yaml
 runbookId: IAM-JML-OPERATIONS
@@ -103,54 +103,54 @@ requiredEvidence:
   - observedAccess
 ~~~
 
-Đừng ghi token, mật khẩu hoặc private key trực tiếp trong runbook hay ticket; chỉ ghi tham chiếu tới secret manager và bằng chứng không chứa bí mật.
+Never put tokens, passwords, or private keys directly in runbooks or tickets; record only secret manager references and non-secret evidence.
 
-## 4. Xây dựng ma trận trách nhiệm RACI
+## 4. Building the RACI Responsibility Matrix
 
-Một thủ tục chỉ an toàn khi xác định ai có quyền yêu cầu, phê duyệt, thực hiện và xác minh.
+A procedure is safe only when it defines who may request, approve, execute, and verify.
 
-| Công việc | HR | Manager | IAM Ops | App Owner | Security |
+| Task | HR | Manager | IAM Ops | App Owner | Security |
 |---|---|---|---|---|---|
-| Xác nhận Joiner/Leaver | A/R | C | I | I | I |
-| Phê duyệt quyền nghiệp vụ | C | A/R | C | C | C |
-| Thực thi provisioning | I | I | A/R | C | C |
-| Xác nhận quyền ứng dụng | I | C | R | A/R | C |
-| Quyền đặc biệt / SoD exception | I | C | R | C | A |
+| Confirm Joiner/Leaver | A/R | C | I | I | I |
+| Approve business permissions | C | A/R | C | C | C |
+| Execute provisioning | I | I | A/R | C | C |
+| Verify app permissions | I | C | R | A/R | C |
+| Privileged access / SoD exception | I | C | R | C | A |
 | Emergency disable | C | I | R | C | A |
-| Đối soát quyền tồn dư | I | C | R | A/R | C |
+| Reconcile residual access | I | C | R | A/R | C |
 
-R = Responsible, A = Accountable, C = Consulted, I = Informed. Đây là ma trận gợi ý cho lab, cần điều chỉnh theo cơ cấu tổ chức. Người thực hiện không mặc nhiên có quyền tự phê duyệt ngoại lệ của mình.
+R = Responsible, A = Accountable, C = Consulted, I = Informed. This is a suggested lab matrix to adapt to your organization. Operators never have default authority to self-approve their own exceptions.
 
-## 5. Runbook Joiner: tạo identity và cấp quyền
+## 5. Joiner Runbook: Creating Identity and Granting Access
 
-**Trigger:** có sự kiện nguồn hợp lệ cho nhân sự mới, được xác minh, đã tới ngày hiệu lực và có phê duyệt bắt buộc.
+**Trigger:** valid source event for a new hire, verified, effective date reached, with mandatory approvals.
 
-### Trước khi thao tác
+### Before Execution
 
-1. Xác minh event ID, person ID, hợp đồng, trạng thái HR, `effectiveAt`, phiên bản sự kiện.
-2. Tra cứu tài khoản hiện hữu theo khóa ổn định để tránh duplicate nếu email thay đổi.
-3. Tính entitlement theo RBAC/ABAC; kiểm tra least privilege và xung đột SoD.
-4. Kiểm tra approval của role nhạy cảm và expiry nếu có.
-5. Ghi correlation ID, policy version và danh sách target.
+1. Verify event ID, person ID, contract, HR status, `effectiveAt`, and event version.
+2. Query existing accounts by stable key to prevent duplicates if email changed.
+3. Compute entitlements via RBAC/ABAC; enforce least privilege and SoD checks.
+4. Check sensitive role approvals and expirations if applicable.
+5. Record correlation ID, policy version, and target list.
 
-### Thực thi
+### Execution
 
-1. Tạo hoặc liên kết identity tại IdP, không cấp quyền vượt phạm vi.
-2. Áp dụng nhóm, thuộc tính và điều kiện MFA/SSO.
-3. Gửi provisioning tới CRM qua SCIM và Finance qua connector nếu có quyền phù hợp.
-4. Đọc lại trạng thái user, nhóm, role ở từng target.
-5. Dùng tài khoản giả kiểm tra một hành động ALLOW và ít nhất hai hành động DENY.
-6. Ghi kết quả từng target; chỉ đóng khi hoàn tất các target bắt buộc.
+1. Create or link identity at the IdP without granting out-of-scope rights.
+2. Apply groups, attributes, and MFA/SSO conditions.
+3. Send provisioning to CRM via SCIM and Finance via connector if eligible.
+4. Read back user, group, and role state at every target.
+5. Using a test account, verify one ALLOW action and at least two DENY actions.
+6. Record per-target outcomes; close only once mandatory targets succeed.
 
-**Điểm dừng:** thiếu nguồn xác minh, identity trùng không thể phân giải, approval thiếu hoặc SoD vi phạm. Khi connector thất bại, không tự tạo tài khoản thứ hai; tra cứu theo `externalId` rồi retry/reconcile.
+**Stop points:** missing verification source, unresolvable duplicate identity, missing approval, or SoD violation. On connector failure, never blindly create a second account; look up by `externalId` then retry/reconcile.
 
-**PASS:** identity ổn định, account đúng trạng thái, đủ quyền hợp lệ, không có quyền ngoài phạm vi, audit có thể truy vết.
+**PASS:** stable identity, right account state, exact allowed access, zero out-of-scope rights, traceable audit trail.
 
-## 6. Runbook Mover: thay đổi quyền không tích lũy entitlement
+## 6. Mover Runbook: Updating Rights Without Accumulating Entitlements
 
-**Trigger:** HRIS cập nhật phòng ban, vai trò, vùng hoặc loại hợp đồng.
+**Trigger:** HRIS updates department, role, region, or contract type.
 
-### Phân tích trước khi cấp/thu hồi
+### Pre-Grant/Revoke Diff Analysis
 
 ~~~text
 before = effectivePermissions(personId)
@@ -159,59 +159,59 @@ toAdd = desiredAfter - before
 toRemove = before - desiredAfter
 ~~~
 
-1. Xác nhận event mới hơn trạng thái đã xử lý; không dùng sự kiện cũ ghi đè dữ liệu hiện tại.
-2. Kiểm tra danh tính không ở trạng thái Leaver/suspended có hiệu lực.
-3. Xác định quyền cần giữ, thêm, gỡ và quyền ngoại lệ còn hiệu lực.
-4. Với role xung đột SoD, phải xử lý thu hồi hoặc phê duyệt ngoại lệ trước khi mở quyền mới.
-5. Thực hiện ở IdP và ứng dụng, kiểm tra nested groups/direct grants.
-6. Thử phiên cũ và phiên mới; bảo đảm quyền bị gỡ không còn tác dụng quá SLA.
+1. Confirm the event is newer than processed state; never overwrite current data with stale events.
+2. Verify identity is not in effective Leaver/suspended state.
+3. Identify rights to keep, add, remove, and active valid exceptions.
+4. For SoD-conflicting roles, revoke or approve exceptions before opening new privileges.
+5. Execute at IdP and applications, inspecting nested groups and direct grants.
+6. Test old and new sessions; ensure removed permissions cease working within SLA.
 
-**Không mặc định “gỡ role tại IdP” là đã thu hồi quyền**: ứng dụng có thể giữ role cục bộ, cookie hoặc token mang claim cũ. Runbook cần kiểm tra quyền hiệu lực ở API.
+**Never assume "removed role at IdP" equals revoked permissions**: apps may cache local roles, cookies, or tokens with old claims. Runbooks must test effective API permissions.
 
-**PASS:** tập quyền cuối khớp `desiredAfter`, các quyền không hợp lệ bị từ chối, không có quyền cũ tích lũy sau nhiều lần Mover.
+**PASS:** final permissions match `desiredAfter`, invalid rights return DENY, zero stale accumulation across repeated Movers.
 
-## 7. Runbook Leaver: thu hồi quyền và xử lý bàn giao
+## 7. Leaver Runbook: Revoking Access and Managing Handover
 
-**Trigger:** sự kiện nghỉ việc, chấm dứt hợp đồng hoặc yêu cầu khóa khẩn cấp đã được xác thực.
+**Trigger:** verified termination, contract end, or authorized emergency lock request.
 
-### Thao tác theo mức độ ưu tiên
+### Priority-Ordered Steps
 
-1. Xác minh person ID, nguồn lệnh, thời điểm hiệu lực và loại Leaver; ngăn thao tác nhầm người.
-2. Khi Leaver có hiệu lực, chặn đăng nhập mới ở IdP theo SLA.
-3. Xử lý refresh token, access token, SSO session và phiên ứng dụng theo kiến trúc revocation/expiry.
-4. Gửi deactivate qua SCIM và gỡ groups, roles, ACL, direct grants.
-5. Kiểm tra tài khoản local, VPN, PAT, SSH keys, API keys và chứng chỉ theo phạm vi kiểm soát.
-6. Bàn giao dữ liệu, quyền owner của repository, bot/service account và tài sản theo chính sách.
-7. Kiểm tra đăng nhập mới và các hành động dùng phiên/credential cũ đều bị chặn trong deadline được phê duyệt.
-8. Đối soát mọi target, ghi cảnh báo và remediation nếu còn quyền tồn dư.
+1. Verify person ID, command source, effective timestamp, and Leaver type; prevent locking the wrong user.
+2. When Leaver takes effect, block new IdP logins within SLA.
+3. Handle refresh tokens, access tokens, SSO sessions, and app sessions per revocation/expiry architecture.
+4. Send SCIM deactivation and remove groups, roles, ACLs, and direct grants.
+5. Check local accounts, VPN, PATs, SSH keys, API keys, and certificates within scope.
+6. Transfer ownership of data, repositories, bots/service accounts, and assets per policy.
+7. Verify new logins and old session/credential actions are denied within the approved deadline.
+8. Reconcile every target, raise alerts and remediation for any residual access.
 
-**Phân biệt disable và delete:** giữ dữ liệu hoặc tài khoản inactive để bảo toàn chứng cứ có thể là yêu cầu hợp lệ; đừng xóa vội tài khoản máy hoặc tài liệu công việc. Một JWT self-contained có thể còn hiệu lực đến `exp` nếu resource server không hỗ trợ thu hồi sớm; runbook phải nêu chính xác giới hạn và biện pháp giảm rủi ro.
+**Distinguishing disable from delete:** retaining data or inactive accounts to preserve evidence can be a valid requirement; do not rush to delete machine accounts or work records. A self-contained JWT may stay valid until `exp` if resource servers lack early revocation; the runbook must explicitly note limits and mitigations.
 
-**PASS:** không còn truy cập trái phép sau SLA; mọi lỗi từng phần có owner, deadline và bằng chứng xử lý.
+**PASS:** zero unauthorized access past SLA; every partial failure has an owner, deadline, and tracked evidence.
 
-## 8. Runbook emergency disable
+## 8. Emergency Disable Runbook
 
-Emergency disable áp dụng khi có sự cố như nghi lộ tài khoản, chấm dứt khẩn cấp hoặc phát hiện hành vi truy cập trái phép. Mục tiêu đầu tiên là **containment**, không phải hoàn tất bàn giao.
+Emergency disable applies during incidents such as suspected account compromise, urgent termination, or unauthorized access detection. The primary goal is **containment**, not finishing asset handover.
 
 ~~~mermaid
 flowchart TD
-    A[Yêu cầu / cảnh báo sự cố] --> B[Kiểm tra nguồn và thẩm quyền]
-    B --> C[Khóa danh tính / hạn chế truy cập tức thời]
-    C --> D[Revoke session, token, credential khả thi]
-    D --> E[Chặn tài nguyên nhạy cảm / cảnh báo ứng dụng]
-    E --> F[Kiểm tra API và nhật ký truy cập]
-    F --> G{Đã chặn đúng phạm vi?}
-    G -->|Chưa| H[Escalate incident commander]
-    G -->|Rồi| I[Chuyển workflow offboarding / điều tra]
+    A[Incident request / alert] --> B[Verify source and authority]
+    B --> C[Lock identity / restrict access immediately]
+    C --> D[Revoke feasible sessions, tokens, credentials]
+    D --> E[Block sensitive resources / alert apps]
+    E --> F[Check APIs and access logs]
+    F --> G{In-scope access blocked?}
+    G -->|No| H[Escalate to incident commander]
+    G -->|Yes| I[Hand off to offboarding / investigation workflow]
 ~~~
 
-**Điểm an toàn:** nếu không xác thực được thẩm quyền yêu cầu, không thực hiện khóa tùy tiện trên hệ thống thật; chuyển xác minh qua kênh sự cố đã quy định. Đối với sự cố có căn cứ khẩn cấp, chính sách có thể cho phép người chịu trách nhiệm trực ca khóa trước và hoàn thiện phê duyệt sau; quyền này phải được quy định rõ.
+**Safety check:** if request authority cannot be verified, do not arbitrarily lock real production accounts; escalate verification through the designated incident channel. For verified emergencies, policy may allow on-call leads to lock first and formalize approval afterward; this authority must be explicitly documented.
 
-Sau containment, cần thu thập bằng chứng không chứa secret, thông báo owner, xem xét credential rotation và kiểm soát việc mở khóa lại. Chỉ phục hồi account khi xác minh được chủ thể, lý do, trạng thái HR và phê duyệt hợp lệ.
+After containment, gather secret-free evidence, notify owners, evaluate credential rotation, and control re-enablement. Re-enable an account only after verifying subject, reason, HR state, and valid approval.
 
-## 9. Runbook xử lý lỗi SCIM/connector
+## 9. SCIM/Connector Failure Runbook
 
-Một lỗi đặc trưng là connector timeout sau khi ứng dụng đã thực hiện thao tác. Không được tự động cho rằng yêu cầu chưa chạy.
+A classic failure is connector timeout after the app already applied the mutation. Never automatically assume the request did not run.
 
 ~~~mermaid
 sequenceDiagram
@@ -230,23 +230,23 @@ sequenceDiagram
     A-->>R: Expected state
 ~~~
 
-### Bảng xử lý
+### Troubleshooting Table
 
-| Lỗi | Hành động runbook | Điều kiện đóng |
+| Error | Runbook Action | Closure Criterion |
 |---|---|---|
-| Timeout | Lookup trạng thái thực trước retry | Trạng thái cuối đúng, không duplicate |
-| `429` | Backoff theo Retry-After nếu có, giới hạn retry | Hội tụ trước SLA hoặc escalation |
-| `5xx` | Retry có backoff, theo dõi target | Readback và audit thành công |
-| `409` | Kiểm tra trùng ID/mapping; không tự hợp nhất | Đúng người, đúng account |
-| `404` | Xác minh mapping và thực trạng quyền | Không còn quyền bị cấm hoặc đã sửa mapping |
-| Schema/mapping lỗi | Tạm dừng thao tác rủi ro, sửa và kiểm thử lại | Không thay đổi sai người hoặc entitlement |
-| Một target thất bại | Ghi partial failure, alert owner | Có remediation và xác minh đích |
+| Timeout | Look up actual state before retrying | Right final state, zero duplicates |
+| `429` | Backoff honoring `Retry-After` if present, cap retries | Converges within SLA or escalates |
+| `5xx` | Retry with backoff, monitor target | Readback and audit succeed |
+| `409` | Inspect ID/mapping conflict; never auto-merge | Right person, right account |
+| `404` | Verify mapping and actual permission state | No forbidden rights left or mapping fixed |
+| Schema/mapping bug | Pause risky mutations, fix, and re-test | No wrong user or entitlement changed |
+| Single target fails | Record partial failure, alert owner | Remediation and target verification done |
 
-Retry phải có ngân sách, giới hạn và dead-letter/escalation khi thất bại. Không dùng vòng lặp vô hạn hoặc cấp lại quyền khi source đã Leaver.
+Retries require budgets, limits, and dead-letter/escalation on failure. Never loop infinitely or re-grant access when the source is already Leaver.
 
-## 10. Runbook reconciliation và phát hiện quyền tồn dư
+## 10. Reconciliation and Residual Access Detection Runbook
 
-Reconciliation dùng dữ liệu chính sách hiện hành và inventory thực tế để tìm tài khoản mồ côi, nhóm không còn phù hợp, quyền cấp trực tiếp hoặc service account thiếu owner.
+Reconciliation uses current policy and live inventory to detect orphan accounts, outdated groups, direct grants, or unowned service accounts.
 
 ~~~text
 expected = policy.calculate(authoritativeIdentityState, approvedExceptions)
@@ -257,76 +257,76 @@ missing = expected.required - actual
 orphanAccounts = inventory.activeAccounts - expected.authorizedActiveAccounts
 ~~~
 
-### Thủ tục
+### Procedure
 
-1. Thu thập snapshot từ HRIS, IdP, ứng dụng và inventory service identities với timestamp.
-2. Kiểm tra kết nối/pagination để không coi dữ liệu thiếu là “không có quyền”.
-3. Tính `unexpected`, `missing`, kiểm tra SoD và entitlement hết hạn.
-4. Phân loại ưu tiên: quyền admin tồn dư, Leaver còn active, quyền dữ liệu nhạy cảm, quyền nghiệp vụ thông thường.
-5. Tạo ticket có owner và bằng chứng; quyền nguy hiểm cần containment theo chính sách.
-6. Áp dụng thay đổi có phê duyệt phù hợp, đọc lại và thử API.
-7. Chốt finding sau khi đã kiểm tra access thực tế, không chỉ sau khi connector trả thành công.
+1. Collect timestamped snapshots from HRIS, IdP, apps, and service identity inventories.
+2. Verify connectivity/pagination so missing data is never misread as "no permissions."
+3. Compute `unexpected`, `missing`, SoD checks, and expired entitlements.
+4. Prioritize: residual admin rights, active Leavers, sensitive data rights, standard business rights.
+5. Open tickets with owners and evidence; dangerous access requires containment per policy.
+6. Apply approved changes, read back, and test live APIs.
+7. Close findings only after checking live access, not merely connector success.
 
-Một account inactive vẫn còn dữ liệu lưu trữ không nhất thiết là sai; cần phân biệt **tài khoản được giữ vì retention** với **đường truy cập vẫn có hiệu lực**.
+An inactive account holding archived data is not automatically wrong; distinguish **accounts retained for compliance** from **active access paths still usable**.
 
-## 11. Runbook service account và machine identity
+## 11. Service Account and Machine Identity Runbook
 
-Service accounts, CI/CD bot và workload identities không được quản lý y hệt người dùng. Runbook riêng cần mô tả owner, business purpose, quyền được duyệt, môi trường được phép, phương thức xác thực, expiry, rotation và xử lý khi owner Mover/Leaver.
+Service accounts, CI/CD bots, and workload identities cannot be managed identically to employees. A dedicated runbook must cover owner, business purpose, approved rights, allowed environments, authentication method, expiry, rotation, and owner Mover/Leaver handling.
 
-Trình tự minh họa khi owner bot nghỉ việc:
+Illustrative procedure when a bot owner departs:
 
-1. Tra cứu tất cả service principal, repository, deployment secret và integration do người đó sở hữu.
-2. Phân công owner mới có thẩm quyền; phê duyệt chuyển giao và giữ audit trail.
-3. Thu hồi quyền người cũ vào vault, CI/CD và ứng dụng quản lý.
-4. Rotation secret/key nếu chính sách đòi hỏi hoặc có rủi ro đã bị biết; cập nhật consumer hợp lệ.
-5. Thử bot hoạt động bình thường với credential mới và xác minh credential cũ không còn dùng được.
-6. Đối soát service identity không còn owner và thiết lập chu kỳ rà soát quyền.
+1. Look up all service principals, repos, deployment secrets, and integrations owned by that person.
+2. Assign a qualified new owner; approve the handover and maintain the audit trail.
+3. Revoke the departing user's access to vaults, CI/CD, and management consoles.
+4. Rotate secrets/keys if required by policy or known exposure; update authorized consumers.
+5. Test that the bot works cleanly with new credentials and verify old credentials fail.
+6. Reconcile unowned service identities and establish periodic access review cycles.
 
-Không tự động xóa service account đang chạy tiến trình quan trọng chỉ vì owner là Leaver; cần quyết định disposition dựa trên phụ thuộc dịch vụ.
+Never automatically delete a service account running critical jobs simply because its owner left; base disposition on service dependencies.
 
-## 12. Mẫu checklist vận hành
+## 12. Operational Checklist Template
 
-Sao chép checklist sau vào ticket thử nghiệm:
+Copy the checklist below into test tickets:
 
 ~~~markdown
 ### IAM Operation Checklist
-- [ ] Event/request hợp lệ; ID và version chính xác
-- [ ] Đúng personId và trạng thái nguồn hiện hành
-- [ ] effectiveAt và timezone đã được kiểm tra
-- [ ] RBAC/ABAC, approval và SoD đã được đánh giá
-- [ ] Danh sách target và owner xử lý đã xác định
-- [ ] Thực thi IdP và SCIM/API đúng phạm vi
-- [ ] Đã readback account, group, direct grants ở từng target
-- [ ] Kiểm thử ALLOW và DENY tại API/PEP
-- [ ] Session/token/credential cũ đã được xử lý theo SLA
-- [ ] Lỗi từng phần/retry đã có remediation
-- [ ] Service account/asset ownership đã được bàn giao khi cần
-- [ ] Audit và correlationId đầy đủ, không chứa secret
-- [ ] Người có thẩm quyền xác nhận điều kiện đóng
+- [ ] Event/request valid; ID and version accurate
+- [ ] Exact `personId` and current authoritative state verified
+- [ ] `effectiveAt` and timezone checked
+- [ ] RBAC/ABAC, approvals, and SoD evaluated
+- [ ] Target list and accountable owners identified
+- [ ] Executed in IdP and SCIM/APIs within scope
+- [ ] Read back accounts, groups, direct grants per target
+- [ ] Tested ALLOW and DENY at API/PEP
+- [ ] Old sessions/tokens/credentials handled per SLA
+- [ ] Partial errors/retries have remediation tracked
+- [ ] Service account/asset ownership handed over if needed
+- [ ] Audit trail and `correlationId` complete, zero secrets logged
+- [ ] Authorized reviewer confirms closure criteria
 ~~~
 
-Nếu một bước không áp dụng, ghi `N/A` với lý do. Không đánh dấu hoàn tất mặc định khi chưa có chứng cứ kiểm chứng.
+If a step does not apply, mark `N/A` with justification. Never mark items complete by default without verification evidence.
 
-## 13. Kịch bản diễn tập và tiêu chí kiểm thử runbook
+## 13. Drill Scenarios and Runbook Test Criteria
 
-| ID | Diễn tập | Kỳ vọng |
+| ID | Drill Scenario | Expectation |
 |---|---|---|
-| RB01 | Joiner hợp lệ | Có đúng quyền Sales VN, không có quyền admin |
-| RB02 | Joiner bị gửi trùng | Một identity, không duplicate entitlement |
-| RB03 | Mover Sales → Finance | Quyền Finance đủ dùng, quyền Sales hết hiệu lực |
-| RB04 | Leaver theo lịch | Đăng nhập mới và quyền cũ bị chặn đúng hạn |
-| RB05 | Leaver khẩn cấp | Containment và escalation hoạt động đúng |
-| RB06 | SCIM timeout sau thao tác thành công | Lookup, retry và reconcile không tạo bản sao |
-| RB07 | Event Mover cũ đến sau Leaver | Không phục hồi quyền cũ |
-| RB08 | Token/session còn hiệu lực | Phát hiện hoặc chặn theo SLA |
-| RB09 | Service bot có owner rời đi | Owner mới hợp lệ, quyền người cũ mất |
-| RB10 | Ứng dụng đích không kết nối | Báo partial failure, không đóng giả thành công |
-| RB11 | Role cục bộ còn sau gỡ group | Reconciliation phát hiện quyền tồn dư |
-| RB12 | Audit log thiếu hoặc lộ secret | Không đủ điều kiện đóng; yêu cầu sửa |
+| RB01 | Valid Joiner | Exact Sales VN rights, zero admin rights |
+| RB02 | Duplicate Joiner | One identity, no duplicate entitlements |
+| RB03 | Mover Sales → Finance | Sufficient Finance rights, Sales rights revoked |
+| RB04 | Scheduled Leaver | New logins and old rights blocked on time |
+| RB05 | Emergency Leaver | Containment and escalation work properly |
+| RB06 | SCIM timeout after success | Lookup, retry, and reconcile create no duplicates |
+| RB07 | Stale Mover arrives after Leaver | Does not restore old permissions |
+| RB08 | Old token/session still valid | Detected or blocked per SLA |
+| RB09 | Bot owner departs | Valid new owner assigned, old user's access removed |
+| RB10 | Target app unreachable | Reports partial failure, does not fake success |
+| RB11 | Local role persists after group removal | Reconciliation flags residual access |
+| RB12 | Missing audit log or leaked secret | Fails closure criteria; requires fix |
 
-Một runbook được coi là **có thể sử dụng** khi người không tham gia soạn tài liệu vẫn thực hiện được kịch bản với dữ liệu đầu vào rõ ràng, biết điểm dừng/escalation, xác minh quyền tại đích và ghi evidence. Không chỉ đánh giá “đã chạy hết bước” mà phải đánh giá kết quả bảo mật.
+A runbook is **usable** when someone who did not author it can run a scenario with clear inputs, recognize stop/escalation points, verify target access, and record evidence. Do not grade only "completed all steps"—grade the security outcome.
 
-## 14. Mẫu báo cáo sau diễn tập
+## 14. Post-Drill Report Template
 
 ~~~markdown
 # IAM Runbook Drill Report
@@ -347,40 +347,40 @@ Findings:
 - Severity / owner / action / due date / verification:
 
 Lessons learned:
-- Bước chưa rõ:
-- Chỗ cần tự động hóa:
-- Chỗ cần giám sát:
+- Unclear steps:
+- Automation opportunities:
+- Monitoring gaps:
 
 Review approval:
 ~~~
 
-Không đưa bí mật, mã OTP hoặc token thật vào bằng chứng. Với lỗi chưa khắc phục, ghi chính xác trạng thái và owner thay vì gắn nhãn PASS.
+Never include secrets, OTPs, or real tokens in evidence. For unresolved bugs, record exact status and owner rather than marking PASS.
 
-## 15. Tiêu chí nghiệm thu dự án
+## 15. Project Acceptance Criteria
 
-Nhóm học viên tự đánh giá bài nộp theo những tiêu chí:
+Self-evaluate submissions using these criteria:
 
-| Tiêu chí | Điểm tối đa | Điều kiện đạt |
+| Criterion | Max Points | Passing Condition |
 |---|---:|---|
-| Runbook có đầy đủ metadata, owner, trigger, điều kiện và scope | 15 | Có thể tìm đúng tài liệu và biết ai chịu trách nhiệm |
-| JML có điều kiện dừng, cấp/thu hồi đúng quyền | 25 | Joiner/Mover/Leaver theo least privilege và nguồn trạng thái |
-| Xử lý lỗi và an toàn retry/replay | 15 | Không duplicate, không phục hồi stale grants |
-| Kiểm tra effective access | 15 | Có readback và ALLOW/DENY thực tế |
-| Service account và handover | 10 | Có owner, secret rotation và kiểm tra continuity |
-| Audit, evidence, escalation | 10 | Truy vết được và không lộ secret |
-| Diễn tập và báo cáo findings | 10 | Có kết quả PASS/FAIL và kế hoạch remediation |
-| **Tổng** | **100** | **Đạt từ 80 điểm và không có lỗi thu hồi quyền nghiêm trọng chưa xử lý** |
+| Runbook has complete metadata, owner, trigger, conditions, scope | 15 | Easy to locate and accountability is clear |
+| JML has stop points, accurate grant/revocation | 25 | Joiner/Mover/Leaver follow least privilege and source state |
+| Error handling and retry/replay safety | 15 | Zero duplicates, no stale grant resurrection |
+| Effective access checks | 15 | Readback and live ALLOW/DENY testing |
+| Service accounts and handover | 10 | Owners, secret rotation, and continuity checks |
+| Audit, evidence, escalation | 10 | Full traceability and zero leaked secrets |
+| Drill and findings report | 10 | PASS/FAIL results and remediation plans |
+| **Total** | **100** | **Passing at 80 points with zero unresolved critical revocation errors** |
 
-Điểm số là rubric cho bài học; ngưỡng triển khai thật do tổ chức quyết định. Các lỗi như cho Leaver truy cập lại, bỏ qua phê duyệt đặc quyền hoặc thu hồi nhầm người phải được sửa trước khi coi runbook đủ an toàn, bất kể tổng điểm.
+Point values are a study rubric; production thresholds are set by organizational policy. Flaws like letting a Leaver regain access, bypassing privileged approvals, or locking the wrong person must be fixed before considering a runbook safe, regardless of total score.
 
-## 16. Câu hỏi tự đánh giá
+## 16. Self-Assessment Questions
 
-1. Vì sao trạng thái `active=false` ở SCIM chưa chứng minh quyền truy cập đã bị thu hồi?
-2. Khi sự kiện Mover cũ đến sau Leaver, runbook dùng dữ liệu nào để ngăn cấp quyền trở lại?
-3. Có cần xóa ngay service account khi owner nghỉ việc không? Vì sao?
-4. Nếu ứng dụng trả timeout sau khi đã tạo user, thao tác an toàn tiếp theo là gì?
-5. Bằng chứng nào cho phép đóng một yêu cầu revoke quyền nhạy cảm?
-6. Khi token JWT cũ vẫn hợp lệ, runbook phải mô tả giới hạn và biện pháp xử lý như thế nào?
-7. Ai có quyền duyệt ngoại lệ SoD, và tại sao người thực hiện không nên tự duyệt?
+1. Why does SCIM `active=false` not prove all access has been revoked?
+2. When a stale Mover arrives after a Leaver, what data does the runbook use to block re-granting access?
+3. Must a service account be deleted immediately when its owner departs? Why or why not?
+4. If an application times out after creating a user, what is the safe next step?
+5. What evidence permits closing a sensitive permission revocation request?
+6. When an old JWT remains valid, what limitations and mitigations must the runbook describe?
+7. Who is authorized to approve SoD exceptions, and why must the executor not self-approve?
 
-**Kết luận:** Runbook IAM tốt không chỉ giúp nhóm vận hành hoàn thành các bước Joiner–Mover–Leaver. Nó phải hướng dẫn nhân sự **ra quyết định đúng, thực thi quyền chính xác, phát hiện lỗi tích hợp, thu hồi quyền tồn dư và chứng minh kết quả bằng audit/readback**. Đây là yêu cầu cốt lõi để vòng đời danh tính vận hành nhất quán và có thể kiểm toán.
+**Conclusion:** A great IAM runbook does more than help ops teams walk through Joiner–Mover–Leaver steps. It must guide staff to **make sound decisions, apply exact access, catch integration failures, eliminate residual permissions, and prove outcomes via auditing/readback**. This is essential to keep the identity lifecycle consistent and auditable.

@@ -1,267 +1,267 @@
 # Review query privilege
 
-## 1. Rà soát quyền truy vấn là rà soát khả năng tiếp cận dữ liệu
+## 1. Reviewing query privilege is reviewing data accessibility
 
-Review query privilege là quá trình đối chiếu quyền thực thi truy vấn của một danh tính với nhiệm vụ, phạm vi dữ liệu và điều kiện sử dụng đã được chấp thuận.
+Reviewing query privilege is the process of reconciling an identity's query-execution privileges against its approved task, data scope, and usage conditions.
 
-Trong Database PAM, công việc này không chỉ là liệt kê những câu lệnh GRANT. Cần xác định danh tính thực sự có thể đọc, sửa hoặc tác động tới dữ liệu bằng những đường nào, rồi quyết định giữ, thu hẹp, thu hồi hoặc giới hạn thời gian.
+In Database PAM, this work is not merely listing GRANT statements. Determine which paths an identity can actually use to read, alter, or impact data, then decide whether to keep, narrow, revoke, or time-bound them.
 
-Ví dụ, ứng dụng chỉ cần xem trạng thái đơn hàng qua một view đã giới hạn trường dữ liệu. Nhưng tài khoản ứng dụng còn thuộc một role có quyền đọc toàn bộ bảng gốc. Việc cấp quyền trên view không làm đường đọc bảng gốc biến mất.
+For example, an application only needs to view order status through a view that restricts fields. Yet the application account also belongs to a role with read privilege on the entire underlying table. Granting privilege on the view does not make the path to read the underlying table disappear.
 
-Một lượt rà soát có ích cần trả lời:
+A useful review must answer:
 
-- Danh tính nào đang được đánh giá?
-- Quyền đến từ đâu và có thể được kích hoạt bằng cách nào?
-- Dữ liệu, hàng, cột và thao tác nào thực sự tiếp cận được?
-- Quyền có phục vụ một nhiệm vụ hiện hành không?
-- Có quyền gián tiếp qua view, function, procedure hoặc ownership không?
-- Bằng chứng có đủ để kết luận hay còn thiếu khả năng quan sát?
-- Thay đổi quyền sẽ ảnh hưởng tới workflow nào?
-- Làm thế nào chứng minh trạng thái sau xử lý đúng với quyết định?
+- Which identity is being evaluated?
+- Where do privileges originate and how can they be activated?
+- Which data, rows, columns, and operations are actually reachable?
+- Do the privileges serve a current task?
+- Are there indirect privileges via views, functions, procedures, or ownership?
+- Is evidence sufficient to conclude, or does observation remain incomplete?
+- Which workflows will privilege changes impact?
+- How is post-change state proven to match the decision?
 
-Mục tiêu là quyền phù hợp công việc, không phải một báo cáo có ít dòng GRANT hơn.
+The goal is privileges fitting the job, not a report with fewer GRANT lines.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài này, người học có thể:
+After this lesson, you can:
 
-1. Phân biệt quyền khai báo, quyền có thể sử dụng và truy vấn đã quan sát.
-2. Lập bản đồ quyền trực tiếp, role, PUBLIC, ownership và đường thực thi gián tiếp.
-3. Kiểm tra quyền cấp bảng, cột và chính sách hàng.
-4. Thiết kế kiểm chứng có tác động thấp và không phát tán dữ liệu thật.
-5. Ghi quyết định và xác minh việc xử lý quyền theo quy trình PAM.
+1. Distinguish declared privileges, usable privileges, and observed queries.
+2. Map direct privileges, roles, PUBLIC, ownership, and indirect execution paths.
+3. Inspect table-level, column-level, and row-level policies.
+4. Design low-impact verification without spreading real data.
+5. Record decisions and verify privilege remediation per PAM workflows.
 
-## 2. Xác định phạm vi trước khi đọc quyền
+## 2. Define scope before reading privileges
 
-### 2.1. Principal, endpoint và database
+### 2.1. Principal, endpoint, and database
 
-Cần xác định tối thiểu:
+Identify at minimum:
 
-| Thành phần | Điều cần xác minh |
+| Component | What to verify |
 |---|---|
-| Principal | Định danh ổn định, loại người dùng hoặc workload |
-| Nguồn xác thực | Password, federation, certificate hoặc cơ chế khác |
-| Endpoint | Đúng instance, cluster, tenant và môi trường |
-| Database | Đúng cơ sở dữ liệu đang chứa đối tượng |
-| Phiên | Danh tính đăng nhập và danh tính thực thi hiện tại |
-| Công cụ | Client, pool, proxy hoặc dịch vụ trung gian |
-| Owner | Người chịu trách nhiệm nghiệp vụ và kỹ thuật |
-| Mục đích | Workflow cụ thể cần quyền |
+| Principal | Stable identifier, user or workload type |
+| Authentication source | Password, federation, certificate, or other mechanism |
+| Endpoint | Exact instance, cluster, tenant, and environment |
+| Database | Exact database containing objects |
+| Session | Login identity and current execution identity |
+| Tooling | Client, pool, proxy, or intermediary service |
+| Owner | Business and technical accountable party |
+| Purpose | Specific workflow needing privileges |
 
-Tên hiển thị như reporting hoặc app-user không đủ. Hai môi trường có thể dùng cùng tên nhưng khác dữ liệu và role.
+Display names like reporting or app-user are insufficient. Two environments can share the same name yet differ in data and roles.
 
-### 2.2. Danh tính đăng nhập khác danh tính thực thi
+### 2.2. Login identity differs from execution identity
 
-Một phiên có thể thay đổi role hoặc thực thi module dưới ngữ cảnh khác.
+A session can switch roles or execute modules under another context.
 
-Khi kiểm tra bằng một tài khoản reviewer, kết quả của phiên reviewer không tự mô tả quyền của ứng dụng. Khi kiểm tra bên trong một function có ngữ cảnh đặc biệt, cần biết ngữ cảnh đó ảnh hưởng kết quả ra sao.
+When inspecting via a reviewer account, results in the reviewer's session do not automatically describe the application's privileges. When checking inside a function with a special context, understand how that context affects results.
 
-Mỗi bằng chứng phải ghi rõ được thu thập dưới danh tính nào.
+Every piece of evidence must record which identity was active when collected.
 
-### 2.3. Con người và workload có nhu cầu khác nhau
+### 2.3. Humans and workloads have different needs
 
-Một kỹ sư cần quyền tạm thời để xử lý sự cố. Một ứng dụng có thể cần một tập thao tác lặp lại thường xuyên.
+An engineer needs temporary privileges to handle an incident. An application may need a recurring set of operations.
 
-Không dùng quyền quản trị của con người làm tài khoản runtime. Cũng không dùng credential ứng dụng cho mọi lượt hỗ trợ thủ công, vì sẽ khó phân biệt trách nhiệm và vòng đời.
+Do not use human administrative privileges as a runtime account. Nor use application credentials for manual support sessions, because accountability and lifecycles become hard to separate.
 
-## 3. Ba loại thông tin phải giữ riêng
+## 3. Three types of information to keep separate
 
-### 3.1. Quyền khai báo
+### 3.1. Declared privileges
 
-Đây là những grant, membership, thuộc tính hoặc policy được cấu hình.
+These are configured grants, memberships, attributes, or policies.
 
-Nó cho biết các đầu vào của mô hình quyền nhưng chưa luôn trả lời toàn bộ khả năng sử dụng.
+They show inputs to the privilege model, yet do not always answer full usability.
 
-### 3.2. Quyền có hiệu lực trong ngữ cảnh
+### 3.2. Effective privileges in context
 
-Đây là khả năng thực hiện thao tác khi xét ngữ cảnh liên quan: role đang hoạt động, ownership, điều kiện, hàng, cột và đường thực thi.
+This is the ability to perform operations considering relevant context: active roles, ownership, conditions, rows, columns, and execution paths.
 
-Một principal có thể không có SELECT trực tiếp trên bảng nhưng vẫn đọc một phần dữ liệu qua view hoặc routine được cấp quyền.
+A principal may lack direct SELECT on a table yet still read part of its data via a granted view or routine.
 
-### 3.3. Hoạt động quan sát được
+### 3.3. Observed activity
 
-Audit hoặc telemetry cho biết những truy vấn đã được ghi nhận trong phạm vi quan sát.
+Audit or telemetry shows queries captured within the observation scope.
 
-Không thấy sử dụng có thể do:
+Seeing no usage can occur because:
 
-- Quyền thật sự không còn cần.
-- Workflow chạy theo tháng, quý hoặc mùa vụ.
-- Đường dự phòng chưa được dùng trong kỳ.
-- Có dùng nhưng nguồn log không ghi hoặc không còn lưu.
-- Truy vấn chạy qua module hoặc principal trung gian.
-- Cách nhóm truy vấn không ánh xạ được tới đối tượng.
+- Privileges are genuinely no longer needed.
+- Workflows run monthly, quarterly, or seasonally.
+- A fallback path was not used during the period.
+- It was used, yet log sources did not record or retain it.
+- Queries ran through intermediary modules or principals.
+- Query grouping fails to map back to objects.
 
-Ba loại thông tin này bổ sung cho nhau, không thay thế nhau.
+These three types of information complement rather than replace one another.
 
-## 4. Lập bản đồ các đường nhận quyền
+## 4. Mapping paths that grant privileges
 
 ```mermaid
 flowchart TD
-    P["Principal được rà soát"] --> G["Grant trực tiếp"]
-    P --> R["Role hoặc membership"]
-    P --> U["Quyền cho PUBLIC hoặc nhóm rộng"]
-    P --> O["Ownership hoặc thuộc tính đặc biệt"]
-    P --> M["View, function hoặc procedure"]
-    R --> D["Dữ liệu và thao tác thực tế"]
+    P["Principal under review"] --> G["Direct grants"]
+    P --> R["Roles or memberships"]
+    P --> U["Privileges to PUBLIC or broad groups"]
+    P --> O["Ownership or special attributes"]
+    P --> M["Views, functions, or procedures"]
+    R --> D["Actual data and operations"]
     G --> D
     U --> D
     O --> D
     M --> D
 ```
 
-Sơ đồ là cách tổ chức phân tích. Cơ chế tính quyền cụ thể phải theo đúng engine và phiên bản.
+The diagram structures the analysis. Concrete privilege evaluation mechanisms must follow the exact engine and version.
 
-### 4.1. Grant trực tiếp
+### 4.1. Direct grants
 
-Đọc đúng đối tượng, loại permission, người cấp và khả năng cấp tiếp.
+Read exact objects, permission types, grantors, and delegation capabilities.
 
-Cần phân biệt quyền ở một object với quyền ở schema, database hoặc phạm vi rộng hơn.
+Distinguish privilege on one object from privilege on a schema, database, or broader scope.
 
-### 4.2. Membership và role có thể kích hoạt
+### 4.2. Memberships and activatable roles
 
-Một principal có thể nhận quyền qua role trực tiếp hoặc qua chuỗi membership.
+A principal can receive privileges via direct roles or membership chains.
 
-Trong một số hệ thống, là thành viên, nhận quyền ngay và được chuyển sang role là những khả năng khác nhau. Cần kiểm tra đường mà công cụ hoặc ứng dụng có thể sử dụng, không chỉ trạng thái role tại thời điểm mở phiên.
+In some systems, being a member, receiving privileges immediately, and switching to a role are separate capabilities. Check paths tools or applications can use, not just role state at session open.
 
-### 4.3. PUBLIC và những nhóm rộng
+### 4.3. PUBLIC and broad groups
 
-Quyền dành cho một tập danh tính rộng có thể tạo đường mà báo cáo chỉ lọc tên user bỏ sót.
+Privileges granted to a wide set of identities can create paths missed by reports filtering only by username.
 
-Trong PostgreSQL, PUBLIC là một pseudo-role đại diện mọi role. Phải xét những quyền qua đường này khi đánh giá khả năng truy cập. [PostgreSQL — Privileges](https://www.postgresql.org/docs/18/ddl-priv.html).
+In PostgreSQL, PUBLIC is a pseudo-role representing all roles. Privileges along this path must be examined when evaluating access capability. [PostgreSQL — Privileges](https://www.postgresql.org/docs/18/ddl-priv.html).
 
-Không đồng nhất nó với schema có tên public; hai khái niệm khác nhau.
+Do not equate it with the schema named public; those are two different concepts.
 
-### 4.4. Ownership và quyền quản trị
+### 4.4. Ownership and administrative privileges
 
-Object owner hoặc principal có đặc quyền cao có thể có khả năng vượt những hạn chế mà tài khoản thông thường phải tuân thủ.
+Object owners or principals with high privileges may be able to bypass restrictions ordinary accounts obey.
 
-Tài khoản runtime làm owner dữ liệu cần được đánh giá như một thiết kế đặc quyền, không chỉ như một tài khoản có vài grant.
+Runtime accounts owning data must be evaluated as privileged designs, not merely accounts with a few grants.
 
-### 4.5. Khả năng tạo hoặc thay đường cấp quyền
+### 4.5. Ability to create or alter privilege-granting paths
 
-Người có thể sửa role, thay routine được nhiều người gọi hoặc quản trị nguồn danh tính có thể tác động tới quyền truy vấn dù không có SELECT hiện tại.
+Someone able to edit roles, alter widely called routines, or administer identity sources can influence query privileges even without holding SELECT today.
 
-Rà soát PAM cần ghi nhận những đường quản trị đó bên cạnh các quyền đọc dữ liệu.
+PAM reviews must record those administrative paths alongside data-read privileges.
 
-## 5. Phạm vi quyền không chỉ là SELECT trên bảng
+## 5. Privilege scope is not just SELECT on tables
 
-| Chiều | Ví dụ câu hỏi |
+| Dimension | Example questions |
 |---|---|
-| Database và schema | Có thể kết nối và phân giải đối tượng cần dùng không? |
-| Object | Có quyền trên bảng, view, sequence hoặc routine nào? |
-| Cột | Có thể đọc trường nhạy cảm hay chỉ những trường được phép? |
-| Hàng | Có giới hạn theo tenant, đơn vị hoặc phạm vi nghiệp vụ không? |
-| Thao tác | Đọc, thêm, sửa, xóa, thực thi, xuất dữ liệu hay quản trị? |
-| Context | Quyền được dùng trực tiếp, qua role hay qua module? |
-| Thời gian | Thường trực hay chỉ khi có grant được kích hoạt? |
-| Tài nguyên vận hành | Truy vấn có thể ảnh hưởng tải, lock hoặc dung lượng không? |
+| Database and schema | Can it connect and resolve needed objects? |
+| Object | Which tables, views, sequences, or routines does it hold privileges on? |
+| Column | Can it read sensitive fields or only permitted fields? |
+| Row | Are there restrictions by tenant, unit, or business scope? |
+| Operation | Read, insert, update, delete, execute, export data, or administer? |
+| Context | Used directly, via role, or via module? |
+| Time | Standing or only when a grant is activated? |
+| Operational resources | Can queries impact load, locks, or storage? |
 
-### 5.1. SELECT không đồng nghĩa tác động thấp
+### 5.1. SELECT does not equal low impact
 
-Quyền đọc có thể cho phép lấy dữ liệu nhạy cảm hoặc truy vấn với chi phí lớn.
+Read privileges can allow extracting sensitive data or running expensive queries.
 
-Một truy vấn trả về ít hàng chưa chắc xử lý ít dữ liệu. LIMIT cũng không tự bảo đảm toàn bộ kế hoạch có chi phí thấp.
+A query returning few rows does not necessarily process little data. LIMIT also does not guarantee the entire execution plan is cheap.
 
-Rà soát quyền dữ liệu và kiểm soát hiệu năng cần phối hợp, nhưng không dùng một giới hạn thời gian chạy làm thay thế cho quyền truy cập đúng.
+Data privilege reviews and performance controls must coordinate, without using an execution timeout as a substitute for proper access privileges.
 
-### 5.2. Từ khóa đầu tiên không đủ phân loại
+### 5.2. The first keyword is insufficient for classification
 
-Một câu SELECT có thể gọi function. Function có thể đọc thêm dữ liệu hoặc có tác động khác theo định nghĩa và quyền.
+A SELECT statement can invoke functions. Functions can read additional data or cause other side effects depending on definition and privileges.
 
-Không phân loại mọi câu bắt đầu bằng SELECT là “chỉ đọc an toàn”. Cần hiểu những routine và dependency được thực thi.
+Do not classify every statement starting with SELECT as "safe read-only." Understand invoked routines and dependencies.
 
-### 5.3. Quyền cột và quyền bảng
+### 5.3. Column privileges and table privileges
 
-Một principal không có SELECT ở cấp bảng vẫn có thể có quyền trên một số cột, tùy engine.
+A principal without table-level SELECT can still have privileges on certain columns, depending on the engine.
 
-Ngược lại, quyền SELECT rộng ở cấp bảng có thể làm một thiết kế grant cột hẹp không đạt mục tiêu hạn chế.
+Conversely, broad table-level SELECT can render a narrow column-grant design ineffective at restricting access.
 
-Cần thử cả thao tác được phép và trường nhạy cảm bị cấm bằng dữ liệu kiểm thử phù hợp.
+Test both permitted operations and forbidden sensitive fields using appropriate test data.
 
-## 6. View, function và procedure là những đường quyền riêng
+## 6. Views, functions, and procedures are separate privilege paths
 
-### 6.1. View không phải chỉ là một tên thay thế
+### 6.1. Views are not just aliases
 
-Khi dùng view làm ranh giới, cần xem:
+When using a view as a boundary, inspect:
 
-- Cột và hàng nào được trả.
-- Có function hoặc dependency nhạy cảm không.
-- Quyền trên dữ liệu nền được kiểm tra theo ngữ cảnh nào.
-- Có đường đọc trực tiếp bảng nguồn không.
-- Ai có thể sửa view hoặc đối tượng mà view phụ thuộc.
-- View có khả năng cập nhật hay chỉ được dùng để đọc theo quyền hiện có.
+- Which columns and rows are returned.
+- Whether sensitive functions or dependencies exist.
+- Under which context underlying data privileges are checked.
+- Whether direct read paths to source tables exist.
+- Who can alter the view or objects the view depends on.
+- Whether the view is updatable or read-only under existing privileges.
 
-Trong PostgreSQL, security_invoker ảnh hưởng việc dùng quyền của người gọi thay vì owner khi kiểm tra quan hệ nền. Vì vậy, phải đọc cấu hình thật thay vì mặc định mọi view có cùng cách đánh giá quyền. [PostgreSQL — CREATE VIEW](https://www.postgresql.org/docs/18/sql-createview.html).
+In PostgreSQL, security_invoker affects using the caller's privileges rather than the owner's when checking underlying relations. Therefore, read actual configuration rather than assuming every view evaluates privileges identically. [PostgreSQL — CREATE VIEW](https://www.postgresql.org/docs/18/sql-createview.html).
 
-### 6.2. Routine chạy với quyền mạnh hơn người gọi
+### 6.2. Routines running with stronger privileges than the caller
 
-Một function SECURITY DEFINER trong PostgreSQL thực thi theo quyền của owner.
+A SECURITY DEFINER function in PostgreSQL executes with the privileges of its owner.
 
-Cần rà soát owner, quyền EXECUTE, tham số, nội dung và những đối tượng mà function phân giải. Tài liệu nhấn mạnh việc quản lý search_path để tránh phân giải đối tượng từ schema không đáng tin. [PostgreSQL — CREATE FUNCTION](https://www.postgresql.org/docs/18/sql-createfunction.html).
+Review owner, EXECUTE privilege, parameters, body, and objects resolved by the function. Documentation emphasizes managing search_path to avoid resolving objects from untrusted schemas. [PostgreSQL — CREATE FUNCTION](https://www.postgresql.org/docs/18/sql-createfunction.html).
 
-Không kết luận principal không thể đọc dữ liệu chỉ vì không có quyền bảng trực tiếp, khi nó vẫn gọi được routine trả dữ liệu đó.
+Do not conclude a principal cannot read data solely because it lacks direct table privileges when it can still call a routine returning that data.
 
-### 6.3. Dynamic SQL và đầu vào
+### 6.3. Dynamic SQL and inputs
 
-Một routine có quyền cao cần kiểm soát cách đầu vào được dùng để chọn object hoặc tạo câu lệnh.
+A high-privilege routine must control how inputs select objects or construct statements.
 
-Tham số hóa bảo vệ một số ranh giới cú pháp khi dùng đúng, nhưng không tự xác định người gọi có được chọn tenant, bảng hoặc phạm vi dữ liệu nào.
+Parameterization protects certain syntactic boundaries when used properly, yet does not determine which tenant, table, or data scope the caller is permitted to pick.
 
-Cần đánh giá authorization cho cả giá trị đầu vào và đối tượng đích.
+Evaluate authorization for both input values and target objects.
 
-### 6.4. Module có thể là cách cấp quyền hẹp hợp lệ
+### 6.4. Modules can be a valid narrow privilege path
 
-Không phải mọi truy cập gián tiếp đều là lỗi. Một routine hoặc view được thiết kế đúng có thể cung cấp một chức năng hẹp mà không mở quyền bảng tổng quát.
+Not every indirect access is a flaw. A properly designed routine or view can expose a narrow function without opening general table privileges.
 
-Mục tiêu review là xác minh nó chỉ cho khả năng đã được chấp thuận và người gọi không có đường khác rộng hơn.
+The review objective is verifying it grants only approved capabilities and the caller has no broader alternative path.
 
-## 7. Chính sách hàng, tenant và danh tính phiên
+## 7. Row policies, tenants, and session identity
 
-### 7.1. Quyền object không mô tả đầy đủ hàng nhìn thấy
+### 7.1. Object privileges do not fully describe visible rows
 
-Có SELECT trên bảng chưa chắc nhìn được mọi hàng nếu có cơ chế row-level security phù hợp. Nhưng sự tồn tại của policy cũng chưa chứng minh mọi principal đều chịu policy đó.
+Holding SELECT on a table does not ensure seeing all rows if an appropriate row-level security mechanism exists. Yet the existence of a policy also does not prove every principal obeys that policy.
 
-PostgreSQL phân biệt principal thông thường với superuser, role BYPASSRLS và owner; owner thường có hành vi đặc biệt, còn FORCE ROW LEVEL SECURITY có vai trò riêng. [PostgreSQL — Row Security Policies](https://www.postgresql.org/docs/18/ddl-rowsecurity.html).
+PostgreSQL distinguishes ordinary principals from superusers, BYPASSRLS roles, and owners; owners typically have special behavior, while FORCE ROW LEVEL SECURITY plays a specific role. [PostgreSQL — Row Security Policies](https://www.postgresql.org/docs/18/ddl-rowsecurity.html).
 
-Cần kiểm tra bằng đúng ngữ cảnh cần bảo vệ, không dùng một phiên quản trị rồi suy ra kết quả cho người dùng thông thường.
+Test under the exact context needing protection rather than using an administrative session and extrapolating to ordinary users.
 
-### 7.2. Bộ lọc trong ứng dụng không tự là ranh giới database
+### 7.2. Application filters are not automatically a database boundary
 
-Ứng dụng có thể luôn thêm điều kiện tenant vào truy vấn. Điều này không tự hạn chế tài khoản database nếu tài khoản đó có thể gửi một truy vấn khác qua đường trực tiếp.
+An application may always append a tenant condition to queries. This does not restrict the database account if that account can submit another query via a direct path.
 
-Nếu dùng policy dựa trên session context, cần xác định ai được thiết lập giá trị, nguồn giá trị có đáng tin không và client có thể tự đổi sang tenant khác hay không.
+If using policies based on session context, determine who sets the value, whether the source is trustworthy, and whether the client can change itself to another tenant.
 
-Một biến chứa tenant_id không trở thành bằng chứng thẩm quyền chỉ vì tên biến hợp lý.
+A variable holding tenant_id does not become proof of authority merely because its variable name looks reasonable.
 
-### 7.3. Connection pool có thể làm rò ngữ cảnh
+### 7.3. Connection pools can leak context
 
-Nếu một kết nối được dùng cho tenant A rồi trả về pool mà không khôi phục đúng trạng thái, yêu cầu tenant B có thể nhận ngữ cảnh sai.
+If a connection is used for tenant A and returned to the pool without properly restoring state, tenant B's request may receive the wrong context.
 
-Cần thiết kế cơ chế đặt, giới hạn phạm vi và làm sạch context phù hợp với framework và transaction model.
+Design mechanisms to set, scope, and clean up context fitting the framework and transaction model.
 
-Không chỉ kiểm thử từng truy vấn độc lập. Cần có tình huống xen kẽ nhiều người dùng và tái sử dụng kết nối.
+Do not test only isolated queries. Include interleaved multi-user scenarios and connection reuse.
 
-### 7.4. Không ghi dữ liệu thật vào bằng chứng hàng–cột
+### 7.4. Do not record real data in row–column evidence
 
-Có thể dùng fixture gồm những hàng tổng hợp của hai tenant và các cột giả lập nhạy cảm.
+Use fixtures containing synthetic rows for two tenants and simulated sensitive columns.
 
-Bằng chứng chỉ cần cho biết ranh giới đúng hay sai cùng tham chiếu kiểm thử. Không cần xuất dữ liệu khách hàng thật để chứng minh policy đang hoạt động.
+Evidence needs only to indicate whether boundaries held or failed along with test references. Real customer data need not be exported to prove a policy works.
 
-## 8. Ví dụ rà soát bằng metadata trên PostgreSQL
+## 8. Metadata review example on PostgreSQL
 
-Các câu SQL dưới đây dành cho lab PostgreSQL 18 hoặc môi trường tương thích đã được cho phép. Chúng chưa được chạy vào database trong quá trình soạn bài.
+The SQL statements below are for a PostgreSQL 18 lab or authorized compatible environment. They have not been executed against a database during lesson authoring.
 
-Giả sử lab đã có:
+Assume the lab already has:
 
 - Principal app_runtime_demo.
 - Role report_reader_demo.
-- Schema reporting và sales.
+- Schemas reporting and sales.
 - View reporting.order_summary_demo.
-- Bảng sales.orders_demo với cột order_id và customer_email.
+- Table sales.orders_demo with columns order_id and customer_email.
 
-Nếu đối tượng không tồn tại, cần chuẩn bị fixture đúng trước khi sử dụng. Không tự thay tên thành object production rồi chạy khi chưa xác định phạm vi.
+If objects do not exist, prepare proper fixtures before use. Do not swap in production object names and run without defining scope.
 
-### 8.1. Ghi nhận ngữ cảnh phiên reviewer
+### 8.1. Record reviewer session context
 
 ```sql
 SELECT
@@ -270,9 +270,9 @@ SELECT
     current_database() AS database_name;
 ```
 
-Kết quả mô tả phiên đang chạy câu lệnh. Nó không tự chứng minh một truy vấn kiểm tra tiếp theo đã thực thi dưới app_runtime_demo.
+Output describes the session running the statement. It does not prove a subsequent test query executed under app_runtime_demo.
 
-### 8.2. Kiểm tra những quyền liên quan trực tiếp
+### 8.2. Check directly related privileges
 
 ```sql
 SELECT
@@ -295,11 +295,11 @@ SELECT
     ) AS has_table_level_select_on_source;
 ```
 
-Đây là kiểm tra permission theo những đối tượng được chọn, không phải phép chứng minh mọi query workflow đều chạy được.
+This checks permissions on selected objects, not proof that every workflow query can run.
 
-Còn cần xem quyền cột, quyền schema liên quan, policy hàng, role có thể kích hoạt và các đường qua module.
+Also inspect column privileges, related schema privileges, row policies, activatable roles, and module paths.
 
-### 8.3. Không bỏ qua quyền cột
+### 8.3. Do not overlook column privileges
 
 ```sql
 SELECT
@@ -324,11 +324,11 @@ SELECT
     ) AS can_select_customer_email;
 ```
 
-Có quyền trên một cột không đồng nghĩa được SELECT mọi cột. Quyền ở cấp bảng cũng được các hàm kiểm tra cột tính tới theo mô hình của PostgreSQL.
+Having privilege on one column does not mean SELECT on all columns. Table-level privileges are also factored into column-checking functions per PostgreSQL's model.
 
-Không xem một kết quả table-level false là bằng chứng hoàn toàn không đọc được bảng.
+Do not treat a table-level false result as proof the table is completely unreadable.
 
-### 8.4. Phân biệt membership, sử dụng ngay và chuyển role
+### 8.4. Distinguish membership, immediate use, and role switching
 
 ```sql
 SELECT
@@ -351,11 +351,11 @@ SELECT
     ) AS can_set_role;
 ```
 
-Các phép kiểm tra này trả lời những câu hỏi khác nhau. Một lượt review phải xét cả các ngữ cảnh mà principal được phép chuyển tới, không chỉ tập quyền ngay tại phiên ban đầu.
+These checks answer different questions. A review must inspect all contexts the principal can switch into, not just the initial session privilege set.
 
-Các hàm được mô tả trong tài liệu chính thức; khi dùng phiên bản khác cần kiểm tra khả năng và ngữ nghĩa tương ứng. [PostgreSQL — Access Privilege Inquiry Functions](https://www.postgresql.org/docs/18/functions-info.html).
+The functions are documented officially; when using another version, verify corresponding capabilities and semantics. [PostgreSQL — Access Privilege Inquiry Functions](https://www.postgresql.org/docs/18/functions-info.html).
 
-### 8.5. Liệt kê grant nhìn thấy trong phạm vi
+### 8.5. List visible grants within scope
 
 ```sql
 SELECT
@@ -374,180 +374,180 @@ ORDER BY
     privilege_type;
 ```
 
-Cần lưu ý khả năng nhìn thấy metadata của phiên reviewer. Một kết quả trống không tự chứng minh không có quyền trên toàn hệ thống.
+Note metadata visibility limits of the reviewer session. An empty result does not prove absence of privileges system-wide.
 
-Trong PostgreSQL, role_table_grants còn bỏ qua đường truy cập qua PUBLIC so với table_privileges theo ngữ cảnh được mô tả. Không dùng một view này làm danh mục đầy đủ mọi quyền có thể có. [PostgreSQL — role_table_grants](https://www.postgresql.org/docs/18/infoschema-role-table-grants.html).
+In PostgreSQL, role_table_grants also omits access paths via PUBLIC compared to table_privileges in the described context. Do not treat that one view as a complete catalog of all possible privileges. [PostgreSQL — role_table_grants](https://www.postgresql.org/docs/18/infoschema-role-table-grants.html).
 
-### 8.6. Kiểm tra policy hàng trong đúng ngữ cảnh
+### 8.6. Check row policy in the right context
 
 ```sql
 SELECT row_security_active('sales.orders_demo');
 ```
 
-Kết quả của hàm này phụ thuộc user và môi trường hiện tại. Nếu chạy bằng reviewer hoặc administrator, không được ghi như thể đó là kết quả của ứng dụng.
+This function's result depends on the current user and environment. If run as a reviewer or administrator, do not record it as if it were the application's result.
 
-Cần kết hợp với kiểm tra policy, thuộc tính principal và fixture hàng–cột dưới ngữ cảnh được phép.
+Combine with inspecting policies, principal attributes, and row–column fixtures under authorized context.
 
-## 9. Điều cần chú ý khi rà soát SQL Server
+## 9. Points to note when reviewing SQL Server
 
-### 9.1. Catalog không luôn liệt kê toàn bộ quyền hiệu lực
+### 9.1. Catalogs do not always list all effective privileges
 
-sys.database_permissions hữu ích để đọc permission được khai báo, nhưng quyền của fixed database roles không xuất hiện đầy đủ trong view đó. Metadata còn chịu giới hạn về khả năng nhìn thấy của người gọi.
+sys.database_permissions is useful for reading declared permissions, yet permissions of fixed database roles do not appear completely in that view. Metadata is also subject to caller visibility restrictions.
 
-Vì vậy, báo cáo chỉ đọc view này có thể bỏ sót quyền của principal. [Microsoft Learn — sys.database_permissions](https://learn.microsoft.com/en-us/sql/relational-databases/system-catalog-views/sys-database-permissions-transact-sql?view=sql-server-ver17).
+Therefore, a report reading only this view can miss principal privileges. [Microsoft Learn — sys.database_permissions](https://learn.microsoft.com/en-us/sql/relational-databases/system-catalog-views/sys-database-permissions-transact-sql?view=sql-server-ver17).
 
-### 9.2. Dùng công cụ đánh giá đúng ngữ cảnh
+### 9.2. Use tools evaluating the right context
 
-SQL Server cung cấp sys.fn_my_permissions để xem permission hiệu lực trên securable trong ngữ cảnh phù hợp. Khi đánh giá principal khác, cần một cách chuyển hoặc mô phỏng ngữ cảnh được cho phép, không mặc định phiên reviewer là phiên mục tiêu. [Microsoft Learn — sys.fn_my_permissions](https://learn.microsoft.com/en-us/sql/relational-databases/system-functions/sys-fn-my-permissions-transact-sql?view=sql-server-ver17).
+SQL Server provides sys.fn_my_permissions to view effective permissions on a securable within the appropriate context. When evaluating another principal, an authorized way to switch or impersonate context is needed rather than assuming the reviewer session equals the target session. [Microsoft Learn — sys.fn_my_permissions](https://learn.microsoft.com/en-us/sql/relational-databases/system-functions/sys-fn-my-permissions-transact-sql?view=sql-server-ver17).
 
-Cần phối hợp server role, database role, object, module và cơ chế thực thi của sản phẩm đang dùng.
+Combine server roles, database roles, objects, modules, and product-specific execution mechanisms.
 
-### 9.3. Không chuyển quy tắc giữa các engine
+### 9.3. Do not transfer rules across engines
 
-Không áp ngữ nghĩa PUBLIC, ownership, inheritance hoặc deny của một engine sang engine khác.
+Do not apply PUBLIC, ownership, inheritance, or deny semantics of one engine onto another.
 
-Một công cụ rà soát nhiều hệ quản trị cần adapter và bằng chứng riêng cho từng loại, thay vì gom mọi grant thành một bảng rồi tính quyền bằng một công thức chung.
+A multi-database review tool needs separate adapters and evidence per type, rather than dumping all grants into one table and computing privileges with one universal formula.
 
-## 10. Quyền hiện tại và quyền trên đối tượng tương lai
+## 10. Current privileges and privileges on future objects
 
-### 10.1. Thu hẹp object hiện tại chưa xử lý nguồn cấp lại
+### 10.1. Narrowing existing objects does not address re-granting sources
 
-Một migration hoặc pipeline có thể cấp quyền rộng cho các object mới. Nếu chỉ sửa một bảng hiện có, các bảng sau vẫn có thể tạo đường truy cập ngoài ý định.
+A migration or pipeline can grant broad privileges on new objects. Fixing only an existing table leaves future tables able to create unintended access paths.
 
-Cần rà soát role tạo object, template migration và những cơ chế cấp quyền tự động.
+Review object-creating roles, migration templates, and automated privilege-granting mechanisms.
 
-### 10.2. Default privileges trên PostgreSQL
+### 10.2. Default privileges on PostgreSQL
 
-ALTER DEFAULT PRIVILEGES ảnh hưởng quyền của object được tạo trong tương lai; nó không tự sửa quyền của object đã tồn tại.
+ALTER DEFAULT PRIVILEGES affects privileges of objects created in the future; it does not modify privileges of existing objects.
 
-Cần xác định đúng role tạo object và phạm vi cấu hình, thay vì sửa một default rồi báo mọi quyền cũ đã thay đổi. [PostgreSQL — ALTER DEFAULT PRIVILEGES](https://www.postgresql.org/docs/18/sql-alterdefaultprivileges.html).
+Identify the exact object-creating role and configuration scope, rather than editing a default and reporting all old privileges changed. [PostgreSQL — ALTER DEFAULT PRIVILEGES](https://www.postgresql.org/docs/18/sql-alterdefaultprivileges.html).
 
-### 10.3. Vai trò của owner và pipeline
+### 10.3. Role of owner and pipelines
 
-Runtime role không nên vô tình làm owner mọi object chỉ vì nó được dùng để chạy migration.
+Runtime roles should not accidentally own all objects merely because they were used to run migrations.
 
-Nếu một pipeline có thể tạo routine quyền cao hoặc thay view mà runtime được gọi, pipeline cũng là một đường tác động tới quyền truy vấn.
+If a pipeline can create high-privilege routines or alter views called by runtime, the pipeline is also a path affecting query privileges.
 
-Review cần phối hợp với quản lý mã và thay đổi, không chỉ tài khoản đăng nhập database.
+Reviews must coordinate with code and change management, not only database login accounts.
 
-## 11. Đối chiếu với nhu cầu và lịch sử sử dụng
+## 11. Reconciling with needs and usage history
 
-### 11.1. Xây ma trận công việc–quyền
+### 11.1. Build a task–privilege matrix
 
-Ví dụ cho một ứng dụng chỉ hiển thị trạng thái đơn hàng:
+Example for an application displaying only order statuses:
 
-| Công việc | Dữ liệu cần | Quyền có thể phù hợp | Phần cần kiểm chứng |
+| Task | Data needed | Potentially fitting privilege | What must be verified |
 |---|---|---|---|
-| Xem trạng thái | order_id, status | Đọc view giới hạn | Không có đường đọc bảng gốc rộng |
-| Tra cứu một đơn | Đơn thuộc đúng phạm vi | View hoặc routine có kiểm tra | Không chọn đơn của tenant khác |
-| Tạo đơn | Những trường được nhập | Routine hoặc DML theo thiết kế | Không tự sửa trường quản trị |
-| Chẩn đoán lỗi | Metadata hoặc log cần thiết | Quyền tạm theo nhiệm vụ | Không mở toàn bộ dữ liệu khách hàng |
-| Migration | Thay cấu trúc đã duyệt | Danh tính triển khai riêng | Không giữ quyền đó ở runtime |
+| View status | order_id, status | Read restricted view | No broad source-table read path |
+| Look up one order | Order within exact scope | Checked view or routine | Cannot select another tenant's order |
+| Create order | Input fields | Routine or DML per design | Cannot self-edit administrative fields |
+| Diagnose error | Needed metadata or logs | Task-based temporary privilege | Does not open all customer data |
+| Migration | Approved structural changes | Dedicated deployment identity | Privilege not retained at runtime |
 
-Đây là phân tích thiết kế. Tập permission cụ thể phải được ánh xạ theo engine và ứng dụng.
+This is design analysis. Concrete permission sets must be mapped to the engine and application.
 
-### 11.2. Khoảng quan sát phải bao phủ chu kỳ thật
+### 11.2. Observation window must cover real cycles
 
-Một tài khoản không truy vấn trong vài ngày có thể vẫn phục vụ chốt sổ, đối soát hoặc phục hồi dự phòng.
+An account not querying for a few days may still serve month-end close, reconciliation, or backup recovery.
 
-Cần xác định chu kỳ, owner và bằng chứng bổ sung. Các khoảng như 30 hoặc 90 ngày chỉ là lựa chọn vận hành minh họa, không phải tiêu chuẩn đủ cho mọi dịch vụ.
+Determine cycles, owners, and supplementary evidence. Intervals such as 30 or 90 days are illustrative operational choices, not sufficient standards for every service.
 
-### 11.3. Một truy vấn thành công chưa chứng minh quyền hợp lệ
+### 11.3. A successful query does not prove valid authority
 
-Hoạt động đã diễn ra chỉ cho biết khả năng hoặc hành vi quan sát. Nó không tự chứng minh được phê duyệt.
+Observed activity indicates capability or observed behavior. It does not by itself prove approval.
 
-Tương tự, “ứng dụng hiện đang dùng” không phải lý do giữ mọi quyền nếu có thể thay bằng đường hẹp hơn theo kế hoạch.
+Similarly, "the application currently uses it" is not a reason to keep all privileges if a planned narrower path can replace them.
 
-### 11.4. Không dùng log thiếu như bằng chứng không dùng
+### 11.4. Do not use missing logs as proof of non-use
 
-Cần biết audit ghi loại sự kiện nào, có sampling không, có che hoặc chuẩn hóa câu lệnh không và retention còn bao phủ khoảng nào.
+Know which event types audit records, whether sampling exists, whether statements are masked or normalized, and which period retention still covers.
 
-Khi có pooling hoặc shared login, cần đánh giá khả năng quy truy vấn về workload hoặc người dùng gốc. application_name hoặc nhãn do client tự đặt không tự là bằng chứng xác thực.
+When pooling or shared logins exist, assess ability to attribute queries back to workloads or original users. Client-set application_name or labels are not themselves authentication proof.
 
-## 12. Kiểm thử quyền mà không tạo kết luận sai
+## 12. Testing privileges without drawing false conclusions
 
-### 12.1. Chuẩn bị fixture và kế hoạch
+### 12.1. Prepare fixtures and plan
 
-Chọn dữ liệu tổng hợp, principal đại diện và các trường hợp được owner chấp thuận.
+Select synthetic data, representative principals, and owner-approved cases.
 
-Cần có cả:
+Include:
 
-- Đúng thao tác được phép.
-- Sai loại thao tác.
-- Sai object.
-- Sai cột nhạy cảm.
-- Sai tenant hoặc hàng.
-- Role được kích hoạt và chưa được kích hoạt.
-- Tái sử dụng kết nối trong pool.
-- Sau khi quyền tạm bị thu hồi.
+- Exact permitted operation.
+- Wrong operation type.
+- Wrong object.
+- Sensitive column.
+- Wrong tenant or row.
+- Activated and unactivated roles.
+- Connection reuse in pools.
+- After temporary privileges are revoked.
 
-Không dùng dữ liệu thật để thực hiện một truy vấn rộng chỉ nhằm xem có bị chặn hay không.
+Do not use real data to execute a broad query merely to see whether it gets blocked.
 
-### 12.2. Kiểm tra dưới danh tính thực sự
+### 12.2. Test under the real identity
 
-Nếu dùng cơ chế mô phỏng hoặc chuyển ngữ cảnh, phải biết nó mô phỏng được phần nào.
+If using impersonation or context switching, know which parts it simulates.
 
-Một phép kiểm tra quyền object có thể không mô phỏng đầy đủ login, mapping danh tính, policy dựa trên session hoặc cấu hình proxy.
+An object-privilege check may not fully simulate logins, identity mappings, session-based policies, or proxy configuration.
 
-Ghi rõ đâu là kiểm tra metadata, đâu là thử nghiệm trực tiếp với credential được phép.
+Specify which checks are metadata inspections and which are direct tests with authorized credentials.
 
-### 12.3. Permission check không thay kiểm tra dữ liệu trả về
+### 12.3. Permission checks do not replace testing returned data
 
-Một helper trả true chưa chứng minh RLS, view hoặc masking tạo đúng kết quả nghiệp vụ.
+A helper returning true does not prove RLS, views, or masking produce the right business output.
 
-Cần kiểm tra ranh giới bằng fixture. Ví dụ, user tenant A chỉ nhận hàng của A, cột nhạy cảm không xuất hiện và đường gọi routine không mở rộng phạm vi.
+Verify boundaries with fixtures. For example, tenant A's user receives only A's rows, sensitive columns do not appear, and callable routine paths do not widen scope.
 
-### 12.4. Không dùng EXPLAIN ANALYZE như một phép kiểm tra vô tác động
+### 12.4. Do not use EXPLAIN ANALYZE as a side-effect-free check
 
-Trong PostgreSQL, EXPLAIN với ANALYZE thực sự chạy câu lệnh. Vì vậy, có thể phát sinh thay đổi hoặc tác động của routine được gọi.
+In PostgreSQL, EXPLAIN with ANALYZE actually executes the statement. Therefore, modifications or side effects of invoked routines can occur.
 
-Không dùng nó như một cách thử quyền an toàn mặc định cho mọi SQL. Cần xem loại câu lệnh, đối tượng và môi trường trước khi lựa chọn công cụ kiểm chứng. [PostgreSQL — EXPLAIN](https://www.postgresql.org/docs/18/sql-explain.html).
+Do not treat it as a default safe privilege test for all SQL. Examine statement type, target objects, and environment before picking verification tools. [PostgreSQL — EXPLAIN](https://www.postgresql.org/docs/18/sql-explain.html).
 
-### 12.5. Phân biệt permission denied với nguyên nhân khác
+### 12.5. Distinguish permission denied from other causes
 
-Truy vấn thất bại có thể do object không tồn tại, sai schema, thiếu dependency, timeout, lỗi function hoặc lỗi dữ liệu.
+A failing query may stem from missing objects, wrong schema, missing dependencies, timeouts, function errors, or data errors.
 
-Không ghi quyền đã bị chặn nếu chưa xác định lỗi thật sự đến từ kiểm soát nào. Một test fail vì kết nối hỏng không chứng minh authorization đúng.
+Do not record that privileges were blocked without identifying which control actually produced the error. A test failing due to a broken connection does not prove authorization works.
 
-## 13. Quyết định sau review
+## 13. Post-review decisions
 
-Có thể dùng những trạng thái quyết định sau:
+The following decision states can be used:
 
-| Quyết định | Khi phù hợp | Bằng chứng cần |
+| Decision | When appropriate | Evidence needed |
 |---|---|---|
-| KEEP | Quyền phù hợp nhiệm vụ hiện hành | Owner, phạm vi và kiểm chứng |
-| NARROW | Nhu cầu có thật nhưng quyền rộng | Đường thay thế, dependency, kế hoạch |
-| REVOKE | Không còn nhu cầu hoặc cấp sai | Xác nhận phạm vi, tác động và thực thi |
-| TIME_BOUND | Chỉ cần theo từng công việc | Điều kiện, thời hạn và cách thu hồi |
-| INVESTIGATE | Chưa đủ dữ liệu hoặc có mâu thuẫn | Khoảng trống, owner và hạn xử lý |
+| KEEP | Privileges fit current task | Owner, scope, and verification |
+| NARROW | Real need exists yet privileges are broad | Alternative path, dependencies, plan |
+| REVOKE | No longer needed or mis-granted | Scope, impact, and execution confirmation |
+| TIME_BOUND | Needed only per task | Conditions, duration, and revocation method |
+| INVESTIGATE | Insufficient data or conflict exists | Gaps, owner, and resolution deadline |
 
-### 13.1. Quyết định phải nêu lý do
+### 13.1. Decisions must state reasons
 
-Không chỉ ghi “owner approved”. Cần biết owner đã chấp thuận công việc và dữ liệu nào.
+Do not write only "owner approved." Know which task and data the owner approved.
 
-Ví dụ:
+Example:
 
-> Giữ quyền đọc view trạng thái cho runtime; thu hẹp đường đọc bảng gốc chứa email; quyền chẩn đoán đặc biệt chuyển sang grant có thời hạn.
+> Keep status view read privilege for runtime; narrow read path to source table containing email; convert special diagnostic privilege to time-bound grant.
 
-Đây là một quyết định có thể ánh xạ thành thay đổi và kiểm chứng.
+This is a decision mappable to changes and verification.
 
-### 13.2. Phân biệt giảm quyền và sửa ứng dụng
+### 13.2. Distinguish reducing privileges from fixing applications
 
-Một quyền rộng có thể đang che dependency của ứng dụng. Nếu thu hồi ngay, workflow hợp lệ có thể hỏng.
+A broad privilege may be masking an application dependency. If revoked immediately, valid workflows may break.
 
-Cần chuẩn bị đường thay thế, kiểm thử và lịch triển khai phù hợp. Không dùng rủi ro gián đoạn làm lý do giữ quyền vô hạn mà không có owner và kế hoạch.
+Prepare alternative paths, tests, and appropriate rollout schedules. Do not use disruption risk as an excuse to keep privileges indefinitely without an owner and plan.
 
-### 13.3. Không áp REVOKE theo danh sách mù
+### 13.3. Do not apply REVOKE from a blind list
 
-Thu hồi một grant có thể ảnh hưởng role dùng chung hoặc quan hệ cấp tiếp.
+Revoking one grant can impact shared roles or delegation chains.
 
-Cần biết chính xác object, grantee, grantor và dependency. Nếu engine có lựa chọn về tác động dây chuyền, phải đánh giá trước khi thực thi.
+Know the exact object, grantee, grantor, and dependencies. If the engine offers cascading options, assess before executing.
 
-Bài này mô tả quy trình review, không thực hiện thay đổi quyền trên database thật.
+This lesson describes the review workflow; it does not execute privilege changes on a real database.
 
-## 14. Hồ sơ review và bằng chứng
+## 14. Review record and evidence
 
-Một hồ sơ nội bộ có thể như sau:
+An internal record might look like:
 
 ```yaml
 review_reference: QUERY-PRIVILEGE-REVIEW-DEMO-052
@@ -586,199 +586,199 @@ follow_up:
   next_review_reference: TRACKED-REVIEW-DEMO
 ```
 
-Các giá trị là minh họa. Schema này không phải cấu hình IAM và không tự thay đổi quyền.
+Values are illustrative. This schema is not IAM configuration and does not alter privileges by itself.
 
-### 14.1. Ghi provenance của kết luận
+### 14.1. Record provenance of conclusions
 
-Cần giữ:
+Retain:
 
-- Nguồn metadata và thời điểm thu thập.
-- Danh tính reviewer và khả năng nhìn thấy.
-- Principal hoặc context dùng trong test.
-- Phiên bản engine.
-- Phạm vi log đã quan sát.
-- Những kiểm tra chưa thực hiện.
-- Giới hạn hoặc mâu thuẫn còn tồn tại.
+- Metadata source and collection timestamp.
+- Reviewer identity and visibility scope.
+- Principal or context used in tests.
+- Engine version.
+- Observed log scope.
+- Checks not yet performed.
+- Remaining limitations or conflicts.
 
-Một báo cáo không nêu giới hạn có thể bị dùng để kết luận rộng hơn bằng chứng.
+A report omitting limitations can be misused to conclude more broadly than evidence supports.
 
-### 14.2. Chỉ giữ dữ liệu cần thiết
+### 14.2. Keep only necessary data
 
-Không đưa password, token, connection string chứa bí mật hoặc kết quả dữ liệu thật vào hồ sơ.
+Do not put passwords, tokens, connection strings containing secrets, or real data results into records.
 
-Nếu câu SQL chứa literal nhạy cảm, cần xử lý phù hợp trước khi lưu làm bằng chứng dùng chung. Việc chuẩn hóa không được làm mất thông tin cần để xác định object và loại thao tác.
+If SQL statements contain sensitive literals, sanitize appropriately before storing as shared evidence. Normalization must not erase information needed to identify objects and operation types.
 
-### 14.3. Bảo vệ người có quyền review
+### 14.3. Protect those holding review privileges
 
-Reviewer thường cần metadata và quyền kiểm tra hẹp, không mặc định cần superuser.
+Reviewers typically need metadata and narrow inspection privileges, not superuser by default.
 
-Nếu phải dùng quyền cao cho một kiểm chứng cụ thể, cần grant riêng, thời hạn, phê duyệt và kết thúc. Không để tài khoản rà soát trở thành một đường đọc mọi dữ liệu thường trực.
+If high privilege is required for a specific verification, use a dedicated grant, duration, approval, and closure. Do not let a review account become a standing path to read all data.
 
-## 15. Xác minh sau khi xử lý quyền
+## 15. Post-remediation verification
 
-### 15.1. Đọc lại đường quyền
+### 15.1. Re-read privilege paths
 
-Cần xác nhận đúng grant hoặc membership đã thay đổi, đồng thời kiểm tra các đường thay thế như role khác, PUBLIC, owner hoặc routine.
+Confirm the exact grant or membership changed, while checking alternative paths such as other roles, PUBLIC, owners, or routines.
 
-Xóa một dòng grant nhưng principal vẫn có cùng khả năng qua role khác chưa đạt mục tiêu.
+Deleting one grant line while the principal retains the same capability through another role has not met the objective.
 
-### 15.2. Thử cả chiều cho phép và từ chối
+### 15.2. Test both allow and deny directions
 
-Workflow hợp lệ phải tiếp tục hoạt động. Thao tác ngoài phạm vi phải bị chặn vì đúng kiểm soát mong muốn.
+Valid workflows must keep operating. Out-of-scope operations must be blocked by the exact intended control.
 
-Nếu truy vấn ngoài phạm vi thất bại do thiếu dữ liệu fixture, không dùng đó làm bằng chứng thu hồi thành công.
+If an out-of-scope query fails for lack of fixture data, do not use that as proof of successful revocation.
 
-### 15.3. Kết nối và cache cần được xét riêng
+### 15.3. Connections and caches need separate consideration
 
-Thay membership hoặc quyền có thể được phản ánh khác nhau tùy engine, loại phiên và cơ chế xác thực.
+Membership or privilege changes can take effect differently depending on engine, session type, and authentication mechanism.
 
-Cần kiểm chứng cả phiên mới và những kết nối đang được pool quản lý khi liên quan. Không mặc định hết hạn grant PAM hoặc đổi password sẽ đóng mọi phiên database hiện có.
+Verify both new sessions and pool-managed connections where relevant. Do not assume PAM grant expiration or password changes close all existing database sessions.
 
-### 15.4. Quyền tạm có thể tạo quyền khác
+### 15.4. Temporary privileges can create other privileges
 
-Một người được cấp khả năng quản trị trong thời gian ngắn có thể tạo grant, routine hoặc principal tồn tại lâu hơn.
+Someone granted brief administrative capability can create grants, routines, or principals that live longer.
 
-Kết thúc phiên review hoặc xử lý quyền cần đối soát những thay đổi trong phạm vi nhiệm vụ, không chỉ kiểm tra tài khoản ban đầu đã logout.
+Ending a review or privilege remediation session requires reconciling changes within the task scope, not merely checking that the initial account logged out.
 
-### 15.5. Nguồn cấu hình có thể cấp lại quyền
+### 15.5. Configuration sources can re-grant privileges
 
-Migration, configuration management hoặc pipeline có thể tái tạo grant cũ.
+Migrations, configuration management, or pipelines can recreate old grants.
 
-Cần sửa đúng nguồn được quản lý, rồi kiểm tra sau một lần triển khai hoặc tái tạo đại diện khi phù hợp. Một trạng thái tạm thời đúng chưa chứng minh quyền được giữ đúng bền vững.
+Fix the exact managed source, then check after a representative deployment or rebuild where appropriate. A correct temporary state does not prove privileges remain sustainably accurate.
 
-## 16. Tình huống xuyên suốt: runtime chỉ cần view trạng thái
+## 16. End-to-end scenario: runtime only needs a status view
 
-Ứng dụng Checkout sử dụng principal app_runtime_demo. Nhu cầu được owner chấp thuận là hiển thị mã đơn và trạng thái qua view reporting.order_summary_demo.
+The Checkout application uses principal app_runtime_demo. The owner-approved need is displaying order ID and status via view reporting.order_summary_demo.
 
-Trong review phát hiện:
+Review discovers:
 
-- Principal có SELECT trên view.
-- Nó còn có đường đọc bảng sales.orders_demo qua role cũ.
-- Bảng có cột customer_email không thuộc nhu cầu.
-- Một routine chẩn đoán có thể trả dữ liệu rộng hơn.
-- Log gần đây chỉ ghi nhận truy vấn view.
-- Runtime có thể chuyển sang một role khác trong một số điều kiện.
+- Principal has SELECT on the view.
+- It also has a path to read table sales.orders_demo via an old role.
+- The table has a customer_email column outside the need.
+- A diagnostic routine can return broader data.
+- Recent logs recorded only view queries.
+- Runtime can switch to another role under certain conditions.
 
-### 16.1. Những kết luận chưa đủ
+### 16.1. Insufficient conclusions
 
-Không thể kết luận quyền đúng chỉ vì:
+You cannot conclude privileges are correct solely because:
 
-- Màn hình ứng dụng chỉ hiển thị hai trường.
-- Không có grant trực tiếp trên bảng.
-- Trong vài tuần không thấy đọc bảng gốc.
-- Truy vấn view đã thành công.
-- Principal được đặt tên readonly.
+- Application screens display only two fields.
+- No direct grant exists on the table.
+- No reads of the underlying table appeared over a few weeks.
+- Querying the view succeeded.
+- The principal is named readonly.
 
-Cần xem mọi đường sử dụng có thể đạt được.
+Examine every reachable usage path.
 
-### 16.2. Hướng quyết định
+### 16.2. Decision direction
 
-Một phương án cần được owner và reviewer đánh giá là:
+A plan for owner and reviewer to evaluate:
 
-1. Giữ đường đọc view nếu nó đúng phạm vi.
-2. Thu hẹp membership cho phép đọc bảng gốc.
-3. Rà soát routine chẩn đoán và quyền gọi.
-4. Xử lý khả năng chuyển role ngoài nhiệm vụ.
-5. Kiểm tra policy hàng và nội dung view.
-6. Cập nhật nguồn cấp quyền tự động.
-7. Kiểm thử workflow và các đường bị cấm.
+1. Keep the view read path if it fits scope.
+2. Narrow membership permitting reading the underlying table.
+3. Review the diagnostic routine and call privileges.
+4. Address out-of-task role-switching capability.
+5. Check row policies and view contents.
+6. Update automated privilege-granting sources.
+7. Test workflows and prohibited paths.
 
-Không nhất thiết thu hồi mọi quyền rồi cấp lại từ đầu. Chọn thay đổi có phạm vi rõ ràng và đủ bằng chứng.
+It is unnecessary to revoke everything and rebuild from scratch. Choose changes with clear scope and sufficient evidence.
 
-### 16.3. Bằng chứng hoàn thành
+### 16.3. Completion evidence
 
-Cần chứng minh ứng dụng vẫn đọc được view dưới danh tính đúng, không đọc được dữ liệu ngoài phạm vi qua những đường đã xác định và không bị nguồn cấu hình cấp lại quyền cũ.
+Prove the application still reads the view under the right identity, cannot read out-of-scope data via identified paths, and is not re-granted old privileges by configuration sources.
 
-Nếu vẫn còn đường chưa kiểm chứng, giữ trạng thái điều tra hoặc giới hạn kết luận theo phần đã làm.
+If unverified paths remain, retain investigating status or scope conclusions to completed parts.
 
-## 17. Ma trận kiểm chứng
+## 17. Verification matrix
 
-Các trường hợp dưới đây sử dụng fixture tổng hợp trong môi trường được phép.
+The following cases use synthetic fixtures in an authorized environment.
 
-| Kiểm tra | Kỳ vọng | Bằng chứng |
+| Check | Expectation | Evidence |
 |---|---|---|
-| Đọc view được duyệt | Thành công đúng trường dữ liệu | Context và kết quả kiểm thử không chứa dữ liệu thật |
-| Đọc trực tiếp bảng nguồn ngoài phạm vi | Bị chặn | Lỗi do kiểm soát quyền tương ứng |
-| Đọc cột nhạy cảm | Không tiếp cận được theo thiết kế | Test riêng cho cột |
-| Đọc hàng của tenant khác | Không trả dữ liệu ngoài phạm vi | Fixture hai tenant và ngữ cảnh đáng tin |
-| Gọi routine được duyệt | Chỉ có chức năng đã chấp thuận | Kiểm tra tham số, dữ liệu và tác động |
-| Gọi routine ngoài nhiệm vụ | Bị chặn | Quyền EXECUTE và ngữ cảnh thực tế |
-| Chuyển sang role mạnh hơn | Không được nếu ngoài nhiệm vụ | Kiểm tra đường SET ROLE hoặc cơ chế tương ứng |
-| Quyền qua PUBLIC hoặc nhóm rộng | Không tạo đường ngoài ý định | Metadata cùng kiểm thử |
-| Phiên mới và pool hiện hành | Phản ánh trạng thái theo thiết kế | Test vòng đời kết nối |
-| Object tạo sau migration | Có quyền đúng baseline | Kiểm tra nguồn tạo và cấu hình tương lai |
-| Audit | Truy được principal và thao tác phù hợp | Phạm vi log và chất lượng liên kết |
-| Thu hồi quyền tạm | Không còn khả năng ngoài thời hạn | Quan sát tại database và đường cấp mới |
+| Read approved view | Succeeds for exact data fields | Context and test output without real data |
+| Read underlying source table directly out of scope | Blocked | Error from corresponding privilege control |
+| Read sensitive column | Unreachable per design | Column-specific test |
+| Read another tenant's rows | Returns no out-of-scope data | Two-tenant fixture and trusted context |
+| Call approved routine | Provides only approved function | Check parameters, data, and side effects |
+| Call out-of-task routine | Blocked | EXECUTE privilege and real context |
+| Switch to stronger role | Disallowed if out of task | Check SET ROLE path or equivalent mechanism |
+| Privileges via PUBLIC or broad group | Creates no unintended path | Metadata plus testing |
+| New sessions and active pools | Reflects state per design | Connection lifecycle test |
+| Post-migration created objects | Have baseline-compliant privileges | Check creating source and future config |
+| Audit | Traces principal and relevant operations | Log scope and linkage quality |
+| Revoke temporary privileges | No capability beyond expiration | Observation at database and new issuance path |
 
-Không đánh dấu PASS cho mọi mục chỉ vì một công cụ tính quyền trả về một kết quả tổng quát.
+Do not mark PASS for every item merely because a privilege-calculation tool returns a high-level summary.
 
-## 18. Những lỗi review thường gặp
+## 18. Common review mistakes
 
-### 18.1. Chỉ lọc GRANT theo username
+### 18.1. Filtering GRANT only by username
 
-Cách này bỏ sót role, membership, PUBLIC, ownership và đường qua module.
+This misses roles, memberships, PUBLIC, ownership, and paths via modules.
 
-### 18.2. Dùng reviewer đặc quyền để thử dữ liệu
+### 18.2. Using a privileged reviewer to test data
 
-Kết quả của administrator không đại diện cho tài khoản runtime hoặc người dùng thông thường.
+Administrator results do not represent runtime accounts or ordinary users.
 
-### 18.3. Coi không có log là không dùng
+### 18.3. Treating absence of logs as non-use
 
-Cần biết coverage và chu kỳ nghiệp vụ. Thiếu bằng chứng phải được giữ là thiếu bằng chứng.
+Know coverage and business cycles. Missing evidence must stay marked as missing evidence.
 
-### 18.4. Chỉ sửa grant trên object hiện tại
+### 18.4. Fixing grants only on current objects
 
-Nguồn migration hoặc default privileges có thể tiếp tục cấp quyền ngoài phạm vi cho object mới.
+Migration sources or default privileges can keep granting out-of-scope privileges to new objects.
 
-### 18.5. Tin tên readonly
+### 18.5. Trusting the name readonly
 
-Tên role hoặc nhãn trong ticket không mô tả đầy đủ quyền thực tế, routine được gọi và dữ liệu tiếp cận được.
+Role names or ticket labels do not fully describe real privileges, callable routines, and reachable data.
 
-### 18.6. Review chỉ có quyết định, chưa có readback
+### 18.6. Review with only a decision, no readback
 
-Một bảng đã ký nhưng quyền ở database chưa đổi là công việc chưa được thực thi hoàn chỉnh.
+A signed table while database privileges remain unchanged is unfinished work.
 
-Cần tách quyết định, thay đổi và xác minh để trạng thái phản ánh đúng tiến độ.
+Separate decision, change, and verification so status accurately reflects progress.
 
-## 19. Bài tập phân tích
+## 19. Analysis exercise
 
-Một dịch vụ dùng chung tài khoản database cho nhiều tenant. Nhóm vận hành khẳng định tài khoản chỉ đọc vì:
+A service shares a database account across multiple tenants. Operations asserts the account is read-only because:
 
-- Tên role là report_readonly.
-- Ứng dụng luôn thêm tenant_id vào câu SQL.
-- Không có grant trực tiếp trên bảng nhạy cảm trong báo cáo.
-- Báo cáo lấy từ một catalog bằng tài khoản reviewer hạn chế.
-- Tài khoản có thể gọi một function do owner mạnh sở hữu.
-- Pool kết nối chưa có kiểm thử đổi tenant.
-- Sau review, nhóm chỉ xóa một grant cũ trong database, chưa sửa migration.
+- Role name is report_readonly.
+- The application always appends tenant_id to SQL.
+- No direct grants on sensitive tables appear in the report.
+- The report pulled from one catalog using a restricted reviewer account.
+- The account can call a function owned by a strong owner.
+- Connection pools have no tenant-switching tests.
+- Post-review, the team removed only one old grant in the database without fixing migrations.
 
-Hãy trả lời:
+Answer:
 
-1. Những đường quyền nào có thể bị bỏ sót?
-2. Tên role và bộ lọc tenant ở ứng dụng chứng minh được điều gì?
-3. Cần kiểm tra function và ownership thế nào?
-4. Kết quả catalog trống có đủ để kết luận không có quyền không?
-5. Cần những kiểm thử nào cho pool và hàng–cột?
-6. Làm thế nào xác nhận quyền không được cấp lại?
+1. Which privilege paths could have been missed?
+2. What do the role name and application tenant filter prove?
+3. How must the function and ownership be inspected?
+4. Is an empty catalog result enough to conclude no privileges exist?
+5. Which tests are needed for pools and rows–columns?
+6. How do you confirm privileges are not re-granted?
 
-### Hướng phân tích
+### Analysis guide
 
-Cần xem role, khả năng kích hoạt role, quyền rộng, ownership và đường thực thi qua function. Một báo cáo thiếu metadata có thể bỏ sót thông tin, nên phải nêu giới hạn của reviewer.
+Inspect roles, role-activation capability, broad privileges, ownership, and execution paths via functions. A report lacking metadata can miss information, so reviewer limits must be stated.
 
-Tên role không chứng minh quyền. Bộ lọc tenant có thể là hành vi của ứng dụng nhưng không tự ràng buộc mọi câu SQL mà principal có thể gửi.
+Role names do not prove privileges. Tenant filtering may be application behavior yet does not bind arbitrary SQL the principal could submit.
 
-Function cần được đánh giá owner, ngữ cảnh thực thi, quyền EXECUTE, tham số và dependency. Không có quyền bảng trực tiếp chưa loại bỏ được khả năng tiếp cận dữ liệu qua nó.
+Functions must be evaluated for owner, execution context, EXECUTE privileges, parameters, and dependencies. Lack of direct table privileges does not eliminate data access through them.
 
-Test cần dùng danh tính đúng, fixture nhiều tenant, cột nhạy cảm và tình huống tái sử dụng kết nối. Không dùng dữ liệu thật hoặc phiên administrator để thay cho các test này.
+Tests must use exact identities, multi-tenant fixtures, sensitive columns, and connection reuse scenarios. Do not substitute real data or administrator sessions for these tests.
 
-Cuối cùng, cần xử lý migration và những nguồn cấp quyền tự động, rồi đọc lại trạng thái và kiểm chứng sau triển khai phù hợp. Nếu chỉ xóa grant thủ công, công việc chưa chắc bền vững.
+Finally, fix migrations and automated privilege sources, then read back state and verify post-deployment appropriately. Manual grant deletion alone is unlikely to stay durable.
 
-## 20. Những điểm cần nhớ
+## 20. Key takeaways
 
-Review query privilege là đối chiếu nhiệm vụ với khả năng truy cập dữ liệu thực tế, không chỉ kiểm đếm GRANT.
+Reviewing query privilege means reconciling tasks against actual data accessibility, not merely counting GRANTs.
 
-Phải phân biệt metadata quyền, quyền trong từng ngữ cảnh và hoạt động đã quan sát. Mỗi nguồn có giới hạn và cần được ghi rõ.
+Distinguish privilege metadata, privileges in each context, and observed activity. Each source has limits that must be explicitly recorded.
 
-Role, ownership, view, function, policy hàng, quyền cột và nguồn cấu hình tương lai đều có thể ảnh hưởng kết luận.
+Roles, ownership, views, functions, row policies, column privileges, and future configuration sources can all affect conclusions.
 
-Một lượt review hoàn chỉnh có quyết định cụ thể, thay đổi được kiểm soát, kiểm chứng dưới danh tính phù hợp và bằng chứng rằng các đường ngoài phạm vi đã được xử lý.
+A complete review includes concrete decisions, controlled changes, verification under appropriate identities, and evidence that out-of-scope paths have been addressed.

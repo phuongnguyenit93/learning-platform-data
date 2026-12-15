@@ -1,174 +1,174 @@
-# Availability impact — tác động khi dữ liệu không sẵn sàng
+# Availability impact — consequences when data is unavailable
 
-**Availability impact** là mức độ hậu quả đối với hoạt động của tổ chức, người dùng và các bên liên quan khi **dữ liệu hoặc khả năng sử dụng dữ liệu không còn sẵn sàng đúng lúc, đúng phạm vi và đúng chất lượng cần thiết**. Sự cố có thể là dịch vụ ngừng đáp ứng, dữ liệu bị khóa, bản ghi bị xóa nhầm, đồng bộ chậm, kho tìm kiếm không dùng được hoặc không thể phục hồi bản sao lưu khi cần.
+**Availability impact** is the severity of consequences to an organization's operations, users, and stakeholders when **data or the ability to use data is no longer available at the right time, scope, and required quality**. Incidents can include unresponsive services, locked data, accidental record deletions, replication lag, unusable search indexes, or inability to restore backups when needed.
 
-Trong chương **Tác động bảo mật** của module `SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION`, việc đánh giá availability impact giúp đưa quyết định **kiểm kê, phân loại, gắn nhãn, tối thiểu hóa và quản lý vòng đời dữ liệu** vào bối cảnh nghiệp vụ. Không phải dữ liệu nhạy cảm nhất luôn cần khôi phục nhanh nhất; và không phải dữ liệu được phép công khai thì có thể gián đoạn tùy ý.
+In the **Security Impact** chapter of the `SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION` module, assessing availability impact places decisions on **inventory, classification, labeling, minimization, and data lifecycle management** into business context. The most sensitive data does not always require the fastest recovery; conversely, publicly releasable data cannot necessarily tolerate arbitrary outages.
 
-> **Mục tiêu bài học:** Xác định hậu quả khi một tập dữ liệu không thể dùng; phân biệt tác động đến tính sẵn sàng với tính bí mật và toàn vẹn; thiết lập yêu cầu khôi phục có căn cứ; chọn biện pháp như replica, backup, kiểm soát truy cập, retention, tối thiểu hóa dữ liệu và kiểm thử phục hồi mà không tạo thêm bản sao không cần thiết.
+> **Lesson objective:** Identify consequences when a dataset cannot be used; distinguish availability impact from confidentiality and integrity; establish well-founded recovery requirements; select measures such as replicas, backups, access controls, retention, data minimization, and recovery testing without creating unnecessary copies.
 
-## 1. Tính sẵn sàng của dữ liệu nghĩa là gì?
+## 1. What does data availability mean?
 
-Trong ba thuộc tính bảo mật thường gọi là **CIA triad**:
+Across the three security properties commonly called the **CIA triad**:
 
-| Thuộc tính | Câu hỏi | Ví dụ sự cố |
+| Property | Question | Incident example |
 | --- | --- | --- |
-| **Confidentiality — tính bí mật** | Người không được phép có đọc được dữ liệu không? | Địa chỉ người nhận bị lộ từ log. |
-| **Integrity — tính toàn vẹn** | Dữ liệu có bị sửa sai, phá hỏng hoặc giả mạo không? | Trạng thái đơn bị đổi nhầm thành “đã giao”. |
-| **Availability — tính sẵn sàng** | Người và hệ thống **được phép** có truy cập và sử dụng dữ liệu khi cần không? | Dịch vụ tạo vận đơn không thể đọc địa chỉ giao hàng. |
+| **Confidentiality** | Can unauthorized parties read the data? | Recipient addresses are exposed from logs. |
+| **Integrity** | Has data been wrongly altered, corrupted, or falsified? | Order status is mistakenly flipped to “delivered.” |
+| **Availability** | Can **authorized** users and systems access and use data when needed? | The shipping label service cannot read delivery addresses. |
 
-Ba thuộc tính liên hệ nhưng không đồng nhất. Một kho dữ liệu bị mã hóa bởi ransomware có thể vừa mất tính sẵn sàng, vừa bị ảnh hưởng tính toàn vẹn và tính bí mật nếu dữ liệu bị đánh cắp. Khi lập **availability impact**, ta tập trung vào **hậu quả của việc không thể phục vụ nhu cầu hợp lệ**, đồng thời ghi nhận những tác động CIA khác để đánh giá riêng.
+The three properties are related but distinct. A datastore encrypted by ransomware can lose availability while also suffering integrity and confidentiality impact if data is exfiltrated. When assessing **availability impact**, focus on the **consequences of failing to serve legitimate needs**, while noting other CIA impacts for separate assessment.
 
-Tính sẵn sàng không chỉ là “server vẫn chạy”:
+Availability is more than “the server is still running”:
 
-- **Có thể truy cập:** API, database, khóa mã hóa, mạng và định danh dịch vụ hoạt động.
-- **Đúng thời điểm:** thông tin phải đến trước thời hạn nghiệp vụ; báo cáo ngày mai không thay thế được dữ liệu cần ngay để xử lý sự cố hôm nay.
-- **Đủ mới:** bản sao chậm hàng giờ có thể vô dụng với điều phối giao hàng thời gian thực.
-- **Đủ để sử dụng:** nếu trường quan trọng bị thiếu, schema không còn tương thích hoặc người dùng hợp lệ bị chặn quyền, dữ liệu có thể hiện diện trên đĩa nhưng không hữu dụng.
-- **Có thể khôi phục:** khi tài sản chính hỏng, bản sao, công cụ, khóa và quy trình phục hồi phải thực sự dùng được.
+- **Accessible:** APIs, databases, encryption keys, networks, and service identities are functioning.
+- **Timely:** Information arrives before business deadlines; tomorrow's report cannot substitute for data needed today to handle an incident.
+- **Fresh enough:** A replica lagging by hours may be useless for real-time delivery dispatch.
+- **Usable:** If critical fields are missing, schemas break compatibility, or legitimate users are blocked by permission errors, bytes may sit on disk yet remain unusable.
+- **Recoverable:** When primary assets fail, copies, tools, keys, and recovery procedures must actually work.
 
-Một bản ghi đã được **xóa đúng chính sách** vì hết mục đích không phải tự động là sự cố availability. Sự cố xảy ra khi dữ liệu **vẫn cần hợp lệ** nhưng không còn sẵn sàng, hoặc khi thiết kế retention/xóa khiến nghĩa vụ hay nghiệp vụ chính đáng không thể thực hiện.
+A record **properly deleted per policy** because its purpose ended is not automatically an availability incident. An incident occurs when data **still validly needed** becomes unavailable, or when retention/deletion design prevents legitimate operations or obligations from being fulfilled.
 
-## 2. Vì sao phải đánh giá availability impact theo dữ liệu và nghiệp vụ?
+## 2. Why assess availability impact by data and business context?
 
-Giả sử hai loại thông tin đều ở cơ sở dữ liệu của cửa hàng:
+Consider two types of information in a store's database:
 
-- **Ảnh sản phẩm đã phát hành:** có thể xem công khai, độ bí mật thấp; nhưng mất dữ liệu ảnh trên website đúng giờ cao điểm có thể gây doanh thu giảm.
-- **Bản ghi địa chỉ giao hàng:** cần bảo vệ riêng tư; nếu không truy cập được trong ca giao hàng, quá trình đóng gói và giao vận bị dừng.
+- **Published product images:** Publicly viewable, low confidentiality; yet losing image data on the website during peak hours can reduce revenue.
+- **Delivery address records:** Require privacy protection; if inaccessible during a delivery shift, packing and shipping grind to a halt.
 
-Mức độ cần bảo vệ **không suy ra chỉ từ một nhãn “sensitive”**. Phải xét **quy trình nào cần dữ liệu**, vào thời điểm nào, có phương án thay thế không và sự cố kéo dài gây hậu quả gì.
+Protection requirements **cannot be inferred solely from a “sensitive” label**. You must examine **which processes need the data**, at what times, whether workarounds exist, and what consequences unfold as an outage persists.
 
-Tác động khi thiếu dữ liệu có thể gồm:
+Impacts when data is missing can include:
 
-| Nhóm tác động | Hậu quả cần đánh giá | Ví dụ |
+| Impact group | Consequences to evaluate | Example |
 | --- | --- | --- |
-| **Nghiệp vụ** | Không thực hiện được một bước quan trọng, tích tụ công việc tồn đọng. | Không tạo được vận đơn mới. |
-| **Khách hàng/người dùng** | Không dùng được dịch vụ, giao dịch bị chậm hoặc mất cơ hội tiếp cận. | Khách không theo dõi được đơn. |
-| **Tài chính** | Thất thu, phí xử lý thủ công, đền bù theo cam kết phù hợp. | Phải điều phối giao hàng bằng bảng tính. |
-| **An toàn/con người** | Dữ liệu không sẵn sàng có thể cản trở xử lý tình huống khẩn cấp. | Không thấy thông tin liên hệ khẩn cấp của người cần hỗ trợ, nếu có nghiệp vụ như vậy. |
-| **Pháp lý/hợp đồng** | Không đáp ứng thời hạn hoặc nghĩa vụ tiếp cận dữ liệu áp dụng. | Không thể cung cấp chứng từ cần thiết trong một quy trình hợp lệ. |
-| **Uy tín** | Mất niềm tin vì gián đoạn lặp lại hoặc phản hồi chậm. | Đối tác không nhận được trạng thái dịch vụ đúng hạn. |
-| **Điều hành và ứng phó sự cố** | Mất log/audit cần thiết làm chậm xác minh và phục hồi. | Không tra được lịch sử lỗi để xác định phạm vi. |
+| **Operations** | Inability to execute a critical step, accumulating backlog. | Unable to generate new shipping labels. |
+| **Customers/users** | Service unusable, delayed transactions, or lost access opportunities. | Customers cannot track orders. |
+| **Financial** | Lost revenue, manual processing costs, compensation under applicable commitments. | Dispatching deliveries manually using spreadsheets. |
+| **Safety/human** | Unavailable data hinders emergency handling. | Emergency contact for someone needing assistance is inaccessible, where applicable. |
+| **Legal/contractual** | Failure to meet applicable timelines or data access obligations. | Unable to produce required records in a valid process. |
+| **Reputational** | Loss of trust due to repeated disruptions or slow responses. | Partners do not receive service status updates on time. |
+| **Operations & incident response** | Loss of needed logs/audit trails slows verification and recovery. | Unable to look up error history to scope an incident. |
 
-**Không mặc định** sự cố ở mọi nhóm đều nghiêm trọng như nhau. Tác động phải được lượng giá theo **đối tượng, quy mô, thời gian, thời điểm xảy ra và khả năng vận hành tạm thời**.
+**Do not assume** outages across every group carry equal severity. Impact must be evaluated by **affected parties, scale, duration, timing, and temporary fallback capability**.
 
-## 3. Phân biệt phân loại dữ liệu và mức impact về availability
+## 3. Distinguishing data classification from availability impact level
 
-Một mô hình phân loại chỉ xét **confidentiality** có thể không đủ để ra quyết định backup hoặc phục hồi. Ví dụ thông tin Public không cần che với công chúng, nhưng hệ thống phân phối tài liệu có thể là một dịch vụ trọng yếu. Ngược lại, một hồ sơ bí mật đã lưu trữ cho mục đích tuân thủ có thể cần bảo vệ truy cập nghiêm ngặt, song không nhất thiết phải có độ trễ truy xuất vài mili giây.
+A classification model focused solely on **confidentiality** may be insufficient for backup or recovery decisions. Public information needs no concealment from the public, yet the document delivery system might be mission-critical. Conversely, confidential records archived for compliance may need strict access controls without requiring millisecond retrieval latency.
 
-Mẫu ma trận nhiều chiều:
+Multi-dimensional matrix example:
 
-| Tài sản dữ liệu minh họa | Confidentiality impact | Availability impact | Lập luận |
+| Illustrative data asset | Confidentiality impact | Availability impact | Rationale |
 | --- | --- | --- | --- |
-| Tài liệu hướng dẫn Public có vai trò chính trong xử lý sự cố | Thấp | Trung bình hoặc cao tùy dịch vụ | Không bí mật nhưng gián đoạn có thể cản trở ứng phó. |
-| Địa chỉ của đơn đang chờ giao | Cao | Cao trong ca xử lý đơn | Vừa cần bảo vệ cá nhân vừa cần sẵn sàng đúng giờ. |
-| Bí mật dùng giải mã dữ liệu hoạt động | Rất cao | Có thể rất cao | Mất khả năng dùng khóa khiến dữ liệu vẫn còn nhưng không đọc được. |
-| Bản nháp kế hoạch nội bộ chưa đến hạn dùng | Trung bình/cao | Có thể thấp tại thời điểm hiện tại | Cần bảo vệ nội dung, nhưng chưa có nhu cầu truy cập tức thời. |
-| Bảng thống kê tổng hợp chỉ dùng cho báo cáo quý | Có thể thấp | Tùy thời hạn báo cáo và khả năng tái tạo | Có thể tính lại từ nguồn nếu nguồn còn và đủ thời gian. |
-| Nhật ký thay đổi bảo đảm tính đúng nghiệp vụ | Tùy nội dung | Cao nếu là nguồn duy nhất để khôi phục | Mất nhật ký có thể không thể đối chiếu sự kiện đã xảy ra. |
+| Public guidance docs central to incident handling | Low | Moderate or high depending on service | Not confidential, yet disruption impedes response. |
+| Addresses for orders awaiting delivery | High | High during order-processing shifts | Needs both personal protection and timely availability. |
+| Secrets used to decrypt operational data | Very high | Potentially very high | Losing key usability leaves data intact on disk yet unreadable. |
+| Internal planning drafts not yet due for use | Moderate/high | Potentially low at present | Content needs protection, but immediate access is unnecessary. |
+| Aggregated stats used only for quarterly reports | Potentially low | Depends on reporting deadline and rebuildability | Can be recomputed from source if source exists and time permits. |
+| Change logs ensuring business correctness | Content-dependent | High if sole source for recovery | Losing logs may prevent reconciling occurred events. |
 
-Đây là **phân loại minh họa**, không phải quy định bắt buộc hay kết luận cho một hệ thống cụ thể. Tổ chức cần định nghĩa tiêu chí và cấp độ tương ứng với nhu cầu của mình; cùng một tài sản có thể thay đổi mức tác động theo **vòng đời, mùa vụ hoặc thời điểm khẩn cấp**.
+This is an **illustrative classification**, not a mandatory rule or conclusion for a concrete system. Organizations must define criteria and levels suited to their needs; the same asset can shift impact levels by **lifecycle stage, seasonality, or emergency timing**.
 
-## 4. Các dạng thiếu sẵn sàng cần nhận diện khi lập inventory
+## 4. Unavailability modes to identify during inventory
 
-Không nên chỉ kiểm tra “database có backup không?”. Sự cố khả dụng có nhiều nguồn:
+Do not just check “does the database have a backup?” Unavailability incidents stem from many causes:
 
-| Tình huống | Cơ chế | Dữ liệu có thể còn trên đĩa không? |
+| Scenario | Mechanism | Could data still remain on disk? |
 | --- | --- | --- |
-| Dịch vụ/database bị dừng | Hạ tầng, cập nhật lỗi, quá tải. | Có; nhưng ứng dụng không truy cập được. |
-| Tấn công từ chối dịch vụ hoặc nghẽn tài nguyên | Hết năng lực phục vụ request hợp lệ. | Có; nhưng không đáp ứng đúng hạn. |
-| Lỗi mạng hoặc cấu hình truy cập | Service không kết nối được DB/đối tác. | Có. |
-| Mất khóa giải mã hoặc lỗi xác thực | Không thể giải mã hoặc tài khoản dịch vụ hợp lệ bị chặn. | Có; nhưng không dùng được. |
-| Lỗi logic/xóa nhầm | Dữ liệu cần thiết bị sửa hoặc xóa. | Có thể không; hoặc chỉ còn trong lịch sử/backup. |
-| Replica lag, cache lỗi thời | Bản sao không theo kịp dữ liệu nguồn. | Có; nhưng không đủ mới. |
-| Queue bị ùn, DLQ không được xử lý | Sự kiện chưa đến consumer đúng hạn. | Có; nhưng chưa được xử lý. |
-| Ransomware hoặc thao tác phá hoại | Dữ liệu, khóa hoặc backup bị mã hóa/hủy. | Có thể còn byte nhưng không sử dụng được. |
-| Xóa/retention đặt sai | Job làm hết hạn dữ liệu trước mốc cần giữ. | Có thể mất khỏi nguồn; phục hồi tùy bản sao hợp lệ. |
-| Lỗi phục hồi | Bản backup không đọc được hoặc thiếu dependency. | Backup tồn tại nhưng không thể khôi phục dịch vụ. |
+| Service/database down | Infrastructure failure, buggy deployment, overload. | Yes; yet applications cannot reach it. |
+| Denial-of-service attack or resource exhaustion | Capacity to serve valid requests is depleted. | Yes; yet responses miss deadlines. |
+| Network or access misconfiguration | Service cannot connect to DB or partner. | Yes. |
+| Lost decryption keys or auth failure | Cannot decrypt, or legitimate service accounts are blocked. | Yes; yet unusable. |
+| Logic bug / accidental deletion | Needed data is overwritten or deleted. | Possibly no; or only in history/backups. |
+| Replica lag, stale cache | Copy fails to keep pace with source data. | Yes; yet insufficiently fresh. |
+| Backlogged queue, unprocessed DLQ | Events fail to reach consumers on time. | Yes; yet unprocessed. |
+| Ransomware or sabotage | Data, keys, or backups encrypted or destroyed. | Bytes may remain yet are unusable. |
+| Misconfigured deletion/retention | Job expires data before required cutoff. | May be lost from source; recovery depends on valid copies. |
+| Restore failure | Backup unreadable or missing dependencies. | Backup exists yet cannot restore service. |
 
-**Cơ chế sai khác nhau thì biện pháp khác nhau:** read replica có thể giúp khi một máy hỏng, nhưng không nhất thiết cứu được dữ liệu bị xóa nhầm nếu thao tác xóa đã replicate. Backup có thể hữu ích cho lỗi logic, nhưng nếu chỉ lưu cùng hệ thống quyền với production, kẻ tấn công có thể phá cả hai. Phải kiểm thử theo từng kiểu hỏng, không chỉ ghi “có HA”.
+**Different failure modes require different safeguards:** a read replica helps if a machine dies, but may not save accidentally deleted data if the deletion replicates. Backups help against logic bugs, yet if stored under the same administrative permissions as production, an attacker can destroy both. Test against each failure mode rather than merely noting “HA enabled.”
 
-## 5. Cách đánh giá mức độ tác động: BIA và thời gian gián đoạn
+## 5. Assessing impact severity: BIA and outage duration
 
-**Business Impact Analysis (BIA)** là cách xác định quy trình quan trọng, phụ thuộc dữ liệu/hệ thống, tác động theo thời gian và mức gián đoạn có thể chấp nhận. Nó hỗ trợ thiết lập ưu tiên phục hồi.
+**Business Impact Analysis (BIA)** identifies critical processes, data/system dependencies, time-varying impacts, and tolerable disruption levels. It informs recovery prioritization.
 
-### Bước 1 — Xác định quy trình và điểm cần dữ liệu
+### Step 1 — Identify processes and data touchpoints
 
-Đừng bắt đầu chỉ từ hostname. Hỏi quy trình **“xác nhận đơn và giao hàng”** phụ thuộc vào những dữ liệu nào: tồn kho, đơn, địa chỉ, trạng thái thanh toán, mã vận đơn, xác thực dịch vụ, log đối soát? Từng nhóm có thể có mức ưu tiên khác nhau.
+Do not start solely from hostnames. Ask which data the **“confirm order and deliver”** process depends on: inventory, orders, addresses, payment status, tracking IDs, service auth, reconciliation logs? Each group can have different priority levels.
 
-### Bước 2 — Xác định tình huống mất khả dụng cụ thể
+### Step 2 — Specify concrete unavailability scenarios
 
-Phân biệt không đọc được toàn bộ DB, một bảng bị khóa, dữ liệu mới không đồng bộ, API chậm hoặc thiếu trường. Tình huống khác nhau tạo tác động khác nhau và yêu cầu phục hồi khác nhau.
+Distinguish full DB unreadability, a locked table, unsynced fresh data, slow APIs, or missing fields. Different scenarios yield different impacts and recovery needs.
 
-### Bước 3 — Đánh giá hậu quả theo thời gian
+### Step 3 — Evaluate consequences over time
 
-Một khung đơn giản:
+A simple framework:
 
-| Thời gian không sẵn sàng | Câu hỏi đánh giá |
+| Unavailability duration | Assessment questions |
 | --- | --- |
-| Những phút đầu | Có giao dịch bị từ chối, lỗi khách hàng, chặn thao tác quan trọng nào không? |
-| Sau một khoảng ngắn vận hành | Backlog tích lũy ra sao? Có chuyển xử lý thủ công hoặc chế độ giảm chức năng không? |
-| Khi kéo dài qua ca/ngày | Có đứt cam kết với khách/đối tác, mất khả năng đối soát, tăng lỗi xử lý bù không? |
-| Khi vượt ngưỡng chấp nhận | Các hậu quả nào trở nên không thể chấp nhận theo quy định, an toàn hoặc nghĩa vụ kinh doanh? |
+| First few minutes | Are transactions rejected, customer errors triggered, or key actions blocked? |
+| After a short operational window | How does backlog build? Can manual processing or degraded mode take over? |
+| Spanning a shift or day | Are customer/partner commitments breached, reconciliation lost, or compensating errors rising? |
+| Beyond tolerance threshold | Which consequences become unacceptable under regulations, safety, or business obligations? |
 
-Không dùng mốc giống nhau cho mọi dịch vụ. Mốc phải do **business/data owner** xác định dựa trên tác động có thể chứng minh.
+Do not apply identical thresholds to every service. Thresholds must be set by **business/data owners** based on demonstrable impact.
 
-### Bước 4 — Đánh giá khả năng thay thế
+### Step 4 — Evaluate substitutability
 
-Dữ liệu có thể được tái tạo từ nguồn khác không? Có bản sao đủ mới không? Có quy trình thủ công có thể duy trì hoạt động không? Việc chuyển sang chế độ dự phòng có làm lộ thêm dữ liệu cá nhân hoặc mất kiểm soát không?
+Can the data be rebuilt from another source? Is a sufficiently fresh copy available? Can a manual workflow sustain operations? Does switching to fallback expose extra personal data or weaken controls?
 
-Ví dụ, nhân viên có thể truy vấn trạng thái từ đối tác vận chuyển trong trường hợp khẩn cấp; nhưng nếu phải tải file chứa toàn bộ địa chỉ ra máy cá nhân thì **rủi ro bảo mật mới** có thể vượt lợi ích.
+For example, staff might look up statuses directly from a shipping partner in an emergency; however, if doing so requires downloading a file of all addresses onto personal laptops, **new security risks** could outweigh the benefit.
 
-### Bước 5 — Chấm mức tác động theo tiêu chí có định nghĩa
+### Step 5 — Assign impact levels against defined criteria
 
-Một rubric **mang tính mẫu**, phải hiệu chỉnh theo chính sách của tổ chức:
+A **sample rubric**, which must be calibrated to organizational policy:
 
-| Mức availability impact | Hậu quả điển hình | Hướng ưu tiên |
+| Availability impact level | Typical consequences | Prioritization direction |
 | --- | --- | --- |
-| **Low** | Chậm việc không gấp, có thể tái tạo và không gây ảnh hưởng đáng kể. | Phục hồi theo kế hoạch thông thường. |
-| **Moderate** | Một bộ phận bị gián đoạn; có cách thay thế nhưng tốn thời gian/công sức. | Có mục tiêu khôi phục và giám sát rõ ràng. |
-| **High** | Nghiệp vụ chính/khách hàng bị ảnh hưởng lớn, backlog hoặc nghĩa vụ dễ bị vi phạm. | Thiết kế phục hồi ưu tiên, kiểm thử định kỳ và cảnh báo. |
-| **Critical** | Có khả năng gây hậu quả nghiêm trọng cho con người, tổ chức hoặc nghĩa vụ thiết yếu nếu kéo dài. | Điều phối phục hồi đặc biệt, bảo vệ độc lập, diễn tập và giám sát chặt. |
+| **Low** | Delays non-urgent work, rebuildable, causes no significant harm. | Recover under standard schedule. |
+| **Moderate** | Disrupts one unit; workarounds exist at added time/effort cost. | Clear recovery targets and monitoring. |
+| **High** | Major impact on core business/customers, backlog or obligations easily breached. | Prioritized recovery design, periodic drills, and alerting. |
+| **Critical** | Likely severe harm to people, the organization, or essential obligations if prolonged. | Dedicated recovery coordination, isolated protection, drills, and tight monitoring. |
 
-**Tuyệt đối không** coi các cấp trên là thang đo rủi ro pháp lý chuẩn hoặc suy ra một RTO cố định từ nhãn. Phải gắn từng mức với ngưỡng tổ chức đã phê duyệt và tình huống thực tế.
+**Never** treat these tiers as legal risk standards or derive a fixed RTO from a label alone. Anchor each level to approved organizational thresholds and real scenarios.
 
-## 6. Các mục tiêu thời gian: MTD/MAO, RTO, RPO và độ mới dữ liệu
+## 6. Time objectives: MTD/MAO, RTO, RPO, and data freshness
 
-Ba khái niệm thường bị dùng lẫn:
+Three terms are frequently confused:
 
-| Thuật ngữ | Diễn giải | Ví dụ minh họa |
+| Term | Meaning | Illustrative example |
 | --- | --- | --- |
-| **MTD/MAO** (Maximum Tolerable Downtime / Maximum Acceptable Outage) | Khoảng gián đoạn tối đa mà nghiệp vụ có thể chịu trước khi hậu quả không chấp nhận được, theo cách tổ chức định nghĩa. | Bộ phận giao hàng xác định không thể chờ quá một ca xử lý. |
-| **RTO** (Recovery Time Objective) | Mục tiêu thời gian từ khi gián đoạn đến khi **khôi phục khả năng cung cấp dịch vụ ở mức đã xác định**. | Mục tiêu khôi phục API tạo vận đơn trong 30 phút. |
-| **RPO** (Recovery Point Objective) | Giới hạn **lượng dữ liệu mất có thể chấp nhận, tính theo thời gian**, khi khôi phục về một điểm dữ liệu trước sự cố. | Không muốn mất các thay đổi đã ghi nhận từ hơn 5 phút trước điểm sự cố. |
+| **MTD/MAO** (Maximum Tolerable Downtime / Maximum Acceptable Outage) | Maximum disruption window a business can endure before consequences become unacceptable, as defined by the organization. | Delivery ops determines it cannot wait longer than one processing shift. |
+| **RTO** (Recovery Time Objective) | Target time from disruption until **service capability is restored at a defined level**. | Target recovering the shipping-label API within 30 minutes. |
+| **RPO** (Recovery Point Objective) | Limit on **acceptable data loss measured in time** when recovering to a pre-incident point. | Avoid losing committed changes older than 5 minutes prior to the incident. |
 
-Cần xem xét thêm:
+Also consider:
 
-- **Freshness/lag objective:** nếu replica, warehouse hoặc cache vẫn chạy nhưng dữ liệu chậm, độ trễ tối đa chấp nhận được là bao nhiêu?
-- **Service level objective (SLO):** tỷ lệ request thành công, độ trễ hoặc thời gian khả dụng được cam kết theo kỳ quan sát. SLO không phải tên khác của RTO.
-- **Restore throughput:** khôi phục xong snapshot chưa đồng nghĩa xử lý xong backlog, phát lại event hoặc xác minh nhất quán nghiệp vụ.
-- **Dependencies:** RTO của dịch vụ phải tính đến kết nối mạng, khóa mã hóa, hệ thống xác thực, DNS, nhà cung cấp và dữ liệu cần thiết khác.
+- **Freshness/lag objective:** If replicas, warehouses, or caches remain online with delayed data, what maximum lag is acceptable?
+- **Service level objective (SLO):** Success rate, latency, or uptime committed over an observation period. SLO is not another name for RTO.
+- **Restore throughput:** Finishing a snapshot restore does not mean backlog clearing, event replay, or business consistency checks are done.
+- **Dependencies:** A service's RTO must account for network links, encryption keys, identity systems, DNS, vendors, and other needed data.
 
-**RTO và RPO là mục tiêu thiết kế**, không phải bằng chứng hệ thống sẽ đạt. Muốn xác nhận cần diễn tập và đo. Một backup được tạo mỗi giờ không tự chứng minh RPO một giờ nếu job thất bại, snapshot hỏng hoặc transaction chưa được ghi đầy đủ.
+**RTO and RPO are design targets**, not proof the system will meet them. Verification requires drills and measurement. Hourly backups do not prove a one-hour RPO if jobs fail, snapshots corrupt, or transactions were not durably committed.
 
-### Ví dụ phân biệt
+### Distinguishing example
 
-Nếu hệ thống ngừng 20 phút rồi truy cập lại được nhưng dữ liệu gần nhất là từ 2 giờ trước, thì thời gian ngừng dịch vụ và lượng dữ liệu có nguy cơ mất là **hai vấn đề khác nhau**. Khi đánh giá phải ghi cả kết quả **khôi phục truy cập** lẫn **điểm dữ liệu có thể phục hồi**.
+If a system is down for 20 minutes and then accessible again, yet the newest recoverable data is 2 hours old, downtime and potential data loss are **two separate issues**. Assessments must record both **access recovery** and **recoverable data point**.
 
-## 7. Ví dụ xuyên suốt: dữ liệu phục vụ giao hàng
+## 7. End-to-end example: delivery operations data
 
-**Bối cảnh giả định:** ứng dụng thương mại điện tử có dịch vụ xác nhận đơn, đọc địa chỉ nhận và gửi thông tin cần thiết cho hãng vận chuyển. Dữ liệu nguồn còn được sao chép sang read replica, cache, event broker, backup và hệ thống thống kê.
+**Hypothetical context:** An e-commerce app has services that confirm orders, read delivery addresses, and send needed details to a shipping carrier. Source data is also replicated to a read replica, cache, event broker, backups, and analytics.
 
-### 7.1. Bản đồ phụ thuộc
+### 7.1. Dependency map
 
 ```mermaid
 flowchart LR
-    U["Nhân viên/khách hàng hợp lệ"] --> O["Order Service"]
+    U["Authorized staff/customers"] --> O["Order Service"]
     O --> DB[("Orders DB")]
     O --> A["Delivery Contact API"]
     A --> DB
     O --> Q["Order Event Broker"]
     Q --> S["Shipping Adapter"]
-    S --> P["Hãng vận chuyển"]
+    S --> P["Shipping Carrier"]
     DB --> R[("Read Replica")]
     DB --> B[("Backup / Snapshot")]
     Q --> W[("Analytics Aggregate")]
@@ -177,33 +177,33 @@ flowchart LR
     K --> DB
 ```
 
-Việc Orders DB khả dụng chưa bảo đảm nghiệp vụ hoạt động nếu **Identity/Key Management** hoặc mạng sang hãng vận chuyển bị lỗi. Ngược lại, warehouse ngừng 30 phút có thể không cản giao hàng trực tiếp nếu không nằm trên đường xử lý đơn. Cần phân tích **mức quan trọng theo vai trò trong quy trình**.
+Orders DB availability alone does not guarantee business continuity if **Identity/Key Management** or the link to the shipping carrier fails. Conversely, the analytics warehouse being down for 30 minutes might not block shipping directly if outside the order-processing path. Analyze **criticality by role in the workflow**.
 
-### 7.2. Ma trận impact theo tài sản
+### 7.2. Asset impact matrix
 
-| Tài sản | Khi không sẵn sàng | Đối tượng bị ảnh hưởng | Hướng mục tiêu |
+| Asset | When unavailable | Affected parties | Target direction |
 | --- | --- | --- | --- |
-| Đơn hàng đang xử lý | Không xác nhận/tra trạng thái và không giao tiếp chính xác với vận chuyển. | Người mua, kho, đội giao hàng. | Ưu tiên cao, RTO/RPO do BIA quyết định. |
-| Địa chỉ và liên hệ cần giao | Không tạo vận đơn hoặc xử lý ngoại lệ giao hàng. | Kho và đơn vị giao. | Sẵn sàng vào thời điểm xử lý đơn, kiểm soát quyền nghiêm ngặt. |
-| Kho báo cáo tổng hợp | Dashboard tạm không cập nhật; có thể tái tạo. | Nhóm phân tích. | Đánh giá thời hạn cần báo cáo; thường không cùng mức với xử lý đơn thời gian thực. |
-| Log vận hành | Khó chẩn đoán và đối soát lỗi, nhất là khi có sự cố lớn. | SRE/hỗ trợ. | Cần đủ thông tin và độ bền theo mục đích, không cần ghi toàn bộ PII. |
-| Backup + công cụ/khóa restore | Không phục hồi được khi dữ liệu chính hỏng. | Toàn bộ nghiệp vụ phụ thuộc. | Kiểm soát độc lập và diễn tập khôi phục thực tế. |
-| Cache thông tin đơn | Giảm tốc hoặc sai trạng thái nếu cache lỗi; mức độ phụ thuộc tùy kiến trúc. | API đọc, nhân viên, khách hàng. | Xác định fallback, TTL và cách tránh dữ liệu cũ. |
+| Active orders | Cannot confirm/check status or communicate accurately with shipping. | Buyers, warehouse, delivery team. | High priority; RTO/RPO set by BIA. |
+| Delivery address and contact | Cannot create labels or handle delivery exceptions. | Warehouse and couriers. | Available during order processing, strict access control. |
+| Summary reporting store | Dashboards temporarily stale; rebuildable. | Analytics team. | Evaluate reporting deadlines; usually not same tier as real-time order handling. |
+| Operational logs | Harder to diagnose and reconcile errors, especially during major incidents. | SRE/support. | Needs sufficient diagnostic data and durability per purpose, without full PII. |
+| Backups + restore tools/keys | Cannot recover if primary data is corrupted. | All dependent operations. | Independent protection and real restore drills. |
+| Order info cache | Slower reads or stale state on cache failure; dependency varies by design. | Read APIs, staff, customers. | Define fallbacks, TTLs, and staleness avoidance. |
 
-Các mức ở bảng mang tính **định hướng**, không phải cam kết sẵn sàng đã được phê duyệt.
+Ratings in the table are **directional**, not approved availability commitments.
 
-### 7.3. Ví dụ đặt mục tiêu phục hồi
+### 7.3. Example recovery target specification
 
-Giả sử nhóm nghiệp vụ xác định luồng tạo vận đơn là quan trọng và **đề xuất**:
+Suppose the business team identifies label creation as critical and **proposes**:
 
 ```yaml
 business_process: shipment_creation
 data_asset: active_orders
 availability_impact: HIGH
-failure_mode: "Không đọc được đơn đang xử lý"
+failure_mode: "Unable to read active orders"
 rto_target: "30m"
 rpo_target: "5m"
-freshness_target: "Dữ liệu trạng thái vận đơn đủ mới theo yêu cầu vận hành"
+freshness_target: "Shipment status data fresh enough for operational needs"
 dependencies:
   - order_database
   - identity_service
@@ -217,118 +217,118 @@ validation:
 approval_status: "proposed"
 ```
 
-Đây là **ví dụ tài liệu**, không phải YAML cấu hình tự động bảo đảm RTO/RPO. Giá trị phải được thống nhất giữa chủ nghiệp vụ, SRE, bảo mật và các bên liên quan. `approval_status: proposed` giúp phân biệt mục tiêu giả định với cam kết vận hành thực tế.
+This is a **documentation example**, not YAML configuration that automatically enforces RTO/RPO. Values must be agreed upon across business owners, SRE, security, and stakeholders. `approval_status: proposed` distinguishes hypothetical targets from active operational commitments.
 
-**Cần tránh:** “Vì địa chỉ giao hàng nhạy cảm nên phải replication đến mọi vùng và giữ mọi bản sao vô hạn”. Mở rộng replication có thể tăng khả năng phục hồi nhưng đồng thời tăng **nơi chứa dữ liệu cá nhân**, phạm vi kiểm soát và chi phí; cần thiết kế có giới hạn.
+**Avoid:** “Because delivery addresses are sensitive, replicate them to every region and keep all copies forever.” Expanding replication can increase resilience yet simultaneously increases **places holding personal data**, control scope, and cost; design within clear bounds.
 
-## 8. Tối thiểu hóa dữ liệu ảnh hưởng đến availability như thế nào?
+## 8. How data minimization affects availability
 
-Data minimization có thể **tăng khả năng phục hồi** khi loại dữ liệu không cần thiết khỏi đường xử lý chính, giảm số thành phần phải đồng bộ và rút ngắn khối lượng phục hồi. Nhưng **tối thiểu hóa sai** có thể làm mất thông tin cần để thực hiện dịch vụ hoặc đối soát sau sự cố.
+Data minimization can **improve recoverability** by stripping unnecessary data from primary paths, reducing components requiring sync, and shrinking restore volume. However, **flawed minimization** can remove information needed to deliver the service or reconcile after an incident.
 
-| Quyết định minimization | Lợi ích cho availability | Nguy cơ nếu triển khai thiếu đánh giá |
+| Minimization decision | Availability benefit | Risk if implemented without assessment |
 | --- | --- | --- |
-| Không thu thập trường thừa | Ít dữ liệu phải validate, bảo vệ, backup và đồng bộ. | Bỏ nhầm trường cần cho giao dịch, xác minh hoặc phục hồi. |
-| Projection API/event theo mục đích | Payload nhỏ; consumer ít phụ thuộc schema lớn. | Thiếu khóa tham chiếu, version hoặc trạng thái cần để xử lý đúng. |
-| Dùng thống kê tổng hợp | Giảm kích thước kho phân tích và thời gian tái tạo. | Không thể điều tra chi tiết nếu chi tiết là một mục đích hợp lệ chưa được ghi nhận. |
-| Xử lý tạm rồi xóa ngay | Giảm tồn đọng, bản sao và phạm vi rủi ro. | Xóa quá sớm làm mất dữ liệu cần cho rollback/đối soát/ nghĩa vụ giữ. |
-| TTL cho cache, queue và log | Giảm backlog không cần thiết, dung lượng và áp lực phục hồi. | TTL ngắn hơn thời gian cần retry/điều tra có thể khiến phục hồi không hoàn chỉnh. |
-| Chỉ tạo backup theo tập dữ liệu cần phục hồi | Thu hẹp khối lượng và quyền restore. | Bỏ qua metadata, key/mapping, cấu hình hoặc quan hệ phụ thuộc thiết yếu. |
-| Dữ liệu tổng hợp/giả trong test | Tránh thêm bản sao PII; giảm rủi ro môi trường thấp bảo vệ. | Bộ test không bao phủ lỗi phân phối, tương thích hoặc restore thực tế nếu không thiết kế đủ. |
+| Omit unnecessary fields | Less data to validate, protect, back up, and sync. | Accidentally dropping fields needed for transactions, verification, or recovery. |
+| Purpose-scoped API/event projections | Smaller payloads; consumers less coupled to huge schemas. | Missing reference keys, versions, or states needed for accurate processing. |
+| Use aggregated statistics | Shrinks analytics warehouse size and rebuild time. | Unable to investigate details if detail was an unrecorded valid purpose. |
+| Process transiently then delete | Reduces backlog, copies, and exposure scope. | Premature deletion destroys data needed for rollback/reconciliation/retention obligations. |
+| TTLs on caches, queues, and logs | Reduces unnecessary backlog, storage, and recovery pressure. | TTL shorter than retry/investigation window causes incomplete recovery. |
+| Back up only datasets needed for recovery | Narrows volume and restore privileges. | Omitting metadata, keys/mappings, configs, or essential dependencies. |
+| Synthetic/fake data in testing | Avoids extra PII copies; lowers risk in weaker environments. | Test suites miss distribution, compatibility, or real restore bugs if under-designed. |
 
-### Tối ưu theo **giá trị cần phục hồi**, không theo byte tối thiểu
+### Optimize for **recoverable value**, not minimum bytes
 
-Câu hỏi chính không phải “làm sao xóa nhiều nhất?”, mà là:
+The core question is not “how to delete the most?” but:
 
-1. **Tập trường/bản ghi nào thật sự cần để hoàn thành nghiệp vụ khi bình thường và khi phục hồi?**
-2. **Có thể tái tạo dữ liệu đó từ nguồn được bảo vệ khác không; mất bao lâu?**
-3. **Những trường nào chỉ phục vụ mục đích lịch sử hoặc kiểm toán có thể được giữ riêng và hạn chế truy cập?**
-4. **Có thể khôi phục bằng trạng thái tối thiểu + nhật ký sự kiện thích hợp thay vì nhiều bản copy đầy đủ không?**
-5. **Thiết kế đó có còn đáp ứng retention, xóa dữ liệu và nghĩa vụ áp dụng không?**
+1. **Which fields/records are truly required to complete operations normally and during recovery?**
+2. **Can that data be regenerated from another protected source, and how long does that take?**
+3. **Which fields serve only historical or audit purposes and can be stored separately with tighter access?**
+4. **Can recovery rely on minimal state + an appropriate event log rather than multiple full copies?**
+5. **Does the design still satisfy retention, deletion, and applicable obligations?**
 
-Ví dụ, event “đơn đã giao” phục vụ dashboard có thể chỉ cần mã đơn, trạng thái và thời điểm. Nhưng luồng **replay** cần thêm `event_id` hoặc thông tin thứ tự phù hợp để xử lý trùng và thứ tự. Đừng bỏ metadata phục hồi chỉ vì nó không xuất hiện trên màn hình.
+For example, an “order delivered” event for a dashboard might only need order ID, status, and timestamp. Yet a **replay** flow needs an `event_id` or ordering metadata to handle duplicates and sequencing. Do not strip recovery metadata just because it does not appear on screen.
 
-## 9. Backup, replication và restore: khác nhau về mục đích
+## 9. Backups, replication, and restores: different purposes
 
-| Cơ chế | Chủ yếu hỗ trợ | Không tự giải quyết |
+| Mechanism | Primarily supports | Does NOT automatically solve |
 | --- | --- | --- |
-| **High availability / failover** | Duy trì dịch vụ khi một node/zone gặp lỗi. | Logic dữ liệu bị xóa sai, lỗi ứng dụng hoặc tấn công lan toàn cụm. |
-| **Replica** | Tăng khả năng đọc, giảm phụ thuộc vào một node. | Xóa nhầm hoặc ghi sai có thể replicate; chậm đồng bộ vẫn xảy ra. |
-| **Backup / point-in-time recovery** | Khôi phục về trạng thái lưu trước lỗi logic/phá hoại theo khả năng hệ thống. | Không đảm bảo dữ liệu mới nhất, RTO hoặc khả năng restore nếu chưa thử. |
-| **Archive** | Lưu dữ liệu cần giữ lâu hoặc ít truy cập. | Không mặc nhiên đáp ứng truy vấn trực tuyến nhanh; truy xuất có thể chậm. |
-| **Event replay** | Tái dựng trạng thái từ lịch sử sự kiện nếu đủ và đúng. | Không thay thế nguồn sự kiện tin cậy, idempotency, ordering và kiểm tra tính nhất quán. |
-| **Cache** | Giảm độ trễ và tải nguồn, đôi khi hỗ trợ đọc tạm. | Không nên là bản sao duy nhất của dữ liệu cần bền vững. |
-| **Offline/isolated recovery copy** | Tăng khả năng sống sót khi hệ thống chính bị xâm phạm. | Vẫn cần bảo vệ, thử restore và quản lý retention/quyền. |
+| **High availability / failover** | Keeping service running when a node/zone fails. | Logical accidental deletions, app bugs, or cluster-wide attacks. |
+| **Replica** | Scaling reads, reducing single-node reliance. | Accidental deletes or bad writes can replicate; sync lag still occurs. |
+| **Backup / point-in-time recovery** | Recovering to a saved pre-error/pre-sabotage state within system capability. | Does not guarantee zero data loss, RTO, or working restores if untested. |
+| **Archive** | Storing long-term or infrequently accessed data. | Does not inherently serve fast online queries; retrieval can be slow. |
+| **Event replay** | Rebuilding state from event history if complete and accurate. | Does not replace trusted event sources, idempotency, ordering, or consistency checks. |
+| **Cache** | Lowering latency and source load, sometimes aiding temporary reads. | Should not be the sole copy of durable data. |
+| **Offline/isolated recovery copy** | Survivability when primary systems are compromised. | Still needs protection, restore testing, and retention/access governance. |
 
-Một chiến lược thực tế thường kết hợp nhiều cơ chế, nhưng mỗi bản sao bổ sung phải được ghi trong **data inventory/data map**, có **owner, vị trí, nhãn nhạy cảm, quyền, thời hạn, mục đích và đường xóa**.
+A practical strategy often combines mechanisms, yet every additional copy must be recorded in the **data inventory/data map** with an **owner, location, sensitivity label, permissions, retention period, purpose, and deletion path**.
 
-### Khi bản sao làm tăng rủi ro bảo mật
+### When copies increase security risk
 
-Để đạt availability cao, tổ chức có thể muốn lưu dữ liệu ở nhiều vùng, nhiều tài khoản hoặc nhà cung cấp. Điều này có thể tăng khả năng khôi phục khi một vùng lỗi, nhưng đồng thời tạo:
+To achieve high availability, organizations may store data across regions, accounts, or providers. This can improve resilience against regional outages while simultaneously creating:
 
-- Nhiều nơi phải quản lý quyền và khóa.
-- Nhiều nơi chứa dữ liệu cá nhân, đôi khi ở vùng pháp lý khác.
-- Bản snapshot lịch sử có dữ liệu đã bị xóa khỏi production.
-- Rủi ro bị truy cập ngoài mục đích từ môi trường phục hồi hoặc test.
-- Khả năng một bản ghi cũ được tái tạo khi rollback.
+- More places where permissions and keys must be managed.
+- More locations holding personal data, sometimes across jurisdictions.
+- Historical snapshots containing data already deleted from production.
+- Risk of out-of-purpose access from recovery or test environments.
+- Possibility of resurrecting old records during rollback.
 
-Do đó, backup không phải lý do để bỏ minimization. Cần xác định **phạm vi và lớp dữ liệu phục hồi cần thiết**, giới hạn quyền restore, bảo vệ khóa, quy định retention, đồng thời thiết kế cách áp dụng lại thay đổi/xóa dữ liệu sau khôi phục.
+Therefore, backups are no excuse to abandon minimization. Define the **required recovery dataset scope and tiers**, restrict restore privileges, protect keys, set retention, and design how changes/deletions are reapplied after recovery.
 
-## 10. Thiết kế khả dụng theo vòng đời dữ liệu
+## 10. Designing availability across the data lifecycle
 
-Đánh giá availability impact nên xuất hiện ở **mọi giai đoạn**, không chỉ khi dữ liệu đang hoạt động.
+Availability impact assessment belongs in **every stage**, not solely while data is active.
 
-| Giai đoạn | Nhu cầu availability | Câu hỏi bảo vệ |
+| Stage | Availability need | Protection question |
 | --- | --- | --- |
-| **Thu thập** | Nhận dữ liệu đúng lúc, tránh mất giao dịch hợp lệ. | Có queue hoặc retry an toàn? Có tránh duplicate không? |
-| **Xử lý** | Truy cập đủ thông tin để hoàn thành tác vụ. | Có dependency ẩn như API định danh hay key vault không? |
-| **Lưu trữ hoạt động** | Đọc/ghi theo SLO và quyền được cấp. | Replication, lỗi vùng, capacity và failover được kiểm thử ra sao? |
-| **Chia sẻ/đồng bộ** | Gửi đúng trường đến đúng người nhận, đúng hạn. | Lag, retry, DLQ, contract và khả năng đối soát khi bên nhận down? |
-| **Phân tích** | Trả dữ liệu đủ mới theo hạn dùng báo cáo. | Có thể tái tạo từ nguồn sau sự cố? Có phải giữ bản chi tiết không? |
-| **Backup/archive** | Phục hồi được khi mục đích hợp lệ yêu cầu. | Backup có nguyên vẹn, đủ keys/schema, thời hạn và quyền restore? |
-| **Hết hạn/xóa** | Không tiếp tục dùng dữ liệu hết mục đích. | Cơ chế xóa có gây lỗi cho dữ liệu còn cần hợp lệ không? |
-| **Restore/replay** | Khôi phục dữ liệu cần thiết mà không tạo lại thông tin phải xóa. | Áp dụng lại tombstone, thay đổi quyền, đồng ý và chính sách mới thế nào? |
+| **Collection** | Receive data on time without losing valid transactions. | Are there safe queues or retries? Are duplicates prevented? |
+| **Processing** | Access enough info to complete the task. | Are there hidden dependencies like identity APIs or key vaults? |
+| **Active storage** | Read/write per SLO and granted permissions. | How are replication, zone loss, capacity, and failover tested? |
+| **Sharing/sync** | Deliver right fields to right recipients on time. | How are lag, retries, DLQs, contracts, and reconciliation handled when a recipient is down? |
+| **Analytics** | Supply data fresh enough for reporting deadlines. | Can it be rebuilt from source after an outage? Must detail be retained? |
+| **Backup/archive** | Recoverable when legitimate purpose requires. | Are backups intact, with keys/schemas, retention, and restore permissions? |
+| **Expiry/deletion** | Stop using data whose purpose ended. | Does deletion avoid breaking data still validly needed? |
+| **Restore/replay** | Recover needed data without resurrecting deleted info. | How are tombstones, permission changes, consent, and new policies reapplied? |
 
-**Không giữ dữ liệu mãi để “đảm bảo availability”.** Dữ liệu hết mục đích và không có nghĩa vụ giữ phải được xử lý theo chính sách; nếu cần lưu một phần để chứng minh giao dịch hoặc điều tra hợp lệ, chỉ giữ phần có căn cứ và hạn chế truy cập, không mở rộng sang mọi bản sao.
+**Do not retain data forever to “guarantee availability.”** Data past its purpose with no retention obligation must be handled per policy; if part of it must be retained to prove transactions or support valid investigations, keep only the justified portion with restricted access rather than across every copy.
 
-## 11. Các kiểm soát kỹ thuật quan trọng
+## 11. Key technical controls
 
-### 11.1. Giảm điểm lỗi đơn lẻ
+### 11.1. Reducing single points of failure
 
-Các thành phần then chốt như database, service discovery, DNS, identity, khóa giải mã và storage thường cần được xét theo **đường phụ thuộc đầy đủ**. Không phải cứ nhân đôi database là loại được single point of failure nếu cả hai bản sao cùng phụ thuộc một key vault không có phương án phục hồi.
+Critical components such as databases, service discovery, DNS, identity, decryption keys, and storage must be examined across the **full dependency path**. Duplicating a database does not eliminate a single point of failure if both copies rely on a single key vault lacking a recovery plan.
 
-### 11.2. Fallback và graceful degradation
+### 11.2. Fallbacks and graceful degradation
 
-Nếu dịch vụ đề xuất sản phẩm không sẵn sàng, trang vẫn có thể hiển thị catalog đã duyệt. Nếu dashboard chi tiết bị lỗi, có thể hiển thị thông báo trạng thái hoặc số liệu đã được xác minh là đủ mới.
+If the product recommendation service is unavailable, the page can still render the approved catalog. If a detailed dashboard fails, display a status notice or metrics verified to be fresh enough.
 
-Nhưng không nên fallback sang **dữ liệu nhạy cảm chưa duyệt**, snapshot quá cũ gây quyết định sai, hoặc mở rộng quyền đọc để “giúp hệ thống hoạt động”. Đặt giới hạn rõ: chức năng nào được phép giảm cấp, dữ liệu có thể cũ tối đa bao nhiêu và khi nào phải ngừng tác vụ thay vì trả thông tin sai.
+Never fall back to **unapproved sensitive data**, overly stale snapshots causing bad decisions, or widening read permissions to “keep the system running.” Set clear boundaries: which features may degrade, maximum allowable data age, and when to halt operations rather than return wrong information.
 
-### 11.3. Retry có giới hạn, idempotency và xử lý backlog
+### 11.3. Bounded retries, idempotency, and backlog handling
 
-Khi mạng hoặc đối tác không sẵn sàng:
+When networks or partners are unavailable:
 
-- Thử lại có giới hạn và **exponential backoff** để tránh làm hệ thống quá tải thêm.
-- Dùng `event_id` hoặc khóa phù hợp để consumer xử lý lại mà không tạo đơn/gửi thông báo trùng ngoài mong muốn.
-- Theo dõi **queue lag**, tuổi bản ghi chờ, DLQ và tác vụ đối soát.
-- Có cơ chế dừng nhận thêm việc khi không thể bảo đảm xử lý an toàn.
-- Thiết kế **cách phục hồi sau khi bên nhận hoạt động lại**, không chỉ cách ghi queue.
+- Retry with bounds and **exponential backoff** to avoid amplifying load.
+- Use `event_id` or suitable keys so consumers reprocess without creating duplicate orders or unwanted notifications.
+- Monitor **queue lag**, oldest pending message age, DLQs, and reconciliation tasks.
+- Implement circuit-breaking/shedding when safe processing cannot be guaranteed.
+- Design **how to recover once the downstream comes back**, not merely how to enqueue.
 
-Đừng đặt TTL queue ngắn tùy ý nếu giao dịch còn cần được xử lý sau gián đoạn; nhưng cũng đừng giữ event chứa PII không giới hạn chỉ vì chưa có công cụ replay.
+Do not set arbitrary short queue TTLs if transactions still need processing after an outage; equally, do not retain PII-bearing events indefinitely simply for lack of a replay tool.
 
-### 11.4. Phân quyền và bảo vệ kênh khôi phục
+### 11.4. Access control and protecting recovery channels
 
-Thông tin backup và khóa giải mã rất nhạy cảm. Người có quyền đọc dữ liệu hoạt động không nhất thiết cần quyền **tải toàn bộ backup**. Quyền xóa backup và quyền quản trị production nên được tách và giám sát theo chính sách để giảm nguy cơ phá hoại đồng thời.
+Backups and decryption keys are highly sensitive. Users authorized to read operational data do not necessarily need permission to **download entire backups**. Backup deletion and production administration privileges should be separated and monitored per policy to reduce simultaneous sabotage risks.
 
-Hạn chế tài khoản đặc quyền, giữ audit có thể sử dụng khi sự cố xảy ra và bảo vệ đường khôi phục độc lập ở mức phù hợp. Mục tiêu là đủ khả năng phục hồi **mà không tạo quyền truy cập dữ liệu quá rộng**.
+Restrict privileged accounts, maintain audit trails usable during incidents, and protect independent recovery paths appropriately. The goal is sufficient recoverability **without creating overly broad data access**.
 
-### 11.5. Khả năng phục hồi phải được kiểm thử
+### 11.5. Recoverability must be tested
 
-Một kế hoạch chỉ trên giấy không chứng minh khả năng đáp ứng RTO/RPO. Bài kiểm tra nên bao gồm **thao tác khôi phục thật**, xác thực dữ liệu, khởi động dependencies, phục hồi kết nối và xử lý giao dịch tồn đọng. Đo thời gian theo từng công đoạn để thấy nút thắt ở đâu.
+A plan on paper does not prove RTO/RPO compliance. Tests should cover **real restore execution**, data verification, dependency startup, connectivity recovery, and backlog draining. Time each phase to find bottlenecks.
 
-Không dùng bản sao production chứa dữ liệu cá nhân trong môi trường test theo mặc định; có thể kiểm thử quy trình với bộ dữ liệu tổng hợp đủ đại diện và có môi trường kiểm soát riêng khi cần thử tính đúng đắn của khôi phục thực tế.
+Do not use production copies containing personal data in test environments by default; procedures can be tested with representative synthetic datasets, using isolated controlled environments when validating real recovery accuracy.
 
-## 12. Diễn tập khôi phục và xử lý dữ liệu đã xóa
+## 12. Recovery drills and handling deleted data
 
-Một bài diễn tập availability phải xét cả **sự nhất quán** và **quyền riêng tư** sau khi dịch vụ hoạt động trở lại.
+An availability drill must verify both **consistency** and **privacy** once service resumes.
 
 ```mermaid
 sequenceDiagram
@@ -338,45 +338,45 @@ sequenceDiagram
     participant DB as Restored database
     participant Events as Deletion/change ledger
     participant App as Application/API
-    SRE->>Owner: Xác định tập dữ liệu, mục đích và điểm khôi phục
-    SRE->>Backup: Kiểm tra bản sao, quyền và khóa
-    Backup-->>DB: Phục hồi dữ liệu theo điểm đã chọn
-    SRE->>Events: Lấy thay đổi/xóa sau điểm khôi phục
-    Events-->>DB: Áp dụng lại thay đổi theo quy trình nhất quán
-    Owner->>DB: Kiểm tra trạng thái và dữ liệu phải hạn chế/xóa
-    SRE->>App: Kiểm thử truy cập, xử lý đơn và đối soát
-    App-->>SRE: Kết quả kiểm thử và backlog còn lại
-    SRE->>Owner: Ghi RTO/RPO thực tế và sai lệch cần sửa
+    SRE->>Owner: Identify dataset, purpose, and recovery point
+    SRE->>Backup: Verify copy, permissions, and keys
+    Backup-->>DB: Restore data to selected point
+    SRE->>Events: Fetch changes/deletions after recovery point
+    Events-->>DB: Reapply changes via consistent workflow
+    Owner->>DB: Verify state and data requiring restriction/deletion
+    SRE->>App: Test access, order processing, and reconciliation
+    App-->>SRE: Test results and remaining backlog
+    SRE->>Owner: Record actual RTO/RPO and discrepancies to fix
 ```
 
-Sơ đồ mang tính khái niệm; cơ chế **deletion/change ledger** hoặc tombstone phải được thiết kế trước, đủ tin cậy và bảo vệ theo nhu cầu. Không giữ vô hạn mọi chi tiết cá nhân trong ledger chỉ để tiện phục hồi. Khi xử lý dữ liệu phải giữ do nghĩa vụ áp dụng, phải phân biệt rõ **phần cần lưu** và **phần không còn được sử dụng**.
+This diagram is conceptual; a **deletion/change ledger** or tombstone mechanism must be designed upfront, reliable, and protected as needed. Do not keep every personal detail in the ledger indefinitely just for restore convenience. When handling data required to be retained under applicable obligations, clearly distinguish **what must be kept** from **what may no longer be used**.
 
-### Các bước xác minh sau restore
+### Post-restore verification steps
 
-1. **Dữ liệu phục hồi có dùng được không?** Schema, index, phiên bản ứng dụng, mã hóa, khóa, quyền và dependency có tương thích?
-2. **Có mất giao dịch hợp lệ không?** Đối chiếu đơn, payment/shipments hoặc dữ liệu nguồn tin cậy theo cơ chế hợp lệ.
-3. **Có tái xuất hiện bản ghi phải xóa không?** Kiểm tra trạng thái xóa, thay đổi lựa chọn/đồng ý hoặc giới hạn truy cập sau điểm snapshot.
-4. **Có tác vụ bị xử lý trùng không?** Kiểm tra retry/replay và idempotency.
-5. **Các bản sao khác đã được đồng bộ chưa?** Cache, search index, warehouse, queue, đối tác và log vận hành.
-6. **RTO/RPO và chất lượng có đạt không?** Tính đến thời gian kiểm thử, đối soát và đưa luồng nghiệp vụ trở lại an toàn.
+1. **Is restored data usable?** Are schemas, indexes, app versions, encryption, keys, permissions, and dependencies compatible?
+2. **Were valid transactions lost?** Reconcile orders, payments/shipments, or trusted source data via valid mechanisms.
+3. **Did deleted records reappear?** Check deletion statuses, preference/consent changes, or access restrictions post-snapshot.
+4. **Were tasks duplicated?** Check retries/replays and idempotency.
+5. **Are secondary copies synced?** Caches, search indexes, warehouses, queues, partners, and operational logs.
+6. **Were RTO/RPO and quality met?** Account for testing, reconciliation, and safely returning business flows to service.
 
-Nếu bước phục hồi cần hành động pháp lý/quyền riêng tư riêng, ghi vấn đề và người phụ trách. **Không đưa dữ liệu phục hồi chưa được kiểm soát trở lại phục vụ chính thức chỉ để đạt một chỉ tiêu thời gian.**
+If recovery exposes a distinct legal/privacy issue, log the issue and assign an owner. **Do not return unverified restored data to live service merely to hit a time target.**
 
-## 13. Ví dụ lượng hóa tác động và phân biệt backlog với mất dữ liệu
+## 13. Example of quantifying impact and separating backlog from data loss
 
-Giả sử dịch vụ xử lý trung bình **100 yêu cầu tạo vận đơn mỗi phút**. Nếu API tạo vận đơn tạm ngừng **20 phút**, khối lượng công việc có thể bị ảnh hưởng khoảng **2.000 yêu cầu**, *nếu lưu lượng ổn định, không có fallback và tất cả yêu cầu đều phát sinh trong khoảng gián đoạn*.
+Suppose a service averages **100 label-creation requests per minute**. If the label API stops for **20 minutes**, affected workload could be roughly **2,000 requests**, *assuming steady traffic, no fallback, and all requests arriving during the outage*.
 
-Tuy nhiên, không được suy ra “mất 2.000 đơn” chỉ từ con số đó:
+However, do not conclude “2,000 orders lost” from that figure alone:
 
-- Nếu request bị từ chối và client thử lại an toàn, đó có thể là **giao dịch bị chậm**, không phải dữ liệu bị mất.
-- Nếu các yêu cầu đã được **xác nhận bền vững trong queue**, có thể cần xử lý backlog khi dịch vụ hoạt động lại.
-- Nếu API trả thành công nhưng không lưu giao dịch bền vững, có thể có **mất dữ liệu thật**, cần đối chiếu.
-- Nếu một phần request được tạo lại không có idempotency, có thể phát sinh **đơn trùng**, ảnh hưởng tính toàn vẹn.
-- Nếu backlog vượt thời hạn giao hàng, tác động nghiệp vụ có thể cao hơn chỉ số thời gian outage.
+- If requests were rejected and clients safely retried, those may be **delayed transactions**, not lost data.
+- If requests were **durably persisted in a queue**, they may represent backlog to drain once service recovers.
+- If the API returned success without durably saving transactions, **actual data loss** may have occurred, requiring reconciliation.
+- If some requests were recreated without idempotency, **duplicate orders** may arise, impacting integrity.
+- If backlog misses shipping cutoffs, business impact may exceed what outage minutes suggest.
 
-Tương tự, **RPO 5 phút** không có nghĩa chắc chắn đã mất đúng 5 phút dữ liệu: đó là **giới hạn mục tiêu** cần kiểm chứng theo phương pháp khôi phục và tình huống thực tế.
+Similarly, a **5-minute RPO** does not guarantee losing exactly 5 minutes of data: it is a **target bound** to be verified against recovery methods and actual incident timing.
 
-Một mẫu ghi nhận tác động:
+A sample impact record:
 
 ```yaml
 incident_scenario: shipment_api_unavailable
@@ -391,36 +391,36 @@ impact_dimensions:
   - customer_delay
   - operations_backlog
   - reconciliation_work
-rto_target: "Theo mục tiêu được phê duyệt"
-rpo_target: "Theo mục tiêu được phê duyệt"
+rto_target: "Per approved target"
+rpo_target: "Per approved target"
 next_actions:
-  - "Đối chiếu queue và đơn đã xác nhận"
-  - "Kiểm tra retry/idempotency"
-  - "Đo thời gian khôi phục thực tế"
+  - "Reconcile queues and confirmed orders"
+  - "Check retry/idempotency"
+  - "Measure actual recovery time"
 ```
 
-Dùng các trường `not_determined` khi chưa có dữ liệu, tránh gộp số request bị ảnh hưởng thành số mất mát đã được xác nhận.
+Use values like `not_determined` when data is lacking, avoiding conflating affected requests with confirmed losses.
 
-## 14. Ghi availability impact trong data inventory và data map
+## 14. Recording availability impact in data inventory and data maps
 
-Kết quả BIA cần quay lại thiết kế dữ liệu để áp dụng được. Ngoài nhãn confidentiality và owner, hồ sơ có thể gắn thêm:
+BIA results should feed back into data design to become actionable. Beyond confidentiality labels and owners, records can include:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| `data_asset_id` | Tập dữ liệu cụ thể, tránh đánh giá chung chung toàn server. |
-| `business_processes` | Quy trình và hoạt động phụ thuộc dữ liệu. |
-| `data_owner` / `technical_owner` | Người xác định tác động và người thực thi bảo vệ. |
-| `availability_impact` | Mức tác động và lý do theo tiêu chí tổ chức. |
-| `failure_scenarios` | Những kiểu thiếu sẵn sàng được đánh giá. |
-| `dependency_map` | Cơ sở dữ liệu, network, auth, key, queue, đối tác và backup liên quan. |
-| `rto_target`, `rpo_target` | Mục tiêu đề xuất/được duyệt cùng trạng thái. |
-| `freshness_requirement` | Độ mới tối đa có thể chấp nhận ở bản sao/công cụ báo cáo. |
-| `recovery_strategy` | Replica, snapshot, replay, manual fallback, đối soát. |
-| `data_classification` | Nhãn nhạy cảm riêng; không suy trực tiếp từ availability. |
-| `minimization_and_retention` | Dữ liệu nào cần giữ, ở đâu và trong bao lâu để phục hồi. |
-| `validation_evidence` | Link diễn tập, kết quả restore, owner duyệt, ngày đánh giá. |
+| `data_asset_id` | Specific dataset, avoiding generic whole-server assessments. |
+| `business_processes` | Processes and operations depending on the data. |
+| `data_owner` / `technical_owner` | Who determines impact and who implements protection. |
+| `availability_impact` | Impact level and rationale per organizational criteria. |
+| `failure_scenarios` | Evaluated unavailability modes. |
+| `dependency_map` | Related databases, network, auth, keys, queues, partners, and backups. |
+| `rto_target`, `rpo_target` | Proposed/approved targets along with status. |
+| `freshness_requirement` | Maximum acceptable lag in copies/reporting tools. |
+| `recovery_strategy` | Replicas, snapshots, replay, manual fallback, reconciliation. |
+| `data_classification` | Separate sensitivity label; not derived directly from availability. |
+| `minimization_and_retention` | Which data is kept, where, and for how long for recovery. |
+| `validation_evidence` | Drill links, restore results, owner sign-off, assessment date. |
 
-### Ví dụ metadata tích hợp
+### Integrated metadata example
 
 ```yaml
 asset_id: active_order_data
@@ -428,7 +428,7 @@ business_processes: [checkout, shipment_creation]
 classification:
   confidentiality: "personal_and_internal"
   availability_impact: "HIGH"
-impact_rationale: "Gián đoạn tạo vận đơn và điều phối kho"
+impact_rationale: "Disrupts shipping label creation and warehouse dispatch"
 data_owner: fulfillment_team
 technical_owner: order_platform_team
 availability:
@@ -444,11 +444,11 @@ recovery:
   strategy: "Replica + backup restore + event reconciliation"
   last_drill: "not_yet_verified"
 minimization:
-  shipment_payload: "Chỉ thông tin cần cho đơn vị vận chuyển"
-  logs: "Chỉ metadata chẩn đoán; không ghi body mặc định"
+  shipment_payload: "Only info needed for shipping carrier"
+  logs: "Diagnostic metadata only; no default body logging"
 retention:
-  active_orders: "Theo nhu cầu giao dịch và chính sách"
-  backups: "Theo vòng đời sao lưu được duyệt"
+  active_orders: "Per transaction needs and policy"
+  backups: "Per approved backup lifecycle"
 review_triggers:
   - new_data_copy
   - rto_rpo_change
@@ -456,95 +456,94 @@ review_triggers:
   - recovery_test_failure
 ```
 
-Bản YAML là **mẫu metadata thiết kế**, không phải cấu hình bảo vệ tự động. Các mục tiêu, nhãn và chiến lược phải được phê duyệt và đo lại theo hệ thống thực tế.
+The YAML is a **design metadata template**, not self-enforcing protection configuration. Targets, labels, and strategies must be approved and measured against live systems.
 
-## 15. Đo lường và kiểm chứng sau triển khai
+## 15. Post-implementation measurement and verification
 
-Không nên dựa vào một chỉ số “uptime của database” duy nhất. Đo theo nhu cầu người dùng và khả năng sử dụng dữ liệu:
+Do not rely on a single “database uptime” metric. Measure against user needs and data usability:
 
-| Chỉ số/SLI | Câu hỏi | Cách đo gợi ý |
+| Metric/SLI | Question | Suggested measurement |
 | --- | --- | --- |
-| **Tỷ lệ request hữu ích thành công** | Người dùng hợp lệ có hoàn tất thao tác cần dữ liệu không? | Số tác vụ thành công / số tác vụ hợp lệ trong kỳ, xác định rõ ngoại lệ. |
-| **Latency phân vị** | Có đủ nhanh cho quy trình cần dữ liệu không? | p95/p99 theo API quan trọng, nhất là khi failover. |
-| **Data freshness/replication lag** | Bản sao có đủ mới để sử dụng không? | Chênh thời gian cập nhật/nhận hoặc checkpoint theo pipeline. |
-| **Queue age và backlog** | Dữ liệu đang chờ xử lý bao lâu? | Tuổi event cũ nhất, số message tồn, DLQ. |
-| **Restore success** | Backup có thực sự phục hồi được không? | Tỷ lệ và chi tiết lần diễn tập thành công; kiểm tra tính sử dụng của dữ liệu. |
-| **Actual recovery time** | Thực tế khôi phục có đạt mục tiêu không? | Đo từ mốc sự cố đến lúc tác vụ nghiệp vụ trở lại mức đã định. |
-| **Actual recovery point** | Điểm dữ liệu được khôi phục cách sự cố bao xa? | So checkpoint và giao dịch bền vững đã xác minh. |
-| **Data loss/duplicate count** | Có mất hay xử lý trùng giao dịch không? | Đối soát transaction IDs, nguồn độc lập và log phù hợp. |
-| **Deletion reapplication after restore** | Dữ liệu từng phải xóa có bị khôi phục trái chính sách không? | Test tombstone, hạn chế sử dụng và dữ liệu ở index/cache. |
-| **Recovery access audit** | Quyền restore và export có bị lạm dụng không? | Kiểm toán hoạt động đặc quyền và thay đổi quyền. |
+| **Good-request success rate** | Can authorized users complete actions needing data? | Successful tasks / valid tasks in window, clearly defining exclusions. |
+| **Percentile latency** | Is it fast enough for data-dependent flows? | p95/p99 across key APIs, especially during failover. |
+| **Data freshness/replication lag** | Are copies fresh enough to use? | Update/receipt time delta or pipeline checkpoints. |
+| **Queue age and backlog** | How long is data waiting to be processed? | Oldest event age, queued message count, DLQ size. |
+| **Restore success** | Do backups actually restore? | Drill success rate and details; verify data usability. |
+| **Actual recovery time** | Did real recovery meet targets? | Time from incident start to business tasks returning to defined baseline. |
+| **Actual recovery point** | How far before the incident is the recovered data point? | Compare checkpoints and verified durable transactions. |
+| **Data loss/duplicate count** | Were transactions lost or double-processed? | Reconcile transaction IDs, independent sources, and appropriate logs. |
+| **Deletion reapplication after restore** | Was data requiring deletion restored against policy? | Test tombstones, usage restrictions, and index/cache data. |
+| **Recovery access audit** | Are restore and export privileges abused? | Audit privileged actions and permission changes. |
 
-**Lưu ý cách đo:** một yêu cầu không thành công vì input sai không phải sự cố availability; một API trả HTTP 200 nhưng trả trạng thái đã lỗi thời cũng có thể **không đạt yêu cầu nghiệp vụ**. Định nghĩa SLI phải phản ánh kết quả thực, không chỉ số HTTP hoặc trạng thái process.
+**Measurement note:** A request failing due to bad input is not an availability incident; an API returning HTTP 200 with stale state can still **fail business requirements**. SLI definitions must reflect real outcomes, not merely HTTP codes or process liveness.
 
-Các chỉ số cần có ngưỡng, owner, nguồn đo và quy trình ứng phó. SLO cao không giải quyết được việc **không thể phục hồi đúng dữ liệu** khi xảy ra lỗi logic; vì vậy phải kết hợp đo khả dụng và diễn tập phục hồi.
+Metrics need thresholds, owners, measurement sources, and response playbooks. A high SLO does not solve the **inability to recover accurate data** after logic bugs; therefore combine availability monitoring with recovery drills.
 
-## 16. Các anti-pattern cần tránh
+## 16. Anti-patterns to avoid
 
-**“Dữ liệu Public thì availability impact thấp.”** Không đúng. Trang công khai chứa hướng dẫn an toàn, tài liệu cập nhật sự cố hoặc dịch vụ phục vụ hàng triệu người có thể cần mức sẵn sàng cao.
+**“Public data has low availability impact.”** False. Public pages with safety guidance, incident updates, or services serving millions may need high availability.
 
-**“Dữ liệu bí mật thì RTO luôn ngắn nhất.”** Confidentiality và availability là hai chiều khác nhau. Hồ sơ rất nhạy cảm lưu trong archive có thể cần bảo vệ quyền mạnh hơn nhưng không phải truy xuất trong giây, nếu không có nghĩa vụ khác.
+**“Confidential data always needs the shortest RTO.”** Confidentiality and availability are different dimensions. Highly sensitive records in an archive may need stronger access protection rather than sub-second retrieval, absent other obligations.
 
-**“Có replica tức là an toàn trước xóa nhầm.”** Replication thường sao chép cả lỗi logic. Cần backup/khả năng point-in-time restore và quy trình đối soát.
+**“Having a replica makes us safe from accidental deletion.”** Replication usually copies logic errors too. Backups/point-in-time recovery and reconciliation processes are needed.
 
-**“Backup hoàn thành là phục hồi được.”** Chưa chứng minh được tính đọc được, đủ khóa/schema, tương thích ứng dụng, thời gian restore và xử lý backlog. Phải thử.
+**“Backup completed means recovery works.”** Does not prove readability, keys/schemas, app compatibility, restore duration, or backlog handling. Test it.
 
-**“Để phục hồi nhanh, hãy giữ mọi dữ liệu mãi mãi.”** Vi phạm mục tiêu minimization/retention, tăng bản sao PII và chi phí. Phải giữ **đủ dữ liệu có căn cứ** cho mục tiêu phục hồi, không phải toàn bộ dữ liệu mãi mãi.
+**“To recover fast, keep all data forever.”** Violates minimization/retention goals, increases PII copies and cost. Keep **sufficient justified data** for recovery objectives, not everything forever.
 
-**“RTO 30 phút nghĩa là mọi sự cố sẽ hết trong 30 phút.”** RTO là **mục tiêu**, không tự tạo cam kết thực tế. Độ bao phủ và sai số cần được nêu trong kịch bản đo.
+**“30-minute RTO means every incident ends in 30 minutes.”** RTO is a **target**, not a real-world guarantee. Coverage and tolerances must be stated in measurement scenarios.
 
-**“Khôi phục backup xong thì phục vụ ngay.”** Có thể phát lại dữ liệu đã bị xóa, lặp giao dịch hoặc không tương thích schema. Cần kiểm tra, đối soát và áp dụng lại trạng thái xóa/quyền theo thiết kế.
+**“Once backup restore finishes, serve traffic immediately.”** May replay deleted data, duplicate transactions, or break schema compatibility. Verify, reconcile, and reapply deletion/permission states as designed.
 
-**“Log chỉ dùng cho debug, không liên quan availability.”** Thiếu metadata giám sát và audit có thể kéo dài thời gian xử lý sự cố; nhưng ghi toàn bộ PII để dễ debug lại mở rộng rủi ro. Cần log tối thiểu nhưng đủ cho chẩn đoán.
+**“Logs are only for debugging, unrelated to availability.”** Missing monitoring and audit metadata prolongs incident resolution; yet logging full PII for easy debugging expands exposure risk. Keep minimal logs sufficient for diagnostics.
 
-**“Đã có mục tiêu availability thì phải replicate tới bất kỳ vùng nào.”** Phạm vi vị trí lưu, bảo vệ dữ liệu cá nhân, chia sẻ xuyên biên giới và quyền quản trị vẫn phải được xem xét theo chính sách/pháp luật áp dụng.
+**“Availability targets require replicating to any region.”** Storage location bounds, personal data protection, cross-border sharing, and governance rights still apply under applicable policy/law.
 
-## 17. Checklist đánh giá availability impact trước khi phê duyệt thiết kế
+## 17. Availability impact assessment checklist before design approval
 
-- [ ] Đã xác định chính xác **tài sản dữ liệu**, chủ sở hữu và quy trình sử dụng.
-- [ ] Đã mô tả các kịch bản thiếu sẵn sàng: outage, lỗi quyền/khóa, xóa nhầm, corruption, lag và restore thất bại.
-- [ ] Đã đánh giá tác động theo **thời gian, quy mô, người dùng, tài chính, nghĩa vụ và khả năng vận hành tạm**.
-- [ ] Nhãn **availability impact** được xác định riêng với confidentiality/integrity.
-- [ ] Có mục tiêu **RTO, RPO và độ mới dữ liệu** với người phê duyệt và trạng thái rõ ràng.
-- [ ] Có bản đồ phụ thuộc gồm DB, queue, identity, key management, mạng, đối tác, log, backup.
-- [ ] Đã chọn phương án dự phòng phục hồi và thử tính phù hợp với từng kiểu lỗi.
-- [ ] Đã đánh giá tối thiểu hóa dữ liệu, bảo đảm không bỏ nhầm thông tin cần cho giao dịch/restore.
-- [ ] Mọi replica, snapshot, archive, log, cache, DLQ và bản sao test đều có owner, nhãn, quyền, retention và đường xóa.
-- [ ] Có kế hoạch khôi phục không tái tạo trái chính sách dữ liệu đã xóa hoặc thay đổi lựa chọn.
-- [ ] Đã thử restore, kiểm tra dữ liệu và đo RTO/RPO thực tế; chưa thử phải ghi rõ “chưa xác minh”.
-- [ ] Có KPI/SLI phù hợp người dùng và hành động khi vượt ngưỡng.
-- [ ] Có cơ chế review lại khi thay đổi schema, nguồn, luồng, nhu cầu nghiệp vụ, retention, hạ tầng hoặc nhà cung cấp.
+- [ ] Accurately identified **data assets**, owners, and using processes.
+- [ ] Described unavailability scenarios: outages, permission/key failures, accidental deletes, corruption, lag, and failed restores.
+- [ ] Evaluated impact across **time, scale, users, finances, obligations, and temporary operations**.
+- [ ] **Availability impact** label determined separately from confidentiality/integrity.
+- [ ] **RTO, RPO, and data freshness** targets defined with explicit approvers and status.
+- [ ] Dependency map covers DB, queues, identity, key management, network, partners, logs, backups.
+- [ ] Recovery/redundancy options selected and tested for suitability against each failure mode.
+- [ ] Data minimization assessed so information needed for transactions/restores is not dropped by mistake.
+- [ ] Every replica, snapshot, archive, log, cache, DLQ, and test copy has an owner, label, permissions, retention, and deletion path.
+- [ ] Recovery plan avoids resurrecting deleted data or overriding changed preferences against policy.
+- [ ] Restore tested, data verified, and actual RTO/RPO measured; untested items marked “unverified.”
+- [ ] User-aligned KPIs/SLIs and threshold breach actions defined.
+- [ ] Reassessment mechanism exists when schemas, sources, flows, business needs, retention, infrastructure, or vendors change.
 
-## 18. Bài tập thực hành: phân loại và chọn biện pháp phục hồi
+## 18. Practical exercise: classifying and selecting recovery measures
 
-**Tình huống:** hệ thống bán hàng có bốn tập dữ liệu:
+**Scenario:** A commerce system holds four datasets:
 
-1. **Catalog Public**: tên sản phẩm, giá đang công bố và mô tả; website dùng để nhận đơn.
-2. **Đơn đang xử lý**: trạng thái đơn, địa chỉ giao nhận, thanh toán đã xác nhận.
-3. **Báo cáo tổng hợp theo quý**: số đơn theo tháng, có thể tái tính từ giao dịch còn đủ căn cứ lưu.
-4. **Backup và khóa giải mã**: phục vụ khôi phục dữ liệu giao dịch khi sự cố.
+1. **Public Catalog**: product names, published prices, and descriptions; used by the website to take orders.
+2. **Active Orders**: order status, delivery address, confirmed payment.
+3. **Quarterly Summary Reports**: monthly order counts, recomputable from transactions still having valid retention basis.
+4. **Backups and decryption keys**: used to recover transaction data during incidents.
 
-Hạ tầng có một read replica, backup mỗi ngày, queue event trạng thái đơn và log vận hành. Nhóm sản phẩm đề xuất **cùng một mức availability**, giữ toàn bộ payload của các event trong backup vô hạn và cho phép staging khôi phục production để thử nghiệm.
+Infrastructure includes one read replica, daily backups, an order-status event queue, and operational logs. The product team proposes **the same availability tier for all**, keeping full event payloads in backups indefinitely, and allowing staging to restore production for testing.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Xếp mức availability impact **theo tiêu chí tự định nghĩa**, nêu lý do và thời điểm nghiệp vụ nào làm mức độ thay đổi. Phân biệt rõ nhãn confidentiality.
-2. Chỉ ra những tình huống replica **không giải quyết** và tình huống backup có thể hỗ trợ.
-3. Đề xuất dữ liệu tối thiểu cần giữ trong event trạng thái và thông tin cần để replay/đối soát.
-4. Thiết kế RTO/RPO dạng **mục tiêu đề xuất** cho ít nhất một quy trình; nêu bằng chứng cần thu để chấp nhận mục tiêu.
-5. Thiết kế kế hoạch kiểm thử restore không đưa dữ liệu cá nhân thật sang staging theo mặc định.
-6. Giải thích cách xử lý bản ghi đã xóa trước lúc backup cũ được phục hồi.
+1. Rank availability impact levels **using self-defined criteria**, stating rationale and business periods that alter severity. Clearly distinguish confidentiality labels.
+2. Identify scenarios that a replica **does not solve** versus scenarios backups can support.
+3. Propose the minimum data to retain in status events and info needed for replay/reconciliation.
+4. Design **proposed** RTO/RPO targets for at least one process; state evidence needed to accept the targets.
+5. Design a restore testing plan that does not copy real personal data to staging by default.
+6. Explain how to handle records deleted prior to restoring an older backup.
 
-### Gợi ý lời giải
+### Solution hints
 
-- Catalog Public có confidentiality impact thấp nhưng availability impact có thể cao trong giờ bán hàng. Đơn đang xử lý thường cần khả dụng cao vào ca giao nhận và có tính nhạy cảm. Báo cáo quý có thể phục hồi chậm hơn nếu vẫn tái tính được và chưa đến hạn. Backup và khóa giải mã là **dependency thiết yếu**; mất khả năng dùng chúng có thể làm hoạt động phục hồi thất bại.
-- Read replica không tự bảo vệ trước xóa nhầm đã được nhân bản, mã hóa phá hoại lan rộng hoặc lỗi logic ứng dụng. Backup cần được giữ độc lập, bảo vệ và kiểm thử khôi phục.
-- Event trạng thái có thể gồm `event_id`, `order_id`, trạng thái, thời điểm và version/thứ tự nếu cần để xử lý lại; **không cần** mặc định kèm tên, số điện thoại, địa chỉ trong mọi event. Consumer cần dữ liệu chi tiết nên qua API có kiểm soát.
-- RTO/RPO phải dựa trên BIA và được thử bằng kịch bản đủ tương đồng; đo thời gian phục hồi API, backlog, điểm dữ liệu và độ nhất quán, không chỉ thời gian máy chủ khởi động.
-- Test thông thường dùng synthetic data; trường hợp thật sự cần kiểm tra điều kiện đặc thù với dữ liệu thật phải qua quy trình kiểm soát, hạn chế bản ghi/trường và thời hạn.
-- Sau restore, dùng nguồn sự kiện thay đổi/xóa tin cậy hoặc quy trình tương đương để áp dụng lại trạng thái theo chính sách, đối soát dữ liệu nguồn và chỉ đưa hệ thống trở lại hoạt động sau kiểm tra.
+- Public Catalog has low confidentiality impact yet can carry high availability impact during shopping hours. Active Orders usually need high availability during delivery shifts and are sensitive. Quarterly reports can recover more slowly if still recomputable and not yet due. Backups and decryption keys are **essential dependencies**; losing access to them can cause recovery to fail.
+- Read replicas do not automatically protect against replicated accidental deletions, widespread destructive encryption, or application logic bugs. Backups need independent storage, protection, and restore testing.
+- Status events can include `event_id`, `order_id`, status, timestamp, and version/sequence if needed for reprocessing; they **do not** need names, phone numbers, or addresses by default in every event. Consumers needing details should query via controlled APIs.
+- RTO/RPO must rest on a BIA and be tested using realistic scenarios; measure API recovery, backlog clearing, data point, and consistency—not just server boot time.
+- Routine tests use synthetic data; exceptional cases genuinely needing real data to test specific conditions must pass controlled review, field/row minimization, and time limits.
+- Post-restore, use a trusted change/deletion ledger or equivalent process to reapply states per policy, reconcile source data, and return the system to service only after verification.
 
-**Tiêu chí tự đánh giá:** bài làm phải giải thích được tại sao **mức nhạy cảm khác mức tác động khi không sẵn sàng**, vì sao **replica khác backup**, và cách **minimization + retention + restore** cùng tồn tại mà không làm mất dữ liệu có nhu cầu hợp lệ hoặc tái xuất hiện dữ liệu đã phải xóa.
+**Self-assessment criteria:** Submissions should explain why **sensitivity differs from unavailability impact**, why **replicas differ from backups**, and how **minimization + retention + restore** coexist without losing validly needed data or resurrecting data that had to be deleted.
 
-**Kết luận:** Availability impact là tác động khi người hoặc hệ thống được phép **không thể sử dụng dữ liệu cần thiết đúng thời điểm**. Đánh giá đúng đòi hỏi nhìn theo nghiệp vụ, phụ thuộc, thời gian và khả năng khôi phục; dùng kết quả để chọn mục tiêu và kiểm soát. Với dữ liệu đã được phân loại và kiểm kê đầy đủ, tổ chức có thể xây dựng khả năng sẵn sàng **mà vẫn giữ đúng nguyên tắc tối thiểu hóa, bảo vệ bản sao và vòng đời dữ liệu**.
-
+**Conclusion:** Availability impact is the consequence when authorized people or systems **cannot use needed data at the right time**. Accurate assessment requires looking at business processes, dependencies, timing, and recoverability; use results to set targets and controls. With fully classified and inventoried data, organizations can build resilience **while upholding minimization, copy protection, and data lifecycle principles**.

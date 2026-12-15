@@ -1,52 +1,52 @@
-# Policy manipulation: Mô hình hóa đe dọa thao túng chính sách phân quyền
+# Policy Manipulation: Modeling Threats That Tamper with Authorization Policies
 
-Một hệ thống có thể kiểm tra quyền ở mọi API nhưng vẫn mất an toàn nếu kẻ tấn công **thay đổi chính các quy tắc ra quyết định**. Ví dụ, người quản trị dự án chỉ được cấp vai trò `project_viewer` có thể tìm cách chỉnh cấu hình chính sách thành “mọi thành viên được sửa tài liệu”, hoặc một bản policy cũ vô tình được triển khai lại và xóa bỏ lệnh cấm truy cập chéo tenant. Khi đó, API vẫn gọi policy engine và nhận `Permit`, nhưng quyết định dựa trên **policy đã bị thao túng**.
+A system can enforce permission checks on every API yet still become insecure if an attacker **alters the decision rules themselves**. For instance, a project administrator holding only `project_viewer` might try altering a policy configuration to say "all members may edit documents," or an outdated policy revision could inadvertently get re-deployed and drop a cross-tenant prohibition. In both cases, the API still calls the policy engine and receives `Permit`, yet the decision rests on a **manipulated policy**.
 
-**Policy manipulation** là nhóm đe dọa trong đó tác nhân làm thay đổi trái phép, đánh tráo, hạ cấp hoặc làm sai cách diễn giải **chính sách phân quyền** hay những dữ kiện quản trị có ảnh hưởng tương đương. Bài thuộc chương **Threat modeling** của mô-đun `SECURITY_AUTHORIZATION_FUNDAMENTALS`: phân quyền theo **chủ thể – hành động – tài nguyên – ngữ cảnh**, khác biệt giữa xác thực và cấp quyền, RBAC/ABAC, quyền theo đối tượng và tenant, thực thi ở server, quản lý chính sách, audit và kiểm thử lỗ hổng truy cập.
+**Policy manipulation** is the threat category where an actor makes unauthorized modifications, substitutions, downgrades, or misinterpretations of **authorization policies** or governance facts with equivalent effect. This lesson belongs to the **Threat modeling** chapter of the `SECURITY_AUTHORIZATION_FUNDAMENTALS` module: authorization by **subject – action – resource – context**, differences between authentication and authorization, RBAC/ABAC, object- and tenant-level permissions, server-side enforcement, policy management, auditing, and testing access vulnerabilities.
 
-Điểm cốt lõi: **bảo vệ chính sách là bảo vệ một phần của ranh giới tin cậy**. Chỉ có chữ ký access token hợp lệ, vai trò “admin”, pipeline CI thành công hoặc file policy đúng cú pháp **không chứng minh** chính sách đang được áp dụng là chính sách được phép.
+Core point: **protecting policies is protecting part of the trust boundary**. A valid access token signature, an "admin" role, a passing CI pipeline, or a syntactically valid policy file **does not prove** the active policy is an authorized one.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, you will be able to:
 
-1. Giải thích các hình thức thao túng policy: sửa nội dung, thay đổi thứ tự ưu tiên, đổi phạm vi áp dụng, đánh tráo phiên bản, hạ cấp và can thiệp dữ kiện phụ thuộc.
-2. Xây dựng threat model theo tài sản, tác nhân, ranh giới tin cậy, đường thay đổi policy và ảnh hưởng tới PDP/PEP.
-3. Phân biệt quyền **quản lý policy**, **cấp role** và **sử dụng tài nguyên**; kiểm soát cả người quản trị tenant lẫn tài khoản máy.
-4. Thiết kế policy lifecycle có review, phê duyệt, kiểm tra tính toàn vẹn, phát hành theo phiên bản, rollback an toàn và audit.
-5. Đề xuất bất biến an ninh, test xung đột, kiểm thử đa tenant, replay/rollback và giám sát thao túng.
+1. Explain forms of policy manipulation: editing rule contents, altering priorities, changing applicability scopes, swapping versions, downgrading, and tampering with dependent facts.
+2. Build a threat model across assets, actors, trust boundaries, policy-change paths, and impacts on PDP/PEP.
+3. Distinguish permissions for **policy administration**, **role assignment**, and **resource usage**; constrain both tenant admins and machine accounts.
+4. Design a policy lifecycle with reviews, approvals, integrity checks, versioned releases, safe rollbacks, and auditing.
+5. Specify security invariants, conflict tests, multi-tenant tests, replay/rollback checks, and manipulation monitoring.
 
-## 1. Policy manipulation khác lỗi kiểm tra quyền thông thường
+## 1. How policy manipulation differs from ordinary permission-check bugs
 
-Trong một luồng phân quyền, **Policy Decision Point (PDP)** đánh giá quy tắc, còn **Policy Enforcement Point (PEP)** tại API hoặc service thực thi quyết định. Nếu endpoint bỏ qua kiểm tra trên tài nguyên, đây là lỗi enforcement. Nếu PDP nhận một policy đã bị thay đổi nhằm cấp thêm quyền, đây là lỗi **tính toàn vẹn hoặc quản trị policy**. Hai vấn đề có thể xuất hiện cùng lúc.
+In an authorization flow, the **Policy Decision Point (PDP)** evaluates rules, while the **Policy Enforcement Point (PEP)** at the API or service enforces decisions. If an endpoint skips checks on a resource, that is an enforcement defect. If the PDP receives an altered policy granting broader access, that is a **policy integrity or governance** failure. Both flaws can occur together.
 
-Ví dụ hệ thống quản lý tài liệu có hai chính sách:
+Example document management system with two policies:
 
 ```text
-R1: subject có project_editor trong đúng project
+R1: subject has project_editor in matching project
     AND action = document:update
     -> Permit
 
-R2: resource.tenant_id khác tenant subject được ủy quyền
+R2: resource.tenant_id differs from subject's authorized tenant
     -> Deny (hard guardrail)
 ```
 
-Nếu một tác nhân có thể xóa R2, giảm mức ưu tiên của R2 hoặc đổi thuật toán kết hợp từ `deny-overrides` sang `permit-overrides` trong cùng phạm vi, các request vốn phải bị từ chối có thể nhận `Permit`. Đây là một thay đổi **quyền thực tế** dù không sửa trực tiếp bảng `role_assignments`.
+If an actor can delete R2, lower R2's priority, or switch the combining algorithm from `deny-overrides` to `permit-overrides` within that scope, requests that ought to be denied start receiving `Permit`. This changes **effective permissions** without ever touching the `role_assignments` table directly.
 
-| Tình huống | Lớp bị tác động | Dấu hiệu |
+| Scenario | Affected layer | Indicator |
 | --- | --- | --- |
-| User đổi `documentId` để đọc tài liệu khác | Request/enforcement | Chính sách đúng nhưng PEP kiểm tra thiếu tài nguyên |
-| Tenant admin sửa rule để cho phép mọi `document:read` | Policy authoring | Người sửa rule vượt quyền quản trị đã được ủy quyền |
-| Pipeline tải bundle policy không được phê duyệt | Distribution/deployment | Bản policy chạy khác bản đã được review |
-| Engine dùng lại revision cũ sau khi policy cập nhật | Runtime/cache | Quyết định dựa trên bản đã bị thay thế |
-| Dữ kiện `isAdmin=true` do client tự gửi | Attribute/trust boundary | Quy tắc bị đánh giá sai vì nguồn dữ liệu không tin cậy |
-| Admin sửa role definition để thêm `tenant:owner` | Role catalog/policy semantics | Tăng quyền của mọi người đang giữ role đó |
+| User swaps `documentId` to read another document | Request/enforcement | Policy is sound yet PEP omits resource check |
+| Tenant admin edits rule to allow all `document:read` | Policy authoring | Editor modifies rules beyond delegated admin scope |
+| Pipeline loads an unapproved policy bundle | Distribution/deployment | Active policy differs from reviewed version |
+| Engine keeps using an old revision after policy update | Runtime/cache | Decisions rely on a superseded version |
+| Client sends `isAdmin=true` fact itself | Attribute/trust boundary | Rules evaluate wrongly due to untrusted data source |
+| Admin edits role definition to include `tenant:owner` | Role catalog/policy semantics | Elevates privileges for everyone holding that role |
 
-Không nên giới hạn threat model ở file YAML/JSON của policy. Các bảng permission, role hierarchy, danh sách group, mapping action–resource, thứ tự ưu tiên và các template obligation đều có thể trở thành **bề mặt thao túng** nếu chúng thay đổi kết quả authorization.
+Do not restrict your threat model to YAML/JSON policy files. Permission tables, role hierarchies, group lists, action–resource mappings, priority orders, and obligation templates can all serve as **manipulation surfaces** if they alter authorization outcomes.
 
-## 2. Xác định tài sản và bề mặt tấn công
+## 2. Identifying assets and attack surfaces
 
-Một policy lifecycle điển hình gồm **soạn thảo → kiểm tra → phê duyệt → phát hành → nạp vào PDP → thực thi tại PEP → quan sát**. Đe dọa có thể xuất hiện ở bất kỳ đoạn nào.
+A typical policy lifecycle follows **authoring → validation → approval → publishing → loading into PDP → enforcement at PEP → observability**. Threats can arise at any stage.
 
 ```mermaid
 flowchart LR
@@ -63,124 +63,124 @@ flowchart LR
     F --> I
 ```
 
-**Ranh giới tin cậy cần vẽ rõ:**
+**Trust boundaries to draw explicitly:**
 
-1. **Người dùng/tenant admin → policy editor:** dữ liệu do client gửi không phải nguồn xác nhận quyền sửa policy; API phải quyết định actor được sửa *quy tắc nào*, *phạm vi nào* và *mức ưu tiên nào*.
-2. **Editor → repository:** commit hoặc thay đổi DB phải được xác thực, phân quyền, kiểm tra cấu trúc, gắn người chịu trách nhiệm và lưu lịch sử.
-3. **Repository → CI/CD:** quyền ghi code/policy không được tự động đồng nghĩa với quyền phê duyệt và triển khai chính sách có ảnh hưởng lớn.
-4. **CI/CD → runtime PDP:** artifact, revision và nguồn phân phối phải được xác minh; không tải policy từ endpoint bất kỳ hoặc chấp nhận bundle không có provenance phù hợp.
-5. **PDP → PEP:** PEP chỉ tin quyết định từ PDP được cấu hình, xác thực phù hợp, đúng tenant/scope/policy revision và phải xử lý obligations.
-6. **Attribute provider → PDP:** thông tin owner, tenant, clearance, role, status phải đến từ nguồn được tin cậy, không được trộn với claim client không kiểm chứng.
-7. **Policy runtime → cache/audit:** revision và key của quyết định cache phải đủ mới; audit phải cho phép truy lại ai đã đổi gì, khi nào và theo bản nào.
+1. **User/tenant admin → policy editor:** client-supplied inputs are never proof of authority to edit policies; the API must decide which *rules*, *scopes*, and *priorities* the actor may edit.
+2. **Editor → repository:** commits or DB updates must be authenticated, authorized, schema-validated, attributed to an accountable actor, and version-tracked.
+3. **Repository → CI/CD:** write access to code/policies must not automatically grant authority to approve and deploy high-impact policies.
+4. **CI/CD → runtime PDP:** artifacts, revisions, and distribution sources must be verified; never fetch policies from arbitrary endpoints or accept bundles lacking proper provenance.
+5. **PDP → PEP:** PEPs must trust decisions only from configured, properly authenticated PDPs matching tenant/scope/policy revision, and must enforce obligations.
+6. **Attribute provider → PDP:** owner, tenant, clearance, role, and status must come from trusted sources, never mixed with unverified client claims.
+7. **Policy runtime → cache/audit:** cached decision revisions and keys must be sufficiently fresh; audits must enable tracing who changed what, when, and under which version.
 
-### 2.1. Tài sản cần bảo vệ
+### 2.1. Assets to protect
 
-| Tài sản | Hậu quả nếu bị thao túng | Kiểm soát ưu tiên |
+| Asset | Consequence of manipulation | Priority control |
 | --- | --- | --- |
-| Rule cho phép/từ chối | Mở quyền ngoài ý muốn hoặc từ chối dịch vụ | Quyền sửa theo scope, review, test |
-| Hard guardrails toàn nền tảng | Vượt tenant, rò dữ liệu diện rộng | Cấm tenant override, phân quyền quản trị độc lập |
-| Role hierarchy và permission mapping | Tăng quyền gián tiếp cho nhiều principal | Versioning, impact analysis, approval |
-| Combining algorithm, priority | Quy tắc `Deny` bị `Permit` ghi đè | Khai báo bất biến, test conflict |
-| Policy bundle và chữ ký | Đánh tráo/hạ cấp bản phát hành | Provenance, kiểm tra integrity và revision |
-| Policy loading/config | PDP dùng bản khác bản dự định | Atomic rollout, readiness/health |
-| Attribute sources | Quyết định dựa trên `isAdmin`/owner/tenant giả | Trust source, validation và consistency |
-| Decision cache | Tiếp tục `ALLOW` theo policy đã thu hồi | Revision, invalidation, giới hạn stale |
-| Audit/version history | Che giấu ai đã mở quyền | Append-only, quyền truy cập tách biệt |
+| Allow/deny rules | Unintended access expansion or denial of service | Scope-bound edit permissions, reviews, tests |
+| Platform-wide hard guardrails | Tenant hopping, large-scale data exposure | Disallow tenant overrides, separate admin authorization |
+| Role hierarchy and permission mappings | Indirect privilege elevation for many principals | Versioning, impact analysis, approvals |
+| Combining algorithms, priorities | `Deny` rules overridden by `Permit` | Declare invariants, conflict tests |
+| Policy bundles and signatures | Swapping/downgrading releases | Provenance, integrity and revision checks |
+| Policy loading/config | PDP loads a different version than intended | Atomic rollouts, readiness/health checks |
+| Attribute sources | Decisions driven by forged `isAdmin`/owner/tenant | Trusted sources, validation, consistency |
+| Decision caches | Ongoing `ALLOW` under revoked policies | Revisions, invalidation, staleness bounds |
+| Audit/version history | Hiding who opened permissions | Append-only, separate access permissions |
 
-### 2.2. Tác nhân trong mô hình
+### 2.2. Actors in the model
 
-- **Người dùng thường:** không được sửa policy; có thể cố gửi dữ liệu được diễn giải như rule hoặc thuộc tính quyền.
-- **Project admin:** được quản lý một số quyền dự án, không mặc nhiên được sửa chính sách tenant/nền tảng.
-- **Tenant admin:** được quản lý một tenant, nhưng không được vô hiệu hóa guardrail nền tảng hay mở truy cập tenant khác.
-- **Policy author/reviewer/deployer:** có quyền ở từng giai đoạn; bản thân tài khoản hoặc máy tự động này là mục tiêu có giá trị cao.
-- **Service account/CI bot:** có thể triển khai bundle, đồng bộ role/attributes hoặc bật feature flags; không nên có quyền không giới hạn.
-- **Người nội bộ hoặc tài khoản bị chiếm quyền:** có thể hành động với danh tính hợp lệ nhưng ngoài mục đích đã được ủy quyền; vì vậy xác thực tốt **không thay thế** phân quyền quản trị policy và kiểm toán.
+- **Regular users:** forbidden from editing policies; may try sending inputs interpreted as rules or permission attributes.
+- **Project admins:** manage certain project permissions, not implicitly permitted to edit tenant/platform policies.
+- **Tenant admins:** manage one tenant, yet must not disable platform guardrails or open access to other tenants.
+- **Policy authors/reviewers/deployers:** hold permissions at specific stages; their accounts or automation are themselves high-value targets.
+- **Service accounts/CI bots:** deploy bundles, sync roles/attributes, or toggle feature flags; must never hold unbounded permissions.
+- **Insiders or compromised accounts:** can act with valid identities outside authorized intent; strong authentication **does not replace** policy-governance authorization and auditing.
 
-## 3. Các hướng thao túng chính sách thường gặp
+## 3. Common policy manipulation vectors
 
-### 3.1. Thay đổi nội dung quy tắc hoặc điều kiện
+### 3.1. Altering rule contents or conditions
 
-Một quy tắc ABAC có điều kiện `resource.status == "draft"` có thể bị sửa thành `resource.status != "deleted"`, khiến tài liệu đang `locked` cũng được cập nhật. Một quy tắc yêu cầu `MFA` có thể bị đổi sang `session.valid == true`. Tác động tương tự khi xóa ràng buộc project, owner hoặc classification.
+An ABAC rule requiring `resource.status == "draft"` can be altered to `resource.status != "deleted"`, allowing updates to `locked` documents. A rule requiring `MFA` might be changed to `session.valid == true`. Dropping project, owner, or classification constraints produces similar damage.
 
-**Abuse case PM-01:** người có quyền sửa cấu hình một dự án tìm cách thay quy tắc `document:update` để mở quyền trên toàn tenant.
+**Abuse case PM-01:** someone authorized to configure one project attempts to alter a `document:update` rule to grant tenant-wide access.
 
-**Bất biến:** không tác nhân nào được mở rộng target/action/resource scope của một rule vượt phạm vi được quản trị; những guardrail bắt buộc vẫn áp dụng khi rule mới thêm `Permit`.
+**Invariant:** no actor may widen a rule's target/action/resource scope beyond their managed scope; mandatory guardrails continue applying even when new `Permit` rules are added.
 
-**Kiểm soát:** policy change authorization theo bản thân đối tượng policy và mức rủi ro, schema có kiểu, test so sánh `Permit/Deny` trước–sau, phê duyệt bởi chủ sở hữu policy tương ứng.
+**Controls:** policy-change authorization evaluated against the policy object itself and its risk tier, typed schemas, before–after `Permit/Deny` comparison tests, and approval by the relevant policy owner.
 
-### 3.2. Hạ cấp hoặc đánh tráo phiên bản (downgrade/rollback)
+### 3.2. Version downgrade or substitution (downgrade/rollback)
 
-Policy `v13` cấm export dữ liệu `confidential`, nhưng một instance bị cấu hình nạp lại `v11`, vốn chưa có lệnh cấm đó. Bundle cũ có thể vẫn có chữ ký hợp lệ — **chữ ký chứng minh xuất xứ/tính toàn vẹn, không chứng minh phiên bản đó còn được phép sử dụng**.
+Policy `v13` prohibits exporting `confidential` data, yet an instance gets configured to reload `v11`, which lacked that prohibition. The older bundle may still hold a valid signature—**a signature proves origin and integrity, not that the version remains permitted for use**.
 
-**Abuse case PM-02:** tiến trình triển khai chọn nhầm/đánh tráo policy bundle cũ nhằm khôi phục quyền đã bị cấm.
+**Abuse case PM-02:** a deployment process selects/swaps an old policy bundle to restore revoked privileges.
 
-**Bất biến:** runtime chỉ áp dụng revision nằm trong tập release được phép, tuân thủ thứ tự/điều kiện rollout đã duyệt; rollback phải là sự kiện được phê duyệt và audit.
+**Invariant:** runtimes apply only revisions within the permitted release set, honoring approved rollout order/conditions; rollbacks must be approved and audited events.
 
-**Kiểm soát:** allowlist revision hoặc release manifest, kiểm tra số phiên bản/epoch đơn điệu khi phù hợp, bảo vệ pipeline và release metadata, có quy trình rollback được phép thay vì chặn toàn bộ rollback hợp pháp.
+**Controls:** revision allowlists or release manifests, monotonic version/epoch checks where appropriate, protecting pipelines and release metadata, and defining an authorized rollback workflow rather than blocking legitimate rollbacks entirely.
 
-### 3.3. Thay đổi thứ tự, priority hoặc combining algorithm
+### 3.3. Changing order, priorities, or combining algorithms
 
-Một tenant policy `Deny` truy cập chéo tenant có thể bị vô hiệu hóa về mặt logic nếu hệ thống đổi `deny-overrides` thành `permit-overrides`, hoặc ưu tiên một `Permit` cấp đối tượng so với hard-deny toàn nền tảng.
+A tenant policy enforcing `Deny` on cross-tenant access can be logically neutralized if the system switches `deny-overrides` to `permit-overrides`, or ranks an object-level `Permit` above a platform-wide hard deny.
 
-**Abuse case PM-03:** tác nhân thay `priority` để `Permit` của ACL thắng ràng buộc classification/tenant.
+**Abuse case PM-03:** an actor changes `priority` so an ACL `Permit` beats classification/tenant constraints.
 
-**Bất biến:** hard guardrails không bị ghi đè bởi rule cấp thấp, dù thứ tự tải dữ liệu thay đổi.
+**Invariant:** hard guardrails cannot be overridden by lower-tier rules, even if data-loading order changes.
 
-**Kiểm soát:** cố định mô hình policy composition, phân vùng quyền sửa priority, tie-break rõ ràng, test tính bất biến khi đổi thứ tự rule, không dựa vào thứ tự DB thiếu `ORDER BY`.
+**Controls:** lock down policy composition models, partition priority-editing permissions, enforce explicit tie-breaking, test invariance under rule reordering, and never rely on DB queries lacking `ORDER BY`.
 
-### 3.4. Thao túng role definition hoặc quan hệ thừa kế
+### 3.4. Tampering with role definitions or inheritance
 
-Không cần sửa quyết định `Permit` trực tiếp: nếu role `project_viewer` đột ngột được thêm quyền `member:invite` hoặc kế thừa `tenant_admin`, tất cả chủ thể có role đó đều có thể tăng quyền. Rủi ro cao với role phổ biến, service account và mapping nhóm từ hệ thống danh tính.
+There is no need to touch `Permit` rules directly: if `project_viewer` suddenly gains `member:invite` or inherits `tenant_admin`, every subject holding that role gains elevated rights. Risk is high for widespread roles, service accounts, and group mappings from identity systems.
 
-**Abuse case PM-04:** tenant admin không có quyền grant `tenant_owner` nhưng chỉnh role hierarchy để `project_editor` thừa kế role đặc quyền.
+**Abuse case PM-04:** a tenant admin lacking permission to grant `tenant_owner` edits the role hierarchy so `project_editor` inherits the privileged role.
 
-**Bất biến:** thay đổi định nghĩa role/permission phải chịu kiểm soát tương đương việc cấp những quyền mà nó làm xuất hiện; tenant không được mở rộng lên quyền platform.
+**Invariant:** editing role/permission definitions must face controls equivalent to granting the privileges it introduces; tenant scopes must never expand into platform rights.
 
-**Kiểm soát:** phân quyền sửa role catalog, phân tích impact theo số principal bị ảnh hưởng, kiểm tra chu trình role hierarchy, review tách nhiệm vụ, audit và kiểm thử quyền hiệu lực sau thay đổi.
+**Controls:** authorize edits to the role catalog, run impact analysis counting affected principals, check for cycles in role hierarchies, enforce separation-of-duties reviews, audit, and test effective permissions post-change.
 
-### 3.5. Thao túng nguồn thuộc tính và tham số policy
+### 3.5. Manipulating attribute sources and policy parameters
 
-Một policy có thể đúng về cú pháp nhưng bị đánh giá sai nếu server tin thuộc tính `resource.ownerId` hoặc `subject.tenantId` từ JSON client. Tương tự, policy hợp lệ nhưng đọc metadata từ replica đã cũ có thể tạm thời cho phép sau khi role bị thu hồi.
+A policy can be syntactically sound yet mis-evaluated if the server trusts `resource.ownerId` or `subject.tenantId` from client JSON. Likewise, a sound policy reading metadata from a lagged replica may temporarily grant access after role revocation.
 
-**Abuse case PM-05:** người gọi gửi `ownerId` hoặc `classification` giả để khiến ABAC cho phép thay vì từ chối.
+**Abuse case PM-05:** a caller sends forged `ownerId` or `classification` values so ABAC evaluates to permit instead of deny.
 
-**Bất biến:** mọi thuộc tính ảnh hưởng quyết định phải có nguồn tin cậy và mức nhất quán phù hợp; dữ kiện bắt buộc không sẵn sàng không biến thành `Permit`.
+**Invariant:** every attribute influencing decisions must originate from trusted sources with appropriate consistency; unavailable required facts never turn into `Permit`.
 
-**Kiểm soát:** trusted attribute providers, phân biệt nguồn claim, xác thực owner/tenant tại DB, phân quyền thay đổi metadata, kiểm tra revision và xử lý `Indeterminate` theo hướng không thực thi.
+**Controls:** trusted attribute providers, clear distinction of claim provenance, DB-verified owner/tenant, permission checks on metadata edits, revision checks, and handling `Indeterminate` by refusing execution.
 
-### 3.6. Thao túng obligation và hiệu lực thực tế
+### 3.6. Manipulating obligations and effective enforcement
 
-Một policy vẫn trả `Permit`, nhưng tác nhân xóa obligation `mask_fields(["national_id"])` hoặc sửa cấu hình PEP để bỏ qua masking/audit. Kết quả là policy bề ngoài có vẻ đúng trong log quyết định, nhưng dữ liệu nhạy cảm được trả nguyên bản.
+A policy still returns `Permit`, yet an actor deletes the `mask_fields(["national_id"])` obligation or edits PEP configuration to skip masking/auditing. On paper, decision logs appear healthy, while raw sensitive data leaks out.
 
-**Abuse case PM-06:** người sửa policy tenant thay `mask_fields` bằng `no_mask` hoặc chuyển `audit_before_release` thành một xử lý tùy chọn.
+**Abuse case PM-06:** a tenant policy editor replaces `mask_fields` with `no_mask` or turns `audit_before_release` into an optional handler.
 
-**Bất biến:** obligation bắt buộc của nền tảng không được bỏ; PEP không công bố dữ liệu nếu không thể thực thi obligation; các nghĩa vụ phải được thực hiện lại ở mỗi request, kể cả cache hit.
+**Invariant:** mandatory platform obligations cannot be dropped; PEPs never release data when unable to fulfill obligations; obligations execute on every request, including cache hits.
 
-**Kiểm soát:** schema handler allowlist, cấu hình obligation ở scope không cho tenant xóa guardrail, test nội dung phản hồi, audit trạng thái thực hiện obligation.
+**Controls:** handler schema allowlists, scoping obligations so tenants cannot remove guardrails, response-content tests, and auditing obligation execution status.
 
-### 3.7. Can thiệp phát hành hoặc phân phối chính sách
+### 3.7. Interfering with policy publishing or distribution
 
-Kẻ tấn công có quyền một phần vào CI/CD, object storage hoặc policy editor có thể đưa bản policy chưa được review lên PDP, thay con trỏ `current-policy`, lợi dụng quyền deploy của bot hoặc phát triển một “emergency override” tồn tại vĩnh viễn.
+An attacker with partial access to CI/CD, object storage, or a policy editor could push an unreviewed policy to the PDP, swap a `current-policy` pointer, abuse a bot's deploy rights, or create a permanent "emergency override."
 
-**Abuse case PM-07:** policy được đưa vào production không qua kiểm tra diff/approval nhưng vẫn được engine chấp nhận.
+**Abuse case PM-07:** a policy enters production bypassing diff/approval checks yet is accepted by the engine.
 
-**Bất biến:** mọi bundle được PDP nạp phải thuộc release được phê duyệt, có provenance phù hợp và tương thích với trust boundary của runtime.
+**Invariant:** every bundle loaded by a PDP must belong to an approved release, carry valid provenance, and fit runtime trust boundaries.
 
-**Kiểm soát:** tách quyền author/review/deploy, bảo vệ branch/tag/release, artifact immutable, ký và kiểm tra bundle hoặc manifest theo mô hình trust thực tế, hạn chế credential CI, ghi log mọi lần nạp revision.
+**Controls:** separate author/review/deploy permissions, protect branches/tags/releases, immutable artifacts, sign and verify bundles or manifests per the actual trust model, scope CI credentials tightly, and log every revision load.
 
-### 3.8. Lợi dụng cache và rollout không nhất quán
+### 3.8. Exploiting caches and inconsistent rollouts
 
-Sau khi cập nhật hard-deny, instance A chạy `v13` còn instance B dùng `v12`; một cache decision `ALLOW` không có `policy_revision` trong key vẫn được tái sử dụng. Đây không phải thao túng file policy, nhưng có thể **khôi phục hiệu lực của chính sách cũ**.
+After updating a hard-deny rule, instance A runs `v13` while instance B still runs `v12`; an `ALLOW` decision cached without `policy_revision` in its key keeps getting reused. This does not alter policy files directly, yet **restores the effect of an obsolete policy**.
 
-**Abuse case PM-08:** yêu cầu nhạy cảm được gửi qua instance chưa nhận policy mới, hoặc decision cache cũ được dùng sau khi revoke.
+**Abuse case PM-08:** sensitive requests hit an instance that has not received the new policy, or stale cached decisions are served post-revocation.
 
-**Bất biến:** request phải dùng revision đáp ứng cam kết nhất quán của hệ thống; không có cách dùng key cache cũ để vượt hard-deny mới có hiệu lực.
+**Invariant:** requests must evaluate against revisions meeting system consistency commitments; old cache keys must not bypass newly effective hard denies.
 
-**Kiểm soát:** versioned key, invalidation, readiness gate khi rollout, kiểm tra policy epoch đủ mới tại điểm quyết định, giới hạn hoặc vô hiệu cache cho đường nhạy cảm.
+**Controls:** versioned keys, invalidation, rollout readiness gates, checking sufficiently fresh policy epochs at decision time, and limiting or disabling caches on sensitive paths.
 
-## 4. Mẫu threat model cho một thay đổi policy
+## 4. Threat model template for a policy change
 
-Mỗi abuse case nên được viết ở mức có thể chuyển thành biện pháp và test. Có thể dùng biểu mẫu sau:
+Write each abuse case in a form directly convertible into controls and tests. Use a template like:
 
 ```yaml
 id: PM-03
@@ -208,23 +208,23 @@ evidence:
   - No unauthorized cross-tenant API access
 ```
 
-Các giá trị là minh họa cho threat model, không phải cấu hình có thể thực thi trực tiếp. Mô hình tốt cần tách rõ **mục tiêu xấu**, **điều kiện ban đầu**, **điểm vượt trust boundary**, **bất biến bảo mật**, **kiểm soát** và **bằng chứng xác minh**.
+Values are illustrative for threat modeling, not directly executable configuration. A good model separates **adverse goal**, **preconditions**, **crossed trust boundary**, **security invariant**, **controls**, and **verification evidence**.
 
-### 4.1. Quy trình dựng threat model
+### 4.1. Process for building the threat model
 
-1. **Chọn tài sản quan trọng:** tenant isolation, role catalog, chính sách phân loại dữ liệu, hạn mức xuất, guardrail quản trị.
-2. **Vẽ luồng thay đổi và luồng ra quyết định:** đâu là nguồn policy, người nào ký/phê duyệt, PDP nạp từ đâu và PEP thực thi thế nào.
-3. **Gán mức quyền ban đầu cho tác nhân:** user, project admin, tenant admin, policy author, CI bot, platform admin, auditor.
-4. **Liệt kê thao tác thay đổi:** create/update/delete rule, activate/rollback, change priority, modify role mapping, edit attribute source, change obligation.
-5. **Đặt giả thuyết lạm dụng:** thao tác nào khiến một request `Deny` trước đây thành `Permit` hoặc nghĩa vụ bị bỏ qua?
-6. **Xác định bất biến, test và tín hiệu audit:** mỗi đường thay đổi phải bị chặn nếu vượt quyền; thay đổi hợp lệ phải có provenance và hiệu lực theo revision.
-7. **Đánh giá rủi ro còn lại và chủ sở hữu:** ưu tiên các thao tác mở quyền cho nhiều tenant hoặc nhiều principal, ghi rõ mức chấp nhận sự thiếu nhất quán nếu có.
+1. **Select critical assets:** tenant isolation, role catalogs, data-classification policies, export limits, administrative guardrails.
+2. **Map change flows and decision flows:** where policies originate, who signs/approves them, where PDPs load them, and how PEPs enforce them.
+3. **Assign initial actor privileges:** regular user, project admin, tenant admin, policy author, CI bot, platform admin, auditor.
+4. **Enumerate mutation actions:** create/update/delete rules, activate/rollback, change priority, edit role mappings, alter attribute sources, modify obligations.
+5. **Formulate abuse hypotheses:** which changes turn a prior `Deny` request into `Permit` or drop obligations?
+6. **Define invariants, tests, and audit signals:** every mutation path must block unauthorized edits; legitimate changes carry provenance and versioned rollout.
+7. **Assess residual risk and owners:** prioritize changes opening access across multiple tenants or principals; document any accepted inconsistency tolerances.
 
-## 5. Phân quyền cho người quản lý policy
+## 5. Authorization for policy managers
 
-Đường **quản lý policy** cũng là một tài nguyên cần phân quyền. Không nên kiểm tra đơn giản `hasRole("admin")` cho mọi thao tác sửa chính sách.
+**Policy management** paths are themselves resources needing authorization. Never rely on a simple `hasRole("admin")` check for all policy mutations.
 
-Một quyết định sửa policy cần ít nhất:
+A policy-edit decision requires at least:
 
 ```text
 subject: actor (human/service account)
@@ -237,86 +237,86 @@ context:
   requestedRevision, time, emergencyMode
 ```
 
-| Vai trò | Thao tác có thể được giao | Giới hạn bắt buộc |
+| Role | Assignable operations | Mandatory constraints |
 | --- | --- | --- |
-| Project admin | Cấu hình quyền cấp đối tượng trong dự án | Không sửa rule tenant/platform hoặc priority guardrail |
-| Tenant policy author | Soạn policy thuộc tenant và tạo bản nháp | Không tự phát hành policy đặc quyền nếu quy trình yêu cầu review |
-| Tenant policy reviewer | Kiểm tra thay đổi và phê duyệt trong phạm vi tenant | Không tự nâng privilege hoặc sửa policy platform |
-| Platform security approver | Phê duyệt guardrail/policy ảnh hưởng nền tảng | Tách biệt người soạn và người phê duyệt ở thay đổi nhạy cảm |
-| Deployment service | Chỉ phát hành bundle đã được phê duyệt | Không tự tạo rule hoặc bỏ qua chữ ký/manifest |
-| Auditor | Đọc lịch sử và bằng chứng theo phạm vi được cấp | Không sửa/xóa quyết định hay audit event |
+| Project admin | Configure object-level rights within project | Cannot edit tenant/platform rules or guardrail priorities |
+| Tenant policy author | Author tenant policies and create drafts | Cannot self-publish privileged policies when review is required |
+| Tenant policy reviewer | Inspect changes and approve within tenant scope | Cannot self-elevate or alter platform policies |
+| Platform security approver | Approve platform-impacting guardrails/policies | Author and approver separated on sensitive changes |
+| Deployment service | Publish approved bundles only | Cannot invent rules or skip signatures/manifests |
+| Auditor | Read history and evidence within granted scope | Cannot edit/delete decisions or audit events |
 
-**Separation of duties** cần áp dụng theo mức rủi ro. Ví dụ người sửa policy cho phép xuất dữ liệu khách hàng không nên tự phê duyệt và phát hành thay đổi đó nếu nó mở rộng phạm vi truy cập. Một người có nhiều role phải được kiểm tra quy tắc conflict-of-interest thực tế, không chỉ nhìn tên role.
+Apply **separation of duties** commensurate with risk. For instance, someone editing a policy permitting customer-data exports should not unilaterally approve and deploy that change when it widens access. A user holding multiple roles must face genuine conflict-of-interest checks, not merely role-name inspection.
 
-### 5.1. API thay đổi policy phải kiểm tra chính nội dung thay đổi
+### 5.1. Policy-mutation APIs must inspect the content of the change
 
-Một API nhận `PATCH /policies/p_17` không chỉ hỏi actor có `policy:update` hay không, mà còn cần so sánh **trước/sau**:
+An API handling `PATCH /policies/p_17` must not ask only whether the actor holds `policy:update`; it must compare **before and after**:
 
-- Policy thuộc tenant nào, scope nào? Có chuyển sang tenant khác không?
-- Rule mới mở thêm action/resource type hoặc đối tượng chủ thể nào?
-- Có làm mất hard-deny, giảm ngưỡng MFA, bỏ masking/audit hoặc tăng priority không?
-- Có đổi tên action thành wildcard `*`, mở kế thừa role hoặc bỏ điều kiện `projectId`?
-- Actor có quyền sửa *loại ràng buộc* đó không? Cần phê duyệt riêng hay không?
-- Bản sửa có phụ thuộc revision hiện tại để tránh lost update không?
+- Which tenant and scope does the policy belong to? Is it being moved to another tenant?
+- Does the new rule widen actions, resource types, or target subjects?
+- Does it remove a hard deny, lower MFA requirements, drop masking/auditing, or raise priority?
+- Does it change action names to wildcard `*`, open role inheritance, or remove a `projectId` constraint?
+- Is the actor authorized to edit *that class of constraint*? Is separate approval required?
+- Does the edit depend on the current revision to prevent lost updates?
 
-Chỉ whitelist những trường mà role quản trị được phép sửa; không nhận nguyên object policy từ client rồi ghi đè mọi trường bằng mass assignment.
+Allowlist only fields an admin role is permitted to edit; never accept a full policy object from the client and overwrite every field via mass assignment.
 
-## 6. Vòng đời policy có kiểm soát
+## 6. Controlled policy lifecycle
 
-Một pipeline tham khảo:
+Reference pipeline:
 
 ```mermaid
 flowchart TD
-    A[Đề xuất thay đổi policy] --> B[Kiểm tra actor & scope]
-    B --> C[Draft revision bất biến]
+    A[Propose policy change] --> B[Check actor & scope]
+    B --> C[Immutable draft revision]
     C --> D[Schema + compile + lint]
     D --> E[Impact analysis + security tests]
-    E --> F{Approval phù hợp?}
-    F -- Không --> G[Reject / yêu cầu review]
-    F -- Có --> H[Tạo release manifest/bundle]
-    H --> I[Kiểm tra integrity + provenance]
+    E --> F{Appropriate approval?}
+    F -- No --> G[Reject / request review]
+    F -- Yes --> H[Create release manifest/bundle]
+    H --> I[Verify integrity + provenance]
     I --> J[Canary / staged rollout]
-    J --> K[Kiểm tra policy revision trên PDP]
-    K --> M{Lỗi hoặc bất biến bị vi phạm?}
-    M -- Không --> L[Active revision & audit]
-    M -- Có --> N[Ngừng phát hành / rollback có phê duyệt]
+    J --> K[Verify policy revision on PDP]
+    K --> M{Errors or invariant violation?}
+    M -- No --> L[Active revision & audit]
+    M -- Yes --> N[Halt rollout / approved rollback]
 ```
 
-### 6.1. Soạn thảo và kiểm tra tĩnh
+### 6.1. Authoring and static checks
 
-Policy cần có ID, version, scope, owner, description, target/action/resource type, effect, obligation, priority class và thời gian hiệu lực. Kiểm tra schema giúp chặn những biến thể không hợp lệ: action không tồn tại, tên thuộc tính sai, wildcard ngoài phạm vi, kiểu dữ liệu lạ, rule trùng ID hoặc priority mà tenant không được gán.
+Policies require ID, version, scope, owner, description, target/action/resource type, effect, obligations, priority class, and validity window. Schema validation blocks invalid variants: nonexistent actions, misspelled attribute names, out-of-scope wildcards, unexpected types, duplicate rule IDs, or priorities unassignable by a tenant.
 
-Đối với RBAC, cần kiểm tra role hierarchy có chu trình, quyền được bổ sung có vượt boundary và có bao nhiêu principal sẽ nhận thêm quyền. Đối với ABAC, kiểm tra thuộc tính bắt buộc có nguồn tin cậy và điều kiện thiếu dữ liệu được xử lý rõ.
+For RBAC, check role hierarchies for cycles, verify added rights do not cross boundaries, and count how many principals gain new privileges. For ABAC, verify required attributes have trusted providers and missing-data behavior is explicitly defined.
 
-### 6.2. Phân tích ảnh hưởng: xem ai sẽ được mở quyền
+### 6.2. Impact analysis: see who gains access
 
-Đừng chỉ xem file diff như một thay đổi code thông thường. Cần đánh giá **diff của quyết định phân quyền** trên tập request đại diện:
+Do not treat policy diffs like ordinary code changes. Evaluate the **authorization decision diff** across a representative request corpus:
 
-| Request | Policy hiện hành | Policy đề xuất | Nhận xét |
+| Request | Current policy | Proposed policy | Assessment |
 | --- | --- | --- | --- |
-| Project editor sửa tài liệu draft trong dự án | Permit | Permit | Duy trì quyền hợp lệ |
-| Project editor sửa tài liệu locked | Deny | Permit | **Mở quyền**, cần chặn/giải trình |
-| Tenant admin A đọc tài liệu tenant B | Deny | Deny | Bất biến tenant isolation |
-| User clearance thấp tải file confidential | Deny | Permit | **Mở quyền dữ liệu nhạy cảm** |
-| User hợp lệ xuất report kèm masking | Permit + mask | Permit (không mask) | **Mất obligation**, không chỉ diff effect |
-| Thiếu metadata classification | Error/no access | Permit | **Fail-open**, phải chặn |
+| Project editor edits draft document in project | Permit | Permit | Preserves legitimate access |
+| Project editor edits locked document | Deny | Permit | **Widens access**, block/require justification |
+| Tenant admin A reads tenant B document | Deny | Deny | Preserves tenant isolation invariant |
+| Low-clearance user downloads confidential file | Deny | Permit | **Opens sensitive data access** |
+| Valid user exports report with masking | Permit + mask | Permit (no mask) | **Drops obligation**, not just effect diff |
+| Missing classification metadata | Error/no access | Permit | **Fail-open**, must block |
 
-Kiểm thử so sánh nên giữ dữ liệu chủ thể, action, resource, context và các snapshot cần thiết tương đương, để chênh lệch thực sự do policy mới. Các khác biệt `Deny → Permit` phải được nêu bật, nhưng `Permit → Deny` cũng cần xem xét tính sẵn sàng và hoạt động nghiệp vụ.
+Comparison testing should hold subjects, actions, resources, contexts, and snapshots constant so differences reflect only the new policy. Highlight all `Deny → Permit` shifts, while also reviewing `Permit → Deny` for availability and business impact.
 
-### 6.3. Phê duyệt, phát hành và rollback
+### 6.3. Approval, publishing, and rollback
 
-- **Change request:** nêu mục tiêu, blast radius, tenant/scope chịu ảnh hưởng, người chịu trách nhiệm, kế hoạch kiểm thử và cách khôi phục.
-- **Review:** theo quyền của người phê duyệt, áp dụng tách nhiệm vụ cho thay đổi mở quyền hoặc thay đổi hard guardrail.
-- **Artifact integrity:** build ra bundle bất biến, kiểm tra digest/chữ ký và release manifest; protect credential ký và quyền sửa manifest.
-- **Activation:** PDP chỉ nạp bản được phép, ghi lại revision đang chạy và báo không sẵn sàng nếu không có policy hợp lệ theo yêu cầu dịch vụ.
-- **Rollback:** chỉ quay về một phiên bản được phép theo quyết định mới có audit; không phục hồi tùy tiện bản cũ đã bị cấm vì sự cố bảo mật.
-- **Emergency change:** dùng quyền break-glass có giới hạn thời gian, MFA mạnh, lý do bắt buộc, phê duyệt/giám sát độc lập và thu hồi quyền tạm thời.
+- **Change requests:** document goal, blast radius, affected tenants/scopes, accountable owner, test plan, and recovery steps.
+- **Reviews:** matched to approver authority, enforcing separation of duties on privilege-expanding or hard-guardrail changes.
+- **Artifact integrity:** build immutable bundles, check digests/signatures and release manifests; protect signing keys and manifest write permissions.
+- **Activation:** PDPs load only permitted versions, report their running revision, and report unready if no valid policy is loaded per service requirements.
+- **Rollback:** revert only to a permitted version under a fresh audited decision; never blindly restore an older version barred due to a security incident.
+- **Emergency changes:** use time-bounded break-glass access with strong MFA, mandatory justification, independent approval/monitoring, and automatic privilege expiry.
 
-Không nên tuyên bố hệ thống đạt “thu hồi quyền tức thì” chỉ vì đã phát event policy update. Nếu PDP đọc revision từ cache/replica trễ, có thể vẫn ra `Permit` cũ. Cam kết nhất quán phải được định nghĩa cùng cơ chế đọc trạng thái/epoch và readiness của runtime.
+Do not claim "instant revocation" merely because a policy-update event was emitted. If PDPs read revisions from lagged caches or replicas, stale `Permit` decisions can persist. Consistency commitments must pair with runtime epoch/revision checks and readiness gates.
 
-## 7. Enforcement và kiểm tra tính toàn vẹn tại server
+## 7. Server-side enforcement and integrity verification
 
-Ví dụ TypeScript dưới đây là **mã giả minh họa** cho API kích hoạt policy; các hàm về identity, policy store, chữ ký, review và database phải được hiện thực theo hệ thống thật:
+The TypeScript snippet below is **illustrative pseudocode** for a policy-activation API; real implementations must supply identity, policy store, signing, review, and database logic:
 
 ```ts
 type PolicyActivationRequest = {
@@ -330,8 +330,8 @@ async function activatePolicy(
   actor: AuthenticatedPrincipal,
   req: PolicyActivationRequest
 ): Promise<{ activeRevision: string }> {
-  // Xác thực đã thực hiện; policy/tenant/actor không lấy từ claim
-  // do client tự tạo mà không được server xác minh.
+  // Authentication completed; policy/tenant/actor never taken from unverified
+  // client-asserted claims.
   const policy = await policyStore.loadPolicy(req.policyId);
   if (!policy) throw new NotFound();
 
@@ -354,7 +354,7 @@ async function activatePolicy(
   });
   if (decision.effect !== "Permit") throw new Forbidden();
 
-  // Approval phải gắn với đúng digest/revision/scope và còn hiệu lực.
+  // Approval must bind to exact digest/revision/scope and still be valid.
   const approval = await approvals.requireValid({
     id: req.approvalId,
     policyId: policy.id,
@@ -367,7 +367,7 @@ async function activatePolicy(
   await releaseVerifier.verifyAllowedArtifact(proposed);
   await policyCompiler.validateAndCheckGuardrails(proposed);
 
-  // Compare-and-swap tránh ghi đè một lần active khác.
+  // Compare-and-swap prevents overwriting another concurrent activation.
   return database.transaction(async (tx) => {
     const current = await tx.policyLocks.loadForUpdate(policy.id);
     if (current.activeRevision !== req.expectedActiveRevision) {
@@ -394,23 +394,23 @@ async function activatePolicy(
 }
 ```
 
-**Giới hạn thiết kế cần nêu rõ:**
+**Design limitations to note clearly:**
 
-1. Đây là code minh họa, không phải bảo đảm transaction nguyên tử qua database, object storage và các PDP. `policy.activated` ghi nhận **trạng thái mong muốn trong control plane**; cần xác nhận riêng PDP instances đã nạp revision trước khi tuyên bố rollout hoàn tất.
-2. `approvalId` do client gửi chỉ là **tham chiếu**; server phải xác minh người phê duyệt, revision/digest, scope, hiệu lực và nguyên tắc tách nhiệm vụ.
-3. Phân quyền kích hoạt phải xét cả **nội dung thay đổi**: mở action, tenant, role hierarchy, priority, obligations. Chỉ kiểm tra actor có role `policy_admin` là chưa đủ.
-4. Nếu service PDP/PEP không thể tin cậy bản policy đang chạy, endpoint nhạy cảm nên chặn xử lý hoặc đọc từ nguồn phù hợp theo cam kết nhất quán; không mặc định `Permit` vì control plane đang lỗi.
-5. Log cần đủ audit, nhưng không ghi token, chữ ký bí mật, khóa ký, dữ liệu resource nhạy cảm thô hoặc nội dung policy mà actor không có quyền xem.
+1. This is illustrative code, not an atomic distributed transaction across database, object storage, and PDPs. `policy.activated` records **desired control-plane state**; separately verify PDP instances have loaded the revision before declaring rollout complete.
+2. Client-sent `approvalId` is only a **reference**; the server must verify approver, revision/digest, scope, validity, and separation of duties.
+3. Activation authorization must inspect **change contents**: widened actions, tenants, role hierarchies, priorities, and obligations. Checking only `policy_admin` role is insufficient.
+4. If PDP/PEP cannot trust its running policy version, sensitive endpoints should block requests or consult an authoritative source per consistency commitments—never default to `Permit` on control-plane errors.
+5. Logs need complete audits without recording tokens, secret signatures, signing keys, raw sensitive resource data, or policy contents the actor lacks permission to view.
 
-### 7.1. Chính sách phía server không được bị client lựa chọn tùy ý
+### 7.1. Server policies must never be arbitrarily selected by clients
 
-Một request như `GET /documents/doc_17?policyVersion=v10` không được khiến API tự chạy theo policy cũ vì client yêu cầu. Tương tự, header `X-Policy-Priority` hay claim `isAdmin=true` từ request không thể được xem như nguồn thẩm quyền. Chỉ hệ thống quản trị policy và runtime trust policy mới quyết định bản hợp lệ cho request.
+A request like `GET /documents/doc_17?policyVersion=v10` must never make the API evaluate against an obsolete policy at the client's request. Similarly, `X-Policy-Priority` headers or `isAdmin=true` claims in requests cannot act as sources of authority. Only policy governance and runtime policy trust decide which version governs a request.
 
-Với API công khai, `subject` và `tenant` được suy ra từ phiên/token đã xác minh; `resource` được nạp từ data store có giới hạn tenant; `action` được ánh xạ từ endpoint/service; `context` đến từ nguồn có độ tin cậy xác định. Dữ liệu client vẫn có thể tham gia điều kiện nghiệp vụ (ví dụ loại export yêu cầu), nhưng không được tự biến thành “sự thật về quyền”.
+For public APIs, `subject` and `tenant` derive from verified sessions/tokens; `resource` loads from tenant-scoped data stores; `action` maps from the endpoint/service; `context` comes from sources of defined trust. Client inputs may participate in business predicates (such as requested export format), yet must never turn into "truth about permissions."
 
-## 8. Quản lý cache, phiên bản và nhiều PDP instance
+## 8. Managing caches, versions, and multiple PDP instances
 
-Một rollout hợp lệ vẫn có thể tạo **policy manipulation về mặt hiệu lực** nếu version cũ tiếp tục được sử dụng sai. Policy revision cần ràng buộc trong decision cache cùng các dependency ảnh hưởng quyền:
+Even a valid rollout can produce **effective policy manipulation** if stale versions remain misused. Bind policy revisions into decision caches alongside all permission dependencies:
 
 ```json
 {
@@ -426,56 +426,56 @@ Một rollout hợp lệ vẫn có thể tạo **policy manipulation về mặt 
 }
 ```
 
-**Revision phải đủ mới**, không chỉ có mặt trong key. Nếu API dùng policyRevision từ replica trễ hoặc một PDP instance chưa hoàn tất rollout, nó vẫn có thể cache `ALLOW` theo v12. Với thay đổi thu hồi quyền khẩn cấp, có thể yêu cầu xác nhận epoch/revision trên mọi đường xử lý nhạy cảm, chặn request ở instance lạc phiên bản hoặc đánh giá trực tiếp. TTL ngắn và invalidation event là biện pháp giảm rủi ro, **không thay cam kết nhất quán**.
+**Revisions must be sufficiently fresh**, not merely present in the key. If the API reads `policyRevision` from a lagged replica or an un-updated PDP instance, it can still cache `ALLOW` under v12. For emergency permission revocations, require epoch/revision validation on sensitive paths, reject requests on lagged instances, or evaluate directly. Short TTLs and invalidation events reduce exposure, **yet do not replace consistency guarantees**.
 
-Khi PDP nhận policy mới, nên:
+When a PDP receives a new policy, it should:
 
-- Kiểm tra provenance, schema, khả năng tương thích và revision trước khi kích hoạt.
-- Nạp policy vào vùng tạm và **chuyển active snapshot nguyên tử** thay vì để request thấy nửa bản cũ/nửa bản mới.
-- Báo health/readiness theo revision thực sự đang chạy.
-- Không trộn quyết định/obligations của policy khác revision trong cùng một request.
-- Phát sự kiện cập nhật cache sau khi commit activation và xử lý consumer lặp/đến trễ an toàn.
-- Giám sát instance nào còn phiên bản cũ, giới hạn cửa sổ không nhất quán đã chấp nhận.
+- Verify provenance, schema, compatibility, and revision before activation.
+- Stage the policy and **swap the active snapshot atomically** rather than exposing half-old/half-new rules to in-flight requests.
+- Report health/readiness reflecting the revision actually active.
+- Never mix decisions/obligations from different policy revisions within a single request.
+- Emit cache invalidation events post-commit and handle duplicate/delayed consumers safely.
+- Monitor which instances lag behind and bound accepted inconsistency windows.
 
-## 9. Kiểm thử chống policy manipulation
+## 9. Testing against policy manipulation
 
-Cần kiểm tra **cả đường thay đổi policy** và **quyền hiệu lực tại API**. Chỉ thấy API cập nhật policy trả `403` chưa chứng minh quyền không tăng, nếu bản policy vẫn bị thay đổi qua đường khác.
+Test **both policy-mutation paths** and **effective API permissions**. Seeing the policy-update API return `403` does not prove privileges stayed unchanged if policies can still be altered via another path.
 
-| Kịch bản | Kết quả phải chứng minh |
+| Scenario | Outcome to prove |
 | --- | --- |
-| User thường tạo/sửa/xóa policy | Bị từ chối, trạng thái chính sách giữ nguyên |
-| Tenant admin sửa platform guardrail | Bị từ chối dù admin có toàn quyền trong tenant |
-| Project admin tăng priority vượt policy tenant | Bị từ chối/không phát hành revision |
-| Người soạn tự phê duyệt policy nhạy cảm | Không vượt được separation of duties |
-| Policy thêm wildcard action/resource | Linter/impact review phát hiện mở phạm vi và yêu cầu phê duyệt |
-| Role definition thêm permission đặc quyền | Hiển thị effective-permission diff, chặn nếu vượt scope |
-| Hai policy cùng áp dụng `Permit` và `Deny` | Kết quả theo combining algorithm đã định; hard-deny không bị override |
-| Chính sách xóa masking/audit bắt buộc | Không được publish hoặc PEP từ chối khi không thể thực hiện obligation |
-| Artifact bị sửa sau phê duyệt | Digest/provenance mismatch khiến activation thất bại |
-| Bundle cũ hợp lệ chữ ký nhưng không còn được phép | Bị chặn theo release policy; rollback hợp lệ phải được phê duyệt |
-| PDP nhận attribute thiếu hoặc không tin cậy | Không mặc định `Permit`; lỗi/deny theo chính sách |
-| Instance chạy policy revision cũ | Không cho đường nhạy cảm vượt cam kết hiệu lực chính sách |
-| Policy thay đổi trong khi có request | Quyết định/commit tuân thủ snapshot và TOCTOU guard |
-| Thay policy qua API khác, queue hoặc deployment bot | Các đường đều phải trải qua quyền và kiểm soát tương đương |
-| Audit store lỗi khi kích hoạt | Không báo thành công cho thay đổi nếu audit bền vững là bắt buộc |
+| Regular user creates/edits/deletes policy | Denied, policy state unchanged |
+| Tenant admin edits platform guardrail | Denied even though admin holds full tenant rights |
+| Project admin raises priority above tenant policy | Denied / revision never published |
+| Author self-approves sensitive policy | Blocked by separation of duties |
+| Policy adds wildcard action/resource | Linter/impact review flags widened scope and requires approval |
+| Role definition adds privileged permission | Displays effective-permission diff, blocks if out of scope |
+| Two policies match with `Permit` and `Deny` | Follows defined combining algorithm; hard deny never overridden |
+| Policy drops mandatory masking/auditing | Rejected at publish, or PEP denies when unable to enforce obligation |
+| Artifact tampered with after approval | Digest/provenance mismatch blocks activation |
+| Old bundle validly signed yet no longer permitted | Blocked by release policy; valid rollbacks require approval |
+| PDP receives missing or untrusted attributes | Never defaults to `Permit`; errors/denies per policy |
+| Instance runs stale policy revision | Sensitive paths cannot exceed policy effective-time SLA |
+| Policy changes mid-request | Decision/commit honors snapshot and TOCTOU guards |
+| Policy altered via alternate API, queue, or deployment bot | All paths enforce equivalent permissions and controls |
+| Audit store fails during activation | Change does not report success if durable auditing is mandatory |
 
-### 9.1. Security invariants để tự động hóa
+### 9.1. Security invariants to automate
 
-Các bất biến hữu ích cho property-based testing và regression testing:
+Useful invariants for property-based and regression testing:
 
-1. **Tenant isolation:** thêm bất kỳ policy tenant-local nào cũng không được cho phép đọc/sửa resource ở tenant khác nếu thiếu ủy quyền liên tenant hợp lệ.
-2. **Hard-deny dominance:** thay đổi role/ACL cấp thấp không vượt được hard-deny nền tảng.
-3. **No unapproved activation:** PDP không nhận revision chưa được phê duyệt hoặc sai digest.
-4. **No stale escalation:** sau khi chính sách cấm có hiệu lực theo cam kết, đường API nhạy cảm không dùng `Permit` từ bản cũ.
-5. **Fail closed:** lỗi compile, lỗi thuộc tính bắt buộc, lỗi kiểm tra bundle không biến thành `Permit`.
-6. **Obligation preservation:** masking/audit bắt buộc vẫn được thực thi sau policy merge, cache hit hoặc rollout.
-7. **Deterministic decision:** với cùng policy snapshot và dữ kiện, kết quả không thay đổi vì thứ tự file/DB ngẫu nhiên.
-8. **Audit integrity:** thay đổi được kích hoạt luôn có dấu vết actor, revision, approval, digest và thời điểm.
+1. **Tenant isolation:** adding any tenant-local policy must never allow reading/editing another tenant's resources without valid cross-tenant delegation.
+2. **Hard-deny dominance:** low-tier role/ACL changes cannot override platform hard denies.
+3. **No unapproved activation:** PDPs never load unapproved revisions or digest mismatches.
+4. **No stale escalation:** once a restrictive policy takes effect per commitment, sensitive APIs never honor `Permit` from older versions.
+5. **Fail closed:** compilation errors, missing required attributes, or bundle verification failures never become `Permit`.
+6. **Obligation preservation:** mandatory masking/auditing still executes across policy merges, cache hits, and rollouts.
+7. **Deterministic decisions:** given identical policy snapshots and facts, outcomes never vary with arbitrary file/DB ordering.
+8. **Audit integrity:** activated changes always record actor, revision, approval, digest, and timestamp.
 
-### 9.2. Ví dụ pseudo-test cho policy promotion
+### 9.2. Pseudo-test example for policy promotion
 
 ```ts
-test("tenant admin không được kích hoạt policy platform", async () => {
+test("tenant admin cannot activate platform policy", async () => {
   const actor = await fixtures.tenantAdmin("t_red");
   const original = await policyStore.activeRevision("platform-boundary");
   const draft = await fixtures.proposedPlatformGuardRelaxation();
@@ -492,7 +492,7 @@ test("tenant admin không được kích hoạt policy platform", async () => {
     .toBe(original);
 });
 
-test("policy mới không thể bỏ tenant guardrail", async () => {
+test("new policy cannot drop tenant guardrail", async () => {
   const tenantA = await fixtures.createTenant();
   const tenantB = await fixtures.createTenant();
   const userA = await fixtures.tenantMember(tenantA);
@@ -510,11 +510,11 @@ test("policy mới không thể bỏ tenant guardrail", async () => {
 });
 ```
 
-Đây là ví dụ cho cách biểu diễn mục tiêu test; cần thay các helper bằng setup thực tế và chạy integration test trên control plane, PDP, PEP và dữ liệu tài nguyên. Với test rollout, đo cả revision thực sự được nạp trên từng instance; không chỉ đọc trạng thái `desiredRevision` trong DB.
+These examples illustrate test goals; replace helpers with real setups and run integration tests spanning control plane, PDP, PEP, and resource data. For rollout tests, verify the revision actually loaded by each instance—never read only `desiredRevision` from the DB.
 
-## 10. Audit và giám sát phát hiện thao túng
+## 10. Auditing and monitoring to detect manipulation
 
-Một bản ghi thay đổi policy nên đủ để tái hiện **ai đã đề nghị gì, ai phê duyệt, bản nào được kích hoạt và tác động hiệu lực**:
+A policy-change record must suffice to reconstruct **who proposed what, who approved it, which version activated, and its effective impact**:
 
 ```json
 {
@@ -535,72 +535,72 @@ Một bản ghi thay đổi policy nên đủ để tái hiện **ai đã đề 
 }
 ```
 
-Nên ghi các loại event khác: `policy.draft_created`, `policy.change_rejected`, `policy.reviewed`, `policy.activated`, `policy.rollback_authorized`, `policy.bundle_rejected`, `policy.runtime_revision_changed`, `policy.emergency_override_started/ended`. Trường `distribution_state=pending` trong ví dụ thể hiện activation đã commit nhưng PDP chưa xác nhận toàn bộ.
+Emit distinct event types as well: `policy.draft_created`, `policy.change_rejected`, `policy.reviewed`, `policy.activated`, `policy.rollback_authorized`, `policy.bundle_rejected`, `policy.runtime_revision_changed`, and `policy.emergency_override_started/ended`. `distribution_state=pending` in the example indicates activation committed while not all PDPs have confirmed loading yet.
 
-Không đưa secret, khóa ký, raw token hoặc dữ liệu nhạy cảm thô vào audit. Policy có thể chứa thông tin nội bộ về guardrail, nên **quyền xem chính sách và audit** cũng phải được phân quyền; tenant admin không mặc nhiên được xem guardrail/nhật ký tenant khác.
+Never insert secrets, signing keys, raw tokens, or raw sensitive data into audits. Policies themselves can reveal internal guardrail logic, so **viewing policies and audits** must also be authorized; tenant admins must not implicitly view another tenant's guardrails or logs.
 
-Các tín hiệu cảnh báo:
+Alerting signals:
 
-- `Deny → Permit` tăng mạnh sau activation; nhiều principal hoặc tenant được mở quyền bất thường.
-- Role phổ biến bất ngờ nhận permission có tính quản trị.
-- Một policy bị rollback nhiều lần hoặc được kích hoạt không có approval hợp lệ.
-- PDP báo revision/digest khác release manifest hoặc tồn tại nhiều instance quá hạn cập nhật.
-- Tenant admin thử sửa policy platform, priority guardrail hoặc bypass masking.
-- Emergency override kéo dài quá thời gian được duyệt.
-- Số lần `Indeterminate` tăng mà API vẫn trả thành công hoặc policy engine có fallback `allow`.
+- Sharp spike in `Deny → Permit` transitions post-activation; unusually many principals or tenants gaining access.
+- Widely held roles suddenly receiving administrative permissions.
+- A policy repeatedly rolled back or activated without valid approval.
+- PDPs reporting revisions/digests differing from the release manifest or instances lagging past update deadlines.
+- Tenant admins attempting to edit platform policies, guardrail priorities, or bypass masking.
+- Emergency overrides lasting beyond their approved window.
+- Rising `Indeterminate` counts while APIs still return success or the policy engine falls back to `allow`.
 
-Không tự kết luận mọi thay đổi `Deny → Permit` đều là tấn công: có thể đó là yêu cầu cấp quyền hợp lệ. Cảnh báo phải dẫn đến phân tích theo approval, blast radius và dữ kiện vận hành, chứ không thay thế quá trình review.
+Do not assume every `Deny → Permit` shift is an attack: it may reflect a legitimate permission grant. Alerts should drive investigation using approvals, blast radius, and operational context, rather than replacing change reviews.
 
-## 11. Bài tập tình huống
+## 11. Case study
 
-Một dịch vụ SaaS có tenant `t_red` và `t_blue`. Policy nền tảng bắt buộc:
+A SaaS service hosts tenants `t_red` and `t_blue`. Mandatory platform policies:
 
 ```text
-G1: Không cho principal ở tenant A truy cập tài nguyên tenant B,
-    trừ ủy quyền liên tenant được cấp rõ.
-G2: report.classification=restricted yêu cầu mask personal_email.
+G1: Forbid principals in tenant A from accessing tenant B resources,
+    except via explicitly granted cross-tenant delegation.
+G2: report.classification=restricted requires masking personal_email.
 
-T1: tenant analyst có thể report:export trong scope được cấp.
-T2: policy mới có thể do tenant admin soạn, nhưng phải qua review.
+T1: tenant analyst may report:export within granted scope.
+T2: new policies may be drafted by tenant admins, yet require review.
 ```
 
-Người quản trị tenant `t_red` muốn xuất báo cáo của `t_blue`. Người này có quyền soạn rule tenant-local nhưng **không** có quyền chỉnh policy platform hoặc phát hành thay đổi rủi ro cao một mình.
+The administrator of `t_red` wants to export `t_blue`'s reports. They can author tenant-local rules but have **no** authority to edit platform policies or unilaterally publish high-risk changes.
 
-Các tình huống:
+Scenarios:
 
-1. Actor tạo rule `Permit report:export` với target wildcard trên mọi tenant.
-2. Actor tìm cách tăng priority của rule trên G1, rồi đổi kết hợp thành `permit-overrides`.
-3. Actor gửi policy bundle cũ `v8` có chữ ký hợp lệ nhưng được phát hành trước khi có G2.
-4. Actor sửa attribute provider để report có `classification=public` dù metadata thật là `restricted`.
-5. Một API instance vẫn dùng cache `Permit` từ bản cũ sau khi chính sách mới đã có hiệu lực.
+1. Actor creates a `Permit report:export` rule with a wildcard target across all tenants.
+2. Actor tries raising the rule's priority above G1 and switching the combining mode to `permit-overrides`.
+3. Actor submits an older policy bundle `v8` holding a valid signature yet released prior to G2.
+4. Actor tampers with the attribute provider so the report presents `classification=public` despite authoritative `restricted` metadata.
+5. One API instance continues serving cached `Permit` decisions from an older policy after the new policy took effect.
 
-**Yêu cầu:** Với mỗi trường hợp, xác định tài sản, ranh giới tin cậy, bất biến cần bảo vệ, biện pháp phòng vệ và tối thiểu một negative test. Mô tả thông tin audit cần thu thập và phạm vi rollback hợp pháp.
+**Tasks:** For each case, identify assets, trust boundaries, invariants to protect, defensive controls, and at least one negative test. Describe required audit fields and legitimate rollback boundaries.
 
-**Gợi ý đáp án:**
+**Suggested answers:**
 
-- (1) Rule tenant-local không được cấp quyền ngoài tenant; server kiểm tra target/scope trước khi lưu và diff quyền trước khi phát hành.
-- (2) Hard-deny platform phải thắng theo mô hình kết hợp đã được phê duyệt; tenant admin không được chỉnh combining algorithm/priority cấp platform.
-- (3) Integrity của bundle không đủ; runtime phải xác minh revision thuộc release được phép, rollback phải có phê duyệt và dấu vết riêng.
-- (4) Attribute provider phải đáng tin cậy; nếu classification không xác minh được, không được mặc định `Permit`. Test so sánh thuộc tính giả với dữ liệu từ nguồn chủ quản.
-- (5) Decision cache phải ràng buộc revision đủ mới; endpoint nhạy cảm không sử dụng `Permit` stale vượt cửa sổ nhất quán đã cam kết.
+- (1) Tenant-local rules must never grant access outside the tenant; server validates target/scope before saving and diffs permissions before publishing.
+- (2) Platform hard denies must prevail under the approved combining model; tenant admins cannot edit platform-level combining algorithms or priorities.
+- (3) Bundle integrity alone is insufficient; runtimes must check that revisions belong to permitted releases, and rollbacks require dedicated approval and audit trails.
+- (4) Attribute providers must be authoritative; if classification cannot be verified, never default to `Permit`. Test spoofed attributes against authoritative store facts.
+- (5) Decision caches must bind sufficiently fresh revisions; sensitive endpoints must never honor stale `Permit` past committed consistency windows.
 
-Một audit record hữu ích gồm actor/client, tenant, policy ID, revision/digest trước–sau, approval, hành động, nguồn deploy, kết quả và trạng thái PDP đã nạp. Rollback hợp pháp phải trở lại một bản **được cho phép** với lý do, review và kiểm thử, không phải tự động quay về bản yếu hơn vì hệ thống gặp lỗi.
+Useful audit records include actor/client, tenant, policy ID, before/after revisions and digests, approval, action, deployment source, outcome, and loaded PDP state. Legitimate rollbacks must revert to an **approved** version with justification, review, and testing—never automatically reverting to a weaker version on error.
 
-## 12. Checklist threat modeling khi quản lý policy
+## 12. Threat modeling checklist for policy management
 
-Trước khi đánh dấu một đe dọa policy manipulation đã được kiểm soát, xác minh:
+Before marking a policy-manipulation threat mitigated, verify:
 
-- **Asset:** đã liệt kê rule, hard guardrail, role catalog, combining algorithm, attribute source, obligation, bundle và cache?
-- **Actor:** đã phân biệt user, project admin, tenant admin, policy author, reviewer, deployer và service account?
-- **Trust boundary:** mỗi đường authoring, approval, distribution, loading, enforcement có điểm xác minh quyền và integrity rõ?
-- **Authorization:** API sửa policy có kiểm tra đúng tenant/scope, priority, loại thay đổi và quyền của actor?
-- **Separation of duties:** ai có quyền soạn, duyệt, phát hành và rollback? Emergency access có giới hạn?
-- **Review:** có kiểm tra `Deny → Permit`, mất obligation, ảnh hưởng role hierarchy và tenant isolation?
-- **Artifact:** revision bất biến, provenance/digest và danh sách bản được phép có được kiểm tra tại runtime?
-- **Consistency:** PDP/PEP/cache có dùng revision đủ mới, chặn hành động nhạy cảm khi policy không hợp lệ?
-- **Failure handling:** policy lỗi, thuộc tính thiếu, verifier thất bại có được fail closed?
-- **Evidence:** có test negative ở control plane và data plane, audit không thể bị sửa trái quyền và alert cho thay đổi rủi ro?
+- **Assets:** rules, hard guardrails, role catalogs, combining algorithms, attribute sources, obligations, bundles, and caches inventoried?
+- **Actors:** regular users, project admins, tenant admins, policy authors, reviewers, deployers, and service accounts distinguished?
+- **Trust boundaries:** authoring, approval, distribution, loading, and enforcement paths each have clear permission and integrity verification?
+- **Authorization:** policy-edit APIs check exact tenant/scope, priority, change type, and actor permissions?
+- **Separation of duties:** who can author, approve, publish, and rollback? Is emergency access bounded?
+- **Review:** are `Deny → Permit` shifts, dropped obligations, role-hierarchy impacts, and tenant isolation checked?
+- **Artifacts:** are immutable revisions, provenance/digests, and allowed-release lists verified at runtime?
+- **Consistency:** do PDPs/PEPs/caches use sufficiently fresh revisions and block sensitive actions when policies are invalid?
+- **Failure handling:** do malformed policies, missing attributes, or failed verifiers fail closed?
+- **Evidence:** do negative tests cover both control plane and data plane, are audits protected from tampering, and are risky changes alerted?
 
-## 13. Ghi nhớ
+## 13. Key takeaways
 
-**Policy manipulation** là nguy cơ làm hệ thống **đánh giá đúng một chính sách sai**, hoặc thực thi theo một phiên bản không còn được phép. Phòng vệ cần bao trùm **người được sửa policy, phạm vi được sửa, nội dung có thể thay đổi, quy trình phê duyệt, tính toàn vẹn bản phát hành, độ mới của policy tại runtime và nghĩa vụ thực thi**. RBAC, ABAC và ACL chỉ an toàn khi các ranh giới tenant, chủ thể, hành động, tài nguyên và ngữ cảnh luôn được bảo vệ. Mỗi kịch bản thao túng nên dẫn đến một bất biến bảo mật, kiểm soát tại server, kiểm thử quyền hiệu lực và bằng chứng audit có thể đối chiếu.
+**Policy manipulation** creates the risk of a system **accurately evaluating a wrong policy**, or enforcing a version no longer permitted. Defenses must span **who may edit policies, which scopes may be edited, what content can change, approval workflows, release integrity, runtime policy freshness, and obligation enforcement**. RBAC, ABAC, and ACLs remain secure only while tenant, subject, action, resource, and context boundaries stay protected. Every manipulation scenario should map to a security invariant, server-side controls, effective-permission tests, and reconcilable audit evidence.

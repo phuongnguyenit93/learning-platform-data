@@ -1,66 +1,66 @@
-# Claims trong access token, ID token và userinfo
+# Claims in access tokens, ID tokens, and UserInfo
 
-Trong một lần đăng nhập OIDC qua Keycloak, ứng dụng có thể nhận ID token, access token và sau đó gọi UserInfo. Cả ba có thể chứa thông tin về cùng một chủ thể, nhưng phục vụ các bên nhận và mục đích khác nhau. Chúng không phải ba bản sao có thể thay thế cho nhau.
+During an OIDC login via Keycloak, an application can receive an ID token, an access token, and later call UserInfo. All three can contain information about the same subject, yet they serve different recipients and purposes. They are not three interchangeable copies.
 
-**ID token** giúp OIDC client xác nhận kết quả xác thực người dùng. **Access token** được gửi tới tài nguyên để yêu cầu truy cập theo hợp đồng của tài nguyên đó. **UserInfo** là endpoint trả thông tin về chủ thể theo access token, scope và cấu hình tương ứng.
+The **ID token** helps the OIDC client confirm the user authentication result. The **access token** is sent to a resource to request access per that resource's contract. **UserInfo** is an endpoint returning information about the subject based on the access token, scopes, and corresponding configuration.
 
-Bài học thuộc chương **Scopes và mappers**, tập trung vào cách thiết kế và kiểm tra claim trong Keycloak. Nội dung áp dụng cho ứng dụng web, SPA, mobile và API ở nhiều nền tảng, không phụ thuộc ngôn ngữ hay framework bảo mật.
+This lesson belongs to the **Scopes and mappers** chapter, focusing on how to design and inspect claims in Keycloak. The content applies to web apps, SPAs, mobile apps, and APIs across platforms, independent of programming language or security framework.
 
-## 1. Bản đồ trách nhiệm
+## 1. Responsibility map
 
-| Thành phần | Bên sử dụng chính | Mục đích | Điều không nên làm |
+| Component | Primary consumer | Purpose | What not to do |
 |---|---|---|---|
-| ID token | OIDC client đã thực hiện đăng nhập | Xác nhận kết quả xác thực và thông tin chủ thể cho client | Gửi thay access token để gọi API |
-| Access token | API/resource server được nhắm tới | Làm bằng chứng cho yêu cầu truy cập tài nguyên | Coi mọi token đọc được là bằng chứng đăng nhập hợp lệ cho mọi client |
-| UserInfo response | Client được phép lấy thông tin | Cung cấp dữ liệu hồ sơ theo hợp đồng | Coi là token cấp quyền hoặc cơ chế gia hạn phiên |
+| ID token | OIDC client that performed login | Confirm authentication result and subject info for the client | Send instead of an access token to call APIs |
+| Access token | Targeted API/resource server | Serve as evidence for resource access requests | Treat every readable token as valid login proof for any client |
+| UserInfo response | Client permitted to fetch info | Provide profile data per contract | Treat as an authorization token or session-extension mechanism |
 
-Refresh token có nhiệm vụ khác: xin token mới theo luồng được cấp phép. Không sử dụng refresh token làm hồ sơ người dùng hoặc gửi nó cho API nghiệp vụ.
+The refresh token has a different job: obtaining new tokens through permitted flows. Do not use a refresh token as a user profile or send it to business APIs.
 
-## 2. Ba thành phần xuất hiện ở đâu trong luồng?
+## 2. Where do the three components appear in the flow?
 
-Ví dụ ứng dụng `learning-web` dùng Authorization Code với PKCE và phương thức xác thực client phù hợp:
+Example `learning-web` application using Authorization Code with PKCE and an appropriate client authentication method:
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng
+    participant U as User
     participant C as OIDC client
     participant K as Keycloak
     participant A as Course API
-    U->>C: Bắt đầu đăng nhập
-    C->>K: Yêu cầu xác thực OIDC
-    K-->>C: Authorization code qua callback
-    C->>K: Đổi code theo giao thức
-    K-->>C: ID token và access token theo yêu cầu/cấu hình
-    C->>C: Xác minh ID token và kết quả giao dịch
-    C->>K: Gọi UserInfo bằng access token nếu cần
-    K-->>C: Thông tin chủ thể được phép trả
-    C->>A: Gọi API bằng access token
-    A->>A: Xác minh token và kiểm tra quyền tài nguyên
+    U->>C: Initiate login
+    C->>K: OIDC authentication request
+    K-->>C: Authorization code via callback
+    C->>K: Exchange code per protocol
+    K-->>C: ID token and access token per request/config
+    C->>C: Verify ID token and transaction result
+    C->>K: Call UserInfo with access token if needed
+    K-->>C: Permitted subject information
+    C->>A: Call API with access token
+    A->>A: Verify token and check resource permissions
 ```
 
-Không phải mọi luồng đều có ID token. Ví dụ, client credentials thường phục vụ danh tính máy và không phải một lần xác thực người dùng theo cùng mô hình. Không ép một token máy thành bằng chứng một con người vừa đăng nhập.
+Not every flow has an ID token. For example, client credentials typically serve machine identities and are not a human user login under the same model. Do not force a machine token into acting as proof that a human just logged in.
 
-## 3. Claim là dữ liệu có ngữ cảnh
+## 3. Claims are contextual data
 
-Claim là một thông tin được biểu diễn trong token hoặc phản hồi giao thức. Có thể chia thành các nhóm:
+A claim is a piece of information represented in a token or protocol response. Claims can be grouped into categories:
 
-| Nhóm | Ví dụ | Mục đích |
+| Category | Example | Purpose |
 |---|---|---|
-| Định danh và phát hành | `iss`, `sub`, `aud` | Ai phát, đại diện ai, dành cho ai |
-| Thời gian và giao dịch | `iat`, `exp`, `nonce`, `auth_time` tùy loại token | Giới hạn hiệu lực và ràng buộc xác thực |
-| Hồ sơ | `name`, `given_name`, `email` | Thông tin người dùng theo cấu hình |
-| Quyền hoặc ngữ cảnh truy cập | Role, `scope`, permission theo hợp đồng | Đầu vào cho quyết định quyền |
-| Thuộc tính tùy chỉnh | `preferred_language`, thông tin tổ chức | Yêu cầu riêng của hệ thống |
+| Identification and issuance | `iss`, `sub`, `aud` | Who issued it, who it represents, who it is for |
+| Time and transaction | `iat`, `exp`, `nonce`, `auth_time` depending on token type | Bound validity and authentication binding |
+| Profile | `name`, `given_name`, `email` | User information per configuration |
+| Permissions or access context | Roles, `scope`, permissions per contract | Inputs to authorization decisions |
+| Custom attributes | `preferred_language`, organization details | System-specific requirements |
 
-Không phải mọi claim đều bắt buộc có ở cả ba đích. Ý nghĩa của một claim còn phụ thuộc loại token, nguồn dữ liệu và chính sách phát hành.
+Not every claim must appear in all three targets. A claim's meaning also depends on token type, data source, and issuance policy.
 
-## 4. ID token: bằng chứng xác thực dành cho OIDC client
+## 4. ID token: authentication evidence for the OIDC client
 
-### 4.1. Bên nhận là client đăng nhập
+### 4.1. The recipient is the login client
 
-ID token có audience tương ứng với OIDC client theo quy tắc của giao thức. Ví dụ, một token dành cho `learning-web` không tự trở thành token truy cập hợp lệ của `course-api`.
+The ID token has an audience corresponding to the OIDC client per protocol rules. For example, a token intended for `learning-web` does not automatically become a valid access token for `course-api`.
 
-Một phần payload minh họa:
+Illustrative payload excerpt:
 
 ```json
 {
@@ -76,34 +76,34 @@ Một phần payload minh họa:
 }
 ```
 
-Các số thời gian và giá trị trên chỉ để minh họa cấu trúc. Không phải ID token nào cũng có toàn bộ claim tùy chọn trong ví dụ.
+The timestamps and values above only illustrate structure. Not every ID token contains all optional claims shown in the example.
 
-### 4.2. Xác minh trước khi sử dụng
+### 4.2. Verify before use
 
-Client cần dùng thư viện OIDC phù hợp để kiểm tra:
+The client must use an appropriate OIDC library to check:
 
-- Chữ ký và thuật toán theo cấu hình tin cậy.
-- Issuer mong đợi.
-- Audience của chính client và các quy tắc liên quan khi có nhiều audience.
-- Thời hạn, cùng độ lệch đồng hồ trong giới hạn được cấu hình.
-- `nonce` khớp với giao dịch khi được dùng trong yêu cầu.
-- Các điều kiện bổ sung của luồng, như yêu cầu về thời điểm xác thực nếu có.
+- Signature and algorithm per trust configuration.
+- Expected issuer.
+- The client's own audience and related rules when multiple audiences exist.
+- Expiration, along with clock skew within configured limits.
+- `nonce` matching the transaction when used in the request.
+- Additional flow conditions, such as authentication time requirements if any.
 
-Không chỉ giải mã payload rồi lấy `sub` để tạo phiên. Một JWT do hệ thống khác phát hoặc dành cho client khác có thể có các field trông giống nhau.
+Do not merely decode the payload and grab `sub` to create a session. A JWT issued by another system or meant for another client can have similar-looking fields.
 
-### 4.3. Claim hồ sơ là phần được cấu hình thêm
+### 4.3. Profile claims are additionally configured
 
-`name` hoặc `email` có thể xuất hiện khi scope và mapper phát dữ liệu vào ID token. Không mặc định mọi thuộc tính người dùng đều có ở đây.
+`name` or `email` can appear when scopes and mappers emit data into the ID token. Do not assume all user attributes are present here.
 
-ID token giúp client hiểu kết quả đăng nhập. Nếu API cần quyền `course.edit`, API vẫn phải nhận access token phù hợp và kiểm tra quyền theo hợp đồng của mình.
+The ID token helps the client understand the login result. If an API requires the `course.edit` permission, the API must still receive an appropriate access token and check permissions per its own contract.
 
-## 5. Access token: bằng chứng truy cập dành cho tài nguyên
+## 5. Access token: access evidence for resources
 
-### 5.1. API là bên xác minh chính
+### 5.1. The API is the primary verifier
 
-Access token được gửi tới API qua cơ chế bearer hoặc cơ chế tương ứng của triển khai. API phải xác minh token trước khi tin claim.
+The access token is sent to the API via bearer mechanism or the deployment's corresponding mechanism. The API must verify the token before trusting claims.
 
-Một phần payload minh họa với mapper OIDC thường gặp:
+Illustrative payload excerpt with common OIDC mappers:
 
 ```json
 {
@@ -123,48 +123,48 @@ Một phần payload minh họa với mapper OIDC thường gặp:
 }
 ```
 
-Đây không phải hợp đồng bắt buộc cho mọi client. Claim và cấu trúc role phụ thuộc scope, mapper, phạm vi role và chế độ token đã cấu hình.
+This is not a mandatory contract for every client. Claims and role structures depend on configured scopes, mappers, role boundaries, and token modes.
 
-### 5.2. Audience và client khởi tạo không phải một khái niệm
+### 5.2. Audience and initiating client are not the same concept
 
-Trong ví dụ:
+In the example:
 
 ```text
 azp: learning-web
-  → thông tin về client liên quan đến việc yêu cầu token
+  → info about the client involved in requesting the token
 
 aud: course-api
-  → tài nguyên dự kiến dùng token
+  → target resource intended to consume the token
 ```
 
-API không nên chỉ thấy role `course.edit` rồi bỏ qua audience. Một token có cùng chuỗi role nhưng không dành cho API đó phải được xử lý theo chính sách xác minh đúng.
+The API must not simply see `course.edit` and ignore audience. A token with the same role string that is not meant for that API must be handled according to proper verification policy.
 
-Audience có thể là chuỗi hoặc danh sách theo token. Cách kiểm tra phải xử lý đúng dạng mà hợp đồng cho phép.
+Audience can be a string or a list depending on the token. Verification logic must handle the exact forms permitted by the contract.
 
-### 5.3. Role không phải toàn bộ quyền tài nguyên
+### 5.3. Roles are not the whole of resource permissions
 
-Token có thể cho biết chủ thể mang role chỉnh sửa, nhưng API còn cần kiểm tra:
+The token may indicate the subject holds an edit role, yet the API must still check:
 
-- Khóa học thuộc tenant nào.
-- Chủ thể có quan hệ với tài nguyên không.
-- Trạng thái tài nguyên có cho phép sửa không.
-- Có điều kiện xác thực hoặc phê duyệt bổ sung không.
+- Which tenant the course belongs to.
+- Whether the subject has a relationship with the resource.
+- Whether the resource state allows editing.
+- Whether additional authentication or approval conditions apply.
 
-Access token là đầu vào của quyết định quyền, không tự thực thi kiểm soát truy cập trong mọi API.
+The access token is an input to the authorization decision; it does not enforce access control across every API by itself.
 
-### 5.4. Không phải mọi access token đều cần nhiều dữ liệu hồ sơ
+### 5.4. Not every access token needs abundant profile data
 
-API có thể chỉ cần `sub`, audience và quyền liên quan. Email, họ tên, toàn bộ group hoặc thông tin tổ chức chi tiết có thể không cần thiết.
+An API may only need `sub`, audience, and relevant permissions. Email, full name, all groups, or detailed organization info may be unnecessary.
 
-Dữ liệu càng nhiều thì token càng lớn và càng nhiều hệ thống nhận được bản sao hồ sơ. Chỉ phát các claim API thực sự sử dụng.
+The more data included, the larger the token and the more systems receive copies of profile data. Emit only the claims the API genuinely uses.
 
-OAuth nói chung không yêu cầu mọi access token có thể được client giải mã như JWT. Keycloak thường phát JWT trong cấu hình quen thuộc, nhưng client nên sử dụng token theo hợp đồng giao thức, không xây phụ thuộc tùy tiện vào mọi claim nội bộ.
+OAuth in general does not require every access token to be decodable as a JWT by clients. Keycloak commonly issues JWTs in familiar setups, but clients should use tokens per the protocol contract rather than building arbitrary dependencies on every internal claim.
 
-## 6. UserInfo: lấy thông tin chủ thể qua endpoint
+## 6. UserInfo: retrieving subject info via endpoint
 
-### 6.1. Dùng access token để gọi
+### 6.1. Use the access token to call it
 
-Với realm `learning`, URL thường có dạng sau, tùy hostname và context path của triển khai:
+For realm `learning`, the URL typically looks like the following, depending on deployment hostname and context path:
 
 ```http
 GET /realms/learning/protocol/openid-connect/userinfo HTTP/1.1
@@ -173,9 +173,9 @@ Authorization: Bearer <access-token>
 Accept: application/json
 ```
 
-Token và scope phải phù hợp với việc truy cập UserInfo, trong đó ngữ cảnh `openid` là yếu tố cần kiểm tra khi dùng OIDC. ID token không phải vật thay thế cho access token trong header này.
+The token and scopes must be appropriate for accessing UserInfo, where the `openid` context is a factor to verify when using OIDC. An ID token is not a substitute for an access token in this header.
 
-Một phản hồi minh họa:
+An illustrative response:
 
 ```json
 {
@@ -188,217 +188,217 @@ Một phản hồi minh họa:
 }
 ```
 
-Dữ liệu thực tế phụ thuộc mapper, scope, giá trị nguồn và quyền. Không mặc định UserInfo trả toàn bộ thuộc tính trong Admin API.
+Actual data depends on mappers, scopes, source values, and permissions. Do not assume UserInfo returns every attribute visible in the Admin API.
 
-### 6.2. Phải đối chiếu subject
+### 6.2. Match the subject
 
-Khi client dùng UserInfo cùng kết quả đăng nhập OIDC, `sub` trong UserInfo phải khớp với subject trong ID token của giao dịch/ngữ cảnh tương ứng trước khi dùng dữ liệu hồ sơ.
+When a client uses UserInfo alongside an OIDC login result, `sub` in UserInfo must match the subject in the ID token of the corresponding transaction/context before using profile data.
 
-Không ghép hai kết quả chỉ vì email giống nhau. Đối chiếu subject giúp tránh gắn thông tin của một chủ thể khác vào phiên hiện tại.
+Do not correlate two results merely because emails match. Matching `sub` prevents attaching another subject's profile to the current session.
 
-Cũng không mặc định subject luôn giống nhau giữa mọi client hoặc bằng mã người dùng trong Admin API. Cấu hình subject có thể tạo biểu diễn theo client.
+Also do not assume `sub` is always identical across all clients or equals the user ID in the Admin API. Subject configuration can produce per-client representations.
 
-### 6.3. Phản hồi JSON không phải một access token mới
+### 6.3. A JSON response is not a new access token
 
-UserInfo thường trả dữ liệu qua kênh HTTPS, hoặc có thể dùng dạng phản hồi ký/mã hóa khi được cấu hình và hỗ trợ. Client phải xử lý đúng kiểu phản hồi đã thỏa thuận.
+UserInfo typically returns data over HTTPS, or can use signed/encrypted responses when configured and supported. The client must handle the agreed response format.
 
-Gọi UserInfo không tự gia hạn access token, không thay thế refresh token và không tự tạo thêm quyền. Đây là thao tác lấy thông tin, không phải một luồng xin phép tài nguyên nghiệp vụ mới.
+Calling UserInfo does not renew an access token, does not replace a refresh token, and does not grant additional permissions. It is a data-retrieval operation, not a flow to request new business resource access.
 
-### 6.4. Có thể giảm dữ liệu phải luôn mang theo
+### 6.4. Can reduce data carried everywhere
 
-Nếu thông tin chỉ cần khi mở trang hồ sơ, lấy qua UserInfo theo thiết kế có thể hợp lý hơn việc đưa nó vào mọi access token. Tuy nhiên, phải xét thêm độ trễ, tính sẵn sàng, cache và thời điểm dữ liệu được đọc.
+If information is only needed when opening a profile page, fetching it via UserInfo by design can be cleaner than putting it into every access token. However, consider latency, availability, caching, and when the data is read.
 
-UserInfo không phải lời hứa mọi nguồn dữ liệu đều phản ánh tức thì. Provider, cache và mapper có thể ảnh hưởng kết quả; cần kiểm thử cấu hình thực tế.
+UserInfo is not a guarantee that all source systems reflect changes instantaneously. Providers, caches, and mappers can affect results; test actual configuration.
 
-## 7. Mapper quyết định claim xuất hiện ở đích nào
+## 7. Mappers decide which targets receive claims
 
-Một mapper thuộc tính thường có các lựa chọn phát dữ liệu vào access token, ID token và UserInfo theo khả năng của phiên bản.
+An attribute mapper usually has options to emit data into access token, ID token, and UserInfo depending on version capabilities.
 
-Ví dụ hợp đồng:
+Example contract:
 
-| Claim | Access token | ID token | UserInfo | Lý do |
+| Claim | Access token | ID token | UserInfo | Reason |
 |---|---|---|---|---|
-| `preferred_language` | Chỉ khi API cần | Có thể | Có thể | Phục vụ trải nghiệm ngôn ngữ |
-| `organization.department_code` | Có nếu API cần ngữ cảnh | Theo nhu cầu client | Theo chính sách hồ sơ | Thông tin tổ chức có kiểm soát |
-| Role của `course-api` | Có theo phạm vi và mapper | Không mặc định cần | Không mặc định cần | Phục vụ kiểm tra quyền API |
-| Dữ liệu liên hệ chi tiết | Hạn chế | Hạn chế | Chỉ khi cần và được phép | Giảm phát tán dữ liệu |
+| `preferred_language` | Only if API needs it | Optional | Optional | Supports language UX |
+| `organization.department_code` | Yes if API needs context | Per client need | Per profile policy | Controlled organizational info |
+| Roles for `course-api` | Yes per scope and mapper | Not needed by default | Not needed by default | Supports API permission checks |
+| Detailed contact data | Restricted | Restricted | Only when needed and allowed | Minimize data sprawl |
 
-Bảng là một ví dụ thiết kế, không phải cấu hình mặc định của Keycloak.
+This table is a design example, not Keycloak's default configuration.
 
-### 7.1. Bật một đích không tự bật các đích khác
+### 7.1. Enabling one target does not enable others
 
-Nếu mapper chỉ bật access token, việc không thấy claim trong ID token hoặc UserInfo có thể hoàn toàn đúng. Ngược lại, có claim trong UserInfo không chứng minh access token cũng chứa cùng trường.
+If a mapper only enables the access token, not seeing the claim in the ID token or UserInfo can be completely expected. Conversely, having a claim in UserInfo does not prove the access token contains the same field.
 
-Khi kiểm thử, ghi rõ đang xem loại phản hồi nào. Không đặt tên biến chung `token` rồi nhầm ID token với access token.
+When testing, explicitly note which response type you are inspecting. Do not name a generic variable `token` and confuse an ID token with an access token.
 
-### 7.2. Client scope phải thực sự áp dụng
+### 7.2. Client scopes must actually apply
 
-Mapper trong client scope chỉ đóng góp theo điều kiện scope được áp dụng. Cần kiểm tra:
+A mapper inside a client scope contributes only under the conditions in which the scope is applied. Check:
 
-- Scope đã gắn với đúng client chưa?
-- Là default hay optional?
-- Optional scope có được yêu cầu không?
-- Có điều kiện role ảnh hưởng việc áp dụng không?
-- Có mapper riêng hoặc scope khác cùng ghi claim đích không?
+- Is the scope attached to the right client?
+- Is it default or optional?
+- Was the optional scope requested?
+- Are there role conditions affecting applicability?
+- Is a dedicated mapper or another scope writing the same target claim?
 
-### 7.3. Chế độ token đặc thù cần hợp đồng riêng
+### 7.3. Special token modes need their own contract
 
-Nếu dùng lightweight access token hoặc thiết lập liên quan tới introspection, một số dữ liệu có thể được giới hạn hoặc có tùy chọn phát riêng. Kiểm tra tính năng của phiên bản đang chạy thay vì suy ra mọi loại phản hồi có cùng claim.
+If using lightweight access tokens or introspection-related settings, some data may be restricted or have separate emission flags. Check the features of your running version rather than assuming every response type carries identical claims.
 
-Introspection cũng không đồng nghĩa UserInfo. Một endpoint giúp kiểm tra trạng thái/metadata token, endpoint kia phục vụ thông tin chủ thể theo hợp đồng OIDC.
+Introspection is also not synonymous with UserInfo. One endpoint checks token status/metadata; the other serves subject information per the OIDC contract.
 
-## 8. Scope yêu cầu không đồng nghĩa mọi claim luôn có
+## 8. Requesting a scope does not mean every claim is always present
 
-Yêu cầu:
+Requesting:
 
 ```text
 scope=openid profile email
 ```
 
-không có nghĩa token chắc chắn chứa mọi trường hồ sơ hoặc mọi địa chỉ email. Kết quả còn phụ thuộc dữ liệu nguồn, mapper, điều kiện áp dụng, consent khi sử dụng và các thiết lập đích.
+does not guarantee the token contains every profile field or every email address. Results still depend on source data, mappers, applicability conditions, consent (when used), and target flags.
 
-Ứng dụng cần phân loại claim:
+Applications should classify claims:
 
-- **Bắt buộc theo giao thức/luồng:** thiếu hoặc không hợp lệ phải làm thất bại xác minh theo quy tắc tương ứng.
-- **Bắt buộc theo hợp đồng ứng dụng:** ứng dụng xử lý thiếu dữ liệu theo chính sách được thiết kế.
-- **Tùy chọn:** thiếu không làm tự cấp quyền hoặc tạo giá trị nhạy cảm mặc định.
+- **Required by protocol/flow:** missing or invalid must fail verification per corresponding rules.
+- **Required by application contract:** application handles missing data according to designed policy.
+- **Optional:** absence must not grant permissions or invent sensitive default values.
 
-Ví dụ, thiếu `name` có thể chỉ cần dùng cách hiển thị khác. Thiếu thông tin tenant bắt buộc cho một thao tác không nên làm ứng dụng mặc định truy cập mọi tenant.
+For example, missing `name` might just require a fallback display format. Missing tenant info required for an operation must not cause the application to grant access to all tenants by default.
 
-Tên client scope cũng không nhất thiết xuất hiện trong claim `scope`, vì cấu hình có thể kiểm soát cách biểu diễn tên scope. Phải kiểm tra claim đích của mapper và scope hiệu lực, không chỉ đọc một chuỗi tên.
+A client scope's name also does not necessarily appear in the `scope` claim, since configuration can control how scope names are represented. Inspect mapper target claims and effective scopes, not just a single name string.
 
-## 9. Định danh ổn định và dữ liệu có thể thay đổi
+## 9. Stable identifiers vs. mutable data
 
-### 9.1. Dùng issuer và subject để liên kết danh tính OIDC
+### 9.1. Use issuer and subject to correlate OIDC identities
 
-Trong ngữ cảnh phù hợp, cặp `iss` và `sub` giúp ứng dụng nhận diện chủ thể theo issuer. Email và username là dữ liệu có thể thay đổi hoặc được tái sử dụng, nên không nên coi là khóa bất biến chỉ vì chúng xuất hiện trong token có chữ ký.
+In appropriate contexts, the pair `iss` and `sub` helps applications identify a subject per issuer. Email and username are mutable or potentially recycled data, so they should not be treated as immutable keys merely because they appear in a signed token.
 
-Nếu client dùng UserInfo, issuer được xác định từ cấu hình giao thức tin cậy và kết quả đăng nhập; không mặc định phản hồi JSON UserInfo luôn có field `iss` như ID token.
+If a client uses UserInfo, the issuer comes from trusted protocol configuration and login results; do not assume the UserInfo JSON response always includes an `iss` field like an ID token.
 
-### 9.2. Subject không phải khóa nghiệp vụ duy nhất của mọi hệ thống
+### 9.2. Subject is not the sole business key of every system
 
-Ứng dụng có thể có mã khách hàng hoặc mã học viên riêng. Cần quản lý quan hệ giữa thực thể nghiệp vụ và danh tính đăng nhập, đặc biệt khi có nhiều IdP, thay realm hoặc đăng ký lại.
+Applications may have their own customer IDs or student IDs. Manage the relationship between business entities and login identities carefully, especially across multiple IdPs, realm changes, or re-registrations.
 
-Xóa người dùng rồi tạo lại cùng email không tự chứng minh đó là cùng danh tính trước đây. Không tự trả dữ liệu cũ chỉ nhờ một claim email trùng chuỗi.
+Deleting a user and recreating one with the same email does not prove it is the same prior identity. Do not automatically return old data merely because an email claim matches a string.
 
-### 9.3. email_verified có ý nghĩa trong nguồn và chính sách cụ thể
+### 9.3. email_verified has meaning within specific sources and policies
 
-Một cờ xác minh giúp biểu diễn trạng thái theo cơ chế phát hành và nguồn được tin cậy. Nó không thay thế mọi bước liên kết danh tính, đánh giá IdP hoặc xác nhận quan hệ sở hữu tài nguyên.
+A verification flag represents status according to the issuance mechanism and trusted source. It does not replace identity-linking steps, IdP trust evaluation, or resource ownership verification.
 
-Không phát cờ này từ một thuộc tính tự sửa rồi tin như bằng chứng đã qua xác minh độc lập.
+Do not emit this flag from a self-editable attribute and trust it as independent verification evidence.
 
-## 10. Độ mới dữ liệu và token đã phát
+## 10. Data freshness and already issued tokens
 
-Ví dụ:
+Example:
 
 ```text
-10:00  ID token và access token được phát với preferred_language = en
-10:01  Người dùng đổi ngôn ngữ sang vi
-10:02  Ứng dụng vẫn giữ token phát lúc 10:00
-10:03  Ứng dụng gọi UserInfo theo thiết kế
-10:04  Ứng dụng lấy token mới theo luồng phù hợp
+10:00  ID token and access token issued with preferred_language = en
+10:01  User changes language to vi
+10:02  Application still holds the token issued at 10:00
+10:03  Application calls UserInfo per design
+10:04  Application obtains a fresh token via appropriate flow
 ```
 
-Token phát lúc 10:00 không tự đổi thành `vi`. UserInfo có thể phản ánh dữ liệu theo nguồn và mapper tại thời điểm gọi; token mới phản ánh dữ liệu theo lần phát mới. Cần kiểm thử độ mới với provider và cache thực tế.
+Tokens issued at 10:00 do not automatically change to `vi`. UserInfo can reflect data per source and mappers at call time; a new token reflects data as of the new issuance. Test freshness against actual providers and caches.
 
-Ứng dụng cũng có thể giữ một bản sao hồ sơ riêng, tạo thêm một lớp dữ liệu cũ. Do đó, khi thấy tên hiển thị chưa đổi, cần xác định ứng dụng đang lấy từ ID token, access token, UserInfo hay cơ sở dữ liệu riêng.
+Applications may also hold their own profile copies, adding another stale data layer. Thus, when a display name appears unchanged, determine whether the application is reading from the ID token, access token, UserInfo, or its own database.
 
-Với role hoặc tenant claim ảnh hưởng quyền, độ trễ không chỉ là vấn đề giao diện. Phải thiết kế thời hạn token, cache và cơ chế cập nhật/thu hồi đáp ứng yêu cầu của tài nguyên.
+For role or tenant claims affecting permissions, staleness is not merely a UI issue. Design token lifetimes, caching, and update/revocation mechanisms to meet resource requirements.
 
-## 11. Dùng sai token gây ra lỗi bảo mật như thế nào?
+## 11. How using the wrong token causes security bugs
 
-### 11.1. API chấp nhận ID token
+### 11.1. API accepting an ID token
 
-Một API chỉ kiểm tra chữ ký rồi chấp nhận ID token dành cho `learning-web` sẽ bỏ qua ranh giới bên nhận. ID token không phải access token dành cho `course-api`.
+An API that only checks the signature and accepts an ID token meant for `learning-web` bypasses recipient boundaries. An ID token is not an access token meant for `course-api`.
 
-API cần hợp đồng token rõ và kiểm tra audience cùng các điều kiện tương ứng. Không chấp nhận mọi JWT của realm chỉ vì cùng khóa ký.
+APIs need explicit token contracts and must verify audience and corresponding conditions. Do not accept every JWT from the realm merely because it shares the signing key.
 
-### 11.2. Client tạo phiên chỉ từ access token bất kỳ
+### 11.2. Client establishing a session from an arbitrary access token
 
-Một access token dành cho tài nguyên khác không tự chứng minh client đã hoàn tất giao dịch OIDC đúng. Client phải kiểm tra kết quả đăng nhập theo luồng và thư viện OIDC, gồm ID token khi luồng phát ID token.
+An access token intended for another resource does not prove the client completed a proper OIDC login transaction. Clients must verify login outcomes per OIDC flow and library, including the ID token when the flow issues one.
 
-### 11.3. Trộn UserInfo của một token khác
+### 11.3. Mixing UserInfo from a different token
 
-Nếu ứng dụng lấy UserInfo bằng token khác rồi ghép vào phiên hiện tại qua email, có thể gắn sai hồ sơ. Cần kiểm tra `sub` tương ứng và quản lý giao dịch/token rõ ràng.
+If an application fetches UserInfo using another token and merges it into the current session by email, it can attach the wrong profile. Verify matching `sub` and manage transactions/tokens cleanly.
 
-### 11.4. Coi payload đã giải mã là dữ liệu tin cậy
+### 11.4. Treating a decoded payload as trusted data
 
-Giải mã Base64URL không xác minh người phát, chữ ký hay thời hạn. Chỉ sử dụng claim để quyết định quyền sau khi các kiểm tra token đã thành công.
+Base64URL decoding does not verify issuer, signature, or expiration. Only use claims for authorization decisions after all token verification checks pass.
 
-## 12. Dữ liệu trong claim không tự được giữ bí mật
+## 12. Data in claims is not automatically kept secret
 
-JWT có chữ ký không mặc định là JWT được mã hóa. Bên cầm token có thể đọc payload trong cấu hình chỉ ký thông thường.
+A signed JWT is not encrypted by default. Any holder of the token can read the payload in standard signed-only configurations.
 
-Không đưa password, client secret, OTP seed, khóa riêng hoặc dữ liệu không cần thiết vào bất kỳ claim nào. Hạn chế thông tin cá nhân và cấu trúc nội bộ tổ chức được phát cho client/API.
+Do not put passwords, client secrets, OTP seeds, private keys, or unnecessary data into any claim. Limit personal information and internal organizational structures emitted to clients/APIs.
 
-Việc để ít claim hơn trong access token không có nghĩa có thể ghi toàn bộ phản hồi UserInfo vào log. Cả token lẫn hồ sơ cần được bảo vệ trong lưu trữ, truyền tải và công cụ hỗ trợ.
+Putting fewer claims in access tokens does not mean entire UserInfo responses can be dumped into logs. Both tokens and profiles must be protected in storage, transit, and support tools.
 
-Một access token là bearer credential theo thiết kế bearer: người cầm nó có thể thử sử dụng trong thời gian và phạm vi hợp lệ. Không chia sẻ token thật để người khác chỉ “xem thử claim” qua kênh không được kiểm soát.
+An access token is a bearer credential under bearer design: whoever holds it can attempt to use it within its valid window and scope. Do not share real tokens just so someone can "inspect the claims" over uncontrolled channels.
 
-## 13. Thiết kế hợp đồng cho một ứng dụng cụ thể
+## 13. Designing a contract for a specific application
 
-Ví dụ nền tảng học có thể xác định:
+For example, a learning platform might define:
 
 ```text
 ID token:
-- dùng để xác minh đăng nhập cho learning-web;
-- có dữ liệu hiển thị tối thiểu theo mapper;
-- không gửi tới course-api thay access token.
+- used to verify login for learning-web;
+- contains minimal display data per mappers;
+- not sent to course-api in place of an access token.
 
 Access token:
-- audience phù hợp với course-api;
-- có role hoặc permission mà API cần;
-- có ngữ cảnh tenant từ nguồn có thẩm quyền nếu hợp đồng yêu cầu.
+- audience matching course-api;
+- contains roles or permissions required by the API;
+- contains tenant context from an authoritative source if required by contract.
 
 UserInfo:
-- trả thông tin hồ sơ khi client cần;
-- subject phải khớp kết quả đăng nhập;
-- không thay thế quyết định quyền trên khóa học.
+- returns profile information when needed by the client;
+- subject must match the login result;
+- does not replace course permission decisions.
 ```
 
-Với mỗi claim tùy chỉnh, ghi thêm tên, kiểu, nguồn, quyền sửa, đích phát, xử lý thiếu dữ liệu và yêu cầu về độ mới. Nếu claim được dùng để cấp quyền, phải ghi rõ kiểm tra tài nguyên đi kèm.
+For each custom claim, document name, type, source, edit permissions, emission targets, missing-data handling, and freshness requirements. If the claim is used for authorization, document accompanying resource checks.
 
-Không sao chép toàn bộ claim vào một đối tượng phiên rồi để mọi thành phần coi như dữ liệu đã được xác thực theo cùng một mức. Giữ rõ nguồn và mục đích sử dụng.
+Do not copy all claims into one session object and let every component treat them as equally verified. Keep sources and intended uses distinct.
 
-## 14. Quy trình kiểm tra và chẩn đoán
+## 14. Verification and troubleshooting workflow
 
-1. Xác nhận đúng realm, client, chủ thể và luồng đang dùng.
-2. Ghi nhận tập scope được yêu cầu và các scope thực sự áp dụng.
-3. Kiểm tra mapper và đích phát cho từng claim.
-4. Phát token mới, phân biệt rõ access token và ID token.
-5. Xác minh bằng thư viện/cơ chế tin cậy trước khi đọc dữ liệu để quyết định.
-6. Gọi UserInfo bằng đúng access token khi cần.
-7. Đối chiếu `sub` với ID token trong ngữ cảnh tương ứng.
-8. Thử API với access token đúng và một token không phù hợp trong môi trường thử nghiệm.
-9. Đối chiếu thời điểm dữ liệu nguồn, token và cache ứng dụng.
+1. Confirm the exact realm, client, subject, and flow in use.
+2. Record requested scopes and actually applied scopes.
+3. Inspect mappers and emission targets for each claim.
+4. Issue fresh tokens, clearly distinguishing access token and ID token.
+5. Verify using trusted libraries/mechanisms before reading data for decisions.
+6. Call UserInfo with the right access token when needed.
+7. Match `sub` against the ID token in the corresponding context.
+8. Test the API with a valid access token and an inappropriate token in a test environment.
+9. Compare timestamps of source data, tokens, and application caches.
 
-Các dấu hiệu thường gặp:
+Common symptoms:
 
-| Hiện tượng | Điểm cần kiểm tra |
+| Symptom | Where to check |
 |---|---|
-| Claim có ở ID token nhưng thiếu trong access token | Cờ đích của mapper và loại token đang xem |
-| UserInfo thiếu claim tùy chỉnh | Mapper UserInfo, scope áp dụng và dữ liệu nguồn |
-| UserInfo từ chối yêu cầu | Token hợp lệ, ngữ cảnh OIDC/scope, endpoint và cấu hình phiên bản |
-| API từ chối dù có role | Audience, issuer, loại token, namespace role và điều kiện tài nguyên |
-| UserInfo và token khác tên hiển thị | Thời điểm phát, thay đổi hồ sơ và cache/provider |
-| Ứng dụng tạo nhầm tài khoản | Cách liên kết qua `iss`/`sub` thay vì email hoặc username |
-| Token sau thay đổi vẫn giống cũ | Có thực sự phát token mới, đúng client và đúng scope không? |
-| Giải mã được token nhưng xác minh thất bại | Chữ ký, khóa, thuật toán, issuer, audience và thời hạn |
+| Claim is in ID token but missing in access token | Mapper target flags and which token type is being inspected |
+| UserInfo is missing a custom claim | UserInfo mapper flag, applied scopes, and source data |
+| UserInfo rejects the request | Valid token, OIDC/scope context, endpoint, and version config |
+| API rejects despite having role | Audience, issuer, token type, role namespace, and resource conditions |
+| UserInfo and token show different display names | Issuance time, profile edits, and caches/providers |
+| App creates duplicate/wrong accounts | Correlation via `iss`/`sub` instead of email or username |
+| Token after change looks identical | Was a new token truly issued for the right client and scopes? |
+| Token decodes cleanly but verification fails | Signature, keys, algorithm, issuer, audience, and expiration |
 
-Không dùng một mã lỗi HTTP đơn lẻ để kết luận chính xác một nguyên nhân. Đối chiếu log đã được lọc dữ liệu nhạy cảm và cấu hình giao thức thực tế.
+Do not rely on a single HTTP status code to pinpoint a cause conclusively. Cross-check sanitized logs and actual protocol configuration.
 
-## 15. Bài thực hành
+## 15. Lab exercise
 
-Dùng một realm và client thử nghiệm:
+Using a test realm and client:
 
-1. Tạo người dùng với ngôn ngữ ưu tiên và một thuộc tính không nhạy cảm.
-2. Cấu hình mapper chỉ phát thuộc tính vào ID token, quan sát access token và UserInfo.
-3. Đổi đích sang access token và phát token mới.
-4. Bật UserInfo theo khả năng mapper và kiểm tra kết quả bằng access token.
-5. Xác nhận `sub` khớp với ID token tương ứng.
-6. Đổi dữ liệu nguồn và so sánh token cũ, UserInfo và token mới.
-7. Thử gọi API bằng ID token để xác nhận API từ chối theo hợp đồng đúng.
-8. Thử access token sai audience để xác nhận API không chỉ kiểm tra chữ ký.
-9. Kiểm tra trường hợp claim thiếu hoặc sai kiểu bằng dữ liệu thử nghiệm.
+1. Create a user with a preferred language and one non-sensitive attribute.
+2. Configure a mapper to emit the attribute only into the ID token; inspect access token and UserInfo.
+3. Switch target to access token and issue a fresh token.
+4. Enable UserInfo per mapper options and check the result using the access token.
+5. Confirm `sub` matches the corresponding ID token.
+6. Edit source data and compare old token, UserInfo, and new token.
+7. Try calling an API with the ID token to confirm the API rejects it per contract.
+8. Try an access token with the wrong audience to confirm the API does not check signature alone.
+9. Test missing or mistyped claims using synthetic test data.
 
-Kết quả cần đạt là biết thành phần nào phải nhận thông tin nào, claim đến từ đâu và kiểm tra gì trước khi dùng. ID token phục vụ kết quả xác thực cho client, access token phục vụ truy cập tài nguyên, còn UserInfo phục vụ lấy thông tin chủ thể. Thiết kế mapper có giá trị khi ba trách nhiệm này được giữ rõ trong cả cấu hình lẫn mã ứng dụng.
+The expected outcome is knowing which component receives which information, where claims originate, and what checks occur before use. The ID token serves authentication verification for the client, the access token serves resource access, and UserInfo serves subject data retrieval. Mapper design pays off when these three responsibilities stay clearly separated in both configuration and application code.

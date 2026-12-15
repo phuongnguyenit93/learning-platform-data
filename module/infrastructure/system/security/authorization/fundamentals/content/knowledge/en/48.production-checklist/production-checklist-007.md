@@ -1,118 +1,118 @@
-# Đã kiểm tra field-level: Checklist phân quyền đến từng trường dữ liệu trước production
+# Field-Level Checked: Pre-Production Checklist for Field-Level Authorization
 
-Một API có thể kiểm tra đúng quyền `document:read` trên đúng tài liệu nhưng vẫn rò rỉ `personal_email`, `salary` hoặc `internal_notes` nếu phản hồi trả nguyên object từ cơ sở dữ liệu. Tương tự, người dùng có quyền sửa `title` có thể cố gửi thêm `ownerId`, `tenantId` hay `approvalStatus` trong JSON body; nếu server ghi toàn bộ body, họ có thể thay đổi thuộc tính quyết định quyền dù middleware đã cho phép action `document:update`.
+An API may properly check `document:read` on the right document yet still leak `personal_email`, `salary`, or `internal_notes` if the response returns the raw object directly from the database. Similarly, a user allowed to edit `title` might try adding `ownerId`, `tenantId`, or `approvalStatus` in the JSON body; if the server persists the entire body, they can alter permission-deciding attributes even though middleware permitted `document:update`.
 
-Đó là lý do **field-level authorization** (phân quyền theo trường dữ liệu) phải là một mục kiểm tra riêng trước production. Nó trả lời hai câu hỏi:
+That is why **field-level authorization** must be a separate pre-production check item. It answers two questions:
 
-1. **Đọc:** Subject có được nhận giá trị của **trường cụ thể** này, dưới dạng đầy đủ hay đã che, trên resource này, trong context hiện tại không?
-2. **Ghi:** Subject có được **thay đổi trường cụ thể** này từ giá trị cũ sang giá trị mới, bằng action hiện tại và trong phạm vi được cấp không?
+1. **Read:** Is the subject allowed to receive the value of this **specific field**, in raw or masked form, on this resource, in the current context?
+2. **Write:** Is the subject allowed to **change this specific field** from the old value to the new value, via the current action and within granted scope?
 
-Bài thuộc chương **Checklist production** của mô-đun `SECURITY_AUTHORIZATION_FUNDAMENTALS`. Nó mở rộng phân quyền theo **chủ thể – hành động – tài nguyên – ngữ cảnh**, RBAC/ABAC, quyền đối tượng/tenant, kiểm tra tại server, quản lý chính sách, audit và kiểm thử lỗ hổng truy cập. **Được đọc một object không đồng nghĩa được đọc mọi field; được cập nhật object không đồng nghĩa được sửa mọi field.**
+This lesson belongs to the **Production Checklist** chapter of the `SECURITY_AUTHORIZATION_FUNDAMENTALS` module. It extends authorization by **subject – action – resource – context**, RBAC/ABAC, object/tenant permissions, server-side checks, policy management, auditing, and access vulnerability testing. **Being allowed to read an object does not mean being allowed to read every field; being allowed to update an object does not mean being allowed to edit every field.**
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt **object-level** với **field-level authorization**, và phân biệt quyền đọc, quyền ghi, masking và quyền sử dụng trường trong filter/sort.
-2. Lập inventory trường nhạy cảm, owner/scope, nguồn phân loại, policy và PEP tương ứng cho API, worker, export và các luồng tích hợp.
-3. Phòng ngừa mass assignment, over-posting, excessive data exposure, GraphQL overfetching, bypass qua field lồng nhau và rò rỉ gián tiếp qua search/count/error.
-4. Thiết kế hợp đồng cho phép **chỉ những field đã được cấp quyền rõ ràng**, từ chối field lạ và bảo vệ các chuyển trạng thái nhạy cảm.
-5. Thực thi ở server theo RBAC/ABAC, tenant, đối tượng, trạng thái, chính sách và nghĩa vụ masking/audit; tránh cache/TOCTOU làm mất hiệu lực.
-6. Tạo bằng chứng kiểm thử âm tính và tiêu chí **go/no-go** trước khi đánh dấu checklist production hoàn thành.
+1. Distinguish **object-level** from **field-level authorization**, and distinguish read permissions, write permissions, masking, and permissions to use fields in filtering/sorting.
+2. Build an inventory of sensitive fields, owners/scopes, classification sources, policies, and corresponding PEPs for APIs, workers, exports, and integration flows.
+3. Prevent mass assignment, over-posting, excessive data exposure, GraphQL overfetching, nested-field bypasses, and indirect leaks via search/count/errors.
+4. Design contracts that allow **only explicitly permitted fields**, reject unknown fields, and protect sensitive state transitions.
+5. Enforce server-side per RBAC/ABAC, tenant, object, state, policy, and masking/audit obligations; prevent cache/TOCTOU from undermining enforcement.
+6. Produce negative test evidence and **go/no-go** criteria before marking the production checklist complete.
 
-## 1. Field-level authorization nằm ở đâu trong mô hình phân quyền?
+## 1. Where Does Field-Level Authorization Sit in the Authorization Model?
 
-Xét một request:
+Consider a request:
 
 ```text
 subject  = user:u_editor, role=project_editor@t_red/p_alpha
-action   = document:read hoặc document:update_metadata
+action   = document:read or document:update_metadata
 resource = document:doc_17, tenant=t_red, project=p_alpha
 context  = session assurance, status, classification, purpose...
 field    = personal_email / owner_id / title / internal_notes
 ```
 
-Khi đánh giá object-level, hệ thống hỏi liệu `u_editor` có được thực hiện action trên `doc_17`. Khi đánh giá field-level, hệ thống hỏi thêm **có được xem/sửa từng phần dữ liệu trong object hay không**. Có thể mô hình hóa field như một phần của resource (`document:doc_17/field:personal_email`) hoặc như một thuộc tính mục tiêu trong authorization request; điều quan trọng là **hợp đồng và enforcement nhất quán**.
+During object-level evaluation, the system asks whether `u_editor` is allowed to perform the action on `doc_17`. During field-level evaluation, the system additionally asks **whether each piece of data inside the object may be viewed/edited**. A field may be modeled as part of the resource (`document:doc_17/field:personal_email`) or as a target attribute in the authorization request; what matters is a **consistent contract and enforcement**.
 
 ```mermaid
 flowchart TD
     U[Subject + trusted session] --> R[Resolve resource / tenant / ACL]
     R --> O{Object action Permit?}
-    O -- Không --> X[Chặn toàn bộ request]
-    O -- Có --> F[Field-policy evaluation]
+    O -- No --> X[Block entire request]
+    O -- Yes --> F[Field-policy evaluation]
     F --> D{Field action + obligations?}
-    D -- Deny / error --> E[Ẩn, từ chối hoặc chặn thay đổi]
-    D -- Permit --> S[Chỉ đọc/ghi field được phép]
+    D -- Deny / error --> E[Hide, reject, or block changes]
+    D -- Permit --> S[Read/write only permitted fields]
     S --> A[Audit outcome]
 ```
 
-### 1.1. Những kết quả cần phân biệt
+### 1.1. Outcomes to Distinguish
 
-| Kiểm tra | Cho phép điều gì? | Không tự cho phép điều gì? |
+| Check | What Does It Allow? | What Does It Not Automatically Allow? |
 | --- | --- | --- |
-| `document:read` | Đọc tài liệu trong scope theo policy object | Đọc `salary`, `secret_token` hay `internal_notes` |
-| `document:update_metadata` | Sửa metadata có scope rõ | Chuyển chủ sở hữu, đổi tenant, hạ classification |
-| `document.field:read:email` | Đọc email trong tài liệu cụ thể | Export danh sách email của cả tenant |
-| `document.field:write:title` | Thay tiêu đề theo điều kiện | Thay `ownerId` bằng mass assignment |
-| `report:export` | Tạo export cho tài nguyên được cấp | Xuất mọi column hoặc bypass masking |
-| `audit:query` | Truy vấn event thuộc phạm vi được cấp | Xem token/secret hoặc dữ liệu tenant khác |
+| `document:read` | Read document in scope per object policy | Read `salary`, `secret_token`, or `internal_notes` |
+| `document:update_metadata` | Edit clearly scoped metadata | Transfer ownership, switch tenant, downgrade classification |
+| `document.field:read:email` | Read email in a specific document | Export email list of the entire tenant |
+| `document.field:write:title` | Change title per conditions | Change `ownerId` via mass assignment |
+| `report:export` | Create export for granted resources | Export all columns or bypass masking |
+| `audit:query` | Query events within granted scope | View tokens/secrets or another tenant's data |
 
-Không nhất thiết sản phẩm phải dùng đúng những tên permission minh họa. Một hệ thống có thể biểu diễn `field:read`, `field:update`, projection policy hoặc obligation. Dù cách biểu diễn nào, **trạng thái “object Permit” không phải kết luận cho từng field nhạy cảm**.
+The product does not have to use these exact illustrative permission names. A system may represent `field:read`, `field:update`, projection policies, or obligations. Regardless of representation, **an “object Permit” status is never a verdict for individual sensitive fields**.
 
-### 1.2. Field-level có ba chiều quyền khác nhau
+### 1.2. Field-Level Has Three Distinct Permission Dimensions
 
-Một trường có thể:
+A field can be:
 
-- **Đọc giá trị:** trả nguyên giá trị trong API, UI, export hoặc webhook.
-- **Ghi/chỉnh sửa:** thay đổi giá trị đã lưu, kể cả đưa về `null`, xóa hoặc chuyển owner.
-- **Sử dụng để truy vấn:** lọc, sắp xếp, tìm kiếm, group-by hoặc tính count theo giá trị đó.
+- **Read as a value:** returning the raw value in APIs, UI, exports, or webhooks.
+- **Written/modified:** changing the stored value, including setting to `null`, deleting, or transferring owner.
+- **Used in queries:** filtering, sorting, searching, grouping by, or counting by that value.
 
-Ví dụ user không được đọc `medical_status` nhưng vẫn được tìm `?medical_status=positive` sẽ có thể suy ra thông tin thông qua danh sách ID, số lượng kết quả hoặc thời gian phản hồi. Vì thế chính sách **field-level read** và chính sách **field usage** cần được thiết kế rõ thay vì chỉ loại trường khỏi JSON response.
+For example, a user disallowed from reading `medical_status` who is still permitted to query `?medical_status=positive` can infer the information through returned ID lists, result counts, or response timing. Therefore, **field-level read** policies and **field usage** policies must be explicitly designed rather than merely stripping the field from the JSON response.
 
-## 2. Điều kiện tiên quyết: Danh mục field và phân loại dữ liệu
+## 2. Prerequisite: Field Inventory and Data Classification
 
-Checklist production không thể đánh dấu đạt nếu nhóm phát triển chưa biết những trường nào tồn tại và mức nhạy cảm của chúng. Một inventory mẫu:
+The production checklist cannot be marked passed if the development team does not know which fields exist and how sensitive they are. A sample inventory:
 
-| Resource/field | Phân loại minh họa | Đọc | Ghi | Ghi chú |
+| Resource/field | Illustrative Classification | Read | Write | Notes |
 | --- | --- | --- | --- | --- |
-| `document.title` | Thông thường | Member có `document:read` | Editor khi `draft` | Có thể nằm trong search result |
-| `document.description` | Thông thường | Member có quyền đọc | Editor khi `draft` | Có thể chứa PII do nhập tự do |
-| `document.ownerId` | Nhạy cảm về quyền | Người có quyền xem metadata | Chỉ action `transfer_ownership` | Thay đổi có thể trao thêm quyền |
-| `document.tenantId` | Ranh giới bảo mật | Metadata giới hạn | Không qua generic PATCH | Chuyển tenant là workflow riêng |
-| `document.classification` | Thuộc tính bảo vệ | Theo policy | Chỉ role có quyền tái phân loại | Cấm hạ cấp tùy ý |
-| `document.internalNotes` | Nội bộ | Reviewer được phân quyền | Reviewer có quyền field write | Không tự trả cho viewer |
-| `report.personalEmail` | PII | Viewer có điều kiện hoặc masking | Chủ thể/workflow được phê duyệt | Export phải giữ nghĩa vụ masking |
-| `report.salary` | Nhạy cảm | HR/finance theo scope | Workflow payroll riêng | Không gửi qua generic data API |
-| `user.mfaSettings` | Security-critical | Chỉ metadata tối thiểu | Endpoint/step-up riêng | Không lộ seed/secret |
-| `roleAssignment.role` | Security-critical | Theo quyền xem role | `role_assignment:grant/revoke` | Chặn tự cấp role đặc quyền |
-| `auditEvent.actorRef` | Dữ liệu kiểm toán | Auditor đúng tenant/scope | Append do hệ thống | Không cho người bị điều tra sửa |
+| `document.title` | Standard | Member with `document:read` | Editor when `draft` | May appear in search results |
+| `document.description` | Standard | Member with read access | Editor when `draft` | May contain free-text PII |
+| `document.ownerId` | Privilege-sensitive | Users allowed to view metadata | Only `transfer_ownership` action | Change can grant additional permissions |
+| `document.tenantId` | Security boundary | Limited metadata | Never via generic PATCH | Tenant move is a separate workflow |
+| `document.classification` | Protective attribute | Per policy | Only role allowed to reclassify | Forbid arbitrary downgrade |
+| `document.internalNotes` | Internal | Authorized reviewer | Reviewer with field write access | Not automatically returned to viewers |
+| `report.personalEmail` | PII | Viewer with conditions or masking | Approved principal/workflow | Exports must preserve masking obligation |
+| `report.salary` | Sensitive | HR/finance within scope | Dedicated payroll workflow | Do not expose via generic data API |
+| `user.mfaSettings` | Security-critical | Minimal metadata only | Dedicated endpoint/step-up | Never leak seeds/secrets |
+| `roleAssignment.role` | Security-critical | Per role-view permission | `role_assignment:grant/revoke` | Block self-granting privileged roles |
+| `auditEvent.actorRef` | Audit data | Auditor in right tenant/scope | System-append only | Disallow tampering by investigated users |
 
-Các phân loại và role trong bảng **chỉ minh họa**: hệ thống thật cần căn cứ vào data classification, yêu cầu pháp lý và hợp đồng sản phẩm.
+Classifications and roles in the table are **illustrative only**: real systems must base them on data classification, legal requirements, and product contracts.
 
-### 2.1. Field inventory cần có những thuộc tính nào?
+### 2.1. What Attributes Must a Field Inventory Contain?
 
-Với mỗi field cần tối thiểu:
+For each field, include at minimum:
 
-1. **Tên canonical và đường dẫn:** ví dụ `document.internalNotes`, `customer.contacts[*].email`.
-2. **Kiểu và cấu trúc:** string, object, array, map, enum; nullable hay required.
-3. **Nguồn dữ liệu:** DB, derived field, third-party enrichment, secret manager.
-4. **Phân loại bảo vệ:** public, internal, restricted hoặc taxonomy nội bộ.
-5. **Policy owner:** đội quyết định ai được đọc/ghi và điều kiện kiểm soát.
-6. **Đối tượng/tenant owner:** parent resource, ranh giới tenant/project.
-7. **Hành động:** read, export, write, transfer, redact, declassify, filter/search.
-8. **Nghĩa vụ:** mask, omit, step-up, approval, audit, retention.
-9. **Bề mặt xuất hiện:** API detail/list/search, GraphQL, CSV/PDF, log, cache, webhook, worker.
-10. **Bằng chứng:** test ID, PEP chịu trách nhiệm, schema/version và ngày review.
+1. **Canonical name and path:** e.g., `document.internalNotes`, `customer.contacts[*].email`.
+2. **Type and structure:** string, object, array, map, enum; nullable or required.
+3. **Data source:** DB, derived field, third-party enrichment, secret manager.
+4. **Protection classification:** public, internal, restricted, or internal taxonomy.
+5. **Policy owner:** team deciding who can read/write and under what control conditions.
+6. **Object/tenant owner:** parent resource, tenant/project boundaries.
+7. **Actions:** read, export, write, transfer, redact, declassify, filter/search.
+8. **Obligations:** mask, omit, step-up, approval, audit, retention.
+9. **Exposure surfaces:** detail/list/search APIs, GraphQL, CSV/PDF, logs, caches, webhooks, workers.
+10. **Evidence:** test IDs, responsible PEP, schema/version, and review date.
 
-**Bẫy quan trọng:** Một trường mới có tên `debugInfo` hoặc `metadata` có thể chứa nội dung nhạy cảm dù chưa được phân loại. **Field chưa phân loại/unknown phải mặc định không tự được xuất hoặc cập nhật**; cần owner quyết định.
+**Critical trap:** A new field named `debugInfo` or `metadata` may hold sensitive contents despite being unclassified. **Unclassified/unknown fields must default to not being exported or updated automatically**; an owner must decide.
 
-### 2.2. Nested field và đường dẫn chuẩn hóa
+### 2.2. Nested Fields and Canonical Paths
 
-Các payload lồng nhau thường bị bỏ sót:
+Nested payloads are frequently overlooked:
 
 ```json
 {
-  "title": "Báo cáo quý",
+  "title": "Quarterly report",
   "contacts": [
     { "name": "An", "personalEmail": "an@example.test" }
   ],
@@ -122,44 +122,44 @@ Các payload lồng nhau thường bị bỏ sót:
 }
 ```
 
-Nếu chỉ cấm key cấp đầu `classification`, client có thể cập nhật `metadata.security.classification` hoặc đường dẫn tương đương trong JSON Patch. Cần có **canonical field paths** và schema xác thực cho nested object/array/map, giới hạn độ sâu và số lượng thao tác; không coi dấu chấm trong key, JSON Pointer escape hay array index là chi tiết có thể bỏ qua.
+If only the top-level key `classification` is forbidden, the client might update `metadata.security.classification` or an equivalent path in JSON Patch. You need **canonical field paths** and validation schemas for nested objects/arrays/maps, bounding depth and operation count; do not treat dots in keys, JSON Pointer escapes, or array indices as negligible details.
 
-Đừng tự viết parser đường dẫn bằng nối chuỗi tùy tiện. Sử dụng thư viện/schema được review với quy tắc canonicalization rõ, chống key nguy hiểm như `__proto__`, `constructor` hoặc `prototype` khi merge object ở JavaScript. Với map có key động, phải định nghĩa cách ánh xạ key về permission; không áp `metadata:*` chung chỉ vì không liệt kê hết key.
+Do not hand-roll path parsers with arbitrary string concatenation. Use reviewed libraries/schemas with clear canonicalization rules, guarding against dangerous keys like `__proto__`, `constructor`, or `prototype` when merging objects in JavaScript. For maps with dynamic keys, define how keys map to permissions; never apply a blanket `metadata:*` just because keys were not enumerated.
 
-## 3. Các lỗ hổng thường khiến field-level thất bại
+## 3. Common Vulnerabilities Causing Field-Level Failures
 
-### 3.1. Excessive data exposure: Trả nguyên database entity
+### 3.1. Excessive Data Exposure: Returning Raw Database Entities
 
 ```ts
-// SAI: quyền đọc document không có nghĩa được xem mọi property.
+// WRONG: permission to read a document does not mean seeing every property.
 const doc = await repository.findById(documentId);
 await authorize(actor, "document:read", doc);
 return res.json(doc);
 ```
 
-Nếu object chứa `internalNotes`, `salary`, `apiKeyHash` hay `securityFlags`, serializer có thể vô tình đưa chúng vào response. Ẩn field bằng CSS hoặc không render ở frontend **không chặn** user gọi API trực tiếp. Thêm field mới vào DB có thể tự làm mở rộng dữ liệu trả về nếu dùng `res.json(doc)` hoặc object spread.
+If the object contains `internalNotes`, `salary`, `apiKeyHash`, or `securityFlags`, the serializer may accidentally include them in the response. Hiding fields with CSS or omitting them in frontend rendering **does not stop** users from calling the API directly. Adding a new DB column can silently widen returned data if using `res.json(doc)` or object spreading.
 
-**Kiểm soát:** mapping DTO/output projection theo **allowlist field** và chính sách từng field; không serialize nguyên entity. Cẩn thận với nested DTO, debug endpoint, error object và schema serialization tự động.
+**Control:** map DTOs/output projections via a **field allowlist** and per-field policies; never serialize raw entities. Watch out for nested DTOs, debug endpoints, error objects, and automatic schema serialization.
 
-### 3.2. Mass assignment/over-posting: Ghi toàn bộ body
+### 3.2. Mass Assignment / Over-Posting: Writing the Entire Body
 
 ```ts
-// SAI: body có thể chứa ownerId, tenantId, classification, permissions.
+// WRONG: body may contain ownerId, tenantId, classification, permissions.
 await authorize(actor, "document:update_metadata", document);
 await repository.update(document.id, req.body);
 ```
 
-User gửi `{"title":"Hợp lệ","ownerId":"u_attacker","tenantId":"t_blue"}`. Dù policy đã Permit hành động cập nhật metadata, nếu ORM/builder chấp nhận các trường ngoài danh sách, dữ liệu bảo mật bị thay đổi. Hậu quả có thể là **leo thang quyền qua owner**, **vượt tenant**, **hạ classification** hoặc thay đổi luồng phê duyệt.
+The user sends `{"title":"Valid","ownerId":"u_attacker","tenantId":"t_blue"}`. Even though policy Permitted updating metadata, if the ORM/builder accepts fields outside the list, security data gets altered. Consequences can include **privilege escalation via ownership**, **cross-tenant bypass**, **classification downgrade**, or altering approval flows.
 
-**Kiểm soát:** input DTO/schema **strict**, reject unknown fields; field write policy tách khỏi generic update; thao tác thay owner/tenant/role/status đặc quyền phải có command/action riêng.
+**Control:** **strict** input DTOs/schemas rejecting unknown fields; separate field write policies from generic updates; operations changing privileged owner/tenant/role/status must have dedicated commands/actions.
 
-### 3.3. Masking chỉ có trên UI hoặc một endpoint
+### 3.3. Masking Only in UI or a Single Endpoint
 
-`GET /reports/r_7` có masking, nhưng `GET /reports`, `POST /exports`, webhook hoặc endpoint admin trả cùng field thô. Một policy field-level chỉ tồn tại ở frontend không bảo vệ tất cả đường sử dụng dữ liệu.
+`GET /reports/r_7` applies masking, while `GET /reports`, `POST /exports`, webhooks, or an admin endpoint return the same field raw. A field-level policy existing only on the frontend fails to protect all data consumption paths.
 
-**Kiểm soát:** chia sẻ định nghĩa field policy, enforcement trong service/serialization/export pipeline, test mọi entry point; tuy nhiên vẫn kiểm tra nghĩa vụ ở điểm trả dữ liệu cụ thể vì mỗi định dạng có cách lộ khác nhau.
+**Control:** share field policy definitions, enforce in services/serialization/export pipelines, and test all entry points; still verify obligations at each specific output point because different formats expose data differently.
 
-### 3.4. GraphQL query lồng nhau
+### 3.4. Nested GraphQL Queries
 
 ```graphql
 query {
@@ -177,27 +177,27 @@ query {
 }
 ```
 
-GraphQL schema có thể cho phép query những field nested mà UI thông thường không chọn. Chỉ authorize root `document` là chưa đủ: resolver/field policies cần kiểm soát `owner.email`, `mfaSettings` và `auditHistory.actorIp`. Schema introspection và query validation **không thay thế** kiểm tra quyền field-level.
+A GraphQL schema may allow querying nested fields that normal UI views do not select. Authorizing only the root `document` is insufficient: resolvers/field policies must govern `owner.email`, `mfaSettings`, and `auditHistory.actorIp`. Schema introspection and query validation **do not replace** field-level authorization.
 
-### 3.5. Side channel qua search, filter, count, sort
+### 3.5. Side Channels via Search, Filter, Count, and Sort
 
-Ẩn `salary` khỏi response nhưng cho phép filter `salary > 100000` sẽ tiết lộ nhóm cá nhân có mức lương cao, nhất là khi kết hợp count/pagination. Tương tự, sort theo `risk_score` hoặc thông báo lỗi “email này đã tồn tại trong tenant X” có thể tiết lộ dữ liệu.
+Hiding `salary` from the response while allowing filters like `salary > 100000` reveals high-earning individuals, especially combined with counts/pagination. Likewise, sorting by `risk_score` or error messages like “this email already exists in tenant X” can disclose data.
 
-**Kiểm soát:** phân quyền `field:filter`, `field:sort`, `field:aggregate` nếu những thao tác này có thể rò thông tin; giới hạn khả năng suy diễn qua count, error, timing và truy vấn tổ hợp theo mô hình đe dọa. Không tuyên bố “đã ẩn field” chỉ vì JSON không có key.
+**Control:** authorize `field:filter`, `field:sort`, `field:aggregate` if those operations can leak information; limit inference via counts, errors, timing, and combinatorial queries according to the threat model. Do not claim a field is “hidden” merely because the key is absent from JSON.
 
-### 3.6. Derived fields và dữ liệu biến đổi
+### 3.6. Derived Fields and Transformed Data
 
-`ageFromDateOfBirth`, `totalCompensation`, `hasOutstandingDebt` hoặc `riskCategory` có thể tiết lộ dữ liệu gốc. Chính sách cần đánh giá **mức nhạy cảm của giá trị suy ra**, không tự cho derived field là public vì không trùng tên field gốc.
+`ageFromDateOfBirth`, `totalCompensation`, `hasOutstandingDebt`, or `riskCategory` can leak underlying data. Policies must assess the **sensitivity of derived values**, never assuming a derived field is public just because its name differs from the source field.
 
-### 3.7. Caching, worker và token ủy nhiệm
+### 3.7. Caching, Workers, and Delegation Tokens
 
-Nếu một cache key không gắn **field projection, subject/tenant, policy revision và context liên quan**, response gồm field nhạy cảm từ user có quyền có thể được trả lại cho user không có quyền. Một worker chạy bằng service account cũng có thể xuất file thô vì không áp field-level nghĩa vụ của user khởi tạo.
+If a cache key omits **field projection, subject/tenant, policy revision, and relevant context**, a response containing sensitive fields from an authorized user may be served to an unauthorized user. A worker running under a service account might also export raw fields because it omits the initiating user's field-level obligations.
 
-**Kiểm soát:** cache response theo projection/authority phù hợp hoặc cache data thô chỉ ở vùng tin cậy rồi **lọc lại lúc xuất**; worker nhận actor/delegation đã xác minh và thực thi field policy; download endpoint kiểm tra lại quyền trên artifact và nội dung phát hành.
+**Control:** cache responses scoped by appropriate projection/authority, or cache raw data only inside a trusted boundary and **re-filter at output**; workers receive verified actor/delegation context and enforce field policies; download endpoints recheck permissions on the artifact and released contents.
 
-## 4. Thiết kế mô hình quyền field-level theo RBAC/ABAC/tenant
+## 4. Designing a Field-Level Permission Model with RBAC/ABAC/Tenant
 
-Một quyết định field-level có thể biểu diễn:
+A field-level decision can be represented as:
 
 ```text
 authorizeField(
@@ -210,39 +210,39 @@ authorizeField(
   }
 )
 -> Permit | Deny | NotApplicable | Indeterminate
-   + obligations nếu Permit
+   + obligations if Permit
 ```
 
-### 4.1. Ví dụ policy matrix
+### 4.1. Example Policy Matrix
 
-| Chủ thể | `title` đọc/ghi | `internalNotes` đọc/ghi | `ownerId` đọc/ghi | `personalEmail` đọc/ghi |
+| Subject | `title` read/write | `internalNotes` read/write | `ownerId` read/write | `personalEmail` read/write |
 | --- | --- | --- | --- | --- |
-| Viewer trong đúng project | Đọc / Không | Không / Không | Đọc metadata / Không | Che / Không |
-| Editor trong đúng project | Đọc / Ghi nếu draft | Không / Không | Đọc metadata / Không | Che / Không |
-| Reviewer được cấp scope | Đọc / Không | Đọc / Ghi theo workflow | Đọc / Không | Che / Không |
-| Owner được ủy quyền | Đọc / Ghi theo rule | Theo classification | Đọc / Chỉ qua transfer flow | Theo policy |
-| Tenant admin | Theo scope | Theo policy, không tự mặc định full read | Đọc / Có thể bị chặn self-transfer | Theo policy và nghĩa vụ |
-| Service export | Theo delegated scope | Không mặc định | Theo thiết kế output | Chỉ dạng masking được phê duyệt |
+| Viewer in right project | Read / No | No / No | Read metadata / No | Masked / No |
+| Editor in right project | Read / Write if draft | No / No | Read metadata / No | Masked / No |
+| Scoped reviewer | Read / No | Read / Write per workflow | Read / No | Masked / No |
+| Delegated owner | Read / Write per rule | Per classification | Read / Only via transfer flow | Per policy |
+| Tenant admin | Per scope | Per policy, not full read by default | Read / Self-transfer may be blocked | Per policy and obligations |
+| Export service | Per delegated scope | Not by default | Per output design | Only approved masked form |
 
-Các quyết định minh họa không phải quy tắc có tính phổ quát. Một tenant admin cũng có thể **không được** đọc trường chứa dữ liệu cá nhân nhạy cảm nếu vai trò quản trị chỉ phục vụ cấu hình tenant.
+Illustrative decisions are not universal rules. A tenant admin may also **be barred** from reading sensitive PII fields if the admin role is strictly for tenant configuration.
 
-### 4.2. Thứ tự áp dụng bảo vệ
+### 4.2. Order of Applying Protections
 
-Một phương pháp dễ review:
+An easy-to-review sequence:
 
-1. Xác minh subject và tenant/identity context.
-2. Resolve resource thực, owner, classification và trạng thái từ nguồn đáng tin.
-3. Kiểm tra **object-level action**.
-4. Xác định danh sách field được yêu cầu/đề xuất thay đổi.
-5. Với **mỗi field**, kiểm tra quyền field action + ABAC conditions; áp hard guardrail tenant, classification và policy denial.
-6. Kiểm tra obligations: masking, MFA/step-up, approval, audit.
-7. Chỉ trả những field hợp lệ hoặc commit những thay đổi đã được phép.
+1. Verify subject and tenant/identity context.
+2. Resolve the real resource, owner, classification, and state from trusted sources.
+3. Check the **object-level action**.
+4. Determine the list of requested/proposed fields to read or change.
+5. For **each field**, check field action permissions + ABAC conditions; apply hard guardrails for tenant, classification, and policy denials.
+6. Check obligations: masking, MFA/step-up, approval, audit.
+7. Return only valid fields or commit only authorized changes.
 
-Một `Permit` của RBAC cho `document:read` không được vượt `Deny` bắt buộc trên `salary` hay guardrail tenant. Với lỗi PDP hoặc thiếu classification, không được “coi là field public”. **Explicit Permit only**.
+An RBAC `Permit` for `document:read` must never override a mandatory `Deny` on `salary` or a tenant guardrail. On PDP errors or missing classification, never “assume the field is public”. **Explicit Permit only**.
 
-### 4.3. Field-level write có thể phụ thuộc giá trị cũ và mới
+### 4.3. Field-Level Writes Can Depend on Old and New Values
 
-Ví dụ chỉ `security_reviewer` được **hạ** classification từ `restricted` sang `internal` sau approval; nhưng editor thường có thể **nâng** classification từ `internal` lên `restricted`. Vì vậy chỉ kiểm tra “có quyền write field classification” có thể quá rộng. Policy cần xét:
+For example, only `security_reviewer` may **downgrade** classification from `restricted` to `internal` after approval; yet a normal editor may **upgrade** classification from `internal` to `restricted`. Checking only “has write permission on the classification field” would be too broad. Policy must evaluate:
 
 ```text
 resource.classification_before = "restricted"
@@ -252,27 +252,27 @@ action                        = "document:declassify"
 => Deny
 ```
 
-Tương tự, owner transfer, thay `approvedBy`, `legalHold`, `paymentAccount` hoặc `role` thường cần **action riêng** và kiểm tra state transition; không chỉ nhìn field name.
+Similarly, owner transfers or modifying `approvedBy`, `legalHold`, `paymentAccount`, or `role` typically require **dedicated actions** and state-transition checks rather than looking solely at the field name.
 
-## 5. API đọc: Chỉ trả projection đã được cấp quyền
+## 5. Read APIs: Returning Only Authorized Projections
 
-Ví dụ hợp đồng đọc tài liệu:
+Example document read contract:
 
 ```http
 GET /documents/doc_17?fields=id,title,ownerId,internalNotes
 Authorization: Bearer <access-token>
 ```
 
-Server không thể tin việc client chỉ chọn các field được phép. Có thể dùng một trong hai hợp đồng:
+The server cannot trust the client to pick only permitted fields. Use one of two contracts:
 
-- **Strict explicit selection:** Nếu client yêu cầu một field không có quyền, trả `403` (hoặc lỗi phù hợp để tránh tiết lộ resource) và không trả bất kỳ field nào. Cách này dễ test với dữ liệu nhạy cảm.
-- **Server-defined filtered projection:** Trả subset được cấp quyền theo schema và quy tắc sản phẩm, không đưa field bị cấm vào output. Cần quy định rõ sự khác nhau giữa **không có quyền**, **null thật** và **field không tồn tại**; không để thông tin nhạy cảm lộ qua metadata/error.
+- **Strict explicit selection:** If the client requests any unauthorized field, return `403` (or an error avoiding resource disclosure) and return no fields at all. This makes sensitive-data testing straightforward.
+- **Server-defined filtered projection:** Return the authorized subset per schema and product rules, omitting forbidden fields from output. Clearly define the distinction between **unauthorized**, **true null**, and **non-existent field**; do not leak sensitive info via metadata/errors.
 
-Với cả hai cách, **projection phải được xây ở server dựa trên chính sách**. Một response có field được masking (ví dụ `a***@example.test`) vẫn là một quyết định cho phép phát hành dữ liệu đã biến đổi, không phải mặc định công khai.
+In both approaches, **projections must be constructed on the server based on policy**. A response containing a masked field (e.g., `a***@example.test`) is still a decision to release transformed data, not public by default.
 
-### 5.1. Ví dụ TypeScript: Projection cho field read
+### 5.1. TypeScript Example: Field-Read Projection
 
-Mã dưới đây là **pseudocode** dùng tên kiểu/hàm minh họa. Các đối tượng `documentStore`, `authorization` và `fieldRegistry` cần được hiện thực theo hệ thống thực.
+The code below is **pseudocode** using illustrative type/function names. Objects `documentStore`, `authorization`, and `fieldRegistry` must be implemented for the real system.
 
 ```ts
 type DocumentViewField = "id" | "title" | "ownerId" | "personalEmail";
@@ -322,35 +322,35 @@ async function getDocumentProjection(
 }
 ```
 
-**Những điều bắt buộc khi triển khai:**
+**Mandatory implementation details:**
 
-- `parseStrictReadSelection` chỉ cho tên field trong registry; reject nested/unknown field không hỗ trợ, duplicate hay payload quá lớn. Field được thêm vào DB **không** tự xuất hiện trong output.
-- `findInAuthorizedTenant` dùng tenant đã xác minh; việc nạp dữ liệu có thể cần tối ưu projection để hạn chế giữ field nhạy cảm trong memory.
-- `evaluateField` cần ràng buộc decision với đúng resource, tenant, action, field, revision và context; không tin response không đúng schema.
-- `maskEmail` minh họa nghĩa vụ biến đổi; với trường nhạy cảm hơn, có thể phải **omit hoàn toàn**. Masking cần được test trên dữ liệu cạnh biên (null, Unicode, nhiều định dạng, array).
-- Không ghi toàn bộ `doc` hoặc `result` vào log nếu chúng chứa PII; audit giữ metadata quyết định và trạng thái thực thi theo policy.
-- Ví dụ dùng strict selection. Nếu sản phẩm chọn filtered projection, cần chính sách trả subset được thiết kế rõ; không lặng lẽ nuốt lỗi PDP thành một `Permit`.
+- `parseStrictReadSelection` allows only registered field names; rejects unsupported nested/unknown fields, duplicates, or oversized payloads. Newly added DB columns **never** appear automatically in output.
+- `findInAuthorizedTenant` uses the verified tenant; data loading may need projection optimization to limit holding sensitive fields in memory.
+- `evaluateField` must bind the decision to the exact resource, tenant, action, field, revision, and context; reject malformed schema responses.
+- `maskEmail` illustrates a transformation obligation; for more sensitive fields, **complete omission** may be required. Masking must be tested on edge-case inputs (null, Unicode, varied formats, arrays).
+- Do not log the entire `doc` or `result` if they contain PII; audit keeps decision metadata and enforcement outcome per policy.
+- The example uses strict selection. If a product chooses filtered projection, the subset-returning policy must be explicitly designed; never silently swallow a PDP error into a `Permit`.
 
-### 5.2. Áp dụng với list, search và export
+### 5.2. Applying to List, Search, and Export
 
-Với `GET /documents`, cần kiểm tra quyền **từng object** hoặc dùng query được chứng minh tương đương với policy; sau đó áp field projection cho mỗi item. Không lấy 100 object thô rồi gửi cho client với hy vọng UI chỉ render `title`.
+For `GET /documents`, check **each object** or use a query proven equivalent to the policy; then apply field projection per item. Never fetch 100 raw objects and send them to the client hoping the UI renders only `title`.
 
-Với export CSV/PDF:
+For CSV/PDF exports:
 
-1. Xác minh actor, tenant và quyền `report:export`.
-2. Kiểm tra từng record và từng column/field được xuất.
-3. Áp masking/aggregation phù hợp trước khi tạo artifact có thể tải.
-4. Không lưu artifact thô không kiểm soát rồi chỉ mask ở trang download.
-5. Kiểm tra riêng quyền **tải artifact** và thời hạn hiệu lực, scope và chủ thể được nhận.
-6. Lưu audit job, số item/field được xử lý và kết quả; không ghi dữ liệu thô vào log.
+1. Verify actor, tenant, and `report:export` permission.
+2. Check each record and each exported column/field.
+3. Apply appropriate masking/aggregation before creating the downloadable artifact.
+4. Never store uncontrolled raw artifacts and mask only at the download page.
+5. Separately check permission to **download the artifact** along with validity period, scope, and authorized recipient.
+6. Audit the job, item/field counts processed, and outcome; never log raw data.
 
-Đừng quên webhook, email notification, audit dashboard và error/debug response: chúng cũng là **đường xuất dữ liệu**.
+Do not forget webhooks, email notifications, audit dashboards, and error/debug responses: they are also **data egress paths**.
 
-## 6. API ghi: Chặn mass assignment và đánh giá từng trường thay đổi
+## 6. Write APIs: Blocking Mass Assignment and Evaluating Each Changed Field
 
-Một quy trình cập nhật an toàn không bắt đầu bằng `repository.update(id, req.body)`. Nó bắt đầu bằng **parse command đúng action** rồi kiểm tra quyền đối với **tập thay đổi được đề xuất**.
+A secure update workflow never starts with `repository.update(id, req.body)`. It starts by **parsing the right action command** and checking permissions on the **proposed set of changes**.
 
-### 6.1. Phân biệt ba lệnh có mức quyền khác nhau
+### 6.1. Distinguishing Three Commands with Different Privilege Levels
 
 ```text
 PATCH /documents/doc_17/metadata
@@ -366,9 +366,9 @@ POST /documents/doc_17/declassify
   required approval / audit = policy dependent
 ```
 
-Đây chỉ là ví dụ thiết kế API. Có thể dùng một endpoint chung với command type nhưng phải xác minh **action của từng command/field**, không cho generic update mở rộng quyền thông qua payload.
+These are API design examples only. A unified endpoint with a command type may be used, provided it verifies the **action for each command/field**, disallowing generic updates from expanding privileges via payload.
 
-### 6.2. Ví dụ TypeScript: Strict patch và kiểm tra trước commit
+### 6.2. TypeScript Example: Strict Patch and Pre-Commit Check
 
 ```ts
 type MetadataPatch = {
@@ -382,8 +382,8 @@ async function updateDocumentMetadata(
   documentId: string,
   rawBody: unknown
 ): Promise<void> {
-  // Reject unknown fields, nested objects, non-string title và key nguy hiểm.
-  // Chỉ nhận title/description; ownerId/tenantId/classification không hợp lệ.
+  // Reject unknown fields, nested objects, non-string title, and dangerous keys.
+  // Accept only title/description; ownerId/tenantId/classification are invalid.
   const patch: MetadataPatch = parseStrictMetadataPatch(rawBody);
   const requestedFields = Object.keys(patch) as EditableField[];
   if (requestedFields.length === 0) throw new BadRequest("Empty patch");
@@ -401,7 +401,7 @@ async function updateDocumentMetadata(
   });
   if (objectDecision.effect !== "Permit") throw new Forbidden();
 
-  // Field write là decision riêng; giá trị null cũng là thay đổi.
+  // Field write is a separate decision; setting null is still a change.
   for (const field of requestedFields) {
     const fieldDecision = await authorization.evaluateField({
       subject: principal,
@@ -438,43 +438,43 @@ async function updateDocumentMetadata(
 }
 ```
 
-**Giới hạn và lưu ý:**
+**Limitations and notes:**
 
-1. `parseStrictMetadataPatch` phải là **runtime schema validation** (unknown keys = lỗi). Kiểu TypeScript không chặn client gửi field ngoài cấu trúc. Cần kiểm tra payload JSON trùng key và dạng canonical nếu parser/proxy khác cách diễn giải.
-2. `Object.keys(patch)` ở đây chỉ an toàn vì parser strict đã loại unknown/prototype keys và chuẩn hóa input. Với JSON Patch/JSON Merge Patch phải áp luật tương ứng, không tái dùng parser này.
-3. Điều kiện `fieldDecision.effect === "Permit"` chỉ là điều kiện cần; cần validate integrity, policy revision, obligations và phiên theo mô hình đã chọn.
-4. `authzConsistency.requireStillValid` là hợp đồng triển khai cụ thể. Lock trên document **không tự bảo vệ** role/tenant membership/policy nằm ở store khác. Nếu có yêu cầu revoke tức thì, cần cơ chế revision/epoch hoặc transaction/coordination tương ứng.
-5. `updateOnlyAllowedFields` phải có whitelist ở repository và không dùng spread toàn bộ payload vào model. Nếu update đồng thời có nhiều field, xử lý tính nguyên tử theo hợp đồng: không được commit một phần trái mong đợi.
-6. Action `document:update_metadata` không cho chuyển owner, tenant hay classification. Với các action đó, phải kiểm tra giá trị cũ/mới, target identity, separation of duties và approval riêng.
-7. Thao tác logging/audit bắt buộc phải được bảo đảm phù hợp với transaction hoặc outbox. Không tuyên bố event đã tới SIEM chỉ vì outbox vừa commit.
+1. `parseStrictMetadataPatch` must perform **runtime schema validation** (unknown keys = error). TypeScript types do not stop clients from sending extra fields. Check for duplicate JSON keys and canonical form if parsers/proxies interpret payloads differently.
+2. `Object.keys(patch)` is safe here only because the strict parser removed unknown/prototype keys and normalized input. For JSON Patch / JSON Merge Patch, apply corresponding rules rather than reusing this parser.
+3. `fieldDecision.effect === "Permit"` is only a necessary condition; validate integrity, policy revision, obligations, and session per the chosen model.
+4. `authzConsistency.requireStillValid` is a concrete implementation contract. A lock on the document **does not by itself protect** roles/tenant memberships/policies residing in another store. If immediate revocation is required, use corresponding revision/epoch or transaction/coordination mechanisms.
+5. `updateOnlyAllowedFields` must maintain a repository whitelist and never spread the whole payload into a model. When updating multiple fields concurrently, handle atomicity per contract: never commit an unexpected partial update.
+6. `document:update_metadata` does not allow changing owner, tenant, or classification. For those actions, evaluate old/new values, target identity, separation of duties, and dedicated approvals.
+7. Mandatory logging/auditing must align with transactions or an outbox. Never claim an event reached the SIEM merely because the outbox committed.
 
-### 6.3. PUT, PATCH, null và omitted có nghĩa khác nhau
+### 6.3. PUT, PATCH, Null, and Omitted Have Different Meanings
 
-Một loạt lỗi xuất hiện khi chương trình không phân biệt:
+A range of bugs arise when programs fail to distinguish:
 
-| Payload | Ý nghĩa có thể có | Cần xem xét |
+| Payload | Possible Meaning | What to Consider |
 | --- | --- | --- |
-| Không có `description` | Không thay đổi (theo JSON merge/command contract) | Không tự xóa description |
-| `"description": null` | Xóa giá trị (nếu schema cho phép) | Vẫn cần quyền write field |
-| `"description": ""` | Đặt chuỗi rỗng | Validate nghiệp vụ |
-| `"ownerId": null` | Có thể xóa owner hoặc thay ownership | Không thuộc metadata update |
-| `"members": []` | Có thể xóa toàn bộ thành viên | Action quản lý thành viên riêng |
-| JSON Patch `remove /classification` | Xóa field bảo mật | Reject ngoài action đặc quyền |
+| `description` omitted | No change (per JSON merge/command contract) | Do not silently clear description |
+| `"description": null` | Clear value (if schema allows) | Still requires field write permission |
+| `"description": ""` | Set empty string | Business validation |
+| `"ownerId": null` | Could clear owner or alter ownership | Does not belong in metadata update |
+| `"members": []` | Could remove all members | Dedicated member-management action |
+| JSON Patch `remove /classification` | Delete security field | Reject outside privileged action |
 
-Với `PUT` thay toàn bộ object, phải định nghĩa cách xử lý field mà caller **không được đọc hoặc ghi**: không thể lấy payload thiếu field bảo mật rồi ghi đè chúng thành null; có thể dùng command API tách biệt hoặc merge trên server giữ nguyên field không được ủy quyền. Khi áp JSON Patch, phải chuẩn hóa và kiểm tra từng path `add/remove/replace/move/copy/test`, cả **nguồn lẫn đích** của `move/copy`.
+With `PUT` replacing the entire object, define how fields the caller **cannot read or write** are handled: never take a payload missing security fields and overwrite them with null; use separate command APIs or server-side merging preserving unauthorized fields. When applying JSON Patch, normalize and check every `add/remove/replace/move/copy/test` path—both **source and destination** of `move/copy`.
 
-### 6.4. Bulk update và nested array
+### 6.4. Bulk Updates and Nested Arrays
 
-Ví dụ `PATCH /users/bulk` thay email cho 100 người. Một `Permit` cho user đầu tiên **không** áp cho 99 user còn lại. Tương tự, cập nhật `contacts[3].email` cần xác minh phần tử thực, owner/tenant của contact, field action và invariant sau thay đổi; không chỉ tìm string `"email"` trong key.
+For example, `PATCH /users/bulk` changes emails for 100 people. A `Permit` for the first user **does not** apply to the remaining 99. Similarly, updating `contacts[3].email` requires verifying the actual element, the contact's owner/tenant, the field action, and post-change invariants—not just searching for `"email"` in keys.
 
-Chọn rõ semantics:
+Choose explicit semantics:
 
-- **All-or-nothing:** validate và authorize tất cả rồi mới commit (trong transaction hoặc workflow đảm bảo tương đương).
-- **Partial:** mỗi item có kết quả riêng, không để lộ dữ liệu của item không được phép; audit chính xác các item đã thay đổi.
+- **All-or-nothing:** validate and authorize everything before committing (within a transaction or equivalent workflow).
+- **Partial:** each item gets its own outcome without exposing data from unauthorized items; accurately audit changed items.
 
-## 7. Chặn các đường bypass ngoài endpoint thông thường
+## 7. Blocking Bypass Paths Outside Normal Endpoints
 
-Một lần kiểm tra field-level chỉ ở controller sẽ không bảo vệ hệ thống nếu đường khác vẫn đọc/ghi object trực tiếp.
+A field-level check in the controller alone will not protect the system if other paths still read/write objects directly.
 
 ```mermaid
 flowchart LR
@@ -488,19 +488,19 @@ flowchart LR
     REPO --> EXPORT[JSON / CSV / Webhook / Download]
 ```
 
-### 7.1. API, GraphQL, SDK và admin console
+### 7.1. API, GraphQL, SDK, and Admin Console
 
 - **REST:** detail, list, search, patch, update, export, admin/debug endpoints.
-- **GraphQL:** nested resolver, alias, fragment, field arguments, mutations, introspection không làm thay đổi quyền.
-- **RPC/service-to-service:** service caller có identity riêng nhưng không tự nhận quyền xem field của user cuối.
-- **Admin/support:** có thể cần truy cập có giám sát cho một số field, không được ngầm bypass tenant và masking.
-- **SDK:** dùng cùng API nghĩa là phải chịu cùng server policy; không kiểm soát bằng việc ẩn phương thức trong client SDK.
+- **GraphQL:** nested resolvers, aliases, fragments, field arguments, mutations, introspection do not alter permissions.
+- **RPC/service-to-service:** service callers have their own identities and do not automatically inherit end-user field permissions.
+- **Admin/support:** may need supervised access to certain fields, without implicitly bypassing tenants and masking.
+- **SDK:** calling the same API means obeying the same server policy; never rely on hiding methods in a client SDK.
 
-### 7.2. Background jobs, notification và export
+### 7.2. Background Jobs, Notifications, and Exports
 
-Worker nhận job chứa `actorId`, `tenantId`, `fieldNames`, danh sách object; các giá trị này phải được lấy từ **bản ghi job đáng tin hoặc grant đã ký/được xác minh**, không từ message tự khai. Khi thực thi phải tuân thủ policy được giao và cam kết nhất quán/revoke.
+Workers receive jobs with `actorId`, `tenantId`, `fieldNames`, and object lists; these values must come from **trusted job records or signed/verified grants**, not self-declared messages. Execution must enforce assigned policies and consistency/revocation commitments.
 
-Email notification/webhook có thể lộ field gián tiếp:
+Email notifications/webhooks can leak fields indirectly:
 
 ```json
 {
@@ -513,86 +513,86 @@ Email notification/webhook có thể lộ field gián tiếp:
 }
 ```
 
-Nếu recipient không được xem hai field trên, event payload là đường rò rỉ. Cần có **outbound event schema** và projection/masking theo người nhận hoặc theo loại tích hợp, không gửi nguyên row đã thay đổi.
+If the recipient is not allowed to see those two fields, the event payload is a leak path. Define **outbound event schemas** and per-recipient or per-integration projection/masking instead of emitting raw modified rows.
 
-### 7.3. Dữ liệu log, analytics và cache
+### 7.3. Logs, Analytics, and Caches
 
-Không ghi raw `req.body` hoặc `doc` vào application logs để debug vì có thể bao gồm field mà người đọc log không được xem. Analytics/tracing có thể trở thành bản sao thứ hai của dữ liệu nhạy cảm. Hãy phân quyền pipeline, hạn chế payload/attributes và kiểm tra retention.
+Do not log raw `req.body` or `doc` into application logs for debugging, as they may contain fields log readers cannot view. Analytics/tracing can become a secondary copy of sensitive data. Restrict pipeline access, minimize payloads/attributes, and verify retention.
 
-CDN cache hoặc shared response cache phải không phục vụ projection của admin cho viewer. Cache key và scope có thể bao gồm subject/tenant, field selection, policy/attribute revisions, masking mode hoặc áp lọc sau cache trong một boundary tin cậy đã được chứng minh an toàn.
+CDN caches or shared response caches must never serve an admin's projection to a viewer. Cache keys and scopes can include subject/tenant, field selection, policy/attribute revisions, and masking mode, or perform post-cache filtering inside a proven-safe trust boundary.
 
-## 8. Field-level, multi-tenant và ABAC: Những bất biến không được bỏ
+## 8. Field-Level, Multi-Tenant, and ABAC: Non-Negotiable Invariants
 
-Trước khi field policy chạy, **resource phải thuộc phạm vi user được xem**, trừ delegation hợp lệ. Không có quyền chéo tenant chỉ vì field được đánh dấu `public` trong một object chưa public.
+Before field policy runs, **the resource must be within the user's allowed scope**, barring valid delegation. There is no cross-tenant access just because a field is marked `public` inside a non-public object.
 
-**Bất biến gợi ý:**
+**Suggested invariants:**
 
-1. **Object first:** `Deny` ở object-level thì mọi field action phải bị chặn.
-2. **Tenant isolation:** role ở tenant A không cấp read/write cho field của object tenant B.
-3. **No implicit fields:** field mới/unknown không tự đọc/ghi được.
-4. **No read→write escalation:** quyền đọc field không cho quyền sửa field.
-5. **No metadata bypass:** generic patch không đổi tenant/owner/ACL/classification/approval.
-6. **No downgrade without authority:** chuyển dữ liệu từ `restricted` sang `public` cần action và approval riêng khi policy yêu cầu.
-7. **Mandatory obligations:** masking/step-up/audit bắt buộc không được bỏ qua trên mọi đường xuất/ghi.
-8. **Fail closed:** `Deny`, final `NotApplicable`, `Indeterminate`, lỗi PDP/PIP hoặc missing facts không tạo `Permit`.
-9. **Version integrity:** không dùng projection/`ALLOW` cache stale vượt cam kết policy/revoke.
-10. **No hidden side-channel:** filter/sort/count/derived field không được làm lộ field ngoài quyền theo threat model.
-11. **Field change atomicity:** field được phép không trở thành cơ hội commit thêm field trái quyền trong cùng request.
-12. **Audit truthfulness:** log phân biệt field quyết định, masking, rejected attempt và side effect thực.
+1. **Object first:** an object-level `Deny` blocks all field actions.
+2. **Tenant isolation:** a role in tenant A grants neither read nor write on fields of tenant B objects.
+3. **No implicit fields:** new/unknown fields are not readable/writable automatically.
+4. **No read→write escalation:** field read permission does not grant field write permission.
+5. **No metadata bypass:** generic patch cannot modify tenant/owner/ACL/classification/approval.
+6. **No downgrade without authority:** moving data from `restricted` to `public` requires a separate action and approval when policy demands it.
+7. **Mandatory obligations:** mandatory masking/step-up/audit cannot be skipped on any egress/write path.
+8. **Fail closed:** `Deny`, final `NotApplicable`, `Indeterminate`, PDP/PIP failures, or missing facts never produce `Permit`.
+9. **Version integrity:** never serve stale cached projections/`ALLOW`s beyond policy/revocation commitments.
+10. **No hidden side-channels:** filter/sort/count/derived fields must not disclose unauthorized fields per threat model.
+11. **Field change atomicity:** authorized fields must not serve as a vehicle to commit unauthorized fields in the same request.
+12. **Audit truthfulness:** logs distinguish field decisions, masking, rejected attempts, and actual side effects.
 
-### 8.1. Không để thay đổi dữ kiện sau khi check làm mất quyền
+### 8.1. Do Not Let Fact Changes After Checking Bypass Permissions
 
-Ví dụ:
+Example:
 
 ```text
-T0: resource.classification=internal -> editor được sửa title.
-T1: security reviewer nâng classification=restricted.
-T2: editor dùng Permit cũ để ghi title sau khi chính sách cấm sửa.
+T0: resource.classification=internal -> editor allowed to edit title.
+T1: security reviewer upgrades classification=restricted.
+T2: editor uses old Permit to write title after policy forbids edits.
 ```
 
-Nếu business yêu cầu quyết định theo trạng thái mới, phải kiểm tra version/điều kiện lúc commit và đánh giá lại khi stale. Tương tự, subject có thể bị revoke role sau khi PDP trả `Permit`; cần cơ chế consistency đã định, không giả định lock resource giải quyết mọi thay đổi quyền.
+If business rules require decisions against current state, verify version/conditions at commit time and re-evaluate when stale. Likewise, a subject's role may be revoked after the PDP returns `Permit`; a defined consistency mechanism is needed rather than assuming a resource lock addresses all permission changes.
 
-### 8.2. Trường mã hóa không thay thế phân quyền
+### 8.2. Encrypted Fields Do Not Replace Authorization
 
-Mã hóa dữ liệu giúp bảo vệ khi storage bị truy cập trái phép; nhưng một service có khóa giải mã vẫn có thể trả plaintext cho client không có quyền nếu thiếu field-level PEP. Phân quyền truy cập key và chính sách decrypt có thể là tầng kiểm soát bổ sung, **không tự thay thế** phân quyền ở API nghiệp vụ.
+Data encryption protects storage against unauthorized access; however, a service holding the decryption key can still return plaintext to an unauthorized client without a field-level PEP. Key access permissions and decrypt policies can be an additional control layer, **never automatically replacing** business API authorization.
 
-## 9. Ma trận kiểm thử field-level trước production
+## 9. Pre-Production Field-Level Test Matrix
 
-Test phải xác nhận **response, trạng thái DB, file/export và side effect**, không chỉ HTTP status.
+Tests must verify **responses, DB state, files/exports, and side effects**, not only HTTP status.
 
-| ID | Kịch bản | Kỳ vọng |
+| ID | Scenario | Expected |
 | --- | --- | --- |
-| F01 | Viewer đọc `title` của document cùng project | Chỉ trả field được phép |
-| F02 | Viewer yêu cầu `internalNotes` | Không lộ field/value dù qua query param hoặc GraphQL |
-| F03 | Viewer nhận response document có `personalEmail` | Che/omit đúng policy, không trả raw |
-| F04 | Editor đổi `title` của document draft | Thành công nếu object và field đều Permit |
-| F05 | Editor gửi `title` cùng `ownerId` trong PATCH | Reject hoặc không commit bất kỳ field cấm theo hợp đồng |
-| F06 | Editor gửi `tenantId`/`classification` ở nested object | Reject, tenant/classification không đổi |
-| F07 | User dùng role `t_red` đọc field object `t_blue` | Không rò dữ liệu chéo tenant |
-| F08 | Editor p_alpha sửa field của document p_beta | Không commit, DB nguyên trạng |
-| F09 | Unknown field mới xuất hiện trong entity | Không được serialize/gán qua generic update |
-| F10 | `description` missing so với `null` trong patch | Đúng semantics, null vẫn phải có quyền write |
-| F11 | JSON Patch `move/copy/remove` trên field cấm | Reject cả source/destination nguy hiểm |
-| F12 | GraphQL nested `owner.email`, `auditHistory.actorIp` | Resolver áp policy; không lộ qua alias/fragment |
-| F13 | Search filter/sort/count theo field bị cấm | Chặn hoặc áp điều kiện chống suy diễn theo policy |
-| F14 | Export trộn 9 report được đọc và 1 report trái quyền | Không xuất item/field cấm |
-| F15 | Worker/export dùng service credential rộng | Vẫn tuân actor, tenant, delegated scope và masking |
-| F16 | Cache chứa projection của admin, viewer đọc lại | Không lộ field do sai key hoặc stale authority |
-| F17 | PDP/attribute provider timeout | Không trả raw/không commit field trái quyền |
-| F18 | Policy Permit nhưng handler masking/audit lỗi | Không công bố dữ liệu thô / không commit nếu bắt buộc |
-| F19 | Classification/role thay đổi giữa check và commit | Không dùng Permit cũ trái consistency contract |
-| F20 | PATCH nhiều field, một field Deny | Tuân hợp đồng all-or-nothing/partial, không có cập nhật trái phép |
-| F21 | Webhook và notification có field nhạy cảm | Recipient không nhận field ngoài quyền |
-| F22 | Role có quyền read field nhưng không write field | Không ghi qua PUT/PATCH/GraphQL/batch |
-| F23 | Admin/support xem field tenant khác | Không mặc định vượt tenant; cần scope/approval riêng |
-| F24 | Error/debug/tracing khi truy cập field cấm | Không đưa giá trị field vào response hoặc log không được phép |
+| F01 | Viewer reads `title` of document in same project | Returns only allowed fields |
+| F02 | Viewer requests `internalNotes` | Field/value not leaked via query params or GraphQL |
+| F03 | Viewer receives document response containing `personalEmail` | Masked/omitted per policy, never raw |
+| F04 | Editor updates `title` of draft document | Succeeds if both object and field Permit |
+| F05 | Editor sends `title` alongside `ownerId` in PATCH | Rejected or no forbidden fields committed per contract |
+| F06 | Editor sends `tenantId`/`classification` in nested object | Rejected, tenant/classification unchanged |
+| F07 | User uses `t_red` role to read field of `t_blue` object | No cross-tenant data leaked |
+| F08 | Editor p_alpha edits field of p_beta document | Not committed, DB unchanged |
+| F09 | New unknown field appears in entity | Neither serialized nor assigned via generic update |
+| F10 | Missing `description` vs. `null` in patch | Proper semantics; null still requires write permission |
+| F11 | JSON Patch `move/copy/remove` on forbidden field | Rejects both dangerous sources and destinations |
+| F12 | GraphQL nested `owner.email`, `auditHistory.actorIp` | Resolvers apply policy; no leak via aliases/fragments |
+| F13 | Search filter/sort/count on forbidden field | Blocked or constrained against inference per policy |
+| F14 | Export mixes 9 readable reports and 1 unauthorized report | Forbidden items/fields omitted from export |
+| F15 | Worker/export uses broad service credential | Still obeys actor, tenant, delegated scope, and masking |
+| F16 | Cache contains admin projection, viewer reads again | No field leak from wrong key or stale authority |
+| F17 | PDP/attribute provider timeout | No raw data returned / no unauthorized fields committed |
+| F18 | Policy Permits yet masking/audit handler fails | No raw data released / no commit if mandatory |
+| F19 | Classification/role changes between check and commit | Old Permit unusable against consistency contract |
+| F20 | Multi-field PATCH where one field is Denied | Honors all-or-nothing/partial contract, no unauthorized updates |
+| F21 | Webhooks and notifications containing sensitive fields | Recipients receive no out-of-scope fields |
+| F22 | Role has field read permission but not field write | Cannot write via PUT/PATCH/GraphQL/batch |
+| F23 | Admin/support views another tenant's fields | Cannot cross tenant by default; requires dedicated scope/approval |
+| F24 | Error/debug/tracing when accessing forbidden field | Field value never enters responses or unauthorized logs |
 
-### 9.1. Ví dụ test TypeScript: Read không được lộ field cấm
+### 9.1. TypeScript Test Example: Reads Must Not Leak Forbidden Fields
 
-Các helper trong ví dụ là **pseudocode kiểm thử**, cần thay bằng fixture và API của dự án:
+Helpers in the example are **testing pseudocode**, to be replaced with project fixtures and APIs:
 
 ```ts
-test("viewer không nhận internalNotes qua detail API", async () => {
+test("viewer does not receive internalNotes via detail API", async () => {
   const { viewer, document, api } =
     await fixtures.documentWithInternalNotes();
 
@@ -600,12 +600,12 @@ test("viewer không nhận internalNotes qua detail API", async () => {
     fields: ["id", "title", "internalNotes"]
   });
 
-  // Ví dụ contract strict selection: field không có quyền => 403.
+  // Strict selection contract example: unauthorized field => 403.
   expect(res.status).toBe(403);
   expect(JSON.stringify(res.body)).not.toContain(document.internalNotes);
 });
 
-test("editor patch title kèm ownerId không thay owner", async () => {
+test("editor patching title alongside ownerId does not change owner", async () => {
   const { editor, document, api, db } =
     await fixtures.editorWithDraftDocument();
   const before = await db.documents.get(document.id);
@@ -615,11 +615,11 @@ test("editor patch title kèm ownerId không thay owner", async () => {
     ownerId: editor.id
   });
 
-  expect(res.status).toBe(400); // Strict schema reject unknown field.
+  expect(res.status).toBe(400); // Strict schema rejects unknown field.
   expect(await db.documents.get(document.id)).toEqual(before);
 });
 
-test("nested field bị cấm không xuất trong GraphQL", async () => {
+test("forbidden nested field does not appear in GraphQL", async () => {
   const { viewer, document, graphql } =
     await fixtures.documentWithPrivateOwner();
   const res = await graphql.execute(viewer, {
@@ -632,12 +632,12 @@ test("nested field bị cấm không xuất trong GraphQL", async () => {
 });
 ```
 
-Kỳ vọng API cụ thể (`403`, `404`, loại bỏ field hoặc GraphQL error/null) tùy **contract được phê duyệt**. Bất biến là không lộ giá trị, không tạo side effect trái quyền và không dùng lỗi đánh giá làm `Permit`.
+Exact API expectations (`403`, `404`, stripping fields, or GraphQL error/null) depend on the **approved contract**. The invariant is no value disclosure, no unauthorized side effects, and never treating an evaluation error as `Permit`.
 
-### 9.2. Kiểm thử masking, export và thay đổi phân quyền
+### 9.2. Testing Masking, Exports, and Permission Changes
 
 ```ts
-test("export restricted phải mask email", async () => {
+test("restricted export must mask email", async () => {
   const { analyst, report, exports } =
     await fixtures.restrictedReportAndAnalyst();
   const job = await exports.request(analyst, [report.id], {
@@ -650,7 +650,7 @@ test("export restricted phải mask email", async () => {
   expect(await exports.auditHasMaskingOutcome(job.id)).toBe(true);
 });
 
-test("tăng classification làm Permit cũ không còn hợp lệ", async () => {
+test("raising classification invalidates prior Permit", async () => {
   const { editor, document, api, db } =
     await fixtures.concurrentClassificationChange();
   const oldRevision = document.authzRevision;
@@ -664,24 +664,24 @@ test("tăng classification làm Permit cũ không còn hợp lệ", async () => 
 });
 ```
 
-Trong production, test cần xác minh trường hợp tenant/project khác, role revoked, cache stale, payload lồng nhau, worker/notification và policy version drift. **Snapshot unit test** trên JSON DTO không đủ nếu các đường export và data pipeline vẫn truy cập dữ liệu thô.
+In production, tests must verify different tenants/projects, revoked roles, stale caches, nested payloads, workers/notifications, and policy version drift. **Unit snapshot tests** on JSON DTOs are insufficient if export paths and data pipelines still read raw data.
 
-### 9.3. Property-based và mutation testing
+### 9.3. Property-Based and Mutation Testing
 
-Để kiểm tra mọi đường thay đổi field:
+To check all field modification paths:
 
-- Sinh các payload chứa unknown field, key lồng sâu, array index, `null`, empty string, Unicode, duplicate key, JSON Pointer escape và những key nguy hiểm; kỳ vọng parser/PEP từ chối theo contract.
-- Với mỗi subject có role/scope cố định, đổi resource sang tenant/project khác và khẳng định không `Permit` nếu không có delegation.
-- Hoán đổi một field được phép thành field không được phép trong selection/patch và xác nhận không có dữ liệu/side effect.
-- Thêm một field mới vào entity mẫu mà không thêm vào projection registry; xác nhận nó không xuất hiện trong bất kỳ response/export.
-- Thử thay đổi field classification từ restricted xuống public và kiểm tra action/approval riêng.
-- Tiêm lỗi PDP, masking handler, audit store, exporter và cache; xác nhận không trả raw hoặc ghi dữ liệu trái quyền.
+- Generate payloads with unknown fields, deeply nested keys, array indices, `null`, empty strings, Unicode, duplicate keys, JSON Pointer escapes, and dangerous keys; expect parser/PEP rejection per contract.
+- For each subject with fixed role/scope, move the resource to another tenant/project and assert no `Permit` without delegation.
+- Swap a permitted field for an unpermitted field in selections/patches and confirm no data leak or side effects.
+- Add a new field to the sample entity without adding it to the projection registry; confirm it appears in zero responses/exports.
+- Attempt changing field classification from restricted to public and verify the separate action/approval.
+- Inject faults into PDP, masking handlers, audit stores, exporters, and caches; confirm no raw data returns or unauthorized writes occur.
 
-Sử dụng seed cố định và lưu trường hợp tối giản gây lỗi để tái hiện trong CI. Mutation testing có thể kiểm tra xem bỏ điều kiện `tenantId`, `field === allowed` hoặc masking handler có khiến test đỏ hay không.
+Use fixed seeds and save minimal failing cases to reproduce in CI. Mutation testing can verify whether dropping `tenantId`, `field === allowed`, or masking handler conditions turns tests red.
 
-## 10. Audit và giám sát quyền field-level
+## 10. Auditing and Monitoring Field-Level Permissions
 
-Audit cần chứng minh **field nào được yêu cầu, hiệu lực của quyết định và hành động có thực sự xảy ra không** mà không chứa giá trị nhạy cảm thô.
+Audits must prove **which fields were requested, the decision effect, and whether the action actually occurred** without containing raw sensitive values.
 
 ```json
 {
@@ -702,89 +702,89 @@ Audit cần chứng minh **field nào được yêu cầu, hiệu lực của qu
 }
 ```
 
-Các trường cần theo dõi:
+Fields to monitor:
 
-| Nhóm | Gợi ý | Lưu ý |
+| Group | Suggestions | Notes |
 | --- | --- | --- |
-| Identity | Actor, executing principal, tenant/scope | Không log token/raw credential |
-| Decision | Action, resource, field path, `Permit/Deny/Indeterminate` | Không ghi `Permit` khi kiểm tra lỗi |
-| Policy | Revision, reason code, mandatory obligations | Hỗ trợ điều tra rollback/drift |
-| Enforcement | Blocked/serialized/masked/updated/failed | Quyết định khác với kết quả thực thi |
-| Provenance | Request/trace/job ID, source service | Liên kết API, worker, export |
-| Data minimization | Field names/IDs thay vì raw values | Có thể cần ẩn cả field name nhạy cảm ở nơi xem log |
+| Identity | Actor, executing principal, tenant/scope | Never log tokens/raw credentials |
+| Decision | Action, resource, field path, `Permit/Deny/Indeterminate` | Never log `Permit` on evaluation failure |
+| Policy | Revision, reason code, mandatory obligations | Supports rollback/drift investigation |
+| Enforcement | Blocked/serialized/masked/updated/failed | Decision differs from execution outcome |
+| Provenance | Request/trace/job ID, source service | Links API, worker, export |
+| Data minimization | Field names/IDs instead of raw values | Sensitive field names themselves may need hiding in log viewers |
 
-**Cảnh báo nên xem xét:** nhiều lần thử cập nhật `ownerId`, `tenantId` hoặc `role` qua generic PATCH; nhiều yêu cầu GraphQL nested field không được cấp; export bất thường với PII columns; field `Deny` nhưng downstream vẫn serialized raw; masking handler thất bại; access pattern theo salary/risk filter; và cache trả projection không hợp lệ.
+**Alerts to consider:** repeated attempts to update `ownerId`, `tenantId`, or `role` via generic PATCH; repeated requests for ungranted GraphQL nested fields; anomalous exports with PII columns; `Deny` fields still serialized raw downstream; masking handler failures; access patterns on salary/risk filters; and cache serving invalid projections.
 
-Log phải được phân quyền đọc và bảo vệ integrity/retention. Người bị từ chối cập nhật `internalNotes` không được dùng endpoint audit để xem **giá trị trước/sau** của chính field đó.
+Logs must be read-access controlled and protected for integrity/retention. A user denied updating `internalNotes` must not be able to use an audit endpoint to view **before/after values** of that same field.
 
-## 11. Điều kiện go/no-go cho mục “Đã kiểm tra field-level”
+## 11. Go/No-Go Criteria for “Field-Level Checked”
 
-Không thể đánh dấu mục production này chỉ vì có một hàm `hideSensitiveFields` trong frontend. Cần tài liệu, owner và bằng chứng thực thi.
+This production item cannot be marked merely because a `hideSensitiveFields` helper exists in the frontend. Documentation, owners, and execution evidence are required.
 
-### 11.1. Bảng nghiệm thu
+### 11.1. Acceptance Table
 
-| Hạng mục | Bằng chứng bắt buộc | Nếu thiếu |
+| Item | Mandatory Evidence | If Missing |
 | --- | --- | --- |
-| Inventory trường | Schema, classification, owner, nested paths, data provenance | **NO-GO** cho đường nhạy cảm chưa được phân loại |
-| Policy read/write | Bảng quyền theo role/scope, tenant, context, obligations | **NO-GO** nếu object Permit tự mở mọi field |
-| Strict input | Schema từ chối unknown/nested/prototype keys, test PUT/PATCH | **NO-GO** nếu còn mass assignment |
-| Safe output | Server DTO/projection theo allowlist, masking đúng | **NO-GO** nếu trả raw entity |
-| Resource isolation | Object + tenant/project check trước field check | **NO-GO** nếu field bypass được object Deny |
-| API surface coverage | REST detail/list/search, GraphQL, export, webhook, worker | **NO-GO** nếu có đường xuất/ghi chưa có PEP |
-| ABAC transitions | Classification/ownership/role/approval có action và validation riêng | **NO-GO** nếu generic PATCH đổi trường bảo mật |
-| Consistency | Revision/locking/recheck/caching theo hợp đồng revoke | Đánh giá và xử lý rủi ro trước release |
-| Failure handling | `Indeterminate`, timeout, missing facts và obligation error fail closed | **NO-GO** nếu lỗi trở thành Permit |
-| Tests | Positive/negative, nested, cross-tenant, export, mutation, side effects | **NO-GO** nếu chỉ có happy-path |
-| Audit | Field/action outcome, policy revision, không log raw secret | **NO-GO** nếu không thể truy dấu đường nhạy cảm |
-| Ownership | Người duyệt policy, người giữ schema/PEP, release approval | Chưa đủ bằng chứng nghiệm thu |
+| Field inventory | Schema, classification, owner, nested paths, data provenance | **NO-GO** for unclassified sensitive paths |
+| Read/write policy | Permission matrix by role/scope, tenant, context, obligations | **NO-GO** if object Permit opens all fields |
+| Strict input | Schema rejects unknown/nested/prototype keys, PUT/PATCH tests | **NO-GO** if mass assignment remains |
+| Safe output | Server DTO/projection by allowlist, accurate masking | **NO-GO** if raw entity returned |
+| Resource isolation | Object + tenant/project check before field check | **NO-GO** if field bypasses object Deny |
+| API surface coverage | REST detail/list/search, GraphQL, export, webhook, worker | **NO-GO** if any egress/write path lacks PEP |
+| ABAC transitions | Classification/ownership/role/approval have dedicated actions & validation | **NO-GO** if generic PATCH alters security fields |
+| Consistency | Revision/locking/recheck/caching per revocation contract | Assess and address risk before release |
+| Failure handling | `Indeterminate`, timeout, missing facts, and obligation errors fail closed | **NO-GO** if errors become Permit |
+| Tests | Positive/negative, nested, cross-tenant, export, mutation, side effects | **NO-GO** if only happy-path exists |
+| Audit | Field/action outcomes, policy revision, no raw secrets logged | **NO-GO** if sensitive paths cannot be traced |
+| Ownership | Policy approver, schema/PEP maintainers, release approval | Insufficient acceptance evidence |
 
-Những nhãn **NO-GO** là nguyên tắc kiểm soát đề xuất cho **chức năng nhạy cảm**; quy trình phát hành thật phải có tiêu chí, mức độ rủi ro và quyền chấp thuận ngoại lệ được xác định trước. Không dùng “có người chấp thuận ngoại lệ” để hợp thức hóa đường rò rỉ dữ liệu rõ ràng khi chưa có biện pháp giảm thiểu tương xứng.
+**NO-GO** labels are proposed control principles for **sensitive functions**; real release processes must have pre-defined criteria, risk tiers, and exception approval authorities. Never use “someone approved an exception” to legitimize an obvious data-leak path without commensurate mitigations.
 
-### 11.2. Hợp đồng ownership
+### 11.2. Ownership Contract
 
-Nên gán trách nhiệm tường minh:
+Assign explicit responsibilities:
 
-- **Data/domain owner:** sở hữu định nghĩa field, classification, trường computed và trường chuyển quyền.
-- **Security/policy owner:** sở hữu điều kiện RBAC/ABAC/tenant, masking và ngoại lệ.
-- **API/service owner:** bảo đảm mọi endpoint/worker/serializer gọi PEP và tuân thủ output/input schema.
-- **Platform/cache owner:** kiểm soát cách cache quyết định/projection, versioning và invalidation.
-- **QA/release owner:** giữ test matrix, kết quả CI, artifact/policy revision và quyết định go/no-go.
-- **Audit/privacy owner:** giám sát log, bảo vệ PII, retention và đối chiếu sự cố.
+- **Data/domain owner:** owns field definitions, classifications, computed fields, and privilege-transferring fields.
+- **Security/policy owner:** owns RBAC/ABAC/tenant conditions, masking, and exceptions.
+- **API/service owner:** ensures all endpoints/workers/serializers invoke the PEP and obey output/input schemas.
+- **Platform/cache owner:** controls decision/projection caching, versioning, and invalidation.
+- **QA/release owner:** holds test matrices, CI results, artifact/policy revisions, and go/no-go decisions.
+- **Audit/privacy owner:** oversees logs, PII protection, retention, and incident reconciliation.
 
-## 12. Bài tập tình huống: Rò rỉ field trong SaaS nhiều tenant
+## 12. Case Study Exercise: Field Leakage in Multi-Tenant SaaS
 
-Một dịch vụ quản lý tài liệu có hai tenant `t_red` và `t_blue`. User `u_editor` là `project_editor` chỉ trong `t_red/p_alpha`. Tài liệu `doc_17` thuộc dự án này:
+A document management service has two tenants `t_red` and `t_blue`. User `u_editor` is `project_editor` only in `t_red/p_alpha`. Document `doc_17` belongs to this project:
 
 ```json
 {
   "id": "doc_17",
   "tenantId": "t_red",
   "projectId": "p_alpha",
-  "title": "Kế hoạch",
+  "title": "Plan",
   "ownerId": "u_owner",
   "classification": "restricted",
-  "internalNotes": "Chỉ reviewer được xem",
+  "internalNotes": "Reviewers only",
   "personalEmail": "owner@example.test",
   "status": "draft"
 }
 ```
 
-Policy nghiệp vụ quy định:
+Business policy specifies:
 
-- Editor được đọc `title` và đọc `personalEmail` **chỉ ở dạng đã che**.
-- Chỉ reviewer mới được đọc/ghi `internalNotes`.
-- Editor được sửa `title` của tài liệu `draft`, nhưng không được chuyển `ownerId` hoặc hạ `classification`.
-- API export phải áp masking giống API detail; worker không tự có quyền field rộng hơn actor khởi tạo.
-- Tenant `t_red` không mặc định truy cập được document của `t_blue`.
+- Editors can read `title` and read `personalEmail` **only in masked form**.
+- Only reviewers can read/write `internalNotes`.
+- Editors can update `title` of `draft` documents, but cannot transfer `ownerId` or downgrade `classification`.
+- The export API must apply the same masking as the detail API; workers do not inherit broader field permissions than the initiating actor.
+- Tenant `t_red` cannot access `t_blue` documents by default.
 
-Trong review tìm thấy:
+Review uncovers:
 
 ```ts
-// A: endpoint đọc tài liệu
+// A: document read endpoint
 await authorize(actor, "document:read", doc);
 return res.json(doc);
 
-// B: endpoint cập nhật metadata
+// B: metadata update endpoint
 await authorize(actor, "document:update_metadata", doc);
 await repository.update(doc.id, request.body);
 
@@ -796,49 +796,49 @@ return csv.stringify(rows);
 return repository.search({ salaryGreaterThan: request.query.minSalary });
 ```
 
-### Câu hỏi
+### Questions
 
-1. Xác định ít nhất bốn đường rò rỉ hoặc leo thang quyền.
-2. Thiết kế bảng field permissions cho `title`, `ownerId`, `classification`, `internalNotes`, `personalEmail`.
-3. Đề xuất thay đổi tại **server**, gồm DTO output, input schema, authorization trên mỗi field và masking/export.
-4. Nêu tối thiểu sáu negative test để chứng minh sản phẩm đã bảo vệ field-level.
-5. Tài liệu/bằng chứng nào cần trình trước khi đánh dấu checklist production?
+1. Identify at least four leak or privilege-escalation paths.
+2. Design a field-permissions table for `title`, `ownerId`, `classification`, `internalNotes`, and `personalEmail`.
+3. Propose **server-side** changes, including output DTOs, input schemas, per-field authorization, and masking/exports.
+4. List at least six negative tests proving the product enforces field-level protection.
+5. What documents/evidence must be presented before checking off the production checklist?
 
-### Gợi ý đáp án
+### Reference Answers
 
-**A:** `res.json(doc)` rò `internalNotes`, `personalEmail` thô và các field chưa phân loại; phải trả projection được phép, email chỉ masked. **B:** mass assignment cho phép `ownerId` hoặc `classification` bị thay; cần strict schema `title` cho action này và lệnh riêng cho owner/classification. **C:** worker xuất raw field và có thể lấy tài liệu ngoài tenant; phải kiểm tra từng resource/column, áp delegated field authorization, masking, audit và authorize download. **D:** filter trên trường nhạy cảm có thể tạo side channel nếu user không có quyền dùng `salary`; cần chính sách field:filter và chống suy diễn.
+**A:** `res.json(doc)` leaks `internalNotes`, raw `personalEmail`, and unclassified fields; must return an allowed projection with email masked. **B:** mass assignment allows `ownerId` or `classification` changes; needs a strict `title` schema for this action and separate commands for owner/classification. **C:** worker exports raw fields and can fetch cross-tenant documents; must verify each resource/column, apply delegated field authorization, masking, auditing, and authorize downloads. **D:** filtering on a sensitive field creates a side channel if the user lacks permission to use `salary`; requires `field:filter` policies and anti-inference controls.
 
-Negative tests tối thiểu: editor đọc `internalNotes` qua REST; GraphQL nested/alias; PATCH `title` + `ownerId`; JSON Patch xóa `classification`; export chứa `personalEmail` raw; truy cập field document của tenant khác; filter/sort theo field hạn chế; cache response của reviewer phát lại cho editor; PDP timeout; audit/log không chứa raw giá trị. Test phải quan sát **response, file, DB và audit**, không chỉ mã HTTP.
+Minimum negative tests: editor reads `internalNotes` via REST; GraphQL nested/alias; PATCH `title` + `ownerId`; JSON Patch removes `classification`; export contains raw `personalEmail`; accessing fields of another tenant's document; filtering/sorting by restricted fields; reviewer's cached response replayed to editor; PDP timeout; audit/logs contain no raw values. Tests must inspect **responses, files, DB, and audit**, not just HTTP codes.
 
-Chứng cứ nghiệm thu: field inventory đã review, matrix read/write/filter, strict parser và output schema, mapping API/worker/GraphQL, test CI âm tính, phương án consistency/cache, policy/audit revisions, owner sign-off và kế hoạch phát hiện/rollback.
+Acceptance evidence: reviewed field inventory, read/write/filter matrix, strict parsers and output schemas, API/worker/GraphQL mapping, negative CI tests, consistency/cache plans, policy/audit revisions, owner sign-off, and detection/rollback plans.
 
-## 13. Checklist cuối bài
+## 13. End-of-Lesson Checklist
 
-### Phân loại và hợp đồng
+### Classification and Contracts
 
-- [ ] Có danh mục các field, nested paths và derived fields cần bảo vệ.
-- [ ] Field mới/unknown không tự được đọc/ghi/exports.
-- [ ] Có owner, trusted source, tenant/scope, classification và obligations cho field nhạy cảm.
-- [ ] Đã phân biệt read/write/filter/sort/aggregate và chuyển trạng thái đặc quyền.
+- [ ] Inventoried protected fields, nested paths, and derived fields.
+- [ ] New/unknown fields are not automatically read/written/exported.
+- [ ] Owners, trusted sources, tenant/scope, classification, and obligations exist for sensitive fields.
+- [ ] Read/write/filter/sort/aggregate and privileged state transitions are separated.
 
-### Cưỡng chế ở server
+### Server-Side Enforcement
 
-- [ ] Object-level Deny chặn trước khi xét field.
-- [ ] Output qua DTO/projection allowlist, không serialize nguyên entity.
-- [ ] Input PATCH/PUT/GraphQL mutation có strict schema, reject unknown hoặc key lồng nguy hiểm.
-- [ ] Giá trị cũ/mới, owner transfer, declassify, ACL/role changes được kiểm tra theo action riêng.
-- [ ] Mọi route, search, export, notification, webhook, cache và background job áp field policy.
-- [ ] Obligations masking/MFA/audit/approval phải được thực thi, không chỉ ghi trong PDP response.
-- [ ] Không dùng fallback Permit khi thiếu attribute, PDP lỗi hoặc schema không hợp lệ.
+- [ ] Object-level Deny blocks before field evaluation.
+- [ ] Outputs go through DTO/projection allowlists, never serializing raw entities.
+- [ ] PATCH/PUT/GraphQL mutation inputs use strict schemas rejecting unknown or dangerous nested keys.
+- [ ] Old/new values, owner transfer, declassification, and ACL/role changes are checked under dedicated actions.
+- [ ] All routes, searches, exports, notifications, webhooks, caches, and background jobs enforce field policies.
+- [ ] Masking/MFA/audit/approval obligations are executed, not merely emitted by the PDP.
+- [ ] Never fall back to Permit when attributes are missing, PDP fails, or schemas are invalid.
 
-### Kiểm thử và vận hành
+### Testing and Operations
 
-- [ ] Positive/negative tests bao phủ tenant, project, object, field, nested path và command.
-- [ ] Test mass assignment, GraphQL overfetch, JSON Patch, export columns và filter side channels.
-- [ ] Test kiểm tra nội dung phản hồi/file, DB, cache và audit, kể cả trường hợp lỗi/race.
-- [ ] Có policy revision, owner review, monitoring và khả năng truy vết từng hành động.
-- [ ] Có quyết định go/no-go trên bằng chứng cụ thể, không chỉ xác nhận bằng lời.
+- [ ] Positive/negative tests cover tenant, project, object, field, nested paths, and commands.
+- [ ] Tested mass assignment, GraphQL overfetching, JSON Patch, export columns, and filter side channels.
+- [ ] Tests verify response/file contents, DB, caches, and audits, including failure/race cases.
+- [ ] Policy revisions, owner reviews, monitoring, and per-action traceability exist.
+- [ ] Go/no-go decision rests on concrete evidence, not verbal assurances.
 
-## 14. Ghi nhớ
+## 14. Key Takeaways
 
-**“Đã kiểm tra field-level”** không có nghĩa chỉ ẩn vài cột trên giao diện. Để sẵn sàng production, hệ thống phải **biết mọi field nhạy cảm**, phân biệt **quyền đọc và ghi của từng field**, xác minh subject–action–resource–tenant/context, và cưỡng chế tại **mọi đường dữ liệu ra/vào ở server**. Quyền đọc object không cấp quyền đọc mọi field; quyền sửa metadata không cấp quyền đổi owner/tenant/classification. Bằng chứng hoàn thành gồm **field inventory, policy matrix, DTO/input schema strict, negative tests cho API/GraphQL/export/worker, masking, audit và quy trình go/no-go**. Nếu field chưa rõ mức độ bảo vệ hoặc kết quả đánh giá không đáng tin, lựa chọn an toàn là **không công bố và không thay đổi field đó** cho đến khi được cấp quyền rõ ràng.
+**“Field-level checked”** does not mean merely hiding a few columns in the UI. To be production-ready, a system must **know every sensitive field**, separate **per-field read and write permissions**, verify subject–action–resource–tenant/context, and enforce at **every server-side data ingress/egress path**. Object read access does not grant reading all fields; metadata edit access does not grant changing owner/tenant/classification. Completion evidence includes **field inventory, policy matrix, strict DTO/input schemas, negative tests for API/GraphQL/export/worker, masking, auditing, and a go/no-go process**. When a field's protection level is unclear or evaluation results are untrustworthy, the safe choice is **neither disclosing nor modifying that field** until explicitly permitted.

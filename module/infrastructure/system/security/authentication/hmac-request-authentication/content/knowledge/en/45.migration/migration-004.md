@@ -1,113 +1,113 @@
-# Xác minh song song khi chuyển đổi cơ chế HMAC HTTP request
+# Parallel Verification During HTTP HMAC Authentication Migration
 
-## 1. Vì sao cần xác minh song song?
+## 1. Why Is Parallel Verification Needed?
 
-Trong module `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`, một HTTP request được ký bằng **HMAC và shared secret** trên canonical request chứa method, URI/query, signed headers và/hoặc body digest theo hợp đồng. Server xác minh chữ ký, credential/key ID, timestamp và nonce chống replay trước khi tạo principal; authorization đối với tenant, action và resource vẫn là bước khác.
+In the `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION` module, an HTTP request is signed with **HMAC and a shared secret** over a canonical request containing the method, URI/query, signed headers, and/or body digest per contract. The server verifies the signature, credential/key ID, timestamp, and anti-replay nonce before establishing a principal; authorization over tenant, action, and resource remains a separate step.
 
-Khi thay đổi cơ chế xác thực, một hệ thống đang có đối tác sản xuất không thể tùy tiện chuyển toàn bộ traffic từ verifier cũ sang verifier mới. Khác biệt có thể nằm trong **canonicalization**, key lookup, thuật toán MAC, format signature, xử lý gateway/proxy hoặc clock/replay. Nếu chỉ triển khai và chờ 401 từ client thật, quá trình migration dễ gây outage hoặc phát sinh cửa sổ bypass.
+When changing authentication mechanics, a system serving production partners cannot abruptly switch all traffic from the old verifier to the new verifier. Differences can lurk in **canonicalization**, key lookup, MAC algorithm, signature format, gateway/proxy handling, or clock/replay rules. Simply deploying and waiting for real clients to hit 401 risks outages or bypass windows.
 
-**Xác minh song song (*parallel/shadow verification*)** là kỹ thuật đưa **cùng một request đã quan sát** qua hai bộ đánh giá để đo mức tương đương trước khi thay đổi bên có quyền quyết định. Cần phân biệt:
+**Parallel/shadow verification** passes **the same observed request** through two evaluators to measure parity before changing which side holds decision authority. Distinguish these concepts:
 
-- **Primary verifier**: bộ xác minh **duy nhất** có quyền quyết định authentication và dẫn tới nonce claim/establish principal trong luồng production.
-- **Shadow verifier**: bộ xác minh thứ hai chạy theo chế độ quan sát, trả **kết quả nội bộ** để so sánh, **không** quyết định HTTP response, không claim nonce production và không tạo side effect.
-- **Dual-signature protocol**: client thật sự gửi **hai bằng chứng chữ ký độc lập** theo hợp đồng đã định nghĩa; đây là một giao thức khác với việc chạy hai implementation trên cùng signature.
-- **Dual acceptance**: một chính sách cho phép hai giao thức trong overlap có chủ đích, được giới hạn theo client/key/route/version, **không phải** fallback tùy tiện “chỉ cần một verifier pass”.
+- **Primary verifier:** the **sole** verifier authorized to decide authentication and drive nonce claiming/principal establishment in production.
+- **Shadow verifier:** the second verifier running in observation mode, emitting **internal outcomes** for comparison without affecting the HTTP response, claiming production nonces, or causing side effects.
+- **Dual-signature protocol:** the client explicitly sends **two independent signature proofs** per a defined contract; this is a different protocol from running two implementations over a single signature.
+- **Dual acceptance:** a policy permitting two protocols during an intentional overlap, scoped by client/key/route/version—**not** an arbitrary "pass if either verifier passes" fallback.
 
-Bài thuộc chương **Migration**, tập trung vào di trú an toàn từ bộ verifier cũ sang mới, sử dụng shadow evaluation, canary, feature flags và test evidence, đồng thời giữ nguyên tính toàn vẹn request, chống replay, key rotation, gateway trust và phân quyền.
+This lesson in the **Migration** chapter focuses on safely migrating from an old verifier to a new one using shadow evaluation, canaries, feature flags, and test evidence while preserving request integrity, anti-replay, key rotation, gateway trust, and authorization.
 
-### Kết quả học tập
+### Learning outcomes
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Chọn kiến trúc primary/shadow với một nguồn quyết định authentication.
-2. Hiểu trường hợp có thể so sánh cùng một chữ ký và trường hợp bắt buộc có **chữ ký V2 riêng**.
-3. Thiết kế kết quả phân loại `MATCH`, `DIVERGENCE`, `NOT_EVALUABLE`, `SHADOW_ERROR` mà không làm hở quyết định.
-4. Không claim nonce hai lần hoặc cho shadow gây replay giả.
-5. Triển khai Java 17/Spring Security 6 theo hướng side-effect-free shadow.
-6. Kiểm thử canonical method/URI/headers/body qua gateway, key rotation, timestamp và tenancy.
-7. Xây migration gates, canary/rollback và metric/alert có khả năng phát hiện bypass.
+1. Choose a primary/shadow architecture with a single source of authentication authority.
+2. Distinguish cases where a single signature can be compared from cases requiring an **independent V2 signature**.
+3. Design outcome classifications (`MATCH`, `DIVERGENCE`, `NOT_EVALUABLE`, `SHADOW_ERROR`) without leaking decisions.
+4. Prevent double-claiming nonces or letting shadow trigger false replays.
+5. Implement Java 17/Spring Security 6 with side-effect-free shadow evaluation.
+6. Test canonical method/URI/headers/body across gateways, key rotation, timestamps, and tenancy.
+7. Establish migration gates, canary/rollback controls, and bypass-detecting metrics/alerts.
 
-## 2. Bài toán minh họa: V1 → V2
+## 2. Illustrative Problem: V1 → V2
 
-Giả sử hệ thống có hai bộ verifier:
+Suppose a system has two verifiers:
 
-| Thuộc tính | V1 (đang chặn request) | V2 (dự kiến thay thế) |
+| Property | V1 (currently enforcing) | V2 (planned replacement) |
 | --- | --- | --- |
-| Định danh protocol | `hmac-v1-sha256` | `hmac-v2-sha256` |
+| Protocol identifier | `hmac-v1-sha256` | `hmac-v2-sha256` |
 | HMAC | HmacSHA256 | HmacSHA256 |
-| Canonicalization | Legacy xử lý path/query | Quy tắc raw-target rõ ràng |
+| Canonicalization | Legacy path/query handling | Explicit raw-target rules |
 | Signed headers | Method + path + timestamp + body hash | Method + raw target + key ID + signed headers + timestamp + nonce + body hash |
-| Key lookup | Client ID hoặc key ID cũ | Exact key ID/version đã provision |
-| Replay | Timestamp-only hoặc nonce policy cũ | Timestamp + atomic nonce claim |
-| Gateway | Có thể rewrite request | Có contract external/internal target |
-| State | Production primary | Chạy quan sát, chưa cấp quyền |
+| Key lookup | Legacy client ID or key ID | Provisioned exact key ID/version |
+| Replay | Timestamp-only or legacy nonce policy | Timestamp + atomic nonce claim |
+| Gateway | May rewrite requests | Explicit external/internal target contract |
+| State | Production primary | Shadow observation, no authorization granted |
 
-**Vấn đề:** một chữ ký V1 không thể tự trở thành chữ ký V2 nếu canonical bytes và signed-field coverage khác nhau. Nếu client chỉ gửi `X-Signature-V1`, shadow verifier V2 không có đầy đủ **V2 proof** để kết luận request “V2 valid”. Nó có thể kiểm tra dữ liệu, đánh giá canonical compatibility hoặc tính expected MAC phục vụ công cụ kiểm thử, nhưng không được ghi `V2_VERIFIED` chỉ vì có V1 proof.
+**The problem:** a V1 signature cannot turn into a V2 signature when canonical bytes and signed-field coverage differ. If the client sends only `X-Signature-V1`, the V2 shadow verifier lacks **V2 proof** to conclude the request is "V2 valid." It can validate input parsing, assess canonical compatibility, or compute expected MACs in test harnesses, but must not record `V2_VERIFIED` solely from a V1 proof.
 
-Một kế hoạch khác có thể chuyển từ `HmacSHA256` sang `HmacSHA512` hoặc từ K3 sang K4. Khi **algorithm, secret hoặc canonical contract** khác, cần signer V2 tạo **MAC riêng** để kiểm tra V2 đầy đủ.
+Another plan might transition from `HmacSHA256` to `HmacSHA512` or from K3 to K4. Whenever the **algorithm, secret, or canonical contract** changes, a V2 signer must produce a **dedicated MAC** to validate V2 end-to-end.
 
-### Ma trận các trường hợp có thể so sánh
+### Matrix of comparable cases
 
-| Thay đổi | Dùng lại một signature để so hai verifier? | Kết luận hợp lệ |
+| Change | Reuse one signature across both verifiers? | Valid conclusion |
 | --- | --- | --- |
-| Refactor code nhưng giữ cùng contract, key, MAC | **Có** | So sánh verifier output trên cùng evidence |
-| Đổi nơi chạy (gateway → backend), giữ đúng proof/bytes | Có điều kiện | So sánh tại trust boundary đã chốt |
-| Đổi cách lấy raw URI nhưng contract không đổi | Có điều kiện | Negative/positive kiểm tra byte-parity |
-| Đổi canonical contract V1→V2 | **Không** để xác minh V2 hợp lệ | Cần signature V2 riêng hoặc golden fixture |
-| Đổi key K3→K4 | **Không** | Cần HMAC ký bằng K4; key ID mới |
-| Đổi HmacSHA256→HmacSHA512 | **Không** | Cần MAC V2 riêng, đúng length/encoding |
-| Thêm nonce cho V2 khi V1 chưa ký nonce | **Không** | Client phải ký nonce trong V2 |
-| Thay đổi authorization sau xác thực | Không phải chỉ HMAC | Test authz policy độc lập |
+| Code refactor keeping identical contract, key, MAC | **Yes** | Compare verifier outputs on the same evidence |
+| Execution location change (gateway → backend), identical proof/bytes | Conditional | Compare at the agreed trust boundary |
+| Raw URI extraction change with unchanged contract | Conditional | Positive/negative tests check byte parity |
+| Canonical contract change V1→V2 | **No** for verifying V2 validity | Requires separate V2 signature or golden fixture |
+| Key change K3→K4 | **No** | Requires HMAC signed with K4; new key ID |
+| Algorithm change HmacSHA256→HmacSHA512 | **No** | Requires dedicated V2 MAC with proper length/encoding |
+| Adding nonce in V2 when V1 did not sign nonce | **No** | Client must sign the nonce in V2 |
+| Post-auth authorization change | Not purely HMAC | Test authz policy independently |
 
-## 3. Threat model khi chạy hai verifier cùng lúc
+## 3. Threat Model When Running Two Verifiers Simultaneously
 
-Rủi ro lớn nhất là **thêm đường chấp nhận** mà không nhận ra.
+The greatest risk is **inadvertently adding an acceptance path**.
 
 ~~~mermaid
 flowchart LR
     C["Client HTTP request"] --> G["Gateway / HMAC adapter"]
     G --> S["Immutable request evidence"]
     S --> P["Primary verifier"]
-    S -. "Bản sao giới hạn" .-> H["Shadow evaluator"]
-    P --> R["Atomic nonce claim duy nhất"]
+    S -. "Bounded copy" .-> H["Shadow evaluator"]
+    P --> R["Single atomic nonce claim"]
     R --> A["Authenticated principal"]
     A --> Z["Authorization + business"]
     H --> M["Outcome comparison, metrics, audit"]
-    H -. "KHÔNG được quyết định" .-> X["No business / no shared nonce write"]
+    H -. "MUST NOT decide" .-> X["No business / no shared nonce write"]
 ~~~
 
-Các lỗi cần phòng vệ:
+Failure modes to defend against:
 
-- Code dùng `primaryPass || shadowPass`; request bị V1 từ chối nhưng V2 có bug lại được chấp nhận.
-- Verifier mới thử mọi secret/key version để “giúp client chuyển đổi” và tạo key fallback.
-- Shadow gọi replay store `SET NX` trước primary làm **request hợp lệ** bị replay giả.
-- Primary thành công xong shadow gọi verifier đầy đủ và bị đánh dấu replay; dashboard báo mismatch giả.
-- Shadow ném exception làm traffic production trả 500/503 dù primary không có vấn đề.
-- Shadow deserialize body hoặc copy toàn bộ body không giới hạn gây DoS/latency.
-- Shadow tạo `Authentication` trong shared `SecurityContextHolder`/Reactor Context.
-- Client chỉnh `X-Signing-Version` nhưng protocol selector không được HMAC ràng buộc.
-- Gateway đổi URI hoặc gzip body giữa hai path khiến sự sai khác chỉ là lỗi quan sát.
-- Dữ liệu test/debug chứa secret, raw body và signature có thể bị phát lại.
-- Dual acceptance vô thời hạn tạo **downgrade**; key V1 bị revoke vẫn “hồi sinh” khi fallback.
+- Code uses `primaryPass || shadowPass`; requests rejected by V1 get accepted due to a bug in V2.
+- The new verifier tries all secrets/key versions to "help clients migrate," creating key fallback.
+- Shadow calls the replay store `SET NX` before primary, causing **valid requests** to fail with false replay.
+- Primary succeeds and shadow then invokes the full verifier, triggering replay and reporting false divergence on dashboards.
+- Shadow throws an exception causing production traffic to return 500/503 even though primary succeeded.
+- Shadow deserializes or buffers unbounded request bodies, causing DoS/latency spikes.
+- Shadow writes an `Authentication` into the shared `SecurityContextHolder`/Reactor Context.
+- Clients alter `X-Signing-Version` when the protocol selector is not bound by HMAC.
+- The gateway rewrites URIs or gzips bodies between paths, making observed divergences mere instrumentation artifacts.
+- Debug/test dumps retain secrets, raw bodies, and signatures that enable replay.
+- Indefinite dual acceptance creates **downgrade**; revoked V1 keys "resurrect" via fallback.
 
-**Ranh giới:** shadow là một công cụ kiểm chứng migration, **không phải nguồn authentication trust**.
+**Boundary:** shadow is a migration verification tool, **never a source of authentication trust**.
 
-## 4. Ba chế độ vận hành phải đặt tên rõ ràng
+## 4. Three Operating Modes Must Be Explicitly Named
 
-| Mode | Decision owner | Shadow behavior | Mục đích |
+| Mode | Decision owner | Shadow behavior | Purpose |
 | --- | --- | --- | --- |
-| `V1_ENFORCE_ONLY` | V1 | Không có | Baseline trước migration |
-| `V1_ENFORCE_V2_SHADOW` | V1 | V2 đánh giá read-only | So sánh trước canary |
-| `V2_ENFORCE_V1_SHADOW` | V2 | V1 read-only, không fallback | Theo dõi regression sau cutover |
-| `V2_ENFORCE_ONLY` | V2 | Không có | Hoàn tất migration |
-| `CONTROLLED_DUAL_ACCEPT` | Policy versioned, chọn một suite cụ thể | Không fallback tùy tiện | Chấp nhận hai suite có deadline |
+| `V1_ENFORCE_ONLY` | V1 | None | Pre-migration baseline |
+| `V1_ENFORCE_V2_SHADOW` | V1 | V2 read-only evaluation | Pre-canary comparison |
+| `V2_ENFORCE_V1_SHADOW` | V2 | V1 read-only, no fallback | Post-cutover regression tracking |
+| `V2_ENFORCE_ONLY` | V2 | None | Migration complete |
+| `CONTROLLED_DUAL_ACCEPT` | Versioned policy selecting one specific suite | No arbitrary fallback | Deadline-bounded dual suite support |
 
-`CONTROLLED_DUAL_ACCEPT` là trường hợp đặc biệt: request khai **một version được ký**, server chọn **đúng một verifier** bằng allowlist theo route/credential; các request dùng V1 chỉ pass khi policy còn cho V1. Đây không phải `V1.verify || V2.verify`.
+`CONTROLLED_DUAL_ACCEPT` is a special case: the request declares **one signed version**, and the server selects **exactly one verifier** via route/credential allowlists; V1 requests pass only while policy still permits V1. It is never `V1.verify || V2.verify`.
 
-### Trạng thái không an toàn
+### Unsafe patterns
 
 ~~~java
-// SAI: shadow trở thành đường bypass authentication.
+// WRONG: shadow becomes an authentication bypass path.
 boolean accepted =
     oldVerifier.verify(request) || newVerifier.verify(request);
 if (accepted) {
@@ -115,10 +115,10 @@ if (accepted) {
 }
 ~~~
 
-Cũng không nên:
+Also avoid:
 
 ~~~java
-// SAI: khi V2 fail thì thử V1 không có policy/version binding.
+// WRONG: falling back to V1 when V2 fails without policy/version binding.
 try {
     return verifyV2(request);
 } catch (BadCredentialsException e) {
@@ -126,26 +126,26 @@ try {
 }
 ~~~
 
-Thay vào đó, **decision policy** quyết định suite và verifier có thẩm quyền trước khi kiểm tra MAC; shadow chỉ đo.
+Instead, **decision policy** selects the authoritative suite and verifier before MAC verification; shadow only measures.
 
-## 5. Thiết kế bất biến: một quyết định, một nonce claim, một principal
+## 5. Invariant Design: One Decision, One Nonce Claim, One Principal
 
-Một migration an toàn cần giữ các invariants:
+A safe migration preserves these invariants:
 
-1. Mỗi inbound request có **tối đa một authoritative authentication decision**.
-2. Mỗi accepted signed request có **một path claim nonce production**; shadow không tạo claim bổ sung.
-3. Chỉ primary được phát hành authenticated principal vào `SecurityContext` hoặc Reactor Context.
-4. Authorization dựa vào principal đã xác thực, không dựa shadow result.
-5. Request không hợp lệ theo primary **không được** shadow “cứu”.
-6. Key state, secret, suite policy được kiểm tra theo **exact key ID** và approval hiện hành.
-7. Timestamp/nonce, key ID/suite version phải được signed theo hợp đồng hiệu lực.
-8. Gateway/proxy phải đưa đến verifier đúng canonical target/body bytes của contract.
-9. Shadow failure không làm production fail open; lỗi vận hành của shadow cần được **cô lập và ghi nhận**.
-10. Bất kỳ thay đổi **chủ ý** về acceptance policy nào phải được review, version và đánh giá riêng.
+1. Each inbound request has **at most one authoritative authentication decision**.
+2. Each accepted signed request makes **one production nonce claim path**; shadow creates no additional claims.
+3. Only primary publishes the authenticated principal into `SecurityContext` or Reactor Context.
+4. Authorization depends on the authenticated principal, never on shadow results.
+5. A request rejected by primary **must never** be "rescued" by shadow.
+6. Key state, secret, and suite policy are checked by **exact key ID** and active approval.
+7. Timestamp/nonce, key ID/suite version must be signed per the active contract.
+8. Gateways/proxies must deliver the contract's exact canonical target/body bytes to the verifier.
+9. Shadow failures never cause production to fail open; shadow operational errors must be **isolated and recorded**.
+10. Any **intentional** change to acceptance policy must be reviewed, versioned, and evaluated separately.
 
-Điểm 9 có nuance: **shadow failure được phép bỏ qua như quan sát** khi primary đã quyết định độc lập; đây không phải việc bỏ qua lỗi nonce store/secret manager của **primary**. Nếu primary thiếu nonce store, phải fail closed dù shadow báo pass.
+Item 9 has a nuance: **shadow failures may be ignored as observations** when primary decides independently; this does not mean ignoring failures in **primary's** nonce store or secret manager. If primary lacks its nonce store, it must fail closed even if shadow reports pass.
 
-## 6. Luồng xác thực và thứ tự thực thi
+## 6. Authentication Flow and Execution Order
 
 ~~~mermaid
 sequenceDiagram
@@ -167,23 +167,23 @@ sequenceDiagram
     alt primary accepted and authz allowed
         F->>B: Continue once
     else primary denied or dependency unavailable
-        F-->>C: 401 / 503 theo contract
+        F-->>C: 401 / 503 per contract
     end
 ~~~
 
-Sơ đồ biểu diễn một **luồng logic**; phần shadow có thể chạy đồng thời hoặc sau primary tùy mô hình. Để tránh ảnh hưởng độ trễ production, có thể chạy shadow bất đồng bộ có giới hạn hoặc sample traffic, nhưng **không gửi các raw secrets/body sang queue/log không tin cậy**.
+This diagram shows a **logical flow**; shadow may run concurrently or after primary depending on the model. To avoid impacting production latency, shadow can run bounded asynchronously or over sampled traffic, while **never sending raw secrets/bodies to untrusted queues/logs**.
 
-Cần có thời gian và context cùng nguồn cho hai đánh giá: cùng raw method/URI/headers/body, cùng observed timestamp và policy/key revision đã được chốt (hoặc ghi revision riêng để giải thích divergence). Không giả định hai lần đọc secret registry ở hai thời điểm khác nhau sẽ luôn trả cùng key state.
+Both evaluations must share the same time and context source: identical raw method/URI/headers/body, identical observed timestamp, and a pinned policy/key revision (or separate recorded revisions to explain divergence). Never assume two reads of a secret registry at different instants return identical key state.
 
-### Không để shadow đụng authenticated context
+### Never let shadow touch the authenticated context
 
-Trong Servlet, `SecurityContextHolder` mặc định gắn với execution context/thread; shadow tuyệt đối không set/clear principal của primary. Trong WebFlux, `ReactiveSecurityContextHolder` dùng Reactor Context; shadow observer chỉ nhận immutable evidence cần thiết, không mutate authenticated context hay thực thi handler.
+In Servlet, `SecurityContextHolder` binds to the execution thread/context by default; shadow must never set or clear primary's principal. In WebFlux, `ReactiveSecurityContextHolder` uses Reactor Context; the shadow observer receives only the required immutable evidence and never mutates the authenticated context or invokes handlers.
 
-## 7. Xác minh song song khác dual-signature như thế nào?
+## 7. How Does Parallel Verification Differ from Dual-Signature?
 
-**Shadow verifier khi không đổi giao thức:** cả hai implementations hiểu `HMAC-REQUEST-V1` và cùng key K4. Client chỉ gửi một signature. Hai bên có thể tính expected MAC từ cùng canonical bytes và so sánh; đây là parity test thực sự.
+**Shadow verifier without protocol change:** both implementations understand `HMAC-REQUEST-V1` and the same key K4. The client sends one signature. Both sides compute the expected MAC from the same canonical bytes and compare; this is true parity testing.
 
-**Shadow verifier khi thay giao thức:** V2 yêu cầu thêm signed nonce hoặc thay body digest. Chữ ký V1 chỉ xác thực message V1. Muốn biết V2 hợp lệ, client phải gửi **V2 signature** hoặc một conformance fixture đã được signer V2 ký độc lập. Ví dụ:
+**Shadow verifier across protocol changes:** V2 adds a signed nonce or changes the body digest. A V1 signature authenticates only a V1 message. To test whether V2 passes, the client must send a **V2 signature** or an independently signed V2 conformance fixture. Example:
 
 ~~~http
 POST /api/hmac/orders HTTP/1.1
@@ -199,41 +199,41 @@ Content-Type: application/json
 {"orderId":"o-401"}
 ~~~
 
-Đây là **dual-signature protocol minh họa**, chưa đầy đủ RFC/HTTP contract. Cần chốt chính xác:
+This is an **illustrative dual-signature protocol**, not a complete RFC/HTTP contract. You must pin down:
 
-- Hai signatures có ký cùng method/target/body bytes không?
-- K3/V1 và K4/V2 liên kết đến **cùng principal/client và authorized audience** bằng registry không?
-- Version, key ID, timestamp và nonce được HMAC ràng buộc trong **từng signature** ra sao?
-- Trường signature nào bị loại khỏi canonical bytes để tránh vòng lặp?
-- Nếu xóa một trong hai signature, request bị parser từ chối hay được xử lý bằng policy nào?
-- Nếu gateway rewrite URI, hai verifier nhìn target nào?
-- Có giới hạn header length/count và chống duplicate header/HTTP header confusion không?
-- **Primary** claim nonce production một lần; shadow không ghi nonce production.
-- Khi client V2 chuyển sang primary, request phải có V2 proof hợp lệ, không dùng V1 proof làm fallback.
+- Do both signatures sign the same method/target/body bytes?
+- Are K3/V1 and K4/V2 bound to **the same principal/client and authorized audience** in the registry?
+- How are version, key ID, timestamp, and nonce HMAC-bound inside **each signature**?
+- Which signature headers are excluded from canonical bytes to avoid circularity?
+- If one signature is stripped, does the parser reject or apply which policy?
+- If the gateway rewrites the URI, which target does each verifier inspect?
+- Are header length/count limits and anti-duplicate/header-confusion guards enforced?
+- Does **primary** claim the production nonce once while shadow avoids production nonce writes?
+- When the V2 client switches to primary, must requests carry valid V2 proof with no V1 fallback?
 
-Không nên ký toàn bộ tập headers bao gồm hai trường signature theo kiểu vòng lặp. Có thể dùng canonical core fields chung và versioned domain separators, hoặc signed manifest/binding rõ, nhưng phải có golden vectors độc lập.
+Do not sign the entire header block including both signature headers circularly. Use shared canonical core fields with versioned domain separators, or an explicit signed manifest/binding, backed by independent golden vectors.
 
-## 8. Chỉ có signature V1: kết quả V2 phải là NOT_EVALUABLE
+## 8. When Only V1 Signature Is Present: V2 Outcome Must Be NOT_EVALUABLE
 
-Khi client cũ chỉ gửi `X-Signature-V1`:
+When a legacy client sends only `X-Signature-V1`:
 
-| Câu hỏi | Shadow V2 có thể kết luận? |
+| Question | Can V2 shadow conclude? |
 | --- | --- |
-| Raw target parsing V2 có chạy được? | Có |
-| Body digest V2 có đúng golden bytes? | Có, nếu có fixture/known expected |
-| Key ID V2 đã provision chưa? | Có thể biết từ registry, nếu được phép đọc |
-| Timestamp/nonce có đúng format V2? | Có thể kiểm tra read-only |
-| V2 signature có hợp lệ không? | **Không**, nếu không có V2 signature |
-| Nonce mới có thể atomic claim không? | **Không** qua shadow read-only |
-| V2 authentication thành công production? | **Không được khẳng định** |
+| Does V2 raw target parsing succeed? | Yes |
+| Does V2 body digest match golden bytes? | Yes, if a fixture/known expected exists |
+| Is the V2 key ID provisioned? | Readable from registry, if permitted |
+| Do timestamp/nonce match V2 syntax? | Checkable read-only |
+| Is the V2 signature valid? | **No**, without a V2 signature |
+| Can the new nonce be atomically claimed? | **No** via read-only shadow |
+| Would V2 authentication succeed in production? | **Cannot be claimed** |
 
-Không đếm `V2_VALID` chỉ vì server tự tính được `HMAC(K4, C_V2)` mà **không có chữ ký V2 client gửi để đối chiếu**. Ai biết server secret cũng có thể tự tạo expected MAC; nó không chứng minh client đang ký đúng V2.
+Do not count `V2_VALID` merely because the server computed `HMAC(K4, C_V2)` without **a client-sent V2 signature to compare against**. Anyone holding the server secret can compute the expected MAC; that proves nothing about whether the client signs V2 correctly.
 
-Một cách nâng chất lượng migration là triển khai SDK có thể gửi cả V1/V2 signatures trong canary đã được duyệt, sau đó shadow kiểm tra **V2 proof**. Những client chưa triển khai V2 được phân loại riêng là `NOT_EVALUABLE`, không tính là divergence.
+One way to raise migration signal quality is deploying an SDK that sends both V1/V2 signatures in approved canaries, letting shadow verify the **V2 proof**. Clients that have not implemented V2 are classified separately as `NOT_EVALUABLE`, not counted as divergences.
 
-## 9. Kết quả so sánh cần ngữ nghĩa rõ
+## 9. Comparison Outcomes Need Explicit Semantics
 
-Một evaluator có thể trả:
+An evaluator can return:
 
 ~~~java
 enum CryptoOutcome {
@@ -257,23 +257,23 @@ enum ParallelComparison {
 }
 ~~~
 
-Các tên này là model nội bộ, không phải HTTP public codes. Khi **cùng một proof** và cùng eligibility policy, `VALID/VALID` hoặc `INVALID/INVALID` có ý nghĩa parity.
+These names are internal models, not public HTTP codes. When comparing **the same proof** under the same eligibility policy, `VALID/VALID` or `INVALID/INVALID` indicates parity.
 
-Với **hai proof V1/V2** có chủ đích khác nhau, `primary VALID, shadow INVALID` có thể là **migration readiness issue**, nhưng không tự chứng minh có bug trong verifier: có thể key V2 chưa provision, SDK ký canonical V2 sai, signed header thiếu hoặc policy không cho phép V2.
+With **two intentionally different V1/V2 proofs**, `primary VALID, shadow INVALID` can indicate a **migration readiness issue**, without proving a verifier bug: perhaps the V2 key is unprovisioned, the SDK mis-canonicalized V2, a signed header is missing, or policy disallows V2.
 
-Không cộng `NOT_EVALUABLE` vào mẫu số “V2 signature mismatch rate” theo cách khiến rollout readiness trông tốt giả. Cần theo dõi **coverage** riêng:
+Never add `NOT_EVALUABLE` into the denominator of "V2 signature mismatch rate" in a way that makes rollout readiness look artificially good. Track **coverage** separately:
 
 \[
 coverage_{\mathrm{shadow}}
-=\frac{\text{requests có đủ V2 proof và đánh giá thành công}}
-{\text{requests thuộc cohort cần đánh giá V2}}
+=\frac{\text{requests with sufficient V2 proof evaluated successfully}}
+{\text{requests in cohort eligible for V2 evaluation}}
 \]
 
-Chỉ so divergence trên tập có đủ evidence, cùng semantics và policy revision phù hợp.
+Compare divergences only on subsets with sufficient evidence, matching semantics, and aligned policy revisions.
 
-## 10. Java 17: tách pure cryptographic evaluation khỏi nonce claim
+## 10. Java 17: Separating Pure Cryptographic Evaluation from Nonce Claiming
 
-Để shadow không tự ghi replay store, tách API:
+To keep shadow from writing to the replay store, split the API:
 
 ~~~java
 import java.time.Instant;
@@ -291,7 +291,7 @@ record SignedRequestEvidence(
     byte[] signatureBytes
 ) {
     SignedRequestEvidence {
-        // Clone tránh mutable bytes bị đổi sau capture.
+        // Clone to prevent mutable bytes from changing after capture.
         canonicalBytes = canonicalBytes.clone();
         signatureBytes = signatureBytes.clone();
     }
@@ -314,7 +314,7 @@ record CryptoEvaluation(
 ) {}
 
 interface PureHmacEvaluator {
-    // KHÔNG có claim nonce, auth context hay side effect.
+    // NO nonce claim, auth context, or side effects.
     CryptoEvaluation evaluate(
         SignedRequestEvidence evidence,
         Instant referenceTime
@@ -322,18 +322,18 @@ interface PureHmacEvaluator {
 }
 
 interface AtomicNonceClaimer {
-    // Chỉ authoritative path được gọi.
+    // Called ONLY by the authoritative path.
     boolean firstUse(String credentialId, String nonce);
 }
 ~~~
 
-**Lưu ý:** Đây là type minh họa. Trong production, `canonicalBytes` phải được **server tự dựng từ raw HTTP request** theo contract, không tin một trường canonical bytes do client gửi. `SignedRequestEvidence` lưu secret? **Không**. Nó chứa signature/canonical bytes nhưng có thể là dữ liệu nhạy cảm; chỉ chuyển tới shadow evaluator trong trust boundary được bảo vệ, không lưu ra analytics pipeline.
+**Note:** These are illustrative types. In production, `canonicalBytes` must be **constructed server-side from the raw HTTP request** per contract; never trust a client-supplied canonical byte field. Does `SignedRequestEvidence` store secrets? **No**. It holds signatures/canonical bytes, which can still be sensitive data; pass it to the shadow evaluator only within a protected trust boundary, never to general analytics pipelines.
 
-`record` clone bytes giúp tránh mutate sau capture nhưng tạo thêm allocation. Với body lớn, nên dùng request-scoped immutable evidence hoặc digest/reference được quản lý có limit, không nhân đôi raw body không giới hạn. Không dùng shadow queue tùy tiện để chứa raw payload payment.
+Cloning bytes in the `record` prevents post-capture mutation at the cost of extra allocations. For large bodies, use request-scoped immutable evidence or size-bounded digests/references rather than unbounded raw body copies. Never enqueue raw payment payloads onto arbitrary shadow queues.
 
-## 11. Java 17: primary quyết định, shadow chỉ đo
+## 11. Java 17: Primary Decides, Shadow Only Measures
 
-Ví dụ tối giản bên dưới cho thấy chỗ cần đặt side effects. Trong một hệ thống đầy đủ, `PureHmacEvaluator` còn phải kiểm tra credential ACTIVE, exact key ID, signing suite, freshness của key và canonical bytes; phần timestamp/nonce ở primary phải có validator riêng.
+The minimal example below shows where side effects belong. In a full system, `PureHmacEvaluator` must also verify `ACTIVE` credential state, exact key ID, signing suite, key freshness, and canonical bytes; primary timestamp/nonce handling requires dedicated validation.
 
 ~~~java
 import java.time.Clock;
@@ -368,12 +368,12 @@ final class ParallelHmacAuthentication {
             String trustedCredentialId) {
         var observedAt = clock.instant();
 
-        // Primary xử lý đúng signing proof được policy chọn.
+        // Primary evaluates the policy-selected signing proof.
         CryptoEvaluation p = primary.evaluate(
             evidence, observedAt);
 
-        // Shadow là side-effect-free; không tác động
-        // response, principal hoặc nonce production.
+        // Shadow is side-effect-free; never affects response,
+        // principal, or production nonces.
         try {
             CryptoEvaluation s = shadow.evaluate(
                 evidence, observedAt);
@@ -387,8 +387,8 @@ final class ParallelHmacAuthentication {
                 false, "authentication_failed");
         }
 
-        // Ví dụ giả định freshness và credential ACTIVE
-        // đã được primary.evaluate xác thực chính xác.
+        // Example assumes freshness and ACTIVE credential state
+        // were accurately verified by primary.evaluate.
         boolean firstUse = nonceStore.firstUse(
             trustedCredentialId, evidence.nonce());
 
@@ -407,122 +407,122 @@ interface ShadowOutcomeSink {
 }
 ~~~
 
-**Đoạn này là skeleton**, không phải implementation production an toàn hoàn chỉnh: chưa xử lý `UNKNOWN` từ nonce store (boolean không đủ cho timeout), chưa tạo principal, chưa kiểm tra request binding của `trustedCredentialId`, chưa authorization và có thể bị shadow làm tăng latency vì chạy trước nonce claim. Bản production cần:
+**This is a skeleton**, not a complete production-safe implementation: it does not handle `UNKNOWN` from the nonce store (a boolean cannot represent timeouts), principal construction, request binding of `trustedCredentialId`, or authorization, and synchronous shadow execution before nonce claiming adds latency. Production requires:
 
-- Replay claim trả **FIRST_USE / ALREADY_USED / UNKNOWN** để fail closed.
-- `trustedCredentialId` phải đến từ registry sau MAC đúng, không từ client header.
-- Shadow sink không được block/throw trên request path; có timeout/bulkhead và sampling.
-- Chọn **đúng một primary** theo request/route policy đã version hóa.
-- Nếu shadow chạy async, snapshot bytes và revision phải có ownership/lifecycle rõ.
-- Shadow và primary cùng nhận **proof phù hợp**; không giả định một V1 proof đủ cho V2.
-- Nếu shadow cần kiểm tra credential state thì chỉ read-only, không mutate audit/replay store.
+- Replay claims returning **FIRST_USE / ALREADY_USED / UNKNOWN** to fail closed.
+- `trustedCredentialId` resolved from the registry after valid MAC, never from client headers.
+- A non-blocking, non-throwing shadow sink on the request path with timeouts/bulkheads and sampling.
+- Selecting **exactly one primary** per versioned request/route policy.
+- Clear snapshot byte ownership and lifecycle management if shadow runs asynchronously.
+- Providing **matching proofs** to shadow and primary; never assuming V1 proof suffices for V2.
+- Read-only credential access for shadow if needed, with zero writes to audit/replay stores.
 
-Ví dụ cố ý cô lập ý tưởng: **primary quyết định, shadow chỉ quan sát**.
+The example intentionally isolates the core principle: **primary decides, shadow only observes**.
 
-## 12. Nên chạy shadow trước, sau hay đồng thời?
+## 12. Should Shadow Run Before, After, or Concurrently?
 
-Có ba lựa chọn:
+There are four options:
 
-| Chiến lược | Lợi điểm | Rủi ro/điều kiện |
+| Strategy | Benefits | Risks/conditions |
 | --- | --- | --- |
-| Sync shadow trước response | Có kết quả ngay, dễ so với primary | Tăng p95/p99; exception phải được cô lập |
-| Sync shadow sau primary evaluation | So chính xác kết quả primary | Có thể chặn đường response; cần budget |
-| Bounded async shadow | Giảm độ trễ người dùng | Queue overflow, cancellation, snapshot/lifecycle |
-| Offline conformance/replay traffic | Không chạm production hot path | Privacy, freshness và khả năng tái hiện nonce |
+| Sync shadow before response | Immediate result, easy to compare with primary | Increases p95/p99; exceptions must be isolated |
+| Sync shadow after primary evaluation | Directly compares primary outcomes | Can block response path; needs latency budget |
+| Bounded async shadow | Minimizes user-facing latency | Queue overflow, cancellation, snapshot/lifecycle management |
+| Offline conformance/replay traffic | Zero impact on production hot path | Privacy, freshness, and nonce reproducibility |
 
-**Async** không có nghĩa tạo thread cho mọi request hoặc đẩy body lên queue vô hạn. Một observer tốt có:
+**Async** does not mean spawning a thread per request or pushing bodies onto unbounded queues. A well-behaved observer has:
 
-- Bounded queue/concurrency, sample rate và per-route budget.
-- Timeout/shadow drop count, không ảnh hưởng authentication decision.
-- Read-only credential access có IAM tối thiểu.
-- Không log secret/expected MAC/full signature/raw body.
-- Không gọi business handler, webhook hoặc event producer.
-- Có circuit breaker **chỉ dành cho shadow**; lỗi primary vẫn fail closed.
-- Có correlation ID/bucket labels giới hạn, không raw client/tenant làm metrics labels.
+- Bounded queue/concurrency, sample rate, and per-route budgets.
+- Timeout/shadow drop counters with zero impact on authentication decisions.
+- Read-only credential access with least-privilege IAM.
+- No logging of secrets, expected MACs, full signatures, or raw bodies.
+- No calls to business handlers, webhooks, or event producers.
+- A **shadow-only** circuit breaker; primary errors still fail closed.
+- Bounded correlation IDs/bucket labels, never raw client/tenant identifiers as metric labels.
 
-Nếu migrate logic nonce store (Redis driver/namespace), không thể xác minh atomicity chỉ bằng pure shadow. Phải có **integration/fault-injection** riêng với isolated store và mô hình replay thật.
+If migrating nonce-store logic (Redis driver/namespace), atomicity cannot be verified via pure shadow alone. You need dedicated **integration/fault-injection** tests with an isolated store and real replay contention.
 
-## 13. Double-claim nonce: bẫy nghiêm trọng của xác minh song song
+## 13. Double-Claiming Nonces: A Critical Trap in Parallel Verification
 
-Một request hợp lệ với nonce N có MAC đúng theo cả hai verifiers. Nếu cả hai tự chạy full `authenticate()` rồi gọi cùng Redis key:
+Suppose a valid request with nonce `N` has a valid MAC under both verifiers. If both run full `authenticate()` and hit the same Redis key:
 
 ~~~text
 Primary: SET hmac:nonce:(K4,N) NX → FIRST_USE
 Shadow:  SET hmac:nonce:(K4,N) NX → ALREADY_USED
 ~~~
 
-Shadow sẽ báo “replay detected” dù đây là **cùng một inbound request**. Đảo lịch chạy còn nghiêm trọng hơn:
+Shadow reports "replay detected" even though this is **the same inbound request**. Reversing execution order is worse:
 
 ~~~text
 Shadow:  FIRST_USE
-Primary: ALREADY_USED → request hợp lệ bị 401
+Primary: ALREADY_USED → legitimate request gets 401
 ~~~
 
-Nếu code lại dùng `primaryPass || shadowPass`, shadow có thể chấp nhận request đáng lẽ primary reject, tạo bypass. Cả hai trường hợp đều không chấp nhận được.
+If the code uses `primaryPass || shadowPass`, shadow could accept a request primary rightly rejected, creating a bypass. Neither outcome is acceptable.
 
-### Quy tắc triển khai
+### Implementation rules
 
-1. Xác minh MAC/canonical/suite/credential read-only có thể chạy song song.
-2. Timestamp validation read-only có thể chạy trên cùng `observedAt`.
-3. Nonce claim production thực hiện **duy nhất một lần** bởi authoritative path.
-4. Shadow không được viết vào production nonce namespace.
-5. Nếu shadow dùng store mô phỏng, kết luận chỉ mang nghĩa test/dry-run, **không** chứng minh atomic replay guarantee.
-6. Với migration nonce store (Redis A→B), cần kế hoạch riêng xác định **store nào quyết định**, cách mirror/dual-write nếu áp dụng và consistency model; không âm thầm xem hai `SET NX` độc lập là một quyết định chung.
-7. Nếu primary nonce store trả UNKNOWN/timeout, fail closed; shadow FIRST_USE không được cứu request.
+1. Read-only MAC/canonical/suite/credential verification can run in parallel.
+2. Read-only timestamp validation can run using the same `observedAt`.
+3. Production nonce claims occur **exactly once** on the authoritative path.
+4. Shadow must never write to the production nonce namespace.
+5. If shadow uses a simulated store, results represent dry-run tests only and **do not** prove atomic replay guarantees.
+6. For nonce-store migrations (Redis A→B), design a dedicated plan specifying **which store is authoritative**, any dual-write/mirroring rules, and the consistency model; never treat two independent `SET NX` calls as a single atomic decision.
+7. If the primary nonce store returns `UNKNOWN`/timeout, fail closed; a shadow `FIRST_USE` must never rescue the request.
 
-Một bài test chất lượng cần assert **số lần claim thực tế = 1** cho một request được chấp nhận, ngay cả khi shadow enabled và retry/error dispatch xảy ra.
+A thorough test asserts **actual claim count = 1** for an accepted request, even with shadow enabled and retry/error dispatching active.
 
-## 14. Timestamp và key-state parity: đừng so kết quả ở hai thời điểm khác nhau
+## 14. Timestamp and Key-State Parity: Never Compare Results Across Different Instants
 
-Hai bộ verifier có thể khác kết quả **mà không có lỗi canonicalization** nếu dùng các điều kiện đánh giá khác nhau:
+Two verifiers can disagree **without any canonicalization bug** if they evaluate under different conditions:
 
-| Khác biệt | Ví dụ | Tác động |
+| Difference | Example | Impact |
 | --- | --- | --- |
-| Clock | Primary kiểm tra 04:00:00; shadow xử lý lúc 04:06:00 | Timestamp vừa hết window |
-| Key revision | Primary thấy K4 ACTIVE; shadow đọc sau khi REVOKED | Policy divergence hợp lý theo thời điểm |
-| Allowlist | Primary cho V1; shadow chỉ nhận V2 | Expected migration difference |
-| Credential cache | Primary cache revision 11, shadow revision 12 | Stale state cần đánh giá riêng |
-| Canonical target | Primary ký external URI, shadow dùng internal URI | Proxy/canonical mismatch |
-| Body bytes | Shadow copy body sau khi stream đã consumed | Hash rỗng hoặc byte corruption |
-| Nonce store | Primary đã claim N; shadow truy vấn N sau đó | “Already used” là trạng thái tự nhiên |
-| Signed proof | V1 có MAC cũ; V2 chưa có signature | `NOT_EVALUABLE`, không phải invalid |
+| Clock | Primary checks at 04:00:00; shadow processes at 04:06:00 | Timestamp just expired |
+| Key revision | Primary sees K4 ACTIVE; shadow reads after REVOKED | Expected time-based policy divergence |
+| Allowlist | Primary permits V1; shadow accepts only V2 | Expected migration delta |
+| Credential cache | Primary caches revision 11, shadow reads revision 12 | Stale state needing separate assessment |
+| Canonical target | Primary signs external URI, shadow uses internal URI | Proxy/canonical mismatch |
+| Body bytes | Shadow reads body after stream was consumed | Empty hash or byte corruption |
+| Nonce store | Primary claimed N; shadow queries N afterward | "Already used" is natural state |
+| Signed proof | V1 has old MAC; V2 lacks signature | `NOT_EVALUABLE`, not invalid |
 
-Để so sánh công bằng, thu thập **immutable request snapshot** tại một điểm ingress rõ, cùng `observedAt` và ghi metadata về policy/key revision. Nếu không thể pin cùng revision vì registry dynamic, kết quả cần mang nhãn `POLICY_REVISION_DIFFERENT` hoặc `NOT_COMPARABLE`, không tự tính là V2 cryptographic failure.
+For fair comparison, capture an **immutable request snapshot** at one clear ingress boundary with a shared `observedAt` and record policy/key revision metadata. If dynamic registries prevent pinning identical revisions, tag mismatches as `POLICY_REVISION_DIFFERENT` or `NOT_COMPARABLE` rather than counting them as V2 cryptographic failures.
 
-### Kiểm tra timestamp
+### Timestamp validation
 
-Giả sử server chấp nhận:
+Suppose the server accepts:
 
 \[
 |t_{\mathrm{server}}-t_{\mathrm{signed}}|\le W
 \]
 
-Hai implementations phải dùng **cùng W, precision, inclusive/exclusive boundary và nguồn Clock** cho test parity. Với `W=5 phút` và `Clock.fixed(2026-11-28T04:00:00Z)`, test thời điểm 03:55:00, 04:05:00 và các mốc ±1 giây để tìm drift. Production có thể dùng NTP/monotonic duration khác, nhưng không dùng wall-clock timer để đo latency rồi nhầm với timestamp policy.
+Both implementations must use **the same W, precision, inclusive/exclusive boundaries, and Clock source** for parity tests. With `W=5 minutes` and `Clock.fixed(2026-11-28T04:00:00Z)`, test 03:55:00, 04:05:00, and ±1 second boundaries to catch drift. Production may rely on NTP/monotonic durations, but must not confuse wall-clock request latency measurements with timestamp policy.
 
 ### Credential revocation
 
-Shadow có thể phát hiện provider mới lấy được trạng thái K3 REVOKED trong khi primary đang cache ACTIVE. Đây là **security signal cần xử lý**, không phải lý do bật shadow lên làm decision owner bất ngờ. Khi primary không thỏa freshness policy, phải **sửa hoặc fail closed primary** qua một thay đổi kiểm soát, không chờ đủ một “parity threshold” mới bảo vệ key đã revoke.
+Shadow might discover via a fresh provider read that K3 is `REVOKED` while primary caches `ACTIVE`. That is a **security signal requiring immediate action**, not a reason to silently promote shadow to decision owner. When primary fails freshness guarantees on key state, **fix or fail-closed primary** through controlled remediation rather than waiting for a "parity threshold" before blocking a revoked key.
 
-## 15. Key rotation và migration verifier là hai trục riêng
+## 15. Key Rotation and Verifier Migration Are Two Separate Axes
 
-Key rotation (`K3→K4`) và refactor verifier (`Implementation A→B`) không phải một thay đổi. Nên tách để dễ quy nguyên nhân:
+Key rotation (`K3→K4`) and verifier refactoring (`Implementation A→B`) are separate changes. Separate them to isolate root causes:
 
-| Hoạt động | Key ID | Secret | Canonical contract | Verifier |
+| Activity | Key ID | Secret | Canonical contract | Verifier |
 | --- | --- | --- | --- | --- |
 | Baseline | K3 | S3 | V1 | A primary |
 | Refactor parity | K3 | S3 | V1 | A primary + B shadow |
 | Verifier cutover | K3 | S3 | V1 | B primary |
-| Key rotate | K4 | S4 | V1 | B primary, overlap K3 có hạn |
-| Contract migrate | K4/V2 key được provision | S4 hoặc key V2 riêng theo policy | V2 | B V2 primary |
+| Key rotate | K4 | S4 | V1 | B primary, time-bounded K3 overlap |
+| Contract migrate | Provisioned K4/V2 key | S4 or dedicated V2 key per policy | V2 | B V2 primary |
 
-Thứ tự này không bắt buộc cho mọi hệ thống, nhưng giúp cô lập lỗi. Khi cần thay cả canonical contract và key, hãy dùng test matrix đa trục và **hai signatures độc lập**, không coi signature cũ tương đương signature mới.
+This order is not mandatory for every system, but it isolates faults cleanly. When both canonical contract and keys must change together, use a multi-axis test matrix and **two independent signatures**, never treating the old signature as equivalent to the new one.
 
-### Exact key lookup là bất biến
+### Exact key lookup is an invariant
 
-Nếu HTTP request khai `X-Key-Id: partner-a-k4`, verifier chỉ được dùng secret gắn với K4:
+If an HTTP request declares `X-Key-Id: partner-a-k4`, the verifier must use only the secret bound to K4:
 
 ~~~java
-// SAI: fallback sang K3 nếu K4 không khớp.
+// WRONG: falling back to K3 if K4 fails to match.
 for (Credential c : registry.allForClient(clientId)) {
     if (verifyMac(c.secret(), request)) {
         return authenticated(clientId);
@@ -530,7 +530,7 @@ for (Credential c : registry.allForClient(clientId)) {
 }
 ~~~
 
-Tư duy đúng:
+Correct logic:
 
 ~~~text
 parse exact keyId K4
@@ -541,15 +541,15 @@ parse exact keyId K4
   -> authenticated principal
 ~~~
 
-Với credential state `REVOKED`, MAC toán học đúng cũng phải bị từ chối. Shadow không có quyền thử key revoked để rồi báo “pass” như một lựa chọn recovery production.
+For a credential in `REVOKED` state, even a mathematically valid MAC must be rejected. Shadow must never try revoked keys and report "pass" as a production recovery option.
 
-### Replay namespace khi đổi key/version
+### Replay namespace across key/version changes
 
-Nếu nonce scope theo `(credentialId, nonce)`, K3 và K4 có thể có namespaces độc lập. Nếu cùng một logical client có thể tạo bằng chứng giống nhau xuyên version, cần xác định có muốn scope theo `(clientId, nonce)` hoặc signed request digest không; phải có threat model, không đổi ngầm trong migration. Ngay cả với namespace tách, SDK vẫn phải tạo **nonce mới cho từng request attempt**.
+If nonces are scoped to `(credentialId, nonce)`, K3 and K4 have independent namespaces. If the same logical client can generate equivalent proofs across versions, decide whether to scope by `(clientId, nonce)` or signed request digest; document this in the threat model rather than changing it silently during migration. Even with separate namespaces, SDKs must generate a **fresh nonce per request attempt**.
 
-## 16. Spring MVC/SecurityFilterChain: điểm chèn shadow
+## 16. Spring MVC/SecurityFilterChain: Where to Hook Shadow
 
-Một flow Servlet thường là:
+A typical Servlet flow looks like:
 
 ~~~text
 Spring Security 6 / Servlet
@@ -570,19 +570,19 @@ Spring Security 6 / Servlet
     -> bounded metrics; no SecurityContext writes or nonce claim
 ~~~
 
-Một triển khai tốt sẽ đặt **migration orchestration** trong một service tập trung, thay vì thêm hai HMAC filters có thể cùng đọc body/cùng gọi `AuthenticationManager`. Nếu đăng ký hai `OncePerRequestFilter` hoặc vừa đăng ký global Servlet filter vừa đưa filter đó vào `SecurityFilterChain`, R1 có thể bị claim nonce hai lần và thất bại ngay khi dùng khóa đúng.
+A clean implementation places **migration orchestration** in one centralized service rather than registering two HMAC filters that both read the body or call `AuthenticationManager`. If two `OncePerRequestFilter` beans are registered, or one filter is registered both globally as a Servlet filter and inside `SecurityFilterChain`, request R1 can claim its nonce twice and fail even with a valid key.
 
-**Hãy test route matching**, tránh để security filter hoạt động trên một route rồi controller khác lại được bỏ qua. Nếu request có body, filter phải replay bytes đúng cho `@RequestBody`, không giả định `ContentCachingRequestWrapper` tự tạo stream rewind.
+**Test route matching** so security filters do not guard one route while leaving an alias controller unprotected. When a request has a body, the filter must replay the exact bytes to `@RequestBody`, without assuming `ContentCachingRequestWrapper` automatically rewinds a consumed stream.
 
 ### Exception semantics
 
-`AuthenticationException` xảy ra trước `DispatcherServlet` không chắc được bắt bởi `@RestControllerAdvice`. Đường production dùng `AuthenticationEntryPoint` hoặc authentication failure handler. Shadow exceptions nên được bắt tại observer boundary và đưa vào internal metrics, **không** đổi primary response thành 401 hay 500.
+An `AuthenticationException` thrown before `DispatcherServlet` is not necessarily caught by `@RestControllerAdvice`. Production paths rely on `AuthenticationEntryPoint` or an authentication failure handler. Shadow exceptions should be caught at the observer boundary and recorded in internal metrics, **never** turning primary responses into 401 or 500.
 
-Tương tự, lỗi của **primary** secret manager/nonce store cần fail closed, thường 503 theo hợp đồng, không thể bị biến thành “shadow timeout, bỏ qua”.
+Likewise, failures in **primary** secret managers or nonce stores must fail closed (typically 503 per contract), never suppressed as "shadow timeout, ignored."
 
-## 17. Java 17/JUnit 5: test shadow không được nới quyền
+## 17. Java 17/JUnit 5: Testing That Shadow Never Relaxes Enforcement
 
-Ví dụ kiểm thử trực tiếp `ParallelHmacAuthentication` đã trình bày trong mục 11. Bản test sử dụng fake clock và in-memory counter; nó **chỉ kiểm chứng orchestration**, chưa kiểm thử HMAC-SHA256 hoặc Redis production.
+This example directly tests `ParallelHmacAuthentication` from Section 11. It uses a fake clock and an in-memory counter; it **verifies orchestration only**, not HMAC-SHA256 or production Redis behavior.
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -700,45 +700,45 @@ class ParallelHmacAuthenticationTest {
 }
 ~~~
 
-**Giới hạn:** fixture dùng byte arrays tổng hợp, không phải HMAC signature thật; unit test này chỉ bảo vệ **quyền quyết định**, không đánh giá crypto correctness. Một test khác phải dùng signer độc lập, golden canonical bytes, wrong-secret, timestamp/nonce và key lifecycle.
+**Limitations:** the fixture uses synthetic byte arrays rather than real HMAC signatures; this unit test protects **decision authority**, not cryptographic correctness. Separate tests must cover an independent signer, golden canonical bytes, wrong secrets, timestamps/nonces, and key lifecycles.
 
-### Test side-effect-free phải cụ thể
+### Side-effect-free assertions must be explicit
 
-Dùng Mockito spy ở integration tests để assert:
+Use Mockito spies in integration tests to assert:
 
 ~~~java
-// Khung assertion khi đã inject spy vào production adapters.
+// Assertion pattern once spies are injected into production adapters.
 verify(productionNonceStore, times(1)).claim(any(), any());
 verify(shadowNonceStore, never()).claim(any(), any());
 verify(paymentService, times(1)).createPayment(any());
 ~~~
 
-Các assertions trên cần điều chỉnh theo kiến trúc: nếu shadow không có nonce store reference thì test `verifyNoInteractions(...)` có thể là cách mạnh hơn. Đừng đánh giá cùng request hai lần qua full `AuthenticationManager` rồi kỳ vọng shadow tự read-only.
+Adapt assertions to the architecture: if shadow holds no reference to the nonce store, `verifyNoInteractions(...)` is an even stronger check. Never evaluate the same request twice through the full `AuthenticationManager` expecting shadow to behave read-only on its own.
 
-## 18. Spring WebFlux: reactive shadow và lifecycle của body
+## 18. Spring WebFlux: Reactive Shadow and Body Lifecycle
 
-Trong WebFlux, `ServerHttpRequest.getBody()` là `Flux<DataBuffer>`. Không thể tùy tiện subscribe hai lần vào body gốc và hy vọng hai bộ verifier đều nhận cùng bytes. Nếu một filter consume raw body để hash, downstream controller cũng cần cách replay đúng; pooled `DataBuffer` có lifecycle release/cancel riêng.
+In WebFlux, `ServerHttpRequest.getBody()` is a `Flux<DataBuffer>`. You cannot arbitrarily subscribe twice to the raw body and expect both verifiers to receive the same bytes. If a filter consumes the raw body to hash it, downstream controllers need a safe replay mechanism; pooled `DataBuffer` instances have explicit release/cancellation lifecycles.
 
-Một flow phù hợp:
+A sound reactive flow:
 
-1. Lấy raw body bytes bằng **bounded capture** hoặc một streaming strategy đã được review.
-2. Xác minh size limit **trên bytes thực**, không tin `Content-Length` đơn lẻ.
-3. Tạo request-scoped immutable `BodyEvidence` gồm length/body digest và một replayable body source nếu controller cần.
-4. Hai pure evaluators chỉ đọc cùng evidence, không tự subscribe HTTP request body.
-5. Primary thực hiện nonce claim qua reactive Redis driver sau MAC đúng.
-6. Shadow kết thúc bằng metrics, không mutate Reactor Context/secret/key state.
-7. Release pooled buffers trên complete/error/cancel; không cache vô hạn `Flux<DataBuffer>`.
-8. Nếu shadow được bật theo sampling, không nhân đôi full-body copy không cần thiết.
+1. Capture raw body bytes via **bounded capture** or a reviewed streaming strategy.
+2. Enforce size limits **on actual received bytes**, never trusting `Content-Length` alone.
+3. Build request-scoped immutable `BodyEvidence` holding length/body digest and a replayable body source if needed by the controller.
+4. Both pure evaluators read only this shared evidence, never subscribing directly to the HTTP request body.
+5. Primary performs the nonce claim via a reactive Redis driver after MAC validation.
+6. Shadow emits metrics only, without mutating Reactor Context, secrets, or key state.
+7. Release pooled buffers on complete/error/cancel; never cache unbounded `Flux<DataBuffer>`.
+8. If shadow uses sampling, avoid unnecessary full-body copying for unsampled requests.
 
 ### Reactor pseudo-flow
 
 ~~~java
-// Sơ đồ dạng Reactor pseudocode; types thuộc dự án.
+// Reactor pseudocode diagram; types belong to the application.
 return captureBodyBounded(exchange, MAX_BODY_BYTES)
     .flatMap(evidence ->
         primaryEvaluate(evidence)
             .flatMap(primary -> {
-                // Shadow side-effect-free có bounded execution.
+                // Side-effect-free shadow with bounded execution.
                 submitShadowObservation(evidence, primary);
 
                 if (!primary.cryptoValid()) {
@@ -747,7 +747,7 @@ return captureBodyBounded(exchange, MAX_BODY_BYTES)
                             "authentication_failed"));
                 }
 
-                // Claim nonce duy nhất trên authoritative path.
+                // Single nonce claim on the authoritative path.
                 return atomicNonceStore.claim(
                         primary.credentialId(),
                         evidence.nonce())
@@ -765,114 +765,114 @@ return captureBodyBounded(exchange, MAX_BODY_BYTES)
     );
 ~~~
 
-Đoạn trên là **pseudocode**, không phải code Spring có thể copy-build: `submitShadowObservation` cần snapshot ownership, error isolation và không gây blocking. Authentication/authorization context phải được set qua reactive security primitives đúng thiết kế; `Mono.error` primary dependency phải fail closed. Đừng viết `onErrorResume(error -> verifyV1())` sau khi V2 thất bại.
+This is **pseudocode**, not copy-pasteable Spring code: `submitShadowObservation` needs clear snapshot ownership, error isolation, and non-blocking execution. Authentication/authorization contexts must be populated using proper reactive security primitives; primary dependency `Mono.error` signals must fail closed. Never write `onErrorResume(error -> verifyV1())` when V2 fails.
 
-Nếu primary và shadow cùng lấy một pooled buffer rồi một bên release sớm, bên kia có thể đọc dữ liệu hỏng. Trong migration, bảo toàn bytes và memory safety quan trọng hơn tối ưu vài bản sao nhỏ.
+If primary and shadow share a pooled buffer and one releases early, the other may read corrupted data. During migration, byte preservation and memory safety outweigh saving small allocations.
 
-## 19. Gateway và reverse proxy: so sánh đúng trust boundary
+## 19. Gateways and Reverse Proxies: Comparing at the Right Trust Boundary
 
-Có hai kiến trúc cần phân biệt:
+Distinguish two architectures:
 
-**A. Gateway là HMAC verifier.** Gateway xác minh signature, key state, timestamp/nonce và claim replay. Backend nhận principal qua **mTLS hoặc signed internal assertion** đã kiểm tra issuer/audience/expiry/method/target/body binding. Shadow có thể chạy trong gateway hoặc canary gateway, nhưng không mint assertion nếu primary reject.
+**A. Gateway is the HMAC verifier.** The gateway verifies signature, key state, timestamp/nonce, and claims replay. The backend receives the principal via **mTLS or a signed internal assertion** validated for issuer/audience/expiry/method/target/body binding. Shadow may run in the gateway or a canary gateway, but must never mint assertions if primary rejects.
 
-**B. Backend là HMAC verifier.** Gateway forward request đến backend. Cần hợp đồng định nghĩa external/internal raw request-target khi gateway rewrite URI, header normalization, content encoding và body.
+**B. Backend is the HMAC verifier.** The gateway forwards the request to the backend. An explicit contract must define the external/internal raw request-target across URI rewrites, header normalization, content encoding, and body handling.
 
 ~~~mermaid
 flowchart TD
-    C["Client ký raw external request"] --> G["Gateway"]
-    G --> P["Primary verifier ở edge hoặc backend"]
-    G -. "Snapshot cùng trust boundary" .-> S["Shadow verifier"]
+    C["Client signs raw external request"] --> G["Gateway"]
+    G --> P["Primary verifier at edge or backend"]
+    G -. "Snapshot at same trust boundary" .-> S["Shadow verifier"]
     P --> N["Single authoritative nonce claim"]
     N --> B["Backend authorization"]
     S --> M["Comparison + route/version metrics"]
 ~~~
 
-### Tình huống cần test
+### Scenarios to test
 
-| Gateway transform | Rủi ro với parity |
+| Gateway transform | Parity risk |
 | --- | --- |
-| `/public/v1/orders` → `/internal/orders` | Primary và shadow ký URI khác |
-| Query reorder | Raw target thay đổi |
-| `%2F` ↔ `%2f` | Percent-encoded octets khác |
-| HTTP/1.1 → HTTP/2 | Pseudo-headers, target/host handling khác |
-| Header value OWS/comma joining | Duplicate signed header không được xử lý giống |
-| gzip decompress/recompress | Raw body digest thay |
-| Chunked transfer framing | Không được nhầm transport chunks với payload |
-| `X-Forwarded-Host`, `X-Original-URI` | Header từ Internet client có thể spoof |
-| Direct backend route | Có thể bypass gateway verifier |
-| Gateway credential cache | Revocation policy lệch phiên bản |
+| `/public/v1/orders` → `/internal/orders` | Primary and shadow sign/verify different URIs |
+| Query reorder | Raw target changes |
+| `%2F` ↔ `%2f` | Percent-encoded octets differ |
+| HTTP/1.1 → HTTP/2 | Pseudo-headers and target/host handling differ |
+| Header OWS/comma joining | Duplicate signed headers handled inconsistently |
+| gzip decompress/recompress | Raw body digest changes |
+| Chunked transfer framing | Must not confuse transport chunks with payload |
+| `X-Forwarded-Host`, `X-Original-URI` | Headers from Internet clients can be spoofed |
+| Direct backend route | Can bypass gateway verifier |
+| Gateway credential cache | Stale revocation policy across versions |
 
-**Positive control qua chính gateway là bắt buộc:** V1 primary phải chấp nhận request hợp lệ với cùng target/body; shadow V2 có V2 proof nếu muốn đánh giá full V2. Nếu cả hai fail vì proxy rewrite, đó không phải bằng chứng migration đã tương đương.
+**Positive controls through the actual gateway are mandatory:** V1 primary must accept valid requests with the same target/body; V2 shadow needs V2 proof to evaluate full V2. If both fail due to a proxy rewrite, that does not prove migration parity.
 
-### Không nhân đôi request nghiệp vụ
+### Never duplicate business requests
 
-Một kiểu “mirror traffic” nguy hiểm là để shadow request đi qua **cả handler/payment service**. Một POST tạo payment được mirror tới backend B có thể tạo side effect hai lần, ngay cả khi cả hai verifier đúng.
+A dangerous "traffic mirroring" pattern sends the shadow request through **the business handler/payment service**. Mirroring a payment-creation POST to backend B can trigger double side effects even when both verifiers work properly.
 
-Shadow chỉ chạy **authentication-evaluation code path**, không gọi controller, DB writes, message publisher hoặc outbound API. Nếu cần mô phỏng full request tới môi trường shadow, dùng isolated fake dependencies và dataset test, không route production payment thật.
+Shadow must execute only the **authentication-evaluation code path**, never invoking controllers, DB writes, message publishers, or outbound APIs. If you must simulate full end-to-end requests to a shadow environment, use isolated fake dependencies and test datasets—never route real production payments.
 
-## 20. Migration của canonicalization và signing suite
+## 20. Migrating Canonicalization and Signing Suites
 
-Có ba dạng migration hay gặp:
+Three migration types are common:
 
-### 20.1. Thay implementation, giữ wire contract
+### 20.1. Changing implementation while keeping the wire contract
 
-Hai evaluators cùng nhận `HMAC-REQUEST-V1`, K4 và signature V1. Đây là loại so sánh dễ nhất: `VALID` ở primary phải có cùng kết quả ở shadow, khi cùng credential/policy/time. Golden vectors byte-level dùng để tìm mismatch về query, headers, body.
+Both evaluators accept `HMAC-REQUEST-V1`, K4, and the V1 signature. This is the simplest comparison: `VALID` in primary must match shadow when credential, policy, and clock align. Byte-level golden vectors pinpoint query, header, or body mismatches.
 
-### 20.2. Đổi canonical request V1→V2
+### 20.2. Changing the canonical request V1→V2
 
-Ví dụ V1 không ký `X-Nonce`, V2 yêu cầu ký nonce và key ID. **Không** so HMAC V1 với MAC được tính lại trên canonical V2 rồi gọi mismatch là lỗi. Kế hoạch:
+For instance, V1 does not sign `X-Nonce`, whereas V2 signs nonce and key ID. **Never** compare a V1 HMAC against a MAC recomputed over canonical V2 and label the mismatch a bug. Plan:
 
-1. Công bố V2 contract có version/domain separation.
-2. Tạo golden canonical bytes/signature độc lập.
-3. SDK có thể gửi **V1 proof + V2 proof** trong canary nếu hai bên thỏa thuận protocol dual-sign.
-4. Primary kiểm tra V1; shadow đánh giá V2 proof read-only.
-5. Lọc ra cohort đã cung cấp V2 proof và registry có key/route policy phù hợp.
-6. Theo dõi V2 compatibility, giảm mismatch có lý do.
-7. Chuyển V2 primary cho canary; V1 shadow read-only.
-8. Enforce V2 và retire V1 theo deadline.
+1. Publish a V2 contract with version/domain separation.
+2. Create independent golden canonical bytes/signatures.
+3. Have the SDK send **V1 proof + V2 proof** in canary if both sides agree on a dual-sign protocol.
+4. Primary checks V1; shadow evaluates V2 proof read-only.
+5. Filter to the cohort providing V2 proof with matching key/route policy in the registry.
+6. Monitor V2 compatibility and resolve explained mismatches.
+7. Promote V2 to primary for the canary; run V1 as read-only shadow.
+8. Enforce V2 and retire V1 by deadline.
 
-### 20.3. Đổi thuật toán HMAC hoặc secret/key version
+### 20.3. Changing HMAC algorithm or secret/key version
 
-Với V1 `HmacSHA256` và V2 `HmacSHA512`, MAC length, encoding và key material có thể khác. Provision **đúng secret của V2**, không bắt V2 verifier dùng lại output SHA256 của client. Key rotation cũng nên cấp key ID mới, tránh “K4 trỏ lúc S4, lúc S5”. Nếu dùng master-key derivation, cần KDF/domain separation được security review; không dùng hàm nối tự chế.
+Between V1 `HmacSHA256` and V2 `HmacSHA512`, MAC length, encoding, and key material can differ. Provision a **dedicated V2 secret**, rather than making the V2 verifier accept truncated client SHA-256 outputs. Key rotation should issue new key IDs instead of mutating "K4 points sometimes to S4, sometimes to S5." If deriving keys from a master key, use a security-reviewed KDF with domain separation—never homegrown string concatenation.
 
-### Không có “verify một MAC với hai secret rồi OR”
+### No "verify one MAC against two secrets and OR"
 
-Nếu request khai K4, verifier phải dùng **một exact key record**, không thử K3/K5 khi K4 mismatch. Việc nhiều key ACTIVE trong overlap không phải lý do cho phép một request chọn bất kỳ secret nào server có.
+If a request declares K4, the verifier must fetch **one exact key record**, never trying K3 or K5 when K4 mismatches. Having multiple `ACTIVE` keys during overlap does not permit a request to match arbitrary server secrets.
 
-## 21. Rollout: từ baseline tới cutover và retirement
+## 21. Rollout: From Baseline to Cutover and Retirement
 
-Một kế hoạch migration có checkpoint cụ thể:
+A migration plan with concrete checkpoints:
 
-| Pha | Primary | Shadow | Khả năng client | Điều kiện chuyển |
+| Phase | Primary | Shadow | Client capability | Gate to advance |
 | --- | --- | --- | --- | --- |
-| 0 — Baseline | V1 | Không | V1 | Security regression và golden V1 pass |
-| 1 — Shadow start | V1 | V2 read-only | V1; V2 proof canary nếu thay contract | No shadow side effects, observability sẵn |
-| 2 — Compatibility | V1 | V2 | Dual proof cohort tăng | Coverage đủ và mismatch được giải thích |
-| 3 — V2 canary | V2 cho cohort đã provision | V1 read-only | V2 keys + signer active | Auth/replay/authz/concurrency E2E pass |
-| 4 — Expand V2 | V2 theo policy | V1 sampled | Đối tác migrate theo lịch | p95/p99/error budget, no bypass |
-| 5 — Enforce V2 | V2 | V1 chỉ audit nếu cần | V1 bị disable cho migrated clients | V1 valid MAC bị reject theo policy |
-| 6 — Retire | V2 | Tắt | V2 | Không còn V1 accepted ngoài policy |
+| 0 — Baseline | V1 | None | V1 | Security regression and golden V1 pass |
+| 1 — Shadow start | V1 | V2 read-only | V1; canary V2 proof if contract changes | Zero shadow side effects, observability ready |
+| 2 — Compatibility | V1 | V2 | Expanding dual-proof cohort | Sufficient coverage and mismatches explained |
+| 3 — V2 canary | V2 for provisioned cohort | V1 read-only | V2 keys + signer active | Auth/replay/authz/concurrency E2E pass |
+| 4 — Expand V2 | V2 per policy | Sampled V1 | Partners migrate on schedule | p95/p99/error budget met, no bypass |
+| 5 — Enforce V2 | V2 | V1 audit-only if needed | V1 disabled for migrated clients | Valid V1 MAC rejected per policy |
+| 6 — Retire | V2 | Off | V2 | Zero V1 accepted outside policy |
 
-**Capability discovery chỉ là thông tin:** metadata `preferred=V2` không đồng nghĩa V1 đã bị deny, và không bảo đảm mọi gateway có V2. Cần deploy toàn tuyến và provision credentials V2 **trước** khi yêu cầu client gửi V2.
+**Capability discovery is informational only:** metadata advertising `preferred=V2` does not mean V1 is blocked, nor does it guarantee every gateway already supports V2. Deploy end-to-end and provision V2 credentials **before** requiring clients to send V2.
 
-### Đặt migration owner và SLO
+### Assign migration owners and SLOs
 
-Giao trách nhiệm rõ: security owner (threat model), SDK owner (dual proof), API owner (HTTP contract), platform owner (gateway/Redis), operations owner (rollback). Định nghĩa các mục tiêu có số liệu, ví dụ:
+Assign explicit owners: security owner (threat model), SDK owner (dual proof), API owner (HTTP contract), platform owner (gateway/Redis), operations owner (rollback). Define measurable targets, such as:
 
-- Tỷ lệ shadow-evaluable đủ lớn trên cohort được chọn.
-- Không còn divergence *chưa giải thích* trong những test/security-critical routes bắt buộc.
-- Không có replay double-claim hay business side effect của shadow.
-- p95/p99 và CPU/heap budget không vượt giới hạn đo thực tế.
-- Không có V1 accepted sau khi bị policy deny.
-- Key revocation và multi-region consistency pass.
+- Sufficient shadow-evaluable rate across the selected cohort.
+- Zero *unexplained* divergences on required tests and security-critical routes.
+- Zero replay double-claims or shadow business side effects.
+- p95/p99 latency and CPU/heap budgets within measured limits.
+- Zero V1 acceptances once denied by policy.
+- Key revocation and multi-region consistency verified.
 
-**Không sử dụng threshold kiểu “shadow match 99,9%” một cách mù quáng**: 0,1% còn lại có thể là bug cho phép cross-tenant hoặc MAC bypass. Những security-critical divergences phải được phân tích và chặn release.
+**Never blindly rely on a threshold like "99.9% shadow match":** the remaining 0.1% could be a bug allowing cross-tenant access or MAC bypass. Security-critical divergences must be investigated and block release.
 
-## 22. Canary selection và feature flags không do client quyết định
+## 22. Canary Selection and Server-Controlled Feature Flags
 
-Canary nên được quyết định **phía server** theo allowlist client/credential/route có kiểm soát, version policy và release cohort; không dựa vào header tự do như `X-Use-New-Auth: true` của client ngoài.
+Canaries must be selected **server-side** via controlled client/credential/route allowlists, version policies, and release cohorts—never by trusting arbitrary external headers like `X-Use-New-Auth: true`.
 
-Một chính sách gợi ý:
+Illustrative policy:
 
 ~~~yaml
 migrationPolicy:
@@ -891,59 +891,59 @@ migrationPolicy:
   productionNonceClaimers: 1
 ~~~
 
-Đây là YAML **minh họa**, không phải file cấu hình đã được nạp vào workspace. `enabledCredentialIds` phải đến từ registry/flag service tin cậy và được mapping sau lookup; đừng cho client tự gửi ID canary tùy ý.
+This YAML is **illustrative**, not a loaded workspace configuration file. `enabledCredentialIds` must come from a trusted registry/flag service and be matched after lookup; never let clients inject arbitrary canary IDs.
 
-### Hai tính chất khác nhau
+### Two distinct flag classes
 
-- **Observability toggle:** bật/tắt shadow cho phép giảm overhead; không thay acceptance policy.
-- **Security policy toggle:** đổi primary hoặc enable suite; là thay đổi có tác động bảo mật, cần approval, kiểm toán, rollback rules và khả năng phân phối nhất quán.
+- **Observability toggle:** turns shadow on/off to shed overhead; never changes acceptance policy.
+- **Security policy toggle:** switches primary or enables suites; security-impacting change requiring approval, auditing, rollback rules, and consistent distribution.
 
-Không giao “kill switch” bypass HMAC cho một flag vận hành chung. Nếu V2 gây sự cố, có thể rollback primary theo policy đã được phê duyệt hoặc dừng route; không cho request unsigned qua production để tăng availability.
+Never place an HMAC-bypass "kill switch" on a generic operational flag. If V2 causes an incident, roll back primary under approved policy or halt the route; never pass unsigned requests in production to preserve availability.
 
-## 23. Rollback: quay lui an toàn, không hồi sinh khóa/suite bị revoke
+## 23. Rollback: Safe Reversion Without Resurrecting Revoked Keys or Suites
 
-Một rollback migration có thể gặp:
+A migration rollback might be triggered by:
 
-- V2 canonicalizer sai khiến client hợp lệ nhận 401.
-- V2 body capture bị lỗi khi gateway dùng gzip.
-- V2 credential cache stale.
-- V2 replay store latency làm p99 tăng.
-- Một region chưa deploy key/policy version cần thiết.
+- A V2 canonicalizer bug causing valid clients to get 401.
+- V2 body capture failing when gateways use gzip.
+- Stale V2 credential caches.
+- V2 replay-store latency spiking p99.
+- A region missing the required key/policy version deployment.
 
-Quyết định rollback phải xét:
+Rollback decisions must evaluate:
 
-1. **Có chính sách cho phép dùng V1 nữa không?**
-2. V1 verifier có bug bảo mật đang khiến phải retire không?
-3. K3/V1 key đã REVOKED chưa?
-4. Nonce state có còn bảo vệ request V1 nếu quay về không?
-5. Những client đã chuyển V2 có thể quay lại V1 không, theo minimum suite đã ký thỏa thuận?
-6. Backfill/gateway consistency và authz policy có còn đúng không?
+1. **Does policy still permit V1?**
+2. Did the V1 verifier have a security bug forcing its retirement?
+3. Are K3/V1 keys already `REVOKED`?
+4. Will nonce state still protect V1 requests upon reverting?
+5. Can clients already moved to V2 revert to V1 under the agreed minimum suite?
+6. Are backfill/gateway consistency and authz policies still intact?
 
-Nếu V1 đã bị vô hiệu do security incident, **không rollback tự động bật V1** dù V2 lỗi; ưu tiên fail closed, khắc phục V2 hoặc phương án bảo mật được review. Việc cho client tự thử V1 sau 401 V2 là đường downgrade nguy hiểm.
+If V1 was disabled due to a security incident, **do not automatically roll back to V1** even if V2 breaks; prefer failing closed, fixing V2, or applying a security-reviewed mitigation. Letting clients automatically fall back to V1 after a V2 401 is a dangerous downgrade path.
 
-### Rollback cả replay-store topology
+### Rolling back replay-store topology too
 
-Nếu V2 dùng một replay namespace mới, quay về V1 có thể tạo cơ hội phát lại request cũ nếu nonce state không được duy trì theo scope. Test rollback không chỉ xem HTTP 2xx của V1, mà phải chứng minh **nonce cũ vẫn không được chấp nhận lại**, key revoked bị reject và tenant authorization không đổi.
+If V2 introduced a new replay namespace, reverting to V1 can expose replay risks if nonce state was not maintained across scopes. Rollback tests must verify not just V1 HTTP 2xx responses, but that **previously used nonces remain rejected**, revoked keys fail, and tenant authorization holds steady.
 
-## 24. Response semantics và privacy khi hai verifier bất đồng
+## 24. Response Semantics and Privacy When Verifiers Disagree
 
-**Chỉ primary** được ảnh hưởng HTTP response:
+**Only primary** may influence the HTTP response:
 
-| Primary outcome | Shadow outcome | Response/doanh nghiệp | Điều cần ghi nhận |
+| Primary outcome | Shadow outcome | Response/business action | What to record |
 | --- | --- | --- | --- |
-| Valid + nonce first-use | Valid | Theo authorization/business | Parity pass |
-| Invalid MAC | Valid | 401, **không được cho đi tiếp** | Critical divergence |
-| Valid + nonce first-use | Invalid | Theo primary, authz tiếp tục | Compatibility gap |
-| Invalid MAC | Invalid | 401 | Reject parity, cần xác định reason |
-| Valid MAC + replay used | Valid crypto | 401 replay | Không coi shadow là bypass |
-| Credential store unavailable | Shadow valid | 503 fail closed primary | Dependency issue |
-| Primary valid + authz deny | Shadow valid | 403/404 theo policy | Authorization independent |
-| Primary valid | Shadow timeout | Theo primary | `SHADOW_ERROR` và alert |
-| Unsupported V2 proof | V2 NOT_EVALUABLE | Theo primary | Coverage chưa đủ |
+| Valid + nonce first-use | Valid | Proceeds to authorization/business | Parity pass |
+| Invalid MAC | Valid | 401, **must not proceed** | Critical divergence |
+| Valid + nonce first-use | Invalid | Follows primary, authz proceeds | Compatibility gap |
+| Invalid MAC | Invalid | 401 | Reject parity, record reasons |
+| Valid MAC + replay used | Valid crypto | 401 replay | Shadow does not grant bypass |
+| Credential store unavailable | Shadow valid | 503 primary fail-closed | Dependency issue |
+| Primary valid + authz deny | Shadow valid | 403/404 per policy | Authorization independent |
+| Primary valid | Shadow timeout | Follows primary | `SHADOW_ERROR` and alert |
+| Unsupported V2 proof | V2 NOT_EVALUABLE | Follows primary | Insufficient coverage |
 
-Ở bảng, `Valid` của shadow là **pure cryptographic/eligibility evaluation**, không chứng minh đã atomic nonce claim hoặc authorized. Để tránh ngộ nhận, metrics nên dùng tên `shadow_crypto_valid` chứ không phải `shadow_authenticated`.
+In this table, shadow `Valid` means **pure cryptographic/eligibility evaluation**, not proof of atomic nonce claim or authorization. To avoid confusion, name metrics `shadow_crypto_valid` rather than `shadow_authenticated`.
 
-Một public response minh họa cho primary authentication failure:
+Illustrative public response for primary authentication failure:
 
 ~~~http
 HTTP/1.1 401 Unauthorized
@@ -960,163 +960,163 @@ WWW-Authenticate: HMAC realm="api"
 }
 ~~~
 
-Challenge `HMAC realm="api"` chỉ dùng nếu ứng dụng đã **định nghĩa scheme này**, không phải tính năng mặc định của Spring Security. Không trả expected MAC, raw secret, full canonical bytes hoặc “shadow V2 says valid” ra public API; thông tin đó có thể tạo credential/replay oracle.
+Use the `HMAC realm="api"` challenge only if the application **explicitly defines that scheme**; it is not a built-in Spring Security feature. Never expose expected MACs, raw secrets, full canonical bytes, or "shadow V2 says valid" in public responses, as doing so creates credential/replay oracles.
 
-## 25. Observability: dashboard cho sự tương đương và readiness
+## 25. Observability: Dashboards for Parity and Readiness
 
-Một dashboard migration nên tách các chỉ số:
+A migration dashboard should separate these signals:
 
-| Tín hiệu | Nhãn hữu hạn | Công dụng |
+| Signal | Bounded labels | Purpose |
 | --- | --- | --- |
 | `hmac_primary_decisions_total` | route, suite, outcome, reason | Acceptance/security baseline |
-| `hmac_shadow_evaluations_total` | route, suite, outcome | Shadow coverage và lỗi |
-| `hmac_parallel_comparisons_total` | route, primaryVersion, shadowVersion, result | Phân bố divergence |
+| `hmac_shadow_evaluations_total` | route, suite, outcome | Shadow coverage and errors |
+| `hmac_parallel_comparisons_total` | route, primaryVersion, shadowVersion, result | Divergence distribution |
 | `hmac_shadow_skipped_total` | route, reason | Sampling, overload, missing V2 proof |
-| `hmac_shadow_duration` | route, suite | Overhead CPU/latency |
-| `hmac_nonce_claim_total` | outcome | Đếm claim primary, phát hiện double-claim |
+| `hmac_shadow_duration` | route, suite | CPU/latency overhead |
+| `hmac_nonce_claim_total` | outcome | Primary claims, double-claim detection |
 | `hmac_policy_revision` | region, revisionGroup | Cache/deployment convergence |
 | `hmac_key_state_errors` | reason | Revocation/key lookup issues |
 
-Dùng `route` theo route template/allowlist và version/suite từ enum. Không dùng raw client ID, key ID, tenant ID, nonce, signature, raw target, full body digest hoặc request ID làm **metric label**. Correlation ID có thể nằm trong audit/trace có ACL phù hợp, không phải high-cardinality Prometheus label.
+Use `route` from a route template/allowlist and version/suite from enums. Never use raw client IDs, key IDs, tenant IDs, nonces, signatures, raw targets, full body digests, or request IDs as **metric labels**. Correlation IDs belong in ACL-protected audits/traces, not high-cardinality Prometheus labels.
 
-### Đặt tên sai lệch một cách trung thực
+### Name divergences honestly
 
-Một verifier quan sát signature mismatch **không biết chắc** nguyên nhân là URI, key hay body. Chỉ gắn component cause nếu có grounded diagnostics trong test harness hoặc trace đáng tin. Sử dụng enum trung tính `SIGNATURE_MISMATCH` và dữ liệu conformance độc lập để điều tra.
+A verifier observing a signature mismatch **cannot definitively know** whether URI, key, or body caused it. Assign a component-level cause only when backed by grounded diagnostics in test harnesses or trusted traces. Use a neutral `SIGNATURE_MISMATCH` enum and investigate using independent conformance data.
 
-Theo dõi `shadowCoverage = evaluated/elegible` đúng cohort, `NOT_EVALUABLE` và `SHADOW_ERROR` riêng. Một match rate cao nhưng chỉ 5% request có đủ V2 signature không đủ bằng chứng cutover.
+Track `shadowCoverage = evaluated / eligible` for the target cohort alongside `NOT_EVALUABLE` and `SHADOW_ERROR` separately. A high match rate when only 5% of requests carry V2 signatures is insufficient evidence for cutover.
 
-### Chi phí performance của shadow
+### Shadow performance cost
 
-Hash body hai lần trên cùng raw bytes và secret lookup hai lần tăng CPU/allocation. Với body 1 MiB và 1.000 in-flight requests, mỗi bản copy raw body thêm khoảng 1 GiB dữ liệu. Vì vậy:
+Hashing the body twice over raw bytes and running duplicate secret lookups increases CPU and allocations. With 1 MiB bodies and 1,000 in-flight requests, each extra copy of raw body bytes consumes roughly 1 GiB of memory. Therefore:
 
-- Có body limit và bounded shadow sampling.
-- Nếu cùng digest contract, có thể chia sẻ request-scoped digest đáng tin **read-only**.
-- Nếu V1/V2 dùng digest khác, tính từng digest đúng nhưng không giữ nhiều body copies vô hạn.
-- Tách p95/p99 read body, digest, credential lookup, replay store và downstream latency.
-- Khi shadow quá tải, **drop/record metric**, không nới authentication hay tắt primary crypto.
+- Enforce body size limits and bounded shadow sampling.
+- When both share the same digest contract, share a trusted **read-only** request-scoped digest.
+- When V1/V2 use different digests, compute each properly without retaining unbounded body copies.
+- Break down p95/p99 across body reading, digesting, credential lookup, replay store, and downstream latency.
+- When shadow is overloaded, **drop and record metrics**; never relax authentication or disable primary crypto.
 
-## 26. Ma trận kiểm thử Parallel verification
+## 26. Parallel Verification Test Matrix
 
-| ID | Fixture / hành vi | Kỳ vọng |
+| ID | Fixture / behavior | Expected outcome |
 | --- | --- | --- |
-| MIG-01 | Primary V1 valid, shadow V1 clone valid | MATCH_VALID; claim nonce đúng một lần |
-| MIG-02 | Primary invalid MAC, shadow reports valid | HTTP 401; không override |
-| MIG-03 | Primary valid, shadow invalid | Primary vẫn quyết định; ghi divergence |
+| MIG-01 | Primary V1 valid, shadow V1 clone valid | MATCH_VALID; nonce claimed once |
+| MIG-02 | Primary invalid MAC, shadow reports valid | HTTP 401; no override |
+| MIG-03 | Primary valid, shadow invalid | Primary still decides; divergence recorded |
 | MIG-04 | Primary invalid, shadow invalid | 401; no principal |
-| MIG-05 | Shadow throws exception | Primary không đổi result; ghi SHADOW_ERROR |
-| MIG-06 | Shadow timeout | Không block vô hạn; metrics/drop |
-| MIG-07 | Shadow returns NOT_EVALUABLE | Không tính là signature mismatch |
-| MIG-08 | Chỉ có V1 signature, V2 cần V2 proof | V2 NOT_EVALUABLE, không “V2 passed” |
-| MIG-09 | Client dual-sign hợp lệ V1+V2 | Primary V1 pass; V2 crypto evaluation pass |
-| MIG-10 | Dual-sign V1 valid, V2 wrong secret | Primary theo V1; V2 mismatch và no side effects |
-| MIG-11 | Dual-sign V2 valid, V1 revoked key | V1 không thể được fallback chấp nhận |
-| MIG-12 | Đổi signed version header, giữ MAC | Reject, không downgrade |
-| MIG-13 | V2 key ID K4, ký bằng K3 | Reject, không try old secret |
-| MIG-14 | K3 REVOKED, signature V1 đúng | Policy reject, dù MAC toán học đúng |
-| MIG-15 | Request body bị thay sau client ký | Signature mismatch |
-| MIG-16 | JSON whitespace/property order thay | Raw-body digest mismatch theo contract |
-| MIG-17 | Query order thay | Đúng contract V1/V2, không tự repair |
-| MIG-18 | Percent-encoding case thay | Test raw-target byte parity |
-| MIG-19 | Duplicate signed headers | Reject ambiguity trước evaluation |
-| MIG-20 | Gateway external/internal URI rewrite | Positive control mỗi verifier theo trust boundary |
-| MIG-21 | HTTP/1.1↔HTTP/2 qua proxy | Canonical parity đã công bố |
-| MIG-22 | gzip decompress/recompress | Body bytes/digest đúng contract hoặc reject |
-| MIG-23 | Bounded body limit +1 byte | 413; không shadow buffer vô hạn |
-| MIG-24 | WebFlux body chia chunks khác nhau | Digest không phụ thuộc chunk boundaries |
-| MIG-25 | WebFlux request cancel/error | Release DataBuffer; không auth success |
-| MIG-26 | Double filter registration | Không claim nonce 2 lần ngay trong R1 |
-| MIG-27 | Shadow gọi production replay store | Test FAIL: no shadow claim invariant |
-| MIG-28 | Primary nonce FIRST_USE, shadow crypto valid | Một claim production, request tiếp tục authz |
-| MIG-29 | Primary nonce ALREADY_USED, shadow crypto valid | 401; không business |
-| MIG-30 | Primary nonce UNKNOWN, shadow valid | 503/fail closed; shadow không cứu request |
-| MIG-31 | Timestamp ở biên ±W, same observedAt | Không lệch vì hai Clock khác |
-| MIG-32 | Policy revision primary/shadow khác | Phân loại NOT_COMPARABLE; điều tra cache |
-| MIG-33 | Credential disabled giữa hai evaluations | Không báo cryptographic mismatch sai nguyên nhân |
-| MIG-34 | V1→V2 suite cùng client, nonce reused | Theo shared replay scope đã công bố |
-| MIG-35 | Concurrent 100 signed requests cùng nonce | Một claim thành công toàn phạm vi |
-| MIG-36 | Redis replication/failover | Không double-accept vượt security guarantee |
-| MIG-37 | Spring MVC @RequestBody sau capture | Nhận đúng raw bytes, không body rỗng |
-| MIG-38 | Reactive SecurityContext cross-request | Không rò principal |
-| MIG-39 | Primary HMAC pass nhưng tenant B không grant | 403/404; shadow không cấp quyền |
-| MIG-40 | Mirror shadow request tới business handler | Test FAIL: business side effects phải bằng 0 |
-| MIG-41 | Primary signature invalid, shadow valid | Không có DB/event/email side effect |
-| MIG-42 | Toggle shadow on/off | Accepted/rejected population không đổi |
-| MIG-43 | Canary V2 với suite enabled/provisioned | V2 primary pass, V1 shadow read-only |
-| MIG-44 | Canary V2 và V2 proof missing | Reject theo V2 policy, không fallback |
-| MIG-45 | Disable V1 sau deadline | V1 MAC đúng vẫn reject mọi gateway |
-| MIG-46 | Rollback app khi V1 key revoked | Không hồi sinh V1/key |
-| MIG-47 | Shadow sampling 10% | Coverage/sample count rõ; không suy toàn bộ traffic |
-| MIG-48 | Shadow queue quá tải | Drop/metric; primary unaffected |
-| MIG-49 | Shadow attempts to mutate SecurityContext | Test FAIL, principal phải từ primary |
-| MIG-50 | Public 401 chứa expected MAC/secret | Test FAIL, lộ dữ liệu |
-| MIG-51 | Logging raw body/signature/nonce ở shadow | Test FAIL, có nguy cơ replay/privacy |
-| MIG-52 | Gateway header `X-Authenticated-Client` spoofed | Không bypass HMAC/mTLS trust |
-| MIG-53 | Direct backend request bỏ gateway verifier | Bị chặn trust policy |
-| MIG-54 | Primary accepted nhưng payment 500 | Nonce đã claim, không tự rollback |
-| MIG-55 | Client retry intent với nonce mới | Idempotency tránh duplicate business effect |
-| MIG-56 | V1/V2 policy cache stale | Test phát hiện vi phạm revocation/convergence |
+| MIG-05 | Shadow throws exception | Primary result unchanged; SHADOW_ERROR recorded |
+| MIG-06 | Shadow timeout | Does not block indefinitely; metrics/drop recorded |
+| MIG-07 | Shadow returns NOT_EVALUABLE | Not counted as signature mismatch |
+| MIG-08 | Only V1 signature present, V2 requires V2 proof | V2 NOT_EVALUABLE, not "V2 passed" |
+| MIG-09 | Client sends valid dual-sign V1+V2 | Primary V1 passes; V2 crypto evaluation passes |
+| MIG-10 | Dual-sign V1 valid, V2 wrong secret | Primary follows V1; V2 mismatches with no side effects |
+| MIG-11 | Dual-sign V2 valid, V1 revoked key | V1 cannot be accepted via fallback |
+| MIG-12 | Modify signed version header, keep MAC | Rejected, no downgrade |
+| MIG-13 | V2 key ID K4 signed with K3 | Rejected, never tries old secret |
+| MIG-14 | K3 REVOKED, valid V1 signature | Policy rejects despite mathematically valid MAC |
+| MIG-15 | Request body tampered after client signing | Signature mismatch |
+| MIG-16 | JSON whitespace/property order changed | Raw-body digest mismatch per contract |
+| MIG-17 | Query order changed | Follows V1/V2 contract, never auto-repairs |
+| MIG-18 | Percent-encoding case changed | Tests raw-target byte parity |
+| MIG-19 | Duplicate signed headers | Rejects ambiguity before evaluation |
+| MIG-20 | Gateway external/internal URI rewrite | Positive control for each verifier per trust boundary |
+| MIG-21 | HTTP/1.1↔HTTP/2 through proxy | Published canonical parity maintained |
+| MIG-22 | gzip decompress/recompress | Body bytes/digest match contract or reject |
+| MIG-23 | Bounded body limit +1 byte | 413; no unbounded shadow buffering |
+| MIG-24 | WebFlux body split into varying chunks | Digest independent of chunk boundaries |
+| MIG-25 | WebFlux request cancel/error | Releases DataBuffers; no auth success |
+| MIG-26 | Double filter registration | R1 never claims nonce twice |
+| MIG-27 | Shadow calls production replay store | Test FAILS: violates no-shadow-claim invariant |
+| MIG-28 | Primary nonce FIRST_USE, shadow crypto valid | One production claim, request proceeds to authz |
+| MIG-29 | Primary nonce ALREADY_USED, shadow crypto valid | 401; no business execution |
+| MIG-30 | Primary nonce UNKNOWN, shadow valid | 503/fail closed; shadow does not rescue request |
+| MIG-31 | Timestamp at ±W boundary, shared observedAt | No skew between separate Clocks |
+| MIG-32 | Primary/shadow policy revisions differ | Classified NOT_COMPARABLE; investigate cache |
+| MIG-33 | Credential disabled between evaluations | Do not misreport as cryptographic mismatch |
+| MIG-34 | V1→V2 suites same client, nonce reused | Enforces published shared replay scope |
+| MIG-35 | 100 concurrent signed requests with same nonce | At most one claim succeeds globally |
+| MIG-36 | Redis replication/failover | No double-acceptance violating security guarantee |
+| MIG-37 | Spring MVC @RequestBody after capture | Receives exact raw bytes, not empty body |
+| MIG-38 | Reactive SecurityContext across requests | No principal leakage |
+| MIG-39 | Primary HMAC passes, tenant B lacks grant | 403/404; shadow grants no permissions |
+| MIG-40 | Shadow mirrors request to business handler | Test FAILS: business side effects must be zero |
+| MIG-41 | Primary signature invalid, shadow valid | Zero DB/event/email side effects |
+| MIG-42 | Toggle shadow on/off | Accepted/rejected request populations unchanged |
+| MIG-43 | V2 canary with suite enabled/provisioned | V2 primary passes, V1 shadow read-only |
+| MIG-44 | V2 canary with V2 proof missing | Rejected per V2 policy, no fallback |
+| MIG-45 | V1 disabled after deadline | Valid V1 MAC rejected across all gateways |
+| MIG-46 | App rollback with V1 key revoked | V1/key never resurrected |
+| MIG-47 | 10% shadow sampling | Coverage/sample counts accurate; never extrapolated blindly |
+| MIG-48 | Shadow queue overloaded | Drops/metrics recorded; primary unaffected |
+| MIG-49 | Shadow attempts to mutate SecurityContext | Test FAILS, principal must come solely from primary |
+| MIG-50 | Public 401 leaks expected MAC/secret | Test FAILS, information disclosure |
+| MIG-51 | Shadow logs raw body/signature/nonce | Test FAILS, replay/privacy risk |
+| MIG-52 | Spoofed gateway header `X-Authenticated-Client` | Cannot bypass HMAC/mTLS trust |
+| MIG-53 | Direct backend request bypassing gateway verifier | Blocked by trust policy |
+| MIG-54 | Primary accepted but payment returns 500 | Nonce stays claimed, never auto-rolled back |
+| MIG-55 | Client retries intent with fresh nonce | Idempotency prevents duplicate business effects |
+| MIG-56 | Stale V1/V2 policy cache | Test detects revocation/convergence violation |
 
-### Chọn cấp kiểm thử
+### Selecting test tiers
 
-- **Unit:** MIG-01–08, 12–19, 27–34, 42, 49; verify orchestration và contract.
+- **Unit:** MIG-01–08, 12–19, 27–34, 42, 49; verify orchestration and contract.
 - **Spring integration:** MIG-09–11, 23–26, 35, 37–41, 43–44, 54–55; filter/provider/nonce/DB.
 - **Gateway E2E:** MIG-20–22, 45–46, 52–53; proxy/region/identity.
-- **Fault injection:** MIG-06, 30, 32–33, 36, 47–48, 56; dependency and scaling.
-- **Privacy/audit:** MIG-50–51; logs/traces/public response.
+- **Fault injection:** MIG-06, 30, 32–33, 36, 47–48, 56; dependencies and scaling.
+- **Privacy/audit:** MIG-50–51; logs/traces/public responses.
 
-Không dùng chỉ một response 401 làm bằng chứng chống downgrade: mọi negative case phải có **positive control cùng route/clock/registry** để loại trừ lỗi môi trường.
+Never rely solely on a `401` response as proof of anti-downgrade: every negative case must pair with a **positive control on the same route, clock, and registry** to rule out environment issues.
 
-## 27. Failure injection và nguyên tắc dừng migration
+## 27. Failure Injection and Migration Stop Criteria
 
-Một migration gate tốt phải có **điều kiện dừng cụ thể**. Ví dụ:
+A solid migration gate defines **explicit stop conditions**. Examples:
 
-| Sự kiện | Hành động |
+| Event | Action |
 | --- | --- |
-| Có request primary reject nhưng shadow pass do bug bypass | Chặn cutover, phân tích, không mở fallback |
-| Shadow sai canonical bytes ở một gateway | Giữ primary V1, sửa proxy contract |
-| Shadow timeout/queue overflow nhiều | Giảm sampling, giữ primary nguyên vẹn |
-| V2 có tỷ lệ valid thấp do SDK chưa dual-sign | Phân loại NOT_EVALUABLE, hoàn thiện rollout SDK |
-| V2 secret/key chưa provision | Không quảng bá capability cho credential đó |
-| V2 nonce store timeout | Canary fail closed; không dùng primary V1 cứu khi V2 đã enforce |
-| Key revoked vẫn được accepted ở node nào đó | Incident, tắt route/credential, không chờ match rate |
-| Cross-tenant authorization gap | Dừng rollout, đánh giá data exposure |
-| V1 MAC đúng vẫn accepted sau retirement | Security violation, khắc phục policy convergence |
-| Business side effect từ shadow | Dừng shadow ngay, điều tra duplicate operations |
+| Primary rejects request that shadow passes due to bypass bug | Block cutover, investigate, never open fallback |
+| Shadow canonical bytes mismatch on a gateway | Keep V1 primary, fix proxy contract |
+| High shadow timeouts/queue overflows | Lower sampling, leave primary untouched |
+| Low V2 valid rate because SDK lacks dual-sign | Classify `NOT_EVALUABLE`, complete SDK rollout |
+| V2 secret/key unprovisioned | Do not advertise capability for that credential |
+| V2 nonce store timeout | Canary fails closed; never rescue with V1 primary once V2 enforced |
+| Revoked key accepted on any node | Incident, disable route/credential, do not wait on match rate |
+| Cross-tenant authorization gap | Halt rollout, assess data exposure |
+| Valid V1 MAC still accepted after retirement | Security violation, fix policy convergence |
+| Shadow produces business side effects | Disable shadow immediately, investigate duplicate operations |
 
-**Không rollback một security fix chỉ để đạt SLO** khi rollback tái mở lỗ hổng có bằng chứng. Ưu tiên tắt shadow, rollback code không làm yếu policy hoặc fail closed route có vấn đề.
+**Never roll back a security fix merely to hit an SLO** if rollback reopens a proven vulnerability. Prefer disabling shadow, rolling back code without weakening policy, or failing closed on affected routes.
 
-### Mức độ “song song” có giới hạn
+### Bounded "parallelism"
 
-Hai evaluators chạy đồng thời không bảo đảm kết quả so sánh công bằng nếu mỗi bên dùng credential revision/time khác. Với test parity, pin immutable evidence và common evaluation time. Với rollout thực, instrument revision và classifies mismatch; đừng cố đồng bộ bằng cách gửi secrets/canonical body ra một hệ thống quan sát kém bảo vệ.
+Two concurrent evaluators do not yield a fair comparison if they read different credential revisions or clocks. In parity tests, pin immutable evidence and a common evaluation time. In live rollouts, instrument revisions and classify mismatches rather than trying to synchronize by shipping secrets or canonical bodies to poorly secured telemetry systems.
 
-## 28. Bài tập phân tích: shadow 100% pass nhưng production vẫn nguy hiểm
+## 28. Analysis Exercise: 100% Shadow Pass Yet Production Remains Vulnerable
 
-Một nhóm đang chuyển từ V1 sang V2 trên Spring Boot 3 + gateway:
+A team is migrating from V1 to V2 on Spring Boot 3 + gateway:
 
 ~~~text
 Primary V1:
   key K3, HmacSHA256
-  ký method + normalized URI + body digest
+  signs method + normalized URI + body digest
   Redis namespace hmac:nonce:v1
 
 Shadow V2:
   key K4, HmacSHA512
-  ký raw URI + signed headers + timestamp/nonce + body digest
-  chạy AuthenticationManager thứ hai trên cùng HTTP request
+  signs raw URI + signed headers + timestamp/nonce + body digest
+  runs a second AuthenticationManager on the same HTTP request
   Redis namespace hmac:nonce:v2
 
-SDK đối tác:
-  vẫn chỉ gửi X-Signature-V1, chưa gửi V2 proof
+Partner SDK:
+  still sends only X-Signature-V1, no V2 proof yet
 
 Gateway:
-  rewrite /public/orders → /internal/orders
+  rewrites /public/orders → /internal/orders
 
 Metrics:
-  shadow_pass = true khi tính được expected HMAC V2 trên server
-  “100% shadow compatible”
+  shadow_pass = true whenever server computes expected V2 HMAC
+  "100% shadow compatible"
 ~~~
 
-Một pull request đề xuất:
+A pull request proposes:
 
 ~~~java
 Authentication a = verifyV1(request);
@@ -1124,54 +1124,54 @@ Authentication b = verifyV2(request);
 return (a != null) ? a : b;
 ~~~
 
-Hãy trả lời:
+Answer the following:
 
-1. Vì sao không có V2 signature mà lại đếm `shadow_pass` là sai?
-2. Vì sao V2 dùng K4/HmacSHA512 cần proof độc lập với V1?
-3. Shadow gọi full `AuthenticationManager` có thể tác động nonce như thế nào?
-4. Hai nonce namespaces V1/V2 có tạo khả năng cross-version replay không?
-5. Vì sao `a != null ? a : b` là fallback/downgrade?
-6. Gateway rewrite URI có thể tạo divergence giả ra sao?
-7. Thế nào là primary authentication decision owner?
-8. Làm sao đặt effective suite policy và key-grant cho canary?
-9. Có nên chạy mirror request qua payment service thật không?
-10. Metrics cần phân biệt `NOT_EVALUABLE`, `INVALID` và `SHADOW_ERROR` như thế nào?
-11. Khi V2 primary lỗi Redis, có được dùng V1 shadow result để cho request chạy không?
-12. Khi MAC V2 đúng nhưng tenant B không có grant, HTTP response thuộc authentication hay authorization?
-13. Vì sao update metadata `preferred=V2` chưa đủ để deprecate V1?
-14. Những test nào chứng minh cutover không làm tăng side effects hoặc hồi sinh revoked K3?
+1. Why is counting `shadow_pass` without a V2 signature wrong?
+2. Why does V2 using K4/HmacSHA512 require an independent proof from V1?
+3. How can shadow invoking the full `AuthenticationManager` affect nonces?
+4. Do two separate Redis namespaces `v1`/`v2` create cross-version replay exposure?
+5. Why is `a != null ? a : b` a fallback/downgrade flaw?
+6. How does the gateway URI rewrite create false divergence?
+7. What defines the primary authentication decision owner?
+8. How should effective suite policy and key grants be configured for a canary?
+9. Should mirrored requests run through the real payment service?
+10. How must metrics separate `NOT_EVALUABLE`, `INVALID`, and `SHADOW_ERROR`?
+11. If V2 primary hits a Redis failure, may the V1 shadow result allow the request through?
+12. When V2 MAC succeeds but tenant B lacks a grant, is the HTTP response an authentication or authorization concern?
+13. Why is updating metadata `preferred=V2` insufficient to deprecate V1?
+14. Which tests prove cutover neither increases side effects nor resurrects revoked K3?
 
-**Định hướng:** yêu cầu SDK gửi **V2 proof được ký thực**, xây canonical vectors V1/V2 độc lập; primary là nguồn quyết định duy nhất, shadow chỉ đánh giá crypto read-only; nonce claim duy nhất ở authoritative store. Sửa gateway contract, dùng key ID exact lookup, canary theo server policy và giữ authorization riêng. Chỉ cutover khi coverage và security-critical divergences đã được giải thích.
+**Guidance:** require the SDK to send a **real signed V2 proof**, establish independent V1/V2 canonical vectors; primary is the sole decision owner and shadow evaluates crypto read-only; production nonce claims happen once in the authoritative store. Fix the gateway contract, enforce exact key ID lookup, govern canaries via server policy, and keep authorization separate. Cut over only after coverage and security-critical divergences are fully accounted for.
 
-## 29. Checklist triển khai xác minh song song
+## 29. Parallel Verification Implementation Checklist
 
-- [ ] Có mục tiêu migration rõ: refactor verifier, đổi canonicalization, đổi key hoặc đổi MAC algorithm.
-- [ ] Hai verifiers chỉ so sánh kết quả có ý nghĩa khi proof/contract/key/policy tương đương; nếu khác phải có V2 signature độc lập.
-- [ ] Primary là **nguồn authoritative authentication decision duy nhất**, shadow không tự mở acceptance path.
-- [ ] Không dùng `old.verify || new.verify` hoặc “try alternate key/suite” khi MAC fail.
-- [ ] Header signing version/key ID được ký vào canonical request hoặc binding an toàn tương đương.
-- [ ] Key lookup theo exact key ID, không hồi sinh key đã REVOKED/disabled.
-- [ ] Immutable request evidence có method/raw target/signed headers/raw body digest theo đúng trust boundary.
-- [ ] Bounded body capture; Servlet body replay đúng; WebFlux DataBuffer release/cancel đúng.
-- [ ] Shadow không ghi nonce production, không tạo principal, không mutate SecurityContext/Reactor Context.
-- [ ] Production nonce claim **chỉ một lần** sau MAC đúng, atomic và fail closed nếu UNKNOWN.
-- [ ] Timestamp check dùng cùng observedAt/fixed Clock cho parity; revision khác được đánh dấu không so sánh được.
-- [ ] Shadow exception/timeout/overload được cô lập, không biến primary reject thành accept.
-- [ ] Không mirror request tới business handler, DB writes, queue, payment hoặc email của production.
-- [ ] V1/V2 dual proof protocol được version hóa, chống header ambiguity và canonicalization gap.
-- [ ] HMAC đúng vẫn phải qua tenant/action/resource authorization độc lập.
-- [ ] Gateway/external-internal URI rewrite, gzip, HTTP/2 và forwarded headers có conformance tests thực tế.
-- [ ] Không tin client-supplied identity/forwarded headers; backend xác minh gateway mTLS/signed assertion.
-- [ ] Có positive controls, golden canonical vectors và signer độc lập, không dùng mỗi HTTP 401.
-- [ ] Phân loại `NOT_EVALUABLE`, `SHADOW_ERROR` và policy mismatch riêng khỏi cryptographic divergence.
-- [ ] Metric labels hữu hạn; không log raw secret, full signature, nonce, canonical request hoặc body nhạy cảm.
-- [ ] Shadow sampling/circuit breaker có memory/concurrency budget và không làm giảm security boundary.
-- [ ] Canary do server policy/credential cohort kiểm soát, không do client header tự bật.
-- [ ] Deploy và provision V2 trước khi advertise; chỉ bật V2 primary cho credential/route sẵn sàng.
-- [ ] Có test nonce concurrency, multi-node, Redis failover và rollback replay state theo guarantee.
-- [ ] Key rotation/revocation và suite migration có deadline, audit và không fallback secret cũ.
-- [ ] Cutover gate yêu cầu các divergence security-critical được điều tra, không chỉ match-rate cao.
-- [ ] Rollback không vô hiệu emergency security policy hoặc tái mở V1/key đã revoke.
-- [ ] Runbooks, on-call, alert và test regressions được kiểm chứng trước rollout production.
+- [ ] Explicit migration goal: verifier refactor, canonicalization change, key change, or MAC algorithm change.
+- [ ] Verifiers compare outcomes meaningfully only when proof/contract/key/policy match; otherwise require an independent V2 signature.
+- [ ] Primary is the **sole authoritative authentication decision owner**; shadow opens no acceptance paths.
+- [ ] No `old.verify || new.verify` or "try alternate key/suite" on MAC failure.
+- [ ] Signing version/key ID headers are signed inside the canonical request or equivalently securely bound.
+- [ ] Exact key ID lookup with zero resurrection of `REVOKED`/disabled keys.
+- [ ] Immutable request evidence captures method/raw target/signed headers/raw body digest at the proper trust boundary.
+- [ ] Bounded body capture; accurate Servlet body replay; proper WebFlux `DataBuffer` release/cancellation.
+- [ ] Shadow writes no production nonces, creates no principals, and mutates neither `SecurityContext` nor Reactor Context.
+- [ ] Production nonce claim occurs **exactly once** after valid MAC, atomically, failing closed on `UNKNOWN`.
+- [ ] Timestamp checks share `observedAt`/fixed `Clock` for parity; revision mismatches are marked non-comparable.
+- [ ] Shadow exceptions/timeouts/overloads are isolated and never turn primary rejects into accepts.
+- [ ] No request mirroring into production business handlers, DB writes, queues, payments, or emails.
+- [ ] V1/V2 dual-proof protocol is versioned, preventing header ambiguity and canonicalization gaps.
+- [ ] Valid HMAC still undergoes independent tenant/action/resource authorization.
+- [ ] Real conformance tests cover gateway external/internal URI rewrites, gzip, HTTP/2, and forwarded headers.
+- [ ] Never trust client-supplied identity/forwarded headers; backend verifies gateway mTLS/signed assertions.
+- [ ] Positive controls, golden canonical vectors, and an independent signer exist—not just HTTP 401 checks.
+- [ ] `NOT_EVALUABLE`, `SHADOW_ERROR`, and policy mismatches are tracked separately from cryptographic divergence.
+- [ ] Bounded metric labels; never log raw secrets, full signatures, nonces, canonical requests, or sensitive bodies.
+- [ ] Shadow sampling/circuit breakers enforce memory/concurrency budgets without weakening security boundaries.
+- [ ] Canaries are controlled by server policy/credential cohorts, never client headers.
+- [ ] V2 deployed and provisioned before advertising; V2 primary enabled only for ready credentials/routes.
+- [ ] Concurrency, multi-node, Redis failover, and rollback replay-state tests match security guarantees.
+- [ ] Key rotation/revocation and suite migration have deadlines, audits, and no old-secret fallback.
+- [ ] Cutover gates require investigating security-critical divergences, not merely high match rates.
+- [ ] Rollbacks never disable emergency security policies or reopen revoked V1/keys.
+- [ ] Runbooks, on-call procedures, alerts, and regression tests verified before production rollout.
 
-**Xác minh song song an toàn không phải việc có hai bộ verifier rồi cho phép bộ nào pass cũng được.** Nó là một cơ chế **đo lường có kiểm soát**: primary sở hữu quyết định và nonce claim; shadow chỉ đánh giá cùng bằng chứng hoặc V2 proof độc lập, không gây side effect. Khi đã chứng minh canonical parity, key/suite eligibility, replay safety, gateway consistency và authorization boundary, mới chuyển quyền quyết định sang V2 theo từng cohort và loại bỏ V1 có thời hạn.
+**Safe parallel verification is not having two verifiers and accepting whichever passes.** It is a **controlled measurement mechanism**: primary owns decisions and nonce claims; shadow evaluates shared evidence or independent V2 proofs read-only with zero side effects. Only after proving canonical parity, key/suite eligibility, replay safety, gateway consistency, and authorization boundaries should decision authority shift to V2 by cohort and V1 be retired on schedule.

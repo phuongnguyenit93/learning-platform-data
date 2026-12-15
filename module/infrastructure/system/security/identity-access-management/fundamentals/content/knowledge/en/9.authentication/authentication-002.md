@@ -1,88 +1,88 @@
-# Credential verification — Kiểm tra bằng chứng xác thực
+# Credential verification — Verifying Authentication Evidence
 
-## 1. Credential verification giải quyết việc gì?
+## 1. What does credential verification solve?
 
-**Credential verification** là việc hệ thống kiểm tra bằng chứng được trình lên để quyết định một yêu cầu có chứng minh được quyền kiểm soát phương tiện xác thực gắn với một chủ thể hay không. Trong bài này, thuật ngữ được dùng theo nghĩa thực hành ở tầng xác thực: kiểm tra mật khẩu, mã dùng một lần, phản hồi mật mã hoặc token theo cơ chế tương ứng.
+**Credential verification** is the process by which a system inspects presented evidence to decide whether a request proves control of an authenticator bound to a subject. In this article, the term is used in its practical authentication-layer sense: verifying passwords, one-time codes, cryptographic responses, or tokens according to the corresponding mechanism.
 
-NIST mô tả xác thực thông qua việc chứng minh quyền kiểm soát một hoặc nhiều authenticator đã gắn với tài khoản. Kết quả này không tự chứng minh tên pháp lý của người đang dùng tài khoản, cũng không tự cấp mọi quyền truy cập. [NIST SP 800-63B-4 — Introduction](https://pages.nist.gov/800-63-4/sp800-63b/introduction/).
+NIST describes authentication through proving control of one or more authenticators bound to an account. This result does not by itself prove the legal name of the person using the account, nor does it grant all access permissions. [NIST SP 800-63B-4 — Introduction](https://pages.nist.gov/800-63-4/sp800-63b/introduction/).
 
-Ví dụ, An nhập username và mật khẩu vào cổng nhân sự. Username giúp tìm đúng tài khoản; hệ thống còn phải kiểm tra mật khẩu theo dữ liệu xác minh đã lưu. Nếu tài khoản yêu cầu MFA, mật khẩu khớp mới hoàn tất một bước. Sau khi xác thực đầy đủ, việc An được xem hồ sơ của ai vẫn thuộc authorization.
+For example, An enters a username and password into the HR portal. The username helps locate the right account; the system must also verify the password against stored verification data. If the account requires MFA, a matching password only completes one step. After full authentication, determining whose profiles An may view still belongs to authorization.
 
-Một validator trả về `true` chỉ có ý nghĩa trong phạm vi kiểm tra của nó. Cần biết nó xác nhận điều gì, cho tài khoản nào, trong giao dịch nào và còn thiếu điều kiện gì trước khi tạo phiên.
+A validator returning `true` only has meaning within its verification scope. You need to know what it confirms, for which account, in which transaction, and what conditions remain before creating a session.
 
-## 2. Phân biệt định danh, bí mật và bằng chứng trình lên
+## 2. Distinguishing identifier, secret, and presented evidence
 
-| Thành phần | Vai trò | Ví dụ minh họa |
+| Component | Role | Illustrative example |
 |---|---|---|
-| Định danh được khai | Chỉ ra tài khoản hoặc namespace cần xét | Username, email đăng nhập, subject tại IdP |
-| Authenticator | Phương tiện được chủ thể kiểm soát | Ứng dụng TOTP, khóa bảo mật, phương tiện giữ passkey |
-| Bí mật hoặc khóa | Cơ sở để tạo hay kiểm tra bằng chứng | Mật khẩu, TOTP seed, khóa riêng |
-| Bằng chứng trình lên | Dữ liệu được verifier kiểm tra trong lần sử dụng | Mật khẩu nhập vào, mã OTP, phản hồi ký số |
-| Dữ liệu xác minh phía máy chủ | Dữ liệu tin cậy phục vụ kiểm tra | Password hash, public key đã đăng ký, trạng thái giao dịch |
+| Claimed identifier | Indicates the account or namespace to evaluate | Username, login email, subject at IdP |
+| Authenticator | Means controlled by the subject | TOTP app, security key, passkey storage medium |
+| Secret or key | Basis for generating or verifying evidence | Password, TOTP seed, private key |
+| Presented evidence | Data checked by the verifier on each use | Entered password, OTP code, signed response |
+| Server-side verification data | Trusted data used for verification | Password hash, registered public key, transaction state |
 
-Bảng là cách phân tích thực hành, không thay định nghĩa credential của từng tiêu chuẩn. Một email đúng định dạng không phải bằng chứng người gửi kiểm soát tài khoản. Một credential ID cũng chỉ giúp tìm bản ghi, không thay chữ ký hoặc proof cần kiểm tra.
+This table is a practical analytical framing, not a substitute for each standard's definition of a credential. A syntactically valid email is not evidence that the sender controls the account. A credential ID also only helps locate a record; it does not replace the signature or proof that must be verified.
 
-Không phải cơ chế nào cũng gửi bí mật dài hạn lên máy chủ. Với xác thực khóa công khai, máy chủ kiểm tra phản hồi bằng public key; không cần người dùng gửi private key. Với mật khẩu được kiểm tra tập trung, verifier nhận giá trị qua kênh được bảo vệ và kiểm tra theo cơ chế dành cho mật khẩu.
+Not every mechanism sends a long-term secret to the server. With public-key authentication, the server verifies the response using a public key; the user does not need to send the private key. With centrally verified passwords, the verifier receives the value over a protected channel and checks it using a password-specific mechanism.
 
-## 3. Luồng kiểm tra cần giữ các ràng buộc
+## 3. Verification flow must preserve constraints
 
-Một luồng minh họa có thể được mô tả như sau:
+An illustrative flow can be described as follows:
 
 ```text
-Nhận yêu cầu qua kênh được bảo vệ
-  → Kiểm tra kiểu dữ liệu, kích thước và ngữ cảnh yêu cầu
-  → Áp dụng kiểm soát số lần thử
-  → Xác định tài khoản, namespace và credential cần xét
-  → Kiểm tra proof bằng validator đúng loại
-  → Kiểm tra trạng thái tài khoản, credential và giao dịch
-  → Hoàn tất bước tiếp theo hoặc từ chối
-  → Chỉ tạo phiên phù hợp khi đủ yêu cầu xác thực
+Receive request over a protected channel
+  → Validate data types, size, and request context
+  → Apply attempt-limit controls
+  → Identify account, namespace, and credential to evaluate
+  → Verify proof with the right type of validator
+  → Check account, credential, and transaction state
+  → Proceed to next step or reject
+  → Create appropriate session only when all authentication requirements are met
 ```
 
-Đây là quan hệ logic, không phải thứ tự bắt buộc cho mọi framework. Một số kiểm soát cần thực hiện trước thao tác tốn tài nguyên; một số trạng thái phải được kiểm tra lại khi commit để tránh thay đổi đồng thời.
+This is a logical relationship, not a mandatory sequence for every framework. Some controls must execute before resource-intensive operations; some states must be rechecked at commit time to prevent concurrent state changes.
 
-Ví dụ, xác minh OTP đúng nhưng gắn kết quả vào tài khoản do client tùy ý gửi là sai ranh giới. Tương tự, kiểm tra chữ ký đúng mà dùng nhầm public key của tài khoản khác cũng không tạo ra kết quả xác thực hợp lệ.
+For example, verifying a valid OTP while binding the result to an account arbitrarily sent by the client crosses a trust boundary. Similarly, verifying a valid signature using the wrong account's public key does not produce a valid authentication result.
 
-Các bước nhập liệu không được tự quyết định trạng thái bảo mật. Những field như `verified=true`, `mfaComplete=true` hoặc `accountEnabled=true` trong request không phải nguồn chứng minh các điều kiện đó.
+Input steps must not self-assert security state. Fields such as `verified=true`, `mfaComplete=true`, or `accountEnabled=true` in a request are not valid sources proving those conditions.
 
-## 4. Kiểm tra mật khẩu bằng password verifier
+## 4. Verifying passwords with a password verifier
 
-### 4.1. Không giải mã hash và không so hai lần encode mới
+### 4.1. Do not decrypt hashes and do not compare two new encodings
 
-Mật khẩu dùng để xác thực nên được bảo vệ bằng password hashing phù hợp với salt và cấu hình chi phí. Một phép băm nhanh đơn lẻ không thay thế password hashing chống đoán ngoại tuyến. Hash không được thiết kế để giải mã lấy lại mật khẩu. [OWASP Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html).
+Passwords used for authentication should be protected with appropriate salted and cost-configured password hashing. A single fast hash does not replace password hashing designed to resist offline guessing. Hashes are not designed to be decrypted to recover passwords. [OWASP Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html).
 
-Trong thư viện có salt ngẫu nhiên, cùng một mật khẩu có thể tạo ra các chuỗi hash khác nhau qua những lần encode riêng. Vì vậy, không làm:
+In libraries with random salts, the same password can produce different hash strings across separate encode calls. Therefore, do not do this:
 
 ```java
-// Sai: encode mới có thể dùng salt mới.
+// Wrong: a new encode call can use a new salt.
 boolean valid = passwordEncoder.encode(rawPassword).equals(storedHash);
 ```
 
-Thay vào đó, dùng API kiểm tra của thư viện. Với Spring Security, `PasswordEncoder.matches(rawPassword, storedHash)` kiểm tra giá trị nhập theo bản mã hóa đã lưu. Không cần tự tách salt hoặc viết hàm so sánh hash riêng. [Spring Security — Password Storage](https://docs.spring.io/spring-security/reference/features/authentication/password-storage.html).
+Instead, use the library's verification API. With Spring Security, `PasswordEncoder.matches(rawPassword, storedHash)` checks the input value against the stored encoded representation. There is no need to parse the salt manually or write custom hash comparison logic. [Spring Security — Password Storage](https://docs.spring.io/spring-security/reference/features/authentication/password-storage.html).
 
-### 4.2. Nhất quán giữa lúc đặt và lúc kiểm tra
+### 4.2. Consistency between setting and verifying
 
-Không tự ý cắt ngắn mật khẩu, chuyển về chữ thường hoặc bỏ khoảng trắng chỉ để “dễ đăng nhập”. Những biến đổi đó có thể làm nhiều mật khẩu khác nhau trở thành cùng một giá trị. Nếu có xử lý Unicode theo chính sách, phải được thiết kế và áp dụng nhất quán; NIST đề cập NFC trước bước hashing khi chấp nhận Unicode. [NIST SP 800-63B-4 — Password Verifiers](https://pages.nist.gov/800-63-4/sp800-63b/authenticators/#passwordver).
+Do not arbitrarily truncate passwords, convert them to lowercase, or strip whitespace just to make “login easier”. Such transformations can collapse multiple distinct passwords into the same value. If Unicode processing is performed per policy, it must be designed and applied consistently; NIST mentions NFC normalization prior to hashing when Unicode is accepted. [NIST SP 800-63B-4 — Password Verifiers](https://pages.nist.gov/800-63-4/sp800-63b/authenticators/#passwordver).
 
-Cần phân biệt chuẩn hóa định danh với xử lý bí mật. Một hệ thống có thể quy định username không phân biệt hoa thường, nhưng điều đó không cho phép gọi `toLowerCase()` trên mật khẩu.
+Distinguish identifier normalization from secret handling. A system may specify case-insensitive usernames, but that does not permit calling `toLowerCase()` on passwords.
 
-Trong kiểm thử, dùng các giá trị thử chỉ khác phần cuối, chữ hoa hoặc khoảng trắng. Kết quả cần đúng với contract đã công bố. Cũng cần kiểm tra giới hạn đầu vào trước khi gọi hàm password hashing tốn tài nguyên, thay vì để một request cực lớn tiêu thụ tài nguyên ngoài thiết kế.
+In testing, use test values differing only in trailing characters, letter case, or whitespace. Results must match the published contract. Also check input length limits before calling expensive password hashing functions, rather than letting an oversized request consume resources beyond design bounds.
 
-### 4.3. Nâng cấp hash không làm yếu bước xác minh
+### 4.3. Upgrading hashes without weakening verification
 
-Nếu hệ thống hỗ trợ nhiều định dạng hash do lịch sử, bản ghi phải được diễn giải bằng cơ chế đã cấu hình tin cậy. Không chấp nhận việc client chọn một thuật toán yếu hơn hoặc chuyển sang plaintext khi gặp lỗi định dạng.
+If a system supports multiple historical hash formats, records must be interpreted via a trusted configured mechanism. Do not allow the client to select a weaker algorithm or fall back to plaintext on format errors.
 
-Sau khi xác minh thành công, hệ thống có thể có quy trình nâng cấu hình lưu trữ theo policy. Đây là việc bảo trì verifier; không được nhầm với việc coi mọi bản ghi chưa nâng cấp là đã kiểm tra hợp lệ.
+After successful verification, the system may run a workflow to upgrade storage configuration per policy. That is verifier maintenance; it must not be confused with treating un-upgraded records as already validly verified.
 
-## 5. Ví dụ Java: mật khẩu khớp mới là kết quả một bước
+## 5. Java example: a matching password is only a single-step result
 
-Đoạn sau minh họa cách phân tách kết quả trong một ứng dụng dùng Spring Security. Các kiểu `AccountRecord`, `StepResult` và repository là kiểu giả định; đây không phải bộ đăng nhập hoàn chỉnh để đưa thẳng vào production.
+The following snippet illustrates separating step outcomes in a Spring Security application. Types `AccountRecord`, `StepResult`, and the repository are hypothetical; this is not a complete login module ready for production.
 
 ```java
 AccountRecord account = accounts.findByLogin(loginNamespace, loginName);
 
-// dummyEncodedPassword được tạo trước bằng cấu hình phù hợp,
-// không encode lại một giá trị mới trong mỗi request.
+// dummyEncodedPassword is pre-generated with an appropriate configuration,
+// rather than re-encoding a new value on every request.
 String encoded = account == null
         ? dummyEncodedPassword
         : account.encodedPassword();
@@ -93,115 +93,114 @@ if (account == null || !passwordMatches || !account.canAuthenticate()) {
     return StepResult.genericFailure();
 }
 
-// Kết quả nội bộ, không phải phiên có đầy đủ quyền.
+// Internal result, not a fully privileged session.
 return StepResult.passwordStepVerified(account.subjectId());
 ```
 
-Spring Security mô tả việc dùng password hash giả khi không tìm thấy user để giảm khác biệt thời gian do bỏ qua phép kiểm tra tốn tài nguyên. Điều đó không bảo đảm toàn bộ request có thời gian tuyệt đối như nhau; truy vấn dữ liệu, định dạng hash và các nhánh khác vẫn cần xem xét. [Spring Security — Preventing Timing Attacks](https://docs.spring.io/spring-security/reference/features/authentication/password-storage.html#_preventing_timing_attacks).
+Spring Security describes using a dummy password hash when a user is not found to reduce timing differences caused by skipping an expensive check. That does not guarantee the entire request has strictly identical timing; database queries, hash formats, and other branches still require attention. [Spring Security — Preventing Timing Attacks](https://docs.spring.io/spring-security/reference/features/authentication/password-storage.html#_preventing_timing_attacks).
 
-Trong ví dụ, caller chỉ được dùng `passwordStepVerified` như sự kiện nội bộ. Nếu còn yêu cầu MFA, nó phải tạo giao dịch tiếp theo có quyền giới hạn và gắn với đúng subject. Không nhận lại cùng trạng thái dưới dạng boolean do client khai rồi coi đó là proof.
+In the example, the caller may only use `passwordStepVerified` as an internal event. If MFA is still required, it must create a subsequent transaction with restricted privileges bound to the exact subject. Never accept that same state back as a client-asserted boolean and treat it as proof.
 
-Ví dụ chưa thể hiện rate limiting, xử lý exception, audit, quản lý giao dịch, chống lạm dụng và phát hành phiên. Khi dùng framework thực tế, cần kiểm soát các điểm mở rộng mà không vô tình bỏ qua đường xác thực đã được framework bảo vệ.
+The example omits rate limiting, exception handling, auditing, transaction management, anti-abuse controls, and session issuance. When using a real framework, control extension points carefully without accidentally bypassing framework-protected authentication paths.
 
-## 6. OTP: đúng mã còn phải đúng thời điểm và trạng thái sử dụng
+## 6. OTP: matching code must also match timing and usage state
 
-Mã dùng một lần cần được kiểm tra trong phạm vi tài khoản, mục đích và trạng thái tương ứng. Thời hạn, giới hạn số lần thử và chống dùng lại bổ sung cho việc so khớp mã. TOTP còn phụ thuộc nguồn thời gian và seed được bảo vệ. Seed phải dùng được để tính mã, nên không thể xử lý như password hash một chiều. [OWASP Multifactor Authentication Cheat Sheet — OTP Handling](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html#one-time-password-otp-handling-and-storage).
+One-time codes must be verified within the scope of the corresponding account, purpose, and state. Expiration, attempt limits, and replay protection complement code matching. TOTP also depends on a time source and a protected seed. The seed must remain usable for computing codes, so it cannot be handled like a one-way password hash. [OWASP Multifactor Authentication Cheat Sheet — OTP Handling](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html#one-time-password-otp-handling-and-storage).
 
-Ví dụ, máy chủ phát một mã cho giao dịch đăng nhập của An. Một request dùng mã đó để thay email, hoặc để hoàn tất giao dịch khác không được phép, phải bị từ chối theo ràng buộc của cơ chế. Giá trị số giống nhau không chứng minh hai giao dịch tương đương.
+For example, the server issues a code for An's login transaction. A request using that code to change an email address, or to complete another unauthorized transaction, must be rejected according to the mechanism's bindings. An identical numeric value does not prove two transactions are equivalent.
 
-Với TOTP, một time step có thể tạo cùng mã trong nhiều request. Việc kiểm tra mã còn trong cửa sổ chấp nhận không tự ngăn replay. Cần phối hợp trạng thái đã chấp nhận theo thiết kế, kể cả khi nhiều instance xử lý đồng thời.
+With TOTP, a single time step can produce the same code across multiple requests. Checking that a code falls within the acceptance window does not by itself prevent replay. Accepted state must be coordinated per design, even when multiple instances handle requests concurrently.
 
-Mã ngắn có không gian đoán nhỏ. Hash một mã ngắn không tự làm nó chống được mọi tấn công ngoại tuyến nếu dữ liệu xác minh bị lộ. Không ghi mã, seed hoặc recovery code vào log để “dễ debug”.
+Short codes have a small guessing space. Hashing a short code does not automatically protect it against all offline attacks if verification data is leaked. Do not log codes, seeds, or recovery codes for “easier debugging”.
 
-## 7. Phản hồi mật mã: kiểm tra nội dung và ngữ cảnh đã ký
+## 7. Cryptographic responses: verify signed content and context
 
-Trong cơ chế challenge–response, máy chủ đưa ra challenge và kiểm tra proof gắn với challenge đó. Với WebAuthn, việc kiểm tra assertion bao gồm các điều kiện như challenge, origin, RP ID, cờ hiện diện/xác minh người dùng khi áp dụng và chữ ký với public key đã đăng ký. Chỉ tìm thấy credential ID trong database là chưa đủ. [W3C WebAuthn Level 2 — Verifying an Authentication Assertion](https://www.w3.org/TR/webauthn-2/#sctn-verifying-assertion).
+In a challenge–response mechanism, the server issues a challenge and verifies the proof bound to that challenge. With WebAuthn, assertion verification includes conditions such as challenge, origin, RP ID, user presence/verification flags when applicable, and signature against the registered public key. Finding a credential ID in the database alone is not enough. [W3C WebAuthn Level 2 — Verifying an Authentication Assertion](https://www.w3.org/TR/webauthn-2/#sctn-verifying-assertion).
 
-Ví dụ, ứng dụng có hai môi trường thử nghiệm độc lập. Một phản hồi được tạo cho giao dịch ở môi trường A không nên được chấp nhận tùy tiện ở B chỉ vì người dùng có tên giống nhau. Những ràng buộc về relying party và giao dịch là một phần của ý nghĩa proof.
+For example, an application has two independent test environments. A response generated for a transaction in environment A should not be arbitrarily accepted in B merely because a user has the same name. Relying party and transaction bindings are part of the proof's meaning.
 
-Xác minh mật mã nên do thư viện giao thức phù hợp thực hiện. Việc tự chọn một vài field, ghép chuỗi rồi kiểm tra chữ ký có thể bỏ sót dữ liệu mà giao thức yêu cầu kiểm tra. Thư viện cũng cần được cấu hình đúng nguồn khóa và policy.
+Cryptographic verification should be performed by an appropriate protocol library. Manually picking a few fields, concatenating strings, and checking a signature can omit data required by the protocol. The library must also be configured with the right key source and policy.
 
-## 8. Token: đọc được không có nghĩa là được chấp nhận
+## 8. Tokens: readable does not mean accepted
 
-Một JWT có thể được decode để đọc payload mà chưa xác minh tính toàn vẹn. Việc chấp nhận cần quy tắc của loại token và giao thức: thuật toán cho phép, nguồn khóa tin cậy, issuer, audience và các điều kiện liên quan. Các loại JWT khác mục đích cần quy tắc xác minh phù hợp để tránh dùng nhầm token. [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725.html).
+A JWT can be decoded to read its payload without verifying integrity. Acceptance requires rules for the token type and protocol: allowed algorithms, trusted key source, issuer, audience, and relevant conditions. JWTs with different purposes need corresponding verification rules to avoid token confusion. [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725.html).
 
-Trong một thiết kế minh họa, token chỉ dành cho chức năng xác nhận email không được dùng thay token truy cập hồ sơ. Chữ ký hợp lệ chỉ là một phần: ứng dụng còn phải biết token ấy được phát cho ai, để làm gì và có được chấp nhận tại endpoint hiện tại không.
+In an illustrative design, a token intended solely for email confirmation must not be used in place of a profile access token. A valid signature is only one part: the application must also know whom the token was issued for, for what purpose, and whether it is accepted at the current endpoint.
 
-Với token tham chiếu, ứng dụng cần tra cứu hoặc dùng dịch vụ xác minh tin cậy theo kiến trúc. Không thể kiểm tra một token không tự mô tả bằng cách chỉ nhìn độ dài chuỗi hoặc sự tồn tại của header `Authorization`.
+For reference (opaque) tokens, the application needs to perform a lookup or use a trusted verification service per architecture. You cannot verify a non-self-descriptive token merely by checking string length or the presence of an `Authorization` header.
 
-Một bearer token bị đánh cắp có thể được người khác trình lên. Vì vậy, kết quả token hợp lệ không tự là một lần chứng minh mới rằng người trình còn kiểm soát authenticator ban đầu. Cần phân biệt kiểm tra token của phiên với thực hiện xác thực mới.
+A stolen bearer token can be presented by someone else. Therefore, a valid token check is not by itself a fresh proof that the presenter still controls the original authenticator. Distinguish checking a session token from performing fresh authentication.
 
-## 9. Trạng thái tài khoản và trạng thái credential
+## 9. Account state and credential state
 
-Một proof có thể đúng về mặt kỹ thuật nhưng yêu cầu vẫn không được hoàn tất. Ví dụ, tài khoản đã bị disable, credential đã bị thu hồi hoặc giao dịch đã hết hiệu lực.
+A proof may be technically valid yet the request still cannot complete. For example, the account was disabled, the credential was revoked, or the transaction expired.
 
-| Tình huống minh họa | Kết quả cần phân biệt |
+| Illustrative scenario | Outcome to distinguish |
 |---|---|
-| Mật khẩu khớp, tài khoản hoạt động, còn yêu cầu MFA | Một bước hợp lệ; chưa phải đăng nhập đầy đủ |
-| Mật khẩu khớp, tài khoản đã bị disable | Không tạo khả năng truy cập trái trạng thái tài khoản |
-| Chữ ký kiểm tra đúng nhưng khóa đã bị thu hồi | Không chỉ dựa vào phép kiểm tra chữ ký |
-| OTP đúng nhưng giao dịch đã hoàn tất | Không cho sử dụng proof lại ngoài thiết kế |
-| Token còn hạn nhưng sai mục đích | Không chấp nhận tại endpoint hiện tại |
-| Mọi yếu tố hợp lệ nhưng thiếu quyền với tài nguyên | Xác thực có thể đạt; authorization vẫn từ chối |
+| Password matches, account active, MFA still required | One step valid; not yet a full login |
+| Password matches, account disabled | Do not grant access contrary to account state |
+| Signature verifies, but key was revoked | Do not rely solely on signature verification |
+| OTP matches, but transaction already completed | Do not allow reusing proof outside design |
+| Token unexpired, but wrong purpose | Do not accept at the current endpoint |
+| All factors valid, but missing resource permission | Authentication may succeed; authorization still denies |
 
-Trạng thái có thể đổi trong lúc xử lý. Giả sử quản trị viên disable tài khoản khi request đăng nhập đang kiểm tra mật khẩu. Nếu đường phát hành phiên chỉ dựa vào snapshot đầu tiên, cần đánh giá nguy cơ vẫn tạo phiên sau thời điểm disable.
+State can change mid-processing. Suppose an administrator disables an account while a login request is verifying the password. If the session issuance path relies only on the initial snapshot, evaluate the risk of still issuing a session after the disable event.
 
-Không phải mọi kiểm tra đều phải ở cùng một database transaction. Tuy nhiên, thiết kế phải nêu thời điểm nào là quyết định cuối và cách xử lý sự kiện thu hồi, vô hiệu hóa hoặc thay credential đang diễn ra.
+Not every check must reside in a single database transaction. However, the design must specify when the final decision occurs and how concurrent revocation, disablement, or credential replacement events are handled.
 
-## 10. Thất bại xác minh không được trở thành đường dò thông tin
+## 10. Verification failures must not become an enumeration oracle
 
-Phản hồi lỗi có thể tiết lộ tài khoản tồn tại, tài khoản bị khóa hay một phần credential đã đúng. OWASP khuyến nghị xem xét đồng thời thông báo, mã phản hồi và khác biệt thời gian để hạn chế enumeration. [OWASP Authentication Cheat Sheet — Authentication and Error Messages](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html#authentication-and-error-messages).
+Error responses can disclose whether an account exists, is locked, or whether part of a credential was correct. OWASP recommends reviewing messages, response codes, and timing differences together to limit enumeration. [OWASP Authentication Cheat Sheet — Authentication and Error Messages](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html#authentication-and-error-messages).
 
-Thông báo phía người dùng có thể được chuẩn hóa, trong khi audit nội bộ vẫn lưu mã nguyên nhân phù hợp cho vận hành. Không trả nguyên thông tin “user tồn tại nhưng password hash không khớp” từ exception cho client chưa xác thực.
+User-facing messages can be standardized, while internal audits record appropriate reason codes for operations. Do not return raw details like “user exists but password hash mismatches” from exceptions to unauthenticated clients.
 
-Nếu kho dữ liệu, KMS hoặc dịch vụ xác minh bị lỗi, đó không phải bằng chứng hợp lệ. Thiết kế có thể trả lỗi tạm thời hoặc theo một đường dự phòng đã được kiểm soát; không tự bỏ qua MFA hay chấp nhận credential vì dependency không sẵn sàng.
+If the data store, KMS, or verification service fails, that is not valid evidence. The design may return a temporary error or follow a controlled fallback path; never skip MFA or accept a credential merely because a dependency is unavailable.
 
-Rate limiting cũng cần gắn với bối cảnh. Một giới hạn theo IP duy nhất có thể không phản ánh việc nhiều nguồn cùng thử một tài khoản. Ngược lại, khóa vô thời hạn theo username do client khai có thể bị lợi dụng để chặn người dùng thật. Chính sách phải cân bằng mục tiêu chống đoán với khả năng phục hồi.
+Rate limiting also needs context. A single per-IP limit may fail to address distributed attempts against one account. Conversely, indefinite lockouts keyed by a client-claimed username can be abused to block real users. Policy must balance anti-guessing goals with recoverability.
 
-## 11. Quan sát và kiểm thử kết quả đúng phạm vi
+## 11. Observing and testing outcomes within proper scope
 
-Audit hữu ích có thể ghi mã giao dịch, subject nội bộ nếu đã xác định, loại phương tiện xác thực, kết quả từng bước và nguyên nhân nội bộ được kiểm soát. Tránh đưa mật khẩu, OTP, private key, seed, session token hoặc access token thô vào log và tracing.
+Useful audits can record the transaction ID, internal subject if determined, authenticator type, per-step result, and controlled internal reason. Avoid putting passwords, OTPs, private keys, seeds, session tokens, or raw access tokens into logs and traces.
 
-Đối với kết quả thành công, cần có đủ ngữ cảnh để bước tiếp theo biết đã kiểm tra phương thức nào và khi nào. Không nên gom mọi trường hợp thành một cờ `authenticated=true` rồi để các API tự đoán mức hoàn tất.
+For successful outcomes, retain sufficient context so downstream steps know which method was verified and when. Avoid collapsing every case into a single `authenticated=true` flag and leaving APIs to guess the completion level.
 
-Bộ ca kiểm thử nền tảng có thể gồm:
+A foundational test suite may include:
 
-| Nhóm | Ca minh họa | Điều cần chứng minh |
+| Category | Illustrative case | What must be proven |
 |---|---|---|
-| Thành công | Proof hợp lệ, đủ policy | Tạo đúng trạng thái cho đúng subject |
-| Không tồn tại | Định danh không có trong namespace | Không tạo tài khoản hoặc lộ chi tiết ngoài policy |
-| Sai proof | Mật khẩu hoặc phản hồi không đúng | Không tạo phiên đủ quyền |
-| Sai liên kết | Proof của A được dùng cho B | Không chuyển kết quả sang subject khác |
-| Hết hiệu lực | Mã hết hạn, credential bị thu hồi | Không chấp nhận chỉ vì từng hợp lệ |
-| Replay | Dùng lại proof dùng một lần | Không có lần chấp nhận mới trái contract |
-| Đồng thời | Hai request cùng tiêu thụ proof | Trạng thái được phối hợp đúng |
-| Thiếu MFA | Chỉ vượt bước đầu | Không gọi được chức năng yêu cầu hoàn tất |
-| Dependency lỗi | Validator không trả kết quả tin cậy | Không hạ yêu cầu để cho qua |
-| Dữ liệu nhạy cảm | Quan sát log và báo cáo lỗi | Không lưu proof hoặc bí mật thô ngoài thiết kế |
+| Success | Valid proof, policy satisfied | Creates exact state for the right subject |
+| Non-existent | Identifier missing in namespace | Does not create an account or leak details outside policy |
+| Wrong proof | Wrong password or response | Does not create a fully privileged session |
+| Wrong binding | A's proof used for B | Does not transfer result to another subject |
+| Expired/revoked | Expired code, revoked credential | Not accepted merely because it was once valid |
+| Replay | Reusing a one-time proof | No new acceptance violating contract |
+| Concurrency | Two requests consuming the proof together | State is properly coordinated |
+| Missing MFA | Only passes first step | Cannot call features requiring full completion |
+| Dependency failure | Validator fails to return a trusted result | Does not downgrade requirements to pass |
+| Sensitive data | Inspecting logs and error reports | No raw proofs or secrets stored outside design |
 
-Các ca trên là gợi ý học tập, không phải schema bắt buộc. Cần thêm ca cho cơ chế thật và các đường đi dự phòng của ứng dụng.
+These cases are learning suggestions, not a mandatory schema. Add cases for the application's real mechanisms and fallback paths.
 
-Mock trả `true` giúp kiểm tra phản ứng sau kết quả đã cho, nhưng không chứng minh password encoder, kho trạng thái OTP hay validator token hoạt động đúng. Khi cần xác minh tích hợp, phải dùng thành phần thực phù hợp trong môi trường thử nghiệm và dữ liệu đã kiểm soát.
+A mock returning `true` helps test post-result reactions, but does not prove the password encoder, OTP state store, or token validator works properly. When integration verification is needed, use appropriate real components in a test environment with controlled data.
 
-## 12. Tự kiểm tra cách hiểu
+## 12. Self-check questions
 
-**Username đúng và mật khẩu không rỗng có đủ xác thực không?**
+**Are a valid username and non-empty password enough to authenticate?**
 
-Không. Cần kiểm tra proof bằng cơ chế phù hợp và hoàn tất các điều kiện còn lại.
+No. You must verify the proof using the appropriate mechanism and satisfy all remaining conditions.
 
-**Vì sao không encode lại mật khẩu rồi so chuỗi với hash đã lưu?**
+**Why not re-encode the password and compare strings with the stored hash?**
 
-Vì một lần encode mới có thể dùng salt mới. Hãy dùng API kiểm tra theo bản hash đã lưu.
+Because a new encode call may use a new salt. Use the verification API against the stored hash.
 
-**Mã TOTP còn nằm trong cửa sổ thời gian có luôn được dùng lại không?**
+**Can a TOTP code still within the time window always be reused?**
 
-Không. Cần kiểm tra điều kiện chống replay và trạng thái đã chấp nhận của cơ chế.
+No. You must enforce replay protection and accepted-state rules for the mechanism.
 
-**JWT decode được, có field `sub`, có nghĩa token hợp lệ không?**
+**If a JWT decodes and contains a `sub` field, does that mean the token is valid?**
 
-Không. Đọc payload không thay việc xác minh mật mã, nguồn phát hành, mục đích và các điều kiện của loại token.
+No. Reading the payload does not replace cryptographic verification, issuer checks, purpose checks, and token-type conditions.
 
-**Credential hợp lệ có cho phép bỏ kiểm tra tenant và quyền không?**
+**Does a valid credential allow skipping tenant and permission checks?**
 
-Không. Credential verification cung cấp cơ sở xác thực; authorization quyết định hành động trên tài nguyên.
-
+No. Credential verification provides the authentication basis; authorization decides actions on resources.

@@ -1,408 +1,408 @@
-# Single Logout và giới hạn liên thông
+# Single Logout and Interoperability Limits
 
-Single Logout, viết tắt SLO, là cơ chế phối hợp kết thúc các phiên liên quan trong một hệ thống đăng nhập liên kết. Với Keycloak làm Identity Provider, viết tắt IdP, và nhiều ứng dụng làm Service Provider, viết tắt SP, SLO giúp truyền ý định đăng xuất từ một bên đến những bên tham gia phù hợp.
+Single Logout, abbreviated SLO, is a mechanism for coordinating the termination of related sessions across a federated login system. With Keycloak acting as Identity Provider, abbreviated IdP, and multiple applications acting as Service Providers, abbreviated SPs, SLO propagates logout intent from one party to appropriate participants.
 
-SLO không phải một thao tác xóa cookie duy nhất. Mỗi SP có session riêng, Keycloak có phiên SSO và một số hệ thống còn có IdP ở phía trên hoặc sử dụng nhiều giao thức. Khả năng kết thúc phiên trên toàn chuỗi phụ thuộc vào cấu hình, đường truyền, trạng thái trình duyệt và cách từng ứng dụng thực thi logout.
+SLO is not a single cookie-deletion operation. Each SP has its own session, Keycloak has an SSO session, and some systems also have an upstream IdP or use multiple protocols. The ability to terminate sessions across the entire chain depends on configuration, transport paths, browser state, and how each application executes logout.
 
-Bài học trình bày cách hiểu phạm vi của SLO trong Keycloak, thiết kế hợp đồng liên thông và kiểm thử những giới hạn thực tế, độc lập với ngôn ngữ hoặc framework xây dựng ứng dụng.
+This lesson explains how to scope SLO in Keycloak, design an interoperability contract, and test practical limits independently of application language or framework.
 
-## 1. Một người dùng có thể có nhiều phiên khác nhau
+## 1. A user can hold many distinct sessions
 
-Sau khi đăng nhập qua Keycloak, trạng thái có thể tồn tại ở nhiều nơi:
+After logging in through Keycloak, state can exist in multiple places:
 
 ```mermaid
 flowchart TD
-    B[Trình duyệt người dùng] --> K[Phiên SSO tại Keycloak]
-    B --> A[Session cục bộ tại SP A]
-    B --> C[Session cục bộ tại SP B]
-    B --> D[Session cục bộ tại SP C]
-    K -.-> U[Phiên tại IdP phía trên nếu dùng broker]
+    B[User browser] --> K[SSO session at Keycloak]
+    B --> A[Local session at SP A]
+    B --> C[Local session at SP B]
+    B --> D[Local session at SP C]
+    K -.-> U[Session at upstream IdP if brokering]
 ```
 
-Cookie của Keycloak và cookie của SP nằm ở các origin hoặc phạm vi riêng. SP A không thể đơn giản xóa cookie của SP B bằng một lệnh từ trang của mình. Mỗi ứng dụng cần có cách nhận tín hiệu logout và kết thúc session mà nó quản lý.
+Keycloak cookies and SP cookies live in separate origins or scopes. SP A cannot simply delete SP B's cookie via a command from its own page. Each application needs a way to receive the logout signal and terminate the session it manages.
 
-Cần phân biệt ba mục tiêu:
+Distinguish three goals:
 
-| Mục tiêu | Phạm vi |
+| Goal | Scope |
 |---|---|
-| Đăng xuất cục bộ | Kết thúc session của một ứng dụng |
-| Kết thúc phiên SSO liên quan | Người dùng không tiếp tục tái sử dụng phiên Keycloak đó theo chính sách |
-| Đăng xuất liên thông | Phối hợp kết thúc các session SP và thành phần liên quan trong phạm vi đã xác định |
+| Local logout | Terminates a single application's session |
+| Terminating the related SSO session | User cannot continue reusing that Keycloak session per policy |
+| Federated logout | Coordinates terminating SP sessions and related components within the defined scope |
 
-Một nút “Đăng xuất” có thể chỉ thực hiện mục tiêu đầu tiên. Nếu phiên Keycloak còn hợp lệ, lần truy cập tiếp theo vào SP có thể đăng nhập lại mà không yêu cầu nhập credential.
+A "Log out" button may perform only the first goal. If the Keycloak session remains valid, the next visit to an SP may log back in without prompting for credentials.
 
-### 1.1. Phạm vi phiên không đồng nghĩa mọi thiết bị
+### 1.1. Session scope does not mean all devices
 
-Một người có thể đăng nhập trên máy tính, điện thoại và trình duyệt riêng. Logout từ một phiên không mặc nhiên tương đương thu hồi mọi phiên của cùng một người dùng trên mọi thiết bị.
+A person can be logged in on a desktop, phone, and separate browsers. Logging out from one session does not automatically equal revoking every session of that user across every device.
 
-Nếu sản phẩm có chức năng “đăng xuất mọi thiết bị”, cần thiết kế và kiểm thử phạm vi đó riêng bằng khả năng quản trị hoặc thu hồi phiên được hỗ trợ. Không suy ra phạm vi toàn tài khoản chỉ từ tên gọi Single Logout.
+If a product offers a "log out all devices" feature, design and test that scope separately using supported administrative or session-revocation capabilities. Do not infer account-wide scope merely from the name Single Logout.
 
-## 2. Các thông điệp chính của SAML SLO
+## 2. Core SAML SLO messages
 
-SAML sử dụng các thông điệp chuyên biệt để điều phối logout:
+SAML uses specialized messages to coordinate logout:
 
-| Thông điệp hoặc dữ liệu | Vai trò |
+| Message or data | Role |
 |---|---|
-| `LogoutRequest` | Yêu cầu một bên kết thúc phiên theo danh tính và phạm vi được chỉ ra |
-| `LogoutResponse` | Trả trạng thái xử lý yêu cầu logout |
-| `NameID` | Nhận diện chủ thể trong quan hệ giữa các bên |
-| `SessionIndex` | Tham chiếu phiên SAML được biết trong quan hệ tích hợp khi được sử dụng |
-| ID và `InResponseTo` | Tương quan response với request đang chờ |
-| `RelayState` | Chuyển trạng thái ứng dụng theo binding và chính sách liên quan |
+| `LogoutRequest` | Requests a party to terminate sessions matching the indicated identity and scope |
+| `LogoutResponse` | Returns processing status of the logout request |
+| `NameID` | Identifies the subject within the relationship between parties |
+| `SessionIndex` | References the SAML session known in the integration relationship when used |
+| ID and `InResponseTo` | Correlates responses with pending requests |
+| `RelayState` | Carries application state per relevant binding and policy |
 
-`SessionIndex` không phải cookie session nội bộ của SP. SP cần lưu và ánh xạ thông tin SAML nhận được lúc đăng nhập sang session mà nó tạo.
+`SessionIndex` is not the SP's internal session cookie. The SP must store and map SAML details received at login to the session it creates.
 
-### 2.1. NameID và SessionIndex phải được giữ nhất quán
+### 2.1. NameID and SessionIndex must remain consistent
 
-Khi assertion đăng nhập có NameID cùng SessionIndex, SP cần giữ dữ liệu cần thiết để xử lý SLO đúng phạm vi. Nếu SP chỉ lưu email hiển thị và bỏ thông tin liên kết phiên, nó có thể đăng nhập được nhưng không xử lý logout đúng.
+When a login assertion contains `NameID` and `SessionIndex`, the SP must retain the data needed to process SLO in the proper scope. If the SP stores only a display email and discards session-linking details, login may work while logout fails to handle scope properly.
 
-Ví dụ về mối liên hệ:
+Example relationship:
 
 ```text
-Keycloak phát hành:
+Keycloak issues:
   NameID = p_7m9K2vQx
   SessionIndex = SAML_SESSION_EXAMPLE
 
-SP lưu liên kết:
+SP stores mapping:
   (IdP, NameID, SessionIndex)
-       → session cục bộ APP_SESSION_EXAMPLE
+       → local session APP_SESSION_EXAMPLE
 ```
 
-Các giá trị chỉ minh họa. Không sử dụng chúng như tên trường nội bộ bắt buộc của Keycloak hoặc một thư viện cụ thể.
+These values are illustrative only. Do not treat them as mandatory internal field names in Keycloak or a specific library.
 
-Việc có hay không có SessionIndex trong request có thể ảnh hưởng đến phạm vi xử lý theo giao thức và khả năng sản phẩm. Hai bên cần thống nhất, thử nhiều session và xác nhận không đăng xuất nhầm người hoặc bỏ sót phiên cần kết thúc.
+Whether `SessionIndex` is present or absent in requests can affect processing scope per protocol and product capability. Both parties must align, test multiple sessions, and verify no wrong user is logged out or target session missed.
 
-## 3. Một luồng SP khởi tạo logout
+## 3. An SP-initiated logout flow
 
-Ví dụ người dùng đã truy cập SP A và SP B qua cùng một phiên SSO Keycloak:
+Suppose a user accessed SP A and SP B through the same Keycloak SSO session:
 
 ```mermaid
 sequenceDiagram
-    participant U as Trình duyệt
+    participant U as Browser
     participant A as SP A
     participant K as Keycloak
     participant B as SP B
-    U->>A: Chọn đăng xuất liên thông
-    A->>K: LogoutRequest theo binding đã thống nhất
-    Note over A,K: Trao đổi có thể đi qua trình duyệt
-    K->>B: Yêu cầu kết thúc phiên liên quan
-    B-->>K: LogoutResponse hoặc kết quả theo cơ chế hỗ trợ
-    K-->>A: LogoutResponse của yêu cầu ban đầu
-    A-->>U: Hiển thị kết quả phù hợp
+    U->>A: Select federated logout
+    A->>K: LogoutRequest per agreed binding
+    Note over A,K: Exchange may pass through browser
+    K->>B: Request termination of related session
+    B-->>K: LogoutResponse or result per supported mechanism
+    K-->>A: LogoutResponse for initial request
+    A-->>U: Display appropriate result
 ```
 
-Đây là sơ đồ khái niệm. Trình tự hủy phiên cụ thể và cách chuyển thông điệp phụ thuộc triển khai; đường gửi giữa Keycloak và SP không nhất thiết là một kết nối trực tiếp giữa hai máy chủ.
+This is a conceptual diagram. Exact session-destruction ordering and message transport depend on implementation; the path between Keycloak and an SP is not necessarily a direct server-to-server connection.
 
-Một triển khai cần thực hiện được các việc sau:
+An implementation must accomplish:
 
-1. Xác định đúng session cục bộ đang khởi tạo logout.
-2. Tạo và bảo vệ LogoutRequest theo hợp đồng SAML.
-3. Keycloak xác minh yêu cầu, xác định phạm vi phiên và điều phối các bên liên quan theo cấu hình.
-4. SP nhận thông điệp kết thúc đúng session mà nó quản lý.
-5. Các response được xác minh và tương quan đúng.
-6. Giao diện kết thúc quy trình mà không tự kích hoạt lại đăng nhập ngoài ý muốn.
+1. Identifying the exact local session initiating logout.
+2. Creating and protecting `LogoutRequest` per the SAML contract.
+3. Keycloak verifying the request, determining session scope, and coordinating participating parties per configuration.
+4. SPs receiving the message terminating the exact sessions they manage.
+5. Responses being verified and properly correlated.
+6. The UI concluding the workflow without accidentally triggering automatic re-login.
 
-Nếu một bước thất bại, hệ thống phải ghi nhận đúng giới hạn, thay vì mặc nhiên báo rằng mọi ứng dụng đều đã đăng xuất.
+If one step fails, the system must accurately record the limitation instead of claiming every application was logged out.
 
-## 4. Keycloak khởi tạo logout và logout cục bộ
+## 4. Keycloak-initiated logout and local logout
 
-Logout có thể bắt đầu tại Keycloak, chẳng hạn qua một thao tác tài khoản hoặc quản trị được hỗ trợ. Khi đó Keycloak cần liên hệ các client tham gia theo khả năng và cấu hình liên quan.
+Logout can start at Keycloak, such as through a supported account or administrative action. Keycloak then needs to contact participating clients per relevant capabilities and configuration.
 
-Cần thử riêng:
+Test separately:
 
-- SP khởi tạo SLO.
-- Keycloak khởi tạo logout cho phiên đang xét.
-- Quản trị viên kết thúc phiên theo phạm vi được hỗ trợ.
-- Người dùng chỉ đăng xuất cục bộ tại một SP.
+- SP-initiated SLO.
+- Keycloak-initiated logout for the session under consideration.
+- Administrator terminating sessions per supported scope.
+- User logging out locally at a single SP.
 
-Những đường này không nhất thiết có cùng thông điệp đầu vào, cùng khả năng nhận biết browser hoặc cùng hành vi chuyển trang.
+These paths do not necessarily share the same inbound messages, browser awareness, or page navigation behavior.
 
-### 4.1. Đăng xuất cục bộ vẫn có thể là hành vi được thiết kế
+### 4.1. Local logout can still be the intended behavior
 
-Một ứng dụng có thể cung cấp hai lựa chọn rõ ràng:
+An application can offer two explicit choices:
 
 ```text
-Đăng xuất ứng dụng này
-Đăng xuất các ứng dụng được liên kết theo phạm vi hỗ trợ
+Log out of this application
+Log out of linked applications within supported scope
 ```
 
-Ngôn từ phải phù hợp với khả năng đã kiểm chứng. Không ghi “đăng xuất khỏi mọi hệ thống” nếu có SP không tham gia SLO hoặc có IdP bên ngoài chưa được tích hợp logout.
+Wording must match verified capability. Never write "log out of all systems" if some SP does not participate in SLO or an external IdP lacks logout integration.
 
-Sau logout cục bộ, việc SSO đăng nhập lại tự động có thể là hành vi dự kiến. Nếu sản phẩm muốn buộc nhập credential lại, cần một chính sách xác thực lại phù hợp; không dùng kỳ vọng về SLO thay cho thiết kế đó.
+After local logout, automatic SSO re-login can be expected behavior. If the product wants to force re-entering credentials, an appropriate re-authentication policy is needed; do not rely on SLO expectations in place of that design.
 
-## 5. Binding quyết định đường vận chuyển
+## 5. Bindings determine the transport path
 
-SAML có nhiều binding, và các sản phẩm không nhất thiết hỗ trợ cùng một tập. Với logout, thường cần xem xét đường qua trình duyệt và những cơ chế trao đổi phía máy chủ mà hai bên thực sự hỗ trợ.
+SAML defines multiple bindings, and products do not necessarily support the same set. For logout, inspect both browser-mediated paths and server-side exchange mechanisms actually supported by both parties.
 
-| Đường trao đổi | Đặc điểm | Giới hạn cần kiểm tra |
+| Transport path | Characteristics | Limits to inspect |
 |---|---|---|
-| HTTP Redirect qua trình duyệt | Chuyển thông điệp qua URL theo binding | Kích thước, cách ký binding và hành vi điều hướng |
-| HTTP POST qua trình duyệt | Trình duyệt gửi form tới endpoint nhận | Cookie, state, chính sách trình duyệt và việc người dùng đóng trang |
-| Cơ chế phía máy chủ tương thích | Không phụ thuộc hoàn toàn vào điều hướng của browser | Hỗ trợ thực tế, endpoint, xác thực kết nối và mạng giữa các bên |
+| HTTP Redirect via browser | Carries message in URL per binding | Size, binding signature rules, and navigation behavior |
+| HTTP POST via browser | Browser submits form to receiving endpoint | Cookies, state, browser policies, and user closing page |
+| Compatible server-side mechanism | Does not rely entirely on browser navigation | Actual support, endpoints, connection auth, and network between parties |
 
-Không coi việc một SP hỗ trợ SOAP hoặc một cơ chế back-channel ở sản phẩm khác là bằng chứng Keycloak và SP đó sẽ liên thông theo cơ chế ấy. Cũng không nhầm SAML logout với OIDC Back-Channel Logout chỉ vì cùng có từ logout.
+Do not treat an SP supporting SOAP or a back-channel mechanism in another product as proof that Keycloak and that SP will interoperate over that mechanism. Also do not confuse SAML logout with OIDC Back-Channel Logout simply because both contain the word logout.
 
-Trong Keycloak, tùy chọn liên quan front-channel, binding và URL logout cần được kiểm tra theo phiên bản. Thay một tùy chọn không tự tạo endpoint hoặc khả năng xử lý còn thiếu ở phía SP.
+In Keycloak, check front-channel options, bindings, and logout URLs against the deployed version. Toggling an option does not create a missing endpoint or handler capability on the SP side.
 
-### 5.1. Endpoint SLO khác endpoint ACS
+### 5.1. SLO endpoint differs from ACS endpoint
 
-ACS nhận response đăng nhập; SLO endpoint nhận thông điệp logout theo hợp đồng. Một SP có thể có các URL minh họa như:
+The ACS receives login responses; the SLO endpoint receives logout messages per contract. An SP may have illustrative URLs like:
 
 ```text
 ACS: https://app.corp.example/saml/acs
 SLO: https://app.corp.example/saml/slo
 ```
 
-Đây là ví dụ, không phải đường dẫn bắt buộc. Không trỏ LogoutRequest vào ACS chỉ vì endpoint đó đang xử lý đăng nhập thành công.
+These are examples, not mandatory paths. Never point `LogoutRequest` to the ACS just because that endpoint handles login successfully.
 
-Metadata cần phản ánh đúng `SingleLogoutService`, binding và vị trí endpoint nếu được dùng. Nhập metadata thành công chưa thay thế kiểm thử một chu trình logout hoàn chỉnh.
+Metadata must accurately reflect `SingleLogoutService`, bindings, and endpoint locations if used. Successful metadata import does not replace testing a complete logout cycle.
 
-## 6. Bảo vệ thông điệp logout
+## 6. Protecting logout messages
 
-Logout thay đổi trạng thái phiên nên không được coi là một thao tác không cần kiểm chứng. Các bên phải xác minh đúng đối tác và thông điệp theo binding cùng chính sách đã thống nhất.
+Logout alters session state, so it must not be treated as an unverified operation. Parties must verify the right partner and message per agreed bindings and policies.
 
-Những điều cần kiểm tra gồm:
+Checks include:
 
-- Issuer thuộc đối tác đã đăng ký.
-- Chữ ký của thông điệp hoặc chữ ký theo binding đáp ứng hợp đồng.
-- Destination và endpoint nhận phù hợp.
-- ID request, khoảng hiệu lực và chống phát lại theo khả năng giao thức, sản phẩm.
-- Response tương quan đúng request đang chờ khi áp dụng.
-- NameID, qualifier và SessionIndex được xử lý trong đúng ngữ cảnh IdP và SP.
+- Issuer belongs to a registered partner.
+- Message signature or binding signature satisfies contract.
+- Destination and receiving endpoint match.
+- Request ID, validity window, and replay protection per protocol and product capabilities.
+- Response correlates properly with pending request when applicable.
+- `NameID`, qualifiers, and `SessionIndex` are processed in the right IdP and SP context.
 
-Không coi TLS là thay thế cho mọi kiểm tra chữ ký SAML. HTTPS bảo vệ đường kết nối; chữ ký thông điệp có phạm vi cùng cơ chế tin cậy khác.
+Never treat TLS as a replacement for all SAML signature checks. HTTPS protects the connection path; message signatures have a different scope and trust mechanism.
 
-### 6.1. Không dùng dữ liệu chưa xác thực để chọn người bị đăng xuất
+### 6.1. Do not use unverified data to pick who gets logged out
 
-Nếu một endpoint lấy NameID từ request không được xác minh rồi xóa phiên tương ứng, bên ngoài có thể ép đăng xuất người khác. Nếu nó dùng NameID mà bỏ qua issuer hoặc phạm vi đối tác, hai nguồn có giá trị giống nhau có thể ảnh hưởng nhầm phiên.
+If an endpoint reads `NameID` from an unverified request and deletes the matching session, external actors can force others to log out. If it uses `NameID` while ignoring issuer or partner scope, two sources sharing a value could hit the wrong session.
 
-Dùng thư viện SAML được duy trì để xác minh và xử lý đúng dữ liệu. Không tự phân tích XML rồi thực hiện logout dựa trên một phần tử `NameID` bất kỳ trong tài liệu.
+Use a maintained SAML library to verify and process exact data. Never parse XML manually and trigger logout based on an arbitrary `NameID` element in the document.
 
-### 6.2. RelayState và trang chuyển hướng cuối
+### 6.2. RelayState and the final redirect page
 
-RelayState không tự chứng minh danh tính hoặc quyền thực hiện logout. Nếu dùng nó để giữ đích quay về, cần kiểm soát giá trị theo chính sách ứng dụng, chẳng hạn đích đã đăng ký hoặc giá trị tương quan do hệ thống tạo.
+`RelayState` does not by itself prove identity or authority to execute logout. If used to hold a return target, constrain values per application policy, such as registered destinations or system-generated correlation tokens.
 
-Không cho phép một URL tùy ý trở thành đích chuyển hướng sau logout. Không đặt cookie, session ID hoặc thông tin bí mật trong URL chuyển hướng hay RelayState.
+Never allow an arbitrary URL to become the post-logout redirect target. Never place cookies, session IDs, or secrets into redirect URLs or `RelayState`.
 
-## 7. Vì sao front-channel logout có thể không hoàn tất?
+## 7. Why front-channel logout may fail to complete
 
-Quy trình đi qua trình duyệt chịu ảnh hưởng của hành vi người dùng và chính sách web:
+Browser-mediated flows are subject to user behavior and web policies:
 
-- Người dùng đóng tab hoặc điều hướng sang trang khác giữa quy trình.
-- Một SP không phản hồi hoặc endpoint logout trả lỗi.
-- Cookie và trạng thái tương quan không được gửi như ứng dụng dự kiến trong ngữ cảnh cross-site.
-- Chính sách trình duyệt, sandbox hoặc cơ chế nhúng trang làm một bước không hoạt động.
-- Proxy hoặc thành phần bảo vệ web từ chối URL, form hoặc kích thước thông điệp.
-- Một client chưa có endpoint SLO tương thích.
+- User closes the tab or navigates away mid-flow.
+- One SP fails to respond or its logout endpoint errors.
+- Cookies and correlation state are not sent as the application expected in cross-site contexts.
+- Browser policies, sandboxing, or page-embedding mechanisms break a step.
+- Proxies or web security components reject URLs, forms, or message sizes.
+- A client lacks a compatible SLO endpoint.
 
-Không có một cấu hình SameSite chung có thể được áp dụng máy móc cho mọi binding và mọi ứng dụng. Cần kiểm thử trên các browser được hỗ trợ, với đúng luồng Redirect hoặc POST và cách quản lý session của SP.
+There is no single `SameSite` setting that can be mechanically applied across all bindings and applications. Test across supported browsers using the actual Redirect or POST flow and the SP's session management.
 
-### 7.1. Phản hồi thành công không nên bị diễn giải quá phạm vi
+### 7.1. A success response should not be over-interpreted
 
-Một LogoutResponse thành công thể hiện kết quả của phần xử lý mà bên phát hành phản hồi chịu trách nhiệm theo giao thức và triển khai. Muốn biết các SP còn truy cập được hay không vẫn cần kiểm tra session thực tế ở các bên liên quan.
+A successful `LogoutResponse` reflects the outcome of processing for which the responder is responsible under the protocol and implementation. Knowing whether SPs remain accessible still requires checking actual sessions at participating parties.
 
-SAML có trạng thái liên quan đến logout một phần, thường được nhắc đến là `PartialLogout`. Tuy nhiên, không phải mọi sản phẩm đều thể hiện đầy đủ trạng thái này lên giao diện hoặc hệ thống giám sát theo cùng một cách.
+SAML includes a status related to partial logout, often referred to as `PartialLogout`. However, not every product surfaces this status cleanly to the UI or monitoring systems in the same way.
 
-Cần biết Keycloak và SP trả, diễn giải và hiển thị tình trạng không hoàn tất như thế nào. Đừng suy ra rằng một trang báo đăng xuất thành công là bằng chứng độc lập về mọi session ở mọi hệ thống.
+Know how Keycloak and SPs return, interpret, and display incomplete outcomes. Never infer that a "logout successful" page is independent proof about every session on every system.
 
-## 8. Giới hạn liên thông trong hệ thống hỗn hợp
+## 8. Interoperability limits in mixed systems
 
-### 8.1. Nhiều SP SAML với khả năng khác nhau
+### 8.1. Multiple SAML SPs with differing capabilities
 
-Một realm có thể phục vụ:
+A single realm may serve:
 
 ```text
-SP A: đăng nhập và SLO đầy đủ
-SP B: đăng nhập được, không có endpoint SLO phù hợp
-SP C: chỉ hỗ trợ một binding khác cấu hình hiện tại
+SP A: full login and SLO
+SP B: login works, lacks suitable SLO endpoint
+SP C: only supports a binding different from current settings
 ```
 
-SSO thành công ở cả ba không đồng nghĩa SLO hoàn tất ở cả ba. Cần lập danh mục khả năng cho từng client và chọn cách xử lý những SP chưa tham gia được.
+Successful SSO across all three does not imply complete SLO across all three. Inventory each client's capabilities and choose how to handle SPs that cannot participate yet.
 
-Phương án có thể gồm nâng cấp SP, bổ sung hỗ trợ logout được sản phẩm cho phép hoặc giảm thời hạn session theo chính sách được đánh giá. Không được mô tả giảm thời hạn như đã triển khai được SLO đầy đủ.
+Options may include upgrading the SP, adding product-supported logout support, or shortening session lifetimes per assessed policy. Shortening lifetimes must never be described as having implemented full SLO.
 
-### 8.2. SAML và OIDC trong cùng một realm
+### 8.2. SAML and OIDC in the same realm
 
-Keycloak có thể phục vụ client dùng nhiều giao thức. Mỗi loại client có endpoint, cấu hình và khả năng nhận thông báo logout riêng.
+Keycloak can serve clients using multiple protocols. Each client type has its own endpoints, configurations, and capabilities for receiving logout notifications.
 
-Cần kiểm thử chuỗi cụ thể, ví dụ logout từ SP SAML có tác động thế nào đến client OIDC đã tham gia cùng phiên và ngược lại. Không dùng thông điệp SAML gửi thẳng tới một endpoint OIDC hoặc suy ra hỗ trợ liên giao thức chỉ vì các client cùng thuộc realm.
+Test specific chains—for example, how logging out from a SAML SP affects an OIDC client sharing the same session, and vice versa. Never send a SAML message directly to an OIDC endpoint or assume cross-protocol support merely because clients share a realm.
 
-Ngay cả khi một session trung tâm được kết thúc, API đang chấp nhận một access token tự chứa còn hạn vẫn có thể cần cơ chế riêng để biết rằng quyền truy cập phải bị từ chối. Kết quả SLO của SP không tự sửa nội dung token đã phát hành.
+Even when a central session terminates, an API accepting a still-valid self-contained access token may still need its own mechanism to know access must be denied. An SP's SLO result does not rewrite already issued tokens.
 
-### 8.3. Keycloak làm broker với IdP phía trên
+### 8.3. Keycloak brokering with an upstream IdP
 
-Nếu người dùng đăng nhập qua một IdP bên ngoài, còn có một quan hệ logout khác:
+If users logged in via an external IdP, another logout relationship exists:
 
 ```mermaid
 flowchart LR
-    A[SP ứng dụng] <-->|SAML logout theo cấu hình| K[Keycloak]
-    K <-->|Giao thức và khả năng logout phía trên| I[IdP bên ngoài]
+    A[SP application] <-->|SAML logout per configuration| K[Keycloak]
+    K <-->|Upstream logout protocol and capability| I[External IdP]
 ```
 
-Logout ở Keycloak có thể chưa kết thúc phiên tại IdP phía trên nếu quan hệ đó không hỗ trợ hoặc chưa cấu hình đúng. Khi người dùng quay lại đăng nhập, IdP bên ngoài có thể xác thực lại bằng phiên còn tồn tại mà không yêu cầu nhập credential.
+Logging out at Keycloak may leave the upstream IdP session intact if that relationship does not support or has not properly configured logout. When the user returns to log in, the external IdP may re-authenticate via the existing session without prompting for credentials.
 
-Cần xác định rõ mong muốn: kết thúc phiên ứng dụng và Keycloak, hay lan truyền lên IdP ngoài nữa. Một số IdP phục vụ nhiều hệ thống độc lập; logout lan truyền lên đó có thể ảnh hưởng rộng hơn phạm vi người dùng dự định.
+Explicitly determine the goal: terminate the application and Keycloak sessions, or also propagate upstream to the external IdP. Some IdPs serve multiple independent systems; propagating logout there can affect a wider scope than the user intended.
 
-## 9. SLO không thay thế quy trình khóa tài khoản
+## 9. SLO does not replace account-locking workflows
 
-Đăng xuất và vô hiệu hóa danh tính có mục tiêu khác nhau. Người dùng sau khi logout vẫn có thể đăng nhập lại nếu tài khoản và credential còn hợp lệ.
+Logging out and disabling an identity serve different goals. A logged-out user can still log back in if their account and credentials remain valid.
 
-Khi xử lý nghỉ việc hoặc tài khoản bị xâm phạm, cần đánh giá:
+When handling offboarding or a compromised account, evaluate:
 
-1. Trạng thái tài khoản tại nguồn danh tính và Keycloak.
-2. Phiên SSO và các phiên ứng dụng thuộc phạm vi cần thu hồi.
-3. Refresh token, phiên offline hoặc credential khác nếu hệ thống có sử dụng.
-4. Các API hoặc hệ thống thực thi quyền ngoài phạm vi SAML session.
-5. Độ trễ phản ánh trạng thái ở cache và ứng dụng.
+1. Account status at the identity source and in Keycloak.
+2. SSO sessions and application sessions within the revocation scope.
+3. Refresh tokens, offline sessions, or other credentials if used.
+4. APIs or systems enforcing permissions outside SAML session scope.
+5. Propagation latency across caches and applications.
 
-Không coi một chu trình SLO thành công là bằng chứng người dùng không thể truy cập bằng credential hoặc kênh khác. SLO là một phần của xử lý vòng đời truy cập, cần được phối hợp với chính sách thu hồi.
+Never treat a successful SLO cycle as proof the user cannot regain access via credentials or another channel. SLO is one part of access lifecycle handling and must be coordinated with revocation policies.
 
-## 10. Thiết kế khi logout một phần là điều có thể xảy ra
+## 10. Designing when partial logout is possible
 
-Một hệ phân tán không nên phụ thuộc vào giả định mọi SP luôn phản hồi. Cần có hành vi vận hành rõ ràng khi một bên không hoàn tất.
+A distributed system must not rely on assuming every SP always responds. Define clear operational behavior when one party fails to complete.
 
-| Vấn đề | Quyết định cần có |
+| Issue | Required decision |
 |---|---|
-| Một SP không phản hồi | Timeout, cách ghi nhận và trạng thái trả cho người dùng |
-| Browser rời quy trình | Những phiên nào đã kết thúc; cách hướng dẫn hoặc khôi phục luồng |
-| Một SP không hỗ trợ SLO | Phạm vi cam kết và biện pháp bổ sung |
-| LogoutResponse bị mất | Cách tương quan, hết hạn trạng thái chờ và tránh lặp vô hạn |
-| Một thông điệp bị phát lại | Xử lý an toàn, không tạo vòng điều hướng hoặc tác động sai phiên |
-| Người dùng truy cập lại ngay | Trải nghiệm với phiên còn lại và chính sách đăng nhập lại |
+| An SP does not respond | Timeout, logging, and status shown to user |
+| Browser leaves mid-flow | Which sessions terminated; how to guide or recover flow |
+| An SP lacks SLO support | Committed scope and compensating controls |
+| LogoutResponse is lost | Correlation, pending-state expiration, and avoiding infinite loops |
+| A message is replayed | Safe handling without redirect loops or touching wrong sessions |
+| User visits immediately again | Experience with remaining sessions and re-login policy |
 
-Không retry vô hạn chuỗi logout qua trình duyệt. Không để một SP lỗi làm người dùng bị kẹt trong vòng chuyển hướng liên tục.
+Never retry a browser-based logout chain endlessly. Never let one failing SP trap users in a continuous redirect loop.
 
-### 10.1. Giới hạn thời gian session là lớp bổ sung
+### 10.1. Session time limits as an additional layer
 
-Một SP không nhận được logout có thể giữ session đến khi chính nó kết thúc. Absolute session timeout cung cấp một cận trên theo thiết kế; idle timeout có thể tiếp tục được kéo dài nếu người dùng vẫn hoạt động, tùy chính sách.
+An SP that missed logout may keep its session until it expires on its own. An absolute session timeout provides an upper bound by design; an idle timeout can keep extending if the user stays active, depending on policy.
 
-Ví dụ, “session hết hạn sau 30 phút không hoạt động” không đồng nghĩa quyền truy cập còn tồn tại tối đa 30 phút sau khi SLO thất bại. Người dùng tiếp tục gửi yêu cầu có thể làm mốc idle dịch chuyển.
+For instance, "session expires after 30 minutes of inactivity" does not mean access lasts at most 30 minutes after SLO fails. Ongoing user requests can slide the idle deadline forward.
 
-Với thao tác nhạy cảm, ứng dụng có thể cần kiểm tra trạng thái hoặc quyền hiện hành theo một cơ chế được thiết kế riêng. Phải tính cả cache của cơ chế đó, thay vì chỉ giảm timeout ở Keycloak.
+For sensitive operations, the application may need to check current status or permissions via a dedicated mechanism. Account for that mechanism's caches rather than merely lowering Keycloak's timeout.
 
-## 11. Quy trình cấu hình có thể kiểm chứng
+## 11. Verifiable configuration workflow
 
-### Bước 1: Lập bảng các bên tham gia
+### Step 1: Inventory participants
 
-Với từng SP, ghi nhận:
+For each SP, record:
 
 - Entity ID.
-- SLO endpoint và binding nhận request, response.
-- Chứng thư và chính sách chữ ký.
-- Cách sử dụng NameID và SessionIndex.
-- Cách kết thúc session nội bộ.
-- Thời hạn session và khả năng xử lý logout một phần.
+- SLO endpoint and bindings for receiving requests and responses.
+- Certificates and signature policy.
+- Usage of `NameID` and `SessionIndex`.
+- How local sessions are terminated.
+- Session lifetimes and partial-logout handling.
 
-Thêm IdP bên ngoài hoặc client giao thức khác nếu chúng nằm trong phạm vi cam kết.
+Include external IdPs or other-protocol clients if they fall within the committed scope.
 
-### Bước 2: Kiểm tra metadata cùng cấu hình hai chiều
+### Step 2: Verify metadata and bidirectional settings
 
-Cả hai bên phải biết đúng endpoint và khóa tin cậy. Keycloak gửi đúng thông điệp chưa đủ nếu SP không biết khóa ký tương ứng; SP gửi LogoutRequest đúng chưa đủ nếu client Keycloak không có cấu hình liên quan phù hợp.
+Both sides must know the exact endpoints and trusted keys. Keycloak sending a valid message is not enough if the SP lacks the matching signing key; an SP sending a valid `LogoutRequest` is not enough if the Keycloak client lacks the corresponding configuration.
 
-Sau khi nhập metadata, kiểm tra lại giá trị có hiệu lực thay vì giả định mọi tùy chọn đã được bật.
+After importing metadata, verify effective settings instead of assuming all options were enabled.
 
-### Bước 3: Đăng nhập vào nhiều SP trong cùng kịch bản
+### Step 3: Log into multiple SPs in one scenario
 
-Tạo một phiên SSO và truy cập ít nhất hai SP. Ghi nhận các session thử nghiệm, NameID và SessionIndex qua công cụ quan sát nội bộ an toàn.
+Establish an SSO session and access at least two SPs. Record test sessions, `NameID`, and `SessionIndex` using secure internal observation tools.
 
-Không lưu cookie hoặc thông điệp còn hiệu lực vào báo cáo dùng chung. Chỉ giữ mã tương quan và bằng chứng đã loại dữ liệu nhạy cảm.
+Never store live cookies or active messages in shared reports. Retain only correlation IDs and evidence stripped of sensitive data.
 
-### Bước 4: Thực hiện logout theo từng điểm khởi tạo
+### Step 4: Execute logout from each initiation point
 
-Thử từ SP A, SP B và Keycloak nếu các đường này được hỗ trợ. Sau mỗi lần, dùng trạng thái mới để tránh kết quả của phép thử trước ảnh hưởng đến phép thử sau.
+Test from SP A, SP B, and Keycloak if supported. Use fresh state after each run so results from a previous test do not taint the next one.
 
-### Bước 5: Kiểm tra truy cập thật tại mọi SP
+### Step 5: Verify real access at every SP
 
-Yêu cầu một tài nguyên được bảo vệ hoặc gọi một API dùng session ứng dụng. Kiểm tra xem session cũ còn được chấp nhận không và việc quay về trang đăng nhập có tự dùng lại phiên trung tâm hay IdP phía trên không.
+Request a protected resource or call an API relying on the application session. Verify whether the old session is still accepted and whether returning to the login page automatically reuses the central session or upstream IdP.
 
-Nút Back hoặc nội dung còn hiển thị từ cache trình duyệt không đủ để kết luận session còn hợp lệ. Cần một yêu cầu mới tới tài nguyên được bảo vệ.
+Hitting Back or seeing cached browser content does not prove a session remains valid. Make a fresh request to a protected resource.
 
-## 12. Ma trận kiểm thử SLO
+## 12. SLO test matrix
 
-| Tình huống | Điều cần chứng minh |
+| Scenario | What to demonstrate |
 |---|---|
-| SP A khởi tạo khi A và B cùng có session | Kết thúc đúng các phiên trong phạm vi cam kết |
-| Keycloak khởi tạo logout | Các client hỗ trợ nhận thông báo và xử lý đúng |
-| Chỉ logout cục bộ ở A | B và SSO có hành vi đúng với thiết kế đã công bố |
-| Một người có hai browser độc lập | Không suy diễn phạm vi từ một browser sang mọi thiết bị |
-| Một SP không phản hồi | Quy trình kết thúc trong thời gian kiểm soát và ghi nhận thiếu sót |
-| Browser bị đóng giữa chừng | Xác định được phần đã hoàn tất và phần còn lại |
-| Request có chữ ký sai hoặc issuer sai | Không dùng dữ liệu đó để thay đổi phiên trái chính sách |
-| Response sai `InResponseTo` | Không kết thúc nhầm trạng thái đang chờ |
-| Phát lại thông điệp cũ | Xử lý an toàn, không gây vòng lặp hoặc tác động sai |
-| NameID đúng nhưng SessionIndex khác | Phạm vi xử lý đúng hợp đồng và triển khai |
-| Các browser được hỗ trợ với POST hoặc Redirect | Cookie và tương quan hoạt động đúng |
-| Có IdP phía trên | Hiểu rõ logout có lan truyền và có tự SSO lại hay không |
-| Có client OIDC cùng phiên | Hành vi liên giao thức được xác nhận riêng |
-| Chứng thư ký được xoay | Mọi phía vẫn xác minh đúng thông điệp trong giai đoạn chuyển tiếp |
+| SP A initiates while A and B both hold sessions | Terminates exact sessions within committed scope |
+| Keycloak initiates logout | Supported clients receive notification and handle properly |
+| Local logout at A only | B and SSO behave according to published design |
+| One person using two independent browsers | Do not extrapolate scope from one browser to all devices |
+| One SP fails to respond | Flow finishes within controlled time and logs shortfall |
+| Browser closed mid-flow | Identify completed portions vs. remaining ones |
+| Request with invalid signature or wrong issuer | Data not used to alter sessions against policy |
+| Response with wrong `InResponseTo` | Does not mistakenly close pending state |
+| Replaying old message | Handled safely without loops or unintended impact |
+| Matching NameID but different SessionIndex | Processing scope matches contract and implementation |
+| Supported browsers with POST or Redirect | Cookies and correlation work properly |
+| Upstream IdP present | Understand whether logout propagates and whether auto-SSO occurs |
+| OIDC client sharing same session | Cross-protocol behavior confirmed separately |
+| Signing certificate rotated | All parties still verify messages accurately during transition |
 
-Thử thêm khi có nhiều node SP. Một node có thể đã hủy session trong khi node khác vẫn giữ trạng thái nếu cơ chế session phân tán hoặc thông báo nội bộ không nhất quán.
+Also test with multiple SP nodes. One node may have destroyed a session while another retains state if distributed sessions or internal notifications are inconsistent.
 
-## 13. Chẩn đoán theo biểu hiện
+## 13. Diagnosing by symptom
 
-| Biểu hiện | Khả năng cần kiểm tra |
+| Symptom | Possibilities to check |
 |---|---|
-| Logout ở SP rồi vào lại được ngay | Chỉ xóa session cục bộ; Keycloak hoặc IdP phía trên còn phiên |
-| Keycloak đã logout nhưng SP vẫn truy cập được | Session SP chưa bị hủy hoặc thông điệp không tới được |
-| Vòng chuyển hướng lặp lại | Tương quan request, RelayState, endpoint hoặc logic tự đăng nhập lại |
-| Logout chỉ hoạt động ở một browser | Cookie, cross-site navigation, binding hoặc chính sách browser |
-| SP không nhận request | SLO URL, metadata, binding, mạng hoặc cấu hình client |
-| Request tới nhưng bị từ chối | Chữ ký, issuer, destination, NameID, SessionIndex hoặc thời gian |
-| Chỉ một số node SP còn session | Cơ chế lưu session và vô hiệu hóa giữa các node |
-| Có LogoutResponse thành công nhưng app vẫn hoạt động | App dùng session khác hoặc chưa thực thi hủy trạng thái cần thiết |
-| Logout nội bộ được nhưng quay lại broker tự đăng nhập | Phiên tại IdP bên ngoài còn tồn tại |
+| Logged out at SP then immediately back in | Only local session cleared; Keycloak or upstream IdP still holds session |
+| Keycloak logged out yet SP remains accessible | SP session not destroyed or message never arrived |
+| Repeating redirect loop | Request correlation, `RelayState`, endpoints, or auto-relogin logic |
+| Logout works in only one browser | Cookies, cross-site navigation, binding, or browser policy |
+| SP does not receive request | SLO URL, metadata, binding, network, or client configuration |
+| Request arrives yet rejected | Signature, issuer, destination, `NameID`, `SessionIndex`, or timing |
+| Only some SP nodes retain session | Session storage and cross-node invalidation mechanism |
+| Success `LogoutResponse` yet app still works | App uses another session or did not execute required state teardown |
+| Internal logout works yet broker auto-logs back in | Session at external IdP still exists |
 
-Phân biệt ba loại bằng chứng:
+Distinguish three kinds of evidence:
 
 ```text
-Thông điệp đã được gửi
-Thông điệp đã được bên nhận chấp nhận
-Session cần kết thúc thực sự không còn được sử dụng
+Message was sent
+Message was accepted by the receiver
+Session meant to terminate is genuinely no longer usable
 ```
 
-Chỉ loại cuối cùng chứng minh hành vi mà người dùng và hệ thống cần.
+Only the last one proves the behavior users and systems actually need.
 
-## 14. Quan sát và thông báo cho người dùng
+## 14. Observability and user messaging
 
-Log nội bộ nên có mã tương quan giữa request, response và các client liên quan; kết quả xử lý; timeout; cùng nguyên nhân lỗi ở mức phù hợp. Không ghi toàn bộ assertion, cookie hoặc session secret.
+Internal logs should include correlation IDs linking requests, responses, and involved clients; processing outcomes; timeouts; and error causes at an appropriate level. Never log full assertions, cookies, or session secrets.
 
-Một báo cáo hữu ích có thể mô tả:
+A useful report might read:
 
 ```text
-Khởi tạo từ SP A
-Phiên Keycloak trong phạm vi đã kết thúc
-SP A xác nhận hủy session
-SP B không phản hồi trước timeout
-Không có bằng chứng SP B đã kết thúc session
+Initiated from SP A
+In-scope Keycloak session terminated
+SP A confirmed session destruction
+SP B failed to respond before timeout
+No evidence SP B terminated its session
 ```
 
-Giao diện cho người dùng cần diễn đạt đúng mức hệ thống biết. Nếu một phần chưa hoàn tất, hướng dẫn thao tác phù hợp theo chính sách sản phẩm, thay vì hứa rằng mọi nơi đều đã đăng xuất.
+User-facing UI must state only what the system actually knows. If part did not complete, guide appropriate actions per product policy rather than promising the user is logged out everywhere.
 
-Sau logout, tránh tự điều hướng tới một trang được bảo vệ lập tức kích hoạt SSO rồi làm người dùng nghĩ rằng thao tác không hoạt động. Trang kết thúc và nút đăng nhập lại nên có hành vi dễ hiểu.
+After logout, avoid redirecting automatically to a protected page that immediately triggers SSO and makes the user think logout failed. Landing pages and re-login buttons should have clear, predictable behavior.
 
-## 15. Tình huống thực tế
+## 15. Practical scenario
 
-Một doanh nghiệp có Keycloak và ba SP. Người dùng chọn “đăng xuất toàn bộ” tại cổng nội bộ. Cổng xóa session của mình và gửi LogoutRequest; Keycloak kết thúc phiên liên quan và điều phối logout cho các client có cấu hình phù hợp.
+An enterprise runs Keycloak and three SPs. A user selects "log out everywhere" at the internal portal. The portal clears its own session and sends `LogoutRequest`; Keycloak terminates the relevant session and coordinates logout for appropriately configured clients.
 
-SP kế toán xử lý được request và xóa session. SP báo cáo không có endpoint SLO tương thích nên vẫn giữ session cục bộ. Ngoài ra, Keycloak đang broker qua một IdP bên ngoài chưa cấu hình logout lan truyền.
+The accounting SP processes the request and clears its session. The reporting SP lacks a compatible SLO endpoint and retains its local session. Additionally, Keycloak brokers through an external IdP without propagated logout configured.
 
-Người dùng mở lại cổng và được đăng nhập qua IdP phía trên mà không nhập mật khẩu; đồng thời SP báo cáo vẫn truy cập được bằng session cũ. Đây là hai giới hạn khác nhau: phạm vi lên IdP nguồn và khả năng kết thúc session tại một SP.
+When the user reopens the portal, they are logged in via the upstream IdP without entering a password; meanwhile, the reporting SP remains accessible with its old session. These are two distinct limitations: upstream IdP scope and session termination capability at one SP.
 
-Nhóm triển khai lập lại danh mục khả năng, sửa lời hiển thị phù hợp với phạm vi thực tế và bổ sung tích hợp logout khi sản phẩm hỗ trợ. Họ kiểm tra quyền truy cập bằng yêu cầu mới tại từng SP, thử browser bị đóng giữa quy trình và ghi nhận timeout cùng logout một phần.
+The deployment team re-inventories capabilities, updates UI text to reflect actual scope, and adds logout integration where products support it. They test real access via fresh requests at each SP, test closing the browser mid-flow, and log timeouts and partial logouts.
 
-Với yêu cầu thu hồi khẩn cấp, họ dùng quy trình quản trị danh tính và phiên riêng, đồng thời xử lý các kênh truy cập nằm ngoài phạm vi SAML SLO. Nhờ vậy, logout thông thường và thu hồi bảo mật đều có mục tiêu cùng bằng chứng rõ ràng.
+For emergency revocation, they use dedicated identity and session administration workflows alongside addressing access channels outside SAML SLO scope. As a result, routine logout and security revocation each have clear targets and clear evidence.
 
-## 16. Tiêu chí hoàn thành
+## 16. Completion criteria
 
-Một thiết kế SLO sẵn sàng vận hành cần có:
+A production-ready SLO design requires:
 
-- Phạm vi phiên và các ứng dụng tham gia được công bố rõ ràng.
-- Endpoint, binding, khóa tin cậy và chính sách chữ ký tương thích hai chiều.
-- NameID cùng SessionIndex được lưu và xử lý đúng ngữ cảnh.
-- Bằng chứng session thực tế bị kết thúc, không chỉ có thông điệp thành công.
-- Hành vi có kiểm soát khi một SP lỗi hoặc browser rời quy trình.
-- Kiểm thử qua các browser, nhiều node và các giao thức có trong phạm vi.
-- Giới hạn đã biết đối với IdP phía trên, session ứng dụng và token khác.
-- Quy trình riêng cho khóa tài khoản hoặc thu hồi truy cập khẩn cấp.
+- Clearly published session scope and participating applications.
+- Bidirectional compatibility of endpoints, bindings, trusted keys, and signature policies.
+- `NameID` and `SessionIndex` stored and processed in the proper context.
+- Evidence of actual session termination, not just success messages.
+- Controlled behavior when an SP fails or the browser abandons the flow.
+- Testing across supported browsers, multiple nodes, and in-scope protocols.
+- Known limitations documented for upstream IdPs, application sessions, and other tokens.
+- Dedicated procedures for account locking or emergency access revocation.
 
-SLO có giá trị khi các bên phối hợp được trong phạm vi đã thống nhất và hệ thống biết cách xử lý phần không hoàn tất. Hiểu rõ giới hạn liên thông giúp Keycloak cung cấp trải nghiệm đăng xuất nhất quán với khả năng thực tế của toàn bộ chuỗi danh tính.
+SLO is valuable when parties cooperate within an agreed scope and the system handles incomplete outcomes cleanly. Understanding interoperability limits helps Keycloak deliver a logout experience consistent with the real capabilities of the entire identity chain.

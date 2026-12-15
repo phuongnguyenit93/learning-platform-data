@@ -1,25 +1,25 @@
-# Decode signature: giải mã chữ ký HMAC trước khi xác minh HTTP request
+# Decode signature: decoding HMAC signatures before verifying HTTP requests
 
-Trong **HMAC request authentication**, chữ ký thường được gửi qua HTTP dưới dạng **chuỗi ký tự** trong header, còn kết quả thật của thuật toán HMAC là **dãy byte**. Khi nhận request, server phải **decode signature** theo đúng encoding đã công bố, kiểm tra độ dài tag, tự tính HMAC từ canonical request và shared secret, sau đó so sánh **tag bytes**. Chỉ giải mã Base64 thành công **không** chứng minh request hợp lệ.
+In **HMAC request authentication**, the signature is normally sent over HTTP as a **character string** in a header, whereas the true output of the HMAC algorithm is a **byte sequence**. Upon receiving a request, the server must **decode the signature** per the published encoding, verify the tag length, independently compute HMAC from the canonical request and shared secret, and compare **tag bytes**. Successfully decoding Base64 alone **does not** prove the request is valid.
 
-Bài **Decode signature** thuộc chương **Encoding chữ ký** của module **SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION**. Module này thiết kế xác thực HTTP request bằng shared secret và canonical request chứa method, URI, header hoặc body theo hợp đồng ký. Bài tập trung vào việc biến **chuỗi chữ ký nhận từ HTTP thành byte một cách chặt chẽ**, tránh diễn giải mơ hồ giữa Base64, Base64url và hex; đồng thời liên hệ với canonical request, timestamp/nonce chống replay, key rotation, kiểm thử proxy/gateway và việc phân biệt **authentication** với **authorization**.
+The **Decode signature** lesson belongs to the **Signature encoding** chapter of module **SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION**. This module designs HTTP request authentication using a shared secret and a canonical request containing method, URI, headers, or body per signing contract. The lesson focuses on **strictly converting the signature string received from HTTP into bytes**, avoiding ambiguity between Base64, Base64url, and hex; while connecting to canonical requests, timestamp/nonce anti-replay, key rotation, proxy/gateway testing, and distinguishing **authentication** from **authorization**.
 
-**Nguyên tắc:** Encoding không làm tăng tính bảo mật của HMAC. Nó chỉ đưa một tag nhị phân lên kênh truyền văn bản. Server phải chọn **một encoding và một dạng canonical duy nhất** cho mỗi phiên bản signing contract, không tự thử lần lượt các decoder cho tới khi có một kết quả khớp.
+**Principle:** Encoding does not add cryptographic security to HMAC. It merely carries a binary tag over a text transport channel. The server must select **a single encoding and canonical form** per signing contract version—never sequentially try decoders until one succeeds.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt **tag bytes**, **encoded signature string**, **body digest** và **canonical request bytes**.
-2. Giải thích khác biệt giữa Base64 chuẩn có padding, Base64url không padding và hexadecimal; tính được chiều dài của chữ ký HMAC-SHA256.
-3. Thiết kế bộ giải mã chữ ký **strict**: một header duy nhất, ASCII đúng alphabet, đúng độ dài, đúng padding, không whitespace và **round-trip canonical**.
-4. Viết Java 17 dùng `Base64.getDecoder()`, `Base64.getUrlDecoder()`, `HexFormat` và `MessageDigest.isEqual` để giải mã/so sánh tag.
-5. Xây luồng kiểm tra key ID, body digest, canonical method/URI/headers, timestamp, nonce và key rotation mà không nhầm decode với verify.
-6. Kiểm thử chữ ký sai format, bị cắt ngắn, đổi encoding, bị proxy sửa, replay và request có HMAC đúng nhưng không đủ quyền.
+1. Distinguish **tag bytes**, **encoded signature strings**, **body digests**, and **canonical request bytes**.
+2. Explain differences between padded standard Base64, unpadded Base64url, and hexadecimal; calculate the length of an HMAC-SHA256 signature.
+3. Design a **strict** signature decoder: single header, valid ASCII alphabet, exact length, exact padding, no whitespace, and **canonical round-trip**.
+4. Write Java 17 using `Base64.getDecoder()`, `Base64.getUrlDecoder()`, `HexFormat`, and `MessageDigest.isEqual` to decode and compare tags.
+5. Build a verification flow checking key ID, body digest, canonical method/URI/headers, timestamp, nonce, and key rotation without confusing decoding with verification.
+6. Test malformed, truncated, re-encoded, proxy-altered, replayed signatures, and requests with valid HMAC yet insufficient permissions.
 
-## 2. Phân biệt bốn đối tượng rất dễ nhầm
+## 2. Distinguishing four easily confused artifacts
 
-Giả sử client tạo một request thanh toán:
+Suppose a client constructs a payment request:
 
 ~~~http
 POST /v1/payments?currency=VND HTTP/1.1
@@ -35,100 +35,100 @@ X-Signature: <base64-tag>
 {"orderId":"ord-123","amount":50000}
 ~~~
 
-Các placeholder `<...>` được thay bằng giá trị thật khi gửi request. Phân biệt:
+`<...>` placeholders are replaced with real values when sending the request. Distinguish:
 
-| Đối tượng | Dữ liệu ví dụ | Ai tạo? | Dùng ở bước nào? |
+| Artifact | Example data | Who creates it? | Which step uses it? |
 | --- | --- | --- | --- |
-| **Body bytes** | UTF-8 của JSON đã serialize | HTTP client | Tính digest, gửi body thật và xác minh tính toàn vẹn. |
-| **Body digest** | `lowerHex(SHA256(bodyBytes))`: 64 ký tự hex | Client và verifier độc lập | Đưa vào canonical request đã được ký; **không phải** chữ ký HMAC. |
-| **Canonical request bytes** | UTF-8 của version + method + raw URI + signed fields + body hash | Client/verifier theo contract | Là **message** đầu vào của HMAC. |
-| **Raw HMAC tag** | `HMAC_SHA256(secret, canonicalBytes)`: **32 byte** | Signer/verifier độc lập | Đây là giá trị **phải so sánh**. |
-| **Encoded signature** | Base64 của 32 byte HMAC, 44 ký tự theo contract ví dụ | Client gửi, verifier decode | Chỉ là **biểu diễn truyền tải** của raw tag. |
+| **Body bytes** | UTF-8 of serialized JSON | HTTP client | Compute digest, transmit actual body, and verify integrity. |
+| **Body digest** | `lowerHex(SHA256(bodyBytes))`: 64 hex chars | Client and verifier independently | Placed in the signed canonical request; **not** an HMAC signature. |
+| **Canonical request bytes** | UTF-8 of version + method + raw URI + signed fields + body hash | Client/verifier per contract | Serves as the **message** input to HMAC. |
+| **Raw HMAC tag** | `HMAC_SHA256(secret, canonicalBytes)`: **32 bytes** | Signer/verifier independently | This is the value **that must be compared**. |
+| **Encoded signature** | Base64 of 32-byte HMAC, 44 chars per example contract | Sent by client, decoded by verifier | Only the **transport representation** of the raw tag. |
 
 ~~~mermaid
 flowchart TD
-    B["Body bytes thực gửi"] --> D["SHA-256 → body digest"]
+    B["Actual sent body bytes"] --> D["SHA-256 → body digest"]
     D --> C["Canonical request: method, URI, headers, digest"]
     K["Shared secret"] --> M["HMAC-SHA256"]
     C --> M
     M --> T["Raw tag: 32 bytes"]
-    T --> E["Encode Base64 để gửi X-Signature"]
+    T --> E["Base64 encode to send X-Signature"]
     E --> W["HTTP request"]
-    W --> V["Verifier: decode X-Signature thành bytes"]
-    V --> Q["So sánh với HMAC tự tính trên request thực nhận"]
+    W --> V["Verifier: decode X-Signature to bytes"]
+    V --> Q["Compare against self-computed HMAC on received request"]
 ~~~
 
-Không dùng `SHA256(Base64(signature))` thay cho xác minh HMAC. Cũng không được coi việc một chuỗi “decode được” là bằng chứng bên gửi biết shared secret. Bất kỳ ai cũng có thể tự tạo một chuỗi Base64 có đúng 44 ký tự.
+Never use `SHA256(Base64(signature))` instead of HMAC verification. Nor should "a string decodes cleanly" be treated as proof that the sender knows the shared secret. Anyone can fabricate an arbitrary 44-character Base64 string.
 
-## 3. Base64 chuẩn, Base64url và hex: khác nhau ở wire format
+## 3. Standard Base64, Base64url, and hex: wire format differences
 
-Kết quả HMAC là byte tùy ý, có thể chứa `0x00`, `0xff` hoặc byte không in được. Vì HTTP header thường trao đổi giá trị text, cần encoding để biểu diễn byte thành ký tự dễ truyền.
+HMAC output is arbitrary bytes, which can include `0x00`, `0xff`, or non-printable bytes. Because HTTP headers normally carry text values, encoding is needed to represent bytes as transmittable characters.
 
-| Encoding | Alphabet và padding | Tag HMAC-SHA256 **32 byte** | Java 17 |
+| Encoding | Alphabet and padding | **32-byte** HMAC-SHA256 tag | Java 17 |
 | --- | --- | --- | --- |
-| **Base64 chuẩn, có padding** | `A–Z a–z 0–9 + /`, đuôi `=` theo độ dài | **44 ký tự**, đuôi một `=` | `Base64.getEncoder()` và `Base64.getDecoder()` |
-| **Base64url, không padding** | `A–Z a–z 0–9 - _`, không có `=` | **43 ký tự** | `Base64.getUrlEncoder().withoutPadding()` và `Base64.getUrlDecoder()` |
-| **Hex chữ thường** | `0–9 a–f` | **64 ký tự** | `HexFormat.of()` |
+| **Standard Base64, padded** | `A–Z a–z 0–9 + /`, trailing `=` per length | **44 chars**, ending with one `=` | `Base64.getEncoder()` and `Base64.getDecoder()` |
+| **Base64url, unpadded** | `A–Z a–z 0–9 - _`, no `=` | **43 chars** | `Base64.getUrlEncoder().withoutPadding()` and `Base64.getUrlDecoder()` |
+| **Lowercase hex** | `0–9 a–f` | **64 chars** | `HexFormat.of()` |
 
-Vì \(32 = 3 \times 10 + 2\), Base64 có 10 nhóm 3 byte tạo 40 ký tự và 2 byte cuối tạo 3 ký tự nội dung + 1 dấu padding: \(44\) ký tự. Base64url **bỏ đúng dấu `=` cuối** theo hợp đồng không padding nên còn \(43\) ký tự. Hex luôn dùng hai ký tự cho một byte, do đó 32 byte thành 64 ký tự.
+Because \(32 = 3 \times 10 + 2\), Base64 forms 10 3-byte groups yielding 40 characters and the last 2 bytes produce 3 content characters + 1 padding character: \(44\) characters. Base64url **drops that exact trailing `=`** under an unpadded contract, leaving \(43\) characters. Hex always uses two characters per byte, turning 32 bytes into 64 characters.
 
-Các thuật toán khác có độ dài tag khác: HMAC-SHA512 trả 64 byte (Base64 chuẩn padded là 88 ký tự). **Không đoán thuật toán chỉ bằng độ dài encoded signature**; client ID/key ID và policy server phải chốt thuật toán, tag length, encoding trước khi xác minh.
+Other algorithms produce different tag lengths: HMAC-SHA512 returns 64 bytes (88 characters in padded standard Base64). **Never guess the algorithm solely from the encoded signature length**; client ID/key ID and server policy must pin algorithm, tag length, and encoding prior to verification.
 
-### 3.1. Base64url không phải “Base64 bị cắt dấu =” trong mọi trường hợp
+### 3.1. Base64url is not always "Base64 with = stripped"
 
-Base64url dùng alphabet **`-` thay `+`** và **`_` thay `/`**. Bỏ padding là một lựa chọn của contract; có giao thức dùng Base64url **có padding**. Vì vậy phải chốt **cả alphabet lẫn chính sách padding**.
+Base64url uses **`-` instead of `+`** and **`_` instead of `/`**. Omitting padding is a contract choice; some protocols use **padded** Base64url. Therefore, lock down **both alphabet and padding policy**.
 
 ~~~text
-Base64 chuẩn alphabet đặc biệt: + /
-Base64url alphabet đặc biệt:  - _
+Standard Base64 special alphabet: + /
+Base64url special alphabet:       - _
 
-Ví dụ minh họa các byte FE FF:
-Base64 chuẩn: /v8=
-Base64url không padding: _v8
+Example illustrating bytes FE FF:
+Standard Base64: /v8=
+Unpadded Base64url: _v8
 ~~~
 
-Một tag ngẫu nhiên không nhất thiết có `+` hay `/`, nên có lúc chuỗi Base64 chuẩn và Base64url **trông giống nhau ở phần nội dung**. Không thể suy ra encoding từ việc chuỗi nhìn có ký tự nào. Hợp đồng **phải chọn một loại cụ thể**; verifier không tự động chuyển qua decoder khác sau khi thất bại.
+A random tag need not contain `+` or `/`, so standard Base64 and Base64url strings can sometimes **look identical in their data characters**. You cannot deduce the encoding from which characters happen to appear. The contract **must pick one explicit variant**; the verifier must not automatically switch to another decoder on failure.
 
-### 3.2. Hex của tag và hex của body digest là hai giá trị khác nhau
+### 3.2. Tag hex and body digest hex are two distinct values
 
-Một request có thể dùng:
+A request may contain:
 
 ~~~http
 X-Content-SHA256: e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
-X-Signature: <base64-cua-hmac-tag>
+X-Signature: <base64-of-hmac-tag>
 ~~~
 
-`X-Content-SHA256` có **64 ký tự hex** do SHA-256 trên **body**. `X-Signature` là Base64 trên **HMAC của canonical request**. Hai giá trị có thể đều liên quan SHA-256 nhưng khác vai trò, không thể hoán đổi.
+`X-Content-SHA256` has **64 hex characters** from SHA-256 over the **body**. `X-Signature` is Base64 over the **HMAC of the canonical request**. Both involve SHA-256 yet serve different roles and are never interchangeable.
 
-### 3.3. Đừng coi “ít ký tự hơn” là “chữ ký yếu hơn”
+### 3.3. Do not treat "fewer characters" as a "weaker signature"
 
-Base64url không padding dùng 43 ký tự thay vì 44 vì **bỏ ký tự đánh dấu padding**, không làm mất một byte tag nào. Tag sau decode vẫn có **32 byte**. Ngược lại, nếu cho phép client gửi 8 hoặc 16 byte đầu của tag HMAC-SHA256 mà policy yêu cầu full 32 byte, đó là **truncation** và phải bị từ chối. Encoding và độ dài tag mật mã là hai khái niệm riêng.
+Unpadded Base64url uses 43 characters instead of 44 because it **omits the padding marker**, losing zero tag bytes. The decoded tag still holds **32 bytes**. Conversely, letting a client send the first 8 or 16 bytes of an HMAC-SHA256 tag when policy requires full 32 bytes is **truncation** and must be rejected. Encoding and cryptographic tag length are separate concepts.
 
-## 4. Hợp đồng giải mã chữ ký: chọn đúng một biểu diễn
+## 4. Signature decoding contract: pick a single representation
 
-Giả sử hợp đồng **HMAC-SIGNATURE-DECODE-V1** quy định:
+Suppose contract **HMAC-SIGNATURE-DECODE-V1** specifies:
 
-| Hạng mục | Quy định minh họa |
+| Item | Illustrative specification |
 | --- | --- |
-| Vị trí chữ ký | Một header duy nhất `X-Signature` |
-| Thuật toán | `HmacSHA256` cố định bởi policy server |
-| Tag length | **32 byte**, không chấp nhận truncated tag |
-| Wire encoding | **Base64 chuẩn, có padding**, không phải Base64url |
-| Encoded length | Đúng **44 ký tự ASCII** |
-| Cấu trúc Base64 text | **43 ký tự** trong `[A-Za-z0-9+/]` và **một `=` cuối** |
-| Canonical encoding | Decode xong encode lại bằng Base64 chuẩn phải **khớp byte-ký-tự chính xác** |
-| Whitespace | Không có SP, tab, CR/LF trong giá trị; không trim ngầm |
-| Duplicate field | Không chấp nhận hai `X-Signature`, kể cả khác case hoặc trùng giá trị |
-| Key selection | Dựa trên `client ID + key ID` đã kiểm tra, tra policy server |
-| So sánh | So sánh **tag bytes** với HMAC server tính lại, không so sánh prefix hay Base64 string |
+| Signature location | Single header `X-Signature` |
+| Algorithm | `HmacSHA256` fixed by server policy |
+| Tag length | **32 bytes**, truncated tags rejected |
+| Wire encoding | **Padded standard Base64**, not Base64url |
+| Encoded length | Exactly **44 ASCII characters** |
+| Base64 text structure | **43 characters** in `[A-Za-z0-9+/]` and **one trailing `=`** |
+| Canonical encoding | Decoding then re-encoding with standard Base64 must **match character-for-character** |
+| Whitespace | No SP, tab, CR/LF inside value; no implicit trimming |
+| Duplicate field | Reject two `X-Signature` headers, even with differing casing or identical values |
+| Key selection | Based on validated `client ID + key ID`, looked up in server policy |
+| Comparison | Compare **tag bytes** against server-recomputed HMAC, not prefixes or Base64 strings |
 
-Đây là **hợp đồng ví dụ**, không phải tiêu chuẩn chung của tất cả HTTP HMAC API. Một dịch vụ chọn Base64url không padding phải thay đổi **đầy đủ** regex, decoder, re-encoder và test cases; tốt nhất dùng version khác nếu thay đổi wire contract.
+This is an **example contract**, not a universal standard across all HTTP HMAC APIs. A service choosing unpadded Base64url must update **all** regexes, decoders, re-encoders, and test cases; ideally introduce a new version when changing wire contracts.
 
-### 4.1. Tại sao cần decode → encode lại để kiểm tra canonical?
+### 4.1. Why decode → re-encode to check canonical form?
 
-Một số decoder Base64 hợp lệ khi thiếu padding hoặc gặp những biến thể text khác. Ví dụ Java `Base64.getDecoder()` có thể decode một chuỗi chưa padding trong nhiều trường hợp; điều đó **không** có nghĩa contract của ta cho phép thiếu `=`.
+Some Base64 decoders succeed when padding is missing or on alternate text variants. For instance, Java's `Base64.getDecoder()` can decode an unpadded string in many cases; that **does not** mean our contract allows omitting `=`.
 
-Ngoài ra, encoding Base64 có các **pad bits** phải bằng 0 để tạo một biểu diễn canonical. Nếu một decoder khoan dung bỏ qua pad bits không canonical, nhiều chuỗi text khác nhau có thể decode ra cùng byte. Với API HMAC mới, nên yêu cầu:
+In addition, Base64 encoding has **pad bits** that must equal 0 for a canonical representation. If a permissive decoder ignores noncanonical pad bits, multiple distinct text strings can decode to the same bytes. For new HMAC APIs, require:
 
 ~~~text
 decodedBytes = Base64_basic_decoder.decode(signatureText)
@@ -138,66 +138,66 @@ AND
 Base64_basic_encoder.encode(decodedBytes) == signatureText
 ~~~
 
-Round-trip là phép kiểm tra **dạng biểu diễn**, không phải phép kiểm tra tính xác thực. Sau đó mới so sánh HMAC tag bằng shared secret.
+Round-tripping verifies **representation form**, not authenticity. Only afterward do you verify the HMAC tag using the shared secret.
 
-### 4.2. Bộ lọc chặt không thay thế HTTP parser
+### 4.2. Strict filtering does not replace an HTTP parser
 
-Đầu vào phải đi qua parser tại trust boundary đáng tin, chống header injection, request smuggling và header trùng:
+Input must pass through a parser at a trusted boundary preventing header injection, request smuggling, and duplicate headers:
 
 ~~~http
 X-Signature: abc...
 x-signature: def...
 ~~~
 
-Tên HTTP header **không phân biệt hoa/thường**, vì vậy đây là **cùng một trường xuất hiện hai lần**. Nếu gateway lấy giá trị đầu, backend lấy giá trị cuối hoặc tự gộp thành một chuỗi, verifier có thể xác minh một chữ ký trong khi tầng khác hành xử theo giá trị khác. **Từ chối duplicate trước khi chúng bị library gộp mất dấu vết**.
+HTTP header names are **case-insensitive**, so this is the **same field appearing twice**. If a gateway takes the first value, the backend takes the last, or a library joins them into one string, the verifier could validate one signature while another layer acts on a different value. **Reject duplicates before libraries merge away the evidence.**
 
-Không dùng `Base64.getMimeDecoder()` cho chữ ký bảo mật trong header của hợp đồng này: MIME decoder có thể bỏ qua một số ký tự ngoài alphabet, không phù hợp chính sách text chính tắc. Cũng không gọi `trim()`/`replaceAll("\\s", "")` để làm một header mơ hồ trở nên hợp lệ.
+Never use `Base64.getMimeDecoder()` for security signatures in this contract's header: the MIME decoder ignores certain non-alphabet characters, violating canonical text policy. Also never call `trim()`/`replaceAll("\\s", "")` to turn an ambiguous header into a valid one.
 
-## 5. Luồng xác minh: decode signature ở đúng vị trí
+## 5. Verification flow: decoding the signature at the right place
 
 ~~~mermaid
 flowchart TD
-    A["HTTP request đến trusted ingress"] --> B["Parse strict: framing, duplicate, limits"]
-    B --> C["Lấy đúng một X-Signature; kiểm tra 44 ASCII chars"]
-    C --> D["Base64 decode + độ dài tag + canonical round-trip"]
-    D --> E["Chọn secret theo client ID / key ID, kiểm tra policy"]
-    E --> F["Xác minh method, raw URI, signed headers và body digest"]
-    F --> G["Dựng lại canonical bytes, HMAC-SHA256"]
+    A["HTTP request arrives at trusted ingress"] --> B["Strict parse: framing, duplicates, limits"]
+    B --> C["Extract single X-Signature; verify 44 ASCII chars"]
+    C --> D["Base64 decode + tag length + canonical round-trip"]
+    D --> E["Select secret by client ID / key ID, check policy"]
+    E --> F["Verify method, raw URI, signed headers, and body digest"]
+    F --> G["Rebuild canonical bytes, HMAC-SHA256"]
     G --> H{"MessageDigest.isEqual(expected, received)?"}
-    H -->|Không| X["Reject authentication"]
-    H -->|Có| I["Claim nonce nguyên tử, kiểm tra replay"]
-    I -->|Nonce trùng| X
-    I -->|Nonce mới| J["Authorize và xử lý idempotency/nghiệp vụ"]
+    H -->|No| X["Reject authentication"]
+    H -->|Yes| I["Atomic nonce claim, anti-replay check"]
+    I -->|Duplicate nonce| X
+    I -->|Fresh nonce| J["Authorize and handle idempotency/business logic"]
 ~~~
 
-Chi tiết thứ tự có thể được tối ưu để tránh tốn CPU, ví dụ kiểm tra timestamp hợp lệ về format và giới hạn kích thước trước khi tính HMAC. Nhưng **không có quyền thực hiện side effect trước khi HMAC hợp lệ, nonce được xử lý và authorization hoàn thành**.
+Step ordering can be optimized to save CPU, such as checking timestamp format and size limits before computing HMAC. However, **no side effect may occur before HMAC passes, the nonce is handled, and authorization completes**.
 
-Một cách xử lý có cấu trúc:
+A structured workflow:
 
-1. **Parser/ingress:** xác nhận HTTP framing hợp lệ, giới hạn độ dài request, không duplicate security headers, không CR/LF/HTAB trong `X-Signature`, không có nguồn identity giả từ proxy.
-2. **Xác thực format chữ ký:** header có đúng 44 ký tự ASCII theo alphabet Base64 chuẩn và đúng một `=` cuối; từ chối thiếu, rỗng, URL-safe, thừa padding hoặc ký tự ngoài alphabet.
-3. **Decode:** dùng decoder Base64 chuẩn; phải trả **chính xác 32 byte**; encode lại và đối chiếu text để chặn biểu diễn không canonical.
-4. **Key lookup:** dựa vào client ID và key ID lấy từ request, tra secret cùng policy thuật toán, trạng thái key, audience và route; đây chỉ là giá trị **được khai báo** cho tới khi HMAC xác minh thành công.
-5. **Freshness/body/URI:** kiểm tra timestamp, nonce, method, raw request target, signed headers và tính SHA-256 của **body bytes thực nhận**. Không tin body hash client tự công bố nếu server chưa tính lại.
-6. **HMAC:** dựng canonical đúng thứ tự, LF, UTF-8; tính `Mac.getInstance("HmacSHA256")` với secret đã chọn.
-7. **So sánh bytes:** dùng `MessageDigest.isEqual` cho hai tag đầy đủ 32 byte, không so sánh prefix, không dùng `String.equals` trên Base64 text để giả định constant-time.
-8. **Replay và quyền:** claim nonce nguyên tử trong store dùng chung sau HMAC; kiểm tra idempotency key đã ký nếu có side effect; xác thực danh tính **không đồng nghĩa phân quyền**.
+1. **Parser/ingress:** confirm valid HTTP framing, request size limits, no duplicate security headers, no CR/LF/HTAB in `X-Signature`, and no forged identity headers from proxies.
+2. **Signature format validation:** header contains exact 44 ASCII characters from the standard Base64 alphabet and exact single trailing `=`; reject missing, empty, URL-safe, over-padded, or non-alphabet inputs.
+3. **Decode:** use standard Base64 decoder; must return **exact 32 bytes**; re-encode and compare text to block noncanonical representations.
+4. **Key lookup:** using client ID and key ID from the request, retrieve the secret along with algorithm policy, key status, audience, and route; these remain **self-declared** values until HMAC succeeds.
+5. **Freshness/body/URI:** verify timestamp, nonce, method, raw request target, signed headers, and compute SHA-256 over the **actually received body bytes**. Never trust a client-asserted body hash without recomputing it.
+6. **HMAC:** construct canonical request in exact order, LF, UTF-8; compute `Mac.getInstance("HmacSHA256")` with the selected secret.
+7. **Byte comparison:** use `MessageDigest.isEqual` over both full 32-byte tags; never compare prefixes or rely on `String.equals` over Base64 text for constant-time behavior.
+8. **Replay and authorization:** atomically claim nonce in shared store after HMAC; verify signed idempotency key if side effects apply; identity authentication **does not grant authorization**.
 
-### 5.1. Nếu tag decode được nhưng HMAC sai
+### 5.1. If the tag decodes cleanly yet HMAC mismatches
 
-Đó là **authentication failure**, không phải lý do tự “cứu” bằng:
+That is an **authentication failure**, not a reason to "salvage" it by:
 
-- Thử Base64url, rồi hex, rồi MIME decoder cho đến khi thành công.
-- Thử truncate tag dài thành 16 byte hoặc so sánh một prefix có độ dài do client chọn.
-- Thử lần lượt nhiều biến thể canonical request, bỏ method/URI/body hash, hoặc đổi thứ tự signed headers.
-- Thử vô hạn nhiều secret/algorithm hoặc key version ngoài policy được cho phép.
-- Sử dụng chữ ký do client gửi làm shared secret hoặc bỏ qua bước xác minh trong chế độ compatibility.
+- Trying Base64url, then hex, then MIME decoder until one succeeds.
+- Truncating a long tag to 16 bytes or comparing a client-chosen prefix length.
+- Trying multiple canonical request variants, dropping method/URI/body hash, or reordering signed headers.
+- Trying unbounded old secrets/algorithms or key versions outside allowed policy.
+- Using the client-sent signature as the shared secret or skipping verification in a compatibility mode.
 
-Những cách này có thể mở đường downgrade, parser differential hoặc bỏ bảo vệ một phần request. Nếu cần nâng cấp format, hãy phát hành **version contract mới với tập test vectors rõ ràng** và kiểm soát quyền tương thích tại server.
+Such practices invite downgrades, parser differentials, or unprotected request parts. To upgrade formats, publish a **new contract version with explicit test vectors** and server-side compatibility controls.
 
-## 6. Canonical request được HMAC ký trong ví dụ
+## 6. Canonical request signed by HMAC in the example
 
-Hợp đồng dùng chính xác các dòng sau, nối bằng **LF byte 0x0A**, không có LF cuối và mã hóa thành **UTF-8**:
+The contract uses these exact lines, joined by **LF byte 0x0A**, no trailing LF, encoded as **UTF-8**:
 
 ~~~text
 HMAC-SIGNATURE-DECODE-V1
@@ -212,23 +212,23 @@ content-type:application/json
 x-content-sha256:<64-lowercase-hex-characters>
 ~~~
 
-Quy tắc ký:
+Signing rules:
 
-- **Method:** `POST` viết hoa chính xác; HTTP method token phân biệt hoa/thường.
-- **Raw request target:** `/v1/payments?currency=VND`, bao gồm path và query theo contract; proxy không được âm thầm thay percent-encoding, route hoặc query.
-- **Audience:** `payments-api` từ policy verifier, không đọc từ header forwarded do client tự khai.
-- **Client/key ID:** gửi trong signed headers, để server chọn đúng secret và key rotation policy.
-- **Timestamp/nonce:** Unix epoch seconds dạng thập phân chính tắc, nonce 16 byte ngẫu nhiên mã hóa 32 ký tự hex chữ thường; đều nằm trong phạm vi HMAC.
-- **Content-Type/body:** chỉ chấp nhận `application/json` theo ví dụ; tính `SHA256(bodyBytes)` rồi đưa digest hex chữ thường vào canonical.
-- **X-Signature:** không đưa vào chính canonical để tránh vòng tự tham chiếu. Nó là Base64 trên tag HMAC-SHA256 đầy đủ 32 byte.
+- **Method:** exact uppercase `POST`; HTTP method tokens are case-sensitive.
+- **Raw request target:** `/v1/payments?currency=VND`, including path and query per contract; proxies must not silently alter percent-encoding, route, or query.
+- **Audience:** `payments-api` from verifier policy, never read from client-supplied forwarded headers.
+- **Client/key ID:** sent in signed headers so the server selects the matching secret and key rotation policy.
+- **Timestamp/nonce:** canonical decimal Unix epoch seconds, 16-byte random nonce encoded as 32 lowercase hex characters; both covered by HMAC.
+- **Content-Type/body:** only `application/json` accepted in the example; compute `SHA256(bodyBytes)` and place lowercase hex digest in canonical string.
+- **X-Signature:** excluded from canonical input to avoid circular self-reference. It is Base64 over the full 32-byte HMAC-SHA256 tag.
 
-Khi verifier nhận HTTP request, nó không lấy một `canonical` do client gửi rồi tin ngay; nó **tự dựng lại từ request thực nhận** và chính sách ký đã công bố. Nếu body, method, raw URI hoặc signed headers thay đổi, HMAC tính lại phải khác.
+When the verifier receives an HTTP request, it never takes a client-sent `canonical` string on trust; it **rebuilds it from the actually received request** and published signing policy. If body, method, raw URI, or signed headers change, the recomputed HMAC must differ.
 
-## 7. Java 17: giải mã strict Base64, kiểm tra tag rồi chống replay
+## 7. Java 17: strict Base64 decoding, tag check, and anti-replay
 
-Chương trình dưới đây tự tạo một request test, không thực sự gửi traffic ra mạng. Nó sử dụng `HttpRequest` để minh họa header, `MessageDigest` cho SHA-256 body, `Mac` cho HMAC-SHA256, `Base64.getDecoder()` cho signature và `MessageDigest.isEqual` để xác minh tag.
+The program below constructs a test request internally without sending network traffic. It uses `HttpRequest` to illustrate headers, `MessageDigest` for body SHA-256, `Mac` for HMAC-SHA256, `Base64.getDecoder()` for the signature, and `MessageDigest.isEqual` to verify the tag.
 
-Để dễ sao chép/biên dịch, toàn bộ mã nằm trong một lớp `DecodeSignatureExample`. Secret 32 byte được tạo ngẫu nhiên **chỉ cho test nội bộ cùng tiến trình**. Ứng dụng thực phải cấp secret an toàn qua key manager; mọi replica verifier cần có cơ chế lookup và key rotation nhất quán.
+For ease of copying/compiling, all code lives in one class `DecodeSignatureExample`. A 32-byte secret is randomly generated **strictly for in-process testing**. Real applications must provision secrets securely via a key manager; all verifier replicas must share consistent lookup and key rotation mechanisms.
 
 ~~~java
 import java.net.URI;
@@ -265,7 +265,7 @@ public final class DecodeSignatureExample {
         String signature, byte[] body
     ) {}
 
-    // Demo một JVM, không tự hết hạn; production dùng shared atomic store + TTL.
+    // Single-JVM demo without expiration; production uses shared atomic store + TTL.
     static final class DemoNonceStore {
         private final Set<String> seen = ConcurrentHashMap.newKeySet();
 
@@ -299,7 +299,7 @@ public final class DecodeSignatureExample {
             bodyHash == null ||
             !bodyHash.matches("[0-9a-f]{64}")) {
             throw new IllegalArgumentException(
-                "Canonical fields không đúng hợp đồng ký"
+                "Canonical fields violate signing contract"
             );
         }
         return String.join("\n",
@@ -315,9 +315,9 @@ public final class DecodeSignatureExample {
         );
     }
 
-    // Contract: HMAC-SHA256 32 byte, Base64 standard padded 44 ASCII chars.
-    // Decoder của JDK có thể chấp nhận một số dạng không padding; round-trip
-    // và format check dưới đây chủ động cấm những dạng khác.
+    // Contract: 32-byte HMAC-SHA256, padded standard Base64 44 ASCII chars.
+    // JDK decoder may accept certain unpadded forms; round-trip
+    // and format check below actively forbid other forms.
     static byte[] decodeSignatureStrict(String encoded) {
         if (encoded == null ||
             !encoded.matches("[A-Za-z0-9+/]{43}=")) {
@@ -363,8 +363,8 @@ public final class DecodeSignatureExample {
     static boolean verify(SignedRequest request, byte[] secret,
             Clock serverClock, DemoNonceStore nonceStore)
             throws GeneralSecurityException {
-        // HTTP production phải kiểm tra field duplication, request framing,
-        // Content-Type và X-Signature tại parser/ingress đáng tin.
+        // Production HTTP must check field duplication, request framing,
+        // Content-Type, and X-Signature at trusted parser/ingress.
         if (request == null || request.body() == null) {
             return false;
         }
@@ -403,13 +403,13 @@ public final class DecodeSignatureExample {
         byte[] expectedTag = hmacSha256(
             secret, message.getBytes(StandardCharsets.UTF_8)
         );
-        // Luôn so sánh full 32-byte tag, không so sánh prefix hoặc String.
+        // Always compare full 32-byte tags, never prefix or String.
         if (!MessageDigest.isEqual(expectedTag, suppliedTag)) {
             return false;
         }
 
-        // Chỉ claim nonce khi HMAC hợp lệ. Production cần TTL và dùng chung
-        // nhiều node, không dùng một Set cục bộ như demo.
+        // Only claim nonce when HMAC is valid. Production needs TTL and sharing
+        // across nodes, not a local Set like the demo.
         return nonceStore.claim(request.clientId(), request.nonce());
     }
 
@@ -432,16 +432,16 @@ public final class DecodeSignatureExample {
             "b0344c61d8db38535ca8afceaf0bf12" +
             "b881dc200c9833da726e9376c2e32cff7";
         if (!expectedHex.equals(HexFormat.of().formatHex(tag))) {
-            throw new AssertionError("RFC 4231 HMAC-SHA256 vector sai");
+            throw new AssertionError("RFC 4231 HMAC-SHA256 vector mismatch");
         }
         String wire = Base64.getEncoder().encodeToString(tag);
         if (!Arrays.equals(tag, decodeSignatureStrict(wire))) {
-            throw new AssertionError("Decode tag chuẩn không khớp");
+            throw new AssertionError("Standard tag decode mismatch");
         }
     }
 
     public static void main(String[] args) throws Exception {
-        byte[] secret = new byte[32]; // Test-only key, không dùng production.
+        byte[] secret = new byte[32]; // Test-only key, do not use in production.
         RANDOM.nextBytes(secret);
         Clock fixed = Clock.fixed(
             Instant.parse("2026-11-28T02:00:00Z"), ZoneOffset.UTC
@@ -459,49 +459,49 @@ public final class DecodeSignatureExample {
             .header("X-Content-SHA256", signed.bodyHash())
             .header("X-Signature", signed.signature())
             .POST(HttpRequest.BodyPublishers.ofByteArray(signed.body()))
-            .build(); // Không gửi request ra mạng trong ví dụ.
+            .build(); // Does not send network request in this example.
 
         if (!verify(signed, secret, fixed, new DemoNonceStore())) {
-            throw new AssertionError("Request hợp lệ phải verify thành công");
+            throw new AssertionError("Valid request must verify");
         }
         if (decodeSignatureStrict(signed.signature()) == null) {
-            throw new AssertionError("Base64 chuẩn không decode được");
+            throw new AssertionError("Standard Base64 failed to decode");
         }
 
-        // Một padding '=' bị bỏ: JDK có thể decode nhưng contract từ chối.
+        // Trailing '=' padding removed: JDK might decode, yet contract rejects.
         SignedRequest noPadding = withSignature(
             signed, signed.signature().substring(0, 43)
         );
         if (verify(noPadding, secret, fixed, new DemoNonceStore())) {
-            throw new AssertionError("Thiếu padding phải bị từ chối");
+            throw new AssertionError("Missing padding must be rejected");
         }
-        // URL-safe unpadded là encoding khác, cho dù cùng tag 32 byte.
+        // Unpadded URL-safe is a different encoding, even for the same 32-byte tag.
         String urlSignature = Base64.getUrlEncoder().withoutPadding()
             .encodeToString(decodeSignatureStrict(signed.signature()));
         if (verify(withSignature(signed, urlSignature),
                 secret, fixed, new DemoNonceStore())) {
-            throw new AssertionError("Base64url sai contract phải bị từ chối");
+            throw new AssertionError("Wrong-contract Base64url must be rejected");
         }
 
         String changed = (signed.signature().charAt(0) == 'A' ? "B" : "A")
             + signed.signature().substring(1);
         if (verify(withSignature(signed, changed),
                 secret, fixed, new DemoNonceStore())) {
-            throw new AssertionError("Tag bị sửa phải thất bại HMAC");
+            throw new AssertionError("Tampered tag must fail HMAC");
         }
         if (verify(withSignature(signed, signed.signature() + " "),
                 secret, fixed, new DemoNonceStore())) {
-            throw new AssertionError("SP cuối phải bị từ chối");
+            throw new AssertionError("Trailing SP must be rejected");
         }
         String halfTag = Base64.getEncoder().encodeToString(
             Arrays.copyOf(decodeSignatureStrict(signed.signature()), 16)
         );
         if (verify(withSignature(signed, halfTag),
                 secret, fixed, new DemoNonceStore())) {
-            throw new AssertionError("Truncated tag phải bị từ chối");
+            throw new AssertionError("Truncated tag must be rejected");
         }
 
-        // Body đổi sau khi ký: decode vẫn thành công nhưng HMAC/auth thất bại.
+        // Body modified after signing: decode still passes, yet HMAC/auth fails.
         byte[] tamperedBody = signed.body().clone();
         tamperedBody[0] ^= 1;
         SignedRequest tampered = new SignedRequest(
@@ -510,17 +510,17 @@ public final class DecodeSignatureExample {
             signed.bodyHash(), signed.signature(), tamperedBody
         );
         if (verify(tampered, secret, fixed, new DemoNonceStore())) {
-            throw new AssertionError("Body đã sửa phải bị từ chối");
+            throw new AssertionError("Modified body must be rejected");
         }
 
         DemoNonceStore replayStore = new DemoNonceStore();
         if (!verify(signed, secret, fixed, replayStore) ||
             verify(signed, secret, fixed, replayStore)) {
-            throw new AssertionError("Replay nonce phải bị từ chối");
+            throw new AssertionError("Replayed nonce must be rejected");
         }
         Clock late = Clock.offset(fixed, Duration.ofSeconds(301));
         if (verify(signed, secret, late, new DemoNonceStore())) {
-            throw new AssertionError("Timestamp quá cũ phải bị từ chối");
+            throw new AssertionError("Expired timestamp must be rejected");
         }
         System.out.println(
             "PASS: " + httpRequest.method() +
@@ -530,43 +530,43 @@ public final class DecodeSignatureExample {
 }
 ~~~
 
-### 7.1. Tại sao code kiểm tra alphabet, độ dài rồi mới decode?
+### 7.1. Why does the code validate alphabet and length before decoding?
 
-`decodeSignatureStrict` chỉ cho phép **43 ký tự Base64 chuẩn và một `=` cuối**, nên tự giới hạn kích thước trước khi cấp phát byte array. Decoder không bị đưa một chuỗi header cực lớn tùy ý. Nó từ chối `-`, `_`, dấu cách, CR/LF, padding thừa, padding sai vị trí và thiếu `=`. Kết quả decode phải có **đúng 32 byte**; sau đó round-trip bảo đảm text đúng dạng canonical.
+`decodeSignatureStrict` allows only **43 standard Base64 characters plus one trailing `=`**, bounding size before allocating a byte array. The decoder is never fed an arbitrarily huge header string. It rejects `-`, `_`, spaces, CR/LF, extra padding, misplaced padding, and missing `=`. The decoded result must be **exact 32 bytes**; then the round-trip guarantees canonical text form.
 
-Hàm này cố ý trả `null` khi dữ liệu không hợp lệ, để verifier có thể trả **một kết quả authentication failure** thay vì làm lộ chi tiết parser hay ném lỗi chưa xử lý. Trong production, cần báo lỗi có mã phân loại an toàn, rate limit và quan trắc, không phản hồi token/key/secret cho caller.
+This function intentionally returns `null` for invalid data so the verifier can return **one uniform authentication failure** rather than leaking parser details or throwing unhandled exceptions. In production, report safe categorized codes internally, enforce rate limiting and observability, and never return tokens/keys/secrets to callers.
 
-### 7.2. Vì sao phải so sánh raw bytes?
+### 7.2. Why must raw bytes be compared?
 
 ~~~java
-// ĐÚNG: so sánh hai full tag sau khi tính HMAC phía server.
+// RIGHT: compare both full tags after server-side HMAC computation.
 boolean valid = MessageDigest.isEqual(expectedTag, suppliedTag);
 
-// SAI: chỉ so sánh N byte đầu do client tự chọn.
+// WRONG: compare only the first N bytes chosen by the client.
 // Arrays.equals(
 //     Arrays.copyOf(expectedTag, suppliedTag.length), suppliedTag
 // );
 ~~~
 
-So sánh byte giúp tránh sai khác do encoding text, padding hoặc cách chuẩn hóa; `MessageDigest.isEqual` được thiết kế để tránh một số vấn đề timing so với phép so sánh ngừng tại byte sai đầu tiên. Tuy nhiên, **đừng tuyên bố toàn bộ HTTP verifier có thời gian thực thi không đổi**: các bước parse, key lookup, format rejection, kiểm tra độ dài và truy cập nonce store vẫn có độ trễ khác nhau. Chặn tag ngắn và mọi algorithm downgrade là yêu cầu an toàn riêng.
+Byte comparison avoids discrepancies from text encoding, padding, or normalization; `MessageDigest.isEqual` is designed to avoid certain timing issues compared to stopping at the first mismatching byte. However, **never claim the entire HTTP verifier runs in constant time**: parsing, key lookup, format rejection, length validation, and nonce store access still have differing latencies. Blocking short tags and any algorithm downgrade remain separate security requirements.
 
-### 7.3. Giới hạn cố ý của mô phỏng
+### 7.3. Intentional limitations of the simulation
 
-- `SignedRequest` là dữ liệu test, không phải HTTP parser an toàn. Verifier production phải đọc **đúng một** `X-Signature`, kiểm soát duplicate header, framing, CR/LF và nội dung thực nhận tại trusted ingress.
-- `HttpRequest` chỉ minh họa cách gửi header và byte body; cần integration test để xác minh proxy/gateway không đổi raw URI, Content-Type, body hoặc signed headers.
-- `CLIENT_ID`/`KEY_ID` cố định trong ví dụ. Trong production, server chọn secret theo identity/key ID và kiểm tra trạng thái active, audience, thuật toán, key rotation; client không thể tự quyết định algorithm hoặc tag length.
-- `DemoNonceStore` là set trong một JVM, không có TTL. Nhiều verifier phải dùng shared atomic nonce store, TTL đủ dài và xử lý idempotency riêng.
-- Code dùng HMAC-SHA256 full 32-byte tag theo contract. **Không** coi Base64URL/hex hoặc HMAC tag length khác là hợp lệ vì chúng cũng có thể decode thành byte.
+- `SignedRequest` is test data, not a safe HTTP parser. A production verifier must read **exact single** `X-Signature`, control duplicate headers, framing, CR/LF, and actually received content at trusted ingress.
+- `HttpRequest` only illustrates header and body-byte transmission; integration tests are needed to confirm proxies/gateways do not alter raw URI, `Content-Type`, body, or signed headers.
+- `CLIENT_ID`/`KEY_ID` are hardcoded in the example. In production, the server picks the secret by identity/key ID and validates active status, audience, algorithm, and key rotation; the client cannot unilaterally decide algorithm or tag length.
+- `DemoNonceStore` is a single-JVM set with no TTL. Multiple verifiers must use a shared atomic nonce store with sufficient TTL and handle idempotency separately.
+- The code uses full 32-byte HMAC-SHA256 tags per contract. **Never** treat Base64URL/hex or other HMAC tag lengths as valid simply because they decode to bytes.
 
-## 8. Nếu hợp đồng dùng Base64url hoặc hex thì decode thế nào?
+## 8. How to decode if a contract uses Base64url or hex?
 
-Ví dụ ở trên **chỉ chấp nhận Base64 chuẩn có padding**. Một hợp đồng khác có thể chọn Base64url **không padding**:
+The example above **accepts only padded standard Base64**. Another contract might select **unpadded** Base64url:
 
 ~~~java
 import java.util.Base64;
 
 static byte[] decodeBase64UrlNoPadding32(String text) {
-    // HMAC-SHA256 full tag 32 bytes -> 43 ký tự Base64url không padding.
+    // Full 32-byte HMAC-SHA256 tag -> 43 unpadded Base64url characters.
     if (text == null || !text.matches("[A-Za-z0-9_-]{43}")) {
         return null;
     }
@@ -584,7 +584,7 @@ static byte[] decodeBase64UrlNoPadding32(String text) {
 }
 ~~~
 
-Hoặc một hợp đồng ký dùng **hex chữ thường**:
+Or a signing contract using **lowercase hex**:
 
 ~~~java
 import java.util.HexFormat;
@@ -602,113 +602,113 @@ static byte[] decodeLowerHex32(String text) {
 }
 ~~~
 
-**Quan trọng:** Chỉ áp dụng **một trong các hàm** theo signing contract đã được server xác định. Không viết hàm `decodeAnything()` thử lần lượt Base64, Base64url và hex trên một request. Nếu triển khai hỗ trợ nhiều API versions, việc chọn phiên bản phải được ràng buộc với identity/key/policy và signing transcript, tránh client tự hạ chuẩn ký.
+**Important:** Apply **only one of these functions** per the server-determined signing contract. Never write a `decodeAnything()` function that sequentially tries Base64, Base64url, and hex on a single request. If an implementation supports multiple API versions, version selection must be bound to identity/key/policy and the signing transcript, preventing clients from downgrading signing standards.
 
-## 9. Các lỗi phổ biến ở HTTP header, URL và proxy/gateway
+## 9. Common bugs in HTTP headers, URLs, and proxies/gateways
 
-### 9.1. Chữ ký trong header khác chữ ký nằm trong query
+### 9.1. Signatures in headers differ from signatures in queries
 
-Base64 chuẩn có `+`, `/`, `=`. Trong **HTTP header** thông thường, các ký tự này có thể được biểu diễn trực tiếp theo contract. Nhưng nếu đưa chữ ký vào **query string** hoặc `application/x-www-form-urlencoded`, dấu `+` có thể bị parser form hiểu thành **space**, `=` có thể tương tác với cách tách cặp name/value, và `/` chịu tác động khi được đưa vào một path segment chưa encode đúng.
+Standard Base64 contains `+`, `/`, `=`. Inside ordinary **HTTP headers**, these characters can be represented directly per contract. However, when placing a signature in a **query string** or `application/x-www-form-urlencoded`, `+` can be interpreted as a **space** by form parsers, `=` can interact with name/value splitting, and `/` is affected if placed in an unencoded path segment.
 
-Không chỉ di chuyển `X-Signature` sang query rồi dùng cùng quy tắc parse. Một signed URL phải có **wire contract riêng**: lựa chọn Base64url, percent-encoding, xử lý query duplicate, thứ tự query, phạm vi canonical và cơ chế tránh ký vòng vào chính chữ ký. Với API bài này, chữ ký nằm ở **một header duy nhất**, không nằm trong URL.
+Never simply move `X-Signature` into a query and reuse the same parsing rules. A signed URL must have a **dedicated wire contract**: selecting Base64url, percent-encoding, query duplicate handling, query ordering, canonical scope, and rules preventing circular self-signing. For this lesson's API, the signature resides in **a single header**, not in the URL.
 
-### 9.2. Proxy và HTTP/2 có thể tạo chênh lệch biểu diễn
+### 9.2. Proxies and HTTP/2 can introduce representation drift
 
-| Tình huống | Kết quả/rủi ro | Cách bảo vệ |
+| Situation | Impact / risk | Protection |
 | --- | --- | --- |
-| Proxy thay `+` thành space trong signature | Base64 strict từ chối | Không dùng form decoding cho header; giữ nguyên value đã ký. |
-| Gateway trim SP/HTAB quanh signature | Thừa/thiếu ký tự ở wire có thể bị che | Chốt kiểm tra header tại trust boundary; **reject** ngoài contract thay vì tự trim. |
-| Có hai `X-Signature` khác case | Gateway lấy cái đầu, backend lấy cái cuối | Reject duplicate trước khi gộp. |
-| Proxy gộp `X-Signature: a` và `X-Signature: b` thành `a,b` | Chuỗi mới không đúng signature; parser differential | Reject security header đa trị. |
-| HTTP/2 tên header lowercase | `x-signature` trên wire HTTP/2 | Header name HTTP case-insensitive; điều đó không cho phép đổi **value**. |
-| Gateway thêm newline trong giá trị | Header injection hoặc decode mơ hồ | Reject CR/LF/obs-fold ở ingress; không dùng MIME decoder. |
-| Proxy sửa body nhưng giữ signature | Decode signature vẫn PASS, HMAC phải FAIL | Recompute body digest và canonical từ byte thực nhận. |
-| Proxy sửa raw path/query | Decode vẫn PASS, canonical HMAC phải FAIL | Verify tại trust boundary giữ đúng raw target. |
-| Client gửi `X-Verified: true` | Backend có thể bypass HMAC nếu tin header | Xóa header ngoài boundary; xác thực gateway→backend. |
-| Proxy phát lại nguyên request | Decode và HMAC đều vẫn PASS | Timestamp/nonce store chống replay. |
+| Proxy turns `+` into space in signature | Strict Base64 rejects | Never apply form decoding to headers; preserve signed value. |
+| Gateway trims SP/HTAB around signature | Missing/extra wire chars may be masked | Enforce header check at trust boundary; **reject** out-of-contract input instead of auto-trimming. |
+| Two `X-Signature` with different casing | Gateway takes first, backend takes last | Reject duplicates before coalescing. |
+| Proxy merges `X-Signature: a` and `X-Signature: b` into `a,b` | New string invalidates signature; parser differential | Reject multi-valued security headers. |
+| HTTP/2 lowercase header names | `x-signature` on HTTP/2 wire | HTTP header names are case-insensitive; that does not allow changing the **value**. |
+| Gateway adds newlines inside value | Header injection or ambiguous decoding | Reject CR/LF/obs-fold at ingress; never use MIME decoder. |
+| Proxy modifies body while keeping signature | Signature decode still PASSES, HMAC must FAIL | Recompute body digest and canonical bytes from received bytes. |
+| Proxy modifies raw path/query | Decode still PASSES, canonical HMAC must FAIL | Verify at trust boundary preserving exact raw target. |
+| Client sends `X-Verified: true` | Backend may bypass HMAC if trusting header | Strip external headers at boundary; authenticate gateway→backend. |
+| Proxy replays identical request | Decode and HMAC both still PASS | Timestamp/nonce store blocks replay. |
 
-**Decode đúng không cứu một hợp đồng canonical sai.** Nếu verifier tính HMAC trên URI sau proxy rewrite nhưng backend route theo URI ban đầu, vẫn có nguy cơ sai đối tượng được xác minh. Cần kiểm thử qua các hop, đồng bộ điểm lấy method/raw path/query/header/body và chặn đường truy cập trực tiếp backend bỏ qua verifier.
+**Valid decoding cannot rescue a broken canonical contract.** If the verifier computes HMAC over a post-rewrite URI while the backend routes on the original URI, you still risk verifying the wrong target. Test across hops, align extraction points for method/raw path/query/headers/body, and block direct backend paths that bypass the verifier.
 
-### 9.3. Không log chữ ký thô
+### 9.3. Never log raw signatures
 
-Chữ ký HMAC là dữ liệu xác thực của request trong một cửa sổ nhất định, nên không tự in vào log hoặc error response. Log có thể ghi **contract version, encoding expected, mã lỗi (invalid-format, invalid-length, signature-mismatch), request ID** và thời gian, nhưng tránh ghi shared secret, toàn bộ canonical chứa dữ liệu nhạy cảm, request body hoặc chữ ký có thể bị phát lại.
+An HMAC signature is request-authenticating material valid within a time window, so never print it in logs or error responses. Logs may record **contract version, expected encoding, error code (invalid-format, invalid-length, signature-mismatch), request ID**, and timestamp, while avoiding shared secrets, full canonical inputs containing sensitive data, request bodies, or replayable signatures.
 
-## 10. Decode, replay, key rotation và authorization
+## 10. Decoding, replay, key rotation, and authorization
 
-### 10.1. Timestamp và nonce nằm trong canonical, không chỉ ở header rời
+### 10.1. Timestamp and nonce reside in canonical input, not merely loose headers
 
-Một request dùng signature đã decode hợp lệ **vẫn có thể là replay**. Sau khi HMAC hợp lệ:
+A request with a validly decoded signature **can still be a replay**. After HMAC passes:
 
-1. Server kiểm tra timestamp theo clock của server, với cửa sổ policy rõ ràng (ví dụ quá khứ 300 giây, tương lai 60 giây).
-2. Dùng nonce đã ký, ví dụ 16 byte ngẫu nhiên từ `SecureRandom` biểu diễn 32 ký tự hex chữ thường.
-3. Claim nonce **nguyên tử** bằng shared store giữa các replica, chỉ sau khi HMAC hợp lệ; reject nonce đã dùng.
-4. TTL nonce phải giữ tới khi request không còn được phép bởi cửa sổ timestamp cộng biên độ vận hành, không chỉ giữ một vài giây.
+1. Server validates timestamp against the server clock using an explicit policy window (e.g., 300 seconds past, 60 seconds future).
+2. Use a signed nonce, e.g., 16 random bytes from `SecureRandom` encoded as 32 lowercase hex characters.
+3. Claim the nonce **atomically** in a shared store across replicas, only after HMAC passes; reject already-used nonces.
+4. Nonce TTL must last until the request is no longer permitted by the timestamp window plus an operational margin, not just a few seconds.
 
-Nếu client retry request kinh doanh bằng **timestamp và nonce mới**, chữ ký mới vẫn decode và verify hợp lệ. Với thanh toán hoặc hành động có tác dụng phụ, cần **idempotency key được ký** và kiểm tra trạng thái nghiệp vụ để ngăn thực hiện trùng.
+If a client retries a business request with a **fresh timestamp and nonce**, the new signature still decodes and verifies cleanly. For payments or side-effecting operations, a **signed idempotency key** and business-state checks are required to prevent duplicate execution.
 
 ### 10.2. Key rotation
 
-Signer đưa `x-client-id` và `x-key-id` vào canonical để server chọn đúng shared secret và policy phiên bản key. Server kiểm tra key active, revoked, audience, algorithm và thời hạn, có thể cho phép key cũ trong khoảng overlap được cấu hình. Không dùng chữ ký sai để tự động thử hàng loạt key cũ, thuật toán khác hoặc decoder khác. **Đổi encoding phải nằm trong kế hoạch version/contract**, không để client tự bật “compatibility mode”.
+The signer puts `x-client-id` and `x-key-id` in the canonical request so the server picks the right shared secret and key-version policy. The server checks active, revoked, audience, algorithm, and validity dates, optionally allowing an old key during a configured overlap window. Never use a failing signature to blindly try multiple old keys, algorithms, or decoders. **Encoding changes must be planned via version/contract**, never by letting clients toggle a "compatibility mode."
 
-Một key đã bị thu hồi phải bị từ chối dù signature có đúng format Base64, HMAC có thể được tính đúng với secret cũ, và timestamp còn trong cửa sổ.
+A revoked key must be rejected even if the signature has valid Base64 format, HMAC mathematically matches the old secret, and the timestamp is within window.
 
-### 10.3. Authentication không cấp quyền
+### 10.3. Authentication does not grant authorization
 
-Signature decode đúng + HMAC đúng xác nhận **tính toàn vẹn các thành phần đã ký** và khả năng sử dụng secret tương ứng. Nó **không** cho phép client sửa mọi đơn hàng, chuyển tiền vượt hạn mức hoặc truy cập tenant khác. Backend phải kiểm tra **authorization** dựa trên identity đáng tin, action, tenant và resource đã được canonical ràng buộc.
+Valid signature decoding + valid HMAC proves the **integrity of signed components** and possession of the corresponding secret. It **does not** allow the client to modify any order, transfer beyond limits, or access another tenant. The backend must enforce **authorization** based on the trusted identity, action, tenant, and canonically bound resource.
 
-## 11. Ma trận kiểm thử decode signature
+## 11. Decode signature test matrix
 
-Với hợp đồng **Base64 chuẩn padded, HMAC-SHA256 full 32 byte**, tạo một signer và verifier test. Mỗi ca độc lập dùng nonce mới hoặc fresh store; riêng ca replay cố ý giữ cùng nonce.
+With a **padded standard Base64, full 32-byte HMAC-SHA256** contract, build a test signer and verifier. Each independent test uses a fresh nonce or fresh store; only the replay test intentionally keeps the same nonce.
 
-| Ca kiểm thử | Input/thao tác | Kết quả mong đợi |
+| Test case | Input/action | Expected result |
 | --- | --- | --- |
-| Happy path | Header có đúng 44 ký tự Base64 chuẩn, HMAC hợp lệ | Decode 32 byte, HMAC PASS; tiếp tục replay/authorization. |
-| Test vector RFC 4231 | Key 20 byte `0x0b`, message `Hi There` | Tag HMAC-SHA256 có hex `b0344c61...2e32cff7`. |
-| Không có X-Signature | Header thiếu | Reject, không tạo tag giả hay bỏ verify. |
-| Header rỗng | `X-Signature:` | Reject format/length. |
-| Mất padding | 43 ký tự Base64 chuẩn | Reject **dù decoder khoan dung có thể decode**. |
-| Thừa padding | 44 ký tự + `=` | Reject. |
-| Padding sai chỗ | Dấu `=` giữa chuỗi | Reject. |
-| Base64url không padding | 43 ký tự với alphabet URL-safe | Reject theo contract dùng Base64 chuẩn padded. |
-| Hex tag | 64 ký tự hex chữ thường | Reject vì sai encoding dù có thể decode thành 32 byte. |
-| Tag cắt ngắn | Base64 của 8/16 byte prefix | Reject length; không so sánh prefix. |
-| Tag dài bất thường | Base64 của 33 hoặc 64 byte | Reject length. |
-| Ký tự ngoài alphabet | SP, tab, CR/LF, `,`, `:`, dấu `-`/`_` | Reject strict, không trim hoặc dùng MIME decoder. |
-| Chữ ký chứa non-ASCII | Ký tự Unicode/UTF-8 trong header value | Reject vì alphabet không hợp lệ. |
-| Noncanonical pad bits | Chuỗi decode ra cùng bytes nhưng encode lại không khớp | Reject canonical round-trip. |
-| Đổi một ký tự trong tag | Base64 vẫn đúng form, decoded bytes khác | Decode PASS, **HMAC FAIL**. |
-| Header trùng | Hai `X-Signature` khác case | Reject tại ingress trước khi gộp. |
-| Body bị sửa | Giữ tag, đổi JSON amount | Body digest/HMAC FAIL. |
-| URI/method bị sửa | Đổi `POST`/path/query | HMAC hoặc route policy FAIL. |
-| Proxy rewrite | Proxy trim/chèn whitespace hoặc đổi nội dung | Không chấp nhận input biến đổi sai contract. |
-| Replay | Gửi lại request với cùng timestamp, nonce, tag | Decode/HMAC vẫn đúng; nonce store reject lần sau. |
-| Key rotation | Key active/overlap/revoked | Chỉ key còn được policy chấp nhận mới dùng verify. |
-| Client không có quyền | Signature HMAC hợp lệ trên tài nguyên tenant khác | Authentication PASS, **authorization DENY**. |
+| Happy path | Header has exact 44 standard Base64 chars, valid HMAC | Decodes 32 bytes, HMAC PASSES; proceed to replay/authorization. |
+| RFC 4231 test vector | 20-byte `0x0b` key, message `Hi There` | HMAC-SHA256 tag hex equals `b0344c61...2e32cff7`. |
+| Missing `X-Signature` | Header absent | Reject; never fabricate a tag or skip verification. |
+| Empty header | `X-Signature:` | Reject format/length. |
+| Missing padding | 43 standard Base64 chars | Reject **even if a permissive decoder could decode**. |
+| Extra padding | 44 chars + `=` | Reject. |
+| Misplaced padding | `=` in the middle of the string | Reject. |
+| Unpadded Base64url | 43 chars in URL-safe alphabet | Reject per padded standard Base64 contract. |
+| Hex tag | 64 lowercase hex chars | Reject wrong encoding even though decodable to 32 bytes. |
+| Truncated tag | Base64 of 8/16-byte prefix | Reject length; never compare prefixes. |
+| Abnormal tag length | Base64 of 33 or 64 bytes | Reject length. |
+| Non-alphabet chars | SP, tab, CR/LF, `,`, `:`, `-`/`_` | Reject strictly; never trim or use MIME decoder. |
+| Non-ASCII signature | Unicode/UTF-8 character in header value | Reject due to invalid alphabet. |
+| Noncanonical pad bits | Decodes to same bytes yet re-encodes differently | Reject canonical round-trip. |
+| Mutate one tag character | Base64 still well-formed, decoded bytes differ | Decode PASSES, **HMAC FAILS**. |
+| Duplicate headers | Two `X-Signature` with different casing | Reject at ingress before coalescing. |
+| Modified body | Keep tag, change JSON amount | Body digest/HMAC FAILS. |
+| Modified URI/method | Change `POST`/path/query | HMAC or route policy FAILS. |
+| Proxy rewrite | Proxy trims/inserts whitespace or alters content | Reject inputs mutated outside contract. |
+| Replay | Resend request with same timestamp, nonce, tag | Decode/HMAC still pass; nonce store rejects repeat. |
+| Key rotation | Active/overlap/revoked keys | Verify only with keys permitted by policy. |
+| Unauthorized client | Valid HMAC signature on another tenant's resource | Authentication PASSES, **authorization DENIES**. |
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-1. `Base64.getDecoder().decode(signature)` chạy thành công đã chứng minh client biết shared secret chưa? Vì sao?
-2. Tại sao HMAC-SHA256 full 32 byte được mã hóa thành 44 ký tự Base64 chuẩn padded nhưng chỉ 43 ký tự Base64url không padding?
-3. Base64url và Base64 chuẩn có nhất thiết khác ký tự trong **mọi** chữ ký không? Verifier nên chọn decoder theo điều gì?
-4. Vì sao cần kiểm tra **round-trip canonical** thay vì chấp nhận tất cả chuỗi được decoder chuyển thành 32 byte?
-5. Có thể bảo vệ chống forgery bằng cách so sánh 16 byte đầu của tag khi client gửi signature ngắn không? Điều kiện chính sách nào đang bị phá vỡ?
-6. Nếu signature decode đúng và HMAC khớp nhưng proxy phát lại nguyên request, server cần cơ chế gì?
-7. Vì sao secret rotation và authorization vẫn cần kiểm tra riêng, dù tag và wire encoding đều hợp lệ?
+1. Does `Base64.getDecoder().decode(signature)` succeeding prove the client knows the shared secret? Why or why not?
+2. Why is a full 32-byte HMAC-SHA256 encoded as 44 padded standard Base64 characters yet only 43 unpadded Base64url characters?
+3. Do Base64url and standard Base64 necessarily differ in characters for **every** signature? What should the verifier use to select the decoder?
+4. Why is a **canonical round-trip** check needed instead of accepting every string a decoder converts to 32 bytes?
+5. Can forgery still be prevented by comparing the first 16 bytes of a tag when the client sends a short signature? Which policy condition is being broken?
+6. If a signature decodes validly and HMAC matches, yet a proxy replays the exact request, what mechanism does the server need?
+7. Why do secret rotation and authorization still require separate checks even when tag and wire encoding are valid?
 
-## 12. Checklist triển khai
+## 12. Implementation checklist
 
-- [ ] Chốt **một encoding** cho mỗi signing contract: Base64 chuẩn có padding, Base64url có/không padding hoặc hex; không đoán từ chuỗi.
-- [ ] Chốt **thuật toán và full/truncated tag length** từ server policy, không để client chọn độ dài so sánh.
-- [ ] Chỉ nhận **một** `X-Signature` từ trusted parser; reject duplicate case-insensitive, CR/LF và giá trị bị gộp mơ hồ.
-- [ ] Có giới hạn độ dài encoded text **trước decode**, kiểm tra alphabet/ASCII/padding chính xác.
-- [ ] Decode bằng đúng thư viện/variant, kiểm tra **số byte tag**, encode lại và so sánh text để xác nhận dạng canonical.
-- [ ] Không `trim()`, bỏ whitespace hay dùng MIME decoder để lách qua header sai contract.
-- [ ] Tự dựng canonical từ **method, raw URI, signed headers, body bytes/hash** thực nhận; đồng nhất newline LF, UTF-8 và thứ tự field.
-- [ ] Chọn secret đúng identity + key ID, kiểm tra key active/rotation, algorithm, audience và scope.
-- [ ] Tính HMAC-SHA256 trên canonical bytes và so sánh **full decoded tag** bằng `MessageDigest.isEqual`; không so sánh prefix hoặc thay thế HMAC bằng SHA-256 không khóa.
-- [ ] Timestamp và nonce được ký; dùng nonce store nguyên tử có TTL, idempotency cho nghiệp vụ có side effect.
-- [ ] Kiểm thử qua proxy/gateway, HTTP/1.1 ↔ HTTP/2, duplicate header, Base64 form vs URL-safe và path/query rewrite.
-- [ ] HMAC hợp lệ phải đi tiếp **authorization theo tenant/action/resource**, không tự động cho phép thực thi nghiệp vụ.
-- [ ] Không log secret, body nhạy cảm hoặc raw signature; trả mã lỗi xác thực nhất quán và giới hạn tần suất.
+- [ ] Lock down **one encoding** per signing contract: padded standard Base64, padded/unpadded Base64url, or hex; never guess from the string.
+- [ ] Lock down **algorithm and full/truncated tag length** from server policy; never let the client pick comparison length.
+- [ ] Accept **a single** `X-Signature` from a trusted parser; reject case-insensitive duplicates, CR/LF, and ambiguously merged values.
+- [ ] Enforce encoded text length limits **before decoding**, checking exact alphabet/ASCII/padding.
+- [ ] Decode with the exact library/variant, check **tag byte count**, re-encode, and compare text to confirm canonical form.
+- [ ] Never `trim()`, strip whitespace, or use MIME decoder to sneak past out-of-contract headers.
+- [ ] Rebuild canonical input from actually received **method, raw URI, signed headers, body bytes/hash**; standardize LF newlines, UTF-8, and field order.
+- [ ] Select secret by exact identity + key ID; validate active/rotation state, algorithm, audience, and scope.
+- [ ] Compute HMAC-SHA256 over canonical bytes and compare the **full decoded tag** via `MessageDigest.isEqual`; never compare prefixes or replace HMAC with unkeyed SHA-256.
+- [ ] Sign timestamp and nonce; use an atomic nonce store with TTL, plus idempotency for side-effecting operations.
+- [ ] Test across proxies/gateways, HTTP/1.1 ↔ HTTP/2, duplicate headers, Base64 form vs. URL-safe, and path/query rewrites.
+- [ ] Valid HMAC must proceed to **tenant/action/resource authorization**, never automatically allowing business execution.
+- [ ] Never log secrets, sensitive bodies, or raw signatures; return consistent auth error codes and enforce rate limits.
 
-**Ghi nhớ:** **Decode signature chỉ là biến chuỗi chữ ký thành tag bytes đúng hợp đồng**, không phải bước xác thực thành công. Một verifier HMAC an toàn phải từ chối encoding mơ hồ, kiểm tra full tag length và canonical representation, tự tính HMAC trên request đã nhận rồi so sánh byte. Chống replay, key rotation, kiểm thử proxy/gateway và phân quyền vẫn cần được thực thi **sau và bên cạnh** bước giải mã chữ ký.
+**Key takeaway:** **Decoding a signature merely turns a signature string into tag bytes per contract**, not a successful authentication step. A secure HMAC verifier must reject ambiguous encodings, enforce full tag length and canonical representation, independently compute HMAC over the received request, and compare bytes. Anti-replay, key rotation, proxy/gateway testing, and authorization still must run **after and alongside** signature decoding.

@@ -1,78 +1,78 @@
-# Xây dựng API hồ sơ người dùng
+# Building a User Profile API
 
-Một ứng dụng thương mại điện tử cần API để người dùng xem và cập nhật hồ sơ, quản lý địa chỉ giao hàng, tải bản sao dữ liệu và yêu cầu xóa tài khoản. Phiên bản đầu chỉ có endpoint GET /users/{id} trả toàn bộ bản ghi trong cơ sở dữ liệu. Ứng dụng gửi userId trong request body, nhân viên hỗ trợ có thể truyền ID bất kỳ và một số trường nội bộ như ghi chú chống gian lận vô tình xuất hiện trong response. API hoạt động, nhưng thiết kế đó có thể làm lộ dữ liệu của người khác và xử lý vượt quá mục đích cần thiết.
+An e-commerce application needs an API for users to view and update their profiles, manage shipping addresses, download a copy of their data, and request account deletion. The initial version had only a `GET /users/{id}` endpoint returning the entire database record. The app sent `userId` in the request body, support staff could pass any ID, and internal fields like anti-fraud notes accidentally appeared in responses. The API worked, but that design could expose other people's data and process data beyond necessary purposes.
 
-Bài thực hành hướng dẫn xây dựng API hồ sơ người dùng theo **Privacy by Design**. Trọng tâm là biến yêu cầu quyền riêng tư thành hợp đồng API, kiểm tra quyền ở cấp đối tượng và trường dữ liệu, minh bạch về mục đích, quản lý lựa chọn, hỗ trợ quyền của chủ thể dữ liệu, giới hạn lưu giữ và tạo bằng chứng vận hành. API chỉ là một phần của hệ thống xử lý; giao diện, backend, log, cache, queue và bên xử lý đều phải tuân theo cùng chính sách.
+This exercise guides building a user profile API using **Privacy by Design**. The focus is on turning privacy requirements into API contracts, enforcing object- and field-level authorization, ensuring purpose transparency, managing preferences, supporting data subject rights, limiting retention, and producing operational evidence. The API is only part of the processing system; the UI, backend, logs, caches, queues, and processors must all follow the same policy.
 
-Trong chương **Thực hành theo tình huống** của học phần **Bảo vệ dữ liệu và quyền riêng tư**, tình huống sử dụng hồ sơ người dùng để luyện tập các nguyên tắc bảo vệ quyền riêng tư trong toàn bộ vòng đời dữ liệu cá nhân: xác định mục đích, giảm thu thập, thông báo minh bạch, quản lý chia sẻ, lưu giữ, xóa và đánh giá tác động. Các endpoint, schema và mã trạng thái trong bài là **thiết kế minh họa**, cần điều chỉnh theo kiến trúc và quy định áp dụng của tổ chức.
+In the **Scenario Exercises** chapter of the **Data Protection and Privacy** module, this scenario uses a user profile to practice privacy protection principles across the personal data lifecycle: purpose specification, collection minimization, transparent notice, sharing management, retention, deletion, and impact assessment. Endpoints, schemas, and status codes in this lesson are **illustrative designs** and must be adapted to the organization's architecture and applicable regulations.
 
-Sau khi hoàn thành, người học có thể:
+Upon completion, learners will be able to:
 
-1. Chuyển yêu cầu nghiệp vụ và quyền riêng tư thành yêu cầu chức năng, dữ liệu và bảo mật.
-2. Thiết kế endpoint, request/response schema và luồng xác thực/phân quyền.
-3. Giới hạn trường dữ liệu theo mục đích, vai trò và quyền trên từng đối tượng.
-4. Thiết kế API cho truy cập, cập nhật, xuất dữ liệu và yêu cầu xóa theo workflow có kiểm soát.
-5. Kiểm thử các trường hợp lộ dữ liệu, truy cập chéo, dùng sai mục đích, log dư thừa và xóa không đầy đủ.
+1. Translate business and privacy requirements into functional, data, and security requirements.
+2. Design endpoints, request/response schemas, and authentication/authorization flows.
+3. Restrict data fields by purpose, role, and per-object permissions.
+4. Design APIs for access, update, data export, and deletion requests under controlled workflows.
+5. Test for data exposure, cross-tenant/cross-user access, purpose misuse, excessive logging, and incomplete deletion.
 
-## 1. Xác định yêu cầu trước khi thiết kế endpoint
+## 1. Define Requirements Before Designing Endpoints
 
-Không bắt đầu bằng câu hỏi “cần bao nhiêu API?”. Hãy xác định **ai sử dụng dữ liệu nào, để làm gì, trong hoàn cảnh nào và bằng chứng gì chứng minh quyền truy cập**.
+Do not start with "how many APIs do we need?" Define **who uses which data, for what purpose, under what conditions, and what evidence proves access authorization**.
 
-### Yêu cầu nghiệp vụ
+### Business Requirements
 
-- Người dùng đã xác thực có thể xem thông tin hồ sơ cơ bản của chính mình.
-- Người dùng có thể sửa trường được phép, ví dụ tên hiển thị, ngôn ngữ và múi giờ.
-- Người dùng có thể quản lý địa chỉ giao hàng qua chức năng riêng.
-- Người dùng có thể xem và thay đổi lựa chọn liên lạc/tiếp thị khi áp dụng.
-- Người dùng có thể gửi yêu cầu truy cập hoặc xóa dữ liệu và theo dõi trạng thái.
-- Nhân viên hỗ trợ được truy cập phạm vi cần thiết khi có nhiệm vụ hợp lệ, với kiểm soát và ghi nhận.
-- Dịch vụ nội bộ chỉ nhận các trường cần cho tác vụ; không lấy toàn bộ hồ sơ vì thuận tiện.
+- Authenticated users can view their own basic profile information.
+- Users can edit permitted fields, such as display name, language, and time zone.
+- Users can manage shipping addresses via a dedicated function.
+- Users can view and change communication/marketing preferences where applicable.
+- Users can submit data access or deletion requests and track their status.
+- Support staff can access the necessary scope when assigned a valid task, with controls and logging.
+- Internal services receive only the fields required for their task; do not fetch the entire profile out of convenience.
 
-### Yêu cầu quyền riêng tư
+### Privacy Requirements
 
-| Chủ đề | Yêu cầu cần thiết kế |
+| Topic | Design Requirement |
 |---|---|
-| Mục đích | Mỗi hoạt động đọc, sửa, chia sẻ hoặc xuất dữ liệu có mục đích cụ thể và owner. |
-| Giảm thiểu | Chỉ trả trường cần thiết; không đưa dữ liệu nội bộ vào response người dùng. |
-| Điều kiện xử lý | Xác định căn cứ/điều kiện theo luật áp dụng; không mặc định mọi thao tác dựa vào consent. |
-| Minh bạch | Người dùng được giải thích dữ liệu, mục đích và lựa chọn ở đúng thời điểm. |
-| Quyền chủ thể | Có quy trình tiếp nhận, xác minh, xử lý và phản hồi yêu cầu theo quy định. |
-| Chia sẻ | Kiểm soát consumer, nhà cung cấp, trường dữ liệu và mục đích nhận. |
-| Lưu giữ/xóa | Có thời hạn và ngoại lệ hợp lệ; truy vết bản sao downstream. |
-| Trách nhiệm giải trình | Có phiên bản policy, người phê duyệt, bằng chứng truy cập và lịch sử thay đổi. |
+| Purpose | Every read, edit, share, or export activity has a specific purpose and owner. |
+| Minimization | Return only necessary fields; do not include internal data in user responses. |
+| Processing conditions | Identify bases/conditions under applicable law; do not default every operation to consent. |
+| Transparency | Users receive explanations of data, purposes, and choices at the appropriate time. |
+| Subject rights | Provide workflows to intake, verify, process, and respond to requests per regulations. |
+| Sharing | Control consumers, vendors, data fields, and receiving purposes. |
+| Retention/deletion | Define retention limits and valid exceptions; trace downstream copies. |
+| Accountability | Maintain policy versions, approvers, access evidence, and change history. |
 
-### Yêu cầu an ninh hỗ trợ quyền riêng tư
+### Privacy-Supporting Security Requirements
 
-- Xác thực bằng cơ chế phù hợp; không tin userId do client tự khai.
-- Phân quyền ở cấp đối tượng và cấp trường; scope rộng không đủ để đọc mọi hồ sơ.
-- Giới hạn tốc độ, chống dò ID và kiểm soát truy cập hàng loạt.
-- Bảo vệ dữ liệu trong truyền tải, lưu trữ và bản sao.
-- Không ghi toàn bộ request/response có dữ liệu cá nhân vào log mặc định.
-- Phản hồi lỗi không tiết lộ hồ sơ hoặc xác nhận sự tồn tại của tài khoản cho người không có quyền.
-- Thao tác nhạy cảm cần xác minh bổ sung hoặc workflow riêng.
+- Authenticate via appropriate mechanisms; do not trust client-supplied `userId`.
+- Enforce object-level and field-level authorization; broad scopes are insufficient to read any profile.
+- Apply rate limiting, ID enumeration prevention, and bulk-access controls.
+- Protect data in transit, at rest, and in replicas.
+- Do not log full requests/responses containing personal data by default.
+- Error responses must not disclose profile details or confirm account existence to unauthorized callers.
+- Sensitive operations require step-up verification or separate workflows.
 
-## 2. Lập bản đồ dữ liệu và phân loại trường hồ sơ
+## 2. Data Mapping and Profile Field Classification
 
-Hồ sơ người dùng thường có nhiều loại thông tin với mục đích và mức độ nhạy cảm khác nhau. Không nên trả tất cả chúng trong một endpoint.
+User profiles typically hold multiple types of information with different purposes and sensitivity levels. They should not all be returned in a single endpoint.
 
-| Nhóm trường | Ví dụ | Mục đích điển hình | Hướng thiết kế |
+| Field Group | Examples | Typical Purpose | Design Direction |
 |---|---|---|---|
-| Định danh tài khoản | userId, trạng thái tài khoản | Liên kết hồ sơ với tài khoản | ID nội bộ; không dùng làm bí mật xác thực. |
-| Thông tin hiển thị | Tên hiển thị, ảnh đại diện | Hiển thị trong ứng dụng | Chỉ trả khi màn hình cần; kiểm soát chia sẻ công khai. |
-| Liên hệ | Email, số điện thoại | Liên lạc và bảo vệ tài khoản | Mask khi không cần hiển thị đầy đủ; có quy trình xác minh thay đổi. |
-| Địa chỉ | Địa chỉ giao hàng | Thực hiện đơn hàng | API riêng; chỉ consumer cần giao hàng nhận. |
-| Tùy chọn | Ngôn ngữ, múi giờ, kênh liên lạc | Cung cấp chức năng phù hợp | Tách tùy chọn dịch vụ với lựa chọn tiếp thị. |
-| Giao dịch | Lịch sử đơn hàng, hóa đơn | Lịch sử và nghĩa vụ nghiệp vụ | Tách khỏi hồ sơ cơ bản; retention riêng. |
-| Dữ liệu nội bộ | Ghi chú hỗ trợ, nhãn chống gian lận | Hỗ trợ và bảo vệ hệ thống | Không đưa vào API hồ sơ thông thường. |
-| Dữ liệu kỹ thuật | IP, session ID, push token | Vận hành và bảo mật | Lưu ở hệ thống phù hợp, giới hạn truy cập/thời hạn. |
+| Account identifiers | userId, account status | Link profile to account | Internal ID; never use as an authentication secret. |
+| Display information | Display name, avatar | In-app display | Return only when the screen needs it; control public sharing. |
+| Contact | Email, phone number | Communication and account protection | Mask when full display is unnecessary; use a verified change flow. |
+| Address | Shipping address | Order fulfillment | Separate API; only consumers needing delivery receive it. |
+| Preferences | Language, time zone, communication channels | Deliver appropriate functionality | Separate service preferences from marketing choices. |
+| Transactions | Order history, invoices | History and business obligations | Separate from basic profile; dedicated retention. |
+| Internal data | Support notes, anti-fraud labels | Support and system protection | Exclude from standard profile APIs. |
+| Technical data | IP, session ID, push token | Operations and security | Store in appropriate systems with restricted access/retention. |
 
-Một trường có thể phục vụ nhiều mục đích. Email có thể dùng để đăng nhập, gửi biên nhận và tiếp thị. Những hoạt động này cần được quản lý riêng để kiểm tra điều kiện xử lý, lựa chọn, bên nhận và retention. Không gắn một nhãn chung như “customer management” cho tất cả.
+One field may serve multiple purposes. Email can be used for login, receipts, and marketing. These activities must be managed separately to verify processing conditions, choices, recipients, and retention. Do not apply a generic label like "customer management" to all of them.
 
-### Sơ đồ luồng dữ liệu
+### Data Flow Diagram
 
 ```mermaid
 flowchart LR
-    U[Người dùng] --> A[Ứng dụng]
+    U[User] --> A[Application]
     A --> G[API Gateway]
     G --> P[Authentication / Policy]
     P --> S[Profile Service]
@@ -81,47 +81,47 @@ flowchart LR
     S --> Q[Rights Request Service]
     S --> L[Audit Metadata]
     S --> V[Vendor / Downstream]
-    Q --> X[Workflow xóa / xuất dữ liệu]
+    Q --> X[Deletion / Export Workflow]
     X --> D
     X --> V
 ```
 
-Sơ đồ là mức tổng quan. Khi triển khai, cần lập data lineage cho cache, queue, search index, data warehouse, bản xuất và bên xử lý phụ. Nếu không biết dữ liệu đã đi đâu, API khó thực hiện đầy đủ yêu cầu quyền hoặc xóa.
+This diagram is high-level. During implementation, build data lineage for caches, queues, search indexes, data warehouses, exports, and subprocessors. Without knowing where data flows, the API cannot reliably fulfill rights or deletion requests.
 
-## 3. Thiết kế API theo tài nguyên và mục đích
+## 3. Resource- and Purpose-Driven API Design
 
-Nên tách tài nguyên theo chức năng và nhóm dữ liệu thay vì dùng một endpoint trả mọi thứ. Ví dụ:
+Split resources by function and data category rather than using one endpoint to return everything. Examples:
 
-| Method và path | Mục đích | Quyền kiểm tra |
+| Method and Path | Purpose | Permission Checks |
 |---|---|---|
-| GET /v1/me/profile | Xem hồ sơ cơ bản của tài khoản hiện tại | Phiên hợp lệ; subject gắn với principal. |
-| PATCH /v1/me/profile | Cập nhật trường hồ sơ được phép | Chủ tài khoản; field allowlist; validation. |
-| GET /v1/me/contact | Xem thông tin liên hệ | Chủ tài khoản; có thể mask theo ngữ cảnh. |
-| POST /v1/me/contact-change-requests | Đề nghị thay email/số điện thoại | Xác minh bổ sung; không thay trước khi quy trình hoàn tất. |
-| GET /v1/me/preferences | Xem tùy chọn liên lạc | Chủ tài khoản; tách dịch vụ/marketing. |
-| PATCH /v1/me/preferences | Cập nhật lựa chọn hợp lệ | Kiểm tra mục đích, trạng thái và hiệu lực. |
-| GET /v1/me/addresses | Xem địa chỉ của mình | Chủ tài khoản; chỉ trường cần cho chức năng. |
-| POST /v1/me/privacy-requests | Gửi yêu cầu quyền dữ liệu | Xác thực, loại yêu cầu, chống gửi trùng. |
-| GET /v1/me/privacy-requests/{requestId} | Theo dõi yêu cầu của mình | Kiểm tra quyền trên đúng request. |
-| GET /v1/me/data-export-jobs/{jobId} | Theo dõi tác vụ xuất dữ liệu | Chủ yêu cầu; link tải có hạn và kiểm soát. |
+| `GET /v1/me/profile` | View current account's basic profile | Valid session; subject bound to principal. |
+| `PATCH /v1/me/profile` | Update permitted profile fields | Account owner; field allowlist; validation. |
+| `GET /v1/me/contact` | View contact information | Account owner; mask based on context. |
+| `POST /v1/me/contact-change-requests` | Request email/phone change | Step-up verification; do not apply until workflow completes. |
+| `GET /v1/me/preferences` | View communication preferences | Account owner; separate service/marketing. |
+| `PATCH /v1/me/preferences` | Update valid choices | Verify purpose, state, and validity. |
+| `GET /v1/me/addresses` | View own addresses | Account owner; only fields needed for the function. |
+| `POST /v1/me/privacy-requests` | Submit data rights request | Authentication, request type, duplicate prevention. |
+| `GET /v1/me/privacy-requests/{requestId}` | Track own request | Verify ownership on the exact request. |
+| `GET /v1/me/data-export-jobs/{jobId}` | Track data export job | Requester; expiring and controlled download link. |
 
-### Vì sao dùng /me?
+### Why Use `/me`?
 
-Backend diễn giải /me từ identity đã xác thực, ví dụ claim sub trong access token, rồi ánh xạ tới tài khoản hiện hành. Client không được chọn người khác bằng cách truyền userId tùy ý. Cách này giảm lỗi dùng ID sai, nhưng **không thay thế phân quyền** ở tài nguyên con hay dịch vụ downstream.
+The backend resolves `/me` from the authenticated identity, such as the `sub` claim in an access token, mapping it to the current account. Clients cannot select another person by passing an arbitrary `userId`. This reduces incorrect ID usage errors, but **does not replace authorization** on child resources or downstream services.
 
-Với API quản trị/hỗ trợ dùng đường dẫn /users/{userId}, phải kiểm tra vai trò, mục đích hỗ trợ, quan hệ được phép với đối tượng, phạm vi trường và điều kiện truy cập. Đăng nhập thành công không có nghĩa nhân viên được xem mọi hồ sơ.
+For admin/support APIs using `/users/{userId}`, verify the role, support purpose, authorized relationship with the subject, field scope, and access conditions. Successful login does not mean staff can view every profile.
 
-## 4. Xác thực, phân quyền và kiểm tra cấp đối tượng
+## 4. Authentication, Authorization, and Object-Level Checks
 
-Ba khái niệm cần phân biệt:
+Three concepts must be distinguished:
 
-- **Authentication:** xác định người hoặc dịch vụ đang gọi là ai.
-- **Authorization:** quyết định principal được thực hiện hành động nào.
-- **Object-level authorization:** kiểm tra principal có quyền trên đúng bản ghi/tài nguyên được yêu cầu hay không.
+- **Authentication:** identifying who the calling user or service is.
+- **Authorization:** deciding which actions a principal is allowed to perform.
+- **Object-level authorization:** checking whether the principal has rights on the exact requested record/resource.
 
-Access token có scope profile.read không có nghĩa người gọi đọc được hồ sơ của bất kỳ userId nào. Backend lấy chủ thể từ token đã xác thực rồi kiểm tra quan hệ với đối tượng.
+An access token with scope `profile.read` does not mean the caller can read any `userId`'s profile. The backend extracts the subject from the verified token and checks the relationship with the object.
 
-### Policy minh họa
+### Illustrative Policy
 
 ```yaml
 policy_id: profile.read.self
@@ -140,35 +140,35 @@ purpose: provide_account_profile_view
 decision: allow_or_deny
 ```
 
-Đối với nhân viên hỗ trợ, policy có thể yêu cầu đồng thời:
+For support staff, the policy may simultaneously require:
 
-1. Nhân viên đã xác thực bằng tài khoản công việc phù hợp.
-2. Có ticket hoặc tác vụ hợp lệ gắn với khách hàng.
-3. Quyền chỉ có hiệu lực trong khoảng thời gian và nhóm trường cần thiết.
-4. Trường nhạy cảm bị che hoặc yêu cầu xác minh/phê duyệt riêng.
-5. Truy cập được ghi nhận metadata và có thể rà soát.
+1. Staff authenticated with an appropriate corporate account.
+2. A valid ticket or task linked to the customer.
+3. Access valid only for the needed duration and field group.
+4. Sensitive fields masked or requiring separate verification/approval.
+5. Access recorded with metadata and reviewable.
 
-Không dùng một cờ isAdmin duy nhất để bỏ qua mọi kiểm tra. Quyền quản trị cần phân tách, có phê duyệt, thời hạn và giám sát.
+Do not use a single `isAdmin` flag to bypass all checks. Administrative privileges must be segregated, approved, time-bound, and monitored.
 
 ```mermaid
 flowchart TD
-    A[Request] --> B[Xác thực token/session]
-    B --> C{Principal hợp lệ?}
-    C -- Không --> X[401 Unauthorized]
-    C -- Có --> D[Lấy subject từ identity đáng tin]
-    D --> E[Kiểm tra action + object + purpose]
-    E --> F{Được phép?}
-    F -- Không --> Y[403 hoặc phản hồi không tiết lộ]
-    F -- Có --> G[Chọn field theo allowlist]
-    G --> H[Trả dữ liệu tối thiểu]
+    A[Request] --> B[Authenticate token/session]
+    B --> C{Valid principal?}
+    C -- No --> X[401 Unauthorized]
+    C -- Yes --> D[Extract subject from trusted identity]
+    D --> E[Check action + object + purpose]
+    E --> F{Permitted?}
+    F -- No --> Y[403 or non-disclosing response]
+    F -- Yes --> G[Select fields per allowlist]
+    G --> H[Return minimal data]
     H --> I[Audit metadata]
 ```
 
-## 5. Thiết kế request/response với data minimization
+## 5. Request/Response Design with Data Minimization
 
-### Response hồ sơ cơ bản
+### Basic Profile Response
 
-Không trả toàn bộ entity trong database. Xây response DTO riêng:
+Never return the entire database entity. Build a dedicated response DTO:
 
 ```json
 {
@@ -186,9 +186,9 @@ Không trả toàn bộ entity trong database. Xây response DTO riêng:
 }
 ```
 
-Dữ liệu là giả lập. Một màn hình có thể chỉ cần displayName và preferredLanguage; không nhất thiết luôn trả thông tin liên hệ. Backend chọn trường theo endpoint và quyền. Không để client yêu cầu các trường nhạy cảm tùy ý bằng include=all.
+Data is synthetic. One screen may only need `displayName` and `preferredLanguage`; contact details do not always need to be returned. The backend selects fields per endpoint and permissions. Do not let clients request sensitive fields arbitrarily via `include=all`.
 
-### Request cập nhật
+### Update Request
 
 ```json
 {
@@ -198,20 +198,20 @@ Dữ liệu là giả lập. Một màn hình có thể chỉ cần displayName 
 }
 ```
 
-API chỉ chấp nhận allowlist. Các trường userId, role, isAdmin, riskScore, supportNotes, createdAt, emailVerified và deletionStatus không được cập nhật qua endpoint hồ sơ thông thường. Dùng DTO tách biệt cho xác minh email/điện thoại và quy trình quản trị chuyên dụng.
+The API accepts only an allowlist. Fields such as `userId`, `role`, `isAdmin`, `riskScore`, `supportNotes`, `createdAt`, `emailVerified`, and `deletionStatus` must not be updatable via the standard profile endpoint. Use separate DTOs for email/phone verification and dedicated administrative workflows.
 
-### Quy tắc validation
+### Validation Rules
 
-- Giới hạn kích thước và định dạng; chuẩn hóa chuỗi theo chính sách.
-- Không đưa dữ liệu tự do không cần thiết vào hồ sơ.
-- Xử lý unicode và ký tự hiển thị an toàn; không cắt chuỗi gây sai nghĩa.
-- Không suy diễn ngày sinh, giới tính, sức khỏe hoặc thuộc tính nhạy cảm từ trường khác.
-- Kiểm tra trường có được phép thay đổi trong trạng thái tài khoản hiện tại không.
-- Trả lỗi theo trường nhưng không echo giá trị nhạy cảm đã gửi trong body.
+- Enforce size and format limits; normalize strings per policy.
+- Do not allow unnecessary free-text data into the profile.
+- Handle Unicode and display characters safely; avoid truncation that alters meaning.
+- Do not infer date of birth, gender, health, or sensitive attributes from other fields.
+- Check whether fields are permitted to change in the current account state.
+- Return field-level errors without echoing sensitive submitted values in the body.
 
-## 6. OpenAPI minh họa cho endpoint hồ sơ
+## 6. Illustrative OpenAPI Spec for Profile Endpoint
 
-Đặc tả rút gọn sau mô tả API dùng identity hiện tại. Đây là ví dụ thiết kế, cần bổ sung schema, versioning, security scheme, response chung và quy ước lỗi theo nền tảng tổ chức.
+The abbreviated specification below describes an API using the current identity. This is a design example; add schemas, versioning, security schemes, shared responses, and error conventions per organizational standards.
 
 ```yaml
 openapi: 3.1.0
@@ -298,13 +298,13 @@ components:
           maxLength: 64
 ```
 
-additionalProperties: false giúp từ chối trường ngoài schema ở mức validation. Tuy nhiên, vẫn cần allowlist tại domain/service layer; không bind request thẳng vào entity hoặc object persistence.
+`additionalProperties: false` helps reject fields outside the schema at the validation layer. However, an allowlist is still needed at the domain/service layer; never bind requests directly to entities or persistence objects.
 
-## 7. Tách API hồ sơ khỏi lựa chọn và mục đích
+## 7. Separate Profile APIs from Preferences and Purposes
 
-Hồ sơ tài khoản và lựa chọn quyền riêng tư có liên quan nhưng không nên gộp tùy tiện. Email cần cho giao dịch có thể khác với việc dùng email cho tiếp thị. Quyền thông báo của hệ điều hành cũng khác với điều kiện xử lý dữ liệu theo luật.
+Account profiles and privacy choices are related but should not be arbitrarily merged. Email needed for transactions differs from using email for marketing. Operating system notification permissions also differ from statutory data processing conditions.
 
-### Response lựa chọn minh họa
+### Illustrative Preferences Response
 
 ```json
 {
@@ -323,24 +323,24 @@ Hồ sơ tài khoản và lựa chọn quyền riêng tư có liên quan nhưng 
 }
 ```
 
-Trạng thái enabled chỉ là dữ liệu lựa chọn trong ứng dụng; backend vẫn phải xác định điều kiện xử lý cho từng mục đích, kiểm tra tính hợp lệ của trạng thái và thực thi tại các hệ thống liên quan.
+The `enabled` state is only application preference data; the backend must still determine processing conditions per purpose, validate state integrity, and enforce it across relevant systems.
 
-Khi người dùng thay đổi lựa chọn:
+When a user changes a choice:
 
-1. Xác thực chủ thể và quyền thực hiện thao tác.
-2. Ghi trạng thái mới, thời gian, nguồn và phiên bản nội dung đã trình bày khi cần.
-3. Cập nhật policy có hiệu lực; vô hiệu hóa tác vụ gửi đang chờ nếu phù hợp.
-4. Đồng bộ lựa chọn đến dịch vụ downstream và bên nhận theo phạm vi trách nhiệm.
-5. Trả xác nhận có ý nghĩa, nêu rõ thời điểm hiệu lực hoặc phần còn xử lý.
-6. Kiểm thử hành vi thực tế khớp lựa chọn mới.
+1. Authenticate the subject and authorization to perform the action.
+2. Record the new state, timestamp, source, and presented notice version when needed.
+3. Update active policies; cancel pending send jobs if appropriate.
+4. Sync the choice to downstream services and recipients within scope of responsibility.
+5. Return a meaningful confirmation stating effective time or remaining processing.
+6. Test that actual behavior matches the new choice.
 
-Không lưu nội dung consent hoặc timestamp giả định nếu chưa có bằng chứng người dùng thực sự thực hiện hành động tương ứng.
+Do not store fabricated consent copy or timestamps without evidence the user actually performed the corresponding action.
 
-## 8. API thực hiện quyền của chủ thể dữ liệu
+## 8. APIs for Exercising Data Subject Rights
 
-API có thể tiếp nhận và theo dõi yêu cầu, nhưng truy cập/xóa thường cần workflow phía sau. Không thiết kế một endpoint xóa đồng bộ tất cả dữ liệu ngay lập tức nếu hệ thống có nhiều bản sao, nghĩa vụ lưu giữ hoặc cần xác minh danh tính.
+APIs can intake and track requests, but access/erasure usually requires a backend workflow. Do not design a synchronous endpoint that deletes all data immediately if the system has multiple replicas, retention obligations, or needs identity verification.
 
-### Endpoint tiếp nhận yêu cầu
+### Request Intake Endpoint
 
 ```http
 POST /v1/me/privacy-requests
@@ -351,7 +351,7 @@ POST /v1/me/privacy-requests
 }
 ```
 
-Ví dụ yêu cầu xóa:
+Example erasure request:
 
 ```http
 POST /v1/me/privacy-requests
@@ -362,7 +362,7 @@ POST /v1/me/privacy-requests
 }
 ```
 
-API trả mã yêu cầu không mang thông tin nhạy cảm:
+The API returns a request ID without sensitive information:
 
 ```json
 {
@@ -373,54 +373,54 @@ API trả mã yêu cầu không mang thông tin nhạy cảm:
 }
 ```
 
-### Trạng thái workflow
+### Workflow States
 
 ```mermaid
 stateDiagram-v2
     [*] --> Received
-    Received --> IdentityCheck: Yêu cầu xác minh
-    IdentityCheck --> InReview: Xác minh đạt
-    IdentityCheck --> MoreInfo: Cần bổ sung
+    Received --> IdentityCheck: Verification required
+    IdentityCheck --> InReview: Verification passed
+    IdentityCheck --> MoreInfo: Additional info needed
     MoreInfo --> IdentityCheck
-    InReview --> Approved: Đủ điều kiện
-    InReview --> PartiallyApproved: Có ngoại lệ/phần không thể xử lý
-    InReview --> Rejected: Có căn cứ từ chối hợp lệ
+    InReview --> Approved: Eligible
+    InReview --> PartiallyApproved: Exceptions/parts cannot be processed
+    InReview --> Rejected: Valid rejection basis
     Approved --> Processing
     PartiallyApproved --> Processing
     Processing --> Completed
     Processing --> Failed
-    Failed --> Processing: Retry / xử lý thủ công
+    Failed --> Processing: Retry / manual handling
     Completed --> [*]
     Rejected --> [*]
 ```
 
-Tên trạng thái là ví dụ. Cần bảo đảm trạng thái phản ánh công việc thực tế, owner, lý do và thời điểm; không để người dùng hiểu received là dữ liệu đã được xóa hoặc đã xuất xong.
+State names are illustrative. Ensure states reflect actual work, owner, reason, and timestamps; do not let users interpret `received` as meaning data has already been deleted or exported.
 
-### Quy trình truy cập/xuất dữ liệu
+### Data Access/Export Workflow
 
-1. Xác minh người yêu cầu và phạm vi tài khoản.
-2. Xác định loại dữ liệu, hệ thống, bên nhận và ngoại lệ/quyền liên quan.
-3. Truy vấn các nguồn đã được lập bản đồ; loại dữ liệu của người khác và bí mật nội bộ không thuộc phạm vi phải cung cấp.
-4. Tạo gói xuất dễ đọc, giới hạn trường, mã hóa và gắn thời hạn.
-5. Cung cấp qua kênh đã xác thực; link tải có hạn và không thể đoán.
-6. Ghi bằng chứng tạo/giao gói, thời gian, người phê duyệt và xử lý lỗi.
+1. Verify the requester and account scope.
+2. Identify data categories, systems, recipients, and applicable exceptions/rights.
+3. Query mapped sources; exclude other people's data and internal secrets outside disclosure scope.
+4. Generate a readable, field-limited, encrypted, and expiring export package.
+5. Deliver via an authenticated channel; download links must expire and be unguessable.
+6. Record evidence of package generation/delivery, timestamps, approver, and error handling.
 
-### Quy trình xóa dữ liệu
+### Data Erasure Workflow
 
-1. Xác minh yêu cầu, quyền và ngoại lệ lưu giữ áp dụng.
-2. Xác định dữ liệu gốc, bản sao, cache, search index, queue, báo cáo, backup và nhà cung cấp.
-3. Đưa yêu cầu vào workflow có owner, thời hạn và cơ chế chống xử lý trùng.
-4. Xóa, ẩn danh hóa hoặc hạn chế xử lý theo quyết định hợp lệ ở từng hệ thống.
-5. Xử lý bản sao/consumer; bảo đảm dữ liệu không tự xuất hiện lại từ pipeline cũ.
-6. Kiểm tra kết quả, ghi nhận ngoại lệ và gửi phản hồi phù hợp.
+1. Verify the request, rights, and applicable retention exceptions.
+2. Identify primary data, replicas, caches, search indexes, queues, reports, backups, and vendors.
+3. Route the request into a workflow with an owner, deadline, and deduplication mechanism.
+4. Delete, anonymize, or restrict processing per valid decisions in each system.
+5. Handle replicas/consumers; ensure data does not reappear from stale pipelines.
+6. Verify outcomes, record exceptions, and send an appropriate response.
 
-**Không đồng nhất đóng tài khoản, ngừng đăng nhập và xóa mọi dữ liệu.** Một số dữ liệu có thể cần được giữ theo nghĩa vụ hoặc để giải quyết tranh chấp; ngoại lệ phải có căn cứ, phạm vi và thời hạn, đồng thời hạn chế sử dụng ngoài mục đích cần thiết. Chi tiết phụ thuộc luật áp dụng.
+**Do not conflate account closure, disabling login, and deleting all data.** Some data may need to be retained for statutory obligations or dispute resolution; exceptions must have a basis, scope, and retention period, and be restricted from unrelated uses. Specifics depend on applicable law.
 
-## 9. Thiết kế audit log có giới hạn
+## 9. Scoped Audit Log Design
 
-API hồ sơ cần bằng chứng để điều tra truy cập trái phép, thay đổi và xử lý yêu cầu. Nhưng ghi toàn bộ request/response vào log có thể tạo một kho dữ liệu cá nhân khác, thường có quyền rộng và thời hạn không rõ.
+Profile APIs need evidence to investigate unauthorized access, modifications, and request handling. However, logging full requests/responses can create a shadow personal data store, often with broad access and unclear retention.
 
-### Log nên ghi metadata
+### Logs Should Record Metadata
 
 ```json
 {
@@ -437,134 +437,134 @@ API hồ sơ cần bằng chứng để điều tra truy cập trái phép, thay
 }
 ```
 
-Tránh log mặc định:
+Avoid logging by default:
 
-- Access token, refresh token, mật khẩu, OTP hoặc khóa API.
-- Nội dung đầy đủ hồ sơ, địa chỉ, số giấy tờ hoặc ghi chú nhạy cảm.
-- Toàn bộ request body và response body.
-- File tải lên hoặc nội dung hội thoại không cần cho điều tra.
+- Access tokens, refresh tokens, passwords, OTPs, or API keys.
+- Full profile contents, addresses, ID numbers, or sensitive notes.
+- Entire request bodies and response bodies.
+- Uploaded files or conversation contents unnecessary for investigation.
 
-Nếu điều tra cần dữ liệu chi tiết, dùng kho bằng chứng riêng, giới hạn người truy cập, ghi lý do và đặt retention phù hợp. Log cũng cần kiểm soát tính toàn vẹn, đồng bộ thời gian, truy cập, xuất dữ liệu và quy trình xóa.
+If investigations require detailed data, use a separate evidence store, restrict access, log justification, and apply appropriate retention. Logs also need integrity controls, time synchronization, access controls, export controls, and deletion workflows.
 
-## 10. Lỗi API và chống tiết lộ thông tin
+## 10. API Errors and Preventing Information Disclosure
 
-Response lỗi cũng là một phần của thiết kế quyền riêng tư. Ví dụ 404 User not found và 403 User exists but forbidden có thể làm lộ việc tài khoản có tồn tại. Chọn phản hồi nhất quán theo threat model và trải nghiệm sản phẩm.
+Error responses are part of privacy design. For example, `404 User not found` vs. `403 User exists but forbidden` can leak whether an account exists. Choose consistent responses based on your threat model and product experience.
 
-| Tình huống | Hướng phản hồi |
+| Scenario | Response Approach |
 |---|---|
-| Chưa xác thực/phiên hết hạn | 401; không trả dữ liệu hồ sơ. |
-| Đã xác thực nhưng không có quyền | 403 hoặc phản hồi không tiết lộ theo chính sách endpoint. |
-| Không tìm thấy tài nguyên trong phạm vi người gọi | 404 nếu không làm lộ thông tin người khác. |
-| Request sai schema/trường bị cấm | 400 hoặc 422; nêu trường/quy tắc, không echo dữ liệu nhạy cảm. |
-| Xung đột cập nhật/version | 409; yêu cầu tải lại hoặc xử lý conflict. |
-| Rate limit | 429; không tiết lộ dữ liệu, có thể hướng dẫn retry phù hợp. |
-| Lỗi server | 500 với mã tương quan; không trả stack trace, SQL hoặc cấu hình. |
+| Unauthenticated / expired session | 401; return no profile data. |
+| Authenticated but unauthorized | 403 or non-disclosing response per endpoint policy. |
+| Resource not found within caller's scope | 404 if it does not disclose another person's info. |
+| Invalid schema / forbidden field | 400 or 422; state field/rule, never echo sensitive data. |
+| Update / version conflict | 409; prompt reload or conflict handling. |
+| Rate limit | 429; disclose no data, optionally provide safe retry guidance. |
+| Server error | 500 with correlation ID; never return stack traces, SQL, or config. |
 
-Không trả thông điệp lỗi chứa PII đã gửi trong request. Nếu cần xác nhận thao tác, chỉ trả trường được phép hoặc trạng thái chung.
+Do not return error messages containing PII submitted in the request. If operation confirmation is needed, return only permitted fields or a generic status.
 
-## 11. Kiểm thử quyền riêng tư và bảo mật cho API hồ sơ
+## 11. Privacy and Security Testing for Profile APIs
 
-Kiểm thử cần đi xa hơn việc xác minh status code. Mục tiêu là chứng minh người gọi chỉ có thể đọc/sửa đúng tài nguyên và trường cần thiết, đồng thời các thao tác quyền dữ liệu có thể hoàn thành trong thực tế.
+Testing must go beyond verifying status codes. The goal is to prove callers can only read/edit exact authorized resources and fields, and that data rights operations actually complete in practice.
 
-| Test case | Thao tác | Kết quả mong đợi |
+| Test Case | Action | Expected Result |
 |---|---|---|
-| Chủ tài khoản đọc hồ sơ mình | User A gọi /me/profile. | Chỉ trả DTO allowlist của A. |
-| Giả mạo ID | A gửi userId=B trong query/body. | Bị bỏ qua hoặc từ chối; không trả dữ liệu B. |
-| Truy cập chéo object | A gọi đường dẫn có ID của B. | Bị từ chối nếu không có quyền và quan hệ hợp lệ. |
-| Mass assignment | A gửi role=admin, riskScore=0, emailVerified=true. | Từ chối trường ngoài allowlist; dữ liệu không thay đổi. |
-| Field overexposure | Thử include=internalNotes. | Không trả trường nội bộ. |
-| Quyền nhân viên hỗ trợ | Nhân viên không có ticket thử mở hồ sơ. | Bị từ chối; truy cập đúng scope mới được phép. |
-| Thay đổi tiếp thị | Tắt marketing, kiểm tra job/queue/vendor. | Các lần gửi trong phạm vi bị dừng theo hiệu lực lựa chọn. |
-| Xuất dữ liệu | A đoán requestId của B. | Không đọc trạng thái/gói dữ liệu B. |
-| Xóa dữ liệu | Chạy workflow xóa ở môi trường thử. | Kiểm tra nguồn, bản sao, consumer và ngoại lệ. |
-| Log | Request giả lập dữ liệu nhạy cảm gây lỗi. | Không có token/payload đầy đủ trong log tiêu chuẩn. |
-| Cache | A đọc hồ sơ, sau đó B dùng cùng thiết bị. | Không nhận response cache của A. |
-| Rate limit/enumeration | Lặp yêu cầu theo dải ID. | Không dò hàng loạt hồ sơ; có giới hạn/cảnh báo. |
-| Token bị thu hồi | Dùng token hết hạn hoặc bị thu hồi. | Bị từ chối; quyền được kiểm tra lại. |
+| Account owner reads own profile | User A calls `/me/profile`. | Returns only A's allowlisted DTO. |
+| ID spoofing | A sends `userId=B` in query/body. | Ignored or rejected; does not return B's data. |
+| Cross-object access | A calls a path containing B's ID. | Denied without valid permissions and relationship. |
+| Mass assignment | A sends `role=admin`, `riskScore=0`, `emailVerified=true`. | Fields outside allowlist rejected; data unchanged. |
+| Field overexposure | Try `include=internalNotes`. | Internal fields are not returned. |
+| Support staff permissions | Staff without a ticket attempts to open profile. | Denied; only properly scoped access allowed. |
+| Marketing preference change | Disable marketing, check jobs/queues/vendors. | Sends within scope stop per choice effective time. |
+| Data export | A guesses B's `requestId`. | Cannot read B's status or export package. |
+| Data erasure | Run deletion workflow in test environment. | Verify sources, replicas, consumers, and exceptions. |
+| Logging | Trigger error with synthetic sensitive request data. | No tokens/full payloads in standard logs. |
+| Caching | A reads profile, then B uses the same device. | B does not receive A's cached response. |
+| Rate limit/enumeration | Loop requests across an ID range. | Cannot enumerate profiles in bulk; throttled/alerted. |
+| Revoked token | Use expired or revoked token. | Rejected; permissions re-evaluated. |
 
-### Kiểm thử negative là bắt buộc
+### Negative Testing Is Mandatory
 
-Test “A đọc được hồ sơ A” chỉ chứng minh happy path. Phải có test “A không đọc được hồ sơ B”, “A không cập nhật được role”, “nhân viên không có nhiệm vụ không đọc được thông tin” và “đối tác không lấy được trường ngoài hợp đồng”. Đây là cách phát hiện lỗi phân quyền đối tượng và trường dữ liệu.
+Testing "A can read A's profile" only proves the happy path. You must have tests for "A cannot read B's profile," "A cannot update role," "unassigned staff cannot read info," and "partners cannot fetch fields outside contract." This is how object-level and field-level authorization bugs are caught.
 
-## 12. Tình huống triển khai: ứng dụng thương mại điện tử
+## 12. Implementation Scenario: E-Commerce Application
 
-**Bối cảnh:** sản phẩm có hồ sơ, địa chỉ giao hàng, email xác nhận đơn, email tiếp thị, dữ liệu hỗ trợ và SDK phân tích. Nhóm cần ra mắt chức năng quản lý hồ sơ và yêu cầu xóa tài khoản.
+**Context:** the product has profiles, shipping addresses, order confirmation emails, marketing emails, support data, and analytics SDKs. The team needs to launch profile management and account deletion requests.
 
-### Bước 1 — Phân loại chức năng
+### Step 1 — Classify Functions
 
-- Hồ sơ cơ bản: tên hiển thị, ngôn ngữ và múi giờ.
-- Liên hệ: email/số điện thoại; cập nhật qua quy trình xác minh riêng.
-- Địa chỉ: phục vụ đơn hàng; tách endpoint và quyền.
-- Preferences: giao tiếp dịch vụ và tiếp thị tách biệt.
-- Rights request: nhận yêu cầu và theo dõi workflow.
-- Nội dung nội bộ: support notes/risk flags không xuất qua endpoint hồ sơ thông thường.
+- Basic profile: display name, language, and time zone.
+- Contact: email/phone; updated via separate verification workflow.
+- Addresses: for order fulfillment; separate endpoints and permissions.
+- Preferences: service communications and marketing separated.
+- Rights requests: intake requests and track workflows.
+- Internal content: support notes/risk flags excluded from standard profile endpoints.
 
-### Bước 2 — Xác định quyền
+### Step 2 — Define Permissions
 
-Người dùng truy cập qua /me; backend lấy sub từ token đã xác minh. Nhân viên hỗ trợ dùng endpoint nội bộ riêng, phải có ticket hợp lệ, giới hạn trường, quyền có thời hạn và audit metadata. Dịch vụ giao hàng chỉ nhận địa chỉ của đơn tương ứng, không lấy toàn bộ hồ sơ.
+Users access via `/me`; the backend extracts `sub` from the verified token. Support staff use a dedicated internal endpoint requiring a valid ticket, field limits, time-bound permissions, and audit metadata. Delivery services receive only the order's shipping address, not the entire profile.
 
-### Bước 3 — Triển khai endpoint
+### Step 3 — Implement Endpoints
 
-Nhóm tạo DTO rõ ràng, schema additionalProperties: false, allowlist trường, policy version và response lỗi thống nhất. Mỗi request có purpose code nội bộ đáng tin cậy; client không thể tự tuyên bố mục đích để vượt quyền.
+The team creates clear DTOs, schemas with `additionalProperties: false`, field allowlists, policy versions, and consistent error responses. Each request carries a trusted internal purpose code; clients cannot self-declare purposes to bypass permissions.
 
-### Bước 4 — Thực hiện quyền và retention
+### Step 4 — Execute Rights and Retention
 
-Yêu cầu xóa được đưa vào workflow. Nhóm lập bản đồ CRM, order database, analytics, email provider, cache và backup; xác định dữ liệu phải giữ theo nghĩa vụ hợp lệ và giới hạn mục đích đối với ngoại lệ. Người dùng theo dõi trạng thái, nhận phản hồi sau khi quy trình hoàn thành hoặc có phần không thể xử lý.
+Deletion requests enter the workflow. The team maps the CRM, order database, analytics, email provider, caches, and backups; identifies data required under valid obligations and limits purposes for exceptions. Users track status and receive a response once the workflow completes or notes parts that cannot be processed.
 
-### Bước 5 — Kiểm thử trước phát hành
+### Step 5 — Pre-Release Testing
 
-Thử truy cập chéo, mass assignment, trường nội bộ, token hết hạn, lựa chọn tiếp thị, xuất dữ liệu, xóa downstream và log. Chạy kiểm thử bằng dữ liệu giả lập, ghi lại phiên bản build và bằng chứng.
+Test cross-access, mass assignment, internal fields, expired tokens, marketing choices, data export, downstream deletion, and logs. Run tests with synthetic data, recording the build version and evidence.
 
-### Bước 6 — Go/no-go
+### Step 6 — Go/No-Go
 
-Chỉ phát hành khi kiểm soát trọng yếu đạt, phát hiện chưa xử lý có đánh giá và phê duyệt phù hợp, thông báo khớp hành vi thực tế, đội vận hành có người nhận cảnh báo và workflow quyền hoạt động. Nếu phát hiện endpoint có thể đọc chéo hồ sơ, xử lý theo quy trình ứng phó phù hợp, không để sang sprint sau chỉ vì lịch phát hành.
+Release only when critical controls pass, open findings have appropriate assessment and approval, notices match actual behavior, ops teams have alert ownership, and rights workflows function. If an endpoint is found to allow cross-profile reads, handle it through incident/remediation workflows rather than deferring to the next sprint just for a release schedule.
 
-## 13. Ghi quyết định thiết kế và bằng chứng
+## 13. Recording Design Decisions and Evidence
 
-Để API có thể duy trì và kiểm toán, lưu decision record cho những lựa chọn quan trọng:
+To keep the API maintainable and auditable, store decision records for key choices:
 
-| Quyết định | Nội dung cần ghi |
+| Decision | Content to Record |
 |---|---|
-| Subject identity | Claim nào là nguồn identity; cách ánh xạ account ID; cách xử lý tài khoản hợp nhất/đóng. |
-| Field allowlist | Trường được trả/sửa, endpoint, lý do và owner. |
-| Purpose mapping | Mục đích từng use unit, điều kiện xử lý, bên nhận và phiên bản. |
-| Authorization | Policy role/object/field, trường hợp nhân viên/đối tác và negative tests. |
-| Notice & preferences | Nội dung, phiên bản, thời điểm, cách lưu và thực thi lựa chọn. |
-| Retention | Hệ thống, bản sao, thời hạn, ngoại lệ và cách xác minh xóa. |
-| Audit logging | Metadata được ghi, quyền đọc, tính toàn vẹn và thời hạn lưu. |
-| Vendor integration | Dữ liệu gửi, mục đích, cấu hình, hợp đồng, subprocessors và bằng chứng kết thúc. |
-| Risk acceptance | Rủi ro còn lại, lý do, người có thẩm quyền, hạn rà soát và guardrails. |
+| Subject identity | Which claim is the identity source; account ID mapping; handling merged/closed accounts. |
+| Field allowlist | Returned/editable fields, endpoints, rationale, and owner. |
+| Purpose mapping | Purpose per use unit, processing conditions, recipients, and version. |
+| Authorization | Role/object/field policies, staff/partner cases, and negative tests. |
+| Notice & preferences | Copy, version, timing, storage, and choice enforcement. |
+| Retention | Systems, replicas, retention periods, exceptions, and deletion verification. |
+| Audit logging | Logged metadata, read access, integrity, and retention period. |
+| Vendor integration | Data sent, purpose, config, contracts, subprocessors, and offboarding evidence. |
+| Risk acceptance | Residual risk, rationale, authorized approver, review date, and guardrails. |
 
-Quyết định nên có mã, ngày, phiên bản API/policy, người duyệt và liên kết tới bằng chứng. Không ghi dữ liệu cá nhân thật vào decision record nếu metadata là đủ.
+Decisions should have an ID, date, API/policy version, approver, and links to evidence. Do not put real personal data into decision records when metadata suffices.
 
-## 14. Checklist trước khi phát hành API hồ sơ
+## 14. Pre-Release Profile API Checklist
 
-- [ ] Đã xác định mục đích và owner cho từng hoạt động sử dụng dữ liệu.
-- [ ] Đã lập data map gồm API, database, cache, queue, analytics, export và vendor.
-- [ ] Endpoint được tách theo tài nguyên/mục đích; không trả toàn bộ entity.
-- [ ] Identity lấy từ nguồn xác thực đáng tin; không tin userId do client tự khai.
-- [ ] Có kiểm tra authorization cấp object và field; test truy cập chéo bị từ chối.
-- [ ] Request chỉ nhận allowlist; chống mass assignment và ghi đè trường nội bộ.
-- [ ] Response tối thiểu; trường nhạy cảm được mask hoặc chuyển sang endpoint/quy trình riêng.
-- [ ] Điều kiện xử lý, notice, preferences và consent (nếu áp dụng) được phân biệt.
-- [ ] Yêu cầu truy cập/xuất/xóa có workflow xác minh, trạng thái, owner và xử lý downstream.
-- [ ] Retention và ngoại lệ lưu giữ được xác định; dữ liệu không bị phục hồi/lưu ngoài kiểm soát.
-- [ ] Log chỉ chứa metadata cần thiết; không có token, mật khẩu hay payload nhạy cảm.
-- [ ] Cache, rate limit, error message và API gateway đã được đánh giá theo threat model.
-- [ ] Nhà cung cấp chỉ nhận dữ liệu cần; hợp đồng/cấu hình và quy trình xóa đã được rà soát.
-- [ ] PIA/DPIA hoặc review rủi ro được xem xét khi dữ liệu, quy mô và tác động yêu cầu.
-- [ ] Có test happy path, negative tests, test quyền và test xóa; bằng chứng có thể truy xuất.
-- [ ] Thông báo và hành vi API được đối chiếu; có kênh hỗ trợ và giám sát sau phát hành.
+- [ ] Defined purposes and owners for every data usage activity.
+- [ ] Built a data map covering APIs, databases, caches, queues, analytics, exports, and vendors.
+- [ ] Endpoints split by resource/purpose; never returning full entities.
+- [ ] Identity sourced from trusted authentication; client-declared `userId` is never trusted.
+- [ ] Object- and field-level authorization checks implemented; cross-access tests denied.
+- [ ] Requests accept only allowlists; protected against mass assignment and internal field overwrites.
+- [ ] Minimal responses; sensitive fields masked or moved to separate endpoints/workflows.
+- [ ] Processing conditions, notices, preferences, and consent (if applicable) clearly distinguished.
+- [ ] Access/export/deletion requests have verification workflows, statuses, owners, and downstream processing.
+- [ ] Retention and retention exceptions defined; data not recovered or retained out of control.
+- [ ] Logs contain only necessary metadata; no tokens, passwords, or sensitive payloads.
+- [ ] Caches, rate limits, error messages, and API gateway assessed against the threat model.
+- [ ] Vendors receive only necessary data; contracts/configs and deletion workflows reviewed.
+- [ ] PIA/DPIA or risk review considered when data, scale, and impact warrant it.
+- [ ] Happy path, negative, permission, and deletion tests exist; evidence is traceable.
+- [ ] Notices and API behavior reconciled; support channels and post-release monitoring ready.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao endpoint /users/{userId} không đủ an toàn chỉ vì yêu cầu bearer token?
-2. /me giảm loại rủi ro nào, và những kiểm tra authorization nào vẫn bắt buộc?
-3. Vì sao email dùng cho biên nhận và email dùng cho tiếp thị cần được quản lý thành hoạt động khác nhau?
-4. Những trường nào không nên cập nhật qua endpoint hồ sơ cơ bản?
-5. Vì sao trạng thái received của yêu cầu xóa không có nghĩa dữ liệu đã được xóa?
-6. Audit log nên giữ bằng chứng gì và tránh ghi loại dữ liệu nào?
-7. Khi nào API cần kiểm tra quyền ở cấp đối tượng thay vì chỉ ở cấp vai trò?
-8. Vì sao xóa bản ghi trong database chính chưa đủ để kết luận yêu cầu xóa đã hoàn tất?
+1. Why isn't `/users/{userId}` secure enough simply because it requires a bearer token?
+2. Which risks does `/me` reduce, and which authorization checks remain mandatory?
+3. Why should email used for receipts and email used for marketing be managed as separate activities?
+4. Which fields should not be updatable via the basic profile endpoint?
+5. Why does a `received` status on a deletion request not mean data has been deleted?
+6. What evidence should audit logs retain, and what types of data should they avoid logging?
+7. When does an API need object-level authorization rather than role-only checks?
+8. Why is deleting a record in the primary database insufficient to declare a deletion request complete?
 
-**API hồ sơ người dùng là ranh giới quan trọng giữa cá nhân và hệ thống xử lý dữ liệu.** Thiết kế tốt bắt đầu bằng mục đích và đơn vị dữ liệu rõ ràng, lấy identity từ nguồn đáng tin, kiểm tra quyền theo đối tượng và trường, trả dữ liệu tối thiểu, cung cấp cơ chế thực hiện quyền và kiểm soát các bản sao. Khi thông báo, cấu hình, log, quy trình vận hành và hành vi API nhất quán, quyền riêng tư trở thành thuộc tính có thể kiểm thử và duy trì trong suốt vòng đời sản phẩm.
+**The user profile API is a critical boundary between individuals and data processing systems.** Good design starts with clear purposes and data units, derives identity from a trusted source, enforces object- and field-level permissions, returns minimal data, provides mechanisms to exercise rights, and controls replicas. When notices, configurations, logs, operational workflows, and API behavior align, privacy becomes a testable and maintainable property throughout the product lifecycle.

@@ -1,151 +1,151 @@
 # Create action
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích **create action** trong authorization và lý do kiểm tra quyền tạo khác với kiểm tra quyền đọc, sửa hoặc xóa một đối tượng đã tồn tại.
-- Mô hình hóa yêu cầu tạo bằng **chủ thể – hành động – tài nguyên đích – ngữ cảnh**, kể cả khi đối tượng mới **chưa có ID**.
-- Thiết kế chính sách kết hợp **RBAC, ABAC, quyền trên đối tượng cha (parent/container)** và **phạm vi tenant** để quyết định ai được tạo gì, ở đâu, với thuộc tính nào.
-- Thực thi `document:create` tại server; chống **mass assignment**, thay đổi `tenantId`/`ownerId`, tạo gián tiếp qua API khác và lỗi kiểm tra quyền trước khi ghi.
-- Xây dựng ma trận kiểm thử, nhật ký kiểm toán và cách quản lý policy cho hành động tạo.
+- Explain the **create action** in authorization and why checking creation permissions differs from checking permissions to read, update, or delete an existing object.
+- Model a creation request using **subject – action – target resource – context**, even when the new object **does not yet have an ID**.
+- Design policies combining **RBAC, ABAC, permissions on the parent/container object**, and **tenant scope** to decide who can create what, where, and with which attributes.
+- Enforce `document:create` on the server; prevent **mass assignment**, tampering with `tenantId`/`ownerId`, indirect creation via other APIs, and permission check errors before writing.
+- Build a test matrix, audit logs, and policy management practices for the create action.
 
-## 1. Create action là gì?
+## 1. What is a create action?
 
-Trong một hệ thống phân quyền, **action** là hành động nghiệp vụ mà một chủ thể muốn thực hiện, chẳng hạn `document:read`, `document:update`, `invoice:approve` hoặc **`document:create`**. **Create action** là yêu cầu **tạo một tài nguyên mới** hoặc **tạo một bản ghi có ý nghĩa nghiệp vụ**.
+In an authorization system, an **action** is a business operation that a subject wants to perform, such as `document:read`, `document:update`, `invoice:approve`, or **`document:create`**. A **create action** is a request to **create a new resource** or **create a business-meaningful record**.
 
-Ví dụ: Lan gửi `POST /tenants/A/projects/P1/documents` để tạo tài liệu mới trong dự án P1. API cần trả lời:
+Example: Lan sends `POST /tenants/A/projects/P1/documents` to create a new document in project P1. The API must answer:
 
-> Lan, tại tenant A, có được phép tạo **tài liệu** trong **dự án P1** với các thuộc tính được yêu cầu hay không?
+> Is Lan, in tenant A, allowed to create a **document** in **project P1** with the requested attributes?
 
-Đây là một **quyết định cấp quyền**. Trước đó, bước **authentication** chỉ xác định ai thực sự đang gọi API. Lan có phiên đăng nhập hợp lệ không có nghĩa Lan được tạo tài liệu trong mọi dự án.
+This is an **authorization decision**. Prior to this, the **authentication** step only determines who is actually calling the API. Lan having a valid login session does not mean Lan is allowed to create documents in every project.
 
-Điều đặc biệt của `create` là **đối tượng được tạo chưa tồn tại**. Chính sách không thể dựa vào `newDocument.id` hoặc ACL đã gắn trên chính đối tượng mới như ở thao tác `read/update/delete`. Thay vào đó, nó thường đánh giá quyền đối với **loại tài nguyên**, **tenant**, **đối tượng cha**, **phạm vi dự kiến tạo** và **thuộc tính đề xuất**.
+What is special about `create` is that **the object being created does not yet exist**. The policy cannot rely on `newDocument.id` or an ACL attached to the new object itself as in `read/update/delete` operations. Instead, it typically evaluates permissions on the **resource type**, **tenant**, **parent object**, **intended creation scope**, and **proposed attributes**.
 
-| Action | Tài nguyên cần xem xét khi ra quyết định | Ví dụ |
+| Action | Resource to inspect when deciding | Example |
 | --- | --- | --- |
-| `document:read` | Tài liệu **đang tồn tại** và ACL/trạng thái của nó | Lan được xem tài liệu D1 không? |
-| `document:update` | Tài liệu đang tồn tại và các trường muốn sửa | Lan được đổi tiêu đề D1 không? |
-| `document:delete` | Tài liệu đang tồn tại và ràng buộc xóa | Lan được xóa D1 không? |
-| **`document:create`** | Loại tài nguyên sẽ tạo, **project chứa nó**, tenant và **thuộc tính dự kiến** | Lan được tạo tài liệu mới trong P1 không? |
+| `document:read` | An **existing** document and its ACL/status | Can Lan view document D1? |
+| `document:update` | An existing document and the fields to modify | Can Lan change the title of D1? |
+| `document:delete` | An existing document and deletion constraints | Can Lan delete D1? |
+| **`document:create`** | Resource type to be created, **containing project**, tenant, and **intended attributes** | Can Lan create a new document in P1? |
 
-**Phân biệt thuật ngữ:** Ở đây, “Create action” là **thao tác tạo một tài nguyên**. Việc **khai báo thêm action/permission mới vào danh mục chính sách** (ví dụ lần đầu định nghĩa quyền `document:create`) là công việc quản trị policy khác; không được mở API cho client tùy ý tự tạo tên quyền rồi tự gán quyền.
+**Terminology distinction:** Here, “Create action” refers to **the operation of creating a resource**. **Declaring a new action/permission in the policy catalog** (e.g., defining the `document:create` permission for the first time) is a separate policy administration task; clients must never be exposed to an API that lets them arbitrarily create permission names and assign permissions to themselves.
 
-## 2. Biểu diễn đúng yêu cầu tạo
+## 2. Properly representing a create request
 
-Ta có thể viết một yêu cầu cấp quyền tổng quát:
+We can write a general authorization request as:
 
 ```text
 authorize(subject, action, target, context) -> PERMIT | DENY
 
-subject = user:lan, thành viên tenant A, role contributor
+subject = user:lan, member of tenant A, role contributor
 action  = document:create
 target  = type:document, parent:project/P1 (tenant A)
-context = project đang active, muốn tạo visibility=private
+context = project is active, wants to create with visibility=private
 ```
 
-Đối với create, `target` cần thể hiện **địa điểm và phạm vi sẽ chứa đối tượng mới**. Có thể tách thành các phần:
+For create, `target` needs to represent **the location and scope that will contain the new object**. It can be broken down into parts:
 
-| Thành phần | Dữ liệu kiểm tra | Nguồn đáng tin |
+| Component | Data to check | Trusted source |
 | --- | --- | --- |
-| **Subject** | `subject.id`, trạng thái tài khoản, tư cách thành viên và role trong tenant | Danh tính đã xác thực, kho membership do server tra cứu |
-| **Action** | `document:create` | Endpoint/service xác định cố định theo nghiệp vụ |
-| **Target resource type** | Tạo `document` hay `project`, không nhầm với đối tượng cha | Chính API hoặc command đang thực hiện |
-| **Parent/scope** | `project.id`, `project.tenantId`, project membership, trạng thái project | Bản ghi project do server nạp và kiểm chứng |
-| **Proposed attributes** | `visibility`, phân loại dữ liệu, tên, nội dung có ràng buộc | Dữ liệu client gửi **sau validation**, đối chiếu với chính sách đáng tin |
-| **Context** | Tenant đang hoạt động, thời điểm, nguồn request, hạn mức, cờ khóa | Context do server xác minh hoặc tự tính |
+| **Subject** | `subject.id`, account status, tenant membership, and role | Authenticated identity, membership store looked up by the server |
+| **Action** | `document:create` | Endpoint/service fixed according to business logic |
+| **Target resource type** | Creating a `document` or a `project`, not confused with the parent object | The API or command being executed |
+| **Parent/scope** | `project.id`, `project.tenantId`, project membership, project status | Project record loaded and verified by the server |
+| **Proposed attributes** | `visibility`, data classification, name, constrained content | Client-submitted data **after validation**, checked against trusted policy |
+| **Context** | Active tenant, timestamp, request origin, quota, lock flags | Context verified or computed by the server |
 
-Một điểm rất quan trọng: giá trị `tenantId` và `projectId` có thể xuất hiện trong URL, nhưng client **chỉ đề xuất nơi tạo**. Server phải kiểm chứng rằng:
+A crucial point: `tenantId` and `projectId` values may appear in the URL, but the client **only proposes where to create**. The server must verify that:
 
-1. Chủ thể là thành viên hợp lệ của tenant đã chọn.
-2. Project thực sự thuộc tenant đó.
-3. Chủ thể có quyền `document:create` **trong project ấy**.
-4. Các thuộc tính của tài liệu định tạo không vi phạm chính sách, ví dụ không được xuất bản cho cả tenant khi project cấm chia sẻ rộng.
+1. The subject is a valid member of the selected tenant.
+2. The project actually belongs to that tenant.
+3. The subject has the `document:create` permission **in that project**.
+4. The attributes of the document to be created do not violate policy, for example not publishing to the entire tenant when the project forbids broad sharing.
 
-Đừng dùng các trường `createdBy`, `ownerId`, `tenantId`, `role` hoặc `acl` từ request body làm căn cứ cấp quyền: đây là những trường client có thể giả mạo. Chúng phải được server **xác định hoặc kiểm soát qua API quản trị riêng**.
+Do not use `createdBy`, `ownerId`, `tenantId`, `role`, or `acl` fields from the request body as the basis for authorization: these are fields a client can spoof. They must be **determined by the server or controlled through separate administrative APIs**.
 
-## 3. Luồng ra quyết định create ở server
+## 3. Server-side create decision flow
 
 ```mermaid
 flowchart TD
-    A[Client gửi yêu cầu tạo] --> B[Server xác thực actor]
-    B --> C{Danh tính hợp lệ?}
-    C -->|Không| X[401]
-    C -->|Có| D[Phân tích và kiểm tra dữ liệu đầu vào]
-    D --> E[Đọc tenant membership và parent từ DB]
-    E --> F{Parent và tenant đúng phạm vi?}
-    F -->|Không| Y[403 hoặc 404 theo chính sách]
-    F -->|Có| G[PDP đánh giá action:create, role, attributes, context]
+    A[Client sends create request] --> B[Server authenticates actor]
+    B --> C{Valid identity?}
+    C -->|No| X[401]
+    C -->|Yes| D[Parse and validate input data]
+    D --> E[Read tenant membership and parent from DB]
+    E --> F{Parent and tenant in valid scope?}
+    F -->|No| Y[403 or 404 per policy]
+    F -->|Yes| G[PDP evaluates action:create, role, attributes, context]
     G --> H{PERMIT?}
-    H -->|Không| Z[403 / từ chối, ghi log]
-    H -->|Có| I[Kiểm tra lại điều kiện cần thiết khi ghi]
-    I --> J[Server gán tenant, owner, ID và tạo đối tượng]
-    J --> K[201 Created / kết quả và audit]
+    H -->|No| Z[403 / deny, write log]
+    H -->|Yes| I[Re-verify required conditions at write time]
+    I --> J[Server assigns tenant, owner, ID and creates object]
+    J --> K[201 Created / result and audit]
 ```
 
-Theo kiến trúc chính sách:
+According to policy architecture:
 
-- **PEP – Policy Enforcement Point:** Controller/service chặn thao tác và buộc kết quả `PERMIT/DENY` có hiệu lực.
-- **PDP – Policy Decision Point:** Hàm hoặc dịch vụ đưa ra quyết định dựa trên subject, action, target và context.
-- **PIP – Policy Information Point:** Kho thông tin đáng tin về role, group, project, tenant, hạn mức và trạng thái.
-- **PAP – Policy Administration Point:** Nơi quản lý chính sách, quyền và phiên bản, có review và kiểm thử.
+- **PEP – Policy Enforcement Point:** Controller/service intercepts the operation and enforces the `PERMIT/DENY` result.
+- **PDP – Policy Decision Point:** Function or service that makes a decision based on subject, action, target, and context.
+- **PIP – Policy Information Point:** Trusted store of information on roles, groups, projects, tenants, quotas, and status.
+- **PAP – Policy Administration Point:** Place where policies, permissions, and versions are managed, with review and testing.
 
-Không phải request tạo nào cũng kết thúc bằng `201`. Nếu dữ liệu không hợp lệ có thể trả `400/422`; thiếu xác thực hợp lệ thường là `401`; thiếu quyền là `403`; đối tượng cha không tồn tại trong phạm vi có thể là `404`. Nếu xảy ra xung đột phiên bản/khóa duy nhất có thể dùng `409`. **Mã HTTP mô tả kết quả**, không thay thế quyết định phân quyền.
+Not every create request ends with `201`. Invalid data may return `400/422`; lack of valid authentication is usually `401`; lack of permission is `403`; a parent object that does not exist within scope may be `404`. If a version/unique key conflict occurs, `409` may be used. **HTTP status codes describe the outcome**, not replace the authorization decision.
 
-## 4. Kết hợp RBAC, ABAC, quyền parent và tenant
+## 4. Combining RBAC, ABAC, parent permissions, and tenant
 
-Ví dụ sản phẩm lưu tài liệu trong các dự án thuộc từng tenant. Ta quy định:
+Consider a product storing documents in projects belonging to each tenant. We specify:
 
-| Điều kiện | Quy tắc |
+| Condition | Rule |
 | --- | --- |
-| **Tenant isolation** | Actor và project phải thuộc cùng tenant đang xử lý; không có quyền mặc định xuyên tenant. |
-| **RBAC** | Chỉ `contributor` hoặc `admin` **trong tenant đó** có quyền tạo tài liệu. |
-| **Quyền cấp đối tượng cha** | Actor phải nằm trong danh sách người được tạo tài liệu của **project cụ thể** (hoặc một ACL/group tương đương). |
-| **ABAC – trạng thái** | Project phải đang `active`; khi `archived` thì từ chối. |
-| **ABAC – dữ liệu dự kiến** | Không tạo tài liệu có `visibility=tenant` khi project chỉ cho phép `private`. |
-| **Mặc định** | Không thỏa bất kỳ điều kiện bắt buộc nào thì `DENY`. |
+| **Tenant isolation** | The actor and the project must belong to the active tenant; there is no default cross-tenant permission. |
+| **RBAC** | Only `contributor` or `admin` **in that tenant** has permission to create documents. |
+| **Parent-level permission** | The actor must be in the list of allowed document creators of the **specific project** (or an equivalent ACL/group). |
+| **ABAC – status** | The project must be `active`; if `archived`, deny. |
+| **ABAC – proposed data** | Do not create a document with `visibility=tenant` when the project only allows `private`. |
+| **Default** | If any mandatory condition is not met, `DENY`. |
 
-Giả sử Lan là `contributor` trong tenant A và được tạo tài liệu ở P1; Minh cũng là `contributor` trong A nhưng chỉ có quyền tạo ở P2. Lan được tạo trong P1, Minh bị từ chối ở P1 dù **vai trò giống nhau**. Họ không được dùng role của A để tạo dữ liệu trong tenant B.
+Suppose Lan is a `contributor` in tenant A and is allowed to create documents in P1; Minh is also a `contributor` in A but only has creation permission in P2. Lan can create in P1, while Minh is denied in P1 despite having the **same role**. Neither can use their role in A to create data in tenant B.
 
-Một chính sách có thể diễn đạt:
+A policy can be expressed as:
 
 ```text
-PERMIT document:create khi và chỉ khi:
+PERMIT document:create if and only if:
     subject.active
     AND membership(subject, tenant).active
     AND membership.role IN {contributor, admin}
     AND project.tenantId == tenant
     AND project.status == active
-    AND subject có quyền create ở project
-    AND proposedAttributes phù hợp quy định của project
-DENY trong mọi trường hợp còn lại.
+    AND subject has create permission in project
+    AND proposedAttributes comply with project rules
+DENY in all other cases.
 ```
 
-Các điều kiện cho phép **phải kết hợp bằng AND** theo chính sách minh họa này. Một grant ACL `DENY` riêng, nếu hệ thống hỗ trợ, cũng cần cách ưu tiên rõ ràng như **deny-overrides**. Không nên biến `admin` thành cờ bỏ qua mọi ràng buộc tenant, trạng thái hoặc an toàn nghiệp vụ.
+The allow conditions **must be combined with AND** under this illustrative policy. An explicit `DENY` ACL grant, if supported by the system, also needs a clear precedence rule such as **deny-overrides**. Do not turn `admin` into a flag that bypasses all tenant, status, or business safety constraints.
 
-## 5. Authorization cho create: quyền đối với đối tượng chưa tồn tại
+## 5. Authorization for create: permissions on an object that does not yet exist
 
-Create làm lộ một bẫy thiết kế: **“kiểm tra quyền đối tượng” không đồng nghĩa “chỉ có thể kiểm tra một ID đối tượng đã có”**.
+Create exposes a design trap: **“object-level permission checking” does not mean “only checking an existing object ID”**.
 
-Các kiểu target thường gặp:
+Common target types:
 
-| Kiểu tạo | Target nên kiểm tra | Ví dụ quyền |
+| Create type | Target to check | Permission example |
 | --- | --- | --- |
-| Tạo đối tượng **trong container** | Tenant + thư mục/dự án chứa | `document:create` trên project P1 |
-| Tạo tài nguyên **cấp tenant** | Tenant + loại tài nguyên + quota/chính sách | `project:create` trong tenant A |
-| Tạo **con** của một đối tượng | Đối tượng cha và quan hệ tới actor | `comment:create` trên ticket T9 |
-| Tạo tài khoản hoặc thành viên | Tenant + mục tiêu được mời + quyền quản trị | `member:invite` vào tenant A |
-| Tạo đối tượng nhạy cảm | Đối tượng cha + thuộc tính dự kiến + tách biệt nhiệm vụ | `payment:create` dưới tài khoản được phép |
+| Create an object **inside a container** | Tenant + containing folder/project | `document:create` on project P1 |
+| Create a **tenant-level** resource | Tenant + resource type + quota/policy | `project:create` in tenant A |
+| Create a **child** of an object | Parent object and relation to actor | `comment:create` on ticket T9 |
+| Create an account or member | Tenant + invited target + admin permission | `member:invite` into tenant A |
+| Create a sensitive object | Parent object + proposed attributes + separation of duties | `payment:create` under an allowed account |
 
-Ví dụ quyền `comment:create` trên ticket khác quyền `ticket:update`. Người dùng có thể được phép bình luận nhưng không được đổi chủ ticket hoặc trạng thái. Tương tự, tạo project mới không phải là quyền tự thêm bản thân làm admin tenant.
+For example, `comment:create` on a ticket differs from `ticket:update`. A user may be allowed to comment but not change the ticket owner or status. Similarly, creating a new project does not grant permission to add oneself as a tenant admin.
 
-Đối với hệ thống dùng **ACL** hoặc **ReBAC**, policy có thể dựa trên `canCreateChild(subject, parent)`. Đối với **ABAC**, policy có thể kiểm soát `draft.classification`, `draft.visibility` và nhãn bảo mật. Với **RBAC**, role cho phép thực hiện loại thao tác. Phải kết hợp chúng với ranh giới tenant.
+For systems using **ACL** or **ReBAC**, the policy can rely on `canCreateChild(subject, parent)`. For **ABAC**, the policy can control `draft.classification`, `draft.visibility`, and security labels. With **RBAC**, the role permits performing the operation type. They must be combined with tenant boundaries.
 
-Sau khi tạo xong, quyền **read/update/delete** đối với đối tượng mới là **các quyết định riêng**. Chính sách phải xác định owner và ACL ban đầu ở thời điểm tạo; đừng mặc nhiên suy luận “người tạo được toàn quyền” nếu nghiệp vụ không quy định như vậy.
+Once created, **read/update/delete** permissions on the new object are **separate decisions**. The policy must determine the initial owner and ACL at creation time; do not implicitly assume “the creator gets full permissions” unless business rules specify so.
 
-## 6. Ví dụ TypeScript: quyết định quyền tạo tài liệu
+## 6. TypeScript example: document creation permission decision
 
-Ví dụ dưới đây là một **PDP thuần** cho `document:create`. Dữ liệu về actor, membership, project do server nạp từ nguồn có thẩm quyền; `draft` được tạo sau khi validation. Ví dụ quy định `admin` và `contributor` đều cần quyền create ở project. Việc yêu cầu quyền ở project riêng là **lựa chọn chính sách minh họa**, không phải quy tắc chung cho mọi hệ thống.
+The example below is a **pure PDP** for `document:create`. Data about the actor, membership, and project is loaded by the server from authoritative sources; `draft` is created after validation. The example requires both `admin` and `contributor` to have create permission on the project. Requiring a project-specific permission is an **illustrative policy choice**, not a universal rule for all systems.
 
 ```ts
 type Role = "viewer" | "contributor" | "admin";
@@ -168,7 +168,7 @@ type Project = {
   id: string;
   tenantId: string;
   status: "active" | "archived";
-  creatorIds: string[]; // Tập ID được phép tạo, do server quản lý.
+  creatorIds: string[]; // Set of IDs allowed to create, managed by the server.
   allowTenantVisibility: boolean;
 };
 
@@ -228,7 +228,7 @@ function authorizeCreate(req: CreateRequest): Decision {
     return decision("DENY", "NO_PARENT_CREATE_RIGHT");
   }
 
-  // Kiểm tra cả thuộc tính mà đối tượng MỚI dự kiến mang.
+  // Also check the attributes that the NEW object is intended to carry.
   if (draft.visibility !== "private" &&
       draft.visibility !== "tenant") {
     return decision("DENY", "INVALID_VISIBILITY");
@@ -247,28 +247,28 @@ function authorizeCreate(req: CreateRequest): Decision {
 }
 ```
 
-Hàm trên **không tự ghi database**. Nó có thể được unit test riêng và được gọi bởi API, service command hoặc batch job. Một số điểm cần hiểu:
+The function above **does not write to the database itself**. It can be unit tested independently and invoked by an API, service command, or batch job. Key points to understand:
 
-- `activeTenantId` do client chọn chỉ là **tham số mục tiêu**; quyền tenant được kiểm tra qua membership tin cậy và `parent.tenantId`.
-- `creatorIds` minh họa quyền tại đối tượng cha. Khi dùng group/ACL/role binding, PIP phải tính **quyền hiệu lực** từ quan hệ đang có hiệu lực, tránh tin danh sách group client tự gửi.
-- `visibility` là thuộc tính **dự kiến của tài liệu mới**; phải kiểm tra trước khi tạo để không vô tình phát hành tài liệu ra phạm vi rộng hơn.
-- Trong code thực tế, cần **validation schema runtime** cho mọi thuộc tính quan trọng, bởi kiểu TypeScript không ngăn payload JSON giả mạo trong lúc chạy.
-- Quyết định `PERMIT` chỉ đúng với **dữ liệu và thời điểm đã kiểm tra**; trước khi commit, điều kiện còn nhạy cảm cần được bảo vệ lại.
+- `activeTenantId` selected by the client is only a **target parameter**; tenant permission is checked via trusted membership and `parent.tenantId`.
+- `creatorIds` illustrates permission at the parent object. When using groups/ACLs/role bindings, the PIP must compute **effective permissions** from currently active relationships, avoiding trusting client-sent group lists.
+- `visibility` is an **intended attribute of the new document**; it must be checked before creation so a document is not inadvertently published to a broader scope.
+- In production code, **runtime schema validation** is needed for all critical attributes, because TypeScript types do not prevent forged JSON payloads at runtime.
+- A `PERMIT` decision is only valid for the **data and point in time checked**; before committing, sensitive conditions need to be protected again.
 
-## 7. Ví dụ endpoint: không để client chọn owner, tenant hay ACL
+## 7. Endpoint example: never let the client choose owner, tenant, or ACL
 
-Một lỗ hổng phổ biến ở API create là **mass assignment**: lấy toàn bộ JSON body rồi truyền thẳng vào ORM. Nếu body chứa `createdBy`, `tenantId`, `acl` hoặc `isPublished`, kẻ tấn công có thể cố tạo bản ghi dưới danh nghĩa người khác, tenant khác hoặc với quyền truy cập rộng.
+A common vulnerability in create APIs is **mass assignment**: taking the entire JSON body and passing it directly into the ORM. If the body contains `createdBy`, `tenantId`, `acl`, or `isPublished`, an attacker may try to create a record under someone else's identity, in another tenant, or with broad access rights.
 
-**Mẫu nguy hiểm:**
+**Dangerous pattern:**
 
 ```ts
-// VÍ DỤ SAI — không dùng trong ứng dụng thật.
+// BAD EXAMPLE — do not use in a real application.
 const document = await db.documents.create({
-  data: request.body, // Body có thể chứa tenantId, createdBy, acl...
+  data: request.body, // Body may contain tenantId, createdBy, acl...
 });
 ```
 
-**Luồng an toàn hơn (pseudocode, phụ thuộc framework/ORM):**
+**Safer flow (pseudocode, framework/ORM dependent):**
 
 ```ts
 async function createDocumentHandler(request) {
@@ -278,8 +278,8 @@ async function createDocumentHandler(request) {
   const tenantId = request.params.tenantId;
   const projectId = request.params.projectId;
 
-  // Chỉ nhận title, body, visibility; từ chối unknown/forbidden fields
-  // như id, tenantId, projectId, createdBy, ownerId, role, acl.
+  // Accept only title, body, visibility; reject unknown/forbidden fields
+  // such as id, tenantId, projectId, createdBy, ownerId, role, acl.
   const draft = parseDocumentDraftStrict(request.body);
   if (!draft.ok) return http(422);
 
@@ -300,8 +300,8 @@ async function createDocumentHandler(request) {
   if (check.effect !== "PERMIT") return http(403);
 
   return db.transaction(async tx => {
-    // Bảo vệ lại trạng thái project/membership/quyền khi commit,
-    // kết hợp khóa hoặc điều kiện ghi tùy yêu cầu nhất quán của DB.
+    // Re-protect project/membership/permission state at commit time,
+    // combining locks or write conditions depending on DB consistency requirements.
     const current = await reloadCreatePolicyFacts(tx, identity.id,
       projectId, tenantId);
     const recheck = current && authorizeCreate({
@@ -323,7 +323,7 @@ async function createDocumentHandler(request) {
         title: draft.value.title,
         body: draft.value.body,
         visibility: draft.value.visibility,
-        // ID, ACL mặc định, timestamps do server/DB xác định.
+        // ID, default ACL, timestamps are determined by the server/DB.
       },
     });
     return http(201, allowedCreateResponse(created));
@@ -331,124 +331,124 @@ async function createDocumentHandler(request) {
 }
 ```
 
-Đây là **pseudocode**: các hàm `verifySession`, `parseDocumentDraftStrict`, `reloadCreatePolicyFacts`, `AccessDeniedError` và `allowedCreateResponse` cần được hiện thực trong ứng dụng. Điều kiện transaction **chỉ đủ mạnh** nếu cơ chế khóa/isolation/conditional write của database ngăn được thay đổi bất hợp lệ giữa kiểm tra cuối và thao tác ghi. Với quyền nhạy cảm, hãy xác định rõ yêu cầu thu hồi tức thời và chọn cơ chế đồng bộ phù hợp.
+This is **pseudocode**: functions like `verifySession`, `parseDocumentDraftStrict`, `reloadCreatePolicyFacts`, `AccessDeniedError`, and `allowedCreateResponse` must be implemented in the application. Transaction conditions are **only strong enough** if the database's locking/isolation/conditional write mechanism prevents invalid changes between the final check and the write operation. For sensitive permissions, clearly define immediate revocation requirements and choose an appropriate synchronization mechanism.
 
-**Nguồn giá trị tin cậy sau khi tạo:**
+**Trusted value sources after creation:**
 
-| Trường | Ai quyết định? | Vì sao? |
+| Field | Who decides? | Why? |
 | --- | --- | --- |
-| `id` | Server/DB | Tránh chiếm ID hoặc tạo liên kết không hợp lệ |
-| `tenantId` | Từ project thật đã nạp và kiểm chứng | Ngăn tạo chéo tenant |
-| `projectId` | Từ đối tượng cha đã xác minh | Ngăn gắn tài liệu vào project không được phép |
-| `createdBy` | Từ principal đã xác thực | Ngăn giả mạo chủ sở hữu/người tạo |
-| `acl`/quyền mặc định | Chính sách server; thao tác chia sẻ riêng khi cần | Ngăn tự cấp quyền nâng cao |
-| `title`, `body`, `visibility` | Client đề xuất sau validation **và** policy | Dữ liệu nghiệp vụ vẫn phải tuân thủ giới hạn |
+| `id` | Server/DB | Avoid ID squatting or creating invalid links |
+| `tenantId` | From the real loaded and verified project | Prevent cross-tenant creation |
+| `projectId` | From the verified parent object | Prevent attaching a document to an unauthorized project |
+| `createdBy` | From the authenticated principal | Prevent owner/creator spoofing |
+| `acl`/default permissions | Server policy; separate sharing operations when needed | Prevent self-granting elevated permissions |
+| `title`, `body`, `visibility` | Proposed by client after validation **and** policy | Business data must still obey constraints |
 
-Không phải cứ tài liệu được tạo thành công thì người tạo có quyền sửa/xóa/chia sẻ vô hạn. Quyền sau tạo phải theo policy read/update/delete riêng, và default ACL phải được áp dụng nhất quán.
+Just because a document was created successfully does not mean the creator has unlimited edit/delete/share rights. Post-creation permissions must follow separate read/update/delete policies, and default ACLs must be applied consistently.
 
-## 8. Những đường tạo gián tiếp dễ bị bỏ sót
+## 8. Indirect creation paths that are easily overlooked
 
-Trong ứng dụng thực, dữ liệu mới có thể xuất hiện từ nhiều đường gọi, không chỉ nút “Tạo” trên UI:
+In real applications, new data can originate from many call paths, not just the “Create” button in the UI:
 
-| Đường thao tác | Điều cần kiểm soát |
+| Operation path | What must be controlled |
 | --- | --- |
-| `POST /documents` | Kiểm tra `document:create` trên tenant và parent trước khi insert |
-| `PUT /documents/{id}` có upsert | Nhánh **insert** cần quyền create, nhánh update cần quyền update; không dùng cùng một kiểm tra mơ hồ |
-| Sao chép tài liệu (`duplicate/copy`) | Kiểm tra quyền **đọc nguồn** và **tạo tại đích**; không tự sao chép ACL nhạy cảm |
-| Import CSV hoặc tạo hàng loạt | Kiểm tra từng đối tượng/phạm vi đích, giới hạn số lượng, xử lý lỗi từng phần an toàn |
-| Tạo qua API nội bộ/GraphQL | Cưỡng chế quyền ở service/command dùng chung, không chỉ ở gateway hoặc UI |
-| Job nền, sự kiện, workflow | Kiểm tra service principal hoặc ngữ cảnh ủy quyền phù hợp; xác định rõ ai là actor thật |
-| Tạo comment, invitation, file attachment | Quyền `comment:create`, `member:invite`, `attachment:create` riêng; không suy từ quyền sửa parent |
-| Tạo bằng quyền admin | Vẫn áp ranh giới tenant, trạng thái tài nguyên, audit và nghĩa vụ nghiệp vụ trừ khi có ngoại lệ rõ |
+| `POST /documents` | Check `document:create` on tenant and parent before inserting |
+| `PUT /documents/{id}` with upsert | The **insert** branch needs create permission, the update branch needs update permission; do not use a single vague check |
+| Copy document (`duplicate/copy`) | Check permission to **read the source** and **create at the destination**; do not automatically copy sensitive ACLs |
+| CSV import or bulk creation | Check each target object/scope, limit count, handle partial errors safely |
+| Creation via internal API/GraphQL | Enforce permissions in shared service/command, not only at gateway or UI |
+| Background jobs, events, workflows | Check service principal or appropriate delegation context; clearly identify who the real actor is |
+| Create comment, invitation, file attachment | Separate `comment:create`, `member:invite`, `attachment:create` permissions; do not infer from parent edit permission |
+| Creation with admin privileges | Still enforce tenant boundaries, resource status, audit, and business obligations unless explicitly exempted |
 
-Ví dụ, user chỉ được xem tài liệu nguồn ở tenant A nhưng muốn **copy sang project B**. Được đọc nguồn không đồng nghĩa được tạo ở B; cần kiểm tra **hai hành động trên hai tài nguyên/phạm vi**. Nếu thuộc tính phân loại dữ liệu không cho phép mang sang tenant khác thì cũng phải từ chối dù người dùng có quyền tạo ở B.
+For example, a user is only allowed to view a source document in tenant A but wants to **copy it to project B**. Being allowed to read the source does not mean being allowed to create in B; **two actions on two resources/scopes** must be checked. If the data classification attribute forbids moving it to another tenant, it must also be denied even if the user has create permission in B.
 
-Ở hệ thống dùng sự kiện không đồng bộ, quyền của người dùng có thể thay đổi sau khi job được đưa vào hàng đợi. Thiết kế phải làm rõ xử lý theo quyền tại **thời điểm gửi yêu cầu** hay **thời điểm thực thi**, phù hợp mức rủi ro; không để worker dùng tài khoản có đặc quyền rộng để vô tình bỏ qua ranh giới tenant (**confused deputy**).
+In systems using asynchronous events, a user's permissions can change after a job is enqueued. The design must clarify whether to handle permissions at **request submission time** or **execution time**, matching the risk level; never let a worker use a broadly privileged account to inadvertently bypass tenant boundaries (**confused deputy**).
 
-## 9. Quản lý policy và kiểm toán create
+## 9. Policy management and auditing create
 
-Một action nên có **tên quyền ổn định, mang nghĩa nghiệp vụ**, ví dụ `document:create`, `invoice:create`, `project:create`. Tránh suy toàn bộ quyền từ HTTP verb: `POST` có thể là thao tác search, approve, import hoặc create; `PUT` đôi khi có thể tạo đối tượng mới.
+An action should have a **stable, business-meaningful permission name**, such as `document:create`, `invoice:create`, `project:create`. Avoid inferring all permissions from the HTTP verb: `POST` could be a search, approve, import, or create operation; `PUT` can sometimes create a new object.
 
-Khi thêm action mới:
+When adding a new action:
 
-1. Xác định rõ **loại tài nguyên**, **phạm vi** và **điều kiện cho phép**.
-2. Gán quyền cho role/group/ACL có phạm vi phù hợp, review theo **least privilege**.
-3. Cập nhật PDP/PEP, schema đầu vào, quy tắc owner/ACL mặc định.
-4. Kiểm thử các quyền khác nhau ở từng tenant và parent, mặc định `DENY` đối với hành động chưa cấu hình.
-5. Quản lý phiên bản policy và có phương án rollback khi quyền mở quá rộng.
+1. Clearly define the **resource type**, **scope**, and **allow conditions**.
+2. Assign permissions to roles/groups/ACLs with appropriate scope, reviewed under **least privilege**.
+3. Update the PDP/PEP, input schema, and default owner/ACL rules.
+4. Test different permissions across tenants and parents, defaulting to `DENY` for unconfigured actions.
+5. Version policies and maintain a rollback plan if permissions are opened too broadly.
 
-Lưu audit cho cả **quyết định** và **kết quả insert**. Một bản ghi hữu ích có thể gồm:
+Record audit logs for both **the decision** and **the insert outcome**. A useful record may include:
 
-| Trường | Ví dụ | Ý nghĩa |
+| Field | Example | Meaning |
 | --- | --- | --- |
-| `timestamp`, `requestId` | Thời điểm và ID tương quan | Ghép request với các bước xử lý |
-| `subjectId`, `tenantId` | `user:lan`, `tenant:A` | Ai yêu cầu tại tenant nào |
-| `action`, `resourceType`, `parentId` | `document:create`, `document`, `project:P1` | Tạo loại gì và trong container nào |
-| `decision`, `reason`, `policyVersion` | `DENY`, `ROLE_NOT_ALLOWED`, `v1` | Giải thích quyết định theo phiên bản |
-| `createdResourceId` (nếu thành công) | `document:D20` | Liên kết tới đối tượng mới |
-| `executionOutcome` | `committed`, `blocked`, `failed` | Phân biệt cho phép với giao dịch thành công |
+| `timestamp`, `requestId` | Timestamp and correlation ID | Correlate the request across processing steps |
+| `subjectId`, `tenantId` | `user:lan`, `tenant:A` | Who requested and in which tenant |
+| `action`, `resourceType`, `parentId` | `document:create`, `document`, `project:P1` | What type is created and inside which container |
+| `decision`, `reason`, `policyVersion` | `DENY`, `ROLE_NOT_ALLOWED`, `v1` | Explain the decision by policy version |
+| `createdResourceId` (if succeeded) | `document:D20` | Link to the new object |
+| `executionOutcome` | `committed`, `blocked`, `failed` | Distinguish authorization grant from successful transaction |
 
-Không ghi access token, mật khẩu, toàn bộ body chứa nội dung tài liệu hoặc dữ liệu nhạy cảm không cần thiết. Mã lý do chi tiết có thể chỉ nằm trong log nội bộ, vì thông báo client quá cụ thể có thể tiết lộ sự tồn tại của project hoặc tenant khác.
+Do not log access tokens, passwords, full request bodies containing document content, or unnecessary sensitive data. Detailed reason codes may stay in internal logs only, because overly specific client messages can leak the existence of other projects or tenants.
 
-## 10. Ma trận kiểm thử quyền create
+## 10. Create permission test matrix
 
-Giả sử Lan là `contributor` tại tenant A, được phép tạo tài liệu trong project P1; P1 thuộc A, đang `active`, chỉ cho phép `visibility=private`. P2 cũng thuộc A nhưng Lan **không** có quyền tạo; P3 thuộc tenant B. Các ca sau kiểm tra **quyết định** và **hành vi thật ở API/DB**:
+Suppose Lan is a `contributor` in tenant A and is allowed to create documents in project P1; P1 belongs to A, is `active`, and only allows `visibility=private`. P2 also belongs to A but Lan does **not** have create permission there; P3 belongs to tenant B. The following cases verify both the **decision** and **actual API/DB behavior**:
 
-| Ca | Tình huống | Quyết định kỳ vọng | Kiểm chứng tại server |
+| Case | Scenario | Expected decision | Server-side verification |
 | --- | --- | --- | --- |
-| 1 | Lan tạo tài liệu private ở P1 | `PERMIT` | Có bản ghi mới, tenant/owner lấy từ server |
-| 2 | Lan tạo tài liệu `visibility=tenant` ở P1 | `DENY` | Không tạo bản ghi |
-| 3 | Lan tạo tài liệu ở P2 | `DENY` | Không được dùng role tenant để vượt ACL project |
-| 4 | Lan gọi tenant A nhưng đưa `projectId=P3` thuộc B | `DENY`/`404` | Không có bản ghi ở A hoặc B |
-| 5 | Người dùng `viewer` tại A được thêm vào danh sách creator P1 | `DENY` | Quyền parent không thay thế role tạo |
-| 6 | Tài khoản Lan bị vô hiệu hóa hoặc mất membership A | `DENY` | Không ghi mới sau hiệu lực thu hồi |
-| 7 | P1 chuyển sang `archived` | `DENY` | Không tạo trong project đóng |
-| 8 | Body giả mạo `createdBy`, `tenantId`, `acl` | Từ chối input hoặc bỏ qua trường theo quy ước an toàn | Không chấp nhận giá trị giả mạo |
-| 9 | `PUT` upsert vào ID chưa tồn tại; actor chỉ có quyền update | `DENY` cho nhánh create | Không insert bằng quyền update |
-| 10 | Được đọc tài liệu ở A, copy sang project P3 của B khi không có quyền tạo ở B | `DENY` | Không tạo bản sao tại B |
-| 11 | Thu hồi quyền ở P1 giữa check và insert | Không ghi trái quyền theo hợp đồng thu hồi | Transaction/conditional write bảo vệ điều kiện |
-| 12 | Server thiếu membership/role hoặc PDP lỗi | `DENY` (fail closed) | Không chuyển lỗi thành `PERMIT` |
-| 13 | Hành động mới `document:publish-and-create` chưa có policy | `DENY` | Không dùng fallback “đã đăng nhập” |
+| 1 | Lan creates a private document in P1 | `PERMIT` | New record exists, tenant/owner come from server |
+| 2 | Lan creates a `visibility=tenant` document in P1 | `DENY` | No record created |
+| 3 | Lan creates a document in P2 | `DENY` | Tenant role cannot be used to bypass project ACL |
+| 4 | Lan calls tenant A with `projectId=P3` belonging to B | `DENY`/`404` | No record in A or B |
+| 5 | A `viewer` in A is added to P1's creator list | `DENY` | Parent permission does not replace create role |
+| 6 | Lan's account is disabled or loses membership in A | `DENY` | No new writes after revocation takes effect |
+| 7 | P1 transitions to `archived` | `DENY` | No creation in closed project |
+| 8 | Body spoofs `createdBy`, `tenantId`, `acl` | Reject input or ignore fields per safe convention | Spoofed values are not accepted |
+| 9 | `PUT` upsert on nonexistent ID; actor only has update permission | `DENY` for create branch | No insert via update permission |
+| 10 | Allowed to read document in A, copies to project P3 of B without create permission in B | `DENY` | No copy created in B |
+| 11 | Permission in P1 is revoked between check and insert | Must not write against revocation contract | Transaction/conditional write protects conditions |
+| 12 | Server lacks membership/role or PDP fails | `DENY` (fail closed) | Errors do not turn into `PERMIT` |
+| 13 | New action `document:publish-and-create` has no policy yet | `DENY` | Do not fall back to “logged in” |
 
-Các phương pháp kiểm thử nên phối hợp:
+Testing methods should be combined:
 
-- **Unit test PDP:** tạo các tổ hợp role, project status, tenant và draft; thử đúng ranh giới `visibility`, thiếu quyền và xung đột deny/permit.
-- **Integration test API/DB:** gọi trực tiếp endpoint với nhiều principal, đổi `tenantId`, `projectId` và body; xác nhận **không tạo bản ghi** ở các ca bị từ chối.
-- **Property-based test:** với mọi project thuộc tenant B, actor chỉ có quyền ở A không thể tạo trong B; với mọi project `archived`, không actor nào được tạo nếu policy không có ngoại lệ rõ ràng.
-- **Race/concurrency test:** thu hồi membership, đổi trạng thái project và thay ACL trong khi request chờ commit.
-- **Đường tạo gián tiếp:** kiểm tra copy, import, upsert, GraphQL và job nền chứ không chỉ nút tạo ở UI.
+- **PDP unit tests:** generate combinations of role, project status, tenant, and draft; test exact `visibility` boundaries, missing permissions, and deny/permit conflicts.
+- **API/DB integration tests:** call endpoints directly with multiple principals, swapping `tenantId`, `projectId`, and body; confirm **no record is created** in denied cases.
+- **Property-based tests:** for every project belonging to tenant B, an actor with permissions only in A cannot create in B; for every `archived` project, no actor can create unless policy explicitly exempts them.
+- **Race/concurrency tests:** revoke membership, change project status, and alter ACLs while a request is awaiting commit.
+- **Indirect creation paths:** test copy, import, upsert, GraphQL, and background jobs rather than only the UI create button.
 
-Khi có thay đổi policy, bảng kỳ vọng phải được review theo yêu cầu nghiệp vụ trước khi cập nhật test, tránh để test chỉ lặp lại điều kiện đang viết trong code.
+When policies change, the expected results table must be reviewed against business requirements before updating tests, avoiding tests that merely mirror whatever conditions are currently written in code.
 
-## 11. Bài tập tình huống
+## 11. Scenario exercise
 
-Một nền tảng quản lý dự án có hai tenant `North` và `South`:
+A project management platform has two tenants `North` and `South`:
 
-- An là `contributor` của `North`, nằm trong danh sách được tạo ở project `N-1` nhưng không ở `N-2`.
-- `N-1` đang `active` và chỉ cho phép tài liệu `private`; `N-2` đang `archived`.
-- Bình là `admin` của `South`, không là thành viên của `North`.
-- API `POST /tenants/{tenantId}/projects/{projectId}/documents` áp policy ở mục 4.
+- An is a `contributor` of `North`, listed as allowed to create in project `N-1` but not in `N-2`.
+- `N-1` is `active` and allows only `private` documents; `N-2` is `archived`.
+- Binh is an `admin` of `South`, not a member of `North`.
+- The API `POST /tenants/{tenantId}/projects/{projectId}/documents` applies the policy in section 4.
 
-Xác định có cho phép tạo không, và vì sao:
+Determine whether creation is allowed, and why:
 
-1. An tạo tài liệu `private` ở `North/N-1`.
-2. An tạo tài liệu `tenant` ở `North/N-1`.
-3. An tạo tài liệu `private` ở `North/N-2`.
-4. Bình tạo tài liệu ở `North/N-1` bằng vai trò admin tại `South`.
-5. An tạo tài liệu ở `North/N-1` nhưng gửi body có `createdBy="binh"` và `tenantId="South"`.
-6. Một job đã nhận yêu cầu tạo ở N-1, nhưng ngay trước khi ghi An bị thu hồi quyền.
+1. An creates a `private` document in `North/N-1`.
+2. An creates a `tenant` document in `North/N-1`.
+3. An creates a `private` document in `North/N-2`.
+4. Binh creates a document in `North/N-1` using the admin role in `South`.
+5. An creates a document in `North/N-1` while sending a body with `createdBy="binh"` and `tenantId="South"`.
+6. A job already accepted a creation request in N-1, but right before writing, An's permission is revoked.
 
-**Đáp án tham khảo:**
+**Reference answers:**
 
-| Câu | Kết quả | Lý do |
+| Question | Result | Reason |
 | --- | --- | --- |
-| 1 | `PERMIT` | Đúng tenant, role, quyền parent, trạng thái và visibility |
-| 2 | `DENY` | Dữ liệu dự kiến tạo có visibility vượt policy project |
-| 3 | `DENY` | Project archived và An không có quyền ở N-2 |
-| 4 | `DENY` | Admin ở South không cấp quyền trong North |
-| 5 | Không tạo từ body giả mạo | Schema strict từ chối trường cấm; server luôn kiểm soát owner/tenant |
-| 6 | Phụ thuộc hợp đồng thu hồi; không được ghi trái quyền khi yêu cầu hiệu lực tức thời | Cần tái kiểm tra và ràng buộc giao dịch phù hợp |
+| 1 | `PERMIT` | Valid tenant, role, parent permission, status, and visibility |
+| 2 | `DENY` | Proposed data has visibility exceeding project policy |
+| 3 | `DENY` | Project is archived and An lacks permission in N-2 |
+| 4 | `DENY` | Admin in South does not grant permission in North |
+| 5 | Do not create from spoofed body | Strict schema rejects forbidden fields; server always controls owner/tenant |
+| 6 | Depends on revocation contract; must not write against permissions when immediate effect is required | Needs re-evaluation and appropriate transaction constraints |
 
-## 12. Ghi nhớ khi triển khai
+## 12. Key takeaways
 
-**Create action được quyết định trước khi đối tượng mới tồn tại.** Vì vậy, câu hỏi đúng là: **ai muốn tạo loại tài nguyên gì, trong tenant và parent nào, với những thuộc tính nào, tại thời điểm nào?** Quyết định cần dùng danh tính đã xác thực, role theo tenant, quyền trên parent/ACL, thuộc tính ABAC và ngữ cảnh đáng tin. Server phải buộc thực thi `document:create`, tự quyết định ID/owner/tenant/ACL, không cho phép các đường tạo gián tiếp bỏ qua policy, và kiểm tra lại các tiền điều kiện quan trọng khi ghi. Chính sách phải **mặc định từ chối, có kiểm toán và được kiểm thử ở cả PDP lẫn API/DB**.
+**A create action is decided before the new object exists.** Therefore, the right question is: **who wants to create what resource type, in which tenant and parent, with what attributes, at what time?** The decision must use authenticated identity, tenant-scoped role, parent/ACL permissions, ABAC attributes, and trusted context. The server must enforce `document:create`, determine ID/owner/tenant/ACL itself, prevent indirect creation paths from bypassing policy, and re-verify critical preconditions at write time. Policies must **deny by default, be audited, and be tested at both the PDP and API/DB layers**.

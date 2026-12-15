@@ -1,27 +1,27 @@
-# Metric introspection latency: đo độ trễ kiểm tra token
+# Introspection Latency Metrics: Measuring Token Verification Delay
 
-## 1. Bối cảnh và mục tiêu
+## 1. Context and Objectives
 
-Với **opaque access token**, resource server thường không tự giải mã và xác minh token như JWT. Thay vào đó, nó gọi endpoint introspection của authorization server (AS) để hỏi token còn active hay không và lấy các thuộc tính cần thiết cho quyết định truy cập. Mỗi lần gọi từ xa có thể thêm độ trễ vào API request, đặc biệt khi lưu lượng tăng, AS quá tải, mạng chậm hoặc cache không có dữ liệu.
+With **opaque access tokens**, a resource server usually cannot decode and verify the token itself like a JWT. Instead, it calls the authorization server's (AS) introspection endpoint to ask whether the token is still active and retrieve the attributes needed for access decisions. Every remote call can add latency to an API request, especially when traffic increases, the AS is overloaded, the network is slow, or the cache lacks the entry.
 
-**Introspection latency** là thời gian xử lý một lần gọi introspection tại ranh giới mà hệ thống đã chọn để đo. Đo đúng ranh giới giúp trả lời các câu hỏi vận hành: AS phản hồi chậm đến mức nào, bao nhiêu request bị timeout, độ trễ tăng ở percentile cao ra sao và cache đang giảm số lần gọi từ xa được bao nhiêu.
+**Introspection latency** is the processing time of a single introspection call at the boundary chosen by the system for measurement. Measuring at the right boundary helps answer operational questions: how slowly is the AS responding, how many requests time out, how does latency increase at higher percentiles, and how many remote calls is the cache eliminating?
 
-Trong nền tảng **Security Token Security Fundamentals**, metric này gắn với vòng đời token, opaque token, access token, refresh token, OAuth 2.0/OIDC và kiểm tra trạng thái token. Người học cần phân biệt introspection của opaque token với xác minh JWT cục bộ: JWT có thể được xác minh bằng chữ ký và claims ngay tại resource server, trong khi opaque token thường cần một nguồn trạng thái có thẩm quyền như AS.
+Within **Security Token Security Fundamentals**, this metric ties into the token lifecycle, opaque tokens, access tokens, refresh tokens, OAuth 2.0/OIDC, and token status checks. Learners need to distinguish opaque token introspection from local JWT verification: a JWT can be verified by signature and claims directly at the resource server, whereas an opaque token typically requires an authoritative state source such as the AS.
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-- Xác định chính xác khoảng thời gian cần đo cho một lần introspection.
-- Thiết kế timer, histogram, percentile và metric lỗi bằng Micrometer/Prometheus.
-- Phân tích p50, p95, p99, timeout, cache hit và tải của AS.
-- Thiết lập SLO và cảnh báo dựa trên độ trễ cùng tỷ lệ lỗi.
-- Tránh rò rỉ token và tránh cardinality bùng nổ khi gắn label cho metric.
-- Kiểm thử instrumentation để bảo đảm mọi kết quả introspection đều được ghi nhận đúng.
+- Define the exact time interval to measure for a single introspection call.
+- Design timers, histograms, percentiles, and error metrics using Micrometer/Prometheus.
+- Analyze p50, p95, p99, timeouts, cache hits, and AS load.
+- Establish SLOs and alerts based on latency together with error rates.
+- Avoid token leakage and cardinality explosion when labeling metrics.
+- Test instrumentation to ensure all introspection outcomes are recorded accurately.
 
-## 2. Introspection diễn ra ở đâu trong luồng xác thực?
+## 2. Where Does Introspection Occur in the Authentication Flow?
 
-RFC 7662 định nghĩa OAuth 2.0 Token Introspection. Resource server gửi token tới endpoint introspection qua HTTPS, thường bằng HTTP POST với tham số `token`. Resource server cũng phải xác thực với endpoint theo cơ chế được AS cấu hình. AS trả về metadata của token; thuộc tính quan trọng nhất là `active`.
+RFC 7662 defines OAuth 2.0 Token Introspection. The resource server sends the token to the introspection endpoint over HTTPS, typically via an HTTP POST with a `token` parameter. The resource server must also authenticate to the endpoint using the mechanism configured by the AS. The AS returns token metadata; the most critical attribute is `active`.
 
-Ví dụ request minh họa:
+Illustrative request example:
 
 ```http
 POST /introspect HTTP/1.1
@@ -32,7 +32,7 @@ Authorization: Basic <resource-server-credentials>
 token=<opaque-access-token>
 ```
 
-Phản hồi active có thể chứa các thuộc tính như `active`, `scope`, `client_id`, `sub`, `aud`, `iss`, `exp`, `iat`, `nbf` hoặc `jti`, tùy AS và hợp đồng triển khai. Khi `active` là `false`, resource server không được coi token là hợp lệ. Khi `active` là `true`, resource server vẫn phải kiểm tra audience, scope, tenant context và quyền trên tài nguyên theo policy của API.
+An active response may include attributes such as `active`, `scope`, `client_id`, `sub`, `aud`, `iss`, `exp`, `iat`, `nbf`, or `jti`, depending on the AS and deployment contract. When `active` is `false`, the resource server must not treat the token as valid. When `active` is `true`, the resource server must still check audience, scope, tenant context, and resource permissions per API policy.
 
 ```mermaid
 sequenceDiagram
@@ -41,108 +41,108 @@ sequenceDiagram
     participant R as Resource Server
     participant A as Authorization Server
     C->>R: API request + opaque access token
-    R->>R: Kiểm tra cache introspection
-    alt Cache hit còn hiệu lực
-        R->>R: Dùng metadata đã cache
+    R->>R: Check introspection cache
+    alt Valid cache hit
+        R->>R: Use cached metadata
     else Cache miss
         R->>A: POST /introspect + token
-        A->>A: Kiểm tra trạng thái token
-        A-->>R: active + metadata hoặc lỗi
-        R->>R: Ghi nhận latency và cache metadata theo policy
+        A->>A: Check token state
+        A-->>R: active + metadata or error
+        R->>R: Record latency and cache metadata per policy
     end
-    R->>R: Kiểm tra audience, scope, tenant và quyền
+    R->>R: Check audience, scope, tenant, and permissions
     R-->>C: API response
 ```
 
-Introspection có thể được gọi cho từng request, hoặc chỉ khi cache miss. Vì vậy, phải xác định metric đo **lần gọi AS thực tế** hay **thời gian xử lý toàn bộ bước xác thực token**, bao gồm cache. Hai chỉ số này trả lời hai câu hỏi khác nhau và nên có tên riêng.
+Introspection may be invoked on every request, or only on cache misses. Therefore, you must specify whether a metric measures an **actual AS call** or the **processing time of the entire token authentication step**, including caching. These two metrics answer different questions and should have separate names.
 
-## 3. Định nghĩa ranh giới đo latency
+## 3. Defining Latency Measurement Boundaries
 
-Trước khi tạo metric, thống nhất thời điểm bắt đầu và kết thúc. Một định nghĩa hữu ích cho `security.token.introspection` là:
+Before creating metrics, agree on the start and end timestamps. A useful definition for `security.token.introspection` is:
 
-- **Bắt đầu:** ngay trước khi resource server gọi HTTP client để gửi request tới AS.
-- **Kết thúc:** khi nhận và đọc xong response introspection, hoặc khi phát sinh timeout/lỗi mạng/lỗi xử lý response.
+- **Start:** immediately before the resource server invokes the HTTP client to send the request to the AS.
+- **End:** when the introspection response has been received and read, or when a timeout/network error/response processing error occurs.
 
-Khoảng thời gian này bao gồm chi phí HTTP client, DNS/TLS nếu có thiết lập kết nối mới, mạng hai chiều, hàng đợi tại AS, xử lý tại AS, response transfer và deserialize. Nếu connection pool tái sử dụng kết nối, thời gian đo thường ngắn hơn do không cần tạo kết nối mới.
+This interval includes HTTP client overhead, DNS/TLS if establishing a new connection, round-trip network latency, AS queueing, AS processing, response transfer, and deserialization. If a connection pool reuses existing connections, measured duration is typically shorter because new connections do not need to be established.
 
-Không trộn lẫn các khoảng thời gian sau:
+Do not conflate the following intervals:
 
-| Chỉ số | Bắt đầu / kết thúc | Dùng để trả lời |
+| Metric | Start / End | Question Answered |
 | --- | --- | --- |
-| **Remote introspection latency** | Quanh lần gọi HTTP tới AS. | AS và đường truyền phản hồi nhanh hay chậm? |
-| **Token validation duration** | Từ lúc bắt đầu xác thực token đến khi có quyết định, gồm cache và policy cục bộ. | Bước xác thực token đóng góp bao nhiêu vào request? |
-| **API request latency** | Từ lúc server nhận request đến lúc trả response. | Người dùng/API chịu tổng độ trễ bao nhiêu? |
-| **AS processing duration** | Đo bên trong AS, quanh xử lý introspection. | AS tự xử lý mất bao lâu, chưa tính mạng client. |
+| **Remote introspection latency** | Around the HTTP call to the AS. | How fast or slow are the AS and network path responding? |
+| **Token validation duration** | From the start of token authentication until a decision is reached, including cache and local policy. | How much does token authentication contribute to the request? |
+| **API request latency** | From when the server receives the request until it returns a response. | How much total latency do users/APIs experience? |
+| **AS processing duration** | Measured inside the AS around introspection handling. | How long does the AS itself take to process, excluding client network time? |
 
-Ví dụ, remote introspection p95 là 180 ms nhưng API request p95 là 700 ms. Điều đó cho thấy introspection là một thành phần cần theo dõi, còn thời gian còn lại có thể nằm ở database, business logic, queue hoặc các dịch vụ khác. Không được kết luận toàn bộ 700 ms là do AS.
+For example, remote introspection p95 is 180 ms while API request p95 is 700 ms. That indicates introspection is a component worth monitoring, while the remaining time likely sits in databases, business logic, queues, or other services. Never conclude that all 700 ms is caused by the AS.
 
-### 3.1. Dùng đồng hồ đơn điệu
+### 3.1. Use a Monotonic Clock
 
-Độ trễ là khoảng thời gian, vì vậy cần đồng hồ đơn điệu như `System.nanoTime()` hoặc timer của Micrometer. Không lấy hiệu hai timestamp từ `LocalDateTime.now()` hay đồng hồ wall-clock vì đồng hồ hệ thống có thể được đồng bộ hoặc điều chỉnh trong lúc request đang chạy.
+Latency is a duration, so use a monotonic clock such as `System.nanoTime()` or Micrometer's timer. Do not subtract two timestamps from `LocalDateTime.now()` or a wall-clock because system clocks can be synchronized or adjusted while a request is in flight.
 
-Micrometer `Timer` dùng đơn vị thời gian phù hợp và có thể xuất histogram. Nếu dùng `Timer.Sample`, sample cần được dừng trong `finally` để cả kết quả thành công và lỗi đều được ghi nhận. Với HTTP client bất đồng bộ, chỉ dừng timer khi future hoàn tất hoặc timeout; không dừng ngay sau khi gửi request.
+Micrometer `Timer` uses appropriate time units and can export histograms. When using `Timer.Sample`, stop the sample inside `finally` so both successful and failed outcomes are recorded. With asynchronous HTTP clients, stop the timer only when the future completes or times out; do not stop it immediately after dispatching the request.
 
-### 3.2. Timeout và retry
+### 3.2. Timeouts and Retries
 
-Đặt connect timeout, response/read timeout và deadline tổng cho lần introspection. Timeout cần ngắn hơn hoặc phù hợp với latency budget của API. Nếu API phải trả trong 300 ms thì một lần introspection có timeout 2 giây sẽ khiến request vượt ngân sách.
+Configure connect timeout, response/read timeout, and an overall deadline for an introspection call. Timeouts must be shorter than or aligned with the API's latency budget. If an API must respond within 300 ms, a 2-second introspection timeout will cause requests to blow past their budget.
 
-Nếu có retry, xác định rõ metric:
+If retries are enabled, define metrics clearly:
 
-- **Attempt latency:** đo riêng từng lần gọi AS. Một request có thể tạo nhiều attempt.
-- **Logical introspection latency:** đo từ lần thử đầu tiên tới khi có kết quả cuối cùng, bao gồm backoff/retry.
-- **Retry count:** số lần thử bổ sung cho một logical call.
+- **Attempt latency:** measures each individual AS call. One request may produce multiple attempts.
+- **Logical introspection latency:** measures from the first attempt until the final outcome, including backoff/retries.
+- **Retry count:** number of additional attempts for a single logical call.
 
-Không chỉ đo attempt latency rồi kết luận người dùng không bị ảnh hưởng. Hai lần gọi 100 ms cùng backoff 50 ms tạo logical latency khoảng 250 ms. Retry cũng có thể làm AS quá tải nặng hơn; chỉ retry lỗi tạm thời, có giới hạn và có backoff/jitter phù hợp. Không retry lỗi token inactive hoặc lỗi xác thực client như thể đó là lỗi mạng.
+Do not measure only attempt latency and conclude users are unaffected. Two 100 ms calls with a 50 ms backoff create roughly 250 ms of logical latency. Retries can also worsen AS overload; retry only transient failures, with strict limits and appropriate backoff/jitter. Do not retry inactive token responses or client authentication errors as if they were network failures.
 
-## 4. Thiết kế bộ metric
+## 4. Designing the Metric Set
 
-Một bộ metric nhỏ nhưng đủ dùng có thể gồm:
+A small but sufficient metric set can include:
 
-| Metric | Loại | Ý nghĩa |
+| Metric | Type | Meaning |
 | --- | --- | --- |
-| `security.token.introspection` | Timer / histogram | Độ trễ từng lần gọi remote introspection. |
-| `security.token.introspection.cache` | Counter | Số cache hit và miss theo kết quả bounded. |
-| `security.token.introspection.retry` | Counter | Số attempt bổ sung do retry. |
-| `security.token.introspection.in_flight` | Gauge | Số lần gọi đang chờ AS, nếu hệ thống có nhu cầu theo dõi. |
-| `security.token.validation` | Timer | Tổng thời gian validation token, gồm cache và bước policy theo định nghĩa đã chọn. |
+| `security.token.introspection` | Timer / histogram | Latency of each remote introspection call. |
+| `security.token.introspection.cache` | Counter | Cache hits and misses with bounded result values. |
+| `security.token.introspection.retry` | Counter | Additional attempts caused by retries. |
+| `security.token.introspection.in_flight` | Gauge | Number of calls currently awaiting the AS, if the system needs visibility. |
+| `security.token.validation` | Timer | Total token validation time, including cache and policy steps as defined. |
 
-Tên metric là quy ước của ứng dụng; cần giữ nhất quán giữa service và dashboard. Micrometer có thể chuẩn hóa tên theo backend. Với Prometheus, timer thường được xuất thành các series như `_bucket`, `_count` và `_sum`, cùng hậu tố đơn vị tùy registry/configuration.
+Metric names are application conventions; keep them consistent across services and dashboards. Micrometer may normalize names depending on the backend. For Prometheus, timers are typically exported as series such as `_bucket`, `_count`, and `_sum`, along with unit suffixes depending on registry/configuration.
 
-### 4.1. Tag có cardinality thấp
+### 4.1. Low-Cardinality Tags
 
-Tag giúp phân tích theo kết quả nhưng mỗi tổ hợp tag tạo thêm time series. Chỉ dùng giá trị hữu hạn, có giới hạn và có ý nghĩa vận hành.
+Tags enable breakdowns by outcome, but each tag combination creates additional time series. Use only finite, bounded, operationally meaningful values.
 
-Tag có thể dùng:
+Acceptable tags:
 
 - `outcome`: `active`, `inactive`, `error`, `timeout`.
-- `issuer`: bí danh cấu hình có số lượng hữu hạn, ví dụ `primary` hoặc `partner-idp`; không dùng issuer URL tùy ý từ request.
-- `client`: tên registration cấu hình sẵn nếu số lượng nhỏ và ổn định.
-- `cache`: `hit` hoặc `miss` cho metric cache riêng.
-- `retry`: `true` hoặc `false` nếu cần phân tích attempt; tránh tag động không giới hạn.
+- `issuer`: configured alias with finite count, e.g., `primary` or `partner-idp`; never arbitrary issuer URLs from requests.
+- `client`: preconfigured registration name if the count is small and stable.
+- `cache`: `hit` or `miss` for dedicated cache metrics.
+- `retry`: `true` or `false` if attempt analysis is needed; avoid unbounded dynamic tags.
 
-Không dùng các giá trị sau làm metric tag:
+Do not use the following values as metric tags:
 
-- Raw access token, refresh token, hash token hoặc `jti`.
-- `sub`, username, email, session ID, request ID hoặc correlation ID.
-- Tenant ID, resource ID hoặc client ID do người dùng tự do tạo nếu số lượng có thể lớn.
-- URL tùy ý, exception message hoặc nội dung response.
+- Raw access tokens, refresh tokens, token hashes, or `jti`.
+- `sub`, username, email, session ID, request ID, or correlation ID.
+- User-created tenant IDs, resource IDs, or client IDs if counts can grow large.
+- Arbitrary URLs, exception messages, or response payloads.
 
-Hash token vẫn tạo cardinality gần như một time series cho mỗi token và có thể hỗ trợ liên kết dữ liệu nhạy cảm. Đừng đưa token hoặc biến thể của token vào label. Dùng trace/log có kiểm soát và correlation ID riêng nếu cần điều tra một request cụ thể.
+Even a token hash creates near one-to-one cardinality per token and can aid sensitive data correlation. Never put tokens or token derivatives into labels. Use access-controlled traces/logs and a separate correlation ID when investigating a specific request.
 
-### 4.2. Active và inactive là hai kết quả khác nhau
+### 4.2. Active and Inactive Are Two Distinct Outcomes
 
-Một response introspection hợp lệ với `active=false` không nhất thiết là lỗi của AS. Đây là kết quả nghiệp vụ: token không còn active hoặc AS không công nhận token. Metric nên phân biệt:
+A valid introspection response with `active=false` is not necessarily an AS error. It is a business outcome: the token is no longer active or the AS does not recognize it. Metrics should distinguish:
 
-- `active`: AS trả response hợp lệ và token active.
-- `inactive`: AS trả response hợp lệ nhưng token không active.
-- `error`: request lỗi HTTP, response sai định dạng, lỗi xác thực resource server hoặc lỗi khác.
-- `timeout`: không nhận được kết quả trong deadline.
+- `active`: the AS returned a valid response and the token is active.
+- `inactive`: the AS returned a valid response but the token is inactive.
+- `error`: HTTP failure, malformed response, resource server authentication error, or other errors.
+- `timeout`: no result received within the deadline.
 
-Khi dùng abstraction như `OpaqueTokenIntrospector`, thư viện có thể biến response inactive thành exception. Nếu muốn phân biệt `inactive` với `error`, đặt instrumentation tại lớp còn nhìn thấy response introspection thô hoặc dùng loại exception được tài liệu của phiên bản thư viện xác định. Không suy diễn mọi exception là token inactive.
+When using an abstraction such as `OpaqueTokenIntrospector`, the library may convert an inactive response into an exception. To distinguish `inactive` from `error`, place instrumentation at a layer that still sees the raw introspection response, or match specific exception types documented by that library version. Never assume every exception means the token is inactive.
 
-## 5. Instrumentation với Java và Micrometer
+## 5. Instrumentation with Java and Micrometer
 
-Đặt timer quanh đúng lời gọi remote introspection. Đoạn mã dưới đây dùng một interface ứng dụng `IntrospectionClient` và `IntrospectionResponse` để minh họa ranh giới; adapter thực tế có thể dùng Spring Security `OpaqueTokenIntrospector`, `RestClient`, `WebClient` hoặc HTTP client khác.
+Wrap the timer tightly around the remote introspection call. The snippet below uses application interfaces `IntrospectionClient` and `IntrospectionResponse` to illustrate the boundary; an actual adapter may wrap Spring Security `OpaqueTokenIntrospector`, `RestClient`, `WebClient`, or another HTTP client.
 
 ```java
 public record IntrospectionResponse(boolean active) {}
@@ -185,9 +185,9 @@ public final class MeteredIntrospectionClient implements IntrospectionClient {
 }
 ```
 
-`IntrospectionTimeoutException` là kiểu exception minh họa của adapter; hãy ánh xạ timeout của HTTP client đang dùng. Nếu HTTP client trả response lỗi thay vì ném exception, adapter cần phân loại outcome trước khi kết thúc timer. Không bắt exception rồi trả `active=true` để che lỗi.
+`IntrospectionTimeoutException` is an illustrative adapter exception type; map the timeout exception of whichever HTTP client you use. If the HTTP client returns an error response instead of throwing an exception, the adapter must classify `outcome` before stopping the timer. Never catch exceptions and return `active=true` to mask failures.
 
-Trong triển khai thật, có thể đăng ký timer với histogram và các bucket phù hợp latency budget:
+In a real deployment, register the timer with a histogram and buckets aligned with the latency budget:
 
 ```java
 Timer introspectionTimer = Timer.builder("security.token.introspection")
@@ -203,21 +203,21 @@ Timer introspectionTimer = Timer.builder("security.token.introspection")
         .register(registry);
 ```
 
-Các ngưỡng trên chỉ là ví dụ. Chọn bucket theo latency budget, timeout và SLO thực tế của hệ thống. Histogram phải được bật ở nơi cần tính percentile tổng hợp từ nhiều instance; percentile tính riêng trong từng process không thể cộng gộp chính xác như histogram bucket.
+These thresholds are examples only. Choose buckets according to your system's latency budget, timeouts, and actual SLOs. Histograms must be enabled wherever cluster-wide percentiles need to be aggregated across multiple instances; client-side percentiles computed inside individual processes cannot be aggregated accurately like histogram buckets.
 
-Với Spring Security Resource Server, `OpaqueTokenIntrospector` là abstraction để lấy principal đã xác thực từ token introspection. Có thể bọc implementation đang dùng bằng decorator để đo thời gian, nhưng cần giữ nguyên semantics của exception và authentication. Nếu dùng cache, hãy đo riêng cache hit/miss và chỉ ghi remote introspection timer khi thực sự gọi AS.
+With Spring Security Resource Server, `OpaqueTokenIntrospector` is the abstraction used to obtain an authenticated principal from token introspection. You can wrap the implementation in use with a decorator to measure duration, while preserving exception and authentication semantics. If caching is used, measure cache hits/misses separately and record the remote introspection timer only when the AS is actually called.
 
-## 6. Histogram, percentile và Prometheus
+## 6. Histograms, Percentiles, and Prometheus
 
-### 6.1. Vì sao cần p50, p95 và p99?
+### 6.1. Why Are p50, p95, and p99 Needed?
 
-Average có thể che giấu request chậm. Giả sử 99 lần introspection mất 30 ms và một lần mất 2 giây. Trung bình có thể vẫn trông chấp nhận được, nhưng người dùng của request chậm chịu ảnh hưởng lớn. Percentile cho thấy phần đuôi của phân phối:
+Averages can hide slow requests. Suppose 99 introspection calls take 30 ms and 1 takes 2 seconds. The average may still look acceptable, yet the user of that slow request experiences severe delay. Percentiles expose the tail of the distribution:
 
-- **p50:** một nửa số lần gọi có latency bằng hoặc thấp hơn giá trị này; phản ánh mức điển hình.
-- **p95:** 95% lần gọi hoàn tất trong ngưỡng này; hữu ích để theo dõi trải nghiệm phần lớn request.
-- **p99:** làm lộ các đợt chậm hiếm nhưng nghiêm trọng; cần đủ lưu lượng để diễn giải có ý nghĩa.
+- **p50:** half of calls have latency at or below this value; reflects typical performance.
+- **p95:** 95% of calls complete within this threshold; useful for tracking the experience of most requests.
+- **p99:** exposes rare but severe slowdowns; requires sufficient traffic to interpret meaningfully.
 
-Histogram ghi số lần quan sát rơi vào các bucket. Với Prometheus, có thể tính percentile từ bucket:
+Histograms record observation counts falling into buckets. With Prometheus, percentiles can be computed from buckets:
 
 ```promql
 histogram_quantile(
@@ -228,7 +228,7 @@ histogram_quantile(
 )
 ```
 
-Để xem p95 theo outcome:
+To inspect p95 by outcome:
 
 ```promql
 histogram_quantile(
@@ -239,11 +239,11 @@ histogram_quantile(
 )
 ```
 
-Tên series ở ví dụ giả định Prometheus registry xuất timer thành `security_token_introspection_seconds`. Kiểm tra tên thực tế tại `/actuator/prometheus` hoặc endpoint scrape tương ứng trước khi dùng query.
+The series names in the example assume the Prometheus registry exports the timer as `security_token_introspection_seconds`. Verify the actual metric name at `/actuator/prometheus` or your scrape endpoint before using queries.
 
-### 6.2. Average latency và throughput
+### 6.2. Average Latency and Throughput
 
-Average trong cửa sổ 5 phút có thể tính từ tổng thời gian chia số quan sát:
+Average over a 5-minute window can be computed from total duration divided by observation count:
 
 ```promql
 sum(rate(security_token_introspection_seconds_sum[5m]))
@@ -251,13 +251,13 @@ sum(rate(security_token_introspection_seconds_sum[5m]))
 sum(rate(security_token_introspection_seconds_count[5m]))
 ```
 
-Throughput introspection mỗi giây:
+Introspection throughput per second:
 
 ```promql
 sum(rate(security_token_introspection_seconds_count[5m]))
 ```
 
-Tỷ lệ timeout nếu timer có tag `outcome`:
+Timeout ratio if the timer carries an `outcome` tag:
 
 ```promql
 sum(rate(security_token_introspection_seconds_count{outcome="timeout"}[5m]))
@@ -265,33 +265,33 @@ sum(rate(security_token_introspection_seconds_count{outcome="timeout"}[5m]))
 clamp_min(sum(rate(security_token_introspection_seconds_count[5m])), 1)
 ```
 
-Tỷ lệ response hợp lệ (active hoặc inactive) có thể được tính bằng tổng count của hai outcome đó chia tổng count. Đây là tỷ lệ AS trả response có thể xử lý, không phải tỷ lệ token hợp lệ. Để đo tỷ lệ token active, chỉ lấy outcome `active` và diễn giải theo traffic thực tế.
+The valid response ratio (`active` or `inactive`) can be computed by summing the counts of those two outcomes and dividing by total count. This is the rate at which the AS returned a processable response, not the valid-token ratio. To measure the active-token rate, take only the `active` outcome and interpret it against real traffic.
 
-## 7. Cache introspection và tác động đến latency
+## 7. Introspection Caching and Its Impact on Latency
 
-Cache có thể giảm tải AS và giảm độ trễ, nhưng làm thay đổi thời điểm resource server nhận biết token bị thu hồi. Vì vậy, TTL cache phải phù hợp với chính sách revocation và rủi ro của hệ thống.
+Caching can reduce AS load and latency, but it changes how quickly a resource server learns that a token has been revoked. Therefore, cache TTL must align with the system's revocation policy and risk profile.
 
-Đo riêng:
+Measure separately:
 
-- `cache_hit`: token metadata được lấy từ cache mà không gọi AS.
-- `cache_miss`: cần gọi AS.
-- `remote_introspection_latency`: chỉ ghi khi cache miss và có HTTP request thực tế.
-- `token_validation_duration`: có thể ghi cả cache lookup, remote call và policy check.
+- `cache_hit`: token metadata was served from cache without calling the AS.
+- `cache_miss`: an AS call was required.
+- `remote_introspection_latency`: recorded only on a cache miss when an actual HTTP request occurs.
+- `token_validation_duration`: may cover cache lookup, remote call, and policy checks.
 
-Ví dụ, nếu 95% request là cache hit thì p95 của remote introspection chỉ mô tả 5% miss còn lại. Dashboard cần hiển thị cả hit ratio và remote latency để tránh kết luận sai về trải nghiệm tổng thể.
+For example, if 95% of requests are cache hits, the p95 of remote introspection describes only the remaining 5% of misses. Dashboards must show both hit ratio and remote latency to avoid drawing false conclusions about overall user experience.
 
-### 7.1. TTL và thu hồi token
+### 7.1. TTL and Token Revocation
 
-Không cache metadata active lâu hơn giới hạn mà policy revocation cho phép. Các cách chọn TTL có thể gồm:
+Do not cache active metadata longer than permitted by the revocation policy. Options for choosing TTL include:
 
-- TTL tối đa ngắn, phù hợp yêu cầu phát hiện thu hồi nhanh.
-- Giới hạn TTL theo thời gian còn lại tới `exp`.
-- Invalidate cache theo event revocation nếu hệ thống có kênh đáng tin cậy.
-- Dùng cache key an toàn và không đưa raw token vào metric/log.
+- A short maximum TTL suited to fast revocation detection requirements.
+- Capping TTL by the remaining time until `exp`.
+- Invalidating cache entries via revocation events if the system has a reliable event channel.
+- Using safe cache keys and never putting raw tokens into metrics/logs.
 
-Khi AS trả `active=false`, có thể cache negative result trong thời gian ngắn theo policy để tránh lặp lại truy vấn cho token vô hiệu. Không cache lỗi mạng hoặc timeout thành kết quả inactive vĩnh viễn; đó là hai trạng thái khác nhau.
+When the AS returns `active=false`, a negative result can be cached briefly per policy to avoid repeated lookups for invalid tokens. Never cache network errors or timeouts as permanent `inactive` results; those are different states.
 
-### 7.2. Phân tích hit ratio
+### 7.2. Analyzing Hit Ratio
 
 Hit ratio:
 
@@ -304,62 +304,62 @@ clamp_min(
 )
 ```
 
-Tên metric cache ở đây là ví dụ. Nếu hit ratio giảm đột ngột, kiểm tra TTL, cache eviction, phân tán cache giữa instance, key rotation, deployment restart và thay đổi traffic. Nếu hit ratio tăng nhưng API vẫn chậm, hãy xem `token_validation_duration` và các bước khác ngoài introspection.
+The cache metric name here is illustrative. If the hit ratio drops suddenly, check TTL, cache eviction, cache distribution across instances, key rotation, deployment restarts, and traffic shifts. If hit ratio rises yet the API remains slow, inspect `token_validation_duration` and steps outside introspection.
 
-## 8. SLO và cảnh báo
+## 8. SLOs and Alerting
 
-SLO nên được xác định từ trải nghiệm API và năng lực AS, không chọn chỉ vì một con số phổ biến. Ví dụ minh họa: 99% remote introspection calls hoàn tất trong 200 ms trong cửa sổ 30 ngày, với timeout dưới 0,1%. Các giá trị này không phải chuẩn bắt buộc; hãy điều chỉnh theo latency budget và hợp đồng dịch vụ.
+SLOs should be derived from API experience and AS capacity rather than chosen simply because a number is popular. Illustrative example: 99% of remote introspection calls complete within 200 ms over a 30-day window, with timeouts below 0.1%. These numbers are not mandatory standards; tune them to your latency budget and service agreements.
 
-Một dashboard hữu ích nên có:
+A useful dashboard should include:
 
 1. p50, p95, p99 remote introspection latency.
-2. Request rate và số lượng in-flight call.
-3. Tỷ lệ `active`, `inactive`, `error`, `timeout`.
-4. Cache hit ratio và remote call rate.
-5. HTTP status của AS, retry count và connection pool utilization.
-6. API request latency để so sánh tác động end-to-end.
-7. Phân tách theo issuer alias hoặc client registration đã cấu hình, nếu số lượng nhỏ.
+2. Request rate and in-flight call count.
+3. Rates of `active`, `inactive`, `error`, and `timeout`.
+4. Cache hit ratio and remote call rate.
+5. AS HTTP status codes, retry counts, and connection pool utilization.
+6. API request latency to compare end-to-end impact.
+7. Breakdown by configured issuer alias or client registration, if counts are small.
 
-Cảnh báo nên kết hợp độ trễ và lỗi. Ví dụ, p95 vượt SLO liên tục trong vài cửa sổ và timeout tăng là tín hiệu mạnh hơn một spike ngắn. Cũng cần cảnh báo khi in-flight call tăng kéo dài, connection pool cạn hoặc AS trả 5xx tăng. Tránh alert chỉ dựa trên một request chậm đơn lẻ.
+Alerts should combine latency and errors. For instance, p95 breaching the SLO across multiple windows alongside rising timeouts is a stronger signal than a brief spike. Also alert on sustained increases in in-flight calls, connection pool exhaustion, or rising AS 5xx responses. Avoid alerting on a single slow request.
 
-Khi có nhiều instance, dùng histogram bucket để tổng hợp. Không lấy trung bình các p95 riêng lẻ của từng instance; phép tính đó không tạo ra p95 toàn cụm. Dùng `histogram_quantile` trên tổng bucket đã `sum by (le, ...)`.
+Across multiple instances, aggregate using histogram buckets. Never average per-instance p95s; averaging percentiles does not yield a cluster-wide p95. Use `histogram_quantile` over buckets aggregated via `sum by (le, ...)`.
 
-## 9. Phân tích nguyên nhân latency tăng
+## 9. Diagnosing Causes of Increased Latency
 
-Latency introspection tăng có thể bắt nguồn từ nhiều lớp. Đối chiếu các metric theo cùng time window:
+Increased introspection latency can originate from multiple layers. Correlate metrics within the same time window:
 
-| Quan sát | Nguyên nhân có thể | Hướng kiểm tra |
+| Observation | Possible Cause | Where to Check |
 | --- | --- | --- |
-| p50 và p95 cùng tăng | AS xử lý chậm, network/TLS chậm hoặc dependency AS gặp vấn đề. | AS processing time, network, DNS, TLS và dependency của AS. |
-| p50 ổn định nhưng p99 tăng | Queueing, GC pause, connection pool, tải đột biến hoặc một vùng mạng chậm. | In-flight, pool wait, thread pool, GC và phân bố theo instance/zone. |
-| Timeout tăng cùng 5xx | AS hoặc network không đáp ứng. | AS health, load balancer, retry, timeout và circuit breaker. |
-| Remote latency ổn định nhưng API latency tăng | Chậm ở database, business logic hoặc service khác. | Trace end-to-end và các span còn lại. |
-| Cache hit giảm, remote call tăng | Cache eviction, TTL thay đổi, restart hoặc key churn. | Cache metrics, deployment và policy invalidation. |
-| Latency tăng sau bật retry | Nhiều attempt/backoff làm logical latency dài hơn hoặc AS bị khuếch đại tải. | Attempt count, logical latency và retry policy. |
-| Một issuer chậm hơn rõ rệt | AS hoặc network của issuer đó có vấn đề. | Issuer alias, endpoint health và tuyến mạng tương ứng. |
+| p50 and p95 rise together | Slow AS processing, slow network/TLS, or AS dependency issues. | AS processing time, network, DNS, TLS, and AS dependencies. |
+| p50 stable but p99 rises | Queueing, GC pauses, connection pool contention, burst traffic, or one slow network zone. | In-flight calls, pool wait time, thread pools, GC, and per-instance/zone distribution. |
+| Timeouts rise alongside 5xx | AS or network unresponsive. | AS health, load balancers, retries, timeouts, and circuit breakers. |
+| Remote latency stable while API latency rises | Slowness in database, business logic, or another service. | End-to-end traces and remaining spans. |
+| Cache hits drop, remote calls rise | Cache eviction, TTL change, restarts, or key churn. | Cache metrics, deployments, and policy invalidations. |
+| Latency rises after enabling retries | Multiple attempts/backoff extend logical latency or amplify AS load. | Attempt count, logical latency, and retry policy. |
+| One issuer noticeably slower | That issuer's AS or network path has issues. | Issuer alias, endpoint health, and corresponding network route. |
 
-Distributed tracing có thể bổ sung chi tiết từng request: span outbound HTTP tới AS, status code, thời gian chờ connection pool và thời gian response. Trace attribute chỉ chứa dữ liệu không nhạy cảm như issuer alias, outcome, HTTP status và retry attempt. Không đưa token, `sub`, `jti` hoặc body introspection vào span.
+Distributed tracing can add per-request detail: outbound HTTP span to the AS, status code, connection pool wait time, and response time. Trace attributes should contain only non-sensitive data such as issuer alias, outcome, HTTP status, and retry attempt. Never put tokens, `sub`, `jti`, or introspection bodies into spans.
 
-## 10. Kiểm thử metric introspection latency
+## 10. Testing Introspection Latency Metrics
 
-Instrumentation cũng cần được kiểm thử để tránh metric bị thiếu, đếm hai lần hoặc phân loại sai. Có thể dùng `SimpleMeterRegistry` và một `IntrospectionClient` giả để kiểm tra timer mà không gọi AS thật.
+Instrumentation must also be tested to avoid missing, double-counted, or misclassified metrics. You can use `SimpleMeterRegistry` and a mock `IntrospectionClient` to test timers without calling a real AS.
 
-| ID | Kịch bản | Kết quả mong đợi |
+| ID | Scenario | Expected Result |
 | --- | --- | --- |
-| OBS-01 | AS trả `active=true`. | Timer count tăng một; outcome `active`. |
-| OBS-02 | AS trả `active=false`. | Timer count tăng một; outcome `inactive`. |
-| OBS-03 | AS trả HTTP 5xx hoặc response lỗi. | Timer vẫn được ghi; outcome `error`. |
-| OBS-04 | HTTP client timeout. | Timer được ghi tới thời điểm timeout; outcome `timeout`. |
-| OBS-05 | HTTP client ném exception. | Timer vẫn được ghi trong `finally`; exception được truyền theo policy. |
-| OBS-06 | Cache hit. | Cache hit tăng; remote introspection timer không tăng. |
-| OBS-07 | Cache miss rồi gọi AS. | Cache miss tăng và remote timer tăng đúng một lần cho attempt đó. |
-| OBS-08 | Retry một lần. | Attempt timer ghi hai lần; retry counter tăng một; logical latency đo riêng nếu có. |
-| OBS-09 | Nhiều issuer alias đã cấu hình. | Metric tách được issuer với tập label hữu hạn. |
-| OBS-10 | Token/user/tenant khác nhau. | Không phát sinh label chứa token, subject, tenant hoặc request ID. |
-| OBS-11 | Request đồng thời. | Timer count và outcome không bị ghi trùng hoặc mất do race condition. |
-| OBS-12 | Kiểm tra Prometheus scrape. | Có bucket, count, sum và tên metric đúng như dashboard query. |
+| OBS-01 | AS returns `active=true`. | Timer count increments by 1; outcome `active`. |
+| OBS-02 | AS returns `active=false`. | Timer count increments by 1; outcome `inactive`. |
+| OBS-03 | AS returns HTTP 5xx or malformed response. | Timer is still recorded; outcome `error`. |
+| OBS-04 | HTTP client times out. | Timer recorded up to timeout; outcome `timeout`. |
+| OBS-05 | HTTP client throws exception. | Timer still recorded in `finally`; exception propagated per policy. |
+| OBS-06 | Cache hit. | Cache hit increments; remote introspection timer does not increment. |
+| OBS-07 | Cache miss followed by AS call. | Cache miss increments and remote timer increments once for that attempt. |
+| OBS-08 | One retry. | Attempt timer recorded twice; retry counter increments by 1; logical latency measured separately if present. |
+| OBS-09 | Multiple configured issuer aliases. | Metrics separate issuers with a finite label set. |
+| OBS-10 | Different tokens/users/tenants. | No labels containing tokens, subjects, tenants, or request IDs are generated. |
+| OBS-11 | Concurrent requests. | Timer counts and outcomes are neither duplicated nor lost due to race conditions. |
+| OBS-12 | Prometheus scrape check. | Buckets, count, sum, and metric names match dashboard queries. |
 
-Ví dụ unit test với registry trong bộ nhớ:
+Unit test example with an in-memory registry:
 
 ```java
 @Test
@@ -384,48 +384,48 @@ void recordsLatencyWhenIntrospectionTimesOut() {
 }
 ```
 
-`test-token` chỉ là dữ liệu giả trong bộ nhớ test; tuyệt đối không dùng token production. Test timeout nên có thể kiểm tra count và outcome ổn định; không nên assert một latency millisecond cố định vì scheduler và môi trường CI làm thời gian thực biến động.
+`test-token` is strictly dummy test data in memory; never use production tokens. Timeout tests can reliably assert count and outcome; avoid asserting fixed millisecond latencies because schedulers and CI environments introduce timing jitter.
 
-Ngoài unit test, chạy integration test với HTTP server giả để kiểm tra timeout thật của HTTP client, response chậm, connection reset, status 5xx và body sai định dạng. Kiểm tra scrape endpoint để xác nhận registry export metric đúng, không chỉ xác nhận Timer trong bộ nhớ.
+In addition to unit tests, run integration tests with a mock HTTP server to verify real HTTP client timeouts, slow responses, connection resets, 5xx statuses, and malformed bodies. Inspect the scrape endpoint to verify the registry exports metrics properly, not just the in-memory `Timer`.
 
-## 11. Bảo mật và vận hành
+## 11. Security and Operations
 
-Introspection endpoint là endpoint nhạy cảm: resource server gửi bearer token tới AS và phải xác thực chính nó với endpoint. Vì vậy:
+The introspection endpoint is sensitive: the resource server sends bearer tokens to the AS and must authenticate itself to that endpoint. Therefore:
 
-- Luôn dùng HTTPS và xác minh certificate của AS.
-- Giữ credential introspection trong secret store phù hợp; không đưa vào metric, trace hoặc log.
-- Không log form body chứa `token` hoặc response có dữ liệu định danh.
-- Giới hạn quyền của resource server credential theo audience/client/policy nếu AS hỗ trợ.
-- Đặt timeout, connection pool và concurrency limit để AS không bị quá tải bởi một resource server.
-- Cân nhắc circuit breaker có trạng thái rõ ràng; khi AS không khả dụng, fail closed cho quyết định xác thực mới trừ khi policy cache hợp lệ cho phép dùng metadata còn hiệu lực.
-- Không coi lỗi introspection là `active=true`; không bỏ qua bước xác minh khi AS chậm.
-- Không cache token active vượt giới hạn revocation đã định nghĩa.
+- Always use HTTPS and verify the AS certificate.
+- Keep introspection credentials in a proper secret store; never expose them in metrics, traces, or logs.
+- Do not log form bodies containing `token` or responses containing identifying data.
+- Restrict resource server credential permissions by audience/client/policy if supported by the AS.
+- Set timeouts, connection pools, and concurrency limits so a single resource server cannot overload the AS.
+- Consider a circuit breaker with explicit states; when the AS is unavailable, fail closed for new authentication decisions unless a valid cache policy permits using unexpired cached metadata.
+- Never treat an introspection error as `active=true`; never skip verification when the AS is slow.
+- Never cache active tokens beyond the defined revocation window.
 
-Nếu metric được xuất qua endpoint quản trị, bảo vệ endpoint scrape theo mạng và quyền truy cập. Metric không chứa token nhưng vẫn tiết lộ thông tin tải, issuer và trạng thái xác thực của hệ thống.
+If metrics are exposed over an administrative endpoint, protect the scrape endpoint with network controls and access permissions. Metrics contain no tokens yet still reveal load, issuers, and authentication health.
 
-## 12. Checklist hoàn thành
+## 12. Completion Checklist
 
-- [ ] Định nghĩa rõ remote introspection latency và tách khỏi token validation/API latency.
-- [ ] Đo bằng timer đơn điệu và dừng timer cả khi thành công lẫn exception/timeout.
-- [ ] Có outcome bounded: active, inactive, error và timeout.
-- [ ] Có histogram bucket phù hợp latency budget và SLO.
-- [ ] Dashboard hiển thị p50/p95/p99, throughput, timeout, error, cache hit và in-flight.
-- [ ] PromQL tổng hợp histogram từ bucket trên toàn cụm, không trung bình percentile từng instance.
-- [ ] Cache hit không bị tính nhầm thành remote introspection call.
-- [ ] Retry attempt và logical latency được phân biệt.
-- [ ] Tag không chứa token, subject, tenant, request ID hoặc dữ liệu có cardinality cao.
-- [ ] Timeout, retry, pool và circuit breaker được cấu hình theo latency budget.
-- [ ] Có unit/integration test cho active, inactive, lỗi, timeout, cache và retry.
-- [ ] Introspection failure không bao giờ được diễn giải thành token active.
+- [ ] Remote introspection latency is clearly defined and separated from token validation/API latency.
+- [ ] Measured with a monotonic timer stopped on both success and exception/timeout.
+- [ ] Bounded outcomes exist: `active`, `inactive`, `error`, and `timeout`.
+- [ ] Histogram buckets align with the latency budget and SLO.
+- [ ] Dashboards show p50/p95/p99, throughput, timeouts, errors, cache hits, and in-flight calls.
+- [ ] PromQL aggregates histograms from buckets cluster-wide rather than averaging per-instance percentiles.
+- [ ] Cache hits are not miscounted as remote introspection calls.
+- [ ] Retry attempts and logical latency are distinguished.
+- [ ] Tags contain no tokens, subjects, tenants, request IDs, or high-cardinality data.
+- [ ] Timeouts, retries, pools, and circuit breakers are configured per the latency budget.
+- [ ] Unit/integration tests cover `active`, `inactive`, errors, timeouts, caching, and retries.
+- [ ] Introspection failures are never interpreted as an active token.
 
-**Ghi nhớ:** Metric introspection latency chỉ hữu ích khi đo đúng lần gọi AS, phân biệt active/inactive/error/timeout và được đọc cùng cache hit ratio, throughput cùng API latency. Không để token hoặc định danh người dùng lọt vào metric label; khi AS không phản hồi, quyết định xác thực phải tuân theo policy fail-closed đã thiết kế.
+**Remember:** Introspection latency metrics are only useful when they accurately measure the AS call, separate `active`/`inactive`/`error`/`timeout`, and are read alongside cache hit ratio, throughput, and API latency. Never let tokens or user identifiers leak into metric labels; when the AS does not respond, authentication decisions must follow the designed fail-closed policy.
 
-## Tài liệu đối chiếu
+## Reference Materials
 
-- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): giao thức introspection, request, response và thuộc tính `active`.
-- [RFC 6749 — The OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749): vai trò authorization server/resource server và access token.
-- [Micrometer — Timers](https://docs.micrometer.io/micrometer/reference/concepts/timers.html): đo thời gian, histogram và percentile với Timer.
-- [Micrometer — Histograms and Percentiles](https://docs.micrometer.io/micrometer/reference/concepts/histogram-quantiles.html): histogram, service level objectives và percentile.
-- [Prometheus — Histograms and summaries](https://prometheus.io/docs/practices/histograms/): cách tổng hợp histogram và tính quantile.
-- [Prometheus — Querying basics](https://prometheus.io/docs/prometheus/latest/querying/basics/): cú pháp PromQL và truy vấn time series.
-- [Spring Security — OAuth 2.0 Resource Server Opaque Token](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/opaque-token.html): tích hợp opaque token introspection trong Spring Security.
+- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): introspection protocol, request, response, and `active` attribute.
+- [RFC 6749 — The OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749): roles of authorization server/resource server and access tokens.
+- [Micrometer — Timers](https://docs.micrometer.io/micrometer/reference/concepts/timers.html): measuring duration, histograms, and percentiles with Timer.
+- [Micrometer — Histograms and Percentiles](https://docs.micrometer.io/micrometer/reference/concepts/histogram-quantiles.html): histograms, service level objectives, and percentiles.
+- [Prometheus — Histograms and summaries](https://prometheus.io/docs/practices/histograms/): aggregating histograms and calculating quantiles.
+- [Prometheus — Querying basics](https://prometheus.io/docs/prometheus/latest/querying/basics/): PromQL syntax and querying time series.
+- [Spring Security — OAuth 2.0 Resource Server Opaque Token](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/opaque-token.html): integrating opaque token introspection in Spring Security.

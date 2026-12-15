@@ -1,35 +1,35 @@
-# Hồ sơ JWT access token và hợp đồng của máy chủ tài nguyên
+# JWT Access Token Profile and the Resource Server Contract
 
-## 1. Từ một JWT bất kỳ đến JWT access token có hợp đồng rõ ràng
+## 1. From an Arbitrary JWT to a JWT Access Token with a Clear Contract
 
-OAuth 2.0 không bắt buộc access token phải có định dạng JWT. Authorization server có thể cấp một chuỗi opaque để resource server tra cứu trạng thái, hoặc cấp JWT để resource server xác minh claims bằng khóa tin cậy. Khi các bên chọn JWT, chỉ nói “token có chữ ký và chứa `sub`, `aud`, `exp`” vẫn chưa đủ để tạo ra một hợp đồng liên thông an toàn.
+OAuth 2.0 does not require access tokens to use the JWT format. An authorization server can issue an opaque string for the resource server to look up state, or issue a JWT for the resource server to verify claims using trusted keys. When parties choose JWT, merely saying "the token has a signature and contains `sub`, `aud`, and `exp`" is not enough to establish a secure, interoperable contract.
 
-[RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068) định nghĩa một **profile chuẩn cho access token dạng JWT**. Profile này cụ thể hóa header, claims và các bước xác minh để authorization server và resource server hiểu token theo cùng một cách.
+[RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068) defines a **standard profile for JWT-formatted access tokens**. This profile specifies the header, claims, and validation steps so that the authorization server and resource server interpret the token the same way.
 
-Profile trả lời những câu hỏi quan trọng:
+The profile answers critical questions:
 
-- JWT này có thực sự là access token không?
-- Authorization server nào phát hành?
-- Token được cấp cho resource server nào?
-- Token đại diện cho subject và client nào?
-- Token được phát hành lúc nào, hết hạn lúc nào và có định danh nào?
-- Resource server phải xác minh chữ ký, issuer, audience và claims ra sao?
-- Scope và các ràng buộc bổ sung được dùng trong quyết định truy cập như thế nào?
+- Is this JWT actually an access token?
+- Which authorization server issued it?
+- Which resource server was the token issued for?
+- Which subject and client does the token represent?
+- When was the token issued, when does it expire, and what identifier does it have?
+- How must the resource server verify the signature, issuer, audience, and claims?
+- How are scope and additional constraints used in access decisions?
 
-**JWT access token theo RFC 9068 là một loại credential có hợp đồng xác minh cụ thể.** Nó không phải ID token OIDC, không phải mọi JWT trong hệ thống và cũng không làm thay đổi nguyên tắc rằng OAuth 2.0 có thể sử dụng access token opaque.
+**A JWT access token per RFC 9068 is a credential type with a specific validation contract.** It is not an OIDC ID token, not just any JWT in the system, and it does not alter the principle that OAuth 2.0 can use opaque access tokens.
 
-Bài này thuộc phạm vi **Security - JSON Web Token (JWT)** tổng quát, tập trung vào hợp đồng giữa authorization server và resource server, không phụ thuộc ngôn ngữ lập trình hay framework.
+This article falls within the general **Security - JSON Web Token (JWT)** scope, focusing on the contract between authorization servers and resource servers, independent of any programming language or framework.
 
-## 2. Các bên và trách nhiệm trong hợp đồng
+## 2. Parties and Responsibilities in the Contract
 
-| Bên | Trách nhiệm |
+| Party | Responsibility |
 | --- | --- |
-| **Authorization Server (AS)** | Quyết định cấp quyền, tạo access token đúng profile, ký token, công bố khóa xác minh và quản lý vòng đời token |
-| **Client** | Nhận và bảo vệ access token, gửi token đến resource server đúng cách; coi access token như credential, không phụ thuộc cấu trúc nội bộ |
-| **Resource Server (RS)** | Xác minh token theo RFC 9068 và chính sách riêng, kiểm tra quyền trên thao tác/tài nguyên rồi mới xử lý yêu cầu |
-| **Resource Owner / Subject** | Chủ thể có quyền truy cập hoặc được token đại diện, tùy grant và ngữ cảnh |
+| **Authorization Server (AS)** | Decides authorization, builds access tokens matching the profile, signs tokens, publishes verification keys, and manages token lifecycle |
+| **Client** | Receives and protects access tokens, sends tokens properly to resource servers; treats access tokens as credentials without depending on internal structure |
+| **Resource Server (RS)** | Validates tokens per RFC 9068 and its own policy, checks operation/resource permissions, and only then processes the request |
+| **Resource Owner / Subject** | Entity holding access rights or represented by the token, depending on grant and context |
 
-Luồng cơ bản:
+Basic flow:
 
 ```mermaid
 sequenceDiagram
@@ -37,47 +37,47 @@ sequenceDiagram
     participant C as Client
     participant AS as Authorization Server
     participant RS as Resource Server
-    C->>AS: Yêu cầu access token theo OAuth 2.0
-    AS->>AS: Đánh giá grant, client, subject, scope và resource
-    AS->>AS: Tạo JWT access token theo RFC 9068
+    C->>AS: Request access token per OAuth 2.0
+    AS->>AS: Evaluate grant, client, subject, scope, and resource
+    AS->>AS: Create JWT access token per RFC 9068
     AS-->>C: Access token + token_type + expires_in
     C->>RS: API request + access token
-    RS->>RS: Kiểm tra profile, chữ ký, issuer, audience, claims
-    RS->>RS: Kiểm tra scope và quyền trên tài nguyên
-    alt Token hợp lệ và đủ quyền
-        RS-->>C: Trả kết quả được phép
-    else Token không hợp lệ hoặc không đủ quyền
-        RS-->>C: Từ chối
+    RS->>RS: Verify profile, signature, issuer, audience, claims
+    RS->>RS: Check scope and resource-level permissions
+    alt Token valid and authorized
+        RS-->>C: Return permitted result
+    else Token invalid or insufficient permissions
+        RS-->>C: Reject
     end
 ```
 
-Hợp đồng phải được thống nhất giữa AS và RS trước khi đưa vào vận hành. Client không cần biết cách AS ký token hoặc cách RS xác minh; client chỉ cần sử dụng token theo giao thức và bảo vệ nó.
+The contract must be agreed upon between AS and RS before going into operation. The client does not need to know how the AS signs tokens or how the RS validates them; the client only needs to use the token per protocol and protect it.
 
-## 3. RFC 9068 là profile, không phải yêu cầu của mọi OAuth access token
+## 3. RFC 9068 Is a Profile, Not a Requirement for All OAuth Access Tokens
 
-RFC 6749 định nghĩa access token theo vai trò trong OAuth 2.0 nhưng không áp đặt định dạng nội bộ. RFC 9068 bổ sung quy tắc cho những hệ thống **chọn JWT làm access token**.
+RFC 6749 defines access tokens by their role in OAuth 2.0 without dictating an internal format. RFC 9068 adds rules for systems that **choose JWT as their access token format**.
 
-| Khái niệm | Ý nghĩa |
+| Concept | Meaning |
 | --- | --- |
-| OAuth 2.0 access token | Credential được client trình cho resource server để truy cập tài nguyên |
-| JWT | Định dạng mang claims JSON |
-| JWT access token | Access token được biểu diễn bằng JWT theo một hợp đồng sử dụng |
-| RFC 9068 profile | Quy tắc chuẩn hóa cách tạo và xác minh JWT access token trong OAuth 2.0 |
+| OAuth 2.0 access token | Credential presented by a client to a resource server to access resources |
+| JWT | Format carrying JSON claims |
+| JWT access token | Access token represented as a JWT under a usage contract |
+| RFC 9068 profile | Standardized rules for creating and validating JWT access tokens in OAuth 2.0 |
 
-Không thể kết luận một token tuân thủ RFC 9068 chỉ vì nó:
+You cannot conclude a token complies with RFC 9068 merely because it:
 
-- Có ba phần ngăn bởi dấu chấm.
-- Có header `alg`.
-- Có các claims `iss`, `sub` hoặc `exp`.
-- Được ký bằng một khóa mà API tình cờ có thể truy cập.
+- Has three dot-separated parts.
+- Has an `alg` header.
+- Has `iss`, `sub`, or `exp` claims.
+- Is signed with a key that the API happens to be able to access.
 
-Nếu AS và RS tuyên bố sử dụng RFC 9068, hai bên phải tuân thủ các yêu cầu của profile, bao gồm loại token, chữ ký, claims bắt buộc và quy trình xác minh.
+If the AS and RS declare usage of RFC 9068, both parties must adhere to the profile's requirements, including token type, signature, mandatory claims, and validation procedure.
 
-## 4. Hình dạng JWT access token theo RFC 9068
+## 4. Structure of a JWT Access Token per RFC 9068
 
-### 4.1. Protected header
+### 4.1. Protected Header
 
-JWT access token theo profile sử dụng JWS để bảo vệ token bằng chữ ký số. Header cần phân biệt rõ loại token:
+Profile-compliant JWT access tokens use JWS to protect the token with a digital signature. The header must clearly distinguish the token type:
 
 ```json
 {
@@ -87,29 +87,29 @@ JWT access token theo profile sử dụng JWS để bảo vệ token bằng ch�
 }
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `typ`: xác định loại nội dung là access token JWT theo profile; RFC 9068 sử dụng giá trị `at+jwt`.
-- `alg`: thuật toán chữ ký được sử dụng. Profile yêu cầu thuật toán bất đối xứng và không chấp nhận `none`.
-- `kid`: định danh khóa để RS chọn khóa tương ứng trong tập khóa tin cậy; đây là metadata chọn khóa, không phải bằng chứng tự thân về độ tin cậy.
+- `typ`: identifies the content type as a profile-compliant JWT access token; RFC 9068 uses the value `at+jwt`.
+- `alg`: signing algorithm used. The profile requires an asymmetric algorithm and rejects `none`.
+- `kid`: key identifier allowing the RS to pick the corresponding key from the trusted key set; this is key-selection metadata, not self-proving evidence of trust.
 
-Không để token tự quyết định chính sách thuật toán. RS phải có allowlist thuật toán được cấu hình và liên kết với issuer/profile đã tin cậy.
+Do not let the token dictate the algorithm policy. The RS must maintain a configured algorithm allowlist tied to trusted issuers/profiles.
 
-### 4.2. Payload và các claims bắt buộc
+### 4.2. Payload and Mandatory Claims
 
-RFC 9068 quy định một tập claims cốt lõi cho JWT access token:
+RFC 9068 specifies a core set of claims for JWT access tokens:
 
-| Claim | Bắt buộc theo profile | Ý nghĩa |
+| Claim | Required by Profile | Meaning |
 | --- | --- | --- |
-| `iss` | Có | Issuer — authorization server phát hành token |
-| `exp` | Có | Thời điểm hết hạn |
-| `aud` | Có | Resource server hoặc tài nguyên được phép nhận token |
-| `sub` | Có | Subject mà token đại diện theo grant/ngữ cảnh |
-| `client_id` | Có | OAuth client được cấp token |
-| `iat` | Có | Thời điểm phát hành |
-| `jti` | Có | Định danh duy nhất của token |
+| `iss` | Yes | Issuer — authorization server that issued the token |
+| `exp` | Yes | Expiration time |
+| `aud` | Yes | Resource server or resource permitted to accept the token |
+| `sub` | Yes | Subject represented by the token per grant/context |
+| `client_id` | Yes | OAuth client to which the token was issued |
+| `iat` | Yes | Issued-at time |
+| `jti` | Yes | Unique token identifier |
 
-Ví dụ payload minh họa:
+Illustrative payload example:
 
 ```json
 {
@@ -124,91 +124,91 @@ Ví dụ payload minh họa:
 }
 ```
 
-Đây là Claims Set minh họa, chưa phải JWT đã ký. Các giá trị `iat` và `exp` là NumericDate, biểu diễn số giây từ Unix epoch; khoảng cách trong ví dụ là 15 phút. Thời hạn thực tế do AS đặt theo chính sách và yêu cầu bảo mật.
+This is an illustrative Claims Set, not yet a signed JWT. `iat` and `exp` are `NumericDate` values representing seconds since the Unix epoch; the span in the example is 15 minutes. Actual lifetimes are set by the AS based on policy and security requirements.
 
-### 4.3. Ý nghĩa cần hiểu đúng của từng claim
+### 4.3. Understanding Each Claim Properly
 
 **`iss` — issuer**
 
-Là định danh của authorization server phát hành token. RS phải đối chiếu giá trị này với issuer đã cấu hình tin cậy. Không được lấy `iss` trong token làm lý do để tự động tin một issuer mới hoặc tải khóa từ nguồn bất kỳ.
+The identifier of the authorization server that issued the token. The RS must match this value against the trusted configured issuer. Do not use `iss` inside a token as a reason to automatically trust a new issuer or fetch keys from an arbitrary source.
 
 **`sub` — subject**
 
-Là chủ thể mà token đại diện. Tùy grant, subject có thể là người dùng hoặc một danh tính khác theo ngữ cảnh cấp quyền. Không được giả định mọi access token đều đại diện cho một người dùng đang đăng nhập.
+The subject represented by the token. Depending on the grant, the subject may be a user or another identity in the authorization context. Do not assume every access token represents a logged-in user.
 
 **`aud` — audience**
 
-Xác định bên nhận dự kiến. Giá trị phải phù hợp với định danh resource server đang xử lý yêu cầu. Claim có thể là một chuỗi hoặc mảng chuỗi theo quy tắc JWT; RS phải xác nhận chính mình nằm trong audience được phép.
+Identifies the intended recipient. The value must match the identifier of the resource server processing the request. The claim can be a single string or an array of strings per JWT rules; the RS must confirm that it is itself in the permitted audience.
 
 **`client_id` — client**
 
-Định danh OAuth client mà AS đã cấp token. Claim này giúp phân biệt client gọi API với subject mà token đại diện. Hai giá trị có thể khác nhau: một ứng dụng có thể gọi thay mặt người dùng.
+Identifier of the OAuth client to which the AS issued the token. This claim separates the client calling the API from the subject represented by the token. The two values may differ: an application may call on behalf of a user.
 
-**`iat` và `exp` — thời gian**
+**`iat` and `exp` — timestamps**
 
-`iat` ghi nhận thời điểm phát hành; `exp` xác định thời điểm hết hạn. RS phải kiểm tra token còn trong khoảng hiệu lực. Có thể cho phép leeway nhỏ để xử lý sai lệch đồng hồ, nhưng phải có giới hạn.
+`iat` records the issuance time; `exp` defines the expiration time. The RS must verify the token is within its valid window. A small leeway may be permitted to handle clock skew, but it must be bounded.
 
-**`jti` — định danh token**
+**`jti` — token identifier**
 
-AS tạo định danh riêng cho từng token. `jti` hỗ trợ nhận diện, ghi nhận sự kiện hoặc tra cứu denylist nếu hệ thống có trạng thái bổ sung. Chỉ có `jti` trong payload **không tự tạo ra khả năng thu hồi hoặc chống phát lại**.
+The AS generates a distinct identifier for each token. `jti` supports identification, event logging, or denylist lookup if the system maintains additional state. Having `jti` in the payload alone **does not automatically provide revocation or replay protection**.
 
-### 4.4. Claims tùy chọn và mở rộng
+### 4.4. Optional and Extension Claims
 
-Một số claim có thể xuất hiện tùy profile và chính sách:
+Several claims may appear depending on the profile and policy:
 
-| Claim | Mục đích có thể có | Lưu ý |
+| Claim | Potential Purpose | Notes |
 | --- | --- | --- |
-| `scope` | Phạm vi quyền được cấp | Khi dùng theo OAuth, thường là chuỗi các scope phân tách bằng dấu cách |
-| `cnf` | Ràng buộc token với khóa/bằng chứng của bên trình | RS phải xác minh proof-of-possession theo cơ chế tương ứng |
-| `act` | Thông tin actor trong một số mô hình delegation | Chỉ diễn giải khi hợp đồng ứng dụng/profile quy định |
-| Claim riêng | Tenant, nhóm, thuộc tính nghiệp vụ hoặc quyền bổ sung | Phải định nghĩa rõ namespace, kiểu dữ liệu, issuer và ngữ nghĩa |
+| `scope` | Granted permission scope | When used per OAuth, typically a space-delimited string of scopes |
+| `cnf` | Binds the token to a key/proof of the presenter | The RS must verify proof-of-possession per the corresponding mechanism |
+| `act` | Actor information in certain delegation models | Interpret only when specified by the application contract/profile |
+| Custom claims | Tenant, groups, business attributes, or extra permissions | Must clearly define namespace, data type, issuer, and semantics |
 
-Không nên thêm mọi thông tin người dùng vào access token. Chỉ đưa claims cần thiết cho resource server và mục đích cụ thể. Claim tùy chỉnh không có hợp đồng rõ ràng dễ tạo ra cách hiểu khác nhau giữa các API.
+Avoid stuffing every piece of user information into the access token. Include only claims necessary for the resource server and specific purpose. Custom claims without a clear contract easily lead to inconsistent interpretations across APIs.
 
-## 5. Hợp đồng phát hành của Authorization Server
+## 5. Authorization Server Issuance Contract
 
-AS chịu trách nhiệm tạo token có thể được RS xác minh và diễn giải nhất quán.
+The AS is responsible for creating tokens that can be verified and interpreted consistently by the RS.
 
-### 5.1. Xác định grant, subject, client và resource
+### 5.1. Determining Grant, Subject, Client, and Resource
 
-Trước khi tạo JWT, AS cần:
+Before creating a JWT, the AS needs to:
 
-1. Xác minh client theo cơ chế đăng ký và xác thực phù hợp.
-2. Xử lý authorization grant và sự đồng ý/chính sách của resource owner nếu có.
-3. Xác định subject mà token đại diện.
-4. Xác định resource server/audience mà token được cấp cho.
-5. Đánh giá scope và các quyền được phép cấp.
-6. Áp dụng giới hạn thời hạn, ràng buộc client và điều kiện bổ sung.
+1. Authenticate/verify the client per the registered mechanism.
+2. Process the authorization grant and resource owner consent/policy if applicable.
+3. Determine the subject the token represents.
+4. Determine the resource server/audience for which the token is issued.
+5. Evaluate scopes and permitted authorizations.
+6. Apply lifetime limits, client bindings, and additional conditions.
 
-AS không được ký nguyên trạng scope hoặc role do client tự khai báo. Quyền phải xuất phát từ chính sách cấp quyền có thẩm quyền.
+The AS must not blindly sign scopes or roles self-declared by the client. Permissions must originate from an authoritative authorization policy.
 
-### 5.2. Tạo header và claims theo profile
+### 5.2. Creating Header and Claims per Profile
 
-Khi phát hành JWT access token theo RFC 9068, AS cần:
+When issuing a JWT access token per RFC 9068, the AS needs to:
 
-- Dùng header type `at+jwt`.
-- Ký token bằng thuật toán bất đối xứng được profile và chính sách cho phép.
-- Không dùng thuật toán `none`.
-- Phát hành các claims bắt buộc: `iss`, `exp`, `aud`, `sub`, `client_id`, `iat`, `jti`.
-- Đảm bảo audience tương ứng resource server được yêu cầu và cấp quyền.
-- Sinh `jti` riêng cho từng token.
-- Chỉ thêm scope/claims khi có căn cứ và theo hợp đồng.
-- Giữ payload ở mức tối thiểu, tránh dữ liệu bí mật hoặc thông tin cá nhân không cần thiết.
+- Use header type `at+jwt`.
+- Sign the token with an asymmetric algorithm permitted by the profile and policy.
+- Never use algorithm `none`.
+- Issue the mandatory claims: `iss`, `exp`, `aud`, `sub`, `client_id`, `iat`, `jti`.
+- Ensure the audience corresponds to the requested and authorized resource server.
+- Generate a unique `jti` for each token.
+- Add scopes/claims only when justified and per the contract.
+- Keep the payload minimal, avoiding secrets or unnecessary personal data.
 
-### 5.3. Ký token và quản lý khóa
+### 5.3. Signing Tokens and Key Management
 
-Với chữ ký bất đối xứng:
+With asymmetric signatures:
 
-- AS giữ private signing key trong môi trường kiểm soát chặt chẽ.
-- RS nhận public key từ nguồn phân phối tin cậy, thường qua JWKS/metadata đã xác thực.
-- RS chỉ dùng khóa phù hợp với issuer, thuật toán và mục đích xác minh.
-- `kid` giúp chọn khóa trong tập tin cậy; không được dùng nó để tải khóa tùy ý.
+- The AS keeps the private signing key in a tightly controlled environment.
+- The RS obtains public keys from a trusted distribution source, typically via verified JWKS/metadata.
+- The RS uses only keys appropriate for the issuer, algorithm, and verification purpose.
+- `kid` assists in selecting a key within the trusted set; it must not be used to load keys arbitrarily.
 
-AS phải có quy trình tạo khóa, lưu trữ, phân phối, luân chuyển, ngừng tin và xử lý sự cố khóa bị lộ. Không công bố private key trong JWKS công khai.
+The AS must have processes for key generation, storage, distribution, rotation, retirement, and compromised-key incident response. Never publish private keys in a public JWKS.
 
-### 5.4. Trả token response theo OAuth
+### 5.4. Returning the OAuth Token Response
 
-Ví dụ token response minh họa:
+Illustrative token response example:
 
 ```json
 {
@@ -219,114 +219,114 @@ Ví dụ token response minh họa:
 }
 ```
 
-`token_type` và `typ` là hai trường khác nhau:
+`token_type` and `typ` are two different fields:
 
-- `token_type` nằm trong OAuth token response và mô tả cách client sử dụng credential, ví dụ `Bearer`.
-- `typ` nằm trong JOSE header và xác định loại JWT, ví dụ `at+jwt` theo RFC 9068.
+- `token_type` resides in the OAuth token response and describes how the client uses the credential, e.g., `Bearer`.
+- `typ` resides in the JOSE header and identifies the JWT type, e.g., `at+jwt` per RFC 9068.
 
-Không dùng hai trường này thay thế cho nhau. Một JWT access token có thể được trình theo kiểu Bearer, nhưng bearer là cách sử dụng token còn JWT là định dạng.
+Do not use these two fields interchangeably. A JWT access token can be presented in Bearer style, where Bearer is the usage method and JWT is the format.
 
-### 5.5. Công bố metadata và JWKS
+### 5.5. Publishing Metadata and JWKS
 
-AS cần cung cấp thông tin để RS xác định issuer và khóa xác minh thông qua cấu hình hoặc metadata đáng tin cậy. Trong hệ sinh thái OAuth, metadata authorization server có thể công bố `issuer` và `jwks_uri` theo RFC 8414.
+The AS needs to provide information enabling the RS to identify the issuer and verification keys via configuration or trusted metadata. In the OAuth ecosystem, authorization server metadata can publish `issuer` and `jwks_uri` per RFC 8414.
 
-RS phải xác thực nguồn metadata và bảo vệ quá trình tải khóa. Không được lấy URL từ `jku`, `x5u` hoặc dữ liệu khác trong token rồi tự động tin khóa được tải về.
+The RS must authenticate the metadata source and secure the key-fetching process. Do not take URLs from `jku`, `x5u`, or other data inside the token and automatically trust fetched keys.
 
-## 6. Hợp đồng xác minh của Resource Server
+## 6. Resource Server Verification Contract
 
-RS là bên quyết định có chấp nhận JWT access token cho yêu cầu hiện tại hay không. Việc parse token thành công hoặc chữ ký khớp với một khóa bất kỳ không đủ.
+The RS is the party deciding whether to accept a JWT access token for the current request. Successfully parsing the token or matching a signature against an arbitrary key is not enough.
 
-### 6.1. Pipeline xác minh
+### 6.1. Verification Pipeline
 
 ```mermaid
 flowchart TD
-    A["Nhận request + access token"] --> B["Kiểm tra định dạng / giới hạn đầu vào"]
-    B --> C["Kiểm tra typ = at+jwt"]
-    C --> D["Chọn issuer và khóa từ cấu hình tin cậy"]
-    D --> E["Áp đặt allowlist thuật toán"]
-    E --> F["Xác minh chữ ký JWS"]
-    F --> G["Kiểm tra iss, aud và claims bắt buộc"]
-    G --> H["Kiểm tra exp, nbf và chính sách thời gian"]
-    H --> I["Kiểm tra scope / cnf / trạng thái bổ sung"]
-    I --> J["Ủy quyền trên thao tác và tài nguyên"]
-    J --> K["Cho phép hoặc từ chối"]
+    A["Receive request + access token"] --> B["Check format / input bounds"]
+    B --> C["Check typ = at+jwt"]
+    C --> D["Select issuer and key from trusted config"]
+    D --> E["Enforce algorithm allowlist"]
+    E --> F["Verify JWS signature"]
+    F --> G["Validate iss, aud, and mandatory claims"]
+    G --> H["Validate exp, nbf, and timing policy"]
+    H --> I["Check scope / cnf / additional state"]
+    I --> J["Authorize operation and resource"]
+    J --> K["Allow or deny"]
 ```
 
-Các bước có thể được thực hiện theo thứ tự nội bộ khác nhau, nhưng mọi điều kiện bắt buộc đều phải đạt trước khi RS sử dụng claims cho quyết định bảo mật.
+Steps may be performed in different internal orders, but all mandatory conditions must pass before the RS uses any claims for security decisions.
 
-### 6.2. Bước 1 — Kiểm tra cấu trúc và loại token
+### 6.2. Step 1 — Validate Structure and Token Type
 
-RS giới hạn kích thước và định dạng token, sau đó xác định token có phù hợp profile access token mà API hỗ trợ không.
+The RS enforces size and format limits, then verifies whether the token conforms to the access token profile supported by the API.
 
-Với RFC 9068, header `typ` phải nhận diện loại JWT access token theo profile (`at+jwt`). Điều này giúp tránh dùng nhầm ID token, client assertion hoặc một JWT khác được ký bởi cùng issuer.
+With RFC 9068, the `typ` header must identify the profile-compliant JWT access token type (`at+jwt`). This prevents mistakenly accepting an ID token, client assertion, or another JWT signed by the same issuer.
 
-Không dùng một bộ xác minh chung quá rộng để chấp nhận mọi JWT. ID token OIDC có audience dành cho client; access token có audience dành cho resource server. Các loại token phải có quy tắc xác minh riêng.
+Do not use a single overly broad verifier to accept all JWTs. An OIDC ID token has a client audience; an access token has a resource server audience. Different token types must have separate validation rules.
 
-### 6.3. Bước 2 — Xác định issuer tin cậy
+### 6.3. Step 2 — Identify a Trusted Issuer
 
-RS đối chiếu `iss` với issuer đã cấu hình. Nếu token khai một issuer chưa được cho phép, RS từ chối. Không được tin issuer chỉ vì token tự khai tên hoặc URL của nó.
+The RS matches `iss` against configured issuers. If a token declares an unapproved issuer, the RS rejects it. Do not trust an issuer merely because the token declares its name or URL.
 
-Thông tin issuer, metadata và JWKS phải được liên kết qua cấu hình hoặc cơ chế discovery đã xác thực. Không để dữ liệu đầu vào của token tự mở rộng tập nguồn tin cậy.
+Issuer details, metadata, and JWKS must be linked via configuration or verified discovery mechanisms. Do not allow token input data to expand the set of trusted sources.
 
-### 6.4. Bước 3 — Chọn khóa và thuật toán
+### 6.4. Step 3 — Select Key and Algorithm
 
-RS:
+The RS:
 
-1. Chọn khóa từ JWKS hoặc kho khóa đã được xác thực.
-2. Dùng `kid` để tìm khóa phù hợp nếu có nhiều khóa.
-3. Kiểm tra loại khóa, mục đích sử dụng và thuật toán theo chính sách.
-4. Chỉ cho phép thuật toán bất đối xứng đã được cấu hình.
-5. Từ chối `alg: none`, thuật toán không hỗ trợ hoặc sự kết hợp khóa/thuật toán không hợp lệ.
+1. Selects a key from a verified JWKS or key store.
+2. Uses `kid` to locate the matching key when multiple keys exist.
+3. Validates key type, intended use, and algorithm against policy.
+4. Permits only configured asymmetric algorithms.
+5. Rejects `alg: none`, unsupported algorithms, or invalid key/algorithm combinations.
 
-Không dùng thuật toán do token đề xuất một cách mù quáng. Không coi khóa được nhúng trong token hoặc lấy từ URL tùy ý là khóa tin cậy.
+Do not blindly use the algorithm proposed by the token. Do not treat keys embedded inside the token or fetched from arbitrary URLs as trusted keys.
 
-### 6.5. Bước 4 — Xác minh chữ ký
+### 6.5. Step 4 — Verify Signature
 
-RS xác minh JWS bằng public key thuộc issuer tin cậy. Nếu chữ ký không hợp lệ, token bị từ chối. Nếu không tìm được khóa phù hợp hoặc không thể xác minh do nguồn khóa không sẵn sàng, RS phải xử lý theo chính sách an toàn; không được bỏ qua bước chữ ký.
+The RS verifies the JWS using the public key belonging to the trusted issuer. If the signature is invalid, the token is rejected. If no matching key is found or verification cannot proceed because the key source is unavailable, the RS must handle it safely (fail closed); never skip signature verification.
 
-Xác minh chữ ký chứng minh nội dung được bảo vệ phù hợp với khóa đã chọn. Nó chưa chứng minh token dành cho API này hoặc subject có quyền trên tài nguyên.
+Signature verification proves the protected content matches the selected key. It does not yet prove the token is intended for this API or that the subject is authorized for the resource.
 
-### 6.6. Bước 5 — Kiểm tra issuer, audience và claims
+### 6.6. Step 5 — Validate Issuer, Audience, and Claims
 
-RS phải:
+The RS must:
 
-- So khớp `iss` với issuer mong đợi.
-- Xác nhận `aud` chứa định danh của resource server hiện tại.
-- Kiểm tra `sub`, `client_id`, `iat`, `exp`, `jti` theo profile và hợp đồng.
-- Kiểm tra `nbf` nếu token có claim này.
-- Từ chối claims sai kiểu, thiếu claim bắt buộc hoặc không đáp ứng ràng buộc profile.
+- Match `iss` against the expected issuer.
+- Confirm `aud` contains the identifier of the current resource server.
+- Validate `sub`, `client_id`, `iat`, `exp`, and `jti` per profile and contract.
+- Check `nbf` if the token includes this claim.
+- Reject mistyped claims, missing mandatory claims, or claims failing profile constraints.
 
-Audience không được bỏ qua chỉ vì token có chữ ký hợp lệ. Nếu token dành cho `orders-api`, một API khác như `payments-api` phải từ chối trừ khi chính nó được liệt kê trong audience và hợp đồng cho phép.
+Audience must not be skipped merely because the signature is valid. If a token is intended for `orders-api`, another API such as `payments-api` must reject it unless it is itself listed in the audience and permitted by the contract.
 
-### 6.7. Bước 6 — Kiểm tra thời gian
+### 6.7. Step 6 — Validate Timing
 
-Với NumericDate:
+For `NumericDate` values:
 
-- `exp` là claim bắt buộc theo profile; tại hoặc sau thời điểm hết hạn, token không còn được chấp nhận.
-- `iat` phải có mặt và có thể được dùng để đánh giá tuổi token theo chính sách.
-- `nbf` nếu xuất hiện thì token chưa được chấp nhận trước mốc đó.
-- Có thể cho phép clock skew nhỏ, có giới hạn và thống nhất giữa các bên.
+- `exp` is a mandatory claim per the profile; at or after the expiration time, the token is no longer accepted.
+- `iat` must be present and may be used to evaluate token age per policy.
+- If `nbf` is present, the token must not be accepted before that timestamp.
+- A small, bounded clock skew leeway agreed upon by the parties may be allowed.
 
-Không nên dùng leeway lớn để che giấu lỗi đồng bộ thời gian. Hệ thống cần đồng bộ đồng hồ và có chính sách xử lý sai lệch rõ ràng.
+Do not use a large leeway to mask time-synchronization bugs. Systems need synchronized clocks and clear skew-handling policies.
 
-### 6.8. Bước 7 — Kiểm tra claims và ràng buộc bổ sung
+### 6.8. Step 7 — Validate Additional Claims and Constraints
 
-RS cần kiểm tra:
+The RS needs to check:
 
-- Scope có phù hợp với API và thao tác không?
-- Client có được phép gọi resource này không?
-- Subject có đáp ứng điều kiện truy cập không?
-- Claim `cnf` có yêu cầu bằng chứng sender-constrained không?
-- Có trạng thái thu hồi hoặc tài khoản bị khóa cần kiểm tra không?
-- Các claim mở rộng có đúng kiểu và đúng ngữ nghĩa theo hợp đồng không?
+- Does `scope` match the API and operation?
+- Is the client permitted to call this resource?
+- Does the subject meet access conditions?
+- Does `cnf` require sender-constrained proof?
+- Is there revocation status or locked account status to check?
+- Do extension claims have the proper data types and semantics per the contract?
 
-Không được tự diễn giải claim riêng như `role`, `groups` hoặc `tenant` nếu AS và RS chưa thống nhất ý nghĩa, nguồn phát hành và quy tắc ánh xạ.
+Do not interpret custom claims such as `role`, `groups`, or `tenant` unless the AS and RS have agreed on meaning, issuing source, and mapping rules.
 
-## 7. Audience: ràng buộc token với đúng Resource Server
+## 7. Audience: Binding the Token to the Right Resource Server
 
-Audience là một trong những ranh giới quan trọng nhất của JWT access token.
+Audience is one of the most important boundaries of a JWT access token.
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -338,35 +338,35 @@ Ví dụ:
 }
 ```
 
-Token được cấp cho resource `https://api.example.org/orders`. Khi một API thanh toán nhận token này, nó không được chấp nhận chỉ vì issuer giống với issuer của token thanh toán.
+The token is issued for resource `https://api.example.org/orders`. When a payments API receives this token, it must not accept it simply because the issuer matches that of payment tokens.
 
-### 7.1. Audience không phải client_id
+### 7.1. Audience Is Not `client_id`
 
-- `client_id` xác định client được AS cấp token.
-- `aud` xác định resource server hoặc tài nguyên được phép nhận token.
-- `sub` xác định subject mà token đại diện.
+- `client_id` identifies the client to which the AS issued the token.
+- `aud` identifies the resource server or resource permitted to receive the token.
+- `sub` identifies the subject the token represents.
 
-Ba giá trị có thể khác nhau. Ví dụ:
+The three values may be distinct. Example:
 
-| Claim | Giá trị | Ý nghĩa |
+| Claim | Value | Meaning |
 | --- | --- | --- |
-| `sub` | `account-42` | Người dùng/chủ thể được đại diện |
-| `client_id` | `shopping-client` | Ứng dụng đã yêu cầu token |
-| `aud` | `orders-api` | API được phép nhận token |
+| `sub` | `account-42` | User/entity being represented |
+| `client_id` | `shopping-client` | Application that requested the token |
+| `aud` | `orders-api` | API permitted to accept the token |
 
-RS không được nhầm client là resource server hoặc subject là client.
+The RS must not mistake the client for the resource server or the subject for the client.
 
-### 7.2. Token đa audience
+### 7.2. Multi-Audience Tokens
 
-JWT có thể chứa một hoặc nhiều audience theo định dạng JWT. Nếu một token có nhiều audience, mỗi RS chỉ được chấp nhận khi định danh của chính nó nằm trong danh sách được phép và chính sách AS cho phép token dùng ở các resource đó.
+A JWT can contain one or more audiences per the JWT specification. If a token has multiple audiences, each RS may accept it only if its own identifier appears in the permitted list and AS policy allows the token to be used across those resources.
 
-Không nên cấp một token với audience quá rộng chỉ để tiện gọi nhiều API. Tách token theo resource giúp giảm phạm vi thiệt hại khi token bị lộ và làm rõ trách nhiệm của từng RS.
+Avoid issuing a single token with an overly broad audience just for the convenience of calling multiple APIs. Separating tokens by resource limits the blast radius if a token is leaked and clarifies each RS's responsibilities.
 
-## 8. Scope và quyết định ủy quyền
+## 8. Scope and Authorization Decisions
 
-### 8.1. Scope là phạm vi được cấp, không phải quyết định cuối cùng
+### 8.1. Scope Is Granted Breadth, Not the Final Decision
 
-Claim `scope` có thể chứa chuỗi các scope phân tách bằng dấu cách, ví dụ:
+The `scope` claim may contain a space-separated string of scopes, for example:
 
 ```json
 {
@@ -374,51 +374,51 @@ Claim `scope` có thể chứa chuỗi các scope phân tách bằng dấu cách
 }
 ```
 
-Các scope cần được định nghĩa trong hợp đồng giữa AS và RS. Ví dụ:
+Scopes must be defined in the contract between the AS and RS. Example:
 
-| Scope | Ý nghĩa theo hợp đồng giả định |
+| Scope | Meaning Under Hypothetical Contract |
 | --- | --- |
-| `orders:read` | Được yêu cầu đọc dữ liệu đơn hàng |
-| `orders:export` | Được yêu cầu xuất dữ liệu đơn hàng |
-| `orders:write` | Được yêu cầu tạo hoặc cập nhật đơn hàng |
+| `orders:read` | Permitted to request reading order data |
+| `orders:export` | Permitted to request exporting order data |
+| `orders:write` | Permitted to request creating or updating orders |
 
-Tên scope không có ý nghĩa phổ quát tự động. RS phải ánh xạ scope sang thao tác và quy tắc nghiệp vụ của chính nó.
+Scope names carry no automatic universal meaning. The RS must map scopes to its own operations and business rules.
 
-### 8.2. Scope không thay thế kiểm tra tài nguyên
+### 8.2. Scope Does Not Replace Resource-Level Checks
 
-Giả sử token có `orders:read`. Điều đó không có nghĩa subject được đọc mọi đơn hàng. RS còn có thể cần kiểm tra:
+Suppose a token has `orders:read`. That does not mean the subject can read all orders. The RS may also need to check:
 
-- Đơn hàng có thuộc subject hoặc tổ chức của subject không?
-- Tài nguyên có đang ở trạng thái được phép xem không?
-- Có ràng buộc tenant hoặc phân vùng dữ liệu không?
-- Có quy tắc bảo mật bổ sung cho dữ liệu nhạy cảm không?
+- Does the order belong to the subject or the subject's organization?
+- Is the resource in a viewable state?
+- Are there tenant or data-partitioning constraints?
+- Are there additional security rules for sensitive data?
 
-Ví dụ:
+Example:
 
-| Yêu cầu | Token | Chính sách tài nguyên | Kết quả |
+| Request | Token | Resource Policy | Result |
 | --- | --- | --- | --- |
-| Đọc đơn hàng thuộc tài khoản | `orders:read` | Được phép | Cho phép |
-| Đọc đơn hàng thuộc tài khoản khác | `orders:read` | Không được phép | Từ chối |
-| Cập nhật đơn hàng | `orders:read` | Không đủ quyền thao tác | Từ chối |
-| Đọc đơn hàng tại API thanh toán | Audience sai | Không xét quyền nghiệp vụ | Từ chối |
+| Read an order belonging to the account | `orders:read` | Permitted | Allow |
+| Read an order belonging to another account | `orders:read` | Not permitted | Deny |
+| Update an order | `orders:read` | Insufficient operation permission | Deny |
+| Read an order at the payments API | Wrong audience | Business permissions not evaluated | Deny |
 
-### 8.3. Phân biệt token không hợp lệ và thiếu quyền
+### 8.3. Distinguishing Invalid Tokens from Insufficient Permissions
 
-Với bearer access token theo RFC 6750, có thể phân biệt:
+For bearer access tokens per RFC 6750, one can distinguish:
 
-- **401 Unauthorized / `invalid_token`:** token thiếu, sai định dạng, chữ ký sai, hết hạn, issuer/audience không hợp lệ hoặc không được chấp nhận.
-- **403 Forbidden / `insufficient_scope`:** token hợp lệ nhưng scope không đủ cho thao tác.
-- Một token có scope phù hợp vẫn có thể bị từ chối bởi chính sách tài nguyên; phản hồi cụ thể tùy hợp đồng API.
+- **401 Unauthorized / `invalid_token`:** token missing, malformed, bad signature, expired, invalid issuer/audience, or unacceptable.
+- **403 Forbidden / `insufficient_scope`:** token valid, but scope is insufficient for the operation.
+- A token with a matching scope may still be denied by resource policy; the exact response depends on the API contract.
 
-Không tiết lộ chi tiết nhạy cảm về khóa, issuer nội bộ hoặc cách xác minh cho client không đáng tin.
+Do not leak sensitive details about keys, internal issuers, or validation mechanics to untrusted clients.
 
-## 9. Sender-constrained access token và claim `cnf`
+## 9. Sender-Constrained Access Tokens and the `cnf` Claim
 
-Bearer token có đặc tính: ai sở hữu chuỗi token có thể thử trình token. Nếu token bị sao chép, attacker có thể sử dụng token trong thời hạn và phạm vi được cấp.
+Bearer tokens have a defining characteristic: anyone possessing the token string can attempt to present it. If copied, an attacker can use the token within its lifetime and granted scope.
 
-Một số profile cho phép **sender-constrained token**, trong đó token được ràng buộc với khóa hoặc chứng thư của bên trình. Claim `cnf` (confirmation) có thể mang thông tin về khóa/bằng chứng ràng buộc theo cơ chế được sử dụng.
+Some profiles allow **sender-constrained tokens**, where the token is bound to a key or certificate of the presenting party. The `cnf` (confirmation) claim can carry binding key/proof details depending on the mechanism used.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ```json
 {
@@ -428,100 +428,100 @@ Ví dụ khái niệm:
 }
 ```
 
-Đây là ví dụ minh họa cho một kiểu ràng buộc khóa; cách tạo và xác minh proof phải tuân theo profile tương ứng, chẳng hạn DPoP. Với mutual TLS, cách ràng buộc chứng thư được định nghĩa trong profile tương ứng.
+This is an illustrative example of one key-binding style; proof generation and verification must follow the corresponding profile, such as DPoP. For mutual TLS, certificate binding is defined in the corresponding profile.
 
-Khi token có `cnf`, RS không thể chỉ xác minh chữ ký JWT rồi bỏ qua bằng chứng sender. RS phải xác minh yêu cầu hiện tại chứng minh được quyền kiểm soát khóa/chứng thư tương ứng. Nếu không có bằng chứng hợp lệ, từ chối yêu cầu.
+When a token contains `cnf`, the RS cannot merely verify the JWT signature and ignore the sender proof. The RS must verify that the current request demonstrates control over the corresponding key/certificate. Without valid proof, reject the request.
 
-Sender constraint giúp giảm rủi ro token bị sao chép rồi sử dụng ở nơi khác, nhưng không loại bỏ mọi rủi ro như mã độc trên client, chiếm quyền thiết bị hoặc lạm dụng trong khi khóa vẫn bị kiểm soát bởi attacker.
+Sender constraints reduce the risk of stolen tokens being replayed elsewhere, though they do not eliminate all risks such as malware on the client, device compromise, or abuse while the key remains under an attacker's control.
 
-## 10. Phân biệt JWT access token với OIDC ID token
+## 10. Distinguishing JWT Access Tokens from OIDC ID Tokens
 
-Một authorization server/OpenID Provider có thể phát hành nhiều loại JWT. Resource server không được dùng một bộ xác minh chung chỉ dựa trên chữ ký.
+An authorization server/OpenID Provider may issue multiple types of JWTs. A resource server must not use a single shared validator relying solely on signatures.
 
-| Tiêu chí | JWT access token theo RFC 9068 | OIDC ID token |
+| Criterion | JWT Access Token per RFC 9068 | OIDC ID Token |
 | --- | --- | --- |
-| Mục đích | Truy cập tài nguyên | Truyền kết quả xác thực đến client |
+| Purpose | Accessing resources | Conveying authentication results to a client |
 | Audience | Resource server/API | OIDC client |
-| Header type | `at+jwt` theo profile | Theo quy tắc ID token OIDC |
-| Claims đặc trưng | `client_id`, scope và claims access token | `nonce`, `auth_time`, `acr`, `amr` khi áp dụng |
-| Bên xác minh chính | Resource server | OIDC client |
-| Quyết định | Cho phép hay từ chối truy cập tài nguyên | Chấp nhận kết quả xác thực và xử lý phiên client |
+| Header type | `at+jwt` per profile | Per OIDC ID token rules |
+| Characteristic claims | `client_id`, scope, and access token claims | `nonce`, `auth_time`, `acr`, `amr` when applicable |
+| Primary verifier | Resource server | OIDC client |
+| Decision | Allow or deny resource access | Accept authentication result and manage client session |
 
-Một ID token có chữ ký hợp lệ không phải access token. RS phải từ chối ID token nếu nó không đáp ứng profile và audience access token được RS yêu cầu.
+An ID token with a valid signature is not an access token. The RS must reject an ID token if it does not satisfy the access token profile and audience required by the RS.
 
-Explicit typing (`typ: at+jwt`), kiểm tra audience và các quy tắc xác minh riêng giúp chống **cross-JWT confusion** — tình huống một JWT hợp lệ trong ngữ cảnh này bị dùng nhầm ở ngữ cảnh khác.
+Explicit typing (`typ: at+jwt`), audience validation, and separate verification rules help prevent **cross-JWT confusion** — a scenario where a JWT valid in one context is misused in another.
 
-## 11. Quản lý khóa và luân chuyển trong vận hành
+## 11. Operational Key Management and Rotation
 
-JWT access token theo profile sử dụng chữ ký bất đối xứng. AS giữ private key; RS dùng public key tương ứng.
+Profile-compliant JWT access tokens use asymmetric signatures. The AS holds the private key; the RS uses the corresponding public key.
 
-### 11.1. Luồng phân phối khóa
+### 11.1. Key Distribution Flow
 
-1. AS tạo cặp khóa theo thuật toán được phép.
-2. Private key được bảo vệ trong kho bí mật hoặc môi trường kiểm soát phù hợp.
-3. Public key được công bố qua JWKS/metadata từ nguồn tin cậy.
-4. RS lấy và cache public key theo chính sách.
-5. AS ký JWT bằng private key; header có thể mang `kid`.
-6. RS chọn public key theo `kid` và xác minh chữ ký.
+1. The AS generates a key pair using an allowed algorithm.
+2. The private key is protected in a secret vault or appropriately controlled environment.
+3. The public key is published via JWKS/metadata from a trusted source.
+4. The RS fetches and caches public keys per policy.
+5. The AS signs JWTs with the private key; headers may carry `kid`.
+6. The RS selects the public key by `kid` and verifies the signature.
 
-### 11.2. Luân chuyển khóa bình thường
+### 11.2. Normal Key Rotation
 
-Một quy trình chuyển khóa có kiểm soát:
+A controlled key transition procedure:
 
-1. Công bố public key mới trước khi sử dụng để ký.
-2. Đảm bảo RS có thời gian cập nhật JWKS/cache.
-3. Bắt đầu ký token mới bằng private key mới.
-4. Giữ public key cũ trong khoảng cần thiết để xác minh token cũ còn hiệu lực và tính đến cache/leeway.
-5. Ngừng tin khóa cũ khi không còn token hợp lệ cần xác minh.
+1. Publish the new public key before using it for signing.
+2. Ensure the RS has time to refresh its JWKS/cache.
+3. Begin signing new tokens with the new private key.
+4. Retain the old public key for the period needed to verify older still-valid tokens, accounting for cache/leeway.
+5. Retire trust in the old key once no valid tokens remain to be verified.
 
-### 11.3. Khóa bị lộ
+### 11.3. Key Compromise
 
-Khi private key bị lộ, attacker có thể tạo token giả có chữ ký hợp lệ về mặt mật mã. AS và RS cần phối hợp:
+When a private key is compromised, an attacker can forge tokens with cryptographically valid signatures. The AS and RS must coordinate to:
 
-- Dừng sử dụng khóa bị lộ để ký.
-- Công bố/đưa vào sử dụng khóa mới qua kênh tin cậy.
-- Ngừng tin khóa bị lộ tại RS theo mức độ khẩn cấp.
-- Đánh giá token được ký trong khoảng bị ảnh hưởng.
-- Thu hồi phiên/credential liên quan và yêu cầu cấp lại nếu cần.
-- Theo dõi việc RS đã cập nhật khóa và cache hay chưa.
+- Stop using the compromised key for signing.
+- Publish/deploy a new key via a trusted channel.
+- Revoke trust in the compromised key at the RS with appropriate urgency.
+- Assess tokens signed during the affected window.
+- Revoke related sessions/credentials and require re-issuance if necessary.
+- Monitor whether RS instances have updated their keys and caches.
 
-Không được tiếp tục tin khóa bị lộ chỉ vì token có `exp` còn xa.
+Do not continue trusting a compromised key simply because tokens have remaining `exp` time.
 
-## 12. Thu hồi, hết hạn và trạng thái token
+## 12. Revocation, Expiration, and Token State
 
-JWT access token tự chứa claims nên RS có thể xác minh cục bộ. Nhưng điều đó có nghĩa token không tự cập nhật khi quyền hoặc trạng thái tài khoản thay đổi.
+JWT access tokens are self-contained with claims, allowing the RS to verify them locally. However, that means tokens do not automatically reflect changes to permissions or account status.
 
-### 12.1. Hết hạn
+### 12.1. Expiration
 
-Khi thời điểm hiện tại đạt hoặc vượt `exp`, RS phải từ chối token. Thời hạn ngắn giúp giới hạn cửa sổ sử dụng token cũ nhưng làm tăng tần suất cấp mới.
+Once the current time reaches or passes `exp`, the RS must reject the token. Short lifetimes limit the exposure window of old tokens but increase re-issuance frequency.
 
-### 12.2. Thu hồi trước hạn
+### 12.2. Pre-Expiration Revocation
 
-RFC 9068 không biến JWT thành credential có thể tự thu hồi tức thì. Nếu cần thu hồi, hệ thống có thể dùng:
+RFC 9068 does not turn JWTs into instantly self-revoking credentials. If revocation is needed, a system can use:
 
-- Denylist theo issuer và `jti`.
-- OAuth Token Introspection khi AS hỗ trợ.
-- Kiểm tra trạng thái phiên hoặc tài khoản.
-- Sự kiện thu hồi để cập nhật cache của RS.
-- Ngừng tin khóa ký khi xảy ra sự cố khóa.
+- A denylist keyed by issuer and `jti`.
+- OAuth Token Introspection when supported by the AS.
+- Session or account status checks.
+- Revocation events to update RS caches.
+- Revoking trust in the signing key during a key incident.
 
-Mỗi cách đều có đánh đổi. Cache introspection hoặc cache denylist có thể tạo độ trễ nhận biết thu hồi. Nếu yêu cầu thu hồi tức thì, cần thiết kế đường cập nhật trạng thái và hành vi khi dịch vụ trạng thái không sẵn sàng.
+Each option has trade-offs. Caching introspection or denylists can introduce revocation visibility lag. If instant revocation is required, design the state-update path and fallback behavior when the status service is unavailable.
 
-### 12.3. `jti` không tự chống replay
+### 12.3. `jti` Does Not Automatically Prevent Replay
 
-`jti` là định danh token, không phải cơ chế chống phát lại. Muốn phát hiện token bị sử dụng lại trong một ngữ cảnh cần lưu trạng thái sử dụng, kiểm tra nonce hoặc áp dụng sender constraint theo profile phù hợp.
+`jti` is a token identifier, not a replay-protection mechanism. Detecting token reuse in a given context requires storing usage state, checking nonces, or applying sender constraints per an appropriate profile.
 
-## 13. Ví dụ hợp đồng hoàn chỉnh giữa AS và RS
+## 13. Complete Contract Example Between AS and RS
 
-Giả sử tổ chức có:
+Suppose an organization has:
 
 - Authorization server: `https://authorization.example.org`.
 - Client: `shopping-client`.
 - Resource server: `https://api.example.org/orders`.
 - Subject: `account-42`.
-- Scope được cấp: `orders:read`.
+- Granted scope: `orders:read`.
 
-### 13.1. Token được phát hành
+### 13.1. Issued Token
 
 ```json
 {
@@ -543,9 +543,9 @@ Giả sử tổ chức có:
 }
 ```
 
-Đây là cấu trúc minh họa để giải thích hợp đồng, không phải JWT compact đã ký.
+This is an illustrative structure to explain the contract, not a signed compact JWT.
 
-### 13.2. Client trình token
+### 13.2. Client Presents the Token
 
 ```http
 GET /orders/987 HTTP/1.1
@@ -553,105 +553,105 @@ Host: api.example.org
 Authorization: Bearer <jwt-access-token>
 ```
 
-Client coi access token là một chuỗi credential. Nó không tự quyết định quyền bằng cách đọc payload.
+The client treats the access token as a credential string. It does not make authorization decisions by reading the payload.
 
-### 13.3. Resource server đánh giá
+### 13.3. Resource Server Evaluates
 
-RS xác minh:
+The RS verifies:
 
-1. Header type là `at+jwt`.
-2. Issuer đúng là `https://authorization.example.org`.
-3. Khóa được chọn từ JWKS đáng tin cậy và chữ ký hợp lệ.
-4. Audience chứa `https://api.example.org/orders`.
-5. Các claims bắt buộc có mặt và đúng kiểu.
-6. Token chưa hết hạn.
-7. `client_id` và `sub` phù hợp với chính sách của API.
-8. Scope có `orders:read`.
-9. Subject có quyền xem đơn hàng `987` theo dữ liệu nghiệp vụ hiện tại.
+1. Header type is `at+jwt`.
+2. Issuer is `https://authorization.example.org`.
+3. Key is selected from the trusted JWKS and signature is valid.
+4. Audience contains `https://api.example.org/orders`.
+5. Mandatory claims are present and properly typed.
+6. Token has not expired.
+7. `client_id` and `sub` align with API policy.
+8. Scope includes `orders:read`.
+9. Subject has permission to view order `987` per current business data.
 
-Chỉ khi tất cả điều kiện áp dụng đạt, RS mới trả dữ liệu.
+Only when all applicable conditions pass does the RS return data.
 
-### 13.4. Các tình huống từ chối
+### 13.4. Rejection Scenarios
 
-| Tình huống | Lý do từ chối |
+| Scenario | Rejection Reason |
 | --- | --- |
-| Token có `typ: JWT` nhưng không phải `at+jwt` | Không đáp ứng profile access token được yêu cầu |
-| Chữ ký sai | Nội dung không được xác minh bằng khóa tin cậy |
-| `iss` khác issuer cấu hình | Nguồn phát hành không được tin |
-| `aud` là `payments-api` | Token không dành cho resource server hiện tại |
-| Thiếu `client_id` hoặc `jti` | Thiếu claim bắt buộc theo profile |
-| `exp` đã qua | Token hết hạn |
-| Thiếu `orders:read` | Token hợp lệ nhưng scope không đủ |
-| Có scope nhưng đơn hàng thuộc tenant khác | Chính sách trên tài nguyên không cho phép |
-| Có `cnf` nhưng proof không hợp lệ | Không chứng minh được quyền kiểm soát khóa ràng buộc |
+| Token has `typ: JWT` rather than `at+jwt` | Fails required access token profile |
+| Invalid signature | Content cannot be verified with a trusted key |
+| `iss` differs from configured issuer | Untrusted issuing source |
+| `aud` is `payments-api` | Token not intended for the current resource server |
+| Missing `client_id` or `jti` | Missing mandatory claim per profile |
+| `exp` has passed | Token expired |
+| Missing `orders:read` | Valid token, but insufficient scope |
+| Has scope, but order belongs to another tenant | Resource policy denies access |
+| Has `cnf`, but proof is invalid | Failed to demonstrate control of bound key |
 
-## 14. Những lỗi triển khai thường gặp
+## 14. Common Implementation Mistakes
 
-1. **Coi mọi JWT là access token:** bỏ qua `typ`, audience và profile.
-2. **Chỉ xác minh chữ ký:** không kiểm tra issuer, audience, thời hạn và claims bắt buộc.
-3. **Dùng ID token cho API:** nhầm audience client với audience resource server.
-4. **Bỏ qua `client_id`:** không phân biệt client yêu cầu token với subject được đại diện.
-5. **Coi scope là quyền tuyệt đối:** bỏ qua quyền trên tài nguyên và quy tắc nghiệp vụ.
-6. **Tin `kid` hoặc URL khóa từ token:** mở rộng nguồn tin cậy theo dữ liệu không đáng tin.
-7. **Không quản lý vòng đời khóa:** không có chuyển tiếp khóa, cache policy hoặc quy trình xử lý khóa bị lộ.
-8. **Cho rằng `jti` tự chống replay:** không có trạng thái hoặc cơ chế kiểm tra tương ứng.
-9. **Cấp audience quá rộng:** một token có thể được dùng ở nhiều API ngoài nhu cầu.
-10. **Đưa quá nhiều claims vào payload:** tăng kích thước và lộ dữ liệu không cần thiết.
-11. **Client parse access token để quyết định quyền:** tạo phụ thuộc vào cấu trúc nội bộ và dễ hiểu sai claims.
-12. **Dùng một validator cho mọi JWT:** làm tăng nguy cơ cross-JWT confusion.
+1. **Treating every JWT as an access token:** ignoring `typ`, audience, and profile.
+2. **Verifying only the signature:** omitting checks for issuer, audience, lifetime, and mandatory claims.
+3. **Using ID tokens for APIs:** confusing client audience with resource server audience.
+4. **Ignoring `client_id`:** failing to distinguish the client calling the API from the subject represented.
+5. **Treating scope as absolute permission:** skipping resource-level permissions and business rules.
+6. **Trusting `kid` or key URLs from the token:** expanding trust anchors based on untrusted input.
+7. **Failing to manage key lifecycle:** lacking key rollover, cache policies, or compromised-key response procedures.
+8. **Assuming `jti` automatically prevents replay:** lacking corresponding state or verification mechanisms.
+9. **Issuing overly broad audiences:** allowing one token to be used across unintended APIs.
+10. **Stuffing too many claims into the payload:** increasing size and exposing unnecessary data.
+11. **Clients parsing access tokens to make authorization decisions:** coupling to internal structure and misinterpreting claims.
+12. **Using one validator for all JWTs:** increasing cross-JWT confusion risk.
 
-## 15. Checklist hợp đồng cho Authorization Server và Resource Server
+## 15. Contract Checklist for Authorization Server and Resource Server
 
 ### Authorization Server
 
-- [ ] Đã thống nhất sử dụng RFC 9068 với resource server.
-- [ ] Header có `typ: at+jwt` và thuật toán bất đối xứng được cho phép.
-- [ ] Token có đủ claims bắt buộc: `iss`, `exp`, `aud`, `sub`, `client_id`, `iat`, `jti`.
-- [ ] Audience giới hạn đúng resource server.
-- [ ] Scope và claims mở rộng được cấp theo chính sách, không theo dữ liệu client tự khai.
-- [ ] Private signing key được bảo vệ và có quy trình luân chuyển/ứng phó sự cố.
-- [ ] Public keys được công bố qua metadata/JWKS đáng tin cậy.
-- [ ] Thời hạn token phù hợp rủi ro và yêu cầu vận hành.
-- [ ] Có chính sách thu hồi, refresh và xử lý quyền thay đổi.
+- [ ] Agreed with resource servers on using RFC 9068.
+- [ ] Header includes `typ: at+jwt` and an allowed asymmetric algorithm.
+- [ ] Token contains all mandatory claims: `iss`, `exp`, `aud`, `sub`, `client_id`, `iat`, `jti`.
+- [ ] Audience is constrained to the appropriate resource server.
+- [ ] Scope and extension claims are issued per policy, not client self-declarations.
+- [ ] Private signing keys are protected and have rotation/incident-response procedures.
+- [ ] Public keys are published via trusted metadata/JWKS.
+- [ ] Token lifetime matches risk and operational needs.
+- [ ] Policies exist for revocation, refresh, and permission changes.
 
 ### Resource Server
 
-- [ ] Chỉ chấp nhận đúng loại/profile access token.
-- [ ] Kiểm tra `typ`, issuer và audience.
-- [ ] Chỉ dùng thuật toán và khóa nằm trong chính sách tin cậy.
-- [ ] Xác minh chữ ký trước khi sử dụng claims.
-- [ ] Kiểm tra claims bắt buộc, thời gian và kiểu dữ liệu.
-- [ ] Diễn giải scope theo hợp đồng và kiểm tra quyền trên tài nguyên.
-- [ ] Xác minh proof nếu token có ràng buộc sender qua `cnf`.
-- [ ] Có chính sách cho thu hồi, cache, key rotation và lỗi dịch vụ phụ trợ.
-- [ ] Trả lỗi phù hợp: token không hợp lệ khác với token hợp lệ nhưng thiếu quyền.
-- [ ] Không ghi access token nguyên văn vào log.
+- [ ] Accepts only the proper access token type/profile.
+- [ ] Validates `typ`, issuer, and audience.
+- [ ] Uses only algorithms and keys within the trusted policy.
+- [ ] Verifies signature before using claims.
+- [ ] Checks mandatory claims, timing, and data types.
+- [ ] Interprets scope per contract and checks resource-level permissions.
+- [ ] Verifies proof if the token has a sender constraint via `cnf`.
+- [ ] Has policies for revocation, caching, key rotation, and dependency failures.
+- [ ] Returns appropriate errors: distinguishing invalid tokens from valid tokens with insufficient permissions.
+- [ ] Does not log raw access tokens.
 
 ### Client
 
-- [ ] Coi access token là credential và không phụ thuộc cấu trúc nội bộ.
-- [ ] Gửi token đến đúng resource server và qua kênh bảo mật.
-- [ ] Không gửi ID token hoặc refresh token thay access token.
-- [ ] Bảo vệ token khi lưu và không ghi token vào URL/log.
-- [ ] Xử lý hết hạn và yêu cầu cấp mới theo giao thức.
+- [ ] Treats access tokens as credentials and does not depend on internal structure.
+- [ ] Sends tokens only to the right resource server over secure channels.
+- [ ] Does not send ID tokens or refresh tokens in place of access tokens.
+- [ ] Protects tokens in storage and avoids logging or placing tokens in URLs.
+- [ ] Handles expiration and re-issuance requests per protocol.
 
-## 16. Kết luận
+## 16. Conclusion
 
-RFC 9068 biến “một JWT được dùng làm access token” thành một **hợp đồng có thể kiểm tra** giữa authorization server và resource server. AS chịu trách nhiệm phát hành token đúng loại, đúng issuer, audience, claims và chữ ký. RS chịu trách nhiệm xác minh profile, khóa, thuật toán, claims, thời gian, scope và quyền trên tài nguyên.
+RFC 9068 turns "a JWT used as an access token" into a **verifiable contract** between the authorization server and resource server. The AS is responsible for issuing tokens of the right type, issuer, audience, claims, and signature. The RS is responsible for verifying profile, keys, algorithms, claims, timing, scope, and resource permissions.
 
-Điểm quan trọng nhất là không dừng ở việc kiểm tra chữ ký. Một access token hợp lệ phải **đúng loại, đúng issuer, đúng audience, còn hiệu lực và phù hợp với chính sách của API**. Client chỉ cần bảo vệ và trình credential đúng giao thức; quyết định tin cậy và ủy quyền nằm ở resource server.
+The most important point is not stopping at signature verification. A valid access token must be **the right type, right issuer, right audience, within its valid lifetime, and compliant with API policy**. The client only needs to protect and present the credential properly; trust and authorization decisions reside at the resource server.
 
-RFC 9068 là profile cho những hệ thống chọn JWT access token. OAuth 2.0 vẫn cho phép opaque access token; lựa chọn định dạng phải dựa trên yêu cầu về xác minh phân tán, thu hồi, quản lý khóa và vận hành.
+RFC 9068 is a profile for systems choosing JWT access tokens. OAuth 2.0 still permits opaque access tokens; format selection must be based on distributed verification, revocation, key management, and operational requirements.
 
-## Tài liệu chuẩn để đọc tiếp
+## Standards and Further Reading
 
-- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): profile chính cho JWT access token.
-- [RFC 6749 — The OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749): vai trò access token, client, authorization server và resource server.
-- [RFC 6750 — OAuth 2.0 Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750): cách trình bearer access token và xử lý lỗi.
-- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): định dạng JWT và registered claims.
-- [RFC 7515 — JSON Web Signature (JWS)](https://www.rfc-editor.org/rfc/rfc7515): chữ ký và xác minh tính toàn vẹn.
-- [RFC 7517 — JSON Web Key (JWK)](https://www.rfc-editor.org/rfc/rfc7517): biểu diễn khóa và JWKS.
-- [RFC 8414 — OAuth 2.0 Authorization Server Metadata](https://www.rfc-editor.org/rfc/rfc8414): metadata issuer và JWKS URI.
-- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): thực hành bảo mật JWT và chống nhầm lẫn token.
-- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): kiểm tra trạng thái token.
-- [RFC 9449 — OAuth 2.0 Demonstrating Proof of Possession (DPoP)](https://www.rfc-editor.org/rfc/rfc9449): ràng buộc token với bằng chứng kiểm soát khóa.
+- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): primary profile for JWT access tokens.
+- [RFC 6749 — The OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749): roles of access token, client, authorization server, and resource server.
+- [RFC 6750 — OAuth 2.0 Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750): presenting bearer access tokens and error handling.
+- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): JWT format and registered claims.
+- [RFC 7515 — JSON Web Signature (JWS)](https://www.rfc-editor.org/rfc/rfc7515): signing and integrity verification.
+- [RFC 7517 — JSON Web Key (JWK)](https://www.rfc-editor.org/rfc/rfc7517): key representation and JWKS.
+- [RFC 8414 — OAuth 2.0 Authorization Server Metadata](https://www.rfc-editor.org/rfc/rfc8414): issuer metadata and JWKS URI.
+- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): JWT security best practices and preventing token confusion.
+- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): inspecting token status.
+- [RFC 9449 — OAuth 2.0 Demonstrating Proof of Possession (DPoP)](https://www.rfc-editor.org/rfc/rfc9449): binding tokens to proof of key possession.

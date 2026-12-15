@@ -1,58 +1,58 @@
-# Token replay test
+# Token Replay Test
 
-## 1. Mục tiêu kiểm thử
+## 1. Testing Objective
 
-Token replay test kiểm tra điều gì xảy ra khi một thông tin xác thực đã được sử dụng được gửi lại: hệ thống tiếp tục cho phép, từ chối, hay phát hiện và xử lý một sự cố bảo mật. Trong IAM, câu trả lời phụ thuộc vào loại token và hợp đồng sử dụng của nó.
+A token replay test checks what happens when a previously used credential is resubmitted: whether the system continues allowing it, rejects it, or detects and handles a security incident. In IAM, the answer depends on the token type and its usage contract.
 
-Một access token có thể được thiết kế để gọi API nhiều lần. Ngược lại, authorization code hoặc token xác nhận một thao tác có thể chỉ được dùng một lần. Vì vậy, không thể dùng tiêu chí “request thứ hai phải thất bại” cho mọi loại token.
+An access token may be designed to call APIs multiple times. Conversely, an authorization code or single-action confirmation token may be strictly single-use. Therefore, a blanket rule that "the second request must fail" cannot apply to every token type.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Xác định token nào được phép tái sử dụng và bằng chứng nào phải có tính mới.
-- Thiết kế ca kiểm thử phát lại tuần tự, đồng thời và qua nhiều node.
-- Phân biệt lỗi chống replay với lỗi xác thực, phân quyền và lặp thao tác nghiệp vụ.
-- Thu thập bằng chứng mà không làm lộ token hoặc khóa bí mật.
+- Identify which tokens are permitted to be reused and which proofs require freshness.
+- Design sequential, concurrent, and multi-node replay test cases.
+- Distinguish anti-replay bugs from authentication, authorization, and duplicate business operation bugs.
+- Collect evidence without exposing tokens or secret keys.
 
-Ví dụ xuyên suốt là một ứng dụng quản trị doanh nghiệp: người dùng đăng nhập qua nhà cung cấp danh tính, gọi API danh sách tài khoản, làm mới access token và xác nhận cấp một quyền đặc biệt. Mỗi luồng có yêu cầu chống replay khác nhau.
+Running example: an enterprise administration application where users log in through an identity provider, call an account listing API, refresh access tokens, and confirm granting a special privilege. Each flow has distinct anti-replay requirements.
 
-## 2. Tái sử dụng hợp lệ và phát lại trái phép
+## 2. Legitimate Reuse vs. Unauthorized Replay
 
-### 2.1. Bearer token không tự có thuộc tính dùng một lần
+### 2.1. Bearer Tokens Are Not Inherently Single-Use
 
-Bearer token cho phép bên đang giữ token sử dụng quyền gắn với token mà không phải chứng minh sở hữu một khóa mật mã riêng. Do đó, một bearer access token còn hiệu lực thường có thể phục vụ nhiều request. Việc sao chép token sang một tiến trình khác vẫn có thể thành công nếu hệ thống không có ràng buộc bổ sung. Đây là rủi ro cần đánh giá, không tự động chứng minh bộ xác minh token làm sai hợp đồng. [RFC 6750, mục 1.2](https://www.rfc-editor.org/rfc/rfc6750.html#section-1.2).
+A bearer token allows whoever holds the token to exercise its associated rights without proving possession of a separate cryptographic key. Thus, a valid bearer access token can normally serve multiple requests. Copying the token to another process can still succeed unless additional bindings exist. This is a risk to evaluate, not automatic proof that the token verifier violates its contract. [RFC 6750, Section 1.2](https://www.rfc-editor.org/rfc/rfc6750.html#section-1.2).
 
-Chẳng hạn, ứng dụng dùng cùng access token để gọi `GET /accounts` rồi `GET /profile`. Không nên biến toàn bộ access token thành dùng một lần chỉ để làm cho một bài test replay “xanh”.
+For example, an application uses the same access token to call `GET /accounts` and then `GET /profile`. You should not make every access token single-use just to turn a replay test "green."
 
-### 2.2. Đối tượng chống replay có thể là proof hoặc một lần đổi token
+### 2.2. Replay Controls May Target a Proof or a Token Exchange
 
-Một thiết kế có thể ràng buộc access token với khóa của client. Với DPoP, request mang thêm proof được ký; với access token ràng buộc chứng chỉ mTLS, bên gọi phải chứng minh sở hữu khóa của chứng chỉ phù hợp. Access token vẫn có thể phục vụ nhiều request của chủ thể hợp lệ. [RFC 9449, mục 3](https://www.rfc-editor.org/rfc/rfc9449.html#section-3), [RFC 8705, mục 3](https://www.rfc-editor.org/rfc/rfc8705.html#section-3).
+A design can bind an access token to a client key. With DPoP, requests carry a signed proof; with mTLS certificate-bound access tokens, the caller must prove possession of the matching certificate key. The access token can still serve multiple requests from the legitimate subject. [RFC 9449, Section 3](https://www.rfc-editor.org/rfc/rfc9449.html#section-3), [RFC 8705, Section 3](https://www.rfc-editor.org/rfc/rfc8705.html#section-3).
 
-Trong một triển khai DPoP có kiểm tra proof dùng một lần, thứ cần bị từ chối khi lặp lại là proof cũ trong cùng ngữ cảnh chấp nhận. Một proof mới, hợp lệ, ký bằng đúng khóa cho access token hiện tại có thể được chấp nhận. Phải xác nhận chính sách triển khai trước khi viết assertion về tính dùng một lần của proof.
+In a DPoP deployment enforcing single-use proofs, what must be rejected on repeat is the old proof within the same acceptance context. A fresh, valid proof signed with the right key for the current access token should still be accepted. Confirm deployment policy before writing assertions about single-use proofs.
 
-### 2.3. Những thuộc tính không được đánh đồng
+### 2.3. Properties That Must Not Be Conflated
 
-| Thuộc tính | Câu hỏi mà nó trả lời | Điều chưa được bảo đảm chỉ bằng thuộc tính này |
+| Property | Question It Answers | What It Does Not Guarantee Alone |
 |---|---|---|
-| Chữ ký hợp lệ | Token có được ký bởi khóa được tin cậy không? | Token chưa từng được dùng |
-| Thời hạn hợp lệ | Token có nằm trong khoảng thời gian chấp nhận không? | Token chỉ được dùng một lần trong khoảng đó |
-| Đúng audience | Token có dành cho dịch vụ này không? | Người gửi là chủ thể ban đầu |
-| Đúng scope/quyền | Chủ thể có quyền thực hiện hành động không? | Request chưa được gửi trước đó |
-| Ràng buộc người gửi | Người gửi có chứng minh được khóa/chứng chỉ phù hợp không? | Một thao tác nghiệp vụ không bị thực hiện hai lần |
-| Kiểm soát dùng một lần | Bằng chứng hoặc token này đã bị tiêu thụ chưa? | Toàn bộ giao dịch nghiệp vụ đã hoàn tất đúng một lần |
+| Valid signature | Was the token signed by a trusted key? | That the token has never been used |
+| Valid lifetime | Is the token within its acceptance window? | That the token was used only once in that window |
+| Right audience | Is the token intended for this service? | That the sender is the original subject |
+| Right scope/permission | Is the subject permitted to perform the action? | That the request has not been sent before |
+| Sender constraint | Can the sender prove possession of the matching key/cert? | That a business action is not executed twice |
+| Single-use control | Has this proof or token already been consumed? | That the overall business transaction completed exactly once |
 
-Một claim `jti` chỉ là dữ liệu định danh nếu không có logic kiểm tra lịch sử sử dụng phù hợp. Tương tự, thời hạn ngắn giới hạn cửa sổ rủi ro nhưng không thay thế kiểm soát replay trong cửa sổ ấy.
+A `jti` claim is merely an identifier unless logic exists to check usage history properly. Likewise, short lifetimes limit the exposure window but do not replace replay controls within that window.
 
-## 3. Viết hợp đồng trước khi viết test
+## 3. Writing the Contract Before Writing Tests
 
-Với mỗi luồng, hãy ghi rõ:
+For each flow, specify:
 
-1. **Đối tượng:** access token, refresh token, authorization code, DPoP proof hay token xác nhận thao tác.
-2. **Đơn vị được phép dùng lại:** toàn bộ token, một proof, một phiên hay một giao dịch.
-3. **Ràng buộc:** issuer, audience, client, khóa, tài nguyên, tenant, thời gian và trạng thái phiên nếu có.
-4. **Phạm vi kiểm soát:** một node, một cụm, nhiều vùng hay toàn bộ hệ thống.
-5. **Hậu quả khi vi phạm:** từ chối request, vô hiệu hóa token liên quan, thu hồi grant hoặc phát sự kiện cảnh báo.
+1. **Target object:** access token, refresh token, authorization code, DPoP proof, or operation confirmation token.
+2. **Permitted reuse unit:** entire token, a proof, a session, or a transaction.
+3. **Bindings:** issuer, audience, client, key, resource, tenant, timing, and session state if any.
+4. **Control scope:** single node, cluster, multi-region, or system-wide.
+5. **Consequence on violation:** reject request, invalidate related tokens, revoke grant, or emit alert event.
 
-Ví dụ hợp đồng giả định cho bài thực hành:
+Hypothetical contract example for the lab:
 
 ```yaml
 testProfile:
@@ -73,135 +73,135 @@ testProfile:
     successfulConsumptionLimit: 1
 ```
 
-Các con số 60 và 5 giây là cấu hình minh họa của bài thực hành, không phải thời hạn mặc định của DPoP. Hợp đồng thực tế phải lấy từ cấu hình và yêu cầu của hệ thống đang kiểm thử.
+The 60-second and 5-second numbers are illustrative lab settings, not default DPoP lifetimes. Real contracts must come from the configuration and requirements of the system under test.
 
-Nếu sản phẩm chỉ hỗ trợ bearer token, các ca DPoP được đánh dấu không áp dụng. Không ghi PASS cho một cơ chế chưa được triển khai.
+If a product only supports bearer tokens, mark DPoP cases not applicable. Never report PASS for an unimplemented mechanism.
 
-## 4. Ma trận kiểm thử nền tảng
+## 4. Foundational Test Matrix
 
-| Mã | Điều kiện và hành động | Kỳ vọng theo hợp đồng tương ứng |
+| ID | Conditions and Action | Expectation per Corresponding Contract |
 |---|---|---|
-| B01 | Gọi API đọc hai lần bằng bearer access token còn hiệu lực, đủ quyền | Có thể thành công cả hai; đây là đối chứng tái sử dụng hợp lệ |
-| B02 | Mang bearer token sang client kiểm thử thứ hai | Ghi nhận rủi ro chiếm hữu bearer; chỉ đòi từ chối nếu có ràng buộc đã công bố |
-| D01 | Gửi request DPoP hợp lệ, sau đó gửi lại nguyên proof | Với profile dùng một lần: chỉ lần đầu được chấp nhận |
-| D02 | Giữ access token, tạo proof mới bằng đúng khóa | Được chấp nhận nếu token và quyền vẫn hợp lệ |
-| D03 | Dùng token với proof ký bằng khóa không được ràng buộc | Bị từ chối trước khi truy cập tài nguyên |
-| D04 | Gửi một proof mới nhưng sai method, URI hoặc access-token hash | Bị từ chối do sai ràng buộc tương ứng |
-| D05 | Gửi cùng proof đồng thời tới nhiều node | Tổng số lần chấp nhận không vượt giới hạn của profile |
-| R01 | Đổi refresh token R0 thành R1 rồi gửi lại R0 | Với strict rotation: từ chối R0 và thực hiện chính sách phát hiện reuse |
-| C01 | Đổi cùng authorization code hai lần bằng dữ liệu client hợp lệ | Lần đổi lại bị từ chối |
-| O01 | Gửi token xác nhận cấp quyền hai lần | Không cấp quyền hoặc tạo tác động phụ lần thứ hai |
+| B01 | Call read API twice with valid bearer access token and sufficient rights | Both may succeed; valid reuse control |
+| B02 | Move bearer token to second test client | Record bearer possession risk; require rejection only if binding is published |
+| D01 | Send valid DPoP request, then resend exact same proof | Under single-use proof profile: only first succeeds |
+| D02 | Keep access token, generate fresh proof with right key | Accepted if token and permissions remain valid |
+| D03 | Use token with proof signed by unbound key | Rejected before accessing resource |
+| D04 | Send fresh proof with wrong method, URI, or access-token hash | Rejected due to corresponding binding mismatch |
+| D05 | Send same proof concurrently to multiple nodes | Total accepted count does not exceed profile limit |
+| R01 | Exchange refresh token R0 for R1, then resend R0 | Under strict rotation: reject R0 and apply reuse detection policy |
+| C01 | Exchange same authorization code twice with valid client data | Second exchange is rejected |
+| O01 | Submit privilege-grant confirmation token twice | Does not grant privilege or cause side effects a second time |
 
-Authorization code có yêu cầu không được dùng nhiều hơn một lần; khi code đã dùng bị gửi lại, authorization server phải từ chối. [RFC 6749, mục 4.1.2](https://www.rfc-editor.org/rfc/rfc6749.html#section-4.1.2).
+Authorization codes are required not to be used more than once; when a used code is resubmitted, the authorization server must reject it. [RFC 6749, Section 4.1.2](https://www.rfc-editor.org/rfc/rfc6749.html#section-4.1.2).
 
-Không ép tất cả các dòng dùng cùng HTTP status. Resource server, token endpoint và tầng TLS có cơ chế báo lỗi khác nhau. Assertion cần khớp với giao thức và hợp đồng endpoint cụ thể.
+Do not force every row to expect the same HTTP status. Resource servers, token endpoints, and the TLS layer report errors differently. Assertions must match the specific protocol and endpoint contract.
 
-## 5. Chuẩn bị môi trường và bằng chứng đối chứng
+## 5. Preparing Environment and Baseline Controls
 
-### 5.1. Dữ liệu kiểm thử
+### 5.1. Test Data
 
-Dùng môi trường kiểm thử được cấp quyền, tài khoản riêng và tài nguyên có thể phục hồi. Với ví dụ quản trị tài khoản, chuẩn bị:
+Use an authorized test environment, dedicated accounts, and recoverable resources. For the account admin example, prepare:
 
-- Hai tài khoản test thuộc các tenant tách biệt để kiểm tra ranh giới tenant.
-- Hai client hoặc hai bộ khóa test, gọi là K1 và K2.
-- Access token có audience và scope đúng cho API cần gọi.
-- Một grant riêng cho mỗi ca refresh-token reuse vì ca này có thể làm mất hiệu lực token còn lại.
-- Ít nhất hai node của cùng dịch vụ nếu hợp đồng yêu cầu chống replay trên toàn cụm.
-- Cách quan sát tác động: số lần ghi quyền, số sự kiện outbox hoặc số bản ghi xác nhận thao tác.
+- Two test accounts in separate tenants to check tenant boundaries.
+- Two clients or two test keypairs, named K1 and K2.
+- Access tokens with the right audience and scope for target APIs.
+- A dedicated grant per refresh-token reuse case, since this case may invalidate remaining tokens.
+- At least two service nodes if the contract mandates cluster-wide anti-replay.
+- Ways to observe side effects: privilege write counts, outbox events, or operation confirmation records.
 
-Không sử dụng token của người dùng thật và không đưa token, refresh token hay private key vào báo cáo CI. Các ca thử chỉ cần lưu định danh tương quan đã được bảo vệ và kết quả kiểm tra.
+Never use real user tokens and never include tokens, refresh tokens, or private keys in CI reports. Cases only need protected correlation identifiers and test outcomes.
 
-### 5.2. Chứng minh request ban đầu hợp lệ
+### 5.2. Proving the Initial Request Is Valid
 
-Trước ca replay, gửi request đối chứng và xác nhận nó thành công vì đúng token, đúng quyền và đúng tài nguyên. Nếu lần đầu đã thất bại do scope thiếu hoặc endpoint sai, việc lần hai cũng thất bại không cung cấp bằng chứng chống replay.
+Before a replay case, send a control request and verify it succeeds due to valid token, permissions, and resource. If the first attempt failed due to missing scope or wrong endpoint, the second attempt also failing provides no anti-replay evidence.
 
-Đối với ca replay chính xác, lưu nguyên các byte token và proof trong bộ nhớ của test runner. Đừng gọi hàm sinh proof một lần nữa cho lần gửi thứ hai. Tắt cơ chế tự refresh token hoặc tự retry của client trong ca này để biết request thực tế đã chứa gì.
+For exact replay cases, store the exact token and proof bytes in the test runner's memory. Never invoke the proof-generation function again for the second send. Disable automatic token refresh or automatic client retries in these cases so you know exactly what each request contained.
 
-### 5.3. Tránh thay đổi nhiều biến cùng lúc
+### 5.3. Avoid Changing Multiple Variables at Once
 
-Nếu chỉ muốn kiểm tra proof bị dùng lại, hãy giữ nguyên method, URI, access token, body và ngữ cảnh quyền. Nếu vừa đổi endpoint vừa phát lại proof, kết quả từ chối có thể chỉ do sai URI.
+When testing proof reuse, keep method, URI, access token, body, and permission context identical. Changing both the endpoint and replaying the proof could yield a rejection simply from the wrong URI.
 
-Với ca kiểm tra sai ràng buộc, dùng một proof mới, chưa tiêu thụ, có chữ ký hợp lệ nhưng claim mục tiêu sai. Sửa trực tiếp payload của JWT đã ký chỉ kiểm tra chữ ký bị hỏng; nó chưa chứng minh bộ kiểm tra `htm` hay `ath` hoạt động.
+For binding-mismatch cases, use a fresh, unconsumed proof with a valid signature but the wrong target claim. Directly editing the payload of a signed JWT only tests a broken signature; it does not prove `htm` or `ath` validation works.
 
-## 6. Kiểm thử DPoP tuần tự
+## 6. Sequential DPoP Testing
 
-### 6.1. Luồng kiểm thử chính
+### 6.1. Main Test Flow
 
 ```text
-1. Nhận access token AT ràng buộc với khóa K1.
-2. Tạo proof P1 bằng K1 cho request GET /accounts.
-3. Gửi request với AT và P1 tới node A: kỳ vọng được chấp nhận.
-4. Gửi lại nguyên request với cùng AT và P1: kỳ vọng bị từ chối
-   nếu profile thực thi proof dùng một lần.
-5. Tạo proof P2 mới bằng K1 cho cùng request.
-6. Gửi request với cùng AT và P2: kỳ vọng được chấp nhận.
+1. Obtain access token AT bound to key K1.
+2. Create proof P1 with K1 for GET /accounts.
+3. Send request with AT and P1 to node A: expect accepted.
+4. Resend exact request with same AT and P1: expect rejected
+   if profile enforces single-use proofs.
+5. Create fresh proof P2 with K1 for the same request.
+6. Send request with same AT and P2: expect accepted.
 ```
 
-Bước 6 quan trọng vì nó chứng minh hệ thống chặn proof cũ mà vẫn cho client hợp lệ tiếp tục hoạt động. Nếu cả bước 4 lẫn bước 6 đều thất bại, cần kiểm tra xem test có vô tình làm hết hạn token, thu hồi phiên hoặc kích hoạt rate limit hay không.
+Step 6 is crucial because it proves the system blocks stale proofs while letting legitimate clients continue operating. If both steps 4 and 6 fail, check whether the test accidentally expired the token, revoked the session, or triggered rate limiting.
 
-Request minh họa dưới đây chỉ thể hiện cấu trúc; các placeholder không phải token có thể sử dụng:
+The illustrative request below shows structure only; placeholders are not usable tokens:
 
 ```http
 GET /accounts HTTP/1.1
 Host: iam-test.example
 Authorization: DPoP <access-token-test>
-DPoP: <proof-P1-da-ky>
+DPoP: <signed-proof-P1>
 ```
 
-Trong DPoP, `htm` ràng buộc method; `htu` ràng buộc URI không gồm query và fragment; `ath` ràng buộc access token khi truy cập protected resource. Proof còn phải phù hợp khóa và cửa sổ thời gian được chấp nhận. [RFC 9449, mục 4.2–4.3](https://www.rfc-editor.org/rfc/rfc9449.html#section-4.2).
+In DPoP, `htm` binds the HTTP method; `htu` binds the URI without query and fragment; `ath` binds the access token when accessing a protected resource. The proof must also match the key and accepted time window. [RFC 9449, Sections 4.2–4.3](https://www.rfc-editor.org/rfc/rfc9449.html#section-4.2).
 
-Từ đó, tách riêng ca sai method, sai đường dẫn và sai token. Việc thay query hoặc body không mặc nhiên phải làm DPoP proof sai: DPoP không phải chữ ký toàn bộ thông điệp HTTP. Nếu nghiệp vụ đòi ràng buộc payload giao dịch, kiểm thử cơ chế bổ sung được thiết kế cho mục đích đó.
+Accordingly, separate wrong-method, wrong-path, and wrong-token cases. Changing query parameters or body does not inherently invalidate a DPoP proof: DPoP is not a full HTTP message signature. If business logic requires binding transaction payloads, test the additional mechanism designed for that purpose.
 
-### 6.2. Nonce, tính mới và retry
+### 6.2. Nonce, Freshness, and Retries
 
-Nếu server yêu cầu nonce, trước hết hoàn thành đúng luồng nhận nonce và tạo proof hợp lệ. Sau đó kiểm thử nonce thiếu, nonce không phù hợp và proof trùng theo chính sách. Không suy ra “nonce dùng một lần” chỉ từ tên nonce: DPoP cho phép cùng nonce được dùng với các proof khác nhau; replay protection cần xét định danh proof và khoảng chấp nhận tương ứng. [RFC 9449, mục 11.1](https://www.rfc-editor.org/rfc/rfc9449.html#section-11.1).
+If the server requires a nonce, first complete the nonce-acquisition flow and build a valid proof. Then test missing nonce, mismatched nonce, and duplicate proof per policy. Do not infer "single-use nonce" solely from the word nonce: DPoP allows reusing the same server nonce across distinct proofs; replay protection must examine proof identifiers and corresponding acceptance windows. [RFC 9449, Section 11.1](https://www.rfc-editor.org/rfc/rfc9449.html#section-11.1).
 
-Tách hai ca:
+Separate two cases:
 
-- **Phát lại có chủ đích:** gửi lại nguyên proof cũ để đo khả năng phát hiện.
-- **Retry của client hợp lệ:** tạo proof mới theo giao thức và áp dụng cơ chế chống lặp nghiệp vụ nếu thao tác có tác động phụ.
+- **Intentional replay:** resend the exact old proof to measure detection capability.
+- **Legitimate client retry:** generate a fresh proof per protocol and apply business idempotency controls if the operation has side effects.
 
-Request đầu tiên có thể đã thành công nhưng response bị mất. Việc proof cũ bị từ chối không cho client biết chắc giao dịch đầu tiên chưa thực hiện. Đây là lý do cần kiểm tra cả trạng thái nghiệp vụ.
+The first request might have succeeded while its response was lost. An old proof being rejected does not tell the client with certainty that the first transaction did not run. That is why business state must also be checked.
 
-## 7. Kiểm thử refresh-token rotation
+## 7. Testing Refresh-Token Rotation
 
-Với refresh-token rotation, mỗi lần làm mới tạo refresh token mới và vô hiệu hóa token trước đó. Thông tin quan hệ giữa các token giúp phát hiện việc token cũ bị sử dụng lại. RFC 9700 yêu cầu public client được bảo vệ bằng sender-constrained refresh token hoặc rotation; không phải mọi hệ thống đều áp dụng cùng một kiểu rotation. [RFC 9700, mục 2.2.2 và 4.14](https://www.rfc-editor.org/rfc/rfc9700.html#section-4.14).
+With refresh-token rotation, each refresh mints a new refresh token and invalidates the prior one. Lineage metadata helps detect reuse of an old token. RFC 9700 requires public clients to be protected by sender-constrained refresh tokens or rotation; not every system implements identical rotation styles. [RFC 9700, Sections 2.2.2 and 4.14](https://www.rfc-editor.org/rfc/rfc9700.html#section-4.14).
 
-Với profile strict rotation đã nêu, trình tự test là:
+Under the strict rotation profile above, the test sequence is:
 
-1. Tạo grant mới, nhận R0.
-2. Gửi yêu cầu refresh hợp lệ bằng R0, nhận R1 và access token mới.
-3. Gửi lại R0 với các dữ liệu client vẫn hợp lệ; kiểm tra lỗi từ token endpoint.
-4. Xác nhận sự kiện reuse được ghi nhận.
-5. Thử sử dụng R1 để xác minh chính sách vô hiệu hóa refresh token đang hoạt động của grant.
-6. Kiểm tra grant của tài khoản khác vẫn hoạt động để phát hiện thu hồi quá rộng.
+1. Create a new grant and receive R0.
+2. Send a valid refresh request with R0, receiving R1 and a new access token.
+3. Resend R0 with still-valid client data; verify error from token endpoint.
+4. Confirm reuse event is recorded.
+5. Attempt to use R1 to verify the policy of revoking active refresh tokens in the grant.
+6. Verify grants for other accounts still work to detect overly broad revocation.
 
-Trong mô hình rotation của RFC 9700, server không thể biết chắc bên gửi token cũ là client hợp lệ hay kẻ đánh cắp, nên việc phát hiện reuse dẫn tới thu hồi refresh token đang hoạt động. [RFC 9700, mục 4.14.2](https://www.rfc-editor.org/rfc/rfc9700.html#section-4.14.2).
+In RFC 9700's rotation model, the server cannot tell whether the sender of an old token is the legitimate client or an attacker, so detecting reuse revokes the active refresh token. [RFC 9700, Section 4.14.2](https://www.rfc-editor.org/rfc/rfc9700.html#section-4.14.2).
 
-Không suy ra mọi access token đã cấp cũng bị hủy ngay. Điều đó phụ thuộc cơ chế thu hồi và chính sách riêng của hệ thống. Nếu yêu cầu có độ trễ thu hồi tối đa, phải đo theo độ trễ đó.
+Do not assume all previously issued access tokens are also immediately canceled. That depends on the system's revocation mechanism and policy. If a maximum revocation lag is required, measure against that lag.
 
-Nếu một sản phẩm có cơ chế xử lý retry hoặc cửa sổ dung sai, ghi rõ kết quả được phép trong cửa sổ và ngoài cửa sổ. Cần chứng minh nó không tạo ra nhiều nhánh refresh-token còn hoạt động ngoài hợp đồng. Không âm thầm nới assertion của strict rotation để làm test vượt qua.
+If a product implements retry handling or a grace window, document allowed behavior inside and outside the window. Prove it cannot branch into multiple active refresh-token chains outside the contract. Never quietly loosen strict-rotation assertions just to make tests pass.
 
-## 8. Kiểm thử đồng thời và trên nhiều node
+## 8. Concurrent and Multi-Node Testing
 
-### 8.1. Cuộc đua kiểm tra rồi đánh dấu
+### 8.1. Check-Then-Mark Race Conditions
 
-Một lỗi phổ biến xuất hiện khi việc “đã dùng chưa?” và “đánh dấu đã dùng” là hai thao tác tách rời:
+A common bug arises when checking "already used?" and "mark as used" are two separate operations:
 
 ```text
-Node A: chưa thấy proof P1 trong replay store.
-Node B: chưa thấy proof P1 trong replay store.
-Node A: cho phép request và ghi P1.
-Node B: cũng cho phép request và ghi P1.
+Node A: does not see proof P1 in replay store.
+Node B: does not see proof P1 in replay store.
+Node A: allows request and writes P1.
+Node B: also allows request and writes P1.
 ```
 
-Ca tuần tự có thể PASS trong khi ca đồng thời FAIL. Cần kiểm tra thao tác tiêu thụ có tính nguyên tử trong đúng phạm vi triển khai.
+Sequential tests can PASS while concurrent tests FAIL. Verify that consumption is atomic within the deployment scope.
 
-Với contract “proof hợp lệ dùng một lần”, gửi N request chứa cùng proof mới bằng một điểm xuất phát đồng bộ. Trong điều kiện các thành phần hoạt động bình thường, kỳ vọng có đúng một lần chấp nhận; nếu chỉ kiểm tra an toàn trong một ca gây lỗi hạ tầng, điều kiện tối thiểu là không quá một lần chấp nhận. Trường hợp không request nào thành công vẫn cần được điều tra riêng.
+Under a "valid proof used once" contract, dispatch N requests containing the same fresh proof behind a synchronized start barrier. Under normal component conditions, expect exactly one acceptance; in fault-injection safety checks, the minimum invariant is at most one acceptance. Cases where zero requests succeed still warrant separate investigation.
 
-### 8.2. Mẫu điều phối bằng Java
+### 8.2. Java Coordination Pattern
 
-Đoạn Java sau minh họa cách khởi chạy tám lời gọi cùng lúc. `sendSameProof` do bộ test tích hợp cung cấp: mỗi lời gọi phải gửi đúng cùng token và proof, đồng thời trả `true` chỉ khi nhận response thành công đã được xác định trong contract. Nó không tự sinh lại proof và không tự retry.
+The Java snippet below illustrates launching eight concurrent calls. `sendSameProof` is provided by the integration suite: each invocation must send the exact same token and proof, returning `true` only when receiving a contract-defined success response. It must not regenerate proofs or auto-retry.
 
 ```java
 import java.util.ArrayList;
@@ -254,63 +254,63 @@ public final class ReplayRaceProbe {
 }
 ```
 
-Bộ chuyển tiếp HTTP cần an toàn khi gọi đồng thời, đặt timeout cho từng request và ghi lại từng kết quả. Ngoại lệ mạng phải được báo là lỗi hạ tầng hoặc kết quả chưa xác định; không đổi ngoại lệ thành `false` rồi tính nó là một lần chặn replay thành công.
+HTTP clients must be thread-safe, enforce per-request timeouts, and record each outcome. Network exceptions must be reported as infrastructure errors or inconclusive outcomes; never turn an exception into `false` and count it as a successful replay block.
 
-Đây là mã minh họa thiết kế test, chưa phải kết quả thực thi trên một IAM cụ thể. Điểm xuất phát đồng bộ giúp tạo cạnh tranh nhưng không bảo đảm mọi request tới server đúng cùng thời điểm; có thể cần chạy nhiều lượt với proof mới cho mỗi lượt.
+This is illustrative test-design code, not execution output against a specific IAM system. A start barrier induces contention without guaranteeing every request hits the server at the exact same instant; multiple rounds with fresh proofs per round may be needed.
 
-### 8.3. Phạm vi toàn cụm
+### 8.3. Cluster-Wide Scope
 
-Chạy cùng test theo các cách định tuyến:
+Run the same test across routing patterns:
 
-- Lần đầu tới node A, lần phát lại tới node B.
-- Nhiều request đồng thời được phân phối tới A và B.
-- Phát lại sau khi node A khởi động lại nhưng proof vẫn còn được chấp nhận về thời gian.
-- Phát lại sau failover của replay store trong kịch bản hạ tầng được hỗ trợ.
+- First call to node A, replay to node B.
+- Concurrent requests distributed across A and B.
+- Replay after node A restarts while the proof remains within its valid time window.
+- Replay after replay-store failover in supported infrastructure scenarios.
 
-Nếu các node chỉ giữ bộ nhớ cục bộ, ca qua hai node sẽ giúp phát hiện việc “dùng một lần trên mỗi node” không đáp ứng hợp đồng “dùng một lần trên toàn dịch vụ”. Sticky session có thể che lỗi này nên không được xem là bằng chứng toàn cụm đã an toàn.
+If nodes keep state only in local memory, cross-node cases will catch "single-use per node" failing a "single-use service-wide" contract. Sticky sessions can mask this bug and must not be accepted as proof of cluster-wide safety.
 
-Với mTLS, thử token ràng buộc chứng chỉ bằng client không có khóa tương ứng hoặc bằng chứng chỉ khác. Sau đó dùng đúng chứng chỉ làm đối chứng. TLS có thể từ chối trước khi có HTTP response, nên test runner phải phân biệt lỗi bắt tay TLS mong đợi với lỗi kết nối không liên quan.
+For mTLS, test certificate-bound tokens using a client lacking the matching key or using another certificate. Then test with the right certificate as a control. TLS may reject before an HTTP response exists, so the test runner must distinguish expected TLS handshake failures from unrelated connection errors.
 
-## 9. Cửa sổ thời gian, replay store và thu hồi
+## 9. Time Windows, Replay Store, and Revocation
 
-### 9.1. Kiểm thử sát ranh giới
+### 9.1. Boundary Testing
 
-Đối với profile proof có giới hạn tuổi, thử các thời điểm ngay trước, đúng tại và ngay sau ranh giới. Ghi rõ độ lệch đồng hồ cho phép và quy tắc làm tròn timestamp. Nếu có thể, dùng đồng hồ có thể điều khiển trong test thành phần để tránh phụ thuộc vào lệnh ngủ.
+For proof profiles with age limits, test timestamps right before, at, and right after boundaries. Document allowed clock skew and timestamp rounding rules. When possible, use controllable clocks in component tests to avoid sleeping.
 
-Thử một proof đã tiêu thụ trong toàn bộ khoảng thời gian mà bộ xác minh vẫn có thể chấp nhận proof ấy. Replay store không được quên bản ghi quá sớm, khiến một proof cũ được dùng lại trước khi cửa sổ chấp nhận kết thúc.
+Replay a consumed proof across the entire duration the verifier might still accept that proof. The replay store must not evict records too early, allowing an old proof to be reused before the acceptance window closes.
 
-Lặp lại với node có độ lệch đồng hồ trong giới hạn vận hành để phát hiện TTL và bộ xác minh hiểu khác nhau về thời điểm hết hạn. Những ca này kiểm tra sự nhất quán của cấu hình, không chỉ kiểm tra claim có tồn tại.
+Repeat with nodes having clock skew within operational limits to catch TTL vs. verifier mismatches on expiration times. These cases test configuration consistency, not just claim presence.
 
-### 9.2. Mất replay store
+### 9.2. Replay Store Loss
 
-Nếu hợp đồng yêu cầu từ chối khi không thể xác định proof đã dùng hay chưa, gây lỗi replay store trong môi trường kiểm thử và xác nhận request không được phép đi tiếp. Không nhất thiết phải giả dạng token sai: lỗi phụ thuộc có thể được trả dưới dạng dịch vụ tạm thời không sẵn sàng theo thiết kế.
+If the contract mandates rejection when proof usage cannot be determined, fail the replay store in the test environment and confirm requests cannot proceed. It need not masquerade as an invalid token: dependency failures may return service temporarily unavailable per design.
 
-Kiểm tra việc khôi phục store không xóa mất trạng thái còn cần thiết. Nếu hệ thống công bố chế độ suy giảm khác, phải đo đúng hành vi ấy và ghi rõ giới hạn bảo đảm chống replay trong giai đoạn suy giảm.
+Verify store recovery does not wipe still-needed state. If the system publishes a different degraded mode, measure that exact behavior and document anti-replay guarantee limits during degradation.
 
-### 9.3. Logout và revocation là hợp đồng riêng
+### 9.3. Logout and Revocation Are Separate Contracts
 
-Một ca “logout rồi dùng lại token” kiểm tra hiệu lực sau logout, không tự động kiểm tra proof dùng một lần. Với JWT được xác minh hoàn toàn cục bộ, việc đóng phiên ở nơi cấp token không tự truyền trạng thái mới tới mọi API.
+A "logout then reuse token" case tests post-logout validity, not automatically single-use proofs. For JWTs verified purely locally, closing a session at the token issuer does not automatically propagate updated state to every API.
 
-Nếu yêu cầu là token phải mất hiệu lực trong một khoảng thời gian tối đa sau thu hồi, hãy gửi lại token trên các node trong khoảng đó và đo thời điểm bị từ chối. Kiểm tra cache, sự kiện thu hồi và đường đi thực tế của token thay vì mặc định mọi request phải thất bại tức thì.
+If requirements dictate tokens must lose validity within a maximum timeframe after revocation, resend the token across nodes during that window and measure when rejection occurs. Check caches, revocation events, and real token paths instead of assuming every request fails instantaneously.
 
-## 10. Kiểm tra tác động nghiệp vụ và quan sát hệ thống
+## 10. Business Side Effects and System Observability
 
-### 10.1. Từ chối replay chưa đồng nghĩa giao dịch chỉ chạy một lần
+### 10.1. Blocking Replay Does Not Automatically Mean Single Execution
 
-Trong thao tác cấp quyền đặc biệt, hãy kiểm tra cả response lẫn dữ liệu:
+In privileged-grant operations, inspect both responses and data:
 
-- Số bản ghi cấp quyền mới đúng với hợp đồng.
-- Số sự kiện hoặc tác vụ phát sinh không bị nhân đôi.
-- Trạng thái token xác nhận đã tiêu thụ gắn đúng với giao dịch.
-- Request hợp lệ khác không bị chặn nhầm.
+- Count of new privilege-grant records matches contract.
+- Emitted events or scheduled tasks are not duplicated.
+- Consumed confirmation token state ties cleanly to the transaction.
+- Other valid requests are not wrongly blocked.
 
-Nếu request vượt qua bước tiêu thụ proof nhưng lỗi trước khi hoàn tất nghiệp vụ, client có thể cần gửi một request mới. Khóa idempotency, trạng thái thao tác hoặc giao dịch dữ liệu giải quyết câu hỏi “nghiệp vụ đã chạy chưa”; replay store giải quyết câu hỏi “bằng chứng này đã dùng chưa”. Hai cơ chế cần có test riêng và test kết hợp.
+If a request passes proof consumption yet fails before business completion, the client may need to submit a fresh request. Idempotency keys, operation states, or database transactions answer "did business logic run?"; the replay store answers "was this evidence already used?" Both mechanisms need separate and combined tests.
 
-### 10.2. Bằng chứng cần lưu
+### 10.2. Evidence to Retain
 
-Một kết quả test nên chứa phiên bản cấu hình, thời gian, mã ca, node đích, request correlation ID, kết quả xác thực và tác động nghiệp vụ. Dùng định danh proof đã được che hoặc dấu vân tay được bảo vệ để tương quan khi cần; không coi mọi hash đơn thuần đều an toàn cho mọi loại token.
+Test results should capture config version, timestamp, case ID, target node, request correlation ID, validation decision, and business side effects. Use masked proof IDs or protected fingerprints for correlation when needed; never assume any simple hash is safe for every token type.
 
-Ví dụ bản ghi được thiết kế cho môi trường test:
+Example record designed for a test environment:
 
 ```json
 {
@@ -324,33 +324,33 @@ Ví dụ bản ghi được thiết kế cho môi trường test:
 }
 ```
 
-`PROOF_ALREADY_USED` là mã quan sát nội bộ minh họa, không phải mã lỗi OAuth bắt buộc và không cần tiết lộ ra client. Khi phân tích, đối chiếu sự kiện với request cụ thể để tránh nhận nhầm một cảnh báo của ca chạy trước.
+`PROOF_ALREADY_USED` is an illustrative internal observability code, not a mandatory OAuth error code and need not be exposed to clients. When analyzing, correlate events with the exact request to avoid mistaking an alert from an earlier test run.
 
-## 11. Những kết luận sai cần tránh
+## 11. Misleading Conclusions to Avoid
 
-| Nhận định | Vì sao chưa đủ hoặc không đúng |
-|---|---|
-| “JWT có chữ ký nên không replay được” | Token nguyên vẹn vẫn có thể bị gửi lại; chữ ký không ghi nhận lịch sử tiêu thụ |
-| “Có HTTPS nên token bị sao chép không dùng được” | Bảo vệ đường truyền không tự ràng buộc token với bên giữ khóa riêng |
-| “Cùng access token gọi hai lần đều thành công là lỗi” | Access token có thể được thiết kế để tái sử dụng |
-| “Đổi body làm DPoP proof sai” | Phải kiểm tra phạm vi dữ liệu thực sự được proof bảo vệ |
-| “Mọi request thứ hai đều thất bại nên đã PASS” | Có thể lần đầu đã sai quyền, token hết hạn hoặc rate limit đang chặn |
-| “Một node PASS nghĩa là cả cụm PASS” | Trạng thái có thể chưa được chia sẻ hoặc tiêu thụ nguyên tử trên toàn cụm |
-| “HTTP báo lỗi nghĩa là không có tác động” | Nghiệp vụ có thể đã commit trước khi response bị lỗi |
-| “Reuse refresh token phải thu hồi mọi phiên của người dùng” | Phạm vi thu hồi phải theo grant và chính sách, tránh ảnh hưởng quá rộng |
+| Claim | Why It Is Insufficient or Incorrect |
+| --- | --- |
+| "JWTs are signed so they cannot be replayed" | Unmodified tokens can still be resent; signatures do not record consumption history |
+| "HTTPS prevents copied tokens from working" | Transport protection does not bind a token to the private-key holder |
+| "Two calls with the same access token succeeding is a bug" | Access tokens may be designed for reuse |
+| "Changing the body invalidates a DPoP proof" | Check what data scope the proof actually protects |
+| "Every second request failed so it PASSED" | First call may have lacked scope, token expired, or rate limit blocked it |
+| "One node PASS means the whole cluster PASSES" | State may not be shared or atomically consumed cluster-wide |
+| "HTTP error means no side effects occurred" | Business logic may have committed before the error response |
+| "Refresh token reuse must revoke all user sessions" | Revocation scope must follow grant and policy to avoid excessive blast radius |
 
-## 12. Bài thực hành và tiêu chí hoàn thành
+## 12. Practice Lab and Completion Criteria
 
-Với ứng dụng quản trị doanh nghiệp giả định, thực hiện lần lượt:
+For the hypothetical enterprise admin app, execute in sequence:
 
-1. Viết hợp đồng cho access token, proof, refresh token và token xác nhận cấp quyền.
-2. Tạo ca đối chứng cho mỗi luồng và chứng minh request hợp lệ có thể thành công.
-3. Kiểm tra replay tuần tự bằng chính các byte đã dùng.
-4. Kiểm tra proof mới với access token cũ để phát hiện chặn nhầm.
-5. Chạy ca đồng thời và ca qua hai node với dữ liệu mới cho từng lượt.
-6. Kiểm tra thời gian, thu hồi và lỗi replay store theo hợp đồng.
-7. Đối chiếu số lần chấp nhận, số tác động nghiệp vụ và bằng chứng quan sát.
+1. Write contracts for access tokens, proofs, refresh tokens, and privilege-grant confirmation tokens.
+2. Build positive controls for each flow and prove valid requests succeed.
+3. Test sequential replay using the exact consumed bytes.
+4. Test fresh proofs with the existing access token to detect false-positive blocks.
+5. Run concurrent and two-node cases with fresh data per round.
+6. Test timing boundaries, revocation, and replay-store failures per contract.
+7. Reconcile acceptance counts, business side effects, and observability evidence.
 
-Một ca được kết luận PASS khi nó đạt kỳ vọng của đúng loại token, có đối chứng hợp lệ và có bằng chứng cho phạm vi đang tuyên bố. Kết quả chỉ chạy trên một node phải được ghi là kiểm chứng một node; ca chưa thể định tuyến đa node phải được ghi là chưa kiểm chứng phần toàn cụm.
+A case is marked PASS when it meets expectations for its token type, has a valid positive control, and provides evidence for the claimed scope. Results run on a single node must be labeled single-node verified; cases unable to route across nodes must be labeled cluster scope unverified.
 
-Khi phát hiện lỗi, báo rõ đối tượng bị phát lại, điều kiện để tái hiện, số lần được chấp nhận, phạm vi ảnh hưởng và dữ liệu quan sát đã che bí mật. Cách báo này giúp nhóm IAM xác định lỗi nằm ở ràng buộc token, bộ nhớ chống replay, rotation hay giao dịch nghiệp vụ.
+When a bug is found, report the replayed object, reproduction conditions, acceptance count, blast radius, and secret-redacted observations. This lets the IAM team pinpoint whether the flaw sits in token binding, replay storage, rotation, or business transactions.

@@ -1,120 +1,120 @@
-# Ví dụ dữ liệu cá nhân trong ứng dụng Java
+# Personal Data Examples in Java Applications
 
-> **Chương:** Dữ liệu cá nhân  
-> **Phạm vi:** Nhận diện và bảo vệ dữ liệu cá nhân trong mã Java, API, cơ sở dữ liệu, log, hệ thống phân tích và các tích hợp; áp dụng giới hạn mục đích, tối thiểu hóa, thông báo minh bạch, quyền của chủ thể, Privacy by Design, quản lý chia sẻ, lưu giữ, xóa và đánh giá tác động quyền riêng tư.
+> **Chapter:** Personal Data  
+> **Scope:** Identifying and protecting personal data in Java code, APIs, databases, logs, analytics systems, and integrations; applying purpose limitation, minimization, transparent notice, subject rights, Privacy by Design, sharing governance, retention, deletion, and privacy impact assessments.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Nhận diện **dữ liệu cá nhân trực tiếp, gián tiếp, dữ liệu suy luận và dữ liệu được gắn định danh giả** trong một ứng dụng Java.
-2. Tìm được những nơi dữ liệu xuất hiện ngoài entity database: HTTP request, JSON response, log, exception, cache, queue, bản sao lưu và SDK bên thứ ba.
-3. Thiết kế một luồng xử lý dữ liệu cá nhân theo mục đích đã xác định với DTO, giới hạn trường và kiểm soát truy cập.
-4. Hiểu các biện pháp thực hành để hạn chế vô tình tiết lộ dữ liệu qua log, serialization, phân tích hành vi và chia sẻ đối tác.
-5. Mô tả cách thực thi thời hạn lưu giữ, yêu cầu truy cập/sửa/xóa, cũng như đánh giá tác động quyền riêng tư cho tính năng Java.
+1. Identify **direct, indirect, inferred, and pseudonymized personal data** in a Java application.
+2. Locate where data appears outside database entities: HTTP requests, JSON responses, logs, exceptions, caches, queues, backups, and third-party SDKs.
+3. Design a personal data processing flow for a specified purpose using DTOs, field allowlists, and access controls.
+4. Understand practical measures to prevent inadvertent disclosure via logs, serialization, behavioral analytics, and partner sharing.
+5. Describe how to enforce retention limits, access/rectification/erasure requests, and privacy impact assessments for Java features.
 
-## 1. Dữ liệu cá nhân trong Java không chỉ là trường `name` hay `email`
+## 1. Personal Data in Java Is Not Just `name` or `email`
 
-Trong một hệ thống phần mềm, **dữ liệu cá nhân** là thông tin liên quan đến một cá nhân đã được nhận diện hoặc có thể được nhận diện, kể cả khi việc nhận diện cần kết hợp nhiều dữ liệu hoặc nguồn thông tin. Phạm vi chính xác phụ thuộc quy định và ngữ cảnh áp dụng; đội phát triển không nên chỉ tìm những trường tên `firstName`, `phone`, `citizenId` rồi coi mọi trường còn lại là vô hại.
+In a software system, **personal data** is information relating to an identified or identifiable individual, even when identification requires combining multiple data items or sources. Exact scope depends on applicable regulations and context; engineering teams should never scan solely for `firstName`, `phone`, `citizenId` and assume all remaining fields are harmless.
 
-Một mã định danh nội bộ có thể trở thành dữ liệu cá nhân vì hệ thống có bảng ánh xạ mã đó đến tài khoản. Địa chỉ IP, mã thiết bị, định danh cookie và vị trí có thể liên kết với một người trong ngữ cảnh nhất định. Dữ liệu tổng hợp cũng cần xem xét khả năng suy ra một cá nhân khi nhóm thống kê quá nhỏ.
+An internal identifier can become personal data because the system holds a table mapping that ID to an account. IP addresses, device IDs, cookie IDs, and locations can link to a person in certain contexts. Aggregated data also requires checking whether an individual can be deduced when statistical groups are too small.
 
-### 1.1. Các ví dụ thực tế
+### 1.1. Practical examples
 
-| Giá trị xuất hiện trong ứng dụng | Ví dụ trong Java hoặc JSON | Vì sao cần xem xét quyền riêng tư? |
+| Value Appearing in App | Example in Java or JSON | Why Review for Privacy? |
 | --- | --- | --- |
-| Họ tên | `fullName = "Nguyễn Văn A"` | Nhận diện trực tiếp hoặc kết hợp với bối cảnh |
-| Email | `email = "a@example.test"` | Liên hệ cá nhân, có thể đăng nhập và ghép với các nguồn khác |
-| Điện thoại | `phoneNumber = "+84..."` | Liên hệ trực tiếp, dễ bị dùng sai mục đích hoặc lừa đảo |
-| Ngày sinh | `dateOfBirth = LocalDate.of(...)` | Có thể dùng nhận diện, suy ra tuổi, thuộc tính cá nhân |
-| Địa chỉ giao hàng | `shippingAddress` | Cho biết nơi sống hoặc nơi thường xuyên có mặt |
-| Tọa độ vị trí | `latitude`, `longitude` | Có thể tiết lộ sinh hoạt, địa điểm nhạy cảm, lịch di chuyển |
-| ID tài khoản | `customerId = UUID` | Vẫn liên kết được tới người thông qua hệ thống ánh xạ |
-| Mã đơn hàng | `orderId` | Dữ liệu liên quan một người nếu tra được chủ đơn hàng |
-| IP và user agent | `request.getRemoteAddr()`, header `User-Agent` | Có thể liên kết thiết bị, phiên sử dụng, vị trí tương đối |
-| ID thiết bị hoặc cookie | `deviceId`, `sessionId` | Nhận dạng hoặc theo dõi hành vi theo thời gian |
-| Lịch sử giao dịch | `List<Order>` | Tiết lộ sở thích, thói quen, tình trạng hoặc mối quan hệ |
-| Thông tin sức khỏe | `medicalCondition`, `prescription` | Có thể có mức độ nhạy cảm và yêu cầu bảo vệ cao hơn |
-| Số giấy tờ định danh | `identityDocumentNumber` | Có nguy cơ giả mạo, lạm dụng danh tính |
-| Điểm đánh giá/suy luận | `riskScore`, `predictedIncome` | Là thông tin suy ra về người, có thể ảnh hưởng quyết định |
-| Email đã băm | `sha256(normalizedEmail)` | Thường vẫn có thể dò, đối chiếu hoặc liên kết; không mặc định là ẩn danh |
+| Full name | `fullName = "Nguyễn Văn A"` | Direct identification or contextual combination |
+| Email | `email = "a@example.test"` | Personal contact, login handle, cross-source join key |
+| Phone | `phoneNumber = "+84..."` | Direct contact, prone to misuse or phishing |
+| Date of birth | `dateOfBirth = LocalDate.of(...)` | Can assist identification, infer age, personal traits |
+| Shipping address | `shippingAddress` | Reveals residence or frequented location |
+| Location coordinates | `latitude`, `longitude` | Can expose routines, sensitive places, travel schedules |
+| Account ID | `customerId = UUID` | Remains linkable to a person through mapping systems |
+| Order ID | `orderId` | Data relating to a person if order owner can be looked up |
+| IP and user agent | `request.getRemoteAddr()`, `User-Agent` header | Can link devices, sessions, relative location |
+| Device or cookie ID | `deviceId`, `sessionId` | Recognizes or tracks behavior over time |
+| Transaction history | `List<Order>` | Exposes preferences, habits, status, or relationships |
+| Health information | `medicalCondition`, `prescription` | May carry higher sensitivity and protection requirements |
+| ID document number | `identityDocumentNumber` | Risk of impersonation and identity abuse |
+| Assessment/inference score | `riskScore`, `predictedIncome` | Inferred info about a person, can influence decisions |
+| Hashed email | `sha256(normalizedEmail)` | Often still guessable, matchable, or linkable; not anonymous by default |
 
-**Phân biệt quan trọng:**
+**Key distinctions:**
 
-- **Định danh trực tiếp:** email, số điện thoại, số giấy tờ khi gắn với người cụ thể.
-- **Định danh gián tiếp:** UUID tài khoản, cookie ID, IP, mã đơn hàng, tổ hợp vị trí và thời gian.
-- **Dữ liệu suy luận:** điểm tín dụng nội bộ, khu vực làm việc suy từ GPS, phân khúc hành vi; không phải dữ liệu người dùng trực tiếp khai báo nhưng vẫn liên quan đến họ.
-- **Dữ liệu được bí danh hóa (pseudonymized):** thông tin nhận diện được thay bằng mã, nhưng bên nắm khóa/bảng ánh xạ hoặc khả năng kết hợp vẫn có thể liên kết về chủ thể. Vì vậy thường tiếp tục cần biện pháp bảo vệ dữ liệu cá nhân.
-- **Dữ liệu ẩn danh (anonymized):** được xử lý để không còn khả năng nhận diện bằng phương tiện có thể được sử dụng một cách hợp lý trong bối cảnh tương ứng. Xóa tên hoặc băm email **chưa đủ** để kết luận là ẩn danh.
+- **Direct identifiers:** email, phone number, ID document number when tied to a specific person.
+- **Indirect identifiers:** account UUID, cookie ID, IP, order ID, location-and-time combinations.
+- **Inferred data:** internal credit score, workplace inferred from GPS, behavioral segments; not directly declared by the user yet still relating to them.
+- **Pseudonymized data:** identifying info replaced with a code, yet parties holding keys/mapping tables or combinable data can re-link to the subject. Therefore generally continues to require personal data safeguards.
+- **Anonymized data:** processed so individuals are no longer identifiable by means reasonably likely to be used in the corresponding context. Deleting names or hashing emails is **insufficient** to conclude anonymization.
 
-Lưu ý rằng các giá trị ví dụ trong bài là minh họa và không đại diện cho người thật.
+Note that example values in this lesson are illustrative and do not represent real people.
 
-## 2. Dữ liệu cá nhân nằm ở đâu trong một ứng dụng Java?
+## 2. Where Does Personal Data Reside in a Java Application?
 
-Một ứng dụng **Spring Boot** điển hình có nhiều điểm thu, xử lý và phát tán dữ liệu:
+A typical **Spring Boot** application has many points that collect, process, and propagate data:
 
 ```mermaid
 flowchart LR
-    U[Người dùng] -->|Form / JSON / cookie| HTTP[Spring MVC API]
-    HTTP --> VALIDATE[Validation và Service]
+    U[User] -->|Form / JSON / cookie| HTTP[Spring MVC API]
+    HTTP --> VALIDATE[Validation and Service]
     VALIDATE --> JPA[JPA Repository]
     JPA --> DB[(Database)]
     VALIDATE --> QUEUE[Queue / Event Bus]
-    QUEUE --> EMAIL[Đối tác gửi email]
+    QUEUE --> EMAIL[Email delivery partner]
     VALIDATE -.-> LOG[Application Log / APM]
     HTTP -.-> LOG
     VALIDATE -.-> CACHE[(Cache)]
     DB --> BACKUP[(Backup)]
     VALIDATE -.-> ANALYTICS[Analytics / SDK]
-    USER_RIGHTS[Yêu cầu của chủ thể] --> VALIDATE
+    USER_RIGHTS[Data subject request] --> VALIDATE
 ```
 
-Mũi tên nét đứt minh họa những luồng có thể có tùy ứng dụng. Log, cache, thông tin lỗi và hệ thống giám sát thường bị bỏ sót khi kiểm kê dữ liệu.
+Dashed arrows illustrate optional flows depending on the application. Logs, caches, error payloads, and monitoring systems are frequently missed during data inventories.
 
-| Vị trí kỹ thuật | Ví dụ dữ liệu thực tế | Sai sót thường gặp |
+| Technical Location | Real Data Example | Common Mistakes |
 | --- | --- | --- |
-| HTTP body | Email, tên, số điện thoại trong POST JSON | Log nguyên request body hoặc cho phép nhận quá nhiều trường |
-| URL và query string | `?email=...`, `?phone=...` | URL lọt vào browser history, access log, hệ thống theo dõi |
-| HTTP headers và cookie | Authorization token, session ID, IP, user agent | Ghi header nhạy cảm, truyền token sang dịch vụ khác |
-| DTO và Java record | `UserRequest`, `ProfileResponse` | Tái sử dụng entity làm response, xuất thừa trường |
-| JPA entity | Email, địa chỉ, thông tin định danh | Lưu trường không cần thiết hoặc không có chính sách xóa |
-| Cache | Hồ sơ/phiên người dùng, kết quả tìm kiếm | TTL quá dài, không xóa cache khi cập nhật/xóa dữ liệu |
-| Queue và dead-letter queue | Payload gửi email, sự kiện tạo đơn | Sao chép nguyên hồ sơ, thông điệp lỗi tồn tại lâu |
-| Application log / tracing | Exception, MDC, request ID, email | Ghi PII trong thông điệp hoặc span attributes |
-| File và báo cáo | CSV, Excel xuất danh sách khách | Đặt tệp ở nơi công khai hoặc chia sẻ không giới hạn |
-| Backup | Bản sao database và object storage | Chỉ xóa bản ghi chính, không quản lý vòng đời bản sao |
-| Nhà cung cấp | Email delivery, thanh toán, analytics | Không xác định dữ liệu chia sẻ và mục đích của bên nhận |
+| HTTP body | Email, name, phone in POST JSON | Logging raw request bodies or accepting overly broad fields |
+| URL and query string | `?email=...`, `?phone=...` | URLs leaking into browser history, access logs, tracking tools |
+| HTTP headers and cookies | Authorization token, session ID, IP, user agent | Logging sensitive headers, forwarding tokens to other services |
+| DTOs and Java records | `UserRequest`, `ProfileResponse` | Reusing entities as responses, exposing excess fields |
+| JPA entities | Email, address, identifying info | Storing unneeded fields or lacking deletion policies |
+| Caches | User profiles/sessions, search results | Excessively long TTL, failing to evict cache on update/delete |
+| Queues and dead-letter queues | Email payloads, order-created events | Copying full profiles, error messages lingering long-term |
+| Application logs / tracing | Exceptions, MDC, request ID, email | Writing PII into log messages or span attributes |
+| Files and reports | Customer CSV/Excel exports | Placing files in public paths or sharing without limits |
+| Backups | Database and object storage copies | Deleting primary records without governing copy lifecycles |
+| Vendors | Email delivery, payments, analytics | Failing to define shared fields and recipient purposes |
 
-**Đường đi của dữ liệu** là yếu tố quan trọng: một trường `email` có thể tồn tại trong entity, mail queue, job retry, log lỗi và hệ thống email của đối tác dù ứng dụng chỉ có một màn hình nhập email.
+**Data lineage** matters: a single `email` field can exist across entities, mail queues, retry jobs, error logs, and the email vendor's system even if the app has only one email input screen.
 
-## 3. Ví dụ xuyên suốt: ứng dụng Java đăng ký hội thảo
+## 3. End-to-End Example: Java Conference Registration App
 
-Giả sử nhóm xây hệ thống cho phép người dùng đăng ký một hội thảo và nhận vé điện tử qua email. Có thêm chức năng đăng ký bản tin **tùy chọn**.
+Suppose a team builds a system letting users register for a conference and receive e-tickets by email. There is also an **optional** newsletter subscription.
 
-Yêu cầu nghiệp vụ:
+Business requirements:
 
-- Để gửi vé, hệ thống cần **mã sự kiện** và **email nhận vé**.
-- Người dùng không cần cung cấp số điện thoại, ngày sinh, địa chỉ nhà để hoàn thành bước đăng ký thông thường.
-- Đăng ký bản tin là **mục đích xử lý riêng** với việc gửi vé. Không mặc định tham gia bản tin.
-- Hệ thống có hạn lưu dữ liệu đăng ký, bảo vệ log và có thể đáp ứng yêu cầu của chủ thể dữ liệu theo phạm vi áp dụng.
+- To send tickets, the system needs **event ID** and **ticket email**.
+- Users do not need to supply phone number, date of birth, or home address for standard registration.
+- Newsletter subscription is a **separate processing purpose** from ticket delivery. Do not opt in by default.
+- The system enforces registration retention limits, protects logs, and can fulfill data subject requests within applicable scope.
 
-### 3.1. Bước 1 — Đặt câu hỏi mục đích trước khi viết entity
+### 3.1. Step 1 — Ask purpose questions before writing the entity
 
-| Trường đề xuất | Mục đích | Bắt buộc cho gửi vé? | Hướng xử lý |
+| Proposed Field | Purpose | Required for Sending Ticket? | Handling |
 | --- | --- | --- | --- |
-| `eventId` | Xác định hội thảo | Có | Lưu cùng bản ghi đăng ký |
-| `email` | Gửi mã vé và trao đổi liên quan đến đăng ký | Có | Chỉ dùng trong luồng sự kiện đã xác định |
-| `phone` | Chưa có nhu cầu cụ thể | Không | Không đưa vào API/DB |
-| `dateOfBirth` | Chưa có nhu cầu cụ thể | Không | Không thu thập |
-| `newsletterOptIn` | Ghi nhận lựa chọn đăng ký bản tin | Không | Luồng lựa chọn riêng; mặc định `false` |
-| `registrationId` | Tra cứu, đối chiếu vé | Hệ thống tự sinh | Mã khó đoán, kiểm soát truy cập theo đối tượng |
-| `requestIp` | Có thể phục vụ bảo vệ hệ thống theo nhu cầu được đánh giá | Không cần cho gửi vé | Chỉ thu/lưu nếu có mục đích, thời hạn và biện pháp phù hợp |
+| `eventId` | Identify conference | Yes | Store with registration record |
+| `email` | Send ticket code and registration correspondence | Yes | Use strictly within defined event flow |
+| `phone` | No concrete need yet | No | Exclude from API/DB |
+| `dateOfBirth` | No concrete need yet | No | Do not collect |
+| `newsletterOptIn` | Record newsletter subscription choice | No | Separate choice flow; default `false` |
+| `registrationId` | Look up and verify ticket | System-generated | Hard-to-guess ID, object-level access control |
+| `requestIp` | May serve system protection per evaluated need | Not needed for sending ticket | Collect/store only with defined purpose, retention, and safeguards |
 
-Không nên thêm `String phone` vào entity chỉ vì “có thể sau này cần gửi SMS”. **Thiết kế bảng dữ liệu cũng là quyết định quyền riêng tư.**
+Do not add `String phone` to the entity just because “we might need SMS later”. **Database schema design is a privacy decision.**
 
-### 3.2. Bước 2 — Sử dụng request DTO với các trường cho phép
+### 3.2. Step 2 — Use request DTOs with allowlisted fields
 
-Ví dụ Java 17 và Spring Boot (mã minh họa, giả định đã có các dependency Web và Bean Validation):
+Java 17 and Spring Boot example (illustrative code, assuming Web and Bean Validation dependencies):
 
 ```java
 import jakarta.validation.constraints.Email;
@@ -127,15 +127,15 @@ public record RegistrationRequest(
 ) {}
 ```
 
-DTO chỉ có ba thuộc tính nghiệp vụ. Việc không có trường `birthDate`, `homeAddress` giúp hạn chế khả năng nhận và sử dụng dữ liệu ngoài mục đích. **Tuy nhiên, DTO chưa tự bảo đảm request từ chối các trường JSON không khai báo**: hành vi với trường lạ tùy cấu hình Jackson. Nếu yêu cầu đầu vào phải thật chặt, cấu hình `FAIL_ON_UNKNOWN_PROPERTIES` cho luồng liên quan, kiểm tra validation và viết kiểm thử theo hợp đồng API.
+The DTO has only three business properties. Omitting `birthDate` and `homeAddress` curbs receiving and using out-of-purpose data. **However, a DTO alone does not guarantee requests reject undeclared JSON fields**: behavior on unknown properties depends on Jackson configuration. If strict input validation is required, configure `FAIL_ON_UNKNOWN_PROPERTIES` for the relevant flow, verify validation, and write API contract tests.
 
-Các điểm cần nhớ:
+Key points:
 
-- `@Email` và `@NotBlank` giúp kiểm tra dữ liệu nhập, **không phải** một biện pháp bảo mật hoặc cơ sở pháp lý để xử lý email.
-- `boolean newsletterOptIn` mặc định là `false` khi không truyền trong ví dụ này; giao diện cũng phải biểu đạt lựa chọn rõ ràng, tránh ô chọn bật sẵn.
-- Tránh tiếp nhận toàn bộ payload vào `Map<String, Object>` rồi lưu nguyên `Map` cho mục đích “debug”.
+- `@Email` and `@NotBlank` validate input format; they are **not** security controls or legal bases to process emails.
+- `boolean newsletterOptIn` defaults to `false` when omitted in this example; the UI must also present an explicit choice, avoiding pre-checked boxes.
+- Avoid ingesting entire payloads into `Map<String, Object>` and persisting raw `Map` objects for “debugging”.
 
-### 3.3. Bước 3 — Chỉ trả response cần thiết
+### 3.3. Step 3 — Return only necessary response fields
 
 ```java
 import java.util.UUID;
@@ -143,7 +143,7 @@ import java.util.UUID;
 public record RegistrationResponse(UUID registrationId) {}
 ```
 
-Một controller có thể trông như sau:
+A controller might look like:
 
 ```java
 import jakarta.validation.Valid;
@@ -172,13 +172,13 @@ public class RegistrationController {
 }
 ```
 
-Trong ví dụ, `RegistrationService` là thành phần nghiệp vụ giả định, thực hiện lưu đăng ký và gửi vé theo mục đích. Kết quả chỉ trả `registrationId`; không vô tình phản hồi lại email hoặc thông tin nội bộ.
+In the example, `RegistrationService` is a hypothetical business component saving the registration and scheduling ticket delivery for the purpose. The response returns only `registrationId`, avoiding echoing back email or internal details.
 
-**Không dùng trực tiếp JPA entity làm API response.** Thao tác như `return ResponseEntity.ok(repository.findById(id))` có thể khiến Jackson tuần tự hóa nhiều trường hơn dự định, bao gồm quan hệ entity hoặc cột bổ sung trong tương lai. DTO phản hồi là một allowlist cho giao diện công khai, nhưng vẫn phải có **kiểm tra quyền** trước khi đọc bản ghi thuộc người khác.
+**Never use JPA entities directly as API responses.** Doing `return ResponseEntity.ok(repository.findById(id))` can cause Jackson to serialize more fields than intended, including entity relationships or columns added in the future. Response DTOs act as a public interface allowlist, yet **authorization checks** remain mandatory before reading records belonging to others.
 
-### 3.4. Bước 4 — Lưu dữ liệu trong entity có chủ đích
+### 3.4. Step 4 — Persist data in entities purposefully
 
-Một ví dụ đơn giản về entity JPA:
+A simple JPA entity example:
 
 ```java
 import jakarta.persistence.*;
@@ -210,23 +210,23 @@ public class EventRegistration {
 
     protected EventRegistration() {}
 
-    // Constructor/getters được lược bớt trong ví dụ.
-    // Không tự sinh toString() chứa toàn bộ trường cá nhân.
+    // Constructors/getters omitted for brevity.
+    // Do not auto-generate toString() containing all personal fields.
 }
 ```
 
-`deleteAfter` là thời điểm dự kiến hết thời hạn lưu giữ theo chính sách đã xác định. `legalHold` chỉ minh họa ngoại lệ tạm giữ theo nghĩa vụ hợp lệ; không nên để nhãn này thành cách trì hoãn xóa vô hạn và phải quản lý nguyên nhân, thời hạn, người phê duyệt.
+`deleteAfter` is the scheduled expiration timestamp under the defined retention policy. `legalHold` merely illustrates a temporary hold exception under valid obligations; never let this flag become an indefinite deletion deferral without governing reason, duration, and approver.
 
-Một số lựa chọn thiết kế:
+Design choices:
 
-- Tránh `@Data` hoặc `toString()` tự động đưa tất cả trường nhạy cảm vào log; khi cần `toString()`, chỉ đưa trường được đánh giá an toàn.
-- Không xem UUID là dữ liệu ẩn danh. Khi có bảng ánh xạ từ ID sang email, UUID vẫn có thể là dữ liệu cá nhân.
-- Không đặt mật khẩu, token phiên hoặc khóa API vào entity dành cho mục đích khác chỉ vì tiện.
-- Với dữ liệu cần bảo vệ cao, cân nhắc mã hóa trường phù hợp, bảo vệ khóa, kiểm soát truy vấn và quyền truy cập. Mã hóa không thay thế giới hạn mục đích.
+- Avoid `@Data` or `toString()` automatically dumping all sensitive fields into logs; when `toString()` is needed, include only fields assessed safe.
+- Do not treat UUIDs as anonymous data. When a mapping exists from ID to email, UUID remains personal data.
+- Never stash passwords, session tokens, or API keys in unrelated entities out of convenience.
+- For data needing high protection, consider appropriate field encryption, key security, query controls, and access control. Encryption does not replace purpose limitation.
 
-### 3.5. Bước 5 — Tách luồng gửi vé và bản tin
+### 3.5. Step 5 — Separate ticket delivery and newsletter flows
 
-Giả sử service thực hiện:
+Suppose the service executes:
 
 ```java
 import java.util.Locale;
@@ -238,7 +238,7 @@ public class RegistrationService {
     private final TicketDelivery ticketDelivery;
     private final NewsletterPreference newsletterPreference;
 
-    // Constructor được lược bớt.
+    // Constructor omitted.
     public UUID register(RegistrationRequest request) {
         String email = request.email().strip()
                 .toLowerCase(Locale.ROOT);
@@ -258,39 +258,39 @@ public class RegistrationService {
 }
 ```
 
-`RegistrationWriter`, `TicketDelivery`, `NewsletterPreference` là các giao diện minh họa, không phải API sẵn có của Spring. Thành phần ghi đăng ký phải xác định `createdAt` và `deleteAfter` theo thời điểm và chính sách đã phê duyệt. Đoạn mã thể hiện nguyên tắc nghiệp vụ, **chưa hoàn chỉnh để chạy sản xuất**: cần kiểm tra địa chỉ email và quyền đăng ký theo bối cảnh, giới hạn tần suất, xử lý lỗi, nhất quán giao dịch, gửi job bằng outbox hoặc cơ chế tin cậy phù hợp.
+`RegistrationWriter`, `TicketDelivery`, and `NewsletterPreference` are illustrative interfaces, not built-in Spring APIs. The registration writer must set `createdAt` and `deleteAfter` per current time and approved policy. The snippet demonstrates business logic and is **not production-complete**: it requires contextual email and registration-permission checks, rate limiting, error handling, transactional consistency, and outbox or reliable job dispatch.
 
-Dòng `recordOptIn` mới chỉ minh họa rẽ nhánh. Nếu cơ sở xử lý bản tin dựa vào đồng ý, hệ thống phải ghi nhận thông tin cần thiết về **phạm vi, nội dung thông báo/phiên bản, thời điểm, bằng chứng và việc rút lại**; không thể coi một giá trị boolean duy nhất là toàn bộ hệ thống quản lý đồng ý.
+The `recordOptIn` line only illustrates branching. If newsletter processing relies on consent, the system must record essential details on **scope, notice content/version, timestamp, proof, and withdrawal**; a single boolean cannot serve as a complete consent management system.
 
-Điểm đáng chú ý về quyền riêng tư: email ở `ticketDelivery.scheduleTicket` có thể trở thành **bản sao trong queue, retry và dead-letter queue**. Cần quy định chỉ truyền trường cần thiết, quyền đọc queue, TTL/hạn lưu, xử lý lỗi và điều kiện chuyển cho nhà cung cấp gửi thư.
+Privacy spotlight: the email passed to `ticketDelivery.scheduleTicket` can become a **copy in queues, retries, and dead-letter queues**. Specify sending only needed fields, queue read permissions, TTL/retention limits, error handling, and transfer terms for the mail provider.
 
-## 4. Những ví dụ dễ bỏ sót trong Spring Boot
+## 4. Easily Overlooked Pitfalls in Spring Boot
 
-### 4.1. Ghi toàn bộ request vào log
+### 4.1. Logging entire requests
 
-Mã dễ gây lộ thông tin:
+Leak-prone code:
 
 ```java
-// Không nên:
+// Avoid:
 log.info("Register request: {}", request);
 log.error("Cannot register user with email " + request.email(), ex);
 ```
 
-Với Java `record`, `toString()` mặc định có thể bao gồm toàn bộ các thành phần của record, ví dụ `email`. Log thường được đẩy đến hệ thống quan sát, nhân bản, lưu theo chính sách riêng và mở cho nhóm người rộng hơn dữ liệu nghiệp vụ.
+With Java `record`, default `toString()` includes all record components, such as `email`. Logs are often shipped to observability platforms, replicated, retained under separate policies, and accessible to broader teams than operational databases.
 
-Thay bằng sự kiện đã giới hạn thông tin:
+Replace with field-limited events:
 
 ```java
-// Tốt hơn: ghi loại sự kiện và mã tương quan đã đánh giá.
+// Better: log event type and evaluated correlation IDs.
 log.info("registration_received eventId={} requestId={}",
         safeEventId, requestId);
 ```
 
-`requestId` hay `eventId` **không tự động là dữ liệu vô danh**. Nếu có thể truy ngược đến chủ thể, chúng vẫn cần phân quyền, hạn lưu và kiểm soát sử dụng. Đừng ghi `Authorization`, cookie, token reset mật khẩu, nội dung biểu mẫu hoặc đối tượng ngoại lệ có trường nhạy cảm vào log. Cần cấu hình lọc dữ liệu ở request logging, tracing, APM và hệ thống thu thập exception chứ không chỉ sửa một câu lệnh `log.info`.
+`requestId` or `eventId` **is not automatically anonymous**. If traceable back to a subject, they still need authorization, retention limits, and usage controls. Never log `Authorization`, cookies, password-reset tokens, form payloads, or exception objects carrying sensitive fields. Configure scrubbing across request logging, tracing, APM, and exception collectors rather than patching a single `log.info` line.
 
-### 4.2. Địa chỉ IP và dữ liệu HTTP
+### 4.2. IP addresses and HTTP metadata
 
-Ví dụ trong servlet:
+Servlet example:
 
 ```java
 import jakarta.servlet.http.HttpServletRequest;
@@ -300,20 +300,20 @@ public String clientAddress(HttpServletRequest request) {
 }
 ```
 
-Giá trị trả về có thể là IP của proxy; không phải lúc nào cũng là IP của thiết bị người dùng. Header như `X-Forwarded-For` có thể bị giả mạo nếu không được xử lý qua hạ tầng proxy tin cậy.
+The returned value may be a proxy IP, not always the user device's IP. Headers like `X-Forwarded-For` can be spoofed unless handled through trusted proxy infrastructure.
 
-IP, `User-Agent`, cookie ID, session ID, URL và thời điểm truy cập có thể liên hệ tới người hoặc tạo dấu vết hành vi. Nếu dùng để chống lạm dụng hoặc hỗ trợ vận hành, cần ghi rõ mục đích, hạn lưu và quyền truy cập; khi không cần thiết, tránh lưu vĩnh viễn hoặc gửi sang hệ thống phân tích thứ ba.
+IP, `User-Agent`, cookie IDs, session IDs, URLs, and timestamps can link to individuals or build behavioral traces. If used for anti-abuse or operations, document purpose, retention, and access rights; avoid indefinite storage or forwarding to third-party analytics when unneeded.
 
-### 4.3. Token, xác thực và thông tin trong JWT
+### 4.3. Tokens, authentication, and claims in JWTs
 
-JWT thường có `sub`, `email`, `roles`, `iat`, `exp`; dù chỉ chứa mã tài khoản, `sub` có thể liên kết đến người. Chữ ký JWT đảm bảo tính toàn vẹn/xác thực theo cách dùng đúng, **không mặc định mã hóa nội dung**. Vì thế:
+JWTs commonly carry `sub`, `email`, `roles`, `iat`, `exp`; even when holding only an account ID, `sub` links to a person. JWT signatures ensure integrity/authenticity when used properly, **not payload encryption by default**. Therefore:
 
-- Không đặt thông tin cá nhân nhạy cảm không cần thiết trong token.
-- Tránh đưa token vào URL, log hoặc nội dung lỗi.
-- Giới hạn các claim theo mục đích và đối tượng nhận.
-- Kiểm tra thời gian sống và quyền của token; tránh suy ra rằng một ID hợp lệ cho phép đọc dữ liệu của mọi người.
+- Do not place unnecessary sensitive personal info inside tokens.
+- Keep tokens out of URLs, logs, or error bodies.
+- Scope claims to purpose and intended recipients.
+- Validate token lifetimes and authorization; never assume a valid ID authorizes reading everyone's data.
 
-### 4.4. `@JsonIgnore`, serialization và DTO
+### 4.4. `@JsonIgnore`, serialization, and DTOs
 
 ```java
 import com.fasterxml.jackson.annotation.JsonIgnore;
@@ -326,32 +326,32 @@ public class UserEntity {
 }
 ```
 
-`@JsonIgnore` giúp Jackson bỏ một trường trong một số luồng serialization/deserialization; **không** ngăn câu lệnh log, SQL, xuất CSV, mapping thủ công hoặc thư viện khác đọc trường đó. Việc thêm `@JsonIgnore` cũng không chứng minh đã kiểm soát quyền đọc các thuộc tính còn lại.
+`@JsonIgnore` tells Jackson to skip a field in certain serialization/deserialization flows; it does **not** stop log statements, SQL queries, CSV exports, manual mappers, or other libraries from reading that field. Adding `@JsonIgnore` also does not prove authorization checks exist for remaining properties.
 
-Cách ưu tiên là **dùng DTO phản hồi được thiết kế theo từng mục đích**, với danh sách trường được phép công bố rõ ràng, kết hợp kiểm soát quyền, cấu hình serialization và kiểm thử hợp đồng API.
+The preferred pattern is **purpose-built response DTOs** with explicit field allowlists, paired with authorization checks, serialization settings, and API contract tests.
 
-### 4.5. Dữ liệu nhạy cảm trong exception và đường dẫn lỗi
+### 4.5. Sensitive data in exceptions and error paths
 
-Ví dụ phản hồi nguy hiểm:
+Risky response example:
 
 ```java
-// Không nên: tiết lộ lỗi thô và dữ liệu đầu vào cho client.
+// Avoid: exposing raw exceptions and input data to clients.
 return ResponseEntity.badRequest()
         .body("Failed to save " + request.email() + ": " + ex);
 ```
 
-Một API nên trả lỗi có mã ổn định và nội dung phù hợp cho người dùng, còn log nội bộ chỉ chứa chi tiết cần thiết sau khi lọc dữ liệu nhạy cảm. Không mở stack trace đầy đủ hoặc giá trị SQL parameter chứa dữ liệu cá nhân cho client. Cấu hình HTTP access log, framework exception handler và hệ thống giám sát phải nhất quán.
+APIs should return stable error codes and user-appropriate messages, while internal logs hold only necessary scrubbed details. Never expose full stack traces or SQL parameter values containing personal data to clients. HTTP access logs, framework exception handlers, and monitoring setups must align consistently.
 
-### 4.6. Cache, sự kiện và nền tảng phân tích
+### 4.6. Caches, events, and analytics platforms
 
-`Redis`, local cache, Kafka, RabbitMQ và các dịch vụ tương đương có thể lưu thông tin cá nhân lâu hơn vòng đời API:
+`Redis`, local caches, Kafka, RabbitMQ, and similar services can retain personal info longer than the API lifecycle:
 
-- Cache hồ sơ có `TTL`, quyền truy cập và chính sách invalidation khi hồ sơ bị sửa hoặc xóa.
-- Sự kiện Kafka không nên chứa toàn bộ entity khi consumer chỉ cần `registrationId` và `eventId`; nếu consumer thực sự cần email để gửi vé, chỉ cung cấp email trên luồng được kiểm soát.
-- Dead-letter queue thường chứa nguyên payload lỗi; cần kiểm soát quyền, hạn lưu và xóa khi không còn mục đích.
-- Tránh gửi email, tên đầy đủ, GPS chính xác hoặc ID có thể liên kết vào analytics nếu mục tiêu chỉ là đếm số lượng theo sự kiện.
+- Profile caches need `TTL`, access control, and invalidation policies upon profile updates or deletions.
+- Kafka events should not carry full entities when consumers only need `registrationId` and `eventId`; if a consumer genuinely needs email to send tickets, supply email only on a controlled stream.
+- Dead-letter queues often hold full failed payloads; govern permissions, retention, and cleanup once purpose ends.
+- Avoid sending emails, full names, precise GPS, or linkable IDs to analytics if the goal is merely counting events.
 
-Một mẫu sự kiện phân tích tối giản:
+A minimal analytics event pattern:
 
 ```java
 import java.time.LocalDate;
@@ -362,11 +362,11 @@ public record EventRegistrationMetric(
 ) {}
 ```
 
-Mẫu này không chứa email hoặc mã cá nhân. Tuy vậy, khi chỉ có một lượt đăng ký trong một sự kiện rất nhỏ, thống kê vẫn có thể gián tiếp suy ra ai đã tham dự; cần đánh giá ngữ cảnh trước khi công bố hoặc chia sẻ.
+This record contains no email or personal ID. Still, when an event has only a single registration in a tiny cohort, stats might indirectly expose who attended; evaluate context before publishing or sharing.
 
-## 5. Vấn đề “đã băm email nên không còn dữ liệu cá nhân”
+## 5. The “We Hashed Emails So It's No Longer Personal Data” Pitfall
 
-Trong hệ thống Java, đội kỹ thuật có thể dùng `MessageDigest` với SHA-256 để băm email:
+In Java systems, engineers might use `MessageDigest` with SHA-256 to hash emails:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -380,33 +380,33 @@ public static String sha256(String value) throws Exception {
 }
 ```
 
-Mã chỉ minh họa cách băm; **không phải công thức ẩn danh hóa email**. Địa chỉ email có thể được đoán từ danh sách phổ biến và băm để so khớp; việc dùng cùng thuật toán, cùng chuẩn hóa đầu vào có thể khiến cùng email có cùng giá trị băm trên nhiều hệ thống. Vì vậy:
+This code illustrates hashing only; it is **not an email anonymization recipe**. Email addresses can be guessed from common lists and hashed for matching; using identical algorithms and input normalization causes the same email to yield the same digest across systems. Therefore:
 
-1. Không mặc định email đã SHA-256 là dữ liệu ẩn danh.
-2. Nếu cần so khớp định danh mà giảm khả năng dò trực tiếp, cân nhắc kỹ thuật có khóa như HMAC, quản lý khóa và quyền sử dụng phù hợp. Kết quả HMAC vẫn có thể là dữ liệu cá nhân nếu tổ chức còn khả năng liên kết.
-3. Nếu mục tiêu chỉ là báo cáo số lượng, ưu tiên **tổng hợp đếm** thay vì giữ từng mã định danh đã băm.
-4. Đánh giá rủi ro tái nhận diện thông qua các trường khác, thời gian, tập dữ liệu nhỏ và khả năng ghép với nguồn ngoài.
+1. Never assume SHA-256-hashed emails are anonymous data.
+2. If matching identifiers while hindering direct guessing is needed, consider keyed techniques like HMAC with proper key management and usage permissions. HMAC outputs can still be personal data if the organization retains linkage capability.
+3. If the goal is solely count reporting, prefer **aggregate counts** over keeping individual hashed IDs.
+4. Assess re-identification risk via other fields, timestamps, small datasets, and external joinability.
 
-Tương tự, việc mã hóa email trong database chỉ giúp bảo vệ một số kịch bản tiết lộ. Ứng dụng còn khóa giải mã và dùng email để gửi vé thì vẫn đang xử lý dữ liệu cá nhân.
+Similarly, encrypting emails in the database protects only against certain disclosure scenarios. An application holding the decryption key and sending tickets to emails is still processing personal data.
 
-## 6. Bảo vệ quyền riêng tư trong toàn bộ vòng đời dữ liệu
+## 6. Protecting Privacy Across the Full Data Lifecycle
 
-| Giai đoạn | Ví dụ Java | Câu hỏi phải trả lời |
+| Stage | Java Example | Questions to Answer |
 | --- | --- | --- |
-| **Thiết kế mục đích** | Chọn trường cho `RegistrationRequest` | Cần email để làm gì? Trường nào là tùy chọn? |
-| **Thu thập** | `@RequestBody`, validation, cookie | Thông báo nào được cung cấp? Có nhận dữ liệu thừa? |
-| **Lưu trữ** | JPA entity, database, object storage | Có giới hạn trường và quyền truy cập, mã hóa phù hợp? |
-| **Sử dụng** | Service, batch, tìm kiếm, phân tích | Có dùng sai mục đích ban đầu hoặc ghép dữ liệu không? |
-| **Chia sẻ** | REST client, queue, email provider, SDK | Đối tác nhận trường nào và có quyền dùng vào mục đích gì? |
-| **Lưu giữ** | `deleteAfter`, TTL, lịch xử lý batch | Thời hạn được thiết kế theo mục đích và nghĩa vụ nào? |
-| **Xóa / quyền chủ thể** | API yêu cầu quyền, job xóa, event thu hồi | Đã xử lý DB, cache, log, queue, sao lưu và đối tác? |
-| **Rà soát** | Code review, test, PIA/DPIA | Cấu hình thực tế có đúng với thiết kế và thông báo? |
+| **Purpose design** | Choosing fields for `RegistrationRequest` | Why is email needed? Which fields are optional? |
+| **Collection** | `@RequestBody`, validation, cookies | What notice is shown? Are excess fields accepted? |
+| **Storage** | JPA entity, database, object storage | Are fields limited, access-controlled, and encrypted appropriately? |
+| **Use** | Services, batches, search, analytics | Is data used beyond original purpose or joined improperly? |
+| **Sharing** | REST clients, queues, email providers, SDKs | Which fields do partners receive and for what permitted purposes? |
+| **Retention** | `deleteAfter`, TTL, batch schedules | Which purpose and obligations set the retention duration? |
+| **Deletion / subject rights** | Rights APIs, deletion jobs, revocation events | Are DB, caches, logs, queues, backups, and partners handled? |
+| **Review** | Code reviews, tests, PIA/DPIA | Do actual configs match design and notices? |
 
-### 6.1. Ví dụ Java về hạn lưu và xóa
+### 6.1. Java example of retention and deletion
 
-Giả sử chính sách của hệ thống hội thảo quy định xóa thông tin đăng ký **30 ngày sau khi kết thúc sự kiện**, trừ trường hợp có nghĩa vụ lưu giữ hợp lệ. Đây là **giả định để học thiết kế**, không phải một thời hạn pháp luật áp dụng chung.
+Suppose the conference policy specifies deleting registration info **30 days after the event ends**, absent valid retention obligations. This is a **learning assumption**, not a universal statutory retention period.
 
-Có thể thiết kế repository:
+Design a repository:
 
 ```java
 import java.time.Instant;
@@ -426,7 +426,7 @@ public interface RegistrationRepository
 }
 ```
 
-Và một tác vụ có lịch:
+And a scheduled job:
 
 ```java
 import java.time.Clock;
@@ -449,33 +449,33 @@ public class RegistrationRetentionJob {
     @Transactional
     public void deleteExpired() {
         int count = repository.deleteExpired(clock.instant());
-        // Chỉ ghi số lượng đã xử lý; tránh log danh sách email.
+        // Log only processed count; avoid logging email lists.
         retentionMetrics(count);
     }
 
     private void retentionMetrics(int count) {
-        // Minh họa; triển khai bằng metrics không chứa PII.
+        // Illustrative; implement using PII-free metrics.
     }
 }
 ```
 
-Muốn chạy, ứng dụng phải cung cấp bean `Clock`, bật scheduling khi phù hợp, và định nghĩa đúng entity/repository. Ví dụ trên trình bày ý tưởng về điểm hết hạn; việc triển khai thực tế cần thêm:
+To run, the application must provide a `Clock` bean, enable scheduling where appropriate, and define entities/repositories properly. The snippet illustrates expiration logic; production deployment further requires:
 
-- Xác định nguồn thời gian đáng tin cậy, thời điểm sự kiện kết thúc và chính sách tính `deleteAfter`.
-- Đánh giá tương tác với ràng buộc khóa ngoại, dữ liệu phụ thuộc, tải hệ thống và cơ chế thử lại.
-- Chú ý bulk JPQL delete có thể **bỏ qua entity callbacks và cơ chế cascade thông thường**; phải xử lý quan hệ và hệ thống phụ trợ có chủ đích.
-- Không xem việc xóa một hàng DB là đã hoàn tất: cần xóa/giới hạn dữ liệu tương ứng trong cache, tìm kiếm, queue, analytics và hệ thống bên ngoài.
-- Với sao lưu không thể sửa từng bản ghi, cần thiết kế thời hạn vòng đời sao lưu và quy trình không đưa dữ liệu đã bị xóa quay lại môi trường hoạt động khi khôi phục.
-- Có bằng chứng chạy tác vụ, lỗi, ngoại lệ lưu giữ và người chịu trách nhiệm; chính bằng chứng đó cũng phải tối thiểu hóa dữ liệu cá nhân.
+- Reliable time sources, actual event end times, and policies computing `deleteAfter`.
+- Evaluating foreign-key constraints, dependent data, system load, and retry mechanisms.
+- Noting that bulk JPQL deletes **bypass normal entity callbacks and cascade rules**; handle relationships and auxiliary stores explicitly.
+- Never treating a single DB row deletion as complete: delete/restrict corresponding data in caches, search, queues, analytics, and external systems.
+- For backups not editable per record, set backup lifecycles and procedures preventing deleted data from returning to live systems upon restore.
+- Retain job execution evidence, failures, hold exceptions, and owners; minimize personal data in that evidence too.
 
-### 6.2. Xử lý yêu cầu của chủ thể dữ liệu
+### 6.2. Handling data subject requests
 
-Tùy quy định áp dụng và bối cảnh, chủ thể có thể yêu cầu được thông tin, truy cập, sửa, xóa, hạn chế xử lý, phản đối hoặc rút lại sự đồng ý trong phạm vi tương ứng. Các quyền có thể có điều kiện hoặc ngoại lệ hợp lệ.
+Depending on applicable rules and context, subjects may request information, access, rectification, erasure, restriction, objection, or consent withdrawal within relevant scope. Rights may carry conditions or valid exceptions.
 
-Giả sử API xử lý yêu cầu xóa:
+Suppose an erasure-request API:
 
 ```java
-// Pseudocode kiểu Java: các service thể hiện trách nhiệm, không phải API framework sẵn có.
+// Java-style pseudocode: services represent responsibilities, not built-in framework APIs.
 public ErasureReceipt requestErasure(
         UUID accountId, AuthenticatedUser actor) {
 
@@ -483,57 +483,57 @@ public ErasureReceipt requestErasure(
 
     UUID requestId = rightsWorkflow.openErasureRequest(accountId);
 
-    // Workflow kiểm tra phạm vi và nghĩa vụ giữ lại,
-    // sau đó xử lý các kho dữ liệu và bên nhận phù hợp.
+    // Workflow checks scope and retention obligations,
+    // then processes relevant data stores and recipients.
     rightsWorkflow.enqueueReview(requestId);
 
     return new ErasureReceipt(requestId, "RECEIVED");
 }
 ```
 
-Điểm quan trọng là **không trả `DELETED` ngay khi mới tạo yêu cầu**. Quy trình đúng cần:
+Crucially, **do not return `DELETED` upon merely receiving the request**. Proper workflow steps:
 
-1. Tiếp nhận và xác minh danh tính phù hợp, tránh đòi thêm tài liệu nhạy cảm khi không cần.
-2. Xác định dữ liệu và các hệ thống liên quan qua bản đồ dữ liệu.
-3. Kiểm tra căn cứ xử lý, ngoại lệ hoặc nghĩa vụ lưu giữ hợp lệ.
-4. Thực hiện xóa, chỉnh sửa hoặc ngừng xử lý theo quyết định tại DB và các hệ thống phụ thuộc.
-5. Chuyển yêu cầu đến bên nhận/xử lý liên quan khi cần theo trách nhiệm áp dụng.
-6. Phản hồi kết quả, phần chưa thể thực hiện và lý do tương ứng trong thời hạn áp dụng.
-7. Giữ dấu vết tối thiểu để giải trình, không để workflow trở thành kho lưu dữ liệu cá nhân mới không kiểm soát.
+1. Intake and proportionately verify identity, avoiding demanding extra sensitive documents needlessly.
+2. Locate data and linked systems via the data map.
+3. Verify processing bases, exceptions, or valid retention duties.
+4. Execute deletion, correction, or halt processing per decision in DB and dependent systems.
+5. Forward requests to relevant recipients/processors where required by applicable responsibilities.
+6. Communicate outcomes, unfulfilled parts, and reasons within applicable deadlines.
+7. Keep minimal audit traces for accountability without turning the workflow into an uncontrolled personal data store.
 
-**Đối với rút lựa chọn nhận bản tin:** có thể cần dừng gửi quảng cáo trong khi email dùng để xử lý giao dịch vẫn được giữ trong thời gian phù hợp. Không nên thiết kế “một checkbox cho phép xóa hoặc giữ toàn bộ dữ liệu” vì từng mục đích có căn cứ và vòng đời khác nhau.
+**For newsletter opt-outs:** marketing emails may need to stop immediately while the transactional email stays retained appropriately for a period. Avoid “a single checkbox deleting or keeping all data” since each purpose carries its own basis and lifecycle.
 
-### 6.3. Bản đồ dữ liệu cho ví dụ
+### 6.3. Data map for the example
 
-| Dữ liệu | Nguồn | Nơi có thể tồn tại | Mục đích | Điểm cần kiểm soát |
+| Data | Origin | Where It May Exist | Purpose | Control Points |
 | --- | --- | --- | --- | --- |
-| Email | Form đăng ký | DB, queue, dịch vụ gửi thư | Gửi vé, hỗ trợ đăng ký | Chia sẻ tối thiểu, hạn lưu, yêu cầu quyền |
-| Mã sự kiện | Form | DB, queue, báo cáo | Xác định sự kiện | Kết hợp mã đăng ký có thể liên hệ cá nhân |
-| Mã đăng ký | Backend sinh | DB, QR vé, log nghiệp vụ | Đối chiếu vé | Chống đoán, hạn chế tra cứu chéo tài khoản |
-| Lựa chọn bản tin | Form riêng | Preference service | Quản lý đăng ký bản tin | Trạng thái, phạm vi, bằng chứng, rút lại |
-| IP (nếu cần) | Hạ tầng HTTP | Access log, bảo vệ chống lạm dụng | An ninh/điều tra theo mục đích đã xác định | Hạn lưu riêng, kiểm soát quyền tra cứu |
-| Số liệu đăng ký | Tính từ DB | Báo cáo | Đo sức chứa sự kiện | Tổng hợp, tránh suy ra cá nhân từ nhóm quá nhỏ |
+| Email | Registration form | DB, queue, mail provider | Ticket delivery, registration support | Minimal sharing, retention limit, rights requests |
+| Event ID | Form | DB, queue, reports | Identify event | Combined with registration ID may link to person |
+| Registration ID | Backend-generated | DB, ticket QR, business logs | Verify ticket | Unpredictable, prevent cross-account lookups |
+| Newsletter choice | Separate form | Preference service | Manage newsletter opt-in | State, scope, proof, withdrawal |
+| IP (if needed) | HTTP infra | Access logs, anti-abuse | Security/investigation per defined purpose | Separate retention, lookup access control |
+| Registration metrics | Computed from DB | Reports | Measure event capacity | Aggregate, prevent individual inference in tiny groups |
 
-Bản đồ này phải được sửa theo luồng dữ liệu **thực tế** của sản phẩm, kể cả nhà cung cấp, vị trí lưu trữ và các hệ thống dự phòng. Không thể mặc định rằng mọi hệ thống Java đều chứa các trường trên.
+This map must be customized to the product's **actual** data flows, including vendors, storage locations, and backup systems. Never assume every Java system matches these exact fields.
 
-## 7. Ví dụ sai và cách sửa trong code review
+## 7. Bad Examples and Code Review Fixes
 
-| Đoạn mã / quyết định | Rủi ro | Cách sửa |
+| Code / Decision | Risk | Fix |
 | --- | --- | --- |
-| `log.info("{}", user)` | Entity/record có thể in email, ngày sinh, token | Ghi sự kiện theo allowlist; dùng ID tương quan được kiểm soát |
-| `return userEntity` từ controller | Jackson xuất thêm trường nội bộ hoặc quan hệ trong tương lai | DTO phản hồi cho từng mục đích, kiểm soát quyền và hợp đồng API |
-| `save(requestBodyMap)` | Nhận và lưu trường không dự kiến | DTO input chặt, validation, mapping theo allowlist |
-| `analytics.send(user)` | Đẩy toàn bộ hồ sơ sang bên thứ ba | Xác định chỉ số cần đo, gửi thuộc tính tối thiểu hoặc số liệu tổng hợp |
-| `cache.put(userId, fullProfile)` không TTL | Bản sao sống lâu ngoài chính sách | Cache dữ liệu tối thiểu, TTL, invalidation và quyền truy cập |
-| URL `/reset?token=...` rồi log URL | Token lọt vào log/history/referrer | Thiết kế token và luồng reset phù hợp, bảo vệ log/URL và thời hạn |
-| `select * from users` để xuất báo cáo số đếm | Xuất thừa PII, tăng quyền truy cập | Query tổng hợp hoặc projection đúng trường |
-| Xóa tài khoản chỉ bằng `repository.deleteById` | Cache, queue, analytics và đối tác còn dữ liệu | Workflow xử lý quyền xuyên hệ thống, kiểm chứng trạng thái |
-| Băm email rồi gắn nhãn “anonymous” | Có thể dò/ghép nối | Đánh giá khả năng liên kết; tổng hợp hoặc kỹ thuật giảm rủi ro phù hợp |
-| Dùng dữ liệu sản xuất thật trong test | Sao chép PII sang môi trường ít kiểm soát | Dữ liệu giả lập hoặc đã xử lý phù hợp, phân quyền và hạn lưu |
+| `log.info("{}", user)` | Entity/record may print email, birth date, token | Log allowlisted event fields; use controlled correlation IDs |
+| `return userEntity` from controller | Jackson exposes internal fields or future relations | Purpose-specific response DTOs, authorization checks, API contracts |
+| `save(requestBodyMap)` | Accepts and stores unexpected fields | Strict input DTOs, validation, allowlist mapping |
+| `analytics.send(user)` | Pushes full profile to third party | Define needed metrics, send minimal attributes or aggregates |
+| `cache.put(userId, fullProfile)` without TTL | Copies outlive retention policy | Cache minimal data, set TTL, eviction, and access controls |
+| URL `/reset?token=...` then log URL | Token leaks into logs/history/referrers | Proper token and reset flow design, protect logs/URLs and lifetimes |
+| `select * from users` for count reports | Over-exports PII, widens access | Aggregate queries or exact field projections |
+| Deleting accounts via `repository.deleteById` only | Data lingers in cache, queue, analytics, partners | Cross-system rights workflow with state verification |
+| Hash email and label “anonymous” | Probing/joining still possible | Assess linkability; aggregate or apply proper risk reduction |
+| Using real production data in tests | Copies PII to less controlled environments | Synthetic or properly masked data, access control, retention limits |
 
-### 7.1. Kiểm thử hợp đồng JSON phản hồi
+### 7.1. JSON response contract testing
 
-Một kiểm thử nhỏ có thể giúp ngăn thêm trường dữ liệu cá nhân vào response mà không chủ ý:
+A small test helps prevent accidentally adding personal data fields to responses:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -559,38 +559,38 @@ class RegistrationResponseTest {
 }
 ```
 
-Kiểm thử này chỉ đảm bảo **hình dạng JSON** của một DTO. Nó không kiểm tra xác thực, quyền truy cập, dữ liệu trong log hay việc chia sẻ sang dịch vụ khác. Cần có các kiểm thử tích hợp tương ứng với rủi ro thực tế.
+This test only checks **JSON shape** of one DTO. It does not test authentication, authorization, log contents, or sharing with other services. Add integration tests aligned with real risks.
 
-### 7.2. Các kịch bản kiểm thử quyền riêng tư
+### 7.2. Privacy test scenarios
 
-- Gửi request với trường `homeAddress` không khai báo: API có từ chối hoặc bỏ qua theo chính sách đã quyết định và không lưu/ghi log giá trị này?
-- Một tài khoản yêu cầu đọc `registrationId` của tài khoản khác: endpoint có kiểm tra quyền theo đối tượng?
-- Người dùng không chọn bản tin: có bản ghi opt-in hoặc lệnh gửi quảng cáo nào được tạo không?
-- Người dùng rút lựa chọn: queue, job đang chờ và bên gửi bản tin có phản ánh trạng thái mới?
-- Người dùng yêu cầu xóa: DB, cache, search index, kho phân tích, queue và nhà cung cấp có được xử lý đúng phạm vi?
-- Phát sinh lỗi validation hoặc exception: log/APM có chứa email, token, số điện thoại hoặc request body?
-- Sau khi hết `deleteAfter`: tác vụ lưu giữ có chạy, xử lý được ngoại lệ, ghi nhận kết quả và không hồi sinh dữ liệu qua restore?
+- Send request with undeclared `homeAddress` field: does the API reject or ignore it per policy without storing or logging the value?
+- One account requests reading another account's `registrationId`: does the endpoint enforce object-level authorization?
+- User leaves newsletter unchecked: are any opt-in records or marketing sends created?
+- User withdraws opt-in: do queues, pending jobs, and mail senders reflect the updated state?
+- User requests deletion: are DB, caches, search indexes, analytics stores, queues, and vendors handled within proper scope?
+- Validation errors or exceptions occur: do logs/APM contain email, tokens, phone numbers, or request bodies?
+- After `deleteAfter` passes: does the retention job run, respect exceptions, record counts, and avoid resurrecting data via restore?
 
-## 8. Khi nào cần đánh giá tác động quyền riêng tư?
+## 8. When Is a Privacy Impact Assessment Needed?
 
-Với chức năng gửi vé bằng email, nhóm vẫn cần kiểm kê dữ liệu, mục đích, hạn lưu và quyền truy cập. Nếu ứng dụng Java mở rộng sang **theo dõi GPS liên tục**, **phân tích dữ liệu nhạy cảm**, **liên kết hồ sơ nhiều nguồn**, **chấm điểm người dùng** hoặc **chia sẻ dữ liệu có rủi ro cao cho bên thứ ba**, phải đánh giá sâu hơn và xác định các nghĩa vụ đánh giá tác động theo pháp luật áp dụng.
+Even for email ticket delivery, the team must inventory data, purposes, retention limits, and access permissions. If a Java app expands into **continuous GPS tracking**, **sensitive data analysis**, **cross-source profile linking**, **user scoring**, or **high-risk third-party sharing**, conduct deeper evaluation and determine statutory impact assessment duties under applicable law.
 
-**PIA/DPIA** nên ghi nhận:
+A **PIA/DPIA** should document:
 
-1. Mục đích, luồng xử lý dữ liệu, nhóm người bị ảnh hưởng và đối tác.
-2. Căn cứ xử lý và tính cần thiết, tương xứng; phương án ít xâm lấn hơn.
-3. Rủi ro đối với người dùng: theo dõi ngoài kỳ vọng, mất quyền kiểm soát, lộ dữ liệu, sai lệch và phân biệt đối xử.
-4. Khả năng xảy ra, mức ảnh hưởng, nhóm dễ bị tổn thương và bất định.
-5. Biện pháp giảm thiểu: thay đổi thiết kế, giảm dữ liệu, phân quyền, mã hóa, thời hạn, thông báo và xử lý quyền.
-6. Rủi ro còn lại, chủ sở hữu quyết định, kế hoạch kiểm chứng và thời điểm đánh giá lại.
+1. Purpose, processing flows, affected groups, and partners.
+2. Processing basis, necessity, and proportionality; less intrusive options.
+3. Risks to users: unexpected tracking, loss of control, data leaks, bias, and discrimination.
+4. Likelihood, severity, vulnerable groups, and uncertainties.
+5. Mitigations: design changes, data minimization, access control, encryption, limits, notices, and rights handling.
+6. Residual risk, decision owner, verification plan, and review schedule.
 
-Một hệ thống Spring Boot có HTTPS, Spring Security và database mã hóa vẫn có thể gây rủi ro quyền riêng tư nếu thu thập **nhiều dữ liệu hơn nhu cầu** hoặc dùng dữ liệu sang **mục đích khác**. Kiểm soát an toàn thông tin là cần thiết nhưng chưa giải quyết toàn bộ câu hỏi quyền riêng tư.
+A Spring Boot system with HTTPS, Spring Security, and an encrypted database can still create privacy risks if it collects **more data than needed** or uses data for **different purposes**. InfoSec controls are necessary yet do not solve every privacy question.
 
-## 9. Bài tập thực hành
+## 9. Practice Exercises
 
-### Bài tập 1 — Phân loại dữ liệu trong model Java
+### Exercise 1 — Classify data in a Java model
 
-Xem model:
+Examine the model:
 
 ```java
 import java.time.LocalDate;
@@ -611,53 +611,53 @@ public record DeliveryCustomer(
 ) {}
 ```
 
-**Yêu cầu:** Xác định trường nào có thể là dữ liệu cá nhân, trường nào có thể nhạy cảm theo ngữ cảnh, và những trường nào thực sự cần cho một chức năng chỉ gửi hóa đơn email.
+**Prompt:** Identify which fields can be personal data, which may be contextually sensitive, and which fields are genuinely needed for a feature that only emails invoices.
 
-**Gợi ý:** Hầu hết trường trên có thể liên hệ tới cá nhân khi gắn cùng `customerId`; vị trí và lịch sử sở thích có thể làm lộ hành vi riêng tư. Nếu chức năng chỉ gửi hóa đơn, `email` và thông tin hóa đơn phù hợp có thể cần; `birthDate`, `deviceId`, tọa độ GPS, `preferredCuisine` và số điểm tích lũy không nên tự động được đưa vào payload gửi hóa đơn.
+**Hint:** Almost all fields above link to an individual when paired with `customerId`; location and preference history can expose private behavior. If the feature only emails invoices, `email` and appropriate invoice details may suffice; `birthDate`, `deviceId`, GPS coordinates, `preferredCuisine`, and loyalty points should not automatically enter the invoice-sending payload.
 
-### Bài tập 2 — Kiểm tra một sự cố log
+### Exercise 2 — Investigate a logging incident
 
-Một lập trình viên nhận được lỗi tạo đơn hàng và thêm:
+A developer hits an order-creation error and adds:
 
 ```java
 logger.error("Order failed for customer={}", customer, exception);
 ```
 
-**Hãy chỉ ra ít nhất bốn việc cần làm.**
+**List at least four actions to take.**
 
-*Đáp án tham khảo:* xem `toString()` của `customer` có chứa dữ liệu cá nhân không; kiểm tra exception và stack trace có request body/SQL parameter không; giới hạn trường được log; kiểm tra quyền đọc, hạn lưu và nơi xuất log; điều chỉnh monitoring để không chuyển PII ngoài dự kiến; kiểm tra dữ liệu đã lỡ phát tán và xử lý theo quy trình sự cố nếu cần.
+*Reference answer:* check whether `customer`'s `toString()` outputs personal data; inspect exception and stack trace for request bodies/SQL parameters; restrict logged fields; audit read permissions, retention, and log destinations; adjust monitoring to avoid unexpected PII forwarding; assess already leaked data and handle per incident response if needed.
 
-### Bài tập 3 — Thiết kế hành trình xóa
+### Exercise 3 — Design a deletion journey
 
-Một người dùng đã đăng ký sự kiện, tham gia bản tin và yêu cầu xóa dữ liệu. Thông tin xuất hiện ở PostgreSQL, Redis, Kafka, hệ thống gửi email và backup.
+A user registered for an event, subscribed to a newsletter, and requests data deletion. Information exists in PostgreSQL, Redis, Kafka, an email provider, and backups.
 
-**Yêu cầu:** Thiết kế bảng theo dõi gồm: hệ thống, loại dữ liệu, mục đích, thao tác tương ứng, ngoại lệ hợp lệ, trạng thái, người chịu trách nhiệm và bằng chứng. Giải thích vì sao không thể hứa “xóa hoàn toàn ngay lập tức” nếu chưa kiểm tra các kho lưu và nghĩa vụ liên quan.
+**Prompt:** Design a tracking table with: system, data type, purpose, action, valid exceptions, status, owner, and evidence. Explain why “instant complete deletion” cannot be promised before checking stores and obligations.
 
-*Gợi ý:* tách luồng đăng ký vé và bản tin, đối chiếu phạm vi quyền/yêu cầu lưu giữ, xử lý Redis và thông điệp queue, liên hệ nhà cung cấp trong phạm vi cần thiết, quản lý vòng đời backup và phản hồi kết quả trung thực.
+*Hint:* separate ticket registration and newsletter flows, verify rights scope/retention duties, handle Redis and queue messages, notify vendors as needed, manage backup lifecycles, and communicate outcomes honestly.
 
-## 10. Checklist dành cho người viết Java
+## 10. Checklist for Java Developers
 
-- [ ] Mọi trường cá nhân trong request/entity/response đều có **mục đích cụ thể**.
-- [ ] API request sử dụng DTO và validation; xử lý trường lạ phù hợp với hợp đồng.
-- [ ] API response có allowlist trường và kiểm soát quyền theo chủ sở hữu/đối tượng.
-- [ ] Không log nguyên request, entity, DTO, token, cookie hoặc dữ liệu nhạy cảm.
-- [ ] Exception, tracing, APM, access log và audit log đã được kiểm tra dữ liệu phát sinh thực tế.
-- [ ] Dữ liệu trong cache, hàng đợi, dead-letter queue, báo cáo và backup đã nằm trong bản đồ dữ liệu.
-- [ ] SDK/đối tác chỉ nhận trường dữ liệu và sử dụng trong mục đích đã xác định; có giới hạn lưu và trách nhiệm tương ứng.
-- [ ] Tùy chọn tiếp thị và các mục đích phụ được tách khỏi luồng giao dịch.
-- [ ] `deleteAfter`, TTL và cơ chế xóa/ngoại lệ có chủ sở hữu và bằng chứng kiểm chứng.
-- [ ] Người dùng có quy trình thực hiện các quyền tương ứng; không tuyên bố xóa xong khi mới nhận yêu cầu.
-- [ ] Hash, token, UUID và mã giả danh không bị gắn nhãn “ẩn danh” khi vẫn có thể liên kết.
-- [ ] Đã cân nhắc PIA/DPIA khi thay đổi mục đích, quy mô, độ nhạy cảm, cách suy luận hoặc bên chia sẻ.
-- [ ] Có kiểm thử kỹ thuật về DTO, phân quyền, hạn lưu và luồng quyền riêng tư theo rủi ro thực tế.
+- [ ] Every personal field across requests/entities/responses has a **specific purpose**.
+- [ ] API requests use DTOs and validation; unknown fields handled per contract.
+- [ ] API responses have field allowlists and owner/object-level authorization.
+- [ ] Raw requests, entities, DTOs, tokens, cookies, or sensitive data are never logged.
+- [ ] Exceptions, tracing, APM, access logs, and audit logs checked for actual emitted data.
+- [ ] Data in caches, queues, dead-letter queues, reports, and backups included in the data map.
+- [ ] SDKs/partners receive only fields and usage rights for specified purposes, with retention limits and duties.
+- [ ] Marketing preferences and secondary purposes separated from transactional flows.
+- [ ] `deleteAfter`, TTLs, and deletion/exception workflows have owners and verification evidence.
+- [ ] Users have workflows to exercise applicable rights; never report deletion done upon merely receiving a request.
+- [ ] Hashes, tokens, UUIDs, and pseudonyms are not labeled “anonymous” while still linkable.
+- [ ] PIA/DPIA considered when changing purpose, scale, sensitivity, inference, or sharing partners.
+- [ ] Technical tests cover DTOs, authorization, retention, and privacy flows against real risks.
 
-## 11. Ghi nhớ
+## 11. Key Takeaways
 
-Một class Java chỉ chứa `UUID userId` cũng có thể xử lý dữ liệu cá nhân; một ứng dụng không có trường `fullName` vẫn có thể theo dõi hành vi bằng cookie, IP, ID thiết bị và dữ liệu suy luận. Vì vậy:
+A Java class containing only `UUID userId` can still process personal data; an application without `fullName` can still track behavior using cookies, IPs, device IDs, and inferred data. Therefore:
 
-- **Nhận diện:** kiểm kê cả dữ liệu trực tiếp, gián tiếp, suy luận và bản sao ở các thành phần phụ.
-- **Giảm thiểu:** chỉ thu, truyền, lưu và phản hồi thông tin cần cho mục đích rõ ràng.
-- **Bảo vệ:** kết hợp phân quyền, bảo vệ đường truyền/lưu trữ và kiểm soát log với thông báo, lựa chọn và quyền của chủ thể.
-- **Quản lý vòng đời:** có thời hạn lưu, cách xóa hoặc xử lý tiếp, cách kiểm chứng và trách nhiệm của các bên nhận dữ liệu.
+- **Identify:** inventory direct, indirect, inferred data, and copies in auxiliary components.
+- **Minimize:** collect, transmit, store, and return only info needed for explicit purposes.
+- **Protect:** combine access control, transit/storage security, and log controls with notices, choices, and subject rights.
+- **Govern lifecycle:** establish retention limits, deletion or onward disposal methods, verification, and recipient accountability.
 
-> **Quy tắc thực hành:** Mỗi khi thêm một trường vào Java DTO, entity, event, log hoặc payload gửi đối tác, hãy hỏi: “Trường này nói gì về một người, ai sẽ nhận được, dùng cho mục đích gì, giữ đến khi nào và xóa được ở đâu?”
+> **Practical rule:** Every time you add a field to a Java DTO, entity, event, log, or partner payload, ask: “What does this field say about a person, who will receive it, for what purpose, how long is it kept, and where can it be deleted?”

@@ -1,70 +1,70 @@
-# Quyết định principal được làm gì
+# Deciding What a Principal Can Do
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Trong chương **Authorization** của học phần bảo mật token, câu hỏi trung tâm không chỉ là “token có hợp lệ không?” mà còn là **“principal này có được thực hiện hành động cụ thể trên tài nguyên cụ thể, trong hoàn cảnh hiện tại không?”**.
+In the **Authorization** chapter of the token security module, the central question is not only "is the token valid?" but also **"is this principal allowed to perform a specific action on a specific resource in the current context?"**.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **authentication**, **token validation** và **authorization**; hiểu vai trò của principal trong quyết định cấp quyền.
-2. Mô tả một yêu cầu phân quyền bằng bốn thành phần: **principal, action, resource, context**; thiết kế chính sách mặc định từ chối.
-3. Áp dụng **scope**, **role**, **permission**, quyền sở hữu, quan hệ và ranh giới **tenant** mà không nhầm chúng với nhau.
-4. Nhận diện các lỗi **Broken Object Level Authorization (BOLA/IDOR)**, vượt quyền và truy cập chéo tenant dù token đã được xác minh.
-5. Đặt điểm kiểm tra quyền tại API/service, viết mã kiểm tra có thể kiểm thử và xử lý trường hợp quyền thay đổi sau khi token được phát hành.
+1. Distinguish **authentication**, **token validation**, and **authorization**; understand the role of a principal in access control decisions.
+2. Describe an authorization request using four components: **principal, action, resource, context**; design a default-deny policy.
+3. Apply **scope**, **role**, **permission**, ownership, relationships, and **tenant** boundaries without confusing them with one another.
+4. Identify **Broken Object Level Authorization (BOLA/IDOR)**, privilege escalation, and cross-tenant access vulnerabilities even when the token has already been verified.
+5. Place authorization checks at the API/service boundary, write testable authorization code, and handle cases where permissions change after a token is issued.
 
-## 1. Principal là ai, và “được làm gì” nghĩa là gì?
+## 1. Who Is the Principal, and What Does "Can Do" Mean?
 
-**Principal** là danh tính/chủ thể mà hệ thống bảo mật sử dụng để đánh giá một yêu cầu. Trong ứng dụng, principal có thể là người dùng đã đăng nhập, dịch vụ gọi dịch vụ khác, hoặc một workload được xác thực. Principal có thể được biểu diễn bằng đối tượng `Authentication` của framework, một service identity hay một cấu trúc nội bộ chứa các thuộc tính đã kiểm chứng.
+A **principal** is the identity/subject that the security system uses to evaluate a request. In an application, a principal may be a signed-in user, a service calling another service, or an authenticated workload. A principal can be represented by a framework's `Authentication` object, a service identity, or an internal structure containing verified attributes.
 
-Với hệ thống sử dụng OAuth 2.0/OIDC và token bảo mật, cần tách các khái niệm:
+In systems using OAuth 2.0/OIDC and security tokens, these concepts must be separated:
 
-| Khái niệm | Trả lời câu hỏi | Ví dụ |
+| Concept | Question Answered | Example |
 |---|---|---|
-| **Authentication (xác thực)** | Ai hoặc thành phần nào đã được xác thực? | Người dùng `user-123` đăng nhập qua nhà cung cấp danh tính. |
-| **Token validation (kiểm tra token)** | Bằng chứng được trình có đáng tin và có thể dùng tại API này không? | Access token có issuer/chữ ký hoặc introspection hợp lệ, đúng audience, còn hiệu lực. |
-| **Principal** | Hệ thống đang xét quyền cho danh tính nào? | `user-123` trong tenant `tenant-a`, hoặc `billing-worker`. |
-| **Authorization (phân quyền)** | Chủ thể đó có được phép làm hành động này trên đối tượng này không? | `user-123` có được đọc đơn hàng `42` không? |
+| **Authentication** | Who or which component has been authenticated? | User `user-123` signs in via an identity provider. |
+| **Token validation** | Is the presented credential trustworthy and usable at this API? | The access token has a valid issuer/signature or introspection result, the right audience, and is still within its validity window. |
+| **Principal** | Which identity is the system evaluating permissions for? | `user-123` in tenant `tenant-a`, or `billing-worker`. |
+| **Authorization** | Is that subject allowed to perform this action on this object? | Is `user-123` allowed to read order `42`? |
 
-Nếu API dùng **bearer access token**, token chứng minh yêu cầu có một thông tin ủy quyền được chấp nhận theo chính sách. Nó **không tự chứng minh** người đang cầm token là chủ thể ban đầu: token có thể bị đánh cắp và phát lại. Với cơ chế **sender-constrained token** như DPoP hoặc mTLS, API có thể yêu cầu bằng chứng sở hữu khóa/chứng chỉ để giảm rủi ro này.
+If an API uses **bearer access tokens**, the token proves that the request carries an authorization credential acceptable under policy. It **does not by itself prove** that the party holding the token is the original subject: a token can be stolen and replayed. With **sender-constrained token** mechanisms such as DPoP or mTLS, the API can require proof of possession of a key or certificate to mitigate this risk.
 
-Trong luồng OAuth 2.0, cần phân biệt **resource owner/subject** và **client**. Access token được cấp cho client để truy cập tài nguyên theo ủy quyền; token trong luồng người dùng có thể nói về người dùng, còn token trong `client_credentials` thường đại diện cho ứng dụng/dịch vụ. Đừng lấy `client_id` làm `userId` hay mặc định `sub` luôn là người dùng cuối. **ID token** của OIDC dành cho client xác thực người dùng, không được mặc nhiên dùng làm access token gọi API nghiệp vụ.
+In OAuth 2.0 flows, it is necessary to distinguish the **resource owner/subject** from the **client**. An access token is issued to a client to access resources under authorization; a token in a user flow can represent a user, whereas a token in `client_credentials` typically represents an application/service. Do not treat `client_id` as `userId` or assume `sub` is always an end user. An OIDC **ID token** is meant for the client to authenticate the user, and must not be used by default as an access token to call business APIs.
 
-## 2. Quyết định phân quyền cần bốn đầu vào
+## 2. An Authorization Decision Requires Four Inputs
 
-Một cách mô tả đơn giản:
+A simple way to express this:
 
 ```text
 decision = authorize(principal, action, resource, context, policy)
 result   = PERMIT | DENY
 ```
 
-Trong đó:
+Where:
 
-- **Principal:** danh tính đã được thiết lập từ nguồn tin cậy; ví dụ `user-123`, tenant `tenant-a`, quyền hiện có.
-- **Action:** thao tác thực tế, như `orders:read`, `orders:update`, `payments:refund` hoặc `report:export`.
-- **Resource:** tài nguyên cụ thể, như đơn hàng `42` thuộc `tenant-a`, người sở hữu `user-123`.
-- **Context:** thông tin liên quan đến quyết định, như trạng thái đơn hàng, yêu cầu MFA gần đây, tenant đang hoạt động, loại thao tác hoặc chính sách rủi ro.
-- **Policy:** các luật được máy chủ quản lý, ví dụ “khách hàng chỉ đọc đơn của mình” hoặc “nhân viên hỗ trợ chỉ xem đơn trong tenant được giao”.
+- **Principal:** an identity established from a trusted source; for example `user-123`, tenant `tenant-a`, current entitlements.
+- **Action:** the actual operation, such as `orders:read`, `orders:update`, `payments:refund`, or `report:export`.
+- **Resource:** the specific resource, such as order `42` belonging to `tenant-a`, owned by `user-123`.
+- **Context:** information relevant to the decision, such as order status, recent MFA requirement, active tenant, operation type, or risk policy.
+- **Policy:** server-managed rules, for example "customers can only read their own orders" or "support agents can only view orders in their assigned tenant."
 
-Không phải mọi context đều cần thiết cho mọi quyết định; chỉ dùng thuộc tính có giá trị nghiệp vụ và kiểm chứng được. Nguyên tắc là **mặc định từ chối (default deny/fail closed)**: khi thiếu quyền, thiếu thuộc tính bắt buộc hoặc không xác minh được dữ liệu, không tự chuyển sang cho phép.
+Not every piece of context is needed for every decision; only use attributes that have business value and can be verified. The principle is **default deny (fail closed)**: when permissions are missing, required attributes are absent, or data cannot be verified, do not fall back to allowing access.
 
-### Ví dụ xuyên suốt: API đơn hàng
+### Running Example: Orders API
 
-Giả sử hệ thống có hai tenant `tenant-a` và `tenant-b`; `user-123` thuộc tenant A và tạo đơn `order-42`. Chính sách mong muốn:
+Suppose a system has two tenants `tenant-a` and `tenant-b`; `user-123` belongs to tenant A and creates order `order-42`. Desired policy:
 
-1. Người có token hợp lệ cho `orders-api` và scope `orders:read` chỉ được đọc đơn hàng thuộc tenant của mình **và** đơn do mình sở hữu, trừ khi có quyền hỗ trợ được cấp rõ ràng.
-2. Nhân viên hỗ trợ có permission `orders:read:any` được đọc đơn hàng trong **tenant đã được cấp quyền**, không tự vượt sang tenant khác.
-3. Cập nhật hoặc hoàn tiền là **action khác**, cần quyền riêng; không suy ra từ việc được đọc.
+1. Anyone with a valid token for `orders-api` and scope `orders:read` may only read orders belonging to their own tenant **and** owned by them, unless explicitly granted support permissions.
+2. Support agents with permission `orders:read:any` may read orders within their **assigned tenant**, and must not cross into another tenant.
+3. Updating or refunding is a **different action**, requiring separate permissions; it cannot be inferred from read access.
 
-Một access token có scope `orders:read` không biến mọi đơn hàng trong cơ sở dữ liệu thành dữ liệu công khai. Quyết định cuối cùng phải phụ thuộc vào `ownerId`, `tenantId` và các luật nghiệp vụ ở máy chủ.
+An access token with scope `orders:read` does not turn every order in the database into public data. The final decision must depend on `ownerId`, `tenantId`, and server-side business rules.
 
-## 3. Từ access token đến một principal đáng tin
+## 3. From Access Token to a Trusted Principal
 
-**Không đọc trực tiếp payload token để tự cấp quyền.** Principal dùng trong phân quyền phải được tạo từ kết quả xác minh token và dữ liệu chính sách đáng tin cậy.
+**Do not read the raw token payload directly to self-grant permissions.** The principal used in authorization must be constructed from the token verification result and trusted policy data.
 
-Với **JWT access token**, Resource Server cần dùng thư viện phù hợp để kiểm tra chữ ký bằng khóa/thuật toán đã cho phép, đối chiếu `iss` và `aud`, `exp`/`nbf`, loại token và các điều kiện khác của profile. Với **opaque access token**, API cần tra cứu hoặc gọi **token introspection** ở nguồn tin cậy, kiểm tra token còn `active` và nhận đúng metadata bắt buộc. Cả hai dạng đều phải áp dụng kiểm soát thu hồi/trạng thái nếu hệ thống yêu cầu thu hồi trước khi token hết hạn.
+For a **JWT access token**, the Resource Server must use an appropriate library to verify the signature with an allowed key/algorithm, check `iss` and `aud`, `exp`/`nbf`, token type, and other profile conditions. For an **opaque access token**, the API must look it up or call **token introspection** at a trusted source, verify that the token is still `active`, and obtain the required metadata. Both formats must apply revocation/status checks if the system requires revocation before token expiration.
 
-Ví dụ access token JWT minh họa chứa các claims sau, **chỉ được dùng sau khi token đã được xác minh**:
+Illustrative JWT access token example containing the following claims, **to be used only after the token has been verified**:
 
 ```json
 {
@@ -78,50 +78,50 @@ Ví dụ access token JWT minh họa chứa các claims sau, **chỉ được d�
 }
 ```
 
-Các lưu ý quan trọng:
+Key considerations:
 
-- `iss` xác định issuer và `aud` giới hạn API được phép nhận token. **Chữ ký hợp lệ từ issuer đúng vẫn chưa đủ** nếu audience hoặc loại token không phù hợp.
-- `sub` là chủ thể được mô tả trong token; không mặc nhiên chứng minh bên gửi request chính là người dùng gốc. `client_id` là định danh client, không thay thế `sub`.
-- `scope` là phạm vi ủy quyền để gọi API theo ngữ nghĩa do Authorization Server và Resource Server thống nhất. Scope không tự biểu diễn toàn bộ quyền trên bản ghi.
-- `tenant_id` là **claim riêng theo hợp đồng ứng dụng**, không phải claim bắt buộc trong mọi JWT. Chỉ sử dụng sau khi xác minh nguồn và kiểm tra nó có hợp lệ với tenant mà API đang xử lý không.
-- Claims như role/permission có thể **cũ** nếu quyền người dùng thay đổi sau lúc cấp token. Với hành động nhạy cảm, API có thể phải kiểm tra quyền hiện tại ở nguồn dữ liệu/chính sách thay vì chỉ dùng bản chụp trong JWT.
-- Không lấy `userId` hoặc `role` do client truyền trong header `X-User-Id`, query hay JSON body làm principal đáng tin, trừ khi có **một kênh chuyển tiếp danh tính được xác thực** và ranh giới trust được thiết kế riêng.
+- `iss` identifies the issuer and `aud` restricts which API is allowed to accept the token. **A valid signature from the right issuer is still not enough** if the audience or token type does not match.
+- `sub` is the subject described in the token; it does not implicitly prove that the sender of the request is the original user. `client_id` is the client identifier, not a replacement for `sub`.
+- `scope` is the authorization scope for calling the API according to semantics agreed upon by the Authorization Server and Resource Server. Scope alone does not represent full record-level permissions.
+- `tenant_id` is a **custom claim defined by the application contract**, not a mandatory claim in every JWT. Only use it after verifying the source and checking whether it is valid for the tenant the API is processing.
+- Claims such as roles/permissions can become **stale** if user permissions change after the token is issued. For sensitive actions, the API may have to check current permissions against the policy/data store instead of relying solely on the snapshot in the JWT.
+- Do not treat `userId` or `role` passed by the client in an `X-User-Id` header, query parameter, or JSON body as a trusted principal, unless there is an **authenticated identity forwarding channel** with a specifically designed trust boundary.
 
-Quá trình tạo principal nên là một chặng tập trung, được kiểm thử. Các API nghiệp vụ nhận **security context đã xác minh**, thay vì mỗi controller tự giải mã JWT theo cách riêng.
+Building the principal should be a centralized, well-tested stage. Business APIs should receive a **verified security context**, rather than each controller decoding JWTs in its own way.
 
-## 4. Scope, role, permission và quyền trên tài nguyên
+## 4. Scope, Role, Permission, and Resource Permissions
 
-Những từ này liên quan nhưng không đồng nghĩa:
+These terms are related but not synonymous:
 
-| Cơ chế | Câu hỏi được giải quyết | Ví dụ | Giới hạn |
+| Mechanism | Question Addressed | Example | Limitation |
 |---|---|---|---|
-| **OAuth scope** | Client được ủy quyền gọi API với phạm vi nào? | `orders:read` | Không đủ kết luận được đọc mọi order. |
-| **Role** | Chủ thể thuộc nhóm trách nhiệm nào? | `customer`, `support-agent` | Một role thô dễ cấp quá nhiều quyền. |
-| **Permission** | Chủ thể có quyền thực hiện thao tác nào? | `orders:read:any` | Có thể vẫn bị giới hạn theo tenant/đối tượng. |
-| **Ownership/ACL** | Chủ thể sở hữu hoặc được liệt kê quyền trên đối tượng nào? | `order.ownerId == principal.sub` | Phải kiểm tra đối tượng đang truy cập. |
-| **Attribute rule** | Thuộc tính của principal, tài nguyên, ngữ cảnh có thỏa luật không? | Chỉ sửa đơn còn ở trạng thái `DRAFT` | Thuộc tính phải cập nhật và có nguồn đáng tin. |
-| **Relationship rule** | Có quan hệ được cho phép với tài nguyên không? | Thành viên dự án được xem tài liệu dự án | Cần nguồn dữ liệu quan hệ và ranh giới phù hợp. |
+| **OAuth scope** | With what scope is the client authorized to call the API? | `orders:read` | Not sufficient to conclude that any order can be read. |
+| **Role** | Which responsibility group does the subject belong to? | `customer`, `support-agent` | A coarse role easily grants too many permissions. |
+| **Permission** | Which operations is the subject allowed to perform? | `orders:read:any` | May still be constrained by tenant or object. |
+| **Ownership/ACL** | Which objects does the subject own or have explicit permissions on? | `order.ownerId == principal.sub` | Must check the specific object being accessed. |
+| **Attribute rule** | Do attributes of the principal, resource, and context satisfy the rule? | Only edit orders still in `DRAFT` status | Attributes must be up-to-date and from a trusted source. |
+| **Relationship rule** | Is there an allowed relationship with the resource? | Project members can view project documents | Requires a relationship data source and appropriate boundaries. |
 
-### RBAC, ABAC và ReBAC
+### RBAC, ABAC, and ReBAC
 
-- **RBAC (Role-Based Access Control):** gom permission thành role, rồi gán role cho principal. Ví dụ `support-agent` có quyền đọc đơn hàng trong phạm vi được quản lý. Vẫn nên kết hợp kiểm tra tenant và đối tượng.
-- **ABAC (Attribute-Based Access Control):** xét thuộc tính của principal/tài nguyên/ngữ cảnh. Ví dụ cho sửa đơn khi `ownerId` khớp và trạng thái đơn là `DRAFT`.
-- **ReBAC (Relationship-Based Access Control):** xét quan hệ giữa chủ thể và tài nguyên. Ví dụ người dùng là thành viên của nhóm quản lý tài liệu cụ thể. Có thể biểu diễn bằng dữ liệu quan hệ/đồ thị.
+- **RBAC (Role-Based Access Control):** groups permissions into roles, then assigns roles to principals. For example, `support-agent` has permission to read orders within a managed scope. Should still be combined with tenant and object checks.
+- **ABAC (Attribute-Based Access Control):** evaluates attributes of the principal, resource, and context. For example, allowing order edits when `ownerId` matches and order status is `DRAFT`.
+- **ReBAC (Relationship-Based Access Control):** evaluates relationships between the subject and the resource. For example, a user is a member of the group managing a specific document. Can be represented using relational/graph data.
 
-Nhiều hệ thống kết hợp cả ba. Cách kết hợp phải được mô tả rõ: quyền một role cấp có bị ràng buộc tiếp bởi tenant và trạng thái tài nguyên không? Khi chính sách có luật cho phép và cấm cùng lúc, quy tắc ưu tiên/ghép kết quả là gì? Nếu không có định nghĩa nhất quán, các endpoint dễ cho kết quả khác nhau.
+Many systems combine all three. How they are combined must be clearly specified: are permissions granted by a role further constrained by tenant and resource state? When a policy has both allow and deny rules simultaneously, what is the precedence/combining rule? Without a consistent definition, endpoints can easily produce inconsistent results.
 
-**Ví dụ:** người dùng có role `admin` của `tenant-a`. Không suy ra người đó là admin của mọi tenant. Quyết định cuối phải dùng `(tenant, role, action, resource)` thay vì chỉ kiểm tra `role == admin`.
+**Example:** a user has the `admin` role in `tenant-a`. Do not infer that this user is an admin of every tenant. The final decision must use `(tenant, role, action, resource)` rather than just checking `role == admin`.
 
-## 5. Vị trí thực hiện quyết định: PEP, PDP và nguồn thuộc tính
+## 5. Where Decisions Happen: PEP, PDP, and Attribute Sources
 
-Trong kiến trúc phân quyền, có thể tách các thành phần:
+In an authorization architecture, components can be separated into:
 
-- **Policy Enforcement Point (PEP):** điểm chặn ở API/gateway/service, nơi **bắt buộc thực thi** quyết định; không được bỏ qua một nhánh truy cập dữ liệu.
-- **Policy Decision Point (PDP):** nơi đánh giá luật và trả quyết định `PERMIT`/`DENY` hoặc kết quả tương đương.
-- **Policy Information Point (PIP):** nguồn thuộc tính cần cho quyết định, như dữ liệu tenant, ownership, trạng thái tài khoản, membership hay trạng thái order.
-- **Policy Administration Point (PAP):** nơi quản lý luật, quyền và thay đổi chính sách.
+- **Policy Enforcement Point (PEP):** the interception point at the API/gateway/service where the decision is **enforced**; no data access path may bypass it.
+- **Policy Decision Point (PDP):** the component that evaluates rules and returns `PERMIT`/`DENY` or an equivalent decision.
+- **Policy Information Point (PIP):** the source of attributes needed for the decision, such as tenant data, ownership, account status, membership, or order state.
+- **Policy Administration Point (PAP):** the place where rules, permissions, and policy changes are managed.
 
-Đây là **vai trò logic**, có thể triển khai trong cùng service hoặc qua dịch vụ policy riêng. Việc tách thuật ngữ giúp xác định **ai** bắt buộc kiểm tra, **ai** quyết định và **dữ liệu nào** được tin.
+These are **logical roles**, and can be implemented within the same service or via a separate policy service. Separating the terminology helps identify **who** enforces checks, **who** decides, and **which data** is trusted.
 
 ```mermaid
 sequenceDiagram
@@ -131,32 +131,32 @@ sequenceDiagram
     participant Policy as PDP
     participant Data as PIP / Database
     C->>API: GET /orders/42 + Bearer access token
-    API->>Auth: Xác minh token và dựng principal
-    alt Token không hợp lệ/không đúng audience
+    API->>Auth: Verify token and build principal
+    alt Invalid token / wrong audience
         Auth-->>API: Reject
         API-->>C: 401
-    else Token hợp lệ
-        Auth-->>API: Principal đã xác minh + scopes
-        API->>Data: Tải order 42 (với ranh giới tenant)
-        Data-->>API: Owner, tenant, trạng thái
+    else Valid token
+        Auth-->>API: Verified principal + scopes
+        API->>Data: Load order 42 (with tenant boundary)
+        Data-->>API: Owner, tenant, status
         API->>Policy: Evaluate(principal, read, order, context)
-        Policy-->>API: PERMIT hoặc DENY
-        API-->>C: 200 nếu PERMIT, nếu không thì 403/404
+        Policy-->>API: PERMIT or DENY
+        API-->>C: 200 if PERMIT, otherwise 403/404
     end
 ```
 
-Gateway có thể chặn yêu cầu không có token hoặc scope, nhưng **gateway thường không biết đầy đủ ownership/trạng thái của order cụ thể**. Service sở hữu dữ liệu vẫn cần kiểm tra quyền tại nơi thực thi nghiệp vụ. Không giả định frontend ẩn nút “Xóa” hay gateway cho qua là đã đủ.
+A gateway can block requests lacking a token or scope, but **the gateway typically does not know full ownership or the state of a specific order**. The service owning the data still needs to check permissions where business logic executes. Do not assume that hiding a "Delete" button on the frontend or letting a request pass through the gateway is enough.
 
-## 6. Viết một policy cho thao tác đọc đơn hàng
+## 6. Writing a Policy for Reading an Order
 
-Giả sử yêu cầu nghiệp vụ là:
+Suppose the business requirements are:
 
-- Phải có principal đang hoạt động và token đã được xác minh cho `orders-api` ở lớp bảo mật.
-- Phải có scope `orders:read`.
-- Order phải thuộc đúng tenant được cấp cho principal.
-- Trong tenant đó, principal phải là chủ sở hữu order **hoặc** có permission hỗ trợ `orders:read:any`.
+- There must be an active principal and a token verified for `orders-api` at the security layer.
+- Must have the `orders:read` scope.
+- The order must belong to the exact tenant granted to the principal.
+- Within that tenant, the principal must be the owner of the order **or** have the support permission `orders:read:any`.
 
-Mã Java sau **chỉ minh họa phần policy**. Nó giả định `PrincipalContext` được dựng từ security context đã xác minh và đã chuẩn hóa ở máy chủ; `Order` đến từ cơ sở dữ liệu, không lấy từ body do client tự khai báo.
+The following Java code **illustrates only the policy portion**. It assumes `PrincipalContext` is constructed from a verified and server-normalized security context; `Order` comes from the database, not from a client-declared body.
 
 ```java
 import java.util.Objects;
@@ -196,52 +196,52 @@ final class OrderPolicy {
 }
 ```
 
-Trong ứng dụng thật, lớp xác minh token cần bảo đảm audience, issuer, thời hạn, loại token và trạng thái phù hợp **trước khi** tạo `PrincipalContext`. Nếu role/permission thay đổi thường xuyên, `permissions` phải được lấy hoặc xác nhận từ nguồn policy có độ tươi đáp ứng yêu cầu nghiệp vụ. Kiểm tra token và kiểm tra resource policy là **hai bước bắt buộc phối hợp**.
+In a real application, the token verification layer must ensure audience, issuer, expiration, token type, and status are valid **before** creating `PrincipalContext`. If roles/permissions change frequently, `permissions` must be fetched or confirmed from a policy source with freshness meeting business requirements. Token verification and resource policy checks are **two mandatory steps working together**.
 
-### Điểm gọi policy trong service
+### Policy Invocation Point in the Service
 
 ```text
-order = repository.load(orderId)            # dữ liệu tin cậy từ máy chủ
+order = repository.load(orderId)            # trusted server-side data
 principal = verifiedSecurityContext.currentPrincipal()
 
 if order is missing:
     return 404
 if not OrderPolicy.canRead(principal, order):
-    return 403  # hoặc 404 nếu cần che giấu sự tồn tại
+    return 403  # or 404 if existence needs to be hidden
 return 200 with OrderDto.fromAuthorizedFields(order)
 ```
 
-Cần đặt policy trên **đường xử lý dữ liệu thực tế**, kể cả thao tác qua job, event handler hoặc endpoint khác. Một method chỉ bảo vệ controller web nhưng service có nhiều đường gọi có thể bỏ lọt quyền. Khi tìm order, nên ưu tiên truy vấn có ràng buộc tenant hoặc cơ chế cô lập dữ liệu tương đương; vẫn thực hiện policy cho ownership/permission và xác định rõ hành vi khi không tìm thấy hoặc bị cấm.
+Policies should be placed on the **actual data processing path**, including operations via jobs, event handlers, or other endpoints. Protecting only a web controller method when a service has multiple call paths can leak permissions. When looking up an order, prefer queries constrained by tenant or equivalent data isolation mechanisms; still run the policy for ownership/permissions and clearly define behavior when not found or forbidden.
 
-## 7. Những lỗi phân quyền thường gặp khi đã dùng token
+## 7. Common Authorization Pitfalls When Already Using Tokens
 
-| Tình huống | Sai lầm | Hệ quả | Cách xử lý |
+| Scenario | Mistake | Consequence | Mitigation |
 |---|---|---|---|
-| `GET /orders/42` với token có `orders:read` | Chỉ kiểm tra scope, không kiểm tra owner/tenant. | **BOLA/IDOR**: đọc đơn của người khác. | Kiểm tra quyền trên từng order. |
-| Cùng một JWT được gửi từ client A tới API B | API B chỉ kiểm tra chữ ký, bỏ qua `aud`. | Token bị dùng sai dịch vụ. | Kiểm tra audience và mục đích access token. |
-| Form gửi `{ "role": "admin" }` | API coi role trong body là quyền thực. | Nâng quyền do dữ liệu tự khai báo. | Lấy role từ policy/nguồn đã xác minh. |
-| Admin tenant A gọi `/orders?tenant=tenant-b` | Tin tenant từ query mà không đối chiếu principal. | Truy cập chéo tenant. | Tách ranh giới tenant; kiểm tra cả quyền quản trị theo tenant. |
-| Token hợp lệ chứa role cũ | Người dùng bị thu hồi quyền nhưng JWT còn hạn. | Quyền cũ tiếp tục có tác dụng. | Kiểm tra phiên/policy hiện tại cho thao tác nhạy cảm; TTL/thu hồi phù hợp. |
-| Frontend ẩn nút hoàn tiền | Backend không kiểm tra `refund`. | Gọi API trực tiếp vượt luồng giao diện. | Kiểm tra action tại service/API. |
-| Endpoint `PATCH` chấp nhận mọi field | Chỉ kiểm tra quyền sửa đơn, nhưng client gửi `tenantId`, `ownerId`. | **Mass assignment** thay đổi thuộc tính nhạy cảm. | Dùng DTO allowlist, kiểm tra quyền theo từng thao tác/field. |
-| Quyết định dựa trên dữ liệu cũ | Trạng thái order thay đổi trước khi ghi. | **TOCTOU**: thao tác thực hiện khi điều kiện đã hết đúng. | Kiểm tra lại trong transaction/điều kiện ghi nguyên tử khi cần. |
+| `GET /orders/42` with a token having `orders:read` | Only checking scope, not owner/tenant. | **BOLA/IDOR**: reading someone else's order. | Check permissions on each individual order. |
+| The same JWT sent from client A to API B | API B only verifies the signature, ignoring `aud`. | Token misused on the wrong service. | Verify audience and access token purpose. |
+| Form submits `{ "role": "admin" }` | API treats role in body as actual privilege. | Privilege escalation from self-asserted data. | Obtain role from verified policy/source. |
+| Tenant A admin calls `/orders?tenant=tenant-b` | Trusting tenant from query without comparing against principal. | Cross-tenant access. | Enforce tenant boundaries; check admin permissions per tenant. |
+| Valid token contains stale roles | User's permissions are revoked while JWT is still unexpired. | Old permissions remain effective. | Check current session/policy for sensitive actions; appropriate TTL/revocation. |
+| Frontend hides refund button | Backend does not check `refund`. | Direct API calls bypass the UI flow. | Enforce action checks in service/API. |
+| `PATCH` endpoint accepts all fields | Only checking order edit permission, while client sends `tenantId`, `ownerId`. | **Mass assignment** alters sensitive attributes. | Use allowlisted DTOs, enforce per-action/per-field permissions. |
+| Decision based on stale data | Order state changes before write. | **TOCTOU**: operation executes after conditions are no longer true. | Re-check inside transaction/atomic conditional write when needed. |
 
-### BOLA và kiểm tra cấp đối tượng
+### BOLA and Object-Level Checks
 
-Lỗi BOLA (Broken Object Level Authorization) xảy ra khi API **nhận ID hợp lệ** rồi truy xuất đối tượng mà không kiểm tra người gọi có quyền đối với **chính đối tượng đó**. ID có ngẫu nhiên hoặc khó đoán cũng không thay cho kiểm tra quyền; attacker có thể thu thập ID qua liên kết, log, thông báo hoặc nguồn khác. Đổi `/orders/42` thành `/orders/43` là ví dụ đơn giản để kiểm thử sự cô lập.
+BOLA (Broken Object Level Authorization) occurs when an API **accepts a valid ID** and retrieves the object without checking whether the caller has permission for **that specific object**. Even random or hard-to-guess IDs do not replace authorization checks; attackers can collect IDs via links, logs, notifications, or other sources. Changing `/orders/42` to `/orders/43` is a simple example for testing isolation.
 
-Ngoài kiểm tra `read`, các thao tác `update`, `delete`, `approve`, `refund`, `export` cũng cần **action policy riêng**. Có quyền xem không kéo theo quyền sửa; có quyền sửa địa chỉ giao hàng không kéo theo quyền thay đổi số tiền hoặc tenant.
+Beyond `read` checks, operations such as `update`, `delete`, `approve`, `refund`, and `export` also require **separate action policies**. Having view permission does not imply edit permission; having permission to edit a shipping address does not imply permission to change amounts or tenants.
 
-## 8. Phân quyền theo ngữ cảnh, trạng thái và thời điểm
+## 8. Context-, State-, and Time-Based Authorization
 
-Một hệ thống có nhiều lớp điều kiện. Ví dụ người dùng chỉ được **hủy đơn** khi:
+A system often has multiple layers of conditions. For example, a user may only **cancel an order** when:
 
-1. Token là access token hợp lệ dành cho `orders-api` và scope cho phép yêu cầu hủy.
-2. Principal có quyền thao tác với đơn này theo ownership và tenant.
-3. Order đang ở trạng thái `PENDING`; order đã vận chuyển thì không thể hủy theo cùng chính sách.
-4. Các điều kiện nghiệp vụ bổ sung, nếu có, được kiểm tra tại lúc ghi.
+1. The token is a valid access token for `orders-api` and its scope permits cancellation requests.
+2. The principal is authorized to act on this order by ownership and tenant.
+3. The order is in `PENDING` status; shipped orders cannot be cancelled under the same policy.
+4. Additional business conditions, if any, are checked at write time.
 
-Khi cần đảm bảo trạng thái không đổi giữa kiểm tra và cập nhật, có thể đưa điều kiện vào lệnh cập nhật nguyên tử hoặc dùng cơ chế transaction/locking phù hợp. Ví dụ minh họa về ý tưởng:
+When it is necessary to ensure state has not changed between check and update, conditions can be placed in an atomic update statement or handled with appropriate transaction/locking mechanisms. Conceptual example:
 
 ```sql
 UPDATE orders
@@ -250,80 +250,80 @@ WHERE id = :orderId
   AND tenant_id = :verifiedTenantId
   AND owner_id = :verifiedSubjectId
   AND status = 'PENDING';
--- Chỉ coi là thành công nếu số dòng được cập nhật bằng 1.
+-- Treat as successful only if the number of updated rows equals 1.
 ```
 
-Nếu chính sách cho nhân viên hỗ trợ hủy hộ người dùng, phải xây dựng **nhánh điều kiện được phép rõ ràng** cho permission ấy; không loại bỏ toàn bộ kiểm tra tenant/ownership chỉ vì caller có role rộng. Các giá trị `verifiedTenantId` và `verifiedSubjectId` phải được lấy từ security context đã xác minh, không trực tiếp từ request.
+If policy allows support agents to cancel on behalf of a user, an **explicitly allowed conditional branch** must be built for that permission; do not remove all tenant/ownership checks just because the caller has a broad role. `verifiedTenantId` and `verifiedSubjectId` must come from the verified security context, not directly from the request.
 
-### Khi quyền thay đổi trong lúc token còn hạn
+### When Permissions Change While a Token Is Still Valid
 
-JWT ký hợp lệ mang role hoặc permission có thể tiếp tục biểu diễn trạng thái **tại thời điểm cấp token**. Sau khi thu hồi role, khóa tài khoản hay thay đổi membership, API chỉ dựa vào claim cũ có thể cho phép thao tác thêm một khoảng thời gian. Giải pháp tùy mức độ nhạy cảm:
+A validly signed JWT carrying roles or permissions may continue to represent the state **at token issuance time**. After revoking a role, locking an account, or changing membership, an API relying solely on stale claims may allow operations for a period of time. Solutions depend on sensitivity:
 
-- Access token có TTL ngắn, scope và audience hẹp.
-- Token introspection hoặc kiểm tra phiên/chính sách hiện tại khi cần hiệu lực thu hồi nhanh.
-- Quy tắc cache rõ thời gian sống và cơ chế vô hiệu hóa khi permission/membership thay đổi.
-- Kiểm tra lại các điều kiện đối tượng ngay tại service hoặc transaction, nhất là tác vụ tài chính và thay đổi quyền.
+- Short-lived access tokens with narrow scopes and audiences.
+- Token introspection or checking current session/policy when rapid revocation effect is needed.
+- Cache rules with explicit TTL and invalidation mechanisms when permissions/memberships change.
+- Re-checking object conditions directly in the service or transaction, especially for financial operations and permission changes.
 
-Không phải mọi request đều cần gọi cơ sở dữ liệu chỉ để đọc quyền; quyết định kiến trúc là **đánh đổi độ trễ với độ tươi của quyền**, theo mức độ rủi ro và yêu cầu thu hồi của từng thao tác.
+Not every request needs to query the database just to read permissions; the architectural decision is a **trade-off between latency and permission freshness**, based on risk level and revocation requirements for each operation.
 
-## 9. Kết quả quyết định và cách phản hồi an toàn
+## 9. Decision Outcomes and Safe Responses
 
-| Tình huống | Cách phản hồi thường dùng | Ý nghĩa |
+| Scenario | Common Response | Meaning |
 |---|---|---|
-| Thiếu access token hoặc token không hợp lệ/hết hạn/sai audience | **401 Unauthorized** | Yêu cầu thiếu thông tin xác thực có thể chấp nhận; với bearer có thể dùng `WWW-Authenticate` phù hợp. |
-| Token hợp lệ nhưng scope/permission không đủ | **403 Forbidden** | Principal chưa được phép thực hiện action. |
-| Token hợp lệ nhưng order thuộc người khác | **403** hoặc **404** theo chính sách | Không cho truy cập; dùng 404 khi cần hạn chế tiết lộ sự tồn tại của đối tượng. |
-| Tài nguyên thực sự không tồn tại | **404 Not Found** | Không có tài nguyên tương ứng. |
+| Missing access token or invalid/expired/wrong-audience token | **401 Unauthorized** | Request lacks acceptable authentication credentials; for bearer tokens, an appropriate `WWW-Authenticate` header may be used. |
+| Valid token but insufficient scope/permission | **403 Forbidden** | Principal is not permitted to perform the action. |
+| Valid token but order belongs to someone else | **403** or **404** per policy | Access denied; use 404 when needing to limit disclosure of object existence. |
+| Resource genuinely does not exist | **404 Not Found** | No corresponding resource exists. |
 
-Không đưa token nguyên văn, refresh token, secret hoặc dữ liệu nhạy cảm của resource vào log hay lỗi trả về. Audit nên ghi **ai được xác định**, **action**, **resource ID/tenant đã được phép ghi log**, quyết định và lý do ở mức an toàn. Không tin giá trị principal/client lấy trực tiếp từ body khi làm audit về quyền; việc đó khiến điều tra sự cố sai lệch.
+Do not include raw tokens, refresh tokens, secrets, or sensitive resource data in logs or error responses. Audits should record **who was identified**, **action**, **log-safe resource ID/tenant**, decision, and reason at a safe detail level. Do not trust principal/client values taken directly from the request body when auditing permissions; doing so misleads incident investigations.
 
-Một số hệ thống trả `404` cho cả resource không tồn tại và resource không được phép để hạn chế dò tìm. Cách trả HTTP không thay đổi yêu cầu cốt lõi: **không được lộ tài nguyên khi chính sách từ chối**.
+Some systems return `404` for both nonexistent resources and unauthorized resources to limit enumeration. The HTTP status choice does not change the core requirement: **do not leak the resource when policy denies access**.
 
-## 10. Ma trận kiểm thử quyết định phân quyền
+## 10. Authorization Decision Test Matrix
 
-Giả sử `order-42` thuộc `tenant-a` và do `user-123` sở hữu; mặc định các token trong bảng đều được xác minh đúng trừ khi có ghi khác:
+Assume `order-42` belongs to `tenant-a` and is owned by `user-123`; by default all tokens in the table are properly verified unless noted otherwise:
 
-| Principal và yêu cầu | Kỳ vọng | Lý do |
+| Principal and Request | Expected | Reason |
 |---|---|---|
-| `user-123`, tenant A, scope `orders:read`, đọc order-42 | **PERMIT** | Đúng scope, tenant, owner. |
-| `user-456`, tenant A, scope `orders:read`, đọc order-42 | **DENY** | Cùng tenant nhưng không phải owner, không có permission hỗ trợ. |
-| `user-789`, tenant B, scope `orders:read`, đọc order-42 | **DENY** | Khác tenant. |
-| Support tenant A có `orders:read:any` và scope `orders:read` | **PERMIT** | Được cấp quyền hỗ trợ trong đúng tenant. |
-| Support tenant B có `orders:read:any` và scope `orders:read` | **DENY** | Permission không vượt ranh giới tenant. |
-| `user-123` nhưng token chỉ có scope `orders:write` | **DENY** | Không có scope đọc theo hợp đồng API minh họa. |
-| `user-123` với token hết hạn hoặc `aud=billing-api` | **DENY** | Chưa qua lớp kiểm tra token; không hình thành principal được chấp nhận cho API này. |
-| `user-123` với `orders:read` yêu cầu xóa order-42 | **DENY** | Quyền đọc không cấp quyền xóa. |
-| User bị khóa sau khi nhận token, thao tác nhạy cảm | **DENY theo chính sách thu hồi/kiểm tra trạng thái** | Không chấp nhận quyền bị thu hồi chỉ vì claim cũ còn tồn tại. |
+| `user-123`, tenant A, scope `orders:read`, read order-42 | **PERMIT** | Matching scope, tenant, and owner. |
+| `user-456`, tenant A, scope `orders:read`, read order-42 | **DENY** | Same tenant, but not owner and lacks support permission. |
+| `user-789`, tenant B, scope `orders:read`, read order-42 | **DENY** | Different tenant. |
+| Tenant A support with `orders:read:any` and scope `orders:read` | **PERMIT** | Granted support permission within the right tenant. |
+| Tenant B support with `orders:read:any` and scope `orders:read` | **DENY** | Permission does not cross tenant boundaries. |
+| `user-123` with token having only scope `orders:write` | **DENY** | Lacks read scope under the illustrative API contract. |
+| `user-123` with expired token or `aud=billing-api` | **DENY** | Fails token validation layer; does not form an accepted principal for this API. |
+| `user-123` with `orders:read` requesting to delete order-42 | **DENY** | Read permission does not grant delete permission. |
+| User locked after receiving token, sensitive operation | **DENY per revocation/status-check policy** | Do not accept revoked permissions just because old claims still exist. |
 
-Khi viết test, cần thử cả **đúng đối tượng** và **sai đối tượng**, thay đổi ID, tenant, scope, trạng thái order, chủ sở hữu và quyền trong khi token còn hiệu lực. Nếu hệ thống hỗ trợ nhiều đường gọi cùng một service, kiểm tra rằng chính sách được thực thi tại tất cả các đường gọi ấy. Thử nghiệm `PERMIT` quan trọng để tránh chặn sai chức năng hợp lệ, nhưng tình huống `DENY` mới phát hiện nhiều lỗi vượt quyền.
+When writing tests, test both **the right object** and **the wrong object**, varying ID, tenant, scope, order state, owner, and permissions while the token remains valid. If the system supports multiple paths calling the same service, verify that policy is enforced across all of those paths. Testing `PERMIT` is important to avoid wrongly blocking legitimate functionality, but `DENY` scenarios catch far more privilege escalation bugs.
 
-## 11. Tình huống tự luyện
+## 11. Practice Scenarios
 
-**Tình huống A — Có JWT và role `admin`:** API nhận JWT đúng chữ ký, có `role=admin`, nhưng `aud` dành cho dịch vụ khác. Có cho phép cập nhật quyền người dùng không?
+**Scenario A — Has JWT and `admin` role:** An API receives a validly signed JWT with `role=admin`, but `aud` is for a different service. Should updating user permissions be allowed?
 
-**Trả lời:** Không. JWT không được phát hành cho API hiện tại; sau khi token phù hợp, API vẫn phải xét permission cụ thể, tenant và đối tượng người dùng bị thay đổi.
+**Answer:** No. The JWT was not issued for the current API; even once an appropriate token is used, the API must still check specific permissions, tenant, and the target user object being modified.
 
-**Tình huống B — Đọc được nhưng không được sửa:** Token có `orders:read`, chủ thể sở hữu order. Gọi `PATCH /orders/42` có hợp lệ không?
+**Scenario B — Can read but not edit:** Token has `orders:read`, subject owns the order. Is calling `PATCH /orders/42` valid?
 
-**Trả lời:** Không nếu chính sách sửa yêu cầu scope/permission khác. Quyền trên một action không suy ra quyền trên action khác.
+**Answer:** No if the edit policy requires a different scope/permission. Permission on one action does not imply permission on another action.
 
-**Tình huống C — Admin theo tenant:** Tài khoản có role `tenant-admin` của tenant A. Request gửi query `tenant=tenant-b`. Có cho phép xem báo cáo tenant B không?
+**Scenario C — Per-tenant admin:** An account has role `tenant-admin` for tenant A. Request sends query `tenant=tenant-b`. Is viewing tenant B reports allowed?
 
-**Trả lời:** Không, trừ khi có một chính sách ủy quyền xuyên tenant được cấp riêng và xác minh đầy đủ. Tenant trong query chỉ là dữ liệu yêu cầu, không phải quyền.
+**Answer:** No, unless a separate cross-tenant authorization policy has been explicitly granted and fully verified. The tenant in the query is merely request data, not an entitlement.
 
-**Tình huống D — Thu hồi permission:** Một nhân viên vừa mất quyền `payments:refund` nhưng JWT còn hạn 20 phút. API chỉ đọc role trong JWT có thể vẫn cho phép không?
+**Scenario D — Permission revocation:** An employee just lost `payments:refund` permission, but their JWT has 20 minutes left before expiration. Could an API that only reads roles from the JWT still allow it?
 
-**Trả lời:** Có thể. Đó là rủi ro quyền bị cũ; tác vụ nhạy cảm cần cơ chế cập nhật/thu hồi quyền kịp thời theo chính sách.
+**Answer:** Possibly. That is the stale-permission risk; sensitive operations need timely permission update/revocation mechanisms per policy.
 
-**Tình huống E — Token opaque:** Introspection trả `active: true`, có scope `orders:read` và audience đúng. Người gọi muốn xem order của người khác. API phải làm gì?
+**Scenario E — Opaque token:** Introspection returns `active: true`, with `orders:read` scope and the right audience. The caller wants to view someone else's order. What must the API do?
 
-**Trả lời:** Tiếp tục kiểm tra owner, tenant và quyền hỗ trợ trên **order cụ thể**. `active: true` mới xác nhận một phần trạng thái token, không phải quyết định truy cập bản ghi.
+**Answer:** Proceed to check owner, tenant, and support permissions on the **specific order**. `active: true` only confirms part of the token's state, not the record-level access decision.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Xác minh token tạo nền tảng tin cậy cho principal; authorization quyết định principal được làm gì trên từng tài nguyên.** Để cho phép một thao tác, hệ thống cần token đúng issuer/audience/mục đích và còn hiệu lực, scope/quyền phù hợp, chính sách trên tài nguyên và tenant, cùng trạng thái nghiệp vụ cho phép. Cách tổ chức role, permission, ABAC hoặc quan hệ có thể khác nhau, nhưng quyết định phải được **thực thi phía máy chủ**, trên dữ liệu đáng tin cậy, với nguyên tắc mặc định từ chối.
+**Token verification builds the trust foundation for the principal; authorization decides what the principal can do on each resource.** To permit an operation, the system needs a token with the right issuer/audience/purpose that is still valid, matching scope/entitlements, resource- and tenant-level policies, and an allowed business state. How roles, permissions, ABAC, or relationships are structured may vary, but decisions must be **enforced server-side**, on trusted data, with a default-deny principle.
 
-### Tài liệu tham khảo
+### References
 
 - [RFC 6749 — The OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749)
 - [RFC 6750 — OAuth 2.0 Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750)

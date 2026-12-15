@@ -1,118 +1,118 @@
-# Crypto policy của JDK
+# JDK Crypto Policy
 
-Trong chương **Algorithm và provider** của module SECURITY_KEY_MANAGEMENT_FUNDAMENTALS, bài học này giải thích crypto policy của Java Development Kit (JDK) và cách chính sách đó giới hạn hoặc từ chối các thao tác mật mã. Crypto policy ảnh hưởng tới khả năng dùng thuật toán, độ dài khóa và việc chấp nhận chứng thư trong một số ngữ cảnh. Hiểu đúng các lớp policy giúp vận hành Java nhất quán, tránh nới lỏng bảo mật chỉ để làm ứng dụng chạy được và phân biệt giới hạn của JCE với các quy tắc riêng của TLS, PKI hoặc provider.
+In the **Algorithm and Provider** chapter of the SECURITY_KEY_MANAGEMENT_FUNDAMENTALS module, this lesson explains the Java Development Kit (JDK) crypto policy and how it restricts or rejects cryptographic operations. Crypto policy affects permitted algorithms, key lengths, and certificate acceptance in specific contexts. Understanding the distinct policy layers helps operate Java consistently, avoids weakening security merely to keep an application running, and separates JCE limits from rules specific to TLS, PKI, or providers.
 
-## 1. Crypto policy của JDK là gì?
+## 1. What Is JDK Crypto Policy?
 
-**Crypto policy** là tập hợp các quy tắc bảo mật mà runtime Java áp dụng cho những dịch vụ mật mã. Các quy tắc có thể giới hạn độ dài khóa, vô hiệu hóa thuật toán hoặc tham số yếu, kiểm soát giao thức TLS và ảnh hưởng đến việc xác minh certificate chain.
+**Crypto policy** is the set of security rules enforced by the Java runtime over cryptographic services. Rules can cap key lengths, disable weak algorithms or parameters, restrict TLS protocols, and govern certificate chain verification.
 
-Trong Java, policy được thể hiện qua các security properties, cấu hình của provider, giới hạn của runtime và chính sách của thiết bị mật mã bên dưới. Một số thuộc tính áp dụng cho toàn bộ dịch vụ JCE; một số chỉ áp dụng cho TLS, certificate path hoặc xác minh chữ ký JAR.
+In Java, policy is expressed through security properties, provider configurations, runtime limits, and underlying cryptographic hardware policies. Some properties apply broadly to JCE services; others govern only TLS, certificate paths, or JAR signature verification.
 
-Crypto policy giúp tổ chức thực thi một baseline mật mã thống nhất. Ví dụ, tổ chức có thể không cho phép DES, RC4 hoặc khóa RSA quá ngắn; giới hạn TLS ở các phiên bản và cipher suite được chấp thuận; hoặc từ chối chứng thư có chữ ký dùng hash đã lỗi thời.
+Crypto policy helps organizations enforce a uniform cryptographic baseline. For example, an organization can disallow DES, RC4, or overly short RSA keys; restrict TLS to approved versions and cipher suites; or reject certificates signed with obsolete hashes.
 
-Crypto policy không phải một thuật toán và cũng không thay thế chính sách quản lý khóa. Nó không tự tạo khóa, lưu private key, phân quyền người dùng, rotate khóa hay xóa dữ liệu. Những nhiệm vụ đó vẫn cần được thực hiện bởi ứng dụng, KeyStore, KMS, HSM và quy trình quản trị tương ứng.
+Crypto policy is not an algorithm and does not replace key management policy. It does not generate keys, store private keys, manage user permissions, rotate keys, or destroy data. Those responsibilities remain handled by applications, KeyStores, KMS, HSMs, and governance processes.
 
-## 2. Các lớp policy cần phân biệt
+## 2. Distinguishing Policy Layers
 
-Trong JDK có nhiều cơ chế policy cùng ảnh hưởng tới mật mã nhưng kiểm soát các phạm vi khác nhau.
+Multiple policy mechanisms in the JDK affect cryptography while governing different scopes.
 
-| Lớp policy | Phạm vi | Ví dụ thuộc tính/cơ chế |
+| Policy layer | Scope | Example property/mechanism |
 |---|---|---|
-| JCE jurisdiction policy | Giới hạn độ dài khóa tối đa được phép cho các phép toán JCE | crypto.policy |
-| TLS algorithm constraints | Thuật toán, giao thức, cipher suite và kích thước khóa được phép trong TLS | jdk.tls.disabledAlgorithms |
-| Certificate path constraints | Thuật toán và thuộc tính chứng thư không được chấp nhận khi xác minh đường dẫn PKI | jdk.certpath.disabledAlgorithms |
-| JAR signature constraints | Thuật toán chữ ký bị hạn chế khi xác minh JAR đã ký | jdk.jar.disabledAlgorithms |
-| Provider policy | Thuật toán, key size, mode hoặc operation mà provider hỗ trợ | Cấu hình và giới hạn của từng provider |
-| HSM/KMS policy | Quyền sử dụng khóa, thuật toán, operation và giới hạn của thiết bị/dịch vụ | Key policy, mechanism policy, role và security domain |
+| JCE jurisdiction policy | Maximum key length limits permitted for JCE operations | crypto.policy |
+| TLS algorithm constraints | Algorithms, protocols, cipher suites, and key sizes allowed in TLS | jdk.tls.disabledAlgorithms |
+| Certificate path constraints | Disallowed certificate algorithms and attributes during PKI path validation | jdk.certpath.disabledAlgorithms |
+| JAR signature constraints | Signature algorithms restricted when verifying signed JARs | jdk.jar.disabledAlgorithms |
+| Provider policy | Algorithms, key sizes, modes, or operations supported by a provider | Per-provider configuration and limits |
+| HSM/KMS policy | Key usage rights, algorithms, operations, and device/service boundaries | Key policies, mechanism policies, roles, and security domains |
 
-Các lớp này có thể cùng áp dụng cho một thao tác. Ví dụ, ứng dụng có thể tạo được AES key theo giới hạn JCE nhưng provider HSM không hỗ trợ key size đó; hoặc TLS engine có thể từ chối cipher suite vì jdk.tls.disabledAlgorithms dù JCE vẫn cho phép dùng thuật toán tương ứng trong một phép toán khác.
+These layers can apply simultaneously to a single operation. For example, an application might generate an AES key allowed by JCE limits while the HSM provider rejects that key size; or the TLS engine may reject a cipher suite via jdk.tls.disabledAlgorithms even though JCE allows that algorithm in standalone operations.
 
-Vì vậy, khi một thao tác bị từ chối, cần xác định policy nào đã chặn nó thay vì chỉ thay đổi một thuộc tính chung.
+Therefore, when an operation is rejected, pinpoint which layer blocked it rather than blindly altering a global property.
 
-## 3. crypto.policy và giới hạn độ dài khóa JCE
+## 3. crypto.policy and JCE Key Length Limits
 
-Security property **crypto.policy** điều khiển chính sách giới hạn mật mã của JCE. Các giá trị thường gặp là:
+The **crypto.policy** security property governs JCE jurisdiction policy limits. Common values are:
 
-- **limited:** áp dụng các giới hạn độ dài khóa theo jurisdiction policy.
-- **unlimited:** không áp dụng giới hạn độ dài khóa của jurisdiction policy đối với các thuật toán được policy này quản lý.
+- **limited:** applies jurisdiction policy key length restrictions.
+- **unlimited:** removes jurisdiction policy key length limits for algorithms governed by this policy.
 
-Ở các JDK hiện đại, unlimited thường là mặc định. Từ JDK 9, unlimited strength jurisdiction policy được bật mặc định. Với JDK 8, hành vi phụ thuộc bản cập nhật và nhà phân phối; Oracle JDK 8u161 trở lên bật unlimited mặc định, trong khi các bản cũ hơn có thể cần policy files hoặc cấu hình riêng. Luôn kiểm tra tài liệu của đúng vendor/build đang triển khai.
+In modern JDKs, unlimited is typically the default. Since JDK 9, unlimited strength jurisdiction policy is enabled by default. On JDK 8, behavior depends on update release and vendor; Oracle JDK 8u161 and later default to unlimited, whereas older builds may require policy files or explicit configuration. Always verify documentation for your exact vendor/build.
 
-Unlimited chỉ loại bỏ giới hạn độ dài khóa của lớp jurisdiction policy. Nó không tự động cho phép mọi thuật toán, mode hoặc protocol. DES, RC4, thuật toán chữ ký yếu hoặc TLS protocol bị vô hiệu hóa vẫn có thể bị từ chối bởi các policy khác.
+Unlimited removes only the jurisdiction policy's key length cap. It does not automatically permit all algorithms, modes, or protocols. DES, RC4, weak signature algorithms, or disabled TLS protocols may still be blocked by other policies.
 
-Ví dụ, một ứng dụng có thể dùng AES-256 khi runtime cho phép độ dài khóa đó. Tuy nhiên, phép toán vẫn có thể thất bại nếu provider không hỗ trợ AES-256, HSM policy không cho phép hoặc transformation không được provider triển khai.
+For instance, an application may use AES-256 when the runtime allows that key size. However, the operation can still fail if the provider lacks AES-256 support, HSM policy forbids it, or the transformation is unimplemented by the provider.
 
-## 4. Limited và unlimited có ý nghĩa gì?
+## 4. What Do Limited and Unlimited Mean?
 
-Trong môi trường legacy, ứng dụng có thể gặp lỗi khi dùng khóa dài hơn giới hạn JCE của runtime. Khi đó cần xác định:
+In legacy environments, applications may hit errors when using keys longer than runtime JCE caps. When that occurs, identify:
 
-1. JDK vendor và phiên bản cập nhật đang chạy.
-2. Giá trị crypto.policy đang được áp dụng.
-3. Thuật toán và độ dài khóa thực tế.
-4. Provider thực hiện phép toán.
-5. Có giới hạn bổ sung từ HSM/KMS hoặc policy doanh nghiệp hay không.
+1. Running JDK vendor and update version.
+2. Active crypto.policy value.
+3. Actual algorithm and key length.
+4. Provider executing the operation.
+5. Additional limits from HSM/KMS or enterprise policies.
 
-Không nên mặc định đổi sang unlimited để sửa mọi lỗi mật mã. Với JDK hiện đại, unlimited thường đã là mặc định; nếu vẫn lỗi, nguyên nhân có thể nằm ở provider, thuật toán, key format hoặc security property khác.
+Do not blindly switch to unlimited to fix every cryptographic error. On modern JDKs, unlimited is usually already the default; if errors persist, the cause likely lies in the provider, algorithm, key format, or another security property.
 
-| Thuộc tính | Limited | Unlimited |
+| Aspect | Limited | Unlimited |
 |---|---|---|
-| Giới hạn độ dài khóa JCE | Có thể giới hạn theo policy được cài | Không áp dụng giới hạn jurisdiction tương ứng |
-| Cho phép thuật toán đã bị vô hiệu hóa | Không | Không |
-| Bỏ qua TLS disabled algorithms | Không | Không |
-| Bỏ qua giới hạn provider/HSM | Không | Không |
-| Tự chứng minh tuân thủ FIPS | Không | Không |
+| JCE key length limit | May restrict per installed policy | Removes corresponding jurisdiction limits |
+| Permits disabled algorithms | No | No |
+| Bypasses TLS disabled algorithms | No | No |
+| Bypasses provider/HSM limits | No | No |
+| Proves FIPS compliance | No | No |
 
-Unlimited không có nghĩa là nên chọn khóa dài nhất cho mọi trường hợp. Kích thước khóa cần phù hợp với thuật toán, chuẩn áp dụng, hiệu năng, khả năng tương thích và thời gian bảo vệ dữ liệu.
+Unlimited does not imply choosing the largest key size for every scenario. Key sizes must match the algorithm, applicable standards, performance, compatibility, and data protection duration.
 
-## 5. Cấu hình crypto.policy
+## 5. Configuring crypto.policy
 
-Crypto policy là security property của runtime. Cấu hình chuẩn nằm trong tệp security properties của JDK. Đường dẫn thường gặp:
+Crypto policy is a runtime security property. Standard configuration lives in the JDK security properties file. Typical paths:
 
-| Phiên bản Java | Vị trí thường gặp |
+| Java version | Typical path |
 |---|---|
-| JDK 9 trở lên | JAVA_HOME/conf/security/java.security |
-| JDK 8 cài dưới dạng JDK | JAVA_HOME/jre/lib/security/java.security |
-| JRE 8 độc lập | JAVA_HOME/lib/security/java.security |
+| JDK 9 and later | JAVA_HOME/conf/security/java.security |
+| JDK 8 installed as a JDK | JAVA_HOME/jre/lib/security/java.security |
+| Standalone JRE 8 | JAVA_HOME/lib/security/java.security |
 
-Trong runtime hỗ trợ thuộc tính này, cấu hình có thể có dạng:
+On runtimes supporting this property, configuration can look like:
 
 ~~~properties
 crypto.policy=unlimited
 ~~~
 
-Trên JDK hiện đại, giá trị này thường đã là mặc định. Chỉ thay đổi khi có yêu cầu rõ ràng và đã xác nhận hành vi của đúng JDK vendor.
+On modern JDKs, this value is typically already the default. Change it only with clear justification after verifying behavior on your exact JDK vendor.
 
-Có thể nạp thêm security properties từ một tệp cấu hình bằng tùy chọn JVM:
+You can load additional security properties from a config file via a JVM option:
 
 ~~~bash
 java -Djava.security.properties=/etc/myapp/crypto-overrides.security -jar app.jar
 ~~~
 
-Tệp bổ sung có thể chứa các thuộc tính cần override. Cách nạp một tệp bằng một dấu bằng thường bổ sung/ghi đè thuộc tính từ security configuration chính. Cú pháp hai dấu bằng có ngữ nghĩa thay thế toàn bộ security properties mặc định và có thể làm mất nhiều cấu hình bảo mật quan trọng; không dùng nếu chưa chủ động xây dựng đầy đủ baseline thay thế.
+The supplemental file can hold properties to override. Loading a file with a single equals sign generally supplements/overrides properties from the main security configuration. Double-equals syntax replaces the entire default security properties baseline and can wipe out critical security settings; never use it unless actively maintaining a complete replacement baseline.
 
-Không nên sửa trực tiếp tệp trong JDK đang được chia sẻ giữa nhiều ứng dụng mà không có quản lý cấu hình. Với môi trường production, ưu tiên cấu hình có phiên bản, được kiểm thử và phân phối nhất quán qua image hoặc hệ thống quản lý cấu hình.
+Avoid editing a shared JDK file directly across multiple applications without configuration management. In production, prefer versioned, tested configurations distributed uniformly via images or configuration management systems.
 
-## 6. Security property và system property
+## 6. Security Properties vs. System Properties
 
-Java có hai loại thuộc tính dễ bị nhầm:
+Java has two easily confused property types:
 
-- **Security property:** được quản lý qua lớp java.security.Security và tệp java.security.
-- **System property:** được truyền qua JVM argument -D hoặc API System.
+- **Security property:** managed through java.security.Security and the java.security file.
+- **System property:** passed via JVM `-D` arguments or the System API.
 
-Ví dụ:
+Examples:
 
-| Thuộc tính | Loại | Cách đọc |
+| Property | Type | How to read |
 |---|---|---|
 | crypto.policy | Security property | Security.getProperty("crypto.policy") |
 | jdk.tls.disabledAlgorithms | Security property | Security.getProperty("jdk.tls.disabledAlgorithms") |
 | jdk.certpath.disabledAlgorithms | Security property | Security.getProperty("jdk.certpath.disabledAlgorithms") |
 | java.security.properties | System property | System.getProperty("java.security.properties") |
 
-Đặt một system property cùng tên không đồng nghĩa đã thay đổi security property. Cần dùng đúng cơ chế cấu hình. Ngoài ra, một số thành phần có thể đọc và cache policy khi khởi tạo; thay đổi security property giữa lúc ứng dụng đang chạy có thể không cập nhật các engine đã tạo. Nên cấu hình policy trước khi khởi động và trước khi khởi tạo dịch vụ mật mã.
+Setting a system property with the same name does not modify a security property. Use the proper configuration mechanism. Moreover, some components read and cache policy upon initialization; modifying a security property mid-execution may not update already-created engines. Configure policies prior to startup and before initializing cryptographic services.
 
-## 7. Kiểm tra crypto policy từ Java
+## 7. Inspecting Crypto Policy from Java
 
-Ứng dụng có thể đọc security properties và hỏi giới hạn độ dài khóa JCE bằng API.
+Applications can read security properties and query JCE key length limits via APIs.
 
 ~~~java
 import java.security.Security;
@@ -142,170 +142,170 @@ public final class CryptoPolicyInfo {
 }
 ~~~
 
-Giá trị Integer.MAX_VALUE từ getMaxAllowedKeyLength thường biểu thị không có giới hạn tối đa từ jurisdiction policy cho transformation được hỏi. Nó không chứng minh provider hoặc thiết bị thực tế hỗ trợ mọi key size.
+A return value of Integer.MAX_VALUE from getMaxAllowedKeyLength normally indicates no maximum limit from jurisdiction policy for the queried transformation. It does not prove a concrete provider or device supports every key size.
 
-Kiểm tra runtime là bước chẩn đoán hữu ích, nhưng cần thực hiện trong đúng tiến trình, container và JDK đang gặp lỗi. Chạy một đoạn mã trên máy quản trị với JDK khác không chứng minh ứng dụng production có cùng policy.
+Runtime inspection is a helpful diagnostic step, provided it runs inside the exact process, container, and JDK encountering errors. Running a snippet on an admin laptop with a different JDK does not prove production shares the same policy.
 
 ## 8. jdk.tls.disabledAlgorithms
 
-Security property **jdk.tls.disabledAlgorithms** quy định thuật toán, giao thức hoặc điều kiện khóa không được phép dùng trong TLS. Nó có thể chặn protocol cũ, cipher suite yếu, thuật toán trao đổi khóa không phù hợp hoặc certificate key có kích thước dưới ngưỡng.
+The **jdk.tls.disabledAlgorithms** security property governs algorithms, protocols, or key constraints prohibited in TLS. It can block obsolete protocols, weak cipher suites, unsuitable key exchange algorithms, or certificate keys below minimum thresholds.
 
-Các nhóm thường gặp trong policy TLS:
+Common groups in TLS policies:
 
-- Phiên bản giao thức đã lỗi thời.
-- Cipher suite hoặc thuật toán mã hóa yếu.
-- Hash hoặc chữ ký không còn đáp ứng baseline.
-- Thuật toán trao đổi khóa yếu.
-- Kích thước khóa RSA, DSA hoặc EC thấp hơn ngưỡng policy.
-- Các điều kiện thời gian hoặc ngữ cảnh được JDK hỗ trợ trong cú pháp constraint.
+- Obsolete protocol versions.
+- Weak cipher suites or encryption algorithms.
+- Hashes or signatures no longer meeting baselines.
+- Weak key exchange algorithms.
+- RSA, DSA, or EC key sizes below policy thresholds.
+- Time or context constraints supported by the JDK's constraint syntax.
 
-Giá trị mặc định thay đổi theo phiên bản JDK và bản cập nhật bảo mật. Không nên sao chép một danh sách từ tài liệu cũ hoặc ghi đè toàn bộ giá trị mặc định bằng một danh sách ngắn. Làm vậy có thể vô tình bật lại protocol/algorithm yếu mà vendor đã vô hiệu hóa.
+Defaults change across JDK versions and security patches. Never copy a list from outdated docs or overwrite the entire default value with a short custom list. Doing so can accidentally re-enable weak protocols/algorithms disabled by the vendor.
 
-Khi cần thay đổi, hãy lấy giá trị baseline từ đúng JDK, đánh giá từng constraint, thử nghiệm với client/server thực tế và ghi nhận ngoại lệ có thời hạn. Nếu một TLS handshake thất bại, kiểm tra negotiated protocol, cipher suite, certificate chain, key size và log của JSSE trước khi sửa policy.
+When changes are needed, extract the baseline from your exact JDK, evaluate individual constraints, test with real clients/servers, and document time-bound exceptions. When a TLS handshake fails, inspect negotiated protocol, cipher suite, certificate chain, key sizes, and JSSE logs before altering policy.
 
 ## 9. jdk.certpath.disabledAlgorithms
 
-Security property **jdk.certpath.disabledAlgorithms** áp dụng cho quá trình xác minh đường dẫn chứng thư. Nó có thể từ chối chứng thư hoặc CA chain sử dụng thuật toán chữ ký, public key hoặc key size không còn được chấp nhận.
+The **jdk.certpath.disabledAlgorithms** security property applies to certificate path validation. It can reject certificates or CA chains using unacceptable signature algorithms, public keys, or key sizes.
 
-Ví dụ, một chứng thư có thể:
+For instance, a certificate might:
 
-- Được CA ký bằng SHA-1 trong khi policy hiện tại không còn chấp nhận SHA-1 cho certificate path.
-- Dùng RSA key ngắn hơn ngưỡng được phép.
-- Có CA key hoặc chữ ký nằm trong một nhóm thuật toán đã bị loại bỏ.
-- Vi phạm constraint theo thời điểm hoặc ngữ cảnh xác minh.
+- Be signed by a CA using SHA-1 while current policy forbids SHA-1 in certificate paths.
+- Use an RSA key shorter than the permitted minimum.
+- Contain a CA key or signature in a retired algorithm family.
+- Violate time-based or validation-context constraints.
 
-Điều này khác với crypto.policy. Một runtime có thể cho phép tạo AES-256 key nhưng vẫn từ chối một certificate chain vì thuật toán chữ ký hoặc kích thước public key không đạt policy.
+This differs from crypto.policy. A runtime might permit generating AES-256 keys while still rejecting a certificate chain whose signature algorithm or public key size violates policy.
 
-Khi lỗi PKIX hoặc CertPathValidator xuất hiện, cần kiểm tra issuer chain, chữ ký từng certificate, key size, validity, trust anchor và disabled algorithm constraints. Không nên thêm CA hoặc tắt certificate validation chỉ để bỏ qua lỗi.
+When PKIX or CertPathValidator errors occur, check issuer chains, each certificate's signature, key sizes, validity, trust anchors, and disabled algorithm constraints. Never add untrusted CAs or disable certificate validation merely to bypass errors.
 
-## 10. jdk.jar.disabledAlgorithms và chữ ký JAR
+## 10. jdk.jar.disabledAlgorithms and JAR Signatures
 
-JDK có thể áp dụng security property **jdk.jar.disabledAlgorithms** để giới hạn thuật toán dùng trong chữ ký JAR. Điều này ảnh hưởng tới việc xác minh tính toàn vẹn và nguồn gốc của artifact Java đã ký.
+The JDK can enforce **jdk.jar.disabledAlgorithms** to restrict algorithms used in JAR signatures. This affects integrity and provenance verification for signed Java artifacts.
 
-Nếu một JAR được ký bằng thuật toán đã bị policy vô hiệu hóa, runtime hoặc công cụ xác minh có thể cảnh báo hay từ chối chữ ký tùy phiên bản và cấu hình. Artifact cũ cần được ký lại bằng thuật toán được chấp thuận và quy trình phát hành có kiểm soát.
+If a JAR is signed using a policy-disabled algorithm, the runtime or verification tooling may warn or reject the signature depending on version and configuration. Legacy artifacts should be re-signed using approved algorithms under controlled release pipelines.
 
-Không giải quyết lỗi bằng cách bỏ qua kiểm tra chữ ký hoặc tắt cơ chế xác minh artifact. Cần xác định thuật toán ký, timestamp, certificate chain, thời điểm ký và policy áp dụng tại thời điểm xác minh.
+Never resolve failures by skipping signature verification or disabling artifact checks. Inspect the signing algorithm, timestamp, certificate chain, signing time, and verification-time policy.
 
-## 11. Cú pháp constraint và giới hạn key size
+## 11. Constraint Syntax and Key Size Limits
 
-Một số security properties dùng danh sách constraint, ví dụ tên thuật toán, giao thức hoặc điều kiện key size. Dạng cú pháp chính xác và tập điều kiện hỗ trợ phụ thuộc JDK.
+Some security properties use constraint lists specifying algorithm names, protocols, or key size conditions. Exact syntax and supported conditions depend on the JDK.
 
-Các điều kiện có thể gặp gồm:
+Commonly encountered conditions include:
 
-- Tên thuật toán hoặc giao thức bị cấm.
-- keySize với toán tử so sánh và ngưỡng bit.
-- Điều kiện thời gian như denyAfter nếu thuộc tính và phiên bản hỗ trợ.
-- Ràng buộc theo usage hoặc ngữ cảnh nếu JDK có hỗ trợ.
+- Prohibited algorithm or protocol names.
+- keySize with comparison operators and bit thresholds.
+- Time constraints such as denyAfter where supported by the property and version.
+- Usage or context constraints if supported by the JDK.
 
-Ví dụ minh họa cú pháp key size:
+Illustrative key size constraint syntax:
 
 ~~~properties
-# Minh họa cấu trúc constraint, không phải baseline production.
+# Illustrates constraint structure only, not a production baseline.
 jdk.tls.disabledAlgorithms=..., RSA keySize < 2048
 ~~~
 
-Dấu ba chấm biểu thị các constraint khác của baseline phải được giữ nguyên; không dùng nguyên dòng minh họa này làm cấu hình thay thế. Khi chỉnh security property, giá trị mới thường thay thế giá trị cũ của thuộc tính đó, không tự động nối thêm các mục bị bỏ sót.
+The ellipsis denotes all other baseline constraints that must remain intact; never paste this illustrative line as a replacement config. When editing a security property, the new value usually replaces the old value completely rather than appending omitted entries.
 
-Ngưỡng key size cần dựa trên chuẩn và chính sách hiện hành. Không dùng ví dụ trong tài liệu này như một giá trị bắt buộc cho mọi tổ chức hoặc mọi phiên bản JDK.
+Key size thresholds must follow current standards and organizational policy. Never treat illustrative numbers in this document as universal mandates across all organizations or JDK versions.
 
-## 12. Quan hệ giữa JDK policy và provider
+## 12. Relationship Between JDK Policy and Providers
 
-JCA/JCE định tuyến thao tác qua provider. Provider có thể hỗ trợ một transformation nhưng từ chối key size, tham số hoặc operation cụ thể. Ngược lại, runtime policy có thể chặn thao tác trước khi provider thực hiện.
+JCA/JCE routes operations through providers. A provider may support a transformation while rejecting specific key sizes, parameters, or operations. Conversely, runtime policy may block an operation before the provider executes it.
 
-Một phép toán thành công cần đồng thời đáp ứng:
+A successful operation must simultaneously satisfy:
 
-1. JDK cho phép thuật toán và tham số theo security policy.
-2. Provider hỗ trợ transformation, key type, key size và parameter spec.
-3. KeyStore/KMS/HSM cho phép sử dụng key object đó.
-4. Key policy và quyền của principal cho phép operation.
-5. Dữ liệu đầu vào và tham số hợp lệ.
+1. JDK security policy allows the algorithm and parameters.
+2. Provider supports the transformation, key type, key size, and parameter spec.
+3. KeyStore/KMS/HSM permits using that key object.
+4. Key policy and principal permissions authorize the operation.
+5. Input data and parameters are valid.
 
-Ví dụ, crypto.policy có thể cho phép AES-256 nhưng HSM chỉ cấu hình AES-128; hoặc Cipher tạo được nhưng key object bị policy cấm export. Đây là các lớp kiểm soát khác nhau.
+For example, crypto.policy might allow AES-256 while an HSM restricts keys to AES-128; or Cipher might instantiate while key policy blocks key export. These are distinct control layers.
 
-Không nên thay provider hoặc giảm key size một cách tự động khi gặp lỗi. Trước hết cần xác định lớp nào từ chối, rồi điều chỉnh cấu hình hoặc thiết kế trong phạm vi policy đã phê duyệt.
+Never swap providers or lower key sizes automatically upon errors. First identify which layer denied the operation, then adjust configuration or design within approved policy.
 
-## 13. Crypto policy và FIPS
+## 13. Crypto Policy and FIPS
 
-FIPS 140 là chương trình đánh giá module mật mã theo tiêu chuẩn tương ứng. Bật crypto.policy=unlimited không làm cho ứng dụng hoặc JDK trở thành FIPS compliant.
+FIPS 140 is a cryptographic module evaluation program under its governing standard. Setting crypto.policy=unlimited does not make an application or JDK FIPS compliant.
 
-Một triển khai cần đánh giá:
+A deployment must evaluate:
 
-- Module mật mã đã được xác nhận/chứng nhận và đúng phiên bản.
-- Provider đang chạy có đúng chế độ vận hành được chứng nhận hay không.
-- Cấu hình, nền tảng, hệ điều hành và ranh giới module có nằm trong phạm vi chứng nhận không.
-- Thuật toán và operation được dùng có nằm trong danh sách được module cho phép không.
-- Key generation, key storage, zeroization và self-test đáp ứng yêu cầu liên quan.
-- Ứng dụng có vô tình dùng provider không nằm trong ranh giới được đánh giá hay không.
+- Validated/certified cryptographic module and exact version.
+- Whether the active provider runs in its certified operational mode.
+- Whether configuration, platform, OS, and module boundary stay within certification scope.
+- Whether used algorithms and operations appear on the module's permitted list.
+- Whether key generation, key storage, zeroization, and self-tests satisfy requirements.
+- Whether the application inadvertently invokes providers outside the evaluated boundary.
 
-Chỉ sử dụng một provider có tên gợi ý FIPS hoặc cấu hình một security property không đủ chứng minh tuân thủ. Cần đối chiếu chứng nhận, security policy của module và hướng dẫn triển khai của nhà cung cấp.
+Using a provider whose name implies FIPS or toggling a security property does not prove compliance. Cross-check certificates, the module security policy, and vendor deployment guides.
 
-## 14. Triển khai policy nhất quán
+## 14. Deploying Consistent Policy
 
-Trong hệ thống phân tán, các instance có thể chạy JDK vendor hoặc update level khác nhau. Khi policy không đồng nhất, cùng một ứng dụng có thể kết nối thành công ở một node nhưng thất bại ở node khác.
+In distributed systems, instances may run differing JDK vendors or update levels. When policies diverge, the same application may connect on one node and fail on another.
 
-Quy trình quản lý cấu hình nên:
+Configuration management should:
 
-1. Kiểm kê JDK vendor, version, update và provider trên từng môi trường.
-2. Thu thập security properties thực tế từ runtime.
-3. Xác định baseline policy theo tiêu chuẩn của tổ chức.
-4. Tách cấu hình chung khỏi ngoại lệ dành cho hệ thống legacy.
-5. Lưu cấu hình dưới dạng có phiên bản và review.
-6. Kiểm thử TLS, certificate path, JAR verification và các phép toán JCE quan trọng.
-7. Phân phối qua image hoặc configuration management.
-8. Theo dõi lỗi sau triển khai và có quy trình rollback được phê duyệt.
-9. Loại bỏ ngoại lệ khi ứng dụng đã được nâng cấp.
+1. Inventory JDK vendor, version, update level, and providers per environment.
+2. Capture actual runtime security properties.
+3. Define baseline policy per organizational standards.
+4. Separate baseline configs from legacy system exceptions.
+5. Store versioned configurations under review.
+6. Test TLS, certificate paths, JAR verification, and critical JCE operations.
+7. Distribute via immutable images or configuration management.
+8. Monitor post-deployment errors and maintain approved rollback procedures.
+9. Remove exceptions once applications are upgraded.
 
-Với container, cần kiểm tra JDK thực tế bên trong image. Máy host có thể dùng một JDK khác với runtime trong container. Không chỉ dựa vào biến JAVA_HOME của terminal hoặc phiên bản JDK trên máy phát triển.
+With containers, inspect the actual JDK inside the image. The host OS may run a completely different JDK than the container runtime. Never rely solely on a terminal's JAVA_HOME or developer workstation JDK version.
 
-## 15. Troubleshooting lỗi do crypto policy
+## 15. Troubleshooting Crypto Policy Errors
 
-| Triệu chứng | Lớp policy có thể liên quan | Hướng điều tra |
+| Symptom | Potential policy layer | Investigation step |
 |---|---|---|
-| Illegal key size hoặc lỗi key length | JCE jurisdiction policy hoặc provider | Kiểm tra crypto.policy, getMaxAllowedKeyLength, provider và key size |
-| TLS handshake failure | TLS algorithm constraints, protocol/cipher support hoặc certificate | Bật chẩn đoán JSSE phù hợp, kiểm tra protocol, cipher suite, key size và chain |
-| CertPathValidatorException | Certificate path constraints hoặc chain/trust issue | Kiểm tra chữ ký certificate, key size, issuer, trust anchor và disabled constraints |
-| JAR signature bị từ chối/cảnh báo | JAR disabled algorithms hoặc certificate/timestamp | Kiểm tra thuật toán ký, timestamp, chain và JDK version |
-| ProviderException/InvalidKeyException | Provider hoặc HSM/KMS policy | Kiểm tra provider, key object, mechanism, quyền operation và thiết bị |
-| Chạy khác nhau giữa node | JDK/provider/policy không đồng nhất | So sánh vendor, update, security properties và runtime image |
+| Illegal key size or key length error | JCE jurisdiction policy or provider | Inspect crypto.policy, getMaxAllowedKeyLength, provider, and key size |
+| TLS handshake failure | TLS algorithm constraints, protocol/cipher support, or certificate | Enable controlled JSSE diagnostics; check protocol, cipher suite, key size, and chain |
+| CertPathValidatorException | Certificate path constraints or chain/trust issue | Check certificate signatures, key sizes, issuer, trust anchor, and disabled constraints |
+| JAR signature rejected/warned | JAR disabled algorithms or certificate/timestamp | Check signing algorithm, timestamp, chain, and JDK version |
+| ProviderException/InvalidKeyException | Provider or HSM/KMS policy | Check provider, key object, mechanism, operation rights, and device |
+| Behavior differs across nodes | Inconsistent JDK/provider/policy | Compare vendors, updates, security properties, and runtime images |
 
-Các bước chẩn đoán an toàn:
+Safe diagnostic steps:
 
-1. Ghi nhận JDK vendor/version và provider thực tế.
-2. Đọc các security properties liên quan trong tiến trình gặp lỗi.
-3. Tái hiện bằng một phép thử tối thiểu trên đúng runtime.
-4. Kiểm tra key size, transformation, certificate chain và tham số.
-5. Xác định chính xác constraint hoặc provider đã từ chối.
-6. Chọn nâng cấp ứng dụng, cấp lại chứng thư, đổi thuật toán hoặc cập nhật policy theo quy trình.
-7. Kiểm thử hồi quy và ghi lại quyết định.
+1. Record actual JDK vendor/version and provider.
+2. Read relevant security properties inside the failing process.
+3. Reproduce with a minimal test on the exact runtime.
+4. Inspect key size, transformation, certificate chain, and parameters.
+5. Pinpoint the exact constraint or provider rejecting the operation.
+6. Choose application upgrade, certificate re-issuance, algorithm change, or governed policy update.
+7. Run regression tests and document the decision.
 
-Không tắt toàn bộ kiểm tra algorithm constraints, không chấp nhận mọi certificate và không chuyển sang thuật toán yếu hơn như một fallback. Các cách này có thể che giấu nguyên nhân và làm giảm mức bảo vệ của toàn runtime.
+Never turn off all algorithm constraint checks, trust every certificate, or fall back to weaker algorithms. Those workarounds mask root causes and weaken security across the entire runtime.
 
-## 16. Những sai lầm thường gặp
+## 16. Common Mistakes
 
-- **Đồng nhất unlimited với cho phép mọi thuật toán:** các disabled algorithm properties vẫn có hiệu lực.
-- **Chỉ kiểm tra JDK trên máy phát triển:** production container có thể dùng runtime khác.
-- **Ghi đè toàn bộ TLS disabled algorithms bằng một danh sách ngắn:** vô tình bật lại thuật toán hoặc protocol yếu.
-- **Nhầm system property với security property:** cấu hình không được runtime áp dụng như mong muốn.
-- **Thay đổi policy sau khi engine đã khởi tạo:** một số thành phần có thể đã cache cấu hình.
-- **Giảm key size để hết lỗi:** làm suy yếu bảo vệ thay vì giải quyết nguyên nhân.
-- **Tắt certificate validation:** cho phép kết nối tới peer không đáng tin cậy.
-- **Đổi provider không đánh giá:** có thể thay đổi thuật toán, cách xử lý tham số hoặc ranh giới bảo vệ.
-- **Cho rằng unlimited đồng nghĩa FIPS:** tuân thủ phụ thuộc module được chứng nhận và cấu hình cụ thể.
-- **Không ghi nhận ngoại lệ:** policy bị nới lỏng lâu dài và không có owner hoặc thời hạn.
+- **Equating unlimited with allowing every algorithm:** disabled algorithm properties remain enforced.
+- **Checking only developer workstation JDKs:** production containers may run different runtimes.
+- **Overwriting all TLS disabled algorithms with a short list:** accidentally re-enables weak algorithms or protocols.
+- **Confusing system properties with security properties:** configuration is ignored by the runtime as intended.
+- **Changing policy after engines initialize:** components may already have cached configs.
+- **Shrinking key sizes to silence errors:** weakens protection instead of fixing root causes.
+- **Disabling certificate validation:** permits connections to untrusted peers.
+- **Swapping providers without assessment:** can alter algorithms, parameter handling, or protection boundaries.
+- **Assuming unlimited means FIPS:** compliance depends on certified modules and exact configurations.
+- **Leaving exceptions undocumented:** policies stay relaxed indefinitely without owners or expiration dates.
 
-## 17. Checklist review crypto policy
+## 17. Crypto Policy Review Checklist
 
-- [ ] Đã xác định đúng JDK vendor, version và update level.
-- [ ] Đã kiểm tra crypto.policy và giới hạn JCE thực tế.
-- [ ] Đã phân biệt JCE limit với TLS, CertPath và JAR algorithm constraints.
-- [ ] Đã kiểm tra provider và giới hạn của HSM/KMS.
-- [ ] Các security properties được lấy từ baseline của đúng JDK.
-- [ ] Không ghi đè disabled algorithms bằng danh sách thiếu constraint.
-- [ ] Không bật lại protocol, mode hoặc thuật toán đã bị loại bỏ.
-- [ ] Cấu hình được áp dụng trước khi khởi tạo dịch vụ mật mã.
-- [ ] Đã kiểm thử JCE operation, TLS handshake và certificate path trên runtime thực tế.
-- [ ] Các ngoại lệ có owner, lý do, biện pháp bù và ngày hết hạn.
-- [ ] Container/image và các node có policy nhất quán.
-- [ ] Không tuyên bố FIPS chỉ dựa trên crypto.policy hoặc tên provider.
+- [ ] Exact JDK vendor, version, and update level are identified.
+- [ ] Actual crypto.policy and JCE limits are verified.
+- [ ] JCE limits are distinguished from TLS, CertPath, and JAR algorithm constraints.
+- [ ] Provider and HSM/KMS limits are verified.
+- [ ] Security properties are derived from the exact JDK baseline.
+- [ ] Disabled algorithms are never overwritten with lists omitting baseline constraints.
+- [ ] Retired protocols, modes, or algorithms are never re-enabled.
+- [ ] Configurations apply before cryptographic services initialize.
+- [ ] JCE operations, TLS handshakes, and certificate paths are tested on real runtimes.
+- [ ] Exceptions specify owner, justification, compensating controls, and expiration date.
+- [ ] Containers/images and nodes enforce consistent policies.
+- [ ] FIPS is never claimed solely from crypto.policy or provider names.
 
-Crypto policy của JDK là lớp kiểm soát giúp runtime áp dụng baseline mật mã nhất quán. crypto.policy chủ yếu liên quan giới hạn độ dài khóa JCE; TLS, certificate path và JAR signature có các security properties riêng; provider và HSM/KMS còn có giới hạn bổ sung. Khi xác định đúng lớp policy, kiểm tra runtime thực tế và thay đổi có kiểm soát, tổ chức có thể xử lý lỗi tương thích mà vẫn duy trì mức bảo vệ cần thiết cho khóa, chứng thư và dữ liệu.
+JDK crypto policy provides the control layer enabling runtimes to enforce consistent cryptographic baselines. crypto.policy primarily governs JCE key length limits; TLS, certificate paths, and JAR signatures have dedicated security properties; and providers and HSM/KMS impose additional constraints. By pinpointing the exact policy layer, inspecting real runtimes, and managing changes under control, organizations can resolve compatibility issues while sustaining proper protection for keys, certificates, and data.

@@ -1,154 +1,154 @@
-# Giao thức quản trị và giao thức nghiệp vụ
+# Administrative Protocols and Business Protocols
 
-Trong cùng một hạ tầng mạng, một gói tin có thể phục vụ hai mục đích rất khác nhau: nhân viên vận hành đăng nhập thiết bị để thay đổi cấu hình, hoặc ứng dụng xử lý đơn hàng cho khách. Cả hai đều dùng những giao thức mạng tiêu chuẩn, nhưng yêu cầu về **ai được truy cập, được làm gì, đi theo tuyến nào và phải ghi nhận ra sao** không giống nhau.
+Within the same network infrastructure, packets can serve very different purposes: an operations engineer logging into a device to modify settings, or an application processing a customer order. Both rely on standard network protocols, yet requirements for **who may access, what actions are allowed, which paths traffic takes, and how events are logged** differ sharply.
 
-Trong phạm vi **SECURITY_NETWORK_SECURITY**, phân biệt giao thức quản trị và giao thức nghiệp vụ giúp thiết kế mạng an toàn: phân đoạn hệ thống, cấu hình firewall, VPN, xác thực kết nối, giám sát IDS/IPS và phân tích lưu lượng. Khái niệm này cũng áp dụng khi quản lý DNS, mạng không dây và tài nguyên trên đám mây.
+Within **SECURITY_NETWORK_SECURITY**, distinguishing administrative protocols from business protocols guides secure network design: segmentation, firewall rules, VPNs, connection authentication, IDS/IPS monitoring, and traffic analysis. The same principles apply when managing DNS, wireless networks, and cloud resources.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt giao thức quản trị, giao thức nghiệp vụ và giao thức phục vụ hạ tầng theo **mục đích sử dụng thực tế**.
-- Liên hệ các giao thức này với mô hình OSI/TCP-IP và nhận diện những cổng mặc định thường gặp.
-- Xác định đường đi, điểm kết thúc kết nối, danh tính và quyền tối thiểu cho lưu lượng quản trị và nghiệp vụ.
-- Xây dựng ma trận truy cập giữa các vùng, bao gồm các luồng phải từ chối.
-- Giải thích vì sao dùng HTTPS, VPN hay TLS không tự làm một kết nối trở nên đáng tin cậy.
-- Lựa chọn cách ghi log, phân tích lưu lượng và kiểm thử ranh giới mạng khi triển khai hoặc điều tra sự cố.
+- Distinguish administrative protocols, business protocols, and supporting infrastructure protocols by **actual operational purpose**.
+- Relate these protocols to the OSI/TCP-IP models and recognize common default ports.
+- Define paths, connection termination points, identities, and least privilege for administrative vs. business traffic.
+- Build an inter-zone access matrix, including flows that must be denied.
+- Explain why using HTTPS, VPN, or TLS does not automatically make a connection trustworthy.
+- Choose logging, traffic analysis, and boundary-testing approaches during rollout or incident investigation.
 
-## 2. Phân loại theo chức năng, không chỉ theo số cổng
+## 2. Classify by Function, Not Port Number Alone
 
-### 2.1. Giao thức quản trị
+### 2.1. Administrative Protocols
 
-**Giao thức quản trị** được dùng để quan sát, cấu hình, vận hành hoặc điều khiển hệ thống và thiết bị. Ví dụ:
+**Administrative protocols** are used to inspect, configure, operate, or control systems and devices. Examples:
 
-- Quản trị viên dùng **SSH** để đăng nhập máy chủ hoặc thiết bị mạng.
-- Bộ điều khiển dùng **NETCONF qua SSH** hoặc **RESTCONF qua HTTPS** để đọc và cập nhật cấu hình thiết bị.
-- Hệ thống giám sát dùng **SNMP** để lấy số liệu hoặc nhận thông báo từ thiết bị.
-- Nhân viên hỗ trợ dùng **RDP** để điều khiển máy tính Windows được cấp quyền.
-- Hệ thống vận hành nhận **syslog**, sự kiện bảo mật và dữ liệu đo lường từ nhiều vùng mạng.
+- Administrators use **SSH** to log into servers or network appliances.
+- Controllers use **NETCONF over SSH** or **RESTCONF over HTTPS** to read and update device configurations.
+- Monitoring systems use **SNMP** to poll metrics or receive alerts from devices.
+- Support staff use **RDP** to remotely administer authorized Windows hosts.
+- Operations platforms ingest **syslog**, security events, and telemetry across network zones.
 
-Các giao thức này có thể cấp khả năng điều khiển cấu hình, truy cập thông tin nhạy cảm hoặc ảnh hưởng đến toàn bộ hạ tầng. Vì vậy, lưu lượng quản trị thường cần vùng truy cập riêng, danh tính mạnh, phân quyền rõ, theo dõi phiên và giới hạn nguồn kết nối.
+These protocols can grant configuration control, expose sensitive internals, or impact the entire infrastructure. Accordingly, administrative traffic typically demands dedicated access zones, strong identity, granular authorization, session auditing, and tight source restrictions.
 
-### 2.2. Giao thức nghiệp vụ
+### 2.2. Business Protocols
 
-**Giao thức nghiệp vụ** chuyên chở yêu cầu và dữ liệu cần thiết để sản phẩm hoặc hoạt động của tổ chức vận hành. Ví dụ:
+**Business protocols** carry requests and data required for an organization's products or operations. Examples:
 
-- **HTTPS** phục vụ trang web, REST API, ứng dụng di động hoặc giao tiếp giữa dịch vụ.
-- **gRPC trên HTTP/2** phục vụ gọi hàm từ dịch vụ này sang dịch vụ khác.
-- **PostgreSQL wire protocol** hay các giao thức cơ sở dữ liệu khác phục vụ truy vấn dữ liệu nghiệp vụ.
-- **AMQP** kết nối dịch vụ gửi và nhận thông điệp qua message broker.
-- **MQTT** truyền sự kiện từ cảm biến đến hệ thống xử lý, thường gặp ở IoT.
-- **SMTP** truyền email theo luồng công việc, chẳng hạn gửi thông báo giao dịch.
+- **HTTPS** serves websites, REST APIs, mobile apps, or service-to-service calls.
+- **gRPC over HTTP/2** handles remote procedure calls between services.
+- **PostgreSQL wire protocol** and other database protocols serve business data queries.
+- **AMQP** connects message producers and consumers via a message broker.
+- **MQTT** streams telemetry from sensors to processing backends, common in IoT.
+- **SMTP** delivers workflow emails such as transaction confirmations.
 
-Các giao thức này cần chính sách riêng về xác thực người dùng hoặc dịch vụ, quyền đối với đối tượng nghiệp vụ, bảo vệ dữ liệu, kiểm soát lỗi và chống lạm dụng.
+These protocols need dedicated policies for user/service authentication, business-object authorization, data protection, error handling, and anti-abuse controls.
 
-### 2.3. Giao thức và dịch vụ hạ tầng hỗ trợ
+### 2.3. Supporting Infrastructure Protocols and Services
 
-Không phải lưu lượng nào cũng thuộc thuần túy một trong hai nhóm. **DNS** giúp phân giải tên, **DHCP** cấp thông số mạng, **NTP** đồng bộ thời gian, còn **syslog** chuyển nhật ký. Chúng hỗ trợ vận hành nhiều hệ thống và có thể nằm trên các ranh giới bảo mật quan trọng.
+Not all traffic falls neatly into one of those two buckets. **DNS** resolves names, **DHCP** leases network settings, **NTP** synchronizes clocks, and **syslog** ships logs. They support broad operations and often sit across critical security boundaries.
 
-Một nhóm khác là **giao thức control plane**, chẳng hạn OSPF hoặc BGP, dùng để trao đổi thông tin định tuyến. Chúng điều khiển cách mạng chuyển tiếp gói tin nhưng không đồng nhất với việc quản trị thiết bị qua SSH/NETCONF. Phân biệt các nhóm giúp tránh nhầm giữa luồng định tuyến, luồng quản trị và luồng dữ liệu ứng dụng.
+Another group is **control-plane protocols**, such as OSPF or BGP, which exchange routing state. They govern how packets are forwarded without being synonymous with device administration via SSH/NETCONF. Separating these groups avoids confusing routing flows, management flows, and application data flows.
 
-> **Quy tắc phân loại:** Hãy hỏi “Kết nối này thực hiện hành động gì và trên tài nguyên nào?” trước khi hỏi “Nó dùng giao thức hay cổng nào?” HTTPS trên cổng 443 có thể là website cho khách hàng, API nội bộ hoặc bảng điều khiển quản trị.
+> **Classification rule:** Ask "What action does this connection perform, and on which resource?" before asking "Which protocol or port does it use?" HTTPS on port 443 could be a customer storefront, an internal API, or an admin control panel.
 
-## 3. Vị trí trong mô hình OSI
+## 3. Position in the OSI Model
 
-Mô hình OSI cung cấp cách xem một kết nối ở nhiều lớp. Nó giúp đặt biện pháp bảo vệ đúng vị trí, nhưng bản thân OSI không quy định dịch vụ nào là “quản trị” hay “nghiệp vụ”.
+The OSI model offers a multi-layer lens for inspecting a connection. It helps place safeguards at the right layer, though OSI itself does not label services as "administrative" or "business."
 
-| Lớp OSI | Ví dụ | Câu hỏi bảo mật cần xét |
+| OSI Layer | Examples | Security Questions to Ask |
 | --- | --- | --- |
-| L7 – Ứng dụng | SSH, HTTP(S), SNMP, SMTP, MQTT, giao thức cơ sở dữ liệu | Lệnh, API, dữ liệu và quyền ứng dụng có hợp lệ không? |
-| L6 – Trình diễn | Mã hóa, định dạng và biểu diễn dữ liệu; thường tích hợp trong giao thức hiện đại | Dữ liệu có được mã hóa và xử lý định dạng an toàn không? |
-| L5 – Phiên | Thiết lập và duy trì phiên logic; không luôn có lớp riêng trong TCP/IP | Phiên gắn với danh tính nào, hết hạn và bị thu hồi thế nào? |
-| L4 – Giao vận | TCP, UDP, QUIC dùng UDP | Ai được khởi tạo kết nối đến cổng dịch vụ nào? |
-| L3 – Mạng | IPv4/IPv6, định tuyến, IPsec ở mô hình triển khai liên quan | Subnet hoặc workload có đường đi và quyền qua ranh giới không? |
-| L2 – Liên kết dữ liệu | Ethernet, VLAN, Wi-Fi và cơ chế truy cập lớp liên kết | Có tách đúng miền kết nối, kiểm soát truy cập mạng không? |
-| L1 – Vật lý | Cáp, sóng vô tuyến, cổng vật lý | Có nguy cơ truy cập vật lý hoặc kết nối không được quản lý không? |
+| L7 – Application | SSH, HTTP(S), SNMP, SMTP, MQTT, database protocols | Are the commands, API calls, data, and app permissions valid? |
+| L6 – Presentation | Encryption, formatting, data encoding; often embedded in modern protocols | Is data encrypted and parsed safely? |
+| L5 – Session | Establishing and maintaining logical sessions; not always a distinct layer in TCP/IP | Which identity owns the session, and how does it expire or get revoked? |
+| L4 – Transport | TCP, UDP, QUIC over UDP | Who is allowed to initiate connections to which service port? |
+| L3 – Network | IPv4/IPv6, routing, IPsec where deployed | Do subnets or workloads have routes and permission across boundaries? |
+| L2 – Data Link | Ethernet, VLANs, Wi-Fi, link access controls | Are link domains properly separated and network access authenticated? |
+| L1 – Physical | Cabling, radio waves, physical ports | Are there physical access or rogue plug-in risks? |
 
-Trong mô hình TCP/IP thực tế, HTTP, SSH, SNMP và các giao thức ứng dụng thường được gọi chung là **giao thức tầng ứng dụng**; TLS không phải một lớp OSI độc lập cố định. Phân loại lớp giúp suy luận, còn điểm thực thi bảo mật cụ thể tùy công nghệ.
+In practical TCP/IP stacks, HTTP, SSH, SNMP, and similar application protocols are grouped under the **application layer**; TLS is not a rigid, standalone OSI layer. Layer classification aids reasoning, while exact enforcement points depend on technology.
 
-Ví dụ, tường lửa L3/L4 có thể chặn từ Internet tới TCP 22. Tuy nhiên, nếu quản trị API và API nghiệp vụ đều dùng HTTPS 443, chỉ nhìn IP và cổng chưa đủ để xác định chính xác **người dùng, endpoint và thao tác**. Khi đó cần thêm gateway, xác thực danh tính, phân quyền L7 và nhật ký ứng dụng.
+For example, an L3/L4 firewall can block TCP 22 from the Internet. However, if both an admin API and a business API use HTTPS on 443, inspecting IPs and ports alone cannot identify the **user, endpoint, and action**. That requires gateways, identity authentication, L7 authorization, and application logging.
 
-## 4. Các giao thức quản trị thường gặp
+## 4. Common Administrative Protocols
 
-Số cổng trong bảng là **giá trị thông dụng**, không phải quy tắc bắt buộc của mọi hệ thống. Một dịch vụ có thể được cấu hình cổng khác hoặc hoạt động sau proxy.
+Ports in this table are **common defaults**, not mandatory rules across all systems. Services may listen on custom ports or sit behind proxies.
 
-| Giao thức / dịch vụ | Giao vận và cổng thường gặp | Công dụng | Kiểm soát khuyến nghị |
+| Protocol / Service | Common Transport & Port | Purpose | Recommended Controls |
 | --- | --- | --- | --- |
-| SSH | TCP 22 | Truy cập dòng lệnh, thực thi lệnh, truyền tệp qua SFTP | Khóa hoặc cơ chế xác thực mạnh; giới hạn nguồn; ghi log; quản trị qua bastion khi phù hợp |
-| NETCONF qua SSH | TCP 830 | Đọc, sửa cấu hình thiết bị bằng mô hình dữ liệu | Danh tính máy/người quản trị, phân quyền thao tác, kiểm toán thay đổi |
-| RESTCONF | HTTPS, thường TCP 443 | Quản lý cấu hình/trạng thái thiết bị qua API | TLS hợp lệ, xác thực, phân quyền tài nguyên và log API |
-| SNMP | Thường UDP 161 (truy vấn), UDP 162 (thông báo) | Thu thập chỉ số, trạng thái và thông báo sự kiện | Ưu tiên SNMPv3 với xác thực và mã hóa (authPriv) |
-| RDP | TCP/UDP 3389 thông dụng | Điều khiển máy Windows từ xa | Truy cập qua kênh kiểm soát, NLA/xác thực mạnh, giới hạn nhóm người dùng |
-| WinRM | HTTP 5985 hoặc HTTPS 5986 thông dụng | Quản trị Windows từ xa | Cấu hình xác thực mạnh, ưu tiên kênh bảo vệ thích hợp, giới hạn nguồn |
-| Syslog | UDP 514; syslog qua TLS thường TCP 6514 | Chuyển nhật ký sự kiện đến hệ thống tập trung | Bảo vệ truyền tải, xác thực điểm nhận khi có hỗ trợ, giới hạn nguồn và quản lý lưu trữ |
+| SSH | TCP 22 | CLI access, command execution, file transfer via SFTP | Keys or strong auth; source limits; logging; access via bastion where appropriate |
+| NETCONF over SSH | TCP 830 | Read/modify device configuration using data models | Machine/admin identity, operation-level authz, change auditing |
+| RESTCONF | HTTPS, typically TCP 443 | Manage device config/state via API | Valid TLS, authentication, resource authorization, API logs |
+| SNMP | Typically UDP 161 (poll), UDP 162 (trap) | Collect metrics, status, and event alerts | Prefer SNMPv3 with authentication and encryption (authPriv) |
+| RDP | Commonly TCP/UDP 3389 | Remote desktop control of Windows hosts | Controlled access channel, NLA/strong auth, restricted user groups |
+| WinRM | Commonly HTTP 5985 or HTTPS 5986 | Remote Windows administration | Strong authentication, prefer protected channel, source restrictions |
+| Syslog | UDP 514; syslog over TLS typically TCP 6514 | Ship event logs to central collector | Transport encryption, receiver authentication where supported, source limits, storage governance |
 
-**Chú ý về SNMP:** SNMPv1/v2c dùng *community string* và không cung cấp cơ chế bảo vệ tương đương SNMPv3 authPriv. Việc đổi community string không thay thế mã hóa. Nếu phải duy trì phiên bản cũ, cần cô lập đường truyền và giới hạn chặt nguồn được phép trong khi có kế hoạch nâng cấp.
+**Note on SNMP:** SNMPv1/v2c use *community strings* and lack protection comparable to SNMPv3 authPriv. Changing a community string does not replace encryption. If legacy versions must remain temporarily, isolate transport paths and tightly restrict allowed sources while planning upgrades.
 
-**Chú ý về syslog:** Syslog truyền nhật ký là lưu lượng phục vụ vận hành/quan sát, nhưng bản thân nó không cấp chức năng điều khiển thiết bị. Luồng nhật ký thường theo chiều **thiết bị → log collector**, trong khi truy vấn SNMP thường theo chiều **monitoring → thiết bị**. Đặt nhầm chiều sẽ khiến hệ thống giám sát mất dữ liệu hoặc vô tình mở quyền không cần thiết.
+**Note on syslog:** Syslog transports operational/observability logs without granting device control. Log flows normally run **device → log collector**, whereas SNMP polling runs **monitoring → device**. Reversing the allowed direction breaks monitoring or opens unnecessary access.
 
-## 5. Các giao thức nghiệp vụ thường gặp
+## 5. Common Business Protocols
 
-| Giao thức / dịch vụ | Giao vận và cổng thường gặp | Ví dụ nghiệp vụ | Kiểm soát khuyến nghị |
+| Protocol / Service | Common Transport & Port | Business Examples | Recommended Controls |
 | --- | --- | --- | --- |
-| HTTPS | HTTP/1.1 hoặc HTTP/2 qua TLS trên TCP 443; HTTP/3 qua QUIC/UDP 443 | Web, REST API, thanh toán, dịch vụ nội bộ | TLS đúng cấu hình, xác thực, phân quyền từng yêu cầu, chống lạm dụng API |
-| gRPC | Phổ biến qua HTTP/2, thường TLS/TCP 443 hoặc cổng riêng | Gọi dịch vụ nội bộ | Danh tính workload, mTLS khi phù hợp, phân quyền phương thức |
-| PostgreSQL | TCP 5432 mặc định | Ứng dụng truy vấn cơ sở dữ liệu | Cho phép đúng máy ứng dụng; TLS nếu cần; tài khoản và quyền SQL tối thiểu |
-| MySQL | TCP 3306 mặc định | Ứng dụng đọc/ghi dữ liệu | Giới hạn nguồn, bảo vệ kết nối và phân quyền trong DB |
-| AMQP 0-9-1 | TCP 5672; qua TLS thường 5671 | Hàng đợi đơn hàng, gửi sự kiện | TLS, tài khoản theo dịch vụ, quyền publish/consume theo queue hoặc exchange |
-| MQTT | TCP 1883; qua TLS thường 8883 | Thiết bị gửi dữ liệu cảm biến | Xác thực thiết bị, mã hóa, quyền publish/subscribe theo topic |
-| SMTP | TCP 25 cho chuyển tiếp giữa máy chủ; 587 cho submission; 465 cho submission qua TLS ngầm | Thư xác nhận, thông báo hệ thống | Chống gửi thư trái phép, xác thực ở điểm submission, mã hóa theo chính sách |
+| HTTPS | HTTP/1.1 or HTTP/2 over TLS on TCP 443; HTTP/3 over QUIC/UDP 443 | Web, REST APIs, payments, internal services | Properly configured TLS, authentication, per-request authorization, API anti-abuse |
+| gRPC | Commonly over HTTP/2, often TLS/TCP 443 or custom port | Internal service calls | Workload identity, mTLS where appropriate, method-level authorization |
+| PostgreSQL | Default TCP 5432 | Application database queries | Permit only authorized app hosts; TLS if needed; least-privilege DB accounts/SQL rights |
+| MySQL | Default TCP 3306 | Application reads/writes | Source restrictions, protected connections, in-DB privilege separation |
+| AMQP 0-9-1 | TCP 5672; over TLS typically 5671 | Order queues, event publishing | TLS, per-service accounts, queue/exchange publish/consume permissions |
+| MQTT | TCP 1883; over TLS typically 8883 | Devices streaming sensor telemetry | Device authentication, encryption, topic-level publish/subscribe permissions |
+| SMTP | TCP 25 server-to-server; 587 submission; 465 implicit TLS submission | Confirmation emails, system alerts | Prevent unauthorized relay, authenticate at submission, encrypt per policy |
 
-Một số giao thức có thể phục vụ **cả hai mục đích** tùy bối cảnh. HTTPS có thể phục vụ trang quản trị firewall; SSH/SFTP có thể dùng cho một luồng trao đổi tệp nghiệp vụ được kiểm soát; MQTT có thể vừa cung cấp dữ liệu cảm biến vừa cho phép gửi lệnh điều khiển thiết bị. Khi phân loại, phải xét tài khoản gọi, tài nguyên đích, mức đặc quyền và thao tác cụ thể.
+Some protocols serve **both purposes** depending on context. HTTPS can front a firewall admin UI; SSH/SFTP can drive a governed business file-exchange pipeline; MQTT can carry both sensor telemetry and device control commands. Classification must weigh calling account, target resource, privilege level, and exact operation.
 
-Không nên suy luận “TCP 443 thì an toàn” hoặc “giao thức dùng TLS thì không cần kiểm soát khác”. TLS chủ yếu bảo vệ đường truyền và xác thực đầu cuối theo cấu hình; nó **không tự quyết định** người dùng được xem đơn hàng của ai hay API có được phép sửa cấu hình thiết bị hay không.
+Never infer "TCP 443 is safe" or "a TLS-protected protocol needs no other controls." TLS mainly secures transport and authenticates endpoints per configuration; it **never decides** whose orders a user may view or whether an API may alter device configs.
 
-## 6. Tách luồng quản trị và luồng nghiệp vụ trong kiến trúc mạng
+## 6. Separating Admin and Business Flows in Network Architecture
 
-Xét doanh nghiệp có ứng dụng thương mại điện tử và hệ thống quản lý hạ tầng. Các vùng phục vụ những chức năng khác nhau:
+Consider an enterprise running an e-commerce app and infrastructure management systems. Zones serve distinct roles:
 
-- **Public/DMZ:** reverse proxy, web gateway, điểm tiếp nhận kết nối công khai.
-- **Application:** API và dịch vụ xử lý đơn hàng.
-- **Data:** cơ sở dữ liệu nghiệp vụ.
-- **Management:** bastion, hệ thống quản trị, máy giám sát và công cụ điều phối.
-- **Network devices:** firewall, switch, router, thiết bị Wi-Fi được quản lý.
+- **Public/DMZ:** reverse proxies, web gateways, public ingress endpoints.
+- **Application:** APIs and order-processing services.
+- **Data:** business databases.
+- **Management:** bastions, management platforms, monitoring servers, orchestrators.
+- **Network devices:** managed firewalls, switches, routers, and Wi-Fi gear.
 
 ~~~mermaid
 flowchart TB
-    U["Khách hàng / Internet"] -->|"HTTPS:443"| W["Public/DMZ: Web gateway"]
+    U["Customers / Internet"] -->|"HTTPS:443"| W["Public/DMZ: Web gateway"]
     W -->|"HTTPS API:8443"| A["Application: Order API"]
     A -->|"PostgreSQL:5432"| D[("Data: Order DB")]
 
-    O["Nhân viên vận hành"] -->|"VPN / ZTNA + MFA"| B["Management: Bastion"]
+    O["Operations Staff"] -->|"VPN / ZTNA + MFA"| B["Management: Bastion"]
     B -->|"SSH:22 / NETCONF:830"| N["Router / Switch / Firewall"]
-    B -->|"SSH:22 (theo quyền)"| S["Máy chủ ứng dụng"]
+    B -->|"SSH:22 (per role)"| S["Application Servers"]
     N -->|"Syslog TLS:6514"| L["Management: Log collector"]
     M["Management: Monitoring"] -->|"SNMPv3:161"| N
 ~~~
 
-Sơ đồ mô tả **luồng logic được xét duyệt**, không yêu cầu mỗi hộp phải có một thiết bị mạng vật lý riêng. Trên thực tế, firewall, ACL, security group, định tuyến và kiểm soát trên workload phải phối hợp để thực thi chính sách.
+The diagram depicts **approved logical flows**, not a requirement that every box be a separate physical appliance. In practice, firewalls, ACLs, security groups, routing, and workload controls collaborate to enforce policy.
 
-Các kết nối nghiệp vụ đi từ gateway đến API và cơ sở dữ liệu. Đường quản trị bắt đầu từ danh tính vận hành, đi qua điểm truy cập được bảo vệ, rồi tới đúng máy hoặc thiết bị được phép. Việc API nằm trên cùng máy với dịch vụ SSH **không có nghĩa** các client gọi API được phép kết nối SSH đến máy đó.
+Business flows travel from gateway to API and database. Admin paths start from an operations identity, pass through a hardened access point, and reach only authorized hosts or devices. Co-locating an API and an SSH daemon on the same server **does not mean** API clients may SSH into that host.
 
-### 6.1. Ví dụ ma trận luồng cho phép và từ chối
+### 6.1. Example Allow/Deny Flow Matrix
 
-| Nguồn khởi tạo | Đích | Giao thức / cổng | Quyết định | Điều kiện |
+| Initiating Source | Destination | Protocol / Port | Decision | Conditions |
 | --- | --- | --- | --- | --- |
-| Khách bên ngoài | Web gateway | HTTPS / TCP 443 (hoặc HTTP/3 nếu được hỗ trợ) | Cho phép | Endpoint công khai đã công bố, kiểm soát API tại L7 |
-| Web gateway | Order API | HTTPS / TCP 8443 | Cho phép có điều kiện | Xác thực dịch vụ, chỉ gọi API cần thiết |
-| Order API | Order DB | PostgreSQL / TCP 5432 | Cho phép có điều kiện | Nguồn API xác định; tài khoản DB chỉ có quyền nghiệp vụ |
-| Nhân viên vận hành hợp lệ | Điểm truy cập quản trị | VPN/ZTNA theo cấu hình | Cho phép có điều kiện | MFA, danh tính và trạng thái thiết bị theo chính sách |
-| Bastion | Router/switch được phân quyền | SSH / TCP 22, NETCONF / TCP 830 | Cho phép có điều kiện | Phiên được ghi nhận, tài khoản có đặc quyền phù hợp |
-| Monitoring | Thiết bị được giám sát | SNMPv3 / UDP 161 | Cho phép có điều kiện | Chỉ tài khoản giám sát, SNMPv3 authPriv |
-| Thiết bị mạng | Log collector | Syslog qua TLS / TCP 6514 | Cho phép có điều kiện | Chỉ collector được xác định; bảo vệ đường truyền |
-| Internet | Thiết bị mạng / bastion | SSH, RDP, NETCONF | Từ chối | Giao diện quản trị không công khai |
-| Web gateway / API | Thiết bị mạng | SSH, SNMP, NETCONF | Từ chối mặc định | Không có nhu cầu nghiệp vụ |
-| Internet / DMZ | Order DB | Giao thức cơ sở dữ liệu | Từ chối | Không cho bỏ qua tầng ứng dụng |
+| External customer | Web gateway | HTTPS / TCP 443 (or HTTP/3 if supported) | Allow | Published public endpoints, L7 API controls |
+| Web gateway | Order API | HTTPS / TCP 8443 | Conditional allow | Service authentication, only required APIs |
+| Order API | Order DB | PostgreSQL / TCP 5432 | Conditional allow | Identified API source; DB account has business-only privileges |
+| Authorized ops staff | Admin access point | Configured VPN/ZTNA | Conditional allow | MFA, identity, and device posture per policy |
+| Bastion | Authorized router/switch | SSH / TCP 22, NETCONF / TCP 830 | Conditional allow | Session recorded, role-appropriate account privileges |
+| Monitoring | Monitored device | SNMPv3 / UDP 161 | Conditional allow | Monitoring account only, SNMPv3 authPriv |
+| Network device | Log collector | Syslog over TLS / TCP 6514 | Conditional allow | Approved collector only; protected transport |
+| Internet | Network device / bastion | SSH, RDP, NETCONF | Deny | Admin interfaces not publicly exposed |
+| Web gateway / API | Network device | SSH, SNMP, NETCONF | Default deny | No business justification |
+| Internet / DMZ | Order DB | Database protocols | Deny | No bypassing the application tier |
 
-Ma trận xác định **chiều khởi tạo kết nối**. Với firewall theo dõi trạng thái, gói tin phản hồi của một phiên hợp lệ thường được xử lý theo trạng thái kết nối. Những giao thức dùng nhiều kết nối hoặc phương thức thông báo riêng phải được xét theo hành vi thực tế, không suy ra tất cả luồng hai chiều đều được tự do khởi tạo.
+The matrix specifies **connection initiation direction**. On stateful firewalls, return packets for valid sessions are handled via connection state. Protocols opening secondary connections or custom callbacks must be modeled by actual behavior rather than assuming arbitrary bidirectional initiation.
 
-### 6.2. Mô hình chính sách minh họa
+### 6.2. Illustrative Policy Model
 
-Đoạn YAML dưới đây là **mô tả chính sách độc lập với sản phẩm**, không phải cấu hình có thể nạp trực tiếp cho firewall:
+The YAML below is a **vendor-neutral policy description**, not a config file to load directly onto a firewall:
 
 ~~~yaml
 defaultAction: deny
@@ -189,68 +189,68 @@ flows:
     action: allow
 ~~~
 
-**Một cổng là điều kiện lọc mạng, không phải chứng nhận về chức năng.** Khi triển khai, phải ánh xạ các nhãn thành IP, danh tính workload hoặc đối tượng chính sách thật; kiểm tra đường định tuyến; đồng thời thực thi các yêu cầu xác thực/phân quyền tại đúng ứng dụng hoặc thiết bị.
+**A port is a network filter condition, not proof of function.** When implementing, map labels to real IPs, workload identities, or policy objects; verify routing paths; and enforce authentication/authorization inside the target application or device.
 
-## 7. Bảo vệ giao thức quản trị
+## 7. Securing Administrative Protocols
 
-### 7.1. Dùng mạng hoặc đường truy cập quản trị có kiểm soát
+### 7.1. Use Dedicated, Controlled Management Paths
 
-Nên tách quyền truy cập giao diện quản trị khỏi đường vào của người dùng nghiệp vụ. Có thể sử dụng VLAN/subnet quản trị, bastion, VPN hoặc ZTNA, security group riêng, firewall host và hệ thống xác thực tập trung. Mục tiêu là chỉ thiết bị và danh tính được phép mới đến được giao diện quản trị.
+Separate administrative access from business user paths using management VLANs/subnets, bastions, VPN or ZTNA, dedicated security groups, host firewalls, and centralized authentication. Only authorized identities and devices should reach management interfaces.
 
-**Out-of-band management** là đường quản lý độc lập với mạng dịch vụ chính, hữu ích khi cần khắc phục sự cố hạ tầng. Tuy nhiên, mạng quản trị riêng vẫn cần xác thực, phân quyền và giám sát; việc tách vật lý không làm nó tự an toàn.
+**Out-of-band management** uses an independent path isolated from production service networks, helpful during infrastructure outages. However, an isolated management network still requires authentication, authorization, and monitoring; physical separation does not make it automatically secure.
 
-### 7.2. Xác thực, phân quyền và quản lý đặc quyền
+### 7.2. Authentication, Authorization, and Privilege Management
 
-- Dùng MFA cho đường truy cập quản trị khi có thể; hạn chế tài khoản dùng chung và định danh rõ người vận hành.
-- Ưu tiên khóa SSH hoặc cơ chế xác thực mạnh; bảo vệ khóa và thông tin xác thực, thu hồi ngay khi không còn quyền.
-- Phân quyền lệnh, nhóm thiết bị và phạm vi cấu hình theo công việc; hạn chế đăng nhập toàn quyền.
-- Quản lý chứng thư, khóa API và bí mật của bộ điều khiển tự động; không lưu chúng trực tiếp trong mã nguồn hoặc log.
-- Ghi nhận yêu cầu thay đổi, tài khoản sử dụng, thời điểm, thiết bị đích và kết quả tác vụ.
+- Enforce MFA on administrative entry points where possible; avoid shared accounts and tie actions to individual operators.
+- Prefer SSH keys or strong auth mechanisms; protect keys and credentials, and revoke immediately when access ends.
+- Scope commands, target device groups, and configuration permissions to job duties; limit root/superuser logins.
+- Protect certificates, API keys, and automation controller secrets; never store them in source code or logs.
+- Record change requests, acting accounts, timestamps, target devices, and task outcomes.
 
-Một kết nối SSH có mã hóa vẫn có thể gây thiệt hại nếu người dùng sở hữu tài khoản đặc quyền bị lộ. Mã hóa bảo vệ kênh truyền; **phân quyền và kiểm toán** bảo vệ hành động được thực hiện qua kênh đó.
+An encrypted SSH connection can still cause severe damage if a privileged account is compromised. Encryption protects the transport; **authorization and auditing** govern actions taken over that channel.
 
-### 7.3. Giảm bề mặt tấn công
+### 7.3. Attack Surface Reduction
 
-Tắt dịch vụ quản trị không dùng đến; không công bố SSH, RDP hoặc giao diện cấu hình trực tiếp ra Internet nếu không có yêu cầu và cơ chế bảo vệ tương xứng. Ưu tiên giao thức và chế độ xác thực hiện đại, cập nhật bản vá, giới hạn nguồn truy cập và tránh bật cả giao thức quản trị cũ lẫn giao thức mới một cách không cần thiết.
+Disable unused management services; never expose SSH, RDP, or admin UIs directly to the Internet without strict justification and matching controls. Prefer modern protocols and auth modes, apply patches, restrict source IPs, and avoid leaving legacy and modern management protocols enabled side by side unnecessarily.
 
-Với thiết bị Wi-Fi, lưu lượng khách nối vào SSID của khách cần bị cách ly khỏi giao diện quản trị access point/controller. Với hạ tầng đám mây, cần bảo vệ **cloud management API** bằng IAM, xác thực mạnh, phân quyền theo tài nguyên, log hoạt động và chính sách tổ chức. Các API quản trị đám mây có thể truy cập qua Internet dưới dạng HTTPS, nên một subnet quản trị riêng **không đủ** để kiểm soát toàn bộ quyền điều hành cloud.
+For Wi-Fi, traffic on guest SSIDs must be isolated from AP/controller management interfaces. In cloud environments, protect **cloud management APIs** with IAM, strong authentication, resource-level authorization, activity logs, and organizational policies. Because cloud control APIs are often HTTPS-reachable over the Internet, a private management subnet alone **cannot** govern full cloud administrative privileges.
 
-## 8. Bảo vệ giao thức nghiệp vụ
+## 8. Securing Business Protocols
 
-### 8.1. Xác thực và phân quyền ở tầng ứng dụng
+### 8.1. Application-Layer Authentication and Authorization
 
-Trong API đơn hàng, việc client có thể kết nối HTTPS tới server không có nghĩa client được xem hoặc sửa đơn hàng của người khác. Ứng dụng cần xác thực caller và kiểm tra **quyền đối với từng tài nguyên/hành động**. Dịch vụ nội bộ cũng cần danh tính riêng; một máy nằm trong application zone không được mặc nhiên xem là đáng tin cậy.
+In an order API, a client's ability to establish HTTPS to the server does not entitle it to view or edit someone else's orders. Applications must authenticate callers and check **permissions per resource and action**. Internal services also need distinct identities; a host inside the application zone must never be implicitly trusted.
 
-Đối với cơ sở dữ liệu, tài khoản ứng dụng nên chỉ có quyền cần thiết, dùng cơ chế bảo vệ kết nối phù hợp và không sử dụng tài khoản quản trị DB cho luồng nghiệp vụ hằng ngày. Với message broker, quyền publish/subscribe phải giới hạn theo queue, topic hoặc phạm vi nghiệp vụ.
+For databases, application accounts should carry only required privileges, use protected connections, and never run daily business workloads as DB admins. For message brokers, restrict publish/subscribe rights per queue, topic, or business scope.
 
-### 8.2. Bảo vệ dữ liệu và chống lạm dụng
+### 8.2. Data Protection and Anti-Abuse
 
-Ưu tiên TLS với xác thực điểm cuối đúng, quản lý vòng đời chứng thư và chống cấu hình mã hóa yếu. Đặt giới hạn tốc độ và kích thước yêu cầu thích hợp; kiểm soát đầu vào, tránh lộ dữ liệu qua log và quan sát các lỗi xác thực/phân quyền. Sử dụng WAF hoặc bảo vệ API tại điểm có ý nghĩa nhưng vẫn phải kiểm soát logic nghiệp vụ trong ứng dụng.
+Prefer TLS with strict endpoint verification, certificate lifecycle management, and hardened cipher settings. Enforce request rate and size limits; validate input, keep secrets out of logs, and monitor auth/authz failures. Deploy WAF or API protection where appropriate while keeping core business logic checks inside the application.
 
-Đối với giao thức chạy qua UDP hoặc kết nối lâu dài như MQTT, cần xét giới hạn tài nguyên, quản lý phiên, quyền của từng thiết bị và trường hợp thiết bị bị chiếm quyền. Các biện pháp đó bổ sung cho firewall và IDS/IPS.
+For UDP-based or long-lived protocols like MQTT, enforce resource caps, session governance, per-device credentials, and device-compromise containment. These controls complement firewalls and IDS/IPS.
 
-### 8.3. Phân đoạn giữa các dịch vụ nghiệp vụ
+### 8.3. Segmentation Between Business Services
 
-Không mở toàn bộ dải application zone đến data zone. Chỉ những workload cần truy cập DB mới được phép kết nối tới đúng đích và cổng; đồng thời DB kiểm tra danh tính và quyền. **Microsegmentation** giúp kiểm soát lưu lượng đông–tây (east–west) giữa workload, kể cả khi chúng ở cùng mạng ảo hoặc cùng cụm triển khai.
+Do not open the entire application zone to the data zone. Allow only workloads needing DB access to reach exact target IPs and ports, while the DB verifies identity and permissions. **Microsegmentation** governs east–west traffic between workloads, even within the same virtual network or cluster.
 
-## 9. Phân tích lưu lượng và giám sát hai nhóm giao thức
+## 9. Traffic Analysis and Monitoring Across Both Groups
 
-Muốn đánh giá một kết nối, trước tiên cần biết **ai khởi tạo, đích ở đâu, dùng giao thức gì, thời điểm nào và mục đích dự kiến là gì**. Các nguồn dữ liệu thường gồm flow log, firewall log, log VPN/ZTNA, DNS log, sự kiện IDS/IPS, nhật ký xác thực và log ứng dụng.
+To evaluate any connection, identify **who initiated it, target, protocol, timestamp, and intended purpose**. Common telemetry sources include flow logs, firewall logs, VPN/ZTNA logs, DNS logs, IDS/IPS alerts, auth logs, and application logs.
 
-| Dấu hiệu quan sát | Cách diễn giải có thể xảy ra | Kiểm tra bổ sung |
-| --- | --- | --- |
-| Máy chủ web bắt đầu kết nối TCP 22 đến nhiều thiết bị mạng | Có thể là dò quét đường quản trị hoặc cấu hình sai | Đối chiếu danh sách luồng cho phép, danh tính nguồn, log firewall |
-| Nhiều lần SSH thất bại từ mạng người dùng tới bastion | Có thể là nhập sai, tự động hóa lỗi hoặc thử đăng nhập trái phép | Kiểm tra tài khoản, địa chỉ nguồn, MFA, mốc thời gian |
-| Bộ giám sát đột ngột gửi nhiều truy vấn SNMP tới thiết bị lạ | Có thể là thay đổi cấu hình giám sát hoặc lạm dụng thông tin xác thực | So sánh inventory, lịch thay đổi và đích UDP 161 |
-| Order API phát sinh truy vấn DB tăng đột biến | Có thể do tải thật, lỗi ứng dụng hoặc lạm dụng API | Ghép log API, metric DB, tài khoản và loại truy vấn |
-| Dữ liệu ra ngoài tăng mạnh trên HTTPS | Có thể là tải hợp lệ hoặc rò rỉ dữ liệu | Xác định dịch vụ đích, danh tính, dung lượng và hành vi ứng dụng |
-| Thiết bị mạng ngừng gửi log về collector | Có thể lỗi kết nối, cấu hình hoặc thao tác che giấu dấu vết | Kiểm tra sức khỏe collector, tuyến, chứng thư và log tại nguồn |
+| Observed Indicator | Possible Interpretation | Additional Verification |
+|---|---|---|
+| Web server initiates TCP 22 to multiple network devices | Possible admin-path scanning or misconfiguration | Check allowlisted flows, source identity, firewall logs |
+| Repeated SSH failures from user subnet to bastion | Mistyped passwords, broken automation, or brute force | Inspect account, source IP, MFA, timestamps |
+| Monitoring suddenly polls SNMP on unfamiliar devices | Monitoring config change or credential abuse | Compare asset inventory, change calendar, UDP 161 targets |
+| Order API triggers sudden spike in DB queries | Real traffic surge, app bug, or API abuse | Correlate API logs, DB metrics, DB user, query patterns |
+| Large surge in outbound HTTPS data | Legitimate transfer or data exfiltration | Identify destination service, identity, volume, app behavior |
+| Network appliance stops shipping logs to collector | Link/config fault or log tampering | Check collector health, routes, certs, local device logs |
 
-Số cổng giúp **lọc sơ bộ** nhưng không đủ kết luận loại lưu lượng: TCP 443 có thể là API quản trị, API nghiệp vụ hoặc ứng dụng khác; lưu lượng có thể qua NAT, proxy hoặc được mã hóa. IDS/IPS và công cụ phân tích phải kết hợp metadata, danh tính, bối cảnh tài sản và nhật ký L7 để giảm cảnh báo sai.
+Port numbers offer **coarse filtering**, never conclusive traffic classification: TCP 443 could be an admin API, business API, or another app; traffic may traverse NAT, proxies, or encryption. IDS/IPS and analysts must combine metadata, identities, asset context, and L7 logs to cut false positives.
 
-### Ví dụ bộ lọc khi phân tích gói tin
+### Example Packet-Analysis Filters
 
-Trong Wireshark, các bộ lọc hiển thị dưới đây hỗ trợ kiểm tra **lưu lượng được phép thu thập**:
+In Wireshark, these display filters help inspect **authorized captures**:
 
 ~~~text
 tcp.port == 22
@@ -260,70 +260,70 @@ tcp.port == 5432
 tcp.port == 443 || udp.port == 443
 ~~~
 
-Đây là bộ lọc dựa trên cổng, **không phải bộ nhận dạng chắc chắn giao thức hoặc ý định**. Ví dụ, TLS có thể che nội dung yêu cầu; muốn biết một lệnh quản trị đã thực thi hay API đã sửa tài nguyên nào cần đọc log ở đầu cuối tương ứng. Trên hạ tầng sản xuất, thu thập gói tin phải tuân thủ phạm vi được ủy quyền và chính sách bảo vệ dữ liệu.
+These are port-based filters, **not reliable identifiers of protocol or intent**. For instance, TLS hides request content; verifying what admin command ran or which API resource changed requires reading endpoint logs. On production infrastructure, packet capture must follow authorized scope and data-protection policies.
 
-## 10. Kịch bản phân tích rủi ro
+## 10. Risk Analysis Scenarios
 
-### 10.1. Máy chủ ứng dụng bị chiếm quyền
+### 10.1. Compromised Application Server
 
-Giả sử kẻ tấn công khai thác được một API nằm trong application zone. Từ đó, chúng thử kết nối SSH tới router và cơ sở dữ liệu.
+Suppose an attacker exploits an API inside the application zone and attempts SSH connections to routers and databases.
 
-**Đường đến router:** Chính sách app → network management phải từ chối SSH, NETCONF, SNMP và các giao thức quản trị khi không có mục đích rõ ràng. IDS/IPS hoặc flow log có thể cảnh báo hành vi máy chủ ứng dụng bất ngờ liên hệ với các cổng quản trị.
+**Path to routers:** app → network management policies must deny SSH, NETCONF, SNMP, and admin protocols unless explicitly justified. IDS/IPS or flow logs can alert when an app server contacts management ports unexpectedly.
 
-**Đường đến DB:** API có thể vẫn được phép kết nối TCP 5432 để làm nghiệp vụ. Do đó, firewall một mình không loại bỏ rủi ro; tài khoản DB chỉ có quyền tối thiểu, API kiểm tra phân quyền, và hệ thống cần theo dõi truy vấn bất thường.
+**Path to DB:** the API may still be permitted TCP 5432 for business work. Thus, firewalls alone do not remove risk; DB accounts need least privilege, the API must enforce authorization, and anomalous queries must be monitored.
 
-**Bài học:** Cùng một máy bị chiếm quyền có thể thử tấn công cả đường quản trị lẫn nghiệp vụ; mỗi đường cần ranh giới mạng và kiểm soát danh tính/hành động riêng.
+**Lesson:** one compromised host can pivot toward both admin and business paths; each path needs separate network boundaries and identity/action controls.
 
-### 10.2. Tài khoản vận hành bị đánh cắp
+### 10.2. Stolen Operations Account
 
-Tài khoản có quyền SSH vào máy chủ hoặc thay đổi cấu hình firewall có thể gây ảnh hưởng lớn ngay cả khi mạng nghiệp vụ đã phân đoạn. Giảm thiểu bằng MFA, quyền theo vai trò, tài khoản riêng, phiên truy cập được ghi nhận, giới hạn thời gian cấp quyền và cơ chế thu hồi nhanh. Những thay đổi nhạy cảm có thể cần phê duyệt trong quy trình vận hành.
+An account authorized to SSH into servers or alter firewall rules poses major risk even when business networks are segmented. Mitigate with MFA, role-based access, individual accounts, recorded sessions, just-in-time privilege limits, and rapid revocation. Sensitive changes may require operational peer approval.
 
-### 10.3. Giao diện quản trị bị công bố nhầm
+### 10.3. Accidentally Exposed Admin Interface
 
-Một nhóm triển khai dịch vụ mới có thể mở TCP 443 từ Internet đến giao diện quản trị vì “đó là HTTPS”. Cách phát hiện là kiểm kê điểm kết thúc TLS, tên miền, đường dẫn API, chủ sở hữu hệ thống và chính sách truy cập; kiểm thử xem tài nguyên quản trị có lộ ra ngoài phạm vi cho phép không. Biện pháp khắc phục là giới hạn kênh truy cập quản trị theo danh tính và nguồn phù hợp, đồng thời giữ các endpoint công khai cần thiết cho nghiệp vụ.
+A deployment team might open TCP 443 from the Internet to an admin UI simply because "it uses HTTPS." Detect this by inventorying TLS termination points, hostnames, API routes, system owners, and access policies; test whether management endpoints are reachable outside approved boundaries. Remediate by restricting admin access by identity and source while keeping business endpoints public.
 
-## 11. Quy trình xác minh thiết kế và cấu hình
+## 11. Design and Configuration Verification Process
 
-Có thể dùng quy trình sau khi xây dựng hệ thống hoặc rà soát thay đổi:
+Use this process when building systems or reviewing changes:
 
-1. **Kiểm kê dịch vụ:** Liệt kê giao thức, cổng thực tế, máy chủ đích, người hoặc workload gọi, dữ liệu và mức đặc quyền. Không mặc định phân loại theo tên cổng.
-2. **Đánh dấu chức năng:** Với từng luồng, ghi rõ nghiệp vụ, quản trị, quan sát/hạ tầng hoặc control plane. Trường hợp đa chức năng cần tách quyền theo thao tác.
-3. **Vẽ trust zone:** Xác định public, DMZ, application, data, management, network devices và các điểm giao nhau, kể cả VPN/cloud.
-4. **Lập ma trận cho phép/từ chối:** Chỉ mở các đường cần thiết, ghi nhận người sở hữu và mục đích; quy định hành vi mặc định khi chưa có rule.
-5. **Xác định điểm thực thi:** Kiểm tra tuyến mạng có đi qua firewall/security group/host firewall đúng như dự kiến; kiểm tra thêm xác thực và phân quyền L7.
-6. **Kiểm thử tích cực:** Xác minh các luồng nghiệp vụ hợp lệ, truy cập quản trị được ủy quyền, giám sát và luồng gửi log vẫn hoạt động.
-7. **Kiểm thử tiêu cực:** Từ máy nghiệp vụ, thử kết nối đến cổng quản trị bị cấm; từ bên ngoài, thử đường trực tiếp đến DB hoặc giao diện quản trị trong phạm vi kiểm thử đã cấp phép.
-8. **Quan sát và rà soát:** Lưu log allow/deny, xác thực và hành động quản trị; xác minh cảnh báo cho đường đi lạ, rà soát rule dư thừa và thời hạn ngoại lệ.
+1. **Inventory services:** list actual protocols, ports, target hosts, callers/workloads, data, and privilege levels. Never classify solely by port name.
+2. **Tag functions:** label each flow as business, administrative, observability/infrastructure, or control plane. Split permissions by action for dual-use protocols.
+3. **Map trust zones:** mark public, DMZ, application, data, management, network devices, and intersections including VPN/cloud.
+4. **Build allow/deny matrix:** open only necessary paths, recording owner and purpose; enforce default-deny for unlisted flows.
+5. **Verify enforcement points:** confirm network routes traverse firewalls/security groups/host firewalls as designed; also verify L7 auth and authz.
+6. **Positive testing:** confirm legitimate business flows, authorized admin access, monitoring, and log shipping work.
+7. **Negative testing:** within authorized test scope, attempt forbidden admin ports from business hosts, and direct DB or admin access from outside.
+8. **Observe and audit:** retain allow/deny, auth, and admin action logs; verify alerts on unexpected paths; review stale rules and temporary exceptions.
 
-Ví dụ kiểm thử cho kiến trúc ở mục 6:
+Example test cases for Section 6's architecture:
 
-| Tình huống | Kỳ vọng |
+| Scenario | Expected Outcome |
 | --- | --- |
-| Khách hàng truy cập HTTPS web gateway | Thành công với yêu cầu hợp lệ |
-| Web gateway gọi API nghiệp vụ bằng danh tính hợp lệ | Thành công đúng quyền |
-| Nhân viên không có quyền quản trị thử SSH vào router | Bị từ chối và có sự kiện để kiểm tra |
-| Order API thử NETCONF đến thiết bị mạng | Bị chặn do không thuộc luồng cho phép |
-| Monitoring gửi truy vấn SNMPv3 hợp lệ đến thiết bị được quản lý | Nhận được kết quả được cấp quyền |
-| Thiết bị mạng gửi syslog qua TLS đến collector | Collector nhận được sự kiện và bảo vệ được kênh truyền |
-| Internet kết nối trực tiếp vào DB hoặc SSH của máy nội bộ | Bị từ chối |
+| Customer accesses HTTPS web gateway | Succeeds for valid requests |
+| Web gateway calls business API with valid identity | Succeeds within granted permissions |
+| Unprivileged staff attempts SSH to router | Denied and logged for review |
+| Order API attempts NETCONF to network device | Blocked as unpermitted flow |
+| Monitoring sends valid SNMPv3 query to managed device | Returns authorized metrics |
+| Network device ships syslog over TLS to collector | Collector receives events over protected channel |
+| Internet connects directly to DB or internal server SSH | Denied |
 
-Nếu một phép thử thất bại, cần xác định vấn đề nằm ở định tuyến, firewall, chứng thư, xác thực, phân quyền hay ứng dụng. **Kết nối TCP thành công** không đồng nghĩa **yêu cầu được phép thực hiện**; ngược lại, gói bị chặn tại mạng không chứng minh rằng ứng dụng phía sau đã được cấu hình an toàn.
+If a test fails, isolate whether the cause lies in routing, firewall, certificates, authentication, authorization, or the application. **TCP connection success** does not mean **the action is authorized**; conversely, a network drop does not prove the backend app is securely configured.
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-Check Questions
 
-1. Một hệ thống dùng HTTPS 443 cho cả website công khai và trang quản trị thiết bị. Vì sao không thể dùng số cổng để quyết định chính sách?
-2. SNMP polling và syslog forwarding có cùng chiều khởi tạo kết nối không? Nếu khác, điều đó ảnh hưởng thế nào tới firewall?
-3. Vì sao nên hạn chế đường SSH từ application zone tới thiết bị mạng dù ứng dụng có thể cần truy cập Internet để phục vụ khách hàng?
-4. Một API có TLS hợp lệ và firewall cho phép TCP 443. Những kiểm soát nào vẫn cần thiết để tránh người dùng xem dữ liệu của nhau?
-5. Khi triển khai trên cloud, vì sao cần kiểm soát IAM đối với API quản lý tài nguyên dù đã có mạng quản trị riêng?
-6. Lưu lượng DNS và BGP nên được gọi chung là giao thức quản trị thiết bị không? Giải thích chức năng từng loại.
+1. A system uses HTTPS 443 for both a public website and a device admin portal. Why can't port numbers determine policy?
+2. Do SNMP polling and syslog forwarding share the same connection initiation direction? If not, how does that affect firewall rules?
+3. Why restrict SSH from the application zone to network devices even if the app needs Internet access to serve customers?
+4. An API has valid TLS and TCP 443 open in the firewall. What controls are still needed to stop users from reading each other's data?
+5. In the cloud, why is IAM control over resource-management APIs needed even with a dedicated management network?
+6. Should DNS and BGP traffic both be labeled device-management protocols? Explain each protocol's function.
 
-**Gợi ý trả lời:** (1) Chức năng, danh tính và quyền ở L7 khác nhau; (2) SNMP polling thường từ monitoring đến thiết bị UDP 161, còn syslog thường từ thiết bị đến collector; (3) giảm khả năng di chuyển ngang và thay đổi hạ tầng khi máy nghiệp vụ bị chiếm; (4) xác thực người dùng, phân quyền đối tượng, kiểm soát API và nhật ký; (5) quyền cloud management API dựa trên danh tính/chính sách cloud và có thể hoạt động ngoài đường mạng nội bộ; (6) DNS là dịch vụ phân giải tên, BGP là giao thức trao đổi định tuyến thuộc control plane, không đồng nhất với SSH/NETCONF.
+**Answer hints:** (1) L7 functions, identities, and permissions differ; (2) SNMP polling runs monitoring → device UDP 161, while syslog normally runs device → collector; (3) limits lateral movement and infrastructure tampering if an app host is compromised; (4) user auth, object-level authz, API controls, and logging; (5) cloud management APIs rely on cloud identity/policy and can be reached outside internal network paths; (6) DNS provides name resolution, BGP is a control-plane routing protocol—distinct from SSH/NETCONF administration.
 
-## 13. Những điều cần ghi nhớ
+## 13. Key Takeaways
 
-- **Mục đích và mức đặc quyền** quyết định một luồng là quản trị hay nghiệp vụ; số cổng chỉ là một tín hiệu kỹ thuật.
-- **Mạng quản trị cần được bảo vệ độc lập với mạng dịch vụ.** Kiểm soát danh tính, phân quyền và ghi nhận hoạt động quản trị là trọng tâm.
-- **Giao thức nghiệp vụ cũng cần phòng vệ nhiều lớp.** Firewall, TLS, xác thực dịch vụ và kiểm tra quyền đối tượng bảo vệ các phần khác nhau của cùng kết nối.
-- **Phân loại đúng lưu lượng hỗ trợ phát hiện bất thường.** Ví dụ, máy chủ web truy cập NETCONF của switch là tín hiệu cần điều tra.
-- **OSI giúp đặt câu hỏi đúng ở từng lớp.** Muốn kết luận an toàn phải kết hợp tuyến mạng, cổng, danh tính, hành động ứng dụng và bằng chứng quan sát thực tế.
+- **Purpose and privilege level** determine whether a flow is administrative or business; port numbers are just one technical signal.
+- **Management networks need protection independent of service networks.** Identity control, authorization, and admin auditing are central.
+- **Business protocols also need defense in depth.** Firewalls, TLS, service auth, and object-level checks protect different layers of the same connection.
+- **Accurate traffic classification aids anomaly detection.** For instance, a web server contacting switch NETCONF ports signals an issue to investigate.
+- **OSI helps ask the right questions at each layer.** Concluding security requires combining network path, port, identity, application action, and live observational evidence.

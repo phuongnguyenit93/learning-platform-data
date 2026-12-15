@@ -1,126 +1,126 @@
-# Phân phối khóa cho một hoặc nhiều bên nhận
+# Key Distribution for One or Multiple Recipients
 
-## 1. Phân phối CEK là bài toán trung tâm của JWE
+## 1. CEK Distribution Is the Central Problem of JWE
 
-Trong JSON Web Encryption (JWE), **CEK (Content Encryption Key)** là khóa trực tiếp được dùng để mã hóa nội dung theo thuật toán `enc`. Bên nhận cần lấy được đúng CEK để xác thực và giải mã ciphertext.
+In JSON Web Encryption (JWE), the **CEK (Content Encryption Key)** is the key directly used to encrypt content under the `enc` algorithm. The recipient needs to obtain the exact CEK to authenticate and decrypt the ciphertext.
 
-Tham số `alg` xác định cách CEK được chuyển giao, bảo vệ hoặc suy ra. Tùy mô hình, bên phát hành có thể:
+The `alg` parameter determines how the CEK is delivered, protected, or derived. Depending on the model, the issuer may:
 
-- Mã hóa CEK bằng khóa công khai của bên nhận.
-- Wrap CEK bằng một KEK đối xứng mà hai bên đã chia sẻ an toàn.
-- Dùng ECDH và KDF để suy ra KEK rồi wrap CEK.
-- Dùng trực tiếp khóa chia sẻ hoặc CEK được suy ra theo thuật toán quản lý khóa.
+- Encrypt the CEK using the recipient's public key.
+- Wrap the CEK with a symmetric KEK securely shared between both parties.
+- Use ECDH and a KDF to derive a KEK and then wrap the CEK.
+- Directly use a shared key or a CEK derived per the key management algorithm.
 
-Với **một bên nhận**, JWE Compact Serialization thường đủ dùng. Với **nhiều bên nhận cùng cần đọc một nội dung**, JWE JSON General Serialization cho phép mã hóa nội dung một lần bằng một CEK, sau đó tạo phần khóa được bảo vệ riêng cho từng recipient.
+For **a single recipient**, JWE Compact Serialization is typically sufficient. For **multiple recipients that all need to read the same content**, JWE General JSON Serialization allows encrypting the content once with one CEK, then creating separately protected key entries for each recipient.
 
-Bài học này thuộc phần **Mã hóa JWE** của học phần **Security - JSON Web Token (JWT)** (`SECURITY_TOKEN_SECURITY_JWT`). Nội dung áp dụng cho chuẩn JWT/JOSE nói chung, độc lập với ngôn ngữ lập trình và framework.
+This lesson belongs to the **JWE Encryption** section of the **Security - JSON Web Token (JWT)** (`SECURITY_TOKEN_SECURITY_JWT`) module. The content applies to JWT/JOSE standards generally, independent of programming language and framework.
 
-## 2. Một bên nhận: phân phối CEK bằng khóa của recipient
+## 2. Single Recipient: Distributing the CEK Using the Recipient's Key
 
-### 2.1. Mã hóa CEK bằng public key
+### 2.1. Encrypting the CEK with a public key
 
-Một mô hình thường gặp là bên nhận có cặp khóa bất đối xứng:
+A common model is that the recipient has an asymmetric key pair:
 
-- **Public key:** bên phát hành dùng để mã hóa CEK.
-- **Private key:** chỉ bên nhận được ủy quyền giữ để giải mã CEK.
+- **Public key:** used by the issuer to encrypt the CEK.
+- **Private key:** held exclusively by the authorized recipient to decrypt the CEK.
 
-Ví dụ với `alg = RSA-OAEP-256` và `enc = A256GCM`:
+Example with `alg = RSA-OAEP-256` and `enc = A256GCM`:
 
-1. Bên phát hành tạo CEK ngẫu nhiên 256 bit theo yêu cầu của A256GCM.
-2. Bên phát hành tạo IV/nonce và mã hóa plaintext bằng CEK với AES-256-GCM.
-3. Bên phát hành dùng public key RSA của recipient để bảo vệ CEK theo RSA-OAEP-256.
-4. JWE mang protected header, encrypted key, IV, ciphertext và authentication tag.
-5. Bên nhận dùng private key tương ứng để khôi phục CEK, rồi xác thực và giải mã nội dung.
+1. The issuer generates a random 256-bit CEK per A256GCM requirements.
+2. The issuer generates an IV/nonce and encrypts the plaintext with the CEK using AES-256-GCM.
+3. The issuer uses the recipient's RSA public key to protect the CEK per RSA-OAEP-256.
+4. The JWE carries the protected header, encrypted key, IV, ciphertext, and authentication tag.
+5. The recipient uses the corresponding private key to recover the CEK, then authenticates and decrypts the content.
 
 ```mermaid
 flowchart TD
-    P[Plaintext] --> E[Mã hóa nội dung bằng CEK]
-    C[CEK ngẫu nhiên] --> E
-    C --> R[Mã hóa CEK bằng public key recipient]
+    P[Plaintext] --> E[Encrypt content with CEK]
+    C[Random CEK] --> E
+    C --> R[Encrypt CEK with recipient public key]
     R --> EK[Encrypted key]
-    E --> OUT[Đóng gói JWE]
+    E --> OUT[Assemble JWE]
     EK --> OUT
-    OUT --> IN[Recipient nhận JWE]
-    IN --> D[Private key khôi phục CEK]
-    D --> V[Xác thực tag và giải mã]
-    V --> OK[Chấp nhận plaintext]
+    OUT --> IN[Recipient receives JWE]
+    IN --> D[Private key recovers CEK]
+    D --> V[Verify tag and decrypt]
+    V --> OK[Accept plaintext]
 ```
 
-Bên phát hành không cần biết private key của recipient. Điều này giúp giảm nhu cầu chia sẻ bí mật giải mã giữa nhiều hệ thống. Tuy nhiên, public key phải được xác thực nguồn gốc và gắn đúng với danh tính recipient; lấy nhầm public key của kẻ tấn công có thể khiến nội dung được mã hóa cho sai người.
+The issuer does not need to know the recipient's private key. This reduces the need to share decryption secrets across multiple systems. However, the public key must have an authenticated origin and be bound to the right recipient identity; picking up an attacker's public key by mistake can result in content being encrypted for the wrong party.
 
-### 2.2. Dùng KEK đối xứng
+### 2.2. Using a symmetric KEK
 
-Nếu hai hệ thống đã có một KEK (Key Encryption Key) được phân phối qua kênh tin cậy, có thể dùng `A256KW` hoặc thuật toán wrap phù hợp:
+If two systems already have a KEK (Key Encryption Key) distributed over a trusted channel, `A256KW` or an appropriate wrapping algorithm can be used:
 
-- Bên phát hành tạo CEK riêng cho JWE.
-- Dùng KEK của recipient để wrap CEK.
-- Bên nhận dùng cùng KEK để unwrap CEK.
-- CEK sau đó được dùng bởi `enc` để xác thực và giải mã nội dung.
+- The issuer generates a per-JWE CEK.
+- Uses the recipient's KEK to wrap the CEK.
+- The recipient uses the same KEK to unwrap the CEK.
+- The CEK is then used by `enc` to authenticate and decrypt the content.
 
-Cách này thường phù hợp khi các dịch vụ đã có hạ tầng quản lý khóa đối xứng. Đổi lại, cả hai phía phải bảo vệ KEK, kiểm soát quyền truy cập và phối hợp rotation.
+This approach is often suitable when services already have symmetric key management infrastructure. In return, both sides must protect the KEK, control access permissions, and coordinate rotation.
 
-### 2.3. ECDH-ES với một recipient
+### 2.3. ECDH-ES with a single recipient
 
-Với `ECDH-ES` trực tiếp, bên phát hành và recipient dùng ECDH cùng KDF theo JWA để suy ra CEK. Với `ECDH-ES+A256KW`, ECDH/KDF tạo KEK rồi KEK wrap CEK riêng.
+With direct `ECDH-ES`, the issuer and recipient use ECDH together with a JWA-compliant KDF to derive the CEK. With `ECDH-ES+A256KW`, ECDH/KDF produces a KEK, and the KEK wraps a separate CEK.
 
-Khóa riêng không được gửi trong JWE. Các tham số public key cần thiết, chẳng hạn `epk`, được biểu diễn trong JOSE Header theo chuẩn. Không được tự dùng kết quả ECDH thô làm CEK hoặc KEK; phải dùng KDF và các tham số ngữ cảnh đúng theo JWA.
+The private key is never sent in the JWE. Required public key parameters, such as `epk`, are represented in the JOSE Header per the standard. Do not directly use raw ECDH output as a CEK or KEK; you must use the KDF and contextual parameters per JWA.
 
-## 3. Một recipient và nhiều recipient khác nhau thế nào?
+## 3. How Do Single-Recipient and Multi-Recipient Differ?
 
-Một JWE Compact có đúng một phần encrypted key và chỉ biểu diễn một recipient. JWE JSON Serialization hỗ trợ một hoặc nhiều recipient.
+A Compact JWE has exactly one encrypted key field and represents only one recipient. JWE JSON Serialization supports one or multiple recipients.
 
-| Định dạng | Cách biểu diễn | Số recipient |
+| Format | Representation | Number of Recipients |
 | --- | --- | ---: |
-| JWE Compact Serialization | Năm phần ngăn cách bằng dấu chấm | Một |
-| JWE Flattened JSON Serialization | Các trường protected, header, encrypted_key, iv, ciphertext, tag trong một JSON object | Một |
-| JWE General JSON Serialization | Có mảng `recipients`, mỗi phần tử có header và encrypted_key riêng | Một hoặc nhiều |
+| JWE Compact Serialization | Five parts separated by dots | One |
+| JWE Flattened JSON Serialization | Fields `protected`, `header`, `encrypted_key`, `iv`, `ciphertext`, `tag` in a single JSON object | One |
+| JWE General JSON Serialization | Has a `recipients` array, each element having its own `header` and `encrypted_key` | One or more |
 
-Với JSON Serialization:
+With JSON Serialization:
 
-- `protected` chứa protected header được mã hóa Base64url.
-- `unprotected` có thể chứa header chung không được bảo vệ.
-- Mỗi phần tử trong `recipients` biểu diễn một recipient, có thể mang `header` và `encrypted_key` riêng.
-- `iv`, `ciphertext` và `tag` là các thành phần nội dung dùng chung.
-- `aad` có thể mang AAD bổ sung theo RFC 7516.
+- `protected` contains the Base64url-encoded protected header.
+- `unprotected` may contain shared unprotected headers.
+- Each item in `recipients` represents a recipient, which may carry its own `header` and `encrypted_key`.
+- `iv`, `ciphertext`, and `tag` are shared content components.
+- `aad` may carry additional AAD per RFC 7516.
 
-Trong mô hình nhiều recipient, thông thường **một CEK được dùng để mã hóa nội dung một lần**. Sau đó, CEK đó được bảo vệ riêng cho từng recipient. Vì vậy, một JWE có thể có nhiều encrypted key nhưng chỉ có một ciphertext.
+In the multi-recipient model, typically **a single CEK is used to encrypt the content once**. That CEK is then protected separately for each recipient. Hence, a JWE can have multiple encrypted keys while having only one ciphertext.
 
-## 4. Nhiều recipient: một ciphertext, nhiều encrypted key
+## 4. Multiple Recipients: One Ciphertext, Multiple Encrypted Keys
 
-Giả sử một tổ chức cần gửi cùng một thông điệp mã hóa cho ba dịch vụ được phép đọc: Billing, Audit và Archive.
+Suppose an organization needs to send the same encrypted message to three authorized reading services: Billing, Audit, and Archive.
 
-Luồng có thể là:
+The flow can be:
 
-1. Bên phát hành tạo một CEK ngẫu nhiên.
-2. Dùng CEK và thuật toán `enc` để mã hóa plaintext một lần, tạo ciphertext và tag.
-3. Dùng khóa của Billing để bảo vệ CEK, tạo encrypted key thứ nhất.
-4. Dùng khóa của Audit để bảo vệ cùng CEK, tạo encrypted key thứ hai.
-5. Dùng khóa của Archive để bảo vệ cùng CEK, tạo encrypted key thứ ba.
-6. Đưa ba recipient entries và nội dung mã hóa chung vào JWE General JSON Serialization.
-7. Mỗi dịch vụ dùng khóa riêng của mình để khôi phục cùng CEK, rồi xác thực tag và giải mã cùng nội dung.
+1. The issuer generates a random CEK.
+2. Uses the CEK and `enc` algorithm to encrypt the plaintext once, producing ciphertext and tag.
+3. Uses Billing's key to protect the CEK, creating the first encrypted key.
+4. Uses Audit's key to protect the same CEK, creating the second encrypted key.
+5. Uses Archive's key to protect the same CEK, creating the third encrypted key.
+6. Places the three recipient entries and shared encrypted content into JWE General JSON Serialization.
+7. Each service uses its own key to recover the same CEK, then verifies the tag and decrypts the same content.
 
 ```mermaid
 flowchart TD
-    P[Plaintext] --> E[Mã hóa một lần]
-    K[CEK dùng chung] --> E
-    K --> A[Bảo vệ CEK cho Billing]
-    K --> B[Bảo vệ CEK cho Audit]
-    K --> C[Bảo vệ CEK cho Archive]
-    E --> CT[Ciphertext + IV + tag dùng chung]
-    A --> KA[Encrypted key Billing]
-    B --> KB[Encrypted key Audit]
-    C --> KC[Encrypted key Archive]
+    P[Plaintext] --> E[Encrypt once]
+    K[Shared CEK] --> E
+    K --> A[Protect CEK for Billing]
+    K --> B[Protect CEK for Audit]
+    K --> C[Protect CEK for Archive]
+    E --> CT[Shared ciphertext + IV + tag]
+    A --> KA[Billing encrypted key]
+    B --> KB[Audit encrypted key]
+    C --> KC[Archive encrypted key]
     CT --> J[JWE General JSON]
     KA --> J
     KB --> J
     KC --> J
 ```
 
-Mỗi recipient nhận cùng ciphertext nhưng có phần encrypted key được tạo theo khóa và thuật toán quản lý khóa tương ứng. Recipient không cần biết khóa của những recipient khác.
+Each recipient receives the same ciphertext yet has an encrypted key entry created under its corresponding key and key management algorithm. A recipient does not need to know the keys of other recipients.
 
-### 4.1. Ví dụ JWE General JSON Serialization
+### 4.1. JWE General JSON Serialization example
 
-Ví dụ cấu trúc dưới đây dùng placeholder, không phải một JWE có thể giải mã thực tế:
+The structural example below uses placeholders and is not a practically decryptable JWE:
 
 ```json
 {
@@ -160,156 +160,156 @@ Ví dụ cấu trúc dưới đây dùng placeholder, không phải một JWE c�
 }
 ```
 
-Trong ví dụ:
+In the example:
 
-- Protected header chỉ chứa `enc` vì tất cả recipient cùng dùng một thuật toán mã hóa nội dung.
-- `alg` và `kid` được đặt trong header của từng recipient vì mỗi bên có thể dùng cơ chế quản lý khóa và khóa khác nhau.
-- Recipient Archive dùng ECDH-ES+A256KW nên có thêm tham số `epk` theo yêu cầu của thuật toán.
-- Ciphertext, IV và tag chỉ xuất hiện một lần, được dùng chung cho tất cả recipient.
+- The protected header contains only `enc` because all recipients share the same content encryption algorithm.
+- `alg` and `kid` are placed inside each recipient's header because each party may use a different key management mechanism and key.
+- Recipient Archive uses `ECDH-ES+A256KW` and therefore includes the `epk` parameter as required by the algorithm.
+- Ciphertext, IV, and tag appear only once and are shared across all recipients.
 
-Đây là cấu trúc minh họa về cách tổ chức trường. Trong triển khai, cần mã hóa Base64url đúng chuẩn, tạo các giá trị khóa hợp lệ và tuân thủ vị trí header được RFC 7516/JWA cho phép.
+This is an illustrative structure showing field organization. In implementation, perform compliant Base64url encoding, generate valid key values, and respect header placements permitted by RFC 7516/JWA.
 
-### 4.2. Bên nhận xử lý như thế nào?
+### 4.2. How does the recipient process it?
 
-Mỗi recipient cần:
+Each recipient needs to:
 
-1. Nhận diện recipient entry dành cho mình theo chính sách khóa đã cấu hình.
-2. Kiểm tra thuật toán `alg` có nằm trong danh sách được phép không.
-3. Chọn khóa tin cậy theo `kid` hoặc cơ chế ánh xạ đã cấu hình.
-4. Dùng khóa đó để giải mã/unwrap encrypted key hoặc suy ra CEK theo `alg`.
-5. Dùng CEK cùng `enc`, IV, ciphertext, tag và AAD để xác thực và giải mã.
-6. Chỉ sử dụng plaintext khi kiểm tra xác thực thành công.
+1. Identify the recipient entry intended for it according to the configured key policy.
+2. Verify whether the `alg` algorithm is in the allowlist.
+3. Select a trusted key by `kid` or configured mapping mechanism.
+4. Use that key to decrypt/unwrap the encrypted key or derive the CEK per `alg`.
+5. Use the CEK along with `enc`, IV, ciphertext, tag, and AAD to authenticate and decrypt.
+6. Only use the plaintext when authentication succeeds.
 
-Một JWE General có thể chứa nhiều recipient entries; một recipient thường chỉ cần xử lý entry phù hợp với khóa của mình. Nếu không có khóa phù hợp hoặc tag không hợp lệ, phải từ chối JWE.
+A General JWE can contain many recipient entries; a recipient typically only needs to process the entry matching its own key. If no matching key exists or the tag is invalid, reject the JWE.
 
-## 5. Chọn thuật toán quản lý khóa cho nhiều recipient
+## 5. Choosing Key Management Algorithms for Multiple Recipients
 
-Với một ciphertext dùng chung, mỗi recipient cần có cách lấy **cùng một CEK**. Vì vậy, các thuật toán quản lý khóa phải hỗ trợ bảo vệ CEK hiện có cho từng recipient.
+With a single shared ciphertext, each recipient needs a way to obtain **the exact same CEK**. Therefore, the key management algorithms must support protecting an existing CEK individually for each recipient.
 
-| Mô hình | Có phù hợp với nhiều recipient trong cùng JWE? | Cách hoạt động |
+| Model | Suitable for Multiple Recipients in the Same JWE? | How It Works |
 | --- | --- | --- |
-| RSA-OAEP-256 | Có | Mã hóa cùng CEK riêng cho từng public key recipient |
-| AES Key Wrap (`A128KW`, `A192KW`, `A256KW`) | Có | Dùng KEK riêng của từng recipient để wrap cùng CEK |
-| ECDH-ES+A128KW / A192KW / A256KW | Có | Mỗi recipient thỏa thuận KEK rồi wrap cùng CEK |
-| `dir` | Không phù hợp với mô hình nhiều recipient | Khóa chia sẻ được dùng trực tiếp làm CEK, không có CEK riêng để wrap cho từng bên |
-| ECDH-ES trực tiếp | Không phù hợp với mô hình nhiều recipient | Mỗi thỏa thuận trực tiếp suy ra CEK; không thể dùng các CEK khác nhau cho cùng ciphertext |
+| RSA-OAEP-256 | Yes | Encrypts the same CEK individually for each recipient's public key |
+| AES Key Wrap (`A128KW`, `A192KW`, `A256KW`) | Yes | Uses each recipient's own KEK to wrap the same CEK |
+| ECDH-ES+A128KW / A192KW / A256KW | Yes | Each recipient agrees on a KEK and wraps the same CEK |
+| `dir` | Not suitable for multi-recipient model | Shared key is used directly as CEK; no separate CEK to wrap per party |
+| Direct ECDH-ES | Not suitable for multi-recipient model | Each direct agreement derives a CEK; different CEKs cannot be used for the same ciphertext |
 
-Trong xử lý nhiều recipient theo JWE, các thuật toán trực tiếp `dir` và `ECDH-ES` không được dùng cho nhiều recipient trong cùng một JWE. Nếu cần nhiều recipient, hãy dùng phương thức có thể bảo vệ cùng CEK riêng cho từng bên, hoặc tạo một JWE riêng cho từng recipient.
+In JWE multi-recipient handling, direct algorithms `dir` and direct `ECDH-ES` must not be used for multiple recipients within the same JWE. When multiple recipients are needed, use a method capable of protecting the same CEK individually for each party, or generate a separate JWE per recipient.
 
-Đừng nhầm việc mỗi recipient dùng thuật toán `alg` khác nhau với việc mỗi recipient có payload khác nhau. Trong một JWE General, nội dung được mã hóa là chung.
+Do not confuse each recipient using a different `alg` algorithm with each recipient having a different payload. Within a single General JWE, the encrypted content is shared.
 
-## 6. Phân phối và xác thực khóa của recipient
+## 6. Distributing and Authenticating Recipient Keys
 
-Khóa công khai không cần giữ bí mật, nhưng **phải xác thực được nó thực sự thuộc về recipient dự kiến**. Nếu bên phát hành mã hóa CEK cho public key do kẻ tấn công thay thế, JWE có thể hợp lệ về mặt mật mã nhưng chỉ kẻ tấn công giải mã được.
+A public key does not need to be kept secret, yet **it must be verified to genuinely belong to the intended recipient**. If the issuer encrypts the CEK for a public key substituted by an attacker, the JWE can still be cryptographically valid, yet only the attacker can decrypt it.
 
-### 6.1. Các nguồn khóa thường gặp
+### 6.1. Common key sources
 
-- **JWKS endpoint được cấu hình tin cậy:** lấy public key theo quy trình discovery đã xác thực và ràng buộc với danh tính recipient.
-- **Chứng thư số:** kiểm tra chuỗi chứng thư, thời hạn, mục đích sử dụng, chủ thể và chính sách tin cậy.
-- **Kho khóa nội bộ hoặc KMS:** ánh xạ danh tính dịch vụ với key version và quyền sử dụng khóa.
-- **Khóa chia sẻ đối xứng:** phân phối qua kênh quản lý bí mật an toàn, với quyền truy cập giới hạn.
+- **Trusted configured JWKS endpoint:** retrieve public keys via an authenticated discovery process bound to the recipient identity.
+- **Digital certificates:** verify certificate chain, validity period, key usage, subject, and trust policy.
+- **Internal key store or KMS:** map service identity to key version and key usage permissions.
+- **Shared symmetric keys:** distribute via a secure secrets management channel with restricted access.
 
-Các trường như `kid`, `jku`, `x5u`, `jwk` hoặc `x5c` có thể xuất hiện trong JOSE Header. Không nên mặc định dữ liệu khóa hoặc URL lấy từ token là đáng tin:
+Fields such as `kid`, `jku`, `x5u`, `jwk`, or `x5c` can appear in the JOSE Header. Do not treat key data or URLs obtained from a token as trustworthy by default:
 
-- `kid` chỉ là định danh/gợi ý chọn khóa, không phải bằng chứng xác thực.
-- Không tự động truy cập URL `jku` hoặc `x5u` do token không tin cậy cung cấp. Việc này có thể tạo SSRF hoặc khiến hệ thống tải khóa từ nguồn của kẻ tấn công.
-- Nếu dùng JWKS URL, cấu hình trước nguồn được phép, xác thực kết nối, kiểm tra danh tính issuer/recipient và kiểm soát cache.
-- Nếu dùng `jwk` hoặc `x5c` nhúng trong token, phải xác minh khóa/chứng thư theo trust anchor và chính sách đã cấu hình; không tin chỉ vì dữ liệu nằm trong header.
+- `kid` is only a key selection identifier/hint, not proof of authentication.
+- Never automatically fetch `jku` or `x5u` URLs supplied by an untrusted token. Doing so can cause SSRF or make the system load keys from an attacker's source.
+- If using a JWKS URL, pre-configure permitted sources, authenticate the connection, verify issuer/recipient identity, and control caching.
+- If using embedded `jwk` or `x5c` in a token, verify the key/certificate against a configured trust anchor and policy; do not trust it merely because the data sits in the header.
 
-### 6.2. Tách khóa theo mục đích
+### 6.2. Separating keys by purpose
 
-Không dùng lẫn:
+Do not mix:
 
-- Khóa riêng để ký JWS.
-- Khóa riêng để giải mã JWE.
-- KEK dùng để wrap CEK.
-- CEK dùng để mã hóa nội dung.
+- Private keys for signing JWS.
+- Private keys for decrypting JWE.
+- KEKs used to wrap CEKs.
+- CEKs used to encrypt content.
 
-Tách khóa theo mục đích, môi trường và recipient giúp giảm phạm vi ảnh hưởng khi một khóa bị lộ. Quyền unwrap hoặc giải mã nên được giới hạn theo danh tính workload và nguyên tắc quyền tối thiểu.
+Separating keys by purpose, environment, and recipient reduces the blast radius when a key is compromised. Unwrap or decryption permissions should be scoped by workload identity and the principle of least privilege.
 
-## 7. Quản lý vòng đời recipient
+## 7. Managing the Recipient Lifecycle
 
-Phân phối khóa không kết thúc khi JWE được phát hành. Danh sách recipient và các khóa của họ có vòng đời riêng.
+Key distribution does not end when a JWE is issued. The recipient list and their keys have their own lifecycle.
 
-### 7.1. Thêm recipient
+### 7.1. Adding a recipient
 
-Trong mô hình một ciphertext dùng chung, muốn thêm recipient mới cần tạo một recipient entry có encrypted key bảo vệ cùng CEK cho bên đó. Việc này đòi hỏi bên thực hiện phải có quyền truy cập CEK hoặc có một dịch vụ quản lý khóa được phép thực hiện thao tác đó.
+In the shared-ciphertext model, adding a new recipient requires creating a recipient entry containing an encrypted key that protects the same CEK for that party. This requires the actor performing it to have access to the CEK or an authorized key management service to carry out the operation.
 
-JWE JSON Serialization không đưa toàn bộ mảng recipients vào AAD của mã hóa nội dung. Vì vậy, tag nội dung không phải chữ ký xác thực danh sách recipient. Các header không được bảo vệ và recipient entries cần được xử lý theo đúng ranh giới tin cậy của hệ thống. Không dùng riêng authentication tag để chứng minh danh sách người nhận là do issuer phê duyệt.
+JWE JSON Serialization does not include the entire `recipients` array in the content encryption AAD. Therefore, the content tag is not a signature authenticating the recipient list. Unprotected headers and recipient entries must be handled according to the system's trust boundaries. Never rely solely on the authentication tag to prove the recipient list was approved by the issuer.
 
-Nếu chính sách yêu cầu xác minh ai được phép nhận nội dung, cần một cơ chế kiểm soát và xác thực metadata recipient riêng. Ví dụ có thể ký một envelope chứa danh sách recipient dự kiến và yêu cầu bên nhận kiểm tra danh tính của mình. Tuy nhiên, một recipient đã giải mã được CEK luôn có thể chia sẻ CEK hoặc plaintext ra ngoài; chữ ký metadata không thể ngăn một người nhận hợp lệ cố ý tiết lộ dữ liệu.
+If policy requires verifying who is authorized to receive the content, a separate mechanism to control and authenticate recipient metadata is needed. For instance, an envelope containing the intended recipient list can be signed and the recipient required to check its own identity. However, any recipient that has already decrypted the CEK can always share the CEK or plaintext externally; metadata signatures cannot prevent a valid recipient from intentionally leaking data.
 
-### 7.2. Xóa hoặc thu hồi recipient
+### 7.2. Removing or revoking a recipient
 
-Xóa một entry khỏi bản JSON không thu hồi được bản JWE mà recipient đã nhận trước đó. Họ có thể đã lưu encrypted key, CEK hoặc plaintext.
+Deleting an entry from a JSON document does not revoke JWEs that the recipient has already received earlier. They may have already saved the encrypted key, CEK, or plaintext.
 
-Để ngừng cấp quyền giải mã cho một recipient đối với **các nội dung phát hành trong tương lai**:
+To stop granting decryption access to a recipient for **future issued content**:
 
-1. Loại recipient khỏi chính sách phát hành.
-2. Phát hành JWE mới với CEK mới.
-3. Chỉ bảo vệ CEK mới cho các recipient còn được phép.
-4. Thu hồi hoặc ngừng dùng khóa recipient cũ nếu khóa đó bị xâm phạm hay không còn cần thiết.
-5. Có cơ chế thu hồi token/phiên ở tầng ứng dụng nếu token cũ vẫn được chấp nhận.
+1. Remove the recipient from the issuance policy.
+2. Issue a new JWE with a new CEK.
+3. Protect the new CEK only for the remaining authorized recipients.
+4. Revoke or disable the old recipient key if it was compromised or is no longer needed.
+5. Maintain application-layer token/session revocation if old tokens would still be accepted.
 
-Nếu muốn loại một recipient khỏi một nội dung đã phát hành, cần mã hóa lại nội dung bằng CEK mới và chỉ cấp CEK mới cho các recipient còn lại. Dù vậy, không thể thu hồi plaintext mà recipient cũ đã lưu hoặc sao chép.
+To exclude a recipient from content already issued, the content must be re-encrypted with a new CEK and the new CEK granted only to the remaining recipients. Even then, plaintext that the former recipient already saved or copied cannot be revoked.
 
-### 7.3. Rotation khóa recipient
+### 7.3. Recipient key rotation
 
-Một quy trình rotation thường gồm:
+A rotation process typically includes:
 
-1. Đăng ký key version mới của recipient qua nguồn tin cậy.
-2. Cập nhật bên phát hành để dùng public key/KEK mới cho JWE mới.
-3. Giữ khóa cũ ở chế độ chỉ giải mã trong thời gian token cũ còn hợp lệ hoặc còn cần xử lý.
-4. Theo dõi token còn phụ thuộc key version cũ.
-5. Ngừng hoặc hủy khóa cũ theo chính sách lưu trữ và khả năng phục hồi.
+1. Registering the recipient's new key version via a trusted source.
+2. Updating the issuer to use the new public key/KEK for new JWEs.
+3. Keeping the old key in decrypt-only mode while old tokens remain valid or still need processing.
+4. Monitoring tokens still depending on the old key version.
+5. Disabling or destroying the old key per retention policy and recovery requirements.
 
-Nếu private key của recipient bị lộ, cần đánh giá các JWE đã phát hành cho public key tương ứng. Kẻ tấn công có thể giải mã những bản JWE đã lưu nếu chúng được bảo vệ bằng khóa riêng bị lộ và CEK không có lớp bảo vệ bổ sung.
+If a recipient's private key is compromised, evaluate JWEs previously issued to the corresponding public key. An attacker can decrypt stored JWEs if they were protected by the compromised private key and the CEK lacks an additional protection layer.
 
-## 8. Một JWE nhiều recipient có giới hạn gì?
+## 8. What Are the Limitations of a Multi-Recipient JWE?
 
-### 8.1. Mọi recipient thành công đều đọc cùng plaintext
+### 8.1. Every successful recipient reads the same plaintext
 
-Một JWE General dùng chung một ciphertext. Vì vậy, tất cả recipient có thể khôi phục CEK thành công đều có quyền đọc cùng nội dung.
+A General JWE shares a single ciphertext. Therefore, every recipient capable of recovering the CEK can decrypt the exact same content.
 
-Không dùng một JWE nhiều recipient để thể hiện các mức phân quyền khác nhau, chẳng hạn:
+Do not use a multi-recipient JWE to express different authorization levels, such as:
 
-- Billing được đọc thông tin thanh toán.
-- Audit chỉ được đọc metadata kiểm toán.
-- Archive chỉ được đọc dữ liệu đã ẩn danh.
+- Billing is permitted to read payment details.
+- Audit is only permitted to read audit metadata.
+- Archive is only permitted to read anonymized data.
 
-Nếu mỗi bên chỉ được phép đọc một tập dữ liệu khác nhau, hãy tạo payload và JWE riêng cho từng nhóm quyền hoặc cung cấp dữ liệu qua API có kiểm soát truy cập.
+If each party is only permitted to read a distinct subset of data, create separate payloads and JWEs per permission group or serve data through an access-controlled API.
 
-### 8.2. Thêm recipient không giống với xác thực issuer
+### 8.2. Adding a recipient is not the same as issuer authentication
 
-Việc một recipient giải mã được JWE chứng minh họ có khóa phù hợp và nội dung vượt qua kiểm tra xác thực. Nó không tự chứng minh danh tính bên phát hành.
+A recipient's ability to decrypt a JWE proves it holds a matching key and the content passed authentication checks. It does not by itself prove the issuer's identity.
 
-Nếu cần cả bí mật và xác thực nguồn, có thể ký JWS trước rồi mã hóa JWS trong JWE. Nếu cần bảo vệ cả chính sách recipient, cần ký hoặc xác thực envelope metadata riêng và kiểm tra theo danh tính recipient.
+If both confidentiality and origin authentication are needed, sign a JWS first and then encrypt the JWS inside JWE. If recipient policy also needs protection, sign or authenticate recipient metadata separately and verify against the recipient identity.
 
-### 8.3. Nhiều recipient làm tăng phạm vi rủi ro
+### 8.3. More recipients increase risk scope
 
-Mỗi recipient bổ sung làm tăng số khóa, điểm cuối, quyền truy cập và quy trình thu hồi cần quản lý. Một recipient có thể lưu CEK hoặc plaintext, nên dữ liệu không còn nằm hoàn toàn trong quyền kiểm soát của bên phát hành.
+Each additional recipient increases the number of keys, endpoints, access permissions, and revocation processes to manage. A recipient can store the CEK or plaintext, meaning the data is no longer entirely under the issuer's control.
 
-Hãy giới hạn danh sách recipient ở những bên thật sự cần đọc nội dung, kiểm tra định kỳ quyền và tránh đưa các hệ thống không cần thiết vào cùng một nhóm giải mã.
+Limit the recipient list to parties that genuinely need to read the content, audit permissions periodically, and avoid placing unnecessary systems into the same decryption group.
 
-## 9. Khi nào nên tạo JWE riêng cho từng recipient?
+## 9. When Should Separate JWEs Be Created per Recipient?
 
-| Nhu cầu | Lựa chọn thường phù hợp | Lý do |
+| Need | Typically Appropriate Choice | Reason |
 | --- | --- | --- |
-| Nhiều bên cần đọc cùng một nội dung, quyền truy cập tương đương | Một JWE General JSON với nhiều recipient | Một ciphertext, nhiều encrypted key |
-| Mỗi bên chỉ được xem dữ liệu khác nhau | JWE riêng theo recipient hoặc nhóm quyền | Mỗi payload và CEK có thể độc lập |
-| Muốn dùng JWE Compact cho từng bên | Một JWE Compact cho mỗi recipient | Compact biểu diễn một recipient |
-| Cần cô lập sự cố khóa của từng recipient | JWE riêng hoặc phân vùng CEK phù hợp | Giảm phạm vi ảnh hưởng của một CEK |
-| Recipient có vòng đời và thời hạn truy cập khác nhau | JWE riêng hoặc token tham chiếu có kiểm soát | Dễ phát hành, thu hồi và quản lý chính sách riêng |
-| Nội dung lớn nhưng cùng nhóm recipient | Một JWE General có thể giảm việc mã hóa nội dung lặp lại | Nội dung chỉ mã hóa một lần; cần đánh giá độ phức tạp recipient |
+| Multiple parties need to read the same content with equivalent access rights | One General JSON JWE with multiple recipients | One ciphertext, multiple encrypted keys |
+| Each party may only view different data | Separate JWE per recipient or permission group | Each payload and CEK can be independent |
+| Want to use Compact JWE for each party | One Compact JWE per recipient | Compact represents one recipient |
+| Need to isolate key compromise per recipient | Separate JWE or appropriate CEK partitioning | Reduces the blast radius of one CEK |
+| Recipients have different lifecycles and access lifetimes | Separate JWE or controlled reference token | Easier to issue, revoke, and manage distinct policies |
+| Large payload for the same recipient group | One General JWE can reduce repeated content encryption | Content is encrypted only once; must weigh recipient complexity |
 
-Tạo JWE riêng có thể tăng kích thước và chi phí mã hóa, nhưng mang lại khả năng cô lập tốt hơn. Không có lựa chọn chung cho mọi trường hợp; hãy dựa vào ranh giới tin cậy và mức độ độc lập của quyền truy cập.
+Creating separate JWEs can increase total size and encryption cost, yet offers better isolation. There is no universal choice for every scenario; base the decision on trust boundaries and the independence of access permissions.
 
-## 10. Ví dụ mã giả phát hành JWE cho nhiều recipient
+## 10. Pseudocode Example Issuing JWE for Multiple Recipients
 
-Đoạn mã sau chỉ mô tả ý tưởng và trách nhiệm. Tên hàm không đại diện API của một thư viện cụ thể.
+The code below illustrates concepts and responsibilities only. Function names do not represent a specific library API.
 
 ```text
-// BÊN PHÁT HÀNH
+// ISSUER
 recipients = [
     {
         id: "billing",
@@ -328,8 +328,8 @@ recipients = [
     }
 ]
 
-// Thư viện tạo một CEK và mã hóa plaintext một lần.
-// Mỗi recipient có encrypted_key riêng bảo vệ cùng CEK.
+// Library generates one CEK and encrypts plaintext once.
+// Each recipient gets its own encrypted_key protecting the same CEK.
 jwe = JOSE.encryptForMultipleRecipients(
     plaintext = serialize(payload),
     recipients = recipients,
@@ -337,7 +337,7 @@ jwe = JOSE.encryptForMultipleRecipients(
     serialization = "general-json"
 )
 
-// BÊN NHẬN BILLING
+// BILLING RECIPIENT
 entry = selectRecipientEntry(jwe, trustedBillingKeyId)
 
 plaintext = JOSE.decryptAndAuthenticate(
@@ -348,32 +348,32 @@ plaintext = JOSE.decryptAndAuthenticate(
     allowedEncs = ["A256GCM"]
 )
 
-// Chỉ xử lý sau khi tag xác thực thành công.
+// Process only after tag verification succeeds.
 process(plaintext)
 ```
 
-Trong thực tế, thư viện JOSE chịu trách nhiệm tạo CEK, mã hóa nội dung, bảo vệ CEK cho từng recipient và xây dựng JSON Serialization. Ứng dụng phải cung cấp danh sách recipient đã được xác thực, khóa tin cậy và chính sách thuật toán được phép.
+In practice, the JOSE library handles generating the CEK, encrypting content, protecting the CEK per recipient, and building the JSON Serialization. The application must supply the authenticated recipient list, trusted keys, and allowed algorithm policy.
 
-## 11. Checklist phân phối khóa
+## 11. Key Distribution Checklist
 
-- [ ] Đã xác định một hay nhiều recipient cần đọc cùng nội dung.
-- [ ] Nếu chỉ một recipient, đã chọn Compact hoặc Flattened JSON phù hợp.
-- [ ] Nếu nhiều recipient, đã chọn JWE General JSON Serialization.
-- [ ] Một CEK được dùng để mã hóa nội dung chung; mỗi recipient có cách bảo vệ CEK riêng.
-- [ ] Không dùng `dir` hoặc `ECDH-ES` trực tiếp cho nhiều recipient trong cùng JWE.
-- [ ] Public key và chứng thư của recipient được xác thực qua nguồn tin cậy.
-- [ ] `kid`, `jku`, `x5u`, `jwk` và `x5c` không được mặc định xem là đáng tin chỉ vì chúng nằm trong header.
-- [ ] Khóa ký, khóa giải mã, KEK và CEK được tách theo mục đích.
-- [ ] Recipient chỉ được cấp quyền unwrap/giải mã khi thực sự cần.
-- [ ] Đã đánh giá tác động khi thêm, xóa, thu hồi hoặc rotation recipient.
-- [ ] Đã hiểu rằng mọi recipient thành công đều đọc cùng plaintext và có thể lưu hoặc chia sẻ nội dung.
-- [ ] Nếu cần bảo vệ danh sách recipient, đã có cơ chế xác thực metadata riêng; không dựa riêng vào tag nội dung.
-- [ ] Nếu quyền hoặc payload khác nhau giữa các bên, đã cân nhắc JWE riêng cho từng recipient/nhóm.
-- [ ] Đã có chính sách cho token cũ, key version cũ và sự cố lộ private key/KEK/CEK.
+- [ ] Determined whether one or multiple recipients need to read the same content.
+- [ ] If single recipient, selected Compact or Flattened JSON appropriately.
+- [ ] If multiple recipients, selected JWE General JSON Serialization.
+- [ ] One CEK is used to encrypt the shared content; each recipient has its own CEK protection mechanism.
+- [ ] Never use `dir` or direct `ECDH-ES` for multiple recipients inside the same JWE.
+- [ ] Recipient public keys and certificates are authenticated through a trusted source.
+- [ ] `kid`, `jku`, `x5u`, `jwk`, and `x5c` are not trusted by default merely for appearing in the header.
+- [ ] Signing keys, decryption keys, KEKs, and CEKs are separated by purpose.
+- [ ] Recipients are granted unwrap/decryption permissions only when strictly needed.
+- [ ] Evaluated the impact of adding, removing, revoking, or rotating recipients.
+- [ ] Understood that every successful recipient reads the same plaintext and can store or share it.
+- [ ] If recipient list protection is required, implemented separate metadata authentication rather than relying solely on the content tag.
+- [ ] If permissions or payloads differ across parties, considered separate JWEs per recipient/group.
+- [ ] Defined policies for old tokens, old key versions, and private key/KEK/CEK compromise incidents.
 
-**Kết luận:** JWE cho phép phân phối cùng một nội dung đến nhiều recipient bằng cách mã hóa payload một lần với một CEK, rồi bảo vệ CEK riêng cho từng bên trong General JSON Serialization. Cách này tiết kiệm công sức mã hóa nội dung nhưng mọi recipient thành công đều có thể đọc cùng plaintext. Việc xác thực khóa recipient, quản lý vòng đời, kiểm soát quyền và lựa chọn giữa một JWE nhiều recipient hay nhiều JWE riêng phải dựa trên ranh giới tin cậy thực tế.
+**Conclusion:** JWE allows distributing the same content to multiple recipients by encrypting the payload once with one CEK, then protecting the CEK individually per party in General JSON Serialization. This saves repeated content encryption work, yet every successful recipient can read the same plaintext. Authenticating recipient keys, managing lifecycles, enforcing access control, and choosing between one multi-recipient JWE or multiple separate JWEs must be grounded in actual trust boundaries.
 
-### Tài liệu tiêu chuẩn
+### Standard References
 
 - [RFC 7516 — JSON Web Encryption (JWE)](https://www.rfc-editor.org/rfc/rfc7516)
 - [RFC 7518 — JSON Web Algorithms (JWA)](https://www.rfc-editor.org/rfc/rfc7518)

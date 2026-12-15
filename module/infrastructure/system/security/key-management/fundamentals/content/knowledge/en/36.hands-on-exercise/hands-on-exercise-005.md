@@ -1,32 +1,32 @@
-# Đọc key từ KeyStore
+# Reading Keys from a KeyStore
 
-Trong bài thực hành này, bạn sẽ tạo một kho khóa PKCS12 dùng riêng cho lab, nạp kho bằng Java KeyStore, lấy khóa riêng theo alias và dùng khóa đó để ký một thông điệp. Sau đó, chương trình dùng public key trong certificate đi kèm để xác minh chữ ký. Qua bài tập, bạn sẽ hiểu cách Java liên kết file KeyStore, password, alias, key entry và certificate trong một luồng sử dụng khóa thực tế.
+In this hands-on exercise, you will create a PKCS12 keystore dedicated to the lab, load the store using the Java `KeyStore` API, retrieve a private key by alias, and use that key to sign a message. Then, the program uses the public key in the accompanying certificate to verify the signature. Through the exercise, you will understand how Java links the KeyStore file, password, alias, key entry, and certificate in a practical key-usage flow.
 
-Bài học thuộc module SECURITY_KEY_MANAGEMENT_FUNDAMENTALS, tập trung vào vòng đời khóa mật mã từ tạo, cấp phát và lưu trữ đến sử dụng, xoay vòng, thu hồi và khôi phục. Trong ứng dụng production, đọc được key từ KeyStore mới chỉ là một bước: vị trí lưu, quyền filesystem, nguồn cấp password, quyền của principal và audit đều cần được kiểm soát.
+This lesson belongs to the `SECURITY_KEY_MANAGEMENT_FUNDAMENTALS` module, focusing on the cryptographic key lifecycle from generation, provisioning, and storage to usage, rotation, revocation, and recovery. In production applications, reading a key from a `KeyStore` is only one step: storage location, filesystem permissions, password source, principal permissions, and auditing must all be controlled.
 
-## 1. Mục tiêu thực hành
+## 1. Exercise Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vai trò của KeyStore, alias, PrivateKeyEntry và certificate.
-- Tạo một file PKCS12 phục vụ kiểm thử bằng keytool.
-- Nạp KeyStore bằng Java API với password được nhập an toàn.
-- Lấy PrivateKey theo alias và kiểm tra kiểu entry.
-- Đọc certificate/public key liên kết với private key.
-- Dùng private key để ký và public key để xác minh dữ liệu.
-- Xử lý trường hợp sai password, alias không tồn tại hoặc entry không phải key.
-- Giải thích khác biệt giữa file-backed KeyStore và KeyStore được cung cấp bởi HSM/PKCS#11.
+- Explain the roles of `KeyStore`, alias, `PrivateKeyEntry`, and certificate.
+- Create a PKCS12 file for testing using `keytool`.
+- Load a `KeyStore` using the Java API with a securely entered password.
+- Retrieve a `PrivateKey` by alias and validate the entry type.
+- Read the certificate/public key associated with the private key.
+- Use the private key to sign and the public key to verify data.
+- Handle wrong password, non-existent alias, or non-key entry cases.
+- Explain the differences between a file-backed `KeyStore` and a `KeyStore` provided by an HSM/PKCS#11.
 
-## 2. Chuẩn bị môi trường
+## 2. Environment Setup
 
-Bạn cần:
+You need:
 
-- JDK 17 trở lên.
-- Các lệnh java, javac và keytool trong PATH.
-- Một terminal tương tác để nhập password mà không hiển thị ký tự.
-- Một thư mục riêng cho file thực hành.
+- JDK 17 or higher.
+- `java`, `javac`, and `keytool` commands in `PATH`.
+- An interactive terminal to enter passwords without echoing characters.
+- A dedicated directory for exercise files.
 
-Kiểm tra công cụ:
+Check the tools:
 
 ~~~bash
 java -version
@@ -34,68 +34,68 @@ javac -version
 keytool -help
 ~~~
 
-Tạo một thư mục mới, ví dụ keystore-read-lab, rồi mở terminal tại thư mục đó. Không dùng file KeyStore production hoặc password thật trong bài tập.
+Create a new directory, for example `keystore-read-lab`, and open a terminal in that directory. Do not use production `KeyStore` files or real passwords in this exercise.
 
-## 3. Hiểu cấu trúc KeyStore
+## 3. Understanding KeyStore Structure
 
-java.security.KeyStore là API của Java để truy cập một kho chứa key và certificate. KeyStore có thể được triển khai bởi nhiều provider và nhiều loại storage.
+`java.security.KeyStore` is Java's API for accessing a repository of keys and certificates. A `KeyStore` can be implemented by various providers and storage types.
 
-| Khái niệm | Ý nghĩa |
+| Concept | Meaning |
 |---|---|
-| KeyStore | Đối tượng đại diện cho kho key/certificate |
-| Type | Định dạng hoặc cơ chế storage, ví dụ PKCS12, JKS, PKCS11 |
-| Provider | Implementation cung cấp dịch vụ KeyStore |
-| Alias | Tên dùng để tham chiếu một entry trong kho |
-| PrivateKeyEntry | Private key đi kèm certificate chain |
+| KeyStore | Object representing a key/certificate repository |
+| Type | Storage format or mechanism, e.g., PKCS12, JKS, PKCS11 |
+| Provider | Implementation providing the `KeyStore` service |
+| Alias | Name used to reference an entry in the store |
+| PrivateKeyEntry | Private key accompanied by a certificate chain |
 | SecretKeyEntry | Symmetric key entry |
-| TrustedCertificateEntry | Certificate tin cậy, không chứa private key |
-| Store password | Password dùng khi load/store kho theo semantics của provider |
-| Key password | Password dùng để truy xuất key entry nếu provider/format hỗ trợ tách riêng |
+| TrustedCertificateEntry | Trusted certificate containing no private key |
+| Store password | Password used when loading/storing the repository per provider semantics |
+| Key password | Password used to access a key entry if the provider/format supports separating it |
 
-Một alias có thể trỏ tới nhiều loại entry. Vì vậy, không được giả định getKey() luôn trả về PrivateKey. Nó có thể trả về SecretKey, hoặc null nếu alias không chứa key entry.
+An alias can point to different entry types. Therefore, do not assume `getKey()` always returns a `PrivateKey`. It may return a `SecretKey`, or `null` if the alias does not contain a key entry.
 
-Trong bài lab, ta dùng PKCS12 chứa một PrivateKeyEntry. keytool tạo RSA key pair và certificate tự ký; Java đọc private key bằng alias, rồi dùng public key trong certificate để xác minh chữ ký.
+In this lab, we use PKCS12 containing a `PrivateKeyEntry`. `keytool` generates an RSA key pair and a self-signed certificate; Java reads the private key by alias and then uses the public key in the certificate to verify the signature.
 
-## 4. Tạo PKCS12 KeyStore bằng keytool
+## 4. Creating a PKCS12 KeyStore with keytool
 
-Chạy lệnh sau trong terminal:
+Run the following command in the terminal:
 
 ~~~bash
 keytool -genkeypair -alias app-signing -keyalg RSA -keysize 3072 -sigalg SHA256withRSA -validity 365 -dname "CN=KeyStore Lab" -storetype PKCS12 -keystore app-keys.p12
 ~~~
 
-keytool sẽ yêu cầu nhập và xác nhận password cho keystore. Khi được hỏi password riêng cho alias app-signing, nhấn Enter để dùng cùng password với keystore. Cách này phù hợp với hành vi tương thích PKCS12 phổ biến của JDK.
+`keytool` will prompt you to enter and confirm a password for the keystore. When asked for a separate password for the alias `app-signing`, press Enter to use the same password as the keystore. This aligns with common JDK PKCS12 compatibility behavior.
 
-Lệnh tạo:
+The command creates:
 
-- RSA private key và public key.
-- Một certificate tự ký chứa public key.
-- Entry có alias app-signing.
-- File PKCS12 tên app-keys.p12.
+- An RSA private key and public key.
+- A self-signed certificate containing the public key.
+- An entry with alias `app-signing`.
+- A PKCS12 file named `app-keys.p12`.
 
-Certificate tự ký chỉ phục vụ bài lab. Việc chữ ký xác minh thành công chứng minh private key và public key khớp nhau; nó không chứng minh certificate được một CA tin cậy hoặc phù hợp để xác thực danh tính trong production.
+The self-signed certificate is for lab use only. Successful signature verification proves that the private key and public key match; it does not prove that the certificate is trusted by a CA or suitable for identity authentication in production.
 
-## 5. Kiểm tra nội dung KeyStore bằng keytool
+## 5. Inspecting KeyStore Contents with keytool
 
-Liệt kê entry:
+List entries:
 
 ~~~bash
 keytool -list -v -keystore app-keys.p12 -storetype PKCS12
 ~~~
 
-Nhập password đã tạo. Kiểm tra kết quả có:
+Enter the password you created. Verify the output shows:
 
-- Alias app-signing.
-- Entry type PrivateKeyEntry.
-- Certificate chain length lớn hơn 0.
-- Public key algorithm là RSA.
-- Certificate có subject CN=KeyStore Lab.
+- Alias `app-signing`.
+- Entry type `PrivateKeyEntry`.
+- Certificate chain length greater than 0.
+- Public key algorithm is `RSA`.
+- Certificate has subject `CN=KeyStore Lab`.
 
-Không chia sẻ file app-keys.p12 hoặc password. File này chứa private key của bài lab; hãy giữ trong thư mục riêng và xóa khi hoàn tất.
+Do not share `app-keys.p12` or the password. This file contains the lab's private key; keep it in a dedicated directory and delete it when finished.
 
-## 6. Viết chương trình Java đọc key từ KeyStore
+## 6. Writing the Java Program to Read a Key from KeyStore
 
-Tạo file KeyStoreReadLab.java:
+Create the file `KeyStoreReadLab.java`:
 
 ~~~java
 import java.io.Console;
@@ -204,18 +204,18 @@ public final class KeyStoreReadLab {
 }
 ~~~
 
-Chương trình không gọi privateKey.getEncoded() và không in key bytes. Nó dùng private key trực tiếp qua Signature.initSign(), sau đó lấy public key từ certificate để xác minh. Đây cũng là cách làm việc phù hợp với một số private key không export được, miễn provider hỗ trợ thao tác ký bằng key object đó.
+The program does not call `privateKey.getEncoded()` and does not print key bytes. It uses the private key directly via `Signature.initSign()`, then retrieves the public key from the certificate to verify. This is also an approach that works with non-exportable private keys, provided the provider supports signing operations with that key object.
 
-Password được nhập bằng Console.readPassword() nên không hiển thị khi gõ. Nếu System.console() trả về null, hãy chạy chương trình từ terminal tương tác thay vì một môi trường IDE không cấp console. Không thay bằng cách hardcode password hoặc truyền password trên command line.
+The password is entered via `Console.readPassword()` so it is not displayed while typing. If `System.console()` returns `null`, run the program from an interactive terminal rather than an IDE environment that does not provide a console. Do not replace this by hardcoding the password or passing the password on the command line.
 
-## 7. Biên dịch và chạy chương trình
+## 7. Compiling and Running the Program
 
 ~~~bash
 javac KeyStoreReadLab.java
 java KeyStoreReadLab app-keys.p12 app-signing
 ~~~
 
-Nhập password đã dùng khi tạo PKCS12. Kết quả dự kiến có dạng:
+Enter the password used when creating the PKCS12 store. Expected output looks like:
 
 ~~~text
 Keystore type: PKCS12
@@ -227,185 +227,185 @@ Certificate valid until: ...
 Sign and verify: PASS
 ~~~
 
-Ngày hết hạn certificate phụ thuộc thời điểm tạo. Các dòng output không chứa private key hoặc password.
+The certificate expiration date depends on when it was created. The output lines do not contain the private key or password.
 
-## 8. Hiểu luồng đọc key
+## 8. Understanding the Key-Reading Flow
 
 ~~~mermaid
 flowchart TD
-    A[Nhận đường dẫn và alias] --> B[Đọc password an toàn]
+    A[Receive path and alias] --> B[Read password securely]
     B --> C[KeyStore.getInstance PKCS12]
-    C --> D[load file bằng password]
-    D --> E{Alias tồn tại?}
-    E -->|Không| X[Từ chối]
-    E -->|Có| F{Là key entry?}
-    F -->|Không| X
-    F -->|Có| G[getKey alias password]
+    C --> D[load file with password]
+    D --> E{Alias exists?}
+    E -->|No| X[Reject]
+    E -->|Yes| F{Is key entry?}
+    F -->|No| X
+    F -->|Yes| G[getKey alias password]
     G --> H{PrivateKey?}
-    H -->|Không| X
-    H -->|Có| I[getCertificate alias]
-    I --> J[Sign bằng private key]
-    J --> K[Verify bằng public key]
-    K --> L[Kết quả]
+    H -->|No| X
+    H -->|Yes| I[getCertificate alias]
+    I --> J[Sign with private key]
+    J --> K[Verify with public key]
+    K --> L[Result]
 ~~~
 
-Các bước cần nhớ:
+Steps to remember:
 
-1. KeyStore.getInstance("PKCS12") chọn implementation theo type.
-2. load() mở kho và xác minh nội dung bằng password theo cơ chế PKCS12/provider.
-3. containsAlias() xác nhận alias tồn tại.
-4. isKeyEntry() xác nhận entry là key entry.
-5. getKey() lấy key object theo alias và key password.
-6. getCertificate() lấy certificate liên kết với private key.
-7. Signature sử dụng key object mà không cần xuất key material ra byte array.
+1. `KeyStore.getInstance("PKCS12")` selects the implementation by type.
+2. `load()` opens the store and verifies its contents with the password per PKCS12/provider mechanics.
+3. `containsAlias()` confirms the alias exists.
+4. `isKeyEntry()` confirms the entry is a key entry.
+5. `getKey()` retrieves the key object by alias and key password.
+6. `getCertificate()` retrieves the certificate associated with the private key.
+7. `Signature` uses the key object without needing to export key material into a byte array.
 
-Trong ứng dụng thực tế, cần xác minh certificate chain và trust theo PKI policy riêng. Bài lab chỉ kiểm tra quan hệ toán học giữa private key và public key.
+In real-world applications, the certificate chain and trust must be verified according to a dedicated PKI policy. This lab only checks the mathematical relationship between the private key and public key.
 
-## 9. Phân biệt PrivateKeyEntry và SecretKeyEntry
+## 9. Distinguishing PrivateKeyEntry and SecretKeyEntry
 
-getKey(alias, password) trả về kiểu Key. Cách xử lý tiếp theo phụ thuộc loại entry:
+`getKey(alias, password)` returns a `Key`. Further handling depends on the entry type:
 
 ~~~java
 Key key = keyStore.getKey(alias, password);
 
 if (key instanceof PrivateKey privateKey) {
-    // Dùng privateKey cho Sign, Decrypt hoặc KeyAgreement theo policy.
+    // Use privateKey for Sign, Decrypt, or KeyAgreement per policy.
 } else if (key instanceof javax.crypto.SecretKey secretKey) {
-    // Dùng secretKey cho Encrypt/Decrypt, MAC hoặc key derivation phù hợp.
+    // Use secretKey for appropriate Encrypt/Decrypt, MAC, or key derivation.
 } else {
     throw new IllegalStateException("Unsupported key type");
 }
 ~~~
 
-| Entry | Nội dung | Certificate đi kèm | Ví dụ sử dụng |
+| Entry | Contents | Accompanying certificate | Usage examples |
 |---|---|---|---|
-| PrivateKeyEntry | Private key và certificate chain | Có | Ký số hoặc giải mã bất đối xứng |
-| SecretKeyEntry | Symmetric key | Không bắt buộc/không có theo mô hình entry | AES, HMAC |
-| TrustedCertificateEntry | Certificate tin cậy | Chính entry là certificate | Xác minh certificate chain hoặc TLS trust |
+| `PrivateKeyEntry` | Private key and certificate chain | Yes | Digital signing or asymmetric decryption |
+| `SecretKeyEntry` | Symmetric key | Optional / not present in entry model | AES, HMAC |
+| `TrustedCertificateEntry` | Trusted certificate | The entry itself is a certificate | Verifying certificate chains or TLS trust |
 
-Với SecretKeyEntry, không gọi getCertificate() để tìm certificate tương ứng. Khi dùng PKCS12 cho secret key, khả năng và cách bảo vệ entry phụ thuộc JDK/provider; cần kiểm tra tương thích của môi trường mục tiêu.
+For a `SecretKeyEntry`, do not call `getCertificate()` to look for a corresponding certificate. When using PKCS12 for secret keys, support and entry protection depend on the JDK/provider; compatibility with the target environment must be verified.
 
-## 10. Kiểm thử lỗi và trường hợp âm
+## 10. Testing Errors and Negative Cases
 
-Thử từng tình huống trong thư mục lab:
+Try each scenario in the lab directory:
 
-| Test | Cách thực hiện | Kết quả mong đợi |
+| Test | How to execute | Expected result |
 |---|---|---|
-| Alias đúng | Chạy với app-signing | Lấy được PrivateKey và ký-xác minh thành công |
-| Alias không tồn tại | Chạy với missing-alias | Báo alias không tồn tại |
-| Sai store password | Nhập password khác | Load thất bại |
-| Sai key password | Dùng kho có entry password riêng nếu provider hỗ trợ | Không lấy được key entry |
-| Certificate-only alias | Tạo/nhập trusted certificate entry rồi thử đọc như key | Bị từ chối vì không phải key entry |
-| File không tồn tại | Truyền đường dẫn sai | Báo lỗi I/O |
-| File hỏng | Dùng bản sao test bị cắt cụt/sửa đổi | Load thất bại hoặc báo lỗi integrity/format |
+| Correct alias | Run with `app-signing` | Retrieves `PrivateKey` and succeeds at sign-verify |
+| Non-existent alias | Run with `missing-alias` | Reports alias does not exist |
+| Wrong store password | Enter a different password | Load fails |
+| Wrong key password | Use a store with a separate entry password if supported by provider | Fails to retrieve key entry |
+| Certificate-only alias | Create/import a trusted certificate entry and try reading as a key | Rejected because it is not a key entry |
+| Non-existent file | Pass an invalid path | Reports I/O error |
+| Corrupted file | Use a truncated/modified test copy | Load fails or reports integrity/format error |
 
-Không sửa file gốc khi thử tampering. Không assert chính xác toàn bộ exception message vì chúng có thể khác giữa JDK và provider; hãy kiểm tra loại lỗi hoặc kết quả thất bại theo hợp đồng API.
+Do not modify the original file when testing tampering. Do not assert the exact full exception message because it may vary between JDKs and providers; check the error type or failure result according to the API contract.
 
-## 11. KeyStore trên HSM qua PKCS#11
+## 11. KeyStore on an HSM via PKCS#11
 
-File PKCS12 trong bài lab lưu key entry trong một file được bảo vệ bằng password. Với HSM, Java có thể truy cập key object thông qua provider PKCS#11 và KeyStore type PKCS11, tùy provider và cấu hình.
+The PKCS12 file in this lab stores key entries in a password-protected file. With an HSM, Java can access key objects through a PKCS#11 provider and `KeyStore` type `PKCS11`, depending on the provider and configuration.
 
-Một luồng PKCS#11 có thể có dạng:
+A PKCS#11 flow might look like:
 
 ~~~java
-// Pseudocode: cần cấu hình provider PKCS#11 theo tài liệu HSM.
+// Pseudocode: requires configuring the PKCS#11 provider per HSM documentation.
 KeyStore tokenKeyStore = KeyStore.getInstance("PKCS11", pkcs11Provider);
 tokenKeyStore.load(null, tokenPin);
 
 Key tokenKey = tokenKeyStore.getKey("signing-key", tokenPin);
 ~~~
 
-Đây là pseudocode, không thể chạy nếu chưa cấu hình provider, native PKCS#11 library, slot/partition và token. Với HSM, load(null, pin) và cách xác thực phụ thuộc implementation. Không giả định PIN luôn giống password PKCS12 hoặc mọi HSM có cùng cách đăng nhập.
+This is pseudocode and cannot run without configuring the provider, native PKCS#11 library, slot/partition, and token. With an HSM, `load(null, pin)` and authentication behavior depend on the implementation. Do not assume a PIN always behaves like a PKCS12 password or that all HSMs log in the same way.
 
-Private key có thể không export được. Điều đó không ngăn ứng dụng dùng key object để ký nếu HSM/provider hỗ trợ. Không cần gọi getEncoded() để chứng minh đọc thành công; hãy thực hiện thao tác được phép như ký và kiểm tra audit/device evidence.
+Private keys may be non-exportable. That does not prevent the application from using the key object to sign if the HSM/provider supports it. There is no need to call `getEncoded()` to prove a successful read; perform an authorized operation such as signing and check audit/device evidence.
 
-## 12. Bảo vệ KeyStore sau khi đọc
+## 12. Protecting the KeyStore After Reading
 
-Đọc được key không có nghĩa có thể để key tồn tại không kiểm soát trong ứng dụng:
+Being able to read a key does not mean the key can be left uncontrolled in the application:
 
-- Không hardcode store password hoặc key password trong source code.
-- Không truyền password trên command line hoặc ghi vào shell history.
-- Giới hạn quyền filesystem đối với file PKCS12 và thư mục cha.
-- Không đưa file KeyStore vào source control, image công khai hoặc artifact không được bảo vệ.
-- Không log password, private key, secret key hoặc output của getEncoded().
-- Giữ thời gian sử dụng key trong bộ nhớ ở mức cần thiết.
-- Tách quyền đọc key khỏi quyền thay policy, export hoặc destroy key.
-- Có backup/recovery, rotation và quy trình thu hồi khi nghi ngờ lộ password/key.
-- Theo dõi audit event cho việc load, ký và các thao tác key nhạy cảm.
+- Do not hardcode the store password or key password in source code.
+- Do not pass passwords on the command line or write them into shell history.
+- Restrict filesystem permissions on the PKCS12 file and its parent directory.
+- Do not place `KeyStore` files into source control, public images, or unprotected artifacts.
+- Do not log passwords, private keys, secret keys, or the output of `getEncoded()`.
+- Keep key usage lifetime in memory as short as necessary.
+- Separate key-reading permissions from permissions to change policy, export, or destroy keys.
+- Maintain backup/recovery, rotation, and revocation procedures in case password/key exposure is suspected.
+- Monitor audit events for loading, signing, and sensitive key operations.
 
-Việc xóa char[] password sau khi sử dụng là best effort. Java không bảo đảm mọi bản sao trong heap hoặc bên trong provider đều được zeroize tức thì. Hãy tránh tạo thêm bản sao không cần thiết và dùng secret-management mechanism phù hợp trong production.
+Clearing the `char[]` password after use is best effort. Java does not guarantee that every copy in the heap or inside the provider is zeroized immediately. Avoid creating unnecessary extra copies and use an appropriate secret-management mechanism in production.
 
-## 13. Bài tập mở rộng
+## 13. Extension Exercises
 
-### Bài tập A — Đọc certificate mà không lấy private key
+### Exercise A — Read Certificate Without Retrieving Private Key
 
-- Dùng getCertificate(alias) để lấy certificate.
-- In subject, issuer, serial number và thời hạn.
-- Giải thích vì sao certificate/public key có thể công khai nhưng private key phải được bảo vệ.
-- Thử getCertificateChain(alias) và quan sát chain length.
+- Use `getCertificate(alias)` to retrieve the certificate.
+- Print subject, issuer, serial number, and validity period.
+- Explain why the certificate/public key can be public while the private key must be protected.
+- Try `getCertificateChain(alias)` and observe the chain length.
 
-### Bài tập B — Phân biệt alias và entry type
+### Exercise B — Distinguish Alias and Entry Type
 
-- Tạo một alias không tồn tại và quan sát containsAlias().
-- Tạo một trusted certificate entry trong kho test.
-- So sánh isKeyEntry() và isCertificateEntry().
-- Giải thích vì sao không thể gọi mọi alias như một private key.
+- Use a non-existent alias and observe `containsAlias()`.
+- Create a trusted certificate entry in a test store.
+- Compare `isKeyEntry()` and `isCertificateEntry()`.
+- Explain why not every alias can be treated as a private key.
 
-### Bài tập C — Kiểm tra sai password
+### Exercise C — Test Wrong Password
 
-- Chạy chương trình với password sai.
-- Ghi lại loại exception nhưng không ghi password.
-- Giải thích khác biệt giữa lỗi load keystore và lỗi lấy key entry.
+- Run the program with a wrong password.
+- Record the exception type without recording the password.
+- Explain the difference between a keystore load failure and a key entry retrieval failure.
 
-### Bài tập D — Kiểm tra chữ ký
+### Exercise D — Verify Signature
 
-- Thay đổi một byte của message trước bước verify.
-- Xác minh chữ ký không còn hợp lệ.
-- Giải thích vai trò của public key trong kiểm tra chữ ký.
+- Modify one byte of `message` before the verify step.
+- Confirm that the signature is no longer valid.
+- Explain the role of the public key in signature verification.
 
-### Bài tập E — Đọc SecretKeyEntry
+### Exercise E — Read a SecretKeyEntry
 
-- Tạo một kho test và entry symmetric key bằng API/provider hỗ trợ.
-- Lấy key bằng getKey(alias, password).
-- Xác minh object là SecretKey.
-- Dùng key trong AES-GCM với nonce mới.
-- Không in hoặc lưu key bytes.
+- Create a test store and symmetric key entry using a supported API/provider.
+- Retrieve the key using `getKey(alias, password)`.
+- Verify that the object is a `SecretKey`.
+- Use the key in AES-GCM with a new nonce.
+- Do not print or save key bytes.
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-Check Questions
 
-1. KeyStore.getInstance("PKCS12") chọn loại implementation nào?
-2. Alias dùng để làm gì?
-3. PrivateKeyEntry khác TrustedCertificateEntry như thế nào?
-4. Vì sao phải kiểm tra isKeyEntry() trước khi xử lý key?
-5. getKey() có thể trả về những kiểu key nào?
-6. Vì sao bài lab dùng certificate để lấy public key xác minh chữ ký?
-7. Chữ ký xác minh thành công có chứng minh certificate được CA tin cậy không?
-8. Vì sao không nên truyền password qua command line?
-9. File PKCS12 khác KeyStore PKCS11 trên HSM ở điểm nào?
-10. Vì sao private key không export được vẫn có thể dùng để ký?
+1. What type of implementation does `KeyStore.getInstance("PKCS12")` select?
+2. What is an alias used for?
+3. How does `PrivateKeyEntry` differ from `TrustedCertificateEntry`?
+4. Why must `isKeyEntry()` be checked before handling a key?
+5. What key types can `getKey()` return?
+6. Why does the lab use the certificate to obtain the public key for signature verification?
+7. Does a successful signature verification prove the certificate is trusted by a CA?
+8. Why should passwords not be passed via the command line?
+9. How does a PKCS12 file differ from a PKCS11 `KeyStore` on an HSM?
+10. Why can a non-exportable private key still be used for signing?
 
-## 15. Tiêu chí hoàn thành
+## 15. Completion Criteria
 
-- [ ] Tạo được file PKCS12 bằng keytool.
-- [ ] Xác nhận alias app-signing là PrivateKeyEntry.
-- [ ] Biên dịch và chạy được KeyStoreReadLab.
-- [ ] Nhập password qua terminal mà không hiển thị.
-- [ ] Đọc được private key và certificate theo alias.
-- [ ] Ký và xác minh thông điệp thành công.
-- [ ] Thử alias không tồn tại và password sai.
-- [ ] Giải thích được PrivateKeyEntry, SecretKeyEntry và TrustedCertificateEntry.
-- [ ] Không in, log hoặc commit key material/password.
-- [ ] Xóa file KeyStore test sau khi hoàn tất nếu không còn cần dùng.
+- [ ] Able to create a PKCS12 file using `keytool`.
+- [ ] Confirmed that alias `app-signing` is a `PrivateKeyEntry`.
+- [ ] Compiled and ran `KeyStoreReadLab`.
+- [ ] Entered the password via terminal without echoing.
+- [ ] Read the private key and certificate by alias.
+- [ ] Signed and verified the message successfully.
+- [ ] Tested a non-existent alias and a wrong password.
+- [ ] Able to explain `PrivateKeyEntry`, `SecretKeyEntry`, and `TrustedCertificateEntry`.
+- [ ] Did not print, log, or commit key material/passwords.
+- [ ] Deleted the test `KeyStore` file after completion if no longer needed.
 
-## 16. Áp dụng vào hệ thống thực tế
+## 16. Applying to Real-World Systems
 
-Trong production, lựa chọn KeyStore phụ thuộc mô hình bảo vệ khóa:
+In production, the choice of `KeyStore` depends on the key protection model:
 
-- PKCS12 phù hợp cho file-backed keystore cần tính tương thích, nhưng file và password phải được bảo vệ riêng.
-- JKS là định dạng cũ; chỉ giữ khi cần tương thích với hệ thống hiện hữu.
-- PKCS11 có thể kết nối Java với HSM/token, nơi key object được bảo vệ bởi thiết bị.
-- KMS phù hợp khi cần quản lý key tập trung, policy theo principal, versioning và audit.
+- PKCS12 is suitable for file-backed keystores needing interoperability, but the file and password must be protected separately.
+- JKS is a legacy format; retain it only when compatibility with existing systems is required.
+- PKCS11 can connect Java with an HSM/token, where key objects are protected by the device.
+- A KMS is suitable when centralized key management, per-principal policies, versioning, and auditing are needed.
 
-Ứng dụng nên nhận key reference/alias từ cấu hình được kiểm soát, dùng workload identity hoặc cơ chế xác thực phù hợp để truy cập storage, và chỉ thực hiện thao tác được cấp quyền. Khi key bị rotate, cần quản lý version để đọc dữ liệu cũ; khi key bị revoke, phải cập nhật quyền và trạng thái tin cậy; khi destroy, cần xác minh backup/archive không còn phụ thuộc.
+Applications should obtain the key reference/alias from controlled configuration, use workload identity or an appropriate authentication mechanism to access storage, and perform only authorized operations. When a key is rotated, versions must be managed to read old data; when a key is revoked, permissions and trust state must be updated; when destroyed, it must be verified that backups/archives no longer depend on it.
 
-Hoàn thành bài tập khi bạn có thể nạp một KeyStore, lấy đúng loại key theo alias và thực hiện một thao tác mật mã mà không làm lộ key material. Đây là nền tảng để tiếp tục thực hành KMS/HSM, quản lý quyền truy cập và rotation trong các bài tiếp theo.
+The exercise is complete when you can load a `KeyStore`, retrieve the right key type by alias, and perform a cryptographic operation without exposing key material. This provides the foundation for practicing KMS/HSM, access management, and rotation in subsequent lessons.

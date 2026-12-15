@@ -1,701 +1,700 @@
-# Diễn tập xoay khóa, lộ khóa và gián đoạn nguồn JWKS
+# Key Rotation, Key Compromise, and JWKS Outage Drills
 
-## 1. Mục tiêu vận hành
+## 1. Operational Objectives
 
-Trong module **SECURITY_TOKEN_SECURITY_JWT — Security - JSON Web Token (JWT)**, khóa ký và nguồn công bố khóa là thành phần trọng yếu của chuỗi tin cậy. Một hệ thống có thể xác minh JWT đúng về mặt mật mã nhưng vẫn gặp sự cố nghiêm trọng nếu:
+In module **SECURITY_TOKEN_SECURITY_JWT — Security - JSON Web Token (JWT)**, signing keys and key distribution sources are critical pillars of the trust chain. A system can verify JWTs cryptographically accurately yet still suffer severe incidents if:
 
-- Xoay khóa không đúng thứ tự, khiến verifier chưa biết public key mới khi issuer bắt đầu ký bằng nó.
-- Private signing key bị lộ nhưng các verifier vẫn chấp nhận public key tương ứng từ cache hoặc JWKS.
-- JWKS endpoint bị gián đoạn, trả dữ liệu lỗi hoặc không thể phân phối key rotation tới các vùng.
-- Các thành phần có chính sách cache khác nhau, dẫn tới mỗi verifier nhìn thấy một tập khóa khác nhau.
-- Đội vận hành không biết khi nào tiếp tục phát hành token, khi nào dùng stale key và khi nào phải từ chối.
+- Keys are rotated out of order, leaving verifiers unaware of the new public key when the issuer starts signing with it.
+- A private signing key is exposed while verifiers keep accepting its public key from caches or JWKS.
+- The JWKS endpoint suffers an outage, returns malformed data, or fails to distribute rotations across regions.
+- Components enforce mismatched cache policies, causing verifiers to observe inconsistent key sets.
+- Operators lack clarity on when to continue issuing tokens, when to serve stale keys, and when to fail closed.
 
-Bài này hướng dẫn thiết kế và thực hiện **diễn tập vận hành** cho ba tình huống: xoay khóa định kỳ, lộ khóa ký và gián đoạn nguồn JWKS. Mục tiêu là kiểm tra khả năng phối hợp giữa issuer, verifier, đội vận hành, security và người quản lý khóa; đo thời gian phát hiện, lan truyền và khôi phục; đồng thời xác nhận hệ thống không hạ thấp chính sách xác minh khi có sự cố.
+This article explains how to design and execute **operational drills** for three scenarios: planned key rotation, signing key compromise, and JWKS source outages. The objective is testing coordination among issuers, verifiers, operations, security, and key custodians; measuring detection, propagation, and recovery times; and verifying that verification policies are never weakened under incident pressure.
 
-Diễn tập phải dùng test issuer, test key và môi trường cô lập. Không cố tình làm lộ private key production, tắt key production hoặc gây gián đoạn endpoint JWKS đang phục vụ người dùng thật.
+Drills must use test issuers, test keys, and isolated environments. Never deliberately expose production private keys, disable production keys, or disrupt live JWKS endpoints serving real users.
 
-## 2. Thành phần và thuật ngữ cần thống nhất
+## 2. Components and Terminology to Align
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 | --- | --- |
-| Issuer / Authorization Server | Phát hành token, chọn signing key và công bố public key |
-| JWKS endpoint | Công bố tập public JWK được issuer cho phép sử dụng |
-| Verifier / Resource Server | Lấy public key tin cậy, xác minh chữ ký và claims |
-| KMS/HSM hoặc key vault | Tạo, bảo vệ, sử dụng, vô hiệu hóa và audit key material |
-| Key custodian | Quản lý vòng đời khóa và phê duyệt thao tác đặc quyền |
-| Operations/SRE | Theo dõi availability, cache, propagation và phục hồi dịch vụ |
-| Security incident lead | Điều phối xử lý lộ khóa và quyết định phạm vi ứng phó |
-| JWKS cache | Snapshot khóa đã tải, gắn với issuer và nguồn khóa tin cậy |
+| Issuer / Authorization Server | Mint tokens, select signing keys, and publish public keys |
+| JWKS endpoint | Publish the set of public JWKs authorized by the issuer |
+| Verifier / Resource Server | Retrieve trusted public keys, verify signatures and claims |
+| KMS/HSM or key vault | Generate, protect, operate, disable, and audit key material |
+| Key custodian | Manage key lifecycles and approve privileged operations |
+| Operations/SRE | Monitor availability, caches, propagation, and service recovery |
+| Security incident lead | Coordinate key-exposure response and define containment scope |
+| JWKS cache | Snapshot of fetched keys bound to issuer and trusted key source |
 
-Các thuật ngữ:
+Terminology:
 
-- **Signing key:** cặp khóa hoặc secret được dùng để ký JWT.
-- **Verification key:** public key hoặc secret được dùng để xác minh chữ ký/MAC.
-- **Key rotation:** thay khóa đang dùng bằng khóa mới theo quy trình có overlap.
-- **Key compromise:** private key hoặc secret ký bị lộ, bị truy cập trái phép hoặc không còn có thể tin cậy.
-- **JWKS outage:** verifier không thể lấy hoặc cập nhật JWK Set từ nguồn đã cấu hình.
-- **Stale key:** khóa có trong cache nhưng snapshot đã quá thời hạn freshness bình thường.
-- **Key denylist:** trạng thái độc lập để đánh dấu một key identity không còn được phép xác minh token.
-- **Propagation delay:** thời gian để thay đổi ở issuer/JWKS được mọi verifier liên quan nhìn thấy.
+- **Signing key:** key pair or secret used to sign JWTs.
+- **Verification key:** public key or secret used to verify signatures/MACs.
+- **Key rotation:** replacing an active key with a new key via an overlap procedure.
+- **Key compromise:** signing private key or secret is exposed, accessed without authorization, or no longer trustworthy.
+- **JWKS outage:** verifier cannot retrieve or refresh the JWK Set from the configured source.
+- **Stale key:** cached key whose snapshot has exceeded normal freshness lifetime.
+- **Key denylist:** independent state flagging a key identity as no longer permitted to verify tokens.
+- **Propagation delay:** time required for issuer/JWKS changes to become visible across all relevant verifiers.
 
-Mỗi key identity phải được định danh trong phạm vi issuer/trust domain. Không dùng riêng chuỗi `kid` làm định danh toàn cục vì nhiều issuer có thể dùng cùng giá trị này.
+Each key identity must be scoped to its issuer/trust domain. Never use a bare `kid` string globally since multiple issuers can share identical strings.
 
-## 3. Nguyên tắc thiết kế trước khi diễn tập
+## 3. Design Principles Before Running Drills
 
-### 3.1. Trust source phải ổn định
+### 3.1. Trust Sources Must Be Fixed
 
-Verifier phải lấy JWKS URI từ cấu hình issuer đã tin cậy hoặc metadata được bootstrap theo quy trình tin cậy. Token không được tự chọn URL lấy khóa. Khi tải JWKS, verifier cần xác minh TLS, hostname, nguồn dữ liệu, cấu trúc JWK và policy của từng key.
+Verifiers must obtain the JWKS URI from trusted issuer configuration or metadata bootstrapped through trusted processes. Tokens must never choose key-retrieval URLs. When fetching JWKS, verifiers must validate TLS, hostname, data source, JWK structure, and per-key policy.
 
-### 3.2. Key rotation là thay đổi có trình tự
+### 3.2. Key Rotation Is an Ordered Transition
 
-Xoay khóa định kỳ thường cần công bố public key mới trước khi issuer bắt đầu ký bằng private key mới. Trong khoảng chuyển tiếp, verifier có thể cần cả public key cũ và mới để xác minh token đang còn hiệu lực.
+Routine key rotation generally requires publishing the new public key before the issuer begins signing with the new private key. During transition overlap, verifiers may need both old and new public keys to verify unexpired tokens.
 
-### 3.3. Key compromise là sự kiện khẩn cấp
+### 3.3. Key Compromise Is an Emergency Event
 
-Khi private key bị lộ, không thể áp dụng overlap thông thường một cách máy móc. Kẻ tấn công có thể tạo token giả bằng khóa bị lộ. Cần ngừng sử dụng khóa, đánh dấu key identity bị xâm phạm và phân phối trạng thái từ chối tới verifier, kể cả nơi đang giữ cache cũ.
+When a private key leaks, normal overlap cannot be followed blindly. Attackers can mint forged tokens using the exposed key. Stop using the key, flag the compromised key identity, and distribute deny state to verifiers, overriding cached copies.
 
-### 3.4. JWKS outage không đồng nghĩa key compromise
+### 3.4. JWKS Outage Does Not Equal Key Compromise
 
-Outage là vấn đề availability của nguồn khóa. Key compromise là vấn đề trust. Hai tình huống có thể xảy ra đồng thời nhưng cần policy khác nhau:
+An outage is a key-source availability issue. Key compromise is a trust failure. Both can happen simultaneously yet require distinct policies:
 
-- Với outage thông thường, có thể dùng known-good cached key trong cửa sổ stale được phê duyệt.
-- Với key compromise, cached copy của khóa bị xâm phạm phải bị từ chối ngay khi verifier nhận được trạng thái khẩn cấp; không được dùng stale-if-error để giữ nó.
+- During routine outages, known-good cached keys may serve within an approved stale window.
+- During key compromise, cached copies of the compromised key must be rejected immediately once verifiers receive emergency state; `stale-if-error` must never preserve it.
 
-### 3.5. Không có khóa tin cậy thì không xác minh
+### 3.5. Never Verify Without a Trusted Key
 
-Nếu verifier không có public key đáng tin cậy phù hợp, nó phải từ chối token. Không chuyển sang `alg: none`, không thử thuật toán yếu hơn, không tin JWK nhúng không được ủy quyền và không dùng khóa của issuer khác.
+If a verifier lacks a matching trusted public key, it must reject the token. Never fall back to `alg: none`, try weaker algorithms, trust unauthorized embedded JWKs, or borrow keys from another issuer.
 
-## 4. Chuẩn bị kế hoạch và phạm vi diễn tập
+## 4. Planning and Scoping the Drill
 
-Trước mỗi buổi diễn tập, ghi lại:
+Before every drill, document:
 
-- Mục tiêu và giả thuyết cần kiểm chứng.
-- Issuer, token type, audience và các verifier nằm trong phạm vi.
-- JWKS URI, cache TTL, stale-if-error limit và cơ chế invalidation hiện tại.
-- Key identity thử nghiệm: issuer, `kid`, JWK thumbprint hoặc fingerprint chứng thư.
-- Người điều phối, người thực hiện, người quan sát và người có quyền dừng diễn tập.
-- Kênh liên lạc và nơi ghi nhận timeline/evidence.
-- Điều kiện bắt đầu, điều kiện dừng và tiêu chí khôi phục.
-- Các hệ thống không thuộc phạm vi và cách bảo đảm không ảnh hưởng chúng.
+- Objectives and hypotheses to validate.
+- Issuers, token types, audiences, and verifiers in scope.
+- Current JWKS URI, cache TTL, `stale-if-error` limit, and invalidation mechanisms.
+- Test key identities: issuer, `kid`, JWK thumbprint, or certificate fingerprint.
+- Facilitator, operators, observers, and stop-authority owner.
+- Communication channels and timeline/evidence logging locations.
+- Start conditions, abort criteria, and recovery verification criteria.
+- Out-of-scope systems and safeguards ensuring zero cross-impact.
 
-Nên chạy theo hai mức:
+Execute at two tiers:
 
-1. **Tabletop exercise:** mô phỏng tình huống, yêu cầu từng vai trò nêu quyết định và thao tác dự kiến; không thay đổi dịch vụ.
-2. **Technical game day:** dùng test issuer, test JWKS và verifier staging để thực hiện thay đổi thực tế, đo cache và propagation.
+1. **Tabletop exercise:** walk through the scenario, requiring each role to state decisions and planned actions without altering live services.
+2. **Technical game day:** use test issuers, test JWKS, and staging verifiers to execute real changes and measure cache and propagation behavior.
 
-Chỉ chuyển sang technical game day sau khi tabletop xác nhận có người chịu trách nhiệm, có rollback và có giới hạn tác động rõ ràng.
+Advance to a technical game day only after tabletop exercises confirm clear ownership, rollback procedures, and bounded blast radius.
 
-## 5. Xác định mục tiêu đo lường
+## 5. Defining Measurement Targets
 
-Không chỉ hỏi “dịch vụ có chạy lại không”. Mỗi kịch bản cần đo:
+Do not ask merely "did the service come back up?" Each scenario should measure:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| MTTD | Thời gian từ sự kiện bắt đầu tới khi phát hiện |
-| MTTA | Thời gian tới khi người có trách nhiệm xác nhận và nhận xử lý |
-| MTTR | Thời gian khôi phục trạng thái dịch vụ mục tiêu |
-| Key propagation time | Thời gian public key mới xuất hiện tại mọi verifier trong phạm vi |
-| Emergency revocation propagation | Thời gian key denylist tới mọi verifier |
-| JWKS fetch success rate | Tỷ lệ request tải JWKS thành công |
-| Cache age | Tuổi snapshot JWKS đang được dùng |
-| Unknown-kid rejection rate | Tỷ lệ token có `kid` chưa biết bị từ chối |
-| Stale-key acceptance count | Số lần verifier chấp nhận token bằng stale key |
-| Compromised-key acceptance count | Số token dùng key bị đánh dấu compromise nhưng vẫn được chấp nhận; mục tiêu là 0 sau khi trạng thái khẩn cấp đã tới verifier |
-| False rejection rate | Tỷ lệ token hợp lệ bị từ chối do propagation/cache/configuration |
+| MTTD | Time from event start until detection |
+| MTTA | Time until responsible responder acknowledges and engages |
+| MTTR | Time to restore target service state |
+| Key propagation time | Time until the new public key appears across all in-scope verifiers |
+| Emergency revocation propagation | Time until key denylist reaches all verifiers |
+| JWKS fetch success rate | Share of successful JWKS fetches |
+| Cache age | Age of active JWKS snapshots |
+| Unknown-kid rejection rate | Rate of tokens with unknown `kid` rejected |
+| Stale-key acceptance count | Count of tokens accepted using stale keys |
+| Compromised-key acceptance count | Count of tokens using a compromised key still accepted; target is 0 after emergency state arrives |
+| False rejection rate | Rate of valid tokens rejected due to propagation/cache/config errors |
 
-Đặt SLO/RTO cụ thể theo mức rủi ro của hệ thống. Không dùng một con số mặc định cho mọi tổ chức; API đọc thông thường, thao tác thanh toán và chức năng quản trị có thể có mức chịu lỗi khác nhau.
+Set concrete SLOs/RTOs tailored to system risk. Never apply one default across all organizations; read-only APIs, payment flows, and admin operations carry distinct tolerances.
 
-## 6. Mô hình vòng đời khóa và trạng thái
+## 6. Key Lifecycle and State Model
 
-Một key có thể đi qua các trạng thái logic:
+A key can traverse logical states:
 
 ```mermaid
 stateDiagram-v2
     [*] --> Generated
-    Generated --> Published: public key công bố
-    Published --> Active: issuer bắt đầu ký
-    Active --> Retiring: issuer ngừng ký key cũ
-    Retiring --> Retired: token cũ hết hạn + leeway
-    Active --> Compromised: phát hiện lộ private key
-    Published --> Compromised: phát hiện key bị lộ trước activation
-    Compromised --> Revoked: key denylist được phân phối
-    Revoked --> Destroyed: xử lý key material và audit hoàn tất
-    Retired --> Destroyed: hết nhu cầu giữ key material
+    Generated --> Published: public key published
+    Published --> Active: issuer begins signing
+    Active --> Retiring: issuer stops signing with old key
+    Retiring --> Retired: old tokens expire + leeway
+    Active --> Compromised: private key exposure detected
+    Published --> Compromised: key exposure detected pre-activation
+    Compromised --> Revoked: key denylist distributed
+    Revoked --> Destroyed: key material disposal and audit complete
+    Retired --> Destroyed: key material retention no longer needed
 ```
 
-Trạng thái thực tế có thể khác theo KMS/HSM và quy trình nội bộ. Điểm cần giữ là **Retired** và **Compromised/Revoked** có ý nghĩa khác nhau:
+Actual states may vary across KMS/HSM platforms and internal processes. The key distinction is that **Retired** and **Compromised/Revoked** carry different meanings:
 
-- Retired: issuer đã ngừng ký bằng khóa, nhưng public key cũ vẫn có thể cần để xác minh token hợp lệ còn hạn.
-- Compromised/Revoked: khóa không còn đáng tin để xác minh token mới hoặc cũ; phải từ chối theo key identity và policy khẩn cấp.
+- Retired: the issuer stopped signing with the key, yet the old public key may still be needed to verify valid unexpired tokens.
+- Compromised/Revoked: the key is no longer trusted to verify new or old tokens; reject immediately per key identity and emergency policy.
 
-Không dùng trạng thái “inactive” chung chung nếu nó không cho biết khóa đã ngừng ký bình thường hay bị xâm phạm.
+Avoid a generic "inactive" label if it obscures whether a key retired normally or suffered compromise.
 
-## 7. Diễn tập A — Xoay khóa định kỳ
+## 7. Drill A — Planned Key Rotation
 
-### 7.1. Mục tiêu
+### 7.1. Objective
 
-Chứng minh issuer có thể chuyển từ key cũ sang key mới mà:
+Demonstrate that the issuer can transition from an old key to a new key such that:
 
-- Không phát hành token bằng key mới trước khi public key được công bố và phân phối đủ rộng.
-- Verifier xác minh được token cũ trong khoảng token còn hiệu lực.
-- Verifier xác minh được token mới sau khi key mới đã được công bố.
-- Không có kid collision hoặc key selection mơ hồ.
-- Key cũ được loại bỏ sau khi không còn token hợp lệ cần nó.
+- Tokens are never minted with the new key before its public key is published and distributed widely enough.
+- Verifiers validate old tokens throughout their remaining validity window.
+- Verifiers validate new tokens once the new key is published.
+- No `kid` collisions or ambiguous key selections occur.
+- The old key is removed once no valid tokens still depend on it.
 
-### 7.2. Điều kiện trước diễn tập
+### 7.2. Preconditions
 
-- Có test issuer và test signing key riêng.
-- Có test JWKS endpoint cùng cấu hình cache tương tự production.
-- Ghi nhận key cũ, kid, public key thumbprint và token expiration tối đa.
-- Biết cache TTL, refresh interval, stale-if-error và cơ chế push invalidation.
-- Có verifier ở các vùng hoặc nhóm triển khai đại diện.
-- Có thể quan sát JWKS version, ETag, cache age và key selection.
+- Dedicated test issuer and test signing keys.
+- Test JWKS endpoint matching production cache configuration.
+- Recorded old key, `kid`, public key thumbprint, and max token expiration.
+- Known cache TTL, refresh interval, `stale-if-error`, and push invalidation mechanism.
+- Verifiers across representative regions or deployment groups.
+- Visibility into JWKS version, ETag, cache age, and key selection.
 
-### 7.3. Trình tự thực hiện
+### 7.3. Execution Sequence
 
-1. Tạo key pair mới trong KMS/HSM hoặc key service thử nghiệm.
-2. Gán kid mới, duy nhất trong phạm vi issuer; không tái sử dụng kid cũ.
-3. Công bố public JWK mới trong JWKS cùng public key cũ.
-4. Xác minh response JWKS đúng issuer, đúng schema và chỉ chứa public key material.
-5. Chờ propagation theo cache TTL/refresh policy hoặc chủ động invalidation.
-6. Xác nhận các verifier trong phạm vi nhìn thấy key mới và chọn được key theo kid.
-7. Chuyển issuer sang ký token mới bằng private key tương ứng với key mới.
-8. Xác minh token mới trên mọi nhóm verifier.
-9. Xác minh token cũ vẫn hoạt động trong khoảng hiệu lực còn lại.
-10. Ngừng ký bằng key cũ và ghi nhận thời điểm token cuối cùng được ký bằng key cũ.
-11. Chờ hết thời hạn token tối đa có thể phát hành bằng key cũ cộng clock-skew được chấp nhận.
-12. Gỡ public key cũ khỏi JWKS, invalidation cache theo policy và xác nhận không còn verifier cần key đó.
-13. Đóng vòng đời key cũ theo quy trình lưu trữ/xóa key material và audit.
+1. Generate a new key pair in the test KMS/HSM or key service.
+2. Assign a new issuer-unique `kid`; never reuse an existing `kid`.
+3. Publish the new public JWK in JWKS alongside the old public key.
+4. Verify the JWKS response matches the issuer, schema, and contains only public key material.
+5. Wait for propagation per cache TTL/refresh policy or trigger controlled invalidation.
+6. Confirm in-scope verifiers see the new key and select it by `kid`.
+7. Switch the issuer to sign new tokens with the new private key.
+8. Verify new tokens across all verifier groups.
+9. Verify old tokens continue working during their remaining validity window.
+10. Stop signing with the old key and record the timestamp of the final token signed by it.
+11. Wait for the maximum lifetime of tokens mintable by the old key plus accepted clock skew.
+12. Remove the old public key from JWKS, invalidate caches per policy, and confirm no verifier still relies on it.
+13. Close the old key lifecycle per key-material archival/destruction and audit procedures.
 
-### 7.4. Tính thời điểm được phép gỡ key cũ
+### 7.4. Calculating When the Old Key Can Be Removed
 
-Nếu token cuối cùng ký bằng key cũ có thời điểm hết hạn lớn nhất là T, và verifier cho phép clock-skew tối đa L, mốc sớm nhất để token đó không còn được chấp nhận là:
+If the last token signed with the old key has maximum expiration timestamp T, and verifiers allow maximum clock skew L, the earliest timestamp when that token can no longer be accepted is:
 
 ```text
 oldKeyRetainUntil = T + L
 ```
 
-Nếu hệ thống áp dụng maximum token lifetime D, thời điểm ngừng ký bằng key cũ là S, thì có thể ước lượng bảo thủ:
+If the system enforces maximum token lifetime D and signing with the old key stops at S, a conservative estimate is:
 
 ```text
 oldKeyRetainUntil = S + D + L
 ```
 
-Phải dùng cùng một quy tắc expiration/leeway ở issuer và verifier. Nếu có token không có exp, token có tuổi thọ không giới hạn hoặc verifier có stale policy kéo dài, không thể chỉ dựa vào công thức đơn giản này; cần quy tắc riêng trước khi gỡ key.
+Issuer and verifiers must share the same expiration/leeway rules. If tokens lack `exp`, carry unbounded lifetimes, or verifiers enforce extended stale policies, this simple formula does not suffice; apply explicit rules before removing keys.
 
-### 7.5. Tiêu chí thành công
+### 7.5. Success Criteria
 
-- Public key mới xuất hiện ở tất cả verifier trong phạm vi trước khi issuer dùng private key mới.
-- Token mới được xác minh thành công bằng đúng key identity.
-- Token cũ vẫn xác minh được trong overlap đã định nghĩa.
-- Không có token nào được xác minh bằng key thuộc issuer khác.
-- Không có kid trùng hoặc nhiều khóa cùng khớp.
-- Key cũ chỉ bị gỡ sau khi token cũ hết thời gian chấp nhận.
-- Không có request refresh JWKS tăng đột biến do cache miss không được kiểm soát.
+- New public key reaches all in-scope verifiers before the issuer signs with the new private key.
+- New tokens verify cleanly under the exact key identity.
+- Old tokens continue verifying throughout the defined overlap.
+- Zero tokens verify under keys from another issuer.
+- Zero duplicate `kid` collisions or multi-key ambiguities occur.
+- Old key is removed only after old tokens pass their acceptance window.
+- Zero JWKS refresh spikes caused by uncontrolled cache misses.
 
-## 8. Diễn tập B — Private signing key bị lộ
+## 8. Drill B — Private Signing Key Compromise
 
-### 8.1. Mục tiêu
+### 8.1. Objective
 
-Chứng minh tổ chức có thể phát hiện và vô hiệu hóa key bị xâm phạm nhanh chóng, đồng thời hiểu rõ tác động tới token hợp lệ đã phát hành bằng key đó.
+Demonstrate that the organization can detect and disable a compromised key rapidly while understanding the impact on valid tokens previously issued by that key.
 
-Khi private signing key bị lộ, attacker có thể ký token mới có chữ ký hợp lệ về mặt toán học. Vì vậy, verifier cần một tín hiệu tin cậy để từ chối key identity bị xâm phạm. Chỉ ngừng ký ở issuer hoặc xóa public key khỏi JWKS có thể chưa đủ do verifier đang giữ cache.
+When a private signing key leaks, attackers can mint new tokens with mathematically valid signatures. Therefore, verifiers need a trusted signal to reject the compromised key identity. Simply stopping issuance or deleting the public key from JWKS may be insufficient while verifiers hold caches.
 
-### 8.2. Điều kiện kích hoạt
+### 8.2. Trigger Conditions
 
-Ví dụ nguồn phát hiện:
+Example detection sources:
 
-- KMS/HSM audit cho thấy thao tác ký bất thường.
-- Private key export trái phép hoặc secret xuất hiện trong log/repository.
-- Alert về quyền truy cập key vault bất thường.
-- Token giả được phát hiện có chữ ký hợp lệ từ key identity đang dùng.
-- Nhân sự hoặc nhà cung cấp báo cáo key material bị lộ.
+- KMS/HSM audits showing anomalous signing calls.
+- Unauthorized private key export or secret appearing in logs/repositories.
+- Alerts on unusual key vault access permissions.
+- Forged tokens detected bearing valid signatures from an active key identity.
+- Staff or vendor reporting exposed key material.
 
-Không cần đợi xác định đầy đủ attacker đã sử dụng key hay chưa mới bắt đầu containment. Incident lead có thể kích hoạt quy trình khẩn cấp khi có bằng chứng đáng tin rằng private key đã bị xâm phạm.
+Do not wait to verify whether an attacker already exploited the key before starting containment. The incident lead may activate emergency procedures upon credible evidence of private key compromise.
 
-### 8.3. Trình tự ứng phó
+### 8.3. Response Sequence
 
-1. Mở incident, ghi thời điểm phát hiện và xác định issuer/key identity.
-2. Ngừng mọi hoạt động ký mới bằng private key bị nghi ngờ.
-3. Disable hoặc revoke quyền sử dụng key trong KMS/HSM; kiểm tra các workload identity có thể gọi thao tác ký.
-4. Tạo key pair thay thế trong trust boundary được kiểm soát.
-5. Công bố public key mới qua JWKS đã cấu hình và xác nhận propagation.
-6. Phát hành tín hiệu key compromise độc lập với JWKS cache: denylist theo issuer và key thumbprint/key identity; nếu cần, dùng kid kết hợp fingerprint để tránh mơ hồ.
-7. Phân phối trạng thái khẩn cấp tới tất cả verifier và invalidation cache chứa key bị xâm phạm.
-8. Xác nhận verifier từ chối mọi token dùng key identity bị xâm phạm, kể cả token có chữ ký toán học hợp lệ.
-9. Xem xét thu hồi session, refresh token family hoặc token descendants theo threat model.
-10. Điều tra thời gian phơi nhiễm, nguồn truy cập key, token có khả năng bị giả mạo và dữ liệu/tài nguyên đã bị truy cập.
-11. Xoay các credential khác nếu chúng dùng chung secret, quyền hoặc trust boundary bị ảnh hưởng.
-12. Lưu evidence, bảo toàn audit và hoàn tất báo cáo sự cố.
+1. Open the incident, record detection time, and identify issuer/key identity.
+2. Halt all new signing operations with the suspected private key.
+3. Disable or revoke key usage permissions in KMS/HSM; audit workload identities able to invoke signing.
+4. Generate a replacement key pair within a controlled trust boundary.
+5. Publish the new public key via configured JWKS and verify propagation.
+6. Emit a key-compromise signal independent of JWKS cache: denylist by issuer and key thumbprint/identity; combine `kid` with fingerprint if needed to prevent ambiguity.
+7. Distribute emergency state to all verifiers and invalidate caches holding the compromised key.
+8. Confirm verifiers reject every token using the compromised key identity, including mathematically valid signatures.
+9. Evaluate revoking sessions, refresh token families, or descendant tokens per threat model.
+10. Investigate exposure window, key access vectors, potentially forged tokens, and accessed data/resources.
+11. Rotate other credentials if they shared secrets, privileges, or affected trust boundaries.
+12. Preserve evidence, protect audit trails, and complete the incident report.
 
-### 8.4. Vì sao cần key denylist độc lập với JWKS?
+### 8.4. Why Is an Independent Key Denylist Necessary Alongside JWKS?
 
-JWKS có thể bị cache trong memory hoặc ở nhiều vùng. Nếu issuer chỉ xóa key khỏi JWKS:
+JWKS can reside in memory or regional caches. If the issuer only deletes the key from JWKS:
 
-- Verifier đang giữ snapshot cũ có thể tiếp tục dùng public key đó.
-- Một vùng đang offline có thể không nhận thay đổi.
-- Cache stale-if-error có thể giữ key lâu hơn cache TTL bình thường.
-- CDN/proxy có thể còn bản sao chưa hết hạn.
+- Verifiers holding older snapshots can keep using the public key.
+- Isolated/offline regions may miss the update.
+- `stale-if-error` caches may preserve the key past normal cache TTL.
+- CDNs/proxies may serve unexpired copies.
 
-Vì vậy, cần một kênh trạng thái khẩn cấp có độ ưu tiên cao hơn stale cache. Key denylist có thể được phân phối qua control plane, signed configuration hoặc cơ chế invalidation đã xác thực. Verifier phải kiểm tra denylist trước khi sử dụng key, kể cả key đến từ cache.
+Therefore, an emergency status channel taking precedence over stale caches is required. Key denylists can be distributed via control planes, signed configurations, or authenticated invalidation mechanisms. Verifiers must check the denylist prior to using any key, including cached keys.
 
-Key identity nên ràng buộc với issuer và fingerprint/thumbprint của public key. Chỉ dùng kid có thể không đủ nếu kid bị tái sử dụng hoặc có collision. Quy tắc nhận dạng và cách phân phối denylist phải được định nghĩa trước sự cố.
+Key identity should bind to issuer and public key fingerprint/thumbprint. Using `kid` alone may be insufficient if `kid` was reused or collides. Identification rules and denylist distribution channels must be defined before an incident occurs.
 
-### 8.5. Tác động tới token hợp lệ
+### 8.5. Impact on Valid Tokens
 
-Khi một signing key bị compromise, verifier không thể phân biệt chắc chắn token hợp lệ do issuer ký với token giả do attacker ký bằng cùng private key chỉ dựa trên chữ ký. Vì vậy, từ chối mọi token ký bằng key đó có thể làm gián đoạn cả người dùng hợp lệ.
+When a signing key is compromised, verifiers cannot reliably distinguish legitimate issuer-signed tokens from attacker-forged tokens signed by the same private key on signature alone. Consequently, rejecting all tokens signed by that key can disrupt legitimate users.
 
-Đây là trade-off cần được diễn tập và phê duyệt trước:
+This trade-off must be drilled and pre-approved:
 
-- **Security-first:** từ chối ngay mọi token dùng key bị compromise; yêu cầu người dùng xác thực lại hoặc lấy token mới.
-- **Risk-segmented:** từ chối trên endpoint nhạy cảm trước, nhưng chỉ áp dụng ngoại lệ cho endpoint ít rủi ro nếu có bằng chứng độc lập và policy được phê duyệt. Không dùng cách này nếu không thể chứng minh token an toàn.
-- **Session recovery:** thu hồi refresh token/session family bị ảnh hưởng, yêu cầu cấp token mới bằng key thay thế.
+- **Security-first:** immediately reject all tokens under the compromised key; require users to re-authenticate or obtain fresh tokens.
+- **Risk-segmented:** reject on sensitive endpoints first, permitting exceptions on low-risk endpoints only with independent evidence and approved policy. Never use this if token safety cannot be proven.
+- **Session recovery:** revoke affected refresh token/session families and issue new tokens under the replacement key.
 
-Không giữ key bị compromise chỉ để tránh logout người dùng. Quyết định availability phải được đặt trong threat model và do incident authority phê duyệt.
+Never retain a compromised key solely to avoid logging users out. Availability decisions must be grounded in the threat model and approved by incident authority.
 
-### 8.6. Tiêu chí thành công
+### 8.6. Success Criteria
 
-- Signing operation bằng key bị compromise đã bị dừng.
-- Key identity bị denylist ở mọi verifier trong phạm vi.
-- Cache cũ không thể vượt qua denylist.
-- Không verifier nào chấp nhận token mới ký bằng key bị compromise sau khi nhận trạng thái khẩn cấp.
-- Key thay thế được công bố và dùng theo quy trình an toàn.
-- Có đánh giá phạm vi token/session cần thu hồi.
-- Audit và evidence được bảo toàn.
+- Signing operations using the compromised key are halted.
+- Key identity is denylisted across all in-scope verifiers.
+- Stale caches cannot bypass the denylist.
+- Zero verifiers accept new tokens signed by the compromised key once emergency state arrives.
+- Replacement key is published and used following safe procedures.
+- Scope of tokens/sessions requiring revocation is evaluated.
+- Audit records and evidence are preserved.
 
-## 9. Diễn tập C — JWKS endpoint gián đoạn
+## 9. Drill C — JWKS Endpoint Outage
 
-### 9.1. Mục tiêu
+### 9.1. Objective
 
-Xác nhận hệ thống tiếp tục hoạt động theo chính sách khi nguồn JWKS tạm thời không truy cập được, đồng thời không chấp nhận khóa chưa biết hoặc khóa không tin cậy.
+Confirm the system operates according to policy when the JWKS source is temporarily unreachable, while rejecting unknown or untrusted keys.
 
-### 9.2. Các dạng sự cố cần mô phỏng
+### 9.2. Failure Modes to Simulate
 
-- DNS lookup lỗi hoặc trả kết quả không thể kết nối.
-- TLS handshake lỗi hoặc chứng thư endpoint hết hạn/hostname mismatch.
-- Timeout, connection reset hoặc HTTP 5xx.
-- HTTP 429 do rate limit.
-- Response quá lớn, sai content type hoặc JSON malformed.
-- JWKS trả mảng keys rỗng bất thường.
-- CDN/proxy phục vụ snapshot cũ.
-- Một vùng truy cập được JWKS, vùng khác không.
-- JWKS outage trùng lúc issuer chuẩn bị xoay khóa.
+- DNS lookup failure or unroutable resolution.
+- TLS handshake failure or expired endpoint certificate/hostname mismatch.
+- Timeouts, connection resets, or HTTP 5xx.
+- HTTP 429 rate limiting.
+- Oversized responses, wrong content types, or malformed JSON.
+- JWKS returning an abnormally empty `keys` array.
+- CDN/proxy serving a stale snapshot.
+- One region reaching JWKS while another cannot.
+- JWKS outage coinciding with a scheduled issuer key rotation.
 
-Mỗi dạng lỗi có thể ảnh hưởng khác nhau. Ví dụ HTTP 429 cần tôn trọng Retry-After; JSON malformed không được dùng để ghi đè cache tốt; DNS/TLS error cần phân biệt với response hợp lệ nhưng không có key.
+Each failure mode has distinct effects. For instance, HTTP 429 must honor `Retry-After`; malformed JSON must never overwrite a good cache; DNS/TLS errors must be distinguished from valid responses lacking a key.
 
-### 9.3. Phân biệt known key và unknown kid
+### 9.3. Distinguishing Known Keys from Unknown kids
 
-| Trường hợp | Hành vi đề xuất |
+| Case | Recommended Behavior |
 | --- | --- |
-| Token dùng key đã biết, cache còn fresh | Tiếp tục xác minh theo policy |
-| Token dùng key đã biết, cache stale trong grace window | Có thể dùng stale key nếu không bị denylist và policy cho phép |
-| Token dùng key đã biết, vượt quá max-stale | Từ chối hoặc áp dụng chế độ suy giảm đã được phê duyệt; không kéo dài vô hạn |
-| Token có kid mới chưa biết, JWKS đang outage | Từ chối; không có căn cứ tin cậy cho key mới |
-| Token có key identity nằm trong denylist | Từ chối ngay, kể cả cache còn fresh |
-| JWKS response malformed/không hợp lệ | Không thay snapshot last-known-good |
-| JWKS response hợp lệ nhưng thiếu key cũ | Áp dụng key lifecycle policy; không tự coi outage là lý do giữ key đã bị revoke |
+| Known key, cache fresh | Continue verifying per policy |
+| Known key, cache stale within grace window | May use stale key if not denylisted and policy permits |
+| Known key, past max-stale | Reject or enter approved degraded mode; never extend indefinitely |
+| New unknown `kid`, JWKS in outage | Reject; no trust basis for the new key |
+| Key identity present in denylist | Reject immediately, even if cache is fresh |
+| Malformed/invalid JWKS response | Do not overwrite last-known-good snapshot |
+| Valid JWKS response omitting old key | Follow key lifecycle policy; never treat an outage as excuse to keep a revoked key |
 
-Stale-if-error chỉ áp dụng cho key đã được tin cậy trước đó và chưa bị đánh dấu compromise/revoked. Nó không cho phép chấp nhận key mới do token tự đưa ra.
+`stale-if-error` applies strictly to previously trusted keys not flagged as compromised/revoked. It never permits accepting new keys introduced by tokens.
 
-### 9.4. Stale-key policy
+### 9.4. Stale-Key Policy
 
-Một stale-key policy nên xác định rõ:
+A stale-key policy should clearly specify:
 
-- Cache freshness TTL bình thường.
-- Thời gian tối đa được phép dùng stale key khi nguồn lỗi.
-- Loại lỗi nào kích hoạt stale-if-error.
-- Key nào được phép dùng stale: chỉ known key đã xác thực và chưa bị denylist.
-- Endpoint hoặc loại token nào được áp dụng grace mode.
-- Điều kiện buộc fail-closed.
-- Ai có quyền thay đổi giới hạn trong incident.
-- Cách ghi log, metric và alert khi dùng stale key.
+- Normal cache freshness TTL.
+- Maximum duration stale keys may be used during source failures.
+- Which error types trigger `stale-if-error`.
+- Which keys qualify for stale use: only previously validated known keys not on any denylist.
+- Which endpoints or token types qualify for grace mode.
+- Conditions forcing fail-closed behavior.
+- Who holds authority to adjust limits during an incident.
+- Logging, metrics, and alerts when stale keys are served.
 
-Không dùng một giá trị stale tối đa tùy ý cho toàn bộ hệ thống. Endpoint quản trị, thay đổi thông tin bảo mật hoặc giao dịch rủi ro cao có thể cần fail-closed sớm hơn endpoint ít nhạy cảm.
+Never apply one arbitrary max-stale duration system-wide. Admin endpoints, security settings updates, or high-risk transactions may require failing closed earlier than low-sensitivity endpoints.
 
-### 9.5. Không thay cache bằng dữ liệu lỗi
+### 9.5. Never Replace Cache with Bad Data
 
-Verifier nên tải và kiểm tra snapshot mới trước khi cập nhật cache:
+Verifiers should fetch and validate a new snapshot before updating caches:
 
-1. Kiểm tra nguồn/issuer và TLS.
-2. Kiểm tra HTTP status, kích thước và content type.
-3. Parse JSON nghiêm ngặt.
-4. Kiểm tra keys là cấu trúc hợp lệ và giới hạn số lượng.
-5. Kiểm tra từng JWK theo algorithm/key policy.
-6. Chỉ thay cache bằng snapshot đã được chấp nhận, theo thao tác nguyên tử.
+1. Verify source/issuer and TLS.
+2. Check HTTP status, size, and content type.
+3. Parse JSON strictly.
+4. Verify `keys` structure and bound key count.
+5. Validate each JWK against algorithm/key policy.
+6. Replace the cache with the accepted snapshot atomically.
 
-Nếu fetch lỗi hoặc dữ liệu malformed, giữ last-known-good snapshot trong giới hạn stale policy. Nếu có tín hiệu compromise độc lập, denylist phải có ưu tiên và loại bỏ key đó khỏi khả năng xác minh dù snapshot vẫn tồn tại.
+On fetch failures or malformed payloads, keep the last-known-good snapshot within stale policy limits. If an independent compromise signal exists, the denylist takes precedence and blocks that key even if the snapshot persists.
 
-### 9.6. Tiêu chí thành công
+### 9.6. Success Criteria
 
-- Known key được xử lý theo freshness và stale policy đã cấu hình.
-- Unknown kid bị từ chối khi không thể lấy key tin cậy.
-- Response malformed không làm mất snapshot tốt.
-- Key bị denylist luôn bị từ chối dù JWKS hoặc cache còn chứa nó.
-- Refresh retry không tạo storm.
-- Hệ thống phát cảnh báo khi vượt ngưỡng stale hoặc JWKS outage.
-- Sau khi JWKS phục hồi, cache cập nhật và verifier hội tụ về cùng key set.
+- Known keys behave per configured freshness and stale policies.
+- Unknown `kid` is rejected when trusted keys cannot be fetched.
+- Malformed responses never overwrite good snapshots.
+- Denylisted keys are always rejected even if still in JWKS or caches.
+- Refresh retries do not trigger storms.
+- Alerts fire when exceeding stale bounds or during JWKS outages.
+- Once JWKS recovers, caches converge cleanly onto the same key set.
 
-## 10. Chính sách cache và refresh JWKS
+## 10. JWKS Cache and Refresh Policy
 
-### 10.1. Cache theo issuer và nguồn khóa
+### 10.1. Caching Per Issuer and Key Source
 
-Cache identity nên gồm issuer/trust domain và key-source identity đã cấu hình. Không cache chỉ theo kid vì nhiều issuer có thể dùng cùng giá trị; cũng không dùng URL tùy ý trong token làm cache key.
+Cache identity should combine issuer/trust domain and configured key-source identity. Never cache solely by `kid` since multiple issuers can reuse the same value; never use arbitrary token-supplied URLs as cache keys.
 
-Một cache entry nên ghi nhận:
+A cache entry should record:
 
 - Issuer/trust domain.
-- JWKS URI đã cấu hình.
-- Snapshot version hoặc ETag/Last-Modified.
-- Thời điểm tải thành công.
-- Freshness TTL và max-stale deadline.
-- Danh sách key identity và thumbprint.
-- Trạng thái denylist/invalidation áp dụng cho từng key.
+- Configured JWKS URI.
+- Snapshot version or ETag/Last-Modified.
+- Successful fetch timestamp.
+- Freshness TTL and max-stale deadline.
+- List of key identities and thumbprints.
+- Denylist/invalidation state applicable per key.
 
-### 10.2. Conditional request và refresh control
+### 10.2. Conditional Requests and Refresh Controls
 
-HTTP conditional request như ETag/If-None-Match hoặc Last-Modified/If-Modified-Since có thể giảm tải khi JWKS không thay đổi. Verifier nên:
+HTTP conditional requests (`ETag`/`If-None-Match` or `Last-Modified`/`If-Modified-Since`) reduce load when JWKS is unchanged. Verifiers should:
 
-- Tôn trọng Cache-Control/TTL theo policy đã thống nhất.
-- Dùng jitter để tránh mọi instance refresh cùng lúc.
-- Dùng single-flight/coalescing để nhiều request cùng unknown kid không tạo nhiều fetch đồng thời.
-- Rate limit refresh theo issuer.
-- Có exponential backoff và retry budget.
-- Tôn trọng Retry-After khi endpoint trả 429 hoặc 503 nếu có.
-- Giới hạn timeout và response size.
+- Honor `Cache-Control`/TTL per agreed policy.
+- Apply jitter so all instances do not refresh simultaneously.
+- Use single-flight/coalescing so concurrent unknown-kid requests emit one fetch.
+- Rate-limit refreshes per issuer.
+- Enforce exponential backoff and retry budgets.
+- Honor `Retry-After` on 429 or 503 responses where present.
+- Cap timeouts and response sizes.
 
-Không refresh JWKS với mọi request có chữ ký sai. Điều đó có thể cho phép attacker tạo refresh storm. Chỉ những điều kiện được policy xác định, chẳng hạn unknown kid, mới được kích hoạt refresh có kiểm soát.
+Never refresh JWKS on every invalid-signature request. Attackers could exploit that to cause refresh storms. Only policy-defined triggers, such as unknown `kid`, may initiate bounded refreshes.
 
-### 10.3. Unknown-kid cooldown
+### 10.3. Unknown-kid Cooldown
 
-Nếu nhiều token liên tiếp có kid chưa biết, verifier có thể refresh một lần theo issuer rồi áp dụng cooldown. Kết quả “không tìm thấy key” có thể được cache ngắn để tránh lặp request, nhưng không được dùng negative cache để che mất key mới sau khi issuer đã công bố. Cần có invalidation khi JWKS version thay đổi hoặc hết cooldown.
+When consecutive tokens carry unknown `kid` values, the verifier may refresh once per issuer and then enter cooldown. "Key not found" outcomes may be briefly negative-cached to avoid redundant requests, yet negative caches must never hide a newly published key once the issuer publishes it. Invalidate negative caches when the JWKS version changes or cooldown expires.
 
-## 11. Ma trận quyết định vận hành
+## 11. Operational Decision Matrix
 
-Ma trận này giúp incident lead thống nhất hành vi giữa các verifier:
+This matrix aligns incident leads and verifiers on uniform behavior:
 
-| Tình huống | Key source/cache | Hành động xác minh | Hành động vận hành |
+| Scenario | Key Source / Cache | Verification Action | Operational Action |
 | --- | --- | --- | --- |
-| Rotation bình thường, key mới đã được công bố | Fresh JWKS có cả key cũ và mới | Chấp nhận token theo key đúng issuer và policy | Theo dõi propagation, sau đó chuyển signing |
-| Rotation nhưng verifier chưa thấy key mới | JWKS/cache chưa hội tụ | Không chấp nhận token dùng key mới chưa biết | Chưa chuyển issuer hoặc tạm dừng rollout |
-| JWKS outage, known key còn fresh | Cache trusted và fresh | Tiếp tục theo policy | Khắc phục nguồn, theo dõi cache |
-| JWKS outage, known key stale trong grace | Cache trusted nhưng stale | Chỉ chấp nhận nếu key không denylist và policy cho phép | Alert, giới hạn grace, khôi phục JWKS |
-| JWKS outage, unknown kid | Không có key tin cậy | Từ chối token | Không tự thêm key; khắc phục nguồn hoặc issuer |
-| Signing key compromise | Cache có thể còn key cũ | Từ chối key identity bị denylist | Dừng ký, phân phối emergency denylist, rotate key |
-| JWKS response malformed | Snapshot mới không hợp lệ | Giữ last-known-good trong stale limit; không dùng response lỗi | Alert và điều tra nguồn |
-| Denylist/control plane chưa tới một verifier | Trạng thái trust không hội tụ | Theo policy high-risk; không tuyên bố đã revoke toàn cục | Cô lập verifier chưa cập nhật hoặc chặn traffic |
+| Normal rotation, new key published | Fresh JWKS has both old and new keys | Accept tokens under matching issuer key and policy | Monitor propagation, then switch signing |
+| Rotation where verifiers do not see new key yet | JWKS/caches have not converged | Reject tokens using unknown new key | Hold issuer cutover or pause rollout |
+| JWKS outage, known key fresh | Cache trusted and fresh | Continue per policy | Restore source, monitor caches |
+| JWKS outage, known key stale within grace | Cache trusted but stale | Accept only if key not denylisted and policy allows | Alert, bound grace, restore JWKS |
+| JWKS outage, unknown `kid` | No trusted key | Reject token | Never manually inject keys; fix source or issuer |
+| Signing key compromise | Cache may still hold old key | Reject denylisted key identity | Halt signing, distribute emergency denylist, rotate key |
+| Malformed JWKS response | New snapshot invalid | Keep last-known-good within stale limit; ignore bad response | Alert and investigate source |
+| Denylist/control plane has not reached a verifier | Trust state un-converged | Follow high-risk policy; never claim global revocation | Isolate un-updated verifier or drain traffic |
 
-Nếu một verifier không nhận được emergency denylist, hệ thống chưa thể khẳng định key compromise đã được xử lý toàn cục. Cần có trạng thái rollout/invalidation có xác nhận thay vì chỉ dựa vào việc gửi event thành công.
+If even one verifier has not received an emergency denylist, the system cannot declare global key revocation complete. Track confirmed rollout/invalidation acknowledgments rather than merely sending events.
 
-## 12. Quy trình phối hợp và trách nhiệm
+## 12. Coordination Workflow and Responsibilities
 
-Một mô hình trách nhiệm đơn giản:
+A straightforward responsibility model:
 
-| Vai trò | Trách nhiệm chính |
+| Role | Primary Responsibility |
 | --- | --- |
-| Incident commander | Kích hoạt, điều phối, quyết định mức độ và kết thúc sự cố |
-| Key custodian | Dừng/disable key, tạo key thay thế và xác nhận key lifecycle |
-| Issuer owner | Chuyển signing key, kiểm soát token lifetime và phát hành |
-| JWKS owner | Phục hồi endpoint, xác nhận nội dung và propagation |
-| Verifier owner | Cache policy, denylist, xác minh và fail-closed behavior |
-| SRE/Network | DNS, TLS, CDN, egress, health và capacity |
-| Security | Đánh giá compromise, phạm vi token giả và bằng chứng |
-| Communications | Cập nhật nội bộ và thông báo người dùng theo phê duyệt |
+| Incident commander | Activate, coordinate, set severity, and close incident |
+| Key custodian | Halt/disable keys, mint replacement keys, confirm key lifecycle |
+| Issuer owner | Switch signing keys, govern token lifetimes and issuance |
+| JWKS owner | Restore endpoints, verify contents and propagation |
+| Verifier owner | Cache policies, denylists, verification, and fail-closed behavior |
+| SRE/Network | DNS, TLS, CDN, egress, health, and capacity |
+| Security | Assess compromise, forged token scope, and evidence |
+| Communications | Internal updates and approved user notifications |
 
-Các quyết định cần có người chịu trách nhiệm rõ:
+Decisions requiring explicit ownership:
 
-- Ai được phép tuyên bố key bị compromise?
-- Ai có quyền disable key trong KMS/HSM?
-- Ai phê duyệt emergency denylist?
-- Ai quyết định tạm dừng phát hành token?
-- Ai được phép thay stale-key grace trong incident?
-- Ai xác nhận mọi verifier đã nhận thay đổi?
-- Ai phê duyệt kết thúc sự cố và gỡ biện pháp khẩn cấp?
+- Who is authorized to declare a key compromised?
+- Who holds privileges to disable keys in KMS/HSM?
+- Who approves emergency denylists?
+- Who decides to pause token issuance?
+- Who can modify stale-key grace windows during an incident?
+- Who verifies all verifiers received updates?
+- Who approves incident closure and lifting emergency controls?
 
-Không để một người vừa thay đổi trust policy vừa tự xác nhận thành công mà không có kiểm soát độc lập đối với thao tác rủi ro cao.
+Never let the same person alter trust policies and independently certify success on high-risk actions without independent verification.
 
-## 13. Kịch bản tabletop mẫu
+## 13. Sample Tabletop Scenario
 
-### Inject 1 — Rotation không hội tụ
+### Inject 1 — Unconverged Rotation
 
-Điều phối viên thông báo issuer đã công bố key mới, nhưng một vùng verifier chưa thấy kid mới sau thời gian propagation dự kiến.
+The facilitator announces the issuer published a new key, yet one verifier region still does not see the new `kid` past expected propagation time.
 
-Câu hỏi:
+Questions:
 
-- Issuer có tiếp tục ký bằng key mới không?
-- Verifier vùng đó sẽ xử lý unknown kid thế nào?
-- Có thể refresh an toàn từ nguồn nào?
-- Ai có quyền tạm dừng rollout?
-- Bằng chứng nào cho thấy mọi vùng đã hội tụ?
+- Should the issuer proceed to sign with the new key?
+- How will that region's verifiers handle unknown `kid`?
+- Which trusted source can be safely refreshed?
+- Who holds authority to pause the rollout?
+- What evidence proves all regions converged?
 
-Kết quả mong đợi: không chuyển signing trước khi key mới được phân phối đủ; unknown kid bị từ chối; refresh có giới hạn.
+Expected outcome: do not cut over signing before the new key propagates sufficiently; unknown `kid` is rejected; refreshes stay bounded.
 
-### Inject 2 — Dấu hiệu private key bị lộ
+### Inject 2 — Signs of Private Key Compromise
 
-Điều phối viên cung cấp cảnh báo KMS về thao tác ký bất thường và một JWT có chữ ký hợp lệ nhưng claims bất thường.
+The facilitator presents a KMS alert for anomalous signing calls plus a JWT with a valid signature and suspicious claims.
 
-Câu hỏi:
+Questions:
 
-- Ai kích hoạt incident?
-- Ai dừng signing và disable key?
-- Denylist được phát hành qua kênh nào?
-- Làm sao xử lý verifier đang offline hoặc cache stale?
-- Token/session nào cần thu hồi?
-- Có cần yêu cầu người dùng xác thực lại?
+- Who declares the incident?
+- Who halts signing and disables the key?
+- Which channel distributes the denylist?
+- How are offline verifiers or stale caches handled?
+- Which tokens/sessions require revocation?
+- Must users re-authenticate?
 
-Kết quả mong đợi: containment không chờ đầy đủ forensic; denylist độc lập với JWKS; mọi verifier phải xác nhận key bị compromise không còn được chấp nhận.
+Expected outcome: containment begins without waiting for full forensics; denylist operates independently of JWKS; every verifier confirms the compromised key is rejected.
 
-### Inject 3 — JWKS outage trong lúc rotation
+### Inject 3 — JWKS Outage During Rotation
 
-Điều phối viên thông báo JWKS trả HTTP 503 trong khi issuer đang chuẩn bị chuyển sang key mới.
+The facilitator announces JWKS returns HTTP 503 while the issuer prepares to switch to a new key.
 
-Câu hỏi:
+Questions:
 
-- Issuer có được phép dùng key chưa được verifier biết không?
-- Known key trong cache còn fresh hay stale?
-- Stale grace có áp dụng cho endpoint nhạy cảm không?
-- Unknown kid được xử lý ra sao?
-- Retry có thể gây refresh storm không?
-- Điều kiện nào cho phép tiếp tục rotation?
+- May the issuer sign with a key unknown to verifiers?
+- Are known cached keys fresh or stale?
+- Does stale grace apply to sensitive endpoints?
+- How are unknown `kid` requests handled?
+- Could retries trigger a refresh storm?
+- What conditions permit resuming rotation?
 
-Kết quả mong đợi: không dùng key mới chưa phân phối; known key chỉ được dùng theo stale policy; unknown kid bị từ chối; rotation tạm dừng cho tới khi nguồn khóa hội tụ.
+Expected outcome: never sign with an unpropagated key; known keys serve strictly under stale policy; unknown `kid` is rejected; rotation pauses until key distribution recovers.
 
-## 14. Runbook chi tiết cho rotation
+## 14. Detailed Runbook for Rotation
 
-Runbook nên có các bước có thể kiểm chứng và người chịu trách nhiệm:
+Runbooks should list verifiable steps and owners:
 
-| Bước | Hành động | Bằng chứng cần lưu |
+| Step | Action | Evidence to Retain |
 | --- | --- | --- |
-| R1 | Tạo key mới trong KMS/HSM | Key version, algorithm, creation time, approver |
-| R2 | Kiểm tra public JWK và thumbprint | JWK metadata đã loại private material |
-| R3 | Publish key mới cùng key cũ | JWKS version/ETag và response đã xác thực |
-| R4 | Đợi propagation hoặc invalidate cache | Danh sách verifier xác nhận nhìn thấy key |
-| R5 | Chuyển issuer sang key mới | Thời điểm switch, kid mới và kết quả signing |
-| R6 | Verify token mới trên mọi vùng | Test result theo verifier/region |
-| R7 | Theo dõi token cũ và thời hạn cuối | Thời điểm token cuối ký bằng key cũ, maximum exp |
-| R8 | Gỡ key cũ sau retention window | Phê duyệt, JWKS snapshot và cache convergence |
-| R9 | Đóng vòng đời key cũ | KMS state, audit và bằng chứng xóa/archival |
+| R1 | Generate new key in KMS/HSM | Key version, algorithm, creation timestamp, approver |
+| R2 | Inspect public JWK and thumbprint | JWK metadata stripped of private material |
+| R3 | Publish new key alongside old key | JWKS version/ETag and validated response |
+| R4 | Wait for propagation or invalidate cache | Inventory of verifiers confirming visibility |
+| R5 | Switch issuer to new key | Cutover timestamp, new `kid`, signing verification |
+| R6 | Verify new tokens across all regions | Test results per verifier/region |
+| R7 | Track old tokens and final expiry | Timestamp of last token signed with old key, max `exp` |
+| R8 | Remove old key after retention window | Approval, JWKS snapshot, cache convergence |
+| R9 | Close old key lifecycle | KMS state, audit log, destruction/archival proof |
 
-Điều kiện dừng:
+Abort conditions:
 
-- Một verifier quan trọng chưa nhìn thấy public key mới.
-- JWKS response không hợp lệ hoặc có private key material.
-- Key mới không khớp algorithm/key policy.
-- Token mới không xác minh được trên một vùng.
-- Có dấu hiệu key cũ bị compromise trong lúc rotation.
+- A critical verifier fails to observe the new public key.
+- JWKS response is invalid or leaks private key material.
+- New key violates algorithm/key policy.
+- New tokens fail verification in any region.
+- Signs of old-key compromise appear mid-rotation.
 
-Nếu có dấu hiệu compromise, dừng runbook rotation bình thường và chuyển sang incident response. Không tiếp tục overlap chỉ vì kế hoạch rotation đã bắt đầu.
+If compromise signs emerge, abort the normal rotation runbook and pivot to incident response. Never continue overlap merely because a rotation had begun.
 
-## 15. Runbook chi tiết cho key compromise
+## 15. Detailed Runbook for Key Compromise
 
-| Bước | Hành động | Bằng chứng cần lưu |
+| Step | Action | Evidence to Retain |
 | --- | --- | --- |
-| C1 | Mở incident và xác định key identity | Incident ID, issuer, kid, thumbprint, thời điểm |
-| C2 | Dừng signing bằng key nghi ngờ | KMS/HSM deny/disable event, signing failure |
-| C3 | Tạo key thay thế | Key version và phê duyệt |
-| C4 | Công bố public key mới | JWKS version và propagation |
-| C5 | Phát emergency denylist | Signed control-plane event/config version |
-| C6 | Xác nhận mọi verifier nhận denylist | Ack theo region/instance hoặc health inventory |
-| C7 | Chặn traffic từ verifier chưa hội tụ | Network/service routing evidence |
-| C8 | Thu hồi session/refresh family theo phạm vi | Số session/token family đã revoke |
-| C9 | Điều tra token giả và truy cập liên quan | Timeline, audit, evidence chain |
-| C10 | Phục hồi dịch vụ và giám sát tăng cường | Error rate, rejected-key count, residual risk |
+| C1 | Open incident and identify key identity | Incident ID, issuer, `kid`, thumbprint, timestamp |
+| C2 | Halt signing with suspected key | KMS/HSM deny/disable event, signing failures |
+| C3 | Generate replacement key | Key version and approval |
+| C4 | Publish new public key | JWKS version and propagation |
+| C5 | Emit emergency denylist | Signed control-plane event/config version |
+| C6 | Confirm every verifier receives denylist | Per-region/instance acks or health inventory |
+| C7 | Block traffic from unconverged verifiers | Network/service routing evidence |
+| C8 | Revoke impacted sessions/refresh families | Count of revoked sessions/token families |
+| C9 | Investigate forged tokens and access | Timeline, audit logs, evidence chain |
+| C10 | Restore service and heightened monitoring | Error rates, rejected-key counts, residual risk |
 
-Không đánh dấu incident “contained” chỉ vì JWKS đã bỏ key. Cần xác nhận verifier không còn dùng cache key bị compromise và signing operation bằng private key đó đã bị dừng.
+Never mark an incident "contained" merely because JWKS dropped the key. Confirm verifiers are no longer honoring cached copies and private-key signing has ceased.
 
-### 15.1. Key compromise khi verifier offline
+### 15.1. Key Compromise When Verifiers Are Offline
 
-Verifier offline hoặc bị phân vùng mạng có thể không nhận emergency denylist. Có các lựa chọn:
+Offline or network-partitioned verifiers may miss emergency denylists. Options include:
 
-- Chặn traffic tới verifier đó cho tới khi nhận trạng thái khẩn cấp.
-- Đưa verifier vào chế độ không chấp nhận token dùng key có khả năng bị compromise.
-- Dùng control plane độc lập, có xác thực và khả năng retry/ack để phân phối trạng thái.
-- Xác định rõ maximum time-to-revoke và hành động tự động khi quá hạn.
+- Drain or block traffic to that verifier until it receives emergency state.
+- Place the verifier in a mode rejecting tokens under potentially compromised keys.
+- Use an independent, authenticated control plane with retry/ack for state delivery.
+- Define a hard maximum time-to-revoke with automated action upon expiry.
 
-Nếu không thể chứng minh verifier đã nhận denylist, không thể tuyên bố key đã bị vô hiệu hóa trên toàn hệ thống.
+If a verifier cannot prove receipt of the denylist, you cannot assert system-wide key invalidation.
 
-## 16. Runbook chi tiết cho JWKS outage
+## 16. Detailed Runbook for JWKS Outages
 
-### 16.1. Phân loại lỗi
+### 16.1. Fault Triage
 
-Trước tiên xác định lỗi nằm ở đâu:
+Pinpoint where the failure occurs first:
 
 - DNS/resolver.
 - TLS/certificate/hostname.
-- Network route, firewall, proxy hoặc egress.
+- Network route, firewall, proxy, or egress.
 - CDN/cache.
 - JWKS origin/application.
-- HTTP rate limit hoặc capacity.
-- Nội dung JWKS malformed hoặc policy validation.
+- HTTP rate limits or capacity.
+- Malformed JWKS content or policy validation failure.
 
-Không thay đổi trust policy để xử lý một lỗi mạng tạm thời. Ví dụ, không tắt TLS verification hoặc cho phép mọi host chỉ để JWKS fetch hoạt động trở lại.
+Never alter trust policies to work around transient network errors. For example, never disable TLS verification or allowlist arbitrary hosts just to restore JWKS fetches.
 
-### 16.2. Trình tự xử lý
+### 16.2. Remediation Sequence
 
-1. Xác nhận phạm vi: issuer, endpoint, vùng và verifier bị ảnh hưởng.
-2. Kiểm tra trạng thái endpoint bằng công cụ health đã được phép, không gửi token production vào công cụ debug.
-3. Kiểm tra DNS, TLS, HTTP status, response size và JWKS schema.
-4. Xác định cache age ở các verifier và key nào còn fresh.
-5. Áp dụng stale-key policy đã được phê duyệt; không tự kéo dài max-stale.
-6. Từ chối unknown kid nếu không thể lấy public key tin cậy.
-7. Giảm refresh concurrency, bật backoff và tôn trọng Retry-After.
-8. Khắc phục origin/CDN/DNS/TLS hoặc network path.
-9. Khi endpoint phục hồi, xác minh JWKS snapshot mới trước khi cập nhật cache.
-10. Theo dõi cache convergence, unknown-kid rejection và false rejection.
-11. Kết thúc grace mode khi freshness bình thường được khôi phục.
+1. Confirm scope: affected issuers, endpoints, regions, and verifiers.
+2. Check endpoint health with approved diagnostic tools without sending production tokens to debug utilities.
+3. Inspect DNS, TLS, HTTP status, response size, and JWKS schema.
+4. Check cache ages across verifiers and identify which keys remain fresh.
+5. Apply approved stale-key policy; never manually extend max-stale unilaterally.
+6. Reject unknown `kid` when trusted public keys cannot be fetched.
+7. Reduce refresh concurrency, enable backoff, and honor `Retry-After`.
+8. Remediate origin/CDN/DNS/TLS or network paths.
+9. When the endpoint recovers, validate the fresh JWKS snapshot before updating caches.
+10. Monitor cache convergence, unknown-kid rejections, and false rejections.
+11. Exit grace mode once normal freshness resumes.
 
-### 16.3. Khi outage trùng key rotation
+### 16.3. When Outages Coincide with Key Rotation
 
-Issuer không nên bắt đầu ký bằng key mới nếu chưa có bằng chứng public key đã được phân phối. Nếu issuer đã chuyển signing quá sớm:
+Issuers must never begin signing with a new key without proof its public key has propagated. If the issuer switched too early:
 
-- Dừng phát hành token bằng key chưa được verifier biết.
-- Nếu private key mới chưa bị compromise, có thể giữ key đó và đợi JWKS phục hồi; không cần tạo thêm key mới chỉ vì outage.
-- Nếu token mới đã được phát hành, ghi nhận phạm vi và thời hạn; chỉ cho phép xác minh khi verifier nhận được public key qua nguồn tin cậy.
-- Không chèn public key qua header/token hoặc kênh không được trust policy phê duyệt.
+- Stop issuing tokens with keys unknown to verifiers.
+- If the new private key is uncompromised, retain it and wait for JWKS recovery; do not mint extra keys merely due to the outage.
+- If tokens were already minted with it, log scope and lifetime; permit verification only once verifiers receive the public key from a trusted source.
+- Never inject public keys via headers/tokens or unapproved channels.
 
-## 17. Kế hoạch khôi phục và rollback
+## 17. Recovery and Rollback Planning
 
-Rollback phải phù hợp với loại sự cố:
+Rollbacks must match the incident type:
 
-| Sự cố | Có thể rollback về key cũ không? | Điều kiện |
+| Incident | Can You Roll Back to Old Key? | Conditions |
 | --- | --- | --- |
-| Rotation lỗi trước khi ký bằng key mới | Thường có | Key cũ chưa compromise và vẫn được tin cậy |
-| Rotation lỗi sau khi đã phát hành token bằng key mới | Có thể cần giữ cả hai public key | Không được xóa key mới trước khi token mới hết hạn hoặc bị thu hồi |
-| Key cũ bị compromise | Không | Không quay lại signing hoặc verification bằng key bị compromise |
-| Key mới bị lỗi cấu hình nhưng chưa compromise | Có thể quay về key cũ | Key cũ vẫn an toàn, chưa bị revoke và policy cho phép |
-| JWKS outage | Không phải rollback key | Khôi phục nguồn JWKS và áp dụng cache policy |
+| Rotation fails before signing with new key | Usually yes | Old key uncompromised and still trusted |
+| Rotation fails after issuing tokens with new key | May require keeping both public keys | Never remove new key before new tokens expire or are revoked |
+| Old key compromised | No | Never revert signing or verification to a compromised key |
+| New key misconfigured but uncompromised | Can revert to old key | Old key remains safe, unrevoked, and policy-compliant |
+| JWKS outage | Not a key rollback | Restore JWKS source and enforce cache policy |
 
-Không được coi rollback là khôi phục file cấu hình cũ một cách máy móc. Phải xét token đã phát hành bằng từng key, trạng thái compromise, denylist và cache ở verifier.
+Never treat rollback as blindly restoring an old config file. Account for tokens already issued per key, compromise state, denylists, and verifier caches.
 
-## 18. Quan sát, cảnh báo và bằng chứng
+## 18. Observability, Alerting, and Evidence
 
-Dashboard vận hành nên có tối thiểu:
+Operational dashboards should include at minimum:
 
-- JWKS fetch success/error theo issuer và vùng.
-- HTTP status, latency, DNS/TLS failure category.
-- JWKS snapshot age, ETag/version và số key hợp lệ.
-- Cache freshness và stale usage.
-- Unknown kid count và refresh cooldown activity.
-- Token verification failure theo reason category.
-- Key denylist version và propagation acknowledgement.
-- Signing operation theo key identity.
-- Thời điểm key activation, retirement và revocation.
+- JWKS fetch successes/errors by issuer and region.
+- HTTP status, latency, and DNS/TLS failure categories.
+- JWKS snapshot age, ETag/version, and valid key count.
+- Cache freshness and stale usage.
+- Unknown `kid` counts and refresh cooldown activity.
+- Token verification failures by reason category.
+- Key denylist version and propagation acknowledgments.
+- Signing operations by key identity.
+- Key activation, retirement, and revocation timestamps.
 
-Alert nên kích hoạt khi:
+Alerts should trigger when:
 
-- JWKS không truy cập được vượt ngưỡng.
-- Cache sắp vượt max-stale.
-- Có nhiều unknown kid bất thường.
-- JWKS response thay đổi bất thường về số lượng hoặc loại khóa.
-- Key denylist chưa tới một verifier trong thời gian mục tiêu.
-- KMS/HSM có signing activity bất thường hoặc key export trái phép.
-- Verifier tiếp tục chấp nhận key identity đã bị denylist.
+- JWKS becomes unreachable beyond threshold.
+- Caches approach max-stale limits.
+- Abnormal surges in unknown `kid` occur.
+- JWKS responses shift unexpectedly in key count or key types.
+- Key denylist fails to reach a verifier within target time.
+- KMS/HSM records anomalous signing activity or unauthorized key export.
+- Any verifier accepts a denylisted key identity.
 
-Không đưa raw JWT, private key hoặc plaintext claims vào metric/log để phục vụ giám sát. Dùng issuer identifier, key fingerprint, reason code và correlation ID được kiểm soát.
+Never put raw JWTs, private keys, or plaintext claims in monitoring metrics/logs. Use controlled issuer identifiers, key fingerprints, reason codes, and correlation IDs.
 
-## 19. Bảo vệ diễn tập và tránh gây sự cố thật
+## 19. Safeguards to Prevent Drills from Causing Real Incidents
 
-Diễn tập lộ khóa có thể tạo ra tình huống giống sự cố thật. Cần:
+Key-compromise drills closely resemble real incidents. Enforce:
 
-- Dùng test key có thể hủy và test issuer riêng.
-- Chỉ chạy trên staging hoặc môi trường game-day được cô lập.
-- Dùng endpoint JWKS giả lập hoặc fault injection có giới hạn.
-- Không truy cập metadata endpoint hoặc dịch vụ nội bộ thật trong bài test SSRF/JWKS.
-- Có kill switch và người điều phối độc lập.
-- Xác nhận không có route, credential hoặc key production được tham chiếu.
-- Dùng token giả và subject tổng hợp.
-- Xóa test key, cache, token và fixture sau diễn tập theo quy trình.
-- Ghi lại các thay đổi và khôi phục trạng thái test ban đầu.
+- Disposable test keys and isolated test issuers.
+- Execute strictly in staging or isolated game-day environments.
+- Use simulated JWKS endpoints or bounded fault injection.
+- Never probe real internal metadata endpoints or services during SSRF/JWKS tests.
+- Assign a kill switch and independent facilitator.
+- Verify zero production routes, credentials, or keys are referenced.
+- Use fake tokens and synthetic subjects.
+- Purge test keys, caches, tokens, and fixtures afterward per cleanup procedures.
+- Record all changes and restore baseline test state.
 
-Nếu phát hiện test đã tác động nhầm vào production, dừng diễn tập, kích hoạt incident thật và bảo toàn evidence; không tiếp tục để hoàn thành kịch bản.
+If a test accidentally impacts production, halt the drill immediately, declare a real incident, and preserve evidence; never push through to finish the script.
 
-## 20. Kịch bản kiểm thử kỹ thuật
+## 20. Technical Test Scenarios
 
-| ID | Tình huống | Kết quả mong đợi |
+| ID | Scenario | Expected Result |
 | --- | --- | --- |
-| ROT-01 | Publish key mới trước khi signing | Verifier nhìn thấy key mới trước switch |
-| ROT-02 | Token mới dùng key mới sau propagation | Xác minh thành công |
-| ROT-03 | Token cũ trong overlap | Xác minh thành công bằng key cũ |
-| ROT-04 | Gỡ key cũ trước max exp + leeway | Test phát hiện false rejection |
-| ROT-05 | Hai issuer dùng cùng kid | Không dùng nhầm key giữa issuer |
-| CMP-01 | Dừng signing bằng key compromise | KMS/HSM từ chối signing mới |
-| CMP-02 | Denylist tới verifier | Key bị từ chối dù cache còn chứa public key |
-| CMP-03 | Verifier offline không nhận denylist | Traffic bị cô lập hoặc policy an toàn được kích hoạt |
-| CMP-04 | Token giả ký bằng private key test bị lộ | Từ chối sau khi denylist được áp dụng |
-| JWK-01 | JWKS timeout với fresh cache | Known key tiếp tục theo policy |
-| JWK-02 | JWKS outage với stale cache trong grace | Chỉ known key chưa denylist được dùng |
-| JWK-03 | Unknown kid khi JWKS outage | Từ chối |
-| JWK-04 | JWKS JSON malformed | Không ghi đè last-known-good snapshot |
-| JWK-05 | JWKS trả 429 | Backoff và tôn trọng Retry-After |
-| JWK-06 | JWKS phục hồi | Cache hội tụ và freshness được khôi phục |
-| JWK-07 | Outage trùng rotation | Issuer tạm dừng switch sang key chưa phân phối |
-| SEC-01 | Denylist và stale-if-error cùng áp dụng | Denylist có ưu tiên |
-| SEC-02 | Refresh bị kích hoạt bởi nhiều unknown kid | Single-flight/rate limit ngăn refresh storm |
+| ROT-01 | Publish new key prior to signing | Verifiers see new key before cutover |
+| ROT-02 | New token uses new key after propagation | Verifies cleanly |
+| ROT-03 | Old token during overlap | Verifies cleanly via old key |
+| ROT-04 | Remove old key prior to max exp + leeway | Test catches false rejections |
+| ROT-05 | Two issuers share identical `kid` | Keys never confused across issuers |
+| CMP-01 | Halt signing with compromised key | KMS/HSM rejects new signing requests |
+| CMP-02 | Denylist reaches verifiers | Key rejected despite cached public key |
+| CMP-03 | Offline verifier misses denylist | Traffic isolated or safe policy engaged |
+| CMP-04 | Forged token signed with exposed test private key | Rejected once denylist takes effect |
+| JWK-01 | JWKS timeout with fresh cache | Known keys continue per policy |
+| JWK-02 | JWKS outage with stale cache in grace | Only non-denylisted known keys allowed |
+| JWK-03 | Unknown `kid` during JWKS outage | Rejected |
+| JWK-04 | Malformed JWKS JSON | Last-known-good snapshot preserved |
+| JWK-05 | JWKS returns 429 | Backoff and `Retry-After` honored |
+| JWK-06 | JWKS recovers | Caches converge and freshness restores |
+| JWK-07 | Outage coincides with rotation | Issuer pauses cutover to unpropagated key |
+| SEC-01 | Denylist and `stale-if-error` both apply | Denylist takes precedence |
+| SEC-02 | Refreshes triggered by many unknown `kid` values | Single-flight/rate limit stops refresh storm |
 
-## 21. Checklist sẵn sàng vận hành
+## 21. Operational Readiness Checklist
 
-- [ ] Có inventory issuer, JWKS URI, verifier và key identity.
-- [ ] Có quy trình tạo key, publish public key, switch signing và retire key.
-- [ ] Có maximum token lifetime và clock-skew thống nhất.
-- [ ] Có quy tắc giữ key cũ tới khi token cuối cùng hết thời gian chấp nhận.
-- [ ] kid không bị tái sử dụng trong cùng issuer và cache được namespace đúng.
-- [ ] Có key denylist độc lập với JWKS để xử lý compromise.
-- [ ] Emergency denylist có xác thực, versioning, acknowledgement và retry.
-- [ ] Verifier kiểm tra denylist trước khi sử dụng key từ cache.
-- [ ] Có stale-key policy với freshness TTL, max-stale, scope và fail-closed threshold.
-- [ ] Unknown kid bị từ chối nếu không có key tin cậy.
-- [ ] JWKS fetch có timeout, response-size limit, backoff và rate limit.
-- [ ] Cache chỉ cập nhật sau khi snapshot mới được xác minh và kiểm tra hợp lệ.
-- [ ] Có dashboard cache age, fetch status, key propagation và denylist propagation.
-- [ ] Có người chịu trách nhiệm cho disable key, emergency revoke và kết thúc incident.
-- [ ] Có tabletop và technical game day định kỳ bằng test key.
-- [ ] Có tiêu chí dừng, rollback và cô lập verifier không hội tụ.
-- [ ] Không dùng stale cache cho key đã compromise.
-- [ ] Có post-exercise review, action owner và deadline khắc phục.
+- [ ] Complete inventory of issuers, JWKS URIs, verifiers, and key identities.
+- [ ] Documented procedures to generate keys, publish public keys, switch signing, and retire keys.
+- [ ] Consistent maximum token lifetimes and clock skew across systems.
+- [ ] Rule retaining old keys until final tokens pass their acceptance window.
+- [ ] `kid` never reused within an issuer, and caches properly namespaced.
+- [ ] Key denylist operates independently of JWKS for compromises.
+- [ ] Emergency denylist uses authentication, versioning, acknowledgments, and retries.
+- [ ] Verifiers check denylists prior to using cached keys.
+- [ ] Stale-key policy defines freshness TTL, max-stale, scope, and fail-closed thresholds.
+- [ ] Unknown `kid` rejected when trusted keys are unavailable.
+- [ ] JWKS fetches enforce timeouts, response-size limits, backoff, and rate limits.
+- [ ] Caches update only after new snapshots validate cleanly.
+- [ ] Dashboards track cache age, fetch health, key propagation, and denylist propagation.
+- [ ] Named owners assigned for disabling keys, emergency revocations, and closing incidents.
+- [ ] Periodic tabletop exercises and technical game days run with test keys.
+- [ ] Abort criteria, rollback paths, and isolation procedures ready for non-converging verifiers.
+- [ ] Stale caches never serve compromised keys.
+- [ ] Post-exercise reviews assign action owners and remediation deadlines.
 
-## 22. Câu hỏi tự kiểm tra
+## 22. Self-Check Questions
 
-**Câu 1.** Vì sao phải publish public key mới trước khi issuer bắt đầu ký bằng private key mới?
+**Question 1.** Why must the new public key be published before the issuer starts signing with the new private key?
 
-**Đáp án:** Để verifier có thể lấy và tin cậy public key trước khi nhận token mới; nếu switch quá sớm, verifier chưa hội tụ sẽ từ chối token hợp lệ.
+**Answer:** So verifiers can retrieve and trust the public key before receiving new tokens; switching too early causes un-converged verifiers to reject valid tokens.
 
-**Câu 2.** Vì sao phải giữ public key cũ sau khi issuer ngừng ký bằng nó?
+**Question 2.** Why must the old public key stay published after the issuer stops signing with it?
 
-**Đáp án:** Token cũ đã phát hành vẫn có thể còn hiệu lực. Key cũ cần được giữ tới khi token cuối cùng hết thời gian chấp nhận, gồm clock-skew.
+**Answer:** Previously issued tokens may remain valid. The old key must stay until the last token passes its acceptance window, including clock skew.
 
-**Câu 3.** Vì sao xóa key bị compromise khỏi JWKS chưa đủ?
+**Question 3.** Why is deleting a compromised key from JWKS insufficient?
 
-**Đáp án:** Verifier, CDN hoặc proxy có thể còn cache cũ. Cần emergency denylist/invalidation độc lập và xác nhận mọi verifier đã nhận.
+**Answer:** Verifiers, CDNs, or proxies may hold cached copies. An independent emergency denylist/invalidation with confirmed delivery across all verifiers is required.
 
-**Câu 4.** Stale-if-error có được dùng cho key đã bị compromise không?
+**Question 4.** Can `stale-if-error` be used for a compromised key?
 
-**Đáp án:** Không. Denylist hoặc trạng thái compromise phải có ưu tiên cao hơn cache freshness và stale policy.
+**Answer:** No. Denylist or compromise state must override cache freshness and stale policies.
 
-**Câu 5.** Nếu JWKS outage và token có kid mới chưa biết, verifier nên làm gì?
+**Question 5.** During a JWKS outage, if a token arrives with an unknown new `kid`, what should the verifier do?
 
-**Đáp án:** Từ chối token vì không có public key tin cậy để xác minh. Không lấy key từ token hoặc nguồn không được ủy quyền.
+**Answer:** Reject the token because no trusted public key exists to verify it. Never extract keys from tokens or unauthorized sources.
 
-**Câu 6.** JWKS trả JSON malformed thì cache nên xử lý thế nào?
+**Question 6.** If JWKS returns malformed JSON, how should the cache react?
 
-**Đáp án:** Không thay snapshot last-known-good bằng response lỗi; giữ cache chỉ trong giới hạn stale policy và phát cảnh báo.
+**Answer:** Never overwrite the last-known-good snapshot with the bad response; retain cache strictly within stale policy limits and alert.
 
-**Câu 7.** Khi nào có thể rollback về key cũ?
+**Question 7.** When is rolling back to an old key permitted?
 
-**Đáp án:** Chỉ khi key cũ chưa compromise, chưa bị revoke và vẫn được policy tin cậy. Không rollback về key đã bị lộ.
+**Answer:** Only when the old key is uncompromised, unrevoked, and still trusted by policy. Never roll back to an exposed key.
 
-**Câu 8.** Điều kiện nào cho phép kết luận key compromise đã được containment toàn cục?
+**Question 8.** What conditions allow declaring a key compromise globally contained?
 
-**Đáp án:** Signing bằng key đó đã bị dừng, denylist đã được mọi verifier trong phạm vi nhận và xác nhận, cache cũ không thể vượt qua denylist, verifier chưa hội tụ đã bị cô lập.
+**Answer:** Signing with that key has stopped, the denylist has been received and acknowledged by all in-scope verifiers, stale caches cannot bypass the denylist, and unconverged verifiers are isolated.
 
-## 23. Tài liệu chuẩn tham khảo
+## 23. Reference Standards
 
-- [RFC 7517 — JSON Web Key (JWK)](https://www.rfc-editor.org/rfc/rfc7517): cấu trúc JWK/JWKS và thuộc tính khóa.
-- [RFC 7515 — JSON Web Signature (JWS)](https://www.rfc-editor.org/rfc/rfc7515): chữ ký JOSE và các header liên quan.
-- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): claims như issuer, audience và expiration.
-- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): ràng buộc thuật toán, issuer và key handling an toàn.
-- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): HTTP caching, conditional request và semantics response.
-- [RFC 7638 — JSON Web Key (JWK) Thumbprint](https://www.rfc-editor.org/rfc/rfc7638): tạo thumbprint để định danh JWK.
-- [NIST SP 800-57 Part 1 Rev. 5 — Recommendation for Key Management](https://csrc.nist.gov/pubs/sp/800/57/pt1/r5/final): quản lý vòng đời và xử lý compromise của khóa.
-- [NIST SP 800-61 Rev. 3 — Incident Response Recommendations and Considerations for Cybersecurity Risk Management](https://csrc.nist.gov/pubs/sp/800/61/r3/final): tổ chức ứng phó và điều phối sự cố.
+- [RFC 7517 — JSON Web Key (JWK)](https://www.rfc-editor.org/rfc/rfc7517): JWK/JWKS structure and key attributes.
+- [RFC 7515 — JSON Web Signature (JWS)](https://www.rfc-editor.org/rfc/rfc7515): JOSE signatures and related headers.
+- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): claims such as issuer, audience, and expiration.
+- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): algorithm, issuer, and safe key-handling constraints.
+- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): HTTP caching, conditional requests, and response semantics.
+- [RFC 7638 — JSON Web Key (JWK) Thumbprint](https://www.rfc-editor.org/rfc/rfc7638): generating thumbprints to identify JWKs.
+- [NIST SP 800-57 Part 1 Rev. 5 — Recommendation for Key Management](https://csrc.nist.gov/pubs/sp/800/57/pt1/r5/final): key lifecycle management and compromise handling.
+- [NIST SP 800-61 Rev. 3 — Incident Response Recommendations and Considerations for Cybersecurity Risk Management](https://csrc.nist.gov/pubs/sp/800/61/r3/final): organizing and coordinating incident response.
 
-**Ghi nhớ:** Rotation bình thường cần publish trước, switch sau và giữ key cũ tới khi token cuối cùng hết hạn. Compromise cần dừng signing và denylist key identity độc lập với JWKS/cache. JWKS outage có thể dùng known-good stale key trong grace window được phê duyệt, nhưng unknown kid phải bị từ chối và stale cache không bao giờ được vượt qua trạng thái compromise.
-
+**Key takeaway:** Routine rotation requires publishing first, cutting over second, and retaining old keys until final tokens expire. Compromise requires halting signing and denylisting the key identity independently of JWKS/caches. JWKS outages may serve known-good stale keys inside an approved grace window, yet unknown `kid` must be rejected and stale caches must never override compromise status.

@@ -1,207 +1,207 @@
-# Secret revocation
+# Secret Revocation
 
-**Secret revocation (thu hồi bí mật)** là quá trình làm cho một credential hoặc khóa không còn được chấp nhận hay sử dụng theo chính sách. Việc thu hồi thường được kích hoạt khi bí mật hết hạn, không còn cần thiết, người sở hữu mất quyền, hệ thống thay đổi hoặc có dấu hiệu bị lộ.
+**Secret revocation** is the process of rendering a credential or key no longer accepted or usable under policy. Revocation is typically triggered when a secret expires, is no longer needed, the owner loses authorization, systems change, or exposure is suspected.
 
-Thu hồi là một phần quan trọng của vòng đời quản lý khóa mật mã. Một hệ thống an toàn cần biết bí mật nào đang được dùng, dịch vụ nào phụ thuộc vào nó, ai có quyền thu hồi và cách xác nhận việc thu hồi đã có hiệu lực trên toàn hệ thống. Chỉ đánh dấu một bản ghi là revoked trong một cơ sở dữ liệu không đủ nếu các dịch vụ khác vẫn chấp nhận bản sao credential, cache trạng thái cũ hoặc tiếp tục dùng khóa đã bị xâm phạm.
+Revocation is a critical stage of the cryptographic key management lifecycle. A secure system must know which secrets are active, which services depend on them, who is authorized to revoke them, and how to verify that revocation has taken effect across the entire system. Merely marking a record as revoked in one database is insufficient if other services still accept copies of the credential, cache stale status, or keep using a compromised key.
 
-Thu hồi có thể ngăn các lần sử dụng trong tương lai. Nó không thể làm cho một bản sao bí mật đã bị đánh cắp biến mất, thu hồi dữ liệu đã bị giải mã hoặc bảo đảm ciphertext cũ không thể bị giải mã nếu kẻ tấn công đã lấy được khóa. Khi có dấu hiệu lộ lọt, thu hồi cần đi cùng rotation, điều tra phạm vi ảnh hưởng và xử lý dữ liệu phụ thuộc.
+Revocation can prevent future use. It cannot make a stolen copy of a secret vanish, undo data already decrypted, or guarantee old ciphertext cannot be decrypted if an attacker obtained the key. Upon signs of exposure, revocation must be paired with rotation, impact investigation, and handling of dependent data.
 
-## 1. Vì sao cần thu hồi secret?
+## 1. Why Must Secrets Be Revoked?
 
-Credential và khóa có thể cần thu hồi trong nhiều tình huống:
+Credentials and keys may require revocation in many situations:
 
-- Nhân viên, nhà cung cấp hoặc workload không còn quyền truy cập.
-- API token, refresh token hoặc client secret bị lộ trong source code, log, ticket, image hay thiết bị.
-- Password bị lộ, bị tái sử dụng hoặc có dấu hiệu bị chiếm đoạt.
-- Khóa riêng bị xâm phạm hoặc chứng thư được cấp sai.
-- Một khóa hoặc secret đã hết thời hạn, được thay thế hoặc không còn phục vụ nghiệp vụ.
-- Hệ thống phát hiện hoạt động bất thường, truy cập vượt phạm vi hoặc vi phạm chính sách.
-- Thuật toán, provider hoặc nền tảng lưu trữ không còn được chấp thuận.
+- Employees, vendors, or workloads no longer have access rights.
+- API tokens, refresh tokens, or client secrets leaked in source code, logs, tickets, images, or devices.
+- Passwords exposed, reused, or showing signs of compromise.
+- Private keys compromised or certificates mis-issued.
+- Keys or secrets expired, superseded, or no longer serving business needs.
+- Systems detect anomalous activity, out-of-scope access, or policy violations.
+- Algorithms, providers, or storage platforms are no longer approved.
 
-Thu hồi giúp giảm thời gian một bí mật bị lạm dụng. Tốc độ thu hồi đặc biệt quan trọng với bearer token và service credential vì bên giữ bản sao có thể tiếp tục dùng chúng cho đến khi hệ thống xác minh trạng thái mới.
+Revocation shortens the time a secret can be abused. Revocation speed is especially critical for bearer tokens and service credentials because anyone holding a copy can keep using it until systems verify the updated state.
 
-## 2. Phân biệt revoke, disable, expire, rotate và destroy
+## 2. Distinguishing Revoke, Disable, Expire, Rotate, and Destroy
 
-Các thuật ngữ này thường xuất hiện cùng nhau nhưng mô tả những hành động khác nhau.
+These terms often appear together yet describe distinct actions.
 
-| Hành động | Ý nghĩa | Ví dụ |
+| Action | Meaning | Examples |
 |---|---|---|
-| **Revoke** | Đánh dấu credential hoặc chứng thư không còn được chấp nhận theo chính sách | Thu hồi API token, refresh token hoặc chứng thư X.509 |
-| **Disable** | Tạm ngừng cho phép sử dụng một secret/key version hoặc thao tác | Vô hiệu hóa một phiên bản khóa trong KMS để ngăn encrypt/decrypt |
-| **Expire** | Credential tự hết hiệu lực theo thời hạn đã định | Access token hết hạn sau 15 phút |
-| **Rotate** | Tạo credential hoặc khóa mới và chuyển workload sang dùng giá trị mới | Phát hành API token mới rồi thu hồi token cũ |
-| **Destroy** | Hủy key material hoặc bí mật theo quy trình để không thể tiếp tục sử dụng | Xóa khóa đã hết thời gian lưu giữ trong HSM/KMS |
+| **Revoke** | Mark a credential or certificate no longer accepted under policy | Revoking an API token, refresh token, or X.509 certificate |
+| **Disable** | Temporarily suspend permission to use a secret/key version or operation | Disabling a key version in KMS to block encrypt/decrypt |
+| **Expire** | Credential automatically loses validity at a configured deadline | An access token expiring after 15 minutes |
+| **Rotate** | Create a new credential or key and migrate workloads to the new value | Issuing a new API token and then revoking the old token |
+| **Destroy** | Destroy key material or secrets per procedure so they can never be used again | Deleting a key past its retention period in an HSM/KMS |
 
-Revoke và disable thường là thay đổi trạng thái hoặc chính sách sử dụng. Rotate thay thế bí mật cũ bằng bí mật mới. Destroy là bước cuối của vòng đời và có thể không thể đảo ngược. Không nên gọi một secret là “đã hủy” chỉ vì ứng dụng đã ngừng dùng nó hoặc một bản ghi đã bị xóa.
+Revoke and disable typically represent state or usage-policy changes. Rotate replaces an old secret with a new one. Destroy is the final lifecycle stage and can be irreversible. Never call a secret "destroyed" merely because an application stopped using it or one database record was deleted.
 
-Với khóa mã hóa dữ liệu, disable hoặc revoke không tự làm ciphertext trở nên vô dụng. Nếu khóa vẫn còn trong backup hoặc một bản sao khác, bên có quyền truy cập bản sao đó vẫn có thể sử dụng khóa. Nếu mục tiêu là chấm dứt khả năng giải mã, cần xác định và xử lý mọi bản sao key material, wrapped key, backup và quyền truy cập có liên quan.
+For data encryption keys, disabling or revoking does not automatically render ciphertexts useless. If the key still exists in backups or another copy, anyone with access to that copy can still use the key. If the objective is ending decryption capability, identify and address all copies of key material, wrapped keys, backups, and related access rights.
 
-## 3. Xác định loại secret trước khi thu hồi
+## 3. Identify the Secret Type Before Revoking
 
-Quy trình phù hợp phụ thuộc loại bí mật và cách hệ thống kiểm tra nó.
+The appropriate workflow depends on the secret type and how the system validates it.
 
-| Loại | Nơi quyết định chấp nhận | Hành động thu hồi thường gặp |
+| Type | Where Acceptance Is Decided | Common Revocation Actions |
 |---|---|---|
-| Password người dùng | Password verifier trong hệ thống xác thực | Thay verifier, yêu cầu reset password, vô hiệu hóa session và refresh token |
-| API token opaque | Kho token hoặc dịch vụ introspection | Đánh dấu token revoked, từ chối mọi request mới dùng token đó |
-| JWT access token | Resource server, issuer hoặc dịch vụ kiểm tra trạng thái | Chờ hết hạn ngắn, denylist `jti`, introspection hoặc cơ chế thu hồi theo phiên |
-| Refresh token | Authorization server | Thu hồi token và có thể thu hồi toàn bộ token family liên quan |
-| Service secret | Secret manager và dịch vụ đích đang xác thực secret | Tạo secret mới, cập nhật workload, xác minh rồi vô hiệu hóa secret cũ |
-| Chứng thư số | CA và relying party kiểm tra CRL/OCSP hoặc trust policy | CA ghi nhận thu hồi, phát hành trạng thái mới và cập nhật bên xác minh |
-| Encryption key | KMS/HSM, keystore hoặc ứng dụng sử dụng khóa | Disable, chuyển sang decrypt-only, rewrap/re-encrypt hoặc destroy theo tình huống |
+| User password | Password verifier in the authentication system | Replace verifier, require password reset, invalidate sessions and refresh tokens |
+| Opaque API token | Token store or introspection service | Mark token revoked, reject all new requests using that token |
+| JWT access token | Resource server, issuer, or status-checking service | Rely on short expiration, `jti` denylist, introspection, or session-based revocation |
+| Refresh token | Authorization server | Revoke the token and potentially revoke the entire associated token family |
+| Service secret | Secret manager and target service authenticating the secret | Create new secret, update workloads, verify, then disable old secret |
+| Digital certificate | CA and relying parties checking CRL/OCSP or trust policies | CA records revocation, publishes updated status, and verifiers update |
+| Encryption key | KMS/HSM, keystore, or applications using the key | Disable, switch to decrypt-only, rewrap/re-encrypt, or destroy depending on situation |
 
-Trước khi thao tác, hãy xác định owner, key ID/credential ID, phiên bản, scope, dịch vụ phụ thuộc, vị trí lưu, thời hạn và cách các bên xác minh trạng thái. Nếu không xác định được nơi quyết định chấp nhận credential, tổ chức khó chứng minh việc thu hồi đã có hiệu lực.
+Before acting, identify the owner, key ID/credential ID, version, scope, dependent services, storage locations, expiration, and how parties verify status. Without knowing where credential acceptance is decided, an organization cannot easily prove revocation took effect.
 
-## 4. Quy trình thu hồi tổng quát
+## 4. General Revocation Workflow
 
-Một quy trình thu hồi có thể được tổ chức thành các bước sau:
+A revocation process can be structured into the following steps:
 
-1. **Phát hiện và xác nhận:** xác định bí mật nào bị ảnh hưởng, thời điểm, nguồn phát hiện và mức độ tin cậy của bằng chứng.
-2. **Đánh giá phạm vi:** tìm owner, workload, API, dữ liệu, khóa dẫn xuất, session và backup phụ thuộc vào bí mật.
-3. **Phê duyệt theo mức độ:** sự cố đang diễn ra có thể cần hành động khẩn cấp theo playbook; thu hồi định kỳ cần đúng quyền và kiểm soát thay đổi.
-4. **Ngăn sử dụng mới:** đánh dấu revoked/disabled tại hệ thống có thẩm quyền, cập nhật policy và từ chối request mới.
-5. **Vô hiệu hóa quyền liên quan:** thu hồi session, refresh token, quyền IAM, certificate hoặc quyền gọi KMS tương ứng.
-6. **Thay thế:** tạo secret/key mới và cập nhật workload nếu nghiệp vụ cần tiếp tục hoạt động.
-7. **Xác minh lan truyền:** kiểm tra mọi resource server, replica, cache, gateway và ứng dụng phụ thuộc đã nhận trạng thái mới.
-8. **Điều tra và khắc phục:** rà soát log, truy cập bất thường, dữ liệu có thể bị đọc và bản sao bí mật đã bị lộ.
-9. **Hủy theo chính sách:** chỉ destroy key material và bản sao khi không còn yêu cầu giải mã, lưu giữ hoặc phục hồi.
-10. **Ghi nhận và đóng sự cố:** lưu người thực hiện, lý do, thời điểm, kết quả, hệ thống đã xác minh và rủi ro còn lại.
+1. **Detect and confirm:** identify which secret is impacted, timestamp, detection source, and evidence confidence.
+2. **Assess scope:** locate owners, workloads, APIs, data, derived keys, sessions, and backups depending on the secret.
+3. **Approve per severity:** active incidents may warrant emergency playbook action; routine revocation requires proper permissions and change control.
+4. **Block new usage:** mark revoked/disabled at the authoritative system, update policies, and reject new requests.
+5. **Invalidate related privileges:** revoke sessions, refresh tokens, IAM rights, certificates, or KMS call permissions accordingly.
+6. **Replace:** generate a new secret/key and update workloads if business operations must continue.
+7. **Verify propagation:** confirm all resource servers, replicas, caches, gateways, and dependent apps received the updated status.
+8. **Investigate and remediate:** review logs, anomalous access, potentially read data, and exposed copies of the secret.
+9. **Destroy per policy:** destroy key material and copies only when decryption, retention, or recovery requirements no longer apply.
+10. **Document and close:** record operator, reason, timestamps, outcomes, verified systems, and residual risks.
 
 ```mermaid
 flowchart TD
-    A[Phát hiện secret có rủi ro hoặc hết hạn] --> B[Xác định ID, owner và phạm vi phụ thuộc]
-    B --> C[Revoke hoặc disable tại nguồn có thẩm quyền]
-    C --> D[Thu hồi session, quyền và cache liên quan]
-    D --> E{Workload còn cần credential?}
-    E -->|Có| F[Tạo secret/key mới và cập nhật workload]
-    E -->|Không| G[Ngừng sử dụng]
-    F --> H[Xác minh credential mới hoạt động]
-    G --> I[Kiểm tra mọi nơi đã từ chối credential cũ]
+    A[Detect compromised or expired secret] --> B[Identify ID, owner, and dependency scope]
+    B --> C[Revoke or disable at authoritative source]
+    C --> D[Revoke related sessions, rights, and caches]
+    D --> E{Do workloads still need a credential?}
+    E -->|Yes| F[Generate new secret/key and update workloads]
+    E -->|No| G[Discontinue usage]
+    F --> H[Verify new credential works]
+    G --> I[Verify old credential rejected everywhere]
     H --> I
-    I --> J[Điều tra, audit và xử lý bản sao]
-    J --> K[Destroy khi đủ điều kiện]
+    I --> J[Investigate, audit, and clean up copies]
+    J --> K[Destroy when eligible]
 ```
 
-Với sự cố đang diễn ra, thứ tự ưu tiên có thể thay đổi để chặn hành vi lạm dụng ngay lập tức. Ví dụ, có thể revoke token trước khi hoàn tất kiểm kê toàn bộ workload. Tuy nhiên, cần tiếp tục xác định phụ thuộc và khôi phục dịch vụ bằng credential mới sau khi đã cô lập nguy cơ.
+During an active incident, step ordering may shift to block abuse immediately. For example, a token may be revoked before inventorying every workload is finished. Even so, continue identifying dependencies and restoring service with new credentials once the threat is contained.
 
-## 5. Thu hồi password và phiên đăng nhập
+## 5. Revoking Passwords and Login Sessions
 
-Password thường không được lưu dưới dạng bản rõ. Khi người dùng đổi hoặc reset password, hệ thống tạo verifier mới bằng password hashing/KDF và thay verifier cũ. Từ thời điểm cập nhật có hiệu lực, password cũ không còn được chấp nhận cho lần xác thực mới.
+Passwords are usually not stored in plaintext. When a user changes or resets a password, the system generates a new verifier via password hashing/KDF and replaces the old verifier. From the moment the update takes effect, the old password is no longer accepted for new authentications.
 
-Chỉ thay password verifier có thể chưa đủ. Kẻ tấn công có thể đã có session cookie, access token hoặc refresh token được cấp trước khi password bị reset. Quy trình thu hồi cần xem xét:
+Replacing the password verifier alone may be insufficient. An attacker may already hold session cookies, access tokens, or refresh tokens issued before the reset. Revocation workflows should consider:
 
-- Vô hiệu hóa các session hiện tại hoặc tăng `sessionVersion`/credential version để session cũ không còn hợp lệ.
-- Thu hồi refresh token và token family liên quan.
-- Yêu cầu xác thực lại trên thiết bị hoặc phiên có rủi ro.
-- Thu hồi hoặc thay recovery code, app password và credential phụ nếu chúng có thể bị lộ.
-- Kiểm tra thay đổi email, số điện thoại, MFA factor và phương thức khôi phục tài khoản.
-- Gửi thông báo bảo mật theo kênh đã xác minh và ghi audit sự kiện reset.
+- Invalidating active sessions or incrementing `sessionVersion`/credential version so old sessions become invalid.
+- Revoking refresh tokens and related token families.
+- Requiring re-authentication on risky devices or sessions.
+- Revoking or replacing recovery codes, app passwords, and secondary credentials if they may be exposed.
+- Inspecting changes to email, phone numbers, MFA factors, and account recovery methods.
+- Sending security notifications over verified channels and auditing the reset event.
 
-Không nên tự động xóa mọi phương thức MFA trong mọi lần reset password; chỉ xử lý factor có dấu hiệu bị xâm phạm hoặc theo chính sách phục hồi tài khoản. Việc reset password cũng không thu hồi được thông tin đăng nhập đã bị sao chép khỏi thiết bị khác nếu session và token tương ứng vẫn còn hiệu lực.
+Do not automatically wipe all MFA methods on every password reset; act only on factors showing signs of compromise or per account recovery policy. Resetting a password also does not revoke credentials copied off another device if corresponding sessions and tokens remain valid.
 
-## 6. Thu hồi API token, access token và refresh token
+## 6. Revoking API Tokens, Access Tokens, and Refresh Tokens
 
-### Opaque token
+### Opaque Tokens
 
-Opaque token thường là chuỗi ngẫu nhiên không chứa thông tin có thể tự xác minh. Resource server tra cứu token qua kho dữ liệu hoặc dịch vụ introspection. Thu hồi có thể được thực hiện bằng cách đánh dấu record là revoked, đặt `revoked_at` hoặc xóa trạng thái active theo mô hình dữ liệu.
+Opaque tokens are typically random strings containing no self-verifiable claims. Resource servers look up tokens via a data store or introspection service. Revocation can be executed by marking the record revoked, setting `revoked_at`, or removing active status per the data model.
 
-Mọi lần xác thực cần kiểm tra trạng thái hiện tại hoặc dùng cache có giới hạn thời gian rõ ràng. Nếu gateway cache kết quả token hợp lệ quá lâu, token đã thu hồi vẫn có thể được chấp nhận cho đến khi cache hết hạn.
+Every authentication must check current status or use a cache with strictly bounded TTL. If a gateway caches valid token results for too long, a revoked token can remain accepted until the cache expires.
 
-### JWT access token
+### JWT Access Tokens
 
-JWT thường được xác minh cục bộ bằng chữ ký và các claim như `exp`, `iss`, `aud`. Nếu resource server không hỏi issuer mỗi request, việc thu hồi tức thời khó hơn vì token đã phát hành vẫn có chữ ký hợp lệ cho đến khi hết hạn.
+JWTs are commonly verified locally via signatures and claims like `exp`, `iss`, and `aud`. When resource servers do not query the issuer on every request, immediate revocation is harder because issued tokens retain valid signatures until expiration.
 
-Các lựa chọn phổ biến gồm:
+Common options include:
 
-- Dùng access token có thời hạn ngắn để giới hạn cửa sổ rủi ro.
-- Kiểm tra denylist theo `jti` hoặc token identifier khi cần thu hồi từng token.
-- Dùng introspection hoặc trạng thái phiên tập trung cho hệ thống yêu cầu thu hồi gần tức thời.
-- Dùng credential/session version để từ chối toàn bộ token được phát hành trước một mốc, nếu kiến trúc hỗ trợ.
-- Thu hồi refresh token để ngăn phát hành access token mới.
+- Using short-lived access tokens to limit the risk window.
+- Checking a denylist by `jti` or token identifier when per-token revocation is required.
+- Using introspection or centralized session state for systems requiring near-instant revocation.
+- Using credential/session versions to reject all tokens issued prior to a marker, if supported by architecture.
+- Revoking refresh tokens to prevent minting new access tokens.
 
-Xoay vòng signing key có thể làm nhiều token cùng ký bằng khóa cũ không còn xác minh được, nhưng tác động rất rộng và có thể làm gián đoạn nhiều người dùng. Chỉ nên dùng cách này khi cần xử lý sự cố khóa ký hoặc theo chính sách key rollover; không xem đây là cách thu hồi mặc định cho một token đơn lẻ.
+Rotating a signing key invalidates all tokens signed with the old key simultaneously, causing broad impact and potentially disrupting many users. Use that approach only for signing-key incidents or scheduled key rollovers; do not treat it as the default revocation method for a single token.
 
-### Refresh token family
+### Refresh Token Families
 
-Với refresh token rotation, mỗi lần refresh thành công phát hành token mới và vô hiệu hóa token cũ. Nếu hệ thống phát hiện token cũ được dùng lại, có thể coi đó là dấu hiệu token bị sao chép và thu hồi cả family/session liên quan. Việc thu hồi family giúp ngăn attacker tiếp tục dùng một nhánh token đã bị lộ.
+With refresh token rotation, each successful refresh issues a new token and invalidates the old one. If the system detects an old token being reused, it can treat that as evidence of token theft and revoke the entire token family/session. Family revocation prevents attackers from continuing to use a stolen token branch.
 
-## 7. Thu hồi service secret và credential hệ thống
+## 7. Revoking Service Secrets and System Credentials
 
-Service secret như database password, OAuth client secret hoặc credential truy cập dịch vụ bên thứ ba thường phải được đọc lại để workload xác thực. Vì vậy, hash một chiều không phù hợp; secret cần được quản lý trong secret manager hoặc kho mã hóa có kiểm soát.
+Service secrets such as database passwords, OAuth client secrets, or third-party service credentials typically must be retrieved so workloads can authenticate. One-way hashing therefore does not fit; secrets must be managed in a secret manager or controlled encrypted store.
 
-Một quy trình rotation kèm revocation thường gồm:
+A rotation-with-revocation workflow typically includes:
 
-1. Tạo credential mới tại dịch vụ đích hoặc secret issuer.
-2. Lưu phiên bản mới vào secret manager với quyền truy cập phù hợp.
-3. Cấp workload quyền đọc phiên bản mới; cập nhật ứng dụng, connection pool và client.
-4. Kiểm tra kết nối mới hoạt động và request được xác thực bằng credential mới.
-5. Theo dõi việc sử dụng credential cũ; xác nhận không còn workload hợp lệ phụ thuộc.
-6. Thu hồi credential cũ tại dịch vụ đích, không chỉ xóa phiên bản khỏi secret manager.
-7. Vô hiệu hóa cache, restart hoặc refresh client theo thiết kế; xác minh request dùng credential cũ bị từ chối.
+1. Create a new credential at the target service or secret issuer.
+2. Store the new version in the secret manager with appropriate access permissions.
+3. Grant workloads read access to the new version; update applications, connection pools, and clients.
+4. Verify new connections work and requests authenticate with the new credential.
+5. Monitor usage of the old credential; confirm no legitimate workloads still depend on it.
+6. Revoke the old credential at the target service, not just by deleting the version from the secret manager.
+7. Invalidate caches, restart or refresh clients per design; verify requests using the old credential are rejected.
 
-Với database hỗ trợ nhiều credential hoặc nhiều user, có thể tạo user/credential mới, chuyển ứng dụng sang dùng nó rồi disable user cũ. Nếu dịch vụ chỉ cho phép một password tại một thời điểm, cần phối hợp thứ tự thay đổi và có kế hoạch rollback để tránh gián đoạn.
+With databases supporting multiple credentials or multiple users, you can create a new user/credential, switch the application to it, and then disable the old user. If the service allows only one password at a time, coordinate change ordering and prepare a rollback plan to avoid downtime.
 
-Xóa secret khỏi secret manager không tự thu hồi credential tại hệ thống đích. Nếu database vẫn chấp nhận password cũ, attacker vẫn có thể đăng nhập bằng bản sao password đã lấy. Thu hồi phải diễn ra tại nơi xác thực credential hoặc tại lớp policy được tất cả bên sử dụng kiểm tra.
+Deleting a secret from the secret manager does not automatically revoke the credential at the target system. If the database still accepts the old password, an attacker can still log in using a stolen copy. Revocation must occur where the credential is validated or at a policy layer checked by all consumers.
 
-## 8. Thu hồi chứng thư và khóa ký
+## 8. Revoking Certificates and Signing Keys
 
-Khi chứng thư X.509 không còn đáng tin cậy, CA phát hành có thể đánh dấu chứng thư bị thu hồi và công bố trạng thái qua CRL hoặc OCSP. Relying party cần kiểm tra trạng thái theo chính sách PKI của mình.
+When an X.509 certificate is no longer trustworthy, the issuing CA can mark it revoked and publish its status via CRL or OCSP. Relying parties must check status according to their PKI policies.
 
-Các bước thường gặp:
+Common steps:
 
-- Xác định serial number, issuer, chủ sở hữu, thời điểm phát hiện và lý do thu hồi.
-- Gửi yêu cầu thu hồi tới CA theo quyền và quy trình đã thiết lập.
-- CA ghi nhận trạng thái và phát hành CRL/OCSP response cập nhật.
-- Cập nhật hệ thống sử dụng chứng thư, trust store, gateway và thiết bị liên quan theo yêu cầu.
-- Xác minh các relying party thực sự kiểm tra trạng thái mới và không dùng cache cũ quá thời hạn cho phép.
-- Phát hành cặp khóa/chứng thư mới nếu danh tính hoặc dịch vụ vẫn cần hoạt động.
+- Identify the serial number, issuer, owner, detection timestamp, and revocation reason.
+- Submit a revocation request to the CA per established permissions and workflow.
+- The CA records the status and issues updated CRL/OCSP responses.
+- Update systems using the certificate, trust stores, gateways, and affected devices as required.
+- Verify relying parties actually check the updated status and do not rely on stale caches past allowed limits.
+- Issue a new key pair/certificate if the identity or service must continue operating.
 
-Thu hồi chứng thư không tự xóa khóa riêng đã bị sao chép. Nếu private key bị lộ, cần tạo key pair mới, cấp chứng thư mới, thu hồi chứng thư cũ và đánh giá mọi dữ liệu/chữ ký có thể bị ảnh hưởng. Nếu khóa CA hoặc trust anchor bị xâm phạm, phạm vi xử lý có thể rộng hơn nhiều vì các chứng thư được ký bởi CA đó có thể cần đánh giá lại.
+Revoking a certificate does not erase a copied private key. If a private key is exposed, generate a new key pair, issue a new certificate, revoke the old certificate, and evaluate all data/signatures that may be impacted. If a CA key or trust anchor is compromised, the scope is much broader because certificates signed by that CA may need re-evaluation.
 
-CRL và OCSP có độ trễ phát hành, phân phối và cache. Nếu client không truy cập được nguồn trạng thái, cách xử lý soft-fail hoặc hard-fail phụ thuộc chính sách và loại hệ thống. Không được giả định mọi client đều từ chối chứng thư ngay khi CA ghi nhận thu hồi.
+CRLs and OCSP have publication, distribution, and caching latency. When clients cannot reach status sources, soft-fail vs. hard-fail behavior depends on policy and system type. Never assume all clients reject a certificate the instant the CA records revocation.
 
-## 9. Thu hồi encryption key: disable, decrypt-only và destroy
+## 9. Revoking Encryption Keys: Disable, Decrypt-Only, and Destroy
 
-Khóa mã hóa dữ liệu có vòng đời khác password hoặc API token. Một ciphertext đã được tạo vẫn tồn tại sau khi khóa bị disable. Nếu hệ thống cần đọc dữ liệu đó, nó vẫn cần khóa cũ hoặc một bản sao hợp lệ.
+Data encryption keys have a different lifecycle from passwords or API tokens. Existing ciphertexts remain on disk after a key is disabled. If the system still needs to read that data, it still needs the old key or a valid copy.
 
-Các trạng thái thường dùng trong KMS/HSM:
+Common KMS/HSM states:
 
-| Trạng thái/chế độ | Ý nghĩa vận hành |
+| State/Mode | Operational Meaning |
 |---|---|
-| Enabled/active | Cho phép các thao tác đã được policy cấp quyền, có thể gồm encrypt và decrypt |
-| Disabled | Chặn một số hoặc toàn bộ thao tác dùng khóa theo semantics của KMS/provider |
-| Decrypt-only/retired | Ngừng mã hóa dữ liệu mới nhưng vẫn cho phép giải mã dữ liệu cũ trong thời gian chuyển tiếp |
-| Scheduled for deletion | Đã lên lịch hủy; có thể còn giai đoạn chờ để phục hồi tùy KMS |
-| Destroyed | Key material đã bị hủy theo cơ chế dịch vụ; không thể tiếp tục sử dụng khóa đó |
+| Enabled/active | Permits policy-authorized operations, potentially including encrypt and decrypt |
+| Disabled | Blocks some or all key operations per KMS/provider semantics |
+| Decrypt-only/retired | Stops encrypting new data while still allowing decryption of legacy data during transition |
+| Scheduled for deletion | Queued for destruction; may include a waiting period for recovery depending on KMS |
+| Destroyed | Key material destroyed via service mechanics; the key can never be used again |
 
-Tên trạng thái và ý nghĩa chính xác khác nhau theo KMS/HSM. Cần kiểm tra tài liệu provider và xác minh thao tác cụ thể thay vì giả định mọi hệ thống có cùng state machine.
+Exact state names and meanings vary across KMS/HSM platforms. Check provider documentation and verify exact operations rather than assuming every system shares the same state machine.
 
-Khi khóa cũ không bị xâm phạm nhưng cần thay thế định kỳ, có thể tạo khóa mới, chuyển mã hóa mới sang khóa mới và giữ khóa cũ ở chế độ decrypt-only cho dữ liệu cũ. Với envelope encryption, có thể unwrap DEK rồi wrap lại bằng KEK mới mà không mã hóa lại payload.
+When an old key is not compromised yet due for routine replacement, create a new key, direct new encryptions to the new key, and retain the old key in decrypt-only mode for legacy data. With envelope encryption, unwrap DEKs and re-wrap them with the new KEK without re-encrypting payloads.
 
-Nếu DEK bị lộ, cần tạo DEK mới và mã hóa lại dữ liệu cần bảo vệ. Nếu KEK bị lộ, phải đánh giá các DEK đã được wrap bằng KEK đó và mọi bản sao ciphertext/wrapped DEK có thể bị attacker lấy. Rewrap bằng KEK mới giúp vận hành về sau, nhưng không thể thu hồi bản sao cũ mà attacker đã có; cần đánh giá mức phơi nhiễm và re-encrypt dữ liệu khi rủi ro yêu cầu.
+If a DEK is exposed, generate a new DEK and re-encrypt the protected data. If a KEK is exposed, evaluate all DEKs wrapped by that KEK and any copies of ciphertexts/wrapped DEKs an attacker could have captured. Rewrapping with a new KEK helps future operations, yet cannot revoke old copies already in an attacker's possession; assess exposure and re-encrypt data when risk warrants it.
 
-Không destroy khóa cũ trước khi xác minh dữ liệu, backup, archive và nghĩa vụ lưu giữ không còn phụ thuộc vào khóa. Ngược lại, không giữ khóa bị xâm phạm hoạt động lâu hơn cần thiết chỉ để tiện giải mã; có thể cần cô lập quy trình phục hồi trong môi trường kiểm soát chặt và thực hiện re-encryption khẩn cấp.
+Never destroy an old key before confirming data, backups, archives, and retention obligations no longer depend on it. Conversely, never leave a compromised key active longer than necessary merely for decryption convenience; isolate recovery workflows inside tightly controlled environments and execute urgent re-encryption.
 
-## 10. Propagation, cache và cửa sổ thu hồi
+## 10. Propagation, Caching, and the Revocation Window
 
-Một hệ thống phân tán có thể lưu trạng thái credential ở nhiều nơi: secret manager, database replica, API gateway, service cache, token validator, process memory, connection pool và thiết bị người dùng. Việc cập nhật tại nguồn không đồng nghĩa mọi thành phần đã nhận thay đổi.
+A distributed system can hold credential state in many places: secret manager, database replicas, API gateways, service caches, token validators, process memory, connection pools, and user devices. Updating at the source does not mean every component has received the change.
 
-Các yếu tố ảnh hưởng thời gian thu hồi:
+Factors affecting revocation timing:
 
-- Thời gian đồng bộ replica và event bus.
-- TTL của cache và thời gian giữ kết quả introspection.
-- Thời hạn access token và certificate status response.
-- Chu kỳ refresh secret của ứng dụng và connection pool.
-- Session đã phát hành và kết nối đang mở.
-- Thành phần offline hoặc không kiểm tra trạng thái trực tuyến.
+- Replica and event bus synchronization lag.
+- Cache TTLs and retention of introspection results.
+- Access token and certificate status response lifetimes.
+- Secret refresh cycles in applications and connection pools.
+- Already-issued sessions and open connections.
+- Offline components or components not performing online status checks.
 
-Nên xác định **revocation latency** mục tiêu cho từng loại credential: thời gian tối đa từ khi quyết định thu hồi đến khi mọi điểm kiểm tra có liên quan từ chối credential. Mục tiêu này phải được đo bằng kiểm thử, không chỉ dựa vào cấu hình TTL.
+Define a target **revocation latency** for each credential type: the maximum duration from the revocation decision until every relevant enforcement point rejects the credential. This target must be measured through testing, not assumed from TTL settings alone.
 
-Với hệ thống yêu cầu thu hồi nhanh, có thể dùng push invalidation, event-driven cache purge, introspection tập trung hoặc danh sách denylist. Cần có cơ chế retry, giám sát consumer bị lỗi và kiểm tra định kỳ để tránh một node bỏ lỡ sự kiện thu hồi.
+For systems demanding fast revocation, use push invalidation, event-driven cache purges, centralized introspection, or denylists. Implement retries, monitor failed consumers, and run periodic checks so a single node cannot miss a revocation event.
 
-## 11. Mô hình dữ liệu và audit cho revocation
+## 11. Data Models and Auditing for Revocation
 
-Một bản ghi credential nên có định danh ổn định và trạng thái đủ để ứng dụng kiểm tra. Ví dụ schema khái niệm:
+A credential record should have a stable identifier and sufficient status fields for application checks. Conceptual schema example:
 
 ```sql
 CREATE TABLE credential_status (
@@ -219,22 +219,22 @@ CREATE TABLE credential_status (
 );
 ```
 
-Schema thực tế cần ràng buộc trạng thái hợp lệ, kiểm soát quyền ghi, xử lý concurrency và lưu lịch sử thay đổi. Không nên chỉ ghi đè một cột status nếu cần điều tra ai đã thu hồi, khi nào, vì lý do gì và trạng thái trước đó ra sao.
+Production schemas need valid-state constraints, write access controls, concurrency handling, and change history tracking. Never simply overwrite a single status column if you need to investigate who revoked, when, why, and what the prior state was.
 
-Audit event nên chứa:
+Audit events should contain:
 
-- Credential ID, loại, version và owner; tránh chứa giá trị bí mật.
-- Hành động: revoke, disable, rotate, re-enable hoặc destroy.
-- Người hoặc workload khởi tạo và người phê duyệt nếu có.
-- Thời điểm yêu cầu, thời điểm hoàn tất và hệ thống xác nhận.
-- Lý do, ticket/incident reference và phạm vi ảnh hưởng.
-- Kết quả propagation, lỗi và thành phần chưa xác nhận.
+- Credential ID, type, version, and owner; avoid secret values.
+- Action: revoke, disable, rotate, re-enable, or destroy.
+- Initiating user or workload and approver if applicable.
+- Request timestamp, completion timestamp, and confirming system.
+- Reason, ticket/incident reference, and impact scope.
+- Propagation outcome, errors, and unconfirmed components.
 
-Audit log cần chống sửa đổi trái phép, giới hạn quyền đọc và đồng bộ thời gian. Không ghi password, token, key material, private key, wrapped secret có thể khôi phục ngoài chính sách hoặc payload nhạy cảm vào log.
+Audit logs must be tamper-resistant, read-restricted, and time-synchronized. Never log passwords, tokens, key material, private keys, recoverable wrapped secrets outside policy, or sensitive payloads.
 
-## 12. Ví dụ Java: thu hồi opaque API token
+## 12. Java Example: Revoking an Opaque API Token
 
-Ví dụ sau mô tả cách service cập nhật trạng thái token trong kho dữ liệu. Ứng dụng cần kiểm tra trạng thái token ở mỗi lần xác thực hoặc dùng cache có TTL được giới hạn theo mục tiêu revocation latency.
+The following example illustrates how a service updates token state in a data store. Applications must verify token state on every authentication or use a cache whose TTL is bounded by the revocation latency target.
 
 ```java
 import java.time.Clock;
@@ -276,63 +276,63 @@ public final class ApiTokenRevocationService {
 }
 ```
 
-Đây là ví dụ khái niệm. `revokeIfActive()` cần cập nhật nguyên tử, chẳng hạn bằng câu lệnh `UPDATE ... WHERE revoked_at IS NULL`, để tránh hai request đồng thời ghi đè thời điểm hoặc lý do thu hồi. `TokenRevocationAuthorizer` kiểm tra quyền của người yêu cầu trước khi thay đổi trạng thái. Trong môi trường nhiều node, cần phát sự kiện invalidation sau commit và xác minh các validator đã nhận trạng thái mới.
+This is a conceptual example. `revokeIfActive()` must update atomically, such as with `UPDATE ... WHERE revoked_at IS NULL`, so two concurrent requests cannot overwrite the revocation timestamp or reason. `TokenRevocationAuthorizer` checks the requester's permissions before altering state. In multi-node deployments, emit an invalidation event after commit and verify validators receive the updated state.
 
-Khi xác thực request, service phải tìm token bằng identifier, xác minh hash của token được trình bày, kiểm tra trạng thái revoked/expired và kiểm tra scope/audience. Không chỉ kiểm tra chữ ký hoặc hash token mà bỏ qua trạng thái thu hồi.
+When authenticating requests, the service must look up the token by identifier, verify the hash of the presented token, check revoked/expired status, and validate scopes/audience. Never verify only the signature or token hash while skipping revocation status.
 
-## 13. Ứng phó khi secret bị lộ
+## 13. Responding When a Secret Is Exposed
 
-Khi phát hiện secret có thể bị lộ, cần ưu tiên ngăn attacker tiếp tục sử dụng rồi mới xử lý đầy đủ các bản sao và nguyên nhân gốc.
+When potential secret exposure is detected, prioritize blocking continued attacker usage before completing cleanup of all copies and root causes.
 
-Một playbook điển hình:
+Typical playbook:
 
-1. Ghi nhận thời điểm, nguồn phát hiện, credential ID và hệ thống liên quan; bảo toàn log cần điều tra.
-2. Xác định quyền mà credential cấp: đọc dữ liệu, ghi dữ liệu, deploy, ký, giải mã hay quản trị.
-3. Revoke/disable tại issuer hoặc hệ thống xác thực có thẩm quyền; thu hồi session và quyền liên quan.
-4. Nếu dịch vụ cần tiếp tục hoạt động, tạo credential mới trong kênh tin cậy và cập nhật workload.
-5. Xác minh credential cũ bị từ chối tại các điểm truy cập, bao gồm replica, gateway và cache.
-6. Tìm nơi bí mật bị lộ: repository history, CI logs, image, backup, endpoint hoặc thiết bị.
-7. Đánh giá dữ liệu đã bị đọc/giải mã và thao tác có thể đã được thực hiện bằng credential.
-8. Xoay vòng các secret/key có quan hệ phụ thuộc, thu hồi chứng thư hoặc re-encrypt dữ liệu khi cần.
-9. Xử lý bản sao, sửa nguyên nhân gốc, cập nhật alert và diễn tập lại quy trình.
-10. Đóng sự cố sau khi owner xác nhận trạng thái, bằng chứng và rủi ro còn lại.
+1. Record detection timestamp, source, credential ID, and affected systems; preserve investigative logs.
+2. Identify what privileges the credential grants: data read, data write, deployment, signing, decryption, or administration.
+3. Revoke/disable at the issuer or authoritative authentication system; revoke related sessions and privileges.
+4. If the service must keep operating, create a new credential over a trusted channel and update workloads.
+5. Verify the old credential is rejected across access points, including replicas, gateways, and caches.
+6. Locate where the secret leaked: repository history, CI logs, images, backups, endpoints, or devices.
+7. Assess data read/decrypted and actions potentially executed using the credential.
+8. Rotate dependent secrets/keys, revoke certificates, or re-encrypt data when necessary.
+9. Clean up copies, fix the root cause, update alerts, and re-test procedures.
+10. Close the incident after owners confirm state, evidence, and residual risk.
 
-Không chỉ xóa secret khỏi source code hoặc đổi password tại một nơi rồi kết luận sự cố đã kết thúc. Credential có thể còn trong lịch sử Git, artifact, cache, backup, process memory và hệ thống bên thứ ba.
+Never merely delete a secret from source code or change a password in one place and declare the incident over. Credentials may linger in Git history, artifacts, caches, backups, process memory, and third-party systems.
 
-## 14. Các sai lầm thường gặp
+## 14. Common Mistakes
 
-1. **Chỉ xóa secret khỏi database:** bản sao credential vẫn có thể được chấp nhận ở hệ thống đích.
-2. **Không thu hồi session/refresh token:** attacker tiếp tục truy cập bằng session đã cấp trước đó.
-3. **Dựa vào JWT signature mà không có chiến lược revoke:** token bị lộ vẫn hợp lệ cho đến khi hết hạn hoặc bị kiểm tra trạng thái.
-4. **Xoay signing key cho một token đơn lẻ:** có thể vô hiệu hóa hàng loạt token và gây gián đoạn không cần thiết.
-5. **Chỉ xóa secret version khỏi manager:** dịch vụ đích vẫn có thể chấp nhận credential cũ.
-6. **Giả định CRL/OCSP cập nhật tức thời:** client có thể cache trạng thái hoặc không kiểm tra trạng thái theo chính sách.
-7. **Disable encryption key rồi xóa luôn:** dữ liệu cũ và backup có thể không còn giải mã được.
-8. **Rewrap rồi cho rằng key compromise đã được khắc phục:** attacker có thể đã sao chép wrapped DEK và ciphertext trước khi thu hồi.
-9. **Destroy quá sớm:** dữ liệu lưu trữ, archive hoặc backup vẫn cần khóa cũ.
-10. **Không đo revocation latency:** một node hoặc cache có thể tiếp tục chấp nhận credential cũ mà không được phát hiện.
-11. **Log giá trị secret trong audit:** hệ thống kiểm toán trở thành nơi tập trung bí mật.
+1. **Deleting a secret only from a database:** credential copies may still be accepted at target systems.
+2. **Failing to revoke sessions/refresh tokens:** attackers retain access via previously issued sessions.
+3. **Relying on JWT signatures without a revocation strategy:** exposed tokens stay valid until expiry or status checks.
+4. **Rotating a signing key for a single token:** invalidates many tokens at once and causes unnecessary disruption.
+5. **Deleting only the secret version from the manager:** target services may still accept the old credential.
+6. **Assuming CRL/OCSP updates instantaneously:** clients may cache status or skip status checks depending on policy.
+7. **Disabling an encryption key and deleting it immediately:** historical data and backups may become undecryptable.
+8. **Rewrapping and assuming key compromise is resolved:** attackers may have copied wrapped DEKs and ciphertexts before revocation.
+9. **Destroying too early:** stored data, archives, or backups still require the old key.
+10. **Not measuring revocation latency:** a node or cache can keep accepting an old credential undetected.
+11. **Logging secret values in audits:** the auditing system becomes a centralized secret store.
 
-## 15. Checklist triển khai Secret revocation
+## 15. Secret Revocation Implementation Checklist
 
-- Phân loại credential và xác định nơi có thẩm quyền chấp nhận hoặc từ chối nó.
-- Có owner, ID, version, scope, expiry và dependency inventory cho từng credential/key.
-- Định nghĩa ai được yêu cầu, phê duyệt và thực hiện revoke/disable/destroy.
-- Xác định rõ khác biệt giữa revoke, disable, expire, rotate và destroy.
-- Có cách vô hiệu hóa session, refresh token, cache và connection đang hoạt động.
-- Với opaque token, kiểm tra trạng thái revoked tại mỗi lần xác thực hoặc theo TTL có kiểm soát.
-- Với JWT, xác định chính sách short TTL, denylist, introspection hoặc credential version.
-- Với service secret, thu hồi tại hệ thống đích sau khi workload chuyển sang credential mới.
-- Với certificate, cập nhật trạng thái CA và kiểm tra hành vi CRL/OCSP của relying party.
-- Với encryption key, xác định dữ liệu phụ thuộc, chế độ decrypt-only, rewrap/re-encrypt và thời điểm destroy.
-- Đo propagation time và revocation latency trên mọi node, replica, gateway và cache.
-- Ghi audit đầy đủ nhưng không ghi giá trị bí mật.
-- Bảo toàn log và thực hiện incident response khi có dấu hiệu compromise.
-- Kiểm thử backup/recovery trước khi destroy khóa có dữ liệu phụ thuộc.
+- Classify credentials and identify where acceptance or rejection is authoritative.
+- Maintain owner, ID, version, scope, expiration, and dependency inventories for every credential/key.
+- Define who can request, approve, and execute revoke/disable/destroy actions.
+- Clearly distinguish revoke, disable, expire, rotate, and destroy.
+- Maintain mechanisms to invalidate active sessions, refresh tokens, caches, and connections.
+- For opaque tokens, verify revoked status on every authentication or within a controlled cache TTL.
+- For JWTs, define policies for short TTLs, denylists, introspection, or credential versions.
+- For service secrets, revoke at target systems after workloads switch to the new credential.
+- For certificates, update CA status and verify relying-party CRL/OCSP behavior.
+- For encryption keys, determine dependent data, decrypt-only modes, rewrap/re-encryption, and destruction timing.
+- Measure propagation time and revocation latency across all nodes, replicas, gateways, and caches.
+- Record comprehensive audits without recording secret values.
+- Preserve logs and execute incident response upon signs of compromise.
+- Test backup/recovery before destroying keys with dependent data.
 
-Thu hồi secret hiệu quả đòi hỏi phối hợp giữa nơi lưu bí mật, nơi xác thực, workload sử dụng và các bản sao phân tán. Với password và token, trọng tâm là ngăn xác thực mới và vô hiệu hóa session liên quan. Với service secret, phải thu hồi tại dịch vụ đích. Với chứng thư, cần trạng thái thu hồi mà relying party thực sự kiểm tra. Với encryption key, cần bảo vệ dữ liệu cũ trong khi thay thế khóa và chỉ hủy khi đã xử lý xong mọi phụ thuộc. Quy trình cần có audit và bằng chứng xác minh để tổ chức biết credential cũ thực sự không còn được chấp nhận.
+Effective secret revocation requires coordination among the secret store, authentication point, consuming workloads, and distributed copies. For passwords and tokens, the focus is blocking new authentications and invalidating related sessions. For service secrets, revoke directly at the target service. For certificates, publish revocation statuses that relying parties actually check. For encryption keys, protect legacy data while replacing keys and destroy only after resolving all dependencies. Workflows must include audits and verification evidence so the organization knows old credentials are genuinely no longer accepted.
 
-## Tài liệu tham khảo
+## References
 
 - [NIST SP 800-57 Part 1 Rev. 5: Recommendation for Key Management](https://csrc.nist.gov/pubs/sp/800/57/pt1/r5/final)
 - [RFC 5280: Internet X.509 Public Key Infrastructure Certificate and CRL Profile](https://www.rfc-editor.org/rfc/rfc5280)

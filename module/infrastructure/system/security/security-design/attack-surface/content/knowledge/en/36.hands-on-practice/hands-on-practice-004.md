@@ -1,456 +1,456 @@
-# Lập Data Flow Diagram (DFD)
+# Creating a Data Flow Diagram (DFD)
 
-## Mục tiêu thực hành
+## Practice Objectives
 
-Sau bài thực hành này, người học có thể:
+After this hands-on practice, learners can:
 
-- Xác định phạm vi hệ thống, tác nhân bên ngoài, tiến trình xử lý, kho dữ liệu và luồng dữ liệu.
-- Vẽ Data Flow Diagram (DFD) ở mức ngữ cảnh và mức chi tiết phù hợp với một chức năng nghiệp vụ.
-- Đánh dấu ranh giới tin cậy, điểm vào, điểm ra, luồng dữ liệu nhạy cảm và phụ thuộc bên thứ ba.
-- Mô tả từng luồng bằng nguồn, đích, loại dữ liệu, giao thức, cơ chế xác thực, mục đích và yêu cầu bảo vệ.
-- Dùng DFD để tìm đường tấn công, đặt câu hỏi kiểm soát và xác minh sơ đồ với mã nguồn, cấu hình và chủ sở hữu hệ thống.
-- Duy trì sơ đồ có phiên bản, chủ sở hữu và thời điểm rà soát.
+- Define system scope, external entities, processes, data stores, and data flows.
+- Draw Data Flow Diagrams (DFDs) at context and detail levels suited to a business workflow.
+- Mark trust boundaries, entry points, exit points, sensitive data flows, and third-party dependencies.
+- Describe each flow by source, destination, data type, protocol, authentication mechanism, purpose, and protection requirements.
+- Use DFDs to identify attack paths, formulate control questions, and verify diagrams against source code, configurations, and system owners.
+- Maintain versioned diagrams with designated owners and review schedules.
 
-## 1. Tình huống thực hành
+## 1. Practice Scenario
 
-Một doanh nghiệp vận hành nền tảng thương mại điện tử. Khách hàng truy cập website để đăng nhập, xem sản phẩm và đặt hàng. Dịch vụ đơn hàng gọi dịch vụ thanh toán của nhà cung cấp bên ngoài; thông tin đơn hàng được lưu trong cơ sở dữ liệu; email xác nhận được gửi qua dịch vụ email. Nhóm an ninh cần lập DFD để xác định dữ liệu nhạy cảm đi qua đâu, nơi nào có thể tiếp cận từ Internet, ranh giới tin cậy nằm ở đâu và cần kiểm tra những kiểm soát nào.
+An enterprise operates an e-commerce platform. Customers visit the website to sign in, browse products, and place orders. The order service calls an external payment provider; order details are stored in a database; confirmation emails are sent via an email service. The security team needs to create a DFD to determine where sensitive data travels, where the system is reachable from the Internet, where trust boundaries lie, and which controls need verification.
 
-Sơ đồ hiện tại của nhóm chỉ có các hộp “frontend”, “backend” và “database”. Sơ đồ không thể hiện danh tính người dùng, dữ liệu thẻ, token thanh toán, dịch vụ bên thứ ba, luồng quản trị hay vị trí lưu log. Vì vậy, người xem không thể xác định đường đi của dữ liệu hoặc đánh giá rủi ro tại từng ranh giới.
+The team's existing diagram contains only three boxes: "frontend," "backend," and "database." It omits user identities, card data, payment tokens, third-party services, administrative flows, and log storage locations. Consequently, reviewers cannot trace data paths or assess risks at each boundary.
 
-Bài thực hành sẽ xây dựng DFD từ phạm vi tổng thể tới luồng đặt hàng, sau đó dùng sơ đồ để lập danh sách câu hỏi bảo mật và kế hoạch xác minh.
+This practice builds DFDs from overall scope down to the checkout flow, then uses the diagrams to generate a list of security questions and a verification plan.
 
-## 2. Data Flow Diagram là gì?
+## 2. What Is a Data Flow Diagram?
 
-Data Flow Diagram là sơ đồ mô tả dữ liệu đi từ đâu, qua tiến trình nào, được lưu ở đâu và đi tới đâu. DFD tập trung vào luồng dữ liệu và các thành phần xử lý dữ liệu trong một phạm vi xác định. DFD giúp nhóm phát triển, vận hành và an ninh cùng hiểu cách hệ thống trao đổi, biến đổi, lưu trữ và bảo vệ thông tin.
+A Data Flow Diagram depicts where data originates, which processes handle it, where it is stored, and where it goes. DFDs focus on data flows and data-processing components within a defined scope. They help development, operations, and security teams align on how a system exchanges, transforms, stores, and protects information.
 
-Một DFD cơ bản gồm bốn loại thành phần:
+A basic DFD comprises four element types:
 
-| Thành phần | Ý nghĩa | Ví dụ |
+| Element | Meaning | Examples |
 |---|---|---|
-| Thực thể bên ngoài (External Entity) | Người, tổ chức hoặc hệ thống nằm ngoài phạm vi đang mô hình hóa nhưng gửi hoặc nhận dữ liệu | Khách hàng, nhà cung cấp thanh toán, dịch vụ email, hệ thống đối tác |
-| Tiến trình (Process) | Hoạt động nhận dữ liệu, xử lý hoặc biến đổi dữ liệu rồi tạo đầu ra | Xác thực người dùng, tạo đơn hàng, tính phí, xử lý thanh toán |
-| Kho dữ liệu (Data Store) | Nơi dữ liệu được lưu và có thể được đọc hoặc cập nhật | Cơ sở dữ liệu đơn hàng, kho hồ sơ khách hàng, log kiểm toán |
-| Luồng dữ liệu (Data Flow) | Dữ liệu được truyền giữa các thực thể, tiến trình hoặc kho dữ liệu | Thông tin đăng nhập, yêu cầu thanh toán, trạng thái đơn hàng |
+| External Entity | People, organizations, or systems outside the modeled scope that send or receive data | Customer, payment provider, email service, partner system |
+| Process | Activities that receive, process, or transform data and produce outputs | Authenticate user, create order, calculate fee, process payment |
+| Data Store | Places where data is stored and can be read or updated | Order database, customer profile store, audit logs |
+| Data Flow | Data transmitted between entities, processes, or data stores | Login credentials, payment request, order status |
 
-DFD nên đặt tên tiến trình bằng động từ và đối tượng, ví dụ “Xác thực người dùng” hoặc “Tạo đơn hàng”. Tên luồng nên nói rõ dữ liệu, ví dụ “Thông tin đăng nhập” hoặc “Kết quả thanh toán”. Tránh tên mơ hồ như “data”, “process”, “API” hoặc “request” nếu chưa mô tả loại dữ liệu cụ thể.
+DFDs should name processes using verbs and objects, such as "Authenticate user" or "Create order." Flow names should specify the data clearly, such as "Login credentials" or "Payment result." Avoid vague labels like "data," "process," "API," or "request" without describing the specific data type.
 
-DFD không thay thế sơ đồ triển khai, sơ đồ mạng, sequence diagram hay sơ đồ luồng điều khiển. Sơ đồ triển khai mô tả thành phần chạy ở đâu; sequence diagram mô tả tương tác theo thời gian; DFD mô tả dữ liệu được trao đổi và biến đổi. Có thể liên kết các sơ đồ này nhưng cần giữ đúng mục đích của từng loại.
+DFDs do not replace deployment diagrams, network diagrams, sequence diagrams, or control flow charts. Deployment diagrams show where components run; sequence diagrams show time-ordered interactions; DFDs depict how data is exchanged and transformed. These diagrams can be cross-linked while preserving each diagram's distinct purpose.
 
-## 3. Ký hiệu và quy tắc mô hình hóa
+## 3. Notation and Modeling Rules
 
-Các phương pháp DFD phổ biến như Yourdon/DeMarco và Gane-Sarson có hình dạng ký hiệu khác nhau, nhưng cùng thể hiện thực thể ngoài, tiến trình, kho dữ liệu và luồng. Nhóm cần chọn một quy ước và dùng nhất quán trong cùng bộ sơ đồ.
+Popular DFD notations such as Yourdon/DeMarco and Gane-Sarson use different shapes, yet all represent external entities, processes, data stores, and flows. Teams must pick one convention and apply it consistently across the diagram set.
 
-Trong bài thực hành này, dùng quy ước:
+In this practice, use the following convention:
 
-- Thực thể bên ngoài: hình chữ nhật, tên là danh từ.
-- Tiến trình: hình tròn hoặc hình bo góc, có mã số và tên hành động.
-- Kho dữ liệu: hình mở hoặc hai đường song song, có mã `D` và tên.
-- Luồng dữ liệu: mũi tên có nhãn mô tả dữ liệu được truyền.
-- Ranh giới tin cậy: vùng hoặc đường bao thể hiện nơi thay đổi mức tin cậy, quyền quản trị hoặc chính sách bảo vệ.
+- External Entity: rectangle, noun label.
+- Process: circle or rounded rectangle, numbered ID and action name.
+- Data Store: open-ended shape or parallel lines, `D` ID and name.
+- Data Flow: arrow labeled with the transmitted data.
+- Trust Boundary: zone or enclosing border showing where trust level, administrative authority, or protection policy changes.
 
-Mermaid không cung cấp bộ ký hiệu DFD chuẩn cho mọi phương pháp. Có thể dùng hình chữ nhật, hình bo góc, hình trụ và nhãn mũi tên để biểu diễn gần đúng; phần chú giải phải giải thích quy ước đã chọn.
+Mermaid does not natively provide standard DFD shapes for every notation. Rectangles, rounded boxes, cylinders, and labeled arrows can approximate them; a legend must explain the chosen convention.
 
-### 3.1. Quy tắc về luồng
+### 3.1. Flow Rules
 
-1. Mỗi mũi tên biểu diễn một hướng truyền dữ liệu. Nếu có request và response, vẽ thành hai luồng riêng.
-2. Ghi tên dữ liệu trên mũi tên, không chỉ ghi tên giao thức hoặc công nghệ.
-3. Luồng đọc và ghi kho dữ liệu phải thể hiện rõ dữ liệu được đọc, tạo, cập nhật hoặc xóa.
-4. Mỗi tiến trình cần có đầu vào và đầu ra hợp lý; không tạo tiến trình “hộp đen” không rõ dữ liệu nhận và phát.
-5. Luồng phải nối tới thành phần có thật trong phạm vi; không để mũi tên lơ lửng hoặc không có nguồn/đích.
-6. Không gộp dữ liệu có phân loại hoặc yêu cầu bảo vệ khác nhau thành một luồng chung nếu việc gộp che mất rủi ro.
-7. Không dùng mũi tên chỉ để biểu diễn thứ tự thời gian hoặc quan hệ gọi hàm nếu không có dữ liệu được truyền.
+1. Each arrow represents a single direction of data transmission. Separate requests and responses into two distinct flows.
+2. Label arrows with data names, not merely protocols or technologies.
+3. Read and write flows to data stores must clearly indicate whether data is read, created, updated, or deleted.
+4. Every process needs logical inputs and outputs; avoid "black box" processes with unclear inputs or outputs.
+5. Flows must connect to real components in scope; leave no dangling arrows lacking source or destination.
+6. Do not merge data with differing classifications or protection requirements into one flow if merging obscures risk.
+7. Do not use arrows solely to denote chronological order or function calls if no data is transmitted.
 
-### 3.2. Quy tắc về ranh giới tin cậy
+### 3.2. Trust Boundary Rules
 
-Ranh giới tin cậy đánh dấu nơi dữ liệu đi qua một miền có chính sách bảo mật, quyền quản trị hoặc mức tin cậy khác. Ví dụ:
+Trust boundaries mark where data crosses into a domain with a different security policy, administrative authority, or trust level. Examples:
 
-- Internet và vùng dịch vụ công khai.
-- Vùng frontend và backend nội bộ.
-- Namespace hoặc workload thuộc các nhóm sở hữu khác nhau.
-- Hệ thống của doanh nghiệp và nhà cung cấp bên thứ ba.
-- Mạng ứng dụng và mạng dữ liệu.
-- Tiến trình ứng dụng và dịch vụ quản lý danh tính hoặc secret.
-- Môi trường production và hệ thống phát triển/kiểm thử.
+- Internet and public service zone.
+- Frontend zone and internal backend.
+- Namespaces or workloads owned by different teams.
+- Enterprise systems and third-party vendors.
+- Application network and data network.
+- Application processes and identity or secret management services.
+- Production environments and development/testing systems.
 
-Không phải mọi kết nối mạng đều tạo một ranh giới tin cậy mới. Ranh giới cần phản ánh sự thay đổi thực tế về danh tính, quyền, kiểm soát hoặc trách nhiệm quản trị. Với mỗi ranh giới, ghi cơ chế xác thực, mã hóa, lọc, kiểm tra đầu vào, ghi log và chủ sở hữu kiểm soát.
+Not every network connection introduces a new trust boundary. Boundaries must reflect actual changes in identity, privilege, controls, or governance responsibility. For each boundary, document authentication, encryption, filtering, input validation, logging, and control ownership.
 
-## 4. Các mức DFD
+## 4. DFD Levels
 
-DFD nên bắt đầu ở mức tổng quan rồi phân rã dần theo câu hỏi cần trả lời. Tên “Level 0” và “Level 1” có thể khác nhau giữa các quy ước; trong bài này, dùng cách gọi sau:
+DFDs should begin at a high level and progressively decompose according to the questions to answer. Naming of "Level 0" and "Level 1" varies across conventions; this practice uses:
 
-- **Sơ đồ ngữ cảnh (Context Diagram):** toàn bộ hệ thống là một tiến trình duy nhất, thể hiện các thực thể bên ngoài và dữ liệu trao đổi qua ranh giới hệ thống.
-- **DFD mức 1:** phân rã hệ thống thành các tiến trình chính và kho dữ liệu quan trọng.
-- **DFD mức 2:** phân rã một tiến trình quan trọng thành các bước nhỏ hơn để làm rõ luồng nhạy cảm hoặc kiểm soát.
+- **Context Diagram:** the entire system as a single process, showing external entities and data exchanged across the system boundary.
+- **Level 1 DFD:** decomposes the system into primary processes and key data stores.
+- **Level 2 DFD:** decomposes a critical process into granular steps to clarify sensitive flows or controls.
 
-Không nên tạo một sơ đồ duy nhất có quá nhiều chi tiết. Dùng sơ đồ ngữ cảnh để thảo luận phạm vi; dùng sơ đồ mức 1 để hiểu kiến trúc dữ liệu; và chỉ mở mức 2 cho chức năng có rủi ro cao hoặc cần kiểm thử sâu.
+Avoid packing excessive detail into one diagram. Use context diagrams to align on scope; use Level 1 DFDs to understand data architecture; and drill into Level 2 only for high-risk functions or areas requiring deep testing.
 
-Khi phân rã, phải bảo toàn luồng vào và luồng ra ở ranh giới tiến trình cha. Ví dụ, nếu tiến trình “Đặt hàng” nhận yêu cầu đặt hàng và trả kết quả đơn hàng ở sơ đồ cha, sơ đồ con phải giải thích các luồng đó được xử lý như thế nào. Đây là nguyên tắc cân bằng luồng (*balancing*) giữa các mức.
+When decomposing, preserve all incoming and outgoing flows at the parent process boundary. For instance, if the "Place Order" process receives an order request and returns an order result in the parent diagram, the child diagram must account for how those flows are handled. This is the principle of *balancing* across levels.
 
-## 5. Quy trình lập DFD
+## 5. Step-by-Step DFD Creation Process
 
-### Bước 1 — Xác định mục đích và phạm vi
+### Step 1 — Define Purpose and Scope
 
-Ghi rõ lý do cần DFD: đánh giá attack surface, rà soát quyền riêng tư, thiết kế kiểm soát, điều tra sự cố hay chuẩn bị kiểm thử. Chọn một hệ thống hoặc một luồng nghiệp vụ đủ cụ thể. Xác định điểm bắt đầu, điểm kết thúc, môi trường, người dùng, tích hợp và dữ liệu nằm trong phạm vi.
+State why the DFD is needed: attack surface assessment, privacy review, control design, incident investigation, or test preparation. Select a specific system or business flow. Define start point, end point, environment, users, integrations, and in-scope data.
 
-Ví dụ phạm vi bài này: luồng đặt hàng trên website production từ lúc khách hàng gửi yêu cầu tới khi đơn hàng được lưu và kết quả được thông báo. Việc xử lý nội bộ của nhà cung cấp thanh toán được xem là ngoài phạm vi, nhưng dữ liệu gửi sang và nhận về phải được thể hiện.
+Example scope for this exercise: the order placement flow on the production website from customer request submission through order persistence and result notification. Internal processing inside the payment provider is out of scope, though data sent to and received from it must be depicted.
 
-Ghi rõ những gì chưa bao gồm, chẳng hạn hệ thống kho vận hoặc đối soát kế toán. Không ngầm giả định một thành phần nằm ngoài phạm vi là không có rủi ro; hãy ghi phụ thuộc và chủ sở hữu bên ngoài.
+Explicitly document exclusions, such as warehouse logistics or accounting reconciliation. Never silently assume out-of-scope components carry zero risk; document external dependencies and owners.
 
-### Bước 2 — Xác định thực thể bên ngoài
+### Step 2 — Identify External Entities
 
-Liệt kê người dùng, tổ chức và hệ thống gửi hoặc nhận dữ liệu từ phạm vi. Với mỗi thực thể, ghi danh tính, mục đích, cách kết nối và mức độ tin cậy.
+List users, organizations, and systems sending data to or receiving data from the scope. For each entity, record identity, purpose, connection method, and trust level.
 
-Trong tình huống thương mại điện tử:
+In the e-commerce scenario:
 
-- Khách hàng gửi thông tin đăng nhập và yêu cầu đặt hàng.
-- Nhà cung cấp thanh toán nhận yêu cầu thanh toán và trả trạng thái giao dịch.
-- Dịch vụ email nhận địa chỉ người nhận và nội dung thông báo.
-- Nhân viên hỗ trợ có thể tra cứu đơn hàng qua giao diện nội bộ.
-- Hệ thống định danh có thể xác thực người dùng hoặc phát token.
+- Customers submit login credentials and order requests.
+- Payment provider receives payment requests and returns transaction statuses.
+- Email service receives recipient addresses and notification content.
+- Support staff may look up orders via an internal interface.
+- Identity system may authenticate users or issue tokens.
 
-Một dịch vụ SaaS hoặc API bên thứ ba vẫn là thực thể bên ngoài nếu nằm ngoài phạm vi quản trị được mô hình hóa, kể cả khi doanh nghiệp đã ký hợp đồng sử dụng.
+A third-party SaaS or API remains an external entity if it lies outside the modeled administrative scope, even under a signed service contract.
 
-### Bước 3 — Xác định tiến trình
+### Step 3 — Identify Processes
 
-Chia hệ thống thành các hoạt động xử lý dữ liệu có trách nhiệm rõ ràng. Không nhất thiết mỗi microservice là một tiến trình riêng; chỉ tách khi khác biệt về dữ liệu, quyền, ranh giới hoặc mục đích khiến việc tách có giá trị.
+Break the system into data-processing activities with clear responsibilities. Not every microservice requires its own process; split only when differences in data, privileges, boundaries, or purpose make separation valuable.
 
-Ví dụ:
+Examples:
 
-- P1 — Xác thực người dùng.
-- P2 — Tiếp nhận và kiểm tra đơn hàng.
-- P3 — Tính tổng tiền và tạo yêu cầu thanh toán.
-- P4 — Xử lý kết quả thanh toán.
-- P5 — Lưu đơn hàng và trạng thái.
-- P6 — Gửi thông báo xác nhận.
-- P7 — Tra cứu đơn hàng cho nhân viên hỗ trợ.
+- P1 — Authenticate user.
+- P2 — Receive and validate order.
+- P3 — Calculate total and create payment request.
+- P4 — Process payment result.
+- P5 — Store order and status.
+- P6 — Send confirmation notification.
+- P7 — Look up orders for support staff.
 
-Với mỗi tiến trình, ghi owner, nơi thực thi, danh tính chạy, đầu vào, đầu ra, dữ liệu biến đổi và phụ thuộc. Một tiến trình có thể được triển khai trên nhiều Pod hoặc máy chủ; DFD thể hiện trách nhiệm xử lý dữ liệu, còn sơ đồ triển khai thể hiện nơi chạy.
+For each process, record owner, execution environment, runtime identity, inputs, outputs, transformed data, and dependencies. A process may run across multiple Pods or servers; DFDs express data-processing responsibilities, whereas deployment diagrams depict execution locations.
 
-### Bước 4 — Xác định kho dữ liệu
+### Step 4 — Identify Data Stores
 
-Ghi các nơi lưu dữ liệu lâu dài hoặc tạm thời có ý nghĩa bảo mật. Có thể gồm cơ sở dữ liệu quan hệ, object storage, cache, message queue, log, search index, backup và secret manager.
+Record persistent or temporary storage locations of security significance. These may include relational databases, object storage, caches, message queues, logs, search indexes, backups, and secret managers.
 
-Với mỗi kho, ghi:
+For each store, record:
 
-- Loại dữ liệu và phân loại nhạy cảm.
-- Chủ sở hữu, vị trí, vùng dữ liệu và môi trường.
-- Cơ chế mã hóa khi lưu, quyền đọc/ghi và danh tính truy cập.
-- Thời hạn lưu, backup, replication và quy trình xóa.
-- Những tiến trình nào có thể đọc hoặc ghi.
+- Data types and sensitivity classification.
+- Owner, location, data region, and environment.
+- Encryption at rest, read/write permissions, and accessing identities.
+- Retention period, backups, replication, and deletion procedures.
+- Which processes can read or write.
 
-Không đưa giá trị bí mật hoặc dữ liệu cá nhân thật vào sơ đồ. Dùng nhãn loại dữ liệu như “thông tin hồ sơ khách hàng”, “token thanh toán” hoặc “log kiểm toán”.
+Never put real secrets or personal data into diagrams. Use data-type labels such as "customer profile info," "payment token," or "audit log."
 
-### Bước 5 — Vẽ luồng dữ liệu
+### Step 5 — Draw Data Flows
 
-Đi theo một hành trình nghiệp vụ từ đầu tới cuối. Với mỗi mũi tên, ghi tên dữ liệu, chiều truyền, giao thức hoặc kênh, phương thức xác thực, mức phân loại và mục đích. Nếu luồng chứa nhiều loại dữ liệu có chính sách khác nhau, tách thành các luồng riêng.
+Trace a business journey end-to-end. For each arrow, record data name, direction, protocol or channel, authentication method, classification, and purpose. If a flow bundles data governed by different policies, split it into separate flows.
 
-Ví dụ các luồng trong quy trình đặt hàng:
+Example flows in the checkout workflow:
 
-| ID | Nguồn | Đích | Dữ liệu | Kênh / kiểm soát cần xác minh |
+| ID | Source | Destination | Data | Channel / Controls to Verify |
 |---|---|---|---|---|
-| F1 | Khách hàng | P1 Xác thực | Email/tên đăng nhập, mật khẩu hoặc thông tin xác thực | HTTPS; chống dò mật khẩu; không ghi mật khẩu vào log |
-| F2 | P1 | D1 Hồ sơ người dùng | User ID, hash mật khẩu hoặc tham chiếu danh tính | Kết nối nội bộ; quyền tối thiểu; mã hóa lưu trữ |
-| F3 | Khách hàng | P2 Tiếp nhận đơn | SKU, số lượng, địa chỉ giao hàng, yêu cầu đặt hàng | HTTPS; xác thực phiên; kiểm tra dữ liệu và quyền sở hữu |
-| F4 | P2 | P3 Thanh toán | Order ID, số tiền, tiền tệ, thông tin tham chiếu thanh toán | API nội bộ có xác thực; kiểm tra tính toàn vẹn và chống sửa giá |
-| F5 | P3 | Nhà cung cấp thanh toán | Payment token, số tiền, mã giao dịch tham chiếu | TLS; xác thực dịch vụ; chỉ gửi dữ liệu cần thiết |
-| F6 | Nhà cung cấp thanh toán | P4 Xử lý kết quả | Payment ID, trạng thái, chữ ký hoặc bằng chứng xác thực | Xác minh chữ ký/webhook; chống phát lại; kiểm tra trạng thái |
-| F7 | P4 | P5 Lưu đơn hàng | Trạng thái thanh toán, mã giao dịch, Order ID | Kết nối được xác thực; kiểm soát cập nhật trạng thái |
-| F8 | P5 | D2 Cơ sở dữ liệu đơn hàng | Chi tiết đơn, trạng thái, tổng tiền, tham chiếu giao dịch | Quyền ghi giới hạn; mã hóa; audit log |
-| F9 | P5 | P6 Thông báo | Order ID, địa chỉ email, trạng thái và nội dung xác nhận | Hàng đợi nội bộ; giới hạn trường dữ liệu; chống gửi trùng |
-| F10 | P6 | Dịch vụ email | Người nhận, mẫu email, dữ liệu đơn tối thiểu | API key/service identity; TLS; kiểm soát log nhà cung cấp |
+| F1 | Customer | P1 Authenticate | Email/username, password, or auth credentials | HTTPS; brute-force protection; do not log passwords |
+| F2 | P1 | D1 User Profiles | User ID, password hash, or identity reference | Internal connection; least privilege; encrypted storage |
+| F3 | Customer | P2 Receive Order | SKU, quantity, shipping address, order request | HTTPS; session auth; input validation and ownership checks |
+| F4 | P2 | P3 Payment | Order ID, amount, currency, payment reference | Authenticated internal API; integrity check and price-tampering protection |
+| F5 | P3 | Payment Provider | Payment token, amount, transaction reference | TLS; service authentication; data minimization |
+| F6 | Payment Provider | P4 Process Result | Payment ID, status, signature or verification proof | Webhook/signature verification; replay protection; state check |
+| F7 | P4 | P5 Store Order | Payment status, transaction ID, Order ID | Authenticated connection; state transition control |
+| F8 | P5 | D2 Order Database | Order details, status, total amount, transaction reference | Restricted write permissions; encryption; audit logging |
+| F9 | P5 | P6 Notifications | Order ID, email address, status, confirmation content | Internal queue; field scoping; deduplication |
+| F10 | P6 | Email Service | Recipient, email template, minimal order data | API key/service identity; TLS; vendor logging controls |
 
-Luồng request và response phải được mô tả riêng khi dữ liệu hoặc kiểm soát khác nhau. Ví dụ, webhook thanh toán là luồng từ nhà cung cấp về hệ thống, khác với API request từ hệ thống tới nhà cung cấp.
+Request and response flows must be described separately when data or controls differ. For example, a payment webhook flows from the provider into the system, distinct from outbound API requests to the provider.
 
-### Bước 6 — Đánh dấu ranh giới tin cậy
+### Step 6 — Mark Trust Boundaries
 
-Vẽ đường bao hoặc vùng riêng cho các miền quản trị. Trong tình huống này, có thể có:
+Draw borders or distinct zones for administrative domains. In this scenario, boundaries may include:
 
-1. Internet và vùng dịch vụ công khai.
-2. Vùng ứng dụng do doanh nghiệp quản trị.
-3. Vùng dữ liệu chứa hồ sơ và đơn hàng.
-4. Hệ thống định danh và secret management.
-5. Nhà cung cấp thanh toán và dịch vụ email.
-6. Vùng quản trị dành cho nhân viên.
+1. Internet and public service zone.
+2. Enterprise-managed application zone.
+3. Data zone holding profiles and orders.
+4. Identity and secret management systems.
+5. Payment provider and email service.
+6. Administrative zone for employees.
 
-Mỗi luồng vượt qua ranh giới cần có câu trả lời: bên gửi được xác thực thế nào; bên nhận xác minh dữ liệu ra sao; dữ liệu có được mã hóa; quyền có bị giới hạn; có chống replay hoặc giả mạo; và sự kiện có được ghi log hay không.
+Every boundary crossing must answer: how is the sender authenticated; how does the receiver validate data; is data encrypted; are privileges bounded; are replay or tampering prevented; and are events logged?
 
-Không đánh dấu “đã an toàn” chỉ vì luồng dùng HTTPS. TLS bảo vệ kênh truyền nhưng không tự xác minh quyền nghiệp vụ, tính hợp lệ của dữ liệu, người nhận cuối cùng hoặc việc ứng dụng có ghi log dữ liệu nhạy cảm.
+Do not mark a flow as "secure" merely because it uses HTTPS. TLS protects the transport channel, not business authorization, data validity, ultimate recipients, or whether the application logs sensitive payloads.
 
-### Bước 7 — Phân loại dữ liệu và xác định kiểm soát
+### Step 7 — Classify Data and Identify Controls
 
-Gắn phân loại cho dữ liệu đi qua từng luồng và được lưu trong từng kho. Có thể dùng các nhóm: công khai, nội bộ, bí mật, dữ liệu cá nhân, dữ liệu tài chính hoặc thông tin xác thực. Dùng taxonomy của tổ chức nếu đã có.
+Assign classifications to data traversing each flow and residing in each store. Categories may include public, internal, confidential, personal data, financial data, or credentials. Use the organization's taxonomy if established.
 
-Với từng loại dữ liệu, ghi kiểm soát cần có:
+For each data class, document required controls:
 
-- Xác thực người dùng và danh tính dịch vụ.
-- Phân quyền theo chức năng, đối tượng, trường dữ liệu và tenant.
-- Mã hóa khi truyền và khi lưu.
-- Kiểm tra định dạng, phạm vi, tính toàn vẹn và trạng thái nghiệp vụ.
-- Giảm thiểu dữ liệu, che dữ liệu trong log và giới hạn thời gian lưu.
-- Chống replay, idempotency và xác minh webhook khi phù hợp.
-- Audit log có thể truy vết nhưng không làm lộ secret hoặc dữ liệu không cần thiết.
-- Giới hạn tốc độ, kích thước, số lượng và chi phí xử lý.
+- User authentication and service identity.
+- Authorization by function, object, field, and tenant.
+- Encryption in transit and at rest.
+- Format, range, integrity, and business-state validation.
+- Data minimization, log masking, and retention limits.
+- Replay prevention, idempotency, and webhook verification where appropriate.
+- Traceable audit logging without exposing secrets or unnecessary data.
+- Rate, size, volume, and processing cost limits.
 
-### Bước 8 — Kiểm tra cân bằng và tính đầy đủ
+### Step 8 — Check Balancing and Completeness
 
-Đối chiếu đầu vào/đầu ra của từng tiến trình. Nếu tiến trình nhận thông tin đơn hàng, hãy xác định dữ liệu đó được lưu, chuyển tiếp, loại bỏ hay biến đổi. Nếu kho dữ liệu có dữ liệu được ghi, hãy tìm tiến trình tạo dữ liệu và tiến trình đọc dữ liệu. Nếu thực thể ngoài gửi callback, hãy thể hiện luồng callback và cách xác minh nguồn.
+Reconcile inputs and outputs of every process. If a process receives order information, verify whether that data is stored, forwarded, discarded, or transformed. If a data store holds written records, locate both the writing process and reading process. If an external entity sends callbacks, model the callback flow and source verification.
 
-Kiểm tra thêm:
+Check additionally:
 
-- Có luồng dữ liệu nhạy cảm nào không có đích hoặc mục đích rõ ràng?
-- Có tiến trình nào có quyền đọc dữ liệu rộng hơn nhu cầu?
-- Có kho dữ liệu tạm, cache, log, backup hoặc queue bị bỏ sót?
-- Có đường quản trị, hỗ trợ, export, import, webhook hoặc batch job không?
-- Có dữ liệu đi qua nhà cung cấp hoặc vùng địa lý khác không?
-- Có luồng lỗi, retry, dead-letter queue hoặc xử lý timeout không?
-- Có đường truy cập trực tiếp bỏ qua API gateway hoặc lớp xác thực dự kiến không?
+- Are there sensitive data flows lacking a clear destination or purpose?
+- Does any process hold broader read permissions than required?
+- Were temporary stores, caches, logs, backups, or queues omitted?
+- Are administrative, support, export, import, webhook, or batch job paths included?
+- Does data cross into external providers or other geographic regions?
+- Are error, retry, dead-letter queue, or timeout flows captured?
+- Are there direct access paths bypassing the API gateway or expected authentication layer?
 
-### Bước 9 — Xác minh sơ đồ với hệ thống thực tế
+### Step 9 — Verify the Diagram Against Reality
 
-DFD là mô hình cần được kiểm chứng. Đối chiếu với kiến trúc, API contract, mã nguồn, cấu hình gateway, network policy, IAM, schema cơ sở dữ liệu, cấu hình queue và log. Phỏng vấn chủ sở hữu tiến trình và kho dữ liệu để xác nhận hành vi thực tế.
+A DFD is a model requiring verification. Reconcile against architecture docs, API contracts, source code, gateway configs, network policies, IAM, database schemas, queue configs, and logs. Interview process and data-store owners to confirm actual runtime behavior.
 
-Mỗi thành phần hoặc luồng nên có nguồn bằng chứng và thời điểm xác minh. Nếu không thể xác minh, ghi trạng thái “chưa xác nhận”, người chịu trách nhiệm và dữ liệu cần bổ sung. Không tự suy diễn một luồng là không tồn tại chỉ vì tài liệu cũ không đề cập.
+Every component or flow should carry an evidence source and verification timestamp. If unverifiable, mark as "unconfirmed," assign an owner, and list missing data. Never assume a flow does not exist merely because old documentation omits it.
 
-### Bước 10 — Lưu phiên bản và quản lý thay đổi
+### Step 10 — Version Control and Change Management
 
-Ghi tên hệ thống, phạm vi, môi trường, người lập, người review, ngày cập nhật, phiên bản, nguồn dữ liệu và các giả định. Cập nhật DFD khi thêm API, thay đổi nhà cung cấp, thêm kho dữ liệu, đổi danh tính, tách dịch vụ, thay đổi vùng lưu trữ hoặc đưa workload mới ra Internet.
+Record system name, scope, environment, author, reviewer, update date, version, data sources, and assumptions. Update the DFD when adding APIs, changing vendors, adding data stores, modifying identities, splitting services, changing storage regions, or exposing new workloads to the Internet.
 
-Liên kết sơ đồ với ticket thay đổi, threat model, kiểm thử bảo mật và inventory tài sản. Có thể dùng mã định danh ổn định cho tiến trình, kho và luồng để so sánh giữa các phiên bản.
+Link diagrams to change tickets, threat models, security tests, and asset inventories. Stable IDs for processes, stores, and flows aid comparison across versions.
 
-## 6. DFD mức ngữ cảnh cho hệ thống thương mại điện tử
+## 6. Context Diagram for the E-Commerce System
 
-Sơ đồ dưới đây xem toàn bộ nền tảng là một tiến trình duy nhất. Nó cho thấy những thực thể bên ngoài và loại dữ liệu đi qua ranh giới hệ thống.
+The diagram below treats the entire platform as a single process. It depicts external entities and data types crossing the system boundary.
 
 ```mermaid
 flowchart LR
-    C[Khách hàng]
-    E[Nhân viên hỗ trợ]
-    P[Nhà cung cấp thanh toán]
-    M[Dịch vụ email]
-    SYS([Nền tảng thương mại điện tử])
+    C[Customer]
+    E[Support Staff]
+    P[Payment Provider]
+    M[Email Service]
+    SYS([E-Commerce Platform])
 
-    C -->|Thông tin đăng nhập, yêu cầu đặt hàng| SYS
-    SYS -->|Kết quả đăng nhập, trạng thái đơn| C
-    E -->|Yêu cầu tra cứu, thao tác hỗ trợ| SYS
-    SYS -->|Thông tin đơn được phép xem| E
-    SYS -->|Yêu cầu thanh toán, payment token| P
-    P -->|Trạng thái thanh toán, webhook| SYS
-    SYS -->|Email người nhận và nội dung tối thiểu| M
-    M -->|Trạng thái gửi email| SYS
+    C -->|Login credentials, order request| SYS
+    SYS -->|Login result, order status| C
+    E -->|Lookup request, support actions| SYS
+    SYS -->|Permitted order info| E
+    SYS -->|Payment request, payment token| P
+    P -->|Payment status, webhook| SYS
+    SYS -->|Recipient email and minimal content| M
+    M -->|Email delivery status| SYS
 ```
 
-Ở mức ngữ cảnh, không cần vẽ từng bảng dữ liệu hoặc từng microservice. Tuy nhiên, cần thể hiện các thực thể quan trọng và loại dữ liệu trao đổi để xác định ranh giới hệ thống.
+At the context level, avoid drawing individual database tables or microservices. However, include all key entities and exchanged data types to establish the system boundary.
 
-## 7. DFD mức 1 và ranh giới tin cậy
+## 7. Level 1 DFD and Trust Boundaries
 
-Sơ đồ mức 1 phân rã nền tảng thành các tiến trình và kho dữ liệu. Ranh giới được thể hiện bằng các vùng chú thích; khi dùng công cụ DFD chuyên dụng, hãy vẽ đường bao tin cậy rõ ràng và ghi chính sách tại từng đường cắt.
+The Level 1 diagram decomposes the platform into processes and data stores. Boundaries are shown using labeled regions; in specialized DFD tools, draw explicit trust boundary borders and document policies at each crossing.
 
 ```mermaid
 flowchart LR
-    C[Khách hàng]
-    PAY[Nhà cung cấp thanh toán]
-    MAIL[Dịch vụ email]
+    C[Customer]
+    PAY[Payment Provider]
+    MAIL[Email Service]
 
-    subgraph APP[Trust boundary: vùng ứng dụng doanh nghiệp]
-        P1([P1 Xác thực người dùng])
-        P2([P2 Tiếp nhận đơn hàng])
-        P3([P3 Tạo yêu cầu thanh toán])
-        P4([P4 Xử lý kết quả thanh toán])
-        P5([P5 Lưu đơn hàng])
-        P6([P6 Gửi thông báo])
-        D1[(D1 Hồ sơ người dùng)]
-        D2[(D2 Cơ sở dữ liệu đơn hàng)]
-        Q1[(D3 Hàng đợi thông báo)]
+    subgraph APP[Trust boundary: enterprise application zone]
+        P1([P1 Authenticate User])
+        P2([P2 Receive Order])
+        P3([P3 Create Payment Request])
+        P4([P4 Process Payment Result])
+        P5([P5 Store Order])
+        P6([P6 Send Notification])
+        D1[(D1 User Profiles)]
+        D2[(D2 Order Database)]
+        Q1[(D3 Notification Queue)]
     end
 
-    C -->|Thông tin đăng nhập| P1
-    P1 -->|Thông tin xác thực đã kiểm tra| D1
-    D1 -->|Thông tin xác minh| P1
-    P1 -->|Phiên hoặc kết quả xác thực| C
-    C -->|Yêu cầu và chi tiết đơn| P2
-    P2 -->|Order ID, tổng tiền, tham chiếu| P3
-    P3 -->|Yêu cầu thanh toán, token| PAY
-    PAY -->|Webhook và trạng thái| P4
-    P4 -->|Kết quả đã xác minh| P5
-    P2 -->|Chi tiết đơn đã kiểm tra| P5
-    P5 -->|Đơn hàng và trạng thái| D2
-    P5 -->|Sự kiện đơn hàng| Q1
-    Q1 -->|Thông tin thông báo tối thiểu| P6
-    P6 -->|Người nhận và nội dung email| MAIL
+    C -->|Login credentials| P1
+    P1 -->|Checked credentials| D1
+    D1 -->|Verification details| P1
+    P1 -->|Session or auth result| C
+    C -->|Order request and details| P2
+    P2 -->|Order ID, total amount, reference| P3
+    P3 -->|Payment request, token| PAY
+    PAY -->|Webhook and status| P4
+    P4 -->|Verified result| P5
+    P2 -->|Validated order details| P5
+    P5 -->|Order and status| D2
+    P5 -->|Order event| Q1
+    Q1 -->|Minimal notification info| P6
+    P6 -->|Recipient and email body| MAIL
 ```
 
-Sơ đồ trên là mô hình logic minh họa. Trong triển khai thực tế, cần xác định rõ thành phần nào chạy ở public subnet, private subnet, cluster, dịch vụ managed hoặc tài khoản cloud khác. Cũng cần bổ sung luồng trả kết quả tới khách hàng, luồng tra cứu hỗ trợ, audit log, secret manager và các luồng lỗi nếu chúng thuộc phạm vi đánh giá.
+The diagram above is an illustrative logical model. In real deployments, clearly specify which components run in public subnets, private subnets, clusters, managed services, or separate cloud accounts. Also add response flows to customers, support lookup flows, audit logs, secret managers, and error flows if within the assessment scope.
 
-## 8. Phân rã luồng thanh toán ở mức 2
+## 8. Level 2 Decomposition of the Payment Flow
 
-Thanh toán là luồng nhạy cảm vì có tiền, trạng thái giao dịch, token và callback từ bên ngoài. DFD mức 2 có thể tập trung vào các bước sau:
+Payments are sensitive due to money, transaction states, tokens, and external callbacks. A Level 2 DFD can focus on the following steps:
 
 ```mermaid
 flowchart LR
-    ORDER([P2 Đơn hàng đã kiểm tra])
-    PROVIDER[Nhà cung cấp thanh toán]
-    P31([P3.1 Kiểm tra số tiền và đơn hàng])
-    P32([P3.2 Tạo payment request])
-    P33([P3.3 Xác minh callback])
-    P34([P3.4 Chống xử lý trùng])
-    P35([P3.5 Cập nhật trạng thái])
-    D2[(D2 Đơn hàng)]
-    D4[(D4 Bản ghi giao dịch và idempotency key)]
+    ORDER([P2 Validated Order])
+    PROVIDER[Payment Provider]
+    P31([P3.1 Validate Amount and Order])
+    P32([P3.2 Create Payment Request])
+    P33([P3.3 Verify Callback])
+    P34([P3.4 Deduplicate Processing])
+    P35([P3.5 Update Status])
+    D2[(D2 Orders)]
+    D4[(D4 Transaction Records and Idempotency Keys)]
 
-    ORDER -->|Order ID, tổng tiền, tiền tệ| P31
-    D2 -->|Số tiền và trạng thái hiện tại| P31
-    P31 -->|Dữ liệu thanh toán hợp lệ| P32
-    P32 -->|Payment token, số tiền, reference| PROVIDER
-    PROVIDER -->|Callback, trạng thái, chữ ký| P33
-    P33 -->|Sự kiện callback hợp lệ| P34
-    P34 -->|Tra cứu khóa và giao dịch| D4
-    D4 -->|Trạng thái xử lý trước đó| P34
-    P34 -->|Sự kiện mới được chấp nhận| P35
-    P35 -->|Trạng thái đơn hàng| D2
-    P35 -->|Payment ID, kết quả xử lý| D4
+    ORDER -->|Order ID, total amount, currency| P31
+    D2 -->|Current amount and status| P31
+    P31 -->|Valid payment data| P32
+    P32 -->|Payment token, amount, reference| PROVIDER
+    PROVIDER -->|Callback, status, signature| P33
+    P33 -->|Valid callback event| P34
+    P34 -->|Key and transaction lookup| D4
+    D4 -->|Prior processing state| P34
+    P34 -->|Accepted new event| P35
+    P35 -->|Order status| D2
+    P35 -->|Payment ID, processing result| D4
 ```
 
-Khi review luồng này, đặt câu hỏi:
+When reviewing this flow, ask:
 
-- Số tiền được lấy từ dữ liệu đơn hàng phía server hay client có thể tự gửi giá trị?
-- Payment token có bị ghi vào log, analytics hoặc queue không?
-- Callback được xác minh bằng chữ ký, secret hoặc cơ chế xác thực nào?
-- Hệ thống kiểm tra timestamp, nonce hoặc idempotency key để chống phát lại và xử lý trùng ra sao?
-- Có kiểm tra Payment ID thuộc đúng Order ID và đúng tài khoản merchant không?
-- Trạng thái đơn hàng có thể bị chuyển ngược hoặc cập nhật bởi callback cũ không?
-- Khi timeout hoặc retry, hệ thống có tạo giao dịch trùng hoặc đánh dấu đã thanh toán sai không?
-- Quy trình đối soát phát hiện giao dịch thành công nhưng callback thất lạc như thế nào?
+- Is the amount sourced from server-side order data, or can the client supply its own value?
+- Are payment tokens written to logs, analytics, or queues?
+- By what signature, secret, or auth mechanism is the callback verified?
+- How does the system validate timestamps, nonces, or idempotency keys against replay and duplicate processing?
+- Does it verify the Payment ID belongs to the right Order ID and merchant account?
+- Can order status be rolled back or overwritten by stale callbacks?
+- On timeout or retry, could the system create duplicate transactions or falsely mark orders paid?
+- How does reconciliation detect transactions that succeeded when callbacks were lost?
 
-## 9. Dùng DFD để tìm rủi ro và đường tấn công
+## 9. Using DFDs to Identify Risks and Attack Paths
 
-Sau khi có sơ đồ, rà soát từng tiến trình, kho dữ liệu và luồng. Có thể dùng STRIDE làm khung gợi ý, kết hợp với phân loại dữ liệu và quyền thực tế.
+Once the diagram is complete, review every process, data store, and flow. STRIDE can serve as a guiding framework alongside data classification and actual permissions.
 
-| Nhóm rủi ro | Câu hỏi dựa trên DFD | Ví dụ kiểm soát |
+| Risk Category | DFD-Based Questions | Example Controls |
 |---|---|---|
-| Spoofing — giả mạo | Ai có thể giả làm khách hàng, dịch vụ hoặc nhà cung cấp? Danh tính được xác minh ở đâu? | MFA, service identity, chữ ký webhook, xác thực lẫn nhau khi phù hợp |
-| Tampering — sửa đổi | Dữ liệu có thể bị sửa trên đường truyền, tại queue hoặc trước khi ghi DB không? | TLS, kiểm tra chữ ký/MAC, validation phía server, quyền ghi tối thiểu |
-| Repudiation — chối bỏ | Có bằng chứng ai thực hiện hành động và tiến trình nào đã xử lý không? | Audit log, correlation ID, đồng bộ thời gian, bảo vệ tính toàn vẹn log |
-| Information Disclosure — lộ thông tin | Dữ liệu nhạy cảm đi qua log, cache, email, nhà cung cấp hoặc kho nào? | Data minimization, mã hóa, masking, phân quyền, retention |
-| Denial of Service — từ chối dịch vụ | Luồng nào có thể bị gửi quá nhiều, payload lớn hoặc tạo chi phí lớn? | Rate limit, quota, timeout, queue limit, circuit breaker |
-| Elevation of Privilege — nâng quyền | Tiến trình nào có quyền rộng hơn nhu cầu? Ranh giới nào cho phép truy cập dữ liệu khác tenant? | Least privilege, authorization theo đối tượng/tenant, tách workload và secret |
+| Spoofing | Who can impersonate customers, services, or vendors? Where is identity verified? | MFA, service identity, webhook signatures, mutual auth where appropriate |
+| Tampering | Can data be altered in transit, in queues, or before DB writes? | TLS, signature/MAC checks, server-side validation, minimal write privileges |
+| Repudiation | Is there proof of who performed an action and which process handled it? | Audit logs, correlation IDs, time synchronization, log integrity protection |
+| Information Disclosure | Which logs, caches, emails, vendors, or stores handle sensitive data? | Data minimization, encryption, masking, authorization, retention |
+| Denial of Service | Which flows can receive excessive traffic, huge payloads, or costly requests? | Rate limits, quotas, timeouts, queue limits, circuit breakers |
+| Elevation of Privilege | Which processes hold broader permissions than needed? Which boundaries allow cross-tenant data access? | Least privilege, object/tenant authorization, workload and secret isolation |
 
-DFD cũng giúp tìm các vấn đề không chỉ nằm trong STRIDE:
+DFDs also uncover issues beyond STRIDE:
 
-- Luồng thu thập quá nhiều dữ liệu so với mục đích.
-- Dữ liệu được sao chép sang kho hoặc nhà cung cấp không có owner.
-- API nội bộ tin cậy dữ liệu do client kiểm soát.
-- Webhook hoặc queue không xác minh nguồn gửi.
-- Cache không phân tách tenant hoặc không phân biệt trạng thái xác thực.
-- Luồng export, backup, support và analytics bị bỏ khỏi sơ đồ.
-- Dịch vụ trung gian có thể trở thành confused deputy khi dùng quyền của chính nó cho yêu cầu từ người dùng.
+- Flows collecting excessive data relative to purpose.
+- Data copied to unowned stores or vendors.
+- Internal APIs trusting client-controlled data.
+- Webhooks or queues failing to verify senders.
+- Caches failing to isolate tenants or authentication states.
+- Export, backup, support, and analytics flows missing from the diagram.
+- Intermediary services acting as confused deputies when exercising their own privileges on user requests.
 
-## 10. Bài tập xác minh DFD
+## 10. DFD Verification Exercise
 
-Với sơ đồ thương mại điện tử, thực hiện các bước sau trong môi trường hoặc tài liệu được phép:
+Using the e-commerce diagram, execute the following steps in an authorized environment or documentation:
 
-1. Chọn một yêu cầu đặt hàng và truy vết từ điểm vào tới tiến trình, kho dữ liệu và hệ thống bên ngoài.
-2. Đối chiếu API gateway hoặc ingress để xác định điểm kết thúc TLS, xác thực và giới hạn tốc độ.
-3. Đối chiếu mã nguồn/API contract để xác nhận dữ liệu request, response và các trường được chuyển tiếp.
-4. Kiểm tra cấu hình IAM/service account để xác định danh tính mà tiến trình sử dụng khi đọc hoặc ghi dữ liệu.
-5. Đối chiếu schema DB, queue và object storage để tìm kho dữ liệu chưa có trên sơ đồ.
-6. Kiểm tra log đã được làm sạch để xác định luồng thực tế, correlation ID và hệ thống nhận dữ liệu.
-7. Xác minh callback thanh toán có xác thực nguồn, chống replay và liên kết đúng đơn hàng.
-8. Phỏng vấn owner để xác nhận luồng lỗi, retry, batch job, hỗ trợ khách hàng và xử lý dữ liệu theo yêu cầu xóa.
-9. Ghi chênh lệch giữa DFD và thực tế thành finding hoặc change request có owner và thời hạn.
-10. Cập nhật sơ đồ, đánh dấu bằng chứng và yêu cầu người vận hành review.
+1. Select an order request and trace it from entry point through processes, data stores, and external systems.
+2. Check the API gateway or ingress to verify TLS termination, authentication, and rate limiting.
+3. Inspect source code/API contracts to confirm request, response, and forwarded fields.
+4. Check IAM/service account configs to determine identities used by processes to read or write data.
+5. Inspect DB schemas, queues, and object storage to uncover data stores missing from the diagram.
+6. Review sanitized logs to confirm actual flows, correlation IDs, and downstream recipients.
+7. Verify payment callbacks authenticate sources, prevent replay, and bind correctly to orders.
+8. Interview owners to confirm error flows, retries, batch jobs, customer support, and data deletion workflows.
+9. Record discrepancies between the DFD and reality as findings or change requests with owners and deadlines.
+10. Update the diagram, attach evidence, and request operations review.
 
-Không gửi request giả mạo hoặc thay đổi trạng thái thanh toán trên production khi chưa có phê duyệt kiểm thử rõ ràng. Với kiểm thử động, dùng tài khoản, giao dịch và dữ liệu thử nghiệm được cấp phép.
+Do not send forged requests or alter payment states in production without explicit testing authorization. For dynamic testing, use issued test accounts, transactions, and synthetic data.
 
-## 11. Mẫu mô tả luồng dữ liệu
+## 11. Data Flow Description Template
 
-Có thể dùng mẫu sau cho từng luồng trong DFD:
+Use the following template for each flow in a DFD:
 
-| Trường | Nội dung cần điền |
+| Field | Content to Fill |
 |---|---|
-| Flow ID / tên | Mã ổn định và tên dữ liệu |
-| Nguồn / đích | Thực thể, tiến trình hoặc kho dữ liệu ở hai đầu |
-| Mục đích nghiệp vụ | Vì sao dữ liệu được gửi |
-| Trường dữ liệu | Danh sách trường hoặc loại dữ liệu, tránh ghi giá trị thật |
-| Phân loại | Công khai, nội bộ, bí mật, cá nhân, tài chính hoặc taxonomy nội bộ |
-| Kênh / giao thức | HTTPS, gRPC, message queue, file transfer hoặc kênh khác |
-| Xác thực / phân quyền | Cơ chế danh tính và quyền ở phía gửi/nhận |
-| Bảo vệ dữ liệu | Mã hóa, chữ ký, validation, masking, retention |
-| Ranh giới đi qua | Các trust boundary và kiểm soát tại từng ranh giới |
-| Bằng chứng | API contract, cấu hình, code path, log hoặc xác nhận owner |
-| Chủ sở hữu | Người chịu trách nhiệm cho nguồn, đích và luồng |
-| Trạng thái | Đã xác minh, cần xác minh, thay đổi hoặc đã ngừng |
+| Flow ID / Name | Stable ID and data name |
+| Source / Destination | Entities, processes, or data stores at both ends |
+| Business Purpose | Why the data is transmitted |
+| Data Fields | List of fields or data types; avoid real values |
+| Classification | Public, internal, confidential, personal, financial, or internal taxonomy |
+| Channel / Protocol | HTTPS, gRPC, message queue, file transfer, or other channel |
+| Authentication / Authorization | Identity and permission mechanisms on sender/receiver sides |
+| Data Protection | Encryption, signatures, validation, masking, retention |
+| Boundaries Crossed | Trust boundaries and controls at each crossing |
+| Evidence | API contract, config, code path, log, or owner confirmation |
+| Owner | Parties responsible for source, destination, and flow |
+| Status | Verified, needs verification, changed, or retired |
 
-Ví dụ một bản ghi rút gọn:
+Abbreviated record example:
 
 | Flow ID | F6 — Payment callback |
 |---|---|
-| Nguồn / đích | Nhà cung cấp thanh toán → P4 Xử lý kết quả thanh toán |
-| Mục đích | Cập nhật kết quả giao dịch cho đơn hàng |
-| Dữ liệu | Payment ID, Order reference, trạng thái, timestamp, chữ ký |
-| Phân loại | Nội bộ / tài chính |
-| Kênh | HTTPS webhook |
-| Xác thực | Xác minh chữ ký theo tài liệu nhà cung cấp; kiểm tra merchant/account |
-| Bảo vệ | Chống replay, idempotency, kiểm tra liên kết đơn hàng, log đã che dữ liệu |
-| Ranh giới | Nhà cung cấp bên ngoài → vùng ứng dụng doanh nghiệp |
-| Bằng chứng | Webhook configuration, code xác minh chữ ký, log thử nghiệm |
-| Chủ sở hữu | Nhóm thanh toán và nhóm nền tảng |
-| Trạng thái | Cần xác minh trong môi trường thử nghiệm |
+| Source / Destination | Payment Provider → P4 Process Payment Result |
+| Purpose | Update transaction outcome for an order |
+| Data | Payment ID, Order reference, status, timestamp, signature |
+| Classification | Internal / financial |
+| Channel | HTTPS webhook |
+| Authentication | Signature verification per vendor docs; merchant/account check |
+| Protection | Replay protection, idempotency, order binding check, redacted logs |
+| Boundary | External provider → enterprise application zone |
+| Evidence | Webhook configuration, signature verification code, test logs |
+| Owner | Payments team and platform team |
+| Status | Needs verification in test environment |
 
-## 12. Tiêu chí chất lượng DFD
+## 12. DFD Quality Criteria
 
-Một DFD có thể dùng cho review bảo mật khi đáp ứng các tiêu chí:
+A DFD is suitable for security review when it meets these criteria:
 
-- Phạm vi, giả định, hệ thống ngoài phạm vi và môi trường được ghi rõ.
-- Có đủ thực thể bên ngoài, tiến trình chính, kho dữ liệu và luồng vào/ra.
-- Mỗi luồng có hướng, tên dữ liệu và mục đích rõ ràng.
-- Các ranh giới tin cậy được đánh dấu và có kiểm soát tương ứng.
-- Dữ liệu nhạy cảm, danh tính, secret, log, backup và tích hợp bên thứ ba được xem xét.
-- Sơ đồ cấp con cân bằng với luồng vào/ra của sơ đồ cấp cha.
-- Không có tiến trình hoặc kho dữ liệu không rõ owner.
-- Các luồng quan trọng có bằng chứng và ngày xác minh.
-- Sơ đồ được review bởi owner kỹ thuật và owner dữ liệu/nghiệp vụ liên quan.
-- Có phiên bản, ngày cập nhật và sự kiện yêu cầu rà soát lại.
+- Scope, assumptions, out-of-scope systems, and environment are clearly documented.
+- All key external entities, primary processes, data stores, and inbound/outbound flows are present.
+- Every flow has a clear direction, data label, and purpose.
+- Trust boundaries are marked alongside corresponding controls.
+- Sensitive data, identities, secrets, logs, backups, and third-party integrations are accounted for.
+- Child-level diagrams balance with parent-level inputs and outputs.
+- No process or data store lacks an owner.
+- Critical flows carry evidence and verification dates.
+- The diagram is reviewed by relevant technical and data/business owners.
+- Versioning, update dates, and re-review triggers are documented.
 
-## 13. Những lỗi thường gặp
+## 13. Common Mistakes
 
-**Vẽ sơ đồ thành danh sách máy chủ.** DFD cần cho thấy dữ liệu đi qua tiến trình nào và được lưu ở đâu. Địa chỉ IP hoặc tên máy chủ chỉ là thuộc tính bổ sung.
+**Drawing the diagram as a server list.** A DFD must show which processes data traverses and where it is stored. IP addresses or hostnames are merely supplementary attributes.
 
-**Gộp mọi thứ vào một hộp “backend”.** Cách này che mất khác biệt về quyền, dữ liệu và trust boundary. Hãy phân rã những tiến trình có trách nhiệm hoặc mức tin cậy khác nhau.
+**Lumping everything into one "backend" box.** This hides differences in privileges, data, and trust boundaries. Decompose processes with distinct responsibilities or trust levels.
 
-**Ghi mũi tên “API” mà không ghi dữ liệu.** Người review không thể biết thông tin xác thực, dữ liệu cá nhân hay trạng thái nghiệp vụ có được truyền. Hãy đặt tên luồng theo dữ liệu.
+**Labeling arrows "API" without specifying data.** Reviewers cannot tell whether credentials, personal data, or business states are transmitted. Name flows after the data.
 
-**Bỏ qua luồng response, callback và lỗi.** Hệ thống bên ngoài có thể gửi webhook; queue có retry; dịch vụ có dead-letter queue; các luồng này cũng có thể bị giả mạo hoặc lạm dụng.
+**Omitting response, callback, and error flows.** External systems send webhooks; queues retry; services have dead-letter queues; these flows can also be spoofed or abused.
 
-**Đánh dấu trust boundary nhưng không ghi kiểm soát.** Đường bao chỉ có ý nghĩa khi xác định ai xác thực, dữ liệu được bảo vệ ra sao và quyền nào được kiểm tra.
+**Marking trust boundaries without documenting controls.** Borders are only meaningful when defining who authenticates, how data is protected, and which permissions are checked.
 
-**Đưa giá trị thật vào sơ đồ.** Sơ đồ có thể được chia sẻ rộng. Chỉ ghi loại dữ liệu, không ghi mật khẩu, token, khóa, số thẻ hoặc dữ liệu cá nhân thật.
+**Putting real values into diagrams.** Diagrams may be shared broadly. Record data types only—never real passwords, tokens, keys, card numbers, or personal data.
 
-**Coi DFD là tài liệu làm một lần.** Khi API, nhà cung cấp, schema, quyền hoặc kho dữ liệu thay đổi, DFD cũ có thể dẫn tới quyết định sai. Cần gắn việc cập nhật với quy trình change management.
+**Treating DFDs as one-off artifacts.** When APIs, vendors, schemas, privileges, or data stores change, stale DFDs cause flawed decisions. Tie updates to change management.
 
-## 14. Checklist hoàn thành bài thực hành
+## 14. Practice Completion Checklist
 
-- [ ] Ghi mục đích, phạm vi, môi trường và các giả định.
-- [ ] Liệt kê thực thể bên ngoài và chủ sở hữu.
-- [ ] Xác định tiến trình xử lý bằng tên hành động rõ ràng.
-- [ ] Liệt kê kho dữ liệu, loại dữ liệu và quyền truy cập.
-- [ ] Vẽ luồng vào, luồng ra, request, response, callback và luồng lỗi quan trọng.
-- [ ] Ghi loại dữ liệu, mục đích, giao thức, xác thực và phân loại cho từng luồng.
-- [ ] Đánh dấu ranh giới tin cậy và kiểm soát tại từng ranh giới.
-- [ ] Phân rã tiến trình rủi ro cao và cân bằng luồng giữa các mức.
-- [ ] Dùng STRIDE và câu hỏi dữ liệu/quyền để xác định rủi ro.
-- [ ] Đối chiếu sơ đồ với code, API contract, cấu hình, log và owner.
-- [ ] Ghi khoảng trống, giả định, owner, bằng chứng và thời hạn.
-- [ ] Review, version hóa và đặt sự kiện cập nhật tiếp theo.
+- [ ] Document purpose, scope, environment, and assumptions.
+- [ ] List external entities and owners.
+- [ ] Define processes using clear action-oriented names.
+- [ ] List data stores, data types, and access permissions.
+- [ ] Draw inbound, outbound, request, response, callback, and critical error flows.
+- [ ] Record data type, purpose, protocol, authentication, and classification per flow.
+- [ ] Mark trust boundaries and controls at each boundary.
+- [ ] Decompose high-risk processes and balance flows across levels.
+- [ ] Apply STRIDE and data/privilege questions to identify risks.
+- [ ] Reconcile diagram against code, API contracts, configs, logs, and owners.
+- [ ] Document gaps, assumptions, owners, evidence, and deadlines.
+- [ ] Review, version, and set next update triggers.
 
-## 15. Tự kiểm tra
+## 15. Self-Check
 
-1. Bốn thành phần cơ bản của DFD là gì? Mỗi thành phần trả lời câu hỏi nào?
-2. Vì sao request và response thường cần được biểu diễn thành hai luồng riêng?
-3. Khi nào nên tạo DFD mức 2 thay vì thêm mọi chi tiết vào sơ đồ mức 1?
-4. Một luồng HTTPS vượt qua ranh giới tin cậy vẫn cần những kiểm soát nào ngoài mã hóa?
-5. Làm thế nào để xác minh một DFD phản ánh đúng hệ thống đang chạy?
-6. Vì sao cần thể hiện callback, retry, queue và luồng lỗi trong mô hình thanh toán?
+1. What are the four basic elements of a DFD? What question does each element answer?
+2. Why should requests and responses usually be modeled as two separate flows?
+3. When should a Level 2 DFD be created instead of adding every detail to Level 1?
+4. What controls does an HTTPS flow crossing a trust boundary still require beyond encryption?
+5. How do you verify that a DFD accurately reflects the running system?
+6. Why must callbacks, retries, queues, and error flows be modeled in a payment flow?
 
-## Kết luận
+## Conclusion
 
-DFD giúp biến kiến trúc dữ liệu thành một mô hình có thể review: dữ liệu đến từ đâu, được xử lý bởi ai, lưu ở đâu và đi qua những ranh giới nào. Một sơ đồ hữu ích cần phạm vi rõ, thành phần có owner, luồng có nhãn dữ liệu, ranh giới có kiểm soát và bằng chứng xác minh. Khi được cập nhật cùng thay đổi hệ thống, DFD trở thành nền tảng để tìm đường tấn công, ưu tiên kiểm thử và giảm bề mặt tấn công.
+DFDs turn data architecture into a reviewable model: where data originates, who processes it, where it is stored, and which boundaries it crosses. An effective diagram requires clear scope, owned components, data-labeled flows, controlled boundaries, and verification evidence. Kept current alongside system changes, DFDs become the foundation for identifying attack paths, prioritizing testing, and reducing the attack surface.

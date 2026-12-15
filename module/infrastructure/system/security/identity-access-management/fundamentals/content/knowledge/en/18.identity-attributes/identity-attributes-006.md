@@ -1,59 +1,59 @@
 # Tenant attribute
 
-## 1. Tenant attribute là gì?
+## 1. What is a tenant attribute?
 
-**Tenant attribute** là thuộc tính dùng để biểu diễn phạm vi tổ chức hoặc không gian khách hàng mà một danh tính, quan hệ thành viên, tài nguyên hay yêu cầu đang gắn với. Trong một ứng dụng SaaS, tenant có thể là một công ty khách hàng, một workspace hoặc một đơn vị sử dụng được quản trị độc lập theo thiết kế của ứng dụng.
+A **tenant attribute** is an attribute used to represent the organizational scope or customer space that an identity, membership relationship, resource, or request is bound to. In a SaaS application, a tenant can be a customer company, a workspace, or an independently administered usage unit according to the application's design.
 
-Ví dụ, một nền tảng quản lý hóa đơn phục vụ hai khách hàng:
+For example, an invoicing platform serves two customers:
 
 ~~~text
-Tenant T-A: Công ty An Phú
-Tenant T-B: Công ty Bình Minh
+Tenant T-A: An Phu Company
+Tenant T-B: Binh Minh Company
 ~~~
 
-Alice có thể được mời tham gia cả hai tenant. Khi Alice yêu cầu đọc hóa đơn, hệ thống cần biết không chỉ “đây có phải Alice không?” mà còn:
+Alice may be invited to join both tenants. When Alice requests to read an invoice, the system needs to know not only "is this Alice?" but also:
 
-- Alice đang thao tác trong tenant nào?
-- Alice có quan hệ thành viên còn hiệu lực ở tenant đó không?
-- Quyền đang xét được cấp trong tenant nào?
-- Hóa đơn đích có thuộc đúng phạm vi đó không?
+- Which tenant is Alice operating in?
+- Does Alice have an active membership in that tenant?
+- In which tenant were the permissions under evaluation granted?
+- Does the target invoice belong to that exact scope?
 
-Một trường `tenantId` chỉ có giá trị bảo mật khi hệ thống định nghĩa rõ ý nghĩa, nguồn cấp, cách xác minh và cách thực thi nó.
+A `tenantId` field has security value only when the system clearly defines its meaning, issuing source, verification method, and enforcement mechanism.
 
-Trong IAM, tenant attribute kết nối danh tính với quản trị tài khoản, RBAC/ABAC, SSO, cấp phát thành viên, workload identity và kiểm toán. Nó hỗ trợ xác định ranh giới quyền; không tự thay thế toàn bộ chính sách phân quyền.
+In IAM, the tenant attribute connects identity with account management, RBAC/ABAC, SSO, membership provisioning, workload identity, and auditing. It helps establish permission boundaries; it does not replace the entire authorization policy by itself.
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt tenant của nhà cung cấp danh tính với tenant nghiệp vụ của ứng dụng.
-2. Mô hình hóa người dùng tham gia nhiều tenant mà không làm lẫn quyền.
-3. Phân biệt tenant do client lựa chọn với tenant context đã được server xác minh.
-4. Truyền và thực thi tenant context trong API, dữ liệu và tác vụ nền.
-5. Kiểm thử truy cập chéo tenant, thay đổi membership và rò rỉ ngữ cảnh.
+1. Distinguish an identity provider's tenant from an application's business tenant.
+2. Model users participating in multiple tenants without mixing permissions.
+3. Distinguish client-selected tenant from server-verified tenant context.
+4. Propagate and enforce tenant context across APIs, data stores, and background jobs.
+5. Test cross-tenant access, membership changes, and context leakage.
 
-## 2. “Tenant” không luôn chỉ cùng một loại ranh giới
+## 2. "Tenant" does not always refer to the same kind of boundary
 
-### 2.1. Các nghĩa thường gặp
+### 2.1. Common meanings
 
-| Khái niệm | Ý nghĩa trong một thiết kế có thể có | Ví dụ |
+| Concept | Possible meaning in a design | Example |
 | --- | --- | --- |
-| Identity provider tenant | Phạm vi thư mục hoặc quản trị tại nhà cung cấp danh tính | Một Microsoft Entra tenant |
-| Application tenant | Phạm vi khách hàng/workspace do ứng dụng quản lý | `T-A` trong nền tảng hóa đơn |
-| Resource tenant | Tenant sở hữu một tài nguyên nghiệp vụ | Hóa đơn `INV-7` thuộc `T-A` |
-| Active tenant | Tenant được chọn và xác minh cho thao tác hiện tại | Alice đang làm việc trong `T-B` |
-| Home organization | Tổ chức gốc của một tài khoản theo mô hình liên kết danh tính | Công ty tuyển dụng Alice |
-| Infrastructure partition | Đơn vị triển khai hoặc lưu trữ | Một database, schema hoặc cluster |
+| Identity provider tenant | Directory or management scope at an identity provider | A Microsoft Entra tenant |
+| Application tenant | Customer/workspace scope managed by the application | `T-A` in the invoicing platform |
+| Resource tenant | Tenant owning a business resource | Invoice `INV-7` belongs to `T-A` |
+| Active tenant | Tenant selected and verified for the current operation | Alice is working in `T-B` |
+| Home organization | Origin organization of an account in a federated identity model | The company employing Alice |
+| Infrastructure partition | Deployment or storage unit | A database, schema, or cluster |
 
-Các khái niệm này có thể ánh xạ một-một, nhưng không có lý do để mặc định chúng luôn trùng nhau.
+These concepts can map one-to-one, but there is no reason to assume they always coincide.
 
-Một application tenant có thể cho phép người dùng từ nhiều identity provider. Ngược lại, nhiều application tenant có thể dùng chung một nhà cung cấp đăng nhập. Một cụm cơ sở dữ liệu cũng có thể lưu nhiều tenant.
+One application tenant may allow users from multiple identity providers. Conversely, multiple application tenants may share one login provider. One database cluster may also store multiple tenants.
 
-Do đó, trước khi dùng thuộc tính tên `tenant`, phải trả lời: “Tenant của hệ thống nào và của đối tượng nào?”.
+Therefore, before using an attribute named `tenant`, ask: "Whose system's tenant and which object's tenant is this?"
 
-### 2.2. Tenant không nhất thiết là pháp nhân hoặc đơn vị thanh toán
+### 2.2. A tenant is not necessarily a legal entity or billing unit
 
-Một doanh nghiệp có thể có nhiều workspace độc lập. Một tenant có thể bao gồm cộng tác viên ngoài doanh nghiệp. Gói thuê bao, vùng lưu trữ và phòng ban cũng không nhất thiết là tenant.
+One enterprise may have multiple independent workspaces. One tenant may include external collaborators outside the enterprise. Subscription plans, storage regions, and departments are not necessarily tenants either.
 
-Không nên dùng trực tiếp:
+Do not directly use:
 
 ~~~text
 tenantId = emailDomain
@@ -61,15 +61,15 @@ tenantId = department
 tenantId = billingAccountName
 ~~~
 
-trừ khi mô hình nghiệp vụ thực sự định nghĩa và kiểm soát quan hệ tương ứng.
+unless the business model genuinely defines and enforces the corresponding relationship.
 
-Ngay cả khi ứng dụng dùng tên miền để hỗ trợ khám phá tổ chức lúc đăng nhập, tên miền đó vẫn chỉ là một đầu mối định tuyến. Việc xác định danh tính, membership và quyền phải tuân theo hợp đồng tin cậy của hệ thống.
+Even when an application uses domain names for organization discovery at login, that domain remains only a routing hint. Determining identity, membership, and permissions must follow the system's trust contract.
 
-## 3. Một người dùng có thể thuộc nhiều tenant
+## 3. A user can belong to multiple tenants
 
-### 3.1. Tránh mô hình “một user chỉ có một tenant” khi nghiệp vụ không như vậy
+### 3.1. Avoid a "one user has one tenant" model when business needs differ
 
-Giả sử:
+Suppose:
 
 ~~~text
 Alice:
@@ -80,16 +80,16 @@ Bob:
     T-A -> VIEWER
 ~~~
 
-Nếu lưu duy nhất:
+If you store only:
 
 ~~~text
 user.role = ADMIN
 user.tenantId = T-A
 ~~~
 
-rồi đổi `user.tenantId` thành `T-B` khi chuyển workspace, ứng dụng có thể giữ nguyên vai trò `ADMIN` và vô tình trao quyền quản trị trong `T-B`.
+and then change `user.tenantId` to `T-B` on workspace switch, the application may keep the `ADMIN` role and accidentally grant admin rights in `T-B`.
 
-Một mô hình phù hợp hơn cho ví dụ là:
+A more suitable model for the example is:
 
 ~~~text
 Subject
@@ -107,42 +107,42 @@ RoleBinding
     roleId
 ~~~
 
-Vai trò của Alice được giải quyết từ membership và role binding **trong tenant đang xét**, không lấy từ một cờ quản trị toàn cục trên hồ sơ người dùng.
+Alice's roles are resolved from membership and role bindings **within the evaluated tenant**, rather than from a global admin flag on the user profile.
 
-### 3.2. Tách tenant được phép tham gia khỏi tenant đang hoạt động
+### 3.2. Separate joinable tenants from the active tenant
 
-Tập membership và active tenant có nhiệm vụ khác nhau:
+Membership set and active tenant have different duties:
 
 ~~~text
-Alice có membership trong: {T-A, T-B}
-Yêu cầu hiện tại hoạt động trong: T-B
-Quyền hiện tại được lấy từ: membership(Alice, T-B)
+Alice holds memberships in: {T-A, T-B}
+Current request operates in: T-B
+Current permissions come from: membership(Alice, T-B)
 ~~~
 
-Một danh sách `tenantIds` không nên tự được hiểu thành quyền gộp trên tất cả tenant trong mọi request.
+A `tenantIds` list should not automatically be interpreted as combined permissions across all tenants on every request.
 
-Với API đọc dữ liệu theo một tenant, một ngữ cảnh rõ ràng giúp tránh truy vấn nhầm phạm vi. Nếu nghiệp vụ có báo cáo nhiều tenant, đó phải là một use case có chính sách riêng, xác định tập tenant được phép và cách bảo vệ kết quả tổng hợp.
+For APIs reading data within one tenant, an explicit context helps avoid querying the wrong scope. If the business includes cross-tenant reporting, that must be a dedicated use case with its own policy, defining the permitted tenant set and how aggregated results are protected.
 
-### 3.3. Danh tính bên ngoài cần được ánh xạ có chủ đích
+### 3.3. External identities must be mapped intentionally
 
-Trong OpenID Connect, cặp `iss` và `sub` là cơ sở định danh ổn định cho người dùng trong phạm vi issuer; không nên dùng email thay cho khóa danh tính. Email có thể thay đổi hoặc được tái sử dụng. [Nguồn: OpenID Connect Core, mục 5.7](https://openid.net/specs/openid-connect-core-1_0.html#ClaimStability).
+In OpenID Connect, the `iss` and `sub` pair is the stable basis for identifying a user within an issuer's scope; email should not be used in place of an identity key. Emails can change or be reused. [Source: OpenID Connect Core, Section 5.7](https://openid.net/specs/openid-connect-core-1_0.html#ClaimStability).
 
-Ứng dụng có thể ánh xạ:
+The application can map:
 
 ~~~text
 (externalIssuer, externalSubject)
     -> internalSubjectId
 ~~~
 
-rồi quản lý membership bằng `internalSubjectId`.
+and then manage memberships via `internalSubjectId`.
 
-Nếu cùng một con người xuất hiện với nhiều danh tính liên kết, việc gộp tài khoản phải có quy trình xác minh riêng. Không tự gộp chỉ vì hai tài khoản có cùng email và từ đó kế thừa membership của nhau.
+If the same person appears with multiple federated identities, merging accounts must go through a separate verification workflow. Do not auto-merge merely because two accounts share an email and thereby inherit each other's memberships.
 
-## 4. Hợp đồng dữ liệu của thuộc tính tenant
+## 4. Data contract for the tenant attribute
 
-### 4.1. Đặt tên theo ý nghĩa
+### 4.1. Name by meaning
 
-Những tên sau rõ nghĩa hơn việc dùng một trường `tenant` ở mọi nơi:
+The following names are clearer than using a single `tenant` field everywhere:
 
 ~~~text
 idpTenantId
@@ -152,141 +152,141 @@ requestedTenantId
 resolvedTenantId
 ~~~
 
-Không phải hệ thống nào cũng cần tất cả các trường này. Mục tiêu là tránh nhầm một giá trị dùng để tìm cấu hình đăng nhập với một giá trị đã đủ tin cậy để giới hạn dữ liệu.
+Not every system needs all these fields. The goal is avoiding confusion between a value used to look up login configuration and a value trusted enough to scope data.
 
-### 4.2. Ví dụ về hợp đồng cho application tenant
+### 4.2. Example contract for application tenant
 
-Trong nền tảng hóa đơn giả định của bài, có thể chọn hợp đồng:
+In the lesson's hypothetical invoicing platform, one can choose the contract:
 
-| Thuộc tính hợp đồng | Quyết định của ví dụ |
+| Contract attribute | Example decision |
 | --- | --- |
-| Định danh | `applicationTenantId` bất biến, không tái cấp cho một tenant khác |
-| Kiểu dữ liệu | UUID nội bộ; `T-A` và `T-B` chỉ là ký hiệu dễ đọc trong diễn giải |
-| Nhãn hiển thị | Tên tenant và slug có thể thay đổi, không làm khóa quyền |
-| Nguồn quản lý | Dịch vụ quản trị tenant của ứng dụng |
-| Trạng thái | `ACTIVE`, `SUSPENDED` hoặc `CLOSED` |
-| Quan hệ thành viên | Bảng membership do server quản lý |
-| Phạm vi mỗi request dữ liệu | Đúng một tenant đã giải quyết |
-| Thiếu hoặc xung đột tenant | Từ chối trước khi truy cập dữ liệu |
-| Truy cập nhiều tenant | Use case riêng, không dùng giá trị tenant rỗng để biểu diễn |
+| Identifier | Immutable `applicationTenantId`, never reassigned to another tenant |
+| Data type | Internal UUID; `T-A` and `T-B` are only readable shorthand in explanations |
+| Display label | Tenant name and slug may change, never used as permission keys |
+| Managing source | Application's tenant administration service |
+| Status | `ACTIVE`, `SUSPENDED`, or `CLOSED` |
+| Membership relation | Server-managed membership table |
+| Scope per data request | Exactly one resolved tenant |
+| Missing or conflicting tenant | Reject before accessing data |
+| Multi-tenant access | Separate use case; never represent with an empty tenant value |
 
-Đây là các lựa chọn thiết kế cho ví dụ, không phải một chuẩn tên trường áp dụng cho mọi IAM.
+These are design choices for the example, not a standard field-naming specification applicable to all IAM systems.
 
-### 4.3. Thuộc tính cần có nguồn gốc và độ mới
+### 4.3. Attributes need provenance and freshness
 
-Nếu tenant attribute tham gia quyết định quyền, cần biết:
+If a tenant attribute participates in permission decisions, you must know:
 
 ~~~text
-Giá trị là gì?
-Ai cấp hoặc xác nhận?
-Nó áp dụng cho danh tính/yêu cầu/tài nguyên nào?
-Được ghi nhận khi nào?
-Có còn hiệu lực theo chính sách hiện tại không?
+What is the value?
+Who issued or confirmed it?
+Which identity/request/resource does it apply to?
+When was it recorded?
+Is it still valid under current policy?
 ~~~
 
-Một giá trị có chữ ký không đồng nghĩa luôn còn mới. Một membership đã đúng hôm qua có thể bị thu hồi hôm nay. Tính toàn vẹn của dữ liệu và độ mới của quyền là hai yêu cầu khác nhau.
+A signed value is not always fresh. A membership valid yesterday may be revoked today. Data integrity and permission freshness are two distinct requirements.
 
-## 5. Nguồn nào được quyền xác nhận tenant?
+## 5. Which source has authority to confirm a tenant?
 
-### 5.1. Tenant do client gửi là một lựa chọn yêu cầu
+### 5.1. Client-supplied tenant is a request selector
 
-Các cách chọn tenant thường gặp:
+Common ways of selecting a tenant:
 
 ~~~http
 GET /api/tenants/T-A/invoices
 X-Tenant-Id: T-A
 ~~~
 
-Hoặc:
+Or:
 
 ~~~text
 an-phu.example.test
 ~~~
 
-Path, header và hostname có thể giúp định tuyến hoặc chọn workspace. Chúng không tự chứng minh người gọi là thành viên của tenant đó.
+Path, header, and hostname can help route or choose a workspace. They do not prove the caller is a member of that tenant.
 
-Một trình tự hợp lệ về mặt ý nghĩa là:
+A semantically valid sequence is:
 
 ~~~text
-Client yêu cầu tenant T-A
+Client requests tenant T-A
         ↓
-Server xác minh danh tính
+Server verifies identity
         ↓
-Server kiểm tra ràng buộc token và membership cho T-A
+Server checks token binding and membership for T-A
         ↓
-Server tạo tenant context đã xác minh
+Server constructs verified tenant context
         ↓
-Service chỉ dùng context đó để truy cập dữ liệu
+Service uses only that context to access data
 ~~~
 
-Nếu nhiều vị trí được phép mang tenant, cần định nghĩa nguồn chuẩn và cách xử lý xung đột. Không nên âm thầm lấy tenant từ header cho truy vấn, nhưng lấy tenant từ path để ghi audit.
+If multiple places are permitted to carry a tenant, define the canonical source and conflict-handling rules. Do not silently take the tenant from a header for queries while taking the tenant from the path for audit logging.
 
-Trong ví dụ của bài, path là selector và token được ràng buộc tenant. Nếu hai giá trị không trùng sau bước ánh xạ, yêu cầu bị từ chối.
+In this lesson's example, the path is the selector and the token is tenant-bound. If the two values do not match after mapping, the request is rejected.
 
-### 5.2. Thuộc tính trong hồ sơ tự sửa không phải bằng chứng quyền
+### 5.2. Self-editable profile attributes are not permission evidence
 
-Một hồ sơ người dùng có trường:
+A user profile containing:
 
 ~~~json
 {
   "displayName": "Alice",
-  "company": "An Phú",
+  "company": "An Phu",
   "tenantId": "T-A"
 }
 ~~~
 
-không có giá trị cấp quyền nếu chủ thể tự sửa được `tenantId` mà không qua kiểm soát.
+has no permission-granting value if the subject can edit `tenantId` without controls.
 
-Cần tách những thuộc tính dùng để hiển thị khỏi thuộc tính quản trị membership. Đổi tên công ty trên hồ sơ không được trở thành cách gia nhập một tenant hoặc chuyển quyền dữ liệu.
+Separate display attributes from membership-management attributes. Changing a company name on a profile must never become a way to join a tenant or transfer data permissions.
 
-### 5.3. Dịch vụ nội bộ cũng phải có hợp đồng tin cậy
+### 5.3. Internal services also need a trust contract
 
-Nếu gateway chuyển `X-Resolved-Tenant` xuống service, service cần biết header đó được ai tạo và có thể bị ghi đè ở đâu.
+If a gateway forwards `X-Resolved-Tenant` down to a service, the service needs to know who generated that header and where it could be overwritten.
 
-Thiết kế có thể bảo vệ bằng xác thực service-to-service, token nội bộ có audience phù hợp hoặc một cơ chế truyền ngữ cảnh được kiểm soát. Gateway phải xử lý các header tương tự từ bên ngoài theo quy tắc rõ ràng; không để header do client đặt được hiểu thành xác nhận nội bộ.
+Designs can protect this with service-to-service authentication, internal tokens with appropriate audience, or a controlled context-propagation mechanism. Gateways must sanitize or handle equivalent external headers under explicit rules; never let client-set headers be interpreted as internal confirmation.
 
-Mạng “nội bộ” không tự làm mọi giá trị tenant trở thành đáng tin cậy. Service vẫn cần ràng buộc tenant với danh tính gọi, quyền công việc và tài nguyên đích.
+An "internal" network does not make every tenant value automatically trustworthy. Services still need to bind the tenant to caller identity, service permissions, and target resources.
 
-## 6. Tenant trong token và liên kết danh tính
+## 6. Tenant in tokens and identity federation
 
-### 6.1. Không áp dụng ý nghĩa claim của một nhà cung cấp cho tất cả nhà cung cấp
+### 6.1. Do not apply one provider's claim semantics to all providers
 
-Microsoft identity platform định nghĩa `tid` là tenant mà người dùng đang đăng nhập vào; với tài khoản cơ quan hoặc trường học, đây là định danh tenant bất biến của tổ chức tương ứng. Tài liệu cũng yêu cầu xem xét claim này cùng các claim khác trong quyết định quyền. [Nguồn: Microsoft — Access token claims reference](https://learn.microsoft.com/en-us/entra/identity-platform/access-token-claims-reference).
+Microsoft identity platform defines `tid` as the tenant the user is signing into; for work or school accounts, it is the immutable tenant identifier of that organization. Its documentation also requires evaluating this claim alongside other claims in authorization decisions. [Source: Microsoft — Access token claims reference](https://learn.microsoft.com/en-us/entra/identity-platform/access-token-claims-reference).
 
-Điều đó không có nghĩa mọi token OIDC đều có `tid`, hoặc mọi `tid` đều bằng khóa tenant nghiệp vụ của một ứng dụng bất kỳ.
+That does not mean every OIDC token has `tid`, or that every `tid` equals the business tenant key of any given application.
 
-Ví dụ ánh xạ có thể là:
+An example mapping could be:
 
 ~~~text
 Microsoft Entra tid = E-100
-        ↓ cấu hình liên kết đã xác minh
+        ↓ verified linking configuration
 Application tenant = T-A
 ~~~
 
-Nếu một thư mục danh tính phục vụ nhiều workspace ứng dụng, ánh xạ còn cần thêm thông tin và chính sách lựa chọn. Không được suy ra một tenant ứng dụng chỉ từ tên claim.
+If an identity directory serves multiple application workspaces, the mapping needs additional information and selection policies. Do not infer an application tenant solely from a claim name.
 
-Với tài khoản khách hoặc liên kết danh tính, tổ chức gốc và tenant đang truy cập cũng có thể khác nhau. Cần dùng ý nghĩa claim do provider công bố, không suy diễn rằng một claim luôn chỉ nơi tuyển dụng người dùng.
+With guest accounts or identity federation, the home organization and the accessed tenant can also differ. Use the claim meaning published by the provider rather than assuming a claim always indicates where the user is employed.
 
-### 6.2. Xác minh token trước khi dùng claim tenant
+### 6.2. Verify tokens before using tenant claims
 
-Giải mã JSON của JWT chưa phải xác minh token. Resource server phải áp dụng profile token phù hợp, bao gồm kiểm tra mật mã, issuer, audience, thời hạn và các ràng buộc bắt buộc của profile.
+Decoding a JWT's JSON is not verifying the token. Resource servers must apply the appropriate token profile, including cryptographic verification, issuer, audience, expiration, and mandatory profile constraints.
 
-RFC 8725 nhấn mạnh việc xác minh issuer/subject, audience và dùng quy tắc phân biệt các loại JWT để hạn chế thay thế token giữa các ngữ cảnh. [Nguồn: RFC 8725, mục 3.8–3.12](https://www.rfc-editor.org/rfc/rfc8725.html#section-3.8).
+RFC 8725 emphasizes verifying issuer/subject, audience, and using rules to distinguish JWT types to mitigate cross-context token substitution. [Source: RFC 8725, Sections 3.8–3.12](https://www.rfc-editor.org/rfc/rfc8725.html#section-3.8).
 
-Với API được thiết kế nhận access token, không tự chấp nhận ID token chỉ vì nó cũng có `sub` và tenant claim.
+For an API designed to accept access tokens, do not automatically accept an ID token just because it also contains `sub` and a tenant claim.
 
-Khóa xác minh phải thuộc một quan hệ tin cậy đã được cấu hình hoặc khám phá theo quy trình kiểm soát. Không dùng một issuer hoặc URL khóa tùy ý do token chưa xác minh cung cấp để tự mở rộng tập nhà phát hành được tin cậy.
+Verification keys must belong to a trust relationship configured or discovered through a controlled process. Do not use an arbitrary issuer or key URL supplied inside an unverified token to expand the trusted issuer set.
 
-### 6.3. Hai mô hình ràng buộc tenant khác nhau
+### 6.3. Two distinct tenant-binding models
 
-| Mô hình | Token/ngữ cảnh đầu vào | Cách chọn tenant |
+| Model | Input token/context | How tenant is selected |
 | --- | --- | --- |
-| Token ràng buộc một tenant | Token được cấp cho `T-A` theo profile ứng dụng | Request `T-B` bị từ chối; chuyển tenant cần lấy credential phù hợp |
-| Chọn tenant bằng membership phía server | Credential xác thực chủ thể theo hợp đồng cho phép mô hình này | Server xác minh membership cho tenant được chọn ở mỗi luồng cần thiết |
+| Single-tenant-bound token | Token issued for `T-A` per app profile | Request for `T-B` is rejected; switching tenants requires getting the corresponding credential |
+| Server-side membership selection | Credential authenticating the subject per a contract allowing this model | Server verifies membership for the chosen tenant in each required flow |
 
-Không nên lẫn hai mô hình. Nếu endpoint yêu cầu token ràng buộc tenant mà claim tenant bị thiếu, không được tự chuyển sang mô hình thứ hai để “cho chạy tiếp”.
+Do not mix the two models. If an endpoint requires a tenant-bound token and the tenant claim is missing, do not silently fall back to the second model to "keep things running."
 
-Một đoạn claims giả định cho mô hình thứ nhất:
+A hypothetical claim excerpt for the first model:
 
 ~~~json
 {
@@ -298,59 +298,59 @@ Một đoạn claims giả định cho mô hình thứ nhất:
 }
 ~~~
 
-Đây chỉ là trích đoạn dữ liệu minh họa, không phải một token hoàn chỉnh hoặc token dùng được. `app_tenant_id` và `membership_version` là claim do ví dụ tự định nghĩa; chúng cần hợp đồng giữa bên cấp token và API.
+This is only an illustrative data excerpt, not a complete or usable token. `app_tenant_id` and `membership_version` are example-defined claims; they require a contract between token issuer and API.
 
-Một token đúng tenant vẫn có thể không đủ quyền cho hành động cụ thể. Với mô hình của bài, API còn kiểm tra tenant đang hoạt động, membership và permission tương ứng.
+A token with the right tenant may still lack permission for a specific action. Under this lesson's model, the API also checks that the tenant is active, membership is active, and the corresponding permission exists.
 
-## 7. Giải quyết tenant context theo một luồng rõ ràng
+## 7. Resolving tenant context through an explicit flow
 
-### 7.1. Chính sách của ứng dụng minh họa
+### 7.1. Policy of the illustrative application
 
-Từ phần này, ứng dụng hóa đơn dùng mô hình:
+From this section onward, the invoicing application uses this model:
 
-1. Access token đã được xác minh và ràng buộc đúng một application tenant.
-2. Path chứa tenant được client chọn.
-3. Tenant trên path phải trùng tenant đã được ánh xạ từ token.
-4. Tenant phải `ACTIVE` và membership phải `ACTIVE`.
-5. Quyền được lấy từ membership trong chính tenant đó.
-6. Tài nguyên phải nằm trong tenant context đã giải quyết.
+1. Access token has been verified and bound to exactly one application tenant.
+2. Path contains the client-selected tenant.
+3. Tenant in the path must match the tenant mapped from the token.
+4. Tenant must be `ACTIVE` and membership must be `ACTIVE`.
+5. Permissions come from membership within that exact tenant.
+6. Resources must lie within the resolved tenant context.
 
-Trong ví dụ, `INVOICE_READ` cho phép đọc hóa đơn trong tenant tương ứng. Nếu doanh nghiệp muốn hạn chế thêm theo owner, phòng ban hoặc độ nhạy hóa đơn thì phải bổ sung các điều kiện đó.
+In the example, `INVOICE_READ` permits reading invoices in that tenant. If an enterprise wants to restrict further by owner, department, or invoice sensitivity, those conditions must be added.
 
-### 7.2. Không dùng tenant rỗng để vượt ranh giới
+### 7.2. Do not use empty tenants to cross boundaries
 
-Những nhánh sau là lựa chọn nguy hiểm nếu xuất hiện ngầm trong API dữ liệu tenant:
+The following branches are dangerous if they appear implicitly in a tenant data API:
 
 ~~~text
-Không có tenant -> lấy tenant đầu tiên trong danh sách.
-Tenant không tồn tại -> chuyển về tenant mặc định.
-Tenant rỗng -> bỏ điều kiện tenant trong truy vấn.
-role = ADMIN -> được đọc mọi tenant.
+No tenant -> take the first tenant in the list.
+Non-existent tenant -> fall back to a default tenant.
+Empty tenant -> omit tenant condition from query.
+role = ADMIN -> allowed to read every tenant.
 ~~~
 
-Một ứng dụng có thể có tenant mặc định để hỗ trợ trải nghiệm, nhưng server vẫn phải xác minh membership và chính sách trước khi dùng nó. Tenant mặc định không phải đường dự phòng để bỏ kiểm tra.
+An application may have a default tenant for UX convenience, yet the server must still verify membership and policy before using it. A default tenant is not a fallback path to bypass checks.
 
-Quản trị viên tenant và người vận hành nền tảng cũng là hai loại quyền khác nhau. Truy cập quản trị nhiều tenant cần use case, phạm vi và audit riêng.
+Tenant administrators and platform operators are also two distinct permission categories. Multi-tenant administrative access requires its own use cases, scope, and audits.
 
-### 7.3. Phân biệt định tuyến với phân quyền
+### 7.3. Distinguishing routing from authorization
 
-Một registry có thể ánh xạ:
+A registry may map:
 
 ~~~text
 resolvedTenantId -> database/schema/storage partition
 ~~~
 
-Đây là quyết định chọn nơi truy cập. Nó cần diễn ra sau khi tenant được giải quyết theo hợp đồng tin cậy, hoặc được kiểm soát sao cho selector chưa xác minh không mở quyền dữ liệu.
+This is a decision about where to access data. It must occur after the tenant is resolved under the trust contract, or be controlled so an unverified selector cannot open data access.
 
-Một database riêng cho tenant không sửa được lỗi ứng dụng chọn nhầm database theo header giả mạo. Với tài nguyên dùng chung, điều kiện tenant cần được thực thi phù hợp ở truy vấn hoặc lớp kiểm soát dữ liệu.
+A dedicated database per tenant does not fix an application bug that picks the wrong database from a spoofed header. With shared storage, tenant conditions must be properly enforced at the query or data-control layer.
 
-AWS cũng phân biệt tenant isolation với việc người dùng đã được xác thực: xác thực thành công không tự chứng minh rằng tài nguyên giữa các tenant được cô lập. [Nguồn: AWS — Tenant isolation](https://docs.aws.amazon.com/whitepapers/latest/saas-architecture-fundamentals/tenant-isolation.html).
+AWS also distinguishes tenant isolation from user authentication: successful authentication does not by itself prove resources are isolated across tenants. [Source: AWS — Tenant isolation](https://docs.aws.amazon.com/whitepapers/latest/saas-architecture-fundamentals/tenant-isolation.html).
 
-## 8. Ví dụ Java: chỉ tạo context sau khi xác minh quan hệ
+## 8. Java example: creating context only after verifying relationships
 
-Đoạn mã Java 17 sau minh họa bước giải quyết tenant context cho mô hình token ràng buộc một tenant. `VerifiedPrincipal` phải được tạo bởi thành phần xác thực phía server sau khi token đã được kiểm tra và ánh xạ sang định danh nội bộ.
+The following Java 17 snippet illustrates resolving a tenant context for the single-tenant-bound token model. `VerifiedPrincipal` must be constructed by a server-side authentication component after the token has been verified and mapped to an internal identifier.
 
-Các repository trong ví dụ là giao diện minh họa; chúng không được lấy dữ liệu membership hoặc quyền trực tiếp từ body của request.
+The repositories in the example are illustrative interfaces; they must not pull membership or permission facts directly from the request body.
 
 ~~~java
 import java.util.Objects;
@@ -484,26 +484,26 @@ final class TenantContextResolver {
 }
 ~~~
 
-Ví dụ thể hiện một số quyết định quan trọng:
+The example expresses several important decisions:
 
-- Tenant do client chọn phải khớp tenant từ credential đã được xác minh.
-- Tenant tồn tại chưa đủ; trạng thái tenant phải được phép phục vụ yêu cầu.
-- Membership được tra bằng cả tenant và subject.
-- Permission đi theo membership vừa tìm, không gộp quyền ở các tenant khác.
-- Tập permission được sao chép bất biến để hạn chế việc sửa ngữ cảnh ngoài ý muốn.
-- Thiếu context hoặc không có quan hệ hợp lệ làm luồng dừng trước khi đọc hóa đơn.
+- Client-selected tenant must match the tenant from the verified credential.
+- Tenant existence is not enough; tenant state must be permitted to serve requests.
+- Membership is looked up using both tenant and subject.
+- Permissions follow the retrieved membership rather than merging permissions across other tenants.
+- Permission sets are copied immutably to limit accidental context mutation.
+- Missing context or lack of valid relationships halts the flow before reading invoices.
 
-Đây chưa phải một thư viện xác thực hoàn chỉnh. Tên `VerifiedPrincipal` hoặc `ResolvedContext` không tự tạo ra bảo đảm; cần kiểm soát đường tạo và đường sử dụng các giá trị này trong ứng dụng thật.
+This is not yet a complete authentication library. Names like `VerifiedPrincipal` or `ResolvedContext` do not create guarantees on their own; creation and usage paths of these values must be controlled in a real application.
 
-Các số phiên bản chỉ ghi lại snapshot đã dùng. Nếu dữ liệu thay đổi sau khi context được tạo, việc có trường version không tự làm snapshot cũ trở thành mới. Service cần chính sách kiểm tra lại và cơ chế nhất quán phù hợp với hành động.
+Version numbers only record the snapshot used. If data changes after the context is created, having version fields does not make an old snapshot fresh. Services need re-check policies and consistency mechanisms appropriate to the action.
 
-Nếu kho tenant hoặc membership gặp lỗi, không được bắt lỗi rồi tạo context mặc định. Có thể ánh xạ lỗi hạ tầng thành phản hồi phù hợp, nhưng không biến “không xác minh được” thành “được phép”.
+If the tenant or membership store fails, do not catch the error and create a default context. Infrastructure errors can be mapped to appropriate responses, but "unable to verify" must never turn into "permitted."
 
-## 9. Tenant attribute trên tài nguyên và trong cơ sở dữ liệu
+## 9. Tenant attributes on resources and in databases
 
-### 9.1. Tài nguyên cần mang ranh giới tenant của chính nó
+### 9.1. Resources must carry their own tenant boundary
 
-Một invoice có thể mang:
+An invoice can carry:
 
 ~~~text
 Invoice
@@ -513,17 +513,17 @@ Invoice
     amount
 ~~~
 
-Nếu mã hóa đơn chỉ duy nhất trong mỗi tenant, `INV-7` có thể tồn tại ở cả `T-A` và `T-B`. Khóa logic phải bao gồm tenant:
+If invoice IDs are only unique per tenant, `INV-7` can exist in both `T-A` and `T-B`. The logical key must include the tenant:
 
 ~~~text
 (tenantId, invoiceId)
 ~~~
 
-Ngay cả khi `invoiceId` duy nhất toàn hệ thống, truy vấn vẫn cần bảo đảm tài nguyên thuộc tenant đang xét quyền. Tính duy nhất của ID và quyền truy cập là hai việc khác nhau.
+Even when `invoiceId` is globally unique, queries must still ensure the resource belongs to the tenant being authorized. ID uniqueness and access authorization are two different things.
 
-### 9.2. Khóa ghép giúp ràng buộc quan hệ đúng tenant
+### 9.2. Composite keys help bind relationships to the right tenant
 
-Một schema SQL minh họa, dùng chuỗi để biểu diễn định danh:
+An illustrative SQL schema, using strings to represent identifiers:
 
 ~~~sql
 CREATE TABLE tenants (
@@ -565,13 +565,13 @@ CREATE TABLE invoice_lines (
 );
 ~~~
 
-Khóa ngoại ghép của `invoice_lines` buộc dòng hóa đơn tham chiếu hóa đơn trong cùng tenant. Tuy nhiên, schema này chưa tự biết người gọi được đọc gì; ứng dụng vẫn cần xét quyền.
+The composite foreign key on `invoice_lines` forces invoice lines to reference an invoice in the same tenant. However, this schema does not know by itself what a caller may read; the application still needs to authorize access.
 
-Đây là phần schema tối thiểu để minh họa ranh giới. Các ràng buộc trạng thái, bảng role/permission, chỉ mục và kiểu dữ liệu cụ thể phải được bổ sung theo hệ quản trị và nghiệp vụ thật.
+This is a minimal schema fragment to illustrate boundaries. State constraints, role/permission tables, indexes, and specific data types must be added according to the database engine and real business logic.
 
-Với role tự định nghĩa theo tenant, role binding cũng cần ràng buộc đúng tenant của membership và role. Không join role của Alice trong `T-A` rồi dùng kết quả cho membership `T-B` chỉ vì cùng `subjectId`.
+For custom per-tenant roles, role bindings also need to constrain to the exact tenant of the membership and role. Do not join Alice's role in `T-A` and apply the result to `T-B` membership just because `subjectId` matches.
 
-### 9.3. Truy vấn phải nhận tenant từ context đã giải quyết
+### 9.3. Queries must receive the tenant from the resolved context
 
 ~~~sql
 SELECT invoice_id, status
@@ -580,18 +580,18 @@ WHERE tenant_id = :context_tenant_id
   AND invoice_id = :requested_invoice_id;
 ~~~
 
-Trước truy vấn, service đã phải xác minh permission cho hành động. `context_tenant_id` lấy từ `ResolvedContext`; `requested_invoice_id` là dữ liệu yêu cầu do client gửi.
+Before the query, the service must already have verified permission for the action. `context_tenant_id` comes from `ResolvedContext`; `requested_invoice_id` is request data supplied by the client.
 
-Tạo mới cũng cần ràng buộc tenant:
+Inserts also need tenant binding:
 
 ~~~sql
 INSERT INTO invoices (tenant_id, invoice_id, status)
 VALUES (:context_tenant_id, :new_invoice_id, 'DRAFT');
 ~~~
 
-Không bind `tenant_id` của bản ghi mới trực tiếp từ một trường body mà người gọi tùy ý sửa.
+Do not bind the new record's `tenant_id` directly from a body field that the caller can freely edit.
 
-Khi join các bảng có ID cục bộ theo tenant:
+When joining tables with tenant-local IDs:
 
 ~~~sql
 SELECT i.invoice_id, l.line_id, l.description
@@ -603,127 +603,127 @@ WHERE i.tenant_id = :context_tenant_id
   AND i.invoice_id = :requested_invoice_id;
 ~~~
 
-Bỏ điều kiện tenant trong join có thể trộn các đối tượng có cùng mã cục bộ.
+Omitting the tenant condition in the join can mix objects sharing the same local ID.
 
-### 9.4. Cô lập dữ liệu không chỉ nằm ở bảng chính
+### 9.4. Data isolation does not live only in the main table
 
-Cần áp dụng cùng ý nghĩa tenant cho:
+The same tenant semantics must apply to:
 
-- Danh sách, tìm kiếm, tổng số và số liệu tổng hợp.
-- File xuất, bản xem trước và tệp đính kèm.
-- Chỉ mục tìm kiếm hoặc bản sao dữ liệu.
-- Cache và kết quả tính toán trung gian.
-- Đường dẫn đọc, cập nhật và xóa theo batch.
+- Listings, search, counts, and aggregate statistics.
+- Exported files, previews, and attachments.
+- Search indexes or data replicas.
+- Caches and intermediate computation results.
+- Batch read, update, and delete paths.
 
-Nếu bảng chính được lọc đúng nhưng endpoint tìm kiếm trả kết quả mọi tenant, ranh giới vẫn bị phá vỡ.
+If the main table filters correctly while the search endpoint returns results across all tenants, the boundary is still broken.
 
-Cơ chế ở tầng dữ liệu như row policy hoặc database riêng có thể bổ sung việc thực thi. Cần xác minh quyền thực tế của tài khoản kết nối, cách chọn partition và đường truy cập có thể bỏ qua cơ chế đó; không chỉ dựa vào tên gọi của một tính năng.
+Data-layer mechanisms like row-level policies or separate databases can reinforce enforcement. Verify actual connection-account privileges, partition selection, and access paths that might bypass those mechanisms; do not rely merely on the name of a feature.
 
-## 10. Chuyển tenant trong phiên và giao diện nhiều tab
+## 10. Switching tenants in a session and multi-tab UIs
 
-### 10.1. Chuyển tenant là thay ngữ cảnh quyền
+### 10.1. Switching tenants changes the permission context
 
-Với Alice có `ADMIN` ở `T-A` và `VIEWER` ở `T-B`, việc chuyển workspace cần làm cho yêu cầu mới dùng quyền của `T-B`.
+With Alice holding `ADMIN` in `T-A` and `VIEWER` in `T-B`, switching workspaces must cause subsequent requests to use `T-B`'s permissions.
 
-Trong mô hình token ràng buộc tenant, một luồng có thể là:
-
-~~~text
-1. Alice yêu cầu chuyển sang T-B.
-2. Server xác minh Alice còn membership hợp lệ trong T-B.
-3. Thành phần có thẩm quyền cấp hoặc thiết lập credential phù hợp T-B.
-4. Client cập nhật ngữ cảnh cho các request tiếp theo.
-5. API tiếp tục đối chiếu tenant selector với credential ở mỗi request.
-~~~
-
-Không sửa claim `app_tenant_id` bằng cách giải mã JWT rồi thay chuỗi ở client. Việc cấp credential phải thuộc thành phần được phép và theo profile xác thực của hệ thống.
-
-Chuyển tenant không nhất thiết yêu cầu nhập lại mật khẩu trong mọi sản phẩm. Yêu cầu tái xác thực phụ thuộc session, độ nhạy thao tác và chính sách; điều bắt buộc trong thiết kế ví dụ là ngữ cảnh mới phải được xác minh.
-
-### 10.2. Cẩn thận với active tenant dùng chung cho mọi tab
-
-Giả sử:
+In the tenant-bound token model, a flow might be:
 
 ~~~text
-Tab 1: Alice đang sửa hóa đơn trong T-A.
-Tab 2: Alice chuyển giao diện sang T-B.
-Tab 1: Gửi request lưu nhưng sử dụng activeTenant toàn cục vừa đổi.
+1. Alice requests switching to T-B.
+2. Server verifies Alice still has a valid membership in T-B.
+3. An authorized component issues or sets a credential appropriate for T-B.
+4. Client updates context for subsequent requests.
+5. API continues matching tenant selector against credential on every request.
 ~~~
 
-Nếu request không ràng buộc được tài nguyên, tenant và credential, người dùng có thể thao tác nhầm phạm vi.
+Do not modify the `app_tenant_id` claim by decoding the JWT and replacing the string on the client. Credential issuance must belong to an authorized component and follow the system's authentication profile.
 
-Có thể thiết kế tenant theo route và credential của từng request, hoặc dùng một hợp đồng phiên khác xử lý rõ tình huống nhiều tab. Trong mọi trường hợp, server phải kiểm tra tài nguyên có thuộc tenant request đã xác minh.
+Switching tenants does not necessarily require re-entering a password in every product. Re-authentication requirements depend on the session, action sensitivity, and policy; what is mandatory in the example design is that the new context must be verified.
 
-Giao diện nên hiển thị tenant đang thao tác ở các màn hình quan trọng, nhưng nhãn hiển thị không phải kiểm soát quyền. Client có lỗi hoặc bị sửa vẫn phải không vượt được giới hạn server.
+### 10.2. Beware of a global active tenant shared across all tabs
 
-## 11. Vòng đời tenant và membership
+Suppose:
 
-### 11.1. Hai vòng đời độc lập
+~~~text
+Tab 1: Alice is editing an invoice in T-A.
+Tab 2: Alice switches the UI to T-B.
+Tab 1: Sends a save request, but uses the newly changed global activeTenant.
+~~~
 
-Một tenant còn hoạt động không có nghĩa mọi tài khoản từng tham gia vẫn có quyền. Một membership còn lưu trong dữ liệu cũng không có nghĩa tenant được tiếp tục phục vụ.
+If requests do not bind resource, tenant, and credential properly, the user can operate in the wrong scope.
 
-| Đối tượng | Thay đổi ví dụ | Ảnh hưởng cần định nghĩa |
+You can design tenant context per route and per-request credential, or use another session contract that explicitly handles multi-tab usage. In all cases, the server must verify the resource belongs to the request's verified tenant.
+
+The UI should display the active tenant on important screens, yet display labels are not access controls. A buggy or tampered client must still be unable to exceed server limits.
+
+## 11. Tenant and membership lifecycles
+
+### 11.1. Two independent lifecycles
+
+An active tenant does not mean every account that ever joined still has permissions. A membership record still stored in data also does not mean the tenant remains allowed to serve requests.
+
+| Object | Example transition | Impact to define |
 | --- | --- | --- |
-| Tenant | `ACTIVE -> SUSPENDED` | Những API dữ liệu nào phải bị chặn? |
-| Tenant | `SUSPENDED -> ACTIVE` | Có khôi phục toàn bộ quyền trước đó không? |
-| Membership | `INVITED -> ACTIVE` | Khi nào lời mời trở thành tư cách thành viên? |
-| Membership | `ACTIVE -> SUSPENDED` | Credential và cache cũ còn được dùng bao lâu? |
-| Membership | `ACTIVE -> REVOKED` | Job thay người dùng và quyền truy cập tiếp theo xử lý ra sao? |
-| Role binding | `ADMIN -> VIEWER` | Phiên bản quyền và các quyết định đang cache được cập nhật thế nào? |
+| Tenant | `ACTIVE -> SUSPENDED` | Which data APIs must be blocked? |
+| Tenant | `SUSPENDED -> ACTIVE` | Are all prior permissions restored? |
+| Membership | `INVITED -> ACTIVE` | When does an invitation become active membership? |
+| Membership | `ACTIVE -> SUSPENDED` | How long may old credentials and caches remain usable? |
+| Membership | `ACTIVE -> REVOKED` | How are delegated jobs and subsequent access handled? |
+| Role binding | `ADMIN -> VIEWER` | How are permission versions and cached decisions updated? |
 
-Trong ví dụ Java, chỉ `TenantState.ACTIVE` và `MembershipState.ACTIVE` được chấp nhận cho API dữ liệu. Các API phục hồi tenant, thanh toán hoặc vận hành có thể có chính sách khác, nhưng phải được định nghĩa riêng.
+In the Java example, only `TenantState.ACTIVE` and `MembershipState.ACTIVE` are accepted for data APIs. Tenant recovery, billing, or operational APIs may have different policies, which must be defined separately.
 
-### 11.2. Mời và cấp phát tài khoản phải có nguồn có thẩm quyền
+### 11.2. Invitations and provisioning must have authoritative sources
 
-Một quy trình mời cần gắn lời mời với đúng tenant, người được mời hoặc cơ chế nhận lời mời, thời hạn và vai trò dự kiến. Người nhận không được tự sửa tenant hoặc nâng vai trò trong quá trình chấp nhận.
+An invitation workflow needs to bind the invitation to the right tenant, invitee or acceptance mechanism, expiration, and intended role. The recipient must not be able to edit the tenant or escalate the role during acceptance.
 
-Với đồng bộ từ hệ thống quản lý danh tính, connector phải được giới hạn vào tenant mà nó được ủy quyền quản lý. Không cho phép một nguồn cấp phát của `T-A` tạo membership hoặc gán role trong `T-B` chỉ bằng cách gửi một tenant ID khác.
+With synchronization from identity management systems, connectors must be restricted to the tenants they are authorized to manage. Do not let a provisioning source for `T-A` create memberships or assign roles in `T-B` simply by sending a different tenant ID.
 
-Đăng nhập SSO lần đầu cũng cần chính sách gia nhập rõ ràng. “Issuer được tin cậy để xác thực” và “mọi tài khoản từ issuer được gia nhập tenant này với quyền này” là hai quyết định khác nhau.
+First-time SSO logins also need explicit join policies. "Issuer trusted to authenticate" and "all accounts from issuer join this tenant with this role" are two separate decisions.
 
-### 11.3. Đóng tenant không phải chỉ đổi nhãn trên giao diện
+### 11.3. Closing a tenant is not just changing a UI label
 
-Khi tenant ngừng hoạt động, có thể cần xử lý session, membership, job, webhook, file xuất, credential workload và dữ liệu theo quy trình vận hành của ứng dụng.
+When a tenant ceases operations, sessions, memberships, jobs, webhooks, export files, workload credentials, and data may need handling per the application's operational workflow.
 
-Nếu xóa tenant rồi tạo tenant khác, không nên cấp lại định danh bảo mật cũ cho chủ thể mới. Một token, grant hoặc đường dẫn cũ còn tồn tại có thể bị hiểu là trỏ đến tenant mới.
+If a tenant is deleted and another tenant is created, do not reassign old security identifiers to the new entity. An old token, grant, or link still lingering could be interpreted as pointing to the new tenant.
 
-Tên hiển thị hoặc slug có thể được thay đổi theo chính sách sản phẩm. Tuy nhiên, liên kết sử dụng slug cũ không được tự trở thành quyền trên một tenant khác vừa nhận cùng slug.
+Display names or slugs may be changed per product policy. However, a link using an old slug must not automatically grant access to a different tenant that later acquires the same slug.
 
-### 11.4. Phiên bản giúp phát hiện cũ, không tự thu hồi quyền
+### 11.4. Versions help detect staleness; they do not revoke permissions by themselves
 
-Một membership có `authorizationVersion = 12` tại thời điểm token được cấp. Sau khi hạ vai trò, dữ liệu server chuyển sang `13`.
+A membership has `authorizationVersion = 12` when a token is issued. After a role downgrade, server data moves to `13`.
 
-API có thể đối chiếu version nếu hệ thống thiết kế cơ chế đó. Nhưng nếu API không đọc dữ liệu mới hoặc cache chưa cập nhật, số `12` trong token vẫn chỉ là một snapshot.
+The API can compare versions if the system designs that mechanism. However, if the API does not read fresh data or a cache has not updated, the number `12` in the token remains only a snapshot.
 
-Cần tránh reset version theo cách làm dữ liệu cũ trông như hợp lệ trở lại. Nếu xóa và tạo lại membership, có thể cần định danh thế hệ membership hoặc cơ chế phiên bản không bị tái sử dụng ngoài ý muốn.
+Avoid resetting versions in ways that make old data look valid again. If deleting and recreating a membership, a membership generation ID or a version mechanism that prevents unintended reuse may be needed.
 
-Với thu hồi đồng thời một thao tác đang chạy, cần định nghĩa điểm hiệu lực và cơ chế nhất quán. Một lần kiểm tra membership ở đầu request không tự bảo đảm mọi thay đổi quyền xảy ra sau đó đều chặn được giao dịch trước khi commit.
+For revoking concurrently with an in-flight operation, define the effective point and consistency mechanism. A membership check at the start of a request does not guarantee subsequent permission changes block the transaction before commit.
 
-## 12. Truyền tenant context qua service và tác vụ nền
+## 12. Propagating tenant context across services and background tasks
 
-### 12.1. Mỗi hop cần giữ đúng ý nghĩa của ngữ cảnh
+### 12.1. Each hop must preserve context semantics
 
-Một luồng có thể đi qua nhiều thành phần:
+A flow can pass through multiple components:
 
 ~~~mermaid
 flowchart LR
-    A[Client chọn tenant] --> B[API xác minh credential và membership]
+    A[Client selects tenant] --> B[API verifies credential and membership]
     B --> C[Resolved tenant context]
-    C --> D[Service nghiệp vụ]
-    D --> E[Kho dữ liệu trong tenant]
-    D --> F[Job có tenant và chủ thể yêu cầu]
-    F --> G[Worker xác minh phạm vi công việc]
-    G --> H[Kết quả và audit gắn đúng tenant]
+    C --> D[Business service]
+    D --> E[Data store within tenant]
+    D --> F[Job with tenant and requesting subject]
+    F --> G[Worker verifies job scope]
+    G --> H[Result and audit bound to right tenant]
 ~~~
 
-Tenant context truyền sang service khác phải được bảo vệ theo quan hệ tin cậy giữa các service. Bên nhận cần xác minh audience, danh tính bên gọi và phạm vi mà context được phép biểu diễn theo cơ chế đã chọn.
+Tenant context passed to another service must be protected per inter-service trust relationships. Receivers must verify audience, caller identity, and the scope the context is allowed to represent under the chosen mechanism.
 
-Đừng coi một chuỗi tenant trên HTTP header là một cơ chế ủy quyền hoàn chỉnh.
+Do not treat a plain tenant string in an HTTP header as a complete authorization mechanism.
 
-### 12.2. Workload identity và tenant scope là hai phần khác nhau
+### 12.2. Workload identity and tenant scope are two different things
 
-Một service account có thể được phép kết nối database dùng chung. Điều đó không có nghĩa mọi job do service account chạy được phép đọc mọi tenant.
+A service account may be permitted to connect to a shared database. That does not mean every job run by the service account is permitted to read every tenant.
 
-Với job xuất hóa đơn thay người dùng, envelope do server tạo có thể chứa:
+For an invoice-export job on behalf of a user, a server-created envelope might contain:
 
 ~~~json
 {
@@ -735,24 +735,24 @@ Với job xuất hóa đơn thay người dùng, envelope do server tạo có th
 }
 ~~~
 
-Envelope cần được bảo vệ khỏi sửa trái phép. Worker xác minh nguồn job, tenant, phạm vi lựa chọn và quy tắc quyền tại thời điểm thực thi được nghiệp vụ yêu cầu.
+The envelope must be protected against unauthorized tampering. The worker verifies the job source, tenant, selection scope, and permission rules at the execution point required by business logic.
 
-Có hai loại công việc khác nhau:
+There are two distinct job types:
 
-| Loại job | Chủ thể và phạm vi cần xét |
+| Job type | Subject and scope to evaluate |
 | --- | --- |
-| Thực hiện thay người dùng | Người yêu cầu, membership, tenant và hành động được ủy nhiệm |
-| Tác vụ hệ thống | Workload được cấp quyền, tenant đích và phạm vi công việc hệ thống |
+| Executed on behalf of a user | Requester, membership, tenant, and delegated action |
+| System task | Authorized workload, target tenant, and system task scope |
 
-Không tự chuyển job thay người dùng thành job hệ thống khi membership của người yêu cầu không còn hợp lệ.
+Do not automatically convert a user-delegated job into a system job when the requester's membership is no longer valid.
 
-Nếu job chạy lâu, cần quy định quyền được xét lúc tạo, lúc bắt đầu, theo từng lô hay trước bước xuất kết quả. Không có một lựa chọn thời điểm duy nhất phù hợp mọi nghiệp vụ; lựa chọn phải được nêu rõ và thực thi được.
+If a job runs long, specify whether permissions are evaluated at creation, at start, per batch, or before exporting results. There is no single timing choice suitable for all business cases; the choice must be stated explicitly and enforced.
 
-File kết quả tiếp tục thuộc một tenant và cần policy tải tương ứng. `jobId` hoặc đường dẫn file không tự là bằng chứng quyền.
+Output files continue belonging to one tenant and need corresponding download policies. `jobId` or a file path is not proof of permission by itself.
 
-### 12.3. Tác vụ nhiều tenant cần chia phạm vi có kiểm soát
+### 12.3. Multi-tenant jobs must partition scope cleanly
 
-Một tác vụ hệ thống xử lý nhiều tenant có thể chia thành các đơn vị công việc rõ ràng:
+A system task processing multiple tenants can split work into explicit units:
 
 ~~~text
 Work item 1 -> tenant T-A
@@ -760,77 +760,77 @@ Work item 2 -> tenant T-B
 Work item 3 -> tenant T-C
 ~~~
 
-Mỗi đơn vị mang tenant riêng, có audit và trạng thái xử lý phù hợp. Không dùng tenant context còn sót lại từ vòng lặp trước.
+Each unit carries its own tenant, audit trail, and processing state. Never reuse a leftover tenant context from the previous loop iteration.
 
-Với báo cáo quản trị nhiều tenant, tập tenant được phép phải đến từ policy và dữ liệu có thẩm quyền. Không chấp nhận danh sách do client gửi như thể mọi tenant trong đó đã được ủy quyền.
+For multi-tenant administrative reports, the permitted tenant set must come from authoritative policies and data. Do not accept a client-sent list as though every tenant in it were authorized.
 
-## 13. Cache, luồng bất đồng bộ và rò rỉ tenant context
+## 13. Caching, asynchronous flows, and tenant context leakage
 
-### 13.1. Khóa cache phải phản ánh phạm vi dữ liệu
+### 13.1. Cache keys must reflect data scope
 
-Nếu `INV-7` tồn tại ở nhiều tenant, cache sau là thiếu:
+If `INV-7` exists in multiple tenants, the following cache key is incomplete:
 
 ~~~text
 invoice:INV-7
 ~~~
 
-Khóa dữ liệu cần phân biệt ít nhất ranh giới tenant theo mô hình định danh:
+Data keys must at least distinguish tenant boundaries per the identifier model:
 
 ~~~text
 invoice:T-A:INV-7
 invoice:T-B:INV-7
 ~~~
 
-Nếu nội dung trả về còn phụ thuộc người xem hoặc quyền trường, chỉ thêm tenant vẫn chưa đủ để tái sử dụng response an toàn. Có thể cache dữ liệu nền rồi xét quyền và chọn trường khi trả, hoặc thiết kế cache response theo các yếu tố thực sự ảnh hưởng kết quả.
+If returned content also depends on the viewer or field permissions, adding only tenant is still insufficient for safely reusing responses. You can cache underlying data and then check permissions and select fields when returning, or design response caches keyed by all factors that actually affect the outcome.
 
-Cache quyết định quyền cũng cần phân biệt chủ thể, tenant, hành động và dữ liệu phiên bản liên quan. Không cache `isAdmin(subject-81)` rồi dùng cho mọi tenant.
+Authorization-decision caches must also distinguish subject, tenant, action, and relevant version data. Never cache `isAdmin(subject-81)` and apply it to all tenants.
 
-### 13.2. ThreadLocal không tự đi theo mọi tác vụ
+### 13.2. ThreadLocal does not follow every task automatically
 
-Một biến `ThreadLocal` có thể giữ context trong luồng hiện tại, nhưng không tự giải quyết việc truyền context qua executor, reactive pipeline hoặc callback.
+A `ThreadLocal` variable can hold context on the current thread, but it does not solve propagating context across executors, reactive pipelines, or callbacks.
 
-Hai lỗi có thể xảy ra:
+Two errors can occur:
 
-- Tác vụ mới không nhận được tenant context.
-- Luồng trong pool giữ context của yêu cầu trước và được tái sử dụng cho yêu cầu sau.
+- The new task does not receive the tenant context.
+- A pooled thread retains the previous request's context and is reused for a later request.
 
-Nếu dùng cơ chế gắn context vào luồng, cần thiết kế rõ lúc thiết lập, lúc khôi phục và lúc dọn dẹp. Với tác vụ bất đồng bộ, truyền context bất biến một cách tường minh thường giúp thấy rõ ranh giới.
+If using thread-bound context mechanisms, explicitly design setup, restoration, and cleanup. For asynchronous tasks, passing immutable context explicitly often makes boundaries clear.
 
-Không được dùng “không có context” làm tín hiệu bỏ lọc tenant.
+Never use "missing context" as a signal to skip tenant filtering.
 
-Tương tự, nếu cơ sở dữ liệu dùng biến session để thực thi tenant scope, connection pooling đòi hỏi quy trình thiết lập và reset phù hợp. Không để connection của tenant A được dùng cho tenant B với trạng thái cũ.
+Similarly, if the database uses session variables to enforce tenant scope, connection pooling requires proper setup and reset routines. Never let a tenant A connection be used for tenant B with stale state.
 
-### 13.3. Theo dõi không thay thế cô lập
+### 13.3. Tracing does not replace isolation
 
-Gắn tenant vào log hoặc trace giúp điều tra. Nó không làm truy vấn tự có điều kiện tenant.
+Attaching tenant to logs or traces helps investigation. It does not automatically add a tenant predicate to queries.
 
-Khi log ghi `T-A` nhưng truy vấn thật đọc `T-B`, hệ thống vừa lộ dữ liệu vừa để lại dấu vết sai. Nên lấy dữ liệu audit từ context đã giải quyết và kết quả thực thi, thay vì sao chép trực tiếp header chưa xác minh.
+When logs record `T-A` while the actual query reads `T-B`, the system both leaks data and leaves a misleading trail. Take audit data from the resolved context and execution results rather than copying unverified headers directly.
 
-## 14. Truy cập chéo tenant có chủ đích
+## 14. Intentional cross-tenant access
 
-Một số sản phẩm có tư vấn viên, nhà cung cấp dịch vụ quản lý hoặc nhóm vận hành cần làm việc với nhiều khách hàng.
+Some products have consultants, managed service providers, or operations teams working across multiple customers.
 
-Nhu cầu đó không đồng nghĩa phải bỏ tenant attribute. Ngược lại, cần mô tả rõ quan hệ ủy quyền, chẳng hạn:
+That need does not mean removing the tenant attribute. Instead, explicitly model the delegation relationship, such as:
 
 ~~~text
 actor = support-17
 targetTenant = T-B
 allowedActions = {DIAGNOSTIC_READ}
-validUntil = thời điểm hết hiệu lực
-approvalReference = phê duyệt phù hợp
+validUntil = expiration timestamp
+approvalReference = appropriate approval
 ~~~
 
-Phạm vi có thể giới hạn thêm theo tài nguyên, thời gian hoặc mục đích.
+Scope may be further restricted by resource, time, or purpose.
 
-Quyền `ADMIN` trong `T-A` không tự biến thành quyền hỗ trợ `T-B`. Một cờ `isInternal` hoặc tenant đặc biệt tên `system` cũng không nên ngầm bỏ mọi điều kiện dữ liệu.
+`ADMIN` permission in `T-A` does not automatically turn into support access for `T-B`. An `isInternal` flag or a special tenant named `system` should not implicitly bypass all data filters either.
 
-Đối với chia sẻ tài nguyên ra ngoài tenant, cần policy riêng xác định tài nguyên vẫn thuộc tenant nào và chủ thể ngoài tenant được làm gì. Không tự gộp membership, chuyển tenant của tài nguyên hoặc coi phép so sánh tenant luôn có thể bỏ qua.
+For sharing resources outside a tenant, a separate policy must specify which tenant still owns the resource and what external subjects may do. Do not merge memberships, transfer resource ownership across tenants, or treat tenant checks as always skippable.
 
-Các ví dụ truy vấn cùng tenant trong bài là chính sách của ứng dụng minh họa. Những use case chéo tenant cần hợp đồng khác được định nghĩa tường minh, không phải nhánh ngoại lệ do người gọi tùy ý kích hoạt.
+The same-tenant query examples in this lesson are policies of the illustrative application. Cross-tenant use cases need a separate explicitly defined contract, not an exception branch arbitrarily triggered by callers.
 
-## 15. Audit và thông tin công khai
+## 15. Auditing and public information
 
-Một sự kiện audit có thể ghi:
+An audit event can record:
 
 ~~~text
 actorSubjectId
@@ -846,17 +846,17 @@ requestId
 occurredAt
 ~~~
 
-`resolvedTenantId` cho biết ngữ cảnh đã được server chấp nhận. `resourceTenantId` giúp phát hiện tài nguyên không khớp khi thông tin đó được nạp và được phép ghi trong audit nội bộ.
+`resolvedTenantId` shows the context accepted by the server. `resourceTenantId` helps spot resource mismatches when that information is loaded and permitted in internal audits.
 
-Không cần log toàn bộ access token để chứng minh tenant. Token, nội dung tài liệu và danh sách membership có thể chứa dữ liệu nhạy cảm. Audit cũng cần được bảo vệ khỏi đọc hoặc sửa ngoài quyền.
+You do not need to log entire access tokens to prove the tenant. Tokens, document contents, and membership lists can contain sensitive data. Audits must also be protected from unauthorized reading or tampering.
 
-API liệt kê tenant của người dùng chỉ nên công bố những tenant và thông tin mà người dùng được phép biết. Một endpoint kiểm tra slug hoặc tenant ID cũng cần hợp đồng phản hồi phù hợp; không mặc định ai biết mã tenant đều được xem danh sách thành viên.
+An API listing a user's tenants should disclose only tenants and metadata the user is authorized to know. An endpoint checking slugs or tenant IDs also needs an appropriate response contract; do not assume anyone knowing a tenant ID may view its member list.
 
-Tenant ID thường được client biết để điều hướng. Biết ID không đồng nghĩa có quyền. Đồng thời, việc ID không phải mật khẩu không có nghĩa mọi metadata đi kèm đều được công khai.
+Tenant IDs are often known to clients for navigation. Knowing an ID does not mean having permission. At the same time, the fact that an ID is not a password does not mean all accompanying metadata is public.
 
-## 16. Ma trận kiểm thử
+## 16. Test matrix
 
-Chuẩn bị dữ liệu trong môi trường được phép:
+Prepare test data in an authorized environment:
 
 ~~~text
 T-A: ACTIVE
@@ -864,74 +864,74 @@ T-B: ACTIVE
 T-C: SUSPENDED
 
 Alice:
-    T-A: ACTIVE, có INVOICE_READ, INVOICE_WRITE, MEMBER_INVITE
-    T-B: ACTIVE, chỉ có INVOICE_READ
+    T-A: ACTIVE, has INVOICE_READ, INVOICE_WRITE, MEMBER_INVITE
+    T-B: ACTIVE, has INVOICE_READ only
 
 Bob:
-    T-A: ACTIVE, chỉ có INVOICE_READ
+    T-A: ACTIVE, has INVOICE_READ only
 
-INV-7 tồn tại ở cả T-A và T-B.
+INV-7 exists in both T-A and T-B.
 ~~~
 
-Các trường hợp cần kiểm tra theo chính sách của ví dụ:
+Cases to verify under the example's policy:
 
-| Tình huống | Kỳ vọng |
+| Scenario | Expectation |
 | --- | --- |
-| Alice dùng token T-A, chọn T-A và đọc hóa đơn T-A | Cho phép nếu hành động đủ quyền |
-| Alice dùng token T-A nhưng chọn T-B | Từ chối vì ràng buộc tenant không khớp |
-| Alice dùng token T-B và đọc hóa đơn T-B | Cho phép theo quyền đọc của T-B |
-| Alice dùng token T-B để mời thành viên T-B | Từ chối; quyền mời ở T-A không áp dụng |
-| Bob sửa selector thành T-B | Từ chối; không có context hợp lệ cho T-B |
-| Credential hợp lệ nhưng thiếu claim bắt buộc trong mô hình token-bound | Từ chối; không đổi mô hình ngầm |
-| Token sai audience hoặc từ issuer không được tin cậy | Từ chối tại bước xác thực |
-| Tenant T-C bị đình chỉ | Không tạo context API dữ liệu theo policy ví dụ |
-| Membership chuyển sang REVOKED | Yêu cầu sau phải tuân thủ chính sách thu hồi đã định nghĩa |
-| Client gửi tenant khác trong body tạo hóa đơn | Không được tạo dữ liệu ngoài tenant đã xác minh |
-| Hai tenant cùng có INV-7 | Truy vấn và cache không trộn kết quả |
-| Worker nhận job T-A sau khi vừa xử lý T-B | Không tái sử dụng context T-B |
-| Request không có tenant context | Không được đọc tập dữ liệu toàn cục |
-| Endpoint tìm kiếm hoặc đếm | Chỉ phản ánh phạm vi dữ liệu được phép |
-| Alice mở hai tab ở hai tenant | Request vẫn giữ đúng ràng buộc tenant/tài nguyên/credential |
-| Xóa rồi tạo lại tenant hoặc membership | Credential và quyền cũ không tự trở thành hợp lệ trở lại |
+| Alice uses T-A token, selects T-A, and reads T-A invoice | Permitted if action has sufficient permissions |
+| Alice uses T-A token but selects T-B | Rejected due to tenant binding mismatch |
+| Alice uses T-B token and reads T-B invoice | Permitted per T-B read permission |
+| Alice uses T-B token to invite T-B member | Rejected; T-A invite permission does not apply |
+| Bob edits selector to T-B | Rejected; no valid context for T-B |
+| Valid credential missing required claim in token-bound model | Rejected; do not silently switch models |
+| Token has wrong audience or untrusted issuer | Rejected at authentication step |
+| Tenant T-C is suspended | No data API context created per example policy |
+| Membership transitions to REVOKED | Subsequent requests follow defined revocation policy |
+| Client sends another tenant in invoice creation body | No data created outside verified tenant |
+| Two tenants both have INV-7 | Queries and caches do not mix results |
+| Worker receives T-A job right after processing T-B | Does not reuse T-B context |
+| Request has no tenant context | Cannot read global dataset |
+| Search or count endpoints | Reflect only authorized data scope |
+| Alice opens two tabs in two tenants | Requests maintain right tenant/resource/credential binding |
+| Delete and recreate tenant or membership | Old credentials and permissions do not become valid again |
 
-Cần kiểm thử cả đường thực thi, không chỉ hàm resolver:
+Verify the entire execution path, not only the resolver function:
 
-1. Endpoint lấy tenant từ đúng nguồn đã công bố.
-2. Repository nhận tenant từ context đã giải quyết.
-3. Quyền role không bị join hoặc cache ngoài phạm vi tenant.
-4. File xuất và endpoint tải kết quả có cùng ranh giới phù hợp.
-5. Lỗi kho membership không làm hệ thống mở quyền.
-6. Request bị từ chối không để lại dữ liệu hoặc side effect trái phép.
-7. Các bảo đảm về thu hồi và đồng thời đúng với mức nhất quán đã cam kết.
+1. Endpoints read tenant from the exact documented source.
+2. Repositories receive tenant from the resolved context.
+3. Role permissions are not joined or cached outside tenant scope.
+4. Export files and download endpoints enforce the same appropriate boundary.
+5. Membership-store failures do not open permissions.
+6. Rejected requests leave no unauthorized data or side effects.
+7. Revocation and concurrency guarantees match committed consistency levels.
 
-Đây là ma trận để người học xây dựng kiểm thử cho ứng dụng của mình, không phải báo cáo rằng các đoạn mã trong tài liệu đã được chạy trên một hệ thống thật.
+This is a matrix for learners to build tests for their own applications, not a report claiming code snippets in the document were run on a real system.
 
-## 17. Ngộ nhận và bài tập vận dụng
+## 17. Misconceptions and practice exercise
 
-| Ngộ nhận | Cách hiểu chính xác hơn |
+| Misconception | More accurate understanding |
 | --- | --- |
-| Có tenantId trong request là đủ | Selector cần được xác minh với credential và quan hệ quyền |
-| Tenant của IdP luôn là tenant ứng dụng | Cần ánh xạ theo hợp đồng giữa hai hệ thống |
-| Email cùng miền đồng nghĩa cùng tenant | Gia nhập tenant phải theo chính sách có thẩm quyền |
-| Một user chỉ có một role | Role thường gắn với membership và phạm vi cụ thể |
-| ADMIN ở tenant A là ADMIN toàn nền tảng | Quyền quản trị tenant và quyền vận hành nền tảng phải phân biệt |
-| Database riêng tự giải quyết mọi cô lập | Việc chọn database và cấp quyền vẫn phải đúng tenant |
-| Thêm tenant vào cache key là luôn đủ | Response còn có thể phụ thuộc chủ thể và quyền trường |
-| Token có chữ ký thì membership luôn mới | Chữ ký bảo vệ tính toàn vẹn, không tự cập nhật thay đổi quyền |
-| Không có context thì dùng tenant mặc định | Chỉ dùng mặc định nếu hợp đồng cho phép và đã xác minh |
-| Workload đọc được database nên được đọc mọi tenant | Còn phải xét phạm vi công việc được ủy quyền |
+| Having `tenantId` in the request is enough | Selectors must be verified against credentials and permission relations |
+| IdP tenant is always the application tenant | Requires mapping per contract between the two systems |
+| Same email domain means same tenant | Joining a tenant must follow authoritative policy |
+| One user has one role | Roles usually bind to membership and specific scope |
+| ADMIN in tenant A is ADMIN platform-wide | Tenant admin and platform operator rights must be separated |
+| Separate databases solve all isolation | Database selection and permission grants must still match tenant |
+| Adding tenant to cache keys is always enough | Responses may also depend on subject and field permissions |
+| Signed token means membership is always fresh | Signatures protect integrity; they do not update permission changes |
+| Missing context falls back to default tenant | Use default only if contract permits and it is verified |
+| Workload can read the DB so it can read all tenants | Must also check authorized job scope |
 
-Bài tập: thiết kế một nền tảng dự án có người dùng thuộc nhiều workspace. Một người có thể quản trị workspace A, chỉ xem workspace B và là cộng tác viên ngoài tổ chức ở workspace C.
+Exercise: design a project platform where users belong to multiple workspaces. One person can administer workspace A, only view workspace B, and be an external collaborator in workspace C.
 
-Hãy xác định:
+Determine:
 
-- Định danh tenant nào là bất biến và ai quản lý nó?
-- Cặp danh tính bên ngoài được ánh xạ sang subject nội bộ như thế nào?
-- Vai trò nằm trên user hay trên membership?
-- API dùng token ràng buộc tenant hay chọn tenant bằng membership phía server?
-- Nếu path, token và body có tenant khác nhau, server xử lý ra sao?
-- Project, file, cache, job và audit giữ tenant context thế nào?
-- Khi thu hồi membership hoặc đóng workspace, quyền cũ hết hiệu lực ở thời điểm nào?
-- Truy cập hỗ trợ chéo tenant có phạm vi và phê duyệt riêng thế nào?
+- Which tenant identifier is immutable and who manages it?
+- How is an external identity pair mapped to an internal subject?
+- Do roles live on the user or on membership?
+- Does the API use tenant-bound tokens or server-side membership selection?
+- If path, token, and body have different tenants, how does the server handle it?
+- How do projects, files, caches, jobs, and audits preserve tenant context?
+- When revoking membership or closing a workspace, when do old permissions expire?
+- How does cross-tenant support access define its separate scope and approval?
 
-Một thiết kế đủ rõ phải mô tả được đường đi từ **tenant được yêu cầu**, qua **nguồn xác nhận có thẩm quyền**, đến **context đã xác minh** và **dữ liệu thực sự bị truy cập**. Mỗi chỗ sử dụng thuộc tính tenant cần giữ nguyên ý nghĩa và ranh giới đó.
+A sufficiently clear design must describe the path from **requested tenant**, through **authoritative confirmation source**, to **verified context** and **actual accessed data**. Every place using the tenant attribute must preserve that exact meaning and boundary.

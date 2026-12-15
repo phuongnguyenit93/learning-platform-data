@@ -1,42 +1,42 @@
-# Schema validation: Xác thực cấu trúc XML mà không mở đường cho XXE
+# Schema Validation: Validating XML Structure Without Opening Paths to XXE
 
-## 1. Tổng quan và mục tiêu
+## 1. Overview and Objectives
 
-**Schema validation** trong XML là quá trình so sánh một tài liệu XML với **lược đồ (schema)** được định nghĩa trước, nhằm xác nhận phần tử, thuộc tính, namespace, thứ tự, kiểu dữ liệu và những ràng buộc cụ thể có phù hợp với **hợp đồng dữ liệu** hay không. Một XML document được gọi là *schema-valid* khi nó thỏa các quy tắc của lược đồ được sử dụng.
+**Schema validation** in XML is the process of comparing an XML document against a predefined **schema** to verify whether elements, attributes, namespaces, ordering, data types, and specific constraints conform to the **data contract**. An XML document is called *schema-valid* when it satisfies the rules of the schema used.
 
-Trong bảo mật ứng dụng, schema validation giúp **giới hạn hình dạng dữ liệu đầu vào**: trường nào được xuất hiện, trường nào bắt buộc, có thể xuất hiện bao nhiêu lần, và các giá trị phải thuộc những kiểu hoặc miền nào. Tuy nhiên:
+In application security, schema validation helps **constrain the shape of input data**: which fields may appear, which are required, how many times they may occur, and which types or ranges values must belong to. However:
 
-> **Schema-valid không đồng nghĩa với XML an toàn trước XXE, không chứng minh dữ liệu đáng tin, và không cấp quyền thực hiện hành động.**
+> **Schema-valid does not mean XML is safe from XXE, does not prove data is trustworthy, and does not grant permission to perform an action.**
 
-Lỗ hổng **XML External Entity (XXE)** có thể xảy ra nếu XML parser hoặc những thành phần xử lý liên quan giải quyết external entities, đọc tài nguyên cục bộ hoặc mạng từ nội dung không tin cậy. Những hành động đó có thể xảy ra **trước hoặc trong quá trình** tạo tree và validate. Vì vậy, việc áp XSD sau một bước parse không an toàn **không thể hồi tố xóa tác động đã xảy ra**.
+**XML External Entity (XXE)** vulnerabilities can occur if the XML parser or related processing components resolve external entities, reading local or network resources from untrusted content. Those actions can occur **before or during** tree construction and validation. Therefore, applying an XSD after an insecure parse **cannot retroactively undo side effects that have already happened**.
 
-Bài thuộc chương **XML và XXE** của module **SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION**. Module nghiên cứu các lỗi injection khi dữ liệu chưa tin cậy bị diễn giải như lệnh, truy vấn hoặc cú pháp thực thi: SQL/NoSQL, OS command, LDAP, XPath, template, XSS và prompt injection; trọng tâm là phòng vệ đúng ngữ cảnh, tham số hóa, output encoding và kiểm thử. Với XML, ngữ cảnh quan trọng nhất là **parser/validator và resolver tài nguyên**, bên cạnh hợp đồng dữ liệu, authorization và giới hạn tài nguyên.
+This lesson belongs to the **XML and XXE** chapter of the `SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION` module. The module covers injection flaws where untrusted data is interpreted as commands, queries, or executable syntax — SQL/NoSQL, OS command, LDAP, XPath, template, XSS, and prompt injection — emphasizing context-aware defense, parameterization, output encoding, and testing. For XML, the primary context is the **parser/validator and resource resolver**, alongside data contracts, authorization, and resource limits.
 
-### Kết quả học tập
+### Learning Outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích schema validation làm được gì và **không** làm được gì đối với XXE.
-2. Phân biệt **well-formed XML**, DTD validation, XSD validation, Relax NG và kiểm tra nghiệp vụ.
-3. Xác định các trust boundary: **XML bytes → parser → resolver → schema validator → domain object → business action**.
-4. Thiết kế XSD hẹp, có namespace rõ, kiểu dữ liệu, số lượng phần tử và ràng buộc giá trị.
-5. Ngăn việc tài liệu XML tự chọn **schema hoặc external resource** ngoài chính sách server.
-6. Cấu hình parser/validator an toàn theo môi trường; minh họa với **Python/lxml, Java/JAXP và .NET XmlReader**.
-7. Kiểm thử DTD/external entity, schema imports/includes, parser limits, namespace, duplicate data và quyền truy cập.
-8. Lập checklist review, vận hành và xử lý khi phát hiện XXE/schema bypass.
+1. Explain what schema validation can and **cannot** do regarding XXE.
+2. Distinguish **well-formed XML**, DTD validation, XSD validation, Relax NG, and business validation.
+3. Identify trust boundaries: **XML bytes → parser → resolver → schema validator → domain object → business action**.
+4. Design narrow XSDs with explicit namespaces, data types, occurrence bounds, and value constraints.
+5. Prevent XML documents from choosing **schemas or external resources** outside server policy.
+6. Configure parsers/validators safely by environment, illustrated with **Python/`lxml`, Java/JAXP, and .NET `XmlReader`**.
+7. Test DTDs/external entities, schema imports/includes, parser limits, namespaces, duplicate data, and access control.
+8. Create checklists for review, operations, and incident response when XXE/schema bypasses are found.
 
-## 2. Well-formed, schema-valid, authorized: ba lớp khác nhau
+## 2. Well-Formed, Schema-Valid, Authorized: Three Distinct Layers
 
-Một tài liệu XML có thể **đúng cú pháp** nhưng **sai hợp đồng dữ liệu**; cũng có thể hợp lệ theo XSD nhưng yêu cầu thao tác mà actor không được phép thực hiện.
+An XML document can be **syntactically valid** yet **violate the data contract**; it can also satisfy an XSD yet request an operation the actor is unauthorized to perform.
 
-| Lớp | Câu hỏi kiểm tra | Ví dụ | Không đảm bảo |
+| Layer | Verification Question | Example | What It Does Not Guarantee |
 | --- | --- | --- | --- |
-| **Well-formed** | XML có đúng cú pháp, tag đóng/mở, quote và nesting không? | `<Order><Amount>10</Amount></Order>` | Không biết `Amount` có được phép hay không. |
-| **Schema-valid** | Cấu trúc/kiểu/giới hạn có khớp XSD được chọn? | `Amount` phải là decimal lớn hơn 0. | Không biết actor có quyền tạo đơn hoặc tenant nào. |
-| **Authorized/domain-valid** | Đối tượng, quan hệ và hành động có hợp lệ theo nghiệp vụ/quyền? | Account A chỉ tạo đơn trong tenant A. | Không thay yêu cầu parser ngăn XXE trước đó. |
-| **Resource-safe** | Parser/validator có bị dùng để đọc file/network hoặc cạn CPU/RAM không? | Không resolve DTD/entity/schema URL từ input. | Không thay schema hoặc quyền nghiệp vụ. |
+| **Well-formed** | Is the XML syntactically valid with matching open/close tags, quotes, and nesting? | `<Order><Amount>10</Amount></Order>` | Does not know whether `Amount` is allowed. |
+| **Schema-valid** | Do structure/types/constraints match the chosen XSD? | `Amount` must be a decimal greater than 0. | Does not know if the actor is allowed to create an order or which tenant. |
+| **Authorized/domain-valid** | Are objects, relationships, and actions valid per business rules/permissions? | Account A may create orders only in tenant A. | Does not replace the requirement for the parser to block XXE beforehand. |
+| **Resource-safe** | Can the parser/validator be abused to read files/networks or exhaust CPU/RAM? | Does not resolve DTDs/entities/schema URLs from input. | Does not replace schema or business permissions. |
 
-Ví dụ tài liệu đúng cú pháp nhưng sai loại dữ liệu:
+Example of a syntactically valid document with an invalid data type:
 
 ~~~xml
 <Order xmlns="urn:example:orders:v1">
@@ -46,9 +46,9 @@ Ví dụ tài liệu đúng cú pháp nhưng sai loại dữ liệu:
 </Order>
 ~~~
 
-Tài liệu này có thể **well-formed**, nhưng XSD yêu cầu `Amount` là decimal sẽ từ chối.
+This document can be **well-formed**, yet an XSD requiring `Amount` to be a decimal will reject it.
 
-Ví dụ khác:
+Another example:
 
 ~~~xml
 <Order xmlns="urn:example:orders:v1">
@@ -58,69 +58,69 @@ Ví dụ khác:
 </Order>
 ~~~
 
-Tài liệu có thể hợp lệ theo XSD, nhưng nếu API nhận nó từ actor không có quyền tạo đơn, hoặc `OrderId` trùng với đơn thuộc tenant khác, **vẫn phải từ chối tại business/authorization layer**.
+This document may be XSD-valid, yet if the API receives it from an actor lacking order-creation rights, or `OrderId` collides with an order in another tenant, **the business/authorization layer must still reject it**.
 
-### 2.1. Schema validation không tự tạo tính toàn vẹn nguồn
+### 2.1. Schema Validation Does Not Establish Source Integrity
 
-XSD không phải chữ ký số, không xác minh nguồn gửi, không xác thực TLS và không kiểm tra ai đã tạo XML. Một tài liệu **do người gửi không đáng tin tạo** vẫn có thể là tài liệu **schema-valid**.
+XSD is not a digital signature; it does not verify the sender, validate TLS, or check who created the XML. A document **crafted by an untrusted sender** can still be **schema-valid**.
 
-### 2.2. Validation không nên có side effect nghiệp vụ
+### 2.2. Validation Should Have No Business Side Effects
 
-Nên hoàn tất **parse an toàn → validate schema → map thành DTO → validate quyền/nghiệp vụ** trước khi ghi database, phát message hoặc gọi dịch vụ ngoài. Tránh vừa parse vừa cập nhật trạng thái để rồi chỉ sau đó mới phát hiện lỗi schema.
+Complete **safe parse → validate schema → map to DTO → validate permissions/business rules** before writing to a database, publishing messages, or calling external services. Avoid updating state incrementally during parsing only to discover a schema error later.
 
-## 3. Các loại schema XML: DTD, XSD và Relax NG
+## 3. XML Schema Types: DTD, XSD, and Relax NG
 
-XML có nhiều cơ chế mô tả và xác thực cấu trúc.
+XML has several mechanisms for describing and validating structure.
 
-| Cơ chế | Đặc trưng | Cân nhắc bảo mật |
+| Mechanism | Characteristics | Security Considerations |
 | --- | --- | --- |
-| **DTD** | Quy tắc declaration element/attribute và entity; có thể khai báo trong hoặc ngoài XML. | **DTD liên quan trực tiếp tới entity handling**; nếu không cần, nên cấm DOCTYPE/DTD. |
-| **XSD (XML Schema Definition)** | Ngôn ngữ schema bằng XML, hỗ trợ namespace, type, occurrence, facets, identity constraints. | Hữu ích để kiểm soát dữ liệu; **không tự vô hiệu external entities** hoặc external schema resolution. |
-| **Relax NG** | Mô tả cấu trúc XML theo grammar; có XML hoặc compact syntax. | Cần vẫn cấu hình parser/resolver và giới hạn tài nguyên; validator không thay XXE defense. |
-| **Schematron** | Kiểm tra các điều kiện/assertion trên XML, thường dựa XPath/XSLT trong quy trình triển khai. | Có thể có execution/resource capabilities tùy engine; cần cô lập, quản lý rules và không tin source tùy ý. |
+| **DTD** | Element/attribute and entity declaration rules; can be declared inside or outside XML. | **DTD is directly tied to entity handling**; if unneeded, prohibit DOCTYPE/DTD. |
+| **XSD (XML Schema Definition)** | XML-based schema language supporting namespaces, types, occurrences, facets, identity constraints. | Useful for constraining data; **does not automatically disable external entities** or external schema resolution. |
+| **Relax NG** | Grammar-based XML structure description; supports XML or compact syntax. | Still requires configuring parsers/resolvers and resource limits; validators do not replace XXE defenses. |
+| **Schematron** | Checks conditions/assertions over XML, often backed by XPath/XSLT in implementations. | May expose execution/resource capabilities depending on engine; requires isolation, rule management, and untrusted-source protections. |
 
-Bài tập trung vào **XSD** vì nó thường được sử dụng trong các dịch vụ XML/SOAP và tích hợp dữ liệu doanh nghiệp. Nguyên tắc về resolver, quyền và dữ liệu chưa tin cậy cũng áp dụng khi dùng cơ chế validation khác.
+This lesson focuses on **XSD** because it is widely used in XML/SOAP services and enterprise data integrations. The principles concerning resolvers, privileges, and untrusted data also apply to other validation mechanisms.
 
-### 3.1. DTD validation khác chính sách XXE
+### 3.1. DTD Validation Differs from XXE Policy
 
-Một DTD có thể mô tả định dạng tài liệu, nhưng cũng có thể gắn với **entity declarations**. Việc dùng một **external DTD** hoặc bật entity expansion tùy parser có thể làm phát sinh truy cập filesystem/network. Nếu giao thức không bắt buộc DTD, phương án mạnh nhất thường là **từ chối DOCTYPE**.
+A DTD can describe document formatting, yet can also carry **entity declarations**. Using an **external DTD** or enabling entity expansion depending on the parser can cause filesystem/network access. If the protocol does not mandate DTDs, the strongest option is usually **rejecting DOCTYPE**.
 
-Nếu một giao thức buộc phải hỗ trợ DTD, cần threat model và cách triển khai chuyên biệt: **chỉ DTD được đóng gói và phê duyệt, resolver allowlist, không tải tài nguyên không tin cậy, parser có giới hạn**. Không bật DTD cho mọi tài liệu chỉ để "schema validation hoạt động".
+If a protocol genuinely requires supporting DTDs, design a dedicated threat model and implementation: **only packaged and approved DTDs, allowlist resolvers, no untrusted resource fetches, and bounded parsers**. Never enable DTDs for all documents merely "to make schema validation work".
 
-## 4. Luồng xử lý an toàn: parser đứng trước validator
+## 4. Secure Processing Flow: The Parser Comes Before the Validator
 
-Trong nhiều thư viện, XML cần được phân tích cú pháp thành một cấu trúc hoặc luồng sự kiện **trước khi schema validator có thể xác nhận nội dung**.
+In many libraries, XML must be parsed into a structure or event stream **before the schema validator can verify its content**.
 
 ~~~mermaid
 flowchart TD
-    A["XML bytes từ HTTP / file / queue"] --> B["Giới hạn request bytes"]
-    B --> C["XML parser với DTD/external resolution bị cấm"]
-    C --> D{"Có DOCTYPE, parse error hoặc vượt quota?"}
-    D -->|"Có"| R["Từ chối, ghi nhận lỗi an toàn"]
-    D -->|"Không"| E["Schema validator dùng XSD đã được server phê duyệt"]
-    E --> F{"Đúng cấu trúc và datatype?"}
-    F -->|"Không"| R
-    F -->|"Có"| G["Map sang domain DTO có kiểu"]
+    A["XML bytes from HTTP / file / queue"] --> B["Limit request bytes"]
+    B --> C["XML parser with DTD/external resolution disabled"]
+    C --> D{"DOCTYPE present, parse error, or quota exceeded?"}
+    D -->|"Yes"| R["Reject, record error safely"]
+    D -->|"No"| E["Schema validator using server-approved XSD"]
+    E --> F{"Valid structure and datatypes?"}
+    F -->|"No"| R
+    F -->|"Yes"| G["Map to typed domain DTO"]
     G --> H["Business validation + actor/tenant authorization"]
-    H --> I{"Đủ quyền và đúng nghiệp vụ?"}
-    I -->|"Không"| R
-    I -->|"Có"| J["Thực hiện thao tác có kiểm soát"]
+    H --> I{"Authorized and business-valid?"}
+    I -->|"No"| R
+    I -->|"Yes"| J["Execute controlled operation"]
 ~~~
 
-**Điểm quan trọng:** Nếu parser đã truy cập file hoặc gọi URL trong bước C, validator ở bước E **không ngăn được side effect đã xảy ra**. Do đó, việc cấu hình an toàn phải bắt đầu **trước khi parse đầu vào chưa tin cậy**.
+**Critical point:** If the parser already accessed a file or called a URL in step C, the validator in step E **cannot undo side effects that occurred**. Therefore, secure configuration must start **before parsing untrusted input**.
 
-### 4.1. Các trust boundary cần kiểm tra
+### 4.1. Trust Boundaries to Inspect
 
-- **Network → XML bytes:** giới hạn kích thước, xác thực nguồn và loại nội dung theo hợp đồng.
-- **XML bytes → parser:** không cho tài liệu bật DTD/external entities hoặc yêu cầu tài nguyên ngoài.
-- **Parser → schema:** chỉ chọn schema đã được deploy và kiểm soát, không dùng URL từ XML làm nguồn tin cậy.
-- **Schema → domain model:** chỉ map đúng phần tử/namespace/kiểu, không lấy object tùy ý.
-- **Domain model → action:** kiểm tra quyền actor, tenant, số lượng và business invariants.
-- **Errors/logs → người dùng:** không lộ nội dung file, network endpoint, stack trace hoặc dữ liệu nhạy cảm qua lỗi.
+- **Network → XML bytes:** cap size, authenticate source, and enforce content type per contract.
+- **XML bytes → parser:** disallow documents from enabling DTDs/external entities or requesting external resources.
+- **Parser → schema:** choose only deployed, controlled schemas; never trust URLs from XML.
+- **Schema → domain model:** map only exact elements/namespaces/types; never instantiate arbitrary objects.
+- **Domain model → action:** enforce actor permissions, tenant scope, counts, and business invariants.
+- **Errors/logs → users:** never leak file contents, network endpoints, stack traces, or sensitive data via errors.
 
-## 5. XXE: Vì sao schema validation không đủ?
+## 5. XXE: Why Is Schema Validation Insufficient?
 
-Một XML document có thể khai báo **DTD** và external entity. Ví dụ minh họa an toàn về mặt ý định học thuật, sử dụng một **đường dẫn giả định trong môi trường lab**:
+An XML document can declare a **DTD** and external entity. Academically safe illustrative example using a **dummy path in a lab environment**:
 
 ~~~xml
 <?xml version="1.0"?>
@@ -134,39 +134,39 @@ Một XML document có thể khai báo **DTD** và external entity. Ví dụ min
 </Order>
 ~~~
 
-Nếu một parser được cấu hình **giải quyết external entity**, nó có thể tìm cách đọc tệp `/tmp/xxe-lab.txt` trong quá trình phân tích. Tệp này chỉ là ví dụ về ranh giới đọc file, **không cần tồn tại hoặc được đọc trong bài thực hành**. Mã bảo vệ phải từ chối XML có DOCTYPE/external entity trước khi chúng có cơ hội được xử lý.
+If a parser is configured to **resolve external entities**, it may attempt to read `/tmp/xxe-lab.txt` while parsing. This file illustrates only the file-read boundary and **does not need to exist or be read during exercises**. Defensive code must reject XML containing DOCTYPE/external entities before they can be processed.
 
-Các tác động XXE có thể gồm:
+Potential XXE impacts include:
 
-- **Local file disclosure** khi parser có quyền đọc file và có đường rò dữ liệu phù hợp.
-- **Server-side request** tới tài nguyên mạng khi resolver hỗ trợ và mạng cho phép.
-- **Resource exhaustion** do entity expansion hoặc các cấu trúc xử lý phức tạp.
-- Các biến thể khác phụ thuộc thư viện, giao thức, parser, resolver, outbound network policy và cách app dùng kết quả.
+- **Local file disclosure** if the parser has file read permissions and an output channel exists.
+- **Server-side requests** to network resources when supported by the resolver and permitted by the network.
+- **Resource exhaustion** via entity expansion or complex processing structures.
+- Other variants depending on library, protocol, parser, resolver, outbound network policy, and how the app uses results.
 
-Không phải mọi payload hoặc mọi parser đều thực hiện những hành vi đó; phân tích rủi ro cần xem **cấu hình và phiên bản thực tế**.
+Not every payload or parser exhibits all of these behaviors; risk analysis must inspect **actual configuration and version**.
 
-### 5.1. Vì sao XSD có thể từ chối output nhưng vẫn quá muộn?
+### 5.1. Why Can XSD Reject Output Yet Still Be Too Late?
 
-Giả sử entity trên được mở rộng thành một string không khớp pattern `OrderId`. XSD sẽ từ chối document. Nhưng nếu việc đọc file đã xảy ra trong lúc parse, kết quả "XSD invalid" **không chứng minh không có tác động bảo mật**.
+Suppose the entity above expands into a string failing the `OrderId` pattern. XSD will reject the document. Yet if the file read occurred during parsing, an "XSD invalid" outcome **does not prove zero security impact**.
 
-### 5.2. Có thể chỉ chặn từ khóa ENTITY bằng regex không?
+### 5.2. Can You Just Block the Keyword `ENTITY` with Regex?
 
-Không nên. XML có grammar riêng, internal/external DTD subsets, entity references, encoding, namespaces và parser behavior. Regex tìm vài token không thay được **cấu hình parser** hoặc bộ parse đúng XML.
+No. XML has its own grammar, internal/external DTD subsets, entity references, encodings, namespaces, and parser behaviors. Regex matching a few tokens cannot replace **parser configuration** or true XML parsing.
 
-**Phòng vệ ưu tiên:** cấm DOCTYPE/DTD khi không cần; vô hiệu external entities và external resource resolution; sử dụng XSD server-controlled; đặt limits/isolations.
+**Priority defenses:** disallow DOCTYPE/DTD when unneeded; disable external entities and external resource resolution; use server-controlled XSDs; enforce limits and isolation.
 
-## 6. XSD cho một hợp đồng XML nhỏ, có namespace rõ
+## 6. XSD for a Small XML Contract with Explicit Namespaces
 
-Giả sử API nhận thông tin một đơn hàng. Hợp đồng yêu cầu:
+Suppose an API accepts order details. The contract requires:
 
-- Root element là `Order` trong namespace `urn:example:orders:v1`.
-- `OrderId` bắt buộc, chỉ chứa chữ in hoa, số và dấu gạch nối, tối đa 40 ký tự.
-- `Amount` là decimal lớn hơn 0 và không quá 1.000.000; không quá hai chữ số thập phân.
-- `Currency` chỉ là `VND` hoặc `USD`.
-- Thứ tự element cố định: `OrderId`, `Amount`, `Currency`.
-- Không có element hoặc attribute tùy ý ngoài schema.
+- Root element is `Order` in namespace `urn:example:orders:v1`.
+- `OrderId` is required, uppercase letters, digits, and hyphens only, max 40 characters.
+- `Amount` is a decimal greater than 0 and at most 1,000,000, with up to two fractional digits.
+- `Currency` is strictly `VND` or `USD`.
+- Fixed element order: `OrderId`, `Amount`, `Currency`.
+- No arbitrary elements or attributes outside the schema.
 
-### 6.1. XML hợp lệ theo hợp đồng
+### 6.1. Valid XML Under the Contract
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -177,7 +177,7 @@ Giả sử API nhận thông tin một đơn hàng. Hợp đồng yêu cầu:
 </Order>
 ~~~
 
-### 6.2. XSD minh họa
+### 6.2. Illustrative XSD
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -222,45 +222,45 @@ Giả sử API nhận thông tin một đơn hàng. Hợp đồng yêu cầu:
 </xs:schema>
 ~~~
 
-**Cách XSD này giới hạn dữ liệu:**
+**How this XSD constrains data:**
 
-- `xs:sequence` yêu cầu các phần tử xuất hiện đúng thứ tự.
-- Các element không có `minOccurs/maxOccurs` riêng mặc định là **bắt buộc, xuất hiện đúng một lần** theo XSD.
-- `xs:decimal` cùng các facets kiểm tra miền và độ chính xác theo **decimal lexical/value space** của XSD.
-- `xs:enumeration` từ chối loại tiền tệ không được định nghĩa.
-- `targetNamespace`/`elementFormDefault` giúp yêu cầu đúng namespace cho các phần tử.
-- Không có `xs:any` hay `xs:anyAttribute` nên tài liệu không thể tự thêm element/attribute tùy ý ở những vị trí này.
+- `xs:sequence` enforces exact element ordering.
+- Elements without explicit `minOccurs/maxOccurs` default to **required, occurring exactly once** in XSD.
+- `xs:decimal` with facets checks range and precision within XSD's **decimal lexical/value space**.
+- `xs:enumeration` rejects undefined currencies.
+- `targetNamespace`/`elementFormDefault` enforce the proper namespace on elements.
+- Absence of `xs:any` or `xs:anyAttribute` prevents arbitrary extra elements/attributes at these positions.
 
-**Chú ý:** Ví dụ giới hạn nội dung bài học, không phải schema thanh toán production hoàn chỉnh. Tiền tệ thật có quy tắc đơn vị/thập phân, rounding, business limit và fraud controls riêng; không giải quyết chỉ bằng `fractionDigits`.
+**Note:** This example is scoped to the lesson, not a complete production payment schema. Real currencies have distinct minor-unit rules, rounding, business limits, and fraud controls not solved by `fractionDigits` alone.
 
-### 6.3. Vì sao dùng decimal thay vì float cho tiền?
+### 6.3. Why Use Decimal Instead of Float for Money?
 
-Các kiểu floating-point nhị phân có thể tạo sai số biểu diễn và so sánh. Nếu nghiệp vụ làm việc với tiền, nên map giá trị hợp lệ từ XSD sang **decimal chính xác hoặc integer minor units** theo chính sách tiền tệ, không tự động chuyển sang floating-point rồi sử dụng để thanh toán.
+Binary floating-point types can introduce representation and comparison inaccuracies. When handling currency, map validated XSD values to **exact decimals or integer minor units** per currency policy, never converting automatically to floating-point for payments.
 
-## 7. Những điều XSD kiểm tra được và không được
+## 7. What XSD Can and Cannot Validate
 
-| Nhu cầu | XSD có thể làm? | Giới hạn thực tế |
+| Requirement | Can XSD Enforce? | Practical Limitation |
 | --- | --- | --- |
-| Root element và namespace | Có | Phải validate bằng schema server-side đúng namespace/version. |
-| Số lượng và thứ tự phần tử | Có qua occurrence/`xs:sequence`/`choice` | Cấu trúc schema rộng hoặc wildcard có thể làm yếu contract. |
-| Kiểu dữ liệu | Có: string, decimal, integer, date, boolean... | Mapping sang ngôn ngữ host cần thận trọng kiểu/precision/timezone. |
-| Length/pattern/enum/range | Có qua facets | Regex XSD khác regex một số ngôn ngữ; hạn chế tài nguyên. |
-| Uniqueness/key/keyref trong phạm vi schema hỗ trợ | Có (`xs:unique`/`xs:key`/`xs:keyref`) | Không thay unique constraint trong database hoặc tenant authorization. |
-| Giá trị hợp lệ theo business rules phức tạp | Một phần, tùy XSD version/engine | Cần business validation riêng. |
-| Người dùng có quyền tạo/sửa đơn | Không | Server authorization. |
-| DTD/external entity không được resolve | **Không** | Cấu hình parser/resolver trước và trong validation. |
-| Không tải XSD từ URL người dùng | **Không tự động** | Chọn schema local/pinned; chặn remote import/include. |
-| Không bị DoS/XML bomb | **Không** | Giới hạn bytes, depth, node/attributes, CPU/RAM/time. |
-| Chữ ký số/tính toàn vẹn nguồn | Không | Signature/TLS/authentication theo giao thức. |
-| Output HTML/SQL an toàn | Không | Contextual encoding/binding ở sink tiếp theo. |
+| Root element and namespace | Yes | Must validate against server-side schema with matching namespace/version. |
+| Element count and order | Yes, via occurrence/`xs:sequence`/`choice` | Broad schemas or wildcards can weaken the contract. |
+| Data types | Yes: string, decimal, integer, date, boolean... | Mapping to host language types requires care for precision/timezones. |
+| Length/pattern/enum/range | Yes, via facets | XSD regex differs from some language regexes; watch resource cost. |
+| Uniqueness/key/keyref within schema scope | Yes (`xs:unique`/`xs:key`/`xs:keyref`) | Does not replace DB unique constraints or tenant authorization. |
+| Complex business validity rules | Partially, depending on XSD version/engine | Requires dedicated business validation. |
+| User permission to create/edit order | No | Server authorization. |
+| DTD/external entities not resolved | **No** | Configure parser/resolver before and during validation. |
+| Not loading XSD from user URL | **Not automatically** | Select local/pinned schema; block remote imports/includes. |
+| Immunity to DoS/XML bombs | **No** | Bound bytes, depth, nodes/attributes, CPU/RAM/time. |
+| Digital signature/source integrity | No | Signatures/TLS/authentication per protocol. |
+| Safe HTML/SQL output | No | Contextual encoding/binding at downstream sinks. |
 
-### 7.1. XSD hợp lệ không chứng minh "input sạch"
+### 7.1. XSD Validity Does Not Prove "Clean Input"
 
-Có thể XML được phép chứa ghi chú có chuỗi `<script>` dưới dạng text. Nếu XSD cho `xs:string`, giá trị này có thể hợp lệ. Nếu ứng dụng về sau đưa nó vào `innerHTML`, vẫn có thể có **XSS**. XSD giới hạn cấu trúc XML, **không tự encode cho HTML, SQL, shell hay template engine**.
+XML might allow a notes field containing `<script>` as text. If XSD permits `xs:string`, that value is valid. If the application later inserts it into `innerHTML`, **XSS** can still occur. XSD constrains XML structure; it **does not automatically encode for HTML, SQL, shells, or template engines**.
 
-## 8. Schema phải do server chọn, không theo gợi ý từ XML
+## 8. The Server Must Choose the Schema, Not Hints in the XML
 
-Một XML document có thể chứa gợi ý namespace/schema:
+An XML document may contain namespace/schema location hints:
 
 ~~~xml
 <Order
@@ -274,33 +274,33 @@ Một XML document có thể chứa gợi ý namespace/schema:
 </Order>
 ~~~
 
-`xsi:schemaLocation` là **gợi ý vị trí schema**, không phải quyền cho phép client chỉ định bất kỳ URL mà server phải truy cập. Tùy thư viện/validator, nếu bật các cơ chế tự tìm schema hoặc process location hints, một document không tin cậy có thể kích hoạt việc tải schema ngoài.
+`xsi:schemaLocation` is a **schema location hint**, not permission for the client to specify an arbitrary URL that the server must fetch. Depending on the library/validator, enabling automatic schema discovery or location-hint processing lets untrusted documents trigger external schema loads.
 
-**Thiết kế an toàn:**
+**Secure design:**
 
-1. Server xác định **API endpoint/version → schema ID** bằng cấu hình tin cậy.
-2. Schema được deploy như **artifact local** hoặc catalog đã phê duyệt, quản lý version/hash.
-3. Validator không tự lấy schema từ `xsi:schemaLocation`, `xsi:noNamespaceSchemaLocation` hoặc request-provided URL.
-4. External imports/includes từ schema cũng bị từ chối hoặc resolve qua **catalog allowlist không dùng mạng tùy ý**.
-5. XML đầu vào vẫn cần DTD/entity restrictions và resource limits.
+1. The server maps **API endpoint/version → schema ID** via trusted configuration.
+2. Schemas are deployed as **local artifacts** or an approved catalog with version/hash management.
+3. The validator never fetches schemas from `xsi:schemaLocation`, `xsi:noNamespaceSchemaLocation`, or request-provided URLs.
+4. External schema imports/includes are also rejected or resolved via an **allowlisted catalog without arbitrary networking**.
+5. Input XML still requires DTD/entity restrictions and resource limits.
 
-### 8.1. Tránh cho user upload XSD để tự validate
+### 8.1. Avoid Letting Users Upload XSDs to Self-Validate
 
-Nếu endpoint cho caller gửi cả XML và XSD rồi backend validate tùy ý, XSD đã trở thành **đầu vào điều khiển grammar và có thể ảnh hưởng resolver/chi phí**. Đây không phải mô hình API dữ liệu thông thường.
+If an endpoint lets callers supply both XML and an XSD for arbitrary backend validation, the XSD becomes **untrusted input controlling grammar, resolvers, and resource cost**. That is not a typical data API pattern.
 
-Nếu sản phẩm thực sự là dịch vụ "validate bất kỳ XML/XSD" cho người dùng, cần coi cả schema là untrusted: chạy trong sandbox/worker quyền thấp, hạn chế imports/includes/network/file, quota, phân loại lỗi và không dùng để tự động quyết định dữ liệu đã đáng tin cho nghiệp vụ khác.
+If a product genuinely offers an "arbitrary XML/XSD validator" service for users, treat schemas as untrusted too: run in a low-privilege sandbox/worker, restrict imports/includes/network/files, enforce quotas, classify errors, and never treat validation success as proof that data is safe for other business operations.
 
-### 8.2. External include/import trong schema
+### 8.2. External Includes/Imports in Schemas
 
-Một XSD có thể tham chiếu lược đồ khác bằng `xs:include`, `xs:import` hoặc cơ chế tham chiếu phù hợp. Dù **schema gốc nằm local**, nếu resolver cho phép đi ra internet hoặc filesystem không kiểm soát, chuỗi phụ thuộc vẫn có thể đọc ngoài policy.
+An XSD can reference other schemas via `xs:include`, `xs:import`, or equivalent directives. Even if the **root schema is local**, if the resolver can reach the Internet or uncontrolled filesystems, the dependency chain can still read outside policy.
 
-Với schema được quản lý trong source code, một phương án thực tế là **đóng gói tất cả dependencies và chỉ định catalog/allowlist** theo định danh versioned. Nếu không cần schema dependencies, **từ chối hoàn toàn external resolution**.
+For schemas managed in source code, a practical approach is **packaging all dependencies and configuring a catalog/allowlist** keyed by versioned identifiers. If schema dependencies are unneeded, **reject external resolution completely**.
 
-## 9. Namespace: xác nhận bằng URI chứ không đoán qua prefix
+## 9. Namespaces: Verify by URI Rather Than Guessing by Prefix
 
-XML namespaces giúp phân biệt các phần tử trùng tên ở hệ thống khác nhau.
+XML namespaces distinguish identically named elements across different systems.
 
-Hai tài liệu dưới đây có thể diễn tả cùng expanded name:
+These two documents express the exact same expanded name:
 
 ~~~xml
 <Order xmlns="urn:example:orders:v1">
@@ -318,120 +318,120 @@ Hai tài liệu dưới đây có thể diễn tả cùng expanded name:
 </o:Order>
 ~~~
 
-Prefix `o` chỉ là bí danh cục bộ. Việc xác thực đúng cần dựa trên **namespace URI + local name**, không yêu cầu literal prefix giống nhau.
+Prefix `o` is only a local alias. Correct verification must check **namespace URI + local name**, without requiring identical literal prefixes.
 
-### 9.1. Tránh chỉ so sánh localName
+### 9.1. Avoid Comparing Only `localName`
 
-Nếu code đọc “element có local name `Order`” mà bỏ qua namespace, một element thuộc namespace khác có thể bị hiểu nhầm. Trong nhiều tình huống, XSD đúng target namespace có thể từ chối tài liệu ấy. Khi map XML sang DTO, phải **tiếp tục tôn trọng namespace và thứ tự đã validate**.
+If code checks "element with local name `Order`" while ignoring the namespace, an element from another namespace can be misinterpreted. In many cases, an XSD with the right target namespace will reject that document. When mapping XML to a DTO, **continue respecting the validated namespace and order**.
 
-### 9.2. Namespace URI không phải URL cần tự tải
+### 9.2. A Namespace URI Is Not a URL to Auto-Fetch
 
-Một namespace URI có thể trông giống URL HTTP, nhưng nó thường là **định danh logic**, không phải chỉ dẫn để parser fetch trang đó. Không viết code "tải namespace URI để kiểm tra hợp lệ" nếu giao thức không yêu cầu; điều đó tạo thêm một server-side resource boundary.
+A namespace URI may look like an HTTP URL, yet it is typically a **logical identifier**, not an instruction for the parser to fetch that page. Never write code that "downloads the namespace URI to verify validity" unless required by a protocol; doing so introduces an unnecessary server-side resource boundary.
 
-## 10. Thiết kế schema hẹp, fail closed
+## 10. Designing Narrow, Fail-Closed Schemas
 
-Một số tính năng XSD tạo ra sự linh hoạt, nhưng cũng có thể làm giảm hiệu quả validation nếu không được giới hạn.
+Certain XSD features introduce flexibility that can weaken validation if left unrestricted.
 
-### 10.1. Tránh wildcard quá rộng
+### 10.1. Avoid Overly Broad Wildcards
 
 ~~~xml
-<!-- Rộng hơn nhiều so với hợp đồng element cố định. -->
+<!-- Far broader than a fixed-element contract. -->
 <xs:any minOccurs="0" maxOccurs="unbounded"
         processContents="skip"/>
 ~~~
 
-`xs:any` có thể cho phép một tập phần tử mở rộng; `processContents="skip"` có thể tránh validate nội dung của các phần tử wildcard, còn `lax` có thể chấp nhận nội dung khi không có schema phù hợp. Chúng hữu ích cho extension points được thiết kế cẩn thận, **không nên dùng làm mặc định** cho API nhạy cảm.
+`xs:any` permits extensible elements; `processContents="skip"` skips schema validation on wildcard element content, while `lax` accepts content when no matching schema exists. While useful for carefully designed extension points, they **should not be used by default** on sensitive APIs.
 
-Nếu cần extension:
+If extensions are needed:
 
-- Định nghĩa namespace hoặc element scope cho extension.
-- Giới hạn độ lớn/số lượng.
-- Chỉ xử lý những extension được phép trong code.
-- Không coi việc XSD bỏ qua extension là lý do để backend thực thi nó.
+- Define a specific namespace or element scope for extensions.
+- Limit size and count.
+- Process only explicitly permitted extensions in code.
+- Never treat XSD skipping extensions as justification for the backend executing them.
 
-### 10.2. minOccurs/maxOccurs cần theo nghiệp vụ
+### 10.2. `minOccurs`/`maxOccurs` Must Match Business Logic
 
-Một trường `Amount` chỉ nên xuất hiện đúng một lần. Nếu khai báo `maxOccurs="unbounded"` không chủ đích, caller có thể gửi nhiều phần tử và các layer đọc "first"/"last" khác nhau, tạo **parser differential hoặc business-logic ambiguity**.
+An `Amount` field should appear exactly once. If `maxOccurs="unbounded"` is left open unintentionally, callers can submit multiple elements and different layers may pick "first" vs. "last", creating **parser differentials or business-logic ambiguity**.
 
-XSD nên thể hiện đúng: không có lựa chọn mơ hồ, trường bắt buộc đúng một lần, danh sách có **giới hạn hữu hạn** theo business use case.
+XSDs should be exact: no ambiguous choices, required fields appearing once, and lists having **finite bounds** matching the business use case.
 
-### 10.3. xs:anyType và attribute wildcard
+### 10.3. `xs:anyType` and Attribute Wildcards
 
-`xs:anyType` hoặc `xs:anyAttribute` có thể giúp chấp nhận dữ liệu mở rộng, nhưng nếu backend sau đó tự diễn giải các trường thêm như config, query, command, template hoặc class name, **schema không còn đảm bảo contract hẹp**. Chỉ dùng chúng ở vị trí có nhu cầu thật và xử lý thêm bằng allowlist.
+`xs:anyType` or `xs:anyAttribute` can accept extensible data, yet if the backend subsequently interprets extra fields as configs, queries, commands, templates, or class names, **the schema no longer enforces a narrow contract**. Use them only where genuinely needed and enforce an allowlist afterward.
 
-### 10.4. Pattern không thay kiểu và quota
+### 10.4. Patterns Do Not Replace Types and Quotas
 
-XSD `xs:pattern` kiểm soát giá trị lexical theo ngôn ngữ pattern của XML Schema. Không nên giả định nó hoàn toàn giống JavaScript/PCRE regex. Regex phức tạp có thể tạo vấn đề hiệu năng tùy implementation; giới hạn kích thước đầu vào và review pattern, không dựa vào "regex đủ chặt" để giải quyết mọi hành vi.
+XSD `xs:pattern` constrains lexical values using XML Schema's pattern language. Do not assume it behaves identically to JavaScript/PCRE regex. Complex regexes can cause performance issues depending on implementation; limit input sizes and review patterns rather than relying on a "tight enough regex" for everything.
 
-### 10.5. Schema versioning
+### 10.5. Schema Versioning
 
-Với hệ thống tích hợp lâu dài, cần quy định:
+For long-lived integration systems, specify:
 
-- Version nào được hỗ trợ tại endpoint nào.
-- Bản schema nào là source of truth và có hash/version rõ.
-- Dữ liệu version cũ được migrate/validate bằng cơ chế nào.
-- Có cho phép unknown elements/attributes hay không.
-- Khi triển khai schema mới, có ảnh hưởng đến parser, resolver, authorization hay domain DTO không.
+- Which version is supported at each endpoint.
+- Which schema artifact is the source of truth, with explicit hash/version.
+- How legacy-version data is migrated/validated.
+- Whether unknown elements/attributes are rejected.
+- How new schema rollouts affect parsers, resolvers, authorization, and domain DTOs.
 
-**Fail closed:** nếu không xác định được schema version đã được phê duyệt, từ chối thay vì tải XSD từ URL của người gửi hoặc dùng `anyType` cho qua.
+**Fail closed:** if an approved schema version cannot be determined, reject rather than fetching an XSD from a sender-supplied URL or letting `anyType` pass.
 
-## 11. Mapping XML sang domain object: validate xong chưa phải kết thúc
+## 11. Mapping XML to Domain Objects: Validation Is Not the Finish Line
 
-Một XML document có thể đúng XSD nhưng khi map sang object, ứng dụng vẫn cần:
+An XML document can conform to an XSD, yet when mapping to objects the application still needs to:
 
-1. Chọn các phần tử và thuộc tính đúng **expanded QName**.
-2. Chuyển kiểu không mất độ chính xác.
-3. Kiểm tra giá trị liên hệ với dữ liệu ngoài (foreign keys, account ownership).
-4. Bảo đảm tài nguyên thuộc tenant/actor hiện tại.
-5. Xử lý transaction/idempotency đúng.
-6. Không đưa raw XML text vào interpreter khác như SQL, HTML, shell hoặc XPath.
+1. Select elements and attributes by exact **expanded QName**.
+2. Convert types without losing precision.
+3. Validate values against external state (foreign keys, account ownership).
+4. Ensure resources belong to the current tenant/actor.
+5. Handle transactions/idempotency properly.
+6. Never feed raw XML text into other interpreters such as SQL, HTML, shells, or XPath.
 
-### 11.1. Ví dụ Amount
+### 11.1. `Amount` Example
 
-`<Amount>125.50</Amount>` thỏa XSD `xs:decimal`. Trong Python, nên map sang `Decimal("125.50")` và xử lý quy tắc tiền tệ, không tự động dùng `float` nếu nghiệp vụ đòi hỏi độ chính xác.
+`<Amount>125.50</Amount>` satisfies XSD `xs:decimal`. In Python, map it to `Decimal("125.50")` and enforce currency rules rather than automatically using `float` when precision matters.
 
-### 11.2. Ví dụ OrderId
+### 11.2. `OrderId` Example
 
-`OrderId` đúng pattern `[A-Z0-9-]+` chỉ có nghĩa string phù hợp lexical contract. Nó **không bảo đảm** ID chưa tồn tại, không thuộc tenant khác hoặc actor có quyền xem/sửa đơn đó. Quyền phải kiểm tra bằng ngữ cảnh xác thực và query đã giới hạn.
+`OrderId` matching pattern `[A-Z0-9-]+` means only that the string satisfies the lexical contract. It **does not guarantee** the ID does not already exist, does not belong to another tenant, or that the actor has permission to view/modify that order. Permissions must be verified using authenticated context and scoped queries.
 
-### 11.3. XML Schema keyref không thay database constraints
+### 11.3. XML Schema `keyref` Does Not Replace Database Constraints
 
-XSD `xs:key` và `xs:keyref` có thể kiểm tra một số ràng buộc danh tính trong phạm vi tài liệu XML. Nhưng chúng không kiểm tra trạng thái toàn hệ thống, race condition hoặc quyền; vẫn cần database constraints và business transactions.
+XSD `xs:key` and `xs:keyref` can verify certain identity constraints within an XML document's scope. However, they do not check system-wide state, race conditions, or permissions; database constraints and business transactions remain necessary.
 
-## 12. Từ chối DOCTYPE trước khi tin kết quả parse
+## 12. Reject DOCTYPE Before Trusting Parse Results
 
-Nếu protocol không hỗ trợ DTD, chính sách phải là **không cho DOCTYPE**, không chỉ "đừng mở rộng một số external entities".
+If the protocol does not support DTDs, the policy must be **disallow DOCTYPE**, not merely "do not expand certain external entities".
 
-### 12.1. Tại sao không chỉ xem XML tree sau khi parse?
+### 12.1. Why Not Inspect Only the Post-Parse XML Tree?
 
-Sau khi parse, tree có thể không giữ nguyên mọi chi tiết parser đã xử lý; nếu external access đã xảy ra, kiểm tra sau là quá muộn. Vì vậy cần cấu hình parser **trước khi nhận XML bytes** để cấm external access hoặc DOCTYPE ở đúng API, rồi có thể thêm post-parse check **như defense in depth**.
+After parsing, the tree may not preserve everything the parser processed; if external access already occurred, post-checks are too late. Configure the parser **before receiving XML bytes** to forbid external access or DOCTYPE at the exact API, and optionally add a post-parse check **as defense in depth**.
 
-### 12.2. "Không network" chưa đủ nếu còn file resolver
+### 12.2. "No Network" Is Insufficient If a File Resolver Remains
 
-Một cờ như `no_network=True` ở một thư viện có thể chặn truy cập mạng nhưng **không mặc định chặn mọi file URI hoặc relative local path**. Nếu ứng dụng không có lý do đọc external resources, hãy dùng **resolver từ chối mọi external resolution**, đồng thời cấm DTD/entities.
+A flag like `no_network=True` in one library may block network access while **not automatically blocking all `file:` URIs or relative local paths**. If the application has no reason to read external resources, attach a **resolver that denies all external resolution**, alongside disabling DTDs/entities.
 
-### 12.3. Không cấm XML comment hay entity chuẩn một cách mù quáng
+### 12.3. Do Not Blindly Ban XML Comments or Standard Entities
 
-XML có các character entity tham chiếu được định nghĩa sẵn như `&amp;`, `&lt;`, `&quot;`. Chúng là phần của cú pháp XML bình thường, không đồng nghĩa external entity. Một parser an toàn có thể xử lý chúng mà **không cho phép DTD hay external entity resolution**.
+XML includes predefined character entity references like `&amp;`, `&lt;`, and `&quot;`. These are normal XML syntax, not external entities. A secure parser handles them properly **without permitting DTDs or external entity resolution**.
 
-Đừng dùng phép thay thế chuỗi hoặc cấm mọi ký tự `&`; hãy xử lý đúng grammar XML và chính sách parser.
+Do not use string replacement or ban all `&` characters; follow XML grammar and parser policy.
 
-## 13. Python/lxml: parse an toàn rồi validate XSD cố định
+## 13. Python/`lxml`: Parse Safely, Then Validate a Fixed XSD
 
-**lxml** sử dụng libxml2/libxslt, có parser, XSD validator và resolver. Những tính năng này hữu ích nhưng cũng phải được cấu hình rõ trước khi đọc XML chưa tin cậy. Ví dụ dưới minh họa một endpoint chỉ nhận **tài liệu XML nhỏ, không DTD và không external references**, đối chiếu với một **XSD local cố định**.
+**`lxml`** wraps libxml2/libxslt and provides parsers, XSD validators, and resolvers. These features are useful yet must be explicitly configured before reading untrusted XML. The example below illustrates an endpoint accepting **small, DTD-free XML documents with zero external references**, validated against a **fixed local XSD**.
 
-### 13.1. Xác định chính sách trước khi viết code
+### 13.1. Define the Policy Before Writing Code
 
-- XML input không quá một giới hạn bytes cụ thể, ví dụ **64 KiB** (con số minh họa, phải điều chỉnh theo nghiệp vụ).
-- Không có DOCTYPE/DTD, không mở rộng external entities và không tải resources qua network/file resolver.
-- Không bật những tùy chọn bỏ giới hạn như `huge_tree=True` hoặc chế độ sửa lỗi ngầm `recover=True`.
-- XSD là artifact đã được deploy, **không nhận schema URL/path từ client**.
-- Trong ví dụ, XSD **không được chứa import/include/redefine**; nếu sản phẩm có dependencies thật, phải thay bằng catalog allowlist đã được review.
-- Sau schema validation, chỉ map fields đã định nghĩa và kiểm tra authorization.
+- XML input does not exceed a specific byte cap, e.g., **64 KiB** (an illustrative number that must fit business needs).
+- Zero DOCTYPE/DTD, zero external entity expansion, and zero resource fetches via network/file resolvers.
+- Do not enable limit-bypassing options like `huge_tree=True` or silent error-repair mode `recover=True`.
+- The XSD is a deployed artifact; **never accept a schema URL/path from the client**.
+- In this example, the XSD **must not contain `import`/`include`/`redefine`**; if a real project has schema dependencies, replace with a reviewed catalog allowlist.
+- After schema validation, map only defined fields and check authorization.
 
-### 13.2. Ví dụ triển khai
+### 13.2. Implementation Example
 
-Đoạn code minh họa sử dụng file `/srv/app/schemas/order-v1.xsd` do deployment quản lý, chứa XSD ở phần 6. Đường dẫn là ví dụ về **trusted local artifact**, không phải đường dẫn lấy từ request.
+The illustrative code uses `/srv/app/schemas/order-v1.xsd` managed by deployment, containing the XSD from Section 6. The path is an example of a **trusted local artifact**, not a request-supplied path.
 
 ~~~python
 from pathlib import Path
@@ -447,8 +447,8 @@ XSD_NS = "http://www.w3.org/2001/XMLSchema"
 
 class DenyExternal(etree.Resolver):
     def resolve(self, url, pubid, context):
-        # Fail closed: không cho parser tải file hoặc URL
-        # khi được yêu cầu resolve một external reference.
+        # Fail closed: prevent the parser from loading files or URLs
+        # when asked to resolve an external reference.
         raise ValueError("External XML resource is not allowed")
 
 def restricted_parser():
@@ -471,7 +471,7 @@ def compile_trusted_schema():
     if root.getroottree().docinfo.doctype:
         raise ValueError("DTD not allowed in schema artifact")
 
-    # Bài toán này chủ ý dùng schema standalone.
+    # This example intentionally uses a standalone schema.
     external_schema_nodes = root.xpath(
         ".//xs:include | .//xs:import | .//xs:redefine",
         namespaces={"xs": XSD_NS},
@@ -479,7 +479,7 @@ def compile_trusted_schema():
     if external_schema_nodes:
         raise ValueError("Schema dependencies are not allowed")
 
-    # Nếu schema không hợp lệ, thất bại tại startup.
+    # If schema is invalid, fail at startup.
     return etree.XMLSchema(root)
 
 TRUSTED_SCHEMA = compile_trusted_schema()
@@ -492,15 +492,15 @@ def parse_order(xml_bytes: bytes):
 
     root = etree.fromstring(xml_bytes, parser=restricted_parser())
 
-    # Phòng vệ bổ sung. Parser đã hạn chế resolver trước khi parse;
-    # kiểm tra DOCTYPE sau parse không thay thế cấu hình đó.
+    # Supplementary defense. The parser already restricted resolvers pre-parse;
+    # post-parse DOCTYPE checking does not replace that configuration.
     if root.getroottree().docinfo.doctype:
         raise ValueError("DOCTYPE is forbidden")
 
     if not TRUSTED_SCHEMA.validate(root):
         raise ValueError("XML does not match the approved schema")
 
-    # XSD đã quy định namespace và thứ tự các phần tử.
+    # XSD already enforced namespace and element ordering.
     ns = "{" + XML_NS + "}"
     if root.tag != ns + "Order":
         raise ValueError("Unexpected root")
@@ -524,48 +524,48 @@ def parse_order(xml_bytes: bytes):
     }
 ~~~
 
-### 13.3. Những điểm mạnh của ví dụ
+### 13.3. Strengths of the Example
 
-1. **Không để input chọn XSD:** đường dẫn schema được ứng dụng cấu hình cố định.
-2. **Schema compile ở startup:** không biên dịch lại cho mỗi request và không dùng một URL do client gửi.
-3. **Resolver deny-all:** nếu parser cố resolve một tài nguyên ngoài, hành động được từ chối.
-4. **Không yêu cầu DTD:** `load_dtd=False` và `resolve_entities=False` làm giảm bề mặt entity; kiểm tra DOCTYPE giúp từ chối đầu vào không thuộc giao thức.
-5. **Không mở rộng limits:** `huge_tree=False` và request-byte cap giúp giảm một số trường hợp lạm dụng tài nguyên.
-6. **Không recovery mơ hồ:** `recover=False` không chấp nhận XML bị hỏng rồi âm thầm tạo tree khác dự kiến.
-7. **Đúng namespace:** chỉ trích xuất field từ `urn:example:orders:v1`.
-8. **Decimal mapping:** không chuyển số tiền sang floating-point nhị phân.
+1. **Input cannot pick the XSD:** the schema path is hardcoded/configured by the application.
+2. **Schema compiled at startup:** avoids recompiling per request and never uses client-sent URLs.
+3. **Deny-all resolver:** if the parser attempts to resolve any external resource, the action is rejected.
+4. **No DTD required:** `load_dtd=False` and `resolve_entities=False` reduce entity surface; DOCTYPE checking rejects out-of-protocol inputs.
+5. **No relaxed limits:** `huge_tree=False` and the request-byte cap mitigate resource abuse cases.
+6. **No ambiguous recovery:** `recover=False` refuses malformed XML instead of silently constructing an unexpected tree.
+7. **Namespace-aware:** extracts fields strictly from `urn:example:orders:v1`.
+8. **Decimal mapping:** avoids converting monetary values to binary floating-point.
 
-### 13.4. Những giới hạn vẫn phải xử lý trong production
+### 13.4. Limitations Still Requiring Production Handling
 
-- API nhận request body cần áp **byte cap từ HTTP layer**, không chỉ sau khi đã nạp toàn bộ request vào RAM.
-- Custom resolver, giới hạn parser và XXE controls phải được kiểm chứng trên **đúng lxml/libxml2 version**.
-- Không coi `no_network=True` là deny-all cho mọi file; resolver ở ví dụ được bổ sung để từ chối mọi external resolution.
-- Nếu schema trong dự án dùng import/include hợp lệ, cần thiết kế **catalog resolver cụ thể**, không đơn giản xóa kiểm tra và bật file/network tự do.
-- `TRUSTED_SCHEMA.validate` dùng chung cần xét thread/concurrency behavior theo tài liệu/version thư viện thực tế.
-- Giới hạn 64 KiB không tự đảm bảo CPU/memory luôn thấp với mọi cú pháp XML; có thể cần **worker timeouts, depth/node/attribute limits và process isolation**.
-- Các exception từ parser/validator có thể chứa path, schema snippets hoặc system identifiers; **không trả raw error log cho client**.
-- Ví dụ `parse_order` chỉ tạo DTO, không thực hiện database writes, authorization hoặc kiểm tra idempotency.
+- APIs accepting request bodies must enforce **byte caps at the HTTP layer**, not only after loading the entire request into RAM.
+- Custom resolvers, parser limits, and XXE controls must be verified on the **exact `lxml`/libxml2 version**.
+- Do not treat `no_network=True` as deny-all for files; the example adds a resolver denying all external resolution.
+- If a project's schema uses valid imports/includes, design a **concrete catalog resolver**, rather than removing the check and enabling unrestricted file/network access.
+- Verify thread/concurrency behavior of a shared `TRUSTED_SCHEMA.validate` against actual library documentation/version.
+- A 64 KiB cap does not guarantee low CPU/memory for every XML syntax; **worker timeouts, depth/node/attribute limits, and process isolation** may be needed.
+- Parser/validator exceptions can leak paths, schema snippets, or system identifiers; **never return raw error logs to clients**.
+- `parse_order` only builds a DTO; it does not perform DB writes, authorization, or idempotency checks.
 
-### 13.5. Tại sao không dùng XPath trên input trước validation?
+### 13.5. Why Avoid Running XPath on Input Before Validation?
 
-Một anti-pattern:
+An anti-pattern:
 
 ~~~python
-# KHÔNG NÊN: parse input bằng parser mặc định chưa được đánh giá,
-# rồi tìm XPath trước khi áp schema/điều kiện bảo mật.
+# DO NOT: parse input with an unevaluated default parser,
+# then run XPath before applying schema/security checks.
 root = etree.fromstring(request_body)
 order_id = root.xpath("//OrderId/text()")
 ~~~
 
-Ngoài cấu hình parser có thể không phù hợp, một XPath dùng `//OrderId` bỏ qua namespace, phạm vi và cấu trúc hợp đồng. Nếu biểu thức XPath được nối từ input user thì còn có rủi ro **XPath injection** riêng.
+Beyond potentially unsafe parser settings, an XPath using `//OrderId` ignores namespaces, scope, and contract structure. If XPath expressions concatenate user input, separate **XPath injection** risks also apply.
 
-Hướng tốt hơn là parse an toàn, validate schema server-side, rồi chọn element bằng **QName/namespace cố định**, không cho client chọn truy vấn XPath tùy ý.
+A better approach is parsing safely, validating the server-side schema, and selecting elements using **fixed QNames/namespaces** rather than letting clients pick arbitrary XPath queries.
 
-## 14. Java/JAXP: secure parser và SchemaFactory phải cùng được cấu hình
+## 14. Java/JAXP: Secure Parser and `SchemaFactory` Must Both Be Configured
 
-Trong Java, **JAXP** cung cấp nhiều API XML: `DocumentBuilderFactory`, `SAXParserFactory`, `SchemaFactory`, `TransformerFactory`, `XMLInputFactory` và các thư viện khác. Cấu hình bảo vệ cần áp dụng **đúng factory/parser được dùng**, không suy rằng thay đổi một factory toàn hệ thống sẽ tự bảo vệ mọi luồng XML.
+In Java, **JAXP** exposes multiple XML APIs: `DocumentBuilderFactory`, `SAXParserFactory`, `SchemaFactory`, `TransformerFactory`, `XMLInputFactory`, and others. Protective settings must be applied to **the exact factory/parser in use**, never assuming one factory protects every XML flow system-wide.
 
-### 14.1. Ví dụ DOM parser có XSD và cấm DOCTYPE
+### 14.1. Example DOM Parser with XSD and Prohibited DOCTYPE
 
 ~~~java
 import java.io.ByteArrayInputStream;
@@ -604,7 +604,7 @@ public final class ApprovedXmlParser {
             XMLConstants.ACCESS_EXTERNAL_SCHEMA, ""
         );
 
-        // Chỉ file XSD được deploy bởi server, không phải URL từ input.
+        // Server-deployed XSD file only, never a URL from input.
         Schema schema = schemaFactory.newSchema(
             new File("/srv/app/schemas/order-v1.xsd")
         );
@@ -620,8 +620,8 @@ public final class ApprovedXmlParser {
             XMLConstants.FEATURE_SECURE_PROCESSING, true
         );
 
-        // Tính năng này phụ thuộc XML parser implementation.
-        // Nếu không hỗ trợ, khởi tạo phải fail closed.
+        // This feature depends on the XML parser implementation.
+        // If unsupported, initialization must fail closed.
         factory.setFeature(
             "http://apache.org/xml/features/disallow-doctype-decl",
             true
@@ -656,25 +656,25 @@ public final class ApprovedXmlParser {
 }
 ~~~
 
-**Ý nghĩa và điều kiện:**
+**Meaning and conditions:**
 
-- `disallow-doctype-decl` hướng tới việc từ chối DOCTYPE tại parser. Đây là **feature URI phụ thuộc implementation**; nếu không hỗ trợ, không silently ignore rồi tiếp tục parse.
-- `setExpandEntityReferences(false)` **không đủ một mình** để chống mọi XXE. Cần cấm DTD/external access thực sự.
-- `ACCESS_EXTERNAL_DTD` và `ACCESS_EXTERNAL_SCHEMA` được đặt chuỗi rỗng nhằm chặn external resource protocols qua JAXP mechanisms áp dụng.
-- `SchemaFactory` cũng phải khóa **external DTD/schema access**; nếu chỉ khóa parser nhưng để validator tự tải imports/includes, còn đường resource resolution khác.
-- `FEATURE_SECURE_PROCESSING` là **một lớp hỗ trợ giới hạn processing**, không thay cấm DOCTYPE/external access.
-- `setNamespaceAware(true)` cần thiết cho việc validate đúng XML Schema namespace.
-- `builder.setErrorHandler(...)` ném exception khi validation error thay vì âm thầm chỉ log và cho qua.
-- Một `Schema` được build từ **trusted file**; XSD dependencies vẫn cần được pin/kiểm soát. Nếu ứng dụng không cần includes, có thể kiểm tra artifact lúc build.
-- Đường dẫn `/srv/app/...` là ví dụ triển khai; trên Windows/container khác cần dùng config đáng tin.
+- `disallow-doctype-decl` aims to reject DOCTYPE at the parser. This is an **implementation-dependent feature URI**; if unsupported, never silently ignore and continue parsing.
+- `setExpandEntityReferences(false)` **alone is insufficient** against XXE. DTDs/external access must genuinely be prohibited.
+- `ACCESS_EXTERNAL_DTD` and `ACCESS_EXTERNAL_SCHEMA` are set to empty strings to block external resource protocols via applicable JAXP mechanisms.
+- `SchemaFactory` must also lock down **external DTD/schema access**; locking only the parser while letting the validator fetch imports/includes leaves another resource resolution path open.
+- `FEATURE_SECURE_PROCESSING` is a **supporting processing-limit layer**, not a substitute for prohibiting DTDs/external access.
+- `setNamespaceAware(true)` is required for proper XML Schema namespace validation.
+- `builder.setErrorHandler(...)` throws exceptions on validation errors instead of quietly logging and continuing.
+- A `Schema` built from a **trusted file** still needs its XSD dependencies pinned/controlled. If the application needs no includes, verify the artifact at build time.
+- `/srv/app/...` is an example deployment path; on Windows/other containers use trusted config.
 
-### 14.2. Không "nuốt" lỗi parser feature
+### 14.2. Never Swallow Parser Feature Errors
 
-Một anti-pattern là:
+An anti-pattern:
 
 ~~~java
-// KHÔNG NÊN: nếu parser không hỗ trợ tính năng bảo vệ,
-// code vẫn tiếp tục với cấu hình có thể không an toàn.
+// DO NOT: if the parser does not support a protective feature,
+// code continues with a potentially insecure configuration.
 try {
     factory.setFeature(
         "http://apache.org/xml/features/disallow-doctype-decl",
@@ -685,26 +685,26 @@ try {
 }
 ~~~
 
-Nếu feature ngăn DTD là bắt buộc của chính sách, **thất bại cấu hình phải khiến parser không được dùng**. Không báo "đã tắt XXE" khi API từ chối cấu hình.
+If the DTD-prevention feature is mandated by policy, **configuration failure must prevent the parser from being used**. Never claim "XXE disabled" when the API rejected the configuration.
 
-### 14.3. Các JAXP API khác phải có policy tương ứng
+### 14.3. Other JAXP APIs Require Corresponding Policies
 
-| API Java | Trường hợp sử dụng | Điểm cần cấu hình |
+| Java API | Use Case | Configuration Points |
 | --- | --- | --- |
-| `DocumentBuilderFactory` | DOM tree | DTD, external entities, schema, XInclude và secure processing. |
-| `SAXParserFactory` | SAX events | DTD/entities và external features tại parser/XMLReader thực tế. |
-| `XMLInputFactory` | StAX | `SUPPORT_DTD`, `IS_SUPPORTING_EXTERNAL_ENTITIES` và resolver tùy implementation. |
-| `SchemaFactory` / `Validator` | XSD validation | Chặn external DTD/schema, resolver và schema dependencies. |
-| `TransformerFactory` | XSLT/transform | Chặn external stylesheet/DTD, document loading và URI resolver theo use case. |
-| `XPathFactory` / expression API | XPath queries | Variable binding, fixed expressions/allowlist và dữ liệu nguồn đã parse an toàn. |
+| `DocumentBuilderFactory` | DOM tree | DTD, external entities, schema, XInclude, and secure processing. |
+| `SAXParserFactory` | SAX events | DTD/entities and external features on actual parser/`XMLReader`. |
+| `XMLInputFactory` | StAX | `SUPPORT_DTD`, `IS_SUPPORTING_EXTERNAL_ENTITIES`, and resolver per implementation. |
+| `SchemaFactory` / `Validator` | XSD validation | Block external DTD/schema, resolvers, and schema dependencies. |
+| `TransformerFactory` | XSLT/transform | Block external stylesheet/DTD, document loading, and URI resolver per use case. |
+| `XPathFactory` / expression API | XPath queries | Variable binding, fixed expressions/allowlists, and safely parsed source data. |
 
-**Không chép nguyên một vài feature URI sang tất cả factory mà không kiểm tra API contract.** Việc cấu hình đúng phụ thuộc JDK/JAXP provider và version. Hãy kiểm thử kết quả bằng **deny-all resolver, fixtures và quan sát external resource access**.
+**Never copy a few feature URIs across all factories without checking the API contract.** Proper configuration depends on JDK/JAXP provider and version. Test outcomes using **deny-all resolvers, fixtures, and observation of external resource access**.
 
-## 15. .NET XmlReader: DTD prohibition và schema set tin cậy
+## 15. .NET `XmlReader`: DTD Prohibition and Trusted Schema Sets
 
-Trong .NET, có thể dùng `XmlReaderSettings` để cấu hình parsing, schema validation và giới hạn document. Hãy ưu tiên tạo `XmlReader` với settings rõ ràng thay vì dựa vào default của API khác.
+In .NET, `XmlReaderSettings` can configure parsing, schema validation, and document limits. Prefer creating an `XmlReader` with explicit settings over relying on defaults of other APIs.
 
-### 15.1. Ví dụ C# với schema local cố định
+### 15.1. C# Example with a Fixed Local Schema
 
 ~~~csharp
 using System;
@@ -719,7 +719,7 @@ public static class OrderXml
         if (xmlText == null || xmlText.Length > 65536)
             throw new ArgumentException("XML size out of range");
 
-        // XSD do ứng dụng deploy; không lấy URL từ XML request.
+        // Server-deployed XSD; never accept URLs from the XML request.
         var schemas = new XmlSchemaSet
         {
             XmlResolver = null
@@ -751,51 +751,51 @@ public static class OrderXml
         using var input = new StringReader(xmlText);
         using var reader = XmlReader.Create(input, settings);
 
-        // Đọc hết stream để mọi element đều được validate.
+        // Read the entire stream so every element is validated.
         while (reader.Read()) { }
     }
 }
 ~~~
 
-Đây là ví dụ hướng dẫn. Trong hệ thống thật, nên **giới hạn bytes ở lớp HTTP/request trước khi tạo string**, compile/cache schema khi khởi tạo ứng dụng, xử lý XML exceptions với log an toàn và kiểm chứng hành vi theo **đúng .NET runtime/version**.
+This is an instructional example. In production systems, **limit bytes at the HTTP/request layer before allocating strings**, compile/cache schemas at application startup, handle XML exceptions with safe logging, and verify behavior on the **exact .NET runtime/version**.
 
-### 15.2. Vì sao cần cả XmlResolver và DtdProcessing?
+### 15.2. Why Are Both `XmlResolver` and `DtdProcessing` Needed?
 
-- `DtdProcessing.Prohibit` định nghĩa chính sách **không cho DTD**.
-- `XmlResolver = null` hạn chế external resource resolution ở những đường xử lý tương ứng.
-- `MaxCharactersInDocument` và `MaxCharactersFromEntities` hỗ trợ giới hạn tài nguyên.
-- `ValidationType.Schema` áp validation theo schema được server cấp.
-- `XmlSchemaSet.XmlResolver = null` hạn chế dependency resolution khi compile XSD.
+- `DtdProcessing.Prohibit` defines the **no-DTD** policy.
+- `XmlResolver = null` restricts external resource resolution along corresponding paths.
+- `MaxCharactersInDocument` and `MaxCharactersFromEntities` assist with resource limits.
+- `ValidationType.Schema` enforces validation against the server-supplied schema.
+- `XmlSchemaSet.XmlResolver = null` restricts dependency resolution while compiling XSDs.
 
-Không chỉ bật `ValidationType.Schema` rồi bỏ mặc DTD/resolver defaults.
+Never simply set `ValidationType.Schema` and leave DTD/resolver defaults untouched.
 
-### 15.3. Không mặc định tin xsi:schemaLocation
+### 15.3. Do Not Trust `xsi:schemaLocation` by Default
 
-Nếu muốn schema do server chọn, không bật các chế độ **process schema location hints** từ XML request. Với những workflow chuyên biệt có schemaLocation thật sự cần thiết, phải định nghĩa cơ chế mapping/catalog tin cậy, không tự tải mọi URL được gửi tới.
+If the server should choose the schema, do not enable modes that **process schema location hints** from XML requests. For specialized workflows where `schemaLocation` is genuinely needed, define a trusted mapping/catalog mechanism rather than automatically fetching arbitrary submitted URLs.
 
-### 15.4. Validation lỗi phải fail closed
+### 15.4. Validation Failures Must Fail Closed
 
-`ValidationEventHandler` không nên chỉ ghi log rồi cho phép request tiếp tục. Nếu hợp đồng yêu cầu XML hợp lệ, exception/validation decision phải **chặn business action**. Không nên trả raw stack trace hoặc đường dẫn file schema cho client.
+`ValidationEventHandler` must not simply log and let the request proceed. If the contract requires valid XML, exceptions/validation decisions must **block business actions**. Never return raw stack traces or schema file paths to clients.
 
-## 16. Schema resource resolution: nơi cần policy độc lập
+## 16. Schema Resource Resolution: Where Independent Policy Is Required
 
-Một hệ thống có thể khóa external entities trong XML document nhưng lại cho validator **tải XSD external** do một thuộc tính hoặc schema dependency quyết định.
+A system might lock down external entities in the XML document yet allow the validator to **load external XSDs** triggered by an attribute or schema dependency.
 
-### 16.1. Các đường truy cập cần liệt kê
+### 16.1. Access Paths to Enumerate
 
-- `DOCTYPE SYSTEM/PUBLIC` và external DTD.
-- External general/parameter entities nếu parser xử lý.
-- `xsi:schemaLocation` và `xsi:noNamespaceSchemaLocation` nếu được bật.
-- `xs:include` / `xs:import` / `xs:redefine` từ schema.
-- XML catalog/URI resolver và fallback behavior.
-- XInclude, XSLT `document()`/include/import và các processor được bật sau parsing.
-- Các reference tới file/network từ thư viện chuyên biệt hoặc transform pipeline.
+- `DOCTYPE SYSTEM/PUBLIC` and external DTDs.
+- External general/parameter entities if processed by the parser.
+- `xsi:schemaLocation` and `xsi:noNamespaceSchemaLocation` if enabled.
+- `xs:include` / `xs:import` / `xs:redefine` from schemas.
+- XML catalog/URI resolvers and fallback behavior.
+- XInclude, XSLT `document()`/include/import, and processors enabled post-parse.
+- File/network references from specialized libraries or transformation pipelines.
 
-Không phải mọi mục trên là **XXE theo nghĩa hẹp**; nhưng tất cả đều có thể tạo **resource boundary** cần được xác định và kiểm soát.
+Not every item above is **XXE in the narrow sense**, yet all can create **resource boundaries** that must be identified and controlled.
 
-### 16.2. Dùng catalog khi cần dependencies
+### 16.2. Use a Catalog When Dependencies Are Needed
 
-Nếu XSD gồm nhiều file hợp lệ:
+If an XSD spans multiple valid files:
 
 ~~~text
 orders-v1.xsd
@@ -803,189 +803,189 @@ orders-v1.xsd
   └── currency-codes-v1.xsd
 ~~~
 
-thì có thể triển khai **catalog/pinned resource resolver** map các identifiers đã được phê duyệt sang **file local trong bộ phát hành**. Cần:
+you can implement a **catalog/pinned resource resolver** mapping approved identifiers to **local files inside the release package**. You must:
 
-1. Map **chính xác** những identifier được phép.
-2. Không fallback sang network hoặc filesystem tùy ý.
-3. Không nhận đường dẫn tuyệt đối, `../` hoặc symlink ngoài thư mục policy.
-4. Đóng gói/kiểm tra hash hoặc chữ ký artifacts nếu quy trình yêu cầu.
-5. Fail closed khi thiếu dependency hay schema mismatch.
+1. Map **exact** permitted identifiers.
+2. Never fall back to arbitrary networking or filesystems.
+3. Reject absolute paths, `../`, or symlinks outside policy directories.
+4. Package/verify artifact hashes or signatures if required by process.
+5. Fail closed when dependencies are missing or schemas mismatch.
 
-**Đừng mở toàn bộ filesystem chỉ vì một XSD có include.** Việc dùng catalog làm giảm rủi ro mà vẫn giữ khả năng tái sử dụng schema hợp lệ.
+**Do not open the entire filesystem just because an XSD contains an include.** Using a catalog reduces risk while retaining legitimate schema reuse.
 
-### 16.3. URL trong XSD không phải tài liệu API được quyền truy cập
+### 16.3. A URL in an XSD Does Not Authorize API Access
 
-Các namespace URI hoặc schema location có thể trông giống domain của tổ chức, nhưng **hình thức URL không chứng minh quyền**. Chỉ sử dụng những resource do deployment/policy phê duyệt; không lấy URL từ document client và tự động fetch theo network của backend.
+Namespace URIs or schema locations may look like the organization's own domain, yet **URL appearance does not prove authorization**. Consume only resources approved by deployment/policy; never extract URLs from client documents and auto-fetch over the backend network.
 
-## 17. XML bombs và resource exhaustion dù schema đúng
+## 17. XML Bombs and Resource Exhaustion Despite Valid Schemas
 
-Schema validation chủ yếu kiểm tra **hợp đồng cấu trúc**, không phải một bộ điều phối tài nguyên hoàn chỉnh.
+Schema validation primarily checks **structural contracts**, not full resource governance.
 
-### 17.1. Entity expansion
+### 17.1. Entity Expansion
 
-Nếu DTD/entity expansion được bật, những declarations lồng hoặc lặp có thể làm phình nội dung sau parse. Một XML document nhỏ về bytes có thể dẫn tới dùng nhiều CPU/RAM. **Cấm DTD khi không cần** là phòng vệ chính; limits của parser là lớp bổ sung.
+If DTD/entity expansion is enabled, nested or repeated declarations can bloat post-parse content. A tiny XML document in bytes can consume massive CPU/RAM. **Prohibiting DTDs when unneeded** is the primary defense; parser limits are an additional layer.
 
-### 17.2. XML không có DTD vẫn có thể gây áp lực
+### 17.2. DTD-Free XML Can Still Cause Pressure
 
-Các kiểu lạm dụng khác:
+Other abuse patterns:
 
-- Nesting quá sâu.
-- Rất nhiều phần tử, thuộc tính hoặc namespace declarations.
-- Text node/attribute value cực lớn.
-- Lists hợp lệ theo schema nhưng vượt mức nghiệp vụ.
-- XSD có expressions/patterns hoặc identity checks tốn tài nguyên.
-- Schema dependencies/validation đồng thời làm tăng CPU/RAM.
-- XML stream từ client kéo dài, không có timeout hoặc size limit.
+- Overly deep nesting.
+- Huge counts of elements, attributes, or namespace declarations.
+- Extremely large text nodes/attribute values.
+- Schema-valid lists exceeding business bounds.
+- XSDs containing expensive expressions/patterns or identity checks.
+- Concurrent schema dependencies/validations spiking CPU/RAM.
+- Slow-drip client XML streams lacking timeouts or size limits.
 
-### 17.3. Bộ giới hạn cần thiết
+### 17.3. Necessary Limits
 
-| Layer | Giới hạn gợi ý | Vì sao? |
+| Layer | Suggested Limit | Why? |
 | --- | --- | --- |
-| HTTP gateway | Body size, content type, request timeout | Chặn đầu vào quá lớn ngay từ đầu. |
-| XML parser | DTD disabled, no external resolver, depth/node/attribute constraints theo API | Tránh resource loading và cấu trúc lạm dụng. |
-| Validator | Schema cố định, hạn chế dependencies và chi phí compile | Không cho client điều khiển grammar/URL. |
-| Domain model | Max records, max strings/numbers, field counts | Không để một request tạo quá nhiều tác vụ. |
-| Worker/process | CPU, memory, wall-clock, concurrency limits | Giảm DoS khi thư viện xử lý trường hợp bất thường. |
-| Downstream | DB transactions, rate limit, quotas | Ngăn side effects ngoài yêu cầu. |
+| HTTP gateway | Body size, content type, request timeout | Blocks oversized input immediately upfront. |
+| XML parser | DTD disabled, no external resolver, depth/node/attribute constraints per API | Avoids resource loading and abusive structures. |
+| Validator | Fixed schema, restricted dependencies and compile cost | Prevents clients from controlling grammar/URLs. |
+| Domain model | Max records, max strings/numbers, field counts | Prevents a single request from spawning excessive work. |
+| Worker/process | CPU, memory, wall-clock, concurrency limits | Mitigates DoS when libraries handle edge cases. |
+| Downstream | DB transactions, rate limits, quotas | Prevents unintended side effects. |
 
-Các con số cụ thể phải theo workload/SLA và engine. **Không mặc định 64 KiB đủ cho mọi XML hay một timeout bên ngoài có thể hủy mọi parser đồng bộ trong cùng process**. Với đầu vào đối kháng phức tạp, cân nhắc worker tách tiến trình có thể dừng.
+Exact numbers depend on workload/SLA and engine. **Never assume 64 KiB suffices for all XML or that an external timeout can cancel every synchronous in-process parser.** For complex adversarial inputs, consider separate killable worker processes.
 
-## 18. XInclude, XSLT và XPath là các parser/sink kế tiếp
+## 18. XInclude, XSLT, and XPath Are Subsequent Parsers/Sinks
 
-Ngay cả khi XML đã được parse và XSD-validate an toàn, ứng dụng có thể thực hiện **bước xử lý mạnh hơn** sau đó.
+Even after XML has been safely parsed and XSD-validated, the application may perform **more powerful downstream processing**.
 
 ### 18.1. XInclude
 
-XInclude cho phép một tài liệu XML chỉ dẫn include tài nguyên khác ở một số processor. Một parser DOM cơ bản không nhất thiết xử lý XInclude tự động; tuy nhiên, nếu code gọi XInclude processor sau validation, **resource loading có thể xảy ra ở bước đó**.
+XInclude allows an XML document to direct inclusion of other resources in certain processors. A basic DOM parser does not necessarily run XInclude automatically; however, if code calls an XInclude processor after validation, **resource loading can occur at that step**.
 
-Hướng an toàn: **không bật xử lý XInclude nếu nghiệp vụ không cần**; nếu cần, dùng catalog/resolver hẹp và quota riêng. Không nói "XSD valid nên include an toàn".
+Safe approach: **do not enable XInclude processing if unneeded by business logic**; if needed, use a narrow catalog/resolver and separate quotas. Never claim "XSD valid means include is safe".
 
-### 18.2. XSLT transformation
+### 18.2. XSLT Transformation
 
-XSLT có thể hỗ trợ include/import stylesheet, truy cập tài liệu bên ngoài hoặc extension functions tùy processor/config. Nếu stylesheet hoặc XML source do user điều khiển, cần xem **XSLT engine như interpreter có quyền**, tách policy và giới hạn resource access. Đừng chỉ kiểm tra DTD trên parser mà bỏ qua resolver của transformer.
+XSLT can support stylesheet includes/imports, external document access, or extension functions depending on processor/config. If stylesheets or XML sources are user-controlled, treat the **XSLT engine as a privileged interpreter**, separating policy and restricting resource access. Do not check DTDs only on the parser while ignoring transformer resolvers.
 
-### 18.3. XPath injection
+### 18.3. XPath Injection
 
-Sau khi XSD validation, một ứng dụng có thể lấy `OrderId` rồi nối vào XPath expression:
+After XSD validation, an application might take `OrderId` and concatenate it into an XPath expression:
 
 ~~~python
-# KHÔNG NÊN: data hợp lệ vẫn có thể trở thành cú pháp XPath
-# nếu contract cho phép ký tự phù hợp với injection.
+# DO NOT: valid data can still become XPath syntax
+# if the contract permits characters usable for injection.
 query = "//Order[Id='" + input_id + "']"
 ~~~
 
-XSD chỉ giới hạn giá trị theo grammar đã đặt; nó **không biến mọi string thành fragment XPath an toàn**. Ưu tiên **XPath variable binding** hoặc expressions cố định với dữ liệu truyền riêng theo API.
+XSD constrains values per a defined grammar; it **does not make every string a safe XPath fragment**. Prefer **XPath variable binding** or fixed expressions with separately passed data per API.
 
-### 18.4. HTML/SQL/shell output
+### 18.4. HTML/SQL/Shell Output
 
-Cũng tương tự, một field XML hợp lệ không được nối raw vào SQL, shell command hoặc HTML. Chọn **parameterized APIs, argv arrays, output encoding và safe DOM sinks** theo interpreter đích.
+Similarly, a schema-valid XML field must never be concatenated raw into SQL, shell commands, or HTML. Choose **parameterized APIs, argv arrays, output encoding, and safe DOM sinks** per target interpreter.
 
-## 19. XML signatures và schema validation: hai bằng chứng khác nhau
+## 19. XML Signatures and Schema Validation: Two Different Proofs
 
-Một số giao thức XML sử dụng XML Digital Signature, chữ ký SOAP hoặc tài liệu có metadata xác thực.
+Some XML protocols use XML Digital Signatures, SOAP signatures, or documents carrying verification metadata.
 
-**Schema validation không thay signature verification**, và **signature đúng cũng không thay cấu hình parser an toàn**. Hơn nữa, những hệ thống xác minh chữ ký trên một node nhưng xử lý **node khác** có thể gặp **XML signature wrapping hoặc logic mismatch**.
+**Schema validation does not replace signature verification**, and **a valid signature does not replace safe parser configuration**. Furthermore, systems verifying a signature on one node while processing a **different node** can suffer **XML signature wrapping or logic mismatches**.
 
-Các nguyên tắc:
+Principles:
 
-- Xác định chính xác element được ký và **đúng element được business logic sử dụng**.
-- Tôn trọng namespace, ID attributes và reference targets.
-- Không tự cho phép schema declarations hoặc transforms không đáng tin điều khiển resource resolution.
-- Xác thực certificate/trust chain, signature algorithm và policy theo giao thức.
-- Kiểm tra quyền nghiệp vụ **sau khi nhận diện identity và nội dung đã được xác thực**.
+- Identify the exact signed element and ensure the **exact same element is used by business logic**.
+- Respect namespaces, ID attributes, and reference targets.
+- Never allow untrusted schema declarations or transforms to drive resource resolution.
+- Validate certificates/trust chains, signature algorithms, and policies per protocol.
+- Enforce business authorization **after identifying the verified identity and content**.
 
-XML signatures là chủ đề riêng; ở đây mục đích là nhấn mạnh **XSD không xác nhận nguồn gửi, tính toàn vẹn hay quyền**.
+XML signatures are a separate topic; the goal here is stressing that **XSD does not verify sender provenance, integrity, or permissions**.
 
-## 20. Parser differential và canonicalization
+## 20. Parser Differentials and Canonicalization
 
-Nếu một API đi qua gateway, WAF, XML parser A, validator B và business mapper C, các tầng có thể **hiểu XML khác nhau** nếu cấu hình không nhất quán.
+If an API passes through a gateway, WAF, XML parser A, validator B, and business mapper C, layers can **interpret XML differently** if configurations diverge.
 
-### 20.1. Những sai khác phổ biến
+### 20.1. Common Discrepancies
 
-- Một tầng xử lý namespace/prefix còn tầng khác chỉ đọc local name.
-- Một tầng chọn element đầu, tầng khác chọn element cuối khi có duplicate field.
-- Một tầng cho phép DTD/entity, tầng khác từ chối.
-- Một tầng normalize whitespace/Unicode hoặc decimal khác tầng còn lại.
-- Một tầng tự tải schemaLocation còn tầng khác sử dụng schema local.
-- Một tầng chạy XInclude/XSLT sau validation, tạo thêm content ngoài tree đã kiểm tra.
+- One layer handles namespaces/prefixes while another reads only local names.
+- One layer selects the first element while another selects the last on duplicate fields.
+- One layer allows DTDs/entities while another rejects them.
+- One layer normalizes whitespace/Unicode or decimals differently from another.
+- One layer auto-fetches `schemaLocation` while another uses local schemas.
+- One layer runs XInclude/XSLT after validation, adding content outside the checked tree.
 
-**Thiết kế nhất quán:** parse một lần với **parser được cấu hình an toàn**, validate cùng semantic document, rồi map từ **đúng tree/stream đã được xác thực**. Tránh re-parse raw XML bằng một thư viện khác không cùng policy chỉ vì một bước downstream cần trích xuất field.
+**Consistent design:** parse once with a **safely configured parser**, validate the same semantic document, and map from **the exact validated tree/stream**. Avoid re-parsing raw XML using a different library with mismatched policies just because a downstream step needs a field extracted.
 
-### 20.2. Canonicalization không phải XXE defense
+### 20.2. Canonicalization Is Not an XXE Defense
 
-XML canonicalization (C14N) dùng để chuẩn hóa một số biểu diễn XML, quan trọng trong chữ ký và so sánh. Nó **không vô hiệu external entities hoặc phân quyền**. Canonicalize sau một parse không an toàn vẫn có thể đã quá muộn; phải khóa resolver từ đầu.
+XML canonicalization (C14N) normalizes XML representations, important for signatures and comparisons. It **does not disable external entities or enforce authorization**. Canonicalizing after an insecure parse can still be too late; lock down resolvers upfront.
 
-### 20.3. Element và attribute order
+### 20.3. Element and Attribute Ordering
 
-Trong XML, **thứ tự của child elements** có thể quan trọng theo XSD `xs:sequence`; **thứ tự attribute** thường không mang cùng ý nghĩa nghiệp vụ. Không tự viết parser bằng regex theo vị trí tag/attribute. Đọc dữ liệu theo đúng cấu trúc và namespace của parser đã validate.
+In XML, **child element ordering** can matter per XSD `xs:sequence`; **attribute order** generally lacks the same business significance. Never write regex-based parsers relying on tag/attribute positions. Read data strictly according to the structure and namespaces of the validated parser.
 
-## 21. Tách lỗi cấu trúc khỏi lỗi quyền
+## 21. Separate Structural Errors from Authorization Errors
 
-Hệ thống thường trả HTTP 400 khi XML invalid và 403 khi actor không đủ quyền. Nhưng không nên để **thông báo lỗi** tiết lộ:
+Systems often return HTTP 400 for invalid XML and 403 when an actor lacks permission. Still, **error messages** must never disclose:
 
-- Đường dẫn nội bộ của XSD, local DTD hoặc file.
-- Nội dung external resource bị resolver tải.
-- Stack trace có secrets hoặc thông tin hạ tầng.
-- ID thuộc tenant khác hoặc sự tồn tại của dữ liệu không được phép tiết lộ.
-- Toàn bộ XML request chứa PII, thông tin tài khoản hoặc credential.
+- Internal paths of XSDs, local DTDs, or files.
+- Contents of external resources loaded by a resolver.
+- Stack traces containing secrets or infrastructure details.
+- IDs belonging to other tenants or existence of non-disclosable data.
+- Entire XML requests containing PII, account details, or credentials.
 
-### 21.1. Phân loại lỗi theo tầng
+### 21.1. Layer-Based Error Classification
 
-| Tình huống | Cách xử lý gợi ý |
+| Scenario | Suggested Handling |
 | --- | --- |
-| XML quá lớn hoặc body lỗi | Từ chối trước parser, log size và request ID. |
-| DOCTYPE/DTD bị cấm | Từ chối theo policy XML. |
-| Schema invalid | Trả mã lỗi cấu trúc rõ, không leak raw stack trace. |
-| Unsupported schema version | Từ chối, không tự tải schema từ client. |
-| Actor không đủ quyền | Từ chối theo authorization; không lộ record ngoài quyền. |
-| Validator/resolver cố truy cập resource | Chặn truy cập và ghi security signal giới hạn thông tin. |
-| Quá quota/timeout | Hủy hoặc cô lập job và thu dọn tài nguyên, hạn chế retry tự động. |
+| Oversized XML or bad body | Reject prior to parser; log size and request ID. |
+| Prohibited DOCTYPE/DTD | Reject per XML policy. |
+| Schema invalid | Return clear structural error code; leak no raw stack trace. |
+| Unsupported schema version | Reject; never auto-fetch schema from client. |
+| Actor lacks permission | Reject per authorization; disclose no out-of-scope records. |
+| Validator/resolver attempts resource access | Block access and record minimized security signal. |
+| Quota/timeout exceeded | Cancel or isolate job and clean up resources; limit auto-retries. |
 
-### 21.2. Không log raw XML mặc định
+### 21.2. Do Not Log Raw XML by Default
 
-XML đầu vào có thể chứa PII/secrets hoặc file content nếu parser không an toàn. Audit nên lưu metadata như **request ID, schema ID/version, parser policy version, kết quả hợp lệ hay không, event type, size, tenant/actor đã được xác thực**; tránh ghi toàn bộ payload trong log thông thường.
+Input XML can contain PII/secrets or file contents if a parser was insecure. Audits should store metadata such as **request ID, schema ID/version, parser policy version, validity outcome, event type, size, and authenticated tenant/actor**; avoid logging full payloads routinely.
 
-## 22. Kiểm thử schema validation và XXE bằng ma trận
+## 22. Testing Schema Validation and XXE via a Matrix
 
-Kiểm thử nên chứng minh **hai thuộc tính độc lập**:
+Tests should prove **two independent properties**:
 
-1. XML **không thể kích hoạt external resource resolution** hoặc vượt resource policy.
-2. XML được chấp nhận **đúng hợp đồng XSD + quyền nghiệp vụ**.
+1. XML **cannot trigger external resource resolution** or exceed resource policies.
+2. Accepted XML **matches the XSD contract + business permissions**.
 
-### 22.1. Ma trận kiểm thử
+### 22.1. Test Matrix
 
-| Ca thử | Input / điều kiện | Bất biến mong muốn |
+| Test Case | Input / Condition | Desired Invariant |
 | --- | --- | --- |
-| Tài liệu hợp lệ | `OrderId`/`Amount`/`Currency` đúng XSD | Được parse và map sang DTO chính xác. |
-| XML sai cú pháp | Tag không đóng/quote lỗi | Từ chối, không side effect. |
-| Thiếu phần tử | Không có `Amount` | XSD từ chối. |
-| Duplicate phần tử | Hai `Amount` | XSD từ chối khi schema chỉ cho một. |
-| Sai thứ tự | `Currency` trước `Amount` | XSD `xs:sequence` từ chối. |
-| Sai namespace | `Order` ở namespace khác | XSD từ chối; không fallback localName. |
-| Prefix khác nhưng URI đúng | `o:Order` trong namespace hợp lệ | Chấp nhận nếu expanded QName giống nhau. |
-| Sai kiểu số | `Amount=abc` | XSD từ chối. |
-| Ngoài range | `Amount=0` hoặc quá giới hạn | XSD từ chối. |
-| Sai enum | `Currency=ABC` | XSD từ chối. |
-| Extra element | `AdminOverride` không thuộc schema | XSD từ chối. |
-| Extra attribute | `role="admin"` khi schema không cho | XSD từ chối. |
-| Internal DTD | Có `<!DOCTYPE ...>` | Từ chối theo policy, dù entities là internal. |
-| External entity | DOCTYPE chứa external SYSTEM identifier | Resolver không truy cập file/network; input bị từ chối. |
-| External DTD | DOCTYPE chỉ tới một địa chỉ lab giả | Không có outbound fetch. |
-| `xsi:schemaLocation` không tin cậy | URL do client chọn | Validator không tải schema từ URL đó. |
-| XSD import/include | Trusted schema artifact thử chứa dependency | Bị từ chối hoặc resolve qua catalog allowlist, không truy cập ngoài. |
-| XInclude marker | XML chứa node/include syntax | Không xử lý include ngoài contract. |
-| XSLT step | Pipeline có transformer | Resolver/stylesheet policy được kiểm tra độc lập. |
-| Độ sâu lớn | XML lồng nhiều cấp | Bị parser/quota từ chối có kiểm soát. |
-| Text dài | XML body/value vượt limit | Từ chối trước khi cạn RAM. |
-| Entity expansion | XML có entity nesting trong fixture lab | Không mở rộng vì DTD bị cấm; đo không có external IO. |
-| Giá trị tiền | Decimal hợp lệ như `125.50` | Mapping giữ precision, không chuyển float tùy ý. |
-| Cross-tenant ID | XML hợp lệ dùng ID khác tenant | Business authorization từ chối. |
-| Concurrent requests | Nhiều XML hợp lệ và không hợp lệ | Limits/concurrency và schema cache ổn định. |
-| Log lỗi | Parser/schema trả exception | Không lộ path, file content hoặc PII. |
+| Valid document | `OrderId`/`Amount`/`Currency` matching XSD | Parsed and mapped accurately to DTO. |
+| Malformed XML | Unclosed tag/bad quotes | Rejected, zero side effects. |
+| Missing element | No `Amount` | XSD rejects. |
+| Duplicate element | Two `Amount`s | XSD rejects when schema allows only one. |
+| Wrong order | `Currency` before `Amount` | XSD `xs:sequence` rejects. |
+| Wrong namespace | `Order` in different namespace | XSD rejects; no localName fallback. |
+| Different prefix, valid URI | `o:Order` in valid namespace | Accepted when expanded QName matches. |
+| Invalid numeric type | `Amount=abc` | XSD rejects. |
+| Out of range | `Amount=0` or over limit | XSD rejects. |
+| Invalid enum | `Currency=ABC` | XSD rejects. |
+| Extra element | `AdminOverride` not in schema | XSD rejects. |
+| Extra attribute | `role="admin"` when disallowed by schema | XSD rejects. |
+| Internal DTD | Contains `<!DOCTYPE ...>` | Rejected per policy, even with internal entities. |
+| External entity | DOCTYPE has external SYSTEM identifier | Resolver accesses zero files/networks; input rejected. |
+| External DTD | DOCTYPE points to dummy lab address | Zero outbound fetches. |
+| Untrusted `xsi:schemaLocation` | Client-chosen URL | Validator does not fetch schema from that URL. |
+| XSD import/include | Trusted schema artifact tested with dependency | Rejected or resolved via allowlist catalog, zero external access. |
+| XInclude marker | XML contains include node/syntax | Out-of-contract inclusion not processed. |
+| XSLT step | Pipeline includes transformer | Resolver/stylesheet policy tested independently. |
+| Excessive depth | Deeply nested XML | Controlled rejection by parser/quotas. |
+| Long text | XML body/value exceeds limit | Rejected before RAM exhaustion. |
+| Entity expansion | XML with nested entities in lab fixture | Not expanded because DTDs forbidden; zero external I/O measured. |
+| Monetary values | Valid decimal like `125.50` | Mapping preserves precision, no arbitrary float cast. |
+| Cross-tenant ID | Valid XML using another tenant's ID | Business authorization rejects. |
+| Concurrent requests | Many valid and invalid XMLs | Limits/concurrency and schema cache remain stable. |
+| Error logs | Parser/schema throws exception | Leaks no paths, file contents, or PII. |
 
-### 22.2. Unit test kiểm tra XSD với giá trị hợp lệ/không hợp lệ
+### 22.2. Unit Tests Checking XSD with Valid/Invalid Values
 
-Ví dụ dùng hàm `parse_order` ở phần 13 (test chỉ chạy khi deployment cung cấp trusted XSD đúng ví dụ).
+Example using `parse_order` from Section 13 (tests run only when deployment provides the matching trusted XSD).
 
 ~~~python
 def build_order_xml(amount="125.50", currency="VND"):
@@ -1020,30 +1020,30 @@ def test_invalid_currency():
         raise AssertionError("Invalid currency accepted")
 ~~~
 
-Test này xác minh **schema behavior**, không đủ một mình chứng minh **XXE không tạo external IO**. Cần test parser/resolver ở môi trường cô lập.
+This test verifies **schema behavior**, and is insufficient alone to prove **XXE produces zero external I/O**. Test parsers/resolvers in an isolated environment.
 
-### 22.3. Kiểm thử resolver không cần tải file thật
+### 22.3. Testing Resolvers Without Fetching Real Files
 
-Một cách tốt là thay external resolver bằng **test double deny-all có khả năng đếm số lần resolve** và gửi XML có DOCTYPE/identifier giả định. Test cần khẳng định:
+A solid method is replacing the external resolver with a **counting deny-all test double** and submitting XML containing a dummy DOCTYPE/identifier. Tests should assert:
 
-- Input bị từ chối theo policy.
-- Parser không đọc file hoặc phát network request thực.
-- Nếu test double ghi nhận một attempt resolve, không có thao tác nào đi qua boundary đó.
-- Không có logs chứa nội dung resource.
+- Input is rejected per policy.
+- Parser reads no real files and makes no real network requests.
+- If the test double logs an attempted resolve, nothing crosses that boundary.
+- No logs contain resource contents.
 
-Không cần cho parser đọc một secret thật hay truy cập internet để chứng minh rủi ro. Khi muốn test network blocking, dùng mock HTTP server trong mạng test tách biệt và cấu hình sandbox rõ, không dựa vào domain/tài nguyên bên ngoài.
+You do not need the parser to read a real secret or reach the Internet to prove the risk. To test network blocking, use a mock HTTP server inside an isolated test network with explicit sandbox config, never external domains/resources.
 
-### 22.4. Kiểm thử schema location không được tin
+### 22.4. Testing Untrusted Schema Locations
 
-Một fixture XML có thể chứa `xsi:schemaLocation` chỉ đến một URL giả trong môi trường test. Kết quả mong muốn không nhất thiết là **từ chối mọi XML có thuộc tính này**: tùy contract, ứng dụng có thể bỏ qua hint. Bất biến quan trọng là **validator không fetch schema ngoài policy và vẫn sử dụng XSD local đã chọn**.
+An XML fixture can include `xsi:schemaLocation` pointing to a dummy test-environment URL. The expected outcome does not necessarily have to be **rejecting all XML with that attribute**: depending on contract, the app may ignore the hint. The critical invariant is that **the validator does not fetch external out-of-policy schemas and continues using the chosen local XSD**.
 
-### 22.5. Kiểm thử parser khác nhau
+### 22.5. Testing Across Different Parsers
 
-Nếu service chạy nhiều môi trường như Java trên Linux và .NET trên Windows, phải xác minh **đúng runtime và XML library version** vì feature support/defaults có thể thay đổi. Test ma trận nên tái hiện cả schema validation, DTD rejection, resolver behavior, error handling và resource limits trên môi trường thực tế.
+If a service runs across environments like Java on Linux and .NET on Windows, verify the **exact runtime and XML library version**, as feature support/defaults can vary. Test matrices should reproduce schema validation, DTD rejection, resolver behavior, error handling, and resource limits in real environments.
 
-## 23. Quy trình code review của một API XML
+## 23. Code Review Workflow for an XML API
 
-Một reviewer có thể theo luồng:
+A reviewer can follow this flow:
 
 ~~~text
 Request XML bytes
@@ -1075,196 +1075,196 @@ Business validation + tenant authorization
 Controlled side effect + audit
 ~~~
 
-### 23.1. Những câu hỏi bắt buộc
+### 23.1. Mandatory Questions
 
-1. XML đến từ đâu? HTTP, SOAP, uploaded document, queue, database hay partner integration?
-2. Parser dùng API/library/version nào? Default DTD/entities/resolver có an toàn **được kiểm chứng** không?
-3. Có từ chối DOCTYPE khi không cần và khóa external resource resolution trước parse không?
-4. Có XInclude/XSLT/XPath transform sau parse không? Mỗi bước có resolver riêng không?
-5. Validator lấy schema từ đâu? Có xử lý `xsi:schemaLocation` từ document không?
-6. XSD includes/imports có được pin và giới hạn file/network không?
-7. XSD có đúng namespace, kiểu và occurrence limits, không dùng wildcard rộng tùy tiện?
-8. Validation errors có thực sự **chặn business action** hay chỉ log?
-9. Tài liệu XML có được parse lại bằng thư viện khác sau validation không?
-10. Domain mapping có giữ precision/timezone và không bỏ namespace?
-11. Server có xác minh actor/tenant/resource/action độc lập với XSD không?
-12. Có request size, depth/node, CPU/RAM, timeout/concurrency limits không?
-13. Có unit/integration tests chứng minh **không có external IO** không?
-14. Error messages/audit có tránh log raw XML/secrets/schema paths không?
-15. Khi update parser/libxml/JDK/.NET, test có được chạy lại không?
+1. Where does XML come from? HTTP, SOAP, uploaded document, queue, database, or partner integration?
+2. Which API/library/version does the parser use? Are default DTD/entity/resolver settings **verified** safe?
+3. Is DOCTYPE rejected when unneeded, and external resource resolution disabled pre-parse?
+4. Are there post-parse XInclude/XSLT/XPath steps? Does each have its own resolver?
+5. Where does the validator obtain its schema? Does it process `xsi:schemaLocation` from documents?
+6. Are XSD includes/imports pinned and restricted from files/network?
+7. Does the XSD enforce exact namespaces, types, and occurrence bounds without arbitrary broad wildcards?
+8. Do validation errors genuinely **block business actions** rather than just logging?
+9. Is the XML document re-parsed by another library after validation?
+10. Does domain mapping preserve precision/timezones and enforce namespaces?
+11. Does the server verify actor/tenant/resource/action independently of XSD?
+12. Are request size, depth/node, CPU/RAM, and timeout/concurrency limits in place?
+13. Do unit/integration tests prove **zero external I/O**?
+14. Do error messages/audits avoid logging raw XML/secrets/schema paths?
+15. When updating parser/libxml/JDK/.NET, are tests re-run?
 
-### 23.2. Không dùng "validate trước rồi parse" như một lời giải chung
+### 23.2. Do Not Treat "Validate First, Then Parse" as a Universal Solution
 
-Một số API hỗ trợ stream validation mà không xây DOM; một số API yêu cầu parse tree. Dù cách nào, **parser vẫn đang xử lý XML**. Không thể bỏ qua cấu hình DTD/entity/resolver chỉ vì API tên là `validate` và chạy trước mapper. Cần kiểm tra implementation cụ thể: nó có parse, resolve, include hay transform trong quá trình validation không?
+Some APIs support streaming validation without building a DOM; others require parsing a tree first. Either way, **a parser is still processing XML**. Never skip DTD/entity/resolver configuration simply because the API is named `validate` and runs before mapping. Inspect the specific implementation: does it parse, resolve, include, or transform during validation?
 
-## 24. Khi cần hỗ trợ XML extensions hợp lệ
+## 24. When Valid XML Extensions Must Be Supported
 
-Một API có thể cần thêm trường do đối tác cung cấp, hoặc hỗ trợ nhiều schema versions.
+An API may need partner-supplied extension fields or multiple schema versions.
 
-### 24.1. Không mở `xs:any processContents="skip"` để sửa lỗi tích hợp
+### 24.1. Never Open `xs:any processContents="skip"` to Fix Integration Errors
 
-Việc mở wildcard rộng có thể làm XML "đi qua" nhưng bỏ mất phần xác thực. Cách triển khai tốt hơn:
+Opening broad wildcards can let XML "get through" while losing validation. Better implementation:
 
-- Thêm một extension container có namespace được chỉ định rõ.
-- Cấp schema và **capability riêng** cho extension.
-- Giới hạn số lượng, độ sâu và size.
-- Không để extension tự chọn class, hàm, URL hoặc business action.
-- Viết parser/validator cho extension được phép, không dùng raw XML fragments như code.
+- Add an extension container with an explicitly specified namespace.
+- Grant dedicated schemas and **capabilities** for extensions.
+- Limit counts, depth, and sizes.
+- Never let extensions choose classes, functions, URLs, or business actions.
+- Write parsers/validators for allowed extensions; never execute raw XML fragments as code.
 
-### 24.2. Quản lý version qua endpoint hoặc message metadata đã kiểm tra
+### 24.2. Managing Versions via Endpoints or Verified Message Metadata
 
-Ví dụ:
+Example:
 
 ~~~text
 POST /api/v1/orders/xml -> order-v1.xsd
 POST /api/v2/orders/xml -> order-v2.xsd
 ~~~
 
-Đây là ví dụ mapping **endpoint → local schema**. Trường version trong payload cũng có thể được hỗ trợ nếu contract quy định rõ và server map đến danh sách schema đã deploy; không bao giờ dùng version string để tạo arbitrary file path/URL không kiểm tra.
+This illustrates **endpoint → local schema** mapping. Payload version fields can also be supported if specified by contract and mapped server-side to deployed schemas; never use a version string to build unchecked arbitrary file paths/URLs.
 
-### 24.3. Deprecation và rollback
+### 24.3. Deprecation and Rollback
 
-Khi ngừng hỗ trợ schema cũ, phải quản lý deadline và migration phù hợp. Nếu rollback version app, đừng vô tình khôi phục parser default từng bật DTD/external resolver. **Security parser policy** phải được coi là bất biến bảo mật trong lifecycle phát hành.
+When retiring old schemas, manage deadlines and migrations properly. If rolling back an app version, never accidentally restore default parsers that once enabled DTDs/external resolvers. **Security parser policies** must remain an invariant across release lifecycles.
 
-## 25. Defense in depth cho XML và schema validation
+## 25. Defense in Depth for XML and Schema Validation
 
-| Lớp | Kiểm soát | Vai trò |
+| Layer | Control | Role |
 | --- | --- | --- |
-| **Protocol design** | Chỉ nhận XML khi thật sự cần, có version/content contract rõ | Giảm bề mặt parser không cần thiết. |
-| **Parser configuration** | Cấm DTD/DOCTYPE, external entities và resource resolution | **Phòng vệ trực tiếp chống XXE**. |
-| **Schema trust** | XSD local/pinned, không dùng schemaLocation từ client | Chặn việc nguồn ngoài chọn grammar/resource. |
-| **Schema strictness** | Namespace, types, order, occurrence, ranges, enums | Kiểm soát đầu vào theo contract. |
-| **Resource limits** | Body, depth, attributes, CPU/RAM, timeout/concurrency | Giảm DoS và tài nguyên bất thường. |
-| **Domain mapping** | DTO hẹp, decimal/date handling đúng | Tránh các bug diễn giải giữa XML và code. |
-| **Authorization** | Actor/tenant/resource/action | Ngăn thao tác trái quyền dù XML hợp lệ. |
-| **Downstream injection prevention** | Parameterized SQL, XPath variables, safe DOM encoding | Giữ data ở vai trò data tại interpreter kế tiếp. |
-| **Isolation** | Worker ít quyền, network/file ACLs | Giảm hậu quả nếu thư viện/resolver có lỗi. |
-| **Audit/testing** | Test resolver, schema, error paths, side effects | Chứng minh policy và phát hiện regression. |
+| **Protocol design** | Accept XML only when truly needed, with explicit version/content contracts | Shrinks unnecessary parser surface. |
+| **Parser configuration** | Prohibit DTD/DOCTYPE, external entities, and resource resolution | **Direct defense against XXE**. |
+| **Schema trust** | Local/pinned XSDs; ignore client `schemaLocation` | Stops external sources from choosing grammars/resources. |
+| **Schema strictness** | Namespaces, types, order, occurrences, ranges, enums | Constrains input per contract. |
+| **Resource limits** | Body, depth, attributes, CPU/RAM, timeouts/concurrency | Mitigates DoS and resource abuse. |
+| **Domain mapping** | Narrow DTOs, proper decimal/date handling | Prevents interpretation bugs between XML and code. |
+| **Authorization** | Actor/tenant/resource/action | Stops unauthorized operations despite valid XML. |
+| **Downstream injection prevention** | Parameterized SQL, XPath variables, safe DOM encoding | Keeps data as data at subsequent interpreters. |
+| **Isolation** | Low-privilege workers, network/file ACLs | Limits blast radius if a library/resolver has bugs. |
+| **Audit/testing** | Test resolvers, schemas, error paths, side effects | Proves policy and catches regressions. |
 
-Nếu chỉ chọn một lớp như "XSD đã strict" nhưng parser vẫn tải external DTD, hệ thống còn rủi ro XXE. Nếu chỉ cấm DTD nhưng không validate các phần tử, hệ thống có thể gặp **type confusion, business-logic errors hoặc input ambiguity**.
+Choosing only one layer like "strict XSD" while the parser still fetches external DTDs leaves XXE risk open. Prohibiting DTDs without validating elements leaves **type confusion, business-logic bugs, or input ambiguity** open.
 
-## 26. Khi phát hiện XXE hoặc validation bypass
+## 26. When XXE or Validation Bypass Is Discovered
 
-1. **Xác định entry point:** endpoint/file/queue nào nhận XML, parser và validator nào xử lý?
-2. **Xác định external access:** DTD/entity, schemaLocation, include/import, XInclude/XSLT hoặc resolver nào có thể truy cập file/network?
-3. **Đánh giá quyền process:** filesystem, credentials, internal services, network egress và nơi dữ liệu có thể bị rò.
-4. **Khoanh vùng:** tạm hạn chế tính năng XML upload/import, chặn external resolver/egress hoặc disable feature nguy hiểm khi cần.
-5. **Giữ evidence an toàn:** parser config, schema version, errors, resource access logs; không công khai XML chứa PII/secrets.
-6. **Sửa root cause:** cấm DOCTYPE/DTD nếu không cần, resolver deny-all/catalog, schema local/pinned, giới hạn tài nguyên.
-7. **Đối chiếu business logic:** các request từng được chấp nhận có vi phạm schema, tenant hoặc authorization không?
-8. **Kiểm tra dependencies:** libxml, JAXP provider, .NET/XML processor và schema artifacts.
-9. **Viết regression tests:** DTD/entity, schema hints, includes, invalid structure và resource exhaustion.
-10. **Giám sát sau sửa:** không còn external IO, lỗi cấu trúc/phân quyền được xử lý nhất quán, không phát sinh retry storm.
+1. **Identify entry points:** which endpoints/files/queues accept XML, and which parsers/validators handle them?
+2. **Identify external access:** which DTDs/entities, `schemaLocation`, includes/imports, XInclude/XSLT, or resolvers can reach files/network?
+3. **Assess process privileges:** filesystem, credentials, internal services, network egress, and exposure channels.
+4. **Contain:** temporarily restrict XML upload/import features, block external resolvers/egress, or disable risky features as needed.
+5. **Preserve evidence safely:** parser configs, schema versions, errors, resource access logs; never expose XML with PII/secrets.
+6. **Fix root cause:** prohibit DOCTYPE/DTD if unneeded, use deny-all/catalog resolvers, pin local schemas, bound resources.
+7. **Audit business logic:** did previously accepted requests violate schemas, tenant boundaries, or authorization?
+8. **Check dependencies:** libxml, JAXP providers, .NET/XML processors, and schema artifacts.
+9. **Add regression tests:** DTDs/entities, schema hints, includes, invalid structures, and resource exhaustion.
+10. **Monitor post-fix:** confirm zero external I/O, consistent structural/authorization error handling, and no retry storms.
 
-Không kết luận tác động chỉ từ việc thấy một chuỗi `<!ENTITY` trong log. Cần kiểm chứng **parser đã xử lý ra sao, có resolve tài nguyên không, với quyền gì và có đường lộ dữ liệu không**.
+Never conclude impact solely from seeing a `<!ENTITY` string in logs. Verify **how the parser handled it, whether resources were resolved, under what privileges, and whether an exfiltration path existed**.
 
-## 27. Những ngộ nhận thường gặp
+## 27. Common Misconceptions
 
-**“Dùng XSD là tự động chống XXE.”** Sai. XXE liên quan parser/resolver/DTD và có thể xảy ra trước khi schema validation từ chối XML.
+**"Using XSD automatically prevents XXE."** False. XXE involves parsers/resolvers/DTDs and can occur before schema validation rejects the XML.
 
-**“XML không hợp XSD thì chắc chắn không có file nào bị đọc.”** Không. External entity có thể được resolve trong lúc parse trước khi validation báo lỗi.
+**"XML that fails XSD validation definitely read no files."** No. External entities can be resolved during parsing before validation reports errors.
 
-**“Chỉ cần xóa chuỗi <!DOCTYPE bằng regex.”** Không đáng tin. Cần cấu hình parser theo grammar XML và từ chối DTD tại đúng API.
+**"Just strip `<!DOCTYPE` strings using regex."** Unreliable. Configure the parser per XML grammar and reject DTDs at the exact API.
 
-**“no_network nghĩa là không thể đọc file.”** Không mặc định. Kiểm tra semantics của parser và dùng resolver deny-all nếu không cần external resources.
+**"`no_network` means local files cannot be read."** Not by default. Inspect parser semantics and use a deny-all resolver when external resources are unneeded.
 
-**“disable entity expansion là đủ, còn DOCTYPE vẫn để mở.”** Không nên suy từ một cờ duy nhất. Nếu không cần DTD, cấm DOCTYPE và external access, kiểm chứng trên runtime thật.
+**"Disabling entity expansion is enough while leaving DOCTYPE open."** Do not extrapolate from a single flag. When unneeded, prohibit DOCTYPE and external access, verifying on the real runtime.
 
-**“SchemaLocation là URL từ cơ quan uy tín nên cứ tải.”** Một giá trị do document gửi là **hint chưa tin cậy**, không phải giấy phép cho backend truy cập mạng.
+**"`SchemaLocation` is a URL from a trusted authority, so fetch it."** A value sent by a document is an **untrusted hint**, not permission for the backend to hit the network.
 
-**“Schema local thì includes/imports chắc chắn chỉ local.”** Không đúng nếu resolver có thể tải dependencies ngoài allowlist. Quản lý chuỗi XSD dependencies.
+**"A local schema means its includes/imports are definitely local too."** False if the resolver can fetch dependencies outside an allowlist. Manage the full XSD dependency chain.
 
-**“Namespace URI là địa chỉ phải fetch để validate.”** Không. Namespace URI thường chỉ là identifier, không tự là chỉ thị network request.
+**"Namespace URIs are addresses that must be fetched to validate."** No. Namespace URIs are usually just identifiers, not automatic network fetch instructions.
 
-**“Đúng tên tag là đủ, không cần namespace.”** Sai với dữ liệu namespace-aware. Phải kiểm tra expanded QName để tránh nhầm loại element.
+**"Matching tag names is enough without namespaces."** False for namespace-aware data. Check expanded QNames to avoid confusing element types.
 
-**“XSD cho minOccurs=0/maxOccurs=unbounded cũng không sao.”** Có thể gây optional/multiple fields ngoài hợp đồng và tốn tài nguyên, cần constraints theo nghiệp vụ.
+**"Allowing `minOccurs=0`/`maxOccurs=unbounded` in XSD is harmless."** Can permit out-of-contract optional/multiple fields and waste resources; constrain per business rules.
 
-**“xs:any/processContents=skip giúp tương thích và luôn an toàn.”** Nó có thể cho qua nội dung chưa được validate. Nếu mở extension points, cần scope/policy riêng.
+**"`xs:any`/`processContents=skip` aids compatibility and is always safe."** It can pass unvalidated content through. When opening extension points, apply dedicated scopes/policies.
 
-**“XML parser error chỉ là log, có thể tiếp tục lưu dữ liệu.”** Nếu schema là yêu cầu bắt buộc, lỗi phải fail closed trước side effects.
+**"XML parser errors are just for logging; keep saving data."** When schemas are mandatory, errors must fail closed prior to side effects.
 
-**“XSD strict làm sạch string để đưa vào HTML/SQL.”** Không. Một string hợp lệ theo XSD vẫn cần output encoding, parameter binding và đúng sink context.
+**"Strict XSD sanitizes strings for HTML/SQL."** No. XSD-valid strings still require output encoding, parameter binding, and sink-specific protections.
 
-**“Schema validation bảo đảm actor được phép sửa OrderId đó.”** Không. Authorization là ranh giới riêng, cần server kiểm tra tenant/resource/action.
+**"Schema validation proves the actor is allowed to edit that `OrderId`."** No. Authorization is a separate boundary requiring server checks on tenant/resource/action.
 
-**“Sử dụng XML signature thì không cần cấu hình XXE.”** Không. Signature verification và XXE defense là hai lớp khác nhau; còn cần bảo đảm node được xử lý chính là node đã xác thực.
+**"Using XML signatures eliminates needing XXE configuration."** No. Signature verification and XXE defense are separate layers; you must also verify the processed node is the signed node.
 
-**“Chỉ kiểm thử XML malformed là đủ.”** Không. Cần test external entity/resolver, schema location, namespace, duplicate fields, limits và side effects.
+**"Testing malformed XML is sufficient."** No. Test external entities/resolvers, schema locations, namespaces, duplicate fields, limits, and side effects.
 
-**“Bật secure processing của JAXP là đủ mọi XXE.”** Không. Cần cấu hình DTD/external access trên từng factory/validator và kiểm thử provider/version thực tế.
+**"Enabling JAXP secure processing stops all XXE."** No. Configure DTD/external access on every factory/validator and test the exact provider/version.
 
-## 28. Checklist trước khi merge
+## 28. Pre-Merge Checklist
 
-1. **Source:** XML đến từ HTTP, upload, queue, database, SOAP hay đối tác nào?
-2. **Necessity:** Giao thức có thực sự cần XML/DTD hay có thể dùng dữ liệu có schema đơn giản hơn?
-3. **Size:** Có giới hạn request bytes sớm và quota cho depth/nodes/attributes?
-4. **Parser:** Có cấu hình parser rõ, không phụ thuộc defaults thay đổi theo version?
-5. **DTD:** Nếu không cần, có từ chối DOCTYPE/DTD?
-6. **External resources:** Có chặn external entities, file/network resolver và fallback không?
-7. **Schema choice:** XSD được chọn bởi server, không bị client quyết định qua URL/path?
-8. **Schema location:** Validator có bỏ qua/kiểm soát `xsi:schemaLocation` và tương đương?
-9. **Dependencies:** `xs:include/import/redefine` có pinned catalog hoặc deny-all?
-10. **Namespace:** Có validate target namespace và map fields theo expanded QName?
-11. **Cardinality:** Có max/minOccurs theo hợp đồng, không wildcard rộng ngoài mục đích?
-12. **Types:** Có decimal, enum, range, length, pattern và date/time rules phù hợp?
-13. **Version:** Có versioned schema và mapping endpoint → schema đã phê duyệt?
-14. **Failure:** Parser/schema error có chặn thao tác và trả lỗi không lộ secrets?
-15. **Typed DTO:** Có map từ tree đã validate, không re-parse bằng parser khác thiếu policy?
-16. **Authorization:** Actor, tenant, record và action được kiểm tra độc lập XSD?
-17. **Resource quotas:** Có CPU/RAM/time/concurrency limits và worker isolation khi cần?
-18. **Downstream:** XPath, XSLT, XInclude, SQL, shell, HTML output có policy riêng?
-19. **Logging:** Không log raw XML chứa PII/secrets hoặc nội dung resource ngoài?
-20. **Tests:** Có schema-positive/negative, DOCTYPE, entity, schemaLocation, namespace, limits, tenant tests?
-21. **Resolver tests:** Có chứng minh file/network access bị chặn, không chỉ "XML invalid"?
-22. **Providers:** Parser/XSD validator features có được xác thực trên đúng version/runtime?
-23. **Code review:** Có tránh cờ bảo vệ bị ignore khi không hỗ trợ, fail closed khi init lỗi?
-24. **Operations:** Có audit schema/parser-policy versions và xử lý khi cập nhật dependency?
+1. **Source:** Does XML arrive via HTTP, uploads, queues, databases, SOAP, or partners?
+2. **Necessity:** Does the protocol genuinely need XML/DTD, or would a simpler schema-typed format work?
+3. **Size:** Are request bytes capped early, with quotas for depth/nodes/attributes?
+4. **Parser:** Is the parser explicitly configured without relying on version-sensitive defaults?
+5. **DTD:** If unneeded, are DOCTYPE/DTDs rejected?
+6. **External resources:** Are external entities, file/network resolvers, and fallbacks blocked?
+7. **Schema choice:** Are XSDs server-selected rather than client-dictated via URL/path?
+8. **Schema location:** Does the validator ignore/control `xsi:schemaLocation` and equivalents?
+9. **Dependencies:** Do `xs:include/import/redefine` use a pinned catalog or deny-all?
+10. **Namespaces:** Are target namespaces validated and fields mapped by expanded QName?
+11. **Cardinality:** Are `max/minOccurs` bounded per contract without unnecessary broad wildcards?
+12. **Types:** Are decimal, enum, range, length, pattern, and date/time rules appropriate?
+13. **Versioning:** Are schemas versioned with approved endpoint → schema mappings?
+14. **Failure:** Do parser/schema errors halt operations and return non-leaking errors?
+15. **Typed DTO:** Are fields mapped from the validated tree without re-parsing in another unhardened parser?
+16. **Authorization:** Are actor, tenant, record, and action checked independently of XSD?
+17. **Resource quotas:** Are CPU/RAM/time/concurrency limits and worker isolation applied when needed?
+18. **Downstream:** Do XPath, XSLT, XInclude, SQL, shell, and HTML outputs have their own policies?
+19. **Logging:** Do logs avoid raw XML with PII/secrets or external resource content?
+20. **Tests:** Are there schema-positive/negative, DOCTYPE, entity, `schemaLocation`, namespace, limit, and tenant tests?
+21. **Resolver tests:** Do tests prove file/network access is blocked, not just "XML invalid"?
+22. **Providers:** Are parser/XSD validator features verified on the real version/runtime?
+23. **Code review:** Do unsupported protective flags fail closed at init rather than being ignored?
+24. **Operations:** Are schema/parser-policy versions audited and re-verified on dependency updates?
 
-## 29. Câu hỏi tự đánh giá
+## 29. Self-Assessment Questions
 
-**Câu 1.** Vì sao XML đúng XSD vẫn có thể gây XXE?
+**Question 1.** Why can XSD-valid XML still trigger XXE?
 
-**Trả lời:** Vì schema validation kiểm tra contract của cấu trúc và giá trị, còn XXE liên quan **parser/resolver có thể xử lý external entity trước hoặc trong validation**. Cần khóa DTD/external resolution trước parse và dùng schema do server chọn.
+**Answer:** Schema validation checks structure and value contracts, whereas XXE involves **parsers/resolvers that can process external entities before or during validation**. Lock down DTD/external resolution pre-parse and use server-selected schemas.
 
-**Câu 2.** Parser đọc file thông qua external entity rồi XSD báo OrderId sai pattern. Hệ thống đã được bảo vệ chưa?
+**Question 2.** The parser reads a file via an external entity and then XSD rejects `OrderId` for failing the pattern. Is the system protected?
 
-**Trả lời:** Chưa. Validation báo lỗi không hồi tố hành động đọc file đã xảy ra. Phải ngăn external resolution ngay tại parser.
+**Answer:** No. Validation reporting an error does not undo the file read that already occurred. External resolution must be stopped at the parser.
 
-**Câu 3.** Có nên cho XML request trỏ trực tiếp tới XSD bằng `xsi:schemaLocation`?
+**Question 3.** Should XML requests be allowed to point directly to XSDs via `xsi:schemaLocation`?
 
-**Trả lời:** Không mặc định. Đó là hint do nguồn chưa tin cậy gửi; server nên chọn XSD local/pinned theo endpoint/version và không fetch ngoài policy.
+**Answer:** Not by default. That is a hint from an untrusted source; the server should choose local/pinned XSDs by endpoint/version and never fetch out-of-policy URLs.
 
-**Câu 4.** Nếu cấm network nhưng parser vẫn được mở `file:` resource, đã ngăn mọi XXE chưa?
+**Question 4.** If networking is blocked yet the parser can still open `file:` resources, is all XXE prevented?
 
-**Trả lời:** Chưa. Cần kiểm tra library resolver semantics và chặn local file resolution cùng những external references không cần thiết.
+**Answer:** No. Inspect library resolver semantics and block local file resolution along with unneeded external references.
 
-**Câu 5.** Một tài liệu dùng prefix `o` thay vì default namespace, nhưng URI namespace giống nhau. Có nên từ chối chỉ vì prefix khác?
+**Question 5.** A document uses prefix `o` instead of the default namespace, with an identical namespace URI. Should it be rejected solely for the different prefix?
 
-**Trả lời:** Không. XML namespace identity dựa trên URI và local name; prefix là bí danh cục bộ. XSD với target namespace phù hợp có thể chấp nhận cả hai.
+**Answer:** No. XML namespace identity rests on URI and local name; prefixes are local aliases. An XSD with the matching target namespace accepts both.
 
-**Câu 6.** `xs:any processContents="skip"` có ích gì và vì sao cần thận trọng?
+**Question 6.** What is `xs:any processContents="skip"` useful for, and why be cautious?
 
-**Trả lời:** Nó cho phép một số phần tử mở rộng mà không cần validate nội dung theo schema trong trường hợp phù hợp. Nếu mở quá rộng, có thể cho qua dữ liệu ngoài contract hoặc được backend diễn giải như hành động; cần scope và kiểm tra riêng.
+**Answer:** It allows extensible elements without schema validation in appropriate cases. If overly broad, it lets out-of-contract data pass or get executed by the backend; strict scoping and separate checks are needed.
 
-**Câu 7.** Khi xử lý tiền, vì sao không nên map mọi `xs:decimal` thành `float`?
+**Question 7.** When handling currency, why avoid mapping every `xs:decimal` to `float`?
 
-**Trả lời:** Vì floating-point nhị phân có thể không biểu diễn chính xác một số giá trị thập phân. Nên dùng decimal hoặc integer minor units theo domain rules, bên cạnh XSD validation.
+**Answer:** Binary floating-point cannot represent certain decimal values accurately. Use decimals or integer minor units per domain rules alongside XSD validation.
 
-**Câu 8.** DTD đã cấm, có cần kiểm tra XML lớn và lồng quá sâu không?
+**Question 8.** DTDs are forbidden; do we still need checks for huge and deeply nested XML?
 
-**Trả lời:** Có. Không dùng DTD vẫn có thể có cấu trúc sâu/rộng, text lớn và chi phí schema validation cao. Cần body limits, parser limits và resource quotas.
+**Answer:** Yes. Without DTDs, deep/wide structures, giant text nodes, and costly schema validation still exist. Body limits, parser limits, and resource quotas remain necessary.
 
-**Câu 9.** Tài liệu hợp lệ XSD chứa OrderId của tenant B, actor thuộc tenant A. Có được chấp nhận không?
+**Question 9.** An XSD-valid document contains an `OrderId` belonging to tenant B, submitted by an actor in tenant A. Should it be accepted?
 
-**Trả lời:** Không nếu actor thiếu quyền. XSD chỉ kiểm tra lexical structure; backend phải xác minh actor/tenant/record/action trước thay đổi dữ liệu.
+**Answer:** No if the actor lacks permission. XSD checks lexical structure only; the backend must verify actor/tenant/record/action before modifying data.
 
-**Câu 10.** Một XSD local dùng `xs:include` tới URL bên ngoài. Chỉ chọn XSD local đã đủ chưa?
+**Question 10.** A local XSD uses `xs:include` pointing to an external URL. Is choosing a local XSD enough?
 
-**Trả lời:** Chưa. Resolver của schema validator có thể tải dependencies ngoài policy. Cần đóng gói/catalog dependencies đã được phê duyệt hoặc từ chối includes/imports.
+**Answer:** No. The schema validator's resolver can fetch out-of-policy dependencies. Package/catalog approved dependencies or reject includes/imports.
 
-## 30. Ghi nhớ
+## 30. Key Takeaways
 
-**Schema validation với XSD là biện pháp quan trọng để bảo đảm XML đúng cấu trúc, namespace, kiểu dữ liệu và miền giá trị**, nhưng **không phải lớp chống XXE trực tiếp**. Không được dùng "đã schema-valid" làm bằng chứng parser chưa đọc file, chưa gọi mạng hoặc người gửi có quyền thực hiện thao tác.
+**Schema validation with XSD is an essential control for ensuring XML conforms to structure, namespace, data type, and value range contracts**, yet it **is not a direct anti-XXE layer**. Never use "schema-valid" as proof that the parser read no files, made no network calls, or that the sender is authorized to perform the operation.
 
-**Chuỗi phòng vệ đúng là giới hạn input → cấu hình XML parser từ chối DTD/external entities/resources → validate bằng XSD local đã được server phê duyệt → map sang DTO có kiểu → kiểm tra nghiệp vụ và authorization → thực hiện hành động có giới hạn.** Giám sát schema dependencies, XInclude/XSLT/XPath processing, quota CPU/RAM, errors và side effects; kiểm thử **không có external resource access**, chứ không chỉ test XML hợp lệ/không hợp lệ. Cốt lõi của module **SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION** là **không cho nguồn dữ liệu có độ tin cậy thấp tự quyết định cú pháp, tài nguyên hoặc quyền của interpreter**.
+**The proper defensive chain is input limits → XML parser configured to reject DTDs/external entities/resources → validation via server-approved local XSD → mapping to typed DTOs → business validation and authorization → bounded execution.** Monitor schema dependencies, XInclude/XSLT/XPath processing, CPU/RAM quotas, errors, and side effects; test for **zero external resource access**, not merely valid/invalid XML. The core principle of the **SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION** module is **never letting low-trust data sources dictate the syntax, resources, or privileges of an interpreter**.

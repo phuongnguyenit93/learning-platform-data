@@ -1,167 +1,167 @@
-# Session rotation after reset: Thay session an toàn sau khôi phục tài khoản
+# Session rotation after reset: Safely replacing sessions after account recovery
 
-## 1. Reset là ranh giới tin cậy của session
+## 1. Reset is a session trust boundary
 
-Trong chương **Session Continuity** của module `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`, bài học này trình bày cách xử lý session sau khi người dùng đặt lại mật khẩu, khôi phục MFA hoặc thay phương tiện xác thực bị mất. Mục tiêu là giúp người hợp lệ tiếp tục sử dụng tài khoản mà không giữ lại quyền truy cập của kẻ có session hoặc token cũ.
+Within the **Session Continuity** chapter of the `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY` module, this lesson covers how to handle sessions after a user resets a password, recovers MFA, or replaces a lost authentication factor. The goal is to let legitimate users continue using their account without retaining access for anyone holding old sessions or tokens.
 
-Đổi mật khẩu không tự làm cookie đăng nhập hết hiệu lực. Đăng ký một passkey mới cũng không tự thu hồi refresh token đã bị đánh cắp. Credential và session là hai loại trạng thái khác nhau; muốn reset trở thành một điểm khôi phục kiểm soát thực sự, hệ thống phải xử lý cả hai.
+Changing a password does not automatically invalidate sign-in cookies. Enrolling a new passkey also does not automatically revoke stolen refresh tokens. Credentials and sessions are two different kinds of state; for a reset to serve as a genuine control-recovery point, the system must address both.
 
-Ví dụ: người dùng An và kẻ tấn công cùng giữ giá trị session `S_OLD` do cookie đã bị sao chép. An đặt lại mật khẩu, máy chủ gửi cookie `S_NEW`, nhưng vẫn chấp nhận `S_OLD` để tránh gián đoạn. Kẻ tấn công tiếp tục truy cập bằng cookie cũ mà không cần biết mật khẩu mới. Trong trường hợp này, việc gửi session mới chưa hoàn thành mục tiêu bảo mật.
+For example: user An and an attacker both hold session value `S_OLD` because a cookie was copied. An resets her password, and the server sends cookie `S_NEW`, yet keeps accepting `S_OLD` to avoid disruption. The attacker continues accessing the account with the old cookie without needing the new password. In this case, issuing a new session failed to meet the security objective.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt session rotation, thu hồi session, xác thực lại và refresh token rotation.
-- Chọn chính sách session phù hợp với reset thông thường và khôi phục sau nghi bị chiếm tài khoản.
-- Xây dựng luồng đổi credential, tiêu thụ quyền recovery và vô hiệu hóa quyền cũ một cách nhất quán.
-- Ngăn request đăng nhập hoặc refresh đồng thời tạo lại quyền từ bằng chứng trước reset.
-- Giữ tiến độ sử dụng phù hợp mà không sao chép quyền, mức MFA hoặc bí mật session cũ.
+- Distinguish session rotation, session revocation, reauthentication, and refresh token rotation.
+- Choose session policies suited to routine resets versus recovery after suspected account takeover.
+- Build consistent flows for changing credentials, consuming recovery authority, and invalidating old privileges.
+- Prevent concurrent login or refresh requests from regenerating authority from pre-reset evidence.
+- Preserve appropriate usage continuity without copying old privileges, MFA status, or session secrets.
 
-Các cấu trúc dữ liệu và chính sách bên dưới là thiết kế minh họa của ứng dụng. Chúng không giả định rằng mọi framework hoặc nhà cung cấp danh tính tự động xử lý toàn bộ các bước này.
+The data structures and policies below are an illustrative application design. They do not assume every framework or identity provider handles all of these steps automatically.
 
-## 2. Phân biệt các thao tác thường bị gộp chung
+## 2. Distinguishing operations often conflated
 
-| Thao tác | Điều nó thay đổi | Điều nó không tự bảo đảm |
+| Operation | What it changes | What it does not guarantee on its own |
 | --- | --- | --- |
-| Session rotation | Thay bí mật hoặc định danh dùng để tiếp tục một session | Không tự thu hồi session trên thiết bị khác |
-| Session revocation | Ngừng chấp nhận một session hoặc một nhóm session | Không tự xóa bản sao cookie trong máy của kẻ tấn công |
-| Reauthentication | Kiểm tra lại bằng chứng xác thực theo chính sách | Không tự thu hồi mọi token đã phát hành trước đó |
-| Refresh token rotation | Thay refresh token sau khi dùng để xin token mới | Không đồng nghĩa access token cũ đã ngừng được chấp nhận |
-| Credential reset | Thay mật khẩu hoặc phương tiện xác thực | Không tự thay mọi session secret |
-| Signing key rotation | Thay khóa ký token của hệ thống | Không phải thao tác phù hợp để xử lý riêng một người dùng trong mọi lần reset |
+| Session rotation | Replaces the secret or identifier used to continue a session | Does not automatically revoke sessions on other devices |
+| Session revocation | Stops accepting a session or group of sessions | Does not automatically delete cookie copies on an attacker's machine |
+| Reauthentication | Re-checks authentication evidence per policy | Does not automatically revoke every previously issued token |
+| Refresh token rotation | Replaces a refresh token after use to obtain a new token | Does not mean old access tokens have stopped being accepted |
+| Credential reset | Replaces a password or authentication factor | Does not automatically replace every session secret |
+| Signing key rotation | Rotates the system's token-signing key | Not an appropriate operation to handle an individual user on every reset |
 
-Trong một luồng reset, “rotation” có thể là đóng session cũ rồi tạo một session độc lập sau xác thực lại. Không nhất thiết phải giữ nguyên đối tượng session và chỉ sửa một trường ID.
+In a reset flow, “rotation” may mean closing the old session and creating an independent session after reauthentication. It is not necessary to keep the original session object and mutate only an ID field.
 
-OWASP khuyến nghị tái tạo session ID sau thay đổi mức quyền, trong đó có các thay đổi nhạy cảm như mật khẩu. Xem [OWASP, Renew the Session ID After Any Privilege Level Change](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html#renew-the-session-id-after-any-privilege-level-change). Trong thiết kế của bài học, session cũ thuộc phạm vi thu hồi không được tiếp tục dùng để lấy session mới.
+OWASP recommends regenerating the session ID after privilege-level changes, including sensitive changes such as passwords. See [OWASP, Renew the Session ID After Any Privilege Level Change](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html#renew-the-session-id-after-any-privilege-level-change). In this lesson's design, an old session within the revocation scope must not continue to be used to obtain a new session.
 
-Một định danh mới phải là bí mật mới, đủ khó đoán, được tạo bằng cơ chế ngẫu nhiên mật mã phù hợp. Không dùng `hash(old_session_id)`, tên tài khoản cộng timestamp hoặc giá trị do trình duyệt đề xuất để tạo bí mật mới.
+A new identifier must be a new, sufficiently unpredictable secret generated by an appropriate cryptographic random mechanism. Do not use `hash(old_session_id)`, account name plus timestamp, or a browser-suggested value to construct the new secret.
 
-## 3. Những nguy cơ rotation phải xử lý
+## 3. Threats that rotation must address
 
 ### 3.1. Session fixation
 
-Kẻ tấn công tìm cách làm trình duyệt nạn nhân dùng một session ID mà mình biết, rồi chờ nạn nhân hoàn tất đăng nhập hoặc recovery. Nếu ứng dụng nâng quyền ngay trên ID đó, người biết ID có thể hưởng quyền sau xác thực.
+An attacker tries to make a victim's browser use a session ID known to the attacker, then waits for the victim to complete sign-in or recovery. If the application elevates privileges directly on that ID, the holder of the ID gains post-authentication privileges.
 
-Vì vậy, không giữ nguyên bí mật của session ẩn danh hoặc session recovery khi chuyển sang trạng thái xác thực thông thường. Chỉ một người giữ link recovery không được mặc nhiên biến session tùy ý đang có trên trình duyệt thành session đầy đủ của tài khoản.
+Therefore, do not preserve the secret of an anonymous session or recovery session when transitioning to a normal authenticated state. Holding a recovery link alone must not turn an arbitrary pre-existing browser session into a full account session.
 
-### 3.2. Session bị sao chép trước reset
+### 3.2. Session copied before reset
 
-Hai bên có thể dùng cùng một bearer secret. Máy chủ thường không phân biệt chắc chắn ai là chủ tài khoản chỉ qua IP hoặc User-Agent. Đổi ID cho một bên nhưng chừa đường tiếp tục cho ID cũ giữ lại quyền cho bên còn lại.
+Two parties may hold the same bearer secret. The server usually cannot reliably distinguish who the account owner is using only IP or User-Agent. Rotating the ID for one party while leaving a continuation path for the old ID preserves access for the other party.
 
-Không tạo API có dạng “đưa `S_OLD` để nhận `S_NEW`” sau reset. Ánh xạ nội bộ giữa session cũ và mới có thể phục vụ audit, nhưng không được trở thành đường chuyển quyền cho người chỉ giữ bí mật đã bị thu hồi.
+Do not create an API along the lines of “present `S_OLD` to receive `S_NEW`” after a reset. An internal mapping between old and new sessions may serve audit purposes, but must never become a privilege-transfer path for someone holding only a revoked secret.
 
-### 3.3. Token sống ngoài session trình duyệt
+### 3.3. Tokens living outside browser sessions
 
-Ứng dụng di động, một client OAuth hoặc một API có thể dùng access token và refresh token riêng. Xóa cookie ở trang reset không tác động trực tiếp đến những token đó. Cần biết quyền nào được tạo từ session hoặc authorization grant nào, ở nơi nào, và nơi nào thực thi việc thu hồi.
+A mobile app, an OAuth client, or an API may use separate access tokens and refresh tokens. Deleting a cookie on the reset page does not directly affect those tokens. You must know which grants were created from which session or authorization grant, where they live, and where revocation is enforced.
 
-### 3.4. Quyền recovery bị nâng thành đăng nhập đầy đủ
+### 3.4. Recovery authority elevated into full sign-in
 
-Reset token thường chỉ cho phép một mục đích như thay mật khẩu. Session nhận từ quy trình recovery cũng có thể chỉ đủ quyền đăng ký lại MFA. Nếu ứng dụng đổi session ID nhưng sao chép `authenticated = true`, `mfa_verified = true` hoặc role từ trạng thái cũ, một session mới vẫn có thể mang quyền không được chứng minh.
+A reset token normally permits only one purpose, such as changing a password. A session obtained from a recovery workflow may also only carry permission to re-enroll MFA. If the application rotates the session ID while copying `authenticated = true`, `mfa_verified = true`, or roles from an old state, a new session can still carry unverified authority.
 
-Tạo secret mới giải quyết việc tiếp tục sử dụng secret cũ. Nó không tự làm bằng chứng recovery đạt mức bảo đảm cao hơn. NIST nêu rằng session không được có mức bảo đảm cao hơn sự kiện xác thực tạo ra nó. Xem [NIST SP 800-63B-4, Session Bindings](https://pages.nist.gov/800-63-4/sp800-63b/session/).
+Generating a new secret addresses continued use of the old secret. It does not make the recovery evidence achieve a higher assurance level. NIST states that a session must not have higher assurance than the authentication event that created it. See [NIST SP 800-63B-4, Session Bindings](https://pages.nist.gov/800-63-4/sp800-63b/session/).
 
-## 4. Chọn chính sách sau reset theo tình huống
+## 4. Choosing a post-reset policy by scenario
 
-### 4.1. Đừng thu hồi session chỉ vì có người gửi yêu cầu quên mật khẩu
+### 4.1. Do not revoke sessions just because someone submits a forgot-password request
 
-Một người chưa được xác minh có thể nhập địa chỉ của nạn nhân vào biểu mẫu quên mật khẩu. Nếu hành động đó lập tức tăng phiên bản bảo mật hoặc đăng xuất mọi thiết bị, kẻ tấn công có thể dùng recovery để gây từ chối dịch vụ.
+An unverified party can enter a victim's address into a forgot-password form. If that action immediately bumps the security version or logs out all devices, an attacker can weaponize recovery for denial of service.
 
-Điểm đổi trạng thái tài khoản phải gắn với bằng chứng và quyền thao tác hợp lệ. Việc tiếp nhận yêu cầu công khai, phát hành challenge và hoàn tất reset là các bước khác nhau.
+The account state-change point must be tied to valid evidence and execution authority. Accepting a public request, issuing a challenge, and completing a reset are separate steps.
 
-### 4.2. Chính sách minh họa
+### 4.2. Illustrative policies
 
-| Tình huống | Cách xử lý session minh họa | Điều kiện quan trọng |
+| Scenario | Illustrative session handling | Key condition |
 | --- | --- | --- |
-| Quên mật khẩu, dùng luồng recovery ngoài session đăng nhập | Hoàn tất reset, thu hồi theo chính sách, yêu cầu đăng nhập thông thường để tạo session mới | Reset token không tự thay bước MFA còn được yêu cầu |
-| Khôi phục sau nghi chiếm tài khoản | Thu hồi mọi session và token thuộc phạm vi rủi ro; xác thực mới trước khi tiếp tục | Phải xét cả refresh token và nơi chấp nhận access token |
-| Đổi mật khẩu trong session hợp lệ, có xác thực lại đủ mạnh | Có thể cho phép tiếp tục bằng session mới nếu chính sách chấp thuận | Không chỉ dựa vào việc session cũ đang tồn tại |
-| Khôi phục hoặc thay MFA do mất thiết bị | Đóng quyền recovery, xử lý các session liên quan, tạo session mới qua bước xác thực phù hợp | Không sao chép trạng thái MFA của thiết bị bị mất |
-| Chỉ có yêu cầu reset chưa được xác minh | Chưa thu hồi session tài khoản chỉ từ yêu cầu này | Áp dụng chống lạm dụng riêng cho endpoint công khai |
+| Forgotten password, using recovery flow outside a signed-in session | Complete reset, revoke per policy, require normal sign-in to create a new session | The reset token does not substitute for any still-required MFA step |
+| Recovery after suspected account takeover | Revoke all sessions and tokens in the risk scope; fresh authentication before continuing | Must account for refresh tokens and everywhere access tokens are accepted |
+| Password change within a valid session with strong reauthentication | May allow continuing with a new session if policy approves | Do not rely solely on the old session existing |
+| Recovering or replacing MFA due to lost device | Close recovery authority, handle related sessions, create new session through an appropriate auth step | Do not copy MFA state from the lost device |
+| Unverified reset request only | Do not revoke account sessions solely from this request | Apply separate abuse controls to the public endpoint |
 
-OWASP khuyến nghị người dùng đăng nhập qua cơ chế thông thường sau đặt lại mật khẩu, thay vì tự động đăng nhập từ luồng reset. Xem [OWASP, User Resets Password](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html#user-resets-password). Bài học dùng cách này làm luồng chính; trường hợp tiếp tục sau đổi mật khẩu đã xác thực lại cần một chính sách riêng rõ ràng.
+OWASP recommends that users sign in through normal mechanisms after resetting a password rather than being logged in automatically from the reset flow. See [OWASP, User Resets Password](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html#user-resets-password). This lesson uses that as the primary flow; continuing after an authenticated password change requires its own explicit policy.
 
-### 4.3. Quyết định rõ phạm vi thu hồi
+### 4.3. Explicitly decide the revocation scope
 
-“Session hiện tại” phải được định nghĩa bằng tham chiếu có thẩm quyền, không phải session ID tùy ý client gửi trong body. Khi cookie đã bị sao chép, giữ nguyên session hiện tại cũng có thể giữ quyền cho kẻ tấn công.
+“Current session” must be defined by an authoritative reference, not an arbitrary session ID sent by the client in the request body. When a cookie has been copied, retaining the current session can also retain access for the attacker.
 
-Với tài khoản nghi bị chiếm, việc cho người dùng bỏ chọn “đăng xuất các thiết bị khác” có thể không phù hợp với mục tiêu khôi phục kiểm soát. Ứng dụng cần quyết định bắt buộc theo rủi ro, không đẩy mọi trách nhiệm về một checkbox.
+For a suspected compromised account, letting the user uncheck “log out other devices” may be incompatible with regaining control. The application must make mandatory risk-based decisions rather than offloading all responsibility onto a checkbox.
 
-Đối với các session không liên quan được phép giữ lại trong một tình huống ít rủi ro hơn, cần có cách định danh và chính sách riêng. Không tuyên bố “thu hồi tất cả” trong khi vẫn giữ một nhóm token hoạt động mà không đánh giá.
+For unrelated sessions allowed to remain in a lower-risk scenario, a clear identification method and separate policy are required. Do not claim “revoked all” while leaving a group of tokens active unevaluated.
 
-## 5. Dữ liệu cần có để rotation và thu hồi nhất quán
+## 5. Data needed for consistent rotation and revocation
 
-### 5.1. Bản ghi tài khoản và session
+### 5.1. Account and session records
 
-Một mô hình đơn giản có thể gồm:
+A simple model might include:
 
-| Đối tượng | Trường minh họa | Mục đích |
+| Object | Illustrative fields | Purpose |
 | --- | --- | --- |
-| Tài khoản | `tenant_id`, `account_id`, `security_epoch`, `credential_version`, `account_state` | Đại diện trạng thái bảo mật có thẩm quyền |
-| Session | `session_ref`, `secret_digest`, `account_id`, `session_type`, `state` | Tra cứu và phân biệt session ẩn danh, recovery, thông thường |
-| Nguồn xác thực | `authentication_event_ref`, `auth_time`, `auth_methods`, `assurance_context` | Biết session dựa trên bằng chứng nào |
-| Liên kết phiên bản | `session_epoch`, `record_version` | Ngăn session cũ hoạt động sau thay đổi bảo mật |
-| Thời gian session | `created_at`, `last_activity_at`, `absolute_end`, `idle_deadline`, `rotated_at` | Phân biệt tạo/đổi bí mật với xác thực lại |
-| Token | `token_family_ref`, `authorization_grant_ref`, `client_ref`, trạng thái token | Thu hồi chuỗi token liên quan |
-| Recovery | `recovery_request_ref`, `grant_ref`, trạng thái tiêu thụ | Không tái sử dụng quyền reset |
+| Account | `tenant_id`, `account_id`, `security_epoch`, `credential_version`, `account_state` | Represents authoritative security state |
+| Session | `session_ref`, `secret_digest`, `account_id`, `session_type`, `state` | Looks up and distinguishes anonymous, recovery, and standard sessions |
+| Authentication source | `authentication_event_ref`, `auth_time`, `auth_methods`, `assurance_context` | Knows what evidence the session is based on |
+| Version binding | `session_epoch`, `record_version` | Prevents old sessions from working after security changes |
+| Session timing | `created_at`, `last_activity_at`, `absolute_end`, `idle_deadline`, `rotated_at` | Distinguishes secret creation/rotation from reauthentication |
+| Tokens | `token_family_ref`, `authorization_grant_ref`, `client_ref`, token state | Revokes related token chains |
+| Recovery | `recovery_request_ref`, `grant_ref`, consumption state | Prevents reuse of reset authority |
 
-`security_epoch` ở đây là một số phiên bản do ứng dụng định nghĩa. Khi một sự kiện cần vô hiệu hóa toàn bộ session cũ, tăng giá trị này; session mới chỉ được cấp cho trạng thái bảo mật hiện hành sau khi kiểm tra bằng chứng tương ứng.
+`security_epoch` here is an application-defined version number. When an event requires invalidating all old sessions, increment this value; new sessions are issued only against current security state after verifying corresponding evidence.
 
-### 5.2. Quy tắc kiểm tra epoch
+### 5.2. Epoch validation rule
 
 ```text
-session hợp lệ khi:
-    session.account_id thuộc đúng tenant và chủ thể
+session is valid when:
+    session.account_id belongs to the right tenant and subject
     AND session.state == ACTIVE
     AND session.session_epoch == account.security_epoch
-    AND chưa hết hạn tuyệt đối hoặc không hoạt động
-    AND mức xác thực và scope đáp ứng thao tác
+    AND neither absolute nor idle expiry has passed
+    AND authentication level and scope satisfy the operation
 ```
 
-Một token mang epoch chỉ có tác dụng thu hồi khi nơi chấp nhận có cách đối chiếu với epoch có thẩm quyền đủ mới. Nếu API chỉ kiểm tra chữ ký và không đọc trạng thái tương ứng, claim epoch không tự ngăn truy cập.
+A token carrying an epoch enables revocation only when the accepting verifier checks it against a sufficiently fresh authoritative epoch. If an API only validates the signature without reading corresponding state, the epoch claim does not stop access by itself.
 
-Mô hình một epoch cho toàn tài khoản phù hợp với thu hồi toàn bộ. Nếu muốn thu hồi có chọn lọc, cần dữ liệu riêng theo session, thiết bị hoặc token family. Không âm thầm sửa epoch của mọi session cũ thành giá trị mới, vì điều đó sẽ “hợp lệ hóa lại” cả session của kẻ tấn công.
+A single account-wide epoch fits global revocation. For selective revocation, per-session, per-device, or per-token-family data is needed. Never silently update the epoch of all old sessions to the new value, as that would “re-validate” the attacker's sessions too.
 
-### 5.3. Rotation không tự làm mới thời điểm xác thực
+### 5.3. Rotation does not automatically refresh authentication time
 
-Ví dụ, session được xác thực lúc 08:00 và đổi ID lúc 09:00 do bảo trì. Không ghi `auth_time = 09:00` nếu người dùng chưa xác thực lại. Thời điểm thay secret và thời điểm kiểm tra bằng chứng là hai mốc khác nhau.
+For example, a session authenticated at 08:00 and rotated its ID at 09:00 for maintenance. Do not record `auth_time = 09:00` if the user did not reauthenticate. Secret rotation time and evidence verification time are two distinct timestamps.
 
-Tương tự, xoay session ID định kỳ không tự đặt lại hạn tuyệt đối. Sau một lần xác thực mới hợp lệ, session mới có thể nhận hạn mới theo chính sách; đó là kết quả của quyết định xác thực, không chỉ của thao tác tạo một chuỗi ngẫu nhiên khác.
+Similarly, periodic session ID rotation does not automatically reset the absolute expiration limit. Following a valid fresh authentication, the new session may receive a new deadline per policy; that is the result of the authentication decision, not merely generating another random string.
 
-## 6. Luồng chính: reset xong rồi xác thực để tạo session mới
+## 6. Primary flow: reset first, then authenticate to create a new session
 
-### 6.1. Các bước nghiệp vụ
+### 6.1. Business steps
 
-Một luồng khôi phục mật khẩu có thể được tổ chức như sau:
+A password recovery flow can be organized as follows:
 
-1. Tiếp nhận yêu cầu recovery và kiểm tra bằng chứng theo chính sách, với biện pháp chống lạm dụng phù hợp.
-2. Cấp quyền chỉ đủ để đặt lại mật khẩu, gắn với tài khoản và yêu cầu cụ thể.
-3. Người dùng gửi mật khẩu mới; máy chủ kiểm tra quyền reset, thời hạn, trạng thái và điều kiện bảo mật hiện tại.
-4. Trong ranh giới giao dịch có kiểm soát cạnh tranh, cập nhật credential, tiêu thụ quyền reset và thay trạng thái thu hồi liên quan.
-5. Đóng session recovery; thông báo rằng người dùng cần đăng nhập lại. Không trả session thông thường từ reset token.
-6. Người dùng đăng nhập bằng cơ chế thông thường, gồm MFA khi chính sách yêu cầu.
-7. Sau khi xác thực hợp lệ với trạng thái hiện hành, máy chủ tạo session secret mới và cấp cookie/token mới đúng phạm vi.
+1. Accept the recovery request and verify evidence per policy, with appropriate abuse controls.
+2. Issue authority sufficient only to reset the password, bound to the specific account and request.
+3. The user submits the new password; the server checks reset authority, lifetime, state, and current security conditions.
+4. Within a concurrency-controlled transaction boundary, update the credential, consume the reset authority, and update related revocation state.
+5. Close the recovery session; notify the user that they must sign in again. Do not return a normal session from the reset token.
+6. The user signs in through normal mechanisms, including MFA when policy requires it.
+7. After valid authentication against current state, the server generates a new session secret and issues a properly scoped cookie/token.
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng
-    participant R as Dịch vụ recovery
-    participant D as Kho trạng thái bảo mật
-    participant A as Dịch vụ xác thực
-    U->>R: Gửi quyền reset và credential mới
-    R->>D: Kiểm tra quyền và khóa/kiểm soát phiên bản
-    R->>D: Đổi credential, tiêu thụ grant, tăng epoch
-    D-->>R: Commit thay đổi bảo mật
-    R-->>U: Reset hoàn tất, yêu cầu đăng nhập
-    U->>A: Xác thực theo chính sách hiện hành
-    A->>D: Kiểm tra phiên bản và trạng thái hiện tại
-    A->>D: Tạo session mới theo epoch hiện tại
-    A-->>U: Cookie hoặc token mới
+    participant U as User
+    participant R as Recovery service
+    participant D as Security state store
+    participant A as Authentication service
+    U->>R: Submit reset authority and new credential
+    R->>D: Check authority and lock/check version
+    R->>D: Replace credential, consume grant, increment epoch
+    D-->>R: Security change committed
+    R-->>U: Reset complete, require sign-in
+    U->>A: Authenticate under current policy
+    A->>D: Check current version and state
+    A->>D: Create new session under current epoch
+    A-->>U: New cookie or token
 ```
 
-Session mới không cần kế thừa bí mật hoặc toàn bộ thuộc tính của session reset. Những thông tin như trang muốn quay lại có thể được lưu riêng, qua kiểm tra an toàn.
+The new session need not inherit secrets or all attributes of the reset session. Data such as the page to return to can be stored separately after safety validation.
 
-### 6.2. Giao dịch reset minh họa
+### 6.2. Illustrative reset transaction
 
-Pseudocode này dùng một kho trạng thái có thẩm quyền chung. Các bước gọi nhà cung cấp ngoài cần cơ chế điều phối riêng:
+This pseudocode assumes a shared authoritative state store. Steps calling external providers require separate coordination mechanisms:
 
 ```text
 function completePasswordReset(presentedGrant, newPassword, requestKey):
@@ -192,43 +192,43 @@ function completePasswordReset(presentedGrant, newPassword, requestKey):
     return resetCompletedAndRequireNormalLogin()
 ```
 
-Việc tiêu thụ grant và thay credential cần cùng một quyết định nguyên tử hoặc một thiết kế tương đương có khả năng chống phát lại. Không cập nhật mật khẩu rồi để một bước sau mới đánh dấu token đã dùng mà không kiểm soát lỗi và cạnh tranh.
+Consuming the grant and replacing the credential must occur in the same atomic decision or an equivalent replay-resistant design. Do not update the password first and leave marking the token as used to a later step without error and concurrency control.
 
-`invalidateOtherOutstandingResetPermissions` nói đến quyền reset/link đang chờ theo chính sách, không tự bao gồm mọi credential hoặc mọi bộ mã dự phòng đã đăng ký. Phạm vi xử lý các tài nguyên đó cần quyết định theo sự cố.
+`invalidateOtherOutstandingResetPermissions` refers to pending reset grants/links per policy, and does not automatically include every enrolled credential or backup code set. Handling of those resources must be decided according to the incident.
 
-Nếu dùng epoch để chặn ngay session cũ, việc xóa vật lý hàng triệu bản ghi có thể chạy sau. Điều kiện là nơi chấp nhận session thực sự kiểm tra epoch/trạng thái đủ mới; tác vụ dọn dữ liệu không phải điểm thực thi bảo mật duy nhất.
+When using an epoch to block old sessions immediately, physically deleting millions of records can run asynchronously afterward. The condition is that session-accepting endpoints actually check a sufficiently fresh epoch/state; cleanup jobs are not the sole security enforcement point.
 
-### 6.3. Nhánh tiếp tục sau đổi mật khẩu đã xác thực lại
+### 6.3. Continuation branch after reauthenticated password change
 
-Một sản phẩm có thể cho người đã đăng nhập và vừa xác thực lại đủ mạnh tiếp tục sau khi đổi mật khẩu. Nhánh này khác với tự động đăng nhập từ reset link:
+A product may allow a user who is already signed in and just strongly reauthenticated to continue after changing their password. This branch differs from auto-login from a reset link:
 
-- Máy chủ có sự kiện xác thực lại hợp lệ, đủ mới, đáp ứng mức quyền sẽ cấp.
-- Thao tác đổi credential và chính sách giữ phiên đã được cho phép rõ ràng.
-- Session mới có secret mới, gắn với trạng thái bảo mật sau thay đổi.
-- Session cũ bị vô hiệu; những phiên khác được xử lý theo phạm vi thu hồi.
-- Trạng thái xác thực, quyền và hạn dùng được tính lại, không sao chép mù từ session cũ.
+- The server holds a valid, sufficiently fresh reauthentication event matching the privilege level to be issued.
+- The credential change and session-retention policy have been explicitly authorized.
+- The new session receives a new secret, bound to the post-change security state.
+- The old session is invalidated; other sessions are handled per revocation scope.
+- Authentication state, permissions, and deadlines are recomputed, not blindly copied from the old session.
 
-Nếu có nghi ngờ trình duyệt hiện tại đã bị chiếm, đổi cookie trong cùng trình duyệt không loại bỏ được mã độc hoặc kẻ còn điều khiển endpoint. Chính sách có thể yêu cầu chấm dứt phiên và phục hồi qua môi trường phù hợp hơn.
+If the current browser is suspected compromised, rotating a cookie in the same browser does not remove malware or an attacker controlling the endpoint. Policy may require terminating the session and recovering through a safer environment.
 
-## 7. Ngăn đăng nhập và refresh đồng thời vượt qua reset
+## 7. Preventing concurrent login and refresh from bypassing reset
 
-### 7.1. Lỗi “kiểm tra bằng chứng cũ, cấp phiên bản mới”
+### 7.1. The “verified with old evidence, issued under new version” flaw
 
-Một lỗi tinh vi xuất hiện theo thứ tự:
+A subtle flaw occurs in this sequence:
 
 ```text
-T1: Request đăng nhập đọc password verifier và epoch = 17.
-T2: Request đăng nhập kiểm tra mật khẩu cũ thành công.
-T3: Reset đổi mật khẩu, tăng epoch lên 18 và commit.
-T4: Request đăng nhập đọc epoch mới = 18.
-T5: Request đăng nhập cấp session epoch = 18 từ bằng chứng mật khẩu cũ.
+T1: Login request reads password verifier and epoch = 17.
+T2: Login request verifies old password successfully.
+T3: Reset changes password, increments epoch to 18, and commits.
+T4: Login request reads new epoch = 18.
+T5: Login request issues session with epoch = 18 from old password evidence.
 ```
 
-Session ở T5 vượt cơ chế thu hồi dù epoch được kiểm tra trên mỗi request. Lỗi nằm ở việc gắn kết quả xác thực trước reset với trạng thái sau reset mà không đánh giá lại.
+The session at T5 bypasses revocation even though epoch is checked on every request. The bug lies in binding a pre-reset authentication result to post-reset state without re-evaluating.
 
-### 7.2. Gắn kết quả xác thực với phiên bản đã kiểm tra
+### 7.2. Bind authentication results to the verified version
 
-Khi đọc dữ liệu để xác minh credential, dịch vụ ghi nhận cả phiên bản credential và epoch của snapshot đó. Trước khi phát hành session hoặc token, phải kiểm tra rằng trạng thái liên quan vẫn hợp lệ trong một bước phối hợp với reset.
+When reading data to verify credentials, the service records both the credential version and epoch of that snapshot. Before issuing a session or token, verify that the relevant state remains valid in a step coordinated with reset.
 
 ```text
 snapshot = loadAuthenticationSnapshot(account)
@@ -249,115 +249,115 @@ begin transaction
 commit transaction
 ```
 
-Nếu phiên bản đã thay đổi, yêu cầu xác thực mới hoặc xử lý lại theo chính sách. Không chỉ thay số epoch trong kết quả cũ để tiếp tục.
+If the version has changed, require fresh authentication or re-handle per policy. Do not merely swap the epoch number on the old result to continue.
 
-Trong mô hình có MFA nhiều bước, challenge và kết quả kiểm tra từng bước cũng cần gắn với tài khoản, yêu cầu và phiên bản phù hợp. Một bước mật khẩu trước reset không được ghép tùy tiện với một bước MFA sau reset để tạo kết quả có vẻ mới.
+In multi-step MFA models, challenges and verification results for each step must also bind to the right account, request, and version. A pre-reset password step must not be arbitrarily paired with a post-reset MFA step to fabricate a seemingly fresh result.
 
-### 7.3. Refresh phải chịu cùng ranh giới bảo mật
+### 7.3. Refresh must respect the same security boundary
 
-Request refresh cần kiểm tra refresh token còn hoạt động, token family/authorization grant chưa bị thu hồi, và epoch tương ứng còn hợp lệ. Kiểm tra rồi cấp token phải được phối hợp với reset để tránh khoảng trống giữa hai bước.
+A refresh request must check that the refresh token is active, the token family/authorization grant has not been revoked, and the corresponding epoch remains valid. Checking and issuing a token must coordinate with reset to prevent a gap between the two steps.
 
-Hai trường hợp đều phải an toàn:
+Both orderings must be safe:
 
-| Thứ tự | Kết quả cần có |
+| Ordering | Required outcome |
 | --- | --- |
-| Refresh hoàn tất trước reset | Token được phát hành thuộc thế hệ trước; reset phải làm nó mất quyền theo cơ chế đã thiết kế |
-| Reset hoàn tất trước refresh | Refresh dùng thế hệ trước bị từ chối, không được cấp token thế hệ mới |
+| Refresh completes before reset | Issued token belongs to the prior generation; reset must strip its authority via the designed mechanism |
+| Reset completes before refresh | Refresh using the prior generation is rejected and must not issue a new-generation token |
 
-Nếu access token được ký sau khi giao dịch refresh đã commit, claim của nó vẫn phải giữ epoch đã được cấp quyền trong giao dịch đó. Không đọc epoch mới nhất sau reset rồi ký token mới với epoch mới từ quyết định refresh cũ.
+If an access token is signed after the refresh transaction commits, its claims must still preserve the epoch authorized inside that transaction. Do not read the latest post-reset epoch and sign a new token with the new epoch based on a stale refresh decision.
 
-### 7.4. Request nghiệp vụ đang chạy
+### 7.4. In-flight business requests
 
-Một request có thể được xác thực trước reset rồi chờ lâu trước khi ghi thay đổi nhạy cảm. Đối với thao tác cần bảo đảm không sử dụng quyền đã bị thu hồi, phải kiểm tra lại trạng thái ở điểm quyết định hoặc sử dụng điều kiện phiên bản được phối hợp với thao tác ghi.
+A request may be authenticated before a reset and then wait a long time before writing a sensitive change. For operations that must guarantee no revoked authority is used, re-check state at the decision point or use a version condition coordinated with the write.
 
-Trong một kho dữ liệu có thể tuần tự hóa các quyết định, cần xác định rõ request nghiệp vụ hay reset xảy ra trước tại điểm đó. Việc đã nhận request qua HTTP trước reset không tự giữ quyền cho một thay đổi sẽ diễn ra sau reset.
+In a data store capable of serializing decisions, determine cleanly whether the business request or the reset occurred first at that point. Having received an HTTP request before a reset does not preserve authority for a mutation taking place after the reset.
 
-Không thể thu hồi dữ liệu đã được gửi hoặc hoàn tác mọi hành động đã được commit trước ranh giới thu hồi chỉ bằng session rotation. Với hệ thống nhiều dịch vụ, cần nêu rõ giới hạn nhất quán và độ trễ của cơ chế thực thi.
+Session rotation alone cannot recall already-sent data or undo actions committed before the revocation boundary. For multi-service systems, state consistency limits and enforcement latency clearly.
 
-## 8. Cookie và trạng thái trình duyệt sau rotation
+## 8. Cookies and browser state after rotation
 
-### 8.1. Cấp cookie cho session mới
+### 8.1. Issuing cookies for the new session
 
-Ví dụ cho một ứng dụng web cùng host, sau khi đã có quyết định cấp session thông thường:
+Example for a single-host web application, after a decision to issue a normal session:
 
 ```http
 Set-Cookie: __Host-session=<new-random-secret>; Path=/; Secure; HttpOnly; SameSite=Lax
 Cache-Control: no-store
 ```
 
-`__Host-` yêu cầu `Secure`, `Path=/` và không có `Domain` trên trình duyệt hỗ trợ tiền tố này. `HttpOnly` là thuộc tính được đặt thêm trong ví dụ. Xem [MDN, Set-Cookie: Cookie prefixes](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie#cookie_prefixes).
+`__Host-` requires `Secure`, `Path=/`, and no `Domain` on browsers supporting this prefix. `HttpOnly` is additionally set in the example. See [MDN, Set-Cookie: Cookie prefixes](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie#cookie_prefixes).
 
-Ví dụ không có `Max-Age` không có nghĩa máy chủ bỏ timeout. Server vẫn phải xét hạn tuyệt đối, hạn không hoạt động và trạng thái thu hồi. Cấu hình `SameSite` cần phù hợp với luồng liên miền thực tế; nó không thay thế toàn bộ biện pháp chống CSRF.
+Omitting `Max-Age` in the example does not mean the server drops timeouts. The server must still enforce absolute expiry, idle timeout, and revocation state. `SameSite` configuration must fit actual cross-site flows; it does not replace full CSRF defenses.
 
-Không gửi session secret qua query string, URL redirect hoặc nội dung trang để client tự ghi vào một nơi tùy ý. Chỉ phản hồi session mới sau khi trạng thái phát hành đã commit hợp lệ.
+Do not send session secrets via query strings, redirect URLs, or page content for the client to write somewhere arbitrarily. Return the new session only after issuance state has validly committed.
 
-### 8.2. Xóa cookie không thay thế thu hồi phía máy chủ
+### 8.2. Deleting cookies does not replace server-side revocation
 
-Đặt cookie rỗng hoặc hết hạn giúp trình duyệt ngừng gửi giá trị đó, nhưng kẻ tấn công có thể giữ một bản sao riêng. Server phải từ chối secret cũ dù nó vẫn được gửi lên.
+Setting an empty or expired cookie makes the browser stop sending that value, yet an attacker may keep their own copy. The server must reject the old secret even if it is still sent.
 
-Khi xóa một cookie cũ, cần dùng tên và phạm vi cookie phù hợp với cookie đã đặt. Những cookie cùng tên nhưng khác `Path` hoặc `Domain` có thể gây hành vi khó hiểu. Việc thiết kế phạm vi nhất quán từ đầu giúp tránh đọc nhầm giá trị.
+When clearing an old cookie, match the cookie name and scope used when it was set. Cookies with the same name but different `Path` or `Domain` can cause confusing behavior. Designing consistent cookie scope from the start prevents reading the wrong value.
 
-Không tạo một khoảng chấp nhận session cũ sau reset chỉ để các tab cũ không gặp lỗi. Một cơ chế chuyển tiếp cho rotation định kỳ có mục tiêu khác với xử lý secret có khả năng đã bị lộ; không nên áp dụng mặc định cùng chính sách cho hai tình huống.
+Do not create a post-reset grace period accepting old sessions merely to avoid errors in stale tabs. A grace mechanism for routine rotation has a different goal than handling a potentially compromised secret; do not apply the same policy by default to both cases.
 
-### 8.3. Tạo lại ngữ cảnh bảo mật liên quan
+### 8.3. Recreating associated security contexts
 
-Nếu ứng dụng dùng CSRF token gắn với session, tạo hoặc ràng buộc lại token theo session mới và vô hiệu hóa ngữ cảnh cũ tương ứng. Không sao chép hàng loạt mọi thuộc tính chỉ vì chúng đang nằm trong cùng session object.
+If the application uses session-bound CSRF tokens, generate or rebind the token to the new session and invalidate the corresponding old context. Do not bulk-copy all properties merely because they reside in the same session object.
 
-Những dữ liệu cần tính lại gồm quyền hiện tại, trạng thái xác thực lại, mức MFA, đối tượng tài khoản và tenant. Những dữ liệu có thể chuyển có chọn lọc gồm ngôn ngữ giao diện hoặc đích điều hướng đã được kiểm tra.
+Data to recompute includes current permissions, reauthentication state, MFA level, account object, and tenant. Data that may be selectively preserved includes UI language or a validated navigation target.
 
-Một URL `return_to` do người dùng gửi cần được giới hạn vào đích an toàn của ứng dụng. Đừng để bước rotation thành đường redirect tới trang do kẻ tấn công điều khiển.
+A user-supplied `return_to` URL must be restricted to safe application destinations. Never let the rotation step become an open redirect to an attacker-controlled site.
 
-### 8.4. Nhiều tab và response đến sai thứ tự
+### 8.4. Multiple tabs and out-of-order responses
 
-Các tab có thể chia sẻ cookie. Request từ tab cũ có thể trả về sau khi tab mới đã đăng nhập lại. Nếu mọi response lỗi đều gửi lệnh xóa cookie, một response đến muộn có thể xóa cookie mới của người dùng.
+Tabs can share cookies. A request from an old tab may return after a new tab has already signed back in. If every error response sends a cookie-deletion header, a late response can delete the user's new cookie.
 
-Thiết kế client và server cần xử lý sự kiện session thay đổi, giảm những response có thể ghi đè trạng thái mới từ request cũ, và chỉ gửi cookie khi thật sự phát hành hoặc chấm dứt đúng ngữ cảnh. Việc một response cũ làm người dùng phải đăng nhập lại là lỗi trải nghiệm; cách sửa không phải khôi phục giá trị session đã thu hồi.
+Client and server design must handle session-change events, minimize responses that can overwrite newer state from stale requests, and send cookie headers only when genuinely issuing or terminating the right context. An old response forcing the user to sign in again is a UX bug; the fix is not restoring a revoked session value.
 
-Thông báo giữa các tab chỉ giúp cập nhật giao diện. Nó không phải nơi quyết định session cũ còn được phép gọi API hay không.
+Cross-tab messaging only helps update the UI. It is not where the decision is made on whether an old session may still call APIs.
 
-## 9. Access token, refresh token và token family
+## 9. Access tokens, refresh tokens, and token families
 
-### 9.1. Tạo token mới chưa thu hồi token cũ
+### 9.1. Minting a new token does not revoke old tokens
 
-Hai JWT có chữ ký hợp lệ có thể cùng được chấp nhận tới các thời điểm hết hạn khác nhau. Tạo JWT mới sau reset không tự sửa `exp` hoặc trạng thái của JWT cũ.
+Two validly signed JWTs can both remain accepted until their respective expiration times. Creating a new JWT after a reset does not automatically alter `exp` or status of the old JWT.
 
-Muốn dừng token cũ trước hạn, resource server cần cơ chế phù hợp như kiểm tra trạng thái session/epoch, introspection hoặc danh sách thu hồi được quản lý đúng. Nếu chỉ xác minh ngoại tuyến, token ngắn hạn giới hạn thời gian còn có thể truy cập nhưng không bảo đảm thu hồi tức thời.
+To stop old tokens before expiry, resource servers need an appropriate mechanism such as session/epoch state checking, introspection, or a properly managed revocation list. With offline-only verification, short-lived tokens bound the remaining access window without guaranteeing immediate revocation.
 
-Đổi khóa ký chung để xử lý reset của một người dùng có thể ảnh hưởng mọi người dùng và mọi dịch vụ tin khóa đó. Thiết kế thu hồi theo tài khoản, session hoặc grant thường cần một cơ chế riêng thay vì dựa vào thay khóa ký toàn hệ thống.
+Rotating a shared signing key to handle one user's reset can affect every user and every service trusting that key. Revocation by account, session, or grant usually requires its own mechanism rather than relying on global key rotation.
 
-### 9.2. Refresh token rotation và phát hiện tái sử dụng
+### 9.2. Refresh token rotation and reuse detection
 
-RFC 9700 mô tả rotation như cơ chế phát hiện phát lại refresh token: token trước bị vô hiệu khi phát hành token thay thế, còn quan hệ giữa chúng được giữ lại. Với public client, tiêu chuẩn yêu cầu cơ chế phát hiện phát lại bằng rotation hoặc sender-constraining. Xem [RFC 9700, mục 4.14.2](https://www.rfc-editor.org/rfc/rfc9700.html#section-4.14.2).
+RFC 9700 describes rotation as a mechanism to detect refresh token replay: the previous token is invalidated when a replacement token is issued, while the relationship between them is retained. For public clients, the standard requires replay detection via rotation or sender-constraining. See [RFC 9700, section 4.14.2](https://www.rfc-editor.org/rfc/rfc9700.html#section-4.14.2).
 
-Trong thiết kế ứng dụng, có thể nhóm chuỗi refresh token vào một `token_family_ref`, gắn với authorization grant và tài khoản. Sau reset thuộc phạm vi thu hồi, phải chặn cả token hiện tại và việc tạo hậu duệ từ family cũ, không chỉ xóa một token từng được dùng trên trình duyệt.
+In an application design, a refresh token chain can be grouped under a `token_family_ref`, bound to the authorization grant and account. After a reset within revocation scope, both the current token and descendant generation from the old family must be blocked, not just one token previously seen from the browser.
 
-Request refresh đồng thời từ nhiều tab cũng có thể trình lại token đã dùng. Cần kiểm soát cạnh tranh phía server và giảm refresh song song phía client. Không kết luận mọi lần tái sử dụng chắc chắn là kẻ tấn công, nhưng cũng không mở một khoảng chấp nhận vô hạn cho token cũ để tránh đăng xuất.
+Concurrent refresh requests from multiple tabs can also replay an already-used token. Server-side concurrency control and client-side reduction of parallel refreshes are needed. Do not conclude every reuse is definitely an attacker, yet do not open an unbounded grace window for old tokens just to avoid sign-outs.
 
-Retry hoặc idempotency, nếu được hỗ trợ, phải ràng buộc vào cùng giao dịch và client theo thiết kế. Sau reset, nó không được trả lại quyền mới cho family đã bị thu hồi.
+Retries or idempotency, if supported, must bind to the same transaction and client as designed. After a reset, they must not hand back new authority for a revoked family.
 
-### 9.3. Phạm vi thu hồi không được suy đoán
+### 9.3. Revocation scope must not be guessed
 
-RFC 7009 quy định cơ chế thu hồi OAuth và nêu rằng việc vô hiệu hóa có thể có độ trễ lan truyền trong thực tế. Quan hệ thu hồi giữa token và authorization grant còn phụ thuộc chính sách. Xem [RFC 7009, mục 2.1](https://www.rfc-editor.org/rfc/rfc7009.html#section-2.1).
+RFC 7009 specifies the OAuth revocation mechanism and notes that invalidation may have propagation delays in practice. The revocation relationship between tokens and authorization grants also depends on policy. See [RFC 7009, section 2.1](https://www.rfc-editor.org/rfc/rfc7009.html#section-2.1).
 
-Do đó, cần xác minh rõ nhà cung cấp có thu hồi refresh token, access token và grant liên quan như mong muốn không. Một response thành công từ endpoint thu hồi không tự chứng minh mọi resource server đã ngừng chấp nhận mọi token của tài khoản.
+Therefore, explicitly verify whether the provider revokes refresh tokens, access tokens, and related grants as intended. A successful response from a revocation endpoint does not by itself prove every resource server has stopped accepting every token for the account.
 
-API key, mật khẩu ứng dụng hoặc grant cho bên thứ ba có thể không nằm trong mô hình session của ứng dụng web. Nếu sự cố yêu cầu xử lý chúng, phải kiểm kê và thu hồi riêng. Không tuyên bố reset đã loại bỏ toàn bộ đường truy cập khi chỉ cookie web bị thay.
+API keys, app passwords, or third-party grants may sit outside the web application's session model. If the incident requires addressing them, inventory and revoke them separately. Do not claim a reset eliminated all access paths when only web cookies were replaced.
 
-## 10. Rotation trong hệ thống nhiều dịch vụ và SSO
+## 10. Rotation in multi-service systems and SSO
 
-### 10.1. Trạng thái có thẩm quyền và cache
+### 10.1. Authoritative state and caches
 
-Giả sử dịch vụ xác thực đã tăng epoch lên 18 nhưng một API vẫn cache epoch 17. Session cũ mang epoch 17 có thể tiếp tục được API đó chấp nhận tới lúc cache làm mới. Đây là khoảng trễ thu hồi, không phải bằng chứng rằng session cũ vẫn hợp lệ theo quyết định của nguồn chính.
+Suppose the authentication service incremented epoch to 18 while an API still caches epoch 17. An old session carrying epoch 17 may continue to be accepted by that API until its cache refreshes. That is a revocation propagation lag, not proof that the old session remains valid per the authoritative source.
 
-Thiết kế cần nêu rõ mức nhất quán yêu cầu cho từng thao tác. Có thể dùng kiểm tra trạng thái trực tuyến, cache với hạn rõ ràng, cơ chế vô hiệu hóa hoặc phối hợp phiên bản tại điểm ghi. Với thao tác nhạy cảm cần dừng quyền cũ ngay, không dựa duy nhất vào một cache `allow` có thể cũ.
+The design must specify the consistency level required per operation. Options include online state checks, caches with explicit TTLs, invalidation events, or version coordination at the write point. For sensitive actions needing immediate stoppage of old authority, do not rely solely on a potentially stale `allow` cache.
 
-Khi nguồn trạng thái không truy cập được, hệ thống không thể vừa bảo đảm thu hồi tức thời vừa tự động cho mọi request dùng cache cũ. Phải quyết định hành vi theo mức rủi ro và ghi rõ giới hạn. Đối với thay credential hoặc cấp quyền mới, không được biến lỗi kiểm tra trạng thái thành cho phép mặc định.
+When the state source is unreachable, the system cannot simultaneously guarantee immediate revocation and automatically let every request use a stale cache. Decide behavior based on risk and document the limits. For credential changes or issuing new authority, never turn a state-check failure into a default allow.
 
-### 10.2. Outbox và sự kiện thu hồi
+### 10.2. Outbox and revocation events
 
-Giao dịch reset có thể ghi đồng thời một outbox event với epoch mới. Thành phần phát sự kiện chuyển thông tin đến các consumer để đóng kết nối, vô hiệu cache hoặc cập nhật projection.
+The reset transaction can simultaneously write an outbox event with the new epoch. A publisher forwards the information to consumers to close connections, invalidate caches, or update projections.
 
-Một sự kiện minh họa:
+An illustrative event:
 
 ```json
 {
@@ -371,135 +371,135 @@ Một sự kiện minh họa:
 }
 ```
 
-Consumer cần xử lý lặp an toàn và không để sự kiện epoch cũ đến muộn hạ trạng thái đang biết. Không đưa session secret, token đầy đủ hoặc mật khẩu vào event.
+Consumers must handle duplicate delivery safely and never let a late old-epoch event downgrade known state. Do not place session secrets, full tokens, or passwords into the event.
 
-Outbox giúp tránh mất thông tin giữa commit và publish, nhưng không làm mọi consumer cập nhật đồng thời. Bước thực thi quan trọng vẫn phải xét khả năng sự kiện trễ, consumer ngừng chạy hoặc projection bị cũ.
+An outbox prevents losing messages between commit and publish, but does not make all consumers update simultaneously. Critical enforcement points must still account for delayed events, down consumers, or stale projections.
 
-### 10.3. WebSocket, stream và công việc nền
+### 10.3. WebSockets, streams, and background work
 
-Một WebSocket đã xác thực từ session cũ có thể tồn tại sau khi cookie bị đổi. Cần chấm dứt hoặc giảm quyền theo thiết kế, và kiểm tra lại các thông điệp nhạy cảm bằng trạng thái hiện hành. Chỉ xác thực ở lần mở kết nối chưa đủ cho kết nối sống lâu.
+A WebSocket authenticated from an old session can persist after cookies change. It must be terminated or downgraded per design, and sensitive messages must be re-checked against current state. Authenticating only on connection open is insufficient for long-lived connections.
 
-Tác vụ nền được tạo trước reset cũng cần phân loại. Một thông báo đã được cho phép có thể tiếp tục theo chính sách riêng; một lệnh đổi phương tiện xác thực chưa thực hiện cần kiểm tra lại quyền tại bước tác động. Không dùng nguyên tắc “đã vào queue thì luôn được chạy” cho mọi tác vụ.
+Background tasks created before reset must also be classified. An already-authorized notification may proceed under its own policy; an unexecuted command to alter authentication methods must re-verify authority at execution time. Do not apply a “once queued, always executes” rule to all tasks.
 
-Với thao tác ghi ở dịch vụ có cơ sở dữ liệu riêng, kiểm tra epoch rồi ghi sau đó vẫn có thể có khoảng trống nếu reset xảy ra ở giữa. Nếu cần bảo đảm chặt, kiến trúc phải phối hợp quyết định và thao tác qua cơ chế có thể thực thi ràng buộc đó. Một event bus đơn thuần không tạo giao dịch nguyên tử xuyên hệ thống.
+For writes in services with separate databases, checking the epoch and then writing afterward can still leave a gap if a reset occurs in between. Where strict guarantees are needed, the architecture must coordinate the decision and the mutation through a mechanism that enforces that constraint. An event bus alone does not provide cross-system atomic transactions.
 
-### 10.4. Session ứng dụng và session IdP độc lập
+### 10.4. Independent application and IdP sessions
 
-Trong SSO, đăng xuất ứng dụng chưa chắc kết thúc session ở IdP. Nếu session IdP vẫn hoạt động, một lần chuyển hướng đăng nhập có thể tạo assertion mới mà không có tương tác xác thực mới của người dùng.
+In SSO, logging out of the application does not necessarily end the session at the IdP. If the IdP session remains active, a sign-in redirect can produce a new assertion without fresh user authentication interaction.
 
-NIST lưu ý session tại IdP và tại relying party được quản lý độc lập; relying party phải đánh giá yêu cầu xác thực lại của mình. Xem [NIST SP 800-63B-4, Reauthentication](https://pages.nist.gov/800-63-4/sp800-63b/session/#reauthentication).
+NIST notes that sessions at the IdP and at the relying party are managed independently; the relying party must evaluate its own reauthentication requirements. See [NIST SP 800-63B-4, Reauthentication](https://pages.nist.gov/800-63-4/sp800-63b/session/#reauthentication).
 
-Ứng dụng cần kiểm tra thông tin xác thực do giao thức cung cấp và dùng cơ chế yêu cầu xác thực lại phù hợp với giao thức/nhà cung cấp. Đừng chỉ thấy assertion mới được phát hành là suy ra người dùng vừa nhập lại credential hoặc thực hiện MFA.
+Applications must validate authentication information provided by the protocol and use protocol/provider-appropriate mechanisms to request reauthentication. Do not infer the user just re-entered credentials or performed MFA merely because a new assertion was issued.
 
-Nếu reset diễn ra ở IdP, ứng dụng phải biết cách nhận hoặc kiểm tra thay đổi đó. Nếu reset chỉ diễn ra ở ứng dụng, không được báo đã thu hồi mọi session IdP khi chưa có khả năng và bằng chứng cho điều đó.
+If the reset occurred at the IdP, the application must know how to receive or check that change. If the reset occurred only at the application, do not claim all IdP sessions were revoked without capability and evidence for it.
 
-## 11. Ví dụ xuyên suốt: kẻ tấn công đang giữ session cũ
+## 11. End-to-end example: attacker still holds an old session
 
-### 11.1. Trạng thái ban đầu
+### 11.1. Initial state
 
-Tài khoản U123 có `security_epoch = 17`. Người dùng đang có session web S1, một ứng dụng di động có token family F1, và session web S2 trên máy khác. Kẻ tấn công đã sao chép secret của S1.
+Account U123 has `security_epoch = 17`. The user holds web session S1, a mobile app holding token family F1, and web session S2 on another machine. An attacker copied S1's secret.
 
-Mô hình minh họa chọn thu hồi toàn bộ quyền session/token cũ sau khi hoàn tất recovery do nghi bị chiếm. Nơi xử lý các thao tác nhạy cảm kiểm tra trạng thái epoch hiện tại; không chỉ xác minh chữ ký token ngoại tuyến.
+The illustrative model chooses to revoke all old session/token authority after completing recovery due to suspected compromise. Endpoints handling sensitive operations check the current epoch state rather than merely verifying token signatures offline.
 
-### 11.2. Dòng thời gian
+### 11.2. Timeline
 
-| Thời điểm tương đối | Sự kiện | Kết quả cần có |
+| Relative time | Event | Required outcome |
 | --- | --- | --- |
-| T0 | Người dùng gửi yêu cầu quên mật khẩu công khai | Không tự thu hồi S1/S2 chỉ vì yêu cầu chưa xác minh |
-| T1 | Người dùng đạt điều kiện recovery và nhận quyền reset | Quyền chỉ cho thao tác reset đã được phê duyệt |
-| T2 | Một request refresh F1 bắt đầu | Kết quả vẫn gắn với epoch 17 đã kiểm tra |
-| T3 | Reset cập nhật credential, tiêu thụ grant và tăng epoch lên 18 | Quyền cũ bị vô hiệu theo mô hình thu hồi |
-| T4 | Kẻ tấn công gọi API bằng secret S1 | Bị từ chối vì session cũ/epoch không còn hợp lệ |
-| T5 | Token từ request refresh trước T3 được gửi về client muộn | Token vẫn thuộc epoch 17, không được đổi thành 18 |
-| T6 | Client dùng refresh token cũ để xin quyền mới | Bị từ chối do family/grant/epoch đã bị thu hồi |
-| T7 | Người dùng đăng nhập bằng credential hiện hành và MFA theo chính sách | Tạo session S3 với secret mới, epoch 18 |
-| T8 | Một tab cũ vẫn gửi S1 | Không có đường đổi S1 lấy S3; tab được hướng dẫn đăng nhập lại |
+| T0 | User submits a public forgot-password request | Do not automatically revoke S1/S2 solely for an unverified request |
+| T1 | User meets recovery criteria and receives reset grant | Authority covers only the approved reset action |
+| T2 | A refresh request for F1 begins | Outcome stays bound to the checked epoch 17 |
+| T3 | Reset updates credential, consumes grant, and increments epoch to 18 | Old authority invalidated under the revocation model |
+| T4 | Attacker calls an API with secret S1 | Rejected because old session/epoch is no longer valid |
+| T5 | Token from pre-T3 refresh returns late to client | Token remains epoch 17, never rewritten to 18 |
+| T6 | Client uses old refresh token to request new authority | Rejected because family/grant/epoch is revoked |
+| T7 | User signs in with current credential and MFA per policy | Creates session S3 with new secret, epoch 18 |
+| T8 | An old tab still sends S1 | No path to exchange S1 for S3; tab is guided to sign in again |
 
-Request refresh tại T2 có thể được tuần tự hóa trước hoặc sau reset. Nếu trước, token phát hành thuộc thế hệ cũ và bị reset chặn. Nếu sau, request phải thất bại. Không có nhánh an toàn nào cho phép dùng family cũ để tạo token epoch 18 mà không có quyết định xác thực/cấp quyền mới thích hợp.
+The refresh request at T2 may serialize before or after the reset. If before, the issued token belongs to the prior generation and is blocked by the reset. If after, the request must fail. There is no safe branch allowing an old family to mint an epoch-18 token without appropriate fresh authentication/authorization decisions.
 
-### 11.3. Session S3 có gì khác?
+### 11.3. How is session S3 different?
 
-S3 có bí mật ngẫu nhiên mới, liên kết tới sự kiện đăng nhập mới và trạng thái bảo mật hiện hành. Role và quyền được lấy từ nguồn có thẩm quyền. Mức MFA dựa vào bằng chứng thực tế của lần xác thực, không dựa vào cờ từng nằm trong S1.
+S3 has a new random secret, linked to the new sign-in event and current security state. Roles and permissions come from the authoritative source. MFA level reflects actual evidence from that authentication, not flags previously stored in S1.
 
-Audit có thể liên kết RC42 với sự kiện thu hồi epoch 17 và sự kiện đăng nhập tạo S3 để phục vụ điều tra. Quan hệ truy vết này không cho phép người giữ S1 truy vấn hoặc nhận secret S3.
+Audit logs can link RC42 to the epoch-17 revocation event and the sign-in event creating S3 for investigation. This traceability does not allow a holder of S1 to query or obtain secret S3.
 
-Nếu bằng chứng hiện có chỉ đủ cho một session recovery hạn chế, session mới vẫn phải hạn chế. Tên “session mới” không đồng nghĩa với quyền truy cập đầy đủ.
+If current evidence qualifies only for a restricted recovery session, the new session must still be restricted. The label “new session” does not imply full access privileges.
 
-### 11.4. Giữ liên tục những dữ liệu phù hợp
+### 11.4. Preserving appropriate continuity data
 
-Người dùng có thể được đưa lại trang đang làm sau khi đăng nhập. Ngôn ngữ, lựa chọn hiển thị hoặc bản nháp không nhạy cảm có thể được giữ theo chính sách dữ liệu của ứng dụng.
+The user can be returned to the page they were working on after signing in. Language, display preferences, or non-sensitive drafts may be preserved per the application's data policy.
 
-Không chuyển nguyên trạng token OAuth, mã CSRF cũ, cờ đã step-up, thông tin quyền đã cache hoặc đường dẫn tài nguyên chưa kiểm tra quyền. Khi mở lại một bản nháp hoặc đối tượng nghiệp vụ, kiểm tra quyền của session mới trước khi cung cấp dữ liệu.
+Do not transfer OAuth tokens, old CSRF tokens, step-up flags, cached permissions, or unauthorized resource paths verbatim. When reopening a draft or business object, verify the new session's permissions before serving data.
 
-Nếu bản nháp có dữ liệu nhạy cảm lưu cục bộ, việc giữ hay xóa cần chính sách riêng theo môi trường và sự cố. “Session continuity” là giữ trải nghiệm có kiểm soát, không phải duy trì mọi dữ liệu và quyền bất kể bối cảnh.
+If a draft contains sensitive locally stored data, keeping or clearing it needs its own policy based on environment and incident. “Session continuity” means controlled experience preservation, not keeping every piece of data and privilege regardless of context.
 
-## 12. Lỗi giữa chừng, retry và các tình huống biên
+## 12. Mid-flight failures, retries, and edge cases
 
-### 12.1. Reset commit nhưng response bị mất
+### 12.1. Reset committed but response was lost
 
-Mật khẩu có thể đã được đổi và grant đã tiêu thụ dù trình duyệt hiện lỗi mạng. Retry không được thực hiện reset lần hai hoặc khôi phục lại session cũ để “bù” response thất lạc.
+The password may already be changed and the grant consumed even though the browser displays a network error. Retries must not run the reset a second time or restore an old session to “compensate” for the lost response.
 
-Thiết kế idempotency có thể trả trạng thái nghiệp vụ của cùng thao tác qua kênh đã được cấp quyền phù hợp. Nó không được phát hành thêm secret hoặc cho bất kỳ người giữ một mã định danh request công khai biết thông tin tài khoản.
+An idempotency design may return the business status of the same operation via an appropriately authorized channel. It must not emit extra secrets or disclose account details to anyone holding a public request identifier.
 
-Luồng chính yêu cầu đăng nhập lại giúp tránh phải chuyển lại một session thông thường đã được tạo từ reset nhưng chưa tới được trình duyệt. Nếu lần đăng nhập sau đó tạo session nhưng response cookie bị mất, client có thể đăng nhập lại; session mồ côi được xử lý bằng chính sách phiên và giám sát, không bằng cách cho phép ID cũ lấy secret mới.
+The primary flow requiring re-login avoids needing to redeliver a normal session created during reset that never reached the browser. If a subsequent sign-in creates a session whose cookie response is lost, the client can sign in again; orphaned sessions are handled via session policy and monitoring, not by letting an old ID retrieve a new secret.
 
-### 12.2. Hai request cùng dùng một quyền reset
+### 12.2. Two requests using the same reset grant
 
-Chỉ một request được tiêu thụ grant thành công. Request còn lại có thể nhận trạng thái phù hợp nhưng không được đổi credential thêm lần nữa bằng cùng grant. Kiểm tra `used = false` bên ngoài giao dịch rồi cập nhật sau không đủ để bảo đảm điều này.
+Only one request may consume the grant successfully. The other request may receive an appropriate status, but must not change the credential a second time with the same grant. Checking `used = false` outside a transaction and updating later is insufficient to guarantee this.
 
-Khóa idempotency cũng phải ràng buộc với chủ thể, mục đích và nội dung thao tác theo thiết kế. Không cho cùng một khóa được dùng để thay mật khẩu khác với thao tác ban đầu mà vẫn trả thành công như đã thực hiện.
+Idempotency keys must also bind to subject, purpose, and operation payload as designed. Never allow the same key to change a password to a different value than the original operation while returning success as if done.
 
-### 12.3. Thu hồi trên một thiết bị không tới được thiết bị đó
+### 12.3. Revocation on a device that is unreachable
 
-Một điện thoại ngoại tuyến có thể vẫn hiển thị giao diện cũ và giữ token trong bộ nhớ. Server không cần chờ điện thoại nhận thông báo mới có quyền từ chối token. Khi thiết bị kết nối trở lại, request phải chịu kiểm tra trạng thái và được hướng dẫn xác thực lại.
+An offline phone may still display the old UI and hold tokens in memory. The server does not need to wait for the phone to receive a notice before refusing its tokens. When the device reconnects, requests undergo state checks and are guided to reauthenticate.
 
-Không hứa đã xóa dữ liệu trên thiết bị chỉ vì đã thu hồi session phía server. Hai hành động có phạm vi khác nhau.
+Do not promise that data on the device has been wiped solely because sessions were revoked server-side. The two actions have different scopes.
 
-### 12.4. Dịch vụ ngoài hoặc IdP chưa thu hồi xong
+### 12.4. External service or IdP has not finished revoking
 
-Một transaction trong ứng dụng có thể đã hoàn tất trong khi yêu cầu thu hồi ở nhà cung cấp ngoài còn chờ. Cần trạng thái theo dõi, retry có kiểm soát, đối soát và thông báo đúng về phạm vi đã xử lý.
+An application transaction may complete while revocation requests to an external provider remain pending. Tracking states, controlled retries, reconciliation, and accurate communication of handled scope are required.
 
-Ứng dụng có thể chặn session cục bộ của mình ngay theo nguồn trạng thái có thẩm quyền. Điều đó chưa chứng minh một client khác hoặc resource server ngoài đã dừng chấp nhận token của IdP.
+The application can block its own local sessions immediately against its authoritative state store. That alone does not prove another client or external resource server has stopped accepting IdP tokens.
 
-Không rollback việc đổi credential bằng cách phục hồi mật khẩu cũ chỉ vì bước thông báo hoặc thu hồi ngoài hệ thống bị lỗi. Cần quy trình xử lý lỗi phù hợp với thay đổi đã commit, tránh khôi phục một bí mật có thể đã bị lộ.
+Do not roll back a credential change by restoring an old password merely because an external notification or revocation step failed. Error handling must suit already-committed changes, avoiding restoring a secret that may have been compromised.
 
-### 12.5. Kẻ tấn công vẫn còn một phương tiện khác
+### 12.5. The attacker still holds another factor
 
-Session rotation loại bỏ quyền session trong phạm vi thực thi; nó không tự loại bỏ passkey lạ, email recovery bị thay hoặc API key do kẻ tấn công tạo trước đó. Recovery sau nghi chiếm tài khoản còn cần kiểm tra những phương tiện và kênh liên quan theo chính sách.
+Session rotation removes session privileges within its enforcement scope; it does not automatically remove rogue passkeys, altered recovery emails, or previously created API keys. Recovery after suspected compromise also requires auditing related factors and channels per policy.
 
-Nếu phương tiện của kẻ tấn công vẫn được chấp nhận, họ có thể xác thực mới và nhận một session hoàn toàn mới. Đây là vấn đề khôi phục kiểm soát tài khoản, không thể giải quyết bằng việc liên tục đổi session ID.
+If an attacker's factor remains accepted, they can authenticate anew and obtain a brand-new session. That is an account control recovery problem, not something solvable by repeatedly rotating session IDs.
 
-## 13. Sai lầm thường gặp và dấu hiệu vận hành
+## 13. Common mistakes and operational signals
 
-### 13.1. Bảng đối chiếu thiết kế
+### 13.1. Design comparison table
 
-| Sai lầm | Tác động | Cách xử lý |
+| Mistake | Impact | Remediation |
 | --- | --- | --- |
-| Chỉ gửi cookie mới sau reset | Người giữ cookie cũ có thể vẫn hoạt động | Thu hồi trạng thái cũ tại nơi kiểm tra quyền |
-| Chỉ xóa cookie ở trình duyệt | Bản sao cookie của kẻ tấn công không bị ảnh hưởng | Vô hiệu secret/session phía server |
-| Cho ID cũ đổi lấy ID mới | Người giữ secret cũ theo được chuỗi rotation | Không dùng bí mật đã thu hồi để tiếp tục quyền |
-| Tăng epoch nhưng mọi API chỉ kiểm tra chữ ký JWT | Epoch không có tác dụng thực thi | Đối chiếu trạng thái có thẩm quyền đủ mới |
-| Gắn epoch mới vào kết quả đăng nhập trước reset | Bằng chứng cũ tạo lại quyền sau reset | Kiểm tra phiên bản đã xác minh trước khi phát hành |
-| Chỉ thu hồi một refresh token | Hậu duệ hoặc token cùng grant vẫn hoạt động | Xử lý token family/grant theo chính sách |
-| Sao chép mọi thuộc tính session | Mang theo quyền, mức MFA hoặc trạng thái step-up cũ | Tính lại ngữ cảnh bảo mật, chỉ chuyển dữ liệu cho phép |
-| Đổi `auth_time` khi chỉ đổi ID | Tạo cảm giác bằng chứng mới hơn thực tế | Tách thời điểm rotation và xác thực |
-| Hứa thu hồi ngay nhưng cache còn chấp nhận quyền | Người dùng hiểu sai phạm vi bảo vệ | Đo và thiết kế độ trễ thực thi rõ ràng |
-| Thu hồi tất cả ngay khi nhận yêu cầu quên mật khẩu | Kẻ chưa xác minh có thể đăng xuất nạn nhân liên tục | Chỉ đổi trạng thái bảo mật tại bước đã đủ quyền |
+| Only sending a new cookie after reset | Holders of the old cookie can remain active | Revoke old state at authorization checkpoints |
+| Only deleting cookies in the browser | Attacker's cookie copy is unaffected | Invalidate secrets/sessions server-side |
+| Letting an old ID exchange for a new ID | Holder of old secret can follow the rotation chain | Never use revoked secrets to continue authority |
+| Incrementing epoch while APIs only check JWT signatures | Epoch has no enforcement effect | Compare against sufficiently fresh authoritative state |
+| Stamping new epoch onto pre-reset login results | Old evidence recreates authority post-reset | Check verified version before issuance |
+| Revoking only one refresh token | Descendants or sibling tokens under the same grant remain active | Handle the token family/grant per policy |
+| Copying all session attributes | Carries over old privileges, MFA level, or step-up state | Recompute security context; migrate only permitted data |
+| Updating `auth_time` when only rotating ID | Creates the impression of fresher evidence than reality | Separate rotation time from authentication time |
+| Promising immediate revocation while caches still allow access | Users misunderstand protection scope | Measure and design explicit enforcement latency |
+| Revoking everything immediately upon receiving a forgot-password request | Unverified actors can continuously log out victims | Mutate security state only at sufficiently authorized steps |
 
-### 13.2. Audit không chứa bí mật session
+### 13.2. Audits must not contain session secrets
 
-Ghi nhận sự kiện reset, tăng epoch, thu hồi session/token family, xác thực mới và tạo session mới bằng các định danh tham chiếu. Có thể giữ quan hệ sự kiện để biết những quyền nào bị chấm dứt vì một lần recovery.
+Record reset events, epoch increments, session/token family revocations, fresh authentications, and new session creations using reference identifiers. Event relationships can be preserved to trace which privileges were terminated due to a recovery.
 
-Không log session cookie, reset token, refresh token hoặc mật khẩu. Định danh tương quan phục vụ điều tra nên được thiết kế sao cho không thể dùng để đăng nhập. Mã lý do cũng cần phân biệt hết hạn, thu hồi, sai epoch, grant đã dùng và yêu cầu xác thực lại.
+Do not log session cookies, reset tokens, refresh tokens, or passwords. Correlation identifiers for investigation must be designed so they cannot be used to sign in. Reason codes should also distinguish expiration, revocation, epoch mismatch, spent grant, and reauthentication required.
 
-### 13.3. Những dữ liệu cần đo
+### 13.3. Metrics to measure
 
-- Thời gian từ commit reset tới lúc từng nơi chấp nhận quyền cũ ngừng cho phép.
-- Số request dùng session/epoch cũ bị chặn sau reset.
-- Số lần refresh cố tạo token từ family đã bị thu hồi.
-- Số request đăng nhập bị đánh giá lại vì credential version thay đổi giữa chừng.
-- Tỷ lệ người dùng đăng nhập lại thành công và các lỗi do nhiều tab/response đến muộn.
-- Số sự kiện thu hồi ngoài hệ thống chưa hoàn tất hoặc phải đối soát.
-- Số thao tác nhạy cảm được chấp nhận bằng ngữ cảnh bảo mật trước reset sau ranh giới thu hồi đã cam kết.
+- Time from reset commit until each place accepting old privileges stops allowing them.
+- Number of requests using old sessions/epochs blocked after reset.
+- Number of refresh attempts trying to mint tokens from revoked families.
+- Number of login requests re-evaluated because credential version changed mid-flight.
+- Rate of successful user re-logins and errors from multiple tabs or late responses.
+- Number of incomplete external revocation events or events needing reconciliation.
+- Number of sensitive operations accepted under pre-reset security context after the committed revocation boundary.
 
-Khi quan sát một request bị chặn sau reset, cần phân biệt tab cũ của người hợp lệ, thiết bị ngoại tuyến và dấu hiệu tái sử dụng token đáng ngờ. Một request bị chặn riêng lẻ chưa xác định được tác nhân; chuỗi sự kiện, nguồn xác thực và thời điểm thay đổi bảo mật mới giúp đánh giá điều gì đã xảy ra.
+When observing a blocked request after reset, distinguish a legitimate user's stale tab, an offline device, and suspicious token-reuse signals. A single blocked request does not identify the actor; the sequence of events, authentication origin, and timing of security changes help assess what occurred.

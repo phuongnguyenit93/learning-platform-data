@@ -1,132 +1,132 @@
-# Rotation khi thuật toán suy yếu – Chuyển đổi khóa, thuật toán và dữ liệu mật mã an toàn
+# Rotation on Algorithm Weakening — Safely Migrating Keys, Algorithms, and Cryptographic Data
 
-**Rotation khi thuật toán suy yếu** là quá trình **đánh giá lại độ an toàn của một thuật toán, chế độ vận hành, giao thức, độ dài khóa hoặc tham số mật mã đang sử dụng; ngừng phát sinh tác vụ mới theo cấu hình không còn đạt yêu cầu; và chuyển khóa, dữ liệu, chữ ký, chứng chỉ cùng các bên sử dụng sang cấu hình được phê duyệt**. Đây không đơn giản là thay một key ID. Nếu thuật toán bảo vệ dữ liệu **không còn đủ an toàn**, chỉ sinh một khóa mới **cùng thuật toán yếu** có thể không giải quyết được rủi ro gốc.
+**Rotation on algorithm weakening** is the process of **re-evaluating the security of an algorithm, mode of operation, protocol, key length, or cryptographic parameter in use; stopping new operations under the non-compliant configuration; and migrating keys, data, signatures, certificates, and relying parties to an approved configuration**. This is not simply swapping a key ID. If the algorithm protecting data is **no longer sufficiently secure**, merely generating a new key under **the same weak algorithm** may fail to address the root risk.
 
-Trong chương **Cryptoperiod và rotation** của module **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS**, chủ đề này liên kết toàn bộ vòng đời **tạo → cấp phát → lưu trữ → sử dụng → xoay vòng → thu hồi → hủy khóa** với mật mã đối xứng, bất đối xứng, chữ ký số, KMS/HSM, envelope encryption, phân quyền, kiểm toán và khôi phục dữ liệu.
+In the **Cryptoperiods and rotation** chapter of **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS**, this topic links the full lifecycle **generation → distribution → storage → usage → rotation → revocation → destruction** to symmetric and asymmetric cryptography, digital signatures, KMS/HSM, envelope encryption, authorization, auditing, and data recovery.
 
-> **Ghi nhớ trước tiên:** **Đổi khóa (key rotation)**, **đổi thuật toán hoặc giao thức (algorithm/protocol migration)** và **chuyển dữ liệu/chữ ký lịch sử (cryptographic migration)** là ba công việc liên quan nhưng **không tương đương**. Nếu điểm yếu nằm ở AES mode, hash chữ ký, key exchange, key wrapping hoặc một protocol suite, **key mới nhưng cấu hình cũ** có thể vẫn yếu. Ngược lại, **đổi thuật toán cho dữ liệu mới** chưa làm ciphertext hoặc chữ ký lịch sử tự trở nên an toàn.
+> **Keep in mind first:** **Replacing a key (key rotation)**, **changing an algorithm or protocol (algorithm/protocol migration)**, and **migrating historical data/signatures (cryptographic migration)** are three related tasks that are **not equivalent**. If the weakness lies in an AES mode, signature hash, key exchange, key wrapping, or protocol suite, a **new key with the old configuration** may remain weak. Conversely, **switching algorithms for new data** does not automatically make historical ciphertexts or signatures safe.
 
-## 1. “Thuật toán suy yếu” nghĩa là gì?
+## 1. What Does "Algorithm Weakening" Mean?
 
-Trong quản lý khóa, thuật toán hoặc cấu hình mật mã được xem là **không còn đáp ứng mức bảo vệ cần thiết** khi có một hay nhiều yếu tố:
+In key management, an algorithm or cryptographic configuration is considered **no longer meeting required protection levels** when one or more of the following apply:
 
-1. **Phân tích mật mã mới:** có kỹ thuật tấn công làm giảm đáng kể biên an toàn so với giả định thiết kế.
-2. **Độ dài khóa/nhóm tham số không còn phù hợp:** ví dụ một cấu hình khóa bất đối xứng quá ngắn so với security strength mong muốn.
-3. **Collision/preimage/forgery risk:** hàm băm, MAC hoặc chữ ký có thuộc tính yếu đối với **mục đích đang dùng**.
-4. **Mode hoặc giao thức triển khai sai:** dùng ECB, lặp nonce GCM, padding oracle, key/IV reuse, xác thực peer thiếu hoặc algorithm downgrade.
-5. **Cơ chế bị ngừng hỗ trợ/deprecate:** tiêu chuẩn nội bộ, hệ sinh thái hoặc thư viện đã thay chính sách; cần kế hoạch thay thế dựa trên bằng chứng.
-6. **Thay đổi mô hình đe dọa:** dữ liệu cần bí mật trong thời gian dài hoặc cần chống khả năng tấn công mới; một cấu hình từng hợp lý không còn đạt mục tiêu.
-7. **Khả năng triển khai và vận hành:** thư viện/hardware không còn cập nhật bảo mật, provider KMS/HSM không thể bảo đảm đúng key usage hoặc parameter constraints.
+1. **New cryptanalysis:** an attack technique significantly shrinks the security margin relative to design assumptions.
+2. **Inadequate key length or parameter group:** e.g., an asymmetric key size too short for the desired security strength.
+3. **Collision/preimage/forgery risk:** a hash, MAC, or signature shows weak properties for **the purpose in use**.
+4. **Misapplied mode or protocol:** ECB usage, GCM nonce reuse, padding oracles, key/IV reuse, missing peer authentication, or algorithm downgrade.
+5. **Mechanism deprecated/unsupported:** internal standards, ecosystems, or libraries changed policy, requiring an evidence-based replacement plan.
+6. **Threat model shift:** data needs long-term confidentiality or protection against emerging attack capabilities; a once-reasonable configuration no longer meets targets.
+7. **Implementation and operational gaps:** libraries/hardware no longer receive security patches, or the KMS/HSM provider cannot enforce required key usages or parameter constraints.
 
-**Phải phân biệt “thuật toán suy yếu” với “khóa bị lộ”.** Một thuật toán có thể còn mạnh nhưng raw key bị đánh cắp; lúc đó cần rotation/revocation vì **key compromise**. Ngược lại, một khóa chưa từng bị lộ vẫn có thể cần migration vì **thuật toán hoặc cách dùng khóa không còn đủ an toàn**.
+**Distinguish "algorithm weakening" from "key compromise."** An algorithm may remain strong while a raw key was stolen; that demands rotation/revocation for **key compromise**. Conversely, an unexposed key may still require migration because **the algorithm or key usage is no longer adequate**.
 
-### 1.1. Cryptoperiod và thời điểm phải đổi
+### 1.1. Cryptoperiods and When to Migrate
 
-**Cryptoperiod** là khoảng thời gian vật liệu khóa được phép sử dụng cho một hoặc nhiều thao tác theo chính sách. Có thể phân biệt:
+A **cryptoperiod** is the time span during which key material is authorized for one or more operations under policy. Distinguish:
 
-- **Originator-usage period:** khoảng cho phép tạo ciphertext, chữ ký hoặc MAC **mới**.
-- **Recipient-usage period:** khoảng cho phép giải mã hoặc xác minh **dữ liệu đã tạo trước đó**, với giới hạn và chính sách riêng.
-- **Validity/trust period:** khoảng mà chứng chỉ, public-key binding, issuer hoặc key version được chấp nhận trong một ngữ cảnh nhất định.
-- **Retention period:** thời gian phải giữ ciphertext, chữ ký, evidence và backup; **không tự bằng** cryptoperiod cho phép ký/mã hóa mới.
+- **Originator-usage period:** window allowed to create **new** ciphertexts, signatures, or MACs.
+- **Recipient-usage period:** window allowed to decrypt or verify **previously created data**, with dedicated limits and policy.
+- **Validity/trust period:** window during which a certificate, public-key binding, issuer, or key version is accepted in a given context.
+- **Retention period:** duration ciphertexts, signatures, evidence, and backups must be retained; **not equal to** the cryptoperiod permitting new signing/encryption.
 
-Nếu một thuật toán suy yếu, có thể cần **kết thúc originator usage ngay**, nhưng **chưa được xóa mọi khóa cũ** khi dữ liệu hợp lệ vẫn phải được đọc để migration hoặc phục hồi. Quyền legacy read phải được **khoanh vùng, theo thời hạn, được giám sát và giảm dần**.
+When an algorithm weakens, it may be necessary to **end originator usage immediately**, yet **not delete all old keys right away** if legitimate data must still be read for migration or recovery. Legacy read rights must be **compartmentalized, time-bounded, monitored, and phased down**.
 
-### 1.2. “Còn giải mã được” không đồng nghĩa “còn an toàn”
+### 1.2. "Still Decryptable" Does Not Mean "Still Secure"
 
-Một bản mã dùng thuật toán yếu có thể vẫn giải mã chính xác. Điều đó chỉ chứng minh hệ thống còn đường xử lý dữ liệu, **không chứng minh dữ liệu còn bí mật trước đối thủ**.
+A ciphertext using a weak algorithm can still decrypt cleanly. That proves only that the system still has a data-processing path—**not that data remains confidential against adversaries**.
 
-Một chữ ký được tạo dưới thuật toán suy yếu có thể vẫn cho kết quả `Verify=true`. Điều đó không tự chứng minh **nguồn gốc, tính toàn vẹn và giá trị tin cậy hiện tại** theo chính sách mới. Cần phân biệt **xác minh toán học**, **thời điểm ký**, **trạng thái thu hồi** và **bằng chứng độc lập**.
+A signature created with a weakened algorithm may still return `Verify=true`. That does not prove **origin, integrity, and current trustworthiness** under the updated policy. Distinguish **mathematical verification**, **signing time**, **revocation status**, and **independent evidence**.
 
-## 2. Những ví dụ để hiểu đúng nguyên nhân suy yếu
+## 2. Examples Clarifying the Root Cause of Weakening
 
-| Tình huống | Thuộc tính bị ảnh hưởng | Hướng chuyển đổi cần đánh giá |
+| Situation | Affected Property | Migration Direction to Evaluate |
 | --- | --- | --- |
-| **DES hoặc một cấu hình khóa đối xứng quá ngắn** | Khó khăn của brute force không còn đạt mục tiêu. | Chuyển sang AEAD/key strength được phê duyệt, re-encrypt dữ liệu còn nhạy cảm. |
-| **RC4 hoặc một cipher/mode đã bị loại khỏi profile bảo mật** | Tính bí mật hoặc cách dùng theo giao thức không đáp ứng mục tiêu. | Loại khỏi new encryption/protocol negotiation, migrate ciphertext hoặc traffic. |
-| **AES-ECB cho dữ liệu có cấu trúc** | Lộ mẫu dữ liệu; không có xác thực. | Mã hóa lại bằng AEAD có nonce/AAD đúng. |
-| **AES-GCM bị reuse nonce dưới cùng key** | Có thể phá confidentiality/integrity; vấn đề nằm ở cách sử dụng. | Chặn đường phát sinh nonce lỗi, dùng DEK mới và đánh giá re-encryption, dữ liệu đã ảnh hưởng. |
-| **SHA-1 khi dùng cho chữ ký đòi hỏi collision resistance** | Bài toán collision có thể ảnh hưởng tính toàn vẹn/chữ ký. | Chuyển profile chữ ký/hàm băm phù hợp; đánh giá lại chữ ký lịch sử. |
-| **RSA với modulus hoặc padding/profile không còn được chấp thuận** | Security strength hoặc an toàn của sơ đồ ký/mã hóa. | Tạo key pair mới, chuyển sơ đồ được duyệt, cập nhật verifier/certificates. |
-| **Key exchange không xác thực peer** | MITM/identity-misbinding, dù primitive trao đổi có thể mạnh. | Dùng TLS/mTLS hoặc AKE được đánh giá, xác thực danh tính và transcript. |
-| **Một TLS cipher suite/protocol bị loại khỏi policy** | An toàn phiên và negotiation. | Cập nhật endpoint + client, disable suite cũ, quản lý session/tickets. |
-| **KDF/password hashing cấu hình quá yếu** | Dò mật khẩu ngoại tuyến dễ hơn. | Tăng work factor hoặc chuyển scheme được duyệt khi xác thực/reset. |
-| **Key wrapping scheme không còn đủ an toàn** | Tính bí mật/toàn vẹn của DEK khi được bọc. | Re-wrap DEK bằng cơ chế được duyệt và xác minh dữ liệu phụ thuộc. |
+| **DES or an overly short symmetric key configuration** | Brute-force difficulty no longer meets targets. | Move to approved AEAD/key strength; re-encrypt still-sensitive data. |
+| **RC4 or a cipher/mode removed from security profiles** | Confidentiality or protocol usage fails objectives. | Remove from new encryption / protocol negotiation; migrate ciphertexts or traffic. |
+| **AES-ECB on structured data** | Leaks data patterns; no authentication. | Re-encrypt with AEAD using proper nonces/AAD. |
+| **AES-GCM with nonce reuse under the same key** | Breaks confidentiality/integrity; usage defect. | Block faulty nonce path, use new DEK, assess re-encryption and impacted data. |
+| **SHA-1 in signatures requiring collision resistance** | Collision attacks can threaten integrity/signatures. | Move to approved signature/hash profile; re-evaluate historical signatures. |
+| **RSA with unapproved modulus, padding, or profile** | Security strength or signing/encryption scheme safety. | Generate new key pair, adopt approved scheme, update verifiers/certificates. |
+| **Unauthenticated key exchange** | MITM / identity misbinding despite strong primitives. | Use evaluated TLS/mTLS or AKE with peer identity and transcript binding. |
+| **TLS cipher suite/protocol removed from policy** | Session security and negotiation. | Update endpoints + clients, disable old suite, manage sessions/tickets. |
+| **Weakly configured KDF / password hashing** | Easier offline password guessing. | Raise work factor or migrate to approved scheme on auth/reset. |
+| **Weakened key wrapping scheme** | Confidentiality/integrity of wrapped DEKs. | Re-wrap DEKs with approved mechanism and verify dependent data. |
 
-**Các ví dụ là tình huống thiết kế**, không phải tuyên bố mọi tên thuật toán trong bảng đều luôn bị cấm ở mọi mục đích hay ở mọi thời điểm. Ví dụ **SHA-1 có nhiều mục đích sử dụng**, và kết luận về chữ ký số không được tự suy rộng sang mọi ứng dụng của hash. **AES-128 không tự được coi là hỏng**, và **AES-GCM không hỏng chỉ vì người triển khai cần kiểm soát nonce**. Hãy đánh giá chính xác **algorithm + parameters + mode + implementation + usage + threat model**.
+**These examples are design scenarios**, not assertions that every algorithm name in the table is universally banned for every purpose at all times. For instance, **SHA-1 has distinct use cases**, and conclusions about digital signatures must not be extrapolated blindly to every hash application. **AES-128 is not automatically broken**, and **AES-GCM is not broken merely because implementers must manage nonces**. Evaluate **algorithm + parameters + mode + implementation + usage + threat model** precisely.
 
-### 2.1. Trường hợp cần đổi thuật toán ngay, không chỉ đổi key
+### 2.1. Cases Requiring Immediate Algorithm Change, Not Just Key Change
 
-**Ví dụ 1 – ECB:** Dữ liệu hóa đơn đang dùng AES-ECB. Tạo một khóa AES khác nhưng tiếp tục dùng ECB **không loại bỏ việc lộ mẫu**. Cần chuyển sang cơ chế mã hóa có xác thực như AES-GCM theo chính sách, đồng thời xác định format, nonce/tag và AAD.
+**Example 1 — ECB:** Invoice data uses AES-ECB. Generating a different AES key while keeping ECB **does not stop pattern leakage**. Migrate to authenticated encryption such as AES-GCM per policy, defining format, nonce/tag, and AAD.
 
-**Ví dụ 2 – chữ ký dựa trên profile hash không còn được chấp thuận:** Tạo RSA key mới nhưng **tiếp tục dùng scheme/hash cũ** có thể vẫn sai. Cần đổi **cả key profile và signature scheme/hash**, rồi nâng cấp verifier/trust.
+**Example 2 — Signatures using an unapproved hash profile:** Creating a new RSA key while **keeping the old scheme/hash** remains wrong. Change **both the key profile and the signature scheme/hash**, then upgrade verifiers/trust.
 
-**Ví dụ 3 – nonce reuse:** Thuật toán AES-GCM có thể phù hợp, nhưng cách sinh nonce vi phạm yêu cầu duy nhất theo key. Phải **sửa cơ chế nonce, ngừng dùng DEK bị ảnh hưởng cho mã hóa mới**, đánh giá exposure và chuyển dữ liệu theo rủi ro. Chỉ thay ciphertext metadata hoặc tăng key size **không chữa bản mã đã tạo với nonce lặp**.
+**Example 3 — Nonce reuse:** AES-GCM itself may fit, yet nonce generation violated per-key uniqueness. **Fix the nonce mechanism, halt new encryption under the affected DEK**, assess exposure, and migrate data by risk. Merely editing ciphertext metadata or increasing key size **does not heal ciphertexts created with repeated nonces**.
 
-**Ví dụ 4 – giao thức key exchange chưa xác thực:** Đổi từ một nhóm ECDH sang nhóm khác nhưng vẫn không ràng buộc danh tính peer thì **MITM vẫn có thể xảy ra**. Cần sửa giao thức xác thực và key schedule, không chỉ thay elliptic curve.
+**Example 4 — Unauthenticated key exchange:** Switching from one ECDH curve to another without binding peer identity still allows **MITM**. Fix protocol authentication and the key schedule, not just the elliptic curve.
 
-## 3. Phân loại nguồn cảnh báo và đưa ra quyết định có căn cứ
+## 3. Classifying Alert Sources and Making Evidence-Based Decisions
 
-Một sự kiện khởi phát rotation có thể là:
+A migration trigger may stem from:
 
-- Báo cáo phân tích mật mã được chuyên gia hoặc tổ chức chuẩn hóa đánh giá.
-- Thay đổi policy/chuẩn kỹ thuật áp dụng cho hệ thống.
-- Lỗ hổng trong **implementation hoặc thư viện**, có thể cần vá và rotate key tùy dạng lộ.
-- Thay đổi loại dữ liệu và thời hạn bí mật cần bảo vệ.
-- Audit phát hiện mode/nonce/key usage sai.
-- Yêu cầu từ nhà cung cấp KMS/HSM/PKI hoặc thay đổi tính năng/chứng nhận trong **phạm vi cụ thể**.
-- Sự cố credential/key bị lộ hoặc nghi bị lộ.
+- Cryptanalysis advisories evaluated by experts or standards bodies.
+- Changes in applicable technical standards or organizational policies.
+- **Implementation or library vulnerabilities**, potentially requiring patches plus key rotation depending on exposure.
+- Changes in data classification or required secrecy duration.
+- Audits uncovering bad mode, nonce, or key-usage practices.
+- Advisories from KMS/HSM/PKI providers or scope-specific feature/certification changes.
+- Confirmed or suspected credential/key compromise.
 
-**Không ra quyết định chỉ từ tên thuật toán trong một headline.** Cần xác minh **phiên bản thư viện, tham số, môi trường, mục đích, loại dữ liệu và bằng chứng khai thác** trước khi ấn định phạm vi migration.
+**Never decide solely from an algorithm name in a headline.** Verify **library versions, parameters, environment, purpose, data types, and exploitation evidence** before scoping migration.
 
-### 3.1. Ma trận đánh giá ưu tiên
+### 3.1. Prioritization Matrix
 
-| Yếu tố | Câu hỏi | Ảnh hưởng đến ưu tiên |
+| Factor | Question | Impact on Priority |
 | --- | --- | --- |
-| **Khả năng tấn công thực tế** | Có kỹ thuật khả thi, công cụ công khai hoặc exploitation đang diễn ra? | Càng cao càng cần containment gấp. |
-| **Thuộc tính bị ảnh hưởng** | Confidentiality, integrity, authenticity hay availability? | Quyết định re-encrypt, re-sign, revoke hoặc protocol migration. |
-| **Lượng dữ liệu và blast radius** | Một DEK cho một file hay một KEK bọc hàng triệu DEK? | Quy mô inventory, migration và response. |
-| **Thời gian dữ liệu phải bí mật** | Dữ liệu vài ngày hay nhiều năm? | Long-lived data có thể cần chuyển sớm hơn. |
-| **Đường tấn công** | Attacker có ciphertext, public key, session traffic, logs hoặc token? | Định mức rủi ro với dữ liệu lịch sử. |
-| **Control bù trừ** | HSM, IAM, network isolation, trusted timestamp có tác dụng thực tế nào? | Có thể giảm phạm vi, không phủ nhận yếu điểm thuật toán. |
-| **Sự phụ thuộc và khả năng rollback** | Consumer/backup/SDK có hiểu format mới không? | Quyết định staging, canary, dual-read. |
-| **Yêu cầu pháp lý/hợp đồng** | Profile bảo mật nào bắt buộc và đến thời điểm nào? | Cần đối chiếu tài liệu áp dụng hiện hành. |
-| **Khả năng chuyển đổi** | Còn bản gốc để re-encrypt/re-sign, có API KMS hỗ trợ không? | Chọn phương án migration thực thi được. |
+| **Practical exploitability** | Are viable attacks, public tools, or active exploits present? | Higher means more urgent containment. |
+| **Affected property** | Confidentiality, integrity, authenticity, or availability? | Drives re-encrypt, re-sign, revoke, or protocol migration. |
+| **Data volume and blast radius** | One DEK for one file or one KEK wrapping millions of DEKs? | Shapes inventory, migration, and response scale. |
+| **Required secrecy lifetime** | Days or many years? | Long-lived data may demand earlier migration. |
+| **Attack surface** | Does the attacker hold ciphertexts, public keys, session traffic, logs, or tokens? | Sets risk rating for historical data. |
+| **Compensating controls** | What real effect do HSM, IAM, network isolation, and trusted timestamps provide? | Can reduce exposure, never invalidates algorithm weakness. |
+| **Dependencies and rollback** | Do consumers/backups/SDKs understand the new format? | Governs staging, canary, and dual-read. |
+| **Legal/contractual mandates** | Which security profile is required and by when? | Verify against current governing documents. |
+| **Migration feasibility** | Do originals exist to re-encrypt/re-sign; do KMS APIs support it? | Determines executable migration strategy. |
 
-**Không tự tạo “điểm CVSS cho thuật toán”** hoặc khẳng định một thời hạn cố định áp dụng cho mọi loại khóa. Security owner nên ghi **quyết định, bằng chứng, exception/expiration và người duyệt** theo từng key family.
+**Do not invent "CVSS scores for algorithms"** or assert one universal deadline for all key classes. Security owners should record **decisions, evidence, exceptions/expirations, and approvers** per key family.
 
-### 3.2. Phân biệt suy yếu với compromise
+### 3.2. Distinguishing Weakening from Compromise
 
-| Dạng sự cố | Khóa cũ có thể chưa bị lộ? | Việc thường phải làm |
+| Incident Type | Can the Old Key Still Be Unexposed? | Typical Action |
 | --- | --- | --- |
-| Thuật toán/mode yếu | **Có.** | Ngừng new operations yếu và chuyển format/algorithm; đánh giá dữ liệu lịch sử. |
-| Raw DEK/KEK/private key bị lộ | **Không thể coi còn bí mật.** | Revoke/rotate material, điều tra dữ liệu/chữ ký bị ảnh hưởng. |
-| Credential có quyền KMS bị lộ | Key material có thể vẫn ở trong KMS. | Thu hồi credential/grants, kiểm audit Sign/Decrypt/Unwrap đã xảy ra. |
-| Sai trust/public-key binding | Không nhất thiết raw private key bị lộ. | Sửa issuer/trust registry, revoke key mapping và rà soát event được Verify. |
-| Thư viện có lỗi xử lý ciphertext | Tùy lỗi và exploitation. | Vá implementation, thử dữ liệu, rotate/migrate theo tác động cụ thể. |
+| Weak algorithm/mode | **Yes.** | Stop weak new operations and migrate format/algorithm; assess historical data. |
+| Raw DEK/KEK/private key leaked | **Cannot assume secret.** | Revoke/rotate material; investigate impacted data/signatures. |
+| KMS credential leaked | Key material may still sit inside KMS. | Revoke credentials/grants; audit Sign/Decrypt/Unwrap calls. |
+| Wrong trust/public-key binding | Raw private key not necessarily leaked. | Fix issuer/trust registry, revoke key mapping, audit verified events. |
+| Library ciphertext-handling bug | Depends on bug and exploitation. | Patch implementation, test data, rotate/migrate per specific impact. |
 
-Việc một key **non-exportable trong HSM** không cứu được dữ liệu nếu **chính primitive/mode sử dụng nó không đủ an toàn**. Non-exportability và thuật toán là **những lớp kiểm soát khác nhau**.
+Keeping a key **non-exportable in an HSM** does not save data if **the primitive or mode using it is insecure**. Non-exportability and algorithm choice are **separate control layers**.
 
-## 4. Tư duy crypto-agility: phải thay được cả khóa lẫn cơ chế
+## 4. Crypto-Agility Mindset: Replace Both Keys and Mechanisms
 
-**Crypto-agility** là khả năng **nhận diện, cấu hình, thay thế, triển khai, xác minh và loại bỏ** các primitive/parameters/protocol suites theo chính sách mà không phải viết lại toàn bộ hệ thống.
+**Crypto-agility** is the capability to **identify, configure, replace, deploy, verify, and retire** primitives, parameters, and protocol suites per policy without rewriting the entire system.
 
-Một thiết kế crypto-agile có:
+A crypto-agile design has:
 
-1. **Inventory các thuật toán**, key usages, key families và dữ liệu phụ thuộc.
-2. **Policy profile** có version, allowed-for-new-write, allowed-for-legacy-read và deny states.
-3. **Envelope/message formats có version** và **metadata được xác thực**.
-4. **Pluggable provider adapters** nhưng không cho caller chọn arbitrary thuật toán.
-5. **Cơ chế rollout**: new-write cutover, compatibility window, batch migration, canary và rollback **không tái mở cấu hình yếu cho new writes**.
-6. **KMS/HSM key custody** tách khỏi application-specific crypto; key lifecycle được kiểm soát.
-7. **Audit/metric** theo algorithm suite, key version, operation, outcome và policy.
-8. **Backup/DR tests** để chứng minh dữ liệu cũ/mới còn đọc được theo quyền được phê duyệt.
+1. **An inventory of algorithms**, key usages, key families, and dependent data.
+2. **Versioned policy profiles** defining allowed-for-new-write, allowed-for-legacy-read, and deny states.
+3. **Versioned envelope/message formats** with **authenticated metadata**.
+4. **Pluggable provider adapters** that never let callers select arbitrary algorithms.
+5. **Rollout controls:** new-write cutover, compatibility windows, batch migration, canaries, and rollbacks **that never reopen weak configs for new writes**.
+6. **KMS/HSM key custody** separated from app-specific crypto, with governed lifecycles.
+7. **Audits/metrics** broken down by algorithm suite, key version, operation, outcome, and policy.
+8. **Backup/DR tests** proving old and new data stay readable under authorized permissions.
 
-**Agility không đồng nghĩa để client gửi header `algorithm=anything` và ứng dụng tự chạy.** Algorithm negotiation phải dựa trên **allowlist đã được thiết lập từ phía tin cậy**, tránh **downgrade** hoặc algorithm-confusion attacks.
+**Agility does not mean letting clients send `algorithm=anything` and executing it blindly.** Algorithm negotiation must use a **trusted allowlist**, preventing **downgrade** or algorithm-confusion attacks.
 
-### 4.1. Profile phải bao gồm những gì?
+### 4.1. What Should a Profile Include?
 
 ~~~yaml
-# Minh họa policy schema, không phải chuẩn của một KMS.
+# Illustrative policy schema, not a specific KMS standard.
 profileId: "billing-data-crypto-v2"
 purpose: "BILLING_DATA_ENCRYPTION"
 cryptographicDomain: "production"
@@ -149,27 +149,27 @@ audit:
   redactRawKeyMaterial: true
 ~~~
 
-**Không phải mọi trường có thể enforce trong KMS.** Một số là trách nhiệm ứng dụng, KMS policy, repository/build gate hoặc công cụ kiểm tra dữ liệu. Cần kiểm tra hành vi runtime, không chỉ xem YAML.
+**Not every field can be enforced inside KMS.** Some belong to the application, KMS policy, repository/build gates, or data validators. Verify runtime behavior, not just YAML.
 
-### 4.2. Version của thuật toán khác version của key
+### 4.2. Algorithm Version vs. Key Version
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| **formatVersion** | Cách encode metadata, nonce, ciphertext, tag, AAD, wrapped DEK. |
-| **algorithmSuiteId** | Tập thuật toán/mode/parameters được phép. |
-| **keyId/keyVersion** | Key material cụ thể dùng để bảo vệ dữ liệu/chữ ký. |
-| **kekRef / wrappingVersion** | KEK và sơ đồ wrap bảo vệ DEK. |
-| **schemaVersion** | Cách diễn giải tenant/object/purpose và dữ liệu nghiệp vụ. |
-| **policyVersion** | Quyết định cho phép/deny tại thời điểm dùng. |
-| **revision** | Số phiên bản bản ghi để CAS/migration đồng thời. |
+| **formatVersion** | Encoding of metadata, nonce, ciphertext, tag, AAD, wrapped DEK. |
+| **algorithmSuiteId** | Permitted algorithm/mode/parameter suite. |
+| **keyId/keyVersion** | Specific key material protecting data/signatures. |
+| **kekRef / wrappingVersion** | KEK and wrapping scheme protecting the DEK. |
+| **schemaVersion** | Interpretation of tenant/object/purpose and business data. |
+| **policyVersion** | Allow/deny rule active at usage time. |
+| **revision** | Record version for concurrent CAS/migration. |
 
-**Đừng dùng một trường `version=v2` mơ hồ cho tất cả.** Có thể đổi KEK mà giữ DEK và algorithm suite; có thể đổi algorithm suite và DEK cùng lúc; có thể re-sign artifact mà nội dung nghiệp vụ không đổi. Mỗi chiều tiến hóa có mục đích riêng.
+**Do not overload one vague `version=v2` field for everything.** You can rotate a KEK while keeping the DEK and algorithm suite; change the algorithm suite and DEK together; or re-sign an artifact without altering business content. Each evolution axis has its own purpose.
 
-## 5. Tìm mọi nơi đang dùng thuật toán yếu
+## 5. Finding Everywhere the Weak Algorithm Is Used
 
-Rotation khi thuật toán suy yếu chỉ hiệu quả nếu biết **key nào, dữ liệu nào, bên nhận nào và phiên bản nào** còn phụ thuộc.
+Rotation for algorithm weakening succeeds only when you know **which keys, which data, which recipients, and which versions** still depend on it.
 
-### 5.1. Crypto inventory theo lớp
+### 5.1. Layered Crypto Inventory
 
 ~~~text
 Application / workflow
@@ -182,59 +182,59 @@ Application / workflow
   |-- TRUSTED_BY --> PKI / JWKS / certificate chains / verifier rules
 ~~~
 
-**Key inventory riêng lẻ không đủ nếu thiếu algorithm inventory**. Một key object có thể được dùng đúng quyền KMS nhưng ứng dụng vẫn dùng dữ liệu đầu ra trong một mode sai. Với private signing key, cần biết **hash/signature scheme**, không chỉ RSA/EC key type.
+**A key inventory alone is insufficient without an algorithm inventory.** A key object may obey KMS permissions while the application misuses its outputs in a broken mode. For private signing keys, record the **hash/signature scheme**, not just RSA/EC key type.
 
-### 5.2. Những nguồn cần rà soát
+### 5.2. Sources to Inspect
 
-- Source/config và các đường gọi crypto library **trong phạm vi được giao cho đội vận hành**.
-- KMS/HSM key metadata: type, origin, key usage, state, version, policy và grants.
-- Certificate inventory và public key trust: issuers, algorithms, validity, revocation.
-- JWT/JWS signing profiles, JWKS `kid`, allowed algorithms và consumer caches.
-- TLS terminators, client libraries, gateways, service mesh và cipher/protocol policy.
-- Database ciphertext schemas, wrapped DEK, nonce/tag, AAD/encryption context.
-- Password verifier schemes/work factors, MAC/HMAC implementations, PSK inventory.
-- Object store, offline archive, backups, snapshots, migration queues, recovery regions.
-- Third-party consumers, mobile apps, firmware hoặc long-lived clients có khả năng cập nhật chậm.
-- Audit logs và release artifacts cần xác minh tính toàn vẹn lịch sử.
+- Source/config and crypto library call sites **within the operations team's scope**.
+- KMS/HSM key metadata: type, origin, key usage, state, version, policy, and grants.
+- Certificate inventory and public-key trust: issuers, algorithms, validity, revocation.
+- JWT/JWS signing profiles, JWKS `kid`, allowed algorithms, and consumer caches.
+- TLS terminators, client libraries, gateways, service meshes, and cipher/protocol policies.
+- Database ciphertext schemas, wrapped DEKs, nonces/tags, and AAD/encryption contexts.
+- Password verifier schemes/work factors, MAC/HMAC implementations, and PSK inventories.
+- Object stores, offline archives, backups, snapshots, migration queues, and recovery regions.
+- Third-party consumers, mobile apps, firmware, or long-lived slow-updating clients.
+- Audit logs and release artifacts requiring historical integrity verification.
 
-**Không cần export raw KEK/private key từ KMS chỉ để đoán đang dùng thuật toán nào.** Hãy dùng metadata có thẩm quyền, key registry, SDK contracts và logs đã phân loại.
+**Do not export raw KEKs/private keys from KMS just to guess which algorithm is used.** Rely on authoritative metadata, key registries, SDK contracts, and categorized logs.
 
-### 5.3. Dependency graph để chọn đúng hành động
+### 5.3. Dependency Graph to Select the Right Action
 
 ~~~mermaid
 flowchart TD
-    ALG["Data algorithm suite v1 suy yếu"] --> CT["Ciphertexts tạo bởi v1"]
+    ALG["Data algorithm suite v1 weakened"] --> CT["Ciphertexts created by v1"]
     CT --> DEK["DEK-A / DEK-B"]
     DEK --> WRAP["Wrapped DEKs"]
-    WRAP --> KEK["KEK production"]
+    WRAP --> KEK["Production KEK"]
     CT --> BACKUP["Archives, replicas, snapshots"]
-    SIGN["Signature scheme v1 suy yếu"] --> ART["Signed events / artifacts"]
+    SIGN["Signature scheme v1 weakened"] --> ART["Signed events / artifacts"]
     ART --> VERIFY["Ledger, clients, partners"]
     VERIFY --> TRUST["PKI, JWKS, certificates"]
     ALG --> PLAN["Migrate data crypto format"]
     SIGN --> SIGNPLAN["Migrate signer + verifier policy"]
 ~~~
 
-**Sai lầm thường gặp:** thấy KEK trong inventory rồi chỉ rotate KEK dù điểm yếu nằm ở **AES-ECB khi DEK mã hóa dữ liệu**. Khi đó re-wrap DEK dưới KEK mới không thay **ciphertext yếu**. Phải đặt đúng cạnh quan hệ **ENCRYPTS, WRAPS, SIGNS, VERIFIES** trong đồ thị để quyết định.
+**Common mistake:** spotting a KEK in inventory and rotating only the KEK even though the flaw is **AES-ECB at the DEK data-encryption layer**. Rewrapping DEKs under a new KEK leaves the **weak ciphertexts unchanged**. Trace exact **ENCRYPTS, WRAPS, SIGNS, VERIFIES** edges in the graph before deciding.
 
-## 6. Xác định loại migration theo lớp bị suy yếu
+## 6. Choosing Migration Type by Weakened Layer
 
-| Lớp yếu | Thao tác chính | Việc không đủ |
+| Weak Layer | Primary Operation | What Is Insufficient |
 | --- | --- | --- |
-| **Data cipher/mode/parameters** | Tạo DEK phù hợp, giải mã theo đường legacy được phép, **re-encrypt dữ liệu** dưới AEAD/format mới. | Chỉ re-wrap cùng DEK hoặc đổi key ID. |
-| **Key wrapping algorithm/KEK profile** | Re-wrap DEK bằng **wrap mechanism/KEK phù hợp**, đồng thời đánh giá DEK exposure. | Đổi alias KEK mà không cập nhật blob khi provider yêu cầu. |
-| **Signature scheme/hash/key strength** | Tạo signing key/profile mới, công bố trust, chuyển Sign; xem khả năng re-sign/đánh giá chữ ký cũ. | Chỉ đổi `kid` hoặc thay public-key URL. |
-| **MAC scheme/PSK** | Rotate secret và đổi MAC construction/profile, cập nhật tất cả bên sử dụng. | Chỉ đổi secret nhưng tiếp tục protocol lỗi. |
-| **Password verifier/KDF** | Chuyển password hashing/KDF policy, rehash ở thời điểm có mật khẩu hợp lệ hoặc reset. | “Giải mã” password hash hoặc đổi salt trong metadata. |
-| **TLS/transport key exchange** | Nâng giao thức/cipher policy, cập nhật endpoints/clients, vô hiệu hóa suite yếu. | Chỉ rotate certificate nhưng giữ protocol suite lỗi. |
-| **PKI/certificate/trust** | Cấp lại chứng chỉ/signers và thay verifier acceptance theo policy. | Chỉ sửa server mà không cập nhật client trust. |
-| **KMS/HSM implementation** | Patch/upgrade/replace provider, rotate affected keys nếu cần, kiểm attest/restore. | Chỉ cập nhật app dependency nếu key custody đã bị ảnh hưởng. |
+| **Data cipher/mode/parameters** | Generate compliant DEK, decrypt via permitted legacy path, **re-encrypt data** under new AEAD/format. | Merely rewrapping the same DEK or renaming key ID. |
+| **Key wrapping algorithm/KEK profile** | Re-wrap DEKs using **compliant wrap mechanism/KEK** while evaluating DEK exposure. | Changing KEK alias without updating blobs when provider requires it. |
+| **Signature scheme/hash/key strength** | Create new signing key/profile, publish trust, switch Sign; assess re-signing/evaluating old signatures. | Changing only `kid` or public-key URL. |
+| **MAC scheme/PSK** | Rotate secret and change MAC construction/profile; update all parties. | Changing only the secret while keeping a flawed protocol. |
+| **Password verifier/KDF** | Switch password hashing/KDF policy; rehash when valid password is presented or reset. | "Decrypting" password hashes or altering salt in metadata. |
+| **TLS/transport key exchange** | Upgrade protocol/cipher policy, update endpoints/clients, disable weak suites. | Rotating certificate while leaving weak protocol suites enabled. |
+| **PKI/certificate/trust** | Reissue certificates/signers and update verifier acceptance per policy. | Updating server only without updating client trust. |
+| **KMS/HSM implementation** | Patch/upgrade/replace provider, rotate affected keys if needed, check attestation/restore. | Updating only an app dependency if key custody was impacted. |
 
-Một hệ thống có thể cần **nhiều nhánh đồng thời**. Ví dụ một TLS certificate dùng key strength yếu và endpoint còn cho phép protocol cũ: cần **key/certificate transition** lẫn **protocol/cipher suite transition**.
+A system may need **multiple tracks concurrently**. For example, a TLS certificate using weak key strength on an endpoint still permitting old protocols requires both a **key/certificate transition** and a **protocol/cipher-suite transition**.
 
-### 6.1. Không suy “re-wrap” là “re-encrypt”
+### 6.1. Never Equate "Re-Wrap" with "Re-Encrypt"
 
-Trong envelope encryption:
+In envelope encryption:
 
 ~~~text
 Data layer:
@@ -243,124 +243,124 @@ Data layer:
 Wrapping layer:
   W1 = Wrap(KEK-v1, DEK-A)
 
-Sau chỉ đổi KEK:
+After changing only the KEK:
   W2 = Wrap(KEK-v2, DEK-A)
-  C1 vẫn dùng legacy algorithm + DEK-A
+  C1 still uses legacy algorithm + DEK-A
 
-Sau đổi data cipher:
+After changing the data cipher:
   DEK-B = GenerateFreshKey()
   C2 = AEAD_Encrypt(approved-algorithm, DEK-B, plaintext)
   W2-B = Wrap(approved-KEK, DEK-B)
 ~~~
 
-Nếu **lớp wrapping** yếu, re-wrap có thể là trọng tâm; nếu **lớp data encryption** yếu, phải đổi **data ciphertext format/mode**. Nếu **DEK/KEK đã lộ**, cần đánh giá compromise độc lập vì các bản copy cũ có thể đã rời miền kiểm soát.
+If the **wrapping layer** is weak, re-wrapping may be central; if **data encryption** is weak, you must change the **data ciphertext format/mode**. If **DEK/KEK leaked**, run an independent compromise assessment because old copies may have left the control boundary.
 
-## 7. Runbook tổng quát cho rotation do thuật toán suy yếu
+## 7. General Runbook for Rotation Due to Algorithm Weakening
 
 ~~~mermaid
 flowchart TD
-    NOTICE["Phát hiện thuật toán/profile suy yếu"] --> TRIAGE["Threat analysis + security decision"]
-    TRIAGE --> INV["Inventory key, algorithms, data, consumers, backups"]
-    INV --> PROFILE["Phê duyệt replacement suite + key usage + trust"]
+    NOTICE["Weakened algorithm/profile detected"] --> TRIAGE["Threat analysis + security decision"]
+    TRIAGE --> INV["Inventory keys, algorithms, data, consumers, backups"]
+    INV --> PROFILE["Approve replacement suite + key usage + trust"]
     PROFILE --> PREP["KMS/HSM new key, IAM, versioned format, DR"]
     PREP --> CANARY["Canary / compatibility tests / production read-path"]
-    CANARY --> SWITCH["Chỉ tạo dữ liệu/chữ ký mới bằng suite mới"]
-    SWITCH --> MIGRATE["Migration lịch sử theo loại: re-encrypt / re-wrap / re-sign"]
-    MIGRATE --> VERIFY["Đối soát integrity, authenticity, versions và audit"]
-    VERIFY --> LEFT{"Còn dependency cần legacy?"}
-    LEFT -->|Có| RESTRICT["Giới hạn legacy read/verify có phê duyệt"]
+    CANARY --> SWITCH["Create new data/signatures only with new suite"]
+    SWITCH --> MIGRATE["Historical migration by type: re-encrypt / re-wrap / re-sign"]
+    MIGRATE --> VERIFY["Reconcile integrity, authenticity, versions, and audit"]
+    VERIFY --> LEFT{"Dependencies still require legacy?"}
+    LEFT -->|Yes| RESTRICT["Restrict legacy read/verify with approval"]
     RESTRICT --> MIGRATE
-    LEFT -->|Không| REVOKE["Retire legacy usage và thu hồi quyền"]
-    REVOKE --> DESTROY["Key destruction/retention theo approval"]
+    LEFT -->|No| REVOKE["Retire legacy usage and revoke permissions"]
+    REVOKE --> DESTROY["Key destruction/retention per approval"]
 ~~~
 
-### 7.1. Bước A – Quyết định và tạm khóa đường phát sinh mới
+### 7.1. Step A — Decide and Lock Down New Creation
 
-- Xác định chính xác **algorithm/profile, usage, key family và dữ liệu** có nguy cơ.
-- Lập **threat assessment**: mức nghiêm trọng, đường tấn công, dữ liệu cần bảo mật lâu dài, thứ tự ưu tiên.
-- Nếu điểm yếu cấp bách, **ngừng ngay các thao tác phát sinh ciphertext/chữ ký mới** bằng cấu hình đó theo quyết định có thẩm quyền.
-- Đừng để cấu hình runtime `ALLOW_WEAK_ALGORITHM=true` trở thành bypass vĩnh viễn.
-- Duy trì **read-only path tạm** khi cần phục hồi dữ liệu, nhưng phải scope, audit và có lịch sunset.
-- Đặt **owner, approval ID, policy version và tiêu chí hoàn tất**.
+- Pinpoint the exact **algorithm/profile, usage, key family, and data** at risk.
+- Write a **threat assessment**: severity, attack vector, long-term confidentiality needs, and priority order.
+- If the weakness is urgent, **immediately halt new ciphertext/signature generation** using that configuration via authorized decision.
+- Never let a runtime config `ALLOW_WEAK_ALGORITHM=true` become a permanent bypass.
+- Keep a **temporary read-only path** when needed for data recovery, scoped, audited, and given a sunset date.
+- Assign **owner, approval ID, policy version, and completion criteria**.
 
-**Không hủy private key/KEK cũ ngay** nếu cần giải mã dữ liệu lịch sử hoặc phục vụ điều tra. Việc thu hồi **quyền new-write** và hủy **vật liệu khóa** là hai bước khác nhau.
+**Do not destroy old private keys/KEKs immediately** if needed to decrypt historical data or support investigation. Revoking **new-write rights** and destroying **key material** are separate steps.
 
-### 7.2. Bước B – Chọn replacement có cơ sở
+### 7.2. Step B — Select a Well-Founded Replacement
 
-Một replacement cần được đánh giá theo:
+Evaluate any replacement on:
 
-1. **Security strength** phù hợp lifetime của dữ liệu và threat model.
-2. **Algorithm/mode/parameters** được chính sách, tiêu chuẩn và provider hỗ trợ.
-3. **Nonce, IV, salt, tag, padding và context rules** đúng.
-4. **Algorithm/key separation** giữa encrypt, wrap, sign, MAC và key agreement.
-5. **KMS/HSM compatibility** với key type, usage, non-exportability và audit.
-6. **Interoperability** với clients, DB schemas, certificates, consumers và archive.
-7. **Migration/DR:** có thể đọc dữ liệu cũ, ghi dữ liệu mới và phục hồi từ backup.
-8. **Performance/quota/latency** và tác động production.
-9. **Deprecation plan** để loại bỏ đường cũ sau một thời hạn cụ thể.
+1. **Security strength** matching data lifetime and threat model.
+2. **Algorithm/mode/parameters** approved by policy, standards, and providers.
+3. Proper **nonce, IV, salt, tag, padding, and context rules**.
+4. **Algorithm/key separation** across encrypt, wrap, sign, MAC, and key agreement.
+5. **KMS/HSM compatibility** with key type, usage, non-exportability, and audit.
+6. **Interoperability** with clients, DB schemas, certificates, consumers, and archives.
+7. **Migration/DR:** ability to read old data, write new data, and restore backups.
+8. **Performance/quotas/latency** and production impact.
+9. **Deprecation plan** to remove the old path by a specific date.
 
-**Đừng tự thiết kế thuật toán lai, padding hay KDF mới** chỉ để né giới hạn một SDK. Dùng **profile được đánh giá** và tài liệu/provider contract chính thức.
+**Never invent hybrid algorithms, custom padding, or homebrew KDFs** just to work around an SDK limitation. Use an **evaluated profile** and official provider contracts.
 
-### 7.3. Bước C – Chuẩn bị key mới và format mới
+### 7.3. Step C — Prepare New Keys and Formats
 
-- Tạo **DEK/KEK/signing key mới** khi loại migration yêu cầu.
-- Gắn **key ID, cryptographic domain, usage, owner, policy/algorithm versions và successor/predecessor**.
-- Cấu hình **workload identity/IAM** theo least privilege, không hard-code raw material.
-- Thêm **format version** và schema AAD/encryption context có khả năng kiểm thử.
-- Cập nhật **readers/verifiers trước hoặc đồng thời với writers** theo thứ tự bảo toàn khả năng tương thích.
-- Tạo **test vectors và negative tests bằng dữ liệu/key thử**, không copy key production.
-- Lập canary, metrics, rollback **không quay lại new writes yếu**.
+- Generate **new DEKs/KEKs/signing keys** as required by the migration type.
+- Attach **key ID, cryptographic domain, usage, owner, policy/algorithm versions, and successor/predecessor**.
+- Configure **workload identity/IAM** under least privilege; never hardcode raw material.
+- Introduce **format versions** and testable AAD/encryption context schemas.
+- Upgrade **readers/verifiers before or alongside writers** in an order preserving compatibility.
+- Build **test vectors and negative tests using test data/keys**; never copy production keys.
+- Establish canaries, metrics, and rollbacks **that never revert new writes to the weak config**.
 
-### 7.4. Bước D – Cutover: new-write mới, legacy-read có thời hạn
+### 7.4. Step D — Cutover: New Writes on New Suite, Time-Bounded Legacy Reads
 
-Đối với mã hóa dữ liệu:
+For data encryption:
 
 ~~~text
-Từ thời điểm cutover:
-  Encrypt mới --> format v2 + approved AEAD + DEK v2
-  Decrypt v2 --> policy v2 + AEAD verify
-  Decrypt v1 --> legacy reader được giới hạn + migration path
-  Encrypt v1 --> DENIED
+From cutover onward:
+  New Encrypt --> format v2 + approved AEAD + DEK v2
+  Decrypt v2  --> policy v2 + AEAD verify
+  Decrypt v1  --> restricted legacy reader + migration path
+  Encrypt v1  --> DENIED
 
-Sau migration/sunset:
-  Encrypt mới --> chỉ v2
-  Decrypt v1 --> DENIED hoặc archive quarantine theo policy
+Post migration/sunset:
+  New Encrypt --> v2 only
+  Decrypt v1  --> DENIED or archive quarantine per policy
 ~~~
 
-Không tự động **“thử v2 thất bại thì thử v1 với mọi input”**. Fallback kiểu đó có thể trở thành **downgrade oracle**. Format cũ phải được nhận diện từ **metadata đáng tin và schema rõ ràng**, được cho phép bởi policy, không phải do client tự yêu cầu.
+Never automatically **"try v2 and if it fails try v1 for every input."** That fallback acts as a **downgrade oracle**. Old formats must be recognized from **trusted metadata and explicit schemas**, allowed by policy—never requested arbitrarily by clients.
 
-### 7.5. Bước E – Migrate và xác minh
+### 7.5. Step E — Migrate and Verify
 
-- Migrate theo **batch nhỏ, checkpoint bền vững, giới hạn concurrency/quota**.
-- Dùng **CAS/transaction** để tránh ghi đè record đã thay trong lúc worker xử lý.
-- Verify **new AEAD tag, integrity và business invariants**, không chỉ kiểm mã hóa có output.
-- Nếu legacy mode **không bảo đảm integrity**, phải tìm **bằng chứng độc lập** hoặc cách xác minh thích hợp; không mặc định plaintext sau Decrypt là đáng tin.
-- Đối soát **live DB, archive, snapshots, backups, queues, replicas và caches**.
-- Ghi event **operation/outcome/reasonCode/keyRef/algorithmVersion**, không log raw key/plaintext.
-- Cập nhật status theo **thực tế dữ liệu đã migrate**, không chỉ worker đã chạy xong.
+- Migrate in **small batches with durable checkpoints and bounded concurrency/quotas**.
+- Use **CAS/transactions** to avoid overwriting records modified while workers process them.
+- Verify **new AEAD tags, integrity, and business invariants**, not just whether encryption produced bytes.
+- If the legacy mode **lacked integrity protection**, find **independent evidence** or suitable verification; never assume decrypted plaintext is trustworthy by default.
+- Reconcile **live DBs, archives, snapshots, backups, queues, replicas, and caches**.
+- Log events with **operation/outcome/reasonCode/keyRef/algorithmVersion** without raw keys or plaintext.
+- Track completion by **actual migrated data**, not simply worker exit status.
 
-### 7.6. Bước F – Retire và destroy
+### 7.6. Step F — Retire and Destroy
 
-- Dừng cấp phép tạo dữ liệu/chữ ký mới bằng algorithm legacy.
-- Thu hồi temporary grants và quyền legacy usage không còn cần.
-- Thông báo consumers, kiểm revoked/trust state và old-key read policy.
-- Kiểm **DR restore** với key/format mới và phạm vi dữ liệu lịch sử.
-- Chỉ hủy key material sau **dependency scan, retention/legal hold, approval** và xác minh recovery requirements.
-- Ghi lại rủi ro lịch sử **không thể đảo ngược**, đặc biệt nếu ciphertext đã bị attacker thu thập trước khi migrate.
+- Stop authorizing new data/signatures under legacy algorithms.
+- Revoke temporary grants and unneeded legacy permissions.
+- Notify consumers; check revoked/trust states and old-key read policies.
+- Test **DR restores** with new keys/formats and retained historical data.
+- Destroy key material only after **dependency scans, retention/legal holds, approvals**, and recovery verification.
+- Document **irreversible historical risk**, especially if ciphertexts may have been harvested before migration.
 
-## 8. Dữ liệu at rest: cách chuyển từ cipher/mode yếu sang AEAD
+## 8. Data at Rest: Migrating from Weak Cipher/Mode to AEAD
 
-Dữ liệu mã hóa at rest thường gồm **ciphertext, key reference, IV/nonce, tag, metadata/AAD và wrapped DEK**. Cần phân biệt:
+Encrypted data at rest typically comprises **ciphertext, key reference, IV/nonce, tag, metadata/AAD, and wrapped DEK**. Distinguish:
 
-- **Data encryption mode**: cách DEK bảo vệ plaintext.
-- **Key wrapping scheme**: cách KEK bảo vệ DEK.
-- **Transport**: cách bản ghi được di chuyển giữa các dịch vụ.
-- **Trust/authorization**: principal nào có thể đọc/giải mã object.
+- **Data encryption mode:** how the DEK protects plaintext.
+- **Key wrapping scheme:** how the KEK protects the DEK.
+- **Transport:** how records move between services.
+- **Trust/authorization:** which principals may read/decrypt an object.
 
-### 8.1. Định dạng bản ghi có version
+### 8.1. Versioned Record Format
 
 ~~~yaml
-# Mẫu minh họa; không chứa key hoặc dữ liệu thật.
+# Illustrative example; contains no real keys or data.
 formatVersion: "billing-envelope-v2"
 securityDomain: "production"
 tenantRef: "tenant-A"
@@ -376,11 +376,11 @@ ciphertextWithTag: "<encoded-ciphertext-and-tag>"
 recordRevision: 72
 ~~~
 
-Một record v1 có thể có **format khác và không có tag**; đừng ép nó thành v2 bằng cách đổi `formatVersion` rồi giữ nguyên bytes ciphertext.
+A v1 record may have a **different format and no tag**; never disguise it as v2 by changing `formatVersion` while keeping the old ciphertext bytes.
 
-### 8.2. AAD phải ràng buộc đúng đối tượng
+### 8.2. AAD Must Bind the Right Object
 
-Ví dụ với AES-GCM:
+Example with AES-GCM:
 
 ~~~text
 AAD:
@@ -392,69 +392,69 @@ AAD:
   dataKeyRef     = dek-invoice-123-v2
 ~~~
 
-**AAD là dữ liệu được xác thực nhưng không mã hóa**, không nên chứa secret/PII nhạy cảm nếu metadata sẽ đi vào logs. Trong một số KMS, **encryption context** còn xuất hiện trong provider audit.
+**AAD is authenticated but unencrypted**, so never put secrets or sensitive PII inside it if metadata reaches logs. In some KMSs, **encryption context** also appears in provider audit logs.
 
-**AAD/context không thay application authorization.** Nếu một service có quyền `DecryptDataKey` rộng, ứng dụng vẫn phải xác minh **user/workload có quyền truy cập đúng tenant/object**.
+**AAD/context does not replace application authorization.** Even if a service holds broad `DecryptDataKey` permissions, the app must still verify **the user/workload is authorized for that tenant/object**.
 
-### 8.3. Khi legacy không có authentication tag
+### 8.3. When Legacy Data Lacks an Authentication Tag
 
-Một mode mã hóa legacy có thể không bảo đảm tính toàn vẹn của plaintext. Việc `Decrypt` trả về chuỗi có vẻ hợp lệ **không chứng minh dữ liệu chưa bị sửa**.
+A legacy encryption mode may fail to assure plaintext integrity. `Decrypt` returning plausible-looking text **does not prove the data was never tampered with**.
 
-Hướng xử lý:
+Remediation options:
 
-- Tìm **MAC/chữ ký độc lập** có nguồn gốc đáng tin, bản backup sạch hoặc checksum tham chiếu có bảo vệ.
-- So sánh invariants nghiệp vụ, provenance và nguồn dữ liệu chuẩn nếu có.
-- Đưa dữ liệu **không thể xác thực** vào **quarantine/manual review** hoặc một quy trình chấp nhận rủi ro có thẩm quyền.
-- Không tự động ký lại hoặc gắn AEAD tag mới cho dữ liệu có thể đã bị attacker sửa rồi gọi đó là dữ liệu đáng tin.
+- Look for **independent MACs/signatures** from trusted origins, clean backups, or protected reference checksums.
+- Check business invariants, provenance, and authoritative source systems where available.
+- Place **unverifiable** data into **quarantine/manual review** or an authorized risk-acceptance workflow.
+- Never automatically re-sign or attach a new AEAD tag to potentially attacker-modified data and call it trusted.
 
-**Re-encryption không hồi phục tính toàn vẹn lịch sử đã mất.** Nó bảo vệ plaintext **kể từ thời điểm mới**, không chứng minh quá khứ.
+**Re-encryption does not restore lost historical integrity.** It protects plaintext **from that point forward**, without proving past authenticity.
 
-## 9. Đối với key wrapping và KMS/HSM
+## 9. For Key Wrapping and KMS/HSM
 
-Nếu suy yếu xảy ra ở **sơ đồ bọc DEK** chứ không phải data cipher, có thể dùng **re-wrap DEK** để chuyển lớp bảo vệ.
+When the weakness lies in the **DEK wrapping scheme** rather than the data cipher, **re-wrapping DEKs** can upgrade the wrapping layer.
 
-### 9.1. Khi re-wrap là đúng lớp
+### 9.1. When Re-Wrap Targets the Right Layer
 
 ~~~text
-Dữ liệu:
-  C = AES-GCM(DEK-A, plaintext, nonce, AAD)   // vẫn đáp ứng policy
+Data:
+  C = AES-GCM(DEK-A, plaintext, nonce, AAD)   // still policy-compliant
 
-Lớp bọc cũ:
+Old wrapping:
   W1 = LegacyWrap(KEK-1, DEK-A)
 
-Lớp bọc mới:
+New wrapping:
   W2 = ApprovedWrap(KEK-2, DEK-A)
 
-Sau migration:
-  C không đổi, DEK-A không đổi, wrapped DEK/KEK metadata đổi.
+Post-migration:
+  C unchanged, DEK-A unchanged, wrapped DEK/KEK metadata updated.
 ~~~
 
-Phương án này hợp lý khi **data cipher/DEK còn an toàn** và migration nhắm đến **wrapping layer**. Nhưng cần đánh giá wrapped DEK cũ đã bị ai lấy, mức an toàn/integrity của legacy wrapping và khả năng DEK đã bị unwrap.
+This makes sense when **the data cipher and DEK remain secure** and migration targets the **wrapping layer**. Still assess who may have captured old wrapped DEKs, legacy wrapping integrity/security, and whether DEKs could have been unwrapped.
 
-### 9.2. KMS-native rewrap ưu tiên khi hỗ trợ
+### 9.2. Prefer KMS-Native Rewrap When Supported
 
-Một số KMS/HSM cung cấp cơ chế re-encrypt/rewrap hoặc key transfer **bên trong miền bảo vệ**. Ưu điểm là worker không cần nhận raw DEK về RAM. Tuy nhiên **không phải provider nào cũng có cùng API, cross-region hoặc cross-account capability**.
+Some KMS/HSMs provide server-side re-encrypt/rewrap or key-transfer operations **inside the protection boundary**, keeping raw DEKs out of worker RAM. However, **not every provider offers identical APIs, cross-region, or cross-account capabilities**.
 
-Nếu provider không hỗ trợ, có thể phải dùng secure unwrap+wrap workflow trong ranh giới đã được phê duyệt, hoặc **re-encrypt data** theo thiết kế. Không xuất non-exportable KEK/private key thành plaintext chỉ để “làm cho migration chạy”.
+If unsupported, use an approved unwrap+wrap workflow inside an authorized boundary, or **re-encrypt data** per design. Never export a non-exportable KEK or private key to plaintext just to "make migration easier."
 
-### 9.3. Key origin và non-exportable
+### 9.3. Key Origin and Non-Exportability
 
-**KMS/HSM non-exportable** là chính sách bảo vệ vật liệu khóa, **không phải bằng chứng thuật toán được dùng với nó còn an toàn**. Một key được sinh/nhập với profile cũ có thể cần replacement ngay cả khi không bao giờ xuất raw key.
+**KMS/HSM non-exportability** is a key-material protection property, **not proof that the algorithm used with it remains secure**. A key generated/imported under an old profile may still need replacement even if its raw key was never exported.
 
-Khi tạo key mới phải kiểm:
+When creating the new key, verify:
 
-- Source entropy/DRBG/CSPRNG và provenance.
-- Key type, algorithm/usage/strength, provider compatibility.
-- IAM key policy, grants, owner và separation of duties.
-- Backup/recovery, import/BYOK và khả năng migrate ciphertext.
-- Key version/alias history; không coi `current` là vật liệu bất biến.
-- Audit Sign/Decrypt/Unwrap và quyền schedule deletion.
+- Entropy source / DRBG / CSPRNG and provenance.
+- Key type, algorithm/usage/strength, and provider compatibility.
+- IAM key policies, grants, owner, and separation of duties.
+- Backup/recovery, import/BYOK rules, and ciphertext migration paths.
+- Key version/alias history; never treat `current` as immutable material.
+- Audit coverage for Sign/Decrypt/Unwrap and deletion scheduling permissions.
 
-## 10. Chữ ký số và PKI khi scheme/hash suy yếu
+## 10. Digital Signatures and PKI When Schemes or Hashes Weaken
 
-Chữ ký số khác encryption. Dữ liệu có thể được ký bằng private key **không xuất khỏi HSM**, nhưng việc xác minh phụ thuộc **public-key binding, issuer, signature scheme/hash, timestamp và trust policy**.
+Digital signatures differ from encryption. Data can be signed with a private key **that never leaves an HSM**, yet verification relies on **public-key binding, issuer, signature scheme/hash, timestamps, and trust policies**.
 
-### 10.1. Chuyển signer và verifier đúng thứ tự
+### 10.1. Transitioning Signers and Verifiers in Order
 
 ~~~mermaid
 sequenceDiagram
@@ -463,136 +463,136 @@ sequenceDiagram
     participant Signer as Payment Service
     participant Reg as PKI/JWKS/trust registry
     participant Verify as Ledger Service
-    Sec->>KMS: Tạo signing key S2 và profile mới
-    KMS-->>Reg: Public key/certificate qua approval
-    Reg->>Verify: Phân phối trust mapping S2 có xác thực
-    Verify->>Verify: Kiểm issuer/audience/algorithm/version
-    Sec->>Signer: Chỉ Sign mới bằng S2/profile mới
-    Signer->>Verify: Event có signature profile mới
-    Verify->>Verify: Verify chữ ký + authorization + chống replay
+    Sec->>KMS: Create signing key S2 and new profile
+    KMS-->>Reg: Public key/certificate via approval
+    Reg->>Verify: Distribute authenticated S2 trust mapping
+    Verify->>Verify: Check issuer/audience/algorithm/version
+    Sec->>Signer: New Sign uses S2/new profile only
+    Signer->>Verify: Event with new signature profile
+    Verify->>Verify: Verify signature + authorization + anti-replay
 ~~~
 
-Trình tự **publish/prepare verifiers trước cutover signer** giúp tránh làm hệ thống từ chối toàn bộ event hợp lệ. Nếu điểm yếu rất nghiêm trọng, có thể phải **ngừng ký hoặc từ chối profile cũ sớm hơn**, theo quyết định incident/security owner.
+**Publishing/preparing verifiers before cutting over signers** prevents the system from rejecting all valid events. If the weakness is critical, **halting signing or rejecting the old profile early** may be necessary per incident/security owner decision.
 
-### 10.2. Re-sign dữ liệu lịch sử có nghĩa gì?
+### 10.2. What Does Re-Signing Historical Data Mean?
 
-Có trường hợp **artifact, release manifest, contract, giao dịch hoặc log bằng chứng** đã được ký bằng profile cũ. Không thể đơn giản thay bytes signature trong bản ghi và giả vờ chữ ký mới tồn tại từ ngày ban đầu.
+Sometimes **artifacts, release manifests, contracts, transactions, or evidence logs** were signed under an old profile. You cannot simply overwrite signature bytes in a record and pretend the new signature existed since the original date.
 
-Phương án tùy giá trị pháp lý/nghiệp vụ:
+Options depending on legal/business value:
 
-1. **Giữ chữ ký gốc** như bằng chứng lịch sử, kèm provenance và trạng thái thuật toán tại thời điểm ký.
-2. **Thêm chữ ký mới** trên **artifact/content được xác minh từ nguồn độc lập**, không tự ghi đè chữ ký cũ.
-3. Dùng **trusted timestamp/evidence renewal** theo tiêu chuẩn và chính sách phù hợp nếu cần xác thực dài hạn.
-4. Nếu không xác thực được nội dung gốc, **không “rửa” dữ liệu đã có thể bị sửa bằng chữ ký mới**.
-5. Chuyển verifier trust/acceptance theo **issuer, audience, key usage, algorithm, key status và thời gian**.
+1. **Preserve the original signature** as historical evidence, alongside provenance and algorithm status at signing time.
+2. **Append a new signature** over **content/artifacts verified from an independent source**, without overwriting the old signature.
+3. Use **trusted timestamps / evidence renewal** per applicable standards and policies when long-term validation is needed.
+4. If original content cannot be authenticated, **never "launder" potentially altered data with a fresh signature**.
+5. Transition verifier trust/acceptance across **issuer, audience, key usage, algorithm, key status, and time**.
 
-**Verify toán học hợp lệ không tự chứng minh nghiệp vụ được phép**. Ledger vẫn phải kiểm replay/idempotency, event ID, tenant và policy ở thời điểm xử lý.
+**Mathematical verification alone does not prove business authorization.** The ledger must still check replay/idempotency, event ID, tenant, and policy at processing time.
 
-### 10.3. Hash collision khác hash preimage
+### 10.3. Hash Collision vs. Hash Preimage
 
-Nếu một chữ ký số dùng hash có **collision resistance suy yếu**, rủi ro phụ thuộc khả năng tạo hai nội dung cho cùng digest và các điều kiện của sơ đồ chữ ký. Không nên tự kết luận mọi hash đều bị phá về mọi thuộc tính.
+If a digital signature uses a hash with **weakened collision resistance**, risk depends on whether an attacker can produce two payloads with the same digest under the signature scheme's conditions. Do not conclude every hash is broken for every property.
 
-Nếu dữ liệu được ghi nhận chỉ bằng **hash không có authentication**, kẻ tấn công có thể thay cả dữ liệu lẫn hash khi kiểm soát storage. Chuyển sang SHA-2/SHA-3 có thể là một phần của giải pháp, nhưng vẫn cần **signed/MACed provenance hoặc nguồn tham chiếu tin cậy**.
+If records rely solely on **unauthenticated hashes**, an attacker controlling storage can modify both data and hash. Migrating to SHA-2/SHA-3 can be part of the fix, yet **signed/MACed provenance or a trusted reference source** is still needed.
 
-### 10.4. PKI/certificate migration
+### 10.4. PKI/Certificate Migration
 
-Một profile ký yếu có thể liên quan:
+A weak signing profile may touch:
 
-- Chứng chỉ được phát hành dưới thuật toán/chữ ký cũ.
-- Root/intermediate trust hoặc key strength cần thay.
-- Public-key registry/JWKS và consumer caches.
-- Signed releases và artifact verification.
-- Revocation/CRL/OCSP theo mô hình triển khai.
-- Chữ ký lịch sử cần timestamp/evidence và retention.
+- Certificates issued under legacy algorithms/signatures.
+- Root/intermediate trust anchors or key strengths needing replacement.
+- Public-key registries/JWKS and consumer caches.
+- Signed releases and artifact verification.
+- Revocation/CRL/OCSP per deployment model.
+- Historical signatures requiring timestamps/evidence and retention.
 
-**Đổi certificate nhưng giữ private key hoặc scheme không còn đạt yêu cầu có thể chưa đủ**. Ngược lại, khi chỉ CA chain thay vì key material yếu, hướng migration có thể khác; cần phân biệt đúng tài sản bị ảnh hưởng.
+**Replacing a certificate while keeping an inadequate private key or scheme may be insufficient.** Conversely, when only the CA chain changes rather than weak key material, the migration path differs; pinpoint the exact affected assets.
 
-## 11. HMAC, MAC, KDF và password storage
+## 11. HMAC, MAC, KDF, and Password Storage
 
-### 11.1. MAC scheme hoặc shared secret
+### 11.1. MAC Schemes or Shared Secrets
 
-Nếu một ứng dụng dùng MAC scheme không còn đáp ứng yêu cầu:
+If an app uses a non-compliant MAC scheme:
 
-- Tạo **MAC key mới** với entropy và key usage phù hợp.
-- Chuyển sang **MAC construction/profile** được chấp thuận, không chỉ đổi secret.
-- Cập nhật cả producer và verifier; hạn chế acceptance của MAC cũ.
-- Ghi **version/domain/purpose** vào metadata được xác thực.
-- Xem xét các message/token đã được xác minh bởi profile cũ và chống replay.
+- Generate a **new MAC key** with proper entropy and key usage.
+- Switch to an approved **MAC construction/profile**, not just a new secret.
+- Update both producers and verifiers; bound acceptance of old MACs.
+- Record **version/domain/purpose** in authenticated metadata.
+- Review messages/tokens verified under the old profile and enforce anti-replay.
 
-**HMAC key không được tái sử dụng như AES key hoặc password pepper** chỉ vì cùng là secret dạng bytes.
+**An HMAC key must never be reused as an AES key or password pepper** merely because all are secret byte arrays.
 
-### 11.2. Password hash không phải ciphertext
+### 11.2. Password Hashes Are Not Ciphertexts
 
-Mật khẩu thường phải được lưu bằng **password hashing/KDF chuyên dụng** với salt, work factor và chính sách phù hợp, không phải encrypt hoặc hash nhanh đơn giản.
+Passwords must be stored using dedicated **password hashing/KDFs** with salts, work factors, and policy—never reversible encryption or fast raw hashes.
 
-Nếu password verifier scheme/work factor quá yếu:
+When a password verifier scheme or work factor is too weak:
 
-- **Không thể giải mã password hash** để sinh hash mới, vì hash một chiều không lưu plaintext.
-- Có thể **rehash khi người dùng đăng nhập thành công** và ứng dụng có mật khẩu rõ trong RAM tạm theo đường xác thực hợp lệ.
-- Nếu cần thay ngay vì nguy cơ nghiêm trọng, có thể dùng **reset credentials/forced re-enrollment** theo chính sách.
-- Thông tin về **salt, scheme, work factor và version** phải được lưu để xác minh/verifier update.
-- Nếu pepper/credential bị lộ, đánh giá rotation và tác động như một sự cố secret riêng.
+- **You cannot decrypt password hashes** to compute new hashes, because one-way hashes store no plaintext.
+- You can **rehash upon successful user login** while plaintext resides transiently in RAM during legitimate authentication.
+- If urgent risk demands immediate replacement, trigger **credential resets / forced re-enrollment** per policy.
+- Store **salt, scheme, work factor, and version** to verify and upgrade verifiers.
+- If a pepper/credential leaked, evaluate rotation and impact as a separate secret incident.
 
-Các thuật toán như **Argon2id, scrypt hoặc PBKDF2** cần chọn theo môi trường, khả năng thư viện, profile bảo mật và work factor đã được phê duyệt. **Java 17 JCA không có triển khai Argon2id chuẩn trong thư viện nền**, nên không tự tuyên bố `SecretKeyFactory` nào đó hỗ trợ Argon2id nếu không có provider bổ sung.
+Algorithms such as **Argon2id, scrypt, or PBKDF2** must be selected per environment, library availability, security profile, and approved work factors. **Java 17 JCA does not include a standard Argon2id `SecretKeyFactory` in the base library**, so never claim a built-in JCA provider supports Argon2id without an additional provider.
 
-### 11.3. KDF cho khóa phiên và key establishment
+### 11.3. KDFs for Session Keys and Key Establishment
 
-Khi thay key agreement/suite, cần cập nhật **KDF/key schedule, peer authentication, transcript binding và key confirmation** của giao thức tương ứng. Không tự tạo giải pháp bằng cách nối `sharedSecret + nonce` rồi hash và cho rằng đã thay TLS hoặc AKE được đánh giá.
+When upgrading a key-agreement suite, update the protocol's **KDF/key schedule, peer authentication, transcript binding, and key confirmation**. Never improvise by hashing `sharedSecret + nonce` and assuming it replaces an evaluated TLS or AKE protocol.
 
-## 12. TLS, session keys và giao thức khi bộ thuật toán bị loại bỏ
+## 12. TLS, Session Keys, and Protocols When Suites Are Deprecated
 
-Một số rủi ro nằm ở **giao thức và đàm phán tham số**, không ở KMS key object.
+Some risks live in **protocol negotiation and parameters**, not KMS key objects.
 
-### 12.1. Những thành phần cần xem cùng nhau
+### 12.1. Components to Review Together
 
-- TLS protocol versions và cipher suites/algorithm negotiation.
-- Key exchange/authentication mechanisms và certificate identities.
-- Session ticket/resumption policies và lifetime.
-- Client compatibility, service mesh, reverse proxy, gateways và mobile clients.
-- Server certificate key type/length, signature algorithm và validity.
-- Peer identity verification, hostname validation và mTLS trust.
-- Audit/telemetry của những kết nối vẫn dùng legacy profile.
+- TLS protocol versions and cipher suite / algorithm negotiation.
+- Key exchange / authentication mechanisms and certificate identities.
+- Session ticket / resumption policies and lifetimes.
+- Client compatibility across service meshes, reverse proxies, gateways, and mobile clients.
+- Server certificate key type/length, signature algorithm, and validity.
+- Peer identity verification, hostname validation, and mTLS trust.
+- Audit/telemetry of connections still negotiating legacy profiles.
 
-**Không cho client tự chọn “weak fallback” để kết nối bằng mọi giá.** Việc hỗ trợ legacy protocol cần có **exception riêng, mốc kết thúc, segmentation và monitoring**, nếu policy cho phép. Một số trường hợp không được chấp nhận fallback dù ảnh hưởng availability.
+**Never let clients pick a "weak fallback" just to connect at any cost.** Any legacy protocol support requires a **scoped exception, end date, segmentation, and monitoring** if policy permits. In some cases fallback is forbidden even at the cost of availability.
 
-### 12.2. Thay certificate không sửa cipher suite yếu
+### 12.2. Rotating Certificates Does Not Fix Weak Cipher Suites
 
-Nếu endpoint vẫn cho phép protocol/suite không được chấp thuận, việc tạo certificate mới **chưa loại bỏ đường đàm phán yếu**. Ngược lại, tắt suite nhưng không cập nhật các client hợp lệ có thể gây outage. Phải **khảo sát client inventory, rollout canary và kiểm thử negative negotiation**.
+If an endpoint still allows unapproved protocols/suites, issuing a new certificate **leaves the weak negotiation path open**. Conversely, disabling suites without updating valid clients causes outages. **Inventory clients, run canary rollouts, and execute negative negotiation tests.**
 
-### 12.3. Forward secrecy và dữ liệu lịch sử
+### 12.3. Forward Secrecy and Historical Data
 
-Một AKE có forward secrecy theo thiết kế có thể giới hạn hậu quả của **lộ long-term key ở thời điểm sau**, nhưng không cứu được **session key đã trực tiếp bị lộ** và không thay thế việc xác thực peer.
+An AKE designed with forward secrecy can bound the fallout of **future long-term key compromise**, yet cannot save **directly compromised session keys** or replace peer authentication.
 
-Nếu một traffic capture cũ đã được thu thập dưới bộ tham số yếu, nâng TLS hôm nay **không thể khiến ciphertext cũ đã bị đối thủ lưu lại trở nên an toàn hơn**. Đánh giá dữ liệu lịch sử phải tính đến khả năng **harvest-now-decrypt-later** với dữ liệu cần giữ bí mật dài hạn.
+If past traffic was captured under weak parameters, upgrading TLS today **does not make previously recorded ciphertexts safer**. Historical data evaluation must consider **harvest-now-decrypt-later** threats for data needing long-term secrecy.
 
-## 13. Yếu tố mật mã hậu lượng tử và kế hoạch dài hạn
+## 13. Post-Quantum Cryptography Considerations and Long-Term Planning
 
-Một lý do phải thiết kế crypto-agility là **khả năng thay đổi mô hình đe dọa**, bao gồm tiến bộ về tính toán lượng tử. Tác động khác nhau giữa các họ thuật toán:
+One motivation for crypto-agility is **evolving threat models**, including advances in quantum computing. Impacts differ across algorithm families:
 
-- Các sơ đồ **public-key agreement/encryption và signature** dựa vào những bài toán toán học nhất định có rủi ro khác với symmetric encryption.
-- **Dữ liệu có thời hạn bí mật dài** cần đánh giá nguy cơ đối thủ **thu thập ciphertext hôm nay, giải mã về sau**.
-- **AES, hash, HMAC** và các primitive đối xứng không được đánh giá giống RSA/ECDH/EdDSA; không suy rằng mọi thuật toán đều “hỏng như nhau”.
-- Các họ thuật toán như **ML-KEM** cho key establishment và **ML-DSA** cho chữ ký là những ví dụ cần được đánh giá trong kế hoạch nâng cấp phù hợp với tiêu chuẩn/hệ sinh thái áp dụng.
-- **Hybrid key establishment**, certificate/trust distribution và algorithm negotiation phải theo **profile được đánh giá**, không tự ghép primitive bằng mã tự viết.
+- **Public-key agreement/encryption and signature schemes** resting on specific mathematical problems face different risks than symmetric encryption.
+- **Data requiring long secrecy lifetimes** must evaluate **harvest-now, decrypt-later** risks.
+- **AES, hashes, HMAC**, and symmetric primitives are not evaluated identically to RSA/ECDH/EdDSA; never assume every algorithm "breaks the same way."
+- Families such as **ML-KEM** for key establishment and **ML-DSA** for signatures are examples to evaluate in upgrade roadmaps aligned with applicable standards/ecosystems.
+- **Hybrid key establishment**, certificate/trust distribution, and algorithm negotiation must follow **evaluated profiles**, never homebrew primitive combinations.
 
-**Không nên tự tuyên bố một lịch bắt buộc chuyển hậu lượng tử áp dụng cho mọi tổ chức**. Phải theo policy, chuẩn và yêu cầu hiện hành được tổ chức áp dụng, cũng như khả năng provider và dữ liệu cần bảo vệ.
+**Never assert one mandatory post-quantum transition deadline across all organizations.** Follow your organization's active policies, standards, requirements, provider capabilities, and data-protection horizons.
 
-**Crypto-agility có giá trị ngay cả trước khi chuyển hậu lượng tử**: một hệ thống lưu rõ key usage, algorithm suite, format version, consumer inventory và migration path sẽ dễ đáp ứng nhiều loại cảnh báo hơn.
+**Crypto-agility pays off even before post-quantum migration**: systems tracking key usage, algorithm suites, format versions, consumer inventories, and migration paths adapt far more easily to any advisory.
 
-## 14. Java 17: điều phối chuyển ciphertext legacy sang AES-GCM mới
+## 14. Java 17: Coordinating Migration from Legacy Ciphertext to New AES-GCM
 
-Ví dụ này minh họa **migration coordinator** chuyển một **record cũ có format không còn được phép dùng cho mã hóa mới** sang bản mã **AES-256-GCM với DEK mới do KMS cung cấp**.
+This example illustrates a **migration coordinator** converting a **legacy record whose format is no longer permitted for new encryption** into **AES-256-GCM with a fresh KMS-provided DEK**.
 
-Điểm bảo mật quan trọng:
+Key security points:
 
-- **Không viết lại hoặc mô phỏng thuật toán legacy yếu** trong demo. Giao diện `ApprovedLegacyReader` phải do hệ thống có quyền thực hiện, với một **bằng chứng integrity/provenance độc lập** nếu mode cũ không xác thực dữ liệu.
-- **Không dùng raw key cố định**: `KmsDataKeyPort` cấp DEK dùng một lần và wrapped DEK dưới KEK mới theo provider.
-- Chỉ nhận **format legacy cụ thể đã được policy duyệt**, không cho người gửi tự nhập tên thuật toán.
-- Kiểm tra **trusted workload identity, tenant/object authorization và approved KMS key reference**.
-- Mã hóa mới dùng **AES-GCM + nonce ngẫu nhiên 96 bit + AAD ổn định**, đồng thời dùng **CAS** cập nhật ciphertext, wrapped DEK, nonce/tag và format **nguyên tử**.
-- Nếu không kiểm chứng được integrity/provenance của dữ liệu cũ, **quarantine**, không “mã hóa lại rồi coi dữ liệu đã sạch”.
+- **Never re-implement or simulate weak legacy algorithms** inside the demo. `ApprovedLegacyReader` must be implemented by an authorized system with **independent integrity/provenance evidence** when the old mode lacked authentication.
+- **No hardcoded raw keys:** `KmsDataKeyPort` supplies fresh per-operation DEKs and wrapped DEKs under the new KEK per provider.
+- Accept only **explicit policy-approved legacy formats**, never arbitrary caller-supplied algorithm names.
+- Enforce **trusted workload identity, tenant/object authorization, and approved KMS key references**.
+- New encryption uses **AES-GCM + random 96-bit nonce + stable AAD**, with **CAS** updating ciphertext, wrapped DEK, nonce/tag, and format **atomically**.
+- If legacy integrity/provenance cannot be verified, **quarantine**—never "re-encrypt and pretend the data is clean."
 
-**Giới hạn:** đây là Java 17 *khung điều phối có thể biên dịch*, không phải migration tool production. KMS adapter, legacy reader, authorization, DB store, evidence system và audit đều cần triển khai theo môi trường thật. Demo cố ý **không cung cấp đường decrypt weak algorithm** để tránh nhầm nó là cơ chế được khuyến nghị cho new operations.
+**Limitation:** this is a compilable Java 17 *orchestration skeleton*, not a production migration tool. KMS adapters, legacy readers, authorization, DB storage, evidence systems, and audits must be implemented for the real environment. The demo intentionally **provides no weak-algorithm decrypt path** to avoid turning the lesson into instructions for keeping weak primitives alive.
 
 ~~~java
 import java.io.ByteArrayOutputStream;
@@ -617,15 +617,15 @@ public final class WeakAlgorithmRotationCoordinator {
 
     enum Result { MIGRATED, ALREADY_MODERN, CONFLICT }
 
-    // Metadata của nguồn cũ được đọc từ kho đã xác thực.
-    // Không cho external caller tự chọn thuật toán hay keyRef.
+    // Legacy source metadata read from an authenticated store.
+    // Never let external callers choose arbitrary algorithms or keyRefs.
     record LegacyRecord(
             String recordId, String tenantRef, String securityDomain,
             String format, byte[] oldCiphertext,
             long revision) {}
 
-    // LegacyReader chỉ được sử dụng trong migration window
-    // và phải có đường kiểm tra integrity/provenance đã duyệt.
+    // LegacyReader is only allowed during the migration window
+    // and must provide an approved integrity/provenance verification path.
     record VerifiedLegacyPlaintext(
             byte[] bytes, boolean independentIntegrityVerified,
             String trustedEvidenceRef) {}
@@ -636,15 +636,15 @@ public final class WeakAlgorithmRotationCoordinator {
     }
 
     interface TrustedContext {
-        // Trả danh tính workload được nền tảng xác thực,
-        // không lấy từ HTTP header do người gọi tự đặt.
+        // Returns platform-authenticated workload identity,
+        // never taken from caller-supplied HTTP headers.
         String currentMigrationPrincipal();
         void requireMigrationPermission(
                 String principal, String tenant, String recordId);
     }
 
     interface KeyRegistry {
-        // Canonical/approved key reference cho production domain.
+        // Canonical/approved key reference for the production domain.
         String activeApprovedKek(String securityDomain);
         void requireAllowedDomainAndKey(
                 String principal, String domain, String keyRef);
@@ -655,8 +655,8 @@ public final class WeakAlgorithmRotationCoordinator {
             String effectiveKeyRef) {}
 
     interface KmsDataKeyPort {
-        // Provider/KMS IAM bảo đảm origin, usage, policy;
-        // adapter phải cấp DEK tươi cho mỗi lần encrypt.
+        // Provider/KMS IAM guarantees origin, usage, policy;
+        // adapter must issue a fresh DEK for every encryption.
         DataKey generateDataKey(
                 String approvedKekRef, Map<String, String> context)
                 throws Exception;
@@ -671,8 +671,8 @@ public final class WeakAlgorithmRotationCoordinator {
 
     interface Store {
         LegacyRecord load(String recordId);
-        // Một transaction CAS: check record ID/tenant/domain/format/
-        // old revision, sau đó thay tất cả metadata+ciphertext.
+        // Single CAS transaction: verify record ID/tenant/domain/format/
+        // old revision, then replace all metadata+ciphertext.
         boolean compareAndSwap(
                 LegacyRecord observed, ModernRecord replacement);
     }
@@ -697,7 +697,7 @@ public final class WeakAlgorithmRotationCoordinator {
     private static byte[] aad(
             String domain, String tenant, String recordId)
             throws Exception {
-        // Đóng gói xác định: từng field có prefix độ dài.
+        // Deterministic encoding: each field is length-prefixed.
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
         DataOutputStream out = new DataOutputStream(bytes);
         for (String field : new String[] {
@@ -712,8 +712,8 @@ public final class WeakAlgorithmRotationCoordinator {
 
     private static Map<String, String> wrappingContext(
             String domain, String tenant, String recordId) {
-        // KMS context thường KHÔNG phải dữ liệu bí mật;
-        // không đưa plaintext hoặc PII nhạy cảm vào log/context.
+        // KMS context is typically NOT secret data;
+        // do not put plaintext or sensitive PII into logs/context.
         return Map.of(
                 "domain", domain,
                 "purpose", "billing-dek-wrap-v2",
@@ -758,8 +758,8 @@ public final class WeakAlgorithmRotationCoordinator {
         registry.requireAllowedDomainAndKey(
                 principal, row.securityDomain(), kekRef);
 
-        // Legacy reader phải kiểm bằng chứng độc lập: chữ ký/MAC,
-        // dữ liệu chuẩn hoặc nguồn integrity đã được phê duyệt.
+        // Legacy reader must verify independent evidence: signature/MAC,
+        // canonical data, or an approved integrity source.
         VerifiedLegacyPlaintext verified =
                 legacyReader.readAndVerify(row);
         byte[] plaintext =
@@ -787,7 +787,7 @@ public final class WeakAlgorithmRotationCoordinator {
                 throw new SecurityException("Invalid KMS data key");
             }
 
-            // Giả định adapter sinh DEK mới mỗi lần migrate.
+            // Assumes adapter generates a fresh DEK per migration call.
             byte[] nonce = new byte[NONCE_BYTES];
             RANDOM.nextBytes(nonce);
             Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
@@ -807,69 +807,69 @@ public final class WeakAlgorithmRotationCoordinator {
                     nonce, ciphertextWithTag, row.revision() + 1,
                     verified.trustedEvidenceRef());
 
-            // CAS thay tất cả trường liên quan cùng một transaction.
+            // CAS updates all related fields in a single transaction.
             boolean changed = store.compareAndSwap(row, replacement);
             return changed ? Result.MIGRATED : Result.CONFLICT;
         } finally {
             if (dek != null) Arrays.fill(dek, (byte) 0);
-            // Chỉ xóa mảng plaintext nếu worker sở hữu nó.
-            // Demo quy định legacyReader trả mảng riêng cho caller.
+            // Zero plaintext array only if the worker owns it.
+            // Demo contract: legacyReader returns a dedicated copy to caller.
             if (plaintext != null) Arrays.fill(plaintext, (byte) 0);
         }
     }
 
-    // Không có main hoặc fake KMS key cố định: việc triển khai
-    // adapter phải dùng SDK KMS/HSM và policy đã phê duyệt.
+    // No main or hardcoded fake KMS key: adapter implementations
+    // must use real KMS/HSM SDKs and approved policies.
 }
 ~~~
 
-### 14.1. Những điểm code cố ý kiểm tra
+### 14.1. What the Code Intentionally Enforces
 
-1. **Phân biệt format v1/v2:** không chọn thuật toán bằng giá trị bất kỳ do client gửi.
-2. **Authorization trước crypto:** workflow phải có quyền trên tenant/record và domain.
-3. **Legacy read được bao trong interface hạn chế:** không lan thuật toán yếu vào new-write path.
-4. **Evidence bắt buộc:** nếu plaintext từ v1 không có bằng chứng integrity/provenance độc lập, migration **fail closed/quarantine**.
-5. **Key mới từ KMS:** `generateDataKey` cung cấp DEK tạm và wrapped DEK, không hard-code raw key.
-6. **KMS effective key ID phải đúng:** tránh cấp DEK dưới một KEK ngoài domain đã duyệt.
-7. **AES-GCM mới:** nonce mới, tag 128 bit, AAD ràng buộc format/domain/tenant/record.
-8. **CAS nguyên tử:** không để ciphertext v2 và wrapped DEK v1 hoặc ngược lại.
-9. **Không log key/secret:** chỉ nên lưu metadata và event outcome ở audit implementation.
-10. **Zeroization best-effort:** chỉ giảm thời gian giữ bytes trong mảng sở hữu; JVM/SDK có thể có bản sao khác.
+1. **v1/v2 format distinction:** never chooses an algorithm from an arbitrary client-sent string.
+2. **Authorization before crypto:** workflow must be authorized for the tenant/record and domain.
+3. **Legacy reads encapsulated in a restricted interface:** weak algorithms do not leak into the new-write path.
+4. **Mandatory evidence:** if v1 plaintext lacks independent integrity/provenance verification, migration **fails closed / quarantines**.
+5. **Fresh keys from KMS:** `generateDataKey` supplies a temporary DEK and wrapped DEK without hardcoded raw keys.
+6. **Exact KMS effective key ID:** avoids issuing DEKs under a KEK outside the approved domain.
+7. **Fresh AES-GCM:** fresh nonce, 128-bit tag, AAD binding format/domain/tenant/record.
+8. **Atomic CAS:** prevents pairing v2 ciphertext with v1 wrapped DEK or vice versa.
+9. **No logging of keys/secrets:** audit implementations store only metadata and outcomes.
+10. **Best-effort zeroization:** only narrows byte retention in owned arrays; the JVM/SDK may still hold other copies.
 
-### 14.2. Những điều phải bổ sung trước production
+### 14.2. What Must Be Added Before Production
 
-- `ApprovedLegacyReader` phải có **hợp đồng integrity thực sự**; nếu legacy ciphertext không có authenticated integrity, tìm independent trusted data provenance hoặc đường manual approval, **không đặt `independentIntegrityVerified=true` theo mặc định**.
-- `Store` phải triển khai **transaction/CAS thật**, kiểm record ID, tenant, domain, format và revision; không dùng check-then-put trong hai thao tác riêng.
-- `ModernRecord` và `DataKey` chứa `byte[]`, không tự deep immutable. Cần clone ở boundary và quản lý plaintext memory lifecycle.
-- `KeyRegistry` phải xác minh **canonical KMS key/account/type/usage**, không tin alias hoặc tag tự khai.
-- `TrustedContext` phải dựa trên platform identity/approval, không lấy từ user-supplied `ENV` hay HTTP header.
-- Schema thật cần lưu đúng **key versions, algorithm parameters, nonce/tag, wrapped DEK format, AAD definition và provider encryption context**.
-- Có thể cần **read-back verify bằng AES-GCM** từ dữ liệu vừa ghi và một đường đối soát byte-level được phê duyệt.
-- Nếu `LegacyRecord` đã bị migrate bởi worker khác, `Store.load` có thể trả record v2; interface thực tế nên mô hình hóa **union type cho record versions** thay vì ép v2 vào `LegacyRecord`. Ở đây `ALREADY_MODERN` chỉ minh họa ý tưởng idempotency.
-- Không có **rate limiting, retry/backoff, KMS quota, checkpoint, dead-letter queue, monitoring, DR drill, approvals hoặc dry-run**.
-- Không có mã nguồn **legacy decrypt** hoặc khả năng sửa lỗi thuật toán cũ; đây là lựa chọn chủ động để không biến bài học thành hướng dẫn tiếp tục triển khai primitive yếu.
+- `ApprovedLegacyReader` must uphold a **real integrity contract**; if legacy ciphertexts lack authenticated integrity, locate independent trusted data provenance or manual approval—**never default `independentIntegrityVerified=true`**.
+- `Store` must implement **real transactions/CAS**, checking record ID, tenant, domain, format, and revision rather than separate check-then-put calls.
+- `ModernRecord` and `DataKey` hold mutable `byte[]`; clone at boundaries and manage plaintext memory lifetimes.
+- `KeyRegistry` must validate **canonical KMS key/account/type/usage** rather than trusting aliases or self-reported tags.
+- `TrustedContext` must rely on platform identity/approvals, never user-supplied `ENV` or HTTP headers.
+- Real schemas must persist **key versions, algorithm parameters, nonces/tags, wrapped DEK format, AAD definitions, and provider encryption context**.
+- Add **AES-GCM read-back verification** of written records and an approved byte-level reconciliation path.
+- If another worker already migrated `LegacyRecord`, `Store.load` could return a v2 record; real interfaces should model a **union type across record versions** rather than forcing v2 into `LegacyRecord`. `ALREADY_MODERN` here merely illustrates idempotency.
+- Add **rate limiting, retry/backoff, KMS quotas, checkpoints, dead-letter queues, monitoring, DR drills, approvals, and dry-runs**.
+- No **legacy decrypt** source code or weak-algorithm repair code is included—an intentional choice so the lesson never becomes a guide for deploying weak primitives.
 
-### 14.3. Nếu không còn đường xác minh legacy plaintext?
+### 14.3. What If Legacy Plaintext Cannot Be Verified?
 
-Một số thuật toán/mode yếu không cung cấp authentication. Nếu không có MAC/chữ ký đáng tin hoặc bản gốc có thể đối chiếu, **không nên âm thầm coi Decrypt thành công là integrity đã được xác minh**.
+Some weak algorithms/modes provide no authentication. Without a trusted MAC/signature or authoritative original to compare against, **never silently treat a successful `Decrypt` as verified integrity**.
 
-Có thể lựa chọn:
+Options:
 
-- Chuyển dữ liệu vào **quarantine** để đối chiếu thủ công hoặc với authoritative source.
-- Phân loại nguồn dữ liệu theo rủi ro; có một **exception được phê duyệt** khi migration bắt buộc và chứng minh được giới hạn.
-- Khi không có đủ bằng chứng, **ghi nhận tính không chắc chắn của dữ liệu lịch sử**; mã hóa lại không sửa được việc attacker có thể đã sửa dữ liệu trước đó.
-- Nếu dữ liệu không cần giữ, xem xét retention/destruction theo quyền và legal hold thay vì migration bằng mọi giá.
+- Route records to **quarantine** for manual reconciliation or comparison against an authoritative source.
+- Risk-classify the data source; obtain an **approved exception** when migration is mandatory and bounds are proven.
+- Where evidence is insufficient, **document historical data uncertainty**; re-encryption cannot repair prior undetected tampering.
+- If the data no longer needs retention, evaluate deletion per permissions and legal holds rather than migrating blindly.
 
-## 15. Tính nguyên tử, idempotency và cạnh tranh khi migration
+## 15. Atomicity, Idempotency, and Concurrency During Migration
 
-### 15.1. Vì sao cần CAS?
+### 15.1. Why Is CAS Needed?
 
-Giả sử worker đọc record v1 ở revision 12; trong lúc worker giải mã và mã hóa lại, một yêu cầu hợp lệ đã cập nhật nội dung object sang revision 13. Nếu worker ghi đè vô điều kiện, có thể **mất cập nhật** hoặc trả ciphertext chứa dữ liệu cũ nhưng metadata mới.
+Suppose a worker reads a v1 record at revision 12; while decrypting and re-encrypting, a legitimate request updates the object to revision 13. Unconditional overwrite causes **lost updates** or pairs old-data ciphertext with new metadata.
 
-Cập nhật phải có điều kiện trên **record ID, tenant/domain, revision, format**:
+Updates must predicate on **record ID, tenant/domain, revision, and format**:
 
 ~~~sql
--- Pseudocode SQL; tất cả tham số được bind, không nối chuỗi SQL.
+-- SQL pseudocode; all parameters are bound, never string-concatenated.
 UPDATE encrypted_object
 SET format_version = :new_format,
     algorithm_suite = :new_algorithm,
@@ -886,82 +886,82 @@ WHERE id = :record_id
   AND revision = :expected_revision;
 ~~~
 
-Nếu số hàng cập nhật **bằng 0**, phải **đọc lại** và xác định record đã được migrate, bị sửa hay bị xóa. Không retry mù với một kết quả mã hóa cũ.
+If **0 rows update**, **reload** and determine whether the record was already migrated, modified, or deleted. Never blindly retry with stale encryption output.
 
-### 15.2. Không có transaction chung giữa KMS và DB
+### 15.2. No Distributed Transaction Across KMS and DB
 
-KMS GenerateDataKey có thể thành công nhưng ghi DB fail. Worker có thể tạo một DEK/blob mới ở lần retry theo policy, miễn là **không ghi bản cập nhật không nhất quán**.
+KMS `GenerateDataKey` may succeed while the DB write fails. Workers may generate a fresh DEK/blob on retry per policy, provided **no inconsistent partial update is persisted**.
 
-Do đó cần:
+Therefore maintain:
 
-- **Idempotency key/checkpoint** cho từng record và migration plan.
-- Đường retry phân biệt **KMS timeout/throttling**, **AccessDenied**, **invalid context**, **legacy integrity failure** và **DB CAS conflict**.
-- Không log raw DEK, plaintext hoặc wrapped key blob khi dead-letter.
-- Giới hạn concurrency và khả năng đọc dữ liệu online.
-- Cơ chế **pause/resume/abort** mà không mở lại new writes yếu.
+- **Idempotency keys/checkpoints** per record and migration plan.
+- Retry paths distinguishing **KMS timeout/throttling**, **`AccessDenied`**, **invalid context**, **legacy integrity failure**, and **DB CAS conflict**.
+- Never log raw DEKs, plaintext, or wrapped key blobs when dead-lettering.
+- Bounded concurrency preserving online read capacity.
+- **Pause/resume/abort** controls that never reopen weak new writes.
 
-### 15.3. Dual-read có điều kiện, không phải downgrade
+### 15.3. Conditional Dual-Read, Not Downgrade
 
-**Dual-read** là reader có thể hiểu **định dạng v1 và v2**, nhưng lựa chọn dựa trên **trusted record format + policy**. Nó không có nghĩa application sẽ thử mọi thuật toán cho tới khi ra plaintext.
+**Dual-read** means readers understand **v1 and v2 formats**, selecting strictly by **trusted record format + policy**. It never means trying every algorithm until plaintext appears.
 
-**Single-write v2** là nguyên tắc an toàn: sau cutover, mọi writer phải tạo **ciphertext v2**, kể cả khi record đầu vào là v1 và reader có legacy support.
+**Single-write v2** is the safety rule: post-cutover, every writer emits **v2 ciphertexts**, even when reading v1 input through legacy support.
 
-**Không đặt `legacy-read` vĩnh viễn**. Cần sunset date, exception owner và giám sát số lượt đọc v1 còn lại.
+**Never leave `legacy-read` enabled forever.** Set a sunset date, exception owner, and monitor remaining v1 reads.
 
-## 16. Backup, DR, cryptoperiod và việc hủy key cũ
+## 16. Backups, DR, Cryptoperiods, and Old-Key Destruction
 
-Đổi thuật toán có thể tạo tình huống:
+Changing algorithms can produce situations where:
 
-- Live DB đã dùng v2, nhưng **snapshot cũ chứa v1 ciphertext**.
-- Key rotation đã chuyển KEK, nhưng backup chỉ có wrapped DEK dưới KEK cũ.
-- DR region có data snapshot mới nhưng thiếu KMS material/key object tương ứng.
-- Verifier production đã ngừng tin chữ ký v1, trong khi artifact archive cần xác minh sự kiện lịch sử.
-- HSM backup/imported key material có policy phục hồi khác khóa provider-generated.
+- The live DB uses v2, yet **old snapshots hold v1 ciphertexts**.
+- Key rotation moved the KEK, yet backups hold wrapped DEKs under the old KEK.
+- The DR region holds a newer data snapshot yet lacks matching KMS key material/objects.
+- Production verifiers stopped trusting v1 signatures, while archive artifacts need historical event verification.
+- HSM backups or imported key material follow different recovery policies from provider-generated keys.
 
-### 16.1. Bốn câu hỏi trước khi retire
+### 16.1. Four Questions Before Retirement
 
-1. **Dữ liệu nào còn cần thuật toán/key v1 để đọc?** Gồm archive, cold storage, backup, queues, caches và replica.
-2. **Có thể migration những bản đó không?** Nếu không, có một **legacy decrypt service cô lập, theo hạn và phê duyệt** không?
-3. **RPO/RTO còn đáp ứng không?** Khôi phục có đầy đủ key versions, nonce/tag, AAD/context và trust state mới không?
-4. **Destroy có gây mất dữ liệu không thể đảo ngược?** Quyết định có được data/security owner phê duyệt và ghi bằng chứng không?
+1. **Which data still needs the v1 algorithm/key to read?** Include archives, cold storage, backups, queues, caches, and replicas.
+2. **Can those copies be migrated?** If not, is there an **isolated, time-bounded, approved legacy decrypt service**?
+3. **Are RPO/RTO still met?** Do restores preserve key versions, nonces/tags, AAD/context, and current trust state?
+4. **Would destruction cause irreversible data loss?** Did data/security owners approve with recorded evidence?
 
-### 16.2. Restore drill phải kiểm dữ liệu, không chỉ key tồn tại
+### 16.2. Restore Drills Must Test Data, Not Just Key Existence
 
-Một test chỉ xác nhận KMS `DescribeKey` trả `ENABLED` **không chứng minh bản mã có thể giải mã và xác thực**.
+A test checking only that KMS `DescribeKey` returns `ENABLED` **does not prove ciphertexts can decrypt and verify**.
 
-Cần dùng dữ liệu đại diện được phép:
+Using authorized representative test data:
 
-- Restore snapshot v1 và v2 theo từng điểm.
-- Kiểm reader/verifier nhận đúng format/profile và trạng thái key.
-- Giải mã dữ liệu với quyền hợp lệ, xác minh AEAD tag và business invariants.
-- Kiểm current revocation/algorithm policy không bị **rollback từ snapshot cũ**.
-- Thu hồi các quyền KMS/DR tạm và ghi audit.
+- Restore both v1 and v2 point-in-time snapshots.
+- Confirm readers/verifiers select the proper format/profile and key state.
+- Decrypt data under valid permissions and verify AEAD tags and business invariants.
+- Confirm current revocation/algorithm policies are not **rolled back by old snapshots**.
+- Revoke temporary KMS/DR permissions and log audits.
 
-**Replication không tự thay backup độc lập** nếu xóa nhầm, compromise hoặc policy sai được nhân sang replica.
+**Replication does not replace independent backups** if accidental deletions, compromises, or broken policies replicate across regions.
 
-### 16.3. Crypto-shredding khác migration
+### 16.3. Crypto-Shredding vs. Migration
 
-**Crypto-shredding** nhằm làm dữ liệu mã hóa **không còn đường giải mã** bằng cách loại bỏ vật liệu khóa cần thiết trong phạm vi kiểm soát. Migration nhằm **tiếp tục đọc dữ liệu bằng profile an toàn hơn**.
+**Crypto-shredding** aims to make encrypted data **unrecoverable** by eliminating required key material within controlled boundaries. Migration aims to **keep data readable under a stronger profile**.
 
-**Không thể gọi migration thành công là crypto-shredding** nếu bản sao DEK/KEK cũ còn ở HSM backup, logs hoặc ngoài tổ chức. Cũng không nên destroy key cũ khi backup còn cần đọc theo retention.
+**A successful migration cannot be called crypto-shredding** if old DEK/KEK copies persist in HSM backups, logs, or outside the organization. Equally, never destroy old keys while backups still require reading under retention.
 
-## 17. IAM, KMS policy, phân tách trách nhiệm và audit
+## 17. IAM, KMS Policy, Separation of Duties, and Auditing
 
-### 17.1. Ai có quyền làm gì?
+### 17.1. Who Should Do What?
 
-| Vai trò | Nên được phép | Không nên có mặc định |
+| Role | Should Be Allowed | Should Not Have by Default |
 | --- | --- | --- |
-| **Application writer** | Encrypt/Sign mới bằng profile/key active được duyệt. | Ghi bằng algorithm legacy sau cutover, chỉnh policy. |
-| **Legacy migration reader** | Decrypt v1 trong scope đã phê duyệt, ngắn hạn. | Export KEK, Sign tuỳ ý, đọc mọi tenant. |
-| **KMS/HSM operator** | Quản lý key lifecycle/backup theo approved plan. | Truy cập plaintext nghiệp vụ không cần thiết. |
-| **Security/crypto owner** | Phê duyệt replacement, exception, sunset và incident response. | Tự bypass audit/quorum. |
-| **Data owner** | Phân loại dữ liệu, retention, migration order và ngoại lệ. | Tự chọn thuật toán ngoài security policy. |
-| **SRE/DR** | Canary, metrics, restore test và rollback ứng dụng đúng quy định. | Tự re-enable primitive đã bị cấm. |
-| **Auditor/SOC** | Đọc evidence và policy history đã phân quyền. | Raw DEK, private key, recovery shares. |
+| **Application writer** | Encrypt/Sign new data using approved active profile/key. | Writing legacy algorithms post-cutover; editing policy. |
+| **Legacy migration reader** | Decrypt v1 within short-lived approved scope. | Exporting KEKs, arbitrary Signing, reading all tenants. |
+| **KMS/HSM operator** | Manage key lifecycles/backups per approved plan. | Unnecessary access to business plaintext. |
+| **Security/crypto owner** | Approve replacements, exceptions, sunsets, and incident response. | Bypassing audits/quorum. |
+| **Data owner** | Data classification, retention, migration order, exceptions. | Picking algorithms outside security policy. |
+| **SRE/DR** | Canaries, metrics, restore tests, compliant app rollbacks. | Re-enabling prohibited primitives. |
+| **Auditor/SOC** | Read authorized evidence and policy history. | Raw DEKs, private keys, recovery shares. |
 
-**Break-glass** phải được giới hạn theo key refs, operations, domain, TTL, approvals và audit; không tạo tài khoản `kms:*` vô hạn chỉ để “chạy migration cho nhanh”.
+**Break-glass** access must be scoped to specific key refs, operations, domains, TTLs, approvals, and audits; never create wildcard `kms:*` accounts just to "run migration faster."
 
-### 17.2. Mẫu audit không chứa key
+### 17.2. Sample Key-Free Audit Event
 
 ~~~json
 {
@@ -982,229 +982,229 @@ Cần dùng dữ liệu đại diện được phép:
 }
 ~~~
 
-**Không log** plaintext, raw DEK/KEK, signing private key, seed, token, HSM recovery shares hoặc KMS response nguyên khối. Algorithm/key references và tenant IDs cũng là metadata cần kiểm soát quyền truy cập.
+**Never log** plaintext, raw DEKs/KEKs, private signing keys, seeds, tokens, HSM recovery shares, or raw full KMS responses. Algorithm/key references and tenant IDs are also access-controlled metadata.
 
-### 17.3. Những chỉ số cần theo dõi
+### 17.3. Metrics to Monitor
 
-- Số **new writes** còn dùng algorithm suite cũ **sau cutover**: mục tiêu là không còn.
-- Tỷ lệ record/ciphertext theo v1/v2, bao gồm archive và backups.
-- Số lượt **legacy Decrypt/Verify** theo principal, key ID và policy exception.
-- Migration success, quarantine, DB CAS conflict, invalid tag và independent provenance failures.
-- KMS quota/throttling/AccessDenied và key policy changes.
-- Verifier nào còn chấp nhận chữ ký/thuật toán bị retire ngoài policy.
-- Số client/TLS sessions còn đàm phán legacy suites.
-- Restore drill RPO/RTO và key version coverage.
-- Phần trăm old-key dependencies đã được loại bỏ có bằng chứng.
-- Các lần **algorithm downgrade** bị chặn ở gateway và data reader.
+- Count of **new writes** still using old algorithm suites **after cutover**: target is zero.
+- Share of v1/v2 records/ciphertexts across archives and backups.
+- Volume of **legacy Decrypt/Verify** by principal, key ID, and policy exception.
+- Migration successes, quarantines, DB CAS conflicts, invalid tags, and independent provenance failures.
+- KMS quotas/throttling/`AccessDenied` and key policy edits.
+- Verifiers still accepting retired signatures/algorithms out of policy.
+- Clients/TLS sessions still negotiating legacy suites.
+- Restore drill RPO/RTO and key-version coverage.
+- Percentage of old-key dependencies verifiably eliminated.
+- Blocked **algorithm downgrade** attempts at gateways and data readers.
 
-Một report “100% jobs processed” không bằng “100% data migrated” nếu có **quarantine, snapshot chưa scan hoặc consumer chưa nâng cấp**.
+A report reading "100% jobs processed" does not mean "100% data migrated" if **quarantined rows, unscanned snapshots, or un-upgraded consumers** remain.
 
-## 18. Những trường hợp khó và cách xử lý
+## 18. Difficult Edge Cases and How to Handle Them
 
-### 18.1. Không có plaintext gốc hoặc legacy key
+### 18.1. Missing Original Plaintext or Legacy Key
 
-Nếu mất key cần giải mã v1, **tạo key v2 mới không thể tự giải mã ciphertext v1**. Chỉ có thể dùng recovery/backup hợp lệ hoặc chấp nhận mất khả năng truy cập theo quyết định data owner.
+If the key needed to decrypt v1 is lost, **creating key v2 cannot decrypt v1 ciphertexts**. Only valid recovery/backups can help, or data owners must accept loss of access.
 
-Nếu còn key nhưng ciphertext legacy không thể xác minh, cần **provenance check/quarantine**, không tự đổi metadata để hợp thức hóa.
+If the key exists yet legacy ciphertexts fail verification, apply **provenance checks/quarantine**—never rewrite metadata to legitimize unverified data.
 
-### 18.2. Third-party client không nâng cấp kịp
+### 18.2. Third-Party Clients Cannot Upgrade on Time
 
-Một partner/mobile client có thể chỉ hiểu suite v1:
+A partner or mobile client may support only suite v1:
 
-- Phân loại dữ liệu/giao thức có thể bị ảnh hưởng.
-- Cung cấp **compatibility plan** nếu security policy cho phép, với segmentation và thời hạn.
-- Thông báo sunset, triển khai phiên bản mới, đo adoption.
-- Không cho bất kỳ client nào **downgrade toàn bộ hệ thống** chỉ vì hỗ trợ legacy.
-- Nếu không thể tương thích an toàn, **từ chối kết nối/operation cũ** theo quyết định có thẩm quyền.
+- Classify impacted data and protocols.
+- Offer a **compatibility plan** if security policy allows, with segmentation and a firm end date.
+- Announce the sunset, ship new versions, and measure adoption.
+- Never let one client **downgrade the entire system** solely for legacy support.
+- If safe compatibility is impossible, **reject legacy connections/operations** under authorized decision.
 
-### 18.3. Key rotation và algorithm migration đồng thời
+### 18.3. Concurrent Key Rotation and Algorithm Migration
 
-Có thể cần thay **data suite, DEK, KEK, certificate/signing key và format** trong cùng chương trình. Rủi ro là **không thể xác định lớp nào gây lỗi**.
+You may have to replace **data suite, DEK, KEK, certificate/signing key, and format** within the same initiative. The risk is **not knowing which layer caused a failure**.
 
-Thiết kế theo **các mốc kiểm chứng độc lập**, ví dụ:
+Stage through **independently verifiable milestones**, e.g.:
 
-1. Chuẩn bị read v1/v2 và metadata schema.
-2. Tạo KMS KEK/DEK mới cho v2 và key usage policy.
-3. Canary new-write v2; verify read v2.
-4. Migrate một batch nhỏ từ v1, đối soát integrity và performance.
-5. Tăng phạm vi migration, tách lỗi KMS/DB/format/legacy integrity.
-6. Tắt new-write v1; kết thúc legacy-read khi data/DR cho phép.
-7. Retire/hủy key cũ theo dependency/retention.
+1. Prepare v1/v2 reads and metadata schemas.
+2. Create new KMS KEK/DEK for v2 and key usage policies.
+3. Canary v2 new-writes; verify v2 reads.
+4. Migrate a small v1 batch; reconcile integrity and performance.
+5. Scale migration while separating KMS/DB/format/legacy-integrity errors.
+6. Disable v1 new-writes; end legacy-read once data/DR permit.
+7. Retire/destroy old keys per dependencies/retention.
 
-**Đừng đổi quá nhiều lớp cùng lúc mà không có rollback/diagnostic**. Nhưng nếu primitive có rủi ro khẩn cấp, phải ưu tiên containment và chấp nhận thay đổi nhanh theo quyết định sự cố.
+**Do not change too many layers simultaneously without rollback/diagnostic isolation.** Yet if a primitive poses an emergency risk, prioritize containment and move quickly per incident decisions.
 
-### 18.4. Không đồng bộ algorithm policy giữa signer và verifier
+### 18.4. Algorithm Policy Drift Between Signer and Verifier
 
-Signer chuyển S2 nhưng verifier còn cho phép algorithm yếu do cache. Hoặc verifier đã cấm S1 trước khi client có S2 và gây outage.
+Signer switches to S2 while verifiers still permit weak algorithms due to caching—or verifiers block S1 before clients receive S2, causing an outage.
 
-Giải pháp:
+Mitigations:
 
-- Dùng **signed/trusted key metadata** với issuer, audience, algorithm, version, validity/revocation.
-- Rollout verifier readiness trước new Sign khi mức rủi ro cho phép.
-- Theo dõi chữ ký yếu còn được chấp nhận, không chỉ số lần Sign.
-- Audit trust updates và chống rollback.
-- Phân biệt **Verify lịch sử** có điều kiện với **chấp nhận giao dịch mới**.
+- Use **signed/trusted key metadata** carrying issuer, audience, algorithm, version, and validity/revocation.
+- Roll out verifier readiness before new Sign when risk allows.
+- Monitor weak signatures still accepted, not just Sign counts.
+- Audit trust updates and prevent rollbacks.
+- Distinguish conditional **historical Verify** from **accepting new transactions**.
 
-### 18.5. Thay key trong HSM nhưng không đổi protocol
+### 18.5. Rotating Keys Inside HSM Without Changing the Protocol
 
-Một HSM có thể bảo vệ RSA key rất tốt, nhưng ứng dụng vẫn có thể dùng một **padding scheme hoặc signature profile** không được chấp thuận. KMS/HSM custody **không thay validation của thuật toán và context**.
+An HSM may protect an RSA key well while the application uses an unapproved **padding scheme or signature profile**. KMS/HSM custody **does not replace validation of algorithms and context**.
 
-Ngược lại, một cipher mode mới mạnh cũng không an toàn nếu private signing key hoặc KEK bị export ra log/build artifact. Migration phải xem **toàn bộ chuỗi kiểm soát**.
+Conversely, a strong new cipher mode is unsafe if private signing keys or KEKs leak into logs or build artifacts. Migration must inspect **the full control chain**.
 
-## 19. Tình huống thực tế: Billing, Payment và Ledger
+## 19. Realistic Scenario: Billing, Payment, and Ledger
 
-Giả sử nền tảng có:
+Suppose a platform comprises:
 
-- **Billing Service:** lưu invoice ciphertext với envelope encryption.
-- **Payment Service:** ký event thanh toán và release artifacts.
-- **Ledger Service:** Verify chữ ký và ghi sổ theo quyền, chống replay.
+- **Billing Service:** stores invoice ciphertexts via envelope encryption.
+- **Payment Service:** signs payment events and release artifacts.
+- **Ledger Service:** verifies signatures and posts entries under authorization and anti-replay.
 
-### 19.1. Billing: từ format mã hóa cũ sang AEAD v2
+### 19.1. Billing: From Legacy Encryption Format to AEAD v2
 
-Trước khi đổi:
+Before migration:
 
 ~~~text
 format-v1:
   Ciphertext: legacy-mode( DEK-A, invoice )
-  Wrapped DEK-A: dưới KEK-v3
-  Metadata: thiếu authenticated AAD hoặc verification evidence
+  Wrapped DEK-A: under KEK-v3
+  Metadata: lacks authenticated AAD or verification evidence
 
 format-v2:
   Ciphertext + tag: AES-256-GCM( DEK-B, invoice, nonce, AAD )
-  Wrapped DEK-B: dưới KEK-v4
+  Wrapped DEK-B: under KEK-v4
   Metadata: format, suite, keyRef/version, domain, tenant, object
 ~~~
 
-**Bài toán chính không phải KEK-v3 “hết hạn”**, mà là **data cipher/profile v1 không còn đáp ứng policy**. Chỉ re-wrap DEK-A dưới KEK-v4 không đủ. Billing cần:
+**The core issue is not that KEK-v3 "expired,"** but that **data cipher/profile v1 no longer meets policy**. Rewrapping DEK-A under KEK-v4 alone is insufficient. Billing must:
 
-1. Chặn v1 new writes.
-2. Bảo đảm v2 readers và registry được triển khai.
-3. Đọc v1 qua reader hạn chế; xác minh provenance dữ liệu cũ.
-4. Tạo DEK-B, AES-GCM encrypt với AAD v2 và metadata mới.
-5. CAS cập nhật record, kiểm tag/consistency.
-6. Đối soát backups/archives; chỉ retire legacy key khi không còn dependency hợp lệ.
+1. Block v1 new writes.
+2. Ensure v2 readers and registry entries are deployed.
+3. Read v1 via a restricted reader and verify provenance of old data.
+4. Generate DEK-B and AES-GCM encrypt with AAD v2 and new metadata.
+5. CAS-update records and verify tags/consistency.
+6. Reconcile backups/archives; retire legacy keys only once no valid dependency remains.
 
-Nếu dữ liệu v1 đã bị attacker đọc trước migration, **chuyển sang v2 không thu hồi thông tin đã lộ**.
+If attackers read v1 data prior to migration, **moving to v2 does not revoke already-exposed information**.
 
-### 19.2. Payment: thay profile chữ ký cũ
+### 19.2. Payment: Replacing an Old Signature Profile
 
-Payment dùng một signature profile cũ không còn được phê duyệt. Việc cần làm:
+Payment uses an unapproved legacy signature profile. Required steps:
 
-1. Tạo **signing key S2** trong KMS/HSM với scheme được duyệt.
-2. Đăng ký trusted public key/certificate S2 cùng issuer, audience, key usage và version.
-3. Đảm bảo Ledger/partners có khả năng Verify profile mới.
-4. Chuyển new Sign sang S2, theo dõi những event còn ký bằng profile cũ.
-5. Đánh giá signed artifacts lịch sử với provenance và policy thời gian, xem có cần re-sign/evidence renewal.
-6. Thu hồi quyền Sign bằng S1 và xử lý verifier trust phù hợp.
+1. Create **signing key S2** in KMS/HSM with an approved scheme.
+2. Register trusted public key/certificate S2 with issuer, audience, key usage, and version.
+3. Ensure Ledger/partners can verify the new profile.
+4. Cut over new Sign to S2 while monitoring events still signed under the old profile.
+5. Assess historical signed artifacts with provenance and time policy to decide whether re-signing or evidence renewal is required.
+6. Revoke S1 Sign privileges and update verifier trust appropriately.
 
-**Chữ ký mới trên event không được tự tuyên bố rằng event đó đã được ký bằng thuật toán mới từ thời điểm trước migration.** Giữ history và evidence đúng.
+**A fresh signature on an event must never claim the event was originally signed with the new algorithm before migration.** Preserve accurate history and evidence.
 
-### 19.3. Ledger: Verify không chỉ là toán học
+### 19.3. Ledger: Verification Is More Than Math
 
-Ledger phải kiểm tra:
+Ledger must verify:
 
-- Key từ **trusted issuer/registry** đúng.
-- Signature scheme/algorithm thuộc **allowlist hiện tại**.
-- `kid`, key usage, issuer, audience, tenant, cryptographic domain và status.
-- Signature bytes trên canonical event đúng.
-- Event ID, authorization và replay/idempotency.
-- Chính sách riêng với historical events và valid timestamps khi thuật toán cũ không còn an toàn.
+- Key comes from the right **trusted issuer/registry**.
+- Signature scheme/algorithm belongs to the **current allowlist**.
+- `kid`, key usage, issuer, audience, tenant, cryptographic domain, and status.
+- Signature bytes match the canonical event.
+- Event ID, authorization, and replay/idempotency.
+- Explicit policy for historical events and valid timestamps once the old algorithm is unsafe.
 
-Một `Verify=true` trên public key bất kỳ attacker cung cấp **không chứng minh Payment Service là bên ký**.
+`Verify=true` under any attacker-supplied public key **does not prove Payment Service signed it**.
 
-### 19.4. Cùng một chương trình, ba đối tượng migration
+### 19.4. One Program, Three Migration Targets
 
-| Dịch vụ | Điểm yếu | Công việc thực sự |
+| Service | Weakness | Actual Work Required |
 | --- | --- | --- |
-| **Billing** | Data cipher/profile cũ. | Data re-encryption, DEK successor và envelope schema. |
-| **Payment** | Signature/hash/key profile cũ. | New signing key/algorithm, public trust distribution và legacy signature policy. |
-| **Ledger** | Verifier còn tin profile cũ ngoài chính sách. | Trust/verification rule migration và audit historical acceptance. |
+| **Billing** | Legacy data cipher/profile. | Data re-encryption, DEK successor, and envelope schema. |
+| **Payment** | Legacy signature/hash/key profile. | New signing key/algorithm, public trust rollout, legacy signature policy. |
+| **Ledger** | Verifier still trusts legacy profile out of policy. | Trust/verification rule migration and audit of historical acceptance. |
 
-**Một chương trình “rotate all keys” không đủ mô tả** các công việc trên. Phải phân theo **thao tác, nguyên nhân, đối tượng và bằng chứng nghiệm thu**.
+**Calling a program "rotate all keys" poorly describes these tasks.** Break down by **operation, root cause, target asset, and acceptance evidence**.
 
-## 20. Sai lầm thường gặp
+## 20. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách phòng ngừa |
+| Mistake | Consequence | Prevention |
 | --- | --- | --- |
-| Sinh khóa mới nhưng vẫn dùng mode yếu. | Vẫn gặp cùng lớp tấn công. | Đổi algorithm suite, format và kiểm implementation. |
-| Re-wrap DEK khi điểm yếu ở data cipher. | Ciphertext yếu không thay đổi. | Re-encrypt dữ liệu bằng data algorithm/DEK mới. |
-| Đổi tên `algorithm=v2` trong metadata. | Reader dùng sai bytes/parameters, integrity fail. | Chuyển ciphertext/schema thực sự, verify. |
-| Coi mọi SHA-1 use case giống nhau. | Kết luận thiếu căn cứ hoặc bỏ sót mục đích quan trọng. | Đánh giá security property và purpose cụ thể. |
-| Coi AES-GCM nonce reuse là lỗi của AES key size. | Không sửa nonce generation, tiếp tục có rủi ro. | Nonce uniqueness, key usage budgets và DEK rotation. |
-| Giữ `Encrypt(v1)` như fallback vĩnh viễn. | Downgrade và technical debt kéo dài. | Single-write mới, legacy read có hạn và giám sát. |
-| Thử mọi thuật toán khi Decrypt fail. | Downgrade oracle và giải mã sai ngữ cảnh. | Format/version đáng tin, allowlist và fail closed. |
-| Không xác minh legacy plaintext. | Re-encrypt dữ liệu có thể đã bị sửa rồi coi là sạch. | Independent provenance, manual review/quarantine. |
-| Chỉ đổi key, không đổi verifier/clients. | Chữ ký mới bị từ chối hoặc chữ ký yếu vẫn được tin. | Publish-before-switch và trust policy rollout. |
-| Re-sign artifact bị sửa nhưng coi là bản gốc. | “Rửa” provenance giả và đánh lừa audit. | Nguồn nội dung đáng tin, ký thêm, giữ evidence. |
-| Thay certificate nhưng vẫn cho TLS suite yếu. | Đường protocol cũ vẫn tồn tại. | Protocol/cipher negotiation tests và deprecation. |
-| Đổi password hash bằng cách đổi salt trên metadata. | Password verifier trở nên sai, chưa tăng bảo mật. | Rehash khi có password hợp lệ hoặc reset. |
-| Coi KMS non-exportable là đủ. | HSM vẫn có thể thực hiện scheme yếu hoặc rights bị lạm dụng. | Algorithm policy + IAM + crypto usage review. |
-| Không lưu key/algorithm versions. | Không thể giải mã/verify lịch sử đáng tin. | Registry + format version + key lineage. |
-| Gắn alias current trực tiếp vào AAD dễ thay. | Rotation làm tag AES-GCM fail. | Stable AAD và migration format đúng. |
-| Cấp admin KMS cho migration worker. | Đường leo thang/Export/Destroy ngoài scope. | Least privilege, JIT và separation of duties. |
-| Log KMS response để debug. | Plaintext DEK/credential rò qua observability. | Typed allowlist audit, no-secret logging. |
-| Không dùng CAS khi migrate online. | Lệch ciphertext/wrapped DEK hoặc mất cập nhật. | Atomic update, revision, idempotency. |
-| Không tính snapshot/archive/DR. | Hủy key cũ làm dữ liệu lịch sử không đọc được. | Dependency graph và restore drill. |
-| Chỉ xem “100% jobs done”. | Bỏ qua failed/quarantined records hoặc dữ liệu ngoài live DB. | Reconcile theo inventory và coverage. |
-| Coi rotation xóa được dữ liệu attacker từng đọc. | Đánh giá sai residual risk. | Phân tích history và khả năng đã bị lộ. |
-| Chuyển thuật toán mới bằng thư viện chưa được kiểm tra. | Lỗi crypto khác, interop hoặc downtime. | Approved providers, test vectors, canary/rollback. |
-| Kết luận một profile chuẩn ở mọi năm/đơn vị. | Sai tuân thủ hoặc quá hạn chuyển đổi. | Đối chiếu tiêu chuẩn/policy áp dụng tại thời điểm triển khai. |
+| Generating new keys while keeping weak mode. | Vulnerable to the same attack class. | Upgrade algorithm suite, format, and implementation. |
+| Rewrapping DEK when weakness is in data cipher. | Weak ciphertexts stay unchanged. | Re-encrypt data using new data algorithm/DEK. |
+| Renaming `algorithm=v2` in metadata. | Readers parse wrong bytes/parameters; integrity fails. | Actually migrate ciphertexts/schemas and verify. |
+| Treating all SHA-1 uses identically. | Unfounded conclusions or missed critical uses. | Evaluate specific security property and purpose. |
+| Treating AES-GCM nonce reuse as an AES key-size flaw. | Nonce generation goes unfixed; risk persists. | Nonce uniqueness, key usage budgets, DEK rotation. |
+| Keeping `Encrypt(v1)` as a permanent fallback. | Downgrade risk and lasting technical debt. | Single-write new; time-bounded, monitored legacy read. |
+| Trying every algorithm when Decrypt fails. | Downgrade oracle and cross-context decryption. | Trusted format/version, allowlist, fail closed. |
+| Skipping verification on legacy plaintext. | Re-encrypts tampered data and treats it as clean. | Independent provenance, manual review/quarantine. |
+| Changing keys without updating verifiers/clients. | New signatures rejected or weak ones still trusted. | Publish-before-switch and trust policy rollout. |
+| Re-signing modified artifacts as originals. | "Launders" false provenance and misleads audits. | Trusted content source, append signature, keep evidence. |
+| Replacing certificate while keeping weak TLS suites. | Legacy protocol path stays open. | Protocol/cipher negotiation tests and deprecation. |
+| Upgrading password hash by changing metadata salt. | Breaks password verifier without adding security. | Rehash upon valid password presentation or reset. |
+| Assuming KMS non-exportable suffices. | HSM can still run weak schemes or suffer API abuse. | Algorithm policy + IAM + crypto usage review. |
+| Not recording key/algorithm versions. | Cannot reliably decrypt/verify history. | Registry + format version + key lineage. |
+| Binding mutable `current` alias into AAD. | Rotation breaks AES-GCM tags. | Stable AAD and proper migration formats. |
+| Granting KMS admin to migration workers. | Out-of-scope escalation/Export/Destroy risk. | Least privilege, JIT, and separation of duties. |
+| Logging KMS responses for debugging. | Leaks plaintext DEKs/credentials into observability. | Typed allowlist audits, secret-free logging. |
+| Skipping CAS during online migration. | Mismatched ciphertext/wrapped DEK or lost updates. | Atomic updates, revisions, idempotency. |
+| Ignoring snapshots/archives/DR. | Deleting old keys renders history unreadable. | Dependency graphs and restore drills. |
+| Watching only "100% jobs done." | Misses failed/quarantined rows or non-live stores. | Reconcile by inventory and coverage. |
+| Assuming rotation erases data attackers already read. | Misjudges residual risk. | Analyze exposure history and notifications. |
+| Switching to unvetted new libraries. | New crypto bugs, interop failures, or outages. | Approved providers, test vectors, canary/rollback. |
+| Asserting one profile is permanent across years/orgs. | Compliance failure or missed transitions. | Cross-check standards/policies active at deployment. |
 
-## 21. Checklist trước khi tuyên bố rotation hoàn tất
+## 21. Pre-Completion Checklist for Algorithm-Weakening Rotation
 
-1. **Trigger:** đã xác định thuật toán/profile nào suy yếu, vì sao và theo bằng chứng nào chưa?
-2. **Scope:** cryptographic operation, key families, material versions và data inventory đã đủ chưa?
-3. **Threat:** ảnh hưởng confidentiality/integrity/authenticity và dữ liệu lịch sử được phân tích chưa?
-4. **Cryptoperiod:** đã tách new-write originator period và legacy-read recipient period chưa?
-5. **Replacement:** suite/parameters/key length/mode được policy và provider chấp thuận chưa?
-6. **Key origin:** key mới được sinh bằng CSPRNG/KMS/HSM phù hợp, đúng domain/usage và provenance chưa?
-7. **IAM:** worker, application và KMS grants được giới hạn resource/operation/tenant chưa?
-8. **Data format:** đã có version, authenticated metadata, nonce/tag, AAD và key reference đúng chưa?
-9. **Binding:** algorithm và key ID được chọn từ trusted policy chứ không phải client string chưa?
-10. **New-write cutover:** mọi writer đã dừng tạo ciphertext/chữ ký theo profile cũ chưa?
-11. **Migration type:** biết cần **re-encrypt, re-wrap, re-sign, rehash hay protocol migration** chưa?
-12. **Legacy integrity:** dữ liệu cũ có thể xác minh nguồn/provenance độc lập trước re-encrypt không?
-13. **Concurrency:** có CAS/idempotency, error classification và checkpoint bền vững chưa?
-14. **Verifier readiness:** clients/partners, PKI/JWKS và trust policy đã hỗ trợ profile mới chưa?
-15. **Historical evidence:** chữ ký/artifact cũ có policy thời gian, timestamp/provenance và retention chưa?
-16. **Password storage:** work factor/salt/KDF được chuyển bằng login/reset đúng, không “decrypt hash” chưa?
-17. **TLS:** đã tắt suite/protocol yếu và kiểm client negotiation không fallback chưa?
-18. **Operations:** migration latency, quotas, error budget và quan sát new writes yếu đã được giám sát chưa?
-19. **Inventory coverage:** live, replicas, archives, snapshots, queues và backups đã được scan chưa?
-20. **DR:** restore drill với key/algorithm versions cũ/mới và current revocation đã PASS chưa?
-21. **No secrets in logs:** không ghi raw DEK/KEK/private key, token, seed, plaintext vào log/tracing/CI chưa?
-22. **Retirement:** quyền legacy new-use đã revoke, read-only exceptions còn hạn và approvals chưa?
-23. **Destruction:** mọi dependency đã được đánh giá trước hủy khóa cũ chưa?
-24. **Residual risk:** dữ liệu/chữ ký có thể đã bị attacker khai thác trước cutover được ghi nhận chưa?
-25. **Postmortem:** quy trình crypto-agility, inventory và phát hiện algorithm downgrade đã được cải thiện chưa?
+1. **Trigger:** Identified which algorithm/profile weakened, why, and with what evidence?
+2. **Scope:** Are crypto operations, key families, material versions, and data inventories complete?
+3. **Threat:** Analyzed impact on confidentiality/integrity/authenticity and historical data?
+4. **Cryptoperiod:** Separated new-write originator period from legacy-read recipient period?
+5. **Replacement:** Are suite/parameters/key length/mode approved by policy and providers?
+6. **Key origin:** Generated new keys via CSPRNG/KMS/HSM with proper domain/usage and provenance?
+7. **IAM:** Scoped worker, application, and KMS grants by resource/operation/tenant?
+8. **Data format:** Versioned format, authenticated metadata, nonce/tag, AAD, and exact key references?
+9. **Binding:** Algorithms and key IDs selected from trusted policy rather than client strings?
+10. **New-write cutover:** Stopped all writers from emitting ciphertexts/signatures under the old profile?
+11. **Migration type:** Clear on whether **re-encrypt, re-wrap, re-sign, rehash, or protocol migration** is needed?
+12. **Legacy integrity:** Can legacy plaintext origin/provenance be verified independently before re-encryption?
+13. **Concurrency:** CAS/idempotency, error classification, and durable checkpoints in place?
+14. **Verifier readiness:** Do clients/partners, PKI/JWKS, and trust policies support the new profile?
+15. **Historical evidence:** Do old signatures/artifacts have time policies, timestamps/provenance, and retention?
+16. **Password storage:** Work factors/salts/KDFs migrated via login/reset rather than "decrypting hashes"?
+17. **TLS:** Weak suites/protocols disabled and client negotiation tested against fallbacks?
+18. **Operations:** Monitoring migration latency, quotas, error budgets, and weak new writes?
+19. **Inventory coverage:** Scanned live data, replicas, archives, snapshots, queues, and backups?
+20. **DR:** Restore drills with old/new key/algorithm versions and current revocations passed?
+21. **No secrets in logs:** Zero raw DEKs/KEKs/private keys, tokens, seeds, or plaintext in logs/traces/CI?
+22. **Retirement:** Legacy new-use revoked; read-only exceptions time-bounded and approved?
+23. **Destruction:** All dependencies assessed before destroying old keys?
+24. **Residual risk:** Documented historical data/signatures potentially exploited before cutover?
+25. **Postmortem:** Improved crypto-agility, inventory, and algorithm-downgrade detection?
 
-## 22. Câu hỏi tự kiểm tra
+## 22. Self-Check Questions
 
-1. **Rotation khi thuật toán suy yếu** khác **rotation định kỳ** và **key compromise** như thế nào?
-2. Vì sao sinh một AES key mới nhưng tiếp tục dùng ECB không giải quyết được vấn đề?
-3. **Cryptoperiod originator usage** khác **recipient usage** ra sao?
-4. Khi nào cần **re-wrap DEK** và khi nào phải **re-encrypt ciphertext**?
-5. Vì sao re-wrap cùng DEK không cứu được dữ liệu đã mã hóa dưới mode yếu?
-6. Nếu raw DEK đã lộ nhưng thuật toán còn mạnh, điểm gì thay đổi trong kế hoạch?
-7. Tại sao phải lưu riêng `algorithmSuiteId`, `formatVersion` và `keyVersion`?
-8. Vì sao một verifier không nên thử mọi signature algorithm do token tự khai?
-9. Một chữ ký lịch sử Verify được về toán học có đủ chứng minh sự kiện hiện tại đáng tin không?
-10. Khi re-sign artifact, vì sao cần bảo toàn bằng chứng về bản gốc thay vì ghi đè chữ ký cũ?
-11. Những điều kiện nào khiến một hash có collision risk ảnh hưởng chữ ký nhưng không thể suy rộng sang mọi ứng dụng hash?
-12. Password hash yếu có thể nâng cấp bằng cách “giải mã hash” không?
-13. Nếu KMS/HSM giữ private key non-exportable, điểm yếu của signature profile có tự biến mất không?
-14. Vì sao TLS cipher suite migration không thể hoàn tất chỉ bằng việc cấp lại certificate?
-15. **Forward secrecy** giúp gì và có cứu được session key đã trực tiếp bị lộ không?
-16. Vì sao phải kiểm **independent integrity** trước khi re-encrypt dữ liệu legacy không có authentication tag?
-17. Nếu KMS GenerateDataKey thành công nhưng DB CAS fail, có thể retry an toàn bằng cách nào?
-18. Vì sao `legacy-read` phải có hạn và audit chứ không nên giữ vĩnh viễn?
-19. Tại sao production-DR có thể cần key versions cũ ngay cả khi live DB đã dùng suite mới?
-20. Khi chưa còn bản backup/key v1 để đọc data, tạo key v2 có khắc phục được không?
-21. Một hệ thống muốn chuẩn bị cho migration hậu lượng tử cần những metadata/đường quản trị nào?
-22. Khi Billing đổi data cipher, Payment đổi signature scheme và Ledger đổi verifier, tại sao không thể chỉ chạy “rotate all keys”?
-23. Điều kiện nào cho thấy migration đã bao phủ cả **archive, snapshots và consumers**, không chỉ live DB?
-24. Khi nào có thể destroy legacy key mà không phá khả năng khôi phục và retention?
-25. Những metadata audit nào đủ điều tra nhưng không làm lộ secret?
-26. Tại sao migration không thể thu hồi thông tin đã bị attacker lấy trước thời điểm cutover?
+1. How does **rotation on algorithm weakening** differ from **scheduled rotation** and **key compromise**?
+2. Why does generating a new AES key while continuing ECB fail to fix the problem?
+3. How does **originator-usage cryptoperiod** differ from **recipient-usage**?
+4. When is **re-wrapping DEKs** sufficient vs. when must you **re-encrypt ciphertexts**?
+5. Why does re-wrapping the same DEK fail to rescue data encrypted under a weak mode?
+6. If a raw DEK leaked while the algorithm remains strong, what changes in the plan?
+7. Why store `algorithmSuiteId`, `formatVersion`, and `keyVersion` separately?
+8. Why should a verifier never try every signature algorithm declared by a token?
+9. Is a mathematically verifiable historical signature enough to prove a current event is trustworthy?
+10. When re-signing artifacts, why preserve evidence of the original instead of overwriting the old signature?
+11. Under what conditions does a hash's collision risk impact signatures without generalizing to every hash application?
+12. Can weak password hashes be upgraded by "decrypting the hash"?
+13. If an HSM holds a private key as non-exportable, do signature-profile weaknesses vanish?
+14. Why can a TLS cipher-suite migration not finish merely by reissuing certificates?
+15. What does **forward secrecy** protect, and can it save a directly compromised session key?
+16. Why verify **independent integrity** before re-encrypting legacy data lacking an authentication tag?
+17. If KMS `GenerateDataKey` succeeds yet DB CAS fails, how can you retry safely?
+18. Why must `legacy-read` be time-bounded and audited instead of permanent?
+19. Why might production-DR still need old key versions after the live DB uses the new suite?
+20. If backups/v1 keys needed to read data are lost, can creating key v2 recover that data?
+21. What metadata and governance paths prepare a system for post-quantum migration?
+22. When Billing upgrades its data cipher, Payment its signature scheme, and Ledger its verifier, why is "rotate all keys" insufficient?
+23. What proves migration covered **archives, snapshots, and consumers**, not just the live DB?
+24. When can legacy keys be destroyed without breaking recovery and retention?
+25. Which audit metadata supports investigation without leaking secrets?
+26. Why can migration never recall information an attacker captured before cutover?
 
-**Ghi nhớ:** **Rotation khi thuật toán suy yếu** đòi hỏi **nhận diện chính xác thuật toán/mode/giao thức hoặc tham số không còn phù hợp**, quyết định dựa trên threat model và **chuyển đúng lớp mật mã**: **re-encrypt dữ liệu** khi data cipher yếu; **re-wrap DEK** khi wrapping scheme/KEK cần thay và DEK còn an toàn; **re-sign/cập nhật trust** khi signature profile yếu; **rehash/reset** khi password verifier không đủ mạnh; hoặc **nâng protocol suite** khi TLS/AKE cần đổi. Thiết kế có **key inventory, versioned format, KMS/HSM custody, least-privilege IAM, cryptoperiod riêng cho new use và legacy read, CAS/idempotency, audit, backup/DR và sunset policy** mới giúp thay thuật toán mà không đánh mất dữ liệu hay để lại đường downgrade. Rotation **bảo vệ tốt hơn trong tương lai**, nhưng **không tự xóa được hậu quả của ciphertext/chữ ký đã bị tấn công trong quá khứ**.
+**Takeaway:** **Rotation on algorithm weakening** requires **pinpointing the inadequate algorithm, mode, protocol, or parameters**, deciding from the threat model, and **migrating the right cryptographic layer**: **re-encrypt data** when the data cipher is weak; **re-wrap DEKs** when the wrapping scheme/KEK must change while DEKs stay safe; **re-sign/update trust** when a signature profile weakens; **rehash/reset** when password verifiers are too weak; or **upgrade protocol suites** for TLS/AKE. Only architectures with **key inventories, versioned formats, KMS/HSM custody, least-privilege IAM, separate cryptoperiods for new writes and legacy reads, CAS/idempotency, audits, backup/DR, and sunset policies** can swap algorithms without losing data or leaving downgrade paths. Migration **strengthens future protection**, yet **cannot erase past exposure of already-attacked ciphertexts or signatures**.

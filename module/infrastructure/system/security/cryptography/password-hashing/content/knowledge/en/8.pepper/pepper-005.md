@@ -1,128 +1,128 @@
-# Pepper rotation: luân chuyển bí mật dùng trong password hashing
+# Pepper Rotation: Rotating Secrets Used in Password Hashing
 
-> **Chương:** Pepper
+> **Chapter:** Pepper
 >
-> **Phạm vi học phần:** `SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING` — lưu và xác minh mật khẩu an toàn trước dò đoán ngoại tuyến, phân biệt password hashing với mã hóa thông thường; hiểu Argon2id, bcrypt, scrypt, PBKDF2, sử dụng salt, hiệu chỉnh chi phí, nâng cấp hash và bảo vệ luồng đăng nhập. Bài này tập trung vào **pepper rotation**: thay bí mật pepper mà vẫn kiểm soát được khả năng xác minh các tài khoản đã đăng ký.
+> **Module Scope:** `SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING` — storing and verifying passwords securely against offline guessing, distinguishing password hashing from general encryption; understanding Argon2id, bcrypt, scrypt, and PBKDF2, using salts, tuning costs, upgrading hashes, and protecting login flows. This lesson focuses on **pepper rotation**: replacing an old pepper secret while maintaining controlled verification of registered accounts.
 
-## 1. Pepper rotation là gì và vì sao cần thực hiện?
+## 1. What Is Pepper Rotation and Why Is It Necessary?
 
-**Pepper** là một bí mật bổ sung do dịch vụ xác thực quản lý, nằm **ngoài cơ sở dữ liệu mật khẩu**. Không giống salt ngẫu nhiên riêng cho từng bản ghi, một pepper thường được dùng chung cho một nhóm tài khoản hoặc phiên bản triển khai. Pepper có thể bổ sung lớp phòng vệ khi kẻ tấn công chỉ đánh cắp bảng password hash mà chưa lấy được bí mật do ứng dụng quản lý.
+A **pepper** is an additional secret managed by the authentication service, residing **outside the password database**. Unlike a random salt unique per record, a pepper is typically shared across a group of accounts or deployment version. A pepper can add a layer of defense when an attacker only steals the password hash table without obtaining the application-managed secret.
 
-**Pepper rotation** là quy trình thay pepper cũ bằng pepper mới, cập nhật cách xác minh mật khẩu và cuối cùng **ngừng sử dụng khóa cũ**. Việc này cần thiết khi chính sách yêu cầu luân chuyển bí mật, khi thay đổi hạ tầng quản lý khóa hoặc đặc biệt khi nghi ngờ pepper đã bị lộ.
+**Pepper rotation** is the process of replacing an old pepper with a new pepper, updating password verification accordingly, and eventually **retiring the old key**. This is necessary when policy mandates secret rotation, when changing key management infrastructure, or especially when a pepper is suspected of being compromised.
 
-| Thành phần | Có bí mật không? | Cách sử dụng | Khi thay đổi |
+| Component | Must Be Secret? | How It Is Used | When It Changes |
 | --- | --- | --- | --- |
-| **Mật khẩu** | Có, chỉ người dùng biết. | Đầu vào xác minh; không lưu bản rõ. | Khi người dùng đổi hoặc đặt lại mật khẩu. |
-| **Salt** | Không cần bí mật. | Ngẫu nhiên riêng cho mỗi hash; lưu cùng hash. | Tạo salt mới mỗi lần hash hoặc rehash. |
-| **Pepper** | **Phải bí mật.** | Lưu trong secret manager/HSM/KMS, tách biệt cơ sở dữ liệu; ứng dụng dùng khi hash/verify. | Có kế hoạch rotation và thu hồi phiên bản cũ. |
-| **Work factor** | Không bí mật. | Chi phí CPU/bộ nhớ của Argon2id, scrypt, bcrypt hoặc PBKDF2. | Điều chỉnh theo chính sách và benchmark; rehash khi có mật khẩu hợp lệ. |
+| **Password** | Yes, known only to the user. | Verification input; never stored in plaintext. | When the user changes or resets their password. |
+| **Salt** | Does not need to be secret. | Random and unique per hash; stored alongside the hash. | Fresh salt generated on each hash or rehash. |
+| **Pepper** | **Must be secret.** | Stored in a secret manager/HSM/KMS, separated from the database; used by the application when hashing/verifying. | Follows a rotation and legacy-version revocation plan. |
+| **Work factor** | Not secret. | CPU/memory cost of Argon2id, scrypt, bcrypt, or PBKDF2. | Adjusted per policy and benchmarks; rehashed when a valid password is available. |
 
-Pepper là **lớp bảo vệ tùy chọn**, không thay thế salt, Argon2id hay các biện pháp chống dò đoán. Nếu ứng dụng chỉ dùng `HMAC(pepper, password)` rồi lưu kết quả, phép thử sẽ quá nhanh khi pepper lộ. Thiết kế đúng phải tiếp tục sử dụng một **password hashing/KDF chuyên dụng với chi phí tính toán cao**.
+A pepper is an **optional protection layer**, not a replacement for salts, Argon2id, or anti-guessing defenses. If an application only uses `HMAC(pepper, password)` and stores the result, candidate testing is far too fast once the pepper leaks. A proper design must continue using a **dedicated password hashing/KDF with high computational cost**.
 
-Trong bài này, ví dụ triển khai chọn cách **pre-hash pepper**: tính `HMAC-SHA-256` với khóa pepper trên mật khẩu, rồi dùng đầu ra làm đầu vào cho Argon2id. Đây là một phương án cụ thể để giải thích rotation; không phải mọi hệ thống đều có cùng định dạng hoặc cùng cách xoay khóa.
+In this lesson, the implementation example chooses **pre-hash pepper**: computing `HMAC-SHA-256` with the pepper key over the password, then feeding the output into Argon2id. This is one concrete approach to explain rotation; not every system shares the same format or key rotation method.
 
 ```text
-Mật khẩu người dùng
+User password
        |
        v
-HMAC-SHA-256(key = pepper phiên bản v, message = password)
+HMAC-SHA-256(key = pepper version v, message = password)
        |
        v
-Argon2id(đầu ra HMAC, salt ngẫu nhiên, work factor)
+Argon2id(HMAC output, random salt, work factor)
        |
        v
-Lưu { password_hash, pepper_version } trong database
+Store { password_hash, pepper_version } in database
 
-Pepper thực tế: lưu trong kho bí mật, KHÔNG lưu trong bản ghi trên.
+Actual pepper: stored in secret store, NOT stored in the record above.
 ```
 
-## 2. Điểm khó của rotation: hệ thống không biết mật khẩu gốc
+## 2. The Core Challenge of Rotation: The System Does Not Know the Original Password
 
-Giả sử một tài khoản được lưu bằng `Argon2id(HMAC(K1, password), salt1, cost1)`. Khi thay pepper từ `K1` thành `K2`, server **không thể tính** `Argon2id(HMAC(K2, password), salt2, cost2)` chỉ từ hash đã lưu: Argon2id là hàm một chiều, còn mật khẩu gốc không được lưu.
+Suppose an account is stored using `Argon2id(HMAC(K1, password), salt1, cost1)`. When changing the pepper from `K1` to `K2`, the server **cannot compute** `Argon2id(HMAC(K2, password), salt2, cost2)` from the stored hash alone: Argon2id is a one-way function, and the original password is not stored.
 
-Vì vậy, với mô hình **pre-hash pepper** hoặc một lớp **HMAC không thể đảo ngược trên kết quả hash**, muốn đổi pepper cho một tài khoản thường phải:
+Therefore, with a **pre-hash pepper** model or a **non-reversible HMAC layer over the hash output**, changing the pepper for an account usually requires:
 
-1. Nhận lại mật khẩu gốc hợp lệ lúc người dùng đăng nhập, đổi mật khẩu hoặc đặt lại mật khẩu.
-2. Xác minh mật khẩu đó theo pepper và thông số hash **đúng phiên bản cũ**.
-3. Khi xác minh thành công, tạo hash mới từ **mật khẩu vừa nhập**, dùng pepper mới, salt mới và work factor hiện hành.
-4. Cập nhật bản ghi an toàn, rồi ngừng dựa vào pepper cũ sau khi xử lý hết tài khoản liên quan.
+1. Receiving the valid original password again when the user logs in, changes their password, or resets their password.
+2. Verifying that password against the **exact legacy version** of the pepper and hash parameters.
+3. Upon successful verification, creating a new hash from the **just-entered password**, using the new pepper, a fresh salt, and the current work factor.
+4. Safely updating the record, then retiring reliance on the old pepper once affected accounts are handled.
 
-Không được “rehash trực tiếp hash cũ” và cho rằng đã chuyển sang pepper mới. Ví dụ `Argon2id(HMAC(K2, old_hash), new_salt)` chỉ hash một chuỗi khác, không còn cùng ý nghĩa với hash được tạo từ mật khẩu người dùng.
+Never "rehash the old hash directly" and claim it has migrated to the new pepper. For example, `Argon2id(HMAC(K2, old_hash), new_salt)` merely hashes a different string and no longer corresponds to a hash derived from the user's password.
 
-### Hai phương án rotation cần phân biệt
+### Two Rotation Approaches to Distinguish
 
-| Thiết kế lưu trữ | Có thể đổi pepper khi không có mật khẩu gốc? | Ghi chú |
+| Storage Design | Can Pepper Be Changed Without the Original Password? | Notes |
 | --- | --- | --- |
-| Pre-hash HMAC với pepper rồi Argon2id | **Không.** Cần mật khẩu hợp lệ hoặc đặt lại mật khẩu. | Có thể chuyển đổi dần khi đăng nhập; cần hỗ trợ khóa cũ có thời hạn. |
-| HMAC khóa pepper **không thể đảo ngược** trên kết quả password hash, chỉ lưu giá trị đã HMAC | **Không**, nếu không giữ được đầu ra hash gốc. | Phải tính lại từ mật khẩu; không lưu hash gốc công khai cạnh MAC nếu mục tiêu là ngăn kẻ chỉ có DB thử đoán ngoại tuyến. |
-| Mã hóa có xác thực toàn bộ chuỗi password hash bằng khóa bí mật bên ngoài DB | **Có thể** đổi *khóa bọc* bằng giải mã và mã hóa lại mà không biết mật khẩu. | Là kiến trúc khác với HMAC pepper; cần thiết kế AEAD/KMS và không lưu bản hash gốc lộ ra cùng ciphertext. Không tự viết mật mã. |
+| Pre-hash HMAC with pepper then Argon2id | **No.** Requires a valid password or password reset. | Supports gradual migration on login; requires time-bounded support for legacy keys. |
+| Non-reversible pepper-keyed **HMAC** over password hash output, storing only HMAC'd value | **No**, if the raw hash output is not retained. | Must recompute from the password; do not store the raw hash publicly next to the MAC if the goal is preventing DB-only offline guessing. |
+| Authenticated encryption of the entire password hash string using an external secret key | **Yes**, the *wrapping key* can be rotated by decrypting and re-encrypting without knowing the password. | A different architecture from HMAC pepper; requires proper AEAD/KMS design and never storing the raw hash exposed alongside ciphertext. Never roll your own crypto. |
 
-Bài này tiếp tục với pre-hash HMAC vì minh họa rõ mối quan hệ giữa pepper, password hash và việc xác minh thông qua đăng nhập.
+This lesson continues with pre-hash HMAC because it clearly illustrates the relationship between pepper, password hashing, and verification via login.
 
-## 3. Thiết kế hệ thống để hỗ trợ nhiều phiên bản pepper
+## 3. Designing the System to Support Multiple Pepper Versions
 
-Muốn rotation an toàn, trước hết cần biết **bản ghi nào đang dùng phiên bản nào**. Cách đơn giản là lưu `pepper_version` cạnh `password_hash`:
+To rotate safely, you first need to know **which record uses which version**. A simple approach is storing `pepper_version` alongside `password_hash`:
 
 ```text
 users
   id
   email
-  password_hash      # Ví dụ chuỗi PHC của Argon2id, chứa salt/cost
-  pepper_version     # Ví dụ: 1 hoặc 2; không phải bí mật
+  password_hash      # e.g., Argon2id PHC string containing salt/cost
+  pepper_version     # e.g., 1 or 2; not a secret
   password_changed_at
 
 Secret manager / KMS / HSM
-  pepper/v1          # Bí mật K1, chỉ dịch vụ xác thực được đọc
-  pepper/v2          # Bí mật K2, chỉ dịch vụ xác thực được đọc
+  pepper/v1          # Secret K1, readable only by auth service
+  pepper/v2          # Secret K2, readable only by auth service
 ```
 
-`pepper_version` là **định danh phiên bản**, không phải chính pepper. Không bao giờ lưu `K1`, `K2`, khóa HMAC, hoặc biến thể có thể suy ra khóa vào bảng người dùng, log hay mã nguồn. Với kiến trúc quản lý bí mật phù hợp, kho khóa có thể cấp khóa theo ID/phiên bản và ghi nhận truy cập của dịch vụ.
+`pepper_version` is a **version identifier**, not the pepper itself. Never store `K1`, `K2`, HMAC keys, or key-derivable variants in the users table, logs, or source code. With a proper secret management architecture, the key store can provision keys by ID/version and audit service access.
 
-Điều kiện thiết kế cần chuẩn bị:
+Design prerequisites to prepare:
 
-- **Mỗi phiên bản có một khóa mới được sinh an toàn:** ví dụ khóa HMAC-SHA-256 ngẫu nhiên 32 byte từ nguồn CSPRNG hoặc hệ thống quản lý khóa; không chỉ đổi tên khóa hay dùng lại cùng chuỗi bí mật.
-- **Định dạng hash vẫn tự mô tả:** Argon2id lưu salt ngẫu nhiên riêng mỗi hash và các tham số chi phí. `pepper_version` chỉ định khóa HMAC phía ngoài.
-- **Khả năng đọc các phiên bản cũ có kiểm soát:** trong giai đoạn chuyển tiếp, dịch vụ hỗ trợ những key ID còn hợp lệ; một tài khoản cụ thể chỉ xác minh bằng **phiên bản được gắn với bản ghi đó**, không thử mọi pepper để “may ra khớp”.
-- **Nhiều bản triển khai phải tương thích:** trước khi hệ thống bắt đầu ghi bằng `v2`, tất cả instance có thể xử lý đăng nhập phải đã biết cách xác minh `v2`. Tránh triển khai chia nửa làm máy cũ không xác minh được hash mới.
-- **Không để quản trị viên tùy ý thay `pepper_version`:** trường này là metadata xác thực nhạy cảm về tính toàn vẹn; giới hạn quyền ghi và kiểm tra key ID theo danh sách cho phép.
-- **Thực hiện fail closed khi thiếu khóa:** nếu bí mật tương ứng không lấy được, phát lỗi vận hành có cảnh báo; không xác minh bằng khóa mặc định, không bỏ qua HMAC và không “thử đăng nhập không pepper”.
+- **Each version has a freshly generated secure key:** e.g., a random 32-byte HMAC-SHA-256 key from a CSPRNG or key management system; do not merely rename a key or reuse the same secret string.
+- **The hash format remains self-describing:** Argon2id stores a unique random salt per hash and cost parameters. `pepper_version` selects the outer HMAC key.
+- **Controlled ability to read legacy versions:** during the transition period, the service supports still-valid key IDs; a specific account is verified **only with the version bound to that record**, never trying every pepper to "see if one matches."
+- **Multiple deployments must stay compatible:** before the system starts writing with `v2`, every instance capable of handling logins must already know how to verify `v2`. Avoid split deployments where older nodes cannot verify newer hashes.
+- **Do not let admins or clients arbitrarily alter `pepper_version`:** this field is integrity-sensitive authentication metadata; restrict write permissions and validate key IDs against an allowlist.
+- **Fail closed when a key is missing:** if the required secret cannot be fetched, raise an operational error with alerts; never verify with a default key, skip HMAC, or "attempt pepperless login."
 
-## 4. Quy trình rotation có kế hoạch, không làm gián đoạn đăng nhập
+## 4. Planned Rotation Workflow Without Breaking Logins
 
-Ví dụ dịch vụ đang chạy `pepper/v1` và cần chuyển sang `pepper/v2`:
+Suppose the service runs `pepper/v1` and needs to migrate to `pepper/v2`:
 
-| Giai đoạn | Thao tác | Tiêu chí đi tiếp |
+| Phase | Action | Advancement Criteria |
 | --- | --- | --- |
-| **1. Chuẩn bị** | Tạo khóa `v2` trong kho bí mật; kiểm tra phân quyền, truy cập, sao lưu và cơ chế rollback. | Tất cả môi trường mục tiêu đọc được `v2` theo quyền tối thiểu. |
-| **2. Phổ biến khả năng verify** | Triển khai mã đọc được cả `v1` lẫn `v2`, nhưng vẫn tạo hash mới bằng `v1`. | Các instance, worker đăng nhập, xử lý đổi/reset mật khẩu đều hỗ trợ `v2`. |
-| **3. Chuyển khóa ghi hiện hành** | Đặt `v2` làm phiên bản dùng khi đăng ký, đổi/reset mật khẩu hoặc rehash. | Mọi hash mới dùng `v2`, hash cũ vẫn xác minh bằng `v1`. |
-| **4. Nâng cấp dần** | Khi đăng nhập đúng với hash `v1`, tạo hash mới bằng `v2` và salt mới rồi cập nhật bằng điều kiện so khớp bản ghi cũ. | Tỷ lệ bản ghi `v1` giảm, không tăng lỗi xác thực bất thường. |
-| **5. Xử lý tài khoản không đăng nhập** | Thông báo và đặt hạn cho tài khoản còn dùng `v1`; dùng quy trình xác minh/đặt lại mật khẩu phù hợp. | Không còn tài khoản hoạt động phụ thuộc `v1`, hoặc có chính sách buộc reset rõ ràng. |
-| **6. Thu hồi** | Ngừng khả năng tạo hash bằng `v1`, chấm dứt kiểm tra bằng `v1`, thu hồi quyền và hủy/khóa khóa cũ theo chính sách lưu trữ. | Không cần `v1` trong production; có kế hoạch xử lý ảnh chụp/sao lưu cũ. |
+| **1. Prepare** | Create key `v2` in the secret store; check permissions, access, backups, and rollback mechanisms. | All target environments can read `v2` with least privilege. |
+| **2. Roll out verification support** | Deploy code able to read both `v1` and `v2`, while still creating new hashes with `v1`. | All instances, login workers, and password change/reset handlers support `v2`. |
+| **3. Switch active write key** | Set `v2` as the version used for registration, password changes/resets, or rehashing. | All new hashes use `v2`; old hashes still verify with `v1`. |
+| **4. Gradual upgrade** | On valid login against a `v1` hash, create a new hash with `v2` and a fresh salt, then update conditionally against the old record. | Proportion of `v1` records declines without abnormal auth error spikes. |
+| **5. Handle inactive accounts** | Notify and set deadlines for remaining `v1` accounts; apply appropriate verification/password reset workflows. | No active accounts depend on `v1`, or a clear forced-reset policy is in place. |
+| **6. Revoke** | Stop hashing with `v1`, end verification with `v1`, revoke permissions, and destroy/disable the old key per retention policy. | `v1` is unnecessary in production; plan exists for old snapshots/backups. |
 
-### Luồng đăng nhập trong thời gian chuyển tiếp
+### Login Flow During the Transition Period
 
 ```mermaid
 flowchart TD
-    A["Nhận mật khẩu đăng nhập qua TLS"] --> B["Tải bản ghi password_hash + pepper_version"]
-    B --> C{"Khóa cho phiên bản đã lưu còn hợp lệ?"}
-    C -- "Không" --> X["Fail closed; cảnh báo vận hành/khôi phục tài khoản"]
-    C -- "Có" --> D["HMAC mật khẩu bằng đúng pepper phiên bản đã lưu"]
-    D --> E["Argon2id verify với hash và salt đã lưu"]
-    E --> F{"Mật khẩu đúng?"}
-    F -- "Không" --> G["Trả lỗi xác thực chung"]
-    F -- "Có" --> H{"Pepper/cost đã cũ?"}
-    H -- "Có" --> I["Hash lại mật khẩu vừa nhập bằng pepper mới + salt mới"]
-    I --> J["Cập nhật có điều kiện; kiểm tra lại nếu có ghi đồng thời"]
-    H -- "Không" --> K["Kiểm tra MFA, chính sách, phiên"]
+    A["Receive login password over TLS"] --> B["Load password_hash + pepper_version record"]
+    B --> C{"Is key for stored version still valid?"}
+    C -- "No" --> X["Fail closed; ops alert / account recovery"]
+    C -- "Yes" --> D["HMAC password with exact stored pepper version"]
+    D --> E["Argon2id verify against stored hash and salt"]
+    E --> F{"Password correct?"}
+    F -- "No" --> G["Return generic authentication failure"]
+    F -- "Yes" --> H{"Pepper/cost outdated?"}
+    H -- "Yes" --> I["Rehash submitted password with new pepper + fresh salt"]
+    I --> J["Conditional update; recheck if concurrent write occurred"]
+    H -- "No" --> K["Check MFA, policies, session"]
     J --> K
 ```
 
-Khả năng xác minh `v1` là bước **chuyển tiếp có thời hạn**, không phải bảo đảm sẽ duy trì khóa cũ mãi mãi. Một tài khoản không đăng nhập trong nhiều năm sẽ không tự động được chuyển sang `v2`; cần quyết định rõ thời hạn và cách đặt lại mật khẩu cho nhóm này.
+Supporting `v1` verification is a **time-bounded transition step**, not a guarantee to keep old keys forever. An account that does not log in for years will not automatically migrate to `v2`; clear decisions are needed on deadlines and password resets for that group.
 
-## 5. Ví dụ Python: pre-hash HMAC, Argon2id và nâng cấp khi đăng nhập
+## 5. Python Example: Pre-Hash HMAC, Argon2id, and Login-Time Upgrade
 
-Mẫu sau dùng `argon2-cffi` và HMAC-SHA-256 từ thư viện chuẩn Python. Nó giả định trong giai đoạn chuyển tiếp hệ thống cấp cho tiến trình hai bí mật HMAC dạng hex qua biến môi trường, được **inject từ secret manager**. Sau khi thu hồi `v1`, tiến trình chỉ cần nhận `v2`; mã phải hoạt động bình thường khi biến của `v1` không còn. Trong production, ưu tiên tích hợp quản lý khóa trực tiếp nếu hạ tầng hỗ trợ; tuyệt đối không ghi khóa vào source, file cấu hình commit hoặc log.
+The sample below uses `argon2-cffi` and `HMAC-SHA-256` from the Python standard library. It assumes that during the transition period the process receives two hex-encoded HMAC secrets via environment variables **injected from a secret manager**. After `v1` is revoked, the process only needs `v2`; the code must run normally when the `v1` variable is absent. In production, prefer direct key-management integration if infrastructure supports it; never put keys in source code, committed config files, or logs.
 
 ```bash
 pip install argon2-cffi
@@ -137,15 +137,15 @@ from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatc
 
 
 def load_pepper(name: str) -> bytes:
-    # Biến môi trường chỉ là phương án inject trong ví dụ;
-    # ứng dụng production có thể đọc qua secret manager / HSM.
+    # Environment variables are only an injection example here;
+    # production apps may read via secret manager / HSM.
     key = bytes.fromhex(os.environ[name])
     if len(key) < 32:
         raise RuntimeError("Pepper key length is insufficient")
     return key
 
 
-# v2 bắt buộc; v1 chỉ tồn tại trong giai đoạn chuyển tiếp có kiểm soát.
+# v2 is mandatory; v1 exists only during a controlled transition window.
 PEPPERS = {2: load_pepper("AUTH_PEPPER_V2_HEX")}
 if "AUTH_PEPPER_V1_HEX" in os.environ:
     PEPPERS[1] = load_pepper("AUTH_PEPPER_V1_HEX")
@@ -153,7 +153,7 @@ ACTIVE_PEPPER_VERSION = 2
 
 hasher = PasswordHasher(
     time_cost=3,
-    memory_cost=65536,  # KiB: 64 MiB cho mỗi phép hash
+    memory_cost=65536,  # KiB: 64 MiB per hash computation
     parallelism=1,
     salt_len=16,
     hash_len=32,
@@ -161,22 +161,22 @@ hasher = PasswordHasher(
 
 
 class PepperUnavailable(Exception):
-    """Thiếu phiên bản pepper cần thiết; lỗi vận hành, không được fallback."""
+    """Required pepper version missing; operational error, must not fall back."""
 
 
 def peppered_input(password: str, version: int) -> bytes:
     key = PEPPERS.get(version)
     if key is None:
         raise PepperUnavailable("Required pepper version is unavailable")
-    # HMAC tránh kiểu nối chuỗi pepper + password dễ bị xử lý sai.
-    # Giữ quy tắc UTF-8/Unicode nhất quán giữa lúc tạo và verify.
+    # HMAC avoids ad-hoc pepper + password concatenation errors.
+    # Keep UTF-8/Unicode rules consistent between creation and verification.
     return hmac.digest(key, password.encode("utf-8"), "sha256")
 
 
 def create_hash(password: str) -> tuple[str, int]:
     version = ACTIVE_PEPPER_VERSION
     encoded_hash = hasher.hash(peppered_input(password, version))
-    # Thư viện Argon2id tự tạo salt riêng cho lần hash này.
+    # Argon2id library automatically generates a unique salt for this hash.
     return encoded_hash, version
 
 
@@ -191,8 +191,8 @@ def verify_and_plan_upgrade(
     except VerifyMismatchError:
         return False, None
     except (InvalidHashError, VerificationError) as exc:
-        # Bản ghi lỗi/hỏng phải được xử lý và cảnh báo an toàn.
-        # Không log giá trị password, candidate, hash hoặc pepper.
+        # Malformed/corrupted records must be handled and alerted safely.
+        # Do not log password, candidate, hash, or pepper values.
         raise RuntimeError("Stored password hash could not be verified") from exc
 
     needs_upgrade = (
@@ -202,13 +202,13 @@ def verify_and_plan_upgrade(
     return True, create_hash(password) if needs_upgrade else None
 ```
 
-Nếu `stored_version == 1`, hàm **chỉ dùng `PEPPERS[1]` để xác minh**. Khi mật khẩu đúng và `ACTIVE_PEPPER_VERSION == 2`, hàm tạo một hash mới bằng `PEPPERS[2]`; Argon2id tự tạo **salt mới**. `check_needs_rehash()` còn cho phép nâng chi phí Argon2id cùng lúc chuyển pepper.
+If `stored_version == 1`, the function **only uses `PEPPERS[1]` to verify**. When the password matches and `ACTIVE_PEPPER_VERSION == 2`, it creates a new hash with `PEPPERS[2]`; Argon2id generates a **fresh salt**. `check_needs_rehash()` also allows upgrading Argon2id cost simultaneously with pepper migration.
 
-`PepperUnavailable` và lỗi hash hỏng phải được xử lý như **sự cố vận hành/xác thực không khả dụng** (trả thông báo chung ra bên ngoài, ghi metric/cảnh báo nội bộ); không được coi đó là lý do để bỏ qua kiểm tra pepper. Để bảo vệ tài nguyên, thực hiện giới hạn kích thước input, rate limiting và giới hạn các phép hash chạy đồng thời trước khi gọi verifier.
+`PepperUnavailable` and corrupted hash errors must be treated as **operational incidents / authentication unavailability** (returning a generic external message while logging internal metrics/alerts); never treat them as a reason to skip the pepper check. To protect resources, enforce input size bounds, rate limiting, and concurrent hashing limits before invoking the verifier.
 
-### Cập nhật bản ghi bằng điều kiện so khớp (compare-and-swap)
+### Updating Records Conditionally (Compare-and-Swap)
 
-Sau khi verify thành công, việc thay hash phải tránh ghi đè một lần **đổi mật khẩu vừa diễn ra song song**. Ví dụ pseudocode:
+After successful verification, replacing the hash must avoid overwriting a **concurrent password change**. Example pseudocode:
 
 ```text
 user = load_user(identifier)
@@ -228,88 +228,88 @@ if upgrade is not None:
         user.id, user.password_hash, user.pepper_version,
     )
     if affected_rows == 0:
-        # Có thay đổi đồng thời (ví dụ reset mật khẩu).
-        # Tải lại trạng thái xác thực; nếu không còn hợp lệ thì từ chối,
-        # tuyệt đối không cấp phiên dựa trên bản ghi đã bị thay thế.
+        # Concurrent modification occurred (e.g., password reset).
+        # Reload auth state; if no longer valid, reject—
+        # never issue a session based on a superseded record.
         return recheck_auth_state_or_fail()
 
 return complete_mfa_and_establish_session()
 ```
 
-Đối với tài khoản không tồn tại, vẫn áp dụng thông báo lỗi chung và biện pháp giảm rò rỉ thời gian, nhưng không tạo phiên bản pepper mới tùy ý để “đăng nhập hộ”. **Không lưu giá trị đầu ra HMAC như mật khẩu**, không log mật khẩu gốc, không gửi hash hoặc pepper ra trình duyệt.
+For non-existent accounts, continue applying generic error responses and timing-leak mitigations, without inventing fake pepper versions to "verify anyway." **Never store HMAC outputs as passwords**, never log plaintext passwords, and never send hashes or peppers to the browser.
 
-### Một số trường hợp cần kiểm tra
+### Edge Cases to Verify
 
-| Điều kiện | Kết quả đúng |
+| Condition | Expected Behavior |
 | --- | --- |
-| Hash `v1`, mật khẩu đúng, khóa `v1` còn hoạt động | Verify `v1` thành công; tạo hash `v2` từ mật khẩu vừa nhập; cập nhật có điều kiện. |
-| Hash `v1`, mật khẩu sai | Thất bại; không rehash; không thử `v2` để tìm kết quả khớp. |
-| Hash `v2`, chi phí Argon2id đã cũ | Verify bằng `v2`, rehash bằng `v2` với cost mới và salt mới. |
-| Hash `v1`, kho bí mật không cấp được `v1` | Fail closed, cảnh báo; có thể phải đặt lại mật khẩu. |
-| Hash `v1`, người dùng vừa đổi mật khẩu trên thiết bị khác | CAS không ghi đè hash mới; kiểm tra lại tính hợp lệ trước khi tạo phiên. |
-| DB bị đọc nhưng kho pepper không bị lộ | Đối thủ không thể trực tiếp thử ứng viên theo thiết kế HMAC + Argon2id nói trên nếu thiếu khóa pepper. |
+| `v1` hash, valid password, `v1` key active | Verify `v1` succeeds; create `v2` hash from entered password; conditional update. |
+| `v1` hash, wrong password | Fails; no rehash; do not try `v2` looking for a match. |
+| `v2` hash, outdated Argon2id cost | Verify with `v2`, rehash with `v2`, new cost, and fresh salt. |
+| `v1` hash, secret store cannot supply `v1` | Fail closed, alert; may require password reset. |
+| `v1` hash, user just changed password on another device | CAS avoids overwriting the newer hash; recheck validity before issuing session. |
+| DB read without pepper store exposure | Adversary cannot directly test candidates under this HMAC + Argon2id design without the pepper key. |
 
-## 6. Xử lý tài khoản không đăng nhập và chính sách thu hồi pepper cũ
+## 6. Handling Inactive Accounts and Legacy Pepper Revocation Policy
 
-Đây là vấn đề chính của rotation: sau khi `v2` thành pepper hiện hành, một số bản ghi `v1` vẫn chưa được nâng cấp. Nếu xóa `v1` ngay, những tài khoản đó **không còn xác minh được mật khẩu cũ**. Nếu giữ `v1` vô thời hạn, bí mật cũ tiếp tục là thành phần nhạy cảm trong hệ thống.
+This is the central challenge of rotation: after `v2` becomes the active pepper, some `v1` records remain un-upgraded. Deleting `v1` immediately makes those accounts **unable to verify their old passwords**. Keeping `v1` forever leaves an old secret as a sensitive component in the system.
 
-Cần xây dựng một **chính sách hết hạn rõ ràng**: quan sát số tài khoản theo `pepper_version`; thông báo đổi/reset mật khẩu cho các tài khoản còn `v1`; xử lý nhóm tài khoản không hoạt động lâu; chặn xác minh bằng `v1` sau hạn phù hợp và buộc reset theo quy trình xác minh danh tính. Sau khi không còn luồng hợp lệ cần khóa `v1`, thu hồi quyền đọc và ngừng phân phối khóa cũ đến runtime.
+Establish an **explicit expiration policy**: monitor account counts by `pepper_version`; prompt remaining `v1` accounts to change/reset passwords; address long-inactive accounts; disable `v1` verification after an appropriate deadline and force resets via identity verification. Once no valid flow needs `v1`, revoke read permissions and stop distributing the old key to runtime.
 
-Không thể chọn thời hạn chuyển tiếp đúng cho mọi dịch vụ. Phải cân đối mức rủi ro, chính sách tài khoản, số lượng người dùng ít đăng nhập, yêu cầu vận hành và khả năng hỗ trợ reset mật khẩu. Trong thời gian chuyển tiếp, chỉ những dịch vụ cần thiết mới được đọc `v1`, và phải theo dõi mọi truy cập bất thường.
+No single transition duration fits every service. Balance risk level, account policy, number of infrequent logins, operational needs, and password reset support capacity. During the transition, only necessary services may read `v1`, and all unexpected access must be monitored.
 
-**Lưu ý về backup:** một bản backup tạo trước rotation vẫn chứa hash `v1`. Nếu kẻ tấn công đã giữ cả backup cũ và pepper `v1`, việc xóa `v1` khỏi hệ thống hiện tại không xóa được khả năng dò đoán trên bản sao bị đánh cắp. Cần đưa backup, quyền khôi phục và chính sách lưu giữ vào kế hoạch sự cố.
+**Note on backups:** a backup created before rotation still contains `v1` hashes. If an attacker already holds both an old backup and `pepper v1`, deleting `v1` from the live system does not eliminate offline guessing against the stolen copy. Factor backups, restore permissions, and retention policies into incident planning.
 
-## 7. Rotation định kỳ khác rotation khi nghi ngờ lộ bí mật
+## 7. Routine Rotation vs. Suspected Compromise Rotation
 
-| Tình huống | Mục tiêu ưu tiên | Chiến lược |
+| Scenario | Primary Objective | Strategy |
 | --- | --- | --- |
-| **Đổi pepper có kế hoạch**, không có dấu hiệu bị lộ | Chuyển dần mà người dùng vẫn đăng nhập bình thường. | Cho phép xác minh bằng `v1` trong một khoảng thời gian giới hạn; hash mới dùng `v2`; theo dõi và xử lý tài khoản còn `v1`. |
-| **Pepper cũ bị lộ hoặc có bằng chứng mạnh về khả năng bị lộ** | Ngăn tiếp tục phụ thuộc vào bí mật đã mất tính bảo mật. | Tạo khóa mới ngoài vùng bị ảnh hưởng, điều tra phạm vi, cân nhắc **ngừng chấp nhận `v1` ngay và buộc reset** cho bản ghi liên quan; thu hồi quyền, khóa/phiên theo phạm vi sự cố. |
-| **Pepper cũ thất lạc/không truy cập được** | Khôi phục quyền truy cập hợp pháp mà không bỏ qua xác thực. | Không thể verify bằng `v1`; dùng quy trình khôi phục danh tính và đặt lại mật khẩu, lưu hash bằng pepper mới. |
-| **Chỉ điều chỉnh cost Argon2id, pepper vẫn an toàn** | Làm mỗi phép dò đoán ngoại tuyến tốn tài nguyên hơn. | Duy trì pepper hiện tại, rehash khi đăng nhập thành công; không nhất thiết xoay pepper. |
+| **Planned pepper rotation**, no signs of compromise | Gradual transition while users log in normally. | Allow `v1` verification for a bounded window; new hashes use `v2`; track and address remaining `v1` accounts. |
+| **Old pepper compromised or strong evidence of exposure** | Stop continued reliance on a compromised secret. | Create a new key outside the affected zone, investigate scope, consider **immediately stopping `v1` acceptance and forcing resets** for affected records; revoke permissions, keys/sessions per incident scope. |
+| **Old pepper lost/inaccessible** | Restore legitimate access without bypassing authentication. | Cannot verify with `v1`; use identity recovery and password reset workflows, storing hashes with the new pepper. |
+| **Only adjusting Argon2id cost, pepper remains safe** | Make each offline guess more resource-intensive. | Keep active pepper, rehash on successful login; pepper rotation not strictly required. |
 
-### Khi có dấu hiệu pepper bị lộ
+### When There Are Signs of Pepper Compromise
 
-Điểm khó là **không thể vừa bảo đảm khóa đã lộ lập tức bị vô hiệu hóa, vừa tiếp tục xác minh tất cả hash phụ thuộc khóa đó** nếu không có cơ chế xác thực thay thế. Vì vậy cần chấp nhận lựa chọn theo mức nghiêm trọng:
+The dilemma is that **you cannot both guarantee an exposed key is immediately invalidated and keep verifying all hashes dependent on that key** without an alternative authentication mechanism. Therefore, make risk-based trade-offs according to severity:
 
-1. **Khoanh vùng và đánh giá bằng chứng:** khóa nào bị lộ, có bị lộ bảng hash cùng lúc không, có dấu hiệu lạm dụng tài khoản hoặc truy cập hạ tầng bí mật không.
-2. **Tạo bí mật mới trong môi trường tin cậy:** kiểm soát quyền đọc, không sao chép khóa cũ, bảo đảm tất cả dịch vụ xác thực đã có thể sử dụng khóa mới.
-3. **Dừng sử dụng khóa cũ theo mức rủi ro:** nếu nguy cơ cao, dừng verify bằng khóa nghi lộ và đưa các tài khoản liên quan vào luồng reset mật khẩu; không để đăng nhập “theo khóa cũ” tiếp diễn chỉ để tiện chuyển đổi.
-4. **Xử lý phiên và tài khoản bị ảnh hưởng:** có thể cần thu hồi phiên, buộc xác thực lại, rà soát gian lận, hạn chế tài khoản rủi ro và thông báo phù hợp.
-5. **Thu hồi, kiểm tra và theo dõi:** thu hồi bí mật cũ, sửa đường rò rỉ, rà soát audit log và backup; theo dõi những lần sử dụng khóa cũ sau khi vô hiệu hóa.
+1. **Contain and assess evidence:** which key leaked, whether the hash table leaked alongside it, and whether there are signs of account abuse or secret-infra access.
+2. **Create a new secret in a trusted environment:** control read permissions, never copy old key material, and ensure all auth services can use the new key.
+3. **Stop using the old key per risk level:** if risk is high, stop verifying with the suspected key and route affected accounts into password resets; do not keep "old-key logins" running merely for migration convenience.
+4. **Remediate sessions and affected accounts:** may require revoking sessions, forcing re-authentication, reviewing fraud, restricting high-risk accounts, and issuing appropriate notifications.
+5. **Revoke, audit, and monitor:** revoke the old secret, close the leak vector, review audit logs and backups, and alert on any attempts to use the old key after revocation.
 
-Ngay cả khi mọi tài khoản đã chuyển `v2`, rotation **không đảo ngược việc lộ dữ liệu trong quá khứ**. Nếu đối thủ giữ hash cũ và pepper cũ, họ vẫn có thể dò đoán mật khẩu trong bản sao cũ; việc yêu cầu người dùng đổi sang một mật khẩu mới có thể cần thiết.
+Even after every account migrates to `v2`, rotation **does not undo past data exposure**. If an adversary retains old hashes and the old pepper, they can still guess passwords in that historical copy; requiring users to set new passwords may be necessary.
 
-## 8. Các lỗi thiết kế rotation thường gặp
+## 8. Common Rotation Design Mistakes
 
-| Sai lầm | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Thay pepper trực tiếp trong config, không đánh phiên bản cho hash. | Hash cũ không xác minh được, hàng loạt người dùng bị khóa. | Lưu `pepper_version` và kế hoạch chuyển tiếp. |
-| Ghi hash `v2` khi một phần máy chủ chỉ đọc được `v1`. | Đăng nhập thất bại ngẫu nhiên theo instance xử lý. | Phổ biến verifier `v2` tới toàn bộ fleet trước khi chuyển khóa ghi. |
-| Giữ `v1` mãi không có thời hạn. | Bề mặt tấn công và phụ thuộc bí mật cũ tăng. | Đặt mốc kết thúc, đo số tài khoản `v1`, buộc reset tài khoản không chuyển. |
-| Xóa `v1` trước khi xử lý các bản ghi còn `v1`. | Không thể verify mật khẩu cũ; người dùng phải khôi phục tài khoản đột ngột. | Chuẩn bị reset và thông báo, hoặc thực hiện quy trình khẩn cấp có chủ đích. |
-| Lưu pepper cạnh password hash trong DB. | Kẻ chỉ cần DB đã lấy được cả hai lớp thông tin. | Quản lý pepper trong secret manager/HSM/KMS, giới hạn quyền đọc. |
-| “Chuyển pepper” bằng cách hash lại chuỗi hash đã lưu. | Không còn tương ứng với mật khẩu gốc, gây lỗi đăng nhập. | Rehash từ mật khẩu vừa verify hoặc dùng luồng reset. |
-| Thử mọi phiên bản pepper mỗi lần đăng nhập. | Tăng chi phí xác thực và gây hành vi không rõ ràng khi migration. | Chọn đúng key theo `pepper_version`, từ chối phiên bản không hợp lệ. |
-| Chỉ dùng HMAC với pepper, bỏ Argon2id/bcrypt/scrypt/PBKDF2. | Khi pepper lộ, phép thử mật khẩu quá nhanh. | Luôn dùng password hashing chuyên dụng và work factor phù hợp. |
-| Ghi chi tiết khóa, đầu ra HMAC hoặc mật khẩu vào log khi migration lỗi. | Tự tạo đường rò rỉ bí mật. | Chỉ ghi ID phiên bản, mã lỗi, metric tổng hợp; kiểm soát quyền xem log. |
+| Changing pepper directly in config without versioning hashes. | Old hashes fail verification, locking out masses of users. | Store `pepper_version` and execute a transition plan. |
+| Writing `v2` hashes while some servers only read `v1`. | Random login failures depending on which instance handles the request. | Roll out `v2` verifier support to the entire fleet before switching the write key. |
+| Keeping `v1` indefinitely with no deadline. | Attack surface and legacy secret dependency grow. | Set a cutoff date, measure `v1` account counts, force reset for unmigrated accounts. |
+| Deleting `v1` before handling remaining `v1` records. | Cannot verify old passwords; users unexpectedly forced into account recovery. | Prepare resets and notifications, or execute an intentional emergency cutoff. |
+| Storing the pepper next to password hashes in the DB. | An attacker with DB access alone obtains both layers. | Manage peppers in a secret manager/HSM/KMS with restricted read permissions. |
+| "Rotating pepper" by rehashing stored hash strings. | No longer corresponds to the original password, breaking logins. | Rehash from the newly verified password or use a reset flow. |
+| Trying every pepper version on each login. | Increases auth cost and causes ambiguous behavior during migration. | Pick the exact key by `pepper_version`, reject invalid versions. |
+| Using only HMAC with pepper and dropping Argon2id/bcrypt/scrypt/PBKDF2. | When the pepper leaks, password guessing is far too fast. | Always use dedicated password hashing and an appropriate work factor. |
+| Logging key details, HMAC outputs, or passwords on migration errors. | Creates a self-inflicted secret leak path. | Log only version IDs, error codes, and aggregate metrics; restrict log access. |
 
-### Phân biệt với mã hóa thông thường
+### Distinguishing from General Encryption
 
-Password hashing là cơ chế **một chiều**. Pepper là bí mật bổ sung cho quy trình hash, còn thuật toán mã hóa như AES-GCM là **có thể giải mã** nếu có khóa. Nếu hệ thống chủ động chọn mã hóa toàn bộ password hash bằng khóa bao (*key wrapping*), hệ thống có thể đổi khóa bao mà không cần mật khẩu gốc; đây là một kiến trúc khác với pre-hash HMAC và yêu cầu thiết kế mã hóa có xác thực, quản lý nonce/AAD/khóa đúng chuẩn. Không suy từ khả năng luân chuyển khóa mã hóa rằng pepper HMAC có thể đổi tùy ý mà không cần mật khẩu.
+Password hashing is a **one-way** mechanism. A pepper is an auxiliary secret for the hashing process, whereas encryption algorithms like AES-GCM are **decryptable** with the key. If a system deliberately chooses to encrypt entire password hashes with a wrapping key (*key wrapping*), it can rotate the wrapping key without the original password; that is a different architecture from pre-hash HMAC and requires proper authenticated encryption design and nonce/AAD/key management. Never infer from encryption key rotation that an HMAC pepper can be swapped arbitrarily without the password.
 
-## 9. Theo dõi rotation và checklist bàn giao vận hành
+## 9. Monitoring Rotation and Operational Handover Checklist
 
-Trong quá trình rollout, đội vận hành cần quan sát các chỉ số để biết migration có tiến triển và có làm lỗi đăng nhập tăng hay không:
+During rollout, operations teams must observe metrics to confirm migration progresses without increasing login errors:
 
-- **Số bản ghi theo `pepper_version`:** còn bao nhiêu tài khoản cần nâng cấp; biểu đồ tiến triển đến thời hạn thu hồi.
-- **Tỷ lệ xác minh thất bại và lỗi thiếu khóa:** phân biệt sai mật khẩu với sự cố lấy secret hoặc hash hỏng; chỉ trả lỗi chung cho người dùng.
-- **Số lần rehash thành công và cập nhật CAS thất bại:** phát hiện tranh chấp với đổi/reset mật khẩu và xử lý trạng thái đăng nhập đúng cách.
-- **Độ trễ và tài nguyên của hashing:** Argon2id dùng RAM/CPU; khi tăng work factor cùng rotation cần benchmark và giới hạn số verify song song.
-- **Audit access tới `v1`, `v2`:** ai/dịch vụ nào truy cập khóa, từ môi trường nào và sau thời hạn nào; không ghi nội dung khóa.
+- **Record counts by `pepper_version`:** how many accounts still need upgrading; progress chart toward the revocation deadline.
+- **Verification failure rate and missing-key errors:** distinguish wrong passwords from secret retrieval failures or corrupted hashes; return only generic errors to users.
+- **Successful rehashes and CAS update failures:** detect contention with password changes/resets and handle auth state properly.
+- **Hashing latency and resource usage:** Argon2id uses RAM/CPU; when raising work factors alongside rotation, benchmark and limit concurrent verifications.
+- **Access audits for `v1`, `v2`:** who/which service accesses keys, from which environment, and past which deadline; never log key contents.
 
-Trước khi thu hồi `v1`, hãy trả lời được: tất cả phiên bản ứng dụng đã biết `v2` chưa; không còn bản ghi hợp lệ phụ thuộc `v1` hay đã có quy trình reset chưa; backup cũ được kiểm soát ra sao; người dùng có bị khóa khi deployment rollback không; và có cảnh báo khi yêu cầu đọc khóa đã thu hồi không?
+Before revoking `v1`, verify you can answer: do all application versions support `v2`; are there zero valid records still relying on `v1` or is a reset workflow ready; how are old backups controlled; will users be locked out by a deployment rollback; and are alerts configured for reads of the revoked key?
 
-**Nguyên tắc cần nhớ:** Pepper rotation là **thay một bí mật bên ngoài database**, khác với thay salt của từng hash. Với pre-hash HMAC, chuyển phiên bản an toàn cần xác minh mật khẩu thật, tạo password hash mới bằng pepper và salt mới, cập nhật nguyên tử, rồi xử lý tài khoản không quay lại trước khi thu hồi khóa cũ. Khi nghi ngờ lộ pepper, ưu tiên kiểm soát rủi ro và reset thay vì giữ khóa đã mất an toàn vô thời hạn.
+**Key principle to remember:** Pepper rotation means **replacing an off-database secret**, which differs from changing each hash's salt. With pre-hash HMAC, safe version migration requires verifying the real password, creating a new password hash with a fresh pepper and salt, updating atomically, and addressing inactive accounts before revoking the old key. When pepper compromise is suspected, prioritize risk containment and resets over keeping a compromised key active indefinitely.
 
-**Đọc thêm:** [OWASP Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html), [OWASP Secrets Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html), [RFC 9106 — Argon2](https://www.rfc-editor.org/rfc/rfc9106). Khi triển khai, đối chiếu các yêu cầu cập nhật của thư viện hash, hệ thống quản lý bí mật và quy trình ứng phó sự cố của tổ chức.
+**Further reading:** [OWASP Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html), [OWASP Secrets Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html), [RFC 9106 — Argon2](https://www.rfc-editor.org/rfc/rfc9106). During implementation, cross-check update requirements for your hashing library, secret management system, and organizational incident response procedures.

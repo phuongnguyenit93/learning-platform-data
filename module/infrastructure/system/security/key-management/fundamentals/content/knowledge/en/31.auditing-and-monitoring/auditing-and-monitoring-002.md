@@ -1,48 +1,48 @@
 # Key created event
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích ý nghĩa của sự kiện `KeyCreated` trong audit và monitoring của hệ thống quản lý khóa.
-- Phân biệt yêu cầu tạo key, lần thử tạo key, tạo key material thành công và key resource đã được đăng ký/lưu bền vững.
-- Xác định các trường audit cần có về actor, key, algorithm, purpose, nguồn tạo, policy, kết quả và correlation.
-- Thiết kế event schema có version, timestamp, event ID và dữ liệu đủ để điều tra mà không làm lộ key material.
-- Ghi nhận key được generate, import, derive hoặc replicate với provenance rõ ràng.
-- Tích hợp audit event với Java, KeyStore, HSM/KMS và pipeline log tập trung.
-- Bảo vệ tính toàn vẹn, khả dụng, retention và khả năng truy vết của audit log.
-- Phát hiện bất thường qua sự kiện tạo key và xử lý khi audit event bị thiếu, trùng hoặc sai lệch.
+- Explain the meaning of the `KeyCreated` event in auditing and monitoring of key management systems.
+- Distinguish between a key creation request, a key creation attempt, successful key material generation, and a registered/durably stored key resource.
+- Identify required audit fields for actor, key, algorithm, purpose, creation source, policy, outcome, and correlation.
+- Design an event schema with versioning, timestamps, event ID, and sufficient investigative data without exposing key material.
+- Record generated, imported, derived, or replicated keys with clear provenance.
+- Integrate audit events with Java, KeyStore, HSM/KMS, and centralized log pipelines.
+- Protect the integrity, availability, retention, and traceability of audit logs.
+- Detect anomalies via key creation events and handle missing, duplicate, or out-of-sync audit events.
 
-## 1. Key created event là gì?
+## 1. What is a Key created event?
 
-`KeyCreated` là audit event ghi nhận một cryptographic key resource đã được tạo thành công theo quy trình quản lý khóa. Event giúp trả lời: key nào được tạo, ai hoặc workload nào yêu cầu, tạo ở đâu, bằng thuật toán và cấu hình nào, mục đích gì, kết quả ra sao và request nào liên quan.
+`KeyCreated` is an audit event recording that a cryptographic key resource has been successfully created according to key management procedures. The event helps answer: which key was created, who or which workload requested it, where it was created, with what algorithm and configuration, for what purpose, what the outcome was, and which request is associated with it.
 
-Trong hệ thống KMS, HSM hoặc key management service, việc tạo key là một hành động bảo mật quan trọng. Key mới có thể trở thành nền tảng để mã hóa dữ liệu, ký token, bảo vệ backup hoặc wrap các DEK khác. Nếu không ghi nhận đầy đủ, tổ chức khó xác định nguồn gốc key, owner, phạm vi sử dụng và trách nhiệm khi xảy ra sự cố.
+In a KMS, HSM, or key management service, key creation is a critical security action. A new key can become the foundation for encrypting data, signing tokens, protecting backups, or wrapping other DEKs. Without complete recording, an organization struggles to determine key origin, owner, usage scope, and accountability when an incident occurs.
 
-Key created event là metadata audit. Nó không được chứa raw secret key, private key, seed, password hoặc plaintext key material. Mục tiêu là tạo bằng chứng về hành động và trạng thái của key, không tạo thêm một bản sao của bí mật.
+A key created event is audit metadata. It must never contain raw secret keys, private keys, seeds, passwords, or plaintext key material. The goal is to create evidence of the action and key state, not to create another copy of a secret.
 
-## 2. Phân biệt request, attempt và created event
+## 2. Distinguishing request, attempt, and created event
 
-Một API request tạo key chưa có nghĩa key đã được tạo. Hệ thống có thể từ chối do thiếu quyền, tham số sai, quota, HSM không sẵn sàng hoặc lỗi persistence.
+An API request to create a key does not mean the key has been created. The system may reject it due to missing permissions, invalid parameters, quotas, HSM unavailability, or persistence failures.
 
-Nên phân biệt các trạng thái:
+States should be distinguished as follows:
 
-| Event/state | Ý nghĩa |
+| Event/state | Meaning |
 |---|---|
-| `KeyCreateRequested` | Principal gửi yêu cầu tạo key |
-| `KeyCreateAttempted` | Hệ thống bắt đầu thực thi thao tác |
-| `KeyCreateFailed` | Thao tác thất bại; không có key resource được tạo theo contract |
-| `KeyCreated` | Key resource đã được tạo và đạt điều kiện commit/persistence của hệ thống |
-| `KeyCreatePending` | Thao tác bất đồng bộ đã được nhận nhưng chưa có kết quả cuối |
-| `KeyCreateCompleted` | Thao tác bất đồng bộ hoàn tất thành công; có thể tương đương KeyCreated theo schema |
+| `KeyCreateRequested` | Principal submitted a request to create a key |
+| `KeyCreateAttempted` | System started executing the operation |
+| `KeyCreateFailed` | Operation failed; no key resource was created per contract |
+| `KeyCreated` | Key resource was created and met the system's commit/persistence condition |
+| `KeyCreatePending` | Asynchronous operation was accepted but does not yet have a final result |
+| `KeyCreateCompleted` | Asynchronous operation completed successfully; may correspond to KeyCreated per schema |
 
-Tên event phụ thuộc hệ thống. Điều quan trọng là không phát `KeyCreated` khi mới nhận request hoặc mới sinh key material trong bộ nhớ nhưng chưa hoàn tất bước tạo resource mà hệ thống cam kết.
+Event names depend on the system. The critical rule is not to emit `KeyCreated` upon receiving the request or upon generating key material in memory before completing the resource creation step the system commits to.
 
-Với key ephemeral hoặc data key được tạo để trả về ngay, cần định nghĩa event phù hợp như `DataKeyGenerated`. Không nên giả định mọi lần `GenerateDataKey` đều tạo một key resource lâu dài trong KMS.
+For ephemeral keys or data keys created to be returned immediately, define an appropriate event such as `DataKeyGenerated`. Do not assume every `GenerateDataKey` call creates a long-lived key resource in the KMS.
 
-## 3. Vòng đời của sự kiện tạo key
+## 3. Lifecycle of a key creation event
 
-Một luồng điển hình:
+A typical flow:
 
 ```mermaid
 sequenceDiagram
@@ -65,90 +65,90 @@ sequenceDiagram
     end
 ```
 
-Trong hệ thống thực tế, audit có thể được ghi đồng bộ trong transaction, qua transactional outbox hoặc qua audit interface riêng của KMS/HSM. Cần xác định rõ thời điểm event được coi là durable và cách xử lý nếu key đã tạo nhưng audit sink tạm thời lỗi.
+In real systems, audits may be written synchronously in a transaction, via a transactional outbox, or via a dedicated KMS/HSM audit interface. Clearly define when an event is considered durable and how to handle cases where a key was created but the audit sink temporarily failed.
 
-## 4. Khi nào được phát KeyCreated?
+## 4. When may KeyCreated be emitted?
 
-Điều kiện thành công phải được định nghĩa theo loại hệ thống:
+Success criteria must be defined per system type:
 
-- Với KMS, key resource đã được tạo và có key ID ổn định theo contract của dịch vụ.
-- Với HSM, key object đã được tạo trong token/partition và có thể được truy xuất bằng handle hoặc label theo policy.
-- Với file KeyStore, key entry đã được ghi thành công và file/store đã được persist theo cơ chế của ứng dụng.
-- Với key được generate trong memory để dùng tạm, chỉ phát event `KeyCreated` nếu domain định nghĩa nó là resource được quản lý; nếu không, dùng event ephemeral phù hợp.
-- Với thao tác bất đồng bộ, chỉ phát success event sau khi job đạt trạng thái cuối thành công.
+- For KMS, the key resource has been created and has a stable key ID per service contract.
+- For HSM, the key object has been created inside the token/partition and can be retrieved by handle or label per policy.
+- For a file KeyStore, the key entry has been written successfully and the file/store has been persisted per the application's mechanism.
+- For keys generated in memory for temporary use, emit `KeyCreated` only if the domain defines it as a managed resource; otherwise, use an appropriate ephemeral event.
+- For asynchronous operations, emit the success event only after the job reaches a terminal success state.
 
-Nếu key generation thành công nhưng bước lưu hoặc đăng ký thất bại, không được ghi event thành công như thể key resource đã sẵn sàng. Có thể ghi `KeyMaterialGenerated` hoặc `KeyCreateFailed` kèm failure stage nếu việc phân biệt đó hữu ích và không làm lộ thông tin nhạy cảm.
+If key generation succeeds but the storage or registration step fails, do not log a success event as though the key resource is ready. You may log `KeyMaterialGenerated` or `KeyCreateFailed` with the failure stage if that distinction is useful and does not expose sensitive information.
 
-## 5. Những thông tin cần có trong event
+## 5. Information needed in the event
 
-Một KeyCreated event hữu ích cho audit nên mô tả được bốn nhóm: event, actor, key resource và kết quả.
+A `KeyCreated` event useful for auditing should describe four groups: event, actor, key resource, and outcome.
 
-| Nhóm | Trường ví dụ | Mục đích |
+| Group | Example fields | Purpose |
 |---|---|---|
-| Event | `eventId`, `eventType`, `schemaVersion`, `occurredAt`, `recordedAt` | Nhận diện, version và thời điểm |
-| Actor | `principalId`, `principalType`, `workload`, `role`, `authContext` | Xác định ai yêu cầu |
-| Request | `requestId`, `correlationId`, `source`, `environment`, `region` | Truy vết request và nguồn |
-| Key | `keyId`, `keyVersion`, `keyType`, `algorithm`, `keySize`, `origin` | Nhận diện key và cấu hình |
-| Purpose | `purpose`, `owner`, `tenant`, `allowedUsages` | Giải thích key được tạo để làm gì |
-| Policy | `policyId`, `policyVersion`, `approvalId`, `decision` | Chứng minh quyết định authorization |
-| Result | `outcome`, `status`, `failureStage`, `errorCode` | Phân biệt thành công/thất bại |
-| Provenance | `provider`, `moduleId`, `hsmPartition`, `kmsKeyReference` | Xác định môi trường tạo key |
+| Event | `eventId`, `eventType`, `schemaVersion`, `occurredAt`, `recordedAt` | Identification, versioning, and timestamps |
+| Actor | `principalId`, `principalType`, `workload`, `role`, `authContext` | Identify who requested it |
+| Request | `requestId`, `correlationId`, `source`, `environment`, `region` | Trace request and origin |
+| Key | `keyId`, `keyVersion`, `keyType`, `algorithm`, `keySize`, `origin` | Identify key and configuration |
+| Purpose | `purpose`, `owner`, `tenant`, `allowedUsages` | Explain why the key was created |
+| Policy | `policyId`, `policyVersion`, `approvalId`, `decision` | Prove authorization decision |
+| Result | `outcome`, `status`, `failureStage`, `errorCode` | Distinguish success/failure |
+| Provenance | `provider`, `moduleId`, `hsmPartition`, `kmsKeyReference` | Identify key creation environment |
 
-Không phải hệ thống nào cũng cần mọi trường. Schema phải cân bằng khả năng điều tra, privacy, dung lượng và dữ liệu thực sự có sẵn.
+Not every system needs every field. The schema must balance investigability, privacy, storage volume, and actually available data.
 
-## 6. Actor và nguồn yêu cầu
+## 6. Actor and request origin
 
-Actor có thể là user, service account, workload identity, automation, operator hoặc key custodian. Audit cần ghi principal đã được xác thực, không chỉ ghi username do caller gửi trong request body.
+The actor may be a user, service account, workload identity, automation, operator, or key custodian. Auditing must record the authenticated principal, not merely a username supplied by the caller in the request body.
 
-Nên lưu:
+Store:
 
-- Principal ID ổn định và loại principal.
-- Workload/service identity và môi trường deploy.
-- Role hoặc authorization context có liên quan.
-- Authentication method hoặc identity provider reference nếu policy cho phép.
-- Delegation/assumed-role chain khi thao tác được thực hiện thay mặt một principal khác.
-- Source service, request ID và correlation ID.
+- Stable principal ID and principal type.
+- Workload/service identity and deployment environment.
+- Relevant role or authorization context.
+- Authentication method or identity provider reference if permitted by policy.
+- Delegation/assumed-role chain when the operation is executed on behalf of another principal.
+- Source service, request ID, and correlation ID.
 
-Không ghi access token, session cookie, password, PIN hoặc credential dùng để xác thực. Nếu cần điều tra identity chain, ghi identifier và reference an toàn tới hệ thống identity/audit gốc.
+Do not log access tokens, session cookies, passwords, PINs, or credentials used for authentication. If tracing the identity chain is needed, log safe identifiers and references to the originating identity/audit system.
 
-## 7. Key metadata trong event
+## 7. Key metadata in the event
 
-Key metadata nên đủ để nhận diện key và đánh giá cấu hình:
+Key metadata should suffice to identify the key and evaluate its configuration:
 
-- Key ID hoặc resource ID ổn định.
-- Key version nếu hệ thống version hóa.
-- Alias/label nếu cần cho vận hành, nhưng không dùng alias làm định danh duy nhất.
-- Key type: symmetric, asymmetric, HMAC, wrapping hoặc loại khác.
-- Algorithm và key size/curve.
+- Stable Key ID or resource ID.
+- Key version if the system versions keys.
+- Alias/label if needed for operations, though never use an alias as the sole identifier.
+- Key type: symmetric, asymmetric, HMAC, wrapping, or other type.
+- Algorithm and key size/curve.
 - Allowed usages: encrypt, decrypt, sign, verify, wrap, unwrap, derive.
-- Extractability/exportability hoặc key attributes liên quan.
-- Owner, tenant, environment và purpose.
-- Creation time và trạng thái ban đầu.
+- Extractability/exportability or related key attributes.
+- Owner, tenant, environment, and purpose.
+- Creation time and initial state.
 
-Metadata cần phản ánh cấu hình thực tế được module chấp nhận. Không ghi một key size do caller yêu cầu nếu provider đã tạo key với cấu hình khác; nên ghi effective parameters hoặc cả requested/effective values nếu cần điều tra.
+Metadata must reflect the actual configuration accepted by the module. Do not record a caller-requested key size if the provider created the key with different parameters; record effective parameters or both requested and effective values if needed for investigation.
 
-## 8. Key origin và provenance
+## 8. Key origin and provenance
 
-Nguồn gốc key ảnh hưởng tới cách đánh giá độ tin cậy. Event nên phân biệt:
+Key origin affects how trustworthiness is evaluated. Events should distinguish:
 
-| Origin | Ý nghĩa |
+| Origin | Meaning |
 |---|---|
-| `generated` | Key material được tạo bởi CSPRNG/provider trong boundary được chỉ định |
-| `imported` | Key material được đưa từ bên ngoài vào hệ thống |
-| `derived` | Key được dẫn xuất từ secret/key khác qua KDF |
-| `replicated` | Key resource được đồng bộ hoặc phục hồi từ hệ thống khác |
-| `restored` | Key được khôi phục từ backup/recovery process |
-| `wrapped-import` | Key được import dưới dạng đã wrap theo quy trình hỗ trợ |
+| `generated` | Key material generated by a CSPRNG/provider inside the designated boundary |
+| `imported` | Key material brought into the system from outside |
+| `derived` | Key derived from another secret/key via a KDF |
+| `replicated` | Key resource synchronized or restored from another system |
+| `restored` | Key recovered from a backup/recovery process |
+| `wrapped-import` | Key imported in wrapped form via a supported procedure |
 
-Không gộp mọi trường hợp vào `generated`. Key import có threat model khác key được tạo bên trong HSM; key derived phụ thuộc nguồn đầu vào và KDF; key restored phụ thuộc integrity của backup và approval.
+Do not lump all cases into `generated`. Imported keys have a different threat model than keys generated inside an HSM; derived keys depend on input sources and the KDF; restored keys depend on backup integrity and approval.
 
-Provenance có thể bao gồm provider, HSM model/partition, KMS key reference, import job ID, KDF algorithm/version hoặc backup reference. Tuyệt đối không ghi raw imported/derived key material.
+Provenance can include provider, HSM model/partition, KMS key reference, import job ID, KDF algorithm/version, or backup reference. Never log raw imported/derived key material.
 
-## 9. Purpose và allowed usages
+## 9. Purpose and allowed usages
 
-Một key được tạo mà không xác định purpose có thể trở thành key dùng chung cho nhiều service. Điều đó làm khó kiểm soát quyền và tăng blast radius.
+A key created without a defined purpose can become a shared key across multiple services. That complicates access control and increases blast radius.
 
-Purpose nên mô tả công việc cụ thể, ví dụ:
+Purpose should describe the specific job, for example:
 
 - `payments-data-encryption`.
 - `token-signing`.
@@ -156,26 +156,26 @@ Purpose nên mô tả công việc cụ thể, ví dụ:
 - `tenant-42-field-encryption`.
 - `audit-event-integrity`.
 
-Allowed usages phải phù hợp với key type và provider. Public key có thể verify/encrypt nhưng private key có thể sign/decrypt; symmetric key có thể có encrypt/decrypt hoặc MAC usage. Không cho phép operation không cần thiết chỉ vì provider hỗ trợ.
+Allowed usages must match the key type and provider. A public key may verify/encrypt while a private key may sign/decrypt; a symmetric key may have encrypt/decrypt or MAC usage. Do not permit unnecessary operations simply because the provider supports them.
 
-Event ghi purpose và usage được policy chấp nhận, không chỉ copy giá trị tự khai từ caller. Nếu purpose do application gửi, cần authorization policy kiểm tra purpose đó có hợp lệ với principal/key namespace không.
+Events record the purpose and usages accepted by policy, rather than blindly copying caller-declared values. If purpose is sent by an application, an authorization policy must validate whether that purpose is valid for the principal/key namespace.
 
-## 10. Requested spec và effective spec
+## 10. Requested spec and effective spec
 
-Caller có thể yêu cầu AES-256, key non-exportable và usage chỉ encrypt/decrypt. Provider hoặc HSM có thể từ chối, chuẩn hóa hoặc áp dụng cấu hình khác theo capability.
+A caller might request AES-256, non-exportable key, and encrypt/decrypt-only usage. The provider or HSM might reject, normalize, or apply a different configuration based on capabilities.
 
-Audit có thể lưu hai nhóm:
+Audits can store two groups:
 
-- `requestedSpec`: cấu hình caller yêu cầu.
-- `effectiveSpec`: cấu hình key thực tế được tạo và đăng ký.
+- `requestedSpec`: the configuration requested by the caller.
+- `effectiveSpec`: the actual key configuration created and registered.
 
-Ví dụ effective spec có thể bao gồm algorithm, size, curve, extractability, sensitivity, allowed usages và origin. Nếu hai nhóm khác nhau, event hoặc event liên quan cần giải thích policy/provider đã điều chỉnh thế nào.
+For example, effective spec can include algorithm, size, curve, extractability, sensitivity, allowed usages, and origin. If the two groups differ, the event or a related event must explain how policy/provider adjusted them.
 
-Không đưa toàn bộ request payload vào audit một cách mù quáng. Chỉ chọn trường cần thiết và loại bỏ password, secret, raw key, credential, plaintext hoặc dữ liệu cá nhân không cần cho audit.
+Do not blindly dump the entire request payload into the audit. Select only needed fields and strip passwords, secrets, raw keys, credentials, plaintext, or personal data unnecessary for auditing.
 
-## 11. Event schema và versioning
+## 11. Event schema and versioning
 
-Event schema cần có version rõ ràng để consumer có thể xử lý thay đổi theo thời gian. Một schema tối thiểu có thể gồm:
+Event schemas need explicit versioning so consumers can handle changes over time. A minimal schema may include:
 
 ```json
 {
@@ -214,43 +214,43 @@ Event schema cần có version rõ ràng để consumer có thể xử lý thay 
 }
 ```
 
-Đây là schema minh họa, không phải format bắt buộc của mọi nền tảng. Giá trị ID và provider trong ví dụ là giả định. Production cần dùng ID thật từ hệ thống và thống nhất timestamp format, enum, nullability, cardinality và schema evolution.
+This is an illustrative schema, not a mandatory format for all platforms. IDs and providers in the example are fictional. Production needs real system IDs and standardized timestamp formats, enums, nullability, cardinality, and schema evolution.
 
-Khi thêm field, ưu tiên backward-compatible. Khi đổi nghĩa field hoặc enum, tăng schema version và cập nhật consumer. Không tái sử dụng tên field cũ với semantics khác.
+When adding fields, prefer backward compatibility. When changing field semantics or enums, increment the schema version and update consumers. Do not reuse an old field name with different semantics.
 
-## 12. Timestamp: occurredAt và recordedAt
+## 12. Timestamps: occurredAt and recordedAt
 
-Hai thời điểm có ý nghĩa khác nhau:
+The two timestamps have different meanings:
 
-- `occurredAt`: thời điểm hành động tạo key thực sự hoàn tất tại nguồn phát event.
-- `recordedAt`: thời điểm audit pipeline ghi nhận event bền vững.
+- `occurredAt`: when the key creation action actually completed at the event-emitting source.
+- `recordedAt`: when the audit pipeline durably recorded the event.
 
-Chênh lệch giữa hai thời điểm giúp phát hiện queue delay, mạng chậm, pipeline bị nghẽn hoặc log bị chuyển tiếp trễ. Dùng UTC và đồng bộ clock theo hạ tầng thời gian đáng tin cậy.
+The gap between these timestamps helps detect queue delays, network slowness, pipeline congestion, or delayed log forwarding. Use UTC and synchronize clocks via trusted time infrastructure.
 
-Không dùng timestamp làm event ID. Hai event có thể xảy ra cùng thời điểm; clock có thể lệch hoặc bị chỉnh. Dùng UUID/ULID hoặc ID duy nhất do hệ thống phát sinh, cùng request/correlation ID để liên kết.
+Do not use a timestamp as an event ID. Two events can occur at the same timestamp; clocks can drift or be adjusted. Use a UUID/ULID or system-generated unique ID alongside request/correlation IDs for linking.
 
-## 13. Những gì tuyệt đối không được ghi vào KeyCreated
+## 13. What must never be logged in KeyCreated
 
-Audit event không phải nơi backup key. Không ghi:
+Audit events are not a place to back up keys. Never log:
 
 - Raw AES/HMAC secret key bytes.
-- RSA/EC private key material hoặc private key PEM/DER.
-- Seed, DRBG state hoặc entropy input.
-- Password, PIN, passphrase, access token hoặc session credential.
-- Plaintext DEK trả về từ KMS.
-- Wrapped key blob nếu policy không cho phép hoặc không cần thiết.
-- Plaintext dữ liệu nghiệp vụ.
-- Toàn bộ request/response object có thể chứa secret.
+- RSA/EC private key material or private key PEM/DER.
+- Seeds, DRBG state, or entropy input.
+- Passwords, PINs, passphrases, access tokens, or session credentials.
+- Plaintext DEKs returned by a KMS.
+- Wrapped key blobs if policy forbids or it is unnecessary.
+- Business data plaintext.
+- Full request/response objects that may contain secrets.
 
-Có thể ghi key ID, key version, algorithm, size, origin, usages, extractability và fingerprint của public key nếu policy cho phép. Fingerprint hoặc alias vẫn có thể là metadata nhạy cảm trong một số môi trường; áp dụng data classification và access control cho audit.
+You may log key ID, key version, algorithm, size, origin, usages, extractability, and public key fingerprint if permitted by policy. Fingerprints or aliases may still be sensitive metadata in some environments; apply data classification and access controls to audits.
 
-## 14. Không nhầm KeyCreated với key access event
+## 14. Do not confuse KeyCreated with key access events
 
-Tạo key và truy cập key là hai hành động khác nhau. KeyCreated không cho biết ai đã decrypt, sign, export hoặc rotate key về sau.
+Creating a key and accessing a key are two different actions. `KeyCreated` does not tell you who later decrypted, signed, exported, or rotated the key.
 
-Nên có event riêng cho các thao tác:
+Separate events should exist for operations:
 
-| Event family | Ví dụ |
+| Event family | Examples |
 |---|---|
 | Create | `KeyCreateRequested`, `KeyCreated`, `KeyCreateFailed` |
 | Access/use | `KeyDescribe`, `KeyPublicKeyRead`, `KeyEncrypt`, `KeyDecrypt`, `KeySign` |
@@ -259,194 +259,194 @@ Nên có event riêng cho các thao tác:
 | Policy | `KeyPolicyChanged`, `KeyGrantAdded`, `KeyGrantRevoked` |
 | Recovery | `KeyBackupCreated`, `KeyRestoreStarted`, `KeyRestored` |
 
-Tên event phụ thuộc hệ thống, nhưng taxonomy phải giúp auditor phân biệt hành động và kết quả. Một KeyCreated event không thay thế audit trail cho những lần sử dụng key sau đó.
+Event names depend on the system, but the taxonomy must allow auditors to distinguish actions and outcomes. A `KeyCreated` event does not replace the audit trail for subsequent key usage.
 
-## 15. Ghi nhận key creation failure
+## 15. Recording key creation failures
 
-Failure event có giá trị điều tra và monitoring. Nó giúp phát hiện principal thử tạo key không được phép, cấu hình sai, quota bị cạn hoặc provider/HSM gặp sự cố.
+Failure events have investigative and monitoring value. They help detect principals attempting unauthorized key creation, misconfigurations, exhausted quotas, or provider/HSM issues.
 
-Failure event nên có:
+A failure event should include:
 
-- Actor và request ID.
-- Key spec đã yêu cầu ở mức an toàn.
-- Policy decision: deny, invalid parameter, quota, provider unavailable hoặc internal failure.
-- Failure stage và error category ổn định.
-- Retryability hoặc job state nếu phù hợp.
-- Thời điểm và provider/module reference.
+- Actor and request ID.
+- Safely scoped requested key spec.
+- Policy decision: deny, invalid parameter, quota, provider unavailable, or internal failure.
+- Failure stage and stable error category.
+- Retryability or job state if applicable.
+- Timestamp and provider/module reference.
 
-Không đưa stack trace đầy đủ, credential hoặc raw provider response vào event công khai. Chi tiết kỹ thuật có thể lưu trong log vận hành có access control, còn audit event nên dùng error code và correlation ID.
+Do not put full stack traces, credentials, or raw provider responses into general events. Technical details can go into access-controlled operational logs, while audit events should use error codes and correlation IDs.
 
-## 16. Audit cho key được tạo trong Java KeyStore
+## 16. Auditing keys created in Java KeyStore
 
-Với file KeyStore, cần xác định thời điểm nào được coi là key đã được tạo. Một flow đơn giản:
+For file KeyStores, define when a key is considered created. A simple flow:
 
-1. Xác thực principal và authorize key spec/purpose.
-2. Tạo key bằng `KeyGenerator` hoặc `KeyPairGenerator`.
-3. Đưa key vào KeyStore entry.
-4. Persist KeyStore thành công.
-5. Ghi audit event với key alias/ID, algorithm, size, purpose, provider và outcome.
+1. Authenticate principal and authorize key spec/purpose.
+2. Generate key using `KeyGenerator` or `KeyPairGenerator`.
+3. Put key into a KeyStore entry.
+4. Persist KeyStore successfully.
+5. Emit audit event with key alias/ID, algorithm, size, purpose, provider, and outcome.
 
-Nếu bước persist thất bại, không ghi `KeyCreated` như một resource đã sẵn sàng. Nếu event sink lỗi sau khi persist thành công, cần durable outbox hoặc cơ chế reconcile để không mất audit event.
+If persistence fails, do not emit `KeyCreated` as a ready resource. If the event sink fails after successful persistence, a durable outbox or reconciliation mechanism is needed to avoid losing the audit event.
 
-File KeyStore và audit log nên có quyền truy cập riêng. Không đưa `getEncoded()` hoặc password vào event. Nếu dùng HSM-backed KeyStore, event nên lấy metadata từ provider/HSM đã xác minh.
+The KeyStore file and audit log should have separate access permissions. Do not put `getEncoded()` or passwords into events. If using an HSM-backed KeyStore, events should obtain verified metadata from the provider/HSM.
 
-## 17. Audit cho HSM và PKCS#11
+## 17. Auditing for HSM and PKCS#11
 
-HSM có thể tạo key object bên trong thiết bị. Audit cần gắn event với:
+An HSM can create key objects inside the device. Auditing must tie events to:
 
-- HSM model, firmware và partition/slot.
-- Object ID/handle hoặc label ổn định theo khả năng thiết bị.
-- User/role/session đã thực hiện thao tác.
-- Key attributes: sensitive, extractable, usage flags và persistence.
-- Key generation mechanism và algorithm parameters.
-- Approval/ceremony reference nếu có.
-- HSM audit sequence hoặc vendor event ID.
+- HSM model, firmware, and partition/slot.
+- Stable object ID/handle or label per device capabilities.
+- User/role/session that performed the operation.
+- Key attributes: sensitive, extractable, usage flags, and persistence.
+- Key generation mechanism and algorithm parameters.
+- Approval/ceremony reference if applicable.
+- HSM audit sequence or vendor event ID.
 
-Không log PIN, SO credential hoặc key bytes. Một số HSM có audit log riêng; cần đồng bộ hoặc đối chiếu vendor event ID với application event để giữ chain of evidence.
+Do not log PINs, SO credentials, or key bytes. Some HSMs maintain separate audit logs; synchronize or correlate vendor event IDs with application events to preserve the chain of evidence.
 
-## 18. Audit cho KMS
+## 18. Auditing for KMS
 
-KMS thường phát sinh audit record ở control plane hoặc data plane. KeyCreated có thể được ghi bởi KMS, bởi application, hoặc cả hai với correlation ID chung.
+A KMS typically generates audit records in the control plane or data plane. `KeyCreated` may be recorded by the KMS, by the application, or both with a shared correlation ID.
 
-Nếu KMS là nguồn audit authoritative, ứng dụng nên lưu request ID, key ID và tham chiếu event gốc thay vì tự tạo event có thể mâu thuẫn. Nếu ứng dụng phát event domain riêng, cần ghi nguồn và liên kết tới KMS audit record.
+If the KMS is the authoritative audit source, the application should store the request ID, key ID, and reference to the original event rather than emitting potentially conflicting events. If the application emits its own domain event, record the source and link it to the KMS audit record.
 
-Các thông tin hữu ích:
+Useful information:
 
-- KMS account/project/region hoặc tenant.
-- Key ID và version.
+- KMS account/project/region or tenant.
+- Key ID and version.
 - Principal/service identity.
-- Create operation và request ID.
-- Key spec, origin, purpose và policy.
+- Create operation and request ID.
+- Key spec, origin, purpose, and policy.
 - KMS status/result.
-- Audit event ID từ dịch vụ nếu có.
+- Audit event ID from the service if available.
 
-Không giả định KMS API trả raw key material khi tạo key resource. Với API generate data key, phân biệt plaintext DEK và wrapped DEK; plaintext DEK tuyệt đối không được đưa vào audit.
+Do not assume a KMS API returns raw key material when creating a key resource. For generate-data-key APIs, distinguish plaintext DEKs from wrapped DEKs; plaintext DEKs must never be placed in audits.
 
-## 19. Audit pipeline và transactional outbox
+## 19. Audit pipeline and transactional outbox
 
-Một lỗi thường gặp là tạo key thành công rồi gửi audit event qua network; nếu audit service lỗi, key đã tồn tại nhưng không có event. Ngược lại, ghi event trước rồi tạo key thất bại có thể khiến consumer tin rằng key đã sẵn sàng.
+A common mistake is creating a key successfully and then sending an audit event over the network; if the audit service fails, the key exists without an event. Conversely, writing the event first and failing key creation can lead consumers to believe the key is ready.
 
-Với database-backed key registry, transactional outbox có thể giúp commit trạng thái key và event record trong cùng transaction. Worker gửi event tới message broker sau đó, dùng event ID để deduplicate.
+With a database-backed key registry, a transactional outbox can commit the key state and event record in the same transaction. A worker later publishes the event to a message broker, using the event ID for deduplication.
 
-Với HSM/KMS không tham gia transaction database của ứng dụng, không thể giả định atomic commit xuyên hệ thống. Cần:
+With an HSM/KMS that does not participate in the application's database transaction, cross-system atomic commits cannot be assumed. You need to:
 
-- Dùng operation/request ID idempotent nếu API hỗ trợ.
-- Ghi durable intent/request trước khi gọi KMS/HSM.
-- Sau response, persist key reference và outbox event.
-- Có reconciliation job đối chiếu key inventory với audit source.
-- Phát cảnh báo khi có key resource không có event tương ứng hoặc event success không tìm thấy resource.
+- Use idempotent operation/request IDs if the API supports them.
+- Record durable intent/request before calling the KMS/HSM.
+- After the response, persist the key reference and outbox event.
+- Run a reconciliation job comparing key inventory against audit sources.
+- Alert when a key resource lacks a corresponding event or a success event has no matching resource.
 
-## 20. Event delivery: duplicate, delay và ordering
+## 20. Event delivery: duplicates, delays, and ordering
 
-Audit pipeline có thể giao event nhiều lần, đến trễ hoặc sai thứ tự. Consumer cần idempotent theo `eventId` và không dựa duy nhất vào thứ tự nhận.
+An audit pipeline may deliver events multiple times, late, or out of order. Consumers must be idempotent by `eventId` and not rely solely on arrival order.
 
-Các nguyên tắc:
+Principles:
 
-- Mỗi event có ID duy nhất.
-- Dùng request ID/correlation ID để nhóm các bước.
-- Có occurred time và recorded time.
-- Consumer lưu deduplication key và xử lý retry an toàn.
-- Key version hoặc sequence number giúp xác định trạng thái mới hơn.
-- Không xóa event duplicate khỏi raw archive trước khi bảo toàn bằng chứng; deduplicate ở view/consumer.
-- Có dead-letter queue và quy trình replay được kiểm soát.
+- Each event has a unique ID.
+- Use request ID/correlation ID to group steps.
+- Include occurred time and recorded time.
+- Consumers store deduplication keys and handle retries safely.
+- Key version or sequence number helps determine newer state.
+- Do not delete duplicate events from the raw archive before preserving evidence; deduplicate in views/consumers.
+- Maintain a dead-letter queue and a controlled replay procedure.
 
-Nếu event đến trễ, trạng thái hiện tại của key có thể đã thay đổi. Auditor cần phân biệt event lịch sử với snapshot hiện tại.
+If an event arrives late, the current key state may have already changed. Auditors must distinguish historical events from the current snapshot.
 
-## 21. Tính toàn vẹn và chống sửa audit log
+## 21. Integrity and tamper resistance of audit logs
 
-Audit log có giá trị khi attacker khó sửa, xóa hoặc tạo lại lịch sử. Các biện pháp có thể gồm:
+Audit logs are valuable when attackers cannot easily modify, delete, or rewrite history. Measures may include:
 
-- Append-only storage hoặc WORM retention.
-- Quyền ghi tách khỏi quyền đọc/xóa và quản trị key.
-- Chuyển log tới account/project hoặc security boundary độc lập.
-- Hash chain, signed checkpoint hoặc integrity verification theo thiết kế.
-- Đồng bộ thời gian và lưu nguồn timestamp.
-- Mã hóa log khi lưu/truyền và quản lý encryption key riêng.
-- Giám sát thay đổi retention, lifecycle và access policy của log store.
+- Append-only storage or WORM retention.
+- Write permissions separated from read/delete and key administration.
+- Forwarding logs to an independent account/project or security boundary.
+- Hash chains, signed checkpoints, or integrity verification by design.
+- Time synchronization and recording timestamp provenance.
+- Encrypting logs at rest/in transit and managing encryption keys separately.
+- Monitoring changes to retention, lifecycle, and access policies of the log store.
 
-Hash chain tự nó không ngăn attacker có quyền sửa toàn bộ log và tính lại chain. Cần bảo vệ checkpoint/signing key, tách quyền quản trị và lưu bản sao ở miền tin cậy độc lập.
+A hash chain alone does not stop an attacker with permissions to rewrite the entire log and recompute the chain. Checkpoints/signing keys must be protected, administrative roles separated, and copies stored in an independent trust domain.
 
-## 22. Access control cho audit record
+## 22. Access control for audit records
 
-Audit log chứa thông tin về key inventory, principal, tenant, policy và hoạt động mật mã. Dù không có raw key, dữ liệu này vẫn nhạy cảm.
+Audit logs contain information about key inventory, principals, tenants, policies, and cryptographic activity. Even without raw keys, this data remains sensitive.
 
-Phân quyền nên tách:
+Permissions should be separated:
 
-- Application writer: chỉ append event thuộc service của mình.
-- Security auditor: đọc event theo phạm vi được giao.
-- SOC analyst: truy vấn và tạo detection, không sửa raw archive.
-- Platform administrator: quản trị hạ tầng nhưng không tự xóa evidence.
-- Compliance owner: quản lý retention/legal hold theo quy trình.
+- Application writer: only appends events belonging to its own service.
+- Security auditor: reads events within assigned scope.
+- SOC analyst: queries and builds detections without modifying raw archives.
+- Platform administrator: administers infrastructure without unilaterally deleting evidence.
+- Compliance owner: manages retention/legal holds per procedure.
 
-Không cấp quyền sửa raw audit record cho principal có quyền tạo key. Truy vấn audit cũng cần được audit nếu có dữ liệu tenant hoặc hoạt động nhạy cảm.
+Do not grant raw audit record modification permissions to principals with key creation permissions. Audit queries themselves also need auditing if sensitive tenant data or activities are involved.
 
-## 23. Monitoring và phát hiện bất thường
+## 23. Monitoring and anomaly detection
 
-KeyCreated event có thể làm đầu vào cho detection rule. Một số tín hiệu cần theo dõi:
+`KeyCreated` events can feed detection rules. Signals to monitor:
 
-- Principal tạo key ngoài vai trò hoặc ngoài thời gian triển khai.
-- Tăng đột biến số lượng key được tạo.
-- Key tạo trong region/environment không được phép.
-- Algorithm, key size hoặc key usage yếu hơn policy baseline.
-- Key mới có extractable=true trong khi policy yêu cầu non-exportable.
-- Purpose, tenant hoặc owner không hợp lệ.
-- Key được tạo rồi export/disable/destroy ngay sau đó.
-- Nhiều lần tạo key thất bại hoặc authorization denied.
-- HSM/KMS provider, firmware hoặc module reference thay đổi bất thường.
-- Không có audit event cho key xuất hiện trong inventory.
+- Principal creating keys outside its role or outside deployment windows.
+- Sharp spike in the number of keys created.
+- Keys created in unauthorized regions/environments.
+- Algorithm, key size, or key usages weaker than policy baseline.
+- New key with `extractable=true` when policy requires non-exportable.
+- Invalid purpose, tenant, or owner.
+- Key created and immediately exported/disabled/destroyed.
+- Repeated key creation failures or authorization denials.
+- Anomalous changes in HSM/KMS provider, firmware, or module reference.
+- Key appearing in inventory without an audit event.
 
-Detection cần xét baseline và change window để giảm false positive. Một đợt rotation hợp lệ có thể tạo nhiều key trong thời gian ngắn; cần gắn change ticket/approval ID để correlation.
+Detection must consider baselines and change windows to reduce false positives. A legitimate rotation batch may create many keys in a short window; attach change ticket/approval IDs for correlation.
 
-## 24. Alert severity và phản ứng
+## 24. Alert severity and response
 
-Không phải mọi KeyCreated event đều cần alert. Event thành công theo policy có thể chỉ cần lưu audit và cập nhật inventory. Alert nên tập trung vào vi phạm policy hoặc pattern bất thường.
+Not every `KeyCreated` event requires an alert. Policy-compliant success events may simply be audited and update inventory. Alerts should focus on policy violations or anomalous patterns.
 
-| Tín hiệu | Mức ưu tiên gợi ý | Hành động |
+| Signal | Suggested priority | Action |
 |---|---|---|
-| Key được tạo bởi principal hợp lệ trong change window | Informational | Lưu event và inventory |
-| Key thiếu owner/purpose hoặc metadata bắt buộc | Medium | Chặn activation hoặc yêu cầu remediation |
-| Key exportable trái policy | High | Disable/contain theo runbook, điều tra |
-| Tạo key hàng loạt từ principal lạ | High | Rate limit, disable identity, kiểm tra audit |
-| Key xuất hiện trong inventory nhưng thiếu audit | High | Reconcile và điều tra gap |
-| Key creation từ identity nghi compromise | Critical | Incident response, assess key exposure và rotate/revoke |
+| Key created by valid principal within change window | Informational | Store event and update inventory |
+| Key missing owner/purpose or required metadata | Medium | Block activation or require remediation |
+| Exportable key violating policy | High | Disable/contain per runbook, investigate |
+| Bulk key creation by unfamiliar principal | High | Rate limit, disable identity, inspect audit |
+| Key present in inventory without audit | High | Reconcile and investigate gap |
+| Key creation from suspected compromised identity | Critical | Incident response, assess key exposure, and rotate/revoke |
 
-Severity cuối cùng phải theo risk model của tổ chức. Alert nên có key ID, principal, request ID, policy rule và liên kết tới audit detail, không đính kèm secret material.
+Final severity must align with the organization's risk model. Alerts should include key ID, principal, request ID, policy rule, and a link to audit details, without attaching secret material.
 
-## 25. Retention và data minimization
+## 25. Retention and data minimization
 
-Retention audit phụ thuộc yêu cầu pháp lý, hợp đồng, compliance và threat model. Key lifecycle có thể kéo dài nhiều năm; event tạo key cần được giữ đủ lâu để giải thích nguồn gốc key trong thời gian dữ liệu hoặc backup còn phụ thuộc vào nó.
+Audit retention depends on legal, contractual, compliance, and threat-model requirements. A key lifecycle may span many years; key creation events must be kept long enough to explain key origin while dependent data or backups still exist.
 
-Retention policy nên xác định:
+Retention policies should define:
 
-- Thời hạn lưu raw event và bản tổng hợp.
-- Legal hold và quy trình xóa khi hết hạn.
-- Phân loại dữ liệu theo tenant và sensitivity.
-- Mã hóa log, key quản lý log và quyền truy cập.
-- Backup/replica và cách áp dụng retention đồng nhất.
-- Data minimization: không lưu field không cần thiết.
-- Khả năng export evidence cho audit mà không lộ bí mật.
+- Storage duration for raw events and summaries.
+- Legal holds and deletion procedures upon expiration.
+- Data classification by tenant and sensitivity.
+- Log encryption, log-management keys, and access permissions.
+- Backups/replicas and uniform retention enforcement.
+- Data minimization: do not store unnecessary fields.
+- Ability to export audit evidence without exposing secrets.
 
-Không giữ log vô thời hạn chỉ vì dung lượng rẻ. Ngược lại, không xóa event tạo key khi key hoặc dữ liệu phụ thuộc vẫn còn trong retention.
+Do not keep logs indefinitely merely because storage is cheap. Conversely, do not delete key creation events while the key or dependent data remains within retention.
 
 ## 26. Key inventory reconciliation
 
-Audit event mô tả lịch sử; key inventory mô tả trạng thái tài nguyên. Hai nguồn cần được đối chiếu định kỳ.
+Audit events describe history; key inventory describes current resource state. The two sources must be reconciled periodically.
 
-Reconciliation có thể phát hiện:
+Reconciliation can detect:
 
-- Key tồn tại nhưng thiếu `KeyCreated` hoặc `KeyRestored` event.
-- Event `KeyCreated` nhưng resource không tồn tại.
-- Key owner/purpose khác inventory đã đăng ký.
-- Key version bị trùng hoặc alias ánh xạ sai.
-- Key ở trạng thái active nhưng policy đã yêu cầu disabled.
-- Key import/restore không có approval reference.
-- Key đã destroy nhưng vẫn xuất hiện trong inventory/cache.
+- Keys that exist without a `KeyCreated` or `KeyRestored` event.
+- `KeyCreated` events where no resource exists.
+- Key owner/purpose differing from registered inventory.
+- Duplicate key versions or mis-mapped aliases.
+- Keys in active state when policy requires disabled.
+- Imported/restored keys lacking approval references.
+- Destroyed keys still appearing in inventory/cache.
 
-Reconciliation không nên tự động tạo lại key hoặc xóa resource để “sửa” sai lệch. Nó tạo finding và yêu cầu quy trình remediation có approval, audit và đánh giá dependency.
+Reconciliation should not automatically recreate keys or delete resources to "fix" discrepancies. It generates findings and requires a remediation process with approvals, auditing, and dependency evaluation.
 
-## 27. Java example: mô hình hóa KeyCreated event
+## 27. Java example: modeling the KeyCreated event
 
-Ví dụ Java 17 dùng record để biểu diễn event metadata. Event chỉ chứa key reference và thuộc tính không bí mật.
+Java 17 example using records to represent event metadata. The event contains only key references and non-secret attributes.
 
 ```java
 import java.time.Instant;
@@ -511,11 +511,11 @@ record EffectiveKeyMetadata(
         String policyVersion) {}
 ```
 
-Ví dụ minh họa schema, không phải audit framework hoàn chỉnh. `EffectiveKeyMetadata` phải được tạo từ kết quả/metadata thực tế của key manager sau khi provider xác nhận key resource; không lấy các thuộc tính nhạy cảm hoặc giá trị do caller tự khai. `Instant.now()` cần đi cùng time synchronization và có thể cần ghi thêm `recordedAt` tại audit sink.
+This example illustrates schema, not a complete audit framework. `EffectiveKeyMetadata` must be constructed from actual results/metadata of the key manager after the provider confirms the key resource; do not capture sensitive attributes or unverified caller-declared values. `Instant.now()` requires time synchronization and may need `recordedAt` added at the audit sink.
 
-## 28. Java example: chỉ phát success event sau khi persist
+## 28. Java example: emitting the success event only after persistence
 
-Đoạn code sau mô tả thứ tự thao tác với KeyStore. `AuditOutbox` đại diện cho một cơ chế ghi event bền vững; production cần triển khai outbox hoặc cơ chế tương đương có retry/reconciliation.
+The following code illustrates operation ordering with a KeyStore. `AuditOutbox` represents a durable event-writing mechanism; production needs an outbox or equivalent with retries/reconciliation.
 
 ```java
 import java.io.OutputStream;
@@ -592,159 +592,159 @@ final class KeyProvisioningService {
 }
 ```
 
-Đây là skeleton để minh họa trình tự, không phải code production hoàn chỉnh. `KeyMetadataResolver` phải đọc metadata hiệu lực từ provider/key manager mà không export key material; Java JCA không có một API chuẩn chung để truy vấn mọi thuộc tính extractability của mọi provider. Với HSM/KMS, lấy key ID, attributes và provider identity từ response đáng tin của dịch vụ. File KeyStore update và audit outbox không nằm trong cùng transaction; nếu store thành công nhưng `append` thất bại, cần retry bền vững hoặc reconciliation để không mất event. Không ghi raw key, password hoặc `getEncoded()` vào event.
+This is a skeleton illustrating sequence, not production-ready code. `KeyMetadataResolver` must read effective metadata from the provider/key manager without exporting key material; Java JCA does not have a universal standard API to query all extractability attributes across every provider. With HSM/KMS, obtain key ID, attributes, and provider identity from trusted service responses. File KeyStore updates and the audit outbox are not in the same transaction; if `store` succeeds but `append` fails, durable retries or reconciliation are needed so events are not lost. Never log raw keys, passwords, or `getEncoded()` in events.
 
-## 29. Kiểm thử KeyCreated event
+## 29. Testing the KeyCreated event
 
-Test matrix cần kiểm tra cả nội dung và thời điểm phát event:
+The test matrix must verify both content and emission timing:
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected result |
 |---|---|
-| Key được tạo và persist thành công | Có đúng một logical `KeyCreated` |
-| Authorization bị từ chối | Có failure/deny event, không có success event |
-| Key generation thất bại | Ghi failure stage, không ghi KeyCreated |
-| Persist KeyStore thất bại | Không ghi success event |
-| Audit sink lỗi sau khi key đã commit | Event được giữ trong outbox/retry/reconcile |
-| Consumer nhận event trùng | Deduplicate theo event ID, giữ raw evidence theo policy |
-| Event đến trễ | occurredAt và recordedAt phân biệt rõ |
-| Key import | origin là imported, có approval/import reference |
-| Key restored | origin/event thể hiện restore, có backup reference |
-| Key có extractability trái policy | Chặn hoặc alert theo policy |
-| Event chứa raw key/password | Test phải thất bại; dữ liệu secret không được serialize |
-| Schema version mới | Consumer tương thích hoặc từ chối có kiểm soát |
+| Key created and persisted successfully | Exactly one logical `KeyCreated` |
+| Authorization denied | Failure/deny event present, no success event |
+| Key generation fails | Failure stage recorded, no KeyCreated recorded |
+| KeyStore persistence fails | No success event recorded |
+| Audit sink fails after key commit | Event retained in outbox/retry/reconciliation |
+| Consumer receives duplicate events | Deduplicate by event ID, preserve raw evidence per policy |
+| Delayed event | `occurredAt` and `recordedAt` clearly distinguished |
+| Key import | Origin is `imported`, approval/import reference present |
+| Key restored | Origin/event indicates restore, backup reference present |
+| Key extractability violates policy | Blocked or alerted per policy |
+| Event contains raw key/password | Test must fail; secret data must not be serialized |
+| New schema version | Consumer compatible or rejects in a controlled manner |
 
-Ngoài unit test, cần integration test với KMS/HSM sandbox, kiểm thử mất kết nối, retry, dead-letter, log integrity và reconciliation.
+Beyond unit tests, run integration tests with a KMS/HSM sandbox, testing disconnects, retries, dead-lettering, log integrity, and reconciliation.
 
-## 30. Những lỗi thường gặp
+## 30. Common mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Remediation |
 |---|---|---|
-| Ghi KeyCreated ngay khi nhận request | Báo key đã tồn tại dù thao tác có thể thất bại | Chỉ phát success sau commit |
-| Không ghi failure event | Không điều tra được deny/provider failure | Ghi event thất bại với error category |
-| Log raw key hoặc plaintext DEK | Tạo bản sao bí mật trong audit | Chỉ log metadata/reference |
-| Không ghi origin | Không phân biệt generated/imported/derived/restored | Thêm provenance rõ ràng |
-| Không ghi purpose/owner | Key mồ côi, khó review quyền | Bắt buộc metadata và policy |
-| Chỉ ghi requested spec | Audit không biết cấu hình thực tế | Ghi effective spec từ provider |
-| Dùng timestamp làm event ID | Có thể trùng hoặc sai thứ tự | Dùng ID duy nhất và correlation ID |
-| Audit sink lỗi bị bỏ qua | Key tồn tại nhưng thiếu bằng chứng | Outbox, retry và reconciliation |
-| Consumer không idempotent | Duplicate event làm sai inventory/alert | Deduplicate theo event ID |
-| Cho phép sửa/xóa audit cùng quyền tạo key | Attacker có thể xóa dấu vết | Tách quyền và immutable storage |
-| Không đối chiếu inventory | Key không có audit hoặc event mồ côi | Reconciliation định kỳ |
-| Giữ log quá nhiều dữ liệu | Tăng privacy risk và lộ metadata | Data minimization và retention policy |
+| Emitting KeyCreated immediately upon receiving request | Reports key exists even if operation fails | Emit success only after commit |
+| Not logging failure events | Cannot investigate denies/provider failures | Log failed events with error category |
+| Logging raw keys or plaintext DEKs | Creates another copy of secrets in the audit | Log only metadata/references |
+| Omitting origin | Cannot distinguish generated/imported/derived/restored | Add clear provenance |
+| Omitting purpose/owner | Orphaned keys, hard to review permissions | Enforce metadata and policies |
+| Logging only requested spec | Audit does not know actual configuration | Log effective spec from provider |
+| Using timestamp as event ID | Collisions or wrong ordering | Use unique ID and correlation ID |
+| Ignoring audit sink failures | Key exists without evidence | Outbox, retries, and reconciliation |
+| Non-idempotent consumers | Duplicate events corrupt inventory/alerts | Deduplicate by event ID |
+| Allowing audit edit/delete with key creation rights | Attacker can erase traces | Separate permissions and immutable storage |
+| Skipping inventory reconciliation | Keys without audits or orphaned events | Periodic reconciliation |
+| Retaining excessive data in logs | Increases privacy risk and metadata exposure | Data minimization and retention policies |
 
-## 31. Case study: phát hiện key không rõ nguồn gốc
+## 31. Case study: detecting a key of unknown origin
 
-Một nhóm vận hành phát hiện trong KMS có một key mới mang purpose `data-encryption`, nhưng inventory không có owner và audit dashboard không tìm thấy KeyCreated event tương ứng. Key có trạng thái active và policy cho phép nhiều service decrypt.
+An operations team discovers a new key in the KMS with purpose `data-encryption`, but inventory shows no owner and the audit dashboard has no matching `KeyCreated` event. The key is active and its policy allows several services to decrypt.
 
-Nhóm không tự xóa key ngay vì chưa biết ciphertext nào phụ thuộc vào nó. Họ đối chiếu KMS native audit, request ID, workload identity, region và key inventory; phát hiện key được tạo bởi một automation cũ sau khi audit forwarder mất kết nối. Key có origin generated nhưng không có change ticket hoặc owner hợp lệ.
+The team does not delete the key immediately because it is unknown which ciphertexts depend on it. They cross-check native KMS audits, request IDs, workload identities, regions, and key inventory; they discover the key was created by a legacy automation script after an audit forwarder lost connectivity. The key has origin `generated` but no valid change ticket or owner.
 
-Nhóm tạm hạn chế usage theo incident policy, xác định dependency và dữ liệu đã mã hóa, gán owner/approval sau khi xác minh, rồi rotate sang key mới nếu provenance không đủ tin cậy. Họ khôi phục audit forwarder, replay event từ nguồn gốc và bổ sung reconciliation alert khi key resource không có event. Incident được lưu lại để cải thiện outbox, monitoring và access review.
+The team temporarily restricts usage per incident policy, identifies dependencies and encrypted data, assigns an owner/approval after verification, and then rotates to a new key if provenance is insufficiently trustworthy. They restore the audit forwarder, replay events from the origin source, and add reconciliation alerts when a key resource lacks an event. The incident is documented to improve the outbox, monitoring, and access reviews.
 
-## 32. Checklist triển khai
+## 32. Implementation checklist
 
-- [ ] Định nghĩa rõ điều kiện để phát `KeyCreated`.
-- [ ] Phân biệt request, attempt, pending, success và failure.
-- [ ] Ghi event ID, schema version, occurredAt, recordedAt và correlation ID.
-- [ ] Ghi principal đã xác thực, workload, role và approval reference.
-- [ ] Ghi key ID/version, algorithm, size, key type, origin và effective usages.
-- [ ] Ghi purpose, owner, tenant, environment và provider/module reference.
-- [ ] Phân biệt generated, imported, derived, replicated và restored.
-- [ ] Không ghi raw key, private key, seed, password, PIN hoặc plaintext DEK.
-- [ ] Ghi failure event và failure stage mà không lộ secret.
-- [ ] Chỉ phát success sau khi key resource đạt trạng thái commit/persistence.
-- [ ] Có outbox/retry/reconciliation nếu audit sink không cùng transaction.
-- [ ] Consumer idempotent, xử lý duplicate, delay và out-of-order.
-- [ ] Bảo vệ audit bằng append-only/WORM, access separation và integrity checks.
-- [ ] Đồng bộ thời gian và bảo vệ timestamp provenance.
-- [ ] Có detection cho bất thường về principal, volume, algorithm, origin và policy.
-- [ ] Đối chiếu KeyCreated với key inventory định kỳ.
-- [ ] Có retention, privacy và legal hold policy.
-- [ ] Kiểm thử KMS/HSM, failure, retry, event tampering và secret leakage.
+- [ ] Clearly define conditions for emitting `KeyCreated`.
+- [ ] Distinguish request, attempt, pending, success, and failure.
+- [ ] Record event ID, schema version, occurredAt, recordedAt, and correlation ID.
+- [ ] Record authenticated principal, workload, role, and approval reference.
+- [ ] Record key ID/version, algorithm, size, key type, origin, and effective usages.
+- [ ] Record purpose, owner, tenant, environment, and provider/module reference.
+- [ ] Distinguish generated, imported, derived, replicated, and restored.
+- [ ] Never log raw keys, private keys, seeds, passwords, PINs, or plaintext DEKs.
+- [ ] Log failure events and failure stages without exposing secrets.
+- [ ] Emit success only after the key resource reaches commit/persistence state.
+- [ ] Implement outbox/retry/reconciliation if the audit sink is not transactional.
+- [ ] Idempotent consumers handling duplicates, delays, and out-of-order events.
+- [ ] Protect audits with append-only/WORM, access separation, and integrity checks.
+- [ ] Synchronize time and protect timestamp provenance.
+- [ ] Configure detections for anomalies in principal, volume, algorithm, origin, and policy.
+- [ ] Periodically reconcile KeyCreated events with key inventory.
+- [ ] Maintain retention, privacy, and legal hold policies.
+- [ ] Test KMS/HSM, failures, retries, event tampering, and secret leakage.
 
-## 33. Câu hỏi tự kiểm tra
+## 33. Self-check questions
 
-**1. KeyCreated event ghi nhận điều gì?**
+**1. What does a KeyCreated event record?**
 
-Nó ghi nhận key resource đã được tạo thành công, cùng actor, key metadata, purpose, provenance, policy và kết quả.
+It records that a key resource was successfully created, along with actor, key metadata, purpose, provenance, policy, and outcome.
 
-**2. Nhận CreateKey request có đủ để phát KeyCreated không?**
+**2. Is receiving a CreateKey request enough to emit KeyCreated?**
 
-Không. Phải chờ thao tác tạo resource hoàn tất theo contract và đạt trạng thái commit/persistence.
+No. You must wait until the resource creation operation completes per contract and reaches commit/persistence state.
 
-**3. KeyCreateFailed khác KeyCreated thế nào?**
+**3. How does KeyCreateFailed differ from KeyCreated?**
 
-KeyCreateFailed ghi thao tác thất bại; KeyCreated chỉ ghi thành công.
+`KeyCreateFailed` records a failed operation; `KeyCreated` records only success.
 
-**4. Vì sao cần event ID?**
+**4. Why is an event ID needed?**
 
-Để nhận diện duy nhất, deduplicate và liên kết retry/replay.
+For unique identification, deduplication, and linking retries/replays.
 
-**5. occurredAt khác recordedAt thế nào?**
+**5. How does occurredAt differ from recordedAt?**
 
-occurredAt là lúc hành động xảy ra; recordedAt là lúc audit sink ghi nhận bền vững.
+`occurredAt` is when the action happened; `recordedAt` is when the audit sink durably recorded it.
 
-**6. KeyCreated có được chứa raw key bytes không?**
+**6. May KeyCreated contain raw key bytes?**
 
-Không. Event chỉ chứa metadata/reference; raw key và secret phải được giữ ngoài audit log.
+No. Events contain only metadata/references; raw keys and secrets must stay out of audit logs.
 
-**7. Vì sao phải ghi origin?**
+**7. Why must origin be recorded?**
 
-Để phân biệt key được generate, import, derive, replicate hoặc restore và đánh giá provenance.
+To distinguish generated, imported, derived, replicated, or restored keys and assess provenance.
 
-**8. Requested spec khác effective spec thế nào?**
+**8. How does requested spec differ from effective spec?**
 
-Requested spec là cấu hình caller yêu cầu; effective spec là cấu hình thực tế provider đã tạo.
+Requested spec is the configuration requested by the caller; effective spec is the actual configuration created by the provider.
 
-**9. Vì sao cần purpose và owner?**
+**9. Why are purpose and owner needed?**
 
-Để xác định trách nhiệm, giới hạn usage, access review và vòng đời của key.
+To establish accountability, restrict usages, conduct access reviews, and manage the key lifecycle.
 
-**10. Key ephemeral có luôn là KeyCreated không?**
+**10. Is an ephemeral key always a KeyCreated event?**
 
-Không. Có thể cần event DataKeyGenerated riêng nếu nó không phải resource lâu dài.
+No. A separate `DataKeyGenerated` event may be needed if it is not a long-lived resource.
 
-**11. Khi nào ghi event thành công với file KeyStore?**
+**11. When is a success event written for a file KeyStore?**
 
-Sau khi entry được lưu và KeyStore persist thành công theo contract của ứng dụng.
+After the entry is stored and the KeyStore is successfully persisted per application contract.
 
-**12. Audit sink lỗi sau khi key đã tạo thì sao?**
+**12. What if the audit sink fails after key creation?**
 
-Cần outbox, retry hoặc reconciliation để bảo đảm event không bị mất.
+An outbox, retry, or reconciliation mechanism is needed to ensure the event is not lost.
 
-**13. Vì sao cần schema version?**
+**13. Why is schema versioning needed?**
 
-Để consumer xử lý thay đổi field và semantics tương thích theo thời gian.
+So consumers can handle changes to fields and semantics compatibly over time.
 
-**14. Tại sao timestamp không nên dùng làm event ID?**
+**14. Why should timestamps not be used as event IDs?**
 
-Timestamp có thể trùng, lệch clock hoặc đến sai thứ tự; cần ID duy nhất.
+Timestamps can collide, suffer clock drift, or arrive out of order; a unique ID is required.
 
-**15. Audit event có thay thế key inventory không?**
+**15. Do audit events replace key inventory?**
 
-Không. Event mô tả lịch sử; inventory mô tả trạng thái tài nguyên hiện tại. Cần đối chiếu hai nguồn.
+No. Events describe history; inventory describes current resource state. Both sources must be reconciled.
 
-**16. Vì sao phải ghi failure event?**
+**16. Why must failure events be recorded?**
 
-Để điều tra authorization denial, cấu hình sai, quota và lỗi provider/HSM/KMS.
+To investigate authorization denials, misconfigurations, quotas, and provider/HSM/KMS errors.
 
-**17. Làm thế nào phát hiện key không có audit event?**
+**17. How do you detect a key without an audit event?**
 
-Reconcile key inventory với audit source và phát finding khi thiếu event tương ứng.
+Reconcile key inventory against audit sources and raise a finding when a corresponding event is missing.
 
-**18. Hash chain có đủ bảo vệ audit log không?**
+**18. Is a hash chain sufficient to protect audit logs?**
 
-Không nếu attacker có thể sửa toàn bộ log và tính lại chain; cần bảo vệ checkpoint, quyền và bản sao độc lập.
+Not if an attacker can rewrite the entire log and recompute the chain; checkpoints, permissions, and independent copies must be protected.
 
-**19. Có nên ghi toàn bộ KMS response vào log không?**
+**19. Should the entire KMS response be logged?**
 
-Không. Chỉ chọn metadata cần thiết và loại bỏ plaintext key, credential, wrapped material không cần thiết.
+No. Select only necessary metadata and strip plaintext keys, credentials, and unnecessary wrapped material.
 
-**20. KeyCreated event có chứng minh key được dùng an toàn không?**
+**20. Does a KeyCreated event prove the key was used securely?**
 
-Không. Nó chứng minh một hành động tạo key; việc sử dụng, rotation, access và destruction cần event cùng kiểm soát riêng.
+No. It proves a key creation action; usage, rotation, access, and destruction require separate events and controls.
 
-## 34. Kết luận
+## 34. Conclusion
 
-KeyCreated event là bằng chứng audit về nguồn gốc và cấu hình ban đầu của một key resource. Event cần phân biệt yêu cầu, lần thử và kết quả tạo thành công; ghi actor, key ID/version, algorithm, origin, purpose, effective usages, provider, policy và correlation; đồng thời tuyệt đối không chứa raw key material hoặc credential.
+The `KeyCreated` event is audit evidence of the origin and initial configuration of a key resource. Events must distinguish requests, attempts, and successful creation; record actor, key ID/version, algorithm, origin, purpose, effective usages, provider, policy, and correlation; and strictly exclude raw key material or credentials.
 
-Một hệ thống đáng tin cậy cần phát success event sau khi resource được commit, ghi failure event, bảo đảm event không mất qua outbox/retry/reconciliation, bảo vệ log khỏi sửa đổi và đối chiếu audit với key inventory. KeyCreated chỉ là điểm bắt đầu của audit trail; các thao tác đọc, sử dụng, export, rotation, disable, backup, restore và destruction phải được ghi nhận riêng để theo dõi toàn bộ vòng đời khóa.
+A reliable system emits success events after the resource is committed, records failure events, ensures events are not lost via outbox/retry/reconciliation, protects logs from tampering, and reconciles audits with key inventory. `KeyCreated` is only the beginning of the audit trail; reading, usage, export, rotation, disabling, backup, restore, and destruction must be recorded separately to track the entire key lifecycle.

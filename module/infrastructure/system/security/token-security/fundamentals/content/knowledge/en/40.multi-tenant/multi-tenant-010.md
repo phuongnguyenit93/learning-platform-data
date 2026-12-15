@@ -1,52 +1,52 @@
-# Admin token và tenant isolation
+# Admin Tokens and Tenant Isolation
 
-## 1. Admin token trong hệ thống multi-tenant là gì?
+## 1. What Is an Admin Token in a Multi-Tenant System?
 
-Một nền tảng **multi-tenant** phục vụ nhiều tổ chức hoặc khách hàng trên cùng hệ thống. Mỗi tenant có người dùng, dữ liệu, cấu hình và chính sách riêng. Ví dụ, nền tảng quản lý bán hàng có tenant `acme` và tenant `northwind`; quản trị viên của Acme có thể quản lý người dùng và đơn hàng của Acme, nhưng không được đọc dữ liệu của Northwind.
+A **multi-tenant** platform serves multiple organizations or customers on the same system. Each tenant has its own users, data, configurations, and policies. For example, a sales management platform has tenants `acme` and `northwind`; Acme's administrator can manage Acme's users and orders, but must not read Northwind's data.
 
-**Admin token** là cách gọi trong ứng dụng cho access token mang quyền quản trị. OAuth 2.0 không định nghĩa một grant hay token type riêng tên là “admin token”. Về kỹ thuật, đây vẫn là access token được AS phát hành sau khi xác thực client/chủ thể và áp dụng chính sách cấp quyền. Token có thể mang scope, role hoặc claim tùy chỉnh để biểu đạt quyền quản trị.
+**Admin token** is an application-level term for an access token carrying administrative privileges. OAuth 2.0 does not define a dedicated grant or token type called an "admin token". Technically, it remains an access token issued by the AS after authenticating the client/subject and applying issuance policies. The token may carry scopes, roles, or custom claims to express administrative privileges.
 
-Điều quan trọng là quyền quản trị phải gắn với **phạm vi tenant cụ thể**. Một token có role `TENANT_ADMIN` nhưng không xác định tenant hoặc không được kiểm tra tenant khi xử lý request có thể dẫn đến lỗi truy cập chéo tenant (*cross-tenant access*).
+Critically, administrative privileges must be bound to a **specific tenant scope**. A token holding the `TENANT_ADMIN` role without a tenant binding or without tenant enforcement during request handling can cause *cross-tenant access* vulnerabilities.
 
-Tenant isolation (cách ly tenant) là tập hợp các kiểm soát bảo đảm một tenant chỉ truy cập dữ liệu và tài nguyên mà nó được phép sử dụng. Kiểm soát này phải được thực thi xuyên suốt:
+Tenant isolation is the set of controls ensuring a tenant can access only the data and resources it is permitted to use. These controls must be enforced end-to-end:
 
-- Tại API: xác thực token, kiểm tra tenant và quyền của actor trên tenant mục tiêu.
-- Tại tầng nghiệp vụ: xác minh thao tác có hợp lệ với đối tượng thuộc tenant đó hay không.
-- Tại tầng dữ liệu: mọi truy vấn, cập nhật và xóa đều được ràng buộc tenant.
-- Tại cache, file, search index, message queue và job nền: dữ liệu phải giữ đúng tenant context.
-- Trong audit và vận hành: ghi nhận ai đã thực hiện hành động quản trị, trên tenant nào và vì lý do gì.
+- At the API: validate the token, verify the tenant, and verify the actor's permissions on the target tenant.
+- At the business layer: verify the operation is valid for objects belonging to that tenant.
+- At the data layer: every query, update, and delete is constrained by tenant.
+- In caches, files, search indexes, message queues, and background jobs: data must retain the right tenant context.
+- In auditing and operations: record who performed the administrative action, on which tenant, and why.
 
-**Một token hợp lệ không tự động cho phép truy cập mọi tenant.** Chữ ký chứng minh token được phát hành bởi issuer có khóa tin cậy và chưa bị sửa; scope/role biểu đạt quyền đã cấp; tenant policy xác định quyền đó áp dụng ở đâu.
+**A valid token does not automatically grant access to every tenant.** A signature proves the token was issued by an issuer with a trusted key and was not altered; scopes/roles express granted permissions; tenant policy determines where those permissions apply.
 
-## 2. Phân biệt các loại danh tính quản trị
+## 2. Distinguishing Types of Administrative Identities
 
-Không nên gộp mọi quản trị viên thành một role toàn cục. Một nền tảng thường có nhiều nhóm actor:
+Never collapse all administrators into a single global role. A platform typically has multiple actor categories:
 
-| Actor | Phạm vi | Ví dụ quyền |
+| Actor | Scope | Example Permissions |
 |---|---|---|
-| Tenant administrator | Một tenant được gán | Quản lý user, cấu hình và tài nguyên của tenant đó |
-| Tenant operator | Một tenant, quyền giới hạn | Xem trạng thái, xử lý tác vụ vận hành được phép |
-| Platform administrator | Nền tảng hoặc các tenant được ủy quyền rõ ràng | Quản lý cấu hình nền tảng, xử lý sự cố có kiểm soát |
-| Support operator | Tenant được cấp quyền hỗ trợ trong thời gian nhất định | Xem metadata hoặc hỗ trợ một chức năng cụ thể |
-| Service administrator | Workload/service account | Thực hiện tác vụ tự động được cấp quyền, không mặc nhiên có quyền người dùng |
+| Tenant administrator | One assigned tenant | Manage users, settings, and resources of that tenant |
+| Tenant operator | One tenant, limited privileges | View status, perform permitted operational tasks |
+| Platform administrator | Platform or explicitly authorized tenants | Manage platform settings, handle controlled incident response |
+| Support operator | Specific tenant granted support access for a bounded time | View metadata or assist with a specific function |
+| Service administrator | Workload/service account | Execute authorized automated tasks; does not inherit user rights by default |
 
-Một nhân viên hỗ trợ không nên dùng token của platform administrator để xử lý mọi yêu cầu khách hàng. Hãy cấp quyền hỗ trợ theo tenant, mục đích, loại thao tác và thời hạn. Với platform administrator, cần tách quyền vận hành nền tảng khỏi quyền đọc nội dung dữ liệu khách hàng.
+A support agent should not use a platform administrator token to handle routine customer requests. Grant support permissions scoped by tenant, purpose, operation type, and duration. For platform administrators, separate platform operational permissions from reading customer data contents.
 
-### Role, scope và tenant là ba chiều khác nhau
+### Role, Scope, and Tenant Are Three Separate Dimensions
 
-| Thành phần | Trả lời câu hỏi | Ví dụ |
+| Component | Question Answered | Example |
 |---|---|---|
-| Role | Actor thuộc nhóm trách nhiệm nào? | `TENANT_ADMIN` |
-| Scope | API cho phép thao tác nào? | `users.manage`, `settings.update` |
-| Tenant context | Quyền áp dụng trên tenant nào? | `tenant_id=acme` |
-| Resource/object policy | Actor có được thao tác đối tượng cụ thể không? | User cần sửa thuộc tenant Acme |
-| Audience | Token dành cho API nào? | `urn:service:tenant-admin-api` |
+| Role | Which responsibility group does the actor belong to? | `TENANT_ADMIN` |
+| Scope | Which API operations are permitted? | `users.manage`, `settings.update` |
+| Tenant context | Which tenant do the permissions apply to? | `tenant_id=acme` |
+| Resource/object policy | May the actor operate on the specific object? | Target user belongs to tenant Acme |
+| Audience | Which API is the token intended for? | `urn:service:tenant-admin-api` |
 
-Role `TENANT_ADMIN` không có ý nghĩa đầy đủ nếu không biết tenant nào. Scope `users.manage` cũng không đủ để quyết định người dùng mục tiêu có thuộc tenant mà actor quản trị hay không.
+The `TENANT_ADMIN` role has no complete meaning without knowing which tenant. Nor does the `users.manage` scope determine whether the target user belongs to the tenant managed by the actor.
 
-## 3. Claims thường gặp trong admin access token
+## 3. Common Claims in Admin Access Tokens
 
-Một JWT access token dành cho Tenant Admin API có thể có payload minh họa:
+A JWT access token for a Tenant Admin API might have an illustrative payload:
 
 ```json
 {
@@ -64,36 +64,36 @@ Một JWT access token dành cho Tenant Admin API có thể có payload minh h�
 }
 ```
 
-Đây là ví dụ minh họa. `roles`, `tenant_id` và `amr` không phải lúc nào cũng là claims bắt buộc trong mọi OAuth access token; ý nghĩa và tên claim phải được AS và Resource Server thống nhất. Với JWT access token theo RFC 9068, cần tuân thủ profile tương ứng và kiểm tra loại token.
+This is an illustrative example. `roles`, `tenant_id`, and `amr` are not always mandatory claims in every OAuth access token; claim names and meanings must be agreed upon between the AS and Resource Server. For JWT access tokens following RFC 9068, adhere to the corresponding profile and validate the token type.
 
-| Claim | Ý nghĩa | Kiểm tra ở đâu? |
+| Claim | Meaning | Where Checked? |
 |---|---|---|
-| `iss` | Issuer phát hành token | So khớp issuer được cấu hình tin cậy |
-| `sub` | Chủ thể được token đại diện | Ánh xạ đến tài khoản/admin identity |
-| `aud` | Resource Server nhận token | Phải chứa audience của Admin API hiện tại |
-| `client_id` | OAuth client đã xin token | Giới hạn client được phép dùng admin API |
-| `scope` / `scp` | Quyền API được cấp | Kiểm tra ở endpoint/action |
-| `roles` | Nhóm vai trò theo hợp đồng ứng dụng | Áp chính sách role và phạm vi |
-| `tenant_id` | Tenant mà token bị ràng buộc | So khớp với tenant mục tiêu |
-| `exp`, `nbf` | Giới hạn hiệu lực theo thời gian | Kiểm tra mỗi lần xác thực |
-| `jti` | Định danh token | Hỗ trợ audit/denylist nếu có cơ chế |
-| `amr` / `acr` | Thông tin phương thức hoặc mức xác thực (nếu profile cung cấp) | Dùng cho step-up policy khi cần |
+| `iss` | Issuer that issued the token | Match against configured trusted issuer |
+| `sub` | Subject represented by the token | Map to account/admin identity |
+| `aud` | Receiving Resource Server | Must include the current Admin API's audience |
+| `client_id` | OAuth client that requested the token | Restrict clients allowed to use the admin API |
+| `scope` / `scp` | Granted API permissions | Checked at endpoint/action |
+| `roles` | Role set per application contract | Enforce role and scope policies |
+| `tenant_id` | Tenant the token is bound to | Match against target tenant |
+| `exp`, `nbf` | Time-validity bounds | Checked on every validation |
+| `jti` | Token identifier | Supports auditing/denylists if implemented |
+| `amr` / `acr` | Authentication method or level info (if provided by profile) | Used for step-up policies when required |
 
-**Không tin claim trước khi xác thực token.** Với JWT, phải xác minh chữ ký bằng khóa tin cậy, issuer, audience, thời hạn, loại token và các điều kiện của profile trước khi dùng `tenant_id` hoặc `roles`. Với opaque token, Resource Server phải introspect hoặc dùng cơ chế xác thực tương đương.
+**Never trust claims before validating the token.** For JWTs, verify the signature with trusted keys, issuer, audience, expiration, token type, and profile requirements before using `tenant_id` or `roles`. For opaque tokens, the Resource Server must introspect or use an equivalent verification mechanism.
 
-### Tenant của token khác tenant mục tiêu của request
+### Token Tenant Differs from Request Target Tenant
 
-Một điểm dễ nhầm là `tenant_id` trong token và `targetTenantId` trong URL có thể là hai giá trị khác nhau.
+A common confusion is that `tenant_id` in the token and `targetTenantId` in the URL may be two distinct values.
 
-- Với **tenant admin**, token thường bị ràng buộc vào một tenant. API phải yêu cầu `targetTenantId` trùng với tenant đã được xác thực trong token.
-- Với **platform/support operator**, token có thể không mang một tenant duy nhất. Tuy nhiên, việc chọn tenant mục tiêu phải được kiểm tra qua grant/assignment phía server, gồm thao tác được phép, lý do, thời hạn và phê duyệt nếu chính sách yêu cầu.
-- Không được coi việc client gửi `X-Tenant-Id` hoặc `tenantId` trong body là bằng chứng rằng actor có quyền với tenant đó.
+- For a **tenant admin**, the token is usually bound to one tenant. The API must require `targetTenantId` to match the verified tenant in the token.
+- For a **platform/support operator**, the token may not carry a single tenant. However, selecting a target tenant must be checked against a server-side grant/assignment specifying allowed actions, reason, duration, and approvals if policy requires them.
+- Never treat client-sent `X-Tenant-Id` or `tenantId` in the request body as proof that the actor has permissions on that tenant.
 
-Nếu một actor có quyền trên nhiều tenant, có thể dùng danh sách assignment phía server hoặc token exchange để phát hành token mới bị giới hạn cho một tenant và một tập scope. Tránh nhét danh sách hàng nghìn tenant vào access token; token lớn, khó thu hồi quyền từng tenant và dễ gây sai lệch khi membership thay đổi.
+If an actor has permissions across multiple tenants, use server-side assignment lists or token exchange to issue a new token scoped to one tenant and one set of scopes. Avoid cramming lists of thousands of tenants into an access token; tokens grow large, per-tenant revocation becomes hard, and claims quickly drift when memberships change.
 
-## 4. Luồng cấp và sử dụng admin token
+## 4. Issuance and Usage Flow for Admin Tokens
 
-Một luồng đăng nhập quản trị viên người dùng thường dùng OpenID Connect Authorization Code Flow với PKCE. Sau khi xác thực và hoàn tất MFA/step-up theo policy, AS cấp access token cho Admin API. ID token phục vụ client hiểu sự kiện đăng nhập; **không dùng ID token thay access token để gọi API**.
+A human administrator login flow typically uses OpenID Connect Authorization Code Flow with PKCE. After authenticating and completing MFA/step-up per policy, the AS issues an access token for the Admin API. The ID token informs the client about the login event; **never use an ID token in place of an access token to call an API**.
 
 ```mermaid
 sequenceDiagram
@@ -103,33 +103,33 @@ sequenceDiagram
     participant API as Tenant Admin API
     participant DB as Tenant Data
 
-    A->>C: Đăng nhập + MFA theo policy
+    A->>C: Login + MFA per policy
     C->>AS: Authorization Code + PKCE
-    AS->>AS: Xác thực admin, tenant assignment và quyền
-    AS-->>C: Access token cho Tenant Admin API
+    AS->>AS: Verify admin, tenant assignment, and permissions
+    AS-->>C: Access token for Tenant Admin API
     C->>API: PATCH /tenants/acme/settings + Bearer token
-    API->>API: Xác minh issuer, signature, audience, exp
-    API->>API: Kiểm tra scope, role và tenant=acme
-    API->>DB: Cập nhật dữ liệu với tenant predicate
-    DB-->>API: Kết quả trong tenant acme
-    API-->>C: 200 OK hoặc 403 Forbidden
+    API->>API: Verify issuer, signature, audience, exp
+    API->>API: Check scope, role, and tenant=acme
+    API->>DB: Update data with tenant predicate
+    DB-->>API: Result within tenant acme
+    API-->>C: 200 OK or 403 Forbidden
 ```
 
-Với service-to-service administration, workload có thể dùng Client Credentials hoặc workload identity phù hợp. Token của service chỉ có quyền tác vụ tự động đã được cấp; không gán `TENANT_ADMIN` toàn cục chỉ vì workload chạy trong mạng nội bộ.
+For service-to-service administration, workloads can use Client Credentials or an appropriate workload identity. Service tokens hold only granted automated-task permissions; never grant global `TENANT_ADMIN` merely because a workload runs inside an internal network.
 
-### Cấp token theo nguyên tắc tối thiểu
+### Least-Privilege Token Issuance
 
-- Chỉ phát admin token sau khi xác thực actor và kiểm tra assignment/approval.
-- Giới hạn audience cho đúng Admin API.
-- Chỉ cấp scope cần cho tác vụ, ví dụ `users.read` thay vì `users.manage` nếu chỉ xem.
-- Ràng buộc tenant trong token hoặc trong grant được kiểm tra phía server.
-- Access token quản trị có TTL ngắn phù hợp độ nhạy cảm; refresh token nếu có phải được bảo vệ và xoay vòng theo policy.
-- Với hành động nhạy cảm, yêu cầu xác thực mạnh hơn hoặc step-up authentication; không chỉ dựa vào việc token còn hạn.
-- Tách client của admin console, automation và service backend; không dùng chung credential.
+- Issue admin tokens only after authenticating the actor and verifying assignments/approvals.
+- Restrict the audience strictly to the right Admin API.
+- Grant only the scopes needed for the task, e.g., `users.read` instead of `users.manage` for read-only work.
+- Bind the tenant in the token or in a server-verified grant.
+- Give administrative access tokens short TTLs suited to sensitivity; protect and rotate refresh tokens if used per policy.
+- For sensitive actions, require stronger authentication or step-up authentication; never rely solely on the token being unexpired.
+- Separate clients for the admin console, automation, and backend services; never share credentials.
 
-## 5. Kiểm tra tenant isolation ở API
+## 5. Checking Tenant Isolation in the API
 
-Giả sử endpoint quản lý người dùng:
+Suppose a user management endpoint is:
 
 ```http
 PATCH /tenants/acme/users/user-901
@@ -139,17 +139,17 @@ Content-Type: application/json
 { "enabled": false }
 ```
 
-API cần thực hiện tuần tự:
+The API must verify sequentially:
 
-1. Xác thực access token: issuer, chữ ký hoặc introspection, audience, token type và thời hạn.
-2. Xác định actor và client đã được xác thực.
-3. Kiểm tra scope phù hợp với hành động, ví dụ `users.manage`.
-4. Kiểm tra role/assignment: actor có quyền quản trị tenant `acme` không?
-5. Tải đối tượng với điều kiện tenant: user `user-901` phải thuộc `acme`.
-6. Thực thi thay đổi trong cùng tenant context và ghi audit event.
-7. Trả lỗi phù hợp nếu tenant, đối tượng hoặc quyền không khớp.
+1. Authenticate the access token: issuer, signature or introspection, audience, token type, and expiration.
+2. Identify the authenticated actor and client.
+3. Verify the scope matches the action, e.g., `users.manage`.
+4. Verify role/assignment: is the actor authorized to manage tenant `acme`?
+5. Load the target object with a tenant condition: user `user-901` must belong to `acme`.
+6. Execute the change within the same tenant context and log an audit event.
+7. Return an appropriate error if tenant, object, or permissions do not match.
 
-Đối với tenant admin, điều kiện đơn giản thường là:
+For a tenant admin, the basic condition is typically:
 
 ```text
 validated_token.tenant_id == requested_tenant_id
@@ -158,20 +158,20 @@ AND has_scope(validated_token, "users.manage")
 AND user.tenant_id == requested_tenant_id
 ```
 
-Đây là mô hình minh họa. Quyền thực tế có thể dùng policy engine hoặc authorization service; điểm bắt buộc là mọi thành phần tenant/resource phải được kiểm tra từ dữ liệu đáng tin cậy.
+This is an illustrative model. Real permissions may use a policy engine or authorization service; the mandatory rule is that every tenant/resource element is verified from trusted data.
 
-### Không lấy tenant từ header chưa được tin cậy
+### Never Take the Tenant from an Untrusted Header
 
-Ví dụ nguy hiểm:
+Dangerous example:
 
 ```java
 String tenantId = request.getHeader("X-Tenant-Id");
 return userRepository.findById(userId);
 ```
 
-Đoạn này để client tự chọn tenant qua header và truy vấn user chỉ bằng ID. Nếu ID đoán được hoặc bị lộ, request có thể đọc/sửa dữ liệu tenant khác.
+This lets the client pick a tenant via header and queries the user solely by ID. If IDs are guessable or leaked, the request can read/modify another tenant's data.
 
-Thiết kế đúng phải tạo tenant context sau khi xác thực và phân quyền:
+A proper design establishes the tenant context after authentication and authorization:
 
 ```java
 String targetTenant = pathVariableTenantId;
@@ -182,15 +182,15 @@ User user = userRepository
     .orElseThrow(NotFoundException::new);
 ```
 
-Tenant context phải đến từ token/grant đã xác thực và quyết định authorization của server. Path parameter có thể chỉ định tài nguyên đích, nhưng không tự cấp quyền. Tránh dùng một biến tenant toàn cục hoặc ThreadLocal không được dọn sạch giữa các request trong thread pool.
+The tenant context must derive from a verified token/grant and server-side authorization decision. Path parameters may designate the target resource, yet they never grant permissions on their own. Avoid storing tenant state in a global variable or a `ThreadLocal` that is not cleared between requests in a thread pool.
 
-## 6. Cô lập tenant ở tầng dữ liệu
+## 6. Isolating Tenants at the Data Layer
 
-Kiểm tra API là cần thiết nhưng chưa đủ. Một endpoint có thể xác thực đúng token rồi vẫn truy vấn nhầm dữ liệu nếu câu SQL thiếu tenant predicate.
+API checks are necessary but insufficient. An endpoint can validate tokens properly and still query the wrong data if the SQL statement lacks a tenant predicate.
 
-### Luôn ràng buộc tenant trong truy vấn
+### Always Bind the Tenant in Queries
 
-Ví dụ truy vấn an toàn:
+Safe query example:
 
 ```sql
 SELECT id, email, status
@@ -199,9 +199,9 @@ WHERE tenant_id = :authorizedTenantId
   AND id = :userId;
 ```
 
-Câu truy vấn chỉ tìm user bên trong tenant đã được authorization. Không nên chỉ lấy theo `id` rồi hy vọng tầng controller đã lọc đúng.
+The query searches for users strictly within the authorized tenant. Never fetch solely by `id` hoping the controller layer filtered properly.
 
-Với update/delete cũng cần predicate tenant:
+Updates and deletes also need tenant predicates:
 
 ```sql
 UPDATE users
@@ -210,53 +210,53 @@ WHERE tenant_id = :authorizedTenantId
   AND id = :userId;
 ```
 
-Kiểm tra số bản ghi được cập nhật. Nếu bằng 0, không được báo thành công giả. Tùy chính sách chống dò ID, API có thể trả 404 để không tiết lộ đối tượng thuộc tenant khác, hoặc 403 khi cần thể hiện rõ lỗi quyền.
+Check the affected row count. If zero, never report false success. Depending on ID-enumeration policy, the API may return 404 to conceal resources belonging to another tenant, or 403 when explicit permission errors are preferred.
 
-### Các mô hình lưu trữ
+### Storage Models
 
-| Mô hình | Cách cô lập | Điểm cần chú ý |
+| Model | Isolation Mechanism | Considerations |
 |---|---|---|
-| Shared database, shared schema | Mỗi row có `tenant_id` | Mọi truy vấn và unique constraint phải bao gồm tenant khi thích hợp |
-| Schema per tenant | Mỗi tenant có schema riêng | Kiểm soát schema routing, migration và connection pool |
-| Database per tenant | Mỗi tenant có database riêng | Cấu hình connection, backup, restore và quyền vận hành phức tạp hơn |
-| Hybrid | Kết hợp shared và dedicated storage | Policy định tuyến tenant phải nhất quán giữa các dịch vụ |
+| Shared database, shared schema | Each row has `tenant_id` | All queries and unique constraints must include tenant where appropriate |
+| Schema per tenant | Each tenant has a dedicated schema | Control schema routing, migrations, and connection pools |
+| Database per tenant | Each tenant has a dedicated database | More complex connection setup, backups, restores, and operational permissions |
+| Hybrid | Combines shared and dedicated storage | Tenant routing policies must stay consistent across services |
 
-Với shared schema, cân nhắc Row-Level Security (RLS) ở database như một lớp bảo vệ bổ sung. Ứng dụng phải thiết lập tenant context an toàn cho transaction và reset context khi trả connection về pool. RLS không thay thế xác thực token; nếu ứng dụng đặt session variable tenant từ dữ liệu client tùy ý thì kẻ tấn công vẫn có thể chọn tenant khác.
+With shared schemas, consider database Row-Level Security (RLS) as an extra layer of protection. The application must set the tenant context safely for each transaction and reset context when returning connections to the pool. RLS does not replace token validation; if the app populates the tenant session variable from arbitrary client input, an attacker can still select another tenant.
 
-Các ràng buộc quan trọng khác:
+Other key constraints:
 
-- Unique constraint cho email/slug có thể cần là `UNIQUE(tenant_id, value)` thay vì unique toàn hệ thống.
-- Foreign key giữa bảng tenant-scoped cần bảo đảm hai đối tượng cùng tenant.
-- Object storage key và quyền truy cập file phải gắn tenant; không dựa vào tên file do client gửi.
-- Cache key phải bao gồm tenant, ví dụ `tenant:acme:user:user-901`.
-- Search index/filter, analytics, export và report phải duy trì tenant filter.
-- Background job và message event phải mang tenant context đã được xác thực và kiểm tra lại khi consumer xử lý.
+- Unique constraints for emails/slugs may need to be `UNIQUE(tenant_id, value)` rather than globally unique.
+- Foreign keys between tenant-scoped tables must guarantee both objects belong to the same tenant.
+- Object storage keys and file access permissions must bind the tenant; never rely on client-sent filenames.
+- Cache keys must include the tenant, e.g., `tenant:acme:user:user-901`.
+- Search indexes/filters, analytics, exports, and reports must maintain tenant filters.
+- Background jobs and message events must carry a verified tenant context and re-verify it when consumed.
 
-## 7. Platform admin, cross-tenant và break-glass
+## 7. Platform Admin, Cross-Tenant Access, and Break-Glass
 
-Platform administrator có thể cần hỗ trợ nhiều tenant, nhưng không nên dùng một token quyền toàn cục để mọi request tự do chọn tenant.
+Platform administrators may need to support multiple tenants, yet should not use a single global-privilege token where any request freely picks a tenant.
 
-Một luồng hỗ trợ an toàn nên có:
+A secure support flow should include:
 
-1. Actor đăng nhập bằng danh tính quản trị riêng và MFA/step-up theo mức độ nhạy cảm.
-2. Chọn tenant mục tiêu trong giao diện; server kiểm tra actor có assignment hoặc được phê duyệt hỗ trợ tenant đó không.
-3. Chọn hành động và mục đích; quyền được giới hạn theo scope, resource, tenant và thời hạn.
-4. Nếu cần, AS phát token exchange mới có audience Admin API và quyền tối thiểu cho tenant đó.
-5. Mọi request ghi dữ liệu đều kiểm tra lại grant và tenant; audit ghi actor, tenant, action, lý do, ticket, thời điểm và kết quả.
-6. Hết thời hạn hoặc kết thúc phiên hỗ trợ thì grant bị thu hồi; token không được tái sử dụng cho tenant khác.
+1. The actor logs in with a dedicated admin identity and MFA/step-up commensurate with sensitivity.
+2. Selects the target tenant in the UI; the server checks whether the actor has an assignment or approval to support that tenant.
+3. Selects the action and purpose; privileges are bounded by scope, resource, tenant, and duration.
+4. If needed, the AS issues a new exchanged token with the Admin API audience and minimal permissions for that tenant.
+5. Every data-modifying request re-verifies the grant and tenant; audits log actor, tenant, action, reason, ticket, timestamp, and outcome.
+6. Upon expiration or end of the support session, the grant is revoked; the token cannot be reused for another tenant.
 
-**Break-glass access** là quyền khẩn cấp dùng khi quy trình bình thường không đủ để xử lý sự cố. Nó cần lý do bắt buộc, phê duyệt hoặc hậu kiểm, thời hạn rất ngắn, cảnh báo và audit đầy đủ. Không tạo một tài khoản admin khẩn cấp dùng chung cho cả nhóm.
+**Break-glass access** is emergency access used when standard workflows are insufficient to resolve an incident. It requires a mandatory reason, approval or post-incident review, a very short lifetime, alerts, and complete auditing. Never create a shared emergency admin account used by an entire team.
 
-Nếu có tính năng impersonation (đăng nhập/thao tác dưới danh tính người dùng khác), phải phân biệt rõ:
+If impersonation (logging in or acting under another user's identity) is supported, clearly distinguish:
 
-- **Acting as / delegation:** admin vẫn là actor, người dùng là subject hoặc đối tượng được đại diện.
-- **Impersonation:** hệ thống mô phỏng danh tính người dùng; phải ghi lại admin gốc trong audit và giới hạn hành động.
+- **Acting as / delegation:** the admin remains the actor, while the user is the subject or represented party.
+- **Impersonation:** the system emulates the user's identity; the original admin must still be recorded in audits and actions must be restricted.
 
-Không chỉ thay `sub` thành user mục tiêu rồi bỏ mất admin gốc. Token/assertion cần biểu đạt actor chain theo hợp đồng tin cậy, ví dụ claim `act` nếu profile và AS hỗ trợ. Không để impersonation biến thành cách vượt qua tenant boundary.
+Never simply replace `sub` with the target user while erasing the original admin. Tokens/assertions should express the actor chain per trust contract, e.g., the `act` claim if supported by the profile and AS. Never allow impersonation to become a way around tenant boundaries.
 
-## 8. Ví dụ với Spring Security
+## 8. Spring Security Example
 
-Spring Security Resource Server có thể xác thực JWT, sau đó ứng dụng áp chính sách tenant riêng. Ví dụ dưới đây lược bỏ import và phần cấu hình authority converter; `roles` là claim tùy chỉnh đã được ánh xạ thành authorities bởi cấu hình tin cậy.
+Spring Security Resource Server can validate JWTs, after which the application enforces tenant-specific policies. The example below omits imports and authority converter configuration; `roles` is a custom claim mapped to authorities by a trusted configuration.
 
 ```java
 @Component("tenantAccessPolicy")
@@ -309,7 +309,7 @@ public class TenantAccessPolicy {
 }
 ```
 
-Controller sử dụng policy trước khi thực hiện thao tác:
+The controller applies the policy before performing operations:
 
 ```java
 @RestController
@@ -339,95 +339,95 @@ public class TenantUserController {
 }
 ```
 
-Đây là ví dụ minh họa kiến trúc. Trong production cần cấu hình issuer/JWKS, validator audience, token type, ánh xạ scope/role, kiểm soát grant cho platform admin, transaction và audit. Không gọi trực tiếp service với `tenantId` trước khi authorization hoàn tất. Với async hoặc reactive stack, cách truyền security/tenant context phải theo cơ chế context propagation của framework, tránh rò tenant giữa request.
+This illustrates the architecture. In production, configure issuer/JWKS, audience validators, token type checks, scope/role mapping, platform admin grant controls, transactions, and auditing. Never invoke services directly with `tenantId` before authorization completes. In async or reactive stacks, propagate security/tenant contexts using the framework's context propagation mechanisms to prevent tenant leakage across requests.
 
-## 9. Audit, giám sát và phản ứng sự cố
+## 9. Auditing, Monitoring, and Incident Response
 
-Admin API có khả năng thay đổi quyền và dữ liệu nên cần audit riêng. Một event quản trị hữu ích thường gồm:
+Admin APIs can alter permissions and data, so they require dedicated auditing. A useful administrative audit event typically contains:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| Actor subject/client | Ai hoặc workload nào thực hiện |
-| Actor type/role | Tenant admin, platform admin, support hay service |
-| Target tenant | Tenant bị tác động |
-| Target resource | User, setting, invoice hoặc object cụ thể |
-| Action/scope | Hành động thực hiện |
-| Reason/ticket | Lý do hoặc mã yêu cầu hỗ trợ |
-| Correlation/request ID | Liên kết log giữa các service |
-| Timestamp/result | Thời điểm và kết quả |
-| Authentication context | Mức xác thực/MFA nếu policy cho phép ghi metadata |
+| Actor subject/client | Which person or workload acted |
+| Actor type/role | Tenant admin, platform admin, support, or service |
+| Target tenant | Affected tenant |
+| Target resource | Specific user, setting, invoice, or object |
+| Action/scope | Action performed |
+| Reason/ticket | Justification or support ticket ID |
+| Correlation/request ID | Links logs across services |
+| Timestamp/result | When it occurred and outcome |
+| Authentication context | Auth method/MFA level if policy permits logging metadata |
 
-Không ghi raw access token, refresh token, secret hoặc dữ liệu cá nhân không cần thiết vào audit. Có thể ghi `jti` hoặc token fingerprint nếu cần liên kết sự kiện, nhưng phải đánh giá quyền truy cập và thời hạn lưu trữ log.
+Never write raw access tokens, refresh tokens, secrets, or unnecessary personal data into audits. You may log `jti` or a token fingerprint to correlate events, while controlling log access permissions and retention.
 
-Khi phát hiện cross-tenant access:
+When cross-tenant access is detected:
 
-1. Chặn đường truy cập hoặc vô hiệu grant/credential liên quan.
-2. Xác định actor, token issuer/audience, tenant nguồn và tenant đích qua metadata an toàn.
-3. Kiểm tra dữ liệu đã đọc/sửa/xóa, cache, file, search index và các job downstream.
-4. Thu hồi token/assignment theo khả năng; nhớ rằng đổi secret không tự vô hiệu JWT đã cấp còn hạn nếu RS xác minh offline.
-5. Khắc phục thiếu sót ở API và data layer, thêm kiểm thử hồi quy, rồi giám sát lại.
+1. Block the access path or revoke the relevant grants/credentials.
+2. Identify the actor, token issuer/audience, source tenant, and target tenant via safe metadata.
+3. Inspect read/modified/deleted data, caches, files, search indexes, and downstream jobs.
+4. Revoke tokens/assignments as possible; remember that rotating a client secret does not automatically invalidate unexpired JWTs if Resource Servers verify offline.
+5. Fix gaps at the API and data layers, add regression tests, and resume monitoring.
 
-## 10. Lỗi thường gặp
+## 10. Common Mistakes
 
-| Lỗi | Hệ quả | Cách kiểm soát |
+| Mistake | Consequence | Control |
 |---|---|---|
-| Có role admin nhưng không ràng buộc tenant | Admin tenant A có thể thao tác tenant B | Ràng buộc tenant claim/grant và kiểm tra ở mọi request |
-| Tin `X-Tenant-Id` từ client | Client tự chọn tenant khác | Lấy tenant từ token/grant đã xác thực; path chỉ là target |
-| Truy vấn theo object ID mà thiếu tenant predicate | IDOR/cross-tenant data access | Truy vấn theo cả tenant và object ID |
-| Platform admin có quyền toàn cục mọi lúc | Tăng blast radius khi token bị lộ | JIT grant, step-up, scope hẹp, TTL ngắn và audit |
-| Chỉ kiểm tra scope mà bỏ qua tenant | Scope đúng nhưng dữ liệu tenant sai | Kiểm tra scope + tenant + object policy |
-| Cache không có tenant trong key | Trả dữ liệu tenant khác | Tenant-aware cache key và invalidation |
-| RLS dùng tenant session variable từ input chưa xác thực | Kẻ tấn công đổi tenant context | Thiết lập từ security context đã xác thực trong transaction |
-| Background job thiếu tenant context | Job xử lý nhầm dữ liệu tenant | Đính kèm tenant ID có nguồn gốc tin cậy và kiểm tra khi consume |
-| Dùng ID token cho Admin API | Sai mục đích token/audience | Chỉ chấp nhận access token dành cho Admin API |
-| Impersonation làm mất actor gốc | Không truy vết được người thao tác thực | Lưu actor chain và audit cả admin lẫn subject |
-| Đổi client secret rồi cho rằng token cũ hết hiệu lực | JWT offline có thể còn dùng được đến exp | Revocation/introspection/denylist hoặc TTL ngắn |
+| Having an admin role without tenant binding | Tenant A's admin can operate on Tenant B | Bind tenant claims/grants and check on every request |
+| Trusting client-sent `X-Tenant-Id` | Client selects another tenant freely | Derive tenant from verified token/grant; path is only the target |
+| Querying by object ID without tenant predicate | IDOR/cross-tenant data access | Query by both tenant and object ID |
+| Platform admin having global access at all times | Increases blast radius if token leaks | JIT grants, step-up, narrow scopes, short TTLs, and auditing |
+| Checking only scope while skipping tenant | Right scope on wrong tenant's data | Check scope + tenant + object policy |
+| Cache lacking tenant in key | Returns another tenant's data | Tenant-aware cache keys and invalidation |
+| RLS taking tenant session variable from unverified input | Attacker swaps tenant context | Set from verified security context inside transaction |
+| Background job missing tenant context | Job processes wrong tenant's data | Attach trusted-origin tenant ID and verify upon consumption |
+| Using ID token for Admin API | Wrong token purpose/audience | Accept only access tokens meant for the Admin API |
+| Impersonation dropping original actor | Cannot trace the actual human operator | Preserve actor chain and audit both admin and subject |
+| Assuming rotating client secret invalidates old tokens | Offline JWTs may remain usable until exp | Revocation/introspection/denylists or short TTLs |
 
-## 11. Ma trận kiểm thử tenant isolation
+## 11. Tenant Isolation Testing Matrix
 
-Giả sử `admin-user-204` là Tenant Admin của `acme`, có `users.manage` và token dành cho `urn:service:tenant-admin-api`.
+Assume `admin-user-204` is Tenant Admin of `acme`, holding `users.manage` and a token for `urn:service:tenant-admin-api`.
 
-| Tình huống | Kết quả mong đợi | Lý do |
+| Scenario | Expected Result | Reason |
 |---|---|---|
-| Token hợp lệ, đúng audience, tenant Acme, scope và object cùng Acme | Cho phép nếu nghiệp vụ hợp lệ | Đúng identity, tenant và quyền |
-| Token Acme gọi `/tenants/northwind/users/...` | 403 | Tenant mục tiêu khác tenant được ràng buộc |
-| Token thiếu `tenant_id` đối với tenant-admin flow | Từ chối | Không xác định được tenant được phép |
-| Token có audience của API khác | 401 | Token không dành cho Admin API |
-| Token hết hạn hoặc issuer lạ | 401 | Không xác thực được token |
-| Scope đúng nhưng object thuộc tenant khác | 403/404 theo chính sách | Phải cô lập object theo tenant |
-| Client gửi `X-Tenant-Id: northwind` nhưng token Acme | Từ chối truy cập Northwind | Header không có thẩm quyền vượt tenant binding |
-| Platform admin có grant hỗ trợ Acme còn hiệu lực | Cho phép trong phạm vi grant | Có assignment rõ ràng |
-| Platform admin không có grant cho Northwind | 403 | Role toàn nền tảng không tự động cho phép mọi thao tác dữ liệu |
-| Grant hỗ trợ đã hết hạn | 403 | Không tiếp tục dùng quyền cũ |
-| Cache chứa dữ liệu Acme được truy cập từ Northwind | Không được trả dữ liệu Acme | Cache key phải bao gồm tenant |
-| Background event thiếu tenant context hoặc context không hợp lệ | Dừng xử lý/đưa vào dead-letter theo policy | Không đoán tenant từ payload tùy ý |
+| Valid token, right audience, Acme tenant, scope, and Acme object | Allow if business rules pass | Valid identity, tenant, and permissions |
+| Acme token calls `/tenants/northwind/users/...` | 403 | Target tenant differs from bound tenant |
+| Token missing `tenant_id` in tenant-admin flow | Deny | Cannot determine permitted tenant |
+| Token has another API's audience | 401 | Token not intended for Admin API |
+| Expired token or unknown issuer | 401 | Token fails authentication |
+| Right scope, object belongs to another tenant | 403/404 per policy | Must isolate objects by tenant |
+| Client sends `X-Tenant-Id: northwind` with Acme token | Deny Northwind access | Header has no authority to override tenant binding |
+| Platform admin with active Acme support grant | Allow within grant scope | Explicit assignment exists |
+| Platform admin without grant for Northwind | 403 | Platform role does not automatically authorize all data operations |
+| Expired support grant | 403 | Stale privilege must not remain usable |
+| Cache holding Acme data accessed from Northwind | Must not return Acme data | Cache keys must include tenant |
+| Background event missing or invalid tenant context | Stop processing/send to dead-letter per policy | Never guess tenant from arbitrary payload |
 
-Nên kiểm thử cả API, repository, cache, export, file download, message consumer và job nền. Kiểm thử chỉ ở controller không chứng minh toàn hệ thống đã cô lập tenant.
+Test APIs, repositories, caches, exports, file downloads, message consumers, and background jobs. Testing only controllers does not prove the entire system isolates tenants.
 
-## 12. Checklist triển khai
+## 12. Implementation Checklist
 
-- Admin token được định nghĩa là access token có quyền quản trị theo policy của ứng dụng; không nhầm với ID token.
-- Tenant admin, platform admin, support operator và service identity có role/client riêng.
-- Mọi token được xác minh issuer, chữ ký/introspection, audience, token type và thời hạn.
-- Tenant admin bị ràng buộc vào tenant cụ thể; platform/support admin cần grant theo tenant và mục đích.
-- Scope, role, tenant context và object-level authorization được kiểm tra độc lập.
-- Không tin tenant ID hoặc role từ header/body do client tự gửi.
-- Mọi truy vấn dữ liệu, update/delete và unique constraint được thiết kế có tenant boundary.
-- Cache, file, search, event, report và background job duy trì tenant context.
-- Platform admin dùng quyền tạm thời, step-up, approval/break-glass và audit phù hợp.
-- Impersonation lưu được actor gốc và subject được đại diện.
-- Có kiểm thử cross-tenant, IDOR, sai audience, thiếu scope, grant hết hạn và rò cache.
-- Token/credential không bị ghi vào log; có quy trình thu hồi và ứng phó sự cố.
+- Define admin tokens as access tokens carrying administrative rights under application policy; never confuse with ID tokens.
+- Give tenant admins, platform admins, support operators, and service identities distinct roles/clients.
+- Validate issuer, signature/introspection, audience, token type, and expiration on every token.
+- Bind tenant admins to specific tenants; require tenant- and purpose-scoped grants for platform/support admins.
+- Enforce scope, role, tenant context, and object-level authorization independently.
+- Never trust tenant IDs or roles from client-sent headers/bodies.
+- Design all data queries, updates/deletes, and unique constraints with a tenant boundary.
+- Preserve tenant context across caches, files, search, events, reports, and background jobs.
+- Require temporary privileges, step-up, approvals/break-glass, and auditing for platform admins.
+- Preserve both the original actor and represented subject during impersonation.
+- Test cross-tenant access, IDOR, wrong audience, missing scopes, expired grants, and cache leakage.
+- Never write tokens/credentials to logs; maintain revocation and incident response procedures.
 
-## Tài liệu tham khảo
+## References
 
-- [RFC 6749 — The OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749): access token, scope, client và authorization server.
-- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): profile JWT access token và cách Resource Server xác minh.
-- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): xác minh JWT và ngăn token bị dùng sai mục đích.
-- [RFC 8693 — OAuth 2.0 Token Exchange](https://www.rfc-editor.org/rfc/rfc8693): delegation, subject/actor token và token cho resource đích.
-- [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700): khuyến nghị bảo mật OAuth 2.0 hiện hành.
-- [OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html): ID token, xác thực người dùng và luồng OIDC.
-- [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html): nguyên tắc kiểm tra quyền và deny-by-default.
-- [Spring Security — OAuth 2.0 Resource Server JWT](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/jwt.html): cấu hình xác thực JWT ở Resource Server.
+- [RFC 6749 — The OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749): access tokens, scopes, clients, and authorization servers.
+- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): JWT access token profile and Resource Server validation.
+- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): JWT verification and preventing token misuse.
+- [RFC 8693 — OAuth 2.0 Token Exchange](https://www.rfc-editor.org/rfc/rfc8693): delegation, subject/actor tokens, and target resource tokens.
+- [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700): current OAuth 2.0 security recommendations.
+- [OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html): ID tokens, user authentication, and OIDC flows.
+- [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html): permission-checking and deny-by-default principles.
+- [Spring Security — OAuth 2.0 Resource Server JWT](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/jwt.html): configuring JWT validation in Resource Server.
 
-**Ghi nhớ:** Admin token cho biết actor đã được cấp quyền quản trị; tenant policy xác định quyền đó áp dụng trên tenant nào. Mọi thao tác phải kiểm tra token, scope/role, tenant và quyền trên đối tượng, sau đó giữ tenant boundary ở cả database, cache và các luồng xử lý nền.
+**Takeaway:** An admin token tells you the actor was granted administrative rights; tenant policy determines which tenant those rights apply to. Every operation must check the token, scope/role, tenant, and object permissions, then maintain the tenant boundary across databases, caches, and background flows.

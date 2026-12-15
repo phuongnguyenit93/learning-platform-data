@@ -1,104 +1,104 @@
-# Token caching và refresh trong giao tiếp service-to-service
+# Token Caching and Refresh in Service-to-Service Communication
 
-## 1. Vì sao phải quản lý cache và làm mới access token?
+## 1. Why Must Access Token Caching and Refresh Be Managed?
 
-Trong một hệ thống nhiều microservice, một service có thể gọi API khác hàng trăm hoặc hàng nghìn lần mỗi phút. Nếu mỗi lời gọi lại yêu cầu Authorization Server (AS) cấp access token, ứng dụng sẽ tăng độ trễ, tải lên token endpoint và rủi ro ngừng dịch vụ khi AS gặp sự cố. Vì vậy, thành phần thực hiện giao tiếp **service-to-service** thường cần một **token manager**: tái sử dụng access token đang hợp lệ, lấy token mới đúng thời điểm và không cho request đồng thời phát sinh quá nhiều lần cấp token.
+In a multi-microservice system, one service may call another API hundreds or thousands of times per minute. If every call asked the Authorization Server (AS) to issue an access token, the application would suffer higher latency, load on the token endpoint, and outage risk when the AS experiences disruption. Therefore, components performing **service-to-service** communication typically need a **token manager**: reusing still-valid access tokens, acquiring new tokens at the right time, and preventing concurrent requests from triggering excessive token issuances.
 
-Ví dụ, `billing-service` gọi `ledger-api` bằng OAuth 2.0 Client Credentials Grant:
+For example, `billing-service` calls `ledger-api` using the OAuth 2.0 Client Credentials Grant:
 
-- AS cấp access token cho audience `api://ledger` với scope `ledger:entry:create` và thời hạn 10 phút.
-- Các request phù hợp có thể dùng lại cùng access token trong khoảng thời gian nó vẫn được phép sử dụng.
-- Trước khi token hết hạn, Billing xin **access token mới** bằng credential của chính service.
-- Nếu Ledger từ chối token đã hết hạn hoặc bị thu hồi, Billing loại token không còn hợp lệ ra khỏi cache và xử lý một lần thử lại có kiểm soát.
+- The AS issues an access token for audience `api://ledger` with scope `ledger:entry:create` and a 10-minute lifetime.
+- Eligible requests can reuse the same access token while it remains permitted for use.
+- Before the token expires, Billing requests a **new access token** using the service's own credentials.
+- If Ledger rejects an expired or revoked token, Billing evicts the invalid token from cache and performs a single controlled retry.
 
-Điểm mấu chốt: **cache token** là tối ưu hóa việc lấy và sử dụng token, còn **refresh** là cơ chế duy trì quyền truy cập khi token cũ không dùng được nữa. Refresh không tự cấp thêm quyền; access token mới vẫn phải thỏa chính sách về issuer, audience, scope, tenant và quyền của caller.
+Key point: **token caching** optimizes token acquisition and reuse, whereas **refresh** maintains access when an old token can no longer be used. Refreshing does not grant extra permissions; the new access token must still satisfy policies for issuer, audience, scope, tenant, and caller permissions.
 
-Bài này tập trung vào hệ thống bảo mật token: phân biệt JWT và opaque token; access token và refresh token; OAuth 2.0/OIDC; cách tính thời hạn, bảo vệ credential, thu hồi token và chống phát lại hoặc dùng nhầm token giữa các dịch vụ.
+This lesson focuses on token security architecture: distinguishing JWTs and opaque tokens; access tokens and refresh tokens; OAuth 2.0/OIDC; computing lifetimes, protecting credentials, revoking tokens, and preventing replay or cross-service token misuse.
 
-## 2. Phân biệt các khái niệm dễ nhầm
+## 2. Distinguishing Easily Confused Concepts
 
-| Thuật ngữ | Là gì? | Có dùng gọi API nghiệp vụ không? |
+| Term | What Is It? | Used to Call Business APIs? |
 | --- | --- | --- |
-| **Access token** | Credential cho phép gọi resource server trong phạm vi quyền được cấp | Có, nếu issuer, audience, scope, hạn và policy đều phù hợp |
-| **Refresh token** | Credential dùng tại token endpoint của AS để xin access token mới theo grant được hỗ trợ | Không; không gửi tới resource server |
-| **Client credential** | Client secret, private key assertion, chứng chỉ mTLS hoặc bằng chứng workload để xác thực service với AS | Không; chỉ dùng tại cơ chế xác thực đúng đối tượng |
-| **JWT access token** | Access token có dạng JWT, có claims và chữ ký/biện pháp bảo vệ được profile xác định | Có sau khi resource server xác thực JWT |
-| **Opaque access token** | Chuỗi token mà resource server không giải mã claim theo định dạng công khai | Có, nếu introspection/cơ chế xác minh đáng tin xác nhận hợp lệ |
-| **Cached access token** | Access token đã nhận, đang được lưu tạm để tái sử dụng | Có, nếu còn hiệu lực và dùng đúng ngữ cảnh |
-| **Token refresh** | Hành động lấy access token mới; có thể bằng refresh-token grant hoặc xác thực service lại | Phụ thuộc loại grant và chính sách AS |
-| **Token revocation** | Cơ chế làm token hoặc credential không còn được chấp nhận theo chính sách | Có thể khiến cache token chưa đến hạn trở nên không hợp lệ |
+| **Access token** | Credential permitting calls to a resource server within granted permission bounds | Yes, if issuer, audience, scope, expiry, and policy all align |
+| **Refresh token** | Credential used at the AS token endpoint to request a new access token under a supported grant | No; never sent to resource servers |
+| **Client credential** | Client secret, private key assertion, mTLS certificate, or workload proof authenticating a service with the AS | No; used only at the proper authentication endpoint/channel |
+| **JWT access token** | Access token formatted as a JWT with claims and signature/protections defined by a profile | Yes, after the resource server validates the JWT |
+| **Opaque access token** | Token string whose claims cannot be decoded by resource servers via a public format | Yes, when introspection/trusted verification confirms validity |
+| **Cached access token** | Previously received access token temporarily stored for reuse | Yes, if still valid and used in the exact matching context |
+| **Token refresh** | Act of acquiring a new access token; via refresh-token grant or service re-authentication | Depends on grant type and AS policy |
+| **Token revocation** | Mechanism invalidating a token or credential ahead of schedule per policy | Can render an unexpired cached token invalid |
 
-**Hai cách “refresh” cần phân biệt rõ:**
+**Two “refresh” mechanisms to clearly distinguish:**
 
-1. **Re-acquire / renew cho Client Credentials Grant:** service xác thực lại với AS bằng client credential để xin **access token mới** qua `grant_type=client_credentials`. RFC 6749 `4.4.3 quy định AS **SHOULD NOT** cấp refresh token cho client credentials. Đây là phương thức mặc định phổ biến của machine-to-machine.
-2. **Refresh Token Grant:** một OAuth client **đã được cấp refresh token hợp lệ** gửi `grant_type=refresh_token` để xin access token mới, thường trong các luồng có ủy quyền người dùng hoặc trường hợp AS/profile cho phép. Có thể kèm refresh-token rotation. **Không tự giả định client credentials sẽ có refresh token.**
+1. **Re-acquire / renew for Client Credentials Grant:** the service re-authenticates with the AS using client credentials to request a **new access token** via `grant_type=client_credentials`. RFC 6749 Section 4.4.3 states that the AS **SHOULD NOT** issue a refresh token for client credentials. This is the common default for machine-to-machine calls.
+2. **Refresh Token Grant:** an OAuth client **that has been issued a valid refresh token** sends `grant_type=refresh_token` to obtain a new access token, typically in user-delegated flows or cases allowed by the AS/profile. May be accompanied by refresh-token rotation. **Never assume client credentials will receive a refresh token.**
 
-OIDC **ID token** dành cho OIDC client xác minh phiên đăng nhập; không dùng ID token làm access token gọi microservice. Một JWT có chữ ký hợp lệ vẫn có thể sai loại token hoặc sai audience.
+OIDC **ID tokens** are for OIDC clients verifying login sessions; never use ID tokens as access tokens to call microservices. A JWT with a valid signature can still be the wrong token type or have the wrong audience.
 
-## 3. Kiến trúc token manager trong service-to-service
+## 3. Token Manager Architecture in Service-to-Service
 
 ```mermaid
 flowchart LR
-    A[Billing service] -->|Cần gọi Ledger| M[Token manager]
-    M -->|Tra cache theo ngữ cảnh| C[(Token cache)]
-    M -->|Cache miss / cần làm mới| AS[Authorization Server]
-    AS -->|Access token và thời hạn| M
-    M -->|Access token hợp lệ| A
+    A[Billing service] -->|Needs to call Ledger| M[Token manager]
+    M -->|Lookup cache by context| C[(Token cache)]
+    M -->|Cache miss / needs renewal| AS[Authorization Server]
+    AS -->|Access token and lifetime| M
+    M -->|Valid access token| A
     A -->|Authorization: Bearer token| R[Ledger API]
     R -.->|401 invalid_token| A
-    A -.->|Invalidate token tương ứng| M
+    A -.->|Invalidate matching token| M
 ```
 
-**Token manager** nên là thành phần chuyên trách, thay vì mỗi HTTP handler tự lưu biến global và gọi token endpoint:
+**The token manager** should be a dedicated component rather than having each HTTP handler store global variables and call the token endpoint directly:
 
-- Tạo **cache key** đúng phạm vi issuer, client, audience, scope, tenant và ràng buộc khóa/certificate.
-- Trả token còn thời hạn sử dụng an toàn.
-- Khi token không có hoặc sắp hết hạn, yêu cầu token mới theo **grant được AS hỗ trợ**.
-- Hợp nhất các yêu cầu làm mới đồng thời cho cùng cache key (*single-flight*).
-- Xử lý cache invalidation khi credential thay đổi hoặc API trả lỗi token không hợp lệ.
-- Giữ bí mật client credential, refresh token và access token; không phát tán chúng sang log, URL hoặc dịch vụ không cần sử dụng.
+- Build **cache keys** properly scoped by issuer, client, audience, scope, tenant, and key/certificate binding.
+- Return tokens that still have safe remaining validity.
+- When a token is missing or nearing expiration, request a new token using a **grant supported by the AS**.
+- Coalesce concurrent refresh calls for the same cache key (*single-flight*).
+- Handle cache invalidation when credentials rotate or an API rejects a token as invalid.
+- Keep client credentials, refresh tokens, and access tokens confidential; never leak them into logs, URLs, or unrelated services.
 
-Resource server, ví dụ Ledger API, vẫn phải **tự xác thực và phân quyền**: kiểm issuer, chữ ký/introspection, audience, expiry, scope và ràng buộc khác. Sự kiện “có token trong cache” không chứng minh token còn được Ledger chấp nhận.
+The resource server—such as Ledger API—must still **independently authenticate and authorize**: checking issuer, signature/introspection, audience, expiry, scope, and other constraints. Having a token in cache does not prove Ledger will still accept it.
 
-## 4. Cache key phải tách đúng ngữ cảnh bảo mật
+## 4. Cache Keys Must Isolate Security Contexts
 
-Giả sử Billing có quyền gọi Ledger để ghi bút toán và Inventory để đọc kho. Cả hai token có thể được cấp từ cùng AS và cùng `client_id` nhưng audience và scope khác nhau. Nếu cache chỉ dùng khóa `clientId`, ứng dụng dễ lấy nhầm token Ledger để gửi sang Inventory.
+Suppose Billing is authorized to call Ledger to post entries and Inventory to read stock. Both tokens might be issued by the same AS for the same `client_id`, yet have different audiences and scopes. If the cache keys solely by `clientId`, the application can easily send Ledger's token to Inventory by mistake.
 
-Một cache key có thể gồm:
+A cache key can include:
 
 ```text
 TokenCacheKey = (
   authorizationServer / issuer,
   tokenEndpointIdentity,
   clientId + credentialVersion,
-  grantType / delegatedPrincipal (nếu có),
+  grantType / delegatedPrincipal (if applicable),
   tenant / securityContext,
   resource / expectedAudience,
   canonicalScopeSet,
-  tokenBindingKeyOrCertificateId (nếu áp dụng)
+  tokenBindingKeyOrCertificateId (if applicable)
 )
 ```
 
-**Giải thích:**
+**Explanation:**
 
-- **Issuer / AS:** token từ môi trường test không được dùng ở production; issuer không thể suy bằng hostname gần giống.
-- **Client / principal:** mỗi workload có quyền và vòng đời credential riêng. Token thay mặt user Alice không được dùng cho user Bob.
-- **Audience/resource:** Ledger và Inventory phải có ranh giới token riêng, trừ khi AS chủ động phát token đa audience và policy cho phép.
-- **Scope:** token `ledger:read` không đáp ứng yêu cầu `ledger:write`. Nếu policy cho phép token scope rộng hơn dùng ở thao tác hẹp, phải tính toán tập quyền một cách có chủ đích, không lấy ngẫu nhiên token “gần khớp”.
-- **Tenant:** token dành cho tenant A không được dùng cho tenant B. Tenant phải được xác thực qua policy, không chỉ từ input tùy ý.
-- **Sender constraint:** token gắn với khóa DPoP hoặc chứng chỉ mTLS chỉ sử dụng được với đúng khóa/chứng chỉ đã ràng buộc.
+- **Issuer / AS:** tokens from a test environment must not be used in production; issuers cannot be inferred from similar hostnames.
+- **Client / principal:** each workload has its own permissions and credential lifecycle. A token on behalf of Alice must never be used for Bob.
+- **Audience/resource:** Ledger and Inventory must maintain separate token boundaries unless the AS intentionally issues multi-audience tokens and policy permits it.
+- **Scope:** a `ledger:read` token does not satisfy `ledger:write`. If policy allows a broader-scoped token to serve a narrower operation, compute the permission set deliberately rather than grabbing a “close enough” token at random.
+- **Tenant:** tokens intended for tenant A must never be used for tenant B. Tenants must be verified via policy, not arbitrary input.
+- **Sender constraint:** tokens bound to a DPoP key or mTLS certificate can only be used with that exact bound key/certificate.
 
-Tập scope nên được **chuẩn hóa** (bỏ phần tử trùng, sắp xếp ổn định) khi dựng cache key, nhưng không tự đổi ý nghĩa claim scope do AS quy định. Với `resource` của RFC 8707, hãy dùng định danh/URI canonical theo hợp đồng AS; không đoán rằng resource request luôn bằng chính giá trị `aud` đã phát hành.
+Scope sets should be **canonicalized** (deduplicated, deterministically sorted) when constructing cache keys, without altering the AS-defined meaning of scope claims. With RFC 8707 `resource`, use the canonical identifier/URI per the AS contract; never assume the request `resource` always equals the emitted `aud` value.
 
-**Ví dụ sai:**
+**Incorrect example:**
 
 ```java
-Map<String, String> tokenCache; // key chỉ là clientId
+Map<String, String> tokenCache; // keyed only by clientId
 String token = tokenCache.get("billing-prod");
-sendTokenToEveryService(token);  // sai audience/scope
+sendTokenToEveryService(token);  // wrong audience/scope
 ```
 
-**Ví dụ hướng thiết kế phù hợp:**
+**Proper design direction:**
 
 ```text
 tokenFor(client="billing-prod",
@@ -112,13 +112,13 @@ tokenFor(client="billing-prod",
          tenant="tenant-01")
 ```
 
-Hai lời gọi phải được quản lý như hai ngữ cảnh cấp token khác nhau.
+Both calls must be managed as two distinct token-issuance contexts.
 
-## 5. Tính thời hạn token: không đợi đúng giây `exp`
+## 5. Calculating Token Lifetime: Don't Wait Until the Exact `exp` Second
 
-### 5.1. Từ thời gian phản hồi và các claims
+### 5.1. From Response Duration and Claims
 
-Phản hồi token endpoint điển hình:
+Typical token endpoint response:
 
 ```http
 HTTP/1.1 200 OK
@@ -134,52 +134,52 @@ Pragma: no-cache
 }
 ```
 
-`expires_in=600` cho biết thời gian sống tính bằng giây theo phản hồi AS. Nếu access token là JWT, payload có thể bao gồm `exp`, `nbf`, `iat`. Dịch vụ **không được coi payload JWT tự giải mã là bằng chứng đáng tin**; token phải được xác minh ở resource server, và token manager chỉ có thể đọc `exp` làm giới hạn bổ sung trong điều kiện định dạng/hợp đồng issuer đáng tin. Nếu opaque token thì client không thể tự suy `exp` từ chuỗi token.
+`expires_in=600` indicates the lifetime in seconds from the AS response. If the access token is a JWT, the payload may include `exp`, `nbf`, and `iat`. Services **must not treat self-decoded JWT payloads as trusted proof**; tokens must be validated at the resource server, and the token manager may only read `exp` as an additional cap under a trusted issuer format/contract. For opaque tokens, the client cannot infer `exp` from the token string.
 
-Một chiến lược thực hành là sử dụng **hạn sớm nhất** giữa thời gian do AS thông báo và hạn token đã được xác minh/đảm bảo theo hợp đồng:
+A practical strategy uses the **earliest deadline** between the AS-reported duration and the verified/contractually guaranteed token expiry:
 
 ```text
-now = thời điểm nhận token response
+now = timestamp when token response was received
 expiryFromResponse = now + expires_in
-expiryFromVerifiedToken = JWT exp (nếu sẵn có và đáng tin)
+expiryFromVerifiedToken = JWT exp (if available and trusted)
 
 absoluteExpiry = min(expiryFromResponse, expiryFromVerifiedToken)
 usableUntil = absoluteExpiry - safetyMargin - perKeyJitter
 ```
 
-Nếu chỉ biết `expires_in`, dùng nó làm cơ sở và áp dụng khoảng dự phòng; không bắt buộc phải giải mã JWT ở client. Nếu AS cung cấp lifetime ngắn bất thường hoặc tham số không hợp lệ, phải xử lý như lỗi cấu hình/cấp token thay vì tiếp tục dùng token có hạn âm.
+If only `expires_in` is known, use it as the baseline and apply the safety margin; clients do not need to decode JWTs. If the AS returns an abnormally short lifetime or invalid parameters, treat it as a configuration/issuance error rather than continuing with a negatively bounded token.
 
-### 5.2. Vì sao cần khoảng dự phòng (*safety margin*)?
+### 5.2. Why Is a Safety Margin Needed?
 
-Giả sử một token được cấp hạn 10 phút:
+Suppose a token is issued with a 10-minute lifetime:
 
-- Tại giây `0`, Billing nhận token.
-- Tại phút `9:10`, Billing chuẩn bị một request có thể phải đi qua mạng, cân bằng tải và queue ngắn.
-- Nếu chờ đến đúng phút `10:00` để đổi, request có thể tới Ledger sau khi token đã hết hạn và bị từ chối.
+- At second `0`, Billing receives the token.
+- At minute `9:10`, Billing prepares a request that must traverse networks, load balancers, and brief queues.
+- Waiting until minute `10:00` to renew risks the request arriving at Ledger after expiration and being rejected.
 
-Bởi vậy Billing có thể coi token cần được làm mới từ khoảng phút `9:00` hoặc sớm hơn theo độ trễ thực tế. Ví dụ **margin 60 giây** cho TTL 600 giây chỉ là cấu hình minh họa; với TTL 30 giây thì margin 60 giây sẽ khiến token luôn ở trạng thái “sắp hết hạn”. Cần điều chỉnh theo TTL, clock skew, network latency và nhu cầu vận hành.
+Therefore, Billing can consider the token due for renewal around minute `9:00` or earlier depending on real latency. An example **60-second margin** for a 600-second TTL is illustrative only; for a 30-second TTL, a 60-second margin would keep the token perpetually “about to expire”. Tune based on TTL, clock skew, network latency, and operational needs.
 
 ```mermaid
 flowchart LR
-  A[Nhận token t=0] --> B[Dùng cache ở khoảng an toàn]
-  B --> C[Ngưỡng làm mới trước exp]
-  C --> D[Token mới được cấp]
-  D --> E[Cache tiếp tục sử dụng]
+  A[Receive token t=0] --> B[Use cache during safe window]
+  B --> C[Refresh threshold before exp]
+  C --> D[New token issued]
+  D --> E[Cache continues serving]
 ```
 
-**Clock skew:** đồng hồ AS, client và resource server có thể không hoàn toàn đồng bộ; phép kiểm `exp/nbf` nên áp dụng lệch giờ nhỏ được kiểm soát ở resource server. Đồng bộ NTP đáng tin vẫn cần thiết. Không dùng “cho phép clock skew 30 phút” để che lỗi đồng hồ.
+**Clock skew:** AS, client, and resource server clocks may not align perfectly; `exp/nbf` checks at the resource server should apply a small, controlled skew allowance. Reliable NTP synchronization remains essential. Never use a “30-minute clock skew allowance” to mask broken clocks.
 
-**Jitter:** nếu 100 replica đều nhận token cùng lúc rồi đều refresh ở đúng giây thứ 540, AS có thể bị tăng tải đột biến. Dùng ngưỡng làm mới chênh lệch nhẹ giữa instance hoặc cache key, kết hợp single-flight/backoff. Jitter không được đẩy token vượt quá thời điểm hết hạn.
+**Jitter:** if 100 replicas all acquire tokens simultaneously and all refresh at exact second 540, the AS can face traffic spikes. Add slight variance to refresh thresholds across instances or cache keys, combined with single-flight/backoff. Jitter must never push usage past the expiration timestamp.
 
-### 5.3. Không hiểu nhầm thời gian cache với quyền truy cập
+### 5.3. Do Not Confuse Cache Lifetime with Access Rights
 
-**TTL trong cache không phải là quyết định cuối cùng về quyền.** Token có thể đã bị AS thu hồi, client bị vô hiệu, audience policy thay đổi, hoặc backend áp dụng chính sách mới. Nếu có cơ chế revoke/introspection/denylist, resource server có thể từ chối token trước khi nó hết hạn. Token manager phải xử lý phản hồi đó.
+**Cache TTL is not the final decision on authorization.** A token may have been revoked by the AS, the client disabled, audience policies changed, or backend policies updated. If revocation/introspection/denylist mechanisms exist, the resource server can reject a token before expiration. The token manager must handle those rejections.
 
-## 6. Hai cơ chế lấy token mới
+## 6. Two Ways to Acquire a New Token
 
-### 6.1. Client Credentials: lấy access token mới bằng credential của service
+### 6.1. Client Credentials: Acquiring a New Access Token with Service Credentials
 
-Đây là trường hợp điển hình khi service gọi service với quyền của chính workload.
+This is the standard case when a service calls another service under its own workload permissions.
 
 ```http
 POST /oauth2/token HTTP/1.1
@@ -192,13 +192,13 @@ scope=ledger%3Aentry%3Acreate&
 resource=https%3A%2F%2Fapi.example.test%2Fledger
 ```
 
-Biểu diễn dòng được xuống hàng cho dễ đọc; request form thực tế phải được mã hóa chính xác. `resource` là Resource Indicator theo RFC 8707, chỉ dùng nếu AS hỗ trợ.
+Line breaks are for readability; real form bodies must be properly encoded. `resource` is a Resource Indicator per RFC 8707, used only if supported by the AS.
 
-Khi token gần hết hạn, Billing có thể gọi lại **cùng loại grant** để xin token mới, với policy được AS kiểm tra lại. Không cần (và thường không có) refresh token. Nếu client secret đã bị thu hồi hoặc client bị vô hiệu, AS phải từ chối; không dùng token cũ vô thời hạn để “vượt lỗi”.
+When the token nears expiration, Billing calls the **same grant type** again to obtain a fresh token, with policy re-evaluated by the AS. No refresh token is needed (or typically present). If the client secret has been revoked or the client disabled, the AS must reject; never keep using stale tokens indefinitely to “work around errors”.
 
-### 6.2. Refresh Token Grant: chỉ khi AS thật sự cấp refresh token
+### 6.2. Refresh Token Grant: Only When the AS Actually Issues a Refresh Token
 
-Trong một số kiến trúc service đóng vai trò confidential client đại diện cho người dùng (ví dụ một BFF) hoặc theo profile khác, AS có thể cấp refresh token cùng access token. Khi đó client sử dụng:
+In architectures where a service acts as a confidential client on behalf of a user (e.g., a BFF) or under another profile, the AS may issue a refresh token alongside the access token. The client then uses:
 
 ```http
 POST /oauth2/token HTTP/1.1
@@ -211,45 +211,45 @@ refresh_token=<previous-refresh-token>&
 scope=orders%3Aread
 ```
 
-AS có thể kiểm tra client authentication, grant, refresh token có còn hiệu lực/đúng client hay không, phạm vi scope và policy hiện hành. Không gửi refresh token đến Orders API hoặc Ledger API.
+The AS checks client authentication, grant validity, whether the refresh token is still valid and belongs to that client, scope bounds, and current policies. Never send refresh tokens to the Orders API or Ledger API.
 
-**Refresh token rotation:** AS có thể phát refresh token mới và làm mất hiệu lực refresh token cũ. Client phải lưu **token mới một cách nguyên tử** trước khi các thao tác phụ thuộc sử dụng nó; các luồng cùng principal không được đồng thời đổi cùng refresh token theo cách gây replay detection hoặc ghi đè kết quả mới bằng giá trị cũ.
+**Refresh token rotation:** the AS may issue a new refresh token and invalidate the previous refresh token. The client must persist the **new token atomically** before dependent operations use it; concurrent threads for the same principal must never redeem the same refresh token simultaneously in a way that triggers replay detection or overwrites new state with old values.
 
-Không xử lý `invalid_grant` bằng cách retry mãi cùng refresh token. Nó có thể đã hết hạn, bị thu hồi, đã được dùng theo rotation hoặc không thuộc client này. Trong luồng người dùng, có thể cần người dùng xác thực/ủy quyền lại. Trong client credentials, quay lại cơ chế xin access token bằng client authentication thay vì phát minh refresh token.
+Never handle `invalid_grant` by retrying endlessly with the same refresh token. It may have expired, been revoked, already been consumed by rotation, or belong to another client. In user flows, user re-authentication/re-consent may be needed. In client credentials, revert to requesting an access token via client authentication rather than inventing a refresh token.
 
-### 6.3. Bảng quyết định
+### 6.3. Decision Table
 
-| Bối cảnh | Khi access token gần hết hạn | Lưu ý |
+| Context | When Access Token Nears Expiration | Notes |
 | --- | --- | --- |
-| `client_credentials` chuẩn của Billing | Gọi lại token endpoint bằng client credential | AS thông thường không cấp refresh token cho grant này |
-| Confidential client được cấp refresh token hợp lệ | Dùng `grant_type=refresh_token` theo policy | Cần rotation, lưu an toàn, xử lý `invalid_grant` |
-| Token exchange theo delegation | Xin/đổi token mới cho audience đích nếu AS cho phép | Không biến token cũ thành refresh token; phải còn cơ sở ủy quyền hợp lệ |
-| Workload identity federation | Lấy assertion mới từ nền tảng rồi xin/đổi access token theo giao thức được hỗ trợ | Không cache assertion nền tảng vô hạn hoặc tái dùng sai audience |
-| Token đã bị resource server từ chối | Invalidate đúng token trong cache, xem xét lấy token mới có kiểm soát | Không retry vô hạn, không tự tăng scope |
+| Standard `client_credentials` of Billing | Call token endpoint again with client credentials | AS normally does not issue refresh tokens for this grant |
+| Confidential client issued a valid refresh token | Use `grant_type=refresh_token` per policy | Requires rotation, secure storage, `invalid_grant` handling |
+| Delegated token exchange | Request/exchange a new token for target audience if AS permits | Do not turn old tokens into refresh tokens; valid authorization basis must still hold |
+| Workload identity federation | Fetch fresh platform assertion, then request/exchange access token via supported protocol | Never cache platform assertions indefinitely or reuse across wrong audiences |
+| Token rejected by resource server | Invalidate exact cached token; consider controlled re-acquisition | Never retry infinitely; never escalate scopes |
 
-## 7. Thuật toán cache an toàn và xử lý đồng thời
+## 7. Safe Caching Algorithm and Concurrency Handling
 
-### 7.1. Quy trình cơ bản
+### 7.1. Core Workflow
 
 ```mermaid
 flowchart TD
-  R[Request cần token cho ngữ cảnh K] --> L{Cache K còn dùng an toàn?}
-  L -->|Có| U[Trả access token cached]
-  L -->|Không| F{Đã có refresh cùng K đang chạy?}
-  F -->|Có| W[Chờ kết quả single-flight]
-  F -->|Không| A[Chỉ một caller xin token mới từ AS]
-  A --> V{AS trả token hợp lệ?}
-  V -->|Có| S[Lưu cache entry mới theo K]
-  V -->|Không| E[Trả lỗi / retry có giới hạn]
+  R[Request needs token for context K] --> L{Cached K still safe to use?}
+  L -->|Yes| U[Return cached access token]
+  L -->|No| F{Refresh for same K already in flight?}
+  F -->|Yes| W[Wait on single-flight result]
+  F -->|No| A[Only one caller requests new token from AS]
+  A --> V{AS returns valid token?}
+  V -->|Yes| S[Store new cache entry under K]
+  V -->|No| E[Return error / bounded retry]
   S --> U
-  W --> C{Refresh thành công?}
-  C -->|Có| U
-  C -->|Không| E
+  W --> C{Refresh succeeded?}
+  C -->|Yes| U
+  C -->|No| E
 ```
 
-**Single-flight** đảm bảo nhiều request cùng thiếu token cho **cùng một cache key** dùng chung một lần xin token đang chạy. Ví dụ 50 HTTP request cùng lúc đến Billing, cache đã hết hạn: chỉ một request liên hệ AS; 49 request còn lại chờ kết quả thay vì 50 lần gọi AS. Việc chờ cần timeout, giới hạn lượng request và cơ chế hủy phù hợp.
+**Single-flight** ensures multiple requests missing a token for the **same cache key** share a single in-progress token request. For instance, if 50 HTTP requests hit Billing simultaneously when the cache expires, only one request contacts the AS while the other 49 await the result instead of firing 50 AS calls. Waiting must enforce timeouts, bounded queues, and proper cancellation.
 
-### 7.2. Pseudocode đọc nhanh
+### 7.2. Quick-Read Pseudocode
 
 ```text
 function getAccessToken(key):
@@ -279,11 +279,11 @@ function getAccessToken(key):
     )
 ```
 
-Bước kiểm tra lại cache **bên trong single-flight** giúp tránh một request khác vừa làm mới token trước khi caller giành được quyền refresh. Không cho phép cache entry rỗng, token sai định dạng hoặc response thiếu thông tin tối thiểu trở thành token hợp lệ.
+Re-checking the cache **inside single-flight** prevents redundant issuance when another request finishes refreshing right before this caller acquires the refresh slot. Never allow empty cache entries, malformed tokens, or responses missing minimum required fields to be stored as valid tokens.
 
-### 7.3. Java minh họa cho thiết kế single-flight
+### 7.3. Illustrative Java Single-Flight Design
 
-Ví dụ Java giả định có `TokenEndpoint` thực hiện HTTP/TLS, client authentication, kiểm phản hồi và tính thời hạn. Mã dưới đây minh họa **cấu trúc phối hợp đồng thời**, không phải một OAuth client hoàn chỉnh:
+This Java example assumes a `TokenEndpoint` handling HTTP/TLS, client authentication, response validation, and lifetime calculation. The code illustrates **concurrency coordination structure**, not a complete OAuth client:
 
 ```java
 record TokenKey(
@@ -303,8 +303,8 @@ record TokenEntry(String value, Instant usableUntil) {
 }
 
 interface TokenEndpoint {
-    // Phải có timeout, xác thực server TLS, kiểm response,
-    // tính usableUntil theo expires_in/exp, margin và jitter.
+    // Must enforce timeouts, TLS server verification, response validation,
+    // and compute usableUntil from expires_in/exp, margin, and jitter.
     TokenEntry obtain(TokenKey key);
 }
 
@@ -333,7 +333,7 @@ class ServiceTokenCache {
         if (future == null) {
             future = mine;
             try {
-                // Kiểm lại để giảm cấp token thừa nếu refresh trước đã kết thúc.
+                // Re-check to avoid redundant issuance if a prior refresh just completed.
                 TokenEntry latest = cache.get(key);
                 if (latest == null || !latest.usable(clock.instant())) {
                     latest = tokenEndpoint.obtain(key);
@@ -361,102 +361,102 @@ class ServiceTokenCache {
 }
 ```
 
-Ở đây, `ConcurrentHashMap` và `CompletableFuture` là các lớp JDK thông dụng; cần import từ `java.util.concurrent`, cùng `java.time`. Ví dụ chỉ để diễn giải. Trong production phải bổ sung **deadline/timeout, cancellation, bounded pending requests, xử lý exception an toàn, theo dõi concurrency, credential manager, HTTP client tin cậy và cơ chế xử lý refresh token nếu grant có nó**.
+Here, `ConcurrentHashMap` and `CompletableFuture` are standard JDK classes requiring imports from `java.util.concurrent` along with `java.time`. This is explanatory only. Production implementations must add **deadlines/timeouts, cancellation, bounded pending requests, safe exception handling, concurrency monitoring, a credential manager, a trusted HTTP client, and refresh token handling if the grant uses one**.
 
-Đặc biệt, `invalidateIfCurrent` chỉ xóa entry nếu vẫn chứa token bị từ chối: request đến muộn mang token cũ sẽ không xóa nhầm access token **mới** vừa được request khác làm mới. Không đưa access token vào log khi debug phương thức này.
+Specifically, `invalidateIfCurrent` evicts the entry only if it still holds the rejected token: late-arriving failures carrying an old token will not mistakenly evict a **newer** access token just refreshed by another request. Never log access tokens when debugging this method.
 
-## 8. Chiến lược làm mới: lazy, proactive và cache phân tán
+## 8. Refresh Strategies: Lazy, Proactive, and Distributed Caches
 
-### 8.1. Lazy refresh (on demand)
+### 8.1. Lazy Refresh (On Demand)
 
-Chỉ khi request thực sự cần token và cache không còn trong thời gian dùng an toàn thì mới lấy token mới.
+Acquire a new token only when a request actually needs one and the cached token is no longer within its safe validity window.
 
-**Ưu điểm:** đơn giản, tránh cấp token khi service không hoạt động. **Đánh đổi:** request đầu tiên sau khoảng rảnh phải chờ token endpoint. Đây thường là lựa chọn tốt nếu service có tải thấp hoặc không cần latency cực nhỏ.
+**Advantages:** simple, avoids requesting tokens when the service is idle. **Trade-off:** the first request after an idle period waits on the token endpoint. Usually a solid choice for low-load services or when ultra-low tail latency is not required.
 
-### 8.2. Proactive refresh (làm mới trước hạn)
+### 8.2. Proactive Refresh (Background Refresh Ahead of Expiry)
 
-Token manager chủ động lấy access token mới trong một ngưỡng trước thời điểm hết hạn, khi có nhu cầu duy trì một cache entry nóng.
+The token manager proactively acquires a fresh access token within a threshold prior to expiration when keeping a hot cache entry warm is desirable.
 
-**Ưu điểm:** giảm độ trễ của request đầu tiên khi token cũ sắp hết hạn. **Đánh đổi:** có thể lấy token không dùng, làm tăng tải AS; scheduler phải được dừng đúng cách khi workload tắt và không truy vấn AS hàng loạt trên mọi replica.
+**Advantages:** reduces latency on the first request as the old token nears expiration. **Trade-off:** may fetch tokens that go unused, increasing AS load; schedulers must shut down cleanly when workloads stop and avoid querying the AS in lockstep across every replica.
 
-Chọn margin và jitter theo TTL thực tế. Không yêu cầu token mới chỉ vì “đã qua 50% TTL” nếu không có ích cho nghiệp vụ. Nếu token mới trả về TTL quá ngắn, cần sửa chính sách trước thay vì vòng lặp refresh liên tục.
+Choose margin and jitter based on actual TTL. Do not request new tokens just because “50% of TTL has passed” unless business latency justifies it. If new tokens return overly short TTLs, fix the issuance policy first rather than spinning in continuous refresh loops.
 
-### 8.3. Cache trên từng instance hay dùng kho chia sẻ?
+### 8.3. Per-Instance Cache vs. Shared Store?
 
-| Mô hình | Phù hợp | Lợi ích | Rủi ro / chi phí |
+| Model | Suitable For | Benefits | Risks / Costs |
 | --- | --- | --- | --- |
-| **In-memory per instance** | Service riêng lẻ hoặc số replica vừa phải | Đơn giản, latency thấp, giảm phụ thuộc hạ tầng | Mỗi replica có token riêng; refresh đồng thời giữa replica vẫn có thể xảy ra |
-| **Distributed cache** | Nhiều replica, nhu cầu chia sẻ token theo policy chặt | Có thể giảm số lần cấp token trên toàn cụm | Token trở thành bí mật lưu tập trung; IAM/network/encryption/TTL và khóa phân tán cần thiết |
-| **Persistent secure store** | Chủ yếu cho refresh token hoặc credential dài hạn thực sự phải sống qua restart | Duy trì trạng thái cần thiết khi restart, hỗ trợ rotation atomic | Tăng bề mặt lộ bí mật, cần encryption và concurrency control |
-| **Không cache token** | Tác vụ hiếm, token một lần hoặc chính sách không cho tái dùng | Ít trạng thái lưu | Latency và tải AS tăng; không phù hợp tần suất cao |
+| **In-memory per instance** | Standalone services or moderate replica counts | Simple, low latency, fewer infrastructure dependencies | Each replica holds its own token; cross-replica concurrent refreshes can still occur |
+| **Distributed cache** | Many replicas, strict policy need to share tokens | Can reduce cluster-wide token issuance count | Tokens become centrally stored secrets; requires IAM/network/encryption/TTL and distributed locking |
+| **Persistent secure store** | Primarily for refresh tokens or long-lived credentials that must survive restarts | Preserves required state across restarts; supports atomic rotation | Expands secret exposure surface; requires encryption and concurrency control |
+| **No token caching** | Rare tasks, single-use tokens, or policies forbidding reuse | Minimal stored state | Higher latency and AS load; unsuitable for high-frequency calls |
 
-**Không bắt buộc dùng Redis cho mọi service-to-service.** Cache in-memory là điểm khởi đầu hợp lý. Nếu dùng distributed cache, TTL của entry phải **ngắn hơn thời hạn dùng token an toàn**, key cần phân tách ngữ cảnh, dữ liệu cache có kiểm soát truy cập, encryption khi lưu/truyền, tuyệt đối không public endpoint, và cơ chế chống refresh đồng thời across replicas.
+**Redis is not mandatory for every service-to-service system.** In-memory caching is a sensible starting point. If using a distributed cache, entry TTLs must be **shorter than the safe token usability window**, keys must isolate contexts, cache data needs access controls and encryption at rest/in transit, endpoints must never be exposed publicly, and cross-replica concurrent refreshes must be controlled.
 
-Một **distributed lock** phải có TTL/lease và xử lý khi owner chết. Không giữ lock vô hạn hoặc tin rằng lock chỉ tồn tại trong một instance đủ để điều phối toàn cụm. Khi lock gặp sự cố, fail-closed hoặc thực hiện refresh có giới hạn theo policy; không trả token hết hạn chỉ để duy trì hệ thống.
+Any **distributed lock** must carry a TTL/lease and handle owner crashes. Never hold locks indefinitely or assume single-instance locks coordinate the entire cluster. When locking fails, fail closed or perform bounded refreshes per policy; never return expired tokens just to keep traffic flowing.
 
-### 8.4. Vấn đề stale-while-revalidate
+### 8.4. The Stale-While-Revalidate Problem
 
-Một số hệ cache web cho phép trả dữ liệu cũ trong khi cập nhật nền. Với **access token**, không nên dùng chiến lược đó sau ngưỡng hết hạn hợp lệ. Trả token quá hạn hoặc đã biết bị thu hồi có thể gây nhiều request lỗi và tạo rủi ro vận hành. Nếu muốn giảm latency, proactive refresh là cách có kiểm soát hơn.
+Some web caches serve stale data while refreshing in the background. For **access tokens**, do not apply that pattern past the valid expiration threshold. Serving expired or known-revoked tokens causes request failures and operational risk. If lower latency is desired, proactive refresh is a more controlled approach.
 
-Một token chưa tới `exp` nhưng đã qua `usableUntil` (vùng safety margin) về lý thuyết có thể còn được AS/resource chấp nhận. Việc cho phép “stale token” trong vùng đó cần chính sách rõ ràng, cân nhắc thời gian xử lý request và không bao giờ cho phép sau expiry hoặc sau khi bị xác định invalid/revoked.
+A token that has not yet reached `exp` but has passed `usableUntil` (inside the safety margin) might theoretically still be accepted by the AS/resource. Allowing a “stale token” inside that margin requires an explicit policy accounting for request processing time, and must never be permitted past `exp` or after invalidation/revocation.
 
-## 9. Refresh token rotation: xử lý riêng khi grant có refresh token
+## 9. Refresh Token Rotation: Special Handling When a Grant Uses Refresh Tokens
 
-Trong luồng có refresh token, **bí mật này thường sống lâu hơn access token và có khả năng lấy token mới**, nên phải bảo vệ chặt. Khi AS bật rotation, mỗi lần refresh có thể tạo một cặp:
+In flows carrying a refresh token, **that secret usually outlives access tokens and can mint new tokens**, so it must be tightly protected. When the AS enables rotation, each refresh can produce a pair:
 
 ```text
-Trước refresh:
+Before refresh:
   access_token = AT-1
   refresh_token = RT-1
 
-Gửi RT-1 tới AS (một lần, có client authentication nếu yêu cầu)
+Send RT-1 to AS (once, with client authentication if required)
 
-Phản hồi thành công:
+Success response:
   access_token = AT-2
   refresh_token = RT-2
 
-Cam kết trạng thái mới (atomic):
-  lưu AT-2 + RT-2
-  không dùng RT-1 nữa
+Atomic state commit:
+  persist AT-2 + RT-2
+  never reuse RT-1
 ```
 
-Nếu hai worker cùng dùng `RT-1`, AS có thể xem lần dùng sau là replay. Tùy chính sách rotation/reuse detection, cả chuỗi refresh token có thể bị vô hiệu hóa. Do đó cần **single-flight theo principal + client + AS**, cùng cơ chế CAS/transaction nếu trạng thái nằm ở kho chia sẻ.
+If two workers use `RT-1` concurrently, the AS may treat the second attempt as a replay. Depending on rotation/reuse-detection policies, the entire refresh token family may be revoked. Therefore, enforce **single-flight per principal + client + AS**, plus CAS/transactions if state lives in a shared store.
 
-Vấn đề crash cũng cần xử lý: AS đã nhận `RT-1` và trả `RT-2`, nhưng ứng dụng chết trước khi lưu `RT-2`. Sau restart, ứng dụng có thể chỉ còn `RT-1` đã bị vô hiệu. Không thể bảo đảm giao dịch nguyên tử trải qua AS và database của client nếu không có cơ chế hỗ trợ; hệ thống phải có chính sách phục hồi, có thể cần ủy quyền lại.
+Crash recovery also matters: the AS receives `RT-1` and returns `RT-2`, yet the application crashes before persisting `RT-2`. After restarting, the application may only have the invalidated `RT-1`. Atomic distributed transactions across the AS and client database are generally unavailable without dedicated support; systems must define recovery policies, potentially requiring re-authorization.
 
-**Giới hạn phạm vi:** refresh token không được gửi cho downstream API, không chia sẻ qua mọi microservice, không đưa vào queue/event và không log. Với client credentials thông thường, **đừng thiết kế rotation refresh token khi AS không hề cấp refresh token**.
+**Scope limits:** refresh tokens must never be sent to downstream APIs, shared across arbitrary microservices, placed into queues/events, or logged. For standard client credentials, **never design refresh token rotation when the AS does not issue refresh tokens at all**.
 
-## 10. Xử lý lỗi 401, 403 và các lỗi từ Authorization Server
+## 10. Handling 401, 403, and Authorization Server Errors
 
-### 10.1. Tại resource server
+### 10.1. At the Resource Server
 
-| Phản hồi | Diễn giải thông thường | Hành động client an toàn |
+| Response | Typical Interpretation | Safe Client Action |
 | --- | --- | --- |
-| `401 Unauthorized` + `invalid_token` | Token thiếu, sai, hết hạn hoặc bị từ chối | Invalidate **đúng entry/token bị lỗi**, thử xin token mới một lần khi policy cho phép |
-| `401` do audience/issuer sai | Token không dành cho API hoặc AS sai | Sửa cache key/config/policy, không retry vô hạn |
-| `403 Forbidden` + `insufficient_scope` | Token hợp lệ nhưng thiếu scope/quyền | Kiểm quyền cấp phát, scope và policy; không chỉ refresh cùng scope |
-| `403` do quyền tài nguyên/tenant | Caller không được phép thao tác dữ liệu | Dừng thao tác, xử lý phân quyền nghiệp vụ |
-| `429 Too Many Requests` | API đang rate limit | Retry có giới hạn theo `Retry-After` và idempotency nếu phù hợp |
-| `5xx` / timeout | API hoặc đường truyền gặp sự cố | Retry có giới hạn, tuân thủ idempotency; không mặc định token là nguyên nhân |
+| `401 Unauthorized` + `invalid_token` | Token missing, malformed, expired, or rejected | Invalidate **the exact failing entry/token**, try fetching a new token once if policy allows |
+| `401` due to wrong audience/issuer | Token not intended for this API or wrong AS | Fix cache key/config/policy; do not retry infinitely |
+| `403 Forbidden` + `insufficient_scope` | Token valid but lacks required scope/permission | Check granted permissions, scopes, and policies; do not merely refresh with same scope |
+| `403` due to resource/tenant permission | Caller not authorized to operate on this data | Stop operation; handle business authorization failure |
+| `429 Too Many Requests` | API is rate-limiting | Bounded retry respecting `Retry-After` and idempotency if appropriate |
+| `5xx` / timeout | API or network issue | Bounded retry respecting idempotency; do not assume the token is the cause |
 
-Một `401` không phải lúc nào cũng do token hết hạn; có thể do issuer/audience sai, certificate binding, cấu hình validator hoặc bị thu hồi. Không dùng vòng lặp “thấy 401 → đổi token → retry” vô hạn. Với lệnh có side effect, retry API nghiệp vụ phải bảo đảm idempotency hoặc xác định kết quả request trước.
+A `401` does not always mean an expired token; it can stem from wrong issuer/audience, certificate binding, validator misconfiguration, or revocation. Never enter an infinite “see 401 -> swap token -> retry” loop. For operations with side effects, retrying business API calls must preserve idempotency or check prior request status.
 
-### 10.2. Tại token endpoint
+### 10.2. At the Token Endpoint
 
-| Lỗi AS | Ý nghĩa | Cách xử lý |
+| AS Error | Meaning | Handling |
 | --- | --- | --- |
-| `invalid_client` | Xác thực client thất bại, secret/khóa/chứng chỉ sai hoặc không được chấp nhận | Xem lại credential, rotation, AS config; không retry cùng bí mật vô hạn |
-| `unauthorized_client` | Client không được phép dùng grant | Kiểm client registration và policy |
-| `invalid_scope` | Scope yêu cầu không hợp lệ hoặc vượt quyền | Sửa scope/cấp quyền, không tự tăng quyền |
-| `invalid_grant` | Thường liên quan refresh token/authorization grant không hợp lệ, hết hạn hoặc đã bị dùng | Kiểm rotation/trạng thái; có thể cần đăng nhập lại nếu là luồng user |
-| `unsupported_grant_type` | AS không hỗ trợ grant yêu cầu | Kiểm luồng OAuth và cấu hình |
-| `429` / `5xx` / timeout | Lỗi tạm thời hoặc quá tải | Backoff + jitter, circuit breaker/timeout hợp lý, giới hạn concurrency |
+| `invalid_client` | Client authentication failed; secret/key/cert wrong or rejected | Check credentials, rotation, AS config; do not retry infinitely with the same secret |
+| `unauthorized_client` | Client not authorized to use this grant | Check client registration and policy |
+| `invalid_scope` | Requested scope invalid or exceeds granted privileges | Fix scope/grant configuration; never self-escalate permissions |
+| `invalid_grant` | Typically invalid, expired, or already-used refresh token/authorization grant | Check rotation/state; may require user re-login in user flows |
+| `unsupported_grant_type` | AS does not support requested grant | Verify OAuth flow and configuration |
+| `429` / `5xx` / timeout | Transient error or overload | Backoff + jitter, reasonable circuit breakers/timeouts, concurrency limits |
 
-Một lỗi AS không cho phép ứng dụng **tự tạo access token**, bypass signature validation hoặc bỏ qua audience. Hành vi khi AS không hoạt động phải được định nghĩa trước: tiếp tục sử dụng token còn hiệu lực *trong chính khoảng dùng an toàn* theo policy, hoặc báo lỗi; không “gia hạn” hạn bằng cách sửa cache TTL.
+An AS outage never permits an application to **self-mint access tokens**, bypass signature validation, or ignore audience checks. Fallback behavior when the AS is down must be predefined: continue using still-valid tokens *strictly within their safe window* per policy, or return an error; never “extend” lifetimes by mutating cache TTLs.
 
-### 10.3. Retry có giới hạn
+### 10.3. Bounded Retries
 
-Ví dụ quy tắc ở client:
+Example client rule:
 
 ```text
 callResource(token):
@@ -471,54 +471,54 @@ callResource(token):
         return response
 ```
 
-Với POST tạo giao dịch, phải quyết định rõ request có thể phát lại không. Token refresh và **business request retry** là hai luồng khác nhau: việc có token mới không tự bảo đảm POST cũ chưa được xử lý.
+For state-creating `POST` calls, explicitly determine whether the request is safe to replay. Token refresh and **business request retry** are distinct flows: acquiring a new token does not guarantee the earlier `POST` was not already processed.
 
-## 11. JWT, opaque token, introspection cache và revocation
+## 11. JWTs, Opaque Tokens, Introspection Caching, and Revocation
 
-### 11.1. JWT access token
+### 11.1. JWT Access Tokens
 
-Nếu access token là JWT, resource server có thể xác minh chữ ký, issuer, audience và các claim như `exp`, `nbf` mà không liên hệ AS mỗi request (tùy mô hình). Điều này giảm độ trễ nhưng có nghĩa token chưa hết hạn **có thể vẫn được chấp nhận sau khi credential client bị thu hồi**, trừ khi có cơ chế quản lý phiên/revocation/denylist hoặc TTL rất ngắn.
+If the access token is a JWT, the resource server can verify signature, issuer, audience, and claims like `exp` and `nbf` without contacting the AS on every request (depending on the model). This lowers latency but means unexpired tokens **may continue to be accepted after client credentials are revoked**, unless session/revocation/denylist mechanisms or very short TTLs exist.
 
-Token manager ở client không nên tự kết luận token đã thu hồi chỉ vì JWT còn hạn; revocation là chính sách của AS/resource server. Không bao giờ tin `exp` hoặc `scope` từ payload JWT chưa được xác thực để ra quyết định phân quyền API.
+The client's token manager should not assume a JWT is unrevoked just because it has not expired; revocation is governed by AS/resource server policy. Never trust `exp` or `scope` from an unverified JWT payload to make API authorization decisions.
 
-### 11.2. Opaque access token và introspection
+### 11.2. Opaque Access Tokens and Introspection
 
-Resource server nhận opaque token thường gọi AS introspection (RFC 7662) để biết `active`, audience, scope và metadata. Để giảm tải, **resource server** có thể cache **kết quả introspection** trong thời gian rất ngắn theo chính sách bảo mật; đây là một cache khác với **access-token cache của OAuth client**.
+A resource server receiving an opaque token typically calls AS introspection (RFC 7662) to obtain `active`, audience, scope, and metadata. To reduce load, the **resource server** can cache **introspection results** for a very brief window per security policy; this is a separate cache from the **OAuth client's access-token cache**.
 
-| Loại cache | Ai sử dụng? | Chứa gì? | Mục đích |
+| Cache Type | Who Uses It? | What Does It Hold? | Purpose |
 | --- | --- | --- | --- |
-| Access-token cache | Billing (OAuth client) | Access token + ngữ cảnh cấp phát và thời hạn | Tránh xin token mới quá thường xuyên |
-| Introspection-result cache | Ledger (resource server) | Kết quả xác minh `active`, issuer/audience/scope/metadata | Tránh introspect cùng token trên mọi request |
-| JWKS/public-key cache | JWT verifier | Public keys/metadata tin cậy, có cơ chế rotation | Tránh tải JWKS liên tục và vẫn xác minh JWT được |
-| Refresh-token store | Client được AS cấp refresh token | Refresh token bảo vệ an toàn + phiên bản/rotation state | Xin access token mới theo Refresh Token Grant |
+| Access-token cache | Billing (OAuth client) | Access token + issuance context and lifetime | Avoid requesting new tokens too frequently |
+| Introspection-result cache | Ledger (resource server) | Verification outcome `active`, issuer/audience/scope/metadata | Avoid introspecting the same token on every request |
+| JWKS/public-key cache | JWT verifier | Trusted public keys/metadata with rotation support | Avoid fetching JWKS constantly while still verifying JWTs |
+| Refresh-token store | Client issued a refresh token by AS | Securely protected refresh token + version/rotation state | Request new access tokens via Refresh Token Grant |
 
-Đặc biệt, **introspection cache dương** tạo độ trễ phát hiện token vừa bị thu hồi. TTL cache phải dựa trên giới hạn AS/profile và nhu cầu thu hồi; không vượt quá `exp` của token hay cửa sổ chấp nhận theo policy. Cache âm cũng cần TTL hợp lý, tránh lưu kết quả lỗi tạm thời như `active=false` vĩnh viễn. Không biến lỗi introspection timeout thành “mặc định active=true”.
+Specifically, **positive introspection caching** introduces lag in detecting newly revoked tokens. Cache TTL must respect AS/profile limits and revocation latency tolerances; never exceed the token's `exp` or policy window. Negative caching also needs sensible TTLs to avoid permanently caching transient errors as `active=false`. Never turn an introspection timeout into “default `active=true`”.
 
-### 11.3. Thu hồi và thay đổi quyền
+### 11.3. Revocation and Permission Changes
 
-Các sự kiện như service bị khóa, tenant bị vô hiệu, scope bị thu hồi, client secret bị lộ, signer key bị xoay hoặc sự cố an ninh có thể yêu cầu vô hiệu hóa token sớm. AS có thể hỗ trợ OAuth 2.0 Token Revocation (RFC 7009) cho loại token và profile thích hợp; với JWT offline validation, phải có cơ chế resource server thật sự kiểm được tình trạng thay đổi hoặc chấp nhận độ trễ tới expiry.
+Events such as service lockouts, tenant disablement, scope revocation, client secret compromise, signer key rotation, or security incidents can require early token invalidation. The AS may support OAuth 2.0 Token Revocation (RFC 7009) for applicable token types and profiles; with offline JWT validation, ensure resource servers either have mechanisms to detect changes or accept the delay until expiration.
 
-**Token đã lưu trong cache vẫn cần được kiểm ở resource server.** Không coi kết quả “client đã lấy token trước khi sự cố” là quyền vĩnh viễn.
+**Cached tokens still require verification at the resource server.** Never treat “the client obtained the token before the incident” as permanent authorization.
 
-## 12. Sender-constrained token và cache gắn khóa
+## 12. Sender-Constrained Tokens and Key-Bound Caching
 
-Với bearer token, bất kỳ ai lấy được token có thể dùng nó tại audience hợp lệ cho tới khi token hết hạn hoặc bị thu hồi. Cache token phải bảo vệ truy cập bộ nhớ, log, dump, đồng bộ và kết nối đến các service.
+With bearer tokens, anyone obtaining the token can use it at a valid audience until it expires or is revoked. Token caches must protect memory access, logs, dumps, synchronization, and connections to services.
 
-Có thể dùng **sender-constrained access token** để giảm replay:
+**Sender-constrained access tokens** can mitigate replay:
 
-- **mTLS certificate-bound token** (RFC 8705): access token gắn với chứng chỉ client. Resource server kiểm certificate binding theo hợp đồng. Cache key cần gắn với **chứng chỉ/khóa** đang sử dụng; token gắn với chứng chỉ A không dùng được trên kết nối với chứng chỉ B.
-- **DPoP-bound token** (RFC 9449): token ràng buộc với public key. Khi gọi API, client tạo proof cho HTTP method/URI thích hợp và token; resource server xác minh proof và binding. Cache key cần gắn **khóa DPoP**, không dùng chung token giữa các process/instance không sở hữu đúng khóa.
+- **mTLS certificate-bound tokens** (RFC 8705): access tokens bound to a client certificate. The resource server checks certificate binding per contract. Cache keys must bind to the active **certificate/key**; a token bound to certificate A will not work on connections using certificate B.
+- **DPoP-bound tokens** (RFC 9449): tokens bound to a public key. When calling an API, the client creates a proof for the appropriate HTTP method/URI and token; the resource server validates proof and binding. Cache keys must include the **DPoP key**, never sharing tokens across processes/instances that do not hold the exact key.
 
-DPoP proof có thời hạn và các trường phục vụ kiểm chống replay. **Không cache một DPoP proof rồi dùng lại như access token**. Có thể cache access token bound với khóa DPoP, nhưng proof phải được tạo phù hợp cho **mỗi yêu cầu** theo quy định và chính sách nonce/replay của server.
+DPoP proofs carry lifetimes and anti-replay fields. **Never cache a DPoP proof and reuse it like an access token.** You can cache an access token bound to a DPoP key, yet proofs must be freshly generated per **each request** according to specifications and server nonce/replay policies.
 
-Trường hợp API Gateway termination hoặc service mesh thay đổi kết nối TLS cần thiết kế rõ ranh giới chứng thực từng hop. Không mặc định token bị ràng buộc với TLS client ở hop trước sẽ vẫn hợp lệ ở hop sau.
+When API Gateway termination or service meshes alter TLS connections, explicitly design authentication boundaries per hop. Never assume a token bound to a TLS client on an earlier hop remains valid on a later hop.
 
-## 13. Thiết kế Java/Spring và tình huống vận hành thực tế
+## 13. Java/Spring Design and Operational Scenarios
 
-### 13.1. Cấu hình token client ở mức khái niệm
+### 13.1. Conceptual Token Client Configuration
 
 ```yaml
-# Pseudoconfig, không phải cấu hình nguyên dạng của một Spring release cụ thể.
+# Pseudoconfig, not a verbatim configuration for a specific Spring release.
 oauthClient:
   registration: billing-to-ledger
   clientId: billing-prod
@@ -541,88 +541,88 @@ tokenCache:
   jitterEnabled: true
 ```
 
-Tất cả tên field trên là **giả lập để mô tả hợp đồng**, không phải cấu hình mặc định của Spring Security. Trong Spring Security, có thể tổ chức `OAuth2AuthorizedClientManager` cùng provider hỗ trợ `client_credentials` hoặc `refresh_token` khi phù hợp, và một HTTP client tích hợp OAuth2. Cần xác minh cách framework định danh authorized client, nơi lưu token, cách làm mới và xử lý 401 trong phiên bản thực tế trước khi quyết định cấu hình production.
+All field names above are **illustrative to describe the contract**, not default Spring Security settings. In Spring Security, you can organize `OAuth2AuthorizedClientManager` with providers supporting `client_credentials` or `refresh_token` where appropriate, plus an OAuth2-integrated HTTP client. Verify how your actual framework version identifies authorized clients, stores tokens, refreshes, and handles 401s before finalizing production configuration.
 
-Nếu resource request dùng URI `https://api.example.test/ledger` nhưng token trả về `aud=api://ledger`, đó là ánh xạ **do AS/policy quy định**, không phải đặc điểm hiển nhiên của JWT.
+If a resource request uses URI `https://api.example.test/ledger` while the returned token carries `aud=api://ledger`, that mapping is **defined by AS/policy**, not an inherent property of JWTs.
 
-### 13.2. Ví dụ số liệu minh họa
+### 13.2. Illustrative Numerical Example
 
-Giả sử Billing có 10 instance, mỗi instance thực hiện 100 request/giây tới Ledger. AS cấp token TTL 600 giây, cache in-memory mỗi instance, margin 60 giây.
+Suppose Billing has 10 instances, each making 100 requests/second to Ledger. The AS issues tokens with a 600-second TTL, per-instance in-memory caching, and a 60-second margin.
 
-- Nếu gọi token endpoint **mỗi business request**, tổng sẽ là 1.000 lần cấp token/giây, không phù hợp với nhu cầu tái sử dụng access token.
-- Nếu mỗi instance sử dụng cache đúng và làm mới khoảng mỗi 540 giây, số lần cấp token dài hạn chỉ khoảng 10/540 ≈ 0,019 lần/giây **trong kịch bản đơn giản, ổn định**.
-- Thực tế còn có restart, lỗi AS, nhiều audience/scope/tenant và jitter; vì vậy không xem con số minh họa này là SLA hoặc công suất hệ thống.
+- Calling the token endpoint on **every business request** yields 1,000 token issuances/second, defeating access token reuse.
+- When each instance caches properly and refreshes roughly every 540 seconds, steady-state token issuances drop to roughly 10/540 ≈ 0.019 issuances/second **in a simple, steady scenario**.
+- In practice, restarts, AS errors, multiple audiences/scopes/tenants, and jitter occur; never treat these illustrative numbers as SLAs or capacity guarantees.
 
-Khi service restart đồng loạt, “cold cache” khiến nhiều instance xin token mới cùng lúc; startup jitter, backoff và rate limit theo AS có thể giảm đỉnh tải. Nếu số context cache quá lớn, cần giới hạn kích thước/TTL để tránh tăng bộ nhớ không kiểm soát.
+During simultaneous service restarts, a “cold cache” causes many instances to request new tokens at once; startup jitter, backoff, and AS rate limits can dampen spikes. If the number of cache contexts grows large, cap cache size/TTL to avoid unbounded memory growth.
 
-### 13.3. Sự cố rotation client secret
+### 13.3. Client Secret Rotation Incident
 
-Một đợt rotate secret khiến một số replica dùng secret cũ. Biểu hiện: một số request xin token bị `invalid_client`, trong khi những replica còn giữ access token cached vẫn gọi Ledger thành công. Khi token cached hết hạn, lỗi lan rộng.
+A secret rotation leaves several replicas running with the old secret. Symptoms: some token requests fail with `invalid_client`, while replicas still holding cached access tokens continue calling Ledger successfully. Once cached tokens expire, failures spread.
 
-Trình tự điều tra:
+Investigation sequence:
 
-1. So sánh phiên bản credential theo replica, không in giá trị bí mật.
-2. Kiểm token endpoint error code và thời gian bắt đầu lỗi.
-3. Kiểm hệ thống phân phối secret, quyền truy cập secret manager và client authentication method.
-4. Cập nhật replica dùng credential đúng, kiểm một token request mới thành công.
-5. Sau khi xác minh, thu hồi credential cũ theo quy trình rotation; rà soát token cấp trong thời gian nghi vấn.
-6. Theo dõi tỷ lệ `401`, `invalid_client` và thời gian làm mới token, tránh retry dồn dập.
+1. Compare credential versions across replicas without printing secret values.
+2. Check token endpoint error codes and the timestamp errors began.
+3. Inspect the secret distribution system, secret manager access permissions, and client authentication method.
+4. Update replicas to the right credential and verify a new token request succeeds.
+5. After verification, revoke the old credential per rotation procedures; review tokens issued during the suspected window.
+6. Monitor `401`, `invalid_client` rates, and token refresh latencies, avoiding aggressive retry storms.
 
-Access token cached **không đảm bảo cơ chế rotation hoàn tất**; phải kiểm cả khả năng xin token **mới**.
+A cached access token **does not guarantee rotation succeeded**; you must verify the ability to acquire **new** tokens.
 
-## 14. Checklist kiểm thử cache và refresh
+## 14. Cache and Refresh Testing Checklist
 
-| Test | Điều kiện | Kết quả mong đợi |
+| Test | Condition | Expected Result |
 | --- | --- | --- |
-| T1 — Cache hit | Token còn trong `usableUntil`, context giống nhau | Tái sử dụng token, không gọi AS |
-| T2 — Cache miss | Chưa có token trong key tương ứng | Xin một token mới đúng audience/scope và lưu cache |
-| T3 — Hết hạn an toàn | `now >= usableUntil` | Làm mới trước khi token quá hạn, không chuyển token hết hạn |
-| T4 — Scope khác | Cùng client nhưng `ledger:read` và `ledger:entry:create` | Hai context/token entry riêng theo chính sách |
-| T5 — Audience khác | Ledger và Inventory | Không gửi token Ledger đến Inventory |
-| T6 — Tenant khác | Cùng client, khác tenant | Không dùng nhầm token/identity giữa tenant |
-| T7 — Concurrent requests | 100 request cùng key bị cache miss | Single-flight làm giảm số lần cấp token trong cùng instance |
-| T8 — Nhiều replica | Các replica hết hạn gần nhau | Jitter/backoff giảm đỉnh tải; không bị refresh storm |
-| T9 — Lỗi `invalid_client` | Secret hoặc key bị thu hồi | Không bypass AS/không retry vô hạn; báo lỗi có kiểm soát |
-| T10 — 401 token cũ | API từ chối token vừa bị thay thế | Invalidate đúng token cũ; không xóa token mới đã cache |
-| T11 — 403 thiếu scope | Token đúng audience nhưng scope thiếu | Dừng/kiểm policy, không giải quyết bằng refresh lặp |
-| T12 — Refresh token rotation | Hai request cố dùng RT cũ cùng lúc | Chỉ một refresh; RT mới được lưu nguyên tử theo khả năng hệ thống |
-| T13 — AS unavailable | Token cached còn hạn hoặc đã quá hạn | Theo policy dùng token còn hợp lệ; fail-closed khi quá hạn |
-| T14 — JWT revoked | JWT chưa tới `exp` nhưng policy revocation đã đánh dấu | Resource server từ chối theo cơ chế thực tế |
-| T15 — Opaque introspection | Introspection trả `active=false` | Resource server từ chối; cache introspection không giữ active cũ quá policy |
-| T16 — DPoP/mTLS mismatch | Token ràng buộc khóa A được dùng bằng khóa B | API từ chối ràng buộc sai |
-| T17 — Cache exposure | Bật HTTP debug, tracing, metrics | Không ghi access token, refresh token hoặc client secret |
-| T18 — POST retry | Request tạo bút toán bị timeout sau khi backend đã xử lý | Retry chỉ khi idempotency/logic nghiệp vụ cho phép |
+| T1 — Cache hit | Token within `usableUntil`, identical context | Reuses token, does not call AS |
+| T2 — Cache miss | No token under corresponding key | Requests a new token with right audience/scope and caches it |
+| T3 — Safe expiration | `now >= usableUntil` | Refreshes before token expires; never sends expired token |
+| T4 — Different scope | Same client with `ledger:read` vs. `ledger:entry:create` | Two separate contexts/token entries per policy |
+| T5 — Different audience | Ledger vs. Inventory | Never sends Ledger token to Inventory |
+| T6 — Different tenant | Same client, different tenant | Never mixes tokens/identities across tenants |
+| T7 — Concurrent requests | 100 concurrent requests hit cache miss on same key | Single-flight reduces token requests within the instance |
+| T8 — Multiple replicas | Replicas expire around the same time | Jitter/backoff smooths load spikes; no refresh storm |
+| T9 — `invalid_client` error | Secret or key revoked | Does not bypass AS or retry infinitely; reports error cleanly |
+| T10 — 401 on old token | API rejects just-replaced token | Evicts exact old token; does not delete newly cached token |
+| T11 — 403 insufficient scope | Token has right audience but lacks scope | Stops/checks policy; does not resolve via repeated refresh |
+| T12 — Refresh token rotation | Two requests try to use old RT simultaneously | Only one refresh occurs; new RT stored atomically per system capability |
+| T13 — AS unavailable | Cached token still valid vs. expired | Uses valid token per policy; fails closed once expired |
+| T14 — Revoked JWT | JWT before `exp` yet flagged by revocation policy | Resource server rejects per actual mechanism |
+| T15 — Opaque introspection | Introspection returns `active=false` | Resource server rejects; introspection cache does not retain stale active state past policy |
+| T16 — DPoP/mTLS mismatch | Token bound to key A presented with key B | API rejects mismatched binding |
+| T17 — Cache exposure | Enable HTTP debug, tracing, metrics | Never logs access tokens, refresh tokens, or client secrets |
+| T18 — POST retry | Journal write request times out after backend processed it | Retries only if idempotency/business logic allows |
 
-Kiểm thử cần bao gồm lỗi mạng giữa client và AS, token endpoint trả response thiếu `access_token`/`token_type`, `expires_in` âm hoặc quá nhỏ, cache key xung đột, service restart và thay đổi certificate. Một cơ chế cache đúng về hiệu năng vẫn có thể nguy hiểm nếu làm sai audience hoặc làm lộ token.
+Tests should cover network errors between client and AS, token responses missing `access_token`/`token_type`, negative or tiny `expires_in`, cache key collisions, service restarts, and certificate changes. A cache that performs well can still be dangerous if it mixes audiences or leaks tokens.
 
-## 15. Giám sát hiệu quả và an ninh
+## 15. Monitoring Effectiveness and Security
 
-Theo dõi các chỉ số đã loại bí mật:
+Track secret-free metrics:
 
-- **Cache hit ratio** theo service/cụm và loại token cache, không gắn nguyên token làm label.
-- **Token request rate**, latency, lỗi token endpoint và thời gian chờ single-flight.
-- **Refresh storm**: số lần refresh đồng thời/cùng cache key; số token request bị retry.
-- **401 invalid_token** và **403 insufficient_scope** phân biệt theo API và route.
-- **Credential rotation status** và số replica dùng phiên bản credential được cho phép.
-- **Thời gian sử dụng token còn lại** trước khi gửi request; độ lệch đồng hồ và tỷ lệ token hết hạn.
-- **Revocation/introspection cache freshness** nếu resource server có dùng introspection.
+- **Cache hit ratio** by service/cluster and cache type, never putting raw tokens in labels.
+- **Token request rate**, latency, token endpoint errors, and single-flight wait duration.
+- **Refresh storm**: concurrent refreshes per cache key; retried token requests.
+- **`401 invalid_token`** and **`403 insufficient_scope`** broken down by API and route.
+- **Credential rotation status** and count of replicas using permitted credential versions.
+- **Remaining token lifetime** before sending requests; clock skew and expired-token rates.
+- **Revocation/introspection cache freshness** if resource servers use introspection.
 
-Log chỉ metadata tối thiểu như trace ID, issuer đã cấu hình, audience dự kiến, client ID không nhạy cảm, cache hit/miss, lý do làm mới, thời gian còn lại làm tròn và kết quả request. **Không log** giá trị access token, refresh token, client assertion, secret, private key hoặc dữ liệu claim nhạy cảm. Không lấy token làm Prometheus label hoặc cache debug key lộ ra dashboard.
+Log only minimal metadata such as trace ID, configured issuer, expected audience, non-sensitive client ID, cache hit/miss, refresh reason, rounded remaining lifetime, and request outcome. **Never log** access token values, refresh tokens, client assertions, secrets, private keys, or sensitive claim data. Never use tokens as Prometheus labels or expose cache debug keys on dashboards.
 
-## 16. Tổng hợp nguyên tắc và tài liệu tham khảo
+## 16. Summary of Principles and References
 
-Token cache tốt giúp giảm tải AS và latency nhưng không làm giảm yêu cầu xác thực/ủy quyền. Một thiết kế đáng tin cần bảo đảm: **cache key đúng ngữ cảnh**, **hạn dùng ngắn hơn expiry**, **single-flight + jitter**, **refresh đúng grant**, **không retry vô hạn**, **phân biệt 401 với 403**, **bảo vệ token như secret** và **resource server luôn kiểm tra token tại thời điểm sử dụng**.
+Effective token caching reduces AS load and latency without weakening authentication/authorization checks. A trustworthy design guarantees: **context-isolated cache keys**, **usability deadlines ahead of expiry**, **single-flight + jitter**, **refresh via the right grant**, **no infinite retries**, **distinguishing 401 from 403**, **protecting tokens as secrets**, and **resource servers always validating tokens at usage time**.
 
-Đặc biệt, trong service-to-service bằng `client_credentials`, “refresh access token” thường chỉ là **yêu cầu access token mới bằng credential của workload**; đừng lẫn với **Refresh Token Grant**. Với luồng được AS cấp refresh token, phải xử lý rotation và lưu trạng thái an toàn. JWT, opaque token, access token và refresh token có mục đích kiểm chứng và ranh giới lưu trữ khác nhau.
+Specifically, in service-to-service calls using `client_credentials`, “refreshing an access token” normally means **requesting a new access token using workload credentials**; never confuse it with the **Refresh Token Grant**. In flows where the AS issues refresh tokens, handle rotation and safe state persistence. JWTs, opaque tokens, access tokens, and refresh tokens serve distinct verification purposes and storage boundaries.
 
-Các chuẩn hữu ích để đối chiếu khi triển khai:
+Useful standards to consult during implementation:
 
-- [RFC 6749 — OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749): `4.4 Client Credentials`, `6 Refreshing an Access Token`, `5.1 token response.
-- [RFC 6750 — OAuth 2.0 Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750): truyền access token trong HTTP và lỗi `invalid_token` / `insufficient_scope`.
-- [RFC 7009 — OAuth 2.0 Token Revocation](https://www.rfc-editor.org/rfc/rfc7009): yêu cầu thu hồi token theo khả năng AS.
-- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): xác minh opaque token, trạng thái `active` và metadata.
-- [RFC 8707 — Resource Indicators for OAuth 2.0](https://www.rfc-editor.org/rfc/rfc8707): xin token theo resource đích.
-- [RFC 8705 — OAuth 2.0 Mutual-TLS Client Authentication and Certificate-Bound Access Tokens](https://www.rfc-editor.org/rfc/rfc8705): xác thực mTLS và token gắn chứng chỉ.
-- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): JWT access token và xác minh audience/claims.
-- [RFC 9449 — OAuth 2.0 Demonstrating Proof of Possession (DPoP)](https://www.rfc-editor.org/rfc/rfc9449): proof-of-possession cho access token.
-- [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700): bảo vệ access/refresh token, rotation và các thực hành OAuth 2.0.
+- [RFC 6749 — OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749): Section 4.4 Client Credentials, Section 6 Refreshing an Access Token, Section 5.1 token response.
+- [RFC 6750 — OAuth 2.0 Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750): transmitting access tokens over HTTP and `invalid_token` / `insufficient_scope` errors.
+- [RFC 7009 — OAuth 2.0 Token Revocation](https://www.rfc-editor.org/rfc/rfc7009): token revocation requests per AS capabilities.
+- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): verifying opaque tokens, `active` state, and metadata.
+- [RFC 8707 — Resource Indicators for OAuth 2.0](https://www.rfc-editor.org/rfc/rfc8707): requesting tokens per target resource.
+- [RFC 8705 — OAuth 2.0 Mutual-TLS Client Authentication and Certificate-Bound Access Tokens](https://www.rfc-editor.org/rfc/rfc8705): mTLS authentication and certificate-bound tokens.
+- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): JWT access tokens and validating audiences/claims.
+- [RFC 9449 — OAuth 2.0 Demonstrating Proof of Possession (DPoP)](https://www.rfc-editor.org/rfc/rfc9449): proof-of-possession for access tokens.
+- [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700): protecting access/refresh tokens, rotation, and OAuth 2.0 best practices.

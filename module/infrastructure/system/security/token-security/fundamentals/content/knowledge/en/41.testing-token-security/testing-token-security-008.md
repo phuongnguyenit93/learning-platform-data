@@ -1,46 +1,46 @@
-# Test revoked refresh token: kiểm thử thu hồi refresh token
+# Testing Revoked Refresh Tokens
 
-## 1. Bối cảnh và mục tiêu
+## 1. Context and Objectives
 
-Trong OAuth 2.0, **refresh token** cho phép một client xin access token mới khi access token hiện tại hết hạn hoặc cần được làm mới. Refresh token thường có vòng đời dài hơn access token và có thể duy trì quyền truy cập qua nhiều lần cấp token. Khi người dùng đăng xuất, thu hồi quyền của ứng dụng, quản trị viên khóa phiên hoặc hệ thống phát hiện token bị đánh cắp, authorization server cần có khả năng **thu hồi refresh token** và từ chối mọi lần sử dụng tiếp theo theo chính sách.
+In OAuth 2.0, a **refresh token** allows a client to obtain a new access token when the current access token expires or needs renewal. Refresh tokens typically have a longer lifetime than access tokens and can sustain access across multiple token issuances. When a user logs out, revokes an application's consent, an administrator locks a session, or the system detects token theft, the authorization server must be able to **revoke the refresh token** and reject all subsequent uses according to policy.
 
-Kiểm thử revoked refresh token xác minh rằng:
+Revoked refresh token testing verifies that:
 
-- Client gửi yêu cầu thu hồi đến đúng endpoint và được xác thực phù hợp.
-- Authorization server đánh dấu refresh token đã thu hồi, không tiếp tục cấp access token từ token đó.
-- Token rotation, phát hiện reuse và thu hồi token family hoạt động đúng theo cấu hình.
-- Access token đã phát hành trước đó được xử lý theo chính sách thu hồi thực tế.
-- Việc thu hồi được áp dụng nhất quán qua nhiều node, cache và resource server.
-- Token không bị lộ trong log, trace, response lỗi, test report hoặc dữ liệu kiểm thử.
+- The client sends the revocation request to the right endpoint and authenticates appropriately.
+- The authorization server marks the refresh token as revoked and stops minting access tokens from it.
+- Token rotation, reuse detection, and token family revocation behave according to configuration.
+- Previously issued access tokens are handled according to actual revocation policy.
+- Revocation takes effect consistently across multiple nodes, caches, and resource servers.
+- Tokens are never exposed in logs, traces, error responses, test reports, or test fixtures.
 
-Bài thuộc chương **Testing token security** của module **SECURITY_TOKEN_SECURITY_FUNDAMENTALS**. Nội dung liên hệ mô hình tin cậy và vòng đời token, phân biệt JWT/opaque token, access/refresh token, OAuth 2.0/OIDC, issuer, claims, scope, audience, lưu trữ, thu hồi và phòng chống token bị đánh cắp hoặc phát lại.
+This lesson belongs to the **Testing token security** chapter of the **SECURITY_TOKEN_SECURITY_FUNDAMENTALS** module. It connects trust models and token lifecycles, distinguishing JWT/opaque tokens, access/refresh tokens, OAuth 2.0/OIDC, issuers, claims, scopes, audiences, storage, revocation, and defenses against token theft or replay.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Mô tả vòng đời refresh token và vị trí của thao tác revocation.
-2. Phân biệt phản hồi thành công của revocation endpoint với bằng chứng token thực sự không thể dùng lại.
-3. Viết kiểm thử tích hợp xác nhận refresh token đã thu hồi không thể cấp access token mới.
-4. Kiểm tra token rotation, reuse detection, client binding, token family và các tình huống cạnh tranh.
-5. Đánh giá ảnh hưởng của revocation lên access token đã phát hành, cache introspection và nhiều resource server.
-6. Thiết kế test data, cleanup, log và báo cáo kiểm thử an toàn.
+1. Describe the refresh token lifecycle and where revocation sits.
+2. Distinguish a successful revocation endpoint response from proof that the token can genuinely no longer be reused.
+3. Write integration tests confirming a revoked refresh token cannot mint new access tokens.
+4. Test token rotation, reuse detection, client binding, token families, and race conditions.
+5. Evaluate how revocation affects already-issued access tokens, introspection caches, and multiple resource servers.
+6. Design safe test data, cleanup, logging, and test reporting.
 
-## 2. Phân biệt refresh token và access token
+## 2. Distinguishing Refresh Tokens and Access Tokens
 
-Refresh token và access token có mục đích khác nhau:
+Refresh tokens and access tokens serve different purposes:
 
-| Thuộc tính | Access token | Refresh token |
+| Attribute | Access Token | Refresh Token |
 | --- | --- | --- |
-| Mục đích | Truy cập resource server/API | Xin access token mới tại authorization server |
-| Nơi gửi | Resource server có audience phù hợp | Token endpoint của authorization server |
-| Quyền | Scope/audience cho API cụ thể | Quyền tiếp tục phiên/authorization grant theo policy |
-| Thời hạn | Thường ngắn hơn | Thường dài hơn, có thể có idle/absolute lifetime |
-| Định dạng | JWT hoặc opaque | Thường opaque; có thể là định dạng khác theo issuer |
-| Bên được phép dùng | Client được cấp token và các chặng được policy cho phép | OAuth client đã được cấp và được phép lưu/refresh token |
-| Rủi ro khi lộ | Kẻ tấn công có thể gọi API đến khi token hết hạn/thu hồi | Kẻ tấn công có thể liên tục xin access token mới trong phạm vi grant |
+| Purpose | Access resource servers/APIs | Obtain new access tokens at the authorization server |
+| Destination | Resource server with matching audience | Authorization server's token endpoint |
+| Permissions | Scopes/audience for specific APIs | Authority to continue session/authorization grant per policy |
+| Lifetime | Usually shorter | Usually longer, possibly with idle/absolute lifetimes |
+| Format | JWT or opaque | Typically opaque; may use another format per issuer |
+| Authorized holder | Issued client and hops permitted by policy | Issued OAuth client permitted to store/refresh tokens |
+| Exposure risk | Attacker can call APIs until token expires/is revoked | Attacker can continuously mint new access tokens within the grant |
 
-Refresh token **không** phải credential để gọi API nghiệp vụ. Không gửi refresh token đến Orders API, Inventory API hoặc downstream chỉ vì nó cũng là một chuỗi token. Resource server thường chỉ chấp nhận access token dành cho chính nó.
+A refresh token is **not** a credential for calling business APIs. Never send a refresh token to the Orders API, Inventory API, or downstream services simply because it is also a token string. Resource servers generally accept only access tokens intended for themselves.
 
-### 2.1. Vòng đời cơ bản
+### 2.1. Basic Lifecycle
 
 ~~~mermaid
 sequenceDiagram
@@ -53,20 +53,20 @@ sequenceDiagram
     AS-->>C: access_token + refresh_token
     C->>RS: API request + access_token
     RS-->>C: Resource response
-    Note over C: access token hết hạn
+    Note over C: access token expires
     C->>AS: grant_type=refresh_token + refresh_token
-    AS->>AS: Kiểm token, client, grant, expiry và trạng thái
-    AS-->>C: access_token mới (và refresh_token mới nếu rotation)
-    C->>RS: API request + access_token mới
+    AS->>AS: Validate token, client, grant, expiry, and state
+    AS-->>C: New access_token (and new refresh_token if rotation)
+    C->>RS: API request + new access_token
 ~~~
 
-Khi người dùng đăng xuất hoặc client cần chấm dứt quyền truy cập, client có thể gọi **revocation endpoint** theo RFC 7009. Với refresh token bị thu hồi, lần refresh tiếp theo phải bị từ chối. Nếu hệ thống dùng refresh token rotation, token cũ đã dùng để đổi token mới cũng không được tiếp tục chấp nhận.
+When a user logs out or the client must terminate access, the client can call the **revocation endpoint** per RFC 7009. Once a refresh token is revoked, subsequent refresh attempts must be rejected. If the system uses refresh token rotation, old tokens already exchanged for new ones must also stop being accepted.
 
-## 3. Revocation endpoint theo RFC 7009
+## 3. Revocation Endpoint Under RFC 7009
 
-OAuth 2.0 Token Revocation (RFC 7009) định nghĩa endpoint để client yêu cầu authorization server thu hồi token. Client gửi HTTP POST với `application/x-www-form-urlencoded`; tham số quan trọng là `token`, còn `token_type_hint` có thể chỉ rõ loại token.
+OAuth 2.0 Token Revocation (RFC 7009) defines an endpoint for clients to ask the authorization server to revoke a token. The client sends an HTTP POST with `application/x-www-form-urlencoded`; the primary parameter is `token`, and `token_type_hint` may indicate the token type.
 
-Request minh họa:
+Illustrative request:
 
 ~~~http
 POST /oauth2/revoke HTTP/1.1
@@ -77,44 +77,44 @@ Authorization: Basic <client-authentication>
 token=<refresh-token>&token_type_hint=refresh_token
 ~~~
 
-Đây là ví dụ; đường dẫn endpoint, phương thức xác thực client và chính sách hỗ trợ phụ thuộc authorization server. Trong hệ thống thực, endpoint phải được khám phá/cấu hình từ issuer tin cậy, sử dụng HTTPS và client authentication phù hợp. Không gửi token qua URL query string.
+This is an example; endpoint paths, client authentication methods, and supported policies depend on the authorization server. In real systems, the endpoint must be discovered/configured from a trusted issuer, using HTTPS and proper client authentication. Never pass tokens in URL query strings.
 
-### 3.1. Ý nghĩa phản hồi HTTP 200
+### 3.1. Meaning of the HTTP 200 Response
 
-Một điểm rất quan trọng khi viết test: theo RFC 7009, authorization server trả **HTTP 200** khi token đã được thu hồi hoặc token không còn hợp lệ/không được nhận diện. Thiết kế này tránh để endpoint trở thành oracle dễ dàng tiết lộ token nào đang tồn tại.
+A crucial detail when writing tests: under RFC 7009, the authorization server returns **HTTP 200** even when the token was already revoked or is invalid/unrecognized. This design prevents the endpoint from becoming an oracle disclosing which tokens exist.
 
-Do đó:
+Consequently:
 
-- HTTP 200 cho biết yêu cầu revocation được xử lý theo giao thức.
-- HTTP 200 **không tự chứng minh** token vừa gửi trước đó là token hợp lệ.
-- Bằng chứng quan trọng là lần sử dụng refresh token tiếp theo không còn được cấp access token mới.
-- Khi authorization server không thể xử lý yêu cầu do lỗi dịch vụ, có thể trả lỗi hạ tầng như 503; client cần xử lý retry theo chính sách.
+- HTTP 200 indicates the revocation request was processed per protocol.
+- HTTP 200 **does not by itself prove** the submitted token was previously valid.
+- The essential proof is that a subsequent attempt to use the refresh token fails to mint a new access token.
+- When the authorization server cannot process the request due to a service error, it may return an infrastructure error such as 503; the client should handle retries per policy.
 
-Một bài test chỉ kiểm tra `status == 200` là chưa đủ. Test phải xác minh **hành vi sau revocation** tại token endpoint.
+A test asserting only `status == 200` is incomplete. Tests must verify **post-revocation behavior** at the token endpoint.
 
-### 3.2. Client authentication và token type hint
+### 3.2. Client Authentication and Token Type Hints
 
-Revocation endpoint thường yêu cầu client xác thực theo cơ chế của OAuth server. Test cần xác minh:
+The revocation endpoint usually requires the client to authenticate per the OAuth server's mechanism. Tests should verify:
 
-- Client hợp lệ có thể thu hồi token được cấp cho client đó theo policy.
-- Client khác không thể thu hồi token của client hiện tại nếu server áp dụng client binding.
-- Thiếu/sai client authentication bị xử lý đúng.
-- `token_type_hint=refresh_token` được gửi đúng; nếu hint không chính xác, server có thể thử nhận diện token theo quy tắc hỗ trợ.
-- Token không hợp lệ/không tồn tại không làm lộ thông tin nhạy cảm qua response.
+- A valid client can revoke tokens issued to that client per policy.
+- A different client cannot revoke the current client's token when the server enforces client binding.
+- Missing/invalid client authentication is handled properly.
+- `token_type_hint=refresh_token` is sent accurately; if the hint is inaccurate, the server may still attempt to identify the token per its supported rules.
+- Invalid/nonexistent tokens do not leak sensitive details in the response.
 
-Không giả định mọi authorization server có cùng response body, error code hoặc yêu cầu xác thực. Test cần bám theo contract và cấu hình của issuer đang sử dụng.
+Do not assume every authorization server returns identical response bodies, error codes, or enforces identical authentication requirements. Tests must follow the contract and configuration of the issuer in use.
 
-## 4. Những gì cần xác minh sau khi thu hồi
+## 4. What to Verify After Revocation
 
-Một kịch bản cốt lõi gồm các bước:
+A core test scenario consists of these steps:
 
-1. Dùng test client hợp lệ xin access token và refresh token.
-2. Gọi resource server bằng access token để xác nhận token ban đầu hoạt động.
-3. Gửi refresh token đến revocation endpoint với client authentication hợp lệ.
-4. Kiểm tra phản hồi revocation theo contract, thường là HTTP 200.
-5. Gửi refresh token đã thu hồi đến token endpoint với `grant_type=refresh_token`.
-6. Xác minh authorization server từ chối, thường là OAuth error `invalid_grant`, và **không phát hành access token mới**.
-7. Nếu có rotation hoặc token family, kiểm tra cả token cũ, token mới và chính sách reuse.
+1. Use a valid test client to obtain an access token and refresh token.
+2. Call the resource server with the access token to confirm the initial token works.
+3. Send the refresh token to the revocation endpoint with valid client authentication.
+4. Check the revocation response per contract, typically HTTP 200.
+5. Send the revoked refresh token to the token endpoint with `grant_type=refresh_token`.
+6. Verify the authorization server rejects it, typically with OAuth error `invalid_grant`, and **issues no new access token**.
+7. If rotation or token families are enabled, verify old tokens, new tokens, and reuse policies.
 
 ~~~mermaid
 sequenceDiagram
@@ -123,133 +123,133 @@ sequenceDiagram
     participant AS as Authorization Server
     participant RS as Resource Server
 
-    T->>AS: Xin token bằng test client
+    T->>AS: Request tokens with test client
     AS-->>T: access_token A + refresh_token R1
-    T->>RS: Gọi API với access_token A
+    T->>RS: Call API with access_token A
     RS-->>T: 200 OK
     T->>AS: POST revoke token=R1
     AS-->>T: 200 OK
     T->>AS: POST token grant_type=refresh_token, token=R1
-    AS->>AS: Phát hiện R1 đã thu hồi
+    AS->>AS: Detect R1 is revoked
     AS-->>T: invalid_grant
-    Note over T,AS: Không có access token mới được cấp
+    Note over T,AS: No new access token is issued
 ~~~
 
-Kết quả mong đợi của bước refresh là thất bại theo contract của token endpoint. Với OAuth 2.0, `invalid_grant` thường được dùng khi refresh token không hợp lệ, hết hạn, bị thu hồi hoặc không thể dùng trong grant hiện tại. Không chỉ kiểm tra HTTP 400; hãy xác minh error code và không có token trong response.
+The expected result of the refresh step is failure per the token endpoint's contract. Under OAuth 2.0, `invalid_grant` is commonly returned when a refresh token is invalid, expired, revoked, or unusable in the current grant. Do not check only HTTP 400; verify the error code and confirm no tokens appear in the response.
 
-## 5. Phân biệt revocation của refresh token với access token đang tồn tại
+## 5. Distinguishing Refresh Token Revocation from Existing Access Tokens
 
-Thu hồi refresh token ngăn client dùng token đó để xin access token mới. Việc này **không tự động bảo đảm mọi access token đã phát hành trước đó lập tức bị từ chối** ở tất cả resource server.
+Revoking a refresh token stops the client from using that token to mint new access tokens. This **does not automatically guarantee that every previously issued access token is immediately rejected** across all resource servers.
 
-| Cách resource server xác minh access token | Tác động có thể thấy sau khi refresh token bị thu hồi |
+| How the Resource Server Verifies Access Tokens | Observable Impact After Refresh Token Revocation |
 | --- | --- |
-| JWT xác minh offline chỉ dựa vào chữ ký và `exp` | JWT đã phát hành có thể vẫn hợp lệ đến `exp`, trừ khi có denylist, grant/session version hoặc cơ chế kiểm tra thu hồi bổ sung. |
-| Opaque token qua introspection | Authorization server có thể trả `active=false` nếu access token liên quan cũng bị vô hiệu hóa; cache introspection có thể tạo độ trễ. |
-| JWT có kiểm tra trạng thái phiên/grant tập trung | Có thể từ chối sớm khi session/grant bị revoke, tùy kiến trúc và độ sẵn sàng của nguồn trạng thái. |
-| Resource server dùng cache riêng | Có thể tiếp tục chấp nhận kết quả cũ đến khi cache hết hạn hoặc được invalidated. |
+| Offline JWT verified solely via signature and `exp` | Issued JWTs may remain valid until `exp`, unless a denylist, grant/session version, or extra revocation check exists. |
+| Opaque token via introspection | Authorization server may return `active=false` if related access tokens are also invalidated; introspection caches may introduce delay. |
+| JWT with centralized session/grant status lookup | May reject early when the session/grant is revoked, depending on architecture and state-store availability. |
+| Resource server with its own cache | May keep accepting stale results until cache entries expire or are invalidated. |
 
-RFC 7009 mô tả quan hệ thu hồi giữa refresh token và các access token dựa trên cùng authorization grant; cách triển khai cần tuân theo yêu cầu của RFC và contract của authorization server. Tuy nhiên, resource server xác minh JWT hoàn toàn offline không tự biết trạng thái thu hồi nếu không có cơ chế phân phối trạng thái. Vì vậy test phải tách hai khẳng định:
+RFC 7009 describes revocation relationships between refresh tokens and access tokens tied to the same authorization grant; implementations must follow the RFC's requirements and the authorization server's contract. However, a resource server performing purely offline JWT verification does not automatically learn about revocation without a state distribution mechanism. Tests must therefore separate two assertions:
 
-- **Khẳng định A:** refresh token đã thu hồi không thể được dùng để xin access token mới.
-- **Khẳng định B:** access token cũ không còn được resource server chấp nhận.
+- **Assertion A:** the revoked refresh token cannot be used to obtain a new access token.
+- **Assertion B:** old access tokens are no longer accepted by the resource server.
 
-Khẳng định B chỉ được đưa vào test nếu hệ thống đã thiết kế và cấu hình cơ chế thu hồi access token tương ứng. Nếu access token JWT được thiết kế sống đến hết hạn, expected result có thể là token cũ vẫn được chấp nhận trong khoảng thời gian còn hiệu lực, trong khi refresh token đã bị chặn.
+Include Assertion B only if the system has designed and configured a corresponding access-token revocation mechanism. If JWT access tokens are intentionally designed to live until expiration, the expected result may be that old access tokens remain accepted during their remaining lifetime while the refresh token is blocked.
 
-## 6. Refresh token rotation và reuse detection
+## 6. Refresh Token Rotation and Reuse Detection
 
-Với **refresh token rotation**, mỗi lần refresh thành công, authorization server phát hành refresh token mới và vô hiệu hóa refresh token cũ:
+With **refresh token rotation**, every successful refresh issues a new refresh token and invalidates the old refresh token:
 
 ~~~mermaid
 flowchart TD
-    R1[Refresh token R1] -->|Refresh thành công| A1[Access token A1]
+    R1[Refresh token R1] -->|Successful refresh| A1[Access token A1]
     R1 -->|Rotation| R2[Refresh token R2]
-    R2 -->|Refresh thành công| A2[Access token A2]
+    R2 -->|Successful refresh| A2[Access token A2]
     R2 -->|Rotation| R3[Refresh token R3]
-    R1 -->|Dùng lại R1 cũ| D[Reuse detection]
-    D --> F[Thu hồi token family theo policy]
+    R1 -->|Reuse old R1| D[Reuse detection]
+    D --> F[Revoke token family per policy]
 ~~~
 
-Rotation giúp giảm giá trị của token bị đánh cắp: sau khi R1 được dùng thành công, client chỉ nên giữ R2. Nếu kẻ tấn công hoặc một bản client cũ tiếp tục dùng R1, authorization server có thể phát hiện reuse và thu hồi token family/grant theo chính sách.
+Rotation limits the value of a stolen token: after R1 is successfully used, only R2 should remain with the client. If an attacker or an outdated client copy continues using R1, the authorization server can detect reuse and revoke the token family/grant per policy.
 
-Không phải hệ thống nào cũng bật rotation hoặc reuse detection. Test phải đọc cấu hình/contract đã được chọn; không được mặc định một lần dùng token cũ luôn thu hồi toàn bộ session ở mọi nhà cung cấp.
+Not every system enables rotation or reuse detection. Tests must read the chosen configuration/contract; never assume reusing an old token automatically revokes the entire session on every provider.
 
-### 6.1. Các trường hợp cần test
+### 6.1. Scenarios to Test
 
-| Kịch bản | Kết quả mong đợi khi rotation được bật |
+| Scenario | Expected Result When Rotation Is Enabled |
 | --- | --- |
-| Dùng R1 lần đầu | Refresh thành công; nhận access token mới và R2. |
-| Dùng lại R1 sau rotation | Bị từ chối; phát hiện reuse nếu server hỗ trợ. |
-| Dùng R2 sau khi R1 đã được thay thế | Thành công nếu R2 vẫn còn hiệu lực và chưa bị revoke. |
-| Thu hồi R2 | Refresh bằng R2 bị từ chối. |
-| Dùng R3 sau khi token family đã bị revoke do reuse | Bị từ chối nếu policy thu hồi toàn family. |
-| Refresh token thuộc client khác | Bị từ chối theo client binding. |
+| First use of R1 | Refresh succeeds; receive new access token and R2. |
+| Reusing R1 after rotation | Rejected; triggers reuse detection if supported by server. |
+| Using R2 after R1 was replaced | Succeeds if R2 is still valid and unrevoked. |
+| Revoking R2 | Refreshing with R2 is rejected. |
+| Using R3 after token family was revoked due to reuse | Rejected if policy revokes the entire family. |
+| Refresh token belonging to another client | Rejected per client binding. |
 
-### 6.2. Kiểm thử cạnh tranh (race condition)
+### 6.2. Testing Concurrency (Race Conditions)
 
-Hai request đồng thời dùng cùng R1 có thể xảy ra khi hai tab, hai thread hoặc hai replica cùng refresh. Hệ thống cần có semantics rõ ràng:
+Two concurrent requests using the same R1 can happen when two tabs, two threads, or two replicas refresh simultaneously. The system needs clear semantics:
 
-- Với rotation nghiêm ngặt, chỉ một request có thể thành công; request còn lại có thể bị coi là reuse.
-- Một số hệ thống hỗ trợ grace period ngắn để xử lý retry do mạng; khi đó cần kiểm thử đúng khoảng grace và quy tắc trả lại token mới.
-- Client phải serialize thao tác refresh hoặc có cơ chế phối hợp để không vô tình gửi cùng refresh token đồng thời.
+- Under strict rotation, only one request may succeed; the other may be treated as reuse.
+- Some systems support a brief grace period to handle network retries; in that case, test the exact grace window and rules for returning the new token.
+- Clients should serialize refresh operations or coordinate so they do not accidentally send the same refresh token concurrently.
 
-Không viết test race chỉ dựa vào sleep cố định rồi hy vọng hai request chạy cùng lúc. Dùng barrier/latch hoặc cơ chế đồng bộ test để tạo tình huống cạnh tranh lặp lại được; kiểm tra kết quả và trạng thái token family sau cả hai request.
+Never write race tests that rely solely on fixed sleeps hoping two requests collide. Use barriers/latches or test synchronization primitives to create reproducible contention; inspect both outcomes and the token family state afterward.
 
-## 7. Thiết kế test fixture và dữ liệu an toàn
+## 7. Designing Safe Test Fixtures and Data
 
-Một test tích hợp tốt tạo token riêng cho mỗi test hoặc mỗi test class, dùng OAuth client chuyên dụng và resource server test. Không dùng token người dùng thật, tài khoản production hoặc client secret thật.
+A good integration test creates isolated tokens per test or test class, using a dedicated OAuth client and test resource server. Never use real user tokens, production accounts, or real client secrets.
 
-Fixture nên quản lý:
+Fixtures should manage:
 
-| Dữ liệu | Cách tạo và sử dụng |
+| Data | How to Create and Use |
 | --- | --- |
-| OAuth client | Client test riêng, quyền giới hạn; secret/key được inject từ môi trường test. |
-| User/test subject | Tài khoản giả lập hoặc subject chuyên dụng; chỉ cấp scope cần thiết. |
-| Refresh token | Xin từ authorization server trong test; giữ trong memory của test runner khi có thể. |
-| Access token | Lấy cùng grant; dùng để kiểm tra API trước/sau revocation nếu kịch bản yêu cầu. |
-| Revocation endpoint | Lấy từ cấu hình/metadata issuer tin cậy; không suy ra bằng cách nối URL tùy tiện. |
-| Token family/session reference | Chỉ lưu ID tham chiếu không nhạy cảm nếu server cung cấp, không lưu raw token vào report. |
-| Cleanup | Thu hồi token/grant hoặc xóa dữ liệu fixture sau test; cleanup phải chạy cả khi assertion thất bại. |
+| OAuth client | Dedicated test client with minimal privileges; secret/keys injected from test environment. |
+| User/test subject | Synthetic account or dedicated subject; grant only necessary scopes. |
+| Refresh token | Obtained from authorization server during the test; kept in test runner memory when possible. |
+| Access token | Obtained in the same grant; used to check API before/after revocation when scenario requires. |
+| Revocation endpoint | Loaded from trusted issuer config/metadata; never guessed by arbitrary URL concatenation. |
+| Token family/session reference | Store only non-sensitive reference IDs if provided by the server; never store raw tokens in reports. |
+| Cleanup | Revoke fixture tokens/grants or delete fixture data after tests; cleanup must run even when assertions fail. |
 
-Nếu authorization server không hỗ trợ xóa fixture trực tiếp, dùng tenant/client test cô lập và TTL ngắn. Không đưa refresh token vào exception message hoặc assertion failure; chỉ in một mã test reference không bí mật.
+If the authorization server cannot directly delete fixtures, use isolated test tenants/clients and short TTLs. Never include refresh tokens in exception messages or assertion failures; print only a non-secret test reference ID.
 
-### 7.1. Cô lập giữa các test
+### 7.1. Isolation Between Tests
 
-- Mỗi test có token riêng để tránh test thu hồi ảnh hưởng test khác.
-- Không chạy song song hai test cùng thao tác một refresh token, trừ test race được thiết kế có chủ đích.
-- Reset trạng thái mock/stub, clock và cache giữa các test.
-- Nếu dùng shared authorization server test, tạo subject/client namespace riêng theo run ID.
-- Đảm bảo cleanup idempotent; thu hồi token đã thu hồi trước đó không làm cleanup thất bại.
+- Each test gets its own tokens so revocation in one test does not affect others.
+- Do not run two tests in parallel operating on the same refresh token, except intentional race tests.
+- Reset mock/stub state, clocks, and caches between tests.
+- If sharing a test authorization server, namespace subjects/clients by run ID.
+- Ensure cleanup is idempotent; revoking an already-revoked token must not break teardown.
 
-## 8. Test matrix cho revoked refresh token
+## 8. Revoked Refresh Token Test Matrix
 
-| ID | Kịch bản | Bước chính | Kết quả mong đợi |
+| ID | Scenario | Main Steps | Expected Result |
 | --- | --- | --- | --- |
-| RT-001 | Revocation cơ bản | Xin R1, revoke R1, refresh R1 | Revocation endpoint xử lý; refresh bị từ chối, không cấp token mới. |
-| RT-002 | Token đã revoke gửi lại endpoint | Revoke R1 lần nữa | Phản hồi không tiết lộ trạng thái token; theo RFC thường vẫn 200. |
-| RT-003 | Token không tồn tại | Gửi chuỗi token giả tới revoke | Không lộ thông tin token có tồn tại hay không; không phát hành token. |
-| RT-004 | Token hết hạn | Xin token ngắn hạn, chờ/điều khiển clock hết hạn | Refresh bị từ chối; response không chứa credential mới. |
-| RT-005 | Client không đúng | Dùng client B refresh token được cấp cho client A | Từ chối theo client binding. |
-| RT-006 | Client auth sai tại revoke | Gửi revoke thiếu/sai credential | Không thu hồi trái phép; trả lỗi xác thực theo contract. |
-| RT-007 | Sai token type hint | Hint không phù hợp với token | Server xử lý theo quy tắc nhận diện token; không lộ trạng thái nhạy cảm. |
-| RT-008 | Refresh token rotation | R1 refresh thành công, nhận R2, thử lại R1 | R1 bị từ chối/reuse detection theo cấu hình. |
-| RT-009 | Revoke token mới nhất | Revoke R2, thử refresh R2 | Bị từ chối, không cấp token tiếp theo. |
-| RT-010 | Reuse detection | Dùng R1 cũ sau rotation | Phát hiện reuse; family bị revoke nếu policy quy định. |
-| RT-011 | Hai refresh đồng thời | Gửi hai request dùng cùng R1 | Kết quả phù hợp semantics rotation/grace; không có hai nhánh token family không kiểm soát. |
-| RT-012 | Access token cũ | Revoke refresh R1 rồi gọi API bằng access token A1 | Kết quả đúng chính sách access-token revocation đã thiết kế; không suy diễn từ refresh failure. |
-| RT-013 | Introspection sau revoke | Revoke grant rồi introspect access token liên quan | `active` phản ánh trạng thái theo policy; đo và ghi nhận độ trễ cache. |
-| RT-014 | Multi-node | Revoke qua node A, refresh qua node B | Node B cũng từ chối sau độ trễ đồng bộ được cam kết. |
-| RT-015 | Logout | Client logout/revoke token | Refresh token không dùng lại được; cookie/session client được xử lý theo ứng dụng. |
-| RT-016 | User disabled | Khóa subject hoặc thu hồi consent/grant | Refresh bị từ chối theo policy; audit có reason code phù hợp. |
-| RT-017 | Scope/resource thay đổi | Quyền grant bị giảm trước lần refresh | Token mới không giữ scope/resource đã bị thu hồi. |
-| RT-018 | Log hygiene | Kiểm log, trace, APM, test output | Không có raw refresh token, access token, client secret hoặc Authorization header. |
-| RT-019 | STS unavailable | Revocation endpoint timeout/5xx | Client không báo logout/revocation chắc chắn thành công; retry/hiển thị trạng thái theo policy. |
-| RT-020 | Cleanup sau test lỗi | Cố ý làm assertion thất bại | Fixture vẫn được dọn hoặc có quy trình cleanup an toàn. |
+| RT-001 | Basic revocation | Obtain R1, revoke R1, refresh with R1 | Revocation endpoint processes request; refresh is rejected, no new token issued. |
+| RT-002 | Re-submitting revoked token to endpoint | Revoke R1 a second time | Response does not disclose token status; per RFC typically still 200. |
+| RT-003 | Nonexistent token | Send dummy token string to revoke | Does not reveal whether token exists; no tokens issued. |
+| RT-004 | Expired token | Obtain short-lived token, wait/advance clock past expiry | Refresh is rejected; response contains no new credentials. |
+| RT-005 | Wrong client | Use client B to refresh token issued to client A | Rejected per client binding. |
+| RT-006 | Bad client auth at revoke | Send revoke with missing/invalid credentials | No unauthorized revocation; return auth error per contract. |
+| RT-007 | Wrong token type hint | Hint mismatches token type | Server follows token identification rules; does not leak sensitive state. |
+| RT-008 | Refresh token rotation | R1 refreshes successfully, yielding R2; retry R1 | R1 rejected/reuse detected per config. |
+| RT-009 | Revoke latest token | Revoke R2, attempt refresh with R2 | Rejected, no follow-up token issued. |
+| RT-010 | Reuse detection | Submit old R1 after rotation | Reuse detected; family revoked if policy specifies. |
+| RT-011 | Two concurrent refreshes | Send two requests with the same R1 | Matches rotation/grace semantics; no uncontrolled split token families. |
+| RT-012 | Old access token | Revoke refresh R1 then call API with access token A1 | Matches designed access-token revocation policy; do not infer from refresh failure. |
+| RT-013 | Introspection after revoke | Revoke grant then introspect related access token | `active` reflects policy state; measure and record cache delay. |
+| RT-014 | Multi-node | Revoke via node A, refresh via node B | Node B also rejects within committed sync latency. |
+| RT-015 | Logout | Client logs out/revokes token | Refresh token cannot be reused; client cookies/sessions handled per application. |
+| RT-016 | User disabled | Lock subject or revoke consent/grant | Refresh rejected per policy; audit records proper reason code. |
+| RT-017 | Scope/resource changed | Grant permissions narrowed prior to refresh | New token does not retain revoked scopes/resources. |
+| RT-018 | Log hygiene | Inspect logs, traces, APM, test output | No raw refresh tokens, access tokens, client secrets, or Authorization headers. |
+| RT-019 | STS unavailable | Revocation endpoint times out/returns 5xx | Client does not falsely report confirmed logout/revocation; retries/displays status per policy. |
+| RT-020 | Cleanup after failed test | Intentionally fail an assertion | Fixtures are still cleaned up or handled by safe cleanup routine. |
 
-## 9. Ví dụ HTTP test thủ công
+## 9. Manual HTTP Test Examples
 
-Các ví dụ dưới đây dùng placeholder. Không copy token thật vào terminal history hoặc tài liệu chia sẻ.
+The examples below use placeholders. Never copy real tokens into terminal history or shared documents.
 
-### 9.1. Xin token trong môi trường test
+### 9.1. Obtain Tokens in the Test Environment
 
 ~~~http
 POST /oauth2/token HTTP/1.1
@@ -260,9 +260,9 @@ Authorization: Basic <test-client-auth>
 grant_type=authorization_code&code=<one-time-test-code>&redirect_uri=https%3A%2F%2Fclient.test%2Fcallback
 ~~~
 
-Giả sử response có `refresh_token=R1` và `access_token=A1`. Trong test tự động, giữ các giá trị này trong memory và tránh in chúng ra console.
+Suppose the response returns `refresh_token=R1` and `access_token=A1`. In automated tests, keep these values in memory and avoid printing them to console.
 
-### 9.2. Thu hồi refresh token
+### 9.2. Revoke the Refresh Token
 
 ~~~http
 POST /oauth2/revoke HTTP/1.1
@@ -273,9 +273,9 @@ Authorization: Basic <test-client-auth>
 token=<R1>&token_type_hint=refresh_token
 ~~~
 
-Theo RFC 7009, response HTTP 200 không xác nhận R1 trước đó có hợp lệ hay không. Bước tiếp theo mới kiểm chứng trạng thái sử dụng.
+Under RFC 7009, an HTTP 200 response does not confirm whether R1 was previously valid. The next step proves active status.
 
-### 9.3. Thử refresh lại token đã thu hồi
+### 9.3. Attempt to Refresh Using the Revoked Token
 
 ~~~http
 POST /oauth2/token HTTP/1.1
@@ -286,28 +286,28 @@ Authorization: Basic <test-client-auth>
 grant_type=refresh_token&refresh_token=<R1>
 ~~~
 
-Expected result: token endpoint trả lỗi OAuth phù hợp, thường là `invalid_grant`; response không có `access_token` mới. Không chấp nhận trường hợp server trả HTTP 200 cùng token mới từ R1 đã thu hồi.
+Expected result: the token endpoint returns the appropriate OAuth error, usually `invalid_grant`; the response contains no new `access_token`. Never accept a server returning HTTP 200 with new tokens from a revoked R1.
 
-## 10. Ví dụ kiểm thử tích hợp Java/JUnit
+## 10. Java/JUnit Integration Test Examples
 
-Đoạn mã sau là pseudocode theo phong cách JUnit 5. Các helper `testIssuer`, `tokenClient` và `tokenResponse` đại diện cho adapter HTTP của test suite; không phải API chuẩn của Spring hoặc OAuth.
+The snippet below is JUnit 5-style pseudocode. Helpers `testIssuer`, `tokenClient`, and `tokenResponse` represent the test suite's HTTP adapters; they are not standard Spring or OAuth APIs.
 
 ~~~java
 class RefreshTokenRevocationIT {
 
     @Test
     void revokedRefreshTokenCannotMintAnotherAccessToken() {
-        // Tạo grant mới trong issuer test, không dùng credential production.
+        // Create a new grant in the test issuer without using production credentials.
         TokenResponse issued = testIssuer.issueTokensForTestClient();
         String refreshToken = issued.refreshToken();
 
-        // Xác nhận refresh token ban đầu dùng được.
+        // Confirm the initial refresh token works.
         TokenResponse firstRefresh =
             tokenClient.refresh(issued.client(), refreshToken);
         assertThat(firstRefresh.accessToken()).isNotBlank();
 
-        // Nếu issuer bật rotation, lần refresh trên có thể trả refresh token mới.
-        // Kịch bản revoke phải thu hồi token hiện hành của test.
+        // If the issuer enables rotation, that refresh may issue a new refresh token.
+        // The revoke scenario must revoke the test's current token.
         String currentRefresh = firstRefresh.refreshToken() != null
             ? firstRefresh.refreshToken()
             : refreshToken;
@@ -316,7 +316,7 @@ class RefreshTokenRevocationIT {
             tokenClient.revoke(issued.client(), currentRefresh, "refresh_token");
         assertThat(revoked.httpStatus()).isEqualTo(200);
 
-        // HTTP 200 ở revoke endpoint chưa đủ; kiểm tra hành vi sử dụng lại.
+        // HTTP 200 at revoke endpoint is not enough; test subsequent usage.
         OAuthError error = tokenClient.refreshExpectingError(
             issued.client(), currentRefresh);
         assertThat(error.error()).isEqualTo("invalid_grant");
@@ -325,9 +325,9 @@ class RefreshTokenRevocationIT {
 }
 ~~~
 
-Nếu muốn kiểm tra thu hồi ngay refresh token ban đầu, không refresh nó trước; chỉ cần issue → revoke → refresh lại. Ví dụ trên có bước refresh đầu tiên để minh họa rotation và phải revoke token hiện hành trả về từ lần refresh đó. Test cần được điều chỉnh theo semantics chính xác của issuer.
+If you want to test immediate revocation of the initial refresh token, skip refreshing it first; simply issue → revoke → refresh. The example above performs an initial refresh to illustrate rotation and revoking the current token returned from that refresh. Adapt tests to the issuer's exact semantics.
 
-### 10.1. Kiểm tra access token cũ riêng biệt
+### 10.1. Testing the Old Access Token Separately
 
 ~~~java
 @Test
@@ -340,9 +340,9 @@ void refreshRevocationAndExistingAccessTokenHaveSeparateExpectations() {
         tokenClient.refreshExpectingError(tokens.client(), tokens.refreshToken());
     assertThat(refreshError.error()).isEqualTo("invalid_grant");
 
-    // Expected phụ thuộc cách resource server kiểm tra trạng thái access token.
-    // JWT offline có thể còn hợp lệ đến exp; opaque/introspection hoặc denylist
-    // có thể từ chối sớm theo chính sách revocation của hệ thống.
+    // Expectation depends on how the resource server checks access token state.
+    // Offline JWTs may remain valid until exp; opaque/introspection or denylist
+    // may reject early per the system's revocation policy.
     ResourceResult oldAccessResult =
         resourceClient.callWithBearer(tokens.accessToken());
     assertThat(oldAccessResult.status())
@@ -350,88 +350,88 @@ void refreshRevocationAndExistingAccessTokenHaveSeparateExpectations() {
 }
 ~~~
 
-Không để assertion `isIn(...)` chung chung trong test production. Thay nó bằng expected status cụ thể từ thiết kế: ví dụ 200 nếu JWT offline còn hạn và hệ thống chấp nhận tới `exp`, hoặc 401 nếu có cơ chế thu hồi access token đã được triển khai. Mục đích của ví dụ là nhấn mạnh hai hợp đồng cần test riêng.
+Do not leave a broad `isIn(...)` assertion in production test suites. Replace it with the exact expected status from your design: e.g., 200 if offline JWTs remain unexpired and accepted until `exp`, or 401 if access-token revocation is implemented. The purpose here is emphasizing that two separate contracts must be tested independently.
 
-## 11. Test phân tán, cache và nhất quán trạng thái
+## 11. Distributed Testing, Caching, and State Consistency
 
-Authorization server thường chạy nhiều instance. Refresh token có thể được lưu trong database, cache hoặc token store; revocation có thể phát sự kiện để các node cập nhật trạng thái. Test cần xác minh:
+Authorization servers often run multiple instances. Refresh tokens may reside in a database, cache, or token store; revocation may emit events so nodes update state. Tests must verify:
 
-1. Revoke qua node A rồi refresh qua node B: token phải bị từ chối theo giới hạn đồng bộ đã cam kết.
-2. Cache token lookup hoặc session state được invalidated đúng; không có node tiếp tục chấp nhận token đã thu hồi vô thời hạn.
-3. Khi database/replication hoặc event bus chậm, hệ thống có hành vi fail-safe theo policy; không mặc định token còn hiệu lực chỉ vì node chưa nhận sự kiện.
-4. Restart node không làm token đã revoke sống lại do trạng thái chỉ nằm trong memory.
-5. Clock skew không khiến token hết hạn hoặc thời điểm revocation bị diễn giải sai.
+1. Revoking via node A then refreshing via node B: token must be rejected within the committed synchronization bound.
+2. Token lookup caches or session states are properly invalidated; no node keeps accepting revoked tokens indefinitely.
+3. When database replication or the event bus lags, the system acts fail-safely per policy; never assume a token is valid simply because a node has not yet seen an event.
+4. Restarting a node does not resurrect revoked tokens because state only lived in memory.
+5. Clock skew does not cause token expiration or revocation timestamps to be misinterpreted.
 
-Nếu hệ thống cho phép một khoảng thời gian lan truyền revocation, ghi rõ **SLO/maximum propagation delay** và kiểm tra đúng giới hạn. Không viết test mong đợi đồng bộ tức thì nếu kiến trúc không cam kết điều đó; cũng không chấp nhận độ trễ vô hạn.
+If the system allows a revocation propagation window, document the **SLO/maximum propagation delay** and test against that exact bound. Do not write tests expecting instantaneous synchronization if the architecture does not guarantee it; neither accept unbounded delays.
 
-### 11.1. Cache introspection tại resource server
+### 11.1. Introspection Cache at the Resource Server
 
-Với opaque access token, resource server có thể cache kết quả introspection. Khi grant bị revoke, cache `active=true` cũ có thể khiến access token tiếp tục được chấp nhận đến khi TTL hết. Test nên:
+For opaque access tokens, the resource server may cache introspection results. When a grant is revoked, stale `active=true` entries may keep allowing the access token until TTL expires. Tests should:
 
-- Đo thời gian từ revoke tới lúc introspection trả `active=false`.
-- Đo thời gian từ revoke tới khi resource server từ chối request.
-- Kiểm tra cơ chế invalidation chủ động nếu có.
-- Đảm bảo TTL và độ trễ phù hợp yêu cầu rủi ro.
+- Measure the time from revocation until introspection returns `active=false`.
+- Measure the time from revocation until the resource server rejects requests.
+- Test active invalidation mechanisms if present.
+- Ensure TTL and latency align with risk requirements.
 
-Không dùng kết quả introspection cache làm bằng chứng refresh token còn được phép refresh. Hai endpoint/loại credential có semantics riêng.
+Never use cached introspection results as proof that a refresh token may still refresh. The two endpoints and credential types have distinct semantics.
 
-## 12. Các lỗi kiểm thử thường gặp
+## 12. Common Testing Mistakes
 
-| Lỗi | Vì sao không đủ | Cách sửa |
+| Mistake | Why It Is Insufficient | Fix |
 | --- | --- | --- |
-| Chỉ assert revoke endpoint trả 200 | 200 có thể được trả cả khi token không hợp lệ/không tồn tại | Thử refresh lại và xác nhận bị từ chối. |
-| Chỉ thử token hết hạn | Hết hạn khác với bị thu hồi | Dùng token còn hạn, revoke rõ ràng rồi refresh. |
-| Thu hồi access token nhưng kết luận refresh token cũng bị revoke | Nhầm loại token và quan hệ grant | Test riêng từng token và policy liên kết. |
-| Giả định access token cũ lập tức invalid | JWT offline có thể còn hợp lệ tới `exp` | Kiểm tra kiến trúc revocation thực tế và viết expected riêng. |
-| Dùng cùng refresh token cho nhiều test | Test tác động lẫn nhau, kết quả không ổn định | Tạo token mới cho mỗi test. |
-| Bỏ qua token rotation | Test token cũ nhưng không kiểm token mới/family | Test R1 → R2, reuse R1, revoke R2 và trạng thái family. |
-| Chạy song song không kiểm soát | Race ngẫu nhiên gây flaky test | Dùng barrier/latch và xác định semantics cạnh tranh. |
-| Ghi token ra console khi fail | Credential tồn tại trong log CI | Redact token và chỉ log test reference. |
-| Chỉ test một node | Node khác có thể tiếp tục chấp nhận token | Test multi-node, cache, restart và propagation. |
-| Mock toàn bộ authorization server | Không xác minh semantics revoke thật | Có integration test với issuer test/staging ngoài unit test. |
-| Cleanup không chạy khi assertion lỗi | Test data và token còn tồn tại | Dùng `try/finally`, teardown hoặc disposable tenant. |
+| Asserting only that the revoke endpoint returns 200 | 200 can be returned even for invalid/nonexistent tokens | Attempt another refresh and confirm it is rejected. |
+| Testing only expired tokens | Expiration differs from revocation | Use an unexpired token, explicitly revoke it, then attempt refresh. |
+| Revoking an access token and assuming the refresh token is revoked | Confuses token types and grant relationships | Test each token separately against linkage policy. |
+| Assuming old access tokens immediately become invalid | Offline JWTs may remain valid until `exp` | Verify actual revocation architecture and assert separately. |
+| Reusing the same refresh token across tests | Tests interfere with each other, yielding flaky results | Mint fresh tokens for each test. |
+| Ignoring token rotation | Tests old token without testing new token/family | Test R1 → R2, R1 reuse, R2 revocation, and family state. |
+| Uncontrolled parallel execution | Random races cause flaky tests | Use barriers/latches and define concurrency semantics. |
+| Printing tokens to console on failure | Credentials end up in CI logs | Redact tokens and log only test references. |
+| Testing only a single node | Other nodes may keep accepting the token | Test multi-node, caching, restarts, and propagation. |
+| Mocking the entire authorization server | Does not verify real revocation semantics | Include integration tests against a test/staging issuer alongside unit tests. |
+| Cleanup skipped on assertion failure | Test data and tokens linger | Use `try/finally`, teardown hooks, or disposable tenants. |
 
-## 13. Bảo mật dữ liệu và vận hành test
+## 13. Test Data Security and Operations
 
-Refresh token là credential có giá trị cao. Test suite phải bảo vệ nó như secret:
+Refresh tokens are high-value credentials. Test suites must protect them like secrets:
 
-- Dùng authorization server test/staging, OAuth client và subject chuyên dụng.
-- Không dùng token hoặc client secret production.
-- Không đặt token trong source code, fixture version control, command-line argument dễ bị ghi history hoặc test snapshot.
-- Không log HTTP body của token endpoint/revocation endpoint; cấu hình proxy/APM để scrub `Authorization`, `refresh_token`, `access_token` và `token`.
-- Không đưa token vào assertion message; nếu cần đối chiếu, dùng ID fixture không nhạy cảm.
-- Giới hạn quyền truy cập artifact CI và thời gian lưu report.
-- Thu hồi token fixture sau test; cleanup phải idempotent và có cảnh báo nếu không hoàn tất.
-- Khi test thất bại, tránh chụp request/response chứa token vào screenshot hoặc bug report.
+- Use test/staging authorization servers, dedicated OAuth clients, and dedicated subjects.
+- Never use production tokens or client secrets.
+- Never place tokens in source code, version-controlled fixtures, command-line arguments prone to shell history logging, or test snapshots.
+- Do not log HTTP bodies of token/revocation endpoints; configure proxies/APMs to scrub `Authorization`, `refresh_token`, `access_token`, and `token`.
+- Never put tokens in assertion messages; use non-sensitive fixture IDs for correlation.
+- Restrict CI artifact access and report retention periods.
+- Revoke fixture tokens after tests; cleanup must be idempotent and warn if incomplete.
+- When tests fail, avoid capturing requests/responses containing tokens in screenshots or bug reports.
 
-Nếu cần kiểm tra nội dung token JWT, chỉ làm trong test cô lập với token giả lập và không lưu nguyên chuỗi token. Đối với refresh token opaque, không cố parse token để suy luận trạng thái; kiểm tra qua endpoint và hành vi token endpoint.
+If inspecting JWT contents, do so only in isolated tests with synthetic tokens and never persist raw token strings. For opaque refresh tokens, never try parsing tokens to infer state; test via endpoints and token-endpoint behavior.
 
-## 14. Checklist hoàn thành kiểm thử
+## 14. Test Completion Checklist
 
-- [ ] Test tạo refresh token còn hiệu lực từ OAuth client test riêng.
-- [ ] Test xác nhận token ban đầu có thể refresh trước khi revoke.
-- [ ] Test gọi revocation endpoint bằng HTTPS và client authentication phù hợp.
-- [ ] Test hiểu đúng HTTP 200 của RFC 7009; không coi riêng status đó là bằng chứng đủ.
-- [ ] Test refresh lại token đã thu hồi và xác nhận không có access token mới.
-- [ ] Test refresh token hết hạn, sai client, không tồn tại và đã revoke.
-- [ ] Test rotation, reuse detection, token family và refresh đồng thời nếu tính năng được bật.
-- [ ] Test access token đã phát hành theo chính sách riêng; không đồng nhất với refresh token.
-- [ ] Test introspection cache, nhiều node, restart và độ trễ lan truyền revocation.
-- [ ] Test scope/resource/consent bị thay đổi không được cấp lại trái policy.
-- [ ] Test không rò token qua log, trace, APM, exception, report và artifact CI.
-- [ ] Test cleanup và cô lập dữ liệu giữa các lần chạy.
+- [ ] Tests generate an active refresh token from a dedicated test OAuth client.
+- [ ] Tests confirm the token can initially refresh prior to revocation.
+- [ ] Tests call the revocation endpoint over HTTPS with appropriate client authentication.
+- [ ] Tests properly interpret RFC 7009 HTTP 200 without treating that status alone as sufficient proof.
+- [ ] Tests attempt to refresh with the revoked token and verify no new access token is issued.
+- [ ] Tests cover expired, wrong-client, nonexistent, and revoked refresh tokens.
+- [ ] Tests cover rotation, reuse detection, token families, and concurrent refreshes if enabled.
+- [ ] Tests verify previously issued access tokens per their own policy without conflating them with refresh tokens.
+- [ ] Tests cover introspection caching, multi-node consistency, restarts, and revocation propagation delay.
+- [ ] Tests confirm altered scopes/resources/consent are not re-issued against policy.
+- [ ] Tests confirm no token leakage in logs, traces, APM, exceptions, reports, or CI artifacts.
+- [ ] Tests clean up and isolate data across runs.
 
-## 15. Kết luận và tài liệu tham khảo
+## 15. Conclusion and References
 
-Một kiểm thử **revoked refresh token** chỉ hoàn chỉnh khi chứng minh được token đã thu hồi không thể tiếp tục được dùng để cấp access token mới. HTTP 200 ở revocation endpoint là phản hồi giao thức, không đủ để kết luận token đã tồn tại và được thu hồi. Hãy kiểm tra hành vi refresh sau revocation, kiểm tra rotation/reuse nếu được bật, và đánh giá access token cũ theo cơ chế thu hồi thực tế của resource server.
+A **revoked refresh token** test is only complete when it proves a revoked token can no longer mint new access tokens. HTTP 200 from the revocation endpoint is a protocol acknowledgment, insufficient to conclude the token existed and was revoked. Verify refresh behavior post-revocation, verify rotation/reuse if enabled, and evaluate old access tokens against the resource server's real revocation mechanism.
 
-Điều quan trọng là tách ba trạng thái: **refresh token bị thu hồi**, **access token đã phát hành**, và **phiên/authorization grant**. Chúng có quan hệ nhưng không thể mặc định mọi hệ thống cập nhật đồng thời hoặc theo cùng một cách. Test cần bám theo contract của issuer, policy của ứng dụng và độ trễ nhất quán đã cam kết.
+It is critical to separate three states: **revoked refresh token**, **already-issued access token**, and **session/authorization grant**. They are related, yet you cannot assume every system updates them simultaneously or identically. Tests must match the issuer's contract, application policy, and committed consistency latency.
 
-Tài liệu tiêu chuẩn liên quan:
+Relevant standards:
 
-- **RFC 7009 — OAuth 2.0 Token Revocation:** endpoint thu hồi token, client authentication và phản hồi.
-- **RFC 6749 — OAuth 2.0 Authorization Framework:** refresh token grant và xử lý lỗi `invalid_grant`.
-- **RFC 6750 — OAuth 2.0 Bearer Token Usage:** sử dụng access token ở resource server.
-- **RFC 7662 — OAuth 2.0 Token Introspection:** kiểm tra trạng thái active của opaque access token.
-- **RFC 9700 — Best Current Practice for OAuth 2.0 Security:** khuyến nghị bảo vệ refresh token, rotation và phát hiện reuse.
-- **OpenID Connect Core:** ngữ cảnh phiên đăng nhập và token trong hệ thống OIDC.
+- **RFC 7009 — OAuth 2.0 Token Revocation:** token revocation endpoint, client authentication, and responses.
+- **RFC 6749 — OAuth 2.0 Authorization Framework:** refresh token grant and `invalid_grant` error handling.
+- **RFC 6750 — OAuth 2.0 Bearer Token Usage:** using access tokens at resource servers.
+- **RFC 7662 — OAuth 2.0 Token Introspection:** checking active state of opaque access tokens.
+- **RFC 9700 — Best Current Practice for OAuth 2.0 Security:** recommendations for refresh token protection, rotation, and reuse detection.
+- **OpenID Connect Core:** login session and token context in OIDC systems.

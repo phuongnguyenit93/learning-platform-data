@@ -1,99 +1,99 @@
-# AuthZEN và policy API: kết nối PEP, PDP, PAP và PIP
+# AuthZEN and Policy APIs: Connecting PEP, PDP, PAP, and PIP
 
-Giả sử một ứng dụng quản lý tài liệu phải quyết định: *Lan, đang đăng nhập vào tenant A, có được sửa tài liệu `doc-42` ở trạng thái bản nháp không?* Kiểm tra quyền cần dữ liệu danh tính, vai trò trong tenant, quyền trên đúng tài liệu và trạng thái hiện tại. Nếu mỗi service tự tạo cách hỏi quyền và diễn giải kết quả, hệ thống dễ xuất hiện chính sách không nhất quán.
+Suppose a document management application must decide: *May Lan, currently logged into tenant A, edit draft document `doc-42`?* Checking access requires identity data, tenant roles, per-document permissions, and current state. If every service invents its own way of asking permission questions and interpreting answers, the system quickly develops inconsistent policies.
 
-**AuthZEN** là sáng kiến chuẩn hóa khả năng tương tác giữa **Policy Enforcement Point (PEP)** và **Policy Decision Point (PDP)**. Thông qua **Authorization API**, thành phần thực thi có thể gửi câu hỏi *subject nào được làm action nào trên resource nào trong context nào* và nhận quyết định theo một giao diện chung. **Policy API** thường được dùng để nói đến giao diện quản trị chính sách: tạo, kiểm tra, phê duyệt, phiên bản hóa và triển khai rule. Hai loại giao diện phục vụ những việc khác nhau và cần ranh giới quyền riêng.
+**AuthZEN** is an initiative standardizing interoperability between a **Policy Enforcement Point (PEP)** and a **Policy Decision Point (PDP)**. Through the **Authorization API**, enforcement components can ask *which subject may perform which action on which resource in which context* and receive decisions over a uniform interface. **Policy API** commonly refers to policy administration interfaces: creating, validating, approving, versioning, and deploying rules. These two interface families serve distinct tasks and need separate permission boundaries.
 
-Bài thuộc chương **PEP PDP PAP PIP** của module `SECURITY_AUTHORIZATION_FUNDAMENTALS`. Nội dung liên kết authentication với authorization, RBAC, ABAC, quyền theo đối tượng và tenant, thực thi ở server, quản lý policy, audit và kiểm thử các lỗ hổng truy cập.
+This lesson belongs to the **PEP PDP PAP PIP** chapter of the `SECURITY_AUTHORIZATION_FUNDAMENTALS` module. It links authentication with authorization, RBAC, ABAC, object- and tenant-level rights, server-side enforcement, policy management, auditing, and testing access vulnerabilities.
 
-> **Phạm vi chuẩn:** Tính đến tháng 11/2026, **OpenID AuthZEN Authorization API 1.0** là đặc tả Final của OpenID Foundation, được phê duyệt tháng 1/2026. Bài dùng các thành phần và trường cơ bản của phiên bản này; các cấu trúc policy quản trị, thuộc tính nghiệp vụ và obligations có ví dụ riêng của ứng dụng đều được ghi rõ là minh họa.
+> **Standards Scope:** As of November 2026, **OpenID AuthZEN Authorization API 1.0** is an OpenID Foundation Final Specification, approved in January 2026. This lesson uses the core components and fields from that specification; illustrative policy administration structures, business attributes, and custom application obligations are explicitly noted as illustrative.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt vai trò **PEP, PDP, PAP, PIP** và luồng đi của một quyết định phân quyền.
-- Giải thích AuthZEN chuẩn hóa điều gì, những việc nào còn phụ thuộc policy engine và ứng dụng.
-- Gửi yêu cầu **Access Evaluation** với `subject`, `action`, `resource`, `context` và diễn giải `decision` theo hợp đồng AuthZEN 1.0.
-- Phân biệt API hỏi quyết định quyền với **policy administration API**; chỉ rõ ai được sửa policy và cách triển khai an toàn.
-- Triển khai PEP phía server, giới hạn tenant và object, xử lý timeout/error theo **fail closed** và chống TOCTOU.
-- Phân tích batch evaluation, authorized search, dữ liệu thuộc tính từ PIP, audit, cache và ma trận kiểm thử tích hợp.
+- Distinguish the roles of **PEP, PDP, PAP, and PIP** and trace an authorization decision flow.
+- Explain what AuthZEN standardizes and what still depends on the policy engine and application.
+- Send **Access Evaluation** requests with `subject`, `action`, `resource`, and `context`, and interpret `decision` under the AuthZEN 1.0 contract.
+- Distinguish decision-query APIs from **policy administration APIs**; specify who may edit policies and how to deploy safely.
+- Implement server-side PEP, enforce tenant and object boundaries, handle timeouts/errors **fail closed**, and prevent TOCTOU.
+- Analyze batch evaluation, authorized search, PIP attributes, auditing, caching, and integration test matrices.
 
-## 2. PEP, PDP, PAP, PIP làm việc cùng nhau
+## 2. How PEP, PDP, PAP, and PIP Work Together
 
-| Thành phần | Tên đầy đủ | Trách nhiệm |
+| Component | Full Name | Responsibility |
 | --- | --- | --- |
-| **PEP** | Policy Enforcement Point | Chặn hoặc cho phép thao tác **trong đường đi thực thi**; gửi yêu cầu hỏi quyền, nhận decision, áp dụng obligations và ràng buộc dữ liệu |
-| **PDP** | Policy Decision Point | Đánh giá chính sách dựa trên chủ thể, action, tài nguyên và ngữ cảnh; trả quyết định |
-| **PAP** | Policy Administration Point | Quản trị vòng đời policy: soạn, review, phê duyệt, version, phát hành, rollback |
-| **PIP** | Policy Information Point | Cung cấp hoặc hỗ trợ tra cứu thuộc tính đáng tin cậy: membership, role, owner, classification, trạng thái... |
+| **PEP** | Policy Enforcement Point | Blocks or allows operations **on the execution path**; sends evaluation requests, receives decisions, applies obligations and data constraints |
+| **PDP** | Policy Decision Point | Evaluates policies based on subject, action, resource, and context; returns decisions |
+| **PAP** | Policy Administration Point | Governs policy lifecycle: authoring, review, approval, versioning, release, rollback |
+| **PIP** | Policy Information Point | Supplies or assists in looking up trustworthy attributes: membership, role, owner, classification, status, etc. |
 
-Ví dụ user đã đăng nhập gọi `PATCH /tenants/A/documents/doc-42`. PEP là service xử lý tài liệu; PDP đánh giá policy; PIP có thể cung cấp membership/role; PAP là nơi quản trị viên có quyền phê duyệt các quy tắc `document:update`.
+For example, a logged-in user calls `PATCH /tenants/A/documents/doc-42`. PEP is the document service; PDP evaluates policies; PIP can provide memberships/roles; PAP is where authorized admins approve `document:update` rules.
 
 ```mermaid
 flowchart TD
-    C["Client gửi request"] --> AU["Authentication: xác thực danh tính"]
-    AU --> PEP["PEP tại API / service"]
-    PEP -->|"AuthZEN: subject, action, resource, context"| PDP["PDP: đánh giá quyền"]
-    PIP["PIP: membership, role, state, ACL"] -->|"Thuộc tính tin cậy"| PDP
-    PAP["PAP: soạn, review, triển khai policy"] -->|"Policy đã phát hành"| PDP
-    PDP -->|"decision true/false, context tùy chọn"| PEP
-    PEP --> EN{"Được phép và thực thi đủ điều kiện?"}
-    EN -- "Có" --> DATA["Truy vấn / cập nhật đúng tenant, object, version"]
-    EN -- "Không" --> DENY["Từ chối an toàn"]
-    DATA --> RESP["Response hợp lệ + audit"]
-    DENY --> LOG["Audit/telemetry theo policy"]
+    C["Client sends request"] --> AU["Authentication: verify identity"]
+    AU --> PEP["PEP at API / service"]
+    PEP -->|"AuthZEN: subject, action, resource, context"| PDP["PDP: evaluate permissions"]
+    PIP["PIP: membership, role, state, ACL"] -->|"Trusted attributes"| PDP
+    PAP["PAP: author, review, deploy policies"] -->|"Published policy"| PDP
+    PDP -->|"decision true/false, optional context"| PEP
+    PEP --> EN{"Permitted and conditions satisfied?"}
+    EN -- "Yes" --> DATA["Query / update exact tenant, object, version"]
+    EN -- "No" --> DENY["Deny safely"]
+    DATA --> RESP["Valid response + audit"]
+    DENY --> LOG["Audit/telemetry per policy"]
 ```
 
-**Lưu ý:** Authentication xác minh người gửi request; việc có danh tính hợp lệ chưa đồng nghĩa có quyền làm action. Quyết định từ PDP cũng **không tự thực thi**: PEP phải chặn request bị từ chối và bảo vệ thao tác dữ liệu thực tế. PAP không đứng trong đường request thông thường; nó cung cấp chính sách để PDP sử dụng. PIP có thể được tích hợp ngay trong PDP hoặc là dịch vụ thuộc tính độc lập.
+**Note:** Authentication verifies who sent the request; holding a valid identity does not automatically grant permission to perform an action. Likewise, PDP decisions **do not enforce themselves**: PEP must block denied requests and protect real data operations. PAP does not sit on ordinary request paths; it supplies policies for PDP to evaluate. PIP may be embedded inside PDP or run as a standalone attribute service.
 
-### Control plane và data plane
+### Control Plane vs. Data Plane
 
-- **Control plane:** PAP quản trị, kiểm thử và phát hành policy; các API thay đổi role hoặc policy cần phân quyền quản trị riêng.
-- **Decision plane:** PEP hỏi PDP để nhận quyết định; AuthZEN tập trung vào giao diện giao tiếp này.
-- **Enforcement/data plane:** PEP cùng repository/database thực sự giới hạn hàng dữ liệu, trường dữ liệu và hành động; kiểm toán ghi lại kết quả.
+- **Control plane:** PAP manages, tests, and publishes policies; APIs modifying roles or policies need separate administrative authorization.
+- **Decision plane:** PEP queries PDP for decisions; AuthZEN focuses on this communication interface.
+- **Enforcement/data plane:** PEP together with repositories/databases actually restricts data rows, fields, and actions; audits record outcomes.
 
-Một API quản trị policy không nên được công khai chung quyền truy cập với API hỏi quyết định. Caller được phép hỏi `can_read` không vì thế có quyền tạo rule `allow_all`.
+A policy administration API must never share open access rights with a decision-query API. A caller permitted to ask `can_read` does not thereby hold permission to create an `allow_all` rule.
 
-## 3. AuthZEN là gì và không quy định điều gì?
+## 3. What Does AuthZEN Cover and Not Cover?
 
-OpenID AuthZEN xây dựng cách giao tiếp giữa hệ thống **đưa ra quyết định** và hệ thống **thực thi quyết định**. Trong Authorization API 1.0, các nhóm API quan trọng gồm:
+OpenID AuthZEN standardizes communication between systems **making decisions** and systems **enforcing decisions**. In Authorization API 1.0, key API groups include:
 
-| API | Mục đích | Trường hợp dùng |
+| API | Purpose | Use Case |
 | --- | --- | --- |
-| **Access Evaluation** | Hỏi một quyết định cho một subject–action–resource | Lan có được cập nhật `doc-42` không? |
-| **Access Evaluations** | Hỏi nhiều quyết định trong một request (batch/boxcarring) | Kiểm tra quyền sửa trên 20 tài liệu |
-| **Search Subject / Resource / Action** | Tìm những subject, resource hoặc action **được phép** theo tiêu chí đã cho | Những tài liệu nào Lan có thể đọc? |
-| **PDP metadata/discovery** | Công bố cấu hình và các endpoint/capability được hỗ trợ | PEP xác định endpoint evaluation của PDP |
+| **Access Evaluation** | Ask for a single decision for one subject–action–resource | May Lan update `doc-42`? |
+| **Access Evaluations** | Ask multiple decisions in one request (batch/boxcarring) | Check edit permissions across 20 documents |
+| **Search Subject / Resource / Action** | Find **permitted** subjects, resources, or actions matching criteria | Which documents can Lan read? |
+| **PDP metadata/discovery** | Publish configuration and supported endpoints/capabilities | PEP discovers PDP evaluation endpoints |
 
-Đặc tả định nghĩa **mô hình trao đổi**, một số quy tắc endpoint và thông điệp, nhưng **không bắt buộc** engine phải dùng RBAC, ABAC, ReBAC, ACL hay một ngôn ngữ policy cụ thể. AuthZEN cũng không tự làm:
+The specification defines the **exchange model**, endpoint conventions, and message formats, without **mandating** whether engines use RBAC, ABAC, ReBAC, ACLs, or a specific policy language. AuthZEN also does not perform:
 
-- Xác thực user cuối và cấp session của ứng dụng.
-- Kiểm chứng membership tenant, owner hoặc nhãn tài nguyên từ database thay cho ứng dụng.
-- Thực thi lọc dữ liệu, transaction và kiểm tra phiên bản khi ghi.
-- Cung cấp một **API chuẩn chung để CRUD và publish mọi loại policy**.
-- Định nghĩa cú pháp bắt buộc cho các nghĩa vụ nghiệp vụ trong `context` của decision.
+- End-user authentication or application session issuance.
+- Verifying tenant memberships, owners, or resource labels from databases on the app's behalf.
+- Enforcing data filtering, transactions, and write-time version checks.
+- Providing a **universal standard API to CRUD and publish all policy types**.
+- Defining mandatory schemas for business obligations inside decision `context`.
 
-Vì thế, khi chọn sản phẩm “hỗ trợ AuthZEN”, cần hỏi **endpoint nào, phiên bản nào và mức tương thích nào** được hỗ trợ. Hỗ trợ Access Evaluation không có nghĩa là đã có Search API, policy editor, policy rollout hoặc công cụ kiểm toán.
+Therefore, when selecting a product claiming "AuthZEN support", ask **which endpoints, which version, and what conformance level** are supported. Supporting Access Evaluation does not imply Search API, a policy editor, policy rollout, or audit tooling are included.
 
-## 4. Mô hình thông tin của AuthZEN Authorization API 1.0
+## 4. Information Model of AuthZEN Authorization API 1.0
 
-Một yêu cầu **Access Evaluation** chứa ba trường bắt buộc `subject`, `action`, `resource` và trường `context` tùy chọn.
+An **Access Evaluation** request contains three required fields—`subject`, `action`, `resource`—and an optional `context` field.
 
-| Trường | Kiểu/thuộc tính cơ bản theo AuthZEN 1.0 | Ý nghĩa |
+| Field | Basic Type/Properties in AuthZEN 1.0 | Meaning |
 | --- | --- | --- |
-| `subject` | Đối tượng có `type`, `id`; `properties` tùy chọn | Người dùng hoặc machine principal được hỏi quyền |
-| `action` | Đối tượng có `name`; `properties` tùy chọn | Thao tác cần kiểm tra |
-| `resource` | Đối tượng có `type`, `id`; `properties` tùy chọn | Đúng tài nguyên mà action tác động |
-| `context` | Đối tượng tùy chọn, schema nghiệp vụ do hệ thống xác định | Thuộc tính môi trường/ngữ cảnh |
-| `decision` (response) | Boolean bắt buộc: `true` hoặc `false` | Cho phép hoặc từ chối |
-| `context` (response) | Đối tượng tùy chọn | Thông tin bổ sung, có thể gồm reason, advice, obligation theo hợp đồng riêng |
+| `subject` | Object with `type`, `id`; optional `properties` | User or machine principal being evaluated |
+| `action` | Object with `name`; optional `properties` | Operation to check |
+| `resource` | Object with `type`, `id`; optional `properties` | Exact resource the action targets |
+| `context` | Optional object, application-defined business schema | Environmental/contextual attributes |
+| `decision` (response) | Mandatory Boolean: `true` or `false` | Permit or deny |
+| `context` (response) | Optional object | Extra info, potentially reasons, advice, or obligations under custom contracts |
 
-**Chú ý cách đặt tên:** Trong AuthZEN, `action` dùng `name`, không phải `type`; decision trả về **Boolean `decision`**, không phải chuỗi `effect: "PERMIT"` như trong một số mô hình policy khác. Có thể ánh xạ nội bộ `PERMIT ↔ true` và `DENY ↔ false`, nhưng không nên đánh tráo wire format.
+**Pay attention to naming:** In AuthZEN, `action` uses `name`, not `type`; the response returns a **Boolean `decision`**, not string `effect: "PERMIT"` as in some other policy models. Internal code may map `PERMIT ↔ true` and `DENY ↔ false`, yet never confuse wire formats.
 
-### Ví dụ yêu cầu evaluation
+### Example Evaluation Request
 
-Giả sử server đã xác thực user `u-17`, tải membership hoạt động ở tenant A và tài liệu `doc-42` có owner là user đó, state `DRAFT`:
+Suppose the server authenticated user `u-17`, loaded active membership in tenant A, and document `doc-42` owned by that user in state `DRAFT`:
 
 ```http
 POST /access/v1/evaluation HTTP/1.1
@@ -132,9 +132,9 @@ X-Request-ID: req-6021
 }
 ```
 
-**Phân biệt thuộc tính chuẩn và thuộc tính minh họa:** `subject.type`, `subject.id`, `action.name`, `resource.type`, `resource.id` và các trường `properties`/`context` là cấu trúc AuthZEN; còn `tenant_id`, `roles`, `membership_status`, `owner_id`, `state`, `version`, `request_id` trong body là **schema nghiệp vụ của ứng dụng**. AuthZEN không định nghĩa chung ý nghĩa bảo mật của những key này.
+**Distinguishing standard vs. illustrative properties:** `subject.type`, `subject.id`, `action.name`, `resource.type`, `resource.id`, and the `properties`/`context` containers belong to AuthZEN; whereas `tenant_id`, `roles`, `membership_status`, `owner_id`, `state`, `version`, and `request_id` inside bodies are **application business schemas**. AuthZEN defines no universal security meaning for those keys.
 
-Ví dụ đáp ứng:
+Example response:
 
 ```http
 HTTP/1.1 200 OK
@@ -146,57 +146,57 @@ X-Request-ID: req-6021
 }
 ```
 
-Ở đây, `decision: true` có nghĩa PDP chấp thuận thao tác với **những thuộc tính và policy đã được đánh giá**. PEP vẫn cần bảo đảm điều kiện tenant, owner, state và version không thay đổi theo cách khiến thao tác ghi vi phạm policy.
+Here, `decision: true` means PDP approved the operation given **the evaluated attributes and policies**. PEP must still ensure tenant, owner, state, and version do not change in ways that make the write violate policy.
 
-### Tránh nhầm định danh giữa các tenant
+### Avoiding Identifier Collisions Across Tenants
 
-`resource.id` được đặc tả định danh trong phạm vi `resource.type`. Nếu database chỉ bảo đảm `doc-42` là duy nhất **trong tenant**, hệ thống cần cách mã hóa duy nhất và nhất quán như `tenant-A/doc-42` hoặc một định danh tài nguyên toàn cục được PEP/PDP hiểu như nhau. Đưa tenant vào `context` **không đủ** nếu chính sách và các truy vấn vẫn có khả năng lẫn ID của tenant khác.
+`resource.id` identifies resources within `resource.type`. If the database only guarantees `doc-42` is unique **per tenant**, the system needs a unique, consistent encoding such as `tenant-A/doc-42` or global resource identifiers understood identically by PEP and PDP. Putting tenant in `context` is **insufficient** if policies and queries could still confuse IDs from different tenants.
 
-Với subject, phải biết user ID thuộc issuer nào khi có nhiều nguồn danh tính. Không trộn `sub` trùng nhau từ các IdP khác nhau. Có thể dùng ID đã chuẩn hóa nội bộ và tra cứu issuer–subject tại thành phần xác thực đáng tin cậy.
+For subjects, track which issuer a user ID belongs to when multiple identity providers exist. Never merge colliding `sub` values from different IdPs. Use internally normalized IDs and map issuer–subject in trusted authentication components.
 
-## 5. Phân biệt HTTP thành công, từ chối quyền và lỗi PDP
+## 5. Distinguishing HTTP Success, Permission Denial, and PDP Failures
 
-Đây là điểm dễ triển khai sai nhất khi tích hợp:
+This is the most common integration mistake:
 
-| Kết quả gọi PDP | Ý nghĩa | Hành vi PEP |
+| PDP Call Result | Meaning | PEP Behavior |
 | --- | --- | --- |
-| HTTP `200`, JSON `{"decision": true}` | PDP **cho phép** | Thực thi obligations bắt buộc nếu có, sau đó thực hiện trong phạm vi quyền |
-| HTTP `200`, JSON `{"decision": false}` | PDP **từ chối** | **Không** thực thi action; API ứng dụng trả lỗi phù hợp (`403`/`404` tùy chính sách) |
-| HTTP `400` từ PDP | Request evaluation sai cú pháp/schema | Không cấp quyền; sửa lỗi tích hợp |
-| HTTP `401`/`403` từ PDP | PEP thiếu xác thực hoặc không được phép gọi PDP | Không cấp quyền; kiểm tra service credential/permission |
-| HTTP `5xx`, timeout, network error | Không có quyết định đáng tin | **Fail closed**; ghi telemetry và xử lý như lỗi hệ thống |
-| HTTP `200` nhưng body thiếu `decision` hoặc không phải Boolean | Response không hợp lệ | Không coi là `true`; fail closed và báo lỗi tích hợp |
+| HTTP `200`, JSON `{"decision": true}` | PDP **permits** | Fulfill mandatory obligations if any, then execute within scope |
+| HTTP `200`, JSON `{"decision": false}` | PDP **denies** | **Do not** execute action; app API returns appropriate error (`403`/`404` per policy) |
+| HTTP `400` from PDP | Evaluation request has invalid syntax/schema | Do not grant access; fix integration bug |
+| HTTP `401`/`403` from PDP | PEP unauthenticated or unauthorized to call PDP | Do not grant access; check service credentials/permissions |
+| HTTP `5xx`, timeout, network error | No trustworthy decision | **Fail closed**; emit telemetry and treat as system failure |
+| HTTP `200` yet body lacks `decision` or non-Boolean | Invalid response | Never treat as `true`; fail closed and report integration fault |
 
-**Phân biệt hai lớp HTTP:** HTTP giữa **PEP và PDP** mô tả trạng thái xử lý lời gọi Authorization API; HTTP giữa **ứng dụng và client** mô tả kết quả thao tác nghiệp vụ. Một lời gọi PDP trả `200` với `decision: false` là **lời gọi thành công nhưng quyền bị từ chối**. Không dùng `response.ok === true` để kết luận user được cấp quyền.
+**Distinguish two HTTP layers:** HTTP between **PEP and PDP** reports transport/handling status of the Authorization API call; HTTP between **application and client** reports the business operation result. A PDP call returning `200` with `decision: false` is a **successful API call whose permission was denied**. Never treat `response.ok === true` as user authorization.
 
 ```ts
-// SAI: PDP trả HTTP 200 ngay cả khi decision=false.
+// WRONG: PDP returns HTTP 200 even when decision=false.
 if (pdpResponse.ok) {
   await updateDocument();
 }
 
-// ĐÚNG: chỉ cấp quyền khi response đã được validate có decision === true.
+// RIGHT: grant access only after validating decision === true.
 const evaluated = parseAuthZenDecision(await pdpResponse.json());
 if (evaluated.decision !== true) {
   throw new ForbiddenError();
 }
 ```
 
-Không được mặc định `ALLOW` khi PDP timeout, trả body hỏng hoặc chưa tìm thấy policy áp dụng. Hệ thống có thể chọn cách biểu diễn lỗi ứng dụng là `503 Service Unavailable`, `500` hoặc mã phù hợp, nhưng vẫn phải chặn thao tác trái quyền.
+Never default to `ALLOW` when PDP times out, returns malformed bodies, or finds no matching policy. Applications may surface errors as `503 Service Unavailable`, `500`, or another suitable code, while still blocking unauthorized actions.
 
-## 6. PEP phía server: gắn quyết định với dữ liệu thật
+## 6. Server-Side PEP: Binding Decisions to Real Data
 
-Một controller cập nhật tài liệu phải làm nhiều hơn gọi PDP:
+A document update controller must do more than call PDP:
 
-1. **Xác thực** actor ở server và xác định tenant đích.
-2. **Resolve tenant principal** đang hoạt động; không lấy role từ client body.
-3. **Load resource theo tenant** và các thuộc tính cần cho policy.
-4. **Hỏi PDP** qua AuthZEN với subject, action, resource, context đã kiểm chứng.
-5. **Chặn** khi `decision !== true` hoặc không có kết quả hợp lệ.
-6. **Thực thi** action với ràng buộc tenant, object, state, version và obligation ở điểm đúng.
-7. **Audit** quyết định và tác động đã thực hiện.
+1. **Authenticate** the actor on the server and identify target tenant.
+2. **Resolve active tenant principal**; never pull roles from client body.
+3. **Load tenant-scoped resource** and policy-relevant attributes.
+4. **Query PDP** via AuthZEN with verified subject, action, resource, and context.
+5. **Block** whenever `decision !== true` or no valid result arrives.
+6. **Execute** the action with tenant, object, state, version, and obligation guards at the right point.
+7. **Audit** both the decision and executed effects.
 
-### Mã TypeScript minh họa
+### Illustrative TypeScript Code
 
 ```ts
 type AuthZenDecision = {
@@ -210,22 +210,22 @@ function parseAuthZenDecision(value: unknown): AuthZenDecision {
       typeof value.decision !== "boolean") {
     throw new InvalidPdpResponseError();
   }
-  // context nếu có cũng phải được validate theo schema sử dụng.
+  // context if present must also be validated per used schema.
   return { decision: value.decision };
 }
 
 async function updateDocument(req: Request, res: Response) {
-  const actor = requireAuthenticatedActor(req); // Nếu chưa xác thực: 401.
+  const actor = requireAuthenticatedActor(req); // If unauthenticated: 401.
   const tenantId = parseTenantId(req.params.tenantId);
   const documentId = parseDocumentId(req.params.documentId);
-  const input = validateUpdateFields(req.body); // Allowlist trường cho editor.
+  const input = validateUpdateFields(req.body); // Field allowlist for editor.
 
   const principal = await memberships.findActive({
     tenantId, actorId: actor.id
   });
   if (!principal) throw new ForbiddenError();
 
-  // Truy vấn đồng thời tenant và ID; không lấy tài liệu bằng ID đơn lẻ.
+  // Query tenant and ID together; never look up document by ID alone.
   const document = await documents.findOne({ tenantId, documentId });
   if (!document) throw new NotFoundError();
 
@@ -256,7 +256,7 @@ async function updateDocument(req: Request, res: Response) {
     });
     decision = parseAuthZenDecision(raw);
   } catch (error) {
-    // Không biến lỗi policy service thành mặc định ALLOW.
+    // Never turn policy service errors into default ALLOW.
     auditPdpFailure(actor, tenantId, documentId, error);
     throw new ServiceUnavailableError();
   }
@@ -266,8 +266,8 @@ async function updateDocument(req: Request, res: Response) {
     throw new ForbiddenError();
   }
 
-  // Đánh giá thành công không khóa state/owner ở database.
-  // Ghi có điều kiện để tránh TOCTOU và kiểm tra bất biến.
+  // Successful evaluation does not lock state/owner in the database.
+  // Write conditionally to prevent TOCTOU and check invariants.
   const changed = await documents.updateIfCurrent({
     tenantId,
     documentId,
@@ -283,11 +283,11 @@ async function updateDocument(req: Request, res: Response) {
 }
 ```
 
-Đây là mã **minh họa cấu trúc**, chưa phải thư viện hoàn chỉnh. `authZenClient.evaluate` phải thực sự gọi HTTPS endpoint, xác thực dịch vụ PEP với PDP, có timeout và validate response. Ví dụ giả định **policy cập nhật chỉ cho owner ở trạng thái `DRAFT`**; nếu hệ thống còn cho phép người được chia sẻ sửa thì `updateIfCurrent` cần diễn đạt đầy đủ grant đó, không dùng điều kiện owner làm sai policy.
+This is **structurally illustrative code**, not a full library. `authZenClient.evaluate` must actually call an HTTPS endpoint, authenticate PEP to PDP, enforce timeouts, and validate responses. The example assumes **update policy allows only owners in `DRAFT` state**; if shared users are also allowed to edit, `updateIfCurrent` must express the complete grant rather than narrowing policy via an owner-only check.
 
-Để tránh lỗi khi quyền bị thay đổi giữa lúc hỏi PDP và lúc ghi, transaction phải đáp ứng mức nhất quán cần thiết với **membership, ACL, resource state và version**. Một cách khác là đặt PEP gần database, kiểm tra lại policy hoặc điều kiện quyền ngay trong transaction/conditional update. Không mặc định rằng một Boolean `true` có hiệu lực vô thời hạn.
+To avoid errors when permissions change between the PDP call and write commit, transactions must provide the required consistency over **memberships, ACLs, resource state, and version**. Alternatively, place PEP near the database and re-check policy or permission conditions inside the transaction/conditional update. Never assume a Boolean `true` stays valid forever.
 
-### SQL cập nhật với điều kiện
+### Conditional SQL Update
 
 ```sql
 UPDATE documents
@@ -301,13 +301,13 @@ WHERE document_id = :document_id
 RETURNING document_id, version;
 ```
 
-Nếu `RETURNING` không có dòng, request không được coi là ghi thành công. Có thể do thay đổi state, owner, version hoặc tài nguyên đã bị xóa; server cần trả mã lỗi theo chính sách tiết lộ thông tin phù hợp. Nếu điều kiện phụ thuộc vào membership hoặc role có thể bị thu hồi đồng thời, cần ràng buộc thêm hoặc khóa/kiểm tra trong transaction.
+If `RETURNING` yields no rows, the request must not count as a successful write. State, owner, or version may have changed, or the resource was deleted; the server returns an error code matching information-disclosure policy. If permissions depend on memberships or roles that can be revoked concurrently, add constraints or lock/re-check inside the transaction.
 
-## 7. Access Evaluations: hỏi nhiều quyết định
+## 7. Access Evaluations: Querying Multiple Decisions
 
-Khi một trang hiển thị nhiều tài liệu, PEP có thể cần biết user được phép đọc, sửa hoặc xuất những đối tượng nào. Authorization API 1.0 hỗ trợ **Access Evaluations** để gửi nhiều đánh giá trong một lời gọi (còn gọi là **boxcarring**).
+When a page lists multiple documents, PEP may need to know which objects the user may read, edit, or export. Authorization API 1.0 supports **Access Evaluations** to send multiple evaluations in one request (also known as **boxcarring**).
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```http
 POST /access/v1/evaluations HTTP/1.1
@@ -333,7 +333,7 @@ Authorization: Bearer <pep-to-pdp-token>
 }
 ```
 
-Phản hồi:
+Response:
 
 ```json
 {
@@ -345,21 +345,21 @@ Phản hồi:
 }
 ```
 
-Mỗi phần tử phản hồi tương ứng với một evaluation **theo cùng thứ tự**. Top-level `subject`, `action` và `context` được dùng làm giá trị mặc định cho từng evaluation khi trường đó không được chỉ định trong phần tử. Trước khi phát dữ liệu, PEP chỉ chọn các resource được phép và tiếp tục áp dụng tenant/object scoping.
+Each response element corresponds to one evaluation **in the exact same order**. Top-level `subject`, `action`, and `context` act as defaults for each evaluation item unless overridden inside that item. Before returning data, PEP selects only permitted resources and continues applying tenant/object scoping.
 
-**Những điều phải kiểm soát:** giới hạn kích thước batch, timeout, lỗi từng phần, phiên bản policy/thuộc tính, độ mới của dữ liệu và cách ánh xạ kết quả theo đúng thứ tự. Không vì một decision `true` mà cấp phép cho toàn bộ batch. Với danh sách dài, cân nhắc search API hoặc query predicate theo policy để tránh N+1 lời gọi.
+**Controls required:** limit batch size, enforce timeouts, handle partial errors, track policy/attribute versions and freshness, and map outcomes strictly by index order. Never grant the whole batch because one decision is `true`. For large lists, consider Search APIs or policy-driven query predicates to avoid N+1 calls.
 
-## 8. Search API: tìm đối tượng được phép
+## 8. Search API: Finding Permitted Objects
 
-AuthZEN 1.0 còn mô tả các **Search API** để tìm subject, resource hoặc action thỏa chính sách, ví dụ:
+AuthZEN 1.0 also describes **Search APIs** to discover subjects, resources, or actions satisfying policy, for example:
 
-- **Resource Search:** “Lan được đọc những tài liệu nào?”
-- **Action Search:** “Lan được làm những action nào trên `doc-42`?”
-- **Subject Search:** “Những principal nào được xem `doc-42`?”
+- **Resource Search:** "Which documents may Lan read?"
+- **Action Search:** "Which actions may Lan perform on `doc-42`?"
+- **Subject Search:** "Which principals may view `doc-42`?"
 
-Resource Search có thể biểu diễn câu hỏi khi bỏ `resource.id` trong yêu cầu theo schema của endpoint Search tương ứng. Đây là giao diện **khám phá tập được phép**, không phải API truy vấn nội dung tài liệu; dữ liệu chi tiết vẫn cần lấy từ ứng dụng và phải giữ ranh giới tenant.
+Resource Search can express the question by omitting `resource.id` in the request per the Search endpoint schema. This is an interface for **discovering permitted sets**, not an API for querying document contents; detailed data must still come from the application while enforcing tenant boundaries.
 
-Ví dụ payload Resource Search minh họa:
+Illustrative Resource Search payload:
 
 ```json
 {
@@ -370,20 +370,20 @@ Ví dụ payload Resource Search minh họa:
 }
 ```
 
-Nếu PDP triển khai Search API, PEP có thể lấy danh sách ID được phép và kết hợp với truy vấn của mình để trả đúng tài liệu. Tuy vậy:
+If PDP implements Search API, PEP can fetch permitted IDs and join them with its own queries to return exact documents. Still:
 
-1. **Search không thay việc kiểm tra dữ liệu nguồn:** cùng tài liệu có thể đổi state/owner sau khi PDP tạo danh sách; thời điểm sử dụng cần bảo đảm chính sách còn đúng.
-2. **Không tiết lộ tập ID cho actor thiếu quyền hỏi:** PEP phải bảo vệ endpoint tìm kiếm, phạm vi tenant và metadata.
-3. **Phân trang đúng:** dùng cơ chế phân trang/token do Search API xác định; tránh bỏ sót hoặc lẫn kết quả khi filter/context thay đổi.
-4. **Không suy rằng mọi PDP đều hỗ trợ Search:** đây là capability tùy triển khai; kiểm tra qua metadata và hợp đồng sản phẩm.
+1. **Search does not replace checking source data:** documents may change state/owner after PDP builds the list; usage time must ensure policy still holds.
+2. **Do not expose ID sets to actors lacking query rights:** PEP must protect search endpoints, tenant scopes, and metadata.
+3. **Paginate safely:** use pagination/tokens defined by Search API; avoid dropping or mixing results when filters/context shift.
+4. **Do not assume every PDP supports Search:** it is an optional capability; verify via metadata and product contracts.
 
-Đối với export/search/count, cần hiểu rõ semantics: nếu bảng nguồn trả hàng ngoài quyền, chỉ lấy danh sách “được xem” ở UI là chưa đủ. Nơi đọc, đếm, tổng hợp và xuất dữ liệu cũng phải áp dụng chính sách tương ứng.
+For exports, searches, and counts, understand exact semantics: if the source table returns unauthorized rows, simply filtering "viewable" lists in the UI is insufficient. Wherever data is read, counted, aggregated, and exported, corresponding policies must apply.
 
-## 9. PDP metadata và khả năng tương thích
+## 9. PDP Metadata and Interoperability
 
-AuthZEN 1.0 có cơ chế **PDP metadata** để PEP biết endpoint và capability được cung cấp. Một PDP hỗ trợ metadata có thể công bố JSON tại đường dẫn dựa trên `/.well-known/authzen-configuration`.
+AuthZEN 1.0 includes a **PDP metadata** mechanism so PEPs discover provided endpoints and capabilities. A PDP supporting metadata may publish JSON at `/.well-known/authzen-configuration`.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```http
 GET /.well-known/authzen-configuration HTTP/1.1
@@ -399,25 +399,25 @@ Host: pdp.example.internal
 }
 ```
 
-Đây là **ví dụ dịch vụ có hỗ trợ cả ba endpoint**; không có nghĩa mọi PDP đều công bố đủ các trường tùy chọn. Khi đọc metadata, PEP phải kiểm tra ID PDP và endpoint theo đặc tả, tin cậy nguồn cấu hình, dùng HTTPS và bảo vệ chống SSRF nếu địa chỉ cấu hình có thể bị tác động bởi tenant/user. Không nên tự gọi mọi URL do client gửi vào như địa chỉ PDP.
+This is an **example of a service supporting all three endpoints**; not every PDP advertises every optional field. When reading metadata, PEP must validate PDP ID and endpoints per spec, trust configuration sources, use HTTPS, and guard against SSRF if endpoint URLs could be influenced by tenants/users. Never blindly fetch arbitrary client-supplied URLs as PDP addresses.
 
-AuthZEN giải quyết tương thích **giao diện hỏi quyền**; còn khả năng tái sử dụng policy giữa engine khác nhau phụ thuộc ngôn ngữ policy, mô hình dữ liệu, quan hệ, schema thuộc tính và quy trình triển khai. Không nên hiểu “cùng nói AuthZEN” là “di chuyển mọi rule mà không cần chuyển đổi”.
+AuthZEN solves interoperability of the **authorization-query interface**; policy portability across different engines still depends on policy languages, data models, relationships, attribute schemas, and deployment workflows. Never interpret "both speak AuthZEN" as "migrate all rules without conversion".
 
-## 10. Policy API: PAP quản lý chính sách khác với PDP trả decision
+## 10. Policy API: PAP Policy Management vs. PDP Decision Responses
 
-**Policy decision API** trả lời câu hỏi: *“User này được làm action này lúc này không?”* **Policy administration API** giúp người có quyền: *“Tạo, sửa, kiểm tra, phê duyệt và phát hành rule nào để PDP dùng trong các câu hỏi?”*
+**Policy decision APIs** answer: *"May this user perform this action right now?"* **Policy administration APIs** let authorized operators: *"Author, edit, validate, approve, and publish rules for PDP to evaluate in future queries?"*
 
-| Tiêu chí | API quyết định (PEP ↔ PDP, AuthZEN) | API quản trị policy (PAP ↔ kho/chạy policy) |
+| Criterion | Decision API (PEP ↔ PDP, AuthZEN) | Policy Management API (PAP ↔ store/engine) |
 | --- | --- | --- |
-| Caller | Service thực thi quyền | Người hoặc service quản trị đã được cấp quyền chuyên biệt |
-| Công việc | `evaluate`, `evaluations`, `search` | Draft, validate, test, review, publish, rollback |
-| Tốc độ | Trên đường xử lý request; thường cần độ trễ thấp | Thay đổi theo quy trình; thường có review/approval |
-| Đầu vào | Subject, action, resource, context | Mã policy, rule, phân quyền, metadata, version |
-| Đầu ra | Quyết định và context tùy chọn | Phiên bản, trạng thái phê duyệt/triển khai, audit |
-| Rủi ro | Deny/allow sai, vượt tenant, lỗi PDP | Thay đổi rule hàng loạt, privilege escalation, policy không được review |
-| Tiêu chuẩn giao diện | AuthZEN 1.0 định nghĩa các API kể trên | **Không có cú pháp CRUD policy chung được AuthZEN 1.0 quy định** |
+| Caller | Enforcement services | Specially authorized admin users or services |
+| Operations | `evaluate`, `evaluations`, `search` | Draft, validate, test, review, publish, rollback |
+| Latency profile | On request hot path; typically needs low latency | Workflow-driven edits; usually involves review/approval |
+| Inputs | Subject, action, resource, context | Policy ID, rules, permissions, metadata, version |
+| Outputs | Decision and optional context | Version, approval/rollout state, audit |
+| Risks | Wrong allow/deny, cross-tenant breach, PDP failure | Bulk rule changes, privilege escalation, unreviewed policies |
+| Interface standard | AuthZEN 1.0 defines the APIs above | **No universal policy CRUD syntax specified by AuthZEN 1.0** |
 
-Ví dụ tổ chức có thể thiết kế API **riêng** cho PAP như:
+For instance, an organization might design **custom** PAP APIs like:
 
 ```http
 POST /internal/policies/drafts
@@ -428,77 +428,77 @@ POST /internal/policies/versions/policy-v12/publish
 POST /internal/policies/versions/policy-v11/rollback
 ```
 
-**Những endpoint trên hoàn toàn là ví dụ do ứng dụng tự định nghĩa; không phải endpoint tiêu chuẩn của AuthZEN.** Một policy engine cụ thể có thể cung cấp REST API, file policy trong Git, CRD Kubernetes hoặc cơ chế quản trị riêng.
+**These endpoints are purely application-defined examples, not standard AuthZEN endpoints.** Specific policy engines may provide REST APIs, Git policy files, Kubernetes CRDs, or custom governance mechanisms.
 
-### Quy trình thay đổi policy an toàn
+### Safe Policy Change Workflow
 
-1. **Soạn rule:** mô tả rõ subject, action, resource, context, tenant và hiệu lực.
-2. **Validate cú pháp và schema:** loại điều kiện không hợp lệ, action không tồn tại, thuộc tính thiếu nguồn tin cậy.
-3. **Test với ma trận ALLOW/DENY:** kiểm tra role khác nhau, owner, trạng thái, chéo tenant, revoked membership.
-4. **Review và phân tách nhiệm vụ:** người được sửa policy không tự động được publish policy nhạy cảm nếu tổ chức yêu cầu người duyệt độc lập.
-5. **Version và phát hành:** gắn version, quy trình canary/staging, biện pháp rollback và theo dõi tác động đến hệ thống.
-6. **Audit:** ghi người thay đổi, người phê duyệt, nội dung diff thích hợp, phiên bản, thời điểm phát hành.
+1. **Author rules:** explicitly define subject, action, resource, context, tenant, and validity.
+2. **Validate syntax and schema:** reject invalid conditions, nonexistent actions, and attributes lacking trusted sources.
+3. **Test against ALLOW/DENY matrices:** verify varied roles, owners, states, cross-tenant requests, and revoked memberships.
+4. **Review and separation of duties:** policy editors cannot self-publish sensitive policies when independent reviewers are required.
+5. **Version and release:** attach version, run canary/staging rollouts, maintain rollback plans, and monitor system impact.
+6. **Audit:** record editor, approver, appropriate diff content, version, and release time.
 
-**PAP cũng cần authorization**: một quản trị viên của tenant A có thể được sửa policy trong A, nhưng không được sửa policy của tenant B hoặc policy toàn hệ thống nếu không có quyền riêng. Đường API quản trị là một bề mặt bảo mật quan trọng, thường phải có xác thực mạnh và review.
+**PAP also needs authorization**: a tenant A admin may edit policies inside A, never tenant B policies or platform-wide policies without explicit rights. Administrative API paths are critical security surfaces requiring strong authentication and reviews.
 
-## 11. PIP và chất lượng thuộc tính dùng ra quyết định
+## 11. PIP and the Quality of Decision Attributes
 
-AuthZEN quy định hình thức request/response, nhưng quyết định chỉ chính xác khi **thuộc tính được tin cậy**. PIP có thể cung cấp:
+AuthZEN standardizes request/response shape, yet decisions are only as accurate as the **trusted attributes**. PIP may provide:
 
-| Thuộc tính | Nguồn có thẩm quyền thường gặp | Rủi ro |
+| Attribute | Typical Authoritative Source | Risk |
 | --- | --- | --- |
-| `subject.id`, issuer | Session/token đã xác minh và mapping tài khoản | Nhầm subject giữa issuer, token giả |
-| Role trong tenant | Membership store/IAM | Dùng role tenant khác hoặc role đã bị thu hồi |
-| ACL/grant object | DB phân quyền, quan hệ owner/share | Cho phép vì grant cũ hoặc resource bị chuyển owner |
-| `resource.state` | Database nghiệp vụ | Quyết định dựa trên state stale |
-| Classification | Kho phân loại dữ liệu do server quản lý | Client tự ghi `public` để vượt điều kiện |
-| Thời gian/quy tắc môi trường | Nguồn tin cậy được chỉ định | Dùng timestamp/IP không đáng tin |
+| `subject.id`, issuer | Verified session/token and account mapping | Subject collision across issuers, forged tokens |
+| Tenant role | Membership store/IAM | Using another tenant's role or a revoked role |
+| Object ACL/grant | Permission DB, owner/share links | Stale grants or resource ownership transfer |
+| `resource.state` | Business database | Decisions based on stale state |
+| Classification | Server-managed data classification store | Client setting `public` to bypass checks |
+| Time/environment rules | Designated trusted sources | Using untrusted timestamps/IPs |
 
-PIP có thể do PDP gọi vào lúc đánh giá, hoặc PEP tải thuộc tính rồi gửi chúng trong `properties`. Hai kiểu triển khai đều có rủi ro riêng:
+PIP can be queried by PDP at evaluation time, or PEP can load attributes and send them in `properties`. Both styles carry distinct risks:
 
-- **PEP cung cấp thuộc tính:** phải xác minh nguồn và không tự tin vào role/owner/state trong request body của client.
-- **PDP tự truy vấn PIP:** cần bảo vệ truy vấn PIP, timeout, tenant binding, freshness và quyền tra cứu thuộc tính.
-- **Cache thuộc tính:** cần chính sách version/TTL/invalidation. Với thu hồi quyền nhạy cảm, có thể phải tra cứu hiện hành.
+- **PEP-supplied attributes:** must verify origins and never trust role/owner/state inside client request bodies.
+- **PDP-queried PIP:** protect PIP queries, timeouts, tenant binding, freshness, and attribute lookup permissions.
+- **Attribute caching:** enforce version/TTL/invalidation policies. Sensitive revocations may require live lookups.
 
-Không chấp nhận trường `tenant_id` ở JSON request của client làm bằng chứng rằng user có membership tại tenant đó. Một resource thuộc tenant khác vẫn bị từ chối, dù PEP đã điền tenant mục tiêu vào `context`.
+Never accept `tenant_id` in a client JSON request as proof the user belongs to that tenant. A resource belonging to another tenant must still be denied even if PEP populated the target tenant inside `context`.
 
-## 12. Bảo mật kết nối PEP–PDP và xử lý lỗi
+## 12. Securing PEP–PDP Communication and Error Handling
 
-### Xác thực và giới hạn quyền gọi PDP
+### Authenticating and Restricting PDP Callers
 
-PEP gọi PDP bằng **danh tính service** đáng tin cậy qua HTTPS, có thể dùng OAuth access token dành cho PDP, mTLS hoặc cơ chế tương đương. Token dùng để xác thực PEP với PDP khác với token của user cuối trong nhiều kiến trúc; không sao chép token người dùng sang mọi dịch vụ mà thiếu yêu cầu/ủy quyền rõ ràng.
+PEP calls PDP with a **trusted service identity** over HTTPS, using OAuth access tokens scoped to PDP, mTLS, or equivalent mechanisms. Tokens authenticating PEP to PDP differ from end-user tokens in many architectures; never forward user tokens across every service without explicit delegation requirements.
 
-PDP cũng phải giới hạn **PEP nào được hỏi cho tenant, action, resource nào** nếu hệ thống yêu cầu; một service không có quyền quản lý tenant B không nên được sử dụng PDP như oracle để dò thông tin quyền tại tenant B. Client ngoài không nên được gọi PDP trực tiếp bằng cách tự đặt `subject.roles = ["admin"]`.
+PDP must also restrict **which PEPs may query which tenants, actions, and resources** if required by the system; a service unauthorized for tenant B should not use PDP as an oracle to probe tenant B permissions. External clients must never call PDP directly with self-set `subject.roles = ["admin"]`.
 
-### Fail closed và khả năng sẵn sàng
+### Fail Closed and Availability
 
-Nếu PDP không phản hồi, trả lỗi hoặc body không hợp lệ:
+If PDP is unresponsive, returns an error, or sends an invalid body:
 
 ```text
-Không có quyết định đáng tin cậy
-  => PEP không thực thi hành động nhạy cảm
-  => ghi telemetry về lỗi (không chứa bí mật)
-  => trả lỗi hệ thống phù hợp cho client
-  => có retry/timeout/circuit breaker nhưng không cấp quyền mặc định
+No trustworthy decision
+  => PEP does not execute sensitive action
+  => emit error telemetry (containing no secrets)
+  => return appropriate system error to client
+  => apply retries/timeouts/circuit breakers without default grants
 ```
 
-Để cân bằng độ trễ và khả năng sẵn sàng, có thể kết hợp cache decision cho một số trường hợp đã đánh giá với thời hạn rất ngắn và chiến lược thu hồi quyền. **Không cache `ALLOW` theo mỗi `userId` hoặc `action` đơn độc**. Key tối thiểu phải xét đúng subject/issuer, tenant, action, resource, context liên quan và policy version theo ứng dụng. Cache không được khiến tenant khác nhận quyền của nhau, và cần định nghĩa rủi ro khi membership/ACL/state thay đổi.
+To balance latency and availability, decision caching may be combined with very short TTLs and revocation strategies for select evaluated cases. **Never cache `ALLOW` by `userId` or `action` alone.** Keys must minimally include verified subject/issuer, tenant, action, resource, relevant context, and policy version per application. Caching must never bleed permissions across tenants, and risks when memberships/ACLs/states change must be explicitly bounded.
 
-### Audit và bảo vệ thông tin nhạy cảm
+### Auditing and Protecting Sensitive Info
 
-Log quyết định có thể chứa `actorId`, `tenantPrincipalId`, `tenantId`, `action`, `resourceType/id`, kết quả, `requestId`, thời điểm, version policy và lỗi kỹ thuật theo mức thích hợp. Không log nguyên access token, credential service, dữ liệu cá nhân nhạy cảm hoặc toàn bộ payload PIP không cần thiết. Cần phân biệt:
+Decision logs can store `actorId`, `tenantPrincipalId`, `tenantId`, `action`, `resourceType/id`, outcome, `requestId`, timestamp, policy version, and technical errors at appropriate detail. Never log raw access tokens, service credentials, sensitive personal data, or full PIP payloads unnecessarily. Distinguish:
 
-- **Decision audit:** PDP/PEP kết luận quyền.
-- **Enforcement audit:** action thực tế có được thực thi, bị chặn, hoặc xung đột trạng thái không.
-- **Policy change audit:** PAP đã thay đổi rule/phiên bản nào.
+- **Decision audit:** PDP/PEP permission conclusion.
+- **Enforcement audit:** whether the action actually executed, was blocked, or hit a state conflict.
+- **Policy change audit:** which rules/versions PAP modified.
 
-Một `decision: true` không chứng minh bản ghi đã được cập nhật; một request có thể thất bại do optimistic lock hoặc nghĩa vụ bắt buộc. Log nên phản ánh đúng kết quả thực tế.
+A `decision: true` does not prove the record updated; requests can fail optimistic locking or mandatory obligations. Logs should accurately reflect real outcomes.
 
-## 13. Decision context, advice và obligation
+## 13. Decision Context, Advice, and Obligations
 
-AuthZEN 1.0 trả Boolean `decision` và có thể trả đối tượng `context`. Đặc tả cho phép dùng context để mang thông tin bổ sung như lý do, advice, obligation hoặc chỉ dẫn xác thực bổ sung, nhưng **không chuẩn hóa một schema nghiệp vụ thống nhất** cho tất cả những dữ liệu đó.
+AuthZEN 1.0 returns a Boolean `decision` and optionally a `context` object. The spec permits `context` to carry extra info such as reasons, advice, obligations, or step-up authentication hints, yet **does not standardize one unified business schema** for all such data.
 
-Ví dụ phần mở rộng **do ứng dụng thỏa thuận**:
+Example **application-agreed** extension:
 
 ```json
 {
@@ -515,93 +515,93 @@ Ví dụ phần mở rộng **do ứng dụng thỏa thuận**:
 }
 ```
 
-Đây **không phải schema bắt buộc của AuthZEN**. Nếu policy yêu cầu redaction trước khi trả dữ liệu, PEP phải nhận diện, validate và thực thi obligation tương ứng; **không hỗ trợ obligation bắt buộc thì từ chối phát dữ liệu**. Advice là hướng dẫn tùy chọn; không tự cấp quyền hoặc bắt buộc thực hiện theo cùng nghĩa với obligation.
+This is **not a mandatory AuthZEN schema**. If policy requires redaction before returning data, PEP must recognize, validate, and execute that obligation; **if a mandatory obligation is unsupported, refuse to return data**. Advice is optional guidance; it neither grants access nor mandates enforcement like obligations.
 
-Không xuất nguyên `context` về client nếu nó có lý do nội bộ, rule ID, owner hoặc nhãn dữ liệu mà actor chưa được phép biết. PEP phải có allowlist trường được công khai. Khi PDP trả `decision: false`, advice không thể đổi kết quả thành cho phép.
+Never expose raw `context` to clients if it reveals internal reasons, rule IDs, owners, or data classifications the actor is not authorized to see. PEP must filter exposed fields via an allowlist. When PDP returns `decision: false`, advice cannot flip the result to permit.
 
-## 14. Kiểm thử tích hợp AuthZEN và policy API
+## 14. Integration Testing AuthZEN and Policy APIs
 
-Chuẩn bị dữ liệu:
+Test data setup:
 
-- Tenant A: Lan là `editor` đang hoạt động, owner của `doc-A-1` (`DRAFT`); Minh là `viewer`; Hoa là `publisher`.
-- Tenant B: có `doc-B-1`; Lan không có membership tenant B.
-- Một số document có `PRIVATE`/`CONFIDENTIAL`, có trạng thái `APPROVED` hoặc đã bị khóa.
-- Policy cập nhật tài liệu chỉ cho `editor` sở hữu tài liệu còn `DRAFT`; action publish cần quyền riêng và trạng thái hợp lệ.
+- Tenant A: Lan is an active `editor`, owner of `doc-A-1` (`DRAFT`); Minh is `viewer`; Hoa is `publisher`.
+- Tenant B: holds `doc-B-1`; Lan has no membership in tenant B.
+- Documents include `PRIVATE`/`CONFIDENTIAL` classifications, `APPROVED` states, and locked items.
+- Update policy permits only `editor` owning a `DRAFT` document; publishing requires separate permissions and valid state.
 
-| Ca kiểm thử | Điều kiện | Kỳ vọng |
+| Test Case | Condition | Expected |
 | --- | --- | --- |
-| `PERMIT` hợp lệ | Lan hỏi `document:update` trên `doc-A-1` | PDP trả `200` + `decision:true`, PEP cho phép khi DB vẫn thỏa điều kiện |
-| `DENY` hợp lệ | Minh hỏi update cùng tài liệu | PDP có thể trả `200` + `decision:false`; PEP chặn |
-| Sai tenant | Lan hỏi document tenant B | Không đọc/ghi B; không lộ thông tin tài liệu B |
-| Sai object | Lan đổi ID thành tài liệu private của người khác ở A | `decision:false` hoặc lookup từ chối theo kiến trúc |
-| Stale resource state | PDP thấy `DRAFT`, DB đã đổi `IN_REVIEW` | Conditional update thất bại, không sửa tài liệu đã gửi duyệt |
-| Membership bị thu hồi | Disable Lan trước request/commit | Không có quyền theo cam kết hiệu lực thu hồi |
-| PDP timeout | Client không nhận quyết định | Không cấp quyền; ứng dụng xử lý lỗi hệ thống |
-| PDP `401` | Service credential của PEP không hợp lệ | Không nhầm là user DENY thông thường; không cấp quyền |
-| PDP trả `200` + body sai | Thiếu `decision`, `decision:"true"` dạng string | Fail closed |
-| Batch | Ba tài liệu có quyền khác nhau | Quyết định giữ đúng thứ tự, không cấp cả batch vì một phần tử true |
-| Search | Liệt kê các document Lan được đọc | Không lộ ID tenant B, ACL private hoặc dữ liệu metadata ngoài quyền |
-| Advice không hỗ trợ | PDP trả context có advice mới | Không đổi Boolean decision |
-| Obligation bắt buộc lỗi | `decision:true` nhưng không redact/audit được | Không phát dữ liệu trái policy |
-| Sửa policy trái phép | User thường gọi API PAP để publish `allow_all` | Từ chối và ghi audit |
-| Rollout policy | Phát hành policy version mới | Decision thay đổi như kỳ vọng; rollback có thể xác minh |
-| Thuộc tính giả | Client tự gửi `role=admin`, `tenant_id=B` | PEP/PIP chỉ dùng dữ liệu đã được kiểm chứng |
-| Cache lẫn tenant | Có decision đã cache cho A, hỏi lại B | Không dùng lại `ALLOW` của A cho B |
+| Valid `PERMIT` | Lan asks `document:update` on `doc-A-1` | PDP returns `200` + `decision:true`; PEP allows if DB still matches |
+| Valid `DENY` | Minh asks update on same doc | PDP returns `200` + `decision:false`; PEP blocks |
+| Wrong tenant | Lan asks for tenant B document | No read/write of B; no info leaked about B document |
+| Wrong object | Lan swaps ID to another user's private doc in A | `decision:false` or lookup denial per architecture |
+| Stale resource state | PDP saw `DRAFT`, DB changed to `IN_REVIEW` | Conditional update fails; submitted doc not modified |
+| Revoked membership | Disable Lan before request/commit | Denied per revocation effectiveness contract |
+| PDP timeout | Client receives no decision | Access denied; app handles system error |
+| PDP `401` | Invalid PEP service credential | Not misclassified as normal user DENY; access denied |
+| PDP `200` + bad body | Missing `decision`, string `decision:"true"` | Fail closed |
+| Batch | Three documents with differing rights | Decisions stay ordered; whole batch not allowed due to one true item |
+| Search | List documents Lan can read | No tenant B IDs, private ACLs, or unauthorized metadata leaked |
+| Unsupported advice | PDP returns context with new advice | Boolean decision unchanged |
+| Mandatory obligation fails | `decision:true` yet redaction/audit fails | Out-of-policy data not returned |
+| Unauthorized policy edit | Regular user calls PAP API to publish `allow_all` | Denied and audited |
+| Policy rollout | Publish new policy version | Decisions change as expected; rollback verifiable |
+| Spoofed attributes | Client sends `role=admin`, `tenant_id=B` | PEP/PIP uses verified data only |
+| Cross-tenant cache mix | Cached decision for A, queried for B | A's `ALLOW` never reused for B |
 
-Ngoài việc kiểm tra response PDP, hãy kiểm tra **trạng thái thực tế của database, file xuất, message phát đi, audit và đường API công khai**. Ẩn nút ở UI hoặc có `decision:false` trong log không đủ nếu controller vẫn chạy lệnh ghi.
+Beyond checking PDP responses, inspect **actual database state, exported files, emitted messages, audits, and public API paths**. Hiding UI buttons or logging `decision:false` is useless if the controller still executes writes.
 
-### Kiểm thử contract giữa các sản phẩm
+### Inter-Product Contract Testing
 
-Khi tích hợp PDP/PEP từ nhà cung cấp khác nhau, tối thiểu kiểm tra:
+When integrating PDPs and PEPs from different vendors, test at least:
 
-1. API version và endpoint đúng theo khả năng PDP công bố.
-2. Request gồm đủ `subject`, `action`, `resource`; `context` tuân theo hợp đồng.
-3. Boolean `decision` được parse nghiêm ngặt; HTTP lỗi được phân biệt với `decision:false`.
-4. Batch trả phần tử theo thứ tự và xử lý lỗi từng phần đúng cách.
-5. Search, discovery và cấu trúc `context` chỉ được dùng khi đã xác nhận hỗ trợ.
-6. Khi PDP từ chối, lỗi hoặc đổi policy, PEP vẫn duy trì **deny by default**.
+1. API versions and endpoints match PDP's published capabilities.
+2. Requests contain `subject`, `action`, `resource`; `context` conforms to contract.
+3. Boolean `decision` is strictly parsed; HTTP errors stay distinct from `decision:false`.
+4. Batch preserves element order and handles partial errors properly.
+5. Search, discovery, and `context` structures are used only after confirming support.
+6. Whenever PDP denies, errors, or updates policies, PEP preserves **deny by default**.
 
-Có thể sử dụng bộ kiểm thử tương thích AuthZEN do OpenID Foundation cung cấp để xác minh phần giao diện mà sản phẩm triển khai. Tuy nhiên, **kiểm thử tương thích giao thức không thay thế kiểm thử chính sách nghiệp vụ** gồm tenant isolation, owner, classification, state, transaction và thu hồi quyền.
+You can use OpenID Foundation's AuthZEN conformance test suites to verify the implemented interface layer. However, **protocol conformance testing never replaces business policy testing** covering tenant isolation, ownership, classification, state, transactions, and revocation.
 
-## 15. Những nhầm lẫn thường gặp
+## 15. Common Misconceptions
 
-**“Dùng AuthZEN thì có sẵn chính sách phân quyền.”** AuthZEN chuẩn hóa lời hỏi và đáp ở giao diện; chính sách, PIP, PAP, cách thực thi và dữ liệu tin cậy vẫn phải được thiết kế/quản trị.
+**"Using AuthZEN gives you ready-made authorization policies."** AuthZEN standardizes the request/response interface; policies, PIP, PAP, enforcement, and trusted data still must be designed and governed.
 
-**“PDP HTTP 200 tức là ALLOW.”** HTTP `200` với `{"decision":false}` là một quyết định **từ chối thành công**.
+**"PDP HTTP 200 means ALLOW."** HTTP `200` with `{"decision":false}` is a **successful denial decision**.
 
-**“PDP trả true thì có thể ghi trực tiếp.”** Cần kiểm tra action, scope của object và điều kiện dữ liệu ngay khi ghi; policy đánh giá trên state cũ dễ gặp TOCTOU.
+**"PDP returned true so I can write immediately."** Action, object scope, and write-time data conditions still need checks; policies evaluated on stale state risk TOCTOU.
 
-**“Field roles/tenant từ client có thể đưa thẳng vào PDP.”** Thuộc tính giả khiến PDP quyết định dựa trên dữ liệu sai, dù giao diện API đúng chuẩn.
+**"Client roles/tenant fields can go straight to PDP."** Spoofed attributes cause PDP to decide on bad facts even with a spec-compliant API.
 
-**“PAP và PDP có thể dùng cùng quyền truy cập.”** Quyền hỏi decision khác với quyền thay đổi toàn bộ rule; quản trị policy cần quyền, review và audit riêng.
+**"PAP and PDP can share access permissions."** Querying decisions differs from rewriting all rules; policy administration needs separate permissions, reviews, and audits.
 
-**“Search API trả danh sách thì không cần giới hạn truy vấn.”** Tập kết quả có thể đổi theo thời gian hoặc policy; vẫn cần tenant/object scoping và kiểm soát lúc sử dụng.
+**"Search API returned a list so query limits aren't needed."** Result sets shift over time or policy; tenant/object scoping and usage-time checks remain necessary.
 
-**“Context chứa obligation nào thì chắc PEP đã thực hiện.”** PDP chỉ mô tả quyết định; PEP phải hiểu và thực thi nghĩa vụ bắt buộc.
+**"If context lists an obligation, PEP must have run it."** PDP only states the requirement; PEP must understand and execute mandatory obligations.
 
-**“Cache decision true là an toàn vô thời hạn.”** Role, ACL, state và policy thay đổi; cache phải có TTL/invalidation và khóa đúng ngữ cảnh.
+**"Caching decision true is safe forever."** Roles, ACLs, states, and policies change; caches need TTL/invalidation and properly scoped keys.
 
-## 16. Checklist triển khai
+## 16. Implementation Checklist
 
-- Đã xác định rõ PEP, PDP, PAP, PIP và nguồn thuộc tính của mỗi loại quyền chưa?
-- PEP có xác thực actor và kiểm chứng tenant principal trước khi hỏi PDP không?
-- `subject`, `action.name`, `resource` và `context` đã tuân theo AuthZEN 1.0 chưa?
-- Có phân biệt **HTTP 200 + decision:false** với **PDP lỗi HTTP/timeout** không?
-- Chỉ `decision === true` mới được phép tiếp tục, và các obligation bắt buộc đã được thực thi chưa?
-- Resource ID, tenant ID, owner, state, ACL và dữ liệu PIP có được kiểm chứng từ server không?
-- Câu lệnh truy vấn/ghi có ràng buộc tenant, object, state/version và xử lý race condition không?
-- Batch/search có được bảo vệ phạm vi tenant, phân trang và metadata không?
-- Service PEP–PDP có dùng HTTPS, xác thực service, timeout, logging an toàn và fail closed không?
-- Policy management API có review/version/rollback và authorization quản trị độc lập không?
-- Cache decision/thuộc tính có cách thu hồi quyền và tránh lẫn tenant không?
-- Kiểm thử đã bao phủ quyết định ALLOW/DENY, lỗi PDP, thay policy, chéo tenant, BOLA, stale state và quyền trên artifact chưa?
+- Have PEP, PDP, PAP, PIP, and authoritative attribute sources been defined for every permission type?
+- Does PEP authenticate actors and verify tenant principals before querying PDP?
+- Do `subject`, `action.name`, `resource`, and `context` conform to AuthZEN 1.0?
+- Are **HTTP 200 + decision:false** and **PDP HTTP/timeout errors** handled distinctly?
+- Does execution proceed strictly when `decision === true`, with all mandatory obligations fulfilled?
+- Are resource ID, tenant ID, owner, state, ACL, and PIP facts verified on the server?
+- Do query/write statements enforce tenant, object, state/version, and race-condition controls?
+- Are batch/search paths protected for tenant scope, pagination, and metadata?
+- Does PEP–PDP communication use HTTPS, service auth, timeouts, safe logging, and fail-closed handling?
+- Do policy management APIs have review/version/rollback and independent admin authorization?
+- Do decision/attribute caches support revocation and prevent cross-tenant collisions?
+- Do tests cover ALLOW/DENY decisions, PDP failures, policy edits, cross-tenant, BOLA, stale state, and artifact permissions?
 
-## Tổng kết
+## Summary
 
-**AuthZEN Authorization API** cung cấp một ngôn ngữ trao đổi chung để PEP hỏi PDP: **subject nào có được thực hiện action nào trên resource nào trong context nào?** Với AuthZEN 1.0, câu trả lời cốt lõi là Boolean `decision`; HTTP thành công của lời gọi không đồng nghĩa với cấp quyền. **PAP** quản trị và phát hành chính sách; **PIP** cung cấp thuộc tính đáng tin; **PEP** chịu trách nhiệm cuối cùng khi chặn, giới hạn dữ liệu và thực thi nghĩa vụ. Việc tách **decision API** khỏi **policy management API**, kết hợp kiểm tra ở server, cô lập tenant, quyền cấp đối tượng, RBAC/ABAC, audit và kiểm thử lỗi sẽ giúp các service dùng chính sách thống nhất mà vẫn tuân thủ **least privilege** và **deny by default**.
+**AuthZEN Authorization API** provides a common exchange language for PEP to ask PDP: **may which subject perform which action on which resource in which context?** In AuthZEN 1.0, the core answer is a Boolean `decision`; HTTP success of the call does not mean access is granted. **PAP** administers and publishes policies; **PIP** supplies trusted attributes; **PEP** bears final responsibility for blocking, scoping data, and enforcing obligations. Separating **decision APIs** from **policy management APIs**, combined with server-side checks, tenant isolation, object-level rights, RBAC/ABAC, auditing, and failure testing, lets services share consistent policies while upholding **least privilege** and **deny by default**.
 
-## Tài liệu tham khảo
+## References
 
-- [OpenID AuthZEN – Authorization API 1.0, Final Specification](https://openid.net/specs/authorization-api-1_0-final.html) — mô hình thông tin, Access Evaluation, Access Evaluations, Search, metadata và HTTPS binding.
-- [OpenID Foundation – Authorization API 1.0 Final Specification Approved](https://openid.net/authorization-api-1-0-final-specification-approved/) — thông báo phê duyệt tháng 1/2026.
-- [OpenID Foundation – AuthZEN Conformance Testing](https://openid.net/certification/authzen_testing/) — thông tin bộ kiểm thử giao thức và phạm vi kiểm tra tương thích.
+- [OpenID AuthZEN – Authorization API 1.0, Final Specification](https://openid.net/specs/authorization-api-1_0-final.html) — information model, Access Evaluation, Access Evaluations, Search, metadata, and HTTPS binding.
+- [OpenID Foundation – Authorization API 1.0 Final Specification Approved](https://openid.net/authorization-api-1-0-final-specification-approved/) — January 2026 approval announcement.
+- [OpenID Foundation – AuthZEN Conformance Testing](https://openid.net/certification/authzen_testing/) — protocol conformance test suite details and scope.

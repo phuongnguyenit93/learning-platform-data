@@ -1,118 +1,118 @@
-# Tách cấu hình bên phát hành khỏi cấu hình bên xác minh
+# Separating Issuer Configuration from Verifier Configuration
 
-## 1. Vì sao phải tách hai cấu hình?
+## 1. Why Separate the Two Configurations?
 
-Trong một hệ thống JWT, bên phát hành (issuer) tạo token và bảo vệ nội dung bằng chữ ký hoặc cơ chế JOSE phù hợp. Bên xác minh (verifier) nhận token từ một nguồn có thể chưa đáng tin, kiểm tra chữ ký, issuer, audience, thời hạn và các điều kiện của token profile trước khi cho phép request tiếp tục.
+In a JWT system, the issuer creates tokens and protects content using a signature or an appropriate JOSE mechanism. The verifier receives tokens from potentially untrusted sources and checks the signature, issuer, audience, lifetime, and token profile rules before allowing a request to proceed.
 
-Hai bên có trách nhiệm khác nhau:
+The two sides have different responsibilities:
 
-- Issuer quyết định có phát hành token hay không, token đại diện cho ai, dành cho resource nào, có quyền gì và được bảo vệ bằng khóa nào.
-- Verifier quyết định có tin token nhận được hay không, issuer nào được chấp nhận, khóa nào được dùng để xác minh, token phải có audience/claim nào và chính sách nào phải được đáp ứng.
+- The issuer decides whether to issue a token, whom the token represents, which resource it targets, what permissions it carries, and which key protects it.
+- The verifier decides whether to trust a received token, which issuers are accepted, which key is used for verification, which audience/claims the token must have, and which policies must be satisfied.
 
-Nếu dùng chung một cấu hình lớn cho cả hai vai trò, hệ thống dễ tạo ra những lỗi như:
+Combining both roles into one large shared configuration often causes errors such as:
 
-- Verifier vô tình có private signing key hoặc HMAC secret không cần thiết.
-- Issuer và verifier dùng thuật toán khác nhau hoặc hiểu khác nhau về token profile.
-- Một thay đổi để phát hành token mới vô tình làm nới lỏng chính sách chấp nhận token ở resource server.
-- Môi trường development, staging và production dùng nhầm khóa hoặc issuer.
-- Verifier tin issuer, key URL hoặc thuật toán do chính token tự khai báo.
-- Các API chấp nhận token quá rộng vì dùng chung audience, issuer hoặc claim policy.
+- The verifier inadvertently receives a private signing key or unnecessary HMAC secret.
+- Issuer and verifier end up using different algorithms or diverging interpretations of the token profile.
+- A change made to issue a new token inadvertently relaxes token acceptance policies at resource servers.
+- Development, staging, and production environments mix up keys or issuers.
+- The verifier trusts the issuer, key URL, or algorithm self-declared by the token.
+- APIs accept overly broad tokens because they share audiences, issuers, or claim policies.
 
-Tách cấu hình giúp phân định quyền, giảm lượng bí mật được phân phối, quản lý thay đổi độc lập và kiểm thử rõ ràng hơn. Việc tách cấu hình không có nghĩa là hai bên được phép định nghĩa hai giao thức không tương thích. Chúng vẫn cần thống nhất token profile, thuật toán, issuer, audience và cách luân chuyển khóa.
+Separating configurations clarifies privileges, reduces secret distribution, enables independent change management, and makes testing clearer. Separating configuration does not mean the two sides may define incompatible protocols. They still must agree on token profile, algorithm, issuer, audience, and key rotation procedures.
 
-Bài này áp dụng cho JWT/JOSE tổng quát, không phụ thuộc ngôn ngữ lập trình, thư viện JWT hay framework cụ thể.
+This article applies to JWT/JOSE generally, independent of programming language, JWT library, or framework.
 
-## 2. Phân biệt vai trò issuer và verifier
+## 2. Distinguishing Issuer and Verifier Roles
 
-| Trách nhiệm | Issuer / bên phát hành | Verifier / bên xác minh |
+| Responsibility | Issuer | Verifier |
 | --- | --- | --- |
-| Quyết định phát hành | Xác thực requester và quyết định cấp token | Không tự phát hành token từ request đang xác minh |
-| Tạo claims | Tạo sub, aud, exp, scope và claims theo profile | Kiểm tra claims đã phát hành có đáp ứng policy không |
-| Bảo vệ mật mã | Ký JWS hoặc mã hóa JWE theo vai trò được giao | Xác minh chữ ký hoặc xác thực/giải mã JWE |
-| Khóa | Giữ private signing key hoặc secret ký | Với chữ ký bất đối xứng, chỉ cần public verification key |
-| Thuật toán | Chọn thuật toán đã được policy cho phép khi ký | Có allowlist độc lập và kiểm tra thuật toán token khai báo |
-| Issuer | Đặt giá trị iss đúng danh tính issuer | So khớp iss với issuer được cấu hình tin cậy |
-| Audience | Phát hành token cho recipient/resource phù hợp | Yêu cầu aud chứa chính resource server theo profile |
-| Thời hạn | Đặt iat/nbf/exp theo chính sách cấp token | Kiểm tra thời gian và clock-skew leeway |
-| Key rotation | Tạo và sử dụng khóa mới, công bố public key | Nạp, cache và chuyển đổi sang public key mới |
-| Thu hồi | Quản lý trạng thái token/session và sự kiện thu hồi | Kiểm tra trạng thái theo cơ chế mà profile yêu cầu |
+| Issuance decision | Authenticates requester and decides whether to grant a token | Does not issue tokens from the request being verified |
+| Claim creation | Builds `sub`, `aud`, `exp`, `scope`, and claims per profile | Verifies issued claims satisfy policy |
+| Cryptographic protection | Signs JWS or encrypts JWE per assigned role | Verifies signature or authenticates/decrypts JWE |
+| Keys | Holds private signing key or signing secret | For asymmetric signatures, needs only the public verification key |
+| Algorithms | Selects policy-approved algorithm when signing | Maintains independent allowlist and validates token-declared algorithm |
+| Issuer | Sets `iss` to its true issuer identity | Matches `iss` against configured trusted issuers |
+| Audience | Issues token for the intended recipient/resource | Requires `aud` to contain the resource server per profile |
+| Lifetime | Sets `iat`/`nbf`/`exp` per issuance policy | Validates timestamps and clock-skew leeway |
+| Key rotation | Generates and activates new keys, publishes public keys | Fetches, caches, and transitions to new public keys |
+| Revocation | Manages token/session state and revocation events | Checks status via profile-required mechanisms |
 
-Một tiến trình có thể vừa phát hành vừa xác minh token trong một số kiến trúc, nhưng cấu hình và quyền của từng chức năng vẫn nên tách biệt. Ví dụ, một identity service có thể ký access token và cũng xác minh refresh token; điều đó không có nghĩa mọi resource server cần quyền truy cập private signing key.
+A single process may both issue and verify tokens in some architectures, yet the configuration and permissions for each function should remain separated. For example, an identity service may sign access tokens and verify refresh tokens; that does not mean every resource server needs access to the private signing key.
 
-## 3. Mô hình ký và xác minh bằng khóa bất đối xứng
+## 3. Asymmetric Signing and Verification Model
 
-Với JWS sử dụng chữ ký bất đối xứng như RS256, PS256 hoặc ES256:
+For JWS using asymmetric signatures such as RS256, PS256, or ES256:
 
-- Issuer giữ private key và dùng nó để ký.
-- Verifier nhận public key tương ứng qua một kênh phân phối được tin cậy.
-- Verifier dùng public key để xác minh chữ ký.
-- Việc biết public key không cho phép verifier tạo chữ ký hợp lệ mới.
+- The issuer holds the private key and uses it to sign.
+- The verifier obtains the corresponding public key through a trusted distribution channel.
+- The verifier uses the public key to verify the signature.
+- Knowing the public key does not allow the verifier to forge valid new signatures.
 
 ~~~mermaid
 flowchart LR
     subgraph Issuer["Issuer"]
-        A["Claims theo profile"] --> B["Signing policy"]
+        A["Claims per profile"] --> B["Signing policy"]
         K1["Private signing key"] --> C["JWS signer"]
         B --> C
-        C --> T["JWT đã ký"]
+        C --> T["Signed JWT"]
     end
     T --> R["Client / Request"]
     R --> V["Verifier"]
     K2["Public verification key"] --> V
     P["Verifier policy"] --> V
-    V --> D{"Chữ ký và claims hợp lệ?"}
-    D -- Có --> E["Authenticated claims"]
-    D -- Không --> X["Từ chối"]
+    V --> D{"Signature and claims valid?"}
+    D -- Yes --> E["Authenticated claims"]
+    D -- No --> X["Reject"]
 ~~~
 
-Đây là mô hình phù hợp khi nhiều resource server cần xác minh token do một issuer phát hành. Private key chỉ nằm tại issuer hoặc dịch vụ ký chuyên trách; các verifier nhận public key.
+This model fits well when multiple resource servers need to verify tokens issued by a single issuer. The private key stays exclusively at the issuer or dedicated signing service; verifiers only receive public keys.
 
-### Vì sao không phân phối private key cho verifier?
+### Why Not Distribute the Private Key to Verifiers?
 
-Verifier không cần private signing key để xác minh chữ ký bất đối xứng. Nếu private key bị sao chép tới nhiều API:
+Verifiers do not need the private signing key to verify asymmetric signatures. If the private key is copied across multiple APIs:
 
-- Mỗi API trở thành một nơi có thể phát hành token giả.
-- Một resource server bị xâm nhập có thể làm lộ khóa ký của toàn hệ thống.
-- Khó xác định thành phần nào đã tạo token trái phép.
-- Thu hồi và thay thế khóa trở nên phức tạp hơn.
+- Every API becomes capable of minting forged tokens.
+- Compromising a single resource server exposes the entire system's signing key.
+- Attributing which component forged an unauthorized token becomes difficult.
+- Revoking and replacing keys becomes more complex.
 
-Nguyên tắc quyền tối thiểu là chỉ cấp private signing key cho thành phần thực sự cần ký. Verifier chỉ nhận public key và metadata cần để xác minh.
+The principle of least privilege dictates granting the private signing key only to components that genuinely need to sign. Verifiers only receive public keys and the metadata required for verification.
 
-### Trường hợp HMAC
+### The HMAC Case
 
-Với HS256, HS384 hoặc HS512, cùng một secret được dùng để tạo và xác minh MAC. Vì vậy, mọi verifier giữ secret đều có khả năng tạo token có MAC hợp lệ.
+With HS256, HS384, or HS512, the same secret creates and verifies the MAC. Consequently, every verifier holding the secret can produce valid MACs.
 
-Điều này làm thay đổi ranh giới tin cậy:
+This alters the trust boundary:
 
-- Không thể phân phối secret cho nhiều verifier rồi coi chúng chỉ có quyền đọc/xác minh.
-- Một verifier bị xâm nhập có thể trở thành nguồn phát hành token giả.
-- Nếu cần nhiều verifier độc lập và muốn giới hạn quyền phát hành, chữ ký bất đối xứng thường phù hợp hơn.
+- You cannot distribute the secret to multiple verifiers and treat them as verify-only.
+- One compromised verifier can become a source of forged tokens.
+- When multiple independent verifiers exist and issuance authority must be restricted, asymmetric signatures are generally preferable.
 
-HMAC vẫn có thể phù hợp trong một trust boundary nhỏ, nơi mọi bên giữ secret đều được tin cậy ngang nhau và có quy trình quản lý khóa chặt chẽ.
+HMAC can still fit within a small trust boundary where every party holding the secret is equally trusted and strict key management processes are in place.
 
-### Lưu ý khi dùng JWE
+### Note on JWE
 
-JWE encryption có hướng phân phối khóa khác với JWS signature. Bên gửi mã hóa plaintext bằng public key của recipient (hoặc dùng cơ chế quản lý khóa đã thỏa thuận); recipient giữ private key/secret tương ứng để giải mã và xác minh authentication tag. Vì vậy, không lấy sơ đồ private-signing-key/public-verification-key của JWS áp dụng nguyên xi cho JWE. Một hệ thống có thể vừa ký vừa mã hóa nested JWT, khi đó phải tách riêng signing key, encryption key, recipient và các policy tương ứng.
+JWE encryption has a different key distribution direction than JWS signing. The sender encrypts plaintext using the recipient's public key (or an agreed key-management scheme); the recipient holds the corresponding private key/secret to decrypt and verify the authentication tag. Therefore, do not apply the JWS private-signing-key / public-verification-key diagram directly to JWE. A system may both sign and encrypt nested JWTs, in which case signing keys, encryption keys, recipients, and their respective policies must be kept separate.
 
-## 4. Cấu hình bên phát hành
+## 4. Issuer Configuration
 
-Issuer cần một cấu hình mô tả danh tính phát hành, token profile và khả năng ký. Cấu hình này phải được quản lý tại thành phần có quyền phát hành.
+The issuer needs a configuration describing its issuing identity, token profile, and signing capability. This configuration must be governed within the component authorized to issue.
 
-Các nhóm thông tin thường có:
+Common configuration groups:
 
-| Nhóm | Thuộc tính ví dụ | Mục đích |
+| Group | Example Attributes | Purpose |
 | --- | --- | --- |
-| Issuer identity | issuer | Giá trị iss được đặt vào token |
-| Token profile | token_type, typ, required_claims | Xác định loại token và schema |
-| Signing algorithm | signing_algorithm | Thuật toán được phép dùng khi ký |
-| Signing key | signing_key_ref, active_kid | Tham chiếu private key và định danh khóa đang hoạt động |
-| Recipient | allowed_audiences | Giới hạn resource/audience mà issuer có thể cấp |
-| Authorization | scope_policy, claim_policy | Quyết định quyền và claims được đưa vào token |
-| Lifetime | access_token_ttl, max_lifetime | Giới hạn thời gian hiệu lực |
-| Rotation | next_key, activation_time | Chuẩn bị khóa mới và lịch chuyển đổi |
-| Operations | signing_timeout, audit_policy | Giới hạn vận hành và ghi nhận sự kiện |
+| Issuer identity | `issuer` | Value of `iss` placed in tokens |
+| Token profile | `token_type`, `typ`, `required_claims` | Defines token type and schema |
+| Signing algorithm | `signing_algorithm` | Algorithm permitted for signing |
+| Signing key | `signing_key_ref`, `active_kid` | Private key reference and active key ID |
+| Recipient | `allowed_audiences` | Restricts resources/audiences the issuer may mint for |
+| Authorization | `scope_policy`, `claim_policy` | Governs permissions and claims placed in tokens |
+| Lifetime | `access_token_ttl`, `max_lifetime` | Validity period limits |
+| Rotation | `next_key`, `activation_time` | Staging new keys and transition schedules |
+| Operations | `signing_timeout`, `audit_policy` | Operational limits and event logging |
 
-Ví dụ cấu hình khái niệm:
+Conceptual configuration example:
 
 ~~~yaml
 issuer:
@@ -140,49 +140,49 @@ policy:
   max_access_token_lifetime_seconds: 600
 ~~~
 
-Đây là ví dụ cấu hình ứng dụng, không phải schema chuẩn của JWT hoặc của một thư viện. URI key reference chỉ là định danh tham chiếu; quyền truy cập KMS/HSM và quy trình cấp phát khóa phải được quản lý riêng.
+This is an example application configuration, not a standard JWT or library schema. Key reference URIs are purely symbolic identifiers; KMS/HSM access permissions and key provisioning workflows must be managed separately.
 
-### Issuer phải tự quyết định claims
+### The Issuer Must Authoritatively Determine Claims
 
-Không sao chép claims tùy ý từ request vào token. Issuer phải xác định subject, audience, scope và thời hạn dựa trên danh tính requester cùng authorization policy.
+Never copy arbitrary claims from the request into a token. The issuer must determine subject, audience, scope, and lifetime from the authenticated requester's identity and authorization policy.
 
-Ví dụ, client yêu cầu aud là Payments API không có nghĩa issuer phải cấp token cho Payments API. Issuer cần kiểm tra client có được phép yêu cầu resource đó, subject có quyền tương ứng và scope có nằm trong giới hạn được cấp hay không.
+For example, a client requesting `aud` as Payments API does not mean the issuer must grant a token for Payments API. The issuer must verify the client is authorized to request that resource, the subject holds corresponding permissions, and the scope stays within granted limits.
 
-Issuer không được để caller tự cung cấp:
+The issuer must never let the caller supply:
 
-- iss tùy ý.
-- sub của một người dùng khác.
-- role/admin claim mà caller không có quyền gán.
-- exp xa hơn giới hạn policy.
-- kid hoặc signing algorithm để điều khiển khóa ký.
-- aud/resource ngoài allowlist.
+- Arbitrary `iss`.
+- Another user's `sub`.
+- `role`/`admin` claims the caller has no authority to assign.
+- `exp` beyond policy limits.
+- `kid` or signing algorithm to steer key selection.
+- `aud`/resource outside the allowlist.
 
-### Issuer không công bố private key
+### The Issuer Never Publishes Private Keys
 
-Nếu dùng JWKS, issuer chỉ công bố public JWK phù hợp để verifier xác minh. Không đưa private parameters như RSA private exponent, EC private scalar hoặc symmetric secret vào JWKS công khai.
+When using JWKS, the issuer publishes only the public JWK needed for verifiers to verify. Never include private parameters such as RSA private exponents, EC private scalars, or symmetric secrets in a public JWKS.
 
-Private key nên được giữ trong KMS/HSM hoặc kho bí mật có kiểm soát truy cập. Cấu hình chỉ nên chứa key reference, không chứa private key material trong file cấu hình thông thường.
+Private keys should reside in a KMS/HSM or access-controlled secret store. Configuration files should hold only key references, not raw private key material in regular config files.
 
-## 5. Cấu hình bên xác minh
+## 5. Verifier Configuration
 
-Verifier cần một cấu hình độc lập mô tả những issuer, khóa và token profile mà resource server chấp nhận. Không lấy chính sách tin cậy từ nội dung token.
+The verifier requires an independent configuration describing the issuers, keys, and token profiles accepted by the resource server. Never derive trust policy from token contents.
 
-Các nhóm thông tin thường có:
+Common configuration groups:
 
-| Nhóm | Thuộc tính ví dụ | Mục đích |
+| Group | Example Attributes | Purpose |
 | --- | --- | --- |
-| Trusted issuer | trusted_issuers | Danh sách issuer được chấp nhận |
-| Key source | jwks_uri, pinned_keys, trust_store | Nguồn public key đã được cấu hình tin cậy |
-| Algorithm policy | allowed_algorithms | Allowlist thuật toán độc lập với token |
-| Audience | expected_audience | Resource server hiện tại |
-| Token profile | expected_typ, required_claims | Loại token và schema được chấp nhận |
-| Time policy | clock_skew, max_token_age | Quy tắc kiểm tra thời gian |
-| Key policy | accepted_kty, key_use, key_ops | Ràng buộc loại khóa và mục đích |
-| Resource policy | accepted_scopes, tenant_policy | Quyền cần thiết để thực hiện thao tác |
-| Cache/rotation | jwks_cache_ttl, max_stale_age | Làm mới và sử dụng public key đã xác thực |
-| Input limits | max_token_bytes, max_header_bytes | Giới hạn đầu vào trước khi parse |
+| Trusted issuer | `trusted_issuers` | List of accepted issuers |
+| Key source | `jwks_uri`, `pinned_keys`, `trust_store` | Configured trusted public key source |
+| Algorithm policy | `allowed_algorithms` | Algorithm allowlist independent of the token |
+| Audience | `expected_audience` | Current resource server |
+| Token profile | `expected_typ`, `required_claims` | Accepted token type and schema |
+| Time policy | `clock_skew`, `max_token_age` | Timestamp validation rules |
+| Key policy | `accepted_kty`, `key_use`, `key_ops` | Key type and usage constraints |
+| Resource policy | `accepted_scopes`, `tenant_policy` | Permissions required to perform operations |
+| Cache/rotation | `jwks_cache_ttl`, `max_stale_age` | Refreshing and using authenticated public keys |
+| Input limits | `max_token_bytes`, `max_header_bytes` | Input bounds before parsing |
 
-Ví dụ cấu hình khái niệm cho Orders API:
+Conceptual configuration example for Orders API:
 
 ~~~yaml
 verifier:
@@ -212,73 +212,73 @@ verifier:
     max_header_bytes: 4096
 ~~~
 
-Đây cũng là ví dụ cấu hình ứng dụng. Giá trị TTL, clock skew và kích thước chỉ mang tính minh họa; phải chọn theo token profile và yêu cầu vận hành thực tế.
+This is also an example application configuration. TTL, clock skew, and size values are illustrative only; choose them according to your token profile and operational needs.
 
-### Verifier phải cấu hình audience của chính nó
+### Verifiers Must Configure Their Own Audience
 
-Orders API cần xác minh token dành cho Orders API. Nó không nên chấp nhận mọi audience mà issuer có thể phát hành.
+Orders API must verify tokens intended for Orders API. It must not accept any audience that the issuer is capable of minting.
 
-Nếu một token có aud là Payments API, Orders API phải từ chối token đó trừ khi profile được thiết kế rõ ràng cho nhiều recipient và API có lý do hợp lệ để chấp nhận. Việc hai API cùng tin một issuer không khiến token của API này tự động hợp lệ ở API kia.
+If a token carries `aud` for Payments API, Orders API must reject it unless the profile explicitly supports multi-recipient tokens and the API has a valid reason to accept it. Two APIs trusting the same issuer does not make one API's token valid at the other API.
 
-### Verifier phải cấu hình thuật toán độc lập
+### Verifiers Must Configure Algorithms Independently
 
-Header alg là dữ liệu do token mang theo và phải được coi là chưa đáng tin cho tới khi xác minh. Verifier chọn allowlist từ cấu hình của mình, sau đó kiểm tra thuật toán token khai báo có nằm trong allowlist và tương thích với loại khóa hay không.
+The `alg` header is token-borne data and must be treated as untrusted until verified. The verifier selects its allowlist from its own configuration, then checks whether the token-declared algorithm is in that allowlist and compatible with the key type.
 
-Không:
+Never:
 
-- Chấp nhận mọi thuật toán mà thư viện hỗ trợ.
-- Chọn thuật toán chỉ dựa trên alg trong token.
-- Tự chuyển sang thuật toán khác khi xác minh thất bại.
-- Cho phép none trong luồng access token cần xác thực.
-- Dùng một khóa với nhiều thuật toán không được policy cho phép.
+- Accept every algorithm the library supports.
+- Pick an algorithm solely from the token's `alg`.
+- Fall back to another algorithm when verification fails.
+- Allow `none` in authenticated access token flows.
+- Use a single key with multiple algorithms disallowed by policy.
 
-## 6. Cấu hình chung và cấu hình riêng
+## 6. Shared Configuration vs. Separate Configuration
 
-Hai bên cần chia sẻ một số thông tin giao thức, nhưng không cần chia sẻ mọi cấu hình triển khai.
+Both sides must share certain protocol parameters, without sharing all deployment configuration.
 
-| Thông tin | Cần thống nhất? | Nơi sở hữu quyết định |
+| Information | Must Agree? | Decision Owner |
 | --- | --- | --- |
-| Token profile và schema claims | Có | Chủ sở hữu giao thức/issuer và resource owner |
-| Issuer identifier | Có | Issuer công bố; verifier cấu hình giá trị tin cậy |
-| Audience/resource identifier | Có | Resource owner định nghĩa; issuer cấp; verifier kiểm tra |
-| Signing algorithm | Có | Issuer chọn theo profile; verifier đặt allowlist riêng |
-| Signing key và public key tương ứng | Có quan hệ mật mã | Issuer giữ private key; verifier nhận public key |
-| Access token lifetime | Issuer quyết định trong giới hạn profile | Verifier có thể áp dụng giới hạn tối đa chặt hơn |
-| Clock skew | Có quy ước tương thích | Mỗi verifier cấu hình leeway trong giới hạn profile |
-| JWKS URI | Verifier phải biết nguồn tin cậy | Issuer công bố; verifier pin/cấu hình theo issuer |
-| Cache TTL | Không cần giống hệt | Mỗi verifier vận hành theo freshness policy |
-| Log format và telemetry | Không nhất thiết | Mỗi thành phần theo chuẩn vận hành nội bộ |
-| KMS/HSM key reference | Không | Issuer hoặc dịch vụ ký sở hữu |
-| Authorization policy cho API | Không | Resource server sở hữu policy endpoint của mình |
+| Token profile and claim schema | Yes | Protocol/issuer owner and resource owner |
+| Issuer identifier | Yes | Issuer publishes; verifier configures trusted value |
+| Audience/resource identifier | Yes | Resource owner defines; issuer mints; verifier validates |
+| Signing algorithm | Yes | Issuer chooses per profile; verifier sets independent allowlist |
+| Signing key and corresponding public key | Cryptographically paired | Issuer holds private key; verifier receives public key |
+| Access token lifetime | Issuer decides within profile bounds | Verifier may enforce a stricter maximum age |
+| Clock skew | Compatible convention | Each verifier configures leeway within profile limits |
+| JWKS URI | Verifier must know trusted source | Issuer publishes; verifier pins/configures per issuer |
+| Cache TTL | Does not need to match identically | Each verifier operates per freshness policy |
+| Log format and telemetry | Not necessarily | Each component follows internal operational standards |
+| KMS/HSM key reference | No | Owned by issuer or signing service |
+| API authorization policy | No | Resource server owns its endpoint policies |
 
-Điểm quan trọng là **chia sẻ hợp đồng token, không chia sẻ bí mật và quyền vượt quá nhu cầu**. Có thể lưu token profile dưới dạng tài liệu hoặc cấu hình dùng chung đã version hóa, trong khi key material, trust anchors, audience và policy vận hành được quản lý riêng.
+The key point is **sharing the token contract, not sharing secrets and unnecessary privileges**. The token profile can be stored as versioned shared documentation or contract schema, while key material, trust anchors, audiences, and operational policies are managed independently.
 
-## 7. Không để token quyết định nguồn tin cậy
+## 7. Never Let the Token Dictate the Trust Source
 
-Một số JOSE Header Parameters có thể tham chiếu khóa hoặc tài nguyên:
+Certain JOSE Header Parameters can reference keys or resources:
 
-- kid chọn một khóa trong tập khóa đã biết.
-- jku tham chiếu tới JWKS URI.
-- x5u tham chiếu tới chứng thư hoặc chuỗi chứng thư.
-- jwk hoặc x5c mang dữ liệu khóa/chứng thư trong header.
+- `kid` selects a key within a known key set.
+- `jku` references a JWKS URI.
+- `x5u` references a certificate or certificate chain.
+- `jwk` or `x5c` embeds key/certificate data inside the header.
 
-Verifier không nên lấy URL tùy ý từ token rồi tải khóa về để xác minh chính token đó. Điều này có thể dẫn đến SSRF, tin cậy sai issuer hoặc attacker tự cung cấp khóa để ký token giả.
+A verifier must not take an arbitrary URL from a token and fetch keys to verify that same token. Doing so can cause SSRF, trusting the wrong issuer, or letting an attacker supply their own key to sign forged tokens.
 
-Quy trình an toàn:
+Safe workflow:
 
-1. Chọn issuer theo cấu hình tin cậy của ứng dụng hoặc tenant.
-2. Ánh xạ issuer tới JWKS URI/trust store đã được cấu hình hoặc metadata được xác thực theo discovery policy.
-3. Tải key set qua kết nối được xác minh TLS, có giới hạn response và redirect.
-4. Chỉ chấp nhận public key thỏa thuật toán, loại khóa và mục đích.
-5. Dùng kid để tra cứu trong key set của issuer đã tin cậy.
-6. Xác minh chữ ký.
-7. Sau khi xác minh, so sánh claim iss với issuer dự kiến.
+1. Select the issuer from the application's or tenant's trust configuration.
+2. Map the issuer to a configured JWKS URI/trust store or metadata verified per discovery policy.
+3. Fetch the key set over a TLS-verified connection with response and redirect limits.
+4. Accept only public keys matching the allowed algorithm, key type, and purpose.
+5. Use `kid` to look up inside the trusted issuer's key set.
+6. Verify the signature.
+7. After verification, compare the `iss` claim against the expected issuer.
 
-Không tạo JWKS URL bằng cách nối chuỗi từ iss chưa xác minh hoặc theo jku/x5u tùy ý trong header. Với nhiều issuer, dùng registry/allowlist ánh xạ issuer đã được quản trị tới key source.
+Never construct a JWKS URL by concatenating strings from an unverified `iss` or following arbitrary `jku`/`x5u` values in the header. For multiple issuers, use a governed registry/allowlist mapping issuers to key sources.
 
-## 8. Tách cấu hình theo issuer, audience và môi trường
+## 8. Separating Configuration by Issuer, Audience, and Environment
 
-Một verifier có thể cần chấp nhận token từ nhiều issuer. Khi đó, mỗi issuer cần một trust configuration riêng:
+A verifier may need to accept tokens from multiple issuers. In that case, each issuer needs its own trust configuration:
 
 ~~~yaml
 trusted_issuers:
@@ -293,46 +293,46 @@ trusted_issuers:
     audiences: [https://partner-orders.example/]
 ~~~
 
-Đây là ví dụ minh họa. Không gộp tất cả khóa của mọi issuer thành một tập không có namespace. Một kid có thể trùng giữa hai issuer; khóa chỉ có ý nghĩa trong trust context của issuer tương ứng.
+This is an illustrative example. Never merge keys from all issuers into one un-namespaced pool. A `kid` may collide across two issuers; a key has meaning only within the trust context of its corresponding issuer.
 
-### Tách môi trường
+### Environment Separation
 
-Development, staging và production nên có:
+Development, staging, and production should maintain separate:
 
-- Issuer identifier riêng hoặc trust boundary được phân biệt rõ.
-- Signing key riêng.
-- JWKS/trust source riêng.
-- Audience/resource identifier riêng.
-- Client registration và credential riêng.
-- Chính sách lifetime, scope và logging phù hợp môi trường.
+- Issuer identifiers or clearly isolated trust boundaries.
+- Signing keys.
+- JWKS/trust sources.
+- Audience/resource identifiers.
+- Client registrations and credentials.
+- Lifetime, scope, and logging policies appropriate to each environment.
 
-Không dùng private key production để ký token test. Không để verifier production tin JWKS của development chỉ vì cùng tên kid hoặc cùng thuật toán.
+Never use production private keys to sign test tokens. Never allow a production verifier to trust a development JWKS simply because `kid` or algorithm names match.
 
-### Tách token profile
+### Token Profile Separation
 
-Access token, ID Token, refresh token, password-reset token và service assertion có mục đích khác nhau. Verifier phải chọn đúng profile cho endpoint:
+Access tokens, ID Tokens, refresh tokens, password-reset tokens, and service assertions serve different purposes. The verifier must enforce the appropriate profile for each endpoint:
 
-- Kiểm tra typ/token type nếu profile yêu cầu.
-- Kiểm tra issuer và audience.
-- Kiểm tra tập claim bắt buộc và kiểu dữ liệu.
-- Kiểm tra thuật toán và khóa được phép.
-- Không dùng token của một loại cho endpoint nhận token loại khác.
+- Check `typ`/token type if required by the profile.
+- Check issuer and audience.
+- Check mandatory claim sets and data types.
+- Check permitted algorithms and keys.
+- Never accept one token type on an endpoint expecting another.
 
-Một thư viện có thể hỗ trợ nhiều loại JWT, nhưng endpoint không nên dùng một cấu hình xác minh chung quá rộng cho tất cả.
+A library may support multiple JWT types, yet endpoints should not apply one broad verification configuration to all of them.
 
-## 9. Key rotation giữa issuer và verifier
+## 9. Key Rotation Between Issuer and Verifier
 
-Tách cấu hình giúp key rotation có thể diễn ra mà không cần phân phối private key tới verifier.
+Separating configurations allows key rotation to proceed without distributing private keys to verifiers.
 
-Quy trình thông thường:
+Typical workflow:
 
-1. Issuer tạo key pair mới trong KMS/HSM hoặc kho khóa an toàn.
-2. Issuer công bố public key mới trong JWKS với kid mới.
-3. Verifier refresh JWKS, xác thực response và nạp public key mới.
-4. Issuer bắt đầu ký token mới bằng private key mới.
-5. Verifier tiếp tục giữ public key cũ trong khoảng overlap để xác minh token cũ còn hiệu lực.
-6. Sau khi token cũ hết hạn cộng clock-skew và khoảng vận hành cần thiết, issuer gỡ public key cũ.
-7. Verifier cập nhật cache và loại bỏ khóa cũ theo freshness/revocation policy.
+1. Issuer generates a new key pair in KMS/HSM or a secure key store.
+2. Issuer publishes the new public key in JWKS under a new `kid`.
+3. Verifier refreshes JWKS, validates the response, and loads the new public key.
+4. Issuer begins signing new tokens with the new private key.
+5. Verifier retains the old public key during an overlap window to verify still-valid old tokens.
+6. After old tokens expire plus clock skew and operational buffer, the issuer removes the old public key.
+7. Verifier updates its cache and retires the old key per freshness/revocation policy.
 
 ~~~mermaid
 sequenceDiagram
@@ -351,72 +351,72 @@ sequenceDiagram
     V->>J: Refresh and retire K1
 ~~~
 
-### Các nguyên tắc rotation
+### Rotation Principles
 
-- Dùng kid duy nhất trong phạm vi issuer và key set liên quan.
-- Công bố public key mới trước khi bắt đầu ký bằng khóa mới.
-- Không xóa public key cũ ngay khi issuer đổi khóa nếu token cũ vẫn còn hiệu lực.
-- Không giữ khóa cũ vô thời hạn; đặt retirement deadline.
-- Không để verifier chấp nhận key source hoặc algorithm mới chỉ vì response JWKS có chứa chúng.
-- Khi khóa bị compromise, dùng quy trình emergency revocation; không áp dụng overlap thông thường một cách máy móc.
-- Nếu cache JWKS stale, giới hạn maximum stale age và xử lý unknown kid theo policy.
+- Use unique `kid` values within an issuer and its key set.
+- Publish the new public key before signing with the new key.
+- Do not delete the old public key immediately when the issuer switches keys if old tokens remain valid.
+- Do not keep old keys indefinitely; set a retirement deadline.
+- Never allow the verifier to accept a new key source or algorithm merely because a JWKS response includes it.
+- When a key is compromised, use the emergency revocation procedure; do not mechanically apply normal overlap windows.
+- If the JWKS cache is stale, bound maximum stale age and handle unknown `kid` values per policy.
 
-## 10. Quản lý cấu hình và bí mật
+## 10. Managing Configuration and Secrets
 
-### Phân loại dữ liệu cấu hình
+### Classifying Configuration Data
 
-| Loại dữ liệu | Ví dụ | Cách quản lý |
+| Data Category | Examples | Management Approach |
 | --- | --- | --- |
-| Public metadata | issuer, audience, typ, JWKS URI | Configuration store có version và review |
-| Signing secret/private key | HMAC secret, RSA/EC private key | KMS/HSM hoặc secret manager; không commit vào source |
-| Verification key | RSA/EC public key, public JWKS | Trust store/cache được xác thực |
-| Policy | allowed algorithms, required claims, scope | Version hóa, review và kiểm thử |
-| Runtime state | JWKS cache, active kid, refresh status | Cache/state store có giới hạn và quan sát |
-| Environment binding | production issuer, staging audience | Cấu hình tách biệt theo môi trường |
+| Public metadata | `issuer`, `audience`, `typ`, JWKS URI | Versioned and reviewed configuration store |
+| Signing secret/private key | HMAC secret, RSA/EC private key | KMS/HSM or secret manager; never commit to source |
+| Verification key | RSA/EC public key, public JWKS | Authenticated trust store/cache |
+| Policy | Allowed algorithms, required claims, scopes | Versioned, reviewed, and tested |
+| Runtime state | JWKS cache, active `kid`, refresh status | Bounded and observable cache/state store |
+| Environment binding | Production issuer, staging audience | Environment-isolated configurations |
 
-Không đặt private key trong:
+Never place private keys in:
 
-- Repository hoặc file cấu hình được commit.
-- Container image hoặc package dùng chung.
-- Log, trace, crash dump hoặc telemetry.
-- Biến môi trường có thể bị đọc rộng nếu có secret-management phù hợp hơn.
-- JWKS công khai hoặc endpoint metadata.
+- Repositories or committed configuration files.
+- Shared container images or packages.
+- Logs, traces, crash dumps, or telemetry.
+- Widely readable environment variables when a proper secret-management system is available.
+- Public JWKS or metadata endpoints.
 
-Ưu tiên tham chiếu tới KMS/HSM để thực hiện ký mà không xuất private key material. Nếu buộc phải nạp key material vào process, giới hạn quyền đọc, bảo vệ bộ nhớ và có quy trình rotate/revoke.
+Prefer references to KMS/HSM to perform signing without exporting private key material. If loading key material into process memory is unavoidable, restrict read permissions, protect memory, and establish rotate/revoke procedures.
 
-### Quyền truy cập cấu hình
+### Configuration Access Permissions
 
-- Chỉ issuer/signer được phép đọc hoặc sử dụng private signing key.
-- Verifier chỉ đọc public key và verifier policy.
-- Người thay đổi allowed algorithms, trusted issuers hoặc audience cần quyền quản trị riêng.
-- Không để ứng dụng tự sửa trust policy theo dữ liệu nhận từ request.
-- Ghi audit cho thay đổi issuer, key source, key reference, algorithm allowlist và audience.
+- Only the issuer/signer may read or use the private signing key.
+- Verifiers only read public keys and verifier policies.
+- Changing allowed algorithms, trusted issuers, or audiences requires separate administrative privileges.
+- Never let the application dynamically modify trust policies based on request-supplied data.
+- Audit changes to issuers, key sources, key references, algorithm allowlists, and audiences.
 
-## 11. Tích hợp với thư viện JWT
+## 11. Integrating with a JWT Library
 
-Thư viện JWT thường cung cấp các API khác nhau cho việc tạo token và xác minh token. Tên lớp/hàm tùy thư viện, nhưng cách tổ chức trách nhiệm nên tương tự:
+JWT libraries typically expose distinct APIs for token creation and token verification. Class and function names vary by library, but responsibility separation should follow the same structure:
 
-### Phía phát hành
+### Issuer Side
 
-- Tạo signer từ signing configuration.
-- Nạp hoặc tham chiếu private key từ KMS/HSM.
-- Cố định thuật toán và kid theo active signing key.
-- Tạo claims từ authorization decision đã được kiểm tra.
-- Đặt issuer, audience, thời hạn và token type theo profile.
-- Ký token và chỉ trả token cho client được phép nhận.
+- Build a signer from signing configuration.
+- Load or reference the private key from KMS/HSM.
+- Pin the algorithm and `kid` to the active signing key.
+- Construct claims from an evaluated authorization decision.
+- Set issuer, audience, timestamps, and token type per profile.
+- Sign the token and return it only to an authorized client.
 
-### Phía xác minh
+### Verifier Side
 
-- Tạo verifier/decoder từ verifier configuration.
-- Nạp trusted public keys từ JWKS hoặc trust store.
-- Cố định allowed algorithms độc lập với header token.
-- Kiểm tra issuer, audience, token type, thời gian và required claims.
-- Kiểm tra kiểu dữ liệu và giới hạn token.
-- Chỉ cung cấp authenticated claims cho authorization layer sau khi mọi bước xác minh thành công.
+- Build a verifier/decoder from verifier configuration.
+- Load trusted public keys from JWKS or trust store.
+- Pin allowed algorithms independently of the token header.
+- Validate issuer, audience, token type, timestamps, and required claims.
+- Enforce data types and token size limits.
+- Expose authenticated claims to the authorization layer only after all verification steps pass.
 
-### Không dùng một factory cấu hình quá rộng
+### Avoid a Single Overly Broad Configuration Factory
 
-Một factory có thể tạo cả signer và verifier, nhưng nên nhận hai kiểu cấu hình khác nhau và trả về hai capability khác nhau:
+A factory may instantiate both signers and verifiers, yet it should accept two distinct configuration types and return two distinct capabilities:
 
 ~~~text
 signer = createSigner(issuerSigningConfig)
@@ -426,116 +426,116 @@ token = signer.issue(claims)
 verifiedClaims = verifier.verify(token)
 ~~~
 
-Đây là mã giả độc lập thư viện. Điểm quan trọng là resource verifier không nhận private signing key chỉ vì hai chức năng được cung cấp bởi cùng một package hoặc process.
+This is library-independent pseudocode. The essential point is that the resource verifier never receives the private signing key simply because both capabilities live in the same package or process.
 
-Không dùng global default hoặc auto-configuration không rõ ràng để quyết định:
+Never rely on global defaults or implicit auto-configuration to govern:
 
-- Thuật toán ký/xác minh.
-- Issuer hoặc audience.
-- Nguồn khóa.
+- Signing/verification algorithms.
+- Issuer or audience.
+- Key source.
 - Clock skew.
 - Required claims.
 - Token type.
 
-Các giá trị ảnh hưởng bảo mật cần được cấu hình rõ, có thể kiểm tra và có test xác nhận.
+Security-critical values must be explicitly configured, inspectable, and verified by tests.
 
-## 12. Những thay đổi cấu hình cần được kiểm soát
+## 12. Configuration Changes Requiring Controlled Rollout
 
-Thay đổi issuer config và verifier config có thể tạo ra tác động khác nhau:
+Changes to issuer configuration and verifier configuration have different impacts:
 
-| Thay đổi | Tác động phía issuer | Tác động phía verifier |
+| Change | Issuer Impact | Verifier Impact |
 | --- | --- | --- |
-| Đổi signing algorithm | Token mới được ký bằng thuật toán khác | Phải cho phép thuật toán mới trước khi nhận token |
-| Đổi signing key/kid | Token mới dùng khóa mới | Phải có public key mới trong trust set |
-| Đổi issuer | Claim iss trong token mới thay đổi | Verifier cần trust issuer mới theo quy trình |
-| Đổi audience | Token mới dành cho resource khác | Verifier phải kiểm tra audience của chính nó |
-| Giảm token lifetime | Token mới hết hạn sớm hơn | Verifier vẫn áp dụng exp và giới hạn tuổi tối đa |
-| Thêm required claim | Issuer phải phát hành claim | Verifier chỉ bật yêu cầu khi issuer đã triển khai tương thích |
-| Thu hẹp scope policy | Token mới có ít quyền hơn | Verifier vẫn kiểm tra scope cho từng thao tác |
-| Gỡ một issuer | Ngừng phát hành hoặc chuyển issuer | Verifier từ chối token từ issuer đó sau thời điểm cutover |
+| Change signing algorithm | New tokens signed with new algorithm | Must allow new algorithm before receiving tokens |
+| Change signing key/`kid` | New tokens use new key | Must have new public key in trust set |
+| Change issuer | `iss` claim in new tokens changes | Verifier must formally trust the new issuer |
+| Change audience | New tokens target a different resource | Verifier must validate its own expected audience |
+| Shorten token lifetime | New tokens expire sooner | Verifier still enforces `exp` and max age limits |
+| Add required claim | Issuer must emit the claim | Verifier enables requirement only after compatible issuer rollout |
+| Narrow scope policy | New tokens carry fewer permissions | Verifier continues enforcing scope per operation |
+| Remove an issuer | Stops issuing or migrates issuer | Verifier rejects tokens from that issuer after cutover |
 
-### Thứ tự rollout
+### Rollout Order
 
-Khi thay đổi cần cả hai bên phối hợp:
+When a change requires coordination between both sides:
 
-1. Công bố token profile/configuration change có version.
-2. Triển khai verifier tương thích trước nếu thay đổi mở rộng có kiểm soát (ví dụ thêm public key hoặc hỗ trợ algorithm mới đã được phê duyệt).
-3. Kiểm tra verifier đã nạp đúng trust data và policy.
-4. Chuyển issuer sang phát hành token theo profile mới.
-5. Theo dõi lỗi xác minh, token cũ và token mới.
-6. Sau thời gian overlap, gỡ cấu hình cũ theo kế hoạch.
+1. Publish a versioned token profile/configuration change.
+2. Deploy compatible verifiers first for controlled additive changes (e.g., adding a public key or approving a new algorithm).
+3. Verify verifiers have loaded the new trust data and policy.
+4. Switch the issuer to mint tokens under the new profile.
+5. Monitor verification errors, old tokens, and new tokens.
+6. After the overlap window, decommission old configuration as planned.
 
-Đối với thay đổi làm giảm trust, như thu hồi issuer hoặc key bị compromise, cần quy trình khẩn cấp có thể từ chối ngay thay vì chờ rollout tương thích thông thường.
+For trust-reducing changes, such as revoking an issuer or handling a compromised key, apply an emergency procedure capable of immediate rejection rather than waiting for a standard compatibility rollout.
 
-## 13. Những lỗi triển khai thường gặp
+## 13. Common Implementation Pitfalls
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Dùng chung một cấu hình cho signer và verifier | Verifier có thể nhận private key hoặc policy phát hành | Tách issuer signing config và resource verifier config |
-| Phân phối private key cho mọi API | API bị xâm nhập có thể phát hành token giả | Chỉ issuer/signer giữ private key; verifier nhận public key |
-| Dùng HMAC secret rồi coi verifier chỉ có quyền verify | Mọi verifier giữ secret đều có thể tạo MAC hợp lệ | Dùng chữ ký bất đối xứng khi cần tách quyền phát hành |
-| Để verifier chấp nhận mọi thuật toán thư viện hỗ trợ | Token có thể chọn thuật toán ngoài policy | Cấu hình allowlist độc lập |
-| Dùng alg trong token để chọn policy | Attacker điều khiển lựa chọn thuật toán | So khớp alg với verifier allowlist và key policy |
-| Để jku/x5u từ token quyết định nguồn khóa | SSRF hoặc tin cậy khóa do attacker cung cấp | Pin JWKS URI/trust source theo issuer |
-| Dùng kid như URL hoặc đường dẫn | Injection, SSRF hoặc truy cập tài nguyên tùy ý | Chỉ dùng kid để tra cứu trong key set tin cậy |
-| Chấp nhận mọi issuer do token khai báo | Token từ issuer không tin cậy có thể được chấp nhận | Dùng trusted issuer registry |
-| Chấp nhận mọi audience của issuer | Token dành cho API khác có thể được dùng sai nơi | Mỗi verifier cấu hình expected audience riêng |
-| Dùng chung khóa giữa dev và production | Token test có thể được chấp nhận ở production | Tách key, issuer, JWKS và audience theo môi trường |
-| Đổi khóa ký trước khi public key mới được phân phối | Verifier không xác minh được token mới | Publish public key trước, rồi mới switch signer |
-| Gỡ public key cũ quá sớm | Token cũ còn hạn bị từ chối ngoài kế hoạch | Duy trì overlap theo lifetime và skew |
-| Giữ public key cũ vô thời hạn | Token dùng khóa đã nghỉ có thể tiếp tục được chấp nhận | Đặt retirement deadline và emergency revocation |
-| Dùng một verifier profile cho ID Token và access token | Token sai mục đích có thể được chấp nhận | Tách profile và endpoint validation |
-| Đổi required claims không theo rollout | Issuer và verifier không tương thích | Version hóa profile và triển khai theo thứ tự |
-| Cấu hình bằng global defaults không được review | Hành vi bảo mật phụ thuộc thư viện/môi trường | Khai báo policy tường minh và test cấu hình |
+| Sharing one configuration for signer and verifier | Verifier may receive private keys or issuance policies | Separate issuer signing config and resource verifier config |
+| Distributing private keys to every API | A compromised API can forge tokens | Only issuer/signer holds private keys; verifiers receive public keys |
+| Using HMAC secrets and assuming verifiers are verify-only | Every verifier holding the secret can mint valid MACs | Use asymmetric signatures when issuance authority must be separated |
+| Letting verifier accept all library-supported algorithms | Tokens can select out-of-policy algorithms | Configure an independent allowlist |
+| Using token `alg` to choose policy | Attacker controls algorithm selection | Match `alg` against verifier allowlist and key policy |
+| Letting token `jku`/`x5u` decide key source | SSRF or trusting attacker-supplied keys | Pin JWKS URI/trust source per issuer |
+| Treating `kid` as a URL or file path | Injection, SSRF, or arbitrary resource access | Use `kid` only to look up inside a trusted key set |
+| Accepting any issuer declared by the token | Tokens from untrusted issuers accepted | Use a trusted issuer registry |
+| Accepting all issuer audiences | Tokens meant for another API misused | Each verifier configures its own expected audience |
+| Sharing keys between dev and production | Test tokens accepted in production | Isolate keys, issuers, JWKS, and audiences by environment |
+| Switching signing key before new public key is distributed | Verifier fails to verify new tokens | Publish public key first, then switch signer |
+| Removing old public key too early | Still-valid old tokens unexpectedly rejected | Maintain overlap based on lifetime and skew |
+| Keeping old public key indefinitely | Tokens signed with retired keys remain accepted | Enforce retirement deadlines and emergency revocation |
+| Using one verifier profile for ID Tokens and access tokens | Wrong-purpose tokens accepted | Separate profiles and endpoint validation |
+| Changing required claims without rollout ordering | Issuer and verifier become incompatible | Version profiles and deploy in proper order |
+| Relying on unreviewed global defaults | Security behavior depends on library/environment | Declare policies explicitly and test configuration |
 
-## 14. Bộ ca kiểm thử
+## 14. Test Suite
 
-Giả sử Identity Service phát hành JWT access token ký PS256; Orders API xác minh token bằng public key từ JWKS.
+Assume Identity Service issues PS256-signed JWT access tokens; Orders API verifies tokens using public keys from JWKS.
 
-| Trường hợp | Kết quả mong đợi |
+| Case | Expected Result |
 | --- | --- |
-| Issuer dùng private key đúng, verifier có public key tương ứng, claims đúng profile | **Chấp nhận** |
-| Verifier chỉ có public key và không có private signing key | Vẫn xác minh được chữ ký |
-| Verifier không có private signing key trong cấu hình/secret store | Điều kiện thiết kế đúng; không phải lỗi |
-| Token được ký bằng private key không thuộc trusted JWKS | **Từ chối** |
-| Token có alg ngoài allowlist dù thư viện hỗ trợ | **Từ chối** |
-| Token có kid không tồn tại trong JWKS của issuer | **Từ chối** sau refresh theo policy |
-| Token có jku trỏ tới host do attacker kiểm soát | Không tải nguồn tùy ý; **từ chối** nếu profile không cho phép |
-| Token có iss không thuộc trusted issuer registry | **Từ chối** |
-| Token có iss hợp lệ nhưng aud chỉ dành cho Payments API | Orders API **từ chối** |
-| Token đúng chữ ký nhưng thiếu required exp hoặc typ theo profile | **Từ chối** |
-| Token có lifetime vượt giới hạn verifier | **Từ chối** theo max-token-age/lifetime policy |
-| JWKS response chứa private key material | Không nạp; báo lỗi nguồn khóa |
-| JWKS response không hợp lệ TLS hoặc sai host | Không cập nhật trust cache |
-| Public key mới được công bố trước khi issuer dùng kid mới | Verifier refresh được key mới trước cutover |
-| Token cũ ký bằng key cũ trong overlap hợp lệ | Có thể **chấp nhận** nếu key và token còn trong policy |
-| Key cũ đã tới retirement deadline | **Từ chối** token cần key đó |
-| Development token được gửi tới production verifier | **Từ chối** do issuer/audience/key không khớp |
-| Issuer config thay đổi audience nhưng verifier chưa cho phép audience mới | Không phát hành/không chấp nhận token sai profile trong giai đoạn rollout |
-| Verifier config thay đổi allowed algorithms ngoài quy trình review | Pipeline/configuration test phải phát hiện |
-| HMAC secret được cấp cho một verifier | Đánh giá rằng verifier có khả năng tạo MAC; không coi là verify-only boundary |
+| Issuer uses right private key, verifier has matching public key, claims match profile | **Accept** |
+| Verifier has only the public key and no private signing key | Still verifies signature |
+| Verifier has no private signing key in config/secret store | Proper design condition; not an error |
+| Token signed by private key outside trusted JWKS | **Reject** |
+| Token uses `alg` outside allowlist even if supported by library | **Reject** |
+| Token has `kid` missing from issuer JWKS | **Reject** after policy-governed refresh |
+| Token has `jku` pointing to attacker-controlled host | Do not fetch arbitrary source; **reject** if disallowed by profile |
+| Token has `iss` not in trusted issuer registry | **Reject** |
+| Token has valid `iss` but `aud` targeting Payments API only | Orders API **rejects** |
+| Token has valid signature but lacks profile-required `exp` or `typ` | **Reject** |
+| Token lifetime exceeds verifier limit | **Reject** per max-token-age/lifetime policy |
+| JWKS response contains private key material | Reject loading; report key-source error |
+| JWKS response fails TLS validation or wrong host | Do not update trust cache |
+| New public key published before issuer uses new `kid` | Verifier refreshes new key prior to cutover |
+| Old token signed with old key within valid overlap | May **accept** if key and token remain within policy |
+| Old key has passed retirement deadline | **Reject** tokens requiring that key |
+| Development token sent to production verifier | **Reject** due to issuer/audience/key mismatch |
+| Issuer config changes audience before verifier allows new audience | Do not issue/accept out-of-profile tokens during rollout |
+| Verifier config alters allowed algorithms outside review process | Pipeline/configuration tests detect it |
+| HMAC secret provisioned to a verifier | Treat verifier as MAC-capable; do not treat as a verify-only boundary |
 
-Ngoài các ca trên, cần kiểm thử cấu hình thực tế sau mỗi lần nâng cấp thư viện. Một bản nâng cấp có thể thay đổi default algorithm, cách xử lý claim hoặc hành vi key resolver; các chính sách quan trọng phải được khóa bằng cấu hình tường minh và regression tests.
+In addition to these cases, test actual configuration after every library upgrade. An upgrade may alter default algorithms, claim handling, or key resolver behavior; critical policies must be locked down by explicit configuration and regression tests.
 
-## 15. Ghi nhớ
+## 15. Takeaways
 
-- Issuer và verifier có trách nhiệm khác nhau: issuer quyết định phát hành/ký; verifier quyết định tin/chấp nhận.
-- Tách cấu hình ký khỏi cấu hình xác minh để giảm quyền và tránh verifier giữ private signing key không cần thiết.
-- Với chữ ký bất đối xứng, issuer giữ private key, verifier chỉ cần public key. Với HMAC, mọi bên giữ secret đều có thể tạo MAC hợp lệ.
-- Issuer tự quyết định iss, sub, aud, scope, exp và claims theo authorization policy; không để request tự điều khiển claims bảo mật.
-- Verifier cấu hình trusted issuer, key source, allowed algorithms, expected audience, token profile, required claims và time policy độc lập.
-- kid chỉ chọn khóa trong tập khóa đã tin cậy; không dùng jku/x5u tùy ý từ token để tạo nguồn tin cậy.
-- Tách cấu hình theo issuer, audience, token type và môi trường; không trộn key set giữa các trust boundary.
-- Key rotation cần công bố public key mới trước khi ký bằng khóa mới và giữ khóa cũ trong overlap có giới hạn.
-- Private key và HMAC secret phải được quản lý như bí mật; public verification key có thể phân phối nhưng vẫn cần nguồn gốc tin cậy.
-- Version hóa token profile, rollout verifier/issuer có kế hoạch và kiểm thử mọi thay đổi cấu hình.
+- Issuer and verifier have distinct responsibilities: the issuer decides issuance/signing; the verifier decides trust/acceptance.
+- Separate signing configuration from verification configuration to reduce privileges and keep private signing keys away from verifiers.
+- With asymmetric signatures, the issuer holds the private key and verifiers need only the public key. With HMAC, every party holding the secret can produce valid MACs.
+- The issuer authoritatively sets `iss`, `sub`, `aud`, `scope`, `exp`, and claims per authorization policy; never let requests dictate security claims.
+- The verifier independently configures trusted issuers, key sources, allowed algorithms, expected audience, token profile, required claims, and time policies.
+- `kid` only selects a key from a trusted key set; never use arbitrary `jku`/`x5u` headers from tokens to establish trust sources.
+- Isolate configurations by issuer, audience, token type, and environment; never mix key sets across trust boundaries.
+- Key rotation requires publishing the new public key before signing with the new key and keeping the old key for a bounded overlap window.
+- Private keys and HMAC secrets must be managed as secrets; public verification keys can be distributed yet still require a trusted origin.
+- Version token profiles, coordinate verifier/issuer rollouts, and test all configuration changes.
 
-### Tài liệu chuẩn tham khảo
+### Standard References
 
-- [RFC 7515 — JSON Web Signature (JWS)](https://www.rfc-editor.org/rfc/rfc7515): cấu trúc JWS, signing input và xác minh chữ ký.
-- [RFC 7517 — JSON Web Key (JWK)](https://www.rfc-editor.org/rfc/rfc7517): JWK/JWKS, public key distribution và key metadata.
-- [RFC 7518 — JSON Web Algorithms (JWA)](https://www.rfc-editor.org/rfc/rfc7518): thuật toán JWS/JWE và định danh thuật toán.
-- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): registered claims và JWT Claims Set.
-- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): algorithm verification, issuer/audience validation và token confusion.
-- [RFC 9068 — JSON Web Token (JWT) Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): profile và claims của JWT access token.
-- [RFC 8414 — OAuth 2.0 Authorization Server Metadata](https://www.rfc-editor.org/rfc/rfc8414): metadata của Authorization Server và discovery.
+- [RFC 7515 — JSON Web Signature (JWS)](https://www.rfc-editor.org/rfc/rfc7515): JWS structure, signing input, and signature verification.
+- [RFC 7517 — JSON Web Key (JWK)](https://www.rfc-editor.org/rfc/rfc7517): JWK/JWKS, public key distribution, and key metadata.
+- [RFC 7518 — JSON Web Algorithms (JWA)](https://www.rfc-editor.org/rfc/rfc7518): JWS/JWE algorithms and algorithm identifiers.
+- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): registered claims and JWT Claims Set.
+- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): algorithm verification, issuer/audience validation, and token confusion prevention.
+- [RFC 9068 — JSON Web Token (JWT) Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): JWT access token profile and claims.
+- [RFC 8414 — OAuth 2.0 Authorization Server Metadata](https://www.rfc-editor.org/rfc/rfc8414): Authorization Server metadata and discovery.

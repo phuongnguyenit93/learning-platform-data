@@ -1,188 +1,188 @@
-# Front-channel logout và phụ thuộc hành vi trình duyệt
+# Front-Channel Logout and Browser Behavior Dependencies
 
-Front-channel logout dùng trình duyệt để chuyển thông báo đăng xuất từ Keycloak đến các ứng dụng đã tham gia phiên SSO. Cơ chế này thuận tiện vì không cần Keycloak mở kết nối trực tiếp đến từng ứng dụng, nhưng kết quả phụ thuộc vào việc trình duyệt có tải được các endpoint, có cho truy cập trạng thái phiên và có tiếp tục thực hiện trang đăng xuất hay không.
+Front-channel logout uses the browser to deliver logout notifications from Keycloak to the applications that participated in an SSO session. This mechanism is convenient because Keycloak does not need to open direct connections to each application, but the outcome depends on whether the browser can load the endpoints, grants access to session state, and continues executing the logout page.
 
-Trong một nền tảng danh tính tập trung, “đã đăng xuất khỏi Keycloak” và “mọi ứng dụng đã vô hiệu hóa phiên cục bộ” là hai kết quả cần kiểm tra riêng. Bài này tập trung vào front-channel logout của OIDC trong Keycloak, giải thích giới hạn của trình duyệt và cách thiết kế endpoint ứng dụng có thể kiểm chứng. Các nguyên tắc không phụ thuộc ngôn ngữ hay framework của ứng dụng.
+In a centralized identity platform, "logged out of Keycloak" and "all applications have invalidated their local sessions" are two outcomes that must be verified separately. This lesson focuses on OIDC front-channel logout in Keycloak, explaining browser limitations and how to design verifiable application endpoints. The principles are independent of application language or framework.
 
-## 1. Ba loại trạng thái cần phân biệt
+## 1. Three Types of State to Distinguish
 
-Giả sử một người dùng đăng nhập vào cổng học tập và hệ thống báo cáo thông qua cùng một realm Keycloak.
+Suppose a user signs into the learning portal and the reporting system through the same Keycloak realm.
 
-| Trạng thái | Đơn vị quản lý | Điều xảy ra nếu chỉ xóa trạng thái này |
+| State | Managing Component | What Happens If Only This State Is Cleared |
 |---|---|---|
-| Phiên SSO tại Keycloak | Keycloak | Các ứng dụng có thể vẫn giữ phiên cục bộ đang dùng |
-| Phiên ứng dụng | Từng ứng dụng hoặc session store của nó | Ứng dụng khác và phiên SSO chưa chắc bị ảnh hưởng |
-| Token hoặc dữ liệu trong trình duyệt | Mã frontend và cơ chế lưu trữ của browser | Chưa chứng minh session server đã bị vô hiệu hóa |
+| SSO session at Keycloak | Keycloak | Applications may still retain active local sessions |
+| Application session | Each application or its session store | Other applications and the SSO session are not necessarily affected |
+| Tokens or data in the browser | Frontend code and browser storage mechanisms | Does not prove the server session has been invalidated |
 
-Ví dụ, ứng dụng báo cáo sử dụng một cookie trỏ đến session trong database. Keycloak kết thúc SSO không tự xóa bản ghi đó. Ứng dụng phải nhận được thông báo hoặc áp dụng một cơ chế khác để chấm dứt quyền sử dụng phiên.
+For example, the reporting application uses a cookie pointing to a session in a database. Keycloak ending SSO does not automatically delete that record. The application must receive a notification or apply another mechanism to terminate session usability.
 
-Ngược lại, một tab vẫn hiển thị tên người dùng có thể chỉ đang giữ giao diện cũ. Cần gọi một tài nguyên thực sự yêu cầu xác thực để biết phiên còn được chấp nhận hay không. Giao diện, cookie và quyết định cấp quyền ở server là các bằng chứng khác nhau.
+Conversely, a tab still displaying the user's name may simply be holding stale UI. A resource that actually requires authentication must be called to know whether the session is still accepted. UI, cookies, and server authorization decisions are different pieces of evidence.
 
-## 2. Front-channel logout vận chuyển thông báo như thế nào?
+## 2. How Does Front-Channel Logout Transport Notifications?
 
-Trong OIDC, Keycloak đóng vai trò OpenID Provider, gọi tắt là OP; ứng dụng là Relying Party, gọi tắt là RP. OP tạo trang chứa iframe trỏ đến logout URI đã đăng ký của từng RP. Browser tải các URI đó và ứng dụng xử lý việc đăng xuất cục bộ. Cơ chế được định nghĩa trong [OpenID Connect Front-Channel Logout 1.0](https://openid.net/specs/openid-connect-frontchannel-1_0.html).
+In OIDC, Keycloak acts as the OpenID Provider, abbreviated OP; the application is the Relying Party, abbreviated RP. The OP generates a page containing iframes pointing to the registered logout URI of each RP. The browser loads those URIs and the applications handle local logout. The mechanism is defined in [OpenID Connect Front-Channel Logout 1.0](https://openid.net/specs/openid-connect-frontchannel-1_0.html).
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng
-    participant B as Trình duyệt
+    participant U as User
+    participant B as Browser
     participant K as Keycloak
-    participant A as Cổng học tập
-    participant R as Hệ thống báo cáo
-    U->>B: Chọn đăng xuất
-    B->>K: Yêu cầu kết thúc phiên SSO
-    K-->>B: Trang điều phối logout chứa iframe
-    par Tải endpoint ứng dụng A
+    participant A as Learning Portal
+    participant R as Reporting System
+    U->>B: Select sign out
+    B->>K: Request SSO session termination
+    K-->>B: Logout orchestration page containing iframes
+    par Load application A endpoint
         B->>A: GET /oidc/frontchannel-logout?iss=...&sid=...
-        A->>A: Xác định và vô hiệu hóa phiên liên quan
-        A-->>B: Phản hồi tối giản, không cache
-    and Tải endpoint ứng dụng R
+        A->>A: Identify and invalidate matching sessions
+        A-->>B: Minimal response, no cache
+    and Load application R endpoint
         B->>R: GET /oidc/frontchannel-logout?iss=...&sid=...
-        R->>R: Xác định và vô hiệu hóa phiên liên quan
-        R-->>B: Phản hồi tối giản, không cache
+        R->>R: Identify and invalidate matching sessions
+        R-->>B: Minimal response, no cache
     end
 ```
 
-Sơ đồ thể hiện luồng thành công mong muốn. Các iframe là những yêu cầu riêng, không tạo thành một giao dịch phân tán có tính nguyên tử. Một ứng dụng thành công không suy ra ứng dụng khác cũng đã thành công.
+The diagram shows the expected success flow. The iframes are separate requests and do not form an atomic distributed transaction. One application succeeding does not imply another application also succeeded.
 
-Địa chỉ logout của ứng dụng phải truy cập được từ browser người dùng. Điều này khác với yêu cầu “Keycloak server truy cập được địa chỉ đó”. Một URL chỉ tồn tại trong mạng container có thể phù hợp với kết nối nội bộ nhưng không phù hợp làm URL cho browser tải.
+The application's logout address must be reachable from the user's browser. This differs from requiring "the Keycloak server can reach that address". A URL that only exists inside a container network may work for internal connections but is unsuitable as a URL for the browser to load.
 
-### Phân biệt với những cơ chế gần tên
+### Distinguishing Similar-Sounding Mechanisms
 
-| Cơ chế | Vai trò chính |
+| Mechanism | Primary Role |
 |---|---|
-| RP-Initiated Logout | Ứng dụng đề nghị OP kết thúc phiên |
-| Front-channel logout | OP thông báo cho RP qua browser |
-| Back-channel logout | OP gửi thông báo trực tiếp đến RP qua kết nối server |
-| Kiểm tra trạng thái phiên bằng iframe | Ứng dụng phát hiện thay đổi phiên theo một cơ chế riêng |
+| RP-Initiated Logout | Application asks the OP to terminate the session |
+| Front-channel logout | OP notifies RPs through the browser |
+| Back-channel logout | OP sends notifications directly to RPs over server connections |
+| Iframe session status check | Application detects session changes via a separate mechanism |
 
-Một lần đăng xuất có thể bắt đầu bằng RP-Initiated Logout rồi sử dụng front-channel để thông báo cho ứng dụng khác. `post_logout_redirect_uri` là nơi điều hướng sau logout, không phải endpoint nhận thông báo cho mọi RP. Xem [đặc tả RP-Initiated Logout](https://openid.net/specs/openid-connect-rpinitiated-1_0.html).
+A single logout may begin with RP-Initiated Logout and then use front-channel to notify other applications. `post_logout_redirect_uri` is the post-logout destination, not a notification receiver for all RPs. See the [RP-Initiated Logout specification](https://openid.net/specs/openid-connect-rpinitiated-1_0.html).
 
-Việc dùng iframe cũng không có nghĩa hai cơ chế iframe thực hiện cùng công việc. Iframe được tạo khi đăng xuất để gọi RP khác với iframe kiểm tra trạng thái phiên định kỳ của một adapter.
+Using iframes also does not mean two iframe-based mechanisms do the same job. An iframe created during logout to call an RP differs from an adapter's periodic session-status-check iframe.
 
-## 3. Cấu hình client trong Keycloak
+## 3. Client Configuration in Keycloak
 
-Trong phần logout của một client OIDC, cần hiểu ba thiết lập:
+In the logout section of an OIDC client, three settings need to be understood:
 
-| Thiết lập | Ý nghĩa cần kiểm tra |
+| Setting | Meaning to Verify |
 |---|---|
-| Front channel logout | Chọn cách nhận logout qua front-channel cho client |
-| Front-channel logout URL | Endpoint ứng dụng được browser tải để xử lý logout |
-| Front-channel logout session required | Yêu cầu đưa `iss` và `sid` vào thông báo để nhận diện phiên |
+| Front channel logout | Chooses whether to receive logout via front-channel for the client |
+| Front-channel logout URL | Application endpoint loaded by the browser to process logout |
+| Front-channel logout session required | Requests including `iss` and `sid` in the notification to identify the session |
 
-Tài liệu Keycloak cho biết URL front-channel mặc định dùng Home URL nếu không khai báo riêng. Một trang chủ không có xử lý logout sẽ không trở thành endpoint logout chỉ vì được dùng làm giá trị mặc định. Hãy cấu hình URL chuyên biệt và kiểm tra hành vi của nó. Xem [Logout settings trong Server Administration Guide](https://www.keycloak.org/docs/latest/server_admin/index.html).
+Keycloak documentation notes that the front-channel URL defaults to the Home URL if not explicitly declared. A home page without logout handling will not become a logout endpoint just because it is used as the default. Configure a dedicated URL and verify its behavior. See [Logout settings in the Server Administration Guide](https://www.keycloak.org/docs/latest/server_admin/index.html).
 
-Ví dụ thiết kế:
+Design example:
 
 ```text
 Realm: employees
 Client: learning-portal
-Front channel logout: bật
+Front channel logout: enabled
 Front-channel logout URL:
   https://learn.example.com/oidc/frontchannel-logout
-Front-channel logout session required: bật
+Front-channel logout session required: enabled
 ```
 
-Các giá trị trên minh họa một hợp đồng giữa Keycloak và ứng dụng. Bật thiết lập ở Keycloak không tự tạo route, session store hoặc mã vô hiệu hóa phiên cho ứng dụng.
+The values above illustrate a contract between Keycloak and the application. Enabling settings in Keycloak does not automatically create routes, a session store, or session-invalidation code in the application.
 
-Không dùng trang có nút “Xác nhận đăng xuất” làm endpoint thông báo. Endpoint này được tải trong iframe và cần hoàn thành công việc mà không yêu cầu người dùng tương tác với giao diện ẩn. Nó cũng không nên bị middleware chuyển sang trang đăng nhập nếu session đã mất.
+Do not use a page with a "Confirm logout" button as the notification endpoint. This endpoint is loaded in an iframe and needs to complete its work without requiring the user to interact with a hidden UI. It also must not be redirected to a login page by middleware if the session is already gone.
 
-## 4. Nhận diện phiên bằng `iss` và `sid`
+## 4. Identifying Sessions Using `iss` and `sid`
 
-`iss` xác định issuer; `sid` xác định phiên trong quan hệ với issuer. Khi gửi một trong hai tham số, đặc tả yêu cầu gửi cả hai. RP có thể đối chiếu chúng với các claim tương ứng của ID token của phiên hiện tại hoặc phiên gần đây và bỏ qua thông báo không khớp. Đặc tả cũng khuyến nghị phản hồi `Cache-Control: no-store`. Xem [quy tắc xử lý tại RP](https://openid.net/specs/openid-connect-frontchannel-1_0.html).
+`iss` identifies the issuer; `sid` identifies the session relative to the issuer. When either parameter is sent, the specification requires sending both. The RP can compare them against the corresponding claims of the ID token from the current or recent session and ignore mismatched notifications. The specification also recommends responding with `Cache-Control: no-store`. See [RP processing rules](https://openid.net/specs/openid-connect-frontchannel-1_0.html).
 
-Một thiết kế session phía server có thể lưu ánh xạ sau khi đã xác minh ID token bằng quy trình OIDC thông thường:
+A server-side session design can store a mapping after verifying the ID token through the standard OIDC flow:
 
 ```text
-(issuer, client cấu hình của ứng dụng, sid từ ID token hợp lệ)
+(issuer, application's configured client, sid from valid ID token)
                          ↓
-                tập session cục bộ liên quan
+               set of associated local sessions
 ```
 
-Đây là thiết kế minh họa. Không giả định `sid` là giá trị cookie của ứng dụng, cũng không giả định có thể lấy tùy ý một claim khác trong access token để thay thế.
+This is an illustrative design. Do not assume `sid` is the application's cookie value, nor assume you can arbitrarily substitute another claim from the access token.
 
-### Vì sao ánh xạ phía server có ích?
+### Why Is Server-Side Mapping Useful?
 
-Nếu ứng dụng chỉ tìm session bằng cookie đi kèm request, một iframe thiếu cookie có thể làm endpoint không biết cần đăng xuất ai. Nếu ứng dụng đã có ánh xạ `iss` và `sid`, endpoint có thể vô hiệu hóa session phía server mà không cần cookie hiện diện trong request đó.
+If the application only looks up sessions via a cookie sent with the request, an iframe missing the cookie can prevent the endpoint from knowing who to log out. If the application already maintains an `iss` and `sid` mapping, the endpoint can invalidate server-side sessions without needing the cookie present in that request.
 
-Đây là suy luận thiết kế từ mô hình ánh xạ, không phải bảo đảm rằng mọi thư viện hoặc ứng dụng tự làm như vậy. Browser vẫn phải gửi được request; dữ liệu frontend trong những tab khác cũng chưa chắc đã được xóa ngay.
+This is a design deduction from the mapping model, not a guarantee that every library or application does this automatically. The browser still must be able to send the request; frontend data in other tabs is also not guaranteed to be cleared immediately.
 
-Pseudocode cho một endpoint nhận diện phiên bằng ánh xạ:
+Pseudocode for an endpoint that identifies sessions via mapping:
 
 ```text
 on GET /oidc/frontchannel-logout:
-    yêu cầu iss và sid theo hợp đồng client đã chọn
-    từ chối tham số thiếu, quá dài hoặc sai định dạng
-    đối chiếu iss chính xác với issuer được cấu hình
+    require iss and sid per the chosen client contract
+    reject missing, overly long, or malformed parameters
+    match iss strictly against the configured issuer
 
     localSessions = lookup(issuer, configuredClient, sid)
-    vô hiệu hóa mọi session cục bộ phù hợp trong session store
-    bỏ refresh token hoặc thông tin xác thực server gắn với chúng
+    invalidate all matching local sessions in the session store
+    remove refresh tokens or server credentials attached to them
 
-    nếu browser gửi cookie ứng dụng:
-        yêu cầu browser xóa cookie theo đúng phạm vi đã đặt
+    if the browser sent the application cookie:
+        instruct the browser to delete the cookie with the exact scope it was set
 
-    trả HTML tối giản
-    đặt Cache-Control: no-store
-    không trả thông tin người dùng hoặc tiết lộ session có tồn tại
+    return minimal HTML
+    set Cache-Control: no-store
+    do not return user info or disclose whether a session existed
 ```
 
-Các thuộc tính quan trọng của thiết kế này là xử lý lặp an toàn, giới hạn đúng phạm vi và thực sự thay đổi trạng thái xác thực ở server. Session đã bị vô hiệu hóa không làm lần nhận thông báo tiếp theo trở thành lỗi nghiệp vụ.
+Key properties of this design are safe idempotent handling on repeats, strict scoping, and actually changing authentication state on the server. An already-invalidated session should not turn a subsequent notification into a business error.
 
-`iss` và `sid` trong query không phải một logout token có chữ ký. Chúng không tự chứng minh request được Keycloak ký hoặc được gửi qua một kênh đã xác thực. Không dựa vào tên người dùng, email hoặc một tham số tùy ý để cho phép đăng xuất tài khoản khác. Cần kiểm soát phạm vi ánh xạ, bảo vệ định danh phiên và đánh giá nguy cơ logout giả mạo theo đặc tính giao thức.
+`iss` and `sid` in the query string are not a signed logout token. They do not by themselves prove the request was signed by Keycloak or sent over an authenticated channel. Do not rely on username, email, or an arbitrary parameter to allow logging out other accounts. Control the mapping scope, protect session identifiers, and assess forged-logout risks according to protocol characteristics.
 
-## 5. Cookie: top-level navigation và iframe là hai bối cảnh khác nhau
+## 5. Cookies: Top-Level Navigation and Iframe Are Two Different Contexts
 
-Một endpoint hoạt động khi mở trực tiếp trong tab chưa chứng minh nó hoạt động khi được nhúng dưới trang logout của Keycloak.
+An endpoint working when opened directly in a tab does not prove it works when embedded under Keycloak's logout page.
 
-Cookie với `SameSite=Lax` thường được gửi trong một số điều hướng top-level an toàn nhưng không trong iframe cross-site; `SameSite=Strict` hạn chế hơn. Với nhu cầu gửi cookie cross-site, `SameSite=None` đi cùng `Secure` là thiết lập liên quan, nhưng vẫn chịu chính sách cookie của browser. Xem [tham chiếu Set-Cookie](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie).
+Cookies with `SameSite=Lax` are typically sent in certain safe top-level navigations but not in cross-site iframes; `SameSite=Strict` is even more restrictive. For cross-site cookie delivery, `SameSite=None` paired with `Secure` is the relevant setting, though it remains subject to browser cookie policies. See the [Set-Cookie reference](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie).
 
-Ví dụ cần tách rõ:
+Example to separate clearly:
 
 ```text
-Tình huống A:
-  Browser mở trực tiếp https://reports.example.net/logout
+Scenario A:
+  Browser directly opens https://reports.example.net/logout
 
-Tình huống B:
-  Trang https://sso.example.com chứa iframe trỏ đến
+Scenario B:
+  Page https://sso.example.com contains an iframe pointing to
   https://reports.example.net/logout
 ```
 
-Trong A, browser ở top-level của ứng dụng. Trong B, ứng dụng nằm trong ngữ cảnh nhúng cross-site. Vì vậy, việc endpoint nhìn thấy cookie ở A nhưng không thấy ở B là một giả thuyết chẩn đoán hợp lý, cần được xác nhận bằng DevTools.
+In A, the browser is at the application's top-level. In B, the application is in a cross-site embedded context. Thus, an endpoint seeing the cookie in A but not in B is a reasonable diagnostic hypothesis that must be confirmed via DevTools.
 
-Hai ứng dụng khác origin chưa chắc khác site. Chẳng hạn hai hostname con của cùng một miền đăng ký có thể là same-site khi scheme phù hợp, dù vẫn khác origin. Origin được xác định bằng scheme, host và port; không dùng thuật ngữ “cross-origin” như đồng nghĩa với “cookie bên thứ ba”. Xem [same-origin policy](https://developer.mozilla.org/en-US/docs/Web/Security/Defenses/Same-origin_policy).
+Two applications with different origins are not necessarily different sites. For instance, two subdomains of the same registrable domain may be same-site when schemes match, even though they have different origins. An origin is defined by scheme, host, and port; do not use the term "cross-origin" as a synonym for "third-party cookie". See [same-origin policy](https://developer.mozilla.org/en-US/docs/Web/Security/Defenses/Same-origin_policy).
 
-Không đổi toàn bộ cookie sang `SameSite=None` chỉ để làm một bài kiểm tra logout thành công. Việc đó thay đổi những bối cảnh cookie được gửi và cần phù hợp thiết kế bảo vệ request của ứng dụng. Nếu có thể vô hiệu hóa session bằng ánh xạ server, hãy đánh giá cách đó trước khi làm ứng dụng phụ thuộc thêm vào cookie cross-site.
+Do not change all cookies to `SameSite=None` just to make a logout test pass. Doing so alters the contexts in which cookies are sent and must align with the application's request-protection design. If sessions can be invalidated via server mapping, evaluate that approach before adding more dependency on cross-site cookies.
 
-## 6. Chặn cookie và phân vùng storage
+## 6. Cookie Blocking and Storage Partitioning
 
-Thuộc tính cookie đúng chưa loại bỏ được chính sách chống theo dõi. Browser, chế độ riêng tư, thiết lập người dùng hoặc extension có thể chặn cookie bên thứ ba. Vì vậy `SameSite=None; Secure` không phải lệnh buộc browser phải cho phép cookie. Xem [hướng dẫn cookie bên thứ ba](https://developer.mozilla.org/en-US/docs/Web/Privacy/Guides/Third-party_cookies).
+Correct cookie attributes do not eliminate anti-tracking policies. Browsers, private browsing modes, user settings, or extensions may block third-party cookies. Thus `SameSite=None; Secure` is not an order forcing the browser to allow the cookie. See the [third-party cookies guide](https://developer.mozilla.org/en-US/docs/Web/Privacy/Guides/Third-party_cookies).
 
-Browser cũng có thể phân vùng storage theo site top-level. Khi đó, dữ liệu của ứng dụng trong iframe dưới Keycloak có thể khác vùng dữ liệu mà ứng dụng nhìn thấy khi mở ở top-level. Việc xóa dữ liệu trong iframe không chứng minh vùng dữ liệu của tab ứng dụng đã bị xóa. Xem [State Partitioning](https://developer.mozilla.org/en-US/docs/Web/Privacy/Guides/State_Partitioning).
+Browsers may also partition storage by top-level site. In that case, an application's data inside an iframe under Keycloak may reside in a different partition from the data the application sees when opened top-level. Clearing data inside the iframe does not prove the application tab's storage partition was cleared. See [State Partitioning](https://developer.mozilla.org/en-US/docs/Web/Privacy/Guides/State_Partitioning).
 
-Đặc biệt cần chú ý `sessionStorage`: dữ liệu được phân theo origin và tab. Một trang logout trong iframe không phải công cụ có quyền truy cập mọi `sessionStorage` của các tab khác. Xem [Web Storage API](https://developer.mozilla.org/en-US/docs/Web/API/Web_Storage_API).
+Pay special attention to `sessionStorage`: data is scoped by origin and tab. A logout page inside an iframe is not a tool with permission to access `sessionStorage` across other tabs. See [Web Storage API](https://developer.mozilla.org/en-US/docs/Web/API/Web_Storage_API).
 
-Hệ quả thực tế là nên tách hai kết quả:
+The practical consequence is to separate two outcomes:
 
-- **Mất quyền sử dụng phiên:** server từ chối yêu cầu được bảo vệ vì session đã bị vô hiệu hóa.
-- **Đồng bộ giao diện:** tab đang mở xóa dữ liệu hiển thị và chuyển về trạng thái đã đăng xuất.
+- **Loss of session usability:** the server rejects protected requests because the session was invalidated.
+- **UI synchronization:** open tabs clear displayed data and transition to a logged-out state.
 
-Ứng dụng có thể bổ sung thông báo giữa các tab hoặc kiểm tra lại trạng thái khi tab được kích hoạt, nhưng các biện pháp đó cần được thiết kế riêng. Không coi việc một iframe chạy JavaScript thành công là bằng chứng tất cả tab đã dọn trạng thái.
+The application can add cross-tab notifications or re-check state when a tab becomes active, but those measures must be designed separately. Do not treat an iframe successfully running JavaScript as proof that all tabs have cleaned up their state.
 
-## 7. CSP và chính sách nhúng có thể tác động ở hai phía
+## 7. CSP and Embedding Policies Can Impact Both Sides
 
-Có hai câu hỏi khác nhau:
+There are two distinct questions:
 
-| Vị trí chính sách | Câu hỏi |
+| Policy Location | Question |
 |---|---|
-| Trang cha chứa iframe | Trang này được phép tải iframe từ địa chỉ ứng dụng nào? |
-| Phản hồi endpoint ứng dụng | Endpoint này được phép bị nhúng bởi trang cha nào? |
+| Parent page containing the iframe | Which application addresses is this page allowed to load in an iframe? |
+| Application endpoint response | Which parent pages is this endpoint allowed to be embedded by? |
 
-`frame-src` kiểm soát nguồn iframe của trang cha; nếu không khai báo, có thể áp dụng fallback qua `child-src` rồi `default-src`. Xem [CSP frame-src](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy/frame-src).
+`frame-src` controls the iframe sources of the parent page; if omitted, fallback may apply through `child-src` and then `default-src`. See [CSP frame-src](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy/frame-src).
 
-`frame-ancestors` kiểm soát các trang được phép nhúng phản hồi. Nó khác với `frame-src` và không kế thừa từ `default-src`. Một endpoint bị chính sách chống nhúng như `frame-ancestors 'none'` hoặc `X-Frame-Options` chặn có thể không chạy được phần frontend như thiết kế. Xem [CSP frame-ancestors](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy/frame-ancestors).
+`frame-ancestors` controls which pages are permitted to embed the response. It differs from `frame-src` and does not inherit from `default-src`. An endpoint blocked by an anti-embedding policy such as `frame-ancestors 'none'` or `X-Frame-Options` may fail to run its frontend logic as designed. See [CSP frame-ancestors](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy/frame-ancestors).
 
-Ví dụ một response policy cho **riêng endpoint logout** chỉ cho trang Keycloak dự kiến nhúng:
+Example response policy **specifically for the logout endpoint**, allowing only the expected Keycloak page to embed it:
 
 ```http
 Content-Security-Policy: default-src 'none'; frame-ancestors https://sso.example.com
@@ -190,98 +190,98 @@ Cache-Control: no-store
 Content-Type: text/html; charset=utf-8
 ```
 
-Ví dụ này giả định endpoint không cần JavaScript hoặc tài nguyên phụ. Nó không phải chính sách để sao chép cho toàn bộ ứng dụng. Khi triển khai, kiểm tra thêm những header do reverse proxy hoặc gateway chèn vào; một cấu hình route không phản ánh chắc chắn toàn bộ header browser nhận.
+This example assumes the endpoint needs no JavaScript or subresources. It is not a policy to copy across the entire application. When deploying, also check headers injected by reverse proxies or gateways; a route configuration does not reliably reflect all headers the browser receives.
 
-Không kết luận “logout chưa chạy” chỉ từ một lỗi chặn hiển thị iframe. Nếu việc vô hiệu hóa phiên xảy ra ngay khi server xử lý GET, request có thể đã đến server trước khi browser từ chối nhúng response. Cần ghép Network, log xử lý và kết quả session để biết tác động thật sự.
+Do not conclude "logout did not run" solely from an iframe embedding block error. If session invalidation occurs when the server handles the GET, the request may have reached the server before the browser refused to embed the response. Correlate Network, processing logs, and session state to know the true impact.
 
-Cũng không thêm CORS wildcard như biện pháp chung. Tải tài liệu trong iframe và cho JavaScript đọc response cross-origin là hai việc khác nhau. Sửa sai tầng kiểm soát vừa không giải quyết nguyên nhân, vừa có thể mở rộng quyền truy cập ngoài nhu cầu.
+Also do not add a wildcard CORS header as a generic fix. Loading a document in an iframe and allowing JavaScript to read a cross-origin response are two different things. Fixing the wrong control layer neither resolves the root cause nor avoids unnecessarily widening access.
 
-## 8. Đóng tab, lỗi mạng và điều hướng sớm
+## 8. Closing Tabs, Network Errors, and Early Navigation
 
-Tài liệu Keycloak lưu ý rằng người dùng đóng browser trước khi trang logout được render hoặc trước khi thông báo được gửi có thể khiến session ứng dụng chưa bị vô hiệu hóa. Tài liệu cũng khuyến nghị cân nhắc back-channel để có cách chấm dứt phiên client đáng tin cậy hơn. Xem [Front-channel Logout trong hướng dẫn quản trị](https://www.keycloak.org/docs/latest/server_admin/index.html).
+Keycloak documentation notes that a user closing the browser before the logout page is rendered or before notifications are sent can leave application sessions un-invalidated. The documentation also recommends considering back-channel for more reliable client session termination. See [Front-channel Logout in the Administration Guide](https://www.keycloak.org/docs/latest/server_admin/index.html).
 
-Một trang điều phối có thể gặp:
+An orchestration page can encounter:
 
-- Endpoint của một ứng dụng không phản hồi hoặc có lỗi DNS/TLS.
-- Browser hủy request khi người dùng đóng tab hay chuyển trang.
-- Endpoint chuyển hướng sang login rồi bị chính sách nhúng chặn.
-- Request được xử lý nhưng response bị mất, khiến người quan sát không biết chắc kết quả.
+- An application's endpoint failing to respond or hitting DNS/TLS errors.
+- The browser canceling requests when the user closes the tab or navigates away.
+- An endpoint redirecting to login and then getting blocked by an embedding policy.
+- The request being processed while the response is lost, leaving observers unsure of the outcome.
 
-Thiết kế endpoint nên làm ít công việc và hoàn thành vô hiệu hóa phiên trước khi dựng giao diện. Không phụ thuộc vào thao tác click, thư viện frontend lớn hoặc nhiều request phụ để thực hiện phần cốt lõi.
+Endpoint design should do minimal work and complete session invalidation before rendering UI. Do not depend on user clicks, large frontend libraries, or multiple auxiliary requests to perform the core task.
 
-Trong một cụm ứng dụng, thao tác vô hiệu hóa phải có hiệu lực ở nơi các request tiếp theo được kiểm tra. Nếu chỉ xóa session trong bộ nhớ của node vừa nhận iframe, load balancer có thể đưa request sau sang node khác vẫn giữ phiên. Đây là vấn đề thiết kế session của ứng dụng, không thể giải quyết bằng cách tăng thời gian chờ của trang Keycloak.
+In an application cluster, invalidation must take effect wherever subsequent requests are checked. If only the in-memory session on the node that received the iframe is deleted, the load balancer may route the next request to another node that still holds the session. This is an application session-design problem that cannot be solved by increasing timeouts on Keycloak's page.
 
-## 9. Access token còn hiệu lực và giới hạn của kết luận logout
+## 9. Valid Access Tokens and Limits of Logout Conclusions
 
-Một API kiểm tra JWT cục bộ có thể tiếp tục chấp nhận access token chưa hết hạn dù phiên SSO đã kết thúc. Do đó, cần xác định yêu cầu nghiệp vụ là chấm dứt phiên web, ngăn lấy token mới hay chặn ngay mọi truy cập API.
+An API validating JWTs locally may continue accepting an unexpired access token even after the SSO session ends. Therefore, you must clarify whether the business requirement is ending web sessions, preventing new token issuance, or immediately blocking all API access.
 
-Đối với ứng dụng browser dùng adapter JavaScript của Keycloak, tài liệu nêu rằng khi browser hạn chế cookie bên thứ ba, phát hiện logout qua session-status iframe có thể bị vô hiệu hóa; ứng dụng phát hiện khi thử refresh token thay vì được báo ngay. Đây là một giới hạn khác của cơ chế kiểm tra phiên, cần phân biệt với thông báo front-channel đang học. Xem [giới hạn browser của JavaScript adapter](https://www.keycloak.org/securing-apps/javascript-adapter).
+For browser applications using Keycloak's JavaScript adapter, documentation notes that when browsers restrict third-party cookies, logout detection via the session-status iframe can be disabled; the application discovers logout when attempting to refresh tokens rather than being notified immediately. This is a different limitation of a session-checking mechanism and should be distinguished from the front-channel notification covered here. See [JavaScript adapter browser limitations](https://www.keycloak.org/securing-apps/javascript-adapter).
 
-Ví dụ, sau logout:
+For example, after logout:
 
 ```text
-T0: Keycloak kết thúc phiên SSO
-T1: Ứng dụng A vô hiệu hóa session server
-T2: Tab B vẫn hiển thị dữ liệu đã tải trước đó
-T3: API B nhận access token cũ và kiểm tra chữ ký, thời hạn cục bộ
-T4: Lần refresh token của B bị từ chối
+T0: Keycloak terminates the SSO session
+T1: Application A invalidates its server session
+T2: Tab B still displays previously loaded data
+T3: API B receives the old access token and checks signature and expiry locally
+T4: B's token refresh attempt is rejected
 ```
 
-Các mốc này có thể phản ánh những cơ chế khác nhau, không nhất thiết là cùng một lỗi. Khi yêu cầu chặn ngay API, phải thiết kế cơ chế kiểm tra và thu hồi thích hợp ở tầng cấp quyền; front-channel logout đơn lẻ không tạo ra bảo đảm đó.
+These milestones may reflect distinct mechanisms rather than a single bug. When immediate API blocking is required, appropriate validation and revocation mechanisms must be designed at the authorization layer; front-channel logout alone does not provide that guarantee.
 
-## 10. Quy trình kiểm tra thực tế
+## 10. Practical Verification Procedure
 
-Chuẩn bị hai ứng dụng kiểm thử A và B có session riêng, cùng đăng nhập qua một realm. Mỗi lần chạy ghi rõ phiên bản browser, chế độ riêng tư, thiết lập cookie và topology hostname; không dựa vào nhãn chung “đã thử trên Chrome”.
+Prepare two test applications A and B with separate sessions, both logging in through one realm. For each run, record browser version, private mode, cookie settings, and hostname topology; do not rely on a generic label like "tested on Chrome".
 
-### Các bước
+### Steps
 
-1. Đăng nhập A rồi B trong cùng một browser profile. Xác nhận cả hai thực sự có quyền gọi tài nguyên được bảo vệ.
-2. Bật Preserve log trong Network. Xóa dữ liệu ghi lại của lần thử trước nhưng giữ phiên cần kiểm tra.
-3. Khởi tạo logout từ A theo luồng đã thiết kế.
-4. Kiểm tra trang logout có tạo request đến endpoint của B hay không; ghi URL, trạng thái, redirect và lý do browser báo chặn.
-5. Kiểm tra có cookie trong request không nếu endpoint dựa vào cookie; nếu dựa vào `iss` và `sid`, kiểm tra ánh xạ và số session bị vô hiệu hóa ở server.
-6. Mở lại một tài nguyên được bảo vệ của B. Phân biệt trang cũ từ cache với một request mới đến server.
-7. Kiểm tra riêng khả năng refresh và kết quả của access token đã phát hành nếu chúng thuộc phạm vi yêu cầu.
+1. Log into A and then B in the same browser profile. Confirm both genuinely have permission to call protected resources.
+2. Enable Preserve log in Network. Clear entries from prior runs while keeping the sessions under test.
+3. Initiate logout from A following the designed flow.
+4. Check whether the logout page issues a request to B's endpoint; record URL, status, redirects, and any browser blocking reasons.
+5. Check whether cookies are present in the request if the endpoint relies on cookies; if it relies on `iss` and `sid`, check the mapping and count of sessions invalidated on the server.
+6. Reopen a protected resource on B. Distinguish an old cached page from a new request sent to the server.
+7. Separately test refresh capability and the behavior of already-issued access tokens if they are within requirement scope.
 
-Không ghi token, cookie hoặc `sid` nguyên văn vào báo cáo dùng chung. Dùng correlation ID và định danh đã rút gọn hoặc băm theo quy trình quan sát của hệ thống.
+Do not record raw tokens, cookies, or `sid` values verbatim in shared reports. Use correlation IDs and truncated or hashed identifiers per the system's observability procedures.
 
-### Ma trận thử nghiệm tối thiểu
+### Minimum Test Matrix
 
-| Biến thể | Kết quả cần quan sát |
+| Variant | Outcome to Observe |
 |---|---|
-| Cookie bên thứ ba được cho phép | Luồng tham chiếu khi browser ít hạn chế |
-| Cookie bên thứ ba bị chặn | Endpoint còn nhận diện đúng phiên không? |
-| Chế độ riêng tư | Khác biệt về cookie/storage và mức bảo vệ |
-| Ứng dụng same-site và cross-site | Phân biệt nguồn ảnh hưởng của cookie |
-| Đóng tab ngay sau logout | Ứng dụng nào chưa nhận hoặc chưa xử lý thông báo? |
-| Endpoint trả lỗi hoặc timeout | Giao diện và trạng thái server phản ánh ra sao? |
-| Thông báo lặp hoặc phiên đã mất | Endpoint có xử lý an toàn và ổn định không? |
-| Session ứng dụng trên nhiều node | Node khác có tiếp tục chấp nhận phiên cũ không? |
+| Third-party cookies allowed | Baseline flow when the browser is less restrictive |
+| Third-party cookies blocked | Can the endpoint still identify the right session? |
+| Private browsing mode | Differences in cookies/storage and protection level |
+| Same-site vs. cross-site apps | Isolate the source of cookie impact |
+| Close tab immediately after logout | Which applications did not receive or process the notification? |
+| Endpoint returns error or times out | How do UI and server state reflect it? |
+| Repeated notification or missing session | Does the endpoint handle it safely and idempotently? |
+| Multi-node application sessions | Do other nodes continue accepting the old session? |
 
-### Đọc bằng chứng theo mức độ
+### Reading Evidence by Level
 
-| Quan sát | Có thể kết luận | Chưa thể kết luận |
+| Observation | What Can Be Concluded | What Cannot Yet Be Concluded |
 |---|---|---|
-| Keycloak hiển thị trang hoàn tất | Luồng tại OP đã đi đến trang đó | Mọi RP đã hủy phiên |
-| Network có GET tới RP | Browser đã khởi tạo request đó | Đúng session đã bị vô hiệu hóa |
-| RP trả HTTP 200 | Endpoint đã trả thành công ở tầng HTTP | Session store đã đổi đúng |
-| Session store ghi vô hiệu hóa | Trạng thái server đã được cập nhật | Mọi tab đã xóa token/giao diện |
-| Tài nguyên được bảo vệ từ chối phiên | Quyền dùng phiên đó đã bị chặn | Mọi token khác của người dùng đều mất hiệu lực |
+| Keycloak shows completion page | Flow at the OP reached that page | All RPs have destroyed their sessions |
+| Network shows GET to RP | Browser initiated that request | The right session was invalidated |
+| RP returns HTTP 200 | Endpoint succeeded at the HTTP layer | The session store changed properly |
+| Session store logs invalidation | Server state was updated | All tabs cleared tokens/UI |
+| Protected resource rejects session | Access using that session is blocked | All other user tokens are invalid |
 
-## 11. Khi nào nên chọn cơ chế khác?
+## 11. When to Choose Another Mechanism?
 
-Front-channel phù hợp khi ứng dụng thực sự hỗ trợ endpoint nhúng và đội vận hành chấp nhận giới hạn truyền thông qua browser. Nếu yêu cầu chấm dứt session server không phụ thuộc việc người dùng giữ tab mở, cân nhắc back-channel.
+Front-channel fits when applications genuinely support embedded endpoints and operations accepts browser-mediated delivery limits. If server-session termination must not depend on the user keeping a tab open, consider back-channel.
 
-Back-channel dùng request server đến server mang logout token; RP phải xác minh token theo đặc tả trước khi xử lý. Cách này tránh phụ thuộc cookie iframe nhưng vẫn cần kết nối, xử lý lỗi và session store phù hợp. Nó cũng không tự xóa dữ liệu hiển thị trong mọi tab. Xem [OpenID Connect Back-Channel Logout](https://openid.net/specs/openid-connect-backchannel-1_0.html).
+Back-channel uses server-to-server requests carrying a logout token; the RP must validate the token per the specification before processing. This avoids iframe cookie dependencies but still requires proper connectivity, error handling, and session stores. It also does not automatically clear displayed data across all tabs. See [OpenID Connect Back-Channel Logout](https://openid.net/specs/openid-connect-backchannel-1_0.html).
 
-Với từng client, kiểm tra đúng lựa chọn cơ chế của Keycloak thay vì giả định đã bật cả hai và một cơ chế sẽ tự cứu mọi lỗi của cơ chế kia. Ngoài ra, thông báo đăng xuất không thay thế việc đặt thời hạn phiên, thời hạn token và xử lý refresh bị từ chối.
+For each client, verify the exact mechanism selected in Keycloak rather than assuming both are enabled and one will rescue every failure of the other. Furthermore, logout notifications do not replace setting session lifetimes, token lifetimes, and handling rejected refreshes.
 
-## 12. Bài tập tình huống
+## 12. Scenario Exercise
 
-Một hệ thống báo cáo có endpoint logout hoạt động khi mở trực tiếp. Khi đăng xuất từ Keycloak, browser gọi endpoint trong iframe, nhận HTTP 200 nhưng ứng dụng báo cáo vẫn truy cập được. Endpoint hiện chỉ tìm phiên bằng cookie; Network cho thấy request iframe không gửi cookie ứng dụng.
+A reporting system has a logout endpoint that works when opened directly. When logging out from Keycloak, the browser calls the endpoint inside an iframe, receives HTTP 200, yet the reporting application remains accessible. The endpoint currently looks up sessions only by cookie; Network shows the iframe request does not send the application cookie.
 
-Hãy giải thích vì sao HTTP 200 chưa đủ và chọn cách điều tra tiếp theo.
+Explain why HTTP 200 is not enough and choose the next investigative steps.
 
-Một lời giải hợp lý là xác minh endpoint đã trả “không tìm thấy phiên” mà không vô hiệu hóa bản ghi nào. Sau đó kiểm tra bối cảnh same-site/cross-site, thuộc tính cookie và chính sách browser. Nếu hợp đồng client sử dụng `iss` và `sid`, đánh giá bổ sung ánh xạ session phía server để giảm phụ thuộc cookie. Cuối cùng, lặp lại kiểm tra bằng tài nguyên được bảo vệ trên mọi node liên quan.
+A sound solution is to verify that the endpoint returned "session not found" without invalidating any record. Then inspect the same-site/cross-site context, cookie attributes, and browser policies. If the client contract uses `iss` and `sid`, evaluate adding a server-side session mapping to reduce cookie dependency. Finally, repeat verification against a protected resource across all relevant nodes.
 
-Nếu sau thay đổi session server đã mất nhưng tab cũ vẫn hiện tên người dùng, tiếp tục kiểm tra request mới thay vì kết luận thao tác vô hiệu hóa thất bại. Đó có thể là phần đồng bộ giao diện còn thiếu, cần xử lý bằng thiết kế frontend riêng.
+If after the change the server session is gone but the old tab still displays the user's name, continue testing a fresh request rather than concluding invalidation failed. That may be missing UI synchronization, which needs to be addressed in frontend design.

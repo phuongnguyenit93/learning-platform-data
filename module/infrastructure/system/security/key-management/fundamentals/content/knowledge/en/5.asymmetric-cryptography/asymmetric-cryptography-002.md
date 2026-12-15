@@ -1,103 +1,103 @@
 # RSA
 
-> **Chương:** Mật mã bất đối xứng  
-> **Module:** SECURITY_KEY_MANAGEMENT_FUNDAMENTALS — Nền tảng quản lý khóa mật mã
+> **Chapter:** Asymmetric Cryptography  
+> **Module:** SECURITY_KEY_MANAGEMENT_FUNDAMENTALS — Cryptographic Key Management Fundamentals
 
-## 1. RSA là gì?
+## 1. What Is RSA?
 
-**RSA** là một họ thuật toán **mật mã khóa công khai (public-key cryptography)** dựa trên các phép toán số học modulo với số nguyên rất lớn. Tên RSA ghép từ họ của ba tác giả Rivest, Shamir và Adleman. Một thực thể sở hữu **cặp khóa**:
+**RSA** is a family of **public-key cryptography** algorithms based on modular arithmetic with very large integers. The name RSA comes from the surnames of its three authors: Rivest, Shamir, and Adleman. An entity owns a **key pair**:
 
-- **Public key (khóa công khai):** có thể phân phối cho những bên cần mã hóa dữ liệu gửi đến chủ khóa hoặc cần xác minh chữ ký của chủ khóa.
-- **Private key (khóa riêng):** phải được giữ bí mật, dùng để giải mã trong lược đồ mã hóa RSA phù hợp hoặc tạo chữ ký trong lược đồ ký RSA phù hợp.
+- **Public key:** can be distributed to parties that need to encrypt data sent to the key owner or verify signatures created by the key owner.
+- **Private key:** must be kept secret, used to decrypt in an appropriate RSA encryption scheme or to create signatures in an appropriate RSA signing scheme.
 
-RSA có hai nhóm ứng dụng cần phân biệt rõ:
+RSA has two application groups that must be clearly distinguished:
 
-1. **Mã hóa khóa/bí mật nhỏ:** bên gửi dùng **public key của bên nhận** và lược đồ **RSA-OAEP** để bảo vệ một khóa đối xứng hoặc vật liệu bí mật có kích thước phù hợp; bên nhận dùng private key tương ứng để khôi phục.
-2. **Chữ ký số:** bên ký dùng **private key** và lược đồ **RSA-PSS** để ký thông điệp; người xác minh dùng **public key** đã được xác thực nguồn gốc để kiểm tra.
+1. **Encrypting small keys/secrets:** the sender uses the **recipient's public key** and the **RSA-OAEP** scheme to protect a symmetric key or appropriately sized secret material; the recipient uses the corresponding private key to recover it.
+2. **Digital signatures:** the signer uses the **private key** and the **RSA-PSS** scheme to sign a message; the verifier uses a **source-authenticated public key** to check it.
 
-**Không dùng “RSA thuần” (textbook RSA) trực tiếp trên dữ liệu.** Phép lũy thừa modulo là thành phần toán học, còn RSA-OAEP và RSA-PSS là các lược đồ đầy đủ với quy tắc đệm, băm và kiểm tra an toàn. Việc lựa chọn lược đồ, tham số, nguồn sinh số ngẫu nhiên và bảo vệ private key quyết định tính an toàn của ứng dụng.
+**Never use "raw RSA" (textbook RSA) directly on data.** Modular exponentiation is the mathematical building block, whereas RSA-OAEP and RSA-PSS are complete schemes with padding, hashing, and security checks. The choice of scheme, parameters, random number source, and private key protection determines the security of the application.
 
-Đối với module **quản lý khóa mật mã**, học RSA không chỉ là hiểu cách mã hóa và ký: quan trọng hơn là **ai tạo cặp khóa, public key có gắn đúng danh tính không, private key đặt ở đâu, quyền sử dụng được kiểm soát thế nào, khi nào xoay vòng và xử lý dữ liệu hoặc chữ ký cũ ra sao**.
+For the **cryptographic key management** module, learning RSA is not just understanding how to encrypt and sign: more importantly, it is knowing **who generates the key pair, whether the public key is bound to the right identity, where the private key lives, how usage permissions are controlled, when to rotate, and how to handle existing data or signatures**.
 
-## 2. Nguyên lý khóa công khai của RSA
+## 2. Public-Key Principle of RSA
 
-Ở mức khái niệm, quy trình tạo khóa RSA chọn hai số nguyên tố lớn `p`, `q`, tạo modulus `n = p × q`, sau đó chọn số mũ công khai `e` và tìm số mũ riêng `d` thỏa điều kiện toán học để thực hiện các phép biến đổi ngược nhau. Một lựa chọn phổ biến cho `e` là `65537`; thư viện mật mã có trách nhiệm chọn số nguyên tố, kiểm tra điều kiện hợp lệ và tạo khóa.
+Conceptually, RSA key generation selects two large primes `p` and `q`, computes modulus `n = p × q`, then chooses a public exponent `e` and finds a private exponent `d` satisfying the mathematical condition to perform inverse transformations. A common choice for `e` is `65537`; the cryptographic library is responsible for selecting primes, validating constraints, and generating the key.
 
 ~~~text
 Public key:  (n, e)
-Private key: d và những tham số bí mật hỗ trợ tính toán
+Private key: d and secret parameters that assist computation
 
-Phép biến đổi RSA nguyên thủy (chỉ minh họa toán học):
+Primitive RSA transformation (for mathematical illustration only):
     y = x^e mod n
     x = y^d mod n
 
-Ứng dụng thực tế:
-    Mã hóa: RSA-OAEP, không tự dùng x^e mod n trên plaintext
-    Ký số:  RSASSA-PSS, không tự ký bằng phép m^d mod n
+Practical application:
+    Encryption: RSA-OAEP, never call x^e mod n directly on plaintext
+    Signing:    RSASSA-PSS, never sign directly with m^d mod n
 ~~~
 
-Điểm cốt lõi là **biết public key không được phép dẫn tới khả năng thực tế suy ra private key** trong giả định an toàn và kích thước khóa phù hợp. Tuy vậy, việc RSA dùng hai số nguyên tố **không có nghĩa lập trình viên cần tự tìm nguyên tố hay cài đặt phép toán RSA**. Luôn sử dụng thư viện được duy trì, cơ chế sinh khóa an toàn hoặc KMS/HSM.
+The core point is that **knowing the public key must not lead to any practical ability to deduce the private key** under valid security assumptions and appropriate key sizes. However, the fact that RSA uses two primes **does not mean developers should search for primes or implement RSA arithmetic themselves**. Always use a maintained library, a secure key-generation mechanism, or a KMS/HSM.
 
-### Độ dài khóa RSA có ý nghĩa gì?
+### What Does RSA Key Length Mean?
 
-Độ dài RSA thường được nói theo số bit của **modulus `n`**, không phải kích thước plaintext có thể mã hóa và cũng không phải độ dài khóa AES tương đương.
+RSA length is usually stated in bits of the **modulus `n`**, not the plaintext size that can be encrypted and not an equivalent AES key length.
 
-| Độ dài modulus | Cách hiểu trong thiết kế |
+| Modulus Length | How to Understand in Design |
 | --- | --- |
-| **1024 bit** | Không phù hợp cho hệ thống mới cần bảo mật hiện đại. |
-| **2048 bit** | Mốc tối thiểu còn gặp trong nhiều hệ thống truyền thống; phải đối chiếu yêu cầu an toàn và chính sách áp dụng. |
-| **3072 bit** | Tham chiếu thường gặp khi hướng tới mức an toàn cổ điển xấp xỉ **128 bit**, với chi phí tính toán lớn hơn 2048 bit. |
-| **4096 bit** | Modulus lớn hơn nhưng tăng chi phí tạo khóa, ký/giải mã và kích thước chữ ký; không mặc nhiên là lựa chọn tốt nhất cho mọi ứng dụng. |
+| **1024-bit** | Unsuitable for new systems requiring modern security. |
+| **2048-bit** | Minimum baseline still seen in many legacy systems; must be checked against security requirements and applicable policies. |
+| **3072-bit** | Common reference when targeting roughly **128-bit** classical security, at higher computational cost than 2048-bit. |
+| **4096-bit** | Larger modulus but increases key generation, signing/decryption cost, and signature size; not automatically the best choice for every application. |
 
-**Không thể so sánh trực tiếp** “RSA-256” với “AES-256” theo độ dài bit; hai họ thuật toán có cấu trúc và mức an toàn khác nhau. Hơn nữa, RSA thông thường **không kháng được máy tính lượng tử đủ mạnh**; nếu hệ thống có yêu cầu bảo mật dài hạn trước rủi ro lượng tử, cần đánh giá thêm các cơ chế hậu lượng tử/hybrid phù hợp chính sách.
+**You cannot directly compare** "RSA-256" with "AES-256" by bit length; the two algorithm families have different structures and security levels. Furthermore, standard RSA **is not resistant to a sufficiently powerful quantum computer**; if a system requires long-term secrecy against quantum risk, post-quantum/hybrid mechanisms compliant with policy must also be evaluated.
 
-## 3. RSA dùng để mã hóa: RSA-OAEP
+## 3. RSA for Encryption: RSA-OAEP
 
-RSA-OAEP (**Optimal Asymmetric Encryption Padding**) là lược đồ mã hóa RSA hiện đại, bổ sung cơ chế encoding ngẫu nhiên và kiểm tra cấu trúc để tránh các điểm yếu của phép RSA nguyên thủy. Với hệ thống mới cần mã hóa bằng RSA, OAEP với bộ tham số băm phù hợp thường là lựa chọn được ưu tiên so với lược đồ mã hóa RSA PKCS#1 v1.5 cũ.
+RSA-OAEP (**Optimal Asymmetric Encryption Padding**) is a modern RSA encryption scheme that adds randomized encoding and structural validation to avoid the weaknesses of primitive RSA. For new systems needing RSA encryption, OAEP with an appropriate hash parameter set is generally preferred over the older RSA PKCS#1 v1.5 encryption scheme.
 
 ~~~mermaid
 sequenceDiagram
-    participant S as Bên gửi
-    participant R as Bên nhận
-    S->>S: Xác thực public key của R
-    S->>S: Sinh DEK đối xứng bằng CSPRNG
-    S->>S: RSA-OAEP mã hóa DEK bằng public key của R
-    S->>S: AES-GCM mã hóa dữ liệu bằng DEK
+    participant S as Sender
+    participant R as Recipient
+    S->>S: Authenticate R's public key
+    S->>S: Generate symmetric DEK using CSPRNG
+    S->>S: RSA-OAEP encrypt DEK with R's public key
+    S->>S: AES-GCM encrypt data with DEK
     S->>R: Wrapped DEK + ciphertext + nonce/tag + metadata
-    R->>R: RSA-OAEP giải mã DEK bằng private key
-    R->>R: AES-GCM giải mã dữ liệu và xác minh tag
+    R->>R: RSA-OAEP decrypt DEK with private key
+    R->>R: AES-GCM decrypt data and verify tag
 ~~~
 
-Sơ đồ cho thấy RSA thường **bảo vệ khóa đối xứng**, còn dữ liệu lớn do AES-GCM hoặc một AEAD đối xứng phù hợp xử lý. Cách kết hợp này được gọi là **hybrid encryption**; khi phân tầng DEK/KEK và cơ chế lưu trữ khóa, nó có thể được tổ chức theo mô hình **envelope encryption**.
+The diagram shows that RSA typically **protects a symmetric key**, while large data is handled by AES-GCM or an appropriate symmetric AEAD. This combination is called **hybrid encryption**; when layering DEK/KEK and key storage mechanisms, it can be organized under an **envelope encryption** model.
 
-### 3.1. Vì sao không dùng RSA để mã hóa cả file?
+### 3.1. Why Not Use RSA to Encrypt an Entire File?
 
-RSA-OAEP chỉ mã hóa được một thông điệp nhỏ hơn modulus sau khi trừ phần dành cho encoding và hàm băm:
+RSA-OAEP can only encrypt a message smaller than the modulus minus the space reserved for encoding and the hash function:
 
 \[
 mLen \leq k - 2hLen - 2
 \]
 
-Trong đó `k` là độ dài modulus tính theo **byte**, `hLen` là độ dài output của hash OAEP theo byte. Ví dụ, **RSA-2048** có `k = 256` byte; nếu OAEP dùng **SHA-256** với `hLen = 32`, thông điệp tối đa là **190 byte**. Không thể đưa trực tiếp một file vài MB vào một lần RSA-OAEP.
+Where `k` is the modulus length in **bytes**, and `hLen` is the OAEP hash output length in bytes. For example, **RSA-2048** has `k = 256` bytes; if OAEP uses **SHA-256** with `hLen = 32`, the maximum message is **190 bytes**. You cannot feed a multi-megabyte file directly into a single RSA-OAEP operation.
 
-Ngoài giới hạn dung lượng, các phép toán private-key RSA đắt hơn mã hóa đối xứng. Thiết kế thực tế thường:
+Beyond size limits, RSA private-key operations are more expensive than symmetric encryption. Practical designs typically:
 
-1. Sinh DEK 256 bit dùng AES-GCM hoặc ChaCha20-Poly1305.
-2. Mã hóa dữ liệu bằng DEK và một nonce hợp lệ.
-3. Dùng RSA-OAEP bọc DEK cho bên nhận, hoặc dùng dịch vụ KMS để bọc DEK theo chính sách.
-4. Lưu/gửi ciphertext, nonce, authentication tag, wrapped DEK, key ID và thông tin định dạng.
+1. Generate a 256-bit DEK for AES-GCM or ChaCha20-Poly1305.
+2. Encrypt the data with the DEK and a valid nonce.
+3. Use RSA-OAEP to wrap the DEK for the recipient, or use a KMS service to wrap the DEK per policy.
+4. Store/send the ciphertext, nonce, authentication tag, wrapped DEK, key ID, and format information.
 
-**Lưu ý:** chỉ dùng public key để mã hóa **không xác minh được danh tính người gửi**. Bất kỳ ai sở hữu public key có thể tạo ciphertext gửi đến bên nhận. Nếu cần xác thực người gửi, phải bổ sung cơ chế xác thực/chữ ký/giao thức phù hợp; không suy ra điều đó từ RSA-OAEP.
+**Note:** encrypting with a public key alone **does not verify the sender's identity**. Anyone possessing the public key can create a ciphertext sent to the recipient. If sender authentication is needed, an appropriate authentication/signature/protocol mechanism must be added; do not infer it from RSA-OAEP.
 
-### 3.2. Khai báo đúng tham số OAEP
+### 3.2. Explicitly Specifying OAEP Parameters
 
-OAEP có các tham số gồm **hàm băm chính, MGF (Mask Generation Function), hàm băm của MGF1 và label**. Khi dùng Java, không nên cho rằng tên `OAEPWithSHA-256AndMGF1Padding` tự bảo đảm mọi provider chọn hàm băm MGF1 là SHA-256. Nếu cần tính tương thích và định dạng cố định, hãy **truyền rõ `OAEPParameterSpec`** và kiểm thử cả bên mã hóa lẫn bên giải mã.
+OAEP parameters include the **main hash function, MGF (Mask Generation Function), MGF1 hash function, and label**. In Java, do not assume the name `OAEPWithSHA-256AndMGF1Padding` guarantees every provider selects SHA-256 as the MGF1 hash function. If interoperability and a fixed format are required, **explicitly pass `OAEPParameterSpec`** and test both the encrypting and decrypting sides.
 
-Không tùy ý đổi từ SHA-256 sang SHA-1, đổi MGF1 digest hoặc thay label giữa hai phía. Sai khác tham số khiến giải mã thất bại; các cấu hình yếu hoặc không đúng chuẩn có thể làm suy giảm bảo đảm an toàn.
+Do not arbitrarily switch between SHA-256 and SHA-1, change the MGF1 digest, or alter the label between the two ends. Parameter mismatches cause decryption to fail; weak or non-standard configurations can degrade security guarantees.
 
-## 4. RSA dùng để ký số: RSA-PSS
+## 4. RSA for Digital Signatures: RSA-PSS
 
-**RSA-PSS (RSASSA-PSS)** là lược đồ chữ ký số dùng RSA và cơ chế padding có ngẫu nhiên. Bên ký dùng **private key**; bên nhận xác minh bằng **public key** tương ứng:
+**RSA-PSS (RSASSA-PSS)** is a digital signature scheme using RSA and a randomized padding mechanism. The signer uses the **private key**; the recipient verifies with the corresponding **public key**:
 
 ~~~text
 signature = RSASSA-PSS-Sign(privateKey, message)
@@ -105,119 +105,119 @@ signature = RSASSA-PSS-Sign(privateKey, message)
 valid = RSASSA-PSS-Verify(publicKey, message, signature)
 ~~~
 
-Trong thực tế, lược đồ sử dụng hàm băm mật mã và encoding đặc thù; thư viện tự xử lý các bước này. **Không tự lấy hash rồi gọi RSA raw** vì dễ tạo lỗ hổng chữ ký và làm sai giao thức.
+In practice, the scheme uses a cryptographic hash function and specific encoding; the library handles these steps automatically. **Never compute a hash yourself and call raw RSA** because doing so easily introduces signature vulnerabilities and breaks protocol rules.
 
-Chữ ký số nhằm cung cấp:
+Digital signatures aim to provide:
 
-- **Tính toàn vẹn:** thay đổi nội dung thông điệp sau khi ký làm xác minh thất bại với giả định an toàn phù hợp.
-- **Tính xác thực nguồn ký:** nếu public key được gắn đáng tin cậy với chủ thể, chữ ký hợp lệ cho thấy thực thể kiểm soát private key đã ký dữ liệu tương ứng.
-- **Bằng chứng phục vụ truy vết:** có thể lưu chữ ký, certificate chain, timestamp và nhật ký ký để hỗ trợ kiểm toán, nhưng hiệu lực pháp lý và khả năng chứng minh lịch sử còn phụ thuộc chính sách và hệ thống chứng cứ.
+- **Integrity:** modifying the message after signing causes verification to fail under appropriate security assumptions.
+- **Origin authenticity:** if the public key is reliably bound to a subject, a valid signature indicates that the entity controlling the private key signed the corresponding data.
+- **Traceability evidence:** the signature, certificate chain, timestamp, and signing logs can be stored to support auditing, though legal validity and historical proof also depend on policy and evidence infrastructure.
 
-**Chữ ký số không mã hóa thông điệp.** Người kiểm tra chữ ký vẫn có thể đọc nội dung nếu thông điệp không được mã hóa riêng.
+**A digital signature does not encrypt the message.** Anyone verifying the signature can still read the content if the message is not separately encrypted.
 
-### RSA-PSS so với RSA PKCS#1 v1.5 signature
+### RSA-PSS vs. RSA PKCS#1 v1.5 Signature
 
-RSA PKCS#1 v1.5 **cho chữ ký** vẫn tồn tại trong nhiều giao thức và hệ thống tương thích. RSA-PSS là lựa chọn hiện đại thường được ưu tiên cho thiết kế ký mới khi nền tảng hỗ trợ. Không được nhầm **PKCS#1 v1.5 encryption** với **PKCS#1 v1.5 signature**: chúng là hai lược đồ khác nhau và có mô hình rủi ro riêng.
+RSA PKCS#1 v1.5 **for signatures** still exists in many protocols and legacy systems. RSA-PSS is the modern choice generally preferred for new signing designs when supported by the platform. Do not confuse **PKCS#1 v1.5 encryption** with **PKCS#1 v1.5 signature**: they are two different schemes with distinct risk models.
 
-Trong PSS, các tham số quan trọng gồm **hash**, **MGF1 hash**, **salt length** và **trailer field**. Hai phía phải thống nhất đúng bộ tham số và định dạng thông điệp trước ký (ví dụ canonical JSON hoặc encoding nhị phân có độ dài trường rõ ràng).
+In PSS, the critical parameters are **hash**, **MGF1 hash**, **salt length**, and **trailer field**. Both sides must agree on the exact parameter set and pre-signing message format (for example, canonical JSON or binary encoding with explicit field lengths).
 
-Nếu dùng chung một public key mà không xác minh nguồn gốc, kẻ tấn công có thể thay public key bằng khóa của họ rồi đưa chữ ký hợp lệ theo khóa giả. Vì vậy, **phân phối và xác thực public key** cũng là một phần không thể thiếu của key management.
+If a public key is shared without verifying its origin, an attacker can substitute their own public key and present a valid signature under the fake key. Therefore, **public key distribution and authentication** are also an indispensable part of key management.
 
-## 5. Public key đáng tin cậy bằng cách nào? Chứng thư số và PKI
+## 5. How Is a Public Key Trusted? Digital Certificates and PKI
 
-Public key **không bí mật**, nhưng **phải xác thực đúng chủ thể** trong các tình huống cần chống mạo danh.
+A public key is **not secret**, but **must be authenticated to the right subject** in scenarios requiring anti-spoofing.
 
-**Public Key Infrastructure (PKI)** thường sử dụng **chứng thư số X.509** do một tổ chức phát hành chứng thư (CA) ký để gắn danh tính, public key, phạm vi sử dụng và thời hạn chứng thư vào một cấu trúc có thể xác minh.
+**Public Key Infrastructure (PKI)** commonly uses **X.509 digital certificates** signed by a Certificate Authority (CA) to bind an identity, public key, usage scope, and validity period into a verifiable structure.
 
 ~~~mermaid
 flowchart LR
-    Root[CA gốc đáng tin cậy] -->|Ký chứng thư| Intermediate[CA trung gian]
-    Intermediate -->|Ký chứng thư| Cert[Chứng thư dịch vụ]
-    Cert --> Pub[Public key của dịch vụ]
-    Pub --> Verify[Xác minh chữ ký / xác thực đối tác]
-    Policy[Hostname, thời hạn, key usage, thu hồi, chính sách] --> Verify
+    Root[Trusted Root CA] -->|Signs certificate| Intermediate[Intermediate CA]
+    Intermediate -->|Signs certificate| Cert[Service certificate]
+    Cert --> Pub[Service public key]
+    Pub --> Verify[Verify signature / authenticate partner]
+    Policy[Hostname, validity, key usage, revocation, policy] --> Verify
 ~~~
 
-Khi kiểm tra chứng thư hoặc chữ ký, hệ thống cần xét **chuỗi tin cậy, tên/danh tính đối tượng, thời hạn, mục đích được phép dùng khóa (key usage), thuật toán, trạng thái thu hồi khi áp dụng và chính sách của ứng dụng**. Chỉ kiểm tra chữ ký toán học với một public key chưa rõ nguồn gốc **không chứng minh** danh tính bên gửi.
+When checking a certificate or signature, the system must evaluate the **trust chain, subject name/identity, validity period, permitted key usage, algorithms, revocation status when applicable, and application policy**. Mathematically checking a signature against a public key of unknown origin **does not prove** the sender's identity.
 
-**Ví dụ TLS 1.3:** server có thể dùng private key RSA phù hợp để **ký xác thực một phần handshake** theo lược đồ được giao thức hỗ trợ; các khóa lưu lượng đối xứng được dẫn xuất qua key schedule (thường có đóng góp từ (EC)DHE). **TLS 1.3 không dùng RSA key transport kiểu RSA key exchange của TLS 1.2 cũ.** Do đó, “chứng thư TLS có khóa RSA” không có nghĩa dữ liệu HTTPS được mã hóa trực tiếp bằng RSA.
+**TLS 1.3 example:** a server can use an appropriate RSA private key to **sign and authenticate part of the handshake** per the protocol-supported scheme; symmetric traffic keys are derived via the key schedule (typically with contributions from (EC)DHE). **TLS 1.3 does not use the legacy RSA key transport / RSA key exchange of TLS 1.2.** Thus, "a TLS certificate with an RSA key" does not mean HTTPS data is encrypted directly with RSA.
 
-**Chữ ký số dài hạn:** khi xác minh hồ sơ đã ký từ nhiều năm trước, không được coi thời hạn chứng thư hiện tại là điều kiện duy nhất. Có thể cần bằng chứng **thời điểm ký đáng tin cậy**, trạng thái chứng thư tại thời điểm tương ứng, dấu thời gian và chính sách xác minh lịch sử.
+**Long-term digital signatures:** when verifying records signed many years ago, current certificate expiration must not be treated as the sole condition. You may need **trusted signing-time evidence**, certificate status at the relevant time, timestamps, and a historical verification policy.
 
-## 6. Quản lý vòng đời cặp khóa RSA
+## 6. RSA Key Pair Lifecycle Management
 
-Một cặp khóa RSA có thể tồn tại qua nhiều phiên TLS, nhiều lần ký hoặc nhiều đợt mã hóa. Vì vậy, quản lý vòng đời cần cụ thể hơn “sinh một cặp khóa rồi lưu PEM”.
+An RSA key pair may persist across many TLS sessions, signing operations, or encryption batches. Therefore, lifecycle management must be more concrete than "generate a key pair and save a PEM file."
 
-| Giai đoạn | Việc cần làm | Rủi ro nếu làm sai |
+| Stage | Actions Required | Risk if Done Wrong |
 | --- | --- | --- |
-| **Lập chính sách** | Xác định mục đích `ENCRYPT/DECRYPT` hay `SIGN/VERIFY`, chủ sở hữu, mức bảo mật, cryptoperiod, cách phục hồi | Dùng chung khóa nhiều mục đích, không rõ trách nhiệm |
-| **Generation** | Sinh cặp khóa bằng thư viện tin cậy/CSPRNG hoặc trong HSM/KMS, với modulus và tham số phù hợp | Số nguyên tố yếu, entropy thấp, khóa dễ bị suy ra |
-| **Provisioning** | Cấp quyền dùng private key cho đúng workload; công bố public key/chứng thư qua kênh tin cậy | Lộ private key hoặc bị thay public key |
-| **Storage** | Giữ private key trong KMS/HSM/keystore được bảo vệ; hạn chế xuất khóa, backup có kiểm soát | Private key bị lộ qua source, file, image, backup, log |
-| **Use** | Phân quyền `Sign` hoặc `Decrypt`, theo dõi key ID, danh tính gọi, kết quả và hạn mức | Lạm dụng ký, giải mã dữ liệu không được phép |
-| **Rotation** | Tạo cặp mới, chuyển thao tác mới sang khóa mới, duy trì xử lý dữ liệu/chữ ký cũ khi cần | Không đọc được ciphertext cũ, đứt gãy xác minh |
-| **Retire / revoke** | Ngừng ký/mã hóa mới bằng khóa cũ, thu hồi chứng thư/quyền khi cần | Khóa cũ vẫn được tin cậy hoặc tiếp tục dùng |
-| **Destroy** | Hủy vật liệu private key khi không còn phụ thuộc và đã hoàn thành yêu cầu lưu giữ | Mất khả năng giải mã hoặc không thể hoàn tất nghĩa vụ lưu trữ |
+| **Policy definition** | Define `ENCRYPT/DECRYPT` vs. `SIGN/VERIFY` purpose, owner, security level, cryptoperiod, recovery plan | Sharing one key across purposes, unclear accountability |
+| **Generation** | Generate key pair via trusted library/CSPRNG or inside HSM/KMS, with compliant modulus and parameters | Weak primes, low entropy, easily derivable key |
+| **Provisioning** | Grant private-key usage to the right workload; publish public key/certificate via trusted channel | Private key exposure or public key substitution |
+| **Storage** | Store private key in KMS/HSM/protected keystore; restrict export, controlled backups | Private key leaked via source, files, images, backups, logs |
+| **Use** | Enforce `Sign` or `Decrypt` permissions, monitor key ID, caller identity, outcomes, and quotas | Unauthorized signing, unauthorized data decryption |
+| **Rotation** | Create new pair, route new operations to new key, maintain handling for old data/signatures when needed | Inability to read old ciphertexts, broken verification |
+| **Retire / revoke** | Stop new signing/encrypting with old key, revoke certificate/permissions when needed | Old key remains trusted or continues to be used |
+| **Destroy** | Destroy private key material when no dependencies remain and retention obligations are met | Loss of decryption capability or failure to meet retention obligations |
 
-### 6.1. Tách khóa theo mục đích
+### 6.1. Separating Keys by Purpose
 
-Một hệ thống nên cân nhắc dùng **hai cặp khóa RSA riêng** cho **ký số** và **giải mã/unwrap**, thay vì dùng cùng một private key cho mọi tác vụ. Phân tách giúp giới hạn quyền và ngăn việc một luồng nghiệp vụ có quyền ký lại có thể giải mã dữ liệu.
+A system should consider using **two separate RSA key pairs** for **signing** and **decryption/unwrapping**, rather than using the same private key for all tasks. Separation helps scope permissions and prevents a workflow authorized to sign from being able to decrypt data.
 
-**Private key không nên xuất khỏi HSM/KMS** khi cơ chế và yêu cầu vận hành cho phép. Một dịch vụ cần ký có thể gọi API `Sign` mà không nhận byte private key. Với RSA-OAEP, dịch vụ có thể gọi `Decrypt/Unwrap` theo quyền, còn quyền thay policy và xóa khóa do vai trò khác quản lý.
+**Private keys should not be exported from an HSM/KMS** whenever mechanisms and operational requirements allow. A signing service can call the `Sign` API without receiving private key bytes. With RSA-OAEP, a service can call `Decrypt/Unwrap` under its permissions, while policy changes and key deletion are managed by a separate role.
 
-### 6.2. Rotation phải xét dữ liệu cũ
+### 6.2. Rotation Must Account for Existing Data
 
-Giả sử RSA key pair `rsa-wrap-v1` dùng để bọc DEK trong ba tháng. Khi chuyển sang `rsa-wrap-v2`:
+Suppose RSA key pair `rsa-wrap-v1` is used to wrap DEKs for three months. When switching to `rsa-wrap-v2`:
 
-1. Dữ liệu và DEK mới được bọc dưới public key `v2`.
-2. Wrapped DEK cũ vẫn đòi hỏi khả năng dùng private key `v1`, trừ khi đã được rewrap.
-3. Hệ thống cần lưu **key ID, key version, thuật toán OAEP và tham số** để mở bọc đúng.
-4. Chỉ ngừng quyền giải mã hoặc hủy `v1` khi đã kiểm tra backup, snapshot và dữ liệu chưa chuyển đổi.
+1. New data and DEKs are wrapped under public key `v2`.
+2. Legacy wrapped DEKs still require the ability to use private key `v1`, unless they have been rewrapped.
+3. The system must store **key ID, key version, OAEP algorithm, and parameters** to unwrap accurately.
+4. Only disable decryption permissions or destroy `v1` after checking backups, snapshots, and unmigrated data.
 
-Với khóa **ký số**, ngừng ký bằng private key cũ không có nghĩa xóa public key/chứng thư liên quan: hồ sơ cũ có thể vẫn cần xác minh trong thời gian lưu giữ.
+For **signing keys**, stopping new signatures with the old private key does not mean deleting the associated public key/certificate: legacy records may still require verification during their retention period.
 
-### 6.3. Nếu private key bị lộ
+### 6.3. If a Private Key Is Compromised
 
-**Không chờ đến lịch rotation.** Cần cô lập danh tính bị chiếm, ngừng sử dụng key sai mục đích, đánh giá nhật ký KMS/HSM, tạo khóa thay thế và chuyển quyền tin cậy:
+**Do not wait for the scheduled rotation.** Isolate the compromised identity, stop misuse of the key, review KMS/HSM logs, generate a replacement key, and transition trust:
 
-- **Private key ký bị lộ:** cần xử lý khả năng chữ ký giả, thu hồi chứng thư hoặc trust binding theo cơ chế đang dùng, cập nhật public key tin cậy và điều tra các chữ ký trong khoảng bị ảnh hưởng.
-- **Private key giải mã/unwrap bị lộ:** bên tấn công có thể giải mã wrapped DEK mà họ đã thu thập, kể cả từ trước khi rotation. Chỉ rewrap dữ liệu hiện tại **không xóa được các bản sao wrapped DEK đã lộ**; cần đánh giá DEK, ciphertext, phạm vi dữ liệu và cân nhắc thay DEK/mã hóa lại.
+- **Compromised signing private key:** address the possibility of forged signatures, revoke the certificate or trust binding per the active mechanism, update trusted public keys, and investigate signatures within the affected window.
+- **Compromised decryption/unwrapping private key:** an attacker can decrypt any wrapped DEK they collected, even from before rotation. Rewrapping current data alone **does not erase previously exposed wrapped DEK copies**; evaluate DEKs, ciphertexts, data scope, and consider rotating DEKs and re-encrypting.
 
-Với RSA-OAEP, không coi rotation là cách biến thông tin đã bị lộ thành bí mật trở lại. Một khi attacker có private key và đã lưu các ciphertext được tạo cho public key đó, việc sửa cấu hình hiện tại không khiến bản ghi đã bị thu thập mất khả năng giải mã.
+With RSA-OAEP, do not treat rotation as a way to make already-exposed information secret again. Once an attacker holds the private key and has saved ciphertexts created for that public key, changing the current configuration does not prevent already-captured records from being decrypted.
 
-## 7. RSA trong KMS, HSM và envelope encryption
+## 7. RSA in KMS, HSM, and Envelope Encryption
 
-**KMS** cung cấp lớp quản lý danh tính, chính sách quyền, key lifecycle và API thao tác mật mã. **HSM** cung cấp ranh giới phần cứng chuyên dụng để giữ và sử dụng khóa nhạy cảm theo năng lực thiết bị. Một KMS có thể sử dụng HSM ở phía sau nhưng **không phải mọi thuật toán hoặc chế độ RSA đều có mặt trên mọi KMS/HSM**.
+**KMS** provides the layer for identity management, permission policies, key lifecycle, and cryptographic operation APIs. **HSM** provides a dedicated hardware boundary for holding and using sensitive keys according to device capabilities. A KMS may use an HSM behind the scenes, but **not every RSA algorithm or mode is available on every KMS/HSM**.
 
-Thiết kế tham khảo:
+Reference design:
 
 ~~~mermaid
 flowchart TD
-    Owner[Nhóm quản lý khóa] -->|Policy, rotation, audit| KMS[KMS / HSM]
-    App[Ứng dụng] -->|Encrypt bằng DEK| Store[(Ciphertext + tag + nonce)]
-    App -->|Wrap DEK bằng RSA-OAEP hoặc API KMS| Wrapped[Wrapped DEK]
+    Owner[Key management team] -->|Policy, rotation, audit| KMS[KMS / HSM]
+    App[Application] -->|Encrypt with DEK| Store[(Ciphertext + tag + nonce)]
+    App -->|Wrap DEK with RSA-OAEP or KMS API| Wrapped[Wrapped DEK]
     Wrapped --> Store
-    KMS -->|Giữ private key RSA không xuất| RSA[Khóa giải mã RSA]
-    App -->|Yêu cầu unwrap được cấp quyền| KMS
-    App -->|Sign theo quyền nghiệp vụ| KMS
-    KMS -->|Giữ private key ký riêng| Sign[Khóa RSA-PSS]
-    Audit[Hệ thống kiểm toán] <-->|Sự kiện key usage & policy| KMS
+    KMS -->|Holds non-exportable RSA private key| RSA[RSA decryption key]
+    App -->|Authorized unwrap request| KMS
+    App -->|Sign per business authorization| KMS
+    KMS -->|Holds separate signing private key| Sign[RSA-PSS key]
+    Audit[Audit system] <-->|Key usage & policy events| KMS
 ~~~
 
-Trong mô hình này, **RSA là một cách bọc DEK**, không phải yêu cầu bắt buộc cho mọi envelope encryption. Nhiều KMS dùng khóa đối xứng KEK để bọc DEK. Lựa chọn giữa RSA-OAEP và AES key wrap/AEAD phù hợp phụ thuộc yêu cầu **bên nhận, khả năng phân phối public key, chính sách truy cập, hiệu năng và năng lực KMS**.
+In this model, **RSA is one way to wrap a DEK**, not a mandatory requirement for all envelope encryption. Many KMS services use symmetric KEKs to wrap DEKs. Choosing between RSA-OAEP and AES key wrap / AEAD depends on **recipient requirements, public-key distribution capability, access policies, performance, and KMS capabilities**.
 
-Đối với dữ liệu nhiều tenant:
+For multi-tenant data:
 
-- Phân quyền ứng dụng quyết định **người dùng nào được xem bản ghi**.
-- IAM/KMS policy quyết định **workload nào được ký hoặc giải mã DEK**.
-- Metadata được bảo vệ theo giao thức giúp xác định đúng **tenant, key ID, algorithm, version và AAD**.
-- Audit ghi được danh tính gọi, loại thao tác, khóa và kết quả; **không ghi private key, DEK hay plaintext**.
+- Application authorization determines **which user is allowed to view a record**.
+- IAM/KMS policy determines **which workload is allowed to sign or decrypt a DEK**.
+- Protocol-protected metadata helps accurately determine **tenant, key ID, algorithm, version, and AAD**.
+- Audit logs record caller identity, operation type, key, and outcome; **never log private keys, DEKs, or plaintext**.
 
-Được KMS cho phép `Decrypt` không đồng nghĩa với việc mọi người dùng của ứng dụng được xem mọi dữ liệu.
+Being granted `Decrypt` in KMS does not mean every user of the application is allowed to view all data.
 
-## 8. Ví dụ Java 17: RSA-OAEP và RSA-PSS
+## 8. Java 17 Example: RSA-OAEP and RSA-PSS
 
-Ví dụ sau minh họa **hai cặp khóa riêng**: một cặp để bọc/khôi phục DEK AES-256 bằng RSA-OAEP, một cặp để ký/xác minh bằng RSA-PSS. Đây là **ví dụ cục bộ** phục vụ học API, chưa bao gồm lưu khóa an toàn, PKI, IAM, KMS hoặc khả năng khôi phục sau sự cố.
+The following example demonstrates **two separate key pairs**: one pair to wrap/recover an AES-256 DEK using RSA-OAEP, and one pair to sign/verify using RSA-PSS. This is a **local example** for learning the APIs and does not yet include secure key storage, PKI, IAM, KMS, or incident recovery.
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -246,12 +246,12 @@ public class RsaKeyManagementDemo {
 
     static KeyPair newRsaKeyPair() throws Exception {
         KeyPairGenerator generator = KeyPairGenerator.getInstance("RSA");
-        generator.initialize(3072); // Demo: modulus 3072 bit.
+        generator.initialize(3072); // Demo: 3072-bit modulus.
         return generator.generateKeyPair();
     }
 
     public static void main(String[] args) throws Exception {
-        // Hai key pair phục vụ mục đích khác nhau.
+        // Two key pairs serving different purposes.
         KeyPair wrappingKey = newRsaKeyPair();
         KeyPair signingKey = newRsaKeyPair();
 
@@ -259,13 +259,13 @@ public class RsaKeyManagementDemo {
         aes.init(256);
         SecretKey dek = aes.generateKey();
 
-        // Bọc DEK bằng public key; dùng rõ OAEP SHA-256 / MGF1 SHA-256.
+        // Wrap DEK using public key; explicitly specify OAEP SHA-256 / MGF1 SHA-256.
         Cipher wrap = Cipher.getInstance(
                 "RSA/ECB/OAEPWithSHA-256AndMGF1Padding");
         wrap.init(Cipher.ENCRYPT_MODE, wrappingKey.getPublic(), OAEP_SHA256);
         byte[] wrappedDek = wrap.doFinal(dek.getEncoded());
 
-        // Chỉ chủ thể có private key và quyền phù hợp mới mở bọc được.
+        // Only the entity with the private key and proper permissions can unwrap.
         Cipher unwrap = Cipher.getInstance(
                 "RSA/ECB/OAEPWithSHA-256AndMGF1Padding");
         unwrap.init(Cipher.DECRYPT_MODE, wrappingKey.getPrivate(), OAEP_SHA256);
@@ -274,17 +274,17 @@ public class RsaKeyManagementDemo {
             throw new IllegalStateException("DEK mismatch");
         }
 
-        byte[] message = "Don hang: 123|amount=500"
+        byte[] message = "Order: 123|amount=500"
                 .getBytes(StandardCharsets.UTF_8);
 
-        // Tạo chữ ký bằng private key chỉ dành cho ký số.
+        // Sign with the private key dedicated solely to signing.
         Signature signer = Signature.getInstance("RSASSA-PSS");
         signer.setParameter(PSS_SHA256);
         signer.initSign(signingKey.getPrivate());
         signer.update(message);
         byte[] signature = signer.sign();
 
-        // Bên kiểm tra cần public key thật, đã xác thực nguồn gốc.
+        // The verifier needs the genuine, origin-authenticated public key.
         Signature verifier = Signature.getInstance("RSASSA-PSS");
         verifier.setParameter(PSS_SHA256);
         verifier.initVerify(signingKey.getPublic());
@@ -293,9 +293,9 @@ public class RsaKeyManagementDemo {
             throw new IllegalStateException("Invalid signature");
         }
 
-        // Đổi thông điệp sau ký: xác minh phải thất bại.
+        // Modifying the message after signing: verification must fail.
         verifier.initVerify(signingKey.getPublic());
-        verifier.update("Don hang: 123|amount=900"
+        verifier.update("Order: 123|amount=900"
                 .getBytes(StandardCharsets.UTF_8));
         if (verifier.verify(signature)) {
             throw new AssertionError("Tampered message accepted");
@@ -305,89 +305,89 @@ public class RsaKeyManagementDemo {
 }
 ~~~
 
-### Những điểm bắt buộc khi đưa ví dụ vào hệ thống thật
+### Mandatory Points When Moving the Example to a Real System
 
-1. **Không tự giữ private key dài hạn trong mã nguồn hay file cấu hình.** KMS/HSM hoặc keystore được bảo vệ nên quản lý vòng đời và quyền khi phù hợp.
-2. **Không coi public key từ request là đáng tin.** Cần cơ chế phân phối tin cậy như PKI, fingerprint được quản lý hoặc trust store phù hợp.
-3. **Bọc khóa nhỏ, mã hóa dữ liệu lớn bằng AEAD.** Mẫu này bọc DEK, chưa thể hiện bước AES-GCM mã hóa payload và quản lý nonce/tag.
-4. **Truyền đúng tham số OAEP/PSS ở mọi thành phần.** Khác nhau ở hash, MGF1 hash, PSS salt length hoặc định dạng message sẽ gây lỗi tương thích.
-5. **Xử lý lỗi giải mã/ký theo chính sách.** Không trả chi tiết lỗi có thể tạo oracle, không thử giải mã bằng lược đồ yếu như cơ chế fallback không được phê duyệt.
-6. **Định dạng thông điệp trước khi ký phải ổn định.** Với JSON, định nghĩa canonicalization/encoding rõ ràng, tránh ký chuỗi tùy tiện rồi xác minh trên chuỗi được serialize khác.
-7. **Lưu key ID, phiên bản và algorithm parameters** cạnh wrapped DEK hoặc chữ ký để hỗ trợ rotation và xác minh lịch sử.
-8. **Giới hạn và audit thao tác private key** như `Sign` và `Decrypt` theo workload, tenant, hạn mức và rủi ro.
+1. **Never store long-term private keys in source code or configuration files.** A KMS/HSM or protected keystore should manage lifecycle and permissions where appropriate.
+2. **Never treat a public key from a request as trustworthy.** A trusted distribution mechanism such as PKI, managed fingerprints, or a suitable trust store is required.
+3. **Wrap small keys; encrypt bulk data with AEAD.** This sample wraps the DEK and does not yet show the AES-GCM payload encryption and nonce/tag management steps.
+4. **Pass exact OAEP/PSS parameters across all components.** Differences in hash, MGF1 hash, PSS salt length, or message formatting cause compatibility failures.
+5. **Handle decryption/signing errors per policy.** Never return error details that could create an oracle, and never try decrypting with a weak scheme as an unapproved fallback.
+6. **Message formatting before signing must be deterministic.** For JSON, define clear canonicalization/encoding rather than signing arbitrary strings and verifying against differently serialized strings.
+7. **Store key ID, version, and algorithm parameters** alongside the wrapped DEK or signature to support rotation and historical verification.
+8. **Restrict and audit private-key operations** such as `Sign` and `Decrypt` by workload, tenant, quota, and risk.
 
-## 9. Rủi ro và sai lầm thường gặp
+## 9. Common Risks and Mistakes
 
-| Sai lầm | Hậu quả | Biện pháp phù hợp |
+| Mistake | Consequence | Appropriate Mitigation |
 | --- | --- | --- |
-| Dùng textbook RSA, tự padding hoặc tự xử lý byte | Có thể mất tính an toàn của mã hóa và chữ ký | Dùng RSA-OAEP/RSA-PSS qua thư viện chuẩn |
-| Dùng RSA để mã hóa cả payload lớn | Vượt giới hạn kích thước, tốn tài nguyên | Hybrid/envelope encryption: RSA bảo vệ DEK, AEAD mã hóa dữ liệu |
-| Chỉ cần public key có chữ ký hợp lệ là đủ tin danh tính | Có thể xác minh chữ ký của kẻ giả mạo | Xác thực certificate chain/trust binding và danh tính |
-| Lưu private key dạng rõ vào Git, image, backup không bảo vệ | Ai đọc được bản sao có thể ký hoặc giải mã | KMS/HSM, least privilege, backup kiểm soát |
-| Cùng một private key cho mọi mục đích | Mở rộng phạm vi ảnh hưởng khi bị lộ | Tách khóa ký và khóa unwrap, tách môi trường/tenant khi thích hợp |
-| Thay khóa nhưng quên wrapped DEK cũ | Mất khả năng đọc dữ liệu hoặc restore backup | Lưu key ID/version, duy trì quyền cũ có kiểm soát, rewrap |
-| Chỉ đổi KEK khi private key cũ bị lộ | Bản sao ciphertext/wrapped DEK cũ có thể vẫn bị giải mã | Đánh giá lộ DEK, re-encrypt khi cần và xử lý sự cố |
-| Ký dữ liệu không canonical hoặc thiếu ngữ cảnh | Chữ ký có thể không bao phủ đúng mục đích giao dịch | Định dạng có version, tách domain và ngữ cảnh ký |
-| Bỏ qua chứng thư hết hạn/thu hồi khi xác minh | Tin nhầm danh tính hoặc chứng từ không còn hợp lệ | Xây dựng chính sách PKI và xác minh theo thời điểm |
-| Dùng RSA 1024 hoặc tham số cũ chỉ vì tương thích | Mức an toàn không đáp ứng yêu cầu hiện nay | Đánh giá độ dài modulus, lược đồ, cryptoperiod, lộ trình nâng cấp |
-| Tin rằng chữ ký số mã hóa nội dung | Rò rỉ thông tin rõ trong bản tin đã ký | Mã hóa riêng nếu cần tính bí mật |
-| Không kiểm toán thao tác ký/giải mã | Khó phát hiện lạm dụng private key | Phân quyền, log sự kiện và cảnh báo bất thường |
+| Using textbook RSA, custom padding, or manual byte handling | Can break encryption and signature security | Use RSA-OAEP/RSA-PSS via standard libraries |
+| Using RSA to encrypt an entire large payload | Exceeds size limits, high resource cost | Hybrid/envelope encryption: RSA protects DEK, AEAD encrypts data |
+| Assuming a public key with a valid signature suffices to trust identity | Could verify an impersonator's signature | Authenticate certificate chain/trust binding and identity |
+| Storing plaintext private keys in Git, images, or unprotected backups | Anyone reading a copy can sign or decrypt | KMS/HSM, least privilege, controlled backups |
+| Sharing one private key for all purposes | Broadens blast radius on compromise | Separate signing and unwrapping keys, separate environments/tenants as appropriate |
+| Rotating keys while forgetting legacy wrapped DEKs | Inability to read legacy data or restore backups | Store key ID/version, maintain controlled legacy access, rewrap |
+| Only rotating the KEK after an old private key leaks | Old ciphertext/wrapped DEK copies can still be decrypted | Assess DEK exposure, re-encrypt when needed, execute incident response |
+| Signing non-canonical data or lacking context | Signatures may not cover intended transaction semantics | Versioned format, domain separation, and signing context |
+| Ignoring expired/revoked certificates during verification | Trusting invalid identities or documents | Build PKI policies and point-in-time verification |
+| Using RSA 1024 or legacy parameters purely for compatibility | Security level fails modern requirements | Review modulus length, schemes, cryptoperiod, and upgrade path |
+| Assuming digital signatures encrypt content | Cleartext data leaks in signed messages | Encrypt separately if confidentiality is needed |
+| Not auditing sign/decrypt operations | Difficult to detect private key abuse | Access control, event logging, and anomaly alerts |
 
-## 10. Tình huống thực tế: ký hóa đơn và bảo vệ dữ liệu
+## 10. Real-World Scenario: Signing Invoices and Protecting Customer Data
 
-Một dịch vụ phát hành hóa đơn cần **ký hóa đơn điện tử** và **mã hóa dữ liệu khách hàng** khi lưu trữ. Kiến trúc dùng hai cơ chế tách biệt:
+An invoicing service needs to **sign electronic invoices** and **encrypt customer data** at rest. The architecture uses two separate mechanisms:
 
-- **RSA-PSS signing key:** private key nằm trong HSM/KMS hoặc vùng bảo vệ tương đương; dịch vụ phát hành có quyền gọi `Sign` cho dữ liệu đã được nghiệp vụ phê duyệt. Public key/chứng thư dùng để xác minh chữ ký.
-- **DEK đối xứng + KEK:** dữ liệu khách hàng được mã hóa bằng AES-GCM; DEK được bảo vệ bằng KMS hoặc RSA-OAEP theo thiết kế được duyệt.
+- **RSA-PSS signing key:** the private key resides in an HSM/KMS or equivalent protected boundary; the issuing service has permission to call `Sign` on business-approved data. The public key/certificate is used to verify signatures.
+- **Symmetric DEK + KEK:** customer data is encrypted with AES-GCM; the DEK is protected by KMS or RSA-OAEP per the approved design.
 
-**Khi phát hành hóa đơn:** ứng dụng kiểm tra quyền người dùng, chuẩn hóa dữ liệu cần ký (mã hóa byte cố định), đưa hash/thông điệp vào quy trình ký theo API, lưu chữ ký cùng key ID, định dạng dữ liệu và chứng cứ cần thiết. Người nhận kiểm tra chữ ký **và** xác thực public key/chứng thư theo chính sách.
+**When issuing an invoice:** the application checks user permissions, canonicalizes the data to be signed (fixed byte encoding), submits the hash/message to the signing workflow per API, and stores the signature along with key ID, data format, and required evidence. The recipient verifies the signature **and** authenticates the public key/certificate per policy.
 
-**Khi đọc hồ sơ khách hàng:** ứng dụng kiểm tra quyền truy cập bản ghi, mở bọc DEK nếu được phép, xác minh tag AEAD và chỉ đưa plaintext vào luồng nghiệp vụ hợp lệ. Quyền `Sign` không được mặc nhiên cấp quyền `Decrypt`, và ngược lại.
+**When reading customer records:** the application checks record access permissions, unwraps the DEK if authorized, verifies the AEAD tag, and passes plaintext only into authorized business flows. `Sign` permission must never implicitly grant `Decrypt` permission, and vice versa.
 
-**Khi rotation khóa ký:** dịch vụ bắt đầu ký hóa đơn mới bằng private key mới; public key/chứng thư của phiên bản cũ được giữ để xác minh hồ sơ lịch sử theo thời hạn và chính sách chứng cứ. Nếu private key ký cũ bị lộ, cần đánh giá các chữ ký có nguy cơ giả mạo và kích hoạt quy trình thu hồi/tái phát hành chứng thư khi áp dụng.
+**When rotating the signing key:** the service begins signing new invoices with the new private key; the old version's public key/certificate is retained to verify historical records per retention periods and evidence policy. If the old signing private key is compromised, potentially forged signatures must be assessed and certificate revocation/re-issuance triggered where applicable.
 
-**Khi rotation khóa bọc DEK:** dữ liệu mới dùng KEK mới. Đối với wrapped DEK cũ, cần kiểm tra khả năng rewrap và phục hồi backup trước khi vô hiệu hóa private key cũ. Nếu private key bị lộ, phải cân nhắc khả năng attacker đã thu thập wrapped DEK cũ, chứ không chỉ đổi key alias ở ứng dụng.
+**When rotating the DEK-wrapping key:** new data uses the new KEK. For legacy wrapped DEKs, rewrapping capability and backup recovery must be verified before disabling the old private key. If the private key is compromised, account for the possibility that an attacker already captured old wrapped DEKs, rather than merely changing the key alias in the application.
 
-Tình huống này nhấn mạnh mối liên hệ giữa **mật mã bất đối xứng, chữ ký số, mã hóa đối xứng, KMS/HSM, envelope encryption, phân quyền và kiểm toán** trong một hệ thống thực tế.
+This scenario highlights the interplay between **asymmetric cryptography, digital signatures, symmetric encryption, KMS/HSM, envelope encryption, access control, and auditing** in a real system.
 
-## 11. Checklist thiết kế RSA an toàn
+## 11. Secure RSA Design Checklist
 
-- [ ] RSA được dùng cho **OAEP bọc khóa** hay **PSS ký số**, có tách khóa theo mục đích không?
-- [ ] Modulus, thuật toán, tham số hash/MGF1/salt và cryptoperiod đáp ứng chính sách áp dụng không?
-- [ ] Cặp khóa được sinh bằng CSPRNG hoặc trong KMS/HSM/keystore tin cậy?
-- [ ] Private key không xuất hoặc không lưu dưới dạng rõ ngoài khu vực được phê duyệt?
-- [ ] Public key/chứng thư có cơ chế xác thực danh tính, chain, thời hạn, key usage và thu hồi không?
-- [ ] Dữ liệu lớn dùng AEAD với DEK, thay vì mã hóa trực tiếp bằng RSA?
-- [ ] Có key ID/version và metadata thuật toán đủ để mở dữ liệu cũ, xác minh chữ ký lịch sử?
-- [ ] IAM/KMS phân tách rõ quyền `Sign`, `Decrypt/Unwrap`, quản trị policy và quyền nghiệp vụ?
-- [ ] Rotation có xét backup, wrapped DEK cũ, chứng thư và nhu cầu xác minh lịch sử?
-- [ ] Có quy trình xử lý private key bị lộ, điều tra chữ ký bất thường và dữ liệu có thể bị giải mã?
-- [ ] Audit theo dõi thao tác nhạy cảm mà không ghi private key, DEK hay plaintext?
-- [ ] Có đánh giá yêu cầu dài hạn và lộ trình mật mã hậu lượng tử khi cần?
+- [ ] Is RSA used for **OAEP key wrapping** or **PSS signing**, with keys separated by purpose?
+- [ ] Do the modulus, algorithm, hash/MGF1/salt parameters, and cryptoperiod comply with applicable policies?
+- [ ] Is the key pair generated by a CSPRNG or inside a trusted KMS/HSM/keystore?
+- [ ] Is the private key non-exportable or prevented from plaintext storage outside approved boundaries?
+- [ ] Does the public key/certificate have mechanisms to verify identity, chain, validity, key usage, and revocation?
+- [ ] Is bulk data encrypted using AEAD with a DEK instead of directly with RSA?
+- [ ] Are key ID/version and algorithm metadata stored to decrypt legacy data and verify historical signatures?
+- [ ] Do IAM/KMS policies clearly separate `Sign`, `Decrypt/Unwrap`, policy administration, and business permissions?
+- [ ] Does rotation account for backups, legacy wrapped DEKs, certificates, and historical verification needs?
+- [ ] Is there an incident process for private key compromise, investigating anomalous signatures, and assessing exposed data?
+- [ ] Does auditing track sensitive operations without logging private keys, DEKs, or plaintext?
+- [ ] Have long-term requirements and a post-quantum cryptography roadmap been evaluated when needed?
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-Check Questions
 
-**1. RSA có bắt buộc dùng private key để mã hóa và public key để giải mã không?**  
-Không. Trong **RSA-OAEP**, bên gửi dùng **public key của bên nhận để mã hóa**; bên nhận dùng private key để giải mã. Trong **RSA-PSS**, bên ký dùng private key để ký và bên kiểm tra dùng public key để xác minh. Hai quy trình có lược đồ và mục tiêu khác nhau.
+**1. Does RSA always use the private key to encrypt and the public key to decrypt?**  
+No. In **RSA-OAEP**, the sender uses the **recipient's public key to encrypt**; the recipient uses the private key to decrypt. In **RSA-PSS**, the signer uses the private key to sign and the verifier uses the public key to verify. The two workflows have different schemes and objectives.
 
-**2. Có thể mã hóa trực tiếp một file 10 MB bằng RSA-OAEP không?**  
-Không. RSA-OAEP giới hạn kích thước thông điệp theo modulus và hash. Hệ thống nên dùng AEAD để mã hóa file bằng DEK, rồi bọc DEK bằng RSA-OAEP/KMS.
+**2. Can a 10 MB file be encrypted directly using RSA-OAEP?**  
+No. RSA-OAEP limits message size based on modulus and hash length. The system should use AEAD to encrypt the file with a DEK, then wrap the DEK with RSA-OAEP/KMS.
 
-**3. Vì sao xác minh chữ ký thành công chưa đủ kết luận danh tính người ký?**  
-Vì xác minh chỉ chứng minh chữ ký tương ứng với một public key. Cần có nguồn tin cậy gắn public key với danh tính và chính sách sử dụng khóa.
+**3. Why is successful signature verification alone not enough to conclude the signer's identity?**  
+Because verification only proves the signature corresponds to a public key. A trusted source is needed to bind that public key to an identity and key usage policy.
 
-**4. RSA-OAEP có thay cho RSA-PSS để ký không?**  
-Không. RSA-OAEP là lược đồ mã hóa, RSA-PSS là lược đồ chữ ký số; không được thay thế tùy ý.
+**4. Can RSA-OAEP replace RSA-PSS for signing?**  
+No. RSA-OAEP is an encryption scheme and RSA-PSS is a digital signature scheme; they must not be substituted arbitrarily.
 
-**5. Tại sao cần lưu key ID/version khi RSA key pair được xoay vòng?**  
-Vì wrapped DEK cũ có thể cần private key phiên bản cũ để giải mã và chữ ký cũ cần public key đúng phiên bản để xác minh.
+**5. Why store key ID/version when an RSA key pair is rotated?**  
+Because legacy wrapped DEKs may require the old private key version to decrypt, and legacy signatures require the exact public key version to verify.
 
-**6. Chỉ rewrap DEK sau khi private key RSA cũ lộ đã đủ an toàn chưa?**  
-Chưa chắc. Nếu attacker đã có private key và wrapped DEK cũ, họ có thể giải mã DEK và bản mã đã thu thập. Phải đánh giá dữ liệu bị ảnh hưởng và cân nhắc thay DEK, mã hóa lại.
+**6. Is simply rewrapping DEKs enough to be safe after an old RSA private key leaks?**  
+Not necessarily. If an attacker already possesses the old private key and wrapped DEKs, they can decrypt the DEKs and captured ciphertexts. Affected data must be assessed, and DEK replacement with re-encryption should be considered.
 
-**7. TLS 1.3 dùng chứng thư RSA thì dữ liệu HTTPS được mã hóa bằng RSA đúng không?**  
-Không. Khóa RSA có thể dùng ký để xác thực handshake; lưu lượng được bảo vệ bằng traffic key đối xứng dẫn xuất từ key schedule TLS.
+**7. If TLS 1.3 uses an RSA certificate, is HTTPS traffic encrypted with RSA?**  
+No. The RSA key can be used to sign for handshake authentication; traffic is protected by symmetric traffic keys derived from the TLS key schedule.
 
-## Ghi nhớ
+## Key Takeaways
 
-**RSA là mật mã khóa công khai với hai ứng dụng cốt lõi: RSA-OAEP để bảo vệ bí mật nhỏ/khóa đối xứng và RSA-PSS để ký số.** Một hệ thống an toàn phải dùng lược đồ và tham số đúng, xác thực public key, bảo vệ private key, phân quyền theo mục đích, quản lý phiên bản và cryptoperiod, xoay vòng/thu hồi có kế hoạch, kiểm toán thao tác và bảo toàn khả năng đọc dữ liệu hoặc xác minh chữ ký cũ. Trong ứng dụng thực tế, RSA thường kết hợp **AEAD đối xứng, KMS/HSM và envelope encryption** thay vì trực tiếp xử lý mọi dữ liệu.
+**RSA is public-key cryptography with two core applications: RSA-OAEP for protecting small secrets/symmetric keys and RSA-PSS for digital signatures.** A secure system must use proper schemes and parameters, authenticate public keys, protect private keys, enforce purpose-based permissions, manage versions and cryptoperiods, plan rotation/revocation, audit operations, and preserve the ability to read legacy data or verify legacy signatures. In real applications, RSA commonly combines with **symmetric AEAD, KMS/HSM, and envelope encryption** rather than processing all data directly.

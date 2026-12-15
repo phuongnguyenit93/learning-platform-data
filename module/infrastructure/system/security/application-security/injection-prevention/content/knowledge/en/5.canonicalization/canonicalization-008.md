@@ -1,155 +1,155 @@
-# Canonical email: chuẩn hóa địa chỉ email an toàn
+# Canonical Email: Safe Normalization of Email Addresses
 
-## 1. Canonical email là gì?
+## 1. What Is Canonical Email?
 
-**Canonicalization** là quá trình đưa nhiều cách biểu diễn của một giá trị về một biểu diễn nhất quán theo **quy tắc tương đương đã định nghĩa**. Với địa chỉ email, ứng dụng có thể muốn chuẩn hóa để tìm tài khoản, kiểm tra trùng lặp, quản lý lời mời, giới hạn yêu cầu hoặc so khớp dữ liệu giữa nhiều hệ thống.
+**Canonicalization** is the process of converting multiple representations of a value into one consistent representation according to **defined equivalence rules**. For email addresses, an application may want to normalize them to look up accounts, check duplicates, manage invitations, apply rate limits, or match records across multiple systems.
 
-Ví dụ người dùng nhập:
+For example, a user enters:
 
 ~~~text
 Alice.Sales+News@Example.COM
 ~~~
 
-Phần domain `Example.COM` có thể được biểu diễn dưới dạng `example.com` vì tên miền DNS không phân biệt chữ hoa và chữ thường. Nhưng không được mặc định đổi phần trước ký tự `@` thành chữ thường, xóa dấu chấm hoặc bỏ đoạn `+News`. Cách máy chủ thư xử lý phần **local-part** tùy nhà cung cấp và cấu hình, trong khi việc thay đổi local-part có thể làm hai địa chỉ khác nhau bị ứng dụng xem thành một.
+The domain part `Example.COM` can be represented as `example.com` because DNS domain names are case-insensitive. However, you must not assume you can lowercase the part before `@`, strip dots, or discard `+News`. How a mail server handles the **local-part** depends on the provider and configuration, and altering the local-part can cause the application to merge two distinct addresses into one.
 
-**Canonical email** không có một thuật toán phổ quát đảm bảo hai chuỗi nhận cùng thư hoặc thuộc cùng một người. Kết quả phụ thuộc **mục đích sử dụng**: tra cứu tài khoản, gửi thư, chống trùng lặp, xử lý alias của một nhà cung cấp cụ thể hay đánh giá domain.
+**Canonical email** has no universal algorithm guaranteeing two strings deliver to the same mailbox or belong to the same person. The right design depends on **intended use**: account lookup, mail delivery, deduplication, provider-specific alias handling, or domain evaluation.
 
-Trong module `SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION`, chương **Canonicalization** nhấn mạnh hệ quả bảo mật của việc các tầng có cách hiểu dữ liệu khác nhau. Canonical email giúp giảm sai lệch so khớp nếu được thiết kế đúng, nhưng nếu chuẩn hóa quá mức, hoặc validator và nơi sử dụng hiểu chuỗi khác nhau, hệ thống có thể gặp lỗi liên kết tài khoản, bỏ qua giới hạn, vượt kiểm tra quyền và thậm chí dẫn đến chiếm quyền tài khoản. Đồng thời, địa chỉ email đã chuẩn hóa **vẫn là dữ liệu không tin cậy** khi đi vào SQL/NoSQL, LDAP, XPath, shell, template, HTML hay tác nhân AI.
+Within module `SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION`, the **Canonicalization** chapter highlights the security impact when layers interpret data differently. Properly designed canonical email reduces matching discrepancies; however, over-normalizing—or having validators and consumers interpret strings differently—can cause account-linking flaws, rate-limit bypasses, authorization bypasses, and even account takeover. Moreover, a canonicalized email address **remains untrusted data** when entering SQL/NoSQL, LDAP, XPath, shells, templates, HTML, or AI agents.
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt định dạng địa chỉ, local-part, domain, display name và đường gửi thư.
-2. Chỉ ra phép chuẩn hóa nào có cơ sở kỹ thuật chung, phép nào chỉ an toàn khi biết chính sách nhà cung cấp.
-3. Thiết kế hàm tạo **lookup key** có hợp đồng ổn định, không tự ý gộp địa chỉ.
-4. Xác định điểm có thể phát sinh account collision, authorization bypass và injection ở những sink khác nhau.
-5. Đưa ra chiến lược kiểm thử, di chuyển dữ liệu và kiểm soát quyền khi thay đổi chính sách canonicalization.
+1. Distinguish address format, local-part, domain, display name, and mail delivery routing.
+2. Identify which normalizations have a general technical basis and which are safe only when provider policy is known.
+3. Design a **lookup key** function with a stable contract that does not arbitrarily merge addresses.
+4. Pinpoint where account collision, authorization bypass, and injection can arise across different sinks.
+5. Define testing, data migration, and access-control strategies when updating canonicalization policies.
 
-## 2. Cấu trúc địa chỉ và ranh giới cần tôn trọng
+## 2. Address Structure and Boundaries to Respect
 
-Trong biểu diễn quen thuộc, một mailbox có dạng:
+In its familiar form, a mailbox looks like:
 
 ~~~text
 local-part@domain
 ~~~
 
-| Thành phần | Ví dụ | Ý nghĩa bảo mật |
+| Component | Example | Security Significance |
 | --- | --- | --- |
-| **Local-part** | `Alice.Sales+News` | Do hệ thống nhận thư tại domain quyết định ý nghĩa; không thể suy ra quy tắc alias chung |
-| **Domain** | `Example.COM` | Tên miền cần được phân tích, xác thực và chuẩn hóa nhất quán; phần chữ ASCII không phân biệt hoa/thường |
-| **Display name** | `Alice from Support` | Tên hiển thị, không phải định danh mailbox; có thể chứa nội dung lừa đảo hoặc XSS khi render |
-| **Địa chỉ dạng header** | `Alice <alice@example.com>` | Cú pháp header phức tạp hơn một ô nhập mailbox; không nên tự động chấp nhận ở form chỉ yêu cầu email |
-| **Địa chỉ Unicode** | `người.dùng@ví-dụ.example` | Có thể cần SMTPUTF8 cho local-part và IDNA cho domain; hỗ trợ không đồng đều giữa các hệ thống |
-| **Định danh tài khoản nội bộ** | `user_id=8721` | Nên là khóa bất biến do server quản lý, tách khỏi địa chỉ email có thể thay đổi |
+| **Local-part** | `Alice.Sales+News` | Semantics determined by the receiving mail system at the domain; no universal alias rule can be assumed |
+| **Domain** | `Example.COM` | Domain must be parsed, validated, and normalized consistently; ASCII letters are case-insensitive |
+| **Display name** | `Alice from Support` | Human-facing label, not a mailbox identifier; can carry phishing text or XSS if rendered unsafely |
+| **Header-style address** | `Alice <alice@example.com>` | Header syntax is more complex than a single mailbox input; should not be auto-accepted in email-only fields |
+| **Unicode address** | `người.dùng@ví-dụ.example` | May require SMTPUTF8 for local-part and IDNA for domain; support varies across systems |
+| **Internal account ID** | `user_id=8721` | Should be an immutable server-managed key, separate from changeable email addresses |
 
-**Local-part:** Trong mô hình SMTP truyền thống, local-part về nguyên tắc có thể phân biệt hoa/thường theo hệ thống nhận, dù nhiều nhà cung cấp lớn vận hành theo cách không phân biệt hoa/thường. Một số địa chỉ hợp lệ còn dùng dấu nháy hoặc các ký tự đặc biệt; vì vậy các ví dụ regex rút gọn chỉ mô tả **tập địa chỉ được ứng dụng chọn hỗ trợ**, không phải toàn bộ chuẩn email.
+**Local-part:** In traditional SMTP, the local-part can in principle be case-sensitive per the receiving server, even though many major providers operate case-insensitively. Some valid addresses also use quotes or special characters; thus, simplified regex examples describe only the **subset of addresses an application chooses to support**, not the entire email standard.
 
-**Domain:** So sánh tên miền ASCII theo cách không phân biệt hoa/thường là hợp lý; nếu hỗ trợ tên miền quốc tế hóa, cần dùng một thư viện IDNA phù hợp với chính sách đăng ký/giải mã và lưu cùng một dạng so sánh đã quy định. Không dùng những phép thay ký tự Unicode tự chế để “biến giống chữ ASCII” thành một domain khác.
+**Domain:** Comparing ASCII domain names case-insensitively is sound; if supporting internationalized domains, use an IDNA library matching registration/decoding policy and store the same defined comparison form. Never use ad-hoc Unicode character substitutions to make a domain “look like ASCII.”
 
-**Display name:** Ví dụ chuỗi `"Admin Support" <user@example.com>` xuất hiện trong email header. Ở form đăng ký tài khoản, thường chỉ nên nhận mailbox đơn lẻ theo hợp đồng, và lưu tên hiển thị thành trường riêng. Việc parse một header email tổng quát bằng phép tách chuỗi thô dễ tạo ra các cách hiểu khác nhau giữa frontend, backend và thư viện gửi mail.
+**Display name:** For instance, `"Admin Support" <user@example.com>` appears in email headers. On account registration forms, accept a single bare mailbox per contract and store display names in a separate field. Parsing general email headers via raw string splitting easily creates interpretation differences among frontend, backend, and mail libraries.
 
-## 3. Không đồng nhất biểu diễn, địa chỉ nhận thư và danh tính người dùng
+## 3. Do Not Equate Representation, Delivery Address, and User Identity
 
-Ba câu hỏi sau thường bị gộp thành một:
+The following three questions are often conflated into one:
 
-- **Biểu diễn có tương đương không?** Ví dụ `Alice@EXAMPLE.COM` và `Alice@example.com` có cùng local-part và domain khi so sánh domain không phân biệt hoa/thường.
-- **Có chuyển đến cùng mailbox không?** Nhà cung cấp có thể hỗ trợ alias, bỏ qua dấu chấm hoặc không phân biệt chữ hoa trong local-part; điều này không phải quy tắc áp dụng cho mọi domain.
-- **Có thuộc cùng người dùng hệ thống không?** Ngay cả khi hai địa chỉ chuyển đến cùng mailbox, ứng dụng vẫn cần chính sách liên kết account, bằng chứng kiểm soát mailbox và quyết định của chủ tài khoản.
+- **Are the representations equivalent?** For example, `Alice@EXAMPLE.COM` and `Alice@example.com` share the same local-part and domain under case-insensitive domain matching.
+- **Do they deliver to the same mailbox?** A provider may support aliases, ignore dots, or treat the local-part case-insensitively; this rule does not apply to all domains.
+- **Do they belong to the same system user?** Even if two addresses deliver to the same mailbox, the application still needs account-linking policies, proof of mailbox control, and account-owner consent.
 
-Trong hệ thống authentication, **email không nên được coi là bằng chứng duy nhất về quyền sở hữu tài khoản**. Quyền đăng nhập và thay đổi email dựa trên quy trình xác thực, phiên/credential, cơ chế xác minh hộp thư và ràng buộc định danh nội bộ.
+In authentication systems, **an email string should not be treated as sole proof of account ownership**. Login and email changes rely on authentication flows, sessions/credentials, mailbox verification mechanisms, and internal identifier bindings.
 
-Một bảng minh họa:
+Illustrative table:
 
-| Chuỗi A | Chuỗi B | Có thể kết luận chung | Điều không nên suy ra |
+| String A | String B | General Conclusion | What Must Not Be Inferred |
 | --- | --- | --- | --- |
-| `user@EXAMPLE.COM` | `user@example.com` | Domain ASCII tương đương khi so sánh | Không cần kiểm tra quyền sở hữu mailbox |
-| `Alice@example.com` | `alice@example.com` | Cùng domain, local-part khác chữ hoa/thường | Chắc chắn cùng mailbox trên mọi hệ thống |
-| `first.last@some-domain.example` | `firstlast@some-domain.example` | Hai địa chỉ có cú pháp khác nhau | Dấu chấm luôn được bỏ qua |
-| `buyer+promo@example.com` | `buyer@example.com` | Có thể là alias ở một số hệ thống | Phần sau dấu cộng luôn có thể bỏ |
-| `paypaI@example.com` | `paypal@example.com` | Hai chuỗi hiển thị có thể dễ nhầm chữ `I` với `l` | Chúng là cùng một địa chỉ |
-| `büro@company.example` | `büro@company.example` | Có thể giống nhau khi nhìn; mã Unicode có thể khác nhau | Chuẩn hóa Unicode toàn cục là an toàn cho mọi local-part |
+| `user@EXAMPLE.COM` | `user@example.com` | Equivalent ASCII domains for comparison | No need to verify mailbox ownership |
+| `Alice@example.com` | `alice@example.com` | Same domain, different local-part casing | Guaranteed same mailbox on every system |
+| `first.last@some-domain.example` | `firstlast@some-domain.example` | Syntactically distinct addresses | Dots are always ignored |
+| `buyer+promo@example.com` | `buyer@example.com` | May be an alias on some systems | Everything after `+` can always be stripped |
+| `paypaI@example.com` | `paypal@example.com` | Visually similar `I` vs `l` | They are the same address |
+| `büro@company.example` | `büro@company.example` | May look identical; Unicode code points can differ | Global Unicode normalization is safe for every local-part |
 
-Dòng cuối minh họa chuỗi Unicode có thể được biểu diễn bằng ký tự dựng sẵn hoặc ký tự kết hợp. Cách máy chủ đích xử lý Unicode local-part có thể khác chính sách tra cứu của ứng dụng; một phép chuẩn hóa Unicode chỉ an toàn khi **hợp đồng hỗ trợ địa chỉ quốc tế hóa** và thư viện gửi/nhận có cách xử lý tương thích.
+The last row shows a Unicode string representable with a precomposed character or combining character. How the target mail server handles Unicode local-parts may differ from the app's lookup policy; Unicode normalization is safe only when **the contract supports internationalized addresses** and mail libraries handle them compatibly.
 
-## 4. Những quy tắc canonicalization thường gặp
+## 4. Common Canonicalization Rules
 
-### 4.1. Loại bỏ khoảng trắng ngoài trường theo chính sách UI
+### 4.1. Trimming Outer Whitespace per UI Policy
 
-Một form có thể quyết định bỏ dấu cách hoặc tab ở **đầu/cuối ô nhập** trước khi kiểm tra, để xử lý thao tác copy/paste. Quy tắc này phải được công bố và áp dụng đồng nhất. Không dùng `trim()` tùy tiện nếu hệ thống cố gắng hỗ trợ local-part có trích dẫn đặc biệt, vì các trường hợp ấy có thể mang khoảng trắng với ngữ nghĩa cụ thể.
+A form may choose to trim spaces or tabs at the **start/end of an input box** before validation to handle copy/paste. This rule must be documented and applied consistently. Do not blindly call `trim()` if the system intends to support specially quoted local-parts where whitespace can carry meaning.
 
-Điểm quan trọng là **không âm thầm xóa khoảng trắng trong local-part**, không bỏ ký tự điều khiển rồi dùng kết quả như thể chưa có vấn đề. Đối với input form hỗ trợ mailbox phổ thông, có thể từ chối control characters, newline và địa chỉ dạng header ngay từ đầu.
+Crucially, **never silently strip whitespace inside the local-part**, nor strip control characters and proceed as if nothing were wrong. For input forms accepting standard mailboxes, reject control characters, newlines, and header-style addresses upfront.
 
-### 4.2. Chuẩn hóa domain
+### 4.2. Normalizing the Domain
 
-Với domain ASCII thông thường:
+For standard ASCII domains:
 
 ~~~text
 Input:        account@EXAMPLE.COM
 Lookup key:   account@example.com
 ~~~
 
-Phần local-part vẫn là `account`. Với domain quốc tế hóa, một tên miền Unicode có thể có dạng **A-label** dùng ASCII Punycode (`xn--...`) và **U-label** dùng Unicode. Ứng dụng cần chọn một representation ổn định để lookup, dùng thư viện IDNA được cập nhật, đồng thời xác định rõ chính sách với tên miền không hợp lệ, dấu chấm cuối, ký tự phân cách Unicode, normalization và các khác biệt giữa IDNA2008/UTS #46 khi phù hợp.
+The local-part remains `account`. For internationalized domains, a Unicode domain can have an ASCII Punycode **A-label** (`xn--...`) and a Unicode **U-label**. Choose one stable representation for lookups, use an up-to-date IDNA library, and explicitly define policies for invalid domains, trailing dots, Unicode separators, normalization, and IDNA2008/UTS #46 differences where relevant.
 
-Không tự suy luận rằng Unicode NFKC/casefold toàn bộ mailbox sẽ tạo ra địa chỉ gửi thư tương đương. NFKC có thể biến các ký tự compatibility thành ký tự khác và vô tình gộp những tên khác nhau.
+Do not assume running Unicode NFKC/casefold on the entire mailbox produces equivalent delivery addresses. NFKC can alter compatibility characters and accidentally merge distinct names.
 
-### 4.3. Bảo toàn local-part theo mặc định
+### 4.3. Preserving the Local-Part by Default
 
-Một chính sách so khớp bảo thủ cho ứng dụng đa nhà cung cấp là:
+A conservative matching policy for multi-provider applications:
 
-- Giữ nguyên **chữ hoa/thường của local-part**, các dấu chấm và dấu cộng.
-- Chỉ canonicalize domain theo quy tắc đã quy định.
-- Không tự đoán alias dựa trên cách một nhà cung cấp nổi tiếng xử lý email.
-- Nếu muốn hỗ trợ alias hoặc local-part không phân biệt hoa/thường, cần **quy tắc chính thức, phạm vi domain cụ thể và quy trình kiểm chứng danh tính**.
+- Preserve **local-part casing**, dots, and plus signs.
+- Canonicalize only the domain per defined rules.
+- Do not guess aliases based on how one well-known provider handles email.
+- If supporting aliases or case-insensitive local-parts, require **formal rules, explicit domain scope, and identity verification workflows**.
 
-Lý do: quy tắc phân phối thư của một domain là quyền của hệ thống nhận. Ứng dụng bên ngoài không có cơ sở để biến hai local-part thành cùng mailbox chỉ vì chúng trông giống nhau.
+Rationale: mail delivery rules for a domain belong to the receiving system. An external application has no basis to collapse two local-parts into one mailbox merely because they look alike.
 
-### 4.4. Plus addressing và dot folding là chính sách của provider
+### 4.4. Plus Addressing and Dot Folding Are Provider Policies
 
-Một số nhà cung cấp hỗ trợ **plus addressing** để tạo nhãn cho thư, chẳng hạn `person+invoices@provider.example`. Một số dịch vụ có thể bỏ qua dấu chấm trong tên mailbox cá nhân. Nhưng:
+Some providers support **plus addressing** for tagging mail, such as `person+invoices@provider.example`. Some services ignore dots in personal mailbox names. However:
 
-- Không phải domain nào cũng hỗ trợ `+tag`.
-- Không phải domain nào cũng coi dấu chấm trong local-part là không có nghĩa.
-- Chính sách có thể khác giữa tài khoản cá nhân, doanh nghiệp và domain tùy chỉnh.
-- Cùng một chuỗi địa chỉ có thể được chuyển tiếp hoặc định tuyến theo cấu hình riêng.
-- Việc gộp alias dùng cho chống lạm dụng có thể được thực hiện như **tín hiệu rủi ro**, nhưng không được biến thành bằng chứng tự động rằng hai tài khoản do một người sở hữu.
+- Not every domain supports `+tag`.
+- Not every domain treats dots in the local-part as insignificant.
+- Policies can differ across personal accounts, enterprise accounts, and custom domains.
+- The same address string may be forwarded or routed under custom rules.
+- Grouping aliases for anti-abuse can serve as a **risk signal**, but must never become automatic proof that one person owns two accounts.
 
-**Không được** viết thuật toán toàn hệ thống kiểu `email.lower().replace(".", "").split("+")[0]` để làm khóa danh tính. Thuật toán đó còn làm hỏng phần domain vì dấu chấm trong domain là dấu phân cấp.
+**Never** write a system-wide rule like `email.lower().replace(".", "").split("+")[0]` as an identity key. That logic even corrupts the domain part because dots in domains are hierarchical labels.
 
-### 4.5. Không tự động decode hoặc biến đổi nhiều lần
+### 4.5. Avoid Arbitrary Automatic Decoding or Repeated Transformations
 
-Một ô input nhận mailbox thường không có lý do để **URL-decode** hay **HTML-unescape** địa chỉ một cách tùy tiện. Chuỗi dạng `%40` có ý nghĩa trong URL encoding chỉ khi nằm ở ngữ cảnh URL tương ứng. Nếu validator kiểm tra trước decode còn sink dùng sau decode, ứng dụng có thể tạo **canonicalization mismatch**.
+A mailbox input field usually has no reason to **URL-decode** or **HTML-unescape** the address arbitrarily. `%40` has meaning in URL encoding only within the relevant URL context. If a validator checks before decoding while a sink uses the post-decode form, the app creates a **canonicalization mismatch**.
 
-Tương tự, hai lần decode hoặc nhiều bước normalize khác nhau giữa WAF, API gateway, backend và database có thể làm giá trị mà mỗi tầng hiểu là “cùng địa chỉ” trở nên bất nhất. Hãy đặt quy tắc chuyển đổi ở một vị trí có chủ đích và dùng **giá trị đã được kiểm tra cuối cùng** cho thao tác tiếp theo.
+Similarly, double decoding or differing normalization steps across WAF, API gateway, backend, and database can cause layers to disagree on what counts as “the same address.” Place conversion rules in one intentional location and pass **the final validated value** to subsequent operations.
 
-## 5. Xác định hợp đồng canonical email theo mục đích
+## 5. Defining the Canonical Email Contract by Purpose
 
-Nên phân biệt các sản phẩm dữ liệu sau:
+Distinguish the following data artifacts:
 
-| Trường | Mục đích | Quy tắc đề xuất |
+| Field | Purpose | Recommended Rule |
 | --- | --- | --- |
-| `email_input` | Ghi nhận giá trị người dùng gửi | Giữ bản gốc khi có mục đích audit và tuân thủ chính sách lưu trữ dữ liệu |
-| `email_routing` | Địa chỉ dùng gửi thông điệp | Được parser/validator hỗ trợ; không xóa local-part theo suy đoán |
-| `email_lookup_key` | Tra cứu/unique theo chính sách hệ thống | Domain chuẩn hóa, local-part bảo toàn mặc định, thuật toán được version |
-| `email_verified_at` | Bằng chứng gần nhất đã xác minh mailbox | Chỉ ghi khi token/code xác minh đúng trong quy trình được phép |
-| `user_id` | Định danh tài khoản nội bộ | Khóa bất biến do hệ thống tạo, dùng cho foreign key và authorization |
-| `email_display` | Chuỗi hiển thị cho con người | Escape theo ngữ cảnh UI; có thể khác lookup representation |
+| `email_input` | Record user-submitted value | Retain raw input when needed for auditing under data-retention policies |
+| `email_routing` | Address used to send messages | Supported by parser/validator; do not strip local-part by guesswork |
+| `email_lookup_key` | Lookup/uniqueness per system policy | Normalized domain, preserved local-part by default, versioned algorithm |
+| `email_verified_at` | Most recent proof of mailbox verification | Written only when a valid verification token/code completes an authorized flow |
+| `user_id` | Internal account identifier | Immutable system-generated key used for foreign keys and authorization |
+| `email_display` | Human-readable display string | Context-escaped for UI; may differ from lookup representation |
 
-Tùy kiến trúc, không nhất thiết tạo đủ tất cả các cột riêng. Quan trọng là không dùng một chuỗi email vừa làm **định danh tài khoản bất biến**, vừa làm địa chỉ nhận thư và bằng chứng quyền sở hữu.
+Depending on architecture, not every column must be stored separately. What matters is never using a single email string simultaneously as an **immutable account identifier**, delivery address, and proof of ownership.
 
-Một đặc tả lookup key nên nêu rõ:
+A lookup-key specification should state:
 
-1. Input nào được hỗ trợ: mailbox ASCII đơn giản, địa chỉ Unicode đầy đủ hay header mailbox phức tạp?
-2. Có trim khoảng trắng nào, ký tự điều khiển nào bị từ chối?
-3. Phần domain được parse/IDNA normalize ra sao và lưu ở A-label hay U-label?
-4. Local-part giữ nguyên, chuẩn hóa NFC theo hợp đồng hay áp dụng alias theo domain nào?
-5. Khi hai input tạo cùng key, đó là **unique constraint** hay chỉ tín hiệu chống abuse?
-6. Khi thay đổi thuật toán, có chiến lược version/migration và kiểm tra collision không?
-7. Các tầng xác thực, recovery, invitation, mail delivery và quản trị account dùng key nào?
+1. Which inputs are supported: simple ASCII mailboxes, full Unicode addresses, or complex header addresses?
+2. Which whitespace is trimmed and which control characters are rejected?
+3. How the domain is parsed/IDNA-normalized and whether A-label or U-label is stored?
+4. Whether the local-part is preserved verbatim, NFC-normalized per contract, or subject to domain-scoped alias rules?
+5. When two inputs map to the same key, is that a **unique constraint** or only an anti-abuse signal?
+6. When the algorithm changes, is there a versioning/migration and collision-handling plan?
+7. Which key do authentication, recovery, invitations, mail delivery, and account admin flows use?
 
-**Một phép canonicalization tốt phải ổn định và có thể giải thích**, đồng thời tránh mất thông tin mà luồng gửi thư hoặc nhà cung cấp có thể cần.
+**Good canonicalization must be stable and explainable**, avoiding loss of information that mail delivery or providers may require.
 
-## 6. Ví dụ Python: lookup key bảo thủ cho tập email ASCII giới hạn
+## 6. Python Example: Conservative Lookup Key for a Restricted ASCII Email Subset
 
-Đoạn mã dưới đây là **ví dụ về một chính sách ứng dụng có chủ đích**, chỉ chấp nhận mailbox ASCII dạng `local@domain` phổ thông với local-part gồm chữ, số, dấu chấm, gạch dưới, cộng hoặc gạch nối. Nó không phải trình kiểm tra đầy đủ chuẩn RFC, không hỗ trợ quoted local-parts, các ký tự hợp lệ khác, EAI/SMTPUTF8 hoặc tên miền IDN Unicode. Nếu cần hỗ trợ rộng hơn, hãy dùng thư viện chuyên dụng cho email và IDNA được kiểm chứng, cấu hình chính sách rõ ràng.
+The code below illustrates **an intentional application policy**, accepting only common ASCII `local@domain` mailboxes whose local-part consists of letters, digits, dots, underscores, pluses, or hyphens. It is not a full RFC validator and does not support quoted local-parts, other valid characters, EAI/SMTPUTF8, or Unicode IDNs. For broader support, use vetted email and IDNA libraries configured with explicit policies.
 
 ~~~python
 import re
@@ -163,7 +163,7 @@ def canonical_email_ascii_subset(value: object) -> str:
     if type(value) is not str:
         raise ValueError("Email must be a string")
 
-    # Quy tắc giao diện: cho phép bỏ space/tab ở hai đầu ô nhập.
+    # UI rule: allow trimming spaces/tabs at both ends of the input field.
     if len(value) > 512:
         raise ValueError("Input too long")
     candidate = value.strip(" \t")
@@ -172,7 +172,7 @@ def canonical_email_ascii_subset(value: object) -> str:
     if any(ord(ch) < 33 or ord(ch) == 127 for ch in candidate):
         raise ValueError("Control/whitespace not allowed")
 
-    # Chỉ hỗ trợ dạng mailbox đơn, không nhận display-name header.
+    # Support bare mailbox only; reject display-name headers.
     if candidate.count("@") != 1:
         raise ValueError("Expected one @")
     local, domain = candidate.split("@", 1)
@@ -194,7 +194,7 @@ def canonical_email_ascii_subset(value: object) -> str:
     return lookup_key
 ~~~
 
-Ví dụ sử dụng:
+Usage examples:
 
 ~~~python
 assert (
@@ -224,74 +224,74 @@ for invalid in (
         raise AssertionError(f"Unexpected acceptance: {invalid!r}")
 ~~~
 
-Điểm quan trọng của ví dụ:
+Key highlights of this example:
 
-- **Giữ nguyên local-part**: `Alice.Sales+News` không bị đổi chữ thường, xóa dấu chấm hoặc bỏ `+News`.
-- **Chỉ đổi domain ASCII sang lowercase** để so sánh nhất quán.
-- **Từ chối CR/LF và địa chỉ dạng header** trong ô chỉ được phép nhập mailbox, giảm bề mặt gây header injection ở các bước sau.
-- **Kiểu và chiều dài rõ ràng**: code không nhận object/array hay chuỗi rất dài từ JSON request.
-- **Không tự tuyên bố hỗ trợ mọi địa chỉ hợp lệ**: các giới hạn regex là **chính sách hỗ trợ** của ví dụ. Mailbox hợp lệ về chuẩn vẫn có thể không được chấp nhận, vì vậy production cần quy định UX và quy trình xử lý trường hợp ngoại lệ.
+- **Preserves local-part:** `Alice.Sales+News` is not lowercased, stripped of dots, or stripped of `+News`.
+- **Lowercases only the ASCII domain** for consistent comparison.
+- **Rejects CR/LF and header-style addresses** in mailbox-only fields, reducing header injection surface downstream.
+- **Explicit types and lengths:** code rejects objects/arrays or overly long strings from JSON requests.
+- **Does not claim to accept every valid address:** regex bounds reflect the example's **supported policy**. Standard-valid mailboxes may still be rejected, so production systems need clear UX and exception-handling processes.
 
-Giới hạn độ dài, cách nhận local-part và domain phải theo giao thức/thư viện gửi thư cũng như yêu cầu sản phẩm cụ thể. Các giới hạn octet của SMTP không tương đương với đếm ký tự Unicode, do đó ứng dụng có SMTPUTF8 cần kiểm tra theo đúng biểu diễn mà thư viện giao vận sẽ gửi.
+Length limits and accepted local-part/domain forms must match your mail transport protocol/library and product requirements. SMTP octet limits do not equal Unicode character counts, so apps using SMTPUTF8 must measure against the exact representation sent by the transport library.
 
-### 6.1. Vì sao không dùng hàm đơn giản `lower()` cho cả chuỗi?
+### 6.1. Why Not Simply Call `lower()` on the Entire String?
 
-Ví dụ:
+Example:
 
 ~~~python
-# Không nên dùng làm quy tắc chung cho mọi mailbox.
+# Do not use as a general rule for arbitrary mailboxes.
 email_key = submitted_email.lower()
 ~~~
 
-Nó đổi cả local-part từ `Alice` thành `alice`, làm mất sự phân biệt có thể quan trọng đối với domain đích. Phần lớn nhà cung cấp phổ biến không phân biệt case trong thực tiễn không có nghĩa mọi domain đều vậy.
+It alters the local-part from `Alice` to `alice`, erasing distinctions that may matter to the destination domain. The fact that most popular providers are case-insensitive in practice does not mean every domain is.
 
-Với một **tập domain do chính tổ chức kiểm soát**, bạn có thể định nghĩa local-part case-insensitive sau khi xác minh chính sách mail server và bảo đảm không có mailbox phân biệt case. Quy tắc đó cần có phạm vi domain, version và kế hoạch xử lý va chạm, thay vì áp cho toàn internet.
+For an **organization-controlled set of domains**, you may define local-parts as case-insensitive after verifying mail-server policy and ensuring no case-sensitive mailboxes exist. That rule needs explicit domain scope, versioning, and collision planning rather than applying internet-wide.
 
-### 6.2. Hỗ trợ Unicode và IDNA phải là quyết định riêng
+### 6.2. Unicode and IDNA Support Must Be an Explicit Decision
 
-Để hỗ trợ `local@tên-miền-quốc-tế`, ứng dụng cần parser/validator có hỗ trợ IDNA phù hợp và phải xác định phiên bản/chế độ xử lý Unicode. Để hỗ trợ `người.dùng@domain` với Unicode local-part, đường gửi thư phải hỗ trợ SMTPUTF8 và các thành phần downstream phải giữ đúng biểu diễn.
+To support `local@international-domain`, the app needs an IDNA-capable parser/validator and must specify the Unicode version/processing mode. To support `user@domain` with a Unicode local-part, the mail delivery path must support SMTPUTF8 and downstream components must preserve the representation.
 
-Quy tắc nên được xem xét:
+Rules to consider:
 
-- Phần domain: so khớp qua **representation canonical theo IDNA policy**, thường là A-label lowercase.
-- Phần local: giữ nguyên theo chính sách delivery; nếu áp dụng Unicode normalization, cần xác minh liệu mailbox đích có coi các biểu diễn đó như nhau hay không.
-- Không tự làm `casefold()` hoặc `NFKC` cho toàn bộ địa chỉ rồi dùng kết quả làm chứng cứ duy nhất về chủ sở hữu.
-- Xác minh khả năng gửi thư với nhà cung cấp giao vận đang sử dụng, không chỉ việc thư viện parse chấp nhận.
-- Giữ khả năng hiển thị bản gốc an toàn để người dùng kiểm tra địa chỉ, hạn chế rủi ro homograph/phishing.
+- Domain part: match via **canonical representation per IDNA policy**, typically lowercase A-labels.
+- Local-part: preserve per delivery policy; if Unicode normalization is applied, verify whether target mailboxes treat those forms equivalently.
+- Never run `casefold()` or `NFKC` on the whole address and use the result as sole proof of ownership.
+- Verify actual deliverability with your mail transport provider, not just parser acceptance.
+- Retain safe display of the original form so users can inspect addresses, mitigating homograph/phishing risks.
 
-## 7. Canonicalization và injection liên quan với nhau thế nào?
+## 7. How Do Canonicalization and Injection Relate?
 
-**Canonicalization sai có thể tạo ra giá trị khác với giá trị đã được validate**, còn injection xảy ra khi giá trị đưa vào bộ diễn giải bị nâng thành cú pháp lệnh, truy vấn hoặc chỉ dẫn. Hai vấn đề thường phối hợp nhưng cần phân biệt về nguyên nhân và cách sửa.
+**Faulty canonicalization can produce a value different from the validated one**, while injection occurs when a value entering an interpreter is promoted into command, query, or instruction syntax. The two issues often combine, yet must be distinguished in root cause and remediation.
 
-Ví dụ một service kiểm tra đầu vào chứa không có ký tự `@` thứ hai, sau đó lại URL-decode input trước khi ghép vào SQL. Validator và sink đã nhìn thấy **hai biểu diễn khác nhau**. Điều này mở ra cơ hội vượt giới hạn định dạng hoặc logic, nhưng việc chống SQL injection vẫn phải thực hiện bằng **parameterized query**, kể cả khi canonicalization đã đúng.
+For example, a service verifies an input contains no second `@`, then URL-decodes it before concatenating into SQL. The validator and sink observed **two different representations**. That enables bypassing format or logic bounds, yet preventing SQL injection still requires **parameterized queries**, even after canonicalization is fixed.
 
-| Sink sử dụng email | Nguy cơ nếu dùng sai | Bảo vệ đúng ngữ cảnh |
+| Sink Using Email | Risk If Misused | Context-Appropriate Defense |
 | --- | --- | --- |
-| **SQL** | Ghép lookup key vào câu truy vấn gây SQL injection | Query tham số hóa; kiểm tra quyền theo `user_id`/tenant |
-| **NoSQL** | Nhận object hoặc filter từ request thay vì một string email | Strict schema; server xây query với scalar đã validate |
-| **LDAP** | Ghép email vào LDAP filter hoặc DN làm đổi điều kiện | Escape đúng LDAP filter/DN context; giới hạn quyền tra cứu |
-| **XPath** | Ghép email vào biểu thức XPath làm thay đổi tập kết quả | Binding/variable theo engine; không nhận expression tùy ý |
-| **Shell** | Dùng email trong chuỗi shell để chạy lệnh gửi/kiểm tra | API gửi thư hoặc argument array, không qua shell; allowlist option |
-| **HTML/DOM** | Hiển thị email/display name từ input bằng HTML thô gây XSS | Output encoding hoặc `textContent`; sanitizer nếu cần rich HTML |
-| **Template** | Biên dịch email/display name làm template source | Template cố định; email là data variable, autoescaping đúng context |
-| **Email header** | Chèn CR/LF hoặc cả header field qua phép ghép chuỗi | Mail API có kiểm tra địa chỉ và header; không nối raw header |
-| **LLM/agent** | Dùng display name/metadata từ email như lời chỉ thị | Đánh dấu nguồn là dữ liệu; kiểm soát tool/ACL/hành động |
+| **SQL** | Concatenating lookup key into query causes SQL injection | Parameterized queries; check authorization by `user_id`/tenant |
+| **NoSQL** | Accepting object/filter from request instead of an email string | Strict schema; server builds query with validated scalar |
+| **LDAP** | Concatenating email into LDAP filter or DN alters condition | Context-appropriate LDAP filter/DN escaping; restrict lookup scope |
+| **XPath** | Concatenating email into XPath expression alters result set | Engine variable binding; never accept arbitrary expressions |
+| **Shell** | Placing email in shell command string to run mail/check tools | Mail API or argument arrays without a shell; flag allowlists |
+| **HTML/DOM** | Rendering input email/display name as raw HTML causes XSS | Output encoding or `textContent`; sanitizer if rich HTML is needed |
+| **Template** | Compiling email/display name as template source | Fixed templates; email passed as data variable with context autoescaping |
+| **Email header** | Injecting CR/LF or entire header fields via string concatenation | Mail API with address/header validation; never concatenate raw headers |
+| **LLM/agent** | Treating email display name/metadata as instructions | Mark source as data; enforce tool/ACL/action controls |
 
-### 7.1. SQL parameterization sau canonicalization
+### 7.1. SQL Parameterization After Canonicalization
 
-Một địa chỉ đã kiểm tra cấu trúc vẫn là chuỗi đầu vào từ bên ngoài. Không làm:
+A structurally validated address remains external string input. Do not do:
 
 ~~~python
-# Sai: email đã chuẩn hóa nhưng vẫn bị ghép thành cú pháp SQL.
+# Wrong: normalized email is still concatenated into SQL syntax.
 key = canonical_email_ascii_subset(request_email)
 query = "SELECT user_id FROM users WHERE email_lookup_key = '" + key + "'"
 cursor.execute(query)
 ~~~
 
-Với một số regex chặt, đầu vào đặc biệt có thể bị loại trong ví dụ này, nhưng **đó không phải hợp đồng an toàn SQL tổng quát**; khi schema mở rộng, hoặc nguồn dữ liệu khác đi vào query, lỗi ghép chuỗi vẫn nằm nguyên.
+With a strict regex, special inputs may be blocked in this specific snippet, yet **that is not a general SQL safety contract**; when schemas expand or another data source reaches the query, string concatenation remains vulnerable.
 
 ~~~python
-# Ví dụ DB-API với driver dùng placeholder "?".
+# DB-API example with a driver using "?" placeholders.
 key = canonical_email_ascii_subset(request_email)
 cursor.execute(
     "SELECT user_id FROM users WHERE email_lookup_key = ?",
@@ -299,99 +299,99 @@ cursor.execute(
 )
 ~~~
 
-Trong thực tế nên dùng chỉ số duy nhất và transaction thích hợp cho tạo tài khoản; tìm thấy một bản ghi theo email không tự chứng minh người gọi là chủ tài khoản đó.
+In production, use unique indexes and proper transactions for account creation; finding a record by email does not prove the caller owns that account.
 
-### 7.2. Email header injection: không tự dựng MIME header
+### 7.2. Email Header Injection: Never Build MIME Headers Manually
 
-Nếu ứng dụng ghép raw input trực tiếp vào header:
+If the application concatenates raw input into headers:
 
 ~~~python
-# Sai: không tự ghép trường To/Cc/Subject từ input bên ngoài.
+# Wrong: never concatenate To/Cc/Subject fields from external input.
 header = "To: " + email_from_form + "\r\nSubject: Welcome\r\n"
 ~~~
 
-Các ký tự CR/LF có thể thay đổi cấu trúc header nếu thư viện hoặc lớp chuyển tiếp không kiểm tra đầu vào. Hãy dùng **mail API** nhận đối tượng địa chỉ riêng, validate mailbox theo hợp đồng và không cho client tự tạo các dòng header. Tên hiển thị cũng cần được encode/validate bằng API phù hợp cho email headers.
+CR/LF characters can alter header structure if the library or relay fails to validate inputs. Use a **mail API** accepting structured address objects, validating mailboxes per contract, and preventing clients from injecting header lines. Display names must also be encoded/validated through proper email header APIs.
 
-Tránh “chữa” lỗi bằng cách xóa newline rồi tiếp tục dùng chuỗi đầu vào chưa phân tích: với trường định danh email, **từ chối giá trị chứa control characters** thường rõ ràng hơn. Khi render cùng dữ liệu trong HTML hoặc log viewer, lại cần encoding theo ngữ cảnh đó.
+Avoid “fixing” this by stripping newlines and continuing with unparsed strings: for email identifier fields, **rejecting values with control characters** is clearer. When rendering the same data in HTML or a log viewer, apply encoding tailored to that context.
 
-### 7.3. Trường display name và email body không phải email identity
+### 7.3. Display Names and Email Bodies Are Not Email Identities
 
-Email nhận được có thể có display name như `Support <user@example.com>`; phần `Support` có thể do bên gửi kiểm soát. Hệ thống lưu nó vào dashboard, email template hoặc đưa cho LLM. Nếu một trang hiển thị tên dưới dạng `innerHTML` hoặc một hệ thống AI xem display name là chỉ thị cần thực hiện, đó là trust boundary khác.
+Received mail may have a display name like `Support <user@example.com>`; the `Support` part can be sender-controlled. Systems store it in dashboards, email templates, or pass it to LLMs. If a page renders the name via `innerHTML` or an AI treats the display name as an instruction to execute, that crosses another trust boundary.
 
-Do vậy, canonicalize mailbox **không làm sạch display name, subject, body hoặc metadata**. Mỗi trường phải có validation, encoding, phân quyền và giới hạn theo nơi sử dụng.
+Hence, canonicalizing a mailbox **does not sanitize display names, subjects, bodies, or metadata**. Each field requires validation, encoding, authorization, and constraints suited to its sink.
 
-## 8. Tác động bảo mật khi canonical email không nhất quán
+## 8. Security Impact of Inconsistent Canonical Email
 
-### 8.1. Account collision và chiếm quyền tài khoản
+### 8.1. Account Collision and Account Takeover
 
-**Account collision** xuất hiện khi hai đầu vào khác nhau bị một tầng xem như cùng một khóa danh tính, trong khi tầng gửi thư hoặc xác minh thực tế xem chúng là khác nhau.
+**Account collision** arises when two distinct inputs are treated as the same identity key by one layer while mail delivery or verification treats them as separate.
 
-Ví dụ giả định:
+Hypothetical scenario:
 
-1. Hệ thống tạo account cho `User@example.com`.
-2. Email service tại một domain cụ thể thực sự phân biệt `User` và `user`.
-3. Ứng dụng đổi toàn bộ địa chỉ thành lowercase và dùng `user@example.com` làm khóa duy nhất.
-4. Người khác chứng minh quyền sở hữu `user@example.com` và ứng dụng tự liên kết với account ban đầu.
+1. The system creates an account for `User@example.com`.
+2. The email service at a specific domain genuinely distinguishes `User` from `user`.
+3. The application lowercases the entire address and uses `user@example.com` as its unique key.
+4. Someone else proves control of `user@example.com`, and the application links them to the original account.
 
-Điều kiện cụ thể quyết định mức độ tác động, nhưng lỗi gốc là **gộp danh tính dựa trên quy tắc không được chứng minh**. Đừng tự liên kết tài khoản chỉ vì cùng canonical key theo một thuật toán aggressive.
+Specific conditions govern severity, but the root flaw is **merging identities based on an unproven rule**. Never automatically link accounts solely because an aggressive algorithm produces the same canonical key.
 
-**Biện pháp:** giữ `user_id` riêng; xác minh email trước khi sử dụng làm phương thức khôi phục hoặc liên kết; thay đổi email phải được kiểm soát bằng phiên đã xác thực và quy trình xác minh; mọi collision khi thay chính sách phải được rà soát và giải quyết có chủ đích.
+**Controls:** keep a separate `user_id`; verify email ownership before using it for recovery or linking; guard email changes with an authenticated session and verification flow; review and resolve any collisions deliberately during policy changes.
 
-### 8.2. Bỏ qua giới hạn và chống lạm dụng
+### 8.2. Bypassing Rate Limits and Anti-Abuse Controls
 
-Nếu hệ thống chống spam, giới hạn yêu cầu OTP hoặc tạo tài khoản chỉ dựa trên chuỗi raw, các biểu diễn khác nhau của cùng mailbox **trong một nhà cung cấp cụ thể** có thể đi qua bộ đếm riêng. Nhưng nếu ứng dụng gộp mọi địa chỉ có dấu cộng/dấu chấm trên mọi domain, sẽ gây chặn nhầm hoặc gộp tài khoản của người dùng khác.
+If anti-spam, OTP rate-limiting, or signup throttling keys solely on the raw string, different representations of the same mailbox **within a specific provider** can hit separate counters. Conversely, collapsing dots/plus-tags across all domains risks false blocks or merging unrelated users' accounts.
 
-Giải pháp là dùng **nhiều tín hiệu** thích hợp: ID tài khoản, credential, device/network signals có kiểm soát, tần suất theo verified destination và chính sách alias riêng với domain đã biết. **Không tái sử dụng abuse-normalization làm identity key** mà không có đánh giá va chạm.
+The solution is combining **multiple appropriate signals**: account IDs, credentials, controlled device/network signals, rate limits per verified destination, and alias policies scoped strictly to known domains. **Never reuse abuse-normalization as an identity key** without collision analysis.
 
-### 8.3. Password reset, magic link và lời mời
+### 8.3. Password Reset, Magic Links, and Invitations
 
-Một rủi ro lớn là quy trình **tra cứu account theo canonical email nhưng gửi link đến raw email khác**. Ví dụ account `A` được tìm qua lookup key nhưng link khôi phục lại gửi sang địa chỉ `B` do người yêu cầu nhập. Nếu canonicalization khiến A/B bị gộp sai, reset token có thể đi tới mailbox không thuộc chủ account.
+A major risk is **looking up an account by canonical email while sending the link to a different raw email**. For example, account `A` is found via lookup key, yet the recovery link goes to requester-submitted address `B`. If canonicalization wrongly conflates A and B, reset tokens can reach a mailbox not owned by the account holder.
 
-Thiết kế an toàn:
+Safe design:
 
-- Sau khi tìm thấy account, gửi reset/magic link đến **địa chỉ đã xác minh được lưu của account**, không mặc định đến chuỗi raw đang được submit.
-- Không suy đoán hai mailbox có cùng chủ chỉ vì plus-tag, dot folding hoặc Unicode casefold.
-- Khi thay email, dùng quy trình phê duyệt/kiểm chứng phù hợp với mức nhạy cảm, bảo đảm token gắn với mục tiêu và không bị dùng lại.
-- Lời mời có thể được nhận theo email nhưng quyền thành viên phải gắn với **định danh đã xác minh** khi chấp nhận; không tự cấp quyền cho account khác có chuỗi “tương đương” theo heuristic.
-- Đảm bảo các luồng signup, login, reset, invite, SSO/JIT provisioning và support console dùng **cùng hợp đồng identity** hoặc có điều kiện chuyển đổi công khai.
+- After locating the account, send reset/magic links to the **verified address stored on the account**, never blindly to the submitted raw string.
+- Do not infer two mailboxes share an owner solely from plus-tags, dot folding, or Unicode casefolding.
+- For email changes, use approval/verification steps commensurate with sensitivity, binding tokens to the target and preventing reuse.
+- Invitations may reference an email, yet membership must bind to a **verified identity** upon acceptance; never grant access to another account based on heuristic string “equivalence.”
+- Ensure signup, login, reset, invite, SSO/JIT provisioning, and support consoles use **the same identity contract** or explicit transition conditions.
 
-### 8.4. Hỏng phân tách tenant và SSO
+### 8.4. Broken Tenant Isolation and SSO
 
-Trong hệ thống đa tenant, hai tổ chức có thể cùng dùng địa chỉ liên lạc hoặc email làm thuộc tính nhận diện. Nếu authorization dựa vào email string thay vì `tenant_id`, `user_id` và membership đã xác minh, canonicalization có thể làm trùng người dùng ở những miền tin cậy khác nhau.
+In multi-tenant systems, two organizations may share contact emails or use email as an attribute. If authorization keys on email strings instead of `tenant_id`, `user_id`, and verified membership, canonicalization can conflate users across separate trust domains.
 
-Ví dụ SSO cung cấp `sub` ổn định và email có thể thay đổi. Nếu ứng dụng liên kết account theo email mà bỏ qua subject/issuer của nhà cung cấp danh tính, người dùng có thể bị liên kết sai khi email đổi hoặc trùng. Nên dùng **issuer + subject** (hoặc định danh ổn định theo giao thức) làm khóa liên kết SSO; email là thuộc tính phụ cần kiểm tra trong đúng bối cảnh.
+For example, SSO provides an immutable `sub` while email can change. If an app links accounts by email while ignoring the identity provider's issuer/subject, users can be mislinked when emails change or collide. Use **issuer + subject** (or protocol-stable identifiers) as the SSO linking key; email is a secondary attribute requiring contextual checks.
 
-## 9. Quy trình xử lý email theo từng bước
+## 9. Step-by-Step Email Processing Pipeline
 
-Một pipeline ứng dụng điển hình:
+A typical application pipeline:
 
 ~~~mermaid
 flowchart TD
-    A["Input email từ form/API/webhook"] --> B["Kiểu, bytes, control chars<br/>và hợp đồng định dạng"]
-    B --> C["Parser/validator thư viện<br/>trích đúng một mailbox"]
-    C --> D["Canonicalization policy<br/>domain IDNA, local-part"]
-    D --> E["Revalidate dạng canonical<br/>độ dài, invariant, version"]
-    E --> F["Tra cứu bằng key + DB index"]
-    F --> G{"Nghiệp vụ nào?"}
-    G --> H["Gửi email: mailbox đã kiểm tra<br/>qua mail API"]
-    G --> I["Quyền account/tenant:<br/>user_id, verified identity"]
-    G --> J["Hiển thị: output encoding<br/>theo HTML/context"]
+    A["Email input from form/API/webhook"] --> B["Type, bytes, control chars<br/>and format contract"]
+    B --> C["Library parser/validator<br/>extracts exactly one mailbox"]
+    C --> D["Canonicalization policy<br/>IDNA domain, local-part"]
+    D --> E["Revalidate canonical form<br/>length, invariants, version"]
+    E --> F["Lookup via key + DB index"]
+    F --> G{"Which operation?"}
+    G --> H["Send mail: validated mailbox<br/>via mail API"]
+    G --> I["Account/tenant permissions:<br/>user_id, verified identity"]
+    G --> J["Display: output encoding<br/>per HTML/context"]
 ~~~
 
-Các bước nên được thực hiện theo thứ tự có chủ đích:
+Steps should execute in an intentional order:
 
-1. **Xác định hợp đồng**: mailbox đơn, tập ký tự và loại domain được hỗ trợ; giới hạn kích thước request và kiểu dữ liệu trước parse.
-2. **Parse bằng thư viện phù hợp**: tránh `split("@")` thủ công nếu hỗ trợ quoted local-part, địa chỉ header hoặc Unicode phức tạp. Ví dụ ASCII subset trước chỉ đúng cho chính tập được công bố.
-3. **Canonicalize đúng phần**: domain và local-part theo chính sách ổn định; không loại bỏ ký tự hợp lệ chỉ để đơn giản hóa so khớp.
-4. **Validate biểu diễn cuối**: độ dài octet, domain label, charset hỗ trợ, invariant và tính idempotent của hàm canonicalization.
-5. **Tìm/ghi theo khóa đã định nghĩa**: unique constraint tại DB cho lookup key nếu nghiệp vụ yêu cầu; xử lý đồng thời để tránh hai tài khoản trùng.
-6. **Kiểm chứng quyền sở hữu**: gửi mã/token xác minh đến đúng địa chỉ routing và gắn với account/operation cụ thể; không coi lookup match là xác minh.
-7. **Bảo vệ từng sink**: parameterized SQL, safe HTML, API gửi thư, LDAP escaping, không ghép shell, giới hạn AI tool.
-8. **Giám sát collision**: ghi nhận những trường hợp một key tạo từ nhiều raw value khác nhau; tránh log đầy đủ PII không cần thiết.
+1. **Define the contract:** single mailbox, supported character sets, and domain types; enforce request size limits and data types before parsing.
+2. **Parse with an appropriate library:** avoid manual `split("@")` if supporting quoted local-parts, header addresses, or complex Unicode. The earlier ASCII-subset example applies strictly to its published subset.
+3. **Canonicalize the right parts:** domain and local-part under a stable policy; do not discard valid characters merely to simplify matching.
+4. **Validate the final representation:** octet length, domain labels, supported charset, invariants, and idempotence of canonicalization.
+5. **Look up / store by defined key:** DB unique constraint on lookup key when required; handle concurrency to prevent duplicate accounts.
+6. **Verify ownership:** send verification codes/tokens to the exact routing address bound to the specific account/operation; never treat a lookup match as verification.
+7. **Defend each sink:** parameterized SQL, safe HTML, mail APIs, LDAP escaping, no shell concatenation, restricted AI tools.
+8. **Monitor collisions:** log cases where multiple distinct raw values yield one key; avoid unnecessary logging of full PII.
 
-### 9.1. Phân biệt canonical key với địa chỉ gửi thật
+### 9.1. Separating Canonical Key from Delivery Address
 
-Có thể lưu bảng người dùng như sau (schema minh họa):
+You can structure the users table as (illustrative schema):
 
 ~~~sql
 CREATE TABLE users (
@@ -404,53 +404,53 @@ CREATE TABLE users (
 );
 ~~~
 
-Trong thực tế, lựa chọn unique toàn hệ thống hay theo tenant phụ thuộc sản phẩm; nếu theo tenant phải xác định chính xác semantics của khóa và các luồng đăng nhập xuyên tenant. Không dựa vào case-insensitive collation của database **ngoài ý muốn**; nó có thể áp các quy tắc so sánh Unicode/case khác với hàm canonicalization. Nên thiết kế lookup key để DB so sánh theo cơ chế đã chọn, kiểm tra collation/index và có test chứng minh.
+In practice, global uniqueness vs per-tenant uniqueness depends on the product; if per-tenant, define exact key semantics and cross-tenant login behavior. Do not rely on a database's case-insensitive collation **by accident**; it can apply Unicode/casing comparison rules that differ from your canonicalization function. Design lookup keys so the DB compares using the intended mechanism, verify collation/indexes, and write tests proving it.
 
-Ở phía ứng dụng, dùng `user_id` làm khóa ngoại và authorization key. `email_lookup_key` chỉ hỗ trợ tìm ứng viên theo hợp đồng; `email_routing` là địa chỉ đã xác nhận để gửi thư; `email_verified_at` gắn trạng thái xác minh với đúng địa chỉ/phiên bản dữ liệu hiện hành.
+In the application, use `user_id` as the foreign key and authorization key. `email_lookup_key` only finds candidates per contract; `email_routing` is the confirmed delivery address; `email_verified_at` ties verification status to the current address and data version.
 
-### 9.2. Không nâng email từ webhook thành danh tính đã xác minh
+### 9.2. Never Promote a Webhook Email into a Verified Identity
 
-Webhook từ một dịch vụ thứ ba có thể chứa `customer.email`. Nhà cung cấp ký event chỉ chứng minh event do họ phát theo giao thức tích hợp, **không tự chứng minh khách hàng kiểm soát địa chỉ đó trong hệ thống của bạn**. Muốn liên kết với account nội bộ, cần verified integration context, mapping ổn định và kiểm tra quyền riêng; không tự cập nhật account chỉ vì canonical email khớp.
+A third-party webhook may contain `customer.email`. Signing the event only proves the provider emitted it under the integration protocol; **it does not prove the customer controls that address in your system**. Linking to an internal account requires verified integration context, stable mappings, and separate authorization checks; never auto-update accounts merely on canonical email match.
 
-## 10. Di chuyển hệ thống đang lưu email theo nhiều quy tắc
+## 10. Migrating Systems Storing Emails Under Multiple Rules
 
-Đổi thuật toán lookup key ở production có thể gây va chạm dữ liệu cũ. Cần thiết kế migration thận trọng:
+Changing lookup-key algorithms in production can trigger collisions in existing data. Plan migrations carefully:
 
-1. **Chốt chính sách mới và version**: định nghĩa rõ biến đổi nào được phép, trường hợp nào bị từ chối, cách hỗ trợ Unicode/IDNA và phép so sánh của database.
-2. **Đánh giá trên dữ liệu hiện có**: tính key mới ở môi trường phù hợp, đếm collision, xác định trường hợp một key trỏ đến nhiều `user_id`.
-3. **Không tự merge tài khoản**: collision cần quy trình rà soát, bằng chứng sở hữu và xử lý nghiệp vụ; đặc biệt với tài khoản có quyền cao.
-4. **Bổ sung cột/index theo kế hoạch**: backfill, kiểm tra tính nhất quán, lập unique constraint khi đã giải quyết collision; quản lý concurrent signup.
-5. **Chuyển dần đường đọc/ghi**: bảo đảm signup, login, reset, invite, notification, SSO và support console dùng chính sách nhất quán; theo dõi tỷ lệ mismatch.
-6. **Chốt quyền và rollback**: giữ user ID ổn định, kiểm tra email routing không thay đổi ngoài ý muốn; có khả năng khôi phục nếu lỗi canonicalization gây ngắt luồng đăng nhập.
-7. **Kiểm thử chính sách cũ/mới**: đặc biệt với input cùng domain khác case, dấu cộng, dấu chấm, Unicode và các account từng bị trùng.
+1. **Lock the new policy and version:** define allowed transformations, rejected forms, Unicode/IDNA handling, and DB comparison semantics.
+2. **Evaluate against existing data:** compute new keys in a safe environment, count collisions, and identify cases where one key maps to multiple `user_id`s.
+3. **Never auto-merge accounts:** collisions require review workflows, proof of ownership, and business resolution—especially for privileged accounts.
+4. **Add columns/indexes by plan:** backfill, check consistency, add unique constraints after resolving collisions, and manage concurrent signups.
+5. **Gradually cut over read/write paths:** ensure signup, login, reset, invite, notifications, SSO, and support consoles follow a consistent policy; monitor mismatch rates.
+6. **Protect access and rollback:** keep user IDs stable, ensure routing emails do not shift unexpectedly, and maintain rollback capability if canonicalization bugs break logins.
+7. **Test old/new policies:** especially inputs with same domain differing in case, pluses, dots, Unicode, and historically duplicate accounts.
 
-Không thể sửa lịch sử danh tính bằng một câu `UPDATE users SET email = LOWER(email)` nếu chưa đánh giá collision. Hậu quả tiềm năng là gộp record, sai reset destination hoặc mất khả năng đăng nhập.
+You cannot fix identity history with a single `UPDATE users SET email = LOWER(email)` without prior collision analysis. Potential fallout includes merged records, misdirected resets, or login lockouts.
 
-## 11. Bộ kiểm thử canonical email
+## 11. Canonical Email Test Suite
 
-Kiểm thử nên dựa trên hợp đồng rõ ràng, không chỉ vài chuỗi hợp lệ. Với mỗi case, xác định input, expected representation, khả năng chấp nhận và **tác động đến các nghiệp vụ có quyền**.
+Testing should rely on an explicit contract rather than a few happy-path strings. For each case, specify input, expected representation, acceptance, and **impact on privileged operations**.
 
-| Nhóm | Ví dụ | Kỳ vọng |
+| Category | Example | Expectation |
 | --- | --- | --- |
-| Domain ASCII case | `User@EXAMPLE.COM` | Domain lowercase; local bảo toàn |
-| Local case | `User@example.com` / `user@example.com` | Theo chính sách local, mặc định không gộp |
-| Plus-tag | `a+tag@example.com` / `a@example.com` | Không xóa phần sau `+` toàn cục |
-| Dot folding | `a.b@example.com` / `ab@example.com` | Không coi tương đương toàn cục |
-| Khoảng trắng | `" a@example.com "` | Trim chỉ nếu UI contract cho phép; không thay bên trong |
-| Control/header | Chuỗi chứa CR/LF, header hoặc nhiều mailbox | Từ chối ở form mailbox đơn; dùng mail API |
-| Dấu `@` | Không có `@`, nhiều `@` | Reject theo parser và tập cú pháp được hỗ trợ |
-| Domain label | Label rỗng, quá dài, đầu/cuối bằng `-` | Reject theo quy tắc domain |
-| Unicode domain | U-label/A-label của cùng IDN | Dùng chính sách IDNA thống nhất; test theo thư viện |
-| Unicode local | NFC/NFD, chữ hoa/thường, SMTPUTF8 | Theo chính sách EAI rõ ràng, tránh gộp mù quáng |
-| Homograph | Ký tự tương tự nhau về mặt hình ảnh | Không coi là cùng định danh nếu không có quy tắc tương đương hợp lệ |
-| Idempotence | `canonical(canonical(x))` | Bằng `canonical(x)` cho mọi input được chấp nhận |
-| Collision | Hai raw khác nhau tạo một key | Giải thích được vì sao tương đương; không merge account tự động |
-| DB collation | Hai key khác nhau trong code | DB không tự gộp ngoài chính sách |
-| Password reset | Lookup match, request raw email khác stored verified email | Gửi đến mailbox đã xác minh của account, không dùng raw ngoài kiểm soát |
-| Invite/SSO | Email giống nhau giữa issuer/tenant khác | Quyền dựa trên account/issuer/membership đã xác minh |
-| Injection sink | Email chứa ký tự có ý nghĩa SQL/HTML/LDAP/command | Không đổi truy vấn, lệnh, header hoặc HTML structure |
+| ASCII domain case | `User@EXAMPLE.COM` | Domain lowercased; local-part preserved |
+| Local case | `User@example.com` / `user@example.com` | Per local policy; not merged by default |
+| Plus-tag | `a+tag@example.com` / `a@example.com` | Do not strip after `+` globally |
+| Dot folding | `a.b@example.com` / `ab@example.com` | Not treated as globally equivalent |
+| Whitespace | `" a@example.com "` | Trim only if UI contract permits; never alter interior |
+| Control/header | Strings with CR/LF, headers, or multiple mailboxes | Rejected in single-mailbox forms; use mail API |
+| `@` symbol | Missing `@`, multiple `@` | Rejected per parser and supported syntax subset |
+| Domain labels | Empty label, overlong, leading/trailing `-` | Rejected per domain rules |
+| Unicode domain | U-label/A-label of the same IDN | Consistent IDNA policy; test against library behavior |
+| Unicode local | NFC/NFD, casing, SMTPUTF8 | Follow explicit EAI policy; avoid blind merging |
+| Homograph | Visually similar characters | Not treated as same identifier without valid equivalence rule |
+| Idempotence | `canonical(canonical(x))` | Equals `canonical(x)` for all accepted inputs |
+| Collision | Two distinct raw strings producing one key | Explainable equivalence; never auto-merge accounts |
+| DB collation | Two keys distinct in code | DB does not silently merge them outside policy |
+| Password reset | Lookup matches; request raw email differs from stored verified email | Sent to account's verified mailbox, not uncontrolled raw string |
+| Invite/SSO | Identical email across different issuers/tenants | Access based on verified account/issuer/membership |
+| Injection sinks | Email containing SQL/HTML/LDAP/command characters | Does not alter query, command, header, or HTML structure |
 
-Ví dụ kiểm thử một vài invariant:
+Example testing several invariants:
 
 ~~~python
 samples = [
@@ -468,41 +468,41 @@ assert canonical_email_ascii_subset("A.B@example.com") != "AB@example.com"
 assert canonical_email_ascii_subset("Alice@example.com") != "alice@example.com"
 ~~~
 
-Ngoài unit tests, cần **test tích hợp**: tạo account đồng thời cùng key, xem DB unique constraint hoạt động; kiểm tra email xác minh/reset được gửi tới đúng mailbox; giả lập multi-tenant, SSO và frontend/backend khác ngôn ngữ; kiểm tra lịch sử key sau thay đổi thuật toán.
+Beyond unit tests, run **integration tests**: concurrent account creation with the same key verifying the DB unique constraint; verifying verification/reset emails go to the right mailbox; simulating multi-tenant, SSO, and polyglot frontend/backend setups; and testing historical keys after algorithm updates.
 
-Khi có provider-specific alias, cần test dựa trên tài liệu/cấu hình của **domain thực sự áp dụng**, phiên bản rule và trường hợp domain thay đổi chủ sở hữu/cấu hình. Không lấy ví dụ của một dịch vụ phổ biến làm định nghĩa áp dụng cho mọi nhà cung cấp.
+When provider-specific aliases exist, base tests on documentation/configuration of **the actual applicable domain**, rule versions, and scenarios where domain ownership or configuration changes. Never generalize one popular service's conventions to every mail provider.
 
-## 12. Những hiểu nhầm cần tránh
+## 12. Misconceptions to Avoid
 
-**“Cứ lowercase email là an toàn.”** Lowercase domain ASCII phù hợp cho so khớp domain; lowercase local-part trên toàn internet có thể gộp các mailbox mà server đích phân biệt.
+**“Simply lowercasing emails is safe.”** Lowercasing ASCII domains is appropriate for domain matching; lowercasing local-parts across the entire internet can conflate mailboxes that destination servers distinguish.
 
-**“Bỏ `+tag` và dấu chấm giúp chặn tài khoản trùng.”** Một số nhà cung cấp có alias convention, nhưng áp dụng ngoài phạm vi có thể làm trùng danh tính người dùng khác. Chống abuse và identity proof là hai mục đích khác nhau.
+**“Stripping `+tag` and dots blocks duplicate accounts.”** Some providers have alias conventions, yet applying them universally can merge distinct users' identities. Anti-abuse and identity proof are separate goals.
 
-**“Chỉ cần regex chuẩn email.”** Regex không chứng minh mailbox tồn tại, có thể nhận thư hay thuộc về người dùng. Cú pháp email đầy đủ cũng phức tạp hơn một regex ngắn. Cần parser/validator phù hợp, xác minh mailbox và giới hạn nghiệp vụ.
+**“A standard email regex is enough.”** A regex does not prove a mailbox exists, can receive mail, or belongs to the user. Full email syntax is also more complex than a short regex. Use proper parsers/validators, mailbox verification, and business bounds.
 
-**“Email đã verified thì mọi giá trị của nó an toàn.”** Verified có nghĩa người dùng đã chứng minh quyền với một địa chỉ theo quy trình tại thời điểm xác minh. Chuỗi email vẫn cần parameterization khi truy vấn, encoding khi hiển thị và API an toàn khi đưa vào header.
+**“Once an email is verified, every value from it is safe.”** Verification proves control of an address at verification time under a flow. The email string still needs query parameterization, output encoding on display, and safe APIs when entering headers.
 
-**“IDNA/NFKC giải quyết mọi khác biệt Unicode.”** IDNA chỉ giải quyết phần domain theo quy tắc của nó; local-part do nhà cung cấp nhận thư quyết định. NFKC/casefold toàn bộ địa chỉ có thể làm mất phân biệt ngoài ý muốn.
+**“IDNA/NFKC resolves all Unicode differences.”** IDNA handles only the domain part under its rules; the local-part is governed by the receiving mail provider. Running NFKC/casefold across the entire address can erase unintended distinctions.
 
-**“Email là một user ID tốt vì nhìn dễ hiểu.”** Email có thể đổi, bị thu hồi, tái sử dụng, alias hoặc định tuyến lại. Định danh nội bộ ổn định và cơ chế xác minh/authorization là nền tảng bền vững hơn.
+**“Email makes a good user ID because it is readable.”** Emails can change, be revoked, recycled, aliased, or rerouted. Stable internal identifiers and verification/authorization mechanisms form a more durable foundation.
 
-**“Input đã canonicalize nên không thể injection.”** Canonicalization không thay thế safe query, LDAP/XPath escaping, shell argument handling, template data binding, XSS output encoding hoặc phân quyền AI tool.
+**“Canonicalized input cannot cause injection.”** Canonicalization never replaces safe queries, LDAP/XPath escaping, shell argument handling, template data binding, XSS output encoding, or AI tool authorization.
 
-## 13. Checklist review chính sách canonical email
+## 13. Canonical Email Policy Review Checklist
 
-1. **Hợp đồng:** chỉ mailbox ASCII phổ thông hay cần Unicode EAI và quoted local-part? Giao diện có chấp nhận display name không?
-2. **Parser:** có dùng thư viện chuyên dụng, quy định độ dài/bytes/encoding và hành vi với malformed input không?
-3. **Domain:** IDNA policy, A-label/U-label representation, lowercase, dấu chấm kết thúc và các case nhạy cảm đã được xác định chưa?
-4. **Local-part:** có giữ nguyên case, dấu chấm và dấu cộng theo mặc định không? Provider-specific rule được giới hạn domain rõ ràng chưa?
-5. **Canonicalization:** phép normalize được gọi mấy lần, có idempotent, các tầng frontend/gateway/backend/DB có đồng nhất không?
-6. **Lưu trữ:** có phân biệt routing address, lookup key, trạng thái xác minh và immutable user ID không?
-7. **Quyền:** reset, invitation, account linking, SSO, tenant mapping có dùng verified identity và không gửi token đến raw email ngoài kiểm soát không?
-8. **Collision:** có unique/index phù hợp, quy trình giải quyết va chạm và migration version không?
-9. **Sinks:** SQL/NoSQL, LDAP/XPath, shell, template, HTML, email headers và AI tools có được bảo vệ theo ngữ cảnh không?
-10. **Kiểm thử:** đã có bảng case Unicode, aliases, domain case, concurrent signup và các hành vi bảo mật cuối cùng chưa?
+1. **Contract:** standard ASCII mailboxes only, or Unicode EAI and quoted local-parts? Does the UI accept display names?
+2. **Parser:** is a dedicated library used, with explicit length/byte/encoding limits and malformed-input handling?
+3. **Domain:** are IDNA policy, A-label/U-label representation, lowercasing, trailing dots, and edge cases defined?
+4. **Local-part:** are case, dots, and plus signs preserved by default? Are provider-specific rules clearly domain-scoped?
+5. **Canonicalization:** how many times is normalization invoked, is it idempotent, and do frontend/gateway/backend/DB agree?
+6. **Storage:** are routing address, lookup key, verification status, and immutable user ID separated?
+7. **Authorization:** do reset, invitation, account linking, SSO, and tenant mapping rely on verified identity without sending tokens to uncontrolled raw emails?
+8. **Collisions:** are appropriate unique indexes, collision-resolution workflows, and migration versions in place?
+9. **Sinks:** are SQL/NoSQL, LDAP/XPath, shells, templates, HTML, email headers, and AI tools protected per context?
+10. **Testing:** is there a test matrix for Unicode, aliases, domain casing, concurrent signups, and end-to-end security behavior?
 
-## 14. Kết luận
+## 14. Conclusion
 
-**Canonical email là một chính sách so khớp địa chỉ được định nghĩa rõ, không phải phép “làm sạch” phổ quát.** Với ứng dụng hỗ trợ nhiều domain, mặc định an toàn là bảo toàn local-part và chuẩn hóa domain theo chính sách hợp lệ; các quy tắc như bỏ dấu chấm, bỏ `+tag` hay lowercase local-part phải được chứng minh trong phạm vi cụ thể trước khi dùng.
+**Canonical email is a clearly defined address-matching policy, not a universal “sanitization” step.** For multi-domain applications, the safe default is preserving the local-part and normalizing the domain under valid policy; rules like stripping dots, stripping `+tag`, or lowercasing local-parts must be proven within explicit scope before use.
 
-Trong bảo mật ứng dụng, canonicalization cần phối hợp với validation, kiểm chứng quyền sở hữu mailbox, định danh tài khoản bất biến và phân quyền theo tài nguyên. Bản thân địa chỉ email sau canonicalization vẫn là input không tin cậy ở mọi sink: giữ query có tham số, render HTML an toàn, dùng mail API để tránh header injection và giới hạn quyền khi truyền nội dung sang agent. Chính sự nhất quán giữa các tầng, cùng khả năng kiểm tra va chạm và thay đổi chính sách có kiểm soát, mới quyết định liệu canonical email có giúp bảo vệ danh tính hay tạo ra đường khai thác mới.
+In application security, canonicalization must work alongside validation, mailbox ownership verification, immutable account identifiers, and resource-level authorization. Even after canonicalization, an email address remains untrusted input at every sink: keep queries parameterized, render HTML safely, use mail APIs to prevent header injection, and restrict privileges when passing content to agents. Consistency across layers—paired with collision analysis and controlled policy migrations—determines whether canonical email protects identity or opens new exploit paths.

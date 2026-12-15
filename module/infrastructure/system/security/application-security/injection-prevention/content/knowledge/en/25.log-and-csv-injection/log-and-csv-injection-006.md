@@ -1,22 +1,22 @@
 # Spreadsheet formula prefix
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Giải thích **spreadsheet formula injection** hay **CSV formula injection**: dữ liệu dạng text trở thành công thức khi được nhập vào một ứng dụng bảng tính.
-- Nhận biết các tiền tố thường cần xét: `=`, `+`, `-`, `@`; các ký tự tab, CR/LF, whitespace và Unicode có thể ảnh hưởng cách importer diễn giải dữ liệu.
-- Phân biệt **CSV quoting/escaping** bảo vệ cấu trúc cột/hàng với **formula neutralization hoặc XLSX typed string cells** để giữ text như text.
-- Giải thích vì sao thêm `'`, tab hoặc khoảng trắng không có bảo đảm giống nhau trong Excel, LibreOffice, Google Sheets và mọi chế độ import.
-- Thiết kế exporter theo **schema từng cột**, xác minh nguồn dữ liệu và quyền, tách text, number, identifier và công thức do developer định nghĩa.
-- Áp dụng CSV writer, explicit XLSX string cell, validation và regression test bằng các ví dụ JavaScript, Python, Java.
-- Phát hiện nguy cơ khi dữ liệu từ log, database, đối tác hoặc AI đi vào file được mở bằng spreadsheet.
+- Explain **spreadsheet formula injection** or **CSV formula injection**: text data becoming a formula when imported into a spreadsheet application.
+- Recognize prefixes commonly requiring review: `=`, `+`, `-`, `@`; plus tabs, CR/LF, whitespace, and Unicode characters that can affect how importers interpret data.
+- Distinguish **CSV quoting/escaping**, which protects column/row structure, from **formula neutralization or XLSX typed string cells**, which keep text as text.
+- Explain why prepending `'`, tabs, or spaces does not provide identical guarantees across Excel, LibreOffice, Google Sheets, and all import modes.
+- Design exporters with **per-column schemas**, verify data sources and authorization, and separate text, numbers, identifiers, and developer-defined formulas.
+- Apply CSV writers, explicit XLSX string cells, validation, and regression tests using JavaScript, Python, and Java examples.
+- Detect risks when data from logs, databases, partners, or AI enters files opened by spreadsheets.
 
-Bài thuộc chương **Log và CSV injection** của module **SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION**. Module khảo sát injection khi dữ liệu không tin cậy bị diễn giải thành lệnh, truy vấn hoặc cú pháp thực thi: SQL/NoSQL, OS command, LDAP, XPath, template, XSS và prompt injection. Ở bài này, **spreadsheet formula parser** là sink chính, còn CSV/TSV parser là lớp xử lý trước đó.
+This lesson belongs to the **Log and CSV injection** chapter of module **SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION**. The module examines injection where untrusted data is interpreted as commands, queries, or executable syntax: SQL/NoSQL, OS command, LDAP, XPath, template, XSS, and prompt injection. Here, the **spreadsheet formula parser** is the primary sink, with the CSV/TSV parser as an earlier layer.
 
-## 1. Một chuỗi text có thể thành công thức
+## 1. A text string can become a formula
 
-Ví dụ một báo cáo khách hàng:
+Example customer report:
 
 ~~~csv
 customerId,displayName,notes
@@ -24,85 +24,85 @@ u_101,An,Khách hàng mới
 u_102,=1+2,Đã phản hồi
 ~~~
 
-Với backend, `=1+2` có thể là **tên literal** của khách hàng. Nhưng một ứng dụng bảng tính có tính năng tự nhận công thức có thể hiển thị `3` sau khi mở CSV, thay vì chuỗi text `=1+2`.
+To the backend, `=1+2` may be a customer's **literal name**. Yet a spreadsheet app with automatic formula detection may display `3` after opening the CSV, instead of the literal text `=1+2`.
 
 ~~~text
-Backend lưu:
+Backend stores:
   displayName = "=1+2" (string)
 
-Importer có thể hiểu:
+Importer may interpret:
   cell type = FORMULA
   expression = 1+2
 
-Mục tiêu:
+Goal:
   cell type = TEXT/STRING
   value = "=1+2"
 ~~~
 
-Công thức `=1+2` hoàn toàn vô hại, chỉ dùng để quan sát **sự thay đổi kiểu diễn giải**. Không cần công thức có tác dụng ngoài hệ thống để thực hiện kiểm thử cơ bản.
+The formula `=1+2` is completely benign, used solely to observe **a change in interpretation**. Formulas with external side effects are unnecessary for basic testing.
 
-## 2. Định nghĩa và ranh giới tin cậy
+## 2. Definition and trust boundary
 
-**Spreadsheet formula injection** xuất hiện khi một dữ liệu không đáng tin được đặt vào ô bảng tính và bị diễn giải thành **formula source** thay vì literal text. Trong một luồng thường gặp:
+**Spreadsheet formula injection** occurs when untrusted data is placed in a spreadsheet cell and interpreted as **formula source** instead of literal text. In a common flow:
 
 ~~~mermaid
 flowchart TD
     U["HTTP input / DB / log / partner / AI"] --> D["Untrusted string"]
     D --> E["CSV / TSV / XLSX exporter"]
     E --> P["CSV parser / workbook loader"]
-    P --> C{"Cell type được xác định thế nào?"}
-    C -->|"Explicit string hoặc text policy"| T["Literal text"]
+    P --> C{"How is cell type determined?"}
+    C -->|"Explicit string or text policy"| T["Literal text"]
     C -->|"Auto-detect formula"| F["Formula engine"]
-    F --> R["Kết quả hoặc hành vi theo engine/policy"]
+    F --> R["Result or behavior per engine/policy"]
 ~~~
 
-Lỗ hổng có tính **second-order**: ứng dụng lưu text thành công qua prepared SQL statement hoặc JSON nhưng dùng nó như đầu vào cho **parser thứ hai** khi xuất file. Điều kiện và ảnh hưởng phụ thuộc ứng dụng bảng tính, phiên bản, tùy chọn nhập, quyền, cảnh báo và thao tác người dùng.
+The vulnerability is **second-order**: the app stores text safely via prepared SQL statements or JSON, then feeds it into a **second parser** on file export. Conditions and impact depend on the spreadsheet application, version, import options, privileges, warnings, and user actions.
 
-Một CSV chỉ được đọc bởi chương trình data pipeline không chạy formula engine có thể không phát sinh chính loại rủi ro này; cần xem **đối tượng tiêu thụ file**.
+A CSV read strictly by a programmatic data pipeline with no formula engine may not incur this exact risk; examine **who consumes the file**.
 
-## 3. Những prefix cần nhận diện
+## 3. Prefixes to recognize
 
-| Tiền tố/case | Dữ liệu vô hại minh họa | Vì sao phải xem xét |
+| Prefix/case | Illustrative benign data | Why it must be reviewed |
 | --- | --- | --- |
-| Dấu bằng `=` | `=1+2` | Khởi đầu công thức phổ biến |
-| Dấu cộng `+` | `+1+2` | Một số importers có thể hiểu như biểu thức |
-| Dấu trừ `-` | `-1+2` | Có thể là phép toán; cũng có số âm hợp lệ |
-| Dấu `@` | `@SUM(1,2)` | Phụ thuộc grammar/ứng dụng và cách nhập |
-| Leading space | ` =1+2` | Có thể bị trim trước khi nhận kiểu |
-| Leading tab | `[TAB]=1+2` | Có thể bị bỏ qua hoặc phân cột theo dialect |
-| CR/LF | `[CR][LF]=1+2` | Nếu CSV writer sai có thể tạo dòng/cell mới |
-| Ký tự vô hình/Unicode | Fullwidth equal, zero-width | Normalization có thể đổi ký tự dẫn đầu |
+| Equals `=` | `=1+2` | Standard formula opener |
+| Plus `+` | `+1+2` | Some importers treat it as an expression |
+| Minus `-` | `-1+2` | Can start an operation; also valid negative numbers |
+| At `@` | `@SUM(1,2)` | Depends on grammar/application and input mode |
+| Leading space | ` =1+2` | May be trimmed prior to type inference |
+| Leading tab | `[TAB]=1+2` | May be skipped or split columns depending on dialect |
+| CR/LF | `[CR][LF]=1+2` | Flawed CSV writers may create new rows/cells |
+| Invisible/Unicode chars | Fullwidth equals, zero-width | Normalization can alter the leading character |
 
-`[TAB]`, `[CR]` và `[LF]` là cách viết mô tả control characters, không phải chuỗi literal xuất ra file.
+`[TAB]`, `[CR]`, and `[LF]` describe control characters, not literal strings written to files.
 
-**Không nên khẳng định mọi phần mềm sẽ tính tất cả các mẫu trên.** Đây là **tập phải đánh giá và test**. Với cột numeric, `-42` có thể là một số âm đúng chuẩn, không phải tấn công.
+**Do not claim every spreadsheet evaluates all of these patterns.** They are **the set to evaluate and test**. In a numeric column, `-42` can be a legitimate negative number, not an attack.
 
-## 4. CSV parser khác spreadsheet formula engine
+## 4. CSV parser vs. spreadsheet formula engine
 
-Có nhiều bước:
+Multiple steps occur:
 
 ~~~text
-Chuỗi trong DB
+String in DB
      ↓
-CSV serializer: dấu phẩy, quote, newline
+CSV serializer: commas, quotes, newlines
      ↓
-CSV reader: xác định cell boundaries
+CSV reader: determines cell boundaries
      ↓
 Spreadsheet importer: text/number/date/formula
      ↓
-Formula engine: đánh giá nếu cell là formula
+Formula engine: evaluates if cell is a formula
 ~~~
 
-Hai câu hỏi khác nhau:
+Two separate questions:
 
-1. **Dữ liệu có bị tách sai thành hàng/cột mới không?** Giải quyết bằng CSV writer đúng chuẩn.
-2. **Một giá trị cell có bị xem là công thức không?** Giải quyết bằng text-cell policy hoặc typed workbook cells.
+1. **Can data split incorrectly into new rows/columns?** Solved by a compliant CSV writer.
+2. **Can a cell value be treated as a formula?** Solved by a text-cell policy or typed workbook cells.
 
-Một file CSV đúng cú pháp vẫn có thể được spreadsheet auto-detect là công thức.
+A syntactically valid CSV file can still have cells auto-detected as formulas by spreadsheets.
 
-## 5. CSV quoting không biến cell thành kiểu Text
+## 5. CSV quoting does not turn a cell into Text type
 
-Xem ví dụ:
+Consider:
 
 ~~~csv
 id,name
@@ -111,44 +111,44 @@ id,name
 3,"Có ""dấu nháy"""
 ~~~
 
-Dấu `"` bao ngoài là cú pháp CSV. Sau khi CSV parser đọc, cell có value `=1+2` — dấu quote bao ngoài không nhất thiết còn là dữ liệu. Nếu chương trình tự nhận công thức, value vẫn có thể thành formula.
+The outer `"` characters are CSV syntax. Once the CSV parser reads the file, the cell value is `=1+2` — the surrounding quotes are not necessarily part of the data. If the program auto-detects formulas, the value can still become a formula.
 
-Do đó **không dùng việc bao `"=1+2"` trong double quotes như lời bảo đảm loại bỏ formula injection**. Nó bảo vệ delimiter và quote trong CSV, một ranh giới hoàn toàn khác.
+Therefore **never treat wrapping `"=1+2"` in double quotes as a guarantee against formula injection**. It protects delimiters and quotes in CSV—an entirely different boundary.
 
-## 6. Ghép CSV bằng chuỗi có thể tạo một cell mới
+## 6. String-concatenated CSV can create a new cell
 
-Một ghi chú từ người dùng:
+A user note:
 
 ~~~text
 Bình,=1+2
 ~~~
 
-Nếu exporter tự ghép:
+If the exporter concatenates manually:
 
 ~~~js
-// KHÔNG AN TOÀN về cấu trúc CSV.
+// UNSAFE for CSV structure.
 const line = row.id + "," + row.notes + "\n";
 ~~~
 
-thì dữ liệu có thể trở thành:
+the output becomes:
 
 ~~~csv
 u_123,Bình,=1+2
 ~~~
 
-Dấu phẩy đã tạo thêm cột, cột thứ ba bắt đầu bằng `=` dù **ghi chú gốc không bắt đầu bằng công thức**.
+The comma created an extra column, and the third column starts with `=` even though **the original note did not start with a formula**.
 
-Một CSV writer đúng phải giữ giá trị trong một field:
+A proper CSV writer keeps the value inside one field:
 
 ~~~csv
 u_123,"Bình,=1+2"
 ~~~
 
-**Thứ tự phòng vệ:** Đảm bảo cell boundaries với writer, rồi bảo vệ formula interpretation trên **mỗi text cell**. Chỉ dò ký tự đầu tiên của raw notes không giải quyết lỗi cấu trúc CSV.
+**Defense order:** secure cell boundaries with a writer, then protect formula interpretation on **every text cell**. Checking only the first character of raw notes misses CSV structural bugs.
 
-## 7. CSV không có typed cell metadata phổ quát
+## 7. CSV lacks universal typed cell metadata
 
-CSV về cơ bản chứa textual rows/fields, không có metadata bắt buộc như:
+CSV fundamentally holds textual rows and fields, with no mandatory metadata such as:
 
 ~~~text
 column A: STRING
@@ -156,58 +156,58 @@ column B: STRING
 column C: NUMBER
 ~~~
 
-Ứng dụng mở/import CSV có thể tự nhận date, numeric, formula hoặc text. Hành vi khác nhau giữa:
+Applications opening or importing CSV may infer dates, numbers, formulas, or text. Behavior varies across:
 
-- Excel khi double-click CSV hoặc dùng Data → Import.
-- Google Sheets khi upload/import.
-- LibreOffice Calc với tùy chọn import.
-- Copy/paste từ CSV vào spreadsheet.
-- Re-export, save-as CSV rồi mở lại.
+- Excel on double-clicking CSV vs. Data → Import.
+- Google Sheets on upload/import.
+- LibreOffice Calc with import dialog options.
+- Copy/paste from CSV into a spreadsheet.
+- Re-exporting, saving as CSV, and reopening.
 
-Nếu cần kiểm soát mạnh kiểu cell cho người dùng bảng tính, **XLSX với explicit STRING cells** là lựa chọn thường dễ kiểm chứng hơn.
+If strong cell-type control is needed for spreadsheet users, **XLSX with explicit STRING cells** is usually far easier to verify.
 
-## 8. Threat model: người nhập khác người xem báo cáo
+## 8. Threat model: data author differs from report viewer
 
 ~~~text
-Khách hàng tự sửa displayName hoặc notes
+Customer edits displayName or notes
     ↓
-Backend lưu DB
+Backend stores in DB
     ↓
-Nhân viên hỗ trợ export dữ liệu nhiều khách hàng
+Support staff exports multi-customer data
     ↓
-Mở báo cáo bằng spreadsheet
+Report opened in spreadsheet
     ↓
-Input của khách hàng có thể được nhận là formula
+Customer input may be parsed as a formula
 ~~~
 
-Quyền của người nhập và người mở báo cáo có thể rất khác nhau. Một chuỗi vô hại trong ứng dụng web có thể có ý nghĩa mới trong spreadsheet.
+Privileges of the data author and the report opener can differ sharply. A string harmless in a web app takes on new meaning inside a spreadsheet.
 
-Tác động có thể gồm:
+Impacts may include:
 
-- Sai lệch giá trị hiển thị hoặc tính toán.
-- Ảnh hưởng độ tin cậy của báo cáo.
-- Link/tương tác ngoài dự kiến.
-- Trong một số engine/tùy chọn, các khả năng truy cập dữ liệu hoặc tài nguyên khác.
+- Distorted displayed values or calculations.
+- Compromised report trustworthiness.
+- Unexpected external links or interactions.
+- In certain engines/options, access to other data or resources.
 
-**Không mặc định mở CSV tự động thực thi mã OS.** Các chức năng nhạy cảm hoặc lịch sử như DDE có thể bị hạn chế, yêu cầu phê duyệt hoặc không còn hỗ trợ. Phải xác minh phiên bản và môi trường.
+**Do not assume opening a CSV automatically executes OS code.** Sensitive or legacy features such as DDE may be restricted, require confirmation, or no longer be supported. Verify the exact version and environment.
 
-## 9. Những nguồn dữ liệu không đáng tin thường gặp
+## 9. Common untrusted data sources
 
-- Tên khách hàng, tên sản phẩm, tên nhà cung cấp.
-- Số điện thoại, mã bưu chính, mã đơn hàng.
-- Bình luận, feedback, form khảo sát, ticket description.
-- Metadata file upload, tên file, webhook payload.
-- Request path, user-agent, error message được ghi vào log.
-- Dữ liệu CRM từ database hoặc đối tác.
-- Dữ liệu import trước đó từ CSV/Excel.
-- Text do AI sinh hoặc tóm tắt từ tài liệu.
-- Tên cột/header label động do người dùng đặt.
+- Customer names, product names, vendor names.
+- Phone numbers, postal codes, order IDs.
+- Comments, feedback, survey forms, ticket descriptions.
+- Upload file metadata, filenames, webhook payloads.
+- Request paths, user-agents, error messages recorded in logs.
+- CRM data from databases or partners.
+- Previously imported data from CSV/Excel.
+- AI-generated text or document summaries.
+- User-defined column names or dynamic header labels.
 
-**“Dữ liệu nằm trong DB” không phải bằng chứng đáng tin.** Nguồn có thể vẫn là người ngoài và được dùng lại trong một parser khác.
+**"Data sits in the DB" is not proof of trust.** Its origin may still be external and reused in a different parser.
 
-## 10. Whitespace, control characters và trimming
+## 10. Whitespace, control characters, and trimming
 
-Một guard chỉ kiểm `value[0] === "="` chưa đủ khi có thể xuất hiện:
+A guard checking only `value[0] === "="` misses inputs like:
 
 ~~~text
 [SPACE]=1+2
@@ -215,46 +215,45 @@ Một guard chỉ kiểm `value[0] === "="` chưa đủ khi có thể xuất hi�
 [CR][LF]=1+2
 ~~~
 
-Một importer hoặc pipeline có thể trim, normalize, tách cột/hàng hoặc xử lý multiline. Với trường **không cần multiline**, quy định loại bỏ **control characters** thường hợp lý. Với ghi chú cần newline, phải có CSV writer đúng và test trên importer đích.
+An importer or pipeline may trim, normalize, split columns/rows, or process multiline text. For fields **not requiring multiline**, rejecting **control characters** by schema is often sensible. For notes requiring newlines, use a proper CSV writer and test in the target importer.
 
-Những câu hỏi quan trọng:
+Key questions:
 
-1. Importer có bỏ leading whitespace không?
-2. Một tab có bị xem là TSV delimiter không?
-3. Newline trong quoted field có được giữ trong một cell không?
-4. Có phép `trim` trước type inference hoặc sau formula guard không?
-5. Có reimport và re-export qua nhiều công cụ không?
+1. Does the importer strip leading whitespace?
+2. Is a tab treated as a TSV delimiter?
+3. Are newlines inside quoted fields kept within one cell?
+4. Is `trim` called before type inference or after the formula guard?
+5. Is the file reimported and re-exported across tools?
 
-## 11. Unicode normalization và zero-width characters
+## 11. Unicode normalization and zero-width characters
 
-Dữ liệu có thể chứa ký tự tương tự dấu bằng hoặc những ký tự không nhìn thấy trước công thức. Một lớp chuyển đổi Unicode có thể thay đổi ký tự dẫn đầu. Ví dụ, một số dạng **fullwidth** có thể biến thành ký tự ASCII tương ứng theo compatibility normalization.
+Data may contain characters visually similar to equals signs or invisible characters ahead of a formula. A Unicode transformation layer can change the leading character. For example, **fullwidth** forms can map to ASCII equivalents under compatibility normalization.
 
-Nguyên tắc:
+Principles:
 
-- Xác định rõ Unicode normalization được áp dụng ở đâu.
-- Nếu dùng NFKC trong **bước phát hiện nghi ngờ**, không mặc định thay đổi raw text đã lưu.
-- Kiểm trước khi đưa vào export sink, sau các biến đổi đã xác định.
-- Test zero-width, leading spaces và các biến thể Unicode.
-- Không tự tuyên bố một regex bao trùm mọi hành vi importer.
+- Specify explicitly where Unicode normalization is applied.
+- If using NFKC in a **suspicion-detection step**, avoid silently altering stored raw text.
+- Check right before the export sink, after defined transformations.
+- Test zero-width characters, leading spaces, and Unicode variants.
+- Never claim one regex covers every importer behavior.
 
-Nếu nghiệp vụ cần **bảo toàn Unicode nguyên bản**, cách xuất typed XLSX string cells thường rõ ràng hơn nhiều phép biến đổi text trong CSV.
+When business rules require **preserving raw Unicode verbatim**, exporting typed XLSX string cells is usually cleaner than mutating text in CSV.
 
-## 12. Hai ranh giới, hai nhóm kiểm thử
+## 12. Two boundaries, two test groups
 
-| Nhóm | Tính chất cần giữ | Kiểm thử |
+| Group | Property to preserve | Test |
 | --- | --- | --- |
-| CSV structure | Raw field không tạo thêm cell/row | CSV writer → csv.reader round-trip |
-| Formula safety | Text cell không thành formula | Spreadsheet importer, XLSX STRING type |
-| Data fidelity | ID, phone, Unicode giữ nguyên | Text values sau import |
-| Security policy | User chỉ được xem data có quyền | Authorization/tenant test |
-| Resource limits | Input không tạo file quá lớn | Row/column/field-size quota |
+| CSV structure | Raw fields never create extra cells/rows | CSV writer → `csv.reader` round-trip |
+| Formula safety | Text cells never become formulas | Spreadsheet importer, XLSX STRING type |
+| Data fidelity | IDs, phones, Unicode preserved | Text values after import |
+| Security policy | Users view only authorized data | Authorization/tenant tests |
+| Resource limits | Input cannot generate huge files | Row/column/field-size quotas |
 
-Một unit test CSV parser round-trip không thể thay test **formula engine**; một test formula không thể thay test authorization.
+A CSV parser round-trip unit test cannot replace **formula engine** testing; a formula test cannot replace authorization testing.
 
+## 13. Preferred solution for spreadsheet files: XLSX typed STRING
 
-## 13. Giải pháp ưu tiên khi cần file spreadsheet: XLSX typed STRING
-
-XLSX có cấu trúc mô tả **kiểu cell**. Một báo cáo có thể định nghĩa:
+XLSX has structure describing **cell types**. A report can define:
 
 ~~~text
 customerId  → STRING
@@ -263,17 +262,17 @@ orderCount  → NUMBER
 amount      → NUMBER
 ~~~
 
-Nếu tên khách hàng là `=1+2` thì cell phải lưu theo **STRING**, không phải công thức. Công thức do developer chủ động viết, nếu ứng dụng cần, nên nằm ở API/đường code khác và **không lấy source từ user input**.
+If a customer's name is `=1+2`, the cell must be stored as **STRING**, not a formula. Developer-authored formulas, if needed by the application, belong in a separate API/code path and **never take source from user input**.
 
-Có các lưu ý:
+Important notes:
 
-1. Thư viện có thể có `write_string`, `write_number`, `write_formula` hoặc API tương đương.
-2. API `write` chung có thể **suy luận kiểu**, nên kiểm tài liệu/version và output thật.
-3. Chỉ đặt Excel number format `@` chưa chắc đã chuyển một formula cell thành string cell.
-4. Phải **đọc lại file được ghi** để xác minh loại cell, không chỉ xem input ban đầu.
-5. Cần giữ text identifier như `00123` hoặc `+849...`, không convert sang number.
+1. Libraries may provide `write_string`, `write_number`, `write_formula`, or equivalent APIs.
+2. Generic `write` APIs may **infer types**, so verify documentation, version, and actual output.
+3. Setting Excel number format `@` alone does not guarantee a formula cell turns into a string cell.
+4. **Read back the written file** to verify cell types rather than checking only the input.
+5. Keep text identifiers like `00123` or `+849...` as text rather than converting to numbers.
 
-## 14. Python XlsxWriter: ghi công khai kiểu cell
+## 14. Python XlsxWriter: explicitly writing cell types
 
 ~~~python
 import xlsxwriter
@@ -294,15 +293,15 @@ sheet.write_number(1, 2, 12)
 workbook.close()
 ~~~
 
-Ở đây:
+Here:
 
-- `write_string` giữ `=1+2` như text.
-- `write_number` ghi value numeric đã được backend kiểm.
-- Không gọi `write_formula` với dữ liệu do client/DB/AI kiểm soát.
-- `num_format: "@"` giúp thể hiện dạng text, nhưng điều cần thiết vẫn là **explicit string writer**.
-- Phiên bản và kết quả file cuối phải được kiểm thử; không suy rộng cho mọi thư viện XLSX.
+- `write_string` preserves `=1+2` as text.
+- `write_number` writes backend-validated numeric values.
+- Never call `write_formula` with client/DB/AI-controlled data.
+- `num_format: "@"` hints text formatting, yet the essential step remains the **explicit string writer**.
+- Library version and output file behavior must be tested; do not generalize blindly across all XLSX libraries.
 
-## 15. Java Apache POI: ghi STRING thay vì FORMULA
+## 15. Java Apache POI: writing STRING instead of FORMULA
 
 ~~~java
 import java.io.OutputStream;
@@ -327,85 +326,85 @@ public void writeReport(OutputStream out, String rawUserText)
         Cell valueCell = data.createCell(0, CellType.STRING);
         valueCell.setCellValue(rawUserText);
 
-        // Không gọi valueCell.setCellFormula(rawUserText).
+        // Do not call valueCell.setCellFormula(rawUserText).
         workbook.write(out);
     }
 }
 ~~~
 
-Đối với string `=1+2`, mục tiêu là ghi workbook có cell type **STRING**, không phải **FORMULA**. Nếu code sử dụng một abstraction tự gán kiểu hoặc một template XLSX chứa công thức, phải kiểm data flow thực tế, không chỉ dựa vào tên `setCellValue`.
+For the string `=1+2`, the goal is writing a workbook cell of type **STRING**, not **FORMULA**. If code uses an abstraction that auto-assigns types or an XLSX template containing formulas, trace the actual data flow rather than relying solely on the `setCellValue` name.
 
-## 16. Khi bắt buộc CSV: phải bảo vệ hai lớp riêng
+## 16. When CSV is unavoidable: protect two separate layers
 
-CSV là lựa chọn hợp lý khi hệ thống chỉ cung cấp định dạng đó hoặc downstream machine-to-machine xử lý như text. Nhưng nếu người dùng **mở bằng spreadsheet**, cần:
+CSV is reasonable when systems mandate it or downstream machine-to-machine consumers read it strictly as text. If humans **open it in spreadsheets**, ensure:
 
-1. **CSV quoting** bảo đảm một raw field không tự tạo thêm row/column.
-2. **Text-cell formula policy** giữ một text value không được nhận là formula bởi importer đích.
+1. **CSV quoting** guarantees a raw field never spawns extra rows or columns.
+2. **Text-cell formula policy** prevents text values from being parsed as formulas by the target importer.
 
-Một số quy trình thêm **dấu apostrophe** `'` vào đầu text bắt đầu giống công thức:
+Some workflows prepend an **apostrophe** `'` to text starting like a formula:
 
 ~~~text
 Raw data:
   =1+2
 
-CSV value có thêm text marker:
+CSV value with added text marker:
   '=1+2
 
-CSV field sau quoting:
+CSV field after quoting:
   "'=1+2"
 ~~~
 
-**Giới hạn:** Apostrophe có thể được một số importer coi là text indicator, nhưng có thể hiển thị như ký tự bình thường hoặc thay đổi sau save/reopen. Không có bảo đảm giống nhau giữa mọi spreadsheet/app/import mode. Muốn bảo đảm mạnh hơn, **dùng XLSX explicit STRING cell**.
+**Limitation:** Some importers treat an apostrophe as a text indicator, while others display it as a literal character or alter it on save/reopen. There is no uniform guarantee across all spreadsheet apps and import modes. For stronger assurance, **use XLSX explicit STRING cells**.
 
-## 17. Apostrophe và CSV quote không phải một
+## 17. Apostrophe and CSV quotes are not the same
 
-Ba biểu diễn:
+Three representations:
 
 ~~~text
 Source business text:
   =1+2
 
-CSV quoting thuần:
+Pure CSV quoting:
   "=1+2"
 
-Text marker trong value, rồi CSV quoting:
+Text marker in value, then CSV quoting:
   "'=1+2"
 ~~~
 
-Dấu `"` ở lớp CSV bao ngoài bị parser loại khi trích field. Dấu `'` ở **giá trị cell** là cách một số importer thể hiện text literal.
+Outer CSV `"` quotes are stripped by the parser when extracting fields. The `'` in the **cell value** is how some importers indicate literal text.
 
-Không nên:
+Do not:
 
-- Tuyên bố `"=1+2"` chắc chắn là text trong Excel.
-- Tuyên bố `"'=1+2"` chắc chắn an toàn trong mọi Google Sheets/LibreOffice/Excel.
-- Lưu dữ liệu gốc thành chuỗi chứa marker chỉ vì một đường export.
-- Tự strip dấu `'` khi reimport nếu chưa biết đó là ký tự gốc hay marker.
-- Bỏ test khi đổi ứng dụng/phiên bản bảng tính.
+- Claim `"=1+2"` is guaranteed to stay text in Excel.
+- Claim `"'=1+2"` is guaranteed safe in every Google Sheets/LibreOffice/Excel setup.
+- Store the marker inside source data solely for one export path.
+- Automatically strip `'` on reimport if you cannot tell original data from an added marker.
+- Skip testing when changing spreadsheet apps or versions.
 
-## 18. Dấu tab/khoảng trắng không phải biện pháp toàn năng
+## 18. Tabs/spaces are not a silver bullet
 
-Một số cách ứng phó cũ thêm tab, space hoặc newline trước `=`:
+Some older workarounds prepend a tab, space, or newline before `=`:
 
 ~~~text
 [TAB]=1+2
 [SPACE]=1+2
 ~~~
 
-Tuy nhiên:
+However:
 
-- **TSV** dùng tab làm delimiter.
-- Importer có thể trim spaces trước type inference.
-- Copy/paste có thể xử lý khác File → Open.
-- Newline ngoài quoted field có thể tạo hàng mới.
-- Marker có thể bị đổi nghĩa khi re-export.
+- **TSV** uses tab as its delimiter.
+- Importers may trim spaces prior to type inference.
+- Copy/paste may behave differently from File → Open.
+- Unquoted newlines can create new rows.
+- Markers can change meaning upon re-export.
 
-Không dùng điều khiển khoảng trắng như cơ chế bảo mật duy nhất. Nếu field không cần controls, **schema có thể từ chối chúng**; nếu field cần multiline, dùng CSV library và test text interpretation.
+Never rely on whitespace manipulation as your sole security mechanism. If a field does not need control characters, **schema validation can reject them**; if multiline is needed, use a CSV library and test text interpretation.
 
-## 19. Schema-first: negative numbers khác với text bắt đầu dấu trừ
+## 19. Schema-first: negative numbers differ from minus-prefixed text
 
-Không nên coi mọi `-` và `+` là tấn công:
+Do not treat every `-` and `+` as an attack:
 
-| Cột | Dữ liệu | Kiểu hợp đồng | Cách xuất |
+| Column | Data | Contract type | Export method |
 | --- | --- | --- | --- |
 | `balance` | `-19.5` | Number | Numeric cell |
 | `orderCount` | `12` | Integer | Numeric cell |
@@ -415,11 +414,11 @@ Không nên coi mọi `-` và `+` là tấn công:
 | `invoiceId` | `+123` | Text | String cell |
 | `notes` | `=1+2` | Text | String cell |
 
-Với CSV, number có thể được spreadsheet tự convert; với XLSX, xuất bằng typed numeric cell sau khi backend validate. **Không cho user truyền “công thức tính số” thay cho numeric value**.
+In CSV, numbers can be auto-converted by spreadsheets; in XLSX, emit typed numeric cells after backend validation. **Never allow users to pass a "number-computing formula" in place of a numeric value.**
 
-CSV có thể còn gây **mất leading zeros**, làm tròn ID dài hoặc chuyển text thành date: đó không nhất thiết là formula injection nhưng là rủi ro data integrity do importer tự quyết định kiểu.
+CSV can also cause **dropped leading zeros**, rounded long IDs, or text coerced into dates: these are data-integrity issues caused by importer type guessing even without formulas.
 
-## 20. Python csv.writer: bảo toàn hàng/cột
+## 20. Python `csv.writer`: preserving rows and columns
 
 ~~~python
 import csv
@@ -445,13 +444,13 @@ with open(
     writer.writerows(rows)
 ~~~
 
-`csv.writer` giúp giữ dấu phẩy, quote, newline trong cùng field. Nhưng value `=1+2` vẫn còn nguyên **và có thể được spreadsheet nhận là formula**. Nếu export cho nhân viên mở bằng spreadsheet, phải bổ sung text-cell policy hoặc sử dụng XLSX.
+`csv.writer` keeps commas, quotes, and newlines inside the same field. Yet `=1+2` remains intact **and can still be recognized as a formula by a spreadsheet**. When exporting for staff to open in spreadsheets, add a text-cell policy or use XLSX.
 
-Phân biệt rõ **CSV parser safety** và **spreadsheet interpreter safety**.
+Clearly separate **CSV parser safety** from **spreadsheet interpreter safety**.
 
-## 21. Ví dụ JavaScript: phát hiện text có khả năng thành formula
+## 21. JavaScript example: detecting text that may become a formula
 
-Một chính sách minh họa dành cho **text field ngắn, không cho control characters**:
+An illustrative policy for **short text fields disallowing control characters**:
 
 ~~~js
 const FORMULA_START = /^[=+\-@]/u;
@@ -467,7 +466,7 @@ function validateText(value) {
 }
 
 function looksFormulaLike(text) {
-  // Chỉ NFKC cho việc DÒ nguy cơ; không thay raw text nguồn.
+  // NFKC only for RISK DETECTION; never alter stored raw text.
   const probe = text.normalize("NFKC")
     .replace(/^[\p{White_Space}\u200B\u2060\uFEFF]*/u, "");
 
@@ -477,8 +476,8 @@ function looksFormulaLike(text) {
 function csvSpreadsheetText(input) {
   const value = validateText(input);
 
-  // Chỉ là cách giảm rủi ro cho các importer đã test.
-  // Nếu cần bảo đảm mạnh: xuất XLSX string cells.
+  // Risk-reduction measure for tested importers only.
+  // For strong guarantees: export XLSX string cells.
   return looksFormulaLike(value) ? "'" + value : value;
 }
 
@@ -487,16 +486,16 @@ function csvQuoted(value) {
 }
 ~~~
 
-Thứ tự:
+Order:
 
-1. Schema validation loại control characters và input dài.
-2. Detection xét prefix sau một số biến đổi whitespace/Unicode.
-3. Thêm apostrophe **cho bản export**, không biến đổi DB raw value.
-4. Quoting theo CSV **sau khi tạo value xuất**.
+1. Schema validation rejects control characters and oversized input.
+2. Detection checks prefixes after select whitespace/Unicode normalization.
+3. Apostrophe is prepended **for export output**, without altering raw DB values.
+4. CSV quoting runs **after generating the export value**.
 
-**Giới hạn bắt buộc:** Tập Unicode/whitespace không bao quát mọi interpreter; apostrophe có thể hiện/ẩn hoặc mất qua save/reopen. Đoạn code không phải một giải pháp bảo vệ phổ quát. Khi nghiệp vụ cần multiline hoặc dữ liệu phải giữ nguyên byte-for-byte, cần thiết kế khác và ưu tiên typed XLSX.
+**Mandatory caveat:** This Unicode/whitespace set does not cover every interpreter; apostrophes may show, hide, or disappear across save/reopen. This snippet is not a universal protection solution. When business needs require multiline text or byte-for-byte fidelity, choose another design and prefer typed XLSX.
 
-## 22. JavaScript: exporter theo schema của từng cột
+## 22. JavaScript: per-column schema exporter
 
 ~~~js
 function requireId(value) {
@@ -538,16 +537,16 @@ function exportCustomersCsv(rows) {
 }
 ~~~
 
-Trong production:
+In production:
 
-- Ưu tiên CSV library được duy trì thay cho writer tự chế.
-- Header names nên cố định hoặc qua schema rõ.
-- Đừng ép số hợp lệ thành string dùng formula guard.
-- Không cho xuất cột bí mật và dữ liệu tenant khác.
-- Với report streaming, mỗi row/cell vẫn phải qua chính sách kiểu.
-- Các downstream importers vẫn phải được kiểm chứng.
+- Prefer a maintained CSV library over a hand-rolled writer.
+- Header names should be fixed or derived from an explicit schema.
+- Never coerce valid numbers into strings routed through the formula guard.
+- Disallow exporting secret columns or cross-tenant data.
+- For streaming reports, every row/cell must still pass through type policies.
+- Downstream importers still require verification.
 
-## 23. Python: một chính sách tương tự theo cột text
+## 23. Python: a similar per-text-column policy
 
 ~~~python
 import csv
@@ -580,11 +579,11 @@ with open(
     writer.writerow(["u_123", exported_text("=1+2")])
 ~~~
 
-Đây là **policy minh họa**, không phải hàm bảo mật đã được chứng minh trên mọi spreadsheet. JavaScript và Python ở ví dụ cũng không kiểm mọi Unicode whitespace giống nhau. Phải kiểm importer đích và lựa chọn typed XLSX nếu cần giữ text chắc chắn.
+This is an **illustrative policy**, not a security function proven across all spreadsheets. The JavaScript and Python examples do not even check identical sets of Unicode whitespace. Test the target importer and choose typed XLSX when reliable text preservation is needed.
 
-## 24. Kiểm thử CSV round-trip khác kiểm thử formula
+## 24. CSV round-trip testing differs from formula testing
 
-Với Python:
+In Python:
 
 ~~~python
 import csv
@@ -605,51 +604,50 @@ assert rows == [
 ]
 ~~~
 
-Kiểm thử này chứng minh **CSV row/field structure** được giữ đúng, không chứng minh một cell `=1+2` sẽ được Excel/Sheets/LibreOffice xem là text. Muốn chứng minh điều đó cần import bằng công cụ thực tế hoặc xác minh typed string cell trong XLSX.
+This test proves **CSV row/field structure** is preserved; it does not prove `=1+2` will be treated as text by Excel, Sheets, or LibreOffice. To prove that, import into the real tool or verify typed string cells in XLSX.
 
-## 25. Round-trip: một marker có thể thay đổi khi save lại
+## 25. Round-trip: a marker can change when saved again
 
-Một báo cáo có thể đi qua:
+A report may travel through:
 
 ~~~text
 Database raw value
     ↓
-CSV export với apostrophe marker
+CSV export with apostrophe marker
     ↓
-Người dùng mở bằng spreadsheet
+User opens in spreadsheet
     ↓
 Save As CSV
     ↓
-Hệ thống khác reimport
+Another system reimports
     ↓
-Export lần nữa
+Exported again
 ~~~
 
-Marker có thể được spreadsheet hiển thị, giữ nguyên, bỏ hoặc biến đổi tùy cấu hình. Nếu lần re-export tin rằng text đã được xử lý trước đó, dấu formula có thể quay trở lại.
+Depending on settings, the spreadsheet may display, preserve, strip, or alter the marker. If a re-exporter assumes text was already handled previously, formula prefixes can resurface.
 
-Thiết kế:
+Design:
 
-- Lưu raw business value làm nguồn dữ liệu gốc.
-- Áp text-cell policy **ở mỗi lần xuất** vào spreadsheet.
-- Không tự loại apostrophe khi reimport nếu không phân biệt marker và dữ liệu người dùng.
-- Kiểm export → import → save → reopen bằng những ứng dụng đích.
-- Nếu không chấp nhận mất/đổi marker, **XLSX string type** thường thích hợp hơn CSV.
+- Store the raw business value as the canonical source of truth.
+- Apply text-cell policy **on every export** into spreadsheets.
+- Never automatically strip apostrophes on reimport if you cannot tell added markers from user-entered characters.
+- Test export → import → save → reopen across target apps.
+- If marker loss or alteration is unacceptable, **XLSX string typing** is usually preferable to CSV.
 
-## 26. CSV dialect khác nhau theo locale và ứng dụng
+## 26. CSV dialects vary by locale and application
 
-| Dạng | Delimiter thường gặp | Điều cần xét |
+| Variant | Common delimiter | Considerations |
 | --- | --- | --- |
-| CSV thông thường | Dấu phẩy `,` | Dữ liệu có dấu phẩy cần quoting |
-| CSV theo locale | Chấm phẩy `;` | Chấm phẩy có thể tách cell |
-| TSV | Tab | Tab trong text có thể tạo cột |
-| Pipe-delimited | `|` | Escape theo parser đã chọn |
+| Standard CSV | Comma `,` | Data containing commas requires quoting |
+| Locale CSV | Semicolon `;` | Semicolons can split cells |
+| TSV | Tab | Tabs in text can create columns |
+| Pipe-delimited | `|` | Escape according to chosen parser |
 
-Không sửa formula injection chỉ bằng cách đổi delimiter; cell mới vẫn có thể bắt đầu `=`. Với multiline field, CSV writer và importer phải thống nhất row/quote semantics. Nếu trường nghiệp vụ không cần tab/CR/LF, từ chối theo schema giúp giảm bề mặt tấn công.
+Do not try to fix formula injection merely by changing delimiters; the new cell can still start with `=`. For multiline fields, the CSV writer and importer must agree on row/quote semantics. If business fields do not need tab/CR/LF, rejecting them by schema reduces attack surface.
 
+## 27. Header labels and dynamic columns are also spreadsheet cells
 
-## 27. Header labels và cột động cũng là spreadsheet cells
-
-Một API có thể cho client chọn nhãn báo cáo:
+An API might let clients customize report labels:
 
 ~~~json
 {
@@ -660,41 +658,41 @@ Một API có thể cho client chọn nhãn báo cáo:
 }
 ~~~
 
-Header cell vẫn là **cell** trong file bảng tính. Nếu raw label đến từ user, nó cũng phải được giữ như text, không được miễn vì “chỉ là tiêu đề”.
+Header cells are still **cells** in the spreadsheet file. If raw labels come from users, they must also be kept as text rather than exempted because "they're just headers."
 
-Phòng vệ:
+Defenses:
 
-1. Chỉ cho phép field keys nằm trong **schema server**.
-2. Header labels nên lấy từ literal/bản dịch tin cậy.
-3. Nếu label do người dùng sửa, xử lý như text untrusted.
-4. Summary text, footer, notes và custom report title cũng cần chính sách tương tự.
-5. Không cho phép raw formula text trong header hoặc formula-driven metadata trừ một tính năng được kiểm soát riêng.
+1. Allow only field keys present in the **server schema**.
+2. Source header labels from trusted literals or translation tables.
+3. If labels are user-editable, treat them as untrusted text.
+4. Apply the same policy to summary text, footers, notes, and custom report titles.
+5. Disallow raw formula text in headers or formula-driven metadata outside a dedicated, controlled feature.
 
-## 28. Log forging và CSV formula injection có thể nối tiếp
+## 28. Log forging and CSV formula injection can chain together
 
-Trong chương **Log và CSV injection**, cần phân biệt ba ranh giới:
+In the **Log and CSV injection** chapter, distinguish three boundaries:
 
 ~~~text
 HTTP user-agent / request path / displayName
       ↓
 Structured log record
       ↓
-Log export sang CSV
+Log export to CSV
       ↓
 Spreadsheet import + formula engine
 ~~~
 
-| Lỗi | Parser/rang giới | Biện pháp ưu tiên |
+| Flaw | Parser/boundary | Preferred defense |
 | --- | --- | --- |
-| **Log injection/forging** | Text/control chars làm sai cấu trúc log, severity/timestamp | Structured logging, field schema, xử lý newline |
-| **CSV structure injection** | Delimiter/quote/newline tạo sai cell/row | CSV writer/quoting đúng dialect |
-| **Spreadsheet formula injection** | Giá trị cell text thành công thức | Typed XLSX STRING hoặc tested CSV text policy |
+| **Log injection/forging** | Text/control chars corrupt log structure, severity/timestamp | Structured logging, field schemas, newline handling |
+| **CSV structure injection** | Delimiters/quotes/newlines create wrong cells/rows | Dialect-compliant CSV writer/quoting |
+| **Spreadsheet formula injection** | Text cell value becomes a formula | Typed XLSX STRING or tested CSV text policy |
 
-Ví dụ một log field `userAgent` bắt đầu `=1+2` không tự nguy hiểm trong JSON log. Rủi ro có thể xuất hiện khi nhân viên vận hành xuất CSV và mở bằng bảng tính. Cần bảo vệ **từng sink**, không chỉ lọc dữ liệu ở lần ghi log.
+For example, a log field `userAgent` starting with `=1+2` is not inherently dangerous inside a JSON log. Risk emerges when operations staff exports CSV and opens it in a spreadsheet. Protect **each sink**, rather than filtering data only at log write time.
 
-## 29. Dữ liệu AI hoặc đối tác không tự đáng tin
+## 29. AI or partner data is not automatically trustworthy
 
-Ví dụ AI trả:
+Suppose an AI returns:
 
 ~~~json
 {
@@ -704,44 +702,44 @@ Ví dụ AI trả:
 }
 ~~~
 
-JSON parser giữ `summary` là string. Nếu exporter dùng API tự nhận formula hoặc CSV được spreadsheet nhập theo kiểu formula, dữ liệu đã được nâng thành ngôn ngữ khác.
+The JSON parser keeps `summary` as a string. If an exporter uses an API that infers formulas or exports CSV opened in formula-detecting mode, data gets elevated into another language.
 
-- Giữ `summary` như text cell.
-- Kiểm `riskScore` là numeric theo schema.
-- Không để model quyết định một raw Excel formula để hệ thống chạy dưới quyền người khác.
-- Dữ liệu import đối tác, webhook, CMS hoặc stored data phải cùng chịu policy.
-- Nếu có công thức nghiệp vụ hợp lệ, công thức do code/tài liệu đã review xác định; tham số không tin cậy chỉ được đi vào value có kiểu phù hợp.
+- Keep `summary` as a text cell.
+- Validate `riskScore` as numeric per schema.
+- Never let a model supply raw Excel formulas executed under another user's privileges.
+- Partner imports, webhooks, CMS content, and stored data must undergo the same policy.
+- Where legitimate business formulas exist, formulas are defined by reviewed code/documents; untrusted parameters enter only as appropriately typed values.
 
-Prompt injection và spreadsheet formula injection là hai nhóm lỗi riêng nhưng có thể nối tiếp trong cùng workflow xuất báo cáo.
+Prompt injection and spreadsheet formula injection are separate classes, yet can chain within a single report-export workflow.
 
-## 30. Khi file chứa công thức hợp pháp
+## 30. When files contain legitimate formulas
 
-Một bảng tính tài chính có thể cần công thức để tính tổng:
+A financial spreadsheet may need formulas to sum totals:
 
 ~~~text
 B2 = 100
 B3 = 200
-B4 = SUM(B2:B3)   (formula do developer đặt)
+B4 = SUM(B2:B3)   (developer-placed formula)
 ~~~
 
-Không cần cấm toàn bộ công thức. Cần tách:
+You do not have to ban all formulas. Separate:
 
-- **Công thức tin cậy**: developer tạo theo logic cố định, review, kiểm input references và giới hạn quyền.
-- **Dữ liệu người dùng**: text/number/ID được đặt trong các cell kiểu đúng.
-- **Cấu trúc workbook**: sheet, range, formula templates do code quản lý.
-- **Không có API raw formula** dành cho client chỉ có quyền nhập dữ liệu.
+- **Trusted formulas**: developer-authored with fixed logic, reviewed, validated cell references, and scoped permissions.
+- **User data**: text/numbers/IDs placed inside properly typed cells.
+- **Workbook structure**: sheets, ranges, and formula templates managed by code.
+- **No raw formula API** exposed to clients authorized only for data entry.
 
-Nếu một tính năng thật sự cho phép người dùng viết công thức, đó là một **quyền thực thi biểu thức có chủ đích** với threat model riêng: engine, network/features, permission, workbook isolation, resource/time quotas và kiểm thử bắt buộc.
+If a feature genuinely permits users to write formulas, that is an **intentional expression-execution capability** requiring its own threat model: engine choice, network/feature restrictions, permissions, workbook isolation, resource/time quotas, and mandatory testing.
 
-## 31. Unit test JavaScript cho prefix detector
+## 31. JavaScript unit tests for the prefix detector
 
-Dùng `node:test` với các hàm của mục 21:
+Using `node:test` with the functions from section 21:
 
 ~~~js
 const test = require("node:test");
 const assert = require("node:assert/strict");
 
-test("phát hiện nhiều tiền tố", () => {
+test("detects multiple prefixes", () => {
   for (const value of [
     "=1+2",
     "+1+2",
@@ -755,7 +753,7 @@ test("phát hiện nhiều tiền tố", () => {
   }
 });
 
-test("giữ text thường không có marker", () => {
+test("keeps ordinary text without markers", () => {
   assert.equal(csvSpreadsheetText("An"), "An");
   assert.equal(
     csvSpreadsheetText("Bình, Mai"),
@@ -763,7 +761,7 @@ test("giữ text thường không có marker", () => {
   );
 });
 
-test("reject control characters và sai kiểu", () => {
+test("rejects control characters and wrong types", () => {
   for (const value of [
     null, {}, [], 42, "An\nBình", "An\tBình"
   ]) {
@@ -771,7 +769,7 @@ test("reject control characters và sai kiểu", () => {
   }
 });
 
-test("CSV quote dấu phẩy và quotes", () => {
+test("CSV quotes commas and double quotes", () => {
   assert.equal(
     csvQuoted('An, "Bình"'),
     '"An, ""Bình"""'
@@ -779,12 +777,12 @@ test("CSV quote dấu phẩy và quotes", () => {
 });
 ~~~
 
-**Quan trọng:** Test detector chỉ kiểm **chính sách của code**, không chứng minh dấu apostrophe được một bản Excel/Sheets nào đó diễn giải như text. Phải có test importer/browser/desktop riêng.
+**Important:** Detector tests verify **code policy**, not that an apostrophe will be treated as text by a specific version of Excel or Sheets. Dedicated importer/browser/desktop tests are still needed.
 
-## 32. Unit test CSV rows, columns và round-trip
+## 32. Unit tests for CSV rows, columns, and round-trips
 
 ~~~js
-test("giữ một cột dù tên có dấu phẩy", () => {
+test("keeps one column even when name has a comma", () => {
   const csv = exportCustomersCsv([{
     customerId: "u_123",
     displayName: "An, Bình",
@@ -794,7 +792,7 @@ test("giữ một cột dù tên có dấu phẩy", () => {
   assert.match(csv, /"u_123","An, Bình","2"/);
 });
 
-test("marker được đặt trong field đã quote", () => {
+test("marker is placed inside quoted field", () => {
   const csv = exportCustomersCsv([{
     customerId: "u_124",
     displayName: "=1+2",
@@ -804,7 +802,7 @@ test("marker được đặt trong field đã quote", () => {
   assert.ok(csv.includes("\"'=1+2\""));
 });
 
-test("giới hạn rows, types và quota", () => {
+test("enforces row limits, types, and quotas", () => {
   assert.throws(() => exportCustomersCsv("not-array"));
   assert.throws(() => exportCustomersCsv([{
     customerId: "u_125",
@@ -814,254 +812,254 @@ test("giới hạn rows, types và quota", () => {
 });
 ~~~
 
-Kiểm bằng regex một dòng có thể hữu ích nhưng **không thay CSV parser round-trip**: với fields phức tạp, parse lại file bằng thư viện CSV độc lập và so sánh số hàng/cột cùng giá trị data mong đợi.
+Regex checks on single lines are helpful, yet **cannot replace CSV parser round-trip tests**: for complex fields, parse the output back with an independent CSV library and assert row/column counts and expected data values.
 
-Nếu exporter hỗ trợ multiline text, cần thêm test giá trị có `\r`/`\n` được quote đúng; ví dụ ở bài này **cố ý từ chối controls** cho cột text ngắn.
+If an exporter supports multiline text, add tests verifying `\r`/`\n` values are quoted properly; the example in this lesson **intentionally rejects controls** for short text columns.
 
-## 33. Kiểm thử typed XLSX sau khi ghi ra file
+## 33. Testing typed XLSX after writing to disk
 
-Một regression test tốt cần:
+A good regression test should:
 
 ~~~text
-1. Export XLSX với displayName = "=1+2".
-2. Đọc lại workbook bằng một thư viện đọc XLSX.
-3. Xác minh:
+1. Export XLSX with displayName = "=1+2".
+2. Read the workbook back using an XLSX reader library.
+3. Verify:
    - cell type = STRING
    - cell value = "=1+2"
-   - cell không có formula source.
-4. Mở file bằng spreadsheet người dùng thật sự sử dụng.
-5. Xác minh cell vẫn hiển thị literal text.
-6. Save/reopen rồi kiểm không có formula promotion.
+   - cell contains no formula source.
+4. Open the file in the spreadsheet users actually run.
+5. Verify the cell still renders literal text.
+6. Save/reopen and check that no formula promotion occurs.
 ~~~
 
-Thử thêm:
+Also test:
 
 - `+849...` (phone text).
-- `00123` (mã có leading zero).
-- `-19.5` ở cột text và cột number.
-- Unicode tiếng Việt.
-- Text bắt đầu dấu bằng kèm ký tự trắng.
-- Chuỗi dài sát giới hạn.
+- `00123` (code with leading zero).
+- `-19.5` in text columns and numeric columns.
+- Vietnamese Unicode.
+- Equals-prefixed text with leading whitespace.
+- Strings near maximum length.
 
-**Không chỉ nhìn format Text trong UI:** cần kiểm **serialized cell type** khi test API, rồi kiểm hành vi nhập của ứng dụng đích.
+**Do not inspect only the "Text" display format in the UI:** verify the **serialized cell type** in API tests, then test import behavior in the target app.
 
-## 34. Integration test trong Excel, Sheets và LibreOffice
+## 34. Integration testing in Excel, Sheets, and LibreOffice
 
-Bộ test cần ghi rõ **môi trường thực**:
+Test plans must document the **actual environment**:
 
-1. Tên và phiên bản ứng dụng, hệ điều hành.
-2. Cách mở: double-click CSV, File → Open/Import, paste hoặc Google Sheets upload.
+1. Application name and version, operating system.
+2. Open method: double-click CSV, File → Open/Import, paste, or Google Sheets upload.
 3. CSV delimiter: comma/semicolon/tab; quote char; line endings.
-4. UTF-8 có/không BOM để đảm bảo văn bản có dấu được đọc đúng.
-5. Import options: tự nhận number/date/formula hay bắt một cột đọc kiểu Text.
-6. Các prefix `=`, `+`, `-`, `@` và biến thể leading whitespace/control.
-7. Marker apostrophe hiển thị ra sao và có được giữ khi save-as/reopen không.
-8. File XLSX ghi text cells có còn là text sau load/save không.
-9. Không xuất hiện hành vi formula hay liên kết không dự kiến.
-10. Giới hạn cảnh báo/security prompts của chương trình có thay đổi sau update không.
+4. UTF-8 with/without BOM to ensure accented text reads cleanly.
+5. Import options: auto-detecting numbers/dates/formulas vs. forcing a column to Text.
+6. Prefixes `=`, `+`, `-`, `@`, and leading whitespace/control variants.
+7. How apostrophe markers display and whether they persist across save-as/reopen.
+8. Whether XLSX text cells remain text after load/save.
+9. Absence of unexpected formula behavior or links.
+10. Whether application warnings/security prompts changed after updates.
 
-**Không có một giá trị test PASS toàn cầu** cho mọi phần mềm. Phải test **trình nhập, phiên bản và thao tác thực tế** theo chính sách tổ chức.
+**No single test PASS applies universally** across all software. Test the **actual importer, version, and workflow** per organizational policy.
 
-## 35. Ma trận kiểm thử formula prefix
+## 35. Formula prefix test matrix
 
-| Input/case | Kiểu dự kiến | Kỳ vọng |
+| Input/case | Intended type | Expected result |
 | --- | --- | --- |
-| `=1+2` | Text | Không bị tính thành 3 |
-| `+1+2` | Text | Không thành formula |
-| `-1+2` | Text | Không thành formula |
-| `@SUM(1,2)` | Text | Được giữ literal theo import policy |
-| ` =1+2` | Text | Không bị trim rồi thành formula |
-| `[TAB]=1+2` | Text/control | Từ chối hoặc bảo vệ theo schema |
-| `[CR][LF]=1+2` | Text/control | Không tạo row/cell mới |
-| `Bình,=1+2` | Text | Một CSV field nếu source là một value |
-| `"=1+2"` | Text có dấu quote | Không bị nhầm CSV quoting |
-| `'=1+2` | Text có apostrophe thật | Không tự xóa ký tự gốc |
-| Fullwidth equal | Text Unicode | Được xét sau transform theo policy |
-| `00123` | ID/text | Giữ leading zeros |
-| `+849...` | Phone/text | Giữ dấu cộng |
-| `-19.5` | Numeric | Xuất số âm đúng kiểu |
-| `-19.5` | Text | Giữ text, không tự kiểu số |
-| Vietnamese Unicode | Text | Không mất dấu |
-| Quote/delimiter/newline | CSV | Không làm đổi hàng/cột |
-| Header label bắt đầu `=` | Text | Không thành formula |
-| File export → reimport | Text | Không tự mất marker/type |
-| Stored log/AI data | Text | Áp policy như input trực tiếp |
+| `=1+2` | Text | Not computed as 3 |
+| `+1+2` | Text | Does not become a formula |
+| `-1+2` | Text | Does not become a formula |
+| `@SUM(1,2)` | Text | Preserved literally per import policy |
+| ` =1+2` | Text | Not trimmed into a formula |
+| `[TAB]=1+2` | Text/control | Rejected or protected per schema |
+| `[CR][LF]=1+2` | Text/control | Does not create new rows/cells |
+| `Bình,=1+2` | Text | Single CSV field if source is one value |
+| `"=1+2"` | Quoted text | Not confused with CSV quoting |
+| `'=1+2` | Text with real apostrophe | Original character not silently stripped |
+| Fullwidth equals | Unicode text | Evaluated after transforms per policy |
+| `00123` | ID/text | Preserves leading zeros |
+| `+849...` | Phone/text | Preserves plus sign |
+| `-19.5` | Numeric | Exported as typed negative number |
+| `-19.5` | Text | Kept as text, not coerced to number |
+| Vietnamese Unicode | Text | Accents preserved |
+| Quotes/delimiters/newlines | CSV | Does not alter rows/columns |
+| Header label starting with `=` | Text | Does not become a formula |
+| Export → reimport | Text | Does not silently lose marker/type |
+| Stored log/AI data | Text | Same policy applied as direct input |
 
-Dùng **công thức vô hại** để kiểm, không thực thi tác vụ ngoài hệ thống hoặc lấy dữ liệu thật.
+Use **benign formulas** for testing rather than executing out-of-system actions or reading real data.
 
-## 36. Những biện pháp không đủ khi dùng riêng lẻ
+## 36. Controls that are insufficient on their own
 
-| Biện pháp | Vì sao chưa đủ |
+| Control | Why insufficient |
 | --- | --- |
-| CSV quote toàn bộ field | Chỉ giữ ranh giới cột/hàng |
-| Chỉ chặn `=` đầu chuỗi | Bỏ nhiều prefix/biến thể |
-| Chặn mọi `-` | Có thể phá số âm, ID và text hợp lệ |
-| Thêm một dấu cách | Importer có thể trim |
-| Thêm tab | TSV coi là delimiter hoặc importer xử lý khác |
-| Thêm apostrophe không test | Hiển thị/import/round-trip khác nhau |
-| HTML escaping | Spreadsheet không phải HTML parser |
-| URL percent-encoding | Không phải typed text marker |
-| SQL parameterization | Chỉ bảo vệ SQL sink, không bảo vệ CSV export |
-| Đổi file từ CSV thành TXT | Có thể vẫn được import vào spreadsheet |
-| Chỉ đổi Content-Type | Không gắn kiểu cell cho CSV |
-| Gán number format Text | Không chắc workbook cell thực sự là STRING |
-| Tin DB/AI/model nội bộ | Vẫn có untrusted source |
-| Một probe trên một máy | Không chứng minh cho mọi importer |
+| CSV-quoting all fields | Preserves only row/column boundaries |
+| Blocking only leading `=` | Misses other prefixes and variants |
+| Blocking every `-` | Breaks negative numbers, IDs, and valid text |
+| Prepending a space | Importers can trim it |
+| Prepending a tab | TSV treats it as a delimiter or importers handle differently |
+| Prepending apostrophes untested | Display/import/round-trip differ |
+| HTML escaping | Spreadsheets are not HTML parsers |
+| URL percent-encoding | Not a typed text marker |
+| SQL parameterization | Protects SQL sinks only, not CSV exports |
+| Renaming `.csv` to `.txt` | Can still be imported into spreadsheets |
+| Changing `Content-Type` alone | Assigns no cell types for CSV |
+| Setting Text number format | Does not guarantee workbook cell is truly STRING |
+| Trusting internal DB/AI/models | Still carries untrusted sources |
+| One probe on one machine | Does not prove safety across all importers |
 
-## 37. Quyền xuất dữ liệu và privacy
+## 37. Export permissions and privacy
 
-Một exporter không có formula injection vẫn có thể sai nếu:
+An exporter free of formula injection can still fail security if:
 
-- User A xuất được dữ liệu tenant B.
-- Báo cáo chứa secret/token ngoài nhu cầu.
-- Link download có thể đoán được, không hết hạn hoặc bị chia sẻ công khai.
-- Worker xuất dữ liệu mà không kiểm principal/role.
-- File export lưu tạm quá lâu hoặc bị cache sai.
-- Logs ghi toàn bộ dữ liệu nhạy cảm trong file.
+- User A exports tenant B's data.
+- Reports include unnecessary secrets or tokens.
+- Download links are guessable, never expire, or are shared publicly.
+- Background workers export data without checking principal/role.
+- Export files remain in temporary storage too long or get cached improperly.
+- Logs record full sensitive contents of exported files.
 
-Quy trình:
+Workflow:
 
-1. Xác thực người yêu cầu.
-2. Kiểm quyền theo user/tenant/resource/field.
-3. Giảm dữ liệu xuất còn cần thiết.
-4. Validate schema và kiểu dữ liệu.
-5. Serialize CSV/XLSX an toàn cho người nhận.
-6. Kiểm access control, retention và download lifecycle.
-7. Redact PII/secret trong logs và telemetry.
+1. Authenticate the requester.
+2. Check user/tenant/resource/field permissions.
+3. Minimize exported data to what is necessary.
+4. Validate schemas and data types.
+5. Serialize CSV/XLSX safely for the recipient.
+6. Enforce access control, retention, and download lifecycles.
+7. Redact PII/secrets in logs and telemetry.
 
-**Formula injection prevention không thay authorization hoặc privacy controls.**
+**Formula injection prevention does not replace authorization or privacy controls.**
 
-## 38. Quota, resource limits và độ tin cậy exporter
+## 38. Quotas, resource limits, and exporter reliability
 
-Ngoài xử lý formula, cần giới hạn:
+Beyond formula handling, bound:
 
-- Rows và columns tối đa.
-- Field length, byte size và tổng file size.
-- Số lượng báo cáo đồng thời.
-- Streaming CSV để tránh RAM exhaustion khi được hỗ trợ.
-- Điều kiện với newline/control characters theo từng cột.
-- Thời hạn link, lưu trữ tạm và quyền truy cập file.
-- Timeout, khả năng hủy job và quota theo người dùng.
-- Không mở file chứa input test bằng một automation có quyền cao nếu không cần.
-- Không ghi raw report data vào log khi gặp lỗi.
+- Maximum rows and columns.
+- Field length, byte size, and total file size.
+- Concurrent report count.
+- Streaming CSV to avoid RAM exhaustion when supported.
+- Per-column policies for newlines/control characters.
+- Link lifetimes, temporary storage, and file access permissions.
+- Timeouts, job cancellation, and per-user quotas.
+- Never open files containing test inputs using high-privilege automation unnecessarily.
+- Never log raw report data on errors.
 
-Nếu có nhiều đường export (HTTP download, email attachment, scheduled report), **cùng một policy text-cell** phải được áp dụng nhất quán tại từng nơi.
+When multiple export paths exist (HTTP download, email attachment, scheduled report), **the same text-cell policy** must apply consistently everywhere.
 
-## 39. Quy trình code review source → spreadsheet sink
+## 39. Code review workflow: source → spreadsheet sink
 
-1. Xác định **sources**: HTTP, DB, logs, imports, partners, AI.
-2. Tìm mọi **export sinks**: CSV/TSV writer, XLSX library, report service, email attachment.
-3. Phân loại **column schemas**: text, number, date, ID, phone, generated formula.
-4. Kiểm CSV **delimiter/quotes/newlines** và writer có tự nối raw strings không.
-5. Kiểm các prefix `=`, `+`, `-`, `@`, leading whitespace/control/Unicode theo importer.
-6. Kiểm CSV text policy hoặc XLSX writer **explicit STRING**, tránh auto formula inference.
-7. Kiểm formula do developer định nghĩa có tách khỏi dữ liệu client không.
-8. Kiểm encoding/normalization và thứ tự transform.
-9. Kiểm behavior của spreadsheet đích, gồm reimport/re-export.
-10. Kiểm quyền export, dữ liệu tenant, download link, quota.
-11. Viết regression tests khi thư viện hoặc ứng dụng import thay đổi.
-12. Ghi lại bằng chứng **cell type và display value**, không chỉ string CSV.
+1. Identify **sources**: HTTP, DB, logs, imports, partners, AI.
+2. Locate all **export sinks**: CSV/TSV writers, XLSX libraries, report services, email attachments.
+3. Classify **column schemas**: text, number, date, ID, phone, generated formula.
+4. Check CSV **delimiters/quotes/newlines** and whether writers concatenate raw strings.
+5. Check prefixes `=`, `+`, `-`, `@` and leading whitespace/control/Unicode behavior per importer.
+6. Verify CSV text policies or XLSX **explicit STRING** writers without auto formula inference.
+7. Verify developer-defined formulas are isolated from client data.
+8. Check encoding/normalization and transformation order.
+9. Test target spreadsheet behavior, including reimport/re-export.
+10. Verify export permissions, tenant isolation, download links, and quotas.
+11. Write regression tests whenever libraries or target import apps change.
+12. Record evidence of **cell types and displayed values**, not just CSV strings.
 
-## 40. Những lỗi review hay gặp
+## 40. Common review mistakes
 
-1. “Dữ liệu đã qua validation nên không phải công thức” — validation nghiệp vụ không tự giữ kiểu text ở spreadsheet.
-2. “Đã quote CSV, không thể có injection” — quoting không quyết định cell type.
-3. “Chặn mỗi dấu bằng là đủ” — còn nhiều tiền tố và các biến đổi import.
-4. “Số âm là tấn công” — numeric field hợp lệ cần được ghi number.
-5. “Thêm dấu nháy đơn luôn an toàn” — còn khác biệt importer và round-trip.
-6. “Cứ thêm tab vào đầu” — tab có thể là delimiter hoặc bị trim.
-7. “File XLSX thì mọi string tự là text” — writer có thể suy luận formula.
-8. “Đổi định dạng sang TXT là hết” — dữ liệu vẫn có thể được import vào spreadsheet.
-9. “Dữ liệu trong log là nội bộ” — log field có thể bắt nguồn từ request bên ngoài.
-10. “AI đã tạo báo cáo” — AI output không là quyền tạo executable formula.
-11. “BOM UTF-8 chặn formula” — BOM hỗ trợ encoding recognition, không phải công cụ vô hiệu hóa formula.
-12. “Mở trong Excel không sao nên Google Sheets cũng vậy” — mỗi engine/import mode khác nhau.
-13. “Đã xử lý lần đầu thì export tiếp không cần” — reimport/re-export có thể làm đổi marker.
-14. “Formula injection là XSS” — formula engine không phải HTML parser.
-15. “Không có thực thi OS thì không có rủi ro” — sai số liệu/data integrity cũng có thể quan trọng.
+1. "Data passed validation so it cannot be a formula" — business validation does not preserve text typing in spreadsheets.
+2. "CSV is quoted, so injection is impossible" — quoting does not dictate cell types.
+3. "Blocking equals alone is enough" — other prefixes and import transformations exist.
+4. "Negative numbers are attacks" — valid numeric fields must be written as numbers.
+5. "Adding a single quote is always safe" — importers and round-trips differ.
+6. "Just prepend a tab" — tabs can be delimiters or get trimmed.
+7. "In XLSX files every string is automatically text" — writers can infer formulas.
+8. "Changing format to TXT fixes it" — data can still be imported into spreadsheets.
+9. "Data in logs is internal" — log fields can originate from external requests.
+10. "AI generated the report" — AI output grants no authority to emit executable formulas.
+11. "UTF-8 BOM blocks formulas" — BOM aids encoding detection, not formula neutralization.
+12. "Fine in Excel means fine in Google Sheets" — engines and import modes differ.
+13. "Handled on first export means subsequent exports don't need checks" — reimport/re-export can drop markers.
+14. "Formula injection is XSS" — formula engines are not HTML parsers.
+15. "No OS execution means zero risk" — corrupted figures and data integrity still matter.
 
-## 41. Tình huống thực hành
+## 41. Practice scenarios
 
-**Tình huống A — DisplayName bằng `=1+2`.** User nhập vào form, nhân viên mở CSV.
+**Scenario A — `DisplayName` equals `=1+2`.** User enters it in a form; staff opens the CSV.
 
-*Phân tích:* Dữ liệu có thể bị nhận là công thức. Dùng typed XLSX text cell hoặc CSV policy đã kiểm importer.
+*Analysis:* Data may be parsed as a formula. Use typed XLSX text cells or a CSV policy tested in the importer.
 
-**Tình huống B — Notes là `Bình,=1+2`.** Backend nối thủ công các trường bằng dấu phẩy.
+**Scenario B — `Notes` is `Bình,=1+2`.** Backend manually joins fields with commas.
 
-*Phân tích:* Dấu phẩy tạo cột mới. Trước tiên dùng CSV writer đúng, sau đó kiểm kiểu text của mỗi cell.
+*Analysis:* The comma creates a new column. First use a proper CSV writer, then enforce text typing on every cell.
 
-**Tình huống C — Chỉ chặn `=`.** Input `+1+2` đi qua.
+**Scenario C — Blocking only `=`.** Input `+1+2` passes through.
 
-*Phân tích:* Cần xét nhiều tiền tố và cấu hình ứng dụng đích; không dùng một first-character check đơn giản.
+*Analysis:* Account for multiple prefixes and target app settings; avoid a naive first-character check.
 
-**Tình huống D — Cột số dư `-19.5`.** Bộ guard tự thêm apostrophe.
+**Scenario D — Balance column `-19.5`.** A guard prepends an apostrophe.
 
-*Phân tích:* Nếu nghiệp vụ là number, xuất numeric type, không đưa qua string formula guard.
+*Analysis:* If the business type is numeric, export a numeric type rather than routing through the string formula guard.
 
-**Tình huống E — Phone `+849...`.** Khi mở CSV, số điện thoại bị đổi định dạng.
+**Scenario E — Phone `+849...`.** When CSV opens, the phone number gets reformatted.
 
-*Phân tích:* Phone là text identifier, nên xuất typed string và test data fidelity.
+*Analysis:* Phone numbers are text identifiers; export typed strings and test data fidelity.
 
-**Tình huống F — Dấu apostrophe biến mất sau Save As CSV.** Lần mở sau công thức được nhận diện.
+**Scenario F — Apostrophe disappears after Save As CSV.** On next open, the formula triggers.
 
-*Phân tích:* CSV marker không ổn định trong mọi round-trip. Test workflow thực và ưu tiên XLSX typed text.
+*Analysis:* CSV markers are unstable across round-trips. Test the real workflow and prefer XLSX typed text.
 
-**Tình huống G — AI summary `=1+2`.** App ghi qua API tự nhận formula.
+**Scenario G — AI summary `=1+2`.** App writes via an API that auto-detects formulas.
 
-*Phân tích:* Output AI là text không tin cậy. Sử dụng explicit string writer.
+*Analysis:* AI output is untrusted text. Use an explicit string writer.
 
-**Tình huống H — Log export có user-agent giống formula.** Dev tin structured log là đủ.
+**Scenario H — Log export contains a formula-like user-agent.** Developer assumes structured logs suffice.
 
-*Phân tích:* Structured logs không bảo vệ spreadsheet import. Áp policy cho string cells khi export.
+*Analysis:* Structured logs do not protect spreadsheet imports. Apply string-cell policy on export.
 
-**Tình huống I — Header label do user sửa.** Hàng đầu CSV có tên cột `=1+2`.
+**Scenario I — User-editable header label.** First CSV row has column name `=1+2`.
 
-*Phân tích:* Header cũng là cell; phải giới hạn label hoặc bảo vệ như text.
+*Analysis:* Headers are cells too; restrict labels or protect them as text.
 
-**Tình huống J — XLSX ghi number format Text nhưng cell có formula.** Dev tưởng format là đủ.
+**Scenario J — XLSX sets Text number format, yet cell holds a formula.** Developer assumed format sufficed.
 
-*Phân tích:* Cần kiểm cell type sau serialize. API string khác API formula.
+*Analysis:* Check the serialized cell type. String APIs differ from formula APIs.
 
-**Tình huống K — CSV được dùng làm API máy-máy.** Bên nhận parse raw strings và không mở spreadsheet.
+**Scenario K — CSV serves a machine-to-machine API.** Recipient parses raw strings and never opens spreadsheets.
 
-*Phân tích:* Formula engine có thể không xuất hiện trong luồng này. Xác định rõ hợp đồng consumer; tránh biến đổi raw data không cần thiết, nhưng khi có tính năng tải/mở spreadsheet phải áp chính sách phù hợp.
+*Analysis:* Formula engines may not exist in this flow. Define the consumer contract clearly; avoid mutating raw data unnecessarily, while applying appropriate policies if human spreadsheet downloads are added.
 
-**Tình huống L — Báo cáo chứa dữ liệu tenant khác.** File có kiểu cell chuẩn nhưng quyền sai.
+**Scenario L — Report contains another tenant's data.** File has valid cell types but broken access control.
 
-*Phân tích:* Authorization/privacy failure vẫn tồn tại, độc lập với formula injection.
+*Analysis:* Authorization/privacy failure still exists, independent of formula injection.
 
-## 42. Checklist cuối bài
+## 42. End-of-lesson checklist
 
-- [ ] Đã xác định file CSV/TSV/XLSX được tiêu thụ bởi **spreadsheets hay machine parser**.
-- [ ] Đã phân biệt **CSV quoting** với **cell type/formula prevention**.
-- [ ] Kiểm các prefix `=`, `+`, `-`, `@` và biến thể theo importer.
-- [ ] Đã xét whitespace, tab, CR/LF, Unicode normalization và transformations.
-- [ ] Không nối raw dữ liệu thành CSV rows bằng dấu phân cách thủ công.
-- [ ] CSV writer xử lý quote, delimiters và newline theo dialect thống nhất.
-- [ ] Text fields, number fields và identifiers có schema riêng.
-- [ ] Phone/ZIP/invoice ID giữ nguyên kiểu text, không mất dấu hoặc leading zeros.
-- [ ] Với XLSX, dùng **explicit STRING writer** cho untrusted text; không tạo formula từ string.
-- [ ] Với CSV, công thức neutralization và text marker đã được **test trên importer đích**.
-- [ ] Không xem apostrophe/tab/space là biện pháp toàn năng.
-- [ ] Không sử dụng HTML/URL/SQL encoding làm biện pháp thay cell typing.
-- [ ] Header/footer, metadata, logs, DB và AI content cũng được coi là text input.
-- [ ] Công thức nghiệp vụ được tách khỏi raw data, do code quản lý và review.
-- [ ] Có unit tests cho delimiter, quotes, Unicode, controls, type và quota.
-- [ ] Có tests CSV parser round-trip để xác minh không tạo thêm cell/row.
-- [ ] Có tests XLSX stored cell types và bảng tính thật.
-- [ ] Có tests export → open → save → reimport → re-export.
-- [ ] Có tests Excel, Google Sheets, LibreOffice hoặc chính apps người dùng sử dụng.
-- [ ] Export kiểm quyền user/tenant/resource/field và data minimization.
-- [ ] File download/storage, temporary files và logs có kiểm quyền/retention.
-- [ ] Có giới hạn rows, columns, field length, file size, runtime.
-- [ ] Khi đổi CSV/XLSX library, import mode hoặc spreadsheet version, chạy regression tests.
+- [ ] Identified whether CSV/TSV/XLSX files are consumed by **spreadsheets or machine parsers**.
+- [ ] Distinguished **CSV quoting** from **cell typing / formula prevention**.
+- [ ] Reviewed `=`, `+`, `-`, `@` prefixes and importer-specific variants.
+- [ ] Evaluated whitespace, tabs, CR/LF, Unicode normalization, and transformations.
+- [ ] Never concatenated raw data into CSV rows with manual delimiters.
+- [ ] CSV writer handles quotes, delimiters, and newlines per a consistent dialect.
+- [ ] Text fields, numeric fields, and identifiers have distinct schemas.
+- [ ] Phone numbers, ZIPs, and invoice IDs retain text typing without losing signs or leading zeros.
+- [ ] For XLSX, used **explicit STRING writers** for untrusted text; never created formulas from strings.
+- [ ] For CSV, formula neutralization and text markers are **tested on target importers**.
+- [ ] Never treated apostrophes, tabs, or spaces as universal fixes.
+- [ ] Never substituted HTML/URL/SQL encoding for cell typing.
+- [ ] Headers/footers, metadata, logs, DBs, and AI content are also treated as text inputs.
+- [ ] Business formulas are separated from raw data, code-managed, and reviewed.
+- [ ] Unit tests cover delimiters, quotes, Unicode, controls, types, and quotas.
+- [ ] CSV parser round-trip tests verify no extra cells/rows can be created.
+- [ ] Tests verify XLSX stored cell types and real spreadsheets.
+- [ ] Tests cover export → open → save → reimport → re-export.
+- [ ] Tested on Excel, Google Sheets, LibreOffice, or the exact apps users run.
+- [ ] Exports enforce user/tenant/resource/field authorization and data minimization.
+- [ ] File downloads/storage, temporary files, and logs have access controls and retention.
+- [ ] Bounded rows, columns, field length, file size, and runtime.
+- [ ] Regression tests re-run whenever CSV/XLSX libraries, import modes, or spreadsheet versions change.
 
-## 43. Ghi nhớ
+## 43. Takeaways
 
-- **Spreadsheet formula prefix** là những ký tự khiến **text** có thể bị phần mềm bảng tính nhận là **công thức**, nhất là `=`, và theo môi trường có thể bao gồm `+`, `-`, `@` cùng các biến thể ở đầu cell.
-- **CSV quoting bảo toàn ranh giới hàng/cột, không tự đảm bảo cell là text.** Hai parser khác nhau cần hai lớp bảo vệ.
-- **Typed XLSX STRING cells** là giải pháp dễ kiểm chứng hơn khi người dùng chủ yếu cần mở dữ liệu bằng spreadsheet.
-- Nếu bắt buộc CSV, dùng **CSV writer đúng + công thức neutralization/tested text import policy** cho mỗi text column; biết rõ giới hạn của apostrophe, tab và round-trip.
-- **Schema-first:** số âm là number khi trường numeric; số điện thoại, ID và ghi chú phải được giữ kiểu text khi nghiệp vụ yêu cầu.
-- **Database, logs, partner data và AI output** vẫn không đáng tin ở spreadsheet export sink, dù đã an toàn ở những parser trước.
-- Test cần xác minh **CSV shape, cell type, ứng dụng importer, reimport/re-export, resource limits và quyền truy cập báo cáo**.
+- **Spreadsheet formula prefixes** are characters causing **text** to be treated by spreadsheet software as **formulas**, notably `=`, and depending on the environment `+`, `-`, `@`, and leading-cell variants.
+- **CSV quoting preserves row/column boundaries; it does not guarantee cells are text.** Two distinct parsers require two layers of defense.
+- **Typed XLSX STRING cells** are easier to verify when users primarily open data in spreadsheets.
+- Where CSV is unavoidable, combine a **proper CSV writer + formula neutralization / tested text import policy** per text column, understanding the limits of apostrophes, tabs, and round-trips.
+- **Schema-first:** negative numbers are numbers when numeric; phone numbers, IDs, and notes must stay text when business rules require.
+- **Databases, logs, partner data, and AI outputs** remain untrusted at the spreadsheet export sink, even if safe at earlier parsers.
+- Tests must verify **CSV shape, cell types, target importers, reimport/re-export, resource limits, and report access permissions**.

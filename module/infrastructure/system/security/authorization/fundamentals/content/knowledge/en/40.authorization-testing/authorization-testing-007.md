@@ -1,44 +1,44 @@
-# Field filtering test: Kiểm thử lọc trường dữ liệu theo quyền truy cập
+# Field Filtering Testing: Testing Access-Control Filtering of Data Fields
 
-## 1. Vấn đề: được đọc bản ghi không có nghĩa được đọc mọi trường
+## 1. The Problem: Reading a Record Does Not Mean Reading Every Field
 
-Trong phân quyền, hệ thống thường kiểm tra xem một chủ thể có được thực hiện hành động trên một tài nguyên hay không. Tuy nhiên, **quyền truy cập một tài nguyên** và **quyền đọc hoặc sửa từng trường dữ liệu bên trong tài nguyên** là hai quyết định khác nhau.
+In authorization, systems typically check whether a subject is allowed to perform an action on a resource. However, **permission to access a resource** and **permission to read or update individual fields inside that resource** are two distinct decisions.
 
-Giả sử ứng dụng nhân sự có bản ghi nhân viên:
+Suppose an HR application has an employee record:
 
 ~~~json
 {
   "id": "emp-41",
   "tenantId": "acme",
-  "fullName": "Nguyễn An",
+  "fullName": "Nguyen An",
   "department": "Engineering",
   "email": "an@example.test",
   "salary": 42000000,
   "bankAccount": "EXAMPLE-ACCOUNT",
   "nationalId": "EXAMPLE-ID",
-  "managerNotes": "Nội dung nội bộ",
+  "managerNotes": "Internal content",
   "isAdmin": false
 }
 ~~~
 
-Một nhân viên cùng bộ phận có thể được xem tên và phòng ban, nhưng không được xem lương, tài khoản ngân hàng, mã định danh và ghi chú quản lý. Người có quyền xem hồ sơ có thể không được quyền sửa `salary` hoặc `isAdmin`. Nếu API kiểm tra `employee.read` rồi trả nguyên object do ORM lấy về, hệ thống vẫn có thể làm lộ dữ liệu nhạy cảm.
+A colleague in the same department may be allowed to see the employee's name and department, but not their salary, bank account, national ID, or manager notes. Someone allowed to view the profile might not be allowed to modify `salary` or `isAdmin`. If an API checks `employee.read` and then returns the raw object fetched by the ORM, the system can still expose sensitive data.
 
-**Field filtering test** là tập kiểm thử xác minh rằng API, service, truy vấn và các đầu ra dẫn xuất **chỉ tiết lộ hoặc chỉ chấp nhận chỉnh sửa những trường mà chủ thể thực sự được cấp quyền** tại thời điểm request.
+**Field filtering testing** is a suite of tests verifying that APIs, services, queries, and derived outputs **disclose or accept edits only for fields the subject is genuinely authorized to access** at the time of the request.
 
-Bài nằm trong chương **Authorization testing** của module `SECURITY_AUTHORIZATION_FUNDAMENTALS`. Ta dùng mô hình **subject – action – resource – context**, kiểm thử RBAC, ABAC, quyền cấp theo đối tượng, tenant, thực thi phân quyền tại server, quản lý policy và audit.
+This lesson belongs to the **Authorization testing** chapter of the `SECURITY_AUTHORIZATION_FUNDAMENTALS` module. We apply the **subject – action – resource – context** model, testing RBAC, ABAC, object-level permissions, tenant boundaries, server-side enforcement, policy management, and auditing.
 
-Sau bài học, người học có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt field-level read authorization, write authorization và validation dữ liệu.
-2. Xây ma trận quyền theo vai trò, thuộc tính, tenant và từng tài nguyên.
-3. Viết test kiểm tra **không có trường cấm** trong REST, GraphQL, search, export và dữ liệu lồng nhau.
-4. Chống **over-fetching**, **mass assignment**, rò rỉ qua dữ liệu dẫn xuất và cache response.
-5. Test các tình huống thay role, thay ACL, sai tenant, thiếu dữ kiện policy và đồng thời.
-6. Thiết kế assertion, fixture và test tự động có thể dùng lại khi thêm trường mới.
+1. Distinguish field-level read authorization, write authorization, and data validation.
+2. Build permission matrices by role, attribute, tenant, and individual resource.
+3. Write tests confirming **zero forbidden fields** across REST, GraphQL, search, exports, and nested data.
+4. Prevent **over-fetching**, **mass assignment**, leaks through derived data, and response caches.
+5. Test scenarios involving role changes, ACL changes, wrong tenants, missing policy facts, and concurrency.
+6. Design assertions, fixtures, and automated tests reusable as new fields are added.
 
-## 2. Phân biệt object-level authorization và field-level authorization
+## 2. Distinguishing Object-Level and Field-Level Authorization
 
-Một quyết định truy cập đầy đủ có thể được tách thành các câu hỏi:
+A complete access decision can be broken down into separate questions:
 
 ~~~text
 canAccessObject(subject, action, resource, context)?
@@ -46,104 +46,104 @@ canReadField(subject, resource, fieldPath, context)?
 canWriteField(subject, resource, fieldPath, newValue, context)?
 ~~~
 
-Ví dụ:
+Examples:
 
-| Subject | Object | Action | Field | Quyết định |
+| Subject | Object | Action | Field | Decision |
 | --- | --- | --- | --- | --- |
-| Nhân viên An, tenant Acme | Hồ sơ An | read | `fullName` | ALLOW |
-| Nhân viên An, tenant Acme | Hồ sơ An | read | `salary` | DENY nếu policy chỉ cho HR/payroll |
-| Nhân viên Bình, tenant Acme | Hồ sơ An | read | `department` | ALLOW nếu được xem directory |
-| Nhân viên Bình, tenant Acme | Hồ sơ An | read | `managerNotes` | DENY |
-| HR có scope Acme | Hồ sơ An | read | `salary` | ALLOW nếu điều kiện nghiệp vụ thỏa |
-| HR có scope Acme | Hồ sơ thuộc Beta | read | Bất kỳ field riêng tư | DENY ở object/tenant |
-| HR có scope Acme | Hồ sơ An | update | `salary` | Phụ thuộc quyền payroll, không mặc nhiên theo quyền đọc |
+| Employee An, tenant Acme | An's profile | read | `fullName` | ALLOW |
+| Employee An, tenant Acme | An's profile | read | `salary` | DENY if policy restricts to HR/payroll |
+| Employee Binh, tenant Acme | An's profile | read | `department` | ALLOW if directory view is permitted |
+| Employee Binh, tenant Acme | An's profile | read | `managerNotes` | DENY |
+| HR with Acme scope | An's profile | read | `salary` | ALLOW if business conditions hold |
+| HR with Acme scope | Beta profile | read | Any private field | DENY at object/tenant level |
+| HR with Acme scope | An's profile | update | `salary` | Depends on payroll permission, not inferred from read |
 
-**Điều kiện tiên quyết:** trước khi xét từng trường, kiểm tra subject hợp lệ, membership trong tenant và quyền đối với object. Quyền `employee.read` không tự cấp quyền `employee.salary.read`. Đồng thời, quyền xem `salary` không tự cấp `employee.salary.update`.
+**Prerequisite:** before evaluating individual fields, verify a valid subject, tenant membership, and object-level permission. The `employee.read` permission does not automatically grant `employee.salary.read`. Likewise, viewing `salary` does not automatically grant `employee.salary.update`.
 
-Các hành động có thể có phạm vi khác nhau: `employee.read_public`, `employee.read_compensation`, `employee.update_profile`, `employee.update_compensation`. Một số tổ chức dùng ABAC như clearance, vị trí phòng ban, quan hệ quản lý hoặc mục đích sử dụng. Cũng có thể có ACL cấp từng hồ sơ hoặc permission thuộc tenant.
+Actions may have distinct scopes: `employee.read_public`, `employee.read_compensation`, `employee.update_profile`, `employee.update_compensation`. Some organizations use ABAC attributes such as clearance, department placement, reporting lines, or purpose of use. Per-record ACLs or tenant-scoped permissions may also apply.
 
-## 3. Điều gì được xem là field filtering đúng?
+## 3. What Counts as Proper Field Filtering?
 
-Lọc field là **giới hạn tập dữ liệu trả cho người gọi** theo chính sách, thay vì chỉ hiển thị hoặc ẩn ở UI.
+Field filtering means **restricting the dataset returned to the caller** according to policy, rather than merely showing or hiding elements in the UI.
 
-Kết quả hợp lệ có thể có các dạng tùy contract:
+Valid outcomes may take several forms depending on the contract:
 
-- **Omission:** không đưa trường bị cấm vào JSON.
-- **Redaction:** đưa giá trị đã che, chẳng hạn `"bankAccount": "****1234"`, nhưng chỉ khi policy cho phép tiết lộ phần đã che.
-- **Field-specific error:** khi client yêu cầu một field nhạy cảm qua API có schema chọn field, trả lỗi quyền theo hợp đồng và không đưa giá trị thật.
-- **Object-level deny:** nếu object không được phép xem, trả 403/404 theo policy thay vì một phần object có thể tiết lộ sự tồn tại.
+- **Omission:** leave forbidden fields out of the JSON payload.
+- **Redaction:** include a masked value, such as `"bankAccount": "****1234"`, but only when policy allows disclosing the masked portion.
+- **Field-specific error:** when the client requests a sensitive field via a field-selecting API schema, return a permission error per contract without returning the real value.
+- **Object-level deny:** if the object itself cannot be viewed, return 403/404 per policy rather than returning a partial object that reveals existence.
 
-Không đồng nhất `null` với “field không được phép”: một giá trị `null` có thể là dữ liệu hợp lệ và việc cho biết field có tồn tại cũng là thông tin. Nếu contract dùng null để thể hiện bị từ chối, phải bảo đảm nó không phân biệt các trường hợp bí mật ngoài mức disclosure cho phép, nhất là với GraphQL.
+Never conflate `null` with an "unauthorized field": `null` can be valid data, and revealing that a field exists is itself information. If a contract uses `null` to signify denial, ensure it does not distinguish confidential cases beyond the permitted disclosure level, especially in GraphQL.
 
-Test cần kiểm tra **chính sách tiết lộ cụ thể của từng field**, không mặc định luôn phải xóa field. Có những trường cần trả masked value, có những trường phải hoàn toàn vắng mặt, và có loại tài nguyên phải 404.
+Tests must verify the **specific disclosure policy for each field**, rather than blindly assuming every field must always be deleted. Some fields require masked values, some must be completely absent, and some resources must return 404.
 
-## 4. Bề mặt rò rỉ vượt khỏi JSON body
+## 4. Leakage Surfaces Beyond the JSON Body
 
-Test chỉ kiểm tra `response.body.salary` là chưa đủ. Dữ liệu có thể xuất hiện ở các đường khác:
+Testing only `response.body.salary` is insufficient. Data can surface through other channels:
 
-| Bề mặt | Ví dụ lỗ hổng | Test cần xét |
+| Surface | Example Vulnerability | What Tests Must Examine |
 | --- | --- | --- |
-| REST GET theo ID | ORM serialize nguyên `Employee` | Chỉ có field nằm trong allowlist của subject |
-| REST danh sách | `GET /employees` trả mảng có `salary` | Mọi phần tử đều được lọc |
-| GraphQL | Query chọn `salary` dù resolver kiểm tra object.read | Resolver/field authorization không trả giá trị cấm |
-| Search | `snippet` hoặc highlight chứa `managerNotes` | Chỉ tìm hoặc hiển thị nội dung theo quyền được phép |
-| Aggregate | `avgSalary`, `count`, facet từ dữ liệu cấm | Ngăn suy luận ngoài policy của thống kê |
-| Export | CSV/XLSX chứa cột `nationalId` | Lọc cả header, cell, metadata, file tải |
-| Report/dashboard | Tooltip, sort key, hidden column hoặc biểu đồ | Dữ liệu dẫn xuất không làm lộ field bị cấm |
-| File/download | Metadata EXIF, tên file, preview | Chỉ xuất metadata/content được phép |
-| Cache/CDN | Response HR được trả cho viewer | Cache phải phân tách quyền và tenant |
-| Log/trace/error | Debug log ghi toàn bộ object hoặc response lỗi chứa SQL | Dữ liệu bị cấm không xuất hiện ở kênh không được phép |
+| REST GET by ID | ORM serializes the full `Employee` entity | Only fields in the subject's allowlist are present |
+| REST listing | `GET /employees` returns an array containing `salary` | Every element is filtered |
+| GraphQL | Query selects `salary` even though resolver checks `object.read` | Resolver/field authorization never returns forbidden values |
+| Search | `snippet` or highlight contains `managerNotes` | Search and display only allowed content |
+| Aggregate | `avgSalary`, `count`, or facets derived from forbidden data | Prevent statistical inference outside policy |
+| Export | CSV/XLSX contains a `nationalId` column | Filter headers, cells, metadata, and downloaded files |
+| Report/dashboard | Tooltips, sort keys, hidden columns, or charts | Derived data does not expose forbidden fields |
+| File/download | EXIF metadata, filenames, previews | Emit only permitted metadata/content |
+| Cache/CDN | HR response served to a viewer | Caches must partition by permissions and tenant |
+| Log/trace/error | Debug logs dump the entire object or error responses contain SQL | Forbidden data never appears on unauthorized channels |
 
-**Field filtering test là kiểm thử end-to-end của mọi con đường tiết lộ dữ liệu**, không chỉ hàm lọc ở controller.
+**Field filtering testing is end-to-end verification across every data disclosure path**, not just a filter helper in a controller.
 
-## 5. Ma trận quyền read/write cụ thể
+## 5. Concrete Read/Write Permission Matrices
 
-Trước khi viết test, cần một **ma trận kỳ vọng** được thống nhất với policy. Ví dụ quy tắc ứng dụng nhân sự:
+Before writing tests, align on an **expected matrix** backed by policy. Example HR application rules:
 
-| Field | Employee tự xem | Colleague cùng tenant | Manager có scope | HR/payroll có scope |
+| Field | Self-view Employee | Same-tenant Colleague | Scoped Manager | Scoped HR/Payroll |
 | --- | --- | --- | --- | --- |
 | `id` | Read | Read | Read | Read |
 | `fullName` | Read | Read | Read | Read |
 | `department` | Read | Read | Read | Read |
 | `workEmail` | Read | Read | Read | Read |
-| `personalEmail` | Read | Deny | Deny | Read nếu được phép |
-| `salary` | Deny trong ví dụ | Deny | Deny | Read |
-| `bankAccount` | Deny trong ví dụ | Deny | Deny | Read/masked theo policy |
-| `managerNotes` | Deny | Deny | Read nếu là manager hợp lệ | Không mặc nhiên |
-| `isAdmin` | Deny | Deny | Deny | Deny trừ admin có thẩm quyền riêng |
+| `personalEmail` | Read | Deny | Deny | Read if permitted |
+| `salary` | Deny in example | Deny | Deny | Read |
+| `bankAccount` | Deny in example | Deny | Deny | Read/masked per policy |
+| `managerNotes` | Deny | Deny | Read if valid manager | Not by default |
+| `isAdmin` | Deny | Deny | Deny | Deny except authorized admin |
 
-Đây chỉ là **policy minh họa**; quyền thực tế phụ thuộc sản phẩm và quy định. Nếu người dùng có nhiều role, cách kết hợp không nhất thiết là hợp quyền đơn giản: explicit deny, tenant boundary và ABAC có thể thu hẹp quyền.
+This is an **illustrative policy**; actual permissions depend on product and regulations. When a user holds multiple roles, combination is not necessarily a simple union: explicit denies, tenant boundaries, and ABAC can narrow privileges.
 
-Xây **ma trận ghi** độc lập:
+Build an independent **write matrix**:
 
-| Field | Employee self-update | Manager | HR/payroll | System admin |
+| Field | Employee Self-Update | Manager | HR/Payroll | System Admin |
 | --- | --- | --- | --- | --- |
-| `displayName` | Cho phép theo validation | Có thể deny | Có thể deny | Theo nghiệp vụ |
-| `workEmail` | Không tự ý thay nếu do directory quản lý | Deny | Theo quy trình | Theo policy |
-| `salary` | Deny | Deny | Allow nếu có quyền update compensation | Không mặc nhiên |
-| `bankAccount` | Theo quy trình xác minh riêng | Deny | Theo role/step-up | Không mặc nhiên |
-| `isAdmin` | Deny | Deny | Deny | Quyền `role.grant` riêng |
+| `displayName` | Allowed per validation | May be denied | May be denied | Per business rules |
+| `workEmail` | Not self-editable if directory-managed | Deny | Per workflow | Per policy |
+| `salary` | Deny | Deny | Allow with `update compensation` permission | Not by default |
+| `bankAccount` | Per separate verification workflow | Deny | Per role/step-up | Not by default |
+| `isAdmin` | Deny | Deny | Deny | Dedicated `role.grant` permission |
 
-Điểm kiểm thử chính: **quyền đọc không suy ra quyền ghi** và **quyền trên một field không suy ra quyền trên các field khác**.
+Core testing points: **read permissions do not imply write permissions**, and **permissions on one field do not imply permissions on other fields**.
 
-## 6. Xây dữ liệu test và các chủ thể đối lập
+## 6. Building Test Data and Contrasting Subjects
 
-Bộ fixture tối thiểu nên có:
+A minimal fixture set should include:
 
-- Hai tenant `Acme` và `Beta`, có dữ liệu tương tự để phát hiện vượt tenant.
-- An là nhân viên Acme; Bình là đồng nghiệp Acme; Cường là HR Acme; Dung là HR Beta.
-- Tài liệu/hồ sơ An có cả field công khai và field hạn chế, có giá trị nhạy cảm **giả** dễ nhận diện.
-- Một subject có role nhưng **membership không active**, một subject bị revoke quyền giữa hai request.
-- Một object được grant/ACL riêng, một object không có grant, một object không tồn tại.
-- Policy ở phiên bản v1/v2 nếu test cache hoặc thay đổi định nghĩa role.
+- Two tenants `Acme` and `Beta` with similar data to detect cross-tenant leaks.
+- An as an Acme employee; Binh as an Acme colleague; Cuong as Acme HR; Dung as Beta HR.
+- An's profile containing both public and restricted fields with easily recognizable **synthetic** sensitive values.
+- A subject holding a role with an **inactive membership**, and a subject whose permission is revoked between two requests.
+- An object with a dedicated grant/ACL, an object without a grant, and a non-existent object.
+- Policy versions v1/v2 if testing caches or role definition changes.
 
-Ví dụ fixture:
+Example fixtures:
 
 ~~~ts
 const employeeAcme = {
   id: "emp-A1",
   tenantId: "tenant-acme",
-  fullName: "Nguyễn An",
+  fullName: "Nguyen An",
   department: "Engineering",
   workEmail: "an@acme.example.test",
   personalEmail: "private-acme@example.test",
@@ -156,7 +156,7 @@ const employeeAcme = {
 const employeeBeta = {
   id: "emp-B1",
   tenantId: "tenant-beta",
-  fullName: "Nhân viên Beta",
+  fullName: "Beta Employee",
   department: "Finance",
   salary: 60000000,
   bankAccount: "SECRET_BANK_BETA_001",
@@ -164,32 +164,32 @@ const employeeBeta = {
 };
 ~~~
 
-Các chuỗi sentinel như `SECRET_BANK_BETA_001` giúp phát hiện rò rỉ khi field bị đổi tên, chuyển vào nested JSON, serialize thành chuỗi hoặc xuất sang CSV. Không dùng dữ liệu thật của nhân sự hoặc khách hàng trong test/CI.
+Sentinel strings like `SECRET_BANK_BETA_001` catch leaks even if a field is renamed, moved into nested JSON, stringified, or exported to CSV. Never use real employee or customer data in tests/CI.
 
-Một fixture tốt phải **có giá trị không rỗng** cho field nhạy cảm. Nếu `salary=null` từ đầu, test có thể “PASS” dù serializer vô tình trả field cấm dưới dạng null.
+A good fixture must have **non-null values** for sensitive fields. If `salary=null` initially, tests could "PASS" even when the serializer accidentally returns the forbidden field as `null`.
 
-## 7. Xác định expected fields ở mức API contract
+## 7. Defining Expected Fields at the API Contract Level
 
-Hãy viết test từ **hợp đồng quyền**, không từ đúng kết quả implementation đang có. Nếu endpoint trả:
+Write tests from the **authorization contract**, not from whatever the implementation happens to return. If an endpoint returns:
 
 ~~~json
 {
   "id": "emp-A1",
-  "fullName": "Nguyễn An",
+  "fullName": "Nguyen An",
   "department": "Engineering",
   "workEmail": "an@acme.example.test"
 }
 ~~~
 
-thì test cho người xem directory nên khẳng định:
+then directory-viewer tests should assert:
 
-1. Trường cho phép có giá trị hợp lệ.
-2. Trường hạn chế như `salary`, `bankAccount`, `managerNotes` vắng mặt hoặc được che theo contract.
-3. Không có trường bí mật mới xuất hiện ngoài tập field được phép.
-4. Không có một nested object hoặc extension field vô tình chứa cùng dữ liệu.
-5. Không rò rỉ field khác qua `ETag`, `Location`, `Content-Disposition`, error body hay response cache khi những metadata đó có thể tiết lộ thông tin cấm.
+1. Permitted fields carry valid values.
+2. Restricted fields like `salary`, `bankAccount`, and `managerNotes` are absent or masked per contract.
+3. No new secret fields appear outside the permitted field set.
+4. No nested objects or extension fields inadvertently expose the same data.
+5. No leaks occur via `ETag`, `Location`, `Content-Disposition`, error bodies, or cached responses when such metadata could disclose forbidden information.
 
-Một assertion dạng **positive allowlist** mạnh hơn chỉ cấm vài tên:
+A **positive allowlist** assertion is stronger than merely blacklisting a few names:
 
 ~~~ts
 const allowedKeys = new Set([
@@ -200,20 +200,20 @@ const actualKeys = Object.keys(response.body);
 expect(new Set(actualKeys)).toEqual(allowedKeys);
 ~~~
 
-Nếu API có field tùy chọn, có thể so `actualKeys` là tập con của allowlist và kiểm tra riêng những field bắt buộc. Không ép một field hợp lệ bắt buộc phải có khi contract cho phép omitted.
+If the API has optional fields, assert that `actualKeys` is a subset of the allowlist and separately check mandatory fields. Do not force an optional valid field to always be present when the contract allows omission.
 
-Đồng thời thêm assertion tìm sentinel trong toàn bộ output đã giải mã (body, metadata được phép kiểm thử, file export) để bắt các đường rò rỉ không đi qua tên trường gốc.
+Also add assertions scanning the entire decoded output (body, inspectable metadata, export files) for sentinels to catch leaks that bypass original field names.
 
-## 8. Kiểm tra field lồng nhau, array và đường dẫn sâu
+## 8. Checking Nested Fields, Arrays, and Deep Paths
 
-Một field bị cấm có thể nằm trong object hoặc array lồng nhau:
+A forbidden field can reside inside a nested object or array:
 
 ~~~json
 {
   "id": "team-1",
   "members": [
     {
-      "name": "Nguyễn An",
+      "name": "Nguyen An",
       "profile": {
         "department": "Engineering",
         "compensation": {
@@ -226,9 +226,9 @@ Một field bị cấm có thể nằm trong object hoặc array lồng nhau:
 }
 ~~~
 
-Một test chỉ kiểm tra `salary` ở root sẽ bỏ sót `members[0].profile.compensation.salary`. Có thể dùng danh sách **field paths** hoặc duyệt sâu JSON.
+A test checking only `salary` at the root misses `members[0].profile.compensation.salary`. Use a list of **field paths** or deep JSON traversal.
 
-Pseudocode assertion:
+Assertion pseudocode:
 
 ~~~ts
 function collectPaths(value: unknown, prefix = ""): string[] {
@@ -251,13 +251,13 @@ expect(paths).not.toContain("members[0].profile.compensation.salary");
 expect(paths).not.toContain("members[0].profile.compensation.bankAccount");
 ~~~
 
-Trong sản phẩm thật, có thể chuẩn hóa index thành `[*]` để kiểm tra mọi phần tử, dùng schema validator hoặc recursive traversal. Chú ý tên field bí mật có thể xuất hiện ở nhiều nhánh, vì vậy cần kiểm tra toàn bộ array, không chỉ phần tử đầu tiên.
+In real products, normalize indices to `[*]` to verify every element, using a schema validator or recursive traversal. Note that secret field names can appear in multiple branches, so inspect entire arrays rather than only the first element.
 
-**Không kiểm tra bằng cách xóa field ở frontend.** Khi JSON đã rời server, việc UI không render field đó không giúp giữ bí mật.
+**Never validate by hiding fields in the frontend.** Once JSON leaves the server, not rendering a field in the UI does not keep it confidential.
 
-## 9. Ví dụ TypeScript: lọc ở server theo allowlist
+## 9. TypeScript Example: Server-Side Allowlist Filtering
 
-Một cách thực hiện dễ kiểm tra là **xây DTO được phép từ danh sách field công khai**, thay vì serialize trực tiếp entity rồi xóa vài field đen.
+A testable implementation approach is **constructing permitted DTOs from a public field allowlist**, instead of serializing the entity directly and deleting a few blacklisted fields.
 
 ~~~ts
 type EmployeeEntity = {
@@ -314,54 +314,54 @@ function hrFields(
 }
 ~~~
 
-Ví dụ này cố ý **không bao giờ đưa `isAdmin` và `managerNotes` vào DTO trên**. Nếu HR cần `managerNotes` thì tạo một quyền và phép projection riêng, không thêm vì “entity đã có sẵn”.
+This example intentionally **never includes `isAdmin` or `managerNotes` in the DTOs above**. If HR needs `managerNotes`, create a dedicated permission and projection rather than adding it simply because "the entity already has it."
 
-Lưu ý: `maskBankAccount` phải theo policy thật (độ dài lộ ra, ký tự cuối, định dạng). Đặt tên `bankAccountMasked` khác `bankAccount` giúp contract rõ ràng. Quyền của HR phải được kiểm tra theo **scope tenant, subject, resource** trước khi gọi projection.
+Note: `maskBankAccount` must follow the real policy (exposed length, trailing digits, format). Naming it `bankAccountMasked` rather than `bankAccount` clarifies the contract. HR permissions must be checked against **tenant, subject, and resource scope** before invoking the projection.
 
-Có thể tối ưu bằng cách chỉ `SELECT` các cột được phép từ database. Tuy nhiên, chọn cột ở DB **không thay thế** authorization tại server: một truy vấn `SELECT salary` vẫn phải bị chặn khi người gọi thiếu quyền.
+You can optimize by `SELECT`ing only permitted columns from the database. However, DB column selection **does not replace** server-side authorization: a `SELECT salary` query must still be blocked when the caller lacks permission.
 
-## 10. Nơi đặt field filter trong kiến trúc
+## 10. Where to Place Field Filtering in the Architecture
 
-Quy trình tham khảo:
+Reference flow:
 
 ~~~mermaid
 flowchart TD
-  A[Request đến API] --> B[Authentication]
-  B --> C[Resolve tenant và resource]
+  A[Request arrives at API] --> B[Authentication]
+  B --> C[Resolve tenant and resource]
   C --> D{Object-level authorization}
-  D -- DENY --> E[403 hoặc 404]
+  D -- DENY --> E[403 or 404]
   D -- ERROR --> F[Fail closed]
-  D -- ALLOW --> G[Đánh giá quyền field]
-  G --> H[Query/projection theo allowlist]
-  H --> I[DTO serializer an toàn]
-  I --> J[Response / export / cache theo scope]
+  D -- ALLOW --> G[Evaluate field permissions]
+  G --> H[Allowlist query/projection]
+  H --> I[Safe DTO serializer]
+  I --> J[Scoped response / export / cache]
 ~~~
 
-**PEP** phải kiểm soát object-level và field-level, dùng quyết định từ policy/PDP hoặc component đáng tin cậy. **PIP** cung cấp role, membership, ACL, classification, quan hệ quản lý hoặc trạng thái quyền theo tenant.
+The **PEP** must enforce both object-level and field-level controls using decisions from the policy/PDP or a trusted component. The **PIP** supplies roles, memberships, ACLs, classifications, reporting relationships, or tenant-scoped permission states.
 
-Có hai chiến lược phổ biến:
+Two common strategies:
 
-- **Filter trước truy vấn:** xây projection SQL/ORM theo allowlist; giảm khả năng tải dữ liệu nhạy cảm vào RAM và giảm rủi ro log.
-- **Filter sau truy vấn nhưng trước serializer/output:** hữu ích khi policy phức tạp, nhưng cần bảo vệ entity chưa lọc khỏi logger, cache, event và serializer khác.
+- **Pre-query filtering:** build SQL/ORM projections from an allowlist; reduces loading sensitive data into RAM and lowers logging risk.
+- **Post-query, pre-serializer/output filtering:** helpful for complex policies, though the unfiltered entity must be protected from loggers, caches, events, and other serializers.
 
-Trong các endpoint quan trọng có thể kết hợp cả hai. Phải chứng minh **mọi đường trả dữ liệu** dùng DTO hoặc cơ chế lọc tương đương, kể cả internal API, async worker, export và error handling.
+Critical endpoints may combine both. Prove that **every data-returning path** uses the DTO or equivalent filtering mechanism, including internal APIs, async workers, exports, and error handling.
 
-## 11. Kiểm thử truy cập field qua tham số chọn trường
+## 11. Testing Field Access via Field-Selection Parameters
 
-Một số API cho phép client chọn trường:
+Some APIs let clients pick fields:
 
 ~~~http
 GET /api/employees/emp-A1?fields=id,fullName,salary
 ~~~
 
-Không được coi `fields=salary` là sự cấp phép. Server phải giới hạn danh sách yêu cầu bằng tập field người gọi có quyền đọc.
+Never treat `fields=salary` as permission. The server must intersect requested fields against fields the caller is authorized to read.
 
-Có hai hợp đồng thường dùng:
+Two common contracts:
 
-1. **Trả lỗi:** nếu có field bị cấm, trả 403 hoặc lỗi phù hợp, không trả dữ liệu bí mật.
-2. **Lọc giao:** chỉ trả `requestedFields ∩ authorizedFields`, theo contract đã công bố.
+1. **Return an error:** if any requested field is forbidden, return 403 or an appropriate error without returning secret data.
+2. **Intersection filtering:** return only `requestedFields ∩ authorizedFields` per published contract.
 
-Ví dụ hợp đồng lọc giao:
+Intersection filtering example:
 
 ~~~text
 requestedFields = {id, fullName, salary}
@@ -370,40 +370,40 @@ authorizedFields = {id, fullName, department, workEmail}
 effectiveFields = {id, fullName}
 ~~~
 
-Không dùng phép hợp `requestedFields ∪ authorizedFields`, và không mặc định requested set rỗng là “trả mọi field”. Test cả query parameter được lặp lại, viết hoa/thường, alias, nested path, wildcard `*`, tên field không biết và cú pháp lạ.
+Never use union (`requestedFields ∪ authorizedFields`), and never let an empty requested set default to "return all fields." Test repeated query parameters, case variations, aliases, nested paths, wildcards `*`, unknown field names, and malformed syntax.
 
-Với field bị cấm, đảm bảo không có thông báo như `"Salary of employee emp-A1 is confidential"` nếu policy yêu cầu che giấu sự tồn tại của employee đó.
+For forbidden fields, ensure no message like `"Salary of employee emp-A1 is confidential"` appears if policy requires concealing that employee's existence.
 
-## 12. Kiểm thử chống mass assignment khi ghi dữ liệu
+## 12. Testing Against Mass Assignment on Writes
 
-Field filtering không chỉ là lọc trường đọc. **Mass assignment** xảy ra khi server nhận object JSON do client gửi rồi gán trực tiếp vào entity/database mà không giới hạn field có quyền sửa.
+Field filtering is not just for reads. **Mass assignment** occurs when the server binds client-supplied JSON directly onto an entity/database without restricting writable fields.
 
-Ví dụ API cho phép tự sửa display name:
+Example API allowing users to edit their own display name:
 
 ~~~http
 PATCH /api/employees/emp-A1
 Content-Type: application/json
 
 {
-  "displayName": "Tên mới",
+  "displayName": "New Name",
   "salary": 999999999,
   "isAdmin": true,
   "tenantId": "tenant-beta"
 }
 ~~~
 
-Nếu code thực hiện `Object.assign(employee, req.body)` hoặc truyền cả body vào ORM update, người gọi có thể tự tăng lương, đổi tenant hoặc nâng quyền.
+If code runs `Object.assign(employee, req.body)` or passes the entire body to an ORM update, callers can raise their own salary, switch tenants, or escalate privileges.
 
-Kiểm thử bắt buộc gồm:
+Mandatory checks include:
 
-- Có field được phép `displayName` thì cập nhật đúng field đó.
-- Gửi field cấm `salary`, `isAdmin`, `tenantId`, `ownerId` phải **bị từ chối hoặc bỏ qua theo contract**, không được thay đổi trong DB.
-- Kiểm tra **trạng thái cuối thực sự** bằng nguồn dữ liệu có thẩm quyền, không chỉ nhìn mã HTTP.
-- Thử JSON Patch `replace/add/remove`, PUT, PATCH, bulk update, nested object và array.
-- Thử field lạ và alias serialization như `is_admin`, `admin`, `roleIds` nếu API chấp nhận các dạng này.
-- Với chính sách atomic update, một field cấm khiến toàn bộ request bị từ chối; không được sửa field hợp lệ trước rồi mới phát hiện field cấm.
+- Sending the permitted `displayName` updates only that field.
+- Sending forbidden fields (`salary`, `isAdmin`, `tenantId`, `ownerId`) must **be rejected or ignored per contract** and never modify the DB.
+- Verify **actual final state** via an authoritative data source, not just HTTP status codes.
+- Test JSON Patch `replace/add/remove`, PUT, PATCH, bulk updates, nested objects, and arrays.
+- Test unknown fields and serialization aliases such as `is_admin`, `admin`, and `roleIds` if the API accepts them.
+- Under atomic update policies, a single forbidden field causes the entire request to be rejected; never apply valid fields first and discover forbidden ones afterward.
 
-Ví dụ kiểm thử:
+Test example:
 
 ~~~ts
 const before = await adminFixture.readEmployee("emp-A1");
@@ -418,24 +418,24 @@ const response = await clientAsEmployee.patch(
 );
 
 expect([400, 403, 422]).toContain(response.status);
-// Ví dụ contract yêu cầu reject toàn request.
+// Example contract requires rejecting the entire request.
 const after = await adminFixture.readEmployee("emp-A1");
 expect(after.salary).toBe(before.salary);
 expect(after.isAdmin).toBe(before.isAdmin);
 expect(after.displayName).toBe(before.displayName);
 ~~~
 
-**Không chuẩn hóa tất cả field cấm thành HTTP 400** một cách mù quáng; error code phải theo hợp đồng của API. Điều cần bảo đảm là không có unauthorized mutation và không rò rỉ nội dung nhạy cảm qua response lỗi.
+**Do not blindly normalize every forbidden field to HTTP 400**; error codes must follow the API contract. What matters is preventing unauthorized mutations and preventing sensitive disclosures in error responses.
 
-## 13. Nested update và quyền theo đường dẫn field
+## 13. Nested Updates and Field-Path Permissions
 
-Trường lồng nhau có thể tạo đường ghi không được kiểm soát:
+Nested fields can create unchecked write paths:
 
 ~~~json
 {
   "profile": {
     "contact": {
-      "displayName": "Tên mới"
+      "displayName": "New Name"
     },
     "compensation": {
       "salary": 999999999
@@ -444,9 +444,9 @@ Trường lồng nhau có thể tạo đường ghi không được kiểm soát
 }
 ~~~
 
-Server cần biết quyền trên `profile.contact.displayName` không suy ra quyền trên `profile.compensation.salary`. Một policy chỉ kiểm tra `profile.update` rồi cho phép update toàn bộ object là quá rộng nếu trong profile có trường phân cấp khác nhau.
+The server must understand that permission on `profile.contact.displayName` does not imply permission on `profile.compensation.salary`. A policy checking only `profile.update` and allowing whole-object replacement is overly broad when `profile` contains differently classified subfields.
 
-Nên xác định danh sách **writable paths** và kiểu dữ liệu:
+Define explicit **writable paths** and types:
 
 ~~~text
 EMPLOYEE_SELF_WRITABLE:
@@ -458,13 +458,13 @@ HR_COMPENSATION_WRITABLE:
   compensation.currency
 ~~~
 
-Khi parse JSON Patch, đường dẫn như `/compensation/salary` cần được canonicalize, xử lý escaping và kiểm tra từng operation. Cần ngăn cách đi vòng qua alias, merge semantics, array index, object replacement hoặc dotted key.
+When parsing JSON Patch, paths such as `/compensation/salary` must be canonicalized, unescaped properly, and checked per operation. Prevent bypasses via aliases, merge semantics, array indices, whole-object replacement, or dotted keys.
 
-Ví dụ, user có quyền sửa `profile.contact.displayName` không tự được thay toàn bộ `profile` qua `PUT` nếu replacement còn chứa `compensation`. Test bắt buộc bao phủ quyền ghi theo từng phương thức HTTP, không chỉ một handler.
+For example, a user permitted to edit `profile.contact.displayName` must not be allowed to replace the entire `profile` via `PUT` if the replacement payload includes `compensation`. Tests must cover write permissions across every HTTP method, not just one handler.
 
-## 14. Field-level ABAC và điều kiện ngữ cảnh
+## 14. Field-Level ABAC and Contextual Conditions
 
-Cùng một field có thể được đọc hoặc sửa khác nhau theo ngữ cảnh:
+The same field may be readable or writable differently depending on context:
 
 ~~~text
 canReadField(subject, employee, "salary", context) =
@@ -475,21 +475,21 @@ canReadField(subject, employee, "salary", context) =
     AND employee.classification_rank <= subject.clearance_rank
 ~~~
 
-Một điều kiện thay đổi, ví dụ HR chuyển bộ phận hoặc quyền `employee.compensation.read` bị thu hồi, phải làm kết quả filter thay đổi theo policy mới. Token còn hạn không tự bảo đảm quyền field còn hiệu lực.
+If a condition changes—for instance, HR transfers departments or `employee.compensation.read` is revoked—filtering results must reflect the updated policy. An unexpired token alone does not guarantee field permissions remain valid.
 
-Trong ứng dụng tài chính, field `beneficiary.bankAccount` có thể yêu cầu step-up/approval, trong khi `beneficiary.displayName` vẫn có thể hiển thị bình thường. Field filtering có thể gắn với:
+In financial applications, `beneficiary.bankAccount` might require step-up/approval while `beneficiary.displayName` displays normally. Field filtering can depend on:
 
-- Role hoặc permission cụ thể (RBAC).
-- Classification, clearance, trạng thái workflow, giờ truy cập (ABAC).
-- Owner/manager và ACL trên object.
-- Tenant và quan hệ dữ liệu cha–con.
-- Mục đích sử dụng hợp lệ, mức assurance hoặc điều kiện rủi ro.
+- Specific roles or permissions (RBAC).
+- Classification, clearance, workflow state, access hours (ABAC).
+- Owner/manager relationships and object ACLs.
+- Tenant and parent–child data relationships.
+- Valid purpose of use, assurance level, or risk posture.
 
-Các điều kiện phải lấy từ nguồn tin cậy phía server. Không cho client đặt `purpose=auditor` hoặc `isManager=true` là đủ để mở field bí mật.
+Conditions must originate from trusted server-side sources. Never let clients supply `purpose=auditor` or `isManager=true` to unlock confidential fields.
 
-## 15. Kiểm thử GraphQL và alias/fragments
+## 15. Testing GraphQL and Aliases/Fragments
 
-Với GraphQL, client có thể chọn trường sâu, dùng alias, fragment và query được viết theo nhiều cách:
+In GraphQL, clients can deeply select fields, use aliases, fragments, and write queries in many shapes:
 
 ~~~graphql
 query EmployeeView {
@@ -507,21 +507,21 @@ fragment SensitiveDetails on Employee {
 }
 ~~~
 
-Nếu user không được đọc `salary`, `managerNotes` và `personalEmail`, resolver không được trả giá trị thật bất kể client dùng alias hoặc fragment. Những test quan trọng:
+If the user is not authorized to read `salary`, `managerNotes`, and `personalEmail`, resolvers must never return real values regardless of aliases or fragments. Key tests:
 
-1. Query field bị cấm trực tiếp.
-2. Truy cập bằng alias đổi tên field.
-3. Truy cập thông qua fragment và nested resolver.
-4. Gọi nhiều object trong cùng query (một hợp lệ, một tenant khác).
-5. Introspection/schema metadata nếu chính sách muốn hạn chế một số thông tin về API.
-6. Kiểm tra `data` **và** `errors`, `extensions`, `path` để tránh đưa giá trị hoặc thông tin bị cấm vào thông báo lỗi.
-7. Test DataLoader/cache keys: dữ liệu field HR của user A không được phục vụ cho user B.
+1. Query forbidden fields directly.
+2. Access fields through renaming aliases.
+3. Access through fragments and nested resolvers.
+4. Fetch multiple objects in one query (one permitted, one cross-tenant).
+5. Introspection/schema metadata if policy restricts exposing certain API details.
+6. Inspect both `data` **and** `errors`, `extensions`, `path` to ensure error messages do not leak forbidden values or info.
+7. Test DataLoader/cache keys: user A's HR fields must never be served to user B.
 
-GraphQL có thể dùng `null` và errors cho field bị cấm theo contract, nhưng cần phân biệt trường hợp `null` là dữ liệu hợp lệ với việc từ chối quyền, đồng thời kiểm soát thông tin lỗi. Việc schema có khai báo `salary` không chứng minh viewer được phép đọc giá trị của field đó.
+GraphQL may return `null` and errors for forbidden fields per contract, but distinguish legitimate `null` data from permission denials while controlling error details. Having `salary` declared in the schema does not mean a viewer is authorized to read its value.
 
-## 16. Search, sort, filter và aggregate có thể tiết lộ field cấm
+## 16. Search, Sort, Filter, and Aggregates Can Leak Forbidden Fields
 
-Một API có thể giấu `salary` trong response nhưng vẫn cho phép:
+An API might omit `salary` from responses yet still allow:
 
 ~~~http
 GET /employees?sort=salary
@@ -529,30 +529,30 @@ GET /employees?minSalary=50000000
 GET /employees?groupBy=department&aggregate=avgSalary
 ~~~
 
-Người gọi có thể suy ra mức lương thông qua thứ tự, bộ lọc, số lượng, facet hoặc thống kê, dù không nhìn thấy con số chính xác.
+Callers can infer salaries through ordering, range filters, counts, facets, or statistics without ever seeing the raw number.
 
-**Quyền xem field** và **quyền dùng field trong filter/sort/aggregate** cần được xác định riêng. Một policy có thể cho phép dashboard tổng hợp lương theo nhóm lớn, nhưng không cho phép truy vấn chính xác trên một cá nhân. Test nên bao gồm:
+**Permission to view a field** and **permission to filter/sort/aggregate on a field** must be defined separately. A policy might allow aggregate salary dashboards across large groups while forbidding exact queries targeting individuals. Tests should cover:
 
-- Filter theo field cấm có bị từ chối hoặc hạn chế đúng contract không?
-- Sort theo field cấm có tiết lộ thứ tự có thể suy ra giá trị không?
-- Count, min/max, average, facet hoặc group-by có sử dụng dữ liệu từ object/field bị cấm mà user không được biết không?
-- Kết quả search có lọc quyền **trước** khi tính total, facet, snippet và highlights không?
-- Cơ chế phân trang/cursor có mang raw field cấm hoặc metadata có thể giải mã không?
+- Are filters on forbidden fields denied or restricted per contract?
+- Does sorting on a forbidden field leak ordering that reveals values?
+- Do counts, min/max, averages, facets, or group-by queries incorporate data from forbidden objects/fields the user must not know?
+- Are search results permission-filtered **before** computing totals, facets, snippets, and highlights?
+- Do pagination tokens/cursors carry raw forbidden fields or decodable metadata?
 
-Không khẳng định rằng mọi aggregate luôn phải bị cấm; một chính sách thống kê riêng có thể cho phép kết quả đã áp dụng ngưỡng nhóm, chống suy luận hoặc biện pháp bảo vệ khác. Nhưng quyền `employee.read_public` không tự đủ cho `salary.aggregate`.
+Do not assume every aggregate must always be forbidden; a dedicated statistical policy may permit outputs protected by group thresholds, anti-inference rules, or other safeguards. However, `employee.read_public` alone is never sufficient for `salary.aggregate`.
 
-## 17. Export và báo cáo: kiểm thử theo cột và cell
+## 17. Exports and Reports: Column- and Cell-Level Testing
 
-Nhiều lỗ hổng lọc field chỉ xuất hiện ở export:
+Many field-filtering flaws appear only in exports:
 
-- API JSON an toàn nhưng CSV export lấy trực tiếp entity.
-- Header CSV chứa cột `salary` dù giá trị bị ẩn.
-- File XLSX có sheet ẩn, comment, named range hoặc metadata mang dữ liệu bí mật.
-- Report HTML/PDF có giá trị cấm trong tooltip, link, text layer hoặc phần phụ lục.
-- Download URL có expiry dài và không kiểm tra lại quyền.
-- Job export được tạo khi user còn quyền, chạy sau khi quyền đã bị thu hồi.
+- JSON APIs are safe, yet CSV exports serialize the raw entity.
+- CSV headers include a `salary` column even if values are hidden.
+- XLSX files contain hidden sheets, comments, named ranges, or metadata carrying confidential data.
+- HTML/PDF reports leak forbidden values in tooltips, links, text layers, or appendices.
+- Download URLs have long expirations and skip re-checking permissions.
+- An export job queued while the user was authorized runs after permissions were revoked.
 
-Bộ kiểm thử nên đọc **nội dung tệp xuất đã tạo**, không chỉ response tạo job. Ví dụ cho CSV:
+Tests must inspect **the actual generated export file contents**, not just the job-creation response. Example for CSV:
 
 ~~~text
 expected header:
@@ -562,43 +562,43 @@ forbidden header:
 id,fullName,department,workEmail,salary,bankAccount
 ~~~
 
-Với XLSX, kiểm tra tất cả sheet, cột, cell, công thức, comments và phần metadata liên quan khi có nguy cơ. Với PDF, kiểm tra lớp text, không dựa vào ảnh chụp màn hình có vẻ như đã che.
+For XLSX, inspect all sheets, columns, cells, formulas, comments, and relevant metadata when risks exist. For PDFs, inspect the underlying text layer rather than trusting visual screenshots that appear redacted.
 
-Nếu job async tạo file, ghi `export_job_id` và policy/membership version, đồng thời xác định rõ có cần kiểm tra lại quyền tại thời điểm thực thi hoặc download không. Test thay quyền ở giữa hai thời điểm để phát hiện stale authorization.
+If an async job produces the file, record `export_job_id` and policy/membership versions, and clearly define whether permissions must be re-checked at execution or download time. Test changing permissions between those moments to catch stale authorization.
 
-## 18. Cache và field filtering: dữ liệu HR không được sang viewer
+## 18. Caching and Field Filtering: HR Data Must Not Leak to Viewers
 
-Response cache cũng là một phần của kiểm thử phân quyền field. Ví dụ:
+Response caching is also part of field-level authorization testing. Example:
 
 ~~~text
-T1: HR ở Acme gọi GET /employees/emp-A1
-    -> response có salary (theo quyền HR)
-    -> CDN/Redis cache theo URL.
+T1: HR at Acme calls GET /employees/emp-A1
+    -> response includes salary (per HR permissions)
+    -> CDN/Redis caches by URL.
 
-T2: Viewer Acme gọi cùng URL
-    -> cache trả bản HR có salary
-    -> rò rỉ dù handler có logic filter đúng.
+T2: Acme Viewer calls the same URL
+    -> cache returns the HR response with salary
+    -> data leak despite accurate handler filtering logic.
 ~~~
 
-Một cache response cá nhân hóa cần cô lập theo subject, tenant, quyền, resource và policy/membership revision khi thích hợp, hoặc không cache tại tầng dùng chung. Với dữ liệu nhạy cảm, có thể dùng `Cache-Control: private, no-store` theo hợp đồng cache của hệ thống; không coi một header là đủ nếu cache nội bộ còn sai.
+Personalized response caches must isolate entries by subject, tenant, permissions, resource, and policy/membership revision where appropriate, or avoid caching at shared layers. For sensitive data, `Cache-Control: private, no-store` may align with the caching contract; never rely on a header alone if internal caches remain miskeyed.
 
-Ca kiểm thử:
+Test cases:
 
-1. HR gọi trước, viewer gọi sau, cùng URL.
-2. Viewer gọi trước, HR gọi sau, bảo đảm không bị dùng bản thiếu field nếu contract đòi đủ.
-3. Viewer Acme và viewer Beta có ID tài nguyên giống nhau.
-4. HR bị thu hồi role, gọi lại với access token chưa hết hạn.
-5. ACL hoặc classification của object đổi khi cache cũ còn tồn tại.
-6. L1/L2 cache ở nhiều instance nhận event invalidation không đồng thời.
-7. Search/export cache không dùng kết quả cũ vượt quyền.
+1. HR calls first, viewer calls second, same URL.
+2. Viewer calls first, HR calls second, ensuring HR does not receive a stripped response if contract requires full fields.
+3. Acme viewer and Beta viewer with identical resource IDs.
+4. HR role is revoked, then HR calls again with an unexpired access token.
+5. Object ACL or classification changes while stale cache entries remain.
+6. L1/L2 caches across multiple instances receive invalidation events asynchronously.
+7. Search/export caches never reuse stale over-privileged results.
 
-Không chỉ test một kết quả miss cache; **cache hit sau khi đổi quyền** là tình huống dễ bỏ sót.
+Do not test only cache misses; **cache hits after permission changes** are easy to overlook.
 
-## 19. Phản hồi lỗi và tránh rò rỉ qua field cấm
+## 19. Error Responses and Preventing Leaks About Forbidden Fields
 
-Khi user yêu cầu field không có quyền, API có thể từ chối toàn request hoặc lọc field theo contract. Dù chọn cách nào, response lỗi không được tiết lộ dữ liệu thật hoặc điều kiện bí mật của policy.
+When a user requests an unauthorized field, the API may reject the whole request or filter the field per contract. Either way, error responses must never disclose real values or confidential policy conditions.
 
-Ví dụ không an toàn:
+Unsafe example:
 
 ~~~json
 {
@@ -608,25 +608,25 @@ Ví dụ không an toàn:
 }
 ~~~
 
-Một phản hồi an toàn hơn có thể là:
+A safer response might look like:
 
 ~~~json
 {
   "code": "FIELD_ACCESS_DENIED",
-  "message": "Không được phép truy cập trường dữ liệu đã yêu cầu.",
+  "message": "Not authorized to access the requested data fields.",
   "requestId": "req-601"
 }
 ~~~
 
-Phải tuân thủ chính sách che giấu sự tồn tại của object trước khi trả lỗi field. Nếu object thuộc tenant khác và người dùng không được biết nó tồn tại, trả thông báo `FIELD_ACCESS_DENIED` khác với 404 có thể giúp dò đối tượng.
+Follow object existence concealment rules before returning field errors. If an object belongs to another tenant and the user must not know it exists, returning `FIELD_ACCESS_DENIED` instead of 404 can enable object enumeration.
 
-Ngoài body, kiểm tra ETag, content length phụ thuộc object, `Link`, redirect, timing khác biệt lớn, trace ID có gắn metadata nhạy cảm và error extension. Không thể bảo đảm mọi đường xử lý có thời gian tuyệt đối giống nhau, nhưng cần tránh tín hiệu phân biệt rõ giữa “field không tồn tại” và “field tồn tại nhưng bị cấm” khi chính sách muốn che giấu.
+Beyond the body, inspect ETags, object-dependent content lengths, `Link` headers, redirects, large timing differences, trace IDs carrying sensitive metadata, and error extensions. Identical timings across all paths cannot be guaranteed, yet clear signals distinguishing "field does not exist" from "field exists but is forbidden" should be avoided when concealment applies.
 
-## 20. Kiểm thử tự động từ ma trận quyền
+## 20. Automated Testing Driven by Permission Matrices
 
-Thay vì viết vài ca test độc lập rồi bỏ sót khi thêm field, nên chuẩn hóa policy contract thành tập dữ liệu test.
+Instead of writing a few ad-hoc tests and missing coverage when fields are added, standardize the policy contract into test datasets.
 
-Ví dụ (TypeScript/Jest-style pseudocode):
+Example (TypeScript/Jest-style pseudocode):
 
 ~~~ts
 type FieldCase = {
@@ -678,31 +678,31 @@ for (const scenario of cases) {
 }
 ~~~
 
-Tách ca **object-level DENY** (403/404) ra khỏi ca được xem object nhưng thiếu quyền một số field. Không test một object thuộc Beta với kỳ vọng 200 rồi lọc riêng từng field nếu policy phải chặn ngay từ tầng tenant.
+Separate **object-level DENY** cases (403/404) from cases where the object is readable yet certain fields are restricted. Never test a Beta object expecting 200 and field-by-field filtering if policy must block it at the tenant layer.
 
-Một test tốt kiểm tra cả schema, giá trị, quyền và side effect. Nếu thêm trường `taxId` vào entity mà chưa thêm vào allowlist, một test **schema strict/allowlist** nên phát hiện response đang xuất hiện field lạ, còn denylist cũ có thể không phát hiện.
+Good tests check schema, values, permissions, and side effects. If `taxId` is added to the entity without being added to the allowlist, a **strict schema / allowlist** test immediately catches the unexpected field in responses, whereas an old denylist test might miss it.
 
-## 21. Property-based, mutation và metamorphic tests
+## 21. Property-Based, Mutation, and Metamorphic Tests
 
-Bên cạnh bảng ví dụ cố định, có thể dùng các chiến lược kiểm thử mạnh hơn:
+Alongside fixed matrix tables, stronger testing strategies can be applied:
 
-**Property-based testing:** sinh nhiều tổ hợp role, membership, tenant, ACL, classification, field paths, trạng thái workflow và quyền bị thu hồi. Mọi kết quả ALLOW phải thỏa các bất biến. Không dùng ngẫu nhiên không kiểm soát trong CI mà thiếu seed tái hiện.
+**Property-based testing:** generate varied combinations of roles, memberships, tenants, ACLs, classifications, field paths, workflow states, and revoked permissions. Every ALLOW result must satisfy invariants. Never use uncontrolled randomness in CI without reproducible seeds.
 
-**Mutation testing:** cố ý tạo các phiên bản sai trong môi trường test, ví dụ bỏ condition tenant, đổi `AND` thành `OR`, serialize nguyên entity, bỏ field deny hoặc sử dụng cache không kèm role revision. Một bộ test tốt phải thất bại khi những thay đổi nguy hiểm này xuất hiện.
+**Mutation testing:** intentionally introduce faulty variants in test environments—such as dropping the tenant condition, flipping `AND` to `OR`, serializing the raw entity, removing field denies, or omitting role revisions from cache keys. A strong suite must fail when these dangerous changes occur.
 
-**Metamorphic testing:** thay một thuộc tính duy nhất rồi so kết quả. Ví dụ:
+**Metamorphic testing:** alter a single attribute and compare outcomes. For example:
 
 ~~~text
-Case A: HR Acme, membership ACTIVE -> salary visible.
-Case B: cùng user/resource, revoke payroll permission -> salary absent.
-Case C: giữ permission, đổi target sang Beta -> object denied.
-Case D: giữ target, hạ clearance -> field bị cấm.
-Case E: giữ subject, đổi resource classification -> field access đổi.
+Case A: Acme HR, ACTIVE membership -> salary visible.
+Case B: same user/resource, revoke payroll permission -> salary absent.
+Case C: keep permission, switch target to Beta -> object denied.
+Case D: keep target, lower clearance -> field forbidden.
+Case E: keep subject, change resource classification -> field access changes.
 ~~~
 
-Ngoài ra, tạo các trường lạ tự động, trường nested, alias GraphQL, nhiều phần tử array và payload lớn để phát hiện trường hợp logic filter chỉ chạy ở phần tử đầu hoặc chỉ ở root.
+Additionally, generate unknown fields, nested fields, GraphQL aliases, multi-element arrays, and large payloads to catch filtering logic that runs only on the first element or only at the root.
 
-**Bất biến bảo mật cốt lõi:**
+**Core security invariants:**
 
 ~~~text
 ObjectDenied(request) -> NoSensitiveFieldVisible(request)
@@ -713,99 +713,99 @@ PolicyEvaluationError(request) -> NoFailOpen(request)
 RoleRevoked(request) -> NoStaleAllowedField(request)
 ~~~
 
-## 22. Kiểm thử khi dữ kiện quyền thay đổi đồng thời
+## 22. Testing When Authorization Facts Change Concurrently
 
-Một test bình thường chỉ xác minh thời điểm request bắt đầu. Nhưng quyền có thể thay đổi khi request đang chạy:
+A standard test verifies only the instant a request begins. Yet permissions can change while a request is in flight:
 
 ~~~text
-T1  Viewer được tạm cấp quyền salary.read.
-T2  GET /employees/emp-A1 bắt đầu, PDP trả ALLOW.
-T3  Admin thu hồi salary.read.
-T4  Serializer tạo response có salary.
-T5  Server trả response.
+T1  Viewer is temporarily granted salary.read.
+T2  GET /employees/emp-A1 starts, PDP returns ALLOW.
+T3  Admin revokes salary.read.
+T4  Serializer builds response containing salary.
+T5  Server sends response.
 ~~~
 
-Việc response ở T5 có được phép hay không phụ thuộc **mô hình nhất quán** đã định nghĩa. Không thể khẳng định mọi byte đã bắt đầu truyền trước khi revoke đều có thể thu hồi. Tuy nhiên, với action nhạy cảm hoặc yêu cầu “request mới sau commit phải phản ánh quyền mới”, cần có revision/invalidation, snapshot hoặc recheck ở thời điểm phù hợp.
+Whether the response at T5 is permissible depends on the defined **consistency model**. Bytes already transmitted before revocation cannot be recalled. However, for sensitive actions or requirements like "new requests after commit must reflect new permissions," revisions/invalidation, snapshots, or timely re-checks are needed.
 
-Test nên mô phỏng:
+Tests should simulate:
 
-- Role change giữa hai request, bảo đảm request sau không thấy field cấm.
-- Role change giữa authorization và serialization; đo hành vi theo policy đã đặt.
-- Job export được duyệt trước revoke nhưng thực thi sau revoke.
-- ACL thay đổi trong khi kết quả search đang được cache.
-- Một trong nhiều API instance chưa nhận invalidation.
-- PDP/PIP timeout; không dùng cached ALLOW ngoài giới hạn freshness.
+- Role changes between two requests, confirming the second request omits forbidden fields.
+- Role changes between authorization and serialization; measure behavior against defined policy.
+- Export jobs approved before revocation yet executed after revocation.
+- ACL changes while search results are cached.
+- One of several API instances not yet receiving invalidation.
+- PDP/PIP timeouts; never serve cached ALLOW entries past freshness bounds.
 
-Cần phân biệt **tính nhất quán đã cam kết** với sự bảo đảm tuyệt đối không thể thực hiện, đặc biệt trong streaming. Đối với transaction thay đổi field nhạy cảm, kiểm tra quyền tại commit thường là một phần quan trọng của thiết kế.
+Distinguish **committed consistency guarantees** from impossible absolute guarantees, especially in streaming. For transactions modifying sensitive fields, checking permissions at commit time is often an essential design element.
 
-## 23. Logging, audit và bảo vệ dữ liệu test
+## 23. Logging, Auditing, and Protecting Test Data
 
-Log test nên ghi:
+Test logs should record:
 
-- `requestId`, subject reference, tenant scope, action và resource reference an toàn.
-- Policy version, decision object-level và field-level hoặc mã reason nội bộ.
-- Field paths đã bị lọc, ở dạng metadata phù hợp; không log giá trị nhạy cảm thô.
-- Kết quả `allowed`/`denied`/`error` và trạng thái thực thi.
+- `requestId`, subject reference, tenant scope, action, and safe resource reference.
+- Policy version, object-level and field-level decisions, or internal reason codes.
+- Filtered field paths as safe metadata; never log raw sensitive values.
+- Outcomes (`allowed`/`denied`/`error`) and execution status.
 
-Không ghi nguyên response, request body hoặc token trong log của production chỉ để debug field filtering. Khi kiểm thử phát hiện lộ `salary`, log CI chỉ nên dùng dữ liệu giả và chỉ ra path lỗi, không cần in bản ghi thật.
+Never log full responses, request bodies, or tokens in production logs just to debug field filtering. When tests detect a `salary` leak, CI logs should use synthetic data and pinpoint the offending path rather than printing real records.
 
-Với audit store, bảo vệ quyền đọc theo tenant và mục đích; một hệ thống log được mọi người xem có thể làm lộ đúng những field mà API đã lọc. Field-level authorization có thể cần áp dụng cho **API truy vấn log và export audit**.
+For audit stores, enforce read access controls by tenant and purpose; a log system readable by everyone can expose the exact fields the API filtered out. Field-level authorization may also need to apply to **log-query and audit-export APIs**.
 
-## 24. Ma trận test đầy đủ cần có trước release
+## 24. Comprehensive Pre-Release Test Matrix
 
-| Kịch bản | Yêu cầu kiểm thử |
+| Scenario | Test Requirement |
 | --- | --- |
-| Viewer GET theo ID cùng tenant | Chỉ thấy public fields, không có sensitive fields |
-| Viewer GET list nhiều đối tượng | Mọi item được lọc, kể cả nested và phần tử cuối |
-| Viewer GET object tenant khác | 403/404 theo policy, không lộ field hoặc existence |
-| HR có quyền cùng tenant | Chỉ thấy field nhạy cảm được cấp, không phải toàn bộ entity |
-| HR ngoài phạm vi phòng ban | Những field giới hạn theo scope bị lọc |
-| Subject chưa xác thực | 401, không có dữ liệu |
-| Subject có role nhưng account suspended | Không cấp quyền field |
-| Owner thiếu clearance | Không xem field vượt classification |
-| ACL chỉ cho phép field read | Không tự cho phép field write |
-| Self-update có `isAdmin` và `salary` | Không thay đổi DB; xử lý theo contract |
-| JSON Patch nested compensation | Kiểm tra path và operation, không mass assignment |
-| GET `fields=*` hoặc chọn `salary` | Không mở quyền vì client chọn field |
-| GraphQL alias/fragment/nested resolver | Không trả field cấm qua `data` hoặc lỗi |
-| Search sort/filter theo field bí mật | Không tạo kênh suy luận ngoài policy |
-| Aggregate/count/facet | Phản ánh phạm vi được phép hoặc policy thống kê riêng |
-| CSV/XLSX/PDF export | Không chứa cột/cell/metadata bị cấm |
-| Cache HR → viewer | Không phục vụ response HR từ cache cho viewer |
-| Cache Acme → Beta | Không làm lộ dữ liệu xuyên tenant |
-| Role hoặc ACL bị thu hồi | Request mới phản ánh quyền mới theo SLA |
-| PDP/PIP không khả dụng | Fail closed, không dùng allowlist rộng mặc định |
-| Policy thêm field mới | Default deny field, test strict schema phát hiện nếu bị lộ |
-| Error handling/log/trace | Không chứa giá trị bị cấm hoặc policy bí mật |
+| Same-tenant viewer GET by ID | Sees only public fields, zero sensitive fields |
+| Viewer GET multi-item list | Every item is filtered, including nested items and final element |
+| Viewer GET other-tenant object | 403/404 per policy, zero fields or existence leaked |
+| Authorized HR in same tenant | Sees only granted sensitive fields, not the whole entity |
+| HR outside department scope | Scope-restricted fields are filtered out |
+| Unauthenticated subject | 401, zero data |
+| Subject with role yet suspended account | Zero field permissions granted |
+| Owner lacking clearance | Cannot view fields above clearance |
+| ACL grants field read only | Does not automatically permit field write |
+| Self-update containing `isAdmin` and `salary` | DB unchanged; handled per contract |
+| JSON Patch nested compensation | Path and operation checked; no mass assignment |
+| GET `fields=*` or requesting `salary` | Client field selection never opens permissions |
+| GraphQL aliases/fragments/nested resolvers | Forbidden fields never returned in `data` or errors |
+| Search sort/filter on secret field | Creates no inference channel outside policy |
+| Aggregates/counts/facets | Reflect permitted scope or dedicated statistical policy |
+| CSV/XLSX/PDF exports | Contain zero forbidden columns, cells, or metadata |
+| Cache HR → viewer | Never serves HR cached response to a viewer |
+| Cache Acme → Beta | Zero cross-tenant data leaks |
+| Role or ACL revoked | New requests reflect updated permissions per SLA |
+| PDP/PIP unavailable | Fails closed; never falls back to a broad allowlist |
+| Policy adds new field | Default-deny field; strict schema test detects unintended exposure |
+| Error handling/logs/traces | Contain zero forbidden values or confidential policy details |
 
-Mỗi ca cần có **expected status, expected allowed fields, forbidden fields, persisted state và disclosure policy** rõ ràng. Không dùng một assertion đơn `status == 200` để chứng minh hệ thống an toàn.
+Each case needs clear **expected status, expected allowed fields, forbidden fields, persisted state, and disclosure policy**. Never use a single `status == 200` assertion to claim a system is secure.
 
-## 25. Bài tập thực hành
+## 25. Hands-On Exercise
 
-Xây ứng dụng hồ sơ nhân viên với hai tenant Acme/Beta. Mỗi nhân viên có field công khai (`id`, `fullName`, `department`, `workEmail`), field nhạy cảm (`salary`, `bankAccount`, `personalEmail`, `managerNotes`) và field hệ thống (`isAdmin`, `tenantId`).
+Build an employee profile application with two tenants, Acme and Beta. Each employee has public fields (`id`, `fullName`, `department`, `workEmail`), sensitive fields (`salary`, `bankAccount`, `personalEmail`, `managerNotes`), and system fields (`isAdmin`, `tenantId`).
 
-Yêu cầu:
+Requirements:
 
-1. Thiết kế policy RBAC/ABAC/ACL cho object-level `employee.read` và các field-level permissions như `employee.compensation.read`, `employee.compensation.update`.
-2. Viết ma trận expected fields theo employee, colleague, manager, HR và tenant; ghi rõ trường nào omitted, masked hoặc denied.
-3. Xây DTO allowlist phía server, không serialize trực tiếp ORM entity.
-4. Viết integration test cho GET theo ID, list, chọn field, nested field, GraphQL nếu có và export.
-5. Viết negative test cho mass assignment bằng PATCH/PUT/JSON Patch, kiểm tra trạng thái database không bị thay đổi.
-6. Test khi role/ACL/tenant thay đổi và cache còn entry cũ.
-7. Dùng sentinel test để phát hiện rò rỉ qua body, search, export, error và log.
-8. Bổ sung property-based hoặc mutation test để phát hiện policy sai điều kiện tenant hay `AND/OR`.
+1. Design RBAC/ABAC/ACL policies for object-level `employee.read` and field-level permissions such as `employee.compensation.read` and `employee.compensation.update`.
+2. Write an expected-fields matrix across employee, colleague, manager, HR, and tenant; specify which fields are omitted, masked, or denied.
+3. Build server-side allowlist DTOs without directly serializing ORM entities.
+4. Write integration tests for GET by ID, list, field selection, nested fields, GraphQL if present, and exports.
+5. Write negative tests for mass assignment via PATCH/PUT/JSON Patch, verifying unchanged database state.
+6. Test scenarios where roles/ACLs/tenants change while stale cache entries exist.
+7. Use sentinel tests to catch leaks across bodies, search, exports, errors, and logs.
+8. Add property-based or mutation tests to catch broken tenant predicates or `AND/OR` logic in policies.
 
-### Checklist trước khi phát hành
+### Pre-Release Checklist
 
-- Object-level và field-level được kiểm tra riêng tại server chưa?
-- Trường nhạy cảm mới thêm vào entity có mặc định **không được xuất** không?
-- Có bảo đảm mọi nested object và mọi phần tử array đều được lọc không?
-- Read permission và write permission có độc lập, không suy từ HTTP method/role một cách quá rộng?
-- Có chống mass assignment cho PUT/PATCH/JSON Patch và bulk update?
-- Search, sort, filter, aggregate, facet, export và signed download có tuân thủ quyền field?
-- GraphQL alias, fragment và error extensions có tránh rò rỉ?
-- Cache response có phân tách tenant/subject/role và xử lý revocation?
-- PIP/PDP lỗi hoặc thiếu dữ kiện có fail closed, không trả nguyên entity?
-- Có audit và test cross-tenant, ACL, clearance, role thay đổi và concurrency?
+- Are object-level and field-level permissions verified separately on the server?
+- Are newly added sensitive fields on entities **excluded by default**?
+- Is filtering guaranteed across every nested object and every array element?
+- Are read and write permissions independent, never broadly inferred from HTTP methods or roles?
+- Is mass assignment prevented across PUT/PATCH/JSON Patch and bulk updates?
+- Do search, sort, filter, aggregates, facets, exports, and signed downloads obey field permissions?
+- Do GraphQL aliases, fragments, and error extensions prevent leaks?
+- Do response caches partition by tenant/subject/role and handle revocation?
+- Do PIP/PDP outages or missing facts fail closed without returning raw entities?
+- Are cross-tenant, ACL, clearance, role-change, and concurrency scenarios audited and tested?
 
-**Ghi nhớ:** **Được truy cập một đối tượng không có nghĩa được đọc hoặc sửa mọi trường trong đối tượng đó.** Field filtering test phải khẳng định dữ liệu **được phép** xuất hiện đúng contract và dữ liệu **bị cấm** không lọt qua REST, GraphQL, nested JSON, search, aggregate, cache, export, logging hoặc mass assignment. Phân quyền phải được thực thi tại server theo subject–action–resource–context, với RBAC, ABAC, ACL và tenant, rồi được kiểm thử cả chiều đọc lẫn chiều ghi.
+**Takeaway:** **Being allowed to access an object does not mean being allowed to read or modify every field inside it.** Field filtering tests must verify that **permitted** data appears per contract while **forbidden** data never leaks through REST, GraphQL, nested JSON, search, aggregates, caches, exports, logs, or mass assignment. Authorization must be enforced server-side across subject–action–resource–context—incorporating RBAC, ABAC, ACLs, and tenants—and tested for both reads and writes.

@@ -1,103 +1,103 @@
-# Base64url không phải mã hóa bí mật
+# Base64url is not confidential encryption
 
-Trong chương **Token format** của module **SECURITY_TOKEN_SECURITY_FUNDAMENTALS**, một nguyên tắc cơ bản cần nắm chắc là: **Base64url chỉ biến đổi cách biểu diễn dữ liệu thành chuỗi ký tự thuận tiện cho việc truyền tải; nó không giữ bí mật dữ liệu, không ngăn sửa dữ liệu và không xác thực người gửi.**
+In the **Token format** chapter of the **SECURITY_TOKEN_SECURITY_FUNDAMENTALS** module, a fundamental rule to master is: **Base64url merely transforms how data is represented into a character string convenient for transport; it does not keep data secret, prevent tampering, or authenticate the sender.**
 
-Đặc biệt, nhiều access token và ID token ở dạng JWT nhìn giống một chuỗi khó hiểu gồm các ký tự và dấu chấm. Điều đó khiến người mới học dễ tưởng rằng nội dung đã được mã hóa an toàn. Thực tế, **payload của JWT dạng JWS thông thường có thể được đọc mà không cần khóa**. Muốn API tin token, cần kiểm tra chữ ký và các điều kiện bảo mật; muốn bảo vệ tính bí mật của nội dung, phải có cơ chế **mã hóa thực sự** và quản lý khóa thích hợp.
+In particular, many access tokens and ID tokens in JWT form look like an unreadable string of characters and dots. This causes beginners to assume the contents are securely encrypted. In reality, **the payload of a typical JWS-format JWT can be read without any key**. For an API to trust a token, it must verify the signature and security constraints; to protect content confidentiality, actual **encryption** and proper key management are required.
 
-Bài học liên hệ Base64url với JWT, opaque token, access token, refresh token và OAuth 2.0/OpenID Connect (OIDC), đồng thời phân biệt rõ **đọc được dữ liệu**, **xác minh được nguồn phát hành** và **được phép sử dụng token**.
+This lesson connects Base64url to JWTs, opaque tokens, access tokens, refresh tokens, and OAuth 2.0/OpenID Connect (OIDC), while clearly distinguishing **readable data**, **verified issuing origin**, and **authorization to use the token**.
 
-## 1. Base64url giải quyết vấn đề gì?
+## 1. What problem does Base64url solve?
 
-Các hệ thống trao đổi thông tin thường cần đưa **byte tùy ý** vào một môi trường ưu tiên hoặc giới hạn ký tự, chẳng hạn URL, phần tử JSON, HTTP header hay một phần của cấu trúc token.
+Systems exchanging data often need to place **arbitrary bytes** into an environment that prefers or restricts characters, such as URLs, JSON fields, HTTP headers, or part of a token structure.
 
-**Base64** là một phép *encoding*: nhóm các bit từ dữ liệu đầu vào và biểu diễn lại dưới dạng các ký tự ASCII. **Base64url** là biến thể của Base64 định nghĩa trong RFC 4648, sử dụng bảng ký tự phù hợp hơn với URL và tên tệp.
+**Base64** is an *encoding* scheme: it groups bits from input data and re-represents them using ASCII characters. **Base64url** is the Base64 variant defined in RFC 4648 using a character alphabet better suited for URLs and filenames.
 
-| Tiêu chí | Base64 truyền thống | Base64url |
+| Criterion | Standard Base64 | Base64url |
 |---|---|---|
-| Bộ ký tự | `A-Z`, `a-z`, `0-9`, `+`, `/` | `A-Z`, `a-z`, `0-9`, `-`, `_` |
-| Ký tự thứ 62 và 63 | `+` và `/` | `-` và `_` |
-| Padding | Thường dùng `=` | Có thể có hoặc được lược bỏ theo quy tắc của giao thức |
-| Mục đích | Biểu diễn dữ liệu nhị phân thành ký tự | Biểu diễn dữ liệu tương tự trong bối cảnh URL-safe |
-| Bảo vệ bí mật | **Không** | **Không** |
-| Chống giả mạo | **Không** | **Không** |
+| Character set | `A-Z`, `a-z`, `0-9`, `+`, `/` | `A-Z`, `a-z`, `0-9`, `-`, `_` |
+| 62nd and 63rd characters | `+` and `/` | `-` and `_` |
+| Padding | Often uses `=` | Optional or omitted depending on protocol rules |
+| Purpose | Represent binary data as text characters | Represent the same data in URL-safe contexts |
+| Confidentiality protection | **No** | **No** |
+| Anti-tampering | **No** | **No** |
 
-Base64url **không phải URL encoding** theo kiểu percent-encoding. Ví dụ `%20` là cách biểu diễn dấu cách trong URL; Base64url là cách biến đổi toàn bộ dãy byte bằng bảng ký tự 64 phần tử.
+Base64url **is not URL encoding** (percent-encoding). For example, `%20` represents a space in a URL; Base64url transforms an entire byte sequence using a 64-character alphabet.
 
-Dữ liệu được Base64url encoding vẫn có thể được khôi phục bằng **decoder công khai**, không cần password, khóa công khai hay khóa bí mật.
+Base64url-encoded data can always be restored using a **public decoder**, requiring no password, public key, or secret key.
 
-### Ví dụ đơn giản nhất
+### Simplest example
 
-Chuỗi UTF-8:
+UTF-8 string:
 
 ~~~text
-Dữ liệu gốc:          hello
-Byte UTF-8 (hex):     68 65 6C 6C 6F
+Original data:        hello
+UTF-8 bytes (hex):    68 65 6C 6C 6F
 Base64url:            aGVsbG8
 
-Decode "aGVsbG8" -> byte 68 65 6C 6C 6F -> "hello"
+Decode "aGVsbG8" -> bytes 68 65 6C 6C 6F -> "hello"
 ~~~
 
-Người nhận biết chuỗi `aGVsbG8` có thể tự decode ra `hello`. Không có khóa bí mật nào tham gia.
+Anyone seeing the string `aGVsbG8` can decode it to `hello`. No secret key is involved.
 
-Một ví dụ làm rõ sự khác biệt ký tự:
+Another example clarifying the character difference:
 
 ~~~text
-Byte gốc (hex):       FB FF FF
-Base64 thông thường:  +///
+Original bytes (hex): FB FF FF
+Standard Base64:      +///
 Base64url:            -___
 ~~~
 
-Hai chuỗi biểu diễn **cùng ba byte**. Việc thay `+` bằng `-` và `/` bằng `_` giúp thuận tiện khi đưa vào ngữ cảnh URL; không tăng độ bí mật.
+Both strings represent **the exact same three bytes**. Replacing `+` with `-` and `/` with `_` makes URL contexts convenient; it adds zero secrecy.
 
-## 2. Base64url biến đổi dữ liệu như thế nào?
+## 2. How does Base64url transform data?
 
-Một byte gồm 8 bit. Base64 chia dữ liệu thành nhóm **6 bit**, ánh xạ mỗi nhóm thành một ký tự trong bảng 64 phần tử. Ba byte đầu vào (24 bit) tạo thành bốn nhóm 6 bit.
+One byte has 8 bits. Base64 splits data into **6-bit** groups, mapping each group to a character in a 64-character table. Three input bytes (24 bits) form four 6-bit groups.
 
 ~~~mermaid
 flowchart LR
-    A["Dãy byte gốc"] --> B["Ghép bit theo thứ tự"]
-    B --> C["Chia thành các nhóm 6 bit"]
-    C --> D["Ánh xạ bằng bảng ký tự Base64url"]
-    D --> E["Chuỗi Base64url"]
-    E --> F["Decoder đảo ngược ánh xạ"]
-    F --> G["Khôi phục byte gốc"]
+    A["Original byte sequence"] --> B["Concatenate bits in order"]
+    B --> C["Split into 6-bit groups"]
+    C --> D["Map via Base64url alphabet"]
+    D --> E["Base64url string"]
+    E --> F["Decoder reverses mapping"]
+    F --> G["Recover original bytes"]
 ~~~
 
-Nếu số bit không đủ để tạo nhóm cuối, thuật toán dùng quy tắc bổ sung bit và, trong nhiều biểu diễn, ký tự **padding `=`**. Khi một giao thức cho phép bỏ padding, decoder vẫn có thể xác định số byte gốc từ độ dài chuỗi và cấu trúc mã hóa hợp lệ.
+If there are not enough bits to fill the last group, the algorithm applies zero-bit padding rules and, in many representations, **`=` padding** characters. When a protocol permits omitting padding, the decoder can still deduce the original byte count from the valid string length and encoding structure.
 
-Với n byte đầu vào, độ dài Base64 có padding thường là `4 × ceil(n / 3)` ký tự. Dữ liệu thường **dài hơn**, khoảng một phần ba, chứ không được nén. Việc bỏ padding chỉ giảm 0–2 ký tự cuối, không thay đổi ý nghĩa dữ liệu.
+For `n` input bytes, padded Base64 length is normally `4 × ceil(n / 3)` characters. Data actually becomes **larger**—by roughly one-third—rather than compressed. Omitting padding only trims 0–2 trailing characters without altering the underlying data.
 
-Điểm cần nhớ về padding:
+Points to remember about padding:
 
-- **Base64url** là định nghĩa về bảng ký tự và quy tắc mã hóa; việc có/không có `=` tùy chuẩn áp dụng.
-- Trong **JWS/JWT Compact Serialization** thông thường, từng phần được Base64url encoding **không có padding**.
-- Decoder cần tuân thủ cú pháp và giới hạn của giao thức cụ thể. Không nên tự động “sửa” mọi chuỗi sai định dạng để cố giải mã.
+- **Base64url** defines the alphabet and encoding rules; whether `=` appears depends on the governing standard.
+- In standard **JWS/JWT Compact Serialization**, each part is Base64url-encoded **without padding**.
+- Decoders should follow the exact syntax and limits of the specific protocol. Do not automatically "fix" malformed strings just to force decoding.
 
-Ký tự được dùng chỉ là hình thức hiển thị. Vì giải mã khả nghịch, **đổi cách hiển thị không làm cho dữ liệu trở nên bí mật**.
+The characters used are merely display formatting. Because decoding is reversible, **changing how data looks does not make it secret**.
 
-## 3. Encoding, encryption, hashing và signing khác nhau ở đâu?
+## 3. How do encoding, encryption, hashing, and signing differ?
 
-Bốn thuật ngữ dễ bị nhầm nhưng giải quyết các mục tiêu khác nhau.
+These four terms are frequently confused, yet solve completely different problems.
 
-| Kỹ thuật | Câu hỏi nó giải quyết | Có cần khóa bí mật? | Có khôi phục dữ liệu gốc? | Tự cung cấp bảo mật gì? |
+| Technique | Question it answers | Needs a secret key? | Recovers original data? | Security property it provides by itself |
 |---|---|---|---|---|
-| **Encoding** (Base64url) | Biểu diễn byte bằng ký tự thuận tiện thế nào? | Không | Có, ai cũng decode được | Không cung cấp tính bí mật, toàn vẹn hoặc xác thực |
-| **Encryption** (mã hóa) | Làm sao người không có khóa không đọc được nội dung? | Có khóa phù hợp | Có, với khóa giải mã | Tính bí mật; mức bảo vệ toàn vẹn/xác thực tùy sơ đồ, nên dùng mã hóa có xác thực |
-| **Cryptographic hash** | Tạo giá trị tóm tắt một chiều để phát hiện thay đổi trong ngữ cảnh đúng? | Không đối với hash thường; HMAC có khóa | Không thể đảo ngược một cách thực tế đối với hàm hash an toàn | Không tự xác thực nguồn dữ liệu; hash không khóa có thể bị tính lại |
-| **Digital signature / MAC** | Làm sao phát hiện sửa đổi và xác minh bên có khóa hợp lệ? | Có khóa ký bí mật/private key hoặc khóa HMAC | Chữ ký/MAC không phải cơ chế khôi phục payload | Toàn vẹn và xác thực bên sở hữu khóa, **không che nội dung** |
+| **Encoding** (Base64url) | How to represent bytes using convenient characters? | No | Yes, anyone can decode | Provides no confidentiality, integrity, or authentication |
+| **Encryption** | How to prevent parties without the key from reading content? | Yes, matching key | Yes, with decryption key | Confidentiality; integrity/authentication depends on scheme—prefer authenticated encryption |
+| **Cryptographic hash** | How to produce a one-way digest to detect changes in the right context? | No for plain hash; HMAC uses a key | Practically irreversible for secure hash functions | Does not authenticate data origin by itself; unkeyed hashes can be recomputed |
+| **Digital signature / MAC** | How to detect tampering and verify a party holding a valid key? | Yes, private signing key or HMAC key | Signature/MAC is not a payload recovery mechanism | Integrity and key-holder authentication, **does not hide content** |
 
-Ví dụ:
+Examples:
 
-- `Base64url("hello") = "aGVsbG8"`: mọi người đều có thể decode.
-- Mã hóa có xác thực như AES-GCM: người thiếu khóa giải mã không đọc được plaintext và không thể sửa ciphertext mà không bị phát hiện, nếu dùng đúng cách.
-- SHA-256: tạo một digest một chiều; **một digest được công bố công khai không chứng minh ai tạo dữ liệu**, vì bất cứ ai cũng có thể tính SHA-256 của dữ liệu mình bịa.
-- JWS dùng chữ ký số hoặc MAC theo thuật toán đã chỉ định: phía xác minh có thể phát hiện payload đã bị sửa khi dùng đúng khóa và thuật toán được cho phép.
+- `Base64url("hello") = "aGVsbG8"`: anyone can decode it.
+- Authenticated encryption like AES-GCM: parties lacking the decryption key cannot read plaintext and cannot modify ciphertext undetected when used properly.
+- SHA-256: produces a one-way digest; **a publicly posted digest does not prove who created the data**, because anyone can compute SHA-256 over fabricated data.
+- JWS uses a digital signature or MAC with a designated algorithm: the verifier can detect payload tampering when using the right key and an allowed algorithm.
 
-Một hệ thống có thể **vừa mã hóa, vừa ký/xác thực, rồi Base64url encoding** dữ liệu để dễ truyền. Các lớp có thể cùng xuất hiện, nhưng chức năng của chúng không thể thay thế cho nhau.
+A system can **encrypt, sign/authenticate, and then Base64url-encode** data for easy transport. These layers can coexist, yet their functions cannot substitute for one another.
 
-## 4. Vì sao JWT có nhiều ký tự lạ mà vẫn đọc được?
+## 4. Why are JWTs full of strange characters yet still readable?
 
-**JWT (JSON Web Token)** là một định dạng claims. Trong trường hợp phổ biến **JWT được bảo vệ bằng JWS**, Compact Serialization có dạng ba phân đoạn:
+**JWT (JSON Web Token)** is a claims format. In the common case of a **JWT protected by JWS**, Compact Serialization has three segments:
 
 ~~~text
 BASE64URL(UTF8(header)).
@@ -105,25 +105,25 @@ BASE64URL(payload).
 BASE64URL(signature_bytes)
 ~~~
 
-Cấu trúc minh họa:
+Illustrative structure:
 
 ~~~mermaid
 flowchart TD
-    T["JWS Compact Token: header.payload.signature"] --> H["Phần 1: Protected header"]
-    T --> P["Phần 2: Payload / claims"]
-    T --> S["Phần 3: Signature"]
+    T["JWS Compact Token: header.payload.signature"] --> H["Part 1: Protected header"]
+    T --> P["Part 2: Payload / claims"]
+    T --> S["Part 3: Signature"]
     H --> HD["Base64url decode -> JSON header"]
     P --> PD["Base64url decode -> JSON claims"]
-    S --> SD["Byte chữ ký/MAC"]
-    HD --> V["Xác minh bằng cấu hình và khóa tin cậy"]
+    S --> SD["Signature/MAC bytes"]
+    HD --> V["Verify using trusted config and keys"]
     PD --> V
     SD --> V
-    V --> A["Chỉ khi PASS mới xét iss, aud, exp, scope và policy"]
+    V --> A["Only on PASS evaluate iss, aud, exp, scope, and policy"]
 ~~~
 
-Hai phân đoạn đầu của JWT dạng JWS thông thường là dữ liệu **đọc được sau khi decode**. Phân đoạn chữ ký được biểu diễn bằng Base64url để vận chuyển thuận tiện; **chữ ký mới là cơ chế kiểm tra toàn vẹn/xác thực bằng khóa phù hợp**, không phải bản thân Base64url.
+The first two segments of a typical JWS JWT are **readable after decoding**. The signature segment is Base64url-encoded for convenient transport; **the signature is the integrity/authentication mechanism under the right key**, not Base64url itself.
 
-Header minh họa:
+Illustrative header:
 
 ~~~json
 {
@@ -133,7 +133,7 @@ Header minh họa:
 }
 ~~~
 
-Payload minh họa:
+Illustrative payload:
 
 ~~~json
 {
@@ -147,39 +147,39 @@ Payload minh họa:
 }
 ~~~
 
-Đây là **hai đối tượng JSON giải thích nội dung**, không phải JWT có chữ ký thật. Claim `sub`, `scope` và `aud` có thể bị người xem đọc được từ token JWS. Vì thế, **không nhúng mật khẩu, refresh token, dữ liệu y tế/tài chính chi tiết hay bí mật không cần thiết vào payload có thể đọc**.
+These are **two JSON objects illustrating content**, not a real signed JWT. Claims `sub`, `scope`, and `aud` are readable by anyone viewing the JWS token. Therefore, **never embed passwords, refresh tokens, detailed medical/financial data, or unnecessary secrets in a readable payload**.
 
-Với JWS, header `alg` cho biết thuật toán được sử dụng, `kid` giúp tìm khóa trong tập khóa tin cậy đã được cấu hình. Đừng để dữ liệu header do client cung cấp quyết định thuật toán hoặc nguồn tải khóa theo cách không được kiểm soát.
+With JWS, the `alg` header states the algorithm used, and `kid` helps locate a key in a configured trusted key set. Never let client-supplied header fields control the algorithm or key-fetching source unchecked.
 
-> Một token có ba phần phân tách bằng dấu chấm chưa chắc là JWT hợp lệ. Ngay cả khi cả hai phần đầu decode thành JSON, đó vẫn chưa phải bằng chứng token do Authorization Server tin cậy phát hành.
+> A token with three dot-separated parts is not necessarily a valid JWT. Even if the first two parts decode to JSON, that is still not proof the token was issued by a trusted Authorization Server.
 
-### Có thể thay `scope` rồi encode lại không?
+### Can someone change `scope` and re-encode?
 
-Có thể tạo **một chuỗi mới** bằng cách thay payload và Base64url encoding lại. Ví dụ người nào đó sửa:
+Someone can craft **a new string** by replacing the payload and Base64url-encoding it again. For example, modifying:
 
 ~~~text
-Payload ban đầu:  "scope": "orders:read"
-Payload bị sửa:  "scope": "orders:write"
+Original payload:  "scope": "orders:read"
+Modified payload:  "scope": "orders:write"
 ~~~
 
-Nếu JWT có JWS signature hợp lệ, thay payload sẽ khiến chữ ký **không còn khớp**. Resource Server xác minh chữ ký đúng cách phải từ chối. Nhưng nếu backend chỉ decode Base64url và tin `scope`, người sửa có thể tự nâng quyền bằng cách thay claims.
+If the JWT had a valid JWS signature, changing the payload causes the signature to **no longer match**. A Resource Server verifying signatures properly must reject it. However, if the backend only Base64url-decodes and trusts `scope`, the attacker can escalate privileges by altering claims.
 
-Điều quan trọng không phải kẻ tấn công có thể đọc payload hay không; mà là **API có kiểm tra chữ ký và policy trước khi tin payload hay không**.
+What matters is not whether an attacker can read the payload, but **whether the API verifies the signature and policy before trusting the payload**.
 
-## 5. JWS và JWE: chữ ký khác mã hóa
+## 5. JWS and JWE: signing differs from encryption
 
-JWT có thể được biểu diễn bằng **JWS** (JSON Web Signature) hoặc **JWE** (JSON Web Encryption), tùy thiết kế và profile.
+A JWT can be represented using **JWS** (JSON Web Signature) or **JWE** (JSON Web Encryption), depending on design and profile.
 
-| Thuộc tính | JWT dạng JWS thông thường | JWT dạng JWE Compact |
+| Property | Standard JWS JWT | JWE Compact JWT |
 |---|---|---|
-| Số phân đoạn thường thấy | 3 | 5 |
-| Các phân đoạn | Protected header, payload, signature | Protected header, encrypted key, IV, ciphertext, authentication tag |
-| Payload có thể Base64url decode trực tiếp thành claims? | Thường **có**, nhưng chưa đáng tin trước khi xác minh chữ ký | **Không**: claims nằm trong ciphertext cần giải mã |
-| Tính bí mật của payload | Không | Có, nếu dùng đúng mã hóa và quản lý khóa |
-| Toàn vẹn/xác thực | JWS signature/MAC và khóa xác minh phù hợp | Cơ chế mã hóa có xác thực bảo vệ nội dung; việc tin danh tính nguồn phát hành còn phụ thuộc khóa, profile và cách kiểm tra |
-| Có thể thay cho kiểm tra `iss`, `aud`, `exp`, scope? | Không | Không |
+| Common segment count | 3 | 5 |
+| Segments | Protected header, payload, signature | Protected header, encrypted key, IV, ciphertext, authentication tag |
+| Can payload be directly Base64url-decoded into claims? | Usually **yes**, though untrusted prior to signature verification | **No**: claims reside inside ciphertext requiring decryption |
+| Payload confidentiality | No | Yes, with proper encryption and key management |
+| Integrity/authentication | JWS signature/MAC and appropriate verification key | Authenticated encryption protects content; trusting issuer identity still depends on keys, profile, and validation |
+| Can it replace checking `iss`, `aud`, `exp`, `scope`? | No | No |
 
-JWE Compact có hình thức:
+JWE Compact takes the form:
 
 ~~~text
 BASE64URL(protected_header).
@@ -189,15 +189,15 @@ BASE64URL(ciphertext).
 BASE64URL(authentication_tag)
 ~~~
 
-Protected header của JWE vẫn có thể đọc được; **ciphertext không thể giải mã bằng Base64url đơn thuần**. Muốn lấy claims phải có khóa giải mã và dùng thuật toán, chế độ xác thực đúng chuẩn.
+The JWE protected header remains readable; **the ciphertext cannot be decoded by plain Base64url**. Obtaining claims requires the decryption key along with standard-compliant algorithms and authentication checks.
 
-**Không suy luận “năm phần luôn an toàn hơn ba phần”.** Tính an toàn của JWE phụ thuộc sơ đồ mật mã, khóa, thuật toán, profile và việc xác thực claims sau giải mã. Một JWE được giải mã thành công nhưng không đúng issuer/audience hoặc thiếu quyền vẫn phải bị từ chối. Nếu cần vừa chứng minh danh tính người phát hành vừa giữ bí mật payload, có thể áp dụng mô hình ký và mã hóa lồng nhau theo profile thích hợp.
+**Do not conclude "five parts are always more secure than three parts".** JWE security depends on the cryptographic scheme, keys, algorithms, profile, and post-decryption claim validation. A successfully decrypted JWE with the wrong issuer/audience or insufficient permissions must still be rejected. If both issuer origin proof and payload confidentiality are needed, nested signing and encryption can be applied per the appropriate profile.
 
-Trong thực tế, nhiều hệ thống dùng **JWT access token ký JWS** vì Resource Server cần xác minh nhanh, còn dữ liệu bí mật được giữ trong hệ thống backend. Không phải mọi token trong OAuth đều cần JWE.
+In practice, many systems use **JWS-signed JWT access tokens** because Resource Servers need fast verification while sensitive data stays inside backend systems. Not every OAuth token needs JWE.
 
-## 6. Ví dụ Java: encode và decode Base64url
+## 6. Java example: Base64url encoding and decoding
 
-Java có sẵn `java.util.Base64` từ Java 8. Các hàm dưới đây minh họa rõ ràng tính **thuận nghịch**, không hề sử dụng mật mã:
+Java includes `java.util.Base64` since Java 8. The code below clearly demonstrates **reversibility**, involving no cryptography whatsoever:
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -235,7 +235,7 @@ public class Base64UrlDemo {
 }
 ~~~
 
-Kết quả mong đợi:
+Expected output:
 
 ~~~text
 Encoded: aGVsbG8
@@ -244,19 +244,19 @@ Base64: +///
 Base64url: -___
 ~~~
 
-`getUrlEncoder()` và `getUrlDecoder()` chỉ biết xử lý byte/encoding, **không biết gì về issuer, audience, signature, scope, token hết hạn hoặc quyền tài nguyên**.
+`getUrlEncoder()` and `getUrlDecoder()` only understand bytes and encoding; they **know nothing about issuer, audience, signature, scope, expiration, or resource permissions**.
 
-### Decode payload JWT để quan sát cấu trúc
+### Decoding a JWT payload to inspect its structure
 
-Khi phát triển hoặc học tập, có thể tách một **JWS Compact** thành ba phần, rồi decode phần giữa:
+During development or learning, you can split a **JWS Compact** into three segments and decode the middle one:
 
 ~~~java
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
 
 public class JwtPayloadInspector {
-    // CHỈ DÙNG CHO QUAN SÁT CẤU TRÚC TRONG MÔI TRƯỜNG HỌC TẬP.
-    // KHÔNG trả kết quả này cho logic xác thực hay phân quyền.
+    // ONLY FOR STRUCTURAL INSPECTION IN A LEARNING ENVIRONMENT.
+    // NEVER return this result to authentication or authorization logic.
     static String decodeUntrustedPayload(String compactJws) {
         String[] parts = compactJws.split("\\.", -1);
 
@@ -274,13 +274,13 @@ public class JwtPayloadInspector {
 }
 ~~~
 
-**Không dùng đoạn code này để chấp nhận token.** Nó không xác minh bất kỳ chữ ký nào và không bảo đảm phân đoạn thứ hai chứa JSON, đúng kiểu token hay đúng nguồn phát hành. Cũng không ghi token hoặc payload chứa dữ liệu riêng tư vào log production.
+**Do not use this code to accept tokens.** It verifies no signature and does not guarantee the second segment contains JSON, the right token type, or a valid issuing source. Also never write tokens or private-data payloads to production logs.
 
-Đối với JWE Compact năm phân đoạn, cách `decode(parts[1])` chỉ trả byte encrypted key hoặc phần biểu diễn liên quan, **không cho bạn JSON claims gốc**.
+For a five-segment JWE Compact token, `decode(parts[1])` only returns the encrypted key bytes or corresponding representation—**it does not give you the original JSON claims**.
 
-## 7. Từ “decode” sang “verify”: khác biệt quyết định bảo mật
+## 7. From "decode" to "verify": the security-critical difference
 
-Giả sử API đơn hàng nhận request:
+Suppose the orders API receives a request:
 
 ~~~http
 GET /orders/123 HTTP/1.1
@@ -289,18 +289,18 @@ Authorization: Bearer <ACCESS_TOKEN>
 Accept: application/json
 ~~~
 
-Bước đầu, API có thể phân tích cú pháp để nhận biết định dạng. **Nhưng việc parse/decoder thành công không tạo ra độ tin cậy.** Với JWT access token ký JWS, hệ thống cần dùng thư viện bảo mật được duy trì để:
+Initially, the API may parse syntax to recognize format. **Yet successful parsing/decoding creates zero trust.** For JWS-signed JWT access tokens, the system must use a maintained security library to:
 
-1. **Giới hạn issuer đáng tin cậy** và cấu hình chính xác nơi lấy khóa công khai/JWKS. Không chấp nhận URL khóa tùy ý trong token để tự tải.
-2. **Chỉ cho phép các thuật toán ký phù hợp** theo cấu hình/profile. Không chấp nhận `alg: none` hay nhầm khóa đối xứng và bất đối xứng.
-3. **Xác minh chữ ký** trên đúng dữ liệu theo chuẩn JWS. Không tin `payload` cho tới khi chứng thực nguồn và tính toàn vẹn.
-4. **Kiểm tra token đúng loại** theo profile, đặc biệt tránh nhận ID token thay access token.
-5. **Kiểm tra `iss`, `aud`, `exp`, `nbf`** và các ràng buộc thời gian/claims bắt buộc. Audience phải dành cho API đang nhận request.
-6. **Kiểm tra `scope`/role/quyền được cấp** theo hợp đồng, sau đó kiểm tra **quyền trên tài nguyên cụ thể** như chủ đơn hàng hoặc tenant.
-7. **Kiểm tra tình trạng thu hồi hoặc sender constraint nếu hệ thống yêu cầu**, chẳng hạn denylist, phiên server, DPoP/mTLS hoặc introspection.
-8. **Từ chối khi kiểm tra thất bại**, không tiếp tục phân quyền dựa trên payload chưa xác thực.
+1. **Restrict trusted issuers** and explicitly configure where public keys/JWKS are retrieved. Never accept arbitrary key URLs from the token to download keys.
+2. **Allow only approved signing algorithms** per configuration/profile. Reject `alg: none` and prevent symmetric/asymmetric key confusion.
+3. **Verify the signature** over the exact JWS bytes. Never trust `payload` until origin and integrity are confirmed.
+4. **Verify token type** per profile, especially preventing ID tokens from substituting for access tokens.
+5. **Verify `iss`, `aud`, `exp`, `nbf`** and required time/claim constraints. Audience must target the receiving API.
+6. **Check granted `scope`/roles/permissions** per contract, then enforce **permissions on the specific resource** such as order owner or tenant.
+7. **Check revocation status or sender constraints if required**, such as denylist, server session, DPoP/mTLS, or introspection.
+8. **Reject when checks fail**, never proceeding with authorization based on an unverified payload.
 
-Pseudocode theo tư duy “verify rồi mới authorize”:
+Pseudocode following "verify before authorize":
 
 ~~~text
 function getOrder(request, orderId):
@@ -335,48 +335,48 @@ function getOrder(request, orderId):
     return 200, order
 ~~~
 
-Đây là **mã giả**, không phải API bảo mật thực của một thư viện Java. Nó cho thấy rõ: quyền được kiểm tra dựa trên **claims đã xác minh**, đồng thời phải kiểm tra quyền với đơn hàng cụ thể. Token có `orders:read` không cho phép đọc mọi đơn hàng.
+This is **pseudocode**, not a real security API from a Java library. It demonstrates clearly: permissions are evaluated against **verified claims**, alongside checking access to the specific order. A token with `orders:read` does not permit reading all orders.
 
-### Mẫu sai phổ biến
+### Common anti-pattern
 
 ~~~text
 payload = Base64UrlDecode(token.middleSegment)
 claims = parseJson(payload)
 
 if claims["scope"] contains "admin":
-    allowAdminAction()    // LỖI NGHIÊM TRỌNG
+    allowAdminAction()    // CRITICAL BUG
 ~~~
 
-Người gửi token có thể tự tạo phần giữa chứa `admin`. Nếu API không xác minh chữ ký, việc dùng `scope` như dữ liệu có thẩm quyền là một lỗ hổng phân quyền trực tiếp.
+The token sender can fabricate a middle segment containing `admin`. If the API skips signature verification, treating `scope` as authoritative is a direct authorization vulnerability.
 
-Tương tự, không được lấy `sub` từ ID token chưa xác minh rồi lập phiên đăng nhập. Với OIDC, client cần xác minh ID token theo quy tắc issuer, audience/client ID, signature, `exp`, `nonce` khi có dùng và các ràng buộc liên quan.
+Similarly, never extract `sub` from an unverified ID token to establish a login session. In OIDC, the client must verify the ID token against issuer, audience/client ID, signature, `exp`, `nonce` when used, and related constraints.
 
-## 8. Base64url và các loại token trong OAuth 2.0/OIDC
+## 8. Base64url and token types in OAuth 2.0/OIDC
 
-**Token dùng để làm gì** là một câu hỏi; **token biểu diễn thế nào** lại là câu hỏi khác.
+**What a token is used for** is one question; **how a token is represented** is another.
 
-| Token | Mục đích | Có luôn là Base64url/JWT không? | Thành phần cần kiểm tra |
+| Token | Purpose | Always Base64url/JWT? | What must be verified |
 |---|---|---|---|
-| **Access token** | Client trình cho Resource Server để truy cập API | Không. Có thể JWT/JWS, JWE hoặc opaque theo thiết kế | API kiểm tra token, audience, scope, thời gian, trạng thái và quyền từng tài nguyên |
-| **Refresh token** | Client gửi token endpoint để xin access token mới | Không. Thường là chuỗi bí mật opaque; AS có thể dùng định dạng khác | AS kiểm tra client, grant, thời hạn, rotation, revocation và ràng buộc nếu có |
-| **ID token (OIDC)** | Client nhận thông tin về sự kiện xác thực user | Theo OIDC, thường là JWT được ký; một số profile cho phép các cấu hình bảo vệ khác | Client kiểm tra signature/issuer/audience/nonce/thời gian theo OIDC |
-| **Opaque token** | Một định dạng token không có claims để API tự đọc trực tiếp | Không suy đoán từ hình thức chuỗi | API cần introspection hoặc nguồn trạng thái đáng tin cậy |
+| **Access token** | Client presents to Resource Server to call APIs | No. Can be JWT/JWS, JWE, or opaque by design | API verifies token, audience, scope, timestamps, status, and per-resource permissions |
+| **Refresh token** | Client sends to token endpoint to obtain new access tokens | No. Often an opaque secret string; AS may use another format | AS verifies client, grant, expiration, rotation, revocation, and binding if present |
+| **ID token (OIDC)** | Client receives info about user authentication event | Per OIDC, typically signed JWT; some profiles allow other protection configs | Client checks signature/issuer/audience/nonce/timestamps per OIDC |
+| **Opaque token** | Token format with no claims for API to self-read | Do not infer from string appearance | API requires introspection or trusted state source |
 
-Ví dụ access token opaque:
+Example opaque access token:
 
 ~~~text
-2Gj6mQ1nxN7vAq3eK5Lf...    (chỉ là chuỗi minh họa)
+2Gj6mQ1nxN7vAq3eK5Lf...    (illustrative string only)
 ~~~
 
-Dù chuỗi này trông như Base64url, **không thể suy ra nội dung claims bằng cách decode**. Có thể chuỗi chỉ là một handle ngẫu nhiên trỏ tới bản ghi token phía AS. Cách kiểm tra đúng là introspection hoặc hợp đồng tra trạng thái mà Resource Server và AS đã thiết kế.
+Even though this string looks like Base64url, **you cannot deduce claims by decoding it**. The string may simply be a random handle pointing to an AS-side token record. Proper verification is introspection or a state-lookup contract designed by the Resource Server and AS.
 
-Một access token JWT còn hợp lệ về chữ ký có thể đã bị **thu hồi** theo chính sách. Base64url hoàn toàn không cho biết trạng thái đó; muốn thu hồi trước `exp` thì các thành phần phải có cơ chế trạng thái, denylist, token ngắn hạn hoặc tín hiệu phù hợp.
+A JWT access token with a valid signature might already be **revoked** by policy. Base64url reveals nothing about that state; revoking before `exp` requires state mechanisms, denylists, short-lived tokens, or appropriate signals.
 
-## 9. Đọc được payload có làm token “không an toàn” không?
+## 9. Does payload readability make a token "insecure"?
 
-Không thể kết luận như vậy. Với JWS, **tính bí mật** không được thiết kế là mục tiêu; mục tiêu là **tính toàn vẹn và xác thực bằng khóa**. Điều cần xét là token có chứa dữ liệu không nên lộ hay không, được truyền/lưu thế nào và bên nhận có kiểm tra đầy đủ không.
+You cannot jump to that conclusion. In JWS, **confidentiality** is not the design goal; the goal is **integrity and key-based authenticity**. What matters is whether the token contains data that should not be exposed, how it is transmitted and stored, and whether the recipient performs full verification.
 
-Ví dụ một access token cho API đơn hàng có:
+For example, an orders API access token containing:
 
 ~~~json
 {
@@ -388,29 +388,29 @@ Ví dụ một access token cho API đơn hàng có:
 }
 ~~~
 
-Một người lấy được JWT JWS có thể decode để thấy subject và scope. Đây là lý do **không coi payload JWT như kho bí mật**. Tuy nhiên, người đó không thể tùy ý thay `scope` mà vẫn tạo chữ ký RS256 hợp lệ nếu không có khóa ký tương ứng và verifier được triển khai đúng.
+Anyone obtaining the JWS JWT can decode it to see the subject and scope. That is why **you must not treat a JWT payload as a secret vault**. Still, that person cannot arbitrarily alter `scope` and produce a valid RS256 signature without the matching signing key and a flawed verifier.
 
-Cần phân biệt hai kiểu rủi ro:
+Distinguish two types of risk:
 
-- **Đọc nội dung:** người nhìn thấy token có thể thấy claims không được mã hóa; đây là nguy cơ lộ thông tin nếu đưa dữ liệu riêng tư vào JWS.
-- **Sử dụng lại bearer token:** người giữ bản sao **toàn bộ access token** có thể gửi lại cho API trong thời gian token còn được chấp nhận. Chữ ký JWS giúp chống giả mạo payload nhưng **không tự ngăn replay**.
+- **Reading contents:** anyone seeing the token can view unencrypted claims; this risks information disclosure if private data is placed inside a JWS.
+- **Reusing the bearer token:** anyone holding a copy of **the entire access token** can replay it to the API while it remains accepted. A JWS signature prevents payload tampering, yet **does not prevent replay on its own**.
 
-Bởi vậy, dù JWT có chữ ký mạnh, **bản thân bearer token vẫn là thông tin nhạy cảm về quyền truy cập**. Cần bảo vệ toàn bộ chuỗi token trước rò rỉ, không chỉ bảo vệ dữ liệu bí mật chứa bên trong.
+Therefore, even with a strong JWT signature, **the bearer token string itself remains sensitive access credential material**. Protect the entire token string against leakage, not just secrets inside it.
 
-## 10. Bảo vệ token trên đường truyền và tại nơi lưu trữ
+## 10. Protecting tokens in transit and at rest
 
-| Nguy cơ | Vì sao Base64url không giúp | Biện pháp thực tế |
+| Threat | Why Base64url does not help | Practical mitigation |
 |---|---|---|
-| Token lộ trong HTTP không mã hóa | Encoding ai cũng đảo ngược được | Dùng HTTPS/TLS, kiểm tra chứng chỉ và endpoint |
-| Token nằm trong query URL | Có thể lọt vào log, lịch sử, referrer, analytics | Truyền access token trong `Authorization: Bearer` khi phù hợp; không đặt token vào URL |
-| JWT chứa email, dữ liệu cá nhân quá chi tiết | Payload JWS đọc được sau Base64url decode | Giảm claim tối thiểu, giữ dữ liệu riêng tư phía server; cân nhắc JWE khi có nhu cầu bí mật thực |
-| Token lưu ở `localStorage` | XSS có thể đọc token qua JavaScript | Ưu tiên BFF/phiên backend khi phù hợp; giảm thời gian lưu trên browser và chống XSS |
-| Token rơi vào log | Log người khác đọc được chuỗi nguyên vẹn | Không log bearer token, refresh token, authorization code, cookie phiên hoặc dữ liệu nhạy cảm |
-| Refresh token bị sao chép | Kẻ tấn công có thể đổi ra access token mới | Kho lưu bí mật an toàn, rotation/reuse detection hoặc sender-constrained token |
-| Access token bị replay | Chữ ký vẫn đúng trên bản sao | Scope tối thiểu, TTL ngắn, DPoP/mTLS khi hỗ trợ, thu hồi/trạng thái khi cần |
-| Phân quyền sai ở API | Decode đúng không chứng minh user có quyền đối tượng | Xác minh chữ ký/claims và ACL, tenant, chủ sở hữu dữ liệu ở từng request |
+| Token exposed over unencrypted HTTP | Encoding is trivially reversible | Use HTTPS/TLS; verify certificates and endpoints |
+| Token placed in URL query | Can end up in logs, browser history, referrers, analytics | Send access tokens in `Authorization: Bearer` when appropriate; never put tokens in URLs |
+| JWT carries email, excessive PII | JWS payload is readable after Base64url decoding | Minimize claims; keep private data server-side; consider JWE when genuine confidentiality is needed |
+| Token stored in `localStorage` | XSS can read tokens via JavaScript | Prefer BFF/backend sessions when suitable; shorten browser storage lifetime and defend against XSS |
+| Token appears in logs | Log readers see the intact token string | Mask/redact credentials, restrict transport locations, store securely |
+| Refresh token copied | Attacker can mint new access tokens | Secure secret storage, rotation/reuse detection, or sender-constrained tokens |
+| Access token replayed | Signature still validates on the copy | Minimal scope, short TTL, DPoP/mTLS where supported, revocation/state checks as needed |
+| Broken authorization at API | Successful decoding does not prove object ownership | Verify signature/claims plus ACL, tenant, and data ownership per request |
 
-Ví dụ truyền access token hợp lệ:
+Example valid access token transmission:
 
 ~~~http
 GET /orders/123 HTTP/1.1
@@ -418,70 +418,70 @@ Host: orders-api.example.test
 Authorization: Bearer <ACCESS_TOKEN>
 ~~~
 
-Kể cả khi transport đã dùng HTTPS, vẫn cần kiểm tra token ở Resource Server: **mã hóa đường truyền bảo vệ dữ liệu khi di chuyển; xác minh JWT bảo vệ nguồn claims; phân quyền API bảo vệ tài nguyên**. Ba nhiệm vụ khác nhau.
+Even over HTTPS, token validation at the Resource Server remains essential: **transport encryption protects data in transit; JWT verification protects claim origin; API authorization protects resources**. These are three distinct tasks.
 
-Một ứng dụng web dùng BFF có thể giữ token ở backend, còn browser giữ cookie phiên có `Secure`, `HttpOnly` và `SameSite` phù hợp. Kiến trúc này giảm việc JavaScript trực tiếp tiếp cận token, nhưng vẫn cần chống XSS, CSRF, session fixation và kiểm tra quyền từng thao tác.
+A web application using a BFF can retain tokens on the backend while the browser holds a session cookie configured with `Secure`, `HttpOnly`, and appropriate `SameSite`. This architecture reduces direct JavaScript access to tokens, yet still requires XSS, CSRF, session fixation, and per-operation authorization defenses.
 
-## 11. Phân tích lỗi từ tình huống thực tế
+## 11. Real-world bug analysis
 
-Một nhóm phát triển xây API nhận access token JWT do `auth.example.test` cấp. Trong code cũ, middleware chỉ dùng decoder để đọc payload, kiểm tra `exp` và `role`, rồi cho phép gọi API. Một người kiểm thử tạo một chuỗi JSON có `"role":"admin"`, Base64url encode payload và gửi một JWT tự tạo.
+A development team builds an API accepting JWT access tokens issued by `auth.example.test`. In legacy code, middleware merely uses a decoder to read the payload, check `exp` and `role`, and allow the API call. A tester creates JSON with `"role":"admin"`, Base64url-encodes the payload, and sends a self-crafted JWT.
 
-**Vì sao lỗ hổng xuất hiện?** Bởi vì server đã coi dữ liệu do người gửi tự cung cấp là thông tin đáng tin, không kiểm tra chữ ký. Bất kỳ ai cũng có thể thực hiện encoding tương tự.
+**Why did the vulnerability occur?** Because the server treated sender-supplied data as trustworthy without verifying the signature. Anyone can perform the same encoding.
 
-**Cách sửa theo đúng nguyên lý:**
+**Principled remediation:**
 
-1. Dùng thư viện xác minh JWT đáng tin cậy, cấu hình issuer chính xác và lấy khóa từ JWKS của AS được tin cậy.
-2. Chỉ chấp nhận thuật toán phù hợp, xác minh chữ ký trước khi dùng claims; từ chối token sai `iss`, `aud` hoặc quá hạn.
-3. Xác định đúng access token profile và scope; không dùng ID token của client để thay thế.
-4. Kiểm tra scope/role ở endpoint và quyền trên tài nguyên cụ thể; không chỉ kiểm tra `role` rồi cho xem mọi dữ liệu.
-5. Kiểm soát logging, TLS, lưu trữ và thời hạn token; nếu cần thu hồi JWT tức thời, bổ sung cơ chế trạng thái thay vì trông chờ Base64url.
+1. Use a trusted JWT verification library, configure the exact issuer, and obtain keys from the trusted AS's JWKS.
+2. Allow only appropriate algorithms and verify the signature before consuming claims; reject tokens with wrong `iss`, `aud`, or expired timestamps.
+3. Enforce the proper access token profile and scopes; do not accept client ID tokens as substitutes.
+4. Check endpoint scopes/roles and permissions on concrete resources; never rely on `role` alone to expose all data.
+5. Control logging, TLS, storage, and token lifetimes; if immediate JWT revocation is required, add state checks instead of expecting anything from Base64url.
 
-### Bảng đánh giá nhanh
+### Quick assessment table
 
-| Tình huống | Kết luận |
+| Scenario | Conclusion |
 |---|---|
-| JWT JWS có payload được Base64url decode thành JSON | **Chưa xác thực**; chỉ đọc được dữ liệu |
-| Người nhận thay `orders:read` thành `orders:write` rồi encode lại | Chuỗi mới có thể tạo được, nhưng **chữ ký cũ không còn hợp lệ** |
-| API chỉ kiểm tra `exp` từ JSON decode | **Sai**: người gửi tự bịa `exp` được |
-| JWT JWS có chữ ký hợp lệ nhưng `aud` là API khác | **Từ chối**: sai nơi nhận |
-| JWT JWS đã xác minh nhưng `sub` không có quyền đọc đơn hàng 123 | **Từ chối**: thiếu quyền tài nguyên |
-| JWT JWS bị đánh cắp nguyên vẹn | Có thể bị replay trong thời gian còn hiệu lực nếu là bearer token và không có cơ chế ngăn phù hợp |
-| JWE có năm phân đoạn | Không thể decode ciphertext thành claims bằng Base64url đơn thuần; cần giải mã hợp lệ |
-| Một opaque token trông giống Base64url | Không tự suy ra claims; API theo cơ chế introspection/tra cứu được tin cậy |
+| JWS JWT payload decoded via Base64url into JSON | **Unauthenticated**; merely readable data |
+| Recipient alters `orders:read` to `orders:write` and re-encodes | A new string is produced, yet **the old signature is no longer valid** |
+| API only checks `exp` from decoded JSON | **Wrong**: sender can fabricate `exp` |
+| Validly signed JWS JWT with `aud` for another API | **Reject**: wrong intended recipient |
+| Verified JWS JWT whose `sub` lacks permission for order 123 | **Reject**: missing resource authorization |
+| Intact JWS JWT stolen | Can be replayed while valid if bearer-based without adequate prevention |
+| Five-segment JWE | Ciphertext cannot be decoded into claims by Base64url alone; requires valid decryption |
+| An opaque token that looks like Base64url | Do not infer claims; API follows trusted introspection/lookup |
 
-## 12. Thực hành tự kiểm tra kiến thức
+## 12. Knowledge self-check exercises
 
-**Bài tập 1 — Khôi phục dữ liệu.** Tại sao chuỗi `aGVsbG8` không được coi là bí mật? Vì bất kỳ ai biết Base64url đều decode thành `hello`, không cần khóa.
+**Exercise 1 — Data recovery.** Why is the string `aGVsbG8` not considered secret? Because anyone familiar with Base64url can decode it to `hello` without any key.
 
-**Bài tập 2 — Đánh giá claims.** Một JWT có `scope: "files:read"`, nhưng bạn mới chỉ decode phần payload. Có được cho truy cập API đọc file không? **Không.** Cần xác minh chữ ký/issuer/audience/thời gian/profile, sau đó kiểm tra quyền với file cụ thể.
+**Exercise 2 — Evaluating claims.** A JWT contains `scope: "files:read"`, but you have only decoded the payload. May it access the file-reading API? **No.** You must verify signature/issuer/audience/timestamps/profile, and then verify permissions on the specific file.
 
-**Bài tập 3 — So sánh JWS/JWE.** Nhìn thấy JWT ba phần JWS thường cho biết payload có thể đọc được. JWT năm phần JWE có ciphertext cần khóa để giải mã. Nhưng **cả hai** vẫn cần được kiểm tra claims và policy sau bước bảo vệ mật mã tương ứng.
+**Exercise 3 — Comparing JWS/JWE.** Seeing a three-part JWS JWT typically means the payload is readable. A five-part JWE JWT contains ciphertext requiring a key to decrypt. Yet **both** still require claim and policy validation after their respective cryptographic checks.
 
-**Bài tập 4 — Tránh nhầm token.** ID token đã được client xác minh thành công có dùng làm access token cho API không? **Không.** Trong OIDC, ID token chủ yếu dành cho client; Resource Server cần access token hợp lệ dành cho API.
+**Exercise 4 — Avoiding token confusion.** Can an ID token already verified by the client be used as an API access token? **No.** In OIDC, the ID token is primarily for the client; the Resource Server needs a valid access token targeting the API.
 
-**Bài tập 5 — Quyền sau khi thu hồi.** Một JWT JWS có `exp` chưa tới nhưng người dùng đã đăng xuất. Base64url có thể cho biết token đã bị thu hồi chưa? **Không.** API cần cơ chế trạng thái/denylist hoặc chờ hết thời hạn theo thiết kế.
+**Exercise 5 — Post-revocation permissions.** A JWS JWT's `exp` has not arrived, yet the user logged out. Can Base64url tell whether the token was revoked? **No.** The API needs a state/denylist mechanism or must wait for expiration per design.
 
-## 13. Checklist khi gặp chuỗi Base64url/JWT
+## 13. Checklist when encountering Base64url/JWT strings
 
-1. **Nhận diện đúng mục tiêu:** Base64url encoding để biểu diễn byte, không che giấu bí mật hay xác minh chủ thể.
-2. **Không đánh đồng decode và verify:** đọc payload trước xác minh chỉ dùng cho quan sát, không dùng làm căn cứ phân quyền.
-3. **Phân biệt JWS và JWE:** JWS thông thường ba phần, payload có thể đọc; JWE Compact năm phần, ciphertext cần giải mã.
-4. **Không đưa bí mật vào JWS payload:** chỉ giữ claims cần thiết, giảm dữ liệu nhạy cảm.
-5. **Xác minh token bằng thư viện tin cậy:** kiểm tra thuật toán, chữ ký/khóa, issuer, audience, loại token, thời gian và policy.
-6. **Kiểm tra quyền ở Resource Server:** scope không tự cho quyền với mọi object hoặc tenant.
-7. **Phân biệt token theo mục đích:** access token cho API, refresh token cho AS, ID token cho client OIDC; opaque token tra trạng thái theo hợp đồng.
-8. **Bảo vệ bản thân bearer token:** TLS, storage an toàn, không URL/log, TTL phù hợp, thu hồi và chống replay khi cần.
-9. **Không suy đoán sự an toàn từ hình thức chuỗi:** dài, nhiều ký tự lạ hoặc có dấu chấm không có nghĩa được mã hóa hay hợp lệ.
-10. **Đọc chuẩn kỹ thuật theo ngữ cảnh:** Base64url, JOSE/JWS/JWE, JWT và OAuth mỗi thứ có yêu cầu riêng.
+1. **Identify the true goal:** Base64url encoding represents bytes; it neither hides secrets nor authenticates principals.
+2. **Never equate decode with verify:** reading an unverified payload is for inspection only, never for authorization decisions.
+3. **Distinguish JWS and JWE:** standard JWS has three parts with a readable payload; JWE Compact has five parts with ciphertext needing decryption.
+4. **Keep secrets out of JWS payloads:** retain only required claims and minimize sensitive data.
+5. **Verify tokens with a trusted library:** check algorithm, signature/key, issuer, audience, token type, timestamps, and policy.
+6. **Enforce authorization at the Resource Server:** scope alone does not grant access to every object or tenant.
+7. **Separate tokens by purpose:** access tokens for APIs, refresh tokens for the AS, ID tokens for OIDC clients; opaque tokens look up state per contract.
+8. **Protect the bearer token itself:** TLS, secure storage, no URLs/logs, appropriate TTL, revocation, and replay mitigation when needed.
+9. **Never infer security from string appearance:** long, strange-looking, or dot-separated strings do not mean encrypted or valid.
+10. **Apply specs in context:** Base64url, JOSE/JWS/JWE, JWT, and OAuth each impose distinct requirements.
 
-**Ý chính cần nhớ:** Base64url có thể được đảo ngược công khai và chỉ phục vụ **biểu diễn dữ liệu**. **JWS signature** dùng để kiểm tra tính toàn vẹn và nguồn ký theo khóa tin cậy; **JWE encryption** dùng để giữ bí mật nội dung khi triển khai đúng; **OAuth/OIDC và Resource Server** quyết định token có đúng mục đích, còn hạn, đủ scope và quyền truy cập hay không. Không một bước Base64url decode nào có thể thay thế các kiểm tra đó.
+**Key takeaway:** Base64url is publicly reversible and serves solely for **data representation**. **JWS signatures** verify integrity and signing origin under a trusted key; **JWE encryption** protects content confidentiality when implemented properly; **OAuth/OIDC and the Resource Server** determine whether a token serves the right purpose, is unexpired, and carries sufficient scope and access rights. No Base64url decoding step can ever replace those checks.
 
-### Tài liệu tham khảo
+### References
 
-- [RFC 4648 — Base Data Encodings](https://www.rfc-editor.org/rfc/rfc4648), đặc biệt Section 5: bảng ký tự Base64url.
-- [RFC 7515 — JSON Web Signature (JWS)](https://www.rfc-editor.org/rfc/rfc7515): cấu trúc JWS và xác minh chữ ký.
-- [RFC 7516 — JSON Web Encryption (JWE)](https://www.rfc-editor.org/rfc/rfc7516): cấu trúc JWE, ciphertext và bảo vệ nội dung.
-- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): claims và định dạng JWT.
-- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): tránh nhầm token, thuật toán và các lỗi xác minh.
-- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): yêu cầu với JWT access token.
-- [RFC 6750 — OAuth 2.0 Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750): cách gửi bearer token và rủi ro nếu bị đánh cắp.
+- [RFC 4648 — Base Data Encodings](https://www.rfc-editor.org/rfc/rfc4648), especially Section 5: the Base64url alphabet.
+- [RFC 7515 — JSON Web Signature (JWS)](https://www.rfc-editor.org/rfc/rfc7515): JWS structure and signature verification.
+- [RFC 7516 — JSON Web Encryption (JWE)](https://www.rfc-editor.org/rfc/rfc7516): JWE structure, ciphertext, and content protection.
+- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): JWT claims and format.
+- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): avoiding token confusion, algorithm flaws, and verification bugs.
+- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): requirements for JWT access tokens.
+- [RFC 6750 — OAuth 2.0 Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750): bearer token transmission and theft risks.

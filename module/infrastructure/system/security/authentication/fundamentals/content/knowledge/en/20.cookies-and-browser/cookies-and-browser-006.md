@@ -1,425 +1,425 @@
-# Cookie prefix — Tiền tố cookie và bảo vệ cookie xác thực
+# Cookie prefix — Cookie prefixes and protecting authentication cookies
 
-## 1. Cookie prefix là gì?
+## 1. What is a cookie prefix?
 
-**Cookie prefix** (tiền tố cookie) là quy ước đặt tên cookie để trình duyệt hỗ trợ có thể áp dụng thêm điều kiện khi cookie được tạo hoặc cập nhật. Một số tiền tố phổ biến là **__Secure-** và **__Host-**; một số trình duyệt còn hỗ trợ **__Http-** và **__Host-Http-**. Các tiền tố này giúp ràng buộc cookie với ngữ cảnh HTTPS, phạm vi host và khả năng chỉ được đặt qua HTTP response header.
+A **cookie prefix** is a cookie naming convention that enables supporting browsers to enforce additional constraints when a cookie is created or updated. Common prefixes include **__Secure-** and **__Host-**; some browsers also support **__Http-** and **__Host-Http-**. These prefixes help bind a cookie to an HTTPS context, a host-only scope, and the requirement that it only be set via an HTTP response header.
 
-Ví dụ, ứng dụng có thể đặt cookie phiên:
+For example, an application can set a session cookie:
 
 ~~~http
 Set-Cookie: __Host-session=<opaque-random-id>; Path=/; Secure; HttpOnly; SameSite=Lax
 ~~~
 
-Trong trình duyệt hỗ trợ quy tắc **__Host-**, cookie này phải được đặt từ secure origin, có thuộc tính **Secure**, **Path=/** và **không có thuộc tính Domain**. Nhờ vậy, cookie là host-only và không được chia sẻ cho các subdomain. Đây là lựa chọn hữu ích cho session cookie của một ứng dụng web chạy trên một hostname cụ thể.
+In browsers supporting **__Host-** rules, this cookie must be set from a secure origin, have the **Secure** attribute, have **Path=/**, and have **no Domain attribute**. As a result, the cookie is host-only and is not shared with subdomains. This is a useful choice for a session cookie of a web application running on a specific hostname.
 
-Trong chương **Cookie và browser** của module **SECURITY_AUTHENTICATION_FUNDAMENTALS**, cookie prefix liên hệ trực tiếp với session identifier, token, credential, MFA và bảo vệ phiên sau đăng nhập. Người học cần hiểu trình duyệt áp dụng quy tắc prefix như thế nào, tiền tố nào phù hợp với cookie xác thực, và những rủi ro nào vẫn cần xử lý bằng TLS, HttpOnly, SameSite, CSRF protection, XSS prevention và kiểm tra session phía server.
+In the **Cookies and browser** chapter of the **SECURITY_AUTHENTICATION_FUNDAMENTALS** module, cookie prefixes relate directly to session identifiers, tokens, credentials, MFA, and post-login session protection. Learners need to understand how browsers enforce prefix rules, which prefix fits authentication cookies, and what risks still require TLS, HttpOnly, SameSite, CSRF protection, XSS prevention, and server-side session checks.
 
-**Prefix không phải một loại mã hóa hoặc chữ ký.** Nó là quy tắc do user agent thực thi khi nhận lệnh Set-Cookie. Prefix không làm giá trị cookie khó đoán hơn, không tự xác thực người dùng và không thay thế việc kiểm tra session/token ở server.
+**A prefix is not a form of encryption or signature.** It is a rule enforced by the user agent when receiving a Set-Cookie instruction. A prefix does not make the cookie value harder to guess, does not authenticate the user on its own, and does not replace server-side session/token verification.
 
-## 2. Các prefix thường gặp
+## 2. Common prefixes
 
-Các quy tắc dưới đây áp dụng **trong trình duyệt có hỗ trợ prefix tương ứng**:
+The rules below apply **in browsers that support the corresponding prefix**:
 
-| Prefix | Điều kiện chính khi đặt cookie | Ý nghĩa |
+| Prefix | Core conditions when setting cookie | Meaning |
 | --- | --- | --- |
-| **__Secure-** | Cookie được đặt từ secure origin và có thuộc tính Secure. | Chỉ cho phép cookie mang prefix này được tạo trong ngữ cảnh bảo mật và chỉ gửi qua kết nối an toàn. |
-| **__Host-** | Secure origin, có Secure, Path=/ và **không có Domain**. | Tạo cookie host-only, áp dụng toàn bộ path của host và ngăn cookie được mở rộng tới domain cha. |
-| **__Http-** | Secure origin, có Secure và HttpOnly. | Trong trình duyệt hỗ trợ, cookie phải được đặt bằng HTTP Set-Cookie, không thể tạo bằng JavaScript document.cookie. |
-| **__Host-Http-** | Secure origin, có Secure, HttpOnly, Path=/ và không có Domain. | Kết hợp ràng buộc host-only của __Host- với yêu cầu chỉ được đặt qua HTTP response của __Http-. |
+| **__Secure-** | Cookie is set from a secure origin and has the Secure attribute. | Only allows cookies bearing this prefix to be created in a secure context and sent only over secure connections. |
+| **__Host-** | Secure origin, Secure, Path=/, and **no Domain**. | Creates a host-only cookie, applies across all paths on the host, and prevents the cookie from expanding to a parent domain. |
+| **__Http-** | Secure origin, Secure, and HttpOnly. | In supporting browsers, the cookie must be set via HTTP Set-Cookie and cannot be created via JavaScript document.cookie. |
+| **__Host-Http-** | Secure origin, Secure, HttpOnly, Path=/, and no Domain. | Combines the host-only constraint of `__Host-` with the HTTP-response-only setting requirement of `__Http-`. |
 
-### Hai prefix nền tảng
+### Two foundational prefixes
 
-**__Secure-** phù hợp khi cần bảo đảm cookie chỉ được đặt trong secure context và có thuộc tính Secure. Prefix này **không cấm thuộc tính Domain**; cookie vẫn có thể được chia sẻ cho subdomain nếu server đặt Domain=example.org.
+**__Secure-** is suitable when ensuring a cookie is only set in a secure context and carries the Secure attribute. This prefix **does not forbid the Domain attribute**; the cookie can still be shared across subdomains if the server sets `Domain=example.org`.
 
-**__Host-** đặt ràng buộc chặt hơn: không có Domain, Path=/ và Secure. Trình duyệt hỗ trợ sẽ từ chối cookie mang prefix này nếu thiếu điều kiện. Vì không có Domain, cookie chỉ được gửi tới host đã đặt nó. Điều này giảm nguy cơ một subdomain tạo cookie cùng tên với phạm vi domain cha (*cookie tossing*).
+**__Host-** imposes stricter constraints: no Domain, Path=/, and Secure. Supporting browsers will reject a cookie bearing this prefix if any condition is missing. Because there is no Domain, the cookie is only sent to the host that set it. This reduces the risk of a subdomain creating a cookie of the same name scoped to the parent domain (*cookie tossing*).
 
-### Hai prefix bổ sung
+### Two additional prefixes
 
-**__Http-** và **__Host-Http-** được hỗ trợ trong một số trình duyệt hiện đại. Chúng bổ sung yêu cầu HttpOnly, giúp chứng minh cookie được đặt qua HTTP response header thay vì JavaScript. Hãy kiểm tra ma trận tương thích trình duyệt trước khi phụ thuộc vào các prefix này trong ứng dụng production; không giả định mọi browser hoặc embedded webview đều hỗ trợ như nhau.
+**__Http-** and **__Host-Http-** are supported in some modern browsers. They add an HttpOnly requirement, helping prove the cookie was set via an HTTP response header rather than JavaScript. Check browser compatibility matrices before relying on these prefixes in production applications; do not assume all browsers or embedded webviews support them identically.
 
-Prefix được nhận diện theo **chuỗi chính xác và phân biệt chữ hoa/chữ thường**. Ví dụ **__Host-session** là tên có prefix, còn **__host-session** không phải cùng prefix theo quy tắc này. Hãy giữ cách viết thống nhất trong server và client.
+Prefixes are matched by **exact, case-sensitive string**. For example, **__Host-session** is a prefixed name, whereas **__host-session** is not the same prefix under these rules. Keep casing consistent across server and client.
 
-## 3. Cookie prefix được trình duyệt kiểm tra ở đâu?
+## 3. Where are cookie prefixes checked by the browser?
 
-Cookie prefix được kiểm tra khi trình duyệt nhận một cookie mới hoặc cookie được cập nhật, thường từ response header Set-Cookie. Nếu tên cookie bắt đầu bằng prefix được hỗ trợ nhưng thuộc tính không đáp ứng yêu cầu, browser sẽ từ chối lưu cookie đó.
+Cookie prefixes are checked when the browser receives a new cookie or an updated cookie, usually from a `Set-Cookie` response header. If the cookie name starts with a supported prefix but its attributes fail to meet the requirements, the browser will reject storing that cookie.
 
 ~~~mermaid
 sequenceDiagram
     participant A as Application server
     participant B as Browser
     participant S as Session store
-    A->>S: Tạo session ID mới
+    A->>S: Create new session ID
     S-->>A: Session ID
     A-->>B: Set-Cookie: __Host-session=...; Secure; HttpOnly; Path=/; SameSite=Lax
-    B->>B: Kiểm tra prefix và thuộc tính
-    alt Điều kiện hợp lệ
-        B->>B: Lưu cookie host-only
-    else Thiếu điều kiện bắt buộc
-        B->>B: Từ chối cookie
+    B->>B: Check prefix and attributes
+    alt Valid conditions
+        B->>B: Store host-only cookie
+    else Missing required condition
+        B->>B: Reject cookie
     end
-    B->>A: Request tiếp theo + Cookie: __Host-session=...
-    A->>S: Xác minh session ID
-    S-->>A: Principal và trạng thái phiên
+    B->>A: Next request + Cookie: __Host-session=...
+    A->>S: Verify session ID
+    S-->>A: Principal and session state
 ~~~
 
-Server phải tạo cookie đúng ngay từ đầu. Nếu browser từ chối cookie do thiếu Secure hoặc sai Path, người dùng có thể bị đăng xuất ngay sau đăng nhập, hoặc ứng dụng có thể rơi vào luồng lỗi khó phát hiện.
+The server must construct the cookie accurately from the start. If the browser rejects the cookie due to missing Secure or wrong Path, users may be logged out immediately after signing in, or the application may fall into hard-to-diagnose failure flows.
 
-### Thuộc tính nào được gửi ngược về server?
+### Which attributes are sent back to the server?
 
-Trong request, trình duyệt thường gửi header:
+In requests, the browser typically sends a header:
 
 ~~~http
 Cookie: __Host-session=<opaque-random-id>; theme=dark
 ~~~
 
-Các thuộc tính như Secure, HttpOnly, SameSite, Path và Domain **không được gửi lại như metadata trong Cookie header**. Chúng là chỉ dẫn để browser quyết định lưu và gửi cookie. Server phải cấu hình chúng trong Set-Cookie; không thể nhìn request rồi kết luận browser đã thực thi đúng mọi thuộc tính.
+Attributes such as Secure, HttpOnly, SameSite, Path, and Domain **are not sent back as metadata inside the Cookie header**. They are directives instructing the browser how to store and send the cookie. The server must configure them in `Set-Cookie`; it cannot inspect a request and conclude that the browser properly enforced every attribute.
 
-Do đó, prefix giúp browser kiểm soát việc tạo cookie ở client, còn server vẫn phải xác minh session ID và thực thi authorization cho từng request.
+Thus, prefixes help the browser enforce client-side cookie creation rules, while the server must still verify the session ID and enforce authorization on every request.
 
-## 4. Prefix __Secure- chi tiết
+## 4. The __Secure- prefix in detail
 
-Cookie có tên bắt đầu bằng **__Secure-** phải được đặt trong secure context và có thuộc tính Secure:
+A cookie whose name begins with **__Secure-** must be set in a secure context and have the Secure attribute:
 
 ~~~http
 Set-Cookie: __Secure-session=<random-id>; Secure; HttpOnly; Path=/; SameSite=Lax
 ~~~
 
-Ví dụ này hợp lệ với quy tắc prefix trong browser hỗ trợ. Cookie có thể dùng thuộc tính Domain nếu ứng dụng cần chia sẻ giữa một số subdomain:
+This example is valid under prefix rules in supporting browsers. The cookie may use the Domain attribute if the application needs to share it across certain subdomains:
 
 ~~~http
 Set-Cookie: __Secure-sso=<value>; Domain=example.org; Path=/; Secure; HttpOnly; SameSite=None
 ~~~
 
-Việc chia sẻ Domain cần được cân nhắc kỹ: mọi subdomain phù hợp có thể tham gia phạm vi cookie, làm tăng bề mặt tin cậy. **__Secure-** không tạo ra host-only cookie và không ngăn subdomain có khả năng phù hợp can thiệp vào cookie domain-wide.
+Domain sharing must be weighed carefully: any matching subdomain enters the cookie's scope, expanding the trust surface. **__Secure-** does not create a host-only cookie and does not prevent eligible subdomains from interfering with a domain-wide cookie.
 
-### Khi nào dùng?
+### When to use?
 
-- Cookie cần Secure và ứng dụng có lý do hợp lệ để dùng phạm vi Domain.
-- Cookie tích hợp nhiều subdomain đã được quản trị như một trust domain.
-- Muốn browser hỗ trợ kiểm tra tên prefix cùng thuộc tính Secure.
+- The cookie needs Secure and the application has a valid reason to use Domain scope.
+- A cookie integrates multiple subdomains already governed as a single trust domain.
+- You want browser enforcement checking the prefix name alongside the Secure attribute.
 
-### Giới hạn
+### Limitations
 
-- Không bắt buộc HttpOnly; ứng dụng vẫn phải đặt thuộc tính này riêng cho cookie bí mật.
-- Không cấm Domain; không thay thế host-only scope.
-- Không chống CSRF, XSS hoặc session hijacking nếu bearer value bị đánh cắp.
-- Không thay thế TLS, session rotation, expiration và revocation.
+- Does not mandate HttpOnly; the application must still set that attribute separately for secret cookies.
+- Does not forbid Domain; does not replace host-only scope.
+- Does not prevent CSRF, XSS, or session hijacking if the bearer value is stolen.
+- Does not replace TLS, session rotation, expiration, and revocation.
 
-## 5. Prefix __Host- chi tiết
+## 5. The __Host- prefix in detail
 
-Cookie có tên bắt đầu bằng **__Host-** phải thỏa các điều kiện:
+A cookie whose name begins with **__Host-** must satisfy these conditions:
 
-1. Được đặt từ secure origin.
-2. Có thuộc tính Secure.
-3. Có Path=/.
-4. **Không được có thuộc tính Domain**, kể cả khi Domain trùng với hostname hiện tại.
+1. Set from a secure origin.
+2. Has the Secure attribute.
+3. Has Path=/.
+4. **Must not have a Domain attribute**, even when Domain matches the current hostname.
 
-Ví dụ cookie phiên phù hợp:
+Example of a compliant session cookie:
 
 ~~~http
 Set-Cookie: __Host-session=<opaque-random-id>; Path=/; Secure; HttpOnly; SameSite=Lax
 ~~~
 
-Không viết:
+Do not write:
 
 ~~~http
 Set-Cookie: __Host-session=<id>; Domain=app.example.org; Path=/; Secure; HttpOnly
 ~~~
 
-Browser hỗ trợ sẽ từ chối cookie thứ hai vì có thuộc tính Domain. Dù Domain có vẻ chỉ đúng hostname, sự hiện diện của thuộc tính này vẫn vi phạm quy tắc __Host-.
+Supporting browsers will reject the second cookie because it includes the Domain attribute. Even if Domain appears to match only the exact hostname, the presence of this attribute violates the `__Host-` rule.
 
-### Host-only cookie có lợi gì?
+### What is the benefit of a host-only cookie?
 
-Giả sử ứng dụng chính chạy tại app.example.org, còn một subdomain khác chạy dịch vụ nội dung do nhóm khác quản lý. Cookie host-only của app.example.org chỉ được gửi tới host đó. Subdomain không thể yêu cầu browser đặt một cookie __Host-session có Domain là example.org để mở rộng phạm vi tới ứng dụng chính trong browser hỗ trợ quy tắc này.
+Suppose the main application runs at `app.example.org`, while another subdomain runs a content service managed by a different team. A host-only cookie from `app.example.org` is only sent to that host. A subdomain cannot instruct the browser to set a `__Host-session` cookie with `Domain=example.org` to expand its reach to the main application in browsers supporting this rule.
 
 ~~~mermaid
 flowchart TD
     R["example.org"]
-    A["app.example.org<br/>đặt __Host-session"]
-    B["docs.example.org<br/>subdomain khác"]
-    A -->|"Host-only cookie<br/>Domain attribute bị cấm"| A
-    B -.->|"Không thể đặt __Host-session<br/>cho Domain=example.org"| A
+    A["app.example.org<br/>sets __Host-session"]
+    B["docs.example.org<br/>another subdomain"]
+    A -->|"Host-only cookie<br/>Domain attribute forbidden"| A
+    B -.->|"Cannot set __Host-session<br/>for Domain=example.org"| A
 ~~~
 
-Điều này giúp giảm **cookie tossing** và một số rủi ro liên quan cookie domain-wide. Tuy nhiên, nó không cô lập các ứng dụng chạy cùng một host/origin. Nếu nhiều ứng dụng không tin cậy cùng chạy trên app.example.org, cần phân tách host hoặc thiết kế bảo mật ở tầng ứng dụng.
+This helps reduce **cookie tossing** and several risks associated with domain-wide cookies. However, it does not isolate applications running on the same host/origin. If multiple untrusted applications share `app.example.org`, separate hosts or application-layer security design is required.
 
-### Vì sao Path=/?
+### Why Path=/?
 
-Prefix __Host- yêu cầu cookie áp dụng toàn bộ path của host. Thuộc tính Path giúp browser quyết định request nào nhận cookie, nhưng **không nên được xem là ranh giới bảo mật giữa các ứng dụng**. Các ứng dụng cùng host có thể có tương tác phức tạp; dùng host riêng cho ranh giới tin cậy là rõ ràng hơn.
+The `__Host-` prefix requires the cookie to apply to the entire host path. The Path attribute helps the browser decide which requests receive the cookie, but **should not be treated as a security boundary between applications**. Applications on the same host can interact in complex ways; using separate hosts provides a clearer trust boundary.
 
-## 6. Prefix __Http- và __Host-Http-
+## 6. The __Http- and __Host-Http- prefixes
 
-Các prefix này bổ sung yêu cầu HttpOnly:
+These prefixes add the HttpOnly requirement:
 
 ~~~http
 Set-Cookie: __Http-session=<random-id>; Secure; HttpOnly; Path=/; SameSite=Lax
 ~~~
 
-Trong browser hỗ trợ, cookie __Http- phải được tạo bằng header Set-Cookie trong secure context, có Secure và HttpOnly. JavaScript không thể đặt thuộc tính HttpOnly bằng document.cookie, nên prefix bổ sung một quy tắc xác nhận nguồn tạo cookie.
+In supporting browsers, a `__Http-` cookie must be created via a `Set-Cookie` header in a secure context, with both Secure and HttpOnly. JavaScript cannot set the HttpOnly attribute using `document.cookie`, so the prefix adds a rule confirming the cookie's creation origin.
 
-Prefix kết hợp:
+Combined prefix:
 
 ~~~http
 Set-Cookie: __Host-Http-session=<random-id>; Secure; HttpOnly; Path=/; SameSite=Lax
 ~~~
 
-Cookie __Host-Http- còn phải không có Domain và có Path=/, tương tự điều kiện host-only. Đây là cấu hình chặt cho session cookie nếu browser mục tiêu hỗ trợ.
+A `__Host-Http-` cookie must also omit Domain and have Path=/, matching host-only constraints. This is a strict configuration for session cookies when target browsers support it.
 
-### Lưu ý tương thích
+### Compatibility notes
 
-- Các prefix này không có mức hỗ trợ đồng nhất giữa mọi trình duyệt, phiên bản, webview hoặc client HTTP.
-- Một user agent không hiểu prefix có thể xử lý tên cookie như tên bình thường và không áp dụng các điều kiện bổ sung.
-- Không được dựa vào prefix để thay thế thuộc tính thực tế: vẫn đặt Secure, HttpOnly, Path và SameSite đầy đủ.
-- Kiểm thử browser support và luồng đăng nhập/SSO trước khi triển khai.
+- Support for these prefixes is not uniform across all browsers, versions, webviews, or HTTP clients.
+- A user agent that does not understand a prefix may treat the cookie name as an ordinary name without enforcing the extra constraints.
+- Never rely on a prefix to substitute for actual attributes: still explicitly set Secure, HttpOnly, Path, and SameSite.
+- Test browser support and login/SSO flows before deployment.
 
-Nếu ứng dụng cần tương thích rộng, __Host- với các thuộc tính chuẩn và cấu hình server-side nghiêm ngặt thường là lựa chọn thực tế hơn so với phụ thuộc vào prefix mới hơn chưa được hỗ trợ đồng đều.
+If an application requires broad compatibility, `__Host-` paired with standard attributes and strict server-side configuration is usually a more practical choice than depending on newer prefixes not yet uniformly supported.
 
-## 7. Chọn prefix nào cho session cookie?
+## 7. Which prefix to choose for a session cookie?
 
-Đối với cookie chứa session ID của ứng dụng web trên một hostname, lựa chọn thường phù hợp là **__Host-**:
+For a cookie carrying a session ID of a web application on a single hostname, the typically suitable choice is **__Host-**:
 
 ~~~http
 Set-Cookie: __Host-session=<opaque-random-id>; Path=/; Secure; HttpOnly; SameSite=Lax
 ~~~
 
-Lý do:
+Reasons:
 
-- Secure buộc browser chỉ gửi cookie qua HTTPS.
-- HttpOnly ngăn JavaScript thông thường đọc trực tiếp session ID.
-- SameSite=Lax giảm một số trường hợp cookie tự động được gửi trong request cross-site; vẫn cần CSRF protection theo luồng.
-- Path=/ thỏa quy tắc prefix và áp dụng cookie trên toàn host.
-- Không có Domain làm cookie host-only, giảm nguy cơ cookie domain-wide bị subdomain can thiệp.
+- Secure forces the browser to send the cookie only over HTTPS.
+- HttpOnly prevents regular JavaScript from directly reading the session ID.
+- SameSite=Lax reduces some cases where cookies are automatically sent in cross-site requests; CSRF protection per flow is still needed.
+- Path=/ satisfies prefix rules and applies the cookie host-wide.
+- Omitting Domain makes the cookie host-only, reducing the risk of subdomains interfering with a domain-wide cookie.
 
-Nếu cần một cookie dùng chung cho nhiều subdomain, __Host- không phù hợp vì nó cấm Domain. Có thể cân nhắc __Secure- cùng Domain nếu kiến trúc thực sự cần chia sẻ, nhưng phải đánh giá mọi subdomain trong phạm vi tin cậy. Một lựa chọn khác là dùng host riêng cho từng ứng dụng và trao đổi đăng nhập qua OIDC/SAML thay vì chia sẻ session cookie giữa các host.
+If a cookie must be shared across multiple subdomains, `__Host-` is unsuitable because it forbids Domain. `__Secure-` with Domain may be considered if the architecture genuinely needs sharing, provided every subdomain in scope is evaluated as part of the trust boundary. Another option is using distinct hosts per application and exchanging login via OIDC/SAML rather than sharing a session cookie across hosts.
 
-### Không phải cookie nào cũng cần cùng prefix
+### Not every cookie needs the same prefix
 
-| Loại cookie | Ví dụ cấu hình | Ghi chú |
+| Cookie type | Example configuration | Notes |
 | --- | --- | --- |
-| Session xác thực | **__Host-session** | Ưu tiên host-only, Secure, HttpOnly và SameSite phù hợp. |
-| Cookie CSRF | Tùy mô hình double-submit hoặc synchronizer token | Không nhầm CSRF token với session ID; tránh làm token dễ bị cookie tossing. |
-| Tùy chọn giao diện | Cookie không nhạy cảm, ví dụ theme | Có thể không cần HttpOnly; vẫn cần cân nhắc scope và SameSite. |
-| SSO cross-subdomain | Có thể cần **__Secure-** với Domain | Chỉ dùng khi trust boundary giữa subdomain được quản trị rõ. |
+| Authentication session | **__Host-session** | Prefer host-only, Secure, HttpOnly, and appropriate SameSite. |
+| CSRF cookie | Depends on double-submit or synchronizer token model | Do not confuse CSRF tokens with session IDs; avoid exposing tokens to cookie tossing. |
+| UI preferences | Non-sensitive cookie, e.g., theme | May omit HttpOnly; still consider scope and SameSite. |
+| Cross-subdomain SSO | May need **__Secure-** with Domain | Use only when trust boundaries across subdomains are explicitly governed. |
 
-Không gắn prefix chỉ để “trông an toàn”. Hãy chọn theo chức năng, phạm vi và khả năng hỗ trợ của user agent.
+Do not attach a prefix merely to "look secure." Choose based on function, scope, and user-agent support.
 
-## 8. Cookie prefix và thuộc tính bảo mật khác
+## 8. Cookie prefixes and other security attributes
 
-Prefix bổ sung quy tắc đặt cookie, còn các thuộc tính khác giải quyết những khía cạnh riêng:
+Prefixes enforce cookie-setting rules, while other attributes address separate aspects:
 
-| Cơ chế | Bảo vệ chính | Không thay thế |
+| Mechanism | Primary protection | Does not replace |
 | --- | --- | --- |
-| **Secure** | Chỉ gửi cookie qua HTTPS. | HttpOnly, SameSite, CSRF token hoặc XSS prevention. |
-| **HttpOnly** | JavaScript thông thường không đọc giá trị cookie. | Ngăn script XSS gửi request bằng phiên. |
-| **SameSite** | Hạn chế gửi cookie trong một số ngữ cảnh cross-site. | Toàn bộ CSRF defense hoặc XSS defense. |
-| **Path/Domain** | Xác định phạm vi gửi cookie theo host/path. | Authorization hoặc ranh giới bảo mật giữa ứng dụng cùng host. |
-| **Cookie prefix** | Browser hỗ trợ kiểm tra một số điều kiện khi cookie được đặt. | TLS, session validation, token revocation hoặc quyền API. |
-| **CSP/output encoding** | Giảm khả năng thực thi script không tin cậy. | Bảo vệ khỏi mọi loại XSS hoặc đánh cắp thiết bị. |
-| **CSRF token/Origin check** | Xác minh request thay đổi trạng thái được khởi tạo hợp lệ. | Xác thực người dùng hoặc bảo vệ cookie khỏi malware. |
+| **Secure** | Sends the cookie only over HTTPS. | HttpOnly, SameSite, CSRF tokens, or XSS prevention. |
+| **HttpOnly** | Prevents regular JavaScript from reading the cookie value. | Preventing XSS scripts from sending requests with the session. |
+| **SameSite** | Restricts sending cookies in certain cross-site contexts. | Comprehensive CSRF defense or XSS defense. |
+| **Path/Domain** | Defines cookie sending scope by host/path. | Authorization or security boundaries between same-host apps. |
+| **Cookie prefix** | Browser enforcement of specific constraints when the cookie is set. | TLS, session validation, token revocation, or API permissions. |
+| **CSP/output encoding** | Reduces execution of untrusted scripts. | Protection against all XSS variants or device theft. |
+| **CSRF token/Origin check** | Verifies state-changing requests were legitimately initiated. | User authentication or protecting cookies from malware. |
 
-Một cookie __Host-session vẫn có thể bị đánh cắp qua malware hoặc thiết bị bị xâm nhập. XSS có thể không đọc được cookie HttpOnly nhưng vẫn có thể thực hiện request cùng origin và đọc dữ liệu mà trang được phép truy cập. Vì vậy, prefix cần nằm trong defense-in-depth.
+A `__Host-session` cookie can still be stolen via malware or a compromised device. XSS may not be able to read an HttpOnly cookie, yet can still make same-origin requests and read data the page is authorized to access. Therefore, prefixes must sit inside a defense-in-depth strategy.
 
-## 9. Cookie tossing và cookie shadowing
+## 9. Cookie tossing and cookie shadowing
 
-**Cookie tossing** là tình huống một host/subdomain cố đặt cookie cùng tên với cookie của ứng dụng khác, thường bằng cách dùng thuộc tính Domain rộng. **Cookie shadowing** là cách cookie cùng tên nhưng khác Path/Domain có thể tạo ra nhiều giá trị trong request, làm server xử lý nhầm cookie nào là chính.
+**Cookie tossing** is a scenario where one host/subdomain tries to set a cookie with the same name as another application's cookie, typically using a broad Domain attribute. **Cookie shadowing** is how cookies with the same name but different Path/Domain can produce multiple values in a request, causing the server to misidentify which cookie is authoritative.
 
-Ví dụ:
+Example:
 
 ~~~http
 Set-Cookie: session=attacker-value; Domain=example.org; Path=/
 Set-Cookie: session=legitimate-value; Path=/admin
 ~~~
 
-Khi request phù hợp, browser có thể gửi nhiều cookie cùng tên theo quy tắc cookie. Server/framework có thể chọn giá trị đầu, cuối hoặc xử lý khác nhau; nếu các thành phần trong hệ thống parse khác nhau, có thể phát sinh lỗi bảo mật.
+On matching requests, the browser may send multiple cookies with the same name according to cookie rules. Servers/frameworks may pick the first value, the last value, or handle them differently; if components in the system parse them inconsistently, security bugs can arise.
 
-### Prefix giúp gì?
+### How do prefixes help?
 
-- __Host- ngăn browser hỗ trợ chấp nhận cookie mang prefix đó với Domain attribute, giảm khả năng subdomain đặt cookie domain-wide cùng tên.
-- __Secure- yêu cầu Secure nhưng vẫn cho phép Domain, nên không giải quyết triệt để cookie tossing từ subdomain.
-- __Host-Http- kết hợp host-only và HttpOnly trong browser hỗ trợ.
+- `__Host-` prevents supporting browsers from accepting a cookie bearing that prefix with a Domain attribute, reducing the ability of subdomains to set a domain-wide cookie with the same name.
+- `__Secure-` requires Secure but still allows Domain, so it does not fully solve cookie tossing from subdomains.
+- `__Host-Http-` combines host-only and HttpOnly in supporting browsers.
 
-### Server vẫn cần làm gì?
+### What must the server still do?
 
-- Dùng tên cookie riêng, khó nhầm với cookie không xác thực.
-- Chọn host-only cookie cho session khi có thể.
-- Xử lý cookie trùng tên một cách xác định; với session cookie, cân nhắc từ chối request có nhiều giá trị cùng tên thay vì chọn tùy tiện.
-- Dùng framework/parser cookie được duy trì và kiểm thử cách xử lý duplicate names.
-- Không cho subdomain không tin cậy chia sẻ cookie domain-wide.
-- Không dùng cookie value do client tự đặt làm nguồn principal; phải tra session phía server.
+- Use distinct cookie names, hard to confuse with unauthenticated cookies.
+- Choose host-only cookies for sessions whenever possible.
+- Handle duplicate cookie names deterministically; for session cookies, consider rejecting requests carrying multiple values of the same name instead of picking arbitrarily.
+- Use maintained cookie frameworks/parsers and test duplicate-name handling.
+- Do not let untrusted subdomains share domain-wide cookies.
+- Do not use client-set cookie values as a source of principal; look up the session server-side.
 
-## 10. Cookie prefix không thay thế kiểm tra session
+## 10. Cookie prefixes do not replace session validation
 
-Browser chỉ áp dụng các ràng buộc prefix khi đặt cookie. Khi request tới server, server nhận giá trị cookie và phải tự xác minh:
+Browsers only apply prefix constraints when setting cookies. When a request reaches the server, the server receives the cookie value and must independently verify:
 
-1. Session ID có tồn tại trong session store không?
-2. Session có active, chưa hết hạn và chưa bị thu hồi không?
-3. Session gắn với principal và tenant nào?
-4. Tài khoản còn hoạt động không?
-5. Mức assurance có đủ cho hành động yêu cầu không?
-6. Principal có quyền truy cập resource/action không?
+1. Does the session ID exist in the session store?
+2. Is the session active, unexpired, and unrevoked?
+3. Which principal and tenant is the session bound to?
+4. Is the account still active?
+5. Is the assurance level sufficient for the requested action?
+6. Does the principal have permission to access the resource/action?
 
 ~~~mermaid
 flowchart TD
-    A["Request có cookie __Host-session"] --> B["Parse cookie nghiêm ngặt"]
-    B --> C{"Thiếu hoặc trùng tên?"}
-    C -->|"Có"| X["Từ chối / yêu cầu đăng nhập lại"]
-    C -->|"Không"| D["Tra session store"]
-    D --> E{"Active, chưa hết hạn,<br/>chưa revoke?"}
-    E -->|"Không"| X
-    E -->|"Có"| F["Xác định principal + assurance"]
-    F --> G{"Được phép resource/action?"}
-    G -->|"Không"| H["403 / từ chối theo policy"]
-    G -->|"Có"| I["Xử lý request"]
+    A["Request with __Host-session cookie"] --> B["Strict cookie parsing"]
+    B --> C{"Missing or duplicate name?"}
+    C -->|"Yes"| X["Reject / require re-login"]
+    C -->|"No"| D["Look up session store"]
+    D --> E{"Active, unexpired,<br/>unrevoked?"}
+    E -->|"No"| X
+    E -->|"Yes"| F["Determine principal + assurance"]
+    F --> G{"Authorized for resource/action?"}
+    G -->|"No"| H["403 / deny per policy"]
+    G -->|"Yes"| I["Process request"]
 ~~~
 
-Không được coi tên __Host-session là bằng chứng cookie hợp lệ. Client không thể tự tạo một session server-side chỉ bằng cách gửi một chuỗi có đúng prefix. Server chỉ chấp nhận ID do chính hệ thống phát hành và còn hiệu lực.
+Never treat the name `__Host-session` as proof of a valid cookie. A client cannot fabricate a server-side session simply by sending a string under the right prefix name. The server only accepts IDs issued by the system itself that remain valid.
 
-## 11. Cookie prefix, XSS và CSRF
+## 11. Cookie prefixes, XSS, and CSRF
 
 ### XSS
 
-Cookie xác thực nên có HttpOnly; nếu dùng prefix __Host-Http- trên browser hỗ trợ, browser còn kiểm tra cookie được đặt qua HTTP response. Tuy vậy:
+Authentication cookies should have HttpOnly; if using the `__Host-Http-` prefix on supporting browsers, the browser also checks that the cookie was set via an HTTP response. Nevertheless:
 
-- HttpOnly ngăn JavaScript thông thường đọc giá trị cookie.
-- XSS vẫn có thể gửi request cùng origin; browser tự đính kèm cookie.
-- XSS có thể đọc nội dung response mà trang được phép đọc, thay đổi giao diện hoặc thực hiện hành động trong phiên.
-- Prefix không sửa lỗi output encoding, sanitizer hoặc dependency script.
+- HttpOnly prevents regular JavaScript from reading the cookie value.
+- XSS can still make same-origin requests; the browser attaches the cookie automatically.
+- XSS can read response contents that the page is allowed to read, alter the UI, or perform actions within the session.
+- Prefixes do not fix missing output encoding, sanitizers, or vulnerable script dependencies.
 
-Vì vậy, cần output encoding theo ngữ cảnh, tránh HTML injection, CSP, kiểm soát script bên thứ ba và kiểm thử XSS.
+Therefore, contextual output encoding, avoiding HTML injection, CSP, third-party script controls, and XSS testing remain necessary.
 
 ### CSRF
 
-Cookie thường được browser gửi tự động theo phạm vi và SameSite. Kẻ tấn công có thể khiến trình duyệt nạn nhân gửi request tới ứng dụng mà không cần biết cookie value. Prefix không thay đổi nguyên lý này.
+Cookies are typically sent automatically by the browser according to scope and SameSite. An attacker can cause a victim's browser to send requests to the application without knowing the cookie value. Prefixes do not change this principle.
 
-Với endpoint thay đổi trạng thái:
+For state-changing endpoints:
 
-- Dùng CSRF token gắn với session/giao dịch.
-- Kiểm tra Origin và Referer theo chính sách.
-- Chọn SameSite phù hợp; không coi Lax/Strict là lý do bỏ mọi kiểm soát khác.
-- Không dùng GET để thay đổi trạng thái.
-- Yêu cầu step-up cho thao tác nhạy cảm như thêm passkey, đổi email khôi phục hoặc tạo API key.
+- Use CSRF tokens bound to the session/transaction.
+- Check Origin and Referer per policy.
+- Choose an appropriate SameSite; do not treat Lax/Strict as a reason to drop all other controls.
+- Never use GET to change state.
+- Require step-up for sensitive actions such as adding a passkey, changing recovery email, or creating an API key.
 
-## 12. SSO và cookie prefix
+## 12. SSO and cookie prefixes
 
-Luồng đăng nhập liên kết OIDC/SAML thường chuyển hướng qua nhiều host. Cookie của RP, IdP và ứng dụng có phạm vi riêng. Không nên chia sẻ một session cookie domain-wide chỉ để làm SSO dễ hơn.
+Federated OIDC/SAML login flows typically redirect across multiple hosts. RP, IdP, and application cookies each have their own scope. Do not share a single domain-wide session cookie merely to make SSO easier.
 
-Một mô hình tốt hơn:
+A better model:
 
-1. Người dùng xác thực tại IdP qua luồng OIDC/SAML.
-2. RP kiểm tra state, nonce, issuer, audience, chữ ký và các ràng buộc giao thức.
-3. RP tạo **session riêng** cho host của mình.
-4. RP đặt session cookie host-only, ví dụ **__Host-session**.
-5. Khi người dùng mở ứng dụng khác, ứng dụng đó thực hiện luồng federation riêng và tạo session riêng sau khi xác minh kết quả.
+1. The user authenticates at the IdP via an OIDC/SAML flow.
+2. The RP validates state, nonce, issuer, audience, signatures, and protocol bindings.
+3. The RP creates its **own session** for its host.
+4. The RP sets a host-only session cookie, such as **__Host-session**.
+5. When the user opens another application, that application runs its own federation flow and creates its own session after verifying the result.
 
-Cookie SameSite có thể ảnh hưởng callback cross-site. Cần chọn cấu hình phù hợp với response mode và luồng OIDC/SAML thực tế, kiểm thử trên browser mục tiêu. Không bỏ Secure hoặc mở rộng Domain rộng chỉ để khắc phục lỗi callback.
+Cookie SameSite can affect cross-site callbacks. Choose configurations aligned with the response mode and actual OIDC/SAML flow, and test on target browsers. Never drop Secure or widen Domain broadly just to patch callback errors.
 
-## 13. Ví dụ cấu hình đúng và sai
+## 13. Examples of valid and invalid configurations
 
-### Cookie session host-only
+### Host-only session cookie
 
 ~~~http
 Set-Cookie: __Host-session=RANDOM_OPAQUE_VALUE; Path=/; Secure; HttpOnly; SameSite=Lax
 ~~~
 
-Trong browser hỗ trợ __Host-, cấu hình này đáp ứng các điều kiện prefix. Server vẫn cần quản lý TTL, rotation và revocation.
+In browsers supporting `__Host-`, this configuration satisfies prefix conditions. The server must still manage TTL, rotation, and revocation.
 
-### Cookie secure có Domain
+### Secure cookie with Domain
 
 ~~~http
 Set-Cookie: __Secure-sso=OPAQUE_VALUE; Domain=example.org; Path=/; Secure; HttpOnly; SameSite=None
 ~~~
 
-Cấu hình này có thể phù hợp nếu thực sự cần chia sẻ cookie giữa subdomain và mọi subdomain trong phạm vi đều đáng tin cậy. Prefix __Secure- không biến cookie thành host-only.
+This configuration can fit when subdomain sharing is genuinely needed and all subdomains in scope are trusted. The `__Secure-` prefix does not make the cookie host-only.
 
-### Ví dụ bị browser hỗ trợ từ chối
+### Examples rejected by supporting browsers
 
 ~~~http
-# Thiếu Secure
+# Missing Secure
 Set-Cookie: __Secure-session=abc; Path=/; HttpOnly
 
-# __Host- có Domain
+# __Host- with Domain
 Set-Cookie: __Host-session=abc; Domain=app.example.org; Path=/; Secure; HttpOnly
 
-# __Host- thiếu Path=/
+# __Host- missing Path=/
 Set-Cookie: __Host-session=abc; Path=/admin; Secure; HttpOnly
 
-# __Host-Http- thiếu HttpOnly
+# __Host-Http- missing HttpOnly
 Set-Cookie: __Host-Http-session=abc; Path=/; Secure
 ~~~
 
-Kết quả cụ thể phụ thuộc browser có hỗ trợ prefix tương ứng hay không. Ở browser không hỗ trợ, tên cookie có thể được xem như tên bình thường; vì thế server phải luôn đặt đủ thuộc tính đúng và kiểm thử user agent.
+Exact behavior depends on whether the browser supports the respective prefix. In unsupported browsers, the cookie name may be treated as a normal name; hence, the server must always set full, proper attributes and test user agents.
 
-## 14. Kiểm thử cookie prefix
+## 14. Testing cookie prefixes
 
-Một bộ kiểm thử nên xác minh cả trường hợp được chấp nhận và bị từ chối:
+A test suite should verify both accepted and rejected cases:
 
-| Tình huống | Kết quả mong đợi trên browser hỗ trợ |
+| Scenario | Expected result on supporting browser |
 | --- | --- |
-| __Secure-id từ HTTPS có Secure | Được chấp nhận nếu các điều kiện cookie khác hợp lệ. |
-| __Secure-id thiếu Secure | Bị từ chối. |
-| __Secure-id được đặt từ HTTP không an toàn | Bị từ chối theo quy tắc secure origin. |
-| __Host-id có Secure, Path=/, không Domain | Được chấp nhận như host-only cookie. |
-| __Host-id có Domain, kể cả trùng hostname | Bị từ chối. |
-| __Host-id có Path khác / | Bị từ chối. |
-| __Host-id thiếu Secure | Bị từ chối. |
-| __Http-id thiếu HttpOnly hoặc Secure | Bị từ chối trên browser hỗ trợ prefix này. |
-| __Host-Http-id có Domain hoặc thiếu Path=/ | Bị từ chối trên browser hỗ trợ prefix này. |
-| JavaScript thử tạo cookie HttpOnly bằng document.cookie | Không thể đặt thuộc tính HttpOnly; browser hỗ trợ prefix Http cũng áp dụng điều kiện riêng. |
-| Browser cũ không hỗ trợ prefix | Không dựa vào prefix enforcement; kiểm tra cookie attributes và server-side validation độc lập. |
-| Subdomain thử đặt Domain cookie cùng tên __Host- | Browser hỗ trợ từ chối cookie vi phạm quy tắc prefix. |
-| Request chứa hai cookie cùng tên session | Parser xử lý xác định hoặc từ chối; không chọn ngẫu nhiên giá trị. |
+| `__Secure-id` over HTTPS with Secure | Accepted if other cookie conditions are valid. |
+| `__Secure-id` missing Secure | Rejected. |
+| `__Secure-id` set from insecure HTTP | Rejected per secure origin rules. |
+| `__Host-id` with Secure, Path=/, no Domain | Accepted as a host-only cookie. |
+| `__Host-id` with Domain, even matching hostname | Rejected. |
+| `__Host-id` with Path other than `/` | Rejected. |
+| `__Host-id` missing Secure | Rejected. |
+| `__Http-id` missing HttpOnly or Secure | Rejected on browsers supporting this prefix. |
+| `__Host-Http-id` with Domain or missing Path=/ | Rejected on browsers supporting this prefix. |
+| JavaScript attempts to create an HttpOnly cookie via document.cookie | Cannot set HttpOnly; browsers supporting the Http prefix also enforce specific conditions. |
+| Older browser without prefix support | Do not rely on prefix enforcement; verify cookie attributes and server-side validation independently. |
+| Subdomain tries to set a Domain cookie named `__Host-` | Supporting browser rejects the prefix-violating cookie. |
+| Request contains two cookies with the same session name | Parser handles deterministically or rejects; does not pick a value at random. |
 
-### Kiểm thử ứng dụng
+### Application testing
 
-- Kiểm tra header Set-Cookie thực tế ở mọi response đăng nhập, refresh và rotation.
-- Xác nhận cookie không xuất hiện trong URL, log hoặc analytics.
-- Kiểm tra callback SSO và các luồng cross-site với SameSite đã chọn.
-- Xác nhận logout thu hồi session phía server, không chỉ xóa cookie.
-- Kiểm tra browser support trên desktop, mobile và embedded webview được hỗ trợ.
-- Kiểm tra session ID khó đoán, TTL, rotation và authorization độc lập với prefix.
+- Inspect actual `Set-Cookie` headers across all login, refresh, and rotation responses.
+- Verify cookies do not appear in URLs, logs, or analytics.
+- Test SSO callbacks and cross-site flows with the chosen SameSite setting.
+- Confirm logout revokes the session server-side rather than only deleting the cookie.
+- Verify browser support across supported desktop, mobile, and embedded webviews.
+- Verify session ID unpredictability, TTL, rotation, and authorization independently of prefixes.
 
-## 15. Checklist triển khai
+## 15. Implementation checklist
 
-- [ ] Chọn prefix theo phạm vi host và yêu cầu tương thích.
-- [ ] Với session cookie host-only, ưu tiên __Host- nếu browser mục tiêu hỗ trợ.
-- [ ] Luôn đặt Secure cho cookie xác thực.
-- [ ] Đặt HttpOnly cho session ID và token không cần JavaScript truy cập.
-- [ ] Đặt Path=/ và bỏ hẳn Domain khi dùng __Host-.
-- [ ] Chọn SameSite theo luồng ứng dụng/SSO và có CSRF protection phù hợp.
-- [ ] Không chia sẻ cookie domain-wide giữa các subdomain không cùng trust domain.
-- [ ] Kiểm tra duplicate cookie names và dùng parser có hành vi xác định.
-- [ ] Không coi prefix là bằng chứng xác thực; server phải tra session/token.
-- [ ] Kiểm thử browser support, webview và các luồng đăng nhập thực tế.
-- [ ] Có session rotation, idle/absolute timeout, logout và revocation phía server.
-- [ ] Có XSS prevention, CSP, output encoding và bảo vệ CSRF.
-- [ ] Không ghi cookie value hoặc token thô vào log, trace, URL và telemetry.
+- [ ] Choose prefixes based on host scope and compatibility requirements.
+- [ ] For host-only session cookies, prefer `__Host-` if target browsers support it.
+- [ ] Always set Secure on authentication cookies.
+- [ ] Set HttpOnly on session IDs and tokens not needing JavaScript access.
+- [ ] Set Path=/ and omit Domain completely when using `__Host-`.
+- [ ] Choose SameSite based on application/SSO flows and maintain proper CSRF protection.
+- [ ] Do not share domain-wide cookies across subdomains outside the same trust domain.
+- [ ] Check duplicate cookie names and use a parser with deterministic behavior.
+- [ ] Do not treat a prefix as proof of authentication; the server must look up the session/token.
+- [ ] Test browser support, webviews, and real login flows.
+- [ ] Enforce session rotation, idle/absolute timeouts, logout, and server-side revocation.
+- [ ] Maintain XSS prevention, CSP, output encoding, and CSRF protection.
+- [ ] Never write raw cookie values or tokens into logs, traces, URLs, or telemetry.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-check questions
 
-**Câu 1.** Vì sao __Host-session phải có Path=/ và không được có Domain?
+**Question 1.** Why must `__Host-session` have Path=/ and no Domain?
 
-**Gợi ý:** Đây là điều kiện của prefix để cookie host-only, không mở rộng tới domain cha và áp dụng toàn host trong browser hỗ trợ.
+**Hint:** These are the prefix conditions ensuring the cookie is host-only, does not expand to parent domains, and applies across the host in supporting browsers.
 
-**Câu 2.** __Secure- có ngăn cookie được chia sẻ cho subdomain không?
+**Question 2.** Does `__Secure-` prevent a cookie from being shared with subdomains?
 
-**Gợi ý:** Không. Prefix này yêu cầu secure origin và Secure; Domain vẫn có thể được đặt. Muốn host-only cần quy tắc __Host-.
+**Hint:** No. This prefix requires a secure origin and Secure; Domain can still be set. For host-only behavior, `__Host-` rules are required.
 
-**Câu 3.** Nếu browser không hỗ trợ cookie prefix, server có thể dựa vào tên __Host-session để kết luận cookie được tạo đúng không?
+**Question 3.** If a browser does not support cookie prefixes, can the server rely on the name `__Host-session` to conclude the cookie was created properly?
 
-**Gợi ý:** Không. Browser cũ có thể coi prefix là tên thông thường. Server phải đặt thuộc tính đúng và xác minh session ở phía server.
+**Hint:** No. Older browsers may treat the prefix as an ordinary name. The server must set proper attributes and verify sessions server-side.
 
-**Câu 4.** HttpOnly có ngăn XSS thực hiện request bằng session không?
+**Question 4.** Does HttpOnly prevent XSS from making requests using the session?
 
-**Gợi ý:** Không. Nó ngăn JavaScript đọc giá trị cookie; browser vẫn tự gửi cookie trong request cùng origin phù hợp.
+**Hint:** No. It prevents JavaScript from reading the cookie value; the browser still automatically sends the cookie in matching same-origin requests.
 
-**Câu 5.** Cookie prefix có thay thế CSRF token không?
+**Question 5.** Do cookie prefixes replace CSRF tokens?
 
-**Gợi ý:** Không. Prefix không chứng minh ý định của người dùng và không thay đổi việc browser tự gửi cookie.
+**Hint:** No. Prefixes do not prove user intent and do not alter the browser's automatic sending of cookies.
 
-**Câu 6.** Vì sao không nên dùng một cookie session domain-wide chỉ để chia sẻ đăng nhập giữa mọi subdomain?
+**Question 6.** Why should a single domain-wide session cookie not be used merely to share login across all subdomains?
 
-**Gợi ý:** Mỗi subdomain mở rộng phạm vi tin cậy; subdomain yếu có thể làm tăng nguy cơ cookie injection/tossing. SSO có thể tạo session riêng ở từng host.
+**Hint:** Every subdomain expands the trust surface; a weak subdomain can increase cookie injection/tossing risks. SSO can create separate sessions per host.
 
-## 17. Ghi nhớ
+## 17. Key takeaways
 
-**Cookie prefix là quy tắc tên giúp browser hỗ trợ kiểm tra điều kiện khi cookie được đặt.** __Secure- yêu cầu secure origin và Secure; __Host- bổ sung Path=/ và cấm Domain để tạo host-only cookie; __Http- và __Host-Http- bổ sung HttpOnly trên các browser hỗ trợ. Với session cookie của một host, __Host-session cùng Secure, HttpOnly, SameSite phù hợp là lựa chọn mạnh. Tuy vậy, prefix không mã hóa hay xác thực session, không ngăn toàn bộ XSS/CSRF và không thay thế TLS, session validation, rotation, revocation hoặc authorization phía server.
+**Cookie prefixes are naming rules that help supporting browsers enforce constraints when cookies are set.** `__Secure-` requires a secure origin and Secure; `__Host-` adds Path=/ and forbids Domain to create host-only cookies; `__Http-` and `__Host-Http-` add HttpOnly in supporting browsers. For a single host's session cookie, `__Host-session` with Secure, HttpOnly, and appropriate SameSite is a strong choice. Nevertheless, prefixes do not encrypt or authenticate sessions, do not prevent all XSS/CSRF, and do not replace TLS, server-side session validation, rotation, revocation, or authorization.

@@ -1,81 +1,81 @@
-# Địa điểm truy cập — Đưa tín hiệu vị trí vào Context-aware access an toàn
+# Access Location — Safely Bringing Location Signals into Context-aware Access
 
-> **Chương:** Context-aware access  
+> **Chapter:** Context-aware access  
 > **Module:** `SECURITY_AUTHORIZATION_FUNDAMENTALS`  
-> **Trọng tâm:** Xem địa điểm và môi trường mạng truy cập là **thuộc tính ngữ cảnh (context attributes)** khi đánh giá phân quyền, không nhầm tín hiệu vị trí với danh tính hoặc bằng chứng đủ để cấp quyền.
+> **Focus:** Treat access location and network environment as **context attributes** during authorization evaluation, without confusing location signals with identity or sufficient proof to grant access.
 
-Một nhân viên có quyền đọc tài liệu nội bộ khi làm việc ở văn phòng. Khi nhân viên truy cập cùng tài liệu từ mạng công cộng trong chuyến công tác, hệ thống có nên xử lý giống hệt không? Nếu yêu cầu là xem lịch họp, có thể cho phép sau khi xác thực bình thường. Nếu là xuất toàn bộ dữ liệu lương, tổ chức có thể yêu cầu thiết bị đã quản lý, xác thực đa yếu tố gần thời điểm thao tác, phiên truy cập qua kênh mạng được kiểm soát hoặc phê duyệt bổ sung.
+An employee is allowed to read internal documents when working in the office. When the employee accesses the same document from a public network during a business trip, should the system treat it identically? If the request is to view a meeting schedule, it may be permitted after normal authentication. If it is to export the entire payroll dataset, the organization may require a managed device, recent multi-factor authentication, a session routed through a controlled network channel, or additional approval.
 
-Điều này thuộc **context-aware authorization**: quyết định được đưa ra từ **subject – action – resource – context**. Trong đó, **địa điểm truy cập** là một **tín hiệu có độ tin cậy giới hạn**, ví dụ quốc gia suy ra từ IP, mạng văn phòng, đường truy cập qua gateway được kiểm soát, hoặc tọa độ do thiết bị cung cấp. Mỗi tín hiệu có nguồn gốc, khả năng sai lệch, độ mới và rủi ro riêng.
+This belongs to **context-aware authorization**: decisions are made from **subject – action – resource – context**. Within this model, **access location** is a **signal with bounded trust**, such as country inferred from IP, office network, access path via a controlled gateway, or coordinates provided by a device. Each signal has its own provenance, potential inaccuracy, freshness, and risks.
 
-**Không nên kết luận “ở trong văn phòng thì được phép” hoặc “IP thuộc quốc gia X thì chắc chắn người dùng đang ở X”.** Tín hiệu vị trí có ích để giảm rủi ro hoặc kích hoạt bước kiểm tra bổ sung, nhưng quyền theo role, tenant, object và các điều kiện bắt buộc vẫn phải được thỏa.
+**Never conclude “in the office means allowed” or “IP belongs to country X means the user is definitely in X.”** Location signals are useful for reducing risk or triggering additional checks, but permissions by role, tenant, object, and mandatory conditions must still be satisfied.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân loại **địa điểm vật lý**, **vị trí IP ước lượng**, **vùng mạng tin cậy** và **vị trí do thiết bị khai báo**.
-- Đánh giá nguồn gốc, độ chính xác và giới hạn của tín hiệu vị trí, nhất là qua VPN, proxy, NAT, CDN, IPv6 và mạng di động.
-- Thiết kế chính sách ABAC/RBAC kết hợp vị trí với **action, tenant, resource, MFA, trạng thái thiết bị** và quyền đối tượng.
-- Thực thi policy bằng PEP/PDP ở server; nhận biết `Forwarded`, `X-Forwarded-For` không được mặc nhiên tin cậy.
-- Xử lý location không xác định, cache cũ, di chuyển giữa các mạng, step-up authentication, audit và quyền riêng tư.
-- Kiểm thử những tình huống giả mạo vị trí, truy cập chéo tenant, quyền bị thu hồi và những đường API bỏ qua policy.
+- Classify **physical location**, **estimated IP location**, **trusted network zone**, and **device-reported location**.
+- Evaluate provenance, accuracy, and limitations of location signals, especially across VPNs, proxies, NAT, CDNs, IPv6, and cellular networks.
+- Design ABAC/RBAC policies combining location with **action, tenant, resource, MFA, device state**, and object permissions.
+- Enforce policies via server-side PEP/PDP; recognize that `Forwarded` and `X-Forwarded-For` are not inherently trustworthy.
+- Handle unknown location, stale caches, roaming between networks, step-up authentication, auditing, and privacy.
+- Test scenarios involving location spoofing, cross-tenant access, revoked permissions, and API paths bypassing policy.
 
-## 1. Địa điểm truy cập đóng vai trò gì trong authorization?
+## 1. What Role Does Access Location Play in Authorization?
 
-Xác thực (*authentication*) xác định người đang gọi là ai. Phân quyền (*authorization*) xác định người đó có được làm hành động cụ thể trên tài nguyên cụ thể trong những điều kiện hiện hành hay không.
+*Authentication* determines who the caller is. *Authorization* determines whether that caller is allowed to perform a specific action on a specific resource under current conditions.
 
-Ví dụ:
+Example:
 
 ~~~text
-subject: u17, đã xác thực
+subject: u17, authenticated
 action: payroll.export
 resource: payroll-2026-q4, tenant=t1
 context:
   networkZone: corporate
   geoIpCountry: VN
-  mfaVerifiedAt: thời điểm đã kiểm chứng
+  mfaVerifiedAt: verified timestamp
   deviceManaged: true
 
-decision: PERMIT hoặc DENY, theo policy của tổ chức
+decision: PERMIT or DENY, per organizational policy
 ~~~
 
-**`geoIpCountry=VN` không đủ để cấp `payroll.export`.** Trước hết phải có quyền export trong tenant `t1` trên đúng tập bảng lương, tài khoản còn hiệu lực, điều kiện thiết bị/MFA phù hợp và không có lệnh chặn bắt buộc.
+**`geoIpCountry=VN` is not enough to grant `payroll.export`.** First, there must be export permission in tenant `t1` on that exact payroll set, an active account, satisfied device/MFA requirements, and no mandatory blocking rules.
 
-Địa điểm thường được dùng để:
+Location is typically used for:
 
-- **Giới hạn vùng truy cập:** chỉ cho một hoạt động đặc biệt trong phạm vi mạng/doanh nghiệp được định nghĩa.
-- **Đánh giá rủi ro:** truy cập từ nơi mới, mạng không quen thuộc hoặc tín hiệu vị trí bất thường có thể yêu cầu MFA hoặc xác minh bổ sung.
-- **Áp chính sách theo phạm vi dữ liệu:** một số hệ thống hạn chế truy cập dữ liệu nhạy cảm qua vùng mạng hoặc môi trường nhất định.
-- **Kiểm soát phiên truy cập:** thay đổi vùng mạng giữa phiên có thể kích hoạt đánh giá lại.
-- **Hỗ trợ audit:** theo dõi thuộc tính địa điểm đã được dùng trong quyết định mà không thu thập dữ liệu cá nhân quá mức.
+- **Restricting access regions:** allowing a sensitive operation only within a defined network/corporate boundary.
+- **Risk evaluation:** access from a new place, unfamiliar network, or anomalous location signal may require MFA or extra verification.
+- **Enforcing data-scope policies:** some systems restrict sensitive data access through particular network zones or environments.
+- **Session control:** a network zone change mid-session can trigger re-evaluation.
+- **Audit support:** tracking which location attributes were used in a decision without over-collecting personal data.
 
-Địa điểm là **một chiều ngữ cảnh**, không thay thế RBAC, ABAC, ACL/ReBAC, tenant isolation hoặc enforcement ở server.
+Location is **one contextual dimension**, never a substitute for RBAC, ABAC, ACL/ReBAC, tenant isolation, or server-side enforcement.
 
-## 2. Những loại “vị trí” khác nhau không nên gộp thành một
+## 2. Different Types of “Location” Must Not Be Lumped Together
 
-| Tín hiệu | Nguồn | Có thể suy luận | Không chứng minh |
+| Signal | Source | What Can Be Inferred | What Is Not Proven |
 |---|---|---|---|
-| **IP nguồn đã xác định ở trusted edge** | Kết nối mạng và chuỗi proxy tin cậy | Địa chỉ mạng nhìn thấy ở ranh giới server | Vị trí vật lý chính xác của user |
-| **GeoIP country/region/city** | Cơ sở dữ liệu vị trí IP | Ước lượng vị trí của địa chỉ IP/gateway | Người dùng thực sự đang ở địa chỉ đó |
-| **Corporate network zone** | Chính sách CIDR, gateway, tunnel hoặc đường mạng đã xác thực | Request đi qua phạm vi mạng được tổ chức nhận diện | Danh tính user hoặc mức tin cậy tuyệt đối của thiết bị |
-| **VPN/secure gateway** | Kết nối và bằng chứng xác thực gateway | Request đi qua kênh được quản lý | Người dùng đang ở vị trí đặt máy chủ VPN |
-| **GPS/device location** | Trình duyệt, OS, app thiết bị (nếu được phép) | Vị trí thiết bị báo cáo tại một thời điểm | Không bị giả mạo hoặc là vị trí user hiện tại |
-| **Device posture** | Hệ thống quản lý/đánh giá thiết bị | Thiết bị có đáp ứng tiêu chí quản lý/bảo mật | Vị trí địa lý |
-| **Tenant home region** | Cấu hình tenant do hệ thống quản lý | Khu vực đăng ký/lưu trữ dữ liệu của tenant | Vị trí hiện tại của request |
-| **User-declared location** | Hồ sơ hoặc body do user nhập | Thông tin tự khai | Bằng chứng đủ tin cậy để cấp quyền nhạy cảm |
+| **Source IP determined at trusted edge** | Network connection and trusted proxy chain | Network address observed at the server boundary | Exact physical location of the user |
+| **GeoIP country/region/city** | IP geolocation database | Approximate location of the IP/gateway | That the user is actually at that address |
+| **Corporate network zone** | CIDR policy, gateway, tunnel, or authenticated network path | Request traversed a network range recognized by the organization | User identity or absolute trustworthiness of the device |
+| **VPN/secure gateway** | Connection and gateway authentication evidence | Request traversed a managed channel | That the user is physically at the VPN server's location |
+| **GPS/device location** | Browser, OS, device app (if permitted) | Location reported by the device at a point in time | That it was not spoofed or is the user's current location |
+| **Device posture** | Device management/assessment system | Whether the device meets management/security criteria | Geographic location |
+| **Tenant home region** | System-managed tenant configuration | Region where tenant data is registered/stored | Current location of the request |
+| **User-declared location** | Profile or user-submitted body | Self-declared information | Trustworthy enough evidence to grant sensitive permissions |
 
-Một lỗi thiết kế nghiêm trọng là gọi tất cả các trường trên bằng tên `location` và so sánh chuỗi, ví dụ `if (location === "office") allow`. Không rõ nguồn, ngữ nghĩa và độ mới thì không thể đánh giá an toàn.
+A serious design flaw is naming all of the above fields `location` and comparing strings, e.g., `if (location === "office") allow`. Without knowing provenance, semantics, and freshness, safe evaluation is impossible.
 
-### Phân biệt ba câu hỏi
+### Distinguishing Three Questions
 
-1. **Người dùng ở đâu?** Câu trả lời từ GeoIP hoặc GPS chỉ có độ chính xác nhất định.
-2. **Yêu cầu đi qua mạng nào?** Có thể xác minh tốt hơn nếu ứng dụng kiểm soát gateway và nhận bằng chứng kết nối đáng tin cậy.
-3. **Người dùng có quyền thực hiện action không?** Chỉ PDP có thể kết luận từ policy và toàn bộ dữ kiện, không phải từ vị trí đơn lẻ.
+1. **Where is the user?** Answers from GeoIP or GPS have only bounded accuracy.
+2. **Which network did the request traverse?** This can be verified better if the application controls the gateway and receives trustworthy connection evidence.
+3. **Is the user allowed to perform the action?** Only the PDP can conclude this from the policy and full facts, never from location alone.
 
-Nếu chính sách đòi “thiết bị công ty trên đường kết nối đã quản lý”, hãy kiểm chứng **thiết bị và đường kết nối**, không cố dùng “địa chỉ IP nằm gần văn phòng” làm đại diện.
+If a policy requires “a company device over a managed connection,” verify **the device and connection path** rather than trying to use “IP address is near the office” as a proxy.
 
-## 3. Mô hình quyết định: subject, action, resource, environment
+## 3. Decision Model: Subject, Action, Resource, Environment
 
-Một yêu cầu phân quyền có thể biểu diễn:
+An authorization request can be represented as:
 
 ~~~text
 Decision = evaluate(
@@ -87,7 +87,7 @@ Decision = evaluate(
 )
 ~~~
 
-Trong đó, location thuộc **environment/context**. Ví dụ:
+Here, location belongs to **environment/context**. Example:
 
 ~~~json
 {
@@ -109,66 +109,66 @@ Trong đó, location thuộc **environment/context**. Ví dụ:
 }
 ~~~
 
-Đây là **hợp đồng nội bộ minh họa**, không phải payload cho client tự gửi. Những giá trị như `accountActive`, `tenantId` của resource, `networkZone` hay `mfaAgeSeconds` phải được xác định bởi thành phần có thẩm quyền phía server.
+This is an **illustrative internal contract**, not a payload for clients to submit themselves. Values such as `accountActive`, the resource's `tenantId`, `networkZone`, or `mfaAgeSeconds` must be determined by an authoritative server-side component.
 
-Các thuộc tính bắt buộc và tùy chọn phải được định nghĩa riêng:
+Mandatory and optional attributes must be defined separately:
 
-| Thuộc tính | Dùng để làm gì | Khi không có dữ liệu |
+| Attribute | Purpose | When Data Is Unavailable |
 |---|---|---|
-| `subject.id` | Ràng buộc quyền với danh tính xác thực | Không cấp quyền cho API cần đăng nhập |
-| `membership.tenantId` | Ngăn truy cập chéo tenant | Không đủ căn cứ để ALLOW |
-| `resource.tenantId` | Xác định tenant thật của dữ liệu | Không sử dụng tenant chỉ từ URL |
-| `networkZone` | Kiểm tra yêu cầu dùng kênh mạng cho action nhạy cảm | Không tự gán thành `corporate` |
-| `geoIpCountry` | Tín hiệu rủi ro hoặc giới hạn vùng theo policy | `UNKNOWN` nếu không đủ tin; không suy ra vùng có lợi |
-| `mfaVerifiedAt` | Xác minh bước MFA gần thời điểm thao tác | Không xem là “đã MFA” khi thiếu |
-| `deviceManaged` | Yêu cầu thiết bị được quản lý | Không mặc định true |
+| `subject.id` | Bind permissions to an authenticated identity | Do not grant access on endpoints requiring login |
+| `membership.tenantId` | Prevent cross-tenant access | Insufficient basis to ALLOW |
+| `resource.tenantId` | Determine the true tenant of the data | Do not rely solely on tenant from URL |
+| `networkZone` | Verify network channel requirement for sensitive actions | Never default to `corporate` |
+| `geoIpCountry` | Risk signal or region restriction per policy | `UNKNOWN` if untrusted; never infer a favorable region |
+| `mfaVerifiedAt` | Verify MFA step close to operation time | Never treat missing as “MFA satisfied” |
+| `deviceManaged` | Require a managed device | Never default to true |
 
-Điểm quan trọng: **tính bắt buộc của từng thuộc tính phụ thuộc vào action và policy**. Đọc tài liệu công khai có thể không cần location. Xuất dữ liệu hạn chế có thể cần các tín hiệu bổ sung và phải chặn nếu chúng không sẵn sàng.
+Crucial point: **whether each attribute is mandatory depends on the action and policy**. Reading public documents may not require location. Exporting restricted data may require additional signals and must block if they are unavailable.
 
-## 4. Chất lượng tín hiệu vị trí: nguồn gốc, độ mới và độ tin cậy
+## 4. Location Signal Quality: Provenance, Freshness, and Confidence
 
-Một tín hiệu vị trí chỉ có giá trị khi hệ thống biết **nó đến từ đâu** và **được bảo vệ như thế nào**.
+A location signal is only valuable when the system knows **where it came from** and **how it was protected**.
 
-### 4.1. Nguồn gốc (provenance)
+### 4.1. Provenance
 
-- IP phải được xác định từ kết nối/chuỗi reverse proxy **đã được cấu hình tin cậy**.
-- Kết quả GeoIP phải được lấy từ nguồn/adapter được hệ thống kiểm soát, không nhận chuỗi quốc gia từ client.
-- Trạng thái mạng doanh nghiệp cần dựa vào dải mạng, gateway hoặc bằng chứng kết nối đã quản trị.
-- Tín hiệu GPS từ browser là dữ liệu phía client; không được nâng thành bằng chứng bảo mật cao nếu không có cơ chế chứng thực bổ sung phù hợp.
-- Trạng thái thiết bị cần đến từ hệ thống quản lý/đánh giá thiết bị được tích hợp và xác minh, không phải checkbox user tự bật.
+- IP must be determined from a **reliably configured** connection/reverse proxy chain.
+- GeoIP results must come from a system-controlled source/adapter, not a country string accepted from the client.
+- Corporate network status should rely on managed IP ranges, gateways, or administered connection evidence.
+- GPS signals from a browser are client-side data; never elevate them into high-assurance security proof without an appropriate complementary verification mechanism.
+- Device state must come from an integrated and verified device management/assessment system, not a user-toggled checkbox.
 
-### 4.2. Độ mới (freshness)
+### 4.2. Freshness
 
-Vị trí và mạng có thể thay đổi:
+Location and network can change:
 
 ~~~text
-09:00: user đăng nhập trên mạng văn phòng.
-09:30: user chuyển sang mạng di động.
-10:00: user gửi yêu cầu export nhạy cảm.
+09:00: user logs in on the office network.
+09:30: user switches to a cellular network.
+10:00: user sends a sensitive export request.
 ~~~
 
-Nếu policy export sử dụng `networkZone=corporate` lấy lúc 09:00, quyết định có thể dựa trên **ngữ cảnh cũ**. Hệ thống nên xác định rõ tín hiệu nào cần lấy mỗi request, tín hiệu nào được cache và tuổi tối đa phù hợp với rủi ro.
+If the export policy uses `networkZone=corporate` captured at 09:00, the decision could rely on **stale context**. The system should specify clearly which signals must be fetched per request, which may be cached, and the maximum age appropriate for the risk.
 
-### 4.3. Độ tin cậy không phải phần trăm chính xác chung
+### 4.3. Confidence Is Not a Universal Accuracy Percentage
 
-Không nên tạo thang `locationTrusted=100%` rồi dùng cho mọi nguồn. Một địa chỉ IP có thể được xác định rất tin cậy từ proxy nhưng **GeoIP của địa chỉ đó vẫn không phản ánh chính xác vị trí người dùng**. Tin cậy về *nguồn IP* và chính xác về *địa điểm suy ra từ IP* là hai khái niệm khác nhau.
+Do not invent a `locationTrusted=100%` scale and apply it across all sources. An IP address may be determined very reliably from a proxy, yet **the GeoIP of that address still does not accurately reflect the user's physical location**. Trust in *IP provenance* and accuracy of *location inferred from IP* are two different concepts.
 
-Tương tự, GPS có thể có độ chính xác đo đạc tốt trong điều kiện thuận lợi nhưng không nhất thiết chống được giả mạo phía thiết bị.
+Similarly, GPS may have good measurement accuracy under favorable conditions, yet still fail to resist device-side spoofing.
 
-## 5. Địa chỉ IP và header proxy: ranh giới tin cậy
+## 5. IP Addresses and Proxy Headers: Trust Boundaries
 
-Trong kiến trúc hiện đại, request có thể đi qua:
+In modern architectures, a request may traverse:
 
 ~~~text
 Client -> CDN -> WAF -> Load Balancer -> API Gateway -> Application
 ~~~
 
-Application có thể nhìn thấy IP của load balancer thay vì IP client. Các header như `Forwarded`, `X-Forwarded-For`, `X-Real-IP` có thể chứa thông tin phục vụ tìm IP gốc, nhưng **client cũng có thể tự gửi header tương tự**.
+The application may see the load balancer's IP rather than the client's IP. Headers like `Forwarded`, `X-Forwarded-For`, and `X-Real-IP` can carry information to locate the origin IP, but **clients can also send those same headers themselves**.
 
-### Mẫu sai: tin ngay header từ client
+### Anti-pattern: Immediately Trusting Client Headers
 
 ~~~ts
-// KHÔNG AN TOÀN nếu header chưa được xác minh tại trusted edge.
+// UNSAFE if the header has not been verified at a trusted edge.
 const ip = request.headers["x-forwarded-for"];
 const country = geoIpLookup(ip);
 
@@ -177,89 +177,89 @@ if (country === "VN") {
 }
 ~~~
 
-Các vấn đề:
+Problems:
 
-1. Chuỗi header có thể chứa **nhiều IP** phân tách dấu phẩy.
-2. Client có thể **giả mạo header** nếu edge/proxy không kiểm soát.
-3. Có thể có cả IPv4 và IPv6, định dạng `Forwarded` khác nhau.
-4. Không thể suy ra IP thật chỉ bằng lấy phần tử đầu hoặc cuối trong mọi kiến trúc.
-5. IP được xác định đúng cũng **chưa chứng minh** vị trí vật lý user.
+1. The header string can contain **multiple comma-separated IPs**.
+2. Clients can **spoof the header** if the edge/proxy does not sanitize it.
+3. Both IPv4 and IPv6 may appear, and `Forwarded` syntax differs.
+4. You cannot deduce the real IP simply by taking the first or last element across all architectures.
+5. Even a correctly determined IP **does not prove** the user's physical location.
 
-### Cách thiết kế đúng hướng
+### Proper Design Approach
 
-- Xác định **những proxy nào được tin cậy**, theo địa chỉ hoặc mô hình kết nối đã triển khai.
-- Ở ranh giới đầu tiên do tổ chức kiểm soát, loại bỏ/chuẩn hóa các header do bên ngoài gửi nếu cần.
-- Dùng cơ chế tìm client IP của framework/gateway **được cấu hình chính xác danh sách trusted proxy và thứ tự hop**.
-- Không cho request đi thẳng vào backend bỏ qua edge đã kiểm chứng.
-- Truyền IP/zone xuống service nội bộ qua **metadata có nguồn đã xác thực** hoặc ngữ cảnh request đáng tin; không biến chuỗi HTTP tùy ý thành thuộc tính phân quyền.
-- Nếu không thể xác định nguồn đáng tin, đánh dấu `UNKNOWN` và áp chính sách an toàn.
+- Identify **which proxies are trusted**, based on deployed addresses or connection topology.
+- At the first boundary controlled by the organization, strip or normalize externally supplied headers as needed.
+- Use the framework/gateway's client IP resolution mechanism **precisely configured with the trusted proxy list and hop order**.
+- Disallow requests reaching the backend directly while bypassing the verified edge.
+- Propagate IP/zone to internal services via **metadata with verified provenance** or trusted request context; never turn arbitrary HTTP strings into authorization attributes.
+- If a trusted source cannot be determined, mark `UNKNOWN` and apply a safe policy.
 
-**Không tự viết thuật toán “lấy IP đầu trong X-Forwarded-For” như một quy tắc dùng được cho mọi hệ thống.** Cách xác định hop tin cậy phụ thuộc chuỗi proxy thật và cấu hình của từng framework.
+**Do not hand-roll an algorithm like “take the first IP in X-Forwarded-For” as a universal rule.** How trusted hops are resolved depends on the real proxy chain and each framework's configuration.
 
-## 6. GeoIP, VPN, NAT và mạng di động: hiểu đúng giới hạn
+## 6. GeoIP, VPN, NAT, and Cellular Networks: Understanding the Limits
 
-Một phép tra cứu GeoIP có thể trả `country=VN`, `region=...` hoặc thành phố ước lượng. Những giá trị này có thể hữu ích cho **phát hiện bất thường**, nhưng cần tránh các kết luận quá mạnh.
+A GeoIP lookup may return `country=VN`, `region=...`, or an estimated city. These values can be useful for **anomaly detection**, but overly strong conclusions must be avoided.
 
-| Tình huống | Điều có thể xảy ra | Hệ quả thiết kế |
+| Scenario | What Can Happen | Design Consequence |
 |---|---|---|
-| **VPN doanh nghiệp** | IP lộ ra là egress của VPN, không phải nơi thiết bị đang ở | Đừng suy vị trí người dùng chỉ từ egress |
-| **Proxy/CDN** | IP của trung gian khác IP client | Phải xác định trusted proxy chain |
-| **NAT/CGNAT** | Nhiều người dùng dùng chung IP public | Không dùng IP như định danh user |
-| **Mạng di động** | Egress có thể ở tỉnh/quốc gia khác với thiết bị | GeoIP có thể sai hoặc biến động |
-| **IPv6 và prefix thay đổi** | IP thay đổi theo mạng/thiết bị/chính sách | Không hard-code hoặc bỏ qua IPv6 |
-| **IP thuộc ISP/cloud** | Khu vực của IP/đơn vị đăng ký có thể lệch vị trí user | Giải thích vị trí là ước lượng |
-| **Thiết bị đi du lịch** | Vị trí biến đổi hợp pháp | Hạn chế khóa nhầm và có luồng xác minh |
-| **GPS giả mạo** | Client có thể báo vị trí không đúng | Không dùng tín hiệu client làm bằng chứng duy nhất |
+| **Corporate VPN** | Exposed IP is the VPN egress, not where the device is located | Do not infer user location solely from egress |
+| **Proxy/CDN** | Intermediary IP differs from client IP | Must determine the trusted proxy chain |
+| **NAT/CGNAT** | Many users share one public IP | Do not use IP as a user identifier |
+| **Cellular network** | Egress may be in a different province/country from the device | GeoIP can be inaccurate or fluctuate |
+| **IPv6 and changing prefixes** | IP changes by network/device/policy | Do not hardcode or ignore IPv6 |
+| **ISP/cloud-owned IP** | Region of the IP/registrant may diverge from user location | Treat location as an estimate |
+| **Traveling device** | Location legitimately changes | Avoid false lockouts and provide verification flows |
+| **Spoofed GPS** | Client can report false coordinates | Do not use client signals as sole proof |
 
-Không nên nói “GeoIP xác định chính xác vị trí nhân viên” hoặc “IP của một quốc gia chứng minh dữ liệu không rời khỏi quốc gia”. Nếu phải đáp ứng yêu cầu lưu trữ/xử lý dữ liệu theo khu vực, cần kiến trúc và kiểm soát xử lý dữ liệu thích hợp; **GeoIP một mình không phải bằng chứng tuân thủ**.
+Never claim “GeoIP pinpoints an employee's exact location” or “an IP in a country proves data never leaves that country.” If data residency/processing requirements must be met, appropriate data-handling architecture and controls are needed; **GeoIP alone is not compliance proof**.
 
-### Impossible travel: tín hiệu nghi ngờ, không phải bản án
+### Impossible Travel: A Suspicious Signal, Not a Verdict
 
-Hai lần đăng nhập được GeoIP báo ở hai quốc gia cách xa nhau trong thời gian ngắn có thể gợi ý rủi ro. Nhưng VPN, chuyển egress, dữ liệu GeoIP sai hoặc dịch vụ proxy đều có thể tạo hiện tượng này.
+Two logins reported by GeoIP in distant countries within a short interval can suggest risk. However, VPNs, egress switches, stale GeoIP data, or proxy services can also produce this phenomenon.
 
-Tùy policy, hệ thống có thể:
+Depending on policy, the system can:
 
-- Yêu cầu xác minh lại danh tính hoặc MFA.
-- Tăng theo dõi trong phiên.
-- Tạm chặn action nhạy cảm nếu rủi ro chưa được giải quyết.
-- Cung cấp kênh phục hồi cho người dùng đi công tác hợp lệ.
+- Require identity re-verification or MFA.
+- Increase session monitoring.
+- Temporarily block sensitive actions until the risk is resolved.
+- Provide a recovery path for legitimate business travelers.
 
-Không nên dùng quy tắc “impossible travel = tài khoản bị tấn công” để tự kết luận khi chưa đối chiếu các tín hiệu khác.
+Do not use a rule like “impossible travel = compromised account” to draw automatic conclusions without cross-checking other signals.
 
-## 7. Vùng mạng tin cậy và địa điểm địa lý là hai policy khác nhau
+## 7. Trusted Network Zones and Geographic Location Are Two Different Policies
 
-Một tổ chức có thể quy định xuất dữ liệu nhân sự chỉ qua **kênh mạng doanh nghiệp đã xác thực**:
+An organization may mandate that HR data exports happen only over an **authenticated corporate network channel**:
 
 ~~~text
 requiredNetworkZone = corporate
 ~~~
 
-Đây là yêu cầu về **đường truy cập/kênh mạng**, không phải “thiết bị phải ở tòa nhà văn phòng”.
+This is a requirement on the **access path/network channel**, not “the device must be inside an office building.”
 
-Ngược lại, quy định chỉ hoạt động ở một khu vực địa lý:
+Conversely, a rule allowing operations only in a geographic region:
 
 ~~~text
 allowedGeoCountries = [VN, SG]
 ~~~
 
-dựa vào GeoIP chỉ cung cấp **tín hiệu ước lượng**. Đối với kiểm soát có hậu quả lớn, policy cần nói rõ độ tin cậy/ngoại lệ và tránh nhầm yếu tố địa lý với yêu cầu pháp lý được bảo đảm tuyệt đối.
+relies on GeoIP and provides only an **estimated signal**. For high-consequence controls, the policy must state acceptable confidence/exceptions clearly and avoid confusing geographic heuristics with guaranteed legal compliance.
 
-Một chiến lược thường phù hợp:
+A generally appropriate strategy:
 
-| Hoạt động | Tín hiệu vị trí | Hành vi policy minh họa |
+| Activity | Location Signal | Illustrative Policy Behavior |
 |---|---|---|
-| Đọc lịch nội bộ | Không bắt buộc | Kiểm role, tenant và dữ liệu |
-| Đọc tài liệu nhạy cảm | Mạng lạ là tín hiệu rủi ro | Có thể yêu cầu MFA mới |
-| Sửa tài liệu dự án | Mạng/thiết bị và trạng thái resource | Policy role/owner vẫn bắt buộc |
-| Xuất dữ liệu lương | Kênh mạng được quản trị + thiết bị/MFA | Chỉ cấp sau khi đủ điều kiện |
-| Thay role tenant admin | Thiết bị quản lý/MFA/bước phê duyệt | Tăng kiểm soát, không phụ thuộc GeoIP duy nhất |
-| Đăng nhập từ nơi mới | GeoIP và lịch sử đăng nhập | Xem xét step-up, tránh coi vị trí là danh tính |
+| Reading internal calendar | Not required | Check role, tenant, and data |
+| Reading sensitive documents | Unfamiliar network is a risk signal | May require fresh MFA |
+| Editing project documents | Network/device and resource state | Role/owner policy remains mandatory |
+| Exporting payroll data | Managed network channel + device/MFA | Grant only when all conditions are met |
+| Changing tenant admin roles | Managed device/MFA/approval step | Increase controls, do not rely solely on GeoIP |
+| Logging in from a new place | GeoIP and login history | Consider step-up; avoid treating location as identity |
 
-**Permission vẫn được cấp theo nhu cầu công việc.** Vùng mạng đáng tin không tự trao `payroll.export` cho một người không có role phù hợp.
+**Permissions are still granted based on job need.** A trusted network zone does not automatically give `payroll.export` to someone lacking the proper role.
 
-## 8. Tình huống xuyên suốt: hai tenant và một action nhạy cảm
+## 8. End-to-End Scenario: Two Tenants and a Sensitive Action
 
-Giả sử một nền tảng SaaS có:
+Suppose a SaaS platform has:
 
 ~~~text
 Tenant t1:
@@ -277,34 +277,34 @@ Resources:
   payroll44: tenant=t2, classification=restricted
 ~~~
 
-**Chính sách minh họa**:
+**Illustrative policy**:
 
-1. `report.read` được cấp cho `analyst`, `payroll_exporter` và `tenant_admin` khi tài nguyên cùng tenant, account/membership đang hoạt động.
-2. `payroll.export` chỉ được xem xét cho role `payroll_exporter` trong tenant chứa payroll.
-3. Để export, yêu cầu **networkZone=corporate**, thiết bị quản lý và MFA gần thời điểm thao tác.
-4. Tín hiệu GeoIP nằm ngoài khu vực quen thuộc có thể kích hoạt kiểm tra rủi ro, nhưng **không tự cấp hoặc thay thế quyền export**.
-5. Nếu thiếu một dữ kiện bắt buộc cho export hoặc policy không đánh giá được, **không thực thi**.
+1. `report.read` is granted to `analyst`, `payroll_exporter`, and `tenant_admin` when the resource is in the same tenant and the account/membership is active.
+2. `payroll.export` is considered only for the `payroll_exporter` role within the tenant owning the payroll.
+3. Export requires **networkZone=corporate**, a managed device, and MFA close to operation time.
+4. A GeoIP signal outside familiar regions may trigger risk checks, but **never grants or substitutes for export permission**.
+5. If a mandatory fact for export is missing or the policy cannot be evaluated, **do not execute**.
 
-### Ma trận quyết định
+### Decision Matrix
 
-| Request và ngữ cảnh | Kết quả | Vì sao |
+| Request and Context | Result | Why |
 |---|---|---|
-| `u17` đọc `report42` từ mạng công cộng | `PERMIT` | Analyst t1 có quyền read; network không bắt buộc cho action này |
-| `u17` export `payroll43` từ văn phòng | `DENY` | Không có role export |
-| `u18` export `payroll43` qua corporate gateway, thiết bị quản lý, MFA mới | `PERMIT` | Đúng role, tenant và context |
-| `u18` export `payroll43` từ mạng công cộng | `DENY` | Không đạt network requirement |
-| `u18` export `payroll43` với MFA đã quá hạn | Chặn, có thể yêu cầu MFA lại | Không dùng phiên MFA cũ |
-| `u19` export `payroll43` | `DENY` | Tenant admin không tự có quyền dữ liệu lương |
-| `u17` đọc `report42` nhưng resource tenant được khai là t2 | `DENY` | Tenant thực của resource không khớp |
-| `u18` export `payroll44` ở tenant t2 | `DENY` | Role t1 không cấp quyền t2 |
-| `u20` export `payroll44` nhưng networkZone không xác minh được | Không `PERMIT` | Thiếu dữ kiện bắt buộc |
-| Client tự gửi `networkZone=corporate` trong body | Không tăng quyền | Giá trị client tự khai không có thẩm quyền |
+| `u17` reads `report42` from a public network | `PERMIT` | Analyst in t1 has read permission; network is not required for this action |
+| `u17` exports `payroll43` from the office | `DENY` | Lacks export role |
+| `u18` exports `payroll43` via corporate gateway, managed device, fresh MFA | `PERMIT` | Valid role, tenant, and context |
+| `u18` exports `payroll43` from a public network | `DENY` | Fails network requirement |
+| `u18` exports `payroll43` with expired MFA | Blocked, may require re-MFA | Do not reuse stale MFA session |
+| `u19` exports `payroll43` | `DENY` | Tenant admin does not automatically have payroll data rights |
+| `u17` reads `report42` while claiming resource tenant is t2 | `DENY` | True tenant of resource does not match |
+| `u18` exports `payroll44` in tenant t2 | `DENY` | Role in t1 grants no access in t2 |
+| `u20` exports `payroll44` when networkZone cannot be verified | Not `PERMIT` | Missing required fact |
+| Client sends `networkZone=corporate` in body | No privilege escalation | Client-declared value has no authority |
 
-Một quy tắc có thể có **đầu vào location đáng tin nhưng vẫn DENY**, vì quyền theo role và tenant mới là điều kiện nền. Đó là ý nghĩa của **location as an additional authorization factor**, không phải “location grants permission”.
+A rule can have **trusted location input and still DENY**, because role and tenant permissions are the foundational requirements. That is the meaning of **location as an additional authorization factor**, not “location grants permission.”
 
-## 9. Kết hợp RBAC, ABAC, object-level và tenant với vị trí
+## 9. Combining RBAC, ABAC, Object-Level, and Tenant Controls with Location
 
-Mô hình logic:
+Logical model:
 
 ~~~text
 ALLOW = authenticatedSubject
@@ -315,73 +315,73 @@ ALLOW = authenticatedSubject
   AND noEffectiveDeny
 ~~~
 
-Đối với `payroll.export` của ví dụ:
+For `payroll.export` in the example:
 
 ~~~text
-PERMIT khi:
-  subject chưa bị đình chỉ
-  AND membership của subject đang active
+PERMIT when:
+  subject is not suspended
+  AND subject's membership is active
   AND membership.tenantId = payroll.tenantId
   AND membership.role = payroll_exporter
   AND action = payroll.export
   AND payroll.classification = restricted
-  AND networkZone = corporate từ nguồn đáng tin
-  AND deviceManaged = true từ hệ thống có thẩm quyền
-  AND MFA đã được xác minh gần đây
-  AND không có ràng buộc chặn khác
-Ngược lại: không thực thi export
+  AND networkZone = corporate from a trusted source
+  AND deviceManaged = true from an authoritative system
+  AND MFA has been recently verified
+  AND no other blocking constraint applies
+Otherwise: do not execute export
 ~~~
 
-Cần thiết kế rõ điều kiện **theo từng action**:
+Conditions must be designed explicitly **per action**:
 
-- Quyền `report.read` không tự cho `payroll.export`.
-- `payroll_exporter@t1` không áp dụng cho tenant `t2`.
-- `networkZone=corporate` không bù được membership đã bị thu hồi.
-- Grant object-level chỉ áp dụng đúng ID/tập resource đã cấp.
-- Action export hàng loạt phải lọc **từng bản ghi và trường** theo phạm vi được phép.
-- Điều kiện khu vực không thay thế các ràng buộc SoD hoặc việc phê duyệt quy trình.
+- `report.read` does not imply `payroll.export`.
+- `payroll_exporter@t1` does not apply to tenant `t2`.
+- `networkZone=corporate` does not compensate for a revoked membership.
+- Object-level grants apply strictly to the granted resource ID/set.
+- Bulk export actions must filter **every record and field** by allowed scope.
+- Regional conditions do not replace SoD constraints or workflow approvals.
 
-**Deny by default:** không biết vị trí khi vị trí là điều kiện bắt buộc thì không giả định đó là vùng được phép. Với action không cần location, không nhất thiết chặn chỉ vì GeoIP không hoạt động.
+**Deny by default:** unknown location when location is a mandatory condition must never be assumed to be an allowed zone. For actions that do not require location, there is no need to block solely because GeoIP is down.
 
-## 10. Kiến trúc PEP – PDP – PIP – PAP cho địa điểm truy cập
+## 10. PEP – PDP – PIP – PAP Architecture for Access Location
 
 ~~~mermaid
 flowchart TD
-    A[Client gọi API] --> B[Trusted edge hoặc gateway]
-    B --> C[Xác thực subject, tạo context tin cậy]
-    C --> D[PEP xác định action + resource]
-    D --> E[PIP tải membership resource thiết bị và mạng]
-    F[PAP cung cấp policy và version] --> G[PDP đánh giá ABAC RBAC context]
+    A[Client calls API] --> B[Trusted edge or gateway]
+    B --> C[Authenticate subject, build trusted context]
+    C --> D[PEP identifies action + resource]
+    D --> E[PIP loads membership resource device and network]
+    F[PAP supplies policy and version] --> G[PDP evaluates ABAC RBAC context]
     E --> G
     G --> H{Final decision}
-    H -- PERMIT --> I[PEP thực thi nghĩa vụ và hành động]
-    H -- DENY --> J[PEP chặn]
-    H -- Cần step-up --> K[Yêu cầu bước xác minh và đánh giá lại]
-    I --> L[Audit và outcome]
+    H -- PERMIT --> I[PEP enforces obligations and action]
+    H -- DENY --> J[PEP blocks]
+    H -- Step-up needed --> K[Require verification step and re-evaluate]
+    I --> L[Audit and outcome]
     J --> L
     K --> L
 ~~~
 
-| Thành phần | Vai trò với location-aware access |
+| Component | Role in Location-Aware Access |
 |---|---|
-| **Trusted edge/gateway** | Xác định IP/đường mạng theo cấu hình proxy tin cậy, bỏ thông tin không đáng tin |
-| **PIP (Policy Information Point)** | Chuẩn hóa thuộc tính network zone, GeoIP và trạng thái thiết bị; lấy dữ kiện resource/membership |
-| **PAP (Policy Administration Point)** | Quản lý yêu cầu nào cần corporate network, MFA, vùng được phép và ngoại lệ |
-| **PDP (Policy Decision Point)** | Đánh giá policy trên subject, action, resource và context đã xác minh |
-| **PEP (Policy Enforcement Point)** | Chặn hoặc thực thi ở server; nếu cần MFA thì không thực hiện action trước khi đánh giá lại |
-| **Audit/observability** | Theo dõi nguồn/độ mới của tín hiệu và lý do quyết định, tránh lộ dữ liệu vị trí chi tiết |
+| **Trusted edge/gateway** | Determines IP/network path per trusted proxy config, discards untrusted info |
+| **PIP (Policy Information Point)** | Normalizes network zone, GeoIP, and device state attributes; fetches resource/membership facts |
+| **PAP (Policy Administration Point)** | Manages which requests need corporate network, MFA, allowed regions, and exceptions |
+| **PDP (Policy Decision Point)** | Evaluates policy over verified subject, action, resource, and context |
+| **PEP (Policy Enforcement Point)** | Blocks or executes on the server; if MFA is needed, does not execute before re-evaluation |
+| **Audit/observability** | Tracks provenance/freshness of signals and decision reasons, avoiding fine-grained location exposure |
 
-Không bắt buộc phải tạo một microservice PIP riêng. Tầng middleware/repository chịu trách nhiệm xây context đáng tin cũng có thể đóng vai trò PIP. Điều cốt lõi là **mọi đường thực thi phải dùng cùng hợp đồng và chính sách**.
+A separate PIP microservice is not mandatory. A middleware/repository layer responsible for building trusted context can also act as the PIP. The key is that **every execution path uses the same contract and policy**.
 
-### “Step-up required” là gì?
+### What Is “Step-up Required”?
 
-Một số ứng dụng có thể trả kết quả nghiệp vụ `STEP_UP_REQUIRED` để yêu cầu MFA mới. Đây **không phải PERMIT**. PEP phải chặn hành động hiện tại và chỉ tiếp tục sau khi người dùng hoàn tất bước xác minh, rồi **đánh giá lại policy trên request và context mới**.
+Some applications can return a business outcome `STEP_UP_REQUIRED` to request fresh MFA. This is **not PERMIT**. The PEP must halt the current action and proceed only after the user completes verification, then **re-evaluate the policy against the new request and context**.
 
-Cần phân biệt kết quả nghiệp vụ này với những effect của policy engine cụ thể, ví dụ `Permit`, `Deny`, `NotApplicable`, `Indeterminate`. Dù dùng mô hình nào, **chỉ quyết định cuối cùng PERMIT hợp lệ mới cho phép thực thi**.
+This business outcome should be distinguished from concrete policy engine effects such as `Permit`, `Deny`, `NotApplicable`, `Indeterminate`. Whichever model is used, **only a valid final PERMIT decision allows execution**.
 
-## 11. TypeScript: mô hình dữ liệu location có nguồn gốc tin cậy
+## 11. TypeScript: Location Data Model with Trusted Provenance
 
-Ví dụ dưới đây cố tình **không** đặt `ipAddress`, `networkZone` hoặc `geoIpCountry` vào request body của client. Các giá trị được tạo ở server qua edge/network adapter đã cấu hình.
+The example below intentionally **does not** place `ipAddress`, `networkZone`, or `geoIpCountry` in the client's request body. Values are produced on the server via a configured edge/network adapter.
 
 ~~~ts
 type Role = "viewer" | "analyst" | "payroll_exporter" | "tenant_admin";
@@ -407,9 +407,9 @@ type Resource = {
 };
 
 type LocationContext = {
-  // Được suy ra từ trusted edge và dịch vụ nguồn thuộc tính.
+  // Derived from trusted edge and attribute provider services.
   networkZone: "corporate" | "public" | "unknown";
-  geoIpCountry: string | null; // Chỉ là ước lượng từ IP.
+  geoIpCountry: string | null; // Estimate from IP only.
   source: "verified_edge" | "unknown";
   observedAtMs: number | null;
 };
@@ -438,18 +438,18 @@ const stepUp = (reasonCode: string): Decision => ({
 });
 ~~~
 
-Đặc điểm cần chú ý:
+Characteristics to note:
 
-- `location.source` mô tả nơi xây dựng thông tin, **không khẳng định GeoIP có độ chính xác tuyệt đối**.
-- `networkZone=unknown` khác với `public`; một nguồn lỗi không được giả mạo thành corporate.
-- `deviceManaged=null` biểu thị không xác minh được, không được tự coi là true.
-- `mfaVerifiedAtMs` phải do hệ thống xác thực/MFA quản lý, không phải timestamp do client đưa.
-- `nowMs` được xác định bởi server.
-- Đây là các kiểu TypeScript; dữ liệu runtime vẫn cần validation thực tế ở adapter.
+- `location.source` describes where the information was constructed, **not that GeoIP has absolute accuracy**.
+- `networkZone=unknown` differs from `public`; a failing source must never be spoofed as corporate.
+- `deviceManaged=null` indicates unverifiable status, and must not be assumed true.
+- `mfaVerifiedAtMs` must be managed by the authentication/MFA system, not a client-supplied timestamp.
+- `nowMs` is determined by the server.
+- These are TypeScript types; runtime data still requires actual validation in the adapter.
 
-## 12. TypeScript: đánh giá policy có kiểm tra location
+## 12. TypeScript: Evaluating a Policy with Location Checks
 
-Chính sách dưới đây triển khai ví dụ mục 8: `report.read` chỉ cần quyền trong tenant, còn `payroll.export` cần cả role và các điều kiện mạng/thiết bị/MFA.
+The policy below implements the section 8 example: `report.read` requires only tenant permissions, whereas `payroll.export` requires both the role and network/device/MFA conditions.
 
 ~~~ts
 const MFA_MAX_AGE_MS = 5 * 60 * 1000;
@@ -530,24 +530,24 @@ function evaluatePolicy(
     return permit("SENSITIVE_EXPORT_ALLOWED");
   }
 
-  // Bảo vệ runtime khi xuất hiện action chưa biết.
+  // Runtime guard when an unknown action appears.
   return deny("UNKNOWN_ACTION");
 }
 ~~~
 
-**Ý nghĩa của thứ tự điều kiện:**
+**Significance of condition ordering:**
 
-1. Kiểm tài khoản, membership, tenant trước mọi nhánh `PERMIT`.
-2. Kiểm action và loại resource, tránh dùng quyền đọc báo cáo để export payroll.
-3. Với export nhạy cảm, kiểm **nguồn và độ mới của ngữ cảnh mạng**, không chỉ so chuỗi `networkZone`.
-4. Điều kiện corporate network được tính ở **server** và vẫn không tự cấp quyền.
-5. Thiết bị phải được xác nhận là quản lý.
-6. MFA quá hạn dẫn đến yêu cầu step-up; **không thực hiện export** cho đến khi xác minh và đánh giá lại.
-7. `geoIpCountry` được cung cấp cho hệ thống rủi ro/audit, nhưng **không tự dùng làm hard gate** trong chính sách mẫu vì tính chính xác của GeoIP có giới hạn.
+1. Check account, membership, and tenant before any `PERMIT` branch.
+2. Check action and resource type, preventing report read permissions from being used to export payroll.
+3. For sensitive exports, check **provenance and freshness of network context**, not just `networkZone` string equality.
+4. The corporate network condition is computed on the **server** and still does not grant permissions on its own.
+5. The device must be verified as managed.
+6. Stale MFA results in a step-up request; **do not perform the export** until verification and re-evaluation succeed.
+7. `geoIpCountry` is provided to the risk/audit system, but **is not used as a hard gate** in the sample policy because GeoIP accuracy is limited.
 
-Nếu một tổ chức có policy geofence bắt buộc, phải định nghĩa rõ độ tin cậy có thể chấp nhận, trường hợp không xác định, cơ chế xử lý sai lệch và trách nhiệm pháp lý/nghiệp vụ. Không mặc định lấy cùng luật geofence cho tất cả action.
+If an organization has a mandatory geofence policy, it must explicitly define acceptable confidence, unknown-state handling, discrepancy resolution, and legal/business responsibility. Never apply the same geofence rule to all actions by default.
 
-### Thử cùng user ở hai context
+### Testing the Same User in Two Contexts
 
 ~~~ts
 const user: Subject = { id: "u18", suspended: false };
@@ -596,15 +596,15 @@ expect(evaluatePolicy(
 ).effect).toBe("STEP_UP_REQUIRED");
 ~~~
 
-Với trường hợp `STEP_UP_REQUIRED`, API chỉ phát challenge và giữ request không thực thi; sau MFA thành công phải xây lại context, xác thực action/resource một lần nữa rồi quyết định mới.
+In the `STEP_UP_REQUIRED` case, the API only issues a challenge and leaves the request unexecuted; after MFA succeeds, the context must be rebuilt, the action/resource verified again, and a new decision made.
 
-## 13. Xây location context tại server: không cho client tự chọn vùng mạng
+## 13. Building Location Context on the Server: Do Not Let Clients Pick Their Network Zone
 
-Ví dụ dưới minh họa **hợp đồng** với trusted edge, không giả vờ rằng có thể kiểm chứng IP thật từ một chuỗi header tùy ý.
+The example below illustrates a **contract** with a trusted edge, rather than pretending a real IP can be verified from an arbitrary header string.
 
 ~~~ts
 type VerifiedEdgeMetadata = {
-  // Chỉ được tạo sau khi đã xác thực nguồn và proxy chain.
+  // Created only after authenticating source and proxy chain.
   clientIp: string | null;
   trusted: boolean;
   observedAtMs: number;
@@ -657,35 +657,35 @@ async function buildLocationContext(
 }
 ~~~
 
-**Quan trọng:** `VerifiedEdgeMetadata` là interface giả định đầu vào **đã được xác minh ở ranh giới tin cậy**. Chỉ có field `trusted: true` trong một object TypeScript **không làm nó an toàn**; object phải do middleware/gateway tin cậy tạo ra và không thể bị người dùng ghi đè.
+**Important:** `VerifiedEdgeMetadata` is an interface assuming inputs **already verified at the trust boundary**. Merely having `trusted: true` in a TypeScript object **does not make it safe**; the object must be constructed by trusted middleware/gateway and must not be overridable by the user.
 
-### Nhận diện mạng doanh nghiệp bằng CIDR
+### Identifying Corporate Networks Using CIDR
 
-Nếu classifier sử dụng CIDR, phải dùng parser/thư viện xử lý địa chỉ IP chuẩn, có hỗ trợ IPv4/IPv6, canonicalization, prefix và lỗi dữ liệu. Không làm kiểu:
+If the classifier uses CIDR, use a standard IP parsing/handling library supporting IPv4/IPv6, canonicalization, prefixes, and malformed inputs. Never do things like:
 
 ~~~ts
-// SAI: "10.1." là so chuỗi, không phải kiểm định CIDR.
+// WRONG: "10.1." is string matching, not CIDR validation.
 const corporate = ip.startsWith("10.1.");
 ~~~
 
-Địa chỉ private, IP nội bộ hoặc địa chỉ đến từ VPN **không tự chứng minh** thiết bị đã xác thực với doanh nghiệp. Đối với policy nhạy cảm, có thể yêu cầu bằng chứng kết nối VPN/gateway, client/device identity hoặc cơ chế quản lý truy cập mạng thay vì chỉ kiểm xem IP nằm trong dải.
+Private addresses, internal IPs, or addresses arriving over a VPN **do not by themselves prove** a device has authenticated to the enterprise. For sensitive policies, require VPN/gateway connection evidence, client/device identity, or network access controls rather than merely checking IP range membership.
 
-Tương tự, nếu API nằm sau nhiều proxy, classifier phải nhận IP do edge đã xác định; không tự lấy `X-Forwarded-For` từ HTTP request không tin cậy.
+Likewise, if an API sits behind multiple proxies, the classifier must receive the edge-determined IP; do not pull `X-Forwarded-For` directly from untrusted HTTP requests.
 
-## 14. SQL: lấy dữ liệu tenant và resource để tránh cấp quyền sai phạm vi
+## 14. SQL: Fetching Tenant and Resource Data to Prevent Mis-Scoped Grants
 
-Dù tín hiệu location rất đáng tin, request vẫn phải qua kiểm tra **resource** và **membership**. Ví dụ:
+Even when location signals are highly trustworthy, requests must still pass **resource** and **membership** checks. Example:
 
 ~~~sql
--- $1 = userId từ phiên xác thực
--- $2 = tenantId được yêu cầu và đã validate
+-- $1 = userId from authenticated session
+-- $2 = requested and validated tenantId
 SELECT user_id, tenant_id, role, active
 FROM tenant_memberships
 WHERE user_id = $1
   AND tenant_id = $2;
 ~~~
 
-Truy vấn payroll theo đúng tenant:
+Querying payroll within the right tenant:
 
 ~~~sql
 -- $1 = payrollId, $2 = tenantId
@@ -695,25 +695,25 @@ WHERE id = $1
   AND tenant_id = $2;
 ~~~
 
-Nếu chỉ dùng `payrollId` và bỏ tenant, người dùng có thể đoán ID của đối tượng ở tổ chức khác. Location không khắc phục được **Broken Object Level Authorization (BOLA/IDOR)**.
+Querying only by `payrollId` and omitting tenant allows users to guess object IDs in other organizations. Location does not fix **Broken Object Level Authorization (BOLA/IDOR)**.
 
-Đối với export nhạy cảm, hệ thống cần bảo đảm mọi bản ghi thuộc **đúng scope cho phép**. Một `PERMIT` cho một tài liệu bảng lương không được tái sử dụng như quyền xuất cả tenant.
+For sensitive exports, the system must ensure every record belongs to **the exact authorized scope**. A `PERMIT` for one payroll document must not be reused as permission to export the entire tenant.
 
-### Về kiểm tra ở thời điểm thực thi
+### Checks at Execution Time
 
-Nếu `u18` được PERMIT lúc membership còn hiệu lực nhưng role bị thu hồi ngay trước khi tạo file export, cần cơ chế bảo đảm quyền hiện hành phù hợp ở thời điểm chạy. Tùy độ nhạy có thể:
+If `u18` receives `PERMIT` while membership is active, yet the role is revoked right before generating the export file, there must be a mechanism ensuring current permissions still hold at runtime. Depending on sensitivity, you can:
 
-- Tái đánh giá role và phạm vi resource khi worker bắt đầu chạy.
-- Thực hiện truy vấn có điều kiện hoặc bảo vệ bằng transaction phù hợp.
-- Khóa phạm vi job theo resource IDs và phiên bản quyền/policy theo thiết kế.
-- Vô hiệu hóa job khi quyền bị thu hồi.
-- Bảo vệ quyền **download file kết quả** riêng, không chỉ quyền tạo export.
+- Re-evaluate role and resource scope when the worker starts executing.
+- Perform conditional queries or protect with appropriate transactions.
+- Lock job scope to specific resource IDs and permission/policy versions per design.
+- Invalidate pending jobs upon permission revocation.
+- Protect **result file download permission** separately, not just export creation permission.
 
-Đây là vấn đề **TOCTOU**; một quyết định PERMIT trong request cũ không phải quyền vĩnh viễn.
+This is a **TOCTOU** issue; a `PERMIT` decision in an earlier request is not a permanent permission.
 
-## 15. Tích hợp PEP vào API và xử lý step-up an toàn
+## 15. Integrating the PEP into APIs and Handling Step-Up Safely
 
-Ví dụ endpoint export:
+Example export endpoint:
 
 ~~~ts
 async function exportPayroll(request: Request) {
@@ -730,7 +730,7 @@ async function exportPayroll(request: Request) {
   ]);
   if (!membership || !resource) return http(404);
 
-  // Ngữ cảnh được xây bởi middleware/adapter tin cậy của server.
+  // Context is constructed by trusted server middleware/adapter.
   const context = await securityContextForRequest(request, tenantId);
 
   const decision = evaluatePolicy(
@@ -744,7 +744,7 @@ async function exportPayroll(request: Request) {
     return http(403);
   }
 
-  // Backend/worker phải tái kiểm tra quyền, tenant và scope khi cần.
+  // Backend/worker must re-check permission, tenant, and scope as needed.
   const job = await payrollExports.createAuthorizedJob({
     actorId: actor.id,
     tenantId, payrollId,
@@ -755,63 +755,63 @@ async function exportPayroll(request: Request) {
 }
 ~~~
 
-Đây là pseudocode server; các interface `Request`, `http`, `securityContextForRequest` và repository cần được triển khai theo framework. `createAuthorizedJob` phải xác minh quy tắc cho phép và giới hạn dữ liệu theo hợp đồng, không được tự tin rằng việc tạo job thành công nghĩa là worker sau đó luôn được export.
+This is server pseudocode; `Request`, `http`, `securityContextForRequest`, and repository interfaces must be implemented per your framework. `createAuthorizedJob` must verify authorization rules and data limits per contract, rather than assuming that creating a job guarantees the worker may always export later.
 
-**PEP phải kiểm tra mọi đường gọi có hiệu ứng tương đương**, bao gồm REST, GraphQL, gRPC, admin console, batch, internal service, scheduler và worker. Một nút trên frontend chỉ hiện trong văn phòng không có giá trị bảo vệ nếu API cho gọi trực tiếp.
+**The PEP must check every entry point with equivalent effect**, including REST, GraphQL, gRPC, admin consoles, batches, internal services, schedulers, and workers. A frontend button shown only in the office provides zero protection if the API can be called directly.
 
-### Phản hồi khi vị trí không đạt
+### Responses When Location Requirements Fail
 
-Không nhất thiết mọi trường hợp mạng không đúng đều trả cùng mã HTTP. Hợp đồng API có thể dùng `403`, thông điệp yêu cầu kết nối mạng hợp lệ, hoặc luồng xác minh bổ sung. Tuy nhiên:
+Not every failed network condition needs to return the same HTTP status code. The API contract may use `403`, a message requiring a valid network connection, or an additional verification flow. However:
 
-- Không cung cấp dữ liệu nhạy cảm trước khi đủ điều kiện.
-- Không trả chi tiết mạng nội bộ vượt nhu cầu.
-- Không chuyển `DENY` thành `PERMIT` vì người dùng bấm lại nút.
-- Tránh vòng lặp MFA: nếu điều kiện còn thiếu là corporate network thì MFA lại **không thể thay thế** điều kiện đó, trừ khi policy cho phép lộ trình ngoại lệ tường minh.
+- Do not supply sensitive data before requirements are met.
+- Do not leak internal network details beyond necessity.
+- Do not turn `DENY` into `PERMIT` just because the user clicks retry.
+- Avoid MFA loops: if the missing condition is the corporate network, MFA **cannot substitute** for that condition unless policy provides an explicit exception path.
 
-## 16. Cache, thay đổi địa điểm và tính liên tục của phiên
+## 16. Caching, Location Changes, and Session Continuity
 
-Một cache decision có thể lưu:
+A decision cache might store:
 
 ~~~text
 09:00  (u18, payroll.export, payroll43) -> PERMIT
-09:10  user chuyển từ corporate network sang public network
-09:15  request export mới dùng PERMIT từ cache cũ
+09:10  user moves from corporate network to public network
+09:15  new export request uses PERMIT from stale cache
 ~~~
 
-Nếu cache không chứa context mạng và độ mới, hệ thống đã **tái sử dụng quyết định sai điều kiện**.
+If the cache excludes network context and freshness, the system **reuses a decision under invalid conditions**.
 
-Các yếu tố cần quản lý:
+Factors to manage:
 
-| Vấn đề | Giải pháp phù hợp |
+| Concern | Appropriate Solution |
 |---|---|
-| **Khóa cache** | Phân biệt subject, action, resource, tenant, policy version và location-relevant context |
-| **TTL** | Ngắn cho action nhạy cảm; có thể chọn không cache final decision |
-| **Network changes** | Tái xác định source IP/zone theo request hoặc khi thay đổi tín hiệu |
-| **MFA age** | Kiểm soát thời hạn từ timestamp server; không dùng cờ Boolean vô thời hạn |
-| **Device posture** | Có cơ chế cập nhật/thu hồi khi thiết bị không còn compliant |
-| **Role revocation** | Invalidate hoặc tái đọc membership theo mức đảm bảo cần thiết |
-| **GeoIP DB version** | Biết dữ liệu ước lượng lấy từ phiên bản nguồn nào khi cần điều tra |
-| **Lỗi nguồn vị trí** | Không mặc định thành corporate; tránh fail-open |
-| **Job bất đồng bộ** | Xác định thời điểm tái đánh giá quyền và scope |
+| **Cache key** | Distinguish subject, action, resource, tenant, policy version, and location-relevant context |
+| **TTL** | Short for sensitive actions; may choose not to cache final decisions |
+| **Network changes** | Re-determine source IP/zone per request or when signals change |
+| **MFA age** | Enforce expiration using server timestamps; avoid unbounded boolean flags |
+| **Device posture** | Have update/revocation mechanisms when a device becomes non-compliant |
+| **Role revocation** | Invalidate or re-read membership at the required assurance level |
+| **GeoIP DB version** | Know which source version produced estimates for investigations |
+| **Location source failure** | Never default to corporate; avoid fail-open |
+| **Asynchronous jobs** | Define when permissions and scope are re-evaluated |
 
-Các thay đổi mạng có thể hợp pháp, nhất là với di động hoặc VPN. Cần phân biệt một tín hiệu mạng đang biến động và một bằng chứng tấn công đã được xác định.
+Network changes can be legitimate, especially with mobile devices or VPNs. Distinguish between fluctuating network signals and confirmed evidence of an attack.
 
-## 17. Quyền riêng tư khi dùng dữ liệu địa điểm
+## 17. Privacy When Using Location Data
 
-Vị trí truy cập có thể là **dữ liệu cá nhân hoặc dữ liệu nhạy cảm tùy ngữ cảnh và pháp luật áp dụng**. Một chính sách phân quyền không nên dẫn đến thu thập liên tục tọa độ GPS của mọi người dùng nếu chỉ cần biết request có đi qua gateway công ty hay không.
+Access location can be **personal or sensitive data depending on context and applicable law**. An authorization policy should not lead to continuous GPS collection for all users when the system only needs to know whether a request traversed the company gateway.
 
-Các nguyên tắc thực hành:
+Practical principles:
 
-1. **Mục đích rõ ràng:** thu thập location để bảo vệ action gì, trong thời gian nào?
-2. **Tối thiểu hóa:** nếu cần `networkZone=corporate` thì không nhất thiết lưu GPS chính xác.
-3. **Tách dữ liệu nguyên gốc và thuộc tính policy:** PIP có thể trả `networkZone=public` hoặc `geoCountry=UNKNOWN` thay vì đưa cả IP/tọa độ vào mọi log.
-4. **Truy cập có kiểm soát:** không để admin tenant A đọc lịch sử vị trí người dùng tenant B.
-5. **Thời hạn lưu:** phân biệt log vận hành, audit bắt buộc và telemetry ngắn hạn.
-6. **Minh bạch:** người dùng cần được thông tin về việc xử lý dữ liệu theo nghĩa vụ và chính sách áp dụng.
-7. **Không dùng dữ liệu sai mục đích:** dữ liệu phục vụ bảo vệ quyền không tự có quyền sử dụng cho theo dõi lao động hoặc mục đích khác.
-8. **Kênh thay thế hợp lý:** nếu bắt buộc dùng GPS theo use case, cân nhắc quyền riêng tư, chấp thuận/điều kiện pháp lý thích hợp và cách giải quyết khi người dùng không thể cung cấp.
+1. **Clear purpose:** which action is location collected to protect, and for how long?
+2. **Minimization:** if `networkZone=corporate` is needed, precise GPS does not need to be stored.
+3. **Separate raw data from policy attributes:** the PIP can return `networkZone=public` or `geoCountry=UNKNOWN` instead of writing full IPs/coordinates into every log.
+4. **Controlled access:** never allow tenant A admins to read location history of tenant B users.
+5. **Retention limits:** separate operational logs, mandatory audits, and short-lived telemetry.
+6. **Transparency:** users must be informed of data processing per applicable obligations and policies.
+7. **No secondary misuse:** data collected for access protection does not automatically grant permission to use it for employee surveillance or other purposes.
+8. **Reasonable alternative channels:** if GPS is strictly required by a use case, weigh privacy, appropriate consent/legal grounds, and fallback handling when users cannot provide it.
 
-Ví dụ audit nên ưu tiên:
+Preferred audit example:
 
 ~~~json
 {
@@ -829,59 +829,59 @@ Ví dụ audit nên ưu tiên:
 }
 ~~~
 
-Đừng log access token, cookie, địa chỉ GPS chính xác, toàn bộ IP chain hoặc nội dung bảng lương nếu không thực sự cần. Với IP, cũng cần cân nhắc masking/pseudonymization và phân quyền vì IP có thể liên quan tới người dùng.
+Do not log access tokens, cookies, precise GPS coordinates, full IP chains, or payroll contents unless genuinely necessary. For IP addresses, consider masking/pseudonymization and access controls since IPs can be linked to users.
 
-## 18. Những lỗi bảo mật phổ biến và cách phòng tránh
+## 18. Common Security Mistakes and Mitigations
 
-| Lỗi | Hệ quả | Biện pháp |
+| Mistake | Consequence | Mitigation |
 |---|---|---|
-| Tin `X-Forwarded-For` bất kỳ | Client giả mạo IP/địa điểm | Xác minh chuỗi proxy tại trusted edge |
-| Dùng `request.body.country` để ALLOW | Client tự chọn quốc gia được phép | GeoIP/region từ nguồn server quản trị |
-| Dùng GeoIP như chứng minh GPS | Chặn sai hoặc cấp sai | Xem GeoIP là ước lượng; dùng tín hiệu phù hợp yêu cầu |
-| Coi corporate IP là user đã xác thực | Người khác trên mạng dùng quyền không có | Authentication và membership vẫn bắt buộc |
-| Coi VPN egress là vị trí user | Đánh giá địa điểm vật lý sai | Phân biệt vị trí gateway và thiết bị |
-| So IPv4 bằng prefix string | Nhận diện sai subnet/IP | Dùng parser CIDR chuẩn và hỗ trợ IPv6 |
-| Không xem tenant khi xét location | Người dùng tenant A đọc tenant B | Kiểm tra resource tenant và assignment |
-| Role export nhưng bỏ resource scope | Export hàng loạt tài liệu trái quyền | Scope đúng action/resource và lọc từng bản ghi |
-| Thiếu location thì mặc định corporate | Fail-open khi PIP/gateway lỗi | UNKNOWN và deny cho action yêu cầu dữ kiện đó |
-| MFA timestamp lấy từ client | Dễ giả mạo trạng thái xác minh | Lấy thời điểm từ dịch vụ xác thực |
-| Cache PERMIT cũ khi đổi mạng | Thực thi trái context hiện hành | Khóa cache đầy đủ, TTL/invalidation |
-| Chỉ khóa nút trên UI | Gọi API trực tiếp vượt geofence | Enforcement ở server và worker |
-| Bắt MFA nhưng vẫn export trước challenge | Lộ dữ liệu trước xác minh | STEP_UP không phải PERMIT |
-| Log mọi GPS/IP/traces | Tăng rủi ro dữ liệu cá nhân | Minimize/redact/retention và phân quyền log |
-| Không có phương án công tác hợp lệ | Từ chối sai và khiến user tìm đường vòng | Quy trình ngoại lệ có phê duyệt và audit |
-| Tính vị trí ở lúc đăng nhập rồi không cập nhật | Dữ liệu không phản ánh request mới | Xác định freshness và đánh giá lại phù hợp |
+| Trusting arbitrary `X-Forwarded-For` | Client spoofs IP/location | Verify proxy chain at trusted edge |
+| Using `request.body.country` to ALLOW | Client picks allowed country | GeoIP/region from server-managed source |
+| Treating GeoIP as GPS proof | False blocks or false grants | Treat GeoIP as estimate; use signals matching requirements |
+| Treating corporate IP as authenticated user | Others on the network use ungranted rights | Authentication and membership remain mandatory |
+| Treating VPN egress as user location | Wrong physical location assessment | Distinguish gateway location from device location |
+| Matching IPv4 via string prefix | Misidentifies subnets/IPs | Use a standard CIDR parser and support IPv6 |
+| Ignoring tenant when checking location | Tenant A user reads tenant B | Check resource tenant and assignment |
+| Export role without resource scope | Unauthorized bulk export | Scope strictly to action/resource and filter every record |
+| Missing location defaults to corporate | Fail-open when PIP/gateway fails | UNKNOWN and deny for actions requiring that fact |
+| MFA timestamp taken from client | Verification state easily spoofed | Obtain timestamp from authentication service |
+| Stale PERMIT cache across network change | Execution violates current context | Full cache keys, TTL/invalidation |
+| Hiding UI buttons only | Direct API calls bypass geofence | Enforce on server and workers |
+| Requiring MFA yet exporting before challenge | Data leaked prior to verification | STEP_UP is not PERMIT |
+| Logging all GPS/IP/traces | Increases personal data exposure | Minimize/redact/set retention and restrict log access |
+| No path for legitimate business travel | False denials push users toward workarounds | Approved and audited exception process |
+| Computing location at login and never updating | Data does not reflect new requests | Define freshness and re-evaluate appropriately |
 
-## 19. Kiểm thử location-aware authorization
+## 19. Testing Location-Aware Authorization
 
-Cần kiểm thử **dữ liệu vị trí**, **quyền nghiệp vụ** và **enforcement**, không chỉ hàm `isCorporateNetwork()`.
+Tests must cover **location data**, **business permissions**, and **enforcement**, not just an `isCorporateNetwork()` helper.
 
-### Ma trận kiểm thử
+### Test Matrix
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected Result |
 |---|---|
-| Analyst cùng tenant đọc report nội bộ từ public network | `PERMIT` theo policy mẫu |
-| Analyst cùng tenant muốn export payroll từ corporate | `DENY`: không có role |
-| Exporter đúng tenant, corporate, managed device, MFA còn hiệu lực | `PERMIT` |
-| Exporter đúng tenant nhưng public network | `DENY` |
-| Exporter đúng tenant nhưng trusted edge không xác minh được | Không `PERMIT` |
-| Exporter đúng tenant nhưng MFA quá hạn | `STEP_UP_REQUIRED`; không export |
-| Exporter đúng tenant, deviceManaged=null | `DENY` |
-| Exporter tenant t1 muốn export resource t2 | `DENY` |
-| Tenant admin không có role export | `DENY` dù truy cập qua văn phòng |
-| Client gửi header `X-Forwarded-For` giả | Không làm networkZone thành corporate |
-| Client gửi `networkZone=corporate` trong body | Không có hiệu lực cấp quyền |
-| Địa chỉ IPv6 hoặc chuỗi forwarded không hợp lệ | Phân loại an toàn, không crash/fail-open |
-| GeoIP trả quốc gia khác với GPS | Không tự coi một giá trị là bằng chứng chắc chắn |
-| Lỗi dịch vụ GeoIP nhưng networkZone được xác định | Tuân đúng thuộc tính policy thực sự yêu cầu |
-| Thay đổi source IP giữa request | Quyết định mới dùng ngữ cảnh phù hợp |
-| Quyền export bị thu hồi trước worker chạy | Không tạo dữ liệu export trái quyền |
-| Kết quả export đã được tạo nhưng quyền download hết hạn | Download được kiểm lại theo chính sách riêng |
-| GraphQL/batch/admin API đi đường khác | Không bỏ qua PEP |
-| Audit request bị từ chối | Ghi reason/policy version, không log token hoặc payload nhạy cảm |
-| Action mới chưa đăng ký | Không PERMIT theo fallback |
+| Same-tenant analyst reads internal report from public network | `PERMIT` per sample policy |
+| Same-tenant analyst tries to export payroll from corporate | `DENY`: lacks role |
+| Right-tenant exporter, corporate, managed device, valid MFA | `PERMIT` |
+| Right-tenant exporter on public network | `DENY` |
+| Right-tenant exporter when trusted edge cannot be verified | Not `PERMIT` |
+| Right-tenant exporter with expired MFA | `STEP_UP_REQUIRED`; no export |
+| Right-tenant exporter, `deviceManaged=null` | `DENY` |
+| Tenant t1 exporter tries to export t2 resource | `DENY` |
+| Tenant admin lacking export role | `DENY` even from the office |
+| Client sends fake `X-Forwarded-For` header | Does not make networkZone corporate |
+| Client sends `networkZone=corporate` in body | Has no permission-granting effect |
+| IPv6 address or malformed forwarded chain | Classified safely, no crash/fail-open |
+| GeoIP returns a different country from GPS | Neither treated automatically as conclusive proof |
+| GeoIP service failure while networkZone is determined | Obeys only attributes the policy actually requires |
+| Source IP changes between requests | New decision uses appropriate context |
+| Export permission revoked before worker runs | No unauthorized export data produced |
+| Export output created but download permission expired | Download re-checked under its own policy |
+| GraphQL/batch/admin API takes alternate path | Cannot bypass PEP |
+| Denied request audit | Records reason/policy version, does not log tokens or sensitive payloads |
+| Unregistered new action | No PERMIT via fallback |
 
-### Unit test mẫu
+### Sample Unit Tests
 
 ~~~ts
 const now = 1_800_000_000_000;
@@ -944,78 +944,78 @@ expect(evaluatePolicy(
 ).effect).toBe("STEP_UP_REQUIRED");
 ~~~
 
-**Unit test PDP không đủ**: phải có integration test với trusted proxy/gateway, middleware, API và worker thật. Cố tình gửi header giả, đổi ID resource và tenant, làm hỏng nguồn location, thu hồi membership khi job đang chạy và đối chiếu rằng **không có export file nào bị lộ** khi `DENY` hoặc `STEP_UP_REQUIRED`.
+**PDP unit tests alone are not enough**: integration tests are required against real trusted proxies/gateways, middleware, APIs, and workers. Deliberately send forged headers, swap resource and tenant IDs, break location sources, revoke membership while a job runs, and verify that **no export file is leaked** on `DENY` or `STEP_UP_REQUIRED`.
 
-## 20. Bài tập thực hành và tình huống
+## 20. Practice Exercises and Scenarios
 
-Giả sử chính sách của mục 8: role `payroll_exporter` trong tenant của payroll, corporate network đã xác minh, thiết bị quản lý và MFA gần đây mới được export.
+Assume the section 8 policy: `payroll_exporter` role in the payroll's tenant, verified corporate network, managed device, and recent MFA are required to export.
 
-### Đề bài
+### Questions
 
-1. `u18` có role exporter ở t1, làm việc từ mạng công cộng; quyền export có được cấp vì user đã đăng nhập không?
-2. `u17` là analyst t1, đang trong văn phòng; có được export payroll t1 không?
-3. `u18` có thể gửi `X-Forwarded-For` với IP văn phòng để vượt điều kiện corporate không?
-4. Nếu GeoIP báo quốc gia VN, ta có thể khẳng định laptop đang ở VN không?
-5. `u18` có role exporter t1 và muốn export `payroll44` của t2, qua gateway corporate hợp lệ. Decision?
-6. Khi PIP trả `networkZone=unknown` do edge lỗi, có nên mặc định là corporate để tránh gián đoạn?
-7. `u18` đã MFA lúc 09:00 nhưng export lúc 10:00, policy yêu cầu MFA trong vòng 5 phút. Xử lý thế nào?
-8. Nếu `u18` dùng VPN với egress đặt ở văn phòng, có thể kết luận người đó đang ngồi trong văn phòng không?
-9. Đọc report nội bộ có thể được cho phép qua public network theo policy mẫu; vì sao vẫn cần xác minh role và tenant?
-10. Một export job được đặt lúc ở corporate network, lúc worker chạy membership bị thu hồi. Cần xem xét gì?
-11. Nếu API export đã chặn đúng nhưng endpoint download file kết quả không kiểm quyền, lỗ hổng nằm ở đâu?
-12. Vì sao chỉ log networkZone và reasonCode có thể tốt hơn lưu toàn bộ GPS khi kiểm toán?
-13. Nếu yêu cầu pháp lý đòi dữ liệu lưu ở một khu vực, chỉ chặn user theo GeoIP có đủ không?
-14. Nên kiểm thử điều gì để đảm bảo thay đổi IP giữa hai request không tái dùng `PERMIT` cũ?
-15. Khi tín hiệu “impossible travel” xảy ra, chính sách có nhất thiết kết luận tài khoản bị chiếm đoạt không?
+1. `u18` holds the exporter role in t1 and works from a public network; is export permitted because the user is logged in?
+2. `u17` is a t1 analyst currently inside the office; may they export t1 payroll?
+3. Can `u18` send `X-Forwarded-For` with an office IP to satisfy the corporate condition?
+4. If GeoIP reports country VN, can we assert the laptop is physically in VN?
+5. `u18` holds the t1 exporter role and tries to export `payroll44` belonging to t2 through a valid corporate gateway. Decision?
+6. When the PIP returns `networkZone=unknown` due to an edge error, should it default to corporate to avoid disruption?
+7. `u18` completed MFA at 09:00 but exports at 10:00, while policy requires MFA within 5 minutes. How should this be handled?
+8. If `u18` uses a VPN whose egress is located in the office, can we conclude the person is sitting in the office?
+9. Reading internal reports may be permitted over a public network per sample policy; why are role and tenant verification still needed?
+10. An export job was queued while on the corporate network, and membership is revoked by the time the worker runs. What must be considered?
+11. If the export API blocks properly yet the output file download endpoint skips authorization checks, where is the vulnerability?
+12. Why is logging only networkZone and reasonCode often better than storing full GPS during auditing?
+13. If legal compliance requires data to stay in one region, is blocking users by GeoIP sufficient?
+14. What should be tested to ensure an IP change between two requests does not reuse a stale `PERMIT`?
+15. When an “impossible travel” signal occurs, must policy conclude the account is compromised?
 
-### Đáp án gợi ý
+### Suggested Answers
 
-1. **Không.** Có role là chưa đủ; action export yêu cầu corporate network và những điều kiện khác.
-2. **Không.** Địa điểm không thay thế role; analyst không có permission export.
-3. **Không được.** Header từ client chưa tin cậy; server chỉ sử dụng IP/zone do trusted edge xác minh.
-4. **Không.** GeoIP là ước lượng vị trí của IP/egress, có thể khác vị trí thiết bị.
-5. **DENY.** Membership của t1 không dùng cho resource t2.
-6. **Không.** Không biết vị trí bắt buộc thì không cấp quyền.
-7. **Yêu cầu MFA lại** và đánh giá policy mới, không export trong khi chờ.
-8. **Không.** Egress VPN là vị trí gateway, không phải bằng chứng chỗ ngồi của user.
-9. Vì chính sách vẫn yêu cầu đúng subject, permission và resource thuộc tenant hợp lệ.
-10. Xác định thời điểm tái đánh giá actor, membership, dữ liệu, network và quyền download; không coi PERMIT tạo job là quyền vĩnh viễn.
-11. **Bỏ sót enforcement ở đường truy cập phụ**. File kết quả cũng là tài nguyên cần bảo vệ.
-12. **Tối thiểu hóa dữ liệu vị trí** giúp giảm rủi ro riêng tư trong khi vẫn có dấu vết quyết định.
-13. **Không.** Cần kiểm soát thực tế nơi dữ liệu được lưu, xử lý và truyền, theo yêu cầu cụ thể.
-14. Kiểm cache key, thời hạn hiệu lực và việc lấy lại trusted network context cho request mới.
-15. **Không.** Đó là tín hiệu rủi ro cần đối chiếu VPN/GeoIP/device và có thể kích hoạt step-up.
+1. **No.** Having the role is not enough; export requires the corporate network and other conditions.
+2. **No.** Location does not replace role; an analyst lacks export permission.
+3. **No.** Client headers are untrusted; the server uses only IPs/zones verified by the trusted edge.
+4. **No.** GeoIP estimates IP/egress location, which can differ from device location.
+5. **DENY.** Membership in t1 does not apply to a t2 resource.
+6. **No.** When mandatory location is unknown, do not grant permission.
+7. **Require MFA again** and evaluate the policy anew; do not export while waiting.
+8. **No.** VPN egress is the gateway's location, not proof of where the user is sitting.
+9. Because policy still requires a valid subject, permission, and resource belonging to a valid tenant.
+10. Define when actor, membership, data, network, and download permissions are re-evaluated; do not treat job-creation `PERMIT` as permanent authority.
+11. **Missing enforcement on a secondary access path**. Output files are also protected resources.
+12. **Location data minimization** reduces privacy risk while preserving a decision trail.
+13. **No.** Concrete controls are needed over where data is stored, processed, and transmitted per specific requirements.
+14. Check cache keys, validity windows, and re-fetching trusted network context for new requests.
+15. **No.** It is a risk signal requiring correlation with VPN/GeoIP/device signals and may trigger step-up.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-**Ở mạng công ty có đồng nghĩa có quyền admin?** Không. Mạng chỉ là tín hiệu context; vai trò và scope vẫn cần xác minh.
+**Does being on the corporate network mean having admin permissions?** No. Network is only a context signal; roles and scope still require verification.
 
-**Có được dùng GPS phía client làm quyền chắc chắn không?** Không, nếu không có bảo đảm nguồn phù hợp; GPS tự khai có thể bị giả mạo.
+**Can client-side GPS be used as definitive permission proof?** No, not without appropriate provenance guarantees; self-reported GPS can be spoofed.
 
-**GeoIP chính xác đến địa chỉ nhà?** Không nên kỳ vọng; IP có thể đại diện VPN/proxy/ISP và dữ liệu vị trí chỉ là ước lượng.
+**Is GeoIP accurate down to a street address?** Do not expect it; an IP can represent a VPN/proxy/ISP and geolocation data is only an estimate.
 
-**Nếu location không dùng cho một action, dịch vụ GeoIP lỗi có cần chặn mọi request?** Không nhất thiết. Chỉ các thuộc tính **bắt buộc theo policy** mới phải chặn khi không xác minh được; cần thiết kế lỗi phụ thuộc rõ ràng.
+**If location is unused for an action, must a GeoIP service failure block all requests?** Not necessarily. Only **policy-mandatory** attributes must block when unverifiable; dependency failure modes should be explicitly designed.
 
-**Step-up required có nghĩa đã được PERMIT?** Không. Phải hoàn tất xác minh, đánh giá lại và chỉ thực thi sau PERMIT cuối cùng.
+**Does Step-up required mean PERMIT has been granted?** No. Verification must finish, re-evaluation must occur, and execution happens only after a final PERMIT.
 
-## 21. Checklist áp dụng địa điểm truy cập
+## 21. Access Location Adoption Checklist
 
-- [ ] Mô tả rõ mục đích sử dụng location theo từng action, không coi là quyền độc lập.
-- [ ] Phân biệt **IP đã xác định**, GeoIP, corporate network, VPN gateway, GPS và device posture.
-- [ ] Xác định nguồn tin cậy, độ mới và trạng thái `UNKNOWN` của từng thuộc tính.
-- [ ] Không tin `Forwarded`/`X-Forwarded-For` hoặc trường location trong body do client tự gửi.
-- [ ] Cấu hình trusted proxy/edge, chống bypass backend; hỗ trợ IPv4/IPv6 và parser CIDR đúng.
-- [ ] Không nhầm GeoIP ước lượng với vị trí vật lý hoặc bằng chứng tuân thủ pháp lý.
-- [ ] RBAC, membership và resource tenant được kiểm tra trước khi dùng tín hiệu vị trí cấp action.
-- [ ] ACL/object-level và thuộc tính ABAC như owner/classification/status vẫn bắt buộc khi policy yêu cầu.
-- [ ] Action nhạy cảm có mạng/thiết bị/MFA và thời hạn phù hợp; không dùng MFA để thay thế điều kiện mạng chưa thỏa.
-- [ ] Không có dữ kiện location bắt buộc thì **không PERMIT**; lỗi PIP/PDP không fail-open.
-- [ ] Step-up là trạng thái chưa cấp quyền; PEP chỉ thực thi sau khi đánh giá lại thành PERMIT.
-- [ ] Phân biệt quyền tạo job, quyền worker thực thi và quyền tải file xuất.
-- [ ] Cache PERMIT có phạm vi context hoặc bỏ cache cho action nhạy cảm; có cơ chế thu hồi.
-- [ ] Audit quyết định, nguồn/độ mới location và enforcement outcome ở mức cần thiết.
-- [ ] Hạn chế lưu dữ liệu vị trí chi tiết; bảo vệ log, retention và quyền truy cập theo tenant.
-- [ ] Kiểm thử giả header, VPN/proxy, mobile/IPv6, geolocation missing, tenant/object, MFA cũ, đổi mạng, worker và API phụ.
-- [ ] Có quy trình xử lý ngoại lệ được phê duyệt cho người dùng công tác hợp lệ, không tạo backdoor mở quyền.
+- [ ] Clearly state the purpose of location per action; never treat it as standalone permission.
+- [ ] Distinguish **verified IP**, GeoIP, corporate network, VPN gateway, GPS, and device posture.
+- [ ] Define trusted source, freshness, and `UNKNOWN` state for every attribute.
+- [ ] Never trust `Forwarded`/`X-Forwarded-For` or location fields self-submitted in request bodies.
+- [ ] Configure trusted proxies/edges, block backend bypass; support IPv4/IPv6 and proper CIDR parsing.
+- [ ] Do not confuse estimated GeoIP with physical location or legal compliance proof.
+- [ ] Verify RBAC, membership, and resource tenant before using location signals to grant an action.
+- [ ] Keep ACL/object-level and ABAC attributes like owner/classification/status mandatory when policy requires.
+- [ ] Sensitive actions have appropriate network/device/MFA and expiration rules; never use MFA to replace an unmet network condition.
+- [ ] Missing mandatory location facts yield **no PERMIT**; PIP/PDP errors never fail-open.
+- [ ] Step-up is an ungranted state; PEP executes only after re-evaluation yields PERMIT.
+- [ ] Separate job-creation permission, worker execution permission, and export-download permission.
+- [ ] Cache PERMIT scoped by context or disable caching for sensitive actions; include revocation mechanisms.
+- [ ] Audit decisions, location provenance/freshness, and enforcement outcomes at an appropriate level.
+- [ ] Minimize storage of detailed location data; protect logs, retention, and access by tenant.
+- [ ] Test header spoofing, VPN/proxy, mobile/IPv6, missing geolocation, tenant/object, stale MFA, network switches, workers, and secondary APIs.
+- [ ] Maintain an approved exception workflow for legitimate business travelers without creating privilege backdoors.
 
-**Điểm ghi nhớ:** **Địa điểm truy cập là một tín hiệu ngữ cảnh, không phải bằng chứng danh tính hoặc giấy phép truy cập.** Context-aware authorization an toàn khi xác định đúng nguồn và giới hạn của tín hiệu vị trí, kết hợp nó với RBAC/ABAC, đối tượng và tenant, đánh giá ở server với **deny by default**, và thực thi/kiểm thử cả những trường hợp địa điểm không chắc chắn, mạng thay đổi và quyền bị thu hồi.
+**Key Takeaway:** **Access location is a contextual signal, not proof of identity or an access pass.** Context-aware authorization is safe when location signal provenance and limits are accurately defined, combined with RBAC/ABAC, object, and tenant checks, evaluated on the server with **deny by default**, and enforced and tested across uncertain locations, network changes, and permission revocations.

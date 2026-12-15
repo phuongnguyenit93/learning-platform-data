@@ -1,50 +1,50 @@
-# JTI và replay cache
+# JTI and Replay Cache
 
-Một ứng dụng nhận **JWT access token** có chữ ký hợp lệ, `iss` đúng, `aud` khớp resource server, `scope` đủ quyền và `exp` chưa tới. Một kẻ tấn công chép nguyên token rồi gửi lại. Vì không thay đổi bytes, chữ ký JWS vẫn đúng. Nếu hệ thống chỉ xác minh chữ ký và thời hạn, request phát lại có thể vẫn được chấp nhận. Đây là vấn đề **replay attack**: dùng lại một thông điệp/credential từng hợp lệ ở thời điểm hoặc ngữ cảnh không được phép.
+An application receives a **JWT access token** with a valid signature, right `iss`, matching `aud` for the resource server, sufficient `scope`, and unexpired `exp`. An attacker copies the exact token and resends it. Because no bytes changed, the JWS signature remains valid. If the system verifies only the signature and expiration, the replayed request may still be accepted. This is the **replay attack** problem: reusing a previously valid message or credential at an unauthorized time or in an unauthorized context.
 
-JWT có thể mang claim **`jti` (JWT ID)** — định danh duy nhất của token theo RFC 7519. Tuy nhiên **có `jti` không đồng nghĩa đã chống replay**. Để nhận diện việc một thông điệp được dùng lại, verifier cần một **replay cache** hoặc cơ chế state tương đương: ghi nhận ID đã dùng, kiểm tra tính mới và thực hiện đánh dấu tiêu thụ **nguyên tử**, trong một phạm vi và khoảng thời gian phù hợp.
+A JWT can carry the **`jti` (JWT ID)** claim—the unique identifier of a token per RFC 7519. However, **having `jti` does not mean replay is prevented**. To detect when a message is reused, the verifier needs a **replay cache** or equivalent state mechanism: recording used IDs, checking freshness, and marking consumption **atomically**, within an appropriate scope and time window.
 
-Điểm then chốt là **phải biết loại token có được phép sử dụng lại hay không**. Một Bearer access token thông thường được dùng hợp lệ cho nhiều request, nên “lưu `jti` khi thấy lần đầu, từ chối mọi lần sau” sẽ làm hỏng API. Ngược lại, một **DPoP proof** hoặc **JWT client assertion** có chính sách one-time phải bị từ chối khi dùng lại trong cửa sổ hiệu lực, cho dù signature vẫn hợp lệ.
+The crux is **knowing which token types are allowed to be reused**. An ordinary Bearer access token is legitimately used across multiple requests, so "store `jti` on first sight and reject all subsequent requests" breaks the API. Conversely, a **DPoP proof** or **JWT client assertion** with a one-time policy must be rejected if reused inside its validity window, even when the signature remains valid.
 
-Bài thuộc chương **Replay protection** của module `SECURITY_TOKEN_SECURITY_FUNDAMENTALS`. Nội dung trình bày `jti`, mô hình replay cache, thời gian lưu, thiết kế phân tán, Java/Spring Security và Redis, phòng chống token theft/replay trong OAuth 2.0/OIDC; đồng thời phân biệt **JWT, opaque token, access token, refresh token, ID token**, issuer, audience, scope, claims, lưu trữ và thu hồi.
+This lesson belongs to the **Replay protection** chapter of module `SECURITY_TOKEN_SECURITY_FUNDAMENTALS`. It covers `jti`, replay cache models, retention periods, distributed design, Java/Spring Security and Redis, and preventing token theft/replay in OAuth 2.0/OIDC—while distinguishing **JWTs, opaque tokens, access tokens, refresh tokens, ID tokens**, issuers, audiences, scopes, claims, storage, and revocation.
 
-> **Nguyên tắc:** Replay cache chỉ có ý nghĩa khi gắn với **protocol/profile đã được xác minh**, **định danh phù hợp**, **khóa cache đủ phạm vi**, **TTL bao trùm cửa sổ chấp nhận** và **thao tác check-and-record nguyên tử**. Không coi riêng `jti` là xác thực, không thay signature/claims validation bằng cache và không áp chính sách one-time lên mọi Bearer access token.
+> **Principle:** A replay cache is meaningful only when paired with a **verified protocol/profile**, an **appropriate identifier**, **properly scoped cache keys**, a **TTL covering the acceptance window**, and an **atomic check-and-record operation**. Never treat `jti` alone as authentication, never replace signature/claims validation with a cache, and never enforce a one-time policy on all Bearer access tokens.
 
-## 1. Replay attack là gì trong token security?
+## 1. What Is a Replay Attack in Token Security?
 
-**Replay** là việc sử dụng lại một token, proof hoặc assertion trước đó để khiến một bên nhận xử lý thêm lần nữa, dù protocol dự kiến thông điệp chỉ hợp lệ một lần, trong một giao dịch hoặc với một request cụ thể.
+**Replay** is the reuse of a prior token, proof, or assertion to make a recipient process it again even though the protocol expects the message to be valid only once, for a single transaction, or for a specific request.
 
-Ví dụ:
+Example:
 
 ```text
-T0  Client A tạo JWT proof P (jti=p-123).
-T1  Client A gửi P tới API, request được xác minh và xử lý.
-T2  Attacker sao chép P từ nơi không an toàn.
-T3  Attacker gửi lại P chưa bị sửa.
-T4  Chữ ký P vẫn đúng; nếu không có replay detection
-    hoặc request binding, API có nguy cơ xử lý lại.
+T0  Client A generates JWT proof P (jti=p-123).
+T1  Client A sends P to the API; request is verified and processed.
+T2  Attacker copies P from an insecure location.
+T3  Attacker resends P unmodified.
+T4  P's signature is still valid; without replay detection
+    or request binding, the API risks reprocessing it.
 ```
 
-Nhưng **không phải mọi request thứ hai là replay bất hợp lệ**. Có những credential được cố ý tái sử dụng:
+However, **not every second request is an illegitimate replay**. Some credentials are intentionally reusable:
 
-| Đối tượng | Có thể dùng lại hợp lệ? | Cách chống replay phù hợp |
+| Artifact | Legitimately Reusable? | Appropriate Anti-Replay Controls |
 |---|---|---|
-| **Bearer access token** | **Có**, thường qua nhiều request đến lúc `exp`/revoke. | TLS, lưu trữ an toàn, TTL ngắn, `aud`/`scope`, revocation, sender constraints khi áp dụng. |
-| **DPoP proof JWT** | **Không được phát lại cùng proof** trong cửa sổ hợp lệ. | Chữ ký proof, `htm`/`htu`/`iat`/`jti`, `ath`, `nonce` khi yêu cầu; replay cache keyed theo proof key + ID. |
-| **JWT client assertion** | Tùy profile, thường phải ngăn assertion bị dùng lại. | Signature, `iss`/`sub`/`aud`/`exp`/`jti`, replay cache và client authentication policy. |
-| **One-time authorization code** | **Không**. | AS consume code atomically, ràng buộc client/redirect/PKCE; không phụ thuộc JWT `jti`. |
-| **Rotating refresh token** | Token cũ thường không được dùng tiếp sau rotation thành công. | Atomic rotation, token family/reuse detection, sender constraints khi có. |
-| **OIDC nonce** | Giá trị được dùng để ràng buộc ID token với login transaction. | So khớp nonce theo transaction, chống login/ID-token replay đúng flow. |
-| **One-time link/action token** | **Không** nếu được thiết kế sử dụng một lần. | Server-side consume state hoặc replay cache với key/TTL đúng ngữ cảnh. |
-| **Opaque access token** | Thường có thể dùng lại như Bearer token. | Introspection/grant state, TTL/revocation/sender constraints; không giả định có JWT `jti`. |
+| **Bearer access token** | **Yes**, typically across many requests until `exp`/revocation. | TLS, secure storage, short TTL, `aud`/`scope`, revocation, sender constraints where applicable. |
+| **DPoP proof JWT** | **Must not replay the same proof** within its validity window. | Proof signature, `htm`/`htu`/`iat`/`jti`, `ath`, `nonce` when required; replay cache keyed by proof key + ID. |
+| **JWT client assertion** | Profile-dependent; typically must prevent assertion reuse. | Signature, `iss`/`sub`/`aud`/`exp`/`jti`, replay cache, and client authentication policy. |
+| **One-time authorization code** | **No**. | AS atomically consumes code, binds client/redirect/PKCE; does not rely on JWT `jti`. |
+| **Rotating refresh token** | Old token generally cannot be reused after successful rotation. | Atomic rotation, token-family/reuse detection, sender constraints when present. |
+| **OIDC nonce** | Value binding an ID token to a login transaction. | Match nonce per transaction; stops login/ID-token replay per flow. |
+| **One-time link/action token** | **No** when designed for single use. | Server-side consume state or replay cache with context-appropriate key/TTL. |
+| **Opaque access token** | Usually reusable as a Bearer token. | Introspection/grant state, TTL/revocation/sender constraints; do not assume a JWT `jti`. |
 
-Một API được thiết kế để GET nhiều lần với cùng access token **không thể đánh đồng “cùng token” với “attacker đang phát lại”** nếu không có bằng chứng bổ sung.
+An API designed to serve repeated `GET` requests with the same access token **cannot equate "same token" with "attacker replaying"** without further evidence.
 
-## 2. `jti` trong RFC 7519 nghĩa là gì?
+## 2. What Does `jti` Mean in RFC 7519?
 
-`jti` viết tắt của **JWT ID** — registered claim chứa định danh cho một JWT cụ thể. RFC 7519 §4.1.7 yêu cầu giá trị phải được gán theo cách có **xác suất va chạm không đáng kể**, kể cả khi có nhiều issuer, nếu những issuer đó cùng tham gia hệ thống.
+`jti` stands for **JWT ID**—a registered claim carrying a unique identifier for a specific JWT. RFC 7519 §4.1.7 requires values to be assigned in a manner ensuring **negligible probability of collision**, even across multiple issuers participating in the same system.
 
-Ví dụ payload:
+Example payload:
 
 ```json
 {
@@ -58,44 +58,44 @@ Ví dụ payload:
 }
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `jti` giúp **phân biệt các JWT**, ngay cả khi `sub`, `aud` và scope giống nhau.
-- Nó có thể hỗ trợ **replay detection, audit correlation, per-token revocation**.
-- Không phải mọi JWT bắt buộc có `jti`; mức yêu cầu phụ thuộc profile.
-- `jti` **không tự bí mật** và **không phải chữ ký**, password hoặc proof sở hữu key.
-- `jti` **không có tính one-time tự động**: phải có verifier state và rule cụ thể.
-- Phải coi `jti` là **input chưa đáng tin trước khi token/proof được xác minh**.
+- `jti` helps **distinguish JWTs**, even when `sub`, `aud`, and scope match.
+- It can support **replay detection, audit correlation, and per-token revocation**.
+- Not every JWT is required to carry `jti`; requirement depends on the profile.
+- `jti` **is not inherently secret** and **is not a signature**, password, or proof of key possession.
+- `jti` **does not confer automatic one-time semantics**: explicit verifier state and rules are required.
+- Always treat `jti` as **untrusted input until the token/proof is verified**.
 
-Một string `jti="abc"` vẫn có thể hợp lệ về mặt kiểu dữ liệu, nhưng **không nên** dùng giá trị đoán được/va chạm cao khi cần định danh chống replay. Khuyến nghị sinh bằng CSPRNG với đủ entropy (ví dụ 128 bit ngẫu nhiên) hoặc UUID v4 tạo bằng nguồn ngẫu nhiên đủ mạnh.
+A string like `jti="abc"` can still be syntactically valid, yet **never** use predictable or high-collision values when anti-replay uniqueness is needed. Generate using a CSPRNG with sufficient entropy (e.g., 128 random bits) or a UUID v4 from a strong random source.
 
-## 3. Ví dụ phân biệt ID với khả năng dùng lại
+## 3. Example Distinguishing IDs by Reusability
 
-Ba JWT cùng issuer:
+Three JWTs from the same issuer:
 
 ```text
 Access JWT A:
   jti = access-001
   aud = orders-api
   scope = orders.read
-  Có thể dùng nhiều lần trong TTL theo OAuth Bearer policy.
+  May be used multiple times within TTL per OAuth Bearer policy.
 
 DPoP proof P:
   jti = proof-001
   htm = GET
   htu = https://api.example.test/orders/123
-  Tạo mới cho mỗi request; không được dùng lại P.
+  Generated fresh per request; P must not be reused.
 
 Client assertion C:
   jti = assertion-001
   aud = https://id.example.test/oauth2/token
-  Dùng xác thực client tại AS theo policy;
-  cùng assertion có thể phải bị chặn nếu phát lại.
+  Used for client authentication at the AS per policy;
+  replaying the same assertion may need to be blocked.
 ```
 
-**Cùng tên claim `jti`, nhưng vòng đời và nơi lưu cache khác nhau.** Không dùng một global cache chỉ theo raw `jti` của mọi token.
+**Same claim name `jti`, yet different lifecycles and cache scopes.** Never use one global cache keyed only by raw `jti` across all token types.
 
-## 4. Signature validation không đồng nghĩa replay detection
+## 4. Signature Validation Does Not Equal Replay Detection
 
 ```mermaid
 sequenceDiagram
@@ -116,63 +116,63 @@ sequenceDiagram
     RS-->>A: Reject replay
 ```
 
-Một signed token có thể bị replay **nguyên vẹn**. Không cần phá RSA, sửa payload hay đoán secret.
+A signed token can be replayed **intact**. There is no need to break RSA, alter payloads, or guess secrets.
 
-**Cache chỉ nhận diện hành vi lặp lại trong phạm vi đã lưu state.** Nó không chứng minh request đầu tiên đến từ chủ thể đáng tin nếu proof có thể bị đánh cắp **trước khi sử dụng**. Cần sender binding, TLS, xác minh issuer và các ràng buộc request, không đặt toàn bộ phòng vệ vào replay cache.
+**A cache only detects repetition within the scope where state was stored.** It does not prove the first request came from a trusted principal if the proof could be stolen **before first use**. Sender binding, TLS, issuer verification, and request bindings remain necessary—do not place all defenses on the replay cache.
 
-## 5. Threat model: kẻ tấn công lấy được gì?
+## 5. Threat Model: What Does the Attacker Obtain?
 
-| Tình huống | Năng lực attacker | Replay cache giúp đến đâu? |
+| Scenario | Attacker Capability | How Far Does a Replay Cache Help? |
 |---|---|---|
-| Copy một **Bearer access token** từ logs. | Gọi nhiều API bằng token thật. | Không thể chặn chỉ bằng one-time `jti` nếu token được phép dùng lại; cần revoke/sender constraint. |
-| Copy **DPoP proof** đã dùng. | Gửi lại cùng proof. | Replay cache có thể từ chối nếu cùng phạm vi verifier. |
-| Copy DPoP proof **trước lần dùng đầu** và access token. | Có thể chạy đua request. | Cache đảm bảo chỉ một bên thắng, **không đảm bảo người thắng là client thật**. |
-| Lộ **DPoP private key**. | Tạo proof mới với `jti` khác. | Cache một mình không đủ; rotate/revoke token/keys. |
-| Copy JWT client assertion. | Cố lấy token bằng assertion cũ. | Assertion replay cache có thể chặn lần thứ hai. |
-| Lộ client private signing key. | Tạo assertion mới có jti mới. | Cache không thay key compromise response. |
-| Copy refresh token cũ đã rotation. | Cố redeem token cũ. | Token-family reuse detector đúng chỗ, không chỉ cache JWT. |
-| Tấn công song song nhiều RS nodes. | Hai request cùng `jti` cùng lúc. | Cần atomic shared cache/consensus, không dùng local map riêng. |
-| Cache không khả dụng. | Cố khiến verifier bỏ check. | Cần fail-closed/failure mode rõ, tránh silent bypass. |
-| Flood giá trị `jti` tùy ý. | Tiêu thụ RAM/cache operations. | Validate trước insert, quotas/limits/rate limiting. |
+| Copies a **Bearer access token** from logs. | Calls multiple APIs with real token. | Cannot block solely with one-time `jti` if reuse is permitted; needs revocation / sender constraints. |
+| Copies an already-used **DPoP proof**. | Re-sends the exact proof. | Replay cache can reject within the same verifier scope. |
+| Copies a DPoP proof **before first use** and access token. | Can race requests. | Cache guarantees only one winner, **not that the winner is the legitimate client**. |
+| **DPoP private key** leaks. | Generates new proofs with different `jti`s. | Cache alone is insufficient; rotate/revoke tokens/keys. |
+| Copies a JWT client assertion. | Tries to fetch tokens using old assertion. | Assertion replay cache can block the second attempt. |
+| Client private signing key leaks. | Generates new assertions with new `jti`s. | Cache does not replace key-compromise response. |
+| Copies an old rotated refresh token. | Tries to redeem old token. | Token-family reuse detector is the right tool, not merely a JWT cache. |
+| Concurrent attack across multiple RS nodes. | Two requests with the same `jti` simultaneously. | Requires an atomic shared cache/consensus, not separate local maps. |
+| Cache becomes unavailable. | Tries to force verifier to skip check. | Needs clear fail-closed/failure handling; avoid silent bypasses. |
+| Floods arbitrary `jti` values. | Exhausts RAM / cache operations. | Validate before inserting; enforce quotas, limits, and rate limiting. |
 
-## 6. Đối tượng cần bảo vệ: token, proof, assertion hay operation?
+## 6. What Needs Protection: Token, Proof, Assertion, or Operation?
 
-Trước khi dùng replay cache, cần trả lời:
+Before deploying a replay cache, answer:
 
-1. **Thông điệp nào có semantics “at most once”?** JWT client assertion, DPoP proof, one-time action?
-2. **Issuer/creator được tin bằng gì?** JWS signature/MAC và trusted key source?
-3. **Cửa sổ chấp nhận:** `exp`/`iat`/max proof age/nonce lifetime?
-4. **Phạm vi duy nhất:** issuer, client ID, signing key thumbprint, token type, tenant/trust domain?
-5. **Tác động của replay:** duplicate token issuance, duplicate payment, unauthorized login?
-6. **Retry hợp lệ:** HTTP client có thể retry khi timeout; xử lý idempotency riêng thế nào?
-7. **Nơi state sống:** AS, RP, gateway, RS hoặc Redis cluster?
-8. **Mất cache thì fail thế nào?** Không cho phép kiểm tra xong cấp quyền mà không có replay record.
+1. **Which messages carry "at most once" semantics?** JWT client assertions, DPoP proofs, one-time actions?
+2. **How is the issuer/creator trusted?** JWS signature/MAC and trusted key source?
+3. **Acceptance window:** `exp`/`iat`/max proof age/nonce lifetime?
+4. **Uniqueness scope:** issuer, client ID, signing key thumbprint, token type, tenant/trust domain?
+5. **Impact of replay:** duplicate token issuance, duplicate payment, unauthorized login?
+6. **Legitimate retries:** HTTP clients may retry on timeouts; how is idempotency handled separately?
+7. **Where does state live?** AS, RP, gateway, RS, or a Redis cluster?
+8. **How does it fail when cache is lost?** Never validate and grant access without a replay record.
 
-Một replay cache không biết thứ tự các bước protocol có thể làm **lỗi bảo mật** hoặc **lỗi chức năng**.
+A replay cache unaware of protocol step ordering can cause **security flaws** or **functional breakage**.
 
-## 7. Khi nào `jti` phải được yêu cầu?
+## 7. When Must `jti` Be Required?
 
-Không có luật “mọi JWT phải có `jti`”. Một số trường hợp:
+There is no rule that "every JWT must have `jti`." Common cases:
 
-| Profile | Quy tắc hợp lý |
+| Profile | Appropriate Rule |
 |---|---|
-| **General JWT (RFC 7519)** | `jti` là registered claim **tùy chọn**. |
-| **JWT Bearer assertion (RFC 7523)** | `jti` có thể được profile dùng để hỗ trợ chống replay; nếu server yêu cầu one-time thì enforce presence/uniqueness. |
-| **DPoP proof (RFC 9449)** | **Bắt buộc có `jti`**, là ID duy nhất cho proof. |
-| **OIDC ID token** | Dùng `nonce` để bind authentication transaction khi yêu cầu; không mặc định bắt buộc `jti`. |
-| **JWT access token (RFC 9068)** | Có thể có `jti` theo token profile; không dùng nó làm cơ chế one-time mọi API request. |
-| **One-time custom JWT** | Bắt buộc `jti` nếu hợp đồng one-time dựa trên ID này. |
+| **General JWT (RFC 7519)** | `jti` is an **optional** registered claim. |
+| **JWT Bearer assertion (RFC 7523)** | `jti` can be used by profiles to assist anti-replay; if server requires one-time use, enforce presence/uniqueness. |
+| **DPoP proof (RFC 9449)** | **`jti` is required** as the unique ID of the proof. |
+| **OIDC ID token** | Uses `nonce` to bind the authentication transaction when requested; `jti` is not mandatory by default. |
+| **JWT access token (RFC 9068)** | May carry `jti` per token profile; never use it to make every API call single-use. |
+| **One-time custom JWT** | Require `jti` if the one-time contract depends on this ID. |
 
-Nếu một one-time profile yêu cầu `jti` nhưng token thiếu, verifier phải **reject** chứ không dùng `sub`/`iat` hoặc token hash thiếu bảo đảm như một “jti dự phòng” tùy tiện.
+If a one-time profile requires `jti` and a token omits it, the verifier must **reject** rather than arbitrarily falling back to `sub`/`iat` or an unvetted token hash as a "backup jti."
 
-## 8. Tạo `jti` như thế nào?
+## 8. How to Generate `jti`
 
-Mục tiêu là **xác suất va chạm rất thấp**. Hai lựa chọn thông dụng:
+The goal is **negligible collision probability**. Two common choices:
 
-- **UUID v4** từ nguồn random an toàn.
-- **128–256 bit ngẫu nhiên CSPRNG** rồi encode Base64URL không padding.
+- **UUID v4** from a secure random source.
+- **128–256 bits from a CSPRNG**, encoded as unpadded Base64URL.
 
-Ví dụ Java 17:
+Java 17 example:
 
 ```java
 import java.security.SecureRandom;
@@ -191,28 +191,28 @@ public final class JwtIdGenerator {
 }
 ```
 
-Một ID 128 bit ngẫu nhiên cho không gian đủ lớn trong các hệ thống thông thường, với điều kiện CSPRNG hoạt động đúng và không có lỗi tạo/lặp seed. **Không dùng**:
+A 128-bit random ID gives a sufficiently large space for typical systems, provided the CSPRNG works properly without seed-reuse bugs. **Never use**:
 
-- `System.currentTimeMillis()` hoặc epoch seconds làm jti duy nhất.
-- `sub`/email/client ID làm jti.
-- Counter local reset khi restart mà không có issuer/instance namespace.
-- `Random` thông thường cho ID nhạy cảm.
-- `jti` do caller cung cấp để issuer dùng lại mà không kiểm/kiểm soát uniqueness theo contract.
+- `System.currentTimeMillis()` or epoch seconds as a unique `jti`.
+- `sub`/email/client ID as `jti`.
+- A local counter that resets on restart without an issuer/instance namespace.
+- Non-cryptographic `Random` for sensitive IDs.
+- Caller-supplied `jti` values echoed by an issuer without checking/enforcing uniqueness per contract.
 
-**JTI không cần là secret**, nhưng không nên chứa PII hoặc thông tin nội bộ nhạy cảm. Tránh in raw `jti`/token vào metrics có cardinality cao.
+**`jti` does not need to be a secret**, yet should not contain PII or sensitive internal metadata. Avoid printing raw `jti`s/tokens in high-cardinality metrics.
 
-## 9. Replay cache lưu gì?
+## 9. What Does a Replay Cache Store?
 
-**Replay cache** là lưu trữ trạng thái ngắn hạn cho biết một định danh đã được **sử dụng thành công lần đầu** hay chưa, trong cửa sổ mà việc phát lại cần bị ngăn chặn.
+A **replay cache** is short-lived state tracking whether an identifier has already been **successfully used the first time** within the window where replay must be blocked.
 
-Có hai cách nhìn:
+Two views:
 
-| Hình thức | Ví dụ | Ý nghĩa |
+| Form | Example | Meaning |
 |---|---|---|
-| **Seen-set** | `SET key 1 NX EX ttl` | Chỉ cho request đầu tiên claim key. |
-| **State record** | `(issuer, client, jti) → CONSUMED / PENDING / RESULT` | Kết hợp replay protection với xử lý giao dịch/idempotency đã thiết kế rõ. |
+| **Seen-set** | `SET key 1 NX EX ttl` | Allows only the first request to claim the key. |
+| **State record** | `(issuer, client, jti) → CONSUMED / PENDING / RESULT` | Combines replay protection with explicitly designed transaction/idempotency handling. |
 
-Với one-time proof, cần **check-and-insert nguyên tử**. Quy trình lỗi:
+For one-time proofs, **atomic check-and-insert** is required. Flawed pattern:
 
 ```text
 if (!cache.exists(key)) {
@@ -221,25 +221,25 @@ if (!cache.exists(key)) {
 }
 ```
 
-Hai threads đều có thể thấy key chưa tồn tại, cùng chạy logic và **cùng được chấp nhận**. Với distributed service, race có thể đến từ hai pod khác nhau.
+Two threads can both see the key missing, run the logic, and **both succeed**. In distributed services, the race can cross two different pods.
 
-## 10. Dấu hiệu replay nên được kiểm sau hay trước signature?
+## 10. Should Replay Checks Run After or Before Signature Verification?
 
-**Không dùng `jti` chưa verified để quyết định authorization hoặc ghi state theo ý attacker**.
+**Never let an unverified `jti` drive authorization or write state under attacker control.**
 
-Đối với một one-time JWT assertion/proof, thứ tự an toàn:
+For a one-time JWT assertion or proof, safe ordering is:
 
-1. Reject oversized/malformed token, parser-depth/algorithm ngoài policy.
-2. Chọn trusted issuer/proof key theo cấu hình và JOSE rules.
-3. **Verify signature** và critical-header/type.
-4. Validate `iss`/`sub`/`aud`/`exp`/`iat`/`nbf` theo profile.
-5. Với DPoP, validate `htm`, `htu`, `ath`, `nonce`/`cnf.jkt` khi áp dụng.
-6. Validate `jti` bắt buộc, kiểu string, nonempty, length bound và uniqueness contract.
-7. **Atomic reserve** replay key trong shared cache.
-8. Nếu key đã tồn tại, reject replay; nếu thành công, chỉ sau đó mới thực hiện tác vụ được bảo vệ.
-9. Enforce business authorization/idempotency và ghi audit không chứa raw credential.
+1. Reject oversized/malformed tokens and excessive parser depth or disallowed algorithms.
+2. Select the trusted issuer/proof key per configuration and JOSE rules.
+3. **Verify signature**, critical headers, and token type.
+4. Validate `iss`/`sub`/`aud`/`exp`/`iat`/`nbf` per profile.
+5. For DPoP, validate `htm`, `htu`, `ath`, and `nonce`/`cnf.jkt` where applicable.
+6. Validate required `jti` is a non-empty string within length bounds and matching the uniqueness contract.
+7. **Atomically reserve** the replay key in the shared cache.
+8. If the key already exists, reject replay; only on success execute the protected operation.
+9. Enforce business authorization/idempotency and record credential-free audits.
 
-Có thể check một **rate-limited cache** sơ bộ cho DoS mitigation, nhưng nó không được thay crypto verification và không được cho attacker ghi các ID chưa tin để ngăn request hợp lệ (*cache poisoning*).
+You may check a preliminary **rate-limited cache** for DoS mitigation, provided it never replaces cryptographic verification and never lets attackers pre-insert untrusted IDs to block legitimate requests (*cache poisoning*).
 
 ```mermaid
 flowchart TD
@@ -254,27 +254,27 @@ flowchart TD
     X -- First use --> A[Continue authorization / operation]
 ```
 
-**Cần xác định rõ semantics “tiêu thụ”:** với proof được dùng một lần, việc reserve thành công trước khi thực thi operation giúp chặn hai requests đồng thời. Nhưng nếu operation fail sau reserve, retry dùng **cùng proof** có thể bị từ chối. Điều đó không mặc nhiên là lỗi; client cần tạo proof mới hoặc dùng cơ chế idempotency riêng.
+**Define "consumption" semantics clearly:** for one-time proofs, reserving before running the operation stops concurrent requests. If the operation fails after reservation, retrying with the **same proof** may be rejected. That is not inherently a bug; the client should mint a fresh proof or rely on a separate idempotency mechanism.
 
-## 11. Replay cache key phải có namespace an toàn
+## 11. Replay Cache Keys Must Be Safely Namespaced
 
-**Không dùng raw `jti` làm khóa Redis duy nhất cho mọi protocol**. Cùng ID có thể được tạo ở các issuers/clients/keys khác nhau; attacker cũng có thể cố tình dùng các ID gây va chạm nếu một profile cho phép.
+**Never use raw `jti` as a single Redis key across all protocols.** Identical IDs can be generated across different issuers, clients, and keys; attackers may also deliberately pick colliding IDs if a profile permits.
 
-Cách xác định khóa theo loại:
+Key scoping by protocol:
 
-| Protocol | Key scope đề xuất | Tại sao? |
+| Protocol | Recommended Key Scope | Why? |
 |---|---|---|
-| JWT client assertion | `issuer/AS + client_id + assertion_jti` | Một jti unique trong issuer–client–purpose; không lẫn các clients. |
-| DPoP proof | `proof public-key thumbprint + proof_jti`, trong scope shared verifier/AS domain. | `jti` unique trong context của key, không cần cùng global ID giữa keys. |
-| One-time action JWT | `token_issuer + token_type + action_id/jti` | Một token action không lẫn login/assertion. |
-| Request nonce | `nonce issuer/transaction + nonce` | Nonce có hiệu lực trong flow và thời gian cụ thể. |
-| Refresh family | `grant/family ID + token version/hash` | Reuse detection là trạng thái rotation, không phải generic JWT proof cache. |
+| JWT client assertion | `issuer/AS + client_id + assertion_jti` | A `jti` is unique within issuer–client–purpose; avoids cross-client interference. |
+| DPoP proof | `proof public-key thumbprint + proof_jti` within shared verifier/AS domain. | `jti` is unique per key context, not globally across unrelated keys. |
+| One-time action JWT | `token_issuer + token_type + action_id/jti` | Action tokens do not collide with logins or assertions. |
+| Request nonce | `nonce issuer/transaction + nonce` | Nonce is valid within a specific flow and timeframe. |
+| Refresh family | `grant/family ID + token version/hash` | Reuse detection is rotation state, not a generic JWT proof cache. |
 
-Đối với một hệ thống có nhiều issuers, thêm **trusted issuer namespace**; với nhiều RS phải xác định **shared scope** rõ. Nếu proof có thể được gửi đến nhiều endpoints có cùng key context, đừng tùy tiện thêm `htu` vào replay key làm bản sao proof được chấp nhận ở endpoint khác; `htm`/`htu` phải được verify độc lập.
+In multi-issuer systems, add a **trusted issuer namespace**; with multiple RSs, define the **shared scope** explicitly. If a proof can reach multiple endpoints under the same key context, do not arbitrarily include `htu` in the replay key so a copied proof gets accepted at another endpoint; verify `htm`/`htu` independently.
 
-### Domain separation
+### Domain Separation
 
-Ví dụ input để tạo cache key có dạng:
+An example input structure for building cache keys:
 
 ```text
 domain = dpop-proof-v1
@@ -285,32 +285,32 @@ cacheKey = HMAC(cacheKeySecret,
     canonicalEncode(domain, trustedKeyThumbprint, jti))
 ```
 
-Nên dùng **HMAC-SHA-256 với khóa audit/cache riêng** để tránh lộ raw jti/key context ra logs/Redis dashboards. Việc có HMAC không cứu được logic scope sai hoặc `jti` trùng; nó chỉ tạo **opaque bounded key** và domain separation.
+Use **HMAC-SHA-256 with a dedicated cache/audit key** to avoid leaking raw `jti`/key context in logs or Redis dashboards. HMAC alone does not fix flawed scoping logic or colliding `jti`s; it simply produces an **opaque bounded key** with domain separation.
 
-## 12. Vì sao không chỉ `SHA-256(jti)`?
+## 12. Why Not Just `SHA-256(jti)`?
 
-Một SHA-256 hash không có khóa có thể dùng làm digest nếu không cần confidentiality, nhưng:
+An unkeyed SHA-256 hash can serve as a digest when confidentiality is not needed, yet:
 
-- Nếu `jti` đoán được, hash cũng đoán được.
-- Hash trên `jti` đơn lẻ không tách client/issuer/proof-key context.
-- Cần encode các thành phần không mơ hồ để tránh `"ab|c"` và `"a|bc"` tạo cùng key text.
-- Không dùng hash cache như **bằng chứng signature hợp lệ**.
+- If `jti` is predictable, its hash is equally predictable.
+- Hashing `jti` alone fails to separate client, issuer, and proof-key contexts.
+- Components must be encoded unambiguously so `"ab|c"` and `"a|bc"` never yield the same input text.
+- Never treat a cache hash as **proof of a valid signature**.
 
-**Khuyến nghị:** tạo các ID bằng CSPRNG, validate profile, dùng canonical encoding và HMAC namespace khi muốn không lộ identifier. Kiểm soát quyền đọc Redis vẫn là bắt buộc.
+**Recommendation:** generate IDs with a CSPRNG, validate against the profile, use canonical encoding, and apply keyed HMAC namespacing when hiding identifiers. Access controls on Redis reads remain mandatory.
 
-## 13. TTL của replay cache: phải sống đến hết cửa sổ chấp nhận
+## 13. Replay Cache TTL: Must Live Until the End of the Acceptance Window
 
-Giữ `jti` quá ngắn gây lỗ hổng: cùng proof/assertion được phát lại sau khi cache entry hết hạn nhưng **bản thân proof vẫn được verifier chấp nhận**. Giữ quá dài tăng memory, chi phí, xóa dữ liệu chậm và bề mặt DoS.
+Keeping `jti` too short creates a vulnerability: the same proof/assertion is replayed after the cache entry expires while **the proof itself is still accepted by the verifier**. Keeping it too long increases memory, cost, cleanup lag, and DoS surface.
 
-**Bất biến cần đảm bảo:**
+**Invariant to maintain:**
 
 ```text
 replayCacheEntryExpiry >=
-    thời điểm muộn nhất mà verifier còn có thể chấp nhận
-    cùng proof/assertion theo policy.
+    the latest timestamp at which a verifier could still accept
+    the same proof/assertion under policy.
 ```
 
-Với JWT assertion có `exp` bắt buộc và giới hạn max TTL:
+For a JWT assertion with mandatory `exp` and a max TTL cap:
 
 ```text
 cacheTtlAtConsume >=
@@ -318,9 +318,9 @@ cacheTtlAtConsume >=
     + smallSafetyMargin
 ```
 
-Nếu các verifiers có clock skew khác nhau, cần tính theo **worst-case acceptance window**. Tránh nhận `exp` quá xa tương lai chỉ vì cache có thể giữ lâu: enforce max assertion lifetime trước.
+If verifiers have differing clock skew, compute against the **worst-case acceptance window**. Avoid accepting far-future `exp` values just because the cache could hold them: enforce a max assertion lifetime first.
 
-### Ví dụ
+### Example
 
 ```text
 Assertion iat = 10:00
@@ -329,17 +329,17 @@ Verifier now = 10:02
 Allowed skew = 30s
 Safety margin = 30s
 
-Cache nên giữ jti ít nhất đến 10:06 theo policy,
-tương đương TTL còn khoảng 4 phút từ 10:02.
+Cache should retain jti until at least 10:06 per policy,
+corresponding to ~4 minutes remaining TTL from 10:02.
 ```
 
-Đây chỉ là công thức minh họa; nếu profile có nonce/freshness window ngắn hơn và luôn được thực thi, có thể dùng bound tương ứng. **Không dùng TTL=60 giây tùy tiện** khi assertion vẫn có thể được nhận sau 3 phút.
+This is an illustrative formula only; if a profile enforces a shorter nonce/freshness window consistently, use the matching bound. **Never set an arbitrary 60-second TTL** when an assertion remains acceptable for 3 minutes.
 
-## 14. TTL cho DPoP proof khác JWT access token
+## 14. TTL for DPoP Proofs Differs from JWT Access Tokens
 
-DPoP proof có `iat` và có thể có server-supplied `nonce`; nó được kiểm theo **cửa sổ freshness ngắn** của verifier. Nó không dùng `exp` như một JWT access token thông thường.
+A DPoP proof carries `iat` and optionally a server-supplied `nonce`; it is checked against the verifier's **short freshness window**. It does not use `exp` like a normal JWT access token.
 
-Ví dụ policy minh họa:
+Illustrative policy:
 
 ```text
 DPoP proof accepted if:
@@ -356,15 +356,15 @@ Replay cache entry:
   including allowed skew and safety margin.
 ```
 
-Nếu key được insert tại request đầu, TTL có thể dùng bound bảo thủ **max proof age + future skew + margin**, giúp tránh lỗ hổng ở các verifiers đồng hồ lệch; không phải TTL từ access token `exp`.
+When inserted on the first request, TTL can use a conservative bound of **max proof age + future skew + margin**, guarding against clock differences across verifiers rather than using the access token's `exp`.
 
-**Đừng dùng một TTL chung cho mọi protocol.** Assertion 5 phút, DPoP freshness 1–5 phút và access JWT 15 phút có những ngữ nghĩa khác nhau.
+**Do not reuse one TTL across all protocols.** A 5-minute assertion, 1–5 minute DPoP freshness window, and 15-minute access JWT have distinct semantics.
 
-## 15. DPoP: các claims phải đi cùng `jti`
+## 15. DPoP: Claims That Must Accompany `jti`
 
-DPoP (RFC 9449) dùng một **JWT proof** có chữ ký bằng private key của client, chứa public JWK trong header; proof gắn với HTTP request.
+DPoP (RFC 9449) uses a **JWT proof** signed by the client's private key, carrying the public JWK in its header and bound to the HTTP request.
 
-Ví dụ payload:
+Example payload:
 
 ```json
 {
@@ -376,7 +376,7 @@ Ví dụ payload:
 }
 ```
 
-Protected header minh họa:
+Illustrative protected header:
 
 ```json
 {
@@ -391,42 +391,42 @@ Protected header minh họa:
 }
 ```
 
-**Ví dụ không phải JWK hợp lệ để xác minh**, các toạ độ là placeholder.
+**Example is not a valid JWK for verification**; the coordinates are placeholders.
 
-Resource server cần kiểm:
+The resource server must check:
 
-- Signature proof bằng public JWK trong header, dùng algorithm cho phép (không symmetric/none).
-- Public key thực sự có thumbprint khớp access token `cnf.jkt` theo trust của token.
-- `htm` khớp HTTP method.
-- `htu` khớp URI mục tiêu theo canonicalization của RFC 9449, loại query/fragment khi xây `htu` theo quy tắc.
-- `iat` trong freshness window được server chấp nhận.
-- `jti` chưa được dùng lại trong proof-key scope và window.
-- `ath` khớp hash của access token đối với DPoP proof gửi cùng access token tới RS.
-- `nonce` khớp server challenge nếu resource server/AS yêu cầu DPoP nonce.
-- Access token vẫn có issuer/audience/exp/scope/authorization đúng.
+- Proof signature using the public JWK in the header and an allowed algorithm (no symmetric/`none`).
+- Public key thumbprint actually matches the access token's trusted `cnf.jkt`.
+- `htm` matches the HTTP method.
+- `htu` matches the target URI per RFC 9449 canonicalization, excluding query/fragment when building `htu` per spec.
+- `iat` lies inside the server's accepted freshness window.
+- `jti` has not been reused within the proof-key scope and window.
+- `ath` matches the access token hash for DPoP proofs sent alongside an access token to an RS.
+- `nonce` matches the server challenge if the RS/AS requires a DPoP nonce.
+- The access token itself passes issuer, audience, `exp`, scope, and authorization checks.
 
-**Một DPoP proof không phải là access token**. Proof có thể đúng nhưng access token đã revoke, sai `aud` hoặc thiếu scope ⇒ request vẫn bị từ chối.
+**A DPoP proof is not an access token.** The proof may be valid while the access token is revoked, wrong `aud`, or missing scope ⇒ the request must still be rejected.
 
-## 16. DPoP replay key: vì sao phải gắn public key?
+## 16. DPoP Replay Key: Why Include the Public Key?
 
-Giả sử hai clients hợp lệ có public keys C1 và C2 cùng chọn `jti=abc` (do vô tình hoặc từ một attacker). Nếu cache chỉ lưu `abc` toàn cục, client C2 sẽ bị đánh giá “replay” dù proof dùng key khác.
+Suppose two legitimate clients with public keys `C1` and `C2` both pick `jti=abc` (by coincidence or via an attacker). If the cache stores bare `abc` globally, client `C2` gets falsely flagged as "replay" even though its proof uses a different key.
 
-Gắn **JWK thumbprint** (RFC 7638) giải quyết key scoping:
+Including the **JWK thumbprint** (RFC 7638) resolves key scoping:
 
 ```text
 K1 = replay:dpop:<jkt(C1)>:<abc>
 K2 = replay:dpop:<jkt(C2)>:<abc>
 
-K1 khác K2 => không false collision do hai public keys khác.
+K1 != K2 => no false collision between two different public keys.
 ```
 
-Mặt khác, khi **cùng private key C1** ký hai DPoP proofs có cùng `jti=abc` trong cửa sổ, replay cache nên từ chối proof thứ hai dù `htm` hoặc `htu` có khác. Đừng scope cache theo URL đến mức **cùng proof ID dưới cùng key** có thể được dùng lại giữa endpoints. Nếu có nhiều verifier độc lập mà protocol yêu cầu global uniqueness, các verifier phải chia sẻ state/partition thống nhất.
+Conversely, when **the same private key `C1`** signs two DPoP proofs sharing `jti=abc` within the window, the replay cache should reject the second proof even if `htm` or `htu` differs. Do not scope the cache by URL so narrowly that **the same proof ID under the same key** can be reused across endpoints. If multiple independent verifiers must enforce global uniqueness per protocol, they must share consistent state/partitions.
 
-## 17. JWT client assertion và one-time issuance
+## 17. JWT Client Assertions and One-Time Issuance
 
-Với JWT Bearer Client Authentication/Assertion (RFC 7523 và OAuth/OIDC profiles), token endpoint có thể nhận signed assertion để xác thực confidential client.
+With JWT Bearer Client Authentication/Assertions (RFC 7523 and OAuth/OIDC profiles), the token endpoint may receive a signed assertion to authenticate a confidential client.
 
-Ví dụ payload:
+Example payload:
 
 ```json
 {
@@ -439,29 +439,29 @@ Ví dụ payload:
 }
 ```
 
-AS cần kiểm:
+The AS must verify:
 
-1. Client đã đăng ký đúng phương thức JWT assertion và signing key.
-2. Signature JWS hợp lệ với **trusted client public key**.
-3. `iss`/`sub` liên kết với client ID theo profile.
-4. `aud` hướng về token endpoint/issuer identifier đúng registration contract.
-5. `exp`, `nbf`, `iat` và max assertion lifetime.
-6. `jti` bắt buộc nếu policy yêu cầu one-time; cache key ràng client + AS scope + jti.
-7. **Atomic claim** trước khi phát access token.
-8. Grant/scope/client authorization độc lập với assertion signature.
+1. The client registered the JWT assertion auth method and signing key.
+2. JWS signature is valid under the **trusted client public key**.
+3. `iss`/`sub` match the client ID per profile.
+4. `aud` matches the token endpoint / issuer identifier per registration contract.
+5. `exp`, `nbf`, `iat`, and maximum assertion lifetime.
+6. `jti` is present if policy requires one-time use; cache key binds client + AS scope + `jti`.
+7. **Atomic claim** before issuing an access token.
+8. Grant/scope/client authorization independent of the assertion signature.
 
-Khi assertion bị replay, AS **không được cấp thêm access token chỉ vì signature và exp vẫn đúng** nếu profile yêu cầu one-time. Một client secret hoặc private key bị lộ có thể tạo assertion mới `jti` khác; replay cache không thay rotation/revoke credential bị compromise.
+When an assertion is replayed, the AS **must not issue another access token just because the signature and `exp` are still valid** if the profile requires single use. A leaked client secret or private key can mint fresh assertions with different `jti`s; a replay cache does not replace rotating or revoking compromised credentials.
 
-## 18. OIDC nonce và ID token: liên hệ nhưng không đồng nhất `jti`
+## 18. OIDC `nonce` and ID Tokens: Related but Not `jti`
 
-Một OIDC RP có thể gửi `nonce` trong Authentication Request và phải kiểm nonce trong ID token theo các điều kiện của flow.
+An OIDC RP may send `nonce` in an Authentication Request and must verify `nonce` in the ID token per flow requirements.
 
 ```text
-RP tạo login transaction X:
+RP creates login transaction X:
   state = random_state_X
   nonce = random_nonce_X
 
-OP phát ID token:
+OP issues ID token:
   iss/aud/exp/iat valid
   nonce = random_nonce_X
 
@@ -471,49 +471,49 @@ RP:
   mark/complete login transaction X
 ```
 
-Nếu attacker gửi ID token từ **transaction Y** để hoàn thành X, mismatch nonce giúp chặn login replay/substitution.
+If an attacker sends an ID token from **transaction Y** to complete X, the `nonce` mismatch blocks login replay/substitution.
 
-**`nonce` là transaction binding**, không phải thay thế chung cho mọi DPoP `jti`. Có thể cần lưu trạng thái one-time đối với authorization response/login transaction, nhưng phải phân biệt nó với replay cache JWT assertions. Nếu flow không dùng nonce theo đúng profile, cần các bảo vệ khác như `state`, PKCE, issuer validation theo tiêu chuẩn.
+**`nonce` is a transaction binding**, not a generic replacement for DPoP `jti`. You may need one-time state for the authorization response / login transaction, yet keep it distinct from a JWT assertion replay cache. When a flow does not require `nonce` per profile, rely on other protections such as `state`, PKCE, and issuer validation per standards.
 
-## 19. Replay cache và token revocation: hai loại state
+## 19. Replay Cache vs. Token Revocation: Two Different Kinds of State
 
-| Replay cache | Revocation/denylist |
+| Replay Cache | Revocation / Denylist |
 |---|---|
-| Trả lời **proof/assertion đã dùng chưa?** | Trả lời **token/grant còn hợp lệ không?** |
-| Thường có TTL ngắn theo proof/assertion acceptance window. | TTL có thể tới expiry token/grant hoặc theo security policy. |
-| Khi entry **có** → thường reject reuse. | Khi entry **có** → reject revoked token. |
-| Thường dùng `jti` của **one-time credential**. | Có thể dùng `jti` của **access JWT** để chặn token bị lộ. |
-| Entry mới có thể được tạo ở **lần dùng đầu**. | Entry được tạo khi token bị revoke hoặc compromise. |
-| Không tự xác minh issuer/authorization. | Không tự xác minh signature/claims. |
+| Answers **has this proof/assertion already been used?** | Answers **is this token/grant still valid?** |
+| Usually short TTL matching the proof/assertion acceptance window. | TTL can last until token/grant expiry or per security policy. |
+| When entry **exists** → typically reject reuse. | When entry **exists** → reject revoked token. |
+| Typically uses `jti` of a **one-time credential**. | Can use `jti` of an **access JWT** to block a leaked token. |
+| New entry may be written on **first use**. | Entry is written when a token is revoked or compromised. |
+| Does not verify issuer or authorization itself. | Does not verify signature or claims itself. |
 
-Một JWT access token `jti=access-001` có thể được RS nhận qua **100 GET requests hợp lệ**. Nó không nên bị ghi vào một cache one-time ngay GET đầu tiên trừ khi **token profile thật sự quy định one-time**.
+A JWT access token `jti=access-001` can be accepted by an RS across **100 legitimate GET requests**. It must not be written into a one-time cache on the first GET unless **the token profile explicitly mandates single use**.
 
-Ngược lại, nếu AS revoke `access-001`, RS có thể dùng denylist để reject **mọi request tiếp theo**, dù signature token vẫn đúng.
+Conversely, if the AS revokes `access-001`, the RS can consult a denylist to reject **every subsequent request**, even though the token's signature remains valid.
 
-## 20. Vì sao cache không thể phát hiện mọi Bearer token theft?
+## 20. Why Can't a Cache Detect All Bearer Token Theft?
 
-Một Bearer access token được sử dụng nhiều lần theo thiết kế. Nếu attacker sử dụng cùng token:
+A Bearer access token is reusable by design. If an attacker replays the exact token:
 
-- Signature hợp lệ.
-- `jti` không đổi.
-- TTL vẫn chưa hết.
-- RS không có bằng chứng nào từ bản thân token phân biệt request của chủ hợp lệ và attacker.
+- The signature is valid.
+- `jti` is unchanged.
+- TTL has not expired.
+- The RS has no evidence inside the token itself distinguishing the rightful holder's request from the attacker's.
 
-Các cơ chế giảm thiểu gồm:
+Mitigations include:
 
-- TLS mọi hop và không ghi `Authorization` vào logs.
-- Browser/mobile token storage an toàn, giảm lộ qua XSS, browser extensions, backup.
-- Access token TTL ngắn, audience và scope tối thiểu.
-- **Token revocation** / denylist / introspection và incident response.
-- **Sender-constrained tokens**: DPoP hoặc mTLS token binding.
-- Object/tenant authorization; rate limiting/anomaly detection.
-- Refresh token rotation và reuse detection (giảm chiếm dụng phiên dài hạn).
+- TLS on every hop and keeping `Authorization` out of logs.
+- Secure browser/mobile token storage, reducing leaks via XSS, browser extensions, and backups.
+- Short access token TTL, minimal audience and scopes.
+- **Token revocation** / denylist / introspection and incident response.
+- **Sender-constrained tokens**: DPoP or mTLS token binding.
+- Object/tenant authorization; rate limiting and anomaly detection.
+- Refresh token rotation and reuse detection (limiting long-term session hijacking).
 
-**Replay cache cho DPoP proofs giúp hạn chế dùng lại một proof**, nhưng nếu private proof key bị lộ, attacker có thể tạo proof mới; cần rotate key và revoke bound tokens khi compromise.
+**A replay cache for DPoP proofs curbs reuse of a captured proof**, yet if the private proof key leaks, an attacker can generate fresh proofs; rotate keys and revoke bound tokens upon compromise.
 
-## 21. Redis replay cache: vì sao phải dùng thao tác nguyên tử?
+## 21. Redis Replay Cache: Why Are Atomic Operations Mandatory?
 
-Trong một service chạy nhiều pods, ví dụ hai requests cùng DPoP `jti=p-123` vào hai pods:
+In a service running multiple pods, suppose two requests with DPoP `jti=p-123` hit two pods:
 
 ```text
 Pod A: GET replay:p-123 -> nil
@@ -521,34 +521,34 @@ Pod B: GET replay:p-123 -> nil
 Pod A: SET replay:p-123 1
 Pod B: SET replay:p-123 1
 Pod A: ACCEPT
-Pod B: ACCEPT   <-- replay đã lọt
+Pod B: ACCEPT   <-- replay slipped through
 ```
 
-Đây là lỗi **time-of-check to time-of-use (TOCTOU)**. Không được tách bước “check” và “mark” thành hai lệnh Redis riêng nếu bảo mật phụ thuộc vào tính duy nhất.
+This is a **time-of-check to time-of-use (TOCTOU)** race. Never split "check" and "mark" into two separate Redis commands when security relies on uniqueness.
 
-Redis hỗ trợ một lệnh:
+Redis supports a single command:
 
 ```redis
 SET replay:dpop:v1:<opaque-key> 1 NX EX 600
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `NX`: chỉ ghi nếu key **chưa tồn tại**.
-- `EX 600`: đặt TTL **ngay trong cùng thao tác** (600 giây là minh họa).
-- Kết quả thành công: request đầu tiên đã reserve key.
-- Kết quả không ghi vì key đã tồn tại: xem là **replay**.
-- Khi Redis timeout/exception và không biết kết quả: **không được mặc định chấp nhận**.
+- `NX`: set only if the key **does not already exist**.
+- `EX 600`: set the TTL **in the same atomic operation** (600 seconds is illustrative).
+- Success: the first request claimed the key.
+- Null because the key already exists: treat as **replay**.
+- Redis timeout/exception with unknown outcome: **never assume acceptance by default**.
 
-**Không dùng `SETNX` rồi `EXPIRE` tách nhau**. Nếu process crash giữa hai lệnh, entry có thể sống không hết hạn và gây DoS hoặc đòi cleanup thủ công.
+**Never use `SETNX` followed by a separate `EXPIRE`.** If the process crashes between the two commands, the entry may never expire, causing DoS or manual cleanup headaches.
 
-### Khả năng đảm bảo
+### What Guarantees Apply
 
-Redis single primary xử lý lệnh `SET NX EX` nguyên tử tại thời điểm thực thi trên primary. Nhưng **không mặc nhiên bảo đảm exactly-once qua failover hoặc replica bất đồng bộ**. Nếu trạng thái vừa ghi chưa được durable/replicate mà primary mất, một replay entry có thể mất. Phải đánh giá failover/durability và security SLA, nhất là với thao tác tài chính hoặc high-risk.
+A single Redis primary executes `SET NX EX` atomically on the primary at execution time. However, it **does not automatically guarantee exactly-once behavior across failovers or asynchronous replicas**. If a newly written state was not yet durable/replicated when the primary fails, a replay entry can be lost. Evaluate failover/durability and security SLAs, especially for financial or high-risk operations.
 
-## 22. Thiết kế key và TTL cho proof cache production
+## 22. Key and TTL Design for Production Proof Caches
 
-Ví dụ thiết kế namespace:
+Example namespace design:
 
 ```text
 dpop:<HMAC-SHA256(
@@ -560,26 +560,26 @@ client-assertion:<HMAC-SHA256(
 )>
 ```
 
-Để tránh encode ambiguity, sử dụng **length-prefix** hoặc **Base64URL trên từng thành phần rồi ghép bằng ký tự phân cách ngoài alphabet**; không ghép raw strings đơn giản.
+To avoid encoding ambiguity, use **length-prefixing** or **Base64URL-encode each field before joining with a delimiter outside the alphabet**; never concatenate raw strings naively.
 
-### Key builder cần bảo đảm
+### What the Key Builder Must Guarantee
 
-- Đúng **domain separation**: DPoP vs assertion không dùng chung một namespace.
-- Đúng **identity namespace**: trusted issuer/client hoặc proof public-key thumbprint.
-- `jti` đã được xác minh bởi JWS và profile, có **độ dài bounded**.
-- HMAC key thuộc **secret store riêng**, không dùng AS signing private key.
-- Không chứa raw JWT/PII trong Redis key/logs.
-- Các RS chung replay scope có **canonical encoding và cấu hình HMAC key giống nhau**.
-- Một **version prefix** cho phép thay đổi serialization/cache design có kiểm soát.
-- Cache TTL dựa trên **latest possible acceptance of proof**, không theo expiry access token một cách tùy tiện.
+- Proper **domain separation**: DPoP vs. assertions never share a namespace.
+- Proper **identity namespace**: trusted issuer/client or proof public-key thumbprint.
+- `jti` already verified by JWS and profile, with **bounded length**.
+- HMAC key kept in a **dedicated secret store**, separate from the AS signing private key.
+- No raw JWT/PII inside Redis keys or logs.
+- All RSs sharing a replay scope use **identical canonical encoding and HMAC key config**.
+- A **version prefix** allowing controlled serialization/cache schema changes.
+- Cache TTL derived from the **latest possible acceptance of the proof**, not arbitrarily from access token expiry.
 
-### Tránh TTL sai khi `iat` ở tương lai
+### Avoiding Wrong TTLs When `iat` Is in the Future
 
-Nếu proof có `iat` sát phía tương lai vẫn nằm trong permitted skew, khả năng proof bị chấp nhận có thể kéo dài hơn so với proof được phát lâu trước đó. Chọn TTL đủ **bao phủ future allowance + max proof age + margin** từ lần tiêu thụ đầu, hoặc tính deadline cụ thể theo policy. Không chỉ lấy `now - iat` rồi giả định mọi verifier đều cùng đồng hồ.
+If a proof carries an `iat` slightly in the future yet within permitted skew, the proof can remain acceptable longer than an older proof. Pick a TTL large enough to **cover future allowance + max proof age + margin** from first consumption, or compute the exact deadline per policy. Never simply take `now - iat` and assume all verifiers share identical clocks.
 
-## 23. Java Spring Data Redis: atomic replay claim
+## 23. Java Spring Data Redis: Atomic Replay Claim
 
-Ví dụ dưới đây là **một thành phần cache có thể tích hợp vào Spring Boot 3/Spring Data Redis**. Nó chỉ nhận dữ liệu từ lớp đã **xác minh DPoP proof**, sau đó tạo một opaque replay key với HMAC-SHA-256 và dùng Redis `setIfAbsent` kèm TTL.
+The example below is a **cache component integrable into Spring Boot 3 / Spring Data Redis**. It accepts inputs only from a layer that has **already verified the DPoP proof**, derives an opaque HMAC-SHA-256 replay key, and calls Redis `setIfAbsent` with a TTL.
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -618,15 +618,15 @@ public final class RedisDpopReplayCache {
     }
 
     /**
-     * Gọi CHỈ SAU KHI:
-     * - DPoP signature, typ, alg, public key được verify;
-     * - htm, htu, iat, ath, nonce (khi cần) hợp lệ;
-     * - jkt khớp cnf.jkt của access token (nếu có);
-     * - jti đã được kiểm kiểu/length/nonempty.
+     * Call ONLY AFTER:
+     * - DPoP signature, typ, alg, public key are verified;
+     * - htm, htu, iat, ath, nonce (when required) are valid;
+     * - jkt matches access token's cnf.jkt (if applicable);
+     * - jti has been validated for type/length/non-empty.
      *
-     * ttl phải được server xác định đủ bao phủ acceptance window.
+     * ttl must be server-determined to cover the acceptance window.
      * true = first use, false = replay.
-     * Khi Redis lỗi: throw exception để caller fail closed.
+     * On Redis errors: throw so caller fails closed.
      */
     public boolean reserve(
             String verifiedJwkThumbprint,
@@ -651,7 +651,7 @@ public final class RedisDpopReplayCache {
             firstUse = redis.opsForValue()
                 .setIfAbsent(key, "1", ttl);
         } catch (DataAccessException e) {
-            // Không log raw proof, jti hoặc secret.
+            // Do not log raw proof, jti, or secret.
             throw new IllegalStateException(
                 "Replay protection unavailable", e);
         }
@@ -702,24 +702,24 @@ public final class RedisDpopReplayCache {
 }
 ```
 
-### Giới hạn quan trọng của ví dụ
+### Important Limitations of This Example
 
-- **Đây chỉ là cache component**, **không** parse JWT, không verify DPoP signature hoặc token claims.
-- `verifiedJwkThumbprint` phải là JWK thumbprint theo RFC 7638 được tính từ **public key đã xác minh**, không sao chép tùy tiện từ input text.
-- `verifiedJti` chỉ được truyền sau khi verify proof profile và input length.
-- `Duration.ofMinutes(15)` là **giới hạn demo do server đặt**, không phải RFC yêu cầu 15 phút. Nếu chính sách proof window ngắn hơn, chọn bound tương ứng.
-- Secret HMAC sinh từ CSPRNG, lưu trong secret manager, phải nhất quán giữa verifiers chia sẻ replay domain. Cần rotation plan khi thay secret, vì đổi secret sẽ đổi cache keys.
-- `false` có nghĩa cache key đã tồn tại, **không phải** chứng minh request đầu tiên đã thực hiện business transaction thành công.
-- Redis failover/eviction/multi-region phải được xử lý riêng; ví dụ không tự giải quyết.
-- Không cho caller tự đặt TTL. TTL phải do server policy quyết định, đủ để proof không được nhận lại sau entry expiry.
-- Với data đã verify, xử lý `IllegalArgumentException` là configuration/input validation error, không báo raw details ra Internet.
+- **This is only a cache component**; it does **not** parse JWTs or verify DPoP signatures or token claims.
+- `verifiedJwkThumbprint` must be the RFC 7638 JWK thumbprint computed from a **verified public key**, never blindly copied from text input.
+- `verifiedJti` must be passed only after verifying the proof profile and input length.
+- `Duration.ofMinutes(15)` is a **server-imposed demo ceiling**, not an RFC requirement of 15 minutes. If the proof window policy is shorter, pick a matching bound.
+- The HMAC secret must come from a CSPRNG, live in a secret manager, and stay consistent across verifiers sharing the replay domain. Plan secret rotation carefully, because changing the secret changes cache keys.
+- `false` means the cache key already existed, **not** proof that the first request completed its business transaction.
+- Redis failover, eviction, and multi-region setups must be addressed separately; this example does not solve them automatically.
+- Never let the caller specify TTL. TTL must be set by server policy to ensure a proof cannot be re-accepted after entry expiry.
+- With verified data, treat `IllegalArgumentException` as a configuration/input validation error without leaking raw details externally.
 
-## 24. Gắn replay cache vào DPoP verifier đúng chỗ
+## 24. Wiring the Replay Cache into the Right Place in a DPoP Verifier
 
-Pseudocode theo service pipeline:
+Service pipeline pseudocode:
 
 ```java
-// Pseudocode: không phải API Spring Security/RFC class mặc định.
+// Pseudocode: NOT default Spring Security / RFC classes.
 
 AuthenticatedAccessToken access =
     accessTokenValidator.validate(
@@ -735,11 +735,11 @@ VerifiedDpopProof proof =
         access.rawTokenHash(),
         expectedNonceIfRequired);
 
-// Validator đã:
-// - kiểm typ=dpop+jwt, allowed asymmetric alg, JWS signature
-// - tính JWK thumbprint, match access.cnf.jkt
-// - kiểm htm/htu/iat/ath/nonce
-// - kiểm jti dạng string, bounded
+// Validator already:
+// - checked typ=dpop+jwt, allowed asymmetric alg, JWS signature
+// - computed JWK thumbprint, matched access.cnf.jkt
+// - checked htm/htu/iat/ath/nonce
+// - checked jti string type, bounded
 
 Duration replayTtl =
     proofTimePolicy.ttlCoveringAcceptableWindow(proof);
@@ -753,18 +753,18 @@ if (!firstUse) {
     throw new InvalidDpopProofException("Replayed proof");
 }
 
-// Sau reserve, vẫn phải kiểm quyền nghiệp vụ.
+// Even after reserve, enforce business authorization.
 authorization.enforceScopeTenantAndOwner(access, request);
 return operation.execute(request);
 ```
 
-### Thứ tự validation và side effects
+### Validation Order and Side Effects
 
-**Chỉ reserve khi proof đã xác minh** để attacker không dùng `jti` bất kỳ gây cache poisoning. Với DPoP, nếu API authorization khác bị từ chối sau reserve, proof có thể vẫn bị tiêu thụ; đó là lựa chọn policy an toàn, không nên “xóa record để cho thử lại” một cách thiếu kiểm soát.
+**Reserve only after the proof has been verified** so attackers cannot use arbitrary `jti` values to poison the cache. With DPoP, if API authorization later rejects the request, the proof may remain consumed; that is a safe policy choice rather than recklessly "deleting the record to let them retry."
 
-Nếu muốn tránh tiêu thụ proof khi route chắc chắn `403`, có thể tính trước **một số authorization checks thuần túy** nhưng **không được thực hiện business side effect trước atomic reserve**, và cần bảo đảm đường xử lý thất bại không mở race.
+If you wish to avoid consuming a proof when a route will certainly return `403`, you can evaluate **pure read-only authorization checks** beforehand, provided **no business side effects execute before the atomic reserve** and failure paths open no races.
 
-## 25. Kiểm thử atomics: 100 requests đồng thời cùng JTI
+## 25. Testing Atomicity: 100 Concurrent Requests with the Same JTI
 
 Test concept:
 
@@ -784,76 +784,76 @@ Expect:
   ZERO request accepted on a cache error.
 ```
 
-Đây là **at-most-one successful reservation trong một Redis consistency domain**, không phải đảm bảo exactly-once business operation.
+This guarantees **at-most-one successful reservation within one Redis consistency domain**, not an exactly-once business operation.
 
-Dùng nhiều Redis primaries độc lập không chia sẻ state có thể dẫn tới **hai first-use successes** cho cùng proof. Nếu kiến trúc dùng multi-region, phải điều phối state hoặc scope địa lý/tenant sao cho một replay domain có state nhất quán.
+Running multiple independent Redis primaries without shared state can result in **two first-use successes** for the same proof. In multi-region architectures, coordinate state or scope geographically/by tenant so one replay domain has consistent state.
 
-## 26. Nhiều region: eventual replication có đủ không?
+## 26. Multiple Regions: Is Eventual Replication Enough?
 
-Giả sử:
+Suppose:
 
 ```text
 Region A cache: no jti=p1
 Region B cache: no jti=p1
 
-Attacker gửi proof p1 đến cả A và B cùng lúc.
-A ghi p1 tại cache A, B ghi p1 tại cache B.
-Replication A <-> B đến sau 100ms.
-Cả hai đều tưởng p1 là FIRST_USE.
+Attacker sends proof p1 to both A and B simultaneously.
+A writes p1 to cache A; B writes p1 to cache B.
+Replication A <-> B arrives 100ms later.
+Both thought p1 was FIRST_USE.
 ```
 
-Nếu yêu cầu ngăn replay **xuyên region**, một cơ chế eventually consistent ở mỗi region **không đủ**.
+If replay must be blocked **across regions**, per-region eventual consistency is **insufficient**.
 
-Các lựa chọn thiết kế, phụ thuộc độ nhạy nghiệp vụ:
+Design options depending on business sensitivity:
 
-1. **Authoritative replay store** chia sẻ và có atomic compare-and-set cho tất cả verifiers trong cùng scope.
-2. **Deterministic routing/partitioning** theo thumbprint/key scope tới một owner region, cùng cơ chế failover không phá uniqueness.
-3. **Strongly consistent distributed datastore** nếu bắt buộc global single-use.
-4. Giới hạn **geographic acceptance boundary** rõ ràng, không tuyên bố global replay protection nếu không kiểm được.
-5. **Idempotency/business transaction uniqueness** riêng đối với side effects, như unique operation ID trong database.
+1. **Authoritative shared replay store** with atomic compare-and-set across all verifiers in scope.
+2. **Deterministic routing/partitioning** by thumbprint/key scope to one owner region, with failover that preserves uniqueness.
+3. **Strongly consistent distributed datastore** if global single use is mandatory.
+4. Explicit **geographic acceptance boundaries**; never claim global replay protection if unenforceable.
+5. Separate **idempotency / business transaction uniqueness** for side effects, such as a unique operation ID in the database.
 
-**Không quảng cáo “Redis cluster = global exactly-once”** chỉ vì Redis hỗ trợ `SET NX`. Atomic tại một primary không giải quyết hai primary bất đồng bộ hoặc failover mất record.
+**Never advertise "Redis cluster = global exactly-once"** merely because Redis supports `SET NX`. Atomicity on one primary does not resolve two asynchronous primaries or lost failover records.
 
-## 27. Khi Redis failover làm mất record
+## 27. When Redis Failover Loses Records
 
-Một Redis instance nhận `SET key NX EX 600` và trả OK nhưng record chưa đến replica. Primary crash; replica lên primary mới mà không có key. Attacker replay proof, cache coi đó là lần đầu.
+A Redis instance receives `SET key NX EX 600` and returns `OK`, yet the record has not reached the replica. The primary crashes; the replica promotes to primary without the key. The attacker replays the proof and the cache treats it as first use.
 
-Đây là rủi ro **durability** riêng với kiểm tra nguyên tử.
+This is a **durability** risk distinct from atomic checking.
 
-- Đánh giá persistence/replication/failover mode.
-- Với nghiệp vụ quan trọng, dùng state store phù hợp **consistency requirement**, không chỉ cache best-effort.
-- Có thể bổ sung Redis `WAIT` hoặc cơ chế durability tùy hạ tầng, nhưng **không coi chúng tự động đem lại exactly-once qua mọi failure mode**.
-- Monitor failovers và state loss.
-- Khi không thể bảo đảm cache integrity cho high-risk one-time proofs, **fail closed** hoặc giảm chức năng theo incident policy.
+- Evaluate persistence, replication, and failover modes.
+- For critical business operations, use a state store matching the **consistency requirement**, not merely a best-effort cache.
+- You can add Redis `WAIT` or infrastructure durability features, yet **never assume they automatically provide exactly-once guarantees across all failure modes**.
+- Monitor failovers and state loss.
+- When cache integrity cannot be guaranteed for high-risk one-time proofs, **fail closed** or restrict functionality per incident policy.
 
-Một hệ thống có thể chấp nhận một risk envelope cụ thể, nhưng **phải ghi rõ** chứ không nói “đã bảo vệ replay tuyệt đối”.
+A system may accept a documented risk envelope, yet **must state it explicitly** instead of claiming "absolute replay protection."
 
-## 28. Cache eviction và memory pressure
+## 28. Cache Eviction and Memory Pressure
 
-Redis được cấu hình eviction policy như LRU có thể xóa entry còn TTL khi bộ nhớ đầy. Khi đó một proof đã dùng có thể lại xuất hiện như “chưa từng thấy”.
+Redis configured with an eviction policy such as LRU can evict entries before their TTL expires under memory pressure. An already-used proof then reappears as "never seen."
 
-Nguyên tắc:
+Guidelines:
 
-- Với replay cache quan trọng, cân nhắc **noeviction** hoặc thiết kế storage không tự loại record chưa hết acceptance window.
-- Theo dõi memory, key count, TTL distribution và eviction.
-- Giới hạn proof window, input size và rate.
-- Khi cache đầy, **fail closed**, không trả “first-use” giả.
-- Thiết lập quotas theo client/proof key nếu được, chống valid-proof flood.
-- Tách replay namespace khỏi noncritical caches dễ eviction.
+- For critical replay caches, consider **`noeviction`** or storage that never drops records before their acceptance window ends.
+- Monitor memory, key counts, TTL distributions, and evictions.
+- Bound proof windows, input sizes, and rates.
+- When the cache is full, **fail closed** rather than returning false "first-use."
+- Set quotas per client/proof key where feasible to resist valid-proof floods.
+- Separate the replay namespace from non-critical evictable caches.
 
-Không dùng một cache chung cấu hình “evict oldest để luôn cho ghi” rồi kỳ vọng nó giữ được bảo đảm an toàn replay.
+Never share a cache configured as "evict oldest to keep accepting writes" and expect it to preserve replay guarantees.
 
-## 29. Clock skew và TTL: ba đồng hồ khác nhau
+## 29. Clock Skew and TTL: Three Different Clocks
 
-Trong hệ thống có thể tồn tại:
+A system can involve:
 
-1. **Issuer/client clock** — dùng tạo `iat`/`exp`.
-2. **Verifier clock** — dùng quyết định proof còn fresh.
-3. **Cache expiration clock** — dùng xóa replay entry.
+1. **Issuer/client clock** — produces `iat`/`exp`.
+2. **Verifier clock** — decides whether a proof is still fresh.
+3. **Cache expiration clock** — evicts replay entries.
 
-Đừng giả định các đồng hồ hoàn toàn đồng bộ. Tính thời điểm chấp nhận muộn nhất từ **policy verifier** và chọn TTL đủ bảo thủ.
+Never assume clocks are perfectly synchronized. Compute the latest acceptance timestamp from the **verifier policy** and pick a conservative TTL.
 
-Ví dụ:
+Example:
 
 ```text
 Proof iat = 10:00:00
@@ -866,33 +866,33 @@ If cache record expires at 10:02:00:
   proof could replay at 10:03:00 and be accepted -> BAD.
 ```
 
-Nếu nhiều verifiers cho phép skew khác nhau, hãy chuẩn hóa một **shared proof time policy**. Không lấy giờ đến từ caller làm hệ quy chiếu duy nhất. Dùng NTP/clock monitoring.
+If multiple verifiers allow differing skew, standardize on a **shared proof time policy**. Never rely solely on caller-provided timestamps. Use NTP and clock monitoring.
 
-## 30. DPoP nonce và `jti`: hai bảo vệ bổ sung
+## 30. DPoP `nonce` and `jti`: Two Complementary Protections
 
-DPoP server có thể yêu cầu **nonce** để ràng proof với challenge mà server phát hành. Client sau đó đưa nonce vào proof mới.
+A DPoP server can require a **nonce** to bind proofs to a server-issued challenge. The client then places that nonce in a new proof.
 
-| Trường | Vai trò |
+| Field | Role |
 |---|---|
-| `jti` | Nhận diện proof đã dùng; hỗ trợ chống dùng lại. |
-| `iat` | Chứng minh freshness theo time window. |
-| `nonce` | Ràng proof với server challenge/cửa sổ nonce theo profile. |
-| `htm`/`htu` | Ràng proof với HTTP method và URI. |
-| `ath` | Ràng proof với access token trên request tại RS. |
-| `cnf.jkt` | Ràng access token với DPoP public key. |
+| `jti` | Identifies a used proof; helps prevent reuse. |
+| `iat` | Proves freshness within the time window. |
+| `nonce` | Binds the proof to a server challenge/nonce window per profile. |
+| `htm`/`htu` | Binds the proof to the HTTP method and URI. |
+| `ath` | Binds the proof to the access token on RS requests. |
+| `cnf.jkt` | Binds the access token to the DPoP public key. |
 
-**Không thay replay cache bằng nonce check nếu nonce có thể được dùng trong nhiều proofs/requests theo server policy.** Nonce và `jti` giúp chống các kiểu replay khác nhau.
+**Never replace the replay cache with a nonce check if a nonce may be reused across multiple proofs/requests under server policy.** `nonce` and `jti` defend against different forms of replay.
 
-Một attacker dùng lại **cùng `jti` + proof key** nhưng thay nonce trong proof mới phải bị đánh giá theo uniqueness policy. Tránh đưa nonce vào replay cache key khiến mỗi nonce tạo namespace mới cho **cùng jti** ngoài chủ đích.
+An attacker reusing the **same `jti` + proof key** with a swapped nonce in a new proof must be evaluated under the uniqueness policy. Avoid embedding `nonce` in the replay cache key in a way that unintentionally gives **the same `jti`** a fresh namespace per nonce.
 
-## 31. Idempotency khác replay protection
+## 31. Idempotency Differs from Replay Protection
 
-Một request trả tiền có thể được gửi lại do client timeout. Cần phân biệt hai mục tiêu:
+A payment request may be re-sent due to a client timeout. Separate two goals:
 
-- **Proof replay protection:** cùng DPoP proof/JWT assertion không được dùng lại.
-- **Idempotency:** cùng **business operation ID** có thể được retry mà không tạo giao dịch thứ hai.
+- **Proof replay protection:** the exact same DPoP proof / JWT assertion must not be reused.
+- **Idempotency:** the same **business operation ID** may be retried without creating a second transaction.
 
-Ví dụ:
+Example:
 
 ```text
 POST /payments
@@ -908,75 +908,75 @@ Client timeout; retries same business operation:
   server returns prior result; NO duplicate charge.
 ```
 
-**Không dùng DPoP jti làm idempotency key**: mỗi request retry cần proof mới, nhưng business operation phải vẫn được deduplicate bằng operation ID riêng.
+**Never use DPoP `jti` as the idempotency key**: each retry needs a fresh proof, whereas the business operation must still be deduplicated by its own operation ID.
 
-### Exactly-once effect không đến từ replay cache
+### Exactly-Once Effects Do Not Come from the Replay Cache
 
-Ngay cả khi proof chỉ được reserve một lần, process có thể crash sau khi trừ tiền nhưng trước khi trả response. Retry dùng proof mới có thể trừ thêm lần nữa nếu business layer không có **idempotency record/unique constraint/transactional boundary**.
+Even when a proof is reserved once, a process can crash after charging the card but before sending the response. A retry using a fresh proof can charge again unless the business layer enforces an **idempotency record / unique constraint / transactional boundary**.
 
-Thiết kế quan trọng có thể dùng:
+Key patterns:
 
-- Unique constraint trên `(merchant_id, operation_id)`.
+- Unique constraint on `(merchant_id, operation_id)`.
 - State machine `PENDING / COMMITTED / FAILED`.
-- Transaction + outbox để đảm bảo event delivery/reconciliation.
-- Client retries với **proof mới** và cùng idempotency key.
-- Replay cache chỉ bảo vệ tính duy nhất của credential/proof theo protocol.
+- Transaction + outbox for guaranteed event delivery/reconciliation.
+- Client retries with a **fresh proof** and the same idempotency key.
+- Replay cache protects only protocol-level uniqueness of credentials/proofs.
 
-## 32. Có nên xóa replay entry khi operation thất bại?
+## 32. Should a Replay Entry Be Deleted When an Operation Fails?
 
-Một thiết kế nguy hiểm:
+A dangerous pattern:
 
 ```text
 reserve(jti)
 try:
     operation()
 catch:
-    delete(jti)      // "cho client thử lại"
+    delete(jti)      // "let the client retry"
 ```
 
-Nếu xóa entry sau lỗi, attacker có thể replay lại proof, hoặc khai thác trạng thái lỗi/cạnh tranh để có hai requests được chấp nhận.
+If an entry is deleted on error, an attacker can replay the proof or exploit error/race states to get two requests accepted.
 
-**Đối với một one-time proof, thông thường không xóa replay record vì business operation fail.** Tạo proof mới cho retry; dùng idempotency riêng để không thực thi operation nhiều lần. Trong trường hợp có domain-specific rollback semantics, phải thiết kế state transitions đồng bộ/transactional và chứng minh không có race, thay vì dùng `DEL` đơn giản.
+**For one-time proofs, normally never delete the replay record just because the business operation failed.** Mint a fresh proof on retry; rely on separate idempotency so the operation does not execute multiple times. If domain-specific rollback semantics exist, build synchronized transactional state transitions and prove race-freedom rather than calling a bare `DEL`.
 
-### Lỗi network sau khi Redis nhận lệnh
+### Network Error After Redis Receives the Command
 
-Caller có thể timeout nhưng Redis đã ghi key. Khi caller retry:
+A caller may time out after Redis already wrote the key. When the caller retries:
 
-- Redis trả “already used”.
-- Caller không biết operation request trước có chạy hay chưa.
-- Đây là lý do cần idempotency/business status nếu request có side effects.
+- Redis returns "already used."
+- The caller does not know whether the prior operation ran.
+- This is why idempotency / business status endpoints are needed for side-effecting requests.
 
-**Không đoán “timeout nghĩa là lệnh chưa chạy”**. Đặc biệt không coi Redis exception là first-use.
+**Never guess "timeout means the command didn't run."** Above all, never treat a Redis exception as first use.
 
-## 33. DoS từ replay cache và cách giới hạn
+## 33. DoS via Replay Caches and How to Bound It
 
-Replay cache cũng là tài nguyên có thể bị lạm dụng:
+A replay cache is also a resource that can be abused:
 
-- Valid client cố tạo hàng triệu proof IDs mỗi phút.
-- Attacker gửi signed proofs hợp lệ nhưng nhắm vào endpoint từ chối authorization để chiếm memory.
-- Random `kid`/invalid JWS gây CPU/crypto load trước cache.
-- Extremely long `jti` hoặc arbitrary Unicode gây size/cardinality bùng nổ.
-- Unknown-jti flood vào HMAC/Redis.
-- DPoP proof far-future `iat` khiến TTL vô hạn nếu tính từ raw input.
+- A valid client flooding millions of fresh proof IDs per minute.
+- An attacker sending validly signed proofs to authorization-denied endpoints to consume memory.
+- Random `kid`s / invalid JWSs causing CPU/crypto load before the cache.
+- Extremely long `jti`s or arbitrary Unicode causing size/cardinality explosions.
+- Unknown-`jti` floods hitting HMAC/Redis.
+- DPoP proofs with far-future `iat`s forcing huge TTLs if computed from raw input.
 
-Bảo vệ theo lớp:
+Layered defenses:
 
-1. **Request/body/header size limit** tại gateway.
-2. **Cryptographic validation** trước khi tạo replay entry.
-3. Giới hạn độ dài `jti`, key metadata và allowed algorithms.
-4. Giới hạn **proof acceptance window** và TTL upper bound.
-5. Rate limit theo client/issuer/key thumbprint/IP theo bối cảnh.
-6. Quota/monitoring cho cache memory, key churn và failures.
-7. Không log raw proofs/tokens hoặc unbounded `jti` trong metric labels.
-8. Chặn **unauthenticated arbitrary key lookups** và SSRF `jku`.
-9. Phân biệt invalid proof và valid-but-unauthorized request trong telemetry.
-10. Fail closed khi replay state không còn đáng tin.
+1. **Request/body/header size limits** at the gateway.
+2. **Cryptographic validation** before creating replay entries.
+3. Bound `jti` length, key metadata, and allowed algorithms.
+4. Bound the **proof acceptance window** and upper-bound TTLs.
+5. Rate-limit by client/issuer/key thumbprint/IP according to context.
+6. Quotas/monitoring on cache memory, key churn, and failures.
+7. Never log raw proofs/tokens or put unbounded `jti`s in metric labels.
+8. Block **unauthenticated arbitrary key lookups** and `jku` SSRF.
+9. Separate invalid proofs from valid-but-unauthorized requests in telemetry.
+10. Fail closed when replay state is unreliable.
 
-**Khối lượng proof hợp lệ có thể là DoS** — signature pass không có nghĩa request phải được chấp nhận mọi tần suất.
+**High volumes of valid proofs can still be a DoS**—passing signature verification does not entitle a caller to unlimited request rates.
 
-## 34. Vấn đề `jti` bị reuse giữa các issuers hoặc token classes
+## 34. `jti` Reuse Across Issuers or Token Classes
 
-Giả sử:
+Suppose:
 
 ```text
 Issuer A: client=alpha, jti=123 (client assertion)
@@ -984,61 +984,61 @@ Issuer B: client=alpha, jti=123 (client assertion)
 Client C: DPoP proof jti=123
 ```
 
-Nếu Redis cache key là `replay:123`, các context bị trộn. Hậu quả:
+If the Redis cache key is `replay:123`, contexts collide. Consequences:
 
-- **False replay:** token hoàn toàn mới bị từ chối vì key của context khác đã chiếm.
-- **DoS chủ đích:** attacker có thể chọn `jti` va chạm để gây lỗi cho người khác.
-- **Policy bypass:** những đường xử lý khác nhau dùng chung entry/result gây nhầm lẫn.
-- **Audit khó điều tra:** không xác định được replay thuộc issuer/credential nào.
+- **False replay:** a brand-new token is rejected because another context claimed the key.
+- **Targeted DoS:** an attacker picks colliding `jti`s to break someone else's requests.
+- **Policy bypass:** distinct processing paths share an entry/result erroneously.
+- **Broken auditability:** impossible to tell which issuer/credential replayed.
 
-Khóa đúng phải có **token type/domain separation** và **issuer/client hoặc key context**. Với DPoP, key thumbprint là định danh chủ yếu; với JWT client assertion, client registration/AS audience là nguồn trust quan trọng.
+Proper keys require **token-type / domain separation** and **issuer/client or key context**. For DPoP, key thumbprint is the primary scoping identity; for JWT client assertions, client registration / AS audience provides the trust boundary.
 
-## 35. Logging và audit cho replay detection
+## 35. Logging and Auditing for Replay Detection
 
-Không log access token/JWT assertion/DPoP proof raw. Có thể ghi event có kiểm soát:
+Never log raw access tokens, JWT assertions, or DPoP proofs. Log controlled events:
 
-| Event | Dữ liệu nên giữ | Không giữ |
+| Event | Data to Keep | Never Keep |
 |---|---|---|
-| `PROOF_REPLAY_BLOCKED` | Correlation ID, resource ID, normalized client/key-ref, time, reason. | Raw proof JWT, private key hoặc `Authorization` header. |
-| `ASSERTION_REPLAY_BLOCKED` | AS issuer config, client reference, outcome. | JWT client assertion nguyên bản. |
-| `REPLAY_CACHE_DOWN` | Cache cluster ID, failure class, time, request class. | Full Redis key hoặc secret HMAC. |
-| `REPLAY_CACHE_EVICTION` | Eviction count, namespace, memory pressure. | Raw jti values/high-cardinality labels. |
-| `JTI_INVALID` | Profile/type, field length category. | Unbounded attacker-supplied ID. |
-| `DPoP_BINDING_FAILED` | Error code `htu/htm/ath/jkt`, endpoint category. | Full access token, DPoP public/private proof details. |
-| `REPLAY_FIRST_USE` | Opaque key reference, server/region, policy version. | PII và full token bytes. |
+| `PROOF_REPLAY_BLOCKED` | Correlation ID, resource ID, normalized client/key-ref, time, reason. | Raw proof JWT, private key, or `Authorization` header. |
+| `ASSERTION_REPLAY_BLOCKED` | AS issuer config, client reference, outcome. | Raw JWT client assertion. |
+| `REPLAY_CACHE_DOWN` | Cache cluster ID, failure class, time, request class. | Full Redis keys or HMAC secrets. |
+| `REPLAY_CACHE_EVICTION` | Eviction count, namespace, memory pressure. | Raw `jti` values / high-cardinality labels. |
+| `JTI_INVALID` | Profile/type, field length category. | Unbounded attacker-supplied IDs. |
+| `DPoP_BINDING_FAILED` | Error code `htu/htm/ath/jkt`, endpoint category. | Full access tokens, DPoP public/private proof details. |
+| `REPLAY_FIRST_USE` | Opaque key reference, server/region, policy version. | PII and full token bytes. |
 
-Có thể dùng HMAC keyed digest để correlate mà không lưu raw jti. Giới hạn log retention, quyền truy cập, PII và high-cardinality labels.
+Keyed HMAC digests allow correlation without storing raw `jti`s. Restrict log retention, access rights, PII, and high-cardinality labels.
 
-**Không báo với client chính xác cache key, JTI đã gặp, TTL còn lại hoặc private trust source**. OAuth/DPoP error response phải đúng profile mà không tạo information oracle.
+**Never tell the client the exact cache key, previously seen JTI, remaining TTL, or private trust source.** OAuth/DPoP error responses must obey the profile without acting as an information oracle.
 
-## 36. Tình huống refresh token reuse khác DPoP proof replay
+## 36. Refresh Token Reuse Differs from DPoP Proof Replay
 
-Một public client dùng rotating refresh token R1 để nhận R2. Nếu sau đó R1 xuất hiện:
+A public client exchanges rotating refresh token `R1` to receive `R2`. If `R1` later reappears:
 
-- AS phát hiện token cũ trong **refresh token family** bị reuse.
-- Có thể revoke family/reauthentication theo risk policy.
-- Reuse detection cần **atomic rotation state**, thường lưu trong AS token/grant database.
-- Nếu provider có concurrency/retry leeway, cần định nghĩa chặt, không để nhiều uses bất định.
-- JTI nếu refresh token là JWT **không thay thế** token-family state và grant binding.
+- The AS detects reuse of an old token in the **refresh token family**.
+- It can revoke the family / force re-authentication per risk policy.
+- Reuse detection requires **atomic rotation state**, normally stored in the AS token/grant database.
+- If a provider grants concurrency/retry leeway, define it tightly without creating unbounded multi-use.
+- `jti` on a JWT refresh token **does not replace** token-family state and grant binding.
 
-**Không dùng một Redis seen-set chung cho tất cả refresh token requests** nếu không xử lý family version, invalidation, sender constraints và session semantics. Kẻ tấn công có refresh token hiện hành có thể đổi R1 thành R2 trước client thật, gây race: cần threat response, không chỉ TTL.
+**Never use a generic Redis seen-set for all refresh token requests** without handling family versions, invalidation, sender constraints, and session semantics. An attacker holding the current refresh token can exchange `R1` for `R2` before the real client, causing a race: threat response—not just TTL—is needed.
 
-## 37. One-time authorization code và PKCE: mô hình tương tự nhưng không phải jti
+## 37. One-Time Authorization Codes and PKCE: Similar Pattern, Not `jti`
 
-Authorization code thường là **opaque one-time credential**, dùng ở token endpoint. AS phải tiêu thụ code nguyên tử và kiểm:
+An authorization code is typically an **opaque one-time credential** used at the token endpoint. The AS must consume the code atomically and verify:
 
 - Client ID binding.
-- Redirect URI đã dùng trong authorization request, khi áp dụng.
-- PKCE `code_verifier` so với stored `code_challenge`/method.
-- Expiration của code.
-- Chỉ cấp token **một lần** cho code.
-- Không tái cấp với code đã consumed; xử lý replay theo RFC 6749 và server policy.
+- Redirect URI used in the authorization request, where applicable.
+- PKCE `code_verifier` against stored `code_challenge`/method.
+- Code expiration.
+- Issuing tokens **at most once** per code.
+- Never re-issuing for consumed codes; handle replay per RFC 6749 and server policy.
 
-Về kỹ thuật, “atomic consume” tương tự replay cache. Nhưng **không cần chèn claim `jti`** vào authorization code hay dùng chung namespace với DPoP proofs. Code storage thường quản lý grant state và phải có giao dịch/atomic compare-and-set riêng.
+Technically, "atomic consume" resembles a replay cache. Yet **there is no reason to inject a `jti` claim** into authorization codes or share a namespace with DPoP proofs. Code storage typically manages grant state and needs its own transactional/atomic compare-and-set.
 
-## 38. Một access token có `jti` có thể dùng để revoke như thế nào?
+## 38. How Can an Access Token's `jti` Support Revocation?
 
-Giả sử JWT access token `A` có:
+Suppose a JWT access token `A` has:
 
 ```json
 {
@@ -1051,23 +1051,23 @@ Giả sử JWT access token `A` có:
 }
 ```
 
-Khi AS biết `A` bị lộ, có thể ghi denylist:
+When the AS learns `A` leaked, it can write a denylist entry:
 
 ```text
 deny:<trusted-issuer>:<access-jti> -> revoked
 TTL ~= access_token_remaining_lifetime + bounded leeway
 ```
 
-RS vẫn verify JWS signature và claims, sau đó kiểm denylist. Đây là **revocation cache**, không phải seen-set:
+The RS still verifies the JWS signature and claims, then consults the denylist. This is a **revocation cache**, not a seen-set:
 
-- **Không** ghi `access-77` vào denylist chỉ vì request hợp lệ đầu tiên.
-- **Có** ghi khi token bị revoke/đánh dấu compromised.
-- Mọi lần gọi tiếp theo bị chặn trong phạm vi RS enforcement.
-- Nếu private signing key của issuer bị lộ, attacker có thể tạo token có jti mới; per-jti denylist **không đủ** để ngăn forgery. Cần emergency key trust removal.
+- **Do not** add `access-77` to the denylist on the first valid request.
+- **Do** add it when the token is revoked or compromised.
+- Every subsequent call is blocked within RS enforcement coverage.
+- If the issuer's private signing key leaks, an attacker can mint tokens with fresh `jti`s; per-`jti` denylists **cannot stop forgery**. Emergency key-trust removal is required.
 
-## 39. Đừng để replay cache thay authentication và authorization
+## 39. Never Let a Replay Cache Replace Authentication and Authorization
 
-Một DPoP proof `P` chưa từng được dùng không tự đồng nghĩa caller được phép truy cập:
+An unseen DPoP proof `P` does not grant the caller access on its own:
 
 ```text
 Proof P:
@@ -1077,30 +1077,30 @@ Proof P:
   iat fresh
 
 Access token T:
-  aud = inventory-api   <-- không phải orders-api
+  aud = inventory-api   <-- not orders-api
   scope = inventory.read
 
 Result at Orders API:
-  REJECT, dù P mới.
+  REJECT, even though P is fresh.
 ```
 
-Cần kiểm cả:
+You must still verify:
 
-1. Access token format/JWT hoặc opaque introspection.
-2. Trusted issuer và expected audience.
-3. Expiration, scope, client and subject authorization.
-4. Token revocation/DPoP binding.
-5. DPoP proof JWT, htm/htu/iat/ath/nonce.
-6. Replay cache atomic check/mark.
+1. Access token format/JWT or opaque introspection.
+2. Trusted issuer and expected audience.
+3. Expiration, scope, client, and subject authorization.
+4. Token revocation / DPoP binding.
+5. DPoP proof JWT, `htm`/`htu`/`iat`/`ath`/nonce.
+6. Atomic replay cache check/mark.
 7. Business object/tenant authorization.
 
-**JTI là một lớp, không phải khóa vạn năng** cho OAuth.
+**`jti` is one layer, not a master key** for OAuth.
 
-## 40. Spring Security: vị trí của DPoP replay cache
+## 40. Spring Security: Where the DPoP Replay Cache Fits
 
-Trong Spring Security 6.x, một cấu hình JWT Resource Server thông thường có thể xác minh **JWT access token** nhưng **không nên được coi là tự động thực thi đầy đủ DPoP protocol và replay cache** cho mọi ứng dụng/phiên bản.
+In Spring Security 6.x, a typical JWT Resource Server config validates **JWT access tokens** but **should not be assumed to automatically enforce full DPoP protocol and replay caching** across every application and version.
 
-Cấu hình cơ bản:
+Basic config:
 
 ```yaml
 spring:
@@ -1111,7 +1111,7 @@ spring:
           issuer-uri: "https://id.example.test"
 ```
 
-**Cấu hình này chưa đủ** để chứng minh DPoP replay protection. Một pipeline cần các chức năng đã được tích hợp đúng phiên bản:
+**This config alone is not enough** to claim DPoP replay protection. A complete pipeline requires version-verified integration of:
 
 ```text
 HTTP ingress
@@ -1135,22 +1135,22 @@ HTTP ingress
    +--> Business operation + idempotency control
 ```
 
-### Vị trí tích hợp
+### Integration Points
 
-- Sử dụng **DPoP-aware resource server support** nếu phiên bản/framework thật sự hỗ trợ protocol và replay-state policy cần thiết, kiểm documentation và tests theo phiên bản.
-- Nếu tự xây filter/validator, phải chèn vào authentication/security chain đúng thứ tự, **không bypass bearer authorization**.
-- DPoP proof verification nên trả một kiểu dữ liệu **`VerifiedDpopProof`** chỉ được tạo sau signature/binding/time checks.
-- Replay cache phải nhận type đó hoặc các fields đã verified; **không nhận raw JSON claim** từ controller.
-- Validation errors nên trả lỗi OAuth/DPoP theo endpoint contract, **không rò token hoặc private key**.
-- Khi cache không khả dụng, **fail closed** với endpoints phụ thuộc proof replay protection.
+- Use **DPoP-aware resource server support** if your framework version genuinely implements the required protocol and replay-state policies; verify version docs and tests.
+- If building custom filters/validators, insert them in the security/authentication chain in proper order, **never bypassing bearer authorization**.
+- DPoP proof verification should output a **`VerifiedDpopProof`** type constructible only after signature/binding/time checks.
+- The replay cache must accept that type or verified fields, **never raw JSON claims** from a controller.
+- Validation errors should return endpoint-appropriate OAuth/DPoP errors, **never leaking tokens or private keys**.
+- When the cache is unavailable, **fail closed** on endpoints depending on proof replay protection.
 
-**Không tạo Spring `Authentication` chỉ vì Redis cho `SET NX` thành công.** Cache nói proof chưa thấy; authentication nói issuer/client/key có hợp lệ; authorization nói operation có được phép.
+**Never create a Spring `Authentication` simply because Redis `SET NX` succeeded.** The cache says the proof is unseen; authentication says issuer/client/key are valid; authorization says the operation is allowed.
 
-## 41. Tự tính `ath`: ràng DPoP proof với access token
+## 41. Computing `ath`: Binding a DPoP Proof to an Access Token
 
-Một DPoP proof được gửi cùng access token đến RS cần `ath` là **Base64URL của SHA-256 trên chính bytes token dạng ASCII** theo RFC 9449, không phải hash của decoded JWT claims.
+A DPoP proof sent with an access token to an RS requires `ath` equal to the **Base64URL of SHA-256 over the exact ASCII bytes of the token** per RFC 9449, not a hash of decoded JWT claims.
 
-Ví dụ Java:
+Java example:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -1177,41 +1177,41 @@ public final class DpopAth {
 }
 ```
 
-Đây là phép tính **`ath`**, không phải xác minh DPoP signature. Verifier còn cần:
+This only computes **`ath`**, not DPoP signature verification. The verifier still must:
 
-- Xác định access token gắn với proof ở cùng request.
-- Kiểm `ath` đúng token được dùng, không phải token khác.
-- So sánh hash theo cách không tạo timing side-channel không cần thiết (với giá trị public digest, tính nhất quán/chuẩn hóa vẫn quan trọng).
-- Kiểm `cnf.jkt` của token với proof key thumbprint.
-- Check `htm`, `htu` và freshness.
-- Atomic replay check trên `jti`.
+- Identify the access token paired with the proof in the same request.
+- Verify `ath` matches the exact presented token, not another token.
+- Compare hashes without introducing unnecessary timing side channels (even for public digests, consistency and canonicalization matter).
+- Match token `cnf.jkt` against the proof key thumbprint.
+- Check `htm`, `htu`, and freshness.
+- Run the atomic replay check on `jti`.
 
-**Không ghi raw access token hoặc `ath` vào logs nếu nó trở thành identifier nhạy cảm trong hệ thống.**
+**Never log raw access tokens or `ath` if `ath` becomes a sensitive identifier in your system.**
 
-## 42. Reverse proxy và `htu`: URL nào được ký?
+## 42. Reverse Proxies and `htu`: Which URL Was Signed?
 
-Nếu API ở sau ingress/proxy:
+When an API sits behind ingress/proxies:
 
 ```text
-Client gọi: https://api.example.test/orders/123?expand=true
-Proxy chuyển: http://orders.internal:8080/orders/123?expand=true
+Client calls:  https://api.example.test/orders/123?expand=true
+Proxy routes:  http://orders.internal:8080/orders/123?expand=true
 ```
 
-DPoP `htu` phải được xác minh theo **target URI mà client và RS thống nhất theo RFC 9449**, không đơn giản lấy `request.getRequestURL()` của backend nội bộ rồi so string thô.
+DPoP `htu` must be checked against the **target URI agreed upon by client and RS per RFC 9449**, rather than naively calling `request.getRequestURL()` on the internal backend and comparing raw strings.
 
-Rủi ro:
+Risks:
 
-- Backend tin `X-Forwarded-Host`/`X-Forwarded-Proto` từ Internet attacker.
-- Proxy rewrite host/port/path không nhất quán.
-- URI canonicalization sai khiến valid proof bị từ chối hoặc proof không ràng đúng endpoint.
-- Query parameters bị hiểu nhầm là một phần hash URI của `htu` trong khi DPoP rules không tính query/fragment.
-- Client/RS dùng chuẩn hóa khác về scheme/host/port khiến hai URL tưởng giống nhưng không khớp.
+- Backend trusts `X-Forwarded-Host` / `X-Forwarded-Proto` from an Internet attacker.
+- Proxy rewrites host/port/path inconsistently.
+- Bad URI canonicalization rejects valid proofs or fails to bind the right endpoint.
+- Query parameters are mistakenly treated as part of the `htu` URI hash when DPoP rules exclude query and fragment.
+- Client and RS canonicalize scheme/host/port differently, mismatching logically identical URLs.
 
-**Giải pháp:** cấu hình external origin/path routing ở trusted reverse proxy; chỉ tin forwarding headers từ proxy tin cậy; dùng DPoP `htu` normalization đúng RFC, kiểm method và không nới URL match bằng substring. Replay cache vẫn cần khóa theo **proof key + jti**, thay vì nghĩ `htu` tự chặn mọi trường hợp.
+**Solution:** configure external origin/path routing on trusted reverse proxies; trust forwarding headers only from trusted proxies; implement RFC-compliant DPoP `htu` normalization, verify method, and never loosen URL matching to substring checks. The replay cache still keys on **proof key + `jti`**, rather than assuming `htu` stops all replay.
 
-## 43. Thiết kế cache khi có key rotation
+## 43. Cache Design Under Key Rotation
 
-Một client có thể chuyển DPoP key C1 → C2; hai proofs có thể dùng cùng `jti` nhưng thuộc key khác.
+A client may rotate its DPoP key `C1 → C2`; two proofs can share `jti` while belonging to different keys.
 
 ```text
 replay proof key scope C1:
@@ -1221,396 +1221,396 @@ replay proof key scope C2:
     HMAC("dpop-v1", jkt(C2), jti)
 ```
 
-Điều kiện quan trọng:
+Critical conditions:
 
-1. Access token bound C1 **không** được dùng với proof ký C2.
-2. Nếu C1 bị compromise, cache đã dùng **không đủ**; cần revoke bound tokens hoặc key binding trust.
-3. Khi rotate HMAC secret dùng tạo Redis keys, thay secret giữa chừng có thể khiến **cùng proof tạo cache key khác** và lọt replay.
-4. Dùng versioned HMAC secret handling hoặc dual-read strategy theo overlap policy để không quên entries còn hiệu lực.
-5. Không xóa replay entries của C1 chỉ vì C2 active nếu proofs C1 còn được verifier chấp nhận theo policy.
+1. An access token bound to `C1` **must never** work with a proof signed by `C2`.
+2. If `C1` is compromised, the used-proof cache **is not enough**; revoke bound tokens or key binding trust.
+3. When rotating the HMAC secret used to build Redis keys, swapping the secret mid-flight can make **the same proof map to a different cache key**, letting replay slip through.
+4. Use versioned HMAC secret handling or a dual-read strategy during the overlap window so still-valid entries are not forgotten.
+5. Never delete `C1`'s replay entries just because `C2` became active if `C1` proofs can still be accepted by verifiers under policy.
 
-### Ví dụ secret rotation thất bại
+### Failed Secret Rotation Example
 
 ```text
 10:00  Cache key for p1 = HMAC(H1, jkt, jti).
-10:01  RS đổi cache HMAC secret thành H2.
-10:02  p1 được gửi lại.
-       New key = HMAC(H2, jkt, jti) -> key chưa tồn tại.
-       => Replay có thể được coi là first use.
+10:01  RS rotates cache HMAC secret to H2.
+10:02  p1 is replayed.
+       New key = HMAC(H2, jkt, jti) -> key does not exist.
+       => Replay may be treated as first use.
 ```
 
-Cần thiết kế **cache-key rotation overlap** hoặc giữ H1 để lookup trong khoảng còn proof được chấp nhận, trong khi dùng H2 cho writes mới; tất cả nodes phải thực thi cùng chiến lược. Đây là **lifecycle riêng của replay-cache secret**, không phải AS JWT signing key.
+Design a **cache-key rotation overlap** or keep `H1` for lookups throughout the remaining proof acceptance window while using `H2` for new writes; all nodes must enforce the same strategy. This is a **dedicated lifecycle for the replay-cache secret**, separate from the AS JWT signing key.
 
-## 44. Ma trận kiểm thử JTI và replay cache
+## 44. JTI and Replay Cache Test Matrix
 
-Giả định thử nghiệm DPoP:
+DPoP test assumptions:
 
-- Orders API chỉ nhận access token hợp lệ cho `aud=orders-api`, đúng `iss` và `scope`.
-- DPoP proof JWT có `typ=dpop+jwt`, allowed asymmetric algorithm, public key C1.
-- Access token có `cnf.jkt=jkt(C1)`.
-- Proof phải khớp `htm`, `htu`, `ath`, `iat` và nonce khi required.
-- Cùng proof key và `jti` là **one-time** trong acceptance window.
-- Replay cache là authoritative shared state có atomic claim.
-- Các tests JWT client assertion, refresh rotation, OIDC nonce, JWE và access JWT thuộc **profiles riêng**.
+- Orders API accepts only valid access tokens with `aud=orders-api`, right `iss`, and right `scope`.
+- DPoP proof JWT carries `typ=dpop+jwt`, allowed asymmetric algorithm, public key `C1`.
+- Access token carries `cnf.jkt=jkt(C1)`.
+- Proof must match `htm`, `htu`, `ath`, `iat`, and `nonce` when required.
+- Same proof key and `jti` are **one-time** inside the acceptance window.
+- Replay cache is an authoritative shared store with atomic claim.
+- Tests for JWT client assertions, refresh rotation, OIDC nonce, JWE, and access JWTs belong to **their respective profiles**.
 
-### 44.1. ID, chữ ký và phạm vi cache
+### 44.1. ID, Signature, and Cache Scoping
 
-| ID | Tình huống | Kết quả mong đợi |
+| ID | Scenario | Expected Result |
 |---|---|---|
-| J01 | JWT assertion hợp lệ có jti CSPRNG mới. | Có thể được chấp nhận lần đầu theo profile. |
-| J02 | JWT assertion hợp lệ được gửi lần thứ hai nguyên vẹn. | Reject nếu assertion one-time. |
-| J03 | JWT assertion `jti` thiếu trong profile yêu cầu. | Reject. |
-| J04 | JWT assertion `jti` sai kiểu object/number. | Reject, không stringify tùy tiện. |
-| J05 | JWT assertion `jti` rỗng hoặc chỉ whitespace. | Reject theo policy one-time. |
-| J06 | `jti` dài nhiều MB. | Reject trước key allocation/Redis operation. |
-| J07 | `jti` trùng do issuer RNG lỗi. | Test phát hiện duplicate/replay, cảnh báo issuer. |
-| J08 | JWT có chữ ký sai nhưng `jti` bằng proof hợp lệ của user khác. | Reject signature, không poison replay cache. |
-| J09 | JWT `alg=none` có `jti` mới. | Reject algorithm, không cache first use. |
-| J10 | JWT dùng key issuer khác, claim `iss` giả. | Reject issuer/key trust. |
-| J11 | Hai clients khác nhau dùng jti giống nhau. | Không false replay nếu cache key đúng client namespace. |
-| J12 | Hai issuers dùng cùng raw jti. | Không cross-issuer collision nếu profile namespaces đúng. |
-| J13 | DPoP proof C1 và C2 cùng jti, key khác. | Có hai namespaces jkt độc lập. |
-| J14 | Hai proofs C1 cùng jti nhưng htm khác. | Reject reuse trong same proof-key scope. |
-| J15 | Hai proofs C1 cùng jti nhưng htu khác. | Reject reuse trong same proof-key scope. |
-| J16 | DPoP proof đúng jti nhưng sai `typ`. | Reject profile. |
-| J17 | DPoP proof dùng HS256/none. | Reject: yêu cầu public-key signature algorithm. |
-| J18 | DPoP proof signature sai nhưng public JWK trông hợp lệ. | Reject. |
-| J19 | JWK thumbprint tính sai do parser normalization. | Binding check phát hiện mismatch. |
-| J20 | Proof jti hợp lệ nhưng access token `cnf.jkt` khác. | Reject sender binding. |
+| J01 | Valid JWT assertion with fresh CSPRNG `jti`. | Accepted on first use per profile. |
+| J02 | Valid JWT assertion re-sent intact a second time. | Reject if assertion is one-time. |
+| J03 | JWT assertion missing `jti` under profile requiring it. | Reject. |
+| J04 | JWT assertion `jti` is wrong type (object/number). | Reject; never coerce arbitrarily. |
+| J05 | JWT assertion `jti` is empty or whitespace-only. | Reject per one-time policy. |
+| J06 | Multi-megabyte `jti`. | Reject before key allocation or Redis call. |
+| J07 | Duplicate `jti` due to broken issuer RNG. | Test catches duplicate/replay and alerts issuer. |
+| J08 | JWT with bad signature carrying another user's valid `jti`. | Reject signature without poisoning replay cache. |
+| J09 | JWT `alg=none` with fresh `jti`. | Reject algorithm; never cache first use. |
+| J10 | JWT signed by another issuer's key with forged `iss`. | Reject issuer/key trust. |
+| J11 | Two different clients reuse identical `jti` string. | No false replay if cache key separates client namespaces. |
+| J12 | Two issuers emit identical raw `jti`. | No cross-issuer collision with proper profile namespaces. |
+| J13 | DPoP proofs for `C1` and `C2` share `jti`, different keys. | Two independent `jkt` namespaces. |
+| J14 | Two `C1` proofs share `jti` with different `htm`. | Reject reuse within same proof-key scope. |
+| J15 | Two `C1` proofs share `jti` with different `htu`. | Reject reuse within same proof-key scope. |
+| J16 | DPoP proof with valid `jti` but wrong `typ`. | Reject profile. |
+| J17 | DPoP proof using `HS256`/`none`. | Reject: requires public-key signature algorithm. |
+| J18 | Bad DPoP proof signature with plausible public JWK. | Reject. |
+| J19 | JWK thumbprint miscomputed by parser normalization. | Binding check catches mismatch. |
+| J20 | Valid proof `jti`, yet access token `cnf.jkt` differs. | Reject sender binding. |
 
-### 44.2. DPoP request binding và freshness
+### 44.2. DPoP Request Binding and Freshness
 
-| ID | Tình huống | Kết quả mong đợi |
+| ID | Scenario | Expected Result |
 |---|---|---|
-| J21 | Proof đúng GET + đúng external `htu` + `ath`. | Pass khi claims/scope hợp lệ và jti chưa thấy. |
-| J22 | Dùng GET proof cho POST cùng URL. | Reject `htm` mismatch. |
-| J23 | Proof dành `/orders/123` gọi `/orders/456`. | Reject `htu` mismatch. |
-| J24 | Proof `htu` đúng path nhưng query khác, dùng lại cùng jti. | Replay cache reject; kiểm URI theo RFC. |
-| J25 | Backend so `htu` với internal host sau proxy. | Integration test phát hiện mapping sai. |
-| J26 | Attacker tự đặt `X-Forwarded-Host` từ Internet. | Không tin spoofed forwarded header. |
-| J27 | Proof quá cũ ngoài freshness window. | Reject trước cache claim. |
-| J28 | Proof có `iat` quá xa tương lai. | Reject. |
-| J29 | Proof có jti mới nhưng `ath` của token khác. | Reject. |
-| J30 | Access token expired, proof rất mới. | Reject access token. |
-| J31 | Access token sai audience, proof đúng. | Reject `aud`. |
-| J32 | Proof thiếu nonce khi server yêu cầu. | Reject/challenge theo DPoP profile. |
-| J33 | Proof chứa nonce không khớp server challenge. | Reject/challenge. |
-| J34 | Proof có nonce mới nhưng reuse jti cũ cùng key. | Reject duplicate jti theo policy. |
-| J35 | Request dùng raw Bearer token thay DPoP scheme khi token sender-constrained. | Reject theo token presentation/binding policy. |
-| J36 | Attacker dùng token copy nhưng không giữ DPoP private key. | Không tạo được valid fresh proof; RS reject. |
-| J37 | Attacker copy proof sau khi legitimate request đã được accepted. | Replay cache reject. |
-| J38 | Attacker copy proof trước first use, gửi race với client thật. | Chỉ một reservation; không đảm bảo người thắng là client thật. |
-| J39 | DPoP private key bị lộ, attacker tạo jti mới. | Cache không cứu được; revoke/rotate bound token/key. |
-| J40 | DPoP proof thiếu jti. | Reject. |
+| J21 | Valid GET proof + matching external `htu` + `ath`. | Passes when claims/scopes valid and `jti` unseen. |
+| J22 | GET proof used on POST to same URL. | Reject `htm` mismatch. |
+| J23 | Proof for `/orders/123` used at `/orders/456`. | Reject `htu` mismatch. |
+| J24 | Proof `htu` matches path with different query, reuses same `jti`. | Replay cache rejects; check URI per RFC. |
+| J25 | Backend checks `htu` against internal host behind proxy. | Integration test catches broken mapping. |
+| J26 | Attacker sets `X-Forwarded-Host` from Internet. | Do not trust spoofed forwarded header. |
+| J27 | Proof too old outside freshness window. | Reject before cache claim. |
+| J28 | Proof `iat` too far in future. | Reject. |
+| J29 | Proof with fresh `jti` but `ath` of another token. | Reject. |
+| J30 | Expired access token with very fresh proof. | Reject access token. |
+| J31 | Access token wrong audience with valid proof. | Reject `aud`. |
+| J32 | Proof missing nonce when required by server. | Reject/challenge per DPoP profile. |
+| J33 | Proof carries nonce mismatching server challenge. | Reject/challenge. |
+| J34 | Proof carries fresh nonce yet reuses old `jti` with same key. | Reject duplicate `jti` per policy. |
+| J35 | Request uses raw Bearer scheme instead of DPoP when sender-constrained. | Reject per token presentation/binding policy. |
+| J36 | Attacker holds copied token without DPoP private key. | Cannot mint valid fresh proof; RS rejects. |
+| J37 | Attacker copies proof after legitimate request succeeded. | Replay cache rejects. |
+| J38 | Attacker copies proof before first use and races real client. | Only one reservation; no guarantee real client wins. |
+| J39 | DPoP private key leaked; attacker mints fresh `jti`. | Cache cannot save it; revoke/rotate bound token/key. |
+| J40 | DPoP proof omits `jti`. | Reject. |
 
-### 44.3. TTL, Redis atomics và consistency
+### 44.3. TTL, Redis Atomics, and Consistency
 
-| ID | Tình huống | Kết quả mong đợi |
+| ID | Scenario | Expected Result |
 |---|---|---|
-| J41 | 100 requests cùng proof, một Redis primary. | Đúng một successful claim, các lần còn lại replay. |
-| J42 | Code dùng GET rồi SET thay SET NX. | Concurrency test phát hiện double acceptance. |
-| J43 | Code dùng SETNX rồi EXPIRE tách biệt, crash giữa hai lệnh. | Test phát hiện entry thiếu TTL. |
-| J44 | `SET NX EX` nhận key chưa tồn tại. | Claim thành công và TTL được đặt atomically. |
-| J45 | `SET NX EX` gặp key đã tồn tại. | Replay blocked. |
-| J46 | Redis operation timeout, kết quả không rõ. | Fail closed; không coi first-use. |
-| J47 | Redis không reachable. | Fail closed với protected endpoint. |
-| J48 | Redis `setIfAbsent` trả null. | Không cho request đi tiếp. |
-| J49 | Cache TTL hết trước khi proof acceptance window đóng. | Test security fail, replay có thể lọt. |
-| J50 | Cache TTL bảo thủ đủ bao phủ latest acceptance. | Cùng proof vẫn bị reject đến khi không còn fresh. |
-| J51 | Proof có `iat` sát future skew allowance. | TTL bao trùm acceptance dài nhất. |
-| J52 | Hàng loạt far-future assertions cố ép TTL nhiều ngày. | Reject max lifetime/time policy. |
-| J53 | Redis configured LRU evicts replay entry còn hiệu lực. | Test phát hiện mất bảo đảm; fail closed/reconfigure. |
-| J54 | Redis primary failover làm mất unreplicated entry. | Durability test phát hiện replay window risk. |
-| J55 | Hai regions có local caches async replicate. | Concurrency test phát hiện global double claim. |
-| J56 | Replay store shared strongly consistent across regions. | At-most-one claim trong scope đã thiết kế. |
-| J57 | Một pod dùng HMAC key H1, pod khác H2. | Test phát hiện cùng proof tạo hai Redis keys. |
-| J58 | Cache HMAC key rotate giữa proof lifetime không dual-read. | Test phát hiện replay bypass do key name thay đổi. |
-| J59 | Redis key chỉ chứa `jti`, không chứa namespace. | Test phát hiện cross-client false replay. |
-| J60 | Redis value không có expiration do implementation bug. | TTL invariant test fail; resource leak. |
+| J41 | 100 requests with identical proof against one Redis primary. | Exactly one claim succeeds; 99 flagged replay. |
+| J42 | Code does `GET` then `SET` instead of `SET NX`. | Concurrency test detects double acceptance. |
+| J43 | Code does `SETNX` then separate `EXPIRE`, crashes between them. | Test detects entry without TTL. |
+| J44 | `SET NX EX` on unseen key. | Claim succeeds and TTL set atomically. |
+| J45 | `SET NX EX` on existing key. | Replay blocked. |
+| J46 | Redis timeout, outcome unknown. | Fail closed; never assume first use. |
+| J47 | Redis unreachable. | Fail closed on protected endpoint. |
+| J48 | Redis `setIfAbsent` returns null. | Do not let request proceed. |
+| J49 | Cache TTL expires before proof acceptance window closes. | Security test fails; replay slips through. |
+| J50 | Conservative cache TTL covers latest acceptance. | Identical proof stays rejected until no longer fresh. |
+| J51 | Proof `iat` near future skew allowance. | TTL covers longest possible acceptance. |
+| J52 | Flood of far-future assertions attempting multi-day TTLs. | Reject via max lifetime / time policy. |
+| J53 | Redis LRU evicts live replay entry. | Test detects lost guarantee; fail closed / reconfigure. |
+| J54 | Redis primary failover drops unreplicated entry. | Durability test reveals replay-window risk. |
+| J55 | Two regions with async-replicated local caches. | Concurrency test exposes global double claim. |
+| J56 | Shared strongly consistent replay store across regions. | At-most-one claim within designed scope. |
+| J57 | One pod uses HMAC key `H1`, another uses `H2`. | Test detects identical proof producing two Redis keys. |
+| J58 | Cache HMAC key rotated mid-lifetime without dual-read. | Test detects replay bypass from changed key name. |
+| J59 | Redis key contains only `jti` with no namespace. | Test catches cross-client false replay. |
+| J60 | Redis value lacks expiration due to implementation bug. | TTL invariant test fails; resource leak. |
 
-### 44.4. Authorization, revocation và idempotency
+### 44.4. Authorization, Revocation, and Idempotency
 
-| ID | Tình huống | Kết quả mong đợi |
+| ID | Scenario | Expected Result |
 |---|---|---|
-| J61 | JWT access token có jti và được dùng 10 GET requests. | **Không bị one-time reject** nếu Bearer semantics cho phép. |
-| J62 | JWT access token bị revoked sau 5 GETs. | Denylist/status từ chối các request sau, dù chữ ký đúng. |
-| J63 | Valid DPoP proof jti mới nhưng scope không đủ. | Deny route; proof có thể đã consumed theo policy. |
-| J64 | Valid DPoP proof jti mới nhưng order tenant khác. | Deny object authorization. |
-| J65 | Retry thanh toán dùng **new proof jti**, same idempotency key. | Không tạo duplicate charge. |
-| J66 | Retry thanh toán dùng cùng proof jti đã reserve. | Reject proof replay, hướng dẫn tạo proof mới. |
-| J67 | Proof reserved nhưng operation crash trước side effect. | Replay bị chặn; business retry dựa idempotency/new proof. |
-| J68 | Business side effect xảy ra rồi network timeout. | Idempotency trả lại result, không charge lần hai. |
-| J69 | Code tự `DEL replayKey` khi business exception. | Security test fail nếu mở đường replay/race. |
-| J70 | One-time JWT client assertion được gửi hai lần đến AS. | Lần sau reject theo one-time profile. |
-| J71 | Client signing private key bị lộ, attacker tạo jti mới. | Credential compromise handling, không cache-only. |
-| J72 | Refresh R1 bị rotation rồi xuất hiện lại. | AS family reuse detection, không dùng generic DPoP cache. |
-| J73 | Authorization code được redeem đồng thời hai requests. | AS atomic consume; đúng một success. |
-| J74 | OIDC ID token nonce của login Y dùng hoàn thành login X. | RP reject nonce mismatch. |
-| J75 | Opaque access token không có JWT jti. | RS dùng introspection/status, không giả định JWS. |
-| J76 | JWT access token bị forge bằng issuer compromised private key với jti mới. | Per-jti denylist không đủ, cần remove key trust. |
-| J77 | Token audience Payments dùng tại Orders với proof mới. | Orders reject audience. |
-| J78 | Client có hai JWT assertions với jti giống nhau nhưng different claims. | One-time cache theo client+jti vẫn reject second. |
-| J79 | Global “seen access jti” cache làm user GET lần hai bị 401. | Design test fail; sửa token semantics. |
-| J80 | Proof jti bị hủy record sau 403 rồi dùng lại. | Test phát hiện unauthorized release/reuse. |
+| J61 | JWT access token has `jti` and serves 10 GET requests. | **Must not be rejected as one-time** when Bearer semantics permit. |
+| J62 | JWT access token revoked after 5 GETs. | Denylist/status rejects later calls despite valid signature. |
+| J63 | Valid fresh DPoP proof `jti` with insufficient scope. | Deny route; proof may remain consumed per policy. |
+| J64 | Valid fresh DPoP proof `jti` targeting another tenant's order. | Deny object authorization. |
+| J65 | Payment retry uses **fresh proof `jti`** and same idempotency key. | No duplicate charge created. |
+| J66 | Payment retry reuses already-reserved proof `jti`. | Reject proof replay; instruct client to mint fresh proof. |
+| J67 | Proof reserved, then operation crashes before side effect. | Replay blocked; business retry relies on idempotency + fresh proof. |
+| J68 | Business side effect commits, then network times out. | Idempotency returns prior result; no second charge. |
+| J69 | Code executes `DEL replayKey` on business exception. | Security test fails if it reopens replay/race. |
+| J70 | One-time JWT client assertion sent twice to AS. | Second rejected per one-time profile. |
+| J71 | Client signing private key leaks; attacker generates fresh `jti`. | Credential compromise response, not cache-only. |
+| J72 | Refresh `R1` rotated and later reappears. | AS family reuse detection, not generic DPoP cache. |
+| J73 | Authorization code redeemed concurrently by two requests. | AS atomic consume; exactly one succeeds. |
+| J74 | OIDC ID token nonce from login Y used to finish login X. | RP rejects nonce mismatch. |
+| J75 | Opaque access token has no JWT `jti`. | RS uses introspection/status rather than assuming JWS. |
+| J76 | JWT access token forged with compromised issuer key and fresh `jti`. | Per-`jti` denylist insufficient; remove key trust. |
+| J77 | Token with Payments audience sent to Orders with fresh proof. | Orders rejects audience. |
+| J78 | Client submits two JWT assertions sharing `jti` with different claims. | One-time client+`jti` cache still rejects second. |
+| J79 | Global "seen access jti" cache makes user's second GET fail 401. | Design test fails; fix token semantics. |
+| J80 | Proof `jti` record deleted after 403 and then reused. | Test catches unauthorized release/reuse. |
 
-### 44.5. Khả dụng, abuse và telemetry
+### 44.5. Availability, Abuse, and Telemetry
 
-| ID | Tình huống | Kết quả mong đợi |
+| ID | Scenario | Expected Result |
 |---|---|---|
-| J81 | Một client hợp lệ gửi 1 triệu fresh proofs. | Quota/rate/memory controls chặn abuse. |
-| J82 | Attacker gửi 1 triệu JWT invalid jti random. | Signature/profile rejects trước cache inserts. |
-| J83 | JTI chứa PII/email. | Data/privacy review cảnh báo, không lưu raw IDs. |
-| J84 | Raw DPoP proof xuất hiện trong HTTP request logs. | Log redaction test fail. |
-| J85 | Redis key chứa raw access token. | Security test fail; HMAC domain-separated key. |
-| J86 | Metrics label là unbounded arbitrary jti. | Cardinality/security test fail. |
-| J87 | Cache đang over-capacity nhưng service cho proof vào vì “best effort”. | Fail-closed/security test fail. |
+| J81 | Legitimate client sends 1 million fresh proofs. | Quotas/rate/memory controls prevent abuse. |
+| J82 | Attacker sends 1 million invalid JWTs with random `jti`s. | Signature/profile rejects before cache inserts. |
+| J83 | JTI contains PII/email. | Data/privacy review flags; never store raw IDs. |
+| J84 | Raw DPoP proof appears in HTTP request logs. | Log redaction test fails. |
+| J85 | Redis key contains raw access token. | Security test fails; enforce HMAC domain-separated keys. |
+| J86 | Metric label is unbounded arbitrary `jti`. | Cardinality/security test fails. |
+| J87 | Cache over capacity yet service lets proofs pass "best effort." | Fail-closed/security test fails. |
 | J88 | Unrecognized proof JWT `crit` extension. | Reject unsupported critical header. |
-| J89 | Multi-tenant proof cache dùng shared state không phân scope. | Isolation test phát hiện collision/bypass. |
-| J90 | Auth service vừa bị key compromise, cache vẫn có “jti chưa thấy”. | Không tin cache là proof danh tính; revoke/rotate key. |
+| J89 | Multi-tenant proof cache shares unscoped state. | Isolation test detects collision/bypass. |
+| J90 | Auth service just suffered key compromise; cache still says "unseen jti." | Never treat cache as proof of identity; revoke/rotate keys. |
 
-### Gợi ý cấu trúc test suite
+### Suggested Test Suite Structure
 
-- **Protocol unit:** claim presence/type, proof header, JWK thumbprint, htm/htu/ath/iat/nonce.
-- **Cryptographic:** signed real DPoP proofs với test EC keys, invalid signatures, key substitution, `cnf.jkt` mismatch.
-- **Replay storage:** atomic Redis `SET NX`, expiry, unknown outcome, eviction, HMAC secret rotation.
-- **Concurrency:** 100+ simultaneous requests và nhiều pods; khác biệt local map vs shared authoritative store.
+- **Protocol unit:** claim presence/types, proof header, JWK thumbprint, `htm`/`htu`/`ath`/`iat`/nonce.
+- **Cryptographic:** genuinely signed DPoP proofs using test EC keys, invalid signatures, key substitution, `cnf.jkt` mismatch.
+- **Replay storage:** atomic Redis `SET NX`, expiry, unknown outcomes, eviction, HMAC secret rotation.
+- **Concurrency:** 100+ simultaneous requests and multiple pods; contrasting local maps vs. shared authoritative stores.
 - **Multi-region:** concurrent first use, async replication, partition/failover scenarios.
-- **Authorization:** 401/403, scope, audience, tenant/object, revoked token.
-- **Business idempotency:** retry sau timeout, crash after commit, DB unique operation key.
-- **Credential lifecycle:** refresh family reuse, client assertion reuse, compromised DPoP key/AS signing key.
-- **Security/operations:** raw token logs, metrics cardinality, Redis memory/rate exhaustion.
+- **Authorization:** 401/403, scope, audience, tenant/object, revoked tokens.
+- **Business idempotency:** retry after timeout, crash after commit, DB unique operation keys.
+- **Credential lifecycle:** refresh family reuse, client assertion reuse, compromised DPoP / AS signing keys.
+- **Security/operations:** raw token logs, metric cardinality, Redis memory/rate exhaustion.
 
-**Không chỉ dùng Spring Security Test với mock principal/`jwt()` để chứng minh replay protection**: cần gửi **DPoP proof có chữ ký thật** và test một store atomic chạy qua nhiều request/instances.
+**Do not rely solely on Spring Security Test with a mock principal/`jwt()` to prove replay protection**: send **real signed DPoP proofs** and test an atomic store across multiple requests and instances.
 
-## 45. Runbook triển khai replay cache
+## 45. Replay Cache Deployment Runbook
 
-### 45.1. Thiết kế trước khi triển khai
+### 45.1. Pre-Deployment Design
 
-1. **Liệt kê token/proof profiles**: DPoP, JWT client assertion, one-time action, rotating refresh token, Bearer access token.
-2. Đánh dấu **profiles nào yêu cầu one-time**, profile nào cố ý reusable.
-3. Xác định **trust anchor và validation sequence** cho từng loại: proof signature, issuer, client, audience, method/URI, time, token binding.
-4. Chọn **key namespace/canonicalization**: issuer/client+jti hoặc jkt+jti, có domain separation.
-5. Định nghĩa **acceptance window**, bounded skew và TTL sao cho entry không hết trước proof.
-6. Chọn **authoritative store** phù hợp consistency và risk; không giả định eventual cache replication ngăn global replay.
-7. Bảo vệ key HMAC namespace trong secret manager, có kế hoạch đổi secret.
-8. Định nghĩa khi **cache timeout/eviction/failover**; high-risk one-time proof phải fail closed.
-9. Giải quyết **client retry/idempotency** độc lập, đặc biệt với POST payment, transfer, provisioning.
-10. Đặt SLO, quotas, metrics và audit/redaction rules.
+1. **Inventory token/proof profiles:** DPoP, JWT client assertions, one-time actions, rotating refresh tokens, Bearer access tokens.
+2. Mark **which profiles require single use** and which are intentionally reusable.
+3. Define **trust anchors and validation sequence** per type: proof signature, issuer, client, audience, method/URI, timestamps, token binding.
+4. Choose **key namespace/canonicalization:** issuer/client+`jti` or `jkt`+`jti`, with domain separation.
+5. Define the **acceptance window**, bounded skew, and TTL so entries never expire before proofs do.
+6. Choose an **authoritative store** matching consistency and risk; never assume eventual cache replication stops global replay.
+7. Protect the HMAC namespace key in a secret manager with a rotation plan.
+8. Define behavior for **cache timeout/eviction/failover**; high-risk one-time proofs must fail closed.
+9. Solve **client retries/idempotency** independently, especially for payment, transfer, and provisioning POSTs.
+10. Set SLOs, quotas, metrics, and audit/redaction rules.
 
-### 45.2. Trong pipeline xử lý
+### 45.2. In the Processing Pipeline
 
-- [ ] Validate token/proof format và size trước.
-- [ ] Verify algorithm/type/signature bằng đúng trusted key.
-- [ ] Validate issuer/client/audience/exp/iat/nbf theo profile.
-- [ ] Với DPoP, kiểm JWK/thumbprint, htm/htu, ath, nonce và token `cnf.jkt`.
-- [ ] Reject thiếu/sai kiểu/không đạt length policy của `jti`.
-- [ ] Tính replay key **từ các fields đã được xác minh** với domain separation.
-- [ ] Dùng **atomic set-if-absent + TTL trong cùng thao tác**.
-- [ ] Nếu đã có record, reject replay; không cấp token hoặc thực thi side effect.
-- [ ] Nếu cache lỗi/không chắc kết quả, không mặc định first-use.
-- [ ] Thực thi authorization và idempotency business layer.
-- [ ] Redact raw token/proof/JTI trong logs.
+- [ ] Validate token/proof format and size first.
+- [ ] Verify algorithm/type/signature with the right trusted key.
+- [ ] Validate issuer/client/audience/`exp`/`iat`/`nbf` per profile.
+- [ ] For DPoP, check JWK/thumbprint, `htm`/`htu`, `ath`, nonce, and token `cnf.jkt`.
+- [ ] Reject missing, wrong-type, or out-of-bounds `jti` values.
+- [ ] Compute the replay key **from verified fields** with domain separation.
+- [ ] Use **atomic set-if-absent + TTL in a single operation**.
+- [ ] If the record already exists, reject replay; issue no tokens and run no side effects.
+- [ ] If the cache errors or returns an uncertain outcome, never default to first use.
+- [ ] Enforce business-layer authorization and idempotency.
+- [ ] Redact raw tokens/proofs/JTIs from logs.
 
-### 45.3. Xác minh khi rollout
+### 45.3. Rollout Verification Gates
 
-| Gate | Bằng chứng |
+| Gate | Evidence |
 |---|---|
-| `FIRST_USE` | Proof hợp lệ mới được chấp nhận đúng một lần. |
-| `DUPLICATE` | Proof identical gửi lại trên cùng pod bị từ chối. |
-| `CROSS_POD_DUPLICATE` | Cùng proof đến các pods khác nhau không được chấp nhận hai lần. |
-| `CROSS_REGION_DUPLICATE` | Tất cả regions trong replay domain có at-most-one reservation theo kiến trúc. |
-| `TTL_EXPIRED_AFTER_WINDOW` | Entry chỉ biến mất sau khi bản thân proof không còn được verifier chấp nhận. |
-| `CACHE_DOWN` | Request cần replay guarantee bị từ chối/khóa theo runbook. |
-| `KEY_ROTATION` | Thay HMAC key không quên các entries còn hợp lệ. |
-| `NORMAL_BEARER_REUSE` | Access JWT thông thường vẫn dùng hợp lệ qua nhiều API calls. |
-| `BUSINESS_RETRY` | Request retry với proof mới nhưng cùng operation ID không tạo side effect trùng. |
+| `FIRST_USE` | A fresh valid proof is accepted exactly once. |
+| `DUPLICATE` | An identical proof re-sent to the same pod is rejected. |
+| `CROSS_POD_DUPLICATE` | The same proof arriving at different pods is never accepted twice. |
+| `CROSS_REGION_DUPLICATE` | All regions inside the replay domain enforce at-most-one reservation per architecture. |
+| `TTL_EXPIRED_AFTER_WINDOW` | Entries vanish only after the proof itself can no longer pass verifier checks. |
+| `CACHE_DOWN` | Requests requiring replay guarantees are rejected/blocked per runbook. |
+| `KEY_ROTATION` | Rotating the HMAC key does not forget still-valid entries. |
+| `NORMAL_BEARER_REUSE` | Ordinary access JWTs still work validly across multiple API calls. |
+| `BUSINESS_RETRY` | Retried request with a fresh proof and same operation ID creates no duplicate side effects. |
 
-## 46. Runbook phát hiện sự cố replay
+## 46. Replay Incident Triage Runbook
 
-Một kịch bản có nhiều `invalid_dpop_proof`/duplicate jti không tự động chứng minh attacker đang tấn công; có thể là lỗi SDK **dùng lại proof**, shared cache bị lỗi, hoặc network retries gửi lại nguyên request.
+A spike in `invalid_dpop_proof` / duplicate `jti` events does not automatically mean an active attacker; it could be an SDK bug **reusing proofs**, a broken shared cache, or network retries re-sending exact requests.
 
-### Phân loại trước khi hành động
+### Triage Before Acting
 
-| Dấu hiệu | Khả năng | Điều tra |
+| Symptom | Possibilities | Investigation |
 |---|---|---|
-| Same jkt+jti xuất hiện nhiều lần rất nhanh. | Replay, duplicate retry, SDK reuse bug. | Correlation ID, time gap, network pattern, không lưu raw proof. |
-| Một jkt phát hàng triệu jti mới. | Compromised client hoặc high-rate abuse. | Rate-limit/tenant/client audit. |
-| Cache misses tăng sau Redis failover. | Mất replay state. | Primary/replica logs, consistency/durability policy. |
-| Duplicate accepted chỉ khi request đi khác region. | Async replication/partition bypass. | Shared replay domain topology. |
-| Duplicate accepted ngay sau HMAC secret rotation. | Cache key namespace split. | H1/H2 configuration, dual-read overlap. |
-| Proof hợp lệ bị reject sau network timeout. | Proof lần đầu có thể đã reserve. | Hướng dẫn fresh proof và idempotency query. |
-| `cnf.jkt` mismatch liên tục. | Client key rotation sai hoặc token theft. | Bound-token issuance/DPoP key ownership. |
+| Same `jkt`+`jti` appears repeatedly very quickly. | Replay, duplicate retry, SDK reuse bug. | Correlation ID, time gap, network pattern; never store raw proofs. |
+| One `jkt` emits millions of new `jti`s. | Compromised client or high-rate abuse. | Rate-limit / tenant / client audit. |
+| Cache misses jump after Redis failover. | Lost replay state. | Primary/replica logs, consistency/durability policy. |
+| Duplicates accepted only when requests cross regions. | Async replication / partition bypass. | Shared replay domain topology. |
+| Duplicates accepted right after HMAC secret rotation. | Split cache-key namespace. | `H1`/`H2` configuration, dual-read overlap. |
+| Valid proof rejected after network timeout. | First attempt may have already reserved. | Guide toward fresh proof and idempotency query. |
+| Repeated `cnf.jkt` mismatches. | Broken client key rotation or token theft. | Bound-token issuance / DPoP key ownership. |
 
-### Khi phát hiện replay thực tế
+### When Confirmed Replay Occurs
 
-1. Đánh dấu incident với issuer, affected client/RS và time window.
-2. Xác định loại thông điệp: DPoP proof, client assertion, refresh token hay reusable Bearer token.
-3. Kiểm cache integrity, consistency, eviction, TTL và atomic reservation coverage.
-4. Chặn/giảm traffic bất thường và thực hiện revoke credentials/keys/grants nếu có bằng chứng compromise.
-5. Kiểm business side effects: thanh toán, thay đổi quyền, phát hành tokens, account access.
-6. Reconcile operation IDs nếu có khả năng duplicate processing.
-7. Khắc phục race/replication/config; nâng regression tests.
-8. Tổ chức rotation/reauthentication phù hợp, audit và đo trạng thái sau khắc phục.
+1. Open an incident tagging issuer, affected client/RS, and time window.
+2. Identify the message type: DPoP proof, client assertion, refresh token, or reusable Bearer token.
+3. Inspect cache integrity, consistency, eviction, TTLs, and atomic reservation coverage.
+4. Throttle/block anomalous traffic and revoke credentials/keys/grants if compromise is evidenced.
+5. Audit business side effects: payments, privilege changes, issued tokens, account accesses.
+6. Reconcile operation IDs if duplicate processing could have occurred.
+7. Fix race/replication/config issues and strengthen regression tests.
+8. Coordinate rotation/re-authentication, auditing, and post-remediation verification.
 
-**Nếu private key DPoP hoặc client assertion đã lộ, không chỉ xóa cache replay entries.** Attacker có thể tạo `jti` mới nên cần revoke/rotate bound tokens và signing credentials theo incident scope.
+**If a DPoP or client-assertion private key leaked, do not merely flush or rely on replay cache entries.** The attacker can mint fresh `jti`s, so revoke/rotate bound tokens and signing credentials per incident scope.
 
-## 47. Tình huống học tập
+## 47. Practice Scenarios
 
-### A. API chỉ chấp nhận token có `jti` lần đầu
+### A. API Accepts Token `jti` Only Once
 
-Orders API sử dụng JWT access token có `jti=access-99`. Client gọi `GET /orders` hai lần bằng cùng token trong TTL. API lưu `access-99` vào seen-set lần đầu và trả 401 lần hai.
+Orders API uses a JWT access token with `jti=access-99`. The client calls `GET /orders` twice with the same token within TTL. The API writes `access-99` to a seen-set on the first call and returns `401` on the second.
 
-**Hỏi:** Có phải replay protection tốt?
+**Question:** Is this good replay protection?
 
-> **Không.** Bearer access token thông thường có thể dùng lại hợp lệ. Áp one-time semantics lên access token làm hỏng OAuth usage. Cần phân biệt access-token revoke denylist với replay cache cho proof/assertion một lần.
+> **No.** Ordinary Bearer access tokens are meant to be reused legitimately. Imposing one-time semantics on access tokens breaks OAuth usage. Distinguish an access-token revocation denylist from a replay cache for single-use proofs/assertions.
 
-### B. DPoP proof bị copy nguyên vẹn
+### B. DPoP Proof Copied Verbatim
 
-Client gửi DPoP proof P1 có `jti=p1` và dùng access token T bound cùng key. Attacker copy P1 rồi phát lại cùng method/URI trong acceptance window.
+Client sends DPoP proof `P1` with `jti=p1` and an access token `T` bound to the same key. An attacker copies `P1` and replays it with the same method/URI inside the acceptance window.
 
-**Hỏi:** Signature verify có chặn không?
+**Question:** Does signature verification stop it?
 
-> **Không**, P1 không đổi bytes. RS cần replay cache ghi `(jkt,p1)` nguyên tử. Lần gửi thứ hai phải bị từ chối.
+> **No**, `P1`'s bytes are unchanged. The RS needs a replay cache atomically recording `(jkt, p1)`. The second submission must be rejected.
 
-### C. Client và attacker chạy đua proof P1
+### C. Client and Attacker Race Proof `P1`
 
-Attacker có bản sao P1 trước khi client dùng. Hai bên đồng thời gửi tới hai API pods.
+An attacker captures `P1` before the client submits it. Both send it simultaneously to two API pods.
 
-**Hỏi:** Redis `SET NX` chứng minh request đầu tiên là chủ hợp lệ không?
+**Question:** Does Redis `SET NX` prove the first request came from the legitimate holder?
 
-> **Không.** Nó chỉ bảo đảm **một reservation** trong consistency domain. Attacker có thể thắng cuộc đua. Phải bảo vệ proof/token trước khi gửi, giới hạn request binding, dùng sender constraint và incident/revoke khi compromise.
+> **No.** It guarantees only **one reservation** within the consistency domain. The attacker could win the race. Protect proofs/tokens before sending, restrict request bindings, use sender constraints, and run incident/revocation procedures upon compromise.
 
-### D. API dùng `GET` rồi `SET`
+### D. API Uses `GET` Then `SET`
 
-Hai pods đọc Redis đồng thời, cùng không thấy `jti`, cả hai thực thi chuyển tiền.
+Two pods query Redis concurrently, both find `jti` missing, and both execute a money transfer.
 
-**Hỏi:** Cần sửa gì?
+**Question:** What must be fixed?
 
-> Dùng **atomic set-if-absent + TTL** cho proof reservation. Nhưng muốn tránh chuyển tiền hai lần còn cần **business idempotency**, thường dựa vào operation ID và transactional unique constraint.
+> Use **atomic set-if-absent + TTL** for proof reservation. However, stopping a double money transfer also requires **business idempotency**, typically via an operation ID and a transactional unique constraint.
 
-### E. Redis bị eviction
+### E. Redis Eviction Triggers
 
-Redis LRU xóa replay entry P1 khi memory pressure. P1 vẫn còn trong freshness window.
+Redis LRU evicts replay entry `P1` under memory pressure while `P1` is still within its freshness window.
 
-**Hỏi:** Điều gì xảy ra?
+**Question:** What happens?
 
-> P1 có thể bị coi là first-use lần nữa. Replay-critical store phải ngăn eviction các records còn cần hoặc fail closed khi không giữ được bảo đảm.
+> `P1` can be treated as first use again. Replay-critical stores must prevent evicting still-live records or fail closed when guarantees cannot be maintained.
 
-### F. HMAC cache secret đổi lúc proof còn hạn
+### F. HMAC Cache Secret Rotated While Proof Remains Valid
 
-Pod A tạo key HMAC(H1, jkt, jti), pod B mới deploy dùng H2. P1 đi vào A rồi phát lại tới B.
+Pod A creates key `HMAC(H1, jkt, jti)`, while newly deployed Pod B uses `H2`. `P1` hits A and is then replayed to B.
 
-**Hỏi:** Cache có nhận ra cùng proof không?
+**Question:** Will the cache recognize it as the same proof?
 
-> Có nguy cơ không, vì Redis key khác. Cần coordinated HMAC key rotation, overlap/dual-read hoặc versioning bảo đảm các active replay records không mất hiệu lực.
+> Likely not, because the Redis keys differ. Coordinate HMAC key rotation with overlap/dual-read or versioning so active replay records are never lost.
 
-### G. JWT client assertion ký đúng nhưng dùng lại
+### G. Validly Signed JWT Client Assertion Reused
 
-Billing client gửi client assertion C1 lấy access token; sau đó gửi lại nguyên C1 trong thời hạn exp.
+A Billing client sends client assertion `C1` to get an access token, then resends the exact same `C1` before `exp`.
 
-**Hỏi:** AS có nên cấp token tiếp?
+**Question:** Should the AS issue another token?
 
-> Nếu contract yêu cầu one-time assertions, **không**. Cần cache `(trustedAS/clientId,jti)` và atomic consume. Verify signature + exp mà bỏ replay detection là chưa đủ.
+> If the contract mandates one-time assertions, **no**. You need a `(trustedAS/clientId, jti)` cache and atomic consumption. Checking signature + `exp` without replay detection is insufficient.
 
-### H. Refresh token R1 đã dùng nhưng xuất hiện lại
+### H. Used Refresh Token `R1` Reappears
 
-Client refresh R1 → R2. Một requester khác dùng lại R1.
+Client refreshes `R1 → R2`. Another caller resends `R1`.
 
-**Hỏi:** Có thể giải quyết hoàn toàn bằng DPoP replay cache không?
+**Question:** Can this be solved solely with a DPoP replay cache?
 
-> **Không.** Phải quản lý **refresh-token family và rotation state** tại AS, kiểm sender binding khi có và xử lý reuse theo security policy. JTI proof replay là một cơ chế khác.
+> **No.** You must manage **refresh-token family and rotation state** at the AS, verify sender bindings where applicable, and handle reuse per security policy. JTI proof replay is a separate mechanism.
 
-### I. OIDC ID token nonce sai
+### I. OIDC ID Token Nonce Mismatch
 
-RP nhận ID token signature hợp lệ, issuer/audience đúng nhưng `nonce` không khớp giao dịch đăng nhập hiện tại.
+An RP receives an ID token with a valid signature and matching issuer/audience, yet `nonce` does not match the current login transaction.
 
-**Hỏi:** Signature đúng đã đủ chưa?
+**Question:** Is a valid signature enough?
 
-> **Chưa.** RP phải kiểm nonce theo Authentication Request khi được dùng. Đây là login transaction binding, không phải generic global `jti` cache.
+> **No.** The RP must verify `nonce` against the Authentication Request when used. This is login transaction binding, not a generic global `jti` cache.
 
-### J. DPoP proof đúng nhưng access token audience sai
+### J. Valid DPoP Proof with Wrong Access Token Audience
 
-Proof P có signature hợp lệ, `iat` còn mới, `jti` chưa dùng và `ath` khớp T. Nhưng T có `aud=payments-api` trong khi request tới Orders API.
+Proof `P` has a valid signature, fresh `iat`, unused `jti`, and `ath` matching `T`. Yet `T` has `aud=payments-api` while the request goes to Orders API.
 
-**Hỏi:** Có cấp quyền vì proof chưa replay không?
+**Question:** Should access be granted because the proof was not replayed?
 
-> **Không.** Replay detection chỉ là một điều kiện. Resource server vẫn phải kiểm issuer, audience, scope, expiration và tenant/object authorization của access token.
+> **No.** Replay detection is only one check. The Resource Server must still verify the access token's issuer, audience, scope, expiration, and tenant/object authorization.
 
-### K. Replay cache ở hai regions đồng bộ bất đồng bộ
+### K. Replay Caches in Two Asynchronously Replicated Regions
 
-Attacker gửi cùng DPoP proof P tới region A và B trong 50ms. Mỗi region có Redis primary riêng và replication sau 200ms.
+An attacker sends the same DPoP proof `P` to regions A and B within 50 ms. Each region has its own Redis primary with 200 ms async replication.
 
-**Hỏi:** Có thể cả hai đều pass không?
+**Question:** Can both pass?
 
-> Có. Atomic `SET NX` chỉ có hiệu lực trong từng primary consistency domain. Muốn ngăn replay xuyên region phải có authoritative/strongly consistent store, deterministic routing hoặc chấp nhận risk boundary được mô tả rõ.
+> Yes. Atomic `SET NX` holds only inside a single primary's consistency domain. Preventing cross-region replay requires an authoritative / strongly consistent store, deterministic routing, or explicitly accepting a documented risk boundary.
 
-### L. Retry thanh toán sau timeout
+### L. Payment Retry After Timeout
 
-Client POST payment với `Idempotency-Key=pay-88` và DPoP jti=p1. Server thực hiện thành công nhưng client timeout; client retry cùng operation với proof mới p2.
+Client POSTs a payment with `Idempotency-Key=pay-88` and DPoP `jti=p1`. The server succeeds, yet the client times out; the client retries the same operation with fresh proof `p2`.
 
-**Hỏi:** Làm sao không trừ tiền hai lần?
+**Question:** How do we prevent charging twice?
 
-> Replay cache chặn reuse proof p1; **idempotency ledger** kiểm cùng business key pay-88 và trả kết quả giao dịch trước đó. Không dùng p1/p2 thay business operation ID.
+> The replay cache blocks reusing proof `p1`; the **idempotency ledger** sees the same business key `pay-88` and returns the prior transaction result. Never substitute `p1`/`p2` for the business operation ID.
 
-## 48. Câu hỏi tự đánh giá
+## 48. Self-Assessment Questions
 
-1. JWT `jti` có tự động khiến access token thành one-time không?
-2. Vì sao một Bearer access token được phép dùng nhiều lần?
-3. Sự khác nhau giữa replay attack, token theft và token forgery là gì?
-4. Các điều kiện nào phải kiểm **trước** khi ghi jti vào replay cache?
-5. Vì sao raw jti đơn lẻ không đủ làm replay key trong hệ nhiều issuer?
-6. Với DPoP, vì sao cần scope jti theo **JWK thumbprint**?
-7. Vì sao không nên include `htu` vào cache key nếu muốn uniqueness per key across endpoints?
-8. Cache entry TTL cần dài tới thời điểm nào?
-9. Tại sao TTL 60 giây có thể nguy hiểm khi proof còn được chấp nhận 5 phút?
-10. Redis `SET NX EX` giải quyết race nào so với `GET` rồi `SET`?
-11. Redis primary failover ảnh hưởng at-most-once guarantee ra sao?
-12. Redis LRU eviction có thể phá replay protection không?
-13. Nhiều regions với async replication có ngăn global replay được không?
-14. Redis timeout sau ghi record nhưng trước response tạo tình huống gì?
-15. Tại sao cache HMAC secret rotation có thể tạo replay bypass?
-16. DPoP `htm`, `htu`, `ath`, `iat`, `nonce` và `jti` bảo vệ các phần nào?
-17. Vì sao DPoP proof mới chưa đủ nếu access token sai `aud`?
-18. Khi DPoP private key bị lộ, một replay cache có còn đủ không?
-19. JWT client assertion replay khác refresh-token reuse ở điểm nào?
-20. OIDC nonce có cùng semantics với generic JWT jti không?
-21. Replay cache khác token revoke denylist ở cách dùng entry thế nào?
-22. Vì sao `jti` của access JWT có thể dùng revoke nhưng không nên đánh dấu consumed sau GET đầu tiên?
-23. At-most-one proof reservation khác exactly-once business effect thế nào?
-24. Retry payment nên dùng proof jti và idempotency key như thế nào?
-25. Những integration tests nào chứng minh replay protection chạy **xuyên pods/regions**, thay vì chỉ kiểm một biến trong bộ nhớ?
+1. Does JWT `jti` automatically make an access token single-use?
+2. Why is a Bearer access token allowed to be used multiple times?
+3. What is the difference between a replay attack, token theft, and token forgery?
+4. What checks must run **before** writing `jti` into a replay cache?
+5. Why is a bare `jti` alone insufficient as a replay key in multi-issuer systems?
+6. With DPoP, why must `jti` be scoped by **JWK thumbprint**?
+7. Why shouldn't `htu` be included in the cache key if you want per-key uniqueness across endpoints?
+8. Until what point must a cache entry TTL remain alive?
+9. Why can a 60-second TTL be dangerous when proofs remain acceptable for 5 minutes?
+10. What race does Redis `SET NX EX` solve compared to `GET` followed by `SET`?
+11. How does a Redis primary failover impact at-most-once guarantees?
+12. Can Redis LRU eviction break replay protection?
+13. Can multiple regions with async replication prevent global replay?
+14. What ambiguity arises if Redis times out after writing the record but before returning the response?
+15. Why can rotating the cache HMAC secret create a replay bypass?
+16. Which parts do DPoP `htm`, `htu`, `ath`, `iat`, `nonce`, and `jti` each protect?
+17. Why is a fresh DPoP proof insufficient if the access token has the wrong `aud`?
+18. Once a DPoP private key leaks, is a replay cache still enough?
+19. How does JWT client assertion replay differ from refresh-token reuse?
+20. Does OIDC `nonce` share the same semantics as a generic JWT `jti`?
+21. How does a replay cache differ from a token revocation denylist in how entries are used?
+22. Why can an access JWT's `jti` be used for revocation yet must not be marked consumed on the first GET?
+23. How does at-most-one proof reservation differ from an exactly-once business effect?
+24. How should payment retries use proof `jti` and idempotency keys?
+25. Which integration tests prove replay protection works **across pods/regions**, rather than testing a variable in memory?
 
-## 49. Ghi nhớ
+## 49. Key Takeaways
 
-- **`jti` là JWT ID**, giúp phân biệt token/proof, **không tự chặn replay**.
-- **Một Bearer access token thường có thể dùng lại hợp lệ**. Không áp one-time seen-set lên mọi access JWT chỉ vì có `jti`.
-- **DPoP proof và JWT assertion có chính sách one-time** cần replay cache hoặc state tương đương, gắn với key/client/profile.
-- **Verify cryptographic signature và protocol claims trước khi reserve replay state**, tránh cache poisoning bằng jti của attacker.
-- **Replay key có namespace**: DPoP thường theo public-key thumbprint + jti; client assertion theo AS/client ID + jti.
-- **Atomic check-and-record** là cốt lõi: Redis `SET key value NX EX/PX ttl`, không `GET` rồi `SET` hoặc `SETNX` rồi `EXPIRE` tách biệt.
-- **TTL phải bao trùm toàn bộ khoảng proof còn có thể được chấp nhận** (clock skew/nonce/time policy), không chọn giá trị tùy tiện.
-- **Cache eviction/failover và async replication có thể làm mất replay state**; cần bảo đảm consistency đúng phạm vi và fail closed khi không có state đáng tin.
-- **DPoP jti không thay `htm`, `htu`, `iat`, `ath`, `nonce` hoặc `cnf.jkt`**. Access token vẫn cần issuer/audience/exp/scope/revocation.
-- **Client-auth private key hoặc DPoP key bị lộ có thể tạo proofs mới với jti mới**; replay cache không thay khóa/credential rotation.
-- **OIDC nonce, authorization code one-time consume, refresh-token family reuse và JWT `jti` replay cache là những cơ chế có scope khác nhau**.
-- **Replay protection không phải idempotency**: retry nghiệp vụ cần operation ID/transactional state để tránh side effects trùng.
-- **Không dùng raw token, proof hoặc private key trong Redis keys/logs**; giới hạn TTL, jti length, cache capacity và request rates.
-- **Kiểm thử bằng chứng cứ end-to-end**, gồm JWT/DPoP signatures thật, atomic Redis, multiple pods và failure modes.
+- **`jti` is a JWT ID** that helps distinguish tokens/proofs, **not an automatic replay blocker**.
+- **An ordinary Bearer access token is usually legitimately reusable.** Never slap a one-time seen-set onto every access JWT merely because it carries `jti`.
+- **DPoP proofs and one-time JWT assertions** require a replay cache or equivalent state scoped to key/client/profile.
+- **Verify cryptographic signatures and protocol claims before reserving replay state**, avoiding cache poisoning via attacker-supplied `jti`s.
+- **Namespace replay keys:** DPoP typically by public-key thumbprint + `jti`; client assertions by AS/client ID + `jti`.
+- **Atomic check-and-record** is essential: Redis `SET key value NX EX/PX ttl`, never separate `GET` then `SET` or `SETNX` then `EXPIRE`.
+- **TTL must cover the entire period a proof remains acceptable** (clock skew/nonce/time policy), never chosen arbitrarily.
+- **Cache eviction, failover, and async replication can drop replay state**; enforce consistency within the required scope and fail closed when trustworthy state is unavailable.
+- **DPoP `jti` does not replace `htm`, `htu`, `iat`, `ath`, `nonce`, or `cnf.jkt`.** Access tokens still require issuer/audience/`exp`/scope/revocation checks.
+- **A leaked client-auth private key or DPoP key can mint new proofs with fresh `jti`s**; a replay cache does not replace key/credential rotation.
+- **OIDC `nonce`, one-time authorization code consumption, refresh-token family reuse, and JWT `jti` replay caches are differently scoped mechanisms.**
+- **Replay protection is not idempotency:** business retries need operation IDs and transactional state to prevent duplicate side effects.
+- **Never put raw tokens, proofs, or private keys in Redis keys or logs**; bound TTLs, `jti` lengths, cache capacity, and request rates.
+- **Verify with end-to-end evidence**, including real JWT/DPoP signatures, atomic Redis, multiple pods, and failure modes.
 
-### Tài liệu chuẩn tham khảo
+### Reference Standards
 
-- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): §4.1.7 `jti` và registered JWT claims.
-- [RFC 9449 — OAuth 2.0 Demonstrating Proof of Possession (DPoP)](https://www.rfc-editor.org/rfc/rfc9449): DPoP proof `jti`, `htm`, `htu`, `iat`, `ath`, nonce và replay prevention.
-- [RFC 7638 — JSON Web Key (JWK) Thumbprint](https://www.rfc-editor.org/rfc/rfc7638): JWK thumbprint dùng gắn proof key.
-- [RFC 7523 — JWT Profile for OAuth 2.0 Client Authentication and Authorization Grants](https://www.rfc-editor.org/rfc/rfc7523): JWT assertions, claims/validation và replay-related `jti`.
-- [RFC 9700 — OAuth 2.0 Security Best Current Practice](https://www.rfc-editor.org/rfc/rfc9700): token replay, refresh rotation/sender constraints và OAuth security.
-- [RFC 6749 — OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749): authorization code one-time use, clients và token grants.
-- [RFC 6750 — OAuth 2.0 Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750): Bearer semantics và token leakage.
+- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): §4.1.7 `jti` and registered JWT claims.
+- [RFC 9449 — OAuth 2.0 Demonstrating Proof of Possession (DPoP)](https://www.rfc-editor.org/rfc/rfc9449): DPoP proof `jti`, `htm`, `htu`, `iat`, `ath`, nonce, and replay prevention.
+- [RFC 7638 — JSON Web Key (JWK) Thumbprint](https://www.rfc-editor.org/rfc/rfc7638): JWK thumbprint used for proof-key binding.
+- [RFC 7523 — JWT Profile for OAuth 2.0 Client Authentication and Authorization Grants](https://www.rfc-editor.org/rfc/rfc7523): JWT assertions, claims/validation, and replay-related `jti`.
+- [RFC 9700 — OAuth 2.0 Security Best Current Practice](https://www.rfc-editor.org/rfc/rfc9700): token replay, refresh rotation/sender constraints, and OAuth security.
+- [RFC 6749 — OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749): authorization code single use, clients, and token grants.
+- [RFC 6750 — OAuth 2.0 Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750): Bearer semantics and token leakage.
 - [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): access JWT issuer/audience/claims/type validation.
-- [RFC 7009 — OAuth 2.0 Token Revocation](https://www.rfc-editor.org/rfc/rfc7009) và [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): revoked/active state khác replay cache.
-- [RFC 7515 — JSON Web Signature](https://www.rfc-editor.org/rfc/rfc7515) và [RFC 8725 — JWT Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): verify signature, algorithm trust, cross-JWT confusion.
-- [OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html): `nonce`, ID token validation và login transaction binding.
-- [Redis — SET command](https://redis.io/docs/latest/commands/set/): atomic `NX`, `EX`/`PX` và key-value TTL.
-- [Redis — EXPIRE command](https://redis.io/docs/latest/commands/expire/): key expiration semantics và TTL.
-- [Spring Data Redis — Reference](https://docs.spring.io/spring-data/redis/reference/): `StringRedisTemplate`, `ValueOperations.setIfAbsent` và Redis integration.
-- [Spring Security — OAuth 2.0 Resource Server JWT](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/jwt.html): JWT access-token verification/authorization; DPoP replay policy cần được tích hợp riêng theo stack.
+- [RFC 7009 — OAuth 2.0 Token Revocation](https://www.rfc-editor.org/rfc/rfc7009) and [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): revoked/active state distinct from replay caches.
+- [RFC 7515 — JSON Web Signature](https://www.rfc-editor.org/rfc/rfc7515) and [RFC 8725 — JWT Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): signature verification, algorithm trust, cross-JWT confusion.
+- [OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html): `nonce`, ID token validation, and login transaction binding.
+- [Redis — SET command](https://redis.io/docs/latest/commands/set/): atomic `NX`, `EX`/`PX`, and key-value TTL.
+- [Redis — EXPIRE command](https://redis.io/docs/latest/commands/expire/): key expiration semantics and TTL.
+- [Spring Data Redis — Reference](https://docs.spring.io/spring-data/redis/reference/): `StringRedisTemplate`, `ValueOperations.setIfAbsent`, and Redis integration.
+- [Spring Security — OAuth 2.0 Resource Server JWT](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/jwt.html): JWT access-token verification/authorization; DPoP replay policy must be integrated per stack.

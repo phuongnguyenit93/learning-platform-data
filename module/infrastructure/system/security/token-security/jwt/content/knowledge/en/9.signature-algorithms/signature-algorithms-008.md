@@ -1,222 +1,222 @@
-# Kích thước khóa, đường cong và ràng buộc tương thích thuật toán
+# Key Sizes, Curves, and Algorithm Compatibility Constraints
 
-## 1. Vì sao phải xem kích thước khóa và thuật toán cùng nhau?
+## 1. Why Must Key Sizes and Algorithms Be Evaluated Together?
 
-Trong **Security - JSON Web Token (JWT)**, chữ ký JWS chỉ xác minh được đúng khi bên phát hành và bên nhận thống nhất thuật toán, loại khóa, tham số mật mã và cách biểu diễn dữ liệu. Một khóa có kích thước đủ lớn vẫn có thể không dùng được nếu nó thuộc sai đường cong, sai loại JWK hoặc không tương thích với thuật toán trong protected header.
+In **Security - JSON Web Token (JWT)**, a JWS signature verifies properly only when the issuer and recipient agree on the algorithm, key type, cryptographic parameters, and data representation. A key of adequate size may still be unusable if it belongs to the wrong curve, wrong JWK type, or is incompatible with the algorithm in the protected header.
 
-Khi lựa chọn thuật toán, cần phân biệt bốn khái niệm:
+When selecting an algorithm, distinguish four concepts:
 
-- **Kích thước khóa (key size):** số bit hoặc byte của secret HMAC, mô-đun RSA hoặc khóa trên đường cong.
-- **Độ mạnh mật mã (security strength):** mức khó ước tính để phá cơ chế, thường biểu diễn bằng bit an toàn; không nhất thiết bằng số bit của khóa.
-- **Kích thước chữ ký (signature size):** số byte của MAC/chữ ký được đưa vào JWS.
-- **Khả năng tương thích (compatibility):** profile, thư viện, provider, định dạng khóa, KMS/HSM và mọi verifier có cùng hỗ trợ thuật toán hay không.
+- **Key size:** the number of bits or bytes of an HMAC secret, RSA modulus, or curve key.
+- **Security strength:** estimated difficulty of breaking the mechanism, usually expressed in bits of security; not necessarily equal to the key bit length.
+- **Signature size:** the number of bytes of the MAC/signature placed in the JWS.
+- **Compatibility:** whether profiles, libraries, providers, key formats, KMS/HSM, and all verifiers jointly support the algorithm.
 
-Ví dụ, ES512 sử dụng SHA-512 nhưng đường cong là P-521; chữ ký JWS dài 132 byte. RS256 dùng SHA-256 nhưng chữ ký dài theo mô-đun RSA, thường là 256 byte với khóa 2.048 bit. HS256 có MAC dài 32 byte, nhưng khóa vẫn phải được sinh đủ mạnh và có ít nhất 32 byte theo JWA.
+For example, ES512 uses SHA-512 yet its curve is P-521; its JWS signature is 132 bytes. RS256 uses SHA-256 yet its signature length follows the RSA modulus, typically 256 bytes with a 2,048-bit key. HS256 produces a 32-byte MAC, yet the key must still be strongly generated and at least 32 bytes per JWA.
 
-Bài thuộc chương **Thuật toán chữ ký** của module **Security - JSON Web Token (JWT)**. Nội dung áp dụng cho JWT/JWS nói chung, không phụ thuộc ngôn ngữ lập trình hoặc framework.
+This lesson belongs to the **Signature Algorithms** chapter of the **Security - JSON Web Token (JWT)** module. Content applies to JWT/JWS in general, independent of programming language or framework.
 
-## 2. Phân biệt key size, entropy và signature size
+## 2. Distinguishing Key Size, Entropy, and Signature Size
 
-### 2.1. Kích thước khóa không tự nói lên độ mạnh
+### 2.1. Key Size Alone Does Not Indicate Strength
 
-Một chuỗi 64 ký tự có thể là 64 byte văn bản, 32 byte sau khi giải mã hex hoặc khoảng 48 byte sau khi giải mã Base64 tùy cách biểu diễn. Vì vậy phải xác định **byte thực tế được đưa vào thuật toán**, không chỉ đếm ký tự trong cấu hình.
+A 64-character string can be 64 text bytes, 32 bytes after hex decoding, or roughly 48 bytes after Base64 decoding depending on representation. You must determine the **actual bytes fed into the algorithm**, not merely count characters in configuration.
 
-Với khóa ngẫu nhiên, entropy phụ thuộc nguồn sinh và phân bố. Một khóa 256 bit được tạo đều bằng CSPRNG có thể có khoảng 256 bit entropy; một chuỗi 256 bit được tạo từ mật khẩu yếu không có mức entropy đó.
+For random keys, entropy depends on generation source and distribution. A 256-bit key drawn uniformly from a CSPRNG can carry ~256 bits of entropy; a 256-bit string derived from a weak password does not have that entropy level.
 
-Với khóa bất đối xứng, số bit của mô-đun RSA hoặc đường cong cũng không bằng số bit an toàn. Ví dụ RSA 2.048 bit có mức an toàn ước tính thấp hơn 2.048 bit; P-256 có mức an toàn xấp xỉ 128 bit.
+For asymmetric keys, the bit count of an RSA modulus or curve also does not equal bits of security. For instance, 2,048-bit RSA has an estimated security strength below 2,048 bits; P-256 has an estimated security strength of roughly 128 bits.
 
-### 2.2. Kích thước chữ ký là đại lượng khác
+### 2.2. Signature Size Is a Distinct Metric
 
-Kích thước chữ ký ảnh hưởng trực tiếp đến tổng kích thước JWT, nhưng không thể dùng nó để suy ra mức bảo mật một cách độc lập:
+Signature size directly impacts total JWT size, yet cannot be used independently to infer security strength:
 
-- HMAC: chữ ký MAC có độ dài bằng output của hash.
-- RSA: chữ ký có độ dài bằng mô-đun RSA tính theo byte.
-- ECDSA: JWS nối hai số nguyên R và S có độ rộng cố định.
-- EdDSA: chữ ký có độ dài cố định theo biến thể Ed25519 hoặc Ed448.
+- HMAC: MAC signature equals the hash output length.
+- RSA: signature length equals the RSA modulus length in bytes.
+- ECDSA: JWS concatenates two fixed-width integers R and S.
+- EdDSA: signature has fixed length per Ed25519 or Ed448 variant.
 
-Đoạn chữ ký trong JWS Compact còn được Base64URL, nên số ký tự dài hơn số byte chữ ký gốc.
+The signature segment in JWS Compact is also Base64URL-encoded, so its character length exceeds the raw signature byte count.
 
-### 2.3. Không tự tăng kích thước để chữa cấu hình sai
+### 2.3. Never Increase Sizes to Patch Misconfigurations
 
-Chọn RSA 4.096 bit thay cho 2.048 bit không khắc phục được việc verifier chấp nhận thuật toán không mong muốn, tải public key từ nguồn không tin cậy hoặc bỏ qua audience. Tương tự, dùng HS512 không làm mật khẩu yếu trở thành secret mạnh. Phải sửa đúng nguyên nhân: khóa, profile, nguồn khóa, allowlist hoặc chính sách claims.
+Picking 4,096-bit RSA over 2,048-bit does not fix a verifier accepting unintended algorithms, loading public keys from untrusted sources, or ignoring audience. Likewise, using HS512 does not turn a weak password into a strong secret. Fix the actual root cause: keys, profiles, key sources, allowlists, or claims policies.
 
-## 3. Kích thước khóa và chữ ký của HMAC
+## 3. HMAC Key and Signature Sizes
 
-### 3.1. Mức tối thiểu theo JWA
+### 3.1. Minimums per JWA
 
-Theo **RFC 7518, mục 3.2**, khóa HMAC phải có kích thước ít nhất bằng độ dài đầu ra của hàm băm:
+According to **RFC 7518, Section 3.2**, an HMAC key must be at least as long as the hash output length:
 
-| Thuật toán | Hàm băm | Độ dài MAC | Khóa tối thiểu theo JWA |
+| Algorithm | Hash Function | MAC Length | Minimum Key per JWA |
 | --- | --- | ---: | ---: |
-| `HS256` | SHA-256 | 256 bit / 32 byte | 256 bit / 32 byte |
-| `HS384` | SHA-384 | 384 bit / 48 byte | 384 bit / 48 byte |
-| `HS512` | SHA-512 | 512 bit / 64 byte | 512 bit / 64 byte |
+| `HS256` | SHA-256 | 256 bits / 32 bytes | 256 bits / 32 bytes |
+| `HS384` | SHA-384 | 384 bits / 48 bytes | 384 bits / 48 bytes |
+| `HS512` | SHA-512 | 512 bits / 64 bytes | 512 bits / 64 bytes |
 
-Đây là yêu cầu về kích thước khóa thực tế. Hệ thống nên sinh khóa ngẫu nhiên bằng CSPRNG với entropy tương ứng, không dùng mật khẩu, chuỗi mặc định hoặc giá trị hash của mật khẩu làm secret.
+This requirement applies to actual key size. Systems should generate random keys with a CSPRNG of corresponding entropy, rather than using passwords, default strings, or password hashes as secrets.
 
-### 3.2. Độ dài secret sau khi giải mã
+### 3.2. Secret Length After Decoding
 
-Ví dụ một khóa HS256 gồm 32 byte ngẫu nhiên có thể được lưu dưới dạng:
+For example, an HS256 key consisting of 32 random bytes can be stored as:
 
-| Biểu diễn | Độ dài chuỗi | Byte sau khi giải mã |
+| Representation | String Length | Decoded Bytes |
 | --- | ---: | ---: |
-| Hex | 64 ký tự | 32 byte |
-| Base64 có padding | 44 ký tự | 32 byte |
-| Base64URL không padding | 43 ký tự | 32 byte |
+| Hex | 64 characters | 32 bytes |
+| Padded Base64 | 44 characters | 32 bytes |
+| Unpadded Base64URL | 43 characters | 32 bytes |
 
-Issuer và verifier phải thống nhất encoding. Nếu một bên dùng 32 byte sau decode, bên kia lại dùng 43 ký tự Base64URL như UTF-8, hai bên thực chất đang dùng hai khóa khác nhau.
+Issuer and verifier must agree on the encoding. If one side uses the 32 decoded bytes while the other feeds the 43 Base64URL characters as UTF-8, both sides are effectively using two different keys.
 
-### 3.3. Ràng buộc HMAC
+### 3.3. HMAC Constraints
 
-- Secret phải đủ độ dài theo HS256/384/512 và có entropy cao.
-- Không dùng public key RSA/EC/OKP làm secret HMAC.
-- Mọi bên có secret đều có khả năng tạo MAC hợp lệ, nên phân phối secret cũng là phân phối quyền ký.
-- Tách secret theo issuer, môi trường, tenant hoặc mục đích khi cần.
-- Nếu secret bị lộ, phải thay khóa và xử lý token liên quan; tăng hash từ SHA-256 lên SHA-512 không khắc phục việc lộ secret.
+- Secret must meet HS256/384/512 byte length and have high entropy.
+- Never use an RSA/EC/OKP public key as an HMAC secret.
+- Every party holding the secret can compute valid MACs, so distributing the secret is distributing signing authority.
+- Segregate secrets by issuer, environment, tenant, or purpose as required.
+- If a secret is leaked, replace the key and handle affected tokens; upgrading hash from SHA-256 to SHA-512 does not fix secret compromise.
 
-## 4. Kích thước khóa RSA và thuật toán RS/PS
+## 4. RSA Key Sizes and RS/PS Algorithms
 
-### 4.1. Kích thước mô-đun RSA
+### 4.1. RSA Modulus Sizes
 
-JWA yêu cầu khóa RSA dùng với các thuật toán RS và PS có mô-đun **ít nhất 2.048 bit**:
+JWA mandates RSA keys used with RS and PS algorithms to have a modulus of **at least 2,048 bits**:
 
-| Mô-đun RSA | Độ dài mô-đun theo byte | Chữ ký RSA nhị phân | Base64URL chữ ký, bỏ padding |
+| RSA Modulus | Modulus Length in Bytes | Binary RSA Signature | Unpadded Base64URL Signature |
 | --- | ---: | ---: | ---: |
-| 2.048 bit | 256 byte | 256 byte | 342 ký tự |
-| 3.072 bit | 384 byte | 384 byte | 512 ký tự |
-| 4.096 bit | 512 byte | 512 byte | 683 ký tự |
+| 2,048 bits | 256 bytes | 256 bytes | 342 characters |
+| 3,072 bits | 384 bytes | 384 bytes | 512 characters |
+| 4,096 bits | 512 bytes | 512 bytes | 683 characters |
 
-Độ dài chữ ký RSA bằng số byte cần thiết để chứa mô-đun, tức làm tròn số bit của mô-đun lên byte gần nhất. Với các kích thước trong bảng, số bit chia hết cho 8 nên số byte tương ứng chính xác.
+RSA signature length equals the number of bytes needed to hold the modulus, i.e., rounding modulus bits up to the nearest byte. For the sizes in the table, bit counts divide evenly by 8 so byte counts correspond exactly.
 
-Mức 2.048 bit là ngưỡng tối thiểu JWA, không phải yêu cầu phù hợp cho mọi thời hạn bảo vệ. Một chính sách có thể yêu cầu 3.072 bit hoặc lớn hơn tùy mức an toàn, tuổi thọ dữ liệu, hiệu năng và tiêu chuẩn tổ chức. Các mức an toàn ước tính của RSA không bằng số bit mô-đun: ví dụ RSA 2.048 bit thường được ước tính khoảng 112 bit an toàn, còn RSA 3.072 bit khoảng 128 bit.
+2,048 bits is the JWA minimum threshold, not necessarily sufficient for every protection lifetime. Policies may require 3,072 bits or more based on security margin, data longevity, performance, and organizational standards. Estimated security strengths for RSA do not equal modulus bits: for instance, 2,048-bit RSA is typically estimated around 112 bits of security, while 3,072-bit RSA is around 128 bits.
 
-### 4.2. RS và PS dùng loại khóa nào?
+### 4.2. Which Key Type Do RS and PS Use?
 
-`RS256`, `RS384`, `RS512` và `PS256`, `PS384`, `PS512` đều dùng cặp khóa RSA:
+`RS256`, `RS384`, `RS512` and `PS256`, `PS384`, `PS512` all use RSA key pairs:
 
-- Private key để ký.
-- Public key để xác minh.
-- `n` là mô-đun và `e` là số mũ công khai trong JWK RSA.
+- Private key to sign.
+- Public key to verify.
+- `n` as modulus and `e` as public exponent in an RSA JWK.
 
-Khác biệt giữa RS và PS là lược đồ chữ ký:
+The difference between RS and PS lies in the signature scheme:
 
-| Nhóm | Lược đồ | Tham số chính |
+| Family | Scheme | Key Parameters |
 | --- | --- | --- |
-| RS | RSASSA-PKCS1-v1_5 | SHA-256/384/512 theo hậu tố |
-| PS | RSASSA-PSS | SHA tương ứng, MGF1 cùng hash và salt length theo JWA |
+| RS | RSASSA-PKCS1-v1_5 | SHA-256/384/512 per suffix |
+| PS | RSASSA-PSS | Matching SHA, MGF1 with same hash, and salt length per JWA |
 
-Không thể dùng chữ ký RS256 để xác minh như PS256. Dù cả hai dùng RSA và SHA-256, padding và quy tắc kiểm tra khác nhau. Verifier phải allowlist chính xác `alg`.
+An RS256 signature cannot be verified as PS256. Although both use RSA and SHA-256, padding and validation rules differ. The verifier must allowlist the exact `alg`.
 
-### 4.3. Kích thước RSA và hiệu năng
+### 4.3. RSA Size and Performance
 
-Khóa RSA lớn hơn thường làm chữ ký dài hơn và tăng chi phí phép toán, đặc biệt phía ký. Xác minh RSA thường có thể tối ưu nhờ public exponent phổ biến, nhưng tải thực tế vẫn phụ thuộc thư viện, phần cứng, KMS/HSM và lưu lượng.
+Larger RSA keys generally lengthen signatures and increase computation cost, especially on the signing side. RSA verification can often be optimized thanks to common public exponents, yet real-world throughput still depends on libraries, hardware, KMS/HSM, and traffic patterns.
 
-Không chọn mô-đun lớn nhất một cách máy móc. Chọn mức được chính sách cho phép, đáp ứng thời hạn bảo vệ và có thể vận hành trên toàn bộ issuer/verifier.
+Do not pick the largest modulus mechanically. Choose a size permitted by policy that meets protection lifetimes and operates reliably across all issuers/verifiers.
 
-## 5. Đường cong ECDSA và ràng buộc ES256/384/512
+## 5. ECDSA Curves and ES256/384/512 Constraints
 
-### 5.1. Ánh xạ thuật toán với đường cong
+### 5.1. Algorithm-to-Curve Mapping
 
-JWA quy định ánh xạ cố định:
+JWA defines a fixed mapping:
 
-| Thuật toán JWS | Đường cong JWK | Hàm băm | Độ rộng tọa độ |
+| JWS Algorithm | JWK Curve | Hash Function | Coordinate Width |
 | --- | --- | --- | ---: |
-| `ES256` | `P-256` | SHA-256 | 32 byte |
-| `ES384` | `P-384` | SHA-384 | 48 byte |
-| `ES512` | `P-521` | SHA-512 | 66 byte |
+| `ES256` | `P-256` | SHA-256 | 32 bytes |
+| `ES384` | `P-384` | SHA-384 | 48 bytes |
+| `ES512` | `P-521` | SHA-512 | 66 bytes |
 
-**ES512 dùng P-521**, không phải một đường cong 512 bit. Tên thuật toán phản ánh hàm băm SHA-512; đường cong được JWA chỉ định là P-521.
+**ES512 uses P-521**, not a 512-bit curve. The algorithm name reflects the SHA-512 hash function; the curve mandated by JWA is P-521.
 
-Mức an toàn ước tính của các đường cong NIST này lần lượt khoảng 128 bit, 192 bit và 256 bit. Đây là mức an toàn, không phải số bit của digest hay số byte chữ ký.
+Estimated security strengths for these NIST curves are approximately 128 bits, 192 bits, and 256 bits respectively. These are security strength levels, not digest bit counts or signature byte counts.
 
-### 5.2. Độ dài chữ ký ECDSA trong JWS
+### 5.2. ECDSA Signature Length in JWS
 
-JWS biểu diễn chữ ký ECDSA bằng cách nối hai số nguyên R và S, mỗi số có độ rộng cố định theo đường cong:
+JWS represents an ECDSA signature by concatenating two integers R and S, each of fixed width per the curve:
 
-| Thuật toán | R | S | Chữ ký raw R||S | Base64URL không padding |
+| Algorithm | R | S | Raw R\|\|S Signature | Unpadded Base64URL |
 | --- | ---: | ---: | ---: | ---: |
-| ES256 | 32 byte | 32 byte | 64 byte | 86 ký tự |
-| ES384 | 48 byte | 48 byte | 96 byte | 128 ký tự |
-| ES512 | 66 byte | 66 byte | 132 byte | 176 ký tự |
+| ES256 | 32 bytes | 32 bytes | 64 bytes | 86 characters |
+| ES384 | 48 bytes | 48 bytes | 96 bytes | 128 characters |
+| ES512 | 66 bytes | 66 bytes | 132 bytes | 176 characters |
 
-Đây không phải định dạng ASN.1 DER. Nếu thư viện mật mã trả DER, lớp JOSE phải chuyển đổi đúng sang raw fixed-width R||S khi tạo JWS và chuyển ngược lại nếu API xác minh chỉ nhận DER.
+This is not ASN.1 DER format. If a cryptographic library returns DER, the JOSE layer must convert properly to fixed-width raw R||S when creating JWS, and convert back if a verification API only accepts DER.
 
-### 5.3. Không được tự ý thay đường cong
+### 5.3. Curves Must Not Be Swapped Arbitrarily
 
-ES256 chỉ đi với P-256, ES384 với P-384 và ES512 với P-521 theo JWA. Không dùng một khóa P-384 rồi khai báo `alg: ES256`, dù thư viện nền có thể thực hiện ECDSA trên đường cong đó. Verifier phải kiểm tra curve thực tế của public key khớp với thuật toán được cấu hình.
+ES256 pairs strictly with P-256, ES384 with P-384, and ES512 with P-521 per JWA. Never use a P-384 key while declaring `alg: ES256`, even if the underlying library can compute ECDSA on that curve. The verifier must validate that the public key's actual curve matches the configured algorithm.
 
-Khóa EC trong JWK dùng `kty: EC`, trường `crv`, `x` và `y`. Public point phải hợp lệ trên đường cong được chọn. Không nhận đường cong tùy ý chỉ vì token cung cấp metadata.
+EC keys in JWK use `kty: EC` with `crv`, `x`, and `y`. The public point must be valid on the selected curve. Never accept arbitrary curves simply because a token supplies metadata.
 
-## 6. EdDSA: Ed25519 và Ed448
+## 6. EdDSA: Ed25519 and Ed448
 
-### 6.1. Đặc điểm và kích thước
+### 6.1. Characteristics and Sizes
 
-Trong JOSE, JWA sử dụng giá trị `alg: EdDSA` cho Ed25519 và Ed448. Đường cong được nhận diện trong JWK qua `crv`:
+In JOSE, JWA uses `alg: EdDSA` for both Ed25519 and Ed448. The curve is identified inside the JWK via `crv`:
 
-| Biến thể | JWK crv | Public key | Private seed | Chữ ký |
+| Variant | JWK crv | Public Key | Private Seed | Signature |
 | --- | --- | ---: | ---: | ---: |
-| Ed25519 | Ed25519 | 32 byte | 32 byte | 64 byte |
-| Ed448 | Ed448 | 57 byte | 57 byte | 114 byte |
+| Ed25519 | Ed25519 | 32 bytes | 32 bytes | 64 bytes |
+| Ed448 | Ed448 | 57 bytes | 57 bytes | 114 bytes |
 
-Ed25519 dùng SHA-512 bên trong thiết kế thuật toán; Ed448 dùng SHAKE256. Không suy ra hàm băm từ tên `alg`, vì JWA dùng một tên chung `EdDSA` cho cả hai biến thể.
+Ed25519 uses SHA-512 inside the algorithm design; Ed448 uses SHAKE256. Never infer the hash function from `alg`, since JWA uses the single name `EdDSA` for both variants.
 
-### 6.2. JWK và ràng buộc loại khóa
+### 6.2. JWK and Key-Type Constraints
 
-Ed25519 và Ed448 thuộc JWK loại `OKP` (Octet Key Pair), không phải `EC`:
+Ed25519 and Ed448 belong to JWK type `OKP` (Octet Key Pair), not `EC`:
 
-| Thuộc tính | Giá trị |
+| Property | Value |
 | --- | --- |
 | kty | OKP |
-| crv | Ed25519 hoặc Ed448 |
+| crv | Ed25519 or Ed448 |
 | x | Public key |
-| d | Private seed; không công bố trong public JWKS |
+| d | Private seed; must not be published in public JWKS |
 | JWS alg | EdDSA |
 
-Chữ ký EdDSA là chuỗi byte theo định dạng EdDSA, không phải DER ECDSA và không phải R||S. Không dùng quy trình chuyển đổi DER của ECDSA cho EdDSA.
+An EdDSA signature is an octet sequence per EdDSA formatting, neither ECDSA DER nor R||S. Never run ECDSA's DER conversion workflow on EdDSA.
 
-### 6.3. Khả năng hỗ trợ không đồng nhất
+### 6.3. Uneven Ecosystem Support
 
-Một hệ thống có thể hỗ trợ Ed25519 nhưng không hỗ trợ Ed448. Cần kiểm tra riêng:
+A system may support Ed25519 while lacking Ed448 support. Check individually:
 
-- JOSE library có hỗ trợ JWS `EdDSA` không?
-- Crypto provider có hỗ trợ biến thể đường cong cần dùng không?
-- Có import/export JWK `OKP` đúng định dạng không?
-- KMS/HSM có thể thực hiện ký bằng khóa EdDSA không?
-- Gateway và tất cả verifier có thể xác minh cùng biến thể không?
+- Does the JOSE library support JWS `EdDSA`?
+- Does the crypto provider support the required curve variant?
+- Can `OKP` JWKs be imported/exported in the right format?
+- Can KMS/HSM sign using EdDSA keys?
+- Can gateways and all verifiers verify the exact same variant?
 
-Không coi Ed25519ph hoặc Ed448ph là tương đương với EdDSA chuẩn trong JWS. Phải dùng đúng profile được JWA/JOSE quy định.
+Never treat Ed25519ph or Ed448ph as equivalent to standard EdDSA in JWS. You must use the exact profile specified by JWA/JOSE.
 
-## 7. Bảng tổng hợp kích thước và định dạng
+## 7. Summary Table of Sizes and Formats
 
-| JWS alg | Loại khóa/JWK | Kích thước khóa hoặc tham số chính | Chữ ký nhị phân | Định dạng chữ ký JWS |
+| JWS alg | Key / JWK Type | Key Size or Primary Parameters | Binary Signature | JWS Signature Format |
 | --- | --- | --- | ---: | --- |
-| HS256 | Secret | Tối thiểu 32 byte, entropy cao | 32 byte | MAC bytes |
-| HS384 | Secret | Tối thiểu 48 byte, entropy cao | 48 byte | MAC bytes |
-| HS512 | Secret | Tối thiểu 64 byte, entropy cao | 64 byte | MAC bytes |
-| RS256/384/512 | RSA | Modulus tối thiểu 2.048 bit | Bằng modulus theo byte | RSA signature bytes |
-| PS256/384/512 | RSA | Modulus tối thiểu 2.048 bit | Bằng modulus theo byte | RSA-PSS signature bytes |
-| ES256 | EC / P-256 | Scalar và public point P-256 | 64 byte | Raw R||S |
-| ES384 | EC / P-384 | Scalar và public point P-384 | 96 byte | Raw R||S |
-| ES512 | EC / P-521 | Scalar và public point P-521 | 132 byte | Raw R||S |
-| EdDSA / Ed25519 | OKP / Ed25519 | Seed/public key 32 byte | 64 byte | EdDSA signature octets |
-| EdDSA / Ed448 | OKP / Ed448 | Seed/public key 57 byte | 114 byte | EdDSA signature octets |
+| HS256 | Secret | Min 32 bytes, high entropy | 32 bytes | MAC bytes |
+| HS384 | Secret | Min 48 bytes, high entropy | 48 bytes | MAC bytes |
+| HS512 | Secret | Min 64 bytes, high entropy | 64 bytes | MAC bytes |
+| RS256/384/512 | RSA | Min 2,048-bit modulus | Modulus size in bytes | RSA signature bytes |
+| PS256/384/512 | RSA | Min 2,048-bit modulus | Modulus size in bytes | RSA-PSS signature bytes |
+| ES256 | EC / P-256 | P-256 scalar and public point | 64 bytes | Raw R\|\|S |
+| ES384 | EC / P-384 | P-384 scalar and public point | 96 bytes | Raw R\|\|S |
+| ES512 | EC / P-521 | P-521 scalar and public point | 132 bytes | Raw R\|\|S |
+| EdDSA / Ed25519 | OKP / Ed25519 | 32-byte seed/public key | 64 bytes | EdDSA signature octets |
+| EdDSA / Ed448 | OKP / Ed448 | 57-byte seed/public key | 114 bytes | EdDSA signature octets |
 
-Bảng giúp ước lượng kích thước và kiểm tra định dạng. Nó không thay thế việc đánh giá entropy, security strength, nguồn khóa và policy.
+This table aids size estimation and format verification. It does not replace evaluating entropy, security strength, key provenance, and policy.
 
-## 8. Ràng buộc thuật toán với JWK và key metadata
+## 8. Binding Algorithms to JWK and Key Metadata
 
-### 8.1. Loại JWK phải khớp
+### 8.1. JWK Type Must Match
 
-| Họ thuật toán | JWK kty | Trường khóa công khai chính | Ràng buộc |
+| Algorithm Family | JWK kty | Primary Public Key Fields | Constraints |
 | --- | --- | --- | --- |
-| HS | Không có JWK public tương đương | Secret đối xứng | Không công bố secret trong JWKS |
-| RS/PS | RSA | n, e | Modulus đủ lớn; đúng issuer và alg |
-| ES | EC | crv, x, y | Curve khớp chính xác thuật toán |
-| EdDSA | OKP | crv, x | Ed25519/Ed448 đúng biến thể |
+| HS | No public JWK equivalent | Symmetric secret | Never publish secret in JWKS |
+| RS/PS | RSA | n, e | Sufficiently large modulus; right issuer and alg |
+| ES | EC | crv, x, y | Curve matches algorithm exactly |
+| EdDSA | OKP | crv, x | Exact Ed25519/Ed448 variant |
 
-JWK có thể chứa metadata như `kid`, `use`, `key_ops`, `alg`. Những trường này hỗ trợ lựa chọn và giới hạn mục đích sử dụng, nhưng verifier vẫn cần policy tin cậy của riêng mình. `alg` trong JWK hoặc JWT không tự chứng minh khóa hợp lệ.
+JWKs may carry metadata such as `kid`, `use`, `key_ops`, and `alg`. These fields assist selection and restrict usage, yet the verifier still requires its own trust policy. `alg` inside a JWK or JWT does not prove a key is valid on its own.
 
-### 8.2. Ràng buộc theo thuật toán
+### 8.2. Per-Algorithm Bindings
 
 ~~~text
 HS256 -> HMAC secret, key >= 32 bytes
@@ -226,65 +226,65 @@ ES256 -> EC key on P-256
 EdDSA -> OKP key on Ed25519 or Ed448
 ~~~
 
-Không dùng một khóa cho nhiều thuật toán chỉ vì cùng họ toán học. Ví dụ RSA key có thể về mặt toán học tham gia cả RS và PS, nhưng hệ thống nên gắn key ID với thuật toán/mục đích được phép và tránh tái sử dụng khóa chéo thuật toán nếu policy không yêu cầu. Điều này giảm nguy cơ algorithm confusion và đơn giản hóa rotation/audit.
+Do not reuse one key across multiple algorithms simply because they share a mathematical family. For instance, an RSA key can mathematically participate in both RS and PS, yet systems should bind a key ID to its permitted algorithm/purpose and avoid cross-algorithm key reuse unless policy requires it. This lowers algorithm-confusion risk and simplifies rotation/audits.
 
-### 8.3. kid và nguồn khóa
+### 8.3. `kid` and Key Sources
 
-`kid` chỉ là định danh để tra khóa trong tập khóa đã được cấu hình tin cậy. Verifier cần:
+`kid` is solely an identifier for looking up a key in a trustedly configured key set. The verifier should:
 
-1. Xác định issuer theo policy cho phép.
-2. Tra `kid` trong JWKS/key set của issuer đó.
-3. Kiểm tra loại JWK và curve/modulus.
-4. Kiểm tra `alg` được allowlist và khớp metadata khóa.
-5. Xác minh chữ ký.
-6. Kiểm tra claims như `iss`, `aud`, `exp`, `nbf` và quyền.
+1. Identify the issuer per allowed policy.
+2. Look up `kid` in that issuer's JWKS/key set.
+3. Validate JWK type and curve/modulus.
+4. Validate `alg` is allowlisted and matches key metadata.
+5. Verify the signature.
+6. Validate claims such as `iss`, `aud`, `exp`, `nbf`, and permissions.
 
-Không dùng `kid` làm URL, đường dẫn tệp hoặc truy vấn không kiểm soát. Không tải `jku`/`x5u` tùy ý do header chưa xác thực cung cấp.
+Never use `kid` as an uncontrolled URL, file path, or query. Never fetch arbitrary `jku`/`x5u` supplied by an unauthenticated header.
 
-## 9. Các lớp tương thích cần kiểm tra
+## 9. Compatibility Layers to Verify
 
-### 9.1. Profile và hợp đồng giao thức
+### 9.1. Protocol Profiles and Contracts
 
-Một thuật toán có trong RFC chưa chắc được profile tích hợp cho phép. Kiểm tra:
+An algorithm appearing in an RFC is not guaranteed to be allowed by an integration profile. Verify:
 
-- Profile JWT/JWS hoặc OIDC có cho phép `alg` này không?
-- Issuer có công bố thuật toán ký tương ứng cho đúng loại token không?
-- Client, RP, API hoặc đối tác có cấu hình allowlist phù hợp không?
-- Chính sách tổ chức hoặc chứng nhận có giới hạn key size, curve hay thuật toán không?
-- Có yêu cầu tương thích với hệ thống cũ không?
+- Does the JWT/JWS or OIDC profile allow this `alg`?
+- Does the issuer publish the corresponding signing algorithm for the exact token type?
+- Do clients, RPs, APIs, or partners configure matching allowlists?
+- Do organizational policies or certifications restrict key size, curve, or algorithms?
+- Are there legacy compatibility requirements?
 
-Trong OpenID Connect, các thuộc tính metadata hỗ trợ thuật toán có thể khác nhau theo loại thông điệp, chẳng hạn ID Token, UserInfo hoặc Request Object. Không suy ra hỗ trợ cho mọi token chỉ từ một trường metadata.
+In OpenID Connect, metadata properties advertising supported algorithms can vary across message types such as ID Token, UserInfo, or Request Object. Never infer support for all tokens from a single metadata field.
 
-### 9.2. JOSE library và crypto provider
+### 9.2. JOSE Library and Crypto Provider
 
-Tách riêng hai tầng:
+Inspect the two layers separately:
 
-| Tầng | Cần xác nhận |
+| Layer | What to Confirm |
 | --- | --- |
-| JOSE/JWT library | Có parse, sign và verify JWS với đúng alg không? Có xử lý JWK/JWKS không? |
-| Crypto provider | Có primitive HMAC/RSA-PSS/ECDSA/EdDSA và curve cần thiết không? |
-| Key import/export | Có hiểu đúng PEM, DER, JWK, raw seed hoặc key handle không? |
-| Signature encoding | Có xử lý RSA bytes, ECDSA raw R||S và EdDSA octets đúng chuẩn không? |
-| Runtime/OS | Phiên bản runtime, provider và image production có hỗ trợ không? |
+| JOSE/JWT library | Can it parse, sign, and verify JWS with the exact alg? Does it handle JWK/JWKS? |
+| Crypto provider | Does it have the needed HMAC/RSA-PSS/ECDSA/EdDSA primitives and curves? |
+| Key import/export | Does it properly understand PEM, DER, JWK, raw seed, or key handles? |
+| Signature encoding | Does it handle RSA bytes, ECDSA raw R\|\|S, and EdDSA octets per standard? |
+| Runtime/OS | Do the production runtime, provider, and container image support it? |
 
-Thư viện mật mã hỗ trợ ECDSA không có nghĩa JOSE layer tự động chuyển DER sang raw R||S. Provider hỗ trợ Ed25519 không chứng minh JWT library đã hỗ trợ `alg: EdDSA`.
+A crypto library supporting ECDSA does not imply the JOSE layer automatically converts DER to raw R||S. A provider supporting Ed25519 does not prove the JWT library supports `alg: EdDSA`.
 
-### 9.3. KMS/HSM và quản lý khóa
+### 9.3. KMS/HSM and Key Management
 
-Kiểm tra đúng khả năng của dịch vụ quản lý khóa:
+Verify exact capabilities of the key management service:
 
-- HMAC: hỗ trợ tạo MAC với đúng SHA và độ dài khóa?
-- RSA: hỗ trợ đúng kích thước modulus và RSASSA-PKCS1-v1_5 hoặc PSS?
-- PSS: có cấu hình được MGF1 hash và salt length theo JWA không?
-- ECDSA: hỗ trợ đúng P-256/P-384/P-521 và định dạng chữ ký trả về?
-- EdDSA: hỗ trợ đúng Ed25519/Ed448, ký và xác minh?
-- Key không export được: JOSE library có tích hợp được qua key handle hoặc remote signing API không?
+- HMAC: supports MAC creation with the exact SHA and key length?
+- RSA: supports the exact modulus size and RSASSA-PKCS1-v1_5 or PSS?
+- PSS: can MGF1 hash and salt length be configured per JWA?
+- ECDSA: supports P-256/P-384/P-521 and expected output signature format?
+- EdDSA: supports Ed25519/Ed448 signing and verification?
+- Non-exportable keys: can the JOSE library integrate via key handles or remote signing APIs?
 
-Một KMS hỗ trợ RSA signing không có nghĩa nó hỗ trợ PSS hoặc mọi tham số PSS. Một HSM hỗ trợ Ed25519 không nhất thiết hỗ trợ Ed448.
+A KMS supporting RSA signing does not mean it supports PSS or every PSS parameter. An HSM supporting Ed25519 does not necessarily support Ed448.
 
-### 9.4. Gateway, proxy và mọi verifier
+### 9.4. Gateways, Proxies, and All Verifiers
 
-Liệt kê toàn bộ đường đi của JWT:
+Map the full path of a JWT:
 
 ~~~text
 Issuer -> API Gateway -> Reverse Proxy -> Service A -> Service B
@@ -292,160 +292,160 @@ Issuer -> API Gateway -> Reverse Proxy -> Service A -> Service B
              +---------- JWKS --------------+
 ~~~
 
-Mỗi thành phần có thể xác minh token cần cùng hiểu thuật toán, key type, curve, signature encoding và policy. Một service hỗ trợ ES256 nhưng gateway chỉ hỗ trợ RS256 vẫn làm request thất bại trước khi tới service.
+Every component capable of verifying tokens must jointly understand the algorithm, key type, curve, signature encoding, and policy. A service supporting ES256 while the gateway supports only RS256 still causes requests to fail before reaching the service.
 
-## 10. Lỗi tương thích thường gặp
+## 10. Common Compatibility Errors
 
-| Lỗi | Nguyên nhân | Cách xử lý |
+| Error | Cause | Fix |
 | --- | --- | --- |
-| HS256 báo khóa quá ngắn | Secret thực tế sau decode dưới 32 byte | Kiểm tra encoding và sinh lại khóa ngẫu nhiên đủ dài |
-| HS512 dùng secret 32 byte | Không đáp ứng mức tối thiểu 64 byte của JWA | Sinh secret mới đủ 64 byte entropy cao |
-| RS/PS bị từ chối | RSA modulus dưới 2.048 bit hoặc sai key | Kiểm tra modulus và key pair |
-| RS256 không xác minh được như PS256 | Lược đồ PKCS#1 v1.5 khác PSS | Cấu hình đúng alg và tham số |
-| ES256 với key P-384 | Curve không khớp thuật toán | Dùng P-256 hoặc chọn thuật toán/profile phù hợp |
-| ES512 cấu hình P-512 | Nhầm hậu tố SHA-512 với curve | ES512 dùng P-521 |
-| ECDSA signature sai độ dài | Đưa DER vào JWS thay vì raw R||S | Chuyển đổi đúng theo JWA hoặc dùng JOSE library |
-| EdDSA không import được key | Nhầm kty EC với kty OKP, sai crv hoặc provider | Dùng JWK OKP và xác nhận biến thể |
-| Ed25519 chạy, Ed448 lỗi | Chỉ hỗ trợ một curve | Kiểm tra riêng Ed448 ở mọi tầng |
-| Chữ ký đúng nhưng verifier từ chối | Allowlist, issuer, audience hoặc key mapping không khớp | Phân biệt lỗi mật mã và lỗi policy |
-| Gateway và service có kết quả khác nhau | Khác phiên bản library, provider, JWKS cache hoặc policy | Kiểm thử chéo và chuẩn hóa cấu hình |
+| HS256 reports key too short | Actual decoded secret is under 32 bytes | Check encoding and regenerate a sufficiently long random key |
+| HS512 using a 32-byte secret | Fails JWA's 64-byte minimum | Generate a new high-entropy 64-byte secret |
+| RS/PS rejected | RSA modulus under 2,048 bits or wrong key | Check modulus and key pair |
+| RS256 fails verification as PS256 | PKCS#1 v1.5 scheme differs from PSS | Configure exact alg and parameters |
+| ES256 with a P-384 key | Curve mismatches algorithm | Use P-256 or pick the matching algorithm/profile |
+| ES512 configured with P-512 | Confused SHA-512 suffix with curve | ES512 uses P-521 |
+| Wrong ECDSA signature length | Put DER into JWS instead of raw R\|\|S | Convert properly per JWA or use a JOSE library |
+| EdDSA key import fails | Confused kty EC with kty OKP, wrong crv, or provider | Use OKP JWK and confirm variant |
+| Ed25519 works, Ed448 fails | Only one curve supported | Verify Ed448 separately at every layer |
+| Valid signature yet verifier rejects | Allowlist, issuer, audience, or key mapping mismatch | Separate cryptographic errors from policy errors |
+| Gateway and service produce different results | Differing library versions, providers, JWKS cache, or policy | Cross-test and standardize configurations |
 
-## 11. Quy trình đánh giá và kiểm thử tương thích
+## 11. Compatibility Evaluation and Testing Workflow
 
-### 11.1. Lập ma trận thuật toán
+### 11.1. Building an Algorithm Matrix
 
-Với mỗi thuật toán dự kiến dùng, ghi rõ:
+For each algorithm under consideration, specify:
 
-| Hạng mục | Giá trị cần xác nhận |
+| Item | Value to Confirm |
 | --- | --- |
-| JWS alg | Giá trị chính xác |
-| Key type | Secret, RSA, EC hoặc OKP |
-| Key size/curve | Độ dài hoặc đường cong bắt buộc |
-| Hash/padding | SHA, PKCS#1 v1.5, PSS, ECDSA hoặc EdDSA |
-| Signature encoding | MAC bytes, RSA bytes, raw R||S hoặc EdDSA octets |
+| JWS alg | Exact value |
+| Key type | Secret, RSA, EC, or OKP |
+| Key size/curve | Mandatory length or curve |
+| Hash/padding | SHA, PKCS#1 v1.5, PSS, ECDSA, or EdDSA |
+| Signature encoding | MAC bytes, RSA bytes, raw R\|\|S, or EdDSA octets |
 | JWK metadata | kty, crv, n, e, x, y, kid |
-| Profile | Thuật toán có được phép trong giao thức không |
+| Profile | Whether the algorithm is permitted by the protocol |
 | Implementations | JOSE library, crypto provider, KMS/HSM |
-| Verifiers | Gateway, API, partner và dịch vụ trung gian |
+| Verifiers | Gateways, APIs, partners, and intermediate services |
 
-### 11.2. Kiểm thử dương tính
+### 11.2. Positive Testing
 
-1. Sinh/import khóa đúng loại và kích thước.
-2. Ký token bằng issuer thực tế.
-3. Xác minh token bằng thư viện độc lập.
-4. Kiểm tra JWK/JWKS và lựa chọn khóa theo `kid`.
-5. Kiểm tra độ dài chữ ký sau Base64URL decode.
-6. Kiểm tra rotation: public key mới được phân phối trước khi issuer ký bằng private key mới.
-7. Chạy trên runtime, container, KMS/HSM và gateway production.
+1. Generate/import keys of the exact type and size.
+2. Sign tokens using the actual issuer.
+3. Verify tokens using an independent library.
+4. Test JWK/JWKS and key selection by `kid`.
+5. Check signature length after Base64URL decoding.
+6. Test rotation: new public key distributed before issuer signs with the new private key.
+7. Execute on production runtime, container, KMS/HSM, and gateways.
 
-### 11.3. Kiểm thử âm tính
+### 11.3. Negative Testing
 
-- Sửa header hoặc payload: chữ ký phải thất bại.
-- Dùng key không khớp hoặc key không tin cậy: phải thất bại.
-- Khai báo `alg` khác với allowlist: phải bị từ chối.
-- Dùng curve không khớp ES256/384/512: phải bị từ chối.
-- Dùng RSA key dưới 2.048 bit cho RS/PS: không được cấu hình để chấp nhận.
-- Dùng ECDSA DER trong JWS thay raw R||S: phải bị từ chối.
-- Dùng Ed448 với verifier chỉ hỗ trợ Ed25519: phải thất bại có kiểm soát, không fallback.
-- Gửi token hết hạn, sai issuer hoặc audience: phải bị từ chối dù chữ ký hợp lệ.
+- Modify header or payload: signature must fail.
+- Use mismatched or untrusted key: must fail.
+- Declare an `alg` outside the allowlist: must be rejected.
+- Use a curve mismatched with ES256/384/512: must be rejected.
+- Use an RSA key under 2,048 bits for RS/PS: must not be configured to accept.
+- Use ECDSA DER in JWS instead of raw R||S: must be rejected.
+- Send Ed448 to a verifier supporting only Ed25519: must fail in a controlled way without fallback.
+- Send expired, wrong-issuer, or wrong-audience tokens: must be rejected even with a valid signature.
 
-### 11.4. Benchmark trong môi trường thật
+### 11.4. Benchmarking in Realistic Environments
 
-Đo thời gian ký/xác minh, throughput, độ trễ p95/p99, CPU, bộ nhớ, kích thước JWT, độ trễ KMS/HSM và chi phí cập nhật JWKS. Thực hiện với đúng thư viện, provider, runtime và phần cứng dự kiến chạy production.
+Measure sign/verify latency, throughput, p95/p99 latency, CPU, memory, JWT size, KMS/HSM latency, and JWKS refresh overhead. Run using the exact libraries, providers, runtime, and hardware targeted for production.
 
-Không dùng benchmark primitive đơn lẻ để kết luận hệ thống có thể triển khai. Luồng end-to-end còn có cache, mạng, key lookup, parse JSON và kiểm tra claims.
+Never rely on an isolated primitive benchmark to declare a system production-ready. The end-to-end path also includes caching, networking, key lookup, JSON parsing, and claims validation.
 
-## 12. Quy trình chọn thuật toán theo ràng buộc
+## 12. Constraint-Driven Algorithm Selection Workflow
 
 ~~~mermaid
 flowchart TD
-    A[Xác định issuer và verifier] --> B{Verifier có được phép ký?}
-    B -->|Có| C{HMAC secret đủ entropy và phân phối an toàn?}
-    C -->|Có| D[Đánh giá HMAC]
-    C -->|Không| E[Đánh giá chữ ký bất đối xứng]
-    B -->|Không| E
-    E --> F{Profile cho phép thuật toán nào?}
-    F --> G[Chọn RSA / EC / OKP theo policy]
-    G --> H{Key size và curve khớp JWA?}
-    H -->|Không| I[Chọn lại key hoặc thuật toán]
-    H -->|Có| J{JOSE, provider, KMS và verifier hỗ trợ?}
-    J -->|Không| K[Nâng cấp hoặc chọn phương án tương thích]
-    J -->|Có| L[Kiểm thử chéo và rotation]
+    A[Identify issuers and verifiers] --> B{Are verifiers allowed to sign?}
+    B -->|Yes| C{Is HMAC secret high-entropy and securely distributed?}
+    C -->|Yes| D[Evaluate HMAC]
+    C -->|No| E[Evaluate asymmetric signatures]
+    B -->|No| E
+    E --> F{Which algorithms does profile allow?}
+    F --> G[Pick RSA / EC / OKP per policy]
+    G --> H{Do key size and curve match JWA?}
+    H -->|No| I[Reselect key or algorithm]
+    H -->|Yes| J{Do JOSE, provider, KMS, and verifiers support it?}
+    J -->|No| K[Upgrade or choose compatible option]
+    J -->|Yes| L[Cross-test and rotation]
     D --> L
     I --> L
     K --> L
-    L --> M[Triển khai có giám sát]
+    L --> M[Deploy with monitoring]
 ~~~
 
-Trình tự ra quyết định:
+Decision sequence:
 
-1. Xác định quyền ký và quyền xác minh của từng thành phần.
-2. Xác định profile giao thức và danh sách thuật toán được phép.
-3. Chọn loại khóa và thuật toán phù hợp với mô hình tin cậy.
-4. Kiểm tra kích thước khóa, entropy và curve theo JWA.
-5. Kiểm tra định dạng JWK, signature encoding và nguồn khóa.
-6. Kiểm tra thư viện, provider, KMS/HSM, gateway và mọi verifier.
-7. Chạy test vector, test chéo, test âm tính và benchmark.
-8. Hoàn thiện rotation, thu hồi, rollback và giám sát.
+1. Determine signing and verification authorities for each component.
+2. Identify the protocol profile and permitted algorithm list.
+3. Select the key type and algorithm matching the trust model.
+4. Verify key size, entropy, and curve per JWA.
+5. Verify JWK format, signature encoding, and key sources.
+6. Verify libraries, providers, KMS/HSM, gateways, and all verifiers.
+7. Run test vectors, cross-tests, negative tests, and benchmarks.
+8. Finalize rotation, revocation, rollback, and monitoring.
 
-Nếu một tầng quan trọng chưa hỗ trợ, trạng thái phù hợp là **chưa sẵn sàng**. Không nới lỏng allowlist hoặc bỏ kiểm tra key type để làm token “chạy được”.
+If a critical layer lacks support, the appropriate status is **not ready**. Never relax the allowlist or drop key-type checks just to make tokens "work."
 
-## 13. Checklist trước khi đưa vào production
+## 13. Pre-Production Checklist
 
-- [ ] Đã xác định issuer, verifier, trust boundary và quyền ký.
-- [ ] Đã chọn alg được profile và chính sách cho phép.
-- [ ] HMAC secret có đủ entropy và tối thiểu 32/48/64 byte theo HS256/384/512.
-- [ ] RSA modulus đạt tối thiểu 2.048 bit và đáp ứng chính sách.
-- [ ] ES256/384/512 dùng đúng P-256/P-384/P-521.
-- [ ] EdDSA dùng đúng OKP Ed25519/Ed448 và đã xác nhận hỗ trợ riêng từng biến thể.
-- [ ] kty, crv, alg, kid và key purpose khớp với nhau.
-- [ ] Signature encoding đúng chuẩn JWS.
-- [ ] Private key/secret được bảo vệ trong hệ thống quản lý khóa.
-- [ ] Public JWKS đến từ issuer/endpoint đã được tin cậy.
-- [ ] JOSE library, crypto provider, KMS/HSM, gateway và mọi verifier đã được kiểm tra.
-- [ ] Đã chạy test vector và test chéo signer-verifier.
-- [ ] Đã kiểm thử token sai chữ ký, sai key, sai thuật toán và sai claims.
-- [ ] Đã có kế hoạch rotation, overlap, thu hồi và xử lý lộ khóa.
-- [ ] Đã benchmark trên môi trường gần production.
+- [ ] Identified issuers, verifiers, trust boundaries, and signing authorities.
+- [ ] Selected an `alg` permitted by profile and policy.
+- [ ] HMAC secret has high entropy and at least 32/48/64 bytes for HS256/384/512.
+- [ ] RSA modulus is at least 2,048 bits and satisfies policy.
+- [ ] ES256/384/512 use exact P-256/P-384/P-521 curves.
+- [ ] EdDSA uses exact OKP Ed25519/Ed448 with each variant individually verified.
+- [ ] `kty`, `crv`, `alg`, `kid`, and key purpose match one another.
+- [ ] Signature encoding conforms to JWS.
+- [ ] Private key/secret protected inside a key management system.
+- [ ] Public JWKS comes from a trusted issuer/endpoint.
+- [ ] JOSE library, crypto provider, KMS/HSM, gateways, and all verifiers verified.
+- [ ] Test vectors and cross signer-verifier tests executed.
+- [ ] Tested tokens with invalid signatures, wrong keys, wrong algorithms, and invalid claims.
+- [ ] Plans in place for rotation, overlap, revocation, and key compromise response.
+- [ ] Benchmarked in a production-like environment.
 
-## 14. Những hiểu lầm phổ biến
+## 14. Common Misconceptions
 
-**“Key size bằng security strength.”** Sai. RSA 2.048 bit có mức an toàn ước tính khoảng 112 bit; P-256 có mức an toàn khoảng 128 bit.
+**"Key size equals security strength."** False. 2,048-bit RSA has an estimated ~112-bit security strength; P-256 has ~128-bit security strength.
 
-**“ES512 dùng đường cong 512 bit.”** Sai. ES512 dùng P-521 và SHA-512.
+**"ES512 uses a 512-bit curve."** False. ES512 uses P-521 and SHA-512.
 
-**“Chữ ký dài hơn luôn an toàn hơn.”** Sai. Độ dài chữ ký phụ thuộc thuật toán và định dạng; nó không thay thế entropy, key custody hoặc verifier policy.
+**"Longer signatures are always more secure."** False. Signature length depends on algorithm and encoding; it never substitutes for entropy, key custody, or verifier policy.
 
-**“Mọi thuật toán RSA đều dùng chung một cách padding.”** Sai. RSASSA-PKCS1-v1_5 và RSASSA-PSS khác nhau.
+**"All RSA algorithms use the same padding."** False. RSASSA-PKCS1-v1_5 and RSASSA-PSS differ.
 
-**“EdDSA chỉ có một kích thước khóa.”** Sai. Ed25519 và Ed448 có kích thước public key, seed và chữ ký khác nhau.
+**"EdDSA has only one key size."** False. Ed25519 and Ed448 have different public key, seed, and signature sizes.
 
-**“Có thể thay curve mà không đổi thuật toán.”** Sai. JWA ánh xạ ES256/384/512 tới curve cụ thể.
+**"You can swap curves without changing the algorithm."** False. JWA maps ES256/384/512 to specific curves.
 
-**“Thư viện hỗ trợ primitive nghĩa là hệ thống hỗ trợ JWS.”** Sai. Còn phải kiểm tra JOSE, JWK, provider, KMS/HSM và mọi verifier.
+**"A library supporting the primitive means the system supports JWS."** False. You must still check JOSE, JWK, providers, KMS/HSM, and every verifier.
 
-**“Public key không bí mật nên nguồn nào cũng dùng được.”** Sai. Nguồn và tính toàn vẹn của public key quyết định verifier đang tin ai.
+**"Public keys are not secret so any source can be used."** False. Provenance and integrity of the public key determine whom the verifier trusts.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-1. Phân biệt key size, entropy, security strength và signature size.
-2. HS256, HS384 và HS512 yêu cầu secret tối thiểu bao nhiêu byte?
-3. Vì sao chữ ký RS256 có độ dài bằng mô-đun RSA tính theo byte?
-4. RS256 và PS256 dùng cùng loại khóa nhưng khác nhau ở điểm nào?
-5. Vì sao ES512 dùng P-521? Chữ ký JWS ES512 có bao nhiêu byte?
-6. Phân biệt JWK EC và OKP; mỗi loại chứa những trường public key nào?
-7. Vì sao không thể suy ra hỗ trợ Ed448 từ việc thư viện hỗ trợ Ed25519?
-8. Những tầng nào cần kiểm tra trước khi đưa thuật toán vào production?
-9. Nếu chữ ký hợp lệ nhưng audience sai, verifier phải xử lý thế nào?
-10. Vì sao tăng key size không sửa được lỗi nguồn JWKS không tin cậy hoặc allowlist quá rộng?
+1. Distinguish key size, entropy, security strength, and signature size.
+2. How many minimum secret bytes do HS256, HS384, and HS512 require?
+3. Why does an RS256 signature equal the RSA modulus size in bytes?
+4. RS256 and PS256 use the same key type; where do they differ?
+5. Why does ES512 use P-521? How many bytes is a JWS ES512 signature?
+6. Distinguish EC and OKP JWKs; which public key fields does each contain?
+7. Why cannot Ed448 support be inferred from a library supporting Ed25519?
+8. Which layers must be checked before rolling out an algorithm in production?
+9. If a signature is valid yet the audience is wrong, how must the verifier handle it?
+10. Why does increasing key size fail to fix untrusted JWKS sources or overly broad allowlists?
 
-## 16. Tiêu chuẩn và tài liệu tham khảo
+## 16. Standards and References
 
-- [RFC 2104 — HMAC: Keyed-Hashing for Message Authentication](https://www.rfc-editor.org/rfc/rfc2104), cấu trúc HMAC và xử lý khóa.
-- [RFC 7515 — JSON Web Signature (JWS)](https://www.rfc-editor.org/rfc/rfc7515), JWS Compact, signing input và chữ ký.
-- [RFC 7517 — JSON Web Key (JWK)](https://www.rfc-editor.org/rfc/rfc7517), loại khóa và metadata JWK/JWKS.
-- [RFC 7518 — JSON Web Algorithms (JWA)](https://www.rfc-editor.org/rfc/rfc7518), các mục 3.2 đến 3.5 về HS, RS, ES, PS.
-- [RFC 8032 — Edwards-Curve Digital Signature Algorithm (EdDSA)](https://www.rfc-editor.org/rfc/rfc8032), Ed25519 và Ed448.
-- [RFC 8037 — CFRG Elliptic Curve Diffie-Hellman (ECDH) and Signatures in JOSE](https://www.rfc-editor.org/rfc/rfc8037), EdDSA và OKP trong JOSE.
-- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725), khuyến nghị lựa chọn thuật toán, ràng buộc khóa và xác minh token.
-- [NIST SP 800-57 Part 1 — Recommendation for Key Management](https://csrc.nist.gov/pubs/sp/800/57/pt1/r5/final), hướng dẫn quản lý khóa và mức an toàn tương đương.
+- [RFC 2104 — HMAC: Keyed-Hashing for Message Authentication](https://www.rfc-editor.org/rfc/rfc2104), HMAC structure and key processing.
+- [RFC 7515 — JSON Web Signature (JWS)](https://www.rfc-editor.org/rfc/rfc7515), JWS Compact, signing input, and signatures.
+- [RFC 7517 — JSON Web Key (JWK)](https://www.rfc-editor.org/rfc/rfc7517), key types and JWK/JWKS metadata.
+- [RFC 7518 — JSON Web Algorithms (JWA)](https://www.rfc-editor.org/rfc/rfc7518), Sections 3.2 to 3.5 covering HS, RS, ES, PS.
+- [RFC 8032 — Edwards-Curve Digital Signature Algorithm (EdDSA)](https://www.rfc-editor.org/rfc/rfc8032), Ed25519 and Ed448.
+- [RFC 8037 — CFRG Elliptic Curve Diffie-Hellman (ECDH) and Signatures in JOSE](https://www.rfc-editor.org/rfc/rfc8037), EdDSA and OKP in JOSE.
+- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725), recommendations on algorithm selection, key binding, and token verification.
+- [NIST SP 800-57 Part 1 — Recommendation for Key Management](https://csrc.nist.gov/pubs/sp/800/57/pt1/r5/final), key management guidance and comparable security strengths.

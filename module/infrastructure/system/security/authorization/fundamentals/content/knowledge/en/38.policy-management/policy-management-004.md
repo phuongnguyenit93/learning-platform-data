@@ -1,155 +1,155 @@
-# Policy review — Rà soát chính sách phân quyền
+# Policy review — Reviewing authorization policies
 
-> **Chương:** Policy management  
-> **Học phần:** `SECURITY_AUTHORIZATION_FUNDAMENTALS` — nắm nền tảng phân quyền theo **chủ thể, hành động, tài nguyên, ngữ cảnh**; phân biệt xác thực với quyết định cấp quyền; thực hành RBAC, ABAC, quyền cấp đối tượng và tenant, thực thi tại server, quản lý chính sách, kiểm toán và kiểm thử truy cập.
+> **Chapter:** Policy management  
+> **Module:** `SECURITY_AUTHORIZATION_FUNDAMENTALS` — master authorization fundamentals by **subject, action, resource, context**; distinguish authentication from authorization decisions; practice RBAC, ABAC, object-level and tenant-level permissions, server-side enforcement, policy management, auditing, and access testing.
 
-Một chính sách phân quyền có thể đúng khi được tạo nhưng trở nên không còn phù hợp khi sản phẩm bổ sung chức năng, tổ chức đổi cấu trúc, tài nguyên thay chủ sở hữu hoặc quyền mới được cấp. **Policy review** là quá trình rà soát có bằng chứng để xác định: chính sách hiện tại và thay đổi dự kiến có thực thi đúng yêu cầu bảo mật, giới hạn quyền tối thiểu và không mở đường truy cập trái phép hay không.
+An authorization policy may be valid when created yet become unsuitable as a product adds features, an organization restructures, resources change ownership, or new permissions are granted. **Policy review** is an evidence-backed review process to verify whether the current policy and proposed changes properly enforce security requirements, least privilege, and do not open unauthorized access paths.
 
-Ví dụ: trong một hệ thống SaaS nhiều tenant, nhóm phát triển đề xuất cho phép vai trò `analyst` xuất báo cáo CSV. Nếu người duyệt chỉ kiểm tra rằng vai trò này có quyền `reports:read`, thay đổi có thể mở rộng việc đọc từng trang thành xuất toàn bộ báo cáo, bao gồm các dòng thuộc tenant khác hoặc các cột nhạy cảm. Một buổi review hiệu quả sẽ phát hiện sự khác biệt giữa `read` và `export`, đặt câu hỏi về phạm vi dữ liệu, kiểm tra thực thi trên server và yêu cầu kiểm thử phủ định trước khi duyệt.
+Example: in a multi-tenant SaaS system, the development team proposes allowing the `analyst` role to export CSV reports. If reviewers only check that this role holds `reports:read`, the change could expand paginated reading into exporting entire reports, including rows belonging to other tenants or sensitive columns. An effective review catches the difference between `read` and `export`, questions data scope, checks server-side enforcement, and requires negative tests before approval.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích mục đích, phạm vi và đầu ra của policy review trong vòng đời quản lý phân quyền.
-2. Rà soát chính sách theo mô hình **subject–action–resource–context**, kết hợp RBAC, ABAC, quyền đối tượng và ranh giới tenant.
-3. Đánh giá tính đúng đắn của `allow`/`deny`, mặc định từ chối, quy tắc ưu tiên, xung đột và quyền tối thiểu.
-4. Kiểm tra chính sách bằng ma trận quyền, dữ liệu kiểm thử, các trường hợp âm tính và mô phỏng tác động trước khi phát hành.
-5. Tổ chức quy trình đề xuất, review độc lập, phê duyệt, versioning, triển khai, rollback, kiểm toán và rà soát định kỳ.
-6. Phân biệt vấn đề trong **định nghĩa chính sách** với lỗi **áp dụng chính sách** tại API, database, worker hoặc cache.
+1. Explain the purpose, scope, and outputs of policy review in the authorization management lifecycle.
+2. Review policies under the **subject–action–resource–context** model, combining RBAC, ABAC, object permissions, and tenant boundaries.
+3. Evaluate the correctness of `allow`/`deny`, default deny, precedence rules, conflicts, and least privilege.
+4. Verify policies using permission matrices, test data, negative test cases, and impact simulations prior to release.
+5. Organize workflows for proposals, independent reviews, approvals, versioning, deployment, rollback, auditing, and periodic reviews.
+6. Distinguish flaws in **policy definition** from errors in **policy enforcement** at the API, database, worker, or cache layer.
 
-## 2. Policy review là gì?
+## 2. What is policy review?
 
-**Policy** là tập quy tắc quyết định ai được thực hiện hành động nào trên tài nguyên nào trong những điều kiện cụ thể. Policy có thể được thể hiện bằng cấu hình, cơ sở dữ liệu, tài liệu quy định hoặc mã (policy as code), rồi được thực thi qua hệ thống ứng dụng.
+A **policy** is a set of rules determining who can perform which action on which resource under specific conditions. Policies may be expressed as configurations, database records, regulatory documents, or code (policy as code), and then enforced by application systems.
 
-**Policy review** là hoạt động đánh giá có cấu trúc trước hoặc sau khi thay đổi chính sách nhằm xác nhận:
+**Policy review** is a structured evaluation before or after a policy change to confirm:
 
-- **Đúng mục đích nghiệp vụ:** quyền được cấp phục vụ nhiệm vụ đã được chấp thuận.
-- **Quyền tối thiểu:** không cấp các hành động hoặc phạm vi dữ liệu rộng hơn cần thiết.
-- **Cô lập tài nguyên:** đảm bảo ranh giới tenant, người sở hữu, dự án, nhóm, bản ghi và cột dữ liệu.
-- **Điều kiện ngữ cảnh:** các ràng buộc như phân loại dữ liệu, MFA, trạng thái tài khoản, thời hạn và mục đích truy cập được xét đúng.
-- **Quy tắc từ chối:** hành vi khi thiếu thông tin hoặc xảy ra xung đột phải nhất quán, theo chính sách từ chối an toàn.
-- **Khả năng thực thi và chứng minh:** điểm kiểm tra quyền trên server, test và audit xác nhận chính sách thực sự có tác dụng.
-- **Quản trị thay đổi:** có owner, người duyệt, phiên bản, thời điểm hiệu lực và cách quay về phiên bản trước.
+- **Business alignment:** granted permissions serve an approved business purpose.
+- **Least privilege:** no actions or data scopes broader than necessary are granted.
+- **Resource isolation:** tenant, owner, project, group, row, and column boundaries are preserved.
+- **Contextual conditions:** constraints such as data classification, MFA, account status, expiration, and access purpose are evaluated properly.
+- **Denial rules:** behavior on missing information or conflicts is consistent, following fail-safe denial policies.
+- **Enforceability and verifiability:** server-side enforcement points, tests, and audits confirm the policy actually takes effect.
+- **Change governance:** an owner, approvers, version, effective timestamp, and rollback path exist.
 
-Policy review là một phần của **policy management**, không đơn giản là kiểm tra một file cấu hình. Một rule viết chính xác nhưng API bỏ qua điểm kiểm tra quyền vẫn không bảo vệ được dữ liệu.
+Policy review is part of **policy management**, not merely inspecting a configuration file. An accurately written rule still fails to protect data if the API skips its authorization check.
 
-### 2.1. Phân biệt với các hoạt động liên quan
+### 2.1. Distinguishing related activities
 
-| Hoạt động | Câu hỏi chính | Ví dụ |
+| Activity | Core question | Example |
 |---|---|---|
-| **Policy design** | Nên áp dụng những quy tắc phân quyền nào? | Thiết kế `reports:export` riêng với `reports:read` |
-| **Policy review** | Những quy tắc hiện tại/đề xuất có đúng, đủ chặt và thực thi được? | Rà soát hiệu ứng khi cho `analyst` xuất CSV |
-| **Access review / recertification** | Những user/service nào hiện đang được gán quyền, có còn cần không? | Xem ai đang giữ vai trò `tenant_admin` |
-| **Implementation review** | PEP có áp đúng policy ở server, database và worker? | Xác minh `GET /reports/{id}` kiểm tra tenant |
-| **Audit** | Trên thực tế ai yêu cầu gì và hệ thống đã quyết định ra sao? | Truy vết quyết định xuất report và policy version |
+| **Policy design** | Which authorization rules should apply? | Designing `reports:export` separately from `reports:read` |
+| **Policy review** | Are current/proposed rules accurate, tight enough, and enforceable? | Reviewing the impact of letting `analyst` export CSVs |
+| **Access review / recertification** | Which users/services currently hold grants, and are they still needed? | Checking who currently holds the `tenant_admin` role |
+| **Implementation review** | Does the PEP enforce the policy accurately at server, database, and worker layers? | Verifying `GET /reports/{id}` checks the tenant |
+| **Audit** | Who actually requested what, and how did the system decide? | Tracing a report export decision and its policy version |
 
-Các hoạt động bổ trợ nhau: access review có thể phát hiện vai trò được cấp quá rộng và tạo yêu cầu sửa policy; policy review có thể yêu cầu thêm test hoặc kiểm tra việc thực thi trong ứng dụng.
+These activities complement one another: an access review can uncover overly broad role grants and trigger a policy fix; a policy review can mandate additional tests or application enforcement checks.
 
-## 3. Đơn vị đánh giá: subject, action, resource, context
+## 3. Unit of evaluation: subject, action, resource, context
 
-Hãy mô hình hóa mỗi request ở điểm kiểm tra quyền (PEP) thành:
+Model each request at the Policy Enforcement Point (PEP) as:
 
 ```text
 request = {
-  subject: user / service identity và thuộc tính tin cậy,
-  action: hành động được yêu cầu,
-  resource: loại, ID và metadata tài nguyên,
-  context: tenant hoạt động, thời gian, MFA, mục đích, phân loại...
+  subject: user / service identity and trusted attributes,
+  action: requested operation,
+  resource: resource type, ID, and metadata,
+  context: active tenant, time, MFA, purpose, classification...
 }
 decision = policy.evaluate(request)
 ```
 
-Kết quả có thể gồm `allow`/`deny`, lý do, phiên bản chính sách và phạm vi hiệu lực (dòng/cột) hoặc các nghĩa vụ bắt buộc. Khi review, không nên chỉ hỏi “role này có quyền không?”, vì quyết định có thể phụ thuộc dữ liệu và hoàn cảnh của từng yêu cầu.
+Outputs may include `allow`/`deny`, reason, policy version, and effective scope (rows/columns) or mandatory obligations. When reviewing, do not merely ask "does this role have permission?", because decisions can depend on request data and runtime context.
 
-| Thành phần | Ví dụ cần xem trong review | Lỗi dễ xảy ra |
+| Component | Examples to inspect in review | Common mistakes |
 |---|---|---|
-| **Subject** | User thuộc tenant A, role `analyst`, tài khoản hoạt động | Tin role/tenant gửi từ client, tài khoản bị khóa vẫn có quyền |
-| **Action** | `reports:read`, `reports:export`, `roles:assign` | Quyền `read` bị dùng để cho `export` |
-| **Resource** | Report 42 thuộc tenant A, owner X, nhãn `restricted` | Chỉ so ID, không kiểm tra owner hoặc ACL |
-| **Context** | MFA còn hiệu lực, mục đích xuất, thời gian, phê duyệt | Kiểm tra điều kiện một lần nhưng không đánh giá lại khi cần |
-| **Effective scope** | Chỉ dòng khu vực Nam, cột `id`, `amount` | Cho tải toàn bộ bảng hoặc trả thêm trường nhạy cảm |
-| **Obligation** | Audit sự kiện, hạn mức xuất, thời hạn tệp | Decision `allow` nhưng nghĩa vụ đi kèm không được thực thi |
+| **Subject** | User in tenant A, role `analyst`, active account | Trusting client-sent role/tenant, suspended accounts retaining access |
+| **Action** | `reports:read`, `reports:export`, `roles:assign` | Using `read` permission to allow `export` |
+| **Resource** | Report 42 in tenant A, owner X, label `restricted` | Comparing only IDs without checking owner or ACL |
+| **Context** | Fresh MFA, export purpose, time, approval | Checking a condition once without re-evaluating when needed |
+| **Effective scope** | Only South region rows, columns `id`, `amount` | Allowing full-table downloads or returning extra sensitive fields |
+| **Obligation** | Event auditing, export quotas, file expiration | Decision is `allow` but attached obligations are not enforced |
 
-### RBAC, ABAC và object/tenant trong review
+### RBAC, ABAC, and object/tenant checks in review
 
-- **RBAC:** xem vai trò nào có quyền nào; role có đang bị phình to theo thời gian hay không; thay đổi có làm người dùng thừa hưởng quyền ngoài dự kiến không.
-- **ABAC:** xác minh các thuộc tính của subject, resource và context được lấy từ nguồn tin cậy; điều kiện có bị dùng phép OR quá rộng hoặc có ngầm định sai với giá trị thiếu không.
-- **Object-level authorization:** xem người dùng có quyền trên **từng** tài nguyên qua owner/ACL hoặc quan hệ nghiệp vụ; chống truy cập ngang hàng trái phép (BOLA/IDOR).
-- **Tenant isolation:** kiểm tra quan hệ tenant của subject, resource và truy vấn; ngay cả admin của tenant A cũng không được tự động đọc tenant B.
-- **Row/column scope:** nếu chính sách trả về phạm vi được phép, tầng dữ liệu và tạo response phải áp giới hạn đó, không chỉ ẩn nút/cột ở giao diện.
+- **RBAC:** inspect which roles hold which permissions; check for role creep over time; verify changes do not cause unintended inherited permissions.
+- **ABAC:** verify subject, resource, and context attributes come from trusted sources; check whether conditions use overly broad OR logic or make unsafe defaults for missing values.
+- **Object-level authorization:** check whether the user has rights on **each** resource via owner/ACL or business relations; prevent horizontal privilege escalation (BOLA/IDOR).
+- **Tenant isolation:** inspect tenant relationships of subject, resource, and queries; even a tenant A admin must not automatically read tenant B.
+- **Row/column scope:** if the policy returns an allowed scope, the data layer and response serializer must enforce those limits—not just hide UI buttons or columns.
 
-Một chính sách được duyệt không thể dựa vào giả định rằng API client sẽ tự gửi đúng tenant, hoặc rằng danh sách ID khó đoán đủ ngăn truy cập trái phép.
+An approved policy must never rely on the assumption that API clients will faithfully send the right tenant, or that hard-to-guess IDs suffice to prevent unauthorized access.
 
-## 4. Tiêu chí review một chính sách chất lượng
+## 4. Criteria for reviewing a high-quality policy
 
-| Tiêu chí | Câu hỏi của người duyệt | Bằng chứng nên có |
+| Criterion | Reviewer's question | Required evidence |
 |---|---|---|
-| **Mục đích và phạm vi** | Quyền phục vụ công việc nào? Tài nguyên/hành động nào trong phạm vi? | Ticket, mô tả nghiệp vụ, owner |
-| **Least privilege** | Có scope hoặc role rộng hơn yêu cầu? | Ma trận trước–sau, danh sách user/client bị ảnh hưởng |
-| **Deny by default** | Nếu thiếu rule hoặc dữ liệu thuộc tính thì hệ thống làm gì? | Test unknown action/resource/subject |
-| **Tách biệt nhiệm vụ** | Người yêu cầu quyền có được tự phê duyệt hoặc tự nâng quyền? | Rule SoD, quy trình approve |
-| **Tenant/object boundaries** | Có đường nào bỏ qua tenant, owner, ACL? | Test liên tenant, BOLA, truy vấn database |
-| **Phân loại dữ liệu** | Cột/dòng `restricted` có kiểm tra bổ sung? | Phạm vi trường, test dữ liệu nhạy cảm |
-| **Nhất quán giữa entry point** | REST, GraphQL, job, export, webhook có dùng cùng policy? | Danh sách PEP, integration test |
-| **Khả năng thu hồi** | Quyền mới thu hồi có hiệu lực lúc nào, cache xử lý ra sao? | TTL/version/invalidation, test revocation |
-| **Khả năng kiểm toán** | Quyết định có lý do và version để truy vết? | Sự kiện audit mẫu, correlation ID |
-| **Khả năng khôi phục** | Thay đổi lỗi có rollback an toàn? | Version đã ký duyệt, runbook rollback |
+| **Purpose and scope** | What job does the permission serve? Which resources/actions are in scope? | Ticket, business description, owner |
+| **Least privilege** | Is the scope or role broader than required? | Before–after matrix, list of affected users/clients |
+| **Deny by default** | What happens if a rule or attribute is missing? | Unknown action/resource/subject tests |
+| **Separation of duties** | Can the requester self-approve or self-elevate? | SoD rules, approval workflow |
+| **Tenant/object boundaries** | Can any path bypass tenant, owner, or ACL checks? | Cross-tenant tests, BOLA tests, database queries |
+| **Data classification** | Do `restricted` rows/columns have extra checks? | Field scope, sensitive data tests |
+| **Cross-entrypoint consistency** | Do REST, GraphQL, jobs, exports, and webhooks use the same policy? | PEP inventory, integration tests |
+| **Revocability** | When do revocations take effect, and how is caching handled? | TTL/version/invalidation, revocation tests |
+| **Auditability** | Do decisions have reasons and versions for traceability? | Sample audit events, correlation IDs |
+| **Recoverability** | Can a faulty change be rolled back safely? | Signed/approved versions, rollback runbook |
 
-Không có một checklist duy nhất cho mọi hệ thống. Quyền `view-public-catalog` có thể dùng thủ tục nhẹ hơn quyền `roles:assign`, `delete-tenant` hoặc `export-sensitive-data`. Điều quan trọng là **độ nghiêm ngặt của review tương xứng rủi ro**.
+There is no single checklist for every system. A `view-public-catalog` permission can use a lighter process than `roles:assign`, `delete-tenant`, or `export-sensitive-data`. What matters is that **review rigor scales proportionally with risk**.
 
-### 4.1. Các nhóm câu hỏi phải trả lời rõ
+### 4.1. Question groups that must be answered clearly
 
-1. **Ai được thêm quyền?** User hiện tại, nhóm, service account, tất cả thành viên của role hay tenant mới? Chính sách có hiệu lực cho chủ thể chưa tồn tại ở thời điểm review không?
-2. **Hành động nào tăng/giảm?** Đọc, sửa, xóa, xuất, chia sẻ hay cấp quyền? Chức năng tương tự tên có rủi ro khác nhau.
-3. **Tài nguyên nào bị ảnh hưởng?** Từng object, tập dữ liệu, project, tenant, hệ thống toàn cục hay tài nguyên nhạy cảm?
-4. **Giới hạn theo hoàn cảnh nào?** MFA, trạng thái tài khoản, mục đích, thời hạn, IP/network hay phê duyệt?
-5. **Ai có thể sửa chính sách hoặc vai trò?** Có ngăn leo thang quyền, tự cấp quyền, vòng lặp phê duyệt và đường “break glass” thiếu kiểm soát?
-6. **Nếu phụ thuộc lỗi thì sao?** Khi PDP, ACL store hoặc attribute provider không sẵn sàng, PEP có fail-closed hay dựa vào `allow` cũ?
-7. **Thay đổi này có mở rộng quyền vô tình không?** Ví dụ policy mới cộng thêm rule nhưng bỏ điều kiện tenant trong nhánh OR.
+1. **Who gains permissions?** Existing users, groups, service accounts, all members of a role, or new tenants? Does the policy apply to subjects that do not yet exist at review time?
+2. **Which actions increase or decrease?** Read, update, delete, export, share, or grant permissions? Similarly named functions carry different risks.
+3. **Which resources are affected?** Individual objects, datasets, projects, tenants, global system, or sensitive resources?
+4. **Which contextual limits apply?** MFA, account state, purpose, expiration, IP/network, or approvals?
+5. **Who can edit policies or roles?** Are privilege escalation, self-granting, approval loops, and uncontrolled "break glass" paths prevented?
+6. **What if dependencies fail?** When the PDP, ACL store, or attribute provider is unavailable, does the PEP fail closed or rely on stale `allow` decisions?
+7. **Could this change expand permissions accidentally?** For example, a new policy adds a rule yet drops the tenant check in an OR branch.
 
-## 5. Ma trận quyền và phân tích thay đổi trước–sau
+## 5. Permission matrix and before–after change analysis
 
-Review nên bắt đầu bằng một ma trận có các **quyết định kỳ vọng**, không chỉ bằng mã nguồn policy. Giả định nền tảng quản lý báo cáo SaaS có hai tenant A và B, role `viewer`, `analyst` và `tenant_admin`.
+Reviews should start with a matrix of **expected decisions**, not only policy source code. Assume a SaaS reporting platform has two tenants A and B, and roles `viewer`, `analyst`, and `tenant_admin`.
 
-| Chủ thể | Hành động | Tài nguyên/ngữ cảnh | Quyết định kỳ vọng |
+| Subject | Action | Resource/context | Expected decision |
 |---|---|---|---|
-| Viewer A | `reports:read` | Report công khai nội bộ tenant A, đủ ACL | Cho phép |
-| Viewer A | `reports:export` | Report tenant A | Từ chối |
-| Analyst A | `reports:export` | Report tenant A, dòng/cột được cấp, mục đích hợp lệ | Cho phép trong scope |
-| Analyst A | `reports:export` | Report tenant B | Từ chối |
-| Analyst A | `reports:export` | Cột `customer_phone` bị cấm | Từ chối yêu cầu vượt scope |
-| Tenant admin A | `users:role:assign` | Gán role trong tenant A, không vượt quyền của mình | Có điều kiện |
-| Tenant admin A | `users:role:assign` | Gán `platform_admin` hoặc gán role tenant B | Từ chối |
-| Service báo cáo | `reports:generate` | Tenant được giao và có job hợp lệ | Có điều kiện |
-| Service báo cáo | `reports:download` | Tệp riêng của user khác không được ủy quyền | Từ chối |
+| Viewer A | `reports:read` | Internal public report in tenant A, valid ACL | Allow |
+| Viewer A | `reports:export` | Tenant A report | Deny |
+| Analyst A | `reports:export` | Tenant A report, granted rows/columns, valid purpose | Allow within scope |
+| Analyst A | `reports:export` | Tenant B report | Deny |
+| Analyst A | `reports:export` | Prohibited column `customer_phone` | Deny out-of-scope request |
+| Tenant admin A | `users:role:assign` | Assign role within tenant A, not exceeding own privileges | Conditional |
+| Tenant admin A | `users:role:assign` | Assign `platform_admin` or assign tenant B role | Deny |
+| Reporting service | `reports:generate` | Assigned tenant with a valid job | Conditional |
+| Reporting service | `reports:download` | Another user's private file without delegation | Deny |
 
-Khi có yêu cầu “cho analyst xuất báo cáo”, người duyệt cần so sánh **tập request được phép trước và sau thay đổi**, đặc biệt các request có dữ liệu nhạy cảm:
+When asked to "let analysts export reports", reviewers must compare the **sets of allowed requests before and after the change**, especially those touching sensitive data:
 
 ```text
 newlyAllowed = Allow(after) - Allow(before)
 newlyDenied  = Allow(before) - Allow(after)
 ```
 
-Nếu thay đổi nhằm cấp thêm quyền cho analyst tenant A, mọi `newlyAllowed` ngoài tập `tenant_A ∩ approved_reports ∩ approved_rows ∩ approved_columns` là dấu hiệu phải điều tra.
+If the change intends to grant permissions only to tenant A analysts, any `newlyAllowed` outside `tenant_A ∩ approved_reports ∩ approved_rows ∩ approved_columns` is a signal requiring investigation.
 
-Với chính sách phức tạp, không thể liệt kê vô hạn request; hãy kết hợp bảng kiểm thử đại diện, property tests, kiểm tra tĩnh, dữ liệu thực tế đã ẩn danh/khử nhạy cảm và mô phỏng ảnh hưởng trên tập quyết định đã ghi nhận.
+For complex policies, enumerating infinite requests is impossible; combine representative test tables, property tests, static checks, anonymized/sanitized real data, and impact simulation across recorded decisions.
 
-## 6. Ví dụ: review phát hiện điều kiện OR sai
+## 6. Example: review catching a broken OR condition
 
-Giả sử có đề xuất policy:
+Suppose a policy change is proposed:
 
 ```ts
-// VÍ DỤ SAI: nhánh role analyst bỏ qua điều kiện tenant.
+// INCORRECT EXAMPLE: the analyst role branch omits the tenant check.
 function canReadReport(user: User, report: Report): boolean {
   return user.role === "analyst" ||
     (user.tenantId === report.tenantId && report.ownerId === user.id);
 }
 ```
 
-Khi `user.role === "analyst"` đúng, người dùng được xem **mọi** report, kể cả report thuộc tenant khác. Đây là lỗi logic được phát hiện khi review chủ thể, tài nguyên và ranh giới tenant cùng lúc.
+Whenever `user.role === "analyst"` is true, the user can view **every** report, including reports belonging to other tenants. This logic flaw is caught by reviewing subject, resource, and tenant boundaries simultaneously.
 
-Một phiên bản minh họa dễ đánh giá hơn:
+An illustrative version that is easier to review:
 
 ```ts
 type Subject = {
@@ -180,7 +180,7 @@ function reviewableReadPolicy(
   report: Report,
   context: Context
 ): Decision {
-  // Điều kiện chặn luôn có hiệu lực trước các nhánh cho phép.
+  // Blocking conditions always take effect before allow branches.
   if (!subject.active) {
     return { allow: false, reason: "inactive_subject" };
   }
@@ -202,106 +202,106 @@ function reviewableReadPolicy(
 
   return {
     allow: true,
-    // Quyết định còn cần được áp dụng khi tạo response/truy vấn.
+    // The decision must also be applied when building responses/queries.
     allowedColumns: ["id", "title", "summary"]
   };
 }
 ```
 
-Đoạn mã trên là **ví dụ chính sách**, chưa phải triển khai hoàn chỉnh: ứng dụng cần tải `subject`, `report`, ACL và context từ nguồn tin cậy; cần xử lý sai lệch thời gian, quyền bị thu hồi và cơ chế phân loại cột thực tế. Đặc biệt, `ownsReport` và `allowedReaders` chỉ được phép dùng nếu chính sách nghiệp vụ xác định chúng là căn cứ hợp lệ. Không phải mọi chủ sở hữu đều có quyền xem tài nguyên `restricted`.
+The snippet above is a **policy example**, not a complete implementation: applications must load `subject`, `report`, ACLs, and context from trusted sources; handle clock skew, revoked grants, and actual column-classification mechanisms. Notably, `ownsReport` and `allowedReaders` are valid grounds only if the business policy defines them as such. Not every owner is allowed to view `restricted` resources.
 
-Người duyệt phải xác nhận các bất biến (*invariants*):
+Reviewers must verify core *invariants*:
 
-- Không một `allow` nào vượt ranh giới tenant.
-- User bị khóa luôn bị từ chối.
-- Đối tượng nhạy cảm yêu cầu điều kiện ngữ cảnh phù hợp.
-- Role `analyst` chỉ được cấp phạm vi khu vực đã phân công.
-- Trường bị cấm không được đưa vào response và bản xuất.
-- Khi thiếu dữ liệu về vai trò, ACL, tenant hoặc policy, ứng dụng **không tự cho phép**.
+- No `allow` ever crosses tenant boundaries.
+- Disabled users are always denied.
+- Sensitive objects require matching contextual conditions.
+- The `analyst` role only receives its assigned regional scope.
+- Prohibited fields are never included in responses or exports.
+- When role, ACL, tenant, or policy data is missing, the application **never defaults to allow**.
 
-**Lưu ý về deny overrides:** Trong một policy engine có nhiều rule, cần định nghĩa rõ quy tắc gộp quyết định (ví dụ deny overrides, permit overrides hoặc first applicable). Không mặc định mọi engine đều dùng cùng chiến lược. Khi có rule `deny` cho dữ liệu nhạy cảm, review phải đảm bảo không có một nhánh `allow` khác vô hiệu hóa nó ngoài ý định.
+**Note on deny overrides:** In a multi-rule policy engine, clearly define the decision-combining rule (e.g., deny overrides, permit overrides, or first applicable). Never assume every engine shares the same strategy. When a `deny` rule exists for sensitive data, reviews must confirm no other `allow` branch unintentionally overrides it.
 
-## 7. Kiểm tra chính sách tại điểm thực thi
+## 7. Checking policies at enforcement points
 
-Policy có thể được đánh giá ở một thành phần quyết định (Policy Decision Point — PDP), rồi áp dụng ở nhiều thành phần thực thi (Policy Enforcement Point — PEP). Người duyệt phải biết **dữ liệu nào đi qua PEP nào**, nhất là khi hệ thống có nhiều tuyến truy cập.
+Policies may be evaluated at a Policy Decision Point (PDP) and then applied across multiple Policy Enforcement Points (PEPs). Reviewers must know **which data flows through which PEP**, especially when the system has multiple access paths.
 
 ```mermaid
 flowchart TD
-    A[Người dùng hoặc service gọi API] --> B[API xác thực danh tính và token]
-    B --> C[PEP xây request: subject action resource context]
-    C --> D[PDP đánh giá policy phiên bản đang hiệu lực]
-    D --> E{Quyết định}
-    E -->|Deny/không xác định| F[Từ chối và ghi audit]
-    E -->|Allow cùng scope| G[PEP áp tenant, ACL, row/column scope]
-    G --> H[Database hoặc object store]
-    H --> I[Trả response chỉ trong phạm vi đã cấp]
+    A[User or service calls API] --> B[API authenticates identity and token]
+    B --> C[PEP builds request: subject action resource context]
+    C --> D[PDP evaluates active policy version]
+    D --> E{Decision}
+    E -->|Deny/indeterminate| F[Reject and write audit]
+    E -->|Allow with scope| G[PEP enforces tenant, ACL, row/column scope]
+    G --> H[Database or object store]
+    H --> I[Return response strictly within granted scope]
     D --> J[Log decision/policy version]
 ```
 
-Bảng điểm cần soát:
+Checklist of paths to inspect:
 
-| Đường truy cập | Vấn đề người duyệt cần kiểm tra |
+| Access path | Issues reviewers must inspect |
 |---|---|
-| REST/GraphQL API | Có PEP cho từng endpoint, field, mutation và object không? |
-| Query database | Mọi truy vấn có điều kiện tenant/ACL/row scope ở tầng dữ liệu không? |
-| Search/index | Kết quả và tổng số bản ghi có được giới hạn theo quyền không? |
-| Export/report | Quyền `export` có tách `read`, scope cột/dòng, hạn mức và quyền tải không? |
-| Background jobs | Quyền của người tạo job có bị dùng quá lâu; worker có kiểm tra lại khi thực thi? |
-| Cache | Cache hit có bỏ qua PEP; quyết định `allow` cũ có sống sau khi bị thu hồi quyền? |
-| Object storage/CDN | URL tải/tệp có riêng tư, hết hạn, được kiểm soát theo owner/tenant? |
-| Service-to-service | Service account có bị dùng để bỏ qua quyền nghiệp vụ; token có audience đúng không? |
-| Admin API | Có ngăn tự nâng quyền, cấp role vượt phạm vi, bỏ qua phê duyệt không? |
+| REST/GraphQL API | Is there a PEP on every endpoint, field, mutation, and object? |
+| Database queries | Do all queries apply tenant/ACL/row scope at the data layer? |
+| Search/index | Are results and total record counts filtered by permissions? |
+| Export/report | Is `export` separated from `read`, with row/column scope, quotas, and download permissions? |
+| Background jobs | Are job creators' permissions held too long; do workers re-check at execution time? |
+| Cache | Do cache hits bypass the PEP; do stale `allow` decisions survive permission revocation? |
+| Object storage/CDN | Are download/file URLs private, expiring, and controlled by owner/tenant? |
+| Service-to-service | Can service accounts bypass business permissions; do tokens enforce the right audience? |
+| Admin API | Are self-elevation, cross-scope role grants, and approval bypasses prevented? |
 
-Review policy không thể hoàn tất chỉ bằng test unit gọi hàm `policy.evaluate` nếu các đường thực thi chính vẫn chưa có điểm kiểm tra quyền tương ứng.
+A policy review cannot be considered complete solely from unit tests calling `policy.evaluate` if major execution paths still lack corresponding enforcement points.
 
-## 8. Quy trình policy review trong nhóm phát triển
+## 8. Policy review workflow in a development team
 
-Một quy trình thực tế gồm các bước sau:
+A practical workflow consists of these steps:
 
-### Bước 1 — Mở yêu cầu và xác định owner
+### Step 1 — Open request and identify owner
 
-Ghi nhận: policy ID, phiên bản hiện tại, mục tiêu thay đổi, hệ thống/API chịu ảnh hưởng, chủ sở hữu nghiệp vụ, người đề xuất, mức độ nhạy cảm dữ liệu và lý do cần quyền mới. Xác định phạm vi tenant và vai trò liên quan. Nếu thiếu chủ sở hữu hoặc yêu cầu nghiệp vụ mơ hồ, trả yêu cầu để bổ sung trước khi review.
+Record: policy ID, current version, change goal, affected systems/APIs, business owner, proposer, data sensitivity level, and justification for new permissions. Identify affected tenants and roles. If an owner is missing or business requirements are ambiguous, return the request for clarification before reviewing.
 
-### Bước 2 — Lập bản đồ tác động
+### Step 2 — Map impact
 
-Liệt kê rule được thêm/sửa/xóa, vai trò nào hưởng quyền, resource và endpoint nào bị ảnh hưởng, đường đi tới database/worker/cache, thay đổi trong quyền hành động và scope dữ liệu. Phân loại thay đổi thành:
+List added/modified/deleted rules, roles gaining permissions, affected resources and endpoints, paths to databases/workers/caches, and changes in action rights or data scope. Categorize the change:
 
-- **Mở rộng quyền:** cần rà soát đặc biệt vì làm tăng tập request `allow`.
-- **Thu hẹp quyền:** kiểm tra tác động hoạt động và tính nhất quán của các bản cache/token cũ.
-- **Thay đổi điều kiện/thuộc tính:** kiểm tra hành vi của `null`, thuộc tính thiếu, dữ liệu nguồn sai hoặc đến trễ.
-- **Thay đổi cơ chế hợp nhất rule:** kiểm tra các xung đột `allow`/`deny`.
+- **Permission expansion:** requires extra scrutiny because it widens the `allow` request set.
+- **Permission narrowing:** verify operational impact and consistency of stale caches/tokens.
+- **Condition/attribute change:** check behavior for `null`, missing attributes, corrupt sources, or delayed data.
+- **Combining mechanism change:** inspect `allow`/`deny` conflicts.
 
-### Bước 3 — Đánh giá logic bảo mật
+### Step 3 — Evaluate security logic
 
-Dùng ma trận subject–action–resource–context và các bất biến đã đặt ra. Kiểm tra default deny, tính nhất quán tenant, giới hạn ACL, thuộc tính ABAC, separation of duties, hành động quản trị, chống tự nâng quyền và fail-closed.
+Use the subject–action–resource–context matrix and established invariants. Verify default deny, tenant consistency, ACL limits, ABAC attributes, separation of duties, administrative actions, anti-self-elevation, and fail-closed behavior.
 
-### Bước 4 — Kiểm thử với dữ liệu đại diện
+### Step 4 — Test with representative data
 
-Chạy test chính sách và test tích hợp ở server. Tạo ít nhất hai tenant, nhiều role, resource cùng ID nhưng khác tenant, trường nhạy cảm và trường hợp ACL thay đổi. So sánh tập quyết định trước/sau để phát hiện quyền mới ngoài phạm vi được chấp nhận.
+Run policy tests and server-side integration tests. Create at least two tenants, multiple roles, resources with identical IDs in different tenants, sensitive fields, and cases where ACLs change. Diff before/after decision sets to catch unintended grants outside the approved scope.
 
-### Bước 5 — Review độc lập và phê duyệt
+### Step 5 — Independent review and approval
 
-Người duyệt phải đủ kiến thức về nghiệp vụ và phân quyền, lý tưởng không là người duy nhất tự viết và tự duyệt thay đổi nhạy cảm. Với thay đổi mức rủi ro cao, có thể cần phê duyệt bổ sung từ owner dữ liệu hoặc nhóm bảo mật theo quy trình tổ chức.
+Reviewers must have sufficient domain and authorization knowledge, ideally not being the sole author self-approving sensitive changes. High-risk changes may require additional approval from the data owner or security team per organizational policy.
 
-### Bước 6 — Triển khai có kiểm soát
+### Step 6 — Controlled deployment
 
-Gắn phiên bản policy rõ ràng, lưu diff, test và phê duyệt. Triển khai thử/staging, đo khác biệt quyết định, cân nhắc canary hoặc shadow evaluation nếu hệ thống cho phép. Không biến policy chưa được duyệt thành quyền thực trong sản phẩm.
+Assign an explicit policy version, retain diffs, tests, and approvals. Deploy to staging, measure decision diffs, and consider canary or shadow evaluation where supported. Never turn unapproved policies into live production permissions.
 
-### Bước 7 — Theo dõi, khắc phục và review lại
+### Step 7 — Monitor, remediate, and re-review
 
-Theo dõi tỷ lệ deny/allow thay đổi, lỗi authorization, sự kiện cross-tenant, ảnh hưởng nghiệp vụ, cache/invalidation và audit. Đặt điều kiện rollback nếu tập quyền mở rộng bất thường. Lên lịch rà soát định kỳ và kích hoạt review sớm khi có thay đổi nghiêm trọng.
+Monitor shifts in deny/allow ratios, authorization errors, cross-tenant events, business impact, cache/invalidation, and audits. Set rollback triggers if permissions expand unexpectedly. Schedule periodic reviews and trigger early reviews upon critical changes.
 
-**Không coi việc merge cấu hình là dấu hiệu đã hoàn thành review:** cần chứng minh policy mới được áp dụng tại các PEP và cùng phiên bản dự kiến.
+**Do not treat merging config as completing the review:** you must prove the new policy is enforced at PEPs on the expected version.
 
-## 9. Policy as code: đưa yêu cầu review vào thay đổi có thể kiểm chứng
+## 9. Policy as code: turning review requirements into verifiable changes
 
-Lưu chính sách dưới dạng mã hoặc cấu hình có kiểm soát phiên bản giúp xem diff, kiểm thử và ghi lịch sử phê duyệt. Ví dụ manifest minh họa một thay đổi:
+Storing policies as version-controlled code or configuration enables viewing diffs, running tests, and logging approval history. Illustrative manifest for a change:
 
 ```yaml
 policyId: reports-export
 version: 8
 owner: data-platform
-changeReason: "Cho analyst xuất dữ liệu đã được phê duyệt"
+changeReason: "Allow analysts to export approved data"
 appliesTo:
   actions: [reports:export]
   resources: [report]
@@ -316,51 +316,51 @@ obligations:
   maxRows: 100000
 ```
 
-Đây là **manifest mô tả nghiệp vụ**, không phải ngữ pháp chuẩn của một policy engine và tự nó không thực thi gì. Đặc biệt, `sameTenant: true` chỉ an toàn nếu engine lấy tenant từ danh tính/tài nguyên đáng tin cậy và áp bộ lọc vào các truy vấn thực tế.
+This is a **business-descriptive manifest**, not standard syntax for a policy engine, and enforces nothing by itself. Specifically, `sameTenant: true` is safe only if the engine pulls tenants from trusted identity/resource sources and applies filters to actual queries.
 
-Một pull request thay đổi policy nên có:
+A policy-change pull request should include:
 
-1. **Vấn đề:** người dùng nào không thực hiện được tác vụ nào và lý do cần thay đổi.
-2. **Diff hành vi:** request nào chuyển từ deny sang allow (và ngược lại), scope được giữ chặt ở đâu.
-3. **Tác động:** role, tenant, client, API, resource, dữ liệu nhạy cảm và khả năng thu hồi.
-4. **Bằng chứng:** bảng decision, test tự động, kết quả staging/shadow/canary, review code của PEP nếu có thay đổi.
-5. **Vận hành:** policy version, người duyệt, cách phát hành, monitor, rollback và thời điểm review lại.
+1. **Problem:** which users cannot perform which task and why the change is needed.
+2. **Behavioral diff:** which requests flip from deny to allow (and vice versa), and where scope remains constrained.
+3. **Impact:** roles, tenants, clients, APIs, resources, sensitive data, and revocability.
+4. **Evidence:** decision table, automated tests, staging/shadow/canary outputs, and PEP code review if modified.
+5. **Operations:** policy version, approvers, release plan, monitoring, rollback, and next review date.
 
-Không đưa token thật, dữ liệu khách hàng nhạy cảm hoặc bí mật vào policy test fixtures và mô tả PR.
+Never put real tokens, sensitive customer data, or secrets into policy test fixtures or PR descriptions.
 
-### 9.1. Giữ rule rõ ràng, dễ giải thích
+### 9.1. Keeping rules clear and explainable
 
-Một policy khó hiểu thường chứa nhiều phủ định, điều kiện OR lồng nhau hoặc wildcard rộng. Khi review:
+Hard-to-understand policies often contain multiple negations, nested OR conditions, or broad wildcards. During review:
 
-- Ưu tiên rule nhỏ có tên rõ ràng cho từng action và điều kiện.
-- Định nghĩa thứ tự ưu tiên nếu rule xung đột; ghi lý do của từng quyết định.
-- Tránh role toàn năng vô tình kế thừa mọi chức năng trong tương lai.
-- Hạn chế đặc quyền tạm thời bằng ngày hết hạn và cơ chế thu hồi.
-- Đảm bảo các thay đổi role/attribute ở identity service được truyền tới PDP đúng yêu cầu.
-- Phân biệt quyền quản trị tenant với quyền quản trị nền tảng.
+- Prefer small, clearly named rules per action and condition.
+- Define precedence if rules conflict; document the rationale behind each decision.
+- Avoid omnipotent roles that accidentally inherit every future capability.
+- Constrain temporary privileges with expiration dates and revocation mechanisms.
+- Ensure role/attribute updates in the identity service propagate to the PDP as required.
+- Separate tenant administrative permissions from platform administrative permissions.
 
-## 10. Test policy: từ happy path đến bất biến bảo mật
+## 10. Policy testing: from happy path to security invariants
 
-### 10.1. Ma trận kiểm thử tối thiểu
+### 10.1. Minimum testing matrix
 
-| Kịch bản | Kỳ vọng | Lỗi có thể phát hiện |
+| Scenario | Expectation | Bug it can catch |
 |---|---|---|
-| User có role và ACL hợp lệ, cùng tenant | Allow trong scope đã cấp | Rule từ chối nhầm quyền hợp lệ |
-| User có role nhưng khác tenant | Deny | Rò rỉ liên tenant |
-| User cùng tenant nhưng không có quyền đối tượng | Deny | BOLA/IDOR |
-| User bị vô hiệu hóa | Deny | Tin vào role mà bỏ qua trạng thái tài khoản |
-| Đối tượng `restricted`, thiếu MFA mới | Deny | Bỏ điều kiện ABAC |
-| Scope token chỉ cho `read`, request `export` | Deny | Suy diễn quyền `read` quá rộng |
-| Analyst chỉ được xem vùng Nam, request vùng Bắc | Deny | Bỏ qua row scope |
-| Trường bị cấm được thêm vào export | Deny hoặc lọc theo hợp đồng đã quy định | Lộ dữ liệu qua column scope |
-| Tenant admin tự cấp `platform_admin` | Deny | Leo thang quyền |
-| Service account có quyền máy nhưng thiếu tenant grant | Deny | Bỏ qua authorization nghiệp vụ |
-| Resource bị chuyển owner/ACL bị thu hồi | Deny từ thời điểm chính sách yêu cầu | Stale permission/cache |
-| Policy hoặc thuộc tính bị thiếu/lỗi | Fail-closed | Mặc định allow sai |
-| Truy cập qua job, search, CDN hoặc cache hit | Cùng ranh giới quyền như API trực tiếp | Bypass PEP |
-| Hai rule có quyết định trái nhau | Theo thuật toán kết hợp đã chọn | Cho phép do xung đột không được xử lý |
+| User with valid role and ACL, same tenant | Allow within granted scope | Rule mistakenly denies valid access |
+| User with role but different tenant | Deny | Cross-tenant leak |
+| User in same tenant lacking object permission | Deny | BOLA/IDOR |
+| Disabled user | Deny | Trusting role while ignoring account status |
+| `restricted` object without fresh MFA | Deny | Missing ABAC condition |
+| Token scope grants only `read`, request asks `export` | Deny | Over-inferring permissions from `read` |
+| Analyst scoped to South region requests North region | Deny | Ignored row scope |
+| Prohibited field requested in export | Deny or strip per defined contract | Data leak via column scope |
+| Tenant admin grants self `platform_admin` | Deny | Privilege escalation |
+| Service account has machine auth but lacks tenant grant | Deny | Bypassing business authorization |
+| Resource owner transferred / ACL revoked | Deny starting at policy-required time | Stale permissions/cache |
+| Policy or attribute missing/errored | Fail-closed | Unsafe default allow |
+| Access via job, search, CDN, or cache hit | Same permission boundary as direct API | PEP bypass |
+| Two rules yield conflicting decisions | Follows chosen combining algorithm | Unhandled conflict granting access |
 
-### 10.2. Ví dụ kiểm thử chính sách minh họa
+### 10.2. Illustrative policy test example
 
 ```ts
 describe("reports.read policy", () => {
@@ -382,30 +382,30 @@ describe("reports.read policy", () => {
     allowedReaders: new Set<string>()
   };
 
-  it("cho phép analyst trong khu vực và tenant của mình", () => {
+  it("allows analyst within their region and tenant", () => {
     expect(reviewableReadPolicy(analyst, report, { mfaFresh: false }).allow)
       .toBe(true);
   });
 
-  it("không cho phép dù cùng role nhưng khác tenant", () => {
+  it("denies even with same role when tenant differs", () => {
     const otherTenant = { ...report, tenantId: "tenant_B" };
     expect(reviewableReadPolicy(analyst, otherTenant, { mfaFresh: true }).allow)
       .toBe(false);
   });
 
-  it("từ chối tài nguyên restricted nếu thiếu MFA mới", () => {
+  it("denies restricted resource if fresh MFA is missing", () => {
     const restricted = { ...report, classification: "restricted" as const };
     expect(reviewableReadPolicy(analyst, restricted, { mfaFresh: false }).allow)
       .toBe(false);
   });
 
-  it("không cho analyst xem report ngoài vùng phụ trách", () => {
+  it("denies analyst viewing report outside assigned region", () => {
     const north = { ...report, regionId: "VN-NORTH" };
     expect(reviewableReadPolicy(analyst, north, { mfaFresh: true }).allow)
       .toBe(false);
   });
 
-  it("từ chối subject không hoạt động", () => {
+  it("denies inactive subject", () => {
     const inactive = { ...analyst, active: false };
     expect(reviewableReadPolicy(inactive, report, { mfaFresh: true }).allow)
       .toBe(false);
@@ -413,34 +413,34 @@ describe("reports.read policy", () => {
 });
 ```
 
-Đoạn này minh họa unit test cho hàm ở mục 6. Dữ liệu `roles` cần được định kiểu tương thích trong dự án thực tế. **Unit test policy không xác minh được API đã gọi PEP**; cần thêm integration test gọi API/worker thật và so sánh response/side effect. Với policy lớn, property-based test có thể sinh nhiều subject/resource và kiểm tra bất biến “không cross-tenant”, “không có quyền khi inactive”, “role không tự vượt ACL” theo mô hình chính sách được duyệt.
+This snippet illustrates unit tests for the function in section 6. The `roles` field must be typed compatibly in an actual project. **Policy unit tests do not verify that the API calls the PEP**; add integration tests exercising real APIs/workers and inspecting responses and side effects. For large policies, property-based tests can generate many subjects/resources to verify invariants like "no cross-tenant access", "no access when inactive", and "roles never bypass ACLs" per the approved policy model.
 
-### 10.3. Review chính sách khi có policy engine
+### 10.3. Reviewing policies with a policy engine
 
-Nếu dùng engine như OPA, Cedar hoặc một engine nội bộ, cần kiểm tra đúng **ngữ nghĩa thực tế** của ngôn ngữ và thuật toán kết hợp rule. Tên hàm hoặc cấu trúc YAML ở các hệ thống khác nhau có thể chỉ giống bề ngoài nhưng cho quyết định khác nhau.
+When using engines like OPA, Cedar, or an internal engine, verify the **actual semantics** of the language and rule-combining algorithm. Function names or YAML structures across systems may look superficially similar while yielding different decisions.
 
-Bộ kiểm thử nên dùng cách gọi engine thực sự để kiểm tra quyết định, không tự viết lại logic trong test theo cùng thuật toán rồi cho rằng đã chứng minh engine hoạt động đúng. Ngoài kết quả allow/deny, cần kiểm tra việc truyền subject/action/resource/context, dữ liệu thuộc tính, scope và nghĩa vụ đến PEP.
+Test suites should invoke the actual engine to verify decisions, rather than rewriting logic in tests with the same algorithm and assuming the engine works. Beyond allow/deny outcomes, verify the passing of subject/action/resource/context, attribute data, scope, and obligations to the PEP.
 
-## 11. Phê duyệt, tách biệt nhiệm vụ và thay đổi khẩn cấp
+## 11. Approvals, separation of duties, and emergency changes
 
-Policy là điểm điều khiển quyền của nhiều người dùng. Một thay đổi rất nhỏ có thể ảnh hưởng hàng nghìn request, vì vậy review cần phân rõ trách nhiệm:
+Policies are a central control point over many users' permissions. A tiny change can affect thousands of requests, so reviews require clearly separated responsibilities:
 
-| Vai trò trong quy trình | Trách nhiệm |
+| Workflow role | Responsibility |
 |---|---|
-| Người đề xuất | Nêu lý do nghiệp vụ, phạm vi và kết quả mong muốn |
-| Policy owner | Chịu trách nhiệm ý nghĩa, tính hợp lệ và vòng đời rule |
-| Người duyệt độc lập | Rà logic quyền, tác động và bằng chứng kiểm thử |
-| Data/resource owner | Xác nhận ràng buộc dữ liệu nhạy cảm và phạm vi đối tượng |
-| Nhóm vận hành/phát hành | Áp đúng phiên bản, giám sát và rollback |
-| Nhóm kiểm toán/bảo mật khi cần | Xem chứng cứ, thay đổi rủi ro cao và kiểm soát đặc quyền |
+| Proposer | State business rationale, scope, and expected outcome |
+| Policy owner | Accountable for rule semantics, validity, and lifecycle |
+| Independent reviewer | Inspect permission logic, impact, and test evidence |
+| Data/resource owner | Confirm sensitive data constraints and object scope |
+| Operations/release team | Apply exact version, monitor, and execute rollback |
+| Audit/security team as needed | Inspect evidence, high-risk changes, and privilege controls |
 
-**Separation of duties (SoD)**: người yêu cầu cấp quyền cho chính mình không nên tự là người duy nhất phê duyệt. Việc thêm một vai trò có thể cấp quyền rộng cần đánh giá cả khả năng người giữ vai trò đó tiếp tục cấp quyền mới, sửa policy hoặc tắt audit.
+**Separation of duties (SoD)**: someone requesting permissions for themselves should not act as the sole approver. Adding a role capable of granting broad rights requires evaluating whether holders of that role can subsequently grant new permissions, edit policies, or disable auditing.
 
-Đôi khi hệ thống cần truy cập khẩn cấp (*break glass*). Nếu tổ chức cho phép, đây phải là đường được định nghĩa rõ: có thời hạn, đối tượng và người chịu trách nhiệm, lý do, xác minh bổ sung khi phù hợp, audit đủ chi tiết, cảnh báo và review sau sự kiện. Không đưa một rule `allow all` vĩnh viễn vào policy chính chỉ để xử lý một sự cố nhất thời.
+Occasionally systems need emergency access (*break glass*). If permitted by the organization, this must be a well-defined path: time-bounded, accountable subject and owner, justification, additional verification where appropriate, detailed auditing, alerts, and post-incident review. Never insert a permanent `allow all` rule into the main policy just to handle a temporary incident.
 
-## 12. Versioning, rollout và rollback chính sách
+## 12. Policy versioning, rollout, and rollback
 
-Mỗi quyết định nên có khả năng gắn với một phiên bản policy để tra cứu. Ví dụ:
+Every decision should be traceable to a policy version. Example:
 
 ```json
 {
@@ -456,63 +456,63 @@ Mỗi quyết định nên có khả năng gắn với một phiên bản policy
 }
 ```
 
-Trước khi rollout, cần xác nhận:
+Before rollout, confirm:
 
-1. Các điểm thực thi cần thiết đã dùng đúng chính sách hoặc phiên bản tương thích.
-2. Cache của quyết định `allow`/thuộc tính/response không duy trì chính sách cũ quá hạn đã cam kết.
-3. Các quyết định mới cho phép được dự kiến từ ma trận tác động.
-4. Metrics, audit và cảnh báo có thể phát hiện tăng `allow` bất thường hoặc truy cập chéo phạm vi.
-5. Có bản policy ổn định để rollback, cùng quy trình đảm bảo rollout/rollback đến mọi service và vùng triển khai.
+1. Required enforcement points use the right policy or compatible version.
+2. Caches of `allow` decisions, attributes, and responses do not retain old policies beyond committed SLAs.
+3. Newly allowed decisions match expectations from the impact matrix.
+4. Metrics, audits, and alerts can detect anomalous `allow` spikes or cross-scope access.
+5. A stable policy version exists for rollback, along with procedures ensuring rollout/rollback across all services and regions.
 
-**Shadow evaluation** là cách chạy thêm phiên bản policy mới để ghi lại quyết định dự kiến trong khi vẫn áp dụng phiên bản hiện hành. Nó hữu ích khi thay đổi phức tạp nhưng cần bảo đảm shadow decision không trở thành quyền thật, không tạo side effect và không ghi dữ liệu nhạy cảm vào log.
+**Shadow evaluation** runs a new policy version in parallel to log expected decisions while continuing to enforce the active version. It helps with complex changes, provided shadow decisions never become live permissions, cause side effects, or log sensitive data.
 
-**Canary** có thể áp phiên bản mới cho một nhóm nhỏ tenant/client được phép, rồi mở rộng nếu số liệu ổn. Một thay đổi làm giảm quyền đôi khi khiến nhiều request hợp lệ bị từ chối, cần kiểm tra tác động nghiệp vụ trước khi rollout rộng. Ngược lại, chỉ đo tỉ lệ lỗi thấp không chứng minh policy mới an toàn; phải đối chiếu quyền được cấp với mục tiêu đã duyệt.
+**Canary** applies the new version to an approved small cohort of tenants/clients, expanding if metrics stabilize. A permission-narrowing change can sometimes deny valid requests, requiring business impact verification before wide rollout. Conversely, observing low error rates alone does not prove a new policy is safe; verify granted permissions against approved goals.
 
-Khi rollback, đừng mặc định cache đã đổi về trạng thái đúng. Cần invalidation/versioning, tái đồng bộ ở mọi PEP và test hồi quy với cả cache hit.
+When rolling back, do not assume caches automatically revert to the right state. Perform invalidation/versioning, resynchronize all PEPs, and run regression tests including cache hits.
 
-## 13. Rà soát định kỳ và review theo sự kiện
+## 13. Periodic reviews and event-driven reviews
 
-Không phải policy chỉ được kiểm tra khi có pull request. Một số sự kiện nên kích hoạt review:
+Policies should not be checked only during pull requests. Certain events should trigger reviews:
 
-- Thêm sản phẩm, endpoint, dữ liệu nhạy cảm hoặc tenant mới.
-- Tái cấu trúc vai trò/phòng ban, sáp nhập tenant, thay đổi owner dữ liệu.
-- Bổ sung tích hợp bên thứ ba hoặc service account có quyền mới.
-- Phát hiện IDOR/BOLA, rò rỉ cross-tenant hoặc bypass authorization.
-- Quyền bị thu hồi nhưng token/cache/worker vẫn chấp nhận quyết định cũ.
-- Policy có quá nhiều ngoại lệ hoặc quyền khẩn cấp tồn tại quá thời hạn.
-- Audit chỉ ra các lệnh `allow` không có lý do nghiệp vụ tương ứng.
-- Thay đổi tiêu chuẩn nội bộ/quy định liên quan đến loại dữ liệu đang quản lý.
+- Adding new products, endpoints, sensitive data, or tenants.
+- Role/department restructuring, tenant mergers, or data ownership changes.
+- Adding third-party integrations or service accounts with new privileges.
+- Discovering IDOR/BOLA, cross-tenant leaks, or authorization bypasses.
+- Revoked permissions still accepted by tokens, caches, or workers.
+- Policies accumulating too many exceptions or overdue emergency grants.
+- Audits showing `allow` events lacking corresponding business justification.
+- Changes in internal standards or regulations governing managed data types.
 
-Tần suất review định kỳ nên do tổ chức chọn dựa trên rủi ro và tốc độ thay đổi. Các hành động nhạy cảm hoặc đặc quyền cao có thể cần rà soát thường xuyên hơn. Tránh giả định một chu kỳ cố định cho mọi chính sách.
+Periodic review frequency should be chosen by the organization based on risk and rate of change. Sensitive actions or high-privilege roles may require more frequent reviews. Avoid assuming a single fixed cadence fits every policy.
 
-### Kết quả review có thể là gì?
+### What can review outcomes be?
 
-| Kết quả | Ý nghĩa | Hành động tiếp theo |
+| Outcome | Meaning | Next action |
 |---|---|---|
-| **Approved** | Đáp ứng tiêu chí và có bằng chứng đầy đủ | Triển khai theo quy trình |
-| **Approved with conditions** | Chấp thuận có điều kiện cụ thể được kiểm soát | Hoàn tất điều kiện trước khi có hiệu lực, nếu cần |
-| **Changes requested** | Có lỗi logic hoặc thiếu bằng chứng | Sửa rule, bổ sung test và review lại |
-| **Rejected** | Đề xuất vượt quyền hoặc rủi ro không được chấp nhận | Thiết kế lại phương án nghiệp vụ |
-| **Retire/deprecate** | Rule cũ không còn cần thiết | Lập kế hoạch loại bỏ, kiểm tra tác động, thu hồi quyền |
+| **Approved** | Meets criteria with complete evidence | Deploy via standard workflow |
+| **Approved with conditions** | Approved subject to specific controlled conditions | Satisfy conditions before taking effect, if required |
+| **Changes requested** | Logic errors or insufficient evidence | Fix rules, add tests, and re-review |
+| **Rejected** | Proposal exceeds privileges or poses unacceptable risk | Redesign the business solution |
+| **Retire/deprecate** | Legacy rule no longer needed | Plan removal, check impact, revoke permissions |
 
-Một quyết định có giá trị phải ghi nhận **lý do, người duyệt, phiên bản, thời điểm và bằng chứng**; chỉ đánh dấu “reviewed” mà thiếu nội dung không đủ để truy vết.
+A valid decision must record **rationale, approver, version, timestamp, and evidence**; merely marking "reviewed" without substance is insufficient for traceability.
 
-## 14. Audit và bằng chứng cho policy review
+## 14. Audits and evidence for policy reviews
 
-Hệ thống nên lưu bằng chứng đủ trả lời:
+Systems should store evidence answering:
 
-- Policy nào đã thay đổi, từ phiên bản nào sang phiên bản nào, ai đề xuất và ai duyệt?
-- Những tài nguyên, tenant, vai trò và API nào chịu tác động?
-- Test nào đã chạy, kết quả thế nào; có test vượt quyền liên tenant/đối tượng hay không?
-- Khi phát hành, PEP nào đã áp phiên bản mới và có cache cần làm mới?
-- Quyết định allow/deny trong vận hành được đưa ra bởi phiên bản nào?
-- Có ngoại lệ, phê duyệt tạm thời hoặc incident nào cần review lại?
+- Which policy changed, from which version to which version, who proposed it, and who approved it?
+- Which resources, tenants, roles, and APIs are affected?
+- Which tests ran and what were the results; were cross-tenant/object privilege-bypass tests included?
+- Upon release, which PEPs adopted the new version and did caches require invalidation?
+- Which policy version produced allow/deny decisions in operations?
+- Are there exceptions, temporary approvals, or incidents requiring re-review?
 
-Tách audit của **quá trình thay đổi policy** khỏi audit của **các request chịu policy**. Khi phân tích sự cố, kết hợp hai dòng sự kiện qua policy version, timestamp và correlation ID. Không ghi nguyên access token, secret, dữ liệu cá nhân nhạy cảm hoặc payload báo cáo vào log; bản thân audit log cũng phải có quyền đọc và thời hạn lưu phù hợp.
+Separate audits of the **policy change process** from audits of **policy-governed requests**. When analyzing incidents, correlate both event streams via policy version, timestamp, and correlation ID. Never log raw access tokens, secrets, sensitive personal data, or report payloads; audit logs themselves must have proper read restrictions and retention periods.
 
-## 15. Bài thực hành: review yêu cầu xuất dữ liệu
+## 15. Practical exercise: reviewing a data export request
 
-**Bối cảnh:** nền tảng SaaS có tenant `alpha`, `beta`. Vai trò `analyst` đang được đọc báo cáo theo khu vực. Nhóm sản phẩm đề xuất rule mới:
+**Context:** A SaaS platform has tenants `alpha` and `beta`. The `analyst` role currently reads regional reports. The product team proposes a new rule:
 
 ```yaml
 if:
@@ -521,27 +521,26 @@ if:
 then: allow
 ```
 
-Rule này chỉ là cấu hình minh họa. Nó không mô tả tenant, ACL, dòng/cột, phân loại dữ liệu hoặc các điều kiện nghiệp vụ.
+This rule is purely an illustrative snippet. It specifies no tenant, ACL, rows/columns, data classification, or business conditions.
 
-**Nhiệm vụ của người học:**
+**Learner tasks:**
 
-1. Viết yêu cầu review: mục tiêu nghiệp vụ, phạm vi tenant, vai trò và loại dữ liệu, owner và người duyệt.
-2. Chỉ ra ít nhất năm rủi ro của rule trên, trong đó phải có cross-tenant, BOLA, xuất cột nhạy cảm và việc người dùng đã bị thu hồi quyền.
-3. Viết ma trận quyết định cho ít nhất hai tenant, ba vai trò và các trường hợp có/không có phê duyệt.
-4. Đề xuất rule sửa lại theo subject–action–resource–context, với scope hiệu lực và nghĩa vụ audit/giới hạn khối lượng.
-5. Thiết kế test âm tính khi user đổi report ID, tenant ID, khu vực, cột, gọi API trực tiếp, tải file của người khác hoặc khi ACL bị thu hồi.
-6. Xác định PEP ở API yêu cầu export, worker tạo file và endpoint tải; mô tả kiểm tra quyền khi job đang chạy.
-7. Chuẩn bị kế hoạch phát hành gồm version, kết quả diff trước–sau, phê duyệt, monitor, rollback và invalidation.
+1. Write the review request: business objective, tenant scope, roles and data types, owner, and approvers.
+2. Identify at least five risks in the rule above, necessarily including cross-tenant access, BOLA, sensitive column export, and revoked users.
+3. Build a decision matrix covering at least two tenants, three roles, and cases with/without approval.
+4. Propose a revised rule structured by subject–action–resource–context, including effective scope and audit/volume-limit obligations.
+5. Design negative tests where a user alters report ID, tenant ID, region, columns, calls APIs directly, downloads another user's file, or has their ACL revoked.
+6. Identify PEPs at the export request API, file-generation worker, and download endpoint; describe permission checks while a job is running.
+7. Prepare a release plan covering version, before–after diff results, approval, monitoring, rollback, and invalidation.
 
-**Tiêu chí hoàn thành:** người học chứng minh được rằng không tồn tại request `allow` ngoài tenant, ACL, khu vực và cột được cấp; người không có quyền `export` không thể dùng quyền `read` để lấy bản xuất; thay đổi được kiểm toán và có khả năng khôi phục.
+**Completion criteria:** the learner demonstrates that no `allow` request exists outside granted tenant, ACL, region, and columns; users lacking `export` permission cannot use `read` permission to obtain exports; and the change is audited and recoverable.
 
-## 16. Những nguyên tắc cần nhớ
+## 16. Core principles to remember
 
-1. **Policy review phải kiểm tra quyết định thực sự đối với subject, action, resource và context**, không chỉ đọc tên role hoặc một dòng `allow`.
-2. **RBAC, ABAC, quyền cấp đối tượng và tenant đều cần được xem xét**, đặc biệt khi chính sách mở rộng quyền.
-3. **Deny by default, quyền tối thiểu và chống tự nâng quyền** là các tiêu chí nền tảng của review.
-4. **Bằng chứng quan trọng hơn cảm giác đúng:** cần ma trận quyền, test âm tính, diff trước–sau, kiểm tra PEP và phạm vi dữ liệu thực tế.
-5. **Policy được duyệt phải được thực thi nhất quán** tại API, database, cache, worker, export và các service liên quan.
-6. **Phê duyệt, versioning, rollout, rollback và audit** giúp theo dõi trách nhiệm và xử lý sự cố khi chính sách thay đổi.
-7. **Rà soát chính sách là hoạt động liên tục**, được kích hoạt bởi cả thay đổi nghiệp vụ, thay đổi hệ thống lẫn tín hiệu an ninh.
-
+1. **Policy reviews must inspect actual decisions for subject, action, resource, and context**, not merely role names or a single `allow` line.
+2. **RBAC, ABAC, object-level, and tenant permissions must all be examined**, especially when policies expand access.
+3. **Deny by default, least privilege, and anti-self-elevation** are foundational review criteria.
+4. **Evidence matters more than intuition:** require permission matrices, negative tests, before–after diffs, PEP checks, and real data scoping.
+5. **Approved policies must be enforced consistently** across APIs, databases, caches, workers, exports, and related services.
+6. **Approvals, versioning, rollouts, rollbacks, and audits** establish accountability and incident response when policies change.
+7. **Policy review is a continuous activity**, triggered by business changes, system changes, and security signals alike.

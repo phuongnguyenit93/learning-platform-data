@@ -1,97 +1,97 @@
-# Client và authenticator
+# Client and Authenticator
 
-> **Chương:** Authentication flow  
+> **Chapter:** Authentication flow  
 > **Module:** SECURITY_AUTHENTICATION_FUNDAMENTALS  
-> **Trọng tâm:** Vai trò của client, authenticator và server trong luồng xác thực; cách chứng minh quyền kiểm soát credential mà không đặt niềm tin sai chỗ; những giới hạn của mật khẩu, OTP, passkey và chứng chỉ.
+> **Focus:** Roles of the client, authenticator, and server in an authentication flow; how to prove control of a credential without placing misplaced trust; the limitations of passwords, OTPs, passkeys, and certificates.
 
-## 1. Client và authenticator có phải cùng một thứ?
+## 1. Are the client and the authenticator the same thing?
 
-Trong một luồng đăng nhập, **client** là phần mềm thay mặt người dùng tương tác với dịch vụ, chẳng hạn trình duyệt, ứng dụng di động hoặc ứng dụng desktop. **Authenticator** là bí mật, thiết bị hoặc cơ chế mật mã mà người dùng kiểm soát và sử dụng để tạo **bằng chứng xác thực**. Hai thành phần có thể nằm trên cùng một thiết bị nhưng thực hiện những trách nhiệm khác nhau.
+In a login flow, the **client** is the software interacting with the service on behalf of the user, such as a browser, mobile app, or desktop application. The **authenticator** is the secret, device, or cryptographic mechanism that the user controls and uses to generate **authentication evidence**. Both components may reside on the same device, yet they perform distinct responsibilities.
 
-Ví dụ, khi người dùng truy cập trang đăng nhập bằng trình duyệt:
+For example, when a user accesses a login page via a browser:
 
-- Trình duyệt là **client**: hiển thị giao diện, tiếp nhận thao tác và trao đổi thông điệp với server.
-- Một passkey lưu trong hệ điều hành hoặc khóa bảo mật USB là **authenticator**: giữ khóa riêng và thực hiện thao tác mật mã khi người dùng đồng ý.
-- Dịch vụ xác thực là **verifier**: kiểm tra bằng chứng được gửi về, ràng buộc nó với tài khoản và đánh giá chính sách.
-- Ứng dụng có tài nguyên cần truy cập là **relying party (RP)** trong nhiều mô hình xác thực; trong hệ thống có nhà cung cấp danh tính (IdP), RP có thể không trực tiếp kiểm tra mật khẩu hoặc passkey.
+- The browser is the **client**: it renders the interface, captures user input, and exchanges messages with the server.
+- A passkey stored in the operating system or a USB security key is the **authenticator**: it holds the private key and performs cryptographic operations when the user consents.
+- The authentication service is the **verifier**: it validates the submitted evidence, binds it to the account, and evaluates policies.
+- The application holding the protected resource is the **relying party (RP)** in many authentication models; in systems with an identity provider (IdP), the RP might not directly verify passwords or passkeys.
 
-Với đăng nhập bằng mật khẩu, người dùng nhập một **memorized secret** qua client; bằng chứng được kiểm tra tại server bằng password verifier. Với passkey/WebAuthn, client chuyển lời thách thức đến authenticator để ký và gửi kết quả về server: **khóa riêng không cần rời authenticator**.
+With password-based login, the user enters a **memorized secret** through the client; the evidence is verified on the server by a password verifier. With passkeys/WebAuthn, the client forwards a challenge to the authenticator to sign and sends the result back to the server: **the private key never needs to leave the authenticator**.
 
-### Kết quả học tập
+### Learning outcomes
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt client, authenticator, credential, verifier, RP, IdP và phiên/token.
-2. Vẽ luồng thông điệp xác thực và xác định ranh giới tin cậy giữa từng thành phần.
-3. Giải thích cách mật khẩu, OTP, passkey và chứng chỉ tạo ra bằng chứng khác nhau.
-4. Phân tích khả năng chống phishing, replay, đánh cắp credential và chiếm quyền phiên.
-5. Thiết kế luồng đăng ký, xác thực, xác thực tăng cường và thu hồi authenticator an toàn.
+1. Distinguish among client, authenticator, credential, verifier, RP, IdP, and session/token.
+2. Diagram the authentication message flow and identify the trust boundaries between each component.
+3. Explain how passwords, OTPs, passkeys, and certificates produce different kinds of evidence.
+4. Analyze resistance to phishing, replay, credential theft, and session hijacking.
+5. Design secure flows for authenticator registration, authentication, step-up authentication, and revocation.
 
-## 2. Thuật ngữ và trách nhiệm
+## 2. Terminology and responsibilities
 
-| Thành phần | Trách nhiệm | Điều không được suy diễn |
+| Component | Responsibility | What must NOT be inferred |
 |---|---|---|
-| **Người dùng / chủ thể (claimant)** | Yêu cầu xác thực với một danh tính | Nói “tôi là A” chưa chứng minh được là A |
-| **Client** | Truyền yêu cầu, tương tác với người dùng, nhận và trình bằng chứng | Giao diện hiển thị thành công không có nghĩa server đã xác minh |
-| **Authenticator** | Lưu hoặc sử dụng bí mật/khóa để tạo bằng chứng xác thực | Có thiết bị không tự bảo đảm chủ thiết bị là người được ủy quyền |
-| **Credential** | Dữ liệu liên kết authenticator với tài khoản hoặc định danh | Credential còn hợp lệ không có nghĩa tài khoản được cấp mọi quyền |
-| **Verifier** | Kiểm tra bằng chứng, trạng thái và quy tắc xác thực | Chỉ xác thực danh tính chưa đủ để phân quyền tài nguyên |
-| **Relying party (RP)** | Dựa vào kết quả xác thực để phục vụ người dùng | Không được tin assertion hoặc token chưa xác minh |
-| **Identity provider (IdP)** | Cung cấp dịch vụ danh tính/xác thực cho RP trong mô hình liên kết | RP vẫn phải kiểm tra issuer, audience, trạng thái và quyền |
-| **Resource server / API** | Bảo vệ dữ liệu, chức năng được gọi | Không được tin vai trò hoặc account ID do client tự khai |
+| **User / Claimant** | Requests authentication for an identity | Saying "I am A" does not prove the claimant is A |
+| **Client** | Transmits requests, interacts with the user, receives and presents evidence | A UI showing success does not mean the server verified it |
+| **Authenticator** | Stores or uses a secret/key to generate authentication evidence | Possessing a device does not automatically guarantee the holder is authorized |
+| **Credential** | Data linking an authenticator to an account or identifier | A valid credential does not mean the account is granted all permissions |
+| **Verifier** | Validates evidence, state, and authentication rules | Verifying identity alone is not sufficient for resource authorization |
+| **Relying party (RP)** | Relies on authentication results to serve the user | Never trust an unverified assertion or token |
+| **Identity provider (IdP)** | Provides identity/authentication services to an RP in federated models | The RP must still validate issuer, audience, status, and permissions |
+| **Resource server / API** | Protects data and invoked functionality | Never trust a role or account ID self-asserted by the client |
 
-**Credential** và **authenticator** có liên hệ nhưng không luôn đồng nghĩa. Trong WebAuthn, credential thường gắn với một cặp khóa và một mã credential; authenticator có thể giữ hoặc quản lý khóa riêng, còn RP lưu khóa công khai và metadata cần thiết. Trong luồng mật khẩu, password credential là bí mật ghi nhớ của người dùng, còn server lưu **verifier** dưới dạng dẫn xuất từ mật khẩu. Với OTP, authenticator có thể là ứng dụng tạo mã từ bí mật chung và bộ đếm/thời gian.
+**Credential** and **authenticator** are related but not always synonymous. In WebAuthn, a credential typically binds to a key pair and a credential ID; the authenticator may hold or manage the private key, while the RP stores the public key and necessary metadata. In a password flow, the password credential is the user's memorized secret, while the server stores a **verifier** derived from the password. With OTP, the authenticator can be an application generating codes from a shared secret and a counter/time step.
 
-### Cùng một thiết bị, hai vai trò
+### Same device, two roles
 
-Điện thoại có thể đồng thời chạy ứng dụng ngân hàng (**client**) và lưu passkey trong trình quản lý credential của hệ điều hành (**authenticator**). Việc hai vai trò cùng nằm trên điện thoại **không làm mất** sự khác biệt về logic: client yêu cầu một thao tác; hệ điều hành/authenticator thực hiện xác minh người dùng theo chính sách rồi ký dữ liệu. Tuy nhiên, khi thiết bị hoặc hệ điều hành bị xâm nhập sâu, ranh giới giữa hai vai trò có thể yếu đi. Vì thế, lựa chọn thiết bị và mức bảo đảm phải phù hợp rủi ro.
+A phone can simultaneously run a banking app (**client**) and store a passkey in the operating system's credential manager (**authenticator**). Having both roles on the same phone **does not eliminate** the logical distinction: the client requests an operation; the OS/authenticator performs user verification according to policy and then signs the data. However, if the device or OS is deeply compromised, the boundary between the two roles may weaken. Therefore, device choice and assurance levels must match the risk.
 
-## 3. Mô hình tổng quát của luồng xác thực
+## 3. General model of an authentication flow
 
 ~~~mermaid
 flowchart LR
-    U["Người dùng"] -->|"Thao tác"| C["Client: web / mobile / desktop"]
-    C <-->|"Yêu cầu sử dụng credential"| A["Authenticator: bí mật / khóa / thiết bị"]
-    C <-->|"Thông điệp xác thực qua TLS"| V["Verifier / dịch vụ xác thực"]
-    V -->|"Đạt chính sách"| S["Phiên / token"]
-    S -->|"Yêu cầu tài nguyên"| R["API / Resource server"]
-    R --> P{"Phiên/token hợp lệ và có quyền?"}
-    P -->|"Có"| OK["Cho phép thao tác"]
-    P -->|"Không"| NO["Từ chối"]
+    U["User"] -->|"Action"| C["Client: web / mobile / desktop"]
+    C <-->|"Request to use credential"| A["Authenticator: secret / key / device"]
+    C <-->|"Auth messages over TLS"| V["Verifier / authentication service"]
+    V -->|"Satisfies policy"| S["Session / token"]
+    S -->|"Resource request"| R["API / Resource server"]
+    R --> P{"Valid session/token and authorized?"}
+    P -->|"Yes"| OK["Allow action"]
+    P -->|"No"| NO["Deny"]
 ~~~
 
-Đây là sơ đồ khái niệm, **không phải mọi giao thức đều gửi bí mật qua cùng một đường**. Mật khẩu có thể được client gửi qua TLS để server kiểm tra; WebAuthn gửi kết quả ký thay vì khóa riêng; mTLS có thể cho client chứng minh quyền kiểm soát khóa riêng ngay ở tầng kết nối.
+This is a conceptual diagram; **not every protocol sends secrets along the same path**. Passwords may be sent by the client over TLS for server verification; WebAuthn sends a signature instead of the private key; mTLS enables the client to prove control of its private key right at the connection layer.
 
-Một luồng an toàn thường trả lời được sáu câu hỏi:
+A secure flow typically answers six questions:
 
-1. **Ai là bên cần chứng minh?** Tài khoản hoặc định danh dịch vụ nào?
-2. **Bằng chứng lấy từ đâu?** Mật khẩu, OTP, passkey, chứng chỉ hoặc yếu tố khác?
-3. **Bằng chứng gắn với bối cảnh nào?** Origin, RP ID, phiên thách thức, thiết bị, mục đích hoặc thời hạn nào?
-4. **Ai kiểm chứng?** Backend/IdP và thư viện xác thực nào có thẩm quyền?
-5. **Khi nào phiên được cấp?** Sau những điều kiện bắt buộc nào, kể cả MFA và trạng thái tài khoản?
-6. **Phiên cho phép điều gì?** API vẫn phải kiểm tra quyền trên tài nguyên và hành động cụ thể.
+1. **Who must prove identity?** Which account or service identity?
+2. **Where does the evidence come from?** Password, OTP, passkey, certificate, or another factor?
+3. **What context is the evidence bound to?** Which origin, RP ID, challenge session, device, purpose, or expiration?
+4. **Who verifies it?** Which backend/IdP and verification library has authority?
+5. **When is the session issued?** After which mandatory conditions, including MFA and account status?
+6. **What does the session permit?** The API must still check permissions on specific resources and actions.
 
-## 4. Client làm gì và có thể bị kiểm soát đến đâu?
+## 4. What does the client do and how far can it be controlled?
 
-### Vai trò hợp lệ của client
+### Legitimate role of the client
 
-Client giúp người dùng thực hiện các bước xác thực:
+The client helps the user execute authentication steps:
 
-- Hiển thị đúng dịch vụ và thao tác đang được xác thực.
-- Thu thập định danh, mật khẩu hoặc yêu cầu sử dụng passkey qua API thích hợp.
-- Nhận challenge hoặc yêu cầu MFA từ server và chuyển tới authenticator khi cần.
-- Gửi kết quả đến verifier bằng kênh bảo vệ.
-- Nhận trạng thái đăng nhập, quản lý phiên theo cơ chế được chọn và điều hướng giao diện.
+- Display the correct service and action being authenticated.
+- Collect an identifier, password, or request passkey usage via the appropriate API.
+- Receive a challenge or MFA prompt from the server and pass it to the authenticator when needed.
+- Send the result to the verifier over a protected channel.
+- Receive login state, manage the session via the chosen mechanism, and navigate the UI.
 
-Trình duyệt có thể cung cấp API như **Web Authentication (WebAuthn)** để trang web yêu cầu tạo hoặc sử dụng credential khóa công khai. Ứng dụng native có thể gọi API hệ điều hành tương ứng. Client thường **không trực tiếp đọc khóa riêng của passkey**; authenticator hoặc lớp quản lý credential thực hiện thao tác cần thiết.
+A browser can provide APIs such as **Web Authentication (WebAuthn)** so a web page can request creating or using a public-key credential. Native apps can call corresponding OS APIs. The client typically **does not directly read the passkey's private key**; the authenticator or credential management layer performs the required operation.
 
-### Ranh giới tin cậy của client
+### Client trust boundary
 
-Người sử dụng có thể sửa JavaScript, can thiệp HTTP request, gọi API trực tiếp hoặc thay giá trị trong local storage. Kẻ tấn công có thể xây ứng dụng giả, website phishing hoặc khai thác XSS trong một trang có thật. Bởi vậy:
+Users can modify JavaScript, intercept HTTP requests, call APIs directly, or alter values in local storage. Attackers can build fake apps, phishing websites, or exploit XSS within a legitimate page. Therefore:
 
-> **Client là nơi khởi tạo và trình bày tương tác; server là nơi ra quyết định xác thực và cấp quyền.**
+> **The client is where interaction is initiated and presented; the server is where authentication and authorization decisions are made.**
 
-Ví dụ client gửi:
+For example, the client sends:
 
 ~~~json
 {
@@ -102,256 +102,256 @@ Ví dụ client gửi:
 }
 ~~~
 
-Server không được tin các trường \`isAuthenticated\` và \`role\` do client cung cấp. Server phải xác minh mật khẩu hoặc bằng chứng khác, truy vấn trạng thái tài khoản rồi xây dựng phiên/quyền từ nguồn đáng tin cậy. Ví dụ trên chỉ minh họa cấu trúc; **không ghi hoặc lưu mật khẩu thực trong log hay bộ dữ liệu thử nghiệm công khai**.
+The server must not trust the `isAuthenticated` and `role` fields supplied by the client. The server must verify the password or other evidence, query the account status, and then build the session/permissions from a trusted source. The example above illustrates structure only; **never log or store real passwords in logs or public test datasets**.
 
-### Trình duyệt, native app và client tự động
+### Browsers, native apps, and automated clients
 
-| Loại client | Đặc điểm | Cần chú ý |
+| Client type | Characteristics | Key considerations |
 |---|---|---|
-| **Trình duyệt web** | Quản lý origin, cookie, API WebAuthn | HTTPS, XSS, CSRF, chính sách cookie, script bên thứ ba |
-| **Ứng dụng di động/native** | Gọi API của hệ điều hành và lưu token trong vùng bảo vệ phù hợp | Deep link/callback giả, lưu trữ token, thiết bị root/jailbreak |
-| **Ứng dụng desktop** | Có quyền tương tác phần cứng hoặc keychain | Cập nhật phần mềm, thư viện bị thay thế, bảo vệ phiên |
-| **CLI / dịch vụ tự động** | Không có người dùng tương tác ở mỗi lần chạy | Dùng danh tính dịch vụ, chứng chỉ hoặc token phạm vi hẹp thay vì mật khẩu cá nhân |
+| **Web browser** | Manages origin, cookies, WebAuthn API | HTTPS, XSS, CSRF, cookie policies, third-party scripts |
+| **Mobile/native app** | Calls OS APIs and stores tokens in appropriate protected storage | Fake deep links/callbacks, token storage, rooted/jailbroken devices |
+| **Desktop application** | Can interact with hardware or keychain | Software updates, replaced libraries, session protection |
+| **CLI / automated service** | No interactive user on every run | Use service identities, certificates, or narrow-scope tokens instead of personal passwords |
 
-Mức độ bảo vệ của client ảnh hưởng khả năng bảo vệ kết quả xác thực. Một authenticator mạnh có thể chống lộ khóa riêng, nhưng **không tự ngăn** malware trong client đọc dữ liệu sau khi người dùng đã đăng nhập hoặc thực hiện giao dịch sai ý định.
+The level of client protection affects the ability to protect authentication outcomes. A strong authenticator can prevent private key exposure, yet **does not automatically stop** malware inside the client from reading data after the user has logged in or executing unintended transactions.
 
-## 5. Authenticator là gì và có những nhóm nào?
+## 5. What is an authenticator and what categories exist?
 
-Authenticator là thứ người dùng **biết, có hoặc kiểm soát** để tạo bằng chứng xác thực. Một cơ chế có thể kết hợp nhiều yếu tố; điều quan trọng là bằng chứng có thể bị sao chép, chuyển tiếp hoặc sử dụng sai ngữ cảnh đến mức nào.
+An authenticator is something the user **knows, has, or controls** to generate authentication evidence. A mechanism can combine multiple factors; what matters is how easily the evidence can be copied, forwarded, or misused out of context.
 
-| Authenticator/phương thức | Bằng chứng được trình | Điểm mạnh | Rủi ro tiêu biểu |
+| Authenticator / method | Evidence presented | Strengths | Typical risks |
 |---|---|---|---|
-| **Mật khẩu / passphrase** | Bí mật người dùng nhớ và nhập | Dễ phổ cập, không yêu cầu thiết bị riêng | Đoán được, dùng lại, phishing, malware |
-| **Ứng dụng TOTP** | Mã dựa trên thời gian và bí mật đã chia sẻ | Thêm yếu tố sở hữu trong nhiều triển khai | Mã có thể bị phishing thời gian thực, sao chép secret |
-| **OTP phần cứng** | Mã do thiết bị chuyên dụng tạo | Tách khỏi máy tính đăng nhập | Vẫn có thể bị người dùng nhập vào trang giả |
-| **Push authenticator** | Phê duyệt challenge qua ứng dụng trên thiết bị | Thuận tiện, có thể hiển thị ngữ cảnh | Push fatigue, chấp thuận nhầm, yêu cầu giả |
-| **Passkey/WebAuthn** | Chữ ký bằng khóa riêng gắn với RP | Chống phishing theo origin/RP ID, không gửi khóa riêng | Mất/chiếm thiết bị, đăng ký credential trái phép, phục hồi yếu |
-| **Khóa bảo mật FIDO2** | Thao tác mật mã bằng phần cứng bên ngoài | Cô lập khóa, mức bảo đảm thiết bị theo loại khóa | Mất khóa, quy trình thay thế cần an toàn |
-| **Chứng chỉ client/mTLS** | Chứng minh quyền kiểm soát khóa riêng ở tầng kết nối | Phù hợp định danh máy/dịch vụ và thiết bị quản lý | Quản lý cấp phát, hạn dùng, thu hồi và khóa riêng |
+| **Password / passphrase** | Secret remembered and entered by user | Easy adoption, no dedicated device required | Guessable, reused, phishing, malware |
+| **TOTP app** | Time-based code derived from a shared secret | Adds possession factor in many deployments | Real-time phishing of codes, secret copying |
+| **Hardware OTP** | Code generated by a dedicated device | Isolated from the login computer | Users can still enter the code on a fake site |
+| **Push authenticator** | Challenge approval via device app | Convenient, can display context | Push fatigue, accidental approval, spoofed requests |
+| **Passkey/WebAuthn** | Signature using private key bound to RP | Phishing-resistant by origin/RP ID, never sends private key | Lost/compromised device, unauthorized credential registration, weak recovery |
+| **FIDO2 security key** | Cryptographic operations on external hardware | Key isolation, hardware assurance depending on key type | Lost key, replacement workflow must be secure |
+| **Client certificate / mTLS** | Proof of private key control at the connection layer | Suited for machine/service identity and managed devices | Issuance, expiration, revocation, and private key management |
 
-**Passkey** có thể là credential đồng bộ giữa thiết bị qua trình quản lý passkey hoặc credential gắn thiết bị, tùy nhà cung cấp và chính sách. **Khóa bảo mật** có thể giữ credential theo dạng không xuất được. Cả hai có thể dựa trên WebAuthn/FIDO, nhưng mức độ ràng buộc thiết bị và lựa chọn phục hồi khác nhau.
+A **passkey** can be a credential synced across devices via a passkey manager or a device-bound credential, depending on the provider and policy. A **security key** can hold credentials in non-exportable form. Both can be based on WebAuthn/FIDO, though device binding strength and recovery options differ.
 
-### User presence và user verification
+### User presence and user verification
 
-Trong WebAuthn có hai khái niệm cần tách:
+In WebAuthn, two concepts must be separated:
 
-- **User presence (UP):** chứng tỏ có tương tác vật lý hoặc hành động thể hiện sự hiện diện, chẳng hạn chạm khóa bảo mật.
-- **User verification (UV):** authenticator đã kiểm tra người dùng tại chỗ bằng PIN, sinh trắc học hoặc phương thức tương đương được hỗ trợ.
+- **User presence (UP):** proves physical interaction or an action demonstrating presence, such as touching a security key.
+- **User verification (UV):** the authenticator verified the user locally via PIN, biometrics, or an equivalent supported method.
 
-Một lần chạm khóa có thể chứng minh **UP** mà chưa chứng minh **UV**. RP phải quyết định chính sách cho phép trường hợp nào và **kiểm tra cờ UP/UV được trả về**; không được suy luận chỉ từ giao diện client hiển thị “đã xác minh”.
+A single key touch can prove **UP** without proving **UV**. The RP must decide which cases policy allows and **verify the returned UP/UV flags**; never infer them solely because the client UI displays "verified".
 
-**Sinh trắc học trong passkey** thường được kiểm tra cục bộ để mở quyền dùng khóa riêng. RP nhận kết quả xác thực mật mã, chứ không cần nhận mẫu vân tay hoặc ảnh khuôn mặt của người dùng. Việc sinh trắc học có được sử dụng hay không tùy authenticator và chính sách UV.
+**Biometrics in passkeys** are typically verified locally to unlock usage of the private key. The RP receives the cryptographic verification result rather than the user's fingerprint template or facial image. Whether biometrics are used depends on the authenticator and UV policy.
 
-## 6. Ba ví dụ luồng: mật khẩu, TOTP và passkey
+## 6. Three flow examples: password, TOTP, and passkey
 
-### 6.1. Luồng mật khẩu
+### 6.1. Password flow
 
 ~~~mermaid
 sequenceDiagram
-    participant U as Người dùng
+    participant U as User
     participant C as Client
     participant V as Verifier
-    participant DB as Kho verifier
-    U->>C: Nhập định danh và mật khẩu
-    C->>V: POST /login qua HTTPS
-    V->>DB: Lấy verifier và trạng thái tài khoản
+    participant DB as Verifier store
+    U->>C: Enter identifier and password
+    C->>V: POST /login over HTTPS
+    V->>DB: Fetch verifier and account status
     DB-->>V: Salt, KDF params, password hash
-    V->>V: Kiểm tra mật khẩu, chính sách, giới hạn thử sai
-    alt Đủ điều kiện
-        V-->>C: Phiên hoặc bước MFA tiếp theo
-    else Sai / không hợp lệ
-        V-->>C: Lỗi chung, không tiết lộ bí mật
+    V->>V: Verify password, policy, rate limits
+    alt Eligible
+        V-->>C: Session or next MFA step
+    else Invalid
+        V-->>C: Generic error, no secret leakage
     end
 ~~~
 
-Server phải lưu password verifier bằng hàm băm mật khẩu chuyên dụng như Argon2id với salt riêng và tham số phù hợp. TLS bảo vệ mật khẩu trên đường truyền đến server thật, nhưng **không chống được** website giả mạo được người dùng tự điền mật khẩu. Mật khẩu bị lấy cắp có thể được nhập lại; vì vậy cần chống credential stuffing, giới hạn thử sai và cân nhắc MFA hoặc passkey.
+The server must store password verifiers using a dedicated password hashing function such as Argon2id with a unique salt and appropriate parameters. TLS protects the password in transit to the real server, yet **cannot defend against** a spoofed website where the user voluntarily enters their password. Stolen passwords can be replayed; therefore, credential stuffing defenses, rate limiting, and MFA or passkeys should be considered.
 
-### 6.2. Luồng mật khẩu kết hợp TOTP
+### 6.2. Password combined with TOTP flow
 
-Giả sử người dùng đã vượt qua mật khẩu và hệ thống yêu cầu mã 6 chữ số từ ứng dụng authenticator.
+Assume the user has passed the password step and the system requires a 6-digit code from an authenticator app.
 
 ~~~mermaid
 sequenceDiagram
-    participant U as Người dùng
+    participant U as User
     participant C as Client
-    participant A as Ứng dụng TOTP
+    participant A as TOTP app
     participant V as Verifier
-    C->>V: Gửi mật khẩu qua HTTPS
-    V->>V: Xác minh mật khẩu, xác định yêu cầu MFA
-    V-->>C: Yêu cầu MFA, challenge tạm thời
-    U->>A: Mở ứng dụng mã xác thực
-    A-->>U: Mã TOTP ngắn hạn
-    U->>C: Nhập mã
-    C->>V: Mã TOTP + ngữ cảnh challenge
-    V->>V: Kiểm tra mã, thời gian, trạng thái và chống lặp
-    V-->>C: Phiên hoàn chỉnh hoặc từ chối
+    C->>V: Send password over HTTPS
+    V->>V: Verify password, determine MFA requirement
+    V-->>C: MFA challenge, temporary context
+    U->>A: Open authenticator app
+    A-->>U: Short-lived TOTP code
+    U->>C: Enter code
+    C->>V: TOTP code + challenge context
+    V->>V: Verify code, time, state, and replay protection
+    V-->>C: Full session or deny
 ~~~
 
-Ứng dụng TOTP và verifier biết cùng một bí mật đã đăng ký và tính mã theo bước thời gian. Server thường cần chấp nhận một độ lệch đồng hồ có giới hạn, đồng thời hạn chế số lần thử và cách tái sử dụng mã trong ngữ cảnh phù hợp.
+The TOTP app and the verifier share the same registered secret and compute codes based on time steps. The server typically must tolerate a bounded clock skew while limiting attempt counts and preventing code reuse within the appropriate context.
 
-**Điểm yếu:** kẻ tấn công có thể dựng trang giả, lấy mật khẩu và mã TOTP người dùng vừa nhập rồi chuyển tiếp tới dịch vụ thật ngay lúc đó. Bổ sung OTP làm tăng chi phí tấn công nhưng không tự tạo ràng buộc với **origin** của trang.
+**Weakness:** an attacker can stand up a phishing site, capture the password and TOTP code the user just entered, and immediately relay them to the real service. Adding OTP increases the attacker's cost, but does not inherently bind to the site's **origin**.
 
-Với push MFA, cần giảm nguy cơ người dùng vô tình bấm chấp thuận yêu cầu do kẻ tấn công tạo. Number matching và thông tin ngữ cảnh có thể giúp, nhưng **không biến mọi push MFA thành chống phishing**.
+With push MFA, the risk of users accidentally approving attacker-initiated requests must be reduced. Number matching and contextual details help, yet **do not turn every push MFA into phishing-resistant authentication**.
 
-### 6.3. Luồng passkey/WebAuthn
+### 6.3. Passkey/WebAuthn flow
 
-WebAuthn dùng mô hình **challenge–response bằng khóa công khai**, có cơ chế gắn bằng chứng với nguồn gốc website và RP ID. RP lưu khóa công khai hoặc thông tin xác minh tương ứng; authenticator dùng khóa riêng để ký. Đây là luồng minh họa khi credential đã đăng ký:
+WebAuthn uses a **public-key challenge–response** model with mechanisms binding the evidence to the website origin and RP ID. The RP stores the public key or corresponding verification data; the authenticator uses the private key to sign. Below is an illustrative flow for an already registered credential:
 
 ~~~mermaid
 sequenceDiagram
-    participant U as Người dùng
+    participant U as User
     participant C as Browser/WebAuthn client
     participant A as Authenticator/passkey
     participant V as Server/RP
-    U->>C: Chọn đăng nhập bằng passkey
-    C->>V: Xin yêu cầu xác thực
-    V-->>C: Challenge ngẫu nhiên + RP ID + options
-    C->>A: Yêu cầu xác thực theo origin/RP ID
-    A->>U: Yêu cầu UP/UV theo chính sách
-    U-->>A: Chạm/PIN/sinh trắc học cục bộ
-    A-->>C: Authenticator data + chữ ký
+    U->>C: Choose passkey login
+    C->>V: Request authentication challenge
+    V-->>C: Random challenge + RP ID + options
+    C->>A: Request authentication for origin/RP ID
+    A->>U: Prompt UP/UV per policy
+    U-->>A: Touch/PIN/local biometrics
+    A-->>C: Authenticator data + signature
     C->>V: Credential ID + authenticatorData + clientDataJSON + signature
-    V->>V: Kiểm tra challenge, origin, RP ID hash, flags, khóa công khai, chữ ký
-    V-->>C: Phiên nếu tài khoản/chính sách hợp lệ
+    V->>V: Verify challenge, origin, RP ID hash, flags, public key, signature
+    V-->>C: Session if account/policy valid
 ~~~
 
-Tại server, xác minh assertion **không chỉ** là thấy một chữ ký khớp. Theo luồng WebAuthn, cần kiểm tra ít nhất:
+On the server, verifying an assertion is **not just** seeing a matching signature. Following the WebAuthn flow, at least the following must be checked:
 
-1. **Challenge:** được server tạo ngẫu nhiên, đủ khó đoán, gắn với yêu cầu hiện tại và không được sử dụng lại.
-2. **Origin và loại thao tác:** \`clientDataJSON\` phải chứa đúng origin được phép, đúng challenge và đúng loại thao tác xác thực; xử lý ngữ cảnh cross-origin theo chính sách.
-3. **RP ID:** hàm băm RP ID trong \`authenticatorData\` phải khớp RP ID mong đợi.
-4. **Credential:** mã credential tương ứng với khóa công khai đã được đăng ký cho tài khoản/định danh hợp lệ.
-5. **Chữ ký:** được xác minh trên dữ liệu được tiêu chuẩn xác định, sử dụng khóa công khai đã lưu và thư viện WebAuthn đáng tin cậy.
-6. **Cờ UP/UV:** đạt mức user presence và user verification mà RP yêu cầu.
-7. **Trạng thái tài khoản và credential:** chưa bị thu hồi, được phép sử dụng trong ngữ cảnh hiện tại; xử lý sign counter nếu authenticator hỗ trợ và chính sách yêu cầu.
+1. **Challenge:** randomly generated by the server, unpredictable, bound to the current request, and single-use.
+2. **Origin and operation type:** `clientDataJSON` must contain the permitted origin, the exact challenge, and the authentication operation type; handle cross-origin contexts per policy.
+3. **RP ID:** the RP ID hash inside `authenticatorData` must match the expected RP ID.
+4. **Credential:** the credential ID corresponds to a public key registered to a valid account/identifier.
+5. **Signature:** verified over the standard-defined payload using the stored public key and a trusted WebAuthn library.
+6. **UP/UV flags:** meet the user presence and user verification requirements set by the RP.
+7. **Account and credential status:** not revoked, permitted in the current context; handle the sign counter if supported by the authenticator and required by policy.
 
-**Sign counter** có thể cung cấp tín hiệu bất thường ở một số authenticator, nhưng không phải thiết bị nào cũng cung cấp bộ đếm đơn điệu hữu ích; không nên coi nó là cơ chế chống sao chép tuyệt đối. **Attestation** trong đăng ký có thể hỗ trợ chính sách về loại authenticator, nhưng cần cân nhắc khả năng hỗ trợ và quyền riêng tư, thay vì mặc định bắt buộc mọi người dùng phải gửi thông tin nhận diện thiết bị.
+The **sign counter** can provide anomaly signals on some authenticators, though not all devices provide a useful monotonic counter; it should not be treated as an absolute anti-cloning mechanism. **Attestation** during registration can support authenticator-type policies, though supportability and privacy trade-offs must be weighed instead of forcing device-identifying information from every user by default.
 
-Browser kiểm soát ràng buộc origin/RP ID khi sử dụng API WebAuthn đúng cách. Vì vậy, trang phishing trên miền giả thường không thể lấy assertion hợp lệ cho RP ID của trang thật. Tuy nhiên, nếu ứng dụng bị XSS hoặc thiết bị bị chiếm quyền sau đăng nhập, kẻ tấn công vẫn có thể thao tác **trong phiên hợp lệ**. Authenticator chống phishing không thay thế kiểm soát giao dịch, bảo vệ client và phân quyền ở backend.
+The browser enforces origin/RP ID binding when the WebAuthn API is used properly. Consequently, a phishing site on a spoofed domain generally cannot obtain a valid assertion for the legitimate site's RP ID. However, if the application suffers from XSS or the device is compromised after login, an attacker can still act **within the valid session**. A phishing-resistant authenticator does not replace transaction controls, client protection, and backend authorization.
 
-## 7. Authenticator và client tương tác qua giao thức nào?
+## 7. Which protocols govern client–authenticator interaction?
 
-Giao thức quy định **ai đặt câu hỏi, ai tạo bằng chứng và ai kiểm chứng**. Không nên xem mọi authenticator như một ô nhập mã giống nhau.
+Protocols specify **who issues the challenge, who generates the evidence, and who verifies it**. Do not treat every authenticator as an identical code-entry box.
 
-| Giao thức/cơ chế | Client làm gì? | Authenticator làm gì? | Verifier kiểm tra gì? |
+| Protocol / mechanism | What does the client do? | What does the authenticator do? | What does the verifier check? |
 |---|---|---|---|
-| **Mật khẩu qua HTTPS** | Thu và gửi bí mật trong yêu cầu an toàn | Người dùng nhớ hoặc trình quản lý mật khẩu điền | Password hash/KDF, trạng thái và chính sách |
-| **TOTP** | Thu mã, gắn với phiên MFA đang chờ | Tính mã từ bí mật và thời gian | Mã, cửa sổ thời gian, giới hạn thử và chống phát lại |
-| **WebAuthn** | Gọi API WebAuthn, duy trì origin, chuyển yêu cầu/kết quả | Sử dụng khóa riêng, xử lý UP/UV, ký assertion | Challenge, origin/RP ID, chữ ký, flags, credential |
-| **FIDO CTAP2** | Browser/OS giao tiếp với authenticator ngoài hoặc trong nền tảng | Thực thi thao tác authenticator theo chuẩn CTAP | RP vẫn xác minh WebAuthn response nhận được |
-| **mTLS** | Thiết lập kết nối TLS có chứng chỉ client | Giữ và sử dụng khóa riêng phù hợp | Chuỗi tin cậy, chứng chỉ, danh tính và chính sách cấp quyền |
-| **OIDC/SSO** | Chuyển hướng theo giao thức, nhận kết quả qua flow | Tại IdP có thể dùng mật khẩu, passkey, MFA | RP kiểm tra token/response từ IdP và ràng buộc phiên |
+| **Password over HTTPS** | Collects and sends the secret in a secure request | User recalls it or password manager fills it | Password hash/KDF, account status, and policy |
+| **TOTP** | Collects the code, ties it to the pending MFA session | Computes code from shared secret and time | Code, time window, attempt limits, and replay prevention |
+| **WebAuthn** | Calls WebAuthn API, maintains origin, passes request/result | Uses private key, enforces UP/UV, signs assertion | Challenge, origin/RP ID, signature, flags, credential |
+| **FIDO CTAP2** | Browser/OS communicates with external or platform authenticator | Executes authenticator operations per CTAP spec | RP still verifies the received WebAuthn response |
+| **mTLS** | Establishes TLS connection with client certificate | Holds and uses the corresponding private key | Trust chain, certificate, identity, and authorization policy |
+| **OIDC/SSO** | Redirects per protocol, receives result via flow | At IdP, may use password, passkey, MFA | RP verifies token/response from IdP and session binding |
 
-**CTAP2** là giao thức giữa client nền tảng (ví dụ browser/OS) và authenticator FIDO; **WebAuthn** là giao diện/giao thức ở phía ứng dụng web và RP. Một hệ thống dùng WebAuthn không có nghĩa backend tự nói chuyện trực tiếp với thiết bị USB.
+**CTAP2** is the protocol between the platform client (e.g., browser/OS) and the FIDO authenticator; **WebAuthn** is the interface/protocol on the web application and RP side. A system using WebAuthn does not mean the backend talks directly to a USB device.
 
-Với chứng chỉ **mTLS**, bằng chứng được xác minh ở tầng TLS của kết nối. Nó thường hợp với dịch vụ hoặc thiết bị quản lý; việc kết nối có chứng chỉ hợp lệ **không tự thay** quyết định người dùng cuối nào được đọc tài nguyên nào.
+With **mTLS** certificates, evidence is verified at the connection's TLS layer. It typically suits services or managed devices; connecting with a valid certificate **does not replace** deciding which end user may read which resource.
 
-## 8. Xác thực nhiều yếu tố và sự độc lập giữa các yếu tố
+## 8. Multi-factor authentication and factor independence
 
-**MFA (multi-factor authentication)** yêu cầu bằng chứng từ các nhóm yếu tố khác nhau, thường gồm:
+**MFA (multi-factor authentication)** requires evidence from distinct factor categories, typically including:
 
-- **Điều biết:** mật khẩu, PIN ghi nhớ.
-- **Điều sở hữu/kiểm soát:** khóa bảo mật, thiết bị hoặc bộ sinh OTP.
-- **Đặc tính của người dùng:** sinh trắc học được cơ chế xác thực hỗ trợ.
+- **Something you know:** password, memorized PIN.
+- **Something you have/control:** security key, device, or OTP generator.
+- **Something you are:** biometrics supported by the authentication mechanism.
 
-Không phải mọi yêu cầu nhập hai giá trị đều là MFA. Hai mật khẩu khác nhau vẫn thuộc nhóm “điều biết”; mã gửi đến cùng hộp thư vừa dùng đặt lại mật khẩu có thể không tạo được độ độc lập mong muốn. Mức bảo đảm thực tế cũng phụ thuộc **quy trình đăng ký, thay thế và khôi phục yếu tố**.
+Not every prompt requiring two values qualifies as MFA. Two different passwords still belong to "something you know"; a code sent to the same inbox used to reset the password may not provide the intended independence. Effective assurance also depends on **factor enrollment, replacement, and recovery workflows**.
 
-### Passkey là một yếu tố hay nhiều yếu tố?
+### Is a passkey single-factor or multi-factor?
 
-Passkey là credential khóa công khai. Khi authenticator yêu cầu **user verification** bằng PIN hoặc sinh trắc học cục bộ để cho phép dùng khóa riêng, cách triển khai có thể đáp ứng các yêu cầu xác thực đa yếu tố theo chính sách và chuẩn áp dụng. Tuy nhiên, RP cần kiểm tra đúng tín hiệu **UV** và mức bảo đảm cần thiết; **không suy luận** chỉ từ việc người dùng nói “đăng nhập bằng passkey” rằng mọi yêu cầu MFA đều được đáp ứng.
+A passkey is a public-key credential. When an authenticator requires **user verification** via PIN or local biometrics to authorize private key usage, the deployment can satisfy multi-factor authentication requirements under applicable policies and standards. However, the RP must properly check the **UV** signal and required assurance level; **never infer** solely from a user claiming "logged in with passkey" that all MFA requirements are met.
 
-Mức bảo đảm cũng chịu ảnh hưởng bởi authenticator có đồng bộ khóa hay không, khả năng khôi phục, cách bảo vệ thiết bị và quản trị credential. Các lựa chọn này nên được ghi thành chính sách rõ ràng cho từng lớp tài nguyên.
+Assurance is also affected by whether the authenticator syncs keys, recovery capabilities, device protection, and credential governance. These choices should be documented as explicit policies per resource tier.
 
-### Xác thực tăng cường trước thao tác nhạy cảm
+### Step-up authentication before sensitive actions
 
-Giả sử người dùng đã đăng nhập để xem thông tin. Khi họ muốn đổi email khôi phục hoặc cấp vai trò quản trị, server có thể yêu cầu **step-up authentication**:
+Suppose a user is already logged in to view information. When they want to change a recovery email or grant admin roles, the server may require **step-up authentication**:
 
-1. Xác định thao tác và mức rủi ro, không chỉ kiểm tra đã đăng nhập.
-2. Tạo yêu cầu xác thực mới gắn với phiên/ngữ cảnh hiện tại.
-3. Yêu cầu authenticator có mức bảo đảm cần thiết.
-4. Xác minh kết quả tại backend và ghi nhận thời điểm/mức xác thực.
-5. Kiểm tra quyền thực hiện hành động và, khi phù hợp, ràng buộc bằng chứng với **chi tiết giao dịch**.
+1. Identify the action and risk level, rather than merely checking if logged in.
+2. Create a new authentication request bound to the current session/context.
+3. Require an authenticator with the necessary assurance level.
+4. Verify the result on the backend and record the authentication timestamp/level.
+5. Check permission to execute the action and, where appropriate, bind the evidence to **transaction details**.
 
-Việc “vừa xác thực lại” không tự ngăn tráo thông tin giao dịch sau đó. Với hành động như chuyển tiền, hệ thống cần đảm bảo người dùng xác nhận đúng người nhận và số tiền theo cơ chế phù hợp.
+"Just having re-authenticated" does not prevent tampering with transaction details afterward. For actions like money transfers, the system must ensure the user confirms the exact recipient and amount using an appropriate mechanism.
 
-## 9. Ranh giới tin cậy và các đường tấn công
+## 9. Trust boundaries and attack paths
 
-| Đường tấn công | Điều gì bị lợi dụng? | Ảnh hưởng tới client/authenticator | Hướng bảo vệ |
+| Attack vector | What is exploited? | Impact on client/authenticator | Mitigation direction |
 |---|---|---|---|
-| **Phishing** | Trang giả yêu cầu mật khẩu hoặc mã OTP | Client giả thu bí mật người dùng nhập | Dùng xác thực gắn origin như WebAuthn, kiểm tra miền, giảm đường dự phòng yếu |
-| **Replay** | Dùng lại mã hoặc response đã chặn được | Bằng chứng không gắn challenge/phiên hoặc không tiêu thụ | Challenge ngẫu nhiên một lần, thời hạn ngắn, chống tái sử dụng |
-| **Credential stuffing** | Mật khẩu tái sử dụng bị lộ từ nơi khác | Kẻ tấn công không cần chiếm authenticator gốc | Passkey/MFA, kiểm tra mật khẩu lộ, giới hạn thử, giám sát |
-| **Push fatigue** | Liên tục gửi yêu cầu MFA để người dùng bấm đồng ý | Authenticator push nhận yêu cầu ngoài ý muốn | Hạn chế số push, ngữ cảnh rõ ràng, number matching hoặc đổi phương thức |
-| **Đánh cắp phiên/token** | XSS, malware, log rò rỉ hoặc cookie yếu | Không cần xác thực lại nếu có phiên sử dụng được | HttpOnly/Secure/SameSite phù hợp, giảm XSS/CSRF, thời hạn, thu hồi |
-| **XSS trong RP thật** | Mã độc chạy cùng origin tin cậy | Có thể gọi API trong phiên hoặc yêu cầu thao tác khi người dùng hiện diện | Chống XSS, CSP phù hợp, xác nhận giao dịch và phân quyền |
-| **Đăng ký authenticator trái phép** | Phiên bị chiếm để thêm passkey/MFA mới | Kẻ gian gắn credential của mình vào tài khoản | Re-auth/step-up, thông báo thay đổi, giám sát và thu hồi |
-| **Khôi phục tài khoản yếu** | Hỗ trợ viên hoặc đường reset thiếu kiểm tra | Vượt qua authenticator mạnh bằng kênh khác | Recovery có bảo đảm tương xứng, ghi log, kiểm tra trạng thái |
-| **Lộ khóa riêng/chứng chỉ** | Khóa dịch vụ lưu sai chỗ hoặc bị sao chép | Kẻ tấn công trình bằng chứng như dịch vụ thật | KMS/HSM hoặc vùng khóa bảo vệ, vòng đời và thu hồi |
+| **Phishing** | Fake site prompts for password or OTP code | Spoofed client captures user-entered secrets | Use origin-bound auth like WebAuthn, domain checks, reduce weak fallbacks |
+| **Replay** | Reusing an intercepted code or response | Evidence not bound to challenge/session or not consumed | Single-use random challenges, short TTL, anti-reuse controls |
+| **Credential stuffing** | Reused passwords leaked elsewhere | Attacker does not need original authenticator | Passkeys/MFA, breached-password checks, rate limits, monitoring |
+| **Push fatigue** | Repeatedly sending MFA prompts until user approves | Push authenticator receives unwanted prompts | Rate-limit pushes, clear context, number matching, or switch methods |
+| **Session/token theft** | XSS, malware, leaked logs, or weak cookies | No re-authentication needed while session stays usable | Proper HttpOnly/Secure/SameSite, mitigate XSS/CSRF, expiration, revocation |
+| **XSS on real RP** | Malicious script runs on trusted origin | Can invoke APIs within session or prompt user-present actions | Prevent XSS, strict CSP, transaction confirmation, and authorization |
+| **Unauthorized authenticator enrollment** | Hijacked session used to add new passkey/MFA | Attacker attaches their own credential to the account | Re-auth/step-up, change notifications, monitoring, and revocation |
+| **Weak account recovery** | Support agent or reset flow lacks verification | Bypasses strong authenticator via side channel | Commensurate recovery assurance, audit logs, status checks |
+| **Private key/certificate exposure** | Service keys stored insecurely or copied | Attacker presents evidence impersonating real service | KMS/HSM or protected key stores, lifecycle management, and revocation |
 
-### Đừng nhầm xác thực thành phân quyền
+### Do not confuse authentication with authorization
 
-Ví dụ, người dùng A xác thực WebAuthn thành công nhưng gọi:
+For example, user A succeeds with WebAuthn authentication and calls:
 
 ~~~http
 GET /api/invoices/other-user-invoice
 Authorization: Bearer <access_token>
 ~~~
 
-API phải kiểm tra token **đúng đối tượng nhận**, còn hiệu lực và có quyền đọc **hóa đơn cụ thể**. Một passkey hợp lệ không cho A quyền đọc hóa đơn của B. Tương tự, client không thể tự tuyên bố \`role=admin\` rồi được server chấp nhận.
+The API must verify that the token has the **correct audience**, is still valid, and is authorized to read that **specific invoice**. A valid passkey does not grant A permission to read B's invoices. Likewise, the client cannot simply declare `role=admin` and have the server accept it.
 
-### Đừng nhầm thiết bị tin cậy với giao dịch tin cậy
+### Do not confuse a trusted device with a trusted transaction
 
-Người dùng có thể xác thực thành công trên điện thoại bị cài ứng dụng độc hại; ứng dụng đó có thể đổi địa chỉ nhận tiền sau khi người dùng xác thực. Bằng chứng cho danh tính và bằng chứng cho **ý định thực hiện một hành động cụ thể** là hai yêu cầu liên quan nhưng khác nhau.
+A user can authenticate successfully on a phone infected with malware; that malware could swap the payout address after the user authenticates. Proof of identity and proof of **intent to execute a specific action** are two related yet distinct requirements.
 
-## 10. Đăng ký, thay thế và thu hồi authenticator
+## 10. Authenticator enrollment, replacement, and revocation
 
-Authenticator được dùng trong đăng nhập chỉ sau khi nó được **liên kết hợp lệ với tài khoản**. Giai đoạn đăng ký (enrollment) nhạy cảm tương đương việc cấp thêm một phương thức đăng nhập cho người dùng.
+An authenticator can be used for login only after it is **validly linked to an account**. Enrollment is as sensitive as granting a user an additional login method.
 
-### Đăng ký ban đầu
+### Initial enrollment
 
-Một quy trình tiêu biểu:
+A typical workflow:
 
-1. Xác minh tài khoản đang ở trạng thái cho phép đăng ký, người yêu cầu có quyền và đã đạt mức xác thực cần thiết.
-2. Khởi tạo một yêu cầu đăng ký riêng, có nonce/challenge ngẫu nhiên và thời hạn.
-3. Dùng cơ chế phù hợp: tạo bí mật TOTP và trao đổi qua kênh bảo vệ, hoặc yêu cầu authenticator tạo credential WebAuthn mới.
-4. Server kiểm tra bằng chứng đăng ký, nguồn gốc, định danh và chính sách; **không chỉ lưu dữ liệu mà client tự gửi**.
-5. Liên kết credential vào đúng tài khoản và ghi sự kiện audit; thông báo thay đổi qua kênh phù hợp.
+1. Verify the account is eligible for enrollment, the requester is authorized, and the required authentication level is satisfied.
+2. Initiate a dedicated enrollment request with a random nonce/challenge and an expiration window.
+3. Use the appropriate mechanism: generate a TOTP secret and exchange it over a protected channel, or instruct the authenticator to create a new WebAuthn credential.
+4. The server validates registration evidence, origin, identity, and policy; **never blindly store data self-reported by the client**.
+5. Link the credential to the correct account, record an audit event, and send a change notification via an appropriate channel.
 
-Với WebAuthn, server thường lưu **credential ID và khóa công khai** kèm metadata phục vụ chính sách. Server không cần và không nên nhận khóa riêng. Với TOTP, server và ứng dụng authenticator cần chia sẻ bí mật, nên bí mật TOTP phải được lưu dưới cơ chế bảo vệ phù hợp và tránh hiển thị lại sau thiết lập.
+With WebAuthn, the server typically stores the **credential ID and public key** alongside metadata for policy enforcement. The server neither needs nor should receive the private key. With TOTP, the server and authenticator app must share the secret, so the TOTP secret must be stored under proper protection and never exposed again after setup.
 
-### Đăng ký bổ sung hoặc thay thế
+### Adding or replacing authenticators
 
-Khi thêm passkey hoặc thiết bị MFA mới, cần cân nhắc **xác thực lại ở mức đủ mạnh** và xác nhận ý định. Nếu không, một phiên web bị lấy cắp có thể trở thành quyền sở hữu tài khoản lâu dài thông qua việc kẻ tấn công gắn authenticator của họ.
+When adding a new passkey or MFA device, consider requiring **sufficiently strong re-authentication** and intent confirmation. Otherwise, a stolen web session can become persistent account ownership when an attacker attaches their own authenticator.
 
-Khi mất thiết bị:
+When a device is lost:
 
-- Thu hồi credential hoặc thiết bị cụ thể thay vì vô hiệu hóa bừa mọi phương thức còn hoạt động.
-- Sử dụng quy trình khôi phục có mức bảo đảm phù hợp với quyền tài khoản.
-- Rà soát phiên, token và các credential vừa đăng ký.
-- Thông báo thay đổi và lưu dấu vết để chủ tài khoản có thể phát hiện bất thường.
+- Revoke the specific credential or device rather than indiscriminately disabling all active methods.
+- Use a recovery workflow with an assurance level commensurate with the account's privileges.
+- Review active sessions, tokens, and recently registered credentials.
+- Notify of changes and preserve audit trails so the account owner can detect anomalies.
 
-Nếu chỉ còn một authenticator, thiết kế cần dự trù đường khôi phục ngay từ đầu. Nhưng **không được để đường khôi phục yếu biến một authenticator chống phishing thành hình thức bảo vệ mang tính biểu tượng**.
+If only one authenticator remains, the design must plan recovery paths from the outset. However, **never let a weak recovery path turn a phishing-resistant authenticator into purely symbolic protection**.
 
-### Liên kết IdP và tài khoản
+### IdP and account linking
 
-Khi client hỗ trợ “đăng nhập với nhà cung cấp danh tính”, nó có thể chuyển hướng đến IdP; authenticator (ví dụ passkey) được sử dụng **ở IdP**. Ứng dụng nhận kết quả liên kết theo giao thức như OIDC, kiểm tra issuer/audience, nonce/state và các điều kiện liên quan trước khi gắn với tài khoản cục bộ.
+When a client supports "Sign in with an Identity Provider", it may redirect to the IdP; the authenticator (e.g., passkey) is used **at the IdP**. The application receives the federated result via a protocol such as OIDC, validates issuer/audience, nonce/state, and relevant conditions before linking to a local account.
 
-Không tự động ghép tài khoản chỉ vì hai bên trả về email giống nhau. Trong OIDC, cặp **issuer + subject (iss, sub)** là cơ sở định danh ổn định hơn trong phạm vi nhà phát hành, sau khi đã kiểm tra token đúng cách. Việc liên kết vẫn cần kiểm tra quyền kiểm soát của tài khoản đích và ý định người dùng.
+Do not automatically merge accounts merely because both parties return the same email address. In OIDC, the **(issuer, subject) (`iss`, `sub`)** pair provides a more stable identifier within the issuer's scope once the token is properly verified. Linking must still verify control of the target account and user intent.
 
-## 11. Thiết kế server: kiểm chứng bằng chứng và cấp phiên
+## 11. Server design: verifying evidence and issuing sessions
 
-Hãy xem xét một API xử lý **WebAuthn assertion** đã được client gửi về. Mã giả sau nhấn mạnh các bước tin cậy; không thay thế thư viện WebAuthn chuẩn:
+Consider an API processing a **WebAuthn assertion** submitted by the client. The following pseudocode highlights trust steps and does not replace a standard WebAuthn library:
 
 ~~~typescript
 async function finishPasskeyLogin(request) {
-  // Challenge và phiên đăng nhập đang chờ do server tạo, có thời hạn.
+  // Challenge and pending login session created by the server with expiration.
   const pending = await loadPendingChallenge(request.challengeSessionId);
   if (!pending || pending.expired || pending.used) {
     return authenticationFailed();
   }
 
-  // Tìm credential đã đăng ký bằng ID không tin cậy từ request;
-  // chỉ sử dụng public key và chính sách lấy từ kho dữ liệu đáng tin cậy.
+  // Look up registered credential using untrusted ID from request;
+  // use only public key and policy retrieved from trusted storage.
   const credential = await findRegisteredCredential(request.credentialId);
   if (!credential || credential.revoked) {
     return authenticationFailed();
@@ -367,7 +367,7 @@ async function finishPasskeyLogin(request) {
   });
   if (!assertion.verified) return authenticationFailed();
 
-  // Việc tiêu thụ challenge phải chống đua tranh và chỉ dùng được một lần.
+  // Challenge consumption must be race-free and single-use.
   const consumed = await consumeChallengeAtomically(pending.id);
   if (!consumed) return authenticationFailed();
 
@@ -376,77 +376,77 @@ async function finishPasskeyLogin(request) {
     return authenticationFailed();
   }
 
-  // Còn phải áp dụng kiểm soát rủi ro, yêu cầu MFA/step-up bổ sung
-  // nếu chính sách riêng của hệ thống đòi hỏi.
+  // Also apply risk controls and require additional MFA/step-up
+  // if system-specific policy demands it.
   return issueSession(account.id, { method: "webauthn", uv: true });
 }
 ~~~
 
-\`expectedOrigin\` và \`expectedRPID\` phải đến từ **cấu hình tin cậy**, không lấy nguyên giá trị client tự gửi. Server cần áp dụng kiểm soát trạng thái challenge và credential một cách nhất quán, kể cả khi có hai yêu cầu đến đồng thời. Trong sản phẩm thực tế, thư viện và API cung cấp nhiều tham số khác; hãy tuân thủ tài liệu và giao thức cụ thể, đồng thời lưu thông tin cần thiết để đánh giá tín hiệu clone/sign counter khi phù hợp.
+`expectedOrigin` and `expectedRPID` must come from **trusted configuration**, never raw values submitted by the client. The server must enforce challenge and credential state consistently, even when two requests arrive concurrently. In production, libraries and APIs expose additional parameters; follow protocol specifications and store necessary data to evaluate clone/sign counter signals when appropriate.
 
-**Lỗi phổ biến:** sau khi verifier đồng ý, client lưu \`isLoggedIn=true\` vào local storage và backend tin cờ này ở mỗi request. Backend phải dựa trên **phiên hoặc token có thể xác minh**, không dựa trên trạng thái giao diện.
+**Common mistake:** after the verifier accepts, the client stores `isLoggedIn=true` in local storage and the backend trusts that flag on every request. The backend must rely on **verifiable sessions or tokens**, not UI state.
 
-### Phiên sau xác thực
+### Post-authentication sessions
 
-Một phiên web có thể dùng cookie \`Secure\`, \`HttpOnly\`, \`SameSite\` phù hợp; cần cân nhắc session fixation, XSS, CSRF, thời hạn và đăng xuất. Với access token, dịch vụ phải xác minh issuer, audience, thời hạn và phạm vi áp dụng; khi trạng thái tài khoản thay đổi, cần chiến lược thu hồi/hết hạn thích hợp.
+A web session may use cookies with appropriate `Secure`, `HttpOnly`, and `SameSite` flags; session fixation, XSS, CSRF, lifetime, and logout must all be considered. For access tokens, the service must verify issuer, audience, expiration, and scope; when account state changes, an appropriate revocation/expiration strategy is required.
 
-**WebAuthn bảo vệ lúc tạo bằng chứng xác thực**; nó không tự bảo vệ mọi token được phát hành sau đó. Nếu attacker lấy được bearer token còn hạn, họ có thể dùng token trong giới hạn mà hệ thống chấp nhận, ngay cả khi họ không có passkey.
+**WebAuthn protects the creation of authentication evidence**; it does not automatically protect every token issued afterward. If an attacker obtains a valid bearer token, they can use it within whatever limits the system accepts, even without possessing the passkey.
 
-## 12. Tình huống thực hành: đăng nhập cổng quản trị
+## 12. Practical scenario: admin portal login
 
-**Bối cảnh:** Một doanh nghiệp có cổng quản trị tài khoản nhân sự. Quản trị viên dùng laptop có trình duyệt, điện thoại có TOTP và khóa bảo mật hỗ trợ passkey. Tài khoản có quyền tạo người dùng, chỉnh vai trò và xuất dữ liệu.
+**Context:** An enterprise operates an HR account administration portal. Administrators use a browser on a laptop, a phone with TOTP, and a passkey-capable security key. The account has privileges to create users, modify roles, and export data.
 
-**Thiết kế yêu cầu:**
+**Design requirements:**
 
-| Thao tác | Client | Authenticator | Server cần kiểm tra |
+| Operation | Client | Authenticator | What the server must verify |
 |---|---|---|---|
-| Đăng nhập vào cổng | Trình duyệt tại miền chính thức | Passkey với UV phù hợp | Challenge, origin, RP ID, chữ ký, account status |
-| Thêm authenticator mới | Trình duyệt trong phiên hiện tại | Authenticator hiện có để xác thực lại, sau đó authenticator mới | Quyền sở hữu tài khoản, ý định thêm, kết quả đăng ký mới |
-| Xem danh sách nhân viên | Trình duyệt gọi API | Phiên/token từ đăng nhập trước | Tính hợp lệ phiên và quyền xem dữ liệu |
-| Cấp quyền quản trị cho người khác | Client hiển thị người nhận và quyền dự định cấp | Step-up phù hợp và xác nhận ngữ cảnh | Quyền cấp vai trò, mức xác thực, chống thay đổi giao dịch |
-| Mất khóa bảo mật | Client thực hiện quy trình khôi phục | Phương thức còn lại hoặc quy trình xác minh được kiểm soát | Mức bảo đảm phục hồi, thu hồi credential bị mất |
+| Portal login | Browser on official domain | Passkey with appropriate UV | Challenge, origin, RP ID, signature, account status |
+| Add new authenticator | Browser within current session | Existing authenticator to re-auth, then new authenticator | Account ownership, intent to enroll, new registration result |
+| View employee list | Browser calling API | Session/token from prior login | Session validity and data viewing permission |
+| Grant admin role to someone | Client shows recipient and intended role | Appropriate step-up and context confirmation | Role-granting permission, auth level, anti-tampering on transaction |
+| Lost security key | Client executes recovery flow | Remaining method or controlled verification flow | Recovery assurance level, revocation of lost credential |
 
-### Phân tích hai tấn công
+### Analysis of two attacks
 
-**Tấn công A — Trang giả lấy mật khẩu và TOTP.** Kẻ tấn công gửi đường dẫn \`https://portal-login.example.invalid\` giống trang thật. Người dùng nhập mật khẩu và TOTP; kẻ tấn công có thể chuyển tiếp chúng trong thời gian còn hiệu lực. Nếu tài khoản sử dụng WebAuthn với ràng buộc origin/RP ID đúng cách cho đăng nhập, trang giả thường không thể lấy assertion hợp lệ cho miền thật. Tuy vậy, các đường đăng nhập hoặc khôi phục dự phòng yếu vẫn cần được kiểm soát.
+**Attack A — Phishing site capturing password and TOTP.** An attacker sends a link to `https://portal-login.example.invalid` mimicking the real site. The user enters password and TOTP; the attacker can relay them while valid. If the account uses WebAuthn with proper origin/RP ID binding for login, the phishing site generally cannot obtain a valid assertion for the real domain. Even so, weak fallback login or recovery paths must still be locked down.
 
-**Tấn công B — Phiên đã đăng nhập bị chiếm.** Kẻ tấn công khai thác XSS trên cổng thật, gọi API tạo quản trị viên mới bằng phiên nạn nhân. WebAuthn trước đó vẫn có thể xác thực chính xác chủ tài khoản. Biện pháp bổ sung là chống XSS, phân quyền, step-up gần thao tác và xác nhận nội dung hành động có rủi ro cao.
+**Attack B — Hijacked authenticated session.** An attacker exploits XSS on the real portal, calling the API to create a new admin using the victim's session. WebAuthn earlier still accurately verified the account owner. Additional defenses include XSS prevention, authorization checks, step-up close to the action, and content confirmation for high-risk actions.
 
-**Kết luận của tình huống:** cần bảo vệ cả **bằng chứng lúc đăng nhập** và **cách ứng dụng sử dụng quyền sau đăng nhập**.
+**Scenario takeaway:** both **the evidence at login** and **how the application exercises privileges post-login** must be protected.
 
-## 13. Checklist triển khai và kiểm thử
+## 13. Implementation and testing checklist
 
-- [ ] Vẽ được chủ thể, client, authenticator, verifier, RP/IdP và API tài nguyên.
-- [ ] Client chỉ trình yêu cầu; mọi quyết định xác thực và quyền nhạy cảm đều ở phía tin cậy.
-- [ ] Không ghi mật khẩu, OTP, khóa riêng, challenge dùng để xác thực hoặc token bí mật vào log.
-- [ ] Mật khẩu được truyền qua HTTPS và lưu bằng KDF có salt, có chống dò đoán và credential stuffing.
-- [ ] TOTP/push có giới hạn thử, thời gian, tái sử dụng và chống lạm dụng phù hợp.
-- [ ] WebAuthn xác minh challenge, origin, RP ID, credential, chữ ký, UP/UV và trạng thái tài khoản.
-- [ ] Khóa riêng passkey không được gửi đến server; thông tin thiết bị/attestation tuân thủ chính sách riêng tư.
-- [ ] Yêu cầu đăng ký và thu hồi authenticator phải có đủ bằng chứng và quyền.
-- [ ] Khôi phục tài khoản không cho phép hạ cấp âm thầm cơ chế xác thực mạnh.
-- [ ] MFA và step-up dựa trên rủi ro, phân biệt nhiều yếu tố với nhiều bước cùng một yếu tố.
-- [ ] Token/phiên sau đăng nhập được bảo vệ, hết hạn và thu hồi theo thiết kế.
-- [ ] API kiểm tra quyền trên tài nguyên cụ thể, không chỉ kiểm tra người dùng đã đăng nhập.
-- [ ] Kiểm thử phishing, replay, challenge cũ, trạng thái tài khoản bị khóa và client tự sửa dữ liệu.
-- [ ] Kiểm thử đăng ký thêm credential khi phiên bị chiếm, mất thiết bị và liên kết IdP sai.
+- [ ] Map out claimant, client, authenticator, verifier, RP/IdP, and resource APIs.
+- [ ] Client only submits requests; all authentication decisions and sensitive permissions reside on the trusted side.
+- [ ] Never log passwords, OTPs, private keys, authentication challenges, or secret tokens.
+- [ ] Transmit passwords over HTTPS and store them with a salted KDF, with brute-force and credential stuffing protections.
+- [ ] TOTP/push enforces attempt limits, time windows, anti-reuse, and abuse protections.
+- [ ] WebAuthn verifies challenge, origin, RP ID, credential, signature, UP/UV, and account status.
+- [ ] Passkey private keys are never sent to the server; device/attestation info complies with privacy policies.
+- [ ] Authenticator enrollment and revocation require sufficient evidence and authorization.
+- [ ] Account recovery never silently downgrades strong authentication mechanisms.
+- [ ] MFA and step-up are risk-based, distinguishing multiple factors from multiple steps of the same factor.
+- [ ] Post-login tokens/sessions are protected, expired, and revoked by design.
+- [ ] APIs verify authorization on specific resources, not just whether the user is logged in.
+- [ ] Test phishing, replay, stale challenges, locked account states, and client-tampered payloads.
+- [ ] Test enrolling extra credentials from a hijacked session, lost devices, and improper IdP linking.
 
-### Tự kiểm tra
+### Self-check
 
-**Câu 1.** Trong WebAuthn, browser và authenticator làm công việc gì khác nhau?  
-*Gợi ý:* Browser/client kết nối RP với API authenticator, gắn ngữ cảnh origin; authenticator sử dụng khóa riêng để tạo bằng chứng, server kiểm tra bằng khóa công khai và chính sách.
+**Question 1.** In WebAuthn, what different jobs do the browser and the authenticator perform?  
+*Hint:* The browser/client bridges the RP and the authenticator API while enforcing origin context; the authenticator uses the private key to generate evidence, and the server validates it with the public key and policy.
 
-**Câu 2.** Vì sao nhập đúng OTP không bảo đảm chống phishing?  
-*Gợi ý:* Mã OTP có thể được chuyển tiếp đến website thật trong thời gian còn hiệu lực; mã thường không ràng buộc mật mã với origin.
+**Question 2.** Why does entering a valid OTP not guarantee phishing resistance?  
+*Hint:* An OTP code can be relayed to the real website while still valid; the code is typically not cryptographically bound to the origin.
 
-**Câu 3.** Một passkey đăng nhập thành công nhưng API trả dữ liệu của tài khoản khác. Sai ở đâu?  
-*Gợi ý:* Phân quyền cấp đối tượng tại API; thành công trong xác thực không tự trao quyền đọc mọi tài nguyên.
+**Question 3.** A passkey login succeeds, yet an API returns another account's data. Where is the bug?  
+*Hint:* Object-level authorization at the API; succeeding at authentication does not grant permission to read all resources.
 
-**Câu 4.** Tại sao thao tác thêm passkey mới cần xác thực lại?  
-*Gợi ý:* Một phiên bị đánh cắp có thể bị lợi dụng để gắn credential của kẻ tấn công vào tài khoản và duy trì quyền truy cập.
+**Question 4.** Why does adding a new passkey require re-authentication?  
+*Hint:* A stolen session could be abused to attach an attacker's credential to the account and maintain persistent access.
 
-## Ghi nhớ
+## Key takeaways
 
-**Client** tạo trải nghiệm và vận chuyển thông điệp; **authenticator** sử dụng bí mật hoặc khóa để tạo bằng chứng; **verifier** quyết định bằng chứng đó có hợp lệ trong đúng bối cảnh hay không. Bảo vệ danh tính đòi hỏi ranh giới tin cậy rõ ràng giữa ba vai trò, từ credential và thiết bị đến challenge, token và phiên.
+The **client** renders the experience and transports messages; the **authenticator** uses a secret or key to generate evidence; the **verifier** decides whether that evidence is valid in the proper context. Protecting identities requires clear trust boundaries among these three roles—from credentials and devices to challenges, tokens, and sessions.
 
-Mật khẩu và OTP có thể bị lộ hoặc chuyển tiếp; WebAuthn/passkey có cơ chế chống phishing nhờ ràng buộc origin/RP ID và chứng minh bằng khóa riêng, nhưng vẫn cần bảo vệ client, quản lý credential, khôi phục an toàn, kiểm soát phiên và phân quyền tài nguyên. Khi thiết kế một authentication flow, hãy luôn hỏi: **Ai tạo bằng chứng? Bằng chứng gắn với yêu cầu nào? Ai xác minh? Và sau khi xác minh, chủ thể thực sự được phép làm gì?**
+Passwords and OTPs can be leaked or relayed; WebAuthn/passkeys provide phishing resistance through origin/RP ID binding and private-key proofs, yet still require client protection, credential management, secure recovery, session controls, and resource authorization. When designing an authentication flow, always ask: **Who generates the evidence? Which request is it bound to? Who verifies it? And after verification, what is the principal actually allowed to do?**

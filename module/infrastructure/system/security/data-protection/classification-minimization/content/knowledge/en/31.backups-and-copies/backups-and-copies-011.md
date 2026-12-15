@@ -1,176 +1,176 @@
-# Đối soát bản sao
+# Data Copy Reconciliation
 
-Trong chương **Backup và bản sao** của module **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**, **đối soát bản sao** (*data copy reconciliation*) là quá trình có kiểm soát nhằm xác định **những bản dữ liệu nào theo chính sách phải tồn tại, được phép tồn tại hoặc phải được xóa**, sau đó so sánh với **những bản sao thực tế có thể quan sát và kiểm chứng được** trong hệ thống. Mục tiêu không chỉ là xác nhận backup hoạt động, mà còn phát hiện bản thừa, bản thiếu, bản không có owner, sai classification, sai quyền truy cập, sai retention hoặc vẫn còn sau khi dữ liệu đã được xử lý xóa.
+In the **Backups and Copies** chapter of the **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION** module, **data copy reconciliation** is the controlled process of determining **which data copies must exist, are permitted to exist, or must be deleted under policy**, and then comparing that against **the actual copies observable and verifiable** across the system. The goal is not merely confirming that backups run, but detecting excess copies, missing copies, unowned copies, misclassifications, improper access permissions, wrong retention, or copies remaining after data deletion has been processed.
 
-Một đơn hàng có thể được giữ trong database chính, read replica, bản backup, snapshot, object storage, search index, cache, log, data warehouse, môi trường test, file export, attachment và hệ thống đối tác. Nếu khách hàng được xử lý yêu cầu xóa hợp lệ, xóa một row ở database chính **không đảm bảo** các bản kia đã ngừng được phục vụ hoặc đã bị xóa theo chính sách. Ngược lại, backup hoặc chứng từ đang được giữ theo nghĩa vụ hợp lệ cũng không nên bị xóa chỉ vì pipeline đối soát phát hiện chúng “cũ”.
+An order may reside in the primary database, read replicas, backups, snapshots, object storage, search indexes, caches, logs, data warehouses, test environments, export files, attachments, and partner systems. When a customer's valid deletion request is fulfilled, deleting a single row in the primary database **does not guarantee** that those other copies have stopped being served or have been deleted per policy. Conversely, backups or accounting records preserved under valid obligations should not be deleted simply because a reconciliation pipeline finds them “old.”
 
-Bài này đặt hoạt động đối soát trong toàn bộ vòng đời mà module đề cập: **kiểm kê, phân loại, nhãn, C/I/A, purpose limitation, masking, giảm thu thập, hạn chế chia sẻ, retention, deletion và bảo vệ log, backup, test data**. Bài dùng mô hình kỹ thuật và thời hạn minh họa, **không áp đặt thời hạn lưu hay kết luận pháp lý chung** cho tất cả dữ liệu; data owner và các vai trò có thẩm quyền cần xác nhận các nghĩa vụ cụ thể.
+This lesson situates reconciliation across the entire lifecycle addressed by the module: **inventory, classification, labeling, C/I/A, purpose limitation, masking, collection minimization, sharing restrictions, retention, deletion, and protecting logs, backups, and test data**. It uses illustrative technical models and durations and **does not impose universal retention periods or legal conclusions** for all data; data owners and competent authorities must confirm specific obligations.
 
-> **Nguyên tắc:** Đối soát không phải “đếm xem có bao nhiêu file giống nhau”. Nó là việc so khớp **policy-desired state**, **observed state**, **danh tính/phiên bản của bản sao**, **nhãn và nghĩa vụ**, **bằng chứng kỹ thuật**, **độ tin cậy/giới hạn quan sát** và **kế hoạch khắc phục an toàn**. Không tìm thấy một bản sao qua một query bị thiếu quyền **không chứng minh bản đó đã được xóa**.
+> **Principle:** Reconciliation is not “counting how many identical files exist.” It is matching **policy-desired state**, **observed state**, **copy identity/version**, **labels and obligations**, **technical evidence**, **confidence/observation boundaries**, and a **safe remediation plan**. Failing to find a copy via an under-privileged query **does not prove that the copy was deleted**.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích khác biệt giữa **copy reconciliation**, backup integrity, restore test, data discovery, lineage, retention review và deletion verification.
-2. Xây dựng sơ đồ bản sao cho **database replica, snapshot, backup, file export, cache, index, log, BI, object versions, test data và recipient-controlled copies**.
-3. Xác định **authoritative sources**, policy version và desired state của từng record family/copy category.
-4. Thiết kế **copy inventory, copy ledger và evidence metadata** đủ để so khớp mà không nhân bản raw payload.
-5. Phân biệt **MISSING_EXPECTED, UNEXPECTED_COPY, VERSION_MISMATCH, LABEL_DRIFT, ACCESS_DRIFT, RETENTION_DRIFT, DELETION_PENDING, UNKNOWN** và trạng thái hợp lệ.
-6. Hiểu hạn chế của **snapshots, immutable backups, object versioning, CDC lag, cache TTL, asynchronous replication và offline endpoints**.
-7. Thiết kế đối soát dựa trên **data identity, scope, version/lineage, timestamp, digest, location, owner, classification và effective access**.
-8. Áp dụng **retention, legal hold, correction, deletion tombstones** và chính sách restore không hồi sinh dữ liệu đã xóa hợp lệ.
-9. Tạo **reconciliation plan**, kiểm soát destructive remediation, idempotency, retry, evidence và human review.
-10. Viết ví dụ **SQL, YAML policy, Java/Spring Boot, pseudocode và Mermaid** mô tả pipeline.
-11. Thiết kế chỉ số coverage, độ trễ, drift, restore test, kiểm thử bảo mật và tình huống ứng phó.
-12. Báo cáo kết quả một cách trung thực, phân biệt bản đã kiểm chứng với bản **chưa quan sát được hoặc do bên nhận ngoài quyền quản trị**.
+1. Explain differences among **copy reconciliation**, backup integrity, restore testing, data discovery, lineage, retention review, and deletion verification.
+2. Build a copy map covering **database replicas, snapshots, backups, file exports, caches, indexes, logs, BI, object versions, test data, and recipient-controlled copies**.
+3. Identify **authoritative sources**, policy versions, and desired state for each record family and copy category.
+4. Design a **copy inventory, copy ledger, and evidence metadata** sufficient for matching without duplicating raw payloads.
+5. Distinguish **MISSING_EXPECTED, UNEXPECTED_COPY, VERSION_MISMATCH, LABEL_DRIFT, ACCESS_DRIFT, RETENTION_DRIFT, DELETION_PENDING, UNKNOWN**, and compliant states.
+6. Understand limitations of **snapshots, immutable backups, object versioning, CDC lag, cache TTLs, asynchronous replication, and offline endpoints**.
+7. Design reconciliation around **data identity, scope, version/lineage, timestamp, digest, location, owner, classification, and effective access**.
+8. Apply **retention, legal holds, corrections, deletion tombstones**, and restore policies that prevent resurrecting validly deleted data.
+9. Create a **reconciliation plan** governing destructive remediation, idempotency, retries, evidence, and human review.
+10. Write **SQL, YAML policies, Java/Spring Boot, pseudocode, and Mermaid** examples describing the pipeline.
+11. Design coverage, lag, drift, and restore-test metrics, security tests, and incident response playbooks.
+12. Report results candidly, separating verified copies from **unobservable copies or copies held by recipients outside organizational control**.
 
-## 2. Khái niệm: bản sao và đối soát bản sao
+## 2. Concepts: data copies and data copy reconciliation
 
-Một **bản sao dữ liệu** là một biểu diễn có thể tồn tại độc lập hoặc được phục vụ từ một tài sản dữ liệu khác, ví dụ record trong replica, object snapshot, file CSV, index document, cache entry, lưu trữ của đối tác hoặc bản phục hồi. Không phải mọi biểu diễn đều có nội dung byte-identical: có bản raw, bản masked, aggregate, transformed, compressed, encrypted, pseudonymous hoặc chỉ chứa metadata.
+A **data copy** is a representation that can exist independently or be served from another data asset—such as a record in a replica, an object snapshot, a CSV file, an index document, a cache entry, partner storage, or a restored instance. Not every representation has byte-identical contents: copies may be raw, masked, aggregated, transformed, compressed, encrypted, pseudonymous, or metadata-only.
 
-**Đối soát bản sao** hỏi bốn câu:
+**Data copy reconciliation** asks four questions:
 
-- **Expected:** Theo nghiệp vụ và chính sách hiện hành, bản nào phải hoặc được phép tồn tại?
-- **Observed:** Các hệ thống báo đang có những bản nào, ở phiên bản nào, dưới quyền và retention nào?
-- **Difference:** Bản nào thừa/thiếu/sai và kết quả quan sát đáng tin đến mức nào?
-- **Action:** Ai được phép sửa/xóa/khôi phục/giới hạn quyền, và làm sao xác minh kết quả?
+- **Expected:** Under current business rules and policy, which copies must or may exist?
+- **Observed:** Which copies do systems report as existing, at which versions, and under which permissions and retention?
+- **Difference:** Which copies are redundant, missing, or misconfigured, and how trustworthy are the observations?
+- **Action:** Who is authorized to fix, delete, restore, or restrict permissions, and how are outcomes verified?
 
-### 2.1. Không mặc định nhiều bản sao là sai
+### 2.1. Do not assume multiple copies are always wrong
 
-Read replica có thể phục vụ availability; backup cần cho recovery; một hồ sơ đang hold có thể cần bảo toàn. Vấn đề là **bản sao có mục đích/owner/TTL/nhãn/quyền rõ không**, chứ không phải cứ có hơn một bản là vi phạm.
+Read replicas support availability; backups support recovery; records under legal hold require preservation. The question is whether each **copy has a clear purpose, owner, TTL, label, and permissions**—not simply whether more than one copy exists.
 
-### 2.2. Không phải bản sao nào cũng giống bản gốc
+### 2.2. Not every copy looks like the original
 
-Một daily aggregate có thể là output dẫn xuất, không chứa raw phone; nhưng vẫn có thể suy ngược ở nhóm nhỏ. Một HMAC ID có thể liên kết với dữ liệu cá nhân khi biết key. Cần theo dõi representation, lineage và khả năng tái nhận diện.
+A daily aggregate may be a derived output without raw phone numbers, yet still allow inference on small groups. An HMAC ID can still link back to personal data when the key is known. Track representation, lineage, and re-identification risk.
 
-### 2.3. Đối soát là quá trình liên tục
+### 2.3. Reconciliation is a continuous process
 
-Một lần scan có thể cho kết quả đúng lúc 09:00, nhưng 09:05 job mới tạo export hoặc replication chưa kịp cập nhật. Cần lịch, trigger, watermark và phân loại trạng thái chờ, không dựa vào một ảnh chụp như chân lý vĩnh viễn.
+A scan may look accurate at 09:00, while at 09:05 a new job generates an export or replication lags behind. Schedules, triggers, watermarks, and pending-state classifications are required rather than treating one snapshot as eternal truth.
 
-## 3. Khác biệt với backup, replication, inventory và deletion
+## 3. Differences from backups, replication, inventory, and deletion
 
-| Hoạt động | Câu hỏi chính | Kết quả | Không đủ để kết luận |
+| Activity | Primary question | Output | Insufficient to conclude |
 |---|---|---|---|
-| **Backup** | Có bản dữ liệu giúp khôi phục không? | Backup set/snapshot | Mọi bản sao đều đúng retention |
-| **Restore test** | Có khôi phục đọc/sử dụng được không? | Evidence về recoverability | Không còn dữ liệu đã bị xóa hợp lệ |
-| **Replication** | Có đồng bộ dữ liệu sang nơi khác không? | Replica state/lag | Replica có quyền/nhãn đúng |
-| **Discovery** | Dữ liệu tồn tại ở đâu? | Candidate assets/copies | Có đầy đủ lineage và nghĩa vụ |
-| **Copy inventory** | Những bản nào được ghi nhận? | Catalog/ledger | Registry phản ánh thực tế hoàn toàn |
-| **Reconciliation** | Expected khác observed thế nào? | Diff + evidence + action | Một API thành công nghĩa mọi bản đều xong |
-| **Deletion verification** | Bản có scope đã xóa/ngừng phục vụ thật chưa? | Actual outcome theo copy | Mọi bản không quan sát được đã xóa |
-| **Retention review** | Bản còn căn cứ giữ bao lâu? | Schedule/hold/disposition decision | Vị trí lưu tự tạo quyền giữ |
-| **DLP/content discovery** | Có nội dung nhạy cảm hoặc hành vi chia sẻ cần kiểm soát? | Finding/alert | Biết đủ mọi copy hoặc đã xóa |
+| **Backup** | Are copies available for recovery? | Backup set/snapshot | All copies follow retention |
+| **Restore test** | Can data be restored and used? | Recoverability evidence | No validly deleted data remains |
+| **Replication** | Is data synced elsewhere? | Replica state/lag | Replica has correct permissions/labels |
+| **Discovery** | Where does data reside? | Candidate assets/copies | Complete lineage and obligations |
+| **Copy inventory** | Which copies are registered? | Catalog/ledger | Registry reflects reality completely |
+| **Reconciliation** | How does expected differ from observed? | Diff + evidence + action | One API success means all copies are done |
+| **Deletion verification** | Were in-scope copies actually deleted/stopped from serving? | Actual per-copy outcome | All unobservable copies are deleted |
+| **Retention review** | How long is there a valid basis to keep the copy? | Schedule/hold/disposition decision | Storage location alone grants retention rights |
+| **DLP/content discovery** | Is there sensitive content or sharing needing control? | Findings/alerts | All copies are known or deleted |
 
-### 3.1. Backup chạy xanh không thay đối soát
+### 3.1. Green backup jobs do not replace reconciliation
 
-Một backup job thành công có thể chụp cả tệp export raw không còn purpose hoặc chứa record đã delete đang chờ rotation. Cần inventory scope, retention, restore gate và các bản không mong muốn.
+A successful backup job may sweep up an out-of-purpose raw export file or include deleted records awaiting rotation. Inventory scope, retention, restore gates, and unwanted copies still require checking.
 
-### 3.2. Xóa source không làm bản sao biến mất tự động
+### 3.2. Deleting the source does not erase copies automatically
 
-Database delete có thể propagate tới read replicas theo thời gian, nhưng backup snapshot/CDC DLQ/BI extract hoặc local file có thể giữ bản cũ. Đối soát xác định phạm vi và trạng thái từng nơi.
+Database deletes may propagate to read replicas over time, yet backup snapshots, CDC DLQs, BI extracts, or local files may still keep older versions. Reconciliation maps the scope and state at each location.
 
-### 3.3. Đối soát không tự cấp quyền xóa
+### 3.3. Reconciliation does not grant deletion authority by itself
 
-Một hệ thống phát hiện bản thừa không nên lập tức xóa chứng cứ đang legal hold. Detection/diff và quyết định destructive remediation phải được phân quyền và kiểm soát riêng.
+A system detecting an excess copy must not immediately purge evidence under legal hold. Detection/diffing and destructive remediation decisions require separate authorization and controls.
 
-## 4. Tập hợp nơi tồn tại bản sao
+## 4. Surfaces where copies exist
 
-| Bề mặt | Bản sao hoặc biểu diễn | Điều cần đối soát |
+| Surface | Copy or representation | What to reconcile |
 |---|---|---|
-| Primary database | Bản ghi hiện hành và version lịch sử | Source version, policy, deletion state |
-| Read replicas | Record replication | LSN/watermark, lag, ACL |
-| Standby/failover | Dữ liệu phục hồi vận hành | Snapshot/role/permission state |
-| PITR/WAL/archive logs | Thay đổi lịch sử | Recovery window và retention |
-| Snapshot/backup | Dataset point-in-time | Object set, immutability, restore gate |
+| Primary database | Current records and historical versions | Source version, policy, deletion state |
+| Read replicas | Replicated records | LSN/watermark, lag, ACLs |
+| Standby/failover | Operational recovery data | Snapshot/role/permission state |
+| PITR/WAL/archive logs | Historical changes | Recovery window and retention |
+| Snapshot/backup | Point-in-time dataset | Object set, immutability, restore gates |
 | Object storage | Raw/derived objects, versions, replicas | Buckets, versions, tags, retention |
-| Search index | Documents, highlights, OCR text | Deletion/update propagation và ACL |
-| Caches | Key-value, CDN, application response | TTL, invalidation, stale data |
-| Data warehouse/BI | Snapshots/materialized views/exports | Lineage, field profile, copy owner |
-| Events/queues | Payloads, replay log, DLQ | TTL, retention, consumer replay |
-| Logs/APM | Raw request/response, traces | Logging minimization, log copies |
-| Dev/test/CI | Database dump, fixtures, screenshots | Data sanitization, access/retention |
-| Endpoint | Local download, synced files | Device management/observability limits |
+| Search index | Documents, highlights, OCR text | Deletion/update propagation and ACLs |
+| Caches | Key-value stores, CDNs, app responses | TTLs, invalidation, stale data |
+| Data warehouse/BI | Snapshots/materialized views/exports | Lineage, field profiles, copy owners |
+| Events/queues | Payloads, replay logs, DLQs | TTLs, retention, consumer replay |
+| Logs/APM | Raw requests/responses, traces | Logging minimization, log copies |
+| Dev/test/CI | Database dumps, fixtures, screenshots | Data sanitization, access/retention |
+| Endpoints | Local downloads, synced files | Device management/observability limits |
 | Collaboration/email | Attachments, shared links, versions | Recipients, permissions, holds |
 | AI/ML | Prompts, context, vector indexes, eval data | Provider/derivative/retention scope |
-| Partners/vendors | Received payloads, downstream processing | Contracts, statements, limits |
+| Partners/vendors | Received payloads, downstream processing | Contracts, attestations, limits |
 
-### 4.1. Backup có thể chứa nhiều bản sao của cùng dữ liệu
+### 4.1. Backups can hold multiple copies of the same data
 
-Full backup, incremental backup, differential, WAL/logs và remote replicas có cách phục hồi khác nhau. Một record có thể được tái dựng từ nhiều pieces; không được suy nó đã hết khỏi backup chỉ vì không xuất hiện trong một manifest đơn lẻ.
+Full backups, incrementals, differentials, WAL/logs, and remote replicas recover differently. A record can be reconstructed from multiple pieces; never infer it is absent from backups just because it does not appear in a single manifest.
 
-### 4.2. Dữ liệu tạm cũng là bản sao
+### 4.2. Temporary data is also a copy
 
-Staging files, ETL spill, cached previews, error dumps và temporary restores có thể chứa raw. Nếu không có owner/TTL, chúng dễ tồn tại qua nhiều release.
+Staging files, ETL spills, cached previews, error dumps, and temporary restores can contain raw data. Without owners and TTLs, they easily survive across many releases.
 
-### 4.3. Không quan sát được phải được ghi rõ
+### 4.3. Unobservable copies must be recorded explicitly
 
-Một file đã tải về unmanaged laptop hoặc forward tới recipient ngoài tổ chức có thể không có telemetry. Đối soát cần trả **UNKNOWN/OUTSIDE_CONTROL**, không biến thiếu dữ liệu thành “không có bản sao”.
+A file downloaded onto an unmanaged laptop or forwarded to an external recipient may have no telemetry. Reconciliation should report **UNKNOWN/OUTSIDE_CONTROL**, never turning missing visibility into “no copy exists.”
 
-## 5. Authoritative sources và nguồn sự thật cho đối soát
+## 5. Authoritative sources and sources of truth for reconciliation
 
-Không có một nguồn duy nhất biết mọi bản sao. Nên định nghĩa **nguồn có thẩm quyền theo loại sự thật**:
+No single source knows every copy. Define **authoritative sources by category of truth**:
 
-| Loại sự thật | Nguồn điển hình |
+| Category of truth | Typical authoritative source |
 |---|---|
-| Business state và record identity | Hệ thống nguồn nghiệp vụ/transaction |
-| Purpose và retention schedule | Data owner, approved governance registry |
-| Classification/C/I/A/obligation | Data catalog và label registry đã phê duyệt |
-| Actor/tenant/group/assignment | IAM và domain authorization service |
-| Deletion/correction/hold state | Registry/workflow có thẩm quyền |
-| Backup sets và restore points | Backup control plane, manifest và repository evidence |
-| Object/version existence | Storage provider inventory/API có quyền kiểm tra |
-| Replica lag và sync progress | Database/replication metrics và watermarks |
-| Search/index copy | Index catalog và query kiểm chứng có scope |
-| Export và recipients | Export registry, download/share audit |
-| External received copies | Partner contract/case, receipt/attestation |
-| Actual deletion/retrieval outcome | Provider-specific verifications và audit |
+| Business state and record identity | Authoritative business/transactional system |
+| Purpose and retention schedule | Data owner, approved governance registry |
+| Classification/C/I/A/obligations | Approved data catalog and label registry |
+| Actor/tenant/group/assignments | IAM and domain authorization service |
+| Deletion/correction/hold state | Authoritative registry/workflow |
+| Backup sets and restore points | Backup control plane, manifests, repository evidence |
+| Object/version existence | Storage provider inventory/API with inspect rights |
+| Replica lag and sync progress | Database/replication metrics and watermarks |
+| Search/index copies | Index catalog and scoped verification queries |
+| Exports and recipients | Export registry, download/share audits |
+| External received copies | Partner contract/case, receipts/attestations |
+| Actual deletion/retrieval outcomes | Provider-specific verifications and audits |
 
-### 5.1. Registry không tự là hiện thực
+### 5.1. A registry is not reality on its own
 
-Export registry có thể ghi DELETE_REQUESTED trong khi blob còn nguyên. Storage inventory có thể trễ; kiểm tra cần xem thời gian và chất lượng evidence.
+An export registry may read `DELETE_REQUESTED` while the blob sits intact. Storage inventories can lag; checks must inspect timestamps and evidence quality.
 
-### 5.2. Không để client input định nghĩa mục đích
+### 5.2. Never let client input define purpose
 
-Caller không thể gửi purpose="AUDIT" để tự hợp thức hóa một bản sao đang sai scope. Policy resolution phải từ nguồn phê duyệt, actor verification và workflow/case.
+A caller cannot pass `purpose="AUDIT"` to legitimize an out-of-scope copy. Policy resolution must draw from approved sources, verified actors, and authoritative workflows/cases.
 
-### 5.3. Định nghĩa priority của dữ liệu mâu thuẫn
+### 5.3. Define precedence for conflicting metadata
 
-Nếu catalog bảo Confidential nhưng object metadata Public, **không tự downgrade** theo tag của bucket. Tạo LABEL_DRIFT và xử lý quyền bảo thủ trong lúc review. Nếu deletion registry báo Disposed nhưng backup có thể restore record, giữ trạng thái chưa hoàn tất về phục vụ/restore guard.
+If the catalog states Confidential while object metadata says Public, **never silently downgrade** based on bucket tags. Emit `LABEL_DRIFT` and enforce conservative permissions during review. If the deletion registry says Disposed while backups could still restore the record, maintain incomplete-disposition status at serving/restore gates.
 
-## 6. Desired state, observed state và reconciliation finding
+## 6. Desired state, observed state, and reconciliation findings
 
-**Desired state** là trạng thái chính sách cho một copy hoặc loại bản sao trong một khoảng thời gian. **Observed state** là kết quả các nguồn kiểm tra đã trả.
+**Desired state** is the policy-mandated state for a copy or copy class over a period of time. **Observed state** is what verification sources report.
 
-| Desired | Observed | Finding có thể xảy ra |
+| Desired | Observed | Possible finding |
 |---|---|---|
-| Required backup exists | Có backup hợp lệ, verify được | IN_SYNC |
-| Required backup exists | Không thấy backup, observation complete | MISSING_EXPECTED |
-| Required backup exists | Scanner không có quyền/timeout | UNVERIFIED/UNKNOWN, chưa kết luận mất |
-| No extra export after expiry | Vẫn có file ngoài hold | UNEXPECTED_COPY / RETENTION_DRIFT |
-| Copy must be deleted | Object còn readable theo scope | DELETION_NOT_PROPAGATED |
-| Copy must be deleted | Delete API accepted, chưa verify | DELETION_PENDING |
-| Copy permitted with Restricted label | Tag Public và ACL rộng | LABEL_DRIFT + ACCESS_DRIFT |
-| Replica should match source version | LSN chưa bắt kịp | REPLICATION_LAG_WITHIN_OR_OUTSIDE_BUDGET |
-| Copy must be retained on hold | Object mất | MISSING_HELD_EVIDENCE / INCIDENT |
-| Copy was corrected | Downstream còn version cũ | STALE_COPY |
-| Copy must be restricted to one tenant | Group external xem được | ACCESS_DRIFT |
-| Copy may be disposed | Provider WORM lock còn hiệu lực | RETENTION_LOCK_REVIEW |
-| Recipient must confirm deletion | Không có response | PENDING_EXTERNAL_CONFIRMATION |
+| Required backup exists | Valid, verifiable backup present | IN_SYNC |
+| Required backup exists | No backup seen, complete observation | MISSING_EXPECTED |
+| Required backup exists | Scanner lacked permission/timed out | UNVERIFIED/UNKNOWN; do not assume lost |
+| No extra exports post-expiry | File still exists without hold | UNEXPECTED_COPY / RETENTION_DRIFT |
+| Copy must be deleted | Object still readable within scope | DELETION_NOT_PROPAGATED |
+| Copy must be deleted | Delete API accepted, unverified | DELETION_PENDING |
+| Copy permitted with Restricted label | Tagged Public with broad ACL | LABEL_DRIFT + ACCESS_DRIFT |
+| Replica should match source version | LSN lagging behind | REPLICATION_LAG_WITHIN_OR_OUTSIDE_BUDGET |
+| Copy must be retained on hold | Object missing | MISSING_HELD_EVIDENCE / INCIDENT |
+| Copy was corrected | Downstream still holds old version | STALE_COPY |
+| Copy restricted to one tenant | External group can read | ACCESS_DRIFT |
+| Copy eligible for disposal | Provider WORM lock still active | RETENTION_LOCK_REVIEW |
+| Recipient must confirm deletion | No response received | PENDING_EXTERNAL_CONFIRMATION |
 
-### 6.1. Desired có thể là range hoặc constraint
+### 6.1. Desired state can be a range or constraint
 
-Không nhất thiết một record phải có chính xác ba bản sao. Chính sách có thể yêu cầu “có đủ replica để đáp ứng RPO/RTO”, “không có raw export vượt TTL” hoặc “mọi active copies đều có owner/label/ACL”. Dùng constraints chứ không chỉ đếm.
+A record does not necessarily require an exact count of three copies. Policy may mandate “enough replicas to meet RPO/RTO,” “no raw exports past TTL,” or “every active copy has an owner/label/ACL.” Express constraints rather than relying solely on counts.
 
-### 6.2. Observation có freshness
+### 6.2. Observations have freshness
 
-Một inventory scan từ tuần trước không nên chứng minh bản đang tồn tại hôm nay. Mỗi observation có observedAt, scanCoverage, connectorHealth, sourceVersion/watermark và confidence.
+Last week's inventory scan should not certify today's copy existence. Each observation needs `observedAt`, `scanCoverage`, `connectorHealth`, `sourceVersion/watermark`, and confidence.
 
-### 6.3. Chưa đồng bộ không luôn là vi phạm
+### 6.3. Out-of-sync is not always a violation
 
-Async replication có grace window. Khi replica lag nhưng trong approved budget, có thể là PENDING_CONVERGENCE; vượt budget là DRIFT và escalation theo RPO/impact. Không dùng fixed sleep rồi kết luận đồng bộ.
+Async replication has a grace window. When a replica lags within the approved budget, classify it as `PENDING_CONVERGENCE`; exceeding the budget is `DRIFT` with RPO/impact escalation. Never use a fixed sleep and assume convergence.
 
-## 7. Vòng đời của một copy trong reconciliation
+## 7. Copy lifecycle inside reconciliation
 
 ~~~mermaid
 stateDiagram-v2
@@ -195,21 +195,21 @@ stateDiagram-v2
     DisposedVerified --> [*]
 ~~~
 
-### 7.1. Copy state và job state phải tách
+### 7.1. Copy state and job state must stay separate
 
-Một reconciliation run có thể COMPLETED_WITH_FINDINGS trong khi nhiều copies vẫn DRIFTED hoặc PENDING_DELETE. Không báo hệ thống clean chỉ vì batch job chạy xong.
+A reconciliation run may finish `COMPLETED_WITH_FINDINGS` while many copies remain `DRIFTED` or `PENDING_DELETE`. Never report the system clean simply because the batch job finished.
 
-### 7.2. Không xoá finding khi có retry
+### 7.2. Never erase findings on retry
 
-Nếu scanner timeout rồi chạy lại, giữ record lịch sử/timeline và trạng thái hiện hành theo audit policy; không xóa mất dấu vì một lần query mới trả no-match.
+If a scanner times out and reruns, preserve historical timelines and current status per audit policy rather than wiping prior trails simply because a later query returned no match.
 
-### 7.3. Khi bị hold
+### 7.3. When a copy is on hold
 
-Một copy có hold hợp lệ có thể ở trạng thái Held, nhưng vẫn phải được phân loại, kiểm soát quyền, kiểm tra integrity và hạn lưu khi release. Hold không tự là tình trạng kỹ thuật hoàn hảo.
+A copy under a valid hold may sit in `Held`, yet still requires classification, access control, integrity checks, and disposal evaluation upon release. A hold is not automatically perfect technical health.
 
-## 8. Thiết kế copy inventory và ledger
+## 8. Designing the copy inventory and ledger
 
-Một ledger cần mô tả bản sao, nguồn, phiên bản, trạng thái và bằng chứng mà **không lưu raw business payload**.
+A ledger must describe copies, sources, versions, states, and evidence **without storing raw business payloads**.
 
 ~~~json
 {
@@ -248,47 +248,47 @@ Một ledger cần mô tả bản sao, nguồn, phiên bản, trạng thái và 
 }
 ~~~
 
-### 8.1. Logical identity khác storage identity
+### 8.1. Logical identity vs. storage identity
 
-Một recordRef là business identity. Cùng record có thể xuất hiện trong một ZIP snapshot, 20 WAL segments, một data mart aggregate hoặc object version. Không coi string file key là danh tính dữ liệu duy nhất.
+A `recordRef` is a business identity. That same record can appear inside a ZIP snapshot, 20 WAL segments, a data mart aggregate, or an object version. Never treat a file-key string as the sole data identity.
 
-### 8.2. Không dùng raw identifiers làm khóa registry
+### 8.2. Never use raw identifiers as registry keys
 
-Phone/email/order notes trong object key, metric label hoặc ledger query là bản sao mới. Dùng opaque IDs và mapping có quyền; bản thân recordRef cũng cần kiểm soát vì vẫn có thể liên kết.
+Putting phones/emails/order notes inside object keys, metric labels, or ledger queries spawns new copies. Use opaque IDs with authorized mappings; even `recordRef` requires controls because it remains linkable.
 
-### 8.3. Record-level lineage không phải lúc nào có trong backup
+### 8.3. Record-level lineage is not always available inside backups
 
-Một full database snapshot có thể không lập danh sách từng record vì chi phí/quyền. Ledger có thể ghi phạm vi dataset/partition/time và **capability để phục hồi**, kết hợp deletion tombstones và restore gate. Không tự nói một backup không chứa một cá nhân khi chưa có kỹ thuật xác minh phù hợp.
+A full database snapshot may not index individual rows due to cost or permissions. The ledger can record dataset/partition/time scope and **recoverability**, paired with deletion tombstones and restore gates. Never claim a backup excludes a specific individual without an appropriate verification method.
 
-### 8.4. Một record có thể có nhiều versions
+### 8.4. One record can have multiple versions
 
-Không đếm nhầm version của một object thành bản independent nếu mục tiêu là recovery copies; cũng không bỏ qua noncurrent versions khi mục tiêu là deletion. Xác định rõ unit of comparison cho từng policy.
+Do not miscount multiple versions of one object as independent recovery copies—nor overlook noncurrent versions during deletion. Explicitly define the unit of comparison per policy.
 
-## 9. Danh tính bản sao: version, digest, lineage và representation
+## 9. Copy identity: versions, digests, lineage, and representations
 
-Để đối soát chính xác cần trả lời: hai references có cùng nội dung, cùng nguồn, cùng business meaning hay chỉ trùng tên?
+Accurate reconciliation requires answering: do two references represent the same content, source, business meaning, or merely an accidental name match?
 
-### 9.1. Không dùng tên file làm chứng cứ duy nhất
+### 9.1. Never treat filename as sole proof
 
-File backup-orders-2026.zip có thể bị overwrite, đổi region hoặc chứa snapshot khác. Cần object/version ID, manifestRef, source version, tạo lúc nào, storage inventory và digest/size nếu phù hợp.
+A file named `backup-orders-2026.zip` can be overwritten, moved across regions, or hold a different snapshot. Require object/version IDs, `manifestRef`, source version, creation time, storage inventory, and digests/sizes where appropriate.
 
-### 9.2. Content hash có giới hạn
+### 9.2. Content hashes have limitations
 
-Hash bytes trùng nhau gợi ý content byte-identical; khác hash không chắc khác thông tin vì compression/encryption/serialization đổi. Hash không chứng minh approved purpose/retention và không tự là proof deletion.
+Matching byte hashes suggest byte-identical content, whereas differing hashes do not prove differing business info because compression, encryption, or serialization can vary. Hashes prove neither approved purpose/retention nor deletion.
 
-### 9.3. Encryption/deduplication
+### 9.3. Encryption and deduplication
 
-Backup deduplicated chunks có thể phục vụ nhiều snapshots. Xóa một backup reference không chắc xóa ngay các chunks vì các restore points khác còn tham chiếu. Đối soát phải dựa vào provider backup semantics và reference inventory.
+Deduplicated backup chunks may serve multiple snapshots. Deleting one backup reference does not guarantee immediate chunk erasure while other restore points still reference them. Reconcile using backup-platform lifecycle semantics and reference inventories.
 
 ### 9.4. Partial extracts
 
-Một export chỉ có 5 field và 100 records không thể so byte-to-byte với source toàn bảng. Cần match **scope, projection, business key, counts/manifest, transform version**.
+An export containing 5 fields and 100 rows cannot be byte-compared with an entire source table. Match on **scope, projection, business keys, counts/manifests, and transform version**.
 
-### 9.5. Không coi hash phone là identifier vô danh
+### 9.5. Never treat a hashed phone number as anonymous
 
-Hash của miền giá trị nhỏ có thể bị brute-force/link. Để đối soát subject-level copies có thể cần controlled matching trong trusted zone, nhưng không nên phát hash raw ra metrics hoặc nhiều downstream systems.
+Hashes over small value domains can be brute-forced or linked. Subject-level copy reconciliation may require controlled matching inside a trusted zone, without emitting raw hashes into metrics or broad downstream systems.
 
-## 10. Kiến trúc tổng thể của reconciliation pipeline
+## 10. Overall architecture of the reconciliation pipeline
 
 ~~~mermaid
 flowchart TD
@@ -311,378 +311,378 @@ flowchart TD
     J --> Q["Minimal audit, metrics and trend"]
 ~~~
 
-### 10.1. Không chuyển raw data vào diff engine nếu không cần
+### 10.1. Keep raw data out of the diff engine unless necessary
 
-Nhiều đối soát có thể dùng object metadata, manifests, versions, counts, ACL, classification tags, source event refs và digests. Chỉ đọc raw fields trong workflow được phê duyệt, đúng scope và trong vùng tin cậy.
+Most reconciliation runs on object metadata, manifests, versions, counts, ACLs, classification tags, source event refs, and digests. Read raw fields only inside approved, tightly scoped, trusted workflows.
 
-### 10.2. Connector là một trust boundary
+### 10.2. Connectors are trust boundaries
 
-Connector tới backup vault hoặc third-party SaaS có thể có quyền rộng. Quản lý workload identity, mTLS/API credentials, least privilege, rate limits, telemetry và logs. Không cho người chạy reconciliation xem raw mọi bản chỉ để đếm.
+Connectors to backup vaults or third-party SaaS often hold broad visibility. Govern workload identities, mTLS/API credentials, least privilege, rate limits, telemetry, and logs. Never let reconciliation operators browse raw copies merely to count them.
 
-### 10.3. Diff chưa phải quyết định sửa
+### 10.3. A diff is not a disposal decision
 
-Một finding UNEXPECTED_COPY cần xem purpose, hold, retention và copy owner. **Tự xóa** chỉ phù hợp những trường hợp được policy phê duyệt rõ, có bảo vệ và bằng chứng.
+An `UNEXPECTED_COPY` finding requires reviewing purpose, holds, retention, and copy ownership. **Automated deletion** fits only cases explicitly pre-approved by policy with safeguards and verification.
 
-## 11. Phạm vi và độ sâu đối soát
+## 11. Reconciliation scope and depth
 
-Không mọi hệ thống đều hỗ trợ record-level reconciliation giống nhau.
+Not every system supports record-level reconciliation equally.
 
-| Mức | Có thể xác minh | Giới hạn |
+| Depth | What can be verified | Limitation |
 |---|---|---|
-| **Location-level** | Bucket/volume/table tồn tại | Không biết record bên trong |
-| **Dataset-level** | Backup set/partition/manifest | Không biết mọi record cụ thể |
-| **Object-version-level** | Exact object versions và metadata | Không biết raw content có đúng |
-| **Record-level** | RecordRefs/versions được quản lý | Tốn cost, privacy và quyền |
-| **Field-level** | Sensitive fields/projection | Cần trusted schema/content |
-| **Recipient-level** | File đã gửi/nhận và confirmation | Bản ngoài quản lý chưa chắc biết |
-| **Restore-level** | Có thể khôi phục và reapply deletion | Không tự chứng minh hiện tại hoàn hảo |
+| **Location-level** | Bucket/volume/table exists | Unknown individual records inside |
+| **Dataset-level** | Backup set/partition/manifest | Unknown specific records |
+| **Object-version-level** | Exact object versions and metadata | Unknown whether raw content is accurate |
+| **Record-level** | Governed `recordRefs`/versions | High cost, privacy, and privilege footprint |
+| **Field-level** | Sensitive fields/projections | Requires trusted schema/content access |
+| **Recipient-level** | Sent/received files and confirmations | External copies outside control remain uncertain |
+| **Restore-level** | Can restore and reapply deletions | Does not prove current state elsewhere is clean |
 
-### 11.1. Chọn mức tương ứng rủi ro
+### 11.1. Match depth to risk
 
-Một backup dùng để DR có thể cần dataset-level integrity + restore tests; một file chứa credential bị xuất sai cần copy-level/recipient-level triage sâu hơn. Không quét mọi byte production thường xuyên nếu không phục vụ mục đích.
+DR backups may need dataset-level integrity plus restore tests; a mis-exported credentials file demands immediate copy-level/recipient-level triage. Avoid scanning every production byte routinely without clear purpose.
 
-### 11.2. Coverage cũng là dữ liệu
+### 11.2. Coverage is data too
 
-Ghi scanner ability (format support, archive depth, permissions, API pagination, delta lag, time window). Nếu quan sát chỉ 60% objects, không xuất kết luận 100% copies in sync.
+Record scanner capabilities (supported formats, archive depth, permissions, API pagination, delta lag, time windows). If only 60% of objects were observed, never output “100% of copies in sync.”
 
-### 11.3. Không trộn sampled và full results
+### 11.3. Never mix sampled and full results
 
-Một sample không thấy phone trong backup không chứng minh toàn backup không có phone. Tách sampling_scope và full_coverage trong report.
+A sample finding zero phone numbers in a backup does not prove the entire backup holds none. Separate `sampling_scope` and `full_coverage` in reports.
 
-## 12. Expected-state policy: cần tồn tại, được phép và bị cấm
+## 12. Expected-state policy: required, permitted, and forbidden
 
-Desired state không luôn là binary present/absent. Có thể định nghĩa theo copy class.
+Desired state is not always binary present/absent; define it by copy class.
 
 ### 12.1. Required copies
 
-- Backup set cần tồn tại đủ restore points theo recovery policy.
-- Read replica/failover theo topology đã duyệt.
-- Hồ sơ đang legal hold được bảo toàn đúng phạm vi.
-- Chứng từ nghiệp vụ có retention obligation.
+- Backup sets holding sufficient restore points under the recovery policy.
+- Read replicas/failover targets matching approved topology.
+- Records under active legal hold preserved within exact scope.
+- Business records bound by statutory retention obligations.
 
 ### 12.2. Permitted copies
 
-- Export tạm với TTL/recipient rõ.
-- Cache có thời gian ngắn và invalidation.
-- BI aggregate sau classification/inference review.
-- Synthetic/test copy không chứa raw ngoài scope.
+- Temporary exports with explicit TTLs and recipients.
+- Short-lived caches with invalidation.
+- BI aggregates post classification/inference review.
+- Synthetic/test copies with zero out-of-scope production data.
 
 ### 12.3. Forbidden or expired copies
 
-- Debug dump raw sau khi purpose kết thúc.
-- File export ngoài approved recipient.
-- Test database chứa production secrets không được phép.
-- Link Public/anyone-with-link tới restricted records.
-- Raw cache đã hết retention.
-- Search index phục vụ record đã được xóa hợp lệ.
+- Raw debug dumps after the diagnostic purpose ends.
+- Export files outside approved recipients.
+- Test databases holding unauthorized production secrets.
+- Public / anyone-with-link shares to restricted records.
+- Raw caches past retention.
+- Search indexes serving validly deleted records.
 
-### 12.4. Required and forbidden có thể cùng tồn tại theo scope
+### 12.4. Required and forbidden can coexist across tiers
 
-Một immutable backup có thể được phép giữ theo rotation trong khi bản raw ở serving index phải xóa ngay. Cùng một subject có trạng thái khác giữa storage tiers; **restore gate** phải bảo đảm bản đã được xử lý xóa không tái xuất khi snapshot cũ phục hồi.
+An immutable backup may legitimately remain until rotation while the raw entry in a serving search index must disappear immediately. A single subject can hold different statuses across storage tiers; **restore gates** must ensure deleted records never resurface when older snapshots restore.
 
-## 13. Classification, C/I/A và obligation tags trong đối soát
+## 13. Classification, C/I/A, and obligation tags in reconciliation
 
-Đối soát cần xem **mức bảo vệ có được duy trì ở bản sao không**, ngoài sự hiện diện của bytes.
+Reconciliation must check **whether protections persist on the copy**, beyond mere byte presence.
 
 ### 13.1. Confidentiality drift
 
-Một snapshot nguồn Restricted bị copy vào bucket Internal có ACL rộng. Object tồn tại đúng nhưng **ACCESS_DRIFT/LABEL_DRIFT** nghiêm trọng.
+A Restricted source snapshot copied into a broad-ACL Internal bucket exists physically, yet represents critical **ACCESS_DRIFT / LABEL_DRIFT**.
 
 ### 13.2. Integrity drift
 
-Một file backup có manifest nhưng checksum không khớp, thiếu chunk hoặc không parse được schema. Bản sao có thể không phục hồi đúng ngay cả khi object tồn tại.
+A backup file has a manifest entry yet fails checksums, misses chunks, or cannot parse schemas. The copy may fail to recover cleanly even though the object exists.
 
 ### 13.3. Availability drift
 
-Replica không đạt lag budget, backup thiếu restore point, key không thể truy xuất hay cold tier không đáp ứng RTO. Data tồn tại nhưng không có nghĩa khả dụng theo policy.
+A replica violates lag budgets, a backup lacks restore points, a key is unreachable, or cold-tier retrieval breaches RTO. Stored bytes do not equal policy-compliant availability.
 
 ### 13.4. Obligation drift
 
-Export ở đối tác vượt retention, hold chưa release, data copied sang region chưa duyệt, hoặc bản test raw không còn purpose. Không thể quyết định chỉ bằng classification label.
+Partner exports outlive retention, unreleased holds sit untagged, data copies into unapproved regions, or raw test copies outlive purpose. Classification labels alone cannot capture every obligation.
 
-### 13.5. Nhãn nguồn không tự bị hạ
+### 13.5. Source labels are never silently downgraded
 
-Nếu label missing trên bản copy hoặc scanner no-match, không tự coi Public. Reconcile provenance và effective label qua approved catalog, xử lý Unknown theo baseline bảo thủ.
+If a copy lacks a label or a scanner returns no match, never default to Public. Reconcile provenance and effective labels via the approved catalog, applying conservative baselines to Unknowns.
 
-## 14. IAM, effective ACL và dữ liệu nằm đúng nơi nhưng sai quyền
+## 14. IAM, effective ACLs, and right-place wrong-access data
 
-Một copy có thể có đúng checksum và TTL nhưng được share rộng.
+A copy may have intact checksums and a valid TTL yet be overly shared.
 
-### 14.1. Những quyền cần kiểm tra
+### 14.1. Permissions to inspect
 
-- Bucket/object IAM và access policies.
-- Shared links, anonymous access, direct grants.
+- Bucket/object IAM and access policies.
+- Shared links, anonymous access, and direct grants.
 - Inherited folder/group permissions.
-- Nested groups và guest/external identities.
-- Service-account access và API credentials.
-- Signed URL hoặc access token còn hiệu lực.
-- Endpoint local filesystem ACL khi quản lý được.
-- Data warehouse/table/view grants.
-- Restore/replay role và break-glass scope.
+- Nested groups and guest/external identities.
+- Service-account access and API credentials.
+- Active signed URLs or access tokens.
+- Managed endpoint local filesystem ACLs.
+- Data warehouse table/view grants.
+- Restore/replay roles and break-glass scopes.
 
-### 14.2. Deny của current viewer không đủ kiểm tra deletion
+### 14.2. Viewer denial cannot verify deletion
 
-Một người không có quyền đọc object sẽ thấy 403/404; điều đó không chứng minh bản đã xóa. Verification đòi connector có quyền kiểm tra trạng thái **mà vẫn không cần đọc raw nếu không cần**.
+A principal lacking read permissions receives 403/404; that does not prove deletion. Verification needs connectors privileged to inspect state **without needlessly reading raw payloads**.
 
-### 14.3. Quyền admin vận hành khác quyền dữ liệu
+### 14.3. Operational admin rights vs. data access rights
 
-Backup operator có thể quản lý job/recovery mà không được xem mọi hồ sơ khách. Dùng separation of duties và controlled break-glass, audit theo scope, không đồng nhất backup-admin với business-reader.
+A backup operator may manage jobs/recovery without viewing every customer record. Enforce separation of duties, controlled break-glass, and scoped audits—never equating backup-admin with business-reader.
 
 ## 15. Backup set reconciliation
 
-Backup thường có full/incremental/differential/transaction logs, metadata, encryption keys và restore chains. Đối soát phải xem **khả năng phục hồi có điều kiện**, không chỉ số tệp.
+Backups typically span full/incremental/differential/transaction logs, metadata, encryption keys, and restore chains. Reconciliation evaluates **conditional recoverability**, not file counts alone.
 
 ### 15.1. Checkpoints
 
-- Backup schedule và actual completed runs.
-- Backup set ID, source snapshot/LSN và consistency.
-- Chain dependencies: full + incremental + logs.
+- Backup schedule vs. actual completed runs.
+- Backup set ID, source snapshot/LSN, and consistency.
+- Chain dependencies: full + incrementals + logs.
 - Storage location, region, durability/redundancy.
-- Digest/manifest/chunk references và integrity.
-- Encryption key status/recoverability.
-- Retention/lock, expired sets, orphan chunks.
-- Recovery scope, RPO/RTO và restore test evidence.
-- Dữ liệu có trạng thái deletion/hold hiện hành khi restore.
+- Digest/manifest/chunk references and integrity.
+- Encryption key status and recoverability.
+- Retention/locks, expired sets, orphaned chunks.
+- Recovery scope, RPO/RTO, and restore-test evidence.
+- Current deletion/hold statuses applied upon restore.
 
-### 15.2. Có backup nhưng không restore được
+### 15.2. Backup present yet unrestorable
 
-Một full backup có thể tồn tại nhưng incremental chain bị thiếu, KMS key bị xóa hoặc database schema không tương thích. Finding phù hợp có thể là BACKUP_UNRESTORABLE dù file hiện diện.
+A full backup may exist while incremental chains broke, the KMS key was deleted, or DB schemas diverged. The proper finding may be `BACKUP_UNRESTORABLE` despite file presence.
 
-### 15.3. Không dùng bản backup làm nơi query dữ liệu quá hạn
+### 15.3. Never treat backups as query pools for expired data
 
-Khi backup tồn tại chỉ vì recovery/rotation theo policy, nó không nên trở thành nguồn phục vụ thông thường cho những records đã hết quyền sử dụng. Restore gate, ACL và processing restrictions là trọng tâm.
+When backups remain solely for recovery/rotation under policy, they must not serve routine queries for records whose usage rights expired. Restore gates, ACLs, and processing restrictions are central.
 
-### 15.4. RPO/RTO không tự có giá trị từ số backup
+### 15.4. Backup count alone delivers neither RPO nor RTO
 
-RPO đo mức dữ liệu có thể mất theo recovery point, RTO đo khoảng thời gian khôi phục. Cần kiểm thử end-to-end theo yêu cầu đã duyệt; “có backup mỗi ngày” không tự chứng minh cả hai đạt.
+RPO bounds acceptable data-loss windows; RTO bounds restoration duration. Verify end-to-end against approved targets; “daily backups exist” proves neither objective.
 
-## 16. Snapshot và object versions
+## 16. Snapshots and object versions
 
-Một tệp có thể có nhiều versions, delete markers, noncurrent versions, replicas và locks. Cần version-aware enumeration.
+A single key can carry multiple versions, delete markers, noncurrent versions, replicas, and locks. Version-aware enumeration is required.
 
-### 16.1. Delete marker không tự xóa noncurrent versions
+### 16.1. Delete markers do not automatically purge noncurrent versions
 
-Với một số object storage, lệnh xóa key có thể chỉ tạo delete marker khiến file ẩn khỏi listing thông thường, trong khi versions cũ còn. Đối soát phải dùng inventory/version APIs phù hợp và đủ quyền.
+On many object stores, deleting a key writes only a delete marker hiding it from default listings while older versions persist. Reconcile using version-aware inventories/APIs with sufficient permissions.
 
-### 16.2. Snapshot references và dedup chunks
+### 16.2. Snapshot references and deduplicated chunks
 
-Nhiều restore points có thể dùng chung blocks/chunks. Xóa một snapshot không chứng minh mọi bytes chứa record đã biến mất, vì các snapshots khác còn tham chiếu. Cần dùng lifecycle semantics và kiểm tra của backup platform.
+Multiple restore points often share blocks/chunks. Deleting one snapshot reference does not prove bytes containing a record vanished if other snapshots still reference them. Rely on backup-platform lifecycle semantics and verification.
 
-### 16.3. WORM/Object Lock
+### 16.3. WORM / Object Lock
 
-Immutability có thể là yêu cầu hợp lệ cho hồ sơ hoặc backup nhưng cũng cản xóa. Desired state cần chỉ rõ retention/hold scope, authority và release review. Không bypass locks chỉ để tạo bảng đối soát “xanh”.
+Immutability may be legally/security-required for records or backups while blocking deletion. Desired state should explicitly note retention/hold scope, authority, and release reviews. Never bypass locks merely to make dashboards turn green.
 
-### 16.4. Snapshot từ nhiều môi trường
+### 16.4. Cross-environment snapshot restores
 
-Một bản snapshot production được restore sang staging/test có thể nằm ngoài inventory ban đầu. Reconciliation cần theo dõi event restore/new instance và policy về data sanitization, TTL và người được truy cập.
+A production snapshot restored into staging/testing falls outside original production inventories. Reconciliation must track restore/clone events alongside sanitization, TTL, and access policies.
 
-## 17. Read replica, CDC, message queues và eventual consistency
+## 17. Read replicas, CDC, message queues, and eventual consistency
 
-Đối soát theo kiểu so hai bảng ngay lập tức sẽ tạo false positive khi replication async.
+Instant table-to-table comparisons trigger false positives under asynchronous replication.
 
-### 17.1. Replication watermark
+### 17.1. Replication watermarks
 
-Ghi source commit version/LSN, replica applied watermark, observedAt và approved lag budget. Một mismatch trong khi replica chưa bắt kịp có thể là PENDING_CONVERGENCE; vượt budget hoặc stuck là DRIFT.
+Record source commit version/LSN, replica applied watermark, `observedAt`, and approved lag budget. A mismatch within budget is `PENDING_CONVERGENCE`; exceeding budget or stalling is `DRIFT`.
 
 ### 17.2. Deletion/tombstone propagation
 
-Nếu source đã xóa một record, replica/CDC sink cần nhận deletion event hoặc mechanism tương đương. Một consumer bỏ qua tombstone, transform thành insert-only hoặc replay sai có thể hồi sinh record.
+When the source deletes a record, replicas/CDC sinks must consume deletion events or equivalents. Consumers that ignore tombstones, operate insert-only, or replay out of order can resurrect records.
 
-### 17.3. DLQ và retry payloads
+### 17.3. DLQs and retry payloads
 
-Một message bị lỗi có thể nằm lâu trong DLQ với raw personal data. Message broker retention có thể khác DB; đối soát inventory các queues/topics quan trọng, DLQ TTL và lý do lưu.
+Failed messages can linger in DLQs holding raw personal data. Broker retention often differs from DB retention; reconcile critical queues/topics, DLQ TTLs, and retention justifications.
 
-### 17.4. Dual writes và consistency
+### 17.4. Dual writes and consistency
 
-Nếu app ghi DB và data lake trong hai transaction khác nhau, một luồng có thể nhận update còn bên kia không. Cần outbox/event idempotency/saga hoặc reconciliation theo per-system capabilities, không giả định đồng bộ nguyên tử.
+If applications write separately to a DB and data lake across two transactions, one path can succeed while the other fails. Use outbox patterns, idempotent events, sagas, or per-system reconciliation rather than assuming atomic synchronization.
 
-### 17.5. Reprocessing dữ liệu lịch sử
+### 17.5. Reprocessing historical event streams
 
-Khi replay CDC hoặc event logs để rebuild index, phải áp current deletion/retention/label policies, không phục vụ dữ liệu đã được xử lý xóa chỉ vì event INSERT cũ còn trong log.
+When replaying CDC or event logs to rebuild an index, apply current deletion/retention/label policies so already deleted records are never re-served merely because old `INSERT` events remain in the log.
 
-## 18. Search index, cache và các bản sao dẫn xuất
+## 18. Search indexes, caches, and derived copies
 
-Một ứng dụng có thể xóa primary row nhưng search index vẫn trả snippet, hoặc cache vẫn chứa response raw.
+An application may delete a primary row while a search index keeps returning snippets or a cache serves raw responses.
 
-### 18.1. Search index
+### 18.1. Search indexes
 
-Đối soát theo documentRef/version/sourceRef, label, tenant ACL, content provenance và deletion state. Một search index có thể còn previous version/segment, vì vậy cần phân biệt **khả năng serving** và **physical storage lifecycle** theo cơ chế index.
+Reconcile by `documentRef/version/sourceRef`, label, tenant ACL, content provenance, and deletion state. Search indexes may retain previous segments/versions, requiring clear separation between **serving capability** and **physical storage lifecycle** per engine mechanics.
 
-### 18.2. Application và CDN caches
+### 18.2. Application and CDN caches
 
-Kiểm tra TTL, invalidation event, cache key scope, replication, edge purge và stale-while-revalidate behavior. Một purge API accepted không chắc mọi edge đã xử lý.
+Verify TTLs, invalidation events, cache-key scoping, cache replication, edge purges, and stale-while-revalidate behavior. An accepted purge API call does not guarantee every edge has flushed.
 
-### 18.3. Thumbnails/OCR/previews
+### 18.3. Thumbnails, OCR, and previews
 
-Preview có thể chứa raw text từ PDF, ảnh giấy tờ hoặc contact details. Xóa file gốc không tự xóa OCR extraction và thumbnail. Theo dõi derivativeCopyRef và cleanup.
+Previews can contain raw PDF text, document images, or contacts. Deleting the original file does not automatically erase OCR extracts and thumbnails. Track `derivativeCopyRef` and cleanup.
 
-### 18.4. State phải được đo ở đúng thời điểm
+### 18.4. Measure state at the right observation point
 
-Một cache đã nhận invalidation nhưng chưa hết stale window có thể vẫn phục vụ dữ liệu. Test actual responses theo controlled principal và visibility, không chỉ nhìn queue acknowledgement.
+A cache that received invalidation while still within a stale window may keep serving data. Test actual responses via controlled principals and visibility instead of trusting queue acknowledgments alone.
 
-### 18.5. Index có thể chứa dữ liệu đã được mask ở UI
+### 18.5. Indexes may hold data masked in the UI
 
-Nếu backend indexing lưu raw phone rồi UI che bằng CSS, chỉ nhìn UI không phát hiện. Reconciliation phải biết **representation** thực của index và quyền truy vấn.
+If backend indexing stores raw phones while the UI hides them with CSS, inspecting only the UI misses the exposure. Reconciliation must inspect actual index **representations** and query permissions.
 
-## 19. File export, tải xuống, email và collaboration
+## 19. File exports, downloads, email, and collaboration
 
-Một bản export được tạo đúng lúc nhưng lưu quá hạn hoặc chuyển cho người nhận sai vẫn là bản sao không phù hợp.
+A validly generated export kept past its deadline or sent to the wrong recipient remains non-compliant.
 
-### 19.1. Export registry và download events
+### 19.1. Export registries and download events
 
-Một export nên có exportRef, sourceAssetRef/recordScopeRef, fieldProfileRef, classification, approvedPurpose, recipients, file/object versions, createdAt/expiresAt và copy links. Đối soát với object storage, download grants, cloud drive và hệ thống email quản lý khi được phép.
+Exports should record `exportRef`, `sourceAssetRef/recordScopeRef`, `fieldProfileRef`, classification, `approvedPurpose`, recipients, file/object versions, `createdAt/expiresAt`, and copy links. Reconcile against object storage, download grants, cloud drives, and managed email systems where permitted.
 
-### 19.2. Revoke link không xóa file đã tải
+### 19.2. Revoking a link does not delete downloaded files
 
-Signed URL hết hạn, ACL revoke hoặc xóa một blob chỉ giới hạn khả năng truy cập mới và những bytes trong scope. Local Downloads, forwarded attachments hoặc partner copies có thể tồn tại, cần ghi trạng thái UNKNOWN/PENDING_EXTERNAL nếu không có evidence.
+Expired signed URLs, revoked ACLs, or deleted blobs restrict only future access and in-scope bytes. Local Downloads folders, forwarded attachments, or partner copies may persist and must be marked `UNKNOWN/PENDING_EXTERNAL` lacking verification evidence.
 
-### 19.3. Managed cloud drive
+### 19.3. Managed cloud drives
 
-Các bản thường có file ID, previous versions, inherited folder ACL, guest recipients, sync clients, recycle bin, preview caches. Xóa vào trash không tự là physical erasure; kiểm tra provider semantics và holds.
+Stored files typically have file IDs, previous versions, inherited folder ACLs, guest recipients, sync clients, recycle bins, and preview caches. Moving to trash is not physical erasure; verify provider semantics and holds.
 
-### 19.4. BI reports và workbook
+### 19.4. BI reports and workbooks
 
-Một workbook có thể chứa hidden sheet, pivot cache, cached query results. Một báo cáo tổng hợp có thể còn rủi ro small-group inference. Đừng chỉ đối soát nguồn và tên workbook; xem output representation/field profile và lineage.
+Workbooks can contain hidden sheets, pivot caches, and cached query results. Aggregate reports can still carry small-group inference risks. Never match solely on source and workbook name; inspect output representations, field profiles, and lineage.
 
-### 19.5. Export đúng mục đích nhưng quá hạn
+### 19.5. Legitimate exports past expiration
 
-Một CSV được phép gửi hôm qua vẫn có thể là UNEXPECTED_COPY sau purpose completion nếu TTL đã hết và không có approved hold. Reconciliation phải đọc retention rule hiện hành chứ không chỉ nhãn Sensitive.
+A CSV valid to send yesterday can become an `UNEXPECTED_COPY` once purpose ends, TTL expires, and no hold applies. Reconciliation must evaluate current retention rules, not just sensitivity tags.
 
-## 20. Logs, observability, test và môi trường phụ
+## 20. Logs, observability, test, and auxiliary environments
 
-Một copy inventory chỉ liệt kê primary/backup có thể bỏ sót nhiều bản raw do debugging.
+Inventories listing only primaries and backups miss numerous raw debugging copies.
 
-### 20.1. Logs và tracing
+### 20.1. Logs and tracing
 
-Phát hiện request/response bodies, SQL bind values, crash dumps, APM traces, metrics labels và session replay chứa raw contact/secret. Nếu logging code tạo dữ liệu thừa, sửa tại nguồn; cleanup log cũ theo scope/retention.
+Detect request/response bodies, SQL bind values, crash dumps, APM traces, metric labels, and session replays holding raw contacts or secrets. If logging code emits excess data, fix it at the source and age/clean old logs per scope and retention.
 
-### 20.2. CI/CD và test artifacts
+### 20.2. CI/CD and test artifacts
 
-Pipeline có thể tạo database dump, test report, screenshot, fixture, build artifact hoặc container layer chứa production data. Reconcile theo environment owner, expiration, access grants, artifact registry và approved use-case.
+Pipelines can produce database dumps, test reports, screenshots, fixtures, build artifacts, or container layers containing production data. Reconcile by environment owner, expiry, access grants, artifact registries, and approved use cases.
 
-### 20.3. Synthetic không đồng nghĩa dữ liệu gốc đã xóa
+### 20.3. Synthetic transformation does not prove original data is gone
 
-Một test dataset được tạo bằng biến đổi production có thể vẫn còn linkability. Không tự coi anonymized; cần privacy/inference review và data lineage. Synthetic được tạo độc lập có profile rủi ro khác nhưng cũng có lifecycle quản lý.
+Test datasets derived by transforming production records may retain linkability. Never assume anonymization automatically; require privacy/inference reviews and lineage tracking. Independently generated synthetic data carries a different risk profile yet still needs lifecycle governance.
 
-### 20.4. Quarantine và detector evidence
+### 20.4. Quarantine and detector evidence
 
-DLP/scanner có thể copy full attachment sang incident queue hoặc quarantine store. Đối soát cả nơi chứa evidence và retention của nó; mục đích an ninh không phải giấy phép lưu raw vô hạn.
+DLP/scanners may copy entire attachments into incident queues or quarantine buckets. Reconcile evidence stores and their retention too; security purpose is not a license to retain raw copies forever.
 
-### 20.5. Debug export mới phát sinh khi khắc phục
+### 20.5. Ad-hoc debug exports spawned during remediation
 
-Khi đang điều tra lỗi reconciliation, không yêu cầu nhân viên sao full database vào laptop hoặc chat để “đối chiếu nhanh”. Dùng manifest, counts, controlled refs và inspection trong trusted boundary.
+When investigating reconciliation discrepancies, never ask engineers to copy full databases to laptops or chat for “quick comparison.” Use manifests, counts, controlled refs, and inspection inside trusted boundaries.
 
-## 21. AI/RAG, embeddings và bản sao do model workflow tạo
+## 21. AI/RAG, embeddings, and model-workflow copies
 
-Data đi qua AI có thể tồn tại ở context snapshots, prompts, provider logs, RAG chunks, vector stores và evaluation datasets.
+Data flowing through AI pipelines can reside in context snapshots, prompts, provider logs, RAG chunks, vector stores, and evaluation datasets.
 
-### 21.1. Data lineage trong RAG
+### 21.1. Data lineage in RAG
 
-Từ sourceDocumentRef → chunkRef → vector index entry → retrieval result → prompt payload → provider endpoint. Đối soát cần xem labels, tenant/ACL và deletion propagation theo bản sao đã quản lý, không chỉ tồn tại source PDF.
+From `sourceDocumentRef → chunkRef → vector index entry → retrieval result → prompt payload → provider endpoint`. Reconciliation must verify labels, tenant/ACLs, and deletion propagation across managed copies—not merely source PDF existence.
 
-### 21.2. Không mặc định embeddings vô danh
+### 21.2. Never assume embeddings are anonymous
 
-Vector và identifiers có thể giữ thông tin liên kết. Nếu source subject bị xử lý deletion theo policy, index/metadata có thể phải rebuild hoặc xóa, tùy phương pháp và nghĩa vụ.
+Vectors and metadata identifiers can retain linkable information. When a source subject undergoes policy deletion, indexes/metadata may need rebuilding or purging depending on architecture and obligations.
 
-### 21.3. Provider scope là một ranh giới
+### 21.3. Provider scope is a boundary
 
-Một uploaded file bị xóa qua provider API có thể không đồng nghĩa logs/training/evaluation artifacts đều biến mất. Dựa vào khả năng và điều khoản thực đã đánh giá; ghi verified vs provider-reported vs unknown.
+Deleting an uploaded file via a provider API may not erase logs, training artifacts, or evaluation datasets. Base conclusions on verified capabilities and terms; distinguish `verified` vs. `provider-reported` vs. `unknown`.
 
-### 21.4. Restore vector index có thể tái hiện dữ liệu cũ
+### 21.4. Vector index restores can resurrect stale data
 
-Nếu rebuild từ snapshot trước deletion, cần kiểm tra deletion registry/tombstones và current ACL/labels trước khi index được phục vụ. Áp policy tại cả ingestion và retrieval.
+When rebuilding from a pre-deletion snapshot, check the deletion registry/tombstones and current ACLs/labels before serving the index. Enforce policies at both ingestion and retrieval.
 
-### 21.5. Cách giảm reconciliation cost là giảm dữ liệu đưa ra AI
+### 21.5. Reducing AI reconciliation cost starts with sending less data
 
-ACL trước RAG retrieval, minimal context trước model call, log redaction và approved provider scope làm ít bản sao cần đối soát hơn.
+Pre-retrieval ACLs in RAG, minimal context before model calls, log redaction, and approved provider scopes reduce the number of copies requiring reconciliation.
 
-## 22. Recipient-controlled copies và giới hạn kỹ thuật
+## 22. Recipient-controlled copies and technical limits
 
-Khi dữ liệu ra bên ngoài phạm vi sở hữu, đối soát không thể kiểm tra như một bucket nội bộ.
+Once data leaves organizational ownership, reconciliation cannot inspect it like an internal bucket.
 
 ### 22.1. Recipient ledger
 
-Một receipt nên liên kết eventRef, exportRef, recipient identity/tenant, purpose, file schema/version, approved fields, share channel, retention obligation, copy/forward constraints nếu có, deletion requestRef và confirmation evidence.
+Receipts should link `eventRef`, `exportRef`, recipient identity/tenant, purpose, file schema/version, approved fields, share channel, retention obligation, forwarding constraints where applicable, `deletionRequestRef`, and confirmation evidence.
 
-### 22.2. Các mức chứng cứ
+### 22.2. Evidence tiers
 
-- SEND_CONFIRMED: đã phát.
-- DELIVERY_ACKNOWLEDGED: đầu nhận báo nhận.
-- RECIPIENT_REPORTED_PRESENT: bên nhận khai đang giữ.
-- DELETION_REQUESTED: đã yêu cầu.
-- RECIPIENT_REPORTED_DELETED: bên nhận báo xóa theo scope.
-- TECHNICALLY_VERIFIED: có cơ chế xác minh phù hợp trên scope cụ thể.
-- UNKNOWN_DOWNSTREAM: không rõ bản forward/subprocessor.
+- `SEND_CONFIRMED`: transmitted.
+- `DELIVERY_ACKNOWLEDGED`: receiver confirmed receipt.
+- `RECIPIENT_REPORTED_PRESENT`: recipient reports still holding it.
+- `DELETION_REQUESTED`: deletion requested.
+- `RECIPIENT_REPORTED_DELETED`: recipient reports scoped deletion.
+- `TECHNICALLY_VERIFIED`: verified via appropriate technical mechanism for specific scope.
+- `UNKNOWN_DOWNSTREAM`: unknown forwards or subprocessors.
 
-Không xem recipient acknowledgment là chứng minh physical erasure ở mọi hệ thống.
+Never equate recipient acknowledgment with universal physical erasure across every system.
 
-### 22.3. Retention của recipient có thể độc lập
+### 22.3. Independent recipient retention
 
-Một đối tác có thể cần giữ chứng từ theo nghĩa vụ hợp lệ riêng. Không tự yêu cầu phá hủy mọi bản trái authority. Cần đánh giá contracts/obligations, hạn chế xử lý và review.
+A partner may be obligated to retain records under its own valid duties. Never demand improper destruction contrary to authority. Evaluate contracts/obligations, processing restrictions, and review schedules.
 
-### 22.4. Ngoài phạm vi không có nghĩa bỏ khỏi báo cáo
+### 22.4. Out-of-scope does not mean omitted from reports
 
-Unknown copies cần owner, limitation, next action và risk statement. Không biến các trường hợp khó thành danh sách không có findings.
+Unknown external copies still need owners, limitation notes, next actions, and risk statements. Never turn hard external cases into empty finding lists.
 
-## 23. Retention reconciliation: đồng hồ và event trigger
+## 23. Retention reconciliation: clocks and event triggers
 
-Retention quyết định các bản sao được giữ trong bao lâu cho một purpose/record family. **Storage lifecycle tự động không thay approved retention schedule.**
+Retention governs how long copies stay for a given purpose and record family. **Automated storage lifecycle rules do not replace approved retention schedules.**
 
-### 23.1. Những mốc phải ghi
+### 23.1. Milestones to record
 
-- Record family và purpose.
-- Retention trigger: case closed, transaction reconciled, account terminated hoặc event được duyệt.
-- TriggerTime chính xác với timezone và nguồn.
-- Duration hoặc điều kiện disposition.
-- Policy version tại thời điểm tạo và effective rules khi xử lý.
-- Hold/exception refs và owner.
-- Expiry/nextReviewAt và actual disposal state.
+- Record family and purpose.
+- Retention trigger: case closed, transaction reconciled, account terminated, or approved event.
+- Exact `triggerTime` with timezone and authoritative source.
+- Duration or disposition rule.
+- Policy version at creation time and effective rules at processing time.
+- Hold/exception refs and owners.
+- Expiry / `nextReviewAt` and actual disposal state.
 
-### 23.2. Cùng record, retention khác nhau theo copy
+### 23.2. Same record, different retention per copy
 
-Một order record có thể còn nghĩa vụ đối soát, nhưng raw support export và debug log đã hết purpose. Đối soát ở **copy category/representation**, không áp một ngày hết hạn cho tất cả.
+An order record may stay under financial reconciliation obligations while raw support exports and debug logs have expired. Reconcile at **copy category/representation** granularity rather than forcing one expiry date on everything.
 
 ### 23.3. Missing retention rule
 
-Nếu một bản sao không có owner hoặc retention rule, không tự lấy “vĩnh viễn” hay “xóa ngay”. Chuyển REVIEW_REQUIRED, hạn chế access theo policy và có SLA để quyết định.
+If a copy lacks an owner or retention rule, default to neither “keep forever” nor “delete immediately.” Route to `REVIEW_REQUIRED`, restrict access per policy, and enforce a decision SLA.
 
-### 23.4. Trigger đến trễ
+### 23.4. Late-arriving triggers
 
-Hệ thống có thể nhận case-closed event muộn. Đồng hồ phải dựa vào business event đã kiểm chứng, không chỉ message ingestion time; xử lý reprocessing/idempotency và timezones.
+Systems may receive case-closed events late. Clocks should bind to verified business event timestamps rather than message ingestion time alone, handling reprocessing, idempotency, and timezones properly.
 
-### 23.5. Xung đột nghĩa vụ
+### 23.5. Conflicting obligations
 
-Không đơn giản lấy ngày hạn lớn nhất cho mọi bản khi có legal hold/deletion rights và purpose limitations. Data owner cùng thẩm quyền phù hợp xác minh scope và cách xử lý.
+Do not blindly pick the longest expiry date across copies when legal holds, deletion rights, and purpose limitations intersect. Data owners and competent authorities must clarify scope and disposition.
 
-## 24. Deletion reconciliation: phát hiện bản còn và ngăn hồi sinh
+## 24. Deletion reconciliation: detecting lingering copies and blocking resurrection
 
-Một bản đã được xử lý xóa ở source có thể vẫn nằm trong backups/snapshots. Reconciliation phải nhìn **trạng thái sử dụng và khả năng phục vụ**, đồng thời trung thực về lưu vật lý theo policy và nền tảng.
+A record deleted at the source may still reside in backups/snapshots. Reconciliation must track **active usage and serving status** while staying honest about physical storage semantics under policy and platform constraints.
 
-### 24.1. Ba lớp trạng thái
+### 24.1. Three status layers
 
-1. **Business/source state:** record đã được sửa/xóa/hạn chế xử lý theo workflow được xác minh.
-2. **Serving/derived state:** search, cache, BI, API, export có còn phục vụ raw hay không.
-3. **Recovery/backup state:** backup còn chứa phiên bản lịch sử đến khi rotation/hold; restore có ngăn tái phát hành bản đã xóa không?
+1. **Business/source state:** record rectified/deleted/restricted under verified workflows.
+2. **Serving/derived state:** whether search, caches, BI, APIs, or exports still serve raw values.
+3. **Recovery/backup state:** backups still hold historical versions until rotation/hold expiry; do restores prevent re-releasing deleted records?
 
-### 24.2. Tombstone/deletion registry
+### 24.2. Tombstone / deletion registry
 
-Một deletion registry có thể lưu opaque recordRef, version/caseRef, effectiveDeletionAt, policyVersion, subject scope, disposition state và minimal audit. Khi phục hồi/replay, phải áp registry trước khi cho consumers đọc.
+A deletion registry may hold opaque `recordRef`, `version/caseRef`, `effectiveDeletionAt`, `policyVersion`, subject scope, disposition state, and minimal audit metadata. On restore/replay, apply this registry before allowing consumers to read.
 
-### 24.3. Không tự coi backup chứa bytes là vi phạm luôn
+### 24.3. Backup byte presence is not automatically a violation
 
-Trong một số chính sách được phê duyệt, immutable backups có rotation và access restrictions; không thể sửa từng record an toàn. Reconciliation đánh giá **đúng nghĩa vụ, không phục vụ ngoài scope và thời hạn rotation**, không bịa yêu cầu xóa vật lý tức thì ở mọi backup.
+Under certain approved policies, immutable backups follow rotation schedules and strict access controls and cannot safely be edited row-by-row. Reconciliation assesses **compliance with obligations, zero out-of-scope serving, and adherence to rotation limits**, without fabricating impossible instant physical-erasure claims inside immutable backups.
 
-### 24.4. Nhưng backup không là kho giữ trá hình
+### 24.4. Yet backups are never disguised retention warehouses
 
-Không lấy dữ liệu đã hết purpose từ backup ra phục vụ nghiệp vụ mới. Restore gate, IAM và disclosure restrictions vẫn cần có hiệu lực.
+Never pull out-of-purpose data out of backups to serve new business uses. Restore gates, IAM, and disclosure restrictions must remain enforced.
 
-### 24.5. Deleted không đồng nghĩa purged
+### 24.5. Deleted is not synonymous with purged
 
-Một logical delete marker, object delete marker, database tombstone hoặc UI removal khác physical erasure. Evidence nên ghi đúng method/status, copy versions và nghĩa vụ/giới hạn còn lại.
+Logical delete markers, object delete markers, database tombstones, and UI removals differ from physical erasure. Evidence must state exact methods/statuses, copy versions, and remaining obligations or limits.
 
-## 25. Legal hold và bảo vệ hồ sơ phải giữ
+## 25. Legal holds and protecting preserved records
 
-Hold được duyệt có thể tạm ngưng disposition cho đúng records/copies trong một case cụ thể.
+Approved holds suspend disposition for exact in-scope records/copies within a specific case.
 
 ### 25.1. Hold metadata
 
@@ -703,25 +703,25 @@ access_profile: scoped_evidence_review
 release_requires_review: true
 ~~~
 
-Ví dụ này **chưa là hold có hiệu lực**, vì chưa có approval/effective timestamp.
+This example **is not yet an active hold**, since approval and effective timestamps are `null`.
 
-### 25.2. Missing held copy là sự cố khác unwanted copy
+### 25.2. Missing held copies are incidents, unlike unwanted copies
 
-Nếu hồ sơ cần bảo toàn đã mất hoặc checksum hỏng, reconciliation phải ưu tiên integrity/availability và incident, không tự mừng vì “ít bản sao hơn”.
+If a preserved record disappears or fails checksums, reconciliation must prioritize integrity/availability incident handling rather than celebrating “fewer copies.”
 
-### 25.3. Hold không mở quyền
+### 25.3. Holds do not expand read access
 
-Một admin storage có thể quản lý keys/backup mà không được đọc raw case evidence. Hold chỉ điều chỉnh disposition trong scope; việc truy xuất cần authorization riêng.
+A storage admin may manage keys/backups without reading raw case evidence. Holds adjust disposition only within scope; actual retrieval requires separate authorization.
 
-### 25.4. Khi release hold
+### 25.4. Upon hold release
 
-Recompute expiration theo schedule và obligations còn lại, rồi disposition có thẩm quyền. Một held copy đã quá hạn có thể cần xóa thay vì trở về Active vĩnh viễn.
+Recompute expiration against schedules and remaining obligations, then apply authorized disposition. A released held copy whose retention already expired may require deletion rather than reverting to Active permanently.
 
-## 26. Restore/replay gate: không biến backup thành nguồn sống lại dữ liệu
+## 26. Restore/replay gates: never turn backups into data-resurrection paths
 
-Restoring từ snapshot cũ có thể hồi sinh records đã xóa hoặc quyền đã thu hồi. Đây là **control bắt buộc cần kiểm thử**.
+Restoring an old snapshot can resurrect deleted records or revoked permissions. This is a **mandatory control requiring active testing**.
 
-### 26.1. Quy trình khôi phục có kiểm soát
+### 26.1. Controlled restoration workflow
 
 ~~~mermaid
 flowchart TD
@@ -739,62 +739,62 @@ flowchart TD
     L --> M["Audit + temporary-copy cleanup"]
 ~~~
 
-### 26.2. Current policy là nguồn quyết định
+### 26.2. Current policy governs
 
-ACL từ snapshot cũ có thể cấp quyền cho người đã offboard. Reapply verified current IAM/ABAC và field policies trước phục vụ.
+ACLs inside an older snapshot may grant access to offboarded personnel. Reapply verified current IAM/ABAC and field policies prior to serving.
 
-### 26.3. Dữ liệu đã sửa không được quay về giá trị sai
+### 26.3. Corrected data must not revert to wrong values
 
-Correction registry/authoritative record version phải được áp trong restore hoặc xử lý bằng controlled remediation; không silently overwrite nguồn hiện hành bằng bản cũ.
+Apply the correction registry/authoritative record versions during restore or controlled remediation; never silently overwrite current truth with older snapshot rows.
 
-### 26.4. Quarantine restore tạo bản sao mới
+### 26.4. Quarantine restores spawn new temporary copies
 
-Restore rehearsal có thể tạo raw temp database, indices và logs. Cần owner, TTL, security, cleanup và tracking. Test RTO/RPO không được biến thành rò dữ liệu test.
+Restore rehearsals can create raw temp databases, indexes, and logs. Assign owners, TTLs, security controls, cleanup, and tracking. RTO/RPO drills must never turn into test-data leaks.
 
-### 26.5. Tombstone ledger cũng cần phục hồi
+### 26.5. The tombstone ledger also needs recovery
 
-Nếu deletion registry bị mất trong DR, snapshot cũ có thể mở lại dữ liệu. Thiết kế high-availability/recovery cho deletion state và thứ tự restore đúng.
+If the deletion registry is lost in DR, old snapshots can reopen deleted data. Engineer high availability/recovery for deletion state and enforce strict restore ordering.
 
-## 27. Thuật toán đối soát: normalization → match → diff → triage
+## 27. Reconciliation algorithm: normalization → match → diff → triage
 
-Đối soát cần kết hợp quan sát từ nhiều connectors có format và độ trễ khác nhau.
+Reconciliation integrates observations from multiple connectors with varying formats and latencies.
 
-### 27.1. Chuẩn hóa
+### 27.1. Normalization
 
-Đưa mỗi observed item về logical assetRef, copyRef/version, copyCategory, locationRef, source watermark/time, label/ACL/retention/hold, current state và evidence. Không đổi raw data thành plaintext ở mọi nơi để tiện so sánh.
+Map each observed item into logical `assetRef`, `copyRef/version`, `copyCategory`, `locationRef`, source watermark/time, label/ACL/retention/hold, current state, and evidence. Avoid converting everything into plaintext everywhere merely to compare.
 
-### 27.2. Matching có kiểm soát
+### 27.2. Controlled matching
 
-Dùng exact references khi có; dùng manifest/lineage mapping cho snapshot/derived copies; dùng content digest chỉ khi các bên cùng representation/canonicalization. Không match bằng file name hoặc hash phone một cách tùy tiện.
+Use exact references where available; use manifest/lineage mappings for snapshots and derived copies; use content digests only when representations and canonicalization match. Never match arbitrarily by filenames or raw phone hashes.
 
-### 27.3. Diff theo nhóm
+### 27.3. Diff categories
 
-| Nhóm | Điều kiện tổng quát | Bước tiếp |
+| Category | General condition | Next step |
 |---|---|---|
-| PRESENT_AND_COMPLIANT | Expected, observed và obligations phù hợp | Mark in sync với thời điểm |
-| MISSING_EXPECTED | Required absent, scan complete | Triage recovery/integrity |
-| UNEXPECTED_COPY | Observed không có approved purpose | Contain và review disposition |
-| STALE_VERSION | Copy chưa nhận correction/deletion mới | Refresh/purge/rebuild |
-| LABEL_DRIFT | Copy label thấp hơn trusted source | Restrict access, review |
-| ACCESS_DRIFT | Effective readers rộng hơn permitted | Revoke/restrict theo quyền |
-| RETENTION_DRIFT | Past approved expiry/no hold | Plan delete |
-| BACKUP_CHAIN_GAP | Missing dependency/restore point | DR remediation |
-| INTEGRITY_MISMATCH | Digest/manifest/schema mismatch | Quarantine/investigate |
-| PENDING_CONVERGENCE | Lag trong budget | Follow-up theo watermark |
-| UNKNOWN_COVERAGE | Scan timeout/permission denied | Retry/owner escalation |
-| HELD | Approved hold đang hiệu lực | Preserve/review controls |
+| `PRESENT_AND_COMPLIANT` | Expected, observed, and obligations align | Mark in-sync with timestamp |
+| `MISSING_EXPECTED` | Required copy absent on complete scan | Triage recovery/integrity |
+| `UNEXPECTED_COPY` | Observed copy lacks approved purpose | Contain and review disposition |
+| `STALE_VERSION` | Copy missed recent correction/deletion | Refresh/purge/rebuild |
+| `LABEL_DRIFT` | Copy label weaker than trusted source | Restrict access, review |
+| `ACCESS_DRIFT` | Effective readers broader than permitted | Revoke/restrict per policy |
+| `RETENTION_DRIFT` | Past approved expiry with no hold | Plan deletion |
+| `BACKUP_CHAIN_GAP` | Missing dependency/restore point | DR remediation |
+| `INTEGRITY_MISMATCH` | Digest/manifest/schema mismatch | Quarantine/investigate |
+| `PENDING_CONVERGENCE` | Lag within budget | Follow up by watermark |
+| `UNKNOWN_COVERAGE` | Scan timeout/permission denied | Retry/owner escalation |
+| `HELD` | Active approved hold | Preserve/review controls |
 
-### 27.4. Không tự xóa khi mismatch cao
+### 27.4. Never auto-delete on high-uncertainty mismatches
 
-Một object không có trong catalog có thể là orphan cần cleanup hoặc chứng từ hold chưa đăng ký. Đối soát gắn owner/risk; destructive actions phải có authority và kiểm tra live state.
+An unregistered object could be an orphan needing cleanup or evidence under an unregistered hold. Reconciliation assigns owners and risk; destructive actions require authority and live-state checks.
 
-### 27.5. Báo hiệu lực theo thời gian
+### 27.5. Time-bound findings and assertions
 
-Một finding có detectedAt, expectedSnapshotAt, observedAt, scanner freshness và resolvedAt. Không gán InSync vô thời hạn.
+Findings record `detectedAt`, `expectedSnapshotAt`, `observedAt`, scanner freshness, and `resolvedAt`. Never stamp `InSync` permanently.
 
-## 28. SQL: schema ledger và observation minh họa
+## 28. SQL: illustrative ledger and observation schema
 
-DDL giả định dùng SQL phổ biến; production cần type/timestamps theo DB, constraints, indexes, tenant-scoped authorization, encryption và migration được kiểm tra.
+The DDL assumes standard SQL; production requires engine-appropriate types/timestamps, constraints, indexes, tenant-scoped authorization, encryption, and tested migrations.
 
 ~~~sql
 CREATE TABLE governed_copy_ledger (
@@ -844,25 +844,25 @@ CREATE TABLE reconciliation_findings (
 );
 ~~~
 
-### 28.1. Không chỉ dùng bảng observed với FK tới ledger
+### 28.1. Do not rely solely on an observed table FK-bound to the ledger
 
-Schema trên giúp minh họa known-copy observations; nhưng **unexpected/orphan copy chưa có ledger entry** không thể ghi nếu FK bắt buộc. Production cần một **discovered_unregistered_copies** staging/inventory table riêng, rồi review và map trước khi thêm ledger. Nếu bỏ bước này sẽ bỏ sót loại drift quan trọng nhất.
+The schema above illustrates observations of known copies; however, **unexpected/orphan copies lacking a ledger entry** cannot be inserted if the FK is mandatory. Production needs a separate **`discovered_unregistered_copies`** staging/inventory table to review and map items before registering them. Omitting that misses the most important class of drift.
 
-### 28.2. State theo phiên và scan run
+### 28.2. Scope states by scan run
 
-Một copy có thể có hàng trăm observations. Query đối soát nên chọn observation gần nhất của scan run đã hoàn tất, **không join toàn lịch sử** rồi đếm nhầm copies.
+A copy can accumulate hundreds of observations. Reconciliation queries must select the latest observation of a completed scan run—**never joining full history** and double-counting copies.
 
-### 28.3. Không lưu payload raw
+### 28.3. Store no raw payloads
 
-Các bảng chỉ chứa opaque refs, categories, policy versions và evidence refs. Metadata vẫn có thể linkable; phân quyền, audit và retention của ledger cũng cần thiết kế.
+Tables store only opaque refs, categories, policy versions, and evidence refs. Metadata remains linkable, so ledger permissions, auditing, and retention also need proper design.
 
-### 28.4. Tenant ref phải đáng tin
+### 28.4. Enforce trusted tenant refs
 
-Quyền trên ledger phải dùng verified tenant scope và server authorization, không tự cho người gọi SELECT/DELETE theo tenant_ref bất kỳ.
+Ledger queries must rely on verified tenant scopes and server authorization, never letting arbitrary callers `SELECT/DELETE` by user-supplied `tenant_ref`.
 
-## 29. SQL: so desired và observed theo bản mới nhất
+## 29. SQL: comparing desired and observed on the latest run
 
-Ví dụ minh họa chọn observation mới nhất cho một reconciliation run đã được xác minh complete. Cần phân biệt FULLY_OBSERVED, PARTIAL và TIMEOUT.
+Illustrative query selecting the latest observation for a verified-complete reconciliation run. Always distinguish `FULLY_OBSERVED`, `PARTIAL`, and `TIMEOUT`.
 
 ~~~sql
 WITH ranked_observations AS (
@@ -911,25 +911,25 @@ LEFT JOIN ranked_observations o
 WHERE l.tenant_ref = :verified_tenant_ref;
 ~~~
 
-### 29.1. Không coi NULL = bản vắng
+### 29.1. Do not equate `NULL` with missing copy
 
-Không có observation trong run có thể do scanner không đi qua vùng đó. Kết quả phải là NOT_OBSERVED, cần xem scanner coverage trước khi gọi MISSING_EXPECTED.
+No observation in a run may simply mean the scanner skipped that zone. Emit `NOT_OBSERVED` and inspect scanner coverage before calling `MISSING_EXPECTED`.
 
-### 29.2. Cần check theo policy constraints ngoài SQL này
+### 29.2. Evaluate full policy constraints outside this SQL
 
-Ví dụ chỉ so label bằng chuỗi sẽ không hiểu classification taxonomy, compartments hoặc fields. Kiểm tra actual effective ACL, retention/hold và permitted location tại policy engine trước kết luận.
+Comparing labels by plain strings misses classification taxonomies, compartments, and field profiles. Evaluate effective ACLs, retention/holds, and permitted locations in the policy engine before concluding.
 
-### 29.3. Unexpected copies không xuất hiện trong LEFT JOIN từ ledger
+### 29.3. Unexpected copies never appear in a ledger `LEFT JOIN`
 
-Phải đối chiếu thêm observed unregistered staging và lập finding UNEXPECTED_COPY; không chỉ dùng bảng known ledger làm nguồn duy nhất.
+You must reconcile unregistered discovery staging separately and raise `UNEXPECTED_COPY` findings rather than treating the known ledger as the sole universe.
 
-### 29.4. Cẩn thận với scan run chưa kết thúc
+### 29.4. Beware unfinished scan runs
 
-Một run PARTIAL hoặc async connector chưa đồng bộ có thể bỏ nhiều rows; không tạo Missing findings từ đó. Nên có scan_run status/coverage watermark và completeness check.
+A `PARTIAL` run or lagging async connector will omit rows; never generate `MISSING` findings from incomplete runs. Track `scan_run` status, coverage watermarks, and completeness checks.
 
-## 30. SQL: phát hiện bản sao không đăng ký và lag
+## 30. SQL: detecting unregistered copies and lag
 
-Giả sử staging lưu những objects đã được scanner khám phá nhưng chưa map vào approved ledger.
+Assume staging stores objects discovered by scanners that have not yet mapped to the approved ledger.
 
 ~~~sql
 SELECT
@@ -950,21 +950,21 @@ WHERE u.tenant_ref = :verified_tenant_ref
   );
 ~~~
 
-### 30.1. LocationRef phải canonical và version-aware
+### 30.1. `locationRef` must be canonical and version-aware
 
-Một URI có alias hoặc cùng object key khác version. Nếu chỉ so string, có thể nhầm orphan với known copy. Cần canonicalization theo provider và region, không bỏ tenant/container scope.
+A URI can have aliases or share an object key across different versions. Pure string matching confuses orphans with known copies. Canonicalize per provider and region while preserving tenant/container scoping.
 
-### 30.2. Không mở quyền đọc raw qua dashboard
+### 30.2. Never expose raw read access through dashboards
 
-Query trả IDs/metadata về assets mới phát hiện. Việc mở actual file cần review; không hiện phone/email trong tên key nếu metadata bẩn, nên sanitize display.
+The query returns IDs/metadata for newly discovered assets. Opening actual files requires review; sanitize display names if raw keys might hold phones/emails.
 
 ### 30.3. RPO/lag metrics
 
-Một query hoặc API monitoring riêng có thể so source LSN với replica LSN và alert khi vượt approved budget. Không đánh đồng LSN numeric với timestamp cho mọi engine; dùng native replication status của DB.
+A separate monitoring query or API can compare source LSN vs. replica LSN and alert on budget breaches. Never equate numeric LSNs directly with wall-clock timestamps across every DB engine; use native replication status.
 
-## 31. YAML: policy-as-code đối soát bản sao
+## 31. YAML: policy-as-code for copy reconciliation
 
-Cấu hình này **là mẫu thiết kế minh họa**, không phải cú pháp của một backup product hay file INFO YAML của bài học. Các giá trị retention/RPO/RTO phải tham chiếu lịch/số liệu được duyệt, không bịa.
+This configuration is an **illustrative design template**, not backup product syntax or a lesson metadata YAML file. Retention/RPO/RTO values must cite approved schedules/metrics, never invented numbers.
 
 ~~~yaml
 policy_id: COPY-RECONCILIATION-ILLUSTRATIVE
@@ -1090,21 +1090,21 @@ review_triggers:
   - sustained_connector_coverage_gap
 ~~~
 
-### 31.1. Configuration không tự tạo kiểm chứng
+### 31.1. Configuration does not verify itself
 
-Phải mapping YAML sang real connectors, IAM, policy versions, observations, provider APIs và tests. Không suy rằng một policy đã khai báo “version_aware” nghĩa version scan thực đã đủ quyền.
+YAML must map to real connectors, IAM, policy versions, observations, provider APIs, and tests. Never assume declaring `version_aware` in a policy means scanners actually possess permission to list object versions.
 
-### 31.2. Có owner cho Unknown
+### 31.2. Assign owners to `Unknown`
 
-Unknown không được giữ mãi mà không xử lý. Mỗi unknown gap có owner, reason, next attempt/escalation và thời hạn review theo risk, không biến “không biết” thành “đã đối soát”.
+`Unknown` must never sit unresolved forever. Each unknown gap requires an owner, reason, next retry/escalation, and risk-aligned review SLA—never turning “we didn't check” into “reconciled.”
 
-### 31.3. Không tự auto delete mọi orphan
+### 31.3. Never auto-delete every orphan
 
-Một orphan object có thể là hồ sơ evidence có hold, hoặc catalog sync failed. Auto-remediation destructive chỉ được áp cho scope rõ, risk/authority đã được phê duyệt và current policy recheck.
+An orphan object might be evidence under a hold or a failed catalog sync. Destructive auto-remediation applies only to tightly scoped, pre-approved, low-risk cases after current-policy rechecks.
 
-## 32. Java/Spring Boot: contracts cho reconciliation
+## 32. Java/Spring Boot: contracts for reconciliation
 
-Các kiểu sau là **mô hình minh họa**, không phải SDK cụ thể và chưa có integration với storage/backup provider.
+The types below are **illustrative models**, not a specific SDK or storage/backup provider integration.
 
 ~~~java
 import java.time.Instant;
@@ -1167,21 +1167,21 @@ public record ReconciliationReport(
 ) {}
 ~~~
 
-### 32.1. CopyIdentity không nên chứa raw phone/email
+### 32.1. `CopyIdentity` must never hold raw phones or emails
 
-Dùng refs opaque có quyền, còn mapping subject cần đặt ở service riêng. Hash của một phone không tự là anonymous hoặc đủ chống liên kết.
+Use opaque refs with authorization, keeping subject mappings in an isolated service. A hashed phone number is neither anonymous nor proof against linkage.
 
-### 32.2. desiredState là policy-resolved
+### 32.2. `desiredState` is policy-resolved
 
-Đừng cho request truyền desiredState=DISPOSED để hệ thống tự xóa. Policy engine phải xác minh lifecycle, hold, source và user/workload authority.
+Never let requests pass `desiredState=DISPOSED` to trigger auto-deletion. The policy engine must resolve lifecycle rules, holds, sources, and actor/workload authority.
 
-### 32.3. Chỉ có Java record chưa tạo quyền
+### 32.3. Java records alone do not enforce authorization
 
-VerifiedReconciler phải do trusted authentication tạo, không từ JSON client truyền thẳng. Đồng thời DB/storage connectors phải thực thi tenant/copy scope ở runtime.
+`VerifiedReconciler` must be constructed by trusted authentication, not bound directly from client JSON. Furthermore, DB/storage connectors must enforce tenant/copy scoping at runtime.
 
-## 33. Java/Spring Boot: service tạo findings an toàn
+## 33. Java/Spring Boot: service producing findings safely
 
-Service minh họa **so desired và observed theo một run đã xác minh**, không xóa bản sao hoặc khôi phục dữ liệu một cách tự động.
+This service demonstrates **comparing desired vs. observed for a verified run** without automatically deleting copies or restoring data.
 
 ~~~java
 import java.util.ArrayList;
@@ -1319,26 +1319,26 @@ interface SafeReconciliationAudit {
 }
 ~~~
 
-### 33.1. Giới hạn của code
+### 33.1. Code limitations
 
-- Không giải quyết đầy đủ policy combining, effective ACL, retention, hold, labels taxonomy hoặc ownership.
-- Không thực hiện observed-only reverse join để tìm unexpected copies; production **phải có bước đó**.
-- Trả REVIEW_REQUIRED cho nhiều trường hợp để tránh tự tuyên bố IN_SYNC từ vài field.
-- Không mô tả pagination/streaming, timeout, stale scan, batching hoặc atomicity.
-- Không triển khai destructive remediation.
-- Chưa xử lý missing expected ở cấp dataset khi scan complete nhưng không có item: cần coverage proof đủ theo phạm vi.
+- Does not fully resolve policy combining, effective ACLs, retention, holds, label taxonomies, or ownership.
+- Does not implement the observed-only reverse join to catch unexpected copies; production **must include that step**.
+- Returns `REVIEW_REQUIRED` broadly so a handful of fields never falsely declare `IN_SYNC`.
+- Does not model pagination/streaming, timeouts, stale scans, batching, or atomicity.
+- Does not implement destructive remediation.
+- Does not handle dataset-level missing expected items when scan coverage is complete yet zero items returned: scoped coverage proofs are required.
 
-### 33.2. Không phải mọi mismatch đều lập tức xóa
+### 33.2. Not every mismatch means immediate deletion
 
-Nếu một backup required bị thiếu, hành động có thể là tạo backup/recovery. Nếu version sai do lag, chờ/recheck trong approved window; nếu label sai thì hạn quyền/reclassify. Remediation theo type và authority.
+If a required backup is missing, the action may be creating a backup/recovery plan. If a version mismatches due to lag, wait/recheck within the approved window; if a label drifted, restrict access and reclassify. Choose remediation by type and authority.
 
-### 33.3. Khi muốn kết luận IN_SYNC
+### 33.3. Before declaring `IN_SYNC`
 
-Phải xác minh đầy đủ constraints của loại copy, gồm version/integrity, actual access, retention, location, purpose và coverage. Code chưa làm đầy đủ, nên cố ý không trả IN_SYNC.
+Every constraint for the copy class must pass verification: version/integrity, actual access, retention, location, purpose, and coverage. Because this sample code omits full checks, it intentionally never returns `IN_SYNC`.
 
-## 34. Pseudocode reconciliation theo phạm vi và bằng chứng
+## 34. Pseudocode: scoped, evidence-grounded reconciliation
 
-Một cách thiết kế tổng thể là tách bốn bước: **tập expected**, **tập observed**, **diff có nhận thức về coverage**, **plan khắc phục được phê duyệt**.
+An overall design separates four stages: **expected set**, **observed set**, **coverage-aware diff**, and **approved remediation plan**.
 
 ~~~text
 function reconcileCopies(request):
@@ -1417,225 +1417,225 @@ function reconcileCopies(request):
     return REPORT_WITH_GROUNDED_FINDINGS_AND_UNCERTAINTY
 ~~~
 
-### 34.1. Tập desired không phải dữ liệu “nguyên vẹn mọi lúc”
+### 34.1. Desired state is not immutable across a run
 
-Retention, hold hoặc deletion state có thể thay đổi ngay khi run đang chạy. Lưu policy snapshot/version và **revalidate current state trước destructive remediation**. Không dùng snapshot cũ của policy như quyền xóa vĩnh viễn.
+Retention, holds, or deletion states can change mid-run. Record the policy snapshot/version yet **revalidate live current state before destructive remediation**. Never treat a stale policy snapshot as permanent deletion authority.
 
-### 34.2. Collectors không nên xuất raw
+### 34.2. Collectors should avoid emitting raw data
 
-Metadata-first giảm rủi ro. Khi cần deep validation hoặc content matching, dùng workflow riêng có quyền, resource bounds, no-raw-logging và evidence refs.
+Metadata-first lowers risk. When deep validation or content matching is needed, use a dedicated workflow with authorization, resource bounds, no raw logging, and evidence refs.
 
-### 34.3. Unexpected copies cần reverse matching
+### 34.3. Unexpected copies require reverse matching
 
-Nếu thuật toán chỉ duyệt entries trong desired registry, những file test/export vô chủ không bao giờ xuất hiện. Phải có discovery-based observations rồi so ngược lại.
+If the algorithm iterates only over entries in the desired registry, unowned test files or shadow exports never appear. Discovery observations must be reverse-matched back against expectations.
 
-### 34.4. Run completion không chứng minh compliance
+### 34.4. Run completion does not prove compliance
 
-Một run có thể hoàn tất với 20 findings, 5 unknown connectors và 2 pending hold reviews. Trạng thái của run và trạng thái của copies là hai lớp khác nhau.
+A run can finish with 20 findings, 5 unknown connectors, and 2 pending hold reviews. Run status and copy status are two separate planes.
 
-## 35. Scheduling, watermarks và eventual consistency
+## 35. Scheduling, watermarks, and eventual consistency
 
-Không phải mọi copy cần đối soát với cùng tần suất. Chọn lịch theo **mức tác động, tốc độ thay đổi, mục đích và độ tin cậy quan sát**.
+Not every copy needs the same reconciliation cadence. Match schedules to **impact, churn rate, purpose, and observation confidence**.
 
-### 35.1. Các kiểu trigger
+### 35.1. Trigger types
 
-- **Event-driven:** new export, dataset replication enabled, label raised, access grant changed, deletion event, hold release, restore, partner transmission.
-- **Scheduled:** scan backup inventory, validate retention, checksum/manifest reconciliation, review temp files và expired artifacts.
-- **Risk-based:** deep scan nơi có Unknown, lỗi điều tra hoặc sensitivity cao.
-- **On-demand controlled:** data owner/incident requester phê duyệt một phạm vi.
-- **Post-change:** cloud migration, new storage tier, schema/format đổi hoặc connector upgrade.
+- **Event-driven:** new exports, dataset replication enabled, label escalations, ACL changes, deletion events, hold releases, restores, partner transmissions.
+- **Scheduled:** backup inventory scans, retention validation, checksum/manifest checks, temp-file and expired-artifact reviews.
+- **Risk-based:** deep scans on Unknown zones, investigation anomalies, or high sensitivity.
+- **On-demand controlled:** approved scope requested by a data owner or incident lead.
+- **Post-change:** cloud migrations, new storage tiers, schema/format shifts, or connector upgrades.
 
-### 35.2. Không so những snapshot có thời điểm không nhất quán
+### 35.2. Do not compare snapshots from inconsistent timestamps
 
-Nếu source state đọc ở 10:00 còn replica observation là 09:55, mismatch có thể do delay. Định nghĩa comparisonWindow/sourceWatermark và trạng thái PENDING_CONVERGENCE cho trường hợp trong approved lag budget.
+If source state is read at 10:00 while replica observation reflects 09:55, mismatches may simply reflect delay. Define `comparisonWindow`/`sourceWatermark` and use `PENDING_CONVERGENCE` while within the approved lag budget.
 
-### 35.3. Khi đã vượt lag budget
+### 35.3. Exceeding the lag budget
 
-Nếu replica không bắt kịp quá ngưỡng đã duyệt, tạo DRIFT/availability risk. Không cộng vô hạn thời gian grace chỉ để dashboard luôn xanh.
+If a replica fails to catch up past the approved threshold, raise `DRIFT`/availability risks. Never expand grace windows endlessly just to keep dashboards green.
 
 ### 35.4. Observation TTL
 
-Một scan “In sync” từ tuần trước không chứng minh hôm nay. Có observedAt, expiry/freshness class, last healthy scan và next review. Một connector bị mất quyền phải gây coverage alert.
+Last week's `InSync` scan does not prove today's compliance. Track `observedAt`, expiry/freshness class, last healthy scan, and next review. A connector losing permissions must trigger a coverage alert.
 
-### 35.5. Incremental reconciliation và full baseline
+### 35.5. Incremental reconciliation vs. full baselines
 
-Delta events giúp nhanh nhưng có thể mất do queue/connector gaps; cần full baseline hoặc periodic independent inventory phù hợp để phát hiện drift không quan sát được bởi CDC.
+Delta events are fast yet vulnerable to queue/connector drops; pair them with full baselines or periodic independent inventories to catch drift invisible to CDC.
 
-## 36. Remediation playbook theo loại drift
+## 36. Remediation playbook by drift category
 
-Một engine có thể phát hiện sai lệch nhưng **không được chọn hành động phá hủy một cách tùy tiện**.
+An engine can flag discrepancies, yet **must never pick destructive actions arbitrarily**.
 
-| Finding | Hành động đề xuất | Điều kiện trước khi làm |
+| Finding | Recommended action | Preconditions before acting |
 |---|---|---|
-| Required backup missing | Kiểm tra chain, tạo backup/restore plan | Recovery owner, RPO/RTO impact |
-| Backup corrupt | Quarantine evidence, verify alternate copies | Không tự xóa bản cuối cùng |
-| Unexpected raw test copy | Hạn quyền, review deletion | Data owner, hold, current policy |
-| Label lower than source | Thu hẹp access, sửa tag/provenance | Label authority và downstream review |
-| ACL too broad | Revoke unauthorized grants | Verify business recipients và actual ACL |
-| Replica stale within budget | Follow-up theo watermark | Approved convergence window |
-| Replica stale beyond budget | Escalate replication issue | Availability/integrity owner |
-| Expired file still present | Plan disposition | Retention/hold per copy |
-| Deleted source still served by index | Block serving, remove/rebuild index | Current deletion state |
-| Object version retained under legal hold | Preserve/review scope | Hold authority và review date |
-| Unknown external copy | Contact custodian, report limitation | Recipient mapping, evidence |
-| Scanner permission denied | Repair access least-privilege | Không mở raw access đại trà |
-| Manifest mismatch | Quarantine, reconcile source | Không ghi InSync chỉ từ hash |
-| Restoration resurrected deleted data | Contain restored environment | Tombstone/current IAM reapply |
+| Required backup missing | Inspect chain; execute backup/recovery plan | Recovery owner, RPO/RTO impact |
+| Backup corrupt | Quarantine evidence; verify alternate copies | Never auto-delete the last remaining copy |
+| Unexpected raw test copy | Restrict access; review deletion | Data owner, holds, current policy |
+| Label weaker than source | Tighten access; fix tag/provenance | Label authority and downstream review |
+| ACL too broad | Revoke unauthorized grants | Verify legitimate recipients and actual ACLs |
+| Replica stale within budget | Track against watermark | Approved convergence window |
+| Replica stale beyond budget | Escalate replication fault | Availability/integrity owner |
+| Expired file still present | Plan disposition | Per-copy retention/holds |
+| Deleted source still served by index | Block serving; purge/rebuild index | Current deletion state |
+| Object version retained under hold | Preserve/review scope | Hold authority and review date |
+| Unknown external copy | Contact custodian; report limitation | Recipient mapping, evidence |
+| Scanner permission denied | Restore least-privilege access | Do not open broad raw access |
+| Manifest mismatch | Quarantine; reconcile against source | Never mark InSync from hashes alone |
+| Restoration resurrected deleted data | Contain restored environment | Reapply tombstones/current IAM |
 
-### 36.1. Ưu tiên containment khi có rò dữ liệu
+### 36.1. Prioritize containment during live exposure
 
-Nếu có cloud bucket public chứa raw Restricted, việc chờ đối soát đầy đủ mọi byte có thể kéo dài exposure. Tùy authority và incident policy, ưu tiên thu hẹp ACL/share nhanh, sau đó mới hoàn thiện inventory, deletion plan và evidence.
+If a public cloud bucket holds raw Restricted data, waiting to reconcile every byte prolongs exposure. Depending on authority and incident policy, tighten ACLs/shares immediately first, then finish inventory, deletion plans, and evidence.
 
-### 36.2. Auto-remediation chỉ cho scope rõ
+### 36.2. Auto-remediation only for clear scopes
 
-Một cache key đã hết TTL có policy tự xóa có thể xử lý tự động. Xóa final backup copy, WORM evidence, cross-tenant data hoặc source record có nghĩa vụ giữ cần approval và safety checks cao hơn.
+An expired cache key covered by auto-expiry policy can be cleared automatically. Deleting final backups, WORM evidence, cross-tenant data, or retained source records demands stronger approvals and safety checks.
 
-### 36.3. Không rollback bằng tạo lại bản raw trái policy
+### 36.3. Never “roll back” by recreating out-of-policy raw copies
 
-Nếu đã xóa được một export không hợp lệ nhưng downstream index cleanup lỗi, đừng khôi phục export để đồng bộ trạng thái. Tiếp tục xử lý phần chưa xong theo idempotent workflow.
+If an invalid export was deleted yet downstream index cleanup failed, never restore the raw export to re-align state. Complete the remaining cleanup via an idempotent workflow.
 
-### 36.4. Owner và review deadlines
+### 36.4. Owners and review deadlines
 
-Mỗi finding cần owner, severity, detectedAt, nextAction, reviewDeadline, actualStatus, evidenceRef và reason nếu không thể xử lý. Không để Unknown hay Hold trở thành nơi ẩn công việc mãi mãi.
+Each finding needs an owner, severity, `detectedAt`, `nextAction`, `reviewDeadline`, `actualStatus`, `evidenceRef`, and reason if blocked. Never let `Unknown` or `Hold` become a permanent dumping ground for unfinished work.
 
-## 37. Chất lượng bằng chứng và mức độ tin cậy
+## 37. Evidence quality and confidence levels
 
-Đối soát dựa vào observations có thể sai do **thiếu quyền, API lỗi, stale inventory, partial scan hoặc semantics của provider**.
+Observation-based reconciliation can err due to **missing permissions, API failures, stale inventories, partial scans, or provider semantics**.
 
 ### 37.1. Evidence tiers
 
-| Loại | Ví dụ | Giá trị |
+| Tier | Example | Meaning |
 |---|---|---|
-| DECLARED | Catalog tự khai copy tồn tại | Tín hiệu, chưa xác minh actual |
-| API_OBSERVED | Provider list objects/versions | Có hiện diện trong scope API ở thời điểm đó |
-| MANIFEST_VERIFIED | Object/backup manifest đã kiểm tra | Có chứng cứ integrity/scope hơn |
-| RESTORE_TESTED | Restore và kiểm tra dữ liệu/sơ đồ thành công | Chứng cứ recoverability theo test scope |
-| DELETION_REQUESTED | Delete job accepted | Chưa xác minh đã xóa |
-| DELETION_VERIFIED | Exact version/copy được xác minh theo provider semantics | Kết quả cho scope đó |
-| RECIPIENT_REPORTED | Bên nhận báo trạng thái | Không độc lập xác minh toàn bộ |
-| PARTIAL/UNKNOWN | Connector không đầy đủ | Không kết luận có/không |
+| `DECLARED` | Catalog asserts copy exists | Signal only; unverified physically |
+| `API_OBSERVED` | Provider lists objects/versions | Present within API scope at that time |
+| `MANIFEST_VERIFIED` | Object/backup manifest checked | Stronger integrity/scope proof |
+| `RESTORE_TESTED` | Restored and schema/data verified | Recoverability proof for test scope |
+| `DELETION_REQUESTED` | Delete job accepted | Deletion not yet verified |
+| `DELETION_VERIFIED` | Exact version/copy verified per provider semantics | Outcome proven within that scope |
+| `RECIPIENT_REPORTED` | Recipient asserts state | Not independently verified end-to-end |
+| `PARTIAL/UNKNOWN` | Incomplete connector coverage | Inconclusive presence or absence |
 
-### 37.2. NotFound không tự có nghĩa Deleted
+### 37.2. `NotFound` does not automatically mean `Deleted`
 
-Một 404 có thể là wrong bucket/region, object key khác version, permission filtering hoặc API behavior. Cần xác minh đúng location/version và capability của connector.
+A 404 can stem from the wrong bucket/region, a noncurrent version key, permission filtering, or API quirks. Verify exact location/version and connector capabilities.
 
-### 37.3. Bằng chứng không cần full payload
+### 37.3. Evidence needs no full payloads
 
-Store runRef, copyRef, snapshot/manifest ID, policy version, actual state, provenance, observedAt, connector status và controlled evidence refs. Raw contact/credentials trong case hoặc logs gây rò dữ liệu mới.
+Store `runRef`, `copyRef`, snapshot/manifest IDs, policy version, actual state, provenance, `observedAt`, connector status, and controlled evidence refs. Placing raw contacts/credentials in cases or logs creates new exposure.
 
-### 37.4. Bằng chứng cũng có retention
+### 37.4. Evidence has retention too
 
-Ledger, metrics, findings và incident files cần owner, label, ACL và retention/delete policy. Không giữ toàn bộ dữ liệu khách trong một “audit archive” chỉ để có kết quả đối soát.
+Ledgers, metrics, findings, and incident artifacts require owners, labels, ACLs, and retention/deletion policies. Never build a shadow “audit archive” holding all customer data simply to preserve reconciliation results.
 
-## 38. Vận hành bảo mật và failure isolation
+## 38. Security operations and failure isolation
 
-Đối soát cần quyền metadata rộng để biết những nơi có bản, nhưng không mặc định cần **đọc raw toàn hệ thống**.
+Reconciliation needs broad metadata visibility to see where copies exist—not blanket **raw read access across the entire system**.
 
 ### 38.1. Least privilege
 
-- Workload identity scoped theo asset/tenant/connector.
-- Discovery/read-metadata riêng với read-payload/delete.
-- Scoped service accounts với rotation và audit.
-- Separation of duties giữa operator, data owner, deletion approver và key custodian.
-- Không đưa tokens/secret/object paths nhạy cảm vào log hoặc URL.
-- Quyền tamper-resistant với reconciliation evidence nếu cần chứng cứ.
+- Workload identities scoped per asset/tenant/connector.
+- Discovery/metadata-read separated from payload-read/delete.
+- Scoped service accounts with rotation and auditing.
+- Separation of duties across operators, data owners, deletion approvers, and key custodians.
+- Zero tokens, secrets, or sensitive object paths in logs or URLs.
+- Tamper-resistant controls on reconciliation evidence where evidentiary integrity is required.
 
-### 38.2. Kết quả quét không thể tùy tiện mở quyền truy cập
+### 38.2. Scan results must not arbitrarily open access
 
-Một nhân viên xem dashboard reconciliation không tự có quyền click mở raw file Restricted. Controlled evidenceRef phải đi qua IAM/ABAC ở source hoặc vault.
+An engineer viewing a reconciliation dashboard must not gain one-click read access to raw Restricted files. Controlled `evidenceRefs` must go through source/vault IAM/ABAC gates.
 
-### 38.3. Bảo vệ khi connector compromise
+### 38.3. Guarding against connector compromise
 
-Connector bị chiếm quyền có thể trả false healthy, tạo copy mới hoặc xóa ngoài scope nếu quyền quá rộng. Dùng independent observations, scoped credentials, rate limits, separation of read/delete và alerts cho policy drift.
+A compromised connector with excessive powers could report fake green health, spawn new copies, or delete out of scope. Pair independent observations, scoped credentials, rate limits, separated read/delete roles, and policy-drift alerts.
 
-### 38.4. Destructive action cần current-state check
+### 38.4. Destructive actions require live-state rechecks
 
-Một hold hoặc legal obligation có thể xuất hiện giữa thời điểm phát hiện và remediation. Trước DELETE phải re-evaluate source authority, hold, retention, version và copy scope, dùng locks/CAS khi phù hợp.
+A hold or legal duty may arise between detection and remediation. Before executing `DELETE`, re-evaluate source authority, holds, retention, version, and copy scope using locks/CAS where appropriate.
 
-### 38.5. Không scan production bằng dump sang laptop
+### 38.5. Never scan production by dumping to a laptop
 
-Để đối chiếu một backup, không cần tự tạo thêm raw copy ngoài managed zone. Sử dụng controlled restore tests, metadata manifests, field-projected samples và secure disposal của temporary environments.
+You never need to spawn extra raw copies outside managed zones to reconcile a backup. Use controlled restore tests, metadata manifests, field-projected samples, and secure cleanup of temporary environments.
 
-## 39. Performance, chi phí và khả năng mở rộng
+## 39. Performance, cost, and scalability
 
-Reconciliation có thể đọc hàng tỷ object metadata, lấy ACL của nhiều providers và so nhiều partitions. Cần tối ưu nhưng không đánh đổi tính đúng.
+Reconciliation may inspect billions of object metadata records, fetch ACLs across providers, and diff numerous partitions. Optimize carefully without sacrificing correctness.
 
-### 39.1. Strategy theo mức chi tiết
+### 39.1. Tiered granularity strategy
 
-1. Scan catalog và storage inventory.
-2. So dataset-level/partition-level expected counts/versions.
-3. Drill-down các partitions có drift.
-4. So object-version-level tại vùng rủi ro.
-5. Chỉ đọc payload/field nếu cần và được phép.
-6. Quarantine/remediate/reverify.
-7. Lưu evidence tối thiểu và có retention.
+1. Scan catalogs and storage inventories.
+2. Compare dataset-level/partition-level expected counts and versions.
+3. Drill down into partitions exhibiting drift.
+4. Compare object-version-level details in higher-risk areas.
+5. Read payloads/fields only when strictly needed and authorized.
+6. Quarantine, remediate, and reverify.
+7. Retain minimal evidence with bounded retention.
 
-### 39.2. Không chỉ đối soát bằng COUNT
+### 39.2. Never reconcile by `COUNT` alone
 
-Số object bằng nhau có thể che thiếu một bản và thừa một bản khác. Kết hợp identity/version/reference và policy constraints, không xem equal counts là đồng bộ.
+Equal object counts can hide one missing required copy canceled out by one unexpected copy. Combine identity/version/reference matching with policy constraints rather than equating matching counts with synchronization.
 
-### 39.3. Cost contributors
+### 39.3. Cost drivers
 
-- Storage listing requests/API quotas.
-- Delta/scan compute, parser/manifest checks.
-- Deep restore/retrieval từ cold tier.
-- Cross-region egress và backup rehydration.
+- Storage listing requests and API quotas.
+- Delta/scan compute and parser/manifest checks.
+- Deep restores/retrievals from cold storage tiers.
+- Cross-region egress and backup rehydration.
 - Catalog/ledger storage.
-- Audit, legal hold review và incident handling.
+- Audits, legal hold reviews, and incident handling.
 - Monitoring collectors/agents.
 
-Chi phí phải dựa trên thông số/giá thực ở thời điểm triển khai, không đặt fixed giá trong kiến trúc minh họa.
+Estimate costs from real deployment rates/usage rather than hardcoding fixed pricing in illustrative architectures.
 
-### 39.4. Sampling có giới hạn rõ
+### 39.4. Explicit limits of sampling
 
-Sample có thể đánh giá chất lượng data và phát hiện xu hướng, không chứng minh tất cả copies absent. Ghi sampled percentage, sampling method, confidence và phần chưa được inspect.
+Sampling evaluates data quality and detects trends—it cannot prove all unwanted copies are absent. Always record sampled percentage, sampling method, confidence, and uninspected scope.
 
-### 39.5. Throttle không tạo blind spot vĩnh viễn
+### 39.5. Throttling must not create permanent blind spots
 
-Quét chậm/định kỳ có thể hợp lý, nhưng dữ liệu Restricted public share hoặc deletion failures cần event-triggered checks/alerts để giảm exposure window.
+Slow periodic scans make sense for large cold stores, yet Restricted public shares or deletion failures need event-triggered checks/alerts to keep exposure windows short.
 
-## 40. Metrics và báo cáo đối soát
+## 40. Reconciliation metrics and reporting
 
-Dashboard nên phản ánh **mức bao phủ, kết quả và độ chắc chắn**, không chỉ trạng thái run đã chạy thành công.
+Dashboards must communicate **coverage, outcomes, and confidence**—not just whether batch jobs finished running.
 
-| Metric | Ý nghĩa | Tránh hiểu nhầm |
+| Metric | Meaning | Misinterpretation to avoid |
 |---|---|---|
-| % critical asset families có copy map | Governance coverage | Có map không đồng nghĩa đúng |
-| % connectors healthy | Năng lực quan sát | Health không chứng minh full coverage |
-| % eligible copies fully observed | Coverage thực | Partial không thành 100% |
-| Required copies missing | Recovery risk | Cần verify đủ nguồn |
-| Unexpected copy findings | Data minimization gap | Có thể cần hold review |
-| Retention drift count | Copies vượt schedule | Bản held hợp lệ phải tách |
-| Access/label drift | Confidentiality risk | Không chỉ so metadata text |
-| Deletion propagation lag | Thời gian copy stale sau delete | Phụ thuộc hệ thống |
-| Restore resurrection incidents | Dữ liệu đã xóa được phục vụ lại | Cực kỳ quan trọng |
-| Backup chain/restore test failures | Availability/integrity | Có file ≠ restore được |
-| Expired but not disposed | Workflow backlog | Đúng policy cần xem holds |
-| Unknown/unmanaged copies | Giới hạn kiểm chứng | Không được bỏ khỏi mẫu số |
-| Finding resolution time | Vận hành remediation | Tách severity |
-| Scoped verified deletions | Actual outcome | Không nói universal erasure |
-| Copy ledger orphan rate | Quality mapping | Cần independent discovery |
-| High-risk unapproved raw test copies | Secondary exposure | Sửa cách tạo copy |
-| Raw evidence leaks to logs/tickets | Overcollection của công cụ | Log vẫn là copy |
-| Approved owner/review coverage | Governance | Không chỉ có technical owner |
+| % critical asset families with copy map | Governance coverage | Having a map does not guarantee accuracy |
+| % connectors healthy | Observation capability | Healthy connector does not prove full coverage |
+| % eligible copies fully observed | True observation coverage | Partial scans are not 100% |
+| Required copies missing | Recovery risk | Verify all authoritative sources |
+| Unexpected copy findings | Data minimization gap | May need hold review |
+| Retention drift count | Copies past schedule | Exclude valid held copies cleanly |
+| Access/label drift | Confidentiality risk | Look beyond plain tag text |
+| Deletion propagation lag | Duration copies stay stale post-delete | System-dependent |
+| Restore resurrection incidents | Deleted data served again | Critical severity |
+| Backup chain/restore test failures | Availability/integrity risk | File present ≠ restorable |
+| Expired yet undisposed | Workflow backlog | Check active holds per policy |
+| Unknown/unmanaged copies | Verification limits | Never drop from the denominator |
+| Finding resolution time | Remediation operations | Stratify by severity |
+| Scoped verified deletions | Actual verified outcomes | Never call universal erasure |
+| Copy ledger orphan rate | Mapping quality | Needs independent discovery |
+| High-risk unapproved raw test copies | Secondary exposure | Fix upstream copy provisioning |
+| Raw evidence leaks to logs/tickets | Tooling overcollection | Logs are still copies |
+| Approved owner/review coverage | Accountability | Not just technical owners |
 
-### 40.1. “Không tìm thấy bản sao sai” có hai nghĩa
+### 40.1. “Zero bad copies found” has two meanings
 
-Có thể tất cả đều tuân thủ, hoặc scanner bị tắt/thiếu quyền. Report cần hiển thị **coverage denominator, scan recency, connector health và unknown count**.
+Either everything complies—or scanners were off or lacked permissions. Reports must show **coverage denominator, scan recency, connector health, and unknown count**.
 
-### 40.2. Định nghĩa mẫu số
+### 40.2. Define the denominator honestly
 
-Phần trăm fully observed là trên những copies **eligible/in-scope theo policy**, và phải nói rõ có tính unknown locations/recipients hay không. Không tự chọn mẫu số nhỏ để đạt 100%.
+The percentage “fully observed” applies over **eligible/in-scope copies under policy**, explicitly stating whether unknown locations/recipients are included. Never shrink the denominator to fabricate 100%.
 
-### 40.3. Metrics cũng có thể nhạy cảm
+### 40.3. Metrics themselves can leak sensitive context
 
-Đừng dùng raw phone/email/token làm metric labels; lượng data trên nhóm một người cũng có thể tiết lộ sự hiện diện. Dùng bucketing/aggregation và dashboard access control.
+Never put raw phones/emails/tokens into metric labels; single-person bucket counts can still reveal presence. Apply bucketing/aggregation and dashboard access controls.
 
-## 41. Tình huống xuyên suốt: đối soát bản sao dữ liệu giao hàng
+## 41. End-to-end scenario: delivery data copy reconciliation
 
-### 41.1. Bối cảnh
+### 41.1. Context
 
-Giả sử hệ thống Order API, Delivery App, Support Portal, read replica, backup vault, search, BI, object storage, log aggregator và một partner vận chuyển. Asset chính có:
+Consider an Order API, Delivery App, Support Portal, read replica, backup vault, search engine, BI platform, object storage, log aggregator, and shipping partner. Primary asset schema:
 
 ~~~text
 order_ref                  INTERNAL
@@ -1647,369 +1647,367 @@ support_note              UNKNOWN_MIXED
 completed_order_evidence  label by approved record family
 ~~~
 
-Tất cả nhãn/tên ở ví dụ đều giả định, không đại diện chính sách một doanh nghiệp cụ thể.
+All labels/names here are hypothetical and do not represent any specific enterprise policy.
 
 ### 41.2. Desired state
 
-- Primary orders chứa dữ liệu đang active theo mục đích.
-- Read replica cần theo approved replication lag.
-- Backup sets được giữ theo approved recovery/retention schedule và cần restore gate.
-- Search index không phục vụ records đã được xử lý deletion.
-- BI chỉ có field profiles/aggregates được duyệt.
-- Support CSV export hết hạn theo ticket purpose khi không có hold.
-- Test environment dùng synthetic/approved transformed data.
-- Log không chứa raw payment credentials.
-- Partner chỉ được dùng contact đúng giao việc, theo recipient obligations.
+- Primary `orders` stores active records aligned with purpose.
+- Read replica stays within approved replication lag.
+- Backup sets follow the approved recovery/retention schedule with restore gates.
+- Search index serves zero records already processed for deletion.
+- BI receives only approved field profiles/aggregates.
+- Support CSV exports expire per ticket purpose absent holds.
+- Test environments use synthetic/approved transformed data.
+- Logs contain zero raw payment credentials.
+- Partners process contacts strictly for fulfillment under recipient obligations.
 
-### 41.3. Quan sát thực tế tại một lần đối soát
+### 41.3. Actual observations in one reconciliation run
 
-| Copy | Expected | Observed | Phân loại |
+| Copy | Expected | Observed | Classification |
 |---|---|---|---|
-| Read replica | Within lag budget | Applied watermark gần source | IN_SYNC nếu các checks khác đạt |
-| Backup chain | Restore point bắt buộc | Thiếu một incremental chunk | BACKUP_CHAIN_GAP |
-| Search index | Deleted order không được serve | Query synthetic kiểm tra còn doc | DELETION_NOT_PROPAGATED |
-| Support CSV | Expired/purpose completed | Object version vẫn có | RETENTION_DRIFT |
-| Cloud share | Chỉ specific recipient | Anyone-with-link grant | ACCESS_DRIFT |
-| Test DB | Không raw production contact | Phát hiện contact-like data | SENSITIVE_COPY_REVIEW |
-| Log sink | Không có credential raw | Secret signature hit | HIGH_RISK_REVIEW/INCIDENT |
-| Partner | Confirmation after purpose ends | Không có response | PENDING_EXTERNAL |
-| Backup restore | Reapply tombstones | Run chưa có evidence | UNKNOWN_RECOVERY_CONTROL |
+| Read replica | Within lag budget | Applied watermark close to source | `IN_SYNC` if other checks pass |
+| Backup chain | Mandatory restore point | Missing an incremental chunk | `BACKUP_CHAIN_GAP` |
+| Search index | Deleted order unserved | Synthetic query still returns doc | `DELETION_NOT_PROPAGATED` |
+| Support CSV | Expired/purpose complete | Object version still present | `RETENTION_DRIFT` |
+| Cloud share | Specific recipient only | Anyone-with-link grant enabled | `ACCESS_DRIFT` |
+| Test DB | Zero raw prod contacts | Contact-like rows detected | `SENSITIVE_COPY_REVIEW` |
+| Log sink | Zero raw credentials | Secret signature matched | `HIGH_RISK_REVIEW/INCIDENT` |
+| Partner | Confirmation post-purpose | No response received | `PENDING_EXTERNAL` |
+| Backup restore | Reapply tombstones | Run lacks test evidence | `UNKNOWN_RECOVERY_CONTROL` |
 
-### 41.4. Triage và hành động
+### 41.4. Triage and action plan
 
-1. Lập run scope theo owner/tenants và policy versions.
-2. Lấy desired từ data catalog, retention, holds, source/deletion registry và recovery plan.
-3. Lấy observed từ backup control plane, object version inventory, index, ACL, logs/test và export recipient ledger.
-4. Phân biệt lag được phép với bản stale thật.
-5. Ưu tiên containment access drift public link và log secret theo incident policy.
-6. Sửa index để không phục vụ deleted record; áp tombstones trên restore.
-7. Rebuild backup chain/recovery plan theo quyền; không xóa bản recovery cuối.
-8. Review support CSV expired, hold, source retention; xóa managed versions hợp lệ.
-9. Với partner, gửi scoped deletion request và ghi mức xác nhận, không tự mark verified.
-10. Reobserve exact copies và actual states; ghi coverage/limitations.
-11. Sửa source workflow để không tạo raw test/log/export copies thừa.
-12. Lập lịch reconciliation tiếp và regression tests.
+1. Scope the run by owners/tenants and policy versions.
+2. Pull desired states from data catalog, retention, holds, source/deletion registries, and recovery plans.
+3. Pull observed states from backup control plane, object version inventory, search index, ACLs, logs/test environments, and export recipient ledgers.
+4. Separate allowable lag from genuinely stale copies.
+5. Prioritize immediate containment for public-link `ACCESS_DRIFT` and exposed secrets in logs per incident policy.
+6. Fix the search index so deleted records are unserved; enforce tombstones on restore.
+7. Rebuild the backup chain/recovery plan under authority; never delete the last recovery copy.
+8. Review expired support CSVs against holds and source retention; dispose of eligible managed versions.
+9. Send scoped deletion requests to partners and record confirmation tiers without prematurely marking verified.
+10. Reobserve exact copies and live states; document coverage/limitations.
+11. Fix source workflows to stop generating excess raw test/log/export copies.
+12. Schedule follow-up reconciliation and regression tests.
 
-### 41.5. Vì sao việc kiểm đếm không đủ?
+### 41.5. Why counting fails here
 
-Hệ thống có thể luôn có đúng bảy copies như chính sách, nhưng một copy sai recipient, một copy bị hỏng checksum và một bản chứa trường Restricted không cần thiết. **Copy count đúng không tương đương data protection đúng.**
+The system might maintain the exact seven policy-expected copies—while one goes to the wrong recipient, one fails checksums, and one carries unnecessary Restricted fields. **Matching copy counts does not equal proper data protection.**
 
-## 42. Ma trận kiểm thử đối soát bản sao
+## 42. Data copy reconciliation test matrix
 
-| Test case | Kết quả mong đợi |
+| Test case | Expected outcome |
 |---|---|
-| Primary và expected read replica khớp version/ACL | IN_SYNC nếu đủ constraints |
-| Required backup không có | MISSING_EXPECTED sau full observation |
-| Backup chain thiếu incremental | BACKUP_CHAIN_GAP |
-| Backup set có nhưng key bị mất | Restore/recoverability failure |
-| Snapshot cũ vẫn giữ theo approved rotation | Không tự đánh vi phạm nếu access và restore gate đúng |
-| Full backup chứa record đã xử lý xóa | Reconcile retention/restore gate, không tự báo bytes erased |
-| Restore snapshot phục vụ deleted record | INCIDENT/FAIL restore gate |
-| Replication lag trong approved budget | PENDING_CONVERGENCE |
-| Replication lag vượt budget | LAG_DRIFT/alert |
-| Source update, index còn version cũ | STALE_VERSION |
-| Source deletion, search still serves | DELETION_NOT_PROPAGATED |
-| Cache còn raw sau invalidation | Pending cleanup/serving risk |
-| Cloud folder gắn anonymous link | ACCESS_DRIFT |
-| Snapshot tag Public, source Restricted | LABEL_DRIFT |
-| Copy có Unknown label | Review/baseline bảo thủ |
-| Asset có valid hold nhưng sắp bị xóa | Stop destructive action |
-| Hold release, retention đã hết | Reevaluate disposition |
-| Required hold evidence bị mất | MISSING_HELD_EVIDENCE |
-| Object current version bị delete marker | Không coi old versions gone |
-| Noncurrent object version ngoài retention | Version-specific review |
-| Replica ở region khác chưa verify | Partial/Unknown |
-| Data warehouse có raw field ngoài approved profile | UNEXPECTED/ACCESS/LABEL review |
-| BI aggregate nhóm quá nhỏ | Inference classification review |
-| API log chứa raw secret | Security finding, source fix |
-| Dev/test clone chứa raw contact | SENSITIVE_COPY_REVIEW |
-| CI artifact chứa export | Cleanup/owner/retention review |
-| OCR preview còn sau file deletion | Derived copy pending |
-| DLP quarantine giữ full attachment | Evidence lifecycle review |
-| Partner nhận file nhưng chưa confirm delete | Pending external |
-| Partner báo xóa bằng email | Recipient-reported, không verified universally |
-| AI uploaded file xóa nhưng vector index còn | Derived copy mismatch |
-| Source Deleted, backup restore quyền cũ | IAM/deletion state failure |
-| One scan returns empty due to 403 | UNKNOWN, không ABSENT |
-| List API pagination thiếu trang | PARTIAL, không complete |
-| Connector offline nhưng dashboard xanh | Coverage/health test fail |
-| Stale inventory cũ một tuần | Freshness failure |
-| Same file copied dưới tên khác | Matching/version/lineage review |
-| Same name but khác bytes/version | Không coi cùng copy |
-| File hash đúng nhưng thiếu business lines | Business completeness fail |
-| Multiple snapshots share dedup chunks | Không suy physical erase từ xóa một ref |
-| Copy registry không có orphan object | Reverse discovery tìm UNEXPECTED_COPY |
-| Delayed CDC tombstone | Theo watermark và lag budget |
-| Delete job trả API Accepted | Pending, chưa verified |
-| Backup WORM policy còn hold | HELD, không bypass |
-| Object đã xóa mà audit chứa raw phone | Evidence overcollection fail |
-| Query tenant A thấy copy tenant B | Access isolation fail |
-| New field Restricted được thêm vào export | Profile/label drift |
-| Reconciliation service thiếu quyền scan | UNKNOWN + owner, không giả Clean |
-| Concurrency: hold xuất hiện khi delete | Revalidate và ngăn xóa |
-| Scan sampled không thấy data | Không tuyên bố toàn bộ clean |
-| Temporary restore quá TTL | UNEXPECTED_COPY/RETENTION_DRIFT |
-| Source timestamps lệch timezone | Trigger normalization review |
+| Primary and expected read replica match version/ACL | `IN_SYNC` if all constraints pass |
+| Required backup absent | `MISSING_EXPECTED` after complete observation |
+| Backup chain missing incremental | `BACKUP_CHAIN_GAP` |
+| Backup set exists yet key is lost | Restore/recoverability failure |
+| Old snapshot retained under approved rotation | Not flagged if access controls and restore gates hold |
+| Full backup contains deleted record | Reconcile retention/restore gates; never falsely report bytes erased |
+| Restored snapshot serves deleted record | Incident / FAIL restore gate |
+| Replication lag inside approved budget | `PENDING_CONVERGENCE` |
+| Replication lag exceeds budget | `LAG_DRIFT` / alert |
+| Source updated while index keeps old version | `STALE_VERSION` |
+| Source deleted while search still serves | `DELETION_NOT_PROPAGATED` |
+| Cache holds raw data after invalidation | Pending cleanup / serving risk |
+| Cloud folder gets anonymous link | `ACCESS_DRIFT` |
+| Snapshot tagged Public, source Restricted | `LABEL_DRIFT` |
+| Copy carries Unknown label | Review / conservative baseline |
+| Asset under valid hold queued for delete | Halt destructive action |
+| Hold released after retention expired | Reevaluate disposition |
+| Required held evidence missing | `MISSING_HELD_EVIDENCE` |
+| Object current version deleted via delete marker | Never assume old versions are gone |
+| Noncurrent object version outside retention | Version-specific review |
+| Cross-region replica unverified | `Partial/Unknown` |
+| Data warehouse holds raw field outside profile | `UNEXPECTED/ACCESS/LABEL` review |
+| BI aggregate group too small | Inference classification review |
+| API log contains raw secret | Security finding, source fix |
+| Dev/test clone contains raw contacts | `SENSITIVE_COPY_REVIEW` |
+| CI artifact holds export | Cleanup/owner/retention review |
+| OCR preview remains after file deletion | Pending derived-copy cleanup |
+| DLP quarantine keeps full attachment | Evidence lifecycle review |
+| Partner received file, unconfirmed deletion | Pending external |
+| Partner reports deletion by email | Recipient-reported, not universally verified |
+| AI uploaded file deleted while vector index remains | Derived-copy mismatch |
+| Source deleted, backup restores old permissions | IAM/deletion state failure |
+| Scan returns empty due to 403 | `UNKNOWN`, not `ABSENT` |
+| List API pagination drops pages | `PARTIAL`, not complete |
+| Connector offline while dashboard stays green | Coverage/health test fails |
+| Stale inventory is one week old | Freshness failure |
+| Same file copied under a different name | Matching/version/lineage review |
+| Same filename with different bytes/version | Do not treat as identical copy |
+| File hash matches yet missing business lines | Business completeness fails |
+| Multiple snapshots share dedup chunks | Never infer physical erasure from deleting one ref |
+| Copy registry omits orphan object | Reverse discovery catches `UNEXPECTED_COPY` |
+| Delayed CDC tombstone | Evaluated against watermark and lag budget |
+| Delete job returns API Accepted | Pending, not verified |
+| Backup WORM policy still holds object | `HELD`, do not bypass |
+| Object deleted while audit logs raw phone | Evidence overcollection failure |
+| Tenant A query sees tenant B copy | Access isolation failure |
+| New Restricted field added to export | Profile/label drift |
+| Reconciliation service lacks scan permission | `UNKNOWN` + owner, never fake Clean |
+| Race: hold placed mid-delete | Revalidate and abort deletion |
+| Sampled scan finds no data | Never claim entire store clean |
+| Temporary restore outlives TTL | `UNEXPECTED_COPY / RETENTION_DRIFT` |
+| Source timestamps skewed across timezones | Trigger normalization review |
 | All managed copies verified, unmanaged unknown | Report scoped success + limitation |
 
-### 42.1. Test đường đúng
+### 42.1. Test the happy path too
 
-Không chỉ kiểm thử lỗi: các backup, replicas và evidence cần thiết phải được giữ, đọc được, có quyền đúng và khôi phục được trong mục tiêu. Một detector luôn báo drift có thể gây nhiễu và tự tạo destructive recommendations.
+Do not test faults alone: required backups, replicas, and evidence must remain preserved, readable, properly permissioned, and recoverable within targets. A noisy detector flagging endless false drift undermines trust and invites dangerous bulk workarounds.
 
-### 42.2. Test đường Unknown
+### 42.2. Test the `Unknown` path
 
-Thiếu quyền, timeout, partial inventory, encrypted archives và partner không phản hồi phải ra trạng thái trung thực, không phải InSync hoặc Missing một cách vô căn cứ.
+Missing permissions, timeouts, partial inventories, encrypted archives, and silent partners must yield candid uncertain states—never unfounded `InSync` or `Missing` assertions.
 
-### 42.3. Test đa phiên bản và bất đồng bộ
+### 42.3. Test multi-version and async behaviors
 
-Chạy source update/delete song song với read replica, index rebuild, snapshot và retention job. Xác minh watermark semantics, version match, idempotency và race với hold.
+Run source updates/deletes concurrently with read replicas, index rebuilds, snapshots, and retention jobs. Verify watermark semantics, version matching, idempotency, and hold races.
 
-### 42.4. Dùng synthetic fixtures
+### 42.4. Use synthetic fixtures
 
-Không gửi contact khách thật hoặc production secret tới máy cá nhân/ngoài tổ chức để chứng minh scanner hoạt động. Dùng test datasets đã đánh giá, controlled canaries và isolated restore zones.
+Never ship real customer contacts or production secrets to personal laptops or outside environments to prove scanner behavior. Use reviewed test datasets, controlled canaries, and isolated restore zones.
 
-## 43. Sự cố: bản sao không mong muốn bị lộ
+## 43. Incident: unintended copy exposed publicly
 
-Giả sử reconciliation phát hiện một database dump sản xuất trong bucket test có anonymous access và tên object chứa customer ID.
+Suppose reconciliation discovers a production database dump sitting in a test bucket with anonymous access and customer IDs embedded in the object name.
 
-### 43.1. Quy trình ứng phó
+### 43.1. Response procedure
 
-1. Xác minh finding, exact object/version, scope và effective ACL.
-2. Contain theo thẩm quyền: chặn anonymous access và new downloads.
-3. Xác định source, dữ liệu/labels, thời gian phơi nhiễm và recipients có thể truy cập.
-4. Kiểm tra access events và copy lineage, không tự kết luận không ai tải vì log trống.
-5. Xác minh có legal hold/retention obligation hoặc evidence cần giữ không.
-6. Tách forensic evidence có quyền/retention nếu cần theo incident procedure.
-7. Disposition bản sai scope sau policy review, xác minh versions/replicas/cache.
-8. Sửa root cause: export/test provisioning, IAM, names, automated copy creation.
-9. Kiểm tra các bucket/environments tương tự bằng scope được phê duyệt.
-10. Ghi finding resolution, actual outcomes, remaining unknowns và preventive tests.
+1. Verify the finding, exact object/version, scope, and effective ACL.
+2. Contain under authority: block anonymous access and new downloads immediately.
+3. Identify source, data/labels, exposure window, and potential recipients.
+4. Inspect access logs and copy lineage without assuming nobody downloaded it just because logs look empty.
+5. Check whether any legal hold, retention obligation, or forensic evidence preservation applies.
+6. Isolate scoped forensic evidence with strict permissions/retention if required by incident procedure.
+7. Dispose of the out-of-scope copy post-review, verifying versions, replicas, and caches.
+8. Fix root cause: export/test provisioning, IAM, naming conventions, and automated copy spawning.
+9. Sweep similar buckets/environments within approved scope.
+10. Document finding resolution, actual outcomes, remaining unknowns, and preventive tests.
 
-### 43.2. Không forward full dump cho mọi reviewer
+### 43.2. Never forward full dumps to every reviewer
 
-Một incident ticket chỉ cần metadata và controlled evidenceRef ban đầu. Nếu điều tra cần raw, cấp quyền truy cập trong vùng cách ly, có audit và TTL.
+Initial incident tickets need only metadata and controlled `evidenceRefs`. Where investigation genuinely demands raw inspection, grant audited, TTL-bounded access inside an isolated zone.
 
-### 43.3. Không báo "đã xóa khỏi tất cả thiết bị"
+### 43.3. Never claim “deleted from all devices”
 
-Nếu anonymous link từng hoạt động, người ngoài có thể đã download. Đóng exposure ở nguồn không thể chứng minh xóa remote copies. Báo rõ known vs unknown.
+While an anonymous link was live, external parties may have downloaded copies. Closing exposure at the source cannot prove remote deletions. Report known vs. unknown clearly.
 
-## 44. Các anti-pattern thường gặp
+## 44. Common anti-patterns
 
-| Anti-pattern | Rủi ro | Cách khắc phục |
+| Anti-pattern | Risk | Remediation |
 |---|---|---|
-| Đối soát bằng số lượng file | Bỏ qua version/quyền/retention | Identity, metadata và constraints |
-| Chỉ nhìn backup dashboard xanh | Không biết raw copies/thời hạn | Copy inventory đa bề mặt |
-| Không thấy qua API = đã xóa | Thiếu quyền/scan partial | Coverage-aware states |
-| Xóa source là xóa backup | Snapshot/logs còn | Restore gate và rotation |
-| Xóa một object key là hết versions | Noncurrent versions còn | Version-aware checks |
-| Copy nào trùng byte thì an toàn | Sai mục đích/recipient | Policy context |
-| Hash phone coi anonymous | Linkability | Controlled refs, risk review |
-| Dùng scanner admin để đọc full raw | Tăng access risk | Metadata-first least privilege |
-| Không kiểm tra restored permissions | Offboarded users có quyền | Reapply current IAM |
-| CDC replay không xét tombstone | Hồi sinh deleted records | Current deletion registry |
-| Bỏ Unknown khỏi dashboard | Ảo giác compliance | Explicit coverage denominator |
-| Auto delete mọi orphan | Xóa chứng cứ/backup cần | Owner/hold review |
-| Hold mọi bản vô hạn | Over-retention | Scoped holds/review |
-| Không scan test/CI/logs | Hidden raw copies | Environment inventory |
-| DLP evidence chứa full attachments | Scanner tạo bản copy | Evidence minimization |
-| Chỉ scan current object versions | Bỏ noncurrent copies | Provider version inventory |
-| Chỉ kiểm tra ACL strings | Bỏ group/guest effective permissions | Effective ACL evaluation |
-| So source và replica ngay lập tức | False drift vì async lag | Watermark/lag budget |
-| Auto ignore lag lâu | Che availability risk | Bounded convergence windows |
-| Bỏ backup chain dependencies | Restore thất bại | Recovery tests |
-| Không test KMS restore | Bytes vô dụng | Key recovery controls |
-| Scan full payload mọi ngày | Cost/quyền/overcollection | Tiered risk-based scan |
-| Ledger không lưu provenance/version | Không giải thích mismatch | Evidence refs and versions |
-| Không so ngược discovered → ledger | Không tìm orphan | Reverse reconciliation |
-| Partner email xác nhận = proof tuyệt đối | Scope không kiểm chứng | Evidence tier |
-| Mất connector mà run vẫn clean | Blind spot | Health/coverage gating |
-| Không theo dõi temp restores | Raw copy tồn lâu | TTL và registry |
-| Không có owner cho drift | Finding không được xử lý | Workflow, SLA |
-| Archive/dataset lạnh tự có retention | Lưu sai thời hạn | Schedule and triggers |
-| Tính checksum để chứng minh xóa | Hash không là erasure proof | Provider deletion verification |
-| Rollback restore raw để sửa lỗi xóa | Tăng copies sai | Idempotent remediation |
+| Reconciling by file count | Misses versions, permissions, retention | Match identity, metadata, and constraints |
+| Trusting only a green backup dashboard | Blind to raw copies and expiries | Multi-surface copy inventory |
+| Not seen via API = deleted | Missing permissions / partial scans | Coverage-aware states |
+| Deleting source = deleting backups | Snapshots/logs survive | Restore gates and rotation |
+| Deleting object key = wiping all versions | Noncurrent versions remain | Version-aware checks |
+| Byte-identical copy = compliant | Wrong purpose or recipient | Policy context |
+| Hashing phone = anonymous | Linkable | Controlled refs, risk review |
+| Running scanner as raw-read admin | Expands access risk | Metadata-first least privilege |
+| Ignoring restored permissions | Offboarded users regain access | Reapply current IAM |
+| CDC replay ignoring tombstones | Resurrects deleted records | Current deletion registry |
+| Excluding Unknowns from dashboards | Illusion of compliance | Explicit coverage denominators |
+| Auto-deleting all orphans | Wipes evidence or needed backups | Owner/hold reviews |
+| Holding everything indefinitely | Over-retention | Scoped holds and reviews |
+| Skipping test/CI/logs in scans | Hidden raw copies | Full environment inventory |
+| Storing full attachments in DLP evidence | Scanner spawns new copies | Evidence minimization |
+| Scanning only current object versions | Misses noncurrent versions | Provider version inventory |
+| Checking only ACL strings | Misses group/guest effective grants | Effective ACL evaluation |
+| Comparing source and replica instantaneously | False drift from async lag | Watermarks and lag budgets |
+| Ignoring chronic replication lag | Masks availability risk | Bounded convergence windows |
+| Ignoring backup chain dependencies | Restores fail | Recovery tests |
+| Never testing KMS key recovery | Encrypted bytes unusable | Key recovery controls |
+| Full payload scans daily | High cost, privilege, overcollection | Tiered risk-based scanning |
+| Ledger lacks provenance/version | Cannot explain mismatches | Evidence refs and versions |
+| Skipping reverse discovered → ledger checks | Misses orphans | Reverse reconciliation |
+| Partner email confirmation = absolute proof | Unverified external scope | Evidence tiers |
+| Dead connector yet run stays green | Silent blind spots | Health/coverage gating |
+| Untracked temporary restores | Raw copies linger | TTLs and registries |
+| Drift findings with no owner | Unremediated backlog | Ownership workflows and SLAs |
+| Cold archives/datasets left with auto retention | Wrong duration | Schedules and triggers |
+| Computing checksums to prove deletion | Hashes prove zero erasure | Provider deletion verification |
+| Rolling back via raw restore on cleanup error | Multiplies bad copies | Idempotent remediation |
 
-## 45. Bài tập tình huống
+## 45. Scenario-based exercises
 
-### Tình huống A — Backup thành công nhưng thiếu một phần chain
+### Scenario A — Backup succeeds yet part of the chain is missing
 
-Backup dashboard báo Success, nhưng restore test không thể phục hồi vì thiếu incremental chunk.
+The backup dashboard shows Success, yet restore tests fail due to a missing incremental chunk.
 
-**Câu hỏi:** Vì sao cần reconciliation ngoài việc kiểm đếm jobs?
+**Question:** Why is reconciliation needed beyond counting job completions?
 
-**Gợi ý:** Phải xem dependencies, manifest, integrity và khả năng restore theo RPO/RTO; job status không đủ.
+**Hint:** Dependencies, manifests, integrity, and RPO/RTO recoverability matter; job status alone is insufficient.
 
-### Tình huống B — Search index còn bản ghi đã xóa
+### Scenario B — Search index retains a deleted record
 
-Order đã có deletion tombstone ở source, nhưng search trả customer contact sau một tuần.
+An order has a deletion tombstone at the source, yet search keeps returning customer contacts a week later.
 
-**Câu hỏi:** Sai lệch nào và cần sửa gì?
+**Question:** What is the drift category and required fix?
 
-**Gợi ý:** DELETION_NOT_PROPAGATED/STale derived copy; contain serving, xử lý index và fix event propagation, test restore.
+**Hint:** `DELETION_NOT_PROPAGATED` / stale derived copy; contain serving, purge/fix index propagation, and test restores.
 
-### Tình huống C — Một người giữ nhiều bản sao là sai?
+### Scenario C — Are multiple copies always wrong?
 
-Một đơn có primary, read replica, backups và archive evidence hợp lệ.
+An order validly holds a primary record, read replica, backups, and archived compliance evidence.
 
-**Câu hỏi:** Có nên giảm tất cả xuống một bản?
+**Question:** Should all of them be collapsed into one copy?
 
-**Gợi ý:** Không mặc định. Review mục đích, retention, C/I/A và recovery; chỉ loại bản thừa/không phù hợp.
+**Hint:** Not by default. Review purpose, retention, C/I/A, and recovery; eliminate only redundant or non-compliant copies.
 
-### Tình huống D — Scanner thấy 0 objects
+### Scenario D — Scanner returns zero objects
 
-Một connector cloud scan trả kết quả rỗng nhưng audit ghi API 403 do credential hết hạn.
+A cloud connector scan returns empty results, yet audit logs show HTTP 403 due to expired credentials.
 
-**Câu hỏi:** Báo sạch hay sai?
+**Question:** Should the report mark the bucket clean?
 
-**Gợi ý:** UNKNOWN_COVERAGE, chưa xác minh absence; repair scoped access và rerun.
+**Hint:** `UNKNOWN_COVERAGE`, absence unverified; restore scoped access and rerun.
 
-### Tình huống E — Snapshot đang giữ legal hold
+### Scenario E — Snapshot under legal hold
 
-Job tự động phát hiện object "hết hạn" và muốn xóa immutable snapshot đang hold hợp lệ.
+An automated job flags an “expired” object and attempts to delete an immutable snapshot under a valid hold.
 
-**Câu hỏi:** Cần kiểm tra gì?
+**Question:** What must be checked?
 
-**Gợi ý:** Scope/authority/effective hold/retention, không bypass; khi release thì re-evaluate.
+**Hint:** Scope, authority, active holds, and retention—never bypass; re-evaluate only upon hold release.
 
-### Tình huống F — File export đã chuyển đối tác
+### Scenario F — Export transferred to partner
 
-Cloud object đã xóa nhưng partner chưa xác nhận, người dùng muốn hệ thống báo “xóa toàn bộ”.
+The internal cloud object was deleted, yet the partner has not confirmed disposal while a stakeholder wants a “deleted everywhere” report.
 
-**Câu hỏi:** Kết luận hợp lệ?
+**Question:** What is the valid conclusion?
 
-**Gợi ý:** Scoped managed copies verified, external pending/unknown; không hứa universal erasure.
+**Hint:** Managed in-scope copies verified; external copies pending/unknown—never promise universal erasure.
 
-### Tình huống G — Bản test chứa raw contact
+### Scenario G — Test database holds raw contacts
 
-Một QA environment dùng DB clone production để debug, dữ liệu có raw phone và tồn tại lâu hơn TTL.
+A QA environment uses a production DB clone for debugging, exposing raw phones beyond its TTL.
 
-**Câu hỏi:** Đối soát phát hiện và xử lý gì?
+**Question:** What does reconciliation detect and how should it respond?
 
-**Gợi ý:** UNEXPECTED/SENSITIVE_COPY/RETENTION_DRIFT, containment, owner, xóa/sanitize theo policy, sửa test data provisioning.
+**Hint:** `UNEXPECTED` / `SENSITIVE_COPY` / `RETENTION_DRIFT`; contain, assign owner, delete/sanitize per policy, and fix test provisioning.
 
-### Tình huống H — Read replica chậm
+### Scenario H — Lagging read replica
 
-Source commit vừa xong, replica lag trong budget vài giây, mismatch xuất hiện.
+A source commit just completed, replica lag sits within a few seconds' budget, and a mismatch flags.
 
-**Câu hỏi:** Có nên kết luận dữ liệu bị mất?
+**Question:** Should this be reported as data loss?
 
-**Gợi ý:** Không; so watermark, approved convergence budget và recheck. Nếu vượt budget thì escalate.
+**Hint:** No; check watermarks, approved convergence budgets, and recheck. Escalate only if it breaches budget.
 
-### Tình huống I — Hash của hai file giống nhau
+### Scenario I — Comparing hashes across representations
 
-Một bản encrypted backup và một bản raw export có cùng business contents nhưng khác bytes; người viết tool muốn dùng hash để match mọi loại.
+An encrypted backup and a raw export share business contents yet differ byte-for-byte; an engineer proposes matching everything by file hash.
 
-**Câu hỏi:** Vì sao nguy hiểm?
+**Question:** Why is that flawed?
 
-**Gợi ý:** Hash byte khác do representation/compression/encryption; match bằng lineage/manifest/projection, không chỉ digest.
+**Hint:** Byte hashes diverge under representation/compression/encryption changes; match via lineage, manifests, and projections rather than digests alone.
 
-### Tình huống J — Restore từ backup cũ
+### Scenario J — Restoring an old backup
 
-Một test restore đem records đã xóa và ACL cũ vào app staging đang được nhiều người dùng truy cập.
+A test restore brings deleted records and stale ACLs into a broadly accessible staging app.
 
-**Câu hỏi:** Control nào thiếu?
+**Question:** Which controls are missing?
 
-**Gợi ý:** Isolated restore gate, current tombstones, labels/IAM, temporary copy TTL, verify before serving.
+**Hint:** Isolated restore gates, current tombstones, current labels/IAM, temporary copy TTLs, and pre-serving verification.
 
-### Tình huống K — Label Public trên replica
+### Scenario K — Replica labeled Public
 
-Source có label Restricted, replica metadata bị map thành Public; content detector không thấy pattern.
+The source carries Restricted, while replica metadata was mapped to Public; content scanners found no patterns.
 
-**Câu hỏi:** Có thể coi an toàn không?
+**Question:** Is it safe to treat the replica as compliant?
 
-**Gợi ý:** Không. LABEL_DRIFT/ACCESS_REVIEW; trusted label/purpose vẫn áp dụng, scanner no-match không declassify.
+**Hint:** No. `LABEL_DRIFT` / `ACCESS_REVIEW`; trusted labels/purposes still govern, and scanner no-match never declassifies data.
 
-### Tình huống L — Đối soát chạy xong nên công bố compliance
+### Scenario L — Run completed so claim full compliance
 
-Run Completed với 20 Unknown locations và 3 pending delete requests.
+A reconciliation run completed with 20 Unknown locations and 3 pending deletion requests.
 
-**Câu hỏi:** Báo thế nào?
+**Question:** How should results be reported?
 
-**Gợi ý:** CompletedWithFindings và coverage limitations; không công bố 100% synchronized.
+**Hint:** `CompletedWithFindings` alongside coverage limitations—never declare 100% synchronized.
 
-### Tình huống M — Có đúng ba copies nhưng một bản bị share public
+### Scenario M — Exact count of three copies, yet one is public
 
-Chính sách dự kiến primary, read replica và backup; thực tế đúng ba object nhưng backup bị public.
+Policy expects primary, read replica, and backup; three objects exist, yet the backup is publicly readable.
 
-**Câu hỏi:** Vì sao count-based reconciliation thất bại?
+**Question:** Why did count-based reconciliation fail?
 
-**Gợi ý:** Mức bảo vệ theo ACL/label/recipient quan trọng như identity và số lượng.
+**Hint:** Protection via ACLs, labels, and recipient boundaries matters just as much as identity and counts.
 
-### Tình huống N — Copy orphan chưa có ledger
+### Scenario N — Orphan copy missing from the ledger
 
-Scanner phát hiện object lạ trong bucket test, nhưng thuật toán chỉ lặp entries đã có trong expected ledger.
+A scanner spots an unknown object in a test bucket, yet the reconciliation loop iterates only over expected ledger entries.
 
-**Câu hỏi:** Sửa thuật toán thế nào?
+**Question:** How should the algorithm be fixed?
 
-**Gợi ý:** Reverse join observed-to-ledger, staging unregistered discoveries, owner/policy review.
+**Hint:** Add an observed-to-ledger reverse join, stage unregistered discoveries, and trigger owner/policy review.
 
-## 46. Checklist thiết kế và vận hành đối soát bản sao
+## 46. Design and operational checklist for data copy reconciliation
 
-### 46.1. Governance và phạm vi
+### 46.1. Governance and scope
 
-- [ ] Có data inventory, owner/steward, record families và purpose được duyệt.
-- [ ] Liệt kê primary, replica, backup/snapshot, object versions, caches/indexes, BI, exports, logs, test và partner copies.
-- [ ] Có nguồn authoritative cho business state, label/C/I/A, retention, holds, deletion và identity.
-- [ ] Có expected-state policy theo copy category/representation.
-- [ ] Có tiêu chí desired: required, permitted, expired/forbidden và review-required.
-- [ ] Không coi không có observation là không tồn tại.
-- [ ] Có mapping những nơi scanner không thể quan sát.
+- [ ] Data inventory, owners/stewards, record families, and approved purposes exist.
+- [ ] Primary stores, replicas, backups/snapshots, object versions, caches/indexes, BI, exports, logs, test, and partner copies are mapped.
+- [ ] Authoritative sources exist for business state, labels/C/I/A, retention, holds, deletion, and identity.
+- [ ] Expected-state policies exist per copy category and representation.
+- [ ] Desired criteria distinguish required, permitted, expired/forbidden, and review-required states.
+- [ ] Missing observation is never equated with non-existence.
+- [ ] Unobservable scanner blind spots are explicitly mapped.
 
-### 46.2. Copy ledger và phát hiện sai lệch
+### 46.2. Copy ledger and drift detection
 
-- [ ] Copy identity gồm scope, tenant, assetRef, version và lineage.
-- [ ] Metadata/reference tránh raw phone, secret và payload thừa.
-- [ ] Observations có connector, thời điểm, watermark và coverage.
-- [ ] Phân biệt scan full/partial/timeout/permission denied.
-- [ ] So expected-to-observed và observed-to-expected, phát hiện orphan.
-- [ ] Có policy classification/ACL/retention/integrity/availability riêng.
-- [ ] Có dedup theo unit so sánh; không nhầm versions với records.
-- [ ] Có trạng thái Unknown/Partial không bị ẩn khỏi report.
-- [ ] Có expected/actual copy state và evidence refs đủ tái kiểm.
+- [ ] Copy identity covers scope, tenant, `assetRef`, version, and lineage.
+- [ ] Metadata/references avoid raw phones, secrets, and unnecessary payloads.
+- [ ] Observations record connector identity, timestamp, watermark, and coverage.
+- [ ] Full, partial, timeout, and permission-denied scans are clearly distinguished.
+- [ ] Both expected-to-observed and observed-to-expected comparisons run to catch orphans.
+- [ ] Separate checks enforce classification, ACLs, retention, integrity, and availability.
+- [ ] Deduplication matches the proper unit of comparison without conflating versions with records.
+- [ ] Unknown/Partial states are never hidden from reports.
+- [ ] Expected/actual copy states and evidence refs support audit re-verification.
 
-### 46.3. Backup, deletion và restore
+### 46.3. Backups, deletion, and restores
 
-- [ ] Backup chain, manifests, key recoverability và restore tests được theo dõi.
-- [ ] Replica lag được đo theo native watermarks và budget.
-- [ ] Object storage dùng version-aware inventory và provider semantics.
-- [ ] Expired copies được đánh giá retention/hold trước xóa.
-- [ ] Legal holds có scope, authority, review và release.
-- [ ] Tombstone/deletion registry có độ tin cậy và khả năng khôi phục.
-- [ ] Search/cache/BI/exports có deletion propagation checks.
-- [ ] Backups có rotation/restore restriction theo policy, không tuyên bố erasure thiếu evidence.
-- [ ] Restore/replay được cách ly và tái áp labels, ACL, deletion/correction trước serving.
-- [ ] Temporary restores có TTL và cleanup verification.
+- [ ] Backup chains, manifests, key recoverability, and restore tests are tracked.
+- [ ] Replica lag is measured using native watermarks and budgets.
+- [ ] Object storage uses version-aware inventories and provider semantics.
+- [ ] Expired copies undergo retention/hold evaluation prior to deletion.
+- [ ] Legal holds capture scope, authority, review dates, and release rules.
+- [ ] Tombstone/deletion registries are durable and recoverable.
+- [ ] Search/cache/BI/exports enforce deletion-propagation checks.
+- [ ] Backups follow rotation and restore restrictions per policy without claiming unsupported erasure.
+- [ ] Restores/replays run isolated and reapply labels, ACLs, deletions, and corrections before serving.
+- [ ] Temporary restores carry TTLs and cleanup verification.
 
-### 46.4. Bảo mật, remediation và evidence
+### 46.4. Security, remediation, and evidence
 
-- [ ] Scanner principal dùng least privilege và metadata-first.
-- [ ] Không cung cấp raw data trong dashboard/normal logs/metrics.
-- [ ] Có separation of duties giữa detection và destructive action.
-- [ ] Recheck current hold/retention/authority trước DELETE.
-- [ ] Có process contain high-risk access drift nhanh theo incident policy.
-- [ ] Remediation idempotent, có retry/owner/escalation và actual verification.
-- [ ] Đối tác/recipient copies có request/response evidence và trạng thái giới hạn.
-- [ ] Deletion/restore không tự tạo lại bản raw không được phép.
-- [ ] Evidence/ledger có access, retention và deletion lifecycle.
-- [ ] Không dùng hash/404/API Accepted để tự tuyên bố xóa toàn bộ.
+- [ ] Scanner principals follow least privilege and metadata-first design.
+- [ ] Raw data never appears in dashboards, normal logs, or metrics.
+- [ ] Separation of duties separates detection from destructive actions.
+- [ ] Live holds, retention, and authority are rechecked before `DELETE`.
+- [ ] High-risk access drift triggers rapid containment per incident policy.
+- [ ] Remediation is idempotent with retries, owners, escalation, and outcome verification.
+- [ ] Partner/recipient copies capture request/response evidence and explicit scope limits.
+- [ ] Deletion/restore workflows never re-spawn unauthorized raw copies.
+- [ ] Evidence/ledgers follow access controls, retention, and deletion lifecycles.
+- [ ] Hashes, 404s, or API Accepted responses are never misreported as universal erasure.
 
-### 46.5. Kiểm thử và vận hành
+### 46.5. Testing and operations
 
-- [ ] Có unit/integration/E2E tests bằng synthetic data.
-- [ ] Test full/partial/offline/permission-denied connectors.
-- [ ] Test backup chain gaps, corrupted manifest và mất KMS key.
-- [ ] Test eventual consistency/watermark và lag quá budget.
-- [ ] Test source deletion + index/cache/backup restore.
-- [ ] Test object versions, replication và WORM/hold.
-- [ ] Test ACL inheritance, guest groups, cross-tenant denial.
-- [ ] Test unexpected unregistered copies và copy ledger drift.
-- [ ] Có metrics coverage, freshness, unknown, remediation lag và false confidence.
-- [ ] Có owner và runbook cho high-risk drift và incidents.
-- [ ] Có periodic review khi schema, provider, key, retention hoặc recipient thay đổi.
-- [ ] Báo cáo có actual outcomes, scan scope và giới hạn được kiểm chứng.
+- [ ] Unit/integration/E2E tests run with synthetic data.
+- [ ] Tests cover full, partial, offline, and permission-denied connectors.
+- [ ] Tests cover backup chain gaps, corrupted manifests, and lost KMS keys.
+- [ ] Tests verify eventual consistency, watermarks, and over-budget lag.
+- [ ] Tests cover source deletion plus index/cache/backup restoration.
+- [ ] Tests cover object versions, replication, and WORM/holds.
+- [ ] Tests verify ACL inheritance, guest groups, and cross-tenant denials.
+- [ ] Tests catch unregistered unexpected copies and ledger drift.
+- [ ] Metrics track coverage, freshness, unknowns, remediation lag, and false confidence.
+- [ ] Owners and runbooks exist for high-risk drift and incidents.
+- [ ] Periodic reviews run whenever schemas, providers, keys, retention, or recipients change.
+- [ ] Reports document actual outcomes, scan scope, and verified limitations.
 
 ---
 
-**Điểm cần ghi nhớ:** **Đối soát bản sao** là so sánh trạng thái **phải có/được phép có/phải xóa** với trạng thái **thực tế quan sát và xác minh** của từng loại bản sao, cùng nhãn, quyền, phiên bản, tính toàn vẹn, retention và nghĩa vụ. **Backup tồn tại không đồng nghĩa restore được; xóa nguồn không đồng nghĩa các bản dẫn xuất biến mất; không tìm thấy qua một scanner không đồng nghĩa bản sao đã được xóa.** Muốn làm đúng phải có **inventory/lineage, expected-state policy, observed evidence có coverage, đối soát hai chiều, remediation theo thẩm quyền, deletion tombstones và restore gate**. Chỉ báo cáo thành công **trong phạm vi có bằng chứng**, nêu rõ Unknown/Held/Pending/External và ưu tiên giảm tạo bản raw thừa từ đầu.
-
-
+**Key takeaway:** **Data copy reconciliation** compares what **must exist, may exist, or must be deleted** against **what is actually observed and verified** for every copy class—alongside labels, permissions, versions, integrity, retention, and obligations. **Backup presence does not equal restorability; source deletion does not erase derived copies; zero scanner hits do not prove a copy is gone.** Doing this right requires **inventory/lineage, expected-state policies, coverage-aware observations, bidirectional matching, authorized remediation, deletion tombstones, and restore gates**. Claim success **only within evidenced scope**, surface Unknown/Held/Pending/External states candidly, and prioritize preventing unnecessary raw copies upstream.

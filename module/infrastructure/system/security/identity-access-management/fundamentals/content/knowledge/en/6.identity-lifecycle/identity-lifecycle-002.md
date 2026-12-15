@@ -1,286 +1,286 @@
-# Identity enrollment: ghi danh danh tính vào hệ thống IAM
+# Identity enrollment: enrolling identities into the IAM system
 
-## 1. Enrollment giải quyết vấn đề gì?
+## 1. What problem does enrollment solve?
 
-**Identity enrollment** là quy trình đưa một chủ thể vào phạm vi quản lý của hệ thống danh tính, thiết lập hồ sơ và những liên kết cần thiết để chủ thể có thể sử dụng dịch vụ theo chính sách. Chủ thể có thể là người dùng hoặc workload, nhưng hai loại này cần cách ghi danh và bằng chứng phù hợp riêng.
+**Identity enrollment** is the process of bringing a subject into the management scope of an identity system, establishing a profile and the necessary bindings so the subject can use services according to policy. A subject may be a human user or a workload, though the two types require distinct enrollment methods and appropriate evidence.
 
-Với người dùng, enrollment có thể bao gồm tiếp nhận yêu cầu, xác định danh tính, kiểm chứng khi cần, tạo hoặc liên kết tài khoản, đăng ký phương thức xác thực và chuẩn bị quyền ban đầu. Quy trình chỉ được hoàn tất khi các điều kiện bắt buộc của trường hợp đó đã đáp ứng.
+For human users, enrollment may include receiving a request, resolving identity, verifying when necessary, creating or linking accounts, registering authentication methods, and preparing initial permissions. The process is only completed when the mandatory conditions for that case are satisfied.
 
-Ví dụ, một nhân viên mới đã có bản ghi trong hệ thống nhân sự nhưng chưa đến ngày làm việc. IAM có thể chuẩn bị tài khoản ở trạng thái chờ, còn quyền đăng nhập và quyền ứng dụng chỉ có hiệu lực khi thỏa điều kiện kích hoạt. Việc tạo được một dòng trong bảng người dùng chưa có nghĩa enrollment đã hoàn tất hoặc tài khoản được phép truy cập.
+For example, a new employee already has a record in the HR system, but their start date has not yet arrived. IAM can prepare the account in a pending state, while login and application permissions take effect only when activation conditions are met. Creating a row in a user table does not mean enrollment is complete or that the account is permitted to access resources.
 
-Trong nền tảng IAM, enrollment nằm ở đầu chuỗi quản lý vòng đời:
+Within an IAM platform, enrollment sits at the beginning of the lifecycle management chain:
 
 ```text
-Nguồn yêu cầu hoặc quan hệ công việc
-  → ghi danh và thiết lập liên kết
-  → kích hoạt theo điều kiện
-  → thay đổi thuộc tính, yếu tố và quyền
-  → đình chỉ hoặc kết thúc quan hệ
-  → thu hồi và xử lý dữ liệu theo chính sách
+Request source or work relationship
+  → enroll and establish bindings
+  → activate based on conditions
+  → update attributes, factors, and permissions
+  → suspend or terminate relationship
+  → revoke and process data per policy
 ```
 
-Một quy trình tốt tạo được câu trả lời rõ ràng cho bốn câu hỏi: ai hoặc workload nào đang được ghi danh, dựa vào nguồn nào, được gắn với tài khoản và thông tin xác thực nào, và được phép làm gì khi bắt đầu sử dụng.
+A well-designed workflow provides clear answers to four questions: which person or workload is being enrolled, based on which source, bound to which account and credentials, and what they are permitted to do once usage begins.
 
-## 2. Phân biệt enrollment với các quy trình liên quan
+## 2. Distinguish enrollment from related processes
 
-| Khái niệm | Mục đích chính | Ví dụ |
+| Concept | Primary purpose | Example |
 |---|---|---|
-| Registration | Tiếp nhận thông tin đăng ký hoặc yêu cầu tham gia | Người dùng nhập email và gửi biểu mẫu |
-| Identity proofing | Xây dựng mức tin cậy về danh tính được khai | Kiểm tra bằng chứng và xác minh người tham gia khi chính sách yêu cầu |
-| Enrollment | Hoàn thành điều kiện ghi danh và thiết lập liên kết danh tính | Gắn hồ sơ, tài khoản, phương thức xác thực và trạng thái sẵn sàng |
-| Account provisioning | Tạo hoặc cập nhật tài khoản ở hệ thống đích | Tạo tài khoản trong ứng dụng quản lý dự án |
-| Authenticator binding | Gắn phương thức xác thực với đúng tài khoản | Đăng ký khóa bảo mật hoặc phương thức được chấp nhận |
-| Activation | Cho phép tài khoản hoặc quan hệ truy cập bắt đầu có hiệu lực | Mở đăng nhập khi nhân sự đã bắt đầu làm việc và hoàn tất điều kiện |
-| Authentication | Chứng minh quyền kiểm soát phương thức xác thực trong lần truy cập | Đăng nhập bằng passkey |
-| Authorization | Xác định hành động và tài nguyên được phép truy cập | Chỉ xem dự án thuộc nhóm được giao |
+| Registration | Receive registration information or participation request | User enters email and submits a form |
+| Identity proofing | Establish trust level regarding the claimed identity | Verify evidence and confirm the participant when policy requires |
+| Enrollment | Satisfy enrollment conditions and establish identity bindings | Bind profile, account, authentication method, and readiness state |
+| Account provisioning | Create or update an account in a target system | Create an account in the project management application |
+| Authenticator binding | Bind an authentication method to the right account | Register a security key or accepted method |
+| Activation | Allow an account or access relationship to take effect | Enable login once the employee starts work and conditions are met |
+| Authentication | Prove control of a valid authentication method during access | Log in with a passkey |
+| Authorization | Determine allowed actions and resources | View only projects belonging to assigned teams |
 
-Tên gọi có thể được các sản phẩm sử dụng khác nhau. Vì vậy, khi thiết kế cần mô tả chính xác điều kiện và tác động của từng bước thay vì chỉ dựa vào tên chức năng.
+Terminology may vary across products. Therefore, designs should precisely describe the conditions and effects of each step rather than relying only on feature names.
 
-Không phải mọi enrollment đều cần kiểm chứng danh tính ngoài đời bằng giấy tờ. Một dịch vụ cộng đồng có thể chấp nhận tài khoản dùng tên hiển thị và chỉ kiểm tra kênh liên lạc. Một quy trình cấp tài khoản đặc quyền có thể đòi hỏi nguồn tổ chức đáng tin, kiểm chứng phù hợp và xác thực mạnh. Kết quả phải thể hiện đúng chính sách đã áp dụng, không gán cùng mức bảo đảm cho cả hai.
+Not every enrollment requires real-world identity proofing with documents. A community service might accept accounts using display names and verify only a contact channel. A privileged account issuance workflow may require a trusted organizational source, appropriate proofing, and strong authentication. The outcome must reflect the exact policy applied, rather than assigning the same assurance level to both.
 
-Ngược lại, proofing thành công cũng chưa đủ để hoàn tất enrollment nếu chưa gắn đúng tài khoản hoặc chưa thiết lập phương thức truy cập được yêu cầu. Một danh tính được kiểm tra đúng nhưng liên kết sai tài khoản vẫn tạo ra rủi ro nghiêm trọng.
+Conversely, successful proofing alone is insufficient to complete enrollment if it is not bound to the right account or if the required access method has not been established. A properly verified identity linked to the wrong account still creates serious risk.
 
-## 3. Các đối tượng dữ liệu cần phân biệt
+## 3. Data objects to distinguish
 
-Enrollment thường liên quan đến nhiều đối tượng, không nên dồn tất cả vào một bản ghi có trường `verified=true`.
+Enrollment often involves multiple objects and should not be collapsed into a single record with a `verified=true` field.
 
-| Đối tượng | Vai trò | Điều cần chú ý |
+| Object | Role | Things to watch |
 |---|---|---|
-| Chủ thể hoặc hồ sơ danh tính | Đại diện chủ thể trong phạm vi hệ thống | Có định danh nội bộ ổn định; không dùng tên hoặc email làm toàn bộ căn cứ nhận diện |
-| Quan hệ với tổ chức hoặc dịch vụ | Ghi lý do và phạm vi tham gia | Một người có thể có nhiều quan hệ với thời hạn, vai trò khác nhau |
-| Yêu cầu enrollment | Theo dõi một lần ghi danh | Có trạng thái, nguồn khởi tạo, điều kiện và thời hạn riêng |
-| Tài khoản | Đối tượng được dùng để truy cập một hệ thống | Có thể tồn tại ở trạng thái chờ trước khi được phép đăng nhập |
-| Liên kết danh tính ngoài | Gắn với chủ thể tại một IdP hoặc miền khác | Phải xác định đúng issuer và định danh chủ thể theo giao thức |
-| Phương thức xác thực | Bằng chứng dùng trong đăng nhập | Có nguồn đăng ký, trạng thái và vòng đời thu hồi riêng |
-| Quyền hoặc entitlement | Phạm vi hành động được cấp | Có căn cứ, chủ sở hữu, điều kiện và thời hạn thích hợp |
-| Kết quả kiểm chứng | Ghi điều đã kiểm tra theo chính sách | Phải gắn với đúng chủ thể, yêu cầu, nguồn và thời điểm |
+| Subject or identity profile | Represents the subject within system scope | Has a stable internal identifier; do not use name or email as the sole identification basis |
+| Relationship with organization or service | Records reason and scope of participation | One person can hold multiple relationships with different durations and roles |
+| Enrollment request | Tracks a single enrollment attempt | Has its own state, initiation source, conditions, and expiration |
+| Account | Object used to access a system | May exist in a pending state before login is permitted |
+| External identity link | Binds to a subject at another IdP or domain | Must verify the correct issuer and subject identifier per protocol |
+| Authentication method | Evidence used during login | Has its own registration source, state, and revocation lifecycle |
+| Permission or entitlement | Scope of granted actions | Has appropriate basis, owner, conditions, and duration |
+| Proofing result | Records what was verified per policy | Must be bound to the right subject, request, source, and timestamp |
 
-Một định danh nội bộ nên ổn định, không bị tái sử dụng tùy tiện cho chủ thể khác và không chứa những thông tin cá nhân không cần thiết. Tuy nhiên, biết định danh không phải là bằng chứng được phép truy cập; máy chủ vẫn phải kiểm tra quyền cho mọi thao tác.
+An internal identifier should be stable, never arbitrarily reused for another subject, and free of unnecessary personal information. However, knowing an identifier is not proof of permission to access; the server must still check authorization for every operation.
 
-Email có thể thay đổi, được cấp lại hoặc dùng làm bí danh. Họ tên có thể trùng. Số điện thoại cũng có thể đổi chủ. Những thuộc tính này hữu ích trong quy trình phù hợp nhưng không nên là lý do duy nhất để tự ghép hai hồ sơ.
+Emails can change, be reassigned, or serve as aliases. Full names can collide. Phone numbers can also change ownership. These attributes are useful in appropriate workflows but should not be the sole reason to automatically merge two profiles.
 
-Phạm vi tenant hoặc tổ chức cũng cần rõ ràng. Việc cùng một người tham gia hai tổ chức không có nghĩa các tổ chức được chia sẻ hồ sơ hoặc quyền của nhau. Quy tắc liên kết phải tôn trọng ranh giới dữ liệu và quan hệ truy cập.
+Tenant or organization scope must also be clear. One person participating in two organizations does not mean the organizations may share profiles or permissions with one another. Linking rules must respect data boundaries and access relationships.
 
-## 4. Nguồn khởi tạo và mô hình enrollment
+## 4. Initiation sources and enrollment models
 
-### 4.1. Tự đăng ký
+### 4.1. Self-registration
 
-Người dùng chủ động gửi yêu cầu. Hệ thống cần bảo vệ biểu mẫu, giới hạn lạm dụng, kiểm tra các trường được phép khai và thực hiện xác minh phù hợp trước khi mở chức năng tương ứng.
+The user proactively submits a request. The system must protect forms, limit abuse, validate allowed fields, and perform appropriate verification before enabling corresponding functionality.
 
-Người dùng có thể tự sửa tên hiển thị hoặc tùy chọn cá nhân theo chính sách. Họ không được tự khai một trường như `isAdmin`, `employmentStatus` hay `proofingPassed` rồi khiến máy chủ cấp quyền hoặc bỏ kiểm tra.
+Users may edit their display name or personal preferences per policy. They must not be allowed to self-assert fields such as `isAdmin`, `employmentStatus`, or `proofingPassed` to cause the server to grant permissions or skip checks.
 
-### 4.2. Ghi danh theo lời mời
+### 4.2. Invitation-based enrollment
 
-Một người có thẩm quyền mời chủ thể tham gia một phạm vi cụ thể. Lời mời cần gắn với tổ chức, mục đích, quyền người mời được phép đề nghị và thời hạn chấp nhận.
+An authorized party invites a subject to join a specific scope. The invitation must be bound to the organization, purpose, permissions the inviter is allowed to propose, and acceptance expiration.
 
-Biết hoặc nhận được lời mời không tự chứng minh đầy đủ danh tính ngoài đời. Nếu lời mời bị gửi nhầm hoặc chuyển tiếp, quy trình vẫn phải có kiểm soát để tránh gắn vào sai tài khoản.
+Knowing or receiving an invitation does not by itself prove full real-world identity. If an invitation is sent to the wrong recipient or forwarded, the workflow must still include controls to avoid binding it to the wrong account.
 
-### 4.3. Khởi tạo từ nguồn tổ chức
+### 4.3. Initiation from organizational sources
 
-Nguồn nhân sự, hệ thống quản lý đối tác hoặc nguồn có thẩm quyền khác tạo sự kiện tham gia. IAM cần xác thực nguồn và hiểu nguồn đó được phép xác nhận thuộc tính nào.
+An HR source, partner management system, or other authoritative source generates a join event. IAM must authenticate the source and understand which attributes that source is permitted to assert.
 
-Ví dụ, nguồn nhân sự có thể quyết định mã nhân sự, thời điểm bắt đầu và trạng thái quan hệ làm việc. Một ứng dụng tự phục vụ không được ghi đè trạng thái nghỉ việc bằng một biểu mẫu người dùng vừa gửi.
+For example, the HR source may determine employee ID, start date, and employment relationship status. A self-service application must not overwrite a terminated status based on a form just submitted by a user.
 
-### 4.4. Ghi danh khi đăng nhập liên kết lần đầu
+### 4.4. Enrollment on first federated login
 
-Ứng dụng có thể tạo tài khoản nội bộ sau lần đăng nhập đầu tiên từ IdP được tin cậy. Cách này thường được gọi là cấp phát đúng lúc, nhưng vẫn cần điều kiện rõ: issuer nào được chấp nhận, chủ thể nào được tham gia, thuộc tính nào đủ tin cậy và quyền tối đa được tạo tự động.
+An application may create an internal account after a first login from a trusted IdP. Often called just-in-time provisioning, this still requires clear conditions: which issuers are accepted, which subjects are eligible to join, which attributes are sufficiently trustworthy, and the maximum permissions created automatically.
 
-Phản hồi xác thực hợp lệ không tự chứng minh người dùng được tham gia mọi tenant hoặc được nhận quyền quản trị. Enrollment và cấp quyền vẫn phải kiểm tra chính sách tổ chức.
+A valid authentication response does not by itself prove the user is permitted to join every tenant or receive administrative privileges. Enrollment and entitlement assignment must still check organizational policy.
 
-### 4.5. Ghi danh workload
+### 4.5. Workload enrollment
 
-Workload được đăng ký từ một quy trình triển khai, một nền tảng hoặc một chủ sở hữu có trách nhiệm. Bằng chứng có thể liên quan đến môi trường chạy, danh tính nền tảng hoặc cơ chế cấp thông tin xác thực đáng tin.
+A workload is registered from a deployment workflow, a platform, or an accountable owner. Evidence may relate to the runtime environment, platform identity, or a trusted credential issuance mechanism.
 
-Không dùng nguyên luồng email và MFA tương tác của con người để tạo một tài khoản dịch vụ chia sẻ lâu dài. Workload cần nguồn, phạm vi quyền, cơ chế xác thực và vòng đời riêng.
+Do not reuse an interactive human email-and-MFA flow to create a long-lived shared service account. Workloads require their own source, permission scope, authentication mechanism, and lifecycle.
 
-## 5. Định nghĩa trạng thái và điều kiện hoàn tất
+## 5. Defining states and completion conditions
 
-Trạng thái enrollment và trạng thái tài khoản là hai trục khác nhau. Một thiết kế minh họa có thể dùng:
+Enrollment state and account state are two separate axes. An illustrative design could use:
 
-| Trạng thái enrollment | Ý nghĩa |
+| Enrollment state | Meaning |
 |---|---|
-| `CREATED` | Yêu cầu đã được tiếp nhận nhưng chưa hoàn tất điều kiện |
-| `IN_PROGRESS` | Đang xác minh kênh, kiểm chứng hoặc đăng ký yếu tố |
-| `REVIEW_REQUIRED` | Cần người có thẩm quyền xem xét khác biệt hoặc ngoại lệ |
-| `READY` | Đã đủ điều kiện để thực hiện bước hoàn tất theo chính sách |
-| `COMPLETED` | Các liên kết và tác động bắt buộc của enrollment đã được xác nhận |
-| `CANCELLED` | Yêu cầu đã bị hủy; không được tiếp tục bằng kết quả cũ |
-| `EXPIRED` | Yêu cầu quá thời hạn và cần xử lý lại theo quy trình |
+| `CREATED` | Request has been received but conditions are not yet complete |
+| `IN_PROGRESS` | Verifying channel, proofing, or registering factors |
+| `REVIEW_REQUIRED` | Authorized person needed to review discrepancies or exceptions |
+| `READY` | Conditions met to execute completion step per policy |
+| `COMPLETED` | Required bindings and effects of enrollment have been confirmed |
+| `CANCELLED` | Request was cancelled; must not continue using stale results |
+| `EXPIRED` | Request exceeded time limit and must be reprocessed per workflow |
 
-Tài khoản đích có thể ở trạng thái chờ, hoạt động, đình chỉ hoặc vô hiệu hóa. Enrollment hoàn tất hôm nay không nhất thiết cho phép đăng nhập hôm nay nếu quan hệ công việc bắt đầu vào tuần sau.
+The target account may be in a pending, active, suspended, or disabled state. Enrollment completing today does not necessarily allow login today if the work relationship starts next week.
 
 ```mermaid
 flowchart TD
     A[CREATED] --> B[IN_PROGRESS]
-    B --> C{Đủ điều kiện bắt buộc?}
-    C -- Chưa --> B
-    C -- Cần xem xét --> D[REVIEW_REQUIRED]
-    D -- Được xử lý hợp lệ --> B
-    C -- Có --> E[READY]
-    E --> F[Hoàn tất liên kết và kiểm tra hệ thống đích]
+    B --> C{Mandatory conditions met?}
+    C -- No --> B
+    C -- Needs review --> D[REVIEW_REQUIRED]
+    D -- Validly resolved --> B
+    C -- Yes --> E[READY]
+    E --> F[Finalize bindings and check target systems]
     F --> G[COMPLETED]
-    B -- Hủy --> H[CANCELLED]
-    B -- Quá hạn --> I[EXPIRED]
-    G --> J[Kích hoạt khi điều kiện truy cập có hiệu lực]
+    B -- Cancel --> H[CANCELLED]
+    B -- Timeout --> I[EXPIRED]
+    G --> J[Activate when access conditions take effect]
 ```
 
-Các tên trên là minh họa, không phải bộ trạng thái bắt buộc. Điều quan trọng là mỗi chuyển trạng thái có điều kiện máy chủ kiểm tra, người hoặc dịch vụ có quyền thực hiện, và dấu vết tương ứng.
+The names above are illustrative, not a mandatory set of states. What matters is that every state transition has server-enforced guard conditions, an authorized person or service executing it, and a corresponding audit trail.
 
-Những bất biến hữu ích gồm:
+Useful invariants include:
 
-- Không kích hoạt truy cập khi còn điều kiện bắt buộc chưa đáp ứng.
-- Không gắn kết quả kiểm chứng của yêu cầu này cho một chủ thể khác.
-- Không gắn yếu tố xác thực ngoài phạm vi tài khoản và phiên đăng ký đã xác định.
-- Không cấp quyền vượt phạm vi người hoặc nguồn khởi tạo được phép đề nghị.
-- Không để sự kiện enrollment cũ làm sống lại một quan hệ đã bị chấm dứt.
+- Do not activate access while mandatory conditions remain unmet.
+- Do not bind the proofing result of one request to a different subject.
+- Do not bind authentication factors outside the defined account and registration session scope.
+- Do not grant permissions exceeding what the initiating person or source is allowed to propose.
+- Do not allow a stale enrollment event to revive a terminated relationship.
 
-## 6. Quy trình enrollment cho người dùng
+## 6. User enrollment workflow
 
-### Bước 1: tiếp nhận và xác thực nguồn yêu cầu
+### Step 1: Receive and authenticate the request source
 
-Máy chủ xác định yêu cầu đến từ tự đăng ký, lời mời, nguồn nhân sự hay IdP. Với nguồn máy-máy, cần kiểm tra cơ chế xác thực, phạm vi quyền và dữ liệu mà nguồn được phép gửi.
+The server determines whether the request comes from self-registration, an invitation, an HR source, or an IdP. For machine-to-machine sources, check authentication mechanisms, permission scope, and the data the source is allowed to send.
 
-Mỗi yêu cầu có mã riêng để theo dõi và hỗ trợ xử lý lặp. Không tin các trường quan trọng chỉ vì chúng có mặt trong JSON; quyền gán thuộc tính phải được kiểm tra theo nguồn.
+Each request has a unique ID for tracking and duplicate handling. Do not trust sensitive fields simply because they appear in JSON; attribute assignment authority must be checked per source.
 
-### Bước 2: tìm hoặc tạo hồ sơ phù hợp
+### Step 2: Locate or create an appropriate profile
 
-Hệ thống xác định đây là chủ thể mới, một quan hệ mới của chủ thể đã biết hay một yêu cầu khôi phục. Những trường hợp mơ hồ cần được xem xét trước khi ghép dữ liệu.
+The system determines whether this is a new subject, a new relationship for a known subject, or a recovery request. Ambiguous cases must be reviewed before merging data.
 
-Không nên giải quyết mọi bản ghi gần giống bằng cách tự động hợp nhất. Ghép sai có thể cho một người quyền của người khác; tạo trùng không kiểm soát lại có thể để lại quyền hoặc tài khoản ngoài vòng đời dự kiến.
+Do not resolve every similar-looking record by auto-merging. Wrongful merging can give one person another's permissions; uncontrolled duplicate creation can leave permissions or accounts outside the expected lifecycle.
 
-### Bước 3: xác minh kênh và kiểm chứng theo chính sách
+### Step 3: Verify channels and proof identity per policy
 
-Xác minh email hoặc số điện thoại chỉ chứng minh phạm vi mà thử thách đó thực sự hỗ trợ, thường là khả năng kiểm soát kênh tại thời điểm kiểm tra. Nếu cần danh tính ngoài đời hoặc quan hệ công việc, phải có nguồn và phương pháp tương ứng.
+Email or phone number verification only proves what that challenge actually supports, typically control over the channel at the time of testing. If real-world identity or organizational relationship is required, there must be a corresponding source and method.
 
-Khi chính sách yêu cầu proofing, kết quả phải gắn với đúng yêu cầu, đúng chủ thể và còn phù hợp về thời điểm. Nếu proofing không được yêu cầu, hệ thống nên ghi rõ điều đó theo chính sách, thay vì giả vờ bước kiểm chứng đã đạt.
+When policy requires proofing, the result must be bound to the right request, right subject, and remain timely. If proofing is not required, the system should clearly record that per policy rather than pretending the proofing step passed.
 
-### Bước 4: tạo hoặc liên kết tài khoản ở trạng thái phù hợp
+### Step 4: Create or link the account in an appropriate state
 
-Tài khoản có thể được chuẩn bị trước để phục vụ đăng ký phương thức xác thực, nhưng chỉ được thực hiện những thao tác mà trạng thái chờ cho phép. API phải thực thi giới hạn này; ẩn chức năng trên giao diện là chưa đủ.
+An account may be pre-staged to support registering an authentication method, but only operations allowed by the pending state may be performed. The API must enforce this restriction; hiding features in the UI is insufficient.
 
-Nếu liên kết tài khoản có sẵn, cần xác thực quyền kiểm soát và ý định liên kết bằng một luồng được bảo vệ. Không gắn tài khoản chỉ từ sự trùng khớp email hoặc một yêu cầu chưa được xác thực đầy đủ.
+If linking an existing account, verify control and linking intent through a protected flow. Do not bind accounts merely from an email match or an inadequately authenticated request.
 
-### Bước 5: đăng ký yếu tố xác thực
+### Step 5: Register authentication factors
 
-Người dùng thiết lập phương thức được chính sách chấp nhận. Luồng đăng ký cần bảo vệ ràng buộc giữa yêu cầu, phiên, tài khoản và thông tin xác thực được tạo.
+The user sets up a method accepted by policy. The registration flow must protect the binding among the request, session, account, and created credential.
 
-Đăng ký một yếu tố mạnh lên tài khoản đã bị ghi danh sai không tự sửa được danh tính sai ban đầu. Độ mạnh của xác thực sau này chỉ có ích khi chuỗi enrollment và binding đáng tin.
+Registering a strong factor onto an improperly enrolled account does not fix the wrong initial identity. Subsequent authentication strength is only helpful when the enrollment chain and initial binding are trustworthy.
 
-### Bước 6: xác định quyền và điều kiện kích hoạt
+### Step 6: Determine permissions and activation conditions
 
-Các quyền ban đầu được tính từ nguồn và phê duyệt đáng tin, theo nguyên tắc ít quyền nhất. Quyền đặc biệt hoặc xung đột nhiệm vụ phải qua kiểm tra riêng.
+Initial permissions are computed from trusted sources and approvals, following least privilege. Special privileges or separation-of-duties conflicts must go through separate checks.
 
-Một tài khoản có thể chỉ được quyền hoàn tất hồ sơ, hoặc chưa được sử dụng ứng dụng nghiệp vụ cho đến ngày bắt đầu. Tài nguyên đích cần biết điều kiện nào đã có hiệu lực.
+An account may only have permission to complete a profile, or not yet be allowed to use business applications until its start date. Target resources need to know which conditions are currently effective.
 
-### Bước 7: kiểm tra kết quả, hoàn tất và thông báo
+### Step 7: Verify results, complete, and notify
 
-Máy chủ đánh giá lại các điều kiện ngay trước khi hoàn tất. Trong lúc người dùng đăng ký, lời mời có thể bị hủy, quan hệ công việc có thể thay đổi hoặc kết quả kiểm chứng có thể không còn được chấp nhận.
+The server re-evaluates conditions immediately before completion. While the user is registering, the invitation may have been cancelled, the work relationship may have changed, or proofing results may no longer be acceptable.
 
-Sau khi hoàn tất, ghi nhận kết quả và thông báo qua kênh phù hợp. Nếu chỉ một phần provisioning thành công, trạng thái phải phản ánh phần chưa xong và quyền được phép sử dụng, thay vì báo thành công toàn bộ.
+After completion, record the result and notify via an appropriate channel. If only partial provisioning succeeded, the state must reflect the incomplete portion and permitted access rather than reporting full success.
 
-## 7. Bảo vệ lời mời và giai đoạn khởi tạo tin cậy
+## 7. Protecting invitations and the initial trust establishment phase
 
-Giai đoạn trước khi người dùng có phương thức xác thực hoàn chỉnh thường sử dụng một cơ chế tạm thời như liên kết mời hoặc mã đăng ký. Cơ chế này nhạy cảm vì có thể quyết định ai được gắn yếu tố đầu tiên với tài khoản.
+The phase before a user has a complete authentication method often relies on a temporary mechanism such as an invitation link or registration code. This mechanism is sensitive because it can determine who binds the first factor to the account.
 
-Các kiểm soát cần xem xét:
+Controls to consider:
 
-- Mã có độ khó đoán phù hợp, thời hạn và phạm vi sử dụng rõ ràng.
-- Máy chủ lưu dữ liệu kiểm chứng mã theo cách hạn chế giá trị khi kho lưu bị lộ, chẳng hạn dùng giá trị băm phù hợp với loại mã.
-- Mã được gắn với đúng yêu cầu và phạm vi tổ chức; không trở thành vé tham gia mọi tenant.
-- Có giới hạn thử, giới hạn gửi lại và giám sát lạm dụng mà không tạo cách dễ dàng khóa người dùng hợp lệ.
-- Không đưa mã vào log, công cụ phân tích hoặc các kênh chia sẻ ngoài quy trình.
-- Khi phát hành lại hoặc hủy lời mời, các mã cũ được xử lý nhất quán theo chính sách.
+- Codes with appropriate unpredictability, expiration, and clear usage scope.
+- Server stores code verification data in a way that limits value if the store is exposed, such as using a hash appropriate for the code type.
+- Codes are bound to the right request and organizational scope; they must not become a ticket to join any tenant.
+- Attempt limits, resend limits, and abuse monitoring without creating an easy way to lock out legitimate users.
+- Do not place codes in logs, analytics tools, or out-of-band shared channels.
+- When reissuing or cancelling invitations, handle old codes consistently per policy.
 
-Một hệ thống email có thể tự mở liên kết để kiểm tra. Vì vậy, việc tải trang bằng một yêu cầu đọc không nên tự hoàn tất enrollment hoặc tạo tác động nhạy cảm. Cần bước xác nhận phù hợp, có bảo vệ phiên và chống yêu cầu giả mạo khi áp dụng.
+An email system may automatically open links for inspection. Therefore, loading a page with a read request should not automatically complete enrollment or cause sensitive effects. An appropriate confirmation step is needed, with session protection and cross-site request forgery protection where applicable.
 
-Lời mời cũng cần ràng buộc ý định. Người dùng nên biết họ đang tham gia tổ chức nào và bằng tài khoản nào trước khi chấp nhận. Một tài khoản đã đăng nhập trên máy dùng chung không được âm thầm nhận lời mời dành cho người khác.
+Invitations also require intent binding. Users should know which organization they are joining and with which account before accepting. An already logged-in account on a shared computer must not silently accept an invitation meant for someone else.
 
-Đối với chức năng công khai, phản hồi và thời gian xử lý cần được xem xét để hạn chế tiết lộ không cần thiết rằng một email đã có tài khoản. Điều này không thay thế kiểm tra quyền hoặc chống tự động hóa; nó là một phần của thiết kế tiếp nhận an toàn.
+For public-facing features, response content and timing should be considered to limit unnecessary disclosure that an email already has an account. This does not replace authorization checks or anti-automation controls; it is part of secure intake design.
 
-## 8. Đăng ký và gắn phương thức xác thực
+## 8. Registering and binding authentication methods
 
-### 8.1. Ràng buộc phiên đăng ký
+### 8.1. Registration session binding
 
-Máy chủ cần biết yếu tố đang được thêm cho tài khoản nào, do yêu cầu enrollment nào cho phép và bằng chứng khởi tạo nào đã được kiểm tra. Không để client gửi tùy ý một `account_id` rồi gắn thông tin xác thực vào tài khoản đó.
+The server must know which account the factor is being added to, which enrollment request authorizes it, and what initial evidence was verified. Do not allow the client to arbitrarily send an `account_id` and bind credentials to that account.
 
-Các thử thách đăng ký phải có thời hạn, phạm vi và cơ chế chống dùng sai lại phù hợp. Kết quả chỉ được chấp nhận trong đúng phiên và ngữ cảnh mà giao thức hoặc phương pháp yêu cầu.
+Registration challenges must have expiration, scope, and replay protection appropriate to the method. Results should only be accepted within the exact session and context required by the protocol or method.
 
-Với passkey hoặc khóa bảo mật, cần sử dụng quy trình đăng ký xác minh đúng các ràng buộc liên quan đến bên nhận, nguồn gốc và thử thách. Không chỉ nhận một khóa công khai bất kỳ rồi kết luận người dùng đã hoàn tất một phương thức xác thực đáp ứng chính sách.
+For passkeys or security keys, use a registration flow that properly verifies bindings related to relying party, origin, and challenge. Do not merely accept an arbitrary public key and conclude the user has completed a policy-compliant authentication method.
 
-Nếu sử dụng mật khẩu, phải xử lý và lưu thông tin kiểm chứng mật khẩu bằng cơ chế băm dành cho mật khẩu với tham số được quản lý phù hợp. Mật khẩu không được ghi vào log hoặc gửi cho nhân viên hỗ trợ để xác nhận.
+If passwords are used, password verification data must be handled and stored using a password hashing mechanism with appropriately managed parameters. Passwords must not be logged or sent to support staff for confirmation.
 
-### 8.2. MFA và phương án khôi phục
+### 8.2. MFA and recovery options
 
-Chính sách cần mô tả phương thức hoặc tổ hợp nào được chấp nhận, thay vì chỉ yêu cầu “có hai bước”. Hai lần hỏi cùng một loại bí mật không tự tạo ra hai yếu tố độc lập.
+Policy must describe which methods or combinations are accepted, rather than merely requiring "two steps." Asking twice for the same type of secret does not create two independent factors.
 
-Phương án khôi phục cũng phải được thiết kế ngay trong enrollment. Nếu phương thức chính mạnh nhưng luồng khôi phục chỉ cần một thông tin dễ biết, khả năng bảo vệ thực tế có thể bị suy yếu.
+Recovery options must also be designed right during enrollment. If the primary method is strong but the recovery flow requires only easily known information, effective protection can be weakened.
 
-Mã khôi phục, nếu được sử dụng, cần được tạo, hiển thị, lưu và vô hiệu hóa theo cách phù hợp với bản chất bí mật của chúng. Nhân viên không cần giữ một bản sao mã của người dùng trong hồ sơ enrollment. Việc thêm một kênh khôi phục mới cũng cần có kiểm tra phù hợp.
+Recovery codes, if used, must be generated, displayed, stored, and invalidated in a manner fitting their secret nature. Staff do not need to keep a copy of the user's codes in the enrollment record. Adding a new recovery channel also requires appropriate checks.
 
-### 8.3. Quyền đăng ký ban đầu khác quyền thêm yếu tố về sau
+### 8.3. Initial registration authority differs from adding factors later
 
-Trong enrollment, hệ thống có một căn cứ riêng để cho phép đăng ký yếu tố đầu tiên. Sau khi tài khoản đã hoạt động, thêm, thay hoặc xóa yếu tố là thao tác nhạy cảm cần xác thực và chính sách tương ứng.
+During enrollment, the system has a specific basis for allowing registration of the first factor. Once an account is active, adding, replacing, or removing factors are sensitive operations requiring appropriate authentication and policy.
 
-Không nên giữ vô thời hạn quyền sử dụng mã enrollment để thêm yếu tố mới. Nếu người dùng bỏ dở, cần hết hạn hoặc thu hồi cơ chế tạm thời, đồng thời quản lý những thông tin xác thực mới tạo nhưng chưa được hoàn tất.
+Enrollment codes should not remain usable indefinitely to add new factors later. If a user abandons the flow, temporary mechanisms must expire or be revoked, and newly created but unfinalized credentials must be managed.
 
-## 9. Liên kết danh tính qua SSO và federation
+## 9. Identity linking via SSO and federation
 
-### 9.1. Chọn đúng khóa liên kết
+### 9.1. Choose the right linking key
 
-Trong tích hợp OIDC, cặp issuer và subject đã được xác minh thường là căn cứ liên kết trong phạm vi quan hệ tích hợp. Cần hiểu cách IdP cấp subject, bao gồm việc định danh có thể khác theo client hoặc nhóm client.
+In OIDC integrations, the verified issuer and subject pair is typically the linking basis within the integration relationship scope. It is necessary to understand how the IdP issues subjects, including that identifiers may differ by client or client group.
 
-Không dùng email làm khóa liên kết duy nhất chỉ vì IdP trả về email. Cùng một chuỗi email có thể được cấp lại, xuất hiện ở nguồn có mức tin cậy khác hoặc có ý nghĩa khác nhau giữa các hệ thống.
+Do not use email as the sole linking key merely because the IdP returns an email. The same email string may be reassigned, appear from a source with a different trust level, or carry different meanings across systems.
 
-Với các cơ chế liên kết khác, cũng cần chọn định danh có tính ổn định và phạm vi phù hợp. Không mặc nhiên coi một định danh chỉ có giá trị tạm thời là khóa dài hạn cho hồ sơ người dùng.
+For other federation mechanisms, also choose an identifier with appropriate stability and scope. Do not automatically treat a transient identifier as a long-term key for a user profile.
 
-### 9.2. Đăng nhập lần đầu không phải phê duyệt mọi quyền
+### 9.2. First login is not approval for all permissions
 
-Ứng dụng phải xác minh phản hồi theo giao thức và cấu hình tin cậy, sau đó kiểm tra chủ thể có đủ điều kiện ghi danh vào tổ chức hoặc dịch vụ hay không. Thuộc tính nhận được chỉ được sử dụng trong phạm vi nguồn được phép xác nhận.
+The application must verify the response per protocol and trust configuration, then check whether the subject is eligible to enroll in the organization or service. Received attributes may only be used within the scope the source is permitted to assert.
 
-Ví dụ, một IdP được tin cho đăng nhập không nhất thiết được quyền tự gán vai trò quản trị của ứng dụng. Ánh xạ nhóm hoặc vai trò phải có chính sách và giới hạn rõ ràng.
+For example, an IdP trusted for login does not necessarily have authority to automatically assign application administrator roles. Group or role mappings must have clear policies and limits.
 
-### 9.3. Liên kết vào tài khoản đã tồn tại
+### 9.3. Linking to an existing account
 
-Khi người dùng muốn thêm một danh tính ngoài vào tài khoản hiện có, cần xác minh quyền kiểm soát tài khoản hiện tại bằng mức xác thực phù hợp và kiểm tra danh tính ngoài qua luồng hợp lệ. Phiên, thử thách và ý định liên kết phải được ràng buộc để tránh gắn nhầm danh tính.
+When a user wants to add an external identity to an existing account, control of the current account must be verified at an appropriate authentication level and the external identity must be checked via a valid flow. Session, challenge, and linking intent must be bound to avoid attaching the wrong identity.
 
-Nếu xảy ra xung đột như danh tính ngoài đã liên kết với tài khoản khác, cần từ chối hoặc chuyển xem xét theo quy trình. Không tự di chuyển liên kết để làm cho đăng nhập thành công.
+If a conflict occurs—such as the external identity already being linked to another account—deny or route for review per workflow. Do not silently move the binding just to make login succeed.
 
-## 10. Provisioning nhiều hệ thống và xử lý thành công một phần
+## 10. Multi-system provisioning and handling partial success
 
-Enrollment thường phải phối hợp IdP, kho danh tính và nhiều ứng dụng. Một lệnh tạo tài khoản gửi qua API hoặc giao thức provisioning như SCIM không tự chứng minh tài khoản đích đã sẵn sàng và mọi quyền đều đúng.
+Enrollment often must coordinate the IdP, identity store, and multiple applications. A create-account command sent via API or provisioning protocol like SCIM does not by itself prove the target account is ready and all permissions are right.
 
-Cần phân biệt trạng thái mong muốn với trạng thái quan sát được:
+Distinguish desired state from observed state:
 
 ```text
-Mong muốn:
-  tài khoản ứng dụng A tồn tại ở trạng thái phù hợp
-  nhóm cơ bản đã được gán
-  quyền đặc quyền chưa được cấp
+Desired:
+  application A account exists in proper state
+  baseline group assigned
+  privileged permissions not granted
 
-Quan sát:
-  tài khoản A đã tạo thành công
-  thao tác gán nhóm đang chờ thử lại
-  chưa có quyền đặc quyền
+Observed:
+  account A created successfully
+  group assignment operation awaiting retry
+  no privileged permissions present
 ```
 
-Chính sách phải xác định hệ thống đích nào là bắt buộc trước khi hoàn tất hoặc kích hoạt. Lỗi ở một tích hợp tùy chọn không nhất thiết chặn mọi hoạt động; lỗi ở điều kiện bắt buộc không được bị che dưới một trạng thái thành công chung.
+Policy must specify which target systems are mandatory before completion or activation. Failure in an optional integration does not necessarily block all activity; failure in a mandatory condition must not be masked under a generic success state.
 
-Những đặc tính cần thiết gồm:
+Essential properties include:
 
-- **Xử lý lặp an toàn:** cùng yêu cầu được gửi lại không tạo nhiều tài khoản hoặc cấp quyền nhiều lần.
-- **Ràng buộc duy nhất phù hợp:** ngăn cùng một liên kết danh tính bị gắn trái phép vào nhiều tài khoản trong phạm vi quy định.
-- **Theo dõi thứ tự và phiên bản:** sự kiện cũ không ghi đè trạng thái nguồn mới hơn.
-- **Thử lại có giới hạn và cảnh báo:** phân biệt lỗi tạm thời với lỗi cần người xử lý.
-- **Đối soát:** định kỳ so sánh trạng thái IAM mong muốn với hệ thống đích.
-- **Xử lý bù có chủ đích:** dọn hoặc vô hiệu hóa tài khoản tạm mà không xóa nhầm danh tính đã được dùng ở nơi khác.
+- **Idempotent handling:** resending the same request does not create multiple accounts or grant permissions repeatedly.
+- **Appropriate unique constraints:** prevent the same identity link from being improperly bound to multiple accounts within the defined scope.
+- **Ordering and version tracking:** stale events do not overwrite newer source state.
+- **Bounded retries and alerting:** distinguish transient errors from errors requiring human intervention.
+- **Reconciliation:** periodically compare desired IAM state against target systems.
+- **Deliberate compensation handling:** clean up or disable temporary accounts without accidentally deleting an identity already used elsewhere.
 
-Một mẫu triển khai có thể ghi thay đổi trạng thái và sự kiện cần phát trong cùng giao dịch cục bộ, rồi chuyển sự kiện qua hàng đợi từ bản ghi đó. Cách này hỗ trợ tránh mất sự kiện, nhưng không biến mọi ứng dụng từ xa thành một giao dịch nguyên tử. Vẫn cần xác nhận, xử lý lặp và đối soát ở từng tích hợp.
+An implementation pattern can write the state change and the event to be emitted in the same local transaction, then dispatch events to a queue from that record. This helps avoid losing events, though it does not turn all remote applications into an atomic transaction. Confirmation, idempotent handling, and reconciliation are still needed at each integration.
 
-Nếu một yêu cầu bị hủy sau khi tài khoản tạm đã được tạo, cần xác định tài khoản nào chỉ phục vụ yêu cầu đó và tài khoản nào còn được quan hệ khác sử dụng. Không xóa toàn bộ chủ thể chỉ để dọn một lần enrollment thất bại.
+If a request is cancelled after temporary accounts have been created, determine which accounts served only that request and which are still used by other relationships. Do not delete the entire subject merely to clean up a single failed enrollment.
 
-## 11. Giả mã hoàn tất enrollment
+## 11. Enrollment completion pseudocode
 
-Giả mã dưới đây thể hiện các điều kiện bảo vệ, không phải một bản triển khai hoàn chỉnh hay một luồng bắt buộc cho mọi loại chủ thể:
+The pseudocode below illustrates protective conditions, not a complete implementation or a mandatory flow for all subject types:
 
 ```text
 complete_enrollment(request_ref):
@@ -310,68 +310,68 @@ complete_enrollment(request_ref):
     evaluate_activation_when_effective(request)
 ```
 
-`proofing_requirements_satisfied` có thể chấp nhận kết quả “không yêu cầu theo chính sách” nếu đúng loại enrollment. Nó không được tin một cờ miễn kiểm chứng do người dùng tự gửi. Tương tự, yêu cầu xác thực của workload cần được kiểm tra bằng cơ chế phù hợp với workload, không buộc phải có yếu tố tương tác của con người.
+`proofing_requirements_satisfied` may accept a "not required by policy" outcome if appropriate for the enrollment type. It must not trust a user-submitted proofing exemption flag. Similarly, workload authentication requirements must be checked using a mechanism appropriate for workloads, without requiring interactive human factors.
 
-Các điều kiện phải được bảo vệ trước thay đổi đồng thời bằng cơ chế thích hợp, chẳng hạn phiên bản hoặc khóa cho phần dữ liệu liên quan. Dữ liệu nguồn bên ngoài cũng cần cơ chế phiên bản, sự kiện cập nhật và xử lý thu hồi; một kiểm tra tại một thời điểm không bảo đảm nguồn không đổi ngay sau đó.
+Conditions must be protected against concurrent changes using appropriate mechanisms, such as versioning or locks for the relevant data. External source data also needs versioning, update events, and revocation handling; a point-in-time check does not guarantee the source will not change immediately afterward.
 
-Việc kích hoạt phải kiểm tra điều kiện hiện hành. Một sự kiện `enrollment_completed` đến trễ không được mở lại tài khoản đã bị đình chỉ hoặc quan hệ đã kết thúc.
+Activation must check current conditions. A late-arriving `enrollment_completed` event must not reopen a suspended account or a terminated relationship.
 
-## 12. Ví dụ xuyên suốt: nhân viên bắt đầu làm việc vào tuần sau
+## 12. End-to-end example: employee starting next week
 
-Một công ty nhận sự kiện nhân sự cho Linh, bắt đầu làm việc vào thứ Hai tuần sau. Linh cần tài khoản doanh nghiệp và quyền cơ bản vào cổng nhân viên. Quyền vận hành production phải đi qua quy trình quản lý đặc quyền riêng.
+A company receives an HR event for Linh, who starts work next Monday. Linh needs a corporate account and baseline access to the employee portal. Production operational privileges must go through a separate privilege management workflow.
 
-### Giai đoạn chuẩn bị
+### Preparation phase
 
-Nguồn nhân sự gửi mã nhân sự, quan hệ công việc và ngày bắt đầu qua tích hợp được phép. IAM tạo yêu cầu enrollment và tài khoản ở trạng thái chờ. Người quản lý không gửi mật khẩu dùng chung qua email để Linh đăng nhập trước.
+The HR source sends the employee ID, work relationship, and start date through an authorized integration. IAM creates an enrollment request and an account in a pending state. The manager does not email a shared password for Linh to log in early.
 
-Linh nhận lời mời có thời hạn qua kênh đã định. Liên kết mở trang giải thích việc tham gia; chỉ tải trang chưa làm lời mời trở thành một tài khoản đã kích hoạt.
+Linh receives a time-limited invitation through the designated channel. The link opens a page explaining onboarding; simply loading the page does not turn the invitation into an activated account.
 
-### Hoàn tất điều kiện
+### Completing conditions
 
-Linh xác minh kênh cần thiết, thực hiện kiểm chứng theo chính sách và đăng ký phương thức xác thực được chấp nhận. Mọi kết quả gắn với cùng yêu cầu và tài khoản đích.
+Linh verifies the required channel, performs proofing per policy, and registers an accepted authentication method. All results bind to the same request and target account.
 
-Hệ thống phát hiện một tài khoản nhà thầu cũ có tên gần giống. Nó không tự ghép chỉ dựa vào tên hoặc email; quy trình liên kết và quan hệ cũ được xem xét bằng căn cứ phù hợp.
+The system detects a former contractor account with a similar name. It does not auto-merge solely on name or email; the linking process and old relationship are reviewed using appropriate evidence.
 
-### Chuẩn bị hệ thống đích
+### Preparing target systems
 
-Tài khoản cổng nhân viên được tạo. Một ứng dụng đào tạo tùy chọn đang lỗi nên việc cấp phát được giữ lại để thử sau. Chính sách cho phép hoàn tất enrollment khi ứng dụng tùy chọn đó chưa xong, nhưng vẫn giữ điều kiện ngày bắt đầu trước khi mở quyền làm việc.
+The employee portal account is created. An optional training application is down, so provisioning for it is held for retry later. Policy allows enrollment completion while that optional application is pending, yet maintains the start-date condition before opening work access.
 
-Nếu thay vào đó điều kiện bắt buộc ở IdP chưa hoàn tất, hệ thống không được báo toàn bộ quy trình đã sẵn sàng chỉ vì cổng nhân viên đã có tài khoản.
+If instead a mandatory condition at the IdP is incomplete, the system must not report the entire flow as ready merely because the employee portal has an account.
 
-### Kích hoạt
+### Activation
 
-Đến ngày bắt đầu, dịch vụ kích hoạt kiểm tra lại trạng thái từ nguồn nhân sự. Nếu Linh vẫn đủ điều kiện, tài khoản được mở và nhận quyền cơ bản theo chính sách.
+On the start date, the activation service re-checks status from the HR source. If Linh remains eligible, the account is opened and receives baseline permissions per policy.
 
-Nếu hợp đồng đã bị hủy trước đó, một sự kiện enrollment cũ hoặc tác vụ thử lại không được kích hoạt tài khoản. Việc đăng ký được một khóa bảo mật không làm quan hệ công việc đã hủy trở thành hợp lệ.
+If the contract was cancelled earlier, an old enrollment event or retry task must not activate the account. Having registered a security key does not make a cancelled work relationship valid.
 
-### Sau khi tham gia
+### After joining
 
-Linh xin quyền production qua luồng riêng, có phê duyệt và điều kiện xác thực phù hợp. Khi chuyển nhóm hoặc nghỉ việc, quyền và tài khoản thay đổi theo vòng đời tương ứng; enrollment là điểm khởi đầu, không phải giấy phép truy cập vĩnh viễn.
+Linh requests production permissions through a separate flow with appropriate approval and authentication conditions. When changing teams or leaving the company, permissions and accounts change according to the corresponding lifecycle; enrollment is a starting point, not a perpetual access pass.
 
-## 13. Enrollment cho workload
+## 13. Enrollment for workloads
 
-Với workload, cần xác định chủ sở hữu chịu trách nhiệm, môi trường được phép chạy, mục đích và quyền tối thiểu trước khi cấp thông tin xác thực.
+For workloads, an accountable owner, permitted runtime environment, purpose, and minimum permissions must be established before issuing credentials.
 
-Một luồng minh họa:
+An illustrative flow:
 
-1. Nguồn triển khai hoặc người có thẩm quyền đề nghị đăng ký một dịch vụ.
-2. Hệ thống kiểm tra nguồn, dự án, môi trường và chủ sở hữu.
-3. Tạo định danh workload trong phạm vi rõ ràng, tránh chia sẻ cùng tài khoản cho nhiều dịch vụ không liên quan.
-4. Ràng buộc danh tính với bằng chứng nền tảng hoặc cơ chế xác thực đã chọn.
-5. Cấp quyền theo tài nguyên, hành động và môi trường; giới hạn thời hạn khi phù hợp.
-6. Ghi nhận cơ chế gia hạn, thay đổi, thu hồi và điều kiện kết thúc dịch vụ.
+1. A deployment source or authorized person proposes registering a service.
+2. The system verifies the source, project, environment, and owner.
+3. Create a workload identity within a clear scope, avoiding sharing the same account across unrelated services.
+4. Bind the identity to platform evidence or the chosen authentication mechanism.
+5. Grant permissions by resource, action, and environment; limit duration where appropriate.
+6. Record renewal, modification, revocation mechanisms, and service decommissioning conditions.
 
-Một trường `environment=production` do workload tự khai không đủ để chứng minh môi trường. Tương tự, việc người vận hành đã đăng nhập MFA không tự chứng minh tiến trình đang xin token là workload hợp lệ.
+A workload-asserted `environment=production` field is insufficient to prove the environment. Similarly, an operator having logged in with MFA does not prove that a process requesting a token is a valid workload.
 
-Thông tin xác thực workload cần được quản lý qua cơ chế phù hợp, có khả năng luân chuyển và thu hồi. Không đưa bí mật dài hạn vào mã nguồn hoặc coi một lần enrollment thành công là lý do giữ bí mật dùng chung không thời hạn.
+Workload credentials must be managed through an appropriate mechanism supporting rotation and revocation. Do not place long-lived secrets in source code or treat a single successful enrollment as a reason to keep indefinite shared secrets.
 
-Khi chủ sở hữu chuyển công việc, cần chuyển trách nhiệm hoặc đánh giá lại workload. Khi dịch vụ bị ngừng, phải thu hồi quyền và thông tin xác thực liên quan; không chỉ xóa tên workload khỏi giao diện quản trị.
+When an owner changes jobs, accountability must be transferred or the workload re-evaluated. When a service is decommissioned, related permissions and credentials must be revoked; do not merely delete the workload name from the admin UI.
 
-## 14. Dữ liệu, nhật ký và xử lý yêu cầu bỏ dở
+## 14. Data, logging, and handling abandoned requests
 
-### 14.1. Ghi đủ căn cứ, hạn chế dữ liệu nhạy cảm
+### 14.1. Record sufficient basis, limit sensitive data
 
-Một bản ghi quyết định nên chỉ rõ yêu cầu, chủ thể nội bộ, nguồn, chính sách, các điều kiện đã đạt và trạng thái. Ví dụ dùng dữ liệu giả:
+A decision record should identify the request, internal subject, source, policy, satisfied conditions, and state. Example using dummy data:
 
 ```json
 {
@@ -392,51 +392,51 @@ Một bản ghi quyết định nên chỉ rõ yêu cầu, chủ thể nội b�
 }
 ```
 
-Trong triển khai thực, cần thêm thời điểm, tham chiếu giao dịch và kết quả chi tiết phù hợp. Các trạng thái trong ví dụ không khẳng định tài khoản đã có quyền đăng nhập; điều kiện kích hoạt còn phải có hiệu lực.
+In a real implementation, add timestamps, transaction references, and appropriate detailed results. The states in the example do not assert the account already has login permission; the activation condition must still take effect.
 
-Không ghi mật khẩu, mã mời, OTP, mã khôi phục, access token hoặc refresh token vào log. Bằng chứng danh tính nhạy cảm cần vùng lưu riêng và quyền truy cập phù hợp; không sao chép toàn bộ sang mỗi ứng dụng được provisioning.
+Do not log passwords, invitation codes, OTPs, recovery codes, access tokens, or refresh tokens. Sensitive identity evidence needs a dedicated storage area and appropriate access controls; do not copy it wholesale to every provisioned application.
 
-Không thu thập giấy tờ chỉ vì biểu mẫu có thể thêm một ô tải tệp. Dữ liệu phải phục vụ mục đích và mức bảo đảm thực sự cần. Cần xác định thời hạn lưu cho cả hồ sơ thành công lẫn hồ sơ bỏ dở.
+Do not collect identity documents simply because a form can include a file upload box. Data must serve an actual need and assurance level. Retention periods should be defined for both successful and abandoned records.
 
-### 14.2. Hết hạn và hủy có tác động cụ thể
+### 14.2. Expiration and cancellation have concrete effects
 
-Khi yêu cầu hết hạn hoặc bị hủy, cần vô hiệu hóa cơ chế tạm thời và xử lý những liên kết chưa hoàn tất. Nếu đã tạo tài khoản chờ, phải xác định nó còn lý do tồn tại hay cần vô hiệu hóa hoặc dọn theo chính sách.
+When a request expires or is cancelled, temporary mechanisms must be invalidated and incomplete bindings handled. If a pending account was created, determine whether it still has a reason to exist or needs to be disabled or cleaned up per policy.
 
-Hủy một lần enrollment không nhất thiết phải xóa danh tính đã có quan hệ hợp lệ khác. Ngược lại, chỉ đổi nhãn trạng thái mà vẫn để mã mời hoặc tài khoản tạm truy cập được là chưa hoàn tất việc hủy.
+Cancelling an enrollment does not necessarily delete an identity that has other valid relationships. Conversely, merely changing a status label while leaving invitation codes or temporary accounts usable does not complete cancellation.
 
-Người dùng được thông báo cách tiếp tục phù hợp khi cần mở yêu cầu mới. Không nên giữ một đường đăng ký dở dang có thể được tiếp quản vô thời hạn.
+Users are informed how to proceed appropriately when needing to open a new request. An incomplete registration path should not remain takeover-capable indefinitely.
 
-## 15. Những lỗi thường gặp và tự kiểm tra
+## 15. Common mistakes and self-check
 
-| Lỗi thiết kế | Hậu quả | Hướng xử lý |
-|---|---|---|
-| Tạo tài khoản là mở đăng nhập ngay | Truy cập trước khi đủ điều kiện | Tách trạng thái chuẩn bị, hoàn tất và kích hoạt |
-| Dùng email làm căn cứ duy nhất để ghép hồ sơ | Gắn sai danh tính hoặc quyền | Dùng định danh và quy trình liên kết phù hợp với nguồn, phạm vi |
-| Tin vai trò hoặc trạng thái do biểu mẫu gửi lên | Tự nâng quyền hoặc bỏ kiểm tra | Phân quyền gán thuộc tính tại máy chủ |
-| Đăng ký yếu tố mà không ràng buộc phiên và tài khoản | Gắn thông tin xác thực cho sai chủ thể | Xác minh thử thách và liên kết theo luồng đăng ký |
-| Cho rằng MFA mạnh bù được enrollment sai | Bảo vệ chắc hơn cho một tài khoản đã bị gắn sai | Bảo vệ cả nguồn danh tính và binding ban đầu |
-| Báo thành công khi provisioning bắt buộc còn lỗi | Trạng thái IAM và hệ thống đích không khớp | Theo dõi kết quả từng đích, xử lý lặp và đối soát |
-| Sự kiện cũ làm sống lại tài khoản bị chấm dứt | Mở quyền sau khi quan hệ đã kết thúc | Kiểm tra phiên bản và điều kiện hiện hành trước khi kích hoạt |
-| Không dọn yêu cầu bỏ dở | Tồn tại mã, yếu tố hoặc tài khoản tạm ngoài kiểm soát | Định nghĩa hết hạn, hủy và dọn liên kết theo phạm vi |
+| Design mistake | Consequence | Mitigation |
+| --- | --- | --- |
+| Opening login immediately on account creation | Access before conditions are met | Separate preparation, completion, and activation states |
+| Using email as sole basis to merge profiles | Wrongful identity or permission binding | Use identifiers and linking flows aligned with source and scope |
+| Trusting roles or states submitted by forms | Self-escalation or bypassing checks | Enforce attribute assignment authority on the server |
+| Registering factors without session and account binding | Attaching credentials to wrong subject | Verify challenges and bindings per registration flow |
+| Assuming strong MFA compensates for wrong enrollment | Stronger protection on a wrongly bound account | Protect both identity source and initial binding |
+| Reporting success while mandatory provisioning fails | IAM state and target systems out of sync | Track per-target results, handle retries, and reconcile |
+| Stale events revive terminated accounts | Access opened after relationship ended | Check version and current conditions before activation |
+| Not cleaning up abandoned requests | Uncontrolled codes, factors, or temporary accounts remain | Define expiration, cancellation, and scoped binding cleanup |
 
-**Tình huống 1: người dùng đã xác minh email. Có thể ghi nhận danh tính ngoài đời đã được kiểm chứng không?**
+**Scenario 1: A user has verified their email. Can real-world identity be recorded as proofed?**
 
-Không. Kết quả chỉ có ý nghĩa trong phạm vi kiểm tra kênh đã thực hiện. Nếu nghiệp vụ cần danh tính ngoài đời hoặc quan hệ tổ chức, phải có bằng chứng và nguồn tương ứng.
+No. The result is meaningful only within the scope of the channel check performed. If business needs require real-world identity or organizational relationship, corresponding evidence and sources are required.
 
-**Tình huống 2: người dùng đăng nhập từ IdP có email trùng tài khoản cũ. Có thể liên kết tự động không?**
+**Scenario 2: A user logs in from an IdP with an email matching an old account. Can it be linked automatically?**
 
-Không nên chỉ dựa vào sự trùng email. Cần kiểm tra issuer, định danh chủ thể trong phạm vi tích hợp và quyền kiểm soát tài khoản hiện có bằng luồng liên kết thích hợp.
+It should not rely solely on an email match. Check the issuer, subject identifier within the integration scope, and control over the existing account via an appropriate linking workflow.
 
-**Tình huống 3: connector tạo tài khoản bị gọi lại vì lần trước hết thời gian chờ. Có nên tạo tài khoản mới không?**
+**Scenario 3: An account creation connector is retried because the previous call timed out. Should a new account be created?**
 
-Không tự động. Có thể thao tác trước đã thành công nhưng phản hồi bị mất. Cần cơ chế xử lý lặp, định danh yêu cầu và đối soát để xác định trạng thái thật trước khi tạo thêm.
+Not automatically. The prior operation may have succeeded while the response was lost. Idempotent handling, request identifiers, and reconciliation are needed to determine true state before creating another.
 
-**Tình huống 4: enrollment hoàn tất nhưng nhân sự hủy ngày bắt đầu. Có được kích hoạt theo lịch cũ không?**
+**Scenario 4: Enrollment completed, but HR cancelled the start date. Should it activate on the old schedule?**
 
-Không. Kích hoạt phải dựa trên quan hệ và điều kiện hiện hành. Kết quả enrollment cũ không được ghi đè trạng thái chấm dứt hoặc hủy mới hơn.
+No. Activation must rely on current relationships and conditions. An old enrollment result must not overwrite a newer termination or cancellation state.
 
-**Tình huống 5: người dùng đã hoàn tất mọi bước ghi danh. Có được tự nhận quyền quản trị không?**
+**Scenario 5: A user has completed all enrollment steps. Can they automatically receive administrative permissions?**
 
-Không. Enrollment thiết lập tư cách và phương thức tham gia theo chính sách. Quyền quản trị cần được cấp qua quy trình authorization và quản lý đặc quyền tương ứng, với phạm vi và thời hạn phù hợp.
+No. Enrollment establishes standing and participation methods per policy. Administrative permissions must be granted through corresponding authorization and privilege management workflows, with appropriate scope and duration.
 
-Khi đánh giá một thiết kế enrollment, cần lần theo cả chuỗi từ nguồn khởi tạo đến tài khoản thực sự dùng được: nguồn có thẩm quyền, chủ thể được phân biệt đúng, bằng chứng đáp ứng chính sách, yếu tố được gắn đúng, quyền được phê duyệt và trạng thái được đối soát. Chỉ khi các liên kết đó rõ ràng, vòng đời danh tính mới có một điểm khởi đầu đáng tin.
+When evaluating an enrollment design, trace the entire chain from the initiation source to an actually usable account: authoritative source, properly distinguished subject, policy-compliant evidence, properly bound factors, approved permissions, and reconciled state. Only when those links are clear does the identity lifecycle have a trustworthy starting point.

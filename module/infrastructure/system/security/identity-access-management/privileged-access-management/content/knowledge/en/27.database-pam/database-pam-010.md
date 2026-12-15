@@ -1,303 +1,303 @@
 # Database break-glass
 
-## Mục tiêu bài học
+## Lesson objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you can:
 
-- Xác định khi nào cần kích hoạt truy cập database khẩn cấp.
-- Thiết kế đường truy cập dự phòng có thể sử dụng khi một thành phần bình thường bị lỗi.
-- Giới hạn danh tính, quyền, đích và thời gian trong một lần break-glass.
-- Bảo vệ credential và bằng chứng trong điều kiện vận hành suy giảm.
-- Đóng quyền, xử lý phiên tồn dư và xác minh trạng thái dữ liệu sau sự kiện.
+- Determine when emergency database access needs to be activated.
+- Design fallback access paths usable when a normal component fails.
+- Bound identity, privileges, targets, and duration during a break-glass event.
+- Protect credentials and evidence under degraded operational conditions.
+- Close privileges, handle residual sessions, and verify data state post-incident.
 
-## 1. Database break-glass là gì?
+## 1. What is database break-glass?
 
-**Database break-glass** là cơ chế truy cập đặc quyền khẩn cấp đã được chuẩn bị để xử lý một tình huống không thể giải quyết kịp bằng đường vận hành thông thường.
+**Database break-glass** is a prepared emergency privileged access mechanism used to resolve a situation that cannot be addressed in time through normal operational paths.
 
-Ví dụ, hệ thống danh tính doanh nghiệp lỗi trong khi database sản xuất có một phiên gây nghẽn nghiêm trọng. Đội trực cần một đường được phép để chẩn đoán và thực hiện tác vụ khôi phục cụ thể.
+For example, the enterprise identity system fails while a production database has a session causing severe blocking. The on-call team needs an authorized path to diagnose and execute a specific recovery task.
 
-Break-glass không đồng nghĩa tài khoản luôn có mọi quyền, mật khẩu chia sẻ cho cả đội hoặc bỏ toàn bộ kiểm soát. Nó là một quy trình ngoại lệ với:
+Break-glass does not mean an account permanently holding all privileges, a password shared across the team, or bypassing all controls. It is an exception workflow with:
 
-- Điều kiện kích hoạt.
-- Người có thẩm quyền và người thực hiện.
-- Đích, hành động và giới hạn.
-- Cách cấp hoặc lấy credential.
-- Bằng chứng tối thiểu.
-- Điểm kết thúc và xác minh.
-- Rà soát sau sự kiện.
+- Activation conditions.
+- Authorizing party and executor.
+- Target, actions, and boundaries.
+- Method to issue or retrieve credentials.
+- Minimum evidence.
+- Closure point and verification.
+- Post-incident review.
 
-### 1.1. Kết quả mong muốn
+### 1.1. Desired outcomes
 
-Một lần sử dụng thành công không chỉ là “đã vào được database”. Cần đạt được cả ba kết quả:
+A successful usage is not merely "got into the database." Three outcomes must be achieved:
 
-1. Xử lý hoặc giảm tác động của sự cố.
-2. Duy trì khả năng biết ai đã làm gì và vì sao.
-3. Đóng các khả năng đặc quyền tạm thời và xử lý hậu quả còn lại.
+1. Resolve or reduce the incident impact.
+2. Preserve the ability to know who did what and why.
+3. Close temporary privileged capabilities and address remaining consequences.
 
-Nếu dịch vụ phục hồi nhưng tài khoản khẩn cấp vẫn mở ngoài kế hoạch, công việc PAM chưa hoàn tất.
+If service recovers yet the emergency account remains open outside plan, the PAM task is incomplete.
 
-### 1.2. Bài học không phải runbook khôi phục cho mọi engine
+### 1.2. This lesson is not a recovery runbook for every engine
 
-Các ví dụ kỹ thuật sử dụng PostgreSQL 18 để làm rõ một số khác biệt về role và phiên. Việc khôi phục xác thực, dừng phiên hoặc sửa dữ liệu phải theo engine, phiên bản, mô hình hosting và quy trình được tổ chức chấp nhận.
+Technical examples use PostgreSQL 18 to clarify certain differences regarding roles and sessions. Restoring authentication, terminating sessions, or repairing data must follow the specific engine, version, hosting model, and organization-accepted procedures.
 
-Không có một lệnh break-glass chung an toàn cho mọi database.
+There is no single safe universal break-glass command for all databases.
 
-## 2. Khi nào nên kích hoạt?
+## 2. When should it be activated?
 
-Một tình huống phù hợp thường có cả nhu cầu khẩn cấp và bằng chứng rằng đường thông thường không đáp ứng.
+An appropriate situation typically involves both emergency urgency and proof that normal paths cannot suffice.
 
-| Tình huống | Câu hỏi trước khi kích hoạt |
+| Situation | Question before activating |
 |---|---|
-| SSO hoặc IdP lỗi | Database còn hoạt động và có đường xác thực độc lập được chuẩn bị không? |
-| Gateway hoặc PAM chính lỗi | Đường dự phòng có nằm trong phạm vi được phê duyệt không? |
-| Người quản trị thông thường bị khóa quyền | Có đúng là thiếu quyền quản trị hay do mạng, chứng chỉ hoặc trạng thái dịch vụ? |
-| Cần xử lý phiên gây gián đoạn | Đã xác định đúng phiên và hậu quả của việc dừng chưa? |
-| Nghi credential quản trị bị chiếm | Đường khẩn cấp còn đáng tin cậy không? |
-| Cần sửa trạng thái dữ liệu khẩn cấp | Có kế hoạch, điều kiện và cách xác minh hoặc phục hồi không? |
-| Control plane hoặc database không khả dụng | Truy cập SQL có giải quyết được hay phải xử lý lớp hạ tầng trước? |
+| SSO or IdP outage | Is the database still up and is a prepared independent auth path available? |
+| Primary gateway or PAM outage | Is the fallback path within approved scope? |
+| Normal administrator locked out | Is it truly missing admin privilege, or a network, certificate, or service issue? |
+| Need to handle disruptive session | Have the exact session and consequences of stopping it been identified? |
+| Suspected compromise of admin credential | Is the emergency path still trustworthy? |
+| Need emergency repair of data state | Is there a plan, conditions, and verification or recovery method? |
+| Control plane or database unavailable | Can SQL access fix it, or must infrastructure layer be addressed first? |
 
-### 2.1. Khẩn cấp cần tiêu chí, không chỉ cảm giác
+### 2.1. Emergencies need criteria, not just feelings
 
-Tổ chức nên xác định trước mức ảnh hưởng, thời gian phản ứng và người có thể tuyên bố tình huống khẩn cấp.
+Organizations should predefine impact levels, response times, and who can declare an emergency.
 
-Ví dụ tiêu chí nội bộ có thể là gián đoạn chức năng trọng yếu, nguy cơ mất dữ liệu hoặc một cuộc tấn công đang diễn ra. Các tiêu chí đó cần phù hợp hệ thống thực tế; không có ngưỡng thời gian cố định dùng cho mọi tổ chức.
+Internal criteria might be critical function outage, risk of data loss, or an active attack. Those criteria must fit real systems; there is no fixed time threshold universal to every organization.
 
-### 2.2. Những nhu cầu không tự trở thành break-glass
+### 2.2. Needs that do not qualify as break-glass
 
-- Một tác vụ thường kỳ chưa được xin quyền.
-- Muốn tránh quy trình thay đổi.
-- Không muốn chờ người phụ trách trong khi chưa có tác động khẩn cấp.
-- Cần đọc thêm dữ liệu để điều tra thông thường.
-- Công cụ tiện dụng bị lỗi nhưng còn đường vận hành hợp lệ khác.
+- A routine task whose permissions were not requested in advance.
+- Wanting to skip change control.
+- Not wanting to wait for an owner when no emergency impact exists.
+- Needing to read extra data for routine investigation.
+- A convenient tool failed while another valid operational path remains available.
 
-Nếu break-glass trở thành cách làm hằng ngày, cần sửa thiết kế quyền hoặc quy trình bình thường.
+If break-glass becomes daily practice, fix the normal privilege design or workflow.
 
-## 3. Phân biệt các lớp đặc quyền
+## 3. Distinguishing privilege layers
 
-Database có thể phụ thuộc vào nhiều lớp quản trị:
+Databases can depend on multiple administrative layers:
 
-| Lớp | Khả năng điển hình | Không nên suy ra |
+| Layer | Typical capability | What not to infer |
 |---|---|---|
-| Danh tính tổ chức | Xác thực người và cấp nhóm | Tự có quyền SQL trong mọi database |
-| PAM hoặc gateway | Cấp phiên, bảo quản credential, ghi nhận yêu cầu | Tự kiểm soát mọi đường kết nối trực tiếp |
-| Danh tính database | Kết nối và thực hiện quyền SQL được cấp | Tự có quyền sửa hệ điều hành hoặc dịch vụ cloud |
-| Hệ điều hành hoặc nền tảng container | Quản lý tiến trình, tệp hoặc runtime theo quyền | Tự khôi phục được mọi dữ liệu hoặc khóa |
-| Control plane cloud | Quản lý dịch vụ database theo chức năng nhà cung cấp | Tương đương superuser đầy đủ bên trong engine |
-| Hệ thống khóa và sao lưu | Bảo vệ hoặc phục hồi dữ liệu theo thiết kế | Có thể bỏ qua mọi yêu cầu về khóa hoặc tính nhất quán |
+| Enterprise identity | Authenticates humans and grants groups | Automatically holds SQL privileges in every database |
+| PAM or gateway | Issues sessions, safeguards credentials, logs requests | Automatically controls all direct connection paths |
+| Database identity | Connects and exercises granted SQL privileges | Automatically has privileges to alter OS or cloud services |
+| OS or container platform | Manages processes, files, or runtime per permissions | Automatically recovers all data or keys |
+| Cloud control plane | Manages database service per provider features | Equivalent to full superuser inside engine |
+| Key and backup systems | Protects or recovers data per design | Can bypass all key or consistency requirements |
 
-Một database quản lý bởi nhà cung cấp có thể giới hạn những thao tác mà tài khoản quản trị được làm. Không lấy runbook của database tự quản trị để áp dụng nguyên trạng cho dịch vụ được quản lý.
+A provider-managed database may restrict operations an administrative account can perform. Do not take a self-managed database runbook and apply it verbatim to a managed service.
 
-### 3.1. Chọn đúng lớp để khắc phục
+### 3.1. Pick the right layer to remediate
 
-Nếu database hết dung lượng hoặc control plane đang lỗi, việc có mật khẩu quản trị SQL chưa chắc giải quyết được. Nếu nguyên nhân là một truy vấn giữ lock, thay đổi cấu hình mạng có thể không phải tác vụ cần thiết.
+If the database ran out of disk or the control plane is failing, having an SQL administrative password may not solve it. If the cause is a query holding locks, changing network configuration may not be the needed task.
 
-Cần xác định giả thuyết nguyên nhân và hành động tương ứng trước khi mở quyền mạnh.
+Determine the root-cause hypothesis and corresponding action before opening high privileges.
 
-## 4. Chuẩn bị đường dự phòng theo tình huống lỗi
+## 4. Preparing fallback paths by failure scenario
 
-### 4.1. Vẽ mối phụ thuộc
+### 4.1. Map dependencies
 
-Một ví dụ phân tích:
+An example analysis:
 
 ~~~text
-Người trực
+On-call responder
   │
-  ├── Thiết bị quản trị
-  ├── Kênh phê duyệt và liên hệ
-  ├── Nơi giữ credential / cơ chế cấp phiên
-  ├── Yếu tố xác thực bổ sung
-  ├── Mạng, DNS và chứng chỉ
-  └── Database hoặc control plane đích
+  ├── Admin workstation
+  ├── Approval and communication channels
+  ├── Credential store / session issuance mechanism
+  ├── Additional authentication factor
+  ├── Network, DNS, and certificates
+  └── Target database or control plane
              │
-             └── Nguồn audit và nơi giữ bằng chứng
+             └── Audit sources and evidence storage
 ~~~
 
-Với từng nhánh, hỏi điều gì xảy ra nếu thành phần đó lỗi hoặc bị xâm nhập.
+For each branch, ask what happens if that component fails or is compromised.
 
-### 4.2. Tránh vòng phụ thuộc
+### 4.2. Avoid dependency loops
 
-Ví dụ, mật khẩu khẩn cấp nằm trong vault mà việc truy cập vault chỉ dùng chính IdP đang lỗi. Đường dự phòng tồn tại trên giấy nhưng không dùng được trong kịch bản cần thiết.
+For example, the emergency password resides in a vault accessible only via the very IdP currently down. The fallback path exists on paper yet fails in the needed scenario.
 
-Một ví dụ khác là khóa giải mã bản dự phòng chỉ lấy được từ cùng account cloud đang bị khóa quyền. Cần thiết kế phương án theo rủi ro cụ thể, không chỉ chuẩn bị thêm một bản mật khẩu.
+Another example is backup decryption keys reachable only from the same cloud account currently locked out. Design plans around concrete failure risks rather than merely stashing an extra copy of a password.
 
-### 4.3. Độc lập vừa đủ và vẫn được kiểm soát
+### 4.3. Sufficiently independent yet still controlled
 
-Không nhất thiết mỗi thành phần phải có một bản sao hoàn toàn tách biệt. Cần xác định những lỗi mà phương án dự phòng phải chịu được và kiểm thử chúng.
+Every component need not have a completely separate duplicate. Define which failures the fallback plan must survive and test them.
 
-Một đường độc lập nhưng không ai giám sát, dùng credential cũ hoặc mở cho toàn mạng có thể tạo rủi ro lớn hơn mục tiêu khôi phục ban đầu.
+An independent path that nobody monitors, uses stale credentials, or opens to the whole network can create greater risk than the original recovery goal.
 
-### 4.4. Phân biệt lỗi và xâm nhập
+### 4.4. Distinguish outage from compromise
 
-Khi IdP chỉ gián đoạn kỹ thuật, có thể dùng thiết bị và danh tính khác đã được chuẩn bị.
+When an IdP has only a technical outage, prepared alternate devices and identities can be used.
 
-Nếu nghi IdP, vault hoặc máy quản trị bị chiếm, phải đánh giá độ tin cậy của credential và mọi phiên cấp từ chúng. Không tự chuyển sang một đường khác có cùng nguồn bị nghi xâm nhập.
+If an IdP, vault, or admin machine is suspected compromised, re-evaluate trustworthiness of credentials and any sessions issued from them. Do not automatically switch to another path sharing the suspected-compromised source.
 
-## 5. Các mô hình truy cập khẩn cấp
+## 5. Emergency access models
 
-### 5.1. Danh tính khẩn cấp được chuẩn bị trước
+### 5.1. Pre-staged emergency identity
 
-Một principal riêng tồn tại trước sự cố, có quyền được xác định và cơ chế bảo vệ credential.
+A dedicated principal exists prior to the incident, with defined privileges and credential protection mechanisms.
 
-Ưu điểm là có thể giảm phụ thuộc vào khả năng tạo principal trong lúc lỗi. Rủi ro là credential hoặc quyền tồn tại lâu nếu không được quản lý.
+The advantage is reducing dependence on creating principals during an outage. The risk is long-lived credentials or privileges if unmanaged.
 
-Cần xác định đường đăng nhập nào luôn khả dụng, đường nào được mở theo quyết định và ai có thể thay đổi trạng thái đó.
+Determine which login paths stay always available, which are opened by decision, and who can alter that state.
 
-### 5.2. Cấp danh tính hoặc quyền tạm thời
+### 5.2. Temporary identity or privilege issuance
 
-Một hệ thống độc lập có thể tạo hoặc kích hoạt quyền khi có yêu cầu khẩn cấp hợp lệ.
+An independent system can create or activate privileges upon a valid emergency request.
 
-Mô hình này giảm một số đặc quyền thường trực nhưng phụ thuộc khả năng hoạt động của bên cấp. Nếu chính quyền cần để kích hoạt nằm sau thành phần đang lỗi, phương án chưa đáp ứng kịch bản.
+This model reduces standing privileges yet depends on availability of the issuing party. If the permissions needed to activate sit behind the failing component, the design fails the scenario.
 
-### 5.3. Khôi phục thông qua nền tảng hoặc nhà cung cấp
+### 5.3. Recovery through platform or vendor
 
-Một số tình huống cần đường quản trị ở lớp nền tảng hoặc quy trình hỗ trợ chính thức.
+Some scenarios require platform-layer administrative paths or formal vendor support procedures.
 
-Đó là một đường đặc quyền riêng, cần owner, kênh xác minh, giới hạn và bằng chứng. Không nên chỉ ghi “liên hệ hỗ trợ” mà không chuẩn bị ai được liên hệ và cách chứng minh quyền sở hữu.
+That is a separate privileged path needing an owner, verification channel, bounds, and evidence. Do not merely write "contact support" without preparing who may contact them and how ownership is proven.
 
-### 5.4. Không chọn mô hình theo khẩu hiệu
+### 5.4. Do not pick a model by slogan
 
-“Không có tài khoản thường trực” hoặc “luôn có tài khoản dự phòng” đều chưa đủ để quyết định. Cần so sánh khả năng phục hồi, phạm vi quyền và những đường có thể bị lạm dụng.
+"Zero standing accounts" or "always keep a backup account" alone is insufficient to decide. Compare recoverability, privilege scope, and abuse paths.
 
-Một hệ thống có thể kết hợp nhiều mô hình cho những kịch bản khác nhau.
+A system may combine multiple models for different scenarios.
 
-## 6. Giới hạn quyền trước sự cố
+## 6. Bounding privileges before incidents
 
-### 6.1. Không mặc định cấp superuser
+### 6.1. Do not grant superuser by default
 
-Nhiệm vụ xem tình trạng, xử lý một phiên hoặc khôi phục một quyền cụ thể có thể cần các tập quyền khác nhau.
+Viewing status, handling a session, or restoring a specific privilege can require different privilege sets.
 
-Tạo các năng lực có phạm vi rõ khi engine cho phép:
+Create clearly scoped capabilities where the engine permits:
 
-- Quan sát và chẩn đoán.
-- Xử lý phiên đã được xác minh.
-- Sửa một nhóm cấu hình.
-- Khôi phục quyền truy cập.
-- Sửa dữ liệu theo kế hoạch riêng.
-- Quản trị cấp cao chỉ cho những nhiệm vụ thật sự cần.
+- Observation and diagnostics.
+- Handling verified sessions.
+- Adjusting a configuration group.
+- Restoring access privileges.
+- Repairing data per dedicated plan.
+- High-level administration only for tasks truly requiring it.
 
-Một principal có quyền quản lý role và quyền đọc toàn dữ liệu cùng lúc cần mức kiểm soát mạnh hơn một principal chẩn đoán hẹp.
+A principal holding both role management and full data read privileges requires stronger controls than a narrow diagnostic principal.
 
-### 6.2. Quyền hẹp phải được kiểm tra hiệu lực
+### 6.2. Narrow privileges must be verified for effectiveness
 
-Không chỉ nhìn grant trực tiếp. Cần rà soát membership, khả năng chuyển role, ownership, routine đặc quyền và quyền được cấp qua đường khác.
+Do not inspect only direct grants. Review memberships, role-switching capability, ownership, privileged routines, and privileges granted via other paths.
 
-Một role có tên emergency-readonly không tự bảo đảm chỉ đọc nếu còn được phép gọi routine làm thay đổi dữ liệu.
+A role named emergency-readonly does not guarantee read-only if still permitted to invoke routines that alter data.
 
-### 6.3. Trạng thái LOGIN và hạn mật khẩu không phải cùng một thứ
+### 6.3. LOGIN state and password expiration are not the same thing
 
-Trong PostgreSQL, LOGIN/NOLOGIN kiểm soát khả năng dùng role làm danh tính đăng nhập ban đầu. VALID UNTIL là thời hạn của mật khẩu, không phải thời hạn tổng thể của role và không áp dụng như nhau cho cách xác thực không dùng mật khẩu. [PostgreSQL 18: CREATE ROLE](https://www.postgresql.org/docs/18/sql-createrole.html).
+In PostgreSQL, LOGIN/NOLOGIN controls whether a role can be used as an initial login identity. VALID UNTIL is password expiration, not an overall role expiration, and does not apply identically to non-password authentication. [PostgreSQL 18: CREATE ROLE](https://www.postgresql.org/docs/18/sql-createrole.html).
 
-Hệ quả thiết kế là không dùng một thuộc tính mật khẩu để tuyên bố toàn bộ truy cập khẩn cấp sẽ tự kết thúc đúng giờ.
+The design implication is never using a password attribute to claim all emergency access will terminate automatically on time.
 
-Đồng thời, nếu chọn khóa đăng nhập lúc không dùng, cần biết ai và bằng đường nào có thể mở nó khi chính đường quản trị thông thường đang lỗi.
+Also, if choosing to lock login when unused, know who can unlock it and via which path when normal administrative paths are failing.
 
-## 7. Bảo quản credential và yếu tố khôi phục
+## 7. Safeguarding credentials and recovery factors
 
-### 7.1. Credential dự phòng vẫn cần vòng đời
+### 7.1. Fallback credentials still need a lifecycle
 
-Bản kiểm kê nên có:
+Inventory should include:
 
-- Principal và đích mà credential mở được.
-- Owner vận hành và owner bảo mật.
-- Nơi bảo quản.
-- Người được yêu cầu, phê duyệt và lấy credential.
-- Cách cấp hoặc thay giá trị.
-- Lần kiểm tra khả dụng gần nhất.
-- Những bản sao hoặc bản dự phòng được phép.
-- Phương án khi nơi bảo quản không hoạt động.
+- Principal and targets the credential opens.
+- Operational owner and security owner.
+- Storage location.
+- Who can request, approve, and retrieve the credential.
+- How values are issued or rotated.
+- Most recent usability check.
+- Permitted copies or backup versions.
+- Procedure if storage is unavailable.
 
-Không ghi giá trị bí mật vào bảng kiểm kê.
+Do not record secret values in inventory tables.
 
-### 7.2. Phân tách trách nhiệm thực tế
+### 7.2. Real separation of duties
 
-Với credential có hậu quả cao, có thể yêu cầu nhiều người phối hợp để mở quyền. Nhưng cần xét mọi đường khôi phục.
+For high-consequence credentials, multiple people may be required to unlock access. Yet all recovery paths must be examined.
 
-Nếu một người quản trị vault, email khôi phục, thiết bị xác thực và danh sách người phê duyệt, việc tách hai nút trên giao diện chưa tạo kiểm soát độc lập.
+If one person administers the vault, recovery email, MFA devices, and approver list, splitting two buttons in a UI does not create independent control.
 
-### 7.3. Không tạo bản sao khẩn cấp ngoài kiểm soát
+### 7.3. Do not create uncontrolled emergency copies
 
-Mật khẩu trong chat riêng, tài liệu cá nhân hoặc ảnh chụp màn hình có thể trở thành đường truy cập lâu dài không được giám sát.
+Passwords in private chat, personal docs, or screenshots can become long-lived unmonitored access paths.
 
-Bản dự phòng được phép cần có vị trí, quyền truy cập, cách kiểm tra và cách thay sau khi sử dụng hoặc có nguy cơ bị lộ.
+Permitted fallback copies need defined location, access controls, testing method, and rotation after use or exposure risk.
 
-### 7.4. Không giả định MFA nằm ngay tại database
+### 7.4. Do not assume MFA sits directly at the database
 
-MFA có thể được thực thi tại một lớp truy cập trước database hoặc qua cơ chế xác thực mà hệ thống hỗ trợ. Cần kiểm tra đường kết nối trực tiếp có chịu cùng kiểm soát không.
+MFA may be enforced at an access layer ahead of the database or via a system-supported authentication mechanism. Check whether direct connection paths undergo the same control.
 
-Một đường khẩn cấp không qua gateway có thể có mô hình xác thực khác. Sự khác biệt này phải được đánh giá và phê duyệt trong thiết kế, không bị bỏ qua trong lúc sự cố.
+An emergency path bypassing the gateway can have a different authentication model. That difference must be assessed and approved in design, not ignored during an incident.
 
-## 8. Trách nhiệm khi kích hoạt
+## 8. Responsibilities during activation
 
-Một lần break-glass cần những trách nhiệm rõ ràng, dù tổ chức có thể gộp một số vai trò theo mức rủi ro.
+A break-glass event requires clear responsibilities, even if an organization merges some roles based on risk.
 
-| Trách nhiệm | Nội dung |
+| Responsibility | Content |
 |---|---|
-| Chỉ huy hoặc điều phối sự cố | Xác định ưu tiên, nhu cầu và phạm vi khẩn cấp |
-| Người có thẩm quyền mở quyền | Kiểm tra điều kiện kích hoạt và giới hạn |
-| Người thực hiện | Dùng quyền đúng mục đích và cập nhật kết quả |
-| Người quan sát hoặc xác minh | Đối chiếu thao tác và trạng thái cuối |
-| Owner database | Đánh giá tác động dữ liệu và vận hành |
-| Owner PAM/bảo mật | Theo dõi cấp quyền, credential và thu hồi |
+| Incident commander or coordinator | Determines priority, need, and emergency scope |
+| Authority unlocking privileges | Verifies activation criteria and bounds |
+| Executor | Uses privileges strictly for purpose and updates status |
+| Observer or verifier | Reconciles actions and final state |
+| Database owner | Evaluates data and operational impact |
+| PAM/security owner | Tracks privilege issuance, credentials, and revocation |
 
-### 8.1. Chuẩn bị khi người duyệt chính không sẵn sàng
+### 8.1. Prepare when primary approvers are unavailable
 
-Quy trình nên định nghĩa trước người thay thế hoặc quyền kích hoạt khẩn cấp trong điều kiện cụ thể.
+Procedures should predefine alternates or emergency activation authority under specific conditions.
 
-Rà soát sau sự kiện có thể bổ sung kiểm soát, nhưng không thay thế toàn bộ thẩm quyền trước hoặc trong lúc mở quyền. Không để người thực hiện tự tạo ra một ngoại lệ không giới hạn chỉ vì người duyệt chính vắng mặt.
+Post-incident review adds control, yet does not replace all pre- or mid-activation authority. Do not let an executor create an unbounded exception merely because the primary approver is absent.
 
-### 8.2. Gia hạn là một quyết định mới
+### 8.2. Extension is a new decision
 
-Khi chưa hoàn tất trong cửa sổ, cần đánh giá lại phạm vi, lý do và thời gian. Không âm thầm giữ principal hoạt động tới ca trực tiếp theo.
+If unfinished within the window, re-evaluate scope, justification, and duration. Do not silently keep the principal active into the next on-call shift.
 
-Nếu bàn giao người thực hiện, cập nhật liên kết danh tính và những credential đã được tiết lộ.
+If handing off to another executor, update identity linkages and exposed credentials.
 
-## 9. Runbook kích hoạt
+## 9. Activation runbook
 
-### Bước 1: Xác nhận sự cố và nhu cầu
+### Step 1: Confirm incident and need
 
-Ghi mã sự cố, tác động, đường thông thường đang lỗi và nhiệm vụ cần thực hiện. Xác định database có còn phục vụ được loại truy cập dự kiến không.
+Record incident ID, impact, failing normal path, and needed task. Confirm the database can still serve the planned access.
 
-### Bước 2: Chọn đường đáng tin cậy
+### Step 2: Select a trustworthy path
 
-Đối chiếu với kịch bản đã chuẩn bị. Kiểm tra thiết bị, nguồn credential, mạng và cơ chế xác thực.
+Cross-check against prepared scenarios. Verify devices, credential sources, network, and authentication mechanisms.
 
-Nếu có dấu hiệu xâm nhập, đánh giá lại độ tin cậy trước khi cung cấp credential mạnh.
+If compromise indicators exist, re-evaluate trust before supplying strong credentials.
 
-### Bước 3: Chốt phạm vi
+### Step 3: Lock in scope
 
-Nêu instance hoặc cluster, database, môi trường, principal và hành động được phép.
+Specify instance or cluster, database, environment, principal, and permitted actions.
 
-Tên host hoặc nhãn môi trường đơn lẻ có thể gây nhầm. Dùng những định danh và dấu hiệu xác minh ổn định phù hợp nền tảng.
+Hostnames or environment labels alone can mislead. Use platform-appropriate stable identifiers and verification markers.
 
-### Bước 4: Ghi thẩm quyền và thời hạn
+### Step 4: Record authority and duration
 
-Ghi người mở quyền, người thực hiện, cửa sổ, giới hạn và điều kiện dừng. Thông báo đúng người nhận theo kế hoạch.
+Record who unlocked privileges, executor, window, bounds, and stop conditions. Notify designated recipients per plan.
 
-### Bước 5: Chuẩn bị bằng chứng tối thiểu
+### Step 5: Prepare minimum evidence
 
-Xác định log nào còn hoạt động, nơi lưu và cách ghi diễn biến khi một nguồn bị lỗi. Bảo vệ bằng chứng khỏi chính đường đặc quyền đang được sử dụng khi có thể.
+Identify which logs still work, storage locations, and how progress is recorded when a source fails. Protect evidence from the active privileged path itself wherever possible.
 
-### Bước 6: Cấp hoặc lấy truy cập
+### Step 6: Provision or retrieve access
 
-Thực hiện qua đường đã thiết kế. Liên kết lần cấp với danh tính cá nhân và mã sự cố.
+Execute via the designed path. Bind the issuance to individual identity and incident ID.
 
-Không đưa credential vào ticket, tham số dòng lệnh dễ bị thu thập hoặc bản ghi màn hình.
+Do not put credentials into tickets, easily collected command-line arguments, or screen recordings.
 
-### Bước 7: Kiểm tra đích và quyền
+### Step 7: Verify target and privileges
 
-Xác nhận đúng database, vai trò hiệu lực và phạm vi. Thực hiện kiểm tra không gây thay đổi trước khi làm tác vụ hậu quả cao.
+Confirm exact database, effective role, and scope. Perform read-only/non-mutating checks before high-consequence actions.
 
-### Bước 8: Thao tác, xác minh và cập nhật
+### Step 8: Execute, verify, and update
 
-Ghi rõ kết quả từng bước, điều kiện thay đổi và quyết định tiếp theo. Khi không chắc kết quả, đối soát trước khi retry.
+Document step-by-step results, changed conditions, and next decisions. When outcomes are uncertain, reconcile before retrying.
 
-### Bước 9: Chuyển sang quy trình đóng
+### Step 9: Transition to closure workflow
 
-Ngay khi nhu cầu khẩn cấp kết thúc, xử lý quyền, phiên, credential và trạng thái dữ liệu. Không chờ hoàn tất toàn bộ báo cáo sự cố mới bắt đầu đóng khả năng truy cập.
+As soon as emergency need ends, handle privileges, sessions, credentials, and data state. Do not wait for the entire post-incident report to begin closing access capabilities.
 
-## 10. Mẫu kế hoạch một lần sử dụng
+## 10. Single-use plan template
 
-Ví dụ sau là mô hình tài liệu nội bộ, không phải cấu hình của một sản phẩm:
+The following example is an internal document model, not a product configuration:
 
 ~~~yaml
 request_id: INC-LAB-042
@@ -328,13 +328,13 @@ closure:
   - review_changes_and_remaining_exceptions
 ~~~
 
-Các tên và thời hạn chỉ mang tính minh họa. Việc ghi allowed_actions trong tài liệu không tự làm database từ chối hành động khác; cần cơ chế thực thi và giám sát tương ứng.
+Names and durations are illustrative. Listing allowed_actions in a document does not make the database reject other actions; corresponding enforcement and monitoring mechanisms are required.
 
-## 11. Ví dụ quan sát phiên trong PostgreSQL
+## 11. PostgreSQL session observation examples
 
-Các câu SQL dưới đây chỉ minh họa truy vấn chẩn đoán được phép. Bài học không kết nối database thật hoặc thực thi lệnh quản trị.
+The SQL statements below illustrate authorized diagnostic queries only. This lesson does not connect to real databases or execute administrative commands.
 
-### 11.1. Kiểm tra ngữ cảnh kết nối
+### 11.1. Check connection context
 
 ~~~sql
 SELECT
@@ -346,11 +346,11 @@ SELECT
     pg_backend_pid();
 ~~~
 
-Cần đối chiếu kết quả với định danh hệ thống được quản lý. Địa chỉ có thể không đủ để xác định tài nguyên cloud hoặc môi trường phía sau proxy.
+Compare results against managed system identifiers. Addresses may be insufficient to identify cloud resources or environments behind proxies.
 
-Nếu ngữ cảnh không khớp kế hoạch, dừng và xác minh thay vì tiếp tục chỉ vì kết nối đã thành công.
+If context does not match plan, stop and verify rather than continuing simply because the connection succeeded.
 
-### 11.2. Quan sát metadata của danh tính khẩn cấp
+### 11.2. Observe emergency identity metadata
 
 ~~~sql
 SELECT
@@ -369,267 +369,267 @@ WHERE usename = 'bg_example_operator'
 ORDER BY backend_start;
 ~~~
 
-Tên role là ví dụ. Quyền và độ đầy đủ thông tin quan sát phụ thuộc danh tính thực hiện. pg_stat_activity là nguồn quan sát hoạt động hiện tại, không phải bản lưu lịch sử kiểm toán đầy đủ. [PostgreSQL 18: pg_stat_activity](https://www.postgresql.org/docs/18/monitoring-stats.html#MONITORING-PG-STAT-ACTIVITY-VIEW).
+Role name is illustrative. Privileges and observation completeness depend on the executing identity. pg_stat_activity is a source observing current activity, not a complete historical audit store. [PostgreSQL 18: pg_stat_activity](https://www.postgresql.org/docs/18/monitoring-stats.html#MONITORING-PG-STAT-ACTIVITY-VIEW).
 
-Ví dụ không xuất toàn bộ query text vì nó có thể chứa dữ liệu hoặc tham số nhạy cảm.
+The example omits full query text because it can contain sensitive data or parameters.
 
-### 11.3. Không dùng một PID cũ làm bằng chứng duy nhất
+### 11.3. Do not rely solely on an old PID as evidence
 
-Trước hành động trên phiên, đối chiếu lại thời điểm khởi tạo, người đăng nhập, database và trạng thái liên quan. Một định danh tiến trình có thể không đủ để nhận diện cùng một phiên qua thời gian.
+Before acting on a session, re-verify start time, login user, database, and relevant state. A process identifier may be insufficient to identify the same session over time.
 
-application_name hữu ích cho tương quan nhưng không tự là chứng cứ danh tính cá nhân đáng tin cậy.
+application_name aids correlation but is not by itself trustworthy individual identity evidence.
 
-### 11.4. Cancel khác terminate
+### 11.4. Cancel differs from terminate
 
-Trong PostgreSQL, pg_cancel_backend nhằm hủy query hiện tại; pg_terminate_backend nhằm kết thúc session. Các hàm có điều kiện quyền riêng. Với terminate không chờ timeout dương, giá trị trả về có thể chỉ phản ánh việc gửi tín hiệu, nên cần xác minh trạng thái sau đó. [Server Signaling Functions](https://www.postgresql.org/docs/18/functions-admin.html#FUNCTIONS-ADMIN-SIGNAL).
+In PostgreSQL, pg_cancel_backend aims to cancel the current query; pg_terminate_backend aims to end the session. Functions have separate permission requirements. Without a positive timeout wait, the return value of terminate may only reflect sending the signal, so state must be verified afterward. [Server Signaling Functions](https://www.postgresql.org/docs/18/functions-admin.html#FUNCTIONS-ADMIN-SIGNAL).
 
-Không thay cancel bằng terminate một cách máy móc. Cần đánh giá transaction, lock, retry ứng dụng và tác động dịch vụ.
+Do not mechanically substitute terminate for cancel. Assess transactions, locks, application retries, and service impact.
 
-Bài không đưa lệnh kết thúc hàng loạt phiên. Việc xử lý phải nhắm đúng đối tượng đã được xác minh.
+This lesson does not provide bulk session-termination commands. Intervention must target verified subjects only.
 
-## 12. Thực thi có giới hạn trong lúc sự cố
+## 12. Bounded execution during an incident
 
-### 12.1. Ưu tiên hành động giải quyết nguyên nhân đã xác định
+### 12.1. Prioritize actions solving the identified cause
 
-Nếu mục tiêu là xử lý một query gây nghẽn, không dùng khoảng quyền đó để sửa role, chạy migration hoặc xuất dữ liệu “cho tiện điều tra”.
+If the goal is resolving one blocking query, do not use that privilege window to edit roles, run migrations, or export data "for convenient investigation."
 
-Mỗi thay đổi ngoài kế hoạch cần được đánh giá và ghi nhận theo thẩm quyền khẩn cấp đã định nghĩa.
+Every out-of-plan change must be evaluated and recorded under defined emergency authority.
 
-### 12.2. DML và DDL cần kế hoạch riêng
+### 12.2. DML and DDL require separate plans
 
-Sửa hoặc xóa dữ liệu có thể cần xác nhận đối tượng, điều kiện trạng thái, transaction và kiểm tra hậu quả. Thay đổi cấu trúc có thể tạo lock hoặc ảnh hưởng ứng dụng.
+Modifying or deleting data may require confirming targets, state conditions, transactions, and outcome verification. Structural changes can acquire locks or disrupt applications.
 
-Không kết luận thao tác an toàn chỉ vì được thực hiện bởi DBA. Quyền kỹ thuật và tính đúng đắn của thay đổi là hai vấn đề khác nhau.
+Do not conclude an operation is safe merely because a DBA performs it. Technical permission and correctness of the change are two separate matters.
 
-### 12.3. Không lấy tắt kiểm soát làm phản xạ mặc định
+### 12.3. Do not treat disabling controls as the default reflex
 
-Thay đổi xác thực hoặc hàng rào mạng có thể mở một phạm vi lớn hơn công việc cần làm.
+Changing authentication or network barriers can open a far wider scope than the needed task.
 
-Trong PostgreSQL, cấu hình pg_hba.conf tham gia chọn phương thức xác thực theo connection và quy tắc khớp. Thứ tự rule có ý nghĩa. [The pg_hba.conf File](https://www.postgresql.org/docs/18/auth-pg-hba-conf.html).
+In PostgreSQL, pg_hba.conf participates in selecting authentication methods per connection and matching rules. Rule ordering matters. [The pg_hba.conf File](https://www.postgresql.org/docs/18/auth-pg-hba-conf.html).
 
-Nếu runbook thật sự cần đổi một kiểm soát, phải có phạm vi hẹp, bằng chứng cấu hình trước/sau, phương án phục hồi và kiểm tra đường không được phép. Không mở xác thực rộng như một bước mặc định của break-glass.
+If a runbook genuinely needs to alter a control, ensure narrow scope, before/after configuration evidence, a recovery plan, and testing of disallowed paths. Do not open authentication broadly as a default break-glass step.
 
-### 12.4. Timeout là kết quả chưa rõ cho tới khi đối soát
+### 12.4. Timeout is an unknown outcome until reconciled
 
-Một thao tác có thể đã hoàn tất nhưng client không nhận được phản hồi. Chạy lại có thể gây tác động lần hai.
+An operation may have completed while the client received no response. Re-running can cause a second execution impact.
 
-Cần đối chiếu trạng thái database, mã tác vụ và dữ liệu liên quan trước khi quyết định retry. Với thay đổi có tác động bên ngoài, phải đối soát cả bên nhận.
+Reconcile database state, operation IDs, and relevant data before deciding to retry. For changes with external side effects, reconcile the receiving side too.
 
-## 13. Khi hệ thống audit hoặc PAM bị suy giảm
+## 13. When audit or PAM systems are degraded
 
-### 13.1. Chuẩn bị chế độ vận hành suy giảm
+### 13.1. Prepare degraded operational modes
 
-Runbook cần xác định trước:
+Runbooks must predefine:
 
-- Điều gì còn được thực hiện khi nguồn audit chính lỗi.
-- Những hành động phải dừng vì không đủ khả năng xác minh.
-- Bằng chứng thay thế được thu thập ở đâu.
-- Ai có thẩm quyền chấp nhận mức quan sát còn lại.
-- Khi nào phải chuyển cấp hoặc dừng.
+- What may still be executed when the primary audit source fails.
+- Which actions must halt for lack of verification capability.
+- Where compensating evidence is collected.
+- Who has authority to accept remaining observation depth.
+- When escalation or halting is mandatory.
 
-Đây là quyết định thiết kế theo rủi ro, không phải lựa chọn tự phát của người đang cầm credential.
+This is a risk-based design decision, not an ad-hoc choice by whoever holds the credential.
 
-### 13.2. Bằng chứng thay thế cần được bảo vệ
+### 13.2. Compensating evidence must be protected
 
-Có thể cần nhật ký thao tác được ký xác nhận, người quan sát độc lập hoặc nguồn log nền tảng còn hoạt động. Phải bảo vệ quyền đọc/ghi và liên kết với sự kiện.
+Signed operation logs, an independent observer, or surviving platform log sources may be needed. Protect read/write permissions and tie records to the event.
 
-Không ghi credential hoặc toàn bộ dữ liệu khách hàng vào bản ghi tạm.
+Do not put credentials or full customer data into temporary logs.
 
-### 13.3. Log câu lệnh có thể chứa bí mật
+### 13.3. Statement logs can contain secrets
 
-PostgreSQL có nhiều tùy chọn về điểm nhận và nội dung log. Cần cấu hình, kiểm tra độ bao phủ và bảo vệ dữ liệu được ghi. [Error Reporting and Logging](https://www.postgresql.org/docs/18/runtime-config-logging.html).
+PostgreSQL has multiple options for log destinations and contents. Configure, test coverage, and protect logged data. [Error Reporting and Logging](https://www.postgresql.org/docs/18/runtime-config-logging.html).
 
-Ghi mọi statement không tự tạo bằng chứng hoàn hảo và có thể làm lộ literal hoặc tham số. Một hình ảnh màn hình cũng không chứng minh không có hoạt động qua connection khác.
+Logging all statements does not create flawless evidence and can expose literals or parameters. Screen recordings also do not prove absence of activity over other connections.
 
-### 13.4. Không che lấp khoảng trống
+### 13.4. Do not paper over gaps
 
-Nếu một khoảng hoạt động không có đủ bằng chứng, báo cáo phải nêu rõ thời gian, phạm vi và các nguồn còn lại. Không dựng lại nhật ký như thể nó được thu thập trực tiếp tại thời điểm đó.
+If a period of activity lacks sufficient evidence, reports must explicitly state the timeframe, scope, and remaining sources. Do not reconstruct logs as if they were collected live at that moment.
 
-Có thể phân biệt bản ghi trực tiếp, hồi dựng từ nhiều nguồn và lời tường trình sau sự kiện.
+Distinguish direct records, multi-source reconstruction, and post-event narratives.
 
-## 14. Quy trình đóng quyền khẩn cấp
+## 14. Emergency privilege closure workflow
 
-Việc đóng cần được điều phối theo khả năng của hệ thống, tránh tự khóa đường khôi phục trước khi có phương án kết thúc.
+Closure must be coordinated per system capability, avoiding locking out recovery paths before termination plans are ready.
 
-### Bước 1: Xác nhận không còn nhu cầu đặc quyền
+### Step 1: Confirm emergency need has ended
 
-Owner sự cố và owner database xác định công việc nào đã hoàn tất, phần nào còn chạy và ai tiếp tục theo dõi.
+The incident owner and database owner identify which tasks completed, which continue running, and who keeps monitoring.
 
-### Bước 2: Ngăn cấp hoặc sử dụng mới ngoài kế hoạch
+### Step 2: Block out-of-plan new issuance or usage
 
-Đóng yêu cầu hoặc khả năng kích hoạt mới, xử lý quyền và đường mạng tạm thời theo thiết kế.
+Close requests or new activation capabilities, handling temporary privileges and network paths per design.
 
-Đóng checkout trong vault không làm người đã biết mật khẩu tự mất kiến thức về mật khẩu đó.
+Closing checkout in a vault does not erase knowledge of a password from someone who already saw it.
 
-### Bước 3: Kiểm kê phiên và transaction
+### Step 3: Inventory sessions and transactions
 
-Xác định connection liên quan, quyền hiệu lực và transaction còn mở hoặc chưa rõ kết quả.
+Identify relevant connections, effective privileges, and open or inconclusive transactions.
 
-Không tự kết thúc mọi connection chung một database. Chọn đối tượng và hành động theo tác động đã đánh giá.
+Do not blindly terminate all connections sharing a database. Select targets and actions by evaluated impact.
 
-### Bước 4: Xử lý quyền và phiên hiện có
+### Step 4: Handle existing privileges and sessions
 
-Thu hồi grant, membership hoặc khả năng đặc biệt đúng phạm vi. Kết thúc hoặc bàn giao những phiên cần thiết theo runbook.
+Revoke grants, memberships, or special capabilities within exact scope. Close or hand over necessary sessions per runbook.
 
-Không suy rằng NOLOGIN, hết hạn mật khẩu hoặc đổi credential tự đóng mọi session đã xác thực trước đó.
+Do not assume NOLOGIN, password expiry, or credential rotation automatically closes all previously authenticated sessions.
 
-### Bước 5: Xử lý credential đã được tiết lộ
+### Step 5: Handle exposed credentials
 
-Nếu một bí mật dài hạn đã được cung cấp cho người dùng hoặc có nguy cơ lộ, thay và xác minh theo chính sách. Đánh giá bản sao ở công cụ, profile và nơi lưu tạm.
+If a long-lived secret was supplied to a user or risked exposure, rotate and verify per policy. Inspect copies in tools, profiles, and temporary stores.
 
-Credential tạm thời cần được đóng hoặc theo dõi tới trạng thái hết hiệu lực có thể chứng minh. Không chỉ xóa giá trị khỏi giao diện PAM.
+Temporary credentials must be closed or tracked to provable invalidation. Do not merely delete values from the PAM UI.
 
-### Bước 6: Phục hồi cấu hình bảo vệ
+### Step 6: Restore protective configuration
 
-Đối chiếu cấu hình mạng, xác thực, logging, role và các ngoại lệ với trạng thái mong muốn. Kiểm tra automation không tạo lại đường truy cập đã đóng.
+Reconcile network, authentication, logging, roles, and exceptions against intended state. Verify automation does not re-create closed access paths.
 
-### Bước 7: Đối soát dữ liệu và hậu quả
+### Step 7: Reconcile data and consequences
 
-Thu hồi không hoàn tác DML đã commit, role đã cấp cho người khác hoặc dữ liệu đã xuất. Mỗi hậu quả cần có kết quả hoặc owner xử lý.
+Revocation does not undo committed DML, roles granted to others, or exported data. Every consequence needs an outcome or an assigned owner.
 
-### Bước 8: Xác minh độc lập và đóng hồ sơ
+### Step 8: Independent verification and record closure
 
-Người xác minh đối chiếu kế hoạch với hoạt động thực tế, ghi phần chưa rõ và chỉ đóng khi đáp ứng tiêu chí đã đặt ra.
+The verifier reconciles the plan against actual activity, records unknowns, and closes only when established criteria are met.
 
-## 15. Tiêu chí kết thúc có thể kiểm chứng
+## 15. Verifiable closure criteria
 
-| Tiêu chí | Bằng chứng phù hợp |
+| Criterion | Appropriate evidence |
 |---|---|
-| Nhu cầu khẩn cấp đã kết thúc | Xác nhận và trạng thái công việc |
-| Không cấp lại ngoài thẩm quyền | Trạng thái hệ thống cấp và phép kiểm tra được phép |
-| Quyền tạm thời đã xử lý | Grant, membership, thuộc tính và kết quả kiểm tra |
-| Phiên còn lại có trạng thái rõ | Metadata phiên và kết quả xử lý |
-| Credential đã được xử lý | ID phiên bản, kết quả thay hoặc hết hiệu lực |
-| Cấu hình bảo vệ đã phục hồi | Chênh lệch cấu hình và kiểm thử đường truy cập |
-| Không bỏ quên quyền phát sinh | Đối soát danh tính, grant và tác vụ được tạo |
-| Trạng thái dữ liệu đã xác minh | Kiểm tra kết quả hoặc kế hoạch xử lý ngoại lệ |
-| Bằng chứng được bảo vệ | Nơi lưu, quyền truy cập và thông tin nguồn |
-| Ngoại lệ được quản lý | Owner, lý do và hạn xử lý |
+| Emergency need ended | Confirmation and task status |
+| No unauthorized re-issuance | Issuance system status and permitted checks |
+| Temporary privileges handled | Grants, memberships, attributes, and check results |
+| Remaining sessions have clear state | Session metadata and handling outcome |
+| Credentials handled | Version IDs, rotation or invalidation results |
+| Protective configuration restored | Configuration diff and access-path tests |
+| No overlooked derived privileges | Reconciliation of created identities, grants, and tasks |
+| Data state verified | Outcome checks or exception remediation plan |
+| Evidence protected | Storage location, access permissions, and provenance |
+| Exceptions managed | Owner, justification, and resolution deadline |
 
-Không cần đưa giá trị credential vào hồ sơ để chứng minh các điều kiện này.
+Credential values need not be placed into records to prove these conditions.
 
-## 16. Tình huống: SSO lỗi và dịch vụ bị nghẽn
+## 16. Scenario: SSO outage and blocked service
 
-Một ứng dụng thanh toán bị tăng độ trễ. Đội trực xác định có dấu hiệu chờ khóa trong database, nhưng SSO không hoạt động nên không mở được đường quản trị bình thường.
+A payment application experiences surging latency. On-call identifies signs of lock waits in the database, but SSO is down so the normal administrative path cannot open.
 
-### 16.1. Quyết định kích hoạt
+### 16.1. Activation decision
 
-Người điều phối xác nhận tác động và kích hoạt một đường khẩn cấp đã được diễn tập. Phạm vi ban đầu là quan sát metadata và xử lý một query đã được xác minh, không sửa dữ liệu hoặc quản lý role.
+The coordinator confirms impact and activates a rehearsed emergency path. Initial scope covers observing metadata and handling one verified blocking query, without editing data or managing roles.
 
-Credential được lấy qua cơ chế dự phòng còn đáng tin cậy, có liên kết cá nhân và thông báo cho người quan sát.
+Credentials are retrieved via a still-trustworthy fallback mechanism, linked to the individual, and notified to the observer.
 
-### 16.2. Xác minh trước tác động
+### 16.2. Pre-impact verification
 
-Người thực hiện kiểm tra đúng cluster và database, xác nhận danh tính hiệu lực, đối chiếu phiên nghi gây chặn và tác động dự kiến.
+The executor checks exact cluster and database, confirms effective identity, reconciles the suspected blocking session, and evaluates expected impact.
 
-Nếu dữ kiện không chứng minh query đó là nguyên nhân, cần tiếp tục chẩn đoán hoặc chuyển cấp; không kết thúc phiên chỉ vì nó có thời gian chạy dài.
+If facts do not prove that query is the cause, continue diagnosing or escalate; do not kill a session merely because it has run for a long time.
 
-### 16.3. Thực hiện và kiểm tra sau đó
+### 16.3. Execution and post-check
 
-Áp dụng hành động phù hợp với quyền đã duyệt. Kiểm tra trạng thái phiên, transaction, lock và sức khỏe ứng dụng sau thay đổi.
+Apply actions matching approved privileges. Check session state, transactions, locks, and application health post-change.
 
-Nếu có retry hoặc kết quả chưa rõ, ghi nhận và đối soát. Không xem một phản hồi boolean từ công cụ quản trị là bằng chứng duy nhất rằng dịch vụ đã phục hồi.
+If retries or unclear outcomes occurred, record and reconcile. Do not treat a boolean response from an admin tool as sole proof that service recovered.
 
-### 16.4. Đóng quyền
+### 16.4. Privilege closure
 
-Khi đường quản trị bình thường phục hồi và không còn nhiệm vụ khẩn cấp, ngăn cấp mới, xử lý session, thay credential nếu đã tiết lộ và kiểm tra cấu hình tạm.
+When normal administrative paths recover and no emergency tasks remain, block new issuance, handle sessions, rotate credentials if exposed, and inspect temporary configs.
 
-Một báo cáo phù hợp có thể là:
+An appropriate report might read:
 
-> Đã xử lý query được xác minh và xác nhận độ trễ giảm. Quyền khẩn cấp đã được đóng theo kế hoạch, các connection liên quan đã có trạng thái rõ. Credential dài hạn đã được thay và kiểm tra. Hồ sơ còn mở để rà soát nguyên nhân SSO và bổ sung một nguồn bằng chứng bị gián đoạn.
+> Handled verified query and confirmed latency dropped. Emergency privileges were closed per plan; related connections have clear states. Long-lived credential was rotated and verified. Record remains open to review SSO root cause and supplement one interrupted evidence source.
 
-Không ghi “mọi truy cập đã bị thu hồi” nếu còn một lớp chưa xác minh.
+Do not record "all access has been revoked" if one layer remains unverified.
 
-## 17. Diễn tập và kiểm tra định kỳ
+## 17. Drills and periodic testing
 
-### 17.1. Kiểm tra theo kịch bản lỗi
+### 17.1. Test by failure scenario
 
-Không chỉ kiểm tra mật khẩu đăng nhập được. Cần diễn tập:
+Do not check only that the password can log in. Rehearse:
 
-- IdP không khả dụng.
-- PAM hoặc vault chính lỗi.
-- Người duyệt chính vắng mặt.
-- Mạng hoặc DNS quản trị có sự cố.
-- Credential hoặc yếu tố xác thực dự phòng không dùng được.
-- Nghi thiết bị quản trị bị chiếm.
-- Nguồn audit chính gián đoạn.
-- Mất phản hồi khi thực hiện thao tác.
-- Không thể đóng một session theo cách dự kiến.
-- Automation tạo lại một quyền đã thu hồi.
+- IdP unavailable.
+- Primary PAM or vault outage.
+- Primary approver unavailable.
+- Management network or DNS incident.
+- Fallback credential or MFA factor unusable.
+- Suspected compromise of admin device.
+- Primary audit source disrupted.
+- Lost response while executing an operation.
+- Unable to close a session in the expected way.
+- Automation re-granting a revoked privilege.
 
-### 17.2. Dùng môi trường và dữ liệu phù hợp
+### 17.2. Use appropriate environments and data
 
-Thử tác vụ hậu quả cao trong môi trường mô phỏng hoặc theo kế hoạch được phê duyệt. Không dùng credential sản xuất trong tài liệu hướng dẫn hoặc ghi hình công khai.
+Test high-consequence tasks in simulated environments or under approved plans. Do not use production credentials in guides or public recordings.
 
-Kiểm thử cũng cần thu hồi và xử lý bí mật sau khi dùng.
+Testing must also revoke and clean up secrets after use.
 
-### 17.3. Đo cả khả năng mở và khả năng đóng
+### 17.3. Measure both opening and closing capability
 
-Các chỉ số hữu ích gồm:
+Useful metrics include:
 
-- Thời gian tiếp cận đường khẩn cấp.
-- Thời gian xác định đúng đích và quyền.
-- Tỷ lệ lần diễn tập có đủ bằng chứng.
-- Thời gian ngăn cấp mới và xử lý phiên.
-- Số credential hoặc ngoại lệ quá hạn.
-- Số quyền phát sinh không có kế hoạch.
-- Thời gian hoàn thành rà soát sau sự kiện.
+- Time to reach the emergency path.
+- Time to verify exact target and privileges.
+- Percentage of drills with sufficient evidence.
+- Time to block new issuance and handle sessions.
+- Number of overdue credentials or exceptions.
+- Number of unplanned derived privileges.
+- Time to complete post-incident review.
 
-Một đường mở rất nhanh nhưng không đóng được không đáp ứng đầy đủ mục tiêu PAM.
+A path that opens very quickly yet cannot be closed does not fully satisfy PAM goals.
 
-## 18. Những lỗi thường gặp
+## 18. Common mistakes
 
-| Lỗi | Hệ quả | Cách cải thiện |
+| Mistake | Consequence | Improvement |
 |---|---|---|
-| Chỉ giữ một mật khẩu mạnh | Bỏ sót đường mạng, IdP và khôi phục | Vẽ và kiểm thử mối phụ thuộc |
-| Vault dự phòng vẫn cần cùng IdP đang lỗi | Không dùng được khi cần | Thiết kế theo kịch bản lỗi |
-| Cấp superuser cho mọi nhiệm vụ | Tăng hậu quả sai sót | Chuẩn bị năng lực theo nhiệm vụ |
-| Chia sẻ credential cho cả ca trực | Khó quy trách nhiệm và thu hồi | Liên kết cá nhân và kiểm soát tiết lộ |
-| Ghi secret trong ticket | Tạo nguồn lộ lâu dài | Chỉ lưu metadata cần thiết |
-| Coi MFA gateway bao phủ đường trực tiếp | Bỏ sót khác biệt xác thực | Kiểm tra mọi đường kết nối |
-| Dùng hết hạn mật khẩu làm thời hạn quyền | Có thể còn role hoặc session | Tách các vòng đời |
-| Tắt xác thực rộng để vào nhanh | Mở thêm bề mặt tấn công | Dùng đường đã chuẩn bị và phạm vi hẹp |
-| Dừng mọi phiên đang chạy lâu | Gây gián đoạn hoặc rollback ngoài ý muốn | Xác minh đúng đối tượng và tác động |
-| Coi gửi tín hiệu là xử lý xong | Bỏ sót trạng thái thực | Kiểm tra sau thao tác |
-| Đóng yêu cầu PAM nhưng giữ session | Còn khả năng đặc quyền | Đối soát phiên và quyền |
-| Đổi mật khẩu rồi bỏ qua dữ liệu đã sửa | Thiếu xử lý hậu quả | Kiểm tra commit và trạng thái cuối |
-| Không có nguồn audit thay thế | Mất khả năng giải thích hoạt động | Chuẩn bị vận hành suy giảm |
-| Chỉ rà soát khi có sự cố thật | Runbook và credential có thể lỗi thời | Diễn tập và cập nhật owner |
+| Keeping only one strong password | Misses network, IdP, and recovery paths | Map and test dependencies |
+| Fallback vault still needs the failing IdP | Unusable when needed | Design around failure scenarios |
+| Granting superuser for every task | Increases mistake blast radius | Prepare task-based capabilities |
+| Sharing credentials across an entire shift | Hard to attribute and revoke | Individual linkage and disclosure control |
+| Putting secrets into tickets | Creates long-term exposure source | Store only necessary metadata |
+| Assuming gateway MFA covers direct paths | Misses authentication differences | Check all connection paths |
+| Using password expiry as privilege duration | Roles or sessions may remain | Separate lifecycles |
+| Broadly disabling auth for quick entry | Opens wider attack surface | Use prepared narrow paths |
+| Stopping all long-running sessions | Causes unintended outages or rollbacks | Verify exact target and impact |
+| Treating signal sent as work done | Misses real state | Check post-operation state |
+| Closing PAM request while keeping sessions | Privileged capability remains | Reconcile sessions and privileges |
+| Changing password and ignoring edited data | Misses consequence handling | Inspect commits and final state |
+| Having no compensating audit source | Loses ability to explain actions | Prepare degraded operations |
+| Reviewing only during real incidents | Runbooks and credentials go stale | Rehearse and update owners |
 
-## 19. Thực hành
+## 19. Practice
 
-### Bài tập 1: Kiểm tra vòng phụ thuộc
+### Exercise 1: Checking dependency loops
 
-Credential khẩn cấp nằm trong vault chỉ mở bằng SSO. SSO lại phụ thuộc dịch vụ đang có database cần khôi phục.
+Emergency credentials sit in a vault unlocked only by SSO. SSO depends on the very service whose database needs recovery.
 
-Hãy vẽ vòng phụ thuộc, xác định kịch bản không đáp ứng và đề xuất một đường dự phòng có kiểm soát. Nêu cách kiểm thử và bảo vệ đường đó.
+Draw the dependency loop, identify failing scenarios, and propose a controlled fallback path. Describe how to test and protect that path.
 
-### Bài tập 2: Chia quyền theo nhiệm vụ
+### Exercise 2: Splitting privileges by task
 
-Đội trực cần quan sát phiên và xử lý một query gây chặn. Họ không cần đọc toàn dữ liệu hoặc quản lý role.
+On-call needs to inspect sessions and handle one blocking query. They do not need to read all data or manage roles.
 
-Hãy lập phạm vi năng lực và bằng chứng cần có. Giải thích vì sao dùng tài khoản quản trị toàn quyền làm mặc định khó đáp ứng least privilege.
+Define the capability scope and required evidence. Explain why defaulting to a full-privilege admin account struggles to meet least privilege.
 
-### Bài tập 3: Mật khẩu hết hạn nhưng session còn mở
+### Exercise 3: Expired password yet open session
 
-Một principal dùng xác thực mật khẩu có thời hạn đã hết, nhưng connection khẩn cấp được mở trước đó vẫn cần được đánh giá.
+A principal using password auth has passed expiration, yet an emergency connection opened earlier still needs assessment.
 
-Hãy phân biệt xác thực mới, quyền của role, session và transaction. Thiết kế quy trình đóng mà không dựa vào một thuộc tính thời hạn duy nhất.
+Distinguish new authentication, role privileges, sessions, and transactions. Design a closure workflow without relying on a single expiration attribute.
 
-### Bài tập 4: Audit chính lỗi
+### Exercise 4: Primary audit fails
 
-Trong một lần break-glass, nguồn log tập trung không hoạt động nhưng có log nền tảng và người quan sát.
+During a break-glass event, the central log source is down while platform logs and an observer remain.
 
-Hãy xác định hành động còn được phép theo chính sách giả định, bằng chứng thay thế và cách báo cáo khoảng trống. Không đưa credential hoặc dữ liệu khách hàng vào biên bản.
+Determine permitted actions under an assumed policy, compensating evidence, and how to report gaps. Do not put credentials or customer data into minutes.
 
-### Bài tập 5: Kết quả thao tác chưa rõ
+### Exercise 5: Unclear operation outcome
 
-Công cụ báo đã gửi yêu cầu kết thúc phiên, nhưng ứng dụng chưa phục hồi và có transaction cần đối soát.
+A tool reports sending a session-termination request, yet the application has not recovered and transactions require reconciliation.
 
-Hãy viết các bước xác minh trước khi làm tiếp. Phân biệt thành công gửi yêu cầu, session thực sự kết thúc và nguyên nhân dịch vụ đã được xử lý.
+Write verification steps before proceeding. Distinguish request-sent success, actual session termination, and whether the service root cause was resolved.
 
-## 20. Điểm cần ghi nhớ
+## 20. Key takeaways
 
-Database break-glass là một năng lực khôi phục được chuẩn bị và kiểm soát, không chỉ là một tài khoản mạnh. Nó phải hoạt động trong kịch bản cần thiết, giới hạn đúng nhiệm vụ và bảo vệ được danh tính lẫn bằng chứng.
+Database break-glass is a prepared and controlled recovery capability, not just a powerful account. It must work in needed scenarios, stay bounded to the task, and protect both identities and evidence.
 
-Một lần sử dụng chỉ hoàn tất khi đã xử lý nhu cầu khẩn cấp, quyền và phiên liên quan có trạng thái rõ, credential được quản lý lại và hậu quả dữ liệu được đối soát. Khả năng đóng và chứng minh kết thúc quan trọng như khả năng mở truy cập.
+A usage event concludes only when emergency needs are resolved, related privileges and sessions have clear states, credentials are re-managed, and data consequences are reconciled. The ability to close and prove termination matters as much as the ability to open access.

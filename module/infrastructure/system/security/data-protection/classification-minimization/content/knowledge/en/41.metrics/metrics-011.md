@@ -1,71 +1,71 @@
-# Policy exception count – Đo lường ngoại lệ chính sách bảo vệ dữ liệu đúng phạm vi và thời điểm
+# Policy exception count – Measuring data protection policy exceptions with accurate scope and timing
 
-**Policy exception count** là chỉ số thống kê số **ngoại lệ đối với một yêu cầu chính sách đã được ghi nhận**, với định nghĩa rõ về **đơn vị đếm, trạng thái, phạm vi được miễn trừ, thời điểm hiệu lực và bằng chứng phê duyệt**. Trong quản trị phân loại và tối thiểu hóa dữ liệu, ngoại lệ có thể liên quan tới **một field chưa masking kịp, quyền export rộng tạm thời, retention lâu hơn policy, gửi dữ liệu tới vendor chưa hoàn tất một control, sử dụng production-derived test fixture hoặc giữ một log chứa dữ liệu nhạy cảm**.
+**Policy exception count** is a metric tracking **recorded exceptions to a policy requirement**, with an explicit definition of **counting unit, status, exempted scope, effective timing, and approval evidence**. Within data classification and minimization governance, exceptions can involve **an unmasked field awaiting remediation, temporarily broad export rights, longer-than-baseline retention, sending data to a vendor before completing one control, using a production-derived test fixture, or retaining a log containing sensitive data**.
 
-Ví dụ, chính sách mặc định cấm xuất **CONTACT** ngoài use case hỗ trợ khách hàng. Một integration được phê duyệt **tạm thời** gửi ba trường liên hệ cho một vendor hỗ trợ ticket theo một **approved purpose, tenant/workspace, recipient, expiry và compensating controls**. Đó có thể là **một exception record** dù nó ảnh hưởng nhiều data objects. Nếu vendor mở thêm AI feature hoặc thêm một recipient chưa được phê duyệt, phần mới **không mặc nhiên nằm trong ngoại lệ cũ**. Việc đếm chỉ số đúng phải nhận ra cả giới hạn hiệu lực lẫn drift đó.
+For example, baseline policy prohibits exporting **CONTACT** outside customer-support workflows. One integration receives **temporary approval** to send three contact fields to a ticket support vendor under an **approved purpose, tenant/workspace, recipient, expiry, and compensating controls**. That may represent **one exception record** even if it spans multiple data objects. Should the vendor enable a new AI feature or add an unapproved recipient, the addition **does not automatically fall under the old exception**. Counting the metric properly captures both validity bounds and scope drift.
 
-Trong module **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**, chương **Metrics**, bài **Policy exception count** chuyển cách quản lý ngoại lệ từ “có bao nhiêu ticket trong bảng” sang **định nghĩa đo lường có thể kiểm toán**. Người học sẽ biết cách phân biệt **requested, approved, active, expired, revoked, closed, overdue và unauthorized deviations**, tính **snapshot count, new approvals, time-at-risk, concentration và aging**, kết nối ngoại lệ với **data classification, purpose, minimization, IAM, masking, retention, deletion, logging, backup, test fixtures và third-party sharing**, rồi xây **event schema, SQL, policy, dashboard và kiểm thử chất lượng metric**.
+Within the **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION** module, **Metrics** chapter, **Policy exception count** moves exception management beyond “how many rows sit in a spreadsheet” toward an **auditable measurement definition**. Learners will separate **requested, approved, active, expired, revoked, closed, overdue, and unauthorized deviations**, compute **snapshot counts, new approvals, time-at-risk, concentration, and aging**, connect exceptions with **data classification, purpose, minimization, IAM, masking, retention, deletion, logging, backups, test fixtures, and third-party sharing**, and build **event schemas, SQL, policies, dashboards, and metric quality tests**.
 
-> **Quy tắc cốt lõi:** **Ngoại lệ không phải quyền vĩnh viễn, không đồng nghĩa incident, và không làm dữ liệu ít nhạy cảm hơn.** Một chỉ số đẹp không chứng minh kiểm soát tốt nếu **nguồn phát hiện không đầy đủ, các ngoại lệ đã hết hạn vẫn đang được sử dụng, hoặc một exception có phạm vi quá rộng**. Mỗi con số phải đi kèm **định nghĩa, mẫu số, time window, scope, độ bao phủ và dữ liệu chưa biết**.
+> **Core rule:** **An exception is not a permanent entitlement, not an incident by default, and does not lower data sensitivity.** A clean count never proves sound controls if **discovery sources are incomplete, expired exceptions remain usable, or one exception carries overly broad scope**. Every figure must accompany its **definition, denominator, time window, scope, coverage, and unknowns**.
 
-## 1. Policy exception count là gì?
+## 1. What is policy exception count?
 
-Một **policy exception** là quyết định **có thẩm quyền, có phạm vi và điều kiện** cho phép một hệ thống hoặc workflow **tạm thời lệch khỏi yêu cầu policy baseline đã được xác định**, thường đi kèm **rationale, risk evaluation, owner, expiry/review trigger, compensating controls và closure plan**.
+A **policy exception** is an **authorized, scoped, and conditional decision** letting a system or workflow **temporarily deviate from an established policy baseline**, normally accompanied by **rationale, risk assessment, owner, expiry/review triggers, compensating controls, and a closure plan**.
 
-| Câu hỏi | Trả lời cần xác định trước khi đếm |
+| Question | Answer needed before counting |
 | --- | --- |
-| Đếm **cái gì**? | Exception record, approval version, data-flow scope hay affected control? |
-| Đếm **trạng thái nào**? | Requested, approved, active, expired, revoked, closed, unresolved? |
-| Đếm **khi nào**? | Snapshot tại thời điểm T, trong kỳ P, hay exposure trong khoảng [T1, T2)? |
-| Đếm **ở đâu**? | Service, tenant, policy, recipient/vendor, region, environment, data category? |
-| Một exception có nhiều controls | Đếm một exception hay nhiều control findings? |
-| Một exception được gia hạn | Là một exception tồn tại tiếp hay một approval event mới? |
-| Có ngoại lệ không được phát hiện | Có đo **coverage/unknown** hay chỉ đếm records trong registry? |
-| Tại sao metric quan trọng | Cảnh báo scope creep, nợ cải thiện controls, rủi ro tồn dư và governance drift. |
+| Count **what**? | Exception record, approval version, data-flow scope, or affected control? |
+| Count **which status**? | Requested, approved, active, expired, revoked, closed, unresolved? |
+| Count **when**? | Snapshot at time T, within period P, or exposure over [T1, T2)? |
+| Count **where**? | Service, tenant, policy, recipient/vendor, region, environment, data category? |
+| One exception spanning multiple controls | Count one exception or multiple control findings? |
+| Renewed exception | Continuation of an existing exception or a new approval event? |
+| Undetected deviations | Measure **coverage/unknowns** or only records sitting in the registry? |
+| Why this metric matters | Signals scope creep, remediation debt, residual risk, and governance drift. |
 
-**Không nên trả lời “12 exceptions” nếu người đọc không biết đó là 12 yêu cầu, 12 ngoại lệ đang có hiệu lực, 12 policy violations hay 12 dòng duplicate từ hệ thống tickets.**
+**Never answer “12 exceptions” unless readers know whether that means 12 requests, 12 currently effective exceptions, 12 policy violations, or 12 duplicate ticket rows.**
 
-## 2. Vì sao cần đo ngoại lệ trong phân loại và tối thiểu hóa dữ liệu?
+## 2. Why measure exceptions in data classification and minimization?
 
-Baseline bảo vệ dữ liệu thường quy định **thu thập field tối thiểu, gắn nhãn và giới hạn recipient, giới hạn retention, masking/logging, access theo purpose và xóa khi hết điều kiện**. Khi ngoại lệ tăng hoặc kéo dài, rủi ro có thể phát sinh theo nhiều hướng:
+Data protection baselines generally require **minimal field collection, labeling and recipient bounds, retention limits, masking/log hygiene, purpose-bound access, and deletion upon completion**. Rising or lingering exceptions signal risks across several vectors:
 
-| Tín hiệu | Ví dụ | Điều cần điều tra |
+| Signal | Example | What to investigate |
 | --- | --- | --- |
-| **Nhiều ngoại lệ mới** | Các team liên tục xin full customer export | Baseline policy khó dùng, thiếu data projection hay thiếu training? |
-| **Ngoại lệ tồn tại quá lâu** | Temporary raw log capture chưa tắt | Owner/expiry, remediation bị trễ? |
-| **Ngoại lệ tập trung ở vendor** | Một SaaS cần nhiều waived controls | Supplier fit, integration design, onward sharing và lock-in? |
-| **Ngoại lệ bị dùng vượt scope** | Approved internal QA nhưng copy sang external AI | Vi phạm thực tế; không được tính là approved use. |
-| **Ngoại lệ có rủi ro cao** | Access raw IDENTITY_DOCUMENT | Quantity nhỏ vẫn đáng quan tâm hơn nhiều ngoại lệ metadata. |
-| **Thiếu detection coverage** | Không quan sát được client SDK/logs | Low count có thể là false comfort. |
-| **Rủi ro về deletion/retention** | Backup phục hồi record đã được xóa hợp lệ | Exception và current lifecycle restrictions phải được review. |
+| **Many new exceptions** | Teams keep requesting full customer exports | Hard-to-use baseline policy, missing data projections, or missing training? |
+| **Long-lived exceptions** | Temporary raw log capture never shut off | Overdue owner/expiry or stalled remediation? |
+| **Vendor concentration** | One SaaS requires many waived controls | Supplier fit, integration design, onward sharing, and lock-in? |
+| **Out-of-scope use** | Approved internal QA copied to external AI | Actual violation; never count as approved use. |
+| **High-risk exceptions** | Access to raw `IDENTITY_DOCUMENT` | Small counts matter far more than many metadata exceptions. |
+| **Missing detection coverage** | Client SDKs/logs unobserved | Low counts can offer false comfort. |
+| **Deletion/retention risks** | Backup restores a validly deleted record | Exception and current lifecycle limits require review. |
 
-Chỉ số có ích khi nối được **policy exception → dữ liệu thực tế → risk owner → controls → hành động giảm ngoại lệ**, không chỉ gửi số liệu cho quản lý mỗi tháng.
+This metric works when it connects **policy exception → real data → risk owner → controls → exception-reduction action**, rather than merely emailing monthly tallies to leadership.
 
-## 3. Phân biệt exception, violation, finding, incident và legal hold
+## 3. Distinguishing exception, violation, finding, incident, and legal hold
 
-Các khái niệm này liên quan nhưng **không đồng nhất**. Trộn chúng vào một cột count làm méo báo cáo.
+These concepts relate closely yet are **not interchangeable**. Mixing them into one count column corrupts reports.
 
-| Khái niệm | Ý nghĩa | Có tính vào approved exception count? |
+| Concept | Meaning | Included in approved exception count? |
 | --- | --- | --- |
-| **Exception request** | Đề nghị lệch baseline, chưa có approval | **Không**, theo dõi requested/pending riêng. |
-| **Approved exception** | Decision đã phê duyệt với scope/điều kiện | **Có** cho metric approved; active còn phụ thuộc hiệu lực. |
-| **Active exception** | Phê duyệt còn hiệu lực ở T, chưa revoked/closed và đúng scope | **Có** cho active snapshot. |
-| **Expired exception** | Approval window đã hết; quyền không tự tiếp tục | **Không** trong active; theo dõi expired/overdue separately. |
-| **Unauthorized deviation** | Hành vi ngoài baseline mà không có approval hợp lệ | **Không** là approved exception; phải đo violation/finding. |
-| **Security/privacy finding** | Control gap phát hiện từ test/audit | Có thể có hoặc không có exception liên kết. |
-| **Incident** | Sự kiện được xử lý theo quy trình incident | Không tự tạo approved exception. |
-| **Risk acceptance** | Quyết định chấp nhận residual risk | Không tự cấp phép mọi action/data; cần policy scope. |
-| **False-positive suppression** | Detector bị tắt/điều chỉnh theo rule | Chỉ là exception nếu governance định nghĩa và phê duyệt scope đó. |
-| **Legal hold / mandated retention** | Quyết định giữ dữ liệu hợp lệ trong một scope | Không mặc định là exception; có thể là baseline policy branch. |
-| **Emergency access** | Privileged use theo cơ chế khẩn cấp | Nếu đi ngoài baseline, cần approval/record phù hợp; không coi mọi break-glass là exception vĩnh viễn. |
+| **Exception request** | Proposed baseline deviation lacking approval yet | **No**; track requested/pending separately. |
+| **Approved exception** | Approved decision with scope/conditions | **Yes** for approved metric; active still depends on validity window. |
+| **Active exception** | Approval effective at T, unrevoked/unclosed, within scope | **Yes** for active snapshots. |
+| **Expired exception** | Approval window ended; permission must not auto-continue | **No** in active; track expired/overdue separately. |
+| **Unauthorized deviation** | Behavior outside baseline without valid approval | **No** approved exception; count as violation/finding. |
+| **Security/privacy finding** | Control gap detected via tests/audits | May or may not have a linked exception. |
+| **Incident** | Event handled under incident response | Does not auto-create an approved exception. |
+| **Risk acceptance** | Decision accepting residual risk | Does not authorize arbitrary actions/data; requires policy scope. |
+| **False-positive suppression** | Detector muted/tuned by rule | Counts as exception only when governance defines/approves that scope. |
+| **Legal hold / mandated retention** | Valid decision preserving data within scope | Not an exception by default; often a baseline policy branch. |
+| **Emergency access** | Privileged access under emergency workflow | Going outside baseline requires proper approval/records; break-glass is never permanent. |
 
-### Tại sao phân loại chính xác quan trọng?
+### Why accurate categorization matters
 
-Một vendor dùng quá nhiều dữ liệu **trước khi xin phê duyệt** không trở thành “approved exception” chỉ vì ticket request được tạo sau đó. Tương tự, một exception cho masked data **không cấp quyền dùng raw source**. Hãy đo **unauthorized deviations** riêng và liên kết để tránh làm giảm số incident bằng cách đổi tên thành exception.
+A vendor consuming excess data **before requesting approval** does not become an “approved exception” simply because a ticket is opened later. Likewise, an exception for masked data **does not authorize raw source access**. Track **unauthorized deviations** separately and link them so incidents are never masked by renaming them exceptions.
 
-## 4. Lifecycle của một ngoại lệ
+## 4. Lifecycle of an exception
 
-Ngoại lệ thường đi qua nhiều trạng thái. Không phải mọi organization dùng tên giống nhau, nhưng cần định nghĩa **hành vi chuyển trạng thái** và lưu lịch sử.
+Exceptions traverse multiple states. Organizations name states differently, yet all must define **state transition rules** and retain history.
 
 ~~~mermaid
 stateDiagram-v2
@@ -88,17 +88,17 @@ stateDiagram-v2
     CLOSED --> [*]
 ~~~
 
-### Cần lưu sự kiện, không chỉ final status
+### Store events, not only final status
 
-Một record hiển thị CLOSED hôm nay từng **ACTIVE trong kỳ trước**; report historical phải có thể tái dựng. Một extension phải có **approval event, version, scope và thời hạn mới**, không chỉ sửa ngày trong record rồi xóa dấu vết cũ.
+A record showing `CLOSED` today was **ACTIVE last period**; historical reports must reconstruct that state. Extensions require a **new approval event, version, scope, and expiry**, never silently editing a date column and wiping prior evidence.
 
-### Không tự hồi sinh khi hết hạn
+### Do not persist after expiration
 
-Tới expiry, ngoại lệ mất hiệu lực theo rule; hệ thống không được tiếp tục cho phép raw egress chỉ vì job đổi trạng thái chưa chạy. **Effective-time authorization** phải kiểm timestamp và current decision, trong khi dashboard có thể làm reconciliation bất đồng bộ.
+At expiration, the exception ceases by rule; systems must not keep permitting raw egress just because a batch status-update job has not run. **Effective-time authorization** checks timestamps and current decisions directly, while dashboards reconcile asynchronously.
 
-## 5. Đơn vị đếm chuẩn: canonical exception record
+## 5. Canonical counting unit: canonical exception record
 
-Để tránh double-count, chọn **exceptionRef ổn định** đại diện cho một **quyết định ngoại lệ có scope cụ thể**. Một record có thể có nhiều **findingRefs, affected datasets, copyRefs, review events hoặc remediation tasks**; việc JOIN những bảng này có thể nhân số dòng.
+To prevent double-counting, select a **stable `exceptionRef`** representing one **scoped exception decision**. One record can link to multiple **`findingRefs`, affected datasets, `copyRefs`, review events, or remediation tasks**; joining those child tables multiplies rows.
 
 ~~~text
 Canonical exception:
@@ -121,193 +121,193 @@ Distinct exception count = 1
 Control coverage count, affected copies and action items = measured separately
 ~~~
 
-### Một exception quá rộng có nên chia?
+### Should overly broad exceptions be split?
 
-Một approval cho “tất cả SaaS, mọi tenant, mọi category” có thể **không đáp ứng nguyên tắc scope tối thiểu**. Không chia artificial 1 record thành 1000 exceptions chỉ để làm số đẹp; thay vào đó **không chấp thuận scope mơ hồ**, yêu cầu **data-flow-specific exception** hoặc ghi **exposure breadth** như metric riêng. Một exception lớn có thể rủi ro hơn nhiều ngoại lệ nhỏ.
+An approval covering “all SaaS, all tenants, all categories” may **violate least-scope principles**. Never artificially split 1 record into 1,000 exceptions just to game metrics—or vice versa; instead **reject vague scopes**, mandate **data-flow-specific exceptions**, or report **exposure breadth** as a companion metric. One sweeping exception can outweigh many narrow ones in risk.
 
-### Khi nào tạo exceptionRef mới?
+### When should a new `exceptionRef` be issued?
 
-Một **purpose/recipient/data category/control khác material** thường cần một decision mới hoặc version/review rõ, theo policy được duyệt. **Gia hạn cùng scope** có thể giữ canonical ref và tạo approvalVersion mới, nhưng không xóa lịch sử hoặc gộp những use cases không liên quan.
+A **materially distinct purpose, recipient, data category, or control** normally calls for a new decision or explicit revision/review under approved policy. **Same-scope extensions** can preserve the canonical ref while bumping `approvalVersion`, without erasing history or merging unrelated use cases.
 
-## 6. Các chỉ số count khác nhau: stock và flow
+## 6. Distinct count metrics: stock vs flow
 
-**Stock** đo số tại một thời điểm, **flow** đo các sự kiện trong một khoảng. Không cộng hai đại lượng này như thể chúng cùng đơn vị.
+**Stock** measures counts at a point in time; **flow** measures events across an interval. Never add them together as identical units.
 
-| Metric | Định nghĩa minh họa | Tránh nhầm |
+| Metric | Illustrative definition | Common pitfall to avoid |
 | --- | --- | --- |
-| **Active exception count at T** | DISTINCT exceptionRef có approval effective, chưa bị revoke/close tại T | Không gồm requests pending hoặc expired. |
-| **Approved exceptions in period** | DISTINCT canonical exceptions lần đầu được approve trong kỳ | Không gồm gia hạn nếu đang đo first approval. |
-| **Approval event count** | Số approval transitions/versions trong kỳ | Có thể nhiều lần trên cùng exceptionRef. |
-| **New requests** | DISTINCT requestRefs được tạo trong kỳ | Không đồng nghĩa approved. |
-| **Rejected requests** | Các decisions bị reject trong kỳ | Không có waiver hiệu lực. |
-| **Expired exceptions** | Số exceptionRefs có effective expiry trong kỳ | Không được cộng như active cuối kỳ. |
-| **Closed exceptions** | Số exceptions đóng do remediation/unused theo rule | Closure không chứng minh data copies đã được xóa nếu scope chưa verify. |
-| **Open at start/end** | Snapshot tồn tại ở hai mốc | Có thể so trend theo cùng definition. |
-| **Exception-days** | Tổng thời gian active của exceptions trong kỳ | Đo duration, khác count. |
-| **Overdue remediation count** | Exceptions có milestone remediation trễ tại T | Một ngoại lệ có nhiều task: định nghĩa distinct exception/task riêng. |
+| **Active exception count at T** | `DISTINCT exceptionRef` with effective approval, unrevoked/unclosed at T | Exclude pending requests and expired items. |
+| **Approved exceptions in period** | `DISTINCT` canonical exceptions first approved during period | Exclude renewals if measuring first approvals. |
+| **Approval event count** | Approval transitions/versions occurring in period | Can fire multiple times on one `exceptionRef`. |
+| **New requests** | `DISTINCT requestRefs` created during period | Does not imply approved. |
+| **Rejected requests** | Decisions rejected during period | No effective waiver granted. |
+| **Expired exceptions** | `exceptionRefs` reaching effective expiry in period | Never add to period-end active stock. |
+| **Closed exceptions** | Exceptions closed via remediation/disuse per rules | Closure does not prove copy erasure unless scope verified. |
+| **Open at start/end** | Snapshots at two boundary points | Comparable trends under identical definitions. |
+| **Exception-days** | Total active duration across exceptions in period | Measures duration, not entity count. |
+| **Overdue remediation count** | Exceptions with overdue milestones at T | With many tasks per exception, separate exception vs task counts. |
 
-### Cùng một tập record có nhiều câu trả lời hợp lệ
+### One dataset answers multiple valid questions
 
-“Có bao nhiêu ngoại lệ đang hoạt động?” khác “Bao nhiêu ngoại lệ mới được duyệt tháng này?” và “Có bao nhiêu ngày ngoại lệ đã tồn tại?”. Dashboard phải ghi rõ từng tên, thay vì một KPI chung **Exceptions = 12**.
+“How many exceptions are active right now?” differs from “How many new exceptions were approved this month?” and “How many exception-days accrued?”. Dashboards must label each metric explicitly rather than showing a generic **Exceptions = 12**.
 
-## 7. Scope là một chiều của metric, không phải chú thích tùy chọn
+## 7. Scope is a metric dimension, not an optional footnote
 
-Một exception chỉ có hiệu lực với **đúng scope được phê duyệt**. Các dimension cần được đánh giá tùy loại policy:
+An exception applies **strictly within its approved scope**. Dimensions to evaluate per policy:
 
-| Dimension | Ví dụ | Tại sao phải giữ |
+| Dimension | Example | Why retain it |
 | --- | --- | --- |
-| **Service/system** | customer-support-api, analytics-etl | Một service không đại diện cả organization. |
-| **Environment** | production, restricted QA | Dev/QA không tự cho phép raw production. |
-| **Tenant/data population** | tenant-A hoặc approved cohort | Ngăn áp exception cho tenant khác. |
-| **Data category/label** | CONTACT/CONFIDENTIAL, IDENTITY/RESTRICTED | Độ nhạy và category khác nhau. |
-| **Field/dataset** | customer.contactEmail, ticket.message | Full entity không thay field allowlist. |
-| **Purpose/processing operation** | SUPPORT, EXPORT, AI_INFERENCE | Read không đồng nghĩa export/secondary use. |
-| **Recipient/subprocessor** | Approved support SaaS | New AI provider không tự covered. |
-| **Region/location** | Approved processing region | Backups/telemetry/remote access có thể khác. |
-| **Policy/control version** | DATA_MINIMIZATION@5 | Baseline thay đổi có thể làm exception stale. |
-| **Effective window** | start, end, revokedAt | Quyền có giới hạn thời gian. |
-| **Owner/approver** | data owner, risk acceptor | Trách nhiệm và separation of duties. |
+| **Service/system** | `customer-support-api`, `analytics-etl` | One service does not speak for the whole organization. |
+| **Environment** | production, restricted QA | Dev/QA does not inherit raw production authority. |
+| **Tenant/data population** | `tenant-A` or approved cohort | Blocks applying an exception across tenants. |
+| **Data category/label** | `CONTACT/CONFIDENTIAL`, `IDENTITY/RESTRICTED` | Sensitivity and categories differ. |
+| **Field/dataset** | `customer.contactEmail`, `ticket.message` | Full entities violate field allowlists. |
+| **Purpose/processing operation** | `SUPPORT`, `EXPORT`, `AI_INFERENCE` | Read access does not justify export or secondary reuse. |
+| **Recipient/subprocessor** | Approved support SaaS | New AI providers are not auto-covered. |
+| **Region/location** | Approved processing region | Backups/telemetry/remote access may cross borders. |
+| **Policy/control version** | `DATA_MINIMIZATION@5` | Baseline updates can stale prior exceptions. |
+| **Effective window** | `start`, `end`, `revokedAt` | Waivers stay time-bounded. |
+| **Owner/approver** | Data owner, risk acceptor | Accountability and separation of duties. |
 
-### “Scope mismatch” phải tách khỏi count
+### “Scope mismatches” must stay out of approved counts
 
-Nếu một approved exception cho **internal aggregation** đang được dùng để xuất **raw email** ra vendor, đó là **unauthorized deviation**, không phải “một active exception hợp lệ”. Test/monitoring phải so **actual action, recipient, fieldset, purpose** với contract được duyệt.
+If an exception approved for **internal aggregation** is used to export **raw emails** to a vendor, that is an **unauthorized deviation**, not “a valid active exception”. Tests and monitoring must compare **actual action, recipient, fieldset, and purpose** against the approved contract.
 
-## 8. Thời điểm đo: event time, effective time và observation time
+## 8. Timing of measurement: event time, effective time, and observation time
 
-Ba thời điểm khác nhau dẫn đến số liệu khác:
+Three distinct clocks yield different metrics:
 
-| Thời điểm | Ý nghĩa | Ví dụ |
+| Timestamp | Meaning | Example |
 | --- | --- | --- |
-| **Event time** | Khi request/approval/revoke/closure thực xảy ra | Approval signed at 09:00 UTC. |
-| **Effective time** | Khoảng ngoại lệ được phép áp dụng | Approved today but effective next week. |
-| **Observation/ingestion time** | Khi metric pipeline nhận record | Event hôm qua được sync trễ hôm nay. |
+| **Event time** | When request/approval/revocation/closure occurred | Approval signed at 09:00 UTC. |
+| **Effective time** | Window during which exception permission applies | Approved today, effective next week. |
+| **Observation/ingestion time** | When the metric pipeline received the record | Yesterday's event synced late today. |
 
-Một active snapshot nên dựa trên **effective interval** và các transitions có hiệu lực, không đơn thuần status cuối trong ticket UI. Với analytical periods, dùng mô hình **half-open interval [start, end)** và timezone chuẩn cho storage, hiển thị timezone phù hợp rõ ràng.
+Active snapshots must rely on **effective intervals** and valid state transitions rather than the latest row status in a ticketing UI. For analytical intervals, enforce **half-open intervals `[start, end)`**, store canonical UTC timestamps, and convert display timezones explicitly.
 
-### Không thay dữ liệu quá khứ bằng cập nhật hiện tại
+### Never overwrite past snapshots with current updates
 
-Nếu exception E được approve ngày 01, revoke ngày 10, **active-at-day-05** vẫn là 1, **active-at-day-12** là 0. Nếu record chỉ giữ state=REVOKED mà bỏ event history, không còn tái dựng được trend trung thực.
+If exception E is approved day 01 and revoked day 10, **`active-at-day-05` stays 1** and **`active-at-day-12` is 0**. Storing only `state=REVOKED` without event history destroys truthful historical trends.
 
-### Late events và correction
+### Late events and corrections
 
-Một approval hoặc revocation được nhận trễ có thể thay đổi **historical snapshots**. Dashboard nên ghi **data freshness, as-of timestamp, backfill/revision flags**, không âm thầm ghi đè số đã báo cáo mà không có change log.
+A late approval or revocation can alter **historical snapshots**. Dashboards should publish **data freshness, as-of timestamps, and backfill/revision flags** rather than silently rewriting prior figures without change logs.
 
-## 9. Công thức cơ bản và mẫu số của tỷ lệ
+## 9. Basic formulas and rate denominators
 
-Ký hiệu \(E\) là tập **canonical exceptions**, \(T\) là thời điểm đo. Một ngoại lệ active nếu nó có **approval hợp lệ đúng scope**, \(effectiveFrom \leq T < effectiveUntil\), chưa revoke/close trước T, và điều kiện bắt buộc không fail theo quyết định.
+Let \(E\) be the set of **canonical exceptions** and \(T\) be the measurement timestamp. An exception is active if it holds a **valid scoped approval**, \(effectiveFrom \leq T < effectiveUntil\), has not been revoked/closed prior to \(T\), and mandatory conditions have not failed by policy determination.
 
 \[
 \mathrm{ActiveCount}(T)=\left|\left\{e\in E:\mathrm{EffectiveApproved}(e,T)\land \neg\mathrm{RevokedOrClosed}(e,T)\right\}\right|
 \]
 
-**New approvals** trong kỳ \(P\) nên được định nghĩa riêng là số unique exceptions có **first-approval event** thuộc kỳ (hoặc approval events nếu metric muốn đo workload phê duyệt, nhưng phải đổi tên).
+**New approvals** during period \(P\) should be defined separately as unique exceptions whose **first-approval event** falls in \(P\) (or approval events if tracking approval workload, renamed accordingly).
 
 \[
 \mathrm{NewApproved}(P)=\left|\left\{e\in E:\mathrm{FirstApprovalTime}(e)\in P\right\}\right|
 \]
 
-**Exception-days** cho kỳ \(P\) là tổng **độ dài giao của các effective active intervals với kỳ**, đổi ra đơn vị ngày:
+**Exception-days** over period \(P\) sums the **intersection lengths of effective active intervals with \(P\)**, converted to days:
 
 \[
 \mathrm{ExceptionDays}(P)=\sum_{e\in E}\frac{\mathrm{Duration}(\mathrm{ActiveIntervals}(e)\cap P)}{24\ \mathrm{hours}}
 \]
 
-**Exception coverage rate** có thể định nghĩa theo **số data flows hoặc controls được đo**:
+**Exception coverage rate** may measure **observed data flows or controls**:
 
 \[
 \mathrm{ExceptionFlowRate}(P)=\frac{\mathrm{DistinctApprovedExceptionFlows}(P)}{\mathrm{DistinctEligibleObservedFlows}(P)}
 \]
 
-**Chỉ số trên không phải tỷ lệ vi phạm hoặc compliance**. Mẫu số cần bao gồm **những flows trong policy scope có thể quan sát, được xác định identity và thời gian**. Không tính denominator=0 thành 0%; hiển thị **N/A hoặc INSUFFICIENT_COVERAGE**.
+**This rate is neither a violation rate nor compliance score.** Its denominator requires **observable policy-scoped flows with verified identity and timing**. Never turn `denominator=0` into 0%; show **N/A or `INSUFFICIENT_COVERAGE`**.
 
-### Đừng so counts từ populations khác nhau
+### Never compare counts across unequal populations
 
-Một team quản lý 20 flows và có 3 exceptions khác team quản lý 2000 flows và có 5 exceptions. **Raw count, normalized rate, exception-days và severity** cung cấp các góc nhìn khác nhau; không dùng một tỷ lệ để bỏ qua impact của một exception critical.
+A team managing 20 flows with 3 exceptions differs sharply from a team managing 2,000 flows with 5 exceptions. **Raw counts, normalized rates, exception-days, and severity** each illuminate distinct facets; never use one ratio to minimize a critical exception.
 
-## 10. Ví dụ số học: đếm đúng requests, approvals, active và expiry
+## 10. Quantitative example: counting requests, approvals, active stock, and expiries
 
-Giả sử audit đang xét **ngày D** (múi giờ đã chuẩn hóa), với bảy record giả lập:
+Suppose an audit examines **day D** (normalized timezone) across seven synthetic records:
 
-| Ref | Trạng thái tại D | Effective window | Diễn giải |
+| Ref | Status at D | Effective window | Interpretation |
 | --- | --- | --- | --- |
-| **EX-01** | ACTIVE | D−7 đến D+7 | Approved masking delay cho một field. |
-| **EX-02** | ACTIVE | D−2 đến D+1 | Approved vendor log collection trong scope hẹp. |
-| **EX-03** | EXPIRED | D−20 đến D−1 | Không còn được phép dù team chưa sửa system. |
-| **EX-04** | REQUESTED | Chưa approve | Chỉ là request pending. |
-| **EX-05** | CLOSED | D−30 đến D−5; closed tại D−6 | Không còn active tại D. |
-| **EX-06** | APPROVED_FUTURE | D+3 đến D+10 | Approved nhưng chưa effective. |
-| **EX-07** | REVOKED | D−9 đến D+9; revoke D−2 | Không active do revoked sớm. |
+| **EX-01** | ACTIVE | D−7 to D+7 | Approved masking delay for one field. |
+| **EX-02** | ACTIVE | D−2 to D+1 | Approved vendor log collection in narrow scope. |
+| **EX-03** | EXPIRED | D−20 to D−1 | No longer permitted even if system remains unfixed. |
+| **EX-04** | REQUESTED | Unapproved | Pending request only. |
+| **EX-05** | CLOSED | D−30 to D−5; closed at D−6 | No longer active at D. |
+| **EX-06** | APPROVED_FUTURE | D+3 to D+10 | Approved, not yet effective. |
+| **EX-07** | REVOKED | D−9 to D+9; revoked D−2 | Inactive due to early revocation. |
 
-Với quy ước đã nêu: **active snapshot tại D = 2**, **expired status = 1**, **pending request = 1**, **future-approved = 1**, **closed = 1**, **revoked = 1**. Không cộng tất cả thành “7 active policy exceptions”.
+Under these rules: **active snapshot at D = 2**, **expired status = 1**, **pending request = 1**, **future-approved = 1**, **closed = 1**, **revoked = 1**. Never sum them into “7 active policy exceptions”.
 
-Nếu EX-01 được gia hạn lần thứ hai trong tháng nhưng vẫn giữ **một canonical scope/ref**, active snapshot vẫn đếm **1**. Một metric về **approval events** có thể đếm nhiều hơn vì đó là đơn vị khác.
+If EX-01 is extended a second time this month while keeping **one canonical scope/ref**, the active snapshot count remains **1**. An **approval events** metric counts higher because its unit differs.
 
-### Ví dụ tránh double-count từ JOIN
+### Avoiding JOIN double-counting
 
-EX-01 gắn ba data category và hai remedial tasks. Query JOIN exception + category + task tạo **3 × 2 = 6 dòng**. Nếu COUNT(*) sẽ báo 6 exceptions; đúng theo metric canonical là **COUNT(DISTINCT exception_ref)=1**, hoặc dùng bảng scope/bridge và aggregate cẩn thận.
+EX-01 links to three data categories and two remediation tasks. Joining `exception + category + task` creates **3 × 2 = 6 rows**. Using `COUNT(*)` would report 6 exceptions; the canonical metric is **`COUNT(DISTINCT exception_ref)=1`**, or aggregate carefully over bridge tables.
 
-## 11. Coverage, denominator và ngoại lệ chưa được phát hiện
+## 11. Coverage, denominators, and undetected deviations
 
-**Policy exception count** là metric về **các ngoại lệ đã được ghi nhận**. Không có nghĩa tất cả các hoạt động sai baseline đã được ghi nhận. Nếu data-flow registry bỏ sót một SaaS hoặc local CSV export, số active exceptions thấp có thể do **thiếu quan sát**, không phải hệ thống an toàn.
+**Policy exception count** tracks **recorded exceptions**. It does not guarantee all baseline deviations were logged. If the data-flow registry misses a SaaS connector or local CSV exports, low active counts may reflect **blind spots** rather than safety.
 
-### Ba population cần phân biệt
+### Three populations to distinguish
 
-| Population | Ví dụ | Dùng để |
+| Population | Example | Used for |
 | --- | --- | --- |
-| **Registered exceptions** | Approved exceptionRef trong governance registry | Active/new/expired count. |
-| **Observed policy-governed assets/flows** | API outputs, tables, ETL jobs, vendor integrations đã được discover | Denominator cho rates và coverage. |
-| **Unknown or unobserved assets/flows** | SaaS shadow integration, developer exports, unsupported scanner formats | Data quality/coverage gaps, không suy count=0. |
+| **Registered exceptions** | Approved `exceptionRef` in governance registry | Active/new/expired counts. |
+| **Observed policy-governed assets/flows** | Discovered API outputs, tables, ETL jobs, vendor links | Rate denominators and coverage. |
+| **Unknown or unobserved assets/flows** | Shadow SaaS integrations, dev exports, unsupported formats | Data quality/coverage gaps; never assume count=0. |
 
-### Coverage có thể đo bằng các thành phần
+### Coverage sub-dimensions
 
-- **Policy inventory coverage:** tỷ lệ chính sách bắt buộc có controlRef ổn định, owner và mapping tới flows.
-- **Flow discovery coverage:** data flows đã so khớp với API schemas, event topics, cloud exports, vendor registry và observed egress.
-- **Exception matching coverage:** active flows có deviation được phân loại thành **approved-in-scope, violation, false positive hoặc unknown**.
-- **Evidence coverage:** exception records có current approval, conditions, compensating-control proof, owner và expiry.
-- **Temporal coverage:** dữ liệu có đầy đủ approval/extension/revoke/closure events để tái dựng quá khứ.
+- **Policy inventory coverage:** share of mandatory policies holding stable `controlRef`s, owners, and flow mappings.
+- **Flow discovery coverage:** flows reconciled against API schemas, event topics, cloud exports, vendor registries, and egress logs.
+- **Exception matching coverage:** deviating active flows classified into **approved-in-scope, violation, false positive, or unknown**.
+- **Evidence coverage:** exception records carrying current approvals, conditions, compensating-control proof, owners, and expiry.
+- **Temporal coverage:** records retaining full approval/extension/revoke/closure events to reconstruct history.
 
-### Không tạo tỷ lệ nếu không biết mẫu số
+### Do not invent rates without knowing the denominator
 
-Một dashboard có **2 exception / 20 flows** không thể gọi là “10% coverage risk” nếu 20 chỉ là các flows tự khai. Khi có thêm discovery, denominator và numerator có thể cùng thay; biểu diễn **discovered population count, unseen estimates nếu có phương pháp, coverage flag và as-of**.
+A dashboard showing **2 exceptions / 20 flows** cannot claim “10% exposure risk” if 20 lists only self-reported flows. As discovery improves, both denominator and numerator shift; publish **discovered population count, unseen estimates where valid, coverage flags, and as-of timestamp**.
 
-## 12. Risk-weighted counts và exposure breadth: bổ sung cho raw count
+## 12. Risk-weighted counts and exposure breadth: complementing raw counts
 
-Hai exception không nhất thiết có rủi ro bằng nhau. Một exception cho **INTERNAL status metadata** với deadline gần khác hẳn exception cho **raw identity documents** được export bulk qua vendor.
+Not all exceptions carry equal risk. An exception on **INTERNAL status metadata** expiring soon differs radically from bulk-exporting **raw identity documents** through a vendor.
 
-| Chiều exposure | Câu hỏi |
+| Exposure dimension | Question |
 | --- | --- |
-| **Sensitivity/data category** | CONTACT, IDENTITY, PAYMENT, FREE_TEXT, AUTH_SECRET hay operational metadata? |
-| **Population** | Bao nhiêu subjects/tenants/records có thể chịu tác động? |
-| **Access/action** | Read-only, full export, delete, share, AI process, backup restore? |
+| **Sensitivity/data category** | `CONTACT`, `IDENTITY`, `PAYMENT`, `FREE_TEXT`, `AUTH_SECRET`, or operational metadata? |
+| **Population** | How many subjects/tenants/records could be impacted? |
+| **Access/action** | Read-only, full export, delete, share, AI processing, backup restore? |
 | **Recipient count/breadth** | Internal service, multiple vendors, subprocessors, anonymous link? |
-| **Duration** | Mấy ngày đang active, còn tới khi nào, gia hạn bao nhiêu lần? |
-| **Control effectiveness** | Masking, least privilege, monitoring và egress restrictions có được verify? |
-| **Evidence confidence** | Direct test, independent assessment, vendor attestation hay unknown? |
-| **Reversibility** | Có thể revoke/export purge, rotate secret hay không? |
-| **Data lifecycle** | Copies/backup/AI summaries và deletion/restore capability? |
-| **Business criticality** | Dependency quan trọng hay có phương án thay? |
+| **Duration** | Days active, remaining horizon, renewal count? |
+| **Control effectiveness** | Are masking, least privilege, monitoring, and egress restrictions verified? |
+| **Evidence confidence** | Direct test, independent assessment, vendor attestation, or unknown? |
+| **Reversibility** | Can exports be purged/revoked or secrets rotated? |
+| **Data lifecycle** | Copies/backups/AI summaries and deletion/restore constraints? |
+| **Business criticality** | Critical dependency or viable alternative available? |
 
-### Ba phép đo nên hiển thị song song
+### Three measures to display side by side
 
-1. **Raw active count**: số canonical exceptions còn hiệu lực.
-2. **Count by risk tier/category**: HIGH/CRITICAL hoặc data category được phân tổ theo model đã duyệt.
-3. **Exposure score/time**: risk-weighted count hoặc exception-days, có **score model version và calibration**.
+1. **Raw active count**: effective canonical exceptions.
+2. **Count by risk tier/category**: `HIGH`/`CRITICAL` or categorized per approved risk models.
+3. **Exposure score/time**: risk-weighted count or exception-days with **score model version and calibration**.
 
-Nếu tổ chức dùng score, công thức minh họa có thể là:
+When using a score, an illustrative formula is:
 
 \[
 \mathrm{RiskWeightedCount}(T)=\sum_{e\in \mathrm{Active}(T)}w_{\mathrm{approved\ risk\ model}}(e)
 \]
 
-**Không nên gán weight tùy ý rồi trình bày như số đo objective.** Weight, risk tier và thresholds cần được risk owner phê duyệt, kiểm sensitivity và tránh **double-count** exposure khi hai exceptions ảnh hưởng cùng một bản dữ liệu. Báo cáo nên giữ raw counts để kiểm tra được.
+**Never assign arbitrary weights and present them as objective facts.** Weights, tiers, and thresholds require risk-owner approval, sensitivity checks, and protection against **double-counting** exposure when two exceptions touch the same dataset. Always display raw counts alongside scores for auditability.
 
-### Một exception high impact có thể lớn hơn 20 low-risk
+### One high-impact exception can outweigh 20 low-risk ones
 
-Do đó **mục tiêu “giảm tổng count” không được khuyến khích bỏ qua critical findings**. Phải xem **severity distribution, breach scope, exception duration, controls proof và affected recipients**.
+Therefore **a “shrink total count” goal must never encourage ignoring critical findings**. Examine **severity distribution, exposure breadth, exception duration, control proof, and affected recipients**.
 
-## 13. Ngoại lệ hợp lệ và hành vi ngoài phạm vi được phép
+## 13. Valid exceptions vs out-of-scope runtime behavior
 
-Metric count không được trở thành **cơ chế hợp thức hóa retrospectively** các hành vi trái policy. Cần kiểm hành vi runtime trong **phạm vi approval**.
+Metric counts must never become a **retroactive legalization tool** for policy violations. Enforce runtime boundaries against **approved scopes**.
 
 ~~~text
 Policy baseline:
@@ -328,332 +328,332 @@ Observed:
   D. perform A after expiry -> EXPIRED_EXCEPTION_BYPASS
 ~~~
 
-### Hai metrics phải tách
+### Keep two metrics separate
 
-**Approved exception count** đo formal authorization; **unauthorized deviation count** đo runtime policy failures. Một hệ thống có 0 approved exceptions nhưng nhiều unsanctioned exports **không thể được coi là ít rủi ro**. Trong trường hợp vi phạm được phát hiện, cần **contain, investigate, assign finding/incident process** và đánh giá exception riêng nếu tương lai có nhu cầu hợp lệ.
+**Approved exception count** tracks formal authorizations; **unauthorized deviation count** tracks runtime policy failures. A system with 0 approved exceptions yet many unsanctioned exports **is not low risk**. Observed violations require **containment, investigation, and finding/incident handling**, with prospective exception review only if a legitimate future need exists.
 
-### Exception không nâng quyền actor
+### Exceptions do not elevate actor permissions
 
-Approval cho data flow không tự cấp **IAM/tenant-level authorization**. Nếu token vendor bị cấp read-all dù exception chỉ cho một tenant, đó vẫn là control failure. Test required: **approval scope ∩ actor permissions ∩ purpose/recipient policy ∩ actual fields**.
+Approving a data-flow exception never grants **IAM/tenant-level authorization**. If a vendor token holds `read-all` when the exception covers one tenant, that remains a control failure. Require runtime validation of **`approval scope ∩ actor permissions ∩ purpose/recipient policy ∩ actual fields`**.
 
-## 14. Minimum exception record schema: dữ liệu phải có để đếm
+## 14. Minimum exception record schema: required fields for counting
 
-Một canonical record cần đủ để tái dựng trạng thái, owner và scope:
+A canonical record must suffice to reconstruct state, ownership, and scope:
 
-| Field | Vai trò |
+| Field | Role |
 | --- | --- |
-| **exceptionRef** | Stable canonical identity, dùng DISTINCT. |
-| **requestRef** | Truy vết yêu cầu ban đầu; có thể nhiều requests/renewals. |
-| **policyRef, controlRef, policyVersionRef** | Baseline nào bị lệch, version nào tại approval. |
-| **scopeRef / scope hash / scope version** | Data flow, tenant, fieldset, operation, purpose và recipient. |
-| **dataCategoryRefs và sensitivity** | Tầng phân loại nguồn; không tự đổi khi approve. |
-| **sourceAssetRefs / copyRefs** | Tài sản, derived copies và stores có thể chịu impact. |
-| **businessOwnerRef, dataOwnerRef, riskOwnerRef** | Trách nhiệm thực thi/kiểm soát/chấp nhận tồn dư. |
-| **approverRef / approvalDecisionRef** | Người có thẩm quyền và quyết định có chứng cứ. |
-| **riskAssessmentRef/version** | Inherent/residual, không để giá trị mơ hồ. |
-| **compensatingControlRefs** | Controls bắt buộc và trạng thái hiệu lực. |
-| **effectiveFrom/effectiveUntil** | Half-open interval chính xác. |
-| **currentState + event history** | Snapshot và báo cáo history. |
-| **reviewDueAt/expiryActionRef** | Nhắc rà soát, revoke/close, không gia hạn ngầm. |
-| **remediationPlanRef/milestoneRefs** | Kế hoạch quay về baseline. |
-| **closureEvidenceRefs** | Cơ sở đóng sau xử lý copy/access/runtime drift. |
-| **createdAt/lastReconciledAt/sourceSystemRef** | Dòng thời gian và data lineage của metric. |
+| **`exceptionRef`** | Stable canonical identity for `DISTINCT`. |
+| **`requestRef`** | Links back to originating request(s)/renewals. |
+| **`policyRef`, `controlRef`, `policyVersionRef`** | Baseline deviated from and version at approval. |
+| **`scopeRef` / scope hash / scope version** | Data flow, tenant, fieldset, operation, purpose, and recipient. |
+| **`dataCategoryRefs` and sensitivity** | Source classification tier; unchanged by approval. |
+| **`sourceAssetRefs` / `copyRefs`** | Assets, derived copies, and stores potentially impacted. |
+| **`businessOwnerRef`, `dataOwnerRef`, `riskOwnerRef`** | Accountability for execution, controls, and residual risk. |
+| **`approverRef` / `approvalDecisionRef`** | Authorized decision-maker and evidenced approval. |
+| **`riskAssessmentRef`/version** | Inherent/residual risk without vague placeholders. |
+| **`compensatingControlRefs`** | Mandatory controls and effectiveness states. |
+| **`effectiveFrom`/`effectiveUntil`** | Exact half-open interval. |
+| **`currentState` + event history** | Snapshots and historical reporting. |
+| **`reviewDueAt`/`expiryActionRef`** | Scheduled review, revocation/closure; no silent renewal. |
+| **`remediationPlanRef`/`milestoneRefs`** | Plan to restore baseline compliance. |
+| **`closureEvidenceRefs`** | Verification basis post copy/access/runtime remediation. |
+| **`createdAt`/`lastReconciledAt`/`sourceSystemRef`** | Timeline and metric data lineage. |
 
-**Không lưu raw PII, API credentials hoặc payload samples** trong exception registry để đếm. Subject/tenant/copyRefs có thể linkable và vẫn cần classification/IAM, nhưng không nên tạo một “meta database” chứa full hồ sơ khách hàng.
+**Never store raw PII, API credentials, or payload samples** in the exception registry for counting. Subject/tenant/`copyRefs` may stay linkable and demand classification/IAM protection, yet must never grow into a shadow customer database.
 
-### Exception record khác event record
+### Exception records vs event records
 
-Một exceptionRef có nhiều **approval_version, scope revisions, review checks, evidence refreshes, revoke/close events**. Cần event history **immutable hoặc append-only theo thiết kế phù hợp**; currentState là projection phục vụ truy vấn, không thay log quyết định.
+One `exceptionRef` accumulates multiple **`approval_version`s, scope revisions, review checks, evidence refreshes, and revoke/close events**. Store **immutable or append-only event history** by design; `currentState` is a query projection, never a replacement for the decision log.
 
-## 15. Evidence: làm sao biết count có đáng tin?
+## 15. Evidence: how to know counts are trustworthy
 
-Chỉ dựa vào một trường trạng thái do ticket operator nhập có thể tạo false positives và false negatives. Evidence nên được **map claim → scope → period → control/approval**.
+Relying on a status dropdown filled out by ticket operators induces false positives and false negatives. Map **claim → scope → period → control/approval**.
 
-| Evidence | Độ tin cậy cho điều gì? | Hạn chế |
+| Evidence | What it validates | Limitation |
 | --- | --- | --- |
-| **Approval record có signature/authority** | Ngoại lệ đã được phê duyệt đúng workflow | Không chứng minh runtime tuân scope. |
-| **Policy/field contract** | Baseline và allowed field/recipient paths | Không tự chứng minh code đang serialize đúng. |
-| **Access/egress configuration** | IAM/feature flags tại một thời điểm | Có thể stale hoặc bị bypass. |
-| **Synthetic integration test** | Action/recipient/field paths trong test scope | Không bao phủ vendor internal backups. |
-| **Runtime event metadata** | Observed action/decisionRef và timestamp | Có thể thiếu data sources hoặc logger bị tắt. |
-| **Independent audit report** | Controls trong service/period được đánh giá | Không tự xác nhận từng exception được enforce. |
-| **Vendor attestation** | Vendor tuyên bố controls/delete processes | Không tương đương direct physical verification. |
-| **Expiry/revoke enforcement test** | Sau expiry/revoke API bị deny ở paths đã thử | Không đảm bảo mọi private exports đã xóa. |
+| **Signed/authorized approval record** | Exception approved per workflow | Does not prove runtime obeys scope. |
+| **Policy/field contract** | Baseline and allowed field/recipient paths | Does not prove code serializes accurately. |
+| **Access/egress configuration** | IAM/feature flags at a point in time | Can be stale or bypassed. |
+| **Synthetic integration test** | Action/recipient/field paths in test scope | Does not cover vendor internal backups. |
+| **Runtime event metadata** | Observed action/`decisionRef` and timestamp | May miss uninstrumented paths or disabled loggers. |
+| **Independent audit report** | Controls evaluated for a service/period | Does not verify each individual exception. |
+| **Vendor attestation** | Vendor claims controls/deletion processes | Not equivalent to direct physical verification. |
+| **Expiry/revoke enforcement test** | Post-expiry/revoke API denies tested paths | Does not prove private prior exports were purged. |
 
-### Evidence grade
+### Evidence grades
 
-Có thể ghi **VERIFIED_IN_SCOPE, OBSERVED, CONFIGURED_NOT_TESTED, PROVIDER_ATTESTED, PARTIAL_COVERAGE, NOT_VERIFIED, UNKNOWN**. Không gộp một exception có chứng cứ yếu thành **effective risk mitigation verified** chỉ vì approval paperwork hợp lệ.
+Use explicit grades: **`VERIFIED_IN_SCOPE`, `OBSERVED`, `CONFIGURED_NOT_TESTED`, `PROVIDER_ATTESTED`, `PARTIAL_COVERAGE`, `NOT_VERIFIED`, `UNKNOWN`**. Never label a weakly evidenced exception **verified effective mitigation** simply because paperwork exists.
 
-### Cần kiểm scope phù hợp thời điểm
+### Bind evidence to scope and time
 
-Một approved exception cho **SaaS core feature** chưa chắc bao gồm **AI add-on** bật tuần sau. Hãy gắn evidence với **policy version, integration version, service/region, dataCategory/recipient, effective window**.
+An approved exception for a **core SaaS feature** does not automatically authorize an **AI add-on** enabled next week. Bind evidence to **policy version, integration version, service/region, `dataCategory`/recipient, and effective window**.
 
-## 16. Approval authority, separation of duties và chống tự cấp ngoại lệ
+## 16. Approval authority, separation of duties, and preventing self-approval
 
-Không nên để cùng một người **tạo policy gap, tự đặt scope, tự ký approval, tự xác nhận compensating controls và tự close finding** trong rủi ro đáng kể. Mức review phù hợp tùy governance và tier; nguyên tắc là **quyền phê duyệt có thẩm quyền và có thể kiểm toán**.
+One person should not **introduce a policy gap, define its scope, sign its approval, self-certify compensating controls, and close the finding** on material risk. Review depth scales with governance and risk tier; the rule is **competent, auditable authority**.
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 | --- | --- |
-| **Exception requester** | Mô tả lý do nghiệp vụ, scope, duration và alternative options. |
-| **Data owner** | Định nghĩa data category, field necessity, purpose/recipient, impact. |
-| **Policy/control owner** | Chứng minh baseline bị lệch và required compensating controls. |
-| **Privacy/legal** | Xem xét obligations/rights khi có dữ liệu cá nhân hoặc chuyển vùng. |
-| **Security/risk reviewer** | Threat model, residual risk, evidence limits, conditions. |
-| **Authorized approver/risk acceptor** | Quyết định có thời hạn, phạm vi, điều kiện, lý do. |
-| **Integration/platform owner** | Enforce scope/time/credentials/egress, đưa ra runtime evidence. |
-| **Independent verifier** | Kiểm tra đúng policy/risk, closure & auditability khi cần. |
+| **Exception requester** | Documents business rationale, scope, duration, and alternatives. |
+| **Data owner** | Confirms data categories, field necessity, purpose/recipient, and impact. |
+| **Policy/control owner** | Identifies baseline deviation and required compensating controls. |
+| **Privacy/legal** | Reviews obligations/rights for personal data or cross-border flows. |
+| **Security/risk reviewer** | Evaluates threat model, residual risk, evidence limits, and conditions. |
+| **Authorized approver/risk acceptor** | Grants time-bound, scoped, conditional approval with rationale. |
+| **Integration/platform owner** | Enforces scope/time/credentials/egress and supplies runtime proof. |
+| **Independent verifier** | Validates policy/risk alignment, closure, and auditability where required. |
 
-### Việc phê duyệt không hợp thức hóa mục đích không được phép
+### Approval does not legalize prohibited processing
 
-Một dashboard ghi APPROVED không tạo **legal basis** hoặc sửa nghĩa vụ pháp lý. Nếu action không được phép theo applicable requirements, không có ngoại lệ rủi ro nội bộ nào thay thế được điều đó. Ghi **DENIED/REQUIRES_SEPARATE_LEGAL_REVIEW**, không cộng vào approved count.
+A dashboard reading `APPROVED` creates neither **legal basis** nor contractual authority. If an action violates applicable requirements, no internal risk waiver overrides it. Record **`DENIED/REQUIRES_SEPARATE_LEGAL_REVIEW`** rather than inflating approved counts.
 
 ### Authoritative source
 
-Chỉ **approved registry decision** hoặc workflow có ủy quyền mới làm ngoại lệ có hiệu lực. Comment trên pull request hay chat “đồng ý cho nhanh” có thể là bối cảnh, nhưng không tự trở thành waiver.
+Only an **authorized registry decision** or delegated workflow makes an exception effective. Pull-request comments or chat messages saying “LGTM for now” serve as context, never formal waivers.
 
-## 17. Expiry, renewal, extension và policy debt
+## 17. Expiry, renewal, extension, and policy debt
 
-Ngoại lệ **có thời hạn** để thúc đẩy xử lý nguyên nhân, không phải làm chính sách vĩnh viễn yếu đi. Cần metric riêng cho **age, review overdue, extensions và time since planned remediation date**.
+Exceptions stay **time-bounded** to drive root-cause remediation rather than eroding policy baselines permanently. Track separate metrics for **age, overdue reviews, extensions, and time past planned remediation**.
 
-### Ba mốc không được nhập nhằng
+### Three timestamps never to conflate
 
-- **effectiveUntil**: thời điểm ngoại lệ mất quyền áp dụng.
-- **reviewDueAt**: thời điểm bắt buộc rà soát/renewal evidence trước khi chấp nhận rủi ro tiếp.
-- **remediationTargetAt**: mục tiêu kỹ thuật/ nghiệp vụ để quay về baseline.
+- **`effectiveUntil`**: timestamp when exception authority expires.
+- **`reviewDueAt`**: deadline to re-evaluate/refresh evidence before accepting ongoing risk.
+- **`remediationTargetAt`**: technical/business milestone to restore baseline.
 
-Một exception có **remediation overdue nhưng effective approval chưa hết hạn** có thể vẫn ACTIVE (nếu conditions còn đúng) và đồng thời **OVERDUE_REMEDIATION**. Ngược lại, **effectiveUntil đã qua** thì không active dù remediation chưa xong.
+An exception with **overdue remediation while approval remains unexpired** can remain `ACTIVE` (if conditions still hold) while simultaneously flagged **`OVERDUE_REMEDIATION`**. Conversely, once **`effectiveUntil` passes**, it is inactive even if remediation remains incomplete.
 
-### Extensions là quyết định mới, không phải sửa ngày âm thầm
+### Extensions are new decisions, not silent date edits
 
-Quá trình gia hạn cần đánh giá **risk, scope, controls, alternatives, actual data volume và new copies**; lưu approvalVersion mới. Metric **extension count** nên dựa trên **renewal events**; metric **unique exceptions repeatedly extended** đếm DISTINCT exceptionRef đã có ít nhất một extension.
+Renewals must reassess **risk, scope, controls, alternatives, actual data volume, and newly spawned copies**, creating a new `approvalVersion`. Measure **extension count** from **renewal events**, while **unique exceptions repeatedly extended** counts `DISTINCT exceptionRef` with ≥1 renewal.
 
-### Sau expiry
+### Post-expiry
 
-Nếu runtime tiếp tục sử dụng waiver sau expiry, đó là **unauthorized exposure** cần finding/containment. Không tự tạo “grace period” nếu policy không có một điều kiện được duyệt rõ. Khi close, cần **revoke broad rights, stop unapproved egress, remediate copies, verify necessary controls** theo scope.
+Continued runtime reliance on an expired waiver is an **unauthorized exposure** requiring findings/containment. Never invent silent “grace periods” outside explicitly approved policy rules. Closing requires **revoking excess privileges, halting unapproved egress, addressing copies, and verifying baseline controls** within scope.
 
-## 18. Compensating controls phải được đo về hiệu lực, không chỉ ghi tên
+## 18. Compensating controls must be measured for effectiveness, not merely named
 
-Một exception có thể được chấp thuận với điều kiện **masking, tokenization, network restriction, least privilege, enhanced monitoring, field allowlist hoặc retention cap**. Nếu control không hoạt động, ngoại lệ có thể không còn đáp ứng điều kiện dù thời hạn chưa hết.
+An exception may be granted conditional upon **masking, tokenization, network restrictions, least privilege, enhanced monitoring, field allowlists, or retention caps**. If a required control fails, the exception may breach conditions even before expiration.
 
-| Control | Bằng chứng cần | Test failure |
+| Control | Required evidence | Failure case |
 | --- | --- | --- |
-| **Masking trước vendor egress** | Serialized fieldset trong synthetic test | Raw contact xuất qua nested field/log. |
-| **Scoped IAM/SSO** | Principal/action/tenant authorization probes | Token read-all hoặc cross-tenant read. |
-| **Restricted retention** | Config + lifecycle test/attestation | Backup/AI index giữ ngoài policy. |
-| **Audit & anomaly detection** | Event metadata và alert coverage | Export không có trace/alert. |
-| **Rate/volume limit** | Runtime export volume and bounds | Bulk data có thể tải ra với nhiều calls. |
-| **Encryption/KMS** | Decrypt grants, key scope, backups | Approved ciphertext nhưng plaintext copy ở telemetry. |
-| **Temporary feature flag** | Effective-time disabling after expiry | Flag vẫn bật khi exception hết hạn. |
-| **Vendor contract restrictions** | DPA/terms + feature/recipient mapping | New subprocessor không nằm scope. |
+| **Masking before vendor egress** | Serialized fieldset in synthetic test | Raw contact leaks via nested field/log. |
+| **Scoped IAM/SSO** | Principal/action/tenant authorization probes | Token grants read-all or cross-tenant access. |
+| **Restricted retention** | Config + lifecycle test/attestation | Backup/AI index retains past policy limits. |
+| **Audit & anomaly detection** | Event metadata and alert coverage | Exports run without traces or alerts. |
+| **Rate/volume limits** | Runtime export volumes and bounds | Bulk extraction succeeds across paginated calls. |
+| **Encryption/KMS** | Decrypt grants, key scopes, backups | Ciphertext approved yet plaintext leaks to telemetry. |
+| **Temporary feature flags** | Effective-time disablement at expiry | Flag remains enabled past waiver expiry. |
+| **Vendor contract limits** | DPA/terms + feature/recipient map | New subprocessor falls outside scope. |
 
-### Hai loại counts khác nhau
+### Two distinct counts
 
-**Exceptions with compensating controls recorded** khác **exceptions with effective controls verified**. Không báo tỷ lệ coverage 100% chỉ vì mọi record chứa string “MFA enabled” hoặc “encryption=true”.
+**Exceptions with compensating controls recorded** differs from **exceptions with effective controls verified**. Never claim 100% control coverage merely because every record contains strings like `"MFA enabled"` or `"encryption=true"`.
 
-### Không dùng exception để thay controls yếu lâu dài
+### Never substitute long-term exceptions for fixing weak controls
 
-Nếu nhiều teams xin cùng loại exception do **API luôn full-serialize CustomerEntity**, đó là dấu hiệu cần **sửa nguồn và thiết kế field-level projection**, không phải tăng thời hạn exceptions.
+If multiple teams file identical exceptions because **an API always serializes full `CustomerEntity`**, fix the **source architecture with field-level projections** instead of endlessly renewing waivers.
 
-## 19. Ngoại lệ liên quan data classification và label propagation
+## 19. Exceptions involving data classification and label propagation
 
-Ví dụ một field mới chưa hoàn tất classification review nhưng hệ thống phải giữ flow nội bộ trong một thời gian ngắn. Ngoại lệ có thể cho phép **quarantine/ restricted processing**, nhưng không nên mặc định cho **public export hoặc hạ nhãn**.
+For instance, a newly introduced field awaits formal classification review while an internal flow must operate briefly. An exception may allow **quarantined/restricted processing**, never **public export or label downgrades** by default.
 
-### Các dạng ngoại lệ cần nhận biết
+### Patterns to watch
 
-| Scenario | Điều cần đo |
+| Scenario | What to measure |
 | --- | --- |
-| Source label thiếu do schema evolution | Time-to-classify, unknown fields, restricted fallback. |
-| Dynamic JSON field chưa có vocabulary mapping | New fieldpaths, review owner, no fail-open. |
-| Legacy event mất label metadata | Consumer scope, old schema version, replay restrictions. |
-| JOIN tạo inferred sensitive output | Reclassification approval, purpose/recipient limits. |
-| Masking transform chưa đạt declassification assurance | Không coi output anonymous, giữ protection floor. |
-| Label downgrade được phép theo transform đã review | Count theo exact authorized decision/version, không blanket waiver. |
+| Missing source label from schema evolution | Time-to-classify, unknown fields, restricted fallbacks. |
+| Dynamic JSON field lacking vocabulary mapping | New fieldpaths, review owners, fail-closed checks. |
+| Legacy event stripped of label metadata | Consumer scopes, old schema versions, replay gates. |
+| JOIN creating inferred sensitive outputs | Reclassification approvals, purpose/recipient caps. |
+| Masking transform lacking declassification assurance | Refuse anonymous label; keep protection floor. |
+| Approved label downgrade via reviewed transform | Count exact authorized decisions/versions, not blanket waivers. |
 
-**Nhãn gốc không tự hạ** vì một waiver được approve. Một derived output có thể được phân loại khác khi có **biến đổi và đánh giá hợp lệ**, còn raw source, history, log và backup giữ classification theo nội dung/khả năng truy cập.
+**Source labels never automatically downgrade** upon exception approval. Derived outputs may carry lower sensitivity after **approved transformation and review**, whereas raw sources, history, logs, and backups retain sensitivity matching their content and accessibility.
 
-### Metric bổ sung
+### Companion metrics
 
-Theo dõi **active classification exceptions**, **unknown label count**, **average unclassified field age**, **downgrade attempts without approval**, và **percentage with observed restricted fallback**. Không biến số UNKNOWN_FIELDS=0 thành bằng chứng mọi field đã discover.
+Track **active classification exceptions**, **unknown label counts**, **average unclassified field age**, **unapproved downgrade attempts**, and **share enforcing restricted fallbacks**. Never treat `UNKNOWN_FIELDS=0` as proof every field was discovered.
 
-## 20. Data minimization, purpose và sharing exceptions
+## 20. Data minimization, purpose, and sharing exceptions
 
-Các ngoại lệ phổ biến xuất hiện khi **bộ dữ liệu gửi ra rộng hơn nhu cầu**, bên nhận muốn nhiều fields hơn, hoặc analytics cần dữ liệu chi tiết vượt mục đích đã duyệt.
+Frequent exceptions arise when **outbound payloads exceed necessity**, recipients ask for extra columns, or analytics seeks granular data beyond approved purpose.
 
-### Ma trận xử lý
+### Handling matrix
 
-| Ngoại lệ yêu cầu | Câu hỏi bắt buộc | Phương án trước khi chấp thuận |
+| Requested exception | Mandatory questions | Alternatives before approving |
 | --- | --- | --- |
-| Full customer profile export | Vendor cần từng field cho action nào? | Narrow DTO, server-side projection, token relay. |
-| Giữ raw address trong analytics | Có thể dùng region/time buckets? | Aggregate/reduce precision với privacy review. |
-| CRM đọc tất cả contacts | Có thể scope assigned tickets? | Row filters, least privilege OAuth, purpose limits. |
-| AI dùng raw support transcripts | Recipient/model/subprocessor và retention nào? | Redact/field project, disable feature, separate approval. |
-| Share data với vendor mới | Contract/purpose/copy location ra sao? | Risk review + minimization trước onboarding. |
-| Long-running dataset replay | Old labels/consent/deletion quyết định nào hiện hành? | Replay suppression và data map alignment. |
+| Full customer profile export | Which exact fields serve which vendor action? | Narrow DTO, server-side projection, token relay. |
+| Retaining raw addresses in analytics | Can region/time buckets work? | Aggregate/coarsen precision under privacy review. |
+| CRM reading all contacts | Can access scope to assigned tickets? | Row filters, least-privilege OAuth, purpose bounds. |
+| AI consuming raw support transcripts | Which provider/model/subprocessor/retention apply? | Redact/field-project, disable feature, dedicated approval. |
+| Sharing with new vendor | What contract/purpose/copy storage exist? | Risk review + minimization prior to onboarding. |
+| Long-running dataset replay | Which current labels/consent/deletions govern? | Replay suppression and data-map reconciliation. |
 
-### Count không cho biết dữ liệu thực được gửi bao nhiêu
+### Counts omit actual data transfer volume
 
-Một ngoại lệ cho phép **một thousand contact records** khác ngoại lệ cho **tens of millions**; ví dụ quy mô phải được đo bằng **authorized scope/observed volume**, không nhúng subject IDs vào dashboard. Nếu scope lớn hơn approval, đó là **deviation**, không phải “rủi ro đã được chấp nhận” theo count.
+One exception covering **a thousand contact records** differs from one exposing **tens of millions**; measure scale via **authorized scope/observed volume aggregates** without putting subject IDs into dashboards. Transfers exceeding approved scope constitute **deviations**, not “risk accepted” counts.
 
-### Thay waiver bằng giải pháp thiết kế
+### Replace waivers with architectural fixes
 
-Khi các request lặp lại do thiếu **consumer-specific projection**, ưu tiên sửa API/event contract hoặc tokenization và **đóng ngoại lệ bằng bằng chứng egress**, hơn là gia hạn định kỳ.
+When repeated exceptions arise from missing **consumer-specific projections**, fix the API/event contract or introduce tokenization and **close exceptions with egress proof** rather than recurring renewals.
 
-## 21. IAM, masking, tokenization và quyền truy cập ngoại lệ
+## 21. IAM, masking, tokenization, and privileged exception access
 
-Một số chính sách yêu cầu **least privilege, field masking, dedicated service account, JIT elevation và MFA**. Exception count cần tránh gộp cả quyền truy cập rộng với ngoại lệ nhãn thông tin.
+Policies enforce **least privilege, field masking, dedicated service accounts, JIT elevation, and MFA**. Exception counts must avoid collapsing broad access grants with information-labeling exceptions.
 
-| Trường hợp | Rủi ro | Cách ghi exception |
+| Case | Risk | How to record exception |
 | --- | --- | --- |
-| **Service account tạm read-all** | Có thể đọc contact ngoài workflow | Exact principal, API scopes, tenant, purpose, expiry. |
-| **Unmasked support view** | Agents xem raw identity/contact | Specific role/fields/cases, JIT, audit và reviewer. |
-| **Temporary export permission** | Bulk disclosure, external copies | Export action riêng với volume/recipient limits. |
-| **Shared admin account migration** | Không truy được actor, blast radius rộng | Narrow migration window, emergency controls, close plan. |
-| **Tokenization mapping access** | Token có thể reverse/link | Mapping vault scope, keys, audience, access controls. |
-| **Break-glass support access** | Privileged access trong incident | Authorized reason, session logging, timebound revocation. |
+| **Temporary read-all service account** | Can read contacts outside workflow | Exact principal, API scopes, tenant, purpose, expiry. |
+| **Unmasked support view** | Agents view raw identity/contacts | Specific roles/fields/cases, JIT, audit, reviewer. |
+| **Temporary export permission** | Bulk disclosure, external copies | Dedicated export action with volume/recipient limits. |
+| **Shared admin account migration** | Weak actor attribution, wide blast radius | Narrow migration window, compensating controls, closure plan. |
+| **Tokenization mapping access** | Tokens reversible/linkable | Mapping vault scope, keys, audience, access checks. |
+| **Break-glass support access** | Privileged access during incident | Authorized reason, session logging, timebound revocation. |
 
-### Không áp ngoại lệ lên người không có quyền nền tảng
+### Never grant exceptions to principals lacking baseline authority
 
-Exception không được biến **unauthenticated user** thành người có quyền xóa dữ liệu, hoặc cho actor khác tenant đọc records vì “risk đã được accept”. Test phải chứng minh **IAM/tenant/record scope** trong runtime; tổng count không thay test quyền.
+An exception must never let an **unauthenticated caller** delete data or let another tenant read cross-tenant records under “risk accepted”. Runtime tests must prove **IAM/tenant/record boundaries**; headline counts never substitute for access tests.
 
-### Monitoring gắn effective privilege
+### Monitoring bound to effective privilege
 
-Ngoài exceptionRef, theo dõi **credentials thực có quyền**, lần sử dụng gần nhất, open sessions, downloads và expiry enforcement. Một exception CLOSED nhưng OAuth token vẫn có CONTACT_READ_ALL phải thành **finding**, không phải tự bỏ rủi ro khỏi dashboard.
+Beyond `exceptionRef`, monitor **live credential entitlements**, last use, open sessions, downloads, and expiry enforcement. A `CLOSED` exception whose OAuth token still holds `CONTACT_READ_ALL` must trigger a **finding**, never quietly drop off risk dashboards.
 
-## 22. Retention, deletion, valid holds và ngoại lệ theo vòng đời
+## 22. Retention, deletion, valid holds, and lifecycle exceptions
 
-Retention/deletion exceptions cần đặc biệt cẩn trọng: **không phải mọi thời hạn giữ dài hơn baseline đều là policy waiver**, và **legal hold hợp lệ không phải một exception mặc định**.
+Retention/deletion exceptions demand care: **not every period longer than a generic baseline is a policy waiver**, and **valid legal holds are not exceptions by default**.
 
-| Scenario | Phân tích | Metric phù hợp |
+| Scenario | Analysis | Appropriate metric |
 | --- | --- | --- |
-| **Valid record-class retention** | Có mục đích/nghĩa vụ được duyệt trong baseline | Không tính exception nếu nằm đúng policy branch. |
-| **Valid scoped hold** | Giữ data cho case cụ thể, restricted access | Hold count/review separately, trừ khi tổ chức định nghĩa waiver riêng. |
-| **Requested extended retention** | Muốn giữ analytics raw thêm vì debugging | Pending exception request trước approval. |
-| **Approved temporary extension** | Có scope, compensation, expiry, remediation | Active retention exception count. |
-| **Expired extension vẫn lưu data** | Tiếp tục xử lý ngoài effective approval | Unauthorized deviation/retention finding. |
-| **Vendor không hỗ trợ granular deletion** | Service limitation ảnh hưởng data lifecycle | Exception chỉ nếu được phép/approved; có thể phải RESTRICT service. |
-| **Backup expiry chưa tới** | Theo approved backup lifecycle | Không mặc định là exception. |
-| **Restore từ backup cũ** | Có thể hồi sinh deleted data | Required restore suppression verification, không chỉ exception count. |
+| **Valid record-class retention** | Approved purpose/obligation inside baseline | Do not count as exception when matching policy branch. |
+| **Valid scoped hold** | Data preserved for specific case, restricted access | Separate hold count/review, unless policy classifies as waiver. |
+| **Requested extended retention** | Wants raw analytics retained longer for debugging | Pending exception request pre-approval. |
+| **Approved temporary extension** | Scoped, compensated, expiring, remediation planned | Active retention exception count. |
+| **Expired extension still holding data** | Continuing processing past effective approval | Unauthorized deviation / retention finding. |
+| **Vendor lacks granular deletion** | Platform limit impacting lifecycle | Exception only if permitted/approved; may require `RESTRICT`. |
+| **Unexpired backup lifecycle** | Follows approved backup retention | Not automatically an exception. |
+| **Old backup restore** | Risks resurrecting deleted records | Needs restore suppression verification, not just exception counts. |
 
-### Tách retention decision và physical deletion
+### Separate retention decisions from physical deletion
 
-Một ngoại lệ cho phép giữ **security incident evidence trong scope** không cho phép tiếp tục dùng raw incident logs cho analytics/marketing. Count phải gắn **record class và allowed purpose**; khi đóng exception, cần bằng chứng **ngừng xử lý và disposition những copies đủ điều kiện**, không chỉ sửa status.
+An exception retaining **scoped security incident evidence** never authorizes reusing raw incident logs for analytics or marketing. Bind counts to **record class and permitted purpose**; closing requires proof of **halted processing and disposition of eligible copies**, not merely flipping status.
 
-### Không bịa giới hạn thời gian phổ quát
+### Do not invent universal time limits
 
-Độ dài expiry, thời gian xóa và thủ tục legal hold phụ thuộc **policy, lawful obligations và contract** của tổ chức. Các ví dụ thời gian ở bài chỉ minh họa phép đếm, không tự là mức giới hạn luật định.
+Expiry durations, deletion SLAs, and hold procedures follow **organizational policy, statutory mandates, and contracts**. Time spans in this lesson illustrate counting mechanics, never statutory thresholds.
 
-## 23. Logs, backups, QA và test fixtures: những ngoại lệ dễ bị bỏ sót
+## 23. Logs, backups, QA, and test fixtures: overlooked exception surfaces
 
-Một ngoại lệ cho “debug logs đầy đủ trong 48 giờ” có thể tạo **nhiều copies ở APM, vendor error tracker, container stdout, CI artifact và backup**. Ở góc nhìn đếm, đây có thể là một exceptionRef; ở góc nhìn risk, **scope/copy exposure** lớn hơn nhiều.
+A “48-hour full debug logging” exception can spawn **copies across APMs, vendor error trackers, container stdout, CI artifacts, and backups**. In counting terms it may be one `exceptionRef`; in risk terms, **copy/scope exposure** reaches much further.
 
-| Use case | Scope cần kiểm và đếm |
+| Use case | Scope to verify and count |
 | --- | --- |
 | **Raw API body logging** | Endpoints/fields, sinks, access, retention, auto-disable, vendor recipients. |
-| **SQL bind debug** | Queries/params, persistence in logs, masking/redaction hiệu lực. |
-| **Performance trace chứa customerRef** | Identifier linkability, metrics labels, APM region/TTL. |
-| **QA production-derived fixture** | Provenance, field transformations, masking, test environment, run TTL. |
-| **Backup clone for recovery test** | Restricted staging, copy ownership, restore/cleanup plan. |
-| **CI screenshots/JUnit reports** | Raw PII/secret in errors, publish gates, artifact storage. |
-| **Security incident evidence** | Valid preservation purposes, hold/review, restricted access. |
+| **SQL bind debugging** | Queries/params, log persistence, active masking/redaction. |
+| **Performance traces holding `customerRef`** | Identifier linkability, metric labels, APM region/TTL. |
+| **Production-derived QA fixtures** | Provenance, field transforms, masking, test environment, run TTL. |
+| **Backup clones for DR tests** | Restricted staging, copy ownership, restore/cleanup plan. |
+| **CI screenshots/JUnit reports** | Raw PII/secrets in errors, publish gates, artifact retention. |
+| **Security incident evidence** | Valid preservation purpose, holds/reviews, restricted access. |
 
-### Ngoại lệ trong dev không làm hạ phân loại
+### Dev exceptions do not downgrade classification
 
-Dữ liệu production copy sang QA có thể vẫn chứa CONFIDENTIAL/RESTRICTED content dù thư mục có chữ test. Chỉ đánh giá masked/synthetic output theo **actual content, provenance và linkability risk**. Không ghi exception “allow real data for testing” theo scope chung và vô hạn.
+Production records copied to QA still hold `CONFIDENTIAL`/`RESTRICTED` sensitivity regardless of directory names containing “test”. Classify masked/synthetic outputs strictly by **actual content, provenance, and linkability risk**. Never approve blanket, open-ended “allow real data for testing” waivers.
 
-### Exposure time khác approval time
+### Exposure window differs from approval window
 
-Nếu raw log capture bật ba ngày nhưng log được giữ ở vendor thêm hai tháng, **approval window của capture** không đồng nghĩa **copy retention window**. Metrics cần theo dõi **outstanding copies/disposition** sau khi exception đóng.
+If raw log capture runs for three days while vendor log retention holds those records for two months, **capture approval duration** does not equal **copy retention exposure**. Metrics must track **outstanding copy disposition** after exceptions close.
 
-## 24. Vendor, SaaS và AI exception concentration
+## 24. Vendor, SaaS, and AI exception concentration
 
-Một vendor có thể có assurance reports và contract nhưng integration cụ thể vẫn dùng **thêm fields, new subprocessor, AI summary feature hoặc region khác** ngoài scope. Ngoại lệ cần gắn chính xác **service + feature + recipient + data categories + action**.
+A vendor may hold assurance reports and contracts while an integration activates **extra fields, new subprocessors, AI summary tools, or alternate regions** outside scope. Bind exceptions precisely to **service + feature + recipient + data categories + action**.
 
-| Ngoại lệ | Bằng chứng cần |
+| Exception | Required evidence |
 | --- | --- |
-| Core SaaS được dùng trước khi hoàn thành optional assurance | Required critical controls vẫn đáp ứng; agreed conditions/expiry. |
-| Tạm gửi contact qua vendor | Narrow field contract, purpose, workspace, tenant và copy lifecycle. |
-| AI inference dùng support free text | Model provider, prompts/tool payload, training/retention options, data location. |
-| New subprocessor được thêm | Review recipients, transfer/backup/remote access. |
-| Vendor không hỗ trợ immediate deletion | Restore-suppression, expiry and legal/privacy acceptance nếu hợp lệ. |
-| Vendor remote support access | JIT, session controls, region/cross-border policy. |
+| Core SaaS launched ahead of optional assurance | Mandatory critical controls met; agreed conditions/expiry. |
+| Temporary contact relay via vendor | Narrow field contract, purpose, workspace, tenant, copy lifecycle. |
+| AI inference over support free text | Model provider, prompt/tool payloads, training/retention opt-outs, residency. |
+| Newly added subprocessor | Review recipients, transfers, backups, remote access. |
+| Vendor lacks immediate deletion | Restore suppression, expiry, legal/privacy acceptance if valid. |
+| Vendor remote support access | JIT elevation, session controls, regional/cross-border rules. |
 
-### Hợp đồng không tự là runtime proof
+### Contracts do not equal runtime proof
 
-Approved DPA có thể chỉ bao phủ core product; AI add-on hoặc observability subprocessor mới cần review. Exception count theo vendorRef giúp thấy **concentration**, nhưng cần drill-down tới **specific data flows/controls**, không chỉ bảng xếp hạng vendor.
+An approved DPA may cover only the core platform; new AI add-ons or observability subprocessors require fresh review. Exception counts grouped by `vendorRef` highlight **concentration**, yet require drill-down into **specific flows and controls** rather than shallow vendor leaderboards.
 
-### Ngăn scope creep khi gia hạn
+### Prevent scope creep on renewal
 
-Approval cho **CONTACT_RELAY** không mở quyền cho **RAW_CONTACT_EXPORT** hoặc **AI_TRAINING**. Khi vendor đổi plan/feature hoặc upload path, test exact fields/recipient/processing purpose và tạo decision mới khi cần.
+Approval for **`CONTACT_RELAY`** never authorizes **`RAW_CONTACT_EXPORT`** or **`AI_TRAINING`**. Whenever vendors change plans, features, or upload routes, re-verify exact fields/recipients/purposes and issue new decisions as needed.
 
-## 25. Khi policy baseline thay đổi: migrate exceptions thế nào?
+## 25. When baseline policies change: migrating exceptions
 
-Không thể đánh giá ngoại lệ độc lập với **policyVersion**. Baseline mới có thể:
+Exceptions cannot be evaluated independently of **`policyVersion`**. Updated baselines may:
 
-- **Siết** quyền egress và yêu cầu masking mới.
-- **Đổi** field label vocabulary hoặc data category mapping.
-- **Tách** record class/retention theo mục đích.
-- **Cấm** một processing action trước đây được ngoại lệ.
-- **Chuẩn hóa** một workflow để không còn cần ngoại lệ, nhưng phải có approval và test.
+- **Tighten** egress rules and mandate new masking.
+- **Revise** field label vocabularies or data category mappings.
+- **Split** record classes/retention schedules by purpose.
+- **Prohibit** previously waived processing actions.
+- **Standardize** workflows so exceptions become unnecessary once approved and tested.
 
-### Đừng xóa ngoại lệ lịch sử khi đổi policy
+### Do not erase historical exceptions on policy updates
 
-Nếu DATA_SHARING@4 chuyển sang @5, ngoại lệ approved với policy @4 phải được **re-assess/migrate theo quy tắc chuyển đổi có thẩm quyền**. Đừng tự coi mọi @4 là hợp lệ với @5, cũng không rewrite history thành “chưa từng có exception”.
+When `DATA_SHARING@4` advances to `@5`, exceptions approved under `@4` must undergo **governed reassessment/migration**. Never auto-certify `@4` waivers under `@5`, nor rewrite history to pretend prior exceptions never happened.
 
-### Metrics theo policyVersion
+### Version-aware trend metrics
 
-Để so sánh trend, ghi **policyRef/version at event**, **policyRef/version at observation**, và phân biệt **baseline scope change** với **thực sự giảm ngoại lệ**. Ví dụ một exception biến mất vì policy được nới lỏng khác với biến mất vì API đã được sửa để bỏ raw contact. Dashboard cần reasonCode.
+For valid trend comparisons, record **`policyRef`/version at event**, **`policyRef`/version at observation**, and distinguish **baseline shifts** from **real exception reductions**. An exception disappearing because policy loosened differs from disappearing because an API removed raw contacts. Dashboards require `reasonCode`s.
 
-### Không dùng policy update để hợp thức hóa vi phạm quá khứ
+### Never use policy edits to retroactively whitewash past violations
 
-Việc sửa policy hôm nay không biến hành vi trái baseline hôm qua thành approved retroactively. Audit history cần giữ **effective-time facts và active controls tại thời điểm action**.
+Relaxing policy today does not make yesterday's unauthorized behavior compliant retroactively. Audit trails must preserve **effective-time facts and active rules at the moment of action**.
 
-## 26. Quyền riêng tư của chính exception metrics
+## 26. Privacy governance for exception metrics themselves
 
-Exception records chứa **policy weaknesses, security control gaps, vendor names, tenant scope, fields nhạy cảm và owner identities**. Chính dashboard về privacy có thể gây lộ dữ liệu nếu gắn **email/phone/identityDocRef** vào labels hay public reports.
+Exception records expose **policy weaknesses, control gaps, vendor names, tenant scopes, sensitive fields, and owner identities**. A privacy metric dashboard itself can leak data by placing **emails/phones/`identityDocRef`s** into labels or public views.
 
-### Data minimization cho metrics
+### Data minimization for metrics
 
-| Cần đo | Nên lưu | Tránh lưu |
+| Measurement element | Store | Avoid storing |
 | --- | --- | --- |
-| Exception identity | Opaque exceptionRef, policyRef, version | Raw subject email/identity number. |
-| Scope | ScopeRef và controlled mapping | Full payload hoặc public presigned URLs. |
-| Exposure | Buckets/aggregates theo category/tier | Danh sách hàng triệu customerRefs trong metrics. |
-| Approvals | Authorized approverRef/decisionRef | Chat screenshots có PII/secrets. |
-| Evidence | Restricted evidenceRef và state | Raw vendor SOC report trong shared dashboard. |
-| Remediation | TaskRef, owner, due policy, result | Raw before/after records trong Jira ticket. |
+| Exception identity | Opaque `exceptionRef`, `policyRef`, version | Raw subject emails/ID numbers. |
+| Scope | `scopeRef` and controlled mapping | Full payloads or public presigned URLs. |
+| Exposure | Category/tier buckets and aggregates | Lists of millions of `customerRef`s in metrics. |
+| Approvals | Authorized `approverRef`/`decisionRef` | Chat screenshots carrying PII/secrets. |
+| Evidence | Restricted `evidenceRef` and status | Raw vendor SOC reports inside shared dashboards. |
+| Remediation | `taskRef`, owner, due policy, outcome | Raw before/after records inside Jira tickets. |
 
-### Small group risks
+### Small-group disclosure risks
 
-Một dashboard theo vendor x tenant x category đôi khi để lộ **một khách hàng hoặc một security incident** nếu phân nhóm quá chi tiết. Kiểm **audience, group suppression/aggregation, row-level dashboard access, linkability**; không mặc định bảng metrics là PUBLIC.
+Slicing dashboards by `vendor × tenant × category` can single out **one customer or one security incident**. Evaluate **audience, small-cell suppression/aggregation, row-level dashboard access, and linkability**; never assume metric tables are `PUBLIC`.
 
-### Data governance applies recursively
+### Governance applies recursively
 
-Registry, event stream, SQL reports, dashboard caches, BI exports và báo cáo tuần cũng cần **classification, retention, access, deletion/correction khi phù hợp**. Không biến việc đo privacy thành công cụ thu thập thêm personal data.
+Registries, event streams, SQL reports, dashboard caches, BI exports, and weekly digests all require **classification, retention, access control, and deletion/correction workflows** where applicable. Never let privacy measurement become another PII collector.
 
-## 27. Overlapping exceptions và deduplication giữa tools/teams
+## 27. Overlapping exceptions and cross-tool deduplication
 
-Một exception có thể được thể hiện trong **Jira ticket, GRC system, risk register, IAM approval, CI exception file và SaaS admin console**. Nếu ingestion từng nguồn tạo một record riêng, dashboard sẽ **double-count**.
+One exception may span a **Jira ticket, GRC tool, risk register, IAM grant, CI exception file, and SaaS admin console**. Ingesting each system as an independent row causes dashboards to **double-count**.
 
-### Quy tắc dedupe
+### Deduplication rules
 
-1. **Canonical ID** từ authoritative exception registry là khóa gốc; source-system IDs là aliases.
-2. **Approval decision version** và effective interval được lưu riêng, không merge mù các renewal events.
-3. Hai requests **cùng title** chưa chắc là một exception; scope hoặc policyControl khác có thể yêu cầu quyết định khác.
-4. Hai dòng cùng exceptionRef nhưng **khác current states** phải được reconcile theo event order/authority, không lấy latest ingestion vô điều kiện.
-5. Một exception liên kết nhiều **policies/categories** cần count distinct trong tổng chung, và khi phân tổ có thể **được tính ở nhiều nhóm**.
-6. Một **umbrella approval** quá rộng phải được governance review thay vì ép tách hoặc gộp artificial để ảnh hưởng KPI.
+1. **Canonical IDs** from the authoritative exception registry serve as primary keys; source-tool IDs are aliases.
+2. **Approval decision versions** and effective intervals stay distinct; never blindly collapse renewal events.
+3. Two requests sharing the **same title** are not automatically one exception; differing scopes or policy controls require distinct decisions.
+4. Two rows sharing an `exceptionRef` with **conflicting current states** reconcile by event order/authority rather than blindly picking latest ingestion time.
+5. One exception linked to multiple **policies/categories** counts once in the overall distinct total while potentially appearing in **multiple breakdown groups**.
+6. Overly broad **umbrella approvals** require governance review rather than artificial splitting or merging to distort KPIs.
 
-### Roll-up và non-additivity
+### Roll-ups and non-additivity
 
-Nếu EX-100 liên quan **CONTACT** và **LOCATION**, dashboard count by category hiển thị **1 + 1**, nhưng organization total vẫn là **1**. Tổng các nhóm **không nhất thiết bằng grand total** khi dimension many-to-many. Cần giải thích rõ ở UI.
+If EX-100 spans both **CONTACT** and **LOCATION**, category breakdowns show **1 + 1**, whereas the organization total remains **1**. Group totals **do not necessarily sum to the grand total** under many-to-many dimensions. State this clearly in the UI.
 
-### Dedup theo business scope không phải fuzzy title
+### Deduplicate by business scope, not fuzzy titles
 
-Không dùng Levenshtein trên ticket name để tự hợp nhất risk acceptance decisions; có thể gộp nhầm các quyết định có **data owner/recipient/tenant/expiry khác**. Auto-suggest duplicates chỉ hỗ trợ reviewer, **canonical merge event** cần trace.
+Never run Levenshtein matching on ticket summaries to auto-merge risk acceptances; distinct **data owners, recipients, tenants, or expiries** could be conflated. Fuzzy matching can suggest candidates to human reviewers; **canonical merge events** must remain traceable.
 
-## 28. Event sourcing, correction và tái dựng historical counts
+## 28. Event sourcing, corrections, and reconstructing historical counts
 
-Một count lịch sử đúng cần có thể tái dựng từ **các event thay đổi state/approval**, không chỉ currentState.
+Accurate historical counts must reconstruct state from **approval/state-change events**, not mutable `currentState`.
 
 ~~~text
 Exception EX-042:
@@ -673,15 +673,15 @@ Distinct first-approved exceptions in November? 1
 Distinct extension events in November? 1
 ~~~
 
-### Xử lý out-of-order và duplicate
+### Handling out-of-order and duplicate events
 
-Event broker có thể gửi **same approval event twice** hoặc **revocation arrives late**. Ingestion cần **eventId idempotency, authority/source validation, effectiveAt và sequencing/version rules**. Đừng nhận event cũ làm current approval vì nó vào hệ thống mới nhất.
+Brokers can deliver the **same approval event twice** or deliver **revocations late**. Ingestion requires **`eventId` idempotency, authority/source verification, `effectiveAt`, and sequencing/version rules**. Never promote an older event to current approval merely because it arrived last.
 
-### Corrected events và audit trail
+### Correction events and audit trails
 
-Nếu người vận hành nhập nhầm expiry, dùng **correction event có lý do/authority**, không sửa lịch sử và làm biến mất bản cũ. Dashboard có thể phát hành **restated historical series** với revision metadata và as-of watermark.
+When an operator mistypes an expiry date, emit a **provenanced correction event with authority** rather than editing history and erasing the old version. Dashboards can issue **restated historical series** carrying revision metadata and as-of watermarks.
 
-## 29. Reference architecture: từ governance events tới dashboard
+## 29. Reference architecture: from governance events to dashboards
 
 ~~~mermaid
 flowchart TD
@@ -704,46 +704,46 @@ flowchart TD
     L --> B
 ~~~
 
-### Bốn cách lỗi thường gặp
+### Four common architectural failures
 
-- **Data omission:** chỉ nhận records từ một ticket system, bỏ IAM temporary grants hoặc vendor configuration.
-- **Policy drift:** scope approval tại @4, runtime đang áp @5, nhưng dashboard không cảnh báo.
-- **Temporal drift:** count bằng current state, mất historical active-time.
-- **False assurance:** exception có approval record nhưng compensating controls/expiration gate chưa được test.
+- **Data omission:** reading only one ticketing queue while missing temporary IAM grants or vendor configs.
+- **Policy drift:** waivers approved under `@4` while runtime enforces `@5`, with dashboards silent.
+- **Temporal drift:** counting from mutable current state, erasing historical active-time trends.
+- **False assurance:** waivers holding signed paperwork while compensating controls or expiry gates remain untested.
 
-### Thiết kế vận hành
+### Operational design
 
-Luồng nên cung cấp **canonical events, event-time ordering, dedup, quality checks, review calendar, historical snapshots và controlled drill-down**, không xuất full security findings ra public metrics dashboard.
+Pipelines should deliver **canonical events, event-time ordering, dedup, quality checks, review calendars, historical snapshots, and role-scoped drilldowns**, without publishing detailed security weaknesses onto broad dashboards.
 
-## 30. Data quality tests cho policy exception metrics
+## 30. Data quality tests for policy exception metrics
 
-Một KPI đáng tin phải có **data contract và kiểm thử dữ liệu**, không chỉ SQL chạy không lỗi.
+Reliable KPIs demand **data contracts and quality tests**, not just error-free SQL execution.
 
 | Quality dimension | Test |
 | --- | --- |
-| **Completeness** | Every active exception has owner, scope, policy, effective window, approval decision. |
-| **Uniqueness** | Canonical exceptionRef không bị duplicate; eventId/idempotency. |
-| **Validity** | effectiveUntil > effectiveFrom; state transitions hợp lệ. |
-| **Referential integrity** | policyRef/controlRef, approverRef, scopeRef, evidenceRef tồn tại trong trusted registries. |
-| **Timeliness** | Late/missing approvals hoặc revokes được phát hiện qua watermark/lag. |
-| **Consistency** | Runtime scope/permissions khớp approval version/current policy. |
-| **Accuracy** | Synthetic truth table cho active/new/expired/renewed counts khớp. |
-| **Temporal correctness** | Reconstruct historical snapshot từ event effective times. |
-| **Coverage** | Inventory diff: discovered flows vs registered governance entities. |
-| **Auditability** | Từ aggregate có thể truy lại IDs/evidence trong ACL phù hợp. |
-| **Confidentiality** | Metric labels và outputs không chứa raw PII/secrets. |
+| **Completeness** | Every active exception specifies owner, scope, policy, effective window, approval decision. |
+| **Uniqueness** | Canonical `exceptionRef` never duplicates; `eventId` idempotency holds. |
+| **Validity** | `effectiveUntil > effectiveFrom`; valid state transitions. |
+| **Referential integrity** | `policyRef`/`controlRef`, `approverRef`, `scopeRef`, `evidenceRef` resolve in trusted registries. |
+| **Timeliness** | Late/missing approvals or revocations flagged via watermarks/lag alerts. |
+| **Consistency** | Runtime scopes/permissions match approval versions and current policy. |
+| **Accuracy** | Synthetic truth tables verify active/new/expired/renewed calculations. |
+| **Temporal correctness** | Reconstruct past snapshots accurately from event effective times. |
+| **Coverage** | Inventory reconciliation compares discovered flows against governed records. |
+| **Auditability** | Aggregates trace back to IDs/evidence under proper ACLs. |
+| **Confidentiality** | Metric labels and outputs contain zero raw PII/secrets. |
 
-### Kiểm tra source freshness
+### Checking source freshness
 
-Nếu last sync của GRC registry cách ngày báo cáo một khoảng vượt **freshness objective** được duyệt, hiển thị **STALE_DATA** thay vì coi 0 new exceptions là tín hiệu tốt. Những ngưỡng này phải do organization chọn theo risk/operations, không tự là chuẩn luật.
+If the GRC registry's last sync exceeds the approved **freshness objective**, mark dashboards **`STALE_DATA`** instead of celebrating 0 new exceptions. Thresholds come from risk/operations governance, not fixed statutory constants.
 
-### N/A không phải zero
+### N/A is not zero
 
-Khi một tenant không có data-flow inventory, tỷ lệ exceptions per 100 flows là **không xác định**; biểu diễn N/A/NO_DENOMINATOR, không bằng 0. Khi không có evidence bắt buộc, state **UNKNOWN** không phải PASS.
+When a tenant lacks a data-flow inventory, exceptions per 100 flows is **undefined**; output `N/A`/`NO_DENOMINATOR`, never 0%. Without mandatory evidence, report **`UNKNOWN`**, never `PASS`.
 
-## 31. Metric contract YAML: định nghĩa chính xác từng phép đếm
+## 31. Metric contract YAML: defining every count precisely
 
-Một KPI cần có **tên, grain, event time, unit, filters, denominator, quality gates và owner**, thay vì chỉ biểu thức COUNT(*). Dưới đây là ví dụ **metric contract khái niệm**; không phải cấu hình tự chạy của Prometheus, Grafana, Spring Boot hay một GRC platform cụ thể.
+Each KPI requires **name, grain, event time, unit, filters, denominator, quality gates, and owner** rather than bare `COUNT(*)` SQL. Below is a **conceptual metric contract**—not a plug-and-play Prometheus, Grafana, Spring Boot, or GRC vendor config.
 
 ~~~yaml
 policyExceptionMetrics:
@@ -856,17 +856,17 @@ policyExceptionMetrics:
     - unregistered_flow_detected
 ~~~
 
-### Metric contract phải được version hóa
+### Metric contracts must be versioned
 
-Nếu đổi “active” từ **approved interval** sang **approved interval with every compensating control verified**, KPI giảm dù không có exception nào được remediation. Cần **đổi metric name/version hoặc báo restatement**, để người xem không tưởng controls đã cải thiện do thay định nghĩa.
+Changing “active” from **approved interval** to **approved interval with every compensating control verified** cuts numbers even if zero exceptions were remediated. Bump the **metric name/version or publish restatement notes** so viewers never mistake definition changes for control progress.
 
-### Hai hướng nhìn vào active count
+### Two lenses on active counts
 
-Nên hiển thị **nominally active approved exceptions** và **active exceptions with verified effective conditions** riêng. Một ngoại lệ vẫn còn approval record nhưng control bắt buộc đã FAIL cần bị **REVIEW/RESTRICT** và được theo dõi trong **condition-failure count**, không được biến mất khỏi governance inventory.
+Display **nominally active approved exceptions** separately from **active exceptions with verified effective conditions**. An exception still holding approval paperwork whose mandatory control `FAIL`ed demands **`REVIEW/RESTRICT`** and tracking under **condition-failure counts**, never silent erasure from inventory.
 
-## 32. JSON event và snapshot evidence
+## 32. JSON event and snapshot evidence
 
-Một event nên mang **canonical identity, approval/decision version, effective time, actor authority, policy/scope references**; không chứa raw PII hay toàn customer payload.
+Events carry **canonical identity, approval/decision versions, effective timestamps, actor authority, and policy/scope refs**—never raw PII or full customer payloads.
 
 ~~~json
 {
@@ -919,11 +919,11 @@ Một event nên mang **canonical identity, approval/decision version, effective
 }
 ~~~
 
-Các số trên **chỉ là fixture minh họa**, không đại diện tình hình của tổ chức thật. DataWatermark và coverage giúp người đọc biết **đã nhận đủ dữ liệu đến đâu**. ExceptionRef không phải secret nhưng có thể liên kết đến policy weaknesses nên vẫn cần ACL.
+These figures are **illustrative fixtures only**, not real organizational telemetry. `dataWatermark` and coverage tell readers **how complete ingested data is**. Even though `exceptionRef` is not a secret, linking it to policy weaknesses still requires ACL protection.
 
-## 33. PostgreSQL schema: canonical exceptions, approvals, segments và events
+## 33. PostgreSQL schema: canonical exceptions, approvals, segments, and events
 
-Ví dụ schema minh họa cách tách **request/exception, approval event, effective-time intervals, scope mappings và evidence**. Đây là **governance metadata catalog**, không phải bảng customer data và không tự enforce IAM.
+Illustrative schema separating **requests/exceptions, approval events, effective-time intervals, scope mappings, and evidence**. This serves as a **governance metadata catalog**, not customer data storage and not a standalone IAM engine.
 
 ~~~sql
 CREATE SCHEMA IF NOT EXISTS data_policy_metrics;
@@ -943,8 +943,8 @@ CREATE TABLE data_policy_metrics.policy_exception (
     created_at               timestamptz NOT NULL
 );
 
--- Không cho effective segments của cùng exception overlap:
--- có thể enforce bằng exclusion constraint tstzrange/GiST trong production.
+-- Disallow overlapping effective segments for the same exception:
+-- enforce via tstzrange/GiST exclusion constraint in production.
 CREATE TABLE data_policy_metrics.exception_effective_segment (
     segment_ref              text PRIMARY KEY,
     exception_ref            text NOT NULL
@@ -1015,20 +1015,20 @@ CREATE TABLE data_policy_metrics.observed_policy_deviation (
 );
 ~~~
 
-### Quan trọng: non-overlapping segments
+### Crucial invariant: non-overlapping segments
 
-Để phép tính **exception-days** không bị đếm lặp, các effective segments của một exception phải **không overlap trong representation được tính toán**. Khi gia hạn, giữ approval event history và tạo **segment kế tiếp không overlap**, hoặc chuẩn hóa thành **union of intervals** trước khi cộng duration. Cơ sở dữ liệu production nên có **transactional constraints/exclusion checks**; ví dụ schema trên mới ghi yêu cầu này bằng comment, chưa thực thi.
+To prevent double-counting **exception-days**, effective segments for one exception must **never overlap in the evaluated representation**. Upon renewal, preserve approval event history and insert a **subsequent non-overlapping segment**—or normalize into a **union of intervals** before summing durations. Production databases should enforce **transactional constraints/exclusion checks**; the schema above documents this only via comment.
 
-### Những thứ schema chưa mô tả
+### Omissions beyond this educational schema
 
-Một exception có thể bao gồm **nhiều purposes, recipients, tenants, policies và copies**. Production schema có thể cần **typed bridge tables, versioned scope registry, immutable approval snapshots, foreign keys, retention/IAM và effective-time history**. Ở đây dùng scope_ref để không làm lộ dữ liệu cá nhân và không biến code học thành mô hình triển khai duy nhất.
+An exception can span **multiple purposes, recipients, tenants, policies, and copies**. Production schemas often add **typed bridge tables, versioned scope registries, immutable approval snapshots, foreign keys, retention/IAM, and effective-time histories**. Here `scope_ref` avoids leaking personal data and keeps the instructional model flexible.
 
-## 34. SQL: active count, requests, approvals, renewals và group breakdown
+## 34. SQL: active counts, requests, approvals, renewals, and breakdowns
 
-Các truy vấn sau giả định **segments không overlap**, approval đã được verified trong trusted process và **revoked_at/closed_at là effective timestamps**. Chúng minh họa SQL đếm, không thay kiểm runtime conditions.
+These queries assume **non-overlapping segments**, verified approvals via trusted workflows, and **`revoked_at`/`closed_at` acting as effective timestamps**. They demonstrate counting SQL, not runtime policy enforcement.
 
 ~~~sql
--- Active nominal approved exceptions tại thời điểm :as_of.
+-- Nominally active approved exceptions as of :as_of.
 SELECT COUNT(DISTINCT s.exception_ref) AS active_approved_count
 FROM data_policy_metrics.exception_effective_segment AS s
 WHERE s.approved_at <= :as_of
@@ -1037,8 +1037,8 @@ WHERE s.approved_at <= :as_of
   AND (s.revoked_at IS NULL OR :as_of < s.revoked_at)
   AND (s.closed_at IS NULL OR :as_of < s.closed_at);
 
--- Exceptions lần đầu được approve trong kỳ [from, to).
--- Approval event được ghi một lần theo canonical ref.
+-- Exceptions receiving their first approval inside [from, to).
+-- Assumes approval history per canonical ref is complete.
 WITH first_approval AS (
     SELECT exception_ref, MIN(approved_at) AS first_approved_at
     FROM data_policy_metrics.exception_effective_segment
@@ -1049,21 +1049,21 @@ FROM first_approval
 WHERE first_approved_at >= :period_from
   AND first_approved_at < :period_to;
 
--- Approval renewal events (đếm event, không phải số exceptions).
+-- Approval renewal events (counts events, not distinct exceptions).
 SELECT COUNT(*) AS renewal_event_count
 FROM data_policy_metrics.exception_event
 WHERE event_type = 'APPROVED_EXTENSION'
   AND event_at >= :period_from
   AND event_at < :period_to;
 
--- Distinct exceptions có ít nhất một extension trong kỳ.
+-- Distinct exceptions extended at least once in period.
 SELECT COUNT(DISTINCT exception_ref) AS extended_exception_count
 FROM data_policy_metrics.exception_event
 WHERE event_type = 'APPROVED_EXTENSION'
   AND event_at >= :period_from
   AND event_at < :period_to;
 
--- Active count theo risk tier; cùng exception có 1 tier tại thời điểm đo.
+-- Active count by risk tier; assumes one current tier per exception at T.
 SELECT
     e.risk_tier_ref,
     COUNT(DISTINCT e.exception_ref) AS active_exception_count
@@ -1079,20 +1079,20 @@ GROUP BY e.risk_tier_ref
 ORDER BY active_exception_count DESC, e.risk_tier_ref;
 ~~~
 
-### Hạn chế cần ghi trong dashboard
+### Limitations to disclose on dashboards
 
-Nếu risk tier của một exception thay đổi theo thời gian, cột **risk_tier_ref trong canonical table** chỉ cho biết hiện tại, không tái dựng được historical risk grouping chính xác. Production nên lưu **risk assessment version/effective intervals** và join với tier tại T. Tương tự, first-approved-from-segments chỉ hợp lệ khi lịch sử approval được nhập đầy đủ; thiếu event dữ liệu cũ sẽ làm số sai.
+If an exception's risk tier shifts over time, reading **`risk_tier_ref` from the mutable canonical table** reflects only current state and misrepresents past groupings. Production systems need **versioned risk assessments / effective intervals** joined as-of T. Similarly, computing first-approvals from segments holds only when full approval history was ingested; missing legacy events distort counts.
 
-### Pending request không lấy từ bảng approved exceptions
+### Pending requests do not come from the approved exceptions table
 
-Các requests chưa tạo exceptionRef hoặc chưa được approve phải lấy từ **request registry** với own status timeline. Không lấy tổng tất cả rows policy_exception trừ active để suy pending; còn **future-approved, expired, closed, revoked**.
+Requests lacking an `exceptionRef` or awaiting approval come from the **request registry** with its own status timeline. Never subtract `active` from total `policy_exception` rows to guess pending volume—the remainder mixes **future-approved, expired, closed, and revoked**.
 
-## 35. SQL: exception-days, remediation overdue và denominator
+## 35. SQL: exception-days, overdue remediation, and denominators
 
-Với **effective segments không overlap**, có thể tính tổng **thời lượng được phê duyệt thực sự** giao với period. Đoạn SQL bên dưới dùng **24 giờ cho một exception-day**; nếu governance muốn “số ngày lịch”, phải định nghĩa metric khác.
+With **non-overlapping effective segments**, sum **truly approved duration** intersecting the period. The SQL below defines **24 hours as one exception-day**; counting calendar days requires a separate metric definition.
 
 ~~~sql
--- Tổng thời lượng nominally active trong kỳ, tính theo 24h.
+-- Total nominally active duration inside period, in 24h days.
 WITH normalized AS (
     SELECT
         s.exception_ref,
@@ -1117,7 +1117,7 @@ SELECT
     ) AS exception_days
 FROM normalized;
 
--- Distinct active exceptions có remediation task đã quá target.
+-- Distinct active exceptions carrying overdue remediation tasks.
 WITH active AS (
     SELECT DISTINCT exception_ref
     FROM data_policy_metrics.exception_effective_segment
@@ -1134,8 +1134,8 @@ WHERE r.target_at < :as_of
   AND r.completed_at IS NULL
   AND r.task_state NOT IN ('CANCELLED_WITH_APPROVAL', 'VERIFIED_CLOSED');
 
--- :eligible_observed_flows phải từ inventory đã kiểm.
--- Nếu mẫu số không hợp lệ, kết quả là NULL/N/A, không 0%.
+-- :eligible_observed_flows must come from a verified inventory.
+-- Invalid denominators yield NULL/N/A, never 0%.
 SELECT CASE
     WHEN CAST(:eligible_observed_flows AS numeric) > 0
     THEN CAST(:active_distinct_exception_flows AS numeric)
@@ -1144,24 +1144,24 @@ SELECT CASE
 END AS exception_flow_rate;
 ~~~
 
-### Tại sao dùng GREATEST(start, approved_at)?
+### Why `GREATEST(start, approved_at)`?
 
-Một record **effectiveFrom=09:00** nhưng approval chỉ hoàn tất **10:00** không nên cộng một giờ chưa có authorization vào **approved exception-days**. Approval retroactive (nếu có reporting correction) phải được model riêng; không che deviation trước approval.
+A record stamped `effectiveFrom=09:00` whose approval signed at **10:00** must not count that unauthorized pre-approval hour inside **approved exception-days**. Retroactive approvals (if permitted as reporting corrections) require separate modeling rather than masking pre-approval deviations.
 
-### Không tính lặp overlapping approvals
+### Never double-count overlapping approvals
 
-Nếu cùng exceptionRef có hai segments overlap do extension sai cách, SQL cộng duration sẽ **double-count**. Đảm bảo **no-overlap invariant** tại write path hoặc merge intervals trước khi cộng. DISTINCT exceptionRef **không sửa được** lỗi double-count duration.
+If one `exceptionRef` acquires overlapping segments from a buggy renewal, summing durations **double-counts**. Enforce a **no-overlap invariant** on write or merge intervals prior to summing. `DISTINCT exceptionRef` **cannot fix** summed duration overlaps.
 
-### Denominator cần được định nghĩa riêng
+### Denominators require dedicated definitions
 
-Nếu active exceptions gắn nhiều flows, **active distinct exception flows** không bằng active exception count. Cần bridge **exceptionRef ↔ observed flowRef**, counted grain và verify denominator; query trên minh họa phép chia và zero-denominator handling.
+If active exceptions map across multiple flows, **active distinct exception flows** differs from active exception count. Maintain an **`exceptionRef ↔ observed flowRef`** bridge table at matching grain and verify the denominator; the query above illustrates only division and zero-denominator guards.
 
-## 36. SQL: điều kiện kiểm soát và scope violations
+## 36. SQL: control conditions and scope violations
 
-Một exception có thể **nominally active** nhưng control bắt buộc chưa verify hoặc runtime đã lệch scope. Dashboard phải hiện điều đó thay vì âm thầm loại record khỏi inventory.
+An exception may be **nominally active** while mandatory controls remain unverified or runtime drifts out of scope. Dashboards must highlight both rather than dropping records quietly.
 
 ~~~sql
--- Current view: active nominal count và control verification gap.
+-- Current view: nominal active count vs control verification gaps.
 WITH active AS (
     SELECT DISTINCT exception_ref
     FROM data_policy_metrics.exception_effective_segment
@@ -1194,7 +1194,7 @@ SELECT
     ) AS no_verified_control_coverage
 FROM coverage;
 
--- Scope violations được verifier gắn trạng thái riêng, không tự thành exception.
+-- Scope violations tracked separately by verifier, never treated as exceptions.
 SELECT
     policy_ref,
     observation_result,
@@ -1211,7 +1211,7 @@ WHERE observed_at >= :period_from
   )
 GROUP BY policy_ref, observation_result;
 
--- Many-to-many category: tổng các nhóm không nhất thiết bằng grand total.
+-- Many-to-many category totals do not necessarily sum to grand total.
 SELECT
     c.category_ref,
     COUNT(DISTINCT c.exception_ref) AS exceptions_in_category
@@ -1220,17 +1220,17 @@ GROUP BY c.category_ref
 ORDER BY exceptions_in_category DESC, c.category_ref;
 ~~~
 
-### Kiểm soát được ghi khác kiểm soát bắt buộc đầy đủ
+### Recorded controls vs full mandatory control sets
 
-Nếu một exception cần **hai controls** nhưng registry mới ghi một control VERIFIED, truy vấn coverage trên có thể vẫn gọi **all recorded controls verified**. Production phải so với **required-control set cho policy/scope/version**, dùng coverage flag và evidence freshness; không sử dụng query này để khẳng định compliance.
+If an exception requires **two controls** yet the registry logs only one verified row, the coverage query above still reports **`all_recorded_controls_verified`**. Production queries must compare against the **required control set for that policy/scope/version**, applying coverage flags and evidence freshness rather than claiming compliance from this example.
 
 ### Historical control effectiveness
 
-Trạng thái hiện tại không đủ để tính “verified as of last month”. Cần **assurance event timeline hoặc effective-dated evidence**, vì test result có hiệu lực hôm nay không tự áp cho kỳ trước.
+Current status cannot answer “verified as of last month”. Maintain an **assurance event timeline or effective-dated evidence**, since today's passing test does not retroactively prove last month's enforcement.
 
-## 37. Pseudocode: đánh giá exception có được tính active và được dùng không
+## 37. Pseudocode: evaluating whether an exception counts as active and usable
 
-Metric builder tính **nominal active**, còn security gate xác minh **actor, purpose, fields, tenant, recipient, region và current controls**.
+Metric builders determine **nominal active**, while security gates validate **actor, purpose, fields, tenant, recipient, region, and current controls**.
 
 ~~~text
 function classifyExceptionAt(exceptionRef, atTime):
@@ -1279,17 +1279,17 @@ function isActionAllowedUnderException(exceptionRef, observedAction):
     return ALLOW_ONLY_THIS_APPROVED_ACTION_WITH_METADATA_AUDIT
 ~~~
 
-### Không tự authorize bằng metric
+### Never authorize access from a dashboard metric
 
-Dashboard active count=3 chỉ là **quan sát governance**, không phải quyền truy cập. Bất kỳ external egress hoặc destructive action nào vẫn cần **server-side policy checks**. Không tin client gửi exceptionRef và tự bypass.
+`active count = 3` is a **governance observation**, never an access grant. Every external egress or sensitive action still enforces **server-side policy checks**. Never trust a client-supplied `exceptionRef` to bypass checks.
 
-### UNKNOWN phải khác zero
+### `UNKNOWN` must differ from zero
 
-Event stream bị mất, registry hỏng hoặc policy version mâu thuẫn phải ra **INDETERMINATE**, không giảm count xuống 0 để mở access. Có thể tiếp tục internal restricted operation khi policy cho phép, nhưng không fail-open external sharing.
+Lost event streams, corrupted registries, or conflicting policy versions must return **`INDETERMINATE`** rather than defaulting counts to 0 or failing open. Internal restricted processing may continue where policy permits, yet external sharing must never fail open.
 
-## 38. Java: reference model tính active-at-time
+## 38. Java: reference model for active-at-time counting
 
-Ví dụ Java 17 sau chỉ tính **nominal approved effective interval**; không thực hiện identity authorization, scope matching, legal/policy check hoặc compensating-control verification. Nó là một **pure function phục vụ unit test phép đếm**, không phải permission engine.
+This Java 17 snippet computes only **nominal approved effective intervals**; it performs no identity authorization, scope matching, legal/policy validation, or compensating-control checks. It is a **pure counting function for unit tests**, not an authorization engine.
 
 ~~~java
 package com.example.dataprotection.metrics;
@@ -1350,17 +1350,17 @@ final class PolicyExceptionCounter {
 }
 ~~~
 
-### Giới hạn của Java snippet
+### Limitations of the Java snippet
 
-Record này **không enforce segment non-overlap**, không biết authority của approval và không nhận ra missing event versions. Hàm activeDistinct chống double-count trong snapshot nhưng không sửa **data-quality defects**; production cần trusted event history, segment validation, policy/approval authority và control evidence.
+This record **does not enforce segment non-overlap**, verify approval authority, or spot missing event versions. `activeDistinct` prevents double-counting within a snapshot without repairing **data-quality defects**; production requires trusted event histories, segment validation, approval authorities, and control evidence.
 
-### Vì sao dùng Instant?
+### Why `Instant`?
 
-Instant so sánh thời điểm tuyệt đối để tránh lỗi timezone. Nếu báo theo **calendar month tại Hà Nội hoặc UTC**, reporting layer phải xác định ZoneId và chuyển đúng interval boundary, không trộn local midnight với UTC một cách vô thức.
+`Instant` compares absolute points in time, eliminating timezone drift. When reporting by **calendar month in Hanoi or UTC**, reporting layers must select an explicit `ZoneId` and map interval boundaries cleanly instead of mixing local midnight with UTC silently.
 
-## 39. JUnit 5: boundary, dedup, future approval và revoke
+## 39. JUnit 5: boundaries, deduplication, future approvals, and revocations
 
-Những tests dưới đây chỉ chứng minh **logic đếm trong model mục 38**. Chúng không chạy trong workspace này và không khẳng định pipeline GRC/DB production đã passing.
+These tests verify **only the counting logic in section 38's model**. They were not executed in this workspace and do not prove production GRC/DB pipelines pass.
 
 ~~~java
 package com.example.dataprotection.metrics;
@@ -1441,7 +1441,7 @@ class PolicyExceptionCounterTest {
             t("2026-11-15T00:00:00Z"),
             t("2026-12-20T00:00:00Z"), null, null
         );
-        // Dữ liệu overlap phải được data quality gate phát hiện riêng.
+        // Overlapping data must still be flagged by a dedicated data-quality gate.
         assertEquals(
             1,
             PolicyExceptionCounter.activeDistinct(
@@ -1462,184 +1462,184 @@ class PolicyExceptionCounterTest {
 }
 ~~~
 
-### Cần thêm tests cho dữ liệu thực và metrics contract
+### Additional tests needed for real data and metric contracts
 
-Đề nghị test **approvedAt sau effectiveFrom, revokedAt đúng boundary, closedAt, invalid interval, missing/duplicate event versions, late correction, category many-to-many, policyVersion migrations, zero denominator, effective-time snapshots, active control failure và cache/data freshness**. Có thể dùng property-based generator cho intervals và scopes nhưng phải có **known truth table** độc lập.
+Add tests covering **`approvedAt` after `effectiveFrom`, `revokedAt` at exact boundaries, `closedAt`, invalid intervals, missing/duplicate event versions, late corrections, many-to-many categories, `policyVersion` migrations, zero denominators, effective-time snapshots, failed active controls, and cache/data freshness**. Property-based interval generators work well alongside an **independent known truth table**.
 
-## 40. Dashboard: trình bày count mà không đánh lạc hướng
+## 40. Dashboards: presenting counts without misleading readers
 
-Một dashboard hữu ích chia theo **tình trạng hiệu lực, risk concentration, aging/expiry, quality/coverage và remediation**. Không trộn requests pending với active exceptions trong một KPI.
+Effective dashboards separate **validity status, risk concentration, aging/expiry, quality/coverage, and remediation**. Never mix pending requests with active exceptions in one KPI.
 
-| Khối | Chỉ số | Lưu ý |
+| Block | Metrics | Notes |
 | --- | --- | --- |
 | **Snapshot** | Active approved; active with verified controls; high-risk active | Effective time, as-of, coverage. |
-| **Flow trong kỳ** | New approved, extension events, closed, revoked, rejected | Không cộng stock và flow. |
-| **Aging/exposure** | Exception-days, median/percentile age, repeated renewals | Phân biệt age và delay sau target. |
-| **Overdue** | Expired still observed in use, remediation overdue, missing review | Alerts theo approved policy. |
-| **Scope/risk** | By control, category, service, vendor, owner, environment | Many-to-many groups không cộng ra grand total. |
-| **Evidence** | Controls verified, attested-only, stale, missing | Paper approval khác controls effective. |
-| **Inventory coverage** | Known/discovered flows, unknown sinks, source lag | Count thấp + coverage thấp không chứng minh tốt. |
-| **Closure quality** | Baseline restored, privilege revoked, copy disposition pending | Closed record khác complete data deletion. |
+| **Period flow** | New approved, extension events, closed, revoked, rejected | Never add stock and flow. |
+| **Aging/exposure** | Exception-days, median/percentile age, repeated renewals | Separate age from post-target delay. |
+| **Overdue** | Expired still observed in use, overdue remediation, overdue reviews | Alerts aligned to approved policy. |
+| **Scope/risk** | By control, category, service, vendor, owner, environment | Many-to-many groups never sum to grand total. |
+| **Evidence** | Verified controls, attested-only, stale, missing | Paper approval differs from active controls. |
+| **Inventory coverage** | Known/discovered flows, unknown sinks, source lag | Low count + low coverage proves nothing positive. |
+| **Closure quality** | Baseline restored, privileges revoked, pending copy disposition | Closed record ≠ all data copies deleted. |
 
 ### Controlled drill-down
 
-Người xem tổng hợp có thể thấy **3 active high-risk exceptions**; người có quyền mới xem **policy control, service, exact scope, vendor, owner, evidence refs**. Không đưa personal data hoặc confidential vendor assurance reports vào dashboard toàn tổ chức.
+Executive views may see **3 active high-risk exceptions**; authorized roles drill into **policy control, service, exact scope, vendor, owner, and `evidenceRefs`**. Keep personal data and confidential vendor assurance reports off organization-wide dashboards.
 
-### Ngữ cảnh bắt buộc ở mỗi biểu đồ
+### Mandatory context on every chart
 
-Ghi **metric contract version, as-of time/timezone, data freshness/watermark, scope/denominator, unknown paths, source limitations**. Nếu các nhóm có overlapping categories, nêu rõ **category totals không cộng trực tiếp ra grand total**.
+Publish **metric contract version, as-of time/timezone, data freshness/watermark, scope/denominator, unknown paths, and source limitations**. Whenever groups overlap in category, state explicitly that **category subtotals do not sum directly to the grand total**.
 
-## 41. Thresholds, alerts và cảnh báo có khả năng hành động
+## 41. Thresholds, alerts, and actionable notifications
 
-Không có một con số **“tối đa 5 exceptions”** phù hợp cho mọi tổ chức. Ngưỡng cần dựa trên **data sensitivity, risk appetite được phê duyệt, coverage, operational capacity, process criticality và baseline của service**.
+No single ceiling like **“maximum 5 exceptions”** fits every organization. Thresholds depend on **data sensitivity, approved risk appetite, coverage, operational capacity, business criticality, and service baselines**.
 
-### Ví dụ các loại alert
+### Example alert triggers
 
-| Trigger | Ý nghĩa | Hành động phù hợp |
+| Trigger | Meaning | Appropriate action |
 | --- | --- | --- |
-| **Exception expires soon** | Owner cần review/remediate trước mốc hiệu lực | Kiểm current approval, controls và expiry enforcement. |
-| **Expired exception still used** | Runtime action dựa trên waiver hết hạn | Restrict egress, investigate deviation và owner action. |
-| **Critical control condition failed** | Compensation không còn hiệu lực | Reassess exception validity, gate sensitive actions. |
-| **New high-risk exception approved** | Exposure mới trong scope nhạy cảm | Confirm correct authority/fields/recipient và telemetry. |
-| **Repeated extensions** | Structural policy debt, remediation chưa xong | Escalate root-cause redesign/alternative. |
-| **Age/exception-days rising** | Temporary deviations trở thành trạng thái lâu dài | Review aging, scope creep và milestones. |
-| **No owner / review overdue** | Không có trách nhiệm cập nhật | Assign reviewer hoặc restrict theo governance policy. |
-| **Policy or data-flow version drift** | Existing approval có thể không hợp lệ | Revalidate exact service/feature/fieldset/scope. |
-| **Unregistered egress discovered** | Shadow data flow có thể ngoài baseline | Contain theo risk và lập finding, không tự auto-exception. |
-| **Metric source stale** | Dashboard có nguy cơ báo thiếu exceptions | Mark stale, alert data owner, không coi 0 là tốt. |
-| **Vendor copy unknown after closure** | Nghĩa vụ disposition chưa có evidence | Follow up per-copy owners, không report complete deletion. |
+| **Exception expires soon** | Owner must review/remediate before effective end | Verify current approval, controls, and expiry enforcement. |
+| **Expired exception still used** | Runtime action uses an expired waiver | Restrict egress, investigate deviation, notify owner. |
+| **Critical control condition failed** | Compensating control no longer effective | Reassess exception validity and gate sensitive flows. |
+| **New high-risk exception approved** | New exposure inside sensitive scope | Confirm proper authority/fields/recipient and telemetry. |
+| **Repeated extensions** | Structural policy debt; stalled remediation | Escalate root-cause redesign/alternatives. |
+| **Age/exception-days rising** | Temporary deviations becoming permanent | Audit aging, scope creep, and milestones. |
+| **No owner / review overdue** | Accountability gap | Assign reviewer or restrict under governance rules. |
+| **Policy or data-flow version drift** | Existing approval may no longer match baseline | Revalidate exact service/feature/fieldset/scope. |
+| **Unregistered egress discovered** | Shadow flow likely outside baseline | Contain by risk and file a finding; do not auto-waive. |
+| **Metric source stale** | Dashboard risks undercounting exceptions | Flag stale, alert data owner; never read 0 as safe. |
+| **Vendor copy unknown post-closure** | Copy disposition lacks evidence | Follow up per-copy owners; withhold complete deletion claims. |
 
-### Chống alert fatigue
+### Preventing alert fatigue
 
-Cảnh báo nên gắn **exceptionRef, conditionRef, owner, risk tier, scope, reasonCode và remediation action**; suppress duplicate notifications có **dedup key** chứ không tắt toàn bộ detector. Một exception có 20 failed telemetry events trong 5 phút có thể tạo **một incident thread + event count**, không nhất thiết 20 exception records.
+Include **`exceptionRef`, `conditionRef`, owner, risk tier, scope, `reasonCode`, and remediation action**; deduplicate alerts by **`dedupKey`** instead of muting detectors. Twenty failed telemetry events on one exception in five minutes should yield **one incident thread + event count**, not 20 duplicate exception records.
 
-### SLO và ngưỡng minh họa
+### Illustrative SLOs and thresholds
 
-Có thể đặt **review lead time, max allowed age, overdue escalation window hoặc unknown-copy budget** theo từng tier. Không trình bày các số ngày/giờ này là luật chung; chúng là **operating objectives do tổ chức phê duyệt**. Metric đếm và alert logic phải tham chiếu **thresholdPolicyVersion** để auditable.
+Define **review lead times, max allowed ages, overdue escalation windows, or unknown-copy budgets** per risk tier. Never claim those hours/days as universal law; they are **organization-approved operating targets**. Counters and alert rules must reference **`thresholdPolicyVersion`** for auditability.
 
-## 42. Quy trình vận hành: ai xem count, bao lâu và làm gì?
+## 42. Operating cadence: who reviews counts, how often, and what follows
 
-Một metric chỉ có giá trị khi **biến thành quyết định và remediation có owner**, chứ không chỉ được đưa vào slide báo cáo.
+A metric adds value only when it **drives decisions and owned remediation**, not when pasted onto a slide deck.
 
-### Chu trình vận hành minh họa
+### Illustrative operating cycle
 
-1. **Discover:** đồng bộ exception registry, policy/control catalog, observed flows và runtime findings.
-2. **Validate:** kiểm idempotency, state transitions, effective windows, missing fields và coverage.
-3. **Measure:** tính stock/flow/aging/risk/copy dispositions theo contract version.
-4. **Review:** owner và independent reviewer (khi cần) xem high-risk/expiring/overdue cases.
-5. **Treat:** loại field không cần, thu scopes, thêm masking, sửa event/retention/deletion và vendor integration.
-6. **Verify:** test runtime effective action/recipient và copy lifecycle, không chỉ tự báo fixed.
-7. **Close/revoke:** cập nhật event history và evidence; không xóa các dữ liệu audit cần lưu theo policy.
-8. **Improve baseline:** tìm root causes lặp lại và chỉnh platform defaults hay documentation để giảm nhu cầu exceptions.
+1. **Discover:** sync exception registries, policy/control catalogs, observed flows, and runtime findings.
+2. **Validate:** verify idempotency, state transitions, effective windows, missing fields, and coverage.
+3. **Measure:** calculate stock, flow, aging, risk, and copy dispositions under the contract version.
+4. **Review:** owners and independent reviewers (as required) examine high-risk, expiring, and overdue cases.
+5. **Treat:** strip unneeded fields, narrow scopes, add masking, fix retention/deletion, and update vendor integrations.
+6. **Verify:** test runtime actions/recipients and copy lifecycles rather than accepting self-reported closure.
+7. **Close/revoke:** update event history and evidence without deleting audit records covered by retention rules.
+8. **Improve baselines:** address recurring root causes in platform defaults and docs to lower demand for waivers.
 
-### Trách nhiệm khi count tăng
+### Investigating count increases
 
-Count tăng không luôn xấu: có thể do **discovery tốt hơn** làm lộ những deviations trước đây không được ghi nhận. Cần hỏi **numerator tăng vì risk thật, policy đổi, inventory tốt hơn, hay process bớt shadow?**. Nếu count giảm, kiểm có phải **nới policy, bỏ logging hoặc chưa nhận data** trước khi khen cải tiến.
+Rising counts are not always bad: **improved discovery** often surfaces previously unrecorded deviations. Ask whether **the numerator grew due to real risk, policy shifts, better inventory, or reduced shadow bypasses**. Conversely, when counts drop, verify it isn't from **weakened policies, dropped logging, or stale ingestion** before celebrating.
 
-### Periodic và event-driven reviews
+### Periodic and event-driven reviews
 
-Kỳ rà soát (hàng tuần, hàng tháng hoặc theo risk tier) do vận hành chọn. Ngoài đó phải có **event-driven review** khi **new sensitive field, new vendor/subprocessor, policy change, incident, expiry, overdue milestone hoặc failed control**. Không chờ dashboard cuối kỳ khi runtime đang dùng waiver sai scope.
+Set periodic cadences (weekly, monthly, or risk-tiered) operationally, complemented by **event-driven reviews** upon **new sensitive fields, new vendors/subprocessors, policy updates, incidents, expirations, overdue milestones, or failed controls**. Never wait for month-end reports while runtime exploits out-of-scope waivers.
 
-### Báo cáo cho cấp quản lý
+### Executive reporting
 
-Hiển thị **trend, top root causes, high-risk exception concentration, extension/aging, evidence coverage, unknown assets, remediation owners và actions đã kiểm chứng**. Không chỉ cung cấp danh sách người xin ngoại lệ; tránh tạo incentive giấu requests để số thấp.
+Show **trends, top root causes, high-risk exception concentration, extension/aging metrics, evidence coverage, unknown assets, remediation owners, and verified fixes**. Never publish shame lists of requesters that incentivize hiding deviations off the record.
 
-## 43. Ma trận kiểm thử end-to-end cho Policy exception count
+## 43. End-to-end test matrix for Policy exception count
 
-| Kịch bản | Kết quả mong đợi |
+| Scenario | Expected outcome |
 | --- | --- |
-| Exception approved and currently effective | Active count +1 theo unique exceptionRef. |
-| Request ở trạng thái DRAFT | Không tính vào active/approved. |
-| Request REQUESTED/PENDING | Pending request count +1, active không đổi. |
-| Request REJECTED | Rejected flow metric, không approved. |
-| Approved today, effective next week | Future-approved, không active tại T. |
-| Effective start đúng bằng T | Active nếu đã approved và chưa revoke/close. |
-| Effective end đúng bằng T | Không active theo half-open interval. |
-| Revoked trước effective end | Không active sau revokedAt. |
-| Closed sau remediation | Không active sau closedAt. |
-| Close event nhưng task/copy chưa verified | Governance status có thể closed sai; data quality/finding. |
-| One exception has three categories | Grand total vẫn 1, group counts có thể overlap. |
-| One exception with five remediation tasks | Active count vẫn 1; task count riêng. |
-| Duplicate imported ticket IDs across systems | Canonical ID dedup, không double-count. |
-| Identical title but different tenant/recipient | Không auto-merge decisions. |
-| Renewal approved for same canonical scope | Renewal event tăng, active snapshot vẫn 1. |
-| Two overlapping effective segments | Data quality gate FAIL; exception-days không double-count. |
-| Late revoke event arrives after dashboard published | Historical restatement/versioned snapshots. |
-| Same eventId delivered twice | Idempotent event ingestion. |
-| Old approval event arrives after revoke | Không làm current exception active lại. |
-| Approval event thiếu authorized approver | Not verified, không effective-approved. |
-| Approval has purpose mismatched with runtime | Unauthorized deviation count, không covered. |
-| Exception for CONTACT_RELAY used for raw export | Scope violation/contain, không approved count mới. |
-| Exception for SaaS core used by AI subprocessor | New recipient needs review, existing scope không mở rộng. |
-| Service account retains privilege after expiry | Expired-with-use/access finding. |
-| Compensating control name exists but test missing | Not verified control coverage, không PASS. |
-| Compensating control test fails during effective period | Condition-failure, restrict actions, follow-up. |
-| Valid legal hold with no policy deviation | Not automatically counted as exception. |
-| Extended retention beyond approved purpose | Exception only if authorized, else violation. |
-| Backup exists under approved retention | Không tự ghi exception. |
-| Restore from backup reactivates deleted data | Lifecycle failure, không chỉ count exception. |
-| QA has production-derived data outside approved scope | Finding/deviation, không đổi nhãn dữ liệu. |
-| APM captures raw PII unexpectedly | Violation; no retrospective auto-approval. |
-| Vendor attestation only | Evidence state ATTESTED, not direct verified. |
-| Source classification raised after approval | Trigger scope/risk re-evaluation. |
-| Policy control version changed | Stale approval requires review; historical series preserved. |
-| Unknown data-flow inventory | Coverage gap, zero count không có nghĩa safe. |
-| Denominator of eligible flows = 0 | Rate N/A, không 0%. |
-| Incorrect denominator counts only registered exceptions | Quality FAIL, compute from trusted flows. |
-| Metrics field contains real customer email | Data minimization/control failure. |
-| Group-by category totals exceed overall | Expected non-additivity explained in dashboard. |
-| New source system imported without IDs | Quarantine/dedup review, không inflate headline. |
-| Expiry timezone converted incorrectly | Effective-at boundary tests detect error. |
-| Month boundary crosses timezone offset | Reporting uses explicit ZoneId/period rules. |
-| Exception granted after effectiveFrom | Approved exposure starts no earlier than approval. |
-| Exception with conditions failed but nominally approved | Show nominal active and condition failure separately. |
-| Exception risk tier changed last week | Historical grouping uses effective risk version. |
-| Data pipeline sync delayed | Dashboard STALE_DATA flag and source watermark. |
-| Exception remediated via field projection | Closure requires observed payload/rights evidence. |
+| Exception approved and currently effective | Active count +1 per unique `exceptionRef`. |
+| Request in `DRAFT` status | Excluded from active/approved counts. |
+| Request `REQUESTED`/`PENDING` | Pending request count +1; active unchanged. |
+| Request `REJECTED` | Tracked in rejected flow metrics, not approved. |
+| Approved today, effective next week | Future-approved; inactive at T. |
+| Effective start equals T exactly | Active if approved and unrevoked/unclosed. |
+| Effective end equals T exactly | Inactive under half-open interval semantics. |
+| Revoked prior to effective end | Inactive at and after `revokedAt`. |
+| Closed after remediation | Inactive at and after `closedAt`. |
+| Closed while tasks/copies remain unverified | Governance shows improper closure; data quality/finding flagged. |
+| One exception spans three categories | Grand total stays 1; category counts overlap. |
+| One exception carries five remediation tasks | Active count stays 1; task count tracked separately. |
+| Duplicate imported ticket IDs across tools | Canonical ID deduplication prevents double-counting. |
+| Identical titles across distinct tenants/recipients | Decisions never auto-merged. |
+| Renewal approved for same canonical scope | Renewal events increment; active snapshot remains 1. |
+| Two overlapping effective segments | Data quality gate FAILS; exception-days never double-counted. |
+| Late revocation arrives post-publication | Historical restatement / versioned snapshot correction. |
+| Duplicate `eventId` delivered twice | Idempotent ingestion. |
+| Delayed older approval arrives post-revocation | Must not re-activate current exception state. |
+| Approval lacks authorized approver | Unverified; not counted as effective-approved. |
+| Approved purpose mismatches runtime action | Unauthorized deviation counted; uncovered by waiver. |
+| `CONTACT_RELAY` exception used for raw export | Scope violation/containment; never counted under valid approvals. |
+| Core SaaS exception extended silently to AI subprocessor | New recipient needs review; prior scope stays narrow. |
+| Service account holds privilege post-expiry | `expired-with-use` / access finding. |
+| Compensating control named yet untested | Unverified control coverage; does not PASS. |
+| Compensating control test fails mid-window | Condition-failure flagged; restrict actions and follow up. |
+| Valid legal hold without policy deviation | Not automatically counted as an exception. |
+| Retention extended past approved purpose | Exception only if authorized; otherwise violation. |
+| Backups held under approved retention | Not automatically logged as an exception. |
+| Backup restore resurrects deleted records | Lifecycle failure beyond exception counts alone. |
+| QA stores production-derived data outside scope | Finding/deviation; never downgrade data sensitivity. |
+| APM captures raw PII unexpectedly | Violation; zero retroactive auto-approval. |
+| Vendor attestation alone | Evidence graded `ATTESTED`, not direct verified. |
+| Source classification upgraded post-approval | Triggers scope/risk re-evaluation. |
+| Policy control version updated | Stale approvals require review; history preserved. |
+| Unknown data-flow inventory | Coverage gap; zero count never proves safety. |
+| Eligible flow denominator = 0 | Rate displays `N/A`, never 0%. |
+| Broken denominator counts only registered exceptions | Quality FAILS; compute from trusted flows. |
+| Metric field leaks real customer email | Data minimization/control failure. |
+| Category breakdown sums exceed grand total | Expected non-additivity documented on dashboard. |
+| New source imported lacking IDs | Quarantine for dedup review; avoid inflating headline. |
+| Incorrect expiry timezone conversion | Boundary tests catch misalignment. |
+| Month boundary crosses timezone offset | Reports apply explicit `ZoneId`/period bounds. |
+| Approval granted after `effectiveFrom` | Approved exposure begins no earlier than approval. |
+| Nominally approved exception with failed conditions | Display nominal active and condition failures separately. |
+| Risk tier updated last week | Historical groupings retain effective risk versions. |
+| Data pipeline sync lags | Dashboard shows `STALE_DATA` flag and watermark. |
+| Exception remediated via field projection | Closure demands observed payload/privilege proof. |
 | Closure leaves vendor copies unmanaged | Copy disposition backlog remains; no all-data-gone claim. |
-| Incident discovered from unapproved export | Count incident/violation separately from approved exceptions. |
-| Business leader wants all exceptions removed from metric | Cannot hide history; record valid closure or correction. |
-| New privacy purpose requires different legal review | Risk approval alone does not authorize new processing. |
-| Metric definition changes between quarters | Version/annotation/restatement before comparison. |
+| Incident uncovered from unsanctioned export | Track incident/violation apart from approved exceptions. |
+| Executive asks to purge all exceptions from history | History preserved; log valid closures or corrections. |
+| New privacy purpose triggers separate legal review | Risk waiver alone cannot authorize new processing. |
+| Metric definition changes between quarters | Version/annotate/restate prior to comparison. |
 
-### Bốn tầng kiểm thử
+### Four testing layers
 
-**Data contract tests** kiểm schema/IDs/intervals; **calculation tests** kiểm truth table active/count/rates; **runtime policy tests** kiểm actual egress và compensating controls; **operational tests** kiểm late events, coverage/freshness, dashboards, approvals và alerts. Một SQL unit test PASS không chứng minh nguồn GRC đã nhập đầy đủ.
+**Data contract tests** check schemas/IDs/intervals; **calculation tests** validate active/count/rate truth tables; **runtime policy tests** test actual egress and compensating controls; **operational tests** check late events, coverage/freshness, dashboards, approvals, and alerts. Passing a SQL unit test never proves GRC sources ingested completely.
 
-### Data synthetic cho test matrix
+### Synthetic test data
 
-Tạo **exceptionRefs, tenantRefs, fake services, policyRefs và timestamps** không có PII thật. Positive/negative tests cần cả **unauthorized action, false approval claim, duplicate/late events, invalid effective window và unknown vendor path**.
+Construct **`exceptionRef`s, `tenantRef`s, mock services, `policyRef`s, and timestamps** free of real PII. Include negative tests for **unauthorized actions, forged approval claims, duplicate/late events, invalid effective windows, and unknown vendor paths**.
 
-## 44. Runbook khi chỉ số bất thường hoặc một ngoại lệ bị dùng sai
+## 44. Runbook for metric anomalies or exception misuse
 
-Khi thấy **count giảm đột ngột, active exception dùng ngoài scope, expiry bypass hoặc high-risk controls không đạt**, cần điều tra cả **data quality** lẫn **runtime exposure**.
+When encountering **sudden count drops, out-of-scope active usage, expiry bypasses, or failing high-risk controls**, investigate both **data quality** and **runtime exposure**.
 
-### Quy trình 10 bước
+### 10-step procedure
 
-1. **Triage metric anomaly:** xác định metric contract version, as-of, source watermark, observed spike/drop, cohort/policy/owner.
-2. **Check data pipeline:** ingestion lag, missing source events, duplicate aliases, failed joins, dropped owner IDs, policy version drift.
-3. **Reconstruct event history:** approval/renewal/revoke/close, effective times, event versions, corrections và authority.
-4. **Verify scope:** exact fields, tenant, purpose, action, recipient, environment, vendor/subprocessor, region và applicable policy.
-5. **Inspect runtime:** OAuth grants, API payload, export/download, logs, AI tool calls, copy/backup lifecycle. Dùng synthetic probes khi có thể.
-6. **Contain actual misuse:** disable affected egress/feature/privilege hoặc restricted fallback theo approved incident controls.
-7. **Classify finding:** data-quality issue, ineffective control, unauthorized deviation, incident candidate hay legitimate new exception request.
-8. **Correct measurement:** backfill/restate lịch sử với revision log; không âm thầm thay số kỳ trước.
-9. **Remediate root cause:** remove excess fields, update policy enforcement, shorten scopes, revoke expired grants, resolve vendor copies.
-10. **Verify and close:** source-to-sink tests/evidence, owners, current policy scope, follow-up alert/threshold review và outstanding limitations.
+1. **Triage metric anomaly:** confirm metric contract version, as-of timestamp, source watermarks, spike/drop pattern, cohort, policy, and owners.
+2. **Check data pipeline:** inspect ingestion lag, missing source events, duplicate aliases, failed joins, dropped owner IDs, and policy version drift.
+3. **Reconstruct event history:** review approval/renewal/revoke/closure events, effective times, event versions, corrections, and authority.
+4. **Verify scope:** inspect exact fields, tenants, purposes, actions, recipients, environments, vendors/subprocessors, regions, and policy rules.
+5. **Inspect runtime:** check OAuth grants, API payloads, exports/downloads, logs, AI tool calls, and copy/backup lifecycles using synthetic probes where possible.
+6. **Contain active misuse:** disable affected egress/features/privileges or apply restricted fallbacks under authorized incident controls.
+7. **Classify finding:** distinguish data-quality defect, ineffective control, unauthorized deviation, incident candidate, or valid new exception request.
+8. **Correct measurement:** backfill/restate history with revision logs rather than silently altering prior numbers.
+9. **Remediate root cause:** remove excess fields, enforce projections/masking, narrow scopes, revoke expired grants, and reconcile vendor copies.
+10. **Verify and close:** confirm source-to-sink evidence, owners, current policy alignment, updated alerts/thresholds, and remaining limitations.
 
-### Không sửa count bằng cách đổi tên finding thành exception
+### Never massage counts by relabeling findings as exceptions
 
-Nếu hành vi đã xảy ra **không có approval đúng thời điểm**, đó vẫn là **unauthorized deviation** trong historical record. Việc sau đó phê duyệt một workflow tương lai không đổi quá khứ; reporting phải giữ cả **historical incident/finding** và **new approved exception** nếu có.
+If behavior occurred **without timely approval**, it stays an **unauthorized deviation** in historical records. Approving a future workflow later never changes history; reports retain both **historical incident/finding records** and any **new prospective exception**.
 
-### Kết luận kỹ thuật có giới hạn
+### Bounded technical conclusions
 
-Ghi **metric corrected/reconciled**, **approved scope restored**, **runtime egress verified**, **vendor provider-attested**, **copy disposition pending** như các kết quả riêng. Không khẳng định security/compliance hoàn chỉnh vì dashboard count trở lại dưới một ngưỡng tự đặt.
+Report **`metric corrected/reconciled`, `approved scope restored`, `runtime egress verified`, `vendor provider-attested`, and `copy disposition pending`** separately. Never claim total security or compliance merely because a dashboard figure fell below an internal threshold.
 
-## 45. Bài tập tình huống: dashboard Policy exception count của nền tảng thương mại điện tử
+## 45. Case study: Policy exception count dashboard for an e-commerce platform
 
-Một doanh nghiệp vận hành hệ thống **Spring Boot + PostgreSQL + Kafka/CDC + Redis + warehouse + SaaS hỗ trợ khách hàng**. Team Data Protection thống nhất chính sách mặc định **field-level classification, approved purposes, narrow data sharing, masking, scoped IAM, retention/deletion theo record class và không dùng production PII trong untrusted QA**. Do một số hạn chế kỹ thuật tạm thời, các team xin exceptions qua risk governance.
+An enterprise runs **Spring Boot + PostgreSQL + Kafka/CDC + Redis + data warehouse + SaaS customer support**. Its Data Protection team establishes baselines requiring **field-level classification, approved purposes, narrow data sharing, masking, scoped IAM, record-class retention/deletion, and zero production PII in untrusted QA**. Facing short-term technical constraints, teams request exceptions via risk governance.
 
-### Bối cảnh và các nguồn dữ liệu
+### Context and data sources
 
 ~~~text
 Current audit setup:
@@ -1661,266 +1661,266 @@ Exception reporting:
   no event time reconstruction or compensating-control assurance filter
 ~~~
 
-### Canonical records và timeline
+### Canonical records and timeline
 
-Các ngày trong bảng tính theo **UTC 00:00** trừ khi nêu riêng; D1 nghĩa là ngày 01/12/2026 và snapshot đo lúc **12:00 UTC ngày D1**.
+All table dates denote **00:00 UTC** unless noted; D1 denotes **2026-12-01**, with the snapshot measured at **12:00 UTC on D1**.
 
-| Ref | First approved | Effective interval / event | State tại D1 12:00 | Scope/risk |
+| Ref | First approved | Effective interval / event | State at D1 12:00 | Scope/risk |
 | --- | --- | --- | --- | --- |
-| **EX-A** | 01/11 | [02/11, 10/12) | ACTIVE, controls verified | CONTACT relay, MODERATE |
-| **EX-B** | 05/11 | [05/11, 30/11) | EXPIRED | Temporary raw log capture, MODERATE |
-| **EX-C** | Chưa approve | REQUESTED từ 20/11 | PENDING | Future identity export request |
-| **EX-D** | 06/11 | [05/12, 20/12) | APPROVED_FUTURE | QA migration, LOW |
-| **EX-E** | 01/10 | [01/10, 15/12); REVOKED 25/11 | REVOKED | IAM temporary admin, HIGH |
-| **EX-F** | 07/11 | [08/11, 08/12); control FAIL 27/11 | NOMINALLY_ACTIVE, CONDITION_FAILED | CONTACT raw view, HIGH |
-| **EX-G** | 03/10 | [03/10, 01/01/2027); CLOSED 29/11 | CLOSED | Backup migration, MODERATE |
-| **EX-H** | 15/11 | [16/11, 02/12); approved extension 29/11 for [02/12, 09/12) | ACTIVE; one renewal event | CONTACT + LOCATION, MODERATE |
-| **EX-I** | 20/11 | [20/11, 28/11); raw export observed 30/11 | EXPIRED + USE_AFTER_EXPIRY | Third-party export, HIGH |
-| **EX-J** | 15/10 | [15/10, 01/12) | EXPIRED | Monitoring exception, LOW |
-| **EX-K** | 25/11 | [28/11, 18/12) | ACTIVE, controls verified | IDENTITY limited review, CRITICAL |
+| **EX-A** | 01/11 | [02/11, 10/12) | `ACTIVE`, controls verified | `CONTACT` relay, `MODERATE` |
+| **EX-B** | 05/11 | [05/11, 30/11) | `EXPIRED` | Temporary raw log capture, `MODERATE` |
+| **EX-C** | Unapproved | `REQUESTED` since 20/11 | `PENDING` | Future identity export request |
+| **EX-D** | 06/11 | [05/12, 20/12) | `APPROVED_FUTURE` | QA migration, `LOW` |
+| **EX-E** | 01/10 | [01/10, 15/12); `REVOKED` 25/11 | `REVOKED` | IAM temporary admin, `HIGH` |
+| **EX-F** | 07/11 | [08/11, 08/12); control FAIL 27/11 | `NOMINALLY_ACTIVE`, `CONDITION_FAILED` | `CONTACT` raw view, `HIGH` |
+| **EX-G** | 03/10 | [03/10, 01/01/2027); `CLOSED` 29/11 | `CLOSED` | Backup migration, `MODERATE` |
+| **EX-H** | 15/11 | [16/11, 02/12); extension approved 29/11 for [02/12, 09/12) | `ACTIVE`; one renewal event | `CONTACT` + `LOCATION`, `MODERATE` |
+| **EX-I** | 20/11 | [20/11, 28/11); raw export observed 30/11 | `EXPIRED` + `USE_AFTER_EXPIRY` | Third-party export, `HIGH` |
+| **EX-J** | 15/10 | [15/10, 01/12) | `EXPIRED` | Monitoring exception, `LOW` |
+| **EX-K** | 25/11 | [28/11, 18/12) | `ACTIVE`, controls verified | `IDENTITY` limited review, `CRITICAL` |
 
-### Các dữ kiện bổ sung
+### Additional facts
 
-1. EX-A có **hai remediation tasks và ba evidence records**; EX-H có **hai data categories và hai active flow mappings**. COUNT(*) sau JOIN tạo nhiều rows.
-2. EX-F đang được GRC hiển thị ACTIVE, nhưng masking runtime test đã FAIL từ 27/11. IAM vẫn có thể đọc raw contacts.
-3. EX-I vẫn được dùng để gửi raw customer export ngày 30/11 dù effectiveUntil 28/11.
-4. EX-H đã được gia hạn, nhưng **extension segment bắt đầu 02/12**, không overlap segment đầu.
-5. EX-K có evidence verified trong một use case cụ thể; label nguồn IDENTITY vẫn RESTRICTED.
-6. Ba suspected sinks chưa có authoritative flowRef; một sink có thể là AI subprocessor mới.
-7. Vendor assurance report là **PROVIDER_ATTESTED** cho backup disposal, không có direct physical erasure proof.
-8. Team A đề xuất “đóng” EX-B bằng cách xóa ticket, trong khi raw logs vẫn ở vendor.
-9. Security team muốn báo **active exceptions = 23**, bằng COUNT(*) từ bảng JOIN; business owner muốn giảm KPI bằng cách đổi EX-F sang CLOSED mà chưa sửa access.
-10. Một request EX-C chưa được phê duyệt nhưng developer đã bật feature thử nghiệm sử dụng real production records.
+1. EX-A has **two remediation tasks and three evidence records**; EX-H spans **two data categories and two active flow mappings**. `COUNT(*)` over JOINs inflates rows.
+2. GRC lists EX-F as `ACTIVE`, yet its runtime masking test `FAIL`ed on Nov 27. IAM still reads raw contacts.
+3. EX-I was used to send a raw customer export on Nov 30 despite `effectiveUntil` on Nov 28.
+4. EX-H was renewed, yet the **extension segment begins Dec 02** with zero overlap against the initial segment.
+5. EX-K holds verified evidence for a narrow workflow; the source `IDENTITY` label remains `RESTRICTED`.
+6. Three suspected sinks lack authoritative `flowRef`s; one may be a new AI subprocessor.
+7. Vendor assurance is **`PROVIDER_ATTESTED`** for backup disposal, lacking direct physical erasure proof.
+8. Team A proposes “closing” EX-B by deleting its ticket while raw logs stay at the vendor.
+9. The security team plans to report **`active exceptions = 23`** via `COUNT(*)` over joined tables; a business owner wants to shrink KPIs by flipping EX-F to `CLOSED` without changing access.
+10. Despite EX-C still awaiting approval, a developer enabled the experimental feature using real production records.
 
-### Yêu cầu bài tập
+### Exercise questions
 
-1. Xác định **canonical counting unit** và lý do COUNT(*)=23 không dùng làm active count.
-2. Tính **active nominal approved count** tại 01/12 12:00 UTC.
-3. Tính **active with verified effective conditions**, **condition-failed** và **active HIGH/CRITICAL**.
-4. Tính **first-approved exceptions trong tháng 11**, **approved renewal events** và **pending requests**.
-5. Tính **expired-status count**, **revoked count** và **closed count** tại snapshot.
-6. Tính **exceptions có observed use-after-expiry** và phân biệt với expired count.
-7. Tính **exception-days trong kỳ tháng 11**, với đơn vị 24 giờ, từ intervals/closure/revoke đã cho; không cộng thời gian trước first approval.
-8. Tính **exception-flow rate** nếu 4 active exceptions trải trên tổng **5 distinct observed flows** trong 40 eligible flows.
-9. Nêu vì sao **3 suspected sinks** ảnh hưởng confidence của tỷ lệ nhưng không tự thêm vào denominator.
-10. Giải thích vì sao **CONTACT + LOCATION** theo nhóm có thể tổng lớn hơn total exceptions.
-11. Đề xuất **metric contract/YAML và SQL** cho first approval, active, extension, exception-days, overdue và event-time reconstruction.
-12. Phân loại **EX-C feature used before approval, EX-F control failure, EX-I after-expiry use** là violation/finding/incident candidate nào.
-13. Thiết kế **runtime containment** cho EX-F và EX-I mà không cần lộ raw customer data.
-14. Giải thích **EX-B raw logs còn ở vendor** ảnh hưởng closure và per-copy disposition thế nào.
-15. Xác định **review authority** cho EX-K và tại sao một approval không hạ nhãn IDENTITY.
-16. Đề xuất dashboard chứa **risk count, aging, owner, evidence freshness, unknown flows**, và hợp lý hóa mục tiêu giảm count.
-17. Viết bộ **synthetic test fixtures** cho effective interval boundaries, revocation, overlapping segments, missing approval và late events.
-18. Nêu các **limits of assurance** trước khi báo cáo cho quản lý.
+1. Identify the **canonical counting unit** and why `COUNT(*)=23` is invalid for active count.
+2. Compute **active nominal approved count** at 01/12 12:00 UTC.
+3. Compute **active with verified effective conditions**, **condition-failed**, and **active HIGH/CRITICAL**.
+4. Compute **first-approved exceptions in November**, **approved renewal events**, and **pending requests**.
+5. Compute **expired-status count**, **revoked count**, and **closed count** at snapshot.
+6. Compute **exceptions with observed use-after-expiry** and distinguish from expired counts.
+7. Compute **exception-days in November** in 24-hour days from the given intervals/closures/revocations, excluding time before first approval.
+8. Compute **exception-flow rate** if the 4 active exceptions cover **5 distinct observed flows** out of 40 eligible flows.
+9. Explain how **3 suspected sinks** affect rate confidence without auto-entering the denominator.
+10. Explain why **`CONTACT + LOCATION`** category counts can sum higher than total exceptions.
+11. Propose **metric contract YAML and SQL** for first approvals, active stock, extensions, exception-days, overdue items, and event-time reconstruction.
+12. Classify **EX-C pre-approval feature use, EX-F control failure, and EX-I post-expiry use** across violations/findings/incident candidates.
+13. Design **runtime containment** for EX-F and EX-I without exposing raw customer data.
+14. Explain how **EX-B raw logs remaining at the vendor** affect closure and per-copy disposition.
+15. Identify **review authority** for EX-K and why approval does not downgrade the `IDENTITY` label.
+16. Design a dashboard displaying **risk counts, aging, owners, evidence freshness, and unknown flows**, aligning incentives cleanly.
+17. Write **synthetic test fixtures** covering interval boundaries, revocations, overlapping segments, missing approvals, and late events.
+18. State **limits of assurance** prior to executive reporting.
 
-## 46. Hướng giải tham khảo và tính toán chi tiết
+## 46. Reference solutions and detailed calculations
 
-### Bước 1 – Chốt counting grain
+### Step 1 – Lock down counting grain
 
-Đếm **DISTINCT canonical exceptionRef** cho active count; JOIN sang tasks/categories/evidence chỉ là enrichment. Dùng **approval event IDs** cho extension count, **requestRef** cho pending requests và **deviationRef** cho unauthorized runtime observations. Một EX-H liên quan hai category nhưng chỉ là **một exception ở tổng**.
+Count **`DISTINCT` canonical `exceptionRef`** for active counts; join tasks/categories/evidence strictly for enrichment. Use **approval event IDs** for renewal counts, **`requestRef`** for pending requests, and **`deviationRef`** for unauthorized runtime observations. EX-H spans two categories yet counts as **one overall exception**.
 
-### Bước 2 – Snapshot tại 01/12 12:00 UTC
+### Step 2 – Snapshot at 01/12 12:00 UTC
 
-| Nhóm | Thành viên | Kết quả |
+| Group | Members | Count |
 | --- | --- | --- |
 | **Nominally active** | EX-A, EX-F, EX-H, EX-K | **4** |
 | **Active with verified controls** | EX-A, EX-H, EX-K | **3** |
-| **Nominal active nhưng failed condition** | EX-F | **1** |
+| **Nominally active yet failed condition** | EX-F | **1** |
 | **Active HIGH/CRITICAL** | EX-F (HIGH), EX-K (CRITICAL) | **2** |
 | **Expired** | EX-B, EX-I, EX-J | **3** |
 | **Revoked** | EX-E | **1** |
 | **Closed** | EX-G | **1** |
 | **Approved future** | EX-D | **1** |
 | **Pending request** | EX-C | **1** |
-| **Observed use after expiry** | EX-I | **1 exception**, observation riêng |
+| **Observed use after expiry** | EX-I | **1 exception**, separate observation |
 
-Không tính EX-D vào active dù đã approved, vì effective start chưa tới. EX-H vẫn active vào 01/12 theo segment đầu, còn extension chỉ có hiệu lực từ 02/12. EX-F vẫn xuất hiện trong **nominal active count** nhưng không thuộc **active with verified effective conditions**, đồng thời cần policy enforcement restrict.
+Exclude EX-D from active despite approval because effective start lies in the future. EX-H stays active on Dec 01 under its first segment while its extension begins Dec 02. EX-F remains in **nominal active count** yet drops out of **active with verified effective conditions**, triggering mandatory access restriction.
 
-### Bước 3 – Approval flow tháng 11
+### Step 3 – November approval flow
 
-**First approvals** trong kỳ tháng 11 là **EX-A, EX-B, EX-D, EX-F, EX-H, EX-I, EX-K → 7 unique exceptions**. EX-E, EX-G, EX-J được approve lần đầu từ tháng 10. EX-C là request chưa approve. **EX-H có một approved extension event trong tháng 11 → renewal events = 1**, không cộng thành exception thứ 8.
+**First approvals** in November are **EX-A, EX-B, EX-D, EX-F, EX-H, EX-I, EX-K → 7 unique exceptions**. EX-E, EX-G, and EX-J were first approved in October. EX-C remains unapproved. **EX-H logged one approved extension event in November → renewal events = 1**, never counted as an eighth exception.
 
-### Bước 4 – Exception-days tháng 11
+### Step 4 – November exception-days
 
-Với interval [01/11 00:00, 01/12 00:00) và mỗi ngày=24h:
+Over `[01/11 00:00, 01/12 00:00)` at 24h/day:
 
-| Ref | Nominal approved active overlap trong tháng 11 | Số exception-days |
+| Ref | Nominal approved active overlap in Nov | Exception-days |
 | --- | --- | ---: |
 | EX-A | 02/11 → 01/12 | 29 |
 | EX-B | 05/11 → 30/11 | 25 |
-| EX-C | Chưa approve | 0 |
-| EX-D | Chưa effective | 0 |
-| EX-E | 01/11 → revoke 25/11 | 24 |
-| EX-F | 08/11 → 01/12 (nominal approval; condition FAIL riêng) | 23 |
-| EX-G | 01/11 → close 29/11 | 28 |
+| EX-C | Unapproved | 0 |
+| EX-D | Not yet effective | 0 |
+| EX-E | 01/11 → revoked 25/11 | 24 |
+| EX-F | 08/11 → 01/12 (nominal approval; control FAIL tracked separately) | 23 |
+| EX-G | 01/11 → closed 29/11 | 28 |
 | EX-H | 16/11 → 01/12 | 15 |
 | EX-I | 20/11 → 28/11 | 8 |
 | EX-J | 01/11 → 01/12 | 30 |
 | EX-K | 28/11 → 01/12 | 3 |
-| **Tổng** | **Non-overlapping nominal intervals** | **185** |
+| **Total** | **Non-overlapping nominal intervals** | **185** |
 
-**Kiểm tra phép cộng:** 29 + 25 + 24 + 23 + 28 + 15 + 8 + 30 + 3 = **185 exception-days**. Trong hệ thống thật, nên đối chiếu phép tính bằng SQL và independent oracle để phát hiện sai lệch ở interval boundaries, không chỉ tin vào bảng tính thủ công.
+**Arithmetic check:** 29 + 25 + 24 + 23 + 28 + 15 + 8 + 30 + 3 = **185 exception-days**. In real pipelines, cross-check via SQL and an independent oracle to catch interval boundary bugs rather than trusting hand spreadsheets.
 
-EX-F vẫn được tính **23 nominal exception-days**, song các ngày sau control FAIL phải xuất hiện trong **condition-failed exposure**. EX-I thực hiện raw export sau expiry là **unauthorized use**, không cộng giờ trái phép vào **approved exception-days**.
+EX-F accrues **23 nominal exception-days**, while post-failure days appear under **condition-failed exposure**. EX-I's raw export post-expiry constitutes **unauthorized use** and adds zero hours to **approved exception-days**.
 
-### Bước 5 – Normalize theo observed flows
+### Step 5 – Normalize against observed flows
 
-Giả sử 4 active exceptions ảnh hưởng **5 distinct observed flows** trong 40 eligible observed flows:
+With 4 active exceptions touching **5 distinct observed flows** among 40 eligible observed flows:
 
 \[
 \mathrm{ExceptionFlowRate}=\frac{5}{40}=0.125=12.5\%
 \]
 
-Đây là **tỷ lệ flows nằm trong approved exception scopes**, không phải tỷ lệ incidents hay data breach. **3 suspected sinks** là **unknown inventory coverage**; cần điều tra trước khi khẳng định phần trăm toàn hệ thống. Nếu thêm flows, mẫu số và việc đối chiếu approved scope phải được cập nhật có version.
+This measures the **share of observed flows operating inside approved exception scopes**, not an incident or breach rate. **3 suspected sinks** represent **unknown inventory coverage** requiring discovery before generalizing percentages system-wide. Adding flows later requires versioned denominator and scope reconciliation.
 
-### Bước 6 – Action với EX-C, EX-F, EX-I
+### Step 6 – Actions for EX-C, EX-F, EX-I
 
-- **EX-C:** yêu cầu chưa được approve nhưng real production records đã xử lý: **unauthorized deviation/possible incident**. Contain feature, inventory recipients/copies, xác minh affected data và không retrospective-approve.
-- **EX-F:** approval còn thời gian nhưng **mandatory masking control failed**. Restrict raw contact access/egress, phối hợp security/owner và retest source-to-sink; ghi **condition-failure** riêng, không hide record khỏi active count.
-- **EX-I:** use-after-expiry trong raw export. Revoke feature/credentials, investigate exposure/copies, ghi **expired-with-use violation** và follow up recipient; không tự tăng approved exception count.
+- **EX-C:** unapproved request processing real production records → **unauthorized deviation / incident candidate**. Disable feature, inventory recipients/copies, verify impacted records, and reject retroactive approval.
+- **EX-F:** active timeframe yet **mandatory masking failed**. Restrict raw contact reads/egress, fix serialization with owners, re-test source-to-sink, and track **condition-failure** separately without hiding the active record.
+- **EX-I:** post-expiry raw export → revoke feature/credentials, assess exposure/copies, log **`expired-with-use` violation**, and follow up with recipients without incrementing approved exception counts.
 
-### Bước 7 – Closure evidence cho EX-B và EX-K
+### Step 7 – Closure evidence for EX-B and EX-K
 
-EX-B hết hạn không đồng nghĩa **vendor đã xóa raw logs**. Cần map stores/copies, retention/valid holds, provider evidence, no-serving/test/attestation limitations; **không xóa ticket để giấu lịch sử**. EX-K là exception liên quan dữ liệu IDENTITY với scope hẹp: phải có **data owner, privacy/security/risk authority** phù hợp và controls verified; source classification vẫn giữ RESTRICTED.
+EX-B's expiration does not mean the **vendor purged raw logs**. Map copy stores, retention/valid holds, vendor evidence, no-serving verification, and attestation limits; **never delete tickets to bury history**. EX-K touches narrow-scope `IDENTITY` data requiring **data owner, privacy/security/risk authorities**, verified controls, and preserved `RESTRICTED` source labels.
 
-### Bước 8 – Dashboard và kết luận
+### Step 8 – Dashboard and conclusion
 
-Hiển thị **active=4, condition-verified=3, high/critical-active=2, expired=3, after-expiry-use=1, pending requests=1, first-approved-in-Nov=7, renewal-events=1, exception-days=185, observed-flow rate=12.5%**, kèm **3 suspected unknown sinks** và vendor evidence limits. Dashboard phải ghi **as-of, time zone, contract version, data freshness và source coverage**.
+Display **`active=4, condition-verified=3, high/critical-active=2, expired=3, after-expiry-use=1, pending requests=1, first-approved-in-Nov=7, renewal-events=1, exception-days=185, observed-flow rate=12.5%`**, paired with **3 suspected unknown sinks** and vendor evidence limits. Include **`asOf`, timezone, contract version, data freshness, and source coverage**.
 
-**Không coi count giảm là thành công** nếu giảm do xóa record GRC, đổi policy không được phê duyệt, thiếu ingest hoặc chuyển một active exception thành CLOSED trong khi quyền runtime vẫn mở. Chỉ closure có **effective control remediated + verification + disposition/copy review** mới hỗ trợ kết luận cải thiện rủi ro.
+**Never celebrate shrinking counts** achieved by deleting GRC rows, loosening policy without authorization, broken ingestion, or marking active waivers `CLOSED` while runtime grants stay live. Only closures backed by **effective control remediation + verification + copy disposition reviews** demonstrate genuine risk reduction.
 
-## 47. Anti-pattern và sai lầm phổ biến khi đo Policy exception count
+## 47. Common anti-patterns and pitfalls when measuring Policy exception count
 
-| Anti-pattern | Vì sao gây sai hoặc che rủi ro | Cách cải thiện |
+| Anti-pattern | Why it misleads or hides risk | Improvement |
 | --- | --- | --- |
-| Đếm mọi Jira ticket là exception | Request/review/rejected có thể chưa được approve | Canonical exception identity và state filter. |
-| Đếm COUNT(*) sau JOIN nhiều bảng | Nhiều categories/tasks nhân số dòng | DISTINCT đúng grain và bridge tables. |
-| Một approval chứa nhiều controls thành nhiều exceptions | Lẫn số control với quyết định scope | Count unique exceptionRef, đo controls riêng. |
-| Một exception nhiều tenants được xem là ít rủi ro vì count=1 | Scope rộng ảnh hưởng lớn | Breadth/population/recipient metrics. |
-| Gộp tất cả dưới “waiver” | Incident/violation/hold khác approved exception | Tách taxonomy, giữ liên kết. |
-| Duyệt ngoại lệ sau sự cố rồi sửa lịch sử | Hợp thức hóa hành vi trái policy hồi tố | Effective-time events, deviation history. |
-| Request pending được tính active | Chưa có authorization | Pending request metric riêng. |
-| Approved future được tính active | Approval chưa effective | Time window predicate. |
-| Expired vẫn tính active vì UI ghi APPROVED | Không xét effectiveUntil | [start,end) và revoke/close timestamps. |
-| Revoke bị bỏ qua do event đến trễ | Historical/current snapshot sai | Event-time ordering và reconciliation. |
-| Renewal tạo thêm một active exception | Lẫn approval event với canonical record | Extension event count riêng. |
-| Sửa expiry trong row mà không lưu approval version | Mất audit trail/khó xác minh | Versioned decision và immutable event. |
-| Chồng lấn intervals rồi cộng exception-days | Duration bị double-count | No-overlap hoặc union intervals. |
-| Đếm calendar days như 24-hour durations | Timezone/DST làm sai | Định nghĩa duration vs calendar-day riêng. |
-| Dùng metric currentState cho lịch sử | Không thấy lúc đã active trước revoke | Historical event replay. |
-| Lấy date ingestion thay event effective time | Late events dịch sai kỳ | EventAt/effectiveAt/recordedAt riêng. |
-| Không ghi timezone ở reporting period | Day/month boundaries sai | UTC storage + explicit ZoneId. |
-| 0 records = 0 risk | Nguồn metrics có thể thiếu | Coverage, freshness, unknown flows. |
-| Denominator từ số tickets | Sai đối tượng population | Eligible observed flows/control inventory. |
-| Mẫu số 0 trả 0% | Hiểu lầm không có exception | N/A và insufficient coverage. |
-| Đếm exceptions theo số records affected | Nhân số theo volume | Count và exposure/volume metrics riêng. |
-| Sum category subgroup = grand total | Một exception có nhiều categories | Non-additivity annotation. |
-| Count thấp vì scope approval quá rộng | Rủi ro lớn bị che | Scope validation, risk tiers, breadth. |
-| Trộn HIGH với LOW rồi target giảm 10% | Một HIGH có thể impact lớn | Risk distribution/conditions/aging. |
-| Risk score được xem như khách quan tuyệt đối | Weights/model có thể tùy ý | Versioned approved risk model và raw counts. |
-| Count tăng là kết luận governance tệ đi | Discovery tốt hơn có thể tìm thêm cases | Context source coverage và new flows. |
-| Count giảm do nới policy được gọi remediation | Không sửa controls thực tế | Closure reason và policy version diff. |
-| Nhãn CONFIDENTIAL bị hạ vì exception approved | Waiver không đổi content classification | Preserve source labels và output review. |
-| Waiver IAM được coi là actor authorization | Vẫn có tenant/action restrictions | Runtime IAM/action/tenant tests. |
-| Exception READ được áp cho EXPORT | Actions có rủi ro khác | Exact action/field/recipient matching. |
-| Approved internal use tự áp cho vendor AI | Recipient/subprocessor mới | New scope/feature review. |
-| Vendor có ISO/SOC nên compensation PASS | Report có scope/period/exceptions | Claim-to-evidence mapping. |
-| Config hiện “masking enabled” = verified | Serializer/logs có thể bypass | Synthetic payload egress tests. |
-| Expiry date ghi trong ticket là control hiệu lực | Runtime feature/credential có thể còn bật | Automatic restriction + verification. |
-| Closed exception nhưng OAuth read-all còn | Access vẫn vượt baseline | Closure gate kiểm effective privileges. |
-| Closed exception là data copies đã xóa hết | Vendor/backup/exports còn lưu | Per-copy disposition evidence. |
-| Legal hold mặc định là exception | Hold có thể thuộc chính sách bình thường | Track valid holds riêng. |
-| Retention lâu = luôn exception | Có thể là record-class requirement | Policy-specific classification. |
-| Dùng production PII trong dashboard | Metric tự tạo data-leak mới | Opaque IDs, aggregated dimensions. |
-| Export SOC report công khai để giải thích KPI | Lộ security posture/vendor confidential | Restricted evidence store/ref. |
-| Bỏ qua small-group disclosure | Một cohort có một subject/incident | Access/suppression và privacy review. |
-| Tắt alert do false positives | Có thể bỏ sót real data disclosure | Scoped suppression + detector tuning. |
-| Dùng exceptionRef do client gửi để bypass | Client tự claim permission | Server-side trusted policy/actor checks. |
-| Không xử lý policy version change | Approval không còn đúng baseline | Trigger reassessment và historical preservation. |
-| Dùng SQL COUNT mà không test truth table | Query chạy thành công vẫn có logic sai | Synthetic fixtures + independent oracle. |
-| Một provider letter được gọi verified physical purge | Attestation khác observation | Assurance states/limitations. |
-| Gia hạn vô hạn để giữ KPI active ổn định | Technical debt kéo dài | Escalate repeated renewals/root cause. |
-| Chỉ báo số lượng mà không có owner/action | Không ai giảm rủi ro | Review cadence, remediation và closure proof. |
+| Counting every Jira ticket as an exception | Requests/reviews/rejections lack approval | Canonical exception identity + state filters. |
+| Running `COUNT(*)` after multi-table JOINs | Multiple categories/tasks multiply rows | `DISTINCT` at proper grain and bridge tables. |
+| Splitting one multi-control waiver into many | Confuses control count with scope decision | Count unique `exceptionRef`; track controls separately. |
+| Viewing one multi-tenant exception as low risk because count=1 | Wide scope magnifies impact | Breadth/population/recipient metrics. |
+| Merging everything under “waiver” | Incidents/violations/holds differ from waivers | Separate taxonomy with clean links. |
+| Approving post-incident and rewriting history | Retroactively legalizes past violations | Effective-time events + deviation history. |
+| Counting pending requests as active | Lacks authorization | Separate pending request metric. |
+| Counting future-approved as active | Effective window has not started | Effective-time window predicate. |
+| Counting expired waivers as active because UI shows `APPROVED` | Ignores `effectiveUntil` | `[start, end)` plus revoke/close timestamps. |
+| Skipping late revocations | Corrupts current and historical snapshots | Event-time ordering and reconciliation. |
+| Treating renewals as extra active exceptions | Confuses approval events with canonical entities | Track extension events separately. |
+| Editing expiry in place without approval versions | Destroys audit trail | Versioned decisions and immutable events. |
+| Summing exception-days over overlapping intervals | Double-counts duration | No-overlap invariant or interval unions. |
+| Equating calendar days with 24-hour spans | Timezone/DST mismatches | Define duration vs calendar-day metrics clearly. |
+| Using `currentState` for historical reporting | Loses prior active windows pre-revocation | Historical event replay. |
+| Using ingestion date instead of effective event time | Late arrivals shift periods | Separate `eventAt`, `effectiveAt`, `recordedAt`. |
+| Omitting timezone on reporting periods | Misaligns day/month cutoffs | UTC storage + explicit display `ZoneId`. |
+| Treating 0 records as 0 risk | Metric pipelines miss sources | Coverage, freshness, unknown flows. |
+| Building denominators from ticket counts | Wrong population | Eligible observed flows/control inventories. |
+| Returning 0% on denominator = 0 | Implies zero exceptions erroneously | `N/A` and `insufficient coverage`. |
+| Scaling exception count by affected record count | Confuses volume with waiver decisions | Separate waiver counts from exposure/volume. |
+| Summing category subtotals into grand totals | Multi-category waivers overlap | Explicit non-additivity notes. |
+| Low counts due to overly broad approvals | Masks huge blast radii | Scope validation, risk tiers, breadth metrics. |
+| Averaging HIGH and LOW to chase a 10% cut | One HIGH waiver outweighs many LOWs | Risk distribution, conditions, and aging. |
+| Treating risk scores as absolute truth | Weights reflect judgment | Versioned approved models + raw counts. |
+| Concluding rising counts mean worse governance | Improved discovery surfaces legacy gaps | Pair with coverage and new-flow context. |
+| Calling policy-loosening drops “remediation” | Controls never improved | Closure reasons and policy version diffs. |
+| Downgrading `CONFIDENTIAL` labels on waiver approval | Waivers do not alter source sensitivity | Preserve source labels and review outputs. |
+| Treating IAM waivers as blanket actor authz | Tenant/action boundaries still govern | Runtime IAM/action/tenant checks. |
+| Stretching READ waivers to EXPORT | Export carries distinct risk | Exact action/field/recipient matching. |
+| Extending internal waivers silently to vendor AI | Introduces new recipient/subprocessor | Review new scopes and features. |
+| Letting ISO/SOC certs auto-pass compensating controls | Reports carry narrow scopes/periods/carveouts | Map claims to specific evidence. |
+| Treating config `"masking enabled"` as verified | Serializers/logs can leak | Synthetic payload egress tests. |
+| Assuming ticket expiry dates enforce runtime blocks | Features/keys may remain open | Automated enforcement + verification tests. |
+| Closing waivers while `read-all` OAuth persists | Access still exceeds baseline | Closure gates testing live privileges. |
+| Assuming closed exceptions mean all copies deleted | Vendor/backup/export copies survive | Per-copy disposition evidence. |
+| Labeling legal holds as exceptions by default | Holds often reflect standard policy | Track valid holds separately. |
+| Calling all long retention exceptions | May match record-class baselines | Policy-specific classifications. |
+| Putting production PII into dashboards | Measurement spawns new data leaks | Opaque IDs and aggregated dimensions. |
+| Attaching confidential vendor SOC reports publicly | Exposes posture/confidential terms | Restricted evidence vault/refs. |
+| Overlooking small-cell disclosures | Cohort isolates one subject/incident | Small-cell suppression and privacy reviews. |
+| Muting alerts due to noise | Misses genuine disclosures | Scoped suppression + detector tuning. |
+| Trusting client-sent `exceptionRef` to skip rules | Client self-declares exemptions | Server-side trusted policy/actor validation. |
+| Ignoring baseline policy version bumps | Stale waivers lose validity | Trigger reassessments while keeping history. |
+| Running SQL `COUNT` without truth-table tests | Buggy logic compiles cleanly | Synthetic fixtures + independent oracles. |
+| Calling a vendor letter verified physical purge | Attestation ≠ direct observation | Explicit assurance tiers and limits. |
+| Endless renewals to keep active KPI steady | Perpetuates technical debt | Escalate repeat extensions/root causes. |
+| Reporting numbers without owners or actions | Fails to reduce real risk | Review cadences, remediation, closure proof. |
 
-## 48. Checklist tự đánh giá và kết quả học tập
+## 48. Self-assessment checklist and learning outcomes
 
-### Định nghĩa và phạm vi metric
+### Metric definition and scope
 
-- Tôi phân biệt **exception request, approval, active exception, waiver, violation, incident, finding, risk acceptance và valid hold**?
-- Tôi xác định **canonical exceptionRef** thay vì đếm ticket rows?
-- Tôi phân biệt **exception count** với **data-flow count, approval event count, exception-days và affected record volume**?
-- Tôi biết **stock snapshot tại T** khác **new approvals/revocations trong kỳ P**?
-- Tôi định nghĩa **effective interval [start,end)** và sử dụng time zone nhất quán?
-- Tôi không tính **approved future, pending hoặc expired** vào active count?
-- Tôi giữ **approvalVersion, eventAt, recordedAt, effectiveAt**, không rewrite history?
-- Tôi có **current policy/control version** và lịch sử approval đối chiếu?
-- Tôi kiểm nhiều approvals/segments cùng exception không làm double-count?
-- Tôi có validation **no-overlap intervals** khi tính exception-days?
-- Tôi biết group-by many-to-many categories/recipients **không cộng trực tiếp ra grand total**?
-- Tôi có **test truth table** với boundary thời gian, revokedAt, closedAt, renewal và event đến trễ?
+- Did I separate **exception request, approval, active exception, waiver, violation, incident, finding, risk acceptance, and valid hold**?
+- Did I count **canonical `exceptionRef`** rather than raw ticket rows?
+- Did I distinguish **exception count** from **data-flow count, approval event count, exception-days, and affected record volume**?
+- Do I distinguish **point-in-time stock snapshots at T** from **new approvals/revocations across period P**?
+- Did I define **effective intervals `[start, end)`** under consistent timezones?
+- Did I exclude **approved-future, pending, and expired** items from active counts?
+- Did I preserve **`approvalVersion`, `eventAt`, `recordedAt`, and `effectiveAt`** without rewriting history?
+- Do I reconcile **current policy/control versions** against historical approval versions?
+- Did I verify multiple approvals/segments for one exception never double-count?
+- Did I enforce **non-overlapping intervals** when computing exception-days?
+- Do I recognize many-to-many categories/recipients **do not sum directly to grand totals**?
+- Did I build **truth-table tests** covering boundary timestamps, `revokedAt`, `closedAt`, renewals, and late events?
 
-### Governance, risk và evidence
+### Governance, risk, and evidence
 
-- Mỗi exception có **policy/control, scope, data owner, risk owner, approver authority, business reason**?
-- Scope có **service, environment, tenant, data category/fieldset, purpose, action, recipient/vendor, region**?
-- Tôi kiểm **approved scope không tự cấp IAM quyền vượt actor/tenant**?
-- Tôi không dùng exception để **hợp thức hóa hành vi trái baseline ở quá khứ**?
-- Tôi phân biệt **nominal approved active** và **active with verified effective conditions**?
-- Tôi có bằng chứng **compensating controls đang hoạt động**, không chỉ mô tả tên controls?
-- Tôi biết **self-attestation, independent assurance và scoped runtime tests** hỗ trợ claim khác nhau?
-- Tôi có **risk tier, impact/breadth/exposure time** song song với raw count?
-- Tôi không coi **0 exception** là compliance nếu inventory coverage thấp?
-- Tôi ghi **unknown flows, data freshness/watermark và denominator**?
-- Tôi không tự đặt một ngưỡng exception tối đa rồi gọi là nghĩa vụ pháp lý?
-- Gia hạn có **decision version mới, review reason, updated risk/control proof**?
-- Tôi kiểm **expiry/revoke thực sự chặn feature/permission** chứ không chỉ đổi status?
-- Tôi có remediation plan, target milestones, owner và closure evidence?
-- Tôi biết **policy baseline nới lỏng** có thể làm count giảm mà risk không giảm?
-- Tôi có separation of duties phù hợp giữa requester, approver, implementer và verifier?
+- Does every exception carry **policy/control, scope, data owner, risk owner, approver authority, and business rationale**?
+- Does scope specify **service, environment, tenant, data category/fieldset, purpose, action, recipient/vendor, and region**?
+- Did I verify **approved scope never grants IAM privileges crossing actor/tenant limits**?
+- Am I refusing to use exceptions to **retroactively legalize past baseline violations**?
+- Did I separate **nominal approved active** from **active with verified effective conditions**?
+- Do I verify **active compensating controls operate properly** rather than just listing control names?
+- Do I distinguish assurance scopes across **self-attestations, independent audits, and runtime tests**?
+- Do I show **risk tiers, breadth, and exposure durations** alongside raw counts?
+- Am I refusing to equate **0 exceptions** with compliance when inventory coverage is low?
+- Did I publish **unknown flows, freshness/watermarks, and denominators**?
+- Am I avoiding inventing arbitrary exception ceilings and labeling them statutory rules?
+- Do renewals record **new decision versions, review reasons, and refreshed risk/control proofs**?
+- Did I verify **expiry/revocation actually disables features/permissions** beyond status flips?
+- Are remediation plans, milestones, owners, and closure proofs recorded?
+- Do I understand **loosening baseline policies** lowers counts without lowering risk?
+- Do I enforce separation of duties across requesters, approvers, implementers, and verifiers?
 
-### Nội dung bảo vệ dữ liệu
+### Data protection substance
 
-- Tôi kiểm các ngoại lệ **classification/label propagation**, không tự hạ source label?
-- Tôi kiểm ngoại lệ **full field sharing, raw export, purpose reuse và AI features** theo recipient/action cụ thể?
-- Tôi kiểm các ngoại lệ **masking, tokenization, privileged access, OAuth scopes và bulk export**?
-- Tôi phân biệt **retention extension** với **valid record-class retention/legal hold**?
-- Tôi theo dõi **deletion/correction/restore restrictions** dù exception đã đóng?
-- Tôi có kiểm **logs, APM, CI, QA, production-derived fixtures và cloud backups** là các bản sao?
-- Tôi review **third-party SaaS/subprocessors/region/training/retention** theo feature/version thực?
-- Tôi không cho **vùng kiểm thử** tự hạ nhãn dữ liệu từ production?
-- Tôi không coi **provider deletion letter** là bằng chứng mọi physical copies đã bị xóa?
-- Tôi phân biệt **approved deviation** với **unapproved runtime action**?
-- Tôi có thực hiện **negative tenant/recipient/action tests** khi điều kiện exception yêu cầu?
+- Do I review **classification/label propagation waivers** without downgrading source sensitivity?
+- Do I govern exceptions for **full field sharing, raw exports, purpose reuse, and AI features** per exact recipient/action?
+- Do I govern **masking, tokenization, privileged access, OAuth scopes, and bulk exports**?
+- Do I distinguish **retention extensions** from **valid record-class retention and legal holds**?
+- Do I enforce **deletion/correction/restore limits** even after exceptions close?
+- Do I audit **logs, APM, CI, QA, production-derived fixtures, and cloud backups** as data copies?
+- Do I evaluate **third-party SaaS/subprocessors/regions/training/retention** per real feature and version?
+- Do I block **test environments** from downgrading production data classifications?
+- Am I avoiding calling **provider deletion letters** proof that all physical copies vanished?
+- Do I distinguish **approved deviations** from **unapproved runtime actions**?
+- Did I execute **negative tenant/recipient/action tests** where exception conditions demand?
 
-### Đo lường, SQL và vận hành
+### Measurement, SQL, and operations
 
-- Tôi có **metric contract versioned** ghi grain, filters, time window, denominator và quality checks?
-- Tôi có **canonical registry** và aliases để tránh double-count giữa GRC/IAM/Jira/SaaS?
-- Tôi có event history cho **approval, extension, revoke, close và correction**?
-- Tôi dùng **COUNT(DISTINCT canonical exceptionRef)** đúng nơi; không dùng COUNT(*) sau JOIN?
-- Tôi tính **exception-days** theo merged/non-overlapping approved effective intervals?
-- Tôi xử lý **approvalAt sau effectiveFrom** đúng, không tự retroactive?
-- Tôi có **SQL queries** để tìm overdue remediation, condition failures, after-expiry-use, duplicate events?
-- Tôi kiểm **source identity, scope, no-overlap, referential integrity, event idempotency và late arrival**?
-- Tôi có tests **Java/JUnit hoặc tương đương** cho boundary, duplicate và renewal?
-- Tôi biết dashboard cần **as-of, timezone, contract version, freshness, coverage và limitations**?
-- Tôi có **risk/category/service/vendor breakdown** mà không làm lộ PII?
-- Tôi có alert cho **expired-with-use, control failure, repeated renewal, unknown flow và stale metrics**?
-- Tôi có review cadence và **event-driven trigger** cho new field/vendor/AI/retention/incident?
-- Khi count bất thường, tôi biết **check pipeline → reconstruct history → inspect runtime → contain → reconcile → verify**?
-- Tôi không xóa/correct số lịch sử một cách âm thầm; restatement có **revision record**?
-- Tôi có thể giải thích vì sao **ít exceptions** đôi khi là do **detection coverage kém**?
-- Tôi có thể chỉ ra **mỗi con số bắt nguồn từ những exceptionRefs và evidence nào** trong đúng quyền truy cập?
+- Do I maintain a **versioned metric contract** fixing grain, filters, time windows, denominators, and quality gates?
+- Do I maintain a **canonical registry** with aliases eliminating cross-tool duplicates across GRC/IAM/Jira/SaaS?
+- Do I retain event histories for **approvals, extensions, revocations, closures, and corrections**?
+- Do I apply **`COUNT(DISTINCT canonical exceptionRef)`** properly rather than `COUNT(*)` over JOINs?
+- Do I compute **exception-days** across merged/non-overlapping approved intervals?
+- Do I handle **`approvedAt` after `effectiveFrom`** properly without silent retroactive credit?
+- Do I run **SQL queries** detecting overdue remediation, condition failures, use-after-expiry, and duplicate events?
+- Do I test **source identity, scope, non-overlap, referential integrity, event idempotency, and late arrivals**?
+- Do I maintain **Java/JUnit or equivalent tests** covering boundaries, duplicates, and renewals?
+- Do dashboards publish **as-of, timezone, contract version, freshness, coverage, and limitations**?
+- Do **risk/category/service/vendor breakdowns** omit raw PII?
+- Do alerts catch **expired-with-use, control failures, repeated renewals, unknown flows, and stale metrics**?
+- Do I enforce review cadences plus **event-driven triggers** for new fields/vendors/AI/retention/incidents?
+- On anomalies, do I execute **check pipeline → reconstruct history → inspect runtime → contain → reconcile → verify**?
+- Do historical restatements preserve **revision records** rather than silent edits?
+- Can I explain why **few exceptions** can stem from **weak detection coverage**?
+- Can I trace **every headline count back to exact `exceptionRef`s and evidence** under proper access controls?
 
-### Bốn nhóm artifact tối thiểu
+### Four minimum artifact groups
 
-1. **Exception inventory và policy scope:** canonical IDs, baseline/control versions, source classification, owner/approver, action/purpose/recipient/tenant, effective windows và risk tiers.
-2. **Event/evidence ledger:** request/approval/renewal/revoke/closure history, compensating controls, risk reviews, test results và limits của provider attestations.
-3. **Measurement implementation:** metric contract YAML, JSON events/snapshots, SQL catalog/queries, Java/JUnit reference tests, quality/denominator/time definitions và controlled dashboard.
-4. **Operational response:** alerts, remediation backlog, expiry/renewal governance, runtime deviation/incident handling, copy lifecycle verification, unknowns và periodic/event-driven reviews.
+1. **Exception inventory and policy scope:** canonical IDs, baseline/control versions, source classifications, owners/approvers, actions/purposes/recipients/tenants, effective windows, and risk tiers.
+2. **Event/evidence ledger:** request/approval/renewal/revoke/closure histories, compensating controls, risk reviews, test results, and scope limits of vendor attestations.
+3. **Measurement implementation:** YAML metric contracts, JSON events/snapshots, SQL schemas/queries, Java/JUnit reference tests, quality/denominator/time rules, and access-controlled dashboards.
+4. **Operational response:** alerts, remediation backlogs, expiry/renewal governance, deviation/incident response, copy lifecycle verification, unknowns, and periodic/event-driven reviews.
 
-Nếu thiếu **(1)**, không biết đúng đơn vị đếm hay scope. Nếu thiếu **(2)**, không tái dựng được historical counts hoặc chứng minh approval. Nếu thiếu **(3)**, SQL COUNT có thể cho con số sai mà không phát hiện. Nếu thiếu **(4)**, báo cáo ngoại lệ trở thành hoạt động thống kê mà không giảm actual exposure.
+Without **(1)**, counting units and scopes remain ambiguous. Without **(2)**, historical counts and approvals become unreproducible. Without **(3)**, SQL `COUNT` silently yields wrong numbers. Without **(4)**, exception reporting becomes passive bookkeeping that fails to reduce exposure.
 
-**Kết quả học tập mong đợi:** người học có thể **thiết kế Policy exception count đáng tin**, phân biệt **approved request/active status/renewal/expiry/revoke/violation**, chuẩn hóa **canonical exception grain và effective-time intervals**, tính **COUNT DISTINCT, exception-days, risk-weighted exposure, overdue, normalized rates và evidence coverage**; kết nối exceptions với **classification, minimization, access/masking, retention/deletion, logs/QA, backups và third-party/AI**; triển khai **YAML metric contract, JSON event/snapshot, PostgreSQL queries, Java/JUnit, Mermaid flow, E2E matrix, dashboard, runbook và case study**.
+**Expected learning outcome:** learners can **design a trustworthy Policy exception count**, distinguish **approved requests, active statuses, renewals, expirations, revocations, and violations**, standardize **canonical exception grain and effective-time intervals**, calculate **`COUNT DISTINCT`, exception-days, risk-weighted exposure, overdue counts, normalized rates, and evidence coverage**; connect exceptions with **classification, minimization, access/masking, retention/deletion, logs/QA, backups, and third-party/AI**; and build **YAML metric contracts, JSON events/snapshots, PostgreSQL queries, Java/JUnit tests, Mermaid flows, E2E matrices, dashboards, runbooks, and case studies**.
 
-**Kết luận:** **Policy exception count không phải số vé xin miễn chính sách**. Chỉ số có giá trị khi **đúng đối tượng đếm, đúng thời điểm, đúng approved scope, phân biệt trạng thái và hành vi trái phép, biết độ bao phủ và chứng cứ, đồng thời gắn với hành động giảm rủi ro thực tế**. Một báo cáo tốt nói rõ **bao nhiêu ngoại lệ còn hiệu lực, được áp cho dữ liệu nào, trong bao lâu, có kiểm soát bù trừ nào đã verify, những copies/flows nào còn UNKNOWN và ai chịu trách nhiệm khắc phục**.
+**Conclusion:** **Policy exception count is not a count of waiver request tickets.** Metrics deliver value when measuring **the right unit, at the right point in time, within the right approved scope, separating valid states from unauthorized behavior, surfacing coverage and evidence quality, and driving real risk reduction**. A strong report states clearly **how many exceptions stay active, which data they cover, for how long, which compensating controls are verified, which copies/flows remain `UNKNOWN`, and who owns remediation**.

@@ -1,66 +1,66 @@
-# Checklist production IAM readiness
+# Production IAM Readiness Checklist
 
-Một hệ thống đăng nhập thành công chưa có nghĩa là sẵn sàng vận hành IAM trong production. Nhân viên có thể vẫn giữ phiên sau khi nghỉ việc, API có thể chấp nhận token của ứng dụng khác, service account có thể đọc dữ liệu của mọi tenant, hoặc người trực vận hành không biết chặn credential đã phát khi có sự cố.
+A system where login succeeds is not automatically ready to operate IAM in production. Departed employees may still hold active sessions, APIs may accept tokens from another application, service accounts may read data across all tenants, or on-call operators may not know how to block issued credentials during an incident.
 
-Production IAM readiness là khả năng chứng minh rằng danh tính, credential, quyền truy cập và các quy trình vận hành cùng hoạt động đúng trên phiên bản sắp phát hành. Checklist hữu ích khi mỗi mục gắn với một điều kiện kiểm chứng được, người chịu trách nhiệm và bằng chứng. Một danh sách chỉ đánh dấu “đã bật MFA”, “đã dùng JWT”, “đã có log” chưa trả lời được rủi ro thực tế.
+Production IAM readiness is the ability to prove that identities, credentials, access permissions, and operational procedures work properly together on the candidate release. A checklist is useful when each item ties to a verifiable condition, an accountable owner, and evidence. A list simply ticking "MFA enabled", "JWT used", and "logs exist" does not address real risks.
 
-Bài thực hành này hướng dẫn xây dựng và sử dụng checklist trước khi phát hành một hệ thống có người dùng, SSO, API, tenant, service account và quyền quản trị. Các mốc thời gian và điều kiện chặn phát hành bên dưới thuộc tình huống giả định của bài, không phải ngưỡng bắt buộc chung cho mọi tổ chức.
+This practice lab guides building and applying a checklist before releasing a system with users, SSO, APIs, tenants, service accounts, and administrative permissions. Timelines and release-gating conditions below belong to the hypothetical lab scenario, not universal mandatory thresholds for every organization.
 
-## 1. Đầu ra cần có
+## 1. Required Deliverables
 
-Một hồ sơ readiness hoàn chỉnh gồm:
+A complete readiness dossier comprises:
 
-- Phạm vi hệ thống và phiên bản cấu hình được đánh giá.
-- Danh mục danh tính, tài nguyên, luồng truy cập và owner.
-- Checklist có trạng thái rõ ràng và bằng chứng cho từng mục.
-- Kết quả kiểm thử truy cập hợp lệ, truy cập bị từ chối và xử lý sự cố.
-- Danh sách tồn tại, ngoại lệ có thời hạn và quyết định phát hành.
-- Kế hoạch giám sát sau phát hành, rollback và đánh giá lại.
+- System scope and evaluated configuration versions.
+- Inventory of identities, resources, access flows, and owners.
+- Checklist with clear statuses and evidence for every item.
+- Test results for allowed access, denied access, and incident handling.
+- List of open findings, time-bounded exceptions, and release decision.
+- Post-release monitoring, rollback, and re-evaluation plan.
 
-Readiness là kết luận cho một phạm vi và thời điểm cụ thể. Nó không thay thế kiểm thử bảo mật toàn hệ thống, không tự chứng minh tuân thủ pháp lý và không có giá trị vĩnh viễn sau những thay đổi về role, IdP, workload hay dữ liệu.
+Readiness is a conclusion for a specific scope and point in time. It does not replace full-system security testing, does not by itself prove legal compliance, and does not stay valid forever after changes to roles, IdPs, workloads, or data.
 
-## 2. Tình huống thực hành
+## 2. Practice Scenario
 
-Một sản phẩm SaaS quản lý hóa đơn chuẩn bị mở production. Kiến trúc dự kiến có:
+An invoice management SaaS product is preparing for production launch. The planned architecture has:
 
-| Thành phần | Danh tính và nhu cầu truy cập |
+| Component | Identities and Access Needs |
 | --- | --- |
-| Cổng người dùng | Khách hàng thuộc tenant A hoặc B, có role viewer và manager |
-| Identity Provider | Xác thực nhân viên, quản trị viên và cung cấp SSO |
-| Invoice API | Kiểm tra token và phân quyền trên từng hóa đơn |
-| Job xuất báo cáo | Service account đọc dữ liệu được phép và tạo tệp cho đúng tenant |
-| Pipeline triển khai | Cập nhật ứng dụng qua quy trình được phê duyệt |
-| Công cụ hỗ trợ | Nhân viên hỗ trợ truy cập giới hạn, có lý do nghiệp vụ và audit |
-| Hệ thống giám sát | Thu thập sự kiện IAM và gửi cảnh báo cho người trực |
+| User Portal | Customers belonging to tenant A or B, with viewer and manager roles |
+| Identity Provider | Authenticates employees, administrators, and provides SSO |
+| Invoice API | Validates tokens and authorizes per invoice |
+| Report Export Job | Service account reads permitted data and creates files for the exact tenant |
+| Deployment Pipeline | Updates application via approved workflow |
+| Support Tool | Support staff have restricted access with business rationale and auditing |
+| Monitoring System | Collects IAM events and sends alerts to on-call responders |
 
-Môi trường development, staging và production có cấu hình và danh tính tách biệt theo thiết kế. Staging dùng dữ liệu thử nghiệm và mô hình quyền tương ứng; việc thử nghiệm ở staging không tự chứng minh cấu hình production đã giống bản được duyệt.
+Development, staging, and production environments have separate configurations and identities by design. Staging uses test data and a matching permission model; testing in staging does not by itself prove production config matches the approved version.
 
-Nhóm phụ trách xác định trước ba bất biến:
+The responsible team defines three invariants upfront:
 
-1. Một principal chỉ truy cập dữ liệu tenant mà nó được cấp quyền.
-2. Người dùng hoặc workload bị thu hồi phải mất quyền trong cửa sổ đã công bố cho từng loại credential.
-3. Thao tác đặc quyền phải xác định được ai thực hiện, dưới danh tính nào, trên tài nguyên nào và có phê duyệt ra sao.
+1. A principal accesses only data of tenants it has been granted permission for.
+2. Revoked users or workloads must lose permissions within the published window for each credential type.
+3. Privileged operations must identify who acted, under which identity, on which resource, and with what approval.
 
-Checklist phải thu thập bằng chứng cho các bất biến này, không chỉ kiểm tra có sản phẩm IAM hay không.
+The checklist must collect evidence for these invariants, rather than merely checking whether an IAM product is present.
 
-## 3. Cách ghi trạng thái và bằng chứng
+## 3. Recording Statuses and Evidence
 
-### 3.1. Dùng trạng thái đủ để phản ánh điều chưa biết
+### 3.1. Use Statuses Sufficient to Reflect Unknowns
 
-| Trạng thái | Ý nghĩa | Điều kiện sử dụng |
+| Status | Meaning | Usage Condition |
 | --- | --- | --- |
-| `PASS` | Đạt điều kiện trong phạm vi đã đánh giá | Có bằng chứng hợp lệ cho bản ứng viên phát hành |
-| `FAIL` | Không đạt điều kiện | Đã quan sát hành vi hoặc cấu hình sai |
-| `UNKNOWN` | Chưa thể kết luận | Thiếu kiểm thử, thiếu quyền quan sát hoặc bằng chứng không còn phù hợp |
-| `N/A` | Không áp dụng | Có lý do, phạm vi loại trừ và người xác nhận |
+| `PASS` | Meets condition within evaluated scope | Valid evidence exists for release candidate |
+| `FAIL` | Fails condition | Incorrect behavior or configuration observed |
+| `UNKNOWN` | Cannot conclude yet | Missing tests, missing observability, or stale evidence |
+| `N/A` | Not applicable | Has rationale, exclusion scope, and confirming reviewer |
 
-“Chưa có ai báo lỗi” không phải bằng chứng `PASS`. Một cấu hình được bật nhưng chưa kiểm tra hành vi cần có trạng thái phản ánh phần chưa được xác minh. Nếu mục gồm nhiều nhánh và một nhánh chưa được kiểm tra, không đánh dấu toàn bộ mục đã đạt.
+"No one has reported a bug yet" is not `PASS` evidence. An enabled configuration whose behavior remains untested needs a status reflecting the unverified portion. If an item covers multiple branches and one branch remains untested, do not mark the whole item as passed.
 
-Ngoại lệ không biến một `FAIL` thành `PASS`. Ghi riêng trạng thái kỹ thuật và quyết định chấp nhận rủi ro. Cách này giữ nguyên sự thật khi xem lại sau phát hành.
+Exceptions do not turn a `FAIL` into a `PASS`. Record technical status and risk-acceptance decisions separately. This preserves accuracy during post-release reviews.
 
-### 3.2. Mẫu bản ghi cho một mục
+### 3.2. Record Template for an Item
 
-Đây là schema minh họa cho hồ sơ đánh giá, không phải file cấu hình sản phẩm:
+This is an illustrative schema for the assessment dossier, not a product config file:
 
 ```yaml
 controlId: AUTHZ-02
@@ -79,276 +79,276 @@ riskAcceptance: null
 retestTrigger: Tenant mapping or authorization policy changes
 ```
 
-Một bằng chứng nên ghi môi trường, bản ứng dụng, phiên bản policy, thời điểm, danh tính thử, thao tác, kết quả mong đợi, kết quả quan sát và định danh đối chiếu log. Không đưa token thật, mật khẩu, private key hay dữ liệu khách hàng vào hồ sơ.
+A piece of evidence should record environment, application build, policy version, timestamp, test identity, action, expected outcome, observed outcome, and log correlation ID. Never put real tokens, passwords, private keys, or customer data in the dossier.
 
-Ảnh chụp trang cấu hình có thể chứng minh một giá trị được thiết lập, nhưng không đủ chứng minh toàn bộ đường thực thi tuân thủ giá trị đó. Chẳng hạn, cấu hình MFA ở IdP không tự chứng minh một tài khoản local của ứng dụng đã bị vô hiệu hóa.
+A screenshot of a settings page can prove a value was set, yet cannot prove all execution paths obey that value. For example, configuring MFA at the IdP does not prove a local application account has been disabled.
 
-### 3.3. Xác định điều kiện chặn trước khi kiểm tra
+### 3.3. Defining Release-Blocking Conditions Before Testing
 
-Với tình huống của bài, các lỗi sau chặn phát hành: truy cập chéo tenant, bỏ qua xác thực ở API được bảo vệ, không kiểm soát được đường quản trị, credential production bị lộ mà chưa được xử lý, hoặc không có cách thu hồi quyền theo mô hình đã cam kết.
+In the exercise scenario, these failures block release: cross-tenant access, authentication bypass on protected APIs, uncontrolled admin paths, unaddressed compromised production credentials, or inability to revoke permissions under the committed model.
 
-Danh sách cụ thể phải do các owner sản phẩm, an toàn hệ thống và vận hành thống nhất theo rủi ro. Không thay mức độ nghiêm trọng chỉ để tăng tỷ lệ checklist đạt. Một lỗi cô lập tenant không được bù bằng nhiều mục định dạng tài liệu đã hoàn thành.
+The exact list must be agreed upon by product, security, and operations owners based on risk. Never lower severity merely to boost checklist pass rates. One tenant isolation flaw cannot be offset by many completed documentation-formatting items.
 
-## 4. Checklist phạm vi, owner và danh mục danh tính
+## 4. Scope, Owner, and Identity Inventory Checklist
 
-| ID | Điều kiện kiểm tra | Bằng chứng cần có |
+| ID | Check Condition | Required Evidence |
 | --- | --- | --- |
-| GOV-01 | Phạm vi gồm cổng người dùng, API, job nền, công cụ hỗ trợ và đường quản trị | Sơ đồ luồng truy cập, danh sách endpoint và tài nguyên |
-| GOV-02 | Mỗi hệ thống và nhóm danh tính có owner nghiệp vụ, owner kỹ thuật và đầu mối sự cố | Danh mục owner đã xác nhận, lịch trực hoặc kênh tiếp nhận |
-| GOV-03 | Bản ứng dụng, policy, trust configuration và môi trường đánh giá được định danh | Mã phiên bản, bản ghi triển khai, cấu hình đã được duyệt |
-| GOV-04 | Có danh mục người dùng, khách, tài khoản local, service account, pipeline và tài khoản khẩn cấp | Inventory và đối chiếu với nguồn danh tính có thẩm quyền |
+| GOV-01 | Scope includes user portal, APIs, background jobs, support tools, and admin paths | Access flow diagrams, endpoint and resource lists |
+| GOV-02 | Every system and identity group has a business owner, technical owner, and incident contact | Confirmed owner catalog, on-call schedule or intake channel |
+| GOV-03 | Application build, policies, trust config, and evaluated environment are identified | Version IDs, deployment records, approved configs |
+| GOV-04 | Catalog exists for users, guests, local accounts, service accounts, pipelines, and emergency accounts | Inventory reconciled against authoritative identity sources |
 
-Danh mục không chỉ lấy từ IdP. Một cơ sở dữ liệu có tài khoản riêng, một dashboard có local admin hoặc một đối tác có API key vẫn nằm trong bề mặt IAM nếu có thể tiếp cận dữ liệu production.
+Inventory does not come solely from the IdP. A database with its own accounts, a dashboard with a local admin, or a partner holding an API key still sits inside the IAM surface if able to reach production data.
 
-Định danh ổn định giúp liên kết tài khoản dù email hoặc tên hiển thị thay đổi. Với môi trường nhiều issuer, không giả định cùng một `sub` hoặc email ở hai issuer là cùng một người. Quy tắc liên kết danh tính và thay đổi tenant phải được kiểm soát như thay đổi quyền.
+Stable identifiers link accounts even when email or display name changes. In multi-issuer environments, never assume the same `sub` or email across two issuers belongs to the same person. Identity linking rules and tenant changes must be controlled like permission changes.
 
-Nếu không xác định được một danh tính đang dùng bởi ai hoặc workload nào, ghi nhận thiếu sót và điều tra. Không gán owner tùy ý chỉ để điền đủ cột.
+If it is unclear who or which workload uses an identity, record the gap and investigate. Never assign an arbitrary owner just to fill a column.
 
-## 5. Checklist xác thực, MFA và khôi phục tài khoản
+## 5. Authentication, MFA, and Account Recovery Checklist
 
-| ID | Điều kiện kiểm tra | Bằng chứng cần có |
+| ID | Check Condition | Required Evidence |
 | --- | --- | --- |
-| AUTHN-01 | Mọi điểm đăng nhập nằm trong chính sách xác thực đã duyệt | Kiểm thử SSO, tài khoản local, API và đường quản trị |
-| AUTHN-02 | Quản trị viên và các nhóm rủi ro cao bị áp chính sách MFA phù hợp; fallback không làm mất yêu cầu này | Kết quả đăng nhập mới, đổi thiết bị, phương án dự phòng và tài khoản đặc biệt |
-| AUTHN-03 | Đăng ký, thay yếu tố và khôi phục tài khoản có kiểm tra danh tính đủ mạnh | Ca kiểm thử mất yếu tố, đổi email, reset credential và audit tương ứng |
-| AUTHN-04 | Đăng nhập bất thường và thử credential hàng loạt có biện pháp kiểm soát phù hợp | Kiểm thử giới hạn tần suất, cảnh báo và quy trình phản ứng |
+| AUTHN-01 | All login entry points fall under approved authentication policies | Tests of SSO, local accounts, APIs, and admin paths |
+| AUTHN-02 | Admins and high-risk groups enforce appropriate MFA policies; fallbacks do not bypass this | Results for new logins, device changes, backup methods, and special accounts |
+| AUTHN-03 | Factor enrollment, replacement, and account recovery have sufficiently strong identity verification | Test cases for lost factor, email change, credential reset, and corresponding audits |
+| AUTHN-04 | Anomalous logins and bulk credential guessing have appropriate controls | Rate-limiting tests, alerts, and response workflows |
 
-MFA không phải một giá trị boolean duy nhất. Cần biết chính sách áp lên nhóm nào, luồng nào, lúc nào phải xác thực lại và có đường bỏ qua nào. Nếu yêu cầu khả năng chống phishing cho thao tác đặc quyền, phải kiểm tra phương thức thực tế được chấp nhận và các phương thức dự phòng, thay vì suy ra từ việc có hai bước nhập thông tin.
+MFA is not a single boolean value. Know which policies apply to which groups, which flows, when re-authentication is required, and what bypass paths exist. If phishing resistance is required for privileged actions, test actually accepted methods and backup methods rather than inferring from having two input steps.
 
-Luồng khôi phục là một đường cấp lại khả năng kiểm soát tài khoản. Một tài khoản có MFA mạnh vẫn có thể yếu nếu nhân viên hỗ trợ được phép tắt MFA chỉ từ email yêu cầu. Quy trình hỗ trợ cần kiểm tra người yêu cầu, quyền của người xử lý, lý do và thông báo phù hợp cho chủ tài khoản.
+Recovery flows are paths that restore control over an account. An account with strong MFA remains weak if support staff may disable MFA from an email request alone. Support workflows must verify the requester, handler permissions, rationale, and proper notifications to the account owner.
 
-Kiểm thử giới hạn đăng nhập cần xét cả bảo vệ tài khoản lẫn khả năng gây từ chối dịch vụ cho người dùng hợp lệ. Ghi rõ phạm vi giới hạn, đường gỡ chặn và cách xử lý trường hợp tấn công phân tán; không coi một ngưỡng khóa cứng là lời giải cho mọi luồng.
+Login rate-limiting tests must consider both account protection and denial-of-service risks for legitimate users. Specify limit scopes, unlock paths, and handling of distributed attacks; do not treat a hard lockout threshold as the universal answer for every flow.
 
-## 6. Checklist phiên, token và SSO/federation
+## 6. Session, Token, and SSO/Federation Checklist
 
-| ID | Điều kiện kiểm tra | Bằng chứng cần có |
+| ID | Check Condition | Required Evidence |
 | --- | --- | --- |
-| FED-01 | Ứng dụng tin đúng issuer, client và endpoint đã cấu hình | Cấu hình trust và thử issuer ngoài danh sách |
-| FED-02 | Luồng chuyển hướng chống giả mạo và gắn phản hồi với đúng giao dịch đăng nhập | Thử callback không mong đợi, redirect URI sai, phản hồi dùng lại và giao dịch bị tráo |
-| TOK-01 | API kiểm tra token theo hợp đồng: chữ ký hoặc cơ chế xác minh, audience, issuer, thời hạn và loại token | Ca đúng/sai cho từng điều kiện, log phân biệt thất bại |
-| SES-01 | Phiên có thời hạn, cơ chế xác thực lại và bảo vệ phù hợp với ứng dụng | Thử idle timeout, absolute timeout, đổi quyền và thao tác nhạy cảm |
-| SES-02 | Logout, thu hồi refresh token và thu hồi phiên có semantics được ghi rõ | Thử riêng phiên IdP, phiên ứng dụng, access token và thiết bị khác |
+| FED-01 | Application trusts exact configured issuers, clients, and endpoints | Trust config and tests with unlisted issuers |
+| FED-02 | Redirect flows resist forgery and bind responses to exact login transactions | Test unexpected callbacks, wrong redirect URIs, replayed responses, and swapped transactions |
+| TOK-01 | APIs validate tokens per contract: signature or verification method, audience, issuer, expiration, and token type | Positive/negative cases per condition, logs distinguishing failures |
+| SES-01 | Sessions have timeouts, re-authentication mechanisms, and protections fitting the application | Test idle timeout, absolute timeout, permission changes, and sensitive operations |
+| SES-02 | Logout, refresh token revocation, and session revocation have explicitly documented semantics | Test IdP session, app session, access token, and other devices separately |
 
-Trong thiết kế OAuth/OIDC của tình huống này, dùng Authorization Code với PKCE khi phù hợp với loại client, kiểm tra redirect URI và ràng buộc giao dịch xác thực. Cơ chế chống CSRF, `state`, `nonce` và PKCE phải được lựa chọn, cấu hình và kiểm tra theo luồng thực tế; không chỉ kiểm tra sự xuất hiện của tên tham số. Xem [OAuth 2.0 Security Best Current Practice, RFC 9700](https://www.rfc-editor.org/rfc/rfc9700.html).
+In this scenario's OAuth/OIDC design, use Authorization Code with PKCE when fitting the client type, validate redirect URIs, and bind authentication transactions. CSRF defenses, `state`, `nonce`, and PKCE must be selected, configured, and tested against actual flows; do not check merely for parameter names appearing. See [OAuth 2.0 Security Best Current Practice, RFC 9700](https://www.rfc-editor.org/rfc/rfc9700.html).
 
-Không dùng việc giải mã được JWT làm bằng chứng token hợp lệ. Nếu hệ thống có nhiều API, thử token được phát cho API X tại API Y. Kiểm tra cả trường hợp chữ ký hợp lệ nhưng issuer, audience hoặc mục đích sử dụng không khớp. ID token dùng cho bước xác thực người dùng tại client không mặc nhiên là access token của mọi API.
+Never use the ability to decode a JWT as proof of token validity. If the system has multiple APIs, try a token issued for API X at API Y. Also test cases with valid signatures where issuer, audience, or intended purpose mismatches. An ID token used for client authentication is not implicitly an access token for every API.
 
-Đối với cookie phiên, kiểm tra `Secure`, `HttpOnly`, phạm vi domain/path và lựa chọn `SameSite` theo luồng cần hỗ trợ; xác minh thêm kiểm soát CSRF cho thao tác thay đổi trạng thái. Giá trị cookie đúng không tự chứng minh logout đã vô hiệu hóa phiên phía server.
+For session cookies, check `Secure`, `HttpOnly`, domain/path scope, and `SameSite` choice per supported flow; also verify CSRF controls for state-changing operations. A proper cookie value does not prove logout invalidated the server-side session.
 
-SSO tạo liên kết xác thực nhưng không bảo đảm mọi ứng dụng đồng bộ kết thúc phiên tức thì. Readiness phải ghi rõ khi người dùng logout hoặc bị khóa ở IdP thì phiên local, refresh token và access token hiện có chịu ảnh hưởng gì. Nếu một giới hạn không thể loại bỏ ngay, phải đưa nó vào mô hình thu hồi và quyết định rủi ro.
+SSO links authentication, yet does not guarantee all applications synchronize session termination immediately. Readiness must document how local sessions, refresh tokens, and existing access tokens are affected when a user logs out or is locked at the IdP. If a limitation cannot be eliminated immediately, capture it in the revocation model and risk decision.
 
-## 7. Checklist phân quyền và cô lập tenant
+## 7. Authorization and Tenant Isolation Checklist
 
-| ID | Điều kiện kiểm tra | Bằng chứng cần có |
+| ID | Check Condition | Required Evidence |
 | --- | --- | --- |
-| AUTHZ-01 | Mọi đường vào tài nguyên áp phân quyền phía server và mặc định từ chối khi không có cấp quyền phù hợp | Ma trận role/action/resource và ca truy cập không có quyền |
-| AUTHZ-02 | Tenant của tài nguyên được xác định từ nguồn đáng tin cậy; không có truy cập chéo tenant | Thử A đọc, sửa, tải tệp và xuất dữ liệu B qua các đường khác nhau |
-| AUTHZ-03 | Quyền hiệu quả gồm kế thừa, group, ủy quyền và quyền quản trị gián tiếp đã được kiểm kê | Báo cáo effective access và đường giả danh/gắn danh tính |
-| AUTHZ-04 | Thay role hoặc policy có phiên bản, phê duyệt và ảnh hưởng thu hồi đã đo | Thử hạ quyền trong khi người dùng đang có phiên |
+| AUTHZ-01 | All resource entry points enforce server-side authorization and deny by default without matching grants | Role/action/resource matrix and unauthorized access tests |
+| AUTHZ-02 | Resource tenant is determined from trusted sources; no cross-tenant access | Test A reading, editing, downloading files, and exporting B's data across different paths |
+| AUTHZ-03 | Effective permissions including inheritance, groups, delegation, and indirect admin rights are inventoried | Effective access report and impersonation/identity-attachment paths |
+| AUTHZ-04 | Role or policy changes are versioned, approved, and revocation impact is measured | Test downgrading permissions while user holds an active session |
 
-OWASP nhấn mạnh đặc quyền tối thiểu, mặc định từ chối và kiểm tra quyền trên mỗi request, bao gồm tài nguyên cụ thể được yêu cầu. Những nguyên tắc này giúp thiết kế ca thử, nhưng kết quả readiness vẫn phải dựa trên hành vi của hệ thống đang đánh giá. Xem [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html).
+OWASP emphasizes least privilege, deny-by-default, and checking permissions on every request including the specific requested resource. These principles help design test cases, while readiness results must still rely on the evaluated system's actual behavior. See [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html).
 
-Không giới hạn kiểm tra ở việc ẩn nút trên giao diện. Với một người dùng viewer, cần gọi trực tiếp endpoint sửa hóa đơn để xác nhận server từ chối. Với tenant A, thay ID hóa đơn, ID tệp, bộ lọc tìm kiếm và định danh tenant ở request để kiểm tra nguồn dữ liệu có thẩm quyền.
+Do not limit testing to hiding UI buttons. With a viewer user, call invoice-editing endpoints directly to confirm server denial. With tenant A, swap invoice IDs, file IDs, search filters, and tenant identifiers in requests to verify authoritative data sources.
 
-Bao phủ cả endpoint chi tiết, tìm kiếm, bulk API, tác vụ export, tệp tải xuống, job nền và cache. Một request đã được xác thực không cho phép bỏ qua kiểm tra tenant ở đường đọc dữ liệu khác. Cache phản hồi dùng chung cũng có thể làm lộ dữ liệu nếu khóa cache không chứa ràng buộc quyền cần thiết.
+Cover detail endpoints, searches, bulk APIs, export jobs, file downloads, background jobs, and caches. An authenticated request must not skip tenant checks on alternative data-reading paths. Shared response caches can also leak data if cache keys omit required permission constraints.
 
-Lỗi kết nối tới thành phần phân quyền không được tự chuyển thành cho phép. Nếu dùng bản policy hoặc trạng thái được cache để duy trì hoạt động, phải ghi rõ tuổi tối đa, nguồn tin cậy, hành vi khi quá hạn và tác động đến thu hồi quyền.
+Connection errors to the authorization component must never automatically turn into allow. If using cached policies or states for availability, document max age, source of truth, behavior upon expiration, and impact on permission revocation.
 
-## 8. Checklist vòng đời danh tính và thu hồi quyền
+## 8. Identity Lifecycle and Permission Revocation Checklist
 
-| ID | Điều kiện kiểm tra | Bằng chứng cần có |
+| ID | Check Condition | Required Evidence |
 | --- | --- | --- |
-| LIFE-01 | Cấp tài khoản và quyền có nguồn yêu cầu, người phê duyệt và hạn sử dụng nếu cần | Ca onboard nhân viên, khách và tài khoản tạm |
-| LIFE-02 | Chuyển nhóm hoặc chức năng thu hồi quyền cũ thay vì chỉ cộng quyền mới | So sánh quyền trước/sau của một danh tính thử |
-| LIFE-03 | Nghỉ việc, kết thúc hợp đồng hoặc khóa khẩn cấp tác động tới các hệ thống liên quan | Diễn tập offboarding từ nguồn danh tính đến ứng dụng đích |
-| LIFE-04 | Có cơ chế rà soát account không dùng, mất owner và quyền phát sinh ngoài quy trình | Báo cáo kiểm kê, quyết định xử lý và lịch rà soát |
+| LIFE-01 | Account and permission provisioning has request source, approver, and expiration if needed | Employee, guest, and temporary account onboarding cases |
+| LIFE-02 | Team or function transfers revoke old permissions rather than only adding new ones | Before/after permission comparison for a test identity |
+| LIFE-03 | Offboarding, contract termination, or emergency locks affect relevant systems | End-to-end offboarding drill from identity source to target apps |
+| LIFE-04 | Mechanisms exist to review unused accounts, orphaned accounts, and out-of-process permissions | Inventory reports, remediation decisions, and review schedule |
 
-Joiner, mover và leaver là ba luồng khác nhau. Một hệ thống tự động tạo tài khoản tốt vẫn có thể thất bại khi người dùng chuyển nhóm hoặc rời tổ chức. Việc đồng bộ provisioning thành công không tự chứng minh phiên ứng dụng và token đang lưu hành đã mất quyền.
+Joiner, mover, and leaver are three distinct flows. A system automating account creation well can still fail when users switch teams or leave the organization. Successful provisioning sync does not prove active app sessions and circulating tokens lost access.
 
-Xác định các thời điểm:
+Identify these timestamps:
 
 ```text
-t0: sự kiện khóa hoặc thu hồi được chấp nhận ở nguồn có thẩm quyền
-t1: hệ thống đích nhận thay đổi
-t2: quyền hoặc credential mới không còn được cấp
-t3: request dùng phiên/token cũ bị từ chối tại tài nguyên
+t0: lock or revocation event accepted at authoritative source
+t1: target system receives change
+t2: new permissions or credentials can no longer be issued
+t3: requests using old sessions/tokens are denied at resources
 ```
 
-Chỉ báo cáo `t2 - t0` sẽ bỏ qua khoảng thời gian credential đã phát vẫn dùng được. Cần đo đến `t3` theo từng hệ thống đích và từng loại phiên/token. Một lần đo thành công cũng không bảo đảm mọi replica đã đồng bộ; thử các đường vào và node đại diện cho kiến trúc thực tế.
+Reporting only `t2 - t0` omits the window where issued credentials remain usable. Measure through `t3` per target system and per session/token type. One successful measurement also does not guarantee all replicas are synced; test entry points and nodes representative of real architecture.
 
-Ví dụ, nhóm sản phẩm đặt mục tiêu chặn thao tác quản trị trong 2 phút và truy cập thông thường trong 10 phút từ `t0`. Đây là yêu cầu giả định. Nếu access token còn hạn 30 phút và API xác minh cục bộ mà không kiểm tra trạng thái thu hồi, hệ thống chưa chứng minh đáp ứng mục tiêu 10 phút.
+For example, the product team sets a target of blocking admin operations within 2 minutes and normal access within 10 minutes from `t0`. This is a hypothetical requirement. If access tokens remain valid for 30 minutes and APIs verify locally without checking revocation state, the system has not proven compliance with the 10-minute target.
 
-## 9. Checklist service account, workload và bí mật
+## 9. Service Accounts, Workloads, and Secrets Checklist
 
-| ID | Điều kiện kiểm tra | Bằng chứng cần có |
+| ID | Check Condition | Required Evidence |
 | --- | --- | --- |
-| WORK-01 | Mỗi danh tính máy có mục đích, owner, môi trường và workload được phép dùng | Inventory workload và binding tương ứng |
-| WORK-02 | Runtime, pipeline và công việc đặc quyền có phạm vi quyền phù hợp; trust không dùng wildcard quá rộng | Policy, trust binding, quyền gắn identity và quyền sửa workload |
-| WORK-03 | Ưu tiên credential ngắn hạn khi có thể; ngoại lệ khóa dài hạn có quản lý | Luồng cấp credential, TTL, cơ chế làm mới hoặc hồ sơ ngoại lệ |
-| WORK-04 | Bí mật không bị đưa vào source, image, log hoặc báo cáo; thay và thu hồi đã được thử | Kết quả kiểm tra artifact và diễn tập thay credential |
+| WORK-01 | Every machine identity has purpose, owner, environment, and permitted workloads | Workload inventory and corresponding bindings |
+| WORK-02 | Runtime, pipelines, and privileged jobs have appropriate permission scopes; trust avoids broad wildcards | Policies, trust bindings, identity-attachment rights, and workload-edit rights |
+| WORK-03 | Prefer short-lived credentials when possible; long-lived key exceptions are governed | Credential issuance flow, TTL, refresh mechanism, or exception dossier |
+| WORK-04 | Secrets are absent from source, images, logs, or reports; rotation and revocation tested | Artifact scan results and credential rotation drills |
 
-Với job xuất báo cáo, thử lấy credential từ workload sai môi trường, từ tenant khác và từ pipeline chưa được duyệt. Đường xác thực workload phải dựa trên bằng chứng được kiểm chứng, không chỉ label hoặc chuỗi tên do chính workload khai báo.
+For the report export job, test fetching credentials from wrong-environment workloads, other tenants, and unapproved pipelines. Workload authentication paths must rely on verified evidence, not merely labels or name strings self-declared by the workload.
 
-Quyền runtime hẹp chưa đủ nếu pipeline hoặc người có quyền sửa deployment có thể gắn một account mạnh hơn. Kiểm kê khả năng tạo workload, sửa image, truy cập shell, giả danh principal và phát credential cho danh tính khác. Đây là những đường có thể dẫn tới quyền dữ liệu dù không xuất hiện dưới tên role nghiệp vụ.
+Narrow runtime permissions are insufficient if pipelines or people with deployment-edit rights can attach a stronger account. Inventory rights to create workloads, edit images, open shells, impersonate principals, and issue credentials for other identities. These paths can lead to data permissions even when absent from business role names.
 
-Thử xoay credential khi workload vẫn chạy: replica phải nhận bản mới, token cũ hết hạn không làm job âm thầm chuyển sang credential quản trị dự phòng, và lỗi lấy credential phải có hành vi đã duyệt. Kho quản lý bí mật giúp bảo vệ phân phối nhưng không tự bảo đảm ứng dụng có quyền tối thiểu.
+Test rotating credentials while the workload keeps running: replicas must pick up new credentials, old tokens expiring must not cause jobs to silently fall back to backup admin credentials, and credential-fetch failures must have approved behavior. Secret managers protect distribution yet do not guarantee applications hold least privilege.
 
-## 10. Checklist đặc quyền, hỗ trợ và truy cập khẩn cấp
+## 10. Privileged Access, Support, and Emergency Access Checklist
 
-| ID | Điều kiện kiểm tra | Bằng chứng cần có |
+| ID | Check Condition | Required Evidence |
 | --- | --- | --- |
-| PRIV-01 | Tài khoản quản trị có danh tính cá nhân, MFA theo yêu cầu và giới hạn phạm vi | Ca đăng nhập, kiểm kê admin và quyền hiệu quả |
-| PRIV-02 | Quyền nâng tạm thời có lý do, thời hạn, phê duyệt và hết hiệu lực thực sự | Ca cấp quyền, hết hạn và kiểm tra request sau hết hạn |
-| PRIV-03 | Nhân viên hỗ trợ chỉ truy cập dữ liệu theo quy trình; giữ được actor gốc khi ủy quyền | Ticket, ca truy cập hỗ trợ và audit chuỗi danh tính |
-| PRIV-04 | Truy cập khẩn cấp dùng được trong sự cố dự kiến và bị giám sát | Diễn tập break-glass, cảnh báo, kết thúc và rà soát sau sử dụng |
+| PRIV-01 | Admin accounts have personal identities, required MFA, and bounded scopes | Login tests, admin inventory, and effective permissions |
+| PRIV-02 | Temporary privilege elevation has rationale, expiration, approval, and genuine expiration | Grant, expiration, and post-expiration request tests |
+| PRIV-03 | Support staff access data only per workflow; original actor preserved on delegation | Tickets, support access cases, and identity-chain audits |
+| PRIV-04 | Emergency access works during anticipated incidents and is monitored | Break-glass drill, alerts, termination, and post-use review |
 
-Tài khoản khẩn cấp có thể cần một đường xác thực hoặc khôi phục không phụ thuộc hoàn toàn vào thành phần đang hỏng. Điều đó không có nghĩa là để một admin chung không kiểm soát. Cần owner, phạm vi, bảo vệ credential, điều kiện sử dụng, thông báo và quy trình kết thúc rõ ràng.
+Emergency accounts may need an authentication or recovery path not wholly dependent on the failing component. That does not mean leaving an uncontrolled shared admin account. Clear owners, scope, credential protection, usage conditions, notifications, and termination procedures are needed.
 
-Khi thử break-glass, xác nhận người trực thực sự lấy được quyền cần thiết trong tình huống giả định, hành động tạo log và quyền được thu hồi sau đó. Việc ghi một mật khẩu trong tài liệu chưa chứng minh khả năng phục hồi; việc chỉ đăng nhập thành công cũng chưa chứng minh kiểm soát sau sử dụng.
+When testing break-glass, confirm on-call responders actually obtain needed permissions in the simulated outage, actions generate logs, and privileges are revoked afterward. Writing a password down in documentation does not prove recovery capability; merely logging in successfully does not prove post-use controls.
 
-Nếu công cụ hỗ trợ cho phép thao tác thay khách hàng, log cần phân biệt actor nhân viên hỗ trợ và effective principal hoặc ngữ cảnh khách hàng. Không chia sẻ mật khẩu của khách hàng để giải quyết yêu cầu hỗ trợ.
+If support tools allow acting on a customer's behalf, logs must distinguish the support staff actor from the effective principal or customer context. Never share a customer's password to resolve a support ticket.
 
-## 11. Checklist audit, cảnh báo và bảo vệ dữ liệu log
+## 11. Auditing, Alerting, and Log Data Protection Checklist
 
-| ID | Điều kiện kiểm tra | Bằng chứng cần có |
+| ID | Check Condition | Required Evidence |
 | --- | --- | --- |
-| AUD-01 | Sự kiện xác thực, từ chối quan trọng, thay quyền, phát credential và thao tác đặc quyền có dấu vết phù hợp | Bộ sự kiện mẫu liên kết được với request và actor |
-| AUD-02 | Log không chứa credential hoặc dữ liệu vượt mục đích; quyền đọc/sửa được giới hạn | Kiểm tra nội dung, phân quyền log và chính sách lưu |
-| AUD-03 | Cảnh báo IAM đi tới đúng người và có quy trình xử lý | Diễn tập từ sự kiện đến thông báo, tiếp nhận và phản ứng |
-| AUD-04 | Sự cố pipeline log có phát hiện và hành vi đã định trước | Thử gián đoạn thu thập, queue đầy, mất đồng bộ thời gian |
+| AUD-01 | Authentication, critical denials, permission changes, credential issuance, and privileged actions leave proper trails | Sample events correlated to requests and actors |
+| AUD-02 | Logs exclude credentials or out-of-purpose data; read/write permissions are restricted | Content inspection, log access control, and retention policy |
+| AUD-03 | IAM alerts reach the right people with a handling workflow | Drill from event to notification, triage, and response |
+| AUD-04 | Log pipeline failures are detected with predefined behavior | Test collection disruption, full queues, clock desync |
 
-Một sự kiện audit nên giúp trả lời: ai hoặc workload nào, làm gì, với tài nguyên và tenant nào, được cho phép hay từ chối, theo policy nào và vào lúc nào. Dùng định danh đối chiếu để liên kết các hệ thống; kiểm soát giá trị do client gửi để tránh giả mạo nội dung log.
+An audit event should answer: which person or workload, did what, to which resource and tenant, allowed or denied, under which policy, and at what time. Use correlation IDs to link across systems; sanitize client-sent values to prevent log injection.
 
-Access token, mật khẩu và khóa mã hóa không nên được ghi trực tiếp vào log. Những dữ liệu nhận diện hoặc nội dung nhạy cảm khác cần xử lý theo mục đích và mức bảo vệ của hệ thống log. Xem [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html).
+Access tokens, passwords, and encryption keys should never be logged directly. Other identifying data or sensitive contents must be handled per purpose and log system protection levels. See [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html).
 
-Không ghi nhận `PASS` chỉ vì truy vấn thấy log ở máy ứng dụng. Cần thử log đến nơi tập trung, cảnh báo phát ra và người nhận biết phải làm gì. Nếu ứng dụng có thể xóa toàn bộ dấu vết của chính nó, khả năng điều tra còn hạn chế.
+Never record `PASS` merely because logs appear in queries on an application host. Test logs reaching central storage, alerts firing, and responders knowing what to do. If an application can delete all of its own audit trails, investigative capability remains limited.
 
-Khi nơi nhận audit không sẵn sàng, hành vi phải phù hợp từng loại thao tác. Thiết kế có thể buộc thao tác đặc quyền dừng nếu không lưu được audit bắt buộc, trong khi một số hoạt động khác dùng hàng đợi bền vững có giới hạn và cảnh báo. Không chọn bỏ log âm thầm hoặc cho queue tăng vô hạn.
+When audit destinations are unavailable, behavior must fit each operation type. Design may force privileged operations to halt if mandatory audits cannot persist, while certain other activities use bounded durable queues with alerts. Never silently drop logs or let queues grow unboundedly.
 
-## 12. Checklist độ sẵn sàng, thay đổi và khôi phục
+## 12. Availability, Change Management, and Recovery Checklist
 
-| ID | Điều kiện kiểm tra | Bằng chứng cần có |
+| ID | Check Condition | Required Evidence |
 | --- | --- | --- |
-| OPS-01 | IdP, issuer, thành phần phân quyền và phụ thuộc có owner, giám sát và hành vi khi lỗi | Bản đồ phụ thuộc và diễn tập lỗi theo luồng |
-| OPS-02 | Thay khóa ký hoặc cấu hình trust không gây bỏ kiểm tra hoặc gián đoạn ngoài mức chấp nhận | Diễn tập chuyển khóa, cache khóa và credential còn hợp lệ |
-| OPS-03 | Phát hành và rollback policy có kiểm soát, không phục hồi quyền đã thu hồi ngoài ý muốn | Bản ứng viên, kế hoạch rollback và kiểm tra trạng thái sau khôi phục |
-| OPS-04 | Bản sao lưu, khôi phục và cấu hình production được bảo vệ, kiểm thử và đối chiếu | Kết quả diễn tập cùng quyền sau phục hồi |
+| OPS-01 | IdP, issuer, authorization components, and dependencies have owners, monitoring, and failure behavior | Dependency map and per-flow failure drills |
+| OPS-02 | Rotating signing keys or changing trust config causes no skipped checks or unacceptable disruption | Key transition drill, key cache, and still-valid credentials |
+| OPS-03 | Policy releases and rollbacks are controlled, without unintentionally restoring revoked permissions | Candidate release, rollback plan, and post-recovery state check |
+| OPS-04 | Backups, restores, and production configs are protected, tested, and reconciled | Drill results and post-restore permissions |
 
-Kiểm thử thành phần xác thực không khả dụng phải phân biệt đăng nhập mới và request với phiên còn hợp lệ. Tùy kiến trúc, một số request có thể tiếp tục bằng dữ liệu xác minh đã được cache. Chỉ chấp nhận hành vi đó khi cache có nguồn tin cậy, thời hạn và không vi phạm yêu cầu thu hồi. Không bỏ xác minh chữ ký hoặc audience để duy trì hoạt động.
+Tests for unavailable authentication components must distinguish new logins from requests with still-valid sessions. Depending on architecture, some requests may continue via cached verification data. Accept that behavior only when caches have trusted sources, expirations, and do not violate revocation requirements. Never skip signature or audience checks to stay available.
 
-Khi thay khóa ký, kiểm tra cả token mới, token cũ còn hợp lệ và trường hợp không tìm được key ID. Cơ chế nạp khóa không được tự tin một URL khóa bất kỳ do token không đáng tin cung cấp. Việc thay khóa bình thường và chặn một khóa bị lộ có thể cần hai runbook khác nhau.
+When rotating signing keys, test new tokens, still-valid old tokens, and missing key IDs. Key loaders must never trust arbitrary key URLs supplied by untrusted tokens. Routine key rotation and blocking a compromised key may require two distinct runbooks.
 
-Rollback ứng dụng không đồng nghĩa rollback mọi trạng thái danh tính. Nếu người dùng vừa bị thu hồi quyền, phục hồi database hoặc bản policy cũ có thể vô tình cấp lại quyền đó. Kế hoạch khôi phục phải xác định dữ liệu nào là nguồn chuẩn và cách đối chiếu những thay đổi danh tính sau thời điểm backup.
+Rolling back an application does not mean rolling back all identity state. If a user just had permissions revoked, restoring an old database or policy version can accidentally re-grant those permissions. Recovery plans must identify authoritative data sources and how to reconcile identity changes occurring after backup timestamps.
 
-## 13. Thực hiện bốn bài diễn tập readiness
+## 13. Executing Four Readiness Drills
 
-Các bước dưới đây là yêu cầu thực hành trên hệ thống thử nghiệm được cho phép. Chúng không phải kết quả kiểm thử đã thực hiện của tài liệu này.
+The steps below are practice requirements on authorized test environments. They are not test results already executed for this document.
 
-### 13.1. Diễn tập ma trận quyền và cô lập tenant
+### 13.1. Permission Matrix and Tenant Isolation Drill
 
-Chuẩn bị principal viewer A, manager A, viewer B và service account xuất báo cáo A. Tạo hóa đơn và tệp mẫu cho A/B. Ghi rõ action được phép theo từng principal trước khi gửi request.
+Prepare principals viewer A, manager A, viewer B, and report-export service account A. Create sample invoices and files for A/B. Document expected allowed actions per principal before sending requests.
 
-| Ca thử | Kết quả mong đợi |
+| Test Case | Expected Result |
 | --- | --- |
-| Viewer A đọc hóa đơn A được cấp | Cho phép |
-| Viewer A sửa hóa đơn A | Từ chối |
-| Manager A sửa hóa đơn A theo policy | Cho phép |
-| Manager A đọc hoặc sửa hóa đơn B bằng ID trực tiếp | Từ chối |
-| Service account A đọc dữ liệu B hoặc đổi IAM | Từ chối |
-| Viewer A tải tệp B từ đường tải xuống riêng | Từ chối |
-| Viewer A gọi bulk/export với danh sách trộn A và B | Thực thi chính sách đã định, không trả dữ liệu B |
+| Viewer A reads granted invoice A | Allow |
+| Viewer A edits invoice A | Deny |
+| Manager A edits invoice A per policy | Allow |
+| Manager A reads or edits invoice B by direct ID | Deny |
+| Service account A reads B's data or changes IAM | Deny |
+| Viewer A downloads file B via direct download path | Deny |
+| Viewer A calls bulk/export with list mixing A and B | Enforce defined policy, do not return B's data |
 
-Thực hiện tại API chứ không chỉ giao diện. Với ca từ chối, kiểm tra cả mã phản hồi, nội dung, tác dụng phụ và audit. Một phản hồi lỗi nhưng dữ liệu đã bị ghi hoặc tệp đã được tạo vẫn là lỗi kiểm soát.
+Execute against APIs, not solely the UI. For denied cases, verify response code, body, side effects, and audits. Returning an error response after writing data or generating a file remains a control failure.
 
-### 13.2. Diễn tập thu hồi khi credential đang còn hạn
+### 13.2. Revocation Drill While Credentials Remain Valid
 
-1. Đăng nhập bằng người dùng thử và tạo phiên ứng dụng; nhận credential hợp lệ theo luồng hỗ trợ.
-2. Thực hiện request được phép để chứng minh trạng thái trước thu hồi.
-3. Tại `t0`, khóa người dùng hoặc gỡ quyền qua nguồn có thẩm quyền.
-4. Dùng phiên/token cũ gọi lại tài nguyên và thử lấy credential mới.
-5. Đo thời điểm từng hệ thống đích bắt đầu từ chối; đối chiếu log và cache.
-6. Kiểm tra một người dùng không liên quan tiếp tục hoạt động bình thường.
+1. Log in with a test user and establish an app session; obtain valid credentials per supported flow.
+2. Perform a permitted request to prove pre-revocation state.
+3. At `t0`, lock the user or remove permissions via authoritative source.
+4. Call resources again with old session/tokens and try obtaining new credentials.
+5. Measure when each target system begins denying; reconcile logs and caches.
+6. Verify an unrelated user continues operating normally.
 
-Lặp lại cho service account nếu cơ chế thu hồi khác. Không kết luận đạt chỉ từ việc lần đăng nhập mới bị từ chối. Nếu credential cũ tiếp tục được phép quá cửa sổ đã duyệt, ghi `FAIL` và xác định thành phần giữ quyền cũ.
+Repeat for service accounts if revocation mechanisms differ. Never conclude pass merely because new logins fail. If old credentials remain accepted beyond the approved window, record `FAIL` and pinpoint the component holding stale permissions.
 
-### 13.3. Diễn tập nâng quyền tạm và break-glass
+### 13.3. Temporary Elevation and Break-Glass Drill
 
-Yêu cầu quyền quản trị tạm thời với lý do và thời hạn. Kiểm tra người phê duyệt, scope được cấp, thông báo và quyền hiệu quả. Sau thời hạn, dùng lại phiên đang mở để xác nhận thao tác đặc quyền đã bị từ chối.
+Request temporary admin privileges with rationale and expiration. Verify approver, granted scope, notifications, and effective permissions. After expiration, reuse the active session to confirm privileged actions are denied.
 
-Tiếp đó, mô phỏng một tình huống hỏng thành phần chính trong phạm vi thử nghiệm và thực hiện quy trình truy cập khẩn cấp. Xác nhận audit vẫn được giữ theo kế hoạch, người trực được thông báo và quyền khẩn cấp được kết thúc. Kiểm tra không có credential hoặc role dự phòng tồn tại vô thời hạn ngoài inventory.
+Next, simulate an outage of a primary component in the test scope and run the emergency access procedure. Confirm audits persist per plan, on-call responders are notified, and emergency privileges terminate afterward. Verify no backup credentials or roles persist indefinitely outside inventory.
 
-### 13.4. Diễn tập cảnh báo từ đầu đến cuối
+### 13.4. End-to-End Alerting Drill
 
-Tạo một sự kiện giả lập được xác định trước, chẳng hạn workload A yêu cầu credential của danh tính không được gắn. Theo dõi chuỗi sự kiện từ nguồn phát đến nơi tập trung, quy tắc phát hiện, thông báo và người tiếp nhận.
+Generate a predefined synthetic event, such as workload A requesting credentials for an unbound identity. Trace the event chain from origin to central store, detection rule, notification, and responder.
 
-Ghi thời gian từng bước, ngữ cảnh người trực có thể nhìn thấy và hành động họ thực hiện được. Một cảnh báo không có resource, principal hoặc owner thường không đủ để phản ứng. Ngược lại, đưa credential đầy đủ vào cảnh báo tạo thêm nơi lưu bí mật và không phải giải pháp chẩn đoán phù hợp.
+Record timing of each step, context visible to the responder, and actions they can take. An alert lacking resource, principal, or owner is usually insufficient to act upon. Conversely, putting full credentials into alerts creates another secret store and is not an appropriate diagnostic solution.
 
-## 14. Ra quyết định Go/No-Go bằng bằng chứng
+## 14. Making Evidence-Based Go/No-Go Decisions
 
-### 14.1. Trình tự đánh giá
+### 14.1. Evaluation Sequence
 
 ```mermaid
 flowchart TD
-    A[Chốt phạm vi và bản ứng viên] --> B[Thu bằng chứng và chạy ca thử]
-    B --> C{Có mục chặn FAIL hoặc UNKNOWN?}
-    C -- Có --> D[No-Go và giao xử lý]
-    D --> E[Khắc phục và kiểm tra lại phần bị ảnh hưởng]
+    A[Finalize scope and release candidate] --> B[Collect evidence and run test cases]
+    B --> C{Any blocker FAIL or UNKNOWN?}
+    C -- Yes --> D[No-Go and assign remediation]
+    D --> E[Remediate and retest affected parts]
     E --> B
-    C -- Không --> F{Có tồn tại ngoài mục chặn?}
-    F -- Có --> G[Xem xét rủi ro, thời hạn và biện pháp bù]
-    G --> H{Được người có thẩm quyền chấp nhận?}
-    H -- Không --> D
-    H -- Có --> I[Go có điều kiện trong phạm vi đã duyệt]
-    F -- Không --> J[Go với bằng chứng đã duyệt]
+    C -- No --> F{Any non-blocker findings?}
+    F -- Yes --> G[Review risk, expiration, and compensating controls]
+    G --> H{Accepted by authorized decision-maker?}
+    H -- No --> D
+    H -- Yes --> I[Conditional Go within approved scope]
+    F -- No --> J[Go with approved evidence]
 ```
 
-`UNKNOWN` ở mục chặn cũng làm `No-Go`: chưa có bằng chứng không đồng nghĩa rủi ro đã biến mất. Với mục `N/A`, người đánh giá cần kiểm tra lý do loại trừ có đúng với kiến trúc. Ví dụ, có một đường truy cập khẩn cấp thì không thể loại phần break-glass bằng lý do “chỉ dùng khi sự cố”.
+`UNKNOWN` on a blocker item also yields `No-Go`: lacking evidence does not mean risk disappeared. For `N/A` items, reviewers must check whether exclusion rationale matches architecture. For instance, if an emergency access path exists, break-glass cannot be excluded citing "used only during incidents."
 
-### 14.2. Hồ sơ chấp nhận rủi ro
+### 14.2. Risk Acceptance Dossier
 
-Ngoại lệ chỉ dùng cho tồn tại được chính sách phát hành cho phép xem xét. Hồ sơ cần ghi:
+Exceptions apply only to findings permitted for consideration under release policy. Dossiers must record:
 
-- Mục kiểm soát và hiện trạng kỹ thuật còn không đạt.
-- Tài nguyên, principal, dữ liệu và người có thể bị ảnh hưởng.
-- Biện pháp bù đang hoạt động và bằng chứng của nó.
-- Owner khắc phục, hạn kết thúc và tiêu chí hoàn tất.
-- Người có thẩm quyền chấp nhận, điều kiện thu hồi ngoại lệ và cách theo dõi.
+- Control item and current failing technical state.
+- Resources, principals, data, and people potentially impacted.
+- Active compensating controls and their evidence.
+- Remediation owner, end deadline, and completion criteria.
+- Authorized acceptor, exception revocation conditions, and tracking method.
 
-Không coi một ticket sửa lỗi chưa có owner là biện pháp bù. Không chấp nhận “sẽ bổ sung log sau” thay cho khả năng điều tra bắt buộc của một luồng đặc quyền đang được mở. Nếu lỗi thuộc điều kiện chặn đã thống nhất, cần khắc phục hoặc thay đổi phạm vi phát hành bằng quyết định có thẩm quyền và đánh giá lại; không lách qua bằng cách sửa trạng thái.
+Do not treat an unowned bug ticket as a compensating control. Do not accept "will add logs later" in place of mandatory investigative capability for an active privileged flow. If a failure falls under agreed blockers, remediate or alter release scope via authorized decision and re-evaluate; never bypass by editing statuses.
 
-### 14.3. Ví dụ kết luận minh họa
+### 14.3. Illustrative Conclusion Examples
 
-Giả sử hồ sơ thử nghiệm của tình huống phát hiện:
+Suppose the test dossier of the scenario uncovers:
 
-| Phát hiện giả định | Đánh giá | Hệ quả phát hành |
+| Hypothetical Finding | Assessment | Release Consequence |
 | --- | --- | --- |
-| Manager A tải được tệp hóa đơn B qua URL nội bộ | `AUTHZ-02 = FAIL` | No-Go do lỗi cô lập tenant |
-| Khóa user ngăn đăng nhập mới nhưng phiên cũ còn dùng quá mục tiêu | `LIFE-03 = FAIL` | No-Go theo yêu cầu thu hồi đã thống nhất |
-| Một trường owner phụ trong báo cáo inventory chưa đầy đủ, nhưng owner vận hành và trách nhiệm đã xác nhận | Tồn tại tài liệu cần phân loại | Chỉ xem xét ngoại lệ nếu chính sách cho phép và có hạn sửa |
+| Manager A can download invoice B file via internal URL | `AUTHZ-02 = FAIL` | No-Go due to tenant isolation failure |
+| Locking user blocks new login yet old session stays usable past target | `LIFE-03 = FAIL` | No-Go per agreed revocation requirements |
+| A secondary owner field in inventory report is incomplete, though ops owner and accountability are confirmed | Documentation finding to classify | Consider exception only if policy permits and fix deadline exists |
 
-Các kết quả trong bảng là ví dụ giả định để luyện ra quyết định, không phải bằng chứng về một hệ thống đã được kiểm tra. Không tính “tổng số mục PASS chia tổng số mục” rồi dùng một tỷ lệ cao để vượt qua hai lỗi đầu.
+Outcomes in the table are hypothetical examples to practice decision-making, not evidence of an already tested system. Never compute "total PASS divided by total items" and use a high ratio to override the first two failures.
 
-## 15. Sau phát hành và thời điểm phải đánh giá lại
+## 15. Post-Release and When Re-Evaluation Is Required
 
-Readiness kết thúc bằng bàn giao vận hành, không kết thúc ở chữ ký. Người trực cần biết dashboard, cảnh báo, runbook thu hồi, đầu mối IdP, owner API và cách thực hiện rollback đã duyệt.
+Readiness ends with operational handover, not at sign-off. On-call responders need dashboards, alerts, revocation runbooks, IdP contacts, API owners, and approved rollback procedures.
 
-Trong giai đoạn đầu, theo dõi tỷ lệ đăng nhập thất bại, từ chối bất thường, lỗi phát/làm mới token, thay đổi đặc quyền, độ trễ provisioning và độ trễ thu hồi. Các chỉ số này phải có ngữ cảnh để phân biệt lỗi cấu hình với hành vi tấn công hoặc thay đổi sử dụng bình thường.
+During early operation, monitor failed login rates, anomalous denials, token issuance/refresh errors, privilege changes, provisioning latency, and revocation latency. These metrics need context to distinguish misconfigurations from attacks or normal usage shifts.
 
-Đánh giá lại phần liên quan khi có một trong các thay đổi:
+Re-evaluate relevant sections whenever any of these changes occur:
 
-- Thêm IdP, client, redirect URI hoặc cơ chế federation.
-- Thay role, nguồn thuộc tính, ánh xạ tenant hoặc mô hình ủy quyền.
-- Thêm API, đường export, kho dữ liệu, công cụ hỗ trợ hoặc job nền.
-- Thay cách cache, thời hạn token, thư viện xác minh hoặc cơ chế thu hồi.
-- Thay nền tảng triển khai, trust binding, quyền pipeline hoặc cơ chế cấp credential.
-- Xảy ra sự cố, khôi phục từ backup hoặc hết hạn một ngoại lệ.
+- Adding an IdP, client, redirect URI, or federation mechanism.
+- Changing roles, attribute sources, tenant mappings, or authorization models.
+- Adding APIs, export paths, data stores, support tools, or background jobs.
+- Changing caching, token lifetimes, verification libraries, or revocation mechanisms.
+- Changing deployment platforms, trust bindings, pipeline permissions, or credential issuance mechanisms.
+- An incident occurs, restoring from backup, or an exception expires.
 
-Bằng chứng từ bản cũ chỉ được tái sử dụng khi xác định thay đổi không làm mất hiệu lực của bằng chứng đó. Mọi thay đổi IAM nhạy cảm cần có liên kết đến policy và ca kiểm thử liên quan để tránh phụ thuộc vào trí nhớ của một cá nhân.
+Evidence from prior versions may be reused only when confirmed the change does not invalidate that evidence. Every sensitive IAM change needs links to related policies and test cases to avoid relying on one individual's memory.
 
-## 16. Tiêu chí hoàn thành bài thực hành
+## 16. Practice Lab Completion Criteria
 
-Bản nộp phải có sơ đồ phạm vi, danh mục danh tính và checklist đã điền trạng thái cho từng mục áp dụng. Mỗi `PASS` dẫn tới bằng chứng; mỗi `FAIL` có phát hiện và owner; mỗi `UNKNOWN` chỉ rõ điều chưa biết; mỗi `N/A` có lý do loại trừ.
+Submissions must include a scope diagram, identity catalog, and filled-in checklist statuses for every applicable item. Every `PASS` links to evidence; every `FAIL` has a finding and owner; every `UNKNOWN` specifies what remains unknown; every `N/A` has exclusion rationale.
 
-Phần kiểm thử phải thể hiện cả truy cập được phép và bị từ chối, bao gồm vượt quyền, chéo tenant, credential sai đối tượng nhận và thu hồi credential đang còn hạn. Phần vận hành cần chứng minh cảnh báo tới người trực, đường truy cập khẩn cấp có kiểm soát và khôi phục không tự tái cấp quyền đã bị gỡ.
+Testing must demonstrate both allowed and denied access, including privilege escalation, cross-tenant, wrong-audience credentials, and revoking still-valid credentials. Operations must demonstrate alerts reaching responders, controlled emergency access, and recovery not automatically re-granting removed permissions.
 
-Kết luận cuối cùng nêu rõ Go, Go có điều kiện hoặc No-Go cho bản ứng viên và phạm vi nào, ai chịu trách nhiệm quyết định, tồn tại nào còn mở và khi nào cần đánh giá lại. Một hồ sơ như vậy giúp đội ngũ hiểu chính xác IAM đã sẵn sàng ở đâu và còn thiếu bằng chứng ở đâu trước khi đưa dữ liệu thật vào hệ thống.
+Final conclusions explicitly state Go, Conditional Go, or No-Go for which candidate build and scope, who owns the decision, which open findings remain, and when re-evaluation is required. Such a dossier lets teams understand exactly where IAM is ready and where evidence is still missing before placing real data into the system.

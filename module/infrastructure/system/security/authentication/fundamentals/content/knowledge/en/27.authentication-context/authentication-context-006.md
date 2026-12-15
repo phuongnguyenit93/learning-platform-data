@@ -1,167 +1,167 @@
-# Tín hiệu rủi ro
+# Risk Signals
 
-> **Chương:** Authentication context  
+> **Chapter:** Authentication context  
 > **Module:** SECURITY_AUTHENTICATION_FUNDAMENTALS  
-> **Trọng tâm:** Thu thập và đánh giá tín hiệu rủi ro trong lúc xác thực, hiểu giới hạn của IP, thiết bị, vị trí và hành vi, rồi chọn phản ứng phù hợp như cho phép, step-up, trì hoãn hoặc từ chối.
+> **Focus:** Collecting and evaluating risk signals during authentication, understanding the limits of IP, device, location, and behavior, and choosing proportionate responses such as allow, step-up, hold, or deny.
 
-## 1. Tín hiệu rủi ro trong authentication context là gì?
+## 1. What Are Risk Signals in Authentication Context?
 
-**Tín hiệu rủi ro (risk signal)** là dữ liệu hoặc sự kiện giúp hệ thống ước lượng một yêu cầu xác thực có bất thường hay có khả năng bị lạm dụng hay không. Tín hiệu có thể đến từ request hiện tại, thiết bị, mạng, lịch sử tài khoản, hành vi đăng nhập hoặc thông tin tình báo về mối đe dọa.
+A **risk signal** is a piece of data or an event that helps a system estimate whether an authentication request is anomalous or likely abusive. Signals can come from the current request, device, network, account history, login behavior, or threat intelligence.
 
-Ví dụ, một nhân viên thường đăng nhập từ laptop công ty tại thành phố nơi họ làm việc. Một lần đăng nhập mới xuất hiện từ thiết bị chưa từng thấy, mạng ẩn danh và ngay sau đó thử nhiều mật khẩu sai. Các dấu hiệu này có thể khiến hệ thống yêu cầu passkey hoặc MFA bổ sung, giới hạn hành động nhạy cảm hoặc chuyển sang kiểm tra thủ công.
+For example, an employee normally logs in from a company laptop in the city where they work. A new login appears from an unseen device and an anonymizing network, followed immediately by multiple wrong password attempts. These indicators may prompt the system to require a passkey or additional MFA, restrict sensitive operations, or route to manual review.
 
-Tín hiệu rủi ro không phải bằng chứng chắc chắn rằng người dùng là kẻ tấn công. IP mới có thể do người dùng đi công tác; thiết bị mới có thể là máy vừa thay; vị trí suy ra từ mạng có thể sai. Một tín hiệu đơn lẻ thường chỉ là một phần ngữ cảnh để đánh giá.
+Risk signals are not definitive proof that a user is an attacker. A new IP may result from business travel; a new device may be a replacement machine; network-inferred location can be inaccurate. A single signal is typically just one part of the context to evaluate.
 
-Trong module SECURITY_AUTHENTICATION_FUNDAMENTALS, tín hiệu rủi ro giúp người học hiểu cách hệ thống điều chỉnh quy trình xác thực theo ngữ cảnh, bảo vệ credential và phiên, đồng thời tránh biến dữ liệu suy đoán thành kết luận về danh tính.
+In the `SECURITY_AUTHENTICATION_FUNDAMENTALS` module, risk signals help learners understand how systems adapt authentication workflows to context, protect credentials and sessions, and avoid turning speculative data into identity conclusions.
 
-### Kết quả học tập
+### Learning Outcomes
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân loại tín hiệu mạng, thiết bị, vị trí, hành vi, tài khoản và credential.
-- Đánh giá nguồn gốc, độ tin cậy, độ mới và giới hạn của từng tín hiệu.
-- Phân biệt risk signal với bằng chứng xác thực và quyết định authorization.
-- Thiết kế chính sách risk-based authentication và step-up.
-- Xử lý false positive, false negative, tín hiệu thiếu và tín hiệu mâu thuẫn.
-- Bảo vệ quyền riêng tư, giảm thiên lệch và kiểm thử khả năng chống né tránh.
+- Classify network, device, location, behavioral, account, and credential signals.
+- Evaluate the provenance, reliability, freshness, and limits of each signal.
+- Distinguish risk signals from authentication evidence and authorization decisions.
+- Design risk-based authentication and step-up policies.
+- Handle false positives, false negatives, missing signals, and conflicting signals.
+- Protect privacy, reduce bias, and test evasion resistance.
 
-## 2. Tín hiệu rủi ro nằm ở đâu trong luồng xác thực?
+## 2. Where Do Risk Signals Sit in the Authentication Flow?
 
-Hệ thống thường thu thập tín hiệu trước, trong và sau khi người dùng trình credential. Tín hiệu có thể ảnh hưởng đến quyết định xác thực, nhưng không được bỏ qua việc xác minh credential.
+Systems typically gather signals before, during, and after the user presents credentials. Signals can influence authentication decisions, yet must never bypass credential verification.
 
 ~~~mermaid
 flowchart TD
-    R["Request đăng nhập"] --> S["Thu thập tín hiệu"]
-    S --> Q["Đánh giá chất lượng và độ mới"]
-    Q --> E["Đánh giá rủi ro theo chính sách"]
-    E --> D{"Mức rủi ro / yêu cầu"}
-    D -->|"Thấp, đủ điều kiện"| A["Tiếp tục xác minh credential"]
-    D -->|"Trung bình"| U["Step-up / xác thực bổ sung"]
-    D -->|"Cao hoặc dấu hiệu rõ"| B["Giới hạn / từ chối / kiểm tra"]
-    A --> V["Xác minh credential"]
+    R["Login request"] --> S["Collect signals"]
+    S --> Q["Assess quality and freshness"]
+    Q --> E["Evaluate risk per policy"]
+    E --> D{"Risk level / requirement"}
+    D -->|"Low, eligible"| A["Proceed to verify credentials"]
+    D -->|"Medium"| U["Step-up / additional verification"]
+    D -->|"High or clear indicators"| B["Restrict / deny / review"]
+    A --> V["Verify credentials"]
     U --> V
-    V --> C{"Xác thực thành công?"}
-    C -->|"Không"| X["Từ chối và ghi nhận"]
-    C -->|"Có"| Z["Authorization theo tài nguyên"]
+    V --> C{"Authentication succeeded?"}
+    C -->|"No"| X["Deny and record"]
+    C -->|"Yes"| Z["Authorization per resource"]
 ~~~
 
-Quy trình thực tế có thể đánh giá rủi ro trước khi chọn phương thức xác thực, rồi đánh giá lại sau khi nhận kết quả MFA/passkey. Ví dụ, một thiết bị mới có thể kích hoạt step-up; một passkey hợp lệ với user verification có thể giảm một số rủi ro, nhưng không làm mất các kiểm tra tài khoản và phân quyền.
+Real workflows may assess risk before selecting an authentication method, then re-evaluate after receiving the MFA/passkey result. For example, a new device might trigger step-up; a valid passkey with user verification can reduce certain risks, yet does not eliminate account and permission checks.
 
-### Tách ba loại quyết định
+### Separating Three Decisions
 
-1. **Risk evaluation:** request có bất thường hoặc nguy cơ bị lạm dụng đến mức nào?
-2. **Authentication:** chủ thể có chứng minh được quyền kiểm soát credential theo chính sách không?
-3. **Authorization:** chủ thể đã xác thực có quyền làm gì trên tài nguyên cụ thể?
+1. **Risk evaluation:** How anomalous or prone to abuse is the request?
+2. **Authentication:** Did the subject prove control over credentials per policy?
+3. **Authorization:** What is the authenticated subject permitted to do on a specific resource?
 
-Không dùng risk score thay chữ ký WebAuthn, mật khẩu, MFA hoặc kiểm tra token. Cũng không dùng kết quả authentication thành công để mặc nhiên cho phép mọi hành động.
+Never substitute a risk score for a WebAuthn signature, password, MFA, or token validation. Nor should a successful authentication result automatically permit every action.
 
-## 3. Nhóm tín hiệu thường gặp
+## 3. Common Signal Categories
 
-### Tín hiệu mạng và nguồn truy cập
+### Network and Access Source Signals
 
-- Địa chỉ IP và ASN.
-- Mạng doanh nghiệp, mạng di động, Wi-Fi công cộng hoặc hosting provider.
-- VPN, proxy, Tor exit node hoặc dịch vụ ẩn danh.
-- Quốc gia/khu vực suy ra từ IP.
-- Danh tiếng IP và thông tin tình báo về botnet, scanner hoặc nguồn tấn công.
-- Tốc độ request, tần suất thử đăng nhập và số tài khoản bị nhắm đến từ cùng nguồn.
+- IP address and ASN.
+- Corporate network, mobile network, public Wi-Fi, or hosting provider.
+- VPN, proxy, Tor exit node, or anonymization service.
+- Country/region inferred from IP.
+- IP reputation and intelligence on botnets, scanners, or attack sources.
+- Request velocity, login attempt frequency, and number of accounts targeted from the same source.
 
-IP có thể dùng chung qua NAT, thay đổi nhanh trên mạng di động hoặc bị định vị sai. VPN và proxy có thể hợp pháp; việc dùng chúng không tự chứng minh hành vi xấu. Reputation feed cũng có thể cũ, thiếu ngữ cảnh hoặc gán nhầm một dải địa chỉ.
+IPs can be shared behind NAT, change rapidly on mobile networks, or be geolocated inaccurately. VPNs and proxies can be legitimate; using them does not automatically prove malicious intent. Reputation feeds can also be stale, lack context, or misclassify an address range.
 
-### Tín hiệu thiết bị và client
+### Device and Client Signals
 
-- Thiết bị hoặc browser đã từng được đăng ký/ghi nhận.
-- Hệ điều hành, phiên bản ứng dụng và phiên bản browser.
-- Trạng thái cập nhật hoặc cấu hình bảo mật nếu nền tảng cung cấp bằng chứng đáng tin.
-- Cookie hoặc mã thiết bị do ứng dụng quản lý.
-- Kết quả attestation khi có cơ chế phù hợp và được tin cậy.
-- Dấu hiệu client tự động, emulator hoặc môi trường bất thường.
+- Previously registered/recognized device or browser.
+- Operating system, application version, and browser version.
+- Patch level or security configuration if the platform supplies trustworthy evidence.
+- Application-managed cookies or device identifiers.
+- Attestation results when an appropriate, trusted mechanism exists.
+- Indicators of automated clients, emulators, or anomalous environments.
 
-User-agent và fingerprint có thể bị giả mạo, thay đổi sau cập nhật và gây nhận diện nhầm. Không coi một fingerprint là định danh bền vững hoặc bằng chứng một người cụ thể đang sử dụng thiết bị. Nếu dùng device binding/attestation, cần xác định chính xác bên phát hành và phạm vi bảo đảm.
+User-agents and fingerprints can be spoofed, shift after updates, and cause misidentification. Do not treat a fingerprint as a durable identifier or proof that a specific person is operating the device. If using device binding/attestation, determine the exact issuer and scope of guarantees.
 
-### Tín hiệu vị trí và thời gian
+### Location and Time Signals
 
-- Vị trí gần đúng từ IP.
-- Múi giờ hoặc thời điểm hoạt động.
-- Khoảng cách và thời gian giữa hai lần đăng nhập.
-- Mẫu di chuyển bất khả thi theo mô hình dữ liệu đã chọn.
-- Đăng nhập vào thời điểm khác thường so với lịch sử tài khoản.
+- Approximate location from IP.
+- Timezone or time of activity.
+- Distance and elapsed time between two logins.
+- Impossible travel patterns under the chosen data model.
+- Logins at unusual hours compared to account history.
 
-Vị trí IP chỉ là ước lượng, không phải tọa độ của người dùng. Mạng VPN, roaming, gateway tập trung và dữ liệu định vị lỗi có thể tạo impossible travel giả. Không yêu cầu người dùng cung cấp vị trí chính xác nếu không có nhu cầu rõ ràng.
+IP location is only an estimate, not a user's exact coordinates. VPNs, roaming, centralized gateways, and faulty geolocation data can generate false impossible travel alerts. Never ask users for precise location without a clear requirement.
 
-### Tín hiệu hành vi
+### Behavioral Signals
 
-- Tần suất và nhịp nhập credential.
-- Số lần thất bại, cách thử nhiều tên tài khoản hoặc mật khẩu.
-- Mẫu điều hướng và thao tác bất thường.
-- Thời gian từ đăng nhập đến hành động nhạy cảm.
-- Thay đổi đột ngột về hành vi sử dụng hoặc quy mô giao dịch.
-- Dấu hiệu automation hoặc thao tác lặp có tốc độ không tự nhiên.
+- Frequency and cadence of credential entry.
+- Failure counts and patterns of testing multiple usernames or passwords.
+- Unusual navigation and interaction patterns.
+- Time from login to sensitive action.
+- Sudden shifts in usage patterns or transaction sizes.
+- Indicators of automation or unnaturally rapid repeated operations.
 
-Hành vi con người đa dạng. Người dùng có thể dùng công nghệ hỗ trợ, bàn phím khác, làm việc theo ca hoặc thay đổi thói quen. Không đánh đồng thao tác nhanh, chậm hoặc khác biệt với gian lận.
+Human behavior varies widely. Users may rely on assistive technology, different keyboards, shift work, or changing habits. Do not equate fast, slow, or atypical interaction with fraud.
 
-### Tín hiệu tài khoản và credential
+### Account and Credential Signals
 
-- Tuổi tài khoản và lịch sử đăng nhập.
-- Mật khẩu vừa được reset hoặc có dấu hiệu credential stuffing.
-- MFA vừa bị thay đổi, thêm passkey mới hoặc xóa yếu tố dự phòng.
-- Nhiều lần khôi phục tài khoản trong thời gian ngắn.
-- Session/token mới được tạo từ ngữ cảnh khác thường.
-- Credential bị báo mất, thu hồi hoặc xuất hiện trong nguồn rò rỉ đã được xác minh.
-- Thay đổi email/điện thoại khôi phục, phương thức thanh toán hoặc quyền.
+- Account age and login history.
+- Recent password resets or signs of credential stuffing.
+- Recent MFA changes, new passkey additions, or backup factor removals.
+- Multiple account recovery attempts within a short window.
+- New sessions/tokens created from anomalous contexts.
+- Credentials reported lost, revoked, or present in verified breach feeds.
+- Changes to recovery email/phone, payment methods, or privileges.
 
-Tín hiệu thay đổi yếu tố xác thực đặc biệt quan trọng vì kẻ tấn công có thể tìm cách thay credential hoặc recovery method sau khi chiếm một phiên yếu.
+Authentication factor change signals are particularly critical because attackers often seek to swap credentials or recovery methods after hijacking a weak session.
 
-## 4. Đánh giá chất lượng tín hiệu
+## 4. Evaluating Signal Quality
 
-Không phải mọi tín hiệu đều đáng tin như nhau. Trước khi đưa vào quyết định, hãy đánh giá ít nhất các chiều sau:
+Not all signals are equally trustworthy. Before feeding them into decisions, evaluate at least these dimensions:
 
-| Chiều | Câu hỏi | Ví dụ |
+| Dimension | Question | Example |
 |---|---|---|
-| **Provenance (nguồn gốc)** | Ai tạo ra tín hiệu và qua kênh nào? | IP từ proxy tin cậy hay header do client tự gửi? |
-| **Integrity (toàn vẹn)** | Tín hiệu có thể bị client sửa hoặc giả mạo không? | User-agent dễ giả; kết quả attestation cần xác minh nguồn |
-| **Freshness (độ mới)** | Dữ liệu được tạo lúc nào? | Threat feed cập nhật vài phút hay vài tháng trước? |
-| **Confidence (độ tin cậy)** | Mức chắc chắn của phép đo là bao nhiêu? | Vị trí IP gần đúng hay thiết bị đã được xác minh? |
-| **Relevance (liên quan)** | Tín hiệu có liên quan tới rủi ro đang xét không? | VPN có thể không liên quan với nhân viên đi công tác |
-| **Coverage (độ bao phủ)** | Tín hiệu có sẵn cho mọi nhóm người dùng không? | Một số thiết bị không cung cấp attestation |
-| **Manipulability (khả năng bị thao túng)** | Kẻ tấn công có dễ thay đổi tín hiệu không? | IP có thể đổi qua proxy; cookie thiết bị có thể bị sao chép |
+| **Provenance** | Who generated the signal and via which channel? | IP from a trusted proxy versus a client-sent header? |
+| **Integrity** | Can the client tamper with or spoof the signal? | User-agent is easily forged; attestation requires source verification |
+| **Freshness** | When was the data produced? | Threat feed updated minutes ago or months ago? |
+| **Confidence** | How certain is the measurement? | Approximate IP location versus a verified device? |
+| **Relevance** | Does the signal pertain to the risk under evaluation? | A VPN may be irrelevant for a traveling employee |
+| **Coverage** | Is the signal available across all user cohorts? | Some devices do not supply attestation |
+| **Manipulability** | How easily can an attacker alter the signal? | IP changes via proxy; device cookies can be copied |
 
-### Dữ liệu thiếu không có nghĩa là rủi ro cao
+### Missing Data Does Not Imply High Risk
 
-Một browser không gửi thông tin thiết bị có thể do quyền riêng tư hoặc chính sách nền tảng. Một nguồn threat intelligence không phản hồi có thể là sự cố dịch vụ. Không nên mặc định không biết đồng nghĩa đáng ngờ.
+A browser omitting device details may be due to privacy protections or platform policy. An unresponsive threat intelligence feed may be a service outage. Never default to treating "unknown" as suspicious.
 
-Hãy phân biệt:
+Distinguish among:
 
-- **Known benign:** có bằng chứng đáng tin cho thấy tín hiệu bình thường.
-- **Known risky:** có bằng chứng phù hợp cho thấy nguy cơ tăng.
-- **Unknown/unavailable:** không đủ dữ liệu để kết luận.
-- **Conflicting:** nhiều nguồn đưa ra tín hiệu trái ngược.
+- **Known benign:** trustworthy evidence indicates normal conditions.
+- **Known risky:** suitable evidence indicates elevated risk.
+- **Unknown/unavailable:** insufficient data to conclude.
+- **Conflicting:** multiple sources report contradictory signals.
 
-Chính sách cần có cách xử lý từng trạng thái. Không biến sự cố của nhà cung cấp tín hiệu thành việc khóa hàng loạt người dùng.
+Policy must specify how to handle each state. Do not turn a signal provider outage into mass account lockouts.
 
-### Không tin header do client tự khai
+### Do Not Trust Self-Asserted Client Headers
 
-Header như X-Forwarded-For, X-Device-Trust hoặc trường trusted=true chỉ có thể được tin khi được tạo bởi proxy/gateway thuộc hạ tầng tin cậy và đường truyền được kiểm soát. Nếu client Internet có thể gửi trực tiếp header đó, attacker có thể tự khai IP hoặc thiết bị đáng tin.
+Headers such as `X-Forwarded-For`, `X-Device-Trust`, or fields like `trusted=true` can be trusted only when added by a proxy/gateway within trusted infrastructure over a controlled path. If an Internet client can inject that header directly, an attacker can spoof a trusted IP or device.
 
-Chuỗi proxy cần cấu hình rõ hop được tin; không lấy phần tử đầu tiên của header forwarding mà không xác minh nguồn. Tương tự, tín hiệu attestation phải được xác minh theo giao thức và trust store, không chỉ đọc kết quả do app gửi.
+Proxy chains must explicitly configure trusted hops; never take the first element of a forwarding header without verifying its source. Similarly, attestation signals must be verified per protocol and trust store rather than blindly reading app-submitted flags.
 
-## 5. Từ tín hiệu đến risk score
+## 5. From Signals to a Risk Score
 
-Hệ thống có thể dùng luật, mô hình thống kê hoặc mô hình machine learning để kết hợp tín hiệu thành đánh giá rủi ro. Điểm số là một cách hỗ trợ chính sách, không phải chân lý về người dùng.
+Systems can use rules, statistical models, or machine learning models to combine signals into a risk assessment. A score is a policy aid, not an absolute truth about the user.
 
-### Mô hình luật đơn giản
+### Simple Rule Model
 
-Ví dụ:
+Examples:
 
-- Nhiều lần đăng nhập thất bại trong thời gian ngắn: tăng rủi ro.
-- Thiết bị mới cộng với thay đổi recovery method gần đây: tăng rủi ro đáng kể.
-- Passkey hợp lệ với user verification: có thể giảm rủi ro liên quan đến phishing/credential theft.
-- IP từ VPN doanh nghiệp đã xác minh: không tự động tăng rủi ro.
-- Nguồn tín hiệu không khả dụng: đánh dấu unknown và áp dụng fallback.
+- Multiple failed logins within a short window: elevate risk.
+- New device combined with recent recovery method change: elevate risk significantly.
+- Valid passkey with user verification: can reduce risks associated with phishing/credential theft.
+- IP from a verified corporate VPN: do not automatically elevate risk.
+- Signal source unavailable: mark as `unknown` and apply fallback.
 
-Không nên cộng điểm máy móc nếu các tín hiệu có tương quan. Ví dụ IP quốc gia lạ, ASN lạ và VPN đều có thể bắt nguồn từ cùng một đặc điểm mạng; cộng cả ba như ba bằng chứng độc lập sẽ phóng đại rủi ro.
+Do not mechanically sum scores when signals are correlated. For example, an unfamiliar country IP, unfamiliar ASN, and VPN may all stem from the same network characteristic; adding all three as independent evidence exaggerates risk.
 
-### Ví dụ risk score minh họa
+### Illustrative Risk Score Example
 
 ~~~text
 risk_score = evaluate(
@@ -180,167 +180,167 @@ else:
     decision = "continue"
 ~~~
 
-Đây là mô hình khái niệm, không phải thuật toán chấm điểm có thể dùng trực tiếp. Ngưỡng phải được hiệu chỉnh bằng dữ liệu phù hợp, kiểm tra false positive/false negative, giám sát drift và phê duyệt bởi chủ sở hữu chính sách.
+This is a conceptual model, not a scoring algorithm for direct use. Thresholds must be calibrated using appropriate data, validated against false positives/false negatives, monitored for drift, and approved by policy owners.
 
-### Mô hình phải giải thích được
+### Models Must Be Explainable
 
-Khi một request bị yêu cầu step-up hoặc bị chặn, đội vận hành cần biết nhóm tín hiệu nào góp phần vào quyết định. Không cần phơi bày quy tắc chi tiết cho attacker, nhưng phải có audit đủ để điều tra, hỗ trợ người dùng và phát hiện lỗi.
+When a request triggers step-up or is blocked, operations teams need to know which signal groups contributed to the decision. You do not need to expose detailed rules to attackers, yet audit records must suffice for investigation, user support, and debugging.
 
-Không lưu toàn bộ dữ liệu thô chỉ để giải thích mô hình. Có thể ghi mã lý do, phiên bản chính sách, mức confidence, thời điểm và nguồn đã dùng ở mức tối thiểu.
+Do not retain full raw inputs solely to explain the model. Store reason codes, policy versions, confidence levels, timestamps, and minimal source metadata.
 
-## 6. Risk-based authentication và adaptive authentication
+## 6. Risk-Based Authentication and Adaptive Authentication
 
-**Risk-based authentication (RBA)** điều chỉnh mức kiểm tra dựa trên rủi ro của request. **Adaptive authentication** thường chỉ cách hệ thống thay đổi phương thức hoặc bước xác thực theo ngữ cảnh.
+**Risk-based authentication (RBA)** adjusts verification intensity based on request risk. **Adaptive authentication** typically refers to how a system varies authentication methods or steps dynamically based on context.
 
-Ví dụ:
+Examples:
 
-| Ngữ cảnh | Phản ứng có thể phù hợp |
+| Context | Appropriate Response |
 |---|---|
-| Thiết bị quen thuộc, credential hợp lệ, không có tín hiệu bất thường | Tiếp tục luồng xác thực thông thường |
-| Thiết bị mới nhưng tài khoản và request không có dấu hiệu khác | Yêu cầu passkey hoặc MFA theo chính sách |
-| Nhiều lần thử sai và dấu hiệu automation | Rate limit, challenge phù hợp hoặc tạm chặn nguồn |
-| Thay đổi recovery method rồi yêu cầu hành động giá trị cao | Step-up bằng yếu tố đã đăng ký trước đó hoặc review |
-| Tín hiệu mạnh về session/token theft | Thu hồi session/token và yêu cầu xác minh lại |
-| Dữ liệu vị trí không khả dụng | Dùng tín hiệu khác hoặc fallback; không tự động từ chối |
+| Familiar device, valid credential, no anomalous signals | Continue standard authentication flow |
+| New device, yet account and request show no other indicators | Require passkey or MFA per policy |
+| Multiple wrong attempts and automation indicators | Rate limit, appropriate challenge, or temporarily block source |
+| Recovery method changed followed by high-value action request | Step-up with previously registered factor or review |
+| Strong evidence of session/token theft | Revoke sessions/tokens and require re-verification |
+| Location data unavailable | Rely on other signals or fallback; do not deny automatically |
 
-RBA có thể giảm ma sát cho người dùng hợp lệ và tăng kiểm soát khi có dấu hiệu bất thường. Nhưng hệ thống phải đảm bảo mọi request vẫn đáp ứng mức xác thực tối thiểu bắt buộc; risk score thấp không cho phép bỏ qua yêu cầu MFA hoặc xác thực mạnh do chính sách quy định.
+RBA can reduce friction for legitimate users while increasing scrutiny when anomalies arise. However, the system must guarantee every request still satisfies mandatory baseline authentication; a low risk score must never bypass policy-mandated MFA or strong authentication.
 
-## 7. Step-up authentication
+## 7. Step-Up Authentication
 
-**Step-up authentication** yêu cầu người dùng chứng minh lại hoặc dùng phương thức mạnh hơn trước một request có rủi ro cao.
+**Step-up authentication** requires the user to re-verify or use a stronger method prior to a high-risk request.
 
-Ví dụ:
+Examples:
 
-- Người dùng đăng nhập bằng session còn hiệu lực nhưng muốn thay email khôi phục.
-- Nhân viên đã đăng nhập nhưng cần xuất toàn bộ dữ liệu.
-- Tài khoản vừa đăng nhập từ thiết bị mới và muốn tạo API key.
-- Người dùng thực hiện giao dịch vượt ngưỡng giá trị.
+- A user logged in with a valid session wants to change their recovery email.
+- An already logged-in employee needs to export an entire dataset.
+- An account just logged in from a new device and attempts to create an API key.
+- A user initiates a transaction exceeding a value threshold.
 
-### Chọn yếu tố step-up
+### Choosing the Step-Up Factor
 
-Ưu tiên yếu tố có mức bảo đảm phù hợp và độc lập với yếu tố có thể đã bị chiếm. Nếu rủi ro là phishing, yêu cầu thêm một OTP qua cùng kênh dễ bị phishing có thể không giải quyết gốc rủi ro. Passkey/WebAuthn gắn với RP ID/origin có khả năng chống phishing tốt hơn mật khẩu và OTP nhập tay.
+Prefer a factor with appropriate assurance that is independent of any potentially compromised factor. If the threat is phishing, requesting another OTP over a similarly phishable channel may fail to address the root risk. Passkeys/WebAuthn bound to the RP ID/origin resist phishing better than passwords and manually entered OTPs.
 
-### Ràng buộc step-up với hành động
+### Binding Step-Up to the Action
 
-Không chỉ hỏi người dùng vừa xác thực lại chưa. Cần gắn kết quả với:
+Do not merely ask whether the user recently re-authenticated. Bind the result to:
 
-- Chủ thể và session đang thực hiện hành động.
-- Phương thức và mức xác thực đã hoàn tất.
-- Thời điểm xác thực và thời hạn freshness.
-- Tài nguyên/hành động cụ thể nếu quy trình yêu cầu.
-- Nonce/challenge hoặc transaction context để tránh dùng lại kết quả cho hành động khác.
+- The subject and session executing the action.
+- The authentication method and level completed.
+- The authentication timestamp and freshness window.
+- The specific resource/action if required by the workflow.
+- A nonce/challenge or transaction context to prevent reusing the result for another action.
 
-Một step-up thành công để xem hồ sơ không nhất thiết đủ cho việc đổi chủ sở hữu tài khoản hoặc chuyển tiền. Các hành động có giá trị cao có thể cần xác nhận giao dịch riêng hoặc phê duyệt độc lập.
+A successful step-up to view a profile is not automatically sufficient to transfer account ownership or wire funds. High-value operations may require separate transaction confirmation or independent approval.
 
-## 8. Tín hiệu và credential/session
+## 8. Signals and Credentials/Sessions
 
-Risk engine nên hiểu các sự kiện trong vòng đời credential:
+The risk engine should understand credential lifecycle events:
 
-- Credential mới được đăng ký.
-- Passkey hoặc khóa bảo mật bị thu hồi.
-- MFA bị reset hoặc phương thức dự phòng được thay đổi.
-- Mật khẩu bị đổi sau sự kiện nghi ngờ.
-- Refresh token reuse hoặc session xuất hiện đồng thời ở ngữ cảnh bất thường.
-- Người dùng yêu cầu recovery hoặc support override.
+- A new credential is enrolled.
+- A passkey or security key is revoked.
+- MFA is reset or backup methods are altered.
+- A password is changed following a suspicious event.
+- Refresh token reuse occurs or a session appears concurrently in incompatible contexts.
+- A user requests recovery or support override.
 
-### Không dùng thiết bị quen thuộc làm yếu tố duy nhất
+### Do Not Use a Familiar Device as the Sole Factor
 
-Cookie remember-this-device có thể bị sao chép cùng session hoặc bị malware lấy cắp. Device fingerprint cũng có thể thay đổi sau cập nhật hoặc bị giả mạo. Một thiết bị quen thuộc chỉ là tín hiệu phụ; nó không thay thế credential và không tự chứng minh người dùng hiện tại là chủ tài khoản.
+A remember-this-device cookie can be copied alongside a session or stolen by malware. Device fingerprints can also shift after updates or be spoofed. A familiar device is only an auxiliary signal; it does not replace credentials and does not by itself prove the current user owns the account.
 
-### Thay đổi yếu tố xác thực cần kiểm soát
+### Authentication Factor Changes Require Controls
 
-Khi thêm passkey mới, reset MFA hoặc đổi số điện thoại khôi phục:
+When adding a new passkey, resetting MFA, or changing a recovery phone number:
 
-1. Xác thực lại bằng phương thức đã đăng ký phù hợp.
-2. Đánh giá risk context và lịch sử sự kiện.
-3. Thông báo qua kênh liên hệ đã xác minh.
-4. Có thời gian chờ hoặc giới hạn hành động nhạy cảm khi phù hợp.
-5. Ghi audit và cho phép thu hồi nếu người dùng không nhận ra thay đổi.
+1. Re-authenticate using an appropriate already-registered method.
+2. Evaluate risk context and event history.
+3. Notify via verified contact channels.
+4. Enforce a waiting period or restrict sensitive actions where appropriate.
+5. Audit the change and allow revocation if the user does not recognize it.
 
-Không để một phiên yếu có thể vừa thay toàn bộ phương thức xác thực, vừa tắt cảnh báo và thực hiện giao dịch giá trị cao.
+Never allow a weak session to simultaneously replace all authentication methods, silence alerts, and execute high-value transactions.
 
-## 9. False positive, false negative và phản ứng có tỷ lệ
+## 9. False Positives, False Negatives, and Proportionate Responses
 
-**False positive** xảy ra khi request hợp lệ bị đánh giá là rủi ro. **False negative** xảy ra khi request độc hại được đánh giá là bình thường.
+**False positives** occur when legitimate requests are flagged as risky. **False negatives** occur when malicious requests are assessed as normal.
 
-| Sai lệch | Tác động | Cách giảm |
+| Error | Impact | Mitigation |
 |---|---|---|
-| False positive | Khóa nhầm, gây gián đoạn, người dùng mất khả năng truy cập | Step-up thay vì từ chối khi phù hợp; fallback và khiếu nại |
-| False negative | Attacker vượt qua kiểm soát | Kết hợp tín hiệu độc lập, giám sát sau đăng nhập, giới hạn hành động |
-| Thiếu tín hiệu | Không đủ dữ liệu để đánh giá | Chính sách unknown rõ ràng và phương thức xác thực tối thiểu |
-| Tín hiệu lỗi thời | Đánh giá sai do dữ liệu cũ | TTL, freshness và nguồn cập nhật |
-| Model drift | Mô hình giảm chính xác theo thời gian | Theo dõi chất lượng, hiệu chỉnh và rollback |
+| False positive | Erroneous lockouts, disruption, loss of user access | Prefer step-up over denial where appropriate; fallbacks and appeals |
+| False negative | Attackers bypass controls | Combine independent signals, post-login monitoring, action limits |
+| Missing signals | Insufficient data to evaluate | Explicit `unknown` policy and baseline mandatory authentication |
+| Stale signals | Misjudgment from outdated data | TTLs, freshness, and current data sources |
+| Model drift | Model accuracy degrades over time | Quality monitoring, recalibration, and rollback |
 
-### Phản ứng theo mức độ
+### Tiered Responses
 
-Không phải request bất thường nào cũng cần khóa tài khoản. Có thể lựa chọn:
+Not every anomalous request warrants locking the account. Options include:
 
-- **Allow:** tiếp tục nếu mọi yêu cầu xác thực và chính sách đạt.
-- **Observe:** cho phép nhưng tăng giám sát với dữ liệu tối thiểu.
-- **Rate limit:** giảm tốc độ thử đăng nhập hoặc hành động lặp.
-- **Step-up:** yêu cầu passkey/MFA hoặc xác thực lại.
-- **Restrict:** giới hạn một số hành động nhạy cảm.
-- **Hold/manual review:** tạm giữ giao dịch hoặc chuyển người có thẩm quyền.
-- **Deny/revoke:** từ chối và thu hồi phiên khi có bằng chứng đủ mạnh.
+- **Allow:** proceed if all authentication and policy requirements pass.
+- **Observe:** permit while heightening monitoring with minimal data.
+- **Rate limit:** throttle login attempts or repeated operations.
+- **Step-up:** require passkey/MFA or re-authentication.
+- **Restrict:** block specific sensitive actions.
+- **Hold/manual review:** pause the transaction or route to an authorized reviewer.
+- **Deny/revoke:** reject and revoke sessions when evidence is sufficiently strong.
 
-Phản ứng cần tỷ lệ với rủi ro và hậu quả. Một request bị chặn nên có quy trình khôi phục hợp pháp, nhưng thông báo không nên tiết lộ toàn bộ logic phát hiện cho attacker.
+Responses must be proportionate to risk and impact. Blocked requests should have a legitimate recovery path, while user-facing error messages should not reveal detailed detection logic to attackers.
 
-## 10. Kẻ tấn công có thể né tín hiệu như thế nào?
+## 10. How Attackers Evade Risk Signals
 
-Risk signal thường quan sát những gì client và môi trường thể hiện. Attacker có thể thay đổi các đặc điểm dễ thao túng:
+Risk signals observe what clients and environments present. Attackers can alter easily manipulated traits:
 
-- Dùng VPN/proxy hoặc thiết bị đã bị xâm nhập để thay IP.
-- Sao chép cookie hoặc token để tái sử dụng session.
-- Giả user-agent và một số thuộc tính browser.
-- Làm chậm hành vi automation để giống người dùng.
-- Dùng residential proxy hoặc hạ tầng phân tán.
-- Chiếm thiết bị quen thuộc hoặc lấy cookie trusted-device.
-- Tấn công nguồn dữ liệu/tích hợp để tạo tín hiệu giả.
+- Using VPNs/proxies or compromised devices to change IP addresses.
+- Copying cookies or tokens to replay sessions.
+- Spoofing user-agents and selected browser properties.
+- Throttling automation speeds to mimic human pacing.
+- Leveraging residential proxies or distributed infrastructure.
+- Compromising a familiar device or stealing trusted-device cookies.
+- Poisoning data sources/integrations to inject false signals.
 
-Do đó, không xây dựng chính sách chỉ dựa trên một đặc điểm như quốc gia, ASN, browser fingerprint hoặc tốc độ gõ. Kết hợp tín hiệu có nguồn độc lập, bảo vệ credential, giới hạn request và dùng step-up mạnh khi hành động nhạy cảm.
+Therefore, never build policy on a single attribute such as country, ASN, browser fingerprint, or typing cadence. Combine signals from independent sources, protect credentials, apply rate limits, and enforce strong step-up for sensitive actions.
 
-### Tín hiệu sau đăng nhập
+### Post-Login Signals
 
-Đánh giá rủi ro không kết thúc khi user đăng nhập thành công. Hệ thống có thể tiếp tục phát hiện:
+Risk evaluation does not end once the user successfully logs in. Systems can continue detecting:
 
-- Thay đổi thiết bị hoặc mạng trong một phiên.
-- Request truy cập dữ liệu vượt xa vai trò thông thường.
-- Thêm credential hoặc token mới.
-- Hành vi export hàng loạt.
+- Device or network changes mid-session.
+- Requests accessing data far outside typical roles.
+- Addition of new credentials or tokens.
+- Bulk export behavior.
 - Refresh token reuse.
-- Session đồng thời ở nhiều ngữ cảnh không phù hợp.
+- Concurrent sessions across implausible contexts.
 
-Khi phát hiện rủi ro sau đăng nhập, có thể yêu cầu step-up, giới hạn session hoặc thu hồi. Cần tránh kết luận từ một thay đổi IP đơn lẻ.
+When post-login risk arises, the system can trigger step-up, constrain the session, or revoke access. Avoid drawing conclusions from a single IP shift alone.
 
-## 11. Quyền riêng tư và công bằng
+## 11. Privacy and Fairness
 
-Risk engine có thể xử lý dữ liệu cá nhân hoặc dữ liệu nhạy cảm như vị trí gần đúng, lịch sử hoạt động, thông tin thiết bị và thói quen sử dụng. Cần có mục đích rõ ràng, giới hạn thu thập và kiểm soát truy cập.
+Risk engines may process personal or sensitive data such as approximate location, activity history, device details, and usage patterns. This requires clear purpose, collection limits, and access controls.
 
-### Nguyên tắc dữ liệu
+### Data Principles
 
-- Thu thập tín hiệu tối thiểu cần cho mục tiêu bảo vệ tài khoản.
-- Xác định thời hạn lưu và xóa dữ liệu khi không còn cần.
-- Không lưu raw fingerprint, vị trí chính xác hoặc hành vi chi tiết nếu không có căn cứ.
-- Tách dữ liệu audit cần thiết khỏi dữ liệu thô có thể nhận diện người dùng.
-- Giới hạn nhân sự và dịch vụ có thể truy cập risk profile.
-- Bảo vệ dữ liệu khi truyền, lưu và chia sẻ với nhà cung cấp.
-- Thông báo minh bạch về loại dữ liệu và mục đích sử dụng theo chính sách áp dụng.
+- Collect only the minimum signals necessary to protect accounts.
+- Define retention periods and delete data once no longer needed.
+- Never retain raw fingerprints, precise coordinates, or granular behavioral logs without justification.
+- Separate essential audit data from raw user-identifying telemetry.
+- Restrict which personnel and services can access risk profiles.
+- Protect data in transit, at rest, and when shared with vendors.
+- Disclose data categories and processing purposes transparently per applicable policy.
 
-### Tránh thiên lệch
+### Avoiding Bias
 
-Một mô hình có thể đánh giá bất lợi cho người dùng:
+Models can unfairly penalize users who:
 
-- Thường dùng VPN vì lý do an toàn hoặc chính sách doanh nghiệp.
-- Sử dụng mạng di động có IP thay đổi thường xuyên.
-- Dùng công nghệ hỗ trợ hoặc thiết bị cũ.
-- Làm việc theo ca hoặc ở múi giờ khác.
-- Đi lại thường xuyên hoặc sống tại khu vực có dữ liệu định vị kém.
+- Regularly use VPNs for personal safety or corporate policy.
+- Use mobile networks with frequently rotating IPs.
+- Rely on assistive technologies or older devices.
+- Work shifts or across different timezones.
+- Travel frequently or live in regions with poor geolocation accuracy.
 
-Đo false positive và tỷ lệ step-up/từ chối giữa các nhóm và điều kiện sử dụng phù hợp, trong phạm vi pháp lý cho phép. Nếu có chênh lệch, điều tra nguyên nhân và cung cấp fallback công bằng. Không suy ra thuộc tính nhạy cảm từ vị trí hoặc hành vi để áp dụng chính sách phân biệt đối xử.
+Measure false-positive and step-up/denial rates across relevant device/network conditions and user groups within legal boundaries. When disparities appear, investigate root causes and provide fair fallbacks. Never infer sensitive personal attributes from location or behavior to enforce discriminatory policies.
 
-## 12. Kiến trúc risk engine và nguồn tín hiệu
+## 12. Risk Engine Architecture and Signal Sources
 
-Một kiến trúc khái niệm có thể gồm:
+A conceptual architecture may consist of:
 
 ~~~mermaid
 flowchart LR
@@ -356,41 +356,41 @@ flowchart LR
     AUTH --> AUD["Audit / monitoring"]
 ~~~
 
-### Tách collector khỏi policy engine
+### Separating Collectors from the Policy Engine
 
-Signal collector thu thập và chuẩn hóa dữ liệu. Policy engine đánh giá dữ liệu theo quy tắc và phiên bản chính sách. Tách hai phần giúp thay nguồn tín hiệu mà không thay đổi mọi luồng đăng nhập và giúp kiểm thử chính sách độc lập.
+Signal collectors gather and normalize data. The policy engine evaluates normalized inputs against rules and policy versions. Separating these two layers enables swapping signal sources without rewriting login flows and allows testing policies independently.
 
-### Chuẩn hóa tín hiệu
+### Signal Normalization
 
-Mỗi tín hiệu có thể mang metadata:
+Each signal may carry metadata:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| signal_type | Nhóm tín hiệu, ví dụ network.reputation |
-| value | Giá trị đã chuẩn hóa hoặc phân loại |
-| source | Nguồn tạo tín hiệu |
-| observed_at | Thời điểm quan sát |
-| expires_at / ttl | Thời điểm hoặc khoảng dữ liệu hết giá trị |
-| confidence | Mức tin cậy do nguồn/đánh giá cung cấp |
-| integrity | Trạng thái xác minh tính toàn vẹn |
-| reason_code | Mã giải thích có kiểm soát |
+| `signal_type` | Signal category, e.g., `network.reputation` |
+| `value` | Normalized or categorized value |
+| `source` | Producing source |
+| `observed_at` | Observation timestamp |
+| `expires_at` / `ttl` | Expiration timestamp or validity window |
+| `confidence` | Confidence level supplied by source/evaluator |
+| `integrity` | Integrity verification status |
+| `reason_code` | Controlled explanation code |
 
-Không nhất thiết lưu mọi trường cho mọi loại tín hiệu. Schema phải giới hạn dữ liệu cá nhân và không đưa secret, cookie, access token hoặc raw credential vào risk event.
+Not every field must be stored for every signal type. Schemas must restrict personal data and never place secrets, cookies, access tokens, or raw credentials into risk events.
 
-## 13. Ví dụ chính sách đánh giá rủi ro
+## 13. Example Risk Evaluation Policy
 
-**Bối cảnh:** Một nhân viên đăng nhập vào hệ thống quản lý dữ liệu. Chính sách yêu cầu MFA chống phishing cho mọi tài khoản có quyền xuất dữ liệu.
+**Context:** An employee logs into a data management system. Policy requires phishing-resistant MFA for all accounts with data-export privileges.
 
-### Luật minh họa
+### Illustrative Rules
 
-| Điều kiện | Phản ứng |
+| Condition | Response |
 |---|---|
-| Mật khẩu sai nhiều lần từ cùng nguồn | Rate limit và theo dõi credential stuffing |
-| Thiết bị mới, nhưng passkey hợp lệ và UV đạt | Tiếp tục nếu chính sách thiết bị cho phép; ghi nhận thiết bị mới |
-| Thiết bị mới cộng thay đổi MFA gần đây | Step-up bằng yếu tố đã đăng ký trước hoặc manual review |
-| Tín hiệu impossible travel nhưng IP định vị có confidence thấp | Không từ chối tự động; kiểm tra tín hiệu khác |
-| Refresh token reuse được xác nhận | Thu hồi token family và đánh giá session liên quan |
-| Yêu cầu export dữ liệu lớn | Yêu cầu freshness/step-up và kiểm tra quyền trên dữ liệu |
+| Multiple wrong passwords from the same source | Rate limit and monitor for credential stuffing |
+| New device, yet valid passkey with UV satisfied | Continue if device policy permits; register the new device |
+| New device combined with recent MFA change | Step-up with previously registered factor or manual review |
+| Impossible travel signal yet low-confidence IP geolocation | Do not deny automatically; inspect other signals |
+| Confirmed refresh token reuse | Revoke token family and evaluate related sessions |
+| Large data export request | Require freshness/step-up and check data permissions |
 
 ### Pseudocode
 
@@ -422,94 +422,94 @@ async function evaluateAuthenticationContext(request, account) {
 }
 ~~~
 
-Đây là pseudocode minh họa. collectSignals phải xác minh nguồn và không tin header tùy ý; riskPolicy phải được hiệu chỉnh, kiểm thử và version hóa. Không lọc bỏ mọi tín hiệu unknown rồi mặc định rủi ro thấp; policy cần đánh giá rõ mức thiếu dữ liệu và các yêu cầu bảo đảm bắt buộc.
+This is illustrative pseudocode. `collectSignals` must verify sources and reject arbitrary headers; `riskPolicy` must be calibrated, tested, and versioned. Never filter out all `unknown` signals and assume low risk; policy must explicitly account for missing data and mandatory assurance requirements.
 
-### Sau khi xác thực thành công
+### After Successful Authentication
 
-Hệ thống có thể ghi nhận kết quả credential, phương thức, mức xác thực, thiết bị và quyết định risk context vào session metadata. Chỉ lưu thông tin cần thiết; không lưu mẫu sinh trắc học hoặc secret xác thực. Các quyết định sau đó phải dùng dữ liệu có thời hạn và cập nhật, không coi risk assessment cũ là bảo đảm vô thời hạn.
+The system can record credential outcomes, method, authentication level, device, and risk decision context into session metadata. Store only necessary data; never store biometric templates or authentication secrets. Subsequent decisions must rely on bounded, up-to-date data rather than treating stale risk assessments as permanent guarantees.
 
-## 14. Tình huống thực hành: đăng nhập từ thiết bị mới
+## 14. Practical Scenario: Logging In from a New Device
 
-**Bối cảnh:** Một nhân viên thường truy cập hệ thống từ laptop công ty. Hôm nay họ đăng nhập bằng laptop cá nhân khi đi công tác. IP thuộc mạng di động và vị trí suy ra khác thành phố thường dùng.
+**Context:** An employee normally accesses the system from a company laptop. Today they log in from a personal laptop while traveling on business. The IP belongs to a mobile carrier, and inferred location differs from their usual city.
 
-### Đánh giá
+### Evaluation
 
-1. IP và vị trí khác thường là tín hiệu, nhưng có confidence giới hạn.
-2. Thiết bị mới là tín hiệu cần xem xét, không chứng minh tài khoản bị chiếm.
-3. Tài khoản không có lịch sử reset mật khẩu hoặc thay đổi MFA gần đây.
-4. Người dùng có passkey đã đăng ký và xác thực với user verification.
-5. Hành động hiện tại chỉ là xem dashboard, chưa phải export dữ liệu.
+1. Unusual IP and location are signals, but carry limited confidence.
+2. The new device is a signal to examine, not proof of account compromise.
+3. The account has no recent password reset or MFA change history.
+4. The user holds a registered passkey and authenticates with user verification.
+5. The current action is only viewing the dashboard, not exporting data.
 
-Theo chính sách phù hợp, hệ thống có thể cho phép sau khi xác minh passkey, đánh dấu thiết bị mới và tăng giám sát trong phiên. Khi người dùng yêu cầu export dữ liệu, hệ thống có thể yêu cầu step-up/fresh authentication và kiểm tra quyền riêng.
+Under an appropriate policy, the system can allow access after verifying the passkey, flag the new device, and heighten session monitoring. When the user later requests a data export, the system can require step-up/fresh authentication and run separate authorization checks.
 
-### Kịch bản khác: dấu hiệu chiếm tài khoản
+### Alternate Scenario: Indicators of Account Takeover
 
-Nếu cùng request có nhiều lần thử mật khẩu sai, recovery method vừa bị đổi, rồi xuất hiện yêu cầu tạo API key, mức rủi ro tăng rõ. Hệ thống có thể tạm chặn tạo key, yêu cầu xác thực bằng credential đã đăng ký trước khi thay đổi, thông báo cho chủ tài khoản và chuyển review nếu có thêm bằng chứng.
+If the same request coincides with multiple failed password attempts, a recently altered recovery method, and an immediate request to create an API key, risk rises sharply. The system can temporarily block key creation, require authentication with a previously registered credential, notify the account owner, and escalate to review if corroborating evidence appears.
 
-### Bài học
+### Lessons
 
-- IP lạ không tự động có nghĩa là tấn công.
-- Passkey hợp lệ làm giảm một số rủi ro phishing nhưng không giải quyết mọi rủi ro tài khoản.
-- Thay đổi recovery/MFA cần được xem là sự kiện bảo mật quan trọng.
-- Hành động nhạy cảm cần authorization và freshness riêng.
+- An unfamiliar IP does not automatically indicate an attack.
+- A valid passkey mitigates certain phishing risks yet does not resolve all account risks.
+- Recovery/MFA changes must be treated as high-severity security events.
+- Sensitive operations require dedicated authorization and freshness checks.
 
-## 15. Kiểm thử tín hiệu rủi ro
+## 15. Testing Risk Signals
 
-Kiểm thử trong môi trường được phép, dùng tài khoản và dữ liệu giả lập:
+Test in authorized environments using synthetic accounts and simulated data:
 
-| Trường hợp | Kết quả mong đợi |
+| Case | Expected Result |
 |---|---|
-| IP mới nhưng credential hợp lệ | Không tự động kết luận gian lận |
-| IP reputation feed lỗi hoặc cũ | Đánh dấu unknown/stale và áp dụng fallback |
-| Client tự gửi header trusted=true | Không được coi là tín hiệu tin cậy |
-| Forwarded IP từ proxy không nằm trong trust chain | Bị bỏ qua hoặc đánh dấu không xác minh |
-| Device fingerprint thay đổi sau browser update | Không tự động khóa tài khoản |
-| Nhiều lần thử sai tốc độ cao | Rate limit/challenge theo chính sách |
-| Tín hiệu vị trí có confidence thấp | Không dùng làm căn cứ từ chối duy nhất |
-| Tín hiệu thiết bị và mạng mâu thuẫn | Áp dụng quy tắc xử lý conflicting signals |
-| Dữ liệu thiếu | Không mặc định là rủi ro thấp hoặc cao |
-| Thay đổi MFA rồi tạo API key | Step-up hoặc giới hạn theo chính sách |
-| Refresh token reuse | Thu hồi token family và audit |
-| Mô hình được cập nhật | Có version, kiểm thử hồi quy và rollback |
-| Người dùng hợp lệ bị step-up nhầm | Có fallback và quy trình hỗ trợ |
-| Một nhóm người dùng bị false positive cao | Phát hiện qua metric và điều tra thiên lệch |
-| Risk engine timeout | Có fallback an toàn, không bỏ qua xác thực bắt buộc |
-| Request sau đăng nhập có hành vi bất thường | Đánh giá lại session/action theo chính sách |
+| New IP yet valid credentials | Not automatically treated as fraud |
+| Broken or stale IP reputation feed | Marked `unknown`/`stale` and fallback applied |
+| Client sends `trusted=true` header | Not treated as a trusted signal |
+| Forwarded IP from proxy outside trust chain | Ignored or flagged unverified |
+| Device fingerprint shifts after browser update | Account is not automatically locked |
+| High-rate repeated failed attempts | Rate limit/challenge enforced per policy |
+| Low-confidence location signal | Not used as the sole basis for denial |
+| Conflicting device and network signals | Conflicting-signals resolution rules applied |
+| Missing data | Neither defaulted to low risk nor automatically high risk |
+| MFA changed followed by API key creation | Step-up or restriction per policy |
+| Refresh token reuse | Token family revoked and audited |
+| Model updated | Versioned, regression-tested, and rollback-ready |
+| Legitimate user wrongly prompted for step-up | Fallback and support workflow available |
+| Cohort experiencing elevated false positives | Detected via metrics and investigated for bias |
+| Risk engine timeout | Safe fallback applied without bypassing mandatory authentication |
+| Post-login request exhibits anomalous behavior | Session/action re-evaluated per policy |
 
-### Chỉ số vận hành
+### Operational Metrics
 
-- Tỷ lệ step-up, deny và manual review theo ứng dụng/nhóm tín hiệu.
-- False positive và false negative được xác nhận qua điều tra.
-- Tỷ lệ người dùng hoàn tất step-up và tỷ lệ bỏ dở.
-- Độ trễ, availability và freshness của từng nguồn tín hiệu.
-- Tỷ lệ tín hiệu unknown/conflicting.
-- Số sự cố credential stuffing, session theft và recovery abuse.
-- Chênh lệch kết quả theo điều kiện thiết bị/mạng và nhóm người dùng phù hợp.
-- Số lần override chính sách và lý do.
+- Step-up, denial, and manual review rates by application/signal group.
+- False positives and false negatives confirmed via investigation.
+- User step-up completion rates and abandonment rates.
+- Latency, availability, and freshness of each signal source.
+- Percentage of `unknown`/`conflicting` signals.
+- Incidents of credential stuffing, session theft, and recovery abuse.
+- Outcome disparities across device/network conditions and appropriate user cohorts.
+- Frequency and reasons for policy overrides.
 
-Không tối ưu chỉ theo tỷ lệ từ chối hoặc số vụ tấn công phát hiện. Cần cân bằng an toàn, trải nghiệm, khả năng tiếp cận và quyền riêng tư.
+Do not optimize solely for block rates or detected attacks. Balance security, user experience, accessibility, and privacy.
 
-## 16. Checklist thiết kế tín hiệu rủi ro
+## 16. Risk Signal Design Checklist
 
-- [ ] Tách risk evaluation khỏi authentication và authorization.
-- [ ] Mỗi tín hiệu có nguồn gốc, độ mới, confidence và giới hạn rõ ràng.
-- [ ] Không tin header hoặc thuộc tính thiết bị do client tự khai nếu chưa xác minh nguồn.
-- [ ] IP, VPN, vị trí và fingerprint được xem là tín hiệu có thể sai hoặc bị thao túng.
-- [ ] Tín hiệu thiếu, lỗi thời và mâu thuẫn có trạng thái xử lý riêng.
-- [ ] Không cộng nhiều tín hiệu tương quan như bằng chứng độc lập.
-- [ ] Risk score/policy có phiên bản, ngưỡng được hiệu chỉnh và lý do kiểm toán.
-- [ ] Rủi ro thấp không bỏ qua yêu cầu authentication tối thiểu bắt buộc.
-- [ ] Step-up dùng phương thức phù hợp với loại tấn công và mức bảo đảm cần thiết.
-- [ ] Kết quả step-up gắn với subject, session, thời gian và hành động phù hợp.
-- [ ] Thay đổi credential/recovery method được đánh giá và thông báo.
-- [ ] Có giới hạn hành động, rate limit, revocation và manual review khi cần.
-- [ ] Có fallback an toàn khi nguồn tín hiệu hoặc risk engine không khả dụng.
-- [ ] Dữ liệu thu thập tối thiểu, có retention, access control và redaction.
-- [ ] Đo false positive/false negative, fairness và model drift.
-- [ ] Kiểm thử né tránh tín hiệu, replay, session theft và request đồng thời.
+- [ ] Separate risk evaluation from authentication and authorization.
+- [ ] Every signal has documented provenance, freshness, confidence, and limits.
+- [ ] Never trust client-asserted headers or device attributes without source verification.
+- [ ] Treat IP, VPN, location, and fingerprints as potentially inaccurate or manipulable signals.
+- [ ] Handle missing, stale, and conflicting signals explicitly.
+- [ ] Do not sum correlated signals as independent evidence.
+- [ ] Version risk scores/policies, calibrate thresholds, and record audit reasons.
+- [ ] Low risk must never bypass mandatory minimum authentication requirements.
+- [ ] Step-up uses methods suited to the attack vector and required assurance level.
+- [ ] Step-up outcomes bind to the appropriate subject, session, time, and action.
+- [ ] Credential/recovery method changes are evaluated and notified.
+- [ ] Action limits, rate limits, revocation, and manual review are available when needed.
+- [ ] Safe fallbacks exist when signal sources or the risk engine are unavailable.
+- [ ] Data collection is minimized with defined retention, access control, and redaction.
+- [ ] Measure false positives/negatives, fairness, and model drift.
+- [ ] Test signal evasion, replay, session theft, and concurrent requests.
 
-## Ghi nhớ
+## Key Takeaways
 
-Tín hiệu rủi ro cung cấp ngữ cảnh để hệ thống đánh giá một request xác thực có bất thường hay không. IP, thiết bị, vị trí, hành vi, lịch sử tài khoản và sự kiện credential đều có thể hữu ích, nhưng mỗi tín hiệu có nguồn gốc, độ mới, confidence và khả năng bị thao túng khác nhau.
+Risk signals provide context to assess whether an authentication request is anomalous. IP, device, location, behavior, account history, and credential events can all be valuable, yet each carries distinct provenance, freshness, confidence, and manipulability properties.
 
-Hãy kết hợp tín hiệu theo chính sách có thể giải thích, xử lý unknown và false positive công bằng, rồi chọn phản ứng tương xứng như quan sát, rate limit, step-up, giới hạn hoặc từ chối. Tín hiệu rủi ro không chứng minh danh tính, không thay thế credential và không tự cấp quyền truy cập; authentication và authorization vẫn phải được kiểm tra độc lập.
+Combine signals under explainable policies, handle `unknown` states and false positives fairly, and select proportionate responses such as observe, rate limit, step-up, restrict, or deny. Risk signals do not prove identity, do not replace credentials, and do not grant access permissions; authentication and authorization must still be verified independently.

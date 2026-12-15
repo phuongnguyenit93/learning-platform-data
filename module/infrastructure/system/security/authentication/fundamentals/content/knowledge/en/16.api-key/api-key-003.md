@@ -1,71 +1,71 @@
 # Key scope
 
-**Key scope** là phạm vi hành động và tài nguyên mà một API key được phép sử dụng. Khi một client trình bày API key hợp lệ, server cần xác định key đại diện cho integration, service hoặc project nào, key được phép gọi endpoint nào, trên dữ liệu thuộc tenant nào và trong những điều kiện nào. Scope được thiết kế tốt giúp giới hạn thiệt hại nếu key bị lộ hoặc bị dùng sai mục đích.
+**Key scope** is the set of actions and resources an API key is permitted to use. When a client presents a valid API key, the server needs to determine which integration, service, or project the key represents, which endpoints it is allowed to call, on which tenant's data, and under what conditions. Well-designed scopes limit damage if a key is leaked or misused.
 
-Bài học thuộc chương **API key** trong module **SECURITY_AUTHENTICATION_FUNDAMENTALS**. Người học sẽ biết phân biệt API key với danh tính người dùng và OAuth scope; thiết kế scope theo hành động, tài nguyên và tenant; áp dụng least privilege; kết hợp giới hạn môi trường, mạng, thời hạn và quota; đồng thời bảo vệ vòng đời tạo, lưu trữ, xoay vòng và thu hồi key.
+This lesson belongs to the **API key** chapter in the **SECURITY_AUTHENTICATION_FUNDAMENTALS** module. Learners will understand how to distinguish API keys from user identities and OAuth scopes; design scopes by action, resource, and tenant; apply least privilege; combine environment, network, expiration, and quota restrictions; and protect the lifecycle of key creation, storage, rotation, and revocation.
 
-Một nguyên tắc quan trọng: **API key hợp lệ chỉ chứng minh caller đang giữ một credential được cấp. Nó không tự động chứng minh người dùng cuối là ai hoặc caller được quyền truy cập mọi dữ liệu.** Server vẫn phải kiểm tra scope, trạng thái key, tenant, quyền trên đối tượng và điều kiện nghiệp vụ.
+An important principle: **a valid API key only proves the caller holds an issued credential. It does not automatically prove who the end user is or that the caller has permission to access all data.** The server must still check scopes, key status, tenant, object-level permissions, and business conditions.
 
-## 1. API key và scope giải quyết vấn đề gì?
+## 1. What problem do API keys and scopes solve?
 
-API key thường là một chuỗi bí mật ngẫu nhiên được cấp cho ứng dụng, integration hoặc service để xác thực các request tới API. Ví dụ, một dịch vụ đồng bộ khóa học có thể dùng key riêng để đọc danh sách khóa học và cập nhật trạng thái hoàn thành.
+An API key is typically a random secret string issued to an application, integration, or service to authenticate requests to an API. For instance, a course synchronization service might use a dedicated key to read course lists and update completion status.
 
-Nếu chỉ kiểm tra “key có tồn tại trong database không?”, một key bị cấp quyền rộng có thể thực hiện quá nhiều hành động. Key scope bổ sung giới hạn rõ ràng:
+If the system only checks “does the key exist in the database?”, a key issued broad privileges can perform far too many actions. Key scope adds explicit boundaries:
 
-- Key nào được gọi API nào?
-- Key được đọc, tạo, cập nhật hay xóa loại tài nguyên nào?
-- Key chỉ hoạt động trong tenant hoặc project nào?
-- Key có được gọi endpoint quản trị hay thao tác nhạy cảm không?
-- Key có bị giới hạn theo môi trường, thời gian, mạng hoặc hạn mức sử dụng không?
+- Which key can call which API?
+- Which resource types can the key read, create, update, or delete?
+- Which tenant or project can the key operate within?
+- Is the key allowed to call administrative endpoints or sensitive operations?
+- Is the key restricted by environment, time, network, or usage limits?
 
-Ví dụ:
+Examples:
 
-| API key | Scope được cấp | Hành động được phép |
+| API key | Granted Scope | Allowed Actions |
 | --- | --- | --- |
-| `course-sync-read` | `courses.read` | Đọc danh sách và thông tin khóa học được phép. |
-| `completion-writer` | `completions.create`, `completions.read` | Ghi nhận và đọc trạng thái hoàn thành. |
-| `billing-export` | `invoices.read` | Đọc hóa đơn trong phạm vi được cấp để xuất báo cáo. |
-| `platform-admin` | Quyền quản trị đặc biệt | Chỉ cấp cho quy trình quản trị có kiểm soát tăng cường. |
+| `course-sync-read` | `courses.read` | Read authorized course lists and details. |
+| `completion-writer` | `completions.create`, `completions.read` | Record and read completion statuses. |
+| `billing-export` | `invoices.read` | Read invoices within the granted scope to export reports. |
+| `platform-admin` | Special administrative privileges | Issued only for administrative workflows with enhanced controls. |
 
-Nếu `course-sync-read` bị lộ, attacker không nên có khả năng phát hành chứng chỉ, thay đổi quyền hoặc đọc dữ liệu thanh toán. Scope không ngăn mọi hành vi lạm dụng, nhưng làm giảm phạm vi hành động mà key bị lộ có thể thực hiện.
+If `course-sync-read` is leaked, an attacker should not be able to issue certificates, change permissions, or read billing data. Scopes do not prevent every abuse, but they shrink the range of actions a leaked key can perform.
 
-## 2. Phân biệt API key, identity và scope
+## 2. Distinguishing API key, identity, and scope
 
-Ba khái niệm này thường bị trộn lẫn:
+These concepts are often conflated:
 
-| Thành phần | Vai trò | Ví dụ |
+| Component | Role | Example |
 | --- | --- | --- |
-| **API key** | Credential mà client trình bày để server xác thực request. | Chuỗi bí mật được cấp cho integration `course-sync`. |
-| **Key identity / owner** | Thực thể nội bộ mà key đại diện và chịu trách nhiệm. | `client_id=course-sync-prod`, owner là nhóm tích hợp đào tạo. |
-| **Scope** | Tập hành động hoặc quyền mà key có thể yêu cầu. | `courses.read`, `completions.create`. |
-| **Resource / tenant binding** | Phạm vi dữ liệu key có thể tác động. | Chỉ dữ liệu tenant `org-7` hoặc project `project-12`. |
-| **Restriction** | Điều kiện bổ sung khi sử dụng key. | Môi trường production, IP allowlist, hạn dùng hoặc quota. |
+| **API key** | Credential a client presents for the server to authenticate the request. | Secret string issued to the `course-sync` integration. |
+| **Key identity / owner** | Internal entity the key represents and that bears responsibility. | `client_id=course-sync-prod`, owned by the training integrations team. |
+| **Scope** | Set of actions or permissions the key can request. | `courses.read`, `completions.create`. |
+| **Resource / tenant binding** | Data scope the key can affect. | Only data of tenant `org-7` or project `project-12`. |
+| **Restriction** | Additional conditions when using the key. | Production environment, IP allowlist, expiration, or quota. |
 
-API key thường là **bearer credential**: bên nào giữ được chuỗi bí mật có thể trình bày nó. Vì vậy key phải được bảo vệ như mật khẩu hoặc token nhạy cảm. Tuy nhiên, key thường đại diện cho một integration/service chứ không phải người dùng cuối.
+An API key is typically a **bearer credential**: whichever party holds the secret string can present it. Therefore, keys must be protected like passwords or sensitive tokens. However, a key usually represents an integration/service rather than an end user.
 
-**Không dùng API key như bằng chứng rằng một người đã đăng nhập bằng MFA.** Nếu API cần hành động nhân danh người dùng, cần một cơ chế delegation/token phù hợp để truyền ngữ cảnh người dùng đã được xác thực và ủy quyền.
+**Do not use an API key as proof that a human logged in with MFA.** If an API needs to act on behalf of a user, an appropriate delegation/token mechanism is required to convey authenticated and authorized user context.
 
-## 3. Thiết kế scope theo hành động và tài nguyên
+## 3. Designing scopes by action and resource
 
-Một scope tốt phải diễn đạt rõ **hành động nào trên loại tài nguyên nào**. Tên scope chỉ là quy ước; server phải ánh xạ nó tới chính sách thực tế.
+A good scope must clearly express **which action on which type of resource**. Scope names are merely a convention; the server must map them to actual policies.
 
-### 3.1. Phân tách quyền đọc và ghi
+### 3.1. Separating read and write permissions
 
-Ví dụ với API khóa học:
+Example for a courses API:
 
-| Scope | Hành động ví dụ |
+| Scope | Example Action |
 | --- | --- |
-| `courses.read` | Xem danh sách và chi tiết khóa học. |
-| `courses.create` | Tạo khóa học mới. |
-| `courses.update` | Sửa metadata hoặc nội dung khóa học. |
-| `courses.archive` | Lưu trữ khóa học theo quy trình cho phép. |
-| `courses.delete` | Xóa khóa học nếu nghiệp vụ hỗ trợ và caller được phép. |
+| `courses.read` | View course lists and details. |
+| `courses.create` | Create new courses. |
+| `courses.update` | Edit course metadata or content. |
+| `courses.archive` | Archive courses per allowed workflow. |
+| `courses.delete` | Delete courses if supported by business rules and caller is authorized. |
 
-Không nên dùng một scope chung như `courses.manage` cho mọi integration nếu phần lớn chỉ cần đọc. Quyền ghi, xóa, thay đổi membership hoặc phát hành chứng chỉ có hậu quả lớn hơn quyền đọc nên cần scope riêng, phê duyệt riêng hoặc xác thực tăng cường.
+Avoid a catch-all scope like `courses.manage` for every integration if most only need read access. Write, delete, membership change, or certificate issuance permissions carry higher impact than read permissions and thus require separate scopes, separate approvals, or step-up authentication.
 
-### 3.2. Scope phải gắn với loại tài nguyên cụ thể
+### 3.2. Scopes must bind to specific resource types
 
-Một scope như `read` quá chung chung. Nó không cho biết đọc loại dữ liệu nào. Nên chọn tên có namespace rõ ràng, ví dụ:
+A scope like `read` is too generic. It does not indicate which type of data is being read. Choose clearly namespaced names, for example:
 
 - `learners.read`
 - `courses.read`
@@ -74,35 +74,35 @@ Một scope như `read` quá chung chung. Nó không cho biết đọc loại d�
 - `certificates.revoke`
 - `webhooks.manage`
 
-Tên scope nên ổn định, có mô tả, owner và chính sách tương ứng. Không đổi ý nghĩa một scope đang được dùng mà không đánh giá các key hiện có.
+Scope names should be stable, with descriptions, owners, and corresponding policies. Do not change the meaning of a scope currently in use without assessing existing keys.
 
-### 3.3. Scope không thay thế object-level authorization
+### 3.3. Scopes do not replace object-level authorization
 
-Giả sử key có scope `invoices.read`. Điều đó có thể cho phép gọi endpoint đọc hóa đơn, nhưng **không tự động cho phép đọc hóa đơn của mọi tenant hoặc mọi khách hàng**.
+Suppose a key has the `invoices.read` scope. That may allow calling the invoice-reading endpoint, but **does not automatically allow reading invoices of every tenant or every customer**.
 
-Server còn cần kiểm tra:
+The server must still check:
 
-- Key thuộc tenant hoặc project nào.
-- Resource ID có thuộc phạm vi tenant/project đó không.
-- Caller có quyền trên đúng đối tượng và trạng thái nghiệp vụ không.
-- Request có vượt giới hạn dữ liệu hoặc mục đích sử dụng không.
+- Which tenant or project the key belongs to.
+- Whether the resource ID belongs to that tenant/project scope.
+- Whether the caller has permission on the exact object and business state.
+- Whether the request exceeds data limits or intended usage purpose.
 
-Ví dụ, `GET /invoices/inv-99` không được trả hóa đơn tenant B chỉ vì key của tenant A có scope `invoices.read`. Nếu chỉ kiểm tra scope mà bỏ kiểm tra quyền trên object, hệ thống vẫn có thể mắc lỗi IDOR/BOLA.
+For example, `GET /invoices/inv-99` must not return tenant B's invoice merely because tenant A's key has the `invoices.read` scope. Checking only scope while skipping object-level authorization still leaves the system vulnerable to IDOR/BOLA.
 
-## 4. Scope, role, permission và OAuth scope
+## 4. Scopes, roles, permissions, and OAuth scopes
 
-Các mô hình quyền có liên quan nhưng không hoàn toàn giống nhau:
+Permission models are related but not identical:
 
-| Khái niệm | Ý nghĩa |
+| Concept | Meaning |
 | --- | --- |
-| **Scope** | Nhãn phạm vi quyền được gắn với credential hoặc token trong một giao thức/chính sách. |
-| **Permission** | Quyền cụ thể để thực hiện hành động trên tài nguyên. |
-| **Role** | Tập hợp permissions được gán cho một chủ thể theo trách nhiệm. |
-| **Policy** | Quy tắc quyết định có cho phép hành động dựa trên subject, action, resource, context hay không. |
+| **Scope** | Permission-range label attached to a credential or token within a protocol/policy. |
+| **Permission** | Specific right to perform an action on a resource. |
+| **Role** | Collection of permissions assigned to a principal by responsibility. |
+| **Policy** | Rule deciding whether to allow an action based on subject, action, resource, and context. |
 
-Một API key có thể lưu danh sách scope trực tiếp trong bản ghi key. Khi request đến, server ánh xạ scope thành permissions hoặc kiểm tra policy. Với OAuth 2.0, scope thường là chuỗi quyền mà client yêu cầu và authorization server cấp trong access token. **OAuth scope không phải một quyền tự thi hành**: resource server vẫn cần định nghĩa và thực thi cách scope ánh xạ tới quyền.
+An API key can store a scope list directly in the key record. When a request arrives, the server maps scopes to permissions or evaluates policies. In OAuth 2.0, scopes are typically permission strings a client requests and the authorization server grants in an access token. **An OAuth scope is not a self-enforcing permission**: the resource server still needs to define and enforce how scopes map to privileges.
 
-Ví dụ:
+Example:
 
 ```text
 API key record:
@@ -126,94 +126,94 @@ Authorization decision:
   require resource policy allows this client
 ```
 
-Nếu hệ thống dùng RBAC/ABAC, scope có thể là một đầu vào cho policy chứ không phải toàn bộ policy. Chẳng hạn, `certificates.issue` vẫn có thể yêu cầu khóa học đã hoàn tất, người học thuộc tenant hợp lệ và key có quyền phát hành cho loại chứng chỉ đó.
+If the system uses RBAC/ABAC, scope can serve as one input to policy rather than the entire policy. For instance, `certificates.issue` may still require the course to be completed, the learner to belong to a valid tenant, and the key to be authorized to issue that certificate type.
 
-## 5. Giới hạn phạm vi theo tenant, project và môi trường
+## 5. Limiting scope by tenant, project, and environment
 
 ### 5.1. Tenant binding
 
-Trong hệ thống đa tenant, key nên được gắn với tenant hoặc tập tenant cụ thể. Không cho client tự gửi `tenant_id` rồi coi giá trị đó là phạm vi được phép.
+In multi-tenant systems, a key should be bound to a specific tenant or set of tenants. Never allow clients to supply `tenant_id` themselves and treat that value as the allowed scope.
 
-Quy trình nên:
+The flow should:
 
-1. Xác thực key và tìm bản ghi key nội bộ.
-2. Lấy tenant/project binding từ bản ghi đáng tin cậy.
-3. So sánh request context với binding và chính sách cho phép.
-4. Kiểm tra resource thuộc tenant đó.
-5. Ghi audit với key ID, tenant, resource và kết quả.
+1. Authenticate the key and locate the internal key record.
+2. Retrieve the tenant/project binding from the trusted record.
+3. Compare request context with the binding and allowed policies.
+4. Verify the resource belongs to that tenant.
+5. Record an audit log with key ID, tenant, resource, and outcome.
 
-Nếu một integration thực sự cần truy cập nhiều tenant, phải khai báo rõ danh sách/phạm vi, có owner và phê duyệt; không dùng một key toàn cục với quyền ngầm định.
+If an integration genuinely needs multi-tenant access, explicitly declare the list/scope with an owner and approval; never use a global key with implicit access.
 
-### 5.2. Tách môi trường
+### 5.2. Environment separation
 
-Tạo key riêng cho development, staging và production:
+Create separate keys for development, staging, and production:
 
-- Key development không thể gọi production.
-- Key staging chỉ truy cập dữ liệu thử nghiệm.
-- Key production không được sao chép vào máy cá nhân hoặc môi trường test.
-- Khi thay đổi môi trường hoặc owner, cần tạo key mới theo quy trình cấp phát.
+- Development keys cannot call production.
+- Staging keys only access test data.
+- Production keys must not be copied onto personal machines or test environments.
+- When changing environments or owners, create a new key via the provisioning process.
 
-Chỉ đặt tên `prod` trong metadata không đủ. API phải kiểm tra môi trường của key và resource server đang phục vụ.
+Merely putting `prod` in metadata is insufficient. The API must verify both the key's environment and the environment the resource server is serving.
 
-### 5.3. Giới hạn mạng và nguồn gọi
+### 5.3. Network and caller-source restrictions
 
-IP allowlist, mTLS hoặc giới hạn endpoint có thể giảm khả năng key bị dùng từ nguồn lạ. Nhưng IP là tín hiệu/vùng mạng, không phải identity đầy đủ; NAT, proxy, cloud egress và môi trường triển khai có thể làm thay đổi địa chỉ. Nếu dùng allowlist, phải có quy trình cập nhật, kiểm tra và xử lý khi IP thay đổi.
+IP allowlists, mTLS, or endpoint restrictions can reduce the chance of a key being used from an unfamiliar source. However, IP is a network signal/region, not a complete identity; NAT, proxies, cloud egress, and deployment environments can change addresses. If using allowlists, maintain procedures for updating, testing, and handling IP changes.
 
-Giới hạn theo HTTP referrer/origin thường hữu ích như một lớp hạn chế cho API key công khai ở browser, nhưng **không biến key phía client thành bí mật**. Header/referrer có thể bị giả mạo trong những môi trường khác; không cấp quyền nhạy cảm chỉ dựa vào kiểm tra origin.
+HTTP referrer/origin restrictions are often helpful as a limiting layer for public API keys in browsers, but **do not turn a client-side key into a secret**. Headers/referrers can be spoofed in other environments; do not grant sensitive permissions based solely on origin checks.
 
-## 6. Nguyên tắc least privilege khi cấp key
+## 6. Principle of least privilege when issuing keys
 
-Một key chỉ nên có **quyền tối thiểu cần cho một integration cụ thể**. Không cấp quyền rộng để tránh phải cấu hình lại sau này.
+A key should only have the **minimum permissions needed for a specific integration**. Do not grant broad permissions just to avoid reconfiguring later.
 
-Quy trình đề xuất:
+Recommended procedure:
 
-1. Xác định owner chịu trách nhiệm và service sử dụng key.
-2. Liệt kê endpoint và hành động thực sự cần dùng.
-3. Chọn scope nhỏ nhất có thể, tách đọc/ghi/xóa/quản trị.
-4. Ràng buộc tenant/project và môi trường.
-5. Đặt hạn dùng, quota và điều kiện mạng theo mức rủi ro.
-6. Yêu cầu phê duyệt khi key có quyền nhạy cảm hoặc truy cập nhiều tenant.
-7. Kiểm thử request được phép và request phải bị từ chối.
-8. Ghi nhận owner, mục đích, ngày cấp, ngày hết hạn và quy trình rotation.
+1. Identify the accountable owner and the service using the key.
+2. List the endpoints and actions actually needed.
+3. Select the smallest possible scopes, separating read/write/delete/admin.
+4. Bind tenant/project and environment.
+5. Set expiration, quotas, and network conditions according to risk level.
+6. Require approval when the key has sensitive permissions or multi-tenant access.
+7. Test both allowed requests and requests that must be denied.
+8. Record owner, purpose, issuance date, expiration date, and rotation procedure.
 
-Ví dụ, integration chỉ đồng bộ danh sách khóa học mỗi giờ không cần `certificates.issue`, `users.delete` hoặc `admin.*`. Khi nghiệp vụ thay đổi, tạo hoặc điều chỉnh key qua quy trình quản lý có audit, không âm thầm nâng quyền của key cũ.
+For example, an integration that only syncs course lists hourly does not need `certificates.issue`, `users.delete`, or `admin.*`. When business needs change, create or adjust keys through an audited management process rather than silently elevating an old key's permissions.
 
-## 7. API key là bearer secret: bảo vệ cách tạo và lưu
+## 7. API keys are bearer secrets: protecting generation and storage
 
-### 7.1. Tạo key có entropy cao
+### 7.1. Generate high-entropy keys
 
-API key nên được tạo bằng bộ sinh số ngẫu nhiên mật mã (CSPRNG), đủ dài và không có cấu trúc dễ đoán. Không tạo key từ tên ứng dụng, thời gian, số tăng dần hoặc hash của email.
+API keys should be created using a cryptographically secure pseudo-random number generator (CSPRNG), sufficiently long and free of predictable structure. Never construct keys from application names, timestamps, incrementing numbers, or email hashes.
 
-Một định dạng thường gặp:
+A common format:
 
 ```text
 ak_live_<public-prefix>_<random-secret>
 ```
 
-Prefix có thể giúp nhận diện môi trường hoặc tìm bản ghi trong hệ thống, nhưng không được chứa thông tin nhạy cảm. Phần bí mật phải có entropy cao; không dùng lại cùng một secret cho nhiều integration.
+The prefix can help identify the environment or locate the record in the system, but must not contain sensitive information. The secret portion must have high entropy; never reuse the same secret across multiple integrations.
 
-### 7.2. Chỉ hiển thị secret khi tạo
+### 7.2. Display secrets only at creation
 
-Sau khi cấp key, giao diện có thể hiển thị secret một lần để owner lưu vào secret manager. Khi người dùng rời màn hình, server không cần cho xem lại secret nguyên bản. Nếu mất key, tạo key mới và thu hồi key cũ theo quy trình.
+After issuing a key, the UI can display the secret once so the owner can store it in a secret manager. Once the user leaves the screen, the server does not need to show the original secret again. If a key is lost, create a new key and revoke the old one per procedure.
 
-Vì API key được tạo ngẫu nhiên với entropy cao, server thường có thể lưu **bản băm/HMAC verifier** thay vì secret rõ. Ví dụ, dùng HMAC với pepper được giữ riêng trong KMS/secret manager để tra cứu/kiểm tra; lựa chọn cụ thể cần tính tới threat model và kiến trúc key lookup. Nếu key có entropy thấp hoặc do người dùng tự chọn, cần cách lưu phù hợp với secret yếu như password hashing. Không đưa secret vào log hoặc hệ thống phân tích.
+Because API keys are randomly generated with high entropy, servers can usually store a **hash/HMAC verifier** rather than the plaintext secret. For example, use HMAC with a pepper kept separately in KMS/secret manager for lookup/verification; the exact choice must account for the threat model and key lookup architecture. If a key has low entropy or is user-chosen, use storage suited to weak secrets such as password hashing. Do not put secrets in logs or analytics systems.
 
-### 7.3. Truyền key an toàn
+### 7.3. Transmit keys securely
 
-- Chỉ gửi qua TLS; từ chối hoặc chuyển hướng các luồng không an toàn theo chính sách.
-- Dùng header chuyên dụng như `X-API-Key` hoặc cơ chế Authorization được tài liệu API định nghĩa.
-- Không đặt key trong query string, URL, path hoặc tham số có thể xuất hiện trong browser history, proxy log và analytics.
-- Không ghi header chứa key vào application log, tracing, error report hoặc audit.
-- Không nhúng secret production vào mã nguồn, container image, frontend bundle hoặc mobile app.
-- Lưu key trong secret manager phù hợp; giới hạn người và workload có thể đọc hoặc sử dụng.
+- Send only over TLS; reject or redirect insecure flows per policy.
+- Use a dedicated header such as `X-API-Key` or the `Authorization` mechanism defined by the API documentation.
+- Do not place keys in query strings, URLs, paths, or parameters that can appear in browser history, proxy logs, and analytics.
+- Do not write headers containing keys into application logs, tracing, error reports, or audits.
+- Do not embed production secrets in source code, container images, frontend bundles, or mobile apps.
+- Store keys in an appropriate secret manager; restrict which people and workloads can read or use them.
 
-**API key nhúng trong browser/mobile app không thể giữ bí mật trước người sử dụng thiết bị.** Nếu client công khai phải gọi API, chỉ dùng key có quyền công khai/giới hạn chặt như nhận diện project, quota hoặc truy cập dữ liệu công khai. Với dữ liệu riêng tư hoặc hành động thay mặt người dùng, dùng backend-for-frontend hoặc OAuth/OIDC với flow phù hợp (ví dụ Authorization Code + PKCE cho ứng dụng công khai).
+**API keys embedded in browser/mobile apps cannot be kept secret from device users.** If a public client must call an API, only use keys with tightly restricted/public permissions such as project identification, quotas, or public data access. For private data or actions on behalf of a user, use a backend-for-frontend or OAuth/OIDC with an appropriate flow (such as Authorization Code + PKCE for public apps).
 
-## 8. Thực thi scope tại API server
+## 8. Enforcing scopes at the API server
 
-Một quyết định authorization cần dựa trên key đã được xác thực và dữ liệu đáng tin cậy phía server, không dựa vào trường scope do client gửi.
+An authorization decision must rely on the authenticated key and trusted server-side data, not on a `scope` field sent by the client.
 
-Ví dụ pseudocode:
+Example pseudocode:
 
 ```text
 handleRequest(request):
@@ -239,134 +239,134 @@ handleRequest(request):
     return executeRequest()
 ```
 
-Các điểm cần chú ý:
+Key points to note:
 
-- `mapRouteAndMethodToPermission` phải được cấu hình phía server. Không nhận scope từ query/body.
-- Key bị vô hiệu hóa hoặc hết hạn phải bị từ chối dù secret vẫn đúng.
-- Route và HTTP method cần ánh xạ rõ tới hành động; không để một endpoint ghi có thể bị gọi qua method khác mà không kiểm tra.
-- Resource và tenant phải được tải/kiểm tra phía server; không tin ID do client khai là thuộc phạm vi key.
-- Quota/rate limit không thay thế authorization, nhưng giúp hạn chế brute force và lạm dụng.
-- Audit chỉ ghi key ID/prefix và metadata cần thiết, không ghi secret.
+- `mapRouteAndMethodToPermission` must be configured server-side. Do not accept scopes from query/body.
+- Disabled or expired keys must be rejected even if the secret is still right.
+- Routes and HTTP methods must map explicitly to actions; never allow a write endpoint to be invoked via another method without checking.
+- Resources and tenants must be loaded/checked server-side; do not trust client-supplied IDs to belong to the key's scope.
+- Quotas/rate limits do not replace authorization, but help curb brute force and abuse.
+- Audits should log only key ID/prefix and necessary metadata, never the secret.
 
-### 8.1. Scope và quota là hai giới hạn khác nhau
+### 8.1. Scope and quota are two different limits
 
-Scope giới hạn **được làm gì**; quota/rate limit giới hạn **làm bao nhiêu hoặc với tốc độ nào**. Một key có `courses.read` vẫn có thể gây tải lớn nếu được phép gửi hàng triệu request. Một key có quota thấp nhưng scope `admin.*` vẫn có thể thực hiện hành động nguy hiểm trong vài request.
+Scope limits **what can be done**; quota/rate limit limits **how much or how fast**. A key with `courses.read` can still cause heavy load if allowed to send millions of requests. A key with a low quota but `admin.*` scope can still perform dangerous actions in just a few requests.
 
-Cần kết hợp permission, quota, burst limit, kích thước payload, pagination, timeout và phát hiện hành vi bất thường theo client.
+Combine permissions, quotas, burst limits, payload sizes, pagination, timeouts, and per-client anomaly detection.
 
-## 9. Rotation, thu hồi và thay đổi scope
+## 9. Rotation, revocation, and scope changes
 
-Key có vòng đời: tạo, phân phối, sử dụng, gia hạn/rotation, thu hồi và xóa metadata theo chính sách. Không nên giữ key vô thời hạn chỉ vì integration đã hoạt động lâu.
+Keys have a lifecycle: creation, distribution, usage, renewal/rotation, revocation, and metadata deletion per policy. Do not keep a key indefinitely merely because the integration has been running for a long time.
 
-### 9.1. Rotation không gây gián đoạn
+### 9.1. Zero-downtime rotation
 
-Một quy trình rotation có thể gồm:
+A rotation workflow can include:
 
-1. Owner yêu cầu key mới với scope/binding đã được rà soát.
-2. Server cấp key mới và chỉ hiển thị secret một lần.
-3. Integration cập nhật secret trong secret manager và triển khai bản mới.
-4. Theo dõi request thành công bằng key mới; xác nhận key cũ không còn cần thiết.
-5. Thu hồi key cũ và kiểm tra các lần sử dụng còn sót.
-6. Lưu audit và cập nhật inventory.
+1. Owner requests a new key with reviewed scopes/bindings.
+2. Server issues the new key and displays the secret only once.
+3. Integration updates the secret in the secret manager and deploys the new version.
+4. Monitor successful requests using the new key; confirm the old key is no longer needed.
+5. Revoke the old key and check for any remaining usage.
+6. Save audit logs and update the inventory.
 
-Trong thời gian chuyển tiếp, có thể tồn tại hai key hợp lệ nhưng mỗi key phải có ID và trạng thái riêng, thời hạn chuyển tiếp rõ ràng và quyền không rộng hơn nhu cầu.
+During the transition window, two valid keys may coexist, but each must have its own ID and status, a clear transition deadline, and permissions no broader than needed.
 
-### 9.2. Thu hồi khẩn cấp
+### 9.2. Emergency revocation
 
-Khi key bị lộ:
+When a key is leaked:
 
-- Đánh dấu key revoked tại nguồn quản lý và chặn request mới.
-- Xác định tenant, scope, resource và thời gian key có thể bị lạm dụng.
-- Kiểm tra log theo key ID/prefix, không cần tìm secret nguyên bản.
-- Xoay các secret khác nếu chúng được lưu chung hoặc có khả năng bị lộ cùng lúc.
-- Kiểm tra dữ liệu bị đọc/sửa và thu hồi session/token phát sinh nếu có.
-- Cấp key thay thế với scope tối thiểu sau khi khắc phục nguyên nhân.
+- Mark the key revoked at the management source and block new requests.
+- Identify the tenant, scopes, resources, and timeframe during which the key could have been abused.
+- Inspect logs by key ID/prefix without needing to search for the original secret.
+- Rotate other secrets if they were stored together or may have been exposed simultaneously.
+- Audit data that was read/modified and revoke derived sessions/tokens if any.
+- Issue a replacement key with least-privilege scopes after fixing the root cause.
 
-Nếu key được đổi thành JWT hoặc token tự chứa, cần hiểu việc thu hồi có thể phụ thuộc thời hạn token, introspection, denylist hoặc kiểm tra trạng thái phía resource server. Đừng tuyên bố thu hồi tức thì nếu API vẫn chấp nhận credential cũ đến khi hết hạn.
+If keys are exchanged for JWTs or self-contained tokens, understand that revocation may depend on token expiration, introspection, denylists, or resource-server status checks. Do not claim instant revocation if the API still accepts the old credential until it expires.
 
-### 9.3. Thay đổi scope
+### 9.3. Changing scopes
 
-Nếu scope lưu trong database và được kiểm tra mỗi request, thu hẹp quyền có thể có hiệu lực ngay khi cập nhật bản ghi hoặc cache hết hạn. Nếu quyền được đóng gói trong token tự chứa, thay đổi ở nguồn cấp có thể không tác động tới token đã phát hành cho tới khi token hết hạn hoặc có cơ chế thu hồi.
+If scopes are stored in the database and checked on every request, narrowing permissions can take effect as soon as the record updates or caches expire. If permissions are packaged into self-contained tokens, changes at the issuer may not affect already-issued tokens until they expire or a revocation mechanism applies.
 
-Khi nâng scope, cần phê duyệt theo rủi ro và ghi lý do. Khi giảm scope, theo dõi integration có bị lỗi và xác nhận quyền cũ đã bị loại bỏ. Không thay đổi ý nghĩa của tên scope cũ mà không versioning/chuyển đổi rõ ràng.
+When expanding scopes, require risk-based approval and record the reason. When reducing scopes, monitor whether the integration breaks and confirm old permissions are gone. Never change the meaning of an existing scope name without explicit versioning/migration.
 
-## 10. Threat model cho API key scope
+## 10. Threat model for API key scope
 
-| Mối đe dọa | Nguyên nhân | Kiểm soát |
+| Threat | Cause | Control |
 | --- | --- | --- |
-| **Key leakage** | Key trong source code, log, URL, ticket hoặc frontend bundle. | Secret manager, redaction, scan secret, rotation và thu hồi. |
-| **Over-scoped key** | Cấp `admin.*` hoặc quyền ghi/xóa cho integration chỉ cần đọc. | Least privilege, scope riêng, phê duyệt và rà soát định kỳ. |
-| **Cross-tenant access** | Tin tenant ID từ request hoặc key dùng chung nhiều tenant. | Tenant binding server-side và object-level authorization. |
-| **Key sharing** | Nhiều integration/người cùng dùng một key. | Key riêng theo owner, service, môi trường; audit theo key ID. |
-| **Browser/mobile extraction** | Secret nhúng trong bundle hoặc app có thể bị trích xuất. | Không đặt secret nhạy cảm trong client công khai; dùng BFF/OAuth phù hợp. |
-| **Replay / token theft** | Bearer key bị lấy và dùng lại từ nơi khác. | TLS, hạn dùng, giới hạn mạng khi phù hợp, rate limit, rotation và giám sát. |
-| **Brute-force discovery** | Key ngắn, dễ đoán hoặc endpoint kiểm tra key không giới hạn. | CSPRNG, entropy cao, rate limit, phản hồi đồng nhất và phát hiện dò quét. |
-| **Stale key** | Key không có owner hoặc không hết hạn sau khi integration dừng. | Inventory, owner, expiry, review và auto-revocation theo chính sách. |
-| **Privilege escalation** | Endpoint mapping scope sai hoặc tin scope client tự khai. | Permission mapping server-side, kiểm thử deny cases, review thay đổi route/policy. |
-| **Confused deputy** | Service có quyền rộng dùng key để truy cập resource mà caller không được phép. | Ràng buộc caller, tenant, object, context và delegation đúng cách. |
+| **Key leakage** | Key in source code, logs, URLs, tickets, or frontend bundles. | Secret manager, redaction, secret scanning, rotation, and revocation. |
+| **Over-scoped key** | Granting `admin.*` or write/delete privileges to a read-only integration. | Least privilege, dedicated scopes, approval, and periodic reviews. |
+| **Cross-tenant access** | Trusting tenant ID from request or sharing keys across multiple tenants. | Server-side tenant binding and object-level authorization. |
+| **Key sharing** | Multiple integrations/people sharing one key. | Separate keys per owner, service, environment; audit by key ID. |
+| **Browser/mobile extraction** | Secret embedded in bundles or apps can be extracted. | Never put sensitive secrets in public clients; use BFF/OAuth appropriately. |
+| **Replay / token theft** | Bearer key stolen and reused from elsewhere. | TLS, expiration, network limits when appropriate, rate limiting, rotation, monitoring. |
+| **Brute-force discovery** | Short, predictable keys or unlimited key verification endpoints. | CSPRNG, high entropy, rate limiting, uniform responses, scanning detection. |
+| **Stale key** | Key has no owner or never expires after integration stops. | Inventory, owner, expiry, reviews, and policy-based auto-revocation. |
+| **Privilege escalation** | Wrong endpoint scope mapping or trusting client-supplied scopes. | Server-side permission mapping, deny-case testing, route/policy change reviews. |
+| **Confused deputy** | Broadly privileged service uses its key to access resources the caller is not allowed to reach. | Bind caller, tenant, object, context, and delegate properly. |
 
-## 11. Tình huống thực hành: key đọc khóa học bị dùng để phát hành chứng chỉ
+## 11. Practical scenario: course-reading key used to issue certificates
 
-**Bối cảnh:** Một integration `course-sync` chỉ cần đồng bộ danh sách khóa học. Khi tạo key, nhóm phát triển cấp `courses.read` và `certificates.issue` vì muốn tránh phải xin thêm quyền sau này. Một bản log bị lộ chứa API key. Attacker sử dụng key để phát hành chứng chỉ giả.
+**Context:** A `course-sync` integration only needs to synchronize course lists. When creating the key, the development team grants `courses.read` and `certificates.issue` to avoid requesting more permissions later. An exposed log contains the API key. An attacker uses the key to issue fake certificates.
 
-**Phân tích:**
+**Analysis:**
 
-1. Key đã được xác thực đúng, nhưng **scope vượt nhu cầu** của integration.
-2. Việc lộ key biến credential hợp lệ thành công cụ thực hiện hành động nhạy cảm.
-3. API có thể chỉ kiểm tra `certificates.issue` mà chưa kiểm tra điều kiện hoàn thành khóa học, tenant và người học.
-4. Không có inventory/owner hoặc alert sử dụng scope phát hành bất thường khiến sự cố phát hiện muộn.
+1. The key authenticated properly, but its **scope exceeded the integration's needs**.
+2. Exposing the key turned a valid credential into a tool for executing a sensitive action.
+3. The API may have checked only `certificates.issue` without checking course completion, tenant, and learner conditions.
+4. Missing inventory/owner or alerts on anomalous issuance-scope usage delayed incident detection.
 
-**Cách thiết kế lại:**
+**How to redesign:**
 
-- Cấp key chỉ có `courses.read`, gắn với tenant/project và môi trường phù hợp.
-- Nếu sau này cần phát hành chứng chỉ, tạo một key riêng cho workflow đó với `certificates.issue`, owner, phê duyệt và quota phù hợp.
-- Không ghi secret vào log; nếu đã lộ, thu hồi key, kiểm tra lịch sử sử dụng và cấp key mới.
-- Certificate API kiểm tra scope, tenant, quyền trên learner/course, kết quả hoàn thành và idempotency trước khi phát hành.
-- Theo dõi key ID, hành động, tenant, kết quả và số lượng request để phát hiện lạm dụng.
+- Issue a key with only `courses.read`, bound to the appropriate tenant/project and environment.
+- If certificate issuance is needed later, create a separate key for that workflow with `certificates.issue`, an owner, approval, and appropriate quota.
+- Never log secrets; if leaked, revoke the key, audit usage history, and issue a new key.
+- The Certificate API must verify scope, tenant, permissions on learner/course, completion results, and idempotency before issuing.
+- Monitor key ID, actions, tenant, outcomes, and request volume to detect abuse.
 
-**Bài tập:** Nếu integration cần đọc khóa học ở ba tenant, nên dùng một key không giới hạn hay ba key riêng? Một lựa chọn dễ kiểm soát là cấp key theo từng tenant nếu quy trình vận hành cho phép; nếu dùng một key đa tenant, danh sách tenant phải được khai báo rõ, có owner/phê duyệt và mọi request vẫn kiểm tra tenant phía server.
+**Exercise:** If an integration needs to read courses across three tenants, should you use one unrestricted key or three separate keys? A more controllable option is issuing a key per tenant if operations permit; if using a single multi-tenant key, the tenant list must be explicitly declared, owned/approved, and every request must still enforce tenant checks server-side.
 
-## 12. Checklist thiết kế key scope
+## 12. Key scope design checklist
 
-- [ ] Mỗi key có owner, mục đích, client/service và môi trường rõ ràng.
-- [ ] Scope tách theo resource và action; tách đọc, ghi, xóa, quản trị và thao tác nhạy cảm.
-- [ ] Không cấp wildcard hoặc quyền rộng nếu integration không cần.
-- [ ] Gắn key với tenant/project; không tin tenant ID tự khai từ request.
-- [ ] Phân biệt scope, role, permission, policy, quota và network restriction.
-- [ ] Thực thi mapping route/method → permission ở server; không tin scope do client gửi.
-- [ ] Kiểm tra object-level authorization và điều kiện nghiệp vụ sau khi scope đạt.
-- [ ] Tạo key ngẫu nhiên có entropy cao; chỉ hiển thị secret khi tạo.
-- [ ] Truyền qua TLS/header; không đặt key trong URL, source code, frontend bundle hoặc log.
-- [ ] Lưu verifier/hash/HMAC phù hợp và bảo vệ pepper/secret trong KMS hoặc secret manager.
-- [ ] Có expiry, rotation, revoke, inventory và rà soát quyền định kỳ.
-- [ ] Rate limit, quota, giám sát bất thường và quy trình xử lý key bị lộ.
-- [ ] Kiểm thử cả request được phép lẫn request sai scope, sai tenant, key hết hạn hoặc bị thu hồi.
-- [ ] Không dùng API key để giả định user đã xác thực hoặc đã ủy quyền hành động.
+- [ ] Every key has a clear owner, purpose, client/service, and environment.
+- [ ] Scopes are separated by resource and action; separating read, write, delete, admin, and sensitive operations.
+- [ ] No wildcards or broad permissions granted if the integration does not need them.
+- [ ] Keys are bound to tenant/project; self-declared tenant IDs from requests are never trusted.
+- [ ] Distinguish scope, role, permission, policy, quota, and network restrictions.
+- [ ] Enforce route/method -> permission mapping on the server; never trust client-sent scopes.
+- [ ] Check object-level authorization and business conditions after scope succeeds.
+- [ ] Generate high-entropy random keys; display secrets only at creation.
+- [ ] Transmit over TLS/headers; never place keys in URLs, source code, frontend bundles, or logs.
+- [ ] Store appropriate verifiers/hashes/HMACs and protect peppers/secrets in KMS or a secret manager.
+- [ ] Maintain expiry, rotation, revocation, inventory, and periodic permission reviews.
+- [ ] Rate limiting, quotas, anomaly monitoring, and a leaked-key response workflow exist.
+- [ ] Test both permitted requests and requests with wrong scope, wrong tenant, expired keys, or revoked keys.
+- [ ] Do not use API keys to assume a user is authenticated or has authorized an action.
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-check questions
 
-**1. API key hợp lệ có nghĩa là caller được gọi mọi endpoint không?**  
-Không. Key phải còn hoạt động, đúng môi trường và đáp ứng scope, tenant, resource policy cùng điều kiện nghiệp vụ.
+**1. Does a valid API key mean the caller can call every endpoint?**  
+No. The key must still be active, in the right environment, and satisfy scope, tenant, resource policy, and business conditions.
 
-**2. Scope `invoices.read` có cho phép đọc hóa đơn của mọi tenant không?**  
-Không. Scope giới hạn hành động; tenant binding và object-level authorization giới hạn dữ liệu được truy cập.
+**2. Does the `invoices.read` scope allow reading invoices of all tenants?**  
+No. Scope limits the action; tenant binding and object-level authorization limit which data can be accessed.
 
-**3. Scope khác quota như thế nào?**  
-Scope trả lời “được làm gì”; quota trả lời “được làm bao nhiêu hoặc với tốc độ nào”.
+**3. How does scope differ from quota?**  
+Scope answers “what is allowed”; quota answers “how much or at what rate.”
 
-**4. API key có chứng minh người dùng cuối đã đăng nhập MFA không?**  
-Không. API key thường đại diện cho client/service. Nếu cần hành động nhân danh user, phải dùng cơ chế delegation và truyền ngữ cảnh xác thực được bảo vệ.
+**4. Does an API key prove the end user logged in with MFA?**  
+No. API keys typically represent a client/service. If acting on behalf of a user is needed, use a delegation mechanism and pass protected authentication context.
 
-**5. Vì sao không nên nhúng API key nhạy cảm vào frontend?**  
-Vì người sử dụng hoặc attacker có thể trích xuất secret từ bundle, bộ nhớ hoặc request. Hạn chế referrer/origin chỉ giảm một số cách lạm dụng, không biến secret thành bí mật.
+**5. Why shouldn't sensitive API keys be embedded in the frontend?**  
+Because users or attackers can extract secrets from bundles, memory, or requests. Referrer/origin restrictions only reduce certain abuses and do not make the secret confidential.
 
-**6. Vì sao cần key riêng cho từng integration?**  
-Để phân tách owner, scope, môi trường, audit và thu hồi. Một key dùng chung làm tăng phạm vi ảnh hưởng và khó xác định nguồn sự cố.
+**6. Why are separate keys needed per integration?**  
+To separate owners, scopes, environments, auditing, and revocation. A shared key increases blast radius and obscures incident sources.
 
-**7. Nếu scope bị giảm trong database, token/key đã phát hành có chắc mất quyền ngay không?**  
-Không nhất thiết. Hiệu lực phụ thuộc cách API tra scope, cache, token tự chứa, introspection và cơ chế thu hồi.
+**7. If a scope is reduced in the database, do issued tokens/keys definitely lose access immediately?**  
+Not necessarily. Effectiveness depends on how the API looks up scopes, caching, self-contained tokens, introspection, and revocation mechanisms.
 
-**8. Key bị lộ cần xử lý những gì ngoài việc tạo key mới?**  
-Thu hồi key cũ, xác định phạm vi scope/tenant, rà soát log và hành động, đánh giá dữ liệu bị truy cập, xoay secret liên quan và khắc phục nơi làm lộ key.
+**8. Besides creating a new key, what must be done when a key is leaked?**  
+Revoke the old key, determine scope/tenant impact, review logs and actions, assess accessed data, rotate related secrets, and fix where the key leaked.
 
-**Ghi nhớ:** Key scope giới hạn những gì một API key được phép làm. Hãy thiết kế theo **resource + action + tenant**, áp dụng least privilege, kiểm tra quyền phía server, bảo vệ key như bearer secret và quản lý đầy đủ vòng đời. Scope chỉ là một phần của authorization; nó không thay thế kiểm tra quyền trên đối tượng, ngữ cảnh người dùng hoặc điều kiện nghiệp vụ.
+**Takeaway:** Key scope limits what an API key is permitted to do. Design around **resource + action + tenant**, apply least privilege, enforce permissions server-side, protect keys as bearer secrets, and manage the full lifecycle. Scope is only one part of authorization; it does not replace object-level permission checks, user context, or business conditions.

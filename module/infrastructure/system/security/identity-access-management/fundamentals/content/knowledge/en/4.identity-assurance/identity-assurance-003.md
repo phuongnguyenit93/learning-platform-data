@@ -1,213 +1,213 @@
 # Federation Assurance Level
 
-## 1. FAL bảo đảm điều gì?
+## 1. What Does FAL Assure?
 
-**Federation Assurance Level — FAL** là mức bảo đảm cho giao dịch liên kết danh tính: cách kết quả xác thực và thông tin danh tính được chuyển từ bên cung cấp danh tính đến bên sử dụng, rồi được kiểm tra để thiết lập đúng phiên cho đúng chủ thể.
+**Federation Assurance Level — FAL** is the assurance level for an identity federation transaction: how authentication results and identity information are conveyed from an identity provider to a relying party, and then verified to establish the right session for the right subject.
 
-Trong một hệ thống IAM, người dùng có thể đăng nhập tại **Identity Provider — IdP**, còn ứng dụng đóng vai trò **Relying Party — RP**. RP nhận một assertion, tức phát biểu có thể kiểm chứng về tài khoản hoặc sự kiện xác thực. Với OIDC, ID token là một dạng assertion; trong SAML có SAML assertion. FAL tập trung vào độ tin cậy của quá trình liên kết này, không chỉ vào thao tác đăng nhập tại IdP. [NIST: Introduction](https://pages.nist.gov/800-63-4/sp800-63c/introduction/)
+In an IAM system, users may sign in at an **Identity Provider — IdP**, while an application acts as a **Relying Party — RP**. The RP receives an assertion—a verifiable statement about an account or authentication event. In OIDC, an ID token is a form of assertion; in SAML, there is a SAML assertion. FAL focuses on the trustworthiness of this federation process, not just the sign-in action at the IdP. [NIST: Introduction](https://pages.nist.gov/800-63-4/sp800-63c/introduction/)
 
-Ví dụ, người dùng đã xác thực mạnh tại IdP, nhưng ứng dụng lại chấp nhận phản hồi được phát hành cho một ứng dụng khác. Bước xác thực ban đầu có thể đúng, trong khi việc đưa kết quả đó vào phiên tại RP lại sai. Đây là loại khoảng trống mà thiết kế federation phải xử lý.
+For example, a user authenticates strongly at the IdP, yet the application accepts a response issued for a different application. The initial authentication step may be sound, while incorporating that result into a session at the RP is flawed. This is the type of gap federation design must address.
 
-Bài học sử dụng **NIST SP 800-63C-4, bản final tháng 7/2025**, làm mốc thuật ngữ và yêu cầu. Cần ghi rõ phiên bản khi trao đổi về FAL vì yêu cầu của bản này đã thay đổi so với bản trước. [Thông tin xuất bản chính thức](https://csrc.nist.gov/pubs/sp/800/63/c/4/final)
+This lesson uses **NIST SP 800-63C-4, final release July 2025**, as the baseline for terminology and requirements. Always specify the version when discussing FAL because this revision's requirements have changed compared to the previous version. [Official publication information](https://csrc.nist.gov/pubs/sp/800/63/c/4/final)
 
-Mục tiêu là hiểu FAL1, FAL2 và FAL3, phân biệt FAL với các mức bảo đảm khác, đồng thời biết những bằng chứng cần có trước khi tuyên bố một tích hợp đáp ứng mức cụ thể.
+The goal is to understand FAL1, FAL2, and FAL3, distinguish FAL from other assurance levels, and know what evidence is required before claiming an integration meets a specific level.
 
-## 2. Phân biệt FAL với IAL, AAL và quyền truy cập
+## 2. Distinguishing FAL from IAL, AAL, and Access Permissions
 
-Ba trục bảo đảm trả lời các câu hỏi khác nhau:
+The three assurance axes answer different questions:
 
-| Trục | Trọng tâm | Câu hỏi minh họa |
+| Axis | Focus | Illustrative Question |
 |---|---|---|
-| Identity Assurance Level — IAL | Quy trình chứng minh và gắn người đăng ký với danh tính được khai báo | Tài khoản này đã được liên hệ với danh tính thực bằng quy trình nào? |
-| Authentication Assurance Level — AAL | Việc chứng minh kiểm soát authenticator gắn với tài khoản | Lần xác thực này có mức bảo đảm ra sao? |
-| Federation Assurance Level — FAL | Bảo vệ giao dịch chuyển và tiếp nhận bằng chứng danh tính | RP có nhận và xử lý đúng bằng chứng cho giao dịch này không? |
+| Identity Assurance Level — IAL | Process of proving and binding the applicant to the claimed identity | Through which process was this account linked to a real-world identity? |
+| Authentication Assurance Level — AAL | Proving control of an authenticator bound to an account | What assurance level does this authentication event have? |
+| Federation Assurance Level — FAL | Protecting the transaction transferring and receiving identity evidence | Did the RP receive and properly process evidence for this transaction? |
 
-Các mức được lựa chọn theo rủi ro và chức năng của dịch vụ. Không có quy tắc chung rằng ba số phải bằng nhau. [NIST: Digital Identity Risk Management](https://pages.nist.gov/800-63-4/sp800-63/dirm/)
+Levels are selected based on service risk and functionality. There is no general rule that the three numbers must be equal. [NIST: Digital Identity Risk Management](https://pages.nist.gov/800-63-4/sp800-63/dirm/)
 
-Một cách nhìn thực tế là tách ba hồ sơ bằng chứng: bằng chứng đăng ký danh tính, bằng chứng xác thực và bằng chứng xử lý federation. Tài liệu đầy đủ ở hồ sơ thứ nhất không tự bổ sung phần thiếu ở hồ sơ thứ ba.
+A practical perspective is separating three evidence dossiers: identity enrollment evidence, authentication evidence, and federation handling evidence. Complete documentation in the first dossier does not automatically fill gaps in the third.
 
-**Phân quyền** lại là câu hỏi riêng: chủ thể được làm gì trên tài nguyên nào. Một phiên đáp ứng yêu cầu FAL vẫn có thể bị từ chối vì người dùng không có vai trò phê duyệt, không thuộc tenant của tài nguyên hoặc đang tự phê duyệt yêu cầu do mình tạo.
+**Authorization** is a separate question: what a subject may do on which resources. A session meeting FAL requirements can still be denied because the user lacks an approver role, does not belong to the resource's tenant, or is attempting to self-approve a request they created.
 
-Vì vậy, không dùng nhãn FAL làm vai trò nghiệp vụ như `admin` hay coi đó là căn cứ bỏ qua RBAC, ABAC và nguyên tắc ít quyền nhất.
+Therefore, do not use an FAL label as a business role like `admin` or treat it as grounds to bypass RBAC, ABAC, and the principle of least privilege.
 
-## 3. Các rủi ro cần nhận diện
+## 3. Risks to Identify
 
-### 3.1. Assertion giả hoặc bị thay đổi
+### 3.1. Forged or Altered Assertions
 
-RP cần xác định bằng chứng đến từ bên phát hành được chấp nhận và không bị sửa. Chỉ giải mã được nội dung một JWT hoặc đọc được tên người dùng trong XML chưa chứng minh bằng chứng hợp lệ.
+The RP must determine that evidence originates from an accepted issuer and has not been modified. Merely decoding a JWT's contents or reading a username in XML does not prove the evidence is valid.
 
-### 3.2. Sai bên nhận
+### 3.2. Wrong Recipient
 
-Một assertion dành cho ứng dụng A không được tự động chấp nhận ở ứng dụng B. Nếu bỏ qua phạm vi bên nhận, một phản hồi hợp lệ ở nơi này có thể bị sử dụng sai ở nơi khác.
+An assertion intended for application A must not be automatically accepted at application B. If recipient scope is ignored, a response valid in one place can be misused in another.
 
-### 3.3. Phát lại và assertion injection
+### 3.3. Replay and Assertion Injection
 
-**Replay** là việc sử dụng lại bằng chứng ngoài điều kiện được phép. **Assertion injection** là việc đưa assertion hoặc tham chiếu assertion vào luồng của RP để khiến RP gắn phiên với chủ thể sai. Phản hồi có thể bị đánh cắp hoặc được tạo cho một ngữ cảnh khác; kiểm tra chữ ký riêng lẻ không giải quyết toàn bộ vấn đề. [NIST: Common Federation Requirements, mục 3.11.1](https://pages.nist.gov/800-63-4/sp800-63c/Federation/#protection-from-assertion-injection-attacks)
+**Replay** is the reuse of evidence outside permitted conditions. **Assertion injection** is inserting an assertion or assertion reference into an RP's flow to trick the RP into binding a session to the wrong subject. A response may be stolen or generated for a different context; signature verification alone does not solve the entire problem. [NIST: Common Federation Requirements, Section 3.11.1](https://pages.nist.gov/800-63-4/sp800-63c/Federation/#protection-from-assertion-injection-attacks)
 
-Ví dụ minh họa: RP đang chờ phản hồi cho lần đăng nhập của trình duyệt X, nhưng một phản hồi của lần đăng nhập Y được gửi vào điểm nhận kết quả. Câu hỏi cần kiểm tra là RP có phát hiện sai liên hệ với yêu cầu và phiên ban đầu hay không, thay vì chỉ hỏi phản hồi có được IdP ký hay không.
+Illustrative example: The RP is awaiting a response for browser X's login, yet a response from login Y is submitted to the callback endpoint. The question to verify is whether the RP detects the mismatch with the original request and session, rather than merely asking whether the response was signed by the IdP.
 
-### 3.4. Chỉ có assertion chưa chứng minh thêm khả năng kiểm soát authenticator
+### 3.4. An Assertion Alone Does Not Prove Additional Authenticator Control
 
-Với cách trình bearer assertion, bên trình không cung cấp một bằng chứng kiểm soát authenticator bổ sung tại RP như trong cơ chế FAL3. Điều này không có nghĩa mọi bearer assertion đều dễ sử dụng lại: giao thức vẫn có thể có các biện pháp bảo vệ giao dịch khác.
+With bearer assertion presentation, the presenting party does not provide additional proof of authenticator control at the RP as in FAL3 mechanisms. This does not mean all bearer assertions are trivial to reuse: protocols can still employ other transaction protections.
 
-Cần phân tích cả đường trình bằng chứng, mối liên hệ với giao dịch và các kiểm tra tại RP. Một phép kiểm tra đơn lẻ không đại diện cho toàn bộ mức bảo đảm.
+One must analyze the presentation path, transaction binding, and checks at the RP. A single check does not represent the entire assurance level.
 
-## 4. Ba mức FAL theo SP 800-63C-4
+## 4. The Three FAL Levels Under SP 800-63C-4
 
-| Tiêu chí | FAL1 | FAL2 | FAL3 |
+| Criterion | FAL1 | FAL2 | FAL3 |
 |---|---|---|---|
-| Audience | Một hoặc nhiều RP | Một RP | Một RP |
-| Chống phát lại | Bắt buộc | Bắt buộc | Bắt buộc |
-| Chống injection | Khuyến nghị | Bắt buộc | Bắt buộc |
-| Giao dịch bắt đầu tại RP | Khuyến nghị | Bắt buộc | Bắt buộc |
-| Thỏa thuận tin cậy | Thiết lập trước hoặc qua subscriber | Thiết lập trước | Thiết lập trước |
-| Thiết lập định danh các bên | Động hoặc thủ công | Động hoặc thủ công | Thủ công |
-| Cách trình bằng chứng | Bearer assertion | Bearer assertion | Holder-of-key hoặc bound authenticator |
+| Audience | One or more RPs | Single RP | Single RP |
+| Replay protection | Required | Required | Required |
+| Injection protection | Recommended | Required | Required |
+| RP-initiated transaction | Recommended | Required | Required |
+| Trust agreement | Pre-established or via subscriber | Pre-established | Pre-established |
+| Party identity establishment | Dynamic or manual | Dynamic or manual | Manual |
+| Evidence presentation | Bearer assertion | Bearer assertion | Holder-of-key or bound authenticator |
 
-Mức cao kế thừa các yêu cầu của mức thấp, trừ nội dung được quy định cụ thể hơn. Mọi mức đều đòi hỏi kiểm tra assertion; FAL1 không cho phép bỏ kiểm tra chữ ký, audience hay phát lại. Bảng chỉ là tóm tắt, không phải danh sách đầy đủ để kết luận đáp ứng. [NIST: Federation Assurance Level, mục 2](https://pages.nist.gov/800-63-4/sp800-63c/fal/)
+Higher levels inherit requirements from lower levels unless specifically modified. All levels require assertion verification; FAL1 does not permit skipping signature, audience, or replay checks. The table is a summary, not a complete checklist to conclude compliance. [NIST: Federation Assurance Level, Section 2](https://pages.nist.gov/800-63-4/sp800-63c/fal/)
 
-Khi đọc bảng, cần phân biệt việc thiết lập định danh với vận hành khóa. Chẳng hạn, “thủ công” không nên được diễn giải thành yêu cầu sao chép mọi khóa bằng tay ở mọi lần thay đổi. Quy trình thiết lập quan hệ ban đầu và cơ chế cập nhật vật liệu kiểm tra là các phần phải được mô tả rõ.
+When reading the table, distinguish identity establishment from key operations. For instance, "manual" should not be interpreted as requiring manual copy-pasting of every key on every rotation. Initial relationship establishment and verification material update mechanisms must be clearly documented.
 
-Một lỗi đánh giá thường gặp là đếm số tính năng đã bật. Có chữ ký, HTTPS và MFA chưa đủ để tự suy ra mức FAL nếu chưa biết cách RP liên kết phản hồi với giao dịch và thực hiện các điều kiện còn lại.
+A common evaluation mistake is counting enabled features. Having signatures, HTTPS, and MFA is insufficient to infer an FAL level without knowing how the RP binds responses to transactions and satisfies the remaining conditions.
 
-## 5. Vì sao không dùng công thức cũ về mã hóa?
+## 5. Why Not Use the Old Encryption Formula?
 
-Trong bản trước, người học có thể gặp mô tả ngắn theo dạng “FAL1 ký, FAL2 ký và mã hóa, FAL3 thêm holder-of-key”. Không nên dùng công thức đó để giải thích SP 800-63C-4.
+In the previous version, learners may encounter a shorthand description like "FAL1 signed, FAL2 signed and encrypted, FAL3 adds holder-of-key." That formula should not be used to explain SP 800-63C-4.
 
-Bản Revision 4 chuyển yêu cầu mã hóa khỏi cách phân mức FAL; yêu cầu bảo vệ phụ thuộc vào đường truyền và việc assertion chứa thông tin cá nhân đi qua bên không tin cậy. FAL2 nhấn mạnh chống injection, còn FAL3 mở rộng khả năng sử dụng bound authenticator. [NIST: Change Log](https://pages.nist.gov/800-63-4/sp800-63c/changelog/)
+Revision 4 decouples encryption requirements from FAL tiering; protection requirements depend on transport paths and whether assertions containing personal information traverse untrusted parties. FAL2 emphasizes injection resistance, while FAL3 expands to allow bound authenticators. [NIST: Change Log](https://pages.nist.gov/800-63-4/sp800-63c/changelog/)
 
-Hệ quả khi rà soát một tích hợp:
+Implications when reviewing an integration:
 
-- Bật mã hóa assertion không sửa được việc RP chấp nhận phản hồi sai giao dịch.
-- Assertion không mã hóa ở lớp thông điệp không tự động cho biết toàn bộ giao dịch đang ở mức nào; cần xem kênh trình và dữ liệu bên trong.
-- HTTPS bảo vệ một chặng truyền, còn mã hóa assertion và ràng buộc giao dịch giải quyết những vấn đề khác.
-- Một tài liệu chỉ ghi “FAL2” mà không ghi phiên bản có thể làm các nhóm hiểu khác nhau về yêu cầu.
+- Enabling assertion encryption does not fix an RP accepting responses for the wrong transaction.
+- An assertion unencrypted at the message layer does not automatically indicate which level the entire transaction achieves; one must inspect the presentation channel and contained data.
+- HTTPS protects a transport hop, whereas assertion encryption and transaction binding solve different problems.
+- A document merely stating "FAL2" without noting the version can cause teams to interpret requirements differently.
 
-Không dùng số mức như một nhãn tiếp thị. Hồ sơ thiết kế cần chỉ ra yêu cầu nào được đáp ứng bằng cơ chế nào và ai chịu trách nhiệm kiểm tra.
+Do not use level numbers as marketing labels. Design records must specify which requirements are met by which mechanisms and who is responsible for verifying them.
 
-## 6. Hiểu đúng phần bổ sung ở FAL3
+## 6. Understanding the FAL3 Addition Correctly
 
-FAL3 yêu cầu RP kiểm tra khả năng kiểm soát authenticator bổ sung cùng assertion. Hai cách chính khác nhau ở nơi quản lý và cách nhận biết authenticator:
+FAL3 requires the RP to verify control of an additional authenticator alongside the assertion. The two main approaches differ in where the authenticator is managed and how it is identified:
 
-| Cách | Đặc điểm |
+| Approach | Characteristic |
 |---|---|
-| Holder-of-key | Assertion nhận diện authenticator; RP kiểm tra người dùng kiểm soát authenticator tương ứng |
-| Bound authenticator | Authenticator được gắn với tài khoản tại RP và do RP quản lý; assertion cho biết cần kiểm tra nó |
+| Holder-of-key | Assertion identifies the authenticator; RP verifies the user controls the corresponding authenticator |
+| Bound authenticator | Authenticator is bound to the account at the RP and managed by the RP; assertion indicates it must be checked |
 
-Authenticator phải phù hợp yêu cầu chống phishing. Chỉ yêu cầu nhập thêm một mật khẩu tại RP không tạo ra cơ chế bound authenticator theo nghĩa này. [NIST: FAQ về HoK và Bound Authenticators](https://pages.nist.gov/800-63-4-Implementation-Resources/faqs/index.html#sp-800-63c-federation)
+The authenticator must meet phishing-resistance requirements. Simply prompting for an extra password at the RP does not create a bound authenticator mechanism in this sense. [NIST: FAQ on HoK and Bound Authenticators](https://pages.nist.gov/800-63-4-Implementation-Resources/faqs/index.html#sp-800-63c-federation)
 
-### Luồng minh họa với bound authenticator đã được gắn hợp lệ
+### Illustrative Flow with a Properly Bound Authenticator
 
 ```mermaid
 sequenceDiagram
-    actor User as Người dùng
-    participant RP as Ứng dụng RP
+    actor User as User
+    participant RP as RP Application
     participant IdP as Identity Provider
-    participant Auth as Authenticator gắn tại RP
-    User->>RP: Bắt đầu truy cập chức năng yêu cầu FAL3
-    RP->>IdP: Khởi tạo giao dịch theo quan hệ tin cậy
-    User->>IdP: Đáp ứng yêu cầu xác thực tại IdP
-    IdP-->>RP: Assertion yêu cầu xử lý với bound authenticator
-    RP->>RP: Kiểm tra assertion và liên hệ với giao dịch
-    RP->>Auth: Yêu cầu bằng chứng theo giao thức authenticator
-    User->>Auth: Thực hiện tương tác cần thiết
-    Auth-->>RP: Bằng chứng kiểm soát authenticator
-    RP->>RP: Kiểm tra với authenticator của đúng tài khoản
-    alt Tất cả điều kiện đáp ứng
-        RP-->>User: Thiết lập phiên đáp ứng yêu cầu đã kiểm tra
-    else Assertion hoặc bằng chứng không hợp lệ
-        RP-->>User: Không thiết lập phiên FAL3
+    participant Auth as RP-Bound Authenticator
+    User->>RP: Initiate access to FAL3-required feature
+    RP->>IdP: Initiate transaction per trust agreement
+    User->>IdP: Satisfy authentication requirements at IdP
+    IdP-->>RP: Assertion requiring bound authenticator processing
+    RP->>RP: Validate assertion and transaction binding
+    RP->>Auth: Request evidence per authenticator protocol
+    User->>Auth: Perform required interaction
+    Auth-->>RP: Proof of authenticator control
+    RP->>RP: Verify against correct account's authenticator
+    alt All conditions satisfied
+        RP-->>User: Establish session meeting verified requirements
+    else Invalid assertion or proof
+        RP-->>User: Do not establish FAL3 session
     end
 ```
 
-Sơ đồ cố ý bắt đầu từ authenticator đã được gắn hợp lệ. Việc gắn lần đầu, thêm phương tiện mới, mất phương tiện và khôi phục là các quy trình nhạy cảm có yêu cầu riêng. Không nên biến một callback đăng nhập bất kỳ thành quyền tự gắn authenticator mới vào tài khoản đặc quyền.
+The diagram intentionally starts with an already validly bound authenticator. Initial binding, adding new authenticators, lost authenticators, and recovery are sensitive workflows with separate requirements. One should not turn any arbitrary login callback into permission to self-bind a new authenticator to a privileged account.
 
-Ví dụ thiết kế: nếu tài khoản A có authenticator đã đăng ký, một yêu cầu thêm authenticator B cần có căn cứ xác nhận theo quy trình quản lý. Việc người gọi đang giữ một assertion có chủ thể A chưa phải lý do để bỏ qua mọi kiểm soát đăng ký mới.
+Design example: if account A has a registered authenticator, a request to add authenticator B needs confirmation based on management procedures. The fact that a caller holds an assertion with subject A is not a reason to bypass new enrollment controls.
 
-FAL3 giúp giảm một số rủi ro liên quan đến việc chỉ dựa vào IdP, nhưng không tạo miễn nhiễm trước lỗi ánh xạ tài khoản, lỗi kiểm tra tại RP hoặc quy trình khôi phục sai.
+FAL3 helps reduce certain risks associated with relying solely on the IdP, yet it does not grant immunity against account-mapping bugs, verification bugs at the RP, or flawed recovery workflows.
 
-## 7. OIDC, SAML và MFA không tự quyết định FAL
+## 7. OIDC, SAML, and MFA Do Not Automatically Determine FAL
 
-Tên giao thức không đủ để kết luận mức bảo đảm. NIST đưa ra ví dụ các cấu hình OIDC, SAML hoặc wallet có thể hỗ trợ các mức khác nhau, đồng thời nhấn mạnh phải xem toàn bộ quá trình federation. Bảng ví dụ giao thức không phải ánh xạ tuân thủ bắt buộc. [NIST: Protocol Examples](https://pages.nist.gov/800-63-4/sp800-63c/examples/#mapping-fals-to-common-federation-protocols)
+A protocol name is insufficient to conclude an assurance level. NIST provides examples showing how OIDC, SAML, or wallet configurations can support different levels, while emphasizing that the entire federation process must be examined. Protocol example tables are not mandatory compliance mappings. [NIST: Protocol Examples](https://pages.nist.gov/800-63-4/sp800-63c/examples/#mapping-fals-to-common-federation-protocols)
 
-Trong một thiết kế OIDC, các cơ chế như Authorization Code, PKCE, nonce và kiểm tra ngữ cảnh phản hồi có thể tham gia bảo vệ luồng. Tuy nhiên, câu trả lời “đang dùng Code + PKCE” chưa cung cấp bằng chứng về mọi yêu cầu FAL.
+In an OIDC design, mechanisms such as Authorization Code, PKCE, nonce, and callback context checks can participate in protecting the flow. However, the answer "we use Code + PKCE" does not provide evidence for all FAL requirements.
 
-Tương tự, một ứng dụng dùng SAML cần biết cách assertion được trình, cách liên hệ với yêu cầu và cách kiểm tra tại SP. Chỉ có một chứng thư trong cấu hình không giải thích được các phần còn lại.
+Similarly, an application using SAML must know how the assertion is presented, how it binds to the request, and how it is verified at the SP. Merely having a certificate in configuration does not explain the remaining parts.
 
-MFA tại IdP cũng không tự nâng FAL. NIST nêu rõ việc sử dụng credential mạnh để xác thực trực tiếp, chẳng hạn PIV, tự nó chưa tạo thành một giao dịch federation FAL3. [NIST: FAQ về PIV và FAL3](https://pages.nist.gov/800-63-4-Implementation-Resources/faqs/index.html#sp-800-63c-federation)
+MFA at the IdP also does not automatically raise FAL. NIST explicitly states that using a strong credential for direct authentication, such as PIV, does not by itself constitute an FAL3 federation transaction. [NIST: FAQ on PIV and FAL3](https://pages.nist.gov/800-63-4-Implementation-Resources/faqs/index.html#sp-800-63c-federation)
 
-Ngoài ra, ID token phục vụ kết quả đăng nhập tại RP và access token phục vụ truy cập API là các đối tượng cần phân biệt. Việc áp dụng sender-constrained access token cho API không tự thay thế yêu cầu về authenticator của subscriber tại RP trong FAL3. [NIST: Ví dụ phân biệt bảo vệ federation và API](https://pages.nist.gov/800-63-4/sp800-63c/examples/)
+Furthermore, an ID token serving login results at an RP and an access token serving API access are objects that must be distinguished. Applying sender-constrained access tokens for APIs does not replace the FAL3 requirement regarding the subscriber's authenticator at the RP. [NIST: Example Distinguishing Federation and API Protection](https://pages.nist.gov/800-63-4/sp800-63c/examples/)
 
-## 8. Thỏa thuận tin cậy và khai báo mức bảo đảm
+## 8. Trust Agreements and Declaring Assurance Levels
 
-IdP và RP cần thống nhất ai được chấp nhận, những thuộc tính nào được trao đổi, mức bảo đảm phục vụ từng mục đích và trách nhiệm của các bên. Thỏa thuận tin cậy không chỉ là việc lưu URL của IdP hoặc tải một khóa công khai. [NIST: Trust Agreements](https://pages.nist.gov/800-63-4/sp800-63c/GenIdP/#trust-agreements)
+The IdP and RP must agree on who is accepted, which attributes are exchanged, which assurance levels serve which purposes, and each party's responsibilities. A trust agreement is not just storing an IdP's URL or downloading a public key. [NIST: Trust Agreements](https://pages.nist.gov/800-63-4/sp800-63c/GenIdP/#trust-agreements)
 
-Một hồ sơ tích hợp thực tế có thể ghi:
+A practical integration dossier can record:
 
-| Nội dung | Câu hỏi cần làm rõ |
+| Item | Questions to Clarify |
 |---|---|
-| Phiên bản tham chiếu | Đang đánh giá theo SP 800-63C-4 hay bộ yêu cầu khác? |
-| Chức năng được bảo vệ | Mức yêu cầu áp dụng cho đăng nhập nào hoặc thao tác nào? |
-| Đối tượng tin cậy | Bên phát hành, RP, tenant và nhóm tài khoản nào thuộc phạm vi? |
-| Giao dịch | Ai khởi tạo và RP liên hệ phản hồi với yêu cầu ra sao? |
-| Bằng chứng | Cách kiểm tra nguồn, audience, thời hạn và sử dụng lại như thế nào? |
-| FAL3 nếu áp dụng | Ai quản lý authenticator và RP kiểm tra đúng tài khoản bằng cách nào? |
-| Vận hành | Thay khóa, thay cấu hình, gián đoạn và khôi phục được quản lý ra sao? |
-| Ngoại lệ | Khi thiếu điều kiện thì từ chối, hạn chế chức năng hay chuyển quy trình nào? |
+| Reference version | Evaluating under SP 800-63C-4 or another requirement set? |
+| Protected function | Which logins or operations do the required levels apply to? |
+| Trusted entities | Which issuers, RPs, tenants, and account groups are in scope? |
+| Transaction | Who initiates, and how does the RP correlate responses to requests? |
+| Evidence | How are source, audience, validity period, and reuse verified? |
+| FAL3 if applicable | Who manages the authenticator and how does the RP verify the right account? |
+| Operations | How are key rotation, configuration changes, outages, and recovery managed? |
+| Exceptions | When conditions are missing, is access denied, restricted, or routed to another process? |
 
-Thông tin mức bảo đảm phải có ngữ nghĩa thống nhất và nguồn đáng tin cậy. Một trường `fal=3` do client tự gửi không phải bằng chứng. Tương tự, RP không thể chỉ nhận một nhãn từ IdP rồi bỏ qua các nghĩa vụ mà chính RP phải thực hiện.
+Assurance information must have consistent semantics and a trusted source. A `fal=3` field self-submitted by the client is not evidence. Similarly, an RP cannot merely accept a label from the IdP and skip obligations that the RP itself must perform.
 
-Ví dụ, nếu IdP cho biết giao dịch yêu cầu bound authenticator nhưng RP chưa xác minh authenticator đó, RP không được ghi nhận rằng phần kiểm tra của mình đã hoàn tất. Cần tách điều được bên ngoài tuyên bố khỏi điều hệ thống thực sự kiểm chứng.
+For example, if the IdP indicates a transaction requires a bound authenticator but the RP has not verified that authenticator, the RP must not record that its verification step is complete. What is claimed externally must be separated from what the system actually verifies.
 
-## 9. Ví dụ thiết kế: cổng điều hành cho đối tác
+## 9. Design Example: Partner Operations Portal
 
-Giả sử một công ty có cổng điều hành nhận đăng nhập từ IdP đối tác. Cổng cho phép xem trạng thái công việc và có một nhóm chức năng thay đổi cấu hình nhạy cảm. Ví dụ này minh họa cách lập luận, không đặt một mức FAL bắt buộc cho mọi cổng tương tự.
+Suppose a company has an operations portal accepting sign-ins from a partner IdP. The portal allows viewing job statuses and includes a set of functions that modify sensitive configurations. This example illustrates the line of reasoning; it does not mandate an FAL level for every similar portal.
 
-### 9.1. Xác định rủi ro theo chức năng
+### 9.1. Identifying Risk by Function
 
-Nhóm thiết kế cần hỏi: nếu phản hồi bị gắn sai phiên, kẻ tấn công có thể xem hoặc thay đổi gì? Phạm vi ảnh hưởng chỉ một tài khoản hay nhiều khách hàng? Nếu IdP đối tác bị xâm phạm, RP còn kiểm tra độc lập được điều gì?
+The design team should ask: if a response is bound to the wrong session, what can an attacker view or alter? Is the impact limited to one account or multiple customers? If the partner IdP is compromised, what can the RP still verify independently?
 
-Việc lựa chọn mức bảo đảm nên dựa trên đánh giá rủi ro của dịch vụ và nhóm người dùng, rồi ghi nhận những điều kiện và sai khác liên quan. [NIST: Risk Management và lựa chọn FAL](https://pages.nist.gov/800-63-4/sp800-63/dirm/#selecting-initial-fal)
+Assurance level selection should be based on a risk assessment of the service and user population, recording relevant conditions and deviations. [NIST: Risk Management and Selecting FAL](https://pages.nist.gov/800-63-4/sp800-63/dirm/#selecting-initial-fal)
 
-### 9.2. Lập hồ sơ cho đường đăng nhập
+### 9.2. Documenting the Login Path
 
-Giả sử tổ chức đặt mục tiêu FAL2 cho một đường đăng nhập. Nhóm triển khai phải lập bằng chứng đối với các yêu cầu áp dụng, thay vì chỉ ghi “SSO đã chạy được”.
+Suppose the organization sets FAL2 as the target for a login path. The implementation team must gather evidence against the applicable requirements rather than just writing "SSO works."
 
-Ví dụ các bằng chứng kỹ thuật có thể cần thu thập trong phạm vi thiết kế:
+Examples of technical evidence that may be needed within the design scope:
 
-- Một phản hồi ngoài giao dịch dự kiến bị từ chối.
-- Phản hồi dành cho RP khác không được chấp nhận.
-- Việc sử dụng lại bằng chứng được xử lý đúng.
-- Cấu hình bên phát hành, định danh và nguồn khóa được kiểm soát.
-- Những thuộc tính người dùng được phép tự sửa không trở thành căn cứ tăng quyền.
+- A response outside an expected transaction is rejected.
+- A response intended for another RP is not accepted.
+- Reuse of evidence is handled properly.
+- Issuer configuration, identifiers, and key sources are controlled.
+- User-editable attributes do not become grounds for privilege escalation.
 
-Danh sách này là ví dụ để tổ chức công việc, không thay thế toàn bộ yêu cầu normative.
+This list is an example for organizing work, not a replacement for all normative requirements.
 
-### 9.3. Bổ sung đường đáp ứng FAL3 khi được lựa chọn
+### 9.3. Adding an FAL3-Compliant Path When Selected
 
-Nếu đánh giá dẫn đến yêu cầu FAL3 cho một chức năng, RP phải có cơ chế tương ứng để kiểm tra authenticator bổ sung. Việc chỉ yêu cầu người dùng xác thực lại tại IdP không tự chứng minh phần này đã được thực hiện.
+If assessment leads to an FAL3 requirement for a function, the RP must have a corresponding mechanism to verify the additional authenticator. Simply asking the user to reauthenticate at the IdP does not prove this part was done.
 
-Nhóm vận hành cũng cần đường xử lý khi người dùng mất authenticator, cùng điều kiện bảo vệ việc đăng ký lại. Nếu hỗ trợ cho phép bỏ qua bước đó chỉ vì một email tự nhận là người dùng, ranh giới thiết kế có thể bị phá vỡ.
+Operations teams also need a workflow when a user loses an authenticator, along with conditions protecting re-enrollment. If support allows bypassing that step simply because an email claims to be the user, design boundaries can be broken.
 
-### 9.4. Kiểm tra quyền nghiệp vụ sau federation
+### 9.4. Checking Business Permissions After Federation
 
-Ngay cả khi giao dịch đáp ứng yêu cầu bảo đảm, người dùng vẫn chỉ được thực hiện các hành động đã cấp. RP kiểm tra tenant, vai trò và tài nguyên; không lấy FAL3 làm quyền quản trị mặc định.
+Even when a transaction satisfies assurance requirements, the user may still perform only granted actions. The RP checks tenant, role, and resource; it does not treat FAL3 as default administrative permission.
 
-Nếu một pipeline tự động gọi API thay mặt người dùng, cần giữ riêng ngữ cảnh workload, ngữ cảnh người dùng và phạm vi ủy quyền. Không tự gán FAL3 cho toàn bộ chuỗi API chỉ vì phiên đăng nhập ban đầu có mức đó.
+If an automated pipeline calls APIs on behalf of a user, keep workload context, user context, and delegation scope separate. Do not automatically assign FAL3 to the entire API chain merely because the initial login session achieved that level.
 
-## 10. Qua broker: không tự nâng mức bằng cách phát hành lại
+## 10. Via a Broker: Do Not Self-Elevate by Re-Issuing
 
-Trong mô hình proxy hoặc broker, có thể tồn tại chặng IdP → broker và chặng broker → RP. Theo SP 800-63C-4, FAL đến RP phía sau được giới hạn bởi chặng thấp nhất trên đường liên kết; broker phải biểu diễn đúng mức đó. [NIST: Proxied Federation](https://pages.nist.gov/800-63-4/sp800-63c/Federation/#proxied-federation)
+In a proxy or broker model, there may be an IdP -> broker hop and a broker -> RP hop. Under SP 800-63C-4, the FAL to downstream RPs is bounded by the lowest link along the federation path; the broker must accurately represent that level. [NIST: Proxied Federation](https://pages.nist.gov/800-63-4/sp800-63c/Federation/#proxied-federation)
 
-Ví dụ, chặng đầu chỉ đáp ứng FAL1. Việc broker ký một assertion mới với cấu hình tốt hơn ở chặng sau không tự biến toàn bộ giao dịch thành FAL2.
+For example, the first hop only meets FAL1. Having the broker sign a new assertion with better settings on the downstream hop does not automatically turn the entire transaction into FAL2.
 
-Khi tiếp nhận một sơ đồ có broker, cần yêu cầu bằng chứng cho từng chặng. Một nhãn duy nhất đặt cạnh broker không giải thích được dữ liệu nào được tin, ai kiểm tra và điều kiện nào bị mất khi chuyển đổi giao thức.
+When reviewing a diagram containing a broker, require evidence for each hop. A single label placed next to the broker does not explain which data is trusted, who verifies it, and which conditions are lost during protocol translation.
 
-## 11. Phiên, kiểm toán và dữ liệu cần bảo vệ
+## 11. Sessions, Auditing, and Data to Protect
 
-### 11.1. Ghi nhận kết quả thực sự được kiểm tra
+### 11.1. Recording What Was Actually Verified
 
-Nên có khả năng phân biệt mức được yêu cầu, thông tin do IdP cung cấp và kết quả kiểm tra tại RP. Một sự kiện minh họa có thể là:
+It should be possible to distinguish the requested level, information supplied by the IdP, and verification results at the RP. An illustrative event could be:
 
 ```json
 {
@@ -224,60 +224,60 @@ Nên có khả năng phân biệt mức được yêu cầu, thông tin do IdP c
 }
 ```
 
-Đây là cấu trúc log nội bộ minh họa, không phải tập claim chuẩn của OIDC hoặc SAML. Các trường phải được tạo từ ngữ cảnh đã kiểm tra, không sao chép nhãn do client khai báo.
+This is an illustrative internal log structure, not a standard OIDC or SAML claim set. Fields must be generated from verified context, not copied from client-declared labels.
 
-Không ghi toàn bộ assertion, access token hay khóa bí mật để tiện điều tra. Dùng mã giao dịch và dữ liệu tối thiểu đủ giải thích quyết định, đồng thời giới hạn người được xem dấu vết.
+Do not log full assertions, access tokens, or secret keys for troubleshooting convenience. Use transaction IDs and minimal data sufficient to explain the decision, while restricting who can view audit trails.
 
-### 11.2. Không kéo dài mức bảo đảm bằng một cờ cố định
+### 11.2. Do Not Prolong Assurance Levels with a Fixed Flag
 
-Ứng dụng cần biết phiên được tạo từ giao dịch nào và những điều kiện nào còn áp dụng. Một cờ `high_assurance=true` tồn tại vô thời hạn dễ làm mất thông tin về lần kiểm tra thực tế.
+The application needs to know which transaction created a session and which conditions still apply. A `high_assurance=true` flag persisting indefinitely easily loses information about the actual verification event.
 
-Chẳng hạn, nếu một chức năng cần ngữ cảnh đáp ứng yêu cầu riêng nhưng phiên hiện tại thiếu thông tin chứng minh, ứng dụng phải thực hiện quy trình phù hợp thay vì tự coi cờ hồ sơ người dùng là đủ.
+For instance, if a function requires a context meeting specific conditions yet the current session lacks proving information, the application must execute the appropriate workflow rather than assuming a user profile flag suffices.
 
-Đăng xuất, thu hồi phiên, thay đổi authenticator và kết thúc vòng đời tài khoản vẫn là các công việc cần thiết. FAL không thay thế quản lý phiên hoặc tự bảo đảm rằng mọi token đã phát hành đều bị thu hồi ngay khi tài khoản đổi trạng thái.
+Logout, session revocation, authenticator changes, and account lifecycle termination remain necessary tasks. FAL does not replace session management or guarantee that all issued tokens are revoked immediately when account status changes.
 
-### 11.3. Bảo đảm cao vẫn phải xem xét quyền riêng tư
+### 11.3. High Assurance Must Still Consider Privacy
 
-Federation có thể tạo khả năng liên kết hoạt động của cùng người qua nhiều RP. Một số authenticator hoặc thuộc tính cũng có thể cung cấp dấu vết để theo dõi xuyên dịch vụ. Cần giảm dữ liệu trao đổi theo mục đích và xem xét các rủi ro đó cùng thiết kế bảo mật. [NIST: Privacy Considerations](https://pages.nist.gov/800-63-4/sp800-63c/privacy/)
+Federation can create linkability of the same person's activity across multiple RPs. Certain authenticators or attributes can also provide identifiers for cross-service tracking. Data exchanged must be minimized to the purpose, evaluating those risks alongside security design. [NIST: Privacy Considerations](https://pages.nist.gov/800-63-4/sp800-63c/privacy/)
 
-Ví dụ, ứng dụng chỉ cần một định danh ổn định và một thuộc tính đủ điều kiện không nên mặc định nhận toàn bộ hồ sơ nhân sự. Bằng chứng bảo đảm và dữ liệu nghiệp vụ cần được phân biệt khi quyết định thu thập, chia sẻ và lưu giữ.
+For example, an application needing only a stable identifier and an eligibility attribute should not default to receiving an entire HR record. Assurance evidence and business data must be distinguished when deciding collection, sharing, and retention.
 
-## 12. Những hiểu nhầm thường gặp
+## 12. Common Misconceptions
 
-| Hiểu nhầm | Cách hiểu đúng |
+| Misconception | Correct Understanding |
 |---|---|
-| “Có MFA nên đã đạt FAL2.” | Cần đánh giá riêng việc bảo vệ giao dịch federation. |
-| “Assertion mã hóa là đủ cho FAL2 Revision 4.” | Mã hóa không thay thế các yêu cầu về giao dịch, nguồn tin cậy và chống injection. |
-| “FAL3 nghĩa là dùng ba yếu tố.” | Con số chỉ mức bảo đảm federation, không phải số yếu tố đăng nhập. |
-| “Thêm mật khẩu ở RP là bound authenticator.” | Cơ chế phải đáp ứng yêu cầu tương ứng; không thể suy ra từ việc có thêm một bước nhập liệu. |
-| “OIDC hoặc SAML mặc định có một FAL cố định.” | Phải đánh giá cấu hình, quy trình và toàn bộ đường liên kết. |
-| “IdP khai mức cao thì RP chỉ cần tin.” | RP phải thực hiện và chứng minh các nghĩa vụ của mình. |
-| “Broker phát lại token mới sẽ nâng FAL cả chuỗi.” | Chặng yếu hơn vẫn ảnh hưởng mức có thể biểu diễn ở phía sau. |
-| “FAL3 cho phép bỏ kiểm tra quyền tài nguyên.” | Phân quyền vẫn được thực thi theo hành động và phạm vi cụ thể. |
+| "We have MFA so we achieved FAL2." | Federation transaction protection must be evaluated separately. |
+| "Encrypted assertions are enough for FAL2 Revision 4." | Encryption does not replace transaction, trust-source, and injection-resistance requirements. |
+| "FAL3 means using three factors." | The number indicates the federation assurance level, not the count of login factors. |
+| "Adding a password at the RP is a bound authenticator." | The mechanism must meet corresponding requirements; it cannot be inferred from an extra input step. |
+| "OIDC or SAML defaults to a fixed FAL." | Configuration, processes, and the entire federation path must be evaluated. |
+| "If the IdP declares a high level, the RP just trusts it." | The RP must execute and prove its own obligations. |
+| "A broker re-issuing a new token elevates the whole chain's FAL." | The weaker hop still bounds the level expressible downstream. |
+| "FAL3 lets you skip resource permission checks." | Authorization is still enforced per specific action and scope. |
 
-## 13. Tự kiểm tra qua tình huống
+## 13. Self-Check Scenarios
 
-**Tình huống 1:** Người dùng xác thực mạnh tại IdP, nhưng RP không kiểm tra phản hồi có thuộc giao dịch mình khởi tạo không. Có đủ căn cứ kết luận mức federation cao không?
+**Scenario 1:** A user authenticates strongly at the IdP, yet the RP does not check whether the response belongs to a transaction it initiated. Is there sufficient basis to conclude a high federation level?
 
-Chưa đủ. Cần đánh giá đường tiếp nhận và khả năng ngăn gắn sai phiên, cùng toàn bộ yêu cầu của mức đang tuyên bố. Chất lượng xác thực tại IdP không sửa phần kiểm tra bị thiếu tại RP.
+Not sufficient. One must evaluate the reception path and ability to prevent mis-binding a session, alongside all requirements of the claimed level. Authentication quality at the IdP does not fix missing verification at the RP.
 
-**Tình huống 2:** Nhóm tích hợp dùng tài liệu cũ, đặt mục tiêu FAL2 bằng cách bật mã hóa assertion. Cần làm rõ điều gì trước?
+**Scenario 2:** An integration team uses old documentation, targeting FAL2 by enabling assertion encryption. What needs clarification first?
 
-Cần xác định phiên bản tiêu chuẩn và lập lại bảng yêu cầu theo mốc đó. Nếu dùng SP 800-63C-4, không thể dựa vào công thức cũ để kết luận đã đáp ứng.
+The standard version must be determined and the requirement table rebuilt against that baseline. If using SP 800-63C-4, one cannot rely on the old formula to conclude compliance.
 
-**Tình huống 3:** Assertion cho biết cần bound authenticator nhưng RP chưa kiểm tra được. Hệ thống có nên tạo phiên FAL3 trước để người dùng tiếp tục không?
+**Scenario 3:** The assertion indicates a bound authenticator is required, yet the RP has not verified it. Should the system create an FAL3 session first so the user can proceed?
 
-Không nên ghi nhận phiên đáp ứng FAL3 khi điều kiện bắt buộc chưa được kiểm chứng. Phải xử lý theo luồng từ chối hoặc ngoại lệ đã được thiết kế, giữ đúng phạm vi chức năng được phép.
+Do not record a session as meeting FAL3 when a mandatory condition remains unverified. Handle it via the designed rejection or exception flow, maintaining the allowed functional scope.
 
-**Tình huống 4:** Phiên đã đáp ứng yêu cầu federation, nhưng người dùng truy cập tài nguyên của tenant khác. FAL có quyết định cho phép không?
+**Scenario 4:** A session meets federation requirements, yet the user accesses another tenant's resource. Does FAL decide whether to allow it?
 
-Không. Đây còn là quyết định phân quyền và cách ly tài nguyên. Ứng dụng vẫn cần kiểm tra vai trò, tenant và quan hệ với đối tượng đang yêu cầu.
+No. That remains an authorization and resource isolation decision. The application must still verify roles, tenants, and relationships to the requested object.
 
-## 14. Những điểm cần ghi nhớ
+## 14. Key Takeaways
 
-- FAL tập trung vào bảo đảm giao dịch federation; phải phân biệt với chứng minh danh tính, xác thực và phân quyền.
-- Luôn ghi rõ phiên bản tiêu chuẩn khi mô tả hoặc đánh giá một mức.
-- Chữ ký, mã hóa, MFA và tên giao thức là các thông tin thành phần, không phải bằng chứng đầy đủ cho một mức FAL.
-- Cơ chế FAL3 cần sự kiểm tra bổ sung tại RP, cùng quy trình quản lý authenticator phù hợp.
-- Việc đánh giá cần bao phủ cả hai phía và các chặng trung gian, không chỉ tính năng của IdP.
-- Chỉ ghi nhận mức đã được chứng minh trong đúng giao dịch và phạm vi; tiếp tục quản lý quyền, phiên và vòng đời truy cập theo thiết kế IAM.
+- FAL focuses on federation transaction assurance; it must be distinguished from identity proofing, authentication, and authorization.
+- Always specify the standard version when describing or evaluating a level.
+- Signatures, encryption, MFA, and protocol names are component facts, not complete proof of an FAL level.
+- FAL3 mechanisms require additional verification at the RP, paired with an appropriate authenticator management process.
+- Evaluation must cover both sides and intermediate hops, not just IdP features.
+- Only record a level proven within the right transaction and scope; continue managing permissions, sessions, and access lifecycles according to IAM design.

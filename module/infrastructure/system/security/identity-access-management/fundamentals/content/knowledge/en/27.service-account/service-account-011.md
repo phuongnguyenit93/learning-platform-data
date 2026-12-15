@@ -1,46 +1,46 @@
-# Machine-to-machine access
+# Machine-to-Machine Access
 
-## 1. Truy cập machine-to-machine là gì?
+## 1. What Is Machine-to-Machine Access?
 
-**Machine-to-machine access**, thường viết tắt là **M2M access**, là việc một chương trình truy cập tài nguyên của hệ thống khác bằng danh tính và quyền được hệ thống nhận diện, thay vì yêu cầu người dùng trực tiếp đăng nhập cho từng thao tác. Bên gọi có thể là một dịch vụ, batch job, pipeline, agent hoặc chương trình tích hợp.
+**Machine-to-machine access**, often abbreviated as **M2M access**, is when a program accesses another system's resources using a system-recognized identity and permissions, rather than requiring a human to log in directly for every operation. The caller can be a service, batch job, pipeline, agent, or integration program.
 
-Ví dụ, tác vụ `billing-sync` đọc hóa đơn đã được phê duyệt từ API hóa đơn rồi chuyển dữ liệu sang hệ thống kế toán. Tác vụ cần chứng minh nó là chương trình được phép chạy và chỉ được thực hiện đúng những thao tác đã được cấp.
+For example, the `billing-sync` task reads approved invoices from an invoice API and transfers data to the accounting system. The task must prove it is an authorized program and only perform the exact operations granted to it.
 
-Trong IAM, service account thường là principal đại diện cho chương trình đó. Tuy nhiên, M2M mô tả một **mô hình truy cập**, không bắt buộc mọi nền tảng đều dùng cùng một loại đối tượng hay cùng tên gọi service account. Một API client hoặc danh tính workload do nền tảng quản lý cũng có thể đảm nhiệm vai trò tương ứng.
+In IAM, a service account is typically the principal representing that program. However, M2M describes an **access pattern**; it does not require every platform to use the same object type or the same name "service account." An API client or platform-managed workload identity can also fulfill the corresponding role.
 
-M2M không chỉ là “gửi token thành công”. Một đường truy cập hoàn chỉnh phải kết nối được danh tính bên gọi, bằng chứng xác thực, tài nguyên đích, quyết định phân quyền và khả năng thu hồi. Bài học này tập trung vào cách thiết kế các mối liên hệ đó theo nguyên tắc ít quyền nhất.
+M2M is not merely "successfully sending a token." A complete access path must connect caller identity, authentication proof, target resource, authorization decision, and revocation capability. This lesson focuses on designing those relationships under the principle of least privilege.
 
-## 2. Các thành phần của một quyết định truy cập
+## 2. Components of an Access Decision
 
-Một quyết định M2M có thể được mô tả bằng bộ thông tin:
+An M2M decision can be described by the tuple:
 
 ```text
-principal + action + resource + context → allow hoặc deny
+principal + action + resource + context → allow or deny
 ```
 
-| Thành phần | Ý nghĩa | Ví dụ |
+| Component | Meaning | Example |
 |---|---|---|
-| Principal | Danh tính đã được xác thực | `svc:prod:billing-sync` |
-| Action | Hành động cụ thể được yêu cầu | Đọc hóa đơn đã phê duyệt |
-| Resource | Đối tượng chịu tác động | Hóa đơn của đơn vị kinh doanh A |
-| Context | Điều kiện liên quan đến quyết định | Môi trường, tenant, trạng thái hóa đơn |
-| Policy | Quy tắc kết hợp các thông tin trên | Chỉ đọc hóa đơn đã phê duyệt trong phạm vi A |
+| Principal | Authenticated identity | `svc:prod:billing-sync` |
+| Action | Specific requested operation | Read approved invoices |
+| Resource | Target object acted upon | Invoices of business unit A |
+| Context | Conditions relevant to the decision | Environment, tenant, invoice status |
+| Policy | Rules combining the above info | Only read approved invoices within scope A |
 
-Ba câu hỏi cần tách biệt là:
+Three questions must be kept separate:
 
-1. **Ai được sử dụng danh tính này?** Ví dụ, chỉ workload `billing-sync` trong môi trường production được nhận credential của `svc:prod:billing-sync`.
-2. **Danh tính được cấp credential nào?** Ví dụ, access token dành cho API hóa đơn, có thời hạn và phạm vi nhất định.
-3. **Credential đó cho phép request nào tại tài nguyên?** Ví dụ, token hợp lệ vẫn không cho phép sửa thông tin ngân hàng của khách hàng.
+1. **Who is allowed to use this identity?** For example, only the `billing-sync` workload in production may obtain credentials for `svc:prod:billing-sync`.
+2. **Which credentials are issued to the identity?** For example, an access token scoped for the invoice API with a defined lifetime and scope.
+3. **Which requests does that credential allow at the resource?** For example, a valid token still does not permit altering customer bank details.
 
-Quyền được nhận token không tự đồng nghĩa quyền truy cập tất cả API. Ngược lại, việc gán role trên tài nguyên không có ý nghĩa nếu bất kỳ workload nào cũng có thể nhận danh tính mang role đó.
+Permission to obtain a token does not equate to permission to access every API. Conversely, assigning roles on a resource is meaningless if any workload can claim the identity holding those roles.
 
-## 3. Thiết kế service account cho M2M
+## 3. Designing Service Accounts for M2M
 
-### 3.1. Tách danh tính theo ranh giới quyền và vòng đời
+### 3.1. Separating identities by permission and lifecycle boundaries
 
-Không nên dùng một tài khoản chung cho mọi chương trình vì khi credential bị lộ, rất khó giới hạn ảnh hưởng hoặc xác định bên đã thực hiện hành động. Các ứng dụng có mục đích, owner hoặc quyền khác nhau thường cần danh tính riêng.
+Do not use one shared account for all programs, because when credentials leak it becomes very hard to bound impact or identify which party performed an action. Applications with different purposes, owners, or permissions generally need separate identities.
 
-Ví dụ:
+For example:
 
 ```text
 svc:prod:billing-sync
@@ -48,136 +48,136 @@ svc:dev:billing-sync
 svc:prod:invoice-report
 ```
 
-`billing-sync` trong production có thể đọc hóa đơn thật, còn bản development chỉ được truy cập dữ liệu thử nghiệm. `invoice-report` chỉ cần đọc dữ liệu báo cáo và không được nhận quyền ghi của tác vụ đồng bộ.
+`billing-sync` in production can read real invoices, whereas the development instance may only access test data. `invoice-report` only needs to read reporting data and must not receive the sync job's write permissions.
 
-Không nhất thiết tạo principal mới cho từng replica nếu chúng có cùng vai trò và chính sách. Có thể dùng một danh tính logic cho cả dịch vụ, đồng thời cấp credential riêng cho từng instance và ghi thêm thông tin instance khi kiểm toán. Cần hiểu khả năng thu hồi đến cấp nào: một credential, một instance hay toàn bộ danh tính dịch vụ.
+It is unnecessary to create a new principal for every replica if they share the same role and policy. One logical identity can serve the entire service while issuing separate per-instance credentials and logging instance info for auditing. Know what granularity revocation reaches: one credential, one instance, or the whole service identity.
 
-### 3.2. Xác định owner và mục đích sử dụng
+### 3.2. Defining owner and intended purpose
 
-Mỗi service account cần có owner chịu trách nhiệm cho mục đích, quyền, các workload được phép sử dụng và kế hoạch kết thúc vòng đời. Owner nên gắn với nhóm quản lý hệ thống, không chỉ một nhân viên đã tạo tài khoản.
+Every service account needs an owner accountable for purpose, permissions, allowed consuming workloads, and retirement plan. Ownership should tie to the system-management team, not just an individual employee who created the account.
 
-Một bản mô tả quản trị có thể ghi nhận:
+A governance description may record:
 
-| Thuộc tính | Ví dụ |
+| Attribute | Example |
 |---|---|
-| Danh tính | `svc:prod:billing-sync` |
-| Mục đích | Đồng bộ hóa đơn đã phê duyệt sang kế toán |
-| Owner | Nhóm ứng dụng tài chính |
-| Workload được sử dụng | Job đồng bộ trong môi trường production được phê duyệt |
-| Tài nguyên đích | API hóa đơn và API kế toán đã chỉ định |
-| Quyền chính | Đọc hóa đơn đã phê duyệt, tạo bút toán tương ứng |
-| Điều kiện thu hồi | Dừng tích hợp, thay đổi owner hoặc phát hiện xâm nhập |
+| Identity | `svc:prod:billing-sync` |
+| Purpose | Sync approved invoices to accounting |
+| Owner | Finance applications team |
+| Consuming workloads | Approved production sync job |
+| Target resources | Designated invoice API and accounting API |
+| Primary permissions | Read approved invoices, create corresponding journal entries |
+| Revocation criteria | Integration retired, owner changed, or compromise detected |
 
-Đây là thông tin phục vụ quản trị và kiểm toán, không phải một schema IAM dùng chung cho mọi sản phẩm.
+This information supports governance and auditing, not a universal IAM schema across all products.
 
-### 3.3. Kiểm soát ai có thể thay đổi danh tính và quyền
+### 3.3. Controlling who can modify identities and permissions
 
-Quyền quản lý service account đôi khi có sức ảnh hưởng lớn hơn quyền dùng một API cụ thể. Một người có thể không trực tiếp đọc hóa đơn nhưng nếu họ được phép tự cấp credential hoặc cho workload tùy ý sử dụng `billing-sync`, họ có thể gián tiếp thực hiện thao tác đó.
+Permissions to manage a service account can sometimes carry greater impact than permissions to call a specific API. Someone might not directly read invoices, yet if allowed to self-issue credentials or attach arbitrary workloads to `billing-sync`, they can perform that action indirectly.
 
-Vì vậy, cần xem xét cả quyền quản trị như tạo khóa, thay đổi cấu hình federation, gắn danh tính vào workload, sửa policy hoặc cấp quyền impersonation. Service account có role ít quyền tại một nơi vẫn có thể trở thành đường leo thang nếu nó được phép nhận danh tính khác mạnh hơn.
+Therefore, inspect administrative permissions such as key creation, modifying federation config, attaching identities to workloads, editing policies, or granting impersonation. A service account with a low-privilege role in one place can still become an escalation path if allowed to assume another stronger identity.
 
-## 4. Lựa chọn bằng chứng xác thực
+## 4. Choosing Authentication Proof
 
-M2M không quy định một loại credential duy nhất. Cơ chế phải phù hợp với khả năng của bên gọi, bên cấp credential và tài nguyên đích.
+M2M does not mandate a single credential type. The mechanism must fit the capabilities of caller, credential issuer, and target resource.
 
-| Cơ chế | Cách sử dụng trong M2M | Điểm cần kiểm soát |
+| Mechanism | Usage in M2M | What must be controlled |
 |---|---|---|
-| Shared secret hoặc API key | Caller xuất trình giá trị bí mật được cấp | Phân phối, sao chép, phạm vi quyền và rotation |
-| Khóa riêng và chữ ký | Caller chứng minh khả năng sử dụng khóa | Bảo vệ khóa, dữ liệu được ký và chống phát lại theo giao thức |
-| Chứng thư client, mTLS | Xác thực bên gọi tại kết nối | Trust anchor, danh tính chứng thư và phân quyền sau xác thực |
-| Access token | Caller gọi tài nguyên bằng token được cấp | Issuer, audience, thời hạn, quyền và cách thu hồi |
-| Danh tính nền tảng hoặc federation | Workload nhận credential dựa trên bằng chứng môi trường | Điều kiện nhận danh tính và mức tin cậy của môi trường |
+| Shared secret or API key | Caller presents issued secret value | Distribution, copying, permission scope, and rotation |
+| Private key and signature | Caller proves ability to use key | Key protection, signed payload, and protocol replay protection |
+| Client certificate, mTLS | Authenticates caller at connection layer | Trust anchors, certificate identity, and post-auth authorization |
+| Access token | Caller invokes resource with issued token | Issuer, audience, lifetime, permissions, and revocation method |
+| Platform identity or federation | Workload receives credentials via environment proof | Conditions to receive identity and trust level of environment |
 
-Một mô hình dùng OAuth client credentials có thể cấp access token cho client hành động theo quyền của chính nó. Cách client xác thực với authorization server có thể là secret, khóa hoặc cơ chế khác được hỗ trợ. Không nên đồng nhất tên luồng này với việc bắt buộc sử dụng mật khẩu dài hạn.
+An OAuth client credentials model can issue access tokens for a client acting under its own permissions. How the client authenticates to the authorization server may be a secret, key, or other supported mechanism. Do not equate this flow's name with mandatory use of long-lived passwords.
 
-Với federation, phải giới hạn issuer và những workload cụ thể được chấp nhận thông qua subject, audience hoặc thuộc tính phù hợp với nền tảng. Tin mọi assertion có chữ ký của một issuer mà không giới hạn workload có thể cấp danh tính đặc quyền cho bên ngoài dự định.
+With federation, restrict the issuer and exact accepted workloads via subject, audience, or platform-appropriate attributes. Trusting any signed assertion from an issuer without bounding workloads can grant privileged identities to unintended parties.
 
-Khi có khả năng dùng credential ngắn hạn tự động, có thể giảm số secret dài hạn phải phân phối cho ứng dụng. Dù vậy, vẫn phải bảo vệ token được cấp và kiểm soát quyền tiếp tục xin credential. Token ngắn hạn không ngăn kẻ tấn công liên tục xin token mới nếu họ đã kiểm soát workload được tin cậy.
+When automated short-lived credentials are feasible, fewer long-lived secrets need distribution to apps. Even so, protect issued tokens and control eligibility to request credentials. Short-lived tokens do not stop an attacker from continuously requesting fresh tokens if they already control a trusted workload.
 
-## 5. Luồng truy cập M2M và các ranh giới tin cậy
+## 5. M2M Access Flow and Trust Boundaries
 
-Luồng sau minh họa workload nhận access token để gọi API hóa đơn:
+The following flow illustrates a workload acquiring an access token to call an invoice API:
 
 ```mermaid
 sequenceDiagram
     participant W as Billing sync workload
     participant I as Identity issuer
     participant A as Invoice API
-    participant P as Chính sách tài nguyên
-    W->>I: Bằng chứng workload và yêu cầu token cho Invoice API
-    I->>I: Kiểm tra danh tính và quyền nhận token
-    I-->>W: Access token có thời hạn
-    W->>A: Yêu cầu đọc hóa đơn + access token
-    A->>A: Xác minh token và tạo principal tin cậy
+    participant P as Resource policy
+    W->>I: Workload proof and token request for Invoice API
+    I->>I: Verify identity and eligibility for token
+    I-->>W: Time-limited access token
+    W->>A: Invoice read request + access token
+    A->>A: Verify token and establish trusted principal
     A->>P: Principal, action, resource, context
-    P-->>A: Cho phép hoặc từ chối
-    A-->>W: Dữ liệu được phép hoặc lỗi
+    P-->>A: Allow or deny
+    A-->>W: Permitted data or error
 ```
 
-Các thành phần issuer, API và bộ đánh giá policy có thể được triển khai chung hoặc tách riêng. Sơ đồ chỉ mô tả trách nhiệm; nó không yêu cầu mỗi request luôn phải gọi một policy server bên ngoài.
+The issuer, API, and policy evaluator components may be deployed together or separately. The diagram illustrates responsibilities; it does not require every request to call an external policy server.
 
-Có ít nhất ba ranh giới cần hiểu:
+At least three boundaries must be understood:
 
-- **Workload → issuer**: issuer kiểm tra bằng chứng nào, và tại sao workload được phép nhận danh tính yêu cầu?
-- **Workload → tài nguyên**: caller có xác thực đúng máy chủ đích, và tài nguyên có xác minh đúng credential của caller không?
-- **Principal đã xác thực → hành động nghiệp vụ**: quyền có được kiểm tra cho đúng đối tượng, tenant và trạng thái nghiệp vụ không?
+- **Workload → issuer:** what proof does the issuer verify, and why is the workload permitted to obtain the requested identity?
+- **Workload → resource:** does the caller authenticate the target server properly, and does the resource validate the caller's credential properly?
+- **Authenticated principal → business action:** are permissions checked for the exact object, tenant, and business state?
 
-Kênh truyền cần được bảo vệ. Caller không được gửi token đến một URL tùy ý do input bên ngoài cung cấp. Nếu bên tấn công có thể thay đổi địa chỉ nhận request, việc token có chữ ký hợp lệ không ngăn token bị gửi nhầm đến máy chủ của họ.
+Transport channels must be protected. Callers must never send tokens to arbitrary URLs supplied by external input. If an attacker can alter the destination address of a request, a validly signed token does not stop the token from being sent to the attacker's server.
 
-## 6. Audience, scope, role và quyền trên tài nguyên
+## 6. Audience, Scope, Role, and Resource Permissions
 
-Các khái niệm này có liên quan nhưng không tương đương:
+These concepts are related yet not equivalent:
 
-| Khái niệm | Câu hỏi chính | Giới hạn |
+| Concept | Key question | Limitation |
 |---|---|---|
-| Audience | Token dành cho bên nhận nào? | Đúng audience chưa chứng minh request có đủ quyền |
-| Scope | Token được cấp phạm vi truy cập nào? | Ý nghĩa phụ thuộc contract của issuer và API |
-| Role | Principal được nhóm quyền nào trong hệ thống policy? | Tên role không tự cho biết toàn bộ quyền hiệu lực |
-| Quyền trên tài nguyên | Principal có được làm action với đối tượng này không? | Phải xét đúng đối tượng và các điều kiện liên quan |
+| Audience | Which recipient is the token intended for? | Right audience does not prove the request has sufficient permissions |
+| Scope | Which access scope was granted to the token? | Meaning depends on issuer and API contract |
+| Role | Which permission group does the principal hold in policy? | Role name alone does not reveal full effective permissions |
+| Resource permission | May the principal perform the action on this object? | Must evaluate exact object and relevant conditions |
 
-Một token dành cho `invoice-api` không nên được chấp nhận tại `accounting-api` chỉ vì hai API tin cùng issuer. Audience là ranh giới nơi sử dụng token; resource server phải kiểm tra ranh giới đó.
+A token intended for `invoice-api` must not be accepted at `accounting-api` simply because both APIs trust the same issuer. Audience is the boundary where a token may be used; the resource server must enforce that boundary.
 
-Một scope như `invoice.read` cũng chưa nhất thiết giới hạn được đơn vị kinh doanh hoặc tenant. Nếu yêu cầu chỉ cho đọc hóa đơn của đơn vị A, API phải có chính sách ràng buộc tương ứng, thay vì chỉ kiểm tra chuỗi scope rồi trả về mọi dữ liệu.
+A scope like `invoice.read` also does not necessarily constrain business unit or tenant. If policy permits reading only Unit A's invoices, the API must enforce a binding condition rather than just checking the scope string and returning all data.
 
-RBAC có thể nhóm quyền theo chức năng, chẳng hạn role đọc hóa đơn hoặc role nhập bút toán. ABAC có thể bổ sung điều kiện theo thuộc tính của principal, tài nguyên và request. Cách kết hợp allow, deny, kế thừa hoặc điều kiện phụ thuộc mô hình policy của từng hệ thống; không thể suy ra quyền hiệu lực chỉ từ một role đơn lẻ.
+RBAC can group permissions by function, such as an invoice-reader role or journal-entry role. ABAC can add conditions over principal, resource, and request attributes. How allow, deny, inheritance, or conditions combine depends on each system's policy model; effective permissions cannot be deduced from a single standalone role.
 
-Mã giả sau minh họa quyết định nghiệp vụ, không phải một ngôn ngữ policy cụ thể:
+The following pseudocode illustrates a business decision, not a specific policy language:
 
 ```text
 principal = authenticate(request.credential)
 
-require principal được phép thực hiện "invoice.read"
-require invoice.businessUnit thuộc phạm vi của principal
+require principal is authorized for "invoice.read"
+require invoice.businessUnit is within principal's scope
 require invoice.status == "APPROVED"
 
-return các trường hóa đơn được phép xuất
+return exportable invoice fields
 ```
 
-Thông tin `businessUnit` hoặc `tenant` do caller tự gửi không tự tạo quyền. API phải đối chiếu nó với principal và tài nguyên thực tế. Nếu caller có thể truyền `tenant=B` để vượt sang dữ liệu của B, xác thực thành công vẫn không bảo vệ được ranh giới tenant.
+Caller-supplied `businessUnit` or `tenant` values do not grant permissions. The API must verify them against the principal and actual resource. If a caller can pass `tenant=B` to cross into B's data, successful authentication fails to protect tenant boundaries.
 
-## 7. Ví dụ thiết kế cho Billing Sync
+## 7. Design Example for Billing Sync
 
-### 7.1. Xác định quyền tối thiểu
+### 7.1. Defining minimal permissions
 
-Tác vụ `billing-sync` cần đọc hóa đơn đã phê duyệt thuộc đơn vị A và tạo bút toán tương ứng. Nó không cần sửa hóa đơn, thay thông tin thanh toán hoặc xóa dữ liệu kế toán.
+The `billing-sync` task needs to read approved invoices of Unit A and create corresponding journal entries. It does not need to modify invoices, change payment info, or delete accounting data.
 
-| Bên gọi | Tài nguyên đích | Quyền được cấp | Quyền loại khỏi nhiệm vụ |
+| Caller | Target resource | Granted permissions | Excluded permissions |
 |---|---|---|---|
-| `svc:prod:billing-sync` | Invoice API | Đọc hóa đơn đã phê duyệt của đơn vị A | Sửa hóa đơn, xem mọi đơn vị |
-| `svc:prod:billing-sync` | Accounting API | Tạo bút toán trong phạm vi tích hợp | Xóa bút toán, thay policy, quản trị người dùng |
-| `svc:prod:invoice-report` | Dữ liệu báo cáo | Đọc tập dữ liệu tổng hợp | Dùng quyền ghi của Billing Sync |
+| `svc:prod:billing-sync` | Invoice API | Read approved invoices of Unit A | Modify invoices, view all units |
+| `svc:prod:billing-sync` | Accounting API | Create journal entries within integration scope | Delete entries, alter policies, administer users |
+| `svc:prod:invoice-report` | Reporting data | Read aggregated dataset | Use Billing Sync's write permissions |
 
-Quyền tạo bút toán cũng cần giới hạn dữ liệu được phép tạo và các kiểm tra nghiệp vụ. Một role có tên “integration” không thay thế việc xác định loại bút toán, đơn vị và các trường được chấp nhận.
+Entry-creation permissions must also restrict permitted data payloads and enforce business validations. A role named "integration" does not replace specifying accepted entry types, units, and fields.
 
-### 7.2. Cấp token phù hợp cho từng đích
+### 7.2. Issuing appropriate tokens per target
 
-`billing-sync` có thể cần hai access token: một dành cho Invoice API, một dành cho Accounting API, tùy cơ chế cấp token được triển khai. Không chuyển tiếp token nhận từ API đầu sang API sau nếu audience và contract không cho phép.
+`billing-sync` may need two access tokens: one for the Invoice API and one for the Accounting API, depending on the token-issuance design. Do not forward a token received from the first API to the second API unless audience and contract allow it.
 
-Credential provider phải phân biệt ít nhất những thuộc tính quyết định token được sử dụng, chẳng hạn principal, audience và phạm vi yêu cầu. Cache nhầm token giữa hai đích hoặc hai danh tính có thể gây lỗi hoặc phá vỡ cách ly truy cập.
+The credential provider must key at least on the attributes determining token usage, such as principal, audience, and requested scope. Mis-caching tokens across two destinations or two identities can cause errors or break access isolation.
 
-Workload lấy credential bằng danh tính thực thi được phê duyệt. Không cho người gửi yêu cầu nghiệp vụ tự chọn service account đặc quyền hoặc tự truyền tên danh tính để workload impersonate. Các giá trị đó phải được ràng buộc bởi cấu hình và policy tin cậy.
+The workload acquires credentials using its approved execution identity. Do not let business-request senders arbitrarily select privileged service accounts or pass identity names for the workload to impersonate. Those values must be constrained by configuration and trust policies.
 
-### 7.3. Xử lý request và retry
+### 7.3. Handling requests and retries
 
 ```text
 invoices = invoiceClient.readApprovedInvoices(allowedBusinessUnit)
@@ -190,116 +190,116 @@ for each invoice in invoices:
     )
 ```
 
-Đây là mã giả minh họa nghiệp vụ, không phải API của một sản phẩm. `allowedBusinessUnit` phải được resource server kiểm tra theo principal; không chỉ được workload tự khai báo.
+This is illustrative business pseudocode, not a product API. `allowedBusinessUnit` must be verified by the resource server against the principal, not merely self-declared by the workload.
 
-Khóa idempotency giúp hệ thống xử lý retry mà không tạo bút toán trùng theo contract đã thiết kế. Nó không phải bằng chứng xác thực và không thay thế kiểm tra quyền. Hệ thống cũng cần quy định phạm vi của khóa, cách xử lý cùng khóa nhưng dữ liệu khác và thời gian lưu kết quả tương ứng.
+Idempotency keys help the system handle retries without creating duplicate entries per the designed contract. They are neither authentication proof nor a replacement for permission checks. The system must also specify key scope, behavior when reusing a key with different payloads, and retention duration for results.
 
-Khi credential hết hạn, workload có thể xin token mới theo cơ chế được hỗ trợ và thử lại có giới hạn. Nếu tài nguyên từ chối vì thiếu quyền, việc lặp lại yêu cầu cấp token không tự sửa policy. Với request ghi đã bị timeout, cần xử lý trạng thái chưa rõ kết quả trước khi gửi lại để tránh tác dụng phụ trùng lặp.
+When credentials expire, the workload can request a new token via supported mechanisms and retry with bounds. If the resource denies for insufficient permissions, repeating token requests will not fix policy. For timed-out writes, handle uncertain outcomes before retrying to avoid duplicate side effects.
 
-## 8. Truy cập nhân danh dịch vụ và truy cập thay mặt người dùng
+## 8. Acting as the Service vs. Acting on Behalf of a User
 
-Một chương trình có thể gọi API theo quyền của chính nó, hoặc tham gia luồng xử lý thay mặt người dùng. Hai trường hợp có ý nghĩa khác nhau.
+A program may call APIs under its own authority, or participate in a flow acting on behalf of a user. The two cases carry different semantics.
 
-| Trường hợp | Chủ thể cần được đánh giá |
+| Case | Entity needing evaluation |
 |---|---|
-| Batch đồng bộ hóa đơn theo nhiệm vụ đã phê duyệt | Service account và phạm vi công việc của nó |
-| API trung gian xử lý yêu cầu xem hóa đơn của người dùng | Caller workload cùng quyền của người dùng hoặc ngữ cảnh ủy quyền đáng tin |
-| Job được cấp quyền impersonate một principal khác | Workload gốc, quyền impersonation và quyền của principal được sử dụng |
+| Batch syncing invoices per approved task | Service account and its job scope |
+| Intermediary API handling a user's view-invoice request | Caller workload plus user permissions or trusted delegation context |
+| Job authorized to impersonate another principal | Origin workload, impersonation permission, and target principal permissions |
 
-Token client credentials thường đại diện cho client hành động theo quyền của chính nó. Không được tự suy rằng một token như vậy chứng minh bất kỳ người dùng cụ thể nào đã đăng nhập hoặc được phép truy cập một hóa đơn.
+Client credentials tokens generally represent a client acting under its own permissions. Never assume such a token proves any specific end user logged in or was permitted to access an invoice.
 
-Nếu một API trung gian có quyền đọc rộng nhưng nhận yêu cầu từ người dùng quyền hẹp, nó có thể trở thành **confused deputy**: bị lợi dụng để thực hiện hành động mà người dùng không được phép làm. Cần kiểm tra quyền của người dùng tại ranh giới phù hợp và truyền ngữ cảnh ủy quyền qua cơ chế được tin cậy khi downstream cần sử dụng.
+If an intermediary API holds broad read permissions yet accepts requests from low-privilege users, it can become a **confused deputy**: tricked into performing actions the user is not permitted to perform. Enforce user permissions at the proper boundary and propagate delegation context via a trusted mechanism when downstream services need it.
 
-Không nên giải quyết bằng cách thêm header `X-User-Id` rồi tin mọi giá trị caller gửi. Hệ thống phải biết ai tạo thông tin đó, thông tin được bảo vệ như thế nào và bên nhận có thể xác minh nó hay không.
+Do not solve this by adding an `X-User-Id` header and trusting whatever the caller sends. The system must know who generated that info, how it is protected, and whether the receiver can verify it.
 
-Với impersonation, quyền dùng danh tính khác là một quyền nhạy cảm riêng. Phải giới hạn ai có thể impersonate ai, cho mục đích nào, trong điều kiện nào, và giữ được dấu vết actor gốc theo khả năng của hệ thống. Chỉ ghi principal đích có thể khiến việc điều tra mất thông tin quan trọng.
+With impersonation, permission to use another identity is a distinct sensitive privilege. Restrict who can impersonate whom, for what purpose, under what conditions, and retain original actor trails per system capability. Logging only the target principal can strip vital attribution from investigations.
 
-## 9. Các lớp bảo vệ bổ sung
+## 9. Additional Protective Layers
 
-### 9.1. Kiểm soát mạng
+### 9.1. Network controls
 
-Firewall, network policy hoặc private endpoint giúp hạn chế nguồn kết nối và giảm bề mặt tấn công. Tuy nhiên, địa chỉ IP hoặc việc ở cùng mạng không tự chứng minh danh tính service account. Một tiến trình bị chiếm quyền trong mạng cho phép vẫn có thể gửi request trái phép nếu tài nguyên bỏ xác thực.
+Firewalls, network policies, or private endpoints help constrain connection sources and reduce attack surface. However, IP addresses or network co-location do not prove service account identity. A compromised process inside an allowed network can still send unauthorized requests if the resource skips authentication.
 
-Tương tự, token hợp lệ không có nghĩa là mọi nguồn mạng đều nên được tiếp cận tài nguyên. Kiểm soát mạng và IAM có thể cùng áp dụng khi phù hợp, nhưng cần theo dõi riêng lý do từ chối để không nhầm lỗi kết nối với lỗi quyền.
+Similarly, a valid token does not mean every network source should reach the resource. Network controls and IAM can operate together where appropriate, yet monitor denial reasons separately so connectivity errors are not mistaken for permission errors.
 
-### 9.2. Service mesh và proxy
+### 9.2. Service mesh and proxies
 
-Một mesh có thể thực hiện mTLS giữa các proxy và cung cấp danh tính workload tại lớp mạng. Nếu mTLS kết thúc ở proxy, ứng dụng cần một đường tin cậy để nhận security context và phải được bảo vệ khỏi việc gọi thẳng bỏ qua proxy.
+A mesh can perform mTLS between proxies and supply workload identity at the network layer. If mTLS terminates at a proxy, the application needs a trusted channel to receive security context and must be protected against direct calls bypassing the proxy.
 
-Header danh tính do proxy tạo chỉ đáng tin khi proxy kiểm soát nó, loại bỏ dữ liệu giả mạo từ nguồn không tin cậy và ứng dụng chỉ chấp nhận thông tin qua đường đã bảo vệ. mTLS cũng không tự cấp quyền nghiệp vụ cho mọi request; vẫn cần quyết định theo action và tài nguyên.
+Proxy-generated identity headers are trustworthy only when the proxy controls them, strips forged values from untrusted sources, and the app accepts data solely over the protected path. Nor does mTLS automatically grant business permissions for every request; decisions by action and resource are still required.
 
-### 9.3. Giới hạn tần suất và phạm vi tác động
+### 9.3. Rate limiting and blast-radius bounds
 
-Rate limit, quota và giới hạn khối lượng mỗi job có thể giảm ảnh hưởng của chương trình lỗi hoặc credential bị lạm dụng. Chúng không thay thế authorization: một caller bị giới hạn tốc độ vẫn không được truy cập tài nguyên ngoài phạm vi.
+Rate limits, quotas, and per-job volume caps can curb damage from buggy programs or abused credentials. They do not replace authorization: a rate-limited caller still must not access out-of-scope resources.
 
-Với các thao tác nhạy cảm, có thể thiết kế quy trình phê duyệt hoặc quyền có thời hạn phù hợp với nghiệp vụ. Sự phê duyệt phải gắn với hành động, dữ liệu hoặc phiên thực thi cụ thể nếu đó là điều kiện cần, thay vì biến một lần phê duyệt thành quyền quản trị tồn tại vô hạn.
+For sensitive operations, approval workflows or time-bound permissions aligned with business needs can be designed. Approvals must bind to specific actions, data, or execution runs when necessary, rather than turning one approval into perpetual admin permissions.
 
-## 10. Vòng đời truy cập và xử lý sự cố
+## 10. Access Lifecycle and Incident Response
 
-Một đường truy cập M2M có vòng đời từ cấp quyền, hoạt động, rà soát đến thu hồi. Quản lý token chỉ là một phần của vòng đời này.
+An M2M access path has a lifecycle spanning provisioning, operation, review, and revocation. Token management is only one part of this lifecycle.
 
-| Giai đoạn | Việc cần kiểm soát |
+| Stage | What needs control |
 |---|---|
-| Cấp ban đầu | Owner, mục đích, workload được nhận danh tính và quyền tối thiểu |
-| Đang hoạt động | Làm mới credential, xác minh request và kiểm toán |
-| Thay đổi | Rotation, cập nhật tài nguyên hoặc quyền theo nhu cầu mới |
-| Rà soát | Đối chiếu quyền hiện có với nhiệm vụ còn thực tế |
-| Ngừng hoặc sự cố | Chặn cấp mới, thu hồi credential/quyền và xử lý phiên còn tồn tại |
+| Initial grant | Owner, purpose, eligible workloads, and least privilege |
+| Active operation | Credential renewal, request validation, and auditing |
+| Changes | Rotation, updating resources or permissions for new needs |
+| Review | Reconciling existing permissions against ongoing tasks |
+| Retirement or incident | Block new issuance, revoke credentials/permissions, handle active sessions |
 
-Khi phát hiện một instance bị xâm nhập, cần xác định kẻ tấn công có chỉ lấy được một token hay vẫn kiểm soát nguồn cấp token. Hai tình huống đòi hỏi phạm vi phản ứng khác nhau.
+When an instance is compromised, determine whether the attacker only grabbed one token or still controls the token-issuance source. Those two situations require different response scopes.
 
-Các biện pháp có thể bao gồm dừng hoặc cách ly workload, ngăn nó nhận credential mới, thu hồi credential liên quan, gỡ quan hệ federation sai và áp dụng policy từ chối tại tài nguyên theo cơ chế hỗ trợ. Cần đánh giá cả những phiên hoặc kết nối đã thiết lập.
+Measures may include stopping or isolating the workload, blocking it from obtaining new credentials, revoking relevant credentials, removing faulty federation links, and applying resource-side deny policies per supported mechanisms. Existing sessions or connections must also be evaluated.
 
-Không phải mọi token bị vô hiệu hóa tức thì khi tài khoản bị khóa. Token được xác minh offline có thể tiếp tục được chấp nhận đến khi hết hạn nếu resource server không có thông tin thu hồi bổ sung. Chứng thư hoặc phiên kết nối cũng có hành vi phụ thuộc cơ chế xác minh và quản lý phiên được triển khai.
+Not every token invalidates immediately when an account is locked. Tokens verified offline can remain accepted until expiration if the resource server lacks extra revocation info. Certificates or open connections likewise behave according to deployed verification and session-management mechanics.
 
-Khi issuer tạm thời không sẵn sàng, hệ thống có thể tiếp tục dùng credential và dữ liệu xác minh cache còn hợp lệ theo chính sách. Không dùng token hết hạn hoặc bỏ kiểm tra chữ ký để giữ cho batch chạy. Nếu không thể xác minh, phải từ chối truy cập theo contract đã thiết kế và ghi nhận lỗi để vận hành xử lý.
+When an issuer is temporarily unavailable, systems may continue using valid cached credentials and validation material per policy. Never use expired tokens or skip signature verification to keep a batch job running. If identity cannot be verified, deny access per designed contract and log errors for operations to address.
 
-## 11. Kiểm toán đường truy cập M2M
+## 11. Auditing M2M Access Paths
 
-Một sự kiện truy cập hữu ích cần thể hiện principal đã xác thực, action, tài nguyên, kết quả, thời gian và thông tin liên kết request. Khi có federation hoặc impersonation, cần lưu thông tin actor gốc và quan hệ danh tính nếu cơ chế hỗ trợ.
+A useful access event should show the authenticated principal, action, resource, outcome, timestamp, and request correlation info. When federation or impersonation occurs, store the original actor and identity relationship if supported.
 
-Nên có khả năng liên kết các sự kiện sau:
+It should be possible to link the following events:
 
 ```text
-Workload bắt đầu chạy
-    → Nhận credential theo danh tính được cấp
-    → Gọi API và nhận quyết định quyền
-    → Thực hiện hoặc từ chối hành động nghiệp vụ
-    → Hoàn tất lần chạy
+Workload starts execution
+    → Acquires credential under assigned identity
+    → Calls API and receives authorization decision
+    → Executes or denies business action
+    → Completes run
 ```
 
-Run ID hoặc correlation ID giúp nối các sự kiện, nhưng không phải bằng chứng danh tính. Giá trị caller tự gửi cần được phân biệt với dữ liệu do hệ thống xác thực tạo ra.
+Run IDs or correlation IDs help link events, yet are not identity proof. Caller-supplied values must be distinguished from authentication-system-generated data.
 
-Không log nguyên access token, client secret, API key hoặc private key. Có thể ghi định danh credential không bí mật theo nhu cầu điều tra, nhưng phải hiểu liệu giá trị đó có thực sự an toàn để ghi hay không. Dữ liệu hóa đơn, khách hàng hoặc tenant trong log cũng cần được giảm thiểu và bảo vệ phù hợp.
+Do not log raw access tokens, client secrets, API keys, or private keys. Non-secret credential identifiers may be logged for investigation, provided you verify that value is genuinely safe to log. Invoice, customer, or tenant data in logs must also be minimized and appropriately protected.
 
-| Dấu hiệu | Câu hỏi điều tra |
+| Signal | Investigation question |
 |---|---|
-| Service account gọi API ngoài nhiệm vụ | Quyền đang cấp quá rộng hay credential bị lạm dụng? |
-| Token được xin từ workload không dự kiến | Điều kiện nhận danh tính hoặc môi trường thực thi có bị thay đổi? |
-| Nhiều lần từ chối theo tenant | Có lỗi mapping, input không hợp lệ hay cố vượt ranh giới dữ liệu? |
-| Tăng mạnh thao tác ghi | Có retry sai, lỗi nghiệp vụ hoặc hành vi trái phép? |
-| Danh tính vẫn hoạt động sau khi job bị loại bỏ | Có credential, phiên hoặc workload khác còn sử dụng? |
+| Service account calls API outside its task | Are granted permissions too broad or was the credential abused? |
+| Token requested by unexpected workload | Were identity-eligibility conditions or runtime environments altered? |
+| Repeated tenant-level denials | Is there a mapping bug, invalid input, or attempt to cross data boundaries? |
+| Sharp spike in write operations | Faulty retries, business logic bug, or unauthorized behavior? |
+| Identity remains active after job retirement | Are other credentials, sessions, or workloads still using it? |
 
-Tín hiệu bất thường cần được đối chiếu với lịch chạy, thay đổi triển khai và mục đích tài khoản. Không nên coi mọi khác biệt là xâm nhập, nhưng cũng không nên bỏ qua chỉ vì principal có tên giống một dịch vụ hợp lệ.
+Anomalous signals must be reconciled against run schedules, deployment changes, and account purpose. Do not treat every discrepancy as an intrusion, yet do not ignore it merely because the principal name resembles a legitimate service.
 
-## 12. Bài tập áp dụng
+## 12. Applied Exercise
 
-Một tổ chức có ba workload: đồng bộ hóa đơn, xuất báo cáo và triển khai ứng dụng. Cả ba đang dùng chung một API key có quyền quản trị. Workload triển khai nhận mã từ nhiều nhánh, còn tác vụ báo cáo chỉ cần đọc số liệu tổng hợp.
+An organization has three workloads: invoice synchronization, report export, and application deployment. All three share one API key with administrative permissions. The deployment workload accepts code from multiple branches, while the reporting job only needs to read aggregated metrics.
 
-Hãy thiết kế lại M2M access bằng cách:
+Redesign M2M access by:
 
-1. Xác định các service account, owner và ranh giới môi trường.
-2. Chọn cơ chế xác thực cho từng workload và giải thích nguồn tin cậy ban đầu.
-3. Liệt kê principal, action, resource và context của từng đường truy cập.
-4. Phân biệt quyền nhận credential với quyền tại tài nguyên đích.
-5. Ràng buộc workload hoặc nhánh triển khai nào được nhận danh tính production.
-6. Mô tả cách phát hiện và thu hồi truy cập khi API key cũ đã bị lộ.
-7. Chỉ ra dữ liệu kiểm toán cần giữ và những credential không được ghi vào log.
+1. Defining service accounts, owners, and environment boundaries.
+2. Choosing an authentication mechanism per workload and explaining the source of initial trust.
+3. Listing principal, action, resource, and context for each access path.
+4. Distinguishing permission to obtain credentials from permission at the target resource.
+5. Constraining which workloads or deployment branches may receive the production deployment identity.
+6. Describing how to detect and revoke access once the old API key has leaked.
+7. Identifying audit data to retain and credentials excluded from logs.
 
-Một thiết kế hợp lý có thể tách danh tính theo nhiệm vụ, dùng token ngắn hạn theo audience ở nơi hỗ trợ, giới hạn quyền theo tài nguyên và chặn mã chưa được phê duyệt nhận danh tính triển khai production. Nếu một tích hợp vẫn buộc dùng API key, key phải có phạm vi riêng, được bảo vệ và có vòng đời thu hồi rõ ràng.
+A sound design might separate identities by task, use audience-scoped short-lived tokens where supported, restrict permissions by resource, and block unapproved code from obtaining the production deployment identity. If an integration still requires an API key, that key must be uniquely scoped, protected, and have a clear revocation lifecycle.
 
-## 13. Các điểm cần ghi nhớ
+## 13. Key Takeaways
 
-M2M access là toàn bộ đường đi từ workload đến hành động trên tài nguyên. Xác thực chứng minh danh tính; phân quyền quyết định danh tính đó có được thực hiện request cụ thể hay không. Service account phải được quản lý cả ở phía ai được sử dụng nó và phía nó được truy cập những gì.
+M2M access is the entire path from workload to action on a resource. Authentication proves identity; authorization decides whether that identity may execute a specific request. Service accounts must be governed on both sides: who may use them and what they may access.
 
-Một thiết kế có thể kiểm soát được cần tách danh tính phù hợp, bảo vệ credential, giới hạn audience và quyền, giữ rõ ngữ cảnh ủy quyền, đồng thời có kiểm toán và cách thu hồi thực tế. Khi các ranh giới đó được xác định rõ, tự động hóa có thể hoạt động ổn định mà vẫn giữ nguyên tắc ít quyền nhất trong toàn bộ vòng đời.
+A controllable design separates identities appropriately, protects credentials, restricts audience and permissions, preserves delegation context, and maintains realistic auditing and revocation. Once those boundaries are clear, automation can run reliably while upholding least privilege across the entire lifecycle.

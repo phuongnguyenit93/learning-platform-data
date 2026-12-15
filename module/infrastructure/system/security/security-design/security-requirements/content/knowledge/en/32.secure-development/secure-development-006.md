@@ -1,121 +1,121 @@
 # Secret scanning
 
-## 1. Mục tiêu và phạm vi bài học
+## 1. Objectives and scope of the lesson
 
-Secret scanning là việc phát hiện dữ liệu có khả năng chứa credential hoặc vật liệu bí mật trong source, lịch sử Git và những bề mặt phát sinh của quá trình phát triển. Kết quả quét giúp ngăn đưa secret vào nơi không phù hợp, xác định việc đã lộ và kích hoạt xử lý quyền truy cập liên quan.
+Secret scanning is the detection of data potentially containing credentials or secret material in source code, Git history, and generated surfaces of the development process. Scan results help prevent placing secrets into inappropriate locations, identify exposures that have occurred, and trigger handling of associated access privileges.
 
-Trong chương **Secure development** của module **SECURITY_SECURITY_DESIGN_SECURITY_REQUIREMENTS**, bài học chuyển mục tiêu đó thành yêu cầu cụ thể, đo được và kiểm chứng được. Một chương trình secret scanning cần trả lời: quét ở đâu, tìm loại gì, dữ liệu nào đã thực sự được kiểm tra, ai được xem phát hiện, khi nào chặn thay đổi và bằng chứng nào xác nhận secret đã được xử lý.
+In the **Secure development** chapter of module **SECURITY_SECURITY_DESIGN_SECURITY_REQUIREMENTS**, this lesson turns that objective into concrete, measurable, and verifiable requirements. A secret scanning program must answer: where to scan, what types to detect, which data was actually inspected, who may view findings, when to block changes, and what evidence confirms a secret has been handled.
 
-Sau bài học, người học cần có khả năng:
+After this lesson, learners should be able to:
 
-- Phân biệt ứng viên secret, secret thực, trạng thái còn hiệu lực và sự cố lộ credential.
-- Đặc tả phạm vi quét source, commit/ref, artifact và những bề mặt ngoài Git.
-- Thiết kế detector, kiểm thử mẫu tổng hợp và điều kiện PASS/FAIL không nhầm lỗi công cụ với kết quả sạch.
-- Quản lý false positive, baseline, ngoại lệ, báo cáo nhạy cảm và luồng thu hồi credential.
-- Liên kết yêu cầu quét với CI, rủi ro, owner, logging và phục hồi.
+- Distinguish secret candidates, real secrets, validity status, and credential exposure incidents.
+- Specify scan scope across source, commits/refs, artifacts, and non-Git surfaces.
+- Design detectors, synthetic test corpora, and PASS/FAIL conditions that never confuse tool errors with clean results.
+- Manage false positives, baselines, exceptions, sensitive reports, and credential revocation flows.
+- Link scan requirements to CI, risks, owners, logging, and recovery.
 
-Các mã yêu cầu, marker và mục tiêu thời gian dưới đây là ví dụ thiết kế cho bài học. Không dùng credential thật trong production để thử khả năng phát hiện; mọi phép thử đối kháng cần diễn ra trong môi trường kiểm soát.
+Requirement IDs, markers, and time targets below are illustrative design examples for the lesson. Never use real production credentials to test detection capability; all adversarial tests must take place in controlled environments.
 
-## 2. Những khái niệm không được đánh đồng
+## 2. Concepts that must not be equated
 
-| Khái niệm | Ý nghĩa | Điều chưa thể kết luận |
+| Concept | Meaning | What cannot yet be concluded |
 | --- | --- | --- |
-| Candidate hoặc finding | Detector thấy một chuỗi/ngữ cảnh đáng nghi | Chuỗi đó chắc chắn cấp quyền thực |
-| Secret thực | Giá trị có chức năng xác thực, ký, giải mã hoặc cấp quyền tương đương | Nó hiện còn hoạt động hay đã từng bị lạm dụng |
-| Validity | Trạng thái hiệu lực quan sát được theo phương pháp kiểm tra | Secret inactive chưa từng bị khai thác hoặc mọi quyền phát sinh đã mất |
-| Exposure | Giá trị đi tới người/hệ thống ngoài phạm vi được phép | Bản sao nào cũng có thể thu hồi bằng cách xóa file gốc |
-| Remediation | Xử lý quyền, tác động và bề mặt còn lưu theo quyết định rủi ro | Đóng alert hoặc xóa dòng đã đủ hoàn thành |
-| Clean scan | Không có phát hiện theo detector và phạm vi đã chạy | Toàn bộ sản phẩm không còn secret |
+| Candidate or finding | The detector found a suspicious string/context | That the string actually grants real privileges |
+| Real secret | A value that authenticates, signs, decrypts, or grants equivalent authority | Whether it is currently active or was ever abused |
+| Validity | Observable active status per the verification method | That an inactive secret was never exploited or all derived privileges are gone |
+| Exposure | A value reached people/systems outside permitted scope | That every copy can be revoked merely by deleting the original file |
+| Remediation | Handling privileges, impact, and remaining stored surfaces per risk decision | That closing an alert or deleting a line completes the work |
+| Clean scan | No findings under the executed detectors and scope | That the entire product contains no secrets |
 
-Ví dụ cần nhận diện gồm API token, mật khẩu trong connection string, private key, cookie phiên và credential trong fixture. Public key, public client ID hoặc một chuỗi ngẫu nhiên không tự là secret; cần phân loại theo khả năng cấp quyền và ngữ cảnh sử dụng, không chỉ theo tên biến hay entropy.
+Examples to detect include API tokens, passwords in connection strings, private keys, session cookies, and credentials in fixtures. Public keys, public client IDs, or random strings are not automatically secrets; classify by privilege-granting capability and usage context rather than variable names or entropy alone.
 
-Quét là lớp phát hiện và hỗ trợ ngăn chặn, không thay cho kho secret, danh tính workload, quyền tối thiểu hay quản lý vòng đời credential. [OWASP Secrets Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html) là nguồn tham khảo cho bối cảnh cấp phát, thay thế và thu hồi bí mật ngoài hoạt động dò tìm.
+Scanning is a detection and preventive-support layer, not a substitute for secret stores, workload identities, least privilege, or credential lifecycle management. [OWASP Secrets Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html) is a reference for provisioning, rotation, and revocation beyond detection.
 
-## 3. Mô hình đe dọa và ranh giới tin cậy
+## 3. Threat model and trust boundaries
 
-Giả sử một nhóm phát triển API có repository, job CI tạo package, kho artifact và dashboard xử lý cảnh báo. Secret có thể bị đưa vào source bởi lỗi thao tác, dữ liệu test sao chép từ môi trường thật hoặc công cụ sinh cấu hình. Người có quyền sửa pipeline cũng có thể làm scanner không chạy hoặc giảm ruleset.
+Suppose an API development team has repositories, CI packaging jobs, an artifact store, and an alert triage dashboard. Secrets can enter source via operator error, test data copied from real environments, or configuration generators. Anyone with permission to edit pipelines could also prevent the scanner from running or shrink its ruleset.
 
 ```mermaid
 flowchart LR
-    D[Dữ liệu phát triển và build] --> S[Quét theo phạm vi xác định]
-    P[Policy và ruleset được bảo vệ] --> S
-    S --> E[Trạng thái thực thi và coverage]
-    S --> F[Phát hiện đã che giá trị]
-    E --> G[Quyết định gate]
+    D[Development and build data] --> S[Scan within defined scope]
+    P[Protected policy and ruleset] --> S
+    S --> E[Execution status and coverage]
+    S --> F[Redacted findings]
+    E --> G[Gate decision]
     F --> G
-    F --> T[Phân loại và owner xử lý]
-    T --> R[Thu hồi quyền và xử lý tác động]
-    R --> V[Bằng chứng khắc phục và kiểm tra lại]
+    F --> T[Triage and handling owner]
+    T --> R[Revoke access and handle impact]
+    R --> V[Remediation evidence and re-check]
 ```
 
-Hai ranh giới cần bảo vệ là dữ liệu được quét với hệ thống scanner, và scanner với thành phần ra quyết định. Một báo cáo do chính PR không tin cậy tự tạo không chứng minh scanner bắt buộc đã chạy; ngược lại, báo cáo scanner chứa nguyên credential có thể trở thành một điểm rò rỉ mới.
+Two boundaries to protect are between scanned data and the scanner system, and between the scanner and the decision-making component. A report generated by an untrusted PR itself does not prove mandatory scans ran; conversely, a scanner report containing raw credentials can become a new exposure vector.
 
-| Mã rủi ro | Tình huống | Hậu quả |
+| Risk ID | Scenario | Consequence |
 | --- | --- | --- |
-| R-01 | Chỉ quét HEAD hoặc một phần file trong khi secret ở lịch sử/ref khác | Bỏ sót credential vẫn còn trong phạm vi truy cập |
-| R-02 | Ruleset thiếu định dạng hoặc loại bỏ quá nhiều nội dung | Kết quả sạch nhưng không có khả năng phát hiện cần thiết |
-| R-03 | Hook bị bỏ qua, scanner lỗi hoặc cấu hình bị sửa | Thay đổi vượt gate mà không được kiểm tra đúng |
-| R-04 | Report, log hoặc validity check chuyển secret tới nơi không phù hợp | Scanner tạo thêm exposure |
-| R-05 | Baseline, allowlist hoặc bypass biến thành quyền bỏ qua lâu dài | Finding thực không được xử lý hoặc phát hiện mới bị che |
-| R-06 | Chỉ xóa source/đóng alert, credential cũ vẫn dùng được | Quyền bị lộ tiếp tục tồn tại |
-| R-07 | Không có owner, nguồn lực hoặc chiến lược phục hồi | Cảnh báo bị tồn đọng, sự cố tái diễn |
+| R-01 | Scanning only HEAD or partial files while secrets sit in history/other refs | Missed credentials still within access scope |
+| R-02 | Ruleset lacks formats or excludes too much content | Clean results without needed detection capability |
+| R-03 | Hooks bypassed, scanner errored, or config altered | Changes bypass gates without proper inspection |
+| R-04 | Reports, logs, or validity checks transmit secrets to improper places | Scanner creates additional exposure |
+| R-05 | Baselines, allowlists, or bypasses become long-term ignore privileges | Real findings go unhandled or new findings are masked |
+| R-06 | Only deleting source/closing alert while old credential still works | Exposed access continues to exist |
+| R-07 | Lacking owner, capacity, or recovery strategy | Alerts pile up and incidents recur |
 
-## 4. Phạm vi quét và vị trí kiểm soát
+## 4. Scan scope and control placement
 
-### 4.1. Mỗi chế độ quét nhìn thấy một tập dữ liệu khác
+### 4.1. Each scan mode sees a different dataset
 
-| Vị trí | Dữ liệu cần xác định | Giới hạn điển hình |
+| Location | Data to specify | Typical limitations |
 | --- | --- | --- |
-| Trước commit | Nội dung đang stage hoặc thay đổi chuẩn bị commit | Quét working tree có thể khác nội dung thật trong index |
-| Trước nhận push | Những object/commit cần kiểm tra cho thao tác ghi | Tính năng và giới hạn phụ thuộc nền tảng, loại secret và đường ghi |
-| CI của PR | Diff/range hoặc snapshot theo revision đã chọn | Nội dung đã có thể tới remote; checkout nông có thể thiếu lịch sử |
-| Quét lịch sử | Commit/ref có thể tiếp cận theo phạm vi cấu hình | Không tự bao phủ clone ngoài quyền kiểm soát hoặc ref chưa được lấy |
-| Artifact/build | Package, image layer, generated config, log hoặc cache theo policy | Source sạch không chứng minh đầu ra build sạch |
-| Bề mặt cộng tác | Nội dung PR, issue, wiki, tệp đính kèm theo khả năng tích hợp | Một công cụ Git cục bộ không tự đọc các bề mặt này |
+| Pre-commit | Staged content or changes prepared for commit | Scanning working tree may differ from actual index content |
+| Pre-receive push | Objects/commits to inspect for write operations | Capabilities and limits depend on platform, secret types, and write paths |
+| PR CI | Diff/range or snapshot per chosen revision | Content may already have reached remote; shallow checkouts may lack history |
+| History scan | Reachable commits/refs within configured scope | Does not automatically cover uncontrolled clones or unfetched refs |
+| Artifact/build | Packages, image layers, generated configs, logs, or caches per policy | Clean source does not prove clean build outputs |
+| Collaboration surfaces | PR bodies, issues, wikis, attachments per integration capability | A local Git tool does not automatically read these surfaces |
 
-Repository có submodule, LFS hoặc nội dung đóng gói cần cách tiếp cận riêng: Git pointer không phải toàn bộ byte của đối tượng được trỏ tới. Các giới hạn kích thước, định dạng, độ sâu archive, quyền truy cập và nội dung bị bỏ qua phải được ghi nhận, không làm biến mất khỏi báo cáo.
+Repositories with submodules, LFS, or packaged content need dedicated approaches: a Git pointer is not all bytes of the referenced target object. Size limits, formats, archive depth, access permissions, and skipped content must be recorded rather than vanishing from reports.
 
-[Tài liệu GitHub secret scanning](https://docs.github.com/en/code-security/concepts/secret-security/secret-scanning) mô tả khả năng quét lịch sử và các bề mặt mà dịch vụ hỗ trợ. Khi đặc tả dự án, cần xác minh phạm vi, quyền và cấu hình thật; không suy từ tên tính năng rằng mọi clone, artifact hoặc kênh cộng tác đều đã được bao phủ.
+[GitHub secret scanning documentation](https://docs.github.com/en/code-security/concepts/secret-security/secret-scanning) describes history scanning and supported surfaces. When writing project specifications, verify actual scope, permissions, and configuration; do not infer from a feature name that every clone, artifact, or collaboration channel is covered.
 
-### 4.2. Ngăn trước khi ghi khác phát hiện sau khi ghi
+### 4.2. Preventing before write differs from detecting after write
 
-Hook local giúp phản hồi sớm nhưng có thể không được cài hoặc bị bỏ qua. Push protection có thể chặn trước khi một thao tác push được nhận theo khả năng và cấu hình. CI sau push thường chỉ chặn merge hoặc phát hành sau khi nội dung đã tới remote.
+Local hooks give early feedback but may not be installed or can be bypassed. Push protection can block before a push is accepted depending on capability and configuration. Post-push CI usually only blocks merges or releases after content has already reached the remote.
 
-[GitHub push protection](https://docs.github.com/en/code-security/concepts/secret-security/push-protection) là ví dụ về cơ chế ngăn push khi nhận diện được secret thuộc phạm vi hỗ trợ. Yêu cầu phải chỉ rõ đường ghi nào được bảo vệ, cơ chế bypass và cách xử lý lỗi/giới hạn. Không dùng check sau push để tuyên bố rằng credential chưa từng đi vào remote.
+[GitHub push protection](https://docs.github.com/en/code-security/concepts/secret-security/push-protection) is an example of blocking pushes when supported secrets are detected. Requirements must specify which write paths are protected, bypass mechanisms, and error/limit handling. Never use a post-push check to claim credentials never entered the remote.
 
-## 5. Các yêu cầu về phạm vi và chất lượng phát hiện
+## 5. Requirements for scope and detection quality
 
-### SS-01 — Có danh mục dữ liệu, loại secret và owner
+### SS-01 — Maintain an inventory of data, secret types, and owners
 
-**Yêu cầu:** Chương trình quét phải liệt kê repository, ref/range, artifact và bề mặt ngoài Git thuộc phạm vi, cùng loại secret cần phát hiện. Mỗi phần có owner và phương thức lấy dữ liệu; nội dung không tiếp cận được phải được báo rõ.
+**Requirement:** The scanning program must enumerate in-scope repositories, refs/ranges, artifacts, and non-Git surfaces, along with secret types to detect. Each part needs an owner and retrieval method; inaccessible content must be reported explicitly.
 
-Phân biệt phạm vi kiểm soát với phạm vi điều tra. Một lần quét trong CI có thể chỉ kiểm tra commit mới; khi phát hiện lộ credential, điều tra còn cần xem các vị trí, run và bản sao liên quan. Không khẳng định một lần quét thường kỳ đã bao phủ toàn bộ sự cố.
+Distinguish control scope from investigation scope. A CI scan might inspect only new commits; upon discovering a credential leak, investigation must also examine related locations, runs, and copies. Never claim a routine scan covered an entire incident.
 
-**Tiêu chí nghiệm thu:** Báo cáo có thể chỉ ra đã quét revision/ref nào, dữ liệu phát sinh nào và giới hạn nào còn tồn tại. Một repository chưa được cấp quyền hoặc một artifact chưa tải được không được tính là đã hoàn tất quét sạch.
+**Acceptance criteria:** Reports can identify which revisions/refs, generated data, and remaining limitations were scanned. An unauthorized repository or unfetched artifact must never count as a completed clean scan.
 
-### SS-02 — Quét đúng nội dung sẽ được ghi hoặc phát hành
+### SS-02 — Scan the exact content being written or released
 
-**Yêu cầu:** Gate phải gắn kết quả với đúng snapshot, commit/range hoặc artifact đang được quyết định. Quét local phải phân biệt index với working tree; quét PR cần xử lý commit mới, rebase và merge base đúng phạm vi; release gate cần kiểm tra đầu ra nếu policy yêu cầu.
+**Requirement:** Gates must bind results to the exact snapshot, commit/range, or artifact under decision. Local scans must distinguish index from working tree; PR scans must handle new commits, rebases, and merge bases accurately; release gates must inspect outputs if policy requires.
 
-Quét snapshot hiện tại không thay cho lịch sử: một credential đã bị xóa khỏi HEAD có thể vẫn ở commit trước. Với incremental scan, cần bảo đảm range chứa toàn bộ thay đổi bắt buộc, kể cả nội dung ở commit trung gian; không chỉ nhìn diff cuối khi policy yêu cầu ngăn credential từng được commit.
+Scanning the current snapshot does not replace history: a credential deleted from HEAD may persist in earlier commits. For incremental scans, ensure the range covers all mandatory changes, including intermediate commits; do not inspect only the final diff when policy aims to stop credentials ever committed.
 
-**Tiêu chí nghiệm thu:** Finding chỉ ở commit cũ, branch/tag thuộc phạm vi hoặc nội dung stage khác file trên đĩa vẫn được xử lý đúng hợp đồng. Commit/artifact đổi sau lần quét làm kết quả cũ không còn đáp ứng gate tương ứng.
+**Acceptance criteria:** Findings present only in older commits, in-scope branches/tags, or staged contents differing from disk files are handled per contract. Changes to commits/artifacts after a scan invalidate old results for the corresponding gate.
 
-### SS-03 — Detector và ruleset có phiên bản, phạm vi và kiểm thử
+### SS-03 — Versioned, scoped, and tested detectors and rulesets
 
-**Yêu cầu:** Dự án cần chọn detector phù hợp loại secret: pattern của provider, định dạng private key/connection string, rule riêng và tín hiệu ngữ cảnh/entropy khi có ích. Không dựa duy nhất vào tên biến hoặc một ngưỡng entropy cho mọi loại dữ liệu.
+**Requirement:** Projects must select detectors matching secret types: provider patterns, private key/connection string formats, custom rules, and context/entropy signals where helpful. Do not rely solely on variable names or a single entropy threshold across all data types.
 
-Pattern nhận diện một cấu trúc; entropy phản ánh một đặc tính của chuỗi; bộ phân loại theo ngữ cảnh đưa ra một đánh giá. Không tín hiệu nào tự chứng minh giá trị là credential thực trong mọi trường hợp. Secret ngắn hoặc không có tiền tố quen thuộc có thể bị bỏ sót, trong khi digest công khai hay dữ liệu nén có thể bị báo nhầm.
+Patterns match structure; entropy reflects a string property; contextual classifiers yield an assessment. No single signal proves a value is a real credential in every case. Short secrets or those lacking recognizable prefixes may be missed, while public digests or compressed data may trigger false positives.
 
-[Danh mục pattern được GitHub hỗ trợ](https://docs.github.com/en/code-security/reference/secret-security/supported-secret-scanning-patterns) phân biệt các khả năng như phát hiện, push protection và validity check. Cần lập ma trận theo loại secret và cấu hình đang dùng; không coi việc có alert cho một loại đồng nghĩa loại đó luôn được chặn ở mọi đường push.
+[GitHub's supported secret scanning patterns](https://docs.github.com/en/code-security/reference/secret-security/supported-secret-scanning-patterns) distinguish capabilities like detection, push protection, and validity checks. Build a matrix by secret type and active configuration; do not assume having alerts for a type means pushes are always blocked on every path.
 
-**Tiêu chí nghiệm thu:** Ruleset có tập positive/negative mẫu đã gán nhãn và được chạy khi cập nhật. Báo cáo ghi tool/ruleset version và cấu hình hiệu lực. Thêm detector riêng không được vô tình thay mất toàn bộ default rule mà chưa được đánh giá.
+**Acceptance criteria:** Rulesets have a labeled corpus of positive/negative samples run upon updates. Reports record tool/ruleset versions and effective config. Adding custom detectors must not silently overwrite all default rules without evaluation.
 
-### SS-04 — PASS cần cả thực thi thành công và coverage đủ
+### SS-04 — PASS requires both successful execution and sufficient coverage
 
-**Yêu cầu:** Tách trạng thái thực thi, coverage và findings. Timeout, thiếu quyền, lỗi parse, thiếu lịch sử hoặc định dạng không được kiểm tra không được biến thành “0 findings nên PASS”. Policy phải quy định lỗi nào chặn push/merge/release và cách xử lý ngoại lệ.
+**Requirement:** Separate execution status, coverage, and findings. Timeouts, missing permissions, parse errors, missing history, or uninspected formats must never turn into "0 findings so PASS." Policy must define which errors block push/merge/release and how exceptions are handled.
 
-Hợp đồng quyết định minh họa:
+Illustrative decision contract:
 
 ```text
 evaluateSecretScan(scan, requiredScope, revision, policy):
@@ -138,27 +138,27 @@ evaluateSecretScan(scan, requiredScope, revision, policy):
     return PASS_FOR_THIS_SCOPE_AND_RULESET
 ```
 
-Đây là mã giả của policy, không phải tập exit code chung của các công cụ. Adapter phải ánh xạ đúng kết quả thực tế; không dùng script luôn trả `0` hoặc chỉ tìm chữ success trong output. Đối với scanner có giới hạn nội bộ, yêu cầu coverage có thể cần một lớp kiểm tra bổ sung.
+This is policy pseudocode, not a universal tool exit-code set. Adapters must map real tool results accurately; never use a wrapper script always returning `0` or merely grepping for success text. For scanners with internal limits, coverage requirements may need an extra verification layer.
 
-**Tiêu chí nghiệm thu:** Mô phỏng lỗi công cụ, checkout thiếu dữ liệu và báo cáo của revision khác. Không trường hợp nào được chấp nhận như kết quả sạch của đối tượng hiện tại.
+**Acceptance criteria:** Simulate tool errors, shallow checkouts missing history, and reports from another revision. None may be accepted as a clean result for the current target.
 
-## 6. Bảo vệ scanner, báo cáo và hoạt động xác minh
+## 6. Protecting the scanner, reports, and verification operations
 
-### SS-05 — Scanner và cấu hình hiệu lực không do thay đổi đang xét tự kiểm soát
+### SS-05 — Effective scanner and config cannot be controlled by the change under review
 
-**Yêu cầu:** Binary/image scanner, rule, exclude list và adapter CI phải được quản lý phiên bản, nguồn tin cậy và quyền thay đổi. Người đề xuất không được tự tắt job, đổi đường quét hoặc cung cấp báo cáo giả để đáp ứng check bắt buộc cho chính thay đổi đó.
+**Requirement:** Scanner binaries/images, rules, exclude lists, and CI adapters must have managed versions, trusted sources, and change permissions. Proposers must not disable jobs, alter scan paths, or supply forged reports to satisfy mandatory checks for their own changes.
 
-Nếu scanner đọc cấu hình trong repository, phải xác định revision nào cung cấp policy có hiệu lực. Cần kiểm tra thứ tự ưu tiên giữa tham số CLI, biến môi trường và file cấu hình. Một ruleset được bảo vệ không có tác dụng nếu job dùng một biến môi trường do PR điều khiển để thay nó.
+If the scanner reads config from the repository, specify which revision provides the effective policy. Check precedence among CLI flags, environment variables, and config files. A protected ruleset offers no protection if the job lets a PR-controlled environment variable override it.
 
-Scanner cần quyền đọc dữ liệu thuộc phạm vi và ghi kết quả tới kênh được phép, không cần quyền quản trị tài nguyên production. Runner và kết nối ra ngoài phải phù hợp độ nhạy source/secret; khi dùng dịch vụ bên ngoài, luồng dữ liệu và quyền lưu giữ cần được tổ chức xác định trước.
+Scanners need read access to in-scope data and write access to authorized result channels, without production admin privileges. Runners and outbound connectivity must fit source/secret sensitivity; when using external services, data flows and retention rights must be organizationally defined beforehand.
 
-**Tiêu chí nghiệm thu:** Thử đổi rule/exclude, thay producer báo cáo và bỏ job qua nhánh điều kiện trong sandbox. Các thay đổi chưa được chấp nhận không làm gate tin một kết quả sạch ngoài hợp đồng.
+**Acceptance criteria:** Attempt editing rules/exclusions, swapping the report producer, and skipping jobs via conditionals in a sandbox. Unapproved changes must not make gates trust an out-of-contract clean result.
 
-### SS-06 — Finding không tạo thêm bản sao secret ngoài kiểm soát
+### SS-06 — Findings must not create uncontrolled copies of secrets
 
-**Yêu cầu:** Báo cáo thông thường chỉ cung cấp thông tin đủ định vị: finding ID, loại/rule, repository hoặc artifact, revision/run, vị trí và trạng thái. Giá trị secret phải được che hoặc chỉ hiển thị qua luồng quyền riêng nếu thật sự cần cho xử lý.
+**Requirement:** Standard reports provide only enough detail to locate issues: finding ID, type/rule, repository or artifact, revision/run, location, and status. Secret values must be masked or shown only via a separately permissioned channel if strictly needed for remediation.
 
-Ví dụ record tối giản:
+Minimal example record:
 
 ```json
 {
@@ -173,29 +173,29 @@ Ví dụ record tối giản:
 }
 ```
 
-Không sao chép nguyên finding có credential vào ticket, chat, annotation công khai hoặc artifact CI rộng quyền. Nếu nguồn API/report chứa thêm trường nhạy cảm, phải lọc trước khi ghi log. Kiểm tra riêng stdout, stderr, file report, định dạng máy đọc và thông báo lỗi; không giả định một tùy chọn che dữ liệu bảo vệ mọi output.
+Never copy raw findings containing credentials into tickets, chats, public annotations, or broadly readable CI artifacts. If upstream APIs/reports include extra sensitive fields, filter them before logging. Separately verify stdout, stderr, report files, machine-readable outputs, and error messages; never assume one redaction flag covers every output.
 
-Nếu cần deduplicate theo giá trị, không công khai một hash không khóa của mật khẩu entropy thấp vì nó có thể hỗ trợ dò đoán offline. Có thể dùng opaque ID hoặc cơ chế fingerprint có khóa và quản lý truy cập phù hợp. Vị trí xuất hiện vẫn cần theo dõi riêng vì một credential có thể lộ ở nhiều ranh giới khác nhau.
+When deduplicating by value, do not publish an unkeyed hash of low-entropy passwords, as that can aid offline guessing. Use opaque IDs or keyed fingerprinting with appropriate access controls. Occurrence locations must still be tracked separately because one credential can leak across multiple boundaries.
 
-**Tiêu chí nghiệm thu:** Secret mồi không xuất hiện nguyên văn trong các output thuộc phạm vi; người chỉ cần theo dõi tiến độ không đọc được dữ liệu xử lý nhạy cảm. Dữ liệu report có quyền, thời hạn lưu và cách xóa theo hợp đồng, không được mặc định commit lại vào repository.
+**Acceptance criteria:** Canary secrets do not appear verbatim in scoped outputs; users who only track progress cannot read sensitive remediation payloads. Report data has contracted access permissions, retention, and deletion, and is never committed back into repositories by default.
 
-### SS-07 — Validity check có phạm vi và không làm tăng quyền
+### SS-07 — Validity checks are scoped and do not escalate exposure
 
-**Yêu cầu:** Kiểm tra hiệu lực là một bước tùy khả năng provider và policy, tách khỏi phát hiện. Chỉ dùng phương thức/endpoint được chấp nhận, với quyền và dữ liệu tối thiểu; không thử dùng credential trên tài nguyên nghiệp vụ tùy ý để xem “có chạy không”.
+**Requirement:** Validity checking is an optional step depending on provider capabilities and policy, separate from detection. Use only approved methods/endpoints with minimal privileges and data; never test credentials against arbitrary business resources to see "if they work."
 
-Giá trị nhận diện từ source không được tự chọn hostname hoặc URL mà scanner gửi secret tới. Nếu tích hợp validity check, đích xác minh phải theo cấu hình tin cậy, đồng thời có giới hạn mạng, timeout và rate limit. Lỗi mạng, thiếu quyền hoặc provider không hỗ trợ phải tạo trạng thái unknown/error, không tự chuyển thành inactive hoặc false positive.
+Values detected in source must not select hostnames or URLs to which the scanner sends secrets. If validity checks are integrated, verification targets must come from trusted configuration with network bounds, timeouts, and rate limits. Network errors, missing permissions, or unsupported providers must yield unknown/error status, never silently converting to inactive or false positive.
 
-[Tài liệu GitHub secret scanning](https://docs.github.com/en/code-security/concepts/secret-security/secret-scanning#about-validity-checks) nêu rằng validity check có thể liên hệ bên phát hành secret. Vì vậy, cần đánh giá luồng dữ liệu và tính năng thực tế. Một token được xác định inactive vẫn có thể từng bị lạm dụng hoặc đã tạo session/token con; validity hỗ trợ ưu tiên chứ không tự đóng hồ sơ exposure.
+[GitHub secret scanning docs](https://docs.github.com/en/code-security/concepts/secret-security/secret-scanning#about-validity-checks) note that validity checks may contact the secret issuer. Therefore, evaluate actual data flows and capabilities. An inactive token might still have been abused or spawned child sessions/tokens; validity aids prioritization rather than closing an exposure case by itself.
 
-**Tiêu chí nghiệm thu:** Unknown, timeout và unsupported không bị diễn giải thành an toàn. Việc xác minh không gửi secret tới đích do input chỉ định hoặc tạo thay đổi ngoài hợp đồng; bằng chứng không chứa giá trị credential.
+**Acceptance criteria:** Unknown, timeout, and unsupported states are never interpreted as safe. Verification neither sends secrets to input-specified targets nor causes out-of-contract mutations; evidence omits credential values.
 
-## 7. Phân loại, baseline và ngoại lệ
+## 7. Triage, baselines, and exceptions
 
-### SS-08 — Finding có owner, ưu tiên và trạng thái xử lý rõ
+### SS-08 — Findings have clear owners, priority, and handling state
 
-**Yêu cầu:** Mỗi finding cần owner phân loại, thời hạn theo rủi ro và quy tắc chuyển trạng thái. Ưu tiên dựa trên quyền, môi trường, mức phơi lộ và khả năng sử dụng, không chỉ độ tin cậy của regex hoặc điểm entropy.
+**Requirement:** Every finding needs a triage owner, risk-based deadline, and state-transition rules. Prioritization relies on privileges, environment, exposure level, and usability, not merely regex confidence or entropy scores.
 
-Một vòng đời minh họa:
+An illustrative lifecycle:
 
 ```text
 NEW -> TRIAGED
@@ -206,146 +206,146 @@ ACCESS_MITIGATED -> LOCATIONS_AND_IMPACT_HANDLED -> CLOSED
 TRIAGED -> TIME_BOUND_EXCEPTION_WITH_OWNER
 ```
 
-`FALSE_POSITIVE` cần bằng chứng giá trị không phải secret thực trong ngữ cảnh đó. Một credential thật đã thu hồi là finding thực được xử lý, không phải false positive. Ngoại lệ là trạng thái quản lý rủi ro có thời hạn, không phải cách đổi nhãn để credential đang lộ trở thành dữ liệu hợp lệ.
+`FALSE_POSITIVE` requires evidence the value is not a real secret in that context. A real credential that has been revoked is a remediated true finding, not a false positive. An exception is a time-bound risk management state, not a relabeling trick to turn an exposed credential into valid data.
 
-Một policy nội bộ có thể đặt mục tiêu xác nhận cảnh báo credential production quyền cao trong 15 phút và vô hiệu hóa quyền bị lộ trong 30 phút sau xác nhận. Đây chỉ là ngưỡng minh họa; phải định nghĩa điểm bắt đầu, người trực, quyền thu hồi và tình huống provider không đáp ứng được mục tiêu.
+An internal policy might set targets to confirm high-privilege production credential alerts within 15 minutes and disable exposed access within 30 minutes of confirmation. These are illustrative thresholds; define starting points, on-call staff, revocation privileges, and fallback handling when providers cannot meet targets.
 
-**Tiêu chí nghiệm thu:** Diễn tập finding có nhiều vị trí vẫn có owner và lộ trình xử lý rõ. Không đóng chỉ vì tác giả nói “dùng test”; phải xác định nó có cấp quyền cho môi trường thật hoặc môi trường dùng chung hay không.
+**Acceptance criteria:** Drills for multi-location findings maintain clear owners and remediation paths. Never close simply because the author says "used for tests"; verify whether it grants access to real or shared environments.
 
-### SS-09 — Baseline và suppression không che mất rủi ro thực
+### SS-09 — Baselines and suppressions do not hide real risks
 
-**Yêu cầu:** Baseline phục vụ quản lý phát hiện cũ và thay đổi mới, không mặc nhiên xác nhận finding cũ an toàn. Mỗi phát hiện thực đang tồn tại phải có phân loại, xử lý hoặc ngoại lệ riêng theo policy; không dùng baseline để xóa backlog khỏi trách nhiệm.
+**Requirement:** Baselines manage legacy findings vs. new changes without implicitly certifying legacy findings as safe. Every existing true finding requires triage, remediation, or an explicit policy-compliant exception; never use baselines to erase backlog accountability.
 
-[Tài liệu Gitleaks](https://github.com/gitleaks/gitleaks) mô tả baseline có thể loại các finding cũ khỏi báo cáo mới và có các khả năng cấu hình/redaction. Khi tích hợp, phải kiểm tra rõ kết quả còn chứa gì. Báo cáo “không có finding mới” không tương đương “không có credential thực trong lịch sử”.
+[Gitleaks documentation](https://github.com/gitleaks/gitleaks) describes baselines that filter legacy findings from new reports alongside redaction/config options. When integrating, inspect what remains in outputs. A report of "no new findings" is not equivalent to "no real credentials in history."
 
-Suppression cần hẹp theo rule, vị trí hoặc định danh phù hợp, có lý do, owner và thời hạn xem xét. Không bỏ qua cả thư mục cấu hình, mọi file test hay mọi chuỗi có từ `password`. Một fixture tổng hợp có thể được xử lý khác, nhưng phải chứng minh nó không cấp quyền thực.
+Suppressions must be narrow by rule, location, or appropriate identifier, with justification, owner, and review date. Never ignore entire configuration directories, all test files, or every string containing `password`. Synthetic fixtures can be handled differently, provided they are proven to grant no real privileges.
 
-Khi cùng credential xuất hiện ở vị trí mới, hoặc rule/định dạng thay đổi, cần đánh giá phạm vi suppression và mức phơi lộ lại. Giữ finding ID ổn định để theo dõi hữu ích nhưng không được làm mất các location mới. Thay đổi baseline/ruleset phải có kiểm tra hồi quy và review theo mức rủi ro.
+When the same credential appears in a new location, or rules/formats change, re-evaluate suppression scope and exposure. Keeping stable finding IDs helps tracking but must not drop new locations. Baseline/ruleset edits require regression checks and risk-appropriate reviews.
 
-**Tiêu chí nghiệm thu:** Finding thử ở vị trí được chấp nhận không gây nhiễu theo policy, còn cùng marker hoặc một finding khác ngoài phạm vi vẫn được phát hiện. Ngoại lệ hết hạn và baseline bị sửa trái policy không giữ PASS vô thời hạn.
+**Acceptance criteria:** Test findings at approved locations do not create noise per policy, while the same marker or another finding outside scope is still detected. Expired exceptions and unauthorized baseline edits do not preserve PASS indefinitely.
 
-## 8. Xử lý secret thực đã đi qua ranh giới cho phép
+## 8. Handling real secrets that crossed permitted boundaries
 
-### SS-10 — Thu hồi quyền và xác minh tác động trước khi đóng sự cố
+### SS-10 — Revoke access and verify impact before closing incidents
 
-**Yêu cầu:** Với credential thực đã bị lộ, luồng xử lý phải bao gồm quyền tại bên cấp, phạm vi truy cập, consumer hợp lệ và các vị trí còn lưu. Không chỉ xóa dòng, đóng alert hay rewrite Git history rồi coi như xong.
+**Requirement:** For exposed real credentials, handling flows must cover privileges at the issuer, access scope, legitimate consumers, and remaining stored copies. Never just delete a line, close an alert, or rewrite Git history and consider it done.
 
-Các bước cần đặc tả:
+Steps to specify:
 
-1. **Xác định phạm vi:** loại credential, quyền, tài nguyên, môi trường, vị trí xuất hiện và thời gian phơi lộ có thể xác nhận. Bảo toàn bằng chứng theo quyền phù hợp, không tạo thêm bản sao công khai.
-2. **Hạn chế quyền bị lộ:** revoke/rotate hoặc biện pháp phù hợp loại secret; xác minh giá trị cũ mất quyền theo khả năng provider. Cấp giá trị mới bằng kênh ngoài Git, không commit nó để thay giá trị cũ.
-3. **Điều tra tác động:** kiểm tra hành động trong khoảng thời gian liên quan, session/token con hoặc quyền phát sinh còn hiệu lực. Với khóa ký/giải mã, đánh giá riêng dữ liệu hoặc chữ ký có thể đã bị tác động.
-4. **Xử lý bản sao:** quyết định việc làm sạch lịch sử/ref, report, artifact, log, cache và các bề mặt kiểm soát được. Phối hợp với owner nền tảng và người giữ clone khi cần.
-5. **Ngăn tái diễn và đóng hồ sơ:** sửa đường cấp phát, điều chỉnh detector hoặc luồng phát triển, kiểm tra lại và ghi rõ bằng chứng, giới hạn, việc tồn đọng cùng owner.
+1. **Determine scope:** credential type, privileges, resources, environments, occurrence locations, and confirmable exposure window. Preserve evidence under appropriate permissions without creating public copies.
+2. **Curtail exposed access:** revoke/rotate or take action suitable for the secret type; verify the old value loses access per provider capabilities. Provision new values out-of-band outside Git, never committing them to replace old ones.
+3. **Investigate impact:** check actions during the relevant window, derived child sessions/tokens, or active delegated permissions. For signing/encryption keys, separately assess data or signatures that may have been affected.
+4. **Handle copies:** decide on cleaning history/refs, reports, artifacts, logs, caches, and controllable surfaces. Coordinate with platform owners and clone holders as needed.
+5. **Prevent recurrence and close case:** fix provisioning paths, adjust detectors or development flows, re-verify, and record evidence, limitations, remaining items, and owners.
 
-[GitHub hướng dẫn xử lý dữ liệu nhạy cảm trong repository](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/removing-sensitive-data-from-a-repository) đặt revoke/rotate ở bước đầu với credential và nêu tác động khi viết lại lịch sử. Làm sạch lịch sử là quyết định riêng, có thể ảnh hưởng commit hash và cộng tác; nó không bảo đảm mọi clone/fork hoặc bản sao ngoài quyền kiểm soát đều biến mất.
+[GitHub's guide on removing sensitive data from a repository](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/removing-sensitive-data-from-a-repository) puts revoking/rotating credentials first and notes the impact of rewriting history. History scrubbing is a separate decision affecting commit hashes and collaboration; it does not guarantee every clone/fork or copy outside control vanishes.
 
-Đối với finding bị chặn hoàn toàn trên máy cá nhân trước khi đi qua ranh giới được phép, cần đánh giá theo exposure thực tế thay vì tự tuyên bố đã có sự cố production. Tuy nhiên, việc chưa push không chứng minh không có bản sao trong backup, log hoặc kênh hỗ trợ nếu những kênh đó đã nhận dữ liệu.
+For findings caught entirely on a personal machine before crossing any permitted boundary, assess actual exposure rather than automatically declaring a production incident. However, not pushing does not prove no copies exist in backups, logs, or support channels if those channels already received the data.
 
-**Tiêu chí nghiệm thu:** Credential cũ bị từ chối hoặc có biện pháp xử lý được chấp nhận cho loại bí mật đó; consumer hợp lệ hoạt động bằng đường cấp phát mới. Hồ sơ có đánh giá tác động và vị trí còn lưu, không tuyên bố “đã xóa mọi nơi” khi chưa có bằng chứng.
+**Acceptance criteria:** Old credentials are rejected or handled acceptably for that secret class; legitimate consumers operate via new provisioning paths. Records include impact assessments and remaining copies rather than claiming "deleted everywhere" without proof.
 
-## 9. Kiểm thử chương trình quét bằng dữ liệu tổng hợp
+## 9. Testing the scanning program with synthetic data
 
-### SS-11 — Bộ mẫu kiểm thử tách khỏi credential có quyền thực
+### SS-11 — Test sample corpus separated from privileged credentials
 
-**Yêu cầu:** Dự án có corpus positive/negative được gán nhãn cho rule quan trọng và ca kiểm tra luồng thực thi từ local tới gate. Dữ liệu thử không cấp quyền thật; nếu cần thử thu hồi, dùng credential sandbox được tạo cho mục tiêu đó với quyền hẹp và vòng đời kiểm soát.
+**Requirement:** Projects maintain a labeled positive/negative corpus for critical rules and end-to-end execution tests from local hooks to gates. Test data grants no real access; if testing revocation, use sandbox credentials created specifically for that test with narrow scope and controlled lifecycles.
 
-Ví dụ marker cho một detector riêng trong phòng thử:
+Example markers for a custom lab detector:
 
 ```text
-Pattern thử nghiệm: TRAINING_SECRET_[A-Z0-9]{24}
-Positive marker:    TRAINING_SECRET_0123456789ABCDEF01234567
-Negative sample:    TRAINING_SECRET_NOT_A_CREDENTIAL
+Test pattern:    TRAINING_SECRET_[A-Z0-9]{24}
+Positive marker: TRAINING_SECRET_0123456789ABCDEF01234567
+Negative sample: TRAINING_SECRET_NOT_A_CREDENTIAL
 ```
 
-Marker positive chỉ kiểm tra rule tổng hợp này và đường truyền kết quả. Nó không chứng minh detector nhận biết mọi token provider, private key hoặc mật khẩu thực. Không sử dụng token trông như credential đang hoạt động để thử trên repository công khai khi có thể dùng một cơ chế test riêng.
+The positive marker only tests this synthetic rule and result pipeline. It does not prove the detector recognizes all provider tokens, private keys, or real passwords. Never place tokens resembling active credentials onto public repositories when a dedicated test mechanism can be used.
 
-Bộ thử nên bao gồm thay đổi stage, commit trung gian đã xóa ở HEAD, branch/tag thuộc phạm vi, artifact sinh ra, output có che dữ liệu và lỗi công cụ. Với khả năng xử lý encoding/archive, chỉ kết luận những dạng đã nằm trong hợp đồng và được kiểm thử; chuỗi đã encode không tự chắc chắn được quét.
+Test suites should include staged changes, intermediate commits deleted in HEAD, in-scope branches/tags, generated artifacts, redacted outputs, and tool errors. For encoding/archive support, only conclude formats within the contract and tested; encoded strings are not guaranteed scanned.
 
-**Tiêu chí nghiệm thu:** Positive thuộc phạm vi được phát hiện/chặn ở chốt đã thiết kế, negative phù hợp không bị báo sai theo rule thử, và lỗi/coverage thiếu tạo trạng thái riêng. Thay ruleset không làm các ca quan trọng mất hiệu lực mà không có quyết định rõ.
+**Acceptance criteria:** In-scope positives are detected/blocked at designed gates, matching negatives do not false-positive under the test rule, and errors/coverage gaps produce distinct statuses. Ruleset updates do not break critical cases without explicit decisions.
 
-### SS-12 — Có quan sát chất lượng, nguồn lực và phục hồi
+### SS-12 — Observability for quality, resources, and recovery
 
-**Yêu cầu:** Theo dõi lần quét hoàn tất gần nhất, scope chưa bao phủ, lỗi/thời gian quét, queue cảnh báo, bypass, suppression và thời gian vô hiệu hóa credential. Log vận hành cần đủ điều tra nhưng không lưu giá trị secret.
+**Requirement:** Track latest completed scan, uncovered scope, scan errors/duration, alert queues, bypasses, suppressions, and credential invalidation latency. Operational logs must suffice for investigation without storing secret values.
 
-Có thể dùng precision và recall trên corpus đã gán nhãn:
+Precision and recall can be tracked on a labeled corpus:
 
 ```text
 Precision = TP / (TP + FP)
 Recall    = TP / (TP + FN)
 ```
 
-Trong đó TP là mẫu secret được phát hiện đúng, FP là mẫu không phải secret bị báo nhầm và FN là mẫu secret bị bỏ sót. Chỉ số trên tập thử không đo được mọi secret chưa biết trong production. Tỷ lệ cảnh báo đóng cũng không chứng minh credential đã bị thu hồi; cần tách quyết định false positive, ngoại lệ và khắc phục thực.
+Where TP is true secret samples detected, FP is non-secret samples falsely flagged, and FN is missed secret samples. Metrics on a test set cannot measure all unknown secrets in production. Alert closure rate likewise does not prove credentials were revoked; separate false-positive decisions, exceptions, and real remediation.
 
-Đặt giới hạn tài nguyên phù hợp để dữ liệu lớn, archive hoặc detector lỗi không làm hệ thống cạn tài nguyên. Nội dung vượt giới hạn phải trở thành thông tin coverage hoặc lỗi cần xử lý. Khi scanner/dịch vụ tạm ngừng, gate bắt buộc thực thi đúng policy; đường ngoại lệ có danh tính, thời hạn và bằng chứng thay thế, không phải lệnh bỏ qua vô hạn.
+Set appropriate resource bounds so large files, archives, or buggy detectors cannot exhaust system resources. Content exceeding limits must become coverage gaps or errors requiring attention. When the scanner/service is temporarily down, mandatory gates enforce policy; emergency exception paths require identity, expiration, and compensating evidence rather than unlimited skip flags.
 
-**Tiêu chí nghiệm thu:** Mô phỏng timeout, backlog, nguồn dữ liệu thiếu quyền và khôi phục cấu hình scanner. Hệ thống phát hiện được vùng chưa kiểm tra, giữ trạng thái finding/ngoại lệ cần thiết và không tự mở gate bằng một báo cáo rỗng. Thay đổi detector hoặc policy có audit và kiểm tra lại corpus.
+**Acceptance criteria:** Simulate timeouts, backlogs, permission-lacking data sources, and scanner config recovery. The system detects uninspected areas, preserves finding/exception states, and never opens gates via an empty report. Detector or policy changes have audits and corpus re-runs.
 
-## 10. Ma trận truy vết từ rủi ro tới bằng chứng
+## 10. Traceability matrix from risks to evidence
 
-| Yêu cầu | Rủi ro | Điểm thực thi | Bằng chứng nghiệm thu |
+| Requirement | Risks | Enforcement point | Acceptance evidence |
 | --- | --- | --- | --- |
-| SS-01 | R-01, R-07 | Inventory, quyền lấy dữ liệu, scanner scheduler | Danh mục scope/owner và phần chưa tiếp cận rõ |
-| SS-02 | R-01, R-03 | Hook, push check, CI subject binding | Đúng index/revision/range/artifact; lịch sử cần thiết được kiểm tra |
-| SS-03 | R-02 | Detector, ruleset, corpus | Tool/rule version và kết quả positive/negative có giới hạn |
-| SS-04 | R-01, R-03 | Adapter và gate | Phân biệt execution error, coverage thiếu và findings |
-| SS-05 | R-03 | Quyền workflow, scanner binary/config, producer | Không tự đổi policy hoặc giả report để vượt kiểm soát |
-| SS-06 | R-04 | Redaction, report store, ACL/retention | Output đủ định vị nhưng không lộ secret mồi |
-| SS-07 | R-04, R-06 | Validity integration và egress | Đúng đích xác minh; unknown không thành safe |
-| SS-08 | R-06, R-07 | Triage workflow, owner/on-call | Finding có ưu tiên, trạng thái và thời hạn rõ |
-| SS-09 | R-02, R-05 | Baseline, suppression, bypass policy | Ngoại lệ không che phát hiện ngoài phạm vi/hết hạn |
-| SS-10 | R-06 | Credential issuer, consumer, incident process | Quyền cũ được xử lý, tác động và bản sao có quyết định |
-| SS-11 | R-02, R-03 | Sandbox regression suite | Marker kiểm tra đúng detector và luồng, không tạo exposure thật |
-| SS-12 | R-07 | Monitoring, quota, backup và khôi phục | Nhận biết coverage/lỗi/tồn đọng, không mở gate im lặng |
+| SS-01 | R-01, R-07 | Inventory, data retrieval permissions, scanner scheduler | Scope/owner catalog and clear inaccessible-item reporting |
+| SS-02 | R-01, R-03 | Hooks, push checks, CI subject binding | Exact index/revision/range/artifact; required history inspected |
+| SS-03 | R-02 | Detectors, rulesets, corpus | Tool/rule versions and bounded positive/negative results |
+| SS-04 | R-01, R-03 | Adapter and gate | Separates execution errors, incomplete coverage, and findings |
+| SS-05 | R-03 | Workflow permissions, scanner binary/config, producer | Cannot self-edit policy or forge reports to bypass controls |
+| SS-06 | R-04 | Redaction, report store, ACL/retention | Outputs locate issues without exposing canary secrets |
+| SS-07 | R-04, R-06 | Validity integration and egress | Correct verification targets; unknown never becomes safe |
+| SS-08 | R-06, R-07 | Triage workflow, owner/on-call | Findings have clear priorities, statuses, and deadlines |
+| SS-09 | R-02, R-05 | Baselines, suppressions, bypass policy | Exceptions never mask out-of-scope or expired findings |
+| SS-10 | R-06 | Credential issuer, consumers, incident process | Old access handled, impact and copies decided |
+| SS-11 | R-02, R-03 | Sandbox regression suite | Markers test detectors and flows without real exposure |
+| SS-12 | R-07 | Monitoring, quotas, backup, and recovery | Surfaces coverage/errors/backlog without silently opening gates |
 
-Trong dự án thực tế, mỗi dòng cần owner triển khai và owner chấp nhận rủi ro. Developer có thể sửa vị trí lộ trong source nhưng thường cần owner credential thu hồi quyền và nhóm nền tảng xử lý report, cache hoặc cấu hình gate.
+In real projects, each row needs an implementation owner and a risk-acceptance owner. Developers can fix exposed locations in source, while credential owners usually revoke privileges and platform teams handle reports, caches, or gate configs.
 
-## 11. Bộ ca nghiệm thu cốt lõi
+## 11. Core acceptance test suite
 
-Thực hiện trong repository và môi trường thử nghiệm, với scope có thể kiểm soát. Báo cáo ca thử ghi revision/artifact, tool/ruleset, cấu hình hiệu lực, phạm vi yêu cầu/thực tế, kết quả gate và output đã được kiểm tra redaction.
+Execute inside test repositories and environments with controllable scope. Test reports record revision/artifact, tool/ruleset, effective config, expected vs. actual scope, gate outcome, and redaction-checked outputs.
 
-| Mã | Thiết lập | Điều kiện pass |
+| ID | Setup | Pass condition |
 | --- | --- | --- |
-| T-01 | Marker tổng hợp trong nội dung thuộc scope | Được phát hiện/chặn theo hợp đồng; record không lộ nguyên marker ở output cần che |
-| T-02 | Index chứa marker nhưng working tree đã sửa khác | Chốt trước commit đánh giá đúng nội dung sẽ commit |
-| T-03 | Marker chỉ ở commit trung gian, đã xóa khỏi HEAD | Quét lịch sử/range bắt buộc vẫn phát hiện |
-| T-04 | Marker ở branch/tag, submodule/LFS hoặc artifact đã khai báo | Được quét đúng byte hoặc báo coverage thiếu, không coi pointer là nội dung đầy đủ |
-| T-05 | Commit hoặc artifact đổi sau lần quét đạt | Kết quả cũ không tự đáp ứng gate mới |
-| T-06 | Checkout nông, thiếu quyền hoặc ref chưa lấy được | Trạng thái phạm vi không đủ được ghi và xử lý theo policy |
-| T-07 | Scanner lỗi, timeout, report rỗng hoặc format không parse được | Không chuyển thành kết quả sạch |
-| T-08 | PR sửa ruleset, exclude, biến cấu hình hoặc bỏ job | Không tự làm mất điều kiện quét bắt buộc |
-| T-09 | Báo cáo giả hoặc từ producer/revision khác | Không được gate tin |
-| T-10 | Bộ mẫu provider/định dạng riêng và negative đã gán nhãn | Đúng kỳ vọng corpus, không suy rộng thành bảo đảm phát hiện mọi secret |
-| T-11 | stdout, stderr, file report và lỗi có dữ liệu mồi | Những output thuộc chính sách redaction không chứa nguyên giá trị |
-| T-12 | Người xem tiến độ thử đọc raw finding hoặc report nhạy cảm | Bị giới hạn theo quyền và retention đã định |
-| T-13 | Validity timeout/unsupported hoặc đích do input tự chỉ định | Unknown/error không thành inactive; secret không bị gửi sai đích |
-| T-14 | Suppression cho fixture và marker mới ngoài phạm vi | Chỉ phạm vi hợp lệ được bỏ qua; finding mới vẫn được xử lý |
-| T-15 | Baseline chứa credential thực cũ hoặc cùng giá trị ở location mới | Có triage và trách nhiệm; không tự coi baseline là đã khắc phục |
-| T-16 | Ngoại lệ/bypass hết hạn hoặc policy đổi | Không giữ quyền bỏ qua vô thời hạn |
-| T-17 | Credential sandbox xác nhận đã lộ và được rotate | Giá trị cũ mất quyền theo hợp đồng; consumer mới hoạt động |
-| T-18 | Đóng alert hoặc xóa dòng nhưng credential cũ còn dùng được | Không đáp ứng tiêu chí hoàn tất khắc phục |
-| T-19 | Backlog, file/archive vượt giới hạn và scanner ngừng tạm thời | Có tín hiệu và coverage/lỗi rõ; gate không nhận báo cáo rỗng như PASS |
-| T-20 | Khôi phục scanner/ruleset từ cấu hình chuẩn | Corpus, trạng thái cần giữ và chốt bắt buộc vẫn đúng; ngoại lệ không bị mở rộng |
+| T-01 | Synthetic marker in in-scope content | Detected/blocked per contract; records omit raw marker in redacted outputs |
+| T-02 | Index contains marker while working tree was edited differently | Pre-commit gate evaluates exact staged content to be committed |
+| T-03 | Marker only in intermediate commit, removed from HEAD | Mandatory history/range scan still detects it |
+| T-04 | Marker in declared branch/tag, submodule/LFS, or artifact | Exact bytes scanned or coverage gap reported; pointer never treated as full content |
+| T-05 | Commit or artifact changes after a passing scan | Prior result does not satisfy the new gate |
+| T-06 | Shallow checkout, missing permissions, or unfetched ref | Insufficient-scope status recorded and handled per policy |
+| T-07 | Scanner errors, times out, outputs empty report, or unparseable format | Never converted into a clean result |
+| T-08 | PR modifies ruleset, excludes, config vars, or skips job | Fails to silently drop mandatory scanning conditions |
+| T-09 | Forged report or from different producer/revision | Rejected by the gate |
+| T-10 | Custom provider/format corpus and labeled negatives | Meets corpus expectations without extrapolating to guarantee all secrets |
+| T-11 | stdout, stderr, report files, and errors containing canary data | Redaction-scoped outputs contain zero verbatim values |
+| T-12 | Progress tracker attempts reading raw findings or sensitive reports | Restricted per defined permissions and retention |
+| T-13 | Validity timeout/unsupported or input-supplied target | Unknown/error never becomes inactive; secret never sent to wrong host |
+| T-14 | Suppression for fixture and new marker outside scope | Only approved scope ignored; new finding still handled |
+| T-15 | Baseline contains old real credential or same value at new location | Triaged with ownership; baseline never treated as remediated |
+| T-16 | Exception/bypass expires or policy changes | Does not retain bypass privileges indefinitely |
+| T-17 | Sandbox credential confirmed exposed and rotated | Old value rejected per contract; new consumers operate |
+| T-18 | Alert closed or line deleted while old credential still works | Fails remediation completion criteria |
+| T-19 | Backlog, oversized file/archive, and temporary scanner outage | Clear signals and coverage/errors; gate rejects empty reports as PASS |
+| T-20 | Restore scanner/ruleset from baseline config | Corpus, preserved states, and mandatory gates remain intact; exceptions do not widen |
 
-Một kết quả PASS cho corpus nhỏ chứng minh đường thực thi của các ca đã thử. Nó không cho phép báo cáo “không còn secret” nếu chưa quét những bề mặt còn ngoài phạm vi hoặc detector chưa nhận diện được loại credential cần bảo vệ.
+A PASS on a small corpus proves the execution path of tested cases. It never justifies reporting "no secrets remain" without scanning out-of-scope surfaces or when detectors cannot recognize the credential types needing protection.
 
-## 12. Tình huống áp dụng: alert hết nhưng quyền chưa mất
+## 12. Applied scenario: alerts cleared yet access persists
 
-Một nhóm bật scanner trên PR, nhận cảnh báo token trong file cấu hình, xóa dòng đó rồi chạy lại. Snapshot mới không còn finding và alert được đóng. Token cũ vẫn còn quyền, commit trước vẫn chứa nó, còn report JSON của lần quét được lưu làm artifact CI với quyền đọc rộng.
+A team enables a scanner on PRs, receives a token alert in a config file, deletes that line, and re-runs. The new snapshot has zero findings and the alert closes. The old token retains privileges, the prior commit still contains it, and the scan's JSON report sits as a CI artifact with broad read permissions.
 
-Ba yêu cầu chưa đạt là SS-02 về scope lịch sử, SS-06 về báo cáo và SS-10 về xử lý quyền. Pipeline xanh chỉ cho biết lần quét mới không thấy mẫu trong scope đó; nó không chứng minh exposure và credential đã được khắc phục.
+Three unmet requirements are SS-02 on historical scope, SS-06 on reporting, and SS-10 on privilege handling. A green pipeline only shows the new scan saw no patterns in that scope; it does not prove exposure and credentials were remediated.
 
-Cách xử lý cần gắn owner token để thu hồi quyền, xác minh giá trị cũ, đánh giá hoạt động trong thời gian phơi lộ, quản lý bản report và quyết định xử lý lịch sử/bản sao. Sau đó bổ sung ca hồi quy cho commit đã xóa ở HEAD, kiểm tra redaction của file report và tiêu chí đóng finding có bằng chứng quyền.
+Remediation must engage the token owner to revoke privileges, verify old value rejection, assess activity during exposure, manage report copies, and decide on history/copy cleanup. Afterward, add a regression case for commits deleted at HEAD, verify redaction of report files, and require privilege evidence for finding closure.
 
-Nếu muốn giảm cảnh báo cũ bằng baseline, nhóm vẫn phải giữ hồ sơ xử lý credential thực. Baseline chỉ thay cách trình bày hoặc so sánh finding; nó không thay quyết định an toàn cho quyền đang tồn tại.
+If using a baseline to reduce old alerts, the team must still retain handling records for real credentials. Baselines only alter presentation or diff comparison; they do not substitute for safety decisions on active privileges.
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-check questions
 
-1. Một pipeline báo `0 findings` sau timeout. Hãy viết hợp đồng kết quả tách trạng thái thực thi, coverage và phát hiện.
-2. Hook quét working tree nhưng commit dùng index. Cần ca nghiệm thu nào để phát hiện hai nội dung không giống nhau?
-3. Một generic password không có validity check. Thiết kế triage cần làm gì để không coi unsupported là false positive?
-4. Report có nguyên token nhưng chỉ được lưu trong artifact CI private. Cần xác định những quyền, thời hạn và đường rò rỉ nào?
-5. Baseline loại toàn bộ finding cũ khỏi kết quả PR. Cần bằng chứng nào để biết credential cũ đã được khắc phục thật?
-6. Sau rotate, token cũ vẫn còn hiệu lực hoặc đã tạo session con. Hãy viết lại tiêu chí đóng hồ sơ để bao phủ quyền phát sinh theo khả năng provider.
+1. A pipeline reports `0 findings` after a timeout. Write a result contract separating execution status, coverage, and findings.
+2. A hook scans the working tree while commits use the index. Which acceptance case detects mismatched content?
+3. A generic password lacks validity checks. What must triage design do to avoid treating unsupported as false positive?
+4. A report contains raw tokens inside a private CI artifact. Which permissions, retention, and leak paths must be defined?
+5. A baseline filters all legacy findings from PR results. What evidence shows legacy credentials were genuinely remediated?
+6. After rotation, an old token stays valid or spawned child sessions. Rewrite incident closure criteria to cover derived privileges per provider capability.
 
-Mỗi câu trả lời cần nối được **rủi ro → phạm vi và detector → chốt thực thi → finding được bảo vệ → owner xử lý → bằng chứng thu hồi và phục hồi**. Chuỗi này giúp secret scanning trở thành yêu cầu bảo mật có thể vận hành trong vòng đời phát triển.
+Each answer should connect **risk → scope and detectors → enforcement gates → protected findings → handling owner → revocation and recovery evidence**. This chain turns secret scanning into an operational security requirement in the development lifecycle.

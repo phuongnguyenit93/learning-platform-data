@@ -1,10 +1,10 @@
 # Implicit flow and why it is discouraged
 
-## 1. Tình huống mở đầu: access token xuất hiện trong URL của trình duyệt
+## 1. Opening scenario: an access token appears in the browser URL
 
-Một ứng dụng Single-Page Application (SPA) cũ dùng OAuth 2.0 để đọc đơn hàng. Khi người dùng bấm **Đăng nhập/Kết nối tài khoản**, ứng dụng chuyển trình duyệt tới authorization server (AS) và yêu cầu `response_type=token`.
+A legacy Single-Page Application (SPA) uses OAuth 2.0 to read orders. When the user clicks **Sign in / Connect Account**, the application redirects the browser to the authorization server (AS) requesting `response_type=token`.
 
-Sau khi người dùng đăng nhập và chấp thuận quyền, AS redirect browser về:
+After the user signs in and consents to permissions, the AS redirects the browser back to:
 
 ```text
 https://client.example.com/callback
@@ -14,74 +14,74 @@ https://client.example.com/callback
   &state=<original_state>
 ```
 
-Phần từ dấu `#` trở đi được gọi là **URI fragment**. JavaScript tại `client.example.com` có thể đọc fragment để lấy access token rồi gọi Orders API.
+Everything from `#` onward is called the **URI fragment**. JavaScript at `client.example.com` can read the fragment to extract the access token and call the Orders API.
 
-Luồng này từng được gọi là **OAuth 2.0 Implicit Grant**, hay ngắn gọn là *implicit flow*. Điểm khác biệt quan trọng: **access token được trả trực tiếp trong authorization response qua browser/front channel**. Không có bước client dùng một authorization code ngắn hạn kết hợp PKCE verifier để đổi token tại token endpoint.
+This flow was historically called the **OAuth 2.0 Implicit Grant**, or simply the *implicit flow*. The critical difference is: **the access token is returned directly in the authorization response over the browser/front channel**. There is no step where the client uses a short-lived authorization code together with a PKCE verifier to exchange for tokens at the token endpoint.
 
-Nếu token là **bearer token** và bị mã độc XSS, browser extension, URL handling sai hoặc code bên thứ ba lấy được, kẻ tấn công có thể dùng token đó để gọi resource server trong giới hạn scope/audience và thời hạn. Việc access token là JWT có chữ ký hợp lệ **không ngăn người khác dùng lại chuỗi bearer bị đánh cắp**.
+If the token is a **bearer token** and is captured by XSS malware, a browser extension, faulty URL handling, or third-party code, an attacker can use that token to call the resource server within its scope/audience and lifetime. Even if the access token is a validly signed JWT, that **does not prevent someone else from replaying the stolen bearer string**.
 
-> **Kết luận sớm:** Với ứng dụng OAuth mới, **không nên chọn implicit grant**. Nên sử dụng **Authorization Code + PKCE** (và khi phù hợp, BFF/backend quản lý token) để tránh việc trả access token trực tiếp qua authorization response. Cách mới cũng cần phòng chống XSS, bảo vệ token, xác minh callback và phân quyền API; PKCE không phải giải pháp cho mọi rủi ro.
+> **Early conclusion:** For new OAuth applications, **do not choose the implicit grant**. Use **Authorization Code + PKCE** (and where appropriate, a BFF/backend managing tokens) to avoid returning access tokens directly in the authorization response. The modern approach still requires XSS defenses, token protection, callback validation, and API authorization; PKCE does not solve every risk on its own.
 
-Bài thuộc chương **OAuth2 flows** của module `SECURITY_TOKEN_SECURITY_FUNDAMENTALS`. Nội dung giải thích cách implicit flow hoạt động, vì sao bị khuyến nghị tránh sử dụng, sự khác biệt với OIDC implicit/hybrid, và cách di chuyển an toàn sang OAuth 2.0/OIDC hiện đại. Các khái niệm đi kèm là JWT, opaque token, access/refresh token, issuer, scope, audience, vòng đời cấp phát–xác minh–thu hồi, và phòng chống token bị lấy cắp hoặc phát lại.
+This lesson belongs to the **OAuth2 flows** chapter of the `SECURITY_TOKEN_SECURITY_FUNDAMENTALS` module. It explains how the implicit flow works, why it is discouraged, how it differs from OIDC implicit/hybrid flows, and how to migrate safely to modern OAuth 2.0/OIDC. Accompanying concepts include JWTs, opaque tokens, access/refresh tokens, issuer, scope, audience, the issuance–verification–revocation lifecycle, and preventing token theft or replay.
 
-## 2. Mục tiêu học tập
+## 2. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Diễn giải `response_type=token` và phân biệt authorization endpoint với token endpoint.
-2. Mô tả chính xác **URL fragment** được browser xử lý như thế nào, tránh khẳng định sai rằng fragment luôn gửi tới web server.
-3. Chỉ ra rủi ro của access token nằm trong **front channel**, đặc biệt khi là bearer token.
-4. Giải thích vì sao implicit flow **không hỗ trợ cơ chế trao đổi authorization code gắn PKCE**.
-5. Hiểu rằng OAuth 2.0 implicit grant **không được cấp refresh token** theo RFC 6749.
-6. Phân biệt OAuth implicit grant và các response types **OIDC implicit/hybrid**.
-7. Thiết kế **Authorization Code + PKCE** cho SPA, native client hoặc BFF đúng ranh giới.
-8. Tạo checklist migration và ma trận kiểm thử cho các ứng dụng còn sử dụng implicit flow.
+1. Interpret `response_type=token` and distinguish the authorization endpoint from the token endpoint.
+2. Accurately describe how **URL fragments** are handled by browsers, avoiding the false claim that fragments are always sent to the web server.
+3. Identify the risks of placing access tokens in the **front channel**, especially as bearer tokens.
+4. Explain why the implicit flow **cannot support a PKCE-bound authorization code exchange**.
+5. Understand that the OAuth 2.0 implicit grant **must not issue a refresh token** per RFC 6749.
+6. Distinguish the OAuth implicit grant from **OIDC implicit/hybrid** response types.
+7. Design **Authorization Code + PKCE** cleanly across SPAs, native clients, or BFFs.
+8. Create a migration checklist and test matrix for applications still using the implicit flow.
 
-## 3. Nhắc lại các vai trò trong OAuth 2.0
+## 3. Reviewing the roles in OAuth 2.0
 
-| Vai trò | Chức năng | Ví dụ |
+| Role | Function | Example |
 | --- | --- | --- |
-| **Resource owner** | Bên có quyền cho phép truy cập resource theo chính sách | Người dùng sở hữu đơn hàng |
-| **Client** | Ứng dụng yêu cầu và sử dụng quyền được cấp | Web SPA hoặc BFF |
-| **Authorization server (AS)** | Xử lý authorization request và cấp token theo grant/policy | `https://auth.example.com` |
-| **Resource server (RS)** | API xác minh access token và quyền trên dữ liệu | Orders API |
+| **Resource owner** | Party authorized to grant resource access under policy | User who owns the orders |
+| **Client** | Application requesting and exercising granted permissions | Web SPA or BFF |
+| **Authorization server (AS)** | Processes authorization requests and issues tokens per grant/policy | `https://auth.example.com` |
+| **Resource server (RS)** | API verifying access tokens and data permissions | Orders API |
 
-Browser là **user agent** tham gia điều hướng, không tự động là một resource server hoặc một authorization server. Với SPA thuần, phần lớn mã OAuth client chạy trong browser nên đây là **public client**: không thể coi client secret nhúng vào JavaScript là bí mật.
+The browser is the **user agent** mediating navigation, not automatically a resource server or authorization server. In a pure SPA, most OAuth client code runs inside the browser, making it a **public client**: a client secret embedded in JavaScript can never be treated as confidential.
 
-Phải phân biệt:
+Be sure to distinguish:
 
-- **Authorization endpoint**, thường `/authorize`: nơi browser được chuyển tới để tương tác đăng nhập/consent và nhận authorization response.
-- **Token endpoint**, thường `/token`: nơi client thực hiện token request theo grant hợp lệ; chẳng hạn đổi authorization code kèm PKCE verifier để lấy access token.
-- **Resource endpoint**: API nghiệp vụ nhận access token đúng audience.
+- **Authorization endpoint**, typically `/authorize`: where the browser navigates for login/consent interaction and receives the authorization response.
+- **Token endpoint**, typically `/token`: where the client sends a token request under a valid grant, such as exchanging an authorization code with a PKCE verifier for an access token.
+- **Resource endpoint**: business API receiving an access token with the right audience.
 
-Tên URL thực tế do AS công bố qua metadata hoặc cấu hình tin cậy; `/authorize` và `/token` chỉ là ví dụ phổ biến.
+Actual URL names are published by the AS via metadata or trusted configuration; `/authorize` and `/token` are simply common conventions.
 
-## 4. OAuth 2.0 implicit grant hoạt động thế nào?
+## 4. How does the OAuth 2.0 implicit grant work?
 
-### 4.1. Authorization request với `response_type=token`
+### 4.1. Authorization request with `response_type=token`
 
-Theo mô hình OAuth 2.0 gốc (RFC 6749), client khởi tạo browser navigation tới AS:
+Under the original OAuth 2.0 specification (RFC 6749), the client initiates a browser navigation to the AS:
 
 ```http
 GET /authorize?response_type=token&client_id=orders-spa&redirect_uri=https%3A%2F%2Fclient.example.com%2Fcallback&scope=orders%3Aread&state=<random_state> HTTP/1.1
 Host: auth.example.com
 ```
 
-Giải thích các thành phần:
+Parameter breakdown:
 
-| Tham số | Ý nghĩa | Cần chú ý |
+| Parameter | Meaning | What to watch out for |
 | --- | --- | --- |
-| `response_type=token` | Yêu cầu access token ngay từ authorization endpoint | Dấu hiệu cốt lõi của OAuth implicit grant |
-| `client_id` | Định danh client đã đăng ký | Không phải client secret |
-| `redirect_uri` | URI callback của client | AS phải kiểm tra URI đã đăng ký chặt chẽ |
-| `scope` | Phạm vi client yêu cầu | AS không phải cấp nguyên mọi quyền được xin |
-| `state` | Liên kết authorization response với transaction/session của client | Chống callback CSRF và response injection khi dùng đúng |
+| `response_type=token` | Requests an access token immediately from the authorization endpoint | Defining hallmark of the OAuth implicit grant |
+| `client_id` | Registered client identifier | Not a client secret |
+| `redirect_uri` | Client callback URI | AS must strictly validate against registered URIs |
+| `scope` | Permissions requested by the client | AS does not have to grant everything requested |
+| `state` | Links the authorization response to the client's transaction/session | Mitigates callback CSRF and response injection when used properly |
 
-`<random_state>` chỉ là placeholder minh họa. Trong hệ thống thật, giá trị phải được tạo khó đoán, gắn với browser session và xác minh ở callback.
+`<random_state>` is only an illustrative placeholder. In real systems, the value must be unpredictably generated, bound to the browser session, and verified at callback.
 
-### 4.2. AS tương tác người dùng rồi redirect token
+### 4.2. AS interacts with the user, then redirects the token
 
-Sau khi AS xác thực người dùng và đánh giá grant, client, resource và consent, AS có thể trả:
+After authenticating the user and evaluating the grant, client, resource, and consent, the AS may return:
 
 ```http
 HTTP/1.1 302 Found
@@ -89,28 +89,28 @@ Location: https://client.example.com/callback#access_token=<token>&token_type=Be
 Cache-Control: no-store
 ```
 
-Phản hồi thuộc **authorization endpoint**, chứ không phải JSON response tại token endpoint. Ví dụ đơn giản giả định AS cấp bearer access token cho Orders API; token vẫn phải có scope, audience, thời hạn và các điều kiện tương ứng theo kiến trúc.
+This response comes from the **authorization endpoint**, not a JSON response at the token endpoint. The simplified example assumes the AS issues a bearer access token for the Orders API; the token still needs proper scope, audience, lifetime, and architectural constraints.
 
-**Một chi tiết rất quan trọng:** Trong request HTTP tiếp theo tới `client.example.com`, browser **không gửi URI fragment** như một phần request-target. Thông thường server nhận đường dẫn `/callback`, còn fragment nằm trong URL phía user agent và có thể được JavaScript của trang đọc qua `window.location.hash`.
+**A crucial detail:** In the subsequent HTTP request to `client.example.com`, the browser **does not send the URI fragment** as part of the request-target. Typically the server receives only `/callback`, while the fragment stays in the user agent's URL where page JavaScript can read it via `window.location.hash`.
 
-Vì vậy không nên nói “token trong fragment luôn tự động bị gửi tới web server, proxy hoặc Referer”. Rủi ro thực tế nằm ở việc **token hiện diện trong browser/front channel** và có thể bị code chạy tại client origin, extension, URL handling, history, telemetry, một số chuyển hướng hoặc cơ chế khác xử lý/làm lộ.
+Therefore, never say "a token in the fragment is always automatically sent to the web server, proxies, or `Referer`." The real risk is that **the token is present in the browser/front channel** and can be accessed or leaked by same-origin scripts, extensions, URL handling, browser history, telemetry, certain redirects, or other client-side mechanisms.
 
-### 4.3. SPA lấy token rồi gọi API
+### 4.3. SPA extracts the token and calls the API
 
-Một ứng dụng legacy có thể làm:
+A legacy application might do:
 
 ```javascript
-// CHỈ minh họa hành vi legacy, KHÔNG phải hướng dẫn triển khai OAuth mới.
+// Illustrates legacy behavior ONLY — NOT guidance for new OAuth implementations.
 const fragment = new URLSearchParams(window.location.hash.slice(1));
 const accessToken = fragment.get("access_token");
 const returnedState = fragment.get("state");
 
-// Legacy client cần kiểm tra state, token type, transaction, ...
-// Không sử dụng fragment/accessToken chưa kiểm tra làm bằng chứng tin cậy.
-// Không log hoặc gửi accessToken tới URL khác.
+// Legacy client must still check state, token type, transaction, etc.
+// Never treat an unverified fragment/accessToken as proof of trust.
+// Never log or send accessToken to other URLs.
 ```
 
-Sau khi lấy token, client gọi:
+After extracting the token, the client calls:
 
 ```http
 GET /orders HTTP/1.1
@@ -118,119 +118,119 @@ Host: orders-api.example.com
 Authorization: Bearer <access_token>
 ```
 
-Orders API phải **xác minh token độc lập**: chữ ký JWT hoặc introspection đáng tin, issuer, audience, thời hạn, token type/profile, scope và quyền trên bản ghi. Việc user bấm “Cho phép” ở AS **không tự thay thế authorization tại resource server**.
+The Orders API must **verify the token independently**: JWT signature or trusted introspection, issuer, audience, expiration, token type/profile, scope, and record-level permissions. The user clicking "Allow" at the AS **does not replace authorization at the resource server**.
 
-### 4.4. Sơ đồ luồng implicit
+### 4.4. Implicit flow diagram
 
 ```mermaid
 sequenceDiagram
-    actor U as Người dùng
+    actor U as User
     participant B as Browser / SPA
     participant AS as Authorization Server
     participant API as Orders API
-    U->>B: Chọn đăng nhập hoặc kết nối
+    U->>B: Select sign in or connect
     B->>AS: GET /authorize?response_type=token&...
-    AS->>U: Đăng nhập, consent nếu cần
-    U-->>AS: Hoàn thành tương tác
+    AS->>U: Login, consent if needed
+    U-->>AS: Complete interaction
     AS-->>B: Redirect callback#access_token=AT0&state=...
-    Note over B: JavaScript thấy fragment có AT0
-    B->>B: Kiểm tra state, xử lý AT0
+    Note over B: JavaScript sees fragment containing AT0
+    B->>B: Check state, handle AT0
     B->>API: Authorization: Bearer AT0
-    API->>API: Kiểm tra issuer, audience, exp, scope, quyền
-    API-->>B: Trả dữ liệu nếu hợp lệ
+    API->>API: Verify issuer, audience, exp, scope, permissions
+    API-->>B: Return data if valid
 ```
 
-**Điểm thiếu trong sơ đồ:** Không có bước `authorization_code + code_verifier -> /token`. Chính sự khác biệt này khiến implicit flow không có cách áp dụng **PKCE cho bước đổi authorization code**, và access token được chuyển qua browser response.
+**What is missing from the diagram:** There is no `authorization_code + code_verifier -> /token` step. This structural absence means the implicit flow has no way to apply **PKCE to an authorization code exchange**, and the access token travels through the browser response.
 
-## 5. Vì sao implicit từng phổ biến?
+## 5. Why was implicit once popular?
 
-Khi OAuth 2.0 được công bố (RFC 6749, 2012), nhiều ứng dụng JavaScript chạy hoàn toàn trong browser gặp các giới hạn thực tế:
+When OAuth 2.0 was published (RFC 6749, 2012), JavaScript applications running entirely in browsers faced practical constraints:
 
-- SPA là public client, không giữ được client secret phía server.
-- Browser-based HTTP request tới token endpoint khác origin và hỗ trợ CORS chưa được các AS triển khai nhất quán.
-- Lập trình viên muốn nhận token chỉ bằng một lần redirect, không cần bước đổi code ở token endpoint.
-- Kiến trúc frontend thường tránh duy trì backend chỉ để xử lý OAuth.
+- SPAs are public clients unable to hold a server-side client secret.
+- Cross-origin browser HTTP calls to a token endpoint and CORS support were not consistently implemented by ASes.
+- Developers wanted tokens in a single redirect without a token endpoint code-exchange step.
+- Frontend architectures often avoided maintaining a backend solely for OAuth handling.
 
-Vì vậy, implicit grant được thiết kế như một cách tối giản để đưa access token trực tiếp tới user agent/client.
+Thus, the implicit grant was designed as a minimalist shortcut to deliver access tokens directly to the user agent/client.
 
-**Bối cảnh hiện nay đã khác:** Authorization Code + PKCE được hỗ trợ rộng rãi, token endpoints có thể hỗ trợ CORS khi dành cho browser-based clients, và các kiến trúc BFF/token-mediating backend đã rõ hơn. Giá trị thuận tiện lịch sử không còn đủ bù cho rủi ro của việc phát access token qua authorization response.
+**The modern context has changed:** Authorization Code + PKCE is widely supported, token endpoints can enable CORS for browser-based clients when appropriate, and BFF/token-mediating backend patterns are well established. Historical convenience no longer outweighs the risk of issuing access tokens via authorization responses.
 
-### 5.1. “Deprecated” hay “discouraged”?
+### 5.1. "Deprecated" or "discouraged"?
 
-Cần dùng ngôn ngữ chính xác:
+Use precise terminology:
 
-- **RFC 6749** vẫn là tài liệu gốc mô tả implicit grant.
-- **OAuth 2.0 Security Best Current Practice (RFC 9700)** khuyến nghị clients **không sử dụng implicit grant và các response types phát access token trong authorization response**.
-- Các nền tảng mới thường hướng tới **Authorization Code + PKCE**, nhưng tình trạng hỗ trợ/loại bỏ implicit khác nhau giữa AS và hệ thống legacy.
-- Một số đặc tả **OIDC implicit/hybrid** vẫn tồn tại về mặt giao thức; điều đó không đồng nghĩa nên chọn chúng cho ứng dụng mới.
+- **RFC 6749** remains the original specification describing the implicit grant.
+- **OAuth 2.0 Security Best Current Practice (RFC 9700)** recommends that clients **do not use the implicit grant or other response types that return access tokens in the authorization response**.
+- Newer platforms favor **Authorization Code + PKCE**, though support or removal of implicit varies across ASes and legacy systems.
+- Some **OIDC implicit/hybrid** specifications still exist at the protocol level; that does not mean they should be chosen for new applications.
 
-Không nói một cách tuyệt đối “mọi server trên thế giới đã cấm response_type=token” hoặc “mọi implicit token chắc chắn bị đánh cắp”. Lý do tránh dùng là **thiết kế có bề mặt lộ token lớn hơn và thiếu các lớp ràng buộc code exchange hiện đại**.
+Avoid absolute claims like "every server in the world has banned `response_type=token`" or "every implicit token will inevitably be stolen." The reason to avoid it is its **larger token-exposure surface and lack of modern code-exchange binding layers**.
 
-## 6. Rủi ro chính: access token đi qua front channel
+## 6. Primary risk: the access token travels through the front channel
 
-### 6.1. Front channel là vùng khó kiểm soát trọn vẹn
+### 6.1. The front channel is hard to fully lock down
 
-Authorization response đi qua browser, nơi có thể chạy:
+An authorization response passes through the browser, where all of the following may execute:
 
-- JavaScript của chính SPA.
-- Code của thư viện thứ ba được nhúng.
-- Các extension có quyền truy cập trang.
-- Công cụ ghi lại hành vi hoặc telemetry nếu được cấp quyền/triển khai sai.
-- Logic chuyển hướng, callback và quản lý URL do ứng dụng viết.
+- The SPA's own JavaScript.
+- Embedded third-party library code.
+- Browser extensions with page access.
+- Session-recording or telemetry tools if misconfigured or overly privileged.
+- Application-written redirect, callback, and URL-management logic.
 
-Access token bearer là **credential có giá trị sử dụng trực tiếp**. Ai có token có thể thử trình ở đúng resource server và phạm vi mà nó được cấp, trừ khi có ràng buộc bên gửi/biện pháp khác.
+A bearer access token is a **directly usable credential**. Anyone possessing it can try presenting it to the matching resource server within its granted scope and lifetime unless sender constraints or other controls apply.
 
-Khi AS trả access token thẳng tới fragment, client phải đặt credential có giá trị sử dụng **vào môi trường front channel** chỉ để hoàn thành bước authorization.
+When the AS returns the access token directly in the fragment, the client forces a live credential **into the front-channel environment** merely to complete authorization.
 
-### 6.2. URL fragment không phải HTTP header hay query
+### 6.2. URL fragments differ from HTTP headers and query strings
 
-Phân biệt:
+Distinguish them clearly:
 
-| Vị trí | Browser thường truyền thế nào? | Khả năng lộ |
+| Location | How the browser normally transmits it | Exposure vectors |
 | --- | --- | --- |
-| **URL fragment** `#access_token=...` | Không thuộc request-target HTTP gửi tới server đích | JavaScript, URL bar/history, extension, xử lý URL/chuyển hướng sai |
-| **Query string** `?access_token=...` | Nằm trong request target gửi tới server | Server/proxy logs, history, cache, analytics, Referrer theo policy |
-| **Authorization header** | Browser/HTTP client gửi tới API đích | Proxy/server logs nếu không redact, network nếu không TLS, script nếu token JS giữ |
-| **Request body** | Truyền theo request tới endpoint | Server logs/tracing nếu cấu hình sai, TLS/body policy |
-| **HttpOnly session cookie** | Browser tự gửi tới origin/path phù hợp | CSRF/session abuse; JS không đọc qua document.cookie nhưng vẫn có thể kích hoạt request |
+| **URL fragment** `#access_token=...` | Excluded from the HTTP request-target sent to the destination server | JavaScript, URL bar/history, extensions, faulty URL/redirect handling |
+| **Query string** `?access_token=...` | Included in the request-target sent to the server | Server/proxy logs, history, caches, analytics, `Referer` per policy |
+| **Authorization header** | Sent by browser/HTTP client to the target API | Proxy/server logs if unredacted, network without TLS, scripts if token held in JS |
+| **Request body** | Sent in the request payload to an endpoint | Server logs/tracing if misconfigured, TLS/body policies |
+| **HttpOnly session cookie** | Browser sends automatically to matching origin/path | CSRF/session abuse; JS cannot read via `document.cookie` yet can still trigger requests |
 
-**Không được nói fragment luôn xuất hiện trong Referer header:** fragment thông thường bị loại khỏi HTTP request và Referer. Dù vậy, việc URL fragment được giữ trong browser hoặc bị **chương trình chủ động sao chép** sang nơi khác vẫn có thể dẫn tới lộ token.
+**Never claim fragments always appear in the `Referer` header:** browsers normally strip fragments from HTTP requests and `Referer`. Even so, having the fragment remain in browser state or get **actively copied by code** elsewhere still leaks tokens.
 
-### 6.3. XSS tại callback là kịch bản đặc biệt nguy hiểm
+### 6.3. XSS at the callback is especially dangerous
 
-Nếu trang callback có lỗ hổng XSS, code độc hại có thể đọc `window.location.hash` trong khi access token còn ở đó:
+If the callback page has an XSS vulnerability, malicious code can read `window.location.hash` while the access token is sitting there:
 
 ```text
 AS redirect -> https://client.example.com/callback#access_token=AT0
 
 Browser loads callback page
-  -> trusted client JS đọc fragment
-  -> injected JS cũng có thể đọc fragment
-  -> attacker lấy bearer AT0
-  -> thử gọi Orders API tới khi token bị từ chối
+  -> trusted client JS reads fragment
+  -> injected JS can also read fragment
+  -> attacker captures bearer AT0
+  -> attempts to call Orders API until token is rejected
 ```
 
-Khi dùng Authorization Code + PKCE, callback chủ yếu nhận **code**, và code bị đánh cắp riêng lẻ khó đổi token nếu thiếu verifier. Với SPA có XSS chạy cùng origin, kẻ tấn công vẫn có thể tìm cách truy cập verifier hoặc token mới, nên **PKCE giảm một lớp rủi ro nhưng không giải quyết XSS hoàn toàn**.
+With Authorization Code + PKCE, the callback receives primarily a **code**, which is hard to exchange on its own without the verifier. If an SPA suffers same-origin XSS, the attacker may still try accessing the verifier or newly fetched tokens, so **PKCE mitigates one layer of risk without completely solving XSS**.
 
-### 6.4. Third-party script và browser extension
+### 6.4. Third-party scripts and browser extensions
 
-Một thư viện analytics hoặc widget được tải trong cùng page context có thể có mức quyền JavaScript lớn. Nếu nó bị xâm nhập hoặc triển khai thiếu kiểm soát, token trong fragment/bộ nhớ có thể bị truy cập.
+An analytics library or widget loaded into the same page context can wield broad JavaScript access. If compromised or loosely controlled, tokens in the fragment or memory can be accessed.
 
-Các biện pháp như CSP, quản lý dependency và Trusted Types giúp giảm một số đường tấn công, nhưng **đưa access token qua fragment vẫn làm token xuất hiện trực tiếp tại browser callback**.
+Controls such as CSP, dependency governance, and Trusted Types reduce some attack paths, yet **delivering access tokens via the fragment still exposes the token directly at the browser callback**.
 
-### 6.5. Redirect handling và fragment leakage
+### 6.5. Redirect handling and fragment leakage
 
-Một callback có open redirect, redirect không đúng thứ tự hoặc code sao chép toàn bộ `window.location.href` sang đích khác có thể làm lộ fragment.
+A callback with an open redirect, misordered redirects, or code copying `window.location.href` wholesale to another target can leak the fragment.
 
-Cần hiểu rõ: **không phải mọi HTTP redirect tự động gửi fragment tới bất kỳ server nào**. Tuy nhiên, có các vấn đề về **fragment inheritance trong một số chuỗi redirect** và việc ứng dụng tự dựng URL đích có fragment/query. Vì vậy đừng đặt credential trong URL và đừng trông cậy một chuỗi redirect phức tạp sẽ luôn bảo vệ nó.
+Keep this nuanced: **not every HTTP redirect automatically forwards fragments to arbitrary servers**. However, **fragment inheritance across certain redirect chains** and application logic that builds destination URLs with fragments/queries pose real risks. Never put credentials in URLs and never rely on complex redirect chains to keep them safe.
 
-Callback cần hạn chế open redirect, sử dụng Referrer-Policy phù hợp, không gửi callback URL chứa token vào analytics và tránh lưu/hiển thị URI nguyên vẹn.
+Callbacks must prevent open redirects, set appropriate `Referrer-Policy`, keep token-bearing callback URLs out of analytics, and avoid storing or rendering full URIs.
 
-## 7. Bearer token bị lộ có thể được dùng lại
+## 7. A leaked bearer token can be replayed
 
-### 7.1. Chữ ký JWT đúng không ngăn token theft
+### 7.1. A valid JWT signature does not stop token theft
 
-Giả sử access token JWT chứa:
+Suppose a JWT access token contains:
 
 ```json
 {
@@ -242,168 +242,168 @@ Giả sử access token JWT chứa:
 }
 ```
 
-Khi Orders API kiểm tra chữ ký thành công, nó biết token phù hợp với issuer và chưa bị sửa theo key/profile. Nhưng với **bearer token**, API không tự biết người trình token có phải đúng browser ban đầu hay không.
+When the Orders API verifies the signature successfully, it knows the token came from the issuer and was not tampered with per key/profile. Yet for a **bearer token**, the API cannot automatically tell whether the presenter is the original browser.
 
-Kẻ tấn công giữ một bản sao có thể:
+An attacker holding a copy can:
 
-1. Trình token tới Orders API có audience khớp.
-2. Đọc dữ liệu trong phạm vi `orders:read` nếu API không có lớp ngăn khác.
-3. Tiếp tục cho tới khi `exp` đến hoặc token bị vô hiệu theo cơ chế thu hồi.
+1. Present the token to the Orders API matching the audience.
+2. Read data permitted by `orders:read` unless another layer stops them.
+3. Continue until `exp` is reached or the token is invalidated by a revocation mechanism.
 
-**JWT vs opaque không quyết định bearer replay:** opaque token bị sao chép cũng có thể bị dùng tương tự nếu resource server introspection chấp nhận nó. Định dạng không thay thế sender-constraining.
+**JWT vs. opaque does not determine bearer replay:** a copied opaque token can likewise be replayed if resource server introspection accepts it. Token format is no substitute for sender-constraining.
 
-### 7.2. Access token đúng audience vẫn cần quyền nghiệp vụ
+### 7.2. An access token with the right audience still needs business authorization
 
-Dù token hợp lệ, resource server vẫn cần xác minh:
+Even with a valid token, the resource server must still check:
 
-- Token dành cho **đúng API** theo `aud`/resource binding.
-- Token có đủ `scope` cho hành động.
-- Chủ thể/client có quyền **hiện hành** trên tenant/bản ghi.
-- Trạng thái tài khoản, grant hoặc token có bị thu hồi theo chính sách không.
-- DPoP/mTLS proof nếu access token được ràng buộc khóa.
+- Token targets the **right API** via `aud`/resource binding.
+- Token holds sufficient `scope` for the operation.
+- Principal/client holds **current** rights on the tenant/record.
+- Account, grant, or token has not been revoked per policy.
+- DPoP/mTLS proof if the access token is key-bound.
 
-Giảm token TTL và scope/audience giúp hạn chế hậu quả nếu token lộ, nhưng không chữa được nhược điểm **đưa token ngay qua front channel**.
+Shortening token TTLs and narrowing scopes/audiences limits blast radius after leakage, but does not cure the flaw of **delivering the token straight through the front channel**.
 
-## 8. Thiếu bước code exchange: PKCE không áp dụng như thế nào?
+## 8. Missing code exchange: why PKCE does not apply here
 
-### 8.1. PKCE bảo vệ một authorization code
+### 8.1. PKCE protects an authorization code
 
-Trong Authorization Code + PKCE:
+In Authorization Code + PKCE:
 
 ```text
-Client tạo code_verifier bí mật cho một transaction
-  -> tính code_challenge = BASE64URL(SHA256(ASCII(verifier)))
-  -> gửi challenge tới /authorize
-  -> nhận authorization code ở callback
-  -> gửi code + verifier tới /token
-  -> AS kiểm tra verifier trước khi cấp token
+Client generates secret code_verifier for one transaction
+  -> computes code_challenge = BASE64URL(SHA256(ASCII(verifier)))
+  -> sends challenge to /authorize
+  -> receives authorization code at callback
+  -> sends code + verifier to /token
+  -> AS verifies verifier before issuing tokens
 ```
 
-PKCE giảm rủi ro **authorization code bị chặn** rồi được đổi bởi bên không giữ verifier. Nó cũng giúp bảo vệ một số lớp tấn công tiêm/chuyển đổi code khi được kết hợp đúng với transaction binding và issuer/redirect validation.
+PKCE reduces the risk of an **intercepted authorization code** being redeemed by a party lacking the verifier. It also helps mitigate certain code-injection/substitution attacks when properly combined with transaction binding and issuer/redirect validation.
 
-### 8.2. Implicit không có code để ràng buộc PKCE
+### 8.2. Implicit has no code to bind with PKCE
 
-Trong OAuth implicit grant:
+In the OAuth implicit grant:
 
 ```text
 /authorize?response_type=token
-  -> AS trả ngay access_token ở redirect fragment
-  -> không có authorization_code để gửi tới /token
-  -> không có bước /token kiểm tra code_verifier
+  -> AS returns access_token immediately in redirect fragment
+  -> no authorization_code to send to /token
+  -> no /token step verifying code_verifier
 ```
 
-Do đó, không thể “bật PKCE” trên `response_type=token` và kỳ vọng nó có tác dụng **như trong authorization code grant**. Một AS có thể chấp nhận thêm tham số PKCE trong một request tùy biến, nhưng **không làm thay đổi bản chất implicit token delivery** nếu access token vẫn được phát qua authorization response.
+Consequently, you cannot simply "turn on PKCE" for `response_type=token` and expect it to work **as it does in the authorization code grant**. An AS might accept extra PKCE parameters in a custom request, but **that does not change the implicit delivery nature** if the access token is still returned in the authorization response.
 
-### 8.3. Client authentication cũng không phải phép màu
+### 8.3. Client authentication is no magic bullet either
 
-Trong Authorization Code flow của confidential client, token endpoint có thể xác thực client. SPA thuần là public client nên thường **không giữ client secret** và dựa trên PKCE cùng các ràng buộc khác.
+In a confidential client's Authorization Code flow, the token endpoint authenticates the client. A pure SPA is a public client, so it normally **cannot hold a client secret** and relies on PKCE alongside other bindings.
 
-Không nói “Code + PKCE an toàn vì chắc chắn client luôn xác thực bằng secret”. Lợi ích chính so với implicit là **token không nằm trong authorization response** và code exchange có **verifier binding**, dù public client vẫn chịu rủi ro XSS và token storage.
+Do not say "Code + PKCE is safe because the client always authenticates with a secret." The primary advantages over implicit are that **tokens stay out of the authorization response** and code exchange enforces **verifier binding**, though public clients still face XSS and token-storage risks.
 
-## 9. Refresh token và giới hạn duy trì phiên
+## 9. Refresh tokens and session persistence limits
 
-Theo **RFC 6749**, authorization server **không được phát hành refresh token trong implicit grant**.
+Per **RFC 6749**, the authorization server **must not issue a refresh token in the implicit grant**.
 
-Lý do thực tiễn phù hợp với mô hình này: implicit trả access token ngay qua front channel; cấp refresh token dài hạn qua cùng đường sẽ làm tăng mạnh khả năng kẻ tấn công duy trì truy cập khi lấy được credential.
+The practical rationale aligns with the threat model: implicit returns the access token directly over the front channel; issuing long-lived refresh tokens over that same path would drastically amplify an attacker's ability to maintain persistent access from a stolen credential.
 
-Tuy nhiên, **không có refresh token không làm implicit trở thành an toàn**. Ứng dụng vẫn có thể lộ access token đang còn hạn; để duy trì phiên, client có thể cần yêu cầu authorization mới.
+Still, **lacking a refresh token does not make implicit safe**. Applications can still leak active access tokens; to sustain sessions, clients may have to trigger fresh authorization requests.
 
-### 9.1. “Silent renew” trong legacy SPA
+### 9.1. "Silent renew" in legacy SPAs
 
-Một số ứng dụng trước đây dùng **hidden iframe** tới authorization endpoint với `prompt=none` (trong OIDC) để lấy token mới dựa trên cookie phiên của AS.
+Some applications previously used a **hidden iframe** pointing to the authorization endpoint with `prompt=none` (in OIDC) to obtain fresh tokens using the AS's session cookie.
 
-Hạn chế:
+Limitations:
 
-- Third-party cookie restrictions và anti-tracking khiến silent renew bằng iframe không đáng tin trên nhiều môi trường.
-- Các cơ chế iframe/cross-site cần xem xét CSP, framing, cookie, CORS và CSRF riêng.
-- Nhận access token mới qua front channel lặp đi lặp lại vẫn không giải quyết nguy cơ token lộ.
-- Session/consent có thể đã hết hạn hoặc cần user interaction; AS phải trả lỗi phù hợp, không mặc nhiên luôn cấp lại.
+- Third-party cookie restrictions and anti-tracking defenses break iframe-based silent renew across many modern browsers.
+- Iframe/cross-site flows introduce separate CSP, framing, cookie, CORS, and CSRF considerations.
+- Repeatedly pulling fresh access tokens over the front channel still leaves front-channel exposure unresolved.
+- Sessions/consent may expire or require user interaction; the AS must return an appropriate error rather than silently re-issuing forever.
 
-**Không dùng sự bất tiện của silent renew làm lý do nhét refresh token vào fragment hoặc URL.** Trong kiến trúc hiện đại, Code + PKCE và chính sách RT rotation/sender-constraining (nếu được cấp) hoặc BFF thường phù hợp hơn.
+**Never cite the inconvenience of silent renew as an excuse to put refresh tokens in fragments or URLs.** In modern architectures, Code + PKCE with RT rotation/sender-constraining (when issued) or a BFF is far more suitable.
 
-### 9.2. Refresh token trong Code + PKCE
+### 9.2. Refresh tokens in Code + PKCE
 
-Khi dùng authorization code grant, AS **có thể** cấp refresh token tùy loại client, consent/grant và policy; không bắt buộc mọi code flow đều nhận RT.
+When using the authorization code grant, the AS **may** issue a refresh token depending on client type, consent/grant, and policy; not every code flow automatically receives an RT.
 
-Với public client được cấp RT, OAuth Security BCP yêu cầu cơ chế chống replay phù hợp, chẳng hạn:
+When a public client is issued an RT, the OAuth Security BCP requires appropriate anti-replay protections, such as:
 
 - **Refresh token rotation + reuse detection**.
-- **Sender-constrained refresh token** gắn với khóa/chứng chỉ theo profile.
+- **Sender-constrained refresh tokens** bound to a key/certificate per profile.
 
-Refresh token chỉ được gửi tới **token endpoint**, không đem tới Orders API hoặc authorization URL. Rotation giúp hạn chế quyền duy trì truy cập khi RT bị sao chép, nhưng không tự vô hiệu ngay mọi access token JWT còn hạn.
+Refresh tokens must go only to the **token endpoint**, never to the Orders API or authorization URLs. Rotation limits ongoing abuse of a copied RT, though it does not instantaneously invalidate already-issued unexpired JWT access tokens.
 
-## 10. State, nonce, issuer và callback vẫn phải kiểm tra
+## 10. State, nonce, issuer, and callbacks must still be checked
 
-Một câu trả lời dễ sai là: “Implicit có `state` thì đã an toàn”. `state` giải quyết một **vấn đề khác** với bảo vệ access token.
+A common wrong answer is: "Implicit already uses `state`, so it's secure." `state` solves a **different problem** from access token protection.
 
-### 10.1. State và authorization response injection
+### 10.1. State and authorization response injection
 
-Client tạo `state` ngẫu nhiên khó đoán, lưu gắn với transaction/browser session rồi so khớp khi callback quay lại.
+The client generates an unpredictable random `state`, stores it bound to the transaction/browser session, and matches it on callback.
 
-Nếu client bỏ qua state, attacker có thể đưa một authorization response do attacker khởi tạo vào browser của nạn nhân, gây **login CSRF, session confusion hoặc gắn nhầm token với account**.
+If the client skips `state`, an attacker can inject an attacker-initiated authorization response into the victim's browser, causing **login CSRF, session confusion, or attaching tokens to the wrong account**.
 
-Dù `state` được kiểm tra đúng, access token **vẫn tồn tại trong browser fragment**. `state` không mã hóa token, không ràng buộc token vào private key và không ngăn XSS đọc token.
+Even when `state` is verified properly, the access token **still sits in the browser fragment**. `state` does not encrypt the token, bind it to a private key, or stop XSS from reading it.
 
 ### 10.2. Authorization server mix-up
 
-Client có thể dùng nhiều AS. Nếu không ràng buộc authorization request với **issuer đã chọn**, callback từ AS khác có thể bị xử lý sai.
+A client may integrate multiple ASes. Without binding the authorization request to the **chosen issuer**, a callback from another AS can be misrouted.
 
-Trong flow mới, dùng transaction issuer binding và, khi hỗ trợ, **RFC 9207 issuer identification** trong authorization response hoặc cơ chế BCP tương đương. Không tự chọn token endpoint theo query/fragment callback chưa tin cậy.
+In modern flows, enforce transaction issuer binding and, where supported, **RFC 9207 issuer identification** in the authorization response or an equivalent BCP mechanism. Never pick the token endpoint from an untrusted callback query/fragment parameter.
 
-Implicit flow càng nên được loại bỏ trong kiến trúc nhiều AS thay vì bù bằng các điều kiện tùy biến không được kiểm chứng.
+Eliminating the implicit flow is even more important in multi-AS architectures rather than trying to patch around it with ad-hoc unverified checks.
 
 ### 10.3. OIDC nonce
 
-Trong các OIDC response types cụ thể, `nonce` ràng buộc ID token với authentication request và phải được xác minh theo OIDC. Nhưng nonce **không biến bearer access token được gửi qua fragment thành sender-constrained token**.
+In specific OIDC response types, `nonce` binds the ID token to the authentication request and must be verified per OIDC. However, `nonce` **does not turn a bearer access token sent in a fragment into a sender-constrained token**.
 
-Đừng lẫn:
+Keep these distinct:
 
-| Giá trị | Bên kiểm tra chính | Bảo vệ ranh giới nào? |
+| Value | Primary verifier | Which boundary does it protect? |
 | --- | --- | --- |
-| `state` | OAuth client ở callback | Request/response transaction, CSRF |
-| PKCE `code_verifier` | AS ở token endpoint | Authorization code exchange |
-| OIDC `nonce` | OIDC client khi xác minh ID token | Authentication request/ID token binding |
-| `iss` response | OAuth client khi hỗ trợ | AS mix-up |
-| `aud` access token | Resource server | Nơi token được phép sử dụng |
-| Sender constraint `cnf`/proof | RS/AS theo profile | Bằng chứng bên trình token sở hữu khóa |
+| `state` | OAuth client at callback | Request/response transaction, CSRF |
+| PKCE `code_verifier` | AS at token endpoint | Authorization code exchange |
+| OIDC `nonce` | OIDC client when validating ID token | Authentication request / ID token binding |
+| `iss` response | OAuth client when supported | AS mix-up |
+| Access token `aud` | Resource server | Where the token is permitted to be used |
+| Sender constraint `cnf`/proof | RS/AS per profile | Proof that the presenter possesses the bound key |
 
-## 11. Phân biệt OAuth implicit và OIDC implicit/hybrid
+## 11. Distinguishing OAuth implicit from OIDC implicit/hybrid
 
-Đây là chỗ thường gây nhầm nhất.
+This is one of the most frequent areas of confusion.
 
 ### 11.1. OAuth 2.0 implicit grant
 
-Đặc trưng:
+Characteristics:
 
 ```text
 response_type=token
-=> authorization response chứa access_token
-=> thường trong URL fragment
-=> không có authorization code exchange
+=> authorization response contains access_token
+=> typically in the URL fragment
+=> no authorization code exchange
 ```
 
-Đây là luồng mà RFC 9700 khuyên clients **không sử dụng**.
+This is the flow RFC 9700 recommends clients **not use**.
 
 ### 11.2. OIDC implicit flow
 
-OpenID Connect Core định nghĩa các implicit response types như:
+OpenID Connect Core defines implicit response types such as:
 
 ```text
 response_type=id_token
 response_type=id_token token
 ```
 
-- `id_token`: ID token có thể được trả qua front channel; **không phải access token**.
-- `id_token token`: cả ID token và access token có thể được trả qua front channel.
-- Các quy tắc OIDC về `nonce`, chữ ký, issuer, audience, thời hạn và token hash phải được thực thi theo response type/profile.
+- `id_token`: an ID token can be returned over the front channel; **it is not an access token**.
+- `id_token token`: both an ID token and an access token can be returned over the front channel.
+- OIDC rules covering `nonce`, signature, issuer, audience, timestamps, and token hashes must be enforced per response type/profile.
 
-**Không nói mọi OIDC implicit response đều nhất thiết chứa access token**: `response_type=id_token` không yêu cầu access token theo cách `id_token token` có.
+**Never claim every OIDC implicit response necessarily carries an access token:** `response_type=id_token` does not request an access token the way `id_token token` does.
 
-Tuy nhiên, với OIDC implicit, front-channel token delivery và bề mặt browser vẫn cần đánh giá. Thiết kế mới thường chọn **OIDC Authorization Code + PKCE** thay vì implicit OIDC.
+Nevertheless, with OIDC implicit, front-channel token delivery and browser attack surface still require scrutiny. Modern designs generally select **OIDC Authorization Code + PKCE** instead of OIDC implicit.
 
 ### 11.3. OIDC hybrid flow
 
-OIDC hybrid có thể dùng các response types:
+OIDC hybrid can use these response types:
 
 ```text
 response_type=code id_token
@@ -411,29 +411,29 @@ response_type=code token
 response_type=code id_token token
 ```
 
-Chúng kết hợp authorization code với một số token hoặc ID token ở front channel. Không đồng nhất hybrid với OAuth `response_type=token`, cũng không tự kết luận có `code` trong response thì **mọi rủi ro front-channel token exposure đã được loại bỏ**.
+They combine an authorization code with certain tokens or ID tokens in the front channel. Do not equate hybrid with OAuth `response_type=token`, nor assume that seeing `code` in the response means **all front-channel token exposure risks are gone**.
 
-Nếu muốn tránh đưa **access token** qua authorization response, cần chọn flow/profile không phát access token ở front channel, thường **`response_type=code` + PKCE**.
+If the goal is avoiding **access tokens** in authorization responses, choose a flow/profile that never returns access tokens over the front channel—typically **`response_type=code` + PKCE**.
 
-### 11.4. Bảng so sánh
+### 11.4. Comparison table
 
-| Flow/response type | Authorization response | Có bước code exchange? | Access token qua front channel? | Định hướng |
+| Flow/response type | Authorization response | Code exchange step? | Access token over front channel? | Guidance |
 | --- | --- | --- | --- | --- |
-| OAuth implicit `token` | Access token | Không | **Có** | Tránh dùng cho thiết kế mới |
-| OAuth code `code` | Authorization code | **Có** | **Không** | Ưu tiên với PKCE |
-| OIDC implicit `id_token` | ID token | Không | Không theo response type này | Cần đánh giá rủi ro/front-channel; thường chọn code flow |
-| OIDC implicit `id_token token` | ID token + access token | Không | **Có** | Tránh khi có lựa chọn code flow |
-| OIDC hybrid `code id_token` | Code + ID token | Có | Không theo response type này | Chỉ dùng nếu profile thực sự yêu cầu |
-| OIDC hybrid `code token` | Code + access token | Có | **Có** | Front-channel AT vẫn là rủi ro |
-| OIDC hybrid `code id_token token` | Code + ID token + access token | Có | **Có** | Front-channel AT vẫn là rủi ro |
+| OAuth implicit `token` | Access token | No | **Yes** | Avoid in new designs |
+| OAuth code `code` | Authorization code | **Yes** | **No** | Preferred with PKCE |
+| OIDC implicit `id_token` | ID token | No | No under this response type | Assess front-channel risk; usually prefer code flow |
+| OIDC implicit `id_token token` | ID token + access token | No | **Yes** | Avoid when code flow is available |
+| OIDC hybrid `code id_token` | Code + ID token | Yes | No under this response type | Use only if profile genuinely requires it |
+| OIDC hybrid `code token` | Code + access token | Yes | **Yes** | Front-channel AT remains a risk |
+| OIDC hybrid `code id_token token` | Code + ID token + access token | Yes | **Yes** | Front-channel AT remains a risk |
 
-**ID token không bao giờ được dùng làm access token của Orders API chỉ vì cả hai là JWT.** OIDC client kiểm tra ID token theo quy tắc riêng, còn RS kiểm tra access token theo issuer/audience/profile của API.
+**An ID token must never be used as an Orders API access token merely because both are JWTs.** The OIDC client validates ID tokens under its rules, whereas the RS validates access tokens against API issuer/audience/profile requirements.
 
-## 12. Đề xuất thay thế: Authorization Code + PKCE
+## 12. Recommended replacement: Authorization Code + PKCE
 
-### 12.1. Luồng mới khác ở đâu?
+### 12.1. How is the new flow different?
 
-Client chuyển browser tới authorization endpoint với:
+The client redirects the browser to the authorization endpoint with:
 
 ```text
 response_type=code
@@ -442,13 +442,13 @@ code_challenge_method=S256
 state=<transaction_bound_random_value>
 ```
 
-AS trả về:
+The AS returns:
 
 ```text
 https://client.example.com/callback?code=<authorization_code>&state=<state>
 ```
 
-Client xác minh callback rồi gửi:
+The client validates the callback and then sends:
 
 ```text
 POST /token
@@ -456,34 +456,34 @@ grant_type=authorization_code
 code=<authorization_code>
 code_verifier=<original_verifier>
 redirect_uri=<registered_redirect_uri>
-client_id=<public_client_id>   # khi áp dụng theo AS/profile
+client_id=<public_client_id>   # as applicable per AS/profile
 ```
 
-AS xác minh code chưa dùng, client/grant, redirect binding và PKCE verifier trước khi phát access token. Token đến client qua **token endpoint response**, không nằm trong fragment của authorization redirect.
+The AS verifies the unused code, client/grant, redirect binding, and PKCE verifier before issuing the access token. The token reaches the client via the **token endpoint response**, never inside an authorization redirect fragment.
 
-### 12.2. Sơ đồ so sánh
+### 12.2. Comparison diagram
 
 ```mermaid
 flowchart TB
     subgraph OLD["Implicit legacy"]
       A["Browser -> /authorize: response_type=token"] --> B["Redirect #access_token=AT"]
-      B --> C["JavaScript nhận bearer AT trực tiếp"]
+      B --> C["JavaScript receives bearer AT directly"]
     end
     subgraph NEW["Authorization Code + PKCE"]
-      D["Client tạo verifier/challenge"] --> E["Browser -> /authorize: response_type=code + challenge"]
+      D["Client generates verifier/challenge"] --> E["Browser -> /authorize: response_type=code + challenge"]
       E --> F["Redirect ?code=...&state=..."]
       F --> G["Client -> /token: code + verifier"]
-      G --> H["AS kiểm tra PKCE, trả AT qua token endpoint"]
+      G --> H["AS verifies PKCE, returns AT via token endpoint"]
     end
 ```
 
-Hai flow **đều** cần TLS, redirect URI đúng, state/transaction, AS/issuer binding và resource server validation. Code + PKCE **không** tự loại bỏ nguy cơ XSS ở SPA giữ AT trong JavaScript.
+**Both** flows require TLS, exact redirect URIs, state/transaction checks, AS/issuer binding, and resource server validation. Code + PKCE **does not** automatically eliminate XSS risks in an SPA holding ATs in JavaScript.
 
-## 13. Ví dụ đầy đủ về Authorization Code + PKCE
+## 13. Complete example of Authorization Code + PKCE
 
-### 13.1. Bước 1 — tạo verifier, challenge và state
+### 13.1. Step 1 — generate verifier, challenge, and state
 
-Ví dụ Java sinh giá trị an toàn:
+Java example generating secure values:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -503,7 +503,7 @@ public final class PkceGenerator {
     }
 
     public static void main(String[] args) throws Exception {
-        // 32 byte ngẫu nhiên -> 43 ký tự Base64url.
+        // 32 random bytes -> 43 Base64url characters.
         String verifier = randomBase64Url(32);
         String state = randomBase64Url(32);
 
@@ -513,30 +513,30 @@ public final class PkceGenerator {
                 .withoutPadding()
                 .encodeToString(sha256);
 
-        // Không in verifier, state, authorization code hoặc token thật.
+        // Never print real verifiers, states, authorization codes, or tokens.
         System.out.println("PKCE method=S256");
         System.out.println("challenge length=" + challenge.length());
 
-        // Lưu verifier + state trong transaction/session được bảo vệ.
-        // Xây URI qua URL builder, không nối chuỗi tùy tiện.
+        // Persist verifier + state in a protected transaction/session store.
+        // Build URIs using a URL builder rather than arbitrary string concatenation.
     }
 }
 ```
 
-Đoạn code **chỉ minh họa tạo dữ liệu**. Một OAuth client thực tế phải quản lý issuer, redirect, transaction expiration/one-time use, browser session, token response validation, lỗi OAuth và bảo mật storage.
+This code **only illustrates value generation**. A real OAuth client must manage issuer, redirect, transaction expiration/one-time use, browser sessions, token response validation, OAuth errors, and storage security.
 
-PKCE verifier theo RFC 7636 là chuỗi có cú pháp/độ dài được quy định; ví dụ 32 byte ngẫu nhiên mã hóa Base64url không padding cho kết quả dài 43 ký tự, nằm trong khoảng hợp lệ. `S256` dùng ASCII của verifier, không phải chuỗi Unicode tùy ý.
+Per RFC 7636, PKCE verifiers follow strict syntax and length constraints; 32 random bytes unpadded Base64url-encoded yield 43 characters within the valid range. `S256` operates on ASCII bytes of the verifier, not arbitrary Unicode strings.
 
-### 13.2. Bước 2 — authorization request
+### 13.2. Step 2 — authorization request
 
 ```http
 GET /authorize?response_type=code&client_id=orders-spa&redirect_uri=https%3A%2F%2Fclient.example.com%2Fcallback&scope=orders%3Aread&state=<state>&code_challenge=<challenge>&code_challenge_method=S256 HTTP/1.1
 Host: auth.example.com
 ```
 
-AS phải kiểm tra client đã đăng ký, redirect URI, flow/response type và policy scope/resource. Client không được tự chuyển request sang một AS hoặc redirect URI ngoài danh sách tin cậy.
+The AS must validate the registered client, redirect URI, flow/response type, and scope/resource policy. Clients must never divert requests to an AS or redirect URI outside trusted lists.
 
-### 13.3. Bước 3 — authorization response
+### 13.3. Step 3 — authorization response
 
 ```http
 HTTP/1.1 302 Found
@@ -544,11 +544,11 @@ Location: https://client.example.com/callback?code=<short_lived_code>&state=<sam
 Cache-Control: no-store
 ```
 
-Client cần kiểm tra state **trước khi đổi code**, đồng thời xử lý issuer identification nếu có/nếu nhiều AS. Code phải ngắn hạn và dùng một lần.
+The client must verify `state` **before exchanging the code**, along with issuer identification if supported or when using multiple ASes. Codes must be short-lived and single-use.
 
-Authorization code ở query vẫn là **credential trung gian nhạy cảm**. Không lưu full callback URL vào analytics, log hoặc issue tracker; nên dọn query sau khi xử lý an toàn.
+The authorization code in the query string is still a **sensitive intermediate credential**. Never send full callback URLs to analytics, logs, or issue trackers; clean the query string safely after handling.
 
-### 13.4. Bước 4 — token request
+### 13.4. Step 4 — token request
 
 ```http
 POST /token HTTP/1.1
@@ -558,9 +558,9 @@ Content-Type: application/x-www-form-urlencoded
 grant_type=authorization_code&client_id=orders-spa&code=<code>&redirect_uri=https%3A%2F%2Fclient.example.com%2Fcallback&code_verifier=<verifier>
 ```
 
-Đây là public client ví dụ. Confidential client/BFF còn cần client authentication theo đăng ký. Không nhúng client secret trong mã JS của SPA.
+This illustrates a public client. Confidential clients/BFFs also require registered client authentication. Never embed a client secret inside SPA JavaScript code.
 
-### 13.5. Bước 5 — token response
+### 13.5. Step 5 — token response
 
 ```http
 HTTP/1.1 200 OK
@@ -576,11 +576,11 @@ Pragma: no-cache
 }
 ```
 
-Refresh token hoặc ID token chỉ có khi AS/OP quyết định cấp theo grant/OIDC profile, không mặc định trong mọi response.
+Refresh tokens or ID tokens appear only when the AS/OP decides to issue them per grant/OIDC profile—never assume they appear in every response.
 
-Đối với SPA trực tiếp gọi token endpoint khác origin, AS cần **hỗ trợ CORS phù hợp**. CORS không xác thực client; client/grant/PKCE và các quy tắc phát token vẫn cần kiểm tra đầy đủ.
+For an SPA calling a cross-origin token endpoint directly, the AS must **configure proper CORS support**. CORS does not authenticate clients; client/grant/PKCE and issuance rules must still be fully enforced.
 
-### 13.6. Bước 6 — gọi resource server
+### 13.6. Step 6 — calling the resource server
 
 ```http
 GET /orders HTTP/1.1
@@ -588,37 +588,37 @@ Host: orders-api.example.com
 Authorization: Bearer <orders_access_token>
 ```
 
-Orders API không chấp nhận token chỉ vì client đã hoàn tất PKCE. Resource server phải kiểm tra access token, issuer, audience, thời hạn, scope, loại token và quyền bản ghi theo policy.
+The Orders API does not accept a token simply because the client completed PKCE. The resource server must validate the access token, issuer, audience, timestamps, scope, token type, and record-level permissions per policy.
 
-## 14. Lựa chọn kiến trúc: SPA trực tiếp, token-mediating backend hay BFF?
+## 14. Architectural choice: direct SPA, token-mediating backend, or BFF?
 
-### 14.1. SPA trực tiếp giữ access token
+### 14.1. SPA directly holding the access token
 
-Trong browser-based public client:
+In a browser-based public client:
 
 ```text
 Browser SPA
   -> /authorize?response_type=code&code_challenge=...
-  -> callback có code
-  -> fetch /token với code_verifier
-  -> nhận access token trong JavaScript
-  -> gọi Orders API
+  -> callback receives code
+  -> fetch /token with code_verifier
+  -> receive access token in JavaScript
+  -> call Orders API
 ```
 
-Điểm tốt hơn implicit là **token không đi qua authorization redirect** và có PKCE binding khi đổi code.
+The improvement over implicit is that **the token skips the authorization redirect** and code exchange enforces PKCE binding.
 
-Nhưng:
+However:
 
-- XSS cùng origin có thể đọc token tại nơi JS truy cập hoặc gọi API bằng quyền đang có.
-- Browser extension/third-party script có thể gây rủi ro.
-- Storage (memory, sessionStorage, localStorage, IndexedDB) có trade-off về persistence và khả năng JS đọc.
-- Nếu cấp refresh token, cần rotation hoặc sender-constraining và điều phối nhiều tab/worker.
+- Same-origin XSS can read tokens wherever JS can access them or call APIs using active privileges.
+- Browser extensions and third-party scripts still pose risks.
+- Storage choices (memory, `sessionStorage`, `localStorage`, IndexedDB) carry trade-offs between persistence and JS readability.
+- If refresh tokens are issued, rotation or sender-constraining plus multi-tab/worker coordination are needed.
 
-Không nói “Code + PKCE khiến localStorage an toàn tuyệt đối”. Nó cải thiện **luồng cấp token**, không tự giải quyết **nơi giữ token**.
+Never say "Code + PKCE makes `localStorage` completely safe." It improves **how tokens are obtained**, without solving **where tokens are stored**.
 
-### 14.2. BFF giữ OAuth tokens phía server
+### 14.2. BFF keeping OAuth tokens server-side
 
-Một **Backend-for-Frontend (BFF)** có thể là confidential OAuth client:
+A **Backend-for-Frontend (BFF)** can operate as a confidential OAuth client:
 
 ```mermaid
 sequenceDiagram
@@ -626,80 +626,80 @@ sequenceDiagram
     participant F as BFF
     participant AS as Authorization Server
     participant API as Orders API
-    B->>F: Bắt đầu login
+    B->>F: Start login
     F-->>B: Redirect /authorize?response_type=code...
     B->>AS: Authorization request
-    AS-->>B: Redirect tới BFF callback có code
+    AS-->>B: Redirect to BFF callback with code
     B->>F: Callback code + state
-    F->>AS: Token request code + PKCE + client auth khi cần
-    AS-->>F: Access token + refresh token nếu được cấp
-    F->>F: Lưu OAuth tokens ở server; tạo session
+    F->>AS: Token request code + PKCE + client auth if needed
+    AS-->>F: Access token + refresh token if issued
+    F->>F: Store OAuth tokens server-side; create session
     F-->>B: HttpOnly, Secure session cookie
-    B->>F: Gọi ứng dụng bằng session cookie
-    F->>API: Gọi Orders API bằng access token
-    API-->>F: Kết quả hợp lệ
-    F-->>B: Dữ liệu
+    B->>F: Call app using session cookie
+    F->>API: Call Orders API with access token
+    API-->>F: Valid response
+    F-->>B: Data
 ```
 
-Lợi ích là **JavaScript không trực tiếp nhận OAuth refresh/access token** nếu triển khai BFF đúng. Browser chỉ dùng session credential.
+The benefit is that **JavaScript never directly receives OAuth refresh/access tokens** when the BFF is properly implemented. The browser uses only a session credential.
 
-Đổi lại BFF phải bảo vệ:
+In return, the BFF must protect:
 
-- Session cookie `Secure`, `HttpOnly`, `SameSite` theo bối cảnh.
-- CSRF cho các endpoint có side effects.
-- XSS vẫn có thể kích hoạt request bằng session, dù không đọc RT.
-- Token vault, client secret/private key và refresh rotation phía backend.
-- Đồng bộ refresh giữa nhiều pod, thu hồi phiên và kiểm soát access token tới đúng API.
+- Session cookies with `Secure`, `HttpOnly`, `SameSite` as appropriate to context.
+- CSRF on state-changing endpoints.
+- XSS can still trigger requests via the session, even without reading the RT.
+- Server-side token vault, client secret/private key, and refresh rotation.
+- Synchronizing refreshes across pods, revoking sessions, and restricting access tokens to target APIs.
 
 ### 14.3. Token-mediating backend
 
-Một số hệ thống cho backend giữ refresh token, nhưng vẫn **trả access token cho browser** để gọi API trực tiếp. Điều này khác BFF đầy đủ:
+Some systems keep refresh tokens on the backend while still **returning access tokens to the browser** to call APIs directly. This differs from a full BFF:
 
-- Giảm khả năng JS đọc RT dài hạn.
-- Access token vẫn có thể xuất hiện ở frontend.
-- Endpoint backend cấp AT từ session cookie phải chống CSRF, session abuse và rate-limiting.
-- Scope/audience của AT phải giới hạn theo nhiệm vụ thực tế.
+- Reduces JS exposure to long-lived RTs.
+- Access tokens still appear in the frontend.
+- Backend endpoints minting/serving ATs from a session cookie must defend against CSRF, session abuse, and lack of rate limiting.
+- AT scope/audience must remain narrowly bounded to the actual task.
 
-Chọn kiến trúc dựa trên threat model, mức nhạy cảm, khả năng vận hành và trải nghiệm, **không chỉ** dựa trên ít HTTP round trips nhất.
+Choose an architecture based on threat model, data sensitivity, operational maturity, and UX—**not solely** on minimizing HTTP round trips.
 
-### 14.4. So sánh ngắn
+### 14.4. Quick comparison
 
-| Mô hình | Token qua authorization fragment? | JS thấy OAuth access token? | Nơi quản lý refresh token |
+| Model | Token in authorization fragment? | Does JS see OAuth access tokens? | Where refresh tokens are managed |
 | --- | --- | --- | --- |
-| Legacy implicit SPA | **Có** | Có | Không có RT theo implicit grant chuẩn |
-| Modern code + PKCE SPA | Không | Thường có | Browser nếu AS cấp RT |
-| Token-mediating backend | Không | Có thể có | Backend |
-| BFF code + PKCE | Không | Không theo thiết kế BFF đầy đủ | Backend |
+| Legacy implicit SPA | **Yes** | Yes | No RT in standard implicit grant |
+| Modern code + PKCE SPA | No | Usually yes | Browser if AS issues RT |
+| Token-mediating backend | No | Potentially yes | Backend |
+| BFF code + PKCE | No | No in a full BFF design | Backend |
 
-## 15. ID token, access token và token-type confusion
+## 15. ID tokens, access tokens, and token-type confusion
 
-Với OIDC, một client có thể nhận **ID token** sau authorization code flow. ID token phục vụ **xác minh kết quả xác thực** tại OIDC client.
+With OIDC, a client can receive an **ID token** after an authorization code flow. The ID token serves to **verify authentication outcomes** at the OIDC client.
 
-| Loại credential | Dành cho bên nào? | Dùng đúng |
+| Credential type | Intended recipient | Proper usage |
 | --- | --- | --- |
-| **Authorization code** | Client đổi tại token endpoint | Xin token sau khi AS kiểm tra binding |
-| **Access token** | RS có audience phù hợp | Gọi API được bảo vệ |
-| **ID token** | OIDC client; `aud` thường là client ID | Xác minh sự kiện đăng nhập của user |
-| **Refresh token** | AS/token endpoint | Xin AT mới trong phạm vi grant |
+| **Authorization code** | Client exchanging at token endpoint | Request tokens after AS validates bindings |
+| **Access token** | RS matching audience | Call protected APIs |
+| **ID token** | OIDC client; `aud` is normally client ID | Verify user login event |
+| **Refresh token** | AS/token endpoint | Request fresh ATs within grant scope |
 
-Sai lầm:
+Mistake:
 
 ```text
-ID token có sub=user-123 và chữ ký đúng
-  -> ứng dụng gửi ID token như Bearer tới Orders API
-  -> Orders API chỉ kiểm tra chữ ký và sub
-  -> nhầm ID token với access token
+ID token has sub=user-123 and valid signature
+  -> app sends ID token as Bearer to Orders API
+  -> Orders API checks only signature and sub
+  -> confuses ID token with access token
 ```
 
-Resource server phải xác minh **token type/profile và audience**. ID token đúng chữ ký của cùng AS **không phải** access token hợp lệ của Orders API.
+Resource servers must verify **token type/profile and audience**. A validly signed ID token from the same AS **is not** a valid Orders API access token.
 
-Implicit/hybrid flows có nhiều loại JWT đi qua front channel nên rủi ro **cross-token confusion** càng cần được xem xét. Code + PKCE không miễn kiểm tra loại token.
+Implicit/hybrid flows carry multiple JWT types over the front channel, making **cross-token confusion** risks especially important to review. Code + PKCE does not exempt token-type validation either.
 
-## 16. JWT, opaque token và audience không làm implicit an toàn hơn
+## 16. JWT, opaque tokens, and audience do not make implicit safe
 
-### 16.1. JWT access token
+### 16.1. JWT access tokens
 
-Một JWT ký số có thể mang:
+A signed JWT might carry:
 
 ```json
 {
@@ -711,79 +711,79 @@ Một JWT ký số có thể mang:
 }
 ```
 
-AS và RS cần tuân thủ profile thực tế; JSON trên **không phải token hoàn chỉnh có chữ ký**. Dù JWT có chữ ký đúng, ai lấy được **bearer JWT** vẫn có thể thử trình nó cho đúng audience.
+AS and RS must adhere to their real profile; the JSON above **is not a complete signed token**. Even with a valid JWT signature, anyone acquiring the **bearer JWT** can still try presenting it to that audience.
 
-Không nhúng thông tin cá nhân, roles/groups dư thừa chỉ vì token đi tới browser. Payload JWS thường đọc được khi Base64url decode; chữ ký không mã hóa nội dung.
+Never pack unnecessary PII or bloated roles/groups just because the token reaches the browser. JWS payloads are generally readable via Base64url decoding; signatures do not encrypt contents.
 
-### 16.2. Opaque access token
+### 16.2. Opaque access tokens
 
-Opaque token có thể là handle ngẫu nhiên, resource server tra qua introspection hoặc nguồn có thẩm quyền. Nó có thể che claims khỏi client và giảm kích thước token, nhưng bearer opaque token bị đánh cắp **vẫn có thể bị dùng lại** nếu AS/RS chấp nhận.
+An opaque token can be a random handle that the resource server looks up via introspection or an authoritative store. It hides claims from the client and shrinks token size, yet a stolen bearer opaque token **can still be replayed** if AS/RS introspection accepts it.
 
-Không nên nói chuyển implicit từ JWT sang opaque **loại bỏ được front-channel leakage**. Cách token được chuyển tới browser **vẫn không đổi**.
+Never claim switching implicit from JWT to opaque **eliminates front-channel leakage**. How the token gets delivered to the browser **remains unchanged**.
 
-### 16.3. Scope, audience, TTL và quyền hiện hành
+### 16.3. Scope, audience, TTL, and current permissions
 
-Bất kể định dạng, access token cần:
+Regardless of format, access tokens need:
 
-- **Scope tối thiểu** cho chức năng.
-- **Audience đúng resource**, không mở rộng không cần thiết.
-- **TTL phù hợp rủi ro** và cách thu hồi.
-- Resource server kiểm tra **quyền tài nguyên hiện hành** khi cần.
-- Không dùng lại access token cho Payments nếu chỉ được cấp cho Orders.
+- **Minimal scopes** for the function.
+- **Exact resource audience**, avoiding unnecessary expansion.
+- **Risk-appropriate TTL** and revocation support.
+- Resource server checks on **current resource permissions** where required.
+- Never reuse an Orders token against Payments.
 
-Giảm hậu quả khi token lộ là quan trọng, nhưng biện pháp gốc vẫn là **tránh flow trả access token ở authorization response**.
+Limiting post-leakage damage matters, yet the root fix remains **avoiding flows that return access tokens in authorization responses**.
 
-## 17. DPoP/mTLS và vì sao không nên dựa vào chúng để giữ implicit
+## 17. DPoP/mTLS and why not to rely on them to keep implicit
 
-**Sender-constrained access tokens** như DPoP (RFC 9449) hoặc mTLS-bound token (RFC 8705) giảm khả năng dùng một **chuỗi token bị sao chép riêng lẻ** nếu kẻ tấn công không có private key/chứng chỉ tương ứng.
+**Sender-constrained access tokens** like DPoP (RFC 9449) or mTLS-bound tokens (RFC 8705) reduce the utility of a **copied token string on its own** if the attacker lacks the corresponding private key/certificate.
 
-Tuy nhiên:
+However:
 
-- Token vẫn cần được cấp và sử dụng đúng OAuth profile.
-- Client/AS/RS phải thực sự kiểm tra binding và proof theo từng request.
-- XSS đủ quyền có thể **ra lệnh sử dụng khóa** hoặc gọi API trong phiên, dù khóa non-exportable.
-- Không thể tự “bật DPoP trong implicit flow” rồi coi nó có tương đương Code + PKCE; thiếu bước code exchange vẫn còn.
-- mTLS thường không thực tế cho nhiều SPA browser-based clients như với backend/service workloads.
+- Tokens must still be issued and used under a compliant OAuth profile.
+- Client/AS/RS must actually verify bindings and per-request proofs.
+- Powerful XSS can still **command key usage** or invoke APIs inside the live session even with non-exportable keys.
+- You cannot simply "enable DPoP on implicit flow" and equate it to Code + PKCE; the missing code exchange remains.
+- mTLS is usually impractical for browser-based SPA clients compared to backend/service workloads.
 
-**Ưu tiên chuyển khỏi implicit trước**, sau đó xem sender-constraining là lớp tăng cường dựa theo threat model và khả năng AS/RS.
+**Migrate off implicit first**, then evaluate sender-constraining as an added hardening layer based on threat model and AS/RS support.
 
-## 18. Migration từ implicit sang Authorization Code + PKCE
+## 18. Migrating from implicit to Authorization Code + PKCE
 
-### 18.1. Bước kiểm kê
+### 18.1. Inventory step
 
-Trước khi sửa:
+Before changing code:
 
-1. Xác định toàn bộ client còn dùng `response_type=token`.
-2. Tìm những callback đọc `window.location.hash` để lấy access token.
-3. Kiểm kê AS/issuer, redirect URIs, client IDs và môi trường `dev/staging/prod`.
-4. Ghi nhận scope, audience, loại token, TTL, storage và cách refresh hiện tại.
-5. Kiểm kê hệ thống SSO/silent iframe renew, implicit SDK và browser compatibility.
-6. Xác định có OIDC flow nào dùng `id_token token` hoặc hybrid front-channel token hay không.
-7. Đánh giá API đang kiểm tra `aud`, `iss`, `exp`, token type và scope như thế nào.
-8. Ghi nhận logging/analytics có lưu URL fragment, callback URL hoặc token hay không.
+1. Identify all clients still requesting `response_type=token`.
+2. Locate callbacks reading `window.location.hash` to extract access tokens.
+3. Inventory ASes/issuers, redirect URIs, client IDs, and `dev/staging/prod` environments.
+4. Document current scopes, audiences, token types, TTLs, storage, and refresh mechanisms.
+5. Audit SSO/silent iframe renew setups, implicit SDKs, and browser compatibility.
+6. Check whether any OIDC flows use `id_token token` or hybrid front-channel tokens.
+7. Assess how APIs currently verify `aud`, `iss`, `exp`, token type, and scopes.
+8. Check whether logging/analytics capture URL fragments, callback URLs, or tokens.
 
-Không loại bỏ implicit chỉ tại giao diện và mặc định tất cả clients đã được migrate. Cần kiểm tra **cấu hình AS cho từng client** và đường xử lý trong thư viện OAuth.
+Never remove implicit only in UI code and assume all clients migrated. Inspect **AS-side per-client configurations** and OAuth library code paths.
 
-### 18.2. Kế hoạch chuyển đổi thực tế
+### 18.2. Practical transition plan
 
-| Bước | Hành động | Kiểm soát bảo mật |
+| Step | Action | Security control |
 | --- | --- | --- |
-| 1 | Chọn `response_type=code` cho ứng dụng | Không phát access token tại authorization endpoint |
-| 2 | Bật Authorization Code + PKCE S256 trên AS | Token request phải chứng minh verifier |
-| 3 | Đăng ký exact `redirect_uri` | Không wildcard/open redirect |
-| 4 | Sinh `state` và transaction binding | Chống callback CSRF/session mix-up |
-| 5 | Ràng buộc issuer cho multi-AS | Chống AS mix-up |
-| 6 | Xử lý callback chỉ nhận code/error hợp lệ | Không chấp nhận access token trong fragment |
-| 7 | Gọi token endpoint đúng issuer | TLS, PKCE, client auth khi cần, CORS nếu SPA |
-| 8 | Đánh giá nơi lưu AT/RT | Cân nhắc BFF hoặc storage policy dựa threat model |
-| 9 | Áp dụng refresh-token protection nếu được cấp | Rotation/reuse detection hoặc sender-constraining phù hợp |
-| 10 | Kiểm thử API validation | Issuer, audience, type, exp, scope, resource ACL |
-| 11 | Bảo vệ logs/telemetry/history | Không lưu credential |
-| 12 | Tắt implicit grant cho client đã migrate | Không để fallback không an toàn |
+| 1 | Switch application to `response_type=code` | No access tokens issued at authorization endpoint |
+| 2 | Enable Authorization Code + PKCE S256 on AS | Token requests must prove verifier |
+| 3 | Register exact `redirect_uri` | No wildcards/open redirects |
+| 4 | Generate `state` and transaction binding | Prevent callback CSRF/session mix-up |
+| 5 | Bind issuers for multi-AS clients | Prevent AS mix-up |
+| 6 | Update callback to accept only valid codes/errors | Reject access tokens in fragments |
+| 7 | Call the right issuer's token endpoint | TLS, PKCE, client auth if needed, CORS for SPAs |
+| 8 | Evaluate AT/RT storage | Consider BFF or threat-model-aligned storage policy |
+| 9 | Enforce refresh-token protection if issued | Rotation/reuse detection or sender-constraining |
+| 10 | Verify API validation | Issuer, audience, type, `exp`, scope, resource ACLs |
+| 11 | Protect logs/telemetry/history | No credential recording |
+| 12 | Disable implicit grant on migrated clients | Prevent unsafe fallbacks |
 
-### 18.3. Tránh fallback downgrade
+### 18.3. Avoid fallback downgrades
 
-Một anti-pattern:
+An anti-pattern:
 
 ```text
 try Authorization Code + PKCE
@@ -791,244 +791,244 @@ try Authorization Code + PKCE
       fallback response_type=token
 ```
 
-Lỗi CORS hay config khi đổi code **phải được sửa ở AS/client deployment**, không được “chữa” bằng cách hạ cấp sang implicit. Nếu có ngắt dịch vụ, báo lỗi an toàn thay vì phát token qua front channel.
+CORS or configuration errors during code exchange **must be fixed in the AS/client deployment**, never "worked around" by downgrading back to implicit. If an outage occurs, fail safely rather than issuing tokens over the front channel.
 
-### 18.4. Rollout an toàn
+### 18.4. Safe rollout
 
-- Bật flow mới ở môi trường test với AS configuration tương đương production.
-- Tách metrics theo response type, client version và issuer.
-- Deploy callback mới xử lý code/PKCE trước khi vô hiệu cấu hình cũ.
-- Khi đã xác minh migration, loại quyền cấp `response_type=token` cho client.
-- Kiểm tra cả ứng dụng/mobile/bản cũ còn truy cập; có kế hoạch chuyển đổi phiên theo chính sách.
-- Thu hồi/reduce lifetime legacy tokens nếu sự cố hoặc mục tiêu bảo mật yêu cầu; hiểu rằng tắt implicit **không tự vô hiệu tất cả access token đã cấp**.
-- Không log raw code, AT, RT, verifier trong quá trình chẩn đoán.
+- Enable the new flow in test environments with production-equivalent AS settings.
+- Segment metrics by response type, client version, and issuer.
+- Deploy callbacks capable of code/PKCE before disabling old configurations.
+- Once migration is verified, remove `response_type=token` permission from those clients.
+- Check older app/mobile versions still active; plan session transitions per policy.
+- Revoke or shorten lifetimes on legacy tokens if required by an incident or security goal; remember disabling implicit **does not automatically invalidate already-issued access tokens**.
+- Never log raw codes, ATs, RTs, or verifiers during diagnostics.
 
-## 19. Ví dụ case study: SPA báo cáo nội bộ
+## 19. Case study: internal reporting SPA
 
-### 19.1. Trước migration
+### 19.1. Before migration
 
-Ứng dụng `reports-spa`:
+The `reports-spa` app:
 
 ```text
 AS /authorize?response_type=token&scope=reports:read
   -> /callback#access_token=AT0
-  -> JavaScript lưu AT0 vào localStorage
+  -> JavaScript saves AT0 into localStorage
   -> Reports API
 ```
 
-Vấn đề:
+Problems:
 
-- Access token xuất hiện trong callback URL fragment.
-- JS cùng origin có thể đọc token; `localStorage` không chống XSS.
-- Ứng dụng thiếu code exchange gắn PKCE.
-- Hết AT có thể phải gọi lại authorization endpoint/silent renew.
-- Nếu token chứa quá nhiều groups/roles, rủi ro lộ claims và kích thước tăng.
+- Access token appears in the callback URL fragment.
+- Same-origin JS can read the token; `localStorage` provides no XSS defense.
+- App lacks a PKCE-bound code exchange.
+- Expired ATs require hitting the authorization endpoint/silent renew again.
+- Overstuffed groups/roles claims inflate token size and claim exposure.
 
-### 19.2. Sau migration
+### 19.2. After migration
 
-Một lựa chọn:
+One option:
 
 ```text
 AS /authorize?response_type=code&code_challenge=...
   -> /callback?code=...&state=...
-  -> client verify state/issuer
-  -> /token? [POST form body chứa code + code_verifier]
-  -> nhận AT đúng Reports audience, scope reports:read
-  -> Reports API verify AT + resource authorization
+  -> client verifies state/issuer
+  -> /token? [POST form body with code + code_verifier]
+  -> receives AT scoped to Reports audience, scope reports:read
+  -> Reports API verifies AT + resource authorization
 ```
 
-**Không đặt access token trong query string của token request**. Dòng `/token?` ở sơ đồ chỉ là ký hiệu diễn tả endpoint; request thực tế phải sử dụng HTTP POST với form body hoặc cơ chế token endpoint đúng profile.
+**Never place access tokens in the token request's query string.** `/token?` in the sketch is just diagrammatic shorthand for the endpoint; actual requests must use HTTP POST with a form body or profile-compliant token endpoint mechanism.
 
-Có thể chọn **BFF** để giữ OAuth AT/RT ở server, giảm bề mặt lưu token phía SPA. Với SPA trực tiếp, bảo vệ XSS và storage vẫn bắt buộc.
+A **BFF** can also be chosen to keep OAuth AT/RT server-side, reducing frontend token storage exposure. In a direct SPA, XSS defenses and storage controls remain mandatory.
 
-### 19.3. Điều cần đo khi migration
+### 19.3. What to measure during migration
 
-- Tỷ lệ authorization callback được xác minh `state`/issuer thành công.
-- Tỷ lệ PKCE code exchange thành công/thất bại.
-- CORS errors ở token endpoint (nếu browser gọi trực tiếp).
-- Số request legacy `response_type=token` còn xuất hiện.
-- Lỗi sai `aud`, `scope`, token type ở Reports API.
-- Tỷ lệ `invalid_grant` do code được dùng lại hoặc refresh token rotation.
-- Việc logs/telemetry còn lưu URL callback/token hay không.
+- Success rate of `state`/issuer verification on authorization callbacks.
+- PKCE code exchange success/failure rates.
+- CORS errors at the token endpoint (if called directly by browser).
+- Remaining volume of legacy `response_type=token` requests.
+- `aud`, `scope`, and token-type errors at the Reports API.
+- `invalid_grant` rates from reused codes or refresh token rotation.
+- Whether logs/telemetry still capture callback URLs or tokens.
 
-Không dùng metric có raw credential, email hoặc thông tin người dùng vượt nhu cầu quan sát.
+Never include raw credentials, emails, or PII beyond operational needs in metrics.
 
 ## 20. Case study: authorization response injection
 
-### 20.1. Legacy implicit với state yếu
+### 20.1. Legacy implicit with weak state
 
-Giả sử SPA chỉ kiểm tra `state` bằng một chuỗi cố định, không gắn browser session. Attacker xin access token cho tài khoản của mình rồi cố đưa một callback có token và state đó vào browser nạn nhân.
+Suppose an SPA validates `state` against a fixed string without browser session binding. An attacker obtains an access token for their own account and injects a callback containing that token and state into the victim's browser.
 
-Ứng dụng có thể nhầm token của attacker là phiên của nạn nhân, khiến hành động người dùng trên UI có thể được ghi vào tài khoản attacker. Đây là lớp **login CSRF/authorization response injection**.
+The app can mistake the attacker's token for the victim's session, causing user actions in the UI to save under the attacker's account. That is **login CSRF / authorization response injection**.
 
-### 20.2. Code + PKCE giúp gì và chưa giúp gì?
+### 20.2. What Code + PKCE helps with—and what it doesn't
 
-Một flow mới nên:
+A modern flow should:
 
-1. Sinh state và PKCE verifier **riêng cho mỗi authorization transaction**.
-2. Ràng buộc state/verifier với browser session và issuer.
-3. Chỉ chấp nhận callback có state khớp transaction chưa dùng.
-4. Đổi code tại token endpoint bằng verifier.
-5. Xác minh ID token OIDC và nonce nếu sử dụng theo profile.
-6. Tạo session sau khi token response đã được xác minh đầy đủ.
+1. Generate a unique `state` and PKCE verifier **per authorization transaction**.
+2. Bind state/verifier to the browser session and issuer.
+3. Accept callbacks only when `state` matches an unconsumed transaction.
+4. Exchange the code at the token endpoint with the verifier.
+5. Verify OIDC ID token and nonce when used per profile.
+6. Establish the session only after fully validating the token response.
 
-PKCE làm code không dễ đổi bởi bên chỉ có code. Nhưng nếu ứng dụng **không xác minh state/session** hoặc có XSS, vẫn có các đường tấn công riêng. Cần các lớp bảo vệ bổ sung, không hiểu PKCE thay thế toàn bộ chúng.
+PKCE prevents an attacker holding only a code from easily exchanging it. Yet if the app **skips state/session verification** or suffers XSS, separate attack vectors remain. Complementary controls are mandatory; never treat PKCE as replacing all of them.
 
-## 21. Xử lý lỗi đúng theo endpoint
+## 21. Endpoint-specific error handling
 
-Các lỗi cần phân biệt:
+Errors to distinguish:
 
-| Lỗi | Xuất hiện ở đâu | Ý nghĩa |
+| Error | Where it occurs | Meaning |
 | --- | --- | --- |
-| `access_denied` | Authorization response | User/AS từ chối grant |
-| `invalid_request` | Authorization/token endpoint tùy ngữ cảnh | Request không hợp lệ |
-| `invalid_scope` | AS | Scope không hợp lệ hoặc không cho phép theo policy |
-| `invalid_grant` | Token endpoint | Code/RT không hợp lệ, hết hạn, đã dùng lại hoặc không khớp client/grant |
-| `invalid_client` | Token endpoint | Client authentication thất bại |
-| `401 invalid_token` | Resource server | Access token không hợp lệ cho API |
-| `403 insufficient_scope` | Resource server | Access token hợp lệ nhưng thiếu phạm vi cấp quyền |
+| `access_denied` | Authorization response | User/AS denied the grant |
+| `invalid_request` | Authorization/token endpoint depending on context | Malformed/invalid request |
+| `invalid_scope` | AS | Scope invalid or disallowed by policy |
+| `invalid_grant` | Token endpoint | Code/RT invalid, expired, reused, or client/grant mismatch |
+| `invalid_client` | Token endpoint | Client authentication failed |
+| `401 invalid_token` | Resource server | Access token invalid for API |
+| `403 insufficient_scope` | Resource server | Access token valid, lacks required scope |
 
-Client không nên phản ứng với mọi lỗi bằng một vòng lặp redirect hoặc refresh. Một ứng dụng legacy có thể lặp đi lặp lại `/authorize?response_type=token` khi AS từ chối do cookie/consent; migration nên xử lý **tái xác thực có kiểm soát** thay vì silent renew vô hạn.
+Clients must not react to every error with a redirect or refresh loop. Legacy apps often loop infinitely to `/authorize?response_type=token` when cookies/consent fail; migrated apps should enforce **controlled re-authentication** instead of unbounded silent renew.
 
-### 21.1. Xử lý fragment khi còn hỗ trợ client legacy
+### 21.1. Handling fragments while legacy clients remain supported
 
-Trong giai đoạn chuyển đổi, có thể vẫn có callback nhận legacy fragments. Một số nguyên tắc giảm rủi ro:
+During transition, callbacks may still encounter legacy fragments. Risk-reduction practices:
 
-- Không dùng fragment không khớp transaction/state làm phiên hợp lệ.
-- Không đưa `access_token` lên logs, analytics hoặc error reporting.
-- Không copy fragment sang query/body của một dịch vụ khác.
-- Không chuyển hướng sang external URL khi fragment còn mang token.
-- Nếu thực sự cần tiếp tục hỗ trợ trong thời gian ngắn, có mốc chấm dứt rõ ràng ở AS.
-- Khi đã chuyển xong, **từ chối legacy implicit response**, không chuyển token đó vào code path mới.
+- Never establish a valid session from a fragment failing transaction/state checks.
+- Never send `access_token` to logs, analytics, or error reporting.
+- Never copy the fragment into another service's query/body.
+- Never redirect to external URLs while the fragment still holds a token.
+- If brief support is genuinely unavoidable, set a hard AS cutoff date.
+- Once migration finishes, **reject legacy implicit responses** rather than routing them into new code paths.
 
-Đây là **biện pháp chuyển tiếp**, không phải phương án khuyến nghị triển khai implicit mới.
+These are **transitional mitigations**, not a recommendation to build new implicit flows.
 
-## 22. Những hiểu lầm phổ biến
+## 22. Common misconceptions
 
-| Hiểu lầm | Vì sao sai? | Cách hiểu đúng |
+| Misconception | Why is it wrong? | Accurate understanding |
 | --- | --- | --- |
-| “Implicit an toàn vì token nằm sau `#`” | Browser JS/extension/URL handling vẫn có thể lấy token | Fragment không gửi qua HTTP request nhưng vẫn là front channel |
-| “Fragment luôn xuất hiện trong Referer” | Browser thường loại fragment khỏi HTTP Referer | Rủi ro khác: JS, history, redirect/code copying |
-| “Implicit là login OAuth tiêu chuẩn tốt nhất cho SPA” | Security BCP khuyên tránh | Code + PKCE, cân nhắc BFF |
-| “Thêm PKCE param vào `response_type=token` là đủ” | Không có authorization code exchange | Dùng `response_type=code` + PKCE |
-| “Public client không có secret nên buộc phải dùng implicit” | PKCE bảo vệ code exchange không cần secret đóng gói | SPA public client có thể dùng code + PKCE |
-| “Code + PKCE ngăn mọi XSS” | JS bị chiếm vẫn có thể lạm dụng session/token | Cần CSP, output encoding, storage/BFF, least privilege |
-| “Implicit cấp refresh token dài hạn cho tiện” | RFC 6749 cấm cấp RT trong implicit grant | Dùng code grant nếu cần RT, bảo vệ RT đúng chuẩn |
-| “JWT ký số nên không bị replay” | Chữ ký không ràng buộc người trình bearer token | TTL, PoP khi phù hợp, revocation |
-| “Opaque token làm implicit an toàn ngay” | Token vẫn đi qua front channel | Đổi flow, không chỉ đổi format |
-| “OIDC implicit luôn có access token” | `response_type=id_token` không yêu cầu AT | Phân biệt các response types |
-| “Có code trong hybrid là không lộ AT” | Hybrid `code token` vẫn phát AT qua front channel | Chọn code-only response nếu mục tiêu là tránh front-channel AT |
-| “User consent là API tự cho phép mọi thao tác” | Token scope và quyền bản ghi phải kiểm tra riêng | RS validation/authorization độc lập |
-| “CORS là xác thực SPA” | CORS không chứng minh client giữ secret | Client registration, PKCE, policy |
-| “LocalStorage bảo mật nếu token ngắn hạn” | XSS cùng origin thường đọc được | Threat model; cân nhắc memory/BFF |
-| “Tắt implicit là mọi token cũ bị thu hồi” | AT đã cấp có thể còn hạn | Revocation/introspection/TTL policy |
-| “Có issuer đúng là nhận token ở mọi API” | Thiếu audience validation | RS kiểm tra `aud` và scope |
+| "Implicit is safe because the token sits after `#`." | Browser JS/extensions/URL handling can still steal it | Fragments skip HTTP requests yet remain in the front channel |
+| "Fragments always show up in `Referer`." | Browsers normally strip fragments from HTTP `Referer` | Actual risks: JS, history, redirects/code copying |
+| "Implicit is the best standard OAuth login for SPAs." | Security BCP recommends avoiding it | Use Code + PKCE; consider BFF |
+| "Adding PKCE params to `response_type=token` suffices." | There is no authorization code exchange | Use `response_type=code` + PKCE |
+| "Public clients lack secrets so they must use implicit." | PKCE secures code exchange without bundled secrets | Public SPA clients can use Code + PKCE |
+| "Code + PKCE stops all XSS." | Compromised JS can still abuse sessions/tokens | Requires CSP, output encoding, storage/BFF, least privilege |
+| "Implicit issues long-lived refresh tokens for convenience." | RFC 6749 forbids RTs in implicit grant | Use code grant if RT is needed, with proper RT protection |
+| "Signed JWTs cannot be replayed." | Signatures don't bind bearer presenters | Short TTLs, PoP where needed, revocation |
+| "Opaque tokens instantly make implicit safe." | Tokens still travel through the front channel | Change the flow, not just the format |
+| "OIDC implicit always includes an access token." | `response_type=id_token` doesn't request an AT | Distinguish the response types |
+| "Having `code` in hybrid prevents AT leakage." | Hybrid `code token` still sends AT via front channel | Pick code-only response to avoid front-channel ATs |
+| "User consent means the API allows everything." | Token scopes and record permissions need separate checks | Independent RS validation/authorization |
+| "CORS authenticates the SPA." | CORS does not prove the client holds a secret | Client registration, PKCE, policy |
+| "`localStorage` is safe if tokens are short-lived." | Same-origin XSS can usually read it | Threat model; consider memory/BFF |
+| "Turning off implicit revokes all old tokens." | Already-issued ATs may still be unexpired | Revocation/introspection/TTL policy |
+| "Valid issuer means every API accepts the token." | Missing audience validation | RS checks `aud` and scope |
 
-## 23. Ma trận kiểm thử bảo mật
+## 23. Security test matrix
 
-Giả định client mới `orders-spa` dùng Authorization Code + PKCE S256 với AS `https://auth.example.com` và Orders API. Client legacy `orders-spa-old` từng dùng implicit.
+Assume the new client `orders-spa` uses Authorization Code + PKCE S256 with AS `https://auth.example.com` and the Orders API. Legacy client `orders-spa-old` previously used implicit.
 
-| Ca kiểm thử | Kết quả mong đợi | Thuộc tính kiểm chứng |
+| Test case | Expected result | Property verified |
 | --- | --- | --- |
-| Client mới dùng `response_type=code` | AS xử lý theo registration | Chọn flow mới |
-| Client mới thử `response_type=token` sau migration | AS từ chối | Không fallback implicit |
-| Client legacy chưa migrate được theo policy | Chỉ hỗ trợ có giới hạn thời gian; không mở lại mặc định | Kế hoạch deprecation |
-| Callback có `#access_token` tới client mới | Không tạo phiên từ fragment | Token delivery isolation |
-| Callback code có state khớp session | Tiếp tục token exchange | State binding |
-| Callback state sai | Từ chối | CSRF defense |
-| Callback state đã dùng | Từ chối | One-time transaction |
-| Authorization code bị đánh cắp, không có verifier | Token endpoint từ chối | PKCE |
-| PKCE verifier sai | Token endpoint từ chối | Verifier binding |
-| Code cùng verifier bị dùng lần hai | Token endpoint từ chối reuse | Single-use code |
-| Code được cấp cho client A nhưng client B đổi | Từ chối | Client binding |
-| Redirect URI sai | AS không redirect tới URI chưa tin cậy | Open redirect prevention |
-| Callback có code với issuer sai | Client từ chối | AS mix-up defense |
-| OIDC nonce không khớp | Client từ chối ID token | OIDC binding |
-| OIDC implicit `id_token` | Không nhầm là access token | Flow differentiation |
-| OIDC hybrid `code token` | Test xác nhận AT vẫn qua front channel | Risk awareness |
-| ID token gửi tới Orders API | API từ chối | Token-type isolation |
-| Access token sai `aud` | API từ chối | Audience validation |
-| Access token đúng `aud` nhưng thiếu scope | API từ chối hành động | Scope validation |
-| AT hết hạn/đã revoke | API từ chối theo policy | Lifecycle enforcement |
-| Bearer AT bị sao chép | Test xác minh giới hạn TTL/aud/scope và các lớp PoP nếu có | Replay threat model |
-| RT được phát cho public client | Rotation/sender constraint đúng profile | Refresh replay protection |
-| Hai tab cùng refresh RT | Không tạo refresh race trái phép | Single-flight/family |
-| Token endpoint thiếu CORS cần thiết cho SPA | Client báo lỗi; không tự downgrade | Safe migration |
-| XSS tại callback | Kiểm tra không có AT trong fragment của code flow | Giảm exposure |
-| Third-party script cố đọc browser tokens | Các giới hạn đã thiết kế hoạt động; review risk | XSS/third-party threat |
-| Redirect callback có open redirect | Không rò code/token sang external origin | URL safety |
-| Token/fragment lộ trong analytics | Test **thất bại** | No secret logging |
-| Hidden iframe silent renew thất bại | Không lặp redirect vô hạn | Browser cookie restrictions |
-| Browser đóng/reload giữa auth flow | Transaction không bị chấp nhận sai session | Session binding |
-| Token mới được cấp scope rộng hơn request | Từ chối hoặc theo policy minh bạch; không cấp quá quyền | Least privilege |
-| Thay JWT bằng opaque trong implicit legacy | Không coi là đã sửa rủi ro front channel | Format vs flow |
-| BFF trả OAuth RT trong cookie browser | Security review báo lỗi thiết kế | Server-side token boundary |
-| Gateway nhận ID/AT nhầm profile | Từ chối | Cross-JWT confusion |
-| AS gặp sự cố trong token exchange | Client fail safely, không implicit fallback | Fail closed |
+| New client sends `response_type=code` | AS handles per registration | New flow selection |
+| New client tries `response_type=token` post-migration | AS rejects | No implicit fallback |
+| Unmigrated legacy client per policy | Time-boxed support only; never default-enabled | Deprecation plan |
+| Callback delivers `#access_token` to new client | Does not establish session from fragment | Token delivery isolation |
+| Code callback with session-matching `state` | Proceeds to token exchange | State binding |
+| Callback with wrong `state` | Reject | CSRF defense |
+| Callback with already-used `state` | Reject | One-time transaction |
+| Stolen authorization code without verifier | Token endpoint rejects | PKCE |
+| Wrong PKCE verifier | Token endpoint rejects | Verifier binding |
+| Same code + verifier submitted twice | Token endpoint rejects replay | Single-use code |
+| Code issued to Client A redeemed by Client B | Reject | Client binding |
+| Wrong redirect URI | AS refuses to redirect to untrusted URI | Open redirect prevention |
+| Code callback with wrong issuer | Client rejects | AS mix-up defense |
+| OIDC `nonce` mismatch | Client rejects ID token | OIDC binding |
+| OIDC implicit `id_token` | Not confused with access token | Flow differentiation |
+| OIDC hybrid `code token` | Test confirms AT still travels front channel | Risk awareness |
+| ID token sent to Orders API | API rejects | Token-type isolation |
+| Access token with wrong `aud` | API rejects | Audience validation |
+| Access token with right `aud` but missing scope | API denies action | Scope validation |
+| Expired/revoked AT | API rejects per policy | Lifecycle enforcement |
+| Copied Bearer AT | Test confirms TTL/aud/scope bounds and PoP if enabled | Replay threat model |
+| RT issued to public client | Rotation/sender constraint per profile | Refresh replay protection |
+| Two tabs refresh same RT concurrently | No unlawful refresh race | Single-flight/family |
+| Token endpoint lacks CORS required by SPA | Client surfaces error; never downgrades | Safe migration |
+| XSS at callback | Verify no AT appears in code-flow fragment | Reduced exposure |
+| Third-party script tries reading browser tokens | Configured boundaries hold; review risk | XSS/third-party threat |
+| Callback has open redirect | No code/token leaked to external origin | URL safety |
+| Token/fragment leaked to analytics | Test **fails** | No secret logging |
+| Hidden iframe silent renew fails | No infinite redirect loop | Browser cookie restrictions |
+| Browser closed/reloaded mid-auth-flow | Transaction rejected across mismatched session | Session binding |
+| Token issued with broader scope than requested | Reject or follow explicit policy; never over-grant | Least privilege |
+| Switch JWT to opaque inside legacy implicit | Do not mark front-channel risk as fixed | Format vs. flow |
+| BFF puts OAuth RT in browser cookie | Security review flags design flaw | Server-side token boundary |
+| Gateway accepts ID/AT under wrong profile | Reject | Cross-JWT confusion |
+| AS fails during token exchange | Client fails safely; no implicit fallback | Fail closed |
 
-### 23.1. Kiểm thử end-to-end
+### 23.1. End-to-end testing
 
-Một test tích hợp nên đi đủ đường:
+An integration test should cover the full path:
 
 ```text
-Browser bắt đầu đăng nhập
-  -> client tạo state + PKCE verifier
-  -> browser tới /authorize với response_type=code
-  -> AS xác thực/consent và trả code
-  -> client xác minh state + issuer
-  -> client gọi /token với code_verifier
-  -> AS phát access token scope/audience tối thiểu
-  -> client gọi Orders API
-  -> RS xác minh và kiểm tra quyền trên resource
-  -> logout/refresh/revocation theo policy
+Browser initiates login
+  -> client generates state + PKCE verifier
+  -> browser visits /authorize with response_type=code
+  -> AS authenticates/consents and returns code
+  -> client verifies state + issuer
+  -> client calls /token with code_verifier
+  -> AS issues access token with minimal scope/audience
+  -> client calls Orders API
+  -> RS verifies token and enforces resource permissions
+  -> logout/refresh/revocation per policy
 ```
 
-Không chỉ test “AS trả 302” rồi kết luận hệ thống an toàn. Một lỗi ở callback, token endpoint, storage hoặc API validator đều có thể làm suy yếu flow mới.
+Never test only "AS returns 302" and conclude the system is secure. A bug in the callback, token endpoint, storage, or API validator can undermine the new flow.
 
-## 24. Checklist migration và vận hành
+## 24. Migration and operational checklist
 
-1. **Discovery:** Client có lấy endpoint/issuer từ metadata đáng tin không?
-2. **Flow:** Production client còn chấp nhận `response_type=token` không?
-3. **PKCE:** Code flow đã dùng `S256` và AS kiểm tra verifier không?
-4. **Redirect:** URI đăng ký được so khớp nghiêm ngặt; không wildcard/open redirect?
-5. **State:** Có random state gắn browser session/transaction, one-time validation?
-6. **Issuer:** Multi-AS client ràng buộc issuer và chống mix-up?
-7. **OIDC:** Có kiểm tra ID token, `nonce`, audience/client ID và không nhầm ID token với access token?
-8. **Front channel:** Authorization callback không còn access token trong fragment?
-9. **Token endpoint:** Đã xác minh code, PKCE, client/grant và CORS khi SPA gọi trực tiếp?
-10. **Client type:** SPA/public không chứa hard-coded client secret?
-11. **Token format:** JWT/opaque access token theo profile, không lưu claims nhạy cảm không cần?
-12. **Scope/audience:** AS cấp quyền tối thiểu, RS xác minh resource đích và quyền bản ghi?
-13. **Storage:** Đã đánh giá XSS và browser storage; có cần BFF không?
-14. **Refresh:** Nếu cấp RT, có rotation/reuse detection hoặc sender constraint phù hợp và giới hạn TTL/grant?
-15. **PoP:** Nếu dùng DPoP/mTLS, RS/AS kiểm tra proof thật, không chỉ có claim cho đẹp?
-16. **URL/log:** Không có raw token, code, verifier, session secret trong browser analytics/URL logs?
-17. **Errors:** Client phân biệt `access_denied`, `invalid_grant`, `401` và `403`; không loop/fallback?
-18. **Rollout:** Đã tắt implicit trên AS cho client migrate và xác minh legacy SDK không yêu cầu flow cũ?
-19. **Revocation:** Có kế hoạch với access tokens legacy còn hiệu lực và các phiên cần thu hồi?
-20. **Testing:** Đã test XSS callback, code interception, state mismatch, mix-up, token-type confusion và replay?
+1. **Discovery:** Does the client load endpoints/issuers from trusted metadata?
+2. **Flow:** Do production clients reject `response_type=token`?
+3. **PKCE:** Does the code flow enforce `S256` and does the AS verify the verifier?
+4. **Redirect:** Are registered URIs strictly exact-matched without wildcards/open redirects?
+5. **State:** Is random `state` bound to browser session/transaction with one-time validation?
+6. **Issuer:** Do multi-AS clients bind issuers and defend against mix-up?
+7. **OIDC:** Are ID tokens, `nonce`, and client ID audiences verified without mistaking ID tokens for access tokens?
+8. **Front channel:** Do authorization callbacks no longer carry access tokens in fragments?
+9. **Token endpoint:** Are code, PKCE, client/grant, and CORS (for direct SPAs) verified?
+10. **Client type:** Are SPA/public clients free of hardcoded client secrets?
+11. **Token format:** Do JWT/opaque access tokens adhere to profile without unneeded sensitive claims?
+12. **Scope/audience:** Does the AS grant minimal rights and the RS check target resource and record permissions?
+13. **Storage:** Have XSS and browser storage been assessed; is a BFF warranted?
+14. **Refresh:** If RTs are issued, are rotation/reuse detection or sender constraints plus TTL/grant limits enforced?
+15. **PoP:** If using DPoP/mTLS, do RS/AS verify real proofs rather than decorative claims?
+16. **URL/logs:** Are raw tokens, codes, verifiers, and session secrets excluded from browser analytics/URL logs?
+17. **Errors:** Does the client distinguish `access_denied`, `invalid_grant`, `401`, and `403` without looping or falling back?
+18. **Rollout:** Has implicit been disabled on the AS for migrated clients and old SDKs audited?
+19. **Revocation:** Is there a plan for unexpired legacy access tokens and sessions needing revocation?
+20. **Testing:** Have callback XSS, code interception, state mismatch, mix-up, token-type confusion, and replay been tested?
 
-## 25. Tổng kết
+## 25. Summary
 
-**OAuth 2.0 implicit grant** (`response_type=token`) phát access token **ngay trong authorization response qua browser**, thường nằm ở **URL fragment**. Fragment thông thường không được gửi như request-target HTTP tới web server, nhưng token vẫn xuất hiện trong front channel, nơi JavaScript, extension, URL handling và các thành phần client có thể làm lộ nó. Với bearer token, bản sao bị đánh cắp có thể được sử dụng lại cho đến khi bị từ chối. Implicit cũng **không có bước authorization code exchange để gắn PKCE** và **không được cấp refresh token** theo RFC 6749.
+The **OAuth 2.0 implicit grant** (`response_type=token`) delivers the access token **directly in the browser authorization response**, usually inside the **URL fragment**. Although fragments are typically omitted from HTTP request-targets sent to web servers, the token still passes through the front channel, where JavaScript, extensions, URL handling, and client components can expose it. With bearer tokens, a stolen copy can be replayed until rejected. Implicit also **lacks an authorization code exchange step for PKCE binding** and **cannot issue refresh tokens** under RFC 6749.
 
-Lựa chọn phù hợp cho ứng dụng mới là **Authorization Code + PKCE S256**, kết hợp xác minh `state`, redirect URI, issuer, OIDC nonce khi cần, kiểm tra access token tại resource server và chính sách bảo vệ token sau phát hành. Với browser, cân nhắc **BFF** để giảm lượng OAuth credential xuất hiện trong JavaScript. Đừng chỉ thay định dạng JWT thành opaque, tăng TTL hoặc thêm một tham số PKCE vào implicit request rồi coi rủi ro đã biến mất.
+The right choice for new applications is **Authorization Code + PKCE S256**, paired with `state`, redirect URI, issuer, and OIDC `nonce` checks where needed, plus resource server access token verification and post-issuance token protections. For browsers, evaluate a **BFF** to minimize OAuth credentials exposed to JavaScript. Never merely switch JWT to opaque, tweak TTLs, or tack a PKCE parameter onto an implicit request and assume the risk vanished.
 
-**Chuyển khỏi implicit là thay đổi một ranh giới tin cậy quan trọng: access token không còn được phát trực tiếp qua authorization response.** Đó là cải thiện nền tảng, nhưng an ninh tổng thể vẫn phụ thuộc vào nơi lưu token, chống XSS/CSRF, ít quyền nhất, audience, thu hồi và quyền hiện hành của từng request.
+**Migrating off implicit changes a fundamental trust boundary: access tokens are no longer handed out directly in authorization responses.** That is a foundational improvement, though overall security still depends on token storage, XSS/CSRF defenses, least privilege, audience enforcement, revocation, and per-request resource permissions.
 
-## Tài liệu chuẩn để tìm hiểu thêm
+## Authoritative standards for further reading
 
-- **RFC 6749 — The OAuth 2.0 Authorization Framework:** định nghĩa implicit grant (Section 4.2), authorization code grant, token endpoint, access/refresh tokens.
-- **RFC 9700 — Best Current Practice for OAuth 2.0 Security:** khuyến nghị tránh các response types phát access token trong authorization response, PKCE và các biện pháp bảo vệ OAuth.
-- **RFC 7636 — Proof Key for Code Exchange by OAuth Public Clients (PKCE):** S256 code verifier/challenge và bảo vệ code exchange.
-- **RFC 9207 — OAuth 2.0 Authorization Server Issuer Identification:** chống authorization server mix-up.
-- **RFC 8414 — OAuth 2.0 Authorization Server Metadata:** issuer và cấu hình endpoint đáng tin.
-- **RFC 6750 — OAuth 2.0 Bearer Token Usage:** cách trình bearer access token và rủi ro khi bearer bị lộ.
-- **RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens:** yêu cầu claims/profile và validation của JWT access token.
-- **RFC 7662 — OAuth 2.0 Token Introspection:** kiểm tra trạng thái và metadata opaque access token.
-- **RFC 7009 — OAuth 2.0 Token Revocation:** thu hồi tokens theo OAuth.
-- **RFC 9449 — OAuth 2.0 Demonstrating Proof of Possession (DPoP):** token ràng buộc khóa và proof gửi request.
-- **RFC 8705 — OAuth 2.0 Mutual-TLS Client Authentication and Certificate-Bound Access Tokens:** sender-constrained tokens cho profile hỗ trợ.
-- **RFC 9126 — OAuth 2.0 Pushed Authorization Requests (PAR):** hạn chế tham số authorization phức tạp trên front channel khi cần.
-- **OpenID Connect Core:** phân biệt code, implicit, hybrid response types và các quy tắc ID token/nonce.
-- **OWASP OAuth2 Cheat Sheet / Cross Site Scripting Prevention Cheat Sheet:** các lưu ý triển khai và kiểm soát XSS trong web applications.
+- **RFC 6749 — The OAuth 2.0 Authorization Framework:** defines the implicit grant (Section 4.2), authorization code grant, token endpoint, and access/refresh tokens.
+- **RFC 9700 — Best Current Practice for OAuth 2.0 Security:** recommends avoiding response types that deliver access tokens in authorization responses, alongside PKCE and OAuth protections.
+- **RFC 7636 — Proof Key for Code Exchange by OAuth Public Clients (PKCE):** S256 code verifier/challenge and code exchange protection.
+- **RFC 9207 — OAuth 2.0 Authorization Server Issuer Identification:** preventing authorization server mix-up.
+- **RFC 8414 — OAuth 2.0 Authorization Server Metadata:** trusted issuer and endpoint configuration.
+- **RFC 6750 — OAuth 2.0 Bearer Token Usage:** presenting bearer access tokens and risks of bearer exposure.
+- **RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens:** claim/profile requirements and validation for JWT access tokens.
+- **RFC 7662 — OAuth 2.0 Token Introspection:** verifying status and metadata of opaque access tokens.
+- **RFC 7009 — OAuth 2.0 Token Revocation:** revoking tokens under OAuth.
+- **RFC 9449 — OAuth 2.0 Demonstrating Proof of Possession (DPoP):** key-bound tokens and per-request proofs.
+- **RFC 8705 — OAuth 2.0 Mutual-TLS Client Authentication and Certificate-Bound Access Tokens:** sender-constrained tokens for supporting profiles.
+- **RFC 9126 — OAuth 2.0 Pushed Authorization Requests (PAR):** keeping sensitive authorization parameters off the front channel when needed.
+- **OpenID Connect Core:** distinguishing code, implicit, and hybrid response types plus ID token/nonce rules.
+- **OWASP OAuth2 Cheat Sheet / Cross Site Scripting Prevention Cheat Sheet:** implementation notes and XSS controls in web applications.

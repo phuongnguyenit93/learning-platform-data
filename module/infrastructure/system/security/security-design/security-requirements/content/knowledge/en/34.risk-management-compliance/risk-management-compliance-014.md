@@ -1,172 +1,172 @@
-# Compliance không thay thế threat modeling
+# Compliance does not replace threat modeling
 
-## 1. Đạt yêu cầu tuân thủ có ý nghĩa gì đối với bảo mật?
+## 1. What does passing compliance mean for security?
 
-Một hệ thống có thể có chính sách phân quyền, mã hóa dữ liệu, ghi log và sao lưu, nhưng vẫn cho phép người dùng sửa giá trị giao dịch sau khi giao dịch đã được phê duyệt. Những biện pháp kiểm soát đó đều có giá trị; vấn đề nằm ở một hành vi nghiệp vụ chưa được đặc tả và kiểm chứng đầy đủ.
+A system can have access policies, data encryption, logging, and backups, yet still let users alter a transaction's amount after it was approved. All those controls hold value; the flaw sits in a business behavior never fully specified and verified.
 
-Trong kỹ nghệ yêu cầu bảo mật, cần trả lời đồng thời hai nhóm câu hỏi:
+In security requirements engineering, answer two sets of questions simultaneously:
 
-- **Tuân thủ:** Những nghĩa vụ và tiêu chí nào áp dụng? Hệ thống hoặc tổ chức đã đáp ứng chúng trong phạm vi được đánh giá chưa? Bằng chứng nào hỗ trợ kết luận đó?
-- **Mô hình hóa đe dọa:** Với kiến trúc, dữ liệu, luồng nghiệp vụ và tác nhân cụ thể, điều gì có thể gây hại? Kẻ tấn công có thể vượt ranh giới tin cậy hoặc lạm dụng chức năng ở đâu? Cần yêu cầu gì để ngăn chặn, phát hiện hoặc phục hồi?
+- **Compliance:** Which obligations and criteria apply? Has the system or organization satisfied them within the assessed scope? What evidence supports that conclusion?
+- **Threat modeling:** Given this specific architecture, data, business flows, and actors, what could cause harm? Where might attackers cross trust boundaries or abuse features? What requirements are needed to prevent, detect, or recover?
 
-Hai nhóm câu hỏi có liên hệ nhưng không đồng nhất. Một kết quả đánh giá tuân thủ không tự chứng minh mọi tình huống tấn công đã được nhận diện. Một mô hình đe dọa tốt cũng không tự chứng minh hệ thống đã triển khai đúng hoặc hoàn thành mọi nghĩa vụ áp dụng.
+Both question sets relate yet are not identical. Passing a compliance assessment does not prove all attack scenarios were identified. A strong threat model also does not prove the system implemented things right or fulfilled all applicable obligations.
 
-Mục tiêu là biến cả nghĩa vụ và rủi ro thành yêu cầu bảo mật cụ thể, có chủ sở hữu, có liên kết kiến trúc và có tiêu chí kiểm chứng. Điều này giúp tránh kết luận quá rộng như “đã qua kiểm tra nên không còn rủi ro”.
+The goal is turning both obligations and risks into concrete security requirements with owners, architectural links, and verification criteria. This avoids sweeping claims like "passed audit so zero risk remains."
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt phạm vi kết luận của đánh giá tuân thủ và mô hình đe dọa.
-- Nhận diện những rủi ro đặc thù mà danh sách kiểm tra tổng quát có thể chưa diễn giải đến.
-- Chuyển một tình huống lạm dụng thành yêu cầu xác thực, phân quyền, bảo vệ dữ liệu, logging hoặc phục hồi.
-- Liên kết nghĩa vụ, mối đe dọa, biện pháp kiểm soát và bằng chứng trong vòng đời phát triển.
-- Xử lý khoảng trống mà không dùng chấp nhận rủi ro để tự ý bỏ nghĩa vụ bắt buộc.
+- Distinguish the conclusion scope of compliance assessments versus threat modeling.
+- Recognize domain-specific risks that generic checklists leave unspecified.
+- Turn abuse scenarios into authentication, authorization, data protection, logging, or recovery requirements.
+- Link obligations, threats, controls, and evidence across the development life cycle.
+- Address gaps without using risk acceptance to drop mandatory obligations unilaterally.
 
-## 2. Ba khái niệm cần phân biệt
+## 2. Three concepts to keep distinct
 
-### 2.1. Compliance: đáp ứng nghĩa vụ và tiêu chí áp dụng
+### 2.1. Compliance: satisfying applicable obligations and criteria
 
-Compliance là việc đáp ứng các nghĩa vụ hoặc tiêu chí đã được xác định là áp dụng cho một tổ chức, hệ thống hoặc hoạt động. Nguồn có thể gồm quy định, hợp đồng, chính sách nội bộ hoặc khuôn khổ mà tổ chức cam kết thực hiện.
+Compliance is fulfilling obligations or criteria determined applicable to an organization, system, or activity. Sources include regulations, contracts, internal policies, or frameworks the organization committed to follow.
 
-Trước khi kết luận “đáp ứng”, cần biết:
+Before concluding "compliant," know:
 
-- Nguồn yêu cầu và cách diễn giải đã được xác nhận.
-- Hệ thống, dữ liệu, quy trình và bên liên quan nằm trong phạm vi.
-- Thời điểm hoặc khoảng thời gian được đánh giá.
-- Tiêu chí, phương pháp và bằng chứng được sử dụng.
-- Ngoại lệ, phát hiện và giới hạn của kết luận.
+- Confirmed requirement source and interpretation.
+- In-scope systems, data, processes, and parties.
+- Assessed instant or timeframe.
+- Criteria, methods, and evidence used.
+- Exceptions, findings, and conclusion limits.
 
-Không nên đồng nhất một bảng tự kiểm tra nội bộ, một cuộc đánh giá và một chứng nhận. Mỗi loại có cơ sở, phạm vi và giá trị riêng. Nếu viện dẫn một kết quả, phải diễn đạt đúng điều mà kết quả đó thực sự xác nhận.
+Do not equate an internal self-check table, an assessment, and a certification. Each carries distinct basis, scope, and value. When citing a result, state accurately what that result actually confirmed.
 
-### 2.2. Threat modeling: phân tích cách hệ thống có thể bị gây hại
+### 2.2. Threat modeling: analyzing how a system can be harmed
 
-Threat modeling là hoạt động có cấu trúc nhằm phân tích:
+Threat modeling is a structured activity analyzing:
 
-1. Những gì hệ thống cần bảo vệ.
-2. Hệ thống hoạt động như thế nào.
-3. Ai hoặc điều gì có thể gây ra kết quả có hại.
-4. Những đường tấn công, điều kiện sai và hành vi lạm dụng có thể xảy ra.
-5. Biện pháp xử lý, yêu cầu phát sinh và phần rủi ro còn lại.
+1. What the system must protect.
+2. How the system operates.
+3. Who or what can cause harmful outcomes.
+4. Potential attack paths, fault conditions, and abuse behaviors.
+5. Treatments, derived requirements, and residual risk.
 
-Mô hình đe dọa cần bám vào hệ thống cụ thể. “Có nguy cơ truy cập trái phép” mới là mô tả chung. “Quản lý của tenant B có thể gửi mã phiếu thuộc tenant A tới API phê duyệt vì dịch vụ chỉ kiểm tra vai trò manager” là một tình huống có thể dẫn đến thay đổi yêu cầu và kiểm thử.
+Threat models must anchor to the concrete system. "Risk of unauthorized access" is only a generic phrase. "A tenant B manager can submit a tenant A ticket ID to the approval API because the service checks only the manager role" is a scenario driving requirement and test changes.
 
-Mô hình này cũng phải xét các giả định như danh tính dịch vụ có thể bị lạm dụng, thông điệp có thể đến trễ hoặc lặp, và người dùng hợp lệ có thể thực hiện chuỗi thao tác gây hại.
+Models must also test assumptions: service identities can be abused, messages arrive late or duplicated, and legitimate users can execute harmful sequences.
 
-### 2.3. Kiểm chứng triển khai: kiểm tra hệ thống có thực hiện đúng yêu cầu không
+### 2.3. Implementation verification: checking whether the system obeys requirements
 
-Tài liệu nêu rằng “mọi thao tác được phân quyền phía máy chủ” chưa chứng minh mọi endpoint đã thực thi điều đó.
+A document claiming "all operations are authorized server-side" does not prove every endpoint enforces it.
 
-Kiểm chứng triển khai dùng các hoạt động phù hợp như kiểm thử, rà soát mã, kiểm tra cấu hình và quan sát vận hành để đánh giá yêu cầu. Hoạt động này cần cả đầu vào từ nghĩa vụ áp dụng lẫn mô hình đe dọa.
+Implementation verification uses fitting activities—testing, code review, config inspection, operational observation—to assess requirements. It requires inputs from both applicable obligations and threat modeling.
 
-| Góc nhìn | Câu hỏi chính | Đầu ra điển hình | Giới hạn cần nhớ |
+| Lens | Primary question | Typical output | Limitation to remember |
 | --- | --- | --- | --- |
-| Tuân thủ | Đã đáp ứng nghĩa vụ và tiêu chí áp dụng chưa? | Danh mục nghĩa vụ, ánh xạ kiểm soát, phát hiện và kết luận có phạm vi | Không tự bao phủ mọi đường tấn công hoặc thay đổi về sau |
-| Mô hình đe dọa | Hệ thống cụ thể có thể bị gây hại bằng cách nào? | Tài sản, luồng dữ liệu, ranh giới tin cậy, tình huống đe dọa và phương án xử lý | Không tự chứng minh mã và cấu hình thực hiện đúng |
-| Kiểm chứng triển khai | Hành vi thực tế có đáp ứng yêu cầu không? | Kết quả kiểm thử, rà soát, cấu hình và quan sát có ngữ cảnh | Kết luận phụ thuộc phiên bản, môi trường, phạm vi và chất lượng phép kiểm tra |
+| Compliance | Are applicable obligations and criteria met? | Obligation registry, control mappings, findings, scoped conclusions | Does not auto-cover every attack path or future change |
+| Threat modeling | How can this specific system be harmed? | Assets, data flows, trust boundaries, threat scenarios, treatments | Does not prove code and configs execute right |
+| Implementation verification | Does actual behavior meet requirements? | Contextualized test, review, config, observation outputs | Conclusions depend on version, environment, scope, check quality |
 
-## 3. Vì sao một danh sách kiểm tra chưa đủ?
+## 3. Why a checklist alone is not enough
 
-### 3.1. Biện pháp tổng quát cần được cụ thể hóa cho nghiệp vụ
+### 3.1. General controls must become business-specific
 
-Yêu cầu “có phân quyền” chưa xác định được:
+"Have authorization" leaves undefined:
 
-- Một quản lý được duyệt phiếu nào?
-- Quyền có bị giới hạn theo tenant, đơn vị, hạn mức hoặc trạng thái phiếu không?
-- Người tạo phiếu có được tự duyệt không?
-- Quyền của người dùng được xử lý thế nào khi chuyển sang công việc chạy nền?
-- Một quyết định phê duyệt còn hợp lệ không nếu số tiền hoặc người nhận thay đổi?
+- Which tickets may a manager approve?
+- Are permissions bounded by tenant, unit, monetary limit, or ticket state?
+- Can a ticket creator self-approve?
+- How do user permissions behave when handed off to background jobs?
+- Does an approval decision stay valid if amount or recipient changes?
 
-Checklist có thể yêu cầu kiểm soát truy cập và kiểm tra nó rất kỹ. Tuy nhiên, đội sản phẩm vẫn phải chuyển yêu cầu đó thành các quy tắc của chính nghiệp vụ đang xây dựng.
+Checklists can demand access control and audit it rigorously. Yet the product team must still translate that demand into rules matching the business they are building.
 
-Không nên hiểu rằng mọi khuôn khổ tuân thủ đều bỏ qua phân tích rủi ro. Một nghĩa vụ áp dụng có thể đã yêu cầu đánh giá rủi ro hoặc thiết kế an toàn. Khi đó threat modeling có thể là một cách thực hiện hoặc hỗ trợ nghĩa vụ ấy; nó không phải công việc đứng ngoài quy trình tuân thủ.
+Do not assume every compliance framework ignores risk analysis. An applicable obligation might already mandate risk assessment or secure design. Threat modeling then fulfills or supports that obligation rather than sitting outside compliance.
 
-### 3.2. Các biện pháp riêng lẻ có thể không bảo vệ được cả luồng
+### 3.2. Isolated controls may fail to protect the full flow
 
-Giả sử API đầu vào kiểm tra đúng tenant, nhưng worker đọc hàng đợi lại tin một trường tenant do phía gọi tự cung cấp. Kiểm soát truy cập ở API chưa đủ để bảo đảm dữ liệu được xử lý đúng trong worker.
+Suppose the ingress API checks tenant properly, yet the queue worker trusts a caller-supplied tenant field. API access control fails to ensure the worker processes data properly.
 
-Tương tự:
+Similarly:
 
-- Kênh truyền được mã hóa nhưng ứng dụng vẫn trả dữ liệu cho sai người.
-- Người quản trị có xác thực mạnh nhưng một tài khoản nhân viên vẫn lạm dụng chức năng hợp lệ.
-- Có audit log nhưng log không ghi phiên bản nội dung đã phê duyệt.
-- Có backup nhưng quy trình phục hồi làm hệ thống xử lý lại một nghiệp vụ đã hoàn tất.
+- Transit channels are encrypted, yet the app serves data to the wrong user.
+- Admins use strong authentication, yet an employee account abuses a legitimate feature.
+- Audit logs exist, yet omit the approved content version.
+- Backups exist, yet recovery replays an already-completed business operation.
 
-Threat modeling giúp xem các thành phần và biện pháp kiểm soát trong một chuỗi hành vi, nhất là khi dữ liệu vượt qua ranh giới tin cậy.
+Threat modeling examines components and controls across behavioral chains, especially wherever data crosses trust boundaries.
 
-### 3.3. Bằng chứng có phạm vi thời gian và kiến trúc
+### 3.3. Evidence is bound in time and architecture
 
-Một báo cáo có thể hỗ trợ kết luận về cấu hình tại thời điểm kiểm tra hoặc hoạt động trong một kỳ được đánh giá. Không nên tự mở rộng kết luận đó sang mọi phiên bản, mọi môi trường hoặc mọi thời điểm sau này.
+A report can support conclusions on configs at inspection time or operations across an assessed period. Never auto-extend that conclusion to all versions, environments, or future times.
 
-Việc thêm một đường tải mới, worker mới, nhà cung cấp mới hoặc vai trò mới có thể làm thay đổi bề mặt tấn công. Cần đánh giá tác động thay đổi và xác định phần nghĩa vụ, mô hình đe dọa, yêu cầu và bằng chứng phải được cập nhật.
+Adding a download path, worker, provider, or role shifts the attack surface. Assess change impact and identify which obligations, threat models, requirements, and evidence need updates.
 
-### 3.4. Không thể suy ngược từ “chưa thấy lỗi” thành “không có đe dọa”
+### 3.4. Never infer "no threats" from "no bugs found"
 
-Không có phát hiện trong một lần kiểm tra có thể do:
+Zero findings in one check may stem from:
 
-- Tình huống gây hại chưa nằm trong phạm vi.
-- Bộ kiểm thử chỉ chạy các trường hợp hợp lệ.
-- Dữ liệu mẫu không tạo ra điều kiện cần để quan sát lỗi.
-- Cách quan sát không phát hiện được hành vi.
-- Giả định kiến trúc đã sai nhưng chưa được rà soát.
+- Harm scenarios sitting outside tested scope.
+- Test suites running happy paths only.
+- Sample data failing to create conditions needed to observe bugs.
+- Observation methods missing the behavior.
+- Wrong architectural assumptions never reviewed.
 
-Cần ghi rõ các giới hạn này thay vì gán cho kết quả kiểm tra một mức bảo đảm lớn hơn cơ sở của nó.
+State these limitations clearly instead of overstating assurance beyond what checks justify.
 
-## 4. Kết hợp nghĩa vụ, rủi ro và yêu cầu
+## 4. Combining obligations, risks, and requirements
 
-Có thể tổ chức việc đặc tả theo ba lớp liên kết:
+Structure specifications across three linked layers:
 
-| Lớp | Nội dung | Ví dụ |
+| Layer | Content | Example |
 | --- | --- | --- |
-| Nghĩa vụ và tiêu chí áp dụng | Điều phải đáp ứng cùng phạm vi và cơ sở áp dụng | Các hành động phê duyệt phải có khả năng truy vết theo chính sách nội bộ đã duyệt |
-| Phân tích rủi ro của hệ thống | Cách tài sản hoặc mục tiêu nghiệp vụ có thể bị xâm hại | Người dùng sửa số tiền sau khi quản lý đã duyệt |
-| Yêu cầu kỹ thuật và kiểm chứng | Hành vi cụ thể để đáp ứng nghĩa vụ và xử lý rủi ro | Phê duyệt gắn với phiên bản nội dung; thay đổi trường quan trọng phải làm mất hiệu lực phê duyệt |
+| Applicable obligations and criteria | What must be met plus scope and applicability basis | Approval actions must be traceable per approved internal policy |
+| System risk analysis | How assets or business goals can be compromised | User edits amount after manager approval |
+| Technical and verification requirements | Concrete behavior meeting obligations and addressing risk | Approvals bind to content versions; editing key fields invalidates prior approval |
 
-Một yêu cầu có thể phục vụ nhiều nghĩa vụ hoặc nhiều mối đe dọa. Ngược lại, một mối đe dọa có thể cần nhiều yêu cầu phối hợp.
+One requirement can serve many obligations or threats. Conversely, one threat can require many coordinated requirements.
 
-Ví dụ, chống xử lý hoàn ứng lặp có thể cần đồng thời:
+For example, preventing duplicate refund execution may simultaneously require:
 
-- Định danh nghiệp vụ ổn định.
-- Kiểm soát chuyển trạng thái.
-- Lưu dấu kết quả xử lý có độ bền phù hợp.
-- Cơ chế phối hợp với nhà cung cấp.
-- Đối soát khi kết quả bên ngoài chưa rõ.
-- Quy trình phục hồi không kích hoạt lại nghiệp vụ đã hoàn tất.
+- Stable business identifiers.
+- State-transition controls.
+- Suitably durable processing-result storage.
+- Coordination mechanisms with providers.
+- Reconciliation when external outcomes are unclear.
+- Recovery procedures not re-triggering completed operations.
 
-Việc chỉ thêm một yêu cầu “có idempotency” mà không làm rõ phạm vi, thời hạn và hành vi khi lỗi có thể vẫn để lại khoảng trống.
+Adding just "have idempotency" without defining scope, retention, and failure behavior still leaves gaps.
 
-Nếu một nghĩa vụ đã được xác định là bắt buộc, nhóm không được tự bỏ nó chỉ vì đánh giá xác suất tấn công thấp. Nếu thấy nghĩa vụ hoặc cách diễn giải chưa phù hợp với kiến trúc, cần đưa vấn đề đến người có thẩm quyền xác nhận phạm vi, cách thực hiện hoặc ngoại lệ được phép.
+When an obligation is confirmed mandatory, teams cannot drop it unilaterally because they rated attack likelihood low. If an obligation or interpretation mismatches architecture, escalate to proper authority to confirm scope, implementation, or allowed exceptions.
 
-## 5. Ví dụ: hệ thống phê duyệt hoàn ứng nhiều tenant
+## 5. Example: multi-tenant refund approval system
 
-### 5.1. Kiến trúc giả định
+### 5.1. Hypothetical architecture
 
-Một nền tảng phục vụ nhiều doanh nghiệp, mỗi doanh nghiệp là một tenant:
+A platform serves multiple enterprises, each enterprise being a tenant:
 
-1. Nhân viên tạo phiếu hoàn ứng.
-2. Quản lý xem và phê duyệt theo phạm vi được giao.
-3. Dịch vụ phê duyệt đưa công việc vào hàng đợi.
-4. Worker gửi yêu cầu xử lý tới một nhà cung cấp bên ngoài.
-5. Hệ thống nhận thông báo kết quả và cập nhật trạng thái.
-6. Dữ liệu, quyết định và lịch sử được lưu để vận hành và phục hồi.
+1. Staff create refund requests.
+2. Managers review and approve within assigned scope.
+3. Approval service enqueues the job.
+4. Worker sends execution requests to an external provider.
+5. System receives result callbacks and updates status.
+6. Data, decisions, and history are stored for operations and recovery.
 
-Sơ đồ chỉ thể hiện các luồng chính:
+The diagram shows main flows only:
 
 ```mermaid
 flowchart LR
-    subgraph Client["Vùng phía người dùng"]
-        E["Nhân viên"]
-        M["Quản lý"]
+    subgraph Client["User-side zone"]
+        E["Staff"]
+        M["Manager"]
     end
 
-    subgraph App["Vùng dịch vụ ứng dụng"]
-        API["API và kiểm tra quyền"]
-        APPROVAL["Dịch vụ phê duyệt"]
-        Q["Hàng đợi"]
-        W["Worker xử lý"]
-        CB["Điểm nhận thông báo"]
-        DB[("Dữ liệu và trạng thái nghiệp vụ")]
+    subgraph App["Application service zone"]
+        API["API and permission check"]
+        APPROVAL["Approval service"]
+        Q["Queue"]
+        W["Processing worker"]
+        CB["Callback receiver"]
+        DB[("Business data and state")]
     end
 
-    P["Nhà cung cấp bên ngoài"]
+    P["External provider"]
 
     E --> API
     M --> API
@@ -180,343 +180,343 @@ flowchart LR
     CB --> DB
 ```
 
-Sơ đồ chưa mô tả đầy đủ mọi ranh giới. Ngoài ranh giới trình duyệt–máy chủ và hệ thống–nhà cung cấp, cần xem xét:
+The diagram omits full boundaries. Beyond browser–server and system–provider boundaries, inspect:
 
-- Ranh giới giữa tenant A và tenant B.
-- Ranh giới giữa người tạo phiếu và người được quyền phê duyệt.
-- Ranh giới giữa yêu cầu người dùng và quyền thực thi của worker.
-- Ranh giới giữa thông điệp nhận được và dữ liệu được coi là tin cậy.
-- Ranh giới giữa trạng thái đã sao lưu và trạng thái thực tế bên ngoài sau phục hồi.
+- Boundary between tenant A and tenant B.
+- Boundary between creator and authorized approver.
+- Boundary between user request and worker execution privileges.
+- Boundary between inbound messages and trusted data.
+- Boundary between backed-up state and real external state post-recovery.
 
-Hai dịch vụ ở cùng mạng nội bộ vẫn có thể có quyền và mức tin cậy khác nhau. Một tenant có thể không có hạ tầng riêng nhưng vẫn phải có ranh giới bảo vệ dữ liệu và quyền.
+Two services on one internal network still differ in privileges and trust. A tenant without dedicated infra still needs strict data and permission isolation.
 
-### 5.2. Danh sách kiểm tra ban đầu
+### 5.2. Initial checklist
 
-Giả sử nhóm có bằng chứng cho các mục sau:
+Suppose the team has evidence for these items:
 
-| Mục được kiểm tra | Kết quả có phạm vi |
+| Checked item | Scoped result |
 | --- | --- |
-| Tài khoản quản trị dùng xác thực mạnh | Đã xác nhận trên các tài khoản quản trị nằm trong mẫu |
-| Có mô hình vai trò nhân viên và quản lý | Cấu hình vai trò tồn tại và các trường hợp cơ bản đã được thử |
-| Dữ liệu lưu trữ được mã hóa | Cấu hình đã xác nhận cho các kho trong phạm vi |
-| Hành động phê duyệt có log | Đã quan sát các sự kiện trong kịch bản được chọn |
-| Có backup và thử khôi phục | Đã khôi phục dữ liệu trong một lần diễn tập theo phạm vi đã ghi |
+| Admin accounts use strong auth | Confirmed across sampled admin accounts |
+| Staff and manager role model exists | Role config exists and basic cases tested |
+| Stored data encrypted | Config confirmed for in-scope stores |
+| Approval actions logged | Events observed in selected scenarios |
+| Backups and restore tested | Data restored in one drill matching documented scope |
 
-Đây là một danh sách minh họa, không đại diện cho mọi cuộc đánh giá tuân thủ. Một cuộc đánh giá khác có thể yêu cầu phạm vi sâu hơn.
+This is an illustrative list, not representative of all compliance assessments. Another assessment may require deeper scope.
 
-Các kết quả trên có giá trị, nhưng tự chúng chưa trả lời việc phiếu đã duyệt có thể bị sửa hay việc thông điệp lặp có thể gây xử lý hai lần.
+These results hold value, yet by themselves neither answer whether approved tickets can be altered nor whether duplicate messages trigger double execution.
 
-### 5.3. Những tình huống threat modeling làm rõ
+### 5.3. Scenarios clarified by threat modeling
 
-| Mã đe dọa | Tác nhân và điều kiện | Hành vi gây hại | Tác động |
+| Threat ID | Actor and condition | Harmful action | Impact |
 | --- | --- | --- | --- |
-| T-01 | Quản lý hợp lệ ở tenant B biết mã phiếu tenant A | Gọi API phê duyệt bằng mã phiếu của tenant khác | Vượt ranh giới tenant |
-| T-02 | Người tạo phiếu cũng có vai trò quản lý | Tự phê duyệt trong nghiệp vụ cấm tự duyệt | Vượt quy tắc phân tách trách nhiệm |
-| T-03 | Người tạo có thể chỉnh sửa sau phê duyệt | Đổi số tiền, loại tiền hoặc người nhận trước khi worker đọc | Nội dung thực thi khác nội dung được duyệt |
-| T-04 | Thông điệp bị gửi lặp hoặc worker thử lại sau timeout | Cùng nghiệp vụ tạo thêm yêu cầu xử lý bên ngoài | Hoàn ứng lặp hoặc trạng thái không nhất quán |
-| T-05 | Tác nhân gửi thông báo giả hoặc phát lại thông báo cũ | Làm hệ thống ghi nhận kết quả sai | Sai trạng thái và sai quyết định tiếp theo |
-| T-06 | Người có quyền đọc log vượt nhu cầu nghiệp vụ | Lấy dữ liệu nhạy cảm hoặc bí mật tích hợp từ log | Rò rỉ thông tin và tăng khả năng lạm dụng |
-| T-07 | Phục hồi dữ liệu cũ trong khi bên ngoài đã xử lý | Worker gửi lại nghiệp vụ mà hệ thống tưởng chưa xử lý | Tạo tác động lặp sau phục hồi |
+| T-01 | Valid tenant B manager knows tenant A ticket ID | Calls approval API with other tenant's ticket ID | Crosses tenant boundary |
+| T-02 | Ticket creator also holds manager role | Self-approves where business forbids self-approval | Breaks separation of duties |
+| T-03 | Creator can edit post-approval | Alters amount, currency, or recipient before worker reads | Executed content differs from approved content |
+| T-04 | Message replayed or worker retries post-timeout | Same business op generates extra external request | Duplicate refund or inconsistent state |
+| T-05 | Actor sends forged callback or replays old callback | Causes system to record false outcomes | Corrupted state and wrong follow-up decisions |
+| T-06 | Log reader holds access beyond business need | Extracts sensitive data or integration secrets from logs | Info leak and raised abuse potential |
+| T-07 | Restoring stale data while external side already executed | Worker resends op system thinks unexecuted | Duplicate effects post-recovery |
 
-Các tình huống này bao gồm cả kẻ tấn công chủ động và điều kiện lỗi có thể dẫn đến kết quả có hại. Nhóm cần xác định trường hợp nào nằm trong phạm vi mô hình và phần nào thuộc phân tích độ tin cậy liên quan.
+These scenarios cover both active attackers and fault conditions causing harm. Teams must decide which cases sit inside model scope versus related reliability analysis.
 
-## 6. Chuyển tình huống đe dọa thành yêu cầu đo được
+## 6. Turning threat scenarios into measurable requirements
 
-Các yêu cầu sau là minh họa cho kiến trúc giả định trên. Chính sách và tiêu chí thực tế phải được xác nhận cho hệ thống cụ thể.
+Requirements below illustrate the hypothetical architecture. Real policies and criteria must be confirmed per concrete system.
 
-### 6.1. SEC-APP-01: kiểm tra quyền trên đối tượng và tenant
+### 6.1. SEC-APP-01: object and tenant permission checks
 
-**Yêu cầu:** Mọi thao tác đọc, sửa và phê duyệt phiếu phải được kiểm tra ở phía máy chủ theo danh tính đã xác thực, tenant được phép, quyền nghiệp vụ, quan hệ với đối tượng và trạng thái hiện tại. Trường tenant do phía gọi gửi không được tự trở thành căn cứ cấp quyền.
+**Requirement:** Every ticket read, edit, and approval must be checked server-side against authenticated identity, permitted tenant, business permission, object relation, and current state. Caller-sent tenant fields must not grant access on their own.
 
-**Kiểm chứng:**
+**Verification:**
 
-- Quản lý có quyền phù hợp phê duyệt được phiếu đúng phạm vi.
-- Quản lý tenant B không đọc, sửa hoặc duyệt được phiếu tenant A.
-- Nhân viên không có quyền duyệt bị từ chối dù gọi API trực tiếp.
-- Khi bị từ chối, trạng thái phiếu không đổi và phản hồi không làm lộ dữ liệu ngoài phạm vi.
-- Các đường xử lý thay thế và công việc nền áp dụng quy tắc liên quan trong mô hình đã đặc tả.
+- Managers with right permissions approve in-scope tickets.
+- Tenant B managers cannot read, edit, or approve tenant A tickets.
+- Staff lacking approval rights are denied even via direct API calls.
+- Upon denial, ticket state stays unchanged and responses leak no out-of-scope data.
+- Alternate processing paths and background jobs apply relevant rules per specified model.
 
-Kiểm tra vai trò manager đơn lẻ không đủ để chứng minh các điều kiện trên.
+Checking a single `manager` role does not suffice to prove these conditions.
 
-### 6.2. SEC-APP-02: ngăn tự phê duyệt theo quy tắc nghiệp vụ
+### 6.2. SEC-APP-02: blocking self-approval per business rules
 
-**Yêu cầu:** Với loại phiếu áp dụng quy tắc cấm tự duyệt, người tạo không được phê duyệt phiếu của chính mình, kể cả khi đồng thời có vai trò quản lý. Quy tắc phải được thực thi tại nơi chuyển trạng thái phê duyệt.
+**Requirement:** For ticket types forbidding self-approval, creators must not approve their own tickets, even if holding the manager role too. Enforce at approval state-transition points.
 
-**Kiểm chứng:** Tạo tài khoản có cả hai vai trò, lập phiếu và gửi yêu cầu tự duyệt. Hệ thống phải từ chối, không tạo quyết định hợp lệ và có sự kiện từ chối phù hợp.
+**Verification:** Create an account with both roles, create a ticket, and submit self-approval. System must deny, create no valid decision, and emit an appropriate denial event.
 
-Nếu có trường hợp được phép ủy quyền hoặc ngoại lệ, phải đặc tả rõ điều kiện, người có thẩm quyền và cách ghi nhận. Không mặc định mọi tổ chức có cùng quy tắc.
+If delegation or exceptions exist, specify conditions, authorities, and logging clearly. Never assume all organizations share identical rules.
 
-### 6.3. SEC-APP-03: gắn phê duyệt với nội dung thực thi
+### 6.3. SEC-APP-03: binding approvals to executed content
 
-**Yêu cầu:** Quyết định phê duyệt phải gắn với một phiên bản xác định của các trường quan trọng, gồm tenant, số tiền, loại tiền và người nhận. Việc thay đổi các trường này phải tạo phiên bản mới chưa được phê duyệt. Worker chỉ được thực thi phiên bản đã được phê duyệt hợp lệ và còn được phép xử lý.
+**Requirement:** Approval decisions must bind to a specific version of critical fields, including tenant, amount, currency, and recipient. Modifying these fields creates a new unapproved version. Workers may execute only versions with valid, active approvals.
 
-**Kiểm chứng:**
+**Verification:**
 
-1. Phê duyệt phiên bản V1 của một phiếu.
-2. Thay đổi số tiền để tạo V2.
-3. Xác nhận V2 chưa có phê duyệt hợp lệ.
-4. Kích hoạt xử lý và đối chiếu dữ liệu gửi đến nhà cung cấp mô phỏng.
-5. Kiểm tra cả trường hợp chỉnh sửa và thực thi diễn ra đồng thời.
+1. Approve version V1 of a ticket.
+2. Modify amount to create V2.
+3. Confirm V2 lacks valid approval.
+4. Trigger processing and inspect data sent to a simulated provider.
+5. Test concurrent editing and execution too.
 
-Kết quả không được sử dụng dữ liệu V2 dưới quyết định phê duyệt của V1. Hệ thống cũng cần quy tắc rõ về việc V1 bị hủy hay còn được phép thực thi khi V2 được tạo.
+Outcomes must never execute V2 data under V1's approval. Systems also need clear rules on whether V1 cancels or remains executable when V2 forms.
 
-Điểm cốt lõi là tính liên kết giữa quyết định và dữ liệu được dùng. Chỉ ghi một cờ `approved = true` rồi đọc các trường có thể thay đổi sẽ không thể hiện đầy đủ yêu cầu này.
+The core point is binding decisions to consumed data. Setting just `approved = true` while reading mutable fields fails this requirement.
 
-### 6.4. SEC-APP-04: xử lý thông điệp lặp và kết quả chưa rõ
+### 6.4. SEC-APP-04: handling duplicate messages and uncertain outcomes
 
-**Yêu cầu:** Cùng một nghiệp vụ hoàn ứng đã được phê duyệt phải có định danh xử lý ổn định, gắn với tenant và phiên bản nghiệp vụ. Trong phạm vi vận hành đã đặc tả, việc nhận lặp thông điệp hoặc thử lại không được tự tạo thêm một tác động hoàn ứng bên ngoài cho cùng nghiệp vụ.
+**Requirement:** Each approved refund operation must carry a stable processing ID bound to tenant and business version. Within specified operational scope, duplicate messages or retries must not trigger extra external refund effects for the same op.
 
-Phải đặc tả:
+Must specify:
 
-- Cách nhận diện cùng một nghiệp vụ và thời gian giữ thông tin chống lặp.
-- Cách kiểm soát hai worker xử lý đồng thời.
-- Cách sử dụng cơ chế chống lặp của nhà cung cấp nếu có và giới hạn của cơ chế đó.
-- Cách xử lý khi đã gửi yêu cầu nhưng chưa biết bên ngoài có thực hiện hay không.
-- Cách đối soát trước khi cho phép gửi lại trong trạng thái chưa rõ.
+- How identical operations are recognized and deduplication retention durations.
+- How concurrent execution by two workers is controlled.
+- How provider deduplication features are used if present and their limits.
+- How to handle requests sent when external execution outcome is unknown.
+- How to reconcile before permitting retries from uncertain states.
 
-**Kiểm chứng:** Dùng nhà cung cấp mô phỏng để gửi trùng thông điệp, chạy worker đồng thời và tạo timeout sau khi bên ngoài đã ghi nhận yêu cầu. Đối chiếu số tác động nghiệp vụ, định danh gửi đi và trạng thái lưu trong hệ thống.
+**Verification:** Use a simulated provider to inject duplicate messages, run concurrent workers, and trigger timeouts after external intake. Reconcile business-effect counts, outbound IDs, and stored system state.
 
-Nếu nhà cung cấp không hỗ trợ cơ chế cần thiết để bảo đảm hành vi mong muốn, thiết kế phải thể hiện giới hạn và phương án đối soát. Không được tuyên bố “exactly once” cho tác động bên ngoài chỉ vì hàng đợi có một tùy chọn chống lặp.
+If the provider lacks mechanisms needed to assure desired behavior, design must expose limits and reconciliation plans. Never claim "exactly once" external effects simply because a queue has a deduplication toggle.
 
-### 6.5. SEC-INT-01: xác minh và ràng buộc thông báo kết quả
+### 6.5. SEC-INT-01: verifying and binding result notifications
 
-**Yêu cầu:** Điểm nhận thông báo chỉ được cập nhật trạng thái từ thông báo có nguồn được xác minh theo cơ chế tích hợp đã chọn, có nội dung toàn vẹn và khớp với nghiệp vụ đang được theo dõi. Thông báo sai nghiệp vụ, sai tenant, sai thông tin quan trọng hoặc chuyển trạng thái không hợp lệ phải bị từ chối hoặc đưa vào quy trình xử lý bất thường đã đặc tả.
+**Requirement:** Callback receivers may update state only from notifications with source verified per chosen integration mechanism, intact content, and matching a tracked operation. Notifications with wrong operation, wrong tenant, mismatched critical fields, or invalid state transitions must be denied or routed to specified anomaly workflows.
 
-Việc tiếp nhận lại một thông báo hợp lệ đã xử lý phải có hành vi an toàn, không tạo thêm tác động hoặc làm trạng thái quay lùi.
+Re-receiving an already-processed valid notification must behave safely without creating extra effects or regressing state.
 
-**Kiểm chứng:** Thử thông báo hợp lệ, nội dung bị thay đổi, xác minh nguồn thất bại, mã nghiệp vụ không tồn tại, dữ liệu không khớp, thông báo lặp và thông báo đến sai thứ tự. Kiểm tra cả phản hồi lẫn trạng thái dữ liệu sau xử lý.
+**Verification:** Test valid notifications, tampered payloads, failed source checks, nonexistent op IDs, mismatched data, duplicates, and out-of-order arrivals. Inspect both responses and post-processing data state.
 
-Xác minh nguồn chỉ là một điều kiện. Một thông báo thực sự từ nhà cung cấp vẫn có thể không phù hợp với trạng thái hiện tại hoặc nghiệp vụ đang được cập nhật.
+Source verification is only one condition. A genuine provider notification can still mismatch current state or concurrent updates.
 
-### 6.6. SEC-AUD-01: ghi nhận quyết định có ích cho truy vết
+### 6.6. SEC-AUD-01: logging decisions useful for traceability
 
-**Yêu cầu:** Các hành động tạo, chỉnh sửa trường quan trọng, phê duyệt, từ chối và xử lý kết quả phải có sự kiện audit chứa các trường cần thiết để liên kết actor hoặc danh tính dịch vụ, tenant, phiếu, phiên bản, hành động, kết quả và correlation ID.
+**Requirement:** Ticket creation, critical field edits, approvals, denials, and result processing must emit audit events with fields linking actor or service identity, tenant, ticket, version, action, outcome, and correlation ID.
 
-Đồng thời phải đặc tả quyền đọc, quyền ghi hoặc thay đổi hồ sơ, thời hạn lưu giữ và các trường dữ liệu bị cấm.
+Also specify read rights, write/edit protections, retention durations, and prohibited data fields.
 
-**Kiểm chứng:**
+**Verification:**
 
-- Chạy luồng hợp lệ và các tình huống T-01, T-03, T-04, T-05.
-- Đối chiếu sự kiện với đúng phiên bản phiếu và kết quả nghiệp vụ.
-- Xác nhận không ghi bí mật tích hợp hoặc dữ liệu nhạy cảm ngoài nhu cầu đã phê duyệt.
-- Thử quyền truy cập kho audit theo các vai trò đã đặc tả.
-- Kiểm tra cách phát hiện hoặc xử lý khi đường thu nhận audit gặp lỗi.
+- Run allowed flows and scenarios T-01, T-03, T-04, T-05.
+- Reconcile events against exact ticket versions and business outcomes.
+- Confirm no integration secrets or out-of-policy sensitive data are logged.
+- Test audit store access across specified roles.
+- Test detection or handling when audit ingestion fails.
 
-Một log “approve succeeded” không có đối tượng và phiên bản có thể không đủ để xác định nội dung thực sự được duyệt.
+A log reading "approve succeeded" lacking object and version fails to identify what was actually approved.
 
-### 6.7. SEC-DATA-01: giới hạn dữ liệu theo mục đích và danh tính
+### 6.7. SEC-DATA-01: limiting data by purpose and identity
 
-**Yêu cầu:** Mỗi API và thành phần chạy nền chỉ được nhận hoặc truy cập các trường dữ liệu cần cho chức năng đã được cấp quyền. Các bản sao, log và backup phải được đưa vào phạm vi chính sách bảo vệ dữ liệu tương ứng.
+**Requirement:** Each API and background component may receive or access only data fields needed for its authorized function. Copies, logs, and backups must enter corresponding data-protection policy scope.
 
-**Kiểm chứng:** Đối chiếu lược đồ phản hồi, quyền truy cập của worker và các vị trí lưu bản sao với luồng dữ liệu đã mô hình hóa. Thử dùng danh tính không có nhu cầu nghiệp vụ để truy cập các trường nhạy cảm.
+**Verification:** Check response schemas, worker privileges, and copy storage spots against modeled data flows. Attempt accessing sensitive fields using identities lacking business need.
 
-Mã hóa vẫn là biện pháp quan trọng trong phạm vi áp dụng. Tuy nhiên, nó không thay thế kiểm tra việc một danh tính hợp lệ có đang được cấp quá nhiều dữ liệu hay không.
+Encryption remains important within applicable scope. However, it does not replace checking whether legitimate identities receive too much data.
 
-### 6.8. SEC-REC-01: phục hồi không kích hoạt lại tác động đã hoàn tất
+### 6.8. SEC-REC-01: recovery without re-triggering completed effects
 
-**Yêu cầu:** Sau khi phục hồi dữ liệu, các nghiệp vụ có thể đã được bên ngoài xử lý nhưng chưa thể xác nhận từ trạng thái phục hồi phải được nhận diện và đối soát trước khi cho phép gửi lại. Hệ thống không được chỉ dựa vào trạng thái cũ “chưa xử lý” để tự động thực hiện lại.
+**Requirement:** Post-restore, operations possibly processed externally yet unconfirmed in restored state must be flagged and reconciled before allowing re-submission. Systems must not auto-retry based solely on stale "unprocessed" status.
 
-**Kiểm chứng:**
+**Verification:**
 
-1. Tạo bản sao lưu ở thời điểm trước một nghiệp vụ.
-2. Cho nhà cung cấp mô phỏng ghi nhận hoàn tất nghiệp vụ.
-3. Phục hồi bản sao lưu và khởi động quy trình phục hồi được thiết kế.
-4. Kiểm tra nghiệp vụ chưa rõ kết quả được đưa vào trạng thái chờ đối soát.
-5. Xác nhận không có tác động lặp khi nối lại xử lý.
-6. Đối chiếu kết quả đối soát với dữ liệu và audit sau phục hồi.
+1. Take a backup before an operation.
+2. Have the simulated provider record operation completion.
+3. Restore the backup and run designed recovery procedures.
+4. Confirm uncertain-outcome operations enter pending reconciliation.
+5. Confirm zero duplicate effects upon resuming processing.
+6. Cross-check reconciliation outputs against post-recovery data and audit.
 
-Nếu yêu cầu có ngưỡng thời gian phục hồi hoặc mức mất dữ liệu chấp nhận được, phải định nghĩa mốc đo và kiểm chứng thêm các ngưỡng đó. Việc đạt ngưỡng thời gian không tự chứng minh tính đúng đắn của trạng thái nghiệp vụ sau khôi phục.
+If requirements specify recovery time targets or acceptable data loss, define measurement markers and verify those bounds too. Meeting time targets alone does not prove post-recovery business state correctness.
 
-## 7. Giữ khả năng truy vết giữa hai nguồn yêu cầu
+## 7. Keeping traceability across both requirement sources
 
-Không cần tạo hai bộ yêu cầu độc lập cho tuân thủ và threat modeling. Một danh mục yêu cầu có thể giữ liên kết đến cả hai nguồn.
+Avoid creating two disconnected requirement lists for compliance and threat modeling. One requirement catalog can keep links to both sources.
 
-Bảng sau sử dụng các nghĩa vụ nội bộ giả định để minh họa:
+The table below uses hypothetical internal obligations for illustration:
 
-| Nguồn nghĩa vụ hoặc mục tiêu | Mối đe dọa liên quan | Yêu cầu cụ thể | Điểm kiến trúc chịu trách nhiệm | Kiểm chứng chính |
+| Obligation source or goal | Related threats | Concrete requirements | Accountable architectural points | Primary verification |
 | --- | --- | --- | --- | --- |
-| Chỉ người có thẩm quyền được phê duyệt | T-01, T-02 | SEC-APP-01, SEC-APP-02 | API, dịch vụ chuyển trạng thái | Quyền trên đối tượng, tenant và tự duyệt |
-| Chỉ thực thi nội dung đã được duyệt | T-03 | SEC-APP-03 | Kho phiên bản, dịch vụ phê duyệt, worker | Thay đổi sau duyệt và xử lý đồng thời |
-| Hạn chế tác động nghiệp vụ lặp | T-04 | SEC-APP-04 | Worker, lưu trạng thái, tích hợp | Phát lại, timeout và cạnh tranh giữa worker |
-| Kết quả bên ngoài được xử lý đúng | T-05 | SEC-INT-01 | Điểm nhận thông báo, chuyển trạng thái | Giả nguồn, thay nội dung, lặp và sai thứ tự |
-| Quyết định có thể truy vết | T-01 đến T-05 | SEC-AUD-01 | Nguồn sự kiện và kho audit | Liên kết actor, phiếu, phiên bản và kết quả |
-| Dữ liệu được giới hạn theo nhu cầu | T-06 và truy cập quá quyền | SEC-DATA-01 | API, worker, log và kho lưu | Lược đồ dữ liệu, danh tính dịch vụ, bản sao |
-| Phục hồi giữ được tính đúng nghiệp vụ | T-07 | SEC-REC-01 | Quy trình phục hồi và đối soát | Diễn tập khôi phục với trạng thái bên ngoài khác bản sao lưu |
+| Only authorized roles approve | T-01, T-02 | SEC-APP-01, SEC-APP-02 | API, state-transition service | Object, tenant permissions and self-approval |
+| Execute approved content only | T-03 | SEC-APP-03 | Version store, approval service, worker | Post-approval edits and concurrency |
+| Prevent duplicate business effects | T-04 | SEC-APP-04 | Worker, state store, integration | Replays, timeouts, worker races |
+| Handle external results properly | T-05 | SEC-INT-01 | Callback receiver, state transitions | Spoofed source, tampered payload, duplicates, out-of-order |
+| Decisions are traceable | T-01 to T-05 | SEC-AUD-01 | Event sources and audit store | Linking actor, ticket, version, outcome |
+| Data limited to need | T-06 and over-privileged reads | SEC-DATA-01 | API, worker, logs, stores | Data schemas, service identities, copies |
+| Recovery preserves business accuracy | T-07 | SEC-REC-01 | Recovery and reconciliation procedures | Restore drill with external state differing from backup |
 
-Một liên kết trong bảng không phải bằng chứng yêu cầu đã được đáp ứng. Cần theo dõi riêng các trạng thái như:
+A link in a table is not proof a requirement is met. Track separate states such as:
 
-- Đã xác định nguồn yêu cầu.
-- Đã đặc tả và được phê duyệt.
-- Đã triển khai.
-- Đã kiểm chứng trên phiên bản và môi trường xác định.
-- Chưa đạt, chưa đủ bằng chứng hoặc có ngoại lệ được quản lý.
+- Requirement source identified.
+- Specified and approved.
+- Implemented.
+- Verified on specific version and environment.
+- Unmet, insufficient evidence, or managed exception.
 
-Nhờ vậy, “đã có kiểm soát trong tài liệu” không bị nhầm thành “đã kiểm chứng kiểm soát hoạt động”.
+That prevents mistaking "control exists in docs" for "control verified working."
 
-Nếu threat modeling phát hiện một tình huống chưa có nghĩa vụ tương ứng trong danh mục hiện tại, vẫn có thể tạo yêu cầu từ rủi ro. Không được bỏ tình huống chỉ vì không tìm thấy một dòng checklist phù hợp.
+If threat modeling uncovers a scenario lacking a matching current obligation, still create requirements from risk. Never drop scenarios merely because no checklist line matched.
 
-Ngược lại, không tìm thấy đường tấn công rõ ràng không phải cơ sở tự động loại một nghĩa vụ bắt buộc.
+Conversely, finding no obvious attack path is never grounds to drop a mandatory obligation automatically.
 
-## 8. Áp dụng trong vòng đời phát triển
+## 8. Applying across the development life cycle
 
-### Bước 1: Xác định nghĩa vụ và phạm vi
+### Step 1: Identify obligations and scope
 
-Lập danh mục các nghĩa vụ áp dụng và người có thẩm quyền xác nhận cách diễn giải. Ghi rõ phạm vi hệ thống, dữ liệu, bên thứ ba và khoảng thời gian liên quan.
+Build a registry of applicable obligations and authoritative interpreters. State system scope, data, third parties, and relevant timeframes clearly.
 
-Không suy đoán rằng một điều khoản hoặc chứng nhận tự áp dụng cho toàn bộ sản phẩm. Nếu phụ thuộc bên ngoài không nằm trong phạm vi một kết quả đánh giá, phải giữ rõ giới hạn đó khi dùng kết quả.
+Never assume a clause or certification covers an entire product automatically. When external dependencies sit outside an assessment's scope, preserve that boundary when using results.
 
-### Bước 2: Mô hình hóa luồng và mục tiêu cần bảo vệ
+### Step 2: Model flows and protection invariants
 
-Mô tả tài sản, hành động nghiệp vụ, danh tính, luồng dữ liệu và ranh giới tin cậy. Với mỗi luồng quan trọng, ghi điều gì phải luôn đúng.
+Describe assets, business actions, identities, data flows, and trust boundaries. For each critical flow, record what must always hold true.
 
-Ví dụ về các điều kiện cần giữ:
+Example invariants:
 
-- Chỉ người có thẩm quyền trong đúng phạm vi được duyệt.
-- Nội dung thực thi đúng với nội dung được phê duyệt.
-- Một lần thử lại không tự tạo thêm tác động nghiệp vụ.
-- Phục hồi dữ liệu không làm mất khả năng phân biệt việc đã và chưa thực hiện.
+- Only authorized actors within approved scope approve.
+- Executed content matches approved content.
+- Retries never create extra business effects.
+- Recovery never erases the ability to distinguish executed from unexecuted ops.
 
-Các điều kiện này giúp thảo luận về mục tiêu trước khi lựa chọn công nghệ.
+These invariants anchor goal discussions before picking tech.
 
-### Bước 3: Tạo tình huống gây hại và kiểm tra giả định
+### Step 3: Build harm scenarios and test assumptions
 
-Xem xét ít nhất các trường hợp liên quan đến kiến trúc:
+Examine at least architecture-relevant cases:
 
-- Người dùng hợp lệ lạm dụng quyền hoặc sửa dữ liệu định danh.
-- Yêu cầu vượt tenant hoặc vượt trạng thái nghiệp vụ.
-- Dịch vụ có quyền rộng hơn người khởi tạo.
-- Thông điệp bị lặp, bị thay đổi, đến trễ hoặc sai thứ tự.
-- Phụ thuộc bên ngoài phản hồi không rõ kết quả.
-- Bí mật hoặc dữ liệu nhạy cảm đi vào log, bản sao hoặc hồ sơ hỗ trợ.
-- Phục hồi tạo ra trạng thái khác với bên ngoài.
+- Valid users abusing privileges or altering ID data.
+- Requests crossing tenants or business states.
+- Services holding broader privileges than initiators.
+- Messages duplicated, altered, delayed, or reordered.
+- External dependencies returning ambiguous results.
+- Secrets or sensitive data entering logs, copies, or support tickets.
+- Restores yielding states diverging from external systems.
 
-Không phải mọi hệ thống đều cần cùng danh sách. Chọn tình huống dựa trên luồng thực tế và ghi các giả định quan trọng để có thể rà soát lại.
+Not every system needs the same list. Pick scenarios from real flows and record critical assumptions for later review.
 
-### Bước 4: Đặc tả yêu cầu và lựa chọn xử lý
+### Step 4: Specify requirements and choose treatments
 
-Mỗi yêu cầu cần nói rõ đối tượng, điều kiện, hành vi, ngưỡng nếu có và cách kiểm chứng. Liên kết nó với nghĩa vụ hoặc đe dọa nguồn, nơi thực thi và chủ sở hữu.
+Each requirement clarifies targets, conditions, behavior, thresholds if any, and verification methods. Link to source obligations or threats, enforcement points, and owners.
 
-Phân tích rủi ro hỗ trợ ưu tiên và lựa chọn thiết kế. Những nghĩa vụ bắt buộc vẫn phải được xử lý theo quy trình áp dụng; nhóm không được tự biến chúng thành hạng mục tùy chọn.
+Risk analysis guides prioritization and design choices. Mandatory obligations still require handling per applicable process; teams cannot treat them as optional.
 
-Nếu chọn biện pháp thay thế, phải xác định nó có được phép hay không và có đáp ứng mục tiêu cần bảo vệ không. Một tính năng có vẻ “bảo mật hơn” ở chỗ khác chưa chắc bù được khoảng trống đang xét.
+When picking substitutes, check whether permitted and whether they protect the target objective. A "more secure" feature elsewhere rarely compensates for the exact gap under review.
 
-### Bước 5: Viết tiêu chí nghiệm thu cùng lúc với thiết kế
+### Step 5: Write acceptance criteria alongside design
 
-Đối với mỗi yêu cầu, xác định:
+For each requirement, define:
 
-- Trường hợp được phép và trường hợp phải bị từ chối.
-- Trạng thái trước và sau thao tác.
-- Hành vi khi dữ liệu thay đổi hoặc yêu cầu chạy đồng thời.
-- Hành vi khi phụ thuộc lỗi, timeout hoặc phản hồi lặp.
-- Bằng chứng cần giữ và giới hạn của phép kiểm tra.
+- Permitted cases and cases that must deny.
+- Pre- and post-operation states.
+- Behavior under changing data or concurrent requests.
+- Behavior when dependencies fail, time out, or duplicate responses.
+- Evidence to keep and test limitations.
 
-Đừng đợi sau khi triển khai mới hỏi “làm thế nào biết yêu cầu này đã đạt?”. Khi cách kiểm chứng không rõ, yêu cầu hoặc thiết kế thường vẫn còn phần mơ hồ.
+Never wait until post-implementation to ask "how do we know this passed?" Unclear verification usually exposes ambiguity in requirements or design.
 
-### Bước 6: Kiểm chứng và xử lý kết quả
+### Step 6: Verify and handle results
 
-Chạy các hoạt động kiểm chứng phù hợp, giữ liên kết đến phiên bản, cấu hình và môi trường. Một test không đạt cần phát hiện và hành động khắc phục; một test không chạy cần được ghi là chưa có kết quả.
+Run suitable verification, linking to version, config, and environment. Failed tests trigger findings and remediation; unrun tests stay unassessed.
 
-Nếu có chấp nhận rủi ro, phải ghi người có thẩm quyền, phạm vi, lý do, thời hạn và điều kiện xem xét lại. Quyết định đó không biến kết quả kiểm chứng thất bại thành đạt.
+If accepting risk, record authority, scope, rationale, duration, and review triggers. That decision never turns failed verification into passing.
 
-### Bước 7: Cập nhật khi có thay đổi và trong vận hành
+### Step 7: Update on changes and operations
 
-Một số tác nhân kích hoạt rà soát lại:
+Example re-review triggers:
 
-| Thay đổi hoặc sự kiện | Phần cần xem xét |
+| Change or event | What to re-examine |
 | --- | --- |
-| Thêm vai trò hoặc cơ chế ủy quyền | Ma trận quyền, phân tách trách nhiệm, các đường vượt quyền |
-| Thêm tenant hoặc thay cách xác định tenant | Ranh giới dữ liệu, định danh và kiểm tra trên đối tượng |
-| Chuyển xử lý đồng bộ sang hàng đợi | Quyền worker, dữ liệu trong thông điệp, lặp và sai thứ tự |
-| Đổi nhà cung cấp | Xác minh nguồn, hợp đồng trạng thái, chống lặp và đối soát |
-| Thay đổi luồng backup hoặc phục hồi | Tính đúng đắn của trạng thái, bản sao dữ liệu, xử lý sau phục hồi |
-| Có sự cố hoặc tình huống lạm dụng mới | Giả định bị phá vỡ, yêu cầu còn thiếu, khả năng phát hiện |
-| Thay đổi nghĩa vụ áp dụng | Phạm vi, cách diễn giải, kiểm soát và bằng chứng cần bổ sung |
+| Adding roles or delegation | Permission matrix, separation of duties, bypass paths |
+| Adding tenants or changing tenant resolution | Data boundaries, IDs, object-level checks |
+| Switching sync processing to queues | Worker privileges, message payloads, duplicates, reordering |
+| Changing providers | Source checks, state contracts, deduplication, reconciliation |
+| Changing backup or recovery flows | State correctness, data copies, post-restore handling |
+| Incidents or new abuse techniques | Broken assumptions, missing requirements, detection capability |
+| Changing applicable obligations | Scope, interpretation, controls, extra evidence needed |
 
-Không nhất thiết lập lại toàn bộ mô hình cho mọi thay đổi nhỏ. Cần đánh giá tác động và cập nhật phần liên quan, với mức độ phù hợp với rủi ro.
+Not every minor tweak requires rebuilding the whole model. Assess impact and update affected parts proportionally to risk.
 
-## 9. Xử lý khoảng trống và xung đột
+## 9. Handling gaps and conflicts
 
-### 9.1. Checklist đạt nhưng tình huống đe dọa chưa được xử lý
+### 9.1. Checklist passes yet threat scenario remains unaddressed
 
-Ví dụ, kiểm tra vai trò đã đạt nhưng tình huống T-03 cho phép sửa số tiền sau duyệt.
+For example, role checks pass yet scenario T-03 allows amount edits post-approval.
 
-Hành động phù hợp:
+Appropriate actions:
 
-1. Giữ nguyên kết quả kiểm tra vai trò trong đúng phạm vi của nó.
-2. Tạo phát hiện riêng về việc quyết định không gắn với nội dung.
-3. Liên kết phát hiện với yêu cầu mới hoặc yêu cầu cần cụ thể hóa.
-4. Xác định tác động, chủ sở hữu, biện pháp tạm thời và ưu tiên xử lý.
-5. Kiểm chứng lại sau khi sửa, gồm cả điều kiện đồng thời có liên quan.
-6. Xem xét liệu khoảng trống này có làm thay đổi một kết luận tuân thủ đã nêu hay không.
+1. Keep role-check results within their accurate scope.
+2. Log a separate finding on decisions unbound to content.
+3. Link finding to new or refined requirements.
+4. Identify impact, owner, interim measures, and fix priority.
+5. Re-verify post-fix, including relevant concurrency cases.
+6. Check whether this gap alters any stated compliance conclusion.
 
-Không cần phủ nhận mọi bằng chứng cũ. Cần sửa cách diễn giải nếu kết luận trước đó đã vượt quá phạm vi bằng chứng.
+You need not discard all old evidence. Correct interpretations whenever past conclusions overreached evidence scope.
 
-### 9.2. Yêu cầu từ tuân thủ và bảo vệ dữ liệu có vẻ mâu thuẫn
+### 9.2. Compliance and data-protection demands appear to clash
 
-Ví dụ, một bên yêu cầu truy vết đầy đủ còn nhóm vận hành đề xuất ghi toàn bộ nội dung yêu cầu vào log.
+For example, one party demands full traceability while ops proposes logging entire request payloads.
 
-Trước hết, xác định thông tin thật sự cần để truy vết. Có thể cần actor, hành động, đối tượng, phiên bản và kết quả mà không cần ghi bí mật tích hợp hoặc toàn bộ dữ liệu nhạy cảm.
+First determine what info is genuinely needed to trace. Actor, action, target, version, and outcome often suffice without logging integration secrets or full sensitive payloads.
 
-Nếu vẫn còn xung đột, đưa vấn đề đến người phụ trách nghĩa vụ và chủ sở hữu dữ liệu để thống nhất cách đáp ứng. Không tự bỏ logging, cũng không mặc định “tuân thủ” cho phép thu mọi dữ liệu.
+If conflicts remain, escalate to obligation leads and data owners to agree on fulfillment. Never drop logging unilaterally, nor assume "compliance" licenses collecting everything.
 
-### 9.3. Nhà cung cấp có chứng nhận nhưng còn giả định tích hợp
+### 9.3. Provider holds certifications yet integration assumptions remain
 
-Một kết quả đánh giá của nhà cung cấp có thể hỗ trợ lựa chọn và quản lý phụ thuộc trong phạm vi đã xác nhận. Tuy vậy, đội phát triển vẫn phải xem xét:
+A provider's assessment result aids vendor selection and dependency governance within confirmed scope. Yet engineering must still check:
 
-- Tích hợp có dùng đúng tính năng và cấu hình thuộc phạm vi không?
-- Bí mật tích hợp được bảo vệ và sử dụng thế nào?
-- Thông báo bên ngoài được xác minh và ánh xạ ra sao?
-- Ai chịu trách nhiệm khi timeout hoặc trạng thái hai bên khác nhau?
-- Hệ thống có xử lý được giới hạn của cơ chế chống lặp không?
+- Does the integration use the exact in-scope features and configs?
+- How are integration secrets protected and used?
+- How are external notifications verified and mapped?
+- Who owns timeouts or split states between both sides?
+- Does the system handle limits of deduplication features?
 
-Không tự mở rộng một kết quả đánh giá của bên thứ ba thành bảo đảm cho toàn bộ tích hợp.
+Never stretch a third-party assessment into a guarantee for the whole integration.
 
-## 10. Trách nhiệm phải có chủ sở hữu
+## 10. Responsibilities must have owners
 
-| Vai trò hoặc trách nhiệm | Đóng góp chính |
+| Role or duty | Primary contribution |
 | --- | --- |
-| Chủ sở hữu nghiệp vụ | Xác định tác động, quy tắc phê duyệt và điều kiện nghiệp vụ phải giữ |
-| Người phụ trách nghĩa vụ | Xác nhận nguồn, phạm vi và cách diễn giải yêu cầu áp dụng |
-| Kiến trúc và phát triển | Mô tả luồng thực tế, chọn điểm thực thi và triển khai hành vi |
-| Người phân tích bảo mật | Hỗ trợ xây dựng tình huống đe dọa, kiểm tra giả định và phương án xử lý |
-| Kiểm thử | Thiết kế phép kiểm tra hành vi hợp lệ, bị cấm, cạnh tranh và lỗi |
-| Vận hành | Kiểm chứng cấu hình hiệu lực, logging, quyền dịch vụ và phục hồi |
-| Người quyết định rủi ro | Quyết định trong phạm vi thẩm quyền, quản lý ngoại lệ và thời hạn |
+| Business owner | Defines impact, approval rules, and business invariants |
+| Obligation lead | Confirms sources, scope, and interpretation of applicable rules |
+| Architecture and development | Documents live flows, picks enforcement points, implements behavior |
+| Security analyst | Helps build threat scenarios, challenge assumptions, evaluate treatments |
+| Testing | Designs checks for allowed, forbidden, race, and error behaviors |
+| Operations | Verifies effective configs, logging, service permissions, and recovery |
+| Risk decision-maker | Decides within authority, manages exceptions and deadlines |
 
-Một người có thể đảm nhiệm nhiều trách nhiệm trong nhóm nhỏ. Điều cần tránh là một yêu cầu không có ai chịu trách nhiệm hoặc không rõ ai được quyền chấp nhận phần chưa đáp ứng.
+One person can cover multiple duties on small teams. Avoid leaving requirements ownerless or leaving unclear who holds authority to accept unmet gaps.
 
-Các phân tích kỹ thuật cần đủ thông tin để người quyết định hiểu tác động và giới hạn. “Đã có chứng nhận” hoặc “nhóm bảo mật đã xem” không thay thế một quyết định có phạm vi cụ thể.
+Technical analyses must give decision-makers enough detail on impacts and limits. "Certified" or "security reviewed" never substitutes for a concrete scoped decision.
 
-## 11. Những suy luận sai thường gặp
+## 11. Common flawed inferences
 
-| Suy luận | Khoảng trống | Cách sửa |
+| Inference | Gap | Fix |
 | --- | --- | --- |
-| Có mã hóa nên dữ liệu đã an toàn | Danh tính hợp lệ vẫn có thể nhận dữ liệu sai phạm vi | Kiểm chứng phân quyền, mục đích sử dụng và các bản sao |
-| Có vai trò nên không thể vượt quyền | Thiếu tenant, đối tượng, quan hệ và trạng thái | Đặc tả quyền theo các điều kiện cần thiết |
-| Có xác thực mạnh nên người dùng không thể lạm dụng | Người dùng có thể lạm dụng quyền hợp lệ | Phân tích chuỗi nghiệp vụ và quy tắc quyết định |
-| Có log nên truy được mọi việc | Thiếu trường, nguồn hoặc quyền bảo vệ log | Đặc tả sự kiện và thử khả năng đối chiếu |
-| Backup khôi phục được nên phục hồi đã an toàn | Trạng thái có thể khác bên ngoài hoặc gây xử lý lặp | Diễn tập tính đúng nghiệp vụ và đối soát |
-| Không có mục checklist nên chưa cần xử lý | Rủi ro đặc thù chưa được ghi vào yêu cầu | Tạo yêu cầu từ tình huống đe dọa và ưu tiên theo rủi ro |
-| Rủi ro thấp nên được bỏ nghĩa vụ | Chưa có cơ sở thay đổi yêu cầu bắt buộc | Xác nhận lại phạm vi hoặc phương án được phép |
-| Mô hình đe dọa đã xong nên hệ thống đã đạt | Chưa kiểm chứng triển khai và cấu hình | Liên kết yêu cầu với bằng chứng thực tế |
-| Đếm nhiều kiểm soát đạt nghĩa là rủi ro nhỏ | Các kiểm soát có tác động và phạm vi khác nhau | Đánh giá đường tấn công còn mở và phần rủi ro còn lại |
+| Encrypted so data is safe | Valid identities can still get out-of-scope data | Verify permissions, usage purpose, and copies |
+| Roles exist so privilege escalation impossible | Missing tenant, object, relationship, and state checks | Specify permissions across all needed conditions |
+| Strong auth prevents user abuse | Users can still abuse valid privileges | Analyze business chains and decision rules |
+| Logs exist so everything is traceable | Missing fields, sources, or log protection | Specify events and test reconciliation |
+| Backups restore so recovery is safe | State may diverge externally or replay effects | Drill business accuracy and reconciliation |
+| Not on checklist so needs no handling | Specific risks omitted from requirements | Derive requirements from threats and prioritize by risk |
+| Low risk so skip obligation | Lacks authority to alter mandatory requirements | Re-confirm scope or permitted alternatives |
+| Threat model done so system passes | Implementation and configs unverified | Link requirements to real evidence |
+| Many passing controls mean low risk | Controls vary in impact and scope | Evaluate open attack paths and residual risk |
 
-Không nên quy đổi “9 trong 10 mục đạt” thành “an toàn 90%”. Một khoảng trống duy nhất trên luồng quan trọng có thể tạo tác động lớn hơn nhiều mục đã đạt cộng lại.
+Never convert "9 of 10 items pass" into "90% secure." One gap on a critical flow can outweigh many passing items combined.
 
-## 12. Checklist rà soát đặc tả
+## 12. Specification review checklist
 
-Trước khi coi một tập yêu cầu bảo mật đủ cơ sở để triển khai và nghiệm thu, kiểm tra:
+Before treating a security requirement set as ready for implementation and acceptance, verify:
 
-- [ ] Nghĩa vụ áp dụng có nguồn, phạm vi và người xác nhận.
-- [ ] Tài sản, dữ liệu nhạy cảm và mục tiêu nghiệp vụ cần bảo vệ được mô tả.
-- [ ] Luồng thực tế gồm cả worker, bên thứ ba, log, backup và phục hồi khi có liên quan.
-- [ ] Ranh giới tenant, danh tính, vai trò và mức tin cậy được xác định.
-- [ ] Các giả định quan trọng có thể được rà soát và kiểm chứng.
-- [ ] Tình huống lạm dụng xét cả người dùng hợp lệ và quyền của dịch vụ.
-- [ ] Yêu cầu phát sinh từ rủi ro được giữ dù chưa có một dòng checklist tương ứng.
-- [ ] Nghĩa vụ bắt buộc không bị loại chỉ bằng một đánh giá rủi ro nội bộ.
-- [ ] Mỗi yêu cầu có hành vi, điều kiện, nơi thực thi và tiêu chí nghiệm thu rõ.
-- [ ] Kiểm chứng bao gồm trường hợp bị cấm, lặp, cạnh tranh hoặc lỗi theo kiến trúc.
-- [ ] Kết luận ghi rõ phiên bản, môi trường, thời gian và giới hạn bằng chứng.
-- [ ] Khoảng trống có chủ sở hữu, quyết định, thời hạn và điều kiện xem xét lại.
-- [ ] Có tác nhân kích hoạt cập nhật khi kiến trúc, nghĩa vụ hoặc tình huống đe dọa thay đổi.
+- [ ] Applicable obligations have sources, scope, and confirmers.
+- [ ] Assets, sensitive data, and business goals needing protection are described.
+- [ ] Real flows include workers, third parties, logs, backups, and recovery where relevant.
+- [ ] Tenant boundaries, identities, roles, and trust levels are defined.
+- [ ] Critical assumptions are reviewable and verifiable.
+- [ ] Abuse scenarios examine both valid users and service privileges.
+- [ ] Risk-derived requirements remain even without matching checklist rows.
+- [ ] Mandatory obligations are never dropped solely via internal risk ratings.
+- [ ] Every requirement clearly states behavior, conditions, enforcement points, and acceptance criteria.
+- [ ] Verification covers forbidden, duplicate, concurrent, and error cases per architecture.
+- [ ] Conclusions state version, environment, timestamp, and evidence limits.
+- [ ] Gaps carry owners, decisions, deadlines, and re-review conditions.
+- [ ] Update triggers exist when architecture, obligations, or threat scenarios change.

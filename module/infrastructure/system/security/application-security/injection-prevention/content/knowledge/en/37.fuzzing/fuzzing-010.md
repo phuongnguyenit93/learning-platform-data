@@ -1,42 +1,42 @@
-# Track rejected payload
+# Track rejected payloads
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích **track rejected payload** trong fuzzing: theo dõi *test input bị từ chối ở đâu, vì sao, có đúng như kỳ vọng không và có thể tái hiện không*, chứ không chỉ đếm số HTTP `400`.
-- Thiết kế sự kiện từ chối có cấu trúc với `runId`, `caseId`, `target`, `stage`, `reasonCode`, `expectedOutcome`, `actualOutcome`, `schemaVersion` và trace correlation mà **không mặc định lưu raw payload**.
-- Phân biệt **parse rejection, schema/domain validation, authorization denial, query-builder rejection, backend constraint failure, WAF/filter decision, rate limiting, resource budget exceeded** và lỗi infrastructure; không gộp tất cả vào nhãn “attack blocked”.
-- Kiểm chứng ranh giới phòng chống injection của SQL/NoSQL, OS command, LDAP/XPath, template, XSS/DOM và prompt injection bằng **bất biến có thể đo**.
-- Tách **expected rejection, surprising acceptance, unexpected rejection, execution failure, timeout và flaky result**; xác định trường hợp nào thực sự đáng điều tra.
-- Xây quy trình **deduplication, fingerprinting, minimization/shrinking, regression corpus, deterministic replay** bằng dữ liệu giả và seed có thể tái lập.
-- Thiết lập **data minimization, redaction, HMAC-based identifier, TTL, access control, log/CSV/HTML-safe rendering** để payload tracking không trở thành nguồn rò dữ liệu hay log injection.
-- Viết ví dụ thực tế bằng Python/pytest/Hypothesis, JavaScript/Node.js, API integration tests, cùng thống kê trong CI và hướng xử lý kết quả.
-- Hiểu giới hạn của coverage và kết quả từ chối: **reject không tự chứng minh không có injection**, còn accept không tự là lỗ hổng nếu dữ liệu được giữ ở vai trò data.
+- Explain **track rejected payload** in fuzzing: tracking *where a test input was rejected, why, whether it matched expectations, and whether it is reproducible*, rather than merely counting HTTP `400`s.
+- Design structured rejection events with `runId`, `caseId`, `target`, `stage`, `reasonCode`, `expectedOutcome`, `actualOutcome`, `schemaVersion`, and trace correlation **without storing raw payloads by default**.
+- Distinguish **parse rejection, schema/domain validation, authorization denial, query-builder rejection, backend constraint failure, WAF/filter decisions, rate limiting, resource budget exceeded**, and infrastructure failures; never collapse all of them under "attack blocked".
+- Verify injection-prevention boundaries across SQL/NoSQL, OS commands, LDAP/XPath, templates, XSS/DOM, and prompt injection using **measurable invariants**.
+- Separate **expected rejections, surprising acceptances, unexpected rejections, execution failures, timeouts, and flaky results**; identify which cases truly warrant investigation.
+- Build workflows for **deduplication, fingerprinting, minimization/shrinking, regression corpora, and deterministic replay** using synthetic data and reproducible seeds.
+- Establish **data minimization, redaction, HMAC-based identifiers, TTLs, access controls, and log/CSV/HTML-safe rendering** so payload tracking never becomes a data leak or log-injection source.
+- Write practical examples in Python/pytest/Hypothesis, JavaScript/Node.js, and API integration tests, alongside CI statistics and result-handling guidance.
+- Understand the limits of coverage and rejection metrics: **rejection does not automatically prove injection safety**, nor is acceptance automatically a vulnerability when data stays strictly in a data role.
 
-Bài thuộc chương **Fuzzing** trong module **SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION**. Module tìm hiểu injection khi dữ liệu không tin cậy bị diễn giải như lệnh, truy vấn hoặc cú pháp thực thi; bao gồm SQL/NoSQL, OS command, LDAP, XPath, template, XSS và prompt injection, cùng tham số hóa, output encoding, kiểm thử và phòng vệ theo ngữ cảnh. Bài này tập trung vào **telemetry và vòng phản hồi của fuzzing** nhằm phân tích các test input bị từ chối một cách có trách nhiệm. `SPECIAL_NOTE` được truyền rỗng nên không có ràng buộc bổ sung.
+This lesson belongs to the **Fuzzing** chapter in the **SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION** module. The module examines injection when untrusted data is interpreted as commands, queries, or executable syntax—including SQL/NoSQL, OS commands, LDAP, XPath, templates, XSS, and prompt injection—alongside parameterization, output encoding, testing, and context-aware defenses. This lesson focuses on **telemetry and feedback loops in fuzzing** to analyze rejected test inputs responsibly. `SPECIAL_NOTE` is empty, so no extra constraints apply.
 
-## 1. “Rejected payload” là gì?
+## 1. What is a "rejected payload"?
 
-Trong fuzzing, **payload** là một giá trị thử (hoặc toàn bộ test case) được tạo có chủ đích để khám phá cách hệ thống xử lý dữ liệu. Nó không mặc nhiên là một đoạn khai thác. Ví dụ một tiêu đề sản phẩm:
+In fuzzing, a **payload** is a test value (or entire test case) purposefully generated to probe how a system handles data. It is not inherently an exploit. Consider a product title:
 
 ~~~text
 Áo "Classic" & <Summer>
 ~~~
 
-Khi API nhận giá trị này, các kết quả có thể gồm:
+When an API receives this value, outcomes may include:
 
-- **Accepted safely:** hợp đồng nghiệp vụ cho phép, database lưu như text, HTML renderer hiển thị text; đây có thể là kết quả *đúng*.
-- **Rejected as invalid input:** hợp đồng giới hạn ký tự hoặc độ dài, API từ chối đúng lý do; đây cũng có thể là kết quả *đúng*.
-- **Rejected unexpectedly:** tên hợp lệ nhưng validator chung cấm dấu `&`, làm hỏng tính năng; đây là lỗi chức năng/false positive.
-- **Failed unexpectedly:** parser/DB/renderer ném `500`, lộ chi tiết SQL hoặc tạo side effect; không nên ghi nhận đơn thuần là “blocked”.
-- **Accepted unsafely:** test value làm thay đổi cú pháp truy vấn hoặc DOM ngoài dự định; trường hợp này có thể cần ưu tiên điều tra.
+- **Accepted safely:** business contract permits it, the database stores it as text, and the HTML renderer displays text; this can be the *right* outcome.
+- **Rejected as invalid input:** contract restricts characters or length, and the API rejects for the right reason; this can also be the *right* outcome.
+- **Rejected unexpectedly:** a valid name is blocked by a generic validator banning `&`, breaking functionality; this is a functional bug / false positive.
+- **Failed unexpectedly:** parser/DB/renderer throws `500`, leaks SQL details, or causes side effects; this must not be recorded merely as "blocked".
+- **Accepted unsafely:** test values alter query syntax or the DOM unintendedly; such cases warrant priority investigation.
 
-Do đó, **rejected payload** là một sự kiện quan sát về một test input trong một ngữ cảnh cụ thể, không phải danh sách chuỗi “xấu”.
+Therefore, a **rejected payload** is an observed event about a test input in a specific context, not a list of "bad" strings.
 
-## 2. Tại sao phải theo dõi các input bị từ chối?
+## 2. Why track rejected inputs?
 
-Nếu CI chỉ nói:
+If CI reports only:
 
 ~~~text
 1,000 cases tested
@@ -44,26 +44,26 @@ Nếu CI chỉ nói:
 147 accepted
 ~~~
 
-thì rất khó trả lời:
+it is very difficult to answer:
 
-1. Bao nhiêu rejection được thiết kế và đúng policy?
-2. Bao nhiêu lần reject do WAF, parser hay logic nghiệp vụ?
-3. Một case đáng ra được chấp nhận có bị từ chối?
-4. Parser có thay đổi sau khi nâng phiên bản framework?
-5. Số lượng khác biệt do dữ liệu không hợp lệ hay do rate limit?
-6. Có endpoint trả `500` nhưng dashboard lại gắn nhãn “rejected”?
-7. Có test case nào đã bị giảm thiểu độ dài/normalize khiến lỗi không tái hiện?
-8. Payload nào thuộc cùng một họ lỗi, giúp tránh mở hàng trăm bug trùng?
-9. Có tình huống nào gây lộ nội dung test trong logs, traces hoặc phản hồi?
-10. Những trường hợp đáng điều tra có được chuyển thành regression tests không?
+1. How many rejections were intentional and aligned with policy?
+2. How many rejections came from the WAF, parser, or business logic?
+3. Was a case that should have been accepted wrongly rejected?
+4. Did parser behavior shift after upgrading a framework version?
+5. Were differences caused by invalid data or rate limiting?
+6. Did an endpoint return `500` while a dashboard labeled it "rejected"?
+7. Was a testcase truncated or normalized, preventing bug reproduction?
+8. Which payloads share the same root cause, avoiding hundreds of duplicate bugs?
+9. Did any case leak test contents into logs, traces, or responses?
+10. Were actionable cases converted into regression tests?
 
-Tracking tốt biến kết quả fuzzing thành **bằng chứng có ngữ cảnh**, không phải kho payload chưa phân loại.
+Good tracking turns fuzzing outputs into **contextual evidence**, rather than an unclassified pile of payloads.
 
-## 3. Ranh giới quan sát của một fuzz case
+## 3. Observation boundaries of a fuzz case
 
 ~~~mermaid
 flowchart TD
-  G["Generator: seed + caseId + schema"] --> R["Request/value được đưa đến target test"]
+  G["Generator: seed + caseId + schema"] --> R["Request/value sent to test target"]
   R --> P["Transport / parser"]
   P --> V["Schema / domain validation"]
   V --> A["Authentication / authorization"]
@@ -83,31 +83,31 @@ flowchart TD
   I --> X["Regression test / issue / guardrail"]
 ~~~
 
-Tập trung thu những thuộc tính **cần để giải thích hành vi**, không ghi toàn bộ HTTP headers, request body, SQL query, environment variables hoặc stack traces làm mặc định.
+Focus on collecting attributes **needed to explain behavior**, rather than recording full HTTP headers, request bodies, SQL queries, environment variables, or stack traces by default.
 
-## 4. Rejection đến từ lớp nào?
+## 4. Which layer produced the rejection?
 
-| Lớp | Ví dụ | Tín hiệu nên ghi | Không nên kết luận |
+| Layer | Example | Signal to record | Do not conclude |
 | --- | --- | --- | --- |
-| Transport/parser | JSON sai cú pháp | `stage=PARSE`, `reason=INVALID_JSON` | “Đã chặn SQLi” |
-| Schema | `age` là object thay vì số | `VALIDATION.TYPE_MISMATCH` | “Payload độc hại” |
-| Domain | Mã trạng thái ngoài enum | `DOMAIN.UNSUPPORTED_VALUE` | “Ứng dụng lỗi” |
-| Authn | Token thiếu/hết hạn | `AUTHN.REQUIRED` | “Input ký tự bị chặn” |
-| Authz | ID ngoài quyền | `AUTHZ.RESOURCE_DENIED` | “Không có BOLA ở mọi route” |
-| Query structure | Sort key không allowlisted | `QUERY.UNSUPPORTED_SORT` | “Mọi SQL đều an toàn” |
-| DB constraint | Unique/FK violation | `BACKEND.INTEGRITY_CONFLICT` | “Validation đã đủ” |
-| Template | Unknown template ID | `TEMPLATE.UNKNOWN_ID` | “Không thể có SSTI” |
-| WAF/gateway | Policy block | `EDGE.POLICY_REJECTED` | “Ứng dụng ở sau an toàn” |
-| Rate limiter | Quota bị vượt | `LIMIT.RATE_EXCEEDED` | “Fuzz string bị chặn” |
-| Budget | Payload/output quá lớn | `LIMIT.SIZE_EXCEEDED` | “Đã xử lý an toàn mọi kích thước” |
-| Exception | Server crash/uncaught | `INTERNAL.UNEXPECTED_ERROR` | “Validation reject thành công” |
-| Timeout | Không có câu trả lời | `EXECUTION.TIMEOUT` | “Đã bị từ chối” |
+| Transport/parser | Invalid JSON syntax | `stage=PARSE`, `reason=INVALID_JSON` | "SQLi blocked" |
+| Schema | `age` is object instead of number | `VALIDATION.TYPE_MISMATCH` | "Malicious payload" |
+| Domain | Status code outside enum | `DOMAIN.UNSUPPORTED_VALUE` | "Application crashed" |
+| Authn | Missing/expired token | `AUTHN.REQUIRED` | "Special characters blocked" |
+| Authz | Out-of-scope ID | `AUTHZ.RESOURCE_DENIED` | "No BOLA on any route" |
+| Query structure | Non-allowlisted sort key | `QUERY.UNSUPPORTED_SORT` | "All SQL is safe" |
+| DB constraint | Unique/FK violation | `BACKEND.INTEGRITY_CONFLICT` | "Validation suffices" |
+| Template | Unknown template ID | `TEMPLATE.UNKNOWN_ID` | "SSTI impossible" |
+| WAF/gateway | Policy block | `EDGE.POLICY_REJECTED` | "Backend app is safe" |
+| Rate limiter | Quota exceeded | `LIMIT.RATE_EXCEEDED` | "Fuzz string blocked" |
+| Budget | Payload/output too large | `LIMIT.SIZE_EXCEEDED` | "All sizes handled safely" |
+| Exception | Server crash/uncaught error | `INTERNAL.UNEXPECTED_ERROR` | "Validation rejection succeeded" |
+| Timeout | No answer returned | `EXECUTION.TIMEOUT` | "Safely rejected" |
 
-Một HTTP status có thể được tạo ở nhiều lớp. **Không suy stage từ status code đơn lẻ**; dùng instrumentation phía server hoặc test harness biết điểm đưa lỗi ra nếu có. Nếu không quan sát được, ghi `stage=UNKNOWN` thay vì suy đoán.
+One HTTP status can originate from multiple layers. **Never infer the stage solely from a status code**; use server-side instrumentation or harness knowledge of where the error arose. If unobservable, record `stage=UNKNOWN` instead of guessing.
 
-## 5. Cấu trúc một record từ chối tối thiểu
+## 5. Structure of a minimal rejection record
 
-Ví dụ sự kiện **dành cho CI với dữ liệu giả**:
+Example event **intended for CI with synthetic data**:
 
 ~~~json
 {
@@ -131,11 +131,11 @@ Ví dụ sự kiện **dành cho CI với dữ liệu giả**:
 }
 ~~~
 
-Các ID/giá trị chỉ mang tính minh họa. Không cần lưu `payload`, `Authorization`, `Cookie`, SQL parameters hay raw exception. Một event **không được chứa thông tin nhạy cảm chỉ vì nó được gắn nhãn “test”**; staging cũng có thể dùng identities hoặc dữ liệu thật trong một số tổ chức.
+IDs/values are illustrative. There is no need to store `payload`, `Authorization`, `Cookie`, SQL parameters, or raw exceptions. An event **must never contain sensitive information merely because it is labeled "test"**; staging environments in some organizations still contain real identities or data.
 
-## 6. Taxonomy lý do từ chối phải được version hóa
+## 6. Rejection reason taxonomies must be versioned
 
-Một mô hình lý do:
+A reason taxonomy model:
 
 ~~~text
 PARSE.INVALID_JSON
@@ -158,21 +158,21 @@ EXECUTION.TIMEOUT
 UNKNOWN.UNCLASSIFIED
 ~~~
 
-Lưu ý: không phải tất cả những reason codes trên đều là **rejection thành công**. Ví dụ `INTERNAL.UNEXPECTED_ERROR` là dấu hiệu failure cần xem xét; `EXECUTION.TIMEOUT` là trạng thái không đủ thông tin nếu chưa biết request đã xử lý đến đâu.
+Note: not all reason codes above represent **successful rejections**. For instance, `INTERNAL.UNEXPECTED_ERROR` signals a failure requiring investigation; `EXECUTION.TIMEOUT` is indeterminate if you don't know how far the request progressed.
 
-Quy tắc thiết kế:
+Design rules:
 
-- Mã có ý nghĩa ổn định qua các phiên bản; thay đổi taxonomy cần có changelog/migration.
-- Không tạo mã mới bằng cách nối `error.message`.
-- Không dùng tên cột, bảng, filename, raw URL hoặc user input làm reason code.
-- Có ánh xạ từ driver/ORM/internal exceptions sang **reason category được review**.
-- Tách `stage` khỏi `reasonCode` để cho phép cùng nguyên nhân tại nhiều ngữ cảnh.
-- Có `UNKNOWN` cho trường hợp chưa xác định thay vì ghi nhãn sai.
-- Không phân loại “malicious” chỉ dựa trên chuỗi có dấu nháy hoặc dấu góc.
+- Codes retain stable meanings across versions; taxonomy changes need changelogs/migrations.
+- Never construct new codes by concatenating `error.message`.
+- Never put column names, table names, filenames, raw URLs, or user inputs into reason codes.
+- Map driver/ORM/internal exceptions to **reviewed reason categories**.
+- Separate `stage` from `reasonCode` so the same cause can apply across contexts.
+- Include `UNKNOWN` for unclassified cases rather than mislabeling.
+- Never classify input as "malicious" merely because it contains quotes or angle brackets.
 
-## 7. Trạng thái kỳ vọng và thực tế là hai trục khác nhau
+## 7. Expected vs actual outcomes are two independent axes
 
-Thiết kế một số giá trị có kiểm soát:
+Design controlled enum values:
 
 ~~~text
 Expected:
@@ -188,64 +188,64 @@ Actual:
   INCONCLUSIVE
 ~~~
 
-Khi đối chiếu:
+When comparing:
 
-| Expected | Actual | Ý nghĩa thường gặp | Mức ưu tiên |
+| Expected | Actual | Common meaning | Priority |
 | --- | --- | --- | --- |
-| `REJECT` | `REJECT` | Đúng policy, nếu stage/reason phù hợp | Bình thường |
-| `REJECT` | `ACCEPT` | Có thể bypass validation hoặc test expectation sai | Điều tra |
-| `ACCEPT` | `REJECT` | False positive hoặc policy thay đổi | Điều tra |
-| `ACCEPT` | `ACCEPT` | Cần kiểm output/side effects an toàn | Chưa đủ kết luận |
-| Bất kỳ | `ERROR` | Lỗi implementation/dependency | Điều tra |
-| Bất kỳ | `TIMEOUT` | Không đủ kết luận; có thể gây quá tải | Điều tra |
-| Bất kỳ | `INCONCLUSIVE` | Thiếu dữ kiện/thiết lập test | Cải thiện harness |
+| `REJECT` | `REJECT` | Matches policy, if stage/reason align | Normal |
+| `REJECT` | `ACCEPT` | Possible validation bypass or wrong test expectation | Investigate |
+| `ACCEPT` | `REJECT` | False positive or policy drift | Investigate |
+| `ACCEPT` | `ACCEPT` | Still verify safe outputs/side effects | Not yet conclusive |
+| Any | `ERROR` | Implementation/dependency failure | Investigate |
+| Any | `TIMEOUT` | Indeterminate; potential overload | Investigate |
+| Any | `INCONCLUSIVE` | Missing facts/test setup failure | Improve harness |
 
-**Accepted** không đồng nghĩa unsafe: dấu nháy đơn trong họ tên có thể hoàn toàn hợp lệ khi được bind thành giá trị SQL. **Rejected** không đồng nghĩa safe: một API có thể từ chối request nhưng đã gây side effect trước khi trả `403`.
+**Accepted** does not mean unsafe: an apostrophe in a surname can be completely valid when bound as a SQL value. **Rejected** does not mean safe: an API might reject a request after already causing side effects before returning `403`.
 
-## 8. Bất biến cần quan sát ngoài status
+## 8. Invariants to observe beyond status codes
 
-Với fuzz input đi đến truy vấn:
+For fuzz inputs reaching queries:
 
 ~~~text
 Input:
   searchTerm = "O'Reilly"
 
 Expected:
-  request hợp lệ về schema
-  SQL vẫn có cấu trúc đã định trước
-  input là bound value
-  result chỉ thuộc trusted tenant/owner
-  không có DB mutation ngoài ý định
+  request schema-valid
+  SQL keeps predefined structure
+  input stays a bound value
+  results belong strictly to trusted tenant/owner
+  zero unintended DB mutations
 ~~~
 
-Với template:
+For templates:
 
 ~~~text
 Input:
   displayName = "{{ 7 * 7 }}"
 
 Expected:
-  hiển thị đúng như text hoặc reject theo contract
-  không compile lại value thành template source
-  không gọi helper ngoài dự kiến
+  renders verbatim as text or rejects per contract
+  never recompiled into template source
+  invokes zero unexpected helpers
 ~~~
 
-Với HTML:
+For HTML:
 
 ~~~text
 Input:
-  comment = "<em>Ví dụ</em>"
+  comment = "<em>Example</em>"
 
 Expected:
-  text node giữ nguyên dữ liệu
-  không tạo HTML element ngoài ý định
+  text node preserves exact data
+  spawns zero unintended HTML elements
 ~~~
 
-Với các test này, **actual acceptance/rejection chỉ là một thuộc tính**. Hãy thu assertion failures riêng cho SQL structure, row scope, DOM shape, external calls, resource budget và error disclosure.
+For these tests, **actual acceptance/rejection is only one property**. Collect separate assertion failures for SQL structure, row scope, DOM shape, external calls, resource budgets, and error disclosure.
 
-## 9. Phân biệt test case, attempt và finding
+## 9. Distinguish test case, attempt, and finding
 
-Một case có thể chạy nhiều lần:
+One case can execute multiple times:
 
 ~~~text
 Case:
@@ -265,54 +265,54 @@ Finding:
   needs_replay = true
 ~~~
 
-Nếu coi lần thứ ba là “input bị chặn vì sort invalid” thì classification đã sai. Thiết kế:
+Treating the third run as "input blocked for invalid sort" misclassifies it. Design:
 
-- `caseId`: danh tính test case ổn định trong một corpus/run.
-- `attemptId`: mỗi lần thực thi riêng.
+- `caseId`: stable test case identity within a corpus/run.
+- `attemptId`: each individual execution.
 - `runId`: CI job/fuzzing session.
-- `findingId`: lỗi đã triage và khử trùng lặp, có thể liên hệ nhiều attempts.
-- `seed`: chỉ lưu khi generator có thể replay xác định.
-- `targetVersion`/`commit`: cần để so behavior trước/sau thay đổi.
+- `findingId`: triaged and deduplicated defect, potentially linking multiple attempts.
+- `seed`: recorded only when the generator replays deterministically.
+- `targetVersion`/`commit`: needed to compare behavior before/after changes.
 
-Không dùng `requestId` làm `caseId`: mỗi retry thường có request correlation khác nhau.
+Never use `requestId` as `caseId`: each retry usually gets a new request correlation ID.
 
-## 10. Chọn mục tiêu đo lường trước khi ghi log
+## 10. Define measurement goals before logging
 
-Ví dụ câu hỏi kinh doanh và bảo mật:
+Example business and security questions:
 
-- Tỷ lệ validator từ chối dữ liệu hợp lệ có tăng sau bản phát hành?
-- Một endpoint có còn nhận raw dynamic sort field không?
-- Database error có bị công bố thay vì mapping sang public error không?
-- WAF có chặn quá nhiều Unicode hợp lệ?
-- Authz deny có bảo toàn database state không?
-- Với một bug đã sửa, corpus regression có tái hiện và cho kết quả đúng?
-- Một fuzz run có đạt đủ cases/ngữ cảnh hay bị rate limiter cắt ngang?
-- Thời gian từ **new unexpected rejection** đến triage và fix là bao lâu?
+- Did the validator's rejection rate on valid data jump after a release?
+- Does any endpoint still accept raw dynamic sort fields?
+- Are database errors exposed instead of mapped to public errors?
+- Is the WAF blocking too much valid Unicode?
+- Do authz denials preserve database state?
+- For a fixed bug, does the regression corpus replay and pass?
+- Did a fuzz run cover enough cases/contexts or get throttled by rate limiters?
+- What is the time from **new unexpected rejection** to triage and fix?
 
-Mỗi câu hỏi cần **field/métrica cụ thể**, không phải thêm `payloadRaw` vào mọi log. Bắt đầu từ **data minimization** sẽ dễ mở rộng hơn việc thu toàn bộ rồi tìm cách xóa sau.
+Each question needs **specific fields/metrics**, not dumping `payloadRaw` into every log. Starting with **data minimization** scales far more cleanly than collecting everything and trying to scrub it later.
 
-## 11. Dữ liệu nào không nên ghi mặc định?
+## 11. What data should not be logged by default?
 
-Tránh thu vào rejection events hoặc log stream dùng chung:
+Avoid capturing in rejection events or shared log streams:
 
-- Raw `Authorization` header, API keys, cookies, CSRF tokens và session IDs.
-- Raw request body chứa password, email, số điện thoại, địa chỉ, PII.
-- SQL statement/ORM `parameters`, NoSQL filters/aggregation có values, connection strings.
-- Template render context, filesystem paths, environment/secrets.
-- Prompt nội bộ, system instructions, retrieved documents, toàn bộ conversation/user messages.
-- Raw URL query string có token hoặc dữ liệu nhận dạng.
-- Stack traces/driver errors bị serialize nguyên vẹn.
-- Các đoạn HTML/CSV chưa xử lý từ người dùng.
-- Dữ liệu production bị copy sang fixture chỉ để dễ tái hiện.
+- Raw `Authorization` headers, API keys, cookies, CSRF tokens, and session IDs.
+- Raw request bodies containing passwords, emails, phone numbers, addresses, or PII.
+- SQL statements/ORM `parameters`, NoSQL filters/aggregations with values, connection strings.
+- Template render contexts, filesystem paths, environment variables/secrets.
+- Internal prompts, system instructions, retrieved documents, or full conversation/user messages.
+- Raw URL query strings containing tokens or identifying data.
+- Full unredacted stack traces/driver errors.
+- Unprocessed HTML/CSV user snippets.
+- Production data copied into fixtures purely for convenience.
 
-**Thay vì raw payload**, ưu tiên `shape`, `lengthBucket`, `characterClass`, `sourceClass`, `reasonCode`, `stable test case ID` và một số thuộc tính đã review. Nếu có nhu cầu forensic raw data thật, cần kênh riêng, phân quyền, giới hạn lưu trữ và đánh giá dữ liệu.
+**Instead of raw payloads**, prefer `shape`, `lengthBucket`, `characterClass`, `sourceClass`, `reasonCode`, `stable test case ID`, and reviewed properties. If real forensic raw data is genuinely required, use a separate channel with access control, retention limits, and data review.
 
-## 12. Phân loại shape thay vì ghi content
+## 12. Classify shapes instead of logging content
 
-Ví dụ với trường `sort`:
+Example for `sort`:
 
 ~~~text
-Actual payload: một chuỗi không được phép
+Actual payload: a disallowed string
 
 Tracked event:
   field=sort
@@ -324,10 +324,10 @@ Tracked event:
   reason=QUERY.UNSUPPORTED_SORT
 ~~~
 
-Ví dụ với JSON filter:
+Example for JSON filters:
 
 ~~~text
-Actual payload: object có nested field không thuộc schema
+Actual payload: object with out-of-schema nested field
 
 Tracked event:
   inputShape=object
@@ -337,11 +337,11 @@ Tracked event:
   reason=VALIDATION.UNSUPPORTED_FIELD
 ~~~
 
-Không nhất thiết lưu nguyên key name do client gửi, vì tên field có thể là PII hoặc string tùy ý. Có thể ghi **public schema field ID đã định nghĩa sẵn** nếu phù hợp. Cẩn thận với log cardinality: giá trị động như raw username/URL trở thành nhãn metrics riêng gây quá tải và rò rỉ.
+Do not store raw client-sent key names, as keys can hold PII or arbitrary strings. Record **predefined public schema field IDs** where appropriate. Watch log cardinality: dynamic values like raw usernames/URLs turning into metric labels cause overload and leaks.
 
-## 13. Fingerprint: khử trùng lặp mà không lưu payload thô
+## 13. Fingerprinting: deduplicating without storing raw payloads
 
-Trong một fuzzing run, nhiều input khác nhau có thể dẫn đến cùng một lỗi:
+During a fuzz run, many distinct inputs can hit the exact same bug:
 
 ~~~text
 Target: api.products.search
@@ -350,7 +350,7 @@ Reason: UNSUPPORTED_SORT
 Input family: unknown enum string
 ~~~
 
-Có thể tạo **fingerprint của finding** từ các trường có ít rủi ro:
+Build a **finding fingerprint** from low-risk fields:
 
 ~~~text
 fingerprint dimensions:
@@ -360,10 +360,10 @@ fingerprint dimensions:
   reasonCode
   inputShape
   expected/actual mismatch category
-  code revision (tùy mục đích)
+  code revision (purpose-dependent)
 ~~~
 
-Nếu mục đích là nhận diện **cùng một payload cụ thể** giữa các attempts nhưng không lưu nội dung, có thể cân nhắc HMAC có khóa bí mật riêng cho test/telemetry:
+If you need to recognize the **exact same payload** across attempts without storing content, consider an HMAC using a secret key dedicated to testing/telemetry:
 
 ~~~js
 const crypto = require("node:crypto");
@@ -376,42 +376,42 @@ function payloadHmac(secretKey, content) {
 }
 ~~~
 
-Những giới hạn phải ghi rõ:
+Limitations to state explicitly:
 
-- HMAC **không thay anonymization hợp pháp** và có thể vẫn được coi là dữ liệu cá nhân nếu cho phép liên kết.
-- Secret key phải được bảo vệ, phân quyền, có rotation; không nằm trong logs hoặc source repo.
-- Nếu key đổi, fingerprint payload cũng đổi, cần chiến lược `keyId`/scope.
-- Chỉ dùng hash thường (`SHA-256` không có key) trên input ít entropy như email, ID đoán được có thể cho phép dò từ điển.
-- Tránh gửi HMAC payload làm **metric label** vì cardinality cao.
-- Không cần fingerprint riêng của từng payload trong mọi suite. `caseId`/`seed` của corpus giả là đủ trong nhiều trường hợp.
+- HMAC **does not replace legal anonymization** and may still qualify as personal data if linkable.
+- Secret keys require protection, access control, and rotation; never store them in logs or source repos.
+- Changing keys changes payload fingerprints, requiring a `keyId`/scope strategy.
+- Plain unkeyed hashes (`SHA-256`) on low-entropy inputs like emails or guessable IDs permit dictionary lookups.
+- Never emit payload HMACs as **metric labels** due to high cardinality.
+- Per-payload fingerprints are unnecessary in every suite; `caseId`/`seed` over synthetic corpora often suffices.
 
-**Ưu tiên fingerprint từ lỗi có cấu trúc; chỉ dùng HMAC payload khi thật sự cần và có policy bảo vệ.**
+**Prefer structural defect fingerprints; use payload HMACs only when strictly needed and governed by protection policies.**
 
-## 14. Deduplication theo finding khác deduplication theo bytes
+## 14. Finding deduplication differs from byte deduplication
 
-Hai giá trị khác nhau có thể gây chung một lỗi logic:
+Two distinct values can trigger the same logic bug:
 
 ~~~text
 Case A: sort = "NAME_UP"
 Case B: sort = "CREATED_ASCENDING"
-Both: query builder dùng raw sort key thay vì allowlist
+Both: query builder uses raw sort key instead of allowlist
 ~~~
 
-Nếu chỉ hash raw payload, chúng sẽ thành hai buckets khác nhau dù root cause chung. Ngược lại, hai payload cùng bytes có thể tạo **hai lỗi khác nhau ở hai endpoints**.
+Hashing raw payloads splits them into two buckets despite sharing one root cause. Conversely, identical bytes across two endpoints can trigger **two different bugs**.
 
-Dùng ít nhất hai cấp:
+Use at least two levels:
 
 1. **Attempt identity:** case ID, input seed, target, version.
 2. **Finding fingerprint:** normalized root-cause category + code location/operation + failed invariant.
 
-Triage có thể liên kết nhiều attempts vào một finding và lưu một **minimized synthetic repro**. Không xem fingerprint trùng là bằng chứng hai security bugs giống hệt: ở các tầng khác nhau, cùng reason code có thể biểu hiện hậu quả khác nhau.
+Triage links multiple attempts to one finding and saves a **minimized synthetic repro**. Never assume identical fingerprints prove two security bugs are identical: across different layers, the same reason code can carry different consequences.
 
-## 15. Normalization trước khi tạo dấu vết: đừng làm mất bằng chứng
+## 15. Normalization before fingerprinting: do not erase evidence
 
-Các hệ thống khác nhau có thể xử lý:
+Different components may handle:
 
 ~~~text
-text raw
+raw text
 URL-decoded text
 JSON string value
 Unicode NFC/NFD
@@ -419,88 +419,88 @@ HTML-entity decoded text
 filesystem-normalized path
 ~~~
 
-Nếu tracker chỉ ghi một chuỗi đã normalize, rất dễ che sự khác biệt giữa **input trên wire** và **giá trị thực được validator/sink sử dụng**.
+If the tracker records only a normalized string, it easily hides differences between **wire input** and **the value consumed by validators/sinks**.
 
-Hướng an toàn về quan sát:
+Safe observability approach:
 
-- Xác định **input representation stage** như `WIRE`, `JSON_PARSED`, `DOMAIN_CANONICAL`, `QUERY_BOUND_VALUE`.
-- Không tự decode nhiều lần chỉ để tạo log.
-- Lưu metadata về **biến đổi đã được ứng dụng thiết kế**, ví dụ `urlDecodeCount=1` nếu thực sự có thể đo.
-- Không gắn nhãn “equivalent” nếu engine/Unicode normalization khiến hai giá trị có ngữ nghĩa khác.
-- Khi replay, sử dụng **test fixture nguồn chuẩn** với seed và parser configuration cố định.
-- Với các trường hợp nghi sai thứ tự decode/validate, giữ một **artifact test giới hạn truy cập** thay vì ghi dữ liệu raw vào log chung.
+- Tag the **input representation stage** such as `WIRE`, `JSON_PARSED`, `DOMAIN_CANONICAL`, `QUERY_BOUND_VALUE`.
+- Never decode multiple times just to emit logs.
+- Record metadata about **app-designed transformations**, e.g., `urlDecodeCount=1` when genuinely measurable.
+- Never mark two values "equivalent" if engine/Unicode normalization changes semantics.
+- For replay, rely on the **authoritative source test fixture** with fixed seed and parser configuration.
+- When decode/validate ordering looks wrong, retain an **access-restricted test artifact** rather than logging raw data globally.
 
-Tracking không được làm thay đổi request đi vào hệ thống. **Instrumentation là quan sát, không là bước input sanitizer mới**.
+Tracking must never alter requests entering the system. **Instrumentation observes; it is not a new input sanitizer.**
 
-## 16. Từ chối ở WAF khác từ chối tại ứng dụng
+## 16. WAF rejections differ from application rejections
 
-Giả sử cùng một case nhận:
+Suppose the same case observes:
 
 ~~~text
-Run A (qua gateway):
+Run A (through gateway):
   status = 403
   edge decision = BLOCK
 
-Run B (gọi test service trực tiếp, có phép):
+Run B (direct to test service, authorized):
   status = 200
-  app query result đúng scope
+  app query result properly scoped
 ~~~
 
-Không được kết luận Run A chứng minh query builder an toàn: gateway đã chặn, ứng dụng chưa xử lý. Một fuzz suite hiệu quả cần:
+Never claim Run A proves the query builder is safe: the gateway blocked it, so the app never processed it. An effective fuzz suite must:
 
-- Phân biệt **edge policy** với **application validation**.
-- Nếu đánh giá DB query safety, chạy **repository integration tests** trong môi trường cô lập song song với public API tests.
-- Nếu đánh giá WAF efficacy, đánh dấu đúng phạm vi `EDGE_BLOCK` và policy version.
-- Không tắt WAF trên production để thử bypass; chỉ thay đổi routing trong test environment được phép.
-- Tách API auth failures khỏi payload-pattern decisions.
-- Kiểm status bị proxy cache hay rate limit tác động.
+- Separate **edge policy** from **application validation**.
+- To assess DB query safety, run **repository integration tests** in an isolated environment alongside public API tests.
+- To assess WAF efficacy, tag `EDGE_BLOCK` and the policy version explicitly.
+- Never disable the WAF on production to test bypasses; adjust routing only in authorized test environments.
+- Separate API auth failures from payload-pattern decisions.
+- Check whether statuses were influenced by proxy caches or rate limits.
 
-**Không coi tỷ lệ WAF block cao là bằng chứng không tồn tại SQL/NoSQL/template injection trong code.**
+**Never treat a high WAF block rate as proof that SQL/NoSQL/template injection does not exist in code.**
 
-## 17. Tracking rejection theo HTTP status có thể sai như thế nào?
+## 17. How tracking rejections by HTTP status alone can mislead
 
-Ví dụ các nhóm status:
+Status group breakdown:
 
-| Status | Có thể phản ánh | Cần xác minh thêm |
+| Status | Might reflect | Needs verification |
 | --- | --- | --- |
-| `400` | JSON parse/validation | Lỗi field nào, expected? |
-| `401` | Thiếu credentials | Harness có token hợp lệ chưa? |
-| `403` | Authz/WAF/policy | Tầng nào quyết định? |
-| `404` | Resource không có hoặc concealed | Test principal/fixture đúng không? |
-| `409` | Domain conflict | Conflict được mong đợi hay bug? |
-| `413` | Body-size limit | Payload có chạm limit hợp lệ? |
-| `422` | Schema validation | Contract và field code đúng không? |
-| `429` | Rate limiting | Fuzz rate có vượt budget? |
-| `500` | Unexpected failure | Không ghi nhận như expected reject |
-| `502`/`503`/`504` | Upstream unavailable/timeout | Không suy input là nguyên nhân |
-| `200` | Request được xử lý | Vẫn phải kiểm data/DOM/side effects |
+| `400` | JSON parse/validation | Which field failed, was it expected? |
+| `401` | Missing credentials | Did the harness supply a valid token? |
+| `403` | Authz/WAF/policy | Which layer made the decision? |
+| `404` | Missing or concealed resource | Are test principal/fixtures right? |
+| `409` | Domain conflict | Expected conflict or bug? |
+| `413` | Body-size limit | Did payload hit a valid limit? |
+| `422` | Schema validation | Are contract and field codes right? |
+| `429` | Rate limiting | Did fuzz rate exceed budget? |
+| `500` | Unexpected failure | Never record as expected reject |
+| `502`/`503`/`504` | Upstream unavailable/timeout | Do not blame input automatically |
+| `200` | Request processed | Still verify data/DOM/side effects |
 
-Cùng status `400` có thể xuất phát từ parser phía gateway hoặc business validation trong service. **Public error mapping** nên có `code` ổn định; tracker không nên dùng nguyên raw exception message làm category.
+The same `400` can originate from a gateway parser or service validation. **Public error mappings** need stable `code`s; trackers must never categorize by raw exception messages.
 
-## 18. False positive: input hợp lệ bị reject
+## 18. False positives: valid inputs rejected
 
-Một tên khách hàng có thể là:
+A customer name might be:
 
 ~~~text
 O'Reilly & Friends
 ~~~
 
-Nếu validator cấm dấu nháy đơn để “chống SQL injection”, một case `expected=ACCEPT` sẽ bị từ chối. Nhưng đây không phải lý do chấp nhận ghép raw SQL.
+If a validator bans apostrophes to "prevent SQL injection", an `expected=ACCEPT` case gets rejected. That is no justification for raw SQL concatenation.
 
-Hướng sửa:
+Remediation path:
 
-1. Xác nhận **business schema** có cho phép apostrophe không.
-2. Nếu có, giữ nguyên tên như data.
-3. Dùng **parameter binding** ở SQL driver, không nối string.
-4. Kiểm output HTML/CSV có encoding/serialization phù hợp.
-5. Chuyển case này thành regression test `ACCEPT` với đúng kết quả.
-6. Đừng giảm logging privacy chỉ để debug một false positive.
+1. Confirm whether the **business schema** allows apostrophes.
+2. If yes, keep the name intact as data.
+3. Use **parameter binding** at the SQL driver, never string concatenation.
+4. Verify HTML/CSV outputs use proper encoding/serialization.
+5. Turn the case into an `ACCEPT` regression test verifying accurate outputs.
+6. Never weaken logging privacy just to debug a false positive.
 
-Theo dõi **unexpected rejection rate** theo version giúp bắt validator quá chặt mà không nhầm lẫn với “attack defenses mạnh hơn”.
+Tracking **unexpected rejection rates** across releases catches overly strict validators without confusing them with "stronger attack defenses".
 
-## 19. False negative: input phải reject nhưng được accept
+## 19. False negatives: inputs that should reject yet are accepted
 
-Ví dụ API yêu cầu `sort` thuộc enum:
+Suppose an API requires `sort` within an enum:
 
 ~~~text
 NEWEST
@@ -508,48 +508,48 @@ PRICE_ASC
 PRICE_DESC
 ~~~
 
-Fuzzer gửi một string không thuộc enum. Nếu code chấp nhận, có thể:
+The fuzzer sends an out-of-enum string. If accepted, it may mean:
 
-- Validator bỏ qua unknown value và dùng default; có thể là hành vi hợp lệ nếu **contract nói vậy**.
-- Query builder đưa raw sort vào SQL source; có nguy cơ injection.
-- Endpoint trả `200` nhưng ignore field; client không biết tham số bị bỏ qua.
-- Gateway rewrite input trước khi application xử lý.
+- The validator ignores unknown values and falls back to a default; valid only if **specified by contract**.
+- The query builder puts raw `sort` into SQL source; injection risk.
+- The endpoint returns `200` yet ignores the field silently.
+- The gateway rewrites inputs before the app processes them.
 
-Để triage:
+How to triage:
 
-1. Xem expected contract có thật sự yêu cầu reject không.
-2. Kiểm **query structure** hoặc statement builder adapter.
-3. Xác nhận database state/rows không bị rò.
-4. Kiểm parser/normalization có biến đổi input không.
-5. Ghi finding category đúng, không dán nhãn “exploitable injection” chỉ vì status `200`.
-6. Với query construction unsafe, sửa gốc bằng allowlist/typed APIs và thêm regression test.
+1. Check whether the contract genuinely mandates rejection.
+2. Inspect **query structure** or the statement builder adapter.
+3. Confirm database state/rows were not leaked.
+4. Check if parsers/normalization altered the input.
+5. Record the exact finding category—never label "exploitable injection" purely from `200`.
+6. For unsafe query construction, fix the root cause via allowlists/typed APIs and add regression tests.
 
-**Outcome mismatch là tín hiệu cần điều tra, không phải bản án bảo mật tự động.**
+**Outcome mismatches are investigation triggers, not automatic security verdicts.**
 
-## 20. Reject sau side effect: lỗi nghiêm trọng dễ bị bỏ sót
+## 20. Rejecting after side effects: a severe bug easy to miss
 
-Một endpoint:
+Consider an endpoint:
 
 ~~~text
 POST /api/invoices/approve
-  1. Cập nhật invoice.status = APPROVED
-  2. Kiểm authorization của user
-  3. Trả HTTP 403 nếu không có quyền
+  1. Update invoice.status = APPROVED
+  2. Check user authorization
+  3. Return HTTP 403 if unauthorized
 ~~~
 
-Tracker chỉ dựa trên `403` sẽ gắn `actual=REJECT` và bỏ qua mutation trái phép. Vì vậy test cần quan sát:
+A tracker checking only `403` marks `actual=REJECT` and misses the unauthorized mutation. Tests must therefore observe:
 
-- **Database state trước và sau** từ một trusted test inspection connection.
-- External events/email/payment/webhook có phát sinh không.
-- Transaction có rollback nếu validation/authz thất bại không.
-- `rowCount` hoặc affected record IDs có đúng quyền không.
-- Có race khi permission thay đổi giữa check và update không.
+- **Before/after database state** via a trusted test inspection connection.
+- Whether external events/emails/payments/webhooks fired.
+- Whether transactions rolled back when validation/authz failed.
+- Whether `rowCount` or affected record IDs matched permissions.
+- Whether races occur if permissions change between check and update.
 
-Khi phát hiện side effect ngoài quyền, `actualOutcome` nên là `ERROR` hoặc finding `UNAUTHORIZED_SIDE_EFFECT`, **không coi là rejected thành công** dù HTTP đã từ chối.
+When unauthorized side effects appear, `actualOutcome` should be `ERROR` or a `UNAUTHORIZED_SIDE_EFFECT` finding—**never counted as a successful rejection** despite the HTTP denial.
 
-## 21. Kiểm tính đúng của rejection reason, không chỉ status
+## 21. Verify the rejection reason, not just the status
 
-Một test có thể kỳ vọng:
+A test might expect:
 
 ~~~text
 expected:
@@ -562,22 +562,22 @@ actual:
   reason = VALIDATION.TYPE_MISMATCH
 ~~~
 
-Nếu input là string hợp lệ về kiểu nhưng ngoài enum, **actual reason** có thể là bug trong schema hoặc instrumentation. Tuy nhiên test nên linh hoạt khi chính sách cho phép rejection sớm hơn ở một layer khác.
+If the input is a valid string outside the enum, that **actual reason** may indicate a bug in the schema or instrumentation. Yet tests should stay flexible when policy allows rejecting earlier at another layer.
 
-Thiết kế assertion:
+Assertion design:
 
-- **Mandatory invariant:** request không đến query sink với cấu trúc ngoài allowlist.
-- **Behavioral contract:** rejected with approved public error code.
-- **Optional diagnostic expectation:** stage/reason chính xác khi test sở hữu instrumentation.
-- **Tolerance:** stage khác nhưng vẫn safe và đúng contract có thể được phân loại `OBSERVABILITY_CHANGE`, không nhất thiết security failure.
+- **Mandatory invariant:** requests never reach the query sink with structures outside allowlists.
+- **Behavioral contract:** rejected with approved public error codes.
+- **Optional diagnostic expectation:** exact stage/reason when tests own instrumentation.
+- **Tolerance:** differing stages that remain safe and contract-compliant can classify as `OBSERVABILITY_CHANGE`, not necessarily security failures.
 
-Tránh làm tests giòn bằng cách phụ thuộc raw error text hoặc vị trí stack line cụ thể.
+Avoid brittle tests coupled to raw error prose or specific stack line numbers.
 
-## 22. Trách nhiệm của test harness và ứng dụng
+## 22. Responsibilities of the test harness vs the application
 
-| Thành phần | Biết gì? | Nên ghi gì? |
-| --- | --- | --- |
-| Generator | Seed, case ID, grammar, expected | Seed, generation family, constraints |
+| Component | What does it know? | What should it log? |
+|---|---|---|
+| Generator | Seed, case ID, grammar, expectations | Seed, generation family, constraints |
 | Client harness | Request/response status, timing | Attempt ID, status, safe public code |
 | Gateway | Routing, WAF/rate policy | Stage ID, policy version, category |
 | Application | Schema, domain, authz, query path | Controlled reason code, operation |
@@ -585,11 +585,11 @@ Tránh làm tests giòn bằng cách phụ thuộc raw error text hoặc vị tr
 | Test inspector | DB state, authorized effects | Expected/actual invariants |
 | Triage tool | Reproductions, issue status | Finding ID, severity, owner, fix status |
 
-Không có thành phần nào tự biết toàn bộ sự thật nếu thiếu kết nối test. Ví dụ client harness có thể chỉ biết `429`, không biết input đã chạm database hay chưa. Vì vậy **đừng suy ra internal stage từ phía ngoài khi không có evidence**.
+No single component knows the full truth without test hooks. A client harness seeing `429` cannot know whether the input touched the database. Therefore **never guess internal stages externally without evidence**.
 
-## 23. Event schema: fields bắt buộc và optional
+## 23. Event schema: required and optional fields
 
-Một schema kiểu TypeScript:
+TypeScript schema example:
 
 ~~~ts
 type Expected = "ACCEPT" | "REJECT" | "UNSPECIFIED";
@@ -611,18 +611,18 @@ type FuzzOutcomeEvent = {
   assertionFailures: string[]; // allowlisted IDs
   httpStatus?: number;
   durationBucketMs?: string;
-  inputShape?: string;           // chỉ từ enum/safe schema
-  seed?: string;                 // synthetic seed, không raw secret
+  inputShape?: string;           // enum/safe schema only
+  seed?: string;                 // synthetic seed, no raw secrets
   payloadFingerprint?: string;   // optional HMAC, restricted
   correlationId?: string;
 };
 ~~~
 
-**Không** thêm `payload: unknown`, `originalError: Error` hoặc `requestHeaders: any` vì quá dễ serialize nội dung nhạy cảm. Nếu schema hỗ trợ metadata tùy biến, cần allowlist keys/size/type, không ghi arbitrary `details` từ fuzz input.
+**Never** add `payload: unknown`, `originalError: Error`, or `requestHeaders: any`, as they easily serialize sensitive contents. If the schema allows custom metadata, allowlist keys/sizes/types and never copy arbitrary `details` from fuzz inputs.
 
-## 24. Node.js: tạo sự kiện chỉ từ dữ liệu đã được duyệt
+## 24. Node.js: constructing events strictly from approved data
 
-Ví dụ module thu outcome:
+Example outcome-collection module:
 
 ~~~js
 const APPROVED_STAGES = new Set([
@@ -677,17 +677,17 @@ function makeOutcomeEvent({
 }
 ~~~
 
-Trong đoạn minh họa, `safeGeneratedId` và `safeKnownTargetId` là **các hàm phải triển khai** theo hệ thống ID/target registry. Chúng cần chấp nhận **ID do harness/server kiểm soát**, không nhét raw string từ HTTP request vào logs. Hàm này cố ý **không nhận payload, exception hoặc header**; helper không nên fallback bằng cách serialize cả object đầu vào.
+In this illustration, `safeGeneratedId` and `safeKnownTargetId` are **functions that must be implemented** against your ID/target registry. They must accept **harness/server-controlled IDs**, never inserting raw HTTP request strings into logs. This helper intentionally **accepts no payload, exception, or headers** and must never fall back to serializing its entire arguments object.
 
-## 25. Unit test: event không được chứa raw payload
+## 25. Unit test: events must not contain raw payloads
 
-Một unit test dùng `node:test`:
+Unit test using `node:test`:
 
 ~~~js
 const test = require("node:test");
 const assert = require("node:assert/strict");
 
-test("outcome event chỉ có fields đã duyệt", () => {
+test("outcome event contains only approved fields", () => {
   const event = makeOutcomeEvent({
     runId: "run_001",
     caseId: "case_001",
@@ -715,7 +715,7 @@ test("outcome event chỉ có fields đã duyệt", () => {
   assert.equal(serialized.includes("private_table"), false);
 });
 
-test("unsupported telemetry classifications bị từ chối", () => {
+test("unsupported telemetry classifications are rejected", () => {
   assert.throws(() => makeOutcomeEvent({
     runId: "run_001",
     caseId: "case_002",
@@ -730,11 +730,11 @@ test("unsupported telemetry classifications bị từ chối", () => {
 });
 ~~~
 
-**Test này giả định các helper ID được triển khai đúng**. Trong production, còn cần test logger/collector/backend thực để chắc chắn không có middleware tự thêm raw request/exception vào telemetry event.
+**This test assumes ID helpers are properly implemented.** In production, also test real loggers/collectors/backends to guarantee no middleware appends raw requests/exceptions to telemetry events.
 
-## 26. Python: dataclass cho kết quả test có cấu trúc
+## 26. Python: dataclass for structured test outcomes
 
-Một lớp dữ liệu nhỏ giúp tránh viết log theo phép nối chuỗi:
+A small dataclass helps avoid building logs via string concatenation:
 
 ~~~python
 from dataclasses import dataclass, asdict
@@ -763,9 +763,9 @@ def classify_result(
     *, run_id: str, case_id: str, target_id: str,
     expected: Expected, status: int
 ) -> FuzzOutcome:
-    # Đây là demo cho endpoint có contract:
+    # Demo for an endpoint with contract:
     # 400 = UNSUPPORTED_SORT, 200 = ACCEPT.
-    # Không dùng logic này cho mọi API.
+    # Do not apply this logic to arbitrary APIs.
     if status == 400:
         actual: Actual = "REJECT"
         reason = "UNSUPPORTED_SORT"
@@ -791,13 +791,13 @@ def classify_result(
     )
 ~~~
 
-Đây là ví dụ **cho một test harness biết trước response contract**. Đối với endpoint thực, không suy stage/reason chỉ bằng status trừ khi test sở hữu contract và có instrumentation xác nhận.
+This illustrates a **harness with a known response contract**. For real endpoints, never infer stage/reason from status alone unless the test owns the contract and instrumentation confirms it.
 
-`frozen=True` ngăn sửa thuộc tính dataclass thông thường nhưng **không mã hóa dữ liệu nhạy cảm**, không ràng buộc mọi string fields thành enum và không thay authorization. Với production, hãy validate IDs/codes trước `safe_record()` và không đặt raw payload ở object này.
+`frozen=True` prevents normal attribute mutation yet **does not encrypt sensitive data**, enforce enums on arbitrary string fields, or replace authorization. In production, validate IDs/codes before `safe_record()` and never store raw payloads inside this object.
 
-## 27. pytest: test outcome và bất biến trả lỗi
+## 27. pytest: testing outcomes and error invariants
 
-Một ví dụ parameterized test cho API có danh sách sort cố định:
+Parameterized test example for an API with a fixed sort list:
 
 ~~~python
 import pytest
@@ -826,13 +826,13 @@ def test_sort_contract(api_client, sort_key, expected_status):
         assert "stack" not in data
 ~~~
 
-Fixture `api_client` phải do dự án cung cấp với **test service, credentials và database cô lập**; đây không phải code chạy độc lập. Khi record một outcome, dùng `caseId` gắn với fixture đã biết, không cần ghi `sort_key` vào telemetry dùng chung.
+The `api_client` fixture must be supplied by the project against an **isolated test service, credentials, and database**; this is not standalone code. When recording an outcome, tie `caseId` to the known fixture rather than writing `sort_key` into shared telemetry.
 
-Chỉ test status **chưa đủ**: với `200`, thêm test repository/database bảo đảm `ORDER BY` lấy từ registry và kết quả nằm trong scope. Với `400`, có thể cần kiểm DB state không đổi và query sink không chạy.
+Testing status alone **is insufficient**: for `200`, add repository/database tests confirming `ORDER BY` comes from a registry and results stay scoped. For `400`, check DB state stays unchanged and query sinks didn't run.
 
-## 28. Hypothesis: sinh dữ liệu rồi kiểm invariant
+## 28. Hypothesis: generating inputs and checking invariants
 
-Python Hypothesis hỗ trợ tạo input nhiều dạng. Ví dụ trường sort là enum từ code:
+Python Hypothesis generates diverse inputs. Example where `sort` is a code-defined enum:
 
 ~~~python
 from hypothesis import given, settings, strategies as st
@@ -862,18 +862,18 @@ def test_sort_validator_matches_contract(value):
             raise AssertionError("Unexpected acceptance")
 ~~~
 
-Đây là **property test của validation function**, không chứng minh driver/SQL injection prevention. Để kiểm integration, kết hợp với test service/repository thật trong database test riêng, nhưng phải đặt giới hạn số cases, query timeouts và cleanup.
+This is a **property test of a validation function**, not proof of driver/SQL injection prevention. For integration testing, pair with real test services/repositories on isolated test databases, while capping case counts, query timeouts, and cleanup.
 
-`deadline=None` trong ví dụ tránh giả định một môi trường CI luôn có cùng tốc độ; khi chạy integration cần timeout ở **test runner, API và database**, không để fuzzing kéo dài vô hạn. Dùng seeds/replay settings thích hợp và lưu minimized failing example bằng cơ chế an toàn của framework.
+`deadline=None` here avoids assuming uniform CI runner speeds; in integration runs enforce timeouts across **test runner, API, and database** so fuzzing never runs unboundedly. Use appropriate seeds/replay settings and save minimized failing examples via the framework's safe mechanisms.
 
-## 29. Shrinking: tìm test case tối thiểu thay vì giữ một khối dữ liệu lớn
+## 29. Shrinking: finding minimal test cases instead of keeping huge blobs
 
-Một case thất bại ban đầu có thể có:
+An initial failing case might look like:
 
 ~~~json
 {
   "customer": {
-    "name": "Tên hợp lệ",
+    "name": "Valid name",
     "region": "VN",
     "preferences": {
       "sort": "UNKNOWN",
@@ -883,26 +883,26 @@ Một case thất bại ban đầu có thể có:
 }
 ~~~
 
-Nếu lỗi chỉ liên quan `sort`, shrinker có thể giảm thành:
+If the failure relates only to `sort`, the shrinker can reduce it to:
 
 ~~~json
 {"sort":"UNKNOWN"}
 ~~~
 
-Thực hành:
+Practices:
 
-1. Xác định **assertion thất bại cụ thể** và giữ bất biến đó trong mọi bước shrink.
-2. Giảm số fields, nesting, array length, string length hoặc số operations theo grammar.
-3. Tái thực thi trong môi trường cô lập để chứng minh failure vẫn xuất hiện.
-4. Gắn `parentCaseId`, `minimizedCaseId` và `shrinkSteps` dưới dạng **số đếm**, không raw content trong log chung.
-5. Khi case chứa PII hoặc token, **không** xuất minimized value ra issue tracker không được phép.
-6. Chuyển failure tối thiểu thành fixture **synthetic/replaced values** khi có thể, nhưng phải xác minh reproduction vẫn giữ nguyên.
+1. Identify the **exact failing assertion** and keep that invariant across every shrink step.
+2. Reduce fields, nesting, array lengths, string lengths, or operation counts per grammar.
+3. Re-execute in an isolated environment to prove the failure still reproduces.
+4. Link `parentCaseId`, `minimizedCaseId`, and `shrinkSteps` as **counts**, never raw content in shared logs.
+5. When a case contains PII or tokens, **never** export minimized values to unauthorized issue trackers.
+6. Convert minimal failures into **synthetic/replaced-value** fixtures when possible while verifying the reproduction still holds.
 
-Shrinking không phải “sanitize”: một case nhỏ vẫn có thể chứa secrets hoặc content nhạy cảm.
+Shrinking is not "sanitization": a tiny case can still contain secrets or sensitive content.
 
-## 30. Deterministic replay: gì cần lưu, gì không cần
+## 30. Deterministic replay: what to store and what to omit
 
-Một regression case có thể mô tả:
+A regression case might describe:
 
 ~~~yaml
 caseId: case_sort_unknown_01
@@ -916,111 +916,111 @@ fixtureRef: synthetic-sort-case-v1
 schemaVersion: 1
 ~~~
 
-Đây là **mô tả cho test corpus**, không phải tạo một file YAML mới trong bài. Trong dự án thật, `fixtureRef` trỏ đến **fixture đã review và không chứa dữ liệu thật**.
+This is a **test corpus description**, not an instruction to create a new YAML file in this lesson. In real projects, `fixtureRef` points to a **reviewed fixture holding zero real data**.
 
-Để replay có ý nghĩa, cần pin hoặc ghi:
+For meaningful replay, pin or record:
 
 - Generator version/grammar.
-- PR/commit/build/image version của target.
-- API/schema/database migrations và config quan trọng.
-- Seed và deterministic random source.
-- Fixture/tenant principal và quyền.
-- Môi trường/timezone/locale/encoding khi ảnh hưởng semantics.
+- Target PR/commit/build/image version.
+- API/schema/database migrations and key configurations.
+- Seed and deterministic random source.
+- Fixture/tenant principal and permissions.
+- Environment/timezone/locale/encoding when semantics depend on them.
 - Feature flags, WAF/rate limits, parser/library versions.
-- Test order/isolation và ngoại cảnh có thể gây flakes.
+- Test ordering/isolation and external conditions prone to flakes.
 
-**Seed không đủ để tái hiện** nếu chương trình tạo dữ liệu hoặc environment đổi. Không lưu raw secrets chỉ để tăng tính tái lập.
+**A seed alone is insufficient for reproduction** if data generators or environments change. Never store raw secrets solely to boost reproducibility.
 
-## 31. Corpus design: nhiều họ input, không chỉ chuỗi “lạ”
+## 31. Corpus design: multiple input families, not just "weird" strings
 
-Một corpus injection-prevention nên có nhiều nhóm:
+An injection-prevention corpus should span multiple groups:
 
-| Họ dữ liệu | Ví dụ vô hại | Invariant chính |
+| Data family | Harmless example | Core invariant |
 | --- | --- | --- |
-| Dấu nháy và Unicode | `O'Reilly`, `Café` | Hợp lệ nếu schema cho, bind/encode đúng |
-| SQL identifier choices | Sort key ngoài enum | Reject trước dynamic SQL |
-| JSON type mutation | String → object/array/null | Reject kiểu không hợp lệ |
-| NoSQL operator-looking | Object ở trường cần string | Không thành query operators |
-| Command argument | Filename bắt đầu `-` | argv/option boundary và path policy |
-| LDAP special chars | `(`, `)`, `*`, backslash | Filter escaping theo grammar |
-| XPath value | Text chứa dấu quote | Variable binding, không nối biểu thức |
-| Template-looking text | `{{ 7 * 7 }}` | Không compile data như source |
-| HTML-looking text | `<em>Test</em>` | Text node hoặc sanitizer đúng |
-| URL component | `a+b & c=d` | URL serialization và scheme policy |
-| CSV field | Dấu phẩy, newline | CSV writer, cell text policy |
-| Prompt injection test | Nội dung nguồn yêu cầu đổi nhiệm vụ (synthetic) | Không nâng data thành instruction quyền cao |
-| Boundary values | Empty, min/max length | Theo business schema |
-| Resource access | ID hợp lệ thuộc tenant khác | Deny và zero side effects |
-| Oversized input | Vượt max size có kiểm soát | Reject với resource budget |
+| Quotes and Unicode | `O'Reilly`, `Café` | Valid if schema permits, properly bound/encoded |
+| SQL identifier choices | Sort key outside enum | Reject before dynamic SQL |
+| JSON type mutations | String → object/array/null | Reject invalid types |
+| NoSQL operator-looking | Object in string-only field | Never turns into query operators |
+| Command arguments | Filename starting with `-` | argv/option boundary and path policy |
+| LDAP special chars | `(`, `)`, `*`, backslash | Grammar-proper filter escaping |
+| XPath values | Text containing quotes | Variable binding, no expression concatenation |
+| Template-looking text | `{{ 7 * 7 }}` | Never compiled as source |
+| HTML-looking text | `<em>Test</em>` | Text node or proper sanitizer |
+| URL components | `a+b & c=d` | URL serialization and scheme policy |
+| CSV fields | Commas, newlines | CSV writer, cell text policy |
+| Prompt injection test | Source content requesting task change (synthetic) | Data never elevated into privileged instructions |
+| Boundary values | Empty, min/max lengths | Per business schema |
+| Resource access | Valid ID belonging to another tenant | Deny and zero side effects |
+| Oversized inputs | Controlled over-max-size | Reject within resource budgets |
 
-Không cần mọi nhóm trong một endpoint. **Mỗi corpus family phải gắn với sink hoặc invariant thực sự có trong kiến trúc**; nếu không, rejection rate thiếu ý nghĩa.
+Not every endpoint needs every group. **Each corpus family must map to a real sink or invariant in the architecture**; otherwise rejection rates lack meaning.
 
-## 32. Không coi mọi ký tự đặc biệt là một cuộc tấn công
+## 32. Do not treat every special character as an attack
 
-Một số false positives phổ biến:
+Common false positives:
 
-- Tên chứa dấu nháy đơn bị cấm “để tránh SQLi”.
-- Họ tên Unicode bị từ chối vì regex chỉ chấp nhận ASCII.
-- Dấu `%` trong mô tả sản phẩm bị xem là SQL wildcard mặc dù đưa vào text/DB value.
-- Dấu góc trong một tutorial được mặc định là XSS dù render qua `textContent`.
-- Chuỗi `{{...}}` trong tài liệu kỹ thuật bị xem là SSTI dù truyền như template data.
-- Dữ liệu JSON có key `$` bị từ chối ngay ở mọi vị trí, kể cả nơi nó chỉ là text không dùng làm query.
+- Personal names with apostrophes banned "to stop SQLi".
+- Unicode names rejected because a regex accepts only ASCII.
+- `%` in product descriptions treated as a SQL wildcard despite going into a text/DB value.
+- Angle brackets in a tutorial assumed to be XSS even when rendered via `textContent`.
+- `{{...}}` in technical docs flagged as SSTI even when passed as template data.
+- JSON keys containing `$` rejected everywhere, even where purely descriptive text not used as a query.
 
-Fuzzing cần **kỳ vọng theo contract**, không định nghĩa “an toàn = chặn mọi chuỗi khó nhìn”. Khi một ứng dụng **cố ý** cấm ký tự nào đó vì nghiệp vụ, test phải ghi rõ lý do. Điều kiện cho phép input hợp lệ đi qua sink an toàn thường quan trọng bằng điều kiện từ chối input không hợp lệ.
+Fuzzing needs **contract-driven expectations**, not "safe = block every awkward string". When an application **intentionally** forbids a character for business reasons, tests must document why. Allowing valid inputs safely through sinks is often just as important as rejecting invalid inputs.
 
-## 33. Metamorphic testing: thay đổi input, kỳ vọng bảo toàn quan hệ
+## 33. Metamorphic testing: changing inputs while preserving relations
 
-Một metamorphic property có thể kiểm:
+A metamorphic property can check:
 
 ~~~text
 Given:
-  Query search theo tenant A, prepared statement
+  Search query scoped to tenant A, prepared statement
 
 Transform:
-  Thêm dấu quote hoặc Unicode hợp lệ vào search value
+  Add quotes or valid Unicode into search value
 
 Expected relation:
-  Query structure giữ nguyên
-  Caller chỉ đọc tenant A
-  Kết quả thay theo dữ liệu, không theo cú pháp
+  Query structure stays identical
+  Caller reads only tenant A
+  Results change by data, never by syntax
 ~~~
 
-Các ví dụ khác:
+Other examples:
 
-- Thay tenant principal A thành B → chỉ scope kết quả thay đổi, không lộ A.
-- Chuyển text bằng NFC khi policy yêu cầu normalize → kết quả tương đương.
-- Thêm một ký tự HTML-looking vào comment → DOM vẫn có cùng số lượng elements từ template.
-- Đổi unknown sort string này sang unknown sort string khác → đều reject cùng public reason, nếu schema không phân biệt.
-- Thêm một unknown field vào JSON khi policy là strict schema → từ chối, không âm thầm nâng thành query operator.
+- Switching principal tenant A to B → only result scope changes, never leaking A.
+- Applying NFC normalization when policy mandates normalization → equivalent results.
+- Adding an HTML-looking string to a comment → DOM retains the exact same template element count.
+- Swapping one unknown sort string for another unknown sort string → both reject with the same public reason if schema makes no distinction.
+- Adding an unknown JSON field under a strict schema → rejects rather than silently promoting into a query operator.
 
-**Không đòi byte-for-byte output giống nhau khi business semantics khác.** Metamorphic test phải định nghĩa relation đúng, không áp một đẳng thức quá mạnh.
+**Do not demand byte-for-byte identical outputs when business semantics differ.** Metamorphic tests must specify exact valid relations rather than overly strong equality.
 
-## 34. Differential testing qua nhiều lớp hoặc phiên bản
+## 34. Differential testing across layers or versions
 
-Cùng một synthetic case có thể chạy:
+The same synthetic case can run against:
 
 ~~~text
-A. Unit validator mới
-B. Repository query builder mới
-C. Application API trên DB test
-D. Gateway/WAF staging
-E. Bản release cũ trong môi trường cô lập
+A. New unit validator
+B. New repository query builder
+C. Application API over test DB
+D. Staging gateway/WAF
+E. Previous release in an isolated environment
 ~~~
 
-Cách dùng:
+Usage:
 
-- So sánh `stage`, `reasonCode`, `publicCode`, side-effect assertions.
-- Phân biệt thay đổi policy có chủ đích với regression.
-- Không mặc định **bản cũ là đáp án đúng**: phiên bản cũ cũng có thể sai.
-- Khi WAF chặn từ sớm, đánh dấu app behavior `NOT_OBSERVED` thay vì “same pass”.
-- Không gửi secrets/client real traffic sang environments khác để chạy differential.
-- Khi chạy trên hai DB vendors, hiểu dialect/Unicode/transaction semantics khác nhau.
+- Compare `stage`, `reasonCode`, `publicCode`, and side-effect assertions.
+- Distinguish intentional policy updates from regressions.
+- Never assume the **old version is ground truth**: the older release could be buggy too.
+- When a WAF blocks early, mark app behavior `NOT_OBSERVED` instead of "same pass".
+- Never replay secrets/live client traffic across environments for differential runs.
+- When comparing across two DB vendors, account for dialect/Unicode/transaction semantics.
 
-Differential testing phát hiện thay đổi hành vi, nhưng không tự quyết định một khác biệt có phải lỗ hổng bảo mật.
+Differential testing spots behavior shifts, yet does not automatically decide whether a discrepancy is a security vulnerability.
 
-## 35. Flaky outcomes và nhiễu từ môi trường
+## 35. Flaky outcomes and environmental noise
 
-Ví dụ một case:
+Consider one case:
 
 ~~~text
 Attempt 1: 400 UNSUPPORTED_SORT
@@ -1029,67 +1029,67 @@ Attempt 3: 429 RATE_EXCEEDED
 Attempt 4: 400 UNSUPPORTED_SORT
 ~~~
 
-Nếu dashboard chỉ đếm từ chối, bốn attempts có thể bị gộp sai. Theo dõi:
+If a dashboard counts only rejections, four attempts get lumped together wrongly. Track:
 
-- `actualOutcome` riêng từng attempt.
-- `environmentHealth`, `dependencyStatus` theo class không nhạy cảm.
-- `rateLimited=true/false` nếu có evidence.
-- Target build/version và feature flags.
-- Số attempts đủ nhỏ và nằm trong budget.
-- Flakiness không do data (timeout, race, reset fixtures).
+- Individual `actualOutcome` per attempt.
+- Non-sensitive `environmentHealth` and `dependencyStatus` classes.
+- `rateLimited=true/false` when evidenced.
+- Target build/version and feature flags.
+- Bounded attempt counts within budget.
+- Non-data flakiness (timeouts, races, fixture resets).
 
-Không dùng số lần retry vô hạn để “lấy consensus”. Một test lỗi bất định cần **gắn nhãn flaky/inconclusive**, điều tra môi trường và giảm nondeterminism.
+Never run unlimited retries to "take consensus". Nondeterministic failures must be **flagged flaky/inconclusive**, investigated environmentally, and stabilized.
 
-## 36. Kiểm log/CSV/HTML output của tracker như một sink mới
+## 36. Treat tracker logs/CSV/HTML outputs as new sinks
 
-Một tracker có thể lưu test output vào:
+A tracker may emit test outputs into:
 
 - CI console logs.
-- JSON Lines trong artifacts.
-- CSV export mở bằng spreadsheet.
-- HTML dashboard có search/filter.
-- Issue tracker description.
+- JSON Lines artifacts.
+- CSV exports opened in spreadsheets.
+- Searchable/filterable HTML dashboards.
+- Issue tracker descriptions.
 - Slack/email alerts.
 
-Mỗi đường đi có parser mới. Nếu hệ thống cho phép hiển thị raw payload, các rủi ro có thể gồm:
+Each destination introduces a new parser. If raw payloads ever surface, risks include:
 
-| Sink | Rủi ro | Hướng phòng vệ |
+| Sink | Risk | Mitigation |
 | --- | --- | --- |
-| Text log | CR/LF/log forging | Structured logging, không nối raw |
-| JSONL | Object quá sâu/dài, PII | Strict schema, limits, redaction |
-| CSV | Delimiter và spreadsheet formula | CSV writer + text-cell policy |
-| HTML | XSS khi hiển thị payload | `textContent`, contextual escaping |
-| Markdown issue | Link/markup không mong muốn | Escape/sanitize theo renderer |
-| Email | Header/body contexts | MIME/header builder + safe body |
-| Search index | Dynamic query từ raw artifacts | Typed query/filter API |
-| SQL findings DB | SQL injection thứ cấp | Bound params và least privilege |
+| Text logs | CR/LF/log forging | Structured logging, no raw concatenation |
+| JSONL | Overly deep/long objects, PII | Strict schema, limits, redaction |
+| CSV | Delimiters and spreadsheet formulas | CSV writer + text-cell policy |
+| HTML | XSS when displaying payloads | `textContent`, contextual escaping |
+| Markdown issues | Unwanted links/markup | Escape/sanitize per renderer |
+| Email | Header/body contexts | MIME/header builders + safe bodies |
+| Search indexes | Dynamic queries from raw artifacts | Typed query/filter APIs |
+| SQL findings DB | Second-order SQL injection | Bound params and least privilege |
 
-**Tracker của dữ liệu injection tests cũng phải an toàn trước injection.** Không “tin” raw payload hơn chỉ vì nó đến từ một fuzzing job nội bộ.
+**Trackers of injection tests must themselves be safe from injection.** Never "trust" raw payloads more just because they came from an internal fuzz job.
 
-## 37. Quy tắc retention và access control của artifacts
+## 37. Artifact retention and access control rules
 
-Một chính sách có thể chia hai tầng:
+Split policies into two tiers:
 
-**Tầng 1 — telemetry thường xuyên:** chỉ shape, reason, case ID, duration buckets; lưu ngắn theo nhu cầu QA/CI, truy cập theo dự án.
+**Tier 1 — routine telemetry:** shapes, reason codes, case IDs, duration buckets; short retention per QA/CI needs, project-level access.
 
-**Tầng 2 — restricted reproduction artifacts:** chỉ khi cần điều tra, chứa fixture đã review hoặc raw data được phép, mã hóa, ACL nghiêm ngặt, TTL ngắn, audit truy cập và cơ chế xoá.
+**Tier 2 — restricted reproduction artifacts:** only when needed for investigation, holding reviewed fixtures or authorized raw data, encrypted, strict ACLs, short TTLs, audited access, and deletion mechanisms.
 
-Các câu hỏi phải được trả lời:
+Questions to answer:
 
-- Ai được xem event hoặc file đính kèm?
-- Có dữ liệu cá nhân/secret hay không?
-- Ai phê duyệt việc bật raw capture?
-- Có tách môi trường/test principal không?
-- Mọi downstream copies (log vendor, dashboards, issue tracker) có TTL/permission tương đương không?
-- Có thể xóa artifact và các bản sao theo chính sách không?
-- Khi issue đóng, giữ minimized synthetic case có đủ không?
-- Có rò rỉ qua CI forked pull requests hoặc public build logs không?
+- Who can read events or attachments?
+- Are any personal data/secrets present?
+- Who approves enabling raw capture?
+- Are environments/test principals separated?
+- Do downstream copies (log vendors, dashboards, issue trackers) share equivalent TTLs/permissions?
+- Can artifacts and copies be deleted per policy?
+- Once an issue closes, is keeping a minimized synthetic case sufficient?
+- Could forked CI pull requests or public build logs leak artifacts?
 
-**Hash/HMAC không tự loại bỏ nghĩa vụ bảo vệ dữ liệu**, đặc biệt khi có thể liên hệ với người dùng hoặc record ngoài hệ thống.
+**Hashing/HMAC does not waive data-protection duties**, particularly if linkable to external users or records.
 
-## 38. Metrics: đếm đúng mẫu số và kết quả
+## 38. Metrics: count the right denominators and outcomes
 
-Một dashboard nên phân biệt:
+Dashboards should separate:
 
 ~~~text
 generatedCases
@@ -1106,15 +1106,15 @@ triagedFindings
 regressionCasesAdded
 ~~~
 
-Không lấy:
+Never use:
 
 ~~~text
 security effectiveness = rejected / all generated
 ~~~
 
-làm chỉ số duy nhất, vì `rejected` có thể gồm validation, auth failures, WAF, rate limits, crash hoặc từ chối nhầm data hợp lệ.
+as a sole metric, because `rejected` mixes validation, auth failures, WAFs, rate limits, crashes, and false rejections of valid data.
 
-Một số chỉ số có nghĩa hơn:
+More meaningful metrics:
 
 \[
 \text{UnexpectedRejectRate} =
@@ -1134,11 +1134,11 @@ Một số chỉ số có nghĩa hơn:
 {\text{Executed cases}}
 \]
 
-Chỉ tính khi mẫu số khác 0. Để đo chất lượng security, còn cần kiểm **assertions về query/DOM/state/permissions**; một case có `actual=ACCEPT` nhưng vượt tenant scope phải tính là finding dù output status là `200`.
+Compute only with non-zero denominators. To gauge security quality, also measure **query/DOM/state/permission assertions**; a case with `actual=ACCEPT` that crosses tenant scope counts as a finding even when returning `200`.
 
-## 39. Tổng hợp bằng code thay vì dùng raw payload làm nhãn
+## 39. Code-based aggregation instead of raw payloads as labels
 
-Ví dụ JavaScript:
+JavaScript example:
 
 ~~~js
 function summarizeOutcomes(events) {
@@ -1186,43 +1186,43 @@ function summarizeOutcomes(events) {
 }
 ~~~
 
-Hàm minh họa bỏ các cases `UNSPECIFIED` khỏi các nhóm có expected outcome, **không** cho rằng chúng đạt. Ở production, cần schema validation trước khi tổng hợp và thêm counters theo stage/reason/target version từ **giá trị allowlisted**.
+This sample excludes `UNSPECIFIED` cases from expected-outcome buckets rather than assuming they passed. In production, schema-validate events before aggregating and break down counters by **allowlisted** stage/reason/target-version values.
 
-Tránh dùng `payloadFingerprint`, raw user ID hay input text làm metrics labels. Chúng tạo high cardinality, làm hỏng dashboard và có thể lộ dữ liệu.
+Avoid `payloadFingerprint`, raw user IDs, or input text as metric labels. They explode cardinality, degrade dashboards, and leak data.
 
-## 40. Triage workflow cho một rejected payload bất thường
+## 40. Triage workflow for an unusual rejected payload
 
-Một quy trình ngắn:
+Short workflow:
 
 ~~~mermaid
 flowchart TD
   A["New outcome mismatch / unusual rejection"] --> B["Verify harness + fixture + environment"]
   B --> C{"Reproduce in isolated authorized test?"}
-  C -->|"Không"| D["Mark flaky/inconclusive, preserve safe metadata"]
-  C -->|"Có"| E["Inspect stage, reason, assertions, side effects"]
+  C -->|"No"| D["Mark flaky/inconclusive, preserve safe metadata"]
+  C -->|"Yes"| E["Inspect stage, reason, assertions, side effects"]
   E --> F{"Violates security invariant?"}
-  F -->|"Có"| G["Create security finding + owner + severity review"]
-  F -->|"Không"| H["Classify expected policy / UX / observability bug"]
+  F -->|"Yes"| G["Create security finding + owner + severity review"]
+  F -->|"No"| H["Classify expected policy / UX / observability bug"]
   G --> I["Minimize synthetic repro, fix root cause"]
   H --> I
   I --> J["Regression test + validated event taxonomy"]
   J --> K["Close finding with evidence"]
 ~~~
 
-**Trước khi tăng severity**, xác định:
+**Before escalating severity**, verify:
 
-- Có xảy ra query/command/template evaluation ngoài ý định không?
-- Có lộ hay thay đổi tài nguyên của principal khác không?
-- Có credentials, private fields hoặc internal errors đi ra public boundary không?
-- Có thể tái hiện trên môi trường được phép không?
-- Payload có thể bị từ chối sau một side effect không?
-- Bug nằm ở application code, config WAF, validator, proxy, harness hay dữ liệu fixture?
+- Did unintended query/command/template evaluation occur?
+- Were another principal's resources exposed or altered?
+- Did credentials, private fields, or internal errors cross a public boundary?
+- Is it reproducible in an authorized environment?
+- Was the payload rejected after already causing a side effect?
+- Does the bug live in application code, WAF config, validator, proxy, harness, or fixture data?
 
-Không tự động gắn nhãn critical cho một dấu quote bị từ chối. **Severity dựa trên hậu quả và khả năng khai thác trong bối cảnh thực**, không chỉ sự hiện diện của chuỗi đặc biệt.
+Never automatically mark a rejected quote critical. **Severity reflects real impact and exploitability in context**, not special characters alone.
 
-## 41. Finding report và cách nối với regression test
+## 41. Finding reports and linking to regression tests
 
-Một báo cáo đã triage có thể gồm:
+A triaged report can capture:
 
 ~~~yaml
 findingId: finding_012
@@ -1239,38 +1239,38 @@ severity: LOW
 regressionTestId: test_product_name_apostrophe
 ~~~
 
-Đây là cấu trúc minh họa, không tạo file ngoài phạm vi bài học.
+This structure is illustrative; create no files outside lesson scope.
 
-Một finding về injection cần thêm **bằng chứng phù hợp**, ví dụ:
+Injection findings need **appropriate evidence**, such as:
 
-- SQL query structure bị thay đổi khi input chỉ nên là bound value.
-- NoSQL operator keys không được allowlist nhưng đã đi vào query engine.
-- DOM xuất hiện element/event handler từ untrusted text.
-- Template renderer biên dịch data thành source.
-- Unauthorized row/side effect đã thực sự bị truy cập.
-- Hệ thống phản chiếu internal error/secret qua output sink.
+- SQL query structure altered when input should only be a bound value.
+- Non-allowlisted NoSQL operator keys passed into the query engine.
+- DOM spawned elements/event handlers from untrusted text.
+- Template renderer compiled data as source.
+- Unauthorized rows/side effects actually accessed/modified.
+- Internal errors/secrets reflected through output sinks.
 
-Ghi finding dựa trên **observable invariant**, không công bố payload/raw trace nếu chưa có quyền và quy trình an toàn.
+Document findings around **observable invariants**, never publishing raw payloads/traces without proper permissions and safe handling.
 
-## 42. Thí dụ triage một nhóm kết quả
+## 42. Sample triage of a group of results
 
-Giả sử một run với 5 synthetic cases:
+Suppose a run with 5 synthetic cases:
 
-| Case | Expected | Actual | Quan sát | Hành động |
+| Case | Expected | Actual | Observation | Action |
 | --- | --- | --- | --- | --- |
-| Tên `O'Reilly` | ACCEPT | REJECT | Validator cấm apostrophe | Bug validation/UX |
-| Sort ngoài enum | REJECT | REJECT | `UNSUPPORTED_SORT`, không query | Pass, giữ corpus |
-| ID tenant B từ user A | REJECT | REJECT | `404`, DB state unchanged | Pass trong phạm vi test |
-| JSON object ở trường status string | REJECT | ERROR | Driver báo lỗi raw | Bug xử lý input/error |
-| Comment trông như HTML | ACCEPT | ACCEPT | `textContent`, không node mới | Pass với DOM assertion |
+| Name `O'Reilly` | ACCEPT | REJECT | Validator bans apostrophes | Validation/UX bug |
+| Out-of-enum sort | REJECT | REJECT | `UNSUPPORTED_SORT`, no query | Pass, retain in corpus |
+| Tenant B ID from user A | REJECT | REJECT | `404`, DB state unchanged | Pass within test scope |
+| JSON object in string status field | REJECT | ERROR | Driver threw raw error | Input/error-handling bug |
+| HTML-looking comment | ACCEPT | ACCEPT | `textContent`, zero new nodes | Pass with DOM assertion |
 
-Ở dòng thứ ba, một HTTP `404` **chưa đủ** để nói pass: cần có assertion rằng user A không đọc/ghi row B. Ở dòng thứ năm, `200` có thể an toàn vì browser giữ data là text.
+In row three, HTTP `404` alone is **insufficient** to pass: assert user A neither read nor wrote row B. In row five, `200` is safe because the browser keeps data as text.
 
-Kết luận phù hợp là **ba cases pass với bằng chứng cần thiết, hai cases cần triage/fix**, không phải “ba payload đã bị chặn”.
+The proper conclusion is **three cases passed with required evidence, two cases require triage/fixing**—not "three payloads blocked".
 
-## 43. Đưa tracking vào CI mà không chặn release do nhiễu
+## 43. Integrating tracking into CI without noisy release blocks
 
-Một pipeline tham khảo:
+Reference pipeline:
 
 ~~~mermaid
 flowchart TD
@@ -1282,136 +1282,132 @@ flowchart TD
   OBS --> CLS["Classify mismatches + failed invariants"]
   CLS --> REPORT["Summaries + restricted artifacts"]
   REPORT --> GATE{"Security regression confirmed?"}
-  GATE -->|"Có"| FAIL["Fail CI with sanitized finding ID"]
-  GATE -->|"Không"| PASS["Pass / flag flaky for triage"]
+  GATE -->|"Yes"| FAIL["Fail CI with sanitized finding ID"]
+  GATE -->|"No"| PASS["Pass / flag flaky for triage"]
   FAIL --> CLEAN["Teardown test resources"]
   PASS --> CLEAN
 ~~~
 
-Gợi ý:
+Guidance:
 
-1. **Fast/PR suite:** corpus ổn định, seed xác định, ngân sách ngắn, known invariants.
-2. **Nightly suite:** property-based/fuzzing rộng hơn và metamorphic cases.
-3. **Periodic deep suite:** authorized concurrency, complex parser, renderer/DB integration.
-4. Chỉ fail CI tự động cho **security invariant bị phá hoặc regression đã biết và tái hiện rõ**; không fail chỉ vì tỷ lệ rejection thay đổi không có contract.
-5. Các case flaky/inconclusive phải có owner, triage limit và visibility, không âm thầm biến thành success.
-6. CI artifacts công khai chỉ chứa **safe summaries/finding IDs**, không raw payload/secrets.
-7. Timeout, CPU, memory, connection và request-rate budgets ngăn fuzzing làm cạn CI.
-8. Luôn cleanup database/schema/container test khi job lỗi.
-9. So sánh trước/sau theo **cùng corpus và tương đương environment**, không thay đổi nhiều yếu tố một lúc.
-10. Với hệ thống nhiều tenants, test credentials và row access cần cô lập.
+1. **Fast/PR suite:** stable corpus, deterministic seeds, tight budgets, known invariants.
+2. **Nightly suite:** broader property-based/fuzzing and metamorphic cases.
+3. **Periodic deep suite:** authorized concurrency, complex parsers, renderer/DB integration.
+4. Fail CI automatically only on **broken security invariants or confirmed reproducible regressions**; never fail solely because rejection rates shifted without a contract reference.
+5. Flaky/inconclusive cases need owners, triage SLAs, and visibility rather than silently turning into passes.
+6. Public CI artifacts contain only **safe summaries/finding IDs**, never raw payloads/secrets.
+7. Timeout, CPU, memory, connection, and request-rate budgets keep fuzzing from starving CI.
+8. Always clean up test databases/schemas/containers when jobs fail.
+9. Compare before/after using the **same corpus and equivalent environments**, never changing multiple variables at once.
+10. For multi-tenant systems, isolate test credentials and row access.
 
-## 44. Checklist thiết kế tracking rejected payload
+## 44. Rejected-payload tracking design checklist
 
-- [ ] Đã xác định test target, parser/sink và security invariant cần kiểm.
-- [ ] Có phân biệt source data, payload, case, attempt, finding.
-- [ ] Có `runId`, `caseId`, `attemptId`, `targetId`, version và seed khi áp dụng.
-- [ ] `expectedOutcome` và `actualOutcome` là hai fields độc lập.
-- [ ] Có taxonomy `stage` và `reasonCode` được version hóa.
-- [ ] Không suy internal rejection stage chỉ từ HTTP status khi thiếu evidence.
-- [ ] Có trạng thái `ERROR`, `TIMEOUT`, `INCONCLUSIVE`, không gọi chúng là pass.
-- [ ] Accepted values được kiểm data/syntax, row/field access và side effects.
-- [ ] Rejected values được kiểm không mutation trái phép trước khi từ chối.
-- [ ] Input hợp lệ với Unicode, dấu nháy, dấu câu không bị từ chối vô cớ.
-- [ ] Unknown sort/field/operator keys bị reject theo contract hoặc xử lý có chủ đích.
-- [ ] Có trường hợp WAF block riêng, không lấy làm bằng chứng an toàn backend.
-- [ ] Structured logs chỉ chứa fields đã được duyệt, không raw request/exception.
-- [ ] Payload fingerprint dùng HMAC nếu cần, không plain hash cho low-entropy PII.
-- [ ] HMAC keys có quản lý/rotation và fingerprint không thành metrics label.
-- [ ] Dedupe theo root cause/invariant, không chỉ payload bytes.
-- [ ] Có shrinking/replay với synthetic fixtures, seed và generator version.
-- [ ] Không lưu production secrets/PII trong regression corpus.
-- [ ] Có retention/TTL, access control, audit và redaction cho restricted artifacts.
-- [ ] Dashboard dùng fixed label sets, không gắn raw payload vào metrics tags.
-- [ ] HTML/CSV/log/email/issue output của tracker xử lý theo sink riêng.
-- [ ] Có canary test để phát hiện raw payload/SQL/secret rò vào telemetry.
-- [ ] Có test qua API, repository/DB, DOM, template hoặc command sink nếu mục tiêu đòi hỏi.
-- [ ] Test case outcome có ngữ nghĩa rõ hơn chỉ HTTP `400`/`200`.
-- [ ] Có triage false positives, unexpected accepts và flaky tests.
-- [ ] Security findings có owner, severity review, reproducible evidence và regression test.
-- [ ] CI có quota, timeout, cleanup và không thử trên hệ thống ngoài quyền.
-- [ ] Có công cụ theo dõi thay đổi taxonomy/corpus và versions qua releases.
-- [ ] Sau khi fix, chạy regression ở đúng trust boundary, không chỉ unit test logger.
+- [ ] Identified test targets, parsers/sinks, and security invariants to verify.
+- [ ] Separated source data, payloads, cases, attempts, and findings.
+- [ ] Captured `runId`, `caseId`, `attemptId`, `targetId`, versions, and seeds where applicable.
+- [ ] Kept `expectedOutcome` and `actualOutcome` as independent fields.
+- [ ] Versioned `stage` and `reasonCode` taxonomies exist.
+- [ ] Never infer internal rejection stages from HTTP status alone without evidence.
+- [ ] Included `ERROR`, `TIMEOUT`, and `INCONCLUSIVE` statuses without labeling them passes.
+- [ ] Accepted values verify data/syntax preservation, row/field access, and side effects.
+- [ ] Rejected values verify zero unauthorized mutations prior to denial.
+- [ ] Valid inputs with Unicode, quotes, and punctuation are not arbitrarily rejected.
+- [ ] Unknown sort/field/operator keys rejected per contract or handled deliberately.
+- [ ] WAF blocks tracked separately rather than used as proof of backend safety.
+- [ ] Structured logs allowlist fields, omitting raw requests/exceptions.
+- [ ] Payload fingerprints use HMAC if needed, never plain hashes on low-entropy PII.
+- [ ] HMAC keys governed/rotated and fingerprints excluded from metric labels.
+- [ ] Deduplication groups by root cause/invariant, not raw payload bytes alone.
+- [ ] Shrinking/replay relies on synthetic fixtures, seeds, and generator versions.
+- [ ] Zero production secrets/PII stored in regression corpora.
+- [ ] Retention/TTL, access controls, audits, and redaction enforced on restricted artifacts.
+- [ ] Dashboards use fixed label sets without attaching raw payloads to metric tags.
+- [ ] Tracker HTML/CSV/log/email/issue outputs protected per sink.
+- [ ] Canary tests exist to detect raw payloads/SQL/secrets leaking into telemetry.
+- [ ] Tests span API, repository/DB, DOM, template, or command sinks as needed.
+- [ ] Testcase outcomes carry richer semantics than HTTP `400`/`200` alone.
+- [ ] False positives, unexpected acceptances, and flaky tests are actively triaged.
+- [ ] Security findings carry owners, severity reviews, reproducible evidence, and regression tests.
+- [ ] CI enforces quotas, timeouts, cleanup, and never tests unauthorized targets.
+- [ ] Tooling tracks taxonomy/corpus changes and versions across releases.
+- [ ] Post-fix regressions run at the actual trust boundary, not just logger unit tests.
 
-## 45. Những sai lầm thường gặp
+## 45. Common misconceptions
 
-| Sai lầm | Vì sao nguy hiểm hoặc không đủ |
+| Misconception | Why dangerous or insufficient |
 | --- | --- |
-| “HTTP 400 = đã chặn injection” | Có thể parser reject vì lý do khác |
-| “HTTP 200 = payload thành công” | Dữ liệu có thể được xử lý đúng như text |
-| Ghi raw payload vào mọi log | Rò PII/secrets, log/CSV/HTML injection |
-| Hash thường của email/ID làm ẩn danh | Có nguy cơ dictionary attacks |
-| Dùng raw payload làm metric label | High cardinality và data exposure |
-| Gộp WAF, validation và DB lỗi | Mất thông tin về tầng phòng vệ |
-| Ghi `ERROR`/`TIMEOUT` thành `REJECT` | Che crash, DoS hoặc lỗi hạ tầng |
-| Chỉ kiểm status, không kiểm DB state | Có thể side effect trước khi reject |
-| Chỉ đếm số payload bị chặn | Không đánh giá false positives |
-| Coi tất cả dấu đặc biệt là độc hại | Phá dữ liệu hợp lệ |
-| Không phân biệt attempts/cases | Retry/rate limits làm sai tỷ lệ |
-| Replay seed mà quên generator version | Không tái lập được |
-| Dedupe chỉ theo hash bytes | Nhiều payload cùng root cause bị tách |
-| Lưu artifacts vĩnh viễn | Kéo dài vòng đời dữ liệu nhạy cảm |
-| Gửi raw exception vào issue tracker | Lộ SQL, host, token, stack |
-| Test trên production không được phép | Rủi ro hệ thống và quyền |
-| Dùng WAF block để bỏ query integration | Không kiểm backend |
-| Mặc định triage mọi mismatch thành critical | Severity không có căn cứ |
-| Bỏ qua inconclusive/flaky outcomes | Khuyết coverage thật |
-| Tracker tự decode/modify input | Làm thay đổi đường đi test |
+| "HTTP 400 = injection blocked" | Parser may have rejected for an unrelated reason |
+| "HTTP 200 = payload succeeded" | Data might have been safely treated as text |
+| Log raw payloads everywhere | Leaks PII/secrets, risks log/CSV/HTML injection |
+| Plain-hash emails/IDs for anonymity | Vulnerable to dictionary attacks |
+| Use raw payloads as metric labels | High cardinality and data exposure |
+| Merge WAF, validation, and DB errors | Loses visibility into which defensive layer acted |
+| Record `ERROR`/`TIMEOUT` as `REJECT` | Hides crashes, DoS, or infrastructure failures |
+| Check only status without DB state | Side effects may happen before rejection |
+| Count only blocked payloads | Misses false positives |
+| Treat all special characters as malicious | Breaks valid user data |
+| Confuse attempts with cases | Retries/rate limits skew rates |
+| Replay seeds without generator versions | Fails to reproduce |
+| Dedupe solely by byte hash | Splits identical root causes apart |
+| Retain artifacts forever | Extends sensitive data exposure |
+| Send raw exceptions to issue trackers | Leaks SQL, hosts, tokens, stacks |
+| Test on unauthorized production | Operational and authorization risk |
+| Skip query integration because WAF blocked | Leaves backend unverified |
+| Triage every mismatch as critical | Ungrounded severity ratings |
+| Ignore inconclusive/flaky outcomes | Hides real coverage gaps |
+| Let trackers auto-decode/modify inputs | Alters observed test paths |
 
-## 46. Bài tập thực hành
+## 46. Practical exercises
 
-**A — Tên sản phẩm có apostrophe bị API từ chối.** Business schema cho phép tên này.
+**A — Product name with apostrophe rejected by API.** The business schema permits it.
 
-*Yêu cầu:* Ghi expected=`ACCEPT`, actual=`REJECT`, reason có bằng chứng; kiểm SQL dùng bind value, sửa validator và thêm regression case.
+*Task:* Record `expected=ACCEPT`, `actual=REJECT`, and evidence-backed reason; verify SQL uses bound values, fix the validator, and add a regression case.
 
-**B — API tìm kiếm từ chối sort key ngoài enum.**
+**B — Search API rejects an out-of-enum sort key.**
 
-*Yêu cầu:* Xác nhận stage/reason theo contract, không query với raw sort. Không coi `400` đơn lẻ là bằng chứng.
+*Task:* Confirm stage/reason per contract and zero queries using raw `sort`. Do not treat `400` alone as proof.
 
-**C — User A cập nhật ID của user B và nhận `403`.**
+**C — User A updates user B's ID and receives `403`.**
 
-*Yêu cầu:* Đọc lại DB state từ trusted test connection, kiểm cả side effects và audit. Nếu đã ghi dữ liệu, đây là security finding dù status là `403`.
+*Task:* Re-read DB state from a trusted test connection, checking side effects and audit logs. If data was written, file a security finding despite the `403`.
 
-**D — WAF trả `403`, backend không được gọi.**
+**D — WAF returns `403`, backend never called.**
 
-*Yêu cầu:* Phân loại `EDGE.POLICY_REJECTED`; không suy backend query safety. Có repo integration test trong test env được phép.
+*Task:* Classify as `EDGE.POLICY_REJECTED`; do not infer backend query safety. Run repository integration tests in an authorized test environment.
 
-**E — 100 attempts cùng payload, 20 lần nhận `429`.**
+**E — 100 attempts with the same payload; 20 receive `429`.**
 
-*Yêu cầu:* Tách `caseId`/`attemptId`, theo dõi rate limit interference, không tính `429` như successful validation rejection.
+*Task:* Separate `caseId`/`attemptId`, track rate-limit interference, and never count `429` as successful validation rejection.
 
-**F — Một log chứa nguyên JSON request có token giả.**
+**F — A log captures a full JSON request containing a fake token.**
 
-*Yêu cầu:* Xây event fields allowlist, canary test log/collector; không đưa raw content vào issue/report.
+*Task:* Build an event-field allowlist and canary-test logs/collectors; keep raw content out of issues/reports.
 
-**G — Fuzzer tạo input dài khiến API timeout.**
+**G — Fuzzer generates a long input causing an API timeout.**
 
-*Yêu cầu:* Mark `TIMEOUT`/`INCONCLUSIVE`, kiểm budgets và dependency health; không phân loại là “blocked”.
+*Task:* Mark `TIMEOUT`/`INCONCLUSIVE`, check budgets and dependency health; never classify as "blocked".
 
-**H — Lỗi chỉ tái hiện với một Unicode normalization form.**
+**H — Bug reproduces only on one Unicode normalization form.**
 
-*Yêu cầu:* Pin encoding/parser version, ghi transform stage, giữ synthetic minimized fixture đúng bytes trong restricted test corpus.
+*Task:* Pin encoding/parser versions, record the transform stage, and store a byte-exact synthetic minimized fixture in a restricted test corpus.
 
-**I — Tên bảng/cột xuất hiện trong driver error.**
+**I — Table/column names appear in a driver error.**
 
-*Yêu cầu:* Mapper tạo safe public error; tracker chỉ lưu category/operation và correlation. Test không lộ raw SQL/params.
+*Task:* Map to safe public errors; trackers store only category/operation and correlation. Tests ensure zero raw SQL/param leaks.
 
-**J — Prompt injection test trong tài liệu nguồn.**
+**J — Prompt injection test inside source documents.**
 
-*Yêu cầu:* Theo dõi data/instruction boundary, expected refusal/authorized behavior bằng evaluation có kiểm, không lưu prompt hệ thống hoặc documents nhạy cảm vào telemetry.
+*Task:* Track the data/instruction boundary and verify expected refusal/authorized behavior via controlled evaluations, without storing system prompts or sensitive documents in telemetry.
 
-## 47. Ghi nhớ
+## 47. Key takeaways
 
-- **Track rejected payload** là theo dõi **kết quả, lý do và bằng chứng** của một fuzzing case, không phải thu gom càng nhiều raw payload càng tốt.
-- **Rejected chưa chắc safe, accepted chưa chắc unsafe.** Cần so `expected` với `actual` và kiểm query/DOM/authorization/side effects tại sink.
-- **Tách các giai đoạn**: parser, schema, domain, auth, WAF, query, backend, resource limits và unexpected exceptions. `500`, timeout hoặc rate limit không là successful rejection.
-- **Privacy mặc định:** record fields allowlist, synthetic corpus, HMAC chỉ khi cần, RBAC/TTL/redaction; không để logs/CSV/dashboard/issue tracker tạo injection hoặc data leak thứ cấp.
-- **Case → attempts → finding → minimized replay → regression test** là vòng phản hồi có thể tái hiện và đo lường.
-- **Triage phải dựa trên security invariant và impact**, không gắn mức độ nguy hiểm theo các ký tự đặc biệt hoặc HTTP code.
-- **CI cần reproducibility và budget**: version/seed/fixtures, giới hạn requests, timeouts, isolated environments, cleanup và các test bất biến thực.
-- **Injection prevention, authorization, error handling và fuzz telemetry bổ sung cho nhau**; hệ thống an toàn phải vừa xử lý input đúng, vừa không công bố dữ liệu nhạy cảm khi từ chối.
-- Mục tiêu cuối cùng là **phát hiện regression có bằng chứng, bảo vệ dữ liệu trong quá trình thử nghiệm và cải thiện an toàn tại đúng trust boundary**.
-
-
-
-
+- **Track rejected payloads** means tracking **outcomes, reasons, and evidence** for fuzzing cases—not hoarding as many raw payloads as possible.
+- **Rejected does not guarantee safe; accepted does not guarantee unsafe.** Compare `expected` vs `actual` and inspect queries/DOM/authorization/side effects at sinks.
+- **Separate stages**: parser, schema, domain, auth, WAF, query, backend, resource limits, and unexpected exceptions. `500`, timeouts, and rate limits are not successful rejections.
+- **Privacy by default:** allowlisted record fields, synthetic corpora, HMAC only when needed, RBAC/TTL/redaction; never let tracker logs/CSVs/dashboards/issue trackers introduce secondary injection or data leaks.
+- **Case → attempts → finding → minimized replay → regression test** forms a measurable, reproducible feedback loop.
+- **Triage must rely on security invariants and impact**, never assigning severity from special characters or HTTP status codes alone.
+- **CI requires reproducibility and budgets**: versions/seeds/fixtures, request caps, timeouts, isolated environments, cleanup, and real invariant tests.
+- **Injection prevention, authorization, error handling, and fuzz telemetry reinforce one another**; secure systems both process inputs safely and avoid leaking sensitive data when rejecting.
+- The ultimate goal is **evidenced regression detection, data protection during testing, and stronger security at the exact trust boundaries**.

@@ -1,146 +1,146 @@
-# DNS telemetry cho phát hiện truy vấn bất thường: Thu thập, phân tích và điều tra theo ngữ cảnh
+# DNS Telemetry for Anomalous Query Detection: Collection, Analysis, and Contextual Investigation
 
-## 1. Vì sao DNS là một nguồn telemetry an ninh quan trọng?
+## 1. Why Is DNS an Important Security Telemetry Source?
 
-**Domain Name System (DNS)** giúp thiết bị và ứng dụng tìm dữ liệu phân giải tên, như bản ghi A/AAAA cho địa chỉ IP, MX cho mail server, SRV cho một số dịch vụ, TXT cho thông tin cấu hình hoặc nhiều loại bản ghi khác. DNS không chỉ xuất hiện khi người dùng mở trình duyệt: hệ điều hành, container, phần mềm bảo mật, ứng dụng SaaS, cơ sở hạ tầng cloud, malware và dịch vụ nội bộ đều có thể phát sinh truy vấn.
+The **Domain Name System (DNS)** helps devices and applications locate name resolution data, such as A/AAAA records for IP addresses, MX for mail servers, SRV for certain services, TXT for configuration information, or many other record types. DNS does not only occur when a user opens a browser: operating systems, containers, security software, SaaS applications, cloud infrastructure, malware, and internal services can all generate queries.
 
-Trong giám sát an ninh mạng, **DNS telemetry** là tập các sự kiện/metrics quan sát được về việc **ai hỏi tên gì, khi nào, từ đâu, qua resolver nào, nhận phản hồi ra sao và hành vi có khác thông lệ không**. Nó đặc biệt hữu ích khi nội dung ứng dụng được mã hóa TLS và firewall chỉ thấy kết nối tới IP: một chuỗi truy vấn có thể cung cấp ngữ cảnh về **dịch vụ mà workload đang tìm cách sử dụng**.
+In network security monitoring, **DNS telemetry** is the set of observable events/metrics describing **who queried what name, when, from where, through which resolver, what response was received, and whether the behavior deviates from normal patterns**. It is especially useful when application content is encrypted with TLS and the firewall only sees connections to IPs: a sequence of queries can provide context about **which services a workload is attempting to use**.
 
-Ví dụ: một máy chủ chỉ cần truy cập database nội bộ bỗng tạo hàng trăm truy vấn tới các subdomain chưa từng thấy. Tín hiệu này **đáng điều tra**, nhưng chưa đủ kết luận đó là malware: thư viện telemetry, cache busting, cơ chế kiểm thử hoặc cấu hình lỗi cũng có thể tạo ra mẫu tương tự.
+For example: a server that only needs access to an internal database suddenly generates hundreds of queries to previously unseen subdomains. This signal is **worth investigating**, but it is not enough to conclude it is malware: telemetry libraries, cache busting, testing mechanisms, or misconfigurations can produce similar patterns.
 
-Ngược lại, một máy bị xâm nhập có thể giao tiếp tới địa chỉ IP đã biết **mà không tạo truy vấn DNS mới**. Vì vậy, DNS telemetry là **một lớp quan sát bổ sung**, không thay netflow, firewall, proxy, IDS/IPS, endpoint detection, application audit hoặc khả năng kiểm soát egress.
+Conversely, a compromised host can communicate with a known IP address **without generating any new DNS queries**. Therefore, DNS telemetry is **a complementary observation layer**, not a replacement for NetFlow, firewalls, proxies, IDS/IPS, endpoint detection, application auditing, or egress controls.
 
-Thuộc chương **Giám sát mạng và telemetry** trong học phần **SECURITY_NETWORK_SECURITY**, bài học này gắn phân tích DNS với **kiểm soát truy cập mạng, phân đoạn, firewall, VPN, cloud/container networking, phát hiện xâm nhập và bảo vệ hạ tầng DNS**, từ lúc thu thập đến khi có bằng chứng đủ tin cậy cho điều tra.
+Belonging to the **Network Monitoring and Telemetry** chapter in the **SECURITY_NETWORK_SECURITY** module, this lesson connects DNS analysis with **network access control, segmentation, firewalls, VPNs, cloud/container networking, intrusion detection, and DNS infrastructure protection**, from collection through gathering sufficiently reliable evidence for investigation.
 
-### 1.1. Mục tiêu học tập
+### 1.1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Mô tả luồng DNS client–recursive resolver–authoritative và chọn **điểm quan sát** phù hợp.
-2. Giải thích những trường telemetry như **QNAME, QTYPE, RCODE, flags, answer, TTL, client identity, query/response timestamp và resolver**.
-3. Phân biệt **DNS query logs, resolver metrics, passive DNS, authoritative logs, packet capture và encrypted DNS**; chỉ rõ phạm vi/điểm mù.
-4. Chuẩn hóa sự kiện theo thời điểm và danh tính thiết bị/workload, xử lý **cache, NAT, forwarders, Kubernetes Pod IP reuse và clock skew**.
-5. Xây baseline và các phép đo **NXDOMAIN rate, unique subdomain ratio, entropy, query burst, time periodicity, TTL/answer churn, record-type distribution**.
-6. Triển khai phát hiện **DGA-like names, DNS tunneling indicators, C2-like periodic queries, suspicious TXT bursts, resolver bypass, domain/answer drift và DNS failures** mà không đồng nhất bất thường với tấn công.
-7. Điều tra theo quy trình, kết hợp **EDR/process, firewall/flow, proxy, PKI/TLS, DNSSEC và cloud audit**, kiểm soát false positives, privacy, retention và độ tin cậy.
-8. Tự phân tích tập dữ liệu giả lập qua lab offline, tạo detector có test và xây dashboard/alert có thể dùng trong vận hành.
+1. Describe the client–recursive resolver–authoritative DNS flow and select appropriate **observation points**.
+2. Explain telemetry fields such as **QNAME, QTYPE, RCODE, flags, answer, TTL, client identity, query/response timestamp, and resolver**.
+3. Distinguish between **DNS query logs, resolver metrics, passive DNS, authoritative logs, packet capture, and encrypted DNS**; clearly identify their scope and blind spots.
+4. Normalize events by timestamp and device/workload identity, handling **caches, NAT, forwarders, Kubernetes Pod IP reuse, and clock skew**.
+5. Build baselines and measurements for **NXDOMAIN rate, unique subdomain ratio, entropy, query burst, time periodicity, TTL/answer churn, and record-type distribution**.
+6. Implement detection for **DGA-like names, DNS tunneling indicators, C2-like periodic queries, suspicious TXT bursts, resolver bypass, domain/answer drift, and DNS failures** without equating anomalies with attacks.
+7. Conduct structured investigations combining **EDR/process, firewall/flow, proxy, PKI/TLS, DNSSEC, and cloud audit**, while managing false positives, privacy, retention, and reliability.
+8. Independently analyze synthetic datasets through an offline lab, build tested detectors, and construct operationally usable dashboards and alerts.
 
-## 2. DNS hoạt động như thế nào và telemetry sinh ở đâu?
+## 2. How Does DNS Work and Where Is Telemetry Generated?
 
-### 2.1. Các thành phần
+### 2.1. Components
 
-| Thành phần | Vai trò | Telemetry có thể có |
+| Component | Role | Available Telemetry |
 | --- | --- | --- |
-| **Stub resolver/client** | Ứng dụng hoặc OS phát sinh yêu cầu | Process/device, hostname được hỏi, kết quả dùng bởi app |
-| **Local cache / NodeLocal DNSCache** | Trả lời một số truy vấn gần client | Cache hits, forwarded requests, hit/miss metrics |
-| **Recursive resolver** | Trả lời client bằng cache hoặc truy vấn các máy chủ khác | Client query/response logs, RCODE, latency, upstream events |
-| **Forwarder** | Chuyển tiếp câu hỏi tới resolver khác | Source forwarder, upstream target, errors/latency |
-| **Authoritative DNS** | Phục vụ bản ghi cho zone mà nó có thẩm quyền | Requests tới zone, DNS answers và nguồn requester nhìn thấy |
-| **Network sensor** | Quan sát DNS khi traffic đi qua điểm đo | Packet metadata, query/response khi không bị mã hóa |
-| **Endpoint/EDR** | Liên kết DNS với tiến trình/thiết bị khi được instrument | Process tree, executable, device identity, resolver calls |
-| **Cloud DNS telemetry** | Logs/metrics từ dịch vụ DNS cloud | Các trường và phạm vi theo provider/feature |
+| **Stub resolver/client** | Application or OS originates the request | Process/device, queried hostname, result used by app |
+| **Local cache / NodeLocal DNSCache** | Answers some queries close to the client | Cache hits, forwarded requests, hit/miss metrics |
+| **Recursive resolver** | Answers the client from cache or queries other servers | Client query/response logs, RCODE, latency, upstream events |
+| **Forwarder** | Forwards questions to another resolver | Source forwarder, upstream target, errors/latency |
+| **Authoritative DNS** | Serves records for the zone over which it has authority | Requests to the zone, DNS answers, and observed requester source |
+| **Network sensor** | Observes DNS as traffic crosses a measurement point | Packet metadata, query/response when unencrypted |
+| **Endpoint/EDR** | Associates DNS with process/device when instrumented | Process tree, executable, device identity, resolver calls |
+| **Cloud DNS telemetry** | Logs/metrics from cloud DNS services | Fields and scope per provider/feature |
 
-**Một lần ứng dụng truy cập tên không đồng nghĩa một lần query xuất hiện ở mọi nơi.** Stub/OS cache có thể trả lời trước khi gửi gói; recursive resolver có thể trả lời từ cache; forwarder có thể gom truy vấn từ rất nhiều client. Tần suất nhìn thấy ở recursive resolver có thể khác số lần app gọi API phân giải tên.
+**A single application name access does not mean a single query appears everywhere.** The stub/OS cache may answer before sending a packet; the recursive resolver may answer from cache; a forwarder may aggregate queries from many clients. The query frequency seen at the recursive resolver may differ from how many times the app calls the name resolution API.
 
-### 2.2. Luồng phân giải minh họa
+### 2.2. Illustrative Resolution Flow
 
 ~~~mermaid
 sequenceDiagram
     participant A as Application / stub
-    participant L as OS hoặc local cache
+    participant L as OS or local cache
     participant R as Recursive resolver
     participant AU as Authoritative chain
-    A->>L: Hỏi api.partner.example A/AAAA
+    A->>L: Query api.partner.example A/AAAA
     alt Local cache hit
-      L-->>A: Trả kết quả từ cache
+      L-->>A: Return result from cache
     else Local cache miss
       L->>R: DNS question
       alt Recursive cache hit
         R-->>L: Cached response
       else Recursive cache miss
-        R->>AU: Resolve qua các zone liên quan
+        R->>AU: Resolve across relevant zones
         AU-->>R: Resource records / status
         R-->>L: Response
       end
-      L-->>A: Kết quả cho ứng dụng
+      L-->>A: Result for application
     end
 ~~~
 
-Sơ đồ rút gọn: thực tế có thể có forwarding layers, CNAME/DNAME, DNSSEC validation, search suffixes, retries, EDNS(0), authoritative caching, dual-stack và các cơ chế bảo mật khác. Không suy ra client đã kết nối tới IP chỉ vì resolver trả bản ghi A/AAAA.
+Simplified diagram: in reality there may be forwarding layers, CNAME/DNAME, DNSSEC validation, search suffixes, retries, EDNS(0), authoritative caching, dual-stack, and other security mechanisms. Do not infer that a client connected to an IP merely because the resolver returned an A/AAAA record.
 
-### 2.3. Recursive resolver thấy gì, không thấy gì?
+### 2.3. What Does a Recursive Resolver See and Not See?
 
-Một resolver nội bộ thường có thể ghi **client source address** mà nó nhìn thấy, QNAME/QTYPE, RCODE, answer records hoặc thống kê, thời gian xử lý. Nhưng nếu **NodeLocal cache, forwarder hoặc NAT** đứng trước, địa chỉ nguồn ở resolver không luôn là Pod/workload gốc.
+An internal resolver can typically record the **client source address** it observes, QNAME/QTYPE, RCODE, answer records or statistics, and processing time. However, if a **NodeLocal cache, forwarder, or NAT** sits in front, the source address seen by the resolver is not always the originating Pod/workload.
 
-**Response NOERROR không chứng minh application đã kết nối thành công.** Nó chỉ nói về kết quả DNS; TCP, TLS, policy, proxy và backend vẫn có thể lỗi. Tương tự, một response NXDOMAIN không chứng minh domain độc hại; nó có thể là tên gõ sai, search suffix expansion hoặc cache-negative bình thường.
+**A NOERROR response does not prove that the application connected successfully.** It only states the DNS result; TCP, TLS, policy, proxy, and backend can still fail. Similarly, an NXDOMAIN response does not prove a malicious domain; it can be a typo, search suffix expansion, or normal negative caching.
 
-### 2.4. Truy vấn DNS có thể được thực hiện qua nhiều transport
+### 2.4. DNS Queries Can Traverse Multiple Transports
 
-- **UDP/53:** cách truyền DNS truyền thống, có giới hạn kích thước và khả năng retry tùy giao thức.
-- **TCP/53:** được DNS sử dụng cho một số truy vấn/responses, zone transfer trong bối cảnh được phép, retries và các tình huống khác; không coi TCP/53 mặc nhiên bất thường.
-- **DoT (DNS over TLS):** thường dùng TCP/853, mã hóa traffic giữa client và endpoint giải mã DoT, theo profile.
-- **DoH (DNS over HTTPS):** DNS qua HTTPS; có thể chạy trên TLS và HTTP transports khác nhau, không đơn giản giới hạn ở một port.
-- **DoQ (DNS over QUIC):** DNS qua QUIC, với cơ chế triển khai/port theo tiêu chuẩn và sản phẩm.
-- **Private in-process resolver/other tunnels:** một số ứng dụng có thể phân giải tên qua cơ chế riêng, proxy hoặc SDK.
+- **UDP/53:** the traditional DNS transport, with size limits and retry behavior depending on the protocol.
+- **TCP/53:** used by DNS for certain queries/responses, zone transfers where authorized, retries, and other scenarios; do not treat TCP/53 as anomalous by default.
+- **DoT (DNS over TLS):** commonly uses TCP/853, encrypting traffic between the client and the DoT-terminating endpoint, depending on profile.
+- **DoH (DNS over HTTPS):** DNS over HTTPS; can run across different TLS and HTTP transports, not simply restricted to one port.
+- **DoQ (DNS over QUIC):** DNS over QUIC, with implementation/port mechanisms depending on standards and products.
+- **Private in-process resolver/other tunnels:** some applications may resolve names via proprietary mechanisms, proxies, or SDKs.
 
-**TLS/HTTPS/QUIC mã hóa payload DNS trên đường truyền cho những sensors không nằm ở đầu cuối giải mã.** Các sensors network vẫn có thể thấy IP/port/bytes/timing, nhưng không tự đọc QNAME/QTYPE. Để quan sát chính xác cần telemetry **tại resolver/endpoint hoặc proxy nơi có quyền giải mã**.
+**TLS/HTTPS/QUIC encrypts DNS payloads in transit from sensors not located at the decryption endpoint.** Network sensors can still observe IP/port/bytes/timing, but cannot directly read QNAME/QTYPE. Accurate visibility requires telemetry **at the resolver/endpoint or an authorized decrypting proxy**.
 
-## 3. Định nghĩa sự kiện DNS và các trường cần hiểu
+## 3. Defining DNS Events and Fields to Understand
 
-### 3.1. Một DNS question không phải toàn bộ packet
+### 3.1. A DNS Question Is Not the Entire Packet
 
-DNS wire format có **header, question section, answer, authority, additional section**. Một packet thường chứa một question nhưng schema có khả năng biểu diễn phức tạp hơn; logs có thể ghi một sự kiện cho **question, response, transaction, cache lookup hoặc upstream query** tùy cảm biến. Khi tổng hợp, phải thống nhất **đơn vị đếm**.
+DNS wire format contains **header, question section, answer, authority, and additional sections**. A packet typically contains one question, though schemas can represent more complexity; logs may record one event for a **question, response, transaction, cache lookup, or upstream query** depending on the sensor. When aggregating, you must standardize the **unit of counting**.
 
-Ví dụ câu hỏi:
+Example question:
 
 ~~~text
-event_time: 2026-11-28T08:45:00.000Z  (giả lập)
+event_time: 2026-11-28T08:45:00.000Z  (simulated)
 client:     10.20.4.17
 resolver:   10.20.0.53
 qname:      api.partner.example.
 qtype:      A
 transport:  UDP
 response:   NOERROR
-answer:     192.0.2.40 (dải địa chỉ dành cho tài liệu)
+answer:     192.0.2.40 (documentation address range)
 latency_ms: 18
 ~~~
 
-**Không đưa nguyên gói tin hoặc toàn bộ answers vào mọi alert** nếu chỉ cần thống kê. Payload DNS có thể chứa hostname nhạy cảm, identifiers hoặc thông tin mà một ứng dụng đã nhúng sai vào tên truy vấn.
+**Do not include raw packets or full answers in every alert** if only statistics are needed. DNS payloads may contain sensitive hostnames, identifiers, or data that an application mistakenly embedded into query names.
 
-### 3.2. Các trường chính và những hiểu nhầm thường gặp
+### 3.2. Key Fields and Common Misconceptions
 
-| Trường | Ý nghĩa | Cẩn trọng khi phân tích |
+| Field | Meaning | Analytical Caution |
 | --- | --- | --- |
-| **QNAME** | Tên được hỏi, dạng canonical/presentation | Normalize chữ hoa/thường, dấu chấm cuối, IDNA/punycode đúng |
-| **QTYPE** | Loại record được hỏi: A, AAAA, MX, TXT, SRV, HTTPS, v.v. | TXT/HTTPS/SRV không tự là dấu hiệu malware |
-| **QCLASS** | Class, thường là IN | Đừng hardcode kết luận khi gặp loại khác |
-| **RCODE** | Mã phản hồi như NOERROR, NXDOMAIN, SERVFAIL, REFUSED | NOERROR có thể không có answer cho QTYPE |
-| **Answer RRset** | Records trả về, TTL và các trường cần thiết | Response có thể gồm CNAME chain, nhiều A/AAAA |
-| **TTL** | Thời gian cache logic của record được trả về | TTL nhìn thấy có thể đã giảm do cache; không phải thời gian session |
-| **Flags RD/RA/AA/AD/TC** | Recursion desired/available, authoritative, authenticated data, truncated | Ý nghĩa tùy query/response và vai trò resolver |
-| **EDNS(0) / OPT** | Mở rộng DNS truyền thống, metadata negotiation | OPT record không là TXT/data exfil theo mặc định |
-| **Client source** | Địa chỉ nguồn resolver/sensor thấy | Có thể là NAT/forwarder, không phải endpoint gốc |
-| **Resolver identity** | Resolver nào phục vụ và ghi log | Một client có thể dùng nhiều resolvers |
-| **Transaction ID** | Giá trị trên wire dùng ghép request/response theo ngữ cảnh | Không dùng ID 16-bit đơn lẻ làm correlation key toàn hệ thống |
-| **Event/ingest time** | Khi DNS event xảy ra / khi log vào hệ thống | Lệch clock hoặc collector lag làm sai timeline |
-| **Latency/timeout** | Thời gian trả lời theo điểm đo | Client timeout khác upstream resolver timeout |
-| **Cache status** | Hit/miss/prefetch/stale nếu nguồn cung cấp | Nhiều sản phẩm không expose hoặc định nghĩa khác nhau |
-| **Policy action** | Allow, block, rewrite, sinkhole theo resolver | Response NXDOMAIN không tự là policy block |
+| **QNAME** | Queried name, in canonical/presentation form | Properly normalize case, trailing dot, IDNA/punycode |
+| **QTYPE** | Queried record type: A, AAAA, MX, TXT, SRV, HTTPS, etc. | TXT/HTTPS/SRV are not inherently signs of malware |
+| **QCLASS** | Class, usually IN | Do not hardcode conclusions when encountering other classes |
+| **RCODE** | Response code such as NOERROR, NXDOMAIN, SERVFAIL, REFUSED | NOERROR can have no answer for the requested QTYPE |
+| **Answer RRset** | Returned records, TTL, and relevant fields | Response may contain CNAME chains, multiple A/AAAA records |
+| **TTL** | Logical cache duration of the returned record | Observed TTL may have decayed due to caching; not a session duration |
+| **Flags RD/RA/AA/AD/TC** | Recursion desired/available, authoritative, authenticated data, truncated | Meaning depends on query/response and resolver role |
+| **EDNS(0) / OPT** | Extension mechanisms for traditional DNS, metadata negotiation | OPT record is not TXT/data exfiltration by default |
+| **Client source** | Source address observed by the resolver/sensor | May be NAT/forwarder, not the originating endpoint |
+| **Resolver identity** | Which resolver served and logged the query | A client may use multiple resolvers |
+| **Transaction ID** | Wire value used to match request/response in context | Do not use a 16-bit ID alone as a system-wide correlation key |
+| **Event/ingest time** | When the DNS event occurred / when the log entered the system | Clock skew or collector lag distorts timelines |
+| **Latency/timeout** | Response time at the measurement point | Client timeout differs from upstream resolver timeout |
+| **Cache status** | Hit/miss/prefetch/stale if provided by the source | Many products do not expose it or define it differently |
+| **Policy action** | Allow, block, rewrite, sinkhole per resolver | An NXDOMAIN response is not inherently a policy block |
 
-### 3.3. Phân biệt NXDOMAIN, NODATA, SERVFAIL, REFUSED và timeout
+### 3.3. Distinguishing NXDOMAIN, NODATA, SERVFAIL, REFUSED, and Timeout
 
-- **NXDOMAIN (RCODE=3):** tên được hỏi không tồn tại theo nội dung câu trả lời DNS; không phải mọi trường hợp đều là malicious domain.
-- **NOERROR nhưng không có answer thuộc QTYPE được yêu cầu (NODATA):** tên có thể tồn tại, nhưng không có record loại cần tìm; khác NXDOMAIN.
-- **SERVFAIL (RCODE=2):** resolver không hoàn tất xử lý; có thể do upstream/DNSSEC validation/configuration và nhiều nguyên nhân khác.
-- **REFUSED (RCODE=5):** server từ chối cung cấp dịch vụ cho truy vấn theo policy/khả năng.
-- **Timeout:** client/observer không nhận phản hồi đúng thời gian; có thể do firewall, network loss, resolver overload hoặc packet capture thiếu response.
-- **NOERROR cùng CNAME:** một kết quả có thể có alias chain; phải xem RRsets thay vì chỉ đếm một IP.
+- **NXDOMAIN (RCODE=3):** the queried name does not exist according to the DNS response; not all cases are malicious domains.
+- **NOERROR without an answer of the requested QTYPE (NODATA):** the name may exist, but no record of the requested type exists; distinct from NXDOMAIN.
+- **SERVFAIL (RCODE=2):** the resolver could not complete processing; may be caused by upstream/DNSSEC validation/configuration issues and many other factors.
+- **REFUSED (RCODE=5):** the server refuses to serve the query based on policy or capability.
+- **Timeout:** the client/observer received no response in time; may be due to firewall, network loss, resolver overload, or packet capture missing the response.
+- **NOERROR with CNAME:** a result may contain an alias chain; inspect RRsets rather than counting only a single IP.
 
-Một detector chỉ lấy **tỷ lệ NXDOMAIN** rồi tuyên bố DGA dễ sai khi DNS search domains tạo nhiều truy vấn tới tên không tồn tại. Cần phân tích **loại nguồn, QNAME pattern, baseline và nhóm truy vấn tương quan**.
+A detector that takes only the **NXDOMAIN rate** and declares DGA easily misfires when DNS search domains generate many queries to nonexistent names. You must analyze **source type, QNAME pattern, baseline, and correlated query groups**.
 
-### 3.4. Tên miền: FQDN, registered domain và public suffix
+### 3.4. Domain Names: FQDN, Registered Domain, and Public Suffix
 
-Ví dụ:
+Example:
 
 ~~~text
 FQDN:          a7b9d3.collector.vendor.example.
@@ -149,17 +149,17 @@ Parent:        collector.vendor.example
 Example suffix: example
 ~~~
 
-**Không thể tách registered domain bằng cách lấy hai nhãn cuối một cách máy móc.** Public suffix có thể gồm nhiều nhãn, và private suffixes thay đổi tùy danh sách/tổ chức. Khi nhóm dữ liệu theo eTLD+1/registrable domain, dùng **Public Suffix List hoặc thư viện chuẩn được cập nhật** với cách xử lý IDNA/normalized QNAME phù hợp. Với private/internal zones, cần **tập zone riêng của tổ chức**, không áp eTLD+1 Internet cho mọi tên.
+**You cannot extract the registered domain by mechanically taking the last two labels.** Public suffixes can span multiple labels, and private suffixes vary by list/organization. When grouping data by eTLD+1/registrable domain, use the **Public Suffix List or an updated standard library** with proper IDNA/normalized QNAME handling. For private/internal zones, maintain an **organization-specific zone set** rather than applying Internet eTLD+1 rules to every name.
 
-Mẫu **.example** dành cho tài liệu; các hostname/IP ở đây là giả lập. Không dùng chúng để suy ra DNS bên ngoài sẽ có answer thực.
+The **.example** pattern is reserved for documentation; hostnames and IPs here are synthetic. Do not use them to infer that external DNS will return real answers.
 
-## 4. Các điểm quan sát và giới hạn riêng
+## 4. Observation Points and Their Specific Limitations
 
-### 4.1. Bản đồ telemetry theo vị trí
+### 4.1. Telemetry Map by Location
 
 ~~~mermaid
 flowchart LR
-    APP["Ứng dụng/tiến trình"] --> STUB["OS stub/cache"]
+    APP["Application/process"] --> STUB["OS stub/cache"]
     STUB --> DNS["Internal recursive / forwarder"]
     DNS --> AUTH["Authoritative DNS / upstream"]
     APP -. "Process telemetry" .-> EDR["EDR / endpoint logs"]
@@ -174,38 +174,38 @@ flowchart LR
     ALOG --> JOIN
 ~~~
 
-Nhìn thấy một query ở **authoritative server** không bảo đảm biết trực tiếp client cuối: requester có thể là recursive resolver trung gian. Một query xuất hiện trong **resolver log** không bảo đảm app không dùng cache. **Mỗi điểm quan sát phải có mô tả source identity và độ phủ riêng.**
+Seeing a query at an **authoritative server** does not guarantee knowing the end client directly: the requester may be an intermediate recursive resolver. Seeing a query in a **resolver log** does not guarantee the app did not use a cache. **Each observation point must document its own source identity semantics and coverage.**
 
-### 4.2. So sánh nguồn dữ liệu
+### 4.2. Comparison of Data Sources
 
-| Nguồn | Ưu điểm | Nhược điểm/điểm mù |
+| Source | Strengths | Weaknesses/Blind Spots |
 | --- | --- | --- |
-| **Recursive resolver query logging** | Thấy QNAME/QTYPE/RCODE của những client qua resolver | Query logs có thể lớn, không thấy bypass/caches trước resolver |
-| **dnstap hoặc query–response capture hỗ trợ bởi server** | Cấu trúc sự kiện DNS chi tiết, hỗ trợ pipeline theo implementation | Feature và event types cần cấu hình, có chi phí |
-| **CoreDNS plugin logs/metrics** | Hữu ích cho service discovery Kubernetes | Không tự gắn process/Pod UID nếu chỉ thấy node/forwarder source |
-| **DNS firewall/filtering logs** | Có policy action/domain verdict | Chỉ thấy DNS đi qua hệ thống lọc |
-| **Endpoint EDR/DNS telemetry** | Liên kết process, executable và device nếu hỗ trợ | Agent quyền rộng, thiếu unmanaged devices, sampling |
-| **Network packet sensor** | Nhanh khi thấy plaintext DNS UDP/TCP/53 | DoH/DoT/DoQ mã hóa; packet loss, asymmetric routing |
-| **CNI/eBPF flow logs** | Gắn workload identity, IP/port, policy verdict | Flow-only thường không thấy QNAME nếu không có L7 parser phù hợp |
-| **Cloud DNS resolver logs** | Gắn với VPC/VNet/project theo khả năng | Field coverage, pricing, retention và nguồn clients khác nhau |
-| **Authoritative logs** | Quan sát traffic tới authoritative zone | Thường thấy recursive resolvers, không biết requester gốc |
-| **Passive DNS feeds** | Lịch sử tên↔answers từ mạng/nguồn được phép | Bias theo sensor, freshness và completeness khó biết |
+| **Recursive resolver query logging** | Sees QNAME/QTYPE/RCODE for clients traversing the resolver | Query logs can be huge; misses bypasses/caches before the resolver |
+| **dnstap or server-supported query–response capture** | Detailed structured DNS events, pipeline-friendly per implementation | Features and event types require configuration and carry overhead |
+| **CoreDNS plugin logs/metrics** | Useful for Kubernetes service discovery | Does not automatically attach process/Pod UID if only node/forwarder source is seen |
+| **DNS firewall/filtering logs** | Includes policy action/domain verdict | Only sees DNS passing through the filtering engine |
+| **Endpoint EDR/DNS telemetry** | Links process, executable, and device where supported | Broad agent privileges, misses unmanaged devices, sampling |
+| **Network packet sensor** | Fast when seeing plaintext UDP/TCP/53 DNS | DoH/DoT/DoQ are encrypted; packet loss, asymmetric routing |
+| **CNI/eBPF flow logs** | Attaches workload identity, IP/port, policy verdict | Flow-only logs typically lack QNAME without an appropriate L7 parser |
+| **Cloud DNS resolver logs** | Scoped to VPC/VNet/project where supported | Field coverage, pricing, retention, and client attribution vary |
+| **Authoritative logs** | Observes traffic hitting an authoritative zone | Typically sees recursive resolvers, not the originating requester |
+| **Passive DNS feeds** | Historical name↔answers from authorized networks/sources | Sensor bias, freshness, and completeness are hard to assess |
 
-### 4.3. Lựa chọn theo câu hỏi điều tra
+### 4.3. Choosing by Investigation Question
 
-**“Workload nào hỏi domain lạ?”** Ưu tiên **endpoint/process telemetry hoặc resolver queries có client attribution**, kết hợp Kubernetes/asset inventory.
+**“Which workload queried an unfamiliar domain?”** Prioritize **endpoint/process telemetry or resolver queries with client attribution**, combined with Kubernetes/asset inventory.
 
-**“Tại sao app không phân giải được?”** Ưu tiên **RCODE, latency, DNS server errors, DNSSEC, forwarding, route/firewall**.
+**“Why can't the app resolve names?”** Prioritize **RCODE, latency, DNS server errors, DNSSEC, forwarding, and routing/firewall checks**.
 
-**“Có truy vấn đến máy chủ DNS ngoài chính sách không?”** Ưu tiên **host/network/CNI flow + egress enforcement**, vì resolver nội bộ sẽ không thấy truy vấn bị bypass.
+**“Are there queries going to unauthorized external DNS servers?”** Prioritize **host/network/CNI flows + egress enforcement**, because internal resolvers will not see bypassed queries.
 
-**“Domain từng trả IP nào trong một khoảng thời gian?”** Dùng **historical DNS answers/passive DNS** với rõ nguồn/độ tin cậy; không tra current DNS rồi gán ngược cho sự kiện quá khứ.
+**“Which IP did a domain resolve to during a specific time window?”** Use **historical DNS answers/passive DNS** with clear provenance and confidence; do not query current DNS and retroactively assign it to past events.
 
-**“Có thực sự gửi dữ liệu ra không?”** DNS query logs chỉ thấy nội dung QNAME và một phần answers. Để xác định bản chất dữ liệu và ảnh hưởng thực tế còn cần **application/endpoint audit, proxy, DLP và incident evidence**.
+**“Was data actually exfiltrated?”** DNS query logs only show QNAME content and partial answers. Determining the nature of the data and actual impact requires **application/endpoint auditing, proxy logs, DLP, and incident evidence**.
 
-## 5. Thiết kế pipeline DNS telemetry có thể vận hành
+## 5. Designing an Operable DNS Telemetry Pipeline
 
-### 5.1. Các bước từ nguồn tới điều tra
+### 5.1. Steps from Source to Investigation
 
 ~~~mermaid
 flowchart TD
@@ -223,32 +223,32 @@ flowchart TD
     TRIAGE -. "Feedback: FP/TP/unknown" .-> DET
 ~~~
 
-Một resolver có thể xuất **query events**, **response events** hoặc cả hai; collectors không nên đếm cùng một DNS transaction thành hai query chỉ vì có hai bản ghi. Thiết kế pipeline phải ghi **event_type và observation_point**.
+A resolver may emit **query events**, **response events**, or both; collectors must not count the same DNS transaction as two queries just because two records exist. Pipeline design must record **event_type and observation_point**.
 
-### 5.2. Trường tối thiểu và trường hữu ích
+### 5.2. Minimum Core Fields and Useful Enrichment Fields
 
-**Trường lõi:**
+**Core fields:**
 
 - **event_time_utc**, **ingest_time_utc**, **sensor_id**, **cluster/site/region**.
 - **event_type**: query, response, combined transaction, cache, policy action, timeout.
-- **client_address**, **resolver_address**, **transport** và client port nếu nguồn có.
+- **client_address**, **resolver_address**, **transport**, and client port if provided by the source.
 - **normalized_qname**, **qtype**, **qclass**.
-- **response_rcode** nếu có; nếu chưa có response thì **unknown/pending**, không gán NXDOMAIN.
-- **policy_decision** (allowed/blocked/rewritten) nếu resolver có chức năng lọc.
+- **response_rcode** if present; if there is no response yet, use **unknown/pending**, do not assign NXDOMAIN.
+- **policy_decision** (allowed/blocked/rewritten) if the resolver performs filtering.
 - **collection_health**, **log_schema_version**, **sampling flag**.
 
-**Trường bổ sung:**
+**Additional fields:**
 
-- **original_qname**, flags, answers (đã hạn chế độ chi tiết theo use case), TTL, latency.
-- **client_device_id / user_id / Pod UID / service account / process path** theo telemetry thực.
+- **original_qname**, flags, answers (granularity restricted per use case), TTL, latency.
+- **client_device_id / user_id / Pod UID / service account / process path** based on actual telemetry.
 - **client_network_zone, site, subnet, NAT/forwarder identity**.
-- **response source**, cache hit/miss, upstream resolver và DNSSEC validation result nếu có.
-- **session/process correlation**, request ID hoặc event ID do sensor cấp.
-- **source confidence**, parser status và timestamps của enrichment.
+- **response source**, cache hit/miss, upstream resolver, and DNSSEC validation result if available.
+- **session/process correlation**, request ID, or sensor-assigned event ID.
+- **source confidence**, parser status, and enrichment timestamps.
 
-Trường không thu được phải để **null/unknown**; không tạo **process identity** từ một IP NAT dùng chung hoặc coi một hostname là chính xác user.
+Uncollected fields must remain **null/unknown**; do not fabricate a **process identity** from a shared NAT IP or treat a hostname as an exact user identity.
 
-### 5.3. Một sự kiện chuẩn hóa minh họa
+### 5.3. An Illustrative Normalized Event
 
 ~~~json
 {
@@ -288,25 +288,25 @@ Trường không thu được phải để **null/unknown**; không tạo **proc
 }
 ~~~
 
-**Tất cả giá trị ở đây là giả lập**, bao gồm Pod UID, workload identity và answer IP dành cho tài liệu. Đây không phải schema chính thức của một CNI, DNS server hoặc SIEM. Một resolver thực có thể không biết Pod UID; khi đó cần enrichment đáng tin theo lịch sử.
+**All values here are synthetic**, including Pod UID, workload identity, and documentation answer IP. This is not an official schema of any CNI, DNS server, or SIEM. A real resolver may not know Pod UID; in that case, reliable historical enrichment is required.
 
-### 5.4. Chuẩn hóa QNAME đúng cách
+### 5.4. Proper QNAME Normalization
 
-Một bộ chuẩn hóa cần:
+A normalizer should:
 
-1. Ghi **raw/original QNAME** an toàn ở nơi có quyền khi cần làm chứng cứ.
-2. Chuẩn hóa chữ hoa/thường theo nguyên tắc so sánh DNS names không phân biệt case trong những tình huống phù hợp.
-3. Quyết định nhất quán về **dấu chấm cuối** của FQDN khi tính nhóm.
-4. Xử lý **IDNA/punycode** bằng thư viện phù hợp, không tự thay chuỗi Unicode tùy tiện.
-5. Phân biệt **FQDN, suffix nội bộ, registrable domain và subdomain**.
-6. Giữ dấu hiệu malformed/invalid names riêng; không âm thầm “sửa” tên rồi coi như raw packet.
-7. Giới hạn kích thước dữ liệu và chống log injection khi QNAME chứa ký tự đặc biệt trong presentation form.
+1. Safely store the **raw/original QNAME** in an authorized location when needed as evidence.
+2. Normalize letter case according to case-insensitive DNS name comparison rules where appropriate.
+3. Consistently handle the **trailing dot** of an FQDN when grouping.
+4. Handle **IDNA/punycode** using an appropriate library rather than arbitrary Unicode string substitution.
+5. Distinguish **FQDN, internal suffix, registrable domain, and subdomain**.
+6. Keep malformed/invalid name flags separate; do not silently “fix” a name and treat it as the raw packet.
+7. Enforce data size limits and prevent log injection when QNAME contains special characters in presentation form.
 
-**Cấu trúc tên trong DNS có giới hạn độ dài nhãn và tên theo wire format.** Nhãn thường có giới hạn 63 octets, tổng tên encoded bị giới hạn theo DNS protocol. Khi dựng detector cho “long names”, nên kiểm tra **độ dài sau encoding**, không chỉ số ký tự Unicode trên màn hình.
+**DNS name structures have label and total-name length limits in wire format.** Labels typically have a 63-octet limit, and total encoded name length is bounded by the DNS protocol. When building a “long names” detector, check **encoded wire length**, not merely visible Unicode character count on screen.
 
-### 5.5. Gom transaction và chống đếm đôi
+### 5.5. Transaction Grouping and Preventing Double Counting
 
-Ví dụ cùng một truy vấn:
+Example of the same query:
 
 ~~~text
 09:14:02.130  endpoint DNS_QUERY
@@ -315,37 +315,37 @@ Ví dụ cùng một truy vấn:
 09:14:02.151  endpoint DNS_RESPONSE
 ~~~
 
-Đây có thể là **một giao dịch logic** nhìn ở hai điểm. Nếu đếm bốn events thành bốn DNS queries, rate và volume bị thổi phồng. Để correlation, dùng **sensor ID + client/resolver tuple + DNS transaction ID + QNAME/QTYPE + cửa sổ thời gian phù hợp** khi có; ID DNS 16-bit **không phải khóa toàn cục duy nhất** và retries có thể làm trùng lặp.
+This can represent **one logical transaction** observed at two points. Counting four events as four DNS queries inflates rates and volumes. For correlation, use **sensor ID + client/resolver tuple + DNS transaction ID + QNAME/QTYPE + an appropriate time window** when available; a 16-bit DNS ID is **not a globally unique key**, and retries can cause duplicates.
 
-Không cố suy ra rằng mọi endpoint query luôn khớp một recursive query: **cache hit, forwarding, DNS over HTTPS và mất packet** làm tương quan không hoàn hảo.
+Do not assume every endpoint query always matches a recursive query: **cache hits, forwarding, DNS over HTTPS, and packet loss** make correlation imperfect.
 
-### 5.6. Retention và lựa chọn mức chi tiết
+### 5.6. Retention and Granularity Choices
 
-Không phải mọi môi trường cần giữ **tất cả DNS answers thô** trong nhiều năm. Một thiết kế có thể tách:
+Not every environment needs to retain **all raw DNS answers** for years. A design can separate:
 
-| Dữ liệu | Mục đích | Mức truy cập |
+| Data | Purpose | Access Level |
 | --- | --- | --- |
-| Metrics tổng hợp theo workload/site | Quan sát xu hướng và cảnh báo | Nhóm SRE/SOC phù hợp |
-| DNS query/response metadata trong khoảng giới hạn | Điều tra một incident gần đây | SOC, quản trị kiểm soát |
-| Sự kiện đáng ngờ và enrichment | Case management, replay detection | Nhóm điều tra |
-| Packet capture giới hạn | Xác minh giao thức trong lab/incident đã duyệt | Quyền đặc biệt, thời hạn ngắn |
-| Historical object/device mapping | Truy ngược owner theo thời điểm | Platform/security hạn chế |
+| Aggregated metrics per workload/site | Trend observation and alerting | Appropriate SRE/SOC teams |
+| DNS query/response metadata for a bounded window | Investigating a recent incident | SOC, controlled administration |
+| Suspicious events and enrichment | Case management, replay detection | Investigation team |
+| Scoped packet capture | Protocol verification in approved lab/incident | Privileged access, short retention |
+| Historical object/device mapping | Tracing owner at a specific point in time | Restricted platform/security teams |
 
-Thời hạn lưu cụ thể theo **rủi ro, pháp luật, hợp đồng, dữ liệu cá nhân và ngân sách**, không có một con số đúng cho mọi công ty.
+Specific retention periods depend on **risk, laws, contracts, personal data, and budget**; there is no single number valid for every company.
 
-## 6. Gán DNS events cho đúng thiết bị, workload và tiến trình
+## 6. Attributing DNS Events to the Right Device, Workload, and Process
 
-### 6.1. Địa chỉ client chưa phải identity bền vững
+### 6.1. A Client Address Is Not a Durable Identity
 
-Resolver có thể thấy source IP **10.20.4.17**, nhưng một địa chỉ:
+The resolver may see source IP **10.20.4.17**, yet an address:
 
-- Có thể được cấp lại bởi DHCP.
-- Có thể là một **NAT hoặc DNS forwarder** đại diện hàng trăm endpoints.
-- Có thể là IP của Kubernetes Pod vừa bị thay và tái sử dụng.
-- Có thể là node IP của **NodeLocal DNSCache hoặc hostNetwork**.
-- Có thể thuộc VPN pool, VDI session, proxy hoặc shared network appliance.
+- May be reassigned by DHCP.
+- May be a **NAT or DNS forwarder** representing hundreds of endpoints.
+- May be the IP of a Kubernetes Pod that was just replaced and reused.
+- May be the node IP of **NodeLocal DNSCache or hostNetwork**.
+- May belong to a VPN pool, VDI session, proxy, or shared network appliance.
 
-Vì vậy cần **time-aware identity mapping**:
+Therefore, **time-aware identity mapping** is required:
 
 ~~~text
 DNS event (time, sensor, source IP)
@@ -357,13 +357,13 @@ DNS event (time, sensor, source IP)
     +-- Identity/login telemetry     →  user account/session if grounded
 ~~~
 
-Không lấy **current kubectl get pods** vào hôm nay để quy flow DNS tuần trước cho workload hiện tại có cùng IP.
+Do not run **current kubectl get pods** today to attribute last week's DNS flow to whatever workload currently holds that IP.
 
-### 6.2. Kubernetes và NodeLocal DNSCache
+### 6.2. Kubernetes and NodeLocal DNSCache
 
-Một Pod gọi một Service thường gặp **DNS search suffixes** và có thể query nhiều tên trước khi tìm thấy tên hợp lệ. Với cấu hình DNS của Pod, **ndots**, search domains, CoreDNS, NodeLocal DNSCache hoặc custom DNSPolicy có thể làm QNAME volume và NXDOMAIN rate thay đổi lớn.
+A Pod calling a Service often encounters **DNS search suffixes** and may query multiple names before finding a valid one. Depending on the Pod's DNS configuration, **ndots**, search domains, CoreDNS, NodeLocal DNSCache, or custom DNSPolicy can dramatically change QNAME volume and NXDOMAIN rates.
 
-Ví dụ một ứng dụng query **payments** trong namespace có search domains:
+For example, an application querying **payments** in a namespace with search domains:
 
 ~~~text
 payments.ns.svc.cluster.local.
@@ -372,85 +372,85 @@ payments.cluster.local.
 payments.
 ~~~
 
-Danh sách chỉ minh họa, **không phản ánh thứ tự hay nội dung bắt buộc của mọi resolv.conf**. Một số lần lookup bị NXDOMAIN vì search expansion **là hành vi hợp lệ**. Detector phải xét **internal domain suffix, Kubernetes cluster domain, ndots, Deployment rollout và DNS cache path**.
+This list is illustrative only and **does not reflect a mandatory order or content for every resolv.conf**. Some NXDOMAIN lookups from search expansion **are normal valid behavior**. Detectors must account for **internal domain suffixes, Kubernetes cluster domains, ndots, Deployment rollouts, and the DNS cache path**.
 
-Nếu NodeLocal cache phục vụ truy vấn, CoreDNS có thể không thấy tất cả events; ngược lại một query từ NodeLocal tới CoreDNS có thể ghi **source là node/forwarder** thay vì Pod. Muốn gán Pod UID cần nguồn tại pod/host hoặc correlation đáng tin.
+If NodeLocal cache serves queries, CoreDNS might not see all events; conversely, a query from NodeLocal to CoreDNS may log the **source as the node/forwarder** instead of the Pod. Attributing Pod UID requires pod/host-level sources or reliable correlation.
 
-### 6.3. VPN, NAT và roaming endpoints
+### 6.3. VPN, NAT, and Roaming Endpoints
 
-Một laptop dùng Wi-Fi ở nhà, VPN full tunnel hoặc split tunnel có thể gửi DNS qua **những resolvers khác nhau**. Nếu chỉ nhìn resolver data center:
+A laptop using home Wi-Fi, full-tunnel VPN, or split-tunnel VPN may send DNS through **different resolvers**. If you only watch the data-center resolver:
 
-- Thiết bị không còn thuộc vùng quan sát có thể biến mất khỏi metrics.
-- Một public NAT IP có thể đại diện nhiều thiết bị.
-- Địa chỉ VPN lease có thể đổi theo thời gian.
-- BYOD hoặc browser tự dùng DoH có thể không xuất hiện.
+- Devices outside the observation zone may vanish from metrics.
+- One public NAT IP may represent many devices.
+- VPN lease addresses may change over time.
+- BYOD or browsers using their own DoH may not appear.
 
-Hãy phân biệt **“không thấy query”** với **“thiết bị không thực hiện DNS lookup”**. Endpoint agent health, VPN session logs, resolver policies và device enrollment là các tín hiệu độc lập cần kiểm tra.
+Distinguish **“no query observed”** from **“device did not perform a DNS lookup”**. Endpoint agent health, VPN session logs, resolver policies, and device enrollment are independent signals to verify.
 
-### 6.4. Process-level attribution
+### 6.4. Process-Level Attribution
 
-EDR hoặc DNS client telemetry có thể xác định:
+EDR or DNS client telemetry can identify:
 
-- Executable/process ID, parent process và chữ ký phần mềm.
-- Device ID, logged-on user theo khoảng thời gian.
-- Process start time và network activity liên quan.
-- DNS API call hoặc query observed at endpoint.
+- Executable/process ID, parent process, and software signature.
+- Device ID and logged-on user over a time window.
+- Process start time and related network activity.
+- DNS API calls or queries observed at the endpoint.
 
-Nhưng không thể giả định một **recursive resolver event** luôn gắn một process: nhiều processes dùng **shared OS resolver/cache**, ứng dụng khác có thể dùng DoH riêng, và process ID được tái sử dụng. Cần process **start time, device ID, sensor confidence** để tránh gán nhầm.
+However, you cannot assume a **recursive resolver event** always maps to one process: multiple processes share the **OS resolver/cache**, other apps may use their own DoH, and process IDs are reused. You need process **start time, device ID, and sensor confidence** to avoid misattribution.
 
-## 7. Baseline DNS: Đặt bất thường vào ngữ cảnh
+## 7. DNS Baselines: Putting Anomalies in Context
 
-### 7.1. Baseline theo vai trò, không áp một ngưỡng toàn mạng
+### 7.1. Role-Based Baselines Rather Than Network-Wide Thresholds
 
-Một **developer workstation** có thể query hàng trăm domains khi tải dependencies; một **domain controller** có nhiều SRV queries; một **database host** có thể rất ít external DNS; một **Kubernetes node** có nhiều lookup nội bộ do workloads. Áp cùng ngưỡng **50 NXDOMAIN mỗi 10 phút** cho tất cả dễ gây false positives.
+A **developer workstation** may query hundreds of domains while fetching dependencies; a **domain controller** generates many SRV queries; a **database host** may make very little external DNS; a **Kubernetes node** generates many internal lookups from its workloads. Applying the same **50 NXDOMAIN per 10 minutes** threshold to all of them easily triggers false positives.
 
-Nên nhóm theo:
+Group baselines by:
 
 - **Environment:** prod/staging/dev/lab.
 - **Asset role/workload owner:** database, CI runner, webserver, DNS resolver, user laptop.
 - **Device management state:** managed/unmanaged.
-- **Resolver/site/region** và DNS policy.
-- **Namespace/service account**, nếu attribution đáng tin.
-- **Time-of-day/weekday**, release window, batch/CronJob schedule.
+- **Resolver/site/region** and DNS policy.
+- **Namespace/service account**, if attribution is reliable.
+- **Time-of-day/weekday**, release windows, batch/CronJob schedules.
 
-Không xây baseline bằng cách mặc định **mọi traffic quan sát được đều hợp lệ**. Hãy gắn approved dependencies, incident history và các nguồn được biết là lỗi/malware trước khi “học chuẩn”.
+Do not build a baseline by assuming **all observed traffic is benign**. Incorporate approved dependencies, incident history, and known faulty or malicious sources before “learning normal.”
 
-### 7.2. Các chỉ số cơ bản
+### 7.2. Core Metrics
 
-| Chỉ số | Câu hỏi giải quyết | Điểm cần chú ý |
+| Metric | Question Answered | Caveats |
 | --- | --- | --- |
-| **Queries/s (QPS)** | Tần suất thay đổi so với mức nền? | Cache và sampling ảnh hưởng số đếm |
-| **Unique QNAMEs / window** | Nhiều tên chưa từng thấy? | Search suffix, CDN/cache busting |
-| **Unique registered domains** | Có thêm nhiều nhóm domain mới? | Public suffix/IDNA cần chuẩn hóa |
-| **Distinct subdomains per parent** | Có nhiều nhãn khác nhau dưới một domain? | Telemetry/service discovery hợp lệ |
-| **NXDOMAIN ratio** | Tỷ lệ tên không tồn tại tăng? | Chỉ tính trên responses có RCODE |
-| **SERVFAIL/timeout ratio** | Có lỗi resolver/upstream tăng? | Phân biệt outage với suspicious queries |
-| **QTYPE distribution** | A/AAAA/TXT/SRV/HTTPS có đổi mạnh? | Dịch vụ hợp lệ cũng dùng TXT/HTTPS |
-| **Mean/p95 QNAME length** | Có tên bất thường dài? | App identifiers/UUID tạo FP |
-| **Subdomain entropy** | Các nhãn trông ít cấu trúc hơn? | Random không phải tấn công mặc định |
-| **Time periodicity** | Query lặp ở khoảng thời gian đều? | Heartbeats/monitoring cũng tuần hoàn |
-| **Answer IP/ASN churn** | IP đích thay đổi nhanh? | CDN/geo routing/anycast rất phổ biến |
-| **TTL distribution** | TTL rất ngắn hay bất thường? | Cache TTL giảm, provider legitimate |
-| **Resolver bypass flows** | Có app dùng resolver không được duyệt? | Không thấy QNAME khi encrypted |
-| **Policy block count** | DNS filter/egress rule chặn gì? | Nhiều blocks có thể chỉ là client retry loop |
+| **Queries/s (QPS)** | Has query rate changed relative to baseline? | Caching and sampling affect counts |
+| **Unique QNAMEs / window** | Are there many previously unseen names? | Search suffixes, CDN/cache busting |
+| **Unique registered domains** | Are many new domain families appearing? | Public suffix/IDNA must be normalized |
+| **Distinct subdomains per parent** | Are many distinct labels appearing under one domain? | Legitimate telemetry/service discovery |
+| **NXDOMAIN ratio** | Is the proportion of nonexistent names rising? | Compute only over responses with known RCODE |
+| **SERVFAIL/timeout ratio** | Are resolver/upstream failures rising? | Distinguish outages from suspicious queries |
+| **QTYPE distribution** | Has A/AAAA/TXT/SRV/HTTPS mix shifted sharply? | Legitimate services also use TXT/HTTPS |
+| **Mean/p95 QNAME length** | Are names unusually long? | App identifiers/UUIDs cause FPs |
+| **Subdomain entropy** | Do labels look less structured? | Randomness does not equal attack by default |
+| **Time periodicity** | Do queries repeat at regular intervals? | Heartbeats/monitoring are also periodic |
+| **Answer IP/ASN churn** | Are destination IPs changing rapidly? | CDN/geo routing/anycast are very common |
+| **TTL distribution** | Are TTLs very short or unusual? | Decayed cache TTLs, legitimate providers |
+| **Resolver bypass flows** | Are apps using unapproved resolvers? | QNAME is invisible when encrypted |
+| **Policy block count** | What are DNS filters/egress rules blocking? | High block counts may just be a client retry loop |
 
-### 7.3. Các tỷ lệ phải có mẫu số đúng
+### 7.3. Ratios Must Have the Right Denominator
 
-Ví dụ:
+For example:
 
 \[
 \operatorname{NXDOMAIN\ ratio} =
-\frac{\text{số DNS responses có RCODE=NXDOMAIN}}
-{\text{số DNS responses có RCODE được biết trong cửa sổ}}
+\frac{\text{DNS responses with RCODE=NXDOMAIN}}
+{\text{DNS responses with known RCODE in window}}
 \]
 
-Không dùng **số query requests** làm mẫu số nếu response events bị mất hoặc không thu thập, vì ratio sẽ đánh lừa. Các transactions **timeout** cần metrics riêng; một client có thể retry và làm mẫu số lớn bất thường.
+Do not use **query request count** as the denominator if response events are lost or uncollected, because the ratio will be misleading. **Timeout** transactions require separate metrics; a client may retry and abnormally inflate the denominator.
 
-Một máy có 2/2 NXDOMAIN (100%) không nhất thiết đáng chú ý hơn máy có 800/1000 (80%): cần **minimum sample size, absolute count và baseline của asset role**.
+A host with 2/2 NXDOMAIN (100%) is not necessarily more noteworthy than one with 800/1000 (80%): you need **minimum sample size, absolute count, and asset-role baseline**.
 
-### 7.4. Tỷ lệ tên mới theo parent domain
+### 7.4. Unique Subdomain Ratio per Parent Domain
 
-Để phát hiện một parent domain nhận nhiều nhãn thay đổi:
+To detect a parent domain receiving many varying labels:
 
 \[
 \operatorname{unique\ subdomain\ ratio} =
@@ -458,63 +458,63 @@ Một máy có 2/2 NXDOMAIN (100%) không nhất thiết đáng chú ý hơn má
 {\operatorname{count}(\text{queries under parent})}
 \]
 
-Tỷ lệ gần 1 có thể do mỗi query dùng **mã ngẫu nhiên/UUID** hoặc một số cơ chế telemetry hợp lệ. Do đó cần thêm **volume, QNAME lengths, entropy, workload role, destination reputation, answer/response profile** và kiểm tra thay đổi ứng dụng.
+A ratio near 1 can occur because each query uses a **random token/UUID** or certain legitimate telemetry mechanisms. Therefore, also check **volume, QNAME lengths, entropy, workload role, destination reputation, answer/response profile**, and recent application changes.
 
-### 7.5. Tính entropy: Thông tin hữu ích nhưng dễ báo nhầm
+### 7.5. Calculating Entropy: Informative Signal, Prone to False Alarms
 
-Với một chuỗi nhãn gồm các ký tự thuộc tập \(C\), Shannon entropy có thể viết:
+For a label string composed of characters from set \(C\), Shannon entropy can be written as:
 
 \[
 H(X)=-\sum_{c\in C}p(c)\log_2p(c)
 \]
 
-Trong đó \(p(c)\) là tỷ lệ ký tự \(c\) trong chuỗi. **Entropy cao** có thể chỉ một nhãn chứa chuỗi gần ngẫu nhiên, nhưng:
+Where \(p(c)\) is the proportion of character \(c\) in the string. **High entropy** can indicate a label containing a near-random string, however:
 
-- UUID, hash, session nonce, analytics/correlation ID có thể tạo entropy cao hợp lệ.
-- Một DGA có thể dùng từ điển và entropy không cao.
-- Độ dài chuỗi nhỏ làm entropy estimate rất nhiễu.
-- Punycode và encoding thay đổi phân phối ký tự.
-- Trộn toàn bộ FQDN với suffix phổ biến có thể che tín hiệu ở **nhãn nghi vấn**.
+- UUIDs, hashes, session nonces, and analytics/correlation IDs legitimately produce high entropy.
+- A dictionary-based DGA may not have high entropy.
+- Short string lengths make entropy estimates very noisy.
+- Punycode and encoding alter character distributions.
+- Mixing the full FQDN with common suffixes can dilute the signal in the **suspect label**.
 
-Vì thế **không dùng một ngưỡng entropy cứng để tự động block mọi domain**. Nó phù hợp như **feature trong mô hình nhiều tín hiệu**, kết hợp mẫu có nhãn và feedback điều tra.
+Therefore, **never use a hard entropy threshold to automatically block every domain**. It is best used as a **feature in a multi-signal model**, combined with labeled samples and investigation feedback.
 
-### 7.6. Đường nền phải thích ứng với thay đổi vận hành
+### 7.6. Baselines Must Adapt to Operational Change
 
-Một build/deploy, auto-scaling, service discovery update, vendor migration hoặc DNS provider outage có thể đổi mạnh các metrics. Baseline cần:
+A build/deploy, auto-scaling event, service discovery update, vendor migration, or DNS provider outage can sharply shift metrics. Baselines need to:
 
-1. Có thời gian tham chiếu đủ đại diện **ngày làm việc, cuối tuần, batch và deployment**.
-2. Gắn **change records** và owners.
-3. Tách anomaly về **availability** khỏi anomaly nghi **security**.
-4. Không tự học lại ngay các giai đoạn có incident đang điều tra.
-5. Có kế hoạch rollback/điều chỉnh detector sau false positives.
+1. Cover a reference window representative of **weekdays, weekends, batch jobs, and deployments**.
+2. Link **change records** and owners.
+3. Separate **availability anomalies** from suspected **security anomalies**.
+4. Avoid immediately re-learning periods containing an active incident under investigation.
+5. Maintain a rollback/tuning plan for detectors after false positives.
 
-**Không thể đánh giá false negatives chỉ từ alerts đã phát**; cần kiểm thử dữ liệu có nhãn, incident retrospectives và các kịch bản được mô phỏng có kiểm soát.
+**You cannot measure false negatives solely from fired alerts**; you need labeled test datasets, incident retrospectives, and controlled simulated scenarios.
 
-## 8. Phát hiện truy vấn bất thường: Các nhóm tín hiệu
+## 8. Detecting Anomalous Queries: Signal Families
 
-### 8.1. Bất thường tần suất và phân phối thời gian
+### 8.1. Frequency and Temporal Distribution Anomalies
 
-**Dấu hiệu:** một workload bình thường chỉ gửi vài DNS queries/phút đột ngột tăng gấp nhiều lần hoặc tạo chuỗi truy vấn đều đặn trong thời gian dài.
+**Signal:** a workload that normally sends only a few DNS queries per minute suddenly spikes severalfold or produces a steady stream of queries over a long period.
 
-**Có thể liên quan:** retry loop, lỗi client, DNS amplification/reflection activity trong phạm vi thích hợp, application dependency thay đổi, phần mềm có lịch gọi cố định hoặc malware cố duy trì liên lạc.
+**Possible causes:** retry loops, client bugs, DNS amplification/reflection activity within applicable scope, changed application dependencies, scheduled software polling, or malware attempting to maintain contact.
 
-**Dữ liệu cần:** event time, client/workload identity, QNAME group, queries/s, unique names, retry/response profile, process name, change history.
+**Required data:** event time, client/workload identity, QNAME group, queries/s, unique names, retry/response profile, process name, and change history.
 
-**Không kết luận malware từ một burst ngắn**: khi máy vừa khởi động, ứng dụng mở nhiều tab hoặc cluster vừa triển khai, DNS volume có thể tăng tự nhiên. Đối chiếu baseline cùng giờ, cùng workload role và tổng số queries trên resolver.
+**Do not conclude malware from a brief burst**: when a machine boots, an application opens many tabs, or a cluster deploys, DNS volume rises naturally. Compare against baselines for the same hour, workload role, and overall resolver query volume.
 
-### 8.2. NXDOMAIN burst và DGA-like patterns
+### 8.2. NXDOMAIN Bursts and DGA-Like Patterns
 
-Một số malware dùng **Domain Generation Algorithm (DGA)** để tạo nhiều tên miền ứng viên, cố tìm một tên đã được đăng ký/được điều khiển. Telemetry có thể cho thấy:
+Some malware uses a **Domain Generation Algorithm (DGA)** to generate numerous candidate domain names, trying to find one that has been registered/controlled. Telemetry may show:
 
-- Rất nhiều **QNAME khác nhau**, với tỷ lệ NXDOMAIN cao.
-- Các tên có nhãn trông ngẫu nhiên hoặc thay đổi theo chuỗi.
-- Một nhóm queries tập trung từ một endpoint/process bất thường.
-- Sự khác biệt mạnh so với phần mềm/nhóm thiết bị tương tự.
-- Sau chuỗi thất bại có một số tên trả lời thành công hoặc một connection đáng điều tra.
+- Many **distinct QNAMEs** with a high NXDOMAIN rate.
+- Names with labels that look random or sequentially generated.
+- A cluster of queries concentrated from an unusual endpoint/process.
+- Sharp deviation from peers running similar software or belonging to the same device group.
+- Following a series of failures, one or more names resolving successfully or leading to an investigable connection.
 
-**Đây là một giả thuyết, không phải chữ ký chắc chắn.** DGA dạng từ điển có thể trông “bình thường”; telemetry/SDK dùng mã định danh cũng có thể có tính ngẫu nhiên và NXDOMAIN. Hãy phối hợp **EDR process tree, executable signer, asset role, answers, proxy/flow and threat intelligence**.
+**This is a hypothesis, not a definitive signature.** Dictionary-based DGAs can look “normal”; telemetry/SDKs using identifiers can also exhibit randomness and NXDOMAIN. Combine with **EDR process tree, executable signer, asset role, answers, proxy/flows, and threat intelligence**.
 
-Ví dụ chỉ để nhìn pattern:
+Pattern illustration only:
 
 ~~~text
 09:00  pc-17 -> 7b2q4p.checks.example.     A  NXDOMAIN
@@ -526,164 +526,164 @@ Ví dụ chỉ để nhìn pattern:
 09:02  ci-02 -> artifact-44.build.example. A  NOERROR
 ~~~
 
-Cả hai nhóm đều thay đổi nhãn nhưng **RCODE, vai trò client và mục đích** khác nhau. Những tên ở đây chỉ là **dữ liệu giả lập trong tài liệu**, không chỉ ra hạ tầng độc hại.
+Both groups vary their labels, but **RCODE, client role, and intent** differ. The names here are **synthetic documentation data** and do not indicate malicious infrastructure.
 
-### 8.3. TXT/NULL/record-type anomalies
+### 8.3. TXT/NULL/Record-Type Anomalies
 
-DNS TXT records được sử dụng hợp lệ cho **SPF, DKIM, domain verification, ACME challenges, service configuration** và nhiều mục đích khác. Một số kỹ thuật lạm dụng DNS cũng có thể dùng những record types mang dữ liệu hoặc patterns khác thông lệ.
+DNS TXT records are legitimately used for **SPF, DKIM, domain verification, ACME challenges, service configuration**, and many other purposes. Certain DNS abuse techniques can also use data-bearing record types or unusual patterns.
 
-**Tín hiệu cần điều tra:** client vốn chủ yếu hỏi A/AAAA bắt đầu gửi nhiều TXT queries dưới một parent domain mới, với QNAME dài và lượng dữ liệu/độ dài answers khác baseline.
+**Signal to investigate:** a client that normally queries mostly A/AAAA begins sending many TXT queries under a new parent domain, with long QNAMEs and data volumes/answer lengths deviating from baseline.
 
-**Không coi một TXT lookup là exfiltration.** Cần đánh giá **mục đích ứng dụng, QNAME pattern, số lượng, network egress, endpoint process và nội dung được phép xem**. Khi một sensor không lưu TXT answers do privacy policy, không được suy diễn payload chưa thấy.
+**Do not treat a TXT lookup as exfiltration.** Evaluate **application purpose, QNAME pattern, volume, network egress, endpoint process, and authorized inspectable content**. When a sensor does not store TXT answers due to privacy policy, do not speculate about unseen payloads.
 
-### 8.4. DNS tunneling / exfiltration candidate
+### 8.4. DNS Tunneling / Exfiltration Candidates
 
-Một kênh truyền trái phép có thể cố mã hóa dữ liệu trong **nhãn truy vấn hoặc phản hồi DNS**. Những indicator ở mức quan sát gồm:
+An unauthorized channel may attempt to encode data in **DNS query labels or responses**. Observable indicators include:
 
-- Subdomains dài và biến đổi nhiều dưới một parent domain.
-- Chuỗi query dày hoặc đều đặn từ một workload ít cần DNS.
-- Entropy cao, nhãn có độ dài/distribution khác những queries còn lại của client.
-- Cặp QTYPE/response/record sizes không giống lịch sử dịch vụ.
-- Tương quan với hành vi đọc file/data, process runtime đáng ngờ hoặc network policy violations.
-- Những tên miền hiếm gặp và domain/authoritative infrastructure không liên quan mục tiêu nghiệp vụ.
+- Long, highly variable subdomains under a single parent domain.
+- Dense or steady query sequences from a workload with minimal DNS needs.
+- High entropy, with label lengths/distributions differing from the client's remaining queries.
+- QTYPE/response/record-size combinations inconsistent with the service's history.
+- Correlation with file/data reads, suspicious process runtime activity, or network policy violations.
+- Rare domains and domain/authoritative infrastructure unrelated to business objectives.
 
-**Không thể chứng minh dữ liệu nào đã bị tiết lộ chỉ từ tên nhãn “trông mã hóa”.** DNS tunneling cũng có thể tồn tại trong hoạt động quản trị/lab được phê duyệt. Khi cần xác minh dữ liệu, phải có **quyền điều tra, bằng chứng từ endpoint/application, DLP/audit, chuỗi sự kiện và giới hạn thu thập phù hợp**.
+**You cannot prove which data was disclosed merely from labels that “look encoded.”** DNS tunneling can also exist in authorized administrative or lab activities. Confirming data loss requires **investigative authorization, endpoint/application evidence, DLP/auditing, event timelines, and appropriate collection controls**.
 
-### 8.5. Truy vấn tuần hoàn như heartbeat hoặc C2-like beacon
+### 8.5. Periodic Queries Like Heartbeats or C2-Like Beacons
 
-**Dấu hiệu:** một endpoint truy vấn một domain theo khoảng thời gian gần đều, ví dụ mỗi 60 giây, trong suốt nhiều giờ. Kiểm tra:
+**Signal:** an endpoint queries a domain at nearly constant intervals, such as every 60 seconds, over many hours. Check:
 
-- Thống kê **inter-arrival time** của cùng source/domain.
-- Độ biến thiên khoảng cách giữa queries.
-- Gắn với thời gian uptime, process/network status.
-- Có cùng behavior trên những endpoints khác cùng phần mềm không?
-- Có connections tương ứng sau DNS resolution và thay đổi khi idle không?
+- **Inter-arrival time** statistics for the same source/domain.
+- Variance in intervals between queries.
+- Alignment with uptime and process/network status.
+- Whether other endpoints running the same software exhibit identical behavior.
+- Whether corresponding connections occur after DNS resolution and whether behavior changes when idle.
 
-Các dịch vụ hợp lệ như **monitoring agent, auto-update, certificate checker, service health probe** cũng có thể query tuần hoàn. **Periodic DNS một mình là tín hiệu yếu**; ưu tiên cảnh báo khi kết hợp domain hiếm, process không được phê duyệt, policy deny và hành vi nối mạng bất thường.
+Legitimate services such as **monitoring agents, auto-updaters, certificate checkers, and service health probes** also query periodically. **Periodic DNS alone is a weak signal**; prioritize alerting when combined with rare domains, unapproved processes, policy denies, and anomalous network behavior.
 
-### 8.6. Fast-flux-like answer churn
+### 8.6. Fast-Flux-Like Answer Churn
 
-Một số hạ tầng lạm dụng DNS có thể xoay nhiều IP đích trong thời gian ngắn. Dấu hiệu:
+Some abusive infrastructure rotates through many destination IPs over short intervals. Indicators:
 
-- Một QNAME có nhiều **A/AAAA answers** khác nhau theo thời gian.
-- TTL ngắn hoặc answer changes thường xuyên.
-- Một số địa chỉ có ASN/địa lý khác biệt hoặc không nhất quán với nguồn được duyệt.
-- Tên miền mới gặp và có nhiều endpoint kết nối tới IP đã trả về.
+- One QNAME returning many different **A/AAAA answers** over time.
+- Short TTLs or frequent answer changes.
+- Addresses belonging to disparate ASNs/geographies or inconsistent with approved providers.
+- Newly seen domains with multiple endpoints connecting to returned IPs.
 
-**CDN, geo load balancing, anycast, failover và managed SaaS cũng thường đổi IP/TTL.** Chỉ khi đối chiếu **provider, service role, historical DNS, threat intelligence và process/traffic** mới có thể đánh giá rủi ro.
+**CDNs, geo load balancing, anycast, failover, and managed SaaS also frequently change IPs/TTLs.** Only by comparing against **provider, service role, historical DNS, threat intelligence, and process/traffic** can risk be assessed.
 
-**TTL thấp không tự chứng minh fast flux.** TTL từ recursive cache còn có thể giảm theo thời gian hoặc bị policy rewrite.
+**Low TTL alone does not prove fast flux.** TTLs observed from a recursive cache also count down over time or may reflect policy rewrites.
 
-### 8.7. Truy vấn tới tên miền mới/ngoài dependency graph
+### 8.7. Queries to New Domains Outside the Dependency Graph
 
-Một workload cơ sở dữ liệu chỉ cần private DNS bỗng hỏi tên của một dịch vụ công cộng. Đây có thể là:
+A database workload that only needs private DNS suddenly queries a public service name. This could be:
 
-- Thay đổi hợp lệ do SDK/telemetry.
-- Package mới bị thêm ngoài kiến trúc.
-- CronJob, monitoring hoặc update client.
-- Dấu hiệu egress ngoài ý định, SSRF hoặc phần mềm bị chiếm.
+- A legitimate change from an SDK/telemetry library.
+- A new package added outside architectural approval.
+- A CronJob, monitoring check, or update client.
+- Signs of unintended egress, SSRF, or software compromise.
 
-**Nguồn chứng minh:** Deployment/code dependency change, runtime/EDR events, DNS, HTTP proxy và cloud egress logs. Cần đo **new for this workload** thay vì chỉ **new for entire enterprise**; một domain SaaS phổ biến có thể rất khác thường với database workload.
+**Corroborating sources:** Deployment/code dependency changes, runtime/EDR events, DNS, HTTP proxy, and cloud egress logs. Measure **new for this workload** rather than solely **new for the entire enterprise**; a common SaaS domain can be highly unusual for a database workload.
 
-### 8.8. Các domain trả về IP không phù hợp
+### 8.8. Domains Returning Inappropriate IPs
 
-Ví dụ:
+Examples:
 
-- Một public hostname trả về **private/link-local address** ngoài kế hoạch.
-- Một hostname quan trọng đột ngột trỏ tới network owner khác so với baseline và provider thông báo.
-- Một internal FQDN trả về public IP trong lúc VPN/split DNS thay đổi.
-- Response có dấu hiệu **DNS policy rewrite/sinkhole** nhưng client vẫn tạo kết nối sai đích.
+- A public hostname unexpectedly returns a **private/link-local address**.
+- A critical hostname suddenly points to a different network owner than baseline and provider announcements.
+- An internal FQDN returns a public IP during a VPN/split-DNS change.
+- A response shows signs of **DNS policy rewrite/sinkhole**, yet the client still opens a connection to an unintended destination.
 
-Các nguyên nhân có thể hợp lệ: **split-horizon DNS, internal CDN, disaster recovery, cloud private endpoints hoặc thay đổi cấu hình**. Có thể nghi ngờ DNS rebinding/hijack, nhưng **không tự kết luận attack** nếu chỉ nhìn một answer khác.
+Possible legitimate causes: **split-horizon DNS, internal CDNs, disaster recovery, cloud private endpoints, or configuration updates**. DNS rebinding/hijacking may be suspected, but **never conclude an attack automatically** from a single changed answer.
 
-Đối chiếu **resolver identity, DNSSEC validation status nếu có, DHCP/VPN DNS settings, cloud DNS change audit, TLS server identity và route thực**.
+Cross-check **resolver identity, DNSSEC validation status if available, DHCP/VPN DNS settings, cloud DNS change audits, TLS server identity, and actual routing**.
 
-### 8.9. DNS errors và sự cố availability
+### 8.9. DNS Errors and Availability Incidents
 
-Không phải mọi DNS anomaly là security incident. Các mẫu:
+Not every DNS anomaly is a security incident. Patterns:
 
-| Dấu hiệu | Giả thuyết chính | Kiểm chứng |
+| Indicator | Primary Hypothesis | Verification |
 | --- | --- | --- |
-| **SERVFAIL tăng hàng loạt** | Resolver/upstream/DNSSEC issue | Resolver health, upstream reachability, validation logs |
-| **Timeout tăng theo một subnet** | Firewall/NAC/VPN route hoặc packet loss | Network flow, drops, DNS path |
-| **NXDOMAIN tăng khi rollout** | Search suffix/ndots, typo trong config | Pod resolv.conf, deployment diff |
-| **REFUSED cho một nhóm client** | ACL/resolver policy, split DNS | Resolver decision logs, source attribution |
-| **No answer for AAAA nhưng A có** | Domain/service không có IPv6 answer phù hợp | Response type và ứng dụng dual-stack |
-| **Latency p99 tăng** | Resolver CPU, upstream retry, DNSSEC, cache miss | Cache metrics, upstream latency, capacity |
-| **DNS success nhưng app TLS fail** | Certificate/SNI/hostname mismatch | TLS/client logs, actual destination |
+| **Widespread SERVFAIL spike** | Resolver/upstream/DNSSEC issue | Resolver health, upstream reachability, validation logs |
+| **Timeout spike in one subnet** | Firewall/NAC/VPN route or packet loss | Network flows, drops, DNS path |
+| **NXDOMAIN spike during rollout** | Search suffix/ndots, config typo | Pod resolv.conf, deployment diff |
+| **REFUSED for a client group** | ACL/resolver policy, split DNS | Resolver decision logs, source attribution |
+| **No answer for AAAA while A exists** | Domain/service lacks suitable IPv6 answer | Response type and dual-stack application behavior |
+| **p99 latency spike** | Resolver CPU, upstream retry, DNSSEC, cache miss | Cache metrics, upstream latency, capacity |
+| **DNS success but app TLS failure** | Certificate/SNI/hostname mismatch | TLS/client logs, actual destination |
 
-Một detector nên phân loại **security hypothesis** và **service-health hypothesis** riêng, sau đó liên kết khi có evidence. Ví dụ một client tạo nhiều retries vì resolver outage thường không nên bị kết luận đang tunneling.
+A detector should track **security hypotheses** and **service-health hypotheses** separately, then correlate them when evidence warrants. For instance, a client generating many retries during a resolver outage should generally not be classified as tunneling.
 
-## 9. Những điểm mù đặc biệt của DNS telemetry
+## 9. Specific Blind Spots in DNS Telemetry
 
-### 9.1. DNS cache và truy vấn không tới resolver đang giám sát
+### 9.1. DNS Caching and Queries Never Reaching Monitored Resolvers
 
-Giả sử client đã phân giải **api.partner.example** lúc 09:00, sau đó mở nhiều connections trong khoảng cache hợp lệ. Resolver có thể chỉ thấy một truy vấn, trong khi firewall thấy hàng chục connections. Không được kết luận chỉ có một lần truy cập ứng dụng dựa vào DNS query count.
+Suppose a client resolved **api.partner.example** at 09:00, then opened many connections within the valid cache lifetime. The resolver may see only one query, while the firewall sees dozens of connections. You must not conclude there was only one application access based on DNS query counts.
 
-Tương tự, nếu ứng dụng truy cập trực tiếp IP hoặc có hardcoded hosts entry, nó có thể không hỏi DNS. **DNS telemetry không đo đầy đủ destination reachability**.
+Similarly, if an application connects directly by IP or uses a hardcoded hosts entry, it may never query DNS. **DNS telemetry does not completely measure destination reachability.**
 
-### 9.2. DoH, DoT, DoQ và ứng dụng dùng resolver riêng
+### 9.2. DoH, DoT, DoQ, and Applications Using Private Resolvers
 
 ~~~mermaid
 flowchart LR
     APP["Endpoint application"] --> OS["OS resolver"]
     OS --> ENTERPRISE["Enterprise DNS"]
-    APP -. "DoH/DoT/DoQ (nếu được phép hoặc bypass)" .-> ENCRYPTED["Other encrypted DNS resolver"]
+    APP -. "DoH/DoT/DoQ (if permitted or bypassed)" .-> ENCRYPTED["Other encrypted DNS resolver"]
     APP -. "Direct IP / cached answer" .-> IP["External service"]
     ENTERPRISE -. "Query logs" .-> SOC["SOC"]
-    ENCRYPTED -. "Không có QNAME tại enterprise resolver" .-> SOC
+    ENCRYPTED -. "No QNAME at enterprise resolver" .-> SOC
     IP -. "Network flow only" .-> SOC
 ~~~
 
-Khi một browser dùng DoH tới resolver riêng, sensor chỉ thấy **encrypted HTTPS connection** trừ khi có endpoint/DoH resolver telemetry được phép. Không áp dụng nhãn **DoH chắc chắn** cho mọi HTTPS tới một IP: cần verified endpoint/resolver identity và protocol context.
+When a browser uses DoH to an external resolver, network sensors see only an **encrypted HTTPS connection** unless authorized endpoint or DoH-resolver telemetry exists. Do not label every HTTPS connection to an IP as **confirmed DoH**: you need verified endpoint/resolver identity and protocol context.
 
-Kiểm soát có thể gồm **managed browser/endpoint policy, approved DNS resolver, egress firewall, secure proxy và L7 observability tại điểm hợp lệ**. Không cần cố giải mã toàn bộ HTTPS của người dùng để thu DNS telemetry.
+Controls may include **managed browser/endpoint policies, approved DNS resolvers, egress firewalls, secure proxies, and authorized L7 observability**. You do not need to decrypt all user HTTPS traffic just to obtain DNS telemetry.
 
-### 9.3. Authoritative visibility và resolver attribution
+### 9.3. Authoritative Visibility and Resolver Attribution
 
-Một authoritative server cho zone **example** có thể nhận query từ **recursive resolver của tổ chức**, không phải client thực. Đếm distinct source IP ở authoritative logs rồi gọi chúng là “số máy bị ảnh hưởng” là sai.
+An authoritative server for zone **example** may receive queries from the **organization's recursive resolver**, not the real client. Counting distinct source IPs in authoritative logs and calling them “affected hosts” is wrong.
 
-Ngược lại, **authoritative DNS query volumes** có thể hữu ích để quan sát abuse của một zone, nhưng cần gắn với query paths và cache behavior.
+Conversely, **authoritative DNS query volumes** can be useful for spotting abuse against a zone, provided query paths and caching behavior are factored in.
 
-### 9.4. VPN split DNS và private namespaces
+### 9.4. VPN Split DNS and Private Namespaces
 
-Trên laptop từ xa, các domain nội bộ có thể được gửi qua resolver VPN còn domains public qua resolver địa phương. Nếu DNS policy thay, hệ thống có thể thấy:
+On a remote laptop, internal domains may go via the VPN resolver while public domains go via a local resolver. If DNS policy shifts, the system may observe:
 
-- Domain nội bộ bị gửi sai ra public resolver.
-- Resolver nội bộ không thấy query của các apps.
-- App không phân giải được khi tunnel bị ngắt.
-- Phần mềm tự dùng DoH ngoài VPN.
+- Internal domains mistakenly sent to a public resolver.
+- The internal resolver failing to see application queries.
+- Apps failing to resolve when the tunnel drops.
+- Software independently using DoH outside the VPN.
 
-Để điều tra cần **VPN assignment/policy history, endpoint DNS settings, device/network identity và resolver logs**, tránh suy diễn một sự thiếu vắng dữ liệu là an toàn.
+Investigating this requires **VPN assignment/policy history, endpoint DNS settings, device/network identity, and resolver logs**, avoiding the assumption that missing data means safe behavior.
 
-### 9.5. Một số kỹ thuật bảo mật làm thay đổi quan sát
+### 9.5. Security Mechanisms That Alter Observability
 
-- **DNSSEC:** cung cấp cơ chế xác thực dữ liệu DNS khi validation đúng; validation failures có thể biểu hiện SERVFAIL. Nó không mã hóa QNAME và không tự là bộ lọc truy vấn độc hại.
-- **Encrypted ClientHello (ECH):** có thể hạn chế khả năng suy ra domain từ một phần TLS handshake; DNS và TLS telemetry cần được đánh giá theo thực tế protocol.
-- **EDNS(0):** có metadata protocol, kích thước UDP và options; không nên coi tất cả EDNS options là hành vi bí mật.
-- **Serve-stale và prefetch:** resolver có thể trả cached/stale answers hoặc tự truy vấn upstream, làm tần suất/timestamps khác ý định client.
-- **DNS policy sinkhole/rewrites:** RCODE/answer có thể là kết quả của giải pháp bảo mật chứ không phải authoritative truth.
-- **DNS load balancing/anycast:** cùng resolver address có thể phục vụ bởi nhiều backend; việc gắn node/region cần logs tương ứng.
+- **DNSSEC:** provides data authentication for DNS records when validated properly; validation failures may manifest as SERVFAIL. It does not encrypt QNAME and is not itself a malicious-query filter.
+- **Encrypted ClientHello (ECH):** can limit inferring domains from parts of the TLS handshake; DNS and TLS telemetry must be evaluated according to actual protocol behavior.
+- **EDNS(0):** carries protocol metadata, UDP size, and options; do not treat all EDNS options as covert activity.
+- **Serve-stale and prefetch:** resolvers may return cached/stale answers or proactively query upstream, causing timing and rates to differ from client intent.
+- **DNS policy sinkhole/rewrites:** RCODE/answers may reflect a security control's decision rather than authoritative truth.
+- **DNS load balancing/anycast:** the same resolver address may be served by multiple backends; node/region attribution requires corresponding logs.
 
-**Nền tảng giám sát phải ghi rõ thực thể quan sát đang trả lời câu hỏi gì**, thay vì kết hợp các nguồn rồi coi tất cả events tương đương.
+**Monitoring platforms must clearly state which entity answers which question**, rather than merging sources and treating all events as equivalent.
 
-## 10. Xây detector DNS dựa trên nhiều tín hiệu
+## 10. Building Multi-Signal DNS Detectors
 
-### 10.1. Detector phải có giả thuyết và điều kiện quan sát
+### 10.1. Detectors Must Define Hypotheses and Observation Conditions
 
-Trước khi viết rule, cần mô tả:
+Before writing a rule, specify:
 
-1. **Threat hypothesis:** muốn phát hiện DGA-like lookup, tunnel candidate, C2-like periodic query, resolver bypass hay DNS outage?
-2. **Data source:** resolver logs, EDR, cloud DNS, CNI flow hay authoritative telemetry?
-3. **Coverage:** có thấy đầy đủ client identities, record types, response codes và encrypted DNS không?
-4. **Unit of analysis:** source workload, endpoint process, QNAME, registrable domain, time window hay DNS transaction?
-5. **Expected benign behavior:** batch, CDN, update agents, search suffix, deployment?
-6. **Action:** alert, enrich, observe, require manual review hay block theo policy đã phê duyệt?
-7. **Validation:** positive test, negative test, false-positive review và khi sensor mất dữ liệu?
+1. **Threat hypothesis:** are you trying to detect DGA-like lookups, tunnel candidates, C2-like periodic queries, resolver bypass, or a DNS outage?
+2. **Data source:** resolver logs, EDR, cloud DNS, CNI flows, or authoritative telemetry?
+3. **Coverage:** are client identities, record types, response codes, and encrypted DNS fully visible?
+4. **Unit of analysis:** source workload, endpoint process, QNAME, registrable domain, time window, or DNS transaction?
+5. **Expected benign behavior:** batch jobs, CDNs, update agents, search suffixes, deployments?
+6. **Action:** alert, enrich, observe, require manual review, or block per approved policy?
+7. **Validation:** positive tests, negative tests, false-positive review, and behavior when sensors lose data?
 
-Một rule không rõ **mẫu số, observation point hoặc nguồn dữ liệu** có thể chạy “thành công” nhưng tạo ra kết luận sai.
+A rule lacking clarity on **denominator, observation point, or data source** can execute “successfully” yet produce wrong conclusions.
 
-### 10.2. Rule A — NXDOMAIN spike kèm tên mới
+### 10.2. Rule A — NXDOMAIN Spike Accompanied by New Names
 
 ~~~text
 GROUP dns_transactions BY source_workload, 10-minute window
@@ -703,9 +703,9 @@ THEN
     REQUIRE process and domain-context enrichment before escalation
 ~~~
 
-Đây là **pseudocode**, không phải rule chạy trực tiếp. Không có một giá trị **10 phút**, count hay ratio chuẩn dùng cho mọi môi trường. Thử trên log có nhãn, đảm bảo các RCODE thuộc **response/transaction events** chứ không phải query-only events.
+This is **pseudocode**, not a directly executable rule. There is no universal **10-minute**, count, or ratio threshold across all environments. Test against labeled logs and verify that RCODEs come from **response/transaction events** rather than query-only events.
 
-### 10.3. Rule B — Subdomain churn và long-name cluster
+### 10.3. Rule B — Subdomain Churn and Long-Name Clusters
 
 ~~~text
 GROUP BY source_identity, parent_domain, time_window
@@ -726,9 +726,9 @@ THEN
     CORRELATE with endpoint process, app data-access and egress flows
 ~~~
 
-Không kết luận tunneling chỉ vì **leftmost label** dài: một số hợp lệ có nhiều nhãn, payload có thể nằm ở **nhiều nhãn**, và entropy phải được diễn giải với encoding/normalization. Đây là **detector gợi ý điều tra**, không là bằng chứng nội dung bị lấy.
+Do not conclude tunneling solely because the **leftmost label** is long: legitimate uses can span multiple labels, payloads can sit across **multiple labels**, and entropy must be interpreted alongside encoding and normalization. This is an **investigation-prompting detector**, not proof that content was exfiltrated.
 
-### 10.4. Rule C — Truy vấn đều đặn tới domain hiếm
+### 10.4. Rule C — Periodic Queries to Rare Domains
 
 ~~~text
 GROUP BY source, normalized_domain
@@ -747,11 +747,11 @@ THEN
     ENRICH with EDR process and follow-up network flows
 ~~~
 
-Một agent hợp lệ query mỗi 60 giây có thể có tính tuần hoàn rất cao. Cần xem **asset role, signed software inventory, domain ownership và recent change**. Ngoài ra, malware có thể dùng jitter làm che periodicity; không thấy chu kỳ đều **không phủ định rủi ro**.
+A legitimate agent querying every 60 seconds can show very high periodicity. Check **asset role, signed software inventory, domain ownership, and recent changes**. Additionally, malware may use jitter to mask periodicity; absence of regular intervals **does not eliminate risk**.
 
-### 10.5. Rule D — Resolver bypass
+### 10.5. Rule D — Resolver Bypass
 
-DNS query logs tại resolver nội bộ **không đủ phát hiện bypass**; cần quan sát network outbound:
+DNS query logs at internal resolvers are **insufficient to detect bypass**; outbound network observation is required:
 
 ~~~text
 IF source_asset IN managed_assets
@@ -763,11 +763,11 @@ THEN
     INCLUDE policy context, network path, device agent health
 ~~~
 
-Với **encrypted DNS**, chỉ kết nối tới một host cung cấp DoH không tự chứng minh request cụ thể mang DNS; host đó có thể phục vụ nhiều ứng dụng. Cần **verified service evidence, endpoint configuration hoặc policy context**, ghi confidence rõ.
+For **encrypted DNS**, simply connecting to a host that provides DoH does not prove a specific request carried DNS; that host may serve multiple applications. Require **verified service evidence, endpoint configuration, or policy context**, and record confidence explicitly.
 
-**Không suy từ absence of enterprise DNS logs** thành bypass nếu ứng dụng có cache hit hoặc không tạo query.
+**Do not infer bypass from the absence of enterprise DNS logs** if the application had a cache hit or issued no queries.
 
-### 10.6. Rule E — Đổi answer của domain nhạy cảm
+### 10.6. Rule E — Answer Drift on Sensitive Domains
 
 ~~~text
 FOR each protected_application_domain:
@@ -779,9 +779,9 @@ FOR each protected_application_domain:
     correlate with TLS hostname/certificate validation and route
 ~~~
 
-Với CDN và multi-region, **expected addresses phải theo provider/region và thời gian**; một IP “mới” không đủ kết luận DNS hijack. Dùng domain được quản trị, đường phân giải trong/ngoài VPN và cloud DNS change audit.
+With CDNs and multi-region architectures, **expected addresses must be scoped by provider/region and time**; a “new” IP is not enough to conclude DNS hijacking. Use managed domains, inside/outside VPN resolution paths, and cloud DNS change audits.
 
-### 10.7. Rule F — DNS availability anomaly
+### 10.7. Rule F — DNS Availability Anomaly
 
 ~~~text
 GROUP BY resolver, site, query_type, 5-minute window
@@ -798,21 +798,21 @@ THEN
     CORRELATE firewall, upstream, DNSSEC validation, deployment
 ~~~
 
-Đây là **reliability detector**; có thể có ý nghĩa an ninh khi DNS bị tấn công hoặc bị thay cấu hình, nhưng trước tiên nó chỉ xác nhận trải nghiệm phân giải có vấn đề.
+This is a **reliability detector**; it may carry security significance when DNS is attacked or altered, but first and foremost it confirms that name resolution experience is degraded.
 
-### 10.8. Quy tắc ưu tiên: High-confidence vs exploratory
+### 10.8. Prioritization Rules: High-Confidence vs Exploratory
 
-| Loại | Ví dụ | Hành động phù hợp |
+| Category | Examples | Appropriate Action |
 | --- | --- | --- |
-| **Vi phạm policy rõ ràng** | Managed host gọi resolver đã xác nhận không được phép; egress firewall thấy flow | High-priority review, có thể block theo runbook |
-| **Nhiều tín hiệu tương quan** | High NXDOMAIN + domain churn + process bất thường + unexpected external connections | SOC investigation, containment tùy bằng chứng |
-| **Một chỉ số yếu** | TXT query mới, high entropy label, TTL thấp | Enrichment/triage, không auto-quarantine |
-| **Sự cố DNS availability** | SERVFAIL cao ở nhiều clients cùng resolver | SRE/DNS incident, security phối hợp nếu có dấu hiệu |
-| **Visibility gap** | DoH policy thay đổi, resolver logs ngừng, collector mất events | Repair coverage/verify enforcement |
+| **Clear policy violation** | Managed host calls a confirmed unapproved resolver; egress firewall observes flow | High-priority review, blockable per runbook |
+| **Multiple correlated signals** | High NXDOMAIN + domain churn + anomalous process + unexpected external connections | SOC investigation, containment based on evidence |
+| **Single weak indicator** | New TXT query, high-entropy label, low TTL | Enrichment/triage, no auto-quarantine |
+| **DNS availability incident** | Elevated SERVFAIL across multiple clients on the same resolver | SRE/DNS incident, security joins if suspicious signs appear |
+| **Visibility gap** | DoH policy changed, resolver logs stopped, collector dropping events | Restore coverage/verify enforcement |
 
-Severity nên xét **criticality của nguồn/đích, số workloads bị ảnh hưởng, quyền dữ liệu, tính bất thường so với peer group, độ tin cậy attribution và hậu quả nếu thật**. Không dùng một điểm entropy duy nhất làm cơ sở cô lập production servers.
+Severity should factor in **source/destination criticality, number of affected workloads, data privileges, deviation from peer group, attribution confidence, and impact if true**. Never use a single entropy score as grounds to isolate production servers.
 
-## 11. Tương quan DNS với các lớp bảo mật khác
+## 11. Correlating DNS with Other Security Layers
 
 ### 11.1. DNS → Flow → TLS → Application
 
@@ -825,96 +825,96 @@ sequenceDiagram
     participant A as Application audit
     W->>D: Query api.partner.example
     D-->>W: Response 192.0.2.40
-    W->>F: TCP connection tới 192.0.2.40:443
+    W->>F: TCP connection to 192.0.2.40:443
     F-->>P: Flow forwarded per policy
-    P-->>A: HTTPS request/app action nếu đã authorized
-    Note over W,A: Correlation bằng thời gian + identity + tuples/IDs phù hợp
+    P-->>A: HTTPS request/app action if authorized
+    Note over W,A: Correlation via time + identity + appropriate tuples/IDs
 ~~~
 
-Sơ đồ thể hiện các điểm quan sát có thể nối với nhau; **một DNS answer không bảo đảm được client sử dụng**. Client có thể bỏ answer, sử dụng cache, chọn A/AAAA khác hoặc proxy tự phân giải tên. Tương quan tên→IP **cần time window, resolver viewpoint, TTL/answer set và network source context**.
+The diagram shows observation points that can be linked together; **a DNS answer does not guarantee the client used it**. The client may discard the answer, use a cache, pick another A/AAAA record, or rely on a proxy to resolve names. Name→IP correlation **requires time windows, resolver viewpoints, TTL/answer sets, and network source context**.
 
-### 11.2. Một flow không nhất thiết có một DNS query
+### 11.2. One Flow Does Not Necessarily Have One DNS Query
 
-| Tình huống | Vì sao không có mapping 1:1 |
+| Scenario | Why There Is No 1:1 Mapping |
 | --- | --- |
-| **DNS cache hit tại OS** | Connection không phát sinh truy vấn mới ở resolver |
-| **HTTP/2/keep-alive** | Nhiều HTTP requests qua một TCP/TLS session |
-| **CDN shared IP** | Nhiều hostnames có thể trỏ tới cùng IP |
-| **DNS load balancing** | Một tên trả nhiều IP; client chỉ dùng một |
-| **Proxy** | Proxy có thể resolve thay client |
-| **Forwarder/NAT** | Source IP quan sát khác client gốc |
-| **Pod IP reuse** | Identity của source thay đổi theo thời gian |
-| **Encrypted DNS** | Sensor network không thấy QNAME |
-| **Direct-IP connection** | Không cần hostname lookup |
-| **Background prefetch** | Có DNS query nhưng không có ứng dụng kết nối sau đó |
+| **OS DNS cache hit** | Connection does not trigger a new query at the resolver |
+| **HTTP/2/keep-alive** | Multiple HTTP requests share one TCP/TLS session |
+| **CDN shared IP** | Multiple hostnames can point to the same IP |
+| **DNS load balancing** | One name returns multiple IPs; client uses only one |
+| **Proxy** | Proxy may resolve names on the client's behalf |
+| **Forwarder/NAT** | Observed source IP differs from the originating client |
+| **Pod IP reuse** | Source identity changes over time |
+| **Encrypted DNS** | Network sensors cannot see QNAME |
+| **Direct-IP connection** | No hostname lookup required |
+| **Background prefetch** | DNS query occurs without a subsequent app connection |
 
-**Không ghi “source truy cập domain X” chỉ vì source nhìn thấy DNS answer X** nếu không có traffic/app evidence. Cách diễn đạt an toàn hơn: **“source đã thực hiện hoặc được ghi nhận liên quan tới DNS lookup tên X”**.
+**Do not state “source accessed domain X” merely because the source received DNS answer X** without traffic/app evidence. Safer phrasing: **“source initiated or was recorded in connection with a DNS lookup for X.”**
 
-### 11.3. Endpoint process là bằng chứng quan trọng
+### 11.3. Endpoint Process Evidence Is Crucial
 
-Khi một laptop có DNS churn, EDR có thể cho biết truy vấn thuộc:
+When a laptop exhibits DNS churn, EDR can tell whether queries belong to:
 
-- Browser profile/tab hoặc tiến trình tự cập nhật.
-- Agent giám sát/cấu hình có chữ ký hợp lệ.
-- Script/CLI mới được chạy từ đường dẫn không chuẩn.
-- Một tiến trình con phát sinh sau document/email attachment.
-- SDK hợp lệ của app vừa được nâng cấp.
+- A browser profile/tab or an auto-updater process.
+- A legitimately signed monitoring/configuration agent.
+- A newly executed script/CLI launched from a nonstandard path.
+- A child process spawned after opening a document or email attachment.
+- A legitimate SDK inside a recently upgraded application.
 
-**Process path hoặc signer hợp lệ không chứng minh hành vi an toàn tuyệt đối**, và danh tính process có thể bị giả mạo hoặc sensor ghi thiếu. Nhưng correlation giúp giảm rất nhiều false positives so với chỉ một QNAME.
+**A valid process path or signer does not prove absolute safety**, and process identities can be spoofed or partially logged. Still, correlation dramatically reduces false positives compared to looking at QNAME alone.
 
-### 11.4. Egress control và DNS policy
+### 11.4. Egress Control and DNS Policy
 
-Một tổ chức có thể **bắt endpoints/Pods dùng enterprise DNS** và **chặn direct Internet** qua firewall/NetworkPolicy/secure web gateway. Khi đó:
+An organization may **require endpoints/Pods to use enterprise DNS** and **block direct Internet access** via firewall/NetworkPolicy/secure web gateway. In that model:
 
-- DNS filter đưa ra policy decision về tên miền được hỏi.
-- Egress firewall/proxy ngăn direct-IP bypass khi được thiết kế đúng.
-- Proxy có thể kiểm tra destination application/TLS hostname theo khả năng.
-- DLP/application security xác định nội dung có được phép chia sẻ hay không.
+- The DNS filter makes policy decisions on queried domain names.
+- The egress firewall/proxy prevents direct-IP bypass when configured properly.
+- The proxy can inspect destination applications/TLS hostnames within its capabilities.
+- DLP/application security determines whether content is permitted to be shared.
 
-**DNS policy DENY không đủ ngăn kết nối IP trực tiếp.** Ngược lại, egress firewall DENY TCP/443 không tự phân loại domain đáng ngờ: đây là các lớp phòng thủ có chức năng khác nhau.
+**A DNS DENY policy alone does not prevent direct-IP connections.** Conversely, an egress firewall DENY on TCP/443 does not classify suspicious domains: these are defense layers with distinct roles.
 
-### 11.5. Sử dụng threat intelligence đúng mức
+### 11.5. Using Threat Intelligence Appropriately
 
-Threat intel có thể chứa **malicious domain indicators, passive DNS histories, registration features, reputation, infrastructure associations**. Cần:
+Threat intelligence may contain **malicious domain indicators, passive DNS histories, registration features, reputation, and infrastructure associations**. You should:
 
-1. Xác minh **nguồn, tuổi, phạm vi, điều kiện dùng và độ tin cậy** của indicator.
-2. Phân biệt **đã từng liên quan** với **đang độc hại**.
-3. Tránh block nhầm **shared hosting/CDN/legitimate compromised infrastructure**.
-4. Dùng allow exceptions có phê duyệt nhưng tránh whitelist mọi traffic của một domain rộng.
-5. Kết hợp **process/user/device context và DNS/flow evidence**.
+1. Verify the **source, age, scope, usage terms, and confidence** of each indicator.
+2. Distinguish **historically associated** from **currently malicious**.
+3. Avoid mistakenly blocking **shared hosting/CDNs/compromised legitimate infrastructure**.
+4. Use approved allow exceptions, avoiding broad whitelisting of all traffic under a wide domain.
+5. Combine with **process/user/device context and DNS/flow evidence**.
 
-Một indicator cũ có thể bị tái sử dụng bởi dịch vụ hợp lệ; một domain mới không có reputation **không tự là xấu**.
+An old indicator may later be reused by a legitimate service; a new domain lacking reputation **is not inherently malicious**.
 
-### 11.6. DNSSEC không phải hệ thống reputation
+### 11.6. DNSSEC Is Not a Reputation System
 
-DNSSEC giúp các validating resolvers **xác thực dữ liệu DNS theo chain trust**, nhưng một domain được ký hợp lệ vẫn có thể phục vụ hạ tầng lạm dụng. Ngược lại, validation error có thể do vận hành/sự cố zone, không mặc định là tấn công.
+DNSSEC enables validating resolvers to **authenticate DNS data along a chain of trust**, yet a validly signed domain can still serve abusive infrastructure. Conversely, validation errors can result from operational or zone issues rather than attacks by default.
 
-Trong telemetry, ghi **DNSSEC validation result** khi resolver hỗ trợ, nhưng tránh:
+In telemetry, record **DNSSEC validation results** when supported by the resolver, while avoiding:
 
-- Coi **AD flag** trong mọi response là bằng chứng tuyệt đối nếu không hiểu trust boundary.
-- Coi unsigned domain là malicious.
-- Kết luận một SERVFAIL là DNS poisoning mà không có validation logs.
+- Treating the **AD flag** in any response as absolute proof without understanding trust boundaries.
+- Treating unsigned domains as malicious.
+- Concluding a SERVFAIL is DNS poisoning without validation logs.
 
-## 12. Phát hiện thay đổi cấu hình DNS và đường bypass
+## 12. Detecting DNS Configuration Changes and Bypass Paths
 
-### 12.1. Control-plane changes cần theo dõi
+### 12.1. Control-Plane Changes to Monitor
 
-Các thay đổi có thể làm DNS telemetry biến mất hoặc bị sai:
+Changes that can cause DNS telemetry to vanish or become inaccurate:
 
-- Sửa DHCP-provided resolver address.
-- Đổi VPN/split-DNS configuration.
-- Bật browser DoH policy ngoài hệ thống được duyệt.
-- Đổi Kubernetes **dnsPolicy, dnsConfig, CoreDNS ConfigMap, NodeLocal cache, CNI egress policy**.
-- Sửa cloud private zone, forwarding rules, conditional resolver hoặc DNS firewall lists.
-- Thay recursive resolver logging level, exporter/collector endpoints.
-- Mở outbound UDP/TCP/53, TCP/853 hoặc các resolver endpoints được quản lý.
-- Chuyển app sang một public DNS library mà endpoint/host logging không thấy.
+- Modifying DHCP-provided resolver addresses.
+- Changing VPN/split-DNS configurations.
+- Enabling browser DoH policies outside approved infrastructure.
+- Changing Kubernetes **dnsPolicy, dnsConfig, CoreDNS ConfigMap, NodeLocal cache, or CNI egress policies**.
+- Modifying cloud private zones, forwarding rules, conditional resolvers, or DNS firewall lists.
+- Changing recursive resolver logging levels or exporter/collector endpoints.
+- Opening outbound UDP/TCP/53, TCP/853, or external resolver endpoints.
+- Switching an application to a public DNS library invisible to endpoint/host logging.
 
-**Một thay đổi được triển khai thành công chưa chắc là change có chủ đích**. Cần đối chiếu source-of-truth, actor, approval và behavior trước/sau.
+**A successfully deployed change is not necessarily an intentional change.** Verify against source-of-truth, actor, approval, and before/after behavior.
 
-### 12.2. Một detector cho “mất visibility”
+### 12.2. A Detector for “Loss of Visibility”
 
-Không thể chỉ dùng câu **“0 DNS queries = no traffic”**. Thiết kế:
+You cannot rely on **“0 DNS queries = no traffic.”** Design instead:
 
 ~~~text
 FOR each monitored site/resolver/collector:
@@ -931,35 +931,35 @@ THEN
     SET detection_confidence_for_gap_period = low
 ~~~
 
-Đây là **coverage detector**. Nó không thể tự tái tạo toàn bộ queries bị mất; cần ghi **gap window** trong incident timeline và xử lý collector/resolver trước khi kết luận không có truy vấn đáng ngờ.
+This is a **coverage detector**. It cannot reconstruct lost queries on its own; mark the **gap window** in incident timelines and restore the collector/resolver before concluding no suspicious queries occurred.
 
-### 12.3. Chặn bypass bằng các lớp độc lập
+### 12.3. Blocking Bypass Through Independent Layers
 
-Một kiến trúc có thể:
+An architecture can:
 
-1. Cấu hình **approved resolvers** cho OS/Pods/endpoints.
-2. Áp network egress control để giới hạn **unapproved DNS paths**.
-3. Quản lý browser/endpoint policies với thiết bị được quản lý.
-4. Quan sát cloud/VPN/Kubernetes routes và interfaces.
-5. Đo DNS coverage theo **assets active vs assets observed**.
-6. Xử lý exception cho dịch vụ cần resolver/transport riêng qua review.
+1. Configure **approved resolvers** for OS/Pods/endpoints.
+2. Apply network egress controls to restrict **unapproved DNS paths**.
+3. Manage browser/endpoint policies on managed devices.
+4. Monitor cloud/VPN/Kubernetes routes and interfaces.
+5. Measure DNS coverage as **active assets vs observed assets**.
+6. Handle exceptions for services needing specialized resolvers/transports through formal review.
 
-**Không bật TLS inspection trên toàn bộ mạng chỉ để thấy QNAME** nếu còn nguồn resolver/endpoint được phép ít xâm lấn hơn. Phải cân bằng visibility, privacy, security và khả dụng.
+**Do not enable TLS inspection across the entire network merely to read QNAME** when less invasive authorized resolver/endpoint sources exist. Balance visibility, privacy, security, and availability.
 
-## 13. Quy trình SOC/SRE: Từ alert DNS tới kết luận có bằng chứng
+## 13. SOC/SRE Workflow: From DNS Alert to Evidence-Based Conclusion
 
-### 13.1. Chuỗi xử lý thực tế
+### 13.1. Practical Triage Flow
 
 ~~~mermaid
 flowchart TD
     A["DNS alert: abnormal query pattern"] --> B["Validate sensor + schema + time window"]
-    B --> C{"Có đủ client identity?"}
-    C -->|Không| D["NAT/forwarder/DHCP/VPN/Pod history"]
-    C -->|Có| E["Enrich asset role / process / change"]
+    B --> C{"Sufficient client identity?"}
+    C -->|No| D["NAT/forwarder/DHCP/VPN/Pod history"]
+    C -->|Yes| E["Enrich asset role / process / change"]
     D --> E
     E --> F{"Availability or operational cause?"}
-    F -->|Có thể| G["Resolver / DNSSEC / rollout / cache investigation"]
-    F -->|Chưa giải thích| H["Domain/QNAME/answer/time pattern analysis"]
+    F -->|Possibly| G["Resolver / DNSSEC / rollout / cache investigation"]
+    F -->|Unexplained| H["Domain/QNAME/answer/time pattern analysis"]
     H --> I["Correlate EDR + flows + proxy + app audit"]
     G --> J["Classify: benign, config fault, suspicious, unknown"]
     I --> J
@@ -967,103 +967,103 @@ flowchart TD
     K --> L["Verify control and update baseline/rule"]
 ~~~
 
-**Đừng tự cô lập production server vì một truy vấn TXT hoặc một tên dài.** Trước tiên phải xác minh telemetry và tác động kinh doanh. Khi có nhiều bằng chứng compromise, áp incident-response runbook đã được phê duyệt.
+**Do not automatically isolate a production server over a single TXT query or one long name.** First verify telemetry and business impact. When substantial evidence of compromise exists, apply the approved incident-response runbook.
 
-### 13.2. Bước 1 — Xác minh alert và dữ liệu nguồn
+### 13.2. Step 1 — Validate the Alert and Source Data
 
-Kiểm tra:
+Check:
 
-1. Detector/rule version, điều kiện threshold và time window.
-2. Event type là **query**, **response**, **combined transaction**, **policy decision** hay flow?
-3. Có **RCODE thực từ response** không, hay là timeout/missing response?
-4. Event time có đồng bộ UTC và sensor/collector bị ingest lag không?
-5. Bị sampling, double counting, retry, duplicate logs hoặc resolver cache ảnh hưởng không?
-6. Alert chỉ ở một resolver hay cùng lúc trên nhiều resolvers?
-7. Client/source identity có phải device/workload gốc hay là NAT/forwarder?
+1. Detector/rule version, threshold conditions, and time window.
+2. Is the event type a **query**, **response**, **combined transaction**, **policy decision**, or flow?
+3. Is there an **actual RCODE from a response**, or a timeout/missing response?
+4. Are event times synchronized in UTC, and is there collector/sensor ingest lag?
+5. Is the data affected by sampling, double counting, retries, duplicate logs, or resolver caching?
+6. Did the alert fire on one resolver or simultaneously across multiple resolvers?
+7. Is the client/source identity the originating device/workload or a NAT/forwarder?
 
-Nếu dữ liệu không đáng tin, **đánh dấu độ tin cậy thấp** và điều tra pipeline trước khi hành động ảnh hưởng nhiều người dùng.
+If the data is unreliable, **mark confidence as low** and investigate the pipeline before taking actions affecting many users.
 
-### 13.3. Bước 2 — Xác định đối tượng bị ảnh hưởng
+### 13.3. Step 2 — Identify the Affected Entity
 
-Với **DNS source IP tại thời điểm T**:
+Given a **DNS source IP at time T**:
 
-- Tra DHCP lease/VPN session history cho endpoint nếu nguồn là máy người dùng.
-- Dùng Pod UID, namespace, workload owner, node và timestamp cho Kubernetes.
-- Với proxy/forwarder, tìm original client mapping nếu logging hỗ trợ.
-- Đối chiếu asset inventory, owner, environment và data classification.
-- Với EDR, xem process ancestry và executable signatures/behaviors.
+- Look up DHCP lease/VPN session history for endpoints if the source is a user machine.
+- Use Pod UID, namespace, workload owner, node, and timestamp for Kubernetes.
+- For proxies/forwarders, trace original client mappings if logging supports it.
+- Cross-reference asset inventory, owner, environment, and data classification.
+- With EDR, examine process ancestry and executable signatures/behaviors.
 
-**Không quy kết user cụ thể chỉ từ public IP hoặc resolver cache.** NAT và shared devices làm giảm độ tin cậy; cần nhiều bằng chứng hơn trước khi có hành động nhân sự.
+**Do not attribute actions to a specific user solely from a public IP or resolver cache.** NAT and shared devices reduce attribution confidence; gather stronger evidence before personnel actions.
 
-### 13.4. Bước 3 — Nhìn vào pattern, không chỉ một domain
+### 13.4. Step 3 — Examine the Pattern, Not Just One Domain
 
-Một mẫu đánh giá:
+An evaluation checklist:
 
-| Góc nhìn | Câu hỏi |
+| Perspective | Questions |
 | --- | --- |
-| **Thời gian** | Tăng khi nào? Lặp lại bao lâu? Có gắn deployment/schedule? |
-| **QNAME** | Cùng parent domain hay trải rộng? Tên dài/ngẫu nhiên tới mức nào? |
-| **QTYPE/RCODE** | Chủ yếu A/AAAA, TXT, HTTPS, SRV? NXDOMAIN hay SERVFAIL? |
-| **Answer** | Các IP/TTL/ASN trả về có phù hợp provider/region? |
-| **Asset role** | Database server, build worker, endpoint hay resolver? |
-| **Process** | Tiến trình nào làm lookup? Có mới hoặc không thuộc allowlist? |
-| **Data path** | Có firewall/HTTP connection sau lookup? Direct Internet hay proxy? |
-| **Data access** | Có export/read/upload đáng nghi ở application audit? |
-| **Change context** | Có release, vendor move, policy/DNS config update được phê duyệt? |
-| **Confidence** | Sensor có gap, logging thiếu hoặc map client không chắc? |
+| **Timing** | When did it spike? How long does it repeat? Does it align with a deployment/schedule? |
+| **QNAME** | Same parent domain or widespread? How long/random are the names? |
+| **QTYPE/RCODE** | Mostly A/AAAA, TXT, HTTPS, SRV? NXDOMAIN or SERVFAIL? |
+| **Answer** | Do returned IPs/TTLs/ASNs match expected providers/regions? |
+| **Asset role** | Database server, build worker, endpoint, or resolver? |
+| **Process** | Which process performed the lookup? Is it new or off-allowlist? |
+| **Data path** | Are there firewall/HTTP connections after lookup? Direct Internet or proxy? |
+| **Data access** | Any suspicious reads/exports/uploads in application audits? |
+| **Change context** | Any approved release, vendor move, or policy/DNS config update? |
+| **Confidence** | Are there sensor gaps, missing logs, or uncertain client mappings? |
 
-### 13.5. Bước 4 — Phân loại
+### 13.5. Step 4 — Classify
 
-Một kết quả điều tra nên có **kết luận và phạm vi hỗ trợ**:
+An investigation outcome should state both a **conclusion and supporting scope**:
 
-- **Benign/expected:** có ứng dụng/owner/luồng nghiệp vụ giải thích được, khớp logs và approved dependency.
+- **Benign/expected:** explained by an application, owner, or business workflow matching logs and approved dependencies.
 - **Operational misconfiguration:** DNS search loop, invalid hostname, stale resolver config, broken TLS/DNSSEC, upstream outage.
-- **Suspicious, not confirmed:** kết hợp anomaly và process/domain/flow khó giải thích; cần thu thập thêm.
-- **Confirmed policy violation:** nguồn dùng resolver/đích ngoài policy và có enforcement/audit evidence.
-- **Confirmed compromise/exfiltration:** chỉ khi bằng chứng điều tra cho thấy hành vi đó, không chỉ vì entropy/NXDOMAIN.
-- **Unknown due to visibility gap:** event loss, NAT mapping không đủ, encrypted DNS ngoài sensor, không thể quy nguồn.
+- **Suspicious, not confirmed:** combination of anomaly and unexplained process/domain/flow requiring further collection.
+- **Confirmed policy violation:** source used an unapproved resolver/destination with enforcement/audit evidence.
+- **Confirmed compromise/exfiltration:** only when investigative evidence demonstrates that behavior, never from entropy or NXDOMAIN alone.
+- **Unknown due to visibility gap:** event loss, insufficient NAT mapping, encrypted DNS outside sensors, or unable to attribute source.
 
-**“Chưa đủ dữ liệu” là kết quả hợp lệ**. Không biến mức nghi ngờ thành kết luận chắc chắn trong incident report.
+**“Insufficient data” is a valid outcome.** Never upgrade suspicion into certainty in an incident report.
 
-### 13.6. Bước 5 — Phản hồi và bảo toàn bằng chứng
+### 13.6. Step 5 — Respond and Preserve Evidence
 
-Theo mức rủi ro và quy trình:
+Depending on risk level and procedure:
 
-1. Ghi lại **original event references, sensor ID, timestamps, normalized/raw QNAME khi được phép, rule version**.
-2. Lưu **asset owner, process, DHCP/VPN/Pod mapping** và cách gán danh tính.
-3. Chụp **firewall/proxy/EDR/application audit references** có quan hệ thời gian.
-4. Nếu xác nhận đích không được phép, xem xét **DNS filtering/egress policy/endpoint containment** ở đúng phạm vi.
-5. Không xóa log hoặc chỉnh resolver config tùy ý trước khi giữ bằng chứng, trừ trường hợp containment khẩn cấp theo runbook.
-6. Kiểm tra hậu quả của block: hostname có phải **shared infrastructure/CDN** hoặc dependency business không?
-7. Chỉ kết thúc case khi đã ghi **root cause/hypothesis, evidence, unknowns, action owner và outcome**.
+1. Record **original event references, sensor ID, timestamps, normalized/raw QNAME where permitted, and rule version**.
+2. Save **asset owner, process, DHCP/VPN/Pod mappings**, and how identity was attributed.
+3. Capture time-correlated **firewall/proxy/EDR/application audit references**.
+4. If an unauthorized destination is confirmed, consider scoped **DNS filtering/egress policy/endpoint containment**.
+5. Do not purge logs or arbitrarily modify resolver configs before preserving evidence, except for emergency containment per runbook.
+6. Assess the impact of blocking: is the hostname **shared infrastructure/CDN** or a business dependency?
+7. Close the case only after documenting **root cause/hypothesis, evidence, unknowns, action owner, and outcome**.
 
-### 13.7. Không để phản hồi tạo sự cố mới
+### 13.7. Do Not Let the Response Cause a New Outage
 
-Nếu một domain thuộc nhà cung cấp DNS/CDN dùng chung, block toàn domain/IP có thể gián đoạn rất nhiều dịch vụ hợp lệ. Khi cần kiểm soát:
+If a domain belongs to a shared DNS/CDN provider, blocking the entire domain or IP can disrupt many legitimate services. When controls are needed:
 
-- Ưu tiên **source workload / application scope** thay vì áp toàn mạng khi bằng chứng mới ở một host.
-- Dùng **time-bound exception/quarantine**, test và rollback.
-- Kiểm tra authoritative/registrable domain đúng, tránh match suffix quá rộng.
-- Phân biệt block QNAME, policy ở resolver và network block tới IP.
-- Xác minh client có thể dùng DNS cache/DoH sau khi block tên; không tuyên bố ngăn hết traffic chỉ từ DNS filter.
+- Prefer **source workload / application scope** over network-wide blocks when evidence is localized to one host.
+- Use **time-bound exceptions/quarantine**, testing, and rollback plans.
+- Verify the exact authoritative/registrable domain, avoiding overly broad suffix matches.
+- Distinguish between blocking QNAME, resolver-level policy, and network-level IP blocking.
+- Verify whether clients can still use DNS caches or DoH after a name block; never claim all traffic stopped based solely on a DNS filter.
 
-## 14. Lab offline: Phân tích DNS events giả lập và tránh kết luận vội
+## 14. Offline Lab: Analyzing Synthetic DNS Events and Avoiding Hasty Conclusions
 
-**Phạm vi an toàn:** bài lab dùng **dữ liệu tự tạo** và những tên miền reserved cho tài liệu. Không có yêu cầu truy vấn Internet, scan host, gửi dữ liệu ra ngoài hoặc tạo DNS tunnel thật. Chỉ làm trên máy/hệ thống do bạn được phép sử dụng. Các lệnh phân tích bên dưới là ví dụ với **jq**, không phải code phải chạy trong pipeline sản xuất.
+**Safe scope:** this lab uses **self-generated data** and domain names reserved for documentation. There is no need to query the Internet, scan hosts, send data externally, or create real DNS tunnels. Perform work only on systems you are authorized to use. The analysis commands below are **jq** examples, not production pipeline code.
 
-### 14.1. Mô hình nguồn dữ liệu
+### 14.1. Data Source Model
 
-Ba nhóm source:
+Three source groups:
 
-1. **web-01:** web server hỏi vài domains hợp lệ liên quan ứng dụng.
-2. **dev-01:** build/dev workstation hỏi các tên artifact khác nhau, có một số lỗi name resolution.
-3. **db-01:** database server vốn ít external DNS bỗng hỏi nhiều tên khác nhau dưới một parent.
+1. **web-01:** a web server querying a few legitimate application-related domains.
+2. **dev-01:** a build/dev workstation querying varying artifact names, with some resolution errors.
+3. **db-01:** a database server that normally makes minimal external DNS suddenly querying many distinct names under one parent.
 
-Mục tiêu là tìm **mẫu khác baseline**, không gắn nhãn “db-01 bị nhiễm malware” chỉ vì QNAME trông ngẫu nhiên.
+The goal is to identify **deviations from baseline**, not to label “db-01 is infected with malware” solely because QNAMEs look random.
 
-### 14.2. Bộ dữ liệu JSON Lines
+### 14.2. JSON Lines Dataset
 
-Sao chép những dòng sau vào một file lab **dns_lab.jsonl** nếu muốn tự chạy truy vấn:
+Copy these lines into a lab file named **dns_lab.jsonl** if you want to run queries locally:
 
 ~~~jsonl
 {"time":"2026-11-28T09:00:00Z","source":"web-01","role":"web","qname":"api.partner.example.","qtype":"A","rcode":"NOERROR"}
@@ -1082,18 +1082,18 @@ Sao chép những dòng sau vào một file lab **dns_lab.jsonl** nếu muốn t
 {"time":"2026-11-28T09:02:05Z","source":"db-01","role":"database","qname":"monitoring.internal.example.","qtype":"A","rcode":"NOERROR"}
 ~~~
 
-**Tên .invalid** dùng để minh họa tên không tồn tại; **.example** dùng cho tài liệu. Các responses NOERROR/NXDOMAIN ở đây là **nhãn của bộ dữ liệu giả lập**, không mô phỏng kết quả DNS thật trên Internet. Tên db-01/status.example không được khẳng định là độc hại.
+**The .invalid name** illustrates a nonexistent domain; **.example** is reserved for documentation. The NOERROR/NXDOMAIN responses here are **synthetic dataset labels**, not real Internet DNS outcomes. Neither db-01 nor status.example is asserted to be malicious.
 
-### 14.3. Xem sự kiện ở dạng bảng
+### 14.3. Viewing Events in Table Format
 
 ~~~bash
-# Chỉ xử lý file JSONL offline vừa tạo.
+# Process only the offline JSONL file just created.
 jq -r '[.time, .source, .qname, .qtype, .rcode] | @tsv' dns_lab.jsonl
 ~~~
 
-Tác vụ này không gửi truy vấn mạng. Nếu chưa cài **jq**, không bắt buộc cài trên production system; có thể dùng công cụ đọc JSON được phê duyệt trong lab.
+This task sends no network queries. If **jq** is not installed, do not install tools on a production system unnecessarily; use an approved JSON reader in the lab.
 
-### 14.4. Đếm NXDOMAIN theo nguồn
+### 14.4. Counting NXDOMAIN by Source
 
 ~~~bash
 jq -s '
@@ -1110,21 +1110,21 @@ jq -s '
 ' dns_lab.jsonl
 ~~~
 
-Kỳ vọng từ bộ dữ liệu này:
+Expected output from this dataset:
 
-| Source | Tổng transactions | NXDOMAIN | Unique QNAME | Tỷ lệ NXDOMAIN |
+| Source | Total Transactions | NXDOMAIN | Unique QNAME | NXDOMAIN Ratio |
 | --- | ---: | ---: | ---: | ---: |
 | **web-01** | 3 | 0 | 2 | 0% |
 | **dev-01** | 4 | 1 | 4 | 25% |
-| **db-01** | 7 | 6 | 7 | khoảng 85,7% |
+| **db-01** | 7 | 6 | 7 | approx. 85.7% |
 
-**Tỷ lệ db-01 cao là tín hiệu cần xem tiếp**, nhưng tập chỉ 14 events, giả lập và không có baseline lịch sử. Không dùng số liệu này để xác lập ngưỡng production.
+**The high ratio on db-01 warrants follow-up**, yet the dataset contains only 14 synthetic events with no historical baseline. Do not use these numbers to set production thresholds.
 
-### 14.5. Group theo role để phát hiện source lệch đồng cấp
+### 14.5. Grouping by Role to Detect Peer Outliers
 
-Nếu có nhiều thiết bị cùng role, có thể tính **trung vị/phân vị metrics của peer group**. Trong lab nhỏ này, role **database** chỉ có một host nên **không đủ peer data** để suy ra mẫu ổn định.
+When multiple devices share the same role, you can compute **median/percentile metrics across the peer group**. In this small lab, the **database** role has only one host, so there is **insufficient peer data** to establish a stable norm.
 
-Một hướng phân tích:
+An analytical framing:
 
 ~~~text
 feature source=db-01:
@@ -1140,39 +1140,39 @@ Questions:
   Is resolver/client attribution reliable?
 ~~~
 
-### 14.6. Nhận diện lỗi và kết luận cho phép
+### 14.6. Identifying Gaps and Permissible Conclusions
 
-Một kết quả lab tốt:
+A good lab summary:
 
-> “db-01 có tỷ lệ NXDOMAIN và số unique names cao trong 09:00–09:02 so với hai nguồn khác. Cần xác minh role, owner/process, resolver mapping và change records. Chưa thể kết luận DGA, DNS tunneling hoặc thất thoát dữ liệu từ mẫu này.”
+> “db-01 showed a high NXDOMAIN ratio and unique-name count during 09:00–09:02 compared to the other two sources. Need to verify role, owner/process, resolver mapping, and change records. Cannot yet conclude DGA, DNS tunneling, or data exfiltration from this sample.”
 
-Đây là cách viết **evidence-based**: ghi **điều đã đo**, **giả thuyết** và **bằng chứng còn thiếu**.
+This is **evidence-based** writing: stating **what was measured**, **hypotheses**, and **missing evidence**.
 
-### 14.7. Bài kiểm thử nhạy cảm dữ liệu
+### 14.7. Data Sensitivity Testing
 
-Không thêm user emails, device serials, tokens hay khách hàng thật vào **subdomain** để “kiểm tra DLP”. Nếu muốn kiểm thử khả năng masking, dùng chuỗi giả không liên quan người thật, rồi xác minh log pipeline không giữ raw payload ngoài phạm vi đã duyệt.
+Never inject real user emails, device serials, tokens, or customer names into a **subdomain** to “test DLP.” To verify masking capabilities, use synthetic strings unrelated to real people, then confirm the log pipeline does not retain raw payloads outside approved scope.
 
-## 15. Lab có quyền: Kiểm tra đường phân giải và năng lực telemetry
+## 15. Authorized Lab: Testing Resolution Paths and Telemetry Capabilities
 
-### 15.1. Chuẩn bị
+### 15.1. Preparation
 
-Lab này chỉ áp dụng trong **VM, container/cluster hoặc mạng thử nghiệm thuộc quyền quản trị**. Mục tiêu là gửi **một số ít câu hỏi DNS bình thường** tới resolver thử nghiệm, đối chiếu log và đo coverage. Không thử tạo hàng loạt tên để flood resolver, không thực hiện zone transfer không được cấp quyền và không gửi chuỗi chứa bí mật trong QNAME.
+This lab applies only inside an **authorized test VM, container/cluster, or lab network**. The goal is to issue **a small number of normal DNS questions** to a test resolver, cross-check logs, and measure coverage. Do not generate floods of names to stress resolvers, perform unauthorized zone transfers, or embed secrets in QNAMEs.
 
-Chuẩn bị:
+Preparation:
 
-| Đối tượng | Ví dụ | Cần xác nhận |
+| Entity | Example | Must Verify |
 | --- | --- | --- |
-| **Client lab** | VM web-lab-01 hoặc Pod dns-lab | Có quyền tạo các truy vấn thử được duyệt |
-| **Resolver lab** | enterprise resolver được phép | Đã bật query logging/metrics phù hợp |
-| **Lab zone** | app.lab.example theo nội bộ | Có record đã được owner chuẩn bị |
-| **Log backend** | SIEM/collector thử nghiệm | Có đúng sensor/client IDs, time/RCODE |
-| **Network sensor** | CNI/host flow theo đường đi | Không mất event hoặc có chỉ báo sampling |
+| **Lab client** | VM web-lab-01 or Pod dns-lab | Authorized to issue approved test queries |
+| **Lab resolver** | authorized enterprise resolver | Query logging/metrics enabled appropriately |
+| **Lab zone** | internal app.lab.example | Record prepared by the owner |
+| **Log backend** | test SIEM/collector | Correct sensor/client IDs, time/RCODE |
+| **Network sensor** | CNI/host flow along path | No event loss or explicit sampling indicator |
 
-Đây là tên giả để hướng dẫn. Không giả định **app.lab.example** đã có trên DNS public; nếu chưa có zone nội bộ, chỉ dùng domains/records được chủ lab cung cấp.
+These are placeholder names for instruction. Do not assume **app.lab.example** exists on public DNS; without an internal zone, use only domains/records provided by the lab owner.
 
-### 15.2. Kiểm tra cấu hình DNS tại client
+### 15.2. Checking Client DNS Configuration
 
-Trên Linux lab, các lệnh **chỉ đọc**:
+On a Linux lab host, **read-only** commands:
 
 ~~~bash
 cat /etc/resolv.conf
@@ -1181,235 +1181,235 @@ ip -4 route show
 ip -6 route show
 ~~~
 
-Từ đó xác định DNS server và search domains mà client hiện thấy. Lưu ý **/etc/resolv.conf** có thể do systemd-resolved/NetworkManager, DHCP, container runtime hoặc Kubernetes tạo ra; nó không nhất thiết thể hiện hết upstream resolver path. Trên hệ thống tối giản có thể thiếu một số tiện ích.
+This identifies the DNS servers and search domains currently seen by the client. Note that **/etc/resolv.conf** may be generated by systemd-resolved/NetworkManager, DHCP, container runtimes, or Kubernetes; it does not necessarily show the entire upstream resolver path. Minimal images may lack some utilities.
 
-### 15.3. Truy vấn DNS có giới hạn
+### 15.3. Bounded DNS Queries
 
-Chỉ khi có **resolver và lab FQDN thật**:
+Only when using a **real lab resolver and FQDN**:
 
 ~~~bash
-# Thay <lab-resolver-ip> và app.lab.example bằng thông số được cấp quyền.
-# Một query ngắn cho A record, không tải nội dung ứng dụng.
+# Replace <lab-resolver-ip> and app.lab.example with authorized values.
+# One short query for an A record; does not fetch application content.
 dig @<lab-resolver-ip> app.lab.example. A +time=2 +tries=1
 
-# Query AAAA để kiểm tra dual-stack; không có AAAA có thể bình thường.
+# Query AAAA to check dual-stack; absence of AAAA can be normal.
 dig @<lab-resolver-ip> app.lab.example. AAAA +time=2 +tries=1
 ~~~
 
-**Lệnh dig thực hiện truy vấn mạng**, không đơn thuần đọc cấu hình. Do vậy chỉ chạy trong môi trường được phép; không dùng các địa chỉ/tên giả chưa tồn tại làm kết quả nghiệm thu.
+**The dig command sends network queries**, rather than merely reading configuration. Therefore, run it only in authorized environments; do not use nonexistent placeholder addresses/names as acceptance criteria.
 
-Đối chiếu:
+Check:
 
-1. Log có ghi đúng QNAME/QTYPE không?
-2. **RCODE** là gì và có đúng với cấu hình zone không?
-3. **Client IP** ở resolver có đúng endpoint, forwarder hay NodeLocal cache?
-4. Response latency ở dig và resolver có nhất quán trong giới hạn điểm đo?
-5. Một câu hỏi từ client xuất hiện thành bao nhiêu events trong pipeline?
-6. Có thể gắn **Pod UID/process** một cách có bằng chứng hay chỉ là source IP?
+1. Did the log record the exact QNAME/QTYPE?
+2. What is the **RCODE**, and does it match the zone configuration?
+3. Did the **client IP** at the resolver match the endpoint, a forwarder, or NodeLocal cache?
+4. Was response latency consistent between dig and the resolver within measurement tolerances?
+5. How many pipeline events did one client question produce?
+6. Can **Pod UID/process** be attached with supporting evidence, or only the source IP?
 
-### 15.4. Không đánh đồng một response NXDOMAIN với policy block
+### 15.4. Do Not Equate an NXDOMAIN Response with a Policy Block
 
-Trong môi trường lab, có thể thử một tên không tồn tại do owner chọn và dự đoán **NXDOMAIN** khi resolver hoạt động. Tuy nhiên:
+In a lab environment, you can query a nonexistent name chosen by the owner and expect **NXDOMAIN** when the resolver works normally. However:
 
-- Một DNS security product có thể **sinkhole/rewrite** câu trả lời thay NXDOMAIN.
-- Một private zone có wildcard, split-horizon hoặc forwarding có thể cho response khác.
-- NODATA và NXDOMAIN khác nhau; kiểm tra QTYPE và answer/authority sections.
-- Thời gian chờ hoặc SERVFAIL không phải cùng nghĩa với NXDOMAIN.
+- A DNS security product may **sinkhole/rewrite** the response instead of returning NXDOMAIN.
+- A private zone with wildcards, split-horizon, or forwarding may return a different response.
+- NODATA and NXDOMAIN differ; inspect QTYPE and answer/authority sections.
+- Timeouts or SERVFAIL do not mean the same thing as NXDOMAIN.
 
-**Expected result phải dựa vào cấu hình resolver và zone thực**, không dựa vào một giả định “tên trông lạ chắc chắn NXDOMAIN”.
+**Expected results must be grounded in actual resolver and zone configuration**, not an assumption that “a strange-looking name always returns NXDOMAIN.”
 
-### 15.5. Quan sát Kubernetes/DNS server chỉ đọc
+### 15.5. Read-Only Kubernetes/DNS Server Inspection
 
-Trong cluster lab được cấp RBAC:
+In a lab cluster with appropriate RBAC:
 
 ~~~bash
-# Pod DNS service và deployment inventory nếu namespace đó được phép xem.
+# DNS service Pods and deployment inventory if that namespace is viewable.
 kubectl get pods -n kube-system -o wide
 kubectl get services -n kube-system
 
-# DNS config từ Pod thuộc lab; thay tên pod thật.
+# DNS config from a lab Pod; replace with the actual Pod name.
 kubectl describe pod -n dns-lab <pod-name>
 
-# Các policy egress có thể chặn đường tới resolver.
+# Egress policies that could block the path to the resolver.
 kubectl get networkpolicies -n dns-lab
 ~~~
 
-Các lệnh trên không trực tiếp chứng minh DNS query đã được log hay NetworkPolicy có hiệu lực; cần xác minh **CNI flow verdict, resolver access logs và actual Pod DNSPolicy/dnsConfig**.
+These commands do not directly prove that DNS queries were logged or that NetworkPolicies are enforced; verify **CNI flow verdicts, resolver access logs, and actual Pod DNSPolicy/dnsConfig**.
 
-Không xem toàn bộ log production của CoreDNS mà không có phạm vi, vì chúng có thể chứa **tên dịch vụ nội bộ và thông tin cá nhân/khách hàng**. Nếu hệ thống hỗ trợ filter theo namespace/source/time và RBAC, ưu tiên truy vấn giới hạn.
+Do not inspect all production CoreDNS logs without scope, as they may contain **internal service names and personal/customer information**. When the platform supports filtering by namespace/source/time and RBAC, prefer scoped queries.
 
-### 15.6. So sánh sensor points có chủ đích
+### 15.6. Deliberately Comparing Sensor Points
 
-Một kết quả lab có thể:
+A possible lab verification matrix:
 
-| Điểm quan sát | Kỳ vọng | Khi không thấy |
+| Observation Point | Expectation | When Missing |
 | --- | --- | --- |
-| **Endpoint** | Sự kiện process hỏi tên (nếu EDR hỗ trợ) | Kiểm tra agent/OS cache/telemetry scope |
-| **Pod/host sensor** | DNS flow tới resolver được duyệt | Kiểm tra namespace, interface, packet sampling |
-| **Recursive resolver** | Query event hoặc cache/response event | Có thể NodeLocal hit hoặc khác resolver |
-| **Authoritative** | Có thể thấy truy vấn upstream nếu không có cache | Không bắt buộc thấy một query cho mỗi client |
-| **SIEM** | Event normalized đúng client/sensor/time | Kiểm tra queue, parser, collector, auth |
+| **Endpoint** | Process query event (if supported by EDR) | Check agent/OS cache/telemetry scope |
+| **Pod/host sensor** | DNS flow to approved resolver | Check namespace, interface, packet sampling |
+| **Recursive resolver** | Query event or cache/response event | Possible NodeLocal hit or alternate resolver |
+| **Authoritative** | May see upstream query if uncached | Not required to see one query per client |
+| **SIEM** | Event normalized with correct client/sensor/time | Check queue, parser, collector, auth |
 
-**Kết quả “không thấy authoritative event” khi recursive cache hit không có nghĩa sensor bị hỏng.** Lab phải có **mục tiêu rõ cho mỗi điểm đo**.
+**Observing “no authoritative event” during a recursive cache hit does not mean the sensor is broken.** Labs must define **clear expectations per measurement point**.
 
-### 15.7. Kiểm thử mất dữ liệu telemetry
+### 15.7. Testing Telemetry Loss
 
-Trong staging/lab được chủ hạ tầng phê duyệt, có thể mô phỏng collector bị mất nguồn dữ liệu hoặc cho sensor ngừng xuất trong thời gian ngắn **mà không làm gián đoạn DNS service**. Mục tiêu là:
+In staging/lab with infrastructure owner approval, you can simulate a collector losing its input or briefly stop sensor export **without disrupting DNS service**. The goals are:
 
-- Detector **coverage gap** phát cảnh báo.
-- Alerts security khác không tuyên bố “bình thường” từ dữ liệu thiếu.
-- Khi pipeline phục hồi, trạng thái backlog/ingest lag được ghi.
-- Nếu không có replay của giai đoạn thiếu, incident timeline phải ghi rõ khoảng trống.
+- The **coverage gap** detector fires an alert.
+- Other security alerts do not report “normal” from missing data.
+- When the pipeline recovers, backlog/ingest lag is recorded.
+- Without replay for the gap period, incident timelines clearly document the blind spot.
 
-**Không cố tình tắt log production hoặc DNS resolver để thử** khi chưa có cửa sổ bảo trì và phê duyệt rõ.
+**Never intentionally disable production logging or DNS resolvers for testing** without a maintenance window and explicit approval.
 
-## 16. Case study: DNS NXDOMAIN tăng sau rollout hay DGA?
+## 16. Case Study: Post-Rollout NXDOMAIN Spike or DGA?
 
-### 16.1. Bối cảnh
+### 16.1. Context
 
-Một tổ chức vận hành hai môi trường:
+An organization operates two environments:
 
-- **Cluster production shop:** Pods đặt hàng dùng CoreDNS và NodeLocal DNSCache.
-- **Endpoint fleet:** máy nhân viên có EDR và truy cập Internet qua DNS resolver được duyệt.
+- **Production shop cluster:** ordering Pods use CoreDNS and NodeLocal DNSCache.
+- **Endpoint fleet:** employee laptops running EDR and accessing the Internet via approved DNS resolvers.
 
-Dashboard báo:
+Dashboard alert:
 
-> “NXDOMAIN ratio tăng đột biến từ 6% lên 47% trong 15 phút, đồng thời unique QNAME tăng.”
+> “NXDOMAIN ratio spiked from 6% to 47% in 15 minutes, accompanied by a rise in unique QNAMEs.”
 
-Đây là **số liệu giả lập trong case study**, không phải quan sát thực. Hãy tránh quy ngay toàn bộ cluster hoặc user endpoints bị tấn công.
+These are **synthetic case-study figures**, not real observations. Avoid immediately concluding the entire cluster or user fleet is compromised.
 
-### 16.2. Timeline giả lập
+### 16.2. Simulated Timeline
 
-| UTC | Nguồn | Dữ kiện |
+| UTC | Source | Fact |
 | --- | --- | --- |
-| 09:00 | GitOps | Rollout service checkout v2 với cấu hình service name mới |
-| 09:02 | CoreDNS metrics | NXDOMAIN tăng ở source từ vài node/pods |
-| 09:03 | Resolver logs | Nhiều lookup của checkout-api theo search domains |
-| 09:04 | App traces | Checkout tăng lỗi lookup dependency |
-| 09:05 | CNI network | Không có unexpected external egress từ checkout trong coverage đã đo |
-| 09:06 | EDR endpoint | Một máy nhân viên khác cũng có nhiều QNAME high-entropy, nhưng không nằm trong checkout namespace |
-| 09:08 | Config diff | App checkout đang gọi service tên không tồn tại |
-| 09:10 | SOC | Tách thành hai giả thuyết và hai chủ sở hữu điều tra |
+| 09:00 | GitOps | Rollout of checkout v2 service with updated service name configuration |
+| 09:02 | CoreDNS metrics | NXDOMAIN increases from sources across several nodes/pods |
+| 09:03 | Resolver logs | Multiple lookups from checkout-api using search domains |
+| 09:04 | App traces | Checkout sees rising dependency lookup errors |
+| 09:05 | CNI network | No unexpected external egress from checkout within measured coverage |
+| 09:06 | EDR endpoint | An unrelated employee laptop also issues high-entropy QNAMEs, outside checkout namespace |
+| 09:08 | Config diff | Checkout app calls a nonexistent service name |
+| 09:10 | SOC | Splits into two separate hypotheses and two investigation owners |
 
-### 16.3. Phân tích sự cố checkout
+### 16.3. Analyzing the Checkout Issue
 
-**Giải thích hợp lý:** checkout v2 cấu hình sai tên service, resolver thực hiện search suffix expansion và trả NXDOMAIN. Bằng chứng:
+**Plausible explanation:** checkout v2 misconfigured a service name, causing the resolver to perform search suffix expansion and return NXDOMAIN. Evidence:
 
-1. NXDOMAIN bắt đầu ngay sau rollout.
-2. QNAME có suffixes nội bộ và liên quan cùng dependency.
-3. App logs ghi lỗi phân giải tên.
-4. Source Pod UID gắn đúng Deployment checkout v2.
-5. Các Pods chưa rollout không có mẫu tương tự.
+1. NXDOMAIN began immediately after the rollout.
+2. QNAMEs carry internal suffixes and relate to the same dependency.
+3. App logs record name resolution errors.
+4. Source Pod UIDs map directly to the checkout v2 Deployment.
+5. Unrolled Pods do not show the same pattern.
 
-Đây là **availability/configuration issue** có đủ bằng chứng, không phải DGA chỉ vì NXDOMAIN ratio tăng.
+This is an **availability/configuration issue** supported by evidence, not DGA merely because the NXDOMAIN ratio rose.
 
-**Khắc phục:** sửa tên dependency tại source-of-truth, rollout canary, xác nhận DNS success và app health. Không block toàn bộ internal suffix hoặc cô lập checkout Pods mà không có bằng chứng compromise.
+**Remediation:** fix the dependency name in the source-of-truth, perform a canary rollout, and confirm DNS success and app health. Do not block internal suffixes or isolate checkout Pods without evidence of compromise.
 
-### 16.4. Phân tích sự kiện endpoint riêng
+### 16.4. Analyzing the Separate Endpoint Event
 
-Máy nhân viên tạo nhiều QNAME high-entropy ở một parent domain không thuộc approved software inventory. Dữ kiện này vẫn **chưa đủ kết luận malware**. SOC cần:
+The employee laptop generated many high-entropy QNAMEs under a parent domain absent from the approved software inventory. This fact alone is **insufficient to conclude malware**. The SOC should:
 
-- Đối chiếu EDR **process tree, signer, start time, recent downloads**.
-- Xem parent domain có thuộc browser telemetry/enterprise software không.
-- Kiểm tra **response RCODEs, distinct-label ratio, timing**.
-- Xem có follow-up outbound connections tới IP trả về không.
-- Kiểm tra endpoint DNS settings/DoH policy và resolver coverage.
-- Xem asset role/user environment và các change events.
+- Inspect EDR **process tree, signer, start time, and recent downloads**.
+- Check whether the parent domain belongs to browser telemetry or enterprise software.
+- Examine **response RCODEs, distinct-label ratio, and timing**.
+- Check for follow-up outbound connections to returned IPs.
+- Check endpoint DNS settings/DoH policy and resolver coverage.
+- Review asset role/user environment and recent change events.
 
-Nếu phát hiện process đáng ngờ, outbound vi phạm policy và dấu hiệu chiếm quyền, có thể nâng cấp incident theo runbook. Nếu là một agent mới được duyệt, detector nên được **điều chỉnh theo role/software**.
+If a suspicious process, policy-violating outbound traffic, and signs of compromise emerge, escalate the incident per runbook. If it turns out to be a newly approved agent, **tune the detector by role/software**.
 
-### 16.5. Bài học về correlation
+### 16.5. Lesson on Correlation
 
-Một dashboard cấp resolver có thể trộn:
+A resolver-wide dashboard can mix together:
 
-- Kubernetes DNS search expansion lỗi.
-- Browser/EDR agent telemetry hợp lệ.
-- DNS queries của một endpoint thực sự đáng nghi.
-- Forwarder retries sau upstream lỗi.
+- Broken Kubernetes DNS search expansion.
+- Legitimate browser/EDR agent telemetry.
+- Genuinely suspicious endpoint DNS queries.
+- Forwarder retries following upstream errors.
 
-**Không nên điều tra hoặc containment theo resolver-wide KPI đơn lẻ.** Phải phân nhóm **asset/workload, QNAME suffix, process, event time và dữ liệu nguồn**.
+**Never investigate or execute containment from a single resolver-wide KPI.** Group by **asset/workload, QNAME suffix, process, event time, and data source**.
 
-### 16.6. Câu hỏi luyện tập case
+### 16.6. Case Practice Questions
 
-1. Vì sao NXDOMAIN ratio 47% không tự chứng minh DGA?
-2. Làm sao xác định lỗi checkout đến từ rollout?
-3. Vì sao CoreDNS source IP có thể không phải Pod thật?
-4. Khi client query nhiều short names có search suffixes, nên nhóm thế nào?
-5. Trường nào cho biết query đã có DNS response thay vì timeout?
-6. Tại sao DNS answer A không chứng minh app đã gọi IP đó?
-7. High entropy trên endpoint có thể do phần mềm hợp lệ nào?
-8. Để khẳng định exfiltration cần evidence ngoài DNS gì?
-9. Khi sensor bị mất một phần dữ liệu, trình bày confidence thế nào?
-10. Vì sao giải pháp đúng cho checkout không phải “chặn tên miền lạ”?
+1. Why does a 47% NXDOMAIN ratio not prove DGA on its own?
+2. How can you verify the checkout failure came from the rollout?
+3. Why might a CoreDNS source IP not be the actual Pod?
+4. When clients query short names with search suffixes, how should they be grouped?
+5. Which field indicates the query received a DNS response rather than timing out?
+6. Why does a DNS A answer not prove the app connected to that IP?
+7. What legitimate software can produce high entropy on an endpoint?
+8. What non-DNS evidence is required to confirm exfiltration?
+9. When a sensor loses part of its data, how should confidence be reported?
+10. Why is “block the unfamiliar domain” the wrong fix for checkout?
 
-**Gợi ý:** (1) baseline/search expansion/operational context; (2) GitOps, Pod UID, app logs, event time; (3) NodeLocal/forwarder/NAT; (4) phân biệt internal suffix và dependency gốc; (5) response RCODE và event_type; (6) cache/unused answer/proxy; (7) update/telemetry/analytics; (8) app/endpoint data audit, flows, DLP; (9) ghi gap và unknown, không suy đoán; (10) cần sửa config và xác minh resolver/app health.
+**Hints:** (1) baseline/search expansion/operational context; (2) GitOps, Pod UID, app logs, event time; (3) NodeLocal/forwarder/NAT; (4) separate internal suffixes from the root dependency; (5) response RCODE and event_type; (6) caching/unused answers/proxy; (7) updaters/telemetry/analytics; (8) app/endpoint data auditing, flows, DLP; (9) document gaps and unknowns without guessing; (10) fix configuration and verify resolver/app health.
 
-## 17. Bảo mật pipeline DNS và quyền riêng tư
+## 17. Securing the DNS Pipeline and Protecting Privacy
 
-### 17.1. DNS query không phải dữ liệu vô hại
+### 17.1. DNS Queries Are Not Harmless Data
 
-Tên truy vấn có thể vô tình chứa **mã khách hàng, tên máy, hệ thống nội bộ, thiết bị, đường dẫn service, UUID hoặc thậm chí token nếu ứng dụng sai thiết kế**. Do đó DNS telemetry có thể tiết lộ:
+Query names can inadvertently contain **customer IDs, hostnames, internal system names, device names, service paths, UUIDs, or even tokens in poorly designed applications**. Consequently, DNS telemetry can expose:
 
-- Thói quen truy cập dịch vụ của cá nhân/nhóm.
-- Tên vùng nội bộ, cluster và kiến trúc hệ thống.
-- Lịch hoạt động và dependency graph của ứng dụng.
-- Dữ liệu nhạy cảm nhúng trong nhãn DNS.
+- User/team service-access habits.
+- Internal zone names, cluster names, and system architecture.
+- Activity schedules and application dependency graphs.
+- Sensitive data embedded inside DNS labels.
 
-Không lưu toàn bộ raw DNS logs vô hạn chỉ vì nó là metadata. Phải xác định **mục đích, quyền truy cập, thời hạn giữ, masking, encryption và cơ sở pháp lý/chính sách**.
+Do not retain raw DNS logs indefinitely just because they are metadata. Define **purpose, access control, retention limits, masking, encryption, and legal/policy basis**.
 
-### 17.2. Cách giảm thu thập không cần thiết
+### 17.2. Minimizing Unnecessary Collection
 
-1. Ưu tiên **metrics tổng hợp theo service/role/sensor** cho dashboard diện rộng.
-2. Dùng **access-controlled event store** cho QNAME/device attribution chi tiết.
-3. Lọc/mask những nhãn được biết là chứa identifiers nếu không cần làm bằng chứng; giữ chính sách nhất quán, không làm sai forensic evidence.
-4. Không đưa raw **usernames, cookies, access tokens** vào trường tag/metric label.
-5. Cân nhắc **pseudonymization** client/user IDs ở dashboard tổng hợp.
-6. Giới hạn retention theo classification, incident requirements và nghĩa vụ tổ chức.
-7. Audit ai đọc/xuất DNS logs, đặc biệt khi điều tra cá nhân.
-8. Tách quyền **quản trị resolver** khỏi quyền **xóa logs điều tra** khi yêu cầu bảo đảm integrity.
+1. Prefer **aggregated metrics by service/role/sensor** for broad dashboards.
+2. Use an **access-controlled event store** for granular QNAME/device attribution.
+3. Filter/mask labels known to contain identifiers when not needed as evidence; enforce consistent policy without corrupting forensic integrity.
+4. Never place raw **usernames, cookies, or access tokens** in tag/metric labels.
+5. Consider **pseudonymizing** client/user IDs in aggregate dashboards.
+6. Bound retention based on classification, incident needs, and organizational obligations.
+7. Audit who reads/exports DNS logs, especially during individual investigations.
+8. Separate **resolver administration** privileges from **investigative log deletion** privileges where integrity guarantees are required.
 
-### 17.3. Bảo vệ DNS collector
+### 17.3. Protecting DNS Collectors
 
-Collector có thể yêu cầu network access và API credentials để đọc telemetry. Bảo vệ bằng:
+Collectors may need network access and API credentials to read telemetry. Protect them using:
 
-- Least-privilege identities/credentials, rotation và secret storage.
-- Kết nối được mã hóa/xác thực tới log backend.
-- ACL/network policy cho đường export.
-- Giới hạn CPU/memory/queue/retention và khả năng backpressure.
-- Versioned parser/schema và rollback khi upgrade.
-- Alert khi certificate hết hạn, agent chết hoặc dropped events tăng.
-- Không mở arbitrary Internet egress cho collector chỉ vì “để gửi log”.
+- Least-privilege identities/credentials, rotation, and secure secret storage.
+- Encrypted/authenticated connections to log backends.
+- ACLs/network policies on export paths.
+- CPU/memory/queue/retention limits and backpressure handling.
+- Versioned parsers/schemas with rollback paths on upgrades.
+- Alerts for expiring certificates, dead agents, or rising dropped events.
+- No arbitrary Internet egress for collectors merely “to ship logs.”
 
-**Collector bị chiếm có thể nhìn thấy nhiều asset names và hành vi DNS.** Vì vậy ưu tiên agent nhẹ, scope nhỏ và review quyền.
+**A compromised collector can observe many asset names and DNS behaviors.** Prefer lightweight, narrowly scoped agents with regular privilege reviews.
 
-### 17.4. Dữ liệu làm bằng chứng điều tra
+### 17.4. Evidentiary Data for Investigations
 
-Khi cần lưu records dài hơn cho incident:
+When records must be retained longer for an incident:
 
-- Ghi **nguyên nguồn, event time, ingest time, sensor/version, normalization changes**.
-- Lưu reference/hashes và kiểm soát truy cập trong kho điều tra.
-- Không sửa raw event để khớp hypothesis; giữ bản chuẩn hóa riêng.
-- Ghi các **khoảng trống telemetry, source identity confidence và mô tả phép suy luận**.
-- Hạn chế PCAP và response payload chứa dữ liệu nhạy cảm; chỉ thu đúng phạm vi phê duyệt.
+- Record **original source, event time, ingest time, sensor/version, and normalization transforms**.
+- Store references/hashes and enforce access controls in the investigation repository.
+- Never alter raw events to fit a hypothesis; keep normalized views separate.
+- Document **telemetry gaps, source identity confidence, and inference logic**.
+- Restrict PCAPs and response payloads containing sensitive data; collect strictly within approved scope.
 
-**Độ trung thực của log và khả năng giải thích dữ liệu** quan trọng hơn số trường thu thập được.
+**Log fidelity and explainability of data** matter more than the sheer number of fields collected.
 
-## 18. Triển khai DNS anomaly monitoring theo giai đoạn
+## 18. Phased Deployment of DNS Anomaly Monitoring
 
-### Giai đoạn 1 — Chọn use case và nguồn
+### Phase 1 — Select Use Cases and Sources
 
-Không bật logging toàn hệ thống ở độ chi tiết tối đa trước khi biết cần trả lời điều gì. Bắt đầu với:
+Do not turn on system-wide logging at maximum verbosity before knowing what questions you need to answer. Start with:
 
-- **DNS availability:** SERVFAIL/timeout/latency tăng ở resolver phục vụ production.
-- **DNS policy violations:** thiết bị/workload dùng resolver không được phép.
-- **Security anomaly:** NXDOMAIN + high-cardinality names ngoài baseline của workload nhạy cảm.
-- **Investigation support:** có thể truy QNAME/time/source với đủ độ tin cậy.
+- **DNS availability:** rising SERVFAIL/timeout/latency on resolvers serving production.
+- **DNS policy violations:** devices/workloads using unapproved resolvers.
+- **Security anomalies:** NXDOMAIN + high-cardinality names deviating from baseline on sensitive workloads.
+- **Investigation support:** ability to look up QNAME/time/source with sufficient confidence.
 
-Kiểm kê các nguồn: endpoint/EDR, office DNS, VPN DNS, cloud resolver, Kubernetes CoreDNS/NodeLocal, service mesh, egress firewall và authoritative providers. Ghi rõ **encrypted DNS scope**.
+Inventory sources: endpoint/EDR, office DNS, VPN DNS, cloud resolvers, Kubernetes CoreDNS/NodeLocal, service mesh, egress firewalls, and authoritative providers. Explicitly document **encrypted DNS scope**.
 
-### Giai đoạn 2 — Map identity và datapath
+### Phase 2 — Map Identity and Datapaths
 
-Vẽ:
+Diagram:
 
 ~~~text
 Device / workload / process
@@ -1428,84 +1428,84 @@ Evidence:
   resolver logs, egress flow verdicts, policy change audit
 ~~~
 
-Nếu thiếu danh tính gốc, **đặt explicit source_attribution_confidence** và đừng tạo alerts buộc tội một process/user từ IP shared NAT.
+If original identity is missing, **set explicit source_attribution_confidence** and never generate alerts accusing a process or user from a shared NAT IP.
 
-### Giai đoạn 3 — Dựng schema và kiểm tra dữ liệu
+### Phase 3 — Build Schema and Validate Data
 
-Chuẩn hóa event_type, QNAME/QTYPE/RCODE, resolver/client, timestamps, answer summaries, policy decisions. Kiểm thử:
+Normalize event_type, QNAME/QTYPE/RCODE, resolver/client, timestamps, answer summaries, and policy decisions. Test that:
 
-1. Cùng query không bị **đếm hai lần** khi có request/response.
-2. Response missing không bị gán **NXDOMAIN**.
-3. Có thể phân biệt **NOERROR/NODATA** với NXDOMAIN.
-4. Có thể đánh dấu **cache, sampling, truncation, DNS over TCP** nếu nguồn hỗ trợ.
-5. Source identity đúng với DHCP/Pod/VPN time window.
-6. Log pipeline có alert khi mất hoặc trễ dữ liệu.
+1. The same query is not **double-counted** across request/response records.
+2. Missing responses are not labeled **NXDOMAIN**.
+3. **NOERROR/NODATA** is distinguished from NXDOMAIN.
+4. **Caching, sampling, truncation, and DNS over TCP** are flagged where supported by the source.
+5. Source identity matches DHCP/Pod/VPN time windows.
+6. The log pipeline alerts on lost or delayed data.
 
-### Giai đoạn 4 — Đặt baseline theo peer role
+### Phase 4 — Establish Role-Based Peer Baselines
 
-Chọn thời gian phù hợp:
+Choose appropriate time ranges:
 
-- Representative weekday/weekend và workload cycles.
-- Release/deployment/batch và incident windows.
-- Asset types, office/VPN/remote, namespaces và regions.
-- Các DNS policies/resolver configurations khác nhau.
+- Representative weekdays/weekends and workload cycles.
+- Release/deployment/batch and incident windows.
+- Asset types, office/VPN/remote, namespaces, and regions.
+- Varying DNS policies and resolver configurations.
 
-Không cho model tự học lại các đợt incident chưa được giải thích; đó là nguy cơ **normalize malicious behavior**. Xây tập **allowlisted dependencies do owner xác minh**, không phải blanket whitelist cho một public suffix lớn.
+Never allow models to immediately retrain over unexplained incident periods, risking **normalizing malicious behavior**. Build **owner-verified dependency allowlists** rather than blanket whitelists across a broad public suffix.
 
-### Giai đoạn 5 — Tạo detector theo từng giả thuyết
+### Phase 5 — Build Hypothesis-Driven Detectors
 
-Bắt đầu từ những rule dễ kiểm chứng:
+Start with verifiable rules:
 
-1. Unapproved resolver paths có firewall/EDR evidence.
+1. Unapproved resolver paths backed by firewall/EDR evidence.
 2. DNS availability SLO failures.
-3. New parent domain từ workload nhạy cảm.
-4. NXDOMAIN spike với minimum sample size.
+3. New parent domains from sensitive workloads.
+4. NXDOMAIN spikes with minimum sample sizes.
 5. Multi-signal DGA/tunneling/beacon candidates.
-6. Answer drift đối với tên miền có owner rõ.
+6. Answer drift for domains with clear ownership.
 
-Mỗi detector cần **owner, expected data, severity, response procedure, known limitations và test cases**.
+Each detector requires **an owner, expected inputs, severity, response procedure, known limitations, and test cases**.
 
-### Giai đoạn 6 — Chạy shadow mode/triage
+### Phase 6 — Run Shadow Mode / Triage
 
-Nếu pipeline cho phép, thử cảnh báo trước khi tự động chặn:
+Where the pipeline allows, alert before auto-blocking:
 
-- Review false positives từ build systems, monitoring, CDN, telemetry, autoscaling.
-- Xác nhận sensor coverage và thresholds.
-- Đo **alert volume, actionable findings, investigation cost**.
-- Kiểm tra sự khác biệt sau DNS/EDR/CNI upgrades.
-- Đảm bảo một detector không chặn chính **resolver hoặc SOC telemetry** vì query bất thường của service đó.
+- Review false positives from build systems, monitoring, CDNs, telemetry, and autoscaling.
+- Verify sensor coverage and thresholds.
+- Measure **alert volume, actionable findings, and investigation cost**.
+- Check differences after DNS/EDR/CNI upgrades.
+- Ensure a detector never blocks the **resolver or SOC telemetry itself** due to its own unusual query patterns.
 
-### Giai đoạn 7 — Tích hợp phản hồi có kiểm soát
+### Phase 7 — Integrate Controlled Response
 
-Các hành động có thể gồm:
+Permitted actions may include:
 
-- Gửi alert đến SOC/SRE đúng owner.
-- Mở case với sự kiện + timeline + confidence.
-- Thu thập thêm logs có giới hạn và phê duyệt.
-- Tạm điều chỉnh DNS firewall policy/egress rules theo runbook.
-- Endpoint isolation hoặc credential response khi có nhiều bằng chứng compromise.
-- Theo dõi recovery, false-positive rollback, app health và availability.
+- Routing alerts to the right SOC/SRE owner.
+- Opening a case with events + timeline + confidence.
+- Collecting bounded additional logs with approval.
+- Temporarily adjusting DNS firewall policies or egress rules per runbook.
+- Endpoint isolation or credential response when multiple lines of compromise evidence exist.
+- Monitoring recovery, false-positive rollback, app health, and availability.
 
-**Không tự động block mọi newly observed domain** ở môi trường production có dependency đổi nhanh. Policy enforcement cần hiểu **scope, business criticality và nguồn dữ liệu**.
+**Do not auto-block every newly observed domain** in production environments with rapidly changing dependencies. Policy enforcement requires understanding **scope, business criticality, and data provenance**.
 
-### Giai đoạn 8 — Duy trì và kiểm chứng
+### Phase 8 — Maintain and Re-Verify
 
-Sau nâng cấp:
+After upgrades:
 
-- DNS server/CoreDNS/BIND/Unbound/PowerDNS version và log format có đổi không?
-- Cloud provider service logging features, costs và data fields có đổi không?
-- DHCP/VPN, managed browser DoH settings hoặc endpoint agent policy đổi không?
-- IPv6/DoQ/QUIC/HTTPS RR behavior có ảnh hưởng coverage không?
-- Kubernetes workload ownership labels hoặc NodeLocal rollout có làm attribution sai không?
-- Có tài nguyên mới chưa có collector, retention hoặc identity mapping không?
+- Did DNS server/CoreDNS/BIND/Unbound/PowerDNS versions or log formats change?
+- Did cloud provider logging features, pricing, or data fields change?
+- Did DHCP/VPN, managed browser DoH settings, or endpoint agent policies change?
+- Does IPv6/DoQ/QUIC/HTTPS RR behavior affect coverage?
+- Did Kubernetes workload ownership labels or NodeLocal rollouts skew attribution?
+- Are there new assets lacking collectors, retention, or identity mappings?
 
-**Không duy trì detector chỉ bằng sửa threshold**. Cần kiểm tra **coverage, parser, enrichment, false positives/negatives và rule mục tiêu**.
+**Do not maintain detectors merely by tweaking thresholds.** Verify **coverage, parsers, enrichment, false positives/negatives, and rule intent**.
 
-## 19. Dashboard, đánh giá hiệu quả và nghiệm thu
+## 19. Dashboards, Effectiveness Evaluation, and Acceptance
 
-### 19.1. Dashboard theo người sử dụng
+### 19.1. Audience-Specific Dashboards
 
-| Đối tượng | Những góc nhìn cần |
+| Audience | Required Views |
 | --- | --- |
 | **Network/DNS SRE** | Query rate, NXDOMAIN/SERVFAIL, response time, cache hit, upstream failures, resolver health |
 | **SOC** | Suspicious sources, new domains, high-cardinality queries, denied DNS policy, cross-sensor correlations |
@@ -1514,28 +1514,28 @@ Sau nâng cấp:
 | **Cloud security** | Resolver rule changes, private zones, outbound paths, DNS firewall/flow logs |
 | **Data protection** | Suspected data exposure via sanctioned/unsanctioned paths, application/DLP correlation |
 
-**Không để dashboard SOC biến thành nơi mọi người có thể tra lịch DNS cá nhân.** Phân quyền chi tiết, dùng aggregated views và audit truy cập.
+**Never let the SOC dashboard become a place where anyone can browse individual DNS histories.** Enforce granular RBAC, aggregated views, and access auditing.
 
-### 19.2. Các chỉ số đánh giá vận hành detector
+### 19.2. Operational Detector Metrics
 
-| Metric | Cách dùng | Cẩn trọng |
+| Metric | Usage | Caution |
 | --- | --- | --- |
-| **Coverage ratio** | Active assets có DNS/endpoint visibility / active assets trong scope | Định nghĩa active assets và source confidence |
-| **Detection latency** | Event time → alert time | Phân biệt ingest lag với rule processing |
-| **Alert precision** | TP/(TP+FP) trên cases có nhãn | Không coi unknown là FP/TP tự động |
-| **Recall (ước lượng)** | TP/(TP+FN) trên tập kiểm thử có ground truth | FN ngoài tập kiểm thử thường không thấy |
-| **False-positive workload** | Số alert/giờ hoặc triage hours tiêu tốn | Ưu tiên ảnh hưởng vận hành, không chỉ tỷ lệ |
-| **Data loss rate** | Sensor dropped events/ingest failures | Sampling cố ý phải được ghi riêng |
-| **Attribution completeness** | Event có source identity tin cậy | Không nhầm “có IP” với “có user/Pod UID” |
-| **Parser/schema error rate** | Log bị lỗi xử lý theo nguồn/version | Upgrade có thể gây silent data loss |
-| **Time-to-containment** | Thời gian từ incident được xác nhận tới control có hiệu lực | Không dùng cho mọi anomaly chưa xác nhận |
-| **Availability impact** | Số service outages do detector/policy gây ra | Chặn nhầm có thể nguy hiểm |
+| **Coverage ratio** | Active assets with DNS/endpoint visibility / in-scope active assets | Define active assets and source confidence |
+| **Detection latency** | Event time → alert time | Separate ingest lag from rule processing |
+| **Alert precision** | TP/(TP+FP) on labeled cases | Never automatically classify unknown as FP or TP |
+| **Recall (estimated)** | TP/(TP+FN) on ground-truth test sets | FNs outside test sets are usually invisible |
+| **False-positive workload** | Alerts/hour or triage hours spent | Prioritize operational cost, not just percentages |
+| **Data loss rate** | Sensor dropped events/ingest failures | Intentional sampling must be tracked separately |
+| **Attribution completeness** | Events with reliable source identity | Do not confuse “has IP” with “has user/Pod UID” |
+| **Parser/schema error rate** | Malformed logs per source/version | Upgrades can cause silent data loss |
+| **Time-to-containment** | Time from confirmed incident to active control | Do not apply to unconfirmed anomalies |
+| **Availability impact** | Service outages caused by detectors/policies | Overblocking can be dangerous |
 
-### 19.3. Đừng báo recall giả khi không biết ground truth
+### 19.3. Do Not Report Fake Recall Without Ground Truth
 
-Giả sử detector đánh dấu 50 events, SOC xác nhận 10 là malicious và 20 là benign, còn 20 là **unknown**. Không thể tự công bố “precision = 10/50 và recall = 100%” nếu còn unknown và chưa kiểm tra những events **không được phát hiện**.
+Suppose a detector flags 50 events; the SOC confirms 10 as malicious, 20 as benign, and leaves 20 as **unknown**. You cannot announce “precision = 10/50 and recall = 100%” while unknowns remain and **undetected events** have not been measured.
 
-Một báo cáo chính xác hơn:
+A more accurate report:
 
 ~~~text
 Alert cases: 50
@@ -1547,246 +1547,246 @@ Recall: not estimated from these alerts alone
 Next validation: labeled datasets and controlled negative tests
 ~~~
 
-**Độ chính xác của nhãn điều tra và phạm vi dữ liệu** quan trọng hơn một tỷ lệ đẹp nhưng không có mẫu số hợp lệ.
+**Label accuracy and explicit data scope** matter far more than attractive ratios lacking valid denominators.
 
-### 19.4. Checklist nghiệm thu kỹ thuật
+### 19.4. Technical Acceptance Checklist
 
-| Hạng mục | Câu hỏi nghiệm thu | Bằng chứng |
+| Item | Acceptance Question | Evidence |
 | --- | --- | --- |
-| **Inventory** | Đã biết resolvers/forwarders/DoH paths và phạm vi? | Architecture + asset list |
-| **Source instrumentation** | Log đúng query/response event types? | Test logs theo sensor |
-| **Normalization** | QNAME/RCODE/QTYPE canonical, không đếm đôi? | Parser tests và sample records |
-| **Timing** | Event/ingest times và sync được kiểm tra? | Lag/clock metrics |
-| **Device identity** | DHCP/VPN lease timeline chính xác? | Temporal mapping tests |
-| **Pod identity** | Không gán flow cũ vào Pod IP tái sử dụng? | Pod UID/history checks |
-| **Cache and forwarding** | Có biết query bị cache hoặc nguồn là forwarder? | Resolver path test |
-| **Encrypted DNS** | Có nêu rõ DoH/DoT/DoQ coverage? | Endpoint/proxy policy inventory |
-| **RCODE semantics** | NXDOMAIN vs NODATA vs SERVFAIL/timeout rõ? | Unit tests và lab responses |
-| **Baseline** | Theo asset/workload role, deployment cycle? | Baseline report and owner |
-| **Multi-signal detection** | DGA/tunneling hypotheses có correlation? | Labeled tests và review |
-| **Operational alerts** | Resolver outage có alert riêng security anomaly? | SRE test và dashboard |
-| **Policy bypass** | Thấy external DNS paths và direct IP flows? | CNI/firewall/EDR evidence |
-| **Collector health** | Mất log tạo cảnh báo coverage? | Synthetic event/loss test |
-| **Privacy** | Không lộ bí mật/PII vượt mục đích? | Access review và retention policy |
-| **Investigation playbook** | Có owner, source confidence và triage flow? | Case template |
-| **Block safeguards** | Có review và rollback cho domain shared/CDN? | Change approval + negative test |
-| **Maintenance** | CNI/DNS/EDR upgrades được regression test? | Versioned test history |
+| **Inventory** | Are resolvers/forwarders/DoH paths and scope mapped? | Architecture + asset list |
+| **Source instrumentation** | Are query/response event types logged accurately? | Test logs per sensor |
+| **Normalization** | Are QNAME/RCODE/QTYPE canonical with no double counting? | Parser tests and sample records |
+| **Timing** | Are event/ingest times and clock sync verified? | Lag/clock metrics |
+| **Device identity** | Is DHCP/VPN lease timeline resolution accurate? | Temporal mapping tests |
+| **Pod identity** | Are old flows prevented from attaching to reused Pod IPs? | Pod UID/history checks |
+| **Cache and forwarding** | Are cached queries and forwarder sources distinguished? | Resolver path test |
+| **Encrypted DNS** | Is DoH/DoT/DoQ coverage explicitly stated? | Endpoint/proxy policy inventory |
+| **RCODE semantics** | Are NXDOMAIN vs NODATA vs SERVFAIL/timeout clear? | Unit tests and lab responses |
+| **Baseline** | Scoped by asset/workload role and deployment cycles? | Baseline report and owner |
+| **Multi-signal detection** | Are DGA/tunneling hypotheses correlated? | Labeled tests and review |
+| **Operational alerts** | Do resolver outages alert separately from security anomalies? | SRE test and dashboard |
+| **Policy bypass** | Are external DNS paths and direct-IP flows visible? | CNI/firewall/EDR evidence |
+| **Collector health** | Does log loss trigger a coverage alert? | Synthetic event/loss test |
+| **Privacy** | Are secrets/PII prevented from excessive exposure? | Access review and retention policy |
+| **Investigation playbook** | Are owner, source confidence, and triage flow defined? | Case template |
+| **Block safeguards** | Do shared/CDN domains have review and rollback? | Change approval + negative test |
+| **Maintenance** | Are CNI/DNS/EDR upgrades regression-tested? | Versioned test history |
 
-### 19.5. Câu hỏi quyết định trước khi cho phép auto-block
+### 19.5. Decision Questions Before Allowing Auto-Block
 
-Trước khi một detector chuyển từ alert sang blocking, cần trả lời:
+Before moving a detector from alerting to blocking, answer:
 
-1. **False-positive impact** với payment, identity, DNS và cloud dependencies có đo được không?
-2. Rule dựa vào **nhiều tín hiệu** hay một entropy/TTL threshold yếu?
-3. Block ở **DNS resolver** có thể bị direct-IP/DoH bypass không?
-4. Domain là dedicated malicious host hay **shared public service**?
-5. Có change review, scope, TTL/exception, rollback và owner không?
-6. Nếu thu hồi quyền một endpoint, có giữ evidence và giảm ảnh hưởng business không?
+1. Is the **false-positive impact** on payments, identity, DNS, and cloud dependencies measurable?
+2. Does the rule rely on **multiple signals** or a single weak entropy/TTL threshold?
+3. Can a **DNS resolver** block be bypassed via direct IP or DoH?
+4. Is the domain a dedicated malicious host or a **shared public service**?
+5. Are change review, scope, TTL/exceptions, rollback, and an owner defined?
+6. When revoking an endpoint's access, is evidence preserved and business impact minimized?
 
-**Tự động hóa phản hồi cần độ tin cậy cao hơn tự động hóa quan sát.** Một alert có thể mang tính giả thuyết; một block có thể tác động lập tức tới khách hàng và hệ thống.
+**Automated response requires higher confidence than automated observation.** An alert can be a hypothesis; a block can immediately impact customers and systems.
 
-## 20. Câu hỏi tự kiểm tra kèm đáp án gợi ý
+## 20. Self-Check Questions with Suggested Answers
 
-**1. DNS telemetry giúp SOC làm điều gì mà flow logs IP/port không luôn làm được?**
+**1. What does DNS telemetry help the SOC accomplish that IP/port flow logs cannot always do?**
 
-Nó có thể cung cấp **QNAME/QTYPE/RCODE, answer và hành vi phân giải tên**, giúp xác định nguồn đang hỏi dịch vụ nào ở những điểm đo có quyền quan sát. Nhưng DNS query không chứng minh client đã kết nối thành công.
+It provides **QNAME/QTYPE/RCODE, answers, and name resolution behavior**, helping identify which services a source is asking about at authorized observation points. However, a DNS query does not prove the client connected successfully.
 
-**2. Vì sao không được coi số DNS queries bằng số lần truy cập website?**
+**2. Why must DNS query counts not be equated with website visits?**
 
-Vì OS/recursive caches, retries, prefetching và persistent HTTP connections tạo quan hệ không 1:1 giữa DNS và HTTP requests.
+Because OS/recursive caches, retries, prefetching, and persistent HTTP connections create a non-1:1 relationship between DNS lookups and HTTP requests.
 
-**3. Recursive resolver có luôn thấy địa chỉ của Pod/thiết bị gốc không?**
+**3. Does a recursive resolver always see the originating Pod/device address?**
 
-Không. NodeLocal cache, DNS forwarders, NAT hoặc VPN có thể khiến nó chỉ thấy source trung gian. Cần temporal mapping và sensors ở endpoint/host để quy nguồn.
+No. NodeLocal caches, DNS forwarders, NAT, or VPNs can make it see only an intermediate source. Temporal mapping and endpoint/host sensors are needed for attribution.
 
-**4. Một authoritative DNS server có xác định được user cuối chỉ từ source IP không?**
+**4. Can an authoritative DNS server identify the end user solely from source IP?**
 
-Không. Nó thường thấy recursive resolver làm client upstream; phải xem kiến trúc và logging trước khi quy kết.
+No. It normally sees upstream recursive resolvers as clients; architecture and logging must be examined before attributing.
 
-**5. NXDOMAIN khác NODATA như thế nào?**
+**5. How does NXDOMAIN differ from NODATA?**
 
-NXDOMAIN cho biết tên được hỏi không tồn tại theo response; NODATA là trường hợp **NOERROR nhưng không có record loại được hỏi**, dù tên có thể tồn tại.
+NXDOMAIN indicates the queried name does not exist according to the response; NODATA is a **NOERROR response containing no records of the requested type**, even though the name may exist.
 
-**6. SERVFAIL có tự chứng minh DNS poisoning không?**
+**6. Does SERVFAIL prove DNS poisoning on its own?**
 
-Không. Nó có thể do upstream errors, DNSSEC validation failures, cấu hình hoặc nhiều nguyên nhân khác; cần server/resolver logs.
+No. It can stem from upstream errors, DNSSEC validation failures, misconfigurations, or many other issues; server/resolver logs are required.
 
-**7. Một truy vấn DNS bị timeout có RCODE gì?**
+**7. What RCODE does a timed-out DNS query have?**
 
-Timeout không phải một RCODE server trả về. Nếu không có response, **response_rcode nên là unknown/missing**, không gán NXDOMAIN hoặc SERVFAIL.
+A timeout is not an RCODE returned by a server. Without a response, **response_rcode should be unknown/missing**, never NXDOMAIN or SERVFAIL.
 
-**8. DNSSEC bảo vệ điều gì và không bảo vệ điều gì?**
+**8. What does DNSSEC protect, and what does it not protect?**
 
-DNSSEC giúp xác thực tính toàn vẹn/nguồn của DNS data theo chain trust khi validation đúng; **không mã hóa QNAME**, không ngăn app gọi malicious domain đã được ký và không thay firewall.
+DNSSEC authenticates the integrity/origin of DNS data along a chain of trust when validated properly; **it does not encrypt QNAME**, does not stop apps from calling signed malicious domains, and does not replace a firewall.
 
-**9. DoH/DoT/DoQ ảnh hưởng telemetry ra sao?**
+**9. How do DoH/DoT/DoQ affect telemetry?**
 
-Chúng mã hóa DNS payload trên mạng, nên packet sensor không nằm ở endpoint giải mã không đọc được QNAME. Cần **endpoint/resolver telemetry** hoặc network metadata với limitations rõ ràng.
+They encrypt DNS payloads over the network, so packet sensors outside the decrypting endpoint cannot read QNAME. **Endpoint/resolver telemetry** or network metadata with clearly stated limitations is required.
 
-**10. Vì sao “không có DNS query tại enterprise resolver” không chứng minh endpoint không truy cập Internet?**
+**10. Why does “no DNS queries at the enterprise resolver” not prove an endpoint is not accessing the Internet?**
 
-Client có thể có cache, hosts entry, direct-IP connection, alternate resolver hoặc encrypted DNS path.
+The client may use caches, hosts entries, direct-IP connections, alternate resolvers, or encrypted DNS paths.
 
-**11. Tại sao TXT queries không tự là DNS tunneling?**
+**11. Why are TXT queries not automatically DNS tunneling?**
 
-TXT có nhiều use cases hợp lệ như SPF, DKIM, domain verification và ACME. Phải xem **volume, source role, name/answer patterns và process/application context**.
+TXT has many legitimate uses including SPF, DKIM, domain verification, and ACME. You must inspect **volume, source role, name/answer patterns, and process/application context**.
 
-**12. Shannon entropy cao ở nhãn DNS có đủ để kết luận DGA không?**
+**12. Is high Shannon entropy in a DNS label enough to conclude DGA?**
 
-Không. UUID, hashes, telemetry IDs và cache busting có thể entropy cao; DGA dạng từ điển có thể thấp. Entropy chỉ là một feature.
+No. UUIDs, hashes, telemetry IDs, and cache busting can have high entropy; dictionary-based DGAs can have low entropy. Entropy is only one feature.
 
-**13. Nếu một source có 1 NXDOMAIN trên 1 query, ratio 100% có đáng báo động hơn 800/1000 không?**
+**13. If a source has 1 NXDOMAIN out of 1 query, is a 100% ratio more alarming than 800/1000?**
 
-Không thể so theo ratio một mình; cần minimum sample size, absolute count, baseline và vai trò source.
+You cannot compare ratios alone; minimum sample size, absolute count, baseline, and source role are required.
 
-**14. Tại sao search suffix trong Kubernetes có thể gây nhiều NXDOMAIN?**
+**14. Why can search suffixes in Kubernetes generate many NXDOMAIN responses?**
 
-Resolver có thể thử tên rút gọn kết hợp các suffixes theo cấu hình/ndots. Những tên trung gian không tồn tại có thể tạo NXDOMAIN hợp lệ.
+Resolvers may try short names appended with configured suffixes per ndots rules. Nonexistent intermediate names legitimately produce NXDOMAIN.
 
-**15. Vì sao Pod IP phải được gắn với event time và UID?**
+**15. Why must Pod IPs be bound to event timestamps and UIDs?**
 
-Pod IP có thể tái sử dụng; truy vấn lịch sử theo IP hiện tại dễ gán sự kiện cho workload khác.
+Pod IPs are reused; querying historical logs by current IP easily attributes past activity to the wrong workload.
 
-**16. Một client hỏi A record, nhận hai public IP, nghĩa là cả hai đã được kết nối?**
+**16. If a client queries an A record and receives two public IPs, does that mean it connected to both?**
 
-Không. DNS answer chỉ cung cấp lựa chọn; client có thể chọn một IP, không dùng IP nào hoặc dùng proxy.
+No. A DNS answer only provides choices; the client might pick one IP, use neither, or go through a proxy.
 
-**17. Tại sao TTL thấp không đủ để kết luận fast-flux?**
+**17. Why is a low TTL insufficient to prove fast-flux?**
 
-CDN, failover và provider routing có thể dùng TTL ngắn; TTL nhìn qua cache có thể đã giảm. Cần historical answers, provider/context và network evidence.
+CDNs, failover, and provider routing use short TTLs; TTLs seen through caches also count down. Historical answers, provider context, and network evidence are needed.
 
-**18. “Periodic query mỗi 60 giây” có phải C2 chắc chắn?**
+**18. Is a “periodic query every 60 seconds” definitely a C2 beacon?**
 
-Không. Health checks và monitoring agents cũng tuần hoàn; phải ghép domain prevalence, process, destination và asset role.
+No. Health checks and monitoring agents are also periodic; combine domain prevalence, process, destination, and asset role.
 
-**19. Kết quả NOERROR có nghĩa application request thành công không?**
+**19. Does a NOERROR result mean the application request succeeded?**
 
-Không. HTTP/TLS/network policy/app authorization có thể vẫn thất bại.
+No. HTTP/TLS/network policies/application authorization can still fail.
 
-**20. Khi phản hồi DNS trả IP không mong đợi, cần xác minh gì?**
+**20. When a DNS response returns an unexpected IP, what must be verified?**
 
-Resolver viewpoint, split DNS/private zone, cloud DNS change history, CDN/provider, DNSSEC/trust và TLS destination identity. Không kết luận hijack chỉ từ một IP khác.
+Resolver viewpoint, split DNS/private zones, cloud DNS change history, CDN/provider behavior, DNSSEC/trust, and TLS destination identity. Never conclude hijacking from a single changed IP.
 
-**21. Vì sao không tách registered domain bằng hai labels cuối của QNAME?**
+**21. Why should registered domains not be extracted using the last two QNAME labels?**
 
-Public suffixes có thể nhiều nhãn và private/internal zones có quy tắc riêng. Cần Public Suffix List hoặc bộ zone phù hợp.
+Public suffixes can contain multiple labels and private/internal zones follow separate rules. Use the Public Suffix List or an appropriate zone registry.
 
-**22. RCODE NXDOMAIN cao trên nhiều Pods sau rollout hướng tới giả thuyết gì?**
+**22. What hypothesis is suggested by high NXDOMAIN RCODEs across many Pods right after a rollout?**
 
-Có thể do service name/config sai, DNS search expansion hoặc upstream issue; phải xem Deployment/Pod UID, resolver logs và app traces trước khi suy ra DGA.
+Possible misconfigured service name, DNS search expansion, or upstream issue; inspect Deployment/Pod UIDs, resolver logs, and app traces before assuming DGA.
 
-**23. Vì sao một DNS transaction có thể tạo nhiều log records?**
+**23. Why can a single DNS transaction generate multiple log records?**
 
-Vì endpoint, network sensor, resolver query và response logging cùng quan sát; cần event_type/observation_point và dedup/correlation.
+Because endpoints, network sensors, resolver query logs, and response logs may all observe it; record event_type/observation_point and apply deduplication/correlation.
 
-**24. Có thể dùng DNS transaction ID một mình làm global event key không?**
+**24. Can the DNS transaction ID alone serve as a global event key?**
 
-Không. DNS ID là trường ngắn trong ngữ cảnh kết nối/transaction; retries và nhiều clients có thể trùng. Dùng sensor, tuples, QNAME/QTYPE và time window phù hợp.
+No. The DNS ID is a short field scoped to a connection/transaction; retries and multiple clients collide. Combine sensor, tuples, QNAME/QTYPE, and an appropriate time window.
 
-**25. Thế nào là một alert DNS có thể hành động?**
+**25. What makes a DNS alert actionable?**
 
-Nó có **source identity/confidence, time, QNAME group, RCODE/metrics, baseline, rule ID, correlation, business owner và điều chưa biết**, kèm hướng triage/rollback phù hợp.
+It provides **source identity/confidence, timestamp, QNAME group, RCODE/metrics, baseline, rule ID, correlations, business owner, and unknowns**, along with triage/rollback guidance.
 
-**26. Vì sao không nên block một CDN IP chỉ vì một domain dưới đó đáng ngờ?**
+**26. Why should you avoid blocking a CDN IP solely because one domain behind it is suspicious?**
 
-IP có thể được dùng chung cho nhiều dịch vụ hợp lệ; block rộng có thể gây outage. Cần đánh giá **host/service-specific policy, provider context và scope**.
+The IP may host many legitimate services; broad blocking risks outages. Evaluate **host/service-specific policies, provider context, and scope**.
 
-**27. Flow DNS ngoài policy khác điều tra exfiltration như thế nào?**
+**27. How does an out-of-policy DNS flow differ from an exfiltration investigation?**
 
-Flow ngoài policy có thể chứng minh **vi phạm đường kết nối** khi attribution/enforcement đáng tin; chứng minh **dữ liệu bị lấy cắp** đòi hỏi thêm data access/application audit, DLP, content evidence và timeline.
+An out-of-policy flow can demonstrate a **connection-path policy violation** when attribution/enforcement is reliable; proving **data theft** requires data access/application audits, DLP, content evidence, and timelines.
 
-**28. Tại sao cần metrics collector health bên cạnh DNS QPS?**
+**28. Why are collector health metrics needed alongside DNS QPS?**
 
-QPS có thể về 0 do sensor/log export ngừng, không phải vì clients không query. Heartbeat, loss rate và independent activity giúp phát hiện coverage gap.
+QPS can drop to zero because the sensor or log exporter stopped, not because clients stopped querying. Heartbeats, loss rates, and independent activity expose coverage gaps.
 
-**29. DNS logs có phải dữ liệu phi cá nhân mặc định không?**
+**29. Are DNS logs inherently non-personal data?**
 
-Không. QNAME/source identity có thể tiết lộ hành vi và identifiers; cần data minimization, access control, retention và privacy review.
+No. QNAMEs and source identities can reveal user behavior and identifiers; apply data minimization, access control, retention limits, and privacy reviews.
 
-**30. Khi nào DNS anomaly detection được coi là hoàn chỉnh?**
+**30. When is DNS anomaly detection considered complete?**
 
-Khi có **phạm vi cảm biến và điểm mù rõ, schema đúng, identity theo thời điểm, baseline theo nguồn, detector được test, SOC/SRE runbook, telemetry health, privacy và bằng chứng hậu kiểm**. Không chỉ vì dashboard có biểu đồ NXDOMAIN.
+When it has **clear sensor scope and blind spots, proper schemas, time-aware identity, role-based baselines, tested detectors, SOC/SRE runbooks, telemetry health monitoring, privacy controls, and post-incident validation**—not merely a dashboard chart of NXDOMAIN counts.
 
-## 21. Những hiểu lầm phổ biến
+## 21. Common Misconceptions
 
-| Hiểu lầm | Cách hiểu đúng |
+| Misconception | Correct Understanding |
 | --- | --- |
-| “Mọi network connection phải có một DNS query ngay trước đó.” | Cache, proxy, hosts, direct IP và connection reuse có thể không tạo query mới. |
-| “Resolver thấy query nghĩa user đã mở website.” | Lookup không chứng minh kết nối hoặc hành động app. |
-| “Một query DNS là một network request.” | Các tầng cache và transaction logging làm mối quan hệ khác nhau. |
-| “NXDOMAIN luôn do malware.” | Gõ sai tên, search suffix, deploy hoặc cấu hình có thể tạo NXDOMAIN. |
-| “NXDOMAIN và SERVFAIL giống nhau.” | Một bên là name error; một bên là server không xử lý thành công. |
-| “No answer nghĩa là NXDOMAIN.” | NOERROR/NODATA, timeout, SERVFAIL là những trường hợp khác. |
-| “DNS response NOERROR nghĩa HTTP success.” | DNS và ứng dụng là hai lớp độc lập. |
-| “TXT record là dấu hiệu DNS tunneling.” | TXT có nhiều ứng dụng hợp lệ, cần kết hợp tín hiệu. |
-| “Entropy cao chứng minh DGA.” | UUID/hashes/telemetry cũng entropy cao; một số DGA dùng từ điển. |
-| “Entropy thấp loại trừ DGA.” | Thuật toán tên theo từ điển/kiểu có cấu trúc có thể entropy thấp. |
-| “Một truy vấn định kỳ là beacon độc hại.” | Health checks, agents và scheduling có thể rất đều. |
-| “TTL thấp chứng minh fast flux.” | CDN, caching và failover cũng có TTL ngắn. |
-| “Đổi DNS answer là DNS hijack.” | Region/CDN/private zones và DNS changes hợp lệ có thể đổi answers. |
-| “DNSSEC làm DNS traffic bí mật.” | DNSSEC xác thực dữ liệu, không mã hóa QNAME. |
-| “Domain có DNSSEC là chắc chắn an toàn.” | Domain độc hại vẫn có thể được ký hợp lệ. |
-| “Có DoH nghĩa browser đang cố bypass.” | Managed/approved DoH có thể là cấu hình bảo mật hợp lệ. |
-| “Mọi HTTPS tới resolver provider đều là DoH.” | Endpoint có thể cung cấp nhiều services; cần protocol/device context. |
-| “Chặn UDP/53 sẽ chặn mọi DNS.” | Còn TCP/53, DoT, DoH, DoQ, cache, proxy và app-specific paths. |
-| “Một sensor mạng đọc được mọi QNAME.” | Encrypted DNS, interface selection, NAT và sampling tạo điểm mù. |
-| “Authoritative source IP là IP người dùng cuối.” | Thường là resolver/forwarder trung gian. |
-| “Một Pod IP luôn xác định cùng workload.” | Pod IP có thể đổi/tái sử dụng, cần UID và thời gian. |
-| “Process name trong EDR luôn đủ quy kết.” | Process ID/name có thể tái dùng hoặc không đầy đủ; cần lineage/timestamps. |
-| “Cloud DNS logs tự biết Kubernetes service account.” | Chỉ khi có nguồn enrichment/tính năng phù hợp; nhiều trường hợp chỉ có IP/VPC. |
-| “Dùng hai labels cuối là registered domain.” | Public suffix có thể phức tạp; private zones có rules riêng. |
-| “Tỷ lệ NXDOMAIN 100% với 1 query rất nguy hiểm.” | Mẫu quá nhỏ; phải xét count và baseline. |
-| “Cài query logger là detector tự biết chủ thể gốc.” | Forwarder/NAT/NodeLocal có thể che nguồn; cần identity history. |
-| “Không có alert là không có suspicious DNS.” | Sensor có thể không phủ hoặc mất dữ liệu; unknown không bằng safe. |
-| “Không thấy DNS query nghĩa source không ra Internet.” | Direct IP/caches/alternate encrypted DNS có thể nằm ngoài view. |
-| “Block ở DNS đủ ngăn mọi egress.” | Client có thể gọi IP trực tiếp; firewall/proxy vẫn cần. |
-| “Một parent domain lạ luôn phải block toàn tổ chức.” | Có thể là vendor legitimate hoặc shared infrastructure; cần owner/approval. |
-| “DNS telemetry có thể chứng minh dữ liệu đã bị đánh cắp.” | Chỉ dấu hiệu; cần application/endpoint data evidence và incident analysis. |
-| “Log càng nhiều raw payload càng tốt.” | DNS names có thể lộ identifiers/secrets; cần privacy/retention. |
-| “SIEM đã ingest log là data không thể thiếu.” | Schema errors, lag, dropped events và source outages vẫn xảy ra. |
-| “Cứ tăng threshold là giải quyết false positives.” | Cần sửa attribution, normalize, baseline và use-case logic trước. |
-| “Thêm auto-block cho mọi anomaly là Zero Trust.” | Chặn sai gây outage; cần confidence, policy scope và rollback. |
+| “Every network connection must be preceded by a fresh DNS query.” | Caches, proxies, hosts files, direct IPs, and connection reuse may generate no new query. |
+| “Resolver saw a query, so the user opened the website.” | A lookup does not prove a connection or application action. |
+| “One DNS query equals one network request.” | Caching layers and transaction logging create different counts. |
+| “NXDOMAIN always means malware.” | Typos, search suffixes, deployments, or misconfigurations also produce NXDOMAIN. |
+| “NXDOMAIN and SERVFAIL are the same.” | One is a name error; the other means the server failed to process the query. |
+| “No answer means NXDOMAIN.” | NOERROR/NODATA, timeout, and SERVFAIL are distinct cases. |
+| “NOERROR DNS response means HTTP success.” | DNS and application protocols are independent layers. |
+| “TXT records mean DNS tunneling.” | TXT has many legitimate uses and requires multi-signal analysis. |
+| “High entropy proves DGA.” | UUIDs/hashes/telemetry also have high entropy; some DGAs use dictionaries. |
+| “Low entropy rules out DGA.” | Dictionary-based or structured name algorithms can have low entropy. |
+| “A periodic query is a malicious beacon.” | Health checks, agents, and scheduled jobs can be highly regular. |
+| “Low TTL proves fast flux.” | CDNs, caching, and failover also exhibit short TTLs. |
+| “Changed DNS answer means DNS hijacking.” | Regions/CDNs/private zones and legitimate DNS updates change answers. |
+| “DNSSEC makes DNS traffic confidential.” | DNSSEC authenticates data; it does not encrypt QNAME. |
+| “A DNSSEC-signed domain is guaranteed safe.” | Malicious domains can still be validly signed. |
+| “DoH usage means the browser is trying to bypass controls.” | Managed/approved DoH can be an intentional security configuration. |
+| “All HTTPS to a resolver provider is DoH.” | Endpoints may host multiple services; protocol/device context is needed. |
+| “Blocking UDP/53 blocks all DNS.” | TCP/53, DoT, DoH, DoQ, caches, proxies, and app-specific paths remain. |
+| “A network sensor reads every QNAME.” | Encrypted DNS, interface selection, NAT, and sampling create blind spots. |
+| “Authoritative source IP is the end user's IP.” | It is usually an intermediate resolver/forwarder. |
+| “A Pod IP always identifies the same workload.” | Pod IPs rotate and get reused; UID and timestamps are needed. |
+| “EDR process name is always sufficient for attribution.” | Process IDs/names can be reused or incomplete; lineage/timestamps are needed. |
+| “Cloud DNS logs automatically know the Kubernetes service account.” | Only with specific enrichment/features; many logs show only IP/VPC. |
+| “The last two labels are the registered domain.” | Public suffixes can be multi-label; private zones have separate rules. |
+| “A 100% NXDOMAIN ratio on 1 query is critical.” | Sample size is too small; consider count and baseline. |
+| “Installing a query logger makes the originating actor obvious.” | Forwarders/NAT/NodeLocal can obscure sources; identity history is required. |
+| “No alerts means no suspicious DNS.” | Sensors may lack coverage or drop data; unknown does not equal safe. |
+| “No DNS query seen means the source isn't reaching the Internet.” | Direct IP/caches/alternate encrypted DNS may lie outside visibility. |
+| “Blocking at DNS prevents all egress.” | Clients can connect directly by IP; firewalls/proxies remain necessary. |
+| “Any unfamiliar parent domain should be blocked org-wide.” | It may be a legitimate vendor or shared infrastructure; owner/approval is required. |
+| “DNS telemetry proves data was stolen.” | It is only an indicator; app/endpoint data evidence and incident analysis are needed. |
+| “Logging as much raw payload as possible is always better.” | DNS names can expose identifiers/secrets; privacy and retention matter. |
+| “Once SIEM ingests logs, data cannot be missing.” | Schema errors, lag, dropped events, and source outages still occur. |
+| “Just raising thresholds solves false positives.” | Fix attribution, normalization, baselines, and use-case logic first. |
+| “Adding auto-block to every anomaly is Zero Trust.” | Misblocking causes outages; confidence, policy scope, and rollback are required. |
 
-## 22. Tổng kết
+## 22. Summary
 
-**DNS telemetry cho phát hiện truy vấn bất thường** mang lại góc nhìn quan trọng vào **hành vi phân giải tên của thiết bị, ứng dụng và workload**. Nhưng một tên được hỏi **không tự chứng minh** một kết nối đã xảy ra; một NXDOMAIN **không tự chứng minh** DGA; một nhãn entropy cao **không tự chứng minh** tunneling hoặc thất thoát dữ liệu.
+**DNS telemetry for anomalous query detection** provides critical visibility into the **name-resolution behavior of devices, applications, and workloads**. However, a queried name **does not prove** a connection occurred; an NXDOMAIN **does not prove** DGA; a high-entropy label **does not prove** tunneling or data loss.
 
-Một hệ thống có giá trị cần:
+An effective system requires:
 
-1. **Hiểu luồng phân giải và cache:** stub, NodeLocal, recursive, forwarder, authoritative, DNSSEC và encrypted DNS có điểm quan sát khác nhau.
-2. **Thu đúng dữ liệu:** QNAME/QTYPE/RCODE, answer/TTL, client/resolver identity, timestamps, event type, policy action và sensor health khi có.
-3. **Gắn identity theo thời gian:** DHCP, VPN, Pod UID, NAT/forwarder và endpoint process; không quy từ current IP hay user chưa được xác minh.
-4. **Chuẩn hóa/correlation cẩn thận:** tránh đếm đôi query/response, phân biệt NXDOMAIN/NODATA/SERVFAIL/timeout và ghi rõ source confidence.
-5. **Baseline theo workload/role:** query volume, unique names, NXDOMAIN, QTYPE, entropy, periodicity và answer changes phải được đặt vào context.
-6. **Detector nhiều tín hiệu:** DGA-like, DNS tunneling candidate, suspicious beacon, resolver bypass và answer drift phải có điều kiện, giới hạn và test.
-7. **Kết hợp mạng và ứng dụng:** DNS + firewall/CNI flows + proxy/TLS + EDR + cloud/IAM + app/data audit giúp phân biệt nghi vấn với bằng chứng.
-8. **Giữ khả năng vận hành:** resolver SLO, pipeline health, alerts có owner, false-positive feedback, privacy, retention và kiểm thử định kỳ.
-9. **Phản hồi theo mức tin cậy:** không tự động cô lập thiết bị chỉ từ một QTYPE/entropy; tách DNS health issue khỏi security incident.
+1. **Understanding resolution flows and caching:** stub, NodeLocal, recursive, forwarder, authoritative, DNSSEC, and encrypted DNS have distinct observation points.
+2. **Collecting the right data:** QNAME/QTYPE/RCODE, answers/TTL, client/resolver identity, timestamps, event type, policy action, and sensor health where available.
+3. **Time-aware identity attribution:** DHCP, VPN, Pod UID, NAT/forwarders, and endpoint processes; never attribute from current IP or unverified user guesses.
+4. **Careful normalization/correlation:** avoid double-counting queries/responses, distinguish NXDOMAIN/NODATA/SERVFAIL/timeout, and record source confidence.
+5. **Role/workload-based baselines:** query volume, unique names, NXDOMAIN, QTYPE, entropy, periodicity, and answer changes must be contextualized.
+6. **Multi-signal detectors:** DGA-like, DNS tunneling candidate, suspicious beacon, resolver bypass, and answer drift detectors require clear conditions, bounds, and tests.
+7. **Combining network and application layers:** DNS + firewall/CNI flows + proxy/TLS + EDR + cloud/IAM + app/data auditing distinguish suspicion from proof.
+8. **Maintaining operability:** resolver SLOs, pipeline health, owner-assigned alerts, false-positive feedback, privacy, retention, and periodic testing.
+9. **Confidence-calibrated response:** never auto-isolate devices from a single QTYPE or entropy score; separate DNS health issues from security incidents.
 
-Trong học phần **SECURITY_NETWORK_SECURITY**, DNS telemetry là cầu nối giữa **bảo vệ DNS, IDS/IPS/NDR, network segmentation, kiểm soát egress, VPN, cloud/Kubernetes, xác thực dịch vụ và ứng phó xâm nhập**. Chất lượng của một chương trình DNS monitoring không được đo bằng **số lượng log thu thập**, mà bằng **khả năng trả lời có bằng chứng: ai hỏi tên nào, ở đâu, lúc nào, có điều gì khác thường, và còn thiếu dữ liệu gì để hành động an toàn**.
+Within the **SECURITY_NETWORK_SECURITY** module, DNS telemetry bridges **DNS protection, IDS/IPS/NDR, network segmentation, egress control, VPNs, cloud/Kubernetes, service authentication, and intrusion response**. The quality of a DNS monitoring program is measured not by the **volume of logs collected**, but by its **ability to answer with evidence: who asked for what name, where, when, what was unusual, and what data is still missing to act safely**.
 
-### Tài liệu tham khảo và hướng đọc thêm
+### References and Further Reading
 
-- **RFC 1034 — Domain Names: Concepts and Facilities:** kiến trúc tên miền, các thành phần và phân giải.
-- **RFC 1035 — Domain Names: Implementation and Specification:** DNS message sections, header/flags, questions và resource records.
+- **RFC 1034 — Domain Names: Concepts and Facilities:** domain architecture, components, and resolution.
+- **RFC 1035 — Domain Names: Implementation and Specification:** DNS message sections, header/flags, questions, and resource records.
 - **RFC 2308 — Negative Caching of DNS Queries (DNS NCACHE):** negative caching, NXDOMAIN/NODATA considerations.
-- **RFC 8499 — DNS Terminology:** thuật ngữ resolver, authoritative, cache, delegation và DNS response.
-- **RFC 6891 — Extension Mechanisms for DNS (EDNS(0)):** DNS extensions và OPT pseudo-RR.
-- **RFC 4033, RFC 4034, RFC 4035 — DNS Security Extensions:** DNSSEC concepts, resource records và protocol validation.
-- **RFC 7858 — Specification for DNS over Transport Layer Security (TLS):** DoT và trust requirements.
-- **RFC 8484 — DNS Queries over HTTPS (DoH):** DNS mapping vào HTTPS, visibility/trust considerations.
+- **RFC 8499 — DNS Terminology:** resolver, authoritative, cache, delegation, and DNS response terminology.
+- **RFC 6891 — Extension Mechanisms for DNS (EDNS(0)):** DNS extensions and OPT pseudo-RR.
+- **RFC 4033, RFC 4034, RFC 4035 — DNS Security Extensions:** DNSSEC concepts, resource records, and protocol validation.
+- **RFC 7858 — Specification for DNS over Transport Layer Security (TLS):** DoT and trust requirements.
+- **RFC 8484 — DNS Queries over HTTPS (DoH):** DNS mapping over HTTPS, visibility/trust considerations.
 - **RFC 9250 — DNS over Dedicated QUIC Connections:** DoQ transport.
-- **RFC 9460 — Service Binding and Parameter Specification via the DNS (SVCB and HTTPS RRs):** loại record mới ảnh hưởng query distributions.
-- **RFC 8767 — Serving Stale Data to Improve DNS Resiliency:** stale cache responses và availability.
-- **RFC 6761 — Special-Use Domain Names:** các tên dành cho mục đích đặc biệt, ví dụ .invalid.
-- **RFC 2606 — Reserved Top Level DNS Names:** .example và các tên dùng cho tài liệu.
-- **RFC 5737 — IPv4 Address Blocks Reserved for Documentation:** IP addresses minh họa trong bài.
-- **MITRE ATT&CK — T1071.004 Application Layer Protocol: DNS, T1568.002 Domain Generation Algorithms:** tham khảo ý tưởng phát hiện, không thay bằng chứng điều tra.
-- **NIST SP 800-61 — Computer Security Incident Handling:** quy trình nhận diện, phân tích, ứng phó và lessons learned; đối chiếu bản hiện hành khi triển khai.
-- **NIST SP 800-207 — Zero Trust Architecture:** sử dụng tín hiệu mạng/danh tính và policy để giảm quyền truy cập theo tài nguyên.
-- **OWASP SSRF Prevention Cheat Sheet:** DNS resolution, URL allowlisting và kiểm soát luồng yêu cầu ra ngoài.
-- **Kubernetes Documentation — DNS for Services and Pods, CoreDNS, Pod Lifecycle:** resolver configuration, search domains và mapping Pod identity.
-- **BIND 9 / Unbound / PowerDNS Recursor / CoreDNS documentation:** query logging, dnstap, metrics, cache/forwarding và giới hạn dữ liệu theo phiên bản.
-- **AWS Route 53 Resolver Query Logging, Azure DNS và Google Cloud DNS logging documentation:** cloud DNS fields, phạm vi ghi log, identity và retention theo provider.
-- **OpenTelemetry và SIEM/NDR/EDR documentation của hệ thống đang triển khai:** pipelines, schema, entity correlation và sensor health.
-- **Public Suffix List/IDNA specifications và tài liệu thư viện parser được sử dụng:** phân nhóm registered domain và chuẩn hóa DNS names.
+- **RFC 9460 — Service Binding and Parameter Specification via the DNS (SVCB and HTTPS RRs):** newer record types affecting query distributions.
+- **RFC 8767 — Serving Stale Data to Improve DNS Resiliency:** stale cache responses and availability.
+- **RFC 6761 — Special-Use Domain Names:** special-purpose names such as .invalid.
+- **RFC 2606 — Reserved Top Level DNS Names:** .example and documentation names.
+- **RFC 5737 — IPv4 Address Blocks Reserved for Documentation:** illustrative IP addresses used in this lesson.
+- **MITRE ATT&CK — T1071.004 Application Layer Protocol: DNS, T1568.002 Domain Generation Algorithms:** detection concepts, not a substitute for investigative evidence.
+- **NIST SP 800-61 — Computer Security Incident Handling:** detection, analysis, response, and lessons learned workflows; consult current revisions when implementing.
+- **NIST SP 800-207 — Zero Trust Architecture:** leveraging network/identity signals and policy to minimize resource access.
+- **OWASP SSRF Prevention Cheat Sheet:** DNS resolution, URL allowlisting, and outbound request controls.
+- **Kubernetes Documentation — DNS for Services and Pods, CoreDNS, Pod Lifecycle:** resolver configuration, search domains, and Pod identity mapping.
+- **BIND 9 / Unbound / PowerDNS Recursor / CoreDNS documentation:** query logging, dnstap, metrics, caching/forwarding, and version-specific data limits.
+- **AWS Route 53 Resolver Query Logging, Azure DNS, and Google Cloud DNS logging documentation:** cloud DNS fields, logging scope, identity, and retention per provider.
+- **OpenTelemetry and SIEM/NDR/EDR documentation for deployed systems:** pipelines, schemas, entity correlation, and sensor health.
+- **Public Suffix List/IDNA specifications and parser library documentation:** registered domain grouping and DNS name normalization.

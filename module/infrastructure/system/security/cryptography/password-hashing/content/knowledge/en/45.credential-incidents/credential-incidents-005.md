@@ -1,73 +1,73 @@
-# Rotate secret liên quan
+# Rotating related secrets
 
-Khi xảy ra sự cố credential, việc thay một secret có thể chặn kẻ tấn công tiếp tục sử dụng quyền truy cập đã lấy được. Tuy nhiên, hệ thống xác thực thường có nhiều loại bí mật cùng tham gia vào một luồng: pepper dùng với password hash, khóa ký token, khóa mã hóa dữ liệu, mật khẩu tài khoản dịch vụ, API key và thông tin đăng nhập của nhà cung cấp định danh. Mỗi loại có cách thay thế và phạm vi ảnh hưởng khác nhau.
+When a credential incident occurs, replacing a secret can stop an attacker from continuing to use stolen access. However, authentication systems often involve multiple types of secrets in a single flow: peppers used with password hashes, token signing keys, data encryption keys, service account passwords, API keys, and identity provider credentials. Each type has different replacement procedures and blast radii.
 
-Một đợt rotation hiệu quả cần xác định secret nào đã bị lộ, những dịch vụ nào đang dùng nó, cách đưa giá trị mới vào hệ thống, thời điểm thu hồi giá trị cũ và cách kiểm chứng sau thay đổi. Nếu chỉ tạo secret mới mà không vô hiệu hóa phiên, token hoặc bản sao cũ, quyền truy cập của kẻ tấn công vẫn có thể tồn tại.
+An effective rotation must identify which secret was exposed, which services use it, how to introduce the new value into the system, when to revoke the old value, and how to verify after the change. Creating a new secret without invalidating sessions, tokens, or old copies can allow attacker access to persist.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt password hash, salt, pepper, khóa mã hóa, khóa ký và credential của dịch vụ.
-- Xác định secret nào cần rotate trong một sự cố credential và đánh giá tác động của việc lộ secret.
-- Lập kế hoạch thay thế secret có phiên bản, triển khai giá trị mới và thu hồi giá trị cũ.
-- Xử lý riêng việc xoay pepper, khóa mã hóa, khóa ký token, database credential và API key.
-- Vô hiệu hóa session, refresh token và reset token có nguy cơ bị chiếm dụng.
-- Kiểm tra việc rotation đã hoàn tất ở mọi consumer, môi trường, replica và bản sao lưu có liên quan.
+- Distinguish password hashes, salts, peppers, encryption keys, signing keys, and service credentials.
+- Identify which secrets need rotation during a credential incident and assess the impact of secret exposure.
+- Plan versioned secret replacement, roll out new values, and revoke old values.
+- Handle rotations separately for peppers, encryption keys, token signing keys, database credentials, and API keys.
+- Invalidate sessions, refresh tokens, and reset tokens at risk of abuse.
+- Verify that rotation is complete across all relevant consumers, environments, replicas, and backups.
 
-## Phân biệt các loại dữ liệu xác thực
+## Distinguishing authentication data types
 
-Trước khi rotate, cần xác định chính xác thứ gì đang bị lộ. Từ “credential” thường được dùng chung cho nhiều loại dữ liệu, nhưng cách xử lý chúng không giống nhau.
+Before rotating, determine precisely what was exposed. The word "credential" is often used loosely for many data types, yet their handling differs significantly.
 
-| Thành phần | Vai trò | Khi bị lộ cần làm gì? |
+| Component | Role | What to do when exposed? |
 |---|---|---|
-| Mật khẩu người dùng | Bí mật người dùng dùng để chứng minh danh tính | Yêu cầu đổi mật khẩu hoặc reset theo phạm vi và mức độ ảnh hưởng |
-| Password hash | Giá trị xác minh một chiều được lưu trong cơ sở dữ liệu | Bảo vệ bản sao, đánh giá nguy cơ dò đoán ngoại tuyến; nâng cấp hash khi có mật khẩu rõ hoặc khi người dùng đặt lại |
-| Salt | Giá trị ngẫu nhiên riêng cho từng password hash | Không cần giữ bí mật hoặc rotate như secret; tạo salt mới khi tạo hash mới |
-| Pepper | Bí mật dùng bổ sung cho password hashing | Rotate khóa pepper; đánh giá việc reset mật khẩu vì hash cũ không thể chuyển sang pepper mới nếu không có mật khẩu gốc |
-| Session cookie hoặc access token | Bằng chứng phiên đăng nhập đã được cấp | Thu hồi session/token hoặc đổi khóa ký tùy loại token |
-| Refresh token | Bí mật dùng cấp access token mới | Revoke token và token family liên quan; yêu cầu xác thực lại khi cần |
-| Reset token, recovery code | Bí mật cho phép khôi phục hoặc thay đổi thông tin xác thực | Vô hiệu hóa token/code có thể bị lộ và phát hành lại qua kênh đã xác minh |
-| Khóa ký | Tạo hoặc xác minh chữ ký token, assertion hoặc thông điệp | Thay khóa, cập nhật verifier và xử lý chữ ký được tạo bằng khóa cũ |
-| Khóa mã hóa | Bảo vệ dữ liệu có thể giải mã | Thay khóa và re-encrypt dữ liệu hoặc rewrap khóa dữ liệu tùy kiến trúc |
-| Database/service credential | Cho phép ứng dụng truy cập hệ thống khác | Cấp credential mới, chuyển consumer, xác minh rồi thu hồi credential cũ |
-| API key/OAuth client secret | Cho phép ứng dụng gọi API hoặc nhận token | Tạo key/secret mới, cập nhật client, kiểm tra lưu lượng và revoke giá trị cũ |
-| Private key chứng thư | Xác thực máy chủ hoặc workload | Cấp chứng thư mới, triển khai chuỗi tin cậy và thu hồi chứng thư cũ theo khả năng của hệ thống |
+| User password | Secret users provide to prove identity | Require password change or reset based on scope and impact severity |
+| Password hash | One-way verification value stored in the database | Protect copies, assess offline guessing risk; upgrade hash when plaintext is available or when user resets |
+| Salt | Unique random value per password hash | Does not need to be kept secret or rotated like a secret; generate a new salt when creating a new hash |
+| Pepper | Additional secret used for password hashing | Rotate pepper key; evaluate password resets because old hashes cannot migrate to the new pepper without the original password |
+| Session cookie or access token | Proof of an already-issued login session | Revoke sessions/tokens or rotate signing keys depending on token type |
+| Refresh token | Secret used to mint new access tokens | Revoke token and related token family; require re-authentication when needed |
+| Reset token, recovery code | Secret enabling credential recovery or change | Invalidate potentially exposed tokens/codes and reissue via verified channels |
+| Signing key | Signs or verifies token, assertion, or message signatures | Replace key, update verifiers, and address signatures created with the old key |
+| Encryption key | Protects decryptable data | Rotate key and re-encrypt data or rewrap data keys depending on architecture |
+| Database/service credential | Allows an application to access another system | Provision new credential, migrate consumers, verify, then revoke old credential |
+| API key / OAuth client secret | Allows an application to call APIs or obtain tokens | Generate new key/secret, update clients, check traffic, and revoke old value |
+| Certificate private key | Authenticates a host or workload | Issue new certificate, deploy trust chain, and revoke old certificate per system capabilities |
 
-Password hash không phải mật khẩu có thể giải mã. Việc có hash không đồng nghĩa kẻ tấn công đã biết mật khẩu, nhưng hash bị đánh cắp có thể được dùng để thử đoán ngoại tuyến. Nếu kẻ tấn công có cả hash lẫn pepper, lợi ích bảo vệ bổ sung của pepper đã mất đối với bản sao dữ liệu đó.
+A password hash is not a decryptable password. Possessing a hash does not mean the attacker knows the password, but stolen hashes can be used for offline guessing. If an attacker holds both the hash and the pepper, the extra protection of the pepper is lost for that copy of the data.
 
-## Password hash, salt và pepper: điều gì có thể rotate?
+## Password hashes, salts, and peppers: what can be rotated?
 
-### Password hash không thể được rotate như một khóa
+### Password hashes cannot be rotated like a key
 
-Password hashing là phép biến đổi một chiều. Khi chỉ có hash cũ, ứng dụng không thể tính ra hash mới bằng cách thay salt, đổi thuật toán hoặc dùng pepper mới. Ứng dụng cần mật khẩu gốc để tạo hash mới.
+Password hashing is a one-way transformation. Given only an old hash, an application cannot compute a new hash by changing the salt, switching algorithms, or applying a new pepper. The application needs the original password to compute a new hash.
 
-Có hai thời điểm hợp lệ để nâng cấp password hash:
+There are two legitimate moments to upgrade a password hash:
 
-- Khi người dùng đăng nhập thành công: ứng dụng xác minh mật khẩu với hash cũ, sau đó tạo hash mới theo thuật toán và profile hiện tại bằng salt ngẫu nhiên mới.
-- Khi người dùng đặt lại mật khẩu: ứng dụng tạo hash mới từ mật khẩu mới và salt mới.
+- When a user logs in successfully: the application verifies the password against the old hash, then computes a new hash under the current algorithm and profile with a fresh random salt.
+- When a user resets their password: the application computes a new hash from the new password and a new salt.
 
-Nếu không có mật khẩu gốc, không thể chuyển đổi an toàn hash cũ sang một hash mới chỉ từ dữ liệu đã lưu.
+Without the original password, an old hash cannot be safely converted into a new hash from stored data alone.
 
-### Salt không phải secret
+### Salts are not secrets
 
-Salt là giá trị ngẫu nhiên, duy nhất cho từng bản ghi password hash. Salt được lưu cùng hash để ngăn các tài khoản có cùng mật khẩu tạo ra cùng một kết quả và làm giảm hiệu quả của bảng tra cứu có sẵn.
+A salt is a random value unique to each password hash record. Salts are stored alongside hashes to prevent accounts with identical passwords from producing identical outputs and to reduce the effectiveness of precomputed lookup tables.
 
-Salt không cần rotate vì bị lộ. Khi tạo password hash mới, thư viện KDF sẽ sinh salt mới hoặc nhận salt ngẫu nhiên do ứng dụng cung cấp theo API của thư viện. Không dùng một salt chung cho toàn hệ thống và không dùng salt thay cho pepper.
+Salts do not need to be rotated because of exposure. When creating a new password hash, the KDF library generates a new salt or accepts a random salt supplied by the application per the library API. Do not share one salt system-wide and do not use a salt as a substitute for a pepper.
 
-### Pepper là secret và có thể cần rotate
+### Peppers are secrets and may require rotation
 
-Pepper là bí mật dùng kết hợp với KDF. Khác với salt, pepper phải được lưu riêng khỏi cơ sở dữ liệu password hash, chẳng hạn trong secret manager, KMS hoặc HSM. Một triển khai có thể dùng pepper trước KDF hoặc dùng phép HMAC sau KDF; cách triển khai cần được thiết kế và kiểm thử nhất quán.
+A pepper is a secret combined with the KDF. Unlike a salt, a pepper must be stored separately from the password hash database, such as in a secret manager, KMS, or HSM. An implementation may apply the pepper prior to the KDF or apply an HMAC after the KDF; the implementation must be consistently designed and tested.
 
-Khi pepper bị lộ, cần đánh giá liệu kẻ tấn công có thể kết hợp pepper với bản sao hash đã lấy hay không. Nếu có cả hai, họ có thể thử đoán ngoại tuyến theo đúng quy trình xác minh. Rotate pepper ngăn hệ thống tiếp tục dùng secret cũ, nhưng không thể làm mất bản sao hash và pepper mà kẻ tấn công đã lấy.
+When a pepper is exposed, assess whether the attacker can combine the pepper with a stolen copy of the hashes. With both, they can test offline guesses following the exact verification flow. Rotating the pepper stops the system from continuing to use the old secret, but cannot erase copies of the hashes and pepper the attacker already obtained.
 
-Vì vậy, rotation pepper thường đi cùng đánh giá phạm vi reset mật khẩu. Đối với tài khoản có hash bị lộ cùng pepper, yêu cầu đặt lại mật khẩu là cách tạo một verifier mới mà kẻ tấn công chưa có. Nếu chỉ pepper bị lộ nhưng không có bằng chứng cơ sở dữ liệu hash bị truy cập, nhóm ứng phó vẫn cần đánh giá quyền truy cập và log để quyết định mức độ reset.
+Therefore, pepper rotation usually accompanies scoping password resets. For accounts whose hashes were exposed alongside the pepper, requiring password resets creates a new verifier the attacker does not have. If only the pepper was exposed with no evidence the hash database was accessed, the response team must still audit access permissions and logs to decide the reset scope.
 
-### Thiết kế pepper có phiên bản
+### Designing versioned peppers
 
-Để hỗ trợ chuyển đổi có kiểm soát, bản ghi hash có thể lưu mã phiên bản pepper, ví dụ **pepper_v3**. Mã này chỉ là định danh, không chứa giá trị secret.
+To support controlled transitions, hash records can store a pepper version identifier, such as **pepper_v3**. This identifier is merely a label, containing no secret value.
 
-Ví dụ về metadata minh họa:
+Illustrative metadata example:
 
 ~~~json
 {
@@ -76,11 +76,11 @@ Ví dụ về metadata minh họa:
 }
 ~~~
 
-Ứng dụng đọc **pepper_id** để lấy đúng phiên bản secret từ kho quản lý khóa. Không ghi giá trị pepper vào database, log, metric, mã nguồn hoặc file cấu hình được commit.
+The application reads **pepper_id** to fetch the right secret version from the key store. Never write pepper values to the database, logs, metrics, source code, or committed configuration files.
 
-Khi người dùng đăng nhập thành công bằng pepper cũ, ứng dụng có thể tạo lại hash với pepper hiện hành và salt mới, sau đó cập nhật bản ghi. Cần dùng cập nhật có điều kiện hoặc kiểm soát phiên bản bản ghi để tránh một lần đăng nhập đồng thời ghi đè kết quả mới hơn.
+When a user logs in successfully using an old pepper, the application can rehash with the current pepper and a fresh salt, then update the record. Use conditional updates or record version checks so concurrent logins cannot overwrite a newer result.
 
-Pseudo-code minh họa:
+Illustrative pseudocode:
 
 ~~~text
 login(account, password):
@@ -108,243 +108,243 @@ login(account, password):
     return continue_authentication
 ~~~
 
-Đây là mô hình logic; cách truyền pepper vào KDF phụ thuộc thiết kế và thư viện thực tế. Không tự ghép chuỗi password, salt và pepper theo một định dạng tùy tiện. Dùng một cấu trúc đã được thiết kế, thư viện được duy trì và kiểm thử tương thích giữa các phiên bản.
+This is a logical model; how the pepper is passed to the KDF depends on the actual design and library. Never concatenate password, salt, and pepper strings in an ad-hoc format. Use a well-designed construction, a maintained library, and cross-version compatibility tests.
 
-Giữ pepper cũ trong secret manager chỉ trong khoảng chuyển tiếp cần thiết. Nếu pepper đã bị xâm phạm, việc giữ khả năng xác minh bằng khóa cũ cần được cân nhắc với nguy cơ tiếp tục chấp nhận verifier có thể bị dò đoán. Với mức độ sự cố nghiêm trọng, có thể cần vô hiệu hóa ngay profile cũ và buộc reset mật khẩu cho cohort bị ảnh hưởng thay vì chờ migration dần qua các lần đăng nhập.
+Retain old peppers in the secret manager only during the necessary transition window. If a pepper was compromised, retaining verification capability with the old key must be weighed against the risk of continuing to accept guessable verifiers. For severe incidents, it may be necessary to immediately disable the old profile and force password resets for the affected cohort rather than waiting for gradual migration across logins.
 
-## Xác định phạm vi rotation trong sự cố
+## Scoping rotation during an incident
 
-Không nên bắt đầu bằng việc thay mọi secret cùng lúc khi chưa hiểu luồng phụ thuộc. Trước tiên hãy lập bản đồ secret, consumer và quyền mà secret đó cấp.
+Do not begin by changing every secret at once before understanding dependency flows. First map the secrets, consumers, and permissions those secrets grant.
 
-Một inventory nên có các trường:
+An inventory should include these fields:
 
-| Trường | Nội dung cần ghi |
+| Field | Details to record |
 |---|---|
-| Secret ID | Tên định danh không chứa giá trị secret |
-| Loại | Pepper, signing key, DB password, API key, encryption key... |
-| Owner | Nhóm chịu trách nhiệm phê duyệt và vận hành |
-| Consumer | Dịch vụ, job, worker, ứng dụng hoặc môi trường đang sử dụng |
-| Vị trí quản lý | Secret manager, KMS, HSM hoặc hệ thống cấp credential |
-| Phiên bản hiện tại | Key ID hoặc version ID |
-| Thời điểm phát hiện | Thời điểm nghi ngờ hoặc xác nhận bị lộ |
-| Quyền được cấp | Database role, API scope, khả năng ký token hoặc giải mã |
-| Cách thu hồi | Revoke, disable, delete, denylist hoặc thay trust policy |
-| Bằng chứng kiểm tra | Log, metric, test xác minh consumer và kết quả revoke |
+| Secret ID | Identifier containing no secret value |
+| Type | Pepper, signing key, DB password, API key, encryption key... |
+| Owner | Team responsible for approval and operations |
+| Consumers | Services, jobs, workers, applications, or environments using it |
+| Management location | Secret manager, KMS, HSM, or credential issuer |
+| Current version | Key ID or version ID |
+| Detection time | Suspected or confirmed exposure timestamp |
+| Granted permissions | Database role, API scope, token signing or decryption capability |
+| Revocation method | Revoke, disable, delete, denylist, or trust policy change |
+| Verification evidence | Logs, metrics, consumer validation tests, and revocation outcomes |
 
-Cần tìm cả consumer ít được chú ý: scheduled job, worker nền, ứng dụng di động, môi trường staging, disaster recovery, pipeline CI/CD, công cụ quản trị, bản triển khai cũ và kết nối từ đối tác. Một secret có thể đã được sao chép vào nhiều nơi ngoài dịch vụ chính.
+Look for overlooked consumers: scheduled jobs, background workers, mobile apps, staging environments, disaster recovery, CI/CD pipelines, admin tools, legacy deployments, and partner integrations. A secret may have been copied into many places outside the primary service.
 
-### Đánh giá mức độ ưu tiên
+### Prioritizing actions
 
-Ưu tiên dựa trên khả năng kẻ tấn công sử dụng secret để duy trì hoặc mở rộng quyền truy cập.
+Prioritize based on the attacker's ability to use the secret to maintain or expand access.
 
-| Mức ưu tiên | Tình huống | Hướng xử lý |
+| Priority | Scenario | Handling approach |
 |---|---|---|
-| Khẩn cấp | Private signing key, session signing key hoặc credential quản trị đang bị sử dụng trái phép | Contain, thay khóa/credential và vô hiệu hóa token hoặc phiên có thể bị giả mạo |
-| Cao | Pepper cùng database hash, database credential hoặc API key có quyền rộng bị lộ | Giới hạn truy cập, rotate, đánh giá reset mật khẩu và truy cập dữ liệu |
-| Cao | Refresh token, reset token hoặc recovery code bị lộ | Revoke token family hoặc toàn bộ token thuộc phạm vi; xác minh lại danh tính |
-| Theo phạm vi dữ liệu | Khóa mã hóa hoặc khóa backup bị lộ | Đánh giá dữ liệu đã bị truy cập, rotate và re-encrypt/rewrap theo thiết kế |
-| Có kiểm soát | Secret trong môi trường thử nghiệm bị lộ nhưng không có quyền tới production | Rotate tại môi trường liên quan, xác minh không có đường liên thông sang production |
+| Urgent | Private signing key, session signing key, or admin credential actively abused | Contain, replace key/credential, and invalidate potentially forged tokens or sessions |
+| High | Pepper alongside database hashes, database credentials, or broad-scope API keys exposed | Restrict access, rotate, assess password resets and data access |
+| High | Refresh tokens, reset tokens, or recovery codes exposed | Revoke token family or all scoped tokens; re-verify identity |
+| By data scope | Encryption keys or backup keys exposed | Assess accessed data, rotate, and re-encrypt/rewrap per design |
+| Controlled | Test-environment secret exposed with no path to production | Rotate in the affected environment; verify no bridge to production |
 
-Bảng này hỗ trợ sắp xếp công việc; quyết định cuối cùng cần dựa vào bằng chứng, quyền thực tế và khả năng khai thác. Nếu có dấu hiệu truy cập trái phép đang diễn ra, containment có thể phải thực hiện ngay trong khi inventory tiếp tục được hoàn thiện.
+This table helps sequence work; final decisions must rely on evidence, actual permissions, and exploitability. If active unauthorized access is underway, containment may need to happen immediately while the inventory is still being completed.
 
-## Quy trình rotation có kiểm soát
+## Controlled rotation procedure
 
-### 1. Bảo toàn bằng chứng và containment
+### 1. Preserve evidence and contain
 
-Ghi nhận thời điểm phát hiện, nguồn phát hiện, secret ID hoặc version ID liên quan, hệ thống bị ảnh hưởng và các hành động đã thực hiện. Bảo toàn audit log, sự kiện truy cập secret manager, log xác thực và bằng chứng cần thiết theo quy trình ứng phó sự cố.
+Record detection time, detection source, affected secret ID or version ID, impacted systems, and actions taken. Preserve audit logs, secret manager access events, authentication logs, and required evidence per incident response procedures.
 
-Không sao chép giá trị secret bị nghi lộ vào ticket, email, chat, báo cáo hoặc terminal history. Khi cần tham chiếu, dùng secret ID, key version, fingerprint được phê duyệt hoặc mã định danh sự cố.
+Never copy suspected exposed secret values into tickets, emails, chat, reports, or terminal history. When referencing them, use the secret ID, key version, an approved fingerprint, or an incident identifier.
 
-Nếu kẻ tấn công vẫn đang dùng credential, containment có thể gồm chặn principal, thu hẹp quyền, tạm dừng consumer hoặc vô hiệu hóa token. Cân nhắc ảnh hưởng vận hành và bảo toàn bằng chứng trước khi xóa hoặc ghi đè dữ liệu điều tra.
+If the attacker is still using the credential, containment may include blocking the principal, narrowing permissions, pausing consumers, or invalidating tokens. Weigh operational impact and evidence preservation before deleting or overwriting forensic data.
 
-### 2. Xác định owner và mọi consumer
+### 2. Identify owners and all consumers
 
-Tìm nơi secret được cấp, đọc, cache và sử dụng. Kiểm tra cấu hình triển khai, secret manager audit log, workload identity, pipeline và quyền truy cập. Đối chiếu inventory với log truy cập để phát hiện consumer không được ghi nhận.
+Find where the secret is provisioned, read, cached, and used. Inspect deployment configs, secret manager audit logs, workload identities, pipelines, and access permissions. Cross-reference the inventory with access logs to uncover undocumented consumers.
 
-Nếu chưa biết một secret đang được dùng ở đâu, không thể khẳng định rotation đã hoàn tất. Hãy tìm consumer ẩn và kiểm tra các môi trường dự phòng trước khi thu hồi bản cũ, trừ khi nguy cơ đang hoạt động buộc phải revoke ngay.
+If you do not yet know everywhere a secret is used, you cannot confirm rotation is complete. Locate hidden consumers and check standby environments before revoking the old version, unless active risk forces immediate revocation.
 
-### 3. Tạo secret mới trong hệ thống quản lý phù hợp
+### 3. Generate a new secret in the proper management system
 
-Sinh giá trị mới bằng KMS, HSM, secret manager hoặc nhà cung cấp credential. Dùng cơ chế sinh ngẫu nhiên và độ dài phù hợp với loại secret. Không tự đặt giá trị dễ đoán hoặc dùng chung một secret cho nhiều mục đích.
+Generate the new value via KMS, HSM, secret manager, or credential provider. Use appropriate randomness and length for the secret type. Never pick predictable values or reuse one secret across multiple purposes.
 
-Gắn metadata cần thiết như owner, purpose, version, thời điểm tạo và chính sách hết hạn. Phân quyền đọc secret mới theo nguyên tắc quyền tối thiểu. Ghi nhận version ID để các consumer có thể chuyển đổi có kiểm soát.
+Attach necessary metadata such as owner, purpose, version, creation time, and expiration policy. Restrict read permissions on the new secret under least privilege. Record the version ID so consumers can transition in a controlled manner.
 
-### 4. Triển khai giá trị mới tới consumer
+### 4. Deploy the new value to consumers
 
-Cập nhật từng consumer theo kế hoạch rollout. Với hệ thống có nhiều instance, cần đảm bảo mọi instance nhận đúng version mới. Với ứng dụng dùng connection pool hoặc cache secret, xác định cách refresh và thời gian tối đa để giá trị mới có hiệu lực.
+Update each consumer according to a rollout plan. For multi-instance systems, ensure every instance receives the new version. For applications using connection pools or secret caches, determine how refreshes work and the maximum time for the new value to take effect.
 
-Một số loại secret hỗ trợ khoảng chuyển tiếp trong đó cả giá trị cũ và mới cùng được chấp nhận. Chỉ dùng cơ chế này khi có lý do tương thích rõ ràng, giới hạn thời gian và telemetry xác định được consumer nào vẫn dùng giá trị cũ. Nếu secret cũ bị xâm phạm nghiêm trọng, không kéo dài overlap chỉ để thuận tiện triển khai.
+Some secret types support a transition window where both old and new values are accepted. Use this mechanism only with clear compatibility reasons, a time limit, and telemetry identifying which consumers still use the old value. If the old secret is severely compromised, do not prolong overlap merely for deployment convenience.
 
-### 5. Kiểm tra luồng sử dụng secret mới
+### 5. Verify flows using the new secret
 
-Xác minh consumer đã đọc đúng version, kết nối thành công và thực hiện được thao tác cần thiết. Kiểm tra cả đường chính lẫn job nền, replica, failover và tác vụ quản trị. Theo dõi lỗi xác thực, lỗi giải mã, lỗi ký/xác minh, kết nối database và tỷ lệ retry.
+Confirm consumers read the right version, connect successfully, and execute required operations. Check primary paths as well as background jobs, replicas, failovers, and administrative tasks. Monitor authentication errors, decryption errors, signing/verification errors, database connections, and retry rates.
 
-Một lần kiểm tra thành công từ một instance không chứng minh toàn bộ fleet đã chuyển đổi. Nên có báo cáo theo consumer hoặc deployment version để xác định phạm vi hoàn tất.
+One successful test from one instance does not prove the entire fleet has transitioned. Maintain reporting by consumer or deployment version to track completion scope.
 
-### 6. Thu hồi secret cũ
+### 6. Revoke the old secret
 
-Sau khi xác nhận consumer đã chuyển đổi, revoke hoặc disable secret cũ tại nơi có thẩm quyền: secret manager, KMS, database, nhà cung cấp API, identity provider hoặc hệ thống chứng thư.
+Once consumers are confirmed migrated, revoke or disable the old secret at the authoritative source: secret manager, KMS, database, API provider, identity provider, or certificate authority.
 
-Nếu secret bị lộ và có nguy cơ bị lạm dụng, việc revoke có thể cần diễn ra ngay, trước khi rollout hoàn tất. Khi đó cần chấp nhận hoặc kiểm soát gián đoạn ngắn, triển khai credential mới khẩn cấp và xác minh từng consumer. Không giữ secret cũ hoạt động vô thời hạn chỉ vì còn một consumer chưa được tìm thấy.
+If a secret is exposed and at risk of abuse, revocation may need to happen immediately before rollout completes. Accept or manage a brief disruption, deploy the new credential urgently, and verify consumer by consumer. Never leave an old secret active indefinitely simply because one remaining consumer has not been found.
 
-### 7. Vô hiệu hóa quyền truy cập phát sinh từ secret cũ
+### 7. Invalidate access derived from the old secret
 
-Rotate secret không tự động thu hồi mọi thứ đã được tạo bằng secret đó. Cần xử lý các session, access token, refresh token, API token, signed URL, reset link, recovery code và credential tạm thời liên quan.
+Rotating a secret does not automatically revoke everything created with that secret. Address associated sessions, access tokens, refresh tokens, API tokens, signed URLs, reset links, recovery codes, and temporary credentials.
 
-Ví dụ, thay mật khẩu database không xóa một bản sao dữ liệu đã bị truy cập trước đó. Thay khóa ký JWT cũng không tự động vô hiệu hóa mọi JWT cũ nếu verifier vẫn chấp nhận khóa cũ. Phải xác định cơ chế xác minh và chính sách revoke thực tế.
+For example, changing a database password does not erase a copy of data accessed earlier. Changing a JWT signing key does not automatically invalidate all old JWTs if verifiers still accept the old key. Verify actual enforcement mechanisms and revocation policies.
 
-### 8. Theo dõi sau rotation và đóng sự cố
+### 8. Monitor post-rotation and close the incident
 
-Theo dõi các lần thử sử dụng secret cũ, lỗi consumer, request bị từ chối, token cũ còn được chấp nhận, lỗi đăng nhập và các dấu hiệu truy cập bất thường. Giữ cảnh báo trong khoảng thời gian phù hợp với chu kỳ hoạt động của hệ thống.
+Watch for attempts to use the old secret, consumer errors, rejected requests, old tokens still being accepted, login errors, and anomalous access signs. Maintain alerts over a period suited to the system's operational cycle.
 
-Chỉ đóng phần rotation khi có bằng chứng secret mới hoạt động, secret cũ đã bị vô hiệu hóa và mọi quyền truy cập phát sinh đã được xử lý theo phạm vi sự cố.
+Only close the rotation workstream once there is evidence the new secret works, the old secret is disabled, and all derived access within incident scope has been addressed.
 
-## Cách rotate theo từng loại secret
+## How to rotate by secret type
 
-### Pepper dùng cho password hashing
+### Peppers used for password hashing
 
-Một quy trình thường gồm:
+A typical procedure includes:
 
-1. Xác định thuật toán KDF, cách kết hợp pepper và định dạng hash đang được dùng.
-2. Kiểm tra có lưu mã pepper version hoặc thông tin phiên bản tương đương trong bản ghi hay không.
-3. Tạo pepper mới trong secret manager hoặc HSM, giới hạn quyền đọc cho dịch vụ xác thực.
-4. Cập nhật ứng dụng để dùng pepper mới cho hash mới và hỗ trợ xác minh các bản ghi cũ trong khoảng chuyển tiếp được phê duyệt.
-5. Khi người dùng xác minh thành công bằng pepper cũ, rehash với profile hiện tại, salt mới và pepper mới.
-6. Theo dõi số bản ghi còn dùng pepper cũ, tốc độ migration và lỗi xác minh.
-7. Khi hết thời hạn chuyển đổi, xử lý tài khoản chưa đăng nhập bằng chính sách reset hoặc vô hiệu hóa profile cũ.
-8. Revoke pepper cũ khi không còn bản ghi hợp lệ cần nó và khi quyết định ứng phó cho phép.
+1. Identify the KDF algorithm, pepper integration method, and hash format in use.
+2. Check whether a pepper version ID or equivalent version metadata is stored in records.
+3. Create a new pepper in the secret manager or HSM, restricting read access to the authentication service.
+4. Update the application to use the new pepper for new hashes while supporting verification of old records during an approved transition window.
+5. When users verify successfully with the old pepper, rehash with the current profile, a fresh salt, and the new pepper.
+6. Monitor the count of records still using the old pepper, migration pace, and verification errors.
+7. When the transition window ends, handle accounts that have not logged in via a reset policy or disabling the old profile.
+8. Revoke the old pepper once no valid records require it and response decisions allow.
 
-Nếu pepper đã bị lộ cùng database hash, migration dần khi người dùng đăng nhập có thể không đủ. Kẻ tấn công có thể đã sao chép verifier và thử đoán ngoại tuyến trong lúc hệ thống chờ người dùng quay lại. Hãy đánh giá việc buộc reset mật khẩu cho tài khoản trong phạm vi ảnh hưởng, thông báo theo quy trình đã xác minh và thu hồi session nếu có nguy cơ chiếm đoạt tài khoản.
+If the pepper was exposed alongside database hashes, gradual migration on login may be insufficient. Attackers may have copied verifiers and begun offline guessing while the system waits for users to return. Evaluate forcing password resets for affected accounts, notifying via verified channels, and revoking sessions if account takeover risk exists.
 
-Không đổi salt của tất cả bản ghi rồi coi đó là rotation pepper. Salt không phải bí mật, và thay salt mà không có mật khẩu gốc không tạo ra hash tương đương an toàn.
+Do not change salts on all records and call that pepper rotation. Salts are not secrets, and changing salts without original passwords does not produce an equivalently secure hash.
 
-### Database credential và tài khoản dịch vụ
+### Database credentials and service accounts
 
-Nếu ứng dụng dùng username/password để truy cập database, cách chuyển đổi an toàn thường là tạo principal mới hoặc credential mới trước:
+If an application uses a username/password to access a database, the safest transition usually creates a new principal or credential first:
 
-1. Tạo principal mới với quyền tối thiểu tương đương nhu cầu thực tế.
-2. Lưu password mới trong secret manager.
-3. Triển khai cấu hình mới tới từng consumer.
-4. Làm mới connection pool hoặc khởi động lại workload theo kế hoạch.
-5. Kiểm tra truy vấn cần thiết, quyền truy cập và log xác thực.
-6. Xác nhận không còn kết nối dùng principal cũ.
-7. Disable hoặc revoke principal cũ.
-8. Kiểm tra job nền, migration tool, backup agent và tác vụ vận hành.
+1. Create a new principal with least-privilege permissions matching actual needs.
+2. Store the new password in the secret manager.
+3. Deploy the new configuration to each consumer.
+4. Refresh connection pools or restart workloads as planned.
+5. Verify required queries, access permissions, and authentication logs.
+6. Confirm no connections still use the old principal.
+7. Disable or revoke the old principal.
+8. Check background jobs, migration tools, backup agents, and operational tasks.
 
-Nếu database hỗ trợ nhiều principal, dùng principal mới giúp chuyển đổi rõ ràng hơn việc thay password tại chỗ trong khi các connection cũ còn tồn tại. Với hệ thống chỉ hỗ trợ thay password trên cùng tài khoản, cần biết thời điểm hiệu lực và cách làm mới toàn bộ connection pool để tránh một phần instance tiếp tục thất bại.
+If the database supports multiple principals, using a new principal makes transitions cleaner than rotating a password in place while old connections exist. For systems that only support password changes on the same account, know the effective time and how to drain/refresh all connection pools so part of the fleet does not start failing.
 
-### API key và OAuth client secret
+### API keys and OAuth client secrets
 
-Tạo key hoặc client secret mới ở nhà cung cấp, cập nhật consumer và kiểm tra scope. Nếu nhà cung cấp cho phép hai key cùng hoạt động trong một khoảng ngắn, dùng khoảng đó để triển khai dần rồi revoke key cũ đúng hạn.
+Create a new key or client secret at the provider, update consumers, and audit scopes. If the provider allows two keys to remain active briefly, use that window for staged rollout and then revoke the old key on schedule.
 
-Kiểm tra cả ứng dụng mobile, tích hợp đối tác, webhook, scheduled job và môi trường staging. Nếu API key có quyền rộng, xem log sử dụng theo key ID để tìm dấu hiệu truy cập trái phép và giảm scope của key mới theo nguyên tắc quyền tối thiểu.
+Check mobile apps, partner integrations, webhooks, scheduled jobs, and staging environments. If an API key had broad permissions, inspect usage logs by key ID for unauthorized access and reduce the new key's scope under least privilege.
 
-Với OAuth, phân biệt client secret với access token và refresh token. Thay client secret không nhất thiết thu hồi token đã phát hành. Nếu token có thể đã bị lộ, cần revoke token hoặc token family theo khả năng của identity provider, đồng thời xử lý session đã được tạo.
+For OAuth, distinguish the client secret from access tokens and refresh tokens. Changing a client secret does not necessarily revoke already-issued tokens. If tokens may be exposed, revoke tokens or token families as supported by the identity provider, and address active sessions.
 
-### Khóa ký token và session
+### Token and session signing keys
 
-Với JWT hoặc token có chữ ký, hệ thống phát hành và hệ thống xác minh cần phối hợp đổi khóa. Có thể dùng **kid** trong header để chọn khóa xác minh. Khi khóa ký mới đã hoạt động, verifier chỉ nên chấp nhận các khóa cũ trong khoảng tương thích đã được phê duyệt.
+For JWTs or signed tokens, issuers and verifiers must coordinate key rollover. Use `kid` in the header to select the verification key. Once the new signing key is active, verifiers should accept old keys only for an approved compatibility window.
 
-Nếu private signing key bị xâm phạm, kẻ tấn công có thể tạo token giả. Cần đánh giá token được ký bằng khóa đó là gì, verifier nào tin khóa tương ứng và token có quyền nào. Đối với sự cố nghiêm trọng, loại bỏ khóa công khai tương ứng khỏi trust set và từ chối token cũ ngay khi có thể.
+If a private signing key is compromised, attackers can forge tokens. Assess which tokens are signed by that key, which verifiers trust the corresponding public key, and what permissions those tokens carry. For severe incidents, remove the corresponding public key from trust sets and reject old tokens as soon as possible.
 
-Với session lưu ở server, revoke session theo user hoặc toàn hệ thống dựa trên phạm vi. Với opaque token, dùng session/token store hoặc denylist. Với refresh token có rotation, revoke token family để ngăn một token cũ tiếp tục tạo access token mới.
+For server-side sessions, revoke sessions per user or system-wide depending on scope. For opaque tokens, use the session/token store or denylist. For rotating refresh tokens, revoke token families to stop an old token from minting new access tokens.
 
-Đổi signing key không tự động đăng xuất mọi người dùng nếu ứng dụng vẫn chấp nhận khóa cũ hoặc session đã được chuyển thành trạng thái độc lập. Cần kiểm tra chính sách xác minh thực tế.
+Changing signing keys does not automatically sign everyone out if applications still accept the old key or sessions were converted into independent state. Verify the actual enforcement policy.
 
-### Khóa mã hóa và khóa backup
+### Encryption keys and backup keys
 
-Trước khi rotate, xác định khóa dùng mã hóa trực tiếp dữ liệu hay chỉ dùng để bọc (wrap) khóa dữ liệu.
+Before rotating, determine whether the key directly encrypts data or only wraps data keys.
 
-- Nếu thay **key-encryption key (KEK)** đang bọc các data-encryption key (DEK), có thể rewrap DEK bằng KEK mới mà không phải giải mã và mã hóa lại toàn bộ dữ liệu lớn.
-- Nếu thay **DEK** dùng mã hóa dữ liệu, cần giải mã bằng khóa cũ và mã hóa lại bằng khóa mới theo quy trình có thể tiếp tục sau lỗi.
-- Nếu khóa backup bị lộ, cần đánh giá các bản backup đã tạo, bản sao lưu ngoại vi và quyền phục hồi. Rotate khóa hiện tại không làm thay đổi các bản backup cũ nếu chúng vẫn được mã hóa bằng khóa cũ.
+- If rotating a **key-encryption key (KEK)** wrapping data-encryption keys (DEKs), DEKs can be rewrapped with the new KEK without decrypting and re-encrypting large data volumes.
+- If rotating a **DEK** encrypting data, decrypt with the old key and re-encrypt with the new key via a resumable process.
+- If a backup key was exposed, evaluate existing backups, offsite copies, and restore permissions. Rotating the current key does not change old backups if they remain encrypted under the old key.
 
-Giữ key ID hoặc metadata đủ để xác định khóa cần dùng cho từng bản dữ liệu. Kiểm tra restore từ backup sau khi thay khóa để chắc chắn quy trình khôi phục vẫn hoạt động. Không xóa khóa cũ khi dữ liệu hoặc backup hợp lệ vẫn cần nó, trừ khi rủi ro buộc phải chấp nhận mất khả năng giải mã và có quyết định được phê duyệt.
+Retain key IDs or metadata sufficient to identify which key applies to each data record. Test restoring from backups after key changes to confirm recovery remains intact. Do not delete an old key while valid data or backups still require it, unless risk forces accepting decryption loss under an approved decision.
 
-### Reset token, recovery code và MFA secret
+### Reset tokens, recovery codes, and MFA secrets
 
-Nếu reset token hoặc recovery link có thể bị lộ, vô hiệu hóa các token đang chờ và phát hành lại qua kênh đã xác minh. Token nên có thời hạn ngắn, dùng một lần và được ràng buộc với đúng tài khoản, mục đích và trạng thái yêu cầu.
+If reset tokens or recovery links may be exposed, invalidate pending tokens and reissue via verified channels. Tokens should have short lifetimes, single use, and binding to the exact account, purpose, and request state.
 
-Nếu recovery code hoặc MFA seed bị lộ, thu hồi credential bị ảnh hưởng và yêu cầu đăng ký lại MFA bằng quy trình xác minh danh tính. Không gửi secret mới qua cùng một kênh đang bị nghi xâm phạm. Cần kiểm tra thiết bị tin cậy, recovery contact và phiên đã đăng nhập trước khi coi việc reset hoàn tất.
+If recovery codes or MFA seeds are exposed, revoke affected credentials and require MFA re-enrollment through an identity verification workflow. Never send new secrets over the same suspected compromised channel. Check trusted devices, recovery contacts, and active sessions before considering the reset complete.
 
-## Ví dụ: pepper và database hash cùng bị lộ
+## Example: pepper and database hashes exposed together
 
-Một nhóm vận hành phát hiện snapshot database chứa password hash đã bị tải xuống trái phép. Audit log cho thấy pepper được đọc từ secret manager bởi một workload không thuộc dịch vụ xác thực. Điều tra xác nhận cùng một thời điểm, kẻ tấn công có khả năng lấy cả hash và pepper.
+An operations team discovers a database snapshot containing password hashes was downloaded without authorization. Audit logs show the pepper was read from the secret manager by a workload outside the authentication service. Investigation confirms that within the same window, the attacker likely obtained both hashes and pepper.
 
-Nhóm ứng phó xác định các thành phần liên quan:
+The response team identifies involved components:
 
-- Cơ sở dữ liệu tài khoản chứa hash và pepper version.
-- Dịch vụ xác thực đọc pepper từ secret manager.
-- Session store chứa phiên đăng nhập hiện hành.
-- Dịch vụ reset mật khẩu phát hành reset token.
-- Các ứng dụng và worker có thể đang giữ session hoặc cache token.
+- Account database storing hashes and pepper versions.
+- Authentication service reading peppers from the secret manager.
+- Session store holding active login sessions.
+- Password reset service issuing reset tokens.
+- Applications and workers potentially holding sessions or token caches.
 
-Quyết định xử lý được chia thành các bước:
+Response decisions are divided into steps:
 
-**Containment:** khóa workload có hành vi đọc secret trái phép, bảo toàn audit log, giới hạn quyền truy cập database và secret manager. Đánh giá xem kẻ tấn công có thể tiếp tục truy cập hệ thống hay không.
+**Containment:** lock down the workload reading secrets without authorization, preserve audit logs, restrict access to the database and secret manager. Assess whether the attacker can still access systems.
 
-**Pepper rotation:** tạo pepper version mới, cập nhật dịch vụ xác thực để dùng version mới cho mọi hash mới. Không coi các hash cũ đã được bảo vệ lại chỉ vì secret manager hiện trả về pepper mới.
+**Pepper rotation:** generate a new pepper version and update the authentication service to use the new version for all new hashes. Do not treat old hashes as re-protected merely because the secret manager now returns the new pepper.
 
-**Password reset:** xác định cohort tài khoản có hash nằm trong snapshot bị lộ. Theo mức độ rủi ro, yêu cầu reset mật khẩu cho cohort này qua luồng xác minh danh tính đã được phê duyệt. Sau reset, tạo hash mới với salt và pepper hiện hành.
+**Password reset:** identify the cohort of accounts whose hashes were in the exposed snapshot. Based on risk severity, require password resets for this cohort through an approved identity verification flow. Upon reset, generate new hashes with fresh salts and the current pepper.
 
-**Session invalidation:** revoke session và refresh token của các tài khoản trong phạm vi ảnh hưởng; cân nhắc revoke rộng hơn nếu không xác định được phạm vi chiếm đoạt. Vô hiệu hóa reset token cũ có thể đã bị đọc.
+**Session invalidation:** revoke sessions and refresh tokens for affected accounts; consider broader revocation if compromise scope cannot be determined. Invalidate old reset tokens that may have been read.
 
-**Verification:** theo dõi số tài khoản đã reset, số hash còn dùng pepper cũ, lỗi đăng nhập, hoạt động reset bất thường và mọi lần truy cập secret cũ. Revoke pepper cũ khi chính sách migration và quyết định ứng phó cho phép.
+**Verification:** track reset completion counts, remaining hashes on the old pepper, login errors, anomalous reset activity, and any reads of the old secret. Revoke the old pepper when migration policy and response decisions permit.
 
-Trong ví dụ này, chỉ rotate pepper là chưa đủ: bản sao hash cùng pepper đã bị lấy vẫn có thể được dùng để dò đoán ngoại tuyến. Việc reset mật khẩu tạo verifier mới và session invalidation xử lý nguy cơ kẻ tấn công đã chiếm được phiên.
+In this example, rotating the pepper alone is insufficient: the stolen copy of hashes plus pepper can still be used for offline guessing. Password resets create new verifiers, and session invalidation addresses the risk of hijacked sessions.
 
-## Kiểm chứng rotation đã hoàn tất
+## Verifying rotation is complete
 
-Một đợt rotation chỉ được coi là hoàn tất khi kiểm tra cả secret mới lẫn secret cũ.
+A rotation is only complete when both the new secret and the old secret have been verified.
 
-### Kiểm tra giá trị mới
+### Checking the new value
 
-- Consumer đã đọc đúng version mới từ secret manager hoặc KMS.
-- Ứng dụng khởi động và thực hiện được thao tác xác thực, ký, giải mã hoặc kết nối cần thiết.
-- Mọi instance, worker, cron job, replica và vùng triển khai đều đã cập nhật.
-- Connection pool, cache và runtime đã làm mới secret theo cơ chế được thiết kế.
-- Hệ thống dự phòng và disaster recovery có quy trình lấy đúng version.
+- Consumers read the correct new version from the secret manager or KMS.
+- Applications start up and execute required authentication, signing, decryption, or connection operations.
+- Every instance, worker, cron job, replica, and deployment region is updated.
+- Connection pools, caches, and runtimes have refreshed the secret per the designed mechanism.
+- Standby and disaster recovery systems have procedures to fetch the correct version.
 
-### Kiểm tra giá trị cũ
+### Checking the old value
 
-- Secret cũ đã bị revoke hoặc disable tại nguồn có thẩm quyền.
-- Các request sử dụng credential cũ bị từ chối.
-- Không còn consumer hợp lệ nào phụ thuộc vào secret cũ.
-- Token, session, refresh token hoặc reset token liên quan đã được revoke theo phạm vi.
-- Khóa cũ không còn được chấp nhận để ký hoặc xác minh ngoài thời gian chuyển tiếp đã phê duyệt.
-- Không còn bản sao secret trong pipeline, file cấu hình, log hoặc kho lưu trữ mà người không có quyền có thể truy cập.
+- The old secret is revoked or disabled at the authoritative source.
+- Requests using old credentials are rejected.
+- No legitimate consumers still depend on the old secret.
+- Related tokens, sessions, refresh tokens, or reset tokens are revoked within scope.
+- Old keys are no longer accepted for signing or verification outside approved transition windows.
+- No copies of the secret remain in pipelines, configuration files, logs, or stores accessible to unauthorized personnel.
 
-### Theo dõi sau thay đổi
+### Post-change monitoring
 
-Theo dõi các chỉ số như:
+Monitor indicators such as:
 
-- Số consumer đã chuyển version và số consumer còn dùng version cũ.
-- Tỷ lệ xác thực thành công/thất bại theo phiên bản ứng dụng.
-- Số lần đọc secret cũ sau thời điểm rollout.
-- Số lần token cũ bị từ chối hoặc còn được chấp nhận.
-- Lỗi kết nối database, lỗi ký/xác minh, lỗi giải mã và retry.
-- Số tài khoản hoàn thành reset và số tài khoản còn trong cohort cần xử lý.
+- Count of consumers switched to the new version vs. remaining on the old version.
+- Authentication success/failure rates by application version.
+- Reads of the old secret after rollout time.
+- Rejected vs. still-accepted old token attempts.
+- Database connection errors, signing/verification errors, decryption errors, and retries.
+- Count of accounts completing resets vs. remaining in the pending cohort.
 
-Nếu còn request sử dụng secret cũ, xác định consumer và nguồn phát sinh trước khi đóng sự cố. Không xóa telemetry hoặc audit log chỉ để làm dashboard sạch.
+If requests still use the old secret, identify the consumer and origin before closing the incident. Never delete telemetry or audit logs just to make dashboards look clean.
 
-## Các lỗi thường gặp khi rotate secret
+## Common mistakes when rotating secrets
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Nghĩ rằng đổi pepper sẽ thay đổi mọi password hash cũ | Hash cũ vẫn phụ thuộc vào pepper cũ và không thể chuyển đổi nếu không có mật khẩu | Dùng rehash sau xác minh thành công hoặc reset mật khẩu theo phạm vi |
-| Rotate salt như thể salt là secret | Tạo thay đổi không có tác dụng bảo vệ tương ứng và có thể làm mất khả năng xác minh | Chỉ sinh salt mới khi tạo hash mới |
-| Tạo key mới nhưng không revoke key cũ | Kẻ tấn công vẫn dùng được key đã lộ | Có thời hạn overlap rõ ràng và kiểm tra revoke |
-| Chỉ cập nhật service chính | Worker, cron, replica hoặc môi trường dự phòng vẫn dùng secret cũ | Lập inventory và xác nhận theo từng consumer |
-| Đổi client secret nhưng giữ refresh token bị lộ | Kẻ tấn công có thể tiếp tục lấy access token | Revoke refresh token family và session liên quan |
-| Đổi JWT signing key nhưng vẫn chấp nhận public key cũ vô thời hạn | Token giả được ký bằng private key cũ vẫn có thể được xác minh | Thu hồi trust của khóa cũ và xử lý token đã phát hành |
-| Xóa khóa mã hóa cũ quá sớm | Dữ liệu hoặc backup cũ không thể giải mã | Re-encrypt/rewrap, kiểm thử restore rồi mới retire khóa |
-| Đưa secret vào log để debug | Tạo thêm bản sao bí mật và mở rộng phạm vi sự cố | Log secret ID, version và kết quả thao tác, không log giá trị |
-| Không kiểm tra cache hoặc connection pool | Một số consumer tiếp tục dùng giá trị cũ hoặc gây lỗi xác thực | Xác định TTL, refresh và trạng thái kết nối sau rollout |
-| Không chuẩn bị rollback | Sự cố rotation gây outage kéo dài | Có kế hoạch rollback an toàn; nếu secret cũ bị xâm phạm, rollback không được kích hoạt lại secret đó |
+| Thinking changing the pepper changes all old password hashes | Old hashes still depend on the old pepper and cannot convert without the password | Use rehash after valid verification or scoped password resets |
+| Rotating salts as though salts were secrets | Creates changes with no matching security benefit and can break verification | Only generate a new salt when creating a new hash |
+| Creating a new key without revoking the old key | Attacker continues using the exposed key | Enforce clear overlap deadlines and verify revocation |
+| Updating only the primary service | Workers, crons, replicas, or standby environments keep using the old secret | Build an inventory and verify per consumer |
+| Changing client secret while keeping exposed refresh tokens | Attackers can continue minting access tokens | Revoke refresh token families and related sessions |
+| Changing JWT signing key while accepting old public keys indefinitely | Forged tokens signed with the old private key still verify | Remove trust for old keys and address issued tokens |
+| Deleting old encryption keys too early | Old data or backups cannot be decrypted | Re-encrypt/rewrap, test restore, then retire the key |
+| Logging secrets for debugging | Creates more secret copies and expands incident scope | Log secret ID, version, and outcome—never values |
+| Failing to check caches or connection pools | Some consumers keep using old values or fail auth | Verify TTLs, refreshes, and connection state post-rollout |
+| Failing to prepare a rollback | Rotation errors cause prolonged outages | Have a safe rollback plan; if the old secret was compromised, rollback must not re-enable it |
 
-## Mẫu kế hoạch rotation
+## Rotation plan template
 
-Có thể dùng mẫu sau để ghi nhận từng secret trong incident ticket. Các trường chỉ chứa metadata và trạng thái, không chứa giá trị bí mật.
+Use the following template to track each secret in an incident ticket. Fields contain only metadata and status, never secret values.
 
 ~~~yaml
 rotation:
@@ -372,59 +372,57 @@ rotation:
     outstanding_accounts: 0
 ~~~
 
-Đây là ví dụ cấu trúc theo dõi. old_version và new_version là mã định danh, không phải secret. Trong thực tế cần thêm thời hạn overlap, kết quả kiểm thử, người phê duyệt và trạng thái của session/token tùy loại credential.
+This is an illustrative tracking structure. `old_version` and `new_version` are identifiers, not secrets. In practice, add overlap deadlines, test results, approvers, and session/token status depending on credential type.
 
-Một kế hoạch rotation tốt nên nêu rõ:
+A strong rotation plan specifies:
 
-- Sự cố nào khiến phải rotate và bằng chứng về phạm vi ảnh hưởng.
-- Secret ID, owner, consumer và quyền được cấp.
-- Version mới, thời điểm triển khai và thứ tự cập nhật.
-- Cách xử lý consumer không thể cập nhật cùng lúc.
-- Thời hạn tối đa chấp nhận secret cũ còn hoạt động.
-- Điều kiện revoke và cách xác minh secret cũ đã bị từ chối.
-- Cách xử lý session, token, dữ liệu mã hóa và password hash liên quan.
-- Người chịu trách nhiệm theo dõi và tiêu chí đóng công việc.
+- Which incident triggered the rotation and evidence of impact scope.
+- Secret ID, owner, consumers, and granted permissions.
+- New version, deployment timing, and update order.
+- How to handle consumers that cannot update simultaneously.
+- Maximum duration the old secret may remain active.
+- Revocation conditions and how rejection of the old secret is verified.
+- Handling of related sessions, tokens, encrypted data, and password hashes.
+- Monitoring owner and completion criteria.
 
-## Checklist khi ứng phó
+## Response checklist
 
-- [ ] Xác định loại secret bị lộ và mức độ tin cậy của bằng chứng.
-- [ ] Bảo toàn audit log và ghi nhận secret ID/version, không sao chép giá trị secret.
-- [ ] Lập danh sách owner, consumer, môi trường và quyền được cấp.
-- [ ] Xác định các session, access token, refresh token, reset token hoặc recovery code liên quan.
-- [ ] Tạo version mới trong secret manager, KMS hoặc hệ thống cấp credential.
-- [ ] Cập nhật consumer và xác minh từng instance, worker, job và vùng triển khai.
-- [ ] Rehash/reset password theo phạm vi nếu pepper hoặc password verifier bị ảnh hưởng.
-- [ ] Revoke session/token và các quyền truy cập phát sinh từ secret cũ.
-- [ ] Disable/revoke secret cũ theo thời hạn và mức độ khẩn cấp.
-- [ ] Kiểm tra secret cũ bị từ chối và secret mới hoạt động.
-- [ ] Kiểm tra backup, cache, pipeline, môi trường dự phòng và tích hợp bên ngoài.
-- [ ] Theo dõi lỗi, lần sử dụng secret cũ và tiến độ xử lý cohort bị ảnh hưởng.
-- [ ] Ghi nhận người phê duyệt, bằng chứng hoàn tất và bài học sau sự cố.
+- [ ] Identify exposed secret type and evidence confidence level.
+- [ ] Preserve audit logs and record secret ID/version; never copy secret values.
+- [ ] Inventory owners, consumers, environments, and granted permissions.
+- [ ] Identify related sessions, access tokens, refresh tokens, reset tokens, or recovery codes.
+- [ ] Create new version in secret manager, KMS, or credential issuer.
+- [ ] Update consumers and verify every instance, worker, job, and deployment region.
+- [ ] Rehash/reset passwords within scope if peppers or password verifiers were affected.
+- [ ] Revoke sessions/tokens and derived access from the old secret.
+- [ ] Disable/revoke the old secret per deadline and urgency.
+- [ ] Verify old secret is rejected and new secret works.
+- [ ] Check backups, caches, pipelines, standby environments, and external integrations.
+- [ ] Monitor errors, old secret usage, and affected cohort remediation progress.
+- [ ] Document approvers, completion evidence, and post-incident lessons learned.
 
-## Tự kiểm tra
+## Self-check
 
-**1. Vì sao không thể rotate password hash cũ chỉ bằng cách thay pepper?**
+**1. Why can't old password hashes be rotated simply by changing the pepper?**
 
-Vì password hash là kết quả của phép biến đổi một chiều. Muốn tạo hash mới với pepper mới cần mật khẩu gốc, thường có được khi người dùng đăng nhập thành công hoặc đặt lại mật khẩu.
+Because a password hash is the output of a one-way transformation. Computing a new hash with a new pepper requires the original password, typically obtained when the user logs in successfully or resets their password.
 
-**2. Salt và pepper khác nhau như thế nào?**
+**2. How do salts and peppers differ?**
 
-Salt là giá trị ngẫu nhiên riêng cho từng hash, được lưu cùng bản ghi và không cần bí mật. Pepper là secret dùng bổ sung cho quá trình hashing và phải được lưu tách khỏi database.
+A salt is a random value unique to each hash, stored with the record, and does not need to be secret. A pepper is an additional secret used in hashing and must be stored separately from the database.
 
-**3. Khi pepper và database hash cùng bị lộ, chỉ rotate pepper có đủ không?**
+**3. When a pepper and database hashes are exposed together, is rotating the pepper enough?**
 
-Không. Kẻ tấn công có thể đã giữ bản sao hash và pepper cũ để thử đoán ngoại tuyến. Cần đánh giá phạm vi tài khoản bị ảnh hưởng, yêu cầu reset mật khẩu khi phù hợp và xử lý session/token có nguy cơ bị chiếm.
+No. The attacker may already hold copies of the hashes and old pepper for offline guessing. You must scope affected accounts, require password resets where appropriate, and address potentially compromised sessions/tokens.
 
-**4. Vì sao đổi OAuth client secret không tự động thu hồi refresh token?**
+**4. Why doesn't changing an OAuth client secret automatically revoke refresh tokens?**
 
-Client secret được dùng để xác thực client với identity provider. Refresh token là credential đã được cấp và có thể tiếp tục tồn tại theo chính sách token. Phải revoke token hoặc token family riêng.
+A client secret authenticates the client to the identity provider. Refresh tokens are already-issued credentials that can persist under token policies. Tokens or token families must be revoked separately.
 
-**5. Khi nào có thể thu hồi khóa mã hóa cũ?**
+**5. When can an old encryption key be revoked?**
 
-Sau khi mọi dữ liệu cần giữ và backup liên quan đã được re-encrypt hoặc rewrap, kiểm thử giải mã/restore thành công và không còn consumer hợp lệ phụ thuộc khóa cũ. Nếu khóa bị xâm phạm nghiêm trọng, quyết định thu hồi cần cân bằng nguy cơ với khả năng mất dữ liệu và được ghi nhận.
+After all retained data and related backups have been re-encrypted or rewrapped, decryption/restore tests succeed, and no legitimate consumers still depend on the old key. If the key is severely compromised, revocation decisions must balance risk against potential data loss and be documented.
 
-**6. Dấu hiệu nào chứng minh rotation hoàn tất?**
+**6. What evidence proves rotation is complete?**
 
-Consumer đã dùng version mới, thao tác nghiệp vụ hoạt động, secret cũ bị từ chối, session/token liên quan đã được xử lý và telemetry không còn consumer hợp lệ dùng version cũ. Cần có bằng chứng theo từng consumer thay vì chỉ kiểm tra một instance.
-
-
+Consumers use the new version, business operations succeed, the old secret is rejected, related sessions/tokens are handled, and telemetry shows no legitimate consumers still using the old version. Evidence is required per consumer rather than testing only one instance.

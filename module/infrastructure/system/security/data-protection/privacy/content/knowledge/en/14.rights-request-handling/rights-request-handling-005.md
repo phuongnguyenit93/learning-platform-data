@@ -1,123 +1,123 @@
-# Theo dõi thời hạn và trạng thái
+# Tracking Deadlines and Status
 
-Một người học gửi yêu cầu xem dữ liệu cá nhân qua email vào cuối ngày thứ Sáu. Bộ phận hỗ trợ chuyển email sang nhóm kỹ thuật vào thứ Hai; nhóm kỹ thuật trả lời rằng cần xác minh tài khoản, còn nhà cung cấp lưu trữ đang kiểm tra bản sao. Hai tuần sau, ticket vẫn được gắn nhãn **“Đang xử lý”**. Không ai chắc thời hạn bắt đầu từ khi nào, ai phải thực hiện bước tiếp theo, những gì đã hoàn thành và liệu người học có được phản hồi đúng hạn hay không.
+A learner emails a personal data access request late Friday. Support forwards the email to engineering on Monday; engineering replies that account verification is needed, while the storage vendor is checking backups. Two weeks later, the ticket is still labeled **“In Progress.”** Nobody is sure when the deadline clock started, who owns the next step, what has already finished, or whether the learner will receive a timely reply.
 
-Đây là vấn đề cốt lõi của việc **theo dõi thời hạn và trạng thái yêu cầu quyền của chủ thể dữ liệu** (*data subject rights request tracking*). Một quy trình tốt phải cho biết rõ **yêu cầu đã nhận khi nào, hạn nào áp dụng, hiện đang ở bước nào, ai chịu trách nhiệm, bước nào đang bị chặn, quyết định đã được thực thi đến đâu và người yêu cầu đã được thông tin gì**.
+This is the core problem of **data subject rights request deadline and status tracking**. A sound workflow must show clearly **when the request arrived, which deadline applies, what step it is on, who owns it, what is blocking it, how far the decision has been executed, and what the requester has been told**.
 
-Bài học thuộc chương **Tiếp nhận và xử lý yêu cầu** trong module **SECURITY_DATA_PROTECTION_PRIVACY**. Nội dung kết nối quản lý yêu cầu với bảo vệ quyền riêng tư trên toàn bộ vòng đời: xác định mục đích, tối thiểu hóa dữ liệu, thông báo minh bạch, quyền của chủ thể, *Privacy by Design*, chia sẻ, lưu giữ, xóa và đánh giá tác động quyền riêng tư.
+This lesson belongs to the **Request Intake and Handling** chapter of the **SECURITY_DATA_PROTECTION_PRIVACY** module. It connects request management with privacy protection across the full lifecycle: purpose specification, data minimization, transparent notice, data subject rights, *Privacy by Design*, sharing, retention, deletion, and privacy impact assessments.
 
-> **Giới hạn pháp lý quan trọng:** Các loại quyền, thời hạn phản hồi, cách tính ngày, thời điểm bắt đầu, khả năng gia hạn, trường hợp cần xác minh hoặc làm rõ, nghĩa vụ giải thích và ngoại lệ khác nhau theo pháp luật áp dụng. Không có một con số ngày hoặc quy tắc “tạm dừng đồng hồ” chung cho mọi quốc gia. Những mốc và số ngày trong ví dụ dưới đây là **cấu hình giả định để học cách quản trị**, không phải kết luận về thời hạn pháp lý của một dịch vụ thật.
+> **Important Legal Boundary:** Rights types, response periods, day-counting methods, start triggers, extension eligibility, verification or clarification impacts, explanation duties, and exceptions differ under applicable laws. There is no universal day count or “clock pause” rule across every jurisdiction. Dates and day counts in the examples below are **hypothetical configurations for governance training**, not legal deadlines for any real service.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt **thời hạn pháp lý** với **mục tiêu/SLA nội bộ** và các mốc phối hợp kỹ thuật.
-2. Xác định những sự kiện cần lưu trong dòng thời gian: tiếp nhận, xác minh, phân loại, giao việc, quyết định, thực thi, phản hồi, hoàn tất và mở lại.
-3. Thiết kế trạng thái xử lý đủ rõ để nhận biết yêu cầu đang ở đâu mà không nhầm **đóng ticket** với **đã thực hiện đầy đủ quyền**.
-4. Xây mô hình dữ liệu cho hồ sơ yêu cầu, loại quyền, phạm vi, hạn, người phụ trách, bên nhận và bằng chứng.
-5. Đặt cảnh báo trước hạn, cơ chế xử lý quá hạn, báo cáo tồn đọng và quy trình leo thang phù hợp.
-6. Quản lý nhiều quyền trong một yêu cầu, tình huống cần xác minh, yêu cầu bổ sung và phối hợp nhà cung cấp.
-7. Kiểm thử quy trình bằng kịch bản thực tế và giải thích kết quả minh bạch cho người có dữ liệu.
+1. Distinguish **statutory deadlines** from **internal SLAs/targets** and technical coordination milestones.
+2. Identify key timeline events to store: intake, verification, classification, assignment, decision, execution, response, completion, and reopening.
+3. Design clear processing statuses showing where a request stands without confusing **closing a ticket** with **full rights fulfillment**.
+4. Model data structures for request records, right categories, scope, deadlines, owners, recipients, and evidence.
+5. Configure pre-deadline alerts, overdue handling, backlog reporting, and escalation workflows.
+6. Manage multi-right requests, verification/clarification dependencies, and vendor coordination.
+7. Test workflows using realistic scenarios and explain outcomes transparently to data subjects.
 
-## 2. Theo dõi đúng hai khía cạnh: **thời hạn** và **trạng thái**
+## 2. Tracking Two Dimensions Properly: **Deadlines** and **Status**
 
-Một yêu cầu có thể ở trạng thái “đang xác minh” nhưng đã gần hết hạn phản hồi. Một yêu cầu có thể có phản hồi gửi đúng thời hạn nhưng hoạt động xóa ở một hệ thống phụ vẫn còn chưa xác minh. Vì vậy, cần quản trị **hai chiều độc lập**:
+A request may sit in “verifying” while already nearing its response deadline. Another request may have sent a timely reply while deletion in an auxiliary system remains unverified. Manage **independent dimensions**:
 
-| Chiều | Câu hỏi trọng tâm | Thông tin cần có |
+| Dimension | Core Question | Required Information |
 | --- | --- | --- |
-| **Thời hạn** | Đến lúc nào phải thực hiện hành động cụ thể theo quy định và cam kết áp dụng? | Mốc nhận, quy tắc tính hạn, hạn phải phản hồi, hạn cho bước nội bộ, cảnh báo, thời điểm thực hiện. |
-| **Trạng thái** | Công việc đang ở bước nào và phần nào đã hoàn thành? | Tiếp nhận, xác minh, đánh giá quyền, phân công, thực thi, chờ kết quả, phản hồi, hoàn tất. |
-| **Quyết định** | Yêu cầu được đáp ứng toàn phần, một phần hay không thể đáp ứng theo điều kiện nào? | Căn cứ, phạm vi, ngoại lệ, người quyết định, bằng chứng. |
-| **Thực thi** | Các hệ thống và bên nhận đã thay đổi theo quyết định chưa? | Danh sách tác vụ, kết quả API, xác nhận bên nhận, kiểm thử lại. |
-| **Trao đổi** | Người yêu cầu đã được thông tin gì và khi nào? | Xác nhận, yêu cầu bổ sung hợp lệ, thông báo gia hạn khi áp dụng, phản hồi kết quả. |
+| **Deadline** | By when must a specific action happen under applicable rules and commitments? | Receipt timestamp, calculation rule, response due date, internal step targets, alerts, completion timestamps. |
+| **Status** | Which workflow step is active and what is done? | Intake, verification, rights review, assignment, execution, awaiting result, response, completion. |
+| **Decision** | Is the request granted fully, partially, or denied under what conditions? | Legal grounds, scope, exceptions, decision maker, evidence. |
+| **Execution** | Have systems and recipients applied the decision? | Task list, API outcomes, recipient confirmations, re-checks. |
+| **Communication** | What has the requester been informed of and when? | Acknowledgments, valid info requests, extension notices where applicable, outcome replies. |
 
-**Không được dùng một giá trị `status=done` để thay cho cả năm chiều.** Việc có thể nhìn thấy một bước hoàn thành không chứng minh toàn bộ quyền đã được thực thi.
+**Never use a single `status=done` value to substitute for all five dimensions.** Seeing one step finish never proves the full right was fulfilled.
 
-### 2.1. Phân biệt “đã phản hồi” và “đã thực thi”
+### 2.1. Distinguishing “Responded” vs. “Executed”
 
-- **Đã phản hồi:** tổ chức đã gửi thông tin hoặc quyết định cho người yêu cầu theo cách và thời hạn áp dụng.
-- **Đã thực thi:** các thao tác cần thiết trong phạm vi quyết định đã được hoàn thành và kiểm chứng.
-- **Đã đóng hồ sơ:** quy trình có bằng chứng, kết quả và những bước tiếp theo hoặc ngoại lệ đã được quản trị theo quy định.
+- **Responded:** the organization sent information or a decision to the requester in the required manner and timeframe.
+- **Executed:** required operations within the decision scope have completed and been verified.
+- **Case closed:** workflow holds evidence, outcomes, and any follow-up obligations or exceptions managed under rules.
 
-Ba thời điểm có thể trùng nhau, nhưng không nên mặc định như vậy. Nếu gửi một email “chúng tôi đã xóa” trong khi queue hoặc nhà cung cấp vẫn giữ dữ liệu cần xóa, phản hồi đó có thể sai.
+These three moments can coincide, yet never assume they always do. Sending an email saying “we have deleted your data” while a queue or vendor still holds data slated for deletion can make the response inaccurate.
 
-### 2.2. Một yêu cầu có thể có nhiều nhánh công việc
+### 2.2. One Request Can Spawn Multiple Work Branches
 
-Một người có thể đồng thời yêu cầu truy cập dữ liệu, sửa địa chỉ liên hệ và xóa thông tin không còn cần thiết. Mỗi nhánh có thể thuộc quyền/điều kiện khác, cần đầu mối và bằng chứng riêng. Hồ sơ tổng có thể dùng chung kênh liên hệ nhưng **không được đánh dấu tất cả thành công chỉ vì một nhánh đã xong**.
+An individual can simultaneously request data access, contact correction, and deletion of unneeded records. Each branch may invoke different rights/conditions, needing separate owners and evidence. The parent case can share a communication channel, yet **never mark everything successful just because one branch finished**.
 
-## 3. Xác định thời hạn theo quy tắc áp dụng
+## 3. Determining Deadlines from Applicable Rules
 
-### 3.1. Không bắt đầu bằng việc chọn số ngày trong công cụ ticket
+### 3.1. Do Not Start by Picking a Day Count in a Ticketing Tool
 
-Câu hỏi đầu tiên không phải “Chúng ta đặt SLA 7 hay 30 ngày?” mà là:
+The first question is not “Should we set a 7- or 30-day SLA?” It is:
 
-1. Yêu cầu liên quan tới **loại quyền nào** và hoạt động xử lý nào?
-2. **Pháp luật nào, lãnh thổ nào, loại tổ chức và vai trò nào** áp dụng?
-3. Quy định xác định **mốc bắt đầu tính hạn** như thế nào?
-4. Hạn được tính theo **ngày lịch, ngày làm việc, tháng, giờ** hay một cách khác?
-5. Có yêu cầu **xác nhận tiếp nhận**, phản hồi nội dung, thông báo gia hạn, giải thích từ chối hoặc mốc riêng không?
-6. Có khả năng gia hạn/điều chỉnh trong điều kiện nào? Ai được quyết định và cần bằng chứng gì?
-7. Yêu cầu có cần xử lý bằng một thủ tục riêng vì loại dữ liệu, quyền trẻ em hoặc tính chất tranh chấp không?
+1. **Which right** and processing activity does the request concern?
+2. **Which law, territory, organization type, and role** apply?
+3. How do rules define **when the clock starts**?
+4. Are periods measured in **calendar days, business days, months, hours**, or another unit?
+5. Are there distinct milestones for **receipt acknowledgment**, substantive reply, extension notice, denial explanation, or other steps?
+6. Under what conditions are extensions/adjustments permitted, who approves, and what evidence is required?
+7. Does the request demand a dedicated procedure due to data sensitivity, children’s rights, or dispute nature?
 
-Cần có **bảng quy tắc pháp lý đã được xác định và rà soát**, sau đó mới tự động tính hạn. Không dựa vào đồng hồ mặc định của một hệ thống CRM để kết luận tuân thủ.
+Build a **vetted legal rules table** first, then automate deadline calculation. Never rely on a CRM’s default clock to claim compliance.
 
-### 3.2. Những thời hạn khác nhau dễ bị nhầm
+### 3.2. Distinct Milestones Often Confused
 
-| Loại mốc | Ý nghĩa | Ví dụ |
+| Milestone Type | Meaning | Example |
 | --- | --- | --- |
-| Hạn pháp lý phản hồi quyền | Thời điểm phải có phản hồi/hành động theo quy định áp dụng. | Hạn phản hồi yêu cầu truy cập theo quy tắc đã xác định. |
-| Hạn thông báo hoặc quyết định gia hạn | Thời điểm phải thông báo phù hợp nếu có cơ chế gia hạn. | Thông báo lý do và thời hạn bổ sung trong điều kiện được phép. |
-| Mục tiêu tiếp nhận nội bộ | Thời gian nhóm hỗ trợ phải gắn mã và phân loại. | Xử lý yêu cầu mới trong ca làm việc phù hợp. |
-| Hạn phối hợp kỹ thuật | Thời điểm nhóm dữ liệu/API phải hoàn tất bước được giao. | Truy xuất danh mục dữ liệu trước hạn phản hồi. |
-| Hạn chờ nhà cung cấp | Thời gian mong muốn bên nhận xác nhận phạm vi thực thi. | Trả kết quả đối chiếu bản sao theo hợp đồng/quy trình. |
-| Hạn kiểm tra/đóng hồ sơ | Thời điểm hoàn tất xác minh và lưu hồ sơ. | QA lại kết quả thực thi sau khi người dùng được phản hồi. |
+| Statutory response deadline | Time by which a reply/action is required under applicable rules. | Access response due under the determined rule. |
+| Extension notice/decision deadline | Time by which notice must issue if an extension mechanism applies. | Communicating reasons and extra period under permitted conditions. |
+| Internal intake target | Time for support to tag and triage. | Processing new intake within the right shift window. |
+| Technical coordination target | Time for data/API teams to complete assigned tasks. | Extracting data inventory ahead of reply deadline. |
+| Vendor turnaround target | Expected time for recipients to confirm execution scope. | Returning copy-reconciliation results per contract/workflow. |
+| QA / case closure target | Time to finish verification and archiving. | Auditing execution after replying to the user. |
 
-**Hạn nội bộ thường cần sớm hơn hạn pháp lý** để có đủ thời gian xác minh, xử lý ngoại lệ, phối hợp các hệ thống và viết phản hồi. Nhưng mục tiêu nội bộ không tự thay đổi thời hạn luật định.
+**Internal targets typically must be earlier than statutory deadlines** to leave room for verification, exceptions, cross-system coordination, and drafting replies. Internal targets never alter statutory deadlines.
 
-### 3.3. Trạng thái chờ không tự động dừng thời hạn
+### 3.3. Waiting Statuses Do Not Automatically Pause Clocks
 
-Các trạng thái như:
+Statuses such as:
 
-- `awaiting_identity_verification` — chờ xác minh;
-- `awaiting_user_clarification` — chờ làm rõ;
-- `awaiting_vendor` — chờ bên nhận;
-- `awaiting_legal_review` — chờ đánh giá;
-- `blocked_by_system_failure` — gặp lỗi hệ thống;
+- `awaiting_identity_verification`
+- `awaiting_user_clarification`
+- `awaiting_vendor`
+- `awaiting_legal_review`
+- `blocked_by_system_failure`
 
-**không có nghĩa đồng hồ pháp lý được tạm dừng**. Ảnh hưởng của các tình huống đó đến cách tính hạn phải được xác định riêng theo pháp luật áp dụng.
+**do not mean the statutory clock pauses automatically.** Any effect of these events on deadline calculation must be determined independently under applicable law.
 
-Nếu quy định có cơ chế điều chỉnh hoặc gia hạn, hồ sơ phải ghi **căn cứ, sự kiện, thời điểm, người ra quyết định, nghĩa vụ thông báo và hạn mới**. Không sửa trực tiếp ngày hạn cũ mà không giữ lịch sử.
+Where regulations allow adjustment or extension, the record must capture **grounds, triggering event, timestamp, decision maker, notice duty, and revised due date**. Never overwrite the old deadline silently without preserving history.
 
-### 3.4. Tính chính xác ngày, giờ và múi giờ
+### 3.4. Precision in Dates, Hours, and Timezones
 
-Những điểm cần ghi rõ trong bộ quy tắc:
+Rules should explicitly specify:
 
-- Mốc tính từ **ngày tiếp nhận, thời điểm tiếp nhận, ngày đủ điều kiện** hay một sự kiện khác theo luật?
-- “Một tháng” có phải được tính như **một tháng theo lịch**, không phải mặc định 30 ngày?
-- Hạn rơi vào cuối tuần hoặc ngày nghỉ được xử lý thế nào theo luật áp dụng?
-- Giờ chốt là 00:00, cuối ngày hay một thời điểm cụ thể theo quy định?
-- Hệ thống dùng múi giờ nào để tính và hiển thị; múi giờ hiển thị có đúng với ngữ cảnh quyền không?
-- Có nhiều quốc gia có quy tắc khác nhau cho cùng một người hoặc hoạt động không?
+- Does the clock run from **date of receipt, exact receipt timestamp, date of completeness**, or another statutory event?
+- Does “one month” mean **one calendar month**, rather than hardcoding 30 days?
+- How do deadlines falling on weekends or public holidays behave under governing law?
+- Is the cutoff 00:00, end of day, or another statutory cutoff?
+- Which timezone does the system compute and display in, and does display align with the jurisdictional context?
+- Do multiple jurisdictions impose differing rules for one person or activity?
 
-Ví dụ, hệ thống có thể lưu timestamp chuẩn trong cơ sở dữ liệu và hiển thị giờ địa phương, nhưng **việc chuyển đổi múi giờ không quyết định quy tắc pháp lý**. Nếu luật tính theo ngày ở một địa điểm cụ thể, bộ tính hạn phải phản ánh điều đó.
+For example, systems may store standardized UTC timestamps in databases and render local time, yet **timezone conversion never dictates legal rules**. If law counts days in a specific locality, the calculator must reflect that.
 
-## 4. Mô hình quản trị thời hạn
+## 4. Deadline Governance Model
 
-### 4.1. Bốn mốc nên được quản lý rõ
+### 4.1. Four Milestones to Manage Clearly
 
-1. **`received_at`:** thời điểm tổ chức thực sự nhận yêu cầu qua kênh được chấp nhận.
-2. **`applicable_rule_ref`:** tham chiếu đến quy tắc thời hạn đã xác định theo bối cảnh.
-3. **`response_due_at`:** thời hạn cụ thể được tính bằng quy tắc đó.
-4. **`response_sent_at`:** thời điểm phản hồi phù hợp thực sự được gửi.
+1. **`received_at`:** exact moment the organization actually received the request through an accepted channel.
+2. **`applicable_rule_ref`:** reference to the context-specific vetted deadline rule.
+3. **`response_due_at`:** exact due timestamp calculated by that rule.
+4. **`response_sent_at`:** exact moment an appropriate response was actually sent.
 
-Thực tế có thể cần các mốc khác cho quyết định gia hạn, thực thi, phản hồi bổ sung hoặc xử lý khiếu nại. Nhưng bốn mốc trên giúp tránh nhầm “ticket tạo ngày nào” với “yêu cầu nhận ngày nào”.
+Real workflows may track additional dates for extension decisions, execution, supplemental replies, or appeals. Tracking these four prevents confusing “when a ticket was opened” with “when the request was received.”
 
-### 4.2. Lưu ngày hạn **và cách tính**
+### 4.2. Store Both Due Date **and How It Was Calculated**
 
-Chỉ lưu `due_date = 2026-12-20` không đủ để biết vì sao chọn ngày đó. Cần giữ **mã quy tắc, phiên bản, input tính toán, quyết định điều chỉnh và người xác nhận**.
+Storing `due_date = 2026-12-20` alone does not explain why that date was chosen. Retain **rule code, version, calculation inputs, adjustment decisions, and approver**.
 
-Ví dụ hồ sơ giả lập, không phải thời hạn pháp lý:
+Fictional illustrative record—not a legal deadline:
 
 ~~~yaml
 request_id: DSR-DEMO-005
@@ -137,289 +137,289 @@ request_status: in_progress
 response_sent_at: null
 ~~~
 
-**Đây là quy tắc nội bộ giả định để minh họa phép theo dõi**, không phải phát biểu rằng pháp luật quy định 20 ngày. Trong hệ thống thật, `rule_ref` cần trỏ đến quy tắc đã được đánh giá phù hợp. Thời điểm hạn phụ thuộc cách tính của quy định; không được tự chọn một công thức chung từ ví dụ này.
+**This is a hypothetical internal rule illustrating tracking mechanics**, not a statement that law mandates 20 days. In production, `rule_ref` must point to an assessed, appropriate rule. Deadlines depend on governing calculation rules; never derive a universal formula from this sample.
 
-### 4.3. Thời hạn tổng và hạn từng công việc
+### 4.3. Overall Deadline vs. Task Deadlines
 
-Nếu hạn phản hồi tổng là một mốc, nhóm có thể đặt các hạn nội bộ sớm hơn:
+If overall response has a due date, teams can set earlier internal targets:
 
-| Công việc | Chủ sở hữu | Mục tiêu nội bộ | Bằng chứng hoàn thành |
+| Task | Owner | Internal Target | Completion Evidence |
 | --- | --- | --- | --- |
-| Tiếp nhận và phân loại | Hỗ trợ/quyền riêng tư | Sớm sau khi nhận theo quy trình. | Đã nhận diện yêu cầu, loại quyền và kênh. |
-| Xác minh phù hợp | Nhóm xác minh | Đủ sớm để không cản trở các bước sau. | Phương thức, kết quả, mức dữ liệu thu. |
-| Xác định phạm vi/nguồn dữ liệu | Chủ dữ liệu | Trước hạn quyết định. | Bản đồ tài sản và bên nhận cần kiểm tra. |
-| Đánh giá căn cứ/ngoại lệ | Quyền riêng tư/pháp lý | Có khoảng dự phòng trước phản hồi. | Ý kiến và phạm vi xử lý đã duyệt. |
-| Thực thi theo quyết định | Kỹ thuật/nhà cung cấp | Trước mốc cần hoàn thành. | Kết quả API, job và xác nhận. |
-| Kiểm chứng và phản hồi | Chủ hồ sơ | Trước hạn theo quy tắc áp dụng. | Kết quả QA và thông báo đã gửi. |
+| Intake and triage | Support / Privacy | Early after receipt per workflow. | Identified request, right types, and channel. |
+| Proportionate verification | Verification team | Early enough not to block downstream steps. | Method, result, data collected. |
+| Data scope/source discovery | Data owners | Ahead of decision target. | Asset and recipient map to inspect. |
+| Grounds/exception assessment | Privacy / Legal | Buffer remaining before response. | Approved opinion and processing scope. |
+| Execution per decision | Engineering / Vendors | Ahead of completion target. | API outcomes, jobs, confirmations. |
+| Verification and response | Case owner | Before applicable rule deadline. | QA outcomes and dispatched notice. |
 
-Hạn nội bộ có thể điều chỉnh theo độ phức tạp, nhưng **không được đẩy hạn pháp lý theo các bước nội bộ**.
+Internal targets can flex by complexity, yet **never push out statutory deadlines to accommodate internal steps**.
 
-## 5. Thiết kế trạng thái xử lý dễ hiểu và có trách nhiệm
+## 5. Designing Understandable, Accountable Processing Statuses
 
-Một workflow chi tiết giúp biết yêu cầu đang gặp vướng mắc gì. Tuy nhiên, có quá nhiều trạng thái khiến mọi người khó cập nhật và người dùng khó theo dõi.
+Granular workflows reveal exactly where a request stalls. Yet too many statuses confuse staff updates and user tracking.
 
-### 5.1. Nhóm trạng thái cốt lõi
+### 5.1. Core Status Set
 
-| Trạng thái đề xuất | Ý nghĩa | Điều kiện chuyển tiếp |
+| Suggested Status | Meaning | Transition Criteria |
 | --- | --- | --- |
-| `received` | Đã tiếp nhận qua kênh hợp lệ của tổ chức. | Ghi mốc tiếp nhận, loại yêu cầu, người điều phối. |
-| `triaging` | Đang phân loại quyền, mục đích và phạm vi. | Có kết quả phân loại hoặc lý do cần làm rõ. |
-| `verification_pending` | Cần xác minh phù hợp trước một số hành động. | Xác minh thành công hoặc quyết định xử lý khi không thể xác minh. |
-| `assessment_in_progress` | Đang xem xét căn cứ, ngoại lệ, phạm vi xử lý. | Có quyết định hoặc yêu cầu chuyên trách bổ sung. |
-| `fulfillment_in_progress` | Các nhóm đang thực thi nội dung đã quyết định. | Các công việc có kết quả, có thể còn phần phụ thuộc. |
-| `verification_of_fulfillment` | Đang kiểm chứng thay đổi đã có hiệu lực. | Xác minh với nguồn và các hệ thống liên quan. |
-| `response_preparing` | Đang chuẩn bị phản hồi phù hợp. | Nội dung được rà soát, kênh gửi sẵn sàng. |
-| `response_sent` | Đã gửi phản hồi hoặc thông báo theo phạm vi xác định. | Đối chiếu còn việc nào cần theo dõi không. |
-| `closed` | Đã hoàn tất/ghi nhận quyết định và các bước bắt buộc theo quy trình. | Có bằng chứng, không còn nghĩa vụ chưa quản trị. |
-| `reopened` | Có thông tin mới, lỗi thực thi hoặc cần xử lý lại. | Ghi lý do, mốc thời gian và deadline liên quan. |
+| `received` | Received via a valid organizational channel. | Receipt timestamp, request type, coordinator logged. |
+| `triaging` | Classifying rights, purposes, and scope. | Triage completed or clarification need documented. |
+| `verification_pending` | Proportionate verification needed before some actions. | Verification succeeded or inability-to-verify decision made. |
+| `assessment_in_progress` | Reviewing grounds, exceptions, and handling scope. | Decision reached or specialist input requested. |
+| `fulfillment_in_progress` | Teams executing decided actions. | Tasks report results or document dependencies. |
+| `verification_of_fulfillment` | Verifying changes took actual effect. | Confirmed across sources and related systems. |
+| `response_preparing` | Drafting accurate response. | Content reviewed, delivery channel ready. |
+| `response_sent` | Response or notice sent within defined scope. | Check whether remaining follow-up tasks exist. |
+| `closed` | Completed/recorded decisions and mandatory workflow steps. | Evidence exists; no unmanaged obligations remain. |
+| `reopened` | New info, execution defect, or rework required. | Reason, timestamp, and affected deadlines logged. |
 
-Những trạng thái là **thiết kế tham khảo**, không phải danh sách bắt buộc của luật. Cần thêm các kết quả như **đáp ứng một phần**, **không đáp ứng theo ngoại lệ**, **yêu cầu được rút** hoặc **không đủ điều kiện** ở trường quyết định riêng; đừng dùng mỗi nhãn status để chứa tất cả thông tin.
+These statuses are **reference designs**, not statutory lists. Capture outcomes like **partially fulfilled**, **not fulfilled under exception**, **withdrawn**, or **ineligible** in a dedicated decision field; never overload a single status string with everything.
 
-### 5.2. Trạng thái công việc và trạng thái quyền có thể khác nhau
+### 5.2. Work Status and Rights Status Can Differ
 
-Ví dụ: yêu cầu đang ở `response_preparing` nhưng một tác vụ xóa ở nhà cung cấp có trạng thái `vendor_pending`. Nếu hồ sơ tổng chưa ghi nhận phần chưa xác minh, giao diện có thể báo “đã hoàn tất” không chính xác.
+For example, a case is in `response_preparing`, while a vendor deletion task remains `vendor_pending`. If the parent record omits the unverified portion, UIs may falsely report “completed.”
 
-Mô hình thực tế nên có:
+A practical model separates:
 
-- **Trạng thái hồ sơ tổng:** bước quản trị hiện tại.
-- **Trạng thái từng quyền/mục đích:** quyết định và mức hoàn thành.
-- **Trạng thái tác vụ:** kỹ thuật, bên nhận hoặc thủ tục cụ thể.
-- **Trạng thái giao tiếp:** thông báo đã gửi/chưa gửi, cần bổ sung gì.
-- **Trạng thái thời hạn:** còn thời gian, gần hạn, quá hạn, đã phản hồi theo cách phù hợp.
+- **Overall case status:** current coordination stage.
+- **Per-right/purpose status:** decision and fulfillment state.
+- **Task status:** specific engineering, recipient, or procedural step.
+- **Communication status:** notices sent/unsent, clarifications awaited.
+- **Deadline status:** on track, due soon, overdue, responded appropriately.
 
-### 5.3. State machine minh họa
+### 5.3. Illustrative State Machine
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> Received
     Received --> Triaging
-    Triaging --> VerificationPending: Can xac minh
-    VerificationPending --> Assessment: Xac minh du dieu kien
-    Triaging --> Assessment: Da du thong tin
-    Assessment --> Fulfillment: Quyet dinh can thuc thi
-    Assessment --> ResponsePreparing: Co quyet dinh phan hoi
+    Triaging --> VerificationPending: Verification needed
+    VerificationPending --> Assessment: Sufficient verification
+    Triaging --> Assessment: Sufficient info
+    Assessment --> Fulfillment: Decision requires execution
+    Assessment --> ResponsePreparing: Decision ready to reply
     Fulfillment --> VerifyFulfillment
-    VerifyFulfillment --> ResponsePreparing: Co ket qua
-    VerifyFulfillment --> Fulfillment: Can khac phuc
+    VerifyFulfillment --> ResponsePreparing: Verified outcomes
+    VerifyFulfillment --> Fulfillment: Remediation needed
     ResponsePreparing --> ResponseSent
-    ResponseSent --> Closed: Hoan tat dieu kien dong
-    Closed --> Reopened: Phat hien sai lech / thong tin moi
+    ResponseSent --> Closed: Closure criteria met
+    Closed --> Reopened: Discrepancy / new info found
     Reopened --> Assessment
 ~~~
 
-**Dòng chuyển trạng thái không tự thay đổi thời hạn pháp lý.** Từng sự kiện chuyển cần lưu người thực hiện, thời điểm và lý do; những chuyển ngoại lệ phải được kiểm soát.
+**State transitions never automatically alter statutory deadlines.** Every transition must record actor, timestamp, and reason; exceptional transitions require controls.
 
-### 5.4. Không biến “chờ” thành trạng thái cuối
+### 5.4. Never Turn “Waiting” into a Final State
 
-`awaiting_vendor` và `awaiting_legal_review` có thể là **nhãn nguyên nhân chặn** hoặc trạng thái của tác vụ con. Chúng cần:
+`awaiting_vendor` and `awaiting_legal_review` can serve as **blocker reasons** or subtask statuses. They require:
 
-- Người/đơn vị đang chờ.
-- Việc cụ thể cần hoàn thành.
-- Mốc follow-up.
-- Mức độ ảnh hưởng đến hạn tổng.
-- Quy trình leo thang nếu bên phụ thuộc không phản hồi.
+- Who/which unit is awaited.
+- Specific item to finish.
+- Follow-up date.
+- Impact on overall deadline.
+- Escalation path if the dependency fails to reply.
 
-Nếu không có bốn thông tin này, trạng thái chờ chỉ làm ticket chìm khỏi bảng theo dõi.
+Without these fields, waiting states simply let tickets sink out of sight.
 
-## 6. Thiết lập quy tắc chuyển và điều kiện hoàn tất
+## 6. Transition Rules and Completion Gates
 
-### 6.1. Mỗi trạng thái có đầu vào, đầu ra và chủ sở hữu
+### 6.1. Inputs, Outputs, and Owners per State
 
-Để tránh ticket chuyển qua lại vô nghĩa, nên mô tả:
+To prevent ping-ponging tickets, define:
 
-| Chuyển trạng thái | Điều kiện đầu ra được kiểm tra | Người chịu trách nhiệm |
+| Transition | Checked Exit Criteria | Accountable Owner |
 | --- | --- | --- |
-| Received → Triaging | Đã nhận dạng kênh, thời điểm và chủ hồ sơ. | Nhóm tiếp nhận. |
-| Triaging → Assessment | Đã xác định loại quyền, phạm vi sơ bộ và các yêu cầu xác minh cần thiết. | Điều phối viên DSR. |
-| Assessment → Fulfillment | Có quyết định hợp lệ và những tác vụ triển khai cụ thể. | Người có thẩm quyền theo phân cấp. |
-| Fulfillment → Verify | Các tác vụ đã báo kết quả hoặc ghi rõ phần còn tồn. | Chủ nhóm thực thi. |
-| Verify → ResponsePreparing | Có bằng chứng phù hợp và thông tin phản hồi đúng thực tế. | QA/quyền riêng tư. |
-| ResponsePreparing → ResponseSent | Nội dung và kênh gửi đã được xác nhận. | Chủ hồ sơ. |
-| ResponseSent → Closed | Đã hoàn tất nghĩa vụ theo hồ sơ, phần tiếp theo có chủ sở hữu và hạn khi cần. | Chủ hồ sơ/người kiểm soát. |
+| Received → Triaging | Channel, timestamp, and case owner identified. | Intake team. |
+| Triaging → Assessment | Right types, preliminary scope, and needed verification identified. | DSR coordinator. |
+| Assessment → Fulfillment | Valid decision and concrete execution tasks exist. | Authorized approver per delegation. |
+| Fulfillment → Verify | Tasks reported results or documented remaining items. | Execution lead. |
+| Verify → ResponsePreparing | Suitable evidence and factual reply content verified. | QA / Privacy. |
+| ResponsePreparing → ResponseSent | Content and delivery channel verified. | Case owner. |
+| ResponseSent → Closed | Case obligations met; any residual items have owners and dates. | Case owner / reviewer. |
 
-Các điều kiện phải được điều chỉnh theo loại quyền. Một phản hồi từ chối hợp lệ trong trường hợp có căn cứ sẽ có quy trình khác yêu cầu xóa nhiều hệ thống, nhưng vẫn cần **quyết định và bằng chứng**.
+Adjust criteria by right type. A valid reasoned refusal follows a different path than cross-system erasure, yet both require **decisions and evidence**.
 
-### 6.2. Đóng hồ sơ không phải cách làm đẹp báo cáo
+### 6.2. Case Closure Is Not Metric Decoration
 
-Không được đóng sớm để giảm số yêu cầu mở hoặc tránh chỉ số quá hạn. Nếu còn nghĩa vụ bắt buộc chưa hoàn tất, cần thể hiện ở hồ sơ hoặc tác vụ theo dõi có trách nhiệm, không để mất dấu.
+Never close early just to shrink open-ticket counts or dodge overdue metrics. If mandatory duties remain incomplete, track them via active cases or owned follow-up tasks rather than losing visibility.
 
-Ngược lại, không bắt mọi trường hợp phải có dữ liệu được xóa mới được đóng. Một yêu cầu có thể được giải quyết bằng cung cấp dữ liệu, sửa thông tin, phản hồi về ngoại lệ hợp lệ hoặc biện pháp khác theo luật áp dụng.
+Conversely, do not force every case to show deleted records before closing. Requests can properly resolve through data access, rectification, justified exception notices, or other measures under applicable law.
 
-## 7. Quản lý tình huống cần xác minh hoặc làm rõ
+## 7. Managing Verification or Clarification Delays
 
-### 7.1. Xác minh danh tính tương xứng
+### 7.1. Proportionate Identity Verification
 
-Một yêu cầu truy cập dữ liệu có thể đòi xác minh để không tiết lộ thông tin cho người khác. Tuy nhiên, **đòi giấy tờ tùy thân trong mọi trường hợp** có thể tạo rào cản, thu thêm dữ liệu nhạy cảm và làm tăng rủi ro.
+An access request may require verification to prevent leaking data to others. Yet **demanding government IDs in every case** creates barriers, gathers sensitive data, and elevates risk.
 
-Cần xem xét:
+Consider:
 
-- Người gửi có đang đăng nhập qua kênh đã được xác thực không?
-- Họ yêu cầu thông tin nhạy cảm ở mức nào?
-- Có thể xác minh bằng phương án ít dữ liệu hơn không?
-- Có trường hợp đại diện pháp lý hoặc trẻ em cần kiểm tra thẩm quyền không?
-- Dữ liệu xác minh được lưu ở đâu, bao lâu và ai được xem?
+- Is the sender logged in through an authenticated channel?
+- How sensitive is the requested data?
+- Can verification rely on lower-data methods?
+- Do legal representation or children’s cases require authority checks?
+- Where is verification data kept, for how long, and who sees it?
 
-### 7.2. Xác minh ảnh hưởng hạn ra sao?
+### 7.2. How Does Verification Affect Deadlines?
 
-Tách hai khía cạnh:
+Separate two aspects:
 
-- **Vận hành:** thời gian chờ bổ sung khiến các công việc sau bị phụ thuộc.
-- **Pháp lý:** có được thay đổi mốc tính hạn hoặc gia hạn không phải được xác định từ quy định áp dụng.
+- **Operational:** waiting for input delays dependent downstream tasks.
+- **Legal:** whether clock starts shift or extensions apply is determined strictly by applicable law.
 
-Không suy ra “người dùng chưa gửi giấy tờ nên tự động dừng đồng hồ”. Nếu trường hợp cụ thể có quy tắc ảnh hưởng tới hạn, phải ghi **căn cứ, sự kiện, thời điểm và cách tính** được rà soát, đồng thời truyền đạt phù hợp.
+Never assume “the user hasn’t sent ID yet so the clock stops.” If a concrete rule affects deadlines, record **grounds, event, timestamp, and calculation**, and communicate clearly.
 
-### 7.3. Cần làm rõ một yêu cầu quá rộng
+### 7.3. Clarifying Overly Broad Requests
 
-Câu “Cho tôi tất cả dữ liệu” có thể được xử lý bằng cách tra hồ sơ hoặc hỏi thêm theo điều kiện pháp luật. Việc làm rõ giúp xác định phạm vi nhưng **không tự động cho phép trì hoãn vô hạn**.
+“Give me all data” can be handled by checking records or requesting reasonable scoping under law. Clarification narrows scope but **never permits indefinite delay**.
 
-Ví dụ câu hỏi rõ ràng:
+Clear question example:
 
-> Bạn muốn nhận dữ liệu liên quan đến tài khoản học, lịch sử hoàn thành, các bản ghi hỗ trợ hay toàn bộ dữ liệu thuộc phạm vi quyền áp dụng? Chúng tôi sẽ giải thích những phần có thể cung cấp và cách xử lý.
+> Would you like data relating to your learning account, completion history, support records, or all data within applicable rights scope? We will explain what can be provided and how it is handled.
 
-Không yêu cầu người dùng phải biết tên bảng database, tên nhà cung cấp hoặc thuật ngữ pháp lý để được tiếp nhận.
+Never demand users know database table names, vendor names, or legal jargon just to be accepted.
 
-## 8. Nhiều loại quyền và nhiều phạm vi trong một hồ sơ
+## 8. Multiple Rights and Scopes in One Case
 
-### 8.1. Không gộp mọi quyền vào cùng một hạn không có căn cứ
+### 8.1. Never Lump Distinct Rights Under One Arbitrary Deadline
 
-Ví dụ người học gửi:
+Suppose a learner writes:
 
-> “Tôi muốn xem dữ liệu về mình, sửa tên trong chứng nhận và không còn nhận email quảng cáo.”
+> “I want to see data about me, fix my name on the certificate, and stop getting promo emails.”
 
-Có ít nhất ba phần:
+At least three branches exist:
 
-| Nhánh | Câu hỏi xử lý | Nhóm hệ thống có thể tham gia |
+| Branch | Handling Questions | Potentially Involved Systems |
 | --- | --- | --- |
-| Truy cập dữ liệu | Dữ liệu nào thuộc phạm vi cung cấp, có thông tin người thứ ba không? | Tài khoản, lịch sử học, hỗ trợ, dữ liệu phân tích. |
-| Chỉnh sửa | Tên hiện tại có sai không, dữ liệu nào là nguồn đúng? | Hồ sơ, chứng nhận, bản sao được đồng bộ. |
-| Không nhận marketing | Đây là rút lại lựa chọn hoặc phản đối theo căn cứ áp dụng? | Danh sách gửi, công cụ quảng cáo, nhà cung cấp. |
+| Data access | What data is in scope; is third-party data present? | Accounts, study history, support, analytics. |
+| Rectification | Is the current name wrong; which source is authoritative? | Profiles, certificates, synced copies. |
+| Stop marketing | Consent withdrawal or objection under applicable grounds? | Mailing lists, ad tools, vendors. |
 
-Mỗi nhánh có thể có **quy tắc thời hạn, bằng chứng và kết quả riêng**. Hệ thống có thể gửi phản hồi chung hoặc riêng tùy yêu cầu, miễn là phạm vi và thời hạn được quản trị chính xác.
+Each branch may carry **distinct deadlines, evidence, and outcomes**. Replies can be combined or staggered per request, provided scope and deadlines are governed accurately.
 
-### 8.2. Yêu cầu trùng lặp và yêu cầu bổ sung
+### 8.2. Duplicate and Supplemental Requests
 
-Người dùng có thể gửi lại cùng nội dung qua email và form. Không nên tạo hai hồ sơ độc lập dẫn đến trả kết quả không nhất quán; nhưng cũng không được **xóa mốc nhận ban đầu** khi gộp yêu cầu.
+Users may send identical requests via email and form. Avoid spawning two unlinked cases sending conflicting replies, yet never **erase the original receipt timestamp** during merging.
 
-Cần lưu liên kết giữa các thông điệp, nguồn tiếp nhận, mốc thực tế và lý do gộp. Nếu có nội dung mới, đánh giá xem đó là **bổ sung vào hồ sơ hiện tại** hay **một yêu cầu khác** theo quy định và tình huống cụ thể.
+Link messages, intake sources, actual timestamps, and merge reasons. If new content arrives, assess whether it **supplements the existing case** or forms **a separate request** under rules and context.
 
-### 8.3. Trường hợp nhiều lãnh thổ
+### 8.3. Multi-Jurisdictional Cases
 
-Nếu hệ thống phục vụ người dùng ở nhiều nơi, không nên mặc định thời hạn ngắn nhất hoặc dài nhất là quy tắc pháp lý duy nhất. Cần lưu **khung áp dụng, căn cứ xác định, quy tắc được cấu hình và trường hợp cần chuyển chuyên trách**.
+If systems serve users across regions, never default to the shortest or longest period as a single global legal rule. Store **applicable framework, determination basis, configured rule, and specialist escalation triggers**.
 
-Một chỉ số SLA toàn cầu có thể vẫn hữu ích để vận hành, nhưng không thay thế việc đánh giá tuân thủ riêng theo khu vực và quyền.
+A global internal SLA remains useful operationally, without replacing regional and right-specific compliance evaluation.
 
-## 9. Bản đồ dữ liệu, bản sao và bên nhận là yếu tố quyết định tiến độ
+## 9. Data Maps, Copies, and Recipients Drive Progress
 
-Một yêu cầu xóa hoặc truy cập có thể liên quan đến nhiều nơi hơn hồ sơ chính.
+An erasure or access request reaches far beyond the primary profile table.
 
-### 9.1. Nơi dữ liệu có thể tồn tại
+### 9.1. Where Data Can Live
 
-| Nhóm tài sản | Ví dụ | Công việc cần theo dõi |
+| Asset Group | Examples | Progress to Track |
 | --- | --- | --- |
-| Database chính | Tài khoản, tiến độ, kết quả học. | Xác định dữ liệu và quy tắc quyền liên quan. |
-| Kho phân tích | Sự kiện sử dụng, điểm suy luận, báo cáo. | Xem nguồn liên kết, mục đích và khả năng nhận diện. |
-| Hệ thống gửi tin | Email marketing và thông báo dịch vụ. | Phân biệt mục đích, cập nhật lựa chọn hoặc quyền. |
-| Tệp người dùng | Ảnh, bài tập, phiếu hỗ trợ. | Kiểm tra dữ liệu người thứ ba và quyền truy cập. |
-| Log/trace | Mã tài khoản, IP, thông tin thao tác. | Xem nghĩa vụ và ngoại lệ theo mục đích an ninh/vận hành. |
-| Cache/queue | Bản sao tạm, tác vụ đang chờ hoặc retry. | Ngăn tái áp dụng dữ liệu hoặc trạng thái đã xử lý. |
-| Backup | Bản sao lịch sử. | Quản lý thời hạn, khôi phục và ngoại lệ nếu không chỉnh sửa trực tiếp. |
-| Môi trường QA/dev | Bản copy production, dữ liệu debug. | Tìm dữ liệu cá nhân thật còn tồn tại. |
-| Nhà cung cấp | Hạ tầng, phân tích, hỗ trợ, công cụ AI. | Xác định vai trò, nghĩa vụ phối hợp, xác nhận kết quả. |
+| Primary database | Accounts, progress, grades. | Identify data and applicable rights rules. |
+| Analytics warehouse | Usage events, inferred scores, reports. | Check linkage, purpose, and identifiability. |
+| Messaging systems | Marketing emails and service alerts. | Separate purposes; update choices or rights. |
+| User files | Photos, assignments, support tickets. | Check third-party data and access controls. |
+| Logs/traces | Account IDs, IPs, action metadata. | Review security/ops duties and exceptions. |
+| Caches/queues | Temp copies, queued jobs, retries. | Prevent reapplying stale data or states. |
+| Backups | Historical snapshots. | Manage retention, restore rules, and direct-edit exceptions. |
+| QA/dev environments | Production copies, debug dumps. | Locate lingering real personal data. |
+| Vendors | Infra, analytics, support, AI tools. | Define roles, coordination duties, confirm execution. |
 
-Không phải mọi tài sản đều luôn nằm trong phạm vi một quyền hoặc phải bị xóa tức thì. **Điều phải làm là xác định đúng phạm vi, căn cứ, nghĩa vụ và trạng thái của từng tác vụ**, tránh tuyên bố chung chung.
+Not every asset falls within every right or requires instant deletion. **The mandatory task is verifying exact scope, grounds, obligations, and status per task**, avoiding sweeping generalizations.
 
-### 9.2. Quản lý việc chờ đối tác
+### 9.2. Managing Partner Delays
 
-Một nhà cung cấp có thể cần thời gian đối chiếu hệ thống của họ, nhưng chậm trễ đó **không mặc nhiên gia hạn thời hạn pháp lý** của tổ chức. Cần giao việc sớm, có điều khoản/hợp đồng hoặc quy trình phối hợp, theo dõi hạn nội bộ, người chịu trách nhiệm và cấp leo thang.
+A vendor may need time to reconcile its systems, yet vendor latency **never automatically extends the organization’s statutory deadline**. Dispatch early, enforce contract/SLA workflows, track internal targets, assign owners, and maintain escalation paths.
 
-### 9.3. Kết quả phải có mức tin cậy
+### 9.3. Outcomes Must Carry Confidence Levels
 
-Phân biệt:
+Distinguish:
 
-- `task_submitted` — đã gửi yêu cầu sang hệ thống.
-- `task_acknowledged` — hệ thống/bên nhận xác nhận đã nhận.
-- `task_processed` — bên nhận báo đã thực hiện.
-- `task_verified` — đã có bằng chứng hoặc cơ chế xác minh phù hợp.
-- `task_failed` — lỗi, chưa có kết quả.
-- `task_exception_review` — phát sinh ngoại lệ cần đánh giá.
+- `task_submitted` — request dispatched to system.
+- `task_acknowledged` — system/recipient confirmed receipt.
+- `task_processed` — recipient reported execution.
+- `task_verified` — appropriate evidence or verification confirmed.
+- `task_failed` — error, no outcome.
+- `task_exception_review` — exception raised requiring review.
 
-Một yêu cầu API nhận HTTP 202 thường chỉ thể hiện đã chấp nhận xử lý bất đồng bộ; **không nên coi đó là bằng chứng dữ liệu đã được xóa hoặc sửa**.
+An API returning HTTP 202 usually signals async acceptance; **never treat it as proof that data was deleted or corrected**.
 
-## 10. Bảng điều khiển và cảnh báo trước hạn
+## 10. Dashboards and Pre-Deadline Alerts
 
-Một dashboard có ích phải giúp nhóm phát hiện **việc cần làm tiếp**, không chỉ cho thấy tổng số ticket.
+A useful dashboard surfaces **what needs action next**, not merely total ticket counts.
 
-### 10.1. Những nhóm theo dõi
+### 10.1. Queues to Monitor
 
-| Nhóm | Ý nghĩa | Hành động |
+| Queue | Meaning | Action |
 | --- | --- | --- |
-| **Mới nhận, chưa phân loại** | Có nguy cơ bỏ sót kênh hoặc loại quyền. | Phân công triage và xác định hạn. |
-| **Đang xử lý, còn dư thời gian** | Có người phụ trách và kế hoạch. | Theo dõi các bước, tránh chờ tới phút cuối. |
-| **Gần hạn** | Cần quyết định hoặc bước tiếp theo sớm. | Ưu tiên xử lý và rà soát phần còn thiếu. |
-| **Quá hạn** | Đã vượt một hạn theo quy tắc đang áp dụng. | Leo thang, xử lý, ghi nguyên nhân và nghĩa vụ khắc phục. |
-| **Chờ xác minh/làm rõ** | Phụ thuộc người yêu cầu hoặc bước xác minh. | Theo dõi mốc nhắc và xem ảnh hưởng pháp lý riêng. |
-| **Chờ chuyên trách/nhà cung cấp** | Có phụ thuộc nội bộ hoặc bên ngoài. | Chỉ định người chịu trách nhiệm follow-up. |
-| **Đã phản hồi, chưa xác minh đủ thực thi** | Nguy cơ đóng sớm hoặc thông tin phản hồi chưa chính xác. | Kiểm chứng phần còn lại và quản lý nghĩa vụ liên quan. |
-| **Yêu cầu mở lại** | Có dữ liệu mới hoặc sai lệch. | Ghi lý do và đánh giá thời hạn mới/cũ phù hợp. |
+| **Newly received, untriaged** | Risk of dropped channel or missed right. | Assign triage and calculate deadline. |
+| **In progress, time remaining** | Owned and planned. | Track milestones; avoid last-minute rush. |
+| **Due soon** | Decision or next step needed promptly. | Prioritize and review missing items. |
+| **Overdue** | Exceeded an applicable deadline rule. | Escalate, resolve, log root cause and remediation. |
+| **Awaiting verification/clarification** | Dependent on requester or verification step. | Track reminder dates and statutory clock impact. |
+| **Awaiting specialist/vendor** | Internal or external dependency. | Assign follow-up owner. |
+| **Responded, execution unverified** | Risk of premature closure or inaccurate reply. | Reconcile remaining work and manage obligations. |
+| **Reopened requests** | New data or discrepancy discovered. | Log reason and review new/old deadlines properly. |
 
-### 10.2. Chỉ số nên đo
+### 10.2. Metrics Worth Measuring
 
-- **Số yêu cầu đang mở theo quyền, mục đích và độ phức tạp.**
-- **Số yêu cầu chưa xác định được quy tắc hạn**, cần xử lý sớm.
-- **Tỷ lệ phản hồi đúng hạn theo quy tắc áp dụng**, phân biệt với tỷ lệ đóng nội bộ.
-- **Số quá hạn và thời gian quá hạn**, tách theo nguyên nhân.
-- **Thời gian chờ xác minh, quyết định, kỹ thuật và nhà cung cấp.**
-- **Tỷ lệ yêu cầu có bằng chứng thực thi đầy đủ** khi thuộc phạm vi cần thực thi.
-- **Số lần phải mở lại**, tình huống tác vụ lỗi hoặc dữ liệu xuất hiện lại.
-- **Khối lượng yêu cầu có dữ liệu người thứ ba**, ngoại lệ hoặc nhiều khu vực pháp lý.
+- **Open requests by right, purpose, and complexity.**
+- **Requests lacking a determined deadline rule**, needing urgent triage.
+- **On-time response rate under applicable rules**, distinct from internal closure rate.
+- **Overdue counts and overdue duration**, segmented by root cause.
+- **Wait times across verification, decision, engineering, and vendors.**
+- **Rate of requests backed by complete execution evidence** where execution applies.
+- **Reopen rate**, task failures, or data resurrection events.
+- **Volume involving third-party data**, exceptions, or multiple jurisdictions.
 
-Không nên chạy đua “đóng càng nhanh càng tốt” nếu điều đó khiến nhóm từ chối thiếu căn cứ, gửi dữ liệu nhầm người hoặc bỏ sót hệ thống.
+Never race for “fastest closure” if that incentivizes baseless denials, wrong-person deliveries, or skipped systems.
 
-### 10.3. Cảnh báo theo thời gian còn lại
+### 10.3. Time-Remaining Alerts
 
-Có thể thiết kế nhắc việc tại các mốc như 50%, 75%, 90% thời gian nội bộ đã sử dụng, hoặc một số ngày trước hạn đã tính. Đây là **ngưỡng vận hành minh họa**, không phải mốc luật định.
+Reminders can trigger at illustrative thresholds like 50%, 75%, or 90% of internal time elapsed, or a set number of days before the computed deadline. These are **illustrative operational thresholds**, not statutory milestones.
 
-Cảnh báo cần bao gồm:
+Alerts should contain:
 
-1. Mã yêu cầu và quyền liên quan.
-2. Hạn theo quy tắc áp dụng và múi giờ.
-3. Trạng thái, người đang chịu trách nhiệm.
-4. Công việc chặn tiến độ hoặc chưa được quyết định.
-5. Đường dẫn vào hồ sơ có quyền truy cập phù hợp.
-6. Mức leo thang và hành động mong đợi.
+1. Request ID and implicated rights.
+2. Rule-based deadline and timezone.
+3. Current status and accountable owner.
+4. Blocking task or pending decision.
+5. Link to the access-controlled case record.
+6. Escalation level and expected action.
 
-Không đưa toàn bộ nội dung yêu cầu, giấy tờ xác minh hoặc dữ liệu nhạy cảm vào thông báo gửi rộng qua chat/email nội bộ.
+Never paste full request text, verification documents, or sensitive data into broad internal Slack/email alerts.
 
-## 11. Đối phó yêu cầu gần hạn và quá hạn
+## 11. Handling Near-Due and Overdue Requests
 
-### 11.1. Gần hạn không phải lúc để tự sửa deadline
+### 11.1. Near-Due Is Not the Time to Edit Deadlines
 
-Nếu hồ sơ còn chờ nhà cung cấp hoặc quyết định pháp lý, người phụ trách cần:
+If a case awaits a vendor or legal decision, the owner should:
 
-- Rà soát việc thực sự còn thiếu và phạm vi có thể hoàn thành.
-- Tăng ưu tiên, chuyển cấp phụ trách khi cần.
-- Kiểm tra có cơ chế gia hạn hợp lệ hay thông báo bắt buộc nào áp dụng không.
-- Chuẩn bị phản hồi trung thực về phạm vi và kết quả theo quy định.
-- Ghi nguyên nhân, chủ sở hữu và kế hoạch xử lý tiếp theo.
+- Audit what is genuinely missing and what scope can finish now.
+- Raise priority and escalate ownership as needed.
+- Check whether valid extension rules or mandatory notices apply.
+- Prepare truthful communication on scope and outcomes per rules.
+- Log causes, owners, and next-step remediation plans.
 
-**Không dùng trường `extended=true` như cách ẩn cảnh báo quá hạn** nếu chưa xác định căn cứ và thủ tục gia hạn theo pháp luật áp dụng.
+**Never toggle `extended=true` to hide overdue alerts** without confirmed legal grounds and notice procedures.
 
-### 11.2. Khi đã quá hạn
+### 11.2. Once Overdue
 
-Cần:
+Do the following:
 
-1. Không che giấu hoặc đổi ngày nhận để làm mất dấu quá hạn.
-2. Xác định quyền, hạn và những nghĩa vụ phản hồi thực tế.
-3. Leo thang người có thẩm quyền, ưu tiên xử lý và ngăn thiệt hại tiếp diễn.
-4. Ghi nhận lý do chậm, hệ thống hoặc bên phụ thuộc liên quan.
-5. Thông tin tới người yêu cầu hoặc cơ quan liên quan khi có nghĩa vụ.
-6. Hoàn tất công việc còn thiếu, kiểm chứng và phân tích ngăn tái diễn.
+1. Never hide or alter receipt dates to erase overdue trails.
+2. Confirm applicable rights, deadlines, and actual reply duties.
+3. Escalate to decision makers, prioritize execution, and halt ongoing harm.
+4. Log root causes, systems, or blocking dependencies.
+5. Notify the requester or relevant authorities where legally required.
+6. Complete remaining tasks, verify, and run root-cause prevention.
 
-Một phản hồi muộn **không được ghi thành đúng hạn** chỉ vì hệ thống cho phép sửa trường `response_sent_at`.
+A late response **must never be logged as on-time** merely because a UI lets staff edit `response_sent_at`.
 
-### 11.3. Điều chỉnh hạn có kiểm soát
+### 11.3. Controlled Deadline Adjustments
 
-Nếu một quy định thực sự cho phép gia hạn hoặc thay đổi mốc, cần lưu:
+Where a regulation genuinely permits extension or adjustment, record:
 
 ~~~yaml
 deadline_adjustment:
@@ -436,31 +436,31 @@ deadline_adjustment:
   audit_event_ref: null
 ~~~
 
-Đây chỉ là **cấu trúc minh họa**. Không có một cơ chế gia hạn giống nhau trên mọi hệ thống pháp luật; không được tự điền `revised_due_at` để đẩy hạn khi quy tắc áp dụng chưa cho phép.
+This is strictly an **illustrative structure**. Extension rules vary across legal regimes; never populate `revised_due_at` to push deadlines unless governing rules allow it.
 
-## 12. Dữ liệu quản trị: hồ sơ tổng, nhánh quyền và tác vụ
+## 12. Governance Data: Parent Case, Right Branches, and Subtasks
 
-Một thiết kế dễ vận hành cần **dữ liệu có cấu trúc**, không chỉ ghi trong ô bình luận của ticket.
+Operational systems need **structured data**, not free-text ticket comments alone.
 
-### 12.1. Hồ sơ tổng
+### 12.1. Parent Case Record
 
-Các trường thường hữu ích:
+Useful fields:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| `request_id` | Mã yêu cầu ổn định. |
-| `subject_ref` | Tham chiếu người có dữ liệu, bảo vệ quyền truy cập. |
-| `requester_role` | Chủ thể trực tiếp hay người đại diện đã được xác minh. |
-| `received_at`, `source_channel` | Mốc nhận và kênh. |
-| `applicable_rule_ref` | Quy tắc thời hạn theo khung áp dụng. |
-| `response_due_at` | Thời hạn được tính và xác nhận. |
-| `owner_id`, `escalation_owner` | Ai chịu trách nhiệm và ai nhận leo thang. |
-| `overall_status` | Bước điều phối hiện tại. |
-| `communication_state` | Đã gửi xác nhận, yêu cầu làm rõ, quyết định, phản hồi hay chưa. |
-| `privacy_risk_flags` | Dữ liệu nhạy cảm, trẻ em, tác động cao, nhiều người. |
-| `audit_ref` | Lịch sử thay đổi và bằng chứng trong kho phù hợp. |
+| `request_id` | Stable request ID. |
+| `subject_ref` | Access-controlled data subject reference. |
+| `requester_role` | Verified direct subject or representative. |
+| `received_at`, `source_channel` | Intake timestamp and channel. |
+| `applicable_rule_ref` | Governing deadline rule. |
+| `response_due_at` | Calculated and confirmed due timestamp. |
+| `owner_id`, `escalation_owner` | Operational owner and escalation contact. |
+| `overall_status` | Current coordination step. |
+| `communication_state` | Whether receipt, clarification, decision, and reply were sent. |
+| `privacy_risk_flags` | Sensitive data, children, high impact, third-party data. |
+| `audit_ref` | Change history and protected evidence location. |
 
-### 12.2. Nhánh quyền/mục đích
+### 12.2. Right/Purpose Branches
 
 ~~~json
 {
@@ -486,9 +486,9 @@ Các trường thường hữu ích:
 }
 ~~~
 
-Hai nhánh cùng hạn trong ví dụ **không chứng minh chúng luôn có cùng thời hạn theo luật**. Bộ quy tắc thực tế có thể tạo những hạn khác nhau cho các quyền khác nhau.
+Two branches sharing a deadline in this example **do not prove they always share statutory deadlines**. Actual rules may produce different deadlines per right.
 
-### 12.3. Tác vụ con
+### 12.3. Subtasks
 
 ~~~yaml
 task_id: DSR-DEMO-005-T03
@@ -504,11 +504,11 @@ verified_at: null
 blocking_reason: null
 ~~~
 
-Không nên lưu giá trị tên mới hoặc giấy tờ chứng minh trong tệp quản trị nếu hệ thống tác vụ chỉ cần **tham chiếu tới dữ liệu được bảo vệ**.
+Avoid storing the new name string or proof documents inside task-tracking payloads if systems only need a **reference to protected data**.
 
-### 12.4. Lịch sử sự kiện bất biến về mặt quản trị
+### 12.4. Administratively Immutable Event History
 
-Một timeline tốt giữ sự kiện đã xảy ra thay vì sửa dòng cũ để “trông đẹp”:
+A sound timeline appends events instead of rewriting past lines to “look clean”:
 
 ~~~json
 [
@@ -531,27 +531,27 @@ Một timeline tốt giữ sự kiện đã xảy ra thay vì sửa dòng cũ đ
 ]
 ~~~
 
-Đây là ví dụ định dạng; “bất biến” cần được bảo đảm bằng quyền ghi, lịch sử phiên bản, kiểm soát thay đổi và bảo vệ nhật ký thích hợp. Không nên ghi dữ liệu cá nhân không cần thiết trong từng event.
+This illustrates format; “immutability” must be enforced via write permissions, versioning, change controls, and log protection. Keep unnecessary personal data out of events.
 
-## 13. Tự động hóa có kiểm soát
+## 13. Controlled Automation
 
-### 13.1. Tự động hóa điều gì?
+### 13.1. What to Automate?
 
-Có thể hỗ trợ:
+Automation can assist with:
 
-- Tạo mã yêu cầu và mốc nhận từ kênh tiếp nhận.
-- Phân loại sơ bộ nội dung, gắn cờ trường hợp khó.
-- Tính hạn từ bộ quy tắc đã được rà soát và lưu phiên bản.
-- Giao tác vụ theo danh mục hệ thống.
-- Nhắc trước hạn và leo thang.
-- Ghi nhận trạng thái tác vụ bất đồng bộ.
-- Chặn đóng khi thiếu bằng chứng bắt buộc.
-- Tạo dự thảo phản hồi từ kết quả đã được phê duyệt.
-- Phát hiện trạng thái cũ được khôi phục hoặc tác vụ lỗi.
+- Generating request IDs and capturing intake timestamps from channels.
+- Preliminary triage and flagging complex cases.
+- Calculating deadlines from vetted, versioned rule tables.
+- Dispatching tasks by system inventory.
+- Sending pre-deadline reminders and escalations.
+- Tracking asynchronous task states.
+- Blocking closure when mandatory evidence is absent.
+- Drafting responses from approved outcomes.
+- Detecting resurrected stale states or failed tasks.
 
-Những hoạt động này giúp giảm lỗi vận hành nhưng **không nên tự kết luận căn cứ, ngoại lệ pháp lý hoặc từ chối quyền** chỉ bằng nhãn do mô hình AI gán.
+These helpers cut operational error yet **must never auto-decide legal grounds, exceptions, or denials** based solely on an AI tag.
 
-### 13.2. Pseudocode kiểm tra hạn
+### 13.2. Deadline-Check Pseudocode
 
 ~~~typescript
 type DeadlineStatus = "unknown" | "on_track" | "due_soon" | "overdue";
@@ -564,9 +564,9 @@ function classifyDeadline(input: {
 }): DeadlineStatus {
   if (input.dueAtMs === null) return "unknown";
 
-  // Hàm giả định hạn đã được tính theo quy tắc pháp lý thích hợp.
-  // responseCompleted phải dựa trên bằng chứng phản hồi hợp lệ,
-  // không chỉ là ticket đã chuyển sang trạng thái "closed".
+  // Assumes deadline was calculated under appropriate legal rules.
+  // responseCompleted must rely on valid response evidence,
+  // not merely a ticket moved to "closed".
   if (input.responseCompleted) return "on_track";
 
   if (input.nowMs > input.dueAtMs) return "overdue";
@@ -577,270 +577,270 @@ function classifyDeadline(input: {
 }
 ~~~
 
-Mã chỉ minh họa **phân loại dựa trên một hạn đã được xác định**; nó không tính hạn pháp lý, không xử lý gia hạn hoặc lịch sử phản hồi muộn. Nếu dùng để đo tuân thủ, phải lưu thêm **thời điểm phản hồi thực tế** và so sánh với hạn áp dụng cho giai đoạn đó.
+This snippet illustrates **classifying against an already-determined deadline**; it neither computes statutory deadlines nor handles extensions or late-response history. For compliance metrics, store **actual response timestamp** and compare against the deadline governing that phase.
 
-### 13.3. Kiểm soát việc đóng hồ sơ
+### 13.3. Gating Case Closure
 
-Một quy tắc nghiệp vụ có thể yêu cầu:
+A business rule can require:
 
 ~~~text
-Trước khi chuyển sang CLOSED:
-  - Có quyết định đã được rà soát cho từng quyền/phạm vi.
-  - Có trạng thái và bằng chứng của các tác vụ bắt buộc.
-  - Có nội dung và thời điểm phản hồi phù hợp.
-  - Các ngoại lệ còn tồn tại có căn cứ và người phụ trách.
-  - Không còn công việc bắt buộc bị bỏ quên.
-  - Quyết định đóng được ghi cùng người thực hiện và thời điểm.
+Before transitioning to CLOSED:
+  - Reviewed decision exists for every right/scope.
+  - Status and evidence exist for mandatory tasks.
+  - Appropriate response content and sent timestamp exist.
+  - Remaining exceptions have grounds and an accountable owner.
+  - No mandatory tasks remain abandoned.
+  - Closure decision logged with actor and timestamp.
 ~~~
 
-Không ép hệ thống phải có tất cả tác vụ ở trạng thái `deleted`, vì yêu cầu truy cập, sửa và phản đối có cách hoàn thành khác nhau. Điều kiện hoàn tất phải **phụ thuộc loại quyền và quyết định hợp lệ**.
+Never force all tasks to report `deleted`, since access, rectification, and objection fulfill differently. Completion gates must **depend on right type and valid decision**.
 
-### 13.4. Tự động nhắc không thay trách nhiệm con người
+### 13.4. Automated Reminders Do Not Replace Human Ownership
 
-Cần có chủ hồ sơ chịu trách nhiệm xem cảnh báo, điều phối công việc và quyết định trường hợp ngoại lệ. Một hệ thống tự gửi 10 email mà không ai có trách nhiệm xử lý vẫn có thể để quá hạn.
+An owner must watch alerts, coordinate work, and resolve exceptions. A system firing 10 emails with nobody accountable will still miss deadlines.
 
-## 14. Thiết kế bảo vệ quyền riêng tư cho chính hệ thống theo dõi
+## 14. Privacy by Design for the Tracking System Itself
 
-Công cụ quản lý yêu cầu quyền thường chứa thông tin nhạy cảm: lý do yêu cầu xóa, tranh chấp, giấy tờ xác minh hoặc dữ liệu của người khác. **Một quy trình bảo vệ quyền riêng tư cũng phải bảo vệ dữ liệu mà nó thu trong khi vận hành.**
+Rights tracking tools often hold sensitive details: deletion reasons, disputes, verification documents, or third-party data. **A privacy workflow must protect the personal data it collects while operating.**
 
-### 14.1. Những điểm kiểm soát cần thiết
+### 14.1. Essential Controls
 
-- Chỉ thu thông tin cần để nhận diện, xác minh và xử lý yêu cầu.
-- Dùng **tham chiếu tới kho an toàn** thay vì sao chép toàn bộ hồ sơ vào ticket.
-- Phân quyền theo tác vụ và vai trò; không cho mọi nhóm hỗ trợ xem dữ liệu nhạy cảm.
-- Che nội dung trong thông báo cảnh báo hoặc bảng tổng hợp rộng.
-- Có thời hạn/tiêu chí giữ cho hồ sơ yêu cầu, nhật ký và tài liệu xác minh.
-- Bảo vệ dữ liệu gửi cho nhà cung cấp ticket, AI hỗ trợ hoặc công cụ báo cáo.
-- Hạn chế xuất CSV danh sách yêu cầu với thông tin người thật.
-- Kiểm tra lịch sử truy cập và xử lý sự cố theo quy trình phù hợp.
+- Collect only data needed to identify, verify, and handle the request.
+- Use **references to secure stores** instead of copying full profiles into tickets.
+- Restrict access by task and role; do not expose sensitive data to all support staff.
+- Redact content in alert notifications or broad summary tables.
+- Enforce retention/deletion criteria on case files, logs, and verification materials.
+- Protect data sent to ticketing vendors, assistive AI, or reporting tools.
+- Restrict CSV exports of request lists holding real personal details.
+- Audit access logs and handle incidents per procedure.
 
-### 14.2. Không lưu tài liệu xác minh vô thời hạn
+### 14.2. Never Retain Verification Documents Indefinitely
 
-Nếu phải xem giấy tờ hoặc thông tin quan hệ gia đình để xác minh người đại diện, cân nhắc có thể lưu **kết quả/phương thức đã xác minh** và tham chiếu phù hợp thay cho bản sao tài liệu đầy đủ. Việc giữ bằng chứng phải có căn cứ, thời hạn và quyền truy cập tương xứng.
+If ID documents or family-proof records were inspected to verify a representative, consider storing only the **verified outcome/method** and proper reference instead of full document copies. Retaining evidence requires valid grounds, duration, and proportionate access controls.
 
-### 14.3. Không dùng AI để quyết định quyền một cách không kiểm soát
+### 14.3. Never Use AI to Decide Rights Unchecked
 
-Công cụ AI có thể gợi ý loại yêu cầu hoặc tóm tắt công việc, nhưng đầu vào có thể chứa dữ liệu nhạy cảm. Cần xem mục đích, nhà cung cấp, điều kiện xử lý, tính chính xác và việc người có thẩm quyền kiểm tra kết quả. Trạng thái “mô hình nhận định không hợp lệ” **không phải căn cứ đủ để từ chối quyền**.
+AI tools can suggest request types or summarize tasks, yet inputs may hold sensitive data. Assess purpose, vendor, processing conditions, accuracy, and authorized human review. A model output saying “invalid” **is never sufficient grounds to deny a right**.
 
-## 15. Phân công người chịu trách nhiệm và leo thang
+## 15. Assigning Accountability and Escalation
 
-| Vai trò | Công việc chính | Điều cần theo dõi |
+| Role | Primary Duty | What to Monitor |
 | --- | --- | --- |
-| Đầu mối tiếp nhận | Ghi nhận mốc nhận, nhận diện ý định, chuyển đúng tuyến. | Yêu cầu chưa phân loại hoặc kênh bị bỏ sót. |
-| Điều phối viên yêu cầu quyền | Quản lý hồ sơ tổng, hạn, nhánh quyền và phụ thuộc. | Các yêu cầu gần hạn, thiếu quy tắc hoặc thiếu người xử lý. |
-| Phụ trách quyền riêng tư/pháp lý | Xác định luật, căn cứ, ngoại lệ, gia hạn khi áp dụng. | Quyết định chưa hoàn thành, vấn đề pháp lý phát sinh. |
-| Chủ hệ thống/dữ liệu | Xác định dữ liệu và nơi xử lý thực tế. | Kho chưa kiểm tra, dữ liệu người thứ ba, bản sao. |
-| Kỹ sư phần mềm/dữ liệu | Thực thi quyền trong API, database, queue và dashboard. | Lỗi job, chờ xác nhận, dữ liệu tái xuất hiện. |
-| Bảo mật | Hỗ trợ xác minh và bảo vệ hồ sơ xử lý. | Nguy cơ giả mạo, quyền truy cập và sự cố. |
-| Quản lý nhà cung cấp | Phối hợp bên nhận và theo dõi phản hồi. | Bên nhận chậm, phạm vi chưa xác minh. |
-| QA/kiểm soát chất lượng | Kiểm tra kết quả thực thi đúng phạm vi. | Tác vụ báo thành công nhưng dữ liệu chưa đổi. |
-| Người có thẩm quyền leo thang | Gỡ vướng vấn đề gần hạn, quá hạn, ngoại lệ. | Quyết định và nguồn lực xử lý khẩn. |
+| Intake contact | Log receipt timestamp, recognize intent, route accurately. | Unclassified requests or missed channels. |
+| Rights request coordinator | Manage parent case, deadlines, right branches, dependencies. | Near-due requests, missing rules, unowned tasks. |
+| Privacy / Legal lead | Determine law, grounds, exceptions, extensions where applicable. | Pending decisions, emerging legal issues. |
+| System / Data owner | Identify real data and processing locations. | Unchecked stores, third-party data, copies. |
+| Software / Data engineer | Execute rights in APIs, DBs, queues, and dashboards. | Failed jobs, pending confirmations, data resurrection. |
+| Security | Support verification and secure case records. | Spoofing risks, access controls, incidents. |
+| Vendor management | Coordinate recipients and track replies. | Slow vendors, unverified scopes. |
+| QA / Quality control | Verify execution outputs match scope. | Tasks reporting success while data stays unchanged. |
+| Escalation authority | Unblock near-due, overdue, or exception issues. | Urgent decisions and resourcing. |
 
-Sơ đồ trách nhiệm phải phù hợp cơ cấu thực tế. Điều quan trọng là **một yêu cầu luôn có một người chịu trách nhiệm điều phối tổng thể**, kể cả khi hàng chục người tham gia các tác vụ con.
+Responsibility mapping must fit organizational structure. Crucially, **every request always has one overall coordinating owner**, even when dozens of people execute subtasks.
 
-### 15.1. Quy tắc leo thang thực tế
+### 15.1. Practical Escalation Rules
 
-Có thể thiết kế:
+Consider configuring:
 
-- Không xác định được quy tắc hạn → chuyển chuyên trách ngay, không mặc định hạn dài.
-- Không có người nhận việc → cảnh báo quản lý công việc.
-- Chờ đối tác vượt mốc nội bộ → leo thang bên quản lý đối tác và chủ hồ sơ.
-- Còn ít thời gian mà thiếu quyết định pháp lý → ưu tiên xem xét phù hợp.
-- Đã quá hạn hoặc phát hiện sai lệch phản hồi → báo người có thẩm quyền và kích hoạt khắc phục.
-- Có nguy cơ tiết lộ dữ liệu sai người → phối hợp quy trình bảo mật/sự cố, không tiếp tục xuất dữ liệu chỉ để kịp hạn.
+- Deadline rule undetermined → escalate to specialists immediately; never default to a long deadline.
+- Task unassigned → alert work managers.
+- Vendor wait exceeds internal milestone → escalate to vendor manager and case owner.
+- Little time left without legal decision → prioritize appropriate review.
+- Overdue or reply discrepancy detected → notify authority and trigger remediation.
+- Risk of wrong-person disclosure → engage security/incident flow; never rush an unverified export to beat a deadline.
 
-Không cần định ra thời điểm leo thang duy nhất cho mọi trường hợp; có thể dựa vào **độ nhạy cảm, độ phức tạp và phần thời gian còn lại**.
+Escalation timing need not be identical across all cases; calibrate by **sensitivity, complexity, and remaining time**.
 
-## 16. Tình huống xuyên suốt: yêu cầu truy cập và chỉnh sửa tiến độ học
+## 16. End-to-End Scenario: Access and Progress Rectification Request
 
-### 16.1. Bối cảnh
+### 16.1. Context
 
-Vào **09:15 ngày 30/11/2026 (giờ Việt Nam)**, một người học gửi yêu cầu:
+At **09:15 on 30/11/2026 (Vietnam time)**, a learner submits:
 
-> “Tôi muốn biết dữ liệu nào của tôi đang được lưu và sửa tên trên chứng nhận. Tôi cũng muốn biết hệ thống có dùng tiến độ học của tôi để đánh giá nhân viên hay không.”
+> “I want to know what data of mine is stored and fix my name on my certificate. I also want to know whether the system uses my study progress for employee performance reviews.”
 
-Đây có thể liên quan đến:
+This potentially implicates:
 
-- Truy cập dữ liệu của người học.
-- Chỉnh sửa tên trên chứng nhận.
-- Yêu cầu thông tin/giải thích về mục đích và bên nhận.
-- Có thể cần xem xét quyền khác nếu người học nêu thêm phản đối xử lý.
+- Learner data access.
+- Rectifying certificate display name.
+- Transparency/explanation request regarding purposes and recipients.
+- Potentially other rights if the learner adds an objection.
 
-### 16.2. Chọn quy tắc hạn trong ví dụ
+### 16.2. Selecting a Rule in This Example
 
-Giả sử **chỉ để luyện quản trị**, một chính sách nội bộ giả định đặt mục tiêu phản hồi trong **20 ngày lịch tính từ mốc nhận** và hạn được hệ thống cấu hình là **09:15 ngày 20/12/2026**. Đây không phải mốc luật định; người phụ trách vẫn phải xác định thời hạn pháp lý thực tế trước khi dùng trong sản phẩm.
+Assume **strictly for governance training** that a hypothetical internal policy sets a **20-calendar-day reply target from receipt**, configured as **09:15 on 20/12/2026**. This is not a statutory milestone; owners must still determine actual legal deadlines before production use.
 
-Đội đặt các hạn nội bộ sớm hơn:
+The team sets earlier internal targets:
 
-| Mốc giả định | Công việc | Lý do |
+| Hypothetical Milestone | Task | Rationale |
 | --- | --- | --- |
-| 30/11 | Ghi nhận yêu cầu, phân loại và giao chủ hồ sơ. | Không để mất mốc nhận. |
-| 02/12 | Hoàn tất xác minh phù hợp và xác định phạm vi. | Có đầu vào để xử lý dữ liệu. |
-| 05/12 | Hoàn thành danh sách hệ thống và các dữ liệu cần đánh giá. | Có thời gian xử lý nhiều nguồn. |
-| 10/12 | Kết quả sửa chứng nhận và kiểm tra bản sao chính. | Chừa thời gian cho QA. |
-| 14/12 | Rà soát điều kiện cung cấp dữ liệu, ngoại lệ, người thứ ba. | Tránh tiết lộ sai hoặc giải thích thiếu. |
-| 17/12 | Chuẩn bị và xác minh phản hồi cuối cùng. | Có khoảng dự phòng trước hạn giả định. |
-| 20/12 | Mốc phản hồi nội bộ giả định. | Không dùng thay thời hạn luật định. |
+| 30/11 | Log request, triage, assign case owner. | Preserve receipt timestamp. |
+| 02/12 | Complete proportionate verification and scoping. | Supply verified inputs for processing. |
+| 05/12 | Finalize list of systems and records to evaluate. | Allow time across multiple sources. |
+| 10/12 | Fix certificate name and check primary copies. | Leave buffer for QA. |
+| 14/12 | Review disclosure conditions, exceptions, third-party data. | Avoid wrong disclosure or incomplete explanation. |
+| 17/12 | Prepare and verify final reply. | Retain buffer before hypothetical target. |
+| 20/12 | Hypothetical internal target. | Never substitutes for statutory deadlines. |
 
-Các mốc trên là lịch **minh họa**, không áp dụng bắt buộc cho mọi đơn vị hoặc tình huống.
+These dates are an **illustrative schedule**, not mandatory for all units or scenarios.
 
-### 16.3. Dòng thời gian thực tế
+### 16.3. Actual Timeline
 
-| Ngày | Sự kiện | Trạng thái/hành động |
+| Date | Event | Status / Action |
 | --- | --- | --- |
-| 30/11 | Email được nhận và gán mã. | `received`; lưu mốc tiếp nhận. |
-| 01/12 | Hỗ trợ phân loại truy cập + chỉnh sửa + giải thích mục đích. | `triaging`; tạo các nhánh yêu cầu. |
-| 02/12 | Người dùng được xác minh qua kênh phù hợp. | Xác minh hoàn thành, không thay mốc nhận nếu luật không cho phép. |
-| 04/12 | Tìm ra thông tin tiến độ còn ở kho phân tích. | Bổ sung tác vụ tìm dữ liệu/phân tích. |
-| 08/12 | Dịch vụ chứng nhận sửa tên, nhưng bản PDF cũ còn ở tệp xuất. | Nhánh chỉnh sửa chưa thể tự coi hoàn tất nếu bản sao cần xử lý còn tồn. |
-| 11/12 | Người phụ trách đánh giá dữ liệu cần cung cấp và dữ liệu người khác. | Nhánh truy cập đang đánh giá. |
-| 15/12 | QA xác nhận phạm vi xử lý bản sao và kết quả thích hợp. | `verification_of_fulfillment`. |
-| 17/12 | Phản hồi được rà soát và gửi theo kết quả thực tế. | `response_sent`; lưu bằng chứng gửi. |
-| Sau đó | Đóng khi các điều kiện và việc còn lại được quản trị đầy đủ. | `closed` nếu đáp ứng quy tắc đóng. |
+| 30/11 | Email received and assigned ID. | `received`; receipt timestamp saved. |
+| 01/12 | Support triages access + rectification + purpose explanation. | `triaging`; branches created. |
+| 02/12 | User verified via appropriate channel. | Verification done; receipt timestamp unchanged unless law permits. |
+| 04/12 | Progress records also found in analytics warehouse. | Added data discovery/analytics task. |
+| 08/12 | Certificate service updates name, yet old PDF remains in exports. | Rectification branch not marked done while in-scope copies linger. |
+| 11/12 | Owner reviews disclosable data and third-party data. | Access branch under assessment. |
+| 15/12 | QA confirms copy handling and accurate outputs. | `verification_of_fulfillment`. |
+| 17/12 | Reply reviewed and sent per actual outcomes. | `response_sent`; delivery proof stored. |
+| Later | Closed once criteria and residual tasks are governed. | `closed` if closure rules pass. |
 
-Với mốc giả định 20/12, phản hồi ngày 17/12 là trước hạn nội bộ đó. **Điều này chưa chứng minh đáp ứng luật**, vì phải dùng quy tắc pháp lý áp dụng và kiểm tra nội dung phản hồi thực tế.
+Against the hypothetical 20/12 target, replying on 17/12 meets the internal schedule. **This does not itself prove statutory compliance**, which requires applying real legal rules and checking substantive reply content.
 
-### 16.4. Nếu đối tác phản hồi chậm?
+### 16.4. What If a Partner Replies Slowly?
 
-Giả sử dữ liệu chứng nhận được lưu ở nhà cung cấp và họ chưa hoàn thành đối chiếu đến 16/12. Cần:
+Suppose certificate data sits at a vendor that has not finished reconciliation by 16/12:
 
-1. Kiểm tra phạm vi yêu cầu và nghĩa vụ với bên nhận.
-2. Leo thang theo hợp đồng/quy trình đã đặt.
-3. Rà soát thời hạn pháp lý và khả năng điều chỉnh hợp lệ, không tự dời deadline vì “vendor pending”.
-4. Chỉ phản hồi những gì có thể chứng minh; không hứa bản sao đã xử lý khi chưa có xác nhận.
-5. Có người theo dõi phần còn thiếu và kế hoạch khắc phục.
+1. Check request scope and recipient obligations.
+2. Escalate under contract/runbook rules.
+3. Check statutory deadlines and valid adjustment rules; never push deadlines merely because “vendor pending.”
+4. Communicate only provable outcomes; never promise copies are fixed before confirmation.
+5. Assign an owner and remediation plan for the missing part.
 
-### 16.5. Nếu có sai lệch sau khi đóng?
+### 16.5. What If a Discrepancy Appears After Closure?
 
-Hai tuần sau, người học vẫn thấy tên cũ trên chứng nhận tải xuống. Cần **mở lại hoặc tạo hồ sơ khắc phục có liên kết** theo quy trình, kiểm tra cache/bản sao và xác định ảnh hưởng đến phản hồi trước đó. Không xóa lịch sử yêu cầu cũ chỉ để làm trạng thái trông nhất quán.
+Two weeks later, the learner still sees the old name on a downloaded certificate. **Reopen or create a linked remediation record** per workflow, inspect caches/copies, and assess impact on the earlier response. Never erase past request history just to make statuses look tidy.
 
-## 17. Tình huống bổ sung
+## 17. Additional Scenarios
 
-### A. Tắt email marketing nhưng job vẫn gửi
+### A. Marketing Email Flagged Off, Yet Queued Job Still Sends
 
-Người dùng phản đối nhận quảng cáo. Ticket được đóng vì đã đổi `marketing_allowed=false`, nhưng queue email đã có một chiến dịch chờ chạy. Cần kiểm tra job ở thời điểm thực thi, trạng thái không liên hệ tại các bên nhận và kết quả kiểm chứng. **Trạng thái UI không đủ chứng minh đã dừng mục đích bị phản đối khi có nghĩa vụ.**
+A user objects to ads. The ticket closes after toggling `marketing_allowed=false`, while an email queue holds a scheduled campaign. Check execution-time job filters, opt-out sync at recipients, and verified outcomes. **UI state never proves an objected processing activity actually stopped.**
 
-### B. Yêu cầu xóa gửi qua chat bị bỏ sót
+### B. Deletion Request Sent in Chat Goes Unlogged
 
-Người dùng nói “Hãy xóa tài khoản của tôi” trong cuộc hội thoại hỗ trợ. Nhân viên chỉ trả lời hướng dẫn chung nhưng không ghi nhận vào hệ thống yêu cầu quyền. Cần có quy trình nhận diện ý định từ mọi kênh phù hợp, ghi mốc tiếp nhận và chuyển đầu mối; không bắt người dùng phải dùng đúng thuật ngữ pháp lý.
+A user writes “Please delete my account” inside a support chat. The agent replies with generic instructions without logging a rights case. Establish intent recognition across appropriate channels, preserve intake timestamps, and route cleanly without demanding legal jargon.
 
-### C. Xác minh kéo dài vì đòi tài liệu không cần
+### C. Verification Stalls Over Unneeded Document Demands
 
-Người học đã đăng nhập và gửi yêu cầu về dữ liệu của chính tài khoản nhưng bị yêu cầu nộp ảnh giấy tờ tùy thân, rồi ticket ở trạng thái “chờ người dùng” nhiều tuần. Cần rà soát mức xác minh cần thiết, nguy cơ thu thập thừa và **ảnh hưởng thời hạn theo luật thực tế**; không mặc định mọi thời gian chờ do người dùng chịu.
+A logged-in learner requesting their own account data is told to upload a government ID photo, leaving the ticket “awaiting user” for weeks. Audit required assurance, over-collection risk, and **statutory deadline impact**; never presume all wait time counts against the user.
 
-### D. Yêu cầu có dữ liệu người thứ ba
+### D. Request Includes Third-Party Data
 
-Người học yêu cầu bản ghi hội thoại hỗ trợ, trong đó có thông tin của giáo viên và bạn học. Đội xử lý cần đánh giá quyền truy cập, bảo vệ dữ liệu người khác, khả năng che thông tin và thời hạn phản hồi. Không gửi nguyên tệp chỉ để nhanh đóng yêu cầu.
+A learner requests support chat transcripts containing instructor and classmate details. Assess access rights, others’ data protection, redaction feasibility, and response deadlines. Never dump raw files just to close tickets fast.
 
-### E. Người đại diện yêu cầu cho trẻ em
+### E. Representative Requesting Child’s Data
 
-Một người tự nhận là phụ huynh yêu cầu toàn bộ lịch sử tương tác của trẻ. Cần xác minh thẩm quyền tương xứng, xem pháp luật và lợi ích của trẻ, phạm vi quyền; không tự coi quyền đại diện là không giới hạn. Trạng thái hồ sơ phải thể hiện **đang xác minh hoặc đánh giá**, không suy ra được gia hạn chỉ vì trường hợp phức tạp.
+Someone claiming to be a parent asks for a child’s entire interaction history. Verify authority proportionately, evaluate law, the child’s best interests, and scope; never presume unlimited representative access. Status must show **verifying or assessing**, never assuming automatic extensions just for complexity.
 
-### F. Khôi phục backup làm sống lại dữ liệu cũ
+### F. Backup Restore Resurrects Old Data
 
-Yêu cầu chỉnh sửa đã thực hiện trên database chính, sau đó hệ thống khôi phục backup khiến địa chỉ cũ quay trở lại. Cần quy trình khôi phục có kiểm tra các thay đổi theo quyền chủ thể, phát hiện sai lệch và sửa lại khi thích hợp. Đóng hồ sơ không được khiến tổ chức mất khả năng nhận ra lỗi tái xuất hiện.
+A correction succeeded on the primary database, then a backup restore reintroduces the old address. Enforce restore procedures that replay rights-driven changes, catch discrepancies, and re-apply fixes. Closing a case must never blind the organization to resurfaced defects.
 
-## 18. Các lỗi vận hành thường gặp
+## 18. Common Operational Errors
 
-| Sai lầm | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Đặt một hạn cố định cho mọi quốc gia và quyền. | Có thể sai nghĩa vụ áp dụng. | Cấu hình theo luật, quyền, ngữ cảnh và phiên bản quy tắc được rà soát. |
-| Tính hạn từ ngày nhân viên tạo ticket. | Mất mốc yêu cầu thực sự được nhận. | Giữ `received_at` độc lập với `created_at`. |
-| Coi trạng thái “chờ xác minh” là tự dừng đồng hồ. | Có thể vô tình quá hạn. | Tách trạng thái vận hành khỏi phép tính thời hạn pháp lý. |
-| Âm thầm sửa ngày hạn khi gần quá hạn. | Mất dấu lịch sử và căn cứ. | Ghi quyết định, lý do, phiên bản và hạn trước/sau theo quy định. |
-| Gộp nhiều quyền vào một nhãn `in_progress`. | Không biết nhánh nào xong hoặc trễ. | Quản lý nhánh quyền và tác vụ con. |
-| Đóng hồ sơ khi chỉ gửi email xác nhận. | Người dùng nghĩ yêu cầu đã được xử lý. | Phân biệt xác nhận nhận, phản hồi quyết định và thực thi. |
-| Đóng sau HTTP 202 từ dịch vụ xóa. | Tác vụ có thể còn ở queue. | Theo dõi trạng thái hoàn tất và kiểm chứng phù hợp. |
-| Chỉ có chủ hệ thống, không có chủ hồ sơ tổng. | Tác vụ bị đùn đẩy. | Có điều phối viên chịu trách nhiệm deadline và giao tiếp. |
-| Nhà cung cấp chậm thì tự gia hạn deadline. | Có thể không có căn cứ gia hạn. | Leo thang, đánh giá quy định và ghi đúng quy trình điều chỉnh. |
-| Chỉ đo tỷ lệ ticket đóng. | Khuyến khích đóng sớm và bỏ qua chất lượng. | Đo hạn, kết quả thực thi, sai lệch và mở lại. |
-| Gửi dữ liệu nhạy cảm trong email nhắc việc. | Tạo thêm bản sao và người truy cập. | Chỉ gửi ID, trạng thái và liên kết an toàn. |
-| Dùng AI tự từ chối yêu cầu quyền. | Quyết định có thể sai, thiếu căn cứ và khó giải thích. | Có người chịu trách nhiệm và kiểm tra chuyên môn. |
-| Không xem tác vụ bị chạy lại sau khôi phục. | Dữ liệu cũ hoặc mục đích bị dừng có thể xuất hiện lại. | Kiểm soát phiên bản, replay, QA sau restore. |
+| Setting one fixed deadline across all countries and rights. | May breach applicable duties. | Configure by law, right, context, and vetted rule version. |
+| Starting clock from when staff opened the ticket. | Loses actual request receipt timestamp. | Track `received_at` separately from `created_at`. |
+| Treating “awaiting verification” as auto-pausing the clock. | Risk of unintended overdue breach. | Separate operational status from statutory deadline math. |
+| Silently editing due dates when near-due. | Destroys history and justification. | Log decisions, reasons, versions, and before/after dates per rules. |
+| Folding multiple rights into one `in_progress` tag. | Cannot see which branch finished or stalled. | Track right branches and subtasks. |
+| Closing cases after sending a receipt acknowledgment. | Users mistakenly think rights are fulfilled. | Separate acknowledgment, decision reply, and execution. |
+| Closing upon HTTP 202 from deletion service. | Work may still sit in queues. | Track actual completion and verify appropriately. |
+| Having system owners without a parent case owner. | Tasks get passed in circles. | Assign a coordinator owning deadlines and communication. |
+| Extending deadlines automatically when vendors lag. | May lack legal extension grounds. | Escalate, review rules, follow controlled adjustment workflow. |
+| Measuring only ticket closure rate. | Incentivizes premature closure over quality. | Track deadline adherence, verified execution, defects, and reopens. |
+| Putting sensitive data in reminder emails. | Creates extra copies and exposures. | Send IDs, statuses, and secure portal links only. |
+| Letting AI auto-deny rights requests. | Decisions risk errors, lack grounds, and defy explanation. | Require accountable humans and specialist review. |
+| Ignoring replayed jobs after backup restores. | Old data or halted purposes reappear. | Version control, replay guards, post-restore QA. |
 
-## 19. Câu hỏi tự kiểm tra
+## 19. Self-Check Questions
 
-**Câu 1.** Người dùng gửi yêu cầu vào thứ Sáu nhưng nhân viên chỉ tạo ticket vào thứ Hai. Có thể tự dùng thứ Hai làm mốc bắt đầu không?
+**Question 1.** A user sends a request on Friday, and staff create the ticket on Monday. Can Monday automatically serve as the clock start?
 
-**Gợi ý:** Không suy ra từ thời điểm tạo ticket. Cần lưu mốc nhận thực tế và xác định quy tắc bắt đầu hạn theo luật áp dụng.
+**Hint:** Never infer from ticket creation time. Preserve actual receipt time and determine start rules under applicable law.
 
-**Câu 2.** Yêu cầu đang ở trạng thái `awaiting_vendor`. Có được tự cộng thêm 10 ngày vào hạn pháp lý?
+**Question 2.** A case sits in `awaiting_vendor`. Can 10 extra days automatically be added to the statutory deadline?
 
-**Gợi ý:** Không. Trạng thái chờ là sự kiện vận hành; gia hạn chỉ khi có căn cứ, điều kiện, quyết định và thông báo phù hợp theo quy định.
+**Hint:** No. Waiting is an operational status; extensions require valid legal grounds, conditions, decisions, and notices under rules.
 
-**Câu 3.** Vì sao một trường `status=closed` không đủ chứng minh đã hoàn tất yêu cầu?
+**Question 3.** Why does `status=closed` fail to prove a request was fulfilled?
 
-**Gợi ý:** Có thể chưa có quyết định, bằng chứng thực thi, kiểm tra queue/bên nhận hoặc phản hồi thực chất.
+**Hint:** Decisions, execution evidence, queue/recipient checks, or substantive replies may still be missing.
 
-**Câu 4.** Một yêu cầu gồm truy cập và chỉnh sửa. Vì sao nên theo dõi hai nhánh?
+**Question 4.** A request combines access and rectification. Why track two branches?
 
-**Gợi ý:** Phạm vi dữ liệu, điều kiện, hệ thống, cách hoàn thành và thời hạn có thể khác nhau; một nhánh xong không có nghĩa nhánh kia xong.
+**Hint:** Data scope, conditions, systems, completion criteria, and deadlines may differ; finishing one does not finish the other.
 
-**Câu 5.** Một email “đã xóa dữ liệu” được gửi, nhưng dịch vụ xóa mới phản hồi HTTP 202. Điều gì cần làm?
+**Question 5.** A “data deleted” email went out, yet the deletion service only returned HTTP 202. What is needed?
 
-**Gợi ý:** HTTP 202 có thể chỉ xác nhận tiếp nhận tác vụ. Cần kiểm tra kết quả thực thi theo quy trình và tránh tuyên bố hoàn thành khi chưa được xác minh.
+**Hint:** HTTP 202 may merely acknowledge task acceptance. Verify real execution per workflow and avoid claiming completion unverified.
 
-**Câu 6.** Vì sao phải lưu mã quy tắc và phiên bản tính hạn, ngoài ngày hạn cụ thể?
+**Question 6.** Why save the deadline rule ID and version in addition to the calculated due date?
 
-**Gợi ý:** Để giải thích cơ sở phép tính, kiểm tra thay đổi quy định, xử lý ngoại lệ và chứng minh deadline không bị sửa tùy tiện.
+**Hint:** To explain calculation grounds, track regulatory updates, audit exceptions, and prove deadlines were not altered arbitrarily.
 
-**Câu 7.** Mục tiêu nội bộ là 15 ngày, thời hạn pháp lý áp dụng được xác định là khác. Chỉ số nào cần theo dõi?
+**Question 7.** Internal target is 15 days while applicable statutory deadline differs. Which should be tracked?
 
-**Gợi ý:** Theo dõi cả hai nhưng phân biệt; hạn nội bộ giúp lập kế hoạch, không thay thế nghĩa vụ pháp lý.
+**Hint:** Track both while keeping them distinct; internal targets aid planning without replacing statutory obligations.
 
-**Câu 8.** Một yêu cầu xóa đã được giải quyết ở database chính nhưng bản sao QA còn dữ liệu thật. Tại sao phải xét bản sao?
+**Question 8.** An erasure request cleared the primary database, yet QA copies still hold real data. Why must copies be examined?
 
-**Gợi ý:** Bản đồ dữ liệu và phạm vi quyền có thể bao gồm môi trường non-production; phải đánh giá xử lý bản sao theo điều kiện thực tế.
+**Hint:** Data maps and rights scope may cover non-production environments; evaluate copy handling under concrete conditions.
 
-**Câu 9.** Một người không có tài khoản gửi yêu cầu về dữ liệu nhận gián tiếp. Hệ thống có nên bỏ yêu cầu vì không có user ID?
+**Question 9.** A non-account user requests data collected indirectly. Should the system drop it for lacking a user ID?
 
-**Gợi ý:** Không. Cần tiếp nhận, xác minh tương xứng và tra cứu trong các nguồn liên quan theo quyền áp dụng.
+**Hint:** No. Accept intake, verify proportionately, and search relevant sources under applicable rights.
 
-**Câu 10.** Khi nào nên đánh dấu `overdue`?
+**Question 10.** When should a case be flagged `overdue`?
 
-**Gợi ý:** Khi đã vượt hạn liên quan được tính theo quy tắc hợp lệ mà nghĩa vụ tương ứng chưa được đáp ứng; không dựa vào nhãn trạng thái công việc đơn thuần.
+**Hint:** When the applicable deadline computed under valid rules passes without fulfilling the corresponding obligation—not merely based on work-task labels.
 
-**Câu 11.** Vì sao không được tự động xóa yêu cầu quá hạn khỏi dashboard?
+**Question 11.** Why must overdue cases never be auto-hidden or purged from dashboards?
 
-**Gợi ý:** Cần giữ khả năng khắc phục, giải trình và phân tích nguyên nhân; ẩn ticket có thể che vi phạm hoặc nghĩa vụ chưa được thực hiện.
+**Hint:** Remediation, accountability, and root-cause analysis depend on visibility; hiding tickets masks unfulfilled obligations.
 
-**Câu 12.** Vì sao hồ sơ theo dõi yêu cầu quyền cũng cần chính sách lưu giữ và phân quyền?
+**Question 12.** Why do rights-tracking records themselves need retention policies and access controls?
 
-**Gợi ý:** Nó có thể chứa thông tin nhạy cảm, giấy tờ xác minh và nội dung quyền; cần thu tối thiểu, bảo vệ, lưu/xóa theo mục đích và nghĩa vụ.
+**Hint:** They can hold sensitive details, verification documents, and rights content; minimize, protect, and retain/delete per purpose and obligations.
 
-## 20. Checklist theo dõi thời hạn và trạng thái
+## 20. Deadline and Status Tracking Checklist
 
-Trước khi vận hành hoặc đóng một yêu cầu quyền chủ thể dữ liệu, kiểm tra:
+Before operating or closing a data subject rights request, check:
 
-- [ ] Đã ghi ngày/giờ và kênh **tiếp nhận thực tế**, tách biệt với ngày tạo ticket.
-- [ ] Đã xác định chủ thể/người đại diện và áp dụng mức xác minh tương xứng.
-- [ ] Đã phân loại loại quyền, mục đích, phạm vi và các nhánh yêu cầu độc lập khi cần.
-- [ ] Đã xác định luật, vai trò, lãnh thổ và quy tắc thời hạn áp dụng.
-- [ ] Đã lưu mã/phiên bản quy tắc, cách tính hạn, múi giờ và ngày hạn đã xác nhận.
-- [ ] Không tự dùng trạng thái chờ để tạm dừng hay gia hạn hạn pháp lý.
-- [ ] Nếu có thay đổi/gia hạn hợp lệ, đã ghi căn cứ, quyết định, hạn trước/sau và thông báo khi cần.
-- [ ] Có chủ hồ sơ tổng, người xử lý từng nhánh và người nhận leo thang.
-- [ ] Trạng thái hồ sơ, quyết định, thực thi và giao tiếp được theo dõi riêng.
-- [ ] Các tác vụ có đầu ra, hạn nội bộ và bằng chứng cần thiết.
-- [ ] Có cảnh báo trước hạn, báo cáo quá hạn và quy trình leo thang rõ.
-- [ ] Đã lập bản đồ database, log, cache, queue, backup, QA/dev và bên nhận liên quan khi cần.
-- [ ] Đã phân biệt tác vụ tiếp nhận, báo đã xử lý và **đã kiểm chứng** thực thi.
-- [ ] Có cách xử lý yêu cầu trùng, bổ sung, mở lại hoặc thay đổi phạm vi mà không làm mất lịch sử.
-- [ ] Các thông báo tiếp nhận, yêu cầu bổ sung, quyết định và phản hồi được ghi mốc.
-- [ ] Phản hồi cho người yêu cầu chính xác về kết quả và các ngoại lệ/giới hạn áp dụng.
-- [ ] Không đánh dấu hoàn tất chỉ vì một nhánh hoặc một service báo thành công.
-- [ ] Hồ sơ yêu cầu, dữ liệu xác minh và log có quyền truy cập, thời hạn lưu/xóa phù hợp.
-- [ ] Có cơ chế phát hiện trạng thái cũ tái xuất hiện sau retry, đồng bộ hoặc khôi phục.
-- [ ] Có rà soát hiệu quả quy trình bằng tỷ lệ đáp ứng hạn, tồn đọng, mở lại và sai lệch thực thi.
-- [ ] Những hoạt động cần đánh giá tác động/quy định riêng đã được chuyển đúng đầu mối.
-- [ ] Các phần việc còn tồn sau phản hồi đã được giao chủ sở hữu, hạn theo dõi và biện pháp khắc phục phù hợp.
+- [ ] Recorded **actual receipt date/time** and channel separately from ticket creation time.
+- [ ] Identified subject/representative and applied proportionate verification.
+- [ ] Classified right types, purposes, scope, and independent branches where needed.
+- [ ] Determined governing law, role, territory, and applicable deadline rule.
+- [ ] Saved rule ID/version, calculation method, timezone, and confirmed due date.
+- [ ] Never used waiting statuses to pause or extend statutory deadlines automatically.
+- [ ] Where valid changes/extensions occurred, logged grounds, decision, before/after dates, and notices.
+- [ ] Assigned overall case owner, branch owners, and escalation contacts.
+- [ ] Tracked case, decision, execution, and communication statuses independently.
+- [ ] Defined outputs, internal targets, and required evidence for tasks.
+- [ ] Configured pre-deadline alerts, overdue reports, and clear escalation paths.
+- [ ] Mapped databases, logs, caches, queues, backups, QA/dev, and recipients when needed.
+- [ ] Distinguished accepted, reported-processed, and **verified** execution tasks.
+- [ ] Handled duplicates, supplements, reopens, and scope edits without losing history.
+- [ ] Timestamped receipt acknowledgments, info requests, decisions, and responses.
+- [ ] Ensured replies accurately reflect outcomes and applicable exceptions/limits.
+- [ ] Blocked marking complete just because one branch or service reported success.
+- [ ] Enforced access controls and retention/deletion schedules on cases, verification data, and logs.
+- [ ] Built detection for stale state resurfacing after retries, syncs, or restores.
+- [ ] Reviewed workflow health via deadline adherence, backlogs, reopens, and execution gaps.
+- [ ] Escalated activities needing impact assessments or special regulatory review.
+- [ ] Assigned owners, follow-up dates, and remediation for any work remaining post-response.
 
-Checklist hỗ trợ điều phối và kiểm tra; **không thay thế phân tích pháp lý, đánh giá quyền và xác minh hệ thống thực tế**.
+This checklist supports coordination and auditing; **it never replaces legal analysis, rights evaluation, or live system verification**.
 
-## 21. Kết luận
+## 21. Conclusion
 
-**Theo dõi thời hạn và trạng thái là cơ chế bảo đảm một yêu cầu quyền không bị thất lạc giữa các nhóm và không bị coi là hoàn thành chỉ vì ticket chuyển sang màu xanh.** Cần quản lý đồng thời mốc nhận, hạn áp dụng, trạng thái công việc, quyết định, kết quả thực thi, bằng chứng và phản hồi cho người có dữ liệu.
+**Deadline and status tracking ensures a rights request never gets lost between teams or falsely marked complete just because a ticket turns green.** Organizations must manage intake timestamps, applicable deadlines, task states, decisions, execution outcomes, evidence, and data subject replies simultaneously.
 
-Trong module **SECURITY_DATA_PROTECTION_PRIVACY**, quy trình này chỉ đáng tin cậy khi gắn với **bản đồ dữ liệu, mục đích và cơ sở xử lý, minh bạch, giảm thu, Privacy by Design, quyền của chủ thể, quản lý bên nhận, lưu giữ và xóa**. Một hệ thống cảnh báo tốt giúp giảm trễ hạn, nhưng không thay thế người có trách nhiệm đánh giá yêu cầu và xác minh kết quả.
+Within **SECURITY_DATA_PROTECTION_PRIVACY**, this workflow is only trustworthy when anchored to **data maps, purposes and legal bases, transparency, minimization, Privacy by Design, subject rights, recipient governance, retention, and deletion**. Good alerting reduces late replies, yet never replaces accountable individuals evaluating requests and verifying outcomes.
 
-**Mỗi khi mở hồ sơ yêu cầu quyền, hãy hỏi: “Mốc nhận nào đúng, hạn được tính theo quy tắc nào, ai sở hữu bước tiếp theo, phần nào thật sự đã hoàn thành và người yêu cầu cần được biết điều gì?”**
+**Whenever opening a rights case, ask: “What is the true receipt timestamp, which rule sets the deadline, who owns the next step, what has genuinely finished, and what must the requester be told?”**

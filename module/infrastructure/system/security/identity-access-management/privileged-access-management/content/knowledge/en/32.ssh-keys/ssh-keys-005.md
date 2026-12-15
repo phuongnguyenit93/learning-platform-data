@@ -1,252 +1,252 @@
-# Key rotation trong quản lý truy cập SSH đặc quyền
+# Key rotation in privileged SSH access management
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and scope
 
-Một SSH key được sinh an toàn vẫn có thể trở thành rủi ro sau nhiều tháng sử dụng: chủ sở hữu chuyển nhóm, bản sao private key nằm lại trong máy CI cũ, public key còn tồn tại trên máy chủ đã đổi người quản trị, hoặc quyền của tài khoản đích đã rộng hơn nhu cầu ban đầu. **Key rotation** là quá trình thay cặp khóa đang dùng bằng cặp khóa mới, chuyển các bên sử dụng sang khóa mới và thu hồi khả năng xác thực bằng khóa cũ.
+An SSH key generated securely can still become a risk after months of use: the owner transfers teams, a private key copy lingers on an old CI machine, the public key remains on a server whose administrator changed, or the target account's privileges grew beyond initial needs. **Key rotation** is the process of replacing the active key pair with a new key pair, migrating consumers to the new key, and revoking authentication capability for the old key.
 
-Trong PAM — Privileged Access Management — mục tiêu không chỉ là có một file khóa mới. Quy trình phải trả lời được:
+In PAM — Privileged Access Management — the goal is not merely having a new key file. The process must answer:
 
-- Ai hoặc workload nào sở hữu khóa, được vào tài khoản nào và vì mục đích gì?
-- Khóa mới đã hoạt động trên những đường truy cập cần thiết chưa?
-- Khóa cũ còn được chấp nhận ở đâu, kể cả bastion, bản sao cấu hình và máy chủ dự phòng?
-- Ai phê duyệt, ai triển khai và bằng chứng nào chứng minh đã thu hồi?
+- Which person or workload owns the key, which accounts can it access, and for what purpose?
+- Does the new key already work across all required access paths?
+- Where is the old key still accepted, including bastions, configuration copies, and standby servers?
+- Who approved, who deployed, and what evidence proves revocation?
 
-Bài này tập trung vào **khóa xác thực người dùng hoặc workload tới SSH server**. Không đồng nhất loại khóa này với SSH host key, khóa của SSH certificate authority, mật khẩu tài khoản hay token truy cập vault.
+This lesson focuses on **authentication keys for users or workloads connecting to SSH servers**. Do not equate this key type with SSH host keys, SSH certificate authority keys, account passwords, or vault access tokens.
 
-Sau bài học, bạn có thể lập kế hoạch rotation cho tài khoản quản trị và tài khoản dịch vụ, triển khai giai đoạn chồng lấp có giới hạn, xác minh đúng khóa được dùng, thu hồi khóa cũ và xử lý ngoại lệ mà không làm mất khả năng ứng phó sự cố.
+After this lesson, you will be able to plan rotation for administrative and service accounts, implement a bounded overlap period, verify the exact key in use, revoke old keys, and handle exceptions without losing incident response capability.
 
-## 2. Rotation thực sự thay đổi điều gì?
+## 2. What does rotation actually change?
 
-Giả sử tài khoản `deploy` trên một máy chủ chấp nhận public key `K_old`. Private key tương ứng do một workload triển khai ứng dụng giữ. Một lượt rotation thành công tạo ra trạng thái sau:
+Suppose the `deploy` account on a server accepts public key `K_old`. The corresponding private key is held by an application deployment workload. A successful rotation produces the following state:
 
 ```text
-Trước rotation:
-  Workload dùng private K_old
-  Server chấp nhận public K_old
+Before rotation:
+  Workload uses private K_old
+  Server accepts public K_old
 
-Trong khoảng chuyển tiếp:
-  Workload mới dùng private K_new
-  Server tạm chấp nhận public K_old và public K_new
+During transition window:
+  New workload uses private K_new
+  Server temporarily accepts public K_old and public K_new
 
-Sau rotation:
-  Các consumer hợp lệ dùng private K_new
-  Server không còn chấp nhận public K_old
-  Bản sao private K_old được xử lý theo chính sách
+After rotation:
+  Valid consumers use private K_new
+  Server no longer accepts public K_old
+  Copies of private K_old are handled per policy
 ```
 
-Điểm quyết định nằm ở **phía chấp nhận xác thực**. Xóa private key khỏi một laptop không thu hồi được bản sao mà người khác đã giữ. Ngược lại, gỡ public key khỏi mọi nơi chấp nhận khóa đó có thể chặn xác thực mới, dù một bản sao private key vẫn còn tồn tại.
+The decisive point lies on the **authentication acceptance side**. Deleting a private key from one laptop does not revoke copies someone else holds. Conversely, removing the public key from everywhere it is accepted can block new authentication even if a private key copy still exists.
 
-| Thao tác | Có phải rotation hoàn chỉnh? | Lý do |
+| Operation | Is it a complete rotation? | Reason |
 |---|---|---|
-| Đổi tên file `id_ed25519` | Không | Cặp khóa và quyền xác thực không thay đổi |
-| Đổi passphrase của private key | Không | Public key vẫn như cũ; bản sao private key cũ có thể vẫn sử dụng được |
-| Tạo cặp khóa mới rồi giữ cả hai vô thời hạn | Không | Khóa cũ vẫn là đường truy cập hợp lệ |
-| Đổi nội dung comment của public key | Không | Comment không làm đổi vật liệu khóa hoặc quyền xác thực |
-| Triển khai khóa mới, chuyển consumer, thu hồi khóa cũ và kiểm chứng | Có | Cả đường sử dụng lẫn đường chấp nhận xác thực đã được chuyển |
+| Renaming `id_ed25519` | No | Key pair and authentication privileges do not change |
+| Changing private key passphrase | No | Public key remains identical; old private key copies may still work |
+| Generating a new key pair and keeping both indefinitely | No | Old key remains a valid access path |
+| Editing the public key comment | No | Comment changes neither key material nor authentication privileges |
+| Deploying new key, migrating consumers, revoking old key, and verifying | Yes | Both usage path and authentication acceptance path have transitioned |
 
-**Fingerprint** là dấu vân tay dùng để nhận diện public key. Trong quy trình vận hành, dùng fingerprint để đối chiếu khóa; tên file và comment chỉ là thông tin hỗ trợ vì chúng có thể bị đổi hoặc trùng nhau.
+A **fingerprint** is the hash digest used to identify a public key. In operational workflows, use fingerprints to match keys; filenames and comments are only supporting metadata because they can be changed or duplicated.
 
-## 3. Phân biệt các vòng đời khóa SSH
+## 3. Distinguishing SSH key lifecycles
 
-Một hệ thống có thể có nhiều loại khóa cùng lúc. Áp dụng nhầm quy trình sẽ tạo ra bằng chứng sai hoặc gây gián đoạn không cần thiết.
+A system may contain multiple key types simultaneously. Applying the wrong workflow produces false evidence or unnecessary disruption.
 
-| Loại khóa | Vai trò | Nơi cần thay đổi khi rotation |
+| Key type | Role | Where changes are required during rotation |
 |---|---|---|
-| Khóa SSH của quản trị viên | Chứng minh danh tính người truy cập | Thiết bị hoặc kho khóa của người dùng và các nguồn cấp quyền phía server |
-| Khóa SSH của workload | Xác thực pipeline, scheduler hoặc ứng dụng | Kho bí mật, các consumer và các nguồn cấp quyền phía server |
-| SSH host key | Chứng minh danh tính SSH server | Cấu hình server và dữ liệu tin cậy phía client, chẳng hạn `known_hosts` |
-| Khóa CA ký SSH certificate | Ký chứng thư người dùng hoặc host | Hệ thống ký, trust anchor và kế hoạch chuyển đổi certificate |
-| Khóa nằm trong phần cứng | Giữ vật liệu private key trong thiết bị | Đăng ký public key mới, thay thiết bị hoặc cập nhật chứng thư tùy mô hình |
+| Administrator SSH key | Proves human accessor identity | User device or keystore and server-side authorization sources |
+| Workload SSH key | Authenticates pipelines, schedulers, or applications | Secret store, consumers, and server-side authorization sources |
+| SSH host key | Proves SSH server identity | Server configuration and client trust data such as `known_hosts` |
+| CA key signing SSH certificates | Signs user or host certificates | Signing system, trust anchor, and certificate transition plan |
+| Hardware-resident key | Holds private key material inside a device | Register new public key, replace device, or update certificates per model |
 
-Việc xác minh **host key** vẫn bắt buộc trong lúc rotation khóa người dùng. Không tắt kiểm tra danh tính server chỉ để vượt qua một bài kiểm thử đang thất bại.
+**Host key** verification remains mandatory during user key rotation. Never disable server identity verification just to get a failing test to pass.
 
-## 4. Chọn thời điểm rotation theo rủi ro
+## 4. Choosing rotation timing by risk
 
-Rotation có thể được kích hoạt bởi lịch vận hành hoặc một sự kiện. Không có một chu kỳ duy nhất phù hợp cho mọi tài khoản và mọi tổ chức.
+Rotation can be triggered by an operational schedule or an event. There is no single cadence suited to every account and every organization.
 
-### 4.1. Rotation theo kế hoạch
+### 4.1. Scheduled rotation
 
-Chu kỳ được xác định từ mức đặc quyền, độ nhạy của tài nguyên, cách bảo vệ private key, khả năng quan sát việc sử dụng và yêu cầu nội bộ. Khóa của pipeline có quyền quản trị hạ tầng cần được quản lý khác với khóa chỉ được phép chạy một lệnh đọc dữ liệu trên một máy cô lập.
+Cadence is determined by privilege level, resource sensitivity, how the private key is protected, usage observability, and internal requirements. A pipeline key with infrastructure administration rights must be managed differently from a key permitted only to run a read-only command on an isolated host.
 
-Lịch rotation có ý nghĩa khi tổ chức thực sự thực hiện được chuyển đổi và thu hồi. Một quy định có chu kỳ rất ngắn nhưng phải sao chép private key bằng tay qua nhiều nơi có thể làm tăng số bản sao bí mật và tỷ lệ sai sót.
+A rotation schedule makes sense when the organization can actually execute migration and revocation. A policy mandating a very short cadence that requires manually copying private keys across many places can increase secret sprawl and error rates.
 
-### 4.2. Rotation theo sự kiện
+### 4.2. Event-driven rotation
 
-Các tín hiệu thường gặp gồm:
+Common triggers include:
 
-- Nhân sự rời tổ chức hoặc thay đổi vai trò, đặc biệt khi từng dùng chung một khóa.
-- Private key xuất hiện trong repository, artifact, ticket, log hoặc thiết bị mất kiểm soát.
-- Máy trạm, runner hoặc vault liên quan có dấu hiệu bị xâm nhập.
-- Không xác định được chủ sở hữu hay toàn bộ nơi sử dụng khóa.
-- Thay đổi chính sách thuật toán, định dạng hoặc nơi lưu trữ được tổ chức phê duyệt.
-- Kết thúc một đợt truy cập khẩn cấp có cấp khóa tạm thời.
+- Personnel departure or role change, especially when a key was shared.
+- Private key appearing in repositories, artifacts, tickets, logs, or lost devices.
+- Signs of compromise on a related workstation, runner, or vault.
+- Inability to identify the owner or all places where the key is used.
+- Changes in organization-approved algorithms, formats, or storage policies.
+- End of an emergency access window where temporary keys were issued.
 
-Nếu nghi ngờ lộ khóa, ưu tiên cô lập và thu hồi theo quy trình ứng phó sự cố. Không mặc định giữ khóa cũ hoạt động suốt cửa sổ chuyển đổi thông thường chỉ để tránh thay đổi lịch triển khai.
+When key compromise is suspected, prioritize isolation and revocation per incident response procedures. Do not by default keep the old key active through a normal transition window merely to avoid altering deployment schedules.
 
-## 5. Lập inventory: một khóa có thể có nhiều consumer và nhiều đích
+## 5. Building an inventory: one key can have many consumers and many targets
 
-Một lỗi phổ biến là xem quan hệ giữa khóa và server như một đường thẳng. Trên thực tế, một khóa có thể được ba runner sử dụng để đăng nhập qua bastion tới nhiều nhóm máy chủ. Rotation chỉ hoàn tất khi đã xử lý toàn bộ quan hệ trong phạm vi.
+A common mistake is treating the relationship between a key and a server as a straight line. In practice, one key may be used by three runners to log in via a bastion to multiple server groups. Rotation is complete only when all relationships in scope have been handled.
 
 ```mermaid
 flowchart LR
-    V[Vault hoặc secret store] --> C1[Runner triển khai]
+    V[Vault or secret store] --> C1[Deployment runner]
     V --> C2[Scheduler]
-    V --> C3[Runner dự phòng]
-    C1 --> B[Bastion hoặc proxy]
+    V --> C3[Standby runner]
+    C1 --> B[Bastion or proxy]
     C2 --> B
     C3 --> B
-    B --> T1[Nhóm máy ứng dụng]
-    B --> T2[Máy bảo trì]
-    B --> T3[Nhóm máy dự phòng]
+    B --> T1[Application server group]
+    B --> T2[Maintenance host]
+    B --> T3[Standby server group]
 ```
 
-Sơ đồ chỉ biểu diễn quan hệ truy cập; không hàm ý private key phải được sao chép vào bastion. Thiết kế proxy hoặc broker có thể sử dụng các danh tính riêng cho từng chặng.
+The diagram only represents access relationships; it does not imply private keys must be copied onto the bastion. Proxy or broker designs can use separate identities per hop.
 
-Một bản ghi inventory tối thiểu nên có:
+A minimum inventory record should contain:
 
-| Thuộc tính | Ví dụ minh họa |
+| Attribute | Illustrative example |
 |---|---|
-| Mã danh tính | `svc-deploy-prod` |
-| Chủ sở hữu chịu trách nhiệm | Nhóm Platform; có người dự phòng |
-| Fingerprint khóa cũ | `SHA256:<fingerprint-old>` |
-| Kho lưu bí mật | Đường dẫn logic trong vault; không đưa private key vào inventory |
-| Consumer | Runner chính, runner dự phòng, job phát hành định kỳ |
-| Đích và tài khoản | Bastion, nhóm máy ứng dụng; tài khoản `deploy` |
-| Nguồn cấp quyền | Cấu hình `authorized_keys` được quản lý tập trung |
-| Giới hạn quyền | Lệnh được phép, nguồn kết nối, forwarding theo chính sách |
-| Lần sử dụng quan sát được | Thời gian và nguồn log; ghi rõ giới hạn quan sát |
-| Hạn hoàn tất rotation | Mốc chuyển consumer và mốc gỡ khóa cũ |
-| Phương án phục hồi | Đường quản trị độc lập đã kiểm thử |
+| Identity ID | `svc-deploy-prod` |
+| Accountable owner | Platform team; with backup contact |
+| Old key fingerprint | `SHA256:<fingerprint-old>` |
+| Secret store | Logical path in vault; do not place private keys in inventory |
+| Consumers | Primary runner, standby runner, periodic release job |
+| Targets and accounts | Bastion, application server group; `deploy` account |
+| Authorization source | Centrally managed `authorized_keys` configuration |
+| Privilege restrictions | Allowed commands, connection sources, forwarding per policy |
+| Observed last use | Timestamp and log source; explicitly note observation limits |
+| Rotation deadline | Consumer cutover milestone and old key removal milestone |
+| Recovery plan | Tested independent administrative path |
 
-Không suy luận “khóa không còn được dùng” chỉ vì không thấy log trong một ngày. Có thể workload chỉ chạy cuối tháng, hoặc đường truy cập không phát log về hệ thống tập trung.
+Do not infer “the key is no longer used” simply because no logs appeared for a day. A workload may run only at month-end, or an access path may not forward logs to the central system.
 
-### 5.1. Inventory cả nguồn có thể khôi phục khóa cũ
+### 5.1. Inventory sources that could restore the old key
 
-Không chỉ tìm public key trên máy đang chạy. Cần xác định nguồn cấu hình có thể đưa khóa cũ trở lại:
+Do not search only for public keys on running machines. Identify configuration sources that could reintroduce the old key:
 
-- Repository quản lý cấu hình và biến inventory của công cụ triển khai.
-- Image máy ảo, cloud-init, script bootstrap và cấu hình autoscaling.
-- Dữ liệu cấp khóa tập trung qua `AuthorizedKeysCommand` hoặc cơ chế tương đương.
-- Snapshot, môi trường dự phòng và quy trình khôi phục máy chủ.
-- Secret version, cache trên runner và cấu hình job ít chạy.
+- Configuration management repositories and deployment tool inventory variables.
+- VM images, cloud-init, bootstrap scripts, and autoscaling templates.
+- Centralized key provisioning data via `AuthorizedKeysCommand` or equivalent mechanisms.
+- Snapshots, standby environments, and server recovery workflows.
+- Secret versions, runner caches, and infrequently run job configs.
 
-Nếu chỉ sửa file trên một server, lần hội tụ cấu hình tiếp theo có thể thêm lại khóa cũ. Nguồn khai báo cần được cập nhật trước hoặc đồng bộ với thay đổi runtime.
+If you only edit a file on one server, the next configuration convergence run may add the old key back. Authoritative declarative sources must be updated first or synchronized with runtime changes.
 
-## 6. Thiết kế rotation hai giai đoạn
+## 6. Designing a two-phase rotation
 
-Với rotation theo kế hoạch, mô hình thường dùng là **mở rộng rồi thu hẹp**: thêm khả năng xác thực mới, xác nhận hoạt động, sau đó gỡ khả năng xác thực cũ.
+For planned rotations, the typical pattern is **expand then contract**: add the new authentication path, verify operation, then remove the old authentication path.
 
 ```mermaid
 flowchart TD
-    A[Kiểm kê và phê duyệt phạm vi] --> B[Tạo khóa mới trong nơi tin cậy]
-    B --> C[Thêm public key mới với quyền đã duyệt]
-    C --> D[Kiểm thử bằng kết nối mới]
-    D --> E[Chuyển toàn bộ consumer]
-    E --> F[Quan sát và xác nhận độ phủ]
-    F --> G[Gỡ hoặc thu hồi khóa cũ]
-    G --> H[Kiểm thử khóa mới thành công và khóa cũ bị từ chối]
-    H --> I[Xử lý bản sao cũ và lưu bằng chứng]
+    A[Inventory and approve scope] --> B[Generate new key in trusted location]
+    B --> C[Add new public key with approved privileges]
+    C --> D[Test using a fresh connection]
+    D --> E[Migrate all consumers]
+    E --> F[Observe and verify coverage]
+    F --> G[Remove or revoke old key]
+    G --> H[Test new key succeeds and old key rejected]
+    H --> I[Dispose of old copies and retain evidence]
 ```
 
-### 6.1. Các điều kiện trước khi bắt đầu
+### 6.1. Prerequisites before starting
 
-1. Có owner của danh tính và danh sách consumer, đích truy cập trong phạm vi.
-2. Có cửa sổ chuyển đổi, thời điểm hết chồng lấp và người chịu trách nhiệm quyết định.
-3. Có đường quản trị độc lập để phục hồi khi cập nhật sai. Không dựa duy nhất vào một phiên SSH đang mở.
-4. Có khả năng cập nhật nguồn cấu hình chính thức, không chỉ sửa thủ công trạng thái hiện tại.
-5. Có kế hoạch kiểm thử xác thực, tác vụ nghiệp vụ và thu hồi khóa cũ.
-6. Có chính sách xử lý private key cũ, secret version, cache và bản sao dự phòng.
+1. Confirmed identity owner and full list of consumers and target hosts in scope.
+2. Defined cutover window, overlap end time, and accountable decision maker.
+3. Independent administrative path for recovery if updates go wrong. Never rely solely on a single open SSH session.
+4. Ability to update authoritative configuration sources, not just manually patch current runtime state.
+5. Test plan covering authentication, business tasks, and old key revocation.
+6. Policy for handling old private keys, secret versions, caches, and backups.
 
-### 6.2. Giới hạn khoảng chồng lấp
+### 6.2. Bounding the overlap window
 
-Trong lúc hai public key cùng được chấp nhận, bề mặt xác thực không giảm: cả khóa cũ và mới đều có thể mở đường truy cập. Do đó khoảng chồng lấp phải có thời hạn, phạm vi và cơ chế báo quá hạn.
+While both public keys are accepted, the authentication surface is not reduced: both old and new keys can open access. Therefore, the overlap window must have a deadline, scope, and overdue alerting mechanism.
 
-Ví dụ, một đợt thay đổi có thể yêu cầu các consumer chuyển trong cửa sổ bảo trì đã phê duyệt, sau đó dành thời gian kiểm thử đủ để bao phủ tác vụ quan trọng. Các mốc này là quyết định vận hành theo rủi ro, không phải thuộc tính tự động của SSH.
+For example, a change window may require consumers to switch within an approved maintenance period, followed by enough verification time to cover critical jobs. These milestones are risk-based operational decisions, not automatic SSH properties.
 
-Không dùng “chờ thêm cho chắc” làm lý do giữ public key cũ vô thời hạn. Consumer không thể chuyển đúng hạn cần có owner, lý do, hạn ngoại lệ và biện pháp giới hạn quyền rõ ràng.
+Never use “wait a bit longer to be safe” as an excuse to keep the old public key indefinitely. Consumers unable to cut over on time need an owner, justification, exception expiration, and explicit privilege restrictions.
 
-## 7. Tạo và quản lý khóa mới
+## 7. Creating and managing the new key
 
-### 7.1. Tạo một danh tính khóa mới, không ghi đè khóa đang hoạt động
+### 7.1. Create a new key identity without overwriting the active key
 
-Ví dụ dưới đây dùng môi trường OpenSSH trên máy quản trị Linux hoặc Unix. Đây là mẫu thực hành; chọn thuật toán và nơi lưu trữ theo môi trường và chính sách được duyệt. Không chạy nguyên mẫu lên hệ thống thật khi chưa xác định account, đích và quyền tương ứng.
+The example below uses OpenSSH on a Linux or Unix administrative host. This is a practice template; select algorithms and storage per approved environment and policy. Do not run templates verbatim on production systems before confirming accounts, targets, and matching privileges.
 
 ```bash
-# Chạy trong terminal tin cậy của người sở hữu khóa.
-# Tên mới giúp tránh ghi đè private key đang được sử dụng.
+# Run in a trusted terminal of the key owner.
+# A new filename avoids overwriting the active private key.
 ssh-keygen -t ed25519 \
   -f "$HOME/.ssh/pam_deploy_next" \
   -C 'svc-deploy-prod rotation-next'
 
-# Ghi nhận fingerprint của public key mới.
+# Record the new public key fingerprint.
 ssh-keygen -l -E sha256 -f "$HOME/.ssh/pam_deploy_next.pub"
 ```
 
-Với khóa do người dùng trực tiếp giữ, nhập passphrase tại lời nhắc và bảo vệ thiết bị theo chính sách. Không đưa passphrase vào tham số dòng lệnh, script, ticket hoặc log. Nếu môi trường yêu cầu thuật toán khác hoặc thiết bị phần cứng, thực hiện theo phương án đã được phê duyệt thay vì cố dùng ví dụ trên.
+For user-held keys, enter a passphrase at the prompt and protect the device per policy. Do not put passphrases into command-line flags, scripts, tickets, or logs. If the environment requires another algorithm or hardware device, follow the approved approach rather than forcing the example above.
 
-Với workload, chọn cơ chế cấp khóa mà workload có thể sử dụng an toàn: vault, agent được kiểm soát, broker hoặc danh tính ngắn hạn phù hợp. Không giải quyết bài toán không tương tác bằng cách chép private key không bảo vệ vào image dùng chung.
+For workloads, choose a key provisioning mechanism the workload can use safely: vault, controlled agent, broker, or appropriate short-lived identities. Do not solve non-interactive execution by copying unprotected private keys into shared images.
 
-### 7.2. Phân phối đúng thành phần
+### 7.2. Distribute the right components
 
-- **Public key** đi tới nguồn cấp quyền phía SSH server, kèm các giới hạn được phê duyệt.
-- **Private key** chỉ tới nơi được phép thực hiện xác thực. Không phân phối private key tới toàn bộ server đích.
-- **Fingerprint và metadata** đi vào hồ sơ thay đổi, inventory và bằng chứng kiểm chứng.
+- **Public key** goes to the SSH server's authorization source along with approved restrictions.
+- **Private key** goes only to places permitted to perform authentication. Never distribute private keys across all target servers.
+- **Fingerprint and metadata** go into change records, inventory, and verification evidence.
 
-Khóa mới không mặc nhiên được thừa hưởng toàn bộ quyền lịch sử của khóa cũ. Đây là cơ hội kiểm tra lại least privilege: tài khoản đích, lệnh cho phép, nguồn kết nối, quyền dùng agent, port forwarding và thời gian sử dụng.
+A new key does not automatically inherit all historical privileges of the old key. This is an opportunity to re-check least privilege: target account, allowed commands, connection sources, agent usage, port forwarding, and validity duration.
 
-### 7.3. Không coi vault là bằng chứng rotation đã hoàn tất
+### 7.3. Do not treat the vault as proof that rotation is complete
 
-Tạo một secret version mới chỉ chứng minh vault đã lưu vật liệu mới. Consumer có thể vẫn cache bản cũ, đọc một version được ghim, hoặc chưa được khởi động lại theo thiết kế.
+Creating a new secret version only proves the vault stored new material. Consumers may still cache the old version, read a pinned version, or have not restarted as designed.
 
-Cần xác nhận rõ:
+Explicitly confirm:
 
-1. Public key mới đã được triển khai tới các đích cần thiết.
-2. Consumer thực sự đọc version mới, không chỉ có quyền đọc nó.
-3. Consumer đã mở kết nối mới bằng đúng danh tính khóa mới.
-4. Version cũ đã bị hạn chế hoặc vô hiệu hóa theo kế hoạch.
+1. The new public key has been deployed to all required targets.
+2. Consumers actually read the new version, not merely have permission to read it.
+3. Consumers have opened new connections using the exact new key identity.
+4. Old versions have been restricted or disabled per plan.
 
-Thay đổi quyền đọc secret không thu hồi được private key mà consumer đã lấy trước đó. Phía server vẫn phải ngừng chấp nhận public key cũ.
+Changing secret read permissions does not revoke a private key a consumer already fetched earlier. The server side must still stop accepting the old public key.
 
-## 8. Triển khai public key mới mà không làm rộng quyền
+## 8. Deploying the new public key without widening privileges
 
-Trong mô hình `authorized_keys`, hãy quản lý **toàn bộ dòng cấp quyền**, bao gồm options và public key. Nếu khóa cũ bị giới hạn bởi nguồn kết nối hoặc forced command, việc thêm khóa mới thành một dòng không có giới hạn có thể mở rộng quyền dù mục tiêu chỉ là rotation.
+In the `authorized_keys` model, manage the **entire authorization line**, including options and public key. If the old key was restricted by source address or forced command, adding the new key as an unrestricted line widens privileges when the goal was only rotation.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ```text
-# Trạng thái chuyển tiếp, do công cụ quản lý cấu hình tạo ra.
-<options-da-duyet> ssh-ed25519 <public-key-old> owner=svc-deploy-prod
-<options-da-duyet> ssh-ed25519 <public-key-new> owner=svc-deploy-prod
+# Transition state, generated by configuration management.
+<approved-options> ssh-ed25519 <public-key-old> owner=svc-deploy-prod
+<approved-options> ssh-ed25519 <public-key-new> owner=svc-deploy-prod
 ```
 
-Các chuỗi trong dấu `<...>` là placeholder, không phải cấu hình để sao chép trực tiếp. Cần kiểm tra tính tương thích của options trên hệ thống đang dùng và bảo đảm giới hạn tương ứng vẫn còn hiệu lực.
+Strings inside `<...>` are placeholders, not configuration to copy verbatim. Verify option compatibility on the target system and ensure corresponding restrictions remain effective.
 
-Những nguyên tắc triển khai quan trọng:
+Key deployment principles:
 
-- Kiểm tra đường dẫn public key thực tế. `AuthorizedKeysFile` có thể không dùng vị trí mặc định hoặc có thể khai báo nhiều file.
-- Giữ đúng owner và quyền truy cập của thư mục, file theo yêu cầu của SSH server. Trên Unix, `.ssh` với quyền `700` và `authorized_keys` với quyền `600` là cấu hình thường dùng cho tài khoản cá nhân; vẫn cần xét owner, thư mục cha và cơ chế quản lý tại chỗ.
-- Cập nhật theo cách tránh file nửa chừng, chẳng hạn cơ chế ghi file tạm rồi thay thế nguyên tử của công cụ quản lý cấu hình. Việc thay thế phải bảo toàn owner, mode và ngữ cảnh bảo mật cần thiết.
-- Không xóa dòng dựa vào comment như `old-key`. Đối chiếu đúng vật liệu public key hoặc fingerprint qua công cụ hiểu cấu trúc khóa.
-- Không dùng thao tác “giữ đúng một key” cho file dùng chung nếu chưa biết các danh tính hợp lệ khác trong file đó.
+- Check the actual public key path. `AuthorizedKeysFile` may use a non-default location or declare multiple files.
+- Preserve directory and file ownership and permissions required by the SSH server. On Unix, `.ssh` mode `700` and `authorized_keys` mode `600` are common for personal accounts; still check ownership, parent directories, and local management mechanisms.
+- Update in a way that avoids half-written files, such as writing a temporary file and atomically replacing via configuration management. Replacement must preserve ownership, mode, and required security contexts.
+- Do not delete lines based on comments like `old-key`. Match exact public key material or fingerprints using key-aware tools.
+- Do not use an “enforce single key” action on a shared file without knowing all other legitimate identities in that file.
 
-Với OpenSSH dùng file `authorized_keys`, thay đổi file thường được áp dụng cho các lần xác thực tiếp theo mà không cần restart dịch vụ. Nếu thay cấu hình `sshd` hoặc cơ chế cấp khóa khác, tuân theo quy trình kiểm tra và nạp cấu hình riêng của môi trường.
+With OpenSSH `authorized_keys` files, file updates typically apply to subsequent authentication attempts without restarting the service. If changing `sshd` configuration or other key provisioning mechanisms, follow the environment's specific validation and reload process.
 
-## 9. Kiểm thử đúng khóa, đúng kết nối, đúng quyền
+## 9. Testing the right key, right connection, right privileges
 
-Một thông báo “SSH thành công” chưa đủ chứng minh rotation thành công. Client có thể dùng khóa khác trong agent, phương thức xác thực khác hoặc một kết nối đã được xác thực từ trước.
+An “SSH succeeded” message does not prove rotation succeeded. The client might have used a different key in the agent, a different authentication method, or a pre-authenticated connection.
 
-### 9.1. Kiểm tra fingerprint và danh tính đích
+### 9.1. Verify fingerprint and target identity
 
-Trước khi thử, ghi nhận fingerprint khóa mới và đối chiếu với public key đã triển khai. Phía client phải xác minh host key bằng dữ liệu tin cậy được chuẩn bị trước. Không coi kết quả thu được từ một kết nối chưa xác minh server là bằng chứng hợp lệ.
+Before testing, record the new key's fingerprint and compare it against the deployed public key. On the client side, verify the host key using pre-prepared trust data. Do not accept results from an unverified server connection as valid evidence.
 
-Trong lab này, giả sử:
+In this lab, assume:
 
-- Máy đích là `app01.example.internal`, truy cập trực tiếp ở cổng `22`.
-- Tài khoản đích là `deploy`.
-- Host key đã được xác minh và lưu trong kho `known_hosts` thích hợp.
-- Khóa mới đã được thêm ở phía server với quyền được phê duyệt.
+- Target host is `app01.example.internal`, accessed directly on port `22`.
+- Target account is `deploy`.
+- Host key is verified and stored in the proper `known_hosts` store.
+- New key has been added server-side with approved privileges.
 
-Một lệnh kiểm thử tương tác cho khóa mới:
+An interactive test command for the new key:
 
 ```bash
 ssh -F /dev/null \
@@ -263,224 +263,224 @@ ssh -F /dev/null \
   deploy@app01.example.internal 'id -un'
 ```
 
-Ý nghĩa của các lựa chọn trong bài kiểm thử:
+Meaning of options in the test:
 
-| Lựa chọn | Vấn đề cần loại trừ |
+| Option | Issue eliminated |
 |---|---|
-| `-F /dev/null` | Cấu hình client ẩn có thể thêm identity hoặc thay đổi tuyến truy cập |
-| `-i` cùng `IdentitiesOnly=yes` | Thu hẹp lựa chọn về identity được chỉ định; vẫn cần đối chiếu fingerprint |
-| Chỉ ưu tiên `publickey`, tắt password và keyboard-interactive | Tránh thành công nhờ một phương thức khác |
-| `StrictHostKeyChecking=yes` | Yêu cầu server đã được tin cậy trước khi thử |
-| `ControlMaster=no`, `ControlPath=none` | Không tái sử dụng kết nối multiplex đã xác thực bằng khóa cũ |
-| `ForwardAgent=no` | Không mở rộng việc sử dụng agent sang máy đích trong bài kiểm thử |
+| `-F /dev/null` | Hidden client config that could add identities or change access routes |
+| `-i` with `IdentitiesOnly=yes` | Narrows selection to the specified identity; still verify fingerprint |
+| Prefer only `publickey`, disable password and keyboard-interactive | Avoids succeeding via another authentication method |
+| `StrictHostKeyChecking=yes` | Requires server to be pre-trusted before testing |
+| `ControlMaster=no`, `ControlPath=none` | Prevents reusing a multiplexed connection authenticated with the old key |
+| `ForwardAgent=no` | Prevents extending agent usage to the target host during the test |
 
-`-F /dev/null` cũng bỏ cấu hình bastion, cổng và các tùy chọn riêng của hệ thống. Với đường truy cập qua proxy hoặc bastion, dùng cấu hình kiểm thử được kiểm soát có khai báo đầy đủ từng chặng; không sao chép lệnh truy cập trực tiếp rồi kết luận hệ thống lỗi.
+`-F /dev/null` also drops bastion configs, custom ports, and system-specific options. For access paths via proxies or bastions, use a controlled test config explicitly declaring each hop; do not copy a direct-access command and conclude the system is broken.
 
-Nếu tài khoản chỉ được chạy forced command, lệnh `id -un` có thể không được phép hoặc không phản ánh lệnh thực sự được chạy. Khi đó kiểm thử đúng tác vụ được cho phép và dùng log phía server để xác nhận tài khoản, khóa và quyết định cấp quyền.
+If the account is restricted to a forced command, `id -un` may be disallowed or may not reflect the command actually executed. In that case, test the exact permitted task and use server-side logs to confirm the account, key, and authorization decision.
 
-### 9.2. Kiểm thử workload không tương tác
+### 9.2. Testing non-interactive workloads
 
-Một bài kiểm thử thành công trên laptop chưa chứng minh runner sản xuất đã chuyển khóa. Hãy chạy tác vụ thử từ chính môi trường consumer với:
+A successful test on a laptop does not prove production runners switched keys. Run a test task from the consumer's actual environment with:
 
-- Version secret đã được xác định.
-- Khả năng mở khóa private key qua cơ chế được phê duyệt.
-- Kết nối SSH mới và fingerprint xác thực quan sát được.
-- Tác vụ nghiệp vụ tối thiểu có ý nghĩa nhưng ít tác động.
+- Confirmed secret version.
+- Ability to unlock the private key through the approved mechanism.
+- Fresh SSH connection and observed authentication fingerprint.
+- Minimal meaningful business task with low impact.
 
-Có thể dùng `BatchMode=yes` để bài kiểm thử không chờ nhập liệu. Tuy nhiên, private key có passphrase nhưng không có agent hoặc cơ chế mở khóa phù hợp sẽ thất bại ngay ở client. Lỗi đó không chứng minh server đã từ chối public key.
+`BatchMode=yes` can be used so the test does not hang waiting for input. However, a passphrase-protected private key without an agent or suitable unlocking mechanism fails immediately on the client. That failure does not prove the server rejected the public key.
 
-### 9.3. Kiểm chứng các giới hạn quyền
+### 9.3. Verify privilege boundaries
 
-Sau xác thực, thử cả trường hợp được phép và một trường hợp bị cấm trong môi trường kiểm thử được duyệt. Ví dụ: job được chạy lệnh triển khai đã duyệt nhưng không được mở shell quản trị tùy ý hoặc tạo tunnel khi chính sách không cho phép.
+After authentication, test both an allowed case and a disallowed case in an approved test environment. For example: the job can run the approved deployment command, yet cannot open an arbitrary administrative shell or create tunnels when policy forbids them.
 
-Không dùng một bài kiểm thử có khả năng thay đổi dữ liệu sản xuất ngoài phạm vi change. Bằng chứng cần thể hiện khóa mới hoạt động **với đúng quyền**, không phải chỉ hoạt động bằng mọi cách.
+Do not run a test capable of modifying production data outside change scope. Evidence must demonstrate the new key works **with the right privileges**, not just that it works by any means.
 
-## 10. Thu hồi khóa cũ và xác minh kết quả
+## 10. Revoking the old key and verifying outcomes
 
-### 10.1. Đóng các nơi chấp nhận khóa cũ
+### 10.1. Close places accepting the old key
 
-Khi các consumer cần thiết đã chuyển và đạt điều kiện hoàn tất giai đoạn chồng lấp:
+Once required consumers have migrated and conditions to end the overlap phase are met:
 
-1. Gỡ public key cũ khỏi nguồn cấu hình chính thức.
-2. Triển khai thay đổi tới tất cả đích, tài khoản và đường cấp quyền trong phạm vi.
-3. Cập nhật nguồn bootstrap và phục hồi để khóa cũ không xuất hiện lại.
-4. Hạn chế hoặc vô hiệu hóa quyền lấy secret version cũ theo chính sách.
-5. Xử lý cache và bản sao private key cũ ở những nơi đang kiểm soát.
+1. Remove the old public key from authoritative configuration sources.
+2. Deploy the change to all targets, accounts, and authorization paths in scope.
+3. Update bootstrap and recovery sources so the old key does not reappear.
+4. Restrict or disable read access to the old secret version per policy.
+5. Clean caches and old private key copies in controlled locations.
 
-Nếu dùng cơ chế danh sách thu hồi, chẳng hạn OpenSSH KRL thông qua cấu hình `RevokedKeys`, cần bảo đảm server thực sự sử dụng danh sách đó và dữ liệu được phân phối đầy đủ. Một file KRL mới nằm trong repository chưa chặn được xác thực. Khi cập nhật, phải giữ các mục thu hồi còn hiệu lực; không vô tình thay toàn bộ danh sách bằng một mục mới.
+If using a revocation list mechanism such as an OpenSSH KRL via `RevokedKeys`, ensure servers actually use that list and data is fully distributed. A new KRL file sitting in a repository does not block authentication yet. When updating, preserve still-valid revocations; do not accidentally overwrite the entire list with a single new entry.
 
-Không mặc định việc gỡ một dòng trong `authorized_keys` đã xử lý hết các nguồn khác như file cấp quyền thứ hai, nguồn cấp khóa tập trung hoặc đường xác thực bằng certificate.
+Do not assume removing one line from `authorized_keys` handled other sources such as a second authorization file, centralized lookup source, or certificate authentication path.
 
-### 10.2. Kiểm thử âm phải có nguyên nhân xác định
+### 10.2. Negative testing must have a definite cause
 
-Kiểm thử khóa cũ cần chứng minh nó bị từ chối tại đúng nơi cấp quyền. Những kết quả sau **không đủ**:
+Testing the old key must prove it is rejected at the exact authorization point. The following outcomes are **insufficient**:
 
-- Máy chủ mất mạng hoặc DNS không phân giải được.
-- Client không tìm thấy file private key.
-- Private key có passphrase nhưng bài kiểm thử không thể mở khóa.
-- Host key không khớp nên client dừng trước xác thực người dùng.
-- Tài khoản bị khóa vì nguyên nhân khác, làm cả khóa cũ lẫn mới đều thất bại.
+- Server is offline or DNS fails to resolve.
+- Client cannot find the private key file.
+- Private key has a passphrase that the test harness cannot unlock.
+- Host key mismatch stops the client before user authentication.
+- Account is locked for another reason, causing both old and new keys to fail.
 
-Một cách kiểm thử có kiểm soát là dùng client thử nghiệm riêng, tạm có khả năng sử dụng khóa cũ theo phê duyệt, chỉ cho phép xác thực public key bằng identity đó và mở kết nối mới tới đích. Đối chiếu log để xác nhận **đúng fingerprint cũ đã được đề nghị và không được chấp nhận**. Đồng thời thử khóa mới để chứng minh đường truy cập vẫn hoạt động.
+A controlled test method uses a dedicated test client temporarily authorized to use the old key under approval, permitting only public key authentication with that identity and opening a new connection to the target. Reconcile logs to confirm **the exact old fingerprint was offered and rejected**. Simultaneously test the new key to prove the access path still works.
 
-Nếu dùng agent cho bài kiểm thử, giới hạn agent và identity được phép; không để client chuyển sang khóa hợp lệ khác. Với OpenSSH, chỉ định file public key tương ứng qua `-i` có thể dùng để chọn khóa có private key nằm trong agent, nhưng phải bảo đảm agent thực sự có khóa cần thử và kiểm chứng fingerprint. Không lưu giữ khóa cũ lâu hơn yêu cầu chỉ để thuận tiện kiểm thử.
+If using an agent for testing, restrict the agent and permitted identities; do not let the client fall back to another valid key. With OpenSSH, specifying the matching public key file via `-i` can select a key whose private key resides in the agent, yet you must ensure the agent actually holds the key under test and verify the fingerprint. Do not retain the old key longer than needed solely for testing convenience.
 
-Log debug của client có thể chứa hostname, username, fingerprint và đường dẫn nội bộ. Chỉ lưu phần cần thiết trong nơi được kiểm soát; không bật ghi bí mật hoặc đính kèm private key vào hồ sơ thay đổi.
+Client debug logs can contain hostnames, usernames, fingerprints, and internal paths. Store only necessary parts in controlled locations; do not enable secret logging or attach private keys to change records.
 
-### 10.3. Thu hồi khóa không tự kết thúc phiên đang mở
+### 10.3. Key revocation does not terminate already-open sessions
 
-Gỡ public key thường ngăn **lần xác thực mới**, không tự đóng phiên SSH đã xác thực trước đó. Kết nối multiplex, phiên qua bastion, tiến trình nền và quyền đã đạt được từ một phiên trước có thể vẫn còn hiệu lực.
+Removing a public key normally prevents **new authentication attempts**, without automatically closing previously authenticated SSH sessions. Multiplexed connections, bastion sessions, background processes, and privileges obtained during an earlier session may remain active.
 
-Nếu rotation là một phần của ứng phó sự cố, cần đánh giá và xử lý các phiên đang hoạt động, kênh truy cập khác, tác vụ đã khởi chạy và thay đổi trái phép. Không đánh dấu sự cố đã được cô lập chỉ vì kiểm thử khóa cũ cho kết quả từ chối.
+If rotation is part of incident response, evaluate and handle active sessions, alternative access channels, spawned tasks, and unauthorized changes. Do not mark an incident contained simply because an old key test returned rejection.
 
-### 10.4. Xử lý private key cũ và bản sao dự phòng
+### 10.4. Handling old private keys and backups
 
-Xóa file trên một thiết bị không đảm bảo loại bỏ mọi bản sao, đặc biệt với snapshot, SSD, backup hoặc artifact đã được nhân bản. Quy trình cần xác định các vị trí đang kiểm soát, thu hồi quyền đọc, xử lý cache và áp dụng chính sách lưu giữ thích hợp.
+Deleting a file on one device does not guarantee removal of all copies, especially across snapshots, SSDs, backups, or cloned artifacts. The workflow must identify controlled locations, revoke read permissions, clear caches, and apply appropriate retention policies.
 
-Bản sao dự phòng có thể phải giữ theo chính sách phục hồi hoặc điều tra. Khi đó kiểm soát truy cập và trạng thái thu hồi phía server phải tiếp tục có hiệu lực; bài kiểm thử phục hồi cần bảo đảm backup không đưa public key cũ trở lại một hệ thống đang cho phép đăng nhập.
+Backup copies may have to be retained under recovery or investigation policies. In that case, access controls and server-side revocation state must remain enforced; recovery tests must ensure backups do not reintroduce old public keys onto systems permitting login.
 
-## 11. Chuyển consumer an toàn: canary, cache và thứ tự cập nhật
+## 11. Migrating consumers safely: canary, caches, and update ordering
 
-Với nhiều server hoặc nhiều consumer, chia rollout thành nhóm nhỏ giúp phát hiện lỗi sớm. Canary phải đại diện cho đường truy cập và loại workload cần kiểm thử, không chỉ là máy dễ đăng nhập nhất.
+Across multiple servers or consumers, splitting rollout into small batches helps catch errors early. A canary must represent the access path and workload type under test, not just the easiest host to log into.
 
-Ví dụ kế hoạch cho ba nhóm consumer:
+Example plan for three consumer groups:
 
-| Giai đoạn | Thay đổi | Điều kiện đi tiếp |
+| Phase | Change | Gate to proceed |
 |---|---|---|
-| Chuẩn bị | Tạo khóa mới, cập nhật nguồn cấp quyền và kiểm tra đường phục hồi | Fingerprint, quyền và phạm vi được xác nhận |
-| Canary | Chuyển một runner thử trên nhóm đích đại diện | Kết nối mới và tác vụ tối thiểu thành công bằng khóa mới |
-| Mở rộng | Chuyển runner chính, scheduler và runner dự phòng | Có bằng chứng từng consumer đã nhận và sử dụng khóa mới |
-| Thu hồi | Gỡ khóa cũ trên tất cả nguồn chấp nhận trong phạm vi | Khóa cũ bị từ chối, khóa mới vẫn hoạt động |
-| Hoàn tất | Dọn secret version, cache, cập nhật inventory và hồ sơ | Không còn ngoại lệ chưa có owner và hạn xử lý |
+| Preparation | Create new key, update authorization sources, verify recovery path | Fingerprint, privileges, and scope confirmed |
+| Canary | Cut over one test runner against a representative target group | Fresh connection and minimal task succeed with new key |
+| Expansion | Cut over primary runner, scheduler, and standby runner | Evidence each consumer fetched and used the new key |
+| Revocation | Remove old key across all acceptance sources in scope | Old key rejected; new key still works |
+| Completion | Clean secret versions, caches, update inventory and records | No exceptions lacking owner and remediation deadline |
 
-Với consumer chỉ chạy theo lịch dài, có thể thực hiện một lần chạy thử được phê duyệt hoặc xác nhận bằng cơ chế kiểm thử tương đương. Không giữ khóa cũ nhiều tuần chỉ vì chưa có lịch chạy tiếp theo mà không quản lý ngoại lệ.
+For consumers running only on long intervals, execute an approved test run or verify via an equivalent test mechanism. Do not keep the old key for weeks solely waiting for the next scheduled run without formal exception management.
 
-### 11.1. Phiên bản secret phải được theo dõi rõ
+### 11.1. Secret versions must be explicitly tracked
 
-Một alias như `current` thuận tiện cho quản trị nhưng có thể bị cache. Một version được ghim giúp tái lập nhưng sẽ không tự chuyển khi alias đổi. Chọn cơ chế nào cũng cần biết consumer nhận version mới khi nào và bằng chứng nào thể hiện điều đó.
+An alias like `current` is convenient for administration yet can be cached. A pinned version supports reproducibility yet will not switch automatically when an alias moves. Whichever mechanism is chosen, you must know when consumers pick up the new version and what evidence shows it.
 
-Không giả định restart luôn là cách duy nhất hoặc luôn đủ. Một ứng dụng có thể đọc secret mỗi lần kết nối, nạp một lần khi khởi động, hoặc nhận khóa qua sidecar. Kế hoạch rotation phải bám vào hành vi thực của consumer.
+Do not assume a restart is always the only way or always sufficient. An application may read secrets on every connection, load once at startup, or receive keys via a sidecar. The rotation plan must match actual consumer behavior.
 
-### 11.2. Tránh cùng một khóa cho nhiều môi trường
+### 11.2. Avoid sharing one key across environments
 
-Dùng riêng danh tính và khóa cho production, staging và các workload độc lập giúp giới hạn phạm vi ảnh hưởng khi rotation hoặc lộ khóa. Nếu một khóa cũ dùng chung ở nhiều môi trường, inventory và kế hoạch thu hồi phải bao phủ các môi trường đó; không chỉ xử lý nơi vừa phát hiện vấn đề.
+Using separate identities and keys for production, staging, and independent workloads limits blast radius during rotation or key compromise. If a legacy key was shared across multiple environments, the inventory and revocation plan must cover all of them, not only the environment where an issue was noticed.
 
-## 12. Rollback và xử lý lỗi
+## 12. Rollback and error handling
 
-Rollback phải phục hồi được dịch vụ mà không làm mất kiểm soát quyền. Trước khi thay đổi, xác định rõ rollback cho **consumer**, cho **public key được chấp nhận** và cho **kho bí mật**; đây có thể là ba thao tác khác nhau.
+Rollback must restore service without abandoning privilege control. Before making changes, clearly define rollback for the **consumer**, for **accepted public keys**, and for the **secret store**; these may be three different operations.
 
-| Tình huống | Kiểm tra ưu tiên | Cách xử lý trong phạm vi đã duyệt |
+| Situation | Priority check | Action within approved scope |
 |---|---|---|
-| Khóa mới chưa xác thực được | Fingerprint, tài khoản, đường cấp khóa, owner và mode | Sửa nguồn cấu hình hoặc quay lại consumer cũ trong cửa sổ chồng lấp hợp lệ |
-| Client thử thành công nhưng job thất bại | Secret version, agent, cache, cấu hình và quyền đọc của runner | Sửa consumer rồi kiểm thử từ chính runtime của job |
-| SSH thành công nhưng tác vụ bị từ chối | Forced command, options, quyền tài khoản và quyền ứng dụng | Khôi phục đúng quyền được duyệt, không mở shell rộng để né lỗi |
-| Một phần server chưa nhận khóa mới | Trạng thái rollout và khả năng kết nối của nhóm đích | Tạm dừng thu hồi trên phần chưa đủ điều kiện; quản lý ngoại lệ có thời hạn |
-| Khóa cũ xuất hiện lại sau khi đã gỡ | Image, bootstrap, repository hoặc công cụ hội tụ cấu hình | Sửa nguồn sinh cấu hình, triển khai lại và kiểm chứng |
-| Khóa cũ nghi bị lộ | Phạm vi ảnh hưởng, phiên đang mở và đường truy cập liên quan | Dùng đường phục hồi độc lập; không đưa khóa nghi lộ trở lại làm rollback |
+| New key fails to authenticate | Fingerprint, account, key path, owner, and mode | Fix config source or revert consumer within valid overlap window |
+| Test client succeeds yet job fails | Secret version, agent, cache, config, and runner read permissions | Fix consumer and retest from the job's actual runtime |
+| SSH succeeds yet task is denied | Forced command, options, account permissions, and app permissions | Restore exact approved privileges; do not open a broad shell to bypass error |
+| Subset of servers has not received new key | Rollout status and target connectivity | Pause revocation on unready subset; manage time-bounded exception |
+| Old key reappears after removal | Images, bootstrap, repos, or configuration convergence tools | Fix config generation source, redeploy, and verify |
+| Old key suspected compromised | Impact scope, open sessions, and related access paths | Use independent recovery path; never roll back to a suspected compromised key |
 
-Không dùng việc giảm kiểm tra host key, bật đăng nhập root rộng hoặc thêm một public key dùng chung không có owner làm phương án phục hồi mặc định.
+Do not use lowering host key verification, enabling broad root login, or adding an ownerless shared public key as a default recovery method.
 
-Nếu xuất hiện lỗi giữa chừng, ghi trạng thái từng đích và từng consumer. Một dòng “rollback thành công” không có độ phủ có thể che giấu trạng thái hỗn hợp: nơi dùng khóa cũ, nơi dùng khóa mới và nơi chấp nhận cả hai.
+If a failure occurs mid-rollout, record status per target and per consumer. A single “rollback succeeded” line without coverage details can hide mixed state: some places using the old key, some the new key, and some accepting both.
 
-## 13. Bằng chứng và tiêu chí hoàn tất
+## 13. Evidence and completion criteria
 
-Một đợt rotation có thể chạy được về kỹ thuật nhưng chưa đủ để đóng change nếu không chứng minh được phạm vi và kết quả thu hồi.
+A rotation may work technically yet remain insufficient to close a change record without proving scope and revocation outcomes.
 
-Hồ sơ nên có:
+Records should include:
 
-- Mã change hoặc sự cố, lý do rotation, phạm vi và owner phê duyệt.
-- Fingerprint khóa cũ, khóa mới và danh tính liên quan.
-- Phiên bản cấu hình cấp quyền, phiên bản secret và danh sách rollout.
-- Bằng chứng consumer dùng khóa mới qua kết nối mới.
-- Kết quả tác vụ được phép và kiểm thử giới hạn quyền phù hợp.
-- Bằng chứng khóa cũ bị từ chối ở các đường cấp quyền trong phạm vi.
-- Thời điểm kết thúc chồng lấp và xử lý phiên cũ khi có yêu cầu.
-- Kết quả xử lý cache, secret version, nguồn bootstrap và ngoại lệ.
+- Change or incident ID, rotation reason, scope, and approving owner.
+- Old and new key fingerprints and related identities.
+- Authorization configuration version, secret version, and rollout target list.
+- Evidence of consumers using the new key over fresh connections.
+- Results of permitted tasks and appropriate privilege-restriction tests.
+- Evidence that the old key is rejected across authorization paths in scope.
+- Overlap end timestamp and handling of old sessions when required.
+- Cleanup outcomes for caches, secret versions, bootstrap sources, and exceptions.
 
-Không ghi private key hoặc passphrase vào bằng chứng. Một bản ghi fingerprint, thời điểm, đích và kết quả xác thực thường hữu ích hơn một ảnh chụp terminal chứa dữ liệu không được kiểm soát.
+Never record private keys or passphrases in evidence. A log of fingerprints, timestamps, targets, and authentication results is normally more useful than a terminal screenshot containing uncontrolled data.
 
-### 13.1. Tiêu chí nghiệm thu mẫu
+### 13.1. Sample acceptance criteria
 
 ```text
-[ ] Owner và phạm vi consumer/đích đã được xác nhận.
-[ ] Khóa mới được sinh và giữ trong nơi được phê duyệt.
-[ ] Public key mới có đúng quyền và giới hạn cần thiết.
-[ ] Mọi consumer trong phạm vi đã dùng khóa mới qua kết nối mới.
-[ ] Khóa cũ không còn được chấp nhận qua các nguồn cấp quyền liên quan.
-[ ] Kiểm thử khóa cũ thất bại do bị từ chối xác thực, không phải do lỗi client/mạng.
-[ ] Khóa mới vẫn xác thực và thực hiện đúng tác vụ sau thu hồi.
-[ ] Nguồn bootstrap, autoscaling và phục hồi không đưa khóa cũ trở lại.
-[ ] Cache, secret version và bản sao cũ đã được xử lý theo chính sách.
-[ ] Ngoại lệ còn lại có owner, hạn xử lý và biện pháp giới hạn quyền.
-[ ] Bằng chứng đã lưu và inventory đã cập nhật.
+[ ] Owner and consumer/target scope confirmed.
+[ ] New key generated and held in approved custody.
+[ ] New public key has exact required privileges and restrictions.
+[ ] All consumers in scope use the new key over fresh connections.
+[ ] Old key no longer accepted across relevant authorization sources.
+[ ] Old key test fails due to authentication rejection, not client/network errors.
+[ ] New key still authenticates and runs intended tasks after revocation.
+[ ] Bootstrap, autoscaling, and recovery sources do not reintroduce old key.
+[ ] Caches, secret versions, and old copies handled per policy.
+[ ] Remaining exceptions have owner, deadline, and privilege constraints.
+[ ] Evidence stored and inventory updated.
 ```
 
-Một chỉ số vận hành hữu ích là tỷ lệ rotation hoàn tất trước hạn và thời gian từ khi bắt đầu chuyển consumer tới khi thu hồi khóa cũ. Cũng nên theo dõi số khóa không owner, số khóa quá hạn và số lần khóa đã thu hồi xuất hiện lại. Không dùng duy nhất “số khóa mới đã tạo” để đánh giá kết quả.
+Useful operational metrics include on-time rotation completion rate and elapsed time from starting consumer cutover to revoking the old key. Also track ownerless keys, overdue keys, and recurrences of previously revoked keys. Never use only “number of new keys created” to evaluate outcomes.
 
-## 14. SSH certificate thay đổi quy trình ra sao?
+## 14. How do SSH certificates change the workflow?
 
-Khi dùng SSH certificate, client có private key và một certificate được CA ký. Certificate có thể giới hạn thời gian hiệu lực và principal, giúp giảm việc phân phối từng public key dài hạn tới mọi server.
+With SSH certificates, the client holds a private key and a CA-signed certificate. Certificates can bound validity windows and principals, reducing distribution of individual long-lived public keys to every server.
 
-Tuy nhiên, cần phân biệt ba thao tác:
+However, distinguish three operations:
 
-1. **Gia hạn hoặc cấp lại certificate:** có thể vẫn dùng cùng một cặp khóa bên dưới.
-2. **Rotation cặp khóa của client:** tạo private/public key mới và cấp certificate phù hợp cho khóa mới.
-3. **Rotation CA:** chuyển trust anchor và khả năng ký; có phạm vi ảnh hưởng lớn hơn.
+1. **Renewing or reissuing a certificate:** may still use the same underlying key pair.
+2. **Rotating the client key pair:** generates a new private/public key and issues an appropriate certificate for the new key.
+3. **Rotating the CA:** shifts trust anchors and signing authority; carries a larger blast radius.
 
-Certificate ngắn hạn không tự bảo vệ được private key đã lộ nếu hệ thống vẫn cho danh tính bị xâm nhập xin certificate mới. Cần quản lý quyền cấp certificate, điều kiện phê duyệt, thời hạn, principal và khả năng thu hồi tương ứng.
+Short-lived certificates do not automatically protect a compromised private key if the system still lets a compromised identity request new certificates. Certificate issuance permissions, approval conditions, validity windows, principals, and corresponding revocation mechanisms must all be managed.
 
-Trong lúc chuyển từ raw public key sang certificate, hãy kiểm tra các đường xác thực cùng tồn tại. Nếu public key cũ vẫn được chấp nhận trực tiếp trong `authorized_keys`, việc ngừng cấp certificate chưa chắc đã chặn đường truy cập đó.
+When migrating from raw public keys to certificates, inspect coexisting authentication paths. If the old public key is still accepted directly in `authorized_keys`, stopping certificate issuance will not block that path.
 
-## 15. Tình huống thực hành: rotation khóa triển khai qua bastion
+## 15. Practical scenario: rotating a deployment key through a bastion
 
-### 15.1. Bối cảnh
+### 15.1. Context
 
-Nhóm Platform quản lý danh tính `svc-deploy-prod`. Một khóa SSH được runner chính và runner dự phòng sử dụng để truy cập nhóm máy ứng dụng qua bastion. Tài khoản đích chỉ được thực hiện lệnh triển khai được duyệt. Public key do công cụ quản lý cấu hình phân phối; private key nằm trong vault.
+The Platform team manages identity `svc-deploy-prod`. One SSH key is used by a primary runner and a standby runner to access an application server group through a bastion. The target account is restricted to running an approved deployment command. Public keys are distributed by configuration management; the private key resides in a vault.
 
-Trong quá trình kiểm kê, nhóm phát hiện image runner dự phòng đã cũ và job bảo trì chỉ chạy định kỳ. Không có dấu hiệu lộ khóa; rotation được thực hiện theo kế hoạch.
+During inventory, the team discovers the standby runner image is outdated and a maintenance job runs only periodically. There are no signs of key compromise; rotation proceeds as planned.
 
-### 15.2. Cách thực hiện
+### 15.2. Execution
 
-**Chuẩn bị:** xác định fingerprint cũ, chủ sở hữu, hai runner, job định kỳ, danh sách đích và cách bastion xác thực từng chặng. Kiểm thử một đường quản trị độc lập. Xác định rõ khóa nào đang được rotation; không giả định hai chặng dùng cùng danh tính.
+**Preparation:** identify old fingerprint, owner, both runners, periodic job, target list, and how the bastion authenticates each hop. Test an independent administrative path. Clarify exactly which key is rotating; do not assume both hops share the same identity.
 
-**Tạo và cấp quyền:** tạo khóa mới trong nơi được duyệt, lưu version mới trong vault và phân phối public key với cùng giới hạn đã rà soát. Cập nhật cả nguồn bootstrap để máy được tạo thêm cũng nhận trạng thái đúng.
+**Generate and authorize:** create a new key in an approved location, store a new secret version in the vault, and distribute the public key with the exact reviewed restrictions. Also update bootstrap sources so newly provisioned hosts receive the right state.
 
-**Canary:** chuyển một runner thử sang secret version mới. Mở kết nối mới qua đúng đường bastion, xác minh fingerprint trên chặng liên quan và chạy một tác vụ triển khai thử ít tác động. Kiểm tra tác vụ ngoài quyền vẫn bị chặn.
+**Canary:** switch one test runner to the new secret version. Open a fresh connection through the exact bastion path, verify the fingerprint on the relevant hop, and run a low-impact test deployment. Verify out-of-scope tasks remain blocked.
 
-**Chuyển consumer:** cập nhật runner chính, runner dự phòng và job định kỳ. Với job ít chạy, thực hiện kiểm thử được phê duyệt thay vì chờ tới lịch kế tiếp. Xác nhận image và cấu hình mới không tiếp tục nạp secret version cũ.
+**Migrate consumers:** update the primary runner, standby runner, and periodic job. For the infrequently run job, perform an approved test execution rather than waiting for its next scheduled run. Confirm new images and configs do not continue loading the old secret version.
 
-**Thu hồi:** gỡ public key cũ khỏi mọi nguồn chấp nhận liên quan, hội tụ cấu hình, ngừng cấp secret version cũ và xử lý cache. Kiểm thử lại bằng khóa mới; kiểm thử âm với khóa cũ qua đường truy cập hợp lệ, đối chiếu đúng fingerprint và nguyên nhân từ chối.
+**Revoke:** remove the old public key from all relevant acceptance sources, converge configuration, disable fetching of the old secret version, and clear caches. Retest with the new key; run a negative test with the old key through the valid access path, matching exact fingerprint and rejection cause.
 
-**Đóng change:** lưu bằng chứng độ phủ của các consumer và đích, cập nhật inventory, ghi kết quả xử lý image cũ và thời điểm kết thúc chồng lấp.
+**Close change:** store coverage evidence across consumers and targets, update inventory, record old image cleanup results, and log overlap end time.
 
-### 15.3. Sai sót cần phát hiện
+### 15.3. Mistakes to catch
 
-Nếu chỉ runner chính được chuyển, pipeline hằng ngày có thể chạy bình thường nhưng runner dự phòng thất bại khi cần khôi phục. Nếu nhóm giữ khóa cũ để tránh lỗi đó mà không đặt hạn, rotation chưa kết thúc. Nếu nhóm gỡ khóa khỏi server đang chạy nhưng image hoặc cấu hình chính thức vẫn chứa public key cũ, lần tạo máy tiếp theo sẽ phục hồi đường truy cập đã thu hồi.
+If only the primary runner is migrated, daily pipelines run normally yet the standby runner fails during failover. If the team keeps the old key to avoid that failure without setting a deadline, rotation is unfinished. If the team removes the key from running servers while leaving the old public key in images or authoritative configs, the next provisioned server will restore the revoked access path.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-check questions
 
-1. Vì sao đổi passphrase không thay thế cho rotation cặp khóa?
-2. Một lần SSH thành công có thể dùng khóa cũ dù lệnh vừa thử có chỉ định khóa mới bằng cách nào?
-3. Vì sao phải kiểm tra runner dự phòng và job ít chạy trước khi kết thúc chồng lấp?
-4. Xóa private key khỏi vault có chặn được bản sao mà workload đã lấy trước đó không?
-5. Kiểm thử khóa cũ trả exit code lỗi nhưng host key không khớp: có thể kết luận thu hồi thành công không?
-6. Gỡ public key có kết thúc các phiên SSH đang mở không?
-7. Khi nào việc rollback bằng khóa cũ không còn là phương án phù hợp?
-8. Nếu certificate được cấp lại nhưng public key bên dưới giữ nguyên, đó có phải rotation cặp khóa không?
+1. Why does changing a passphrase not replace rotating a key pair?
+2. How can a successful SSH attempt still use the old key even though the test command specified the new key?
+3. Why must standby runners and infrequent jobs be checked before ending the overlap window?
+4. Does deleting a private key from the vault block copies a workload already fetched earlier?
+5. An old key test exits with an error because of a host key mismatch: can you conclude revocation succeeded?
+6. Does removing a public key terminate already-open SSH sessions?
+7. When is rolling back to the old key no longer an appropriate option?
+8. If a certificate is reissued while the underlying public key stays the same, is that a key pair rotation?
 
-### Gợi ý trả lời
+### Suggested answers
 
-1. Passphrase bảo vệ bản lưu private key; public key được server chấp nhận vẫn không đổi. Một bản sao cũ có thể vẫn dùng passphrase cũ hoặc đã bị giải mã trước đó.
-2. Client có thể tái sử dụng kết nối multiplex đã xác thực, hoặc cấu hình và agent có thể làm bài thử dùng danh tính khác. Phải mở kết nối mới, kiểm soát identity và đối chiếu fingerprint.
-3. Các consumer đó cũng có thể giữ private key hoặc secret version cũ. Không quan sát thấy chúng hoạt động hằng ngày không có nghĩa chúng đã chuyển khóa.
-4. Không. Thu hồi phải bao gồm việc phía server ngừng chấp nhận public key cũ; quyền đọc secret chỉ kiểm soát những lần lấy tiếp theo.
-5. Không. Client chưa đi tới bước xác thực người dùng, nên chưa có bằng chứng khóa cũ bị từ chối bởi nguồn cấp quyền.
-6. Thông thường không. Cần quy trình riêng cho phiên và quyền đã được thiết lập nếu yêu cầu vận hành hoặc ứng phó sự cố đòi hỏi.
-7. Khi nghi ngờ khóa đã lộ, chủ sở hữu không còn hợp lệ hoặc chính sách đã cấm sử dụng khóa đó. Cần dùng đường phục hồi độc lập và cấp danh tính mới phù hợp.
-8. Không. Đó là thay hoặc gia hạn certificate; rotation cặp khóa phải thay vật liệu private/public key tương ứng.
+1. A passphrase protects the stored private key copy; the public key accepted by servers stays unchanged. An old copy may still use the old passphrase or have been decrypted beforehand.
+2. The client may reuse an authenticated multiplexed connection, or config and agent settings may cause the test to use another identity. You must open a fresh connection, control offered identities, and verify fingerprints.
+3. Those consumers may still hold the old private key or old secret version. Not seeing them run daily does not mean they have migrated.
+4. No. Revocation must include servers stopping acceptance of the old public key; secret read permissions only govern future fetches.
+5. No. The client never reached user authentication, so there is no evidence the old key was rejected by the authorization source.
+6. Usually no. Separate workflows for active sessions and established privileges are needed when operations or incident response require them.
+7. When key compromise is suspected, the owner is no longer valid, or policy forbids using that key. Use an independent recovery path and issue an appropriate new identity.
+8. No. That is certificate replacement or renewal; key pair rotation must replace the underlying private/public key material.
 
-## 17. Các nguyên tắc cần ghi nhớ
+## 17. Principles to remember
 
-Rotation SSH key hoàn tất khi consumer hợp lệ đã chuyển sang khóa mới và các nguồn cấp quyền trong phạm vi đã ngừng chấp nhận khóa cũ. Fingerprint là điểm đối chiếu danh tính khóa; kết nối mới và kiểm thử âm có nguyên nhân rõ ràng là bằng chứng quan trọng.
+SSH key rotation is complete when legitimate consumers have moved to the new key and authorization sources in scope have stopped accepting the old key. Fingerprints serve as the key identity anchor; fresh connections and negative tests with clear root causes provide essential evidence.
 
-Trong PAM, quy trình này phải gắn với owner, least privilege, vault, thời hạn chồng lấp và bằng chứng kiểm toán. Tạo khóa mới là một bước; kiểm soát được cả quá trình chuyển đổi và thu hồi mới là kết quả cần đạt.
+In PAM, this process must tie to owners, least privilege, vaults, overlap deadlines, and audit evidence. Generating a new key is one step; controlling the entire transition and revocation is the required outcome.

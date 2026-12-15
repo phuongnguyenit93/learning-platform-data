@@ -1,372 +1,372 @@
-# Xác định privileged actor
+# Identifying Privileged Actors
 
-## 1. Privileged actor là ai và vì sao phải xác định sớm?
+## 1. Who Is a Privileged Actor and Why Identify Them Early?
 
-**Privileged actor** là chủ thể có khả năng thực hiện những hành động đặc quyền đối với tài sản hoặc hệ thống trong một phạm vi và điều kiện cụ thể. Những hành động này có thể vượt quyền sử dụng thông thường, ảnh hưởng nhiều người, thay đổi cơ chế bảo vệ hoặc tạo ra quyền mới.
+A **privileged actor** is a principal capable of performing privileged actions on assets or systems within a specific scope and set of conditions. These actions can exceed normal usage permissions, affect multiple people, alter protection mechanisms, or create new permissions.
 
-Chủ thể đó có thể là con người, một dịch vụ, workload, pipeline triển khai hoặc hệ thống của nhà cung cấp. Vì vậy, việc tìm một vai trò tên `ADMIN` trong ứng dụng không đủ để xác định toàn bộ privileged actor.
+That principal may be a human, a service, a workload, a deployment pipeline, or a vendor system. Consequently, merely searching for a role named `ADMIN` in an application is insufficient to identify all privileged actors.
 
-Ví dụ, một kỹ sư không có quyền đọc dữ liệu khách hàng trong giao diện nhưng có thể sửa pipeline triển khai. Nếu pipeline được phép đưa mã tùy ý vào dịch vụ đang có quyền đọc dữ liệu đó, kỹ sư có thể có một đường tác động gián tiếp đến dữ liệu. Ngược lại, tài khoản được đặt tên “admin báo cáo” nhưng chỉ đọc số liệu công khai trong một phạm vi hẹp không mặc nhiên có đặc quyền quản trị hệ thống.
+For example, an engineer without permission to read customer data in the UI may still be able to edit the deployment pipeline. If the pipeline is permitted to push arbitrary code into a service that does have permission to read that data, the engineer may have an indirect path to affect the data. Conversely, an account named “reporting admin” that only reads public metrics within a narrow scope does not inherently possess system administration privileges.
 
-Xác định privileged actor là một phần của việc làm rõ **bối cảnh và phạm vi yêu cầu bảo mật**. Kết quả cần trả lời:
+Identifying privileged actors is part of clarifying the **context and scope of security requirements**. The output needs to answer:
 
-- Chủ thể nào có thể tác động đến tài sản nào, bằng hành động gì?
-- Quyền có hiệu lực trong tenant, môi trường và thời gian nào?
-- Quyền được cấp trực tiếp hay hình thành qua một chuỗi tác động?
-- Ai sở hữu, phê duyệt, sử dụng, thu hồi và kiểm tra quyền đó?
-- Hệ thống phải ngăn chặn, ghi nhận và phục hồi ra sao nếu quyền bị lạm dụng?
+- Which principal can affect which assets, through which actions?
+- Within which tenants, environments, and timeframes are permissions effective?
+- Is the privilege granted directly or formed through a chain of influence?
+- Who owns, approves, uses, revokes, and audits that privilege?
+- How must the system prevent, record, and recover if the privilege is abused?
 
-Mục đích là chuyển các đường đặc quyền thành yêu cầu cụ thể, đo được và có thể kiểm chứng. Danh sách tên tài khoản chỉ là một phần đầu vào, chưa phải kết quả đầy đủ.
+The goal is to turn privileged paths into concrete, measurable, and verifiable requirements. A list of account names is only part of the input, not a complete result.
 
-## 2. Phân biệt chủ thể, tài khoản, vai trò và quyền
+## 2. Distinguishing Principals, Accounts, Roles, and Permissions
 
-Các thuật ngữ dễ bị trộn lẫn cần được tách rõ:
+Terms that are easily conflated must be separated clearly:
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| Actor — chủ thể | Thực thể thực hiện hoặc khởi tạo một hành động trong ngữ cảnh đang xét. | Nhân viên hỗ trợ, dịch vụ lập chỉ mục, pipeline triển khai. |
-| Account — tài khoản | Bản ghi danh tính được một hệ thống quản lý. | Tài khoản định danh doanh nghiệp của một kỹ sư. |
-| Principal — thực thể mang danh tính khi đánh giá quyền | Danh tính mà điểm kiểm soát truy cập dùng để quyết định cho phép hoặc từ chối. | Người dùng đã xác thực, service account, danh tính workload. |
-| Role — vai trò | Cách nhóm quyền hoặc trách nhiệm trong mô hình phân quyền. | Quản trị tenant, hỗ trợ kỹ thuật, người phê duyệt triển khai. |
-| Permission — quyền | Khả năng thực hiện một hành động trên tài nguyên theo điều kiện. | Cấp vai trò cho thành viên trong tenant A. |
-| Credential — thông tin dùng để chứng minh danh tính hoặc quyền truy cập | Phương tiện mà cơ chế xác thực hoặc ủy quyền kiểm tra. | Khóa truy cập, chứng thư, token phiên. |
-| Session hoặc grant — phiên hoặc lần cấp quyền | Ngữ cảnh truy cập có thời hạn và điều kiện cụ thể. | Phiên hỗ trợ được cấp trong 15 phút cho một yêu cầu xử lý sự cố. |
+| Actor | Entity performing or initiating an action in the context under review. | Support staff, indexing service, deployment pipeline. |
+| Account | Identity record managed by a system. | An engineer's enterprise identity account. |
+| Principal | Identity that an access control point uses to decide allow or deny. | Authenticated user, service account, workload identity. |
+| Role | A way of grouping permissions or responsibilities in an authorization model. | Tenant admin, technical support, deployment approver. |
+| Permission | Ability to perform an action on a resource under conditions. | Granting roles to members within tenant A. |
+| Credential | Means checked by an authentication or authorization mechanism to prove identity or access. | Access key, certificate, session token. |
+| Session or grant | Access context with specific time limits and conditions. | A support session granted for 15 minutes for an incident response request. |
 
-Một người có thể dùng nhiều tài khoản. Một tài khoản có thể có nhiều vai trò. Một dịch vụ có thể dùng nhiều danh tính ở các môi trường khác nhau. Một token không nhất thiết thể hiện toàn bộ quyền hiện hành nếu quyền đã thay đổi hoặc token chỉ có phạm vi hẹp.
+One person can use multiple accounts. One account can hold multiple roles. One service can use multiple identities across different environments. A token does not necessarily reflect all current permissions if permissions have changed or the token is narrowly scoped.
 
-Khi một nhân viên khởi chạy tác vụ và tác vụ chạy bằng service account, nên phân biệt **chủ thể khởi tạo** với **danh tính thực thi**. Nếu chỉ biết service account đã đọc dữ liệu mà không liên kết được lần chạy và người khởi tạo khi có người tham gia, khả năng quy trách nhiệm sẽ bị hạn chế.
+When an employee triggers a job and the job runs under a service account, the **initiating principal** should be distinguished from the **executing identity**. If only the fact that the service account read data is known—without linking the run to the initiator when a human is involved—accountability will be limited.
 
-Cũng không được coi trường `role=admin`, `actorId` hoặc `tenantId` do client tự gửi là bằng chứng đặc quyền. Điểm thực thi quyền phải dựa trên nguồn danh tính và chính sách đã được xác minh theo quan hệ tin cậy của hệ thống.
+Fields like `role=admin`, `actorId`, or `tenantId` self-supplied by a client must also never be treated as proof of privilege. Policy enforcement points must rely on identity sources and policies verified according to the system's trust relationships.
 
-## 3. Nhận diện đặc quyền theo năng lực và tác động
+## 3. Identifying Privileges by Capability and Impact
 
-### 3.1. Những câu hỏi để phát hiện một privileged actor
+### 3.1. Questions to Spot a Privileged Actor
 
-Một chủ thể đáng được xem xét như privileged actor nếu có khả năng:
+A principal warrants consideration as a privileged actor if it can:
 
-1. Cấp, thu hồi, mở rộng hoặc ủy quyền truy cập cho người khác hay cho chính mình.
-2. Vượt ranh giới tenant, lớp dữ liệu hoặc phạm vi quản lý thông thường.
-3. Đọc dữ liệu nhạy cảm hàng loạt hoặc truy cập khóa, bí mật và bản sao lưu có thể mở đường đến dữ liệu.
-4. Sửa, xóa hoặc khôi phục dữ liệu với tác động rộng hoặc ngoài quy trình nghiệp vụ thông thường.
-5. Thay đổi chính sách bảo mật, cấu hình xác thực, điểm thực thi phân quyền hoặc cấu hình mạng liên quan.
-6. Thay đổi mã, quy trình build, artifact hoặc cấu hình triển khai của thành phần có quyền cao.
-7. Dừng dịch vụ, làm cạn tài nguyên, vô hiệu hóa cảnh báo hoặc can thiệp dấu vết điều tra.
-8. Sử dụng cơ chế khẩn cấp để thực hiện hành động không được phép trong luồng thông thường.
+1. Grant, revoke, expand, or delegate access to others or to itself.
+2. Cross tenant boundaries, data tiers, or normal management scopes.
+3. Read sensitive data in bulk or access keys, secrets, and backups that open paths to data.
+4. Modify, delete, or restore data with broad impact or outside normal business workflows.
+5. Alter security policies, authentication configurations, authorization enforcement points, or related network configurations.
+6. Modify code, build processes, artifacts, or deployment configurations of high-privilege components.
+7. Stop services, exhaust resources, disable alerts, or tamper with investigation trails.
+8. Use emergency mechanisms to perform actions disallowed in normal flows.
 
-Các câu hỏi này là cách tìm ứng viên, không phải phép gán nhãn tự động. Phải xét thêm các giới hạn có hiệu lực: phê duyệt độc lập, chính sách từ chối, phạm vi tài nguyên, môi trường, khóa mã hóa, giới hạn danh tính và thời gian.
+These questions are a way to find candidates, not an automatic labeling rule. Effective constraints must also be examined: independent approvals, deny policies, resource scopes, environments, encryption keys, identity restrictions, and time bounds.
 
-### 3.2. Đặc quyền luôn tương đối với tài sản và phạm vi
+### 3.2. Privilege Is Always Relative to Assets and Scope
 
-Quyền quản lý thành viên trong tenant A không đồng nghĩa có quyền quản lý tenant B. Quyền triển khai ở môi trường kiểm thử không tự tạo quyền triển khai production. Tuy nhiên, nếu môi trường kiểm thử chứa bản sao dữ liệu thật hoặc dùng chung bí mật với production, cần ghi lại đường tác động đó thay vì kết luận môi trường kiểm thử không có rủi ro đặc quyền.
+Permission to manage members in tenant A does not imply permission to manage tenant B. Permission to deploy to a test environment does not automatically create permission to deploy to production. However, if the test environment contains copies of real data or shares secrets with production, that impact path must be documented rather than concluding the test environment carries no privilege risk.
 
-Một hành động cũng có thể đặc quyền trong hoàn cảnh này nhưng bình thường trong hoàn cảnh khác. Người dùng sửa hồ sơ của chính mình thường là chức năng thông thường. Nhân viên sửa hồ sơ của mọi người mà không cần sự tham gia của chủ sở hữu là năng lực cần kiểm soát đặc quyền.
+An action can also be privileged in one circumstance and ordinary in another. A user editing their own profile is usually a normal function. An employee editing everyone's profiles without owner involvement is a capability requiring privileged control.
 
-Có thể mô tả đặc quyền theo nhiều chiều:
+Privileges can be described along multiple dimensions:
 
-| Chiều đánh giá | Ví dụ cần phân biệt |
+| Assessment Dimension | Examples to Distinguish |
 |---|---|
-| Phạm vi dữ liệu | Một tài liệu, một tenant, toàn bộ tenant. |
-| Loại hành động | Đọc, sửa, xóa, xuất, cấp quyền, thay đổi chính sách. |
-| Lớp kiểm soát | Ứng dụng, cơ sở dữ liệu, hệ điều hành, nền tảng đám mây, định danh, CI/CD. |
-| Thời gian | Quyền thường trực, quyền kích hoạt theo nhiệm vụ, quyền khẩn cấp. |
-| Đường có được quyền | Gán trực tiếp, thành viên nhóm, ủy quyền, thay đổi cấu hình hoặc chiếm danh tính khác. |
-| Tác động | Bí mật dữ liệu, toàn vẹn nghiệp vụ, sẵn sàng dịch vụ, khả năng điều tra và phục hồi. |
+| Data scope | One document, one tenant, all tenants. |
+| Action type | Read, modify, delete, export, grant permissions, alter policies. |
+| Control layer | Application, database, operating system, cloud platform, identity, CI/CD. |
+| Duration | Standing privileges, task-activated privileges, emergency privileges. |
+| Acquisition path | Direct assignment, group membership, delegation, configuration change, or taking over another identity. |
+| Impact | Data confidentiality, business integrity, service availability, investigation and recovery capability. |
 
-Không cần gộp tất cả thành một điểm số duy nhất. Một hồ sơ nêu rõ phạm vi và đường tác động thường hữu ích cho thiết kế hơn nhãn “rủi ro cao” không có giải thích.
+There is no need to collapse everything into a single score. A profile specifying scope and impact paths is usually more useful for design than an unexplained “high risk” label.
 
-## 4. Ví dụ bối cảnh: dịch vụ quản lý tài liệu nhiều tenant
+## 4. Example Context: Multi-Tenant Document Management Service
 
-Giả sử dịch vụ lưu trữ tài liệu nội bộ cho nhiều tổ chức. Người dùng đọc hoặc sửa tài liệu theo quyền được cấp. Quản trị viên tổ chức quản lý thành viên trong tenant. Đội hỗ trợ xử lý sự cố. Đội nền tảng vận hành hạ tầng. Pipeline triển khai đưa phiên bản mới vào production. Một dịch vụ khác tạo và phục hồi bản sao lưu.
+Suppose an internal document storage service serves multiple organizations. Users read or edit documents according to granted permissions. Organization administrators manage members within their tenant. Support teams handle incidents. The platform team operates infrastructure. A deployment pipeline pushes new versions to production. Another service creates and restores backups.
 
-Các tài sản chính gồm nội dung tài liệu, metadata, thành viên và quyền, bí mật dịch vụ, khóa mã hóa, cấu hình triển khai, nhật ký kiểm toán và bản sao lưu. Metadata như tiêu đề, tên người sở hữu hay đường dẫn cũng có thể nhạy cảm, không được mặc định là dữ liệu công khai.
+Core assets include document contents, metadata, memberships and permissions, service secrets, encryption keys, deployment configurations, audit logs, and backups. Metadata such as titles, owner names, or paths can also be sensitive and must not be assumed public.
 
-Danh sách ứng viên đặc quyền ban đầu có thể là:
+An initial list of privilege candidates might be:
 
-| Ứng viên | Năng lực cần khảo sát | Giới hạn và câu hỏi còn phải làm rõ |
+| Candidate | Capabilities to Survey | Limits and Questions Still Needing Clarification |
 |---|---|---|
-| Quản trị viên tenant | Quản lý thành viên, nhóm và một số vai trò trong tenant. | Có thể tự cấp quyền đọc tài liệu không? Có thể cấp vai trò cao hơn mình hoặc tác động tenant khác không? |
-| Nhân viên hỗ trợ | Xem thông tin chẩn đoán, chạy một số thao tác hỗ trợ. | Có xem nội dung tài liệu, tải tệp hoặc mạo danh người dùng không? Ai cho phép và trong bao lâu? |
-| Kỹ sư nền tảng | Sửa cấu hình runtime, quản lý workload và xử lý sự cố. | Có thể đọc bí mật, chạy lệnh trong workload hoặc gắn danh tính có quyền cao không? |
-| Pipeline triển khai | Phát hành artifact và cập nhật dịch vụ production. | Ai sửa được workflow, nguồn mã, artifact, biến cấu hình và danh tính triển khai? |
-| Dịch vụ sao lưu/phục hồi | Đọc dữ liệu nguồn, lưu bản sao, thực hiện khôi phục. | Có quyền giải mã không? Có thể ghi đè production hoặc khôi phục quyền truy cập đã hết hiệu lực không? |
-| Nhà cung cấp tích hợp | Gọi API hoặc truy cập vận hành theo hợp đồng. | Quyền thực tế nằm ở API, tài khoản hỗ trợ hay kênh quản trị nào? Có cơ chế ngắt truy cập không? |
-| Danh tính truy cập khẩn cấp | Thao tác khi đường quản trị thông thường không dùng được. | Ai được dùng, xác thực thế nào, ai biết việc sử dụng và làm sao kết thúc quyền sau sự cố? |
+| Tenant administrator | Manage members, groups, and certain roles within the tenant. | Can they grant themselves document-read permissions? Can they grant roles higher than their own or affect other tenants? |
+| Support staff | View diagnostic information, run certain support actions. | Can they view document contents, download files, or impersonate users? Who authorizes it and for how long? |
+| Platform engineer | Edit runtime configurations, manage workloads, and handle incidents. | Can they read secrets, run commands inside workloads, or attach high-privilege identities? |
+| Deployment pipeline | Release artifacts and update production services. | Who can edit workflows, source code, artifacts, configuration variables, and deployment identities? |
+| Backup/restore service | Read source data, store copies, execute restores. | Does it have decryption permission? Can it overwrite production or restore expired access permissions? |
+| Integration vendor | Call APIs or perform operational access per contract. | Do actual permissions sit in APIs, support accounts, or admin channels? Is there an access cut-off mechanism? |
+| Emergency access identity | Act when normal administrative paths are unavailable. | Who may use it, how is it authenticated, who is notified of usage, and how is access terminated post-incident? |
 
-Bảng này không khẳng định mọi ứng viên đều có tất cả năng lực được nêu. Đó là tập câu hỏi cần xác minh. Những năng lực chưa biết phải được đánh dấu chưa xác minh và gắn người xử lý, không tự coi là có hoặc không có quyền.
+This table does not assert that every candidate possesses all listed capabilities. It is a set of questions to verify. Unknown capabilities must be marked unverified and assigned an owner, not assumed to exist or not exist.
 
-## 5. Quy trình xác định privileged actor
+## 5. Process for Identifying Privileged Actors
 
-### Bước 1: Xác định tài sản và hành động nhạy cảm
+### Step 1: Identify Sensitive Assets and Actions
 
-Bắt đầu từ nghiệp vụ và khả năng vận hành: ai có thể cấp quyền, đọc hàng loạt, sửa dữ liệu ngoài luồng, thay cấu hình, triển khai hoặc phục hồi? Với mỗi hành động, ghi tài sản, tác động và ranh giới có thể bị vượt qua.
+Start from business and operational capabilities: who can grant permissions, read in bulk, modify data out-of-band, alter configurations, deploy, or restore? For each action, record the asset, impact, and boundaries that could be crossed.
 
-Không chỉ bắt đầu từ chức danh nhân sự. “Kỹ sư vận hành” là mô tả công việc; “có thể thay danh tính runtime của dịch vụ tài liệu trong production” mới là năng lực giúp viết yêu cầu bảo mật.
+Do not start solely from HR job titles. “Operations engineer” is a job description; “can change the runtime identity of the document service in production” is the capability that helps write security requirements.
 
-### Bước 2: Tìm các danh tính có thể thực hiện hành động
+### Step 2: Find Identities Able to Perform the Actions
 
-Trong một dự án thực tế, nguồn bằng chứng có thể gồm mô hình phân quyền, cấu hình định danh, danh sách service account, chính sách hạ tầng, workflow triển khai, cấu hình sao lưu và quy trình nhà cung cấp. Chỉ phỏng vấn chủ hệ thống mà không đối chiếu cấu hình có thể bỏ sót quyền còn tồn tại; chỉ đọc cấu hình mà không hiểu quy trình lại có thể bỏ sót đường hỗ trợ thủ công.
+In a real project, evidence sources may include authorization models, identity configurations, service account lists, infrastructure policies, deployment workflows, backup configurations, and vendor procedures. Interviewing system owners alone without cross-checking configurations can miss residual permissions; reading configurations alone without understanding procedures can miss manual support paths.
 
-Bài học mô tả phương pháp thực hiện; các ví dụ không phải kết quả kiểm kê của một hệ thống đang vận hành.
+This lesson describes the method; examples are not inventory results of a live operating system.
 
-### Bước 3: Mở rộng sang các đường đặc quyền gián tiếp
+### Step 3: Expand to Indirect Privilege Paths
 
-Với mỗi danh tính, hỏi tiếp: ai có thể điều khiển danh tính đó, thay đổi điều kiện thực thi hoặc cấp cho nó thêm quyền? Ví dụ:
+For each identity, ask further: who can control that identity, alter its execution conditions, or grant it additional permissions? For example:
 
 ```text
-Người có quyền sửa workflow
+Person with permission to edit workflow
         |
         v
-Pipeline có quyền triển khai production
+Pipeline with permission to deploy to production
         |
         v
-Mã chạy bằng danh tính dịch vụ
+Code running under service identity
         |
         v
-Tài nguyên mà danh tính dịch vụ được phép truy cập
+Resources the service identity is permitted to access
 ```
 
-Đường này chỉ tồn tại nếu các điều kiện ở từng bước thực sự cho phép. Cơ chế bảo vệ nhánh, phê duyệt độc lập, xác minh artifact hoặc giới hạn danh tính có thể chặn một số đường. Phải ghi điều kiện và bằng chứng, không suy rằng mọi người sửa mã đều tự động có quyền đọc mọi dữ liệu.
+This path exists only if conditions at every step genuinely allow it. Branch protection, independent approvals, artifact verification, or identity restrictions may block some paths. Conditions and evidence must be documented rather than assuming everyone who edits code automatically can read all data.
 
-### Bước 4: Xác định phạm vi và điều kiện có hiệu lực
+### Step 4: Determine Scope and Effective Conditions
 
-Ghi rõ tenant, môi trường, tài nguyên, loại hành động, thời hạn, điều kiện kích hoạt và các ràng buộc. Với quyền tạm thời, ghi cả cách quyền bị vô hiệu hóa tại API, phiên, cache, tác vụ nền và đường tải tệp liên quan.
+Record tenant, environment, resources, action types, duration, activation conditions, and constraints. For temporary privileges, also record how permissions are invalidated across APIs, sessions, caches, background jobs, and related file download paths.
 
-Cần phân biệt quyền đang có, quyền có thể yêu cầu kích hoạt và quyền có thể tự cấp. Một người chưa kích hoạt quyền cao nhưng có thể tự phê duyệt để kích hoạt vẫn là điểm cần phân tích.
+Distinguish active permissions, permissions that can be requested for activation, and permissions that can be self-granted. Someone who has not yet activated high privilege yet can self-approve its activation remains an item requiring analysis.
 
-### Bước 5: Gắn sở hữu và trách nhiệm
+### Step 5: Assign Ownership and Accountability
 
-Mỗi danh tính đặc quyền cần có chủ sở hữu chịu trách nhiệm về mục đích, phạm vi và vòng đời. Với danh tính máy, chủ sở hữu thường là nhóm hoặc vai trò tổ chức được chỉ định, không phải “hệ thống tự quản lý”.
+Every privileged identity needs an owner responsible for its purpose, scope, and lifecycle. For machine identities, the owner is typically a designated team or organizational role, not “the system manages itself.”
 
-Tách người yêu cầu, người phê duyệt, người thực hiện và người rà soát ở những hoạt động cần phân tách nhiệm vụ. Cần xét cùng một người dùng nhiều tài khoản hoặc có thể điều khiển tài khoản dịch vụ; khác tên tài khoản chưa chứng minh độc lập về người quyết định.
+Separate requester, approver, executor, and reviewer in activities requiring separation of duties. Consider whether one person uses multiple accounts or can control a service account; different account names do not prove independent decision-makers.
 
-### Bước 6: Xác minh và ghi khoảng trống
+### Step 6: Verify and Document Gaps
 
-Mỗi nhận định nên có căn cứ và trạng thái, chẳng hạn đã xác minh, đề xuất hoặc chưa xác minh. Ví dụ “tài khoản sao lưu không đọc được bản rõ” cần đối chiếu cả quyền lấy dữ liệu, quyền dùng khóa và các đường phục hồi, không chỉ tên vai trò.
+Each statement should have a basis and status, such as verified, proposed, or unverified. For instance, “backup account cannot read plaintext” requires checking data-retrieval permissions, key-usage permissions, and recovery paths, not merely the role name.
 
-Nếu chưa biết ai có thể thay cấu hình nhà cung cấp định danh, ghi khoảng trống kèm chủ sở hữu và thời điểm cần làm rõ. Khoảng trống có thể ảnh hưởng kết luận về độ tin cậy của toàn bộ quyền ứng dụng.
+If it is unknown who can alter identity provider configurations, record the gap along with an owner and target clarification date. Gaps can affect conclusions about the trustworthiness of all application permissions.
 
-### Bước 7: Duy trì khi bối cảnh thay đổi
+### Step 7: Maintain as Context Changes
 
-Kiểm kê không phải việc chỉ làm trước lần phát hành đầu. Thêm tích hợp, đổi pipeline, dùng dữ liệu thật trong môi trường mới, mở chức năng hỗ trợ hoặc thay cơ chế phục hồi đều có thể tạo privileged actor mới hoặc mở rộng đặc quyền của actor cũ.
+Inventorying is not something done only before the initial release. Adding integrations, changing pipelines, using real data in new environments, opening support features, or changing recovery mechanisms can all create new privileged actors or expand privileges of existing ones.
 
-## 6. Lập hồ sơ privileged actor để dùng được trong đặc tả
+## 6. Profiling Privileged Actors for Use in Specifications
 
-### 6.1. Các trường cần có
+### 6.1. Required Fields
 
-Một hồ sơ hữu ích cần đủ thông tin để người thiết kế và người kiểm thử hiểu cùng một phạm vi:
+A useful profile needs enough information for designers and testers to understand the same scope:
 
-| Trường | Nội dung cần ghi |
+| Field | Content to Record |
 |---|---|
-| Mã actor và loại | Mã ổn định; con người, workload, pipeline hoặc bên thứ ba. |
-| Mục đích và chủ sở hữu | Vì sao cần đặc quyền, ai chịu trách nhiệm và ai xác nhận nhu cầu còn tồn tại. |
-| Cách ràng buộc danh tính | Nguồn định danh, tài khoản liên quan, danh tính thực thi và cách nhận biết người khởi tạo nếu có. |
-| Hành động và tài sản | Các thao tác cụ thể, đối tượng dữ liệu, cấu hình hoặc hệ thống chịu tác động. |
-| Phạm vi | Tenant, môi trường, tập tài nguyên, số lượng hoặc giới hạn tác động. |
-| Đường đặc quyền | Quyền trực tiếp, nhóm, ủy quyền và các đường gián tiếp đã xác định. |
-| Điều kiện và thời hạn | Cách kích hoạt, yêu cầu xác thực, phê duyệt, thời gian hết hạn và điều kiện dùng quyền. |
-| Giới hạn và phân tách nhiệm vụ | Những việc không được làm, tổ hợp quyền bị cấm, yêu cầu người quyết định độc lập. |
-| Vòng đời | Cấp, thay đổi, rà soát, thu hồi, xử lý khi chuyển nhóm hoặc hệ thống ngừng hoạt động. |
-| Dấu vết | Sự kiện phải ghi, cách liên kết phiên/tác vụ và nơi bằng chứng được bảo vệ. |
-| Phụ thuộc và tình huống lỗi | Phụ thuộc định danh, cấp quyền, log và cách xử lý khi không xác minh được điều kiện. |
-| Căn cứ và trạng thái | Nguồn bằng chứng, ngày xác minh, người xác minh, giả định và câu hỏi còn mở. |
+| Actor ID and type | Stable ID; human, workload, pipeline, or third party. |
+| Purpose and owner | Why the privilege is needed, who is accountable, and who confirms the need still exists. |
+| Identity binding | Identity source, linked accounts, executing identity, and how the initiator is identified if applicable. |
+| Actions and assets | Specific operations, data objects, configurations, or systems affected. |
+| Scope | Tenant, environment, resource set, volume, or impact limits. |
+| Privilege paths | Direct permissions, groups, delegation, and identified indirect paths. |
+| Conditions and duration | Activation method, authentication requirements, approval, expiration time, and usage conditions. |
+| Restrictions and separation of duties | Disallowed actions, prohibited permission combinations, independent decision-maker requirements. |
+| Lifecycle | Provisioning, modification, review, revocation, handling on team transfer or system decommissioning. |
+| Trail | Events to log, how sessions/jobs are linked, and where evidence is protected. |
+| Dependencies and failure modes | Dependencies on identity, authorization, logging, and how to handle inability to verify conditions. |
+| Basis and status | Evidence source, verification date, verifier, assumptions, and open questions. |
 
-Không lưu mật khẩu, khóa bí mật hoặc token đang có hiệu lực vào hồ sơ actor. Hồ sơ chỉ nên chứa định danh và tham chiếu quản lý phù hợp; chính danh sách đặc quyền cũng cần được giới hạn quyền truy cập vì nó mô tả các đường có tác động cao.
+Do not store passwords, secret keys, or active tokens inside actor profiles. Profiles should contain only identifiers and appropriate management references; the privilege list itself also requires access restriction because it describes high-impact paths.
 
-### 6.2. Một phần danh mục minh họa
+### 6.2. Excerpt of an Illustrative Catalog
 
-Các dòng dưới đây là mô hình giả định để học cách đặc tả, không phải trạng thái đã xác minh của một triển khai thực:
+The rows below are a hypothetical model for learning how to write specifications, not a verified state of a real deployment:
 
-| Mã | Actor | Năng lực giả định | Phạm vi dự kiến | Điểm phải kiểm soát |
+| ID | Actor | Assumed Capability | Expected Scope | Control Points |
 |---|---|---|---|---|
-| PA-H-01 | Quản trị viên tenant | Quản lý thành viên và các vai trò được phép giao. | Một tenant. | Không cấp vượt trần quyền được ủy nhiệm; xét khả năng tự mở quyền qua nhóm. |
-| PA-H-02 | Nhân viên hỗ trợ | Đọc một tập thông tin chẩn đoán đã xác định. | Một tenant và tài liệu trong yêu cầu hỗ trợ. | Cấp theo nhiệm vụ, có thời hạn; không bao gồm nội dung tài liệu. |
-| PA-W-01 | Pipeline triển khai | Cập nhật dịch vụ bằng artifact được chấp nhận. | Dịch vụ và môi trường production cụ thể. | Kiểm soát người sửa workflow, nguồn artifact và quyền gắn danh tính runtime. |
-| PA-W-02 | Dịch vụ phục hồi | Khôi phục dữ liệu theo nhiệm vụ được phê duyệt. | Tập dữ liệu và môi trường đích được chỉ định. | Không mở quyền truy cập từ bản sao cũ; bảo vệ khóa và ghi nhận nhiệm vụ. |
-| PA-E-01 | Danh tính truy cập khẩn cấp | Các thao tác khẩn cấp được định nghĩa riêng. | Tài nguyên trong kịch bản sự cố. | Xác thực, quy trách nhiệm, cảnh báo và kết thúc quyền theo quy trình khẩn cấp. |
+| PA-H-01 | Tenant administrator | Manage members and assignable roles. | One tenant. | Do not grant above delegated ceiling; inspect self-escalation via groups. |
+| PA-H-02 | Support staff | Read a defined set of diagnostic info. | One tenant and documents in the support ticket. | Task-scoped, time-bound grant; excludes document content. |
+| PA-W-01 | Deployment pipeline | Update service with accepted artifacts. | Specific service and production environment. | Control who edits workflows, artifact sources, and runtime identity binding permissions. |
+| PA-W-02 | Recovery service | Restore data per approved task. | Designated dataset and target environment. | Do not reopen access from old copies; protect keys and log tasks. |
+| PA-E-01 | Emergency access identity | Separately defined emergency actions. | Resources in an incident scenario. | Authentication, accountability, alerting, and privilege termination per emergency procedure. |
 
-Một dòng trong danh mục không thay cho chính sách chi tiết. Ví dụ PA-W-01 cần được nối tới ai có thể sửa workflow và các điều kiện để artifact được chấp nhận. Nếu thiếu quan hệ đó, đặc tả có thể bảo vệ tài khoản pipeline nhưng bỏ qua người điều khiển pipeline.
+A row in the catalog does not replace detailed policy. For example, PA-W-01 must connect to who can edit workflows and the conditions for artifacts to be accepted. Without those links, specifications might protect the pipeline account while overlooking the people controlling the pipeline.
 
-## 7. Xem xét quyền hiệu lực và các đường leo thang
+## 7. Reviewing Effective Permissions and Escalation Paths
 
-### 7.1. Quyền được gán khác với quyền có thể thực hiện
+### 7.1. Assigned Permissions Differ from Actionable Permissions
 
-**Quyền hiệu lực** là kết quả của các chính sách, quan hệ danh tính và điều kiện thực tế khi đánh giá một hành động. Nó có thể chịu ảnh hưởng của vai trò trực tiếp, nhóm lồng nhau, ủy quyền, chính sách tài nguyên, giới hạn tổ chức, điều kiện môi trường và quy tắc từ chối.
+**Effective permissions** are the result of policies, identity relationships, and actual conditions when evaluating an action. They can be affected by direct roles, nested groups, delegation, resource policies, organization limits, environmental conditions, and deny rules.
 
-Không nên cộng cơ học tất cả vai trò rồi cho rằng đó là quyền hiệu lực. Một chính sách từ chối hoặc ràng buộc tài nguyên có thể ngăn hành động. Ngược lại, chỉ nhìn một bảng vai trò ứng dụng có thể bỏ sót quyền ở cơ sở dữ liệu hoặc nền tảng triển khai.
+One should not mechanically add up all roles and assume that is the effective permission. A deny policy or resource constraint can block an action. Conversely, looking only at an application role table can miss permissions in the database or deployment platform.
 
-Để phân tích một đường quyền, có thể ghi:
+To analyze a privilege path, one can record:
 
 ```text
-Điểm bắt đầu: danh tính hoặc khả năng của actor
-Bước chuyển: hành động actor có thể thực hiện
-Điều kiện: cấu hình, phê duyệt và giới hạn phải thỏa
-Điểm đến: quyền hoặc tài sản actor có thể tác động
-Bằng chứng: cách xác nhận từng bước và điểm chặn
+Starting point: actor's identity or capability
+Transition step: action the actor can perform
+Conditions: configurations, approvals, and limits that must hold
+Destination: privilege or asset the actor can affect
+Evidence: how each step and blocking point is confirmed
 ```
 
-### 7.2. Các đường thường bị bỏ sót
+### 7.2. Commonly Overlooked Paths
 
-| Quyền ban đầu | Khả năng gián tiếp cần xem xét | Điều kiện cần xác minh |
+| Initial Permission | Indirect Capability to Examine | Conditions Needing Verification |
 |---|---|---|
-| Đổi nhóm hoặc vai trò | Tự thêm mình hoặc danh tính mình kiểm soát vào nhóm quyền cao. | Giới hạn ủy nhiệm, nhóm lồng nhau, phê duyệt và các quy tắc từ chối. |
-| Đặt lại thông tin xác thực | Kiểm soát một tài khoản có quyền cao hơn. | Cơ chế xác nhận chủ sở hữu, yếu tố xác thực còn lại và giới hạn của thao tác đặt lại. |
-| Đọc bí mật dịch vụ | Dùng danh tính dịch vụ để gọi tài nguyên khác. | Bí mật còn hiệu lực, phạm vi, điều kiện sử dụng và quyền thực tế của danh tính. |
-| Sửa workflow hoặc artifact | Thay mã được triển khai vào vùng có quyền cao. | Quy tắc nguồn tin cậy, xác minh artifact, người phê duyệt và danh tính thực thi. |
-| Tạo tác vụ hoặc workload | Gắn danh tính mạnh hơn vào mã do mình điều khiển. | Quyền chọn danh tính, admission policy và giới hạn runtime. |
-| Phục hồi cơ sở dữ liệu | Đưa trở lại dữ liệu, quyền hoặc tài khoản cũ. | Phạm vi restore, kiểm soát ghi đè và cách áp chính sách quyền hiện hành. |
-| Quản lý log hoặc cảnh báo | Xóa dấu vết hoặc che giấu lạm dụng. | Phân tách quyền ghi/đọc/quản trị, thời hạn lưu và nơi lưu độc lập. |
+| Modify groups or roles | Add oneself or a controlled identity to a high-privilege group. | Delegation limits, nested groups, approvals, and deny rules. |
+| Reset credentials | Take control of an account with higher privileges. | Owner verification mechanisms, remaining authentication factors, and reset action limits. |
+| Read service secrets | Use the service identity to call other resources. | Secret validity, scope, usage conditions, and actual permissions of the identity. |
+| Modify workflows or artifacts | Swap code deployed into high-privilege zones. | Trusted source rules, artifact verification, approvers, and executing identity. |
+| Create jobs or workloads | Attach a stronger identity to code one controls. | Identity selection permissions, admission policies, and runtime restrictions. |
+| Restore database | Bring back old data, permissions, or accounts. | Restore scope, overwrite controls, and how current permission policies are applied. |
+| Manage logs or alerts | Delete trails or conceal abuse. | Separation of write/read/admin permissions, retention periods, and independent storage. |
 
-Không phải mọi đường đều là lỗ hổng: một số năng lực được cấp có chủ đích để vận hành hệ thống. Tuy nhiên, chúng vẫn phải xuất hiện trong mô hình đe dọa và yêu cầu bảo mật vì có thể bị lạm dụng hoặc bị chiếm quyền.
+Not every path is a vulnerability: some capabilities are granted intentionally to operate the system. However, they must still appear in the threat model and security requirements because they can be abused or compromised.
 
-Cần xét **tổ hợp quyền**. Một người được sửa workflow và cũng được tự phê duyệt phát hành có thể có năng lực mà từng vai trò riêng lẻ chưa tạo ra. Khi đánh giá phân tách nhiệm vụ, phải xét những gì người đó có thể điều khiển, không chỉ những gì tài khoản đang dùng được gán trực tiếp.
+**Permission combinations** must be examined. Someone allowed to edit workflows and also self-approve releases may possess a capability that neither role creates alone. When evaluating separation of duties, examine what that person can control, not merely what is directly assigned to the account currently in use.
 
-## 8. Chuyển kết quả nhận diện thành yêu cầu bảo mật
+## 8. Turning Identification Results into Security Requirements
 
-### 8.1. Cấp quyền có mục đích, phạm vi và vòng đời
+### 8.1. Purposeful, Scoped, Lifecycle-Managed Grants
 
-Một phát biểu như “chỉ admin được quản trị” còn quá mơ hồ. Cần nêu hành động nào, admin nào, ở đâu và trong điều kiện gì.
+A statement like “only admins may administer” is still too vague. State which action, which admin, where, and under what conditions.
 
-**REQ-PA-01 — Giới hạn việc cấp đặc quyền**
+**REQ-PA-01 — Restrict Privilege Granting**
 
-> Hệ thống chỉ cho phép chủ thể được ủy nhiệm cấp các quyền trong tập quyền, tenant, tài nguyên và thời hạn mà chính sách cho phép họ giao. Việc kiểm tra phải áp dụng với cấp trực tiếp, thay đổi nhóm và các đường ủy quyền thuộc phạm vi. Không cho phép vượt giới hạn bằng cách cấp cho một danh tính trung gian do người yêu cầu kiểm soát.
+> The system shall allow delegated principals to grant only permissions within the permission set, tenant, resources, and duration permitted by policy. Checks shall apply to direct grants, group changes, and in-scope delegation paths. Exceeding limits by granting to an intermediate identity controlled by the requester shall not be permitted.
 
-Yêu cầu này phải được cụ thể hóa bằng danh sách quyền được giao và các quan hệ danh tính cần đánh giá. Bằng chứng gồm ca cấp quyền hợp lệ, cấp vượt phạm vi, cấp qua nhóm và thử tự mở rộng quyền. Đối với đường không thể ngăn bằng chính sách kỹ thuật hiện có, phải ghi rõ giới hạn và biện pháp quản trị được chấp nhận thay vì tuyên bố đã ngăn hoàn toàn.
+This requirement must be concretized with the list of assignable permissions and identity relationships to evaluate. Evidence includes valid grant cases, out-of-scope grants, group-based grants, and attempts at self-escalation. For paths that cannot be blocked by existing technical policies, clearly record the limit and accepted governance measures rather than claiming total prevention.
 
-Vòng đời còn phải bao gồm nghỉ việc, chuyển nhóm, ngừng hợp đồng nhà cung cấp, xóa workload và thu hồi thông tin xác thực khi có sự cố. Quyền không có chủ sở hữu hoặc không còn mục đích là khoảng trống cần xử lý, không phải một vai trò mặc định để giữ lại.
+The lifecycle must also cover offboarding, team transfers, vendor contract termination, workload deletion, and credential revocation during incidents. Unowned or purposeless permissions are gaps to resolve, not default roles to retain.
 
-### 8.2. Xác thực phù hợp với con người và danh tính máy
+### 8.2. Authentication Appropriate for Humans and Machine Identities
 
-Với con người, các thao tác đặc quyền có thể cần xác thực đa yếu tố và bằng chứng xác thực đủ mới. Với workload hoặc pipeline, cần ràng buộc danh tính với workload, môi trường và mục đích được phép; thông tin xác thực phải có phạm vi và vòng đời phù hợp.
+For humans, privileged operations may require multi-factor authentication and sufficiently recent authentication evidence. For workloads or pipelines, bind the identity to the workload, environment, and permitted purpose; credentials must have appropriate scope and lifecycle.
 
-Không áp dụng nguyên xi yêu cầu “người dùng phải nhập MFA” cho một tác vụ tự động. Cũng không bỏ xác thực mạnh cho danh tính máy chỉ vì không có người trực tiếp đăng nhập. Yêu cầu cần hướng đến cách xác minh chủ thể thực thi và chống sử dụng sai danh tính đó.
+Do not copy-paste a requirement that “users must enter MFA” onto an automated job. Likewise, do not omit strong authentication for machine identities merely because no human logs in interactively. Requirements must target how the executing principal is verified and how misuse of that identity is prevented.
 
-Nếu dùng token hoặc cơ chế liên kết danh tính, cần xác định nguồn phát hành được tin cậy, đối tượng nhận, phạm vi và điều kiện chấp nhận theo thiết kế. Việc token hợp lệ về một mặt không tự chứng minh chủ thể được phép làm mọi hành động.
+When using tokens or identity federation, specify trusted issuers, intended audiences, scopes, and acceptance conditions by design. A token being valid in one aspect does not by itself prove the principal is allowed to perform every action.
 
-### 8.3. Tách yêu cầu, phê duyệt và thực hiện ở nơi cần thiết
+### 8.3. Separate Request, Approval, and Execution Where Needed
 
-**REQ-PA-02 — Không tự phê duyệt thao tác tác động cao**
+**REQ-PA-02 — No Self-Approval for High-Impact Operations**
 
-> Với tập thao tác tác động cao được liệt kê, người yêu cầu không được đồng thời là người phê duyệt cuối cùng, kể cả khi sử dụng các tài khoản khác nhau được liên kết với cùng một người. Quyền thực hiện chỉ được kích hoạt sau khi các điều kiện phê duyệt, phạm vi và thời hạn đều hợp lệ.
+> For the listed set of high-impact operations, the requester shall not simultaneously be the final approver, even when using different accounts linked to the same person. Execution permission shall be activated only after approval, scope, and duration conditions are all valid.
 
-Tập thao tác có thể gồm phục hồi ghi đè production, mở quyền truy cập diện rộng hoặc thay đổi chính sách đặc quyền. Không cần áp dụng cùng một quy trình nặng cho mọi thao tác; mức kiểm soát phải tương ứng tác động và nhu cầu vận hành.
+This operation set may include production-overwriting restores, opening broad access, or modifying privilege policies. There is no need to apply the same heavyweight workflow to every operation; controls must correspond to impact and operational need.
 
-Với nhà cung cấp và tài khoản dịch vụ, phải xác định mức độ liên kết được danh tính và giới hạn chứng minh độc lập. Khác tài khoản chưa đủ để khẳng định khác người điều khiển.
+For vendors and service accounts, determine the extent to which identities can be linked and the limits of proving independence. Different account names do not suffice to establish different controllers.
 
-### 8.4. Logging phải phục vụ quy trách nhiệm
+### 8.4. Logging Must Support Accountability
 
-**REQ-PA-03 — Ghi nhận vòng đời và việc sử dụng đặc quyền**
+**REQ-PA-03 — Record Privilege Lifecycle and Usage**
 
-> Hệ thống phải ghi nhận yêu cầu cấp quyền, quyết định phê duyệt, kích hoạt, sử dụng, từ chối, hết hạn và thu hồi đối với tập đặc quyền đã xác định. Sự kiện phải cho phép liên kết chủ thể khởi tạo, danh tính thực thi, tenant, tài nguyên, hành động, kết quả, phiên hoặc tác vụ và mã tương quan phù hợp. Không ghi mật khẩu, khóa bí mật, token hay nội dung tài liệu vào log này.
+> The system shall record grant requests, approval decisions, activations, usages, denials, expirations, and revocations for the defined set of privileges. Events shall allow linking initiating principal, executing identity, tenant, resource, action, outcome, session or job, and appropriate correlation IDs. Do not log passwords, secret keys, tokens, or document contents in these logs.
 
-Nếu cần truy xuất được sự kiện trong một thời hạn, phải định nghĩa điểm bắt đầu đo, nơi truy vấn, tải và ngưỡng. “Đã ghi log ở tiến trình” khác với “đã truy vấn được tại nơi điều tra”.
+If events must be retrievable within a time limit, define the measurement starting point, query location, load, and threshold. “Logged at the process” differs from “retrievable at the investigation location.”
 
-Bảo vệ nhật ký cần dựa trên mô hình đe dọa. Nếu một người có thể thực hiện thao tác và đồng thời sửa toàn bộ dấu vết ở cùng một miền quản trị, không thể mặc định log đó chống được việc che giấu của người ấy. Thiết kế phải nêu cơ chế, ranh giới quản trị độc lập hoặc giới hạn còn lại.
+Log protection must be based on the threat model. If a person can perform an operation and simultaneously alter all trails within the same administrative domain, those logs cannot be assumed to prevent concealment by that person. The design must state mechanisms, independent administrative boundaries, or residual limitations.
 
-### 8.5. Thu hồi và phục hồi phải bao phủ đường thực thi thực tế
+### 8.5. Revocation and Recovery Must Cover Actual Execution Paths
 
-Yêu cầu thu hồi phải xét phiên đang mở, token còn hạn, cache quyền, tác vụ nền và liên kết tải xuống. Cần phân biệt request mới với thao tác đã bắt đầu; nếu yêu cầu hủy cả tác vụ đang chạy thì phải đặc tả riêng cách dừng, trạng thái và xử lý tác dụng phụ.
+Revocation requirements must consider open sessions, valid tokens, permission caches, background jobs, and download links. Distinguish new requests from operations already started; if stopping in-flight jobs is required, specify how to halt, state transitions, and side-effect handling separately.
 
-Phục hồi dữ liệu không được vô tình tái kích hoạt quyền đã thu hồi hoặc danh tính đã ngừng sử dụng. Quy trình phải đối chiếu trạng thái quyền hiện hành và các điều kiện truy cập trước khi mở lại chức năng nhạy cảm. Bằng chứng phục hồi vì vậy cần kiểm tra cả dữ liệu, quyền, khả năng dùng khóa và dấu vết, thay vì chỉ xác nhận cơ sở dữ liệu khởi động được.
+Data recovery must not inadvertently reactivate revoked permissions or decommissioned identities. The procedure must reconcile current permission states and access conditions before reopening sensitive functions. Recovery evidence therefore needs to check data, permissions, key usability, and trails, rather than merely confirming the database starts up.
 
-## 9. Ví dụ đầy đủ: quyền hỗ trợ chẩn đoán có thời hạn
+## 9. Complete Example: Time-Bound Diagnostic Support Privilege
 
-### 9.1. Mô hình đe dọa và giới hạn nghiệp vụ
+### 9.1. Threat Model and Business Constraints
 
-Nhân viên hỗ trợ cần kiểm tra vì sao một tài liệu không được lập chỉ mục. Trong ví dụ này, công việc chỉ cần một tập metadata chẩn đoán gồm mã tài liệu, trạng thái xử lý, trạng thái lập chỉ mục và mã lỗi đã phân loại. Không cần nội dung, tiêu đề tài liệu, tên người sở hữu, khóa truy cập hay thông báo lỗi thô.
+Support staff need to check why a document has not been indexed. In this example, the task requires only a set of diagnostic metadata comprising document ID, processing status, indexing status, and categorized error code. It does not require content, document title, owner name, access keys, or raw error messages.
 
-Các rủi ro gồm truy cập sai tenant, mở rộng sang tài liệu khác, dùng quyền sau khi kết thúc yêu cầu hỗ trợ và không truy được người thực sự thao tác. Cơ chế hỗ trợ không được biến thành quyền đọc thường trực cho mọi nhân viên hỗ trợ.
+Risks include cross-tenant access, expansion to other documents, using permissions after the support ticket closes, and inability to trace who actually acted. The support mechanism must not turn into standing read access for all support staff.
 
-Phân biệt phạm vi quyền kỹ thuật với giới hạn sử dụng dữ liệu: nếu hệ thống cho một người đọc bản rõ, không thể chỉ bằng việc ẩn nút tải xuống mà bảo đảm người ấy không sao chép nội dung đã đọc. Ví dụ này tránh cấp quyền đọc nội dung ngay từ đầu vì nhiệm vụ không cần đến nó.
+Distinguish technical permission scope from data usage restrictions: if the system lets a person read plaintext, merely hiding the download button cannot guarantee that person will not copy the read content. This example avoids granting content-read permission in the first place because the task does not need it.
 
-### 9.2. Bản ghi cấp quyền minh họa
+### 9.2. Illustrative Privilege Grant Record
 
 ```text
-Actor: nhân viên hỗ trợ có danh tính cá nhân đã xác minh
-Mục đích: chẩn đoán yêu cầu hỗ trợ SUP-42
+Actor: support staff member with verified personal identity
+Purpose: diagnose support ticket SUP-42
 Tenant: T-A
-Tài nguyên: tài liệu D-123
-Hành động: document.diagnostic.read
-Dữ liệu được trả: documentId, processingStatus, indexStatus, errorCategory
-Người phê duyệt: đại diện tenant có quyền phê duyệt hỗ trợ theo chính sách
-Thời hạn: tối đa 15 phút kể từ khi kích hoạt
-Xác thực: MFA của nhân viên hỗ trợ còn mới trong 5 phút khi kích hoạt
-Không bao gồm: nội dung, tiêu đề, người sở hữu, tệp xuất, cấp quyền khác
-Thu hồi: yêu cầu mới từ thời điểm thu hồi có hiệu lực phải bị từ chối
+Resource: document D-123
+Action: document.diagnostic.read
+Returned data: documentId, processingStatus, indexStatus, errorCategory
+Approver: tenant representative authorized to approve support per policy
+Duration: maximum 15 minutes from activation
+Authentication: support staff MFA recent within 5 minutes at activation
+Excluded: content, title, owner, export files, granting other permissions
+Revocation: new requests from the time revocation takes effect must be denied
 ```
 
-Các mốc 15 phút, 5 phút và ngưỡng thu hồi bên dưới là **số liệu giả định để minh họa yêu cầu**, không phải chuẩn chung. Dự án phải lựa chọn chúng dựa trên rủi ro, trải nghiệm và năng lực kiến trúc.
+The 15-minute, 5-minute, and revocation bounds below are **hypothetical figures to illustrate requirements**, not universal standards. Projects must choose them based on risk, experience, and architectural capabilities.
 
-### 9.3. Yêu cầu kiểm chứng được
+### 9.3. Verifiable Requirements
 
-**REQ-SUP-01 — Cấp quyền đúng nhiệm vụ**
+**REQ-SUP-01 — Task-Scoped Grant**
 
-> Chỉ kích hoạt quyền chẩn đoán sau khi xác minh danh tính nhân viên, tư cách hỗ trợ còn hiệu lực, bằng chứng MFA đủ mới, người phê duyệt có quyền trong tenant và bản ghi nhiệm vụ có tài nguyên cụ thể. Người hỗ trợ không được tự phê duyệt. Quyền chỉ áp dụng cho hành động và các trường được phép trong bản ghi cấp quyền.
+> Activate diagnostic permission only after verifying employee identity, active support status, sufficiently recent MFA evidence, an approver authorized within the tenant, and a task record naming a specific resource. Support staff shall not self-approve. The permission applies only to the action and fields permitted in the grant record.
 
-**REQ-SUP-02 — Kiểm tra phạm vi tại điểm trả dữ liệu**
+**REQ-SUP-02 — Scope Verification at Data Delivery Point**
 
-> Mọi yêu cầu đọc thông tin chẩn đoán phải kiểm tra tenant, tài liệu, hành động và hiệu lực của lần cấp quyền ở máy chủ trước khi trả dữ liệu. Đổi đường dẫn, tham số, cache hoặc gọi trực tiếp API không được mở rộng phạm vi. Quyền này không cho phép đọc nội dung tài liệu hoặc tải tệp xuất qua đường khác.
+> Every request to read diagnostic information shall check tenant, document, action, and grant validity on the server before returning data. Changing paths, parameters, caches, or calling the API directly shall not expand scope. This permission shall not allow reading document content or downloading exports via other paths.
 
-**REQ-SUP-03 — Hết hạn và thu hồi**
+**REQ-SUP-03 — Expiration and Revocation**
 
-> Quyền hết hiệu lực theo thời điểm kết thúc của lần cấp quyền, dựa trên nguồn thời gian tin cậy của hệ thống. Khi thao tác thu hồi được xác nhận thành công tại t0, mọi yêu cầu chẩn đoán mới bắt đầu từ t0 + 60 giây phải bị từ chối nếu không có một lần cấp quyền độc lập còn hợp lệ. Request đã bắt đầu được xử lý theo chính sách riêng đã công bố; yêu cầu này không tự hứa hủy mọi request đang chạy.
+> Permission expires at the grant end time based on the system's trusted time source. When a revocation action is confirmed successful at t0, every new diagnostic request starting from t0 + 60 seconds shall be denied unless another independent valid grant exists. In-flight requests are handled per a separately published policy; this requirement does not by itself promise cancelling every running request.
 
-Giới hạn thu hồi này cho phép một khoảng trễ tối đa trong ví dụ. Không nên mô tả nó là “thu hồi tức thời”. Nếu dữ liệu hoặc nhiệm vụ không chấp nhận khoảng trễ đó, cần yêu cầu và kiến trúc khác.
+This revocation bound permits a maximum delay in the example. It should not be described as “immediate revocation.” If the data or task cannot tolerate that delay, different requirements and architecture are needed.
 
-**REQ-SUP-04 — Ghi nhận và chế độ lỗi**
+**REQ-SUP-04 — Recording and Failure Modes**
 
-> Sự kiện cấp, sử dụng, từ chối và thu hồi phải liên kết với SUP-42, danh tính nhân viên, người phê duyệt, lần cấp quyền và tài nguyên. Nếu không xác minh được quyền hỗ trợ hợp lệ, hệ thống không trả dữ liệu chẩn đoán. Thiết kế phải nêu cách lưu sự kiện theo cam kết và phản ứng khi đường chuyển log lỗi; không được mất dấu vết một cách im lặng.
+> Grant, usage, denial, and revocation events shall link to SUP-42, employee identity, approver, grant instance, and resource. If valid support permission cannot be verified, the system shall not return diagnostic data. The design shall state how events are persisted per commitment and how failures in the log delivery path are handled; trails shall not be silently dropped.
 
-### 9.4. Bộ tiêu chí chấp nhận tối thiểu
+### 9.4. Minimum Acceptance Criteria Set
 
-| Ca kiểm chứng | Kết quả cần quan sát |
+| Verification Case | Expected Observation |
 |---|---|
-| Nhân viên hợp lệ, được phê duyệt cho T-A/D-123, trong thời hạn | Nhận đúng bốn trường chẩn đoán được phép; có sự kiện sử dụng. |
-| Đổi D-123 thành tài liệu khác | Không nhận dữ liệu chẩn đoán ngoài phạm vi; có kết quả từ chối theo hợp đồng. |
-| Đổi tenant trong request hoặc dùng tài nguyên tenant khác | Không vượt ranh giới tenant, kể cả khi client tự gửi tenant hợp lệ về định dạng. |
-| Gọi API đọc nội dung hoặc xuất tài liệu bằng cùng phiên hỗ trợ | Không được cho phép chỉ nhờ quyền chẩn đoán. |
-| Người hỗ trợ phê duyệt yêu cầu của chính mình bằng tài khoản liên kết khác | Không kích hoạt quyền nếu vi phạm chính sách độc lập người phê duyệt. |
-| Hết hạn hoặc gửi request mới sau giới hạn thu hồi | Bị từ chối trên cả cache hit và cache miss theo hợp đồng thời gian. |
-| Phụ thuộc kiểm tra quyền không xác lập được kết quả hợp lệ | Không trả dữ liệu chẩn đoán; xử lý lỗi và ghi nhận theo yêu cầu. |
-| Đối chiếu dấu vết | Liên kết được người thao tác, người phê duyệt, nhiệm vụ, quyền và kết quả; không có dữ liệu bị cấm. |
+| Valid employee, approved for T-A/D-123, within duration | Receives exact four permitted diagnostic fields; usage event recorded. |
+| Change D-123 to another document | Receives no out-of-scope diagnostic data; receives contract-compliant denial. |
+| Change tenant in request or use another tenant's resource | Cannot cross tenant boundary, even when client supplies a validly formatted tenant. |
+| Call content-read or document-export API using same support session | Disallowed when relying solely on diagnostic permission. |
+| Support staff approves own request using another linked account | Does not activate permission if violating approver independence policy. |
+| Expired or new request sent after revocation bound | Denied on both cache hit and cache miss per timing contract. |
+| Authorization dependency fails to establish valid result | Returns no diagnostic data; handles error and logs per requirement. |
+| Trail reconciliation | Links actor, approver, task, grant, and outcome; contains no prohibited data. |
 
-Bộ ca này cần được điều chỉnh theo các đường truy cập thực tế. Việc tất cả ca đã định nghĩa đều đạt là bằng chứng cho phạm vi đó, không phải chứng minh không tồn tại mọi đường lạm dụng có thể có.
+This set must be tailored to actual access paths. Passing all defined cases provides evidence for that scope, not proof that no possible abuse paths exist.
 
-## 10. Privileged actor trong kịch bản khẩn cấp
+## 10. Privileged Actors in Emergency Scenarios
 
-**Break-glass**, hay truy cập khẩn cấp, là cơ chế cho phép thực hiện các thao tác đã xác định khi luồng quản trị thông thường không dùng được hoặc không đáp ứng kịp tình huống sự cố. Nó không phải ngoại lệ để bỏ qua đặc tả bảo mật.
+**Break-glass**, or emergency access, is a mechanism permitting defined actions when normal administrative flows are unavailable or cannot respond quickly enough to an incident. It is not an exemption to bypass security specifications.
 
-Cần nêu rõ điều kiện kích hoạt, người có quyền sử dụng, tài nguyên, thao tác, thời hạn, cách xác thực và đường ghi nhận. Nếu cơ chế được tạo để dùng khi hệ thống định danh chính bị lỗi, không thể coi việc chỉ kiểm tra qua chính hệ thống đó là một giải pháp khẩn cấp hoàn chỉnh.
+Trigger conditions, authorized users, resources, operations, duration, authentication methods, and logging paths must be stated clearly. If the mechanism is built for use when the primary identity system fails, checking solely through that same system cannot be considered a complete emergency solution.
 
-Đồng thời phải bảo vệ phương tiện truy cập khẩn cấp, quy trách nhiệm được người sử dụng, phát hiện việc dùng, rà soát sau sự cố và vô hiệu hóa hoặc thay thế thông tin xác thực theo chính sách. Quy trình phục hồi bình thường cần bao gồm kết thúc quyền khẩn cấp còn mở.
+At the same time, emergency access means must be protected, users held accountable, usage detected, post-incident reviews conducted, and credentials disabled or rotated per policy. Normal recovery procedures must include terminating any remaining open emergency grants.
 
-Có thể có trường hợp không thực hiện được phê duyệt trước giống quy trình thông thường. Khi đó, yêu cầu phải mô tả rõ ngoại lệ, bằng chứng, thông báo và hậu kiểm, thay vì để người vận hành tự suy diễn lúc đang xử lý sự cố.
+There may be cases where prior approval like normal workflows cannot occur. In such cases, requirements must clearly describe the exception, evidence, notifications, and post-event audit rather than leaving operators to improvise during incident response.
 
-Diễn tập cần kiểm tra cơ chế thực sự dùng được khi phụ thuộc chính không sẵn sàng, đồng thời không mở đường truy cập thường trực không được giám sát. Đây là nơi yêu cầu bảo mật và phục hồi phải được thiết kế cùng nhau.
+Drills must test that the mechanism actually works when primary dependencies are unavailable while not opening an unmonitored standing access path. This is where security and recovery requirements must be designed together.
 
-## 11. Các lỗi nhận diện thường gặp
+## 11. Common Identification Errors
 
-| Lỗi | Hệ quả | Cách sửa |
+| Error | Consequence | Fix |
 |---|---|---|
-| Chỉ liệt kê vai trò có chữ `admin` | Bỏ sót pipeline, danh tính máy, nhóm và quyền hạ tầng. | Đi từ hành động nhạy cảm, tài sản và các đường thực thi. |
-| Coi mọi quản trị viên có cùng quyền | Không thấy khác biệt tenant, môi trường và lớp kiểm soát. | Ghi từng phạm vi và điều kiện có hiệu lực. |
-| Chỉ ghi quyền được cấp trực tiếp | Bỏ qua nhóm lồng nhau, ủy quyền và khả năng tự mở quyền. | Xem quyền hiệu lực, tổ hợp quyền và đường gián tiếp. |
-| Tin rằng không có quyền ứng dụng thì không tác động được dữ liệu | Bỏ sót quyền sửa runtime, mã, bí mật hoặc bản sao lưu. | Phân tích cả mặt phẳng quản trị và xử lý dữ liệu. |
-| Có log nhưng không biết ai khởi tạo tác vụ | Khó quy trách nhiệm khi danh tính máy dùng chung cho nhiều luồng. | Nối người khởi tạo khi có, danh tính thực thi, phiên và lần chạy. |
-| Hai tài khoản khác tên được coi là hai người độc lập | Kiểm soát phê duyệt có thể bị cùng một người vượt qua. | Xét liên kết danh tính và quyền điều khiển tài khoản. |
-| Quyền tạm hết hạn trên giao diện nhưng API vẫn dùng được | Không thực sự kết thúc đặc quyền. | Kiểm chứng tại API, cache, token và tác vụ liên quan. |
-| Ghi mọi điều chưa biết là không có quyền | Tạo cảm giác phạm vi đã đầy đủ khi còn khoảng trống. | Giữ trạng thái chưa xác minh, chủ sở hữu và hành động làm rõ. |
+| Listing only roles containing the word `admin` | Misses pipelines, machine identities, groups, and infrastructure permissions. | Start from sensitive actions, assets, and execution paths. |
+| Assuming all administrators have the same privileges | Overlooks tenant, environment, and control-layer differences. | Record each scope and effective condition. |
+| Recording only directly assigned permissions | Misses nested groups, delegation, and self-escalation capabilities. | Examine effective permissions, permission combinations, and indirect paths. |
+| Believing lack of app permission prevents impacting data | Misses permissions to edit runtime, code, secrets, or backups. | Analyze both management plane and data processing plane. |
+| Having logs without knowing who initiated the job | Hard to assign accountability when machine identities are shared across flows. | Link initiator when available, executing identity, session, and run. |
+| Treating two differently named accounts as two independent humans | Approval controls can be bypassed by the same person. | Examine identity links and account control permissions. |
+| Temporary permission expires in UI yet API still works | Privilege has not actually ended. | Verify at APIs, caches, tokens, and related jobs. |
+| Marking everything unknown as having no permission | Creates a false sense of complete scope while gaps remain. | Keep unverified status, owner, and clarification actions. |
 
-## 12. Bài tập áp dụng
+## 12. Applied Exercise
 
-Một công ty bổ sung dịch vụ lập chỉ mục tìm kiếm cho tài liệu. Dịch vụ đọc nội dung từ kho chính, tạo chỉ mục và được triển khai qua pipeline. Nhóm hỗ trợ cần chạy lại một tác vụ lỗi; nhà cung cấp bên ngoài có quyền hỗ trợ nền tảng tìm kiếm trong một số sự cố.
+A company adds a search indexing service for documents. The service reads content from the primary store, builds an index, and is deployed via a pipeline. The support team needs to re-run a failed job; an external vendor has support access to the search platform during certain incidents.
 
-Hãy thực hiện các bước sau:
+Perform the following steps:
 
-1. Liệt kê privileged actor là con người và danh tính máy, bao gồm những người có thể điều khiển pipeline, danh tính dịch vụ và quyền hỗ trợ nhà cung cấp.
-2. Chọn ít nhất ba hành động nhạy cảm, ghi tài sản, tenant, môi trường và tác động đến bí mật, toàn vẹn hoặc sẵn sàng.
-3. Vẽ một đường đặc quyền gián tiếp và chỉ rõ các điều kiện phải thỏa cùng điểm kiểm soát có thể chặn đường đó.
-4. Lập hồ sơ cho một actor, có mục đích, chủ sở hữu, phạm vi, thời hạn, phê duyệt, dấu vết, thu hồi và trạng thái xác minh.
-5. Viết yêu cầu cho chạy lại tác vụ sao cho không tự mở rộng phạm vi dữ liệu hoặc sử dụng quyền đã thu hồi; nêu rõ chính sách với tác vụ đang chạy.
-6. Đề xuất ca được phép, ca bị từ chối, ca hết hạn và ca phụ thuộc bị lỗi. Chỉ rõ bằng chứng quan sát được và các câu hỏi chưa thể kết luận.
+1. List human and machine privileged actors, including those who can control the pipeline, service identities, and vendor support permissions.
+2. Select at least three sensitive actions, recording assets, tenants, environments, and impacts on confidentiality, integrity, or availability.
+3. Draw an indirect privilege path and pinpoint the conditions that must hold along with control points capable of blocking it.
+4. Create a profile for one actor, including purpose, owner, scope, duration, approval, trail, revocation, and verification status.
+5. Write requirements for re-running a job so it neither expands data scope nor uses revoked permissions; state the policy for in-flight jobs.
+6. Propose allowed, denied, expired, and failed-dependency test cases. Specify observable evidence and questions that cannot yet be concluded.
 
-Một kết quả tốt không dừng ở tên tài khoản có quyền cao. Nó giải thích được actor có thể làm gì, bằng đường nào, trong điều kiện nào và cơ chế nào bảo đảm quyền chỉ được sử dụng đúng mục đích. Từ đó, người thiết kế có thể đặt điểm kiểm soát, người kiểm thử có tiêu chí chấp nhận và nhóm vận hành có trách nhiệm rõ ràng khi quyền thay đổi hoặc có sự cố.
+A good result does not stop at naming high-privilege accounts. It explains what the actor can do, via which paths, under what conditions, and which mechanisms ensure privileges are used only for their intended purpose. From there, designers can place control points, testers gain acceptance criteria, and operations teams have clear accountability when permissions change or incidents occur.

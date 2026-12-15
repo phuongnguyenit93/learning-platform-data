@@ -1,63 +1,63 @@
-# Ownership của firewall, DNS và routing trong vận hành mạng an toàn
+# Ownership of Firewall, DNS, and Routing in Secure Network Operations
 
-Một hệ thống mạng có thể cấu hình firewall chặt chẽ, DNS có dự phòng và routing hội tụ nhanh nhưng vẫn vận hành thiếu an toàn nếu không xác định rõ **ai sở hữu chính sách**, **ai có quyền thay đổi**, **ai chịu trách nhiệm khi sự cố xảy ra** và **ai xác nhận dịch vụ đã được khôi phục**. Tình huống phổ biến là firewall rule do một nhóm tạo, bản ghi DNS do nhóm khác quản lý, đường đi mạng do một nhóm thứ ba thay đổi; khi ứng dụng ngừng hoạt động, mỗi nhóm chỉ thấy một phần sự cố.
+A network system can have tightly configured firewalls, redundant DNS, and fast-converging routing, yet still operate insecurely if it is unclear **who owns the policy**, **who has authority to make changes**, **who is accountable when an incident occurs**, and **who confirms that the service has been restored**. A common situation is when a firewall rule is created by one team, a DNS record is managed by another, and network paths are altered by a third team; when an application goes down, each team sees only part of the failure.
 
-**Ownership** trong vận hành mạng là tập hợp trách nhiệm giải trình, quyền ra quyết định, phạm vi quản trị và nghĩa vụ duy trì một đối tượng hoặc dịch vụ trong toàn bộ vòng đời của nó. Nội dung này thuộc chương **Quản trị vận hành mạng an toàn**, trong module `SECURITY_NETWORK_SECURITY`: liên kết phân đoạn mạng, firewall, VPN, IDS/IPS, DNS, hạ tầng cloud và giám sát để vận hành nhất quán, có kiểm soát và có khả năng khôi phục.
+**Ownership** in network operations is the set of accountability, decision-making authority, administrative scope, and obligation to maintain an object or service throughout its entire lifecycle. This content belongs to the **Secure Network Operations Governance** chapter in the `SECURITY_NETWORK_SECURITY` module: linking network segmentation, firewalls, VPN, IDS/IPS, DNS, cloud infrastructure, and monitoring for consistent, controlled, and recoverable operations.
 
-Ví dụ, ứng dụng `payment-api` chuyển từ địa chỉ cũ sang địa chỉ mới. Chủ ứng dụng yêu cầu đổi DNS, network team đổi route, security team rà soát firewall. Nếu chỉ đổi bản ghi DNS mà route chưa sẵn sàng, người dùng có thể nhận IP mới nhưng truy cập thất bại. Nếu firewall mở rộng quá mức để “chạy cho kịp”, rủi ro an ninh tăng lên. Ownership cho phép quyết định **thay đổi nào cần phối hợp**, điều kiện thực hiện và người chịu trách nhiệm ở mỗi bước.
+For example, the `payment-api` application migrates from an old address to a new address. The application owner requests a DNS update, the network team updates the route, and the security team reviews the firewall. If only the DNS record is changed while the route is not yet ready, users may receive the new IP but fail to connect. If the firewall is opened too broadly just to “make the deadline,” security risk increases. Ownership makes it possible to decide **which changes must be coordinated**, the prerequisites for execution, and who is accountable at each step.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt `service owner`, `policy owner`, `technical owner`, `operator` và người chịu trách nhiệm theo ca trực.
-- Lập ma trận RACI và danh mục quyền quyết định đối với firewall rule, DNS zone/record, routing policy, peering, VRF và cloud networking.
-- Thiết kế bản ghi ownership trong hệ thống quản lý cấu hình/nguồn dữ liệu chuẩn (*source of truth*).
-- Xây dựng quy trình thay đổi, rollback, giám sát, xử lý sự cố và đánh giá quyền/ngoại lệ định kỳ.
-- Nhận diện sự phụ thuộc giữa DNS, routing, NAT, firewall, VPN và mô hình zero trust để tránh lỗi khi bàn giao liên nhóm.
+- Distinguish between `service owner`, `policy owner`, `technical owner`, `operator`, and on-call duty roles.
+- Build a RACI matrix and decision-rights catalog for firewall rules, DNS zones/records, routing policies, peering, VRFs, and cloud networking.
+- Design ownership records in a configuration management system / *source of truth*.
+- Establish workflows for change management, rollback, monitoring, incident handling, and periodic privilege/exception reviews.
+- Identify dependencies across DNS, routing, NAT, firewalls, VPN, and the zero trust model to prevent errors during cross-team handoffs.
 
-## 1. Ownership là trách nhiệm đối với quyết định và kết quả
+## 1. Ownership Is Accountability for Decisions and Outcomes
 
-Phải phân biệt **sở hữu nghiệp vụ**, **sở hữu chính sách**, **vận hành kỹ thuật** và **quyền thao tác**. Một nhóm có quyền SSH vào firewall không có nghĩa nhóm đó được tự quyết mọi ngoại lệ bảo mật. Một nhóm quản lý bản ghi DNS cũng không mặc nhiên sở hữu ứng dụng mà tên miền trỏ đến.
+**Business ownership**, **policy ownership**, **technical operations**, and **operational access** must be kept distinct. The fact that a team has SSH access to a firewall does not mean that team can unilaterally approve every security exception. Likewise, a team managing DNS records does not automatically own the applications to which those domain names point.
 
-| Vai trò | Câu hỏi cần trả lời | Trách nhiệm ví dụ |
+| Role | Question to Answer | Example Responsibilities |
 | --- | --- | --- |
-| **Service owner / business owner** | Dịch vụ này phục vụ ai, mục đích gì, chấp nhận rủi ro và gián đoạn ra sao? | Xác nhận endpoint thanh toán là cần thiết, phê duyệt thời gian thay đổi nghiệp vụ. |
-| **Policy owner** | Quy tắc nào được phép, nguyên tắc nào phải tuân thủ, ngoại lệ nào có thể chấp nhận? | Security architect hoặc network security owner duyệt chính sách phân đoạn và egress. |
-| **Technical owner / platform owner** | Nền tảng, cấu hình chuẩn và vòng đời công nghệ do ai duy trì? | Network team quản lý thiết bị firewall/router; DNS team quản lý authoritative resolver. |
-| **Operator / implementer** | Ai thực thi thao tác cụ thể, đối chiếu và ghi log? | Kỹ sư on-call cập nhật rule hoặc DNS record theo change đã duyệt. |
-| **Accountable owner** | Ai chịu trách nhiệm cuối cùng cho kết quả ở một phạm vi quyết định? | Chủ firewall service chịu trách nhiệm tính sẵn sàng; chủ chính sách chịu trách nhiệm tiêu chí cho phép. |
-| **Incident commander / duty lead** | Khi sự cố vượt nhiều nhóm, ai điều phối, phân ưu tiên và quyết định escalation? | Trưởng ca sự cố phối hợp DNS, network, SOC và application team. |
-| **Auditor / reviewer** | Ai xác nhận thông tin, quyền và bằng chứng vẫn phù hợp? | Reviewer độc lập kiểm tra rule hết hạn, audit log và kết quả retest. |
+| **Service owner / business owner** | Who does this service serve, what is its purpose, and what level of risk and disruption is acceptable? | Confirming that a payment endpoint is required; approving the business change window. |
+| **Policy owner** | Which rules are permitted, which principles must be complied with, and which exceptions can be accepted? | A security architect or network security owner approving segmentation and egress policies. |
+| **Technical owner / platform owner** | Who maintains the platform, baseline configuration, and technology lifecycle? | The network team managing firewall/router appliances; the DNS team managing authoritative resolvers. |
+| **Operator / implementer** | Who executes the specific action, performs verification, and records logs? | An on-call engineer updating a rule or DNS record under an approved change. |
+| **Accountable owner** | Who bears final accountability for outcomes within a specific decision scope? | The firewall service owner is accountable for availability; the policy owner is accountable for allow criteria. |
+| **Incident commander / duty lead** | When an incident spans multiple teams, who coordinates, prioritizes, and decides escalation? | The incident duty lead coordinating DNS, network, SOC, and application teams. |
+| **Auditor / reviewer** | Who confirms that records, permissions, and evidence remain appropriate? | An independent reviewer checking expired rules, audit logs, and retest results. |
 
-Một người hoặc một nhóm có thể giữ nhiều vai trò ở tổ chức nhỏ. Tuy nhiên, **quyền phê duyệt ngoại lệ và quyền tự thực thi** nên được tách khi có thể; nếu không tách được thì cần kiểm soát bù như phê duyệt trước, log bất biến và rà soát sau thay đổi.
+One person or one team may hold multiple roles in a small organization. However, **the authority to approve exceptions and the ability to self-execute** should be separated whenever possible; where separation is not feasible, compensating controls such as prior approval, immutable logs, and post-change review are required.
 
-### 1.1. Ba tầng ownership cần ghi riêng
+### 1.1. Three Layers of Ownership to Record Separately
 
-1. **Service ownership:** trách nhiệm về khả dụng, mục tiêu dịch vụ và kế hoạch duy trì. Ví dụ DNS nội bộ cần có service owner chịu trách nhiệm resolver hoạt động và kế hoạch dự phòng.
-2. **Configuration/policy ownership:** trách nhiệm về nội dung chính sách. Ví dụ firewall rule `FW-R-104` cần nêu nguồn, đích, rủi ro, người yêu cầu và người phê duyệt.
-3. **Operational ownership:** trách nhiệm về lịch trực, phát hiện, thay đổi, khôi phục, bảo trì và xử lý cảnh báo trong ca cụ thể.
+1. **Service ownership:** accountability for availability, service objectives, and maintenance planning. For example, internal DNS needs a service owner accountable for resolver operation and redundancy planning.
+2. **Configuration/policy ownership:** accountability for the substance of a policy. For example, firewall rule `FW-R-104` must state the source, destination, risk, requester, and approver.
+3. **Operational ownership:** accountability for on-call schedules, detection, changes, recovery, maintenance, and alert handling during a given shift.
 
-Thiếu một tầng gây lỗi khác nhau: cấu hình “mồ côi” không ai rà soát, máy chủ có người quản trị nhưng không có người quyết định chính sách, hoặc dịch vụ có chủ nhưng không có đầu mối trực khi sự cố xảy ra.
+Missing any layer causes distinct failures: “orphaned” configurations with no one reviewing them, servers with an administrator but no policy decision-maker, or a service with a business owner but no on-call contact when an incident strikes.
 
-### 1.2. Tài sản nào cần owner?
+### 1.2. Which Assets Need an Owner?
 
-Không chỉ phần cứng cần owner. Một router có thể có owner nền tảng, trong khi **route policy**, **BGP peer**, **VRF**, **tunnel VPN**, **prefix được quảng bá** hoặc **peering cloud** có các chủ chính sách riêng.
+Not only hardware needs an owner. A single router may have a platform owner, while **route policies**, **BGP peers**, **VRFs**, **VPN tunnels**, **advertised prefixes**, or **cloud peering** have separate policy owners.
 
-| Nhóm | Đối tượng ownership | Trách nhiệm cần gắn |
+| Domain | Ownership Objects | Responsibilities to Assign |
 | --- | --- | --- |
-| Firewall | Device/cluster, zone, policy, NAT, object, certificate, rule exception | Duy trì cấu hình, phê duyệt luồng, log, hết hạn rule và rollback. |
-| DNS | Authoritative zone, record, resolver, forwarder, DNSSEC key/DS, delegation | Quyền với zone, độ chính xác bản ghi, phân giải và vòng đời khóa. |
-| Routing | Router, VRF, route table, prefix, BGP peer/policy, IGP adjacency, static route, cloud route | Khả năng reachability, tính đúng đắn đường đi, chống route leak và hội tụ. |
-| Liên kết đa lớp | VPN pool, load balancer, proxy, NAT gateway, cloud endpoint | Khớp giữa danh tính dịch vụ, IP, route, firewall và thực thi bảo mật. |
+| Firewall | Device/cluster, zone, policy, NAT, object, certificate, rule exception | Maintaining configuration, flow approval, logging, rule expiration, and rollback. |
+| DNS | Authoritative zone, record, resolver, forwarder, DNSSEC key/DS, delegation | Zone authority, record accuracy, resolution, and key lifecycle. |
+| Routing | Router, VRF, route table, prefix, BGP peer/policy, IGP adjacency, static route, cloud route | Reachability, path correctness, route leak prevention, and convergence. |
+| Multi-layer integration | VPN pool, load balancer, proxy, NAT gateway, cloud endpoint | Alignment across service identity, IP, route, firewall, and security enforcement. |
 
-## 2. Các ranh giới trách nhiệm: không nhầm thiết bị với chính sách
+## 2. Responsibility Boundaries: Do Not Confuse Devices with Policies
 
-Đối tượng vật lý có thể do network team quản lý, nhưng chính sách gắn với dịch vụ lại thuộc nhiều nhóm.
+Physical or virtual appliances may be managed by the network team, whereas policies tied to a service span multiple teams.
 
 ```mermaid
 flowchart LR
-    A["Application / Service owner"] -->|Nhu cầu luồng, hostname, SLA| C["Change / Service record"]
-    B["Security policy owner"] -->|Điều kiện cho phép, tiêu chí kiểm soát| C
-    C -->|Yêu cầu đã duyệt| N["Network / DNS / Cloud operators"]
+    A["Application / Service owner"] -->|Flow requirements, hostname, SLA| C["Change / Service record"]
+    B["Security policy owner"] -->|Allow conditions, control criteria| C
+    C -->|Approved request| N["Network / DNS / Cloud operators"]
     N --> F["Firewall & NAT"]
     N --> D["DNS authoritative / resolver"]
     N --> R["Routing / VPN / VRF"]
@@ -68,73 +68,73 @@ flowchart LR
     O -->|Incident / lifecycle feedback| A
 ```
 
-Sơ đồ là mô hình trách nhiệm logic, không biểu diễn quyền cấu hình chéo giữa nhóm. Thay đổi có thể được thực hiện qua Infrastructure as Code, API hoặc giao diện thiết bị; quy trình vẫn phải xác định owner và kiểm chứng.
+This diagram is a logical responsibility model, not a representation of cross-team configuration permissions. Changes may be executed via Infrastructure as Code, APIs, or device interfaces; the workflow must still identify the owner and verify the outcome.
 
-**Câu hỏi kiểm tra độ rõ:** Nếu firewall rule `R-104` bị nghi là quá rộng, ai có quyền quyết định thu hẹp? Ai có quyền áp dụng? Ai xác nhận ứng dụng vẫn hoạt động? Ai xử lý sự cố do thay đổi? Nếu thiếu bất kỳ câu trả lời nào, ownership chưa đầy đủ.
+**Clarity check:** If firewall rule `R-104` is suspected of being overly broad, who has the authority to decide to narrow it? Who has permission to apply it? Who confirms that the application still works? Who handles an incident caused by the change? If any of these answers is missing, ownership is incomplete.
 
-## 3. Ma trận RACI và quyền quyết định
+## 3. RACI Matrix and Decision Rights
 
-RACI mô tả vai trò trong một hoạt động:
+RACI describes roles in an activity:
 
-- **R — Responsible:** người/nhóm thực hiện công việc.
-- **A — Accountable:** đầu mối chịu trách nhiệm cuối cùng cho việc hoàn tất và kết quả quyết định.
-- **C — Consulted:** người/nhóm phải được hỏi ý kiến trước quyết định.
-- **I — Informed:** người/nhóm cần được cập nhật kết quả.
+- **R — Responsible:** the person/team executing the work.
+- **A — Accountable:** the single focal point ultimately accountable for completion and decision outcomes.
+- **C — Consulted:** the person/team that must be consulted before a decision is made.
+- **I — Informed:** the person/team that must be updated on the outcome.
 
-Với từng hàng của ma trận, nên xác định **một đầu mối A** rõ ràng để tránh tình trạng không ai chịu trách nhiệm cuối cùng. Người A có thể giao việc cho R nhưng trách nhiệm giải trình không biến mất.
+For each row of the matrix, **one clear A** should be designated to avoid a situation where no one is ultimately accountable. The A role may delegate execution to R, but accountability does not disappear.
 
-Ma trận dưới đây là **ví dụ để tham khảo**, cần điều chỉnh theo cơ cấu và quyền phê duyệt của tổ chức.
+The matrix below is a **reference example** and must be adapted to the organization's structure and approval authorities.
 
-| Hoạt động | Chủ dịch vụ (APP) | Security (SEC) | Network (NET) | DNS team (DNS) | SOC/NOC |
+| Activity | Service Owner (APP) | Security (SEC) | Network (NET) | DNS Team (DNS) | SOC/NOC |
 | --- | --- | --- | --- | --- | --- |
-| Định nghĩa nhu cầu kết nối mới | **A/R** | C | C | C (nếu cần tên miền) | I |
-| Phê duyệt ngoại lệ phân đoạn/firewall | C | **A/R** | C | I | I |
-| Áp dụng firewall rule đã duyệt | I | C | **A/R** | I | I |
-| Phê duyệt nội dung record của ứng dụng | **A/R** | C nếu nhạy cảm | C | C | I |
-| Áp dụng thay đổi record DNS | C | I | C nếu đổi route/NAT | **A/R** | I |
-| Định nghĩa route/peering trong phạm vi network | C | C | **A/R** | C nếu tác động DNS | I |
-| Giám sát và phát hiện bất thường chung | I | C | C | C | **A/R** |
-| Điều phối sự cố đa hệ thống | C | C | C | C | **A/R** theo quy trình incident |
-| Xác nhận ứng dụng vận hành sau thay đổi | **A/R** | I | C | C | I |
+| Define a new connectivity requirement | **A/R** | C | C | C (if a domain name is needed) | I |
+| Approve segmentation/firewall exception | C | **A/R** | C | I | I |
+| Apply an approved firewall rule | I | C | **A/R** | I | I |
+| Approve application DNS record content | **A/R** | C if sensitive | C | C | I |
+| Apply a DNS record change | C | I | C if route/NAT changes | **A/R** | I |
+| Define routes/peering within network scope | C | C | **A/R** | C if DNS is impacted | I |
+| General monitoring and anomaly detection | I | C | C | C | **A/R** |
+| Coordinate a multi-system incident | C | C | C | C | **A/R** per incident procedure |
+| Confirm application operation after change | **A/R** | I | C | C | I |
 
-Trong thực tế, **A của phát hành route** có thể nằm ở kiến trúc mạng, còn **A của rủi ro khi mở egress** nằm ở security; do đó cần chia hoạt động đủ nhỏ, tránh gộp những quyết định khác nhau vào một hàng.
+In practice, **A for route publication** may sit with network architecture, while **A for egress exposure risk** sits with security; therefore, activities should be broken down granularly enough to avoid merging distinct decisions into a single row.
 
-RACI **không thay thế** ACL, RBAC, MFA hoặc phê duyệt thực thi. Một kỹ sư có role `network-admin` có thể thao tác cấu hình nhưng vẫn cần change record và approval cho thay đổi thuộc diện kiểm soát.
+RACI **does not replace** ACLs, RBAC, MFA, or execution approvals. An engineer with a `network-admin` role may be able to modify configurations technically, yet still requires a change record and approval for controlled changes.
 
-### 3.1. Decision rights và escalation
+### 3.1. Decision Rights and Escalation
 
-Ngoài RACI, mỗi nhóm nên công bố quyền ra quyết định:
+In addition to RACI, each team should publish its decision rights:
 
-| Quyết định | Người có quyền | Khi có bất đồng |
+| Decision | Authorized Party | When Disagreement Arises |
 | --- | --- | --- |
-| Mở luồng từ guest sang management | Chủ chính sách an ninh trong phạm vi thẩm quyền; ngoại lệ cần phê duyệt riêng | Escalate qua risk owner; không mở trước rồi xin sau. |
-| Chuyển bản ghi DNS của ứng dụng sang endpoint khác | Chủ ứng dụng phê duyệt nội dung; DNS operator kiểm tra điều kiện kỹ thuật | Escalate theo change owner và business owner. |
-| Quảng bá một prefix BGP ra ngoài tổ chức | Chủ routing policy và chủ prefix/cổng kết nối được xác nhận | Escalate tới network architecture và đơn vị vận hành upstream. |
-| Tạm thời chặn luồng khi có sự cố đang diễn ra | Vai trò incident/security on-call được ủy quyền theo runbook | Ghi lại quyết định, thời hạn và kiểm tra hậu kiểm. |
-| Chấp nhận rủi ro còn lại sau kiểm thử | Risk owner có thẩm quyền | Lưu risk acceptance và ngày rà soát; không coi là cấu hình đã sửa. |
+| Open a flow from guest to management | Security policy owner within delegated authority; exceptions require separate approval | Escalate through the risk owner; never open first and seek approval afterward. |
+| Point an application DNS record to a different endpoint | Application owner approves content; DNS operator checks technical prerequisites | Escalate via the change owner and business owner. |
+| Advertise a BGP prefix outside the organization | Confirmed routing policy owner and prefix/interconnect owner | Escalate to network architecture and the upstream operations team. |
+| Temporarily block a flow during an active incident | Authorized incident/security on-call role per runbook | Record the decision, expiration, and post-incident review. |
+| Accept residual risk after testing | Authorized risk owner | Record risk acceptance and review date; do not treat it as a remediated configuration. |
 
-## 4. Source of Truth và danh mục ownership
+## 4. Source of Truth and Ownership Catalog
 
-**Source of Truth (SoT)** là nơi lưu dữ liệu có thẩm quyền về đối tượng mạng và quan hệ giữa chúng. Có thể dùng CMDB/IPAM, Git repository cho cấu hình khai báo, hệ thống change management và inventory cloud. Điều quan trọng là **xác định trường nào được quản lý ở hệ thống nào** và cách đồng bộ; không nên duy trì ba danh sách owner mâu thuẫn mà không có nguồn ưu tiên.
+A **Source of Truth (SoT)** is the authoritative store of network objects and their relationships. It may combine a CMDB/IPAM, a Git repository for declarative configurations, a change management system, and cloud inventory. What matters is **defining which fields are managed in which system** and how they synchronize; never maintain three conflicting owner lists with no precedence rule.
 
-### 4.1. Trường dữ liệu tối thiểu
+### 4.1. Minimum Data Fields
 
-| Thuộc tính | Ý nghĩa |
+| Attribute | Meaning |
 | --- | --- |
-| `object_id`, `object_type` | ID ổn định cho rule/zone/record/route/peer, không chỉ tên hiển thị. |
-| `service_id`, `environment` | Dịch vụ, team và môi trường chịu ảnh hưởng; ví dụ production hoặc staging. |
-| `technical_owner`, `policy_owner`, `accountable_owner` | Phân biệt bên vận hành, bên đặt quy tắc và bên chịu trách nhiệm cuối cùng. |
-| `on_call_group`, `escalation_contact` | Điểm liên hệ trực 24/7 nếu dịch vụ cần; không dùng email một cá nhân đã nghỉ việc. |
-| `asset_scope` | Thiết bị, zone, VRF, VPC/VNet, subnet, hostname hoặc interface gắn với đối tượng. |
-| `business_justification` | Lý do nghiệp vụ, mức quan trọng và nguồn phê duyệt. |
-| `change_id`, `policy_version`, `last_verified_at` | Truy nguyên ai phê duyệt, cấu hình nào và lần xác minh cuối. |
-| `expiry_at`, `review_due_at` | Thời hạn exception/rule tạm và mốc review; phân biệt `null` thật với giá trị quên điền. |
-| `dependencies`, `rollback_ref` | Các thành phần liên quan và cách trở về trạng thái an toàn. |
-| `audit_evidence_refs` | Log hoặc tài liệu đối chiếu với bản ghi SoT. |
+| `object_id`, `object_type` | Stable ID for the rule/zone/record/route/peer, not just a display name. |
+| `service_id`, `environment` | Affected service, team, and environment; for example, production or staging. |
+| `technical_owner`, `policy_owner`, `accountable_owner` | Distinguishes the operator, the rule setter, and the finally accountable party. |
+| `on_call_group`, `escalation_contact` | 24/7 on-call contact point if the service requires it; never use the email of an individual who has left. |
+| `asset_scope` | Device, zone, VRF, VPC/VNet, subnet, hostname, or interface bound to the object. |
+| `business_justification` | Business rationale, criticality level, and approval source. |
+| `change_id`, `policy_version`, `last_verified_at` | Traceability for who approved, which configuration, and the last verification timestamp. |
+| `expiry_at`, `review_due_at` | Expiration for temporary exceptions/rules and review milestone; distinguish a genuine `null` from a forgotten field. |
+| `dependencies`, `rollback_ref` | Related components and how to return to a safe state. |
+| `audit_evidence_refs` | Logs or documents reconciled against the SoT record. |
 
-### 4.2. Mẫu ownership record trung lập hệ thống
+### 4.2. Vendor-Neutral Ownership Record Template
 
-Ví dụ YAML dưới đây là **mô hình dữ liệu**, không phải cấu hình áp dụng trực tiếp cho firewall, DNS hay router.
+The YAML example below is a **data model**, not a configuration to apply directly to a firewall, DNS server, or router.
 
 ```yaml
 object_id: "FW-R-104"
@@ -170,137 +170,137 @@ verification:
 rollback_ref: "RUNBOOK-FW-ROLLBACK-104"
 ```
 
-Các ID, nhóm và thời điểm đều là ví dụ. Một record thực phải được xác nhận với người quản lý chính thức; không nên coi `payments-team` trong bản mẫu là owner của một hạ tầng thật.
+The IDs, teams, and timestamps are illustrative examples. A real record must be confirmed with the official owner; `payments-team` in this sample must not be treated as the owner of any real infrastructure.
 
-### 4.3. Kiểm soát chất lượng SoT
+### 4.3. SoT Quality Controls
 
-- Cấm tạo rule hoặc route “vĩnh viễn” mà không có owner và lý do; trường hợp emergency cần được bổ sung metadata sau sự kiện theo quy trình.
-- Phát hiện **orphan objects**: owner không còn tồn tại, nhóm bị giải tán, dịch vụ đã ngừng nhưng rule/record/route còn hiệu lực.
-- So sánh trạng thái **desired** (Git/CMDB/change) với **observed** (running config/API/export thực) để phát hiện drift.
-- Tạo liên kết giữa ticket thay đổi, rule ID, record DNS, route và bằng chứng nghiệm thu.
-- Gán chủ sở hữu theo nhóm/role để duy trì sau khi nhân sự thay đổi; vẫn lưu danh tính người thao tác trong audit log.
-- Phân quyền đọc/ghi SoT; che secret và không đặt credential trong phần metadata.
+- Prohibit creating “permanent” rules or routes without an owner and justification; emergency cases must have metadata backfilled post-event per procedure.
+- Detect **orphan objects**: owners that no longer exist, disbanded teams, or decommissioned services whose rules/records/routes remain active.
+- Compare **desired** state (Git/CMDB/change) against **observed** state (running config/API/actual export) to detect drift.
+- Maintain links across change tickets, rule IDs, DNS records, routes, and acceptance evidence.
+- Assign ownership to groups/roles so accountability survives staff turnover; still record individual actor identities in audit logs.
+- Enforce read/write access controls on the SoT; mask secrets and never store credentials inside metadata fields.
 
-## 5. Ownership của firewall: từ rule tới vòng đời ngoại lệ
+## 5. Firewall Ownership: From Rules to Exception Lifecycles
 
-Firewall quản lý cả **luồng được phép** lẫn **ranh giới tin cậy**. Ownership cần tồn tại ở cấp **chính sách** và **từng rule quan trọng**, không chỉ cấp thiết bị.
+Firewalls govern both **permitted flows** and **trust boundaries**. Ownership must exist at the **policy** level and at the **critical individual rule** level, not solely at the appliance level.
 
-### 5.1. Trách nhiệm điển hình
+### 5.1. Typical Responsibilities
 
-| Đối tượng | Chủ quyết định | Chủ triển khai/giám sát |
+| Object | Decision Owner | Implementation / Monitoring Owner |
 | --- | --- | --- |
-| Baseline segmentation, default deny | Security policy owner; chủ rủi ro với ngoại lệ | Firewall platform team áp dụng; SOC/NOC giám sát. |
-| Rule cho ứng dụng | Service owner xác nhận nhu cầu; security duyệt chính sách | Network operator triển khai, ứng dụng xác minh kết nối. |
-| Egress allowlist | Chủ ứng dụng yêu cầu đích; security đánh giá danh sách đích | Firewall/proxy owner thực thi; SOC giám sát traffic ngoài dự kiến. |
-| NAT/VIP/load balancer relation | Chủ service và network architecture xác nhận mô hình | Network/load balancer operator kiểm tra mapping và route. |
-| Rule tạm, emergency override | Đầu mối incident được ủy quyền và policy owner theo RoE | On-call triển khai, ghi hạn và tự động/định kỳ rà soát. |
-| Firmware, HA, backup firewall | Technical owner của nền tảng | Network platform, SOC và change manager phối hợp. |
+| Baseline segmentation, default deny | Security policy owner; risk owner for exceptions | Firewall platform team applies; SOC/NOC monitors. |
+| Application-specific rules | Service owner confirms need; security approves policy | Network operator implements; application team verifies connectivity. |
+| Egress allowlist | Application owner requests destinations; security evaluates destination list | Firewall/proxy owner enforces; SOC monitors unexpected traffic. |
+| NAT/VIP/load balancer relations | Service owner and network architecture confirm model | Network/load balancer operator verifies mapping and routing. |
+| Temporary rules, emergency overrides | Authorized incident lead and policy owner per RoE | On-call implements, sets expiration, and reviews automatically/periodically. |
+| Firmware, HA, firewall backups | Platform technical owner | Network platform, SOC, and change manager coordinate. |
 
-**Ví dụ:** rule `APP → DB:5432` có thể do security duyệt nhưng chủ DB phải xác nhận đó là dịch vụ thực sự cần kết nối. Người thao tác firewall phải kiểm tra đúng subnet, cổng, hướng và thứ tự rule; một approval không thay thế kiểm tra kỹ thuật.
+**Example:** A rule `APP → DB:5432` may be approved by security, yet the DB owner must confirm that the service genuinely requires that connection. The firewall operator must verify the exact subnet, port, direction, and rule order; an approval does not substitute for technical verification.
 
-### 5.2. Các trường cần xem khi review một rule
+### 5.2. Fields to Inspect When Reviewing a Rule
 
-Một rule nên có: `rule_id`, `source`, `destination`, `zone`, `service/protocol/port`, `action`, `logging`, `owner`, `justification`, `ticket`, `created_at`, `last_hit` khi có dữ liệu, `review_due` và `expiry_at` với rule tạm.
+A rule should carry: `rule_id`, `source`, `destination`, `zone`, `service/protocol/port`, `action`, `logging`, `owner`, `justification`, `ticket`, `created_at`, `last_hit` when available, `review_due`, and `expiry_at` for temporary rules.
 
-Không nên tự động xóa rule chỉ vì `last_hit=0`. Một rule DR có thể chỉ sử dụng khi failover; log hit counter có thể bị reset sau reboot/upgrade hoặc không ghi đầy đủ. Cần kết hợp dependency map, owner confirmation, giám sát và quy trình thay đổi có rollback.
+Do not automatically delete a rule solely because `last_hit=0`. A DR rule may only be used during failover; hit counters may reset after a reboot/upgrade or may not be logged completely. Combine dependency mapping, owner confirmation, monitoring, and change control with rollback.
 
-### 5.3. Quy trình thay đổi firewall
+### 5.3. Firewall Change Workflow
 
-1. Ứng dụng mô tả kết nối: nguồn và đích thực, giao thức, cổng, môi trường, thời gian cần, người sở hữu.
-2. Network security xác định vùng tin cậy, mức quyền tối thiểu, khả năng dùng proxy/identity, các rule liên quan và rủi ro.
-3. Owner có thẩm quyền phê duyệt thay đổi và phương pháp kiểm thử; ngoại lệ tạm phải có hạn.
-4. Operator xác nhận đường đi qua firewall, NAT, định tuyến, IPv4/IPv6, thứ tự rule và cơ chế HA.
-5. Áp dụng qua thay đổi có kiểm soát; lưu diff/cấu hình trước và sau, ID người thực thi, mốc UTC.
-6. Kiểm tra **positive control** cho luồng hợp lệ và **negative control** cho luồng không được cấp quyền; đối chiếu log.
-7. Service owner xác nhận tính khả dụng; policy owner xác nhận kết quả bảo mật; cập nhật SoT, ticket và kế hoạch review.
+1. The application team describes the connection: actual source and destination, protocol, port, environment, required duration, and owner.
+2. Network security determines trust zones, least-privilege scope, whether a proxy/identity control can be used, related rules, and risk.
+3. The authorized owner approves the change and test plan; temporary exceptions must carry an expiration date.
+4. The operator verifies the path through firewalls, NAT, routing, IPv4/IPv6, rule ordering, and HA behavior.
+5. Apply through a controlled change; capture pre/post diffs/configurations, implementer ID, and UTC timestamp.
+6. Run **positive controls** for permitted flows and **negative controls** for unauthorized flows; reconcile logs.
+7. The service owner confirms availability; the policy owner confirms security outcomes; update the SoT, ticket, and review schedule.
 
-## 6. Ownership của DNS: zone, record và resolver
+## 6. DNS Ownership: Zones, Records, and Resolvers
 
-DNS có ít nhất hai nhóm trách nhiệm khác nhau:
+DNS has at least two distinct groups of responsibilities:
 
-- **Authoritative DNS:** phục vụ các bản ghi thuộc zone mà tổ chức kiểm soát; cần quản lý nội dung record, delegation, thay đổi hostname, DNSSEC và lifecycle của tên miền.
-- **Recursive resolver / DNS forwarding:** trả lời truy vấn của client bằng cách truy vấn/caching; cần quản lý truy cập resolver, chính sách lọc DNS, độ khả dụng, logging, DNSSEC validation khi triển khai và kênh upstream.
+- **Authoritative DNS:** serves records for zones under organizational control; requires managing record contents, delegations, hostname changes, DNSSEC, and domain lifecycles.
+- **Recursive resolver / DNS forwarding:** answers client queries via resolution/caching; requires managing resolver access, DNS filtering policies, availability, logging, DNSSEC validation where deployed, and upstream channels.
 
-Cả hai có thể vận hành bởi một team, nhưng quyền quyết định **record này có nên trỏ tới endpoint X?** khác với trách nhiệm **resolver có hoạt động đúng và an toàn?**
+Both may be operated by one team, yet authority to decide **“should this record point to endpoint X?”** differs from accountability for **“is the resolver operating accurately and securely?”**
 
-### 6.1. Phân tách owner của DNS
+### 6.1. Separation of DNS Ownership
 
-| Đối tượng | Quyền quyết định nội dung | Quyền kỹ thuật/vận hành |
+| Object | Content Decision Authority | Technical / Operational Authority |
 | --- | --- | --- |
-| Zone nội bộ `corp.example` | Chủ không gian tên hoặc DNS governance owner | DNS platform team kiểm soát zone, replication và access. |
-| `A/AAAA` của `api.corp.example` | Chủ ứng dụng xác nhận endpoint và mốc chuyển | DNS operator kiểm tra record, TTL, phân giải từ các view. |
-| `CNAME`, `TXT` phục vụ xác thực dịch vụ | Chủ dịch vụ/identity xác nhận mục đích và thời hạn | DNS team triển khai, kiểm tra giới hạn và dọn record hết hạn. |
-| `MX` và các record email-related | Chủ dịch vụ email phê duyệt | DNS team kiểm tra các record liên quan và tác động. |
-| Delegation, `NS`, `DS`, DNSSEC key | Chủ zone/domain và security governance | DNS platform vận hành theo quy trình đổi khóa và kiểm chứng. |
-| Resolver, forwarder, RPZ/DNS filtering | Chủ dịch vụ DNS và policy owner của DNS security | DNS/network operator triển khai, SOC giám sát hành vi bất thường. |
-| Split-horizon DNS | Chủ ứng dụng và chủ kiến trúc mạng xác nhận view | DNS team kiểm tra từ từng vị trí mạng, VPN và cloud. |
+| Internal zone `corp.example` | Namespace owner or DNS governance owner | DNS platform team controls zone, replication, and access. |
+| `A/AAAA` for `api.corp.example` | Application owner confirms endpoint and cutover window | DNS operator verifies record, TTL, and resolution across views. |
+| `CNAME`, `TXT` for service verification | Service/identity owner confirms purpose and duration | DNS team implements, checks limits, and cleans up expired records. |
+| `MX` and email-related records | Email service owner approves | DNS team checks related records and side effects. |
+| Delegation, `NS`, `DS`, DNSSEC keys | Zone/domain owner and security governance | DNS platform operates per key-rollover and verification runbook. |
+| Resolver, forwarder, RPZ/DNS filtering | DNS service owner and DNS security policy owner | DNS/network operator implements; SOC monitors anomalous behavior. |
+| Split-horizon DNS | Application owner and network architecture owner confirm views | DNS team verifies from each network location, VPN, and cloud. |
 
-Các tên miền `*.example` dùng để minh họa, không đại diện tên miền thật.
+Domain names `*.example` are illustrative and do not represent real domains.
 
-### 6.2. Thay đổi DNS phải có điều kiện trước và sau
+### 6.2. DNS Changes Require Pre- and Post-Conditions
 
-Khi đổi `api.corp.example` từ `10.20.30.10` sang `10.20.40.10`:
+When changing `api.corp.example` from `10.20.30.10` to `10.20.40.10`:
 
-1. Chủ ứng dụng xác nhận endpoint mới đang khỏe, chứng chỉ TLS và backend sẵn sàng.
-2. Network team kiểm tra route, NAT, firewall/ACL, VPN hoặc cloud connectivity tới IP mới.
-3. DNS team xác nhận zone/view, TTL và cách thay đổi; nếu muốn hạ TTL để chuyển đổi nhanh hơn, cần thực hiện **trước đủ thời gian cho cache cũ hết hạn**.
-4. Operator thay đổi record có phê duyệt, ghi version, thời gian UTC và log.
-5. Kiểm chứng từ **các resolver/vị trí thực tế** (LAN, VPN, cloud, branch) và cả IPv4/IPv6 khi có.
-6. Chủ ứng dụng kiểm tra thành công của request mới, lỗi và độ trễ; network/SOC kiểm tra flow và cảnh báo.
-7. Chỉ dừng endpoint cũ khi hết phụ thuộc và các điều kiện rollback đã được đánh giá.
+1. The application owner confirms the new endpoint is healthy, TLS certificates are valid, and the backend is ready.
+2. The network team verifies routes, NAT, firewall/ACLs, VPN, or cloud connectivity to the new IP.
+3. The DNS team verifies the zone/view, TTL, and change method; if lowering TTL for faster cutover, this must be done **far enough in advance for old caches to expire**.
+4. The operator updates the approved record, recording the version, UTC timestamp, and logs.
+5. Verify from **actual resolvers/locations** (LAN, VPN, cloud, branch), covering both IPv4 and IPv6 where present.
+6. The application owner checks new request success, errors, and latency; network/SOC monitor flows and alerts.
+7. Only decommission the old endpoint once dependencies are gone and rollback criteria have been evaluated.
 
-**TTL không bảo đảm mọi cache đều cập nhật ngay tại giây kết thúc TTL**: còn ứng dụng tự cache, negative caching, triển khai DNS không tuân thủ hoặc đường proxy. Vì vậy, phải thiết kế khoảng quan sát và fallback thực tế.
+**TTL does not guarantee every cache updates at the exact second TTL expires:** applications may maintain internal caches, negative caching may apply, non-compliant DNS implementations may exist, or proxies may intervene. Therefore, design a realistic observation window and fallback plan.
 
-### 6.3. Rủi ro vận hành DNS mà ownership cần quản lý
+### 6.3. DNS Operational Risks That Ownership Must Manage
 
-- **Record mồ côi:** tên DNS còn trỏ tới tài nguyên đã xóa, tạo nguy cơ lỗi truy cập hoặc takeover trong những trường hợp dịch vụ có thể được bên khác đăng ký lại.
-- **Sai quyền cập nhật:** quá nhiều nhóm có quyền sửa cả zone, khiến một thao tác gây ảnh hưởng nhiều ứng dụng; cần RBAC ở mức phù hợp, quy trình review và nhật ký.
-- **Split-horizon/view:** một hostname trả kết quả khác nhau giữa LAN/VPN/Internet; test từ một resolver chưa đại diện cho tất cả client.
-- **DNSSEC:** thay đổi key, DS, delegation hoặc thuật toán sai thứ tự có thể làm resolver có xác thực từ chối dữ liệu hợp lệ; cần runbook rollover, kiểm thử và phương án khôi phục.
-- **Upstream và filtering:** DNS trả lời được chưa chứng minh kết nối ứng dụng thành công; firewall/proxy/routing có thể chặn endpoint được phân giải.
-- **Đăng ký tên miền:** renewal, registrar lock, MFA, quyền quản trị registrar và contact khôi phục cần có owner riêng; domain hết hạn có thể tạo sự cố dù authoritative server vẫn khỏe.
+- **Orphaned records:** DNS names still pointing to decommissioned resources, creating access failures or takeover risks where a service could be re-registered by another party.
+- **Overbroad update permissions:** too many teams holding write access to an entire zone, allowing a single mistake to affect multiple applications; enforce granular RBAC, review workflows, and audit logs.
+- **Split-horizon/views:** a hostname returning different results across LAN/VPN/Internet; testing from a single resolver does not represent all clients.
+- **DNSSEC:** modifying keys, DS records, delegations, or algorithms out of order can cause validating resolvers to reject legitimate data; maintain rollover runbooks, testing, and recovery procedures.
+- **Upstream and filtering:** successful DNS resolution does not prove application connectivity succeeds; firewalls, proxies, or routing may block the resolved endpoint.
+- **Domain registration:** renewals, registrar locks, MFA, registrar admin permissions, and recovery contacts need explicit owners; an expired domain can cause an outage even when authoritative servers remain healthy.
 
-## 7. Ownership của routing: địa chỉ đến được và đường đi an toàn
+## 7. Routing Ownership: Reachability and Safe Paths
 
-Routing là **control plane** quyết định đường chuyển tiếp; chính sách định tuyến cùng bảng FIB thực tế ảnh hưởng trực tiếp tới nơi lưu lượng đi qua, điểm firewall có thể quan sát và khả năng đáp ứng của ứng dụng.
+Routing is the **control plane** determining forwarding paths; routing policies together with the actual FIB directly influence where traffic flows, which firewalls can inspect it, and application responsiveness.
 
-Một thay đổi route có thể vô tình đưa traffic đi qua đường không có kiểm soát mong muốn, tạo **asymmetric routing**, blackhole, route leak hoặc vòng lặp. Quyền vận hành router phải gắn với ownership của prefix, VRF, peering và chính sách quảng bá/nhập route.
+A route change can inadvertently send traffic along a path lacking intended controls, creating **asymmetric routing**, blackholes, route leaks, or loops. Router operational privileges must be tied to ownership of prefixes, VRFs, peering, and route import/export policies.
 
-### 7.1. Các đối tượng cần chủ sở hữu
+### 7.1. Objects Requiring an Owner
 
-| Đối tượng | Ai cần chịu trách nhiệm | Cần xác nhận |
+| Object | Who Must Be Accountable | What Must Be Confirmed |
 | --- | --- | --- |
-| Static route / default route | Chủ mạng/site hoặc cloud network owner | Mục tiêu, next-hop, reachability, HA và rollback. |
-| IGP (OSPF/IS-IS) policy/adjacency | Chủ routing domain | Authentication khi hỗ trợ, neighbor, tổng hợp route, convergence và phạm vi phát tán. |
-| BGP peering | Chủ edge/upstream hoặc cloud connectivity | Neighbor, ASN, import/export policy, prefix filter, max-prefix và cách xử lý sự cố. |
-| Prefix public/quảng bá BGP | Chủ tài nguyên địa chỉ và routing policy | Quyền quảng bá, IRR/RPKI/ROA khi áp dụng, lọc prefix và kiểm soát route leak. |
-| VRF / route leaking | Network architecture và security policy owner | Ranh giới tin cậy; luồng được phép qua VRF và firewall tương ứng. |
-| VPN / SD-WAN route | Chủ kết nối VPN/SD-WAN và service owner | Split/full tunnel, đường dự phòng, route propagation, tính nhất quán với ACL. |
-| Cloud route table/peering/transit gateway | Chủ cloud network và app/team dùng subnet | Region/account, security group/firewall, route propagation và đường egress. |
+| Static route / default route | Network/site owner or cloud network owner | Target, next-hop, reachability, HA, and rollback. |
+| IGP (OSPF/IS-IS) policy/adjacency | Routing domain owner | Authentication where supported, neighbors, route summarization, convergence, and propagation scope. |
+| BGP peering | Edge/upstream or cloud connectivity owner | Neighbor, ASN, import/export policy, prefix filters, max-prefix, and incident handling. |
+| Public / BGP-advertised prefix | Address resource owner and routing policy owner | Advertisement authority, IRR/RPKI/ROA where applicable, prefix filtering, and route leak controls. |
+| VRF / route leaking | Network architecture and security policy owner | Trust boundaries; flows permitted across VRFs and corresponding firewalls. |
+| VPN / SD-WAN routes | VPN/SD-WAN connectivity owner and service owner | Split/full tunnel, backup paths, route propagation, and consistency with ACLs. |
+| Cloud route table / peering / transit gateway | Cloud network owner and subnet-using app/team | Region/account, security groups/firewalls, route propagation, and egress paths. |
 
-**BGP không tự bảo đảm an toàn đường đi.** Các kiểm soát như prefix filters, RPKI origin validation (nếu phù hợp), giới hạn prefix, nhận diện bất thường, thay đổi có kiểm soát và theo dõi route phải có owner và runbook. ROA sai có thể khiến tuyến hợp lệ bị đánh giá không hợp lệ bởi các mạng thực thi validation; thay đổi cần phối hợp chủ prefix và chủ BGP.
+**BGP does not inherently guarantee path security.** Controls such as prefix filters, RPKI origin validation (where appropriate), prefix limits, anomaly detection, controlled changes, and route monitoring must have owners and runbooks. An incorrect ROA can cause valid routes to be evaluated as invalid by networks enforcing validation; changes require coordination between the prefix owner and the BGP owner.
 
-### 7.2. Checklist trước và sau thay đổi route
+### 7.2. Pre- and Post-Route-Change Checklist
 
-Trước thay đổi:
+Before the change:
 
-- Xác nhận prefix/VRF, chủ đích, đường hiện tại, chính sách firewall/ACL đang dựa trên route nào.
-- Phân tích ảnh hưởng tới DNS resolver, NAT gateway, IDS/IPS sensor, VPN và các nhánh/cloud liên quan.
-- Kiểm tra điều kiện BGP/IGP adjacency, import/export, tóm tắt prefix, mức ưu tiên và đường dự phòng.
-- Có baseline về connectivity, latency, packet loss, route table và đường đi; không chỉ dựa vào “neighbor up”.
-- Chuẩn bị rollback, người trực site/ISP/cloud và khung giờ giám sát.
+- Confirm the prefix/VRF, target, current path, and which firewall/ACL policies depend on the route.
+- Analyze impacts on DNS resolvers, NAT gateways, IDS/IPS sensors, VPNs, and connected branches/clouds.
+- Verify BGP/IGP adjacency prerequisites, import/export rules, prefix summarization, preferences, and backup paths.
+- Capture a baseline of connectivity, latency, packet loss, route tables, and forwarding paths; do not rely solely on “neighbor up.”
+- Prepare rollback, site/ISP/cloud on-call contacts, and the observation window.
 
-Sau thay đổi:
+After the change:
 
-- Đối chiếu control plane với **forwarding path thực tế**; route có trong bảng điều khiển không tự chứng minh data plane đã chuyển tiếp đúng.
-- Kiểm tra từ nhiều nguồn/đích phù hợp, bao gồm chiều trả lời để phát hiện asymmetric routing.
-- Xác nhận traffic vẫn đi qua điểm kiểm soát firewall/IDS/egress gateway theo thiết kế.
-- Theo dõi route churn, flap, BGP session resets, latency, retransmission, error rate và business transaction.
-- Cập nhật SoT, sơ đồ mạng và evidence; đóng change sau khi service owner xác nhận.
+- Reconcile the control plane against the **actual forwarding path**; a route appearing in the routing table does not by itself prove the data plane is forwarding properly.
+- Test from multiple appropriate sources/destinations, including the return path to detect asymmetric routing.
+- Confirm traffic still traverses firewall/IDS/egress control points as designed.
+- Monitor route churn, flaps, BGP session resets, latency, retransmissions, error rates, and business transactions.
+- Update the SoT, network diagrams, and evidence; close the change only after the service owner confirms.
 
-## 8. Sự phụ thuộc chéo: vì sao không thể bàn giao riêng lẻ
+## 8. Cross-Dependencies: Why Handoffs Cannot Be Isolated
 
-Cùng một luồng ứng dụng phụ thuộc vào **DNS resolution, routing, NAT, firewall policy và trạng thái dịch vụ**. Những chủ sở hữu khác nhau cần chung mô hình luồng để tránh “mỗi lớp đều đúng nhưng dịch vụ vẫn lỗi”.
+A single application flow depends on **DNS resolution, routing, NAT, firewall policy, and service health**. Different owners must share a common flow model to avoid “every layer looks right, yet the service is still broken.”
 
 ```mermaid
 flowchart LR
@@ -315,140 +315,140 @@ flowchart LR
     T -. "App logs" .-> L
 ```
 
-### 8.1. Ma trận phụ thuộc các kiểu thay đổi
+### 8.1. Cross-Layer Change Dependency Matrix
 
-| Thay đổi gốc | Tác động tiềm ẩn tới lớp khác | Ai cần tham gia |
+| Primary Change | Potential Impact on Other Layers | Who Must Participate |
 | --- | --- | --- |
-| DNS record đổi IP | Route, NAT, firewall allowlist theo IP, certificate/TLS, health check | App, DNS, Network, Security, Load Balancer nếu có. |
-| Firewall rule đổi nguồn/đích | VPN pool, NAT mapping, VRF, workload route, DNS resolver egress | Security, Network, App/VPN owner. |
-| Đổi BGP export hoặc default route | Đường ra khác firewall/IDS, NAT source IP đổi, đối tác/ISP lọc nguồn | Routing owner, Security, ISP/Partner, SOC. |
-| VPN split-tunnel thay đổi | DNS nội bộ, phân đoạn, nguồn IP sau NAT, egress security | VPN, DNS, Firewall, End-user/Endpoint security. |
-| Chuyển ứng dụng sang cloud | Private DNS, SG/NACL, cloud route/peering, firewall, IAM | App, Cloud, DNS, Security, Network. |
-| Chuyển DNS resolver/forwarder | Firewall UDP/TCP 53, DoT/DoH, DHCP options, VPN policy, conditional forwarding | DNS, Network, Security, Client/Device team. |
-| HA failover thiết bị mạng | Route reconvergence, session/NAT state, logging, split brain | Network platform, Security, SOC, App owner. |
+| DNS record changes IP | Routing, NAT, IP-based firewall allowlists, TLS/certificates, health checks | App, DNS, Network, Security, Load Balancer if present. |
+| Firewall rule changes source/destination | VPN pools, NAT mappings, VRFs, workload routes, DNS resolver egress | Security, Network, App/VPN owner. |
+| BGP export or default route change | Path shifts away from firewall/IDS, NAT source IP changes, partner/ISP source filtering | Routing owner, Security, ISP/Partner, SOC. |
+| VPN split-tunnel change | Internal DNS, segmentation, post-NAT source IP, egress security | VPN, DNS, Firewall, End-user/Endpoint security. |
+| Application migration to cloud | Private DNS, SG/NACL, cloud routes/peering, firewalls, IAM | App, Cloud, DNS, Security, Network. |
+| DNS resolver/forwarder migration | Firewall UDP/TCP 53, DoT/DoH, DHCP options, VPN policy, conditional forwarding | DNS, Network, Security, Client/Device team. |
+| Network appliance HA failover | Route reconvergence, session/NAT state, logging, split brain | Network platform, Security, SOC, App owner. |
 
-**Quy tắc:** Mỗi change request nên khai báo **đối tượng phụ thuộc** và các bước kiểm tra xuyên lớp. Không được coi phê duyệt thay đổi DNS là sự cho phép mặc định để mở mọi firewall port mới.
+**Rule:** Every change request should declare **dependent objects** and cross-layer verification steps. An approval for a DNS change must never be treated as implicit authorization to open arbitrary new firewall ports.
 
-## 9. Quy trình quản trị thay đổi xuyên firewall, DNS và routing
+## 9. Change Governance Workflow Across Firewall, DNS, and Routing
 
-Một quy trình vận hành an toàn có thể dùng các trạng thái:
+A secure operational workflow can use these states:
 
 ```mermaid
 flowchart TD
-    A["Nhu cầu / Incident / Audit finding"] --> B["Xác minh owner và quyền yêu cầu"]
-    B --> C["Phân tích luồng, dependency, mức rủi ro"]
-    C --> D["Thiết kế cấu hình + phương án rollback + test"]
-    D --> E{"Được phê duyệt theo thẩm quyền?"}
-    E -- "Chưa" --> B
-    E -- "Có" --> F["Pre-change baseline + thông báo on-call"]
-    F --> G["Triển khai có kiểm soát"]
-    G --> H["Kiểm chứng kết nối, an ninh, log"]
-    H --> I{"Đạt tiêu chí?"}
-    I -- "Không" --> J["Dừng / rollback / incident theo runbook"]
-    J --> K["Ghi kết quả và nguyên nhân"]
-    I -- "Có" --> L["Owner xác nhận dịch vụ và policy"]
-    L --> M["Cập nhật SoT, tài liệu, review due"]
+    A["Requirement / Incident / Audit finding"] --> B["Verify owner and request authority"]
+    B --> C["Analyze flow, dependencies, risk level"]
+    C --> D["Design configuration + rollback plan + tests"]
+    D --> E{"Approved by appropriate authority?"}
+    E -- "No" --> B
+    E -- "Yes" --> F["Pre-change baseline + notify on-call"]
+    F --> G["Controlled implementation"]
+    G --> H["Verify connectivity, security, logs"]
+    H --> I{"Criteria met?"}
+    I -- "No" --> J["Halt / rollback / incident per runbook"]
+    J --> K["Record outcome and root cause"]
+    I -- "Yes" --> L["Owners confirm service and policy"]
+    L --> M["Update SoT, documentation, review due"]
     K --> M
 ```
 
-### 9.1. Hợp đồng thay đổi tối thiểu
+### 9.1. Minimum Change Contract
 
-| Trường | Bắt buộc trả lời |
+| Field | Must Answer |
 | --- | --- |
-| Requester và service owner | Ai cần thay đổi, vì sao và ai xác nhận kết quả? |
-| Object ID và current state | Rule/record/route nào, môi trường nào, hiện tại ra sao? |
-| Proposed state | Trạng thái mới cụ thể; bản diff hoặc mô tả đủ để review. |
-| Policy/security approval | Ai duyệt rủi ro và ngoại lệ? Điều kiện/hiệu lực tới khi nào? |
-| Blast radius | Zone, site, tenant, VPN user, ứng dụng, IP và dependency liên quan. |
-| Change window & on-call | Thời điểm UTC, đầu mối, điều kiện dừng và kênh thông báo. |
-| Preflight | Backup/snapshot, trạng thái HA, log, hệ thống health và đường OOB. |
-| Rollback | Điều kiện kích hoạt, người được phép quyết định, thao tác an toàn và tác động trở lại. |
-| Validation | Test case luồng hợp lệ/bị cấm, DNS từ đúng view, routing thực tế và log. |
-| Evidence/closure | ID ticket, thời gian, người thực thi, kết quả, xác nhận của owner và trạng thái cuối. |
+| Requester and service owner | Who needs the change, why, and who confirms the outcome? |
+| Object ID and current state | Which rule/record/route, which environment, and what is its current state? |
+| Proposed state | Exact target state; a diff or description detailed enough to review. |
+| Policy/security approval | Who approved the risk and exceptions? Under what conditions and until when? |
+| Blast radius | Affected zones, sites, tenants, VPN users, applications, IPs, and dependencies. |
+| Change window & on-call | UTC window, contacts, stop conditions, and notification channels. |
+| Preflight | Backups/snapshots, HA status, logs, system health, and OOB paths. |
+| Rollback | Trigger conditions, authorized decision-maker, safe steps, and reverse impact. |
+| Validation | Positive/negative flow test cases, DNS from the right views, actual routing, and logs. |
+| Evidence/closure | Ticket ID, timestamps, implementer, results, owner sign-off, and final status. |
 
-**Change khẩn cấp** được thực hiện theo chính sách emergency change của tổ chức; cần ghi nguyên nhân, người có thẩm quyền, tác động, thời hạn và post-implementation review. Khẩn cấp không có nghĩa mọi thay đổi được miễn trách nhiệm giải trình hoặc ghi log.
+**Emergency changes** follow the organization's emergency change policy; they must record the cause, authorizing party, impact, expiration, and post-implementation review. An emergency does not exempt any change from accountability or logging.
 
-### 9.2. Phân biệt nghiệm thu kỹ thuật và nghiệp vụ
+### 9.2. Distinguishing Technical Acceptance from Business Acceptance
 
-- **NET/DNS platform:** cấu hình được áp dụng đúng, route/record/policy khớp SoT, HA khỏe, telemetry hoạt động.
-- **Security policy owner:** không mở đường ngoài yêu cầu, điểm cưỡng chế đúng, negative control và log kiểm chứng đạt.
-- **Service owner:** người dùng/ứng dụng hoạt động, transaction hợp lệ, SLA/SLO không giảm bất thường.
-- **Incident/change owner:** quyết định cuối, bằng chứng, rollback nếu thất bại và ngày theo dõi lại được ghi nhận.
+- **NET/DNS platform:** configuration applied cleanly, routes/records/policies match the SoT, HA is healthy, and telemetry works.
+- **Security policy owner:** no unrequested paths opened, enforcement point is correct, and negative controls and log checks pass.
+- **Service owner:** users/applications function, valid transactions succeed, and SLA/SLOs show no abnormal degradation.
+- **Incident/change owner:** final decision, evidence, rollback if failed, and follow-up review date are recorded.
 
-Một lệnh cấu hình chạy thành công **không chứng minh** thay đổi đã thành công ở cả bốn góc nhìn.
+A configuration command returning success **does not prove** the change succeeded across all four perspectives.
 
-## 10. Một tình huống phối hợp thực tế (giả lập)
+## 10. A Realistic Coordination Scenario (Simulated)
 
-Dịch vụ `orders-api.corp.example` chạy trong `APP-VRF`, ban đầu trỏ đến `10.20.30.10`. Do nâng cấp hệ thống, nhóm ứng dụng chuyển endpoint sang `10.20.40.10` trong một subnet khác. Các địa chỉ IPv4 ví dụ thuộc dải riêng RFC1918, hostname `.example` chỉ dùng minh họa.
+The `orders-api.corp.example` service runs in `APP-VRF` and initially points to `10.20.30.10`. Due to a platform upgrade, the application team moves the endpoint to `10.20.40.10` in a different subnet. The example IPv4 addresses come from RFC1918 private space, and `.example` hostnames are illustrative only.
 
-### 10.1. Ai làm gì?
+### 10.1. Who Does What?
 
-| Hạng mục | Chủ trách nhiệm | Tiền đề | Bằng chứng nghiệm thu |
+| Item | Accountable / Responsible Owner | Prerequisites | Acceptance Evidence |
 | --- | --- | --- | --- |
-| Phê duyệt endpoint mới | App/service owner | Backend mới hoạt động, TLS và health check hợp lệ | App test/canary kết quả OK. |
-| Route từ `APP-VRF` đến subnet mới | Network routing owner | Next-hop, VRF leaking, path qua firewall đúng thiết kế | Route/forwarding table, kết quả path test. |
-| Rule firewall `APP → API:443` | Security policy owner + firewall operator | Chỉ nguồn/đích cần thiết; không tạo `any-any` | Policy ID, allow/deny logs, negative/positive test. |
-| DNS record `orders-api.corp.example` | DNS team, nội dung do app owner duyệt | Route/firewall/endpoint sẵn sàng, TTL/caching plan | Phân giải từ các DNS view; log thay đổi. |
-| Giám sát trong cửa sổ | NOC/SOC và App on-call | Correlation ID, dashboard, cảnh báo và rollback plan | Metrics request success, firewall deny, DNS errors, route health. |
-| Quyết định hoàn tất | Change owner + app/service owner | Cả kỹ thuật, bảo mật, nghiệp vụ đạt | Change closure và bằng chứng đối chiếu. |
+| Approve new endpoint | App/service owner | New backend healthy, TLS and health checks valid | App test/canary passes. |
+| Route from `APP-VRF` to new subnet | Network routing owner | Next-hop, VRF leaking, path through firewall matches design | Route/forwarding table, path test results. |
+| Firewall rule `APP → API:443` | Security policy owner + firewall operator | Only required sources/destinations; no `any-any` | Policy ID, allow/deny logs, negative/positive tests. |
+| DNS record `orders-api.corp.example` | DNS team, content approved by app owner | Routes/firewall/endpoint ready, TTL/caching plan | Resolution from all DNS views; change logs. |
+| Monitoring during window | NOC/SOC and App on-call | Correlation ID, dashboard, alerts, and rollback plan | Request success metrics, firewall denies, DNS errors, route health. |
+| Completion decision | Change owner + app/service owner | Technical, security, and business checks all pass | Change closure and reconciled evidence. |
 
-### 10.2. Trình tự triển khai tránh gián đoạn
+### 10.2. Cutover Sequence to Prevent Disruption
 
-1. **Chuẩn bị:** App owner kiểm thử backend mới bằng đường có quyền, network team tạo và xác minh route có giới hạn, firewall operator áp dụng rule được phê duyệt, SOC chuẩn bị giám sát.
-2. **Kiểm chứng trước chuyển DNS:** từ client canary được phép, xác minh endpoint mới có thể tiếp cận qua đường đúng firewall/route; kiểm tra TLS theo hostname, logs, audit và deny controls. Không tự sửa DNS hay bỏ qua chứng chỉ để “test nhanh”.
-3. **Chuyển DNS có kiểm soát:** DNS operator cập nhật record qua change; giữ endpoint cũ sẵn sàng trong khoảng cần thiết nếu thiết kế cho phép.
-4. **Quan sát:** test từ LAN/VPN/cloud view liên quan, đối chiếu DNS resolution, route/NAT, firewall session và chỉ số ứng dụng.
-5. **Quyết định:** nếu lỗi vượt ngưỡng đã duyệt, change/incident lead kích hoạt rollback theo runbook; đánh giá cả vấn đề cache DNS và route/firewall trước khi đảo record.
-6. **Kết thúc:** cập nhật record ownership, bản đồ dependency, hướng dẫn trực, review rule cũ và lịch gỡ tài nguyên không cần thiết.
+1. **Preparation:** App owner tests the new backend via an authorized path; network team configures and verifies constrained routes; firewall operator applies the approved rule; SOC readies monitoring.
+2. **Pre-DNS-cutover verification:** from an authorized canary client, confirm the new endpoint is reachable through the intended firewall/route path; verify TLS against the hostname, logs, audit, and deny controls. Do not edit DNS early or bypass certificates for a “quick test.”
+3. **Controlled DNS cutover:** DNS operator updates the record via the change; keep the old endpoint available during the transition window if the architecture permits.
+4. **Observation:** test from relevant LAN/VPN/cloud views; reconcile DNS resolution, routing/NAT, firewall sessions, and application metrics.
+5. **Decision:** if errors exceed approved thresholds, the change/incident lead triggers rollback per runbook; evaluate DNS caching as well as routing/firewall issues before reverting records.
+6. **Closure:** update ownership records, dependency maps, on-call guides, old-rule review items, and schedule decommission of obsolete resources.
 
-### 10.3. Ba cách chẩn đoán sai cần tránh
+### 10.3. Three Hasty Misdiagnoses to Avoid
 
-| Hiện tượng | Suy luận hấp tấp | Bằng chứng cần |
+| Symptom | Hasty Conclusion | Evidence Required |
 | --- | --- | --- |
-| `nslookup` trả IP mới nhưng client timeout | “DNS bị lỗi.” | Kiểm tra route, firewall deny, TLS, ứng dụng và IP nguồn thực. |
-| Router có route tới subnet mới | “Mạng chắc chắn đi được.” | Kiểm tra FIB/forwarding, chiều trả lời, NAT, ACL và health đích. |
-| Firewall có log `ALLOW` | “Ứng dụng thành công.” | Kiểm tra handshake, request/response, TLS cert, log ứng dụng và trải nghiệm người dùng. |
+| `nslookup` returns the new IP, but the client times out | “DNS is broken.” | Check routing, firewall denies, TLS, application health, and actual source IP. |
+| Router has a route to the new subnet | “The network definitely works.” | Check FIB/forwarding, return path, NAT, ACLs, and destination health. |
+| Firewall logs `ALLOW` | “The application succeeded.” | Check handshake, request/response, TLS cert, application logs, and user experience. |
 
-## 11. Incident ownership: ai nhận việc khi mạng gặp sự cố?
+## 11. Incident Ownership: Who Takes Action When the Network Breaks?
 
-Khi lỗi liên quan nhiều lớp, không nên chuyển ticket vòng tròn giữa nhóm DNS, network và security. Một **incident commander / duty lead** chịu trách nhiệm điều phối cho tới khi có giải pháp và chủ sở hữu hành động rõ ràng.
+When an issue spans multiple layers, tickets must not bounce endlessly among DNS, network, and security teams. An **incident commander / duty lead** owns coordination until a resolution and clear action owners are established.
 
-### 11.1. Mẫu quy trình triage
+### 11.1. Triage Workflow Pattern
 
-1. **Phân loại ảnh hưởng:** số dịch vụ/site/user bị tác động, bắt đầu lúc nào, có dấu hiệu tấn công hay chỉ sai lệch vận hành; xác lập độ ưu tiên theo quy định.
-2. **Khoanh thời gian và change:** kiểm tra các thay đổi DNS, firewall, routing, VPN/cloud gần sự kiện; không mặc định thay đổi mới nhất là nguyên nhân.
-3. **Chứng minh điểm nghẽn theo từng lớp:** phân giải tên, route table/data plane, firewall rule/NAT, ứng dụng đích, log IDS/IPS và telemetry.
-4. **Phân công action owner:** mỗi giả thuyết có người kiểm tra và mốc báo cáo; incident lead theo dõi kết quả và quyết định tiếp theo.
-5. **Khôi phục có kiểm soát:** rollback hoặc dùng tuyến/endpoint dự phòng nếu đủ điều kiện; tránh mở rộng quyền mạng vô thời hạn.
-6. **Đối chiếu và đóng sự cố:** chủ dịch vụ xác nhận khôi phục; chủ chính sách xác nhận không để lại ngoại lệ nguy hiểm; có incident timeline và postmortem.
+1. **Classify impact:** number of affected services/sites/users, start time, signs of attack versus operational misconfiguration; set priority per policy.
+2. **Scope timeline and changes:** inspect recent DNS, firewall, routing, and VPN/cloud changes near the event; do not assume the most recent change is the root cause.
+3. **Prove the bottleneck per layer:** name resolution, route table/data plane, firewall rules/NAT, target application, IDS/IPS logs, and telemetry.
+4. **Assign action owners:** each hypothesis gets an investigator and a check-in deadline; the incident lead tracks findings and next steps.
+5. **Controlled recovery:** roll back or fail over to redundant paths/endpoints if criteria are met; avoid granting open-ended broad network access.
+6. **Reconcile and close:** service owner confirms recovery; policy owner confirms no dangerous exceptions remain; complete the incident timeline and postmortem.
 
-### 11.2. Kịch bản và đầu mối chính
+### 11.2. Scenarios and Primary Points of Contact
 
-| Triệu chứng | Owner xử lý đầu tiên | Nhóm phối hợp | Cần xác nhận |
+| Symptom | First-Response Owner | Coordinating Teams | What to Confirm |
 | --- | --- | --- | --- |
-| Tên miền chỉ lỗi khi người dùng kết nối VPN | DNS resolver/view owner | VPN/Network, App | Conditional forwarder, DNS suffix, split DNS, route DNS qua tunnel. |
-| Chỉ một subnet bị chặn ứng dụng | Network/firewall on-call theo vị trí nghi ngờ | App, Security, Routing | Policy match, zone, NAT, route/return path và phiên thực. |
-| BGP peer flap hoặc mất quảng bá prefix | Routing/BGP owner | ISP, Security, NOC | Neighbor state, filter/policy, prefix, route propagation và failover. |
-| Sau cập nhật DNSSEC có SERVFAIL | DNS authoritative/resolver owner | Domain registrar, security DNS | Key/DS chain, validation, thời gian và zone signing. |
-| Firewall HA chuyển node gây lỗi session | Firewall platform owner | Routing/NOC/App/SOC | HA health, state sync, route convergence, NAT và ứng dụng. |
-| Nghi ngờ lưu lượng đi ra bất thường | SOC/incident owner | Firewall, DNS, Proxy, App | Log egress, resolver, process/workload identity và quyền thay đổi khẩn cấp. |
-| Route qua vùng khác bỏ qua sensor | Routing architecture + Security policy | SOC, Firewall operator | Path thực, điểm kiểm soát, route propagation, VRF và audit. |
+| Domain fails only for VPN users | DNS resolver/view owner | VPN/Network, App | Conditional forwarders, DNS suffixes, split DNS, DNS routing over the tunnel. |
+| Only one subnet is blocked from an app | Network/firewall on-call at suspected hop | App, Security, Routing | Policy match, zone, NAT, route/return path, and live sessions. |
+| BGP peer flap or prefix advertisement lost | Routing/BGP owner | ISP, Security, NOC | Neighbor state, filters/policies, prefixes, route propagation, and failover. |
+| SERVFAIL after a DNSSEC update | DNS authoritative/resolver owner | Domain registrar, DNS security | Key/DS chain, validation, timing, and zone signing. |
+| Firewall HA node failover breaks sessions | Firewall platform owner | Routing/NOC/App/SOC | HA health, state sync, route convergence, NAT, and application behavior. |
+| Suspected anomalous outbound traffic | SOC/incident owner | Firewall, DNS, Proxy, App | Egress logs, resolver logs, process/workload identity, and emergency change authority. |
+| Route shifts across another zone bypassing sensors | Routing architecture + Security policy | SOC, Firewall operator | Actual path, enforcement points, route propagation, VRF, and audit logs. |
 
-**Ownership không được gián đoạn bởi lịch làm việc.** Dịch vụ quan trọng cần nhóm trực, backup contact, kênh escalations và cơ chế chuyển giao ca trực. Nếu không có quyền trực tiếp tác động vào thiết bị nhà cung cấp, cần có contract/escalation path để báo sự cố và nhận ETA từ bên cung cấp.
+**Ownership must not pause for business hours.** Critical services require on-call rotations, backup contacts, escalation paths, and shift handoff procedures. Where direct control over a provider's devices does not exist, maintain a contract/escalation path to report incidents and obtain vendor ETAs.
 
-## 12. Runbook và on-call handoff
+## 12. Runbooks and On-Call Handoffs
 
-Runbook phải giúp người trực ca **đủ thông tin để chẩn đoán và khôi phục** mà không phụ thuộc trí nhớ của một cá nhân. Một runbook tốt thường có:
+A runbook must give the on-call engineer **enough information to diagnose and recover** without relying on one individual's memory. A solid runbook typically includes:
 
-- Đối tượng, owner, mức ưu tiên, mô tả chức năng, dependency và liên hệ dự phòng.
-- Sơ đồ ranh giới: zone, VRF/VLAN, IP/prefix, resolver, VPN, peering và những đường dự phòng.
-- Dấu hiệu sức khỏe: metric/alert, dashboard, vị trí log, ngưỡng hành động.
-- Chẩn đoán read-only: kiểm tra DNS theo view, route, policy, NAT, trạng thái HA và log tương quan.
-- Quy trình thực thi/rollback: điều kiện dừng, thẩm quyền, thứ tự khôi phục, cách xác nhận không làm mất an toàn.
-- Các thay đổi đang diễn ra, exception tạm và rủi ro còn lại.
-- Checklist xác minh sau khôi phục, ticket và postmortem.
+- Target object, owner, priority tier, functional description, dependencies, and backup contacts.
+- Boundary diagram: zones, VRFs/VLANs, IPs/prefixes, resolvers, VPNs, peering, and redundant paths.
+- Health signals: metrics/alerts, dashboards, log locations, and action thresholds.
+- Read-only diagnostics: checking DNS per view, routes, policies, NAT, HA state, and correlated logs.
+- Execution/rollback procedures: stop conditions, authority, recovery order, and how to confirm security is preserved.
+- Active changes, temporary exceptions, and residual risks.
+- Post-recovery verification checklist, tickets, and postmortem links.
 
-### 12.1. Mẫu bàn giao giữa hai ca
+### 12.1. Shift Handoff Template
 
 ```text
 Shift handover: Network Security Operations
@@ -478,127 +478,127 @@ Evidence refs: EV-DNS-01, EV-VPN-02, EV-FW-03
 Next update: per incident communications plan
 ```
 
-Tránh ghi password, token, private key hoặc thông tin nhạy cảm vào nội dung handoff. Khi người nhận ca tiếp quản, nên xác nhận đã nhận trách nhiệm và biết kênh escalations.
+Avoid placing passwords, tokens, private keys, or sensitive data in handoff notes. When the incoming on-call engineer assumes duty, they should acknowledge ownership and confirm familiarity with escalation channels.
 
-## 13. Quyền thay đổi, bảo vệ quản trị và audit
+## 13. Change Privileges, Administrative Protection, and Auditing
 
-Ownership trên giấy không ngăn thao tác trái phép. Nền tảng firewall, DNS và router cần áp dụng **AAA/RBAC**, tài khoản cá nhân hoặc danh tính workload, MFA khi phù hợp, logging và giới hạn đường truy cập quản trị.
+Ownership on paper does not prevent unauthorized actions. Firewall, DNS, and router platforms must enforce **AAA/RBAC**, individual accounts or workload identities, MFA where supported, logging, and restricted administrative access paths.
 
-| Lớp | Kiểm soát đề xuất |
+| Layer | Recommended Controls |
 | --- | --- |
-| Management access | Chỉ quản trị qua VRF/VLAN/OOB hoặc bastion được duyệt; SSH/HTTPS an toàn, không dùng Telnet. |
-| Identity / permission | Role đọc/ghi/phê duyệt tách nhau khi khả thi; tài khoản automation có quyền tối thiểu và secret được quản lý. |
-| Change traceability | Mỗi thay đổi liên kết ticket/PR, người phê duyệt, người triển khai, version/diff và thời gian UTC. |
-| High-impact actions | Quản trị DNSSEC/delegation, BGP export, firewall global policy cần review và kiểm soát tương xứng mức ảnh hưởng. |
-| Logging | Gửi log vào hệ thống tập trung, có giám sát tính toàn vẹn, retention và truy cập giới hạn. |
-| Emergency access | Tài khoản break-glass lưu an toàn, điều kiện sử dụng và hậu kiểm cụ thể; loại bỏ quyền tạm sau sự cố. |
-| Configuration drift | So sánh cấu hình thực với SoT; cảnh báo thay đổi ngoài quy trình, tránh tự động áp dụng sửa sai không kiểm soát trong production. |
+| Management access | Administer only via approved VRFs/VLANs/OOB or bastions; secure SSH/HTTPS, never Telnet. |
+| Identity / permission | Separate read/write/approve roles where feasible; least-privilege automation accounts with managed secrets. |
+| Change traceability | Link every change to a ticket/PR, approver, implementer, version/diff, and UTC timestamp. |
+| High-impact actions | DNSSEC/delegation admin, BGP exports, and global firewall policies require review and controls commensurate with blast radius. |
+| Logging | Forward logs to a centralized store with integrity monitoring, retention, and restricted access. |
+| Emergency access | Break-glass accounts must have secure storage, explicit usage conditions, and mandatory post-event review; revoke temporary access afterward. |
+| Configuration drift | Compare actual configuration with the SoT; alert on out-of-band changes and avoid blind automated overwrites in production. |
 
-Không đồng nhất quyền `write` trong Git với quyền `deploy` trên thiết bị. Quy trình CI/CD áp dụng cấu hình phải kiểm tra approval, validation, phân biệt môi trường và lưu audit; cần cơ chế khóa thay đổi đồng thời hoặc phát hiện conflict trên cùng rule/zone/route.
+Do not equate `write` access in Git with `deploy` access on devices. CI/CD pipelines applying configurations must verify approvals, run validations, isolate environments, and retain audit trails; locking or conflict detection is needed when concurrent changes target the same rule/zone/route.
 
-## 14. Đo hiệu quả ownership bằng dữ liệu vận hành
+## 14. Measuring Ownership Effectiveness with Operational Data
 
-Không nên đánh giá chất lượng ownership chỉ bằng số lượng ticket “đã đóng”. Các chỉ số hữu ích phản ánh **độ đầy đủ của trách nhiệm**, **kỷ luật thay đổi**, **khả năng phát hiện** và **kết quả khôi phục**.
+Ownership quality should not be judged solely by the count of “closed” tickets. Useful metrics reflect **completeness of accountability**, **change discipline**, **detection capability**, and **recovery outcomes**.
 
-| Chỉ số | Cách đo | Diễn giải và giới hạn |
+| Metric | How to Measure | Interpretation and Limits |
 | --- | --- | --- |
-| **Owner coverage** | Số đối tượng thuộc scope có owner hợp lệ / tổng số đối tượng cần quản lý | Tách theo firewall rule, DNS record/zone, route/peer; không chỉ đếm thiết bị. |
-| **Orphan object count** | Rule/record/route không có owner hoặc liên hệ không còn hợp lệ | Nên điều tra trước khi xóa; một số đối tượng dự phòng không có hit thường xuyên. |
-| **Policy review compliance** | Đối tượng đến hạn đã được rà soát / tổng đối tượng đến hạn | Review phải có quyết định/evidence; không chỉ cập nhật ngày. |
-| **Unapproved change rate** | Thay đổi phát hiện không có authorization / thay đổi quan sát | Phụ thuộc phát hiện drift và log đủ tin cậy. |
-| **Change failure rate** | Thay đổi gây sự cố hoặc phải rollback / số thay đổi đủ điều kiện | Cần định nghĩa thống nhất và tách độ phức tạp/thời gian. |
-| **Restore/ack latency** | Từ lúc biết sự cố đến khi nhận/khôi phục theo mốc định nghĩa | Không lấy số trung bình từ sự kiện đơn lẻ; phân biệt nhận, giảm thiểu và khôi phục. |
-| **Exception age/expiry** | Số exception quá hạn và tuổi trung vị của ngoại lệ | Ngoại lệ không có hạn có thể tồn tại âm thầm. |
-| **Validation coverage** | Thay đổi có positive/negative test và log đối chiếu / tổng thay đổi cần test | Phân biệt `PASS`, `FAIL`, `INCONCLUSIVE` và `NOT RUN`. |
-| **Cross-team escalation delay** | Thời gian từ phát hiện tới khi đúng owner nhận xử lý | Giúp thấy vấn đề ở sơ đồ trách nhiệm và runbook. |
+| **Owner coverage** | In-scope objects with a valid owner / total managed objects | Break down by firewall rule, DNS record/zone, and route/peer; do not count only devices. |
+| **Orphan object count** | Rules/records/routes lacking an owner or valid contact | Investigate before deleting; some backup objects rarely record hits. |
+| **Policy review compliance** | Due objects reviewed / total objects due | Reviews must carry decisions/evidence, not merely updated timestamps. |
+| **Unapproved change rate** | Detected unauthorized changes / total observed changes | Depends on drift detection and reliable logging. |
+| **Change failure rate** | Changes causing incidents or rollbacks / eligible changes | Requires consistent definitions and slicing by complexity/time. |
+| **Restore/ack latency** | Elapsed time from detection to acknowledgment/restoration per defined milestones | Do not average a single event; distinguish acknowledgment, mitigation, and full recovery. |
+| **Exception age/expiry** | Overdue exceptions and median exception age | Unbounded exceptions linger silently. |
+| **Validation coverage** | Changes with positive/negative tests and reconciled logs / total testable changes | Distinguish `PASS`, `FAIL`, `INCONCLUSIVE`, and `NOT RUN`. |
+| **Cross-team escalation delay** | Time from detection until the right owner picks up the issue | Reveals gaps in responsibility maps and runbooks. |
 
-Ví dụ: 980 trên 1.000 đối tượng trong scope có owner hợp lệ thì `owner_coverage = 98%`. Con số này chỉ đo độ đầy đủ metadata; **không chứng minh** 98% chính sách đúng hoặc mạng an toàn. Cần dùng cùng drift, audit và kết quả kiểm thử thực tế.
+Example: if 980 out of 1,000 in-scope objects have valid owners, `owner_coverage = 98%`. This figure measures metadata completeness only; it **does not prove** that 98% of policies are correct or that the network is secure. Pair it with drift checks, audits, and live verification results.
 
-## 15. Kiểm toán và rà soát định kỳ
+## 15. Auditing and Periodic Reviews
 
-Ownership thay đổi khi hệ thống chuyển cloud, sát nhập tổ chức, nhân sự đổi vị trí hoặc dịch vụ dừng. Vì vậy, quyền sở hữu phải có **vòng đời**, không tạo một lần rồi bỏ mặc.
+Ownership shifts when systems move to the cloud, organizations reorganize, staff change roles, or services retire. Therefore, ownership must have a **lifecycle**, never set once and forgotten.
 
-### 15.1. Quy trình rà soát theo chu kỳ
+### 15.1. Periodic Review Workflow
 
-1. **Lấy inventory hiện hành:** export rule, zone, record, resolver, route, neighbor, VRF và cloud policy theo phạm vi.
-2. **Ghép SoT:** tìm đối tượng thiếu owner, thiếu business purpose, thiếu expiry/review hoặc drift.
-3. **Hỏi đúng chủ:** owner xác nhận còn cần đối tượng, phạm vi vẫn tối thiểu và phụ thuộc còn hoạt động.
-4. **Đánh giá rủi ro:** rule quá rộng, route leak, DNS stale record, TTL/caching, VPN bypass, logging disabled, credential tồn đọng.
-5. **Tạo action:** sửa/thu hẹp/gỡ theo change được duyệt; có test và rollback.
-6. **Lưu quyết định:** ID, ngày UTC, người duyệt, bằng chứng, hạn review tiếp và rủi ro được chấp nhận nếu có.
+1. **Pull current inventory:** export rules, zones, records, resolvers, routes, neighbors, VRFs, and cloud policies within scope.
+2. **Reconcile against the SoT:** identify objects missing owners, business purposes, expirations/reviews, or exhibiting drift.
+3. **Consult the right owners:** owners confirm the object is still needed, scope remains minimal, and dependencies are active.
+4. **Assess risks:** overly broad rules, route leaks, stale DNS records, TTL/caching risks, VPN bypasses, disabled logging, and lingering credentials.
+5. **Create actions:** fix/narrow/remove via approved changes with testing and rollback.
+6. **Record decisions:** ID, UTC date, approver, evidence, next review date, and accepted risks if any.
 
-### 15.2. Một số dấu hiệu cần ưu tiên xem xét
+### 15.2. Priority Signals for Review
 
-- Firewall rule `any-any allow` hoặc object mạng rộng mà không có service owner rõ ràng.
-- DNS `CNAME` hoặc `A/AAAA` trỏ vào dịch vụ/địa chỉ đã hủy; delegation và registrar không có owner.
-- Static route trỏ next-hop đã thay đổi; BGP peer/prefix chưa cập nhật filter hoặc contact upstream.
-- VPN route/ACL cho phép truy cập subnet quản trị vượt nhu cầu; route đột ngột chuyển đường vòng qua điểm kiểm soát khác.
-- Exception “tạm” kéo dài không hạn và không có người ký xác nhận.
-- Tài khoản quản trị chung hoặc automation dùng credential không được theo dõi vòng đời.
-- Log thiếu ID rule, context zone, NAT mapping hoặc đồng hồ không đồng bộ, khiến khó điều tra ai thay đổi gì.
+- `any-any allow` firewall rules or broad network objects lacking a clear service owner.
+- DNS `CNAME` or `A/AAAA` records pointing to decommissioned services/addresses; delegations and registrars lacking owners.
+- Static routes pointing to changed next-hops; BGP peers/prefixes with outdated filters or upstream contacts.
+- VPN routes/ACLs permitting access to management subnets beyond requirements; routes suddenly bypassing inspection points.
+- “Temporary” exceptions extended indefinitely without formal sign-off.
+- Shared admin accounts or automation using credentials with no tracked lifecycle.
+- Logs missing rule IDs, zone contexts, NAT mappings, or synchronized clocks, making attribution difficult.
 
-**Không tự xóa đối tượng ngay khi phát hiện vấn đề:** cần xác định mục đích vận hành, kế hoạch chuyển đổi và khả năng ảnh hưởng đến DR/failover.
+**Do not delete objects immediately upon finding an issue:** determine operational intent, migration plans, and potential impact on DR/failover first.
 
-## 16. Bài tập tình huống: xác định owner khi ba hệ thống cùng báo lỗi
+## 16. Case Study: Determining Ownership When Three Systems Report Issues Simultaneously
 
-**Đề bài giả lập:** Sau khi chuyển `api.corp.example` sang endpoint mới, người dùng VPN không truy cập được ứng dụng, nhưng người dùng LAN vẫn hoạt động. Các nhóm đưa ra ba nhận định:
+**Simulated scenario:** After migrating `api.corp.example` to a new endpoint, VPN users cannot reach the application, while LAN users work normally. Three teams report:
 
-- DNS team: “Tên miền đã trả IP mới trong hệ thống authoritative.”
-- Routing team: “Có route đến subnet mới trong core router.”
-- Firewall team: “Rule `ALLOW APP-to-API 443` vẫn tồn tại.”
+- DNS team: “The domain already returns the new IP in our authoritative system.”
+- Routing team: “There is a route to the new subnet in the core router.”
+- Firewall team: “The `ALLOW APP-to-API 443` rule still exists.”
 
-### 16.1. Cần hỏi gì trước?
+### 16.1. What to Ask First?
 
-| Câu hỏi | Ai phải trả lời | Vì sao quan trọng |
+| Question | Who Must Answer | Why It Matters |
 | --- | --- | --- |
-| VPN client nhận IP nào từ resolver nào? | DNS + VPN owner | Split DNS/forwarding/cache có thể khác LAN. |
-| VPN pool được gán route và VRF nào? | VPN + Routing owner | Core route có thể không áp dụng cho VPN context. |
-| Lưu lượng từ pool VPN tới IP mới qua zone/firewall nào? | Network + Firewall owner | Có thể khớp rule khác hoặc thiếu policy/NAT. |
-| Firewall có log từ nguồn VPN đúng IP/cổng/thời điểm? | Firewall operator + SOC | Xác nhận traffic thực sự đến enforcement point. |
-| Endpoint mới phản hồi đúng TLS/HTTP và đường trả về? | App owner + Network | Đường đi một chiều chưa đủ xác nhận giao dịch. |
-| Thay đổi DNS/route/firewall nào vừa áp dụng? | Change owner + các operator | Xác định timeline, cơ sở rollback và rủi ro. |
+| Which IP do VPN clients receive, and from which resolver? | DNS + VPN owner | Split DNS, forwarding, or caching may differ from LAN. |
+| Which route and VRF are assigned to the VPN pool? | VPN + Routing owner | Core routes may not apply to the VPN context. |
+| Which zone/firewall does traffic from the VPN pool to the new IP cross? | Network + Firewall owner | It may hit a different rule or lack policy/NAT. |
+| Does the firewall log traffic from the VPN source IP, port, and timestamp? | Firewall operator + SOC | Confirms whether traffic actually reaches the enforcement point. |
+| Does the new endpoint respond properly over TLS/HTTP and the return path? | App owner + Network | One-way reachability does not confirm a working transaction. |
+| Which DNS/route/firewall changes were recently applied? | Change owner + operators | Establishes timeline, rollback basis, and risk. |
 
-### 16.2. Một kết luận có thể xác minh
+### 16.2. A Verifiable Conclusion
 
-Giả sử log cho thấy VPN client phân giải ra IP mới, route của VPN pool dẫn đúng gateway nhưng firewall có `DENY` do source zone `VPN-REMOTE` không nằm trong rule mới. Khi đó:
+Suppose logs show that VPN clients resolve the new IP and the VPN pool route leads to the right gateway, yet the firewall logs `DENY` because the `VPN-REMOTE` source zone is not included in the new rule. Then:
 
-- **Quan sát:** deny với 5-tuple/thời điểm khớp phiên thử.
-- **Điểm thiếu:** điều kiện nguồn của firewall rule không bao gồm VPN pool đã được phê duyệt.
-- **Owner:** service owner xác nhận VPN là luồng hợp lệ; security policy owner duyệt scope bổ sung; firewall operator áp dụng; VPN/route owner xác minh đường đi.
-- **Kiểm chứng:** VPN có thể truy cập HTTPS hợp lệ, LAN vẫn hoạt động; luồng từ nguồn ngoài allowlist vẫn bị chặn; log và ticket được lưu.
-- **Giới hạn:** không kết luận mọi lỗi VPN đều do firewall; bằng chứng áp dụng cho phiên và điều kiện đã thử.
+- **Observation:** deny events with matching 5-tuple and timestamp for the test session.
+- **Gap:** the firewall rule's source condition omits the approved VPN pool.
+- **Ownership:** the service owner confirms VPN access is a legitimate flow; the security policy owner approves the expanded scope; the firewall operator implements it; the VPN/route owner verifies the path.
+- **Verification:** VPN clients reach HTTPS properly while LAN continues working; flows from unapproved sources remain blocked; logs and tickets are archived.
+- **Limitation:** do not generalize that all VPN failures are firewall issues; the evidence applies to the tested session and conditions.
 
-### 16.3. Bài học rút ra
+### 16.3. Key Takeaway
 
-Ownership đúng giúp nhóm xử lý **một luồng đầu cuối** thay vì đóng ticket theo từng thiết bị. Chủ sở hữu không nhất thiết là người trực tiếp sửa lỗi, nhưng phải bảo đảm thay đổi, kiểm thử và bằng chứng được chuyển đến đúng người.
+Proper ownership enables teams to manage an **end-to-end flow** rather than closing tickets device by device. An owner need not execute the fix personally, but must ensure changes, tests, and evidence reach the right hands.
 
-## 17. Checklist vận hành thực tế
+## 17. Practical Operations Checklist
 
-- [ ] Mỗi firewall rule/exception, DNS zone/record quan trọng, route/VRF/BGP peer có owner và mục đích nghiệp vụ xác định.
-- [ ] Service owner, policy owner, technical owner và nhóm trực ca được phân biệt trong SoT.
-- [ ] RACI có đầu mối chịu trách nhiệm cuối cùng, có quyền quyết định và đường escalation.
-- [ ] Quyền quản trị được áp dụng bằng RBAC/AAA, MFA/identity theo khả năng thiết bị và policy.
-- [ ] Mỗi thay đổi gắn ticket, approval, version, diff, người thực hiện, thời gian UTC và bằng chứng.
-- [ ] Thay đổi DNS được rà cùng routing, NAT, firewall, VPN, TLS/ứng dụng và vùng DNS view liên quan.
-- [ ] Thay đổi route/peering được kiểm tra chiều đi/về, điểm thực thi security và đường dự phòng.
-- [ ] Rule firewall có điều kiện nguồn/đích/cổng tối thiểu, owner, ngày review và hạn exception.
-- [ ] Có positive và negative controls; không đánh đồng “route tồn tại”, “DNS trả lời” hoặc “ALLOW log” với ứng dụng thành công.
-- [ ] NOC/SOC nhận log từ firewall, DNS, router, VPN/cloud và giám sát drift/bất thường theo khả năng hạ tầng.
-- [ ] Có on-call và backup contact cho dịch vụ quan trọng; runbook đủ cho người nhận ca xử lý.
-- [ ] Incident/change owner có quyền dừng/rollback theo điều kiện được duyệt; kết quả được lưu.
-- [ ] Danh sách orphan objects, stale DNS, exception quá hạn và route policy được soát định kỳ.
-- [ ] Bản đồ phụ thuộc và SoT được cập nhật sau mỗi thay đổi hoặc incident lớn.
-- [ ] Báo cáo/audit mô tả rõ phát hiện, hành động, owner, thời hạn và kết quả retest.
+- [ ] Every firewall rule/exception, critical DNS zone/record, and route/VRF/BGP peer has a defined owner and business purpose.
+- [ ] Service owner, policy owner, technical owner, and on-call group are distinguished in the SoT.
+- [ ] RACI specifies one accountable focal point, clear decision rights, and an escalation path.
+- [ ] Administrative access enforces RBAC/AAA and MFA/identity per device capability and policy.
+- [ ] Every change links to a ticket, approval, version, diff, implementer, UTC timestamp, and evidence.
+- [ ] DNS changes are reviewed alongside routing, NAT, firewalls, VPN, TLS/application readiness, and relevant DNS views.
+- [ ] Route/peering changes verify forward/return paths, security enforcement points, and backup links.
+- [ ] Firewall rules enforce minimal source/destination/port scope, an owner, a review date, and exception expiration.
+- [ ] Both positive and negative controls are tested; never equate “route exists,” “DNS answers,” or “ALLOW log” with application success.
+- [ ] NOC/SOC receives logs from firewalls, DNS, routers, and VPN/cloud, and monitors drift/anomalies within platform capabilities.
+- [ ] Critical services have on-call rotations and backup contacts; runbooks equip incoming shifts to act.
+- [ ] Incident/change owners hold authority to halt or roll back under approved criteria; outcomes are recorded.
+- [ ] Orphan objects, stale DNS, overdue exceptions, and routing policies are reviewed periodically.
+- [ ] Dependency maps and the SoT are updated after every significant change or incident.
+- [ ] Audit/review reports clearly capture findings, actions, owners, due dates, and retest results.
 
-**Nguyên tắc cốt lõi:** Firewall quyết định luồng được phép, DNS định hướng tên tới địa chỉ, routing xác định đường đi. Ba lớp này phải được quản trị bằng **ownership rõ ràng, quyết định có thẩm quyền, thay đổi có kiểm chứng và khả năng phối hợp khôi phục**. Một nền tảng chỉ thực sự được vận hành an toàn khi biết ai chịu trách nhiệm với cả cấu hình lẫn kết quả đầu cuối.
+**Core principle:** Firewalls decide which flows are permitted, DNS maps names to addresses, and routing determines paths. These three layers must be governed through **clear ownership, authorized decisions, verified changes, and coordinated recovery**. A platform is truly operated securely only when it is clear who is accountable for both configuration and end-to-end outcomes.
 
-## Tài liệu tham khảo
+## References
 
-- [NIST SP 800-41 Rev. 1 — Guidelines on Firewalls and Firewall Policy](https://csrc.nist.gov/pubs/sp/800/41/r1/final): kiến trúc, quản trị chính sách và vận hành firewall.
-- [NIST SP 800-81-2 — Secure Domain Name System (DNS) Deployment Guide](https://csrc.nist.gov/pubs/sp/800/81/2/final): triển khai và bảo vệ DNS.
-- [NIST SP 800-53 Rev. 5 — Security and Privacy Controls](https://csrc.nist.gov/pubs/sp/800/53/r5/upd1/final): các nhóm kiểm soát CM, AC, AU, SC, IR và CP liên quan đến vận hành, quyền và chứng cứ.
-- [RFC 1912 — Common DNS Operational and Configuration Errors](https://datatracker.ietf.org/doc/html/rfc1912): lỗi cấu hình và vận hành DNS thường gặp.
-- [RFC 4035 — Protocol Modifications for the DNS Security Extensions](https://datatracker.ietf.org/doc/html/rfc4035): các cơ chế DNSSEC và kiểm tra dữ liệu.
-- [RFC 7454 — BGP Operations and Security](https://datatracker.ietf.org/doc/html/rfc7454): vận hành và tăng cường bảo mật BGP.
-- [RFC 6811 — BGP Prefix Origin Validation](https://datatracker.ietf.org/doc/html/rfc6811): đánh giá tính hợp lệ nguồn gốc prefix khi áp dụng RPKI.
-- [RFC 1918 — Address Allocation for Private Internets](https://datatracker.ietf.org/doc/html/rfc1918): địa chỉ ví dụ nội bộ dùng trong bài.
+- [NIST SP 800-41 Rev. 1 — Guidelines on Firewalls and Firewall Policy](https://csrc.nist.gov/pubs/sp/800/41/r1/final): firewall architecture, policy governance, and operations.
+- [NIST SP 800-81-2 — Secure Domain Name System (DNS) Deployment Guide](https://csrc.nist.gov/pubs/sp/800/81/2/final): DNS deployment and protection.
+- [NIST SP 800-53 Rev. 5 — Security and Privacy Controls](https://csrc.nist.gov/pubs/sp/800/53/r5/upd1/final): CM, AC, AU, SC, IR, and CP control families relating to operations, privileges, and evidence.
+- [RFC 1912 — Common DNS Operational and Configuration Errors](https://datatracker.ietf.org/doc/html/rfc1912): common DNS configuration and operational pitfalls.
+- [RFC 4035 — Protocol Modifications for the DNS Security Extensions](https://datatracker.ietf.org/doc/html/rfc4035): DNSSEC mechanisms and data validation.
+- [RFC 7454 — BGP Operations and Security](https://datatracker.ietf.org/doc/html/rfc7454): BGP operations and security hardening.
+- [RFC 6811 — BGP Prefix Origin Validation](https://datatracker.ietf.org/doc/html/rfc6811): prefix origin validation when deploying RPKI.
+- [RFC 1918 — Address Allocation for Private Internets](https://datatracker.ietf.org/doc/html/rfc1918): private address ranges used in illustrative examples.

@@ -1,87 +1,87 @@
-# Static và dynamic routing: Nền tảng định tuyến và bảo mật đường đi
+# Static and Dynamic Routing: Routing Fundamentals and Path Security
 
-## 1. Vì sao routing ảnh hưởng đến an toàn mạng?
+## 1. Why Does Routing Affect Network Security?
 
-**Routing (định tuyến)** xác định gói IP nên đi tới mạng đích qua interface và router kế tiếp nào. Nếu firewall trả lời câu hỏi **luồng nào được phép**, định tuyến góp phần trả lời câu hỏi **luồng đó đi qua những thành phần nào**. Một hệ thống phân đoạn mạng có thể cấu hình deny rất chặt trên firewall nhưng vẫn bị vượt qua nếu một đường dự phòng, more-specific route hoặc policy route đưa traffic theo nhánh khác.
+**Routing** determines which interface and next-hop router an IP packet should use to reach its destination network. While a firewall answers the question **which flows are permitted**, routing helps answer **which components those flows traverse**. A network segmentation architecture can have very strict deny rules on the firewall and still be bypassed if a backup path, a more-specific route, or a policy route directs traffic onto another branch.
 
-Hai phương pháp cơ bản là:
+The two fundamental methods are:
 
-- **Static routing:** route được khai báo bởi người quản trị hoặc hệ thống quản lý cấu hình, không được học tự động từ một giao thức định tuyến.
-- **Dynamic routing:** router học, trao đổi hoặc rút thông tin reachability thông qua giao thức như **OSPF, IS-IS, BGP**, theo thuật toán và chính sách.
+- **Static routing:** routes are configured by an administrator or configuration management system rather than learned dynamically from a routing protocol.
+- **Dynamic routing:** routers learn, exchange, or withdraw reachability information through protocols such as **OSPF, IS-IS, or BGP**, according to algorithms and policies.
 
-Không nên kết luận static luôn an toàn hoặc dynamic luôn rủi ro. Static dễ hiểu trên topology nhỏ nhưng khó bảo trì khi nhiều đường thay đổi; dynamic hỗ trợ hội tụ khi mạng biến động nhưng cần bảo vệ **control plane, neighbor, prefix và chính sách import/export**.
+One should not conclude that static routing is always secure or dynamic routing is always risky. Static routing is straightforward on small topologies but hard to maintain when many paths change; dynamic routing supports convergence during network changes but requires protecting the **control plane, neighbors, prefixes, and import/export policies**.
 
-Trong module **SECURITY_NETWORK_SECURITY**, định tuyến liên hệ trực tiếp với phân đoạn mạng, firewall, VPN, IDS/IPS, DNS, mạng không dây, cloud networking và xác thực kết nối. Đường đi thực tế của packet phải phù hợp với kiến trúc bảo vệ được phê duyệt.
+In the **SECURITY_NETWORK_SECURITY** module, routing connects directly with network segmentation, firewalls, VPNs, IDS/IPS, DNS, wireless networks, cloud networking, and connection authentication. The actual packet path must align with the approved security architecture.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt static và dynamic routing theo cách học route, hội tụ, quy mô, quản trị và rủi ro.
-2. Giải thích prefix, next hop, RIB, FIB, longest prefix match, metric, preference, ECMP và VRF.
-3. Nhận biết vai trò của OSPF, IS-IS và BGP, không nhầm policy BGP với metric của IGP.
-4. Mô hình hóa route injection, route hijack/leak, blackhole, routing loop và security-policy bypass.
-5. Áp dụng các lớp kiểm soát: xác thực láng giềng, route filtering, RPKI origin validation, management-plane hardening.
-6. Viết bộ kiểm thử positive/negative trước và sau thay đổi route, kể cả failover, IPv6 và đường trả lời.
+1. Distinguish static and dynamic routing by how routes are learned, convergence, scale, administration, and risk.
+2. Explain prefix, next hop, RIB, FIB, longest prefix match, metric, preference, ECMP, and VRF.
+3. Identify the roles of OSPF, IS-IS, and BGP, without confusing BGP policy with IGP metrics.
+4. Model route injection, route hijack/leak, blackhole, routing loop, and security-policy bypass.
+5. Apply control layers: neighbor authentication, route filtering, RPKI origin validation, and management-plane hardening.
+6. Write positive/negative test suites before and after route changes, including failover, IPv6, and return paths.
 
-> **Phạm vi an toàn:** dùng địa chỉ private và IP dành cho tài liệu trong các ví dụ. Các lệnh minh họa ưu tiên **chỉ đọc**; việc đổi static route, OSPF/BGP, firewall hoặc NAT trên thiết bị thật phải thuộc thay đổi được phê duyệt, có kế hoạch rollback và người giám sát.
+> **Safety scope:** use private addresses and documentation IP ranges in examples. Example commands prioritize **read-only** operations; modifying static routes, OSPF/BGP, firewalls, or NAT on real devices must follow an approved change with a rollback plan and an operator overseeing it.
 
-## 2. Các khái niệm cốt lõi trước khi chọn route
+## 2. Core Concepts Before Route Selection
 
-| Thuật ngữ | Giải thích | Ví dụ |
+| Term | Explanation | Example |
 |---|---|---|
-| **Prefix** | Mạng đích bằng địa chỉ và độ dài prefix | 10.30.10.0/24; 2001:db8:30::/48 |
-| **Next hop** | Router kế tiếp để chuyển gói | 10.0.12.2 |
-| **Outgoing interface** | Interface dùng chuyển gói | eth1, VLAN, tunnel |
-| **RIB** | Routing Information Base: các route/ứng viên do hệ điều hành routing quản lý | Connected, static, learned |
-| **FIB** | Forwarding Information Base: dữ liệu chuyển tiếp được dùng bởi dataplane | Prefix → next hop |
-| **Longest prefix match** | Ưu tiên prefix cụ thể nhất khớp địa chỉ đích trong bảng được sử dụng | /24 trước /16 trước /0 |
-| **Metric** | Chi phí/thuộc tính chọn đường theo định nghĩa giao thức | OSPF cost; RIP hop count |
-| **Administrative distance/preference** | Ưu tiên nguồn route cạnh tranh cho cùng prefix, theo nền tảng | Static vs OSPF |
-| **Default route** | Route nếu không có prefix cụ thể hơn | 0.0.0.0/0; ::/0 |
-| **ECMP** | Nhiều đường có chi phí được xem là bằng nhau cùng được sử dụng | Hai next hop tới cùng mạng |
-| **VRF** | Các bảng định tuyến tách biệt logic trên cùng hệ thống | PROD, MGMT, GUEST |
+| **Prefix** | Destination network defined by address and prefix length | 10.30.10.0/24; 2001:db8:30::/48 |
+| **Next hop** | Next router to forward the packet to | 10.0.12.2 |
+| **Outgoing interface** | Interface used to forward the packet | eth1, VLAN, tunnel |
+| **RIB** | Routing Information Base: candidate/selected routes managed by the routing OS | Connected, static, learned |
+| **FIB** | Forwarding Information Base: forwarding data used by the data plane | Prefix → next hop |
+| **Longest prefix match** | Prefers the most specific prefix matching the destination address in the active table | /24 before /16 before /0 |
+| **Metric** | Path selection cost/attribute as defined by the protocol | OSPF cost; RIP hop count |
+| **Administrative distance/preference** | Priority among competing route sources for the same prefix, platform-dependent | Static vs OSPF |
+| **Default route** | Route used when no more-specific prefix matches | 0.0.0.0/0; ::/0 |
+| **ECMP** | Multiple paths considered equal-cost are used simultaneously | Two next hops to the same network |
+| **VRF** | Logically separated routing tables on the same system | PROD, MGMT, GUEST |
 
-**RIB không đồng nghĩa FIB.** Router có thể nhận nhiều route nhưng chỉ cài route được chọn và hợp lệ vào dataplane. Khi BGP nhận một prefix từ neighbor, chưa thể kết luận router đã chuyển tiếp gói theo prefix ấy; cần xem **accepted/selected route, next-hop reachability, FIB và các policy**.
+**RIB is not synonymous with FIB.** A router may receive many routes but only installs selected and valid routes into the data plane. When BGP receives a prefix from a neighbor, one cannot conclude that the router is already forwarding packets via that prefix; you must inspect the **accepted/selected route, next-hop reachability, FIB, and policies**.
 
-### 2.1. Ba mặt phẳng của hệ thống mạng
+### 2.1. The Three Planes of a Network System
 
 ~~~mermaid
 flowchart TD
-    M["Management plane: cấu hình, SSH, API, IAM"] --> C["Control plane: static policy, OSPF/BGP, RIB"]
+    M["Management plane: configuration, SSH, API, IAM"] --> C["Control plane: static policy, OSPF/BGP, RIB"]
     N["Neighbor / routing updates"] --> C
     C --> F["FIB / Forwarding"]
-    P["Packet đi vào"] --> F
+    P["Incoming packet"] --> F
     F --> D["Next hop / interface"]
-    S["ACL / Firewall / NAT / PBR / VRF"] -. "Ảnh hưởng đường và quyền" .-> D
+    S["ACL / Firewall / NAT / PBR / VRF"] -. "Affects path and permissions" .-> D
 ~~~
 
-- **Management plane** là nơi vận hành cấu hình và cấp quyền quản trị.
-- **Control plane** học, tính toán và lựa chọn route.
-- **Data plane** chuyển tiếp packet theo FIB cùng các quy tắc xử lý đang áp dụng.
+- The **Management plane** is where configuration operations and administrative privileges are managed.
+- The **Control plane** learns, computes, and selects routes.
+- The **Data plane** forwards packets according to the FIB along with active processing rules.
 
-Quyền thay đổi route trên management plane có thể ảnh hưởng đường traffic và chính sách bảo mật ở cả hai mặt phẳng còn lại. Vì vậy, routing security không chỉ là bật authentication cho OSPF hay BGP.
+Privileges to modify routes on the management plane can affect traffic paths and security policies across both of the other planes. Therefore, routing security is not merely enabling authentication for OSPF or BGP.
 
-### 2.2. Longest prefix match khác administrative preference
+### 2.2. Longest Prefix Match Differs from Administrative Preference
 
-Giả sử FIB có:
+Suppose the FIB contains:
 
 ~~~text
-Destination       Next hop       Ý nghĩa
-10.30.0.0/16      10.0.12.2      Vùng DATA chung
-10.30.10.0/24     10.0.13.2      Database riêng
+Destination       Next hop       Meaning
+10.30.0.0/16      10.0.12.2      General DATA zone
+10.30.10.0/24     10.0.13.2      Dedicated database
 0.0.0.0/0         10.0.1.1       Default
 ~~~
 
-Packet tới **10.30.10.15** chọn **route /24**, nếu cả ba route đều hợp lệ và nằm trong cùng bảng/VRF được sử dụng. Một static /32 hoặc /24 có thể khiến traffic đi khỏi đường firewall mong muốn dù route tổng quát /16 vẫn tồn tại.
+A packet to **10.30.10.15** selects the **/24 route**, assuming all three routes are valid and in the same table/VRF being evaluated. A static /32 or /24 can divert traffic away from the intended firewall path even though the broader /16 route still exists.
 
-**Administrative distance/preference** thường dùng khi quyết định chọn nguồn route cho **cùng prefix**. Nó không làm cho static default route /0 thắng một OSPF /24 khi /24 cụ thể hơn đang có trong FIB. Metric OSPF, local preference của BGP và administrative distance cũng **không phải cùng một thang đo**.
+**Administrative distance/preference** is typically used to decide among route sources for the **same prefix**. It does not make a static default route /0 beat an OSPF /24 when the more-specific /24 is present in the FIB. OSPF metric, BGP local preference, and administrative distance are also **not on the same scale**.
 
-## 3. Static routing: cấu hình rõ ràng, cần quản trị vòng đời
+## 3. Static Routing: Explicit Configuration, Requires Lifecycle Governance
 
-### 3.1. Cách static route hoạt động
+### 3.1. How Static Routes Work
 
-Static route khai báo prefix, next hop hoặc interface. Pseudocode:
+A static route declares a prefix and a next hop or interface. Pseudocode:
 
 ~~~text
 Router R1:
@@ -92,97 +92,97 @@ Router R2:
     10.10.10.0/24 -> next hop 10.0.12.1
 ~~~
 
-Nếu APP ở phía R1 muốn tới DATA qua R2, cần cả đường đi, **route chiều trả lời**, firewall và dịch vụ đích. Static route **không phải rule cho phép truy cập**; USER và APP có thể cùng có route tới DATA nhưng chỉ APP mới được phép kết nối tới một cổng database nhất định.
+If APP behind R1 wants to reach DATA via R2, it needs the forward path, the **return route**, firewall rules, and the destination service. A static route **is not an access-allow rule**; USER and APP may both have a route to DATA while only APP is permitted to connect to a specific database port.
 
-### 3.2. Các biến thể
+### 3.2. Variants
 
-| Loại | Mục đích | Rủi ro |
+| Type | Purpose | Risk |
 |---|---|---|
-| Host route /32 hoặc /128 | Chỉ định đường tới một máy | More-specific route có thể bypass policy |
-| Network route | Định tuyến một subnet | Cần cập nhật khi topology đổi |
-| Default route /0 | Đường thoát tổng quát | Có thể gửi traffic nhạy cảm ra sai uplink |
-| Summary route | Gộp nhiều prefix | Có thể làm blackhole mạng con không có thật |
-| Floating static | Dự phòng với mức ưu tiên thấp hơn route chính | Backup chỉ nổi lên khi route chính không còn được chọn |
-| Tracked static | Liên kết trạng thái route với một health/tracking mechanism | Probe sai ngữ cảnh hoặc quá nhạy gây đổi đường sai |
-| Discard/blackhole route | Cố ý loại bỏ traffic tới prefix | Cấu hình sai gây mất kết nối hợp lệ |
+| Host route /32 or /128 | Specifies a path to a single host | More-specific route can bypass policy |
+| Network route | Routes a subnet | Needs updating when topology changes |
+| Default route /0 | Catch-all exit path | Can send sensitive traffic out the wrong uplink |
+| Summary route | Aggregates multiple prefixes | Can blackhole nonexistent subnetworks |
+| Floating static | Backup with lower priority than the primary route | Backup only surfaces when the primary route is no longer selected |
+| Tracked static | Ties route state to a health/tracking mechanism | Mis-scoped or overly sensitive probes cause erroneous path switches |
+| Discard/blackhole route | Intentionally drops traffic to a prefix | Misconfiguration breaks legitimate connectivity |
 
-Ở nhiều router, administrative distance **số nhỏ được ưu tiên**; vì vậy floating static dùng làm backup thường được đặt **số lớn hơn** route chính cùng prefix. Giá trị mặc định, cú pháp và cách rút route chính phụ thuộc nền tảng.
+On many routers, a **smaller administrative distance number is preferred**; therefore, a floating static used as backup is usually assigned a **higher number** than the primary route for the same prefix. Default values, syntax, and how the primary route is withdrawn depend on the platform.
 
-### 3.3. Ưu điểm
+### 3.3. Advantages
 
-- Dễ dự đoán trên mạng nhỏ hoặc stub network.
-- Không cần duy trì adjacency của giao thức routing ở link không cần thiết.
-- Hợp với tuyến mặc định, những đường cố định và route được review chặt chẽ.
-- Thuận lợi cho audit nếu cấu hình được quản lý bằng version control và có người sở hữu.
+- Predictable on small or stub networks.
+- No need to maintain routing protocol adjacencies on unnecessary links.
+- Well-suited for default routes, fixed paths, and tightly reviewed routes.
+- Audit-friendly if configurations are managed under version control with clear ownership.
 
-### 3.4. Hạn chế
+### 3.4. Limitations
 
-- Link trực tiếp vẫn up nhưng upstream hỏng có thể khiến route **tiếp tục trỏ vào blackhole**.
-- Cập nhật thủ công nhiều router dễ tạo **configuration drift**.
-- Thay IP, VPN, cloud peering, route aggregation hoặc firewall có thể để lại route cũ.
-- Floating/backup route không tự bảo đảm **bảo mật tương đương** đường chính.
-- Static route sai /32, /24 hoặc /0 có thể tạo đường vòng qua security boundary.
+- A directly connected link staying up while upstream fails can leave a route **pointing into a blackhole**.
+- Manual updates across many routers easily create **configuration drift**.
+- IP renumbering, VPNs, cloud peering, route aggregation, or firewall changes can leave stale routes behind.
+- Floating/backup routes do not automatically guarantee **equivalent security** to the primary path.
+- An incorrect /32, /24, or /0 static route can create a bypass around a security boundary.
 
-## 4. Dynamic routing: neighbor, update và convergence
+## 4. Dynamic Routing: Neighbors, Updates, and Convergence
 
-**Dynamic routing** dùng giao thức để trao đổi reachability hoặc trạng thái link giữa những thiết bị được phép tham gia. Khi link hoặc router thay đổi, các router cập nhật cơ sở dữ liệu/routing information và có thể chọn đường mới. Quá trình đi tới trạng thái định tuyến ổn định được gọi là **convergence (hội tụ)**.
+**Dynamic routing** uses protocols to exchange reachability or link-state information among authorized devices. When a link or router changes, routers update their databases/routing information and may select a new path. The process of reaching a stable routing state is called **convergence**.
 
 ~~~mermaid
 flowchart LR
     R1["R1 / APP"] <-->|"Routing updates"| R2["R2 / Core"]
     R2 <-->|"Routing updates"| R3["R3 / DATA"]
     R2 <-->|"Backup routing updates"| R4["R4 / DR"]
-    R1 -. "Packet theo FIB" .-> R2
-    R2 -. "Packet theo FIB" .-> R3
+    R1 -. "Packet per FIB" .-> R2
+    R2 -. "Packet per FIB" .-> R3
 ~~~
 
-**Routing updates thuộc control plane**, không phải luồng ứng dụng đi giữa các subnet. Chấp nhận một router làm neighbor nghĩa là cho nó khả năng cung cấp thông tin ảnh hưởng đường đi. Phải xác định ai được phép làm neighbor và những prefix nào được quyền quảng bá.
+**Routing updates belong to the control plane**, not the application flows moving between subnets. Accepting a router as a neighbor grants it the ability to supply information that influences paths. You must define who is allowed to become a neighbor and which prefixes are authorized to be advertised.
 
-### 4.1. Giao thức điển hình
+### 4.1. Typical Protocols
 
-| Protocol | Mô hình và vai trò | Quan tâm bảo mật |
+| Protocol | Model and Role | Security Concerns |
 |---|---|---|
-| **OSPFv2** | Link-state IGP cho IPv4, thiết kế theo area | Neighbor, LSA, bảo vệ interface và route redistribution |
-| **OSPFv3** | Link-state cho IPv6 và address families tùy triển khai | Giới hạn neighbor và cơ chế bảo vệ tương ứng |
-| **IS-IS** | Link-state IGP, thường trong mạng core/provider | Xác thực adjacency, phạm vi interface và leak giữa level |
-| **RIP/RIPng** | Distance-vector, ít phù hợp mạng hiện đại lớn | Cập nhật sai từ nguồn không tin cậy, giới hạn hop count |
-| **BGP** | Path-vector, policy-driven, giữa hoặc bên trong AS | Peer, prefix, import/export, route leak, hijack, RPKI |
+| **OSPFv2** | Link-state IGP for IPv4, area-based design | Neighbors, LSAs, interface protection, and route redistribution |
+| **OSPFv3** | Link-state for IPv6 and address families depending on implementation | Neighbor scoping and corresponding protection mechanisms |
+| **IS-IS** | Link-state IGP, common in core/provider networks | Adjacency authentication, interface scoping, and inter-level leaking |
+| **RIP/RIPng** | Distance-vector, poorly suited for large modern networks | False updates from untrusted sources, hop-count limits |
+| **BGP** | Path-vector, policy-driven, between or within ASes | Peers, prefixes, import/export, route leaks, hijacks, RPKI |
 
-**IGP** hỗ trợ định tuyến trong một miền quản trị. **eBGP** trao đổi route giữa autonomous systems, còn **iBGP** phân phối thông tin bên trong một AS. BGP lựa chọn đường bằng các thuộc tính và chính sách; không đơn giản lấy đường “ngắn nhất” theo số router hop.
+An **IGP** handles routing within a single administrative domain. **eBGP** exchanges routes between autonomous systems, while **iBGP** distributes information inside an AS. BGP selects paths using attributes and policies; it does not simply pick the "shortest" path by router hop count.
 
-### 4.2. Convergence có những giai đoạn nào?
+### 4.2. What Are the Stages of Convergence?
 
-1. Phát hiện link/neighbor lỗi bằng trạng thái link, hello/dead timers, **BFD** hoặc health/tracking khác.
-2. Giao thức rút/trao đổi thông tin topology hoặc prefix.
-3. Router tính toán/chọn route, rồi cập nhật RIB/FIB.
-4. Packet dùng đường mới và ứng dụng phục hồi nếu đường mới đủ route, firewall, NAT và dependency.
+1. Detecting link/neighbor failure via link state, hello/dead timers, **BFD**, or other health/tracking mechanisms.
+2. Protocol withdrawal/exchange of topology or prefix information.
+3. Router computation/route selection, followed by RIB/FIB updates.
+4. Packets take the new path and applications recover if the new path has the necessary routes, firewall rules, NAT, and dependencies.
 
-**Convergence time không phải RTO của ứng dụng.** Một BGP session đã Established hoặc OSPF neighbor đã Full vẫn có thể có prefix sai, next hop không phù hợp hoặc đường về bất đối xứng.
+**Convergence time is not application RTO.** An Established BGP session or Full OSPF neighbor can still have wrong prefixes, an unsuitable next hop, or an asymmetric return path.
 
-## 5. So sánh static và dynamic routing
+## 5. Comparing Static and Dynamic Routing
 
-| Tiêu chí | Static | Dynamic |
+| Criterion | Static | Dynamic |
 |---|---|---|
-| Cách hình thành route | Cấu hình trực tiếp hoặc IaC | Protocol + routing policy |
-| Quản lý mạng nhỏ | Đơn giản, dễ audit | Có thể quá phức tạp so với nhu cầu |
-| Quản lý mạng lớn | Nhiều công việc, dễ drift | Có thể mở rộng tốt khi thiết kế đúng |
-| Khi có lỗi | Có thể cần tracking hoặc thao tác thủ công | Có cơ chế phát hiện và hội tụ tự động |
-| Bề mặt tấn công nổi bật | Management plane, static route sai/cũ | Rogue peer, route injection/leak/hijack, policy |
-| Thực thi chuyển tiếp | Đường được chọn cài vào FIB | Đường được chọn cũng cài vào FIB |
-| Kiểm thử | Route, next hop, tracker, reachability | Thêm neighbor, received/selected/advertised, filters |
-| Vận hành | Change control, owner, rollback | Change control cộng bảo vệ protocol/peer |
+| How routes are formed | Direct configuration or IaC | Protocol + routing policy |
+| Small-network management | Simple, easy to audit | Can be overly complex for the need |
+| Large-network management | Labor-intensive, prone to drift | Scales well when properly designed |
+| During failures | May require tracking or manual action | Has automatic detection and convergence mechanisms |
+| Prominent attack surface | Management plane, wrong/stale static routes | Rogue peers, route injection/leak/hijack, policy errors |
+| Forwarding enforcement | Selected path installed in FIB | Selected path also installed in FIB |
+| Testing | Routes, next hops, trackers, reachability | Plus neighbors, received/selected/advertised, filters |
+| Operations | Change control, owner, rollback | Change control plus protocol/peer protection |
 
-Một kiến trúc có thể dùng **static default** tại chi nhánh ít router, **OSPF trong core** và **BGP tại biên Internet hoặc kết nối cloud**. Lựa chọn phải dựa trên topology, mức độ biến động, RTO, năng lực bảo vệ neighbor và yêu cầu an toàn.
+An architecture may use a **static default** at a branch with few routers, **OSPF in the core**, and **BGP at the Internet edge or cloud interconnect**. The choice must be based on topology, rate of change, RTO, ability to protect neighbors, and security requirements.
 
-## 6. Mô hình lab để học định tuyến và segmentation
+## 6. Lab Model for Learning Routing and Segmentation
 
-| Vùng | Prefix | Vai trò |
+| Zone | Prefix | Role |
 |---|---|---|
-| USER | 10.10.10.0/24 | Máy người dùng |
-| APP | 10.20.10.0/24 | API và ứng dụng |
-| DATA | 10.30.10.0/24 | Database |
-| MGMT | 10.40.10.0/24 | Bastion, quản trị |
-| DR | 10.80.10.0/24 | Site dự phòng |
+| USER | 10.10.10.0/24 | User endpoints |
+| APP | 10.20.10.0/24 | APIs and applications |
+| DATA | 10.30.10.0/24 | Databases |
+| MGMT | 10.40.10.0/24 | Bastion, administration |
+| DR | 10.80.10.0/24 | Disaster recovery site |
 
 ~~~mermaid
 flowchart LR
@@ -197,93 +197,93 @@ flowchart LR
     M["MGMT / bastion"] --> F
 ~~~
 
-**Yêu cầu:** APP → DATA TCP/5432 được phép; USER → DATA TCP/5432 bị chặn; MGMT chỉ qua bastion được duyệt. Khi R1 lỗi và R2 thay thế, **cả luồng cho phép lẫn luồng phải chặn** vẫn phải đúng. Route qua R2 không được bypass các điểm kiểm soát.
+**Requirements:** APP → DATA TCP/5432 is permitted; USER → DATA TCP/5432 is blocked; MGMT is only reachable via an approved bastion. When R1 fails and R2 takes over, **both permitted flows and flows that must be blocked** must remain enforced. Routes via R2 must not bypass control points.
 
-**Static option:** khai báo static routes và tracked/floating backup khi cần. **Dynamic option:** OSPF trao đổi route giữa core routers; firewall vẫn kiểm soát traffic của từng security zone. Đây là sơ đồ minh họa, không phải cấu hình áp dụng trực tiếp.
+**Static option:** declare static routes and tracked/floating backups as needed. **Dynamic option:** OSPF exchanges routes among core routers; firewalls still enforce traffic controls for each security zone. This is an illustrative diagram, not a ready-to-apply configuration.
 
-## 7. Longest prefix, metric và ECMP: các trường hợp dễ nhầm
+## 7. Longest Prefix, Metrics, and ECMP: Commonly Confused Cases
 
-### 7.1. More-specific route thay đổi security path
+### 7.1. A More-Specific Route Changes the Security Path
 
 ~~~text
 Prefix            Source       Next hop
-10.30.0.0/16      OSPF         10.0.12.2   (đường qua firewall)
-10.30.10.0/24     STATIC       10.0.13.2   (đường mới)
+10.30.0.0/16      OSPF         10.0.12.2   (path through firewall)
+10.30.10.0/24     STATIC       10.0.13.2   (new path)
 0.0.0.0/0         STATIC       10.0.1.1
 ~~~
 
-Traffic tới **10.30.10.15** theo prefix /24 nếu nó được cài hợp lệ. Kiểm thử không được chỉ xác minh có route /16 “qua firewall”: một route cụ thể hơn có thể làm tất cả packet tới DB đi lối khác.
+Traffic to **10.30.10.15** follows the /24 prefix if it is validly installed. Testing must not merely verify that a /16 route "goes through the firewall": a more-specific route can send all packets destined for the DB down a different path.
 
-### 7.2. Administrative distance khác metric
+### 7.2. Administrative Distance Differs from Metric
 
-Metric OSPF, BGP local preference, MED và administrative preference **không nằm trên một thang điểm chung**. OSPF cost phục vụ lựa chọn đường trong OSPF; BGP có quy tắc best-path policy riêng; administrative preference của hệ điều hành thường giải quyết những route cùng prefix từ các nguồn khác nhau. Các giá trị mặc định phụ thuộc vendor, không sao chép một con số cho mọi hệ thống.
+OSPF metric, BGP local preference, MED, and administrative preference **do not share a single scoring scale**. OSPF cost governs path selection within OSPF; BGP has its own best-path policy rules; the OS administrative preference typically arbitrates routes for the same prefix from different sources. Default values depend on the vendor—do not copy a single number across all systems.
 
-### 7.3. ECMP và định tuyến bất đối xứng
+### 7.3. ECMP and Asymmetric Routing
 
-**ECMP (Equal-Cost Multi-Path)** có thể phân phối nhiều flow qua nhiều next hop cùng chi phí. Cơ chế hash, weights và số next hop khác nhau theo thiết bị. Vì vậy:
+**ECMP (Equal-Cost Multi-Path)** can distribute flows across multiple equal-cost next hops. Hashing mechanisms, weights, and next-hop counts vary by device. Therefore:
 
-- Một packet capture ở chỉ một đường có thể bỏ sót traffic qua nhánh kia.
-- Hai nhánh phải có **firewall/IPS và logging** theo yêu cầu.
-- Tránh một nhánh cho phép USER tới DATA trong khi nhánh còn lại chặn.
-- Đường đi và đường về có thể khác nhau; stateful firewall, NAT và session tracking có thể bị ảnh hưởng.
-- Sau failover phải kiểm tra **ứng dụng và security boundary**, không chỉ route state.
+- A packet capture on only one path can miss traffic traversing the other branch.
+- Both branches must have required **firewall/IPS and logging**.
+- Avoid having one branch allow USER to DATA while the other blocks it.
+- Forward and return paths can differ; stateful firewalls, NAT, and session tracking can be disrupted.
+- After failover, verify **applications and security boundaries**, not just route state.
 
-## 8. Các mối đe dọa đối với routing
+## 8. Threats to Routing
 
-### 8.1. Rogue neighbor và route injection
+### 8.1. Rogue Neighbors and Route Injection
 
-Nếu router tạo adjacency hoặc nhận route từ nguồn không được phép, thông tin điều khiển giả hoặc sai có thể thay đổi hướng traffic. Nguyên nhân có thể là cấu hình sai, một thiết bị mới được nối vào segment tin cậy, tài khoản quản trị bị lộ hoặc một peer hợp lệ bị xâm phạm.
+If a router forms an adjacency or accepts routes from an unauthorized source, forged or erroneous control information can redirect traffic. Causes may include misconfiguration, a new device attached to a trusted segment, compromised admin credentials, or a compromised legitimate peer.
 
-**Phòng vệ:** chạy routing protocol trên đúng interface; xác thực và giới hạn peer theo cơ chế được hỗ trợ; lọc prefix; áp dụng ACL/control-plane protection và giám sát neighbor bất thường. **Xác thực neighbor không ngăn được mọi lỗi do neighbor hợp lệ tự quảng bá prefix sai.**
+**Defenses:** run routing protocols only on intended interfaces; authenticate and restrict peers using supported mechanisms; filter prefixes; apply ACLs/control-plane protection and monitor for unexpected neighbors. **Neighbor authentication does not prevent errors where a legitimate neighbor advertises an incorrect prefix.**
 
-### 8.2. Route hijack
+### 8.2. Route Hijack
 
-**Route hijack** xảy ra khi thông tin reachability không đúng thẩm quyền khiến mạng khác có thể chọn đường đến một nguồn không mong muốn. Trong môi trường BGP Internet, nó có thể liên quan AS không được ủy quyền quảng bá một prefix hoặc quảng bá một more-specific prefix.
+A **route hijack** occurs when unauthorized reachability information causes other networks to choose a path toward an unintended source. On the Internet BGP ecosystem, this may involve an unauthorized AS originating a prefix or advertising a more-specific prefix.
 
-Hậu quả có thể là mất kết nối, chuyển hướng đường đi, truy cập vào một next hop không đáng tin hoặc gây gián đoạn. **Một thay đổi AS_PATH khác thường là tín hiệu để điều tra**, không tự chứng minh có kẻ tấn công.
+Consequences can include loss of connectivity, path diversion, traffic reaching an untrusted next hop, or service disruption. **An unusual AS_PATH change is an indicator to investigate**, not proof by itself of an attacker.
 
-### 8.3. Route leak
+### 8.3. Route Leak
 
-**Route leak** là việc route được xuất/nhập giữa các quan hệ định tuyến trái với chính sách, ví dụ một AS vô tình quảng bá route học từ upstream cho một upstream/peer khác, khiến traffic đi vòng hoặc biến AS thành đường transit ngoài dự kiến.
+A **route leak** is the export/import of routes across routing relationships in violation of policy—for example, an AS accidentally advertising routes learned from one upstream to another upstream/peer, causing traffic detours or turning the AS into unintended transit.
 
-Ngăn route leak cần **chính sách import/export theo quan hệ peer**, lọc prefix/AS, giới hạn route, quan sát những prefix đang quảng bá và các cơ chế peer role được hỗ trợ. **RPKI origin validation không tự ngăn mọi route leak.**
+Preventing route leaks requires **import/export policies aligned with peer relationships**, prefix/AS filtering, route limits, visibility into advertised prefixes, and supported peer-role mechanisms. **RPKI origin validation does not automatically prevent all route leaks.**
 
-### 8.4. Blackhole và routing loop
+### 8.4. Blackholes and Routing Loops
 
-- **Blackhole:** traffic tới một prefix bị loại bỏ hoặc không thể tới đích do next hop hỏng, discard route, route sai, failover không hoạt động. Một số blackhole được áp dụng **có chủ đích** nhằm giảm tác động DDoS; cần phân biệt với sự cố ngoài ý muốn.
-- **Routing loop:** các thiết bị tiếp tục chuyển tiếp gói qua nhau do thông tin route không nhất quán. IPv4 TTL hoặc IPv6 Hop Limit ngăn packet tồn tại vô hạn nhưng loop vẫn có thể gây mất gói và cạn băng thông.
+- **Blackhole:** traffic to a prefix is dropped or cannot reach its destination due to a broken next hop, discard route, wrong route, or failed failover. Some blackholes are applied **intentionally** to mitigate DDoS impact; distinguish these from unintended outages.
+- **Routing loop:** devices continuously forward packets between one another due to inconsistent routing information. IPv4 TTL or IPv6 Hop Limit prevents packets from circulating forever, yet loops still cause packet loss and bandwidth exhaustion.
 
-### 8.5. Route redistribution sai phạm vi
+### 8.5. Mis-Scoped Route Redistribution
 
-Redistribution cho phép chuyển thông tin route từ một nguồn/protocol vào nguồn/protocol khác. Nếu quảng bá nhầm **default route, prefix quản trị, mạng tenant khác hoặc nhiều route connected**, các thiết bị có thể chọn đường ngoài dự kiến. Giới hạn prefix được redistribute, gắn owner và route policy/tag, kiểm tra nguy cơ vòng redistribution và đối chiếu toàn bộ downstream.
+Redistribution transfers route information from one source/protocol into another. Accidentally advertising a **default route, management prefixes, other tenant networks, or excessive connected routes** can cause devices to pick unintended paths. Restrict redistributed prefixes, attach ownership and route policies/tags, check for redistribution loops, and reconcile all downstream effects.
 
-### 8.6. Management-plane compromise và config drift
+### 8.6. Management-Plane Compromise and Config Drift
 
-Một static route /32, một BGP export rule hay một OSPF default injection sai có thể làm đổi hướng traffic trên diện rộng. Tài khoản quản trị và automation cần **MFA, least privilege, logging, version control, review, đường quản trị độc lập và rollback**. Định kỳ so running/effective configuration với bản được phê duyệt.
+A single wrong /32 static route, BGP export rule, or OSPF default injection can redirect traffic on a wide scale. Administrative accounts and automation require **MFA, least privilege, logging, version control, review, an independent management path, and rollback**. Periodically diff running/effective configurations against the approved baseline.
 
-## 9. Bảo vệ static routing
+## 9. Protecting Static Routing
 
-### 9.1. Quản trị inventory
+### 9.1. Inventory Governance
 
-Với mỗi route, cần có **prefix, VRF, next hop, interface, mục đích, người sở hữu, ticket, trạng thái primary/backup và kỳ rà soát**. Cần xác nhận rằng điểm chuyển tiếp nằm trên đường qua firewall/IPS nếu chính sách yêu cầu.
+Each route needs a documented **prefix, VRF, next hop, interface, purpose, owner, ticket, primary/backup status, and review cadence**. Confirm that the forwarding path traverses required firewalls/IPS when policy mandates it.
 
-### 9.2. Rà soát default và host routes
+### 9.2. Reviewing Default and Host Routes
 
-Route **0.0.0.0/0**, **::/0** hoặc host route cụ thể /32, /128 có thể tác động nhiều kết nối hoặc làm đổi đường của một tài sản trọng yếu. Trước khi thay đổi:
+A **0.0.0.0/0**, **::/0**, or specific /32 or /128 host route can impact many connections or reroute traffic for a critical asset. Before making changes:
 
-1. Tính toán longest prefix match và cùng-prefix preference.
-2. Xem **policy-based routing (PBR)**, VRF, ECMP và NAT.
-3. Xác định route của **đường về**.
-4. Xác nhận firewall, IDS/IPS và audit log được thực thi trên đường dự kiến.
-5. Thử các lưu lượng hợp lệ và không được phép ở **đúng vùng nguồn**.
+1. Compute longest prefix match and same-prefix preference.
+2. Check **policy-based routing (PBR)**, VRF, ECMP, and NAT.
+3. Verify the **return path** route.
+4. Confirm firewall, IDS/IPS, and audit logging are enforced on the intended path.
+5. Test permitted and prohibited flows from the **correct source zones**.
 
-### 9.3. Floating và tracked static
+### 9.3. Floating and Tracked Statics
 
-**Floating static** là tuyến dự phòng thường đặt preference kém hơn tuyến chính cùng prefix. Nếu tuyến chính vẫn tồn tại mặc dù đích xa không tới được, backup có thể không được chọn. Cơ chế **tracking** có thể buộc rút route hoặc đổi chính sách khi health check thất bại.
+A **floating static** is a backup route usually given a worse preference than the primary route for the same prefix. If the primary route remains installed even though the remote destination is unreachable, the backup may never be selected. A **tracking** mechanism can force route withdrawal or policy change when a health check fails.
 
-**Không lấy ICMP ping next hop làm bằng chứng ứng dụng end-to-end đã khỏe.** Gateway có thể trả ping trong khi link sau gateway hoặc database đã lỗi. Health check phải phản ánh phạm vi sự cố muốn phát hiện và có chống flapping hợp lý.
+**Do not treat an ICMP ping to the next hop as proof that the end-to-end application is healthy.** The gateway may answer pings while a link behind the gateway or the database is down. Health checks must reflect the failure scope you intend to detect and include reasonable anti-flapping damping.
 
-### 9.4. Ví dụ danh mục route
+### 9.4. Example Route Inventory Entry
 
 ~~~yaml
 route_id: STATIC-DR-LAB-001
@@ -303,163 +303,163 @@ validation:
   result: pending
 ~~~
 
-Các giá trị hoàn toàn **giả định**. Bản ghi inventory giúp review và audit nhưng không thay thế cấu hình router hoặc kết quả kiểm thử.
+These values are entirely **fictional**. An inventory record aids review and auditing, but it does not replace router configuration or test results.
 
-## 10. Bảo vệ OSPF và IS-IS
+## 10. Protecting OSPF and IS-IS
 
-### 10.1. Chỉ cho neighbor cần thiết
+### 10.1. Allow Only Necessary Neighbors
 
-Với IGP link-state, cần:
+For link-state IGPs:
 
-- Chỉ bật adjacency trên các interface/router được phép.
-- Sử dụng **passive-interface** ở nơi chỉ cần quảng bá mạng nhưng không muốn hình thành adjacency, theo ngữ nghĩa nền tảng. Passive-interface **không nhất thiết dừng quảng bá chính subnet**.
-- Giới hạn trust boundary ở L2/VLAN/tunnel, tránh tạo adjacency với mạng người dùng hoặc Wi-Fi khách.
-- Cấu hình authentication/message integrity theo đúng phiên bản và hỗ trợ của thiết bị. **OSPFv2 và OSPFv3 không có cùng một cơ chế bảo vệ trong mọi triển khai**.
-- Kiểm soát area, summary, default advertisement và redistribution.
-- Giám sát neighbor resets, thay đổi link-state database, tần suất chạy SPF và sự tăng đột biến route.
+- Enable adjacencies only on authorized interfaces/routers.
+- Use **passive-interface** where a network must be advertised without forming adjacencies, per platform semantics. Passive-interface **does not necessarily stop advertising the subnet itself**.
+- Restrict trust boundaries at L2/VLAN/tunnel levels; avoid forming adjacencies with user networks or guest Wi-Fi.
+- Configure authentication/message integrity matching the protocol version and device support. **OSPFv2 and OSPFv3 do not share the exact same protection mechanism in every implementation**.
+- Control areas, summaries, default advertisements, and redistribution.
+- Monitor neighbor resets, link-state database changes, SPF calculation frequency, and sudden route spikes.
 
-### 10.2. Xác thực không thay thế lọc và kiểm thử
+### 10.2. Authentication Does Not Replace Filtering and Testing
 
-OSPF/IS-IS neighbor hợp lệ vẫn có thể quảng bá trạng thái không mong muốn do lỗi cấu hình hoặc thiết bị bị chiếm. Cần bảo vệ **management plane** của router, xác nhận topology dự kiến và kiểm tra đường gói. Các vấn đề thường gặp khi adjacency không lên gồm sai authentication, area, router ID, timer, MTU, interface và policy lọc traffic điều khiển.
+Legitimate OSPF/IS-IS neighbors can still advertise undesired state due to misconfiguration or device compromise. Protect the router **management plane**, verify the intended topology, and test packet paths. Common reasons adjacencies fail to come up include mismatched authentication, area, router ID, timers, MTU, interfaces, and control-traffic filters.
 
-### 10.3. Điều chỉnh thời gian hội tụ có rủi ro
+### 10.3. Tuning Convergence Timers Carries Risk
 
-Giảm hello/dead timers hoặc bật BFD có thể giúp phát hiện lỗi nhanh hơn trong một số kiến trúc, nhưng cũng có thể làm **flapping** khi link hoặc CPU bất ổn. Kiểm chứng trên topology đại diện, theo dõi control-plane CPU và sự kiện không mong muốn trước khi thay đổi trên mạng thực.
+Lowering hello/dead timers or enabling BFD can speed up failure detection in some architectures, but it can also cause **flapping** when links or CPU are unstable. Validate on a representative topology and monitor control-plane CPU and unexpected events before changing production networks.
 
-## 11. Bảo vệ BGP: peer, prefix và chính sách
+## 11. Protecting BGP: Peers, Prefixes, and Policies
 
-### 11.1. Xác thực peer và bảo vệ control plane
+### 11.1. Peer Authentication and Control-Plane Protection
 
-BGP thường thiết lập phiên qua **TCP/179**. Một router edge phải biết chính xác peer IP, peer ASN, interface và loại quan hệ đang sử dụng. Có thể cân nhắc:
+BGP typically establishes sessions over **TCP/179**. An edge router must know the exact peer IP, peer ASN, interface, and relationship type in use. Consider:
 
-- **TCP MD5 Signature Option** hoặc **TCP-AO** khi hai đầu hỗ trợ và có chính sách quản lý khóa phù hợp.
-- **GTSM / TTL security** khi topology cho phép nhằm hạn chế một số nguồn giả mạo từ xa; không thay thế xác thực.
-- Chỉ cho phép lưu lượng BGP từ peer hợp lệ bằng network ACL/firewall/CoPP.
-- Theo dõi kết nối/reset bất thường và thay đổi prefix count.
+- **TCP MD5 Signature Option** or **TCP-AO** when supported by both ends with appropriate key-management policies.
+- **GTSM / TTL security** when topology allows to limit certain remote spoofing sources; does not replace authentication.
+- Permit BGP traffic only from legitimate peers via network ACLs/firewalls/CoPP.
+- Monitor unexpected resets/connections and prefix-count changes.
 
-**Một BGP session Established chỉ chứng minh kênh phiên hoạt động**, chưa chứng minh route được quảng bá đúng thẩm quyền hay phù hợp chính sách.
+**An Established BGP session only proves the session channel is up**; it does not prove advertised routes are authorized or policy-compliant.
 
-### 11.2. Import policy và export policy
+### 11.2. Import Policy and Export Policy
 
-**Import policy** giới hạn route được chấp nhận từ peer; **export policy** giới hạn route mà router của mình được phép quảng bá cho peer. Chính sách nên xác định:
+**Import policy** restricts routes accepted from a peer; **export policy** restricts routes your router is allowed to advertise to a peer. Policies should define:
 
-| Kiểm soát | Câu hỏi |
+| Control | Question |
 |---|---|
-| Prefix allowlist | Peer được phép gửi/nhận đúng những prefix nào? |
-| Prefix length | Có chặn prefix quá cụ thể hoặc bất thường ngoài thiết kế? |
-| ASN / AS_PATH policy | Có danh sách peer/AS và nguồn tin cậy rõ không? |
-| Max-prefix | Nếu peer quảng bá quá nhiều prefix thì xử lý thế nào? |
-| Default route | Có vô tình leak 0.0.0.0/0 hoặc ::/0? |
-| Internal/MGMT routes | Có leak prefix nội bộ, quản trị, lab hoặc tenant khác? |
-| Communities / role | Có thực thi quan hệ upstream, customer, peer theo chính sách? |
-| Route monitoring | Đã xem accepted/selected và advertised routes theo từng peer chưa? |
+| Prefix allowlist | Which exact prefixes is the peer allowed to send/receive? |
+| Prefix length | Are overly specific or anomalous out-of-design prefixes blocked? |
+| ASN / AS_PATH policy | Is there an explicit peer/AS list and trusted source? |
+| Max-prefix | How are excessive prefix advertisements from a peer handled? |
+| Default route | Could 0.0.0.0/0 or ::/0 be accidentally leaked? |
+| Internal/MGMT routes | Could internal, management, lab, or other tenant prefixes be leaked? |
+| Communities / role | Are upstream, customer, and peer relationships enforced by policy? |
+| Route monitoring | Are accepted/selected and advertised routes inspected per peer? |
 
-Không tin rằng “route đã nhận từ neighbor” tự động nên được quảng bá tiếp. Mỗi quan hệ eBGP cần export policy cụ thể để tránh biến hệ thống thành **transit ngoài ý muốn**.
+Never assume that "a route learned from a neighbor" should automatically be re-advertised. Every eBGP relationship requires an explicit export policy to avoid turning the system into **unintended transit**.
 
 ### 11.3. RPKI Route Origin Validation (ROV)
 
-**RPKI** là hạ tầng chứng thực liên quan quyền tài nguyên địa chỉ. **ROA (Route Origin Authorization)** thể hiện AS nào được ủy quyền làm origin cho một prefix, kèm giới hạn độ dài prefix. Router thực hiện **ROV** có thể phân loại route:
+**RPKI** is a certification infrastructure tied to IP/AS resource ownership. A **ROA (Route Origin Authorization)** states which AS is authorized to originate a prefix, along with a maximum prefix length. A router performing **ROV** can classify routes:
 
-| Kết quả | Ý nghĩa |
+| Result | Meaning |
 |---|---|
-| **Valid** | Origin AS/prefix length phù hợp ROA liên quan |
-| **Invalid** | Có ROA liên quan nhưng origin hoặc prefix length không khớp |
-| **NotFound** | Không có ROA phù hợp để đưa ra xác nhận origin |
+| **Valid** | Origin AS and prefix length match a relevant ROA |
+| **Invalid** | A covering ROA exists, but origin AS or prefix length does not match |
+| **NotFound** | No matching ROA exists to validate the origin |
 
-Với **Invalid**, các mạng triển khai ROV thường ưu tiên loại bỏ hoặc xử lý theo policy đã đánh giá tác động, nhưng cần lưu ý ROA và dữ liệu validator sai/cũ có thể chặn nhầm traffic hợp lệ. **NotFound không tự đồng nghĩa route xấu**; Valid cũng không xác nhận toàn bộ AS_PATH là đáng tin.
+For **Invalid** routes, networks deploying ROV typically prefer dropping or handling them per impact-assessed policy, noting that stale/incorrect ROAs or validator data can block legitimate traffic. **NotFound does not automatically mean a bad route**; Valid also does not certify that the entire AS_PATH is trustworthy.
 
-ROV **không** xác minh mọi AS path, không chặn tất cả route leak, không xác thực nguồn nội dung ứng dụng và không thay thế prefix filtering. Giám sát tình trạng validator/RPKI-to-router cache và quy trình xử lý ROA là bắt buộc khi bật ROV.
+ROV **does not** verify every AS path, stop all route leaks, authenticate application content origins, or replace prefix filtering. Monitoring validator/RPKI-to-router cache health and ROA processes is mandatory when enabling ROV.
 
-### 11.4. BGP roles và route leak prevention
+### 11.4. BGP Roles and Route Leak Prevention
 
-**BGP Role** và thuộc tính **Only-To-Customer (OTC)** giúp một số triển khai hạn chế route leak dựa trên quan hệ BGP peer khi hai phía hỗ trợ. Tuy nhiên, chúng không loại bỏ yêu cầu thiết kế import/export policies, lọc route và kiểm thử khả năng truyền quảng bá theo peer.
+**BGP Role** and the **Only-To-Customer (OTC)** attribute help some implementations curb route leaks based on BGP peer relationships when both sides support them. However, they do not eliminate the need to design import/export policies, filter routes, and test per-peer advertisement propagation.
 
-### 11.5. Điều cần đo khi đổi chính sách BGP
+### 11.5. What to Measure When Changing BGP Policies
 
-Không chỉ kiểm tra routing table trên router: cần xem **received routes**, **accepted/selected routes**, **advertised routes**, next-hop reachability, effective filter, prefix count và RPKI state. Một route chưa được chọn vào FIB vẫn có thể **bị quảng bá nhầm** theo cấu hình/chính sách của hệ thống khác.
+Do not check only the router's routing table: inspect **received routes**, **accepted/selected routes**, **advertised routes**, next-hop reachability, effective filters, prefix counts, and RPKI state. A route not selected into the FIB can still **be mistakenly advertised** under another system's configuration or policy.
 
-## 12. Cloud, VPN, Wi-Fi và microsegmentation
+## 12. Cloud, VPN, Wi-Fi, and Microsegmentation
 
 ### 12.1. Cloud VPC/VNet
 
-Cloud route tables có thể dẫn traffic tới **Internet gateway, NAT gateway, peering, transit, VPN, private endpoints hoặc thiết bị bảo mật ảo**. Một tuyến cụ thể hơn có thể tạo đường không đi qua security appliance. Kiểm tra theo **subnet association và effective routes** của đúng workload; không chỉ xem bảng route tổng.
+Cloud route tables can direct traffic to **Internet gateways, NAT gateways, peering, transit, VPNs, private endpoints, or virtual security appliances**. A more-specific route can create a path that skips a security appliance. Inspect **subnet associations and effective routes** on the exact workload—do not look only at a general route table.
 
-Security groups/NSG/NACL còn điều khiển quyền truy cập, nên có route chưa chắc kết nối được. Ngược lại, policy ACL có thể đúng nhưng không có hiệu lực với traffic **không đi qua điểm kiểm soát đó**.
+Security groups/NSGs/NACLs also control access, so having a route does not guarantee connectivity. Conversely, an ACL policy may be correct yet ineffective for traffic that **never passes through that enforcement point**.
 
-### 12.2. VPN site-to-site và SD-WAN
+### 12.2. Site-to-Site VPN and SD-WAN
 
-Dynamic BGP qua VPN/hybrid connectivity giúp nhận nhiều prefix nhưng có rủi ro **đối tác quảng bá prefix ngoài mong đợi**. Giới hạn import/export theo prefix, kiểm tra tunnel health, NAT, asymmetric return path, MTU và yêu cầu xác thực. Không mặc định mọi mạng mà peer học được nên mở quyền đến mạng nội bộ.
+Dynamic BGP over VPN/hybrid connectivity enables receiving many prefixes but introduces the risk of **a partner advertising unexpected prefixes**. Restrict import/export by prefix, check tunnel health, NAT, asymmetric return paths, MTU, and authentication requirements. Never assume every network learned from a peer should have access to internal networks.
 
-### 12.3. Wi-Fi khách và NAC
+### 12.3. Guest Wi-Fi and NAC
 
-NAC/802.1X có thể đặt thiết bị vào VLAN/role; router L3 vẫn có thể biết đường giữa VLAN người dùng và subnet DATA. **Route tồn tại không đồng nghĩa truy cập được phép**. Phải có firewall/segmentation ngăn guest hoặc thiết bị chưa được xác thực chạm tài sản nhạy cảm.
+NAC/802.1X can assign devices to a VLAN/role; an L3 router may still know paths between user VLANs and the DATA subnet. **Route existence does not equal permitted access**. Firewalls/segmentation must prevent guest or unauthenticated devices from reaching sensitive assets.
 
-### 12.4. Kubernetes và overlay
+### 12.4. Kubernetes and Overlays
 
-Trong container/cloud-native, CNI, overlay, service routing hoặc eBPF có thể điều khiển đường pod-to-pod. **NetworkPolicy** có vai trò giới hạn kết nối nếu được thực thi đúng; nó khác với routing. Một route tới DB có thể tồn tại mà traffic vẫn bị NetworkPolicy/host firewall chặn.
+In container/cloud-native environments, CNI, overlays, service routing, or eBPF can govern pod-to-pod paths. **NetworkPolicy** restricts connections when properly enforced; it is distinct from routing. A route to the DB can exist while traffic is still blocked by NetworkPolicy or host firewalls.
 
-## 13. Failover nhanh nhưng không được bypass security
+## 13. Fast Failover Without Bypassing Security
 
-Khi một route chuyển sang dự phòng, hãy xem đồng thời:
+When a route fails over to a backup, evaluate simultaneously:
 
-- **Control-plane convergence:** lỗi được phát hiện, update được xử lý, route được chọn.
-- **Data-plane forwarding:** FIB cài đúng next hop và traffic không loop/blackhole.
-- **Security path:** cả đường chính và dự phòng đều đi qua enforcement point dự kiến.
-- **Return path:** stateful firewall và NAT thấy đúng chiều của phiên.
-- **Application readiness:** TLS, DNS, MTU, database, Identity Provider và các dependency phục hồi.
+- **Control-plane convergence:** failure detected, updates processed, route selected.
+- **Data-plane forwarding:** FIB programs the right next hop without loops or blackholes.
+- **Security path:** both primary and backup traverse intended enforcement points.
+- **Return path:** stateful firewalls and NAT observe consistent session directions.
+- **Application readiness:** TLS, DNS, MTU, databases, Identity Providers, and dependencies recover.
 
-Một mô hình phục hồi giản lược:
+A simplified recovery model:
 
 \[
 T_{\text{recovery}} \approx T_{\text{detection}} + T_{\text{route selection}} + T_{\text{FIB installation}} + T_{\text{application recovery}}
 \]
 
-Các giai đoạn có thể chồng nhau và không có một giới hạn thời gian bảo đảm cho mọi client. BFD có thể giảm **thời gian phát hiện lỗi** nhưng không chữa lỗi chính sách firewall trên đường backup.
+Phases can overlap, and there is no single guaranteed upper bound for all clients. BFD can reduce **failure detection time**, but it does not fix firewall policy mistakes on the backup path.
 
-**Trade-off:** một thiết kế fail-open có thể ưu tiên giữ đường truyền nhưng nếu bypass IPS/firewall theo cách chưa được duyệt sẽ làm giảm bảo vệ. Thiết kế an toàn nên có **backup path với các kiểm soát tương đương**, capacity dự phòng và cảnh báo khi lớp bảo vệ bị bỏ qua.
+**Trade-off:** a fail-open design may prioritize keeping connectivity up, but unapproved bypasses of IPS/firewalls degrade protection. Safe designs provide a **backup path with equivalent controls**, reserve capacity, and alerts whenever a protection layer is bypassed.
 
-### Ma trận an toàn trước và sau failover
+### Pre- and Post-Failover Security Matrix
 
-| Luồng | Primary path | Backup path | Kỳ vọng |
+| Flow | Primary Path | Backup Path | Expectation |
 |---|---|---|---|
-| APP → DB TCP/5432 | Qua DATA firewall | Qua DATA firewall | ALLOW ở cả hai |
-| USER → DB TCP/5432 | Qua DATA firewall | Qua DATA firewall | DENY ở cả hai |
-| GUEST → MGMT SSH | Bị chặn | Bị chặn | DENY ở cả hai |
-| MGMT bastion → server quản trị | Theo allowlist | Theo allowlist | ALLOW theo role đã duyệt |
-| APP → DNS resolver | Theo mạng dịch vụ | Theo mạng dịch vụ | Không gián đoạn dịch vụ nền |
+| APP → DB TCP/5432 | Via DATA firewall | Via DATA firewall | ALLOW on both |
+| USER → DB TCP/5432 | Via DATA firewall | Via DATA firewall | DENY on both |
+| GUEST → MGMT SSH | Blocked | Blocked | DENY on both |
+| MGMT bastion → admin servers | Per allowlist | Per allowlist | ALLOW per approved role |
+| APP → DNS resolver | Per service network | Per service network | No core service disruption |
 
-Nếu backup route không đi qua firewall và thiếu cơ chế thay thế tương đương, yêu cầu “mạng vẫn an toàn khi hỏng R1” **không đạt**, dù APP còn mở được kết nối.
+If the backup route skips the firewall and lacks an equivalent substitute control, the requirement "network remains secure when R1 fails" **is not met**, even if APP can still open connections.
 
-## 14. Công cụ đọc route và quan sát đường đi
+## 14. Tools for Reading Routes and Observing Paths
 
-Các lệnh dưới đây dùng để **quan sát trong môi trường có quyền**, không sửa route, BGP peer hay OSPF configuration.
+The commands below are for **observation in authorized environments**, without modifying routes, BGP peers, or OSPF configurations.
 
-### 14.1. Linux: route lookup và policy routing
+### 14.1. Linux: Route Lookup and Policy Routing
 
 ~~~bash
-# Xem IPv4 và IPv6 routing table
+# View IPv4 and IPv6 routing tables
 ip -4 route show
 ip -6 route show
 
-# Xem policy routing rules có thể làm chọn bảng khác
+# View policy routing rules that may select another table
 ip rule show
 
-# Hỏi route lookup tới địa chỉ DATA giả định
+# Query route lookup to a fictional DATA address
 ip route get 10.30.10.15
 
-# Khi cần xem toàn bộ các bảng trên máy lab
+# When needing to inspect all tables on a lab host
 ip route show table all
 
-# Xem địa chỉ/interface để xác định nguồn traffic
+# View addresses/interfaces to identify traffic source
 ip -br addr
 ~~~
 
-**Giới hạn:** lệnh `ip route get` phản ánh **network namespace, IP nguồn, policy rules và ngữ cảnh** của host chạy lệnh. Nếu traffic thực xuất phát từ container khác, VRF khác hoặc bị policy-based routing, kết quả có thể khác. Nó cũng không nói lên kết quả firewall ở các chặng tiếp theo.
+**Limitation:** `ip route get` reflects the **network namespace, source IP, policy rules, and context** of the host running the command. If actual traffic originates from another container, another VRF, or undergoes policy-based routing, the outcome may differ. It also does not reveal firewall outcomes at downstream hops.
 
-### 14.2. FRRouting (nếu lab sử dụng FRR)
+### 14.2. FRRouting (If the Lab Uses FRR)
 
 ~~~bash
-# Các lệnh show của FRR, giả định daemon liên quan đã bật
+# FRR show commands, assuming relevant daemons are enabled
 vtysh -c "show ip route"
 vtysh -c "show ipv6 route"
 vtysh -c "show ip ospf neighbor"
@@ -467,9 +467,9 @@ vtysh -c "show bgp summary"
 vtysh -c "show bgp ipv4 unicast"
 ~~~
 
-Cú pháp có thể khác theo phiên bản FRR và các daemon đang hoạt động. Khi thấy BGP neighbor Established, tiếp tục xem **prefix được nhận, được chọn, được quảng bá và policy**; chỉ xem summary không đủ để xác minh route an toàn.
+Syntax may vary across FRR versions and active daemons. Seeing a BGP neighbor Established means you must still inspect **received, selected, and advertised prefixes and policies**; checking summary alone is insufficient to verify route security.
 
-### 14.3. Lệnh quan sát theo phong cách Cisco
+### 14.3. Cisco-Style Observation Commands
 
 ~~~text
 show ip route
@@ -481,38 +481,38 @@ show interfaces
 show logging
 ~~~
 
-Đây là **ví dụ các lệnh read-only kiểu Cisco**, không phải cú pháp chung cho mọi router hoặc phiên bản hệ điều hành. Với Juniper, cloud gateway hoặc thiết bị khác, dùng phương thức xem trạng thái tương ứng.
+These are **examples of Cisco-style read-only commands**, not universal syntax for all routers or OS versions. For Juniper, cloud gateways, or other gear, use their respective status-inspection commands.
 
-### 14.4. Traceroute và packet capture
+### 14.4. Traceroute and Packet Capture
 
 ~~~bash
-# Traceroute cơ bản, chỉ sử dụng tới endpoint lab được phép
+# Basic traceroute, use only toward authorized lab endpoints
 traceroute -n 10.30.10.15
 
-# Quan sát lưu lượng ICMP/ICMPv6 trong phạm vi có quyền
+# Observe ICMP/ICMPv6 traffic within authorized scope
 sudo tcpdump -ni any 'icmp or icmp6'
 ~~~
 
-Traceroute là công cụ chẩn đoán **không phải chứng cứ tuyệt đối về mọi router đang có trên đường**: một số thiết bị không trả ICMP, traffic có thể đi tunnel, ECMP hoặc có return path khác. Packet capture chỉ có ý nghĩa tại vị trí bắt gói; cần đối chiếu với flow logs và telemetry của điểm kiểm soát thực.
+Traceroute is a diagnostic tool, **not absolute proof of every router along a path**: some devices do not send ICMP replies, and traffic may traverse tunnels, ECMP, or a different return path. Packet capture is meaningful only at the capture point; correlate with flow logs and telemetry from actual control points.
 
-## 15. Giám sát routing security
+## 15. Monitoring Routing Security
 
-| Tín hiệu | Có thể chỉ ra | Điều cần xác minh |
+| Signal | May Indicate | What to Verify |
 |---|---|---|
-| OSPF adjacency reset tăng | Link flap, lỗi cấu hình, CPU/timer, neighbor lạ | Giao diện, auth, nhật ký thay đổi, baseline |
-| BGP session reset hoặc neighbor mới | Lỗi kết nối/peer hoặc thay đổi ngoài kế hoạch | IP/ASN peer, change ticket, ACL |
-| Prefix mới xuất hiện | Route mới, redistribute, route injection | Prefix allowlist, owner, next hop |
-| More-specific route bất thường | Đường bị chuyển khỏi policy route cũ | /32, /24, FIB và firewall boundary |
-| Route rút hoặc thay next hop | Hội tụ/failover hoặc thay đổi sai | Cả primary và backup, đường về |
-| BGP prefix count đột biến | Leak hoặc migration/full table thay đổi | Giới hạn max-prefix và advertised routes |
-| RPKI Invalid tăng | ROA/origin sai hoặc route đáng nghi | Trạng thái validator, dữ liệu ROA, policy |
-| OSPF LSDB/SPF churn | Topology không ổn định | Interface lỗi, link state, CPU |
-| Firewall đột nhiên ít log traffic | Có thể thay path hoặc do logging | Flow logs, FIB, packet capture tại các đường |
-| Lỗi ứng dụng sau failover | NAT, MTU, ACL, DNS hoặc backend | Request success, latency, dependency |
+| Increased OSPF adjacency resets | Link flap, misconfiguration, CPU/timers, rogue neighbor | Interfaces, auth, change logs, baseline |
+| BGP session resets or new neighbor | Link/peer fault or unplanned change | Peer IP/ASN, change ticket, ACLs |
+| New prefix appears | New route, redistribution, route injection | Prefix allowlist, owner, next hop |
+| Unusual more-specific route | Traffic diverted off old policy path | /32, /24, FIB, and firewall boundary |
+| Route withdrawn or next-hop changed | Convergence/failover or bad change | Both primary and backup, return path |
+| BGP prefix count spike | Leak or migration/full-table change | Max-prefix limits and advertised routes |
+| RPKI Invalid increase | Bad ROA/origin or suspicious route | Validator state, ROA data, policy |
+| OSPF LSDB/SPF churn | Unstable topology | Failing interfaces, link state, CPU |
+| Sudden drop in firewall traffic logs | Possible path shift or logging failure | Flow logs, FIB, packet captures along paths |
+| Application errors after failover | NAT, MTU, ACLs, DNS, or backend | Request success, latency, dependencies |
 
-Đội mạng và SOC nên tương quan **route changes, interface health, firewall logs, VPN events, SIEM/IDS/IPS và ứng dụng** theo thời gian UTC. Một route đúng ở bảng BGP nhưng được cài sai vào FIB hoặc đi theo đường ngoài inspection vẫn cần xử lý.
+Network and SOC teams should correlate **route changes, interface health, firewall logs, VPN events, SIEM/IDS/IPS, and applications** using UTC timestamps. A route that looks right in the BGP table but is misinstalled in the FIB or follows an uninspected path still requires remediation.
 
-### 15.1. Mẫu sự kiện thay đổi route
+### 15.1. Sample Route-Change Event
 
 ~~~yaml
 event_id: ROUTE-LAB-CHANGE-001
@@ -532,36 +532,36 @@ expected:
 validation_result: pending
 ~~~
 
-Mẫu trên là **dữ liệu giả định**, không chứng minh một lần failover đã diễn ra. Trong vận hành thật cần gắn bằng chứng route, trạng thái firewall, phiên ứng dụng và người phê duyệt thay đổi.
+This sample uses **fictional data** and does not prove a failover occurred. Real operations must attach route evidence, firewall state, application session checks, and change approval.
 
-## 16. Bộ kiểm thử static/dynamic routing và đường truy cập
+## 16. Test Suite for Static/Dynamic Routing and Access Paths
 
-| Test ID | Mục tiêu | Cách kiểm tra an toàn | PASS khi |
+| Test ID | Objective | Safe Verification Method | PASS When |
 |---|---|---|---|
-| **STATIC-01** | Static route tới DATA đúng | Đọc bảng route/FIB trên R1/R2 | Prefix, next hop, VRF khớp thiết kế |
-| **STATIC-02** | Backup static đủ điều kiện được dùng | Mô phỏng lỗi trong lab được phép | Tracker/primary/backup hoạt động theo thiết kế |
-| **DYN-01** | OSPF neighbor chỉ gồm router được duyệt | Đọc neighbor và interface config | Không có neighbor ngoài phạm vi |
-| **DYN-02** | BGP nhận prefix hợp lệ | Đọc received, accepted, selected | Route đúng peer/prefix/AS/policy |
-| **DYN-03** | Không quảng bá MGMT subnet sai peer | Đọc advertised route từng neighbor | Không có prefix nhạy cảm ngoài policy |
-| **DYN-04** | Áp dụng RPKI origin validation | Kiểm tra ROV state và route mẫu trên lab | Xử lý Valid/Invalid/NotFound đúng policy |
-| **ROUTE-01** | Longest prefix match đúng | Route lookup tới IP thuộc /16 và /24 | Next hop khớp security path |
-| **ECMP-01** | Các nhánh cùng mức bảo vệ | So route, flow logs/capture từng nhánh | Không có nhánh bypass firewall |
-| **ALLOW-01** | APP → DB TCP/5432 hoạt động | Kết nối test từ đúng APP zone | Đúng TCP/ứng dụng, đường qua firewall |
-| **DENY-01** | USER → DB TCP/5432 bị chặn | Thử kết nối có giới hạn, đọc log | Firewall deny đúng flow, không có session |
-| **MGMT-01** | Quản trị chỉ qua bastion được duyệt | So route, ACL và phép thử theo role | Đúng phân đoạn và quyền |
-| **IPV6-01** | Không có đường IPv6 bypass | Xem ::/0, IPv6 prefixes, test nếu dùng dual-stack | IPv6 tương đương IPv4 theo chính sách |
-| **HA-01** | Failover không phá kết nối hợp lệ hay mở quyền thừa | Chạy lại allow/deny sau đổi đường trong lab | Kết quả khớp SLO và policy |
-| **REG-01** | Regression sau deploy | So baseline, logs, application health | Không có sai lệch chưa chấp thuận |
+| **STATIC-01** | Static route to DATA is accurate | Read route table/FIB on R1/R2 | Prefix, next hop, VRF match design |
+| **STATIC-02** | Eligible backup static activates | Simulate failure in authorized lab | Tracker/primary/backup work as designed |
+| **DYN-01** | OSPF neighbors include only approved routers | Read neighbor and interface configs | No out-of-scope neighbors |
+| **DYN-02** | BGP accepts valid prefixes | Read received, accepted, selected | Routes match peer/prefix/AS/policy |
+| **DYN-03** | MGMT subnet not advertised to wrong peers | Read advertised routes per neighbor | No sensitive prefixes outside policy |
+| **DYN-04** | RPKI origin validation applied | Check ROV state and sample routes in lab | Valid/Invalid/NotFound handled per policy |
+| **ROUTE-01** | Longest prefix match is accurate | Route lookup to IPs in /16 and /24 | Next hop aligns with security path |
+| **ECMP-01** | Branches share equivalent protection | Compare routes, flow logs/captures per branch | No branch bypasses firewall |
+| **ALLOW-01** | APP → DB TCP/5432 works | Test connection from exact APP zone | TCP/app succeeds, path traverses firewall |
+| **DENY-01** | USER → DB TCP/5432 blocked | Controlled connection attempt, inspect logs | Firewall denies flow, no session formed |
+| **MGMT-01** | Admin access only via approved bastion | Review routes, ACLs, and role-based tests | Segmentation and permissions accurate |
+| **IPV6-01** | No IPv6 bypass path | Check ::/0, IPv6 prefixes, test if dual-stack | IPv6 matches IPv4 policy |
+| **HA-01** | Failover neither breaks valid flows nor opens access | Re-run allow/deny after path switch in lab | Results meet SLO and policy |
+| **REG-01** | Post-deploy regression check | Compare baseline, logs, application health | No unapproved deviations |
 
 ### 16.1. PASS/FAIL/INCONCLUSIVE
 
-- **PASS:** quyết định route, đường packet và chính sách đúng như thiết kế, có đủ bằng chứng. Ví dụ APP → DATA TCP/5432 hoạt động còn USER → DATA TCP/5432 bị firewall từ chối tại điểm thực thi đã chỉ định.
-- **FAIL:** tồn tại bằng chứng trái policy, như route /24 mới đưa USER → DATA qua đường không có inspection.
-- **INCONCLUSIVE:** thiếu bằng chứng hoặc kịch bản không hợp lệ, ví dụ đích DB đang tắt, chỉ thấy timeout nhưng không có log/positive control, hoặc test từ sai VRF.
+- **PASS:** route decision, packet path, and policy match design with sufficient evidence—e.g., APP → DATA TCP/5432 works while USER → DATA TCP/5432 is denied by the firewall at the designated enforcement point.
+- **FAIL:** evidence contradicts policy, such as a new /24 route sending USER → DATA around inspection.
+- **INCONCLUSIVE:** missing evidence or invalid test—e.g., DB target is down, only timeouts occur without logs/positive controls, or testing ran from the wrong VRF.
 
-**Ping bị chặn không chứng minh TCP/5432 được phân đoạn đúng.** Nếu cần kiểm tra luồng ứng dụng, phải tạo request hợp lệ từ nguồn được phép và một negative test có kiểm soát từ nguồn không được phép, kết hợp log.
+**Blocked ping does not prove TCP/5432 is properly segmented.** To validate application flows, generate a legitimate request from an authorized source alongside a controlled negative test from an unauthorized source, backed by logs.
 
-### 16.2. Dữ liệu tối thiểu lưu cho từng test
+### 16.2. Minimum Data Recorded per Test
 
 ~~~text
 Test ID:            DENY-01
@@ -576,71 +576,71 @@ Positive control:   APP -> same DB:5432 should succeed
 Owner:              network-security-team
 ~~~
 
-Không sử dụng mẫu này như kết quả thực tế khi chưa có phép thử, thời gian và bằng chứng.
+Never treat this template as actual results without executing the test, recording timestamps, and collecting evidence.
 
-## 17. Quy trình triển khai thay đổi routing an toàn
+## 17. Safe Routing Change Deployment Workflow
 
-### Bước 1 — Xác định phạm vi
+### Step 1 — Define Scope
 
-Ghi **prefix, ASN/area khi liên quan, peer, VRF, source/destination zone, routing policy và next hop** dự kiến. Xác định thay đổi là static, dynamic, redistribution hay thay policy của cloud gateway.
+Document expected **prefixes, ASN/area where applicable, peers, VRF, source/destination zones, routing policies, and next hops**. Clarify whether the change involves static routes, dynamic routing, redistribution, or cloud gateway policies.
 
-### Bước 2 — Thu baseline
+### Step 2 — Capture Baseline
 
-Lưu cấu hình running/effective, bảng RIB/FIB, neighbor, route filtered/advertised, các flow đi qua firewall, metric ứng dụng, IPv4/IPv6 và route chiều về. Ghi thời gian để đối chiếu khi sự cố xảy ra.
+Save running/effective configs, RIB/FIB tables, neighbor states, filtered/advertised routes, firewall-traversed flows, application metrics, IPv4/IPv6 state, and return routes. Record timestamps for incident correlation.
 
-### Bước 3 — Phân tích rủi ro
+### Step 3 — Risk Analysis
 
-Xem longest prefix match, same-prefix preference, ECMP, PBR, NAT, firewall stateful, VPN/tunnel MTU, cloud route tables và khả năng tạo đường không qua IDS/IPS. Xác định những tài sản quan trọng và luồng bắt buộc phải bị chặn.
+Evaluate longest prefix match, same-prefix preference, ECMP, PBR, NAT, stateful firewalls, VPN/tunnel MTU, cloud route tables, and any potential bypass around IDS/IPS. Identify critical assets and flows that must remain blocked.
 
-### Bước 4 — Chuẩn bị policy và rollback
+### Step 4 — Prepare Policies and Rollback
 
-Review static destination/next hop, auth peer, prefix import/export, max-prefix, RPKI/ROA nếu có, tracked/floating route và đường truy cập quản trị dự phòng. Chuẩn bị phiên bản trước thay đổi để khôi phục.
+Review static destinations/next hops, peer auth, prefix import/export, max-prefix, RPKI/ROA if applicable, tracked/floating routes, and out-of-band management paths. Prepare the pre-change version for restoration.
 
-### Bước 5 — Kiểm thử có kiểm soát
+### Step 5 — Controlled Testing
 
-Trong lab hoặc vùng thử nghiệm, xác minh **positive và negative paths**, route learned/selected/advertised, hội tụ failover và sức khỏe ứng dụng. Đừng thử phá neighbor hoặc gửi route sai vào phiên production không thuộc một đợt diễn tập được phê duyệt.
+In a lab or staging zone, verify **positive and negative paths**, learned/selected/advertised routes, failover convergence, and application health. Do not test neighbor disruption or inject bad routes into production sessions outside an approved exercise.
 
-### Bước 6 — Triển khai và giám sát
+### Step 6 — Rollout and Monitoring
 
-Áp dụng thay đổi theo cửa sổ và người chịu trách nhiệm rõ ràng. Theo dõi prefix count, neighbor sessions, FIB, packet drops, firewall logs, latency, application SLO và đường quản trị.
+Apply the change within a defined window with clear ownership. Monitor prefix counts, neighbor sessions, FIB, packet drops, firewall logs, latency, application SLOs, and management access.
 
-### Bước 7 — Regression/rollback
+### Step 7 — Regression/Rollback
 
-Nếu xuất hiện bypass, blackhole hoặc tác động không chấp thuận, kích hoạt phương án rollback phù hợp. Nếu đạt mục tiêu, lưu kết quả kiểm thử, owner, version config và update topology để tránh route drift.
+If a bypass, blackhole, or unapproved impact occurs, trigger the appropriate rollback plan. If objectives are met, archive test results, owner, config version, and update topology docs to prevent route drift.
 
 ~~~mermaid
 flowchart TD
-    A["Yêu cầu route + trust boundary"] --> B["Baseline RIB/FIB, peer, ACL"]
-    B --> C["Phân tích prefix, next hop, return path"]
+    A["Route request + trust boundary"] --> B["Baseline RIB/FIB, peers, ACLs"]
+    B --> C["Analyze prefix, next hop, return path"]
     C --> D["Review filters, auth, rollback"]
-    D --> E["Thử trong lab / mô phỏng có phép"]
-    E --> F{"Đủ điều kiện an toàn?"}
-    F -- "Chưa" --> C
-    F -- "Có" --> G["Triển khai giới hạn"]
-    G --> H["Quan sát route, firewall, ứng dụng"]
-    H --> I{"Đúng kỳ vọng?"}
-    I -- "Không" --> J["Rollback và điều tra"]
-    I -- "Có" --> K["Lưu bằng chứng, cập nhật inventory"]
+    D --> E["Test in authorized lab / simulation"]
+    E --> F{"Safe to proceed?"}
+    F -- "Not yet" --> C
+    F -- "Yes" --> G["Scoped deployment"]
+    G --> H["Observe routes, firewall, applications"]
+    H --> I{"Matches expectations?"}
+    I -- "No" --> J["Rollback and investigate"]
+    I -- "Yes" --> K["Save evidence, update inventory"]
 ~~~
 
-## 18. Case study: Route backup vô tình bypass firewall
+## 18. Case Study: Backup Route Accidentally Bypasses Firewall
 
-### 18.1. Tình huống giả định
+### 18.1. Fictional Scenario
 
-Một doanh nghiệp có APP ở **10.20.10.0/24**, DATA ở **10.30.10.0/24** và USER ở **10.10.10.0/24**. Đường chính tới DATA qua firewall phân đoạn, cho phép APP → DB TCP/5432 và chặn USER → DB. Do nhu cầu HA, đội mạng thêm đường dự phòng qua Core-R2.
+An enterprise hosts APP at **10.20.10.0/24**, DATA at **10.30.10.0/24**, and USER at **10.10.10.0/24**. The primary path to DATA passes through a segmentation firewall allowing APP → DB TCP/5432 and blocking USER → DB. For high availability, the network team adds a backup path through Core-R2.
 
-Sau một thay đổi route, một số lưu lượng được đưa tới **10.30.10.0/24** qua Core-R2. Core-R2 không có enforcement tương đương firewall. Trong lab, một kết nối USER → DB có thể hoàn tất TCP handshake.
+After a route change, some traffic to **10.30.10.0/24** shifts via Core-R2. Core-R2 lacks firewall-equivalent enforcement. In the lab, a USER → DB connection can complete its TCP handshake.
 
-### 18.2. Các câu hỏi điều tra
+### 18.2. Investigation Questions
 
-1. **Route nào thắng?** Có phải more-specific /24 static, OSPF /24 hoặc ECMP qua R2?
-2. **Từ nguồn nào?** Test thực sự xuất phát từ vùng USER hay từ MGMT có quyền đặc biệt?
-3. **Đường nào đã đi?** Flow logs/capture tại R2 và firewall có xác nhận không?
-4. **Đường về ra sao?** DATA có return route và firewall state đúng không?
-5. **DB có hoạt động?** Positive control APP → DB chứng minh endpoint test thực sự lắng nghe không?
-6. **Policy có nằm trên tuyến?** Firewall chính có rule deny nhưng packet có đi qua firewall đó không?
+1. **Which route won?** Was it a more-specific /24 static, OSPF /24, or ECMP via R2?
+2. **From which source?** Did the test actually originate from USER or from a privileged MGMT host?
+3. **Which path did it take?** Do flow logs/captures on R2 and the firewall confirm it?
+4. **What about the return path?** Does DATA have consistent return routing and firewall state?
+5. **Is the DB up?** Does the positive control APP → DB prove the test endpoint is actually listening?
+6. **Is the policy on the path?** Does the primary firewall hold a deny rule while packets never traverse that firewall?
 
-### 18.3. Ví dụ bằng chứng giả định
+### 18.3. Fictional Evidence Example
 
 ~~~text
 Expected:
@@ -658,128 +658,126 @@ Conclusion:
   FAIL - backup routing path bypasses intended segmentation control.
 ~~~
 
-**Chú ý:** thiếu firewall log đơn lẻ **không chứng minh bypass**, vì logging có thể tắt hoặc bị lấy mẫu. Kết luận cần dựa trên toàn bộ route/path evidence và kết quả kết nối.
+**Note:** an absence of firewall logs alone **does not prove a bypass**, because logging could be disabled or sampled. Conclusions must rest on complete route/path evidence and connection outcomes.
 
-### 18.4. Hướng xử lý
+### 18.4. Remediation Direction
 
-- Bảo đảm cả primary và backup đều đi qua **điểm kiểm soát tương đương** hoặc chỉnh lại topology/policy được phê duyệt.
-- Rà soát prefix cụ thể hơn, ECMP, PBR, VRF và return route.
-- Cập nhật ma trận kiểm thử **ALLOW/DENY cho từng đường**, không chỉ cho topology bình thường.
-- Giám sát thay đổi next hop/FIB của các prefix nhạy cảm DATA/MGMT.
-- Chạy lại ứng dụng và test segmentation sau khắc phục, lưu rule ID, logs và kết quả.
+- Ensure both primary and backup traverse **equivalent control points**, or revise the approved topology/policy.
+- Review more-specific prefixes, ECMP, PBR, VRF, and return routes.
+- Update the test matrix to verify **ALLOW/DENY on every path**, not only under normal topology.
+- Monitor next-hop/FIB changes on sensitive DATA/MGMT prefixes.
+- Re-run application and segmentation tests post-fix, saving rule IDs, logs, and results.
 
-**Bài học:** firewall có cấu hình đúng vẫn không bảo vệ luồng **không đi qua nó**. Routing security phải được kiểm chứng cùng access control.
+**Lesson:** a properly configured firewall still cannot protect flows that **never pass through it**. Routing security must be validated alongside access control.
 
-## 19. Troubleshooting: bảng route đúng nhưng traffic sai
+## 19. Troubleshooting: Route Table Looks Right, Traffic Fails
 
-| Triệu chứng | Giả thuyết | Cần quan sát |
+| Symptom | Hypothesis | What to Observe |
 |---|---|---|
-| Route có ở BGP RIB nhưng không có trong FIB | Next hop không resolve, bị filter hoặc route khác được chọn | Selected route, recursive next hop, FIB |
-| Static route vẫn tồn tại dù đích xa hỏng | Link gần vẫn up, không có tracking phù hợp | Route tracker, health của next hop xa |
-| OSPF neighbor không lên | Area/auth/timer/MTU/router ID/interface mismatch | Neighbor state, interface, log |
-| BGP Established nhưng thiếu prefix | Import filter, next-hop, ROV policy, max-prefix | Received/accepted routes, route maps |
-| Peer nhận prefix không nên có | Export/redistribution sai | Advertised routes, prefix policy |
-| DATA traffic bypass firewall | More-specific route, ECMP, PBR hoặc VRF leak | FIB, packet/flow logs trên nhiều chặng |
-| Chỉ chiều đi tới đích | Return routing, NAT, stateful firewall | Capture hai phía và firewall session |
-| Chỉ IPv6 lỗi | ::/0, IPv6 prefix hoặc ACL khác IPv4 | A/AAAA, bảng IPv6, firewall logs |
-| Failover thành công nhưng app lỗi | MTU, TLS, DNS, database, session cũ | App tracing, LB, VPN và dependency |
-| BGP prefix count tăng nhanh | Route leak, migration hoặc thay đổi được duyệt | Change ticket, route count, policy |
-| Route thay đổi liên tục | Link flap, timers, conflicting advertisements | Timeline, CPU, interface errors |
+| Route in BGP RIB but missing from FIB | Next hop unresolved, filtered, or another route preferred | Selected route, recursive next hop, FIB |
+| Static route stays up despite remote failure | Local link still up, lacking proper tracking | Route tracker, remote next-hop health |
+| OSPF neighbor won't come up | Area/auth/timer/MTU/router ID/interface mismatch | Neighbor state, interface, logs |
+| BGP Established but missing prefixes | Import filter, next-hop, ROV policy, max-prefix | Received/accepted routes, route maps |
+| Peer receives unintended prefixes | Export/redistribution error | Advertised routes, prefix policies |
+| DATA traffic bypasses firewall | More-specific route, ECMP, PBR, or VRF leak | FIB, packet/flow logs across multiple hops |
+| One-way reachability only | Return routing, NAT, stateful firewall | Captures on both ends and firewall sessions |
+| Only IPv6 fails | ::/0, IPv6 prefix, or ACL differs from IPv4 | A/AAAA records, IPv6 tables, firewall logs |
+| Failover succeeds but app breaks | MTU, TLS, DNS, database, stale sessions | App tracing, LB, VPN, and dependencies |
+| BGP prefix count grows fast | Route leak, migration, or approved change | Change ticket, route count, policies |
+| Route flaps continuously | Link flap, timers, conflicting advertisements | Timeline, CPU, interface errors |
 
-### Trình tự điều tra một flow lỗi
+### Investigation Sequence for a Failing Flow
 
-1. Ghi **source IP, destination IP, port, protocol, VRF và thời điểm UTC**.
-2. Xem route lookup ở **đúng host/router/namespace**, không từ máy quản trị khác vùng.
-3. Xác định route đã được chọn vào FIB, next hop, interface và các policy bổ sung.
-4. Kiểm tra đường đi và return path, ECMP, NAT, tunnel và firewall state.
-5. Đối chiếu firewall/IPS logs tại **đúng đường** đã ghi nhận, không chỉ điểm kiểm soát theo sơ đồ.
-6. Với dynamic routing, xem neighbor, received/selected/advertised routes, filters và trạng thái hội tụ.
-7. Kiểm tra DNS, ứng dụng và các dependency trước khi quy trách nhiệm cho định tuyến.
+1. Record **source IP, destination IP, port, protocol, VRF, and UTC timestamp**.
+2. Run route lookup on the **exact host/router/namespace**, not from an admin box in another zone.
+3. Identify the route installed in the FIB, next hop, interface, and additional policies.
+4. Inspect forward and return paths, ECMP, NAT, tunnels, and firewall state.
+5. Check firewall/IPS logs along the **actual observed path**, not just the diagrammed checkpoint.
+6. For dynamic routing, inspect neighbors, received/selected/advertised routes, filters, and convergence state.
+7. Check DNS, applications, and dependencies before attributing the fault to routing.
 
-## 20. Bài tập
+## 20. Exercises
 
-### Bài 1 — Longest prefix match
+### Exercise 1 — Longest Prefix Match
 
-Router có /16 tới DATA qua firewall, /24 tới database subnet qua Core-R2, và default route. Traffic tới một IP thuộc /24 sẽ đi đâu?
+A router has a /16 to DATA via the firewall, a /24 to the database subnet via Core-R2, and a default route. Where will traffic to an IP inside the /24 go?
 
-*Gợi ý:* /24 nếu được cài hợp lệ trong đúng FIB. Cần xác minh Core-R2 có duy trì security boundary không.
+*Hint:* the /24 if validly installed in the active FIB. Verify whether Core-R2 maintains the security boundary.
 
-### Bài 2 — Static và dynamic
+### Exercise 2 — Static vs Dynamic
 
-Chi nhánh có một uplink chính, một uplink backup và rất ít prefix. Nêu lợi ích/giới hạn của static có tracker và dynamic routing.
+A branch has one primary uplink, one backup uplink, and very few prefixes. List benefits and limitations of tracked static routing vs dynamic routing.
 
-*Gợi ý:* static đơn giản, dễ audit nhưng tracking có thể không phản ánh lỗi xa; dynamic linh hoạt khi topology lớn hơn nhưng cần neighbor auth, filter và giám sát convergence.
+*Hint:* static is simple and easy to audit, but tracking may miss remote failures; dynamic adapts at larger scale yet requires neighbor auth, filtering, and convergence monitoring.
 
-### Bài 3 — Route priority
+### Exercise 3 — Route Priority
 
-Một static default route có administrative preference tốt, trong khi OSPF học /24 cho APP. Static default có chắc chắn thắng khi gửi packet tới APP không?
+A static default route has a favorable administrative preference, while OSPF learns a /24 for APP. Is the static default guaranteed to win for packets sent to APP?
 
-*Đáp án:* không. /24 cụ thể hơn /0 trong FIB; preference thường giải quyết route cho **cùng prefix**.
+*Answer:* no. The /24 is more specific than /0 in the FIB; preference typically arbitrates routes for the **same prefix**.
 
-### Bài 4 — OSPF neighbor từ Wi-Fi khách
+### Exercise 4 — OSPF Neighbor from Guest Wi-Fi
 
-Vì sao một router không nên hình thành OSPF adjacency với host trong guest VLAN? Hãy đề xuất ba biện pháp.
+Why shouldn't a router form an OSPF adjacency with a host on the guest VLAN? Propose three safeguards.
 
-*Gợi ý:* giới hạn interface, passive-interface theo ngữ cảnh, xác thực thông điệp, L2 segmentation, ACL/CoPP và alert neighbor lạ.
+*Hint:* interface scoping, passive-interface as appropriate, message authentication, L2 segmentation, ACL/CoPP, and rogue-neighbor alerts.
 
-### Bài 5 — BGP route leak
+### Exercise 5 — BGP Route Leak
 
-Một BGP peer có TCP MD5 hợp lệ vẫn quảng bá route học từ upstream theo chiều không được phép. Vì sao authentication không đủ?
+A BGP peer with valid TCP MD5 still advertises routes learned from an upstream in an unauthorized direction. Why isn't authentication enough?
 
-*Gợi ý:* peer hợp lệ có thể cấu hình sai; cần import/export policy, lọc prefix, role/OTC nếu hỗ trợ và giám sát advertised routes.
+*Hint:* a valid peer can be misconfigured; you need import/export policies, prefix filtering, role/OTC where supported, and advertised-route monitoring.
 
-### Bài 6 — RPKI origin validation
+### Exercise 6 — RPKI Origin Validation
 
-Một route được ROV xác nhận **Valid**. Có thể kết luận mọi AS_PATH/peering relationships đều chính xác không?
+A route is confirmed **Valid** by ROV. Can you conclude all AS_PATH/peering relationships are legitimate?
 
-*Đáp án:* không. ROV chỉ xác thực **origin authorization** theo dữ liệu ROA liên quan, không xác thực toàn bộ đường AS.
+*Answer:* no. ROV only validates **origin authorization** against relevant ROA data, not the entire AS path.
 
-### Bài 7 — Failover security
+### Exercise 7 — Failover Security
 
-Sau khi chuyển từ R1 sang R2, APP vẫn truy cập DATA nhưng USER cũng kết nối được DB. Cần xác minh và khắc phục điều gì?
+After switching from R1 to R2, APP still reaches DATA, yet USER can also connect to the DB. What must be verified and fixed?
 
-*Gợi ý:* xem route/FIB, test source zone, firewall path, return traffic, rồi khôi phục điểm kiểm soát trên backup; regression-test cả ALLOW và DENY.
+*Hint:* inspect routes/FIB, test source zones, firewall path, return traffic, then restore enforcement on the backup; regression-test both ALLOW and DENY.
 
-### Bài 8 — Read-only investigation
+### Exercise 8 — Read-Only Investigation
 
-Khi một Linux app host timeout tới DATA, hãy đề xuất bốn phép quan sát không sửa hệ thống.
+When a Linux app host times out reaching DATA, suggest four non-destructive observation checks.
 
-*Gợi ý:* `ip route get`, `ip rule show`, `ip -6 route show`, interface status, traceroute giới hạn, capture có quyền và firewall/route telemetry.
+*Hint:* `ip route get`, `ip rule show`, `ip -6 route show`, interface status, scoped traceroute, authorized packet capture, and firewall/route telemetry.
 
-### Bài 9 — Cloud hybrid routing
+### Exercise 9 — Cloud Hybrid Routing
 
-Cloud vừa nhận nhiều subnet qua BGP VPN. Làm sao bảo đảm không làm lộ MGMT network?
+Cloud just learned multiple subnets via BGP VPN. How do you prevent exposing the MGMT network?
 
-*Gợi ý:* prefix allowlist/import-export, route association, NSG/security group, NAT, identity, next hop và giám sát received/advertised routes.
+*Hint:* prefix allowlists/import-export, route associations, NSGs/security groups, NAT, identity, next hops, and monitoring received/advertised routes.
 
-## 21. Checklist an toàn trước khi đổi routing
+## 21. Pre-Change Routing Security Checklist
 
-- Biết rõ **prefix, VRF, next hop, interface, owner và mục đích**.
-- Đã kiểm tra **longest prefix match, route source preference, protocol metric và ECMP**.
-- Management plane có **least privilege, MFA, audit, config diff và backup cấu hình**.
-- OSPF/IS-IS chỉ tạo adjacency trên interface tin cậy, dùng cơ chế authentication và control-plane protection phù hợp.
-- BGP có **peer allowlist, prefix import/export policy, max-prefix, RPKI origin validation khi áp dụng và route leak monitoring**.
-- Route redistribution, default route và more-specific route **không tạo đường vòng** qua firewall/IDS/IPS.
-- Đã kiểm tra **IPv4/IPv6, NAT, PBR, VRF, VPN, asymmetric return path và cloud routes**.
-- Đường backup có **security controls tương đương** và được giám sát.
-- Có **positive/negative test** từ đúng vùng, cùng tiêu chí PASS/FAIL/INCONCLUSIVE.
-- Đo recovery ở **tầng ứng dụng**, không chỉ trạng thái neighbor hoặc bảng route.
-- Có **rollback, kênh quản trị an toàn và trách nhiệm triển khai rõ**.
+- Know exact **prefix, VRF, next hop, interface, owner, and purpose**.
+- Checked **longest prefix match, route source preference, protocol metric, and ECMP**.
+- Management plane has **least privilege, MFA, auditing, config diffs, and config backups**.
+- OSPF/IS-IS forms adjacencies only on trusted interfaces, using appropriate authentication and control-plane protection.
+- BGP enforces **peer allowlists, prefix import/export policies, max-prefix, RPKI origin validation where applicable, and route-leak monitoring**.
+- Route redistribution, default routes, and more-specific routes **do not bypass** firewalls/IDS/IPS.
+- Verified **IPv4/IPv6, NAT, PBR, VRF, VPN, asymmetric return paths, and cloud routes**.
+- Backup paths have **equivalent security controls** and monitoring.
+- Prepared **positive/negative tests** from the proper zones with PASS/FAIL/INCONCLUSIVE criteria.
+- Measure recovery at the **application layer**, not just neighbor state or route tables.
+- Have **rollback, a secure management channel, and clear deployment ownership**.
 
-**Kết luận:** static routing cho khả năng điều khiển tuyến rõ ràng ở topology phù hợp; dynamic routing giúp mạng thích nghi với lỗi và thay đổi ở quy mô lớn hơn. **An toàn định tuyến** không nằm ở việc chọn static hay dynamic, mà ở việc bảo vệ control/management plane, kiểm soát route được quảng bá và chứng minh packet thực đi qua những ranh giới bảo mật đã định.
+**Conclusion:** static routing gives explicit path control in suitable topologies; dynamic routing helps networks adapt to faults and changes at greater scale. **Routing security** does not lie in choosing static over dynamic, but in protecting the control/management planes, controlling advertised routes, and proving that actual packets traverse intended security boundaries.
 
-### Tài liệu tham khảo
+### References
 
-- [RFC 2328 — OSPF Version 2](https://www.rfc-editor.org/rfc/rfc2328): link-state, area và tính toán SPF.
+- [RFC 2328 — OSPF Version 2](https://www.rfc-editor.org/rfc/rfc2328): link-state, areas, and SPF calculation.
 - [RFC 5340 — OSPF for IPv6](https://www.rfc-editor.org/rfc/rfc5340): OSPFv3.
-- [RFC 4271 — A Border Gateway Protocol 4 (BGP-4)](https://www.rfc-editor.org/rfc/rfc4271): cách vận hành BGP.
-- [RFC 7454 — BGP Operations and Security](https://www.rfc-editor.org/rfc/rfc7454): kiểm soát và vận hành BGP an toàn.
-- [RFC 9234 — Route Leak Prevention and Detection Using Roles in UPDATE and OPEN Messages](https://www.rfc-editor.org/rfc/rfc9234): BGP roles và Only-To-Customer.
-- [RFC 6811 — BGP Prefix Origin Validation](https://www.rfc-editor.org/rfc/rfc6811): origin validation bằng RPKI.
-- [RFC 8210 — RPKI to Router Protocol, Version 1](https://www.rfc-editor.org/rfc/rfc8210): dữ liệu RPKI tới router.
-- [RFC 5925 — The TCP Authentication Option](https://www.rfc-editor.org/rfc/rfc5925): TCP-AO cho peer.
-- [RFC 5082 — The Generalized TTL Security Mechanism](https://www.rfc-editor.org/rfc/rfc5082): bảo vệ dựa trên TTL khi phù hợp.
-- [RFC 5880 — Bidirectional Forwarding Detection](https://www.rfc-editor.org/rfc/rfc5880): phát hiện lỗi forwarding path.
-- [NIST SP 800-41 Rev. 1 — Guidelines on Firewalls and Firewall Policy](https://csrc.nist.gov/pubs/sp/800/41/r1/final): thiết kế ranh giới firewall và kiểm soát đường truy cập.
-
-
+- [RFC 4271 — A Border Gateway Protocol 4 (BGP-4)](https://www.rfc-editor.org/rfc/rfc4271): BGP operation.
+- [RFC 7454 — BGP Operations and Security](https://www.rfc-editor.org/rfc/rfc7454): secure BGP operations and controls.
+- [RFC 9234 — Route Leak Prevention and Detection Using Roles in UPDATE and OPEN Messages](https://www.rfc-editor.org/rfc/rfc9234): BGP roles and Only-To-Customer.
+- [RFC 6811 — BGP Prefix Origin Validation](https://www.rfc-editor.org/rfc/rfc6811): origin validation using RPKI.
+- [RFC 8210 — RPKI to Router Protocol, Version 1](https://www.rfc-editor.org/rfc/rfc8210): RPKI data delivery to routers.
+- [RFC 5925 — The TCP Authentication Option](https://www.rfc-editor.org/rfc/rfc5925): TCP-AO for peers.
+- [RFC 5082 — The Generalized TTL Security Mechanism](https://www.rfc-editor.org/rfc/rfc5082): TTL-based protection where appropriate.
+- [RFC 5880 — Bidirectional Forwarding Detection](https://www.rfc-editor.org/rfc/rfc5880): forwarding path failure detection.
+- [NIST SP 800-41 Rev. 1 — Guidelines on Firewalls and Firewall Policy](https://csrc.nist.gov/pubs/sp/800/41/r1/final): firewall boundary design and access path controls.

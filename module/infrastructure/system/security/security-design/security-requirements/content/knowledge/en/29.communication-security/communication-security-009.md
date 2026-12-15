@@ -1,121 +1,121 @@
-# Webhook timestamp — Đặc tả yêu cầu thời gian để kiểm soát độ mới và replay
+# Webhook timestamp — Timestamp requirements specification for freshness and replay control
 
-## 1. Timestamp có vai trò gì trong bảo mật webhook?
+## 1. What role do timestamps play in webhook security?
 
-Webhook là một thông báo được hệ thống gửi tới endpoint của hệ thống khác, thường qua HTTP. Bên nhận cần xác minh nguồn, tính toàn vẹn nội dung, độ mới của lần gửi và quyền thực hiện thao tác nghiệp vụ tương ứng.
+A webhook is a notification sent by one system to another system's endpoint, typically over HTTP. The recipient must verify origin, content integrity, delivery freshness, and permission to execute the corresponding business operation.
 
-Timestamp có thể giúp giới hạn khoảng thời gian một thông điệp hợp lệ được chấp nhận. Nếu không có giới hạn phù hợp, một webhook bị ghi lại có thể được gửi lại sau rất lâu và vẫn vượt qua kiểm tra chữ ký.
+Timestamps help bound how long a valid message is accepted. Without an appropriate bound, a captured webhook could be re-sent much later and still pass signature verification.
 
-Tuy nhiên, timestamp chỉ có giá trị bảo mật khi được ràng buộc với nội dung đã xác thực và được so sánh bằng nguồn thời gian đáng tin. Một header thời gian do người gửi tự khai báo mà không nằm trong phần được bảo vệ không chứng minh webhook còn mới.
+However, a timestamp has security value only when bound to authenticated content and compared against a trustworthy time source. A self-declared time header outside the protected scope does not prove a webhook is fresh.
 
-Trong module `SECURITY_SECURITY_DESIGN_SECURITY_REQUIREMENTS`, bài học chuyển mục tiêu “không nhận webhook cũ hoặc phát lại trái phép” thành yêu cầu cụ thể:
+In the `SECURITY_SECURITY_DESIGN_SECURITY_REQUIREMENTS` module, this lesson turns the goal "do not accept stale or unauthorized replayed webhooks" into concrete requirements:
 
-- Timestamp nào được dùng để đánh giá độ mới?
-- Timestamp đó có được chữ ký hoặc cơ chế xác thực bao phủ không?
-- Chấp nhận trễ bao lâu và cho phép đi trước đồng hồ bên nhận bao nhiêu?
-- Khi webhook được retry, timestamp được tạo lại hay giữ nguyên?
-- Đánh giá độ mới tại cổng nhận hay tại worker xử lý sau?
-- Làm thế nào để một webhook còn mới không gây tác dụng lặp?
-- Đồng hồ lỗi, khóa đổi hoặc hệ thống phục hồi ảnh hưởng tới quyết định ra sao?
+- Which timestamp is used to evaluate freshness?
+- Is that timestamp covered by the signature or authentication mechanism?
+- How much past delay is accepted and how far ahead of the receiver's clock is allowed?
+- When a webhook retries, is the timestamp regenerated or kept unchanged?
+- Is freshness evaluated at the ingress gate or later at a processing worker?
+- How do we prevent a still-fresh webhook from causing duplicate side effects?
+- How do clock failures, key changes, or system recovery affect decisions?
 
-Các ngưỡng và tên header trong bài là hợp đồng minh họa. Khi tích hợp thực tế, phải dùng đúng giao thức và khả năng của bên gửi; không áp một định dạng ký chung cho mọi nhà cung cấp.
+Thresholds and header names in this lesson form an illustrative contract. When integrating in practice, follow the sender's actual protocol and capabilities; never impose one universal signing format across all providers.
 
-## 2. Phân biệt các loại thời gian
+## 2. Distinguishing time milestones
 
-| Mốc | Ý nghĩa | Không nên tự suy ra |
-| --- | --- | --- |
-| event_occurred_at | Thời điểm sự kiện nghiệp vụ được ghi nhận ở nguồn | Đây luôn là thời điểm tạo chữ ký của mỗi lần giao |
-| signed_at hoặc delivery timestamp | Mốc mà hợp đồng ký dùng cho lần gửi hoặc đối tượng được xác thực | Chắc chắn đúng với thời gian thực nếu chỉ có chữ ký |
-| received_at | Thời điểm bên nhận ghi nhận request tại ranh giới đáng tin | Có thể lấy từ header tùy ý do client gửi |
-| verified_at | Thời điểm hoàn tất xác minh | Đây là mốc duy nhất phù hợp cho mọi mô hình hàng đợi |
-| processed_at | Thời điểm thực hiện nghiệp vụ | Message phải bị loại chỉ vì đợi lâu sau khi đã được nhận hợp lệ |
-| expires_at nghiệp vụ | Thời hạn cho phép của một quyết định hoặc thao tác | Cùng ý nghĩa với cửa sổ chống replay ở cổng webhook |
+| Milestone | Meaning | What must NOT be inferred |
+|---|---|---|
+| `event_occurred_at` | When the business event was recorded at source | That this is always the signing time of every delivery |
+| `signed_at` or delivery timestamp | Timestamp used by the signing contract for this send or authenticated object | Guaranteed accurate to wall-clock time solely from a signature |
+| `received_at` | When the receiver recorded the request at a trusted boundary | That it can be taken from an arbitrary client-supplied header |
+| `verified_at` | When verification completed | That this is the sole suitable milestone for all queue models |
+| `processed_at` | When business execution occurs | That a message must be rejected just for waiting in a queue after valid acceptance |
+| Business `expires_at` | Expiration deadline of a decision or operation | Same meaning as the webhook-gate anti-replay window |
 
-Một sự kiện xảy ra từ một giờ trước vẫn có thể được giao lại hợp lệ bằng một lần gửi mới, nếu hợp đồng bên gửi cho phép và tạo lại chứng cứ thời gian phù hợp.
+An event that occurred an hour ago may still be validly redelivered in a fresh send if the sender's contract allows it and generates fresh timing proof.
 
-Ngược lại, một timestamp giao hàng mới không tự làm một thao tác nghiệp vụ đã hết hạn trở lại hợp lệ. Độ mới của kênh nhận và hiệu lực nghiệp vụ cần được kiểm tra riêng.
+Conversely, a fresh delivery timestamp does not make an already-expired business operation valid again. Channel intake freshness and business validity must be checked separately.
 
-### 2.1. Chữ ký không chứng minh thời gian tuyệt đối
+### 2.1. Signatures do not prove absolute time
 
-Chữ ký hợp lệ cho biết bên có quyền ký đã bảo vệ giá trị thời gian theo cơ chế được chọn. Nếu đồng hồ bên ký sai, timestamp vẫn có thể sai dù chữ ký đúng.
+A valid signature indicates an authorized signer protected the timestamp value under the chosen mechanism. If the signer's clock is wrong, the timestamp can still be wrong despite a valid signature.
 
-Do đó, yêu cầu cần cả ràng buộc mật mã, chất lượng đồng hồ và cửa sổ chấp nhận. Nếu khóa ký bị chiếm, kẻ có khóa có thể tạo timestamp mới; kiểm tra thời gian không thay thế quản lý khóa và thu hồi quyền nguồn gửi.
+Therefore, requirements need cryptographic binding, clock quality, and an acceptance window. If the signing key is compromised, the key holder can mint new timestamps; time checks do not replace key management and sender-authority revocation.
 
-### 2.2. Không dùng thời gian sự kiện thay cho thời gian giao theo mặc định
+### 2.2. Do not use event time as delivery time by default
 
-Một field nghiệp vụ như thời điểm thanh toán không mặc nhiên là field được dùng để chống replay. Việc dùng nhầm có thể loại mọi retry của sự kiện cũ hoặc cho lệnh cũ đi qua bằng một field không được bảo vệ.
+A business field such as payment timestamp is not implicitly the anti-replay field. Misusing it can reject every retry of an older event or let old commands slip through via an unprotected field.
 
-Phải xác định chính xác field/header, đơn vị, định dạng và ý nghĩa theo hợp đồng tích hợp.
+Specify the exact field/header, units, format, and semantics per integration contract.
 
-## 3. Mô hình đe dọa và bất biến
+## 3. Threat model and invariants
 
-| Kịch bản | Rủi ro | Hướng yêu cầu |
-| --- | --- | --- |
-| Gửi lại một webhook hợp lệ đã ghi được | Tạo tác dụng sau thời gian cho phép | Cửa sổ độ mới và chống lặp nghiệp vụ |
-| Sửa timestamp thành thời điểm hiện tại | Làm mới thông điệp cũ | Timestamp phải nằm trong dữ liệu được xác thực |
-| Timestamp đi quá xa vào tương lai | Kéo dài khả năng replay hoặc phá xử lý thời gian | Có giới hạn tương lai riêng |
-| Nhầm giây với mili giây | Chấp nhận hoặc loại sai | Parse đúng đơn vị, không tự đoán/chuyển đổi |
-| Hai timestamp cùng xuất hiện | Proxy và ứng dụng hiểu khác nhau | Quy tắc nguồn và số lượng timestamp rõ ràng |
-| Bên nhận lệch giờ | Loại webhook hợp lệ hoặc nhận webhook quá cũ | Giám sát đồng hồ và hành vi khi thời gian không đủ tin cậy |
-| Queue nội bộ chậm | Loại sự kiện đã được tiếp nhận hợp lệ | Tách kiểm tra tại ingress khỏi thời điểm xử lý nghiệp vụ |
-| Retry giữ nguyên chữ ký cũ | Rơi ngoài cửa sổ dù là retry thật | Đánh giá tương thích với chính sách retry của bên gửi |
-| Webhook mới nhưng được gửi nhiều lần | Tác dụng lặp trong cùng cửa sổ | Deduplication và idempotency độc lập với timestamp |
-| Restore làm mất marker đã xử lý | Nhận lại sự kiện cũ như mới | Bảo toàn hoặc đối soát trạng thái chống lặp |
-| Header thời gian nhận do client cung cấp | Bẻ mốc so sánh tại receiver | received_at phải do ranh giới tin cậy tạo |
-| Request kéo dài để giữ mốc cũ | Mở rộng hiệu lực ngoài chủ đích | Giới hạn thời gian nhận và định nghĩa mốc nhận rõ ràng |
+| Scenario | Risk | Requirement direction |
+|---|---|---|
+| Replaying a captured valid webhook | Causes effects outside permitted timeframe | Freshness window and business deduplication |
+| Altering timestamp to current time | Refreshes an old message | Timestamp must lie inside authenticated data |
+| Timestamp too far in the future | Extends replayability or breaks time handling | Dedicated future bound |
+| Confusing seconds with milliseconds | Wrongly accepts or rejects | Parse exact units; never auto-guess/convert |
+| Two timestamps appear together | Proxy and app interpret differently | Explicit source and count rules for timestamps |
+| Receiver clock skew | Drops valid webhooks or accepts overly stale ones | Monitor clocks and define behavior when time lacks trust |
+| Internal queue lags | Drops validly admitted events | Decouple ingress checks from business execution time |
+| Retries reuse the old signature | Falls outside window despite legitimate retry | Evaluate compatibility with sender retry policy |
+| Fresh webhook sent multiple times | Duplicate effects within the same window | Deduplication and idempotency independent of timestamps |
+| Restore loses processed markers | Re-admits old events as new | Preserve or reconcile deduplication state |
+| Client-supplied receive-time header | Skews receiver comparison point | `received_at` must be minted by trusted boundary |
+| Request stretched out to hold old point | Extends validity unintentionally | Bound receive duration and define exact receipt point |
 
-Một bất biến quan trọng:
+A core invariant:
 
-> Không có webhook tạo tác dụng nghiệp vụ mới chỉ nhờ tự khai báo timestamp còn mới, vượt qua cửa sổ thời gian bằng field không được bảo vệ hoặc lợi dụng trạng thái chống lặp bị mất.
+> No webhook creates a new business effect merely by self-declaring a fresh timestamp, bypassing time windows via unprotected fields, or exploiting lost deduplication state.
 
-Webhook có chữ ký hợp lệ và còn trong cửa sổ cũng chưa mặc nhiên được phép thực hiện mọi tác vụ. Consumer vẫn cần kiểm tra nguồn, tenant, loại sự kiện và trạng thái nghiệp vụ.
+A validly signed webhook within the window is still not implicitly authorized to perform every operation. Consumers must still verify origin, tenant, event type, and business state.
 
-### 3.1. Tài sản, tác nhân và ranh giới tin cậy
+### 3.1. Assets, actors, and trust boundaries
 
-Tài sản cần bảo vệ là tính đúng đắn của trạng thái nghiệp vụ, quyền của nguồn gửi, bí mật khóa ký, bằng chứng tiếp nhận và trạng thái chống xử lý lặp. Với webhook thanh toán, thiệt hại cần ngăn là ghi có hoặc giao hàng nhiều lần, kể cả khi mọi bản gửi đều có chữ ký đúng.
+Protected assets are business-state correctness, sender authority, signing-key confidentiality, intake evidence, and deduplication state. For payment webhooks, the harm to prevent is crediting or fulfilling multiple times, even when every delivery carries a valid signature.
 
-Giả định kẻ tấn công có thể gọi endpoint công khai, lựa chọn body/header, gửi đồng thời nhiều bản, trì hoãn hoặc phát lại request từng bị lộ. Kẻ đó chưa có khóa ký của nguồn hợp lệ và chưa kiểm soát receiver. Nếu khóa hoặc receiver bị chiếm, timestamp không còn là biện pháp đủ để chứng minh nguồn hay thời điểm gửi; cần thu hồi, điều tra và phục hồi riêng.
+Assume the adversary can call the public endpoint, choose body/headers, send concurrent copies, delay, or replay previously exposed requests. The adversary lacks the legitimate source's signing key and does not control the receiver. If the key or receiver is compromised, timestamps no longer suffice to prove origin or send time; separate revocation, investigation, and recovery are needed.
 
 ```text
-Nguồn gửi đã đăng ký
-  [đồng hồ sender + quyền ký]
+Registered sender
+  [sender clock + signing authority]
              |
-             | HTTP qua TLS; request bên ngoài chưa đáng tin
+             | HTTP over TLS; external requests untrusted
              v
-Ingress receiver
-  [giới hạn nhận + mốc nhận + bằng chứng chất lượng đồng hồ]
+Receiver ingress
+  [receive limits + receipt milestone + clock-health evidence]
              |
              v
-Bộ xác minh
-  [hợp đồng ký + khóa được phép + cửa sổ + phạm vi nguồn]
+Verifier
+  [signing contract + allowed keys + window + origin scope]
              |
-             | chuyển qua ranh giới tiếp nhận nghiệp vụ khi đạt
+             | crosses business intake boundary on pass
              v
-Inbox bền vững + outbox trong cùng giao dịch
+Durable inbox + outbox in single transaction
              |
-             | danh tính producer và quyền đọc/ghi queue được kiểm soát
+             | producer identity and queue read/write permissions controlled
              v
-Worker + ràng buộc idempotency của thao tác nghiệp vụ
+Worker + business-operation idempotency constraints
 ```
 
-Mạng nội bộ và một queue riêng không tự tạo bằng chứng message đã được xác minh. Receiver phải kiểm soát ai được phát message, metadata nào do ingress tạo và metadata liên kết với body nào. TLS bảo vệ kết nối theo cấu hình triển khai; chữ ký bảo vệ phần thông điệp theo hợp đồng. Timestamp không mã hóa payload, không xác thực người nhận và không thay thế TLS.
+An internal network or dedicated queue does not by itself prove a message was verified. The receiver must control who can enqueue messages, which metadata ingress creates, and which body that metadata binds to. TLS protects connections per deployment configuration; signatures protect message parts per contract. Timestamps do not encrypt payloads, authenticate recipients, or replace TLS.
 
-### 3.2. Phân biệt độ mới, replay và tính duy nhất
+### 3.2. Distinguishing freshness, replay, and uniqueness
 
-- **Độ mới:** lần gửi nằm trong cửa sổ được phép so với mốc nhận đáng tin.
-- **Replay:** đưa lại một thông điệp đã có nhằm tác động tới quyết định của receiver.
-- **Deduplication:** nhận ra cùng một sự kiện/lần giao trong một phạm vi định danh.
-- **Idempotency:** lặp cùng một ý định nghiệp vụ không tạo thêm tác dụng ngoài hợp đồng.
+- **Freshness:** the delivery falls within the allowed window relative to a trusted receipt point.
+- **Replay:** re-submitting an existing message to influence receiver decisions.
+- **Deduplication:** recognizing the same event/delivery within an identifier scope.
+- **Idempotency:** repeating the same business intent creates no extra effects outside contract.
 
-Timestamp làm hẹp thời gian replay có thể vượt kiểm tra độ mới, nhưng không ngăn replay ngay trong cửa sổ. Một nonce ngẫu nhiên cũng chỉ chống dùng lại khi receiver lưu và kiểm tra nó trong đúng phạm vi, với thao tác nguyên tử và retention đủ dài. Tính không đoán được của nonce không tự tạo tính duy nhất khi xử lý.
+Timestamps narrow how long replays can pass freshness checks, yet do not block replays inside the window. Even random nonces prevent reuse only when the receiver stores and checks them in the right scope with atomic operations and sufficient retention. Nonce unpredictability does not by itself enforce uniqueness at processing time.
 
-Với ngưỡng ví dụ, nếu timestamp đang đi trước receiver 30 giây, lần ký đó có thể còn đạt độ mới trong 330 giây tiếp theo theo đồng hồ receiver ổn định: từ delta = -30 đến delta = 300. Vì vậy, W_past = 300 không có nghĩa mọi thông điệp chỉ có thể được dùng lại trong tối đa 300 giây kể từ lần nhận đầu. Bất biến chống tác dụng lặp phải được thiết kế độc lập.
+With example thresholds, if a timestamp is 30 seconds ahead of the receiver, that signature can still pass freshness for the next 330 seconds on a stable receiver clock: from `delta = -30` to `delta = 300`. Thus `W_past = 300` does not mean any message can be replayed for at most 300 seconds after first receipt. Anti-duplication invariants must be designed independently.
 
-## 4. Hợp đồng timestamp và chữ ký
+## 4. Timestamp and signature contract
 
-### 4.1. Hợp đồng minh họa
+### 4.1. Illustrative contract
 
-Giả sử một endpoint đăng ký với một nguồn gửi đã biết sử dụng:
+Suppose an endpoint registered with a known sender uses:
 
 ```http
 X-Example-Webhook-Time: 1800000000
@@ -123,19 +123,19 @@ X-Example-Webhook-Key-Id: key-02
 X-Example-Webhook-Signature: <signature-by-contract>
 ```
 
-Trong ví dụ:
+In this example:
 
-- Timestamp là số nguyên thập phân biểu diễn giây từ mốc thời gian được hợp đồng quy định.
-- Mỗi request có một giá trị timestamp theo grammar đã công bố.
-- Key ID chỉ chọn trong tập khóa được phép của nguồn và endpoint đã đăng ký.
-- Chữ ký bao phủ timestamp và đúng phần nội dung ứng dụng được quy định.
-- Quy tắc ký, mã hóa và kiểm chứng được lấy từ hợp đồng, không do receiver tự thay.
+- Timestamp is a decimal integer representing seconds from the contract-defined epoch.
+- Each request carries one timestamp value matching the published grammar.
+- Key ID selects strictly from allowed keys for that registered sender and endpoint.
+- Signature covers the timestamp and the exact specified application content.
+- Signing, encoding, and verification rules come from the contract, never altered unilaterally by the receiver.
 
-Nếu một giao thức dùng mili giây, định dạng văn bản hoặc nhiều chữ ký khi rotation, phải đặc tả đúng các quy tắc đó. Yêu cầu một timestamp không có nghĩa mọi giao thức chỉ được có một chữ ký.
+If a protocol uses milliseconds, text formats, or multiple signatures during rotation, specify those exact rules. Requiring one timestamp does not mean every protocol permits only one signature.
 
-### 4.2. Dữ liệu được ký phải ràng buộc đúng ý nghĩa
+### 4.2. Signed data must bind the right semantics
 
-Một mô hình khái niệm:
+A conceptual model:
 
 ```text
 signed_input = ContractEncode(
@@ -152,243 +152,243 @@ signature_valid = VerifyUsingApprovedProtocol(
 )
 ```
 
-Đây là mô hình trách nhiệm, không phải đề xuất một thuật toán hoặc định dạng ký mới. Đầu vào cần được mã hóa không nhập nhằng theo giao thức, và receiver phải sử dụng cơ chế kiểm chứng được phê duyệt.
+This is a responsibility model, not a proposal for a new signing algorithm or format. Inputs must encode unambiguously per protocol, and the receiver must use an approved verification mechanism.
 
-Nếu timestamp không nằm trong phần được xác thực, kẻ gửi lại có thể thay nó thành “bây giờ” mà không sửa nội dung cũ. Chỉ kiểm tra chữ ký của body rồi kiểm tra một header thời gian độc lập sẽ không đạt mục tiêu này.
+If the timestamp lies outside the authenticated portion, a replayer can change it to "now" without touching old content. Verifying the body signature and separately checking an independent time header fails this objective.
 
-### 4.3. Giữ đúng bytes cần kiểm chứng
+### 4.3. Preserve exact bytes for verification
 
-Một JSON được parse rồi serialize lại có thể thay đổi thứ tự field, khoảng trắng hoặc cách biểu diễn số. Chữ ký tính trên bytes của hợp đồng có thể không còn khớp dù ý nghĩa JSON có vẻ giống nhau.
+Parsing and re-serializing JSON can alter field order, whitespace, or number formatting. A signature over contract bytes may no longer match even though JSON meaning looks identical.
 
-Cần xác định raw body ở đúng lớp ứng dụng theo giao thức ký. Đây không nhất thiết là toàn bộ bytes của gói HTTP trên mạng. Proxy, content encoding và middleware có thể thay đổi nội dung trước khi ứng dụng kiểm chứng.
+Identify raw body at the exact application layer per signing protocol. That is not necessarily all raw HTTP wire bytes. Proxies, content encodings, and middleware can transform content before the application verifies it.
 
-Phải kiểm thử với cấu hình triển khai thật và các biến thể hợp lệ. Không tự chuẩn hóa body hoặc timestamp khác hợp đồng để “sửa” lỗi chữ ký.
+Test with real deployment configurations and valid variants. Never normalize bodies or timestamps differently from the contract to "fix" signature errors.
 
-### 4.4. Parse thời gian nghiêm ngặt
+### 4.4. Strict time parsing
 
-Đặc tả cần nêu:
+Specifications must state:
 
-- Tên và nguồn giá trị được sử dụng.
-- Grammar, đơn vị, miền giá trị và quy tắc làm tròn.
-- Cách xử lý giá trị thiếu, trùng hoặc xung đột.
-- Giới hạn độ dài và chống tràn số.
-- Trường hợp được phép có nhiều giá trị/chữ ký theo giao thức.
-- Hành vi với giá trị không hợp lệ.
+- Name and source of the value used.
+- Grammar, units, value domain, and rounding rules.
+- Handling of missing, duplicate, or conflicting values.
+- Length limits and overflow protection.
+- Cases where multiple values/signatures are permitted per protocol.
+- Behavior for invalid values.
 
-Không tự đoán một số dài là mili giây rồi chia cho 1.000 nếu hợp đồng yêu cầu giây. Không dùng số dấu phẩy động khi cần biểu diễn chính xác một miền số nguyên.
+Never guess a long number is milliseconds and divide by 1,000 when the contract specifies seconds. Never use floating-point types when an integer domain must be represented accurately.
 
-HTTP header có thể được xử lý khác nhau qua các lớp trung gian. Test phải bao phủ cách triển khai thực sự gộp, từ chối hoặc chuyển tiếp giá trị trùng, thay vì chỉ thử một request chuẩn.
+HTTP headers can be handled differently across intermediaries. Tests must exercise how the real deployment merges, rejects, or forwards duplicate values rather than testing only one clean request.
 
-## 5. Đặc tả cửa sổ chấp nhận
+## 5. Specifying the acceptance window
 
-### 5.1. Dùng hai giới hạn có ý nghĩa riêng
+### 5.1. Use two bounds with distinct meanings
 
-Ký hiệu:
+Notation:
 
 ```text
-t_signed   = timestamp đã được chữ ký xác thực
-t_received = mốc nhận do receiver tạo tại ranh giới đáng tin
-W_past     = độ trễ quá khứ tối đa được phép
-W_future   = mức đi trước đồng hồ receiver tối đa được phép
+t_signed   = timestamp authenticated by signature
+t_received = receipt point minted by receiver at trusted boundary
+W_past     = maximum allowed past delay
+W_future   = maximum allowed lead ahead of receiver clock
 
 delta = t_received - t_signed
 
-Hợp lệ về độ mới khi:
-    -W_future ≤ delta ≤ W_past
+Freshness valid when:
+    -W_future <= delta <= W_past
 ```
 
-Trong ví dụ:
+In the example:
 
 ```text
-W_past   = 300 giây
-W_future = 30 giây
+W_past   = 300 seconds
+W_future = 30 seconds
 ```
 
-Giới hạn quá khứ xử lý độ trễ giao và rủi ro replay. Giới hạn tương lai xử lý chênh lệch đồng hồ và việc kéo dài hiệu lực bằng thời gian quá xa.
+The past bound addresses delivery latency and replay risk. The future bound addresses clock skew and extending validity with timestamps far in the future.
 
-Không dùng mặc định `abs(delta) ≤ 300` nếu chính sách chỉ cho phép đi trước 30 giây. Cách kiểm tra đối xứng đó sẽ mở rộng dung sai tương lai ngoài thiết kế.
+Never default to `abs(delta) <= 300` if policy allows only 30 seconds ahead. Symmetric checks widen future tolerance beyond design intent.
 
-### 5.2. Ví dụ ranh giới
+### 5.2. Boundary examples
 
-Giả sử mốc nhận tổng hợp trong bài thử là `1800000000` giây, và chữ ký, nguồn cùng các điều kiện khác đều hợp lệ:
+Suppose the synthetic receipt time in a test is `1800000000` seconds, and signature, origin, and other conditions are valid:
 
-| t_signed | delta | Kết quả kiểm tra độ mới |
-| --- | --- | --- |
-| 1800000000 | 0 giây | Đạt |
-| 1799999700 | 300 giây | Đạt tại biên quá khứ |
-| 1799999699 | 301 giây | Không đạt: quá cũ |
-| 1800000030 | -30 giây | Đạt tại biên tương lai |
-| 1800000031 | -31 giây | Không đạt: quá xa tương lai |
+| `t_signed` | `delta` | Freshness check result |
+|---|---|---|
+| 1800000000 | 0 seconds | Pass |
+| 1799999700 | 300 seconds | Pass at past boundary |
+| 1799999699 | 301 seconds | Fail: too old |
+| 1800000030 | -30 seconds | Pass at future boundary |
+| 1800000031 | -31 seconds | Fail: too far in the future |
 
-Các mốc trên là dữ liệu tổng hợp để kiểm tra phép tính, không gắn với ngày diễn tập thực tế.
+These timestamps are synthetic values to verify arithmetic, unrelated to any real drill date.
 
-Bảng dùng giá trị nguyên giây. Nếu receiver đo độ phân giải cao hơn, hợp đồng phải nêu cách quy đổi và kiểm tra ranh giới. Không để giao diện làm tròn che việc giá trị thực đã vượt giới hạn.
+The table uses integer seconds. If the receiver measures finer resolution, the contract must define conversion and boundary checks. Never let UI rounding conceal that an actual value exceeded the limit.
 
-### 5.3. Chọn ngưỡng từ ngân sách và rủi ro
+### 5.3. Choose thresholds from budgets and risk
 
-Cửa sổ cần dựa trên độ trễ giao có thể chấp nhận, sai lệch đồng hồ hai phía, thời gian nhận request, hành vi retry và mức rủi ro replay.
+Windows should reflect acceptable delivery latency, two-sided clock skew, request receive duration, retry behavior, and replay risk.
 
-Nếu mỗi bên có biên sai lệch so với tham chiếu là 2 giây, chênh lệch giữa hai đồng hồ có thể tới 4 giây. Không dùng biên một máy như biên chênh lệch của cả cặp.
+If each side has a 2-second skew bound relative to reference, the difference between the two clocks can reach 4 seconds. Never treat one machine's bound as the pair's combined skew bound.
 
-Quan hệ khái niệm:
+Conceptual relationship:
 
 ```text
-delta_quan_sát
-    = tuổi_giao_theo_thời_gian_thực
-      + sai_lệch_receiver
-      - sai_lệch_sender
+observed_delta
+    = real_time_delivery_age
+      + receiver_skew
+      - sender_skew
 ```
 
-Ngưỡng 300/30 giây trong ví dụ là quyết định chính sách cần được chứng minh phù hợp. Nó không tự suy ra từ một giá trị NTP hoặc từ timeout HTTP.
+The 300/30-second thresholds in the example are policy decisions requiring justification. They do not follow automatically from an NTP value or HTTP timeouts.
 
-Tăng cửa sổ có thể giảm loại nhầm nhưng cũng tăng khoảng có thể dùng lại thông điệp hợp lệ. Khi cần chịu gián đoạn dài, nên xem xét chính sách giao lại và kênh đối soát phù hợp, thay vì mở cửa sổ vô hạn.
+Widening the window reduces false rejections yet increases how long valid messages can be replayed. When surviving long outages is required, look to retry policies and authenticated reconciliation channels rather than opening windows indefinitely.
 
-### 5.4. Ví dụ lập ngân sách và tính chính xác ở biên
+### 5.4. Budgeting example and exact boundary arithmetic
 
-Giả sử hợp đồng nội bộ đặt mục tiêu tuổi lần giao khi nhận đủ body không quá 240 giây, biên sai lệch mỗi phía là 2 giây và dự phòng vận hành là 56 giây. Tổng ngân sách quá khứ là 240 + 2 + 2 + 56 = 300 giây. Đây là cách giải thích một lựa chọn minh họa; phải đo độ trễ thực tế và đánh giá phần ngoài mục tiêu trước khi áp dụng.
+Suppose an internal contract targets delivery age upon full-body receipt of at most 240 seconds, 2-second skew bound per side, and 56 seconds operational margin. Total past budget is 240 + 2 + 2 + 56 = 300 seconds. This explains an illustrative choice; measure real latency and evaluate out-of-target conditions before adopting.
 
-Với cùng giả định, mức chênh lệch đồng hồ thuần túy tối đa là 4 giây. Nếu vẫn chọn W_future = 30 giây, phần 26 giây còn lại là dung sai chính sách cần có lý do, không phải sai lệch đã được chứng minh của đồng hồ. Không cộng thêm một khoản clock skew lần nữa trong code khi ngân sách đã bao gồm nó.
+Under the same assumptions, pure clock divergence is at most 4 seconds. If `W_future = 30 seconds` is still chosen, the remaining 26 seconds is policy tolerance needing rationale rather than proven clock skew. Never add another clock-skew allowance in code when the budget already includes it.
 
-Khi timestamp ký có đơn vị giây nhưng receiver có phần lẻ, ví dụ này so sánh thời gian chính xác, không cắt phần lẻ trước khi kiểm tra:
+When signed timestamps are in seconds while the receiver has fractional precision, this example compares exact time without truncating subseconds before checking:
 
 ```text
-t_signed = 1799999700 giây
-received_at = 1800000000.000000000 → delta = 300 giây: đạt biên
-received_at = 1800000000.000000001 → delta > 300 giây: quá cũ
+t_signed = 1799999700 seconds
+received_at = 1800000000.000000000 -> delta = 300 seconds: passes boundary
+received_at = 1800000000.000000001 -> delta > 300 seconds: too old
 
-t_signed = 1800000030 giây
-received_at = 1800000000.000000000 → delta = -30 giây: đạt biên
-received_at = 1799999999.999999999 → delta < -30 giây: quá xa tương lai
+t_signed = 1800000030 seconds
+received_at = 1800000000.000000000 -> delta = -30 seconds: passes boundary
+received_at = 1799999999.999999999 -> delta < -30 seconds: too far in future
 ```
 
-Một giao thức có thể quy định quy đổi khác, nhưng sender, receiver và bộ test phải dùng cùng quy tắc đã công bố. Không đổi đơn vị bằng cách đoán số chữ số, không dùng kiểu 32 bit cho timestamp và không lấy trị tuyệt đối của một phép trừ có nguy cơ tràn.
+Another protocol may define different conversion rules, yet sender, receiver, and test suites must apply the exact published rule. Never guess units by digit count, never use 32-bit types for timestamps, and never take the absolute value of a subtraction that could overflow.
 
-## 6. Xác định mốc nhận tại ranh giới đáng tin
+## 6. Establishing the receipt milestone at a trusted boundary
 
-### 6.1. Không lấy received_at từ bên gửi
+### 6.1. Do not take `received_at` from the sender
 
-Nếu client tự cung cấp thời gian “bên nhận đã nhận”, họ có thể bẻ phép so sánh. Mốc nhận phải do thành phần đáng tin của receiver tạo.
+If clients supply "when the receiver received it", they can distort the comparison. The receipt milestone must be minted by a trusted receiver component.
 
-Trong ví dụ, `t_received` được ghi khi request body cần kiểm chứng đã được nhận đầy đủ tại ingress. Request có giới hạn kích thước và thời gian nhận theo hợp đồng.
+In the example, `t_received` is recorded when the full request body requiring verification has arrived at ingress. Requests have contract-defined size and receive-duration bounds.
 
-Cách chọn này tránh việc ghi mốc từ byte đầu rồi cho phép client kéo dài truyền body quá lâu để giữ một timestamp còn mới. Nếu kiến trúc chọn mốc khác, phải chứng minh nó không mở thêm cửa sổ ngoài chủ đích.
+This prevents recording time at the first byte and letting a client trickle the body slowly to keep an old timestamp fresh. If an architecture picks a different milestone, prove it does not open an unintended extra window.
 
-Header thời gian do một proxy đáng tin tạo chỉ được dùng khi có ranh giới xác thực và cơ chế ngăn client tự chèn/ghi đè. Không mặc định mọi header mang tên “received” đều đáng tin.
+Time headers created by a trusted proxy may be used only with an authenticated boundary and mechanisms preventing clients from injecting/overwriting them. Never assume every header named "received" is trustworthy.
 
-### 6.2. Mốc nhận khác thời điểm chạy worker
+### 6.2. Receipt milestone differs from worker execution time
 
-Một kiến trúc có thể:
+An architecture may work as follows:
 
 ```text
-Nhận đầy đủ request
-    → ghi t_received đáng tin
-    → xác minh chữ ký và cửa sổ
-    → ghi nhận bền vững cùng trạng thái chống lặp
-    → trả ACK tiếp nhận
-    → worker xử lý sau
+Full request received
+    -> record trusted t_received
+    -> verify signature and window
+    -> durably persist alongside deduplication state
+    -> return intake ACK
+    -> worker processes later
 ```
 
-Nếu worker bắt đầu sau 20 phút, không nhất thiết áp lại cửa sổ 300 giây với đồng hồ hiện tại để loại một message đã được tiếp nhận hợp lệ. Cần sử dụng bằng chứng tiếp nhận theo hợp đồng nội bộ.
+If the worker starts 20 minutes later, do not necessarily re-apply the 300-second window against current time to drop a validly admitted message. Rely on protected intake evidence under the internal contract.
 
-Bằng chứng đó phải được bảo vệ: đúng nguồn, endpoint, bytes hoặc định danh nội dung, timestamp đã xác minh, mốc nhận và kết quả kiểm tra. Worker không được tin một field `verified=true` do bên ngoài tự gửi vào queue.
+That evidence must be protected: right source, endpoint, content bytes or identifier, verified timestamp, receipt milestone, and check outcomes. Workers must never trust an externally injected `verified=true` field in the queue.
 
-Worker vẫn phải kiểm tra hiệu lực nghiệp vụ tại thời điểm chính sách yêu cầu. Một yêu cầu đã được tiếp nhận không có nghĩa thao tác vẫn được phép mãi mãi.
+Workers must still check business validity at the point policy requires. An admitted request does not mean the operation remains valid forever.
 
-### 6.3. Kiểm tra tại lớp nào phải được nêu rõ
+### 6.3. State clearly which layer checks
 
-Nếu webhook chỉ được xác minh ở worker sau một queue chưa đáng tin, phải tính cả độ trễ và bảo vệ của queue trong thiết kế. Không công bố ngưỡng nhận 5 phút nhưng thực tế chờ vài giờ mới xác minh mà không có cơ chế tương ứng.
+If webhooks are verified only in a worker behind an untrusted queue, account for queue latency and protection in design. Do not advertise a 5-minute intake threshold while taking hours before verifying without corresponding mechanisms.
 
-Một phản hồi tiếp nhận thành công phải gắn với điều kiện bền vững đã chọn. Không ACK rồi mới đặt công việc vào bộ nhớ dễ mất nếu hợp đồng yêu cầu không làm mất sự kiện.
+A successful intake response must tie to the chosen durability condition. Never ACK and place work in volatile memory if the contract forbids losing events.
 
-## 7. Chất lượng đồng hồ và xử lý suy giảm
+## 7. Clock quality and degraded-mode handling
 
-### 7.1. Đồng hồ receiver là một phụ thuộc bảo mật
+### 7.1. Receiver clock is a security dependency
 
-Sai lệch của receiver có thể làm webhook cũ trông còn mới hoặc làm webhook hợp lệ bị loại hàng loạt. Cần quan sát offset, độ không chắc chắn và độ mới của bằng chứng đồng bộ theo thiết kế.
+Receiver skew can make stale webhooks look fresh or cause mass rejection of valid webhooks. Monitor offset, uncertainty, and synchronization-sample freshness by design.
 
-Ví dụ, dự án có thể chọn điều kiện khỏe là biên sai lệch receiver không quá 2 giây và mẫu đo không cũ quá 60 giây. Các giá trị này phải khả thi và phù hợp với cửa sổ được phê duyệt.
+For example, a project may define healthy time as receiver skew bound at most 2 seconds and measurement sample no older than 60 seconds. Values must be achievable and align with the approved window.
 
-Một tiến trình đồng bộ đang chạy chưa chứng minh giờ đúng. UTC cũng chỉ là cách biểu diễn, không phải bằng chứng đồng hồ chính xác.
+A running sync daemon alone does not prove accurate time. UTC is merely a representation, not proof of clock accuracy.
 
-### 7.2. Không tự nới cửa sổ khi đồng hồ lỗi
+### 7.2. Do not widen windows when clocks fail
 
-Nếu sức khỏe thời gian không đủ tin cậy, cần chính sách rõ:
+When time health lacks sufficient trust, specify clear policy:
 
-- Từ chối tạm thời và để bên gửi retry theo hợp đồng.
-- Hoặc ghi nhận vào một vùng chờ an toàn, chưa cho tạo tác dụng nghiệp vụ, rồi xác minh theo quy trình được phê duyệt.
-- Dùng kênh đối soát được xác thực nếu không thể giao lại trong giới hạn bình thường.
+- Temporarily reject and let the sender retry per contract.
+- Or store in a safe holding area without creating business effects, then verify via an approved workflow.
+- Use an authenticated reconciliation channel if redelivery cannot occur within normal bounds.
 
-Không thay `t_signed` bằng “bây giờ”, bỏ kiểm tra chữ ký hoặc tự tăng W_past/W_future để làm hết lỗi.
+Never replace `t_signed` with "now", skip signature checks, or bump `W_past`/`W_future` to clear errors.
 
-Quy trình ngoại lệ cần phạm vi, người phê duyệt, thời hạn và audit. Không biến một sự cố đồng hồ thành đường chấp nhận webhook cũ vô thời hạn.
+Exception workflows need scope, approver, expiration, and audit. Never turn a clock incident into an indefinite path accepting stale webhooks.
 
-### 7.3. Giờ lịch và thời lượng
+### 7.3. Wall-clock time vs. durations
 
-So sánh timestamp liên hệ thống cần nguồn thời gian lịch theo hợp đồng. Đo thời lượng nhận body, timeout hoặc retry nội bộ cần nguồn phù hợp của nền tảng, thường là đồng hồ đơn điệu khi có bảo đảm tương ứng.
+Cross-system timestamp comparisons require wall-clock time per contract. Measuring body-receive duration, timeouts, or internal retries needs an appropriate platform clock—typically a monotonic clock when corresponding guarantees apply.
 
-Không dùng một giá trị đơn điệu trên máy này để so trực tiếp với timestamp lịch của bên gửi. Khi kiểm thử chỉnh giờ tiến/lùi, cần đánh giá cả quyết định độ mới lẫn timeout của request.
+Never compare a local monotonic value directly against a sender's wall-clock timestamp. When testing forward/backward clock jumps, evaluate both freshness decisions and request timeouts.
 
-### 7.4. Lưu bằng chứng thời gian tại lúc nhận và giới hạn vùng chờ
+### 7.4. Capture time evidence at receipt and bound holding areas
 
-Sức khỏe đồng hồ phải gắn với thời điểm tạo received_at. Một đồng hồ đã khỏe trở lại tại verified_at không chứng minh đồng hồ đúng khi request đến. Ingress cần chụp cả mốc nhận và bằng chứng chất lượng tương ứng, chẳng hạn tuổi mẫu đo cùng biên sai lệch mà nền tảng bảo đảm. Dùng đồng hồ đơn điệu phù hợp để đo tuổi mẫu giúp tránh việc chỉnh giờ lịch làm mẫu cũ trông mới.
+Clock health must attach to the exact moment `received_at` is minted. A clock that becomes healthy again by `verified_at` does not prove the clock was accurate when the request arrived. Ingress must snapshot both receipt time and corresponding quality evidence—such as measurement sample age and platform-guaranteed error bound. Using a monotonic clock to measure sample age avoids wall-clock jumps making stale samples look fresh.
 
-Nếu thiếu bằng chứng đáng tin tại lúc nhận, không được giữ timestamp cũ rồi sau sự cố gắn nhãn “đã xác minh độ mới tại ingress”. Vùng chờ chỉ chứa dữ liệu chưa đủ điều kiện xử lý. Khi phục hồi, có thể xác minh lại bằng thời gian hiện tại đủ tin cậy nếu thông điệp vẫn trong cửa sổ; nếu đã quá cũ, phải yêu cầu lần giao mới hợp lệ hoặc đi qua kênh đối soát được xác thực và quy trình ngoại lệ. Không suy ngược received_at từ thời gian do bên gửi tự khai.
+Lacking trusted evidence at receipt, never keep the old timestamp and later label it "freshness verified at ingress". A holding area stores only data not yet eligible for processing. Upon recovery, re-verify against current trustworthy time if the message still lies inside the window; if already too old, require a valid fresh delivery or pass through an authenticated reconciliation channel and exception process. Never back-calculate `received_at` from sender-declared times.
 
-Ví dụ vùng chờ có giới hạn tổng dung lượng, số message theo nguồn và thời gian lưu tối đa 1 giờ, được mã hóa và phân quyền theo mức nhạy cảm dữ liệu. Hết thời hạn thì xóa/đối soát theo chính sách; thời gian lưu 1 giờ không mở cửa sổ độ mới thành 1 giờ. Không trả ACK mang nghĩa đã tiếp nhận nghiệp vụ nếu chỉ lưu vào vùng chờ, trừ khi hợp đồng định nghĩa rõ trạng thái riêng và trách nhiệm giao lại.
+Example holding area caps total storage, per-source message count, and maximum retention at 1 hour, encrypted and access-controlled per data sensitivity. Upon expiration, purge/reconcile per policy; 1-hour holding retention does not turn the freshness window into 1 hour. Never return a business-intake ACK when merely placing into a holding area unless the contract defines that distinct state and redelivery responsibility.
 
-## 8. Retry, replay và chống tác dụng lặp
+## 8. Retry, replay, and anti-duplicate effects
 
-### 8.1. Retry hợp lệ phụ thuộc hợp đồng bên gửi
+### 8.1. Legitimate retries depend on sender contract
 
-Có hai mô hình thường cần phân biệt:
+Two models often need distinguishing:
 
-| Mô hình | Ý nghĩa thiết kế |
-| --- | --- |
-| Mỗi lần giao có timestamp/chứng cứ thời gian mới | Sự kiện cũ có thể được giao lại bằng lần gửi mới, nhưng vẫn cần chống tác dụng lặp |
-| Giữ nguyên timestamp/chữ ký của thông điệp ban đầu | Retry sau cửa sổ ngắn có thể không còn vượt kiểm tra độ mới |
+| Model | Design implication |
+|---|---|
+| Each delivery has a fresh timestamp/time proof | Old events can be redelivered in fresh sends, yet still need duplicate-effect prevention |
+| Original message timestamp/signature stays unchanged | Retries past a short window may fail freshness checks |
 
-Không thể tự sửa header thành thời điểm mới ở receiver để tương thích. Nếu không có quyền ký, việc đó phá ràng buộc xác thực; nếu bỏ kiểm tra để cho qua thì phá yêu cầu bảo mật.
+The receiver cannot edit headers to current time to force compatibility. Without signing rights, that breaks authentication; skipping checks breaks security requirements.
 
-Trước khi chốt cửa sổ, phải xác minh hành vi retry thực tế. Khi không tương thích, cần đổi hợp đồng, chọn phương án đã được bên gửi hỗ trợ hoặc dùng kênh tra cứu/đối soát được xác thực.
+Before locking windows, verify actual retry behavior. When incompatible, change the contract, choose a sender-supported option, or use an authenticated query/reconciliation channel.
 
-### 8.2. Thời gian không thay thế idempotency
+### 8.2. Time does not replace idempotency
 
-Trong 300 giây, một webhook hợp lệ có thể được gửi lại nhiều lần. Cả hai bản đồng thời đều có thể vượt kiểm tra chữ ký và timestamp.
+Within 300 seconds, a valid webhook can be re-sent repeatedly. Concurrent copies can both pass signature and timestamp checks.
 
-Cần một danh tính sự kiện/lệnh và cơ chế quyết định xử lý nguyên tử. Scope có thể gồm nguồn đã xác thực, endpoint hoặc tenant theo hợp đồng và event/business operation ID.
+Require an event/command identity and an atomic processing-decision mechanism. Scope may cover authenticated source, endpoint or tenant per contract, and event/business operation ID.
 
-Không dùng event ID đơn lẻ trên toàn bộ hệ thống nếu các nguồn có thể trùng namespace. Không tin tenant trong payload để cho phép chiếm marker của tenant khác.
+Never use a bare global event ID if sources can collide in namespaces. Never trust payload tenant to claim another tenant's markers.
 
-### 8.3. Marker và tiếp nhận bền vững
+### 8.3. Markers and durable intake
 
-Nếu đánh dấu đã xử lý trước khi lưu công việc cần thiết, crash có thể làm mất sự kiện. Nếu tạo tác dụng rồi mới ghi marker ở bước tách rời, crash có thể gây lặp.
+Marking processed before persisting required work risks losing events on crash. Creating effects before recording markers in a separate step risks duplication on crash.
 
-Cần ranh giới nhất quán cho trạng thái tiếp nhận, ý định xử lý và kết quả theo mô hình đã chọn. Với tác dụng bên ngoài, vẫn cần định danh ổn định và đối soát; một timestamp còn mới không bảo đảm thực hiện đúng một lần.
+Define a consistent boundary for intake state, processing intent, and outcomes per chosen model. For external effects, stable identifiers and reconciliation remain necessary; a fresh timestamp does not guarantee once-only execution.
 
-### 8.4. ACK cho duplicate và webhook ngoài cửa sổ
+### 8.4. ACK for duplicates and out-of-window webhooks
 
-Một duplicate còn hợp lệ về nguồn và thời gian có thể nhận ACK theo hợp đồng, không tạo tác dụng mới. Phải kiểm tra quyền và nội dung liên kết trước khi trả kết quả chứa thông tin nhạy cảm.
+A duplicate still valid in origin and time may receive an ACK per contract without creating new effects. Verify permissions and linked content before returning responses containing sensitive info.
 
-Trong ví dụ mặc định, webhook ngoài cửa sổ không được tạo tiếp nhận nghiệp vụ mới. Nó bị xử lý theo hợp đồng lỗi hoặc quy trình đối soát, không tự chấp nhận vì field event ID giống một giá trị đã biết.
+In the default example, out-of-window webhooks create no new business intake. They follow error contracts or reconciliation workflows, never accepted merely because event ID matches a known value.
 
-Nếu tích hợp cần ACK một delivery cũ đã được tiếp nhận hợp lệ trước đó, phải đặc tả riêng cách xác thực, đối chiếu nguồn/nội dung và ngăn làm sống lại tác dụng. Không tạo shortcut “event ID đã thấy thì bỏ qua mọi kiểm tra”.
+If an integration must ACK an old delivery validly admitted earlier, specify separate authentication, origin/content reconciliation, and safeguards against reviving effects. Never build a "seen event ID, skip all checks" shortcut.
 
-### 8.5. Retention, nhiều replica và trùng ID khác nội dung
+### 8.5. Retention, multiple replicas, and ID reuse with different content
 
-Marker phải được chia sẻ hoặc được phối hợp nhất quán giữa mọi replica có thể nhận cùng sự kiện. Cache cục bộ trên từng instance không ngăn hai instance cùng nhận lần đầu. Việc claim nên dựa vào một ràng buộc duy nhất có hiệu lực trong phạm vi xử lý, không phải chuỗi “đọc chưa thấy → ghi” không được bảo vệ.
+Markers must be shared or consistently coordinated across all replicas capable of receiving the same event. Per-instance local caches fail to stop two instances from both admitting a first arrival. Claiming should rely on a unique constraint effective across the processing scope, rather than an unprotected "read absent -> write" sequence.
 
-Cần phân biệt hai thời hạn:
+Distinguish two horizons:
 
-1. Marker của **một lần giao** phục vụ chống phát lại bản giao đó. Nếu muốn chặn toàn bộ các bản còn có thể đạt độ mới, thời hạn phải bao phủ phần cửa sổ còn lại, dung sai tương lai và giả định đồng hồ tương ứng.
-2. Bất biến của **một thao tác nghiệp vụ** phải tồn tại theo thời hạn mà thao tác có thể được gửi lại, ký lại, phục hồi hoặc đối soát. Nó thường dài hơn cửa sổ timestamp và có thể được giữ bằng khóa duy nhất trong sổ nghiệp vụ.
+1. **Per-delivery** markers block replays of that specific delivery. To block all copies still able to pass freshness, retention must cover remaining window, future tolerance, and corresponding clock assumptions.
+2. **Business-operation** invariants must persist as long as operations can be re-sent, re-signed, recovered, or reconciled. This typically outlives the timestamp window and can be enforced via unique constraints in the business ledger.
 
-Ví dụ nguồn retry trong 24 giờ và quy trình vận hành còn cho gửi bù trong 7 ngày: giữ marker 5 phút là không đủ. Có thể chọn inbox 8 ngày theo ngân sách được duyệt, trong khi ràng buộc “một giao dịch thanh toán chỉ được ghi có một lần” vẫn được duy trì trong sổ nghiệp vụ suốt vòng đời cần thiết. Retention inbox không tự thay thế thời hạn lưu dữ liệu và bảo vệ dữ liệu cá nhân.
+For example, if the source retries for 24 hours and operations allow manual catch-up for 7 days, keeping markers for 5 minutes is insufficient. An 8-day inbox may be chosen under approved budgets while "a payment transaction is credited only once" persists in the business ledger throughout the required lifecycle. Inbox retention does not replace data retention and personal-data protection rules.
 
-Nếu cùng event ID xuất hiện với nội dung khác, không mặc nhiên coi đó là duplicate vô hại. Phải xác minh nguồn, đối chiếu phiên bản và dữ liệu nghiệp vụ theo hợp đồng, rồi từ chối xung đột hoặc áp dụng quy tắc cập nhật đã đặc tả. Hash bytes có thể phục vụ phát hiện khác biệt, nhưng hai lần serialize JSON cùng ý nghĩa có thể có hash khác; không dùng sự khác biệt bytes để tự suy ra một giao dịch mới được phép thực hiện.
+When the same event ID appears with different content, never treat it as a harmless duplicate. Verify origin, reconcile versions and business data per contract, then reject conflicts or apply specified update rules. Byte hashes detect differences, yet two valid JSON serializations of the same meaning can hash differently; never infer a new authorized transaction solely from byte differences.
 
-## 9. Luồng xác minh và thứ tự quyết định
+## 9. Verification flow and decision ordering
 
-Một luồng khái niệm:
+A conceptual flow:
 
 ```text
 handle_webhook(request):
@@ -425,57 +425,57 @@ handle_webhook(request):
     return documented_ack_or_error(outcome)
 ```
 
-Đây là mã giả, không phải hướng dẫn gọi một SDK cụ thể. Các phép tính phải tránh tràn số và các giá trị ngoài miền.
+This is pseudocode, not instructions for calling a specific SDK. Calculations must prevent overflow and out-of-domain values.
 
-Luồng có thể kiểm tra sơ bộ rẻ để giảm tải trước khi xác minh mật mã, nhưng không được coi dữ kiện chưa xác thực là bằng chứng một nguồn hợp lệ đang gửi webhook cũ. Audit và metric phải phân biệt request chưa xác thực với sự kiện đã xác thực nhưng ngoài cửa sổ.
+The flow may perform cheap pre-checks to shed load before cryptography, yet must never treat unverified data as proof a legitimate source sent a stale webhook. Audits and metrics must distinguish unverified requests from verified-but-out-of-window events.
 
-Không xử lý tác dụng nghiệp vụ trước khi chữ ký, độ mới và các điều kiện bắt buộc đạt. Việc parse để biết kiểu không cho phép gọi dịch vụ hoặc cập nhật trạng thái theo payload chưa được tin.
+Never execute business side effects before signature, freshness, and required conditions pass. Parsing to determine type must not call services or update state based on untrusted payloads.
 
-### 9.1. Adapter HTTP, trạng thái xử lý và phản hồi
+### 9.1. HTTP adapters, processing states, and responses
 
-Adapter đứng trước bộ xác minh phải thu được đúng một timestamp và một chữ ký của hợp đồng ví dụ; header trùng, kể cả hai giá trị giống nhau, đều bị từ chối. Nếu proxy đã gộp giá trị bằng dấu phẩy, giá trị đó không được bộ parse ví dụ chấp nhận. Cần thử qua đúng proxy và web framework để bảo đảm duplicate không bị lặng lẽ chọn giá trị đầu/cuối.
+The adapter ahead of the verifier must obtain exactly one timestamp and one signature in the example contract; duplicate headers—even with identical values—are rejected. If a proxy folds values with commas, that value must be rejected by the example parser. Test through the real proxy and web framework to verify duplicates do not silently pick first or last.
 
-Endpoint xác định nguồn, môi trường, audience mong đợi và danh mục Key ID từ cấu hình receiver. Key ID nhận từ request chỉ là gợi ý tra cứu có giới hạn trong danh mục đó, chưa chứng minh nguồn. Không cho client chọn thuật toán, đổi audience mong đợi hoặc tải khóa từ một URL tùy ý. Với MAC dùng khóa bí mật chung, mọi bên giữ khóa đều có khả năng tạo MAC; không coi MAC là bằng chứng chống chối bỏ giữa các bên cùng giữ khóa.
+The endpoint resolves origin, environment, expected audience, and Key ID catalog from receiver config. Request-supplied Key ID is merely a bounded lookup hint inside that catalog, not proof of origin. Never let clients pick algorithms, swap expected audience, or load keys from arbitrary URLs. With shared-secret MACs, every key holder can generate MACs; never treat MACs as non-repudiation between parties sharing the key.
 
-Các trạng thái cần được phân biệt: `REJECTED`, `UNVERIFIED_HOLD`, `ACCEPTED_PENDING` và `PROCESSED`. Chỉ `ACCEPTED_PENDING` đã có tiếp nhận bền vững mới được đi vào hàng xử lý nghiệp vụ bình thường. Một kết quả `FRESH` trong hàm kiểm tra chưa phải là `ACCEPTED_PENDING`.
+Distinguish states: `REJECTED`, `UNVERIFIED_HOLD`, `ACCEPTED_PENDING`, and `PROCESSED`. Only `ACCEPTED_PENDING` with durable intake enters normal business processing. A `FRESH` result from a helper function is not yet `ACCEPTED_PENDING`.
 
-| Kết quả | Phản hồi minh họa | Tác dụng/ghi nhận được phép |
-| --- | --- | --- |
-| Header/body sai cấu trúc, vượt giới hạn | 400 hoặc 413 theo loại lỗi | Không thêm công việc nghiệp vụ; audit lỗi với dữ liệu giới hạn |
-| Nguồn/khóa không được phép, chữ ký sai | 401 với thông báo bên ngoài chung | Không xử lý; không tiết lộ khóa nào tồn tại hoặc nội dung bí mật |
-| Chữ ký đúng nhưng quá cũ/quá xa tương lai | 400 theo hợp đồng ví dụ | Không tạo tiếp nhận mới; yêu cầu giao lại/đối soát đúng hợp đồng |
-| Không đủ tin cậy về đồng hồ hoặc bộ kiểm chứng lỗi nội bộ | 503 | Không tạo tác dụng; retry theo ngân sách và hợp đồng nguồn gửi |
-| Lưu inbox/outbox thất bại hoặc trạng thái commit chưa rõ | 503 hoặc kết thúc kết nối theo tình huống | Không tuyên bố đã tiếp nhận; lần retry phải đối chiếu trạng thái bền vững |
-| Xác minh đạt, inbox/outbox đã commit | 202 | Tiếp nhận bền vững, worker xử lý sau |
-| Duplicate hợp lệ, cùng ý định đã được tiếp nhận | 200 hoặc 204 | Không thêm tác dụng/lệnh nghiệp vụ tương ứng |
-| Cùng danh tính nhưng nội dung xung đột với hợp đồng bất biến | 409 theo hợp đồng ví dụ | Không âm thầm ghi đè hoặc tạo tác dụng mới; lưu bằng chứng xung đột |
+| Result | Illustrative response | Permitted effect/recording |
+|---|---|---|
+| Malformed header/body, over limit | 400 or 413 per error type | No business work added; audit error with bounded data |
+| Disallowed origin/key, invalid signature | 401 with generic external message | Not processed; reveal no existing keys or secret content |
+| Valid signature yet too old / too far in future | 400 per example contract | No new intake; require valid redelivery/reconciliation per contract |
+| Insufficient clock trust or internal verifier fault | 503 | No effects; retry per sender budget and contract |
+| Inbox/outbox persistence failure or unknown commit | 503 or connection close as appropriate | Never claim accepted; retry reconciles durable state |
+| Verification passed, inbox/outbox committed | 202 | Durably accepted, worker processes later |
+| Valid duplicate, same already-accepted intent | 200 or 204 | No extra corresponding business effect/command |
+| Same identity, content conflicts with immutable contract | 409 per example contract | Never silently overwrite or create new effect; store conflict evidence |
 
-Đây là lựa chọn cho ví dụ, không phải bảng mã bắt buộc cho mọi nhà cung cấp. Trước khi chốt, phải xác nhận nguồn có retry với mã nào, giới hạn retry ra sao và bên nào chịu trách nhiệm đối soát. Không phân loại lỗi hạ tầng tạm thời thành thành công chỉ để ngừng retry.
+These are example choices, not a mandatory status-code table across all providers. Before finalizing, confirm which codes trigger sender retries, retry limits, and reconciliation ownership. Never classify transient infrastructure failures as success merely to stop retries.
 
-### 9.2. Một hợp đồng ký hoàn chỉnh cho tích hợp nội bộ minh họa
+### 9.2. A complete illustrative signing contract for internal integration
 
-Để biến signed input khái niệm thành ví dụ triển khai, giả sử hai dịch vụ nội bộ cùng thống nhất profile sau. Không dùng profile này thay cho giao thức ký của một nhà cung cấp đã có hợp đồng riêng.
+To turn conceptual signed input into an implementation example, suppose two internal services agree on the profile below. Never use this profile in place of an external provider's own documented signing protocol.
 
-| Thành phần | Quy tắc của profile ví dụ |
-| --- | --- |
-| Phiên bản và thuật toán | `v1`, HMAC-SHA-256 cố định; request không được chọn thuật toán |
-| Timestamp | Giá trị ASCII khớp `[1-9][0-9]{0,9}`, Unix time theo giây; không dấu, không phần lẻ, không zero đầu, không khoảng trắng bên trong giá trị ứng dụng |
-| Header | Đúng một `X-Example-Webhook-Time`, một `X-Example-Webhook-Key-Id` và một `X-Example-Webhook-Signature` |
-| Audience | Chuỗi receiver cấu hình, ví dụ `payment-events/prod`; khớp `[a-z0-9/_-]{1,80}` |
-| Key ID | Khớp `[A-Za-z0-9_-]{1,64}`; được tra trong tập khóa còn được phép của nguồn/endpoint/môi trường |
-| Body | Đúng bytes UTF-8 ứng dụng được giao; profile không dùng content encoding biến đổi body; tối đa 1 MiB, nhận đầy đủ trong 10 giây |
-| Signed input | ASCII của `v1`, timestamp nguyên dạng, audience và Key ID, mỗi phần kết thúc bằng LF; nối với toàn bộ bytes body |
-| Chữ ký trên HTTP | Hex chữ thường, đúng 64 ký tự; so sánh MAC bằng hàm thư viện phù hợp thay cho so sánh chuỗi thông thường |
-| Đồng hồ và cửa sổ | Mốc nhận đầy đủ body cùng bằng chứng sức khỏe tại lúc nhận; -30 <= delta <= 300 giây, bao gồm hai biên, không cắt phần lẻ receiver |
-| Retry | Mỗi lần giao mới được ký lại với timestamp hiện hành của sender; event ID và ý định nghiệp vụ giữ ổn định |
+| Component | Illustrative profile rule |
+|---|---|
+| Version and algorithm | `v1`, fixed HMAC-SHA-256; requests cannot select algorithms |
+| Timestamp | ASCII matching `[1-9][0-9]{0,9}`, Unix seconds; no sign, fraction, leading zeros, or application whitespace |
+| Headers | Exactly one `X-Example-Webhook-Time`, one `X-Example-Webhook-Key-Id`, and one `X-Example-Webhook-Signature` |
+| Audience | Configured receiver string, e.g., `payment-events/prod`; matches `[a-z0-9/_-]{1,80}` |
+| Key ID | Matches `[A-Za-z0-9_-]{1,64}`; looked up in currently eligible keys for that source/endpoint/environment |
+| Body | Exact delivered UTF-8 application bytes; profile disallows body-transforming content encodings; max 1 MiB, received fully within 10 seconds |
+| Signed input | ASCII of `v1`, raw timestamp, audience, and Key ID, each terminated by LF; followed by all body bytes |
+| Signature on HTTP | Lowercase hex, exactly 64 characters; MAC compared via appropriate library function rather than normal string equality |
+| Clock and window | Full-body receipt milestone with receipt-time health evidence; `-30 <= delta <= 300` seconds, inclusive both ends, no truncation of receiver subseconds |
+| Retries | Each new delivery re-signed with sender's current timestamp; event ID and business intent remain stable |
 
-Các field trước body bị giới hạn grammar nên không chứa LF; body là phần cuối, không cần parse để xác định ranh giới các field đứng trước. Sender và receiver phải dùng LF đúng một byte `0A`, không dùng quy tắc xuống dòng mặc định của hệ điều hành. Quy tắc loại bỏ HTTP optional whitespace ở lớp HTTP phải nhất quán qua các hop; ứng dụng không được tùy ý trim/chuyển dạng timestamp trước khi kiểm chứng.
+Fields preceding the body are grammar-restricted to exclude LF; the body comes last, requiring no parsing to locate prior field boundaries. Sender and receiver must use single-byte LF `0A`, not OS default line endings. HTTP optional-whitespace stripping across hops must be consistent; applications must not arbitrarily trim/reformat timestamps prior to verification.
 
-Body được ký không được parse/serialize lại. Audience và Key ID cũng nằm trong MAC: một request ký cho `payment-events/staging` không trở thành request hợp lệ ở `payment-events/prod` bằng cách đổi endpoint. Dù vậy, vẫn phải tách khóa và quyền giữa các môi trường; không dựa riêng vào chuỗi audience.
+Signed bodies must not be parsed/re-serialized. Audience and Key ID also sit inside the MAC: a request signed for `payment-events/staging` does not become valid on `payment-events/prod` by swapping endpoints. Even so, still separate keys and permissions across environments rather than relying solely on audience strings.
 
-### 9.3. Ví dụ Java kiểm chứng MAC và độ mới
+### 9.3. Java example verifying MAC and freshness
 
-Ví dụ dùng các API chuẩn của JDK 17. Hàm nhận raw body, Key ID đã tra được trong cấu hình receiver và khóa được phép tương ứng. `Receipt` phải do ingress tin cậy tạo cùng bằng chứng sức khỏe tại lúc nhận; không dựng record này từ header/payload do client khai báo.
+The example uses standard JDK 17 APIs. The function accepts raw body, Key ID resolved in receiver config, and the corresponding permitted key. `Receipt` must be created by trusted ingress with receipt-time health evidence; never build this record from client-declared headers/payloads.
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -606,272 +606,272 @@ public final class WebhookTimestampExample {
 }
 ```
 
-`Duration` giữ phần lẻ của `receivedAt`, nên 300 giây cộng 1 nanosecond không bị cắt thành 300 giây. Grammar giới hạn giá trị trước `Long.parseLong`; không thử parse một chuỗi vô hạn rồi mới kiểm tra lỗi tràn. Chữ ký đúng phải được xác nhận trước khi ghi kết luận “nguồn đã xác thực gửi timestamp quá cũ”. Lỗi của thư viện mật mã hoặc cấu hình khóa phải đi vào luồng lỗi hạ tầng, không được catch rồi trả `FRESH`.
+`Duration` preserves fractional `receivedAt`, so 300 seconds plus 1 nanosecond is not truncated to 300 seconds. Grammar bounds the value before `Long.parseLong`; never try parsing an arbitrary-length string first and handle overflow afterward. A valid signature must be confirmed before logging "authenticated source sent stale timestamp". Cryptographic library or key-config errors must route to infrastructure failure handling, never caught and turned into `FRESH`.
 
-Hàm này chỉ minh họa lớp xác minh, chưa thực hiện adapter HTTP, thu body có deadline, đánh giá nguồn thời gian, phân quyền nghiệp vụ, inbox/outbox hay idempotency. Phải hoàn thành các lớp đó trước khi biến `FRESH` thành tiếp nhận nghiệp vụ. Phần `main` tạo fixture tổng hợp và kiểm tra chín trường hợp; kết quả chạy mẫu không thay thế kiểm thử qua proxy, nhiều replica và DB thật.
+This function illustrates only the verification layer; it does not implement the HTTP adapter, deadline-bounded body read, clock-health evaluation, business authorization, inbox/outbox, or idempotency. Complete those layers before turning `FRESH` into business admission. `main` builds synthetic fixtures and exercises nine cases; sample run output does not replace testing through proxies, multiple replicas, and real databases.
 
-### 9.4. Ví dụ xuyên suốt: webhook thanh toán và retry
+### 9.4. Running example: payment webhook and retry
 
-Giả sử endpoint `payment-events/prod` nhận sự kiện `evt-demo-1` cho thao tác `credit/pay-demo-1`. `event_occurred_at = 1799990000`, timestamp lần gửi `1799999990` và mốc nhận đáng tin `1800000000`; delta = 10 giây. Sự kiện nghiệp vụ đã cũ hơn nhiều nhưng lần giao vẫn đạt độ mới. Receiver còn phải kiểm tra thanh toán có thật, nguồn/tenant được phép và trạng thái thanh toán cho phép ghi có.
+Suppose endpoint `payment-events/prod` receives event `evt-demo-1` for operation `credit/pay-demo-1`. `event_occurred_at = 1799990000`, delivery timestamp `1799999990`, and trusted receipt time `1800000000`; `delta = 10` seconds. The business event is much older, yet this delivery passes freshness. The receiver must also verify the payment exists, source/tenant are authorized, and payment state permits crediting.
 
-Receiver ghi inbox với phạm vi `(authenticated_source, registered_endpoint, authorized_tenant, event_id)` và liên kết tới thao tác nghiệp vụ ổn định. Khi chưa có bản ghi, nó tạo inbox cùng ý định outbox trong một giao dịch; chỉ sau commit mới trả 202. Khi đã có bản ghi, nó đối chiếu nội dung/phiên bản theo hợp đồng rồi trả ACK duplicate mà không tạo lại ý định tương ứng. Với hai request cạnh tranh, ràng buộc duy nhất của DB quyết định ai tạo bản ghi đầu tiên.
+The receiver records an inbox entry scoped to `(authenticated_source, registered_endpoint, authorized_tenant, event_id)` linked to the stable business operation. When absent, it creates inbox and outbox intent in one transaction; only after commit does it return 202. When present, it reconciles content/version per contract and returns a duplicate ACK without re-creating the intent. Under two competing requests, the DB unique constraint decides who creates the first record.
 
-| Lượt | Dữ kiện | Quyết định và bằng chứng cần thấy |
-| --- | --- | --- |
-| A | Nhận lần đầu ở 1800000000, signed_at = 1799999990 | Delta 10; sau khi mọi guard đạt, một inbox và một ý định outbox được commit |
-| B | Phát lại nguyên bản ở 1800000030 | Delta 40 vẫn đạt độ mới; duplicate không thêm ý định hay khoản ghi có |
-| C | Phát lại nguyên bản ở 1800000330 | Delta 340; từ chối tiếp nhận mới theo chính sách ngoài cửa sổ, dù đã biết event ID |
-| D | Sender ký lại cùng sự kiện với signed_at = 1800000360, receiver nhận ở 1800000363 | Delta 3; xác thực/độ mới đạt nhưng guard theo event/operation vẫn chặn tác dụng lặp |
-| E | Kẻ phát lại tự đổi timestamp thành 1800000360, giữ chữ ký của A | MAC sai; không coi đây là một lần giao hợp lệ mới |
-| F | Worker của A bắt đầu ở 1800001200 | Dùng bằng chứng tiếp nhận hợp lệ ở A; kiểm tra trạng thái nghiệp vụ hiện hành, không loại chỉ vì queue chờ 20 phút |
+| Attempt | Inputs | Decision and evidence to observe |
+|---|---|---|
+| A | First received at 1800000000, `signed_at = 1799999990` | Delta 10; once all guards pass, one inbox and one outbox intent commit |
+| B | Verbatim replay at 1800000030 | Delta 40 still passes freshness; duplicate adds no intent or credit |
+| C | Verbatim replay at 1800000330 | Delta 340; rejected for new intake per out-of-window policy, even though event ID is known |
+| D | Sender re-signs same event with `signed_at = 1800000360`, received at 1800000363 | Delta 3; auth/freshness pass, yet event/operation guard blocks duplicate effect |
+| E | Replayer changes timestamp to 1800000360, keeping A's signature | Bad MAC; never treated as a valid new delivery |
+| F | A's worker starts at 1800001200 | Uses valid intake evidence from A; checks current business state rather than dropping due to 20-minute queue wait |
 
-Worker dùng khóa nghiệp vụ ổn định cho `credit/pay-demo-1`. Nếu ghi có trong cùng DB, ràng buộc duy nhất và cập nhật trạng thái phải nằm trong giao dịch phù hợp. Nếu gọi hệ thống bên ngoài, cần idempotency mà phía đích hỗ trợ và đối soát khi kết quả chưa rõ; việc commit inbox/outbox không tự bảo đảm tác dụng bên ngoài diễn ra đúng một lần.
+The worker uses a stable business key for `credit/pay-demo-1`. If crediting inside the same DB, unique constraints and state updates sit within the proper transaction. When calling an external system, use destination-supported idempotency and reconcile on unknown outcomes; committing inbox/outbox does not by itself guarantee once-only external effects.
 
-Crash sau commit nhưng trước ACK khiến sender retry; retry phải tìm thấy bản tiếp nhận đã lưu. Crash trước commit không được để lại ACK đã tiếp nhận. Crash sau khi tác dụng ngoài đã xảy ra nhưng trước khi lưu kết quả phải đi qua tra cứu/đối soát hoặc retry với cùng khóa idempotency, không tạo một operation ID mới.
+A crash after commit but before ACK triggers sender retry; retry must find the stored intake record. A crash before commit must never leave an intake ACK. A crash after external side effects occurred yet before saving results must route through query/reconciliation or retry with the same idempotency key rather than minting a new operation ID.
 
-## 10. Logging, cảnh báo, khóa và phục hồi
+## 10. Logging, alerting, keys, and recovery
 
-### 10.1. Dữ liệu cần quan sát
+### 10.1. Data to observe
 
-Có thể ghi hoặc tổng hợp:
+Record or aggregate:
 
-- Nguồn/endpoint đã đăng ký và kết quả xác thực.
-- Key ID không phải bí mật, nếu phù hợp chính sách.
-- Timestamp nhận được, mốc nhận đáng tin và delta theo phạm vi được phép.
-- Lý do từ chối: sai cấu trúc, sai chữ ký, quá cũ, quá xa tương lai hoặc thời gian receiver không đáng tin.
-- Event/operation reference, duplicate và kết quả tiếp nhận.
-- Sức khỏe đồng hồ, độ trễ ingress và queue nội bộ.
+- Registered source/endpoint and authentication result.
+- Non-secret Key ID, if appropriate under policy.
+- Received timestamp, trusted receipt time, and delta within permitted bounds.
+- Rejection reasons: malformed, bad signature, too old, too far in future, or untrusted receiver clock.
+- Event/operation reference, duplicates, and intake outcomes.
+- Clock health, ingress latency, and internal queue latency.
 
-Không ghi secret ký, chữ ký có thể tái sử dụng kèm đầy đủ payload, hoặc body nhạy cảm vào log thông thường. Metric cần giới hạn cardinality; không dùng mọi event ID làm một nhãn riêng.
+Never log signing secrets, reusable signatures alongside full payloads, or sensitive bodies in routine logs. Bound metric cardinality; never use every event ID as its own label.
 
-### 10.2. Phân biệt nguồn lỗi
+### 10.2. Distinguishing fault causes
 
-Tăng đột biến webhook quá cũ có thể do sự cố mạng, retry không tương thích, đồng hồ sender sai hoặc replay. Không kết luận tất cả đều là tấn công.
+Spikes in stale webhooks can stem from network incidents, incompatible retries, sender clock skew, or replay. Do not jump to assuming all are attacks.
 
-Timestamp tương lai có thể do sender đi trước, receiver đi sau hoặc request bị giả. Cần đối chiếu xác thực, sức khỏe thời gian và cấu hình.
+Future timestamps can stem from fast sender clocks, slow receiver clocks, or forged requests. Cross-check authentication, time health, and configuration.
 
-Cảnh báo phải có ngưỡng, thời hạn và người xử lý. Không tự sửa cửa sổ để giảm số lỗi mà không đánh giá lại rủi ro.
+Alerts need thresholds, deadlines, and owners. Never alter windows unilaterally to reduce errors without re-evaluating risk.
 
-### 10.3. Rotation và thu hồi khóa
+### 10.3. Key rotation and revocation
 
-Một timestamp trong cửa sổ không làm khóa hết hiệu lực trở lại hợp lệ. Receiver chỉ được dùng tập khóa và điều kiện chấp nhận theo chính sách tích hợp.
+An in-window timestamp does not make an expired key valid again. Receivers must use only key sets and acceptance conditions per integration policy.
 
-Nếu có nhiều chữ ký trong giai đoạn rotation, phải hỗ trợ đúng số lượng và cách chọn được quy định, đồng thời giới hạn công việc kiểm chứng. Không tải khóa từ đường dẫn hoặc URL tùy ý do Key ID chỉ định.
+If multiple signatures appear during rotation, support the exact specified count and selection rules while bounding verification work. Never load keys from arbitrary paths or URLs specified by Key ID.
 
-Quy tắc với sự kiện lưu lâu và khóa cũ phải được nêu rõ. Không dùng thời gian do bên gửi tự khai báo làm bằng chứng duy nhất rằng thông điệp đã được ký trước lúc khóa bị thu hồi.
+Rules for long-stored events and old keys must be stated explicitly. Never use sender-declared time as sole proof that a message was signed before key revocation.
 
-### 10.4. Restore và marker chống lặp
+### 10.4. Restores and deduplication markers
 
-Sau restore, đồng hồ, cấu hình cửa sổ, tập khóa, trạng thái endpoint và marker phải được kiểm tra trước khi mở tiếp nhận hoặc chạy lại queue.
+After a restore, verify clocks, window configs, key sets, endpoint states, and markers before reopening intake or resuming queues.
 
-Không chỉ dựa vào cửa sổ 300 giây để ngăn mọi tác dụng lặp: một sự kiện cũ có thể được bên gửi ký lại với timestamp mới. Bất biến nghiệp vụ và trạng thái đã xử lý vẫn phải được bảo toàn hoặc đối soát.
+Do not rely solely on the 300-second window to prevent duplicate effects: an old event can be re-signed by the sender with a fresh timestamp. Business invariants and processed state must still be preserved or reconciled.
 
-## 11. Bộ yêu cầu bảo mật minh họa
+## 11. Illustrative security requirement set
 
-Các yêu cầu sau áp dụng cho một endpoint nhận sự kiện nhỏ theo hợp đồng đã mô tả. Giá trị 300 giây quá khứ, 30 giây tương lai, ngân sách đồng hồ và giới hạn request phải được phê duyệt trước khi dùng trong hệ thống thực.
+The following requirements apply to a small event-receiving endpoint under the described contract. Values of 300 seconds past, 30 seconds future, clock budgets, and request limits require approval before live use.
 
-| ID | Yêu cầu có thể kiểm chứng | Chủ sở hữu | Bằng chứng đạt |
-| --- | --- | --- | --- |
-| WHT-01 | Hợp đồng phải chỉ rõ field/header thời gian, ý nghĩa, đơn vị, grammar, cơ chế ký, hành vi retry và phạm vi endpoint/nguồn gửi. | Tích hợp/chủ dịch vụ | Tài liệu tích hợp và mẫu request được kiểm chứng; không suy metadata từ một field có tên gần giống. |
-| WHT-02 | Timestamp dùng cho độ mới phải nằm trong dữ liệu được xác thực cùng nội dung theo đúng giao thức; sửa thời gian hoặc body không được giữ kết quả xác minh hợp lệ. | Bảo mật/ứng dụng | Thay timestamp, body và ngữ cảnh ràng buộc theo hợp đồng; chữ ký không còn được chấp nhận. |
-| WHT-03 | Parse phải đúng đơn vị, miền và quy tắc trùng; đầu vào sai định dạng/tràn số hoặc timestamp xung đột không được tự sửa thành hợp lệ. | Chủ API | Test giây/mili giây, số quá dài, giá trị thiếu/trùng và xử lý qua proxy/middleware. |
-| WHT-04 | Trong ví dụ, chỉ đạt kiểm tra độ mới khi -30 ≤ received_at - signed_at ≤ 300 giây; quy tắc biên và làm tròn phải nhất quán. | Ứng dụng/bảo mật | Test bằng, ngay trong và ngay ngoài cả hai biên; chữ ký sai vẫn bị chặn dù thời gian trong cửa sổ. |
-| WHT-05 | received_at phải do ranh giới tin cậy tạo khi nhận đủ body; request của endpoint ví dụ tối đa 1 MiB và thời gian nhận tối đa 10 giây tại cổng đã chỉ định. | Nền tảng/chủ API | Client không ghi đè mốc; request vượt ngân sách bị xử lý đúng, không giữ hiệu lực bằng truyền kéo dài. |
-| WHT-06 | Receiver phải đánh giá sức khỏe thời gian; trong ví dụ, biên sai lệch không quá 2 giây và mẫu không cũ quá 60 giây. Thiếu tin cậy không được tự nới cửa sổ hoặc bỏ kiểm tra. | Nền tảng/bảo mật | Tiêm lệch giờ, mất mẫu và chỉnh giờ; chuyển sang hành vi suy giảm được duyệt, không tạo tác dụng mù. |
-| WHT-07 | Cửa sổ phải tương thích với retry thực tế; receiver không thay timestamp hoặc xác thực lại một lần gửi bằng cách tự làm mới thông điệp bên ngoài. | Tích hợp | Retry ký mới và retry giữ nguyên chữ ký được phân biệt; trường hợp ngoài cửa sổ đi đúng luồng lỗi/đối soát. |
-| WHT-08 | Nếu xác minh tại ingress rồi xử lý sau, bằng chứng tiếp nhận và nội dung liên kết phải bền vững, được bảo vệ; queue không cho bên ngoài tự khai đã xác minh. | Ứng dụng/nền tảng | Trì hoãn worker, sửa metadata nội bộ và thử message giả; không tin verified flag tự khai hoặc loại nhầm chỉ vì chờ queue. |
-| WHT-09 | Webhook còn mới nhưng lặp phải tuân thủ idempotency và ràng buộc nghiệp vụ; claim/marker/ý định xử lý phải có tính nhất quán phù hợp. | Ứng dụng/dữ liệu | Gửi đồng thời, đổi delivery ID cho cùng operation và crash tại điểm ghi; không mất việc hoặc tạo tác dụng bị cấm. |
-| WHT-10 | Tập khóa, Key ID, rotation và thu hồi phải được kiểm soát; timestamp hợp lệ không làm khóa không còn được phép trở lại hợp lệ. | Bảo mật/tích hợp | Test khóa sai phạm vi, khóa cũ, nhiều chữ ký đúng hợp đồng và Key ID ngoài danh mục. |
-| WHT-11 | Không có tiếp nhận nghiệp vụ mới hoặc tác dụng nhạy cảm trước khi nguồn, chữ ký, độ mới và guard bắt buộc đạt; ACK phản ánh đúng mức tiếp nhận bền vững. | Chủ dịch vụ | Test từng bước không đạt; đối chiếu DB, queue, phản hồi và tác dụng thực tế, không chỉ mã HTTP. |
-| WHT-12 | Audit/metric phải phân biệt lỗi cấu trúc, xác thực, quá cũ, tương lai và đồng hồ receiver; không ghi secret hoặc dữ liệu có thể tái sử dụng ngoài chính sách. | Vận hành/bảo mật | Log/trace đủ liên kết và không lộ dữ liệu; request chưa xác thực không bị ghi như nguồn hợp lệ đã được chứng minh. |
-| WHT-13 | Phải có ngưỡng, thời hạn cảnh báo và chủ xử lý cho lỗi đồng hồ, độ mới bất thường, backlog và mất khả năng quan sát; quá tải không làm giảm kiểm tra. | Vận hành/nền tảng | Tiêm lỗi và tải vượt ngân sách; cảnh báo đúng hạn, request không đi vào fallback thiếu bảo vệ. |
-| WHT-14 | Thay cửa sổ, định dạng ký, middleware, khóa, retry hoặc restore phải kiểm tra lại hợp đồng, đồng hồ, endpoint và trạng thái chống lặp trước mở xử lý. | Chủ dịch vụ | Bằng chứng regression và đối soát sau thay đổi; không replay mù hoặc mở lại nguồn/khóa đã thu hồi. |
+| ID | Verifiable requirement | Owner | Acceptance evidence |
+|---|---|---|---|
+| WHT-01 | Contract must specify time field/header, semantics, units, grammar, signing mechanism, retry behavior, and endpoint/sender scope. | Integration/Service Owner | Integration docs and verified sample requests; never infer metadata from similarly named fields. |
+| WHT-02 | Freshness timestamp must lie within authenticated data alongside content per exact protocol; altering time or body invalidates verification. | Security/Application | Alter timestamp, body, and contract-bound context; signature no longer accepted. |
+| WHT-03 | Parsing enforces exact units, domains, and duplicate rules; malformed/overflow inputs or conflicting timestamps never auto-coerce to valid. | API Owner | Tests for sec/ms, overly long numbers, missing/duplicate values, and proxy/middleware handling. |
+| WHT-04 | In the example, freshness passes only when `-30 <= received_at - signed_at <= 300` seconds; boundary and rounding rules are consistent. | Application/Security | Tests at, inside, and outside both boundaries; invalid signatures remain blocked even inside window. |
+| WHT-05 | `received_at` is minted by trusted boundary on full body receipt; example endpoint caps body at 1 MiB and receive time at 10 seconds at the specified gate. | Platform/API Owner | Client cannot overwrite point; over-budget requests handled properly without extending freshness via slow trickle. |
+| WHT-06 | Receiver evaluates time health; in the example, skew bound is at most 2 seconds and sample age at most 60 seconds. Insufficient trust never widens windows or skips checks. | Platform/Security | Inject clock skew, missing samples, and clock jumps; switch to approved degraded behavior without blind effects. |
+| WHT-07 | Windows align with real retry behavior; receiver never alters timestamps or re-authenticates a delivery by refreshing external messages itself. | Integration | Re-signed retries and fixed-signature retries distinguished; out-of-window cases follow error/reconciliation flows. |
+| WHT-08 | If verified at ingress and processed later, intake evidence and linked content must be durable and protected; queues reject externally asserted verified flags. | Application/Platform | Delay worker, tamper internal metadata, and inject forged messages; ignore self-declared verified flags and avoid false queue drops. |
+| WHT-09 | Fresh yet duplicate webhooks obey idempotency and business constraints; claims/markers/intents enforce suitable consistency. | Application/Data | Concurrent sends, swapped delivery IDs for same operation, and write-point crashes lose no work and create no forbidden effects. |
+| WHT-10 | Key sets, Key IDs, rotation, and revocation are controlled; valid timestamps never reinstate disallowed keys. | Security/Integration | Test out-of-scope keys, retired keys, contract-compliant multi-signatures, and uncataloged Key IDs. |
+| WHT-11 | No new business intake or sensitive effects occur before origin, signature, freshness, and required guards pass; ACKs reflect actual durability. | Service Owner | Fail each check in turn; inspect DB, queues, responses, and real effects, not just HTTP codes. |
+| WHT-12 | Audits/metrics distinguish syntax, auth, too-old, future, and receiver-clock failures; never log secrets or reusable data out of policy. | Operations/Security | Logs/traces correlate cleanly without leaks; unverified requests never logged as proved legitimate sources. |
+| WHT-13 | Thresholds, alert deadlines, and owners exist for clock faults, freshness anomalies, backlogs, and lost observability; overload never lowers checks. | Operations/Platform | Fault and over-budget load injection; timely alerts, requests never enter unprotected fallback. |
+| WHT-14 | Changing windows, signing format, middleware, keys, retries, or restoring requires re-verifying contracts, clocks, endpoints, and deduplication state before reopening. | Service Owner | Post-change regression and reconciliation evidence; no blind replay or reopening revoked sources/keys. |
 
-Các yêu cầu bổ sung dưới đây làm rõ ranh giới triển khai và phục hồi; chúng được truy vết tới kiểm thử mở rộng ở mục 12.4.
+The supplemental requirements below clarify deployment and recovery boundaries; they trace to extended tests in Section 12.4.
 
-| ID | Yêu cầu có thể kiểm chứng | Chủ sở hữu | Bằng chứng đạt |
-| --- | --- | --- | --- |
-| WHT-15 | Request phải gắn với đúng nguồn/endpoint/môi trường và tenant được phép. Theo profile 9.2, audience cùng Key ID phải nằm trong MAC, audience mong đợi lấy từ cấu hình receiver. | Tích hợp/bảo mật | Chuyển request hợp lệ sang endpoint/môi trường khác, đổi audience hoặc Key ID; không tạo tiếp nhận trái phạm vi dù thời gian còn mới. |
-| WHT-16 | Marker phải có phạm vi và claim nhất quán giữa các replica; tài liệu phải nêu thời hạn chống lặp delivery và thời hạn bất biến nghiệp vụ. Cùng ID khác nội dung phải có quyết định xung đột rõ ràng. | Ứng dụng/dữ liệu | 100 request đồng thời qua ít nhất hai replica chỉ tạo một tiếp nhận cho cùng event; xóa cache cục bộ không phá ràng buộc; fixture ký mới sau TTL không lặp nghiệp vụ. |
-| WHT-17 | Bằng chứng sức khỏe thời gian phải áp dụng tại lúc tạo received_at, được lưu liên kết với nội dung và không lấy từ request. Đồng hồ khỏe sau sự cố không tự hợp thức hóa mốc nhận chưa được tin. | Nền tảng/ứng dụng | Giả header thời gian/sức khỏe, thay bằng chứng hoặc cho đồng hồ phục hồi trước khi worker chạy; không tạo kết luận tiếp nhận hợp lệ giả. |
-| WHT-18 | Nếu có vùng chờ chưa xác minh: ví dụ tối đa 1 GiB và 10.000 message cho một tích hợp, thời gian chờ tối đa 1 giờ. Hết giờ không còn được đưa sang nghiệp vụ; giải phóng dữ liệu hết hạn trong 60 giây, theo chính sách lưu bằng chứng. Không tự nới cửa sổ hoặc đổi timestamp để thoát vùng chờ. | Nền tảng/vận hành | Cả giới hạn dung lượng/số lượng/thời gian có hiệu lực; request vượt quota đi đúng luồng quá tải; dữ liệu hết hạn không chạy và được xử lý đúng thời hạn. |
+| ID | Verifiable requirement | Owner | Acceptance evidence |
+|---|---|---|---|
+| WHT-15 | Requests bind to exact authorized source/endpoint/environment and tenant. Under profile 9.2, both audience and Key ID sit inside the MAC, with expected audience from receiver config. | Integration/Security | Move valid request to another endpoint/env, swap audience or Key ID; no out-of-scope intake even while fresh. |
+| WHT-16 | Markers have consistent scope and claims across replicas; docs state delivery-dedup horizon and business-invariant horizon. Same ID with different content has explicit conflict handling. | Application/Data | 100 concurrent requests across at least two replicas create one intake for same event; clearing local caches preserves constraints; re-signed fixture past TTL causes no duplicate business work. |
+| WHT-17 | Time-health evidence applies at `received_at` creation, persists bound to content, and never comes from requests. Post-incident clock recovery never validates untrusted past receipt points. | Platform/Application | Spoof time/health headers, alter evidence, or recover clock before worker runs; no false valid-intake conclusions. |
+| WHT-18 | If using an unverified holding area: e.g., max 1 GiB and 10,000 messages per integration, max wait 1 hour. Expired items never enter business logic; expired data purged within 60 seconds per evidence-retention policy. Never widen windows or edit timestamps to drain holding areas. | Platform/Operations | Storage/count/time limits enforced; over-quota requests follow overload flow; expired data never executes and clears on time. |
 
-Với WHT-13, một cấu hình minh họa là đánh giá sức khỏe thời gian mỗi 30 giây và gửi cảnh báo trong 2 phút từ lúc phát hiện điều kiện không đạt. Điều này không cho phép tiếp tục tạo tác dụng trong 2 phút khi quyết định đã thiếu bằng chứng tin cậy.
+For WHT-13, an illustrative configuration evaluates time health every 30 seconds and alerts within 2 minutes of detecting unhealthy conditions. This does not permit continuing to create effects during those 2 minutes when decisions lack trusted evidence.
 
-Cảnh báo và chặn tại điểm thực thi là hai yêu cầu khác nhau. Có cảnh báo đúng không biến một webhook bị chấp nhận ngoài chính sách thành đạt.
+Alerting and blocking at enforcement points are two distinct requirements. Timely alerting does not turn an out-of-policy accepted webhook into a pass.
 
-### 11.1. Mẫu đặc tả chi tiết cho cửa sổ thời gian
+### 11.1. Detailed specification template for time windows
 
 ```text
 ID: WHT-04
-Mục tiêu: giới hạn chấp nhận lại một lần gửi đã được xác thực
-Rủi ro: R-WEBHOOK-02 — thông điệp cũ hoặc quá xa tương lai được dùng lại
-Phạm vi: endpoint nhận sự kiện đã đăng ký, theo hợp đồng timestamp giây
-Nguồn signed_at: timestamp nằm trong phần được chữ ký bảo vệ
-Nguồn received_at: receiver ghi khi nhận đủ body tại ingress đáng tin
-Điều kiện:
-  - Chữ ký và nguồn đạt
-  - Đồng hồ receiver đủ tin cậy
-  - -30 <= received_at - signed_at <= 300 giây
-  - Parse và phép tính không tràn, làm tròn theo quy tắc đã định
-Không đạt:
-  - Không tạo tiếp nhận nghiệp vụ mới theo luồng bình thường
-  - Phản hồi/đối soát theo hợp đồng tích hợp
-  - Ghi lý do phân loại mà không lộ dữ liệu nhạy cảm
-Chủ sở hữu: đội ứng dụng, phối hợp đội bảo mật và tích hợp
-Kiểm thử: T-WHT-01, T-WHT-02, T-WHT-03, T-WHT-06
-Bằng chứng: fixture ký, mốc nhận, delta, quyết định và tác dụng
+Objective: bound re-acceptance of an authenticated delivery
+Risk: R-WEBHOOK-02 — stale or overly far-future messages reused
+Scope: registered event-receiving endpoint under seconds timestamp contract
+signed_at source: timestamp inside signature-protected portion
+received_at source: minted by receiver upon full body receipt at trusted ingress
+Conditions:
+  - Signature and origin pass
+  - Receiver clock sufficiently trusted
+  - -30 <= received_at - signed_at <= 300 seconds
+  - Overflow-free parsing/arithmetic and defined rounding rules
+On failure:
+  - Do not create new business intake on normal flow
+  - Respond/reconcile per integration contract
+  - Record categorized reason without exposing sensitive data
+Owners: application team, in coordination with security and integration teams
+Tests: T-WHT-01, T-WHT-02, T-WHT-03, T-WHT-06
+Evidence: signed fixture, receipt time, delta, decision, and effects
 ```
 
-Mẫu này chỉ đặc tả độ mới của lần gửi. Nguồn được phép thực hiện sự kiện nào và thao tác có còn hợp lệ về nghiệp vụ vẫn là yêu cầu bổ sung.
+This template specifies only delivery freshness. Which events a source may emit and whether the operation remains valid in business state are additional requirements.
 
-## 12. Ma trận kiểm thử nghiệm thu
+## 12. Acceptance testing matrix
 
-Sử dụng môi trường kiểm soát, khóa thử và payload tổng hợp. Bộ kiểm thử cần kiểm soát được timestamp ký, đồng hồ receiver và điểm nhận, đồng thời ghi bằng chứng tác dụng thực tế.
+Use controlled environments, test keys, and synthetic payloads. Suites must control signing timestamps, receiver clocks, and receipt points while recording evidence of actual side effects.
 
-| Test ID | Điều kiện thử | Kết quả mong đợi | Truy vết |
-| --- | --- | --- | --- |
-| T-WHT-01 | Ký một request hợp lệ rồi sửa timestamp, body hoặc field thuộc ràng buộc của giao thức. | Không chấp nhận kết quả xác minh cũ; không xử lý theo nội dung đã bị thay. | WHT-01, 02 |
-| T-WHT-02 | Với chữ ký hợp lệ và received_at cố định, thử delta 299, 300 và 301 giây. | Đạt ở 299/300, không đạt ở 301 theo hợp đồng ví dụ; làm tròn không làm sai biên. | WHT-04 |
-| T-WHT-03 | Thử delta -29, -30 và -31 giây, thêm delta 0 nhưng chữ ký sai. | Đạt độ mới ở -29/-30; -31 bị chặn; chữ ký sai không được cho qua dù delta 0. | WHT-02, 04 |
-| T-WHT-04 | Thiếu timestamp, timestamp trùng/xung đột, nhầm mili giây, số quá dài, giá trị ngoài grammar và biến thể proxy. | Từ chối hoặc xử lý đúng giao thức; không tự đoán/chuyển đơn vị hoặc nhận giá trị khác nhau giữa các lớp. | WHT-03 |
-| T-WHT-05 | Body có cùng ý nghĩa JSON nhưng bytes khác, middleware đổi encoding/nội dung và các biến thể hợp lệ của giao thức. | Kiểm chứng trên đúng bytes/định dạng hợp đồng; không serialize lại để vô tình chấp nhận sai hoặc loại không đúng. | WHT-01, 02, 14 |
-| T-WHT-06 | Receiver lệch tiến/lùi, biên không chắc chắn vượt mức, mẫu đồng bộ quá tuổi hoặc mất. | Không tiếp tục quyết định bằng thời gian không đủ tin cậy; không tự mở rộng W_past/W_future. | WHT-04, 06 |
-| T-WHT-07 | Giả received_at trong header, kéo dài nhận body và gửi payload vượt 1 MiB theo fixture. | Không ghi đè mốc đáng tin; giới hạn nhận có hiệu lực, không giữ webhook còn mới bằng truyền kéo dài. | WHT-05 |
-| T-WHT-08 | Retry một sự kiện cũ bằng timestamp/chữ ký mới hợp lệ; ở lượt khác giữ nguyên lần ký đã ngoài cửa sổ. | Phân biệt thời gian sự kiện và lần gửi; lần mới còn phải qua idempotency/guard, lần cũ không tự được làm mới. | WHT-07, 09 |
-| T-WHT-09 | Tiếp nhận hợp lệ rồi trì hoãn worker 20 phút; thử đưa message có verified flag giả vào queue. | Bằng chứng ingress hợp lệ được dùng đúng; message tự khai không được tin; hiệu lực nghiệp vụ vẫn kiểm tra riêng. | WHT-08, 11 |
-| T-WHT-10 | Gửi cùng webhook còn mới đồng thời, delivery ID khác cho cùng operation và event ID trùng giữa nguồn khác. | Scope và claim nguyên tử đúng; không tạo tác dụng lặp hoặc chiếm marker của nguồn/tenant khác. | WHT-09 |
-| T-WHT-11 | Crash trước/sau ghi marker, ý định queue, ACK và commit theo từng lượt. | Không ACK quá mức bền vững; không mất việc hoặc tạo tác dụng lặp do trạng thái một phần. | WHT-08, 09, 11 |
-| T-WHT-12 | Rotation khóa, khóa sai nguồn/endpoint, khóa đã thu hồi và nhiều chữ ký theo hợp đồng. | Chỉ dùng tập khóa/điều kiện được phép; timestamp còn mới không cứu khóa trái policy. | WHT-10 |
-| T-WHT-13 | Tăng lỗi quá cũ/tương lai, ngắt quan sát thời gian và tạo tải request không hợp lệ. | Phân loại đúng, cảnh báo đúng hạn, không lộ bí mật hoặc bỏ kiểm tra để giảm tải. | WHT-12, 13 |
-| T-WHT-14 | Restore cấu hình, khóa, marker và queue; gửi lại sự kiện đã xử lý với một lần ký mới hợp lệ. | Không phụ thuộc riêng vào cửa sổ để chống lặp; đối soát giữ đúng kết quả và nguồn/khóa hiện hành. | WHT-09, 14 |
+| Test ID | Test condition | Expected result | Traceability |
+|---|---|---|---|
+| T-WHT-01 | Sign a valid request then alter timestamp, body, or protocol-bound field. | Prior verification invalid; altered content never processed. | WHT-01, 02 |
+| T-WHT-02 | With valid signature and fixed `received_at`, test deltas 299, 300, and 301 seconds. | Passes at 299/300, fails at 301 per example contract; rounding never skews boundary. | WHT-04 |
+| T-WHT-03 | Test deltas -29, -30, and -31 seconds, plus delta 0 with bad signature. | Freshness passes at -29/-30; -31 blocked; bad signature blocked even at delta 0. | WHT-02, 04 |
+| T-WHT-04 | Missing timestamp, duplicate/conflicting timestamps, millisecond confusion, overly long numbers, out-of-grammar values, and proxy variants. | Rejected or handled per protocol; never auto-guesses units or accepts differing values across layers. | WHT-03 |
+| T-WHT-05 | Semantically identical JSON with differing bytes, middleware altering encoding/body, and valid protocol variants. | Verifies exact contract bytes/format; never re-serializes to accidentally mis-accept or mis-reject. | WHT-01, 02, 14 |
+| T-WHT-06 | Receiver skewed forward/back, uncertainty bound exceeded, sync sample too stale or missing. | Stops deciding on untrusted time; never widens `W_past`/`W_future`. | WHT-04, 06 |
+| T-WHT-07 | Spoof `received_at` in headers, trickle body delivery, and send payload > 1 MiB per fixture. | Trusted milestone cannot be overwritten; receive limits enforce, slow trickle cannot keep webhook fresh. | WHT-05 |
+| T-WHT-08 | Retry an old event with valid fresh timestamp/signature; in another run keep out-of-window signature. | Distinguishes event time from send time; fresh send still hits idempotency/guards, stale send is not refreshed. | WHT-07, 09 |
+| T-WHT-09 | Valid intake followed by 20-minute worker delay; attempt injecting queue message with fake verified flag. | Valid ingress evidence honored; self-declared message untrusted; business validity checked separately. | WHT-08, 11 |
+| T-WHT-10 | Concurrent fresh identical webhooks, differing delivery IDs for same operation, and colliding event IDs across sources. | Scope and atomic claims hold; no duplicate effects or cross-source/tenant marker hijacking. | WHT-09 |
+| T-WHT-11 | Crashes before/after marker write, queue intent, ACK, and commit across turns. | Never ACKs past durability; no lost work or duplicate effects from partial states. | WHT-08, 09, 11 |
+| T-WHT-12 | Key rotation, wrong-source/endpoint keys, revoked keys, and contract-compliant multi-signatures. | Uses only permitted key sets/conditions; fresh timestamp never rescues out-of-policy keys. | WHT-10 |
+| T-WHT-13 | Spike too-old/future errors, break time observability, and flood invalid requests. | Accurate categorization, timely alerts, no secret leaks or dropped checks to shed load. | WHT-12, 13 |
+| T-WHT-14 | Restore configs, keys, markers, and queues; re-send already-processed event with valid fresh signature. | Does not rely solely on window for anti-duplication; reconciliation keeps exact outcomes and current origin/keys. | WHT-09, 14 |
 
-### 12.1. Kiểm thử retry cần đúng hành vi tích hợp
+### 12.1. Retry tests must match actual integration behavior
 
-Không giả lập bên gửi luôn ký mới nếu thực tế họ giữ chữ ký cũ. Cũng không ép mọi retry của bên ký mới dùng timestamp sự kiện ban đầu.
+Do not simulate a sender always re-signing if it actually keeps the old signature. Nor force every re-signing sender's retries to keep the initial event timestamp.
 
-Bài nghiệm thu phải ghi rõ giả định về lịch retry, điều gì được ký lại và điều gì giữ nguyên. Nếu chưa có thông tin đủ, chưa thể kết luận cửa sổ đáp ứng mọi delivery hợp lệ.
+Acceptance tests must document assumptions about retry schedules, what gets re-signed, and what stays fixed. Without sufficient information, you cannot conclude the window covers all valid deliveries.
 
-### 12.2. Đối chiếu cả quyết định và tác dụng
+### 12.2. Reconcile both decisions and side effects
 
-HTTP 2xx có thể chỉ nghĩa đã tiếp nhận, còn 4xx/5xx không tự chứng minh chưa có thay đổi nếu hệ thống đã xử lý trước khi trả lỗi.
+HTTP 2xx may only mean admitted, while 4xx/5xx does not by itself prove nothing changed if processing ran before erroring.
 
-Cần kiểm tra DB, queue, marker, audit và tác dụng ngoài theo phạm vi. Một webhook bị ghi là “stale” nhưng vẫn được đưa vào hàng xử lý nghiệp vụ là vi phạm, dù response lỗi đúng.
+Inspect DB, queues, markers, audits, and external effects in scope. A webhook logged as "stale" yet still enqueued for business processing is a violation regardless of error status code.
 
-### 12.3. Bằng chứng cần lưu
+### 12.3. Evidence to retain
 
-Báo cáo nên gồm phiên bản ứng dụng, hợp đồng ký, cấu hình cửa sổ, middleware, nguồn thời gian, fixture, timestamp, mốc nhận, delta và kết quả thực tế.
+Reports should include application version, signing contract, window configs, middleware, time sources, fixtures, timestamps, receipt milestones, deltas, and actual outcomes.
 
-Khóa thử và thông điệp thử phải được quản lý để không trở thành credential production. Không đưa secret hoặc payload thật vào báo cáo chỉ để chứng minh phép tính.
+Test keys and test messages must be managed so they never become production credentials. Never put live secrets or payloads in reports merely to illustrate arithmetic.
 
-### 12.4. Kiểm thử mở rộng cho profile và trạng thái tiếp nhận
+### 12.4. Extended tests for profile and intake states
 
-| Test ID | Fixture/điều kiện | Tiêu chí đạt và truy vết |
-| --- | --- | --- |
-| T-WHT-15 | Ký đúng; kiểm tra delta tại 300 giây, 300 giây + 1 ns, -30 giây và -30 giây - 1 ns. | Chỉ hai giá trị đúng biên đạt; không cắt phần lẻ receiver hoặc dùng sai bất đẳng thức. WHT-03, 04. |
-| T-WHT-16 | Giữ body/time/signature, đổi audience mong đợi sang staging; ở lượt khác chuyển sang nguồn/endpoint không được cấp cùng khóa hoặc sửa Key ID. | Không tiếp nhận trái phạm vi; MAC không xác minh ở audience khác theo profile, Key ID không mở tra cứu ngoài danh mục. WHT-02, 10, 15. |
-| T-WHT-17 | Gửi 100 bản hợp lệ cùng event qua ít nhất hai replica; sau đó restart một replica và gửi lại trong cửa sổ. | Một inbox/ý định nghiệp vụ tương ứng được tạo; duplicate không tạo thêm tác dụng. Chứng minh bằng DB và hệ thống đích, không chỉ đếm HTTP 2xx. WHT-09, 11, 16. |
-| T-WHT-18 | Cùng ID với dữ liệu nghiệp vụ khác và MAC mới hợp lệ; lượt khác dùng delivery/event mới nhưng cùng operation đã hoàn tất. | Xung đột được phân loại theo hợp đồng, không âm thầm ghi đè; cùng operation không tạo thêm tác dụng bị cấm. WHT-09, 16. |
-| T-WHT-19 | Tạo request khi bằng chứng đồng hồ receiver không đạt; đồng hồ phục hồi trước lúc xử lý. Thử thay metadata received_at hoặc clock health trong message. | Không gắn nhãn đã xác minh tại ingress cho lần nhận thiếu tin cậy; metadata giả bị chặn; chỉ đi tiếp bằng xác minh/đối soát được phép. WHT-06, 08, 17. |
-| T-WHT-20 | Thử timestamp có zero đầu, dấu +, khoảng trắng ứng dụng, dấu thập phân, ký tự Unicode nhìn giống chữ số, 13 chữ số mili giây; thử dùng CRLF thay LF trong signed input. | Profile từ chối grammar không hợp lệ; thay bytes trong signed input không giữ MAC hợp lệ; không sửa đầu vào để cho qua. WHT-01, 02, 03. |
-| T-WHT-21 | Nạp vùng chờ đến từng quota; thử đọc message sau 1 giờ và quan sát dọn dẹp trong 60 giây tiếp theo. | Không có đường chạy nghiệp vụ của message hết hạn, không vượt quota đã chọn, dọn dữ liệu đúng hạn; lưu bằng chứng theo chính sách không làm sống lại quyền xử lý. WHT-13, 18. |
-| T-WHT-22 | Fixture có MAC/thời gian đúng nhưng tenant không được nguồn/endpoint cho phép; lượt khác làm kho inbox hoặc thư viện mật mã lỗi. | Không xử lý nghiệp vụ của tenant sai; lỗi phụ thuộc không biến thành `FRESH`/ACK tiếp nhận thành công; audit phân loại đúng. WHT-10, 11, 12, 15. |
+| Test ID | Fixture/condition | Pass criteria and traceability |
+|---|---|---|
+| T-WHT-15 | Sign properly; check deltas at 300s, 300s + 1 ns, -30s, and -30s - 1 ns. | Only the two exact boundary values pass; no truncation of receiver subseconds or wrong inequality. WHT-03, 04. |
+| T-WHT-16 | Keep body/time/signature, switch expected audience to staging; in another run target source/endpoint lacking that key or alter Key ID. | No out-of-scope intake; MAC fails on other audience per profile, Key ID never widens lookups outside catalog. WHT-02, 10, 15. |
+| T-WHT-17 | Send 100 valid copies of same event across at least two replicas; then restart one replica and resend inside window. | One corresponding inbox/business intent created; duplicates create zero extra effects. Proved via DB and target system, not just 2xx counts. WHT-09, 11, 16. |
+| T-WHT-18 | Same ID with different business data and valid new MAC; another run uses new delivery/event ID for already-completed operation. | Conflict classified per contract without silent overwrite; same operation creates zero forbidden extra effects. WHT-09, 16. |
+| T-WHT-19 | Send request when receiver clock-health evidence fails; recover clock before processing. Try altering `received_at` or clock-health metadata in message. | Untrusted receipt never labeled verified at ingress; spoofed metadata blocked; proceeds only via permitted verification/reconciliation. WHT-06, 08, 17. |
+| T-WHT-20 | Test timestamps with leading zeros, `+` signs, application whitespace, decimals, Unicode homoglyph digits, 13-digit ms; try CRLF instead of LF in signed input. | Profile rejects invalid grammar; changing signed-input bytes invalidates MAC; input never coerced to pass. WHT-01, 02, 03. |
+| T-WHT-21 | Fill holding area to each quota; try reading messages after 1 hour and observe cleanup within next 60 seconds. | No business execution path for expired messages, quotas respected, timely purge; retaining audit evidence does not revive execution rights. WHT-13, 18. |
+| T-WHT-22 | Fixture with valid MAC/time yet tenant disallowed for source/endpoint; another run faults inbox store or crypto library. | Wrong tenant never processed; dependency faults never turn into `FRESH`/success ACK; audits classify accurately. WHT-10, 11, 12, 15. |
 
-Kiểm thử T-WHT-16 cần tách các biến thể. Dùng đúng khóa thử nhưng đổi audience kiểm tra ràng buộc mật mã; dùng khóa/Key ID không thuộc phạm vi kiểm tra quyền tra cứu. Một lỗi bị chặn ở lớp đầu chưa chứng minh mọi lớp còn lại đều hoạt động đúng.
+Test T-WHT-16 must separate its variants. Using a valid test key with swapped audience checks cryptographic binding; using an out-of-scope key/Key ID checks lookup authorization. Being blocked at the first layer does not prove all subsequent layers work properly.
 
-### 12.5. Acceptance criteria theo Given–When–Then
+### 12.5. Acceptance criteria in Given–When–Then form
 
-**AC-01 — Biên quá khứ và không có tác dụng sớm.** Given một endpoint đã đăng ký, khóa thử được phép, body hợp lệ và MAC đúng cho signed_at = 1799999700; đồng hồ receiver khỏe tại received_at = 1800000000. When receiver nhận và xác minh. Then độ mới đạt đúng biên; chỉ sau khi guard nghiệp vụ đạt và inbox/outbox commit mới trả 202. Trước worker, fixture có một inbox, một ý định outbox và chưa ghi có. Nếu chỉ đổi received_at thành 1800000000 cộng 1 ns, Then từ chối vì quá cũ, không tạo inbox/outbox nghiệp vụ mới.
+**AC-01 — Past boundary and no premature side effects.** Given a registered endpoint, permitted test key, valid body, and valid MAC for `signed_at = 1799999700`; healthy receiver clock at `received_at = 1800000000`. When the receiver receives and verifies. Then freshness passes right at the boundary; only after business guards pass and inbox/outbox commit does it return 202. Before the worker runs, the fixture has one inbox row, one outbox intent, and no credit yet. If changing only `received_at` to `1800000000` plus 1 ns, Then reject as too old with no new business inbox/outbox created.
 
-**AC-02 — Biên tương lai.** Given MAC đúng cho signed_at = 1800000030. When receiver có mốc nhận 1800000000 với bằng chứng đồng hồ đạt. Then độ mới đạt. When mốc nhận là 1799999999.999999999 trong fixture độc lập. Then từ chối vì quá xa tương lai; không làm tròn thành giá trị đạt.
+**AC-02 — Future boundary.** Given valid MAC for `signed_at = 1800000030`. When the receiver records `1800000000` with passing clock health. Then freshness passes. When receipt time is `1799999999.999999999` in an independent fixture. Then reject as too far in the future; never round to pass.
 
-**AC-03 — Sửa thời gian và replay nhanh.** Given bản gửi A ở ví dụ 9.4. When sửa timestamp nhưng giữ MAC. Then từ chối xác thực và không tạo tác dụng. When phát lại nguyên bản khi delta vẫn trong cửa sổ. Then độ mới có thể đạt nhưng cơ chế chống lặp chỉ cho một ý định nghiệp vụ; worker và đích nhận phải chứng minh kết quả theo khóa operation, không theo số lần giao.
+**AC-03 — Time tampering and fast replay.** Given delivery A from Example 9.4. When altering timestamp while keeping MAC. Then reject authentication and create no effects. When replaying verbatim while delta remains inside window. Then freshness may pass yet deduplication allows only one business intent; worker and target must prove outcomes by operation key, not delivery count.
 
-**AC-04 — Queue chậm và nghiệp vụ hết hạn.** Given đã có tiếp nhận bền vững cùng bằng chứng ingress đúng ở A. When worker chạy muộn 20 phút. Then không loại chỉ vì tuổi tính lại vượt 300 giây. Nếu thao tác đã hết hiệu lực theo chính sách nghiệp vụ, Then không thực hiện tác dụng đó; ghi kết quả nghiệp vụ riêng với lỗi xác thực/độ mới của lần giao.
+**AC-04 — Slow queue and business expiration.** Given durable intake with valid ingress evidence in A. When the worker runs 20 minutes late. Then do not reject merely because recomputed age exceeds 300 seconds. If the operation already expired under business policy, Then do not execute that effect; record business failure distinct from delivery auth/freshness errors.
 
-**AC-05 — Lỗi đồng hồ và phục hồi.** Given mẫu đồng bộ quá tuổi hoặc biên sai lệch không đạt tại lúc nhận. When request có MAC đúng và timestamp có vẻ gần. Then không tiếp nhận nghiệp vụ bình thường. Nếu dùng vùng chờ, trạng thái vẫn chưa xác minh và có quota/expiry. When thời gian đã khỏe nhưng bản giao không còn đạt cửa sổ. Then không đổi timestamp, không tăng cửa sổ và không coi bản cũ đã được nhận hợp lệ; yêu cầu giao mới hoặc đối soát theo quyền được duyệt.
+**AC-05 — Clock fault and recovery.** Given stale sync sample or failing skew bound at receipt. When a request has valid MAC and seemingly close timestamp. Then do not admit to normal business intake. If using a holding area, state remains unverified with quotas/expiry. When time is healthy again yet the delivery no longer fits the window. Then do not alter timestamp, widen windows, or mark the stale item validly received; require fresh delivery or authorized reconciliation.
 
-**AC-06 — Crash, retry ký mới và bất biến nghiệp vụ.** Given một ý định thanh toán đã được tiếp nhận hoặc đã ghi có. When crash được tiêm trước/sau commit, trước ACK hoặc sau tác dụng ngoài, rồi nguồn gửi retry có MAC/timestamp mới. Then không mất ý định đã ACK và không phát sinh khoản ghi có thứ hai bị cấm. Với kết quả tác dụng ngoài chưa rõ, phải có bản ghi cần đối soát hoặc tra cứu theo khóa idempotency, không báo thành công chỉ dựa vào timestamp.
+**AC-06 — Crash, re-signed retry, and business invariant.** Given a payment intent already admitted or credited. When crashes are injected before/after commit, before ACK, or after external side effect, and the sender retries with a fresh MAC/timestamp. Then lose no ACKed intent and never create a forbidden second credit. For unknown external outcomes, record a reconciliation item or query by idempotency key rather than reporting success from timestamp alone.
 
-Mỗi AC cần fixture có phiên bản, trạng thái DB trước/sau, phản hồi, reason code, mốc nhận và bằng chứng kết quả đích. Chỉ kết luận đạt khi cả quyết định lẫn tác dụng thỏa yêu cầu; một log “đã chặn replay” không đủ. Các giá trị ngưỡng, quota và lịch retry trong bài là giả định nghiệm thu minh họa, phải được chủ dịch vụ phê duyệt cho tích hợp cụ thể.
+Each AC needs a versioned fixture, before/after DB states, responses, reason codes, receipt milestones, and target-outcome evidence. Mark compliant only when both decision and effect satisfy requirements; a log line saying "blocked replay" is insufficient. Thresholds, quotas, and retry schedules in this lesson are illustrative acceptance assumptions requiring service-owner approval for specific integrations.
 
-## 13. Truy vết qua vòng đời phát triển
+## 13. Traceability across the development lifecycle
 
-Chuỗi truy vết tối thiểu:
+Minimum traceability chain:
 
 ```text
-Mục tiêu chống chấp nhận lại ngoài điều kiện cho phép
-    → Kịch bản sửa timestamp, replay, lệch giờ hoặc retry không tương thích
-    → Yêu cầu WHT-xx
-    → Hợp đồng ký, nguồn thời gian và ranh giới ingress
-    → Test T-WHT-xx
-    → Metric, audit, đối soát và quy trình phục hồi
+Objective to prevent re-acceptance outside allowed conditions
+    -> Time-tampering, replay, clock-skew, or incompatible-retry scenarios
+    -> Requirements WHT-xx
+    -> Signing contract, time sources, and ingress boundaries
+    -> Tests T-WHT-xx
+    -> Metrics, audits, reconciliation, and recovery procedures
 ```
 
-| Mục tiêu | Rủi ro | Yêu cầu | Thiết kế/kiểm chứng |
-| --- | --- | --- | --- |
-| Không làm mới webhook bằng sửa thời gian | Timestamp không nằm trong chữ ký | WHT-02 | Ràng buộc đúng signed input; T-WHT-01 |
-| Chặn quá cũ và tương lai quá mức | Cửa sổ đối xứng hoặc sai đơn vị | WHT-03, 04 | Grammar và hai giới hạn; T-WHT-02, 03, 04 |
-| Không tin đồng hồ lỗi | Receiver lệch hoặc mất bằng chứng | WHT-06 | Sức khỏe thời gian và suy giảm; T-WHT-06 |
-| Retry đúng nhưng không tạo tác dụng lặp | Cùng sự kiện có lần ký mới | WHT-07, 09 | Hợp đồng delivery và idempotency; T-WHT-08, 10 |
-| Không loại nhầm vì queue nội bộ | Worker xác minh lại bằng mốc sai | WHT-08 | Bằng chứng ingress được bảo vệ; T-WHT-09 |
-| Không lặp sau phục hồi | Marker bị mất nhưng bên gửi ký lại | WHT-14 | Restore/đối soát trạng thái; T-WHT-14 |
+| Objective | Risk | Requirements | Design/verification |
+|---|---|---|---|
+| Prevent refreshing webhooks via time edits | Timestamp outside signature | WHT-02 | Bind exact signed input; T-WHT-01 |
+| Block overly stale and excessive future | Symmetric window or wrong units | WHT-03, 04 | Grammar and two distinct bounds; T-WHT-02, 03, 04 |
+| Never trust faulty clocks | Skewed receiver or lost evidence | WHT-06 | Time health and degraded handling; T-WHT-06 |
+| Valid retries without duplicate effects | Same event re-signed anew | WHT-07, 09 | Delivery contract and idempotency; T-WHT-08, 10 |
+| Prevent false drops from internal queues | Worker re-verifies with wrong milestone | WHT-08 | Protected ingress evidence; T-WHT-09 |
+| No duplication after recovery | Markers lost while sender re-signs | WHT-14 | Restore/state reconciliation; T-WHT-14 |
 
-Thay nhà cung cấp webhook, format chữ ký, proxy, cách đọc body, cửa sổ, hệ thống đồng bộ giờ hoặc retention marker đều có thể thay đổi bảo đảm.
+Changing webhook providers, signature formats, proxies, body readers, windows, time-sync systems, or marker retention can alter guarantees.
 
-Ngoại lệ phải có nguồn/endpoint, phạm vi dữ liệu, thời hạn, rủi ro còn lại, biện pháp bù và người phê duyệt. Không bỏ kiểm tra độ mới của mọi nguồn để xử lý một tích hợp có retry khác biệt.
+Exceptions must define source/endpoint, data scope, duration, residual risk, compensating controls, and approver. Never disable freshness checks across all sources to accommodate one integration with unusual retries.
 
-## 14. Những lỗi đặc tả thường gặp
+## 14. Common specification mistakes
 
-| Cách viết hoặc triển khai | Vì sao chưa đủ | Cách cải thiện |
-| --- | --- | --- |
-| “Có timestamp là chống replay.” | Giá trị có thể không được xác thực | Ràng buộc timestamp với nội dung và nguồn |
-| “Body ký đúng nên header time đáng tin.” | Header có thể nằm ngoài chữ ký | Kiểm tra đúng phạm vi giao thức |
-| “Dùng thời điểm sự kiện cho mọi delivery.” | Retry thật có thể giao sự kiện rất cũ | Phân biệt thời gian nghiệp vụ và lần gửi |
-| “Cho lệch tuyệt đối 5 phút.” | Có thể mở dung sai tương lai ngoài ý định | Đặc tả W_past và W_future riêng |
-| “Số dài thì chắc là mili giây.” | Tự đoán đơn vị gây nhập nhằng | Parse đúng hợp đồng, từ chối sai định dạng |
-| “Bên nhận dùng UTC nên giờ đúng.” | UTC không chứng minh đồng hồ chính xác | Quan sát offset, độ không chắc chắn và độ mới |
-| “Queue chậm thì tăng cửa sổ vô hạn.” | Mở rộng khả năng replay | Xác minh ở ranh giới phù hợp và bảo vệ bằng chứng |
-| “Còn trong cửa sổ thì xử lý mọi lần.” | Replay nhanh vẫn vượt kiểm tra thời gian | Idempotency và guard nghiệp vụ |
-| “Event ID đã thấy thì bỏ qua chữ ký.” | Field tự khai có thể làm sai quyết định hoặc lộ thông tin | Xác thực và đối chiếu theo hợp đồng duplicate |
-| “Đồng hồ lỗi thì thay timestamp bằng bây giờ.” | Phá ý nghĩa độ mới và nguồn | Hành vi suy giảm/đối soát được phê duyệt |
-| “Khóa cũ ký với thời gian cũ thì luôn hợp lệ.” | Timestamp tự khai không chứng minh thời điểm ký thật | Chính sách khóa và bằng chứng thời gian phù hợp |
-| “Cửa sổ ngắn nên restore không cần marker.” | Nguồn có thể ký lại sự kiện cũ bằng thời gian mới | Giữ hoặc đối soát bất biến chống lặp |
+| Phrasing or implementation | Why it is insufficient | Improvement |
+|---|---|---|
+| "Having a timestamp prevents replay." | Value may be unauthenticated | Bind timestamp to content and origin |
+| "Body is signed, so time header is trusted." | Header may sit outside signature | Verify exact protocol scope |
+| "Use event time for every delivery." | Real retries can deliver very old events | Separate business time from delivery time |
+| "Allow +/- 5 minutes absolute skew." | Can open unintended future tolerance | Specify `W_past` and `W_future` separately |
+| "Long number must be milliseconds." | Guessing units causes ambiguity | Parse per contract, reject invalid formats |
+| "Receiver uses UTC so time is accurate." | UTC does not prove clock accuracy | Monitor offset, uncertainty, and freshness |
+| "Slow queue, so widen window indefinitely." | Expands replay window | Verify at right boundary and protect evidence |
+| "If inside window, process every time." | Fast replays still pass time checks | Idempotency and business guards |
+| "Seen event ID, skip signature." | Self-declared field misleads decisions or leaks info | Authenticate and check per duplicate contract |
+| "Clock failed, replace timestamp with now." | Breaks freshness and origin meaning | Approved degraded/reconciliation behavior |
+| "Old key signing with old time is always valid." | Self-declared time proves nothing about real signing time | Appropriate key policy and time evidence |
+| "Short window means restore needs no markers." | Source can re-sign old event with new time | Retain or reconcile deduplication invariants |
 
-## 15. Bài tập áp dụng
+## 15. Practice exercise
 
-Một cổng nhận webhook thanh toán kiểm tra chữ ký body nhưng không ký timestamp header. Ứng dụng dùng `abs(now - timestamp) <= 600`. Webhook được đưa vào queue trước khi xác minh, worker có thể chờ 30 phút. Khi timeout, bên gửi có thể retry trong 24 giờ, nhưng đội phát triển chưa xác định họ có ký timestamp mới hay không.
+A payment-webhook intake gateway checks body signatures without signing the timestamp header. The app checks `abs(now - timestamp) <= 600`. Webhooks are enqueued before verification, and workers can wait 30 minutes. On timeout, the sender retries for 24 hours, yet the dev team has not confirmed whether retries re-sign new timestamps.
 
-Hãy thực hiện:
+Complete the following:
 
-1. Nêu ít nhất sáu kịch bản rủi ro về timestamp, chữ ký, replay và queue.
-2. Xác định các mốc sự kiện, lần ký, nhận request và xử lý nghiệp vụ.
-3. Đề xuất hợp đồng W_past/W_future có giải thích ngân sách và rủi ro.
-4. Nêu thông tin cần xác minh về retry trước khi chốt cửa sổ.
-5. Viết sáu yêu cầu có ID, phạm vi, điều kiện đạt, chủ sở hữu và bằng chứng.
-6. Thiết kế test biên quá khứ/tương lai, sai đơn vị, body bị đổi và đồng hồ receiver lỗi.
-7. Đề xuất ranh giới tiếp nhận bền vững và bằng chứng nội bộ để worker không tin verified flag giả.
-8. Giải thích vì sao timestamp hợp lệ không thay thế chống lặp khi cùng sự kiện được ký mới.
-9. Nêu cách xử lý và đối soát sau restore marker hoặc khi không thể giao lại trong cửa sổ bình thường.
+1. List at least six risk scenarios involving timestamps, signatures, replay, and queues.
+2. Identify milestones for event occurrence, signing, request receipt, and business processing.
+3. Propose a `W_past`/`W_future` contract explaining budget and risk.
+4. State what retry behavior must be confirmed before locking windows.
+5. Write six requirements with ID, scope, pass criteria, owner, and evidence.
+6. Design tests for past/future boundaries, wrong units, altered body, and receiver clock faults.
+7. Propose durable intake boundaries and internal evidence so workers never trust forged verified flags.
+8. Explain why valid timestamps do not replace deduplication when the same event is re-signed.
+9. Describe handling and reconciliation after marker restore or when redelivery cannot occur within normal windows.
 
-Đáp án tốt phải gắn từng phép so sánh với đúng mốc và nguồn tin, đồng thời chứng minh không có tác dụng mới chỉ do webhook tự khai còn mới.
+A strong solution ties every comparison to the exact milestone and trusted source while proving no new effect arises merely from a webhook self-declaring freshness.
 
-## 16. Checklist chấp nhận yêu cầu
+## 16. Requirements acceptance checklist
 
-- Hợp đồng đã phân biệt thời gian sự kiện và thời gian lần gửi chưa?
-- Timestamp dùng cho độ mới có nằm trong phần được xác thực không?
-- Body và các trường ký có được giữ đúng biểu diễn của giao thức không?
-- Đơn vị, grammar, giá trị trùng, làm tròn và tràn số có được đặc tả không?
-- W_past và W_future có riêng, có biên và lý do lựa chọn không?
-- received_at có do ranh giới tin cậy tạo ở mốc rõ ràng không?
-- Request size và thời gian nhận có ngăn kéo dài cửa sổ ngoài ý định không?
-- Đồng hồ receiver có tiêu chí sức khỏe và hành vi khi không đủ tin cậy không?
-- Retry thực tế có tương thích với cửa sổ và cách ký lại không?
-- Bằng chứng ingress có được bảo vệ khi chuyển sang queue/worker không?
-- Idempotency có ngăn tác dụng lặp trong cùng cửa sổ và sau lần ký mới không?
-- Khóa, rotation và thu hồi có được kiểm tra độc lập với độ mới không?
-- ACK có phản ánh đúng mức tiếp nhận bền vững không?
-- Audit/cảnh báo có phân biệt lỗi và tránh lộ dữ liệu tái sử dụng không?
-- Restore có giữ hoặc đối soát marker, endpoint, khóa và cấu hình thời gian không?
+- Does the contract distinguish event time from delivery time?
+- Does the freshness timestamp lie within the authenticated portion?
+- Are bodies and signed fields preserved in exact protocol representation?
+- Are units, grammar, duplicates, rounding, and overflow specified?
+- Are `W_past` and `W_future` separate, bounded, and justified?
+- Is `received_at` minted by a trusted boundary at a clear milestone?
+- Do request size and receive timeouts prevent unintended window extension?
+- Does the receiver clock have health criteria and untrusted-time behavior?
+- Are actual retries compatible with windows and re-signing behavior?
+- Is ingress evidence protected across queues/workers?
+- Does idempotency prevent duplicate effects both within window and after re-signing?
+- Are keys, rotation, and revocation tested independently of freshness?
+- Do ACKs reflect actual durable receipt?
+- Do audits/alerts classify errors and avoid leaking reusable data?
+- Do restores retain or reconcile markers, endpoints, keys, and time configs?
 
-Timestamp webhook có giá trị bảo mật khi nó được xác thực cùng thông điệp, được so sánh tại ranh giới đáng tin bằng cửa sổ có ý nghĩa, và phối hợp với chống lặp cùng kiểm tra nghiệp vụ trong toàn bộ vòng đời tiếp nhận.
+Webhook timestamps hold security value when authenticated alongside the message, compared at a trusted boundary using meaningful windows, and paired with deduplication and business checks throughout the entire intake lifecycle.

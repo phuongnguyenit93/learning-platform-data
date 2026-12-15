@@ -1,377 +1,377 @@
-# Keycloak làm cầu nối với nhà cung cấp danh tính bên ngoài
+# Keycloak as a Bridge to External Identity Providers
 
-Một doanh nghiệp có cổng nhân sự, hệ thống học tập và ứng dụng đối tác. Nhân viên đã có tài khoản tại nhà cung cấp danh tính của doanh nghiệp; đối tác lại dùng hệ thống danh tính riêng. Nếu từng ứng dụng tự tích hợp với từng nhà cung cấp, số kết nối, cách ánh xạ quyền và quy trình xử lý lỗi sẽ tăng nhanh.
+An enterprise has an HR portal, a learning management system, and partner applications. Employees already have accounts in the enterprise identity provider, while partners use their own identity systems. If each application integrates directly with every provider, the number of connections, permission mapping rules, and error-handling workflows increases rapidly.
 
-Identity brokering đặt Keycloak ở giữa. Ứng dụng tích hợp với Keycloak; Keycloak thiết lập quan hệ tin cậy với các nhà cung cấp danh tính bên ngoài. Người dùng có thể xác thực ở nơi đang quản lý danh tính của họ, còn hệ thống nội bộ nhận kết quả đăng nhập và quyền theo hợp đồng do Keycloak phát hành.
+Identity brokering places Keycloak in the middle. Applications integrate with Keycloak, and Keycloak establishes trust relationships with external identity providers. Users can authenticate where their identities are managed, while internal systems receive login results and permissions according to the contract issued by Keycloak.
 
-Bài này thuộc chương Identity brokering trong nền tảng quản lý danh tính tập trung Keycloak. Mục tiêu là hiểu các bên tham gia, vòng đời đăng nhập, tài khoản được liên kết và những quyết định bảo mật cần có trước khi đưa một IdP bên ngoài vào hệ thống. Kiến thức áp dụng chung cho OIDC, SAML và ứng dụng dùng các ngôn ngữ hoặc framework khác nhau.
+This lesson belongs to the Identity Brokering chapter of the centralized identity management platform Keycloak. The goal is to understand the participating parties, login lifecycle, linked accounts, and security decisions required before introducing an external IdP into the system. These concepts apply generally to OIDC, SAML, and applications built in different languages or frameworks.
 
-## 1. Cầu nối nằm ở đâu trong kiến trúc?
+## 1. Where Does the Bridge Sit in the Architecture?
 
 ```mermaid
 flowchart LR
-    A[Cổng nhân sự] --> K[Keycloak realm]
-    B[Hệ thống học tập] --> K
-    C[Ứng dụng đối tác] --> K
-    K --> I1[IdP doanh nghiệp]
-    K --> I2[IdP đối tác]
-    K --> I3[Nhà cung cấp đăng nhập xã hội]
+    A[HR Portal] --> K[Keycloak realm]
+    B[Learning System] --> K
+    C[Partner Application] --> K
+    K --> I1[Enterprise IdP]
+    K --> I2[Partner IdP]
+    K --> I3[Social Login Provider]
 ```
 
-Các mũi tên biểu diễn quan hệ tích hợp, không có nghĩa mọi gói tin đều đi trực tiếp giữa hai máy chủ. Trình duyệt thường tham gia chuyển hướng; một số bước trao đổi token diễn ra giữa các máy chủ.
+The arrows represent integration relationships, not that all packets travel directly between two servers. The browser usually participates in redirects, while some token exchange steps occur between servers.
 
-Trong ngữ cảnh này:
+In this context:
 
-| Thuật ngữ | Ý nghĩa |
+| Term | Meaning |
 |---|---|
-| Identity provider, hay IdP | Hệ thống cung cấp kết quả xác thực và thông tin danh tính |
-| Identity broker | Thành phần trung gian chấp nhận danh tính từ IdP khác và phục vụ ứng dụng của mình |
-| Upstream IdP | IdP bên ngoài mà Keycloak sử dụng để xác thực người dùng |
-| Downstream client | Ứng dụng tin cậy Keycloak để đăng nhập |
-| Realm | Phạm vi cấu hình người dùng, client, IdP, quyền và chính sách trong Keycloak |
-| Federated identity link | Liên kết giữa tài khoản Keycloak với danh tính ở một IdP cụ thể |
-| Claim/attribute | Thông tin được cung cấp trong kết quả xác thực hoặc hồ sơ danh tính |
+| Identity provider, or IdP | A system that provides authentication results and identity information |
+| Identity broker | An intermediary component that accepts identities from other IdPs and serves its own applications |
+| Upstream IdP | An external IdP that Keycloak uses to authenticate users |
+| Downstream client | An application that trusts Keycloak for login |
+| Realm | The configuration scope for users, clients, IdPs, permissions, and policies in Keycloak |
+| Federated identity link | A link between a Keycloak account and an identity at a specific IdP |
+| Claim/attribute | Information provided in an authentication result or identity profile |
 
-Một Keycloak có thể vừa cung cấp danh tính cho ứng dụng, vừa dùng một Keycloak khác làm upstream IdP. Vai trò phải được đọc theo từng quan hệ tích hợp, không chỉ theo tên sản phẩm.
+One Keycloak instance can simultaneously provide identities to applications and use another Keycloak instance as an upstream IdP. Roles must be interpreted per integration relationship, not solely by product name.
 
-Mô hình broker và trình tự đăng nhập tổng quát được Keycloak mô tả trong [Server Administration Guide: Integrating identity providers](https://www.keycloak.org/docs/latest/server_admin/#_identity_broker).
+The broker model and general login sequence are described by Keycloak in the [Server Administration Guide: Integrating identity providers](https://www.keycloak.org/docs/latest/server_admin/#_identity_broker).
 
-### Giá trị và chi phí của lớp trung gian
+### Value and Cost of the Intermediary Layer
 
-Brokering giúp tập trung hợp đồng đăng nhập, quy tắc ánh xạ và chính sách truy cập. Một ứng dụng mới có thể tiếp tục dùng Keycloak thay vì tự tích hợp với mọi đối tác.
+Brokering centralizes login contracts, mapping rules, and access policies. A new application can continue using Keycloak instead of integrating individually with every partner.
 
-Đổi lại, Keycloak trở thành thành phần quan trọng của đường đăng nhập. Cấu hình ánh xạ sai có thể ảnh hưởng nhiều ứng dụng; sự cố ở Keycloak hoặc IdP ngoài có thể ngăn tạo phiên mới. Thiết kế sẵn sàng cao, giám sát và quyền quản trị vì thế là một phần của kiến trúc broker.
+In return, Keycloak becomes a critical component of the login path. Misconfigured mappings can affect multiple applications; outages at Keycloak or an external IdP can prevent creating new sessions. High availability design, monitoring, and administrative permissions are therefore part of the broker architecture.
 
-## 2. Hai phía có hai vai trò giao thức riêng
+## 2. Two Sides Have Distinct Protocol Roles
 
-| Quan hệ | Keycloak đóng vai trò gì? | Bên còn lại |
+| Relationship | What Role Does Keycloak Play? | The Other Party |
 |---|---|---|
-| Ứng dụng OIDC → Keycloak | OpenID Provider | Ứng dụng là OIDC client/relying party |
-| Keycloak → IdP OIDC bên ngoài | OIDC client/relying party | IdP ngoài là OpenID Provider |
-| Ứng dụng SAML → Keycloak | SAML Identity Provider | Ứng dụng là SAML Service Provider |
-| Keycloak → IdP SAML bên ngoài | SAML Service Provider | IdP ngoài là SAML Identity Provider |
+| OIDC Application → Keycloak | OpenID Provider | Application is OIDC client/relying party |
+| Keycloak → External OIDC IdP | OIDC client/relying party | External IdP is OpenID Provider |
+| SAML Application → Keycloak | SAML Identity Provider | Application is SAML Service Provider |
+| Keycloak → External SAML IdP | SAML Service Provider | External IdP is SAML Identity Provider |
 
-Do hai quan hệ được thiết lập riêng, ứng dụng có thể dùng OIDC với Keycloak trong khi Keycloak dùng SAML với IdP ngoài. Điều đó không có nghĩa mọi thuộc tính hay mức bảo đảm xác thực tự chuyển đổi tương đương giữa hai giao thức.
+Because the two relationships are configured separately, an application can use OIDC with Keycloak while Keycloak uses SAML with an external IdP. That does not mean all attributes or authentication assurance levels translate equivalently between the two protocols.
 
-Một lỗi cấu hình phổ biến là nhầm **client ứng dụng trong Keycloak** với **client đại diện Keycloak tại upstream IdP**. Chúng có client ID, redirect URI, credential và quyền riêng.
+A common configuration mistake is confusing the **application client in Keycloak** with the **client representing Keycloak at the upstream IdP**. They have separate client IDs, redirect URIs, credentials, and permissions.
 
-Ví dụ:
+For example:
 
 ```text
-Quan hệ phía ứng dụng:
-  Client trong Keycloak: learning-web
-  Callback của ứng dụng: https://learn.example.org/oidc/callback
+Application-side relationship:
+  Client in Keycloak: learning-web
+  Application callback: https://learn.example.org/oidc/callback
 
-Quan hệ phía nhà cung cấp bên ngoài:
-  Client tại upstream IdP: keycloak-workforce-broker
-  Callback: URI broker do Keycloak hiển thị cho IdP tương ứng
+External-provider-side relationship:
+  Client at upstream IdP: keycloak-workforce-broker
+  Callback: Broker URI displayed by Keycloak for the corresponding IdP
 ```
 
-Không đăng ký callback của ứng dụng thay cho callback broker ở IdP ngoài. Không dùng lại một client secret cho hai quan hệ chỉ vì chúng cùng tham gia một lần đăng nhập.
+Do not register the application callback in place of the broker callback at the external IdP. Do not reuse a single client secret across both relationships just because they participate in the same login flow.
 
-### Brokering khác những cơ chế nào?
+### How Does Brokering Differ from Other Mechanisms?
 
-| Cơ chế | Vấn đề chính được giải quyết |
+| Mechanism | Primary Problem Solved |
 |---|---|
-| Identity brokering | Chấp nhận kết quả xác thực từ IdP bên ngoài và liên kết vào miền danh tính của Keycloak |
-| User federation với LDAP | Kết nối kho người dùng/credential theo mô hình federation được hỗ trợ |
-| Protocol mapper | Quyết định dữ liệu được đưa vào token hoặc assertion gửi cho client |
-| Token exchange | Đổi token trong một quan hệ và chính sách cấp quyền cụ thể |
-| Reverse proxy | Chuyển tiếp lưu lượng mạng/HTTP theo cấu hình |
+| Identity brokering | Accepts authentication results from external IdPs and links them into Keycloak's identity domain |
+| User federation with LDAP | Connects user/credential stores under a supported federation model |
+| Protocol mapper | Determines what data is included in tokens or assertions sent to clients |
+| Token exchange | Exchanges tokens within a specific authorization relationship and policy |
+| Reverse proxy | Forwards network/HTTP traffic according to configuration |
 
-Brokering không đồng nghĩa sao chép mật khẩu từ IdP ngoài vào Keycloak. Trong luồng xác thực chuyển hướng thông thường, người dùng cung cấp credential cho IdP ngoài; ứng dụng nội bộ nhận kết quả do Keycloak phát hành.
+Brokering does not mean copying passwords from an external IdP into Keycloak. In a standard redirect-based authentication flow, the user presents credentials to the external IdP, and internal applications receive results issued by Keycloak.
 
-## 3. Luồng đăng nhập OIDC qua broker
+## 3. OIDC Login Flow Through the Broker
 
-Sơ đồ sau minh họa trường hợp cả hai phía dùng Authorization Code Flow:
+The following diagram illustrates the case where both sides use the Authorization Code Flow:
 
 ```mermaid
 sequenceDiagram
-    participant U as Trình duyệt
-    participant A as Ứng dụng
+    participant U as Browser
+    participant A as Application
     participant K as Keycloak
     participant I as Upstream IdP
-    U->>A: Mở tài nguyên cần đăng nhập
-    A-->>U: Chuyển hướng tới authorization endpoint của Keycloak
-    U->>K: Authorization request cho client ứng dụng
-    K-->>U: Chọn hoặc điều hướng tới IdP ngoài
-    U->>I: Authorization request cho client broker
-    I-->>U: Xác thực và chấp thuận theo chính sách IdP
-    U->>K: Callback broker chứa authorization code phía upstream
-    K->>I: Đổi code phía upstream và kiểm tra kết quả
-    K->>K: Xác định tài khoản, áp dụng flow và mapper
-    K-->>U: Redirect về ứng dụng với code phía Keycloak
-    U->>A: Callback ứng dụng
-    A->>K: Đổi code phía Keycloak
-    K-->>A: Token do Keycloak phát hành
+    U->>A: Open resource requiring login
+    A-->>U: Redirect to Keycloak authorization endpoint
+    U->>K: Authorization request for application client
+    K-->>U: Select or route to external IdP
+    U->>I: Authorization request for broker client
+    I-->>U: Authenticate and consent per IdP policy
+    U->>K: Broker callback containing upstream authorization code
+    K->>I: Exchange upstream code and validate result
+    K->>K: Resolve account, apply flow and mappers
+    K-->>U: Redirect back to application with Keycloak code
+    U->>A: Application callback
+    A->>K: Exchange Keycloak code
+    K-->>A: Tokens issued by Keycloak
 ```
 
-Hai authorization code trong sơ đồ khác nhau. Code từ upstream dùng cho quan hệ IdP ngoài–Keycloak; code trả về ứng dụng dùng cho quan hệ Keycloak–ứng dụng. Không đưa code upstream cho ứng dụng rồi yêu cầu ứng dụng đổi tại Keycloak.
+The two authorization codes in the diagram are different. The upstream code is for the external IdP–Keycloak relationship; the code returned to the application is for the Keycloak–application relationship. Never pass the upstream code to the application and expect the application to exchange it at Keycloak.
 
-Các tham số tương quan như `state`, và các kiểm tra giao thức khác, cũng thuộc ngữ cảnh tương ứng. Ứng dụng vẫn phải bảo vệ luồng đăng nhập của mình bằng các cơ chế phù hợp như PKCE và xác minh kết quả; có broker không làm các trách nhiệm đó biến mất.
+Correlation parameters such as `state`, and other protocol checks, also belong to their respective contexts. The application must still protect its own login flow with appropriate mechanisms such as PKCE and response validation; having a broker does not eliminate those responsibilities.
 
-Sau khi xác thực bên ngoài thành công, Keycloak còn phải quyết định:
+After external authentication succeeds, Keycloak must still decide:
 
-1. Danh tính bên ngoài đã có liên kết với người dùng nào trong realm chưa?
-2. Nếu chưa có, có được tạo người dùng mới hoặc liên kết tài khoản không?
-3. Dữ liệu nào được nhập hoặc cập nhật?
-4. Có bước xác thực, bổ sung hồ sơ, đồng ý hoặc required action nào cần hoàn tất?
-5. Quyền và dữ liệu nào được phát hành cho client đang yêu cầu?
+1. Is the external identity already linked to a user in the realm?
+2. If not, is creating a new user or linking an existing account permitted?
+3. What data is imported or updated?
+4. Are there additional authentication steps, profile completion, consent, or required actions that must be finished?
+5. What permissions and data are issued to the requesting client?
 
-Vì vậy, **đăng nhập upstream thành công** chưa có nghĩa **đăng nhập ứng dụng chắc chắn thành công**.
+Therefore, **successful upstream login** does not automatically mean **guaranteed successful application login**.
 
-### Ứng dụng bắt đầu bằng giao thức chuẩn
+### Applications Start via Standard Protocols
 
-Ứng dụng phải khởi động OIDC/SAML qua endpoint giao thức được hỗ trợ. Không tạo liên kết thẳng đến một URL nội bộ dưới nhánh broker hoặc login-actions để thay thế authorization request. Cách đi tắt dễ mất client context, trạng thái xác thực và các kiểm tra mà luồng chuẩn cung cấp.
+Applications must initiate OIDC/SAML through supported protocol endpoints. Do not create direct links to internal URLs under the broker or login-actions paths as a substitute for an authorization request. Shortcuts risk losing client context, authentication state, and checks provided by the standard flow.
 
-Nếu cần gợi ý một IdP, Keycloak hỗ trợ `kc_idp_hint` trong yêu cầu đăng nhập phù hợp. Đây là gợi ý định tuyến theo alias đã cấu hình, không phải bằng chứng người dùng thuộc tổ chức hay được cấp quyền.
+If hinting an IdP is needed, Keycloak supports `kc_idp_hint` in appropriate login requests. This is a routing hint based on a configured alias, not proof that the user belongs to an organization or holds permissions.
 
-## 4. Tài khoản cục bộ và danh tính bên ngoài
+## 4. Local Accounts and External Identities
 
-Một mô hình khái niệm có thể là:
+A conceptual model might look like:
 
 ```text
-Người dùng trong realm workforce:
+User in realm workforce:
   Keycloak user: U-1001
   username: linh
   email: linh@example.org
 
-Danh tính được liên kết:
+Linked identity:
   IdP alias: corporate-oidc
   External subject: EMP-84217
 
-Danh tính thứ hai, nếu chính sách cho phép:
+Second identity, if policy allows:
   IdP alias: partner-saml
   External identifier: PARTNER-229
 ```
 
-Đây là mô hình giải thích, không phải schema import hoặc tên trường API bắt buộc. Một người dùng Keycloak có thể có nhiều liên kết tới các nhà cung cấp khác nhau, nhưng mỗi liên kết cần được thiết lập qua quy trình đáng tin cậy.
+This is an explanatory model, not an import schema or mandatory API field name. A Keycloak user can have multiple links to different providers, but each link must be established through a trustworthy process.
 
-### Định danh không phải địa chỉ email
+### Identifiers Are Not Email Addresses
 
-Trong OIDC, cặp issuer và subject là cơ sở định danh ổn định trong ngữ cảnh nhà phát hành; email và tên hiển thị không có bảo đảm tương đương. Xem [OpenID Connect Core: Claim Stability and Uniqueness](https://openid.net/specs/openid-connect-core-1_0-errata2.html#ClaimStability).
+In OIDC, the issuer and subject pair is the stable identification basis within the issuer's context; email and display name do not carry equivalent guarantees. See [OpenID Connect Core: Claim Stability and Uniqueness](https://openid.net/specs/openid-connect-core-1_0-errata2.html#ClaimStability).
 
-Ví dụ:
+For example:
 
 ```text
 IdP A: iss=https://idp-a.example.org, sub=12345
 IdP B: iss=https://idp-b.example.org, sub=12345
 ```
 
-Hai chuỗi `sub` giống nhau không làm hai người dùng thành cùng một danh tính. Tương tự, hai IdP cùng trả một email không đủ để tự động gộp tài khoản.
+Two identical `sub` strings do not make two users the same identity. Similarly, two IdPs returning the same email is insufficient to automatically merge accounts.
 
-Đối với SAML, cần thống nhất định danh ngoài phù hợp, có tính ổn định theo hợp đồng với IdP. Một giá trị thay đổi mỗi lần đăng nhập hoặc một thuộc tính do người dùng tùy ý sửa không phải lựa chọn tốt để duy trì liên kết lâu dài.
+For SAML, an appropriate external identifier must be agreed upon that is stable according to the contract with the IdP. A value that changes on every login or an attribute freely editable by users is not a good choice for maintaining long-term links.
 
-### Danh tính mà ứng dụng nhìn thấy
+### The Identity That Applications See
 
-Ứng dụng OIDC dùng danh tính do Keycloak phát hành cho mình, chẳng hạn cặp `iss` và `sub` ở phía Keycloak. Không mặc định `sub` này bằng `sub` của upstream. Nếu cấu hình subject theo client hoặc pairwise subject, cũng không suy rằng mọi client đều nhận cùng một chuỗi `sub`.
+OIDC applications use the identity issued to them by Keycloak, such as Keycloak's `iss` and `sub` pair. Do not assume this `sub` equals the upstream `sub`. If client-specific or pairwise subjects are configured, do not assume every client receives the same `sub` string either.
 
-Một lần thay IdP có thể giữ nguyên tài khoản Keycloak nếu liên kết được chuyển đổi an toàn. Ngược lại, xóa và tạo lại người dùng có thể làm ứng dụng nhìn thấy một danh tính mới, ảnh hưởng dữ liệu nghiệp vụ gắn với tài khoản cũ. Cần có kế hoạch migration thay vì coi đây chỉ là đổi URL đăng nhập.
+Replacing an IdP can preserve the Keycloak account if links are migrated safely. Conversely, deleting and recreating users can cause applications to see a new identity, affecting business data tied to the old account. A migration plan is required rather than treating this as merely changing a login URL.
 
-## 5. First Login Flow và Post Login Flow
+## 5. First Login Flow and Post Login Flow
 
-### First Login Flow: xử lý danh tính chưa liên kết
+### First Login Flow: Handling Unlinked Identities
 
-Khi Keycloak nhận một danh tính ngoài chưa có liên kết tương ứng, first broker login flow quyết định cách giải quyết. Luồng có thể yêu cầu xem lại hồ sơ, tạo tài khoản mới theo điều kiện hoặc chứng minh quyền kiểm soát tài khoản hiện có trước khi liên kết.
+When Keycloak receives an external identity without an existing link, the first broker login flow determines how to resolve it. The flow may require reviewing the profile, creating a new account under certain conditions, or proving control over an existing account before linking.
 
-Tài liệu Keycloak cảnh báo tự liên kết tài khoản theo dữ liệu ngoài có thể tạo lỗ hổng. Tham khảo [First login flow](https://github.com/keycloak/keycloak/blob/main/docs/documentation/server_admin/topics/identity-broker/first-login-flow.adoc).
+Keycloak documentation warns that automatically linking accounts based on external data can introduce vulnerabilities. See [First login flow](https://github.com/keycloak/keycloak/blob/main/docs/documentation/server_admin/topics/identity-broker/first-login-flow.adoc).
 
-Tình huống cần cân nhắc:
+A scenario to consider:
 
 ```text
-Trong Keycloak đã có tài khoản quản trị dùng email admin@example.org.
-Một IdP ngoài trả hồ sơ có cùng email.
-Hệ thống tự liên kết mà không kiểm chứng phù hợp.
-Kết quả: người đăng nhập từ IdP ngoài có thể nhận tài khoản quản trị đó.
+Keycloak already has an admin account using email admin@example.org.
+An external IdP returns a profile with the same email.
+The system auto-links without proper verification.
+Result: a user logging in from the external IdP can take over that admin account.
 ```
 
-Vấn đề không nằm ở việc hai chuỗi email có khớp hay không. Vấn đề là IdP ngoài được phép khẳng định điều gì, ai có thể tạo hoặc thay email ở đó, và bằng chứng nào xác nhận quyền kiểm soát tài khoản đích.
+The issue is not whether the two email strings match. The issue is what the external IdP is permitted to assert, who can create or change emails there, and what evidence confirms control over the target account.
 
-Cũng không coi tắt tự đăng ký trên trang đăng nhập là bằng chứng đã cấm tạo người dùng qua broker. Phải kiểm tra chính sách của first broker login flow và điều kiện chấp nhận người dùng ngoài.
+Also do not treat disabling self-registration on the login page as proof that creating users via the broker is disabled. You must inspect the first broker login flow policy and the conditions for accepting external users.
 
-### Post Login Flow: yêu cầu bổ sung sau xác thực ngoài
+### Post Login Flow: Additional Requirements After External Authentication
 
-Có thể cần bước kiểm tra bổ sung sau khi đăng nhập qua một IdP, ví dụ xác thực mạnh hơn hoặc một bước kiểm tra phù hợp với miền tin cậy của hệ thống. Post login flow là nơi cần xem xét cho các yêu cầu áp dụng sau lần xác thực qua provider đó.
+Additional checks may be needed after logging in through an IdP, such as stronger authentication or a verification step aligned with the system's trust domain. The post login flow is the place to consider for requirements applied after authenticating via that provider.
 
-Phân biệt hai mục đích:
+Distinguish two purposes:
 
-| Nhu cầu | Luồng cần đánh giá |
+| Need | Flow to Evaluate |
 |---|---|
-| Thiết lập liên kết lần đầu, xử lý trùng tài khoản | First Login Flow |
-| Thực hiện kiểm tra bổ sung sau đăng nhập qua provider | Post Login Flow |
-| Buộc người dùng hoàn tất một hành động trên tài khoản | Required action phù hợp |
+| Establishing initial link, handling duplicate accounts | First Login Flow |
+| Performing additional checks after login via a provider | Post Login Flow |
+| Forcing a user to complete an account action | Appropriate Required Action |
 
-Không đặt một bước chỉ trong first login rồi kỳ vọng nó sẽ được kiểm tra lại mỗi lần đăng nhập. Đồng thời, nếu người dùng đang có phiên SSO Keycloak và truy cập thêm ứng dụng, có thể không có lần chuyển hướng mới tới IdP; yêu cầu tái xác thực cần được thiết kế ở mức luồng và phiên tương ứng.
+Do not place a step only in first login and expect it to be re-checked on every login. Furthermore, if a user already has a Keycloak SSO session and accesses another application, there might not be a new redirect to the IdP; re-authentication requirements must be designed at the corresponding flow and session level.
 
-## 6. Ánh xạ dữ liệu qua hai ranh giới
+## 6. Mapping Data Across Two Boundaries
 
-Có hai phép ánh xạ cần phân biệt:
+Two mappings must be distinguished:
 
 ```text
-Claim/attribute từ IdP ngoài
+Claim/attribute from external IdP
         ↓ Identity provider mapper
-Thuộc tính, role hoặc thông tin người dùng trong Keycloak
-        ↓ Protocol mapper và client scope phù hợp
-Claim trong token hoặc attribute trong assertion cho ứng dụng
+Attributes, roles, or user info in Keycloak
+        ↓ Protocol mapper and appropriate client scopes
+Claims in tokens or attributes in assertions for applications
 ```
 
-Một thuộc tính đã được nhập vào người dùng không có nghĩa mọi client tự nhận thuộc tính đó. Một claim có trong token ứng dụng cũng không nhất thiết được sao chép nguyên trạng từ IdP ngoài.
+An attribute imported onto a user does not mean every client automatically receives it. Nor is a claim in an application token necessarily copied verbatim from the external IdP.
 
-Ví dụ hợp đồng dữ liệu do tổ chức thiết kế:
+Example data contract designed by an organization:
 
-| Dữ liệu ngoài | Quy tắc nội bộ đề xuất | Dữ liệu cho ứng dụng |
+| External Data | Proposed Internal Rule | Data for Application |
 |---|---|---|
-| `department=learning` từ IdP nhân sự tin cậy | Lưu phòng ban theo nguồn nhân sự được chỉ định | Chỉ cấp claim phòng ban cho client cần dùng |
-| Nhóm đối tác `partner-reader` | Ánh xạ sang role giới hạn trong phạm vi đối tác | Client ứng dụng nhận quyền đọc phù hợp |
-| `email` | Cập nhật theo chính sách nguồn và kiểm chứng | Email dùng để hiển thị hoặc liên hệ, không thay khóa danh tính |
-| Chuỗi ngoài `admin=true` | Không tự cấp quyền quản trị chỉ vì có giá trị này | Không phát hành thành quyền đặc biệt nếu chưa có quy tắc được phê duyệt |
+| `department=learning` from trusted HR IdP | Store department from the designated HR source | Only issue department claim to clients that need it |
+| Partner group `partner-reader` | Map to a role scoped within the partner boundary | Application client receives appropriate read permission |
+| `email` | Update per source policy and verification | Email used for display or contact, not as identity key |
+| External string `admin=true` | Do not auto-grant admin privileges solely for this value | Do not issue as privileged permission without an approved rule |
 
-Mỗi thuộc tính cần có chủ sở hữu dữ liệu: IdP ngoài, quản trị viên Keycloak hay người dùng. Nếu nhiều nguồn cùng được phép ghi, lần đăng nhập có thể ghi đè một chỉnh sửa vừa được thực hiện trong Keycloak.
+Each attribute needs a data owner: the external IdP, a Keycloak administrator, or the user. If multiple sources are allowed to write, a login may overwrite an edit just made in Keycloak.
 
-Keycloak hỗ trợ cấu hình mapper và sync mode như nhập dữ liệu lúc đầu hoặc cập nhật ở các lần đăng nhập sau theo khả năng mapper. Xem [Mapping claims and assertions](https://github.com/keycloak/keycloak/blob/main/docs/documentation/server_admin/topics/identity-broker/mappers.adoc).
+Keycloak supports configuring mappers and sync modes such as importing data initially or updating on subsequent logins depending on mapper capabilities. See [Mapping claims and assertions](https://github.com/keycloak/keycloak/blob/main/docs/documentation/server_admin/topics/identity-broker/mappers.adoc).
 
-Đồng bộ khi đăng nhập không phải đồng bộ liên tục. Nếu một người bị xóa nhóm ở upstream nhưng chưa đăng nhập lại, không được mặc định dữ liệu và token đã phát hành ở phía Keycloak đã cập nhật ngay.
+Sync on login is not continuous synchronization. If someone is removed from a group upstream but has not logged in again, do not assume Keycloak's data and already-issued tokens have updated immediately.
 
-### Nguyên tắc cấp quyền
+### Authorization Principles
 
-Xác thực trả lời người dùng đã được bên nào xác thực. Phân quyền trả lời người đó được làm gì trong hệ thống này. Chỉ ánh xạ quyền từ những nguồn được phép khẳng định quyền tương ứng, giới hạn vào role/group cần thiết và kiểm thử cả việc thu hồi.
+Authentication answers who verified the user. Authorization answers what that user may do in this system. Only map permissions from sources authorized to assert those permissions, restrict to necessary roles/groups, and test revocation as well.
 
-Một IdP đối tác có thể được tin cậy để xác nhận người dùng đối tác nhưng không được tin cậy để cấp role quản trị realm. Độ tin cậy không phải một lựa chọn bật/tắt cho mọi dữ liệu.
+A partner IdP may be trusted to verify partner users yet not trusted to grant realm admin roles. Trust is not an all-or-nothing toggle across all data.
 
-## 7. Thiết lập quan hệ tin cậy theo giao thức
+## 7. Establishing Trust Relationships by Protocol
 
-### OIDC upstream
+### Upstream OIDC
 
-Các đầu vào chính thường gồm issuer hoặc metadata discovery tin cậy, authorization/token endpoint, thông tin xác thực client broker, redirect URI và nguồn khóa xác minh. Cần kiểm tra chữ ký, issuer, audience và các điều kiện giao thức tương ứng.
+Key inputs typically include the trusted issuer or discovery metadata, authorization/token endpoints, broker client authentication credentials, redirect URI, and verification key source. Signatures, issuer, audience, and corresponding protocol conditions must be validated.
 
-Chi tiết cấu hình provider OIDC nằm trong [OpenID Connect identity providers](https://github.com/keycloak/keycloak/blob/main/docs/documentation/server_admin/topics/identity-broker/oidc.adoc).
+Details on configuring OIDC providers are in [OpenID Connect identity providers](https://github.com/keycloak/keycloak/blob/main/docs/documentation/server_admin/topics/identity-broker/oidc.adoc).
 
-Không tắt kiểm tra chữ ký hoặc issuer để vượt lỗi tích hợp. Phải tìm nguyên nhân ở metadata, client, khóa, thời gian hoặc request. Cũng cần phân biệt chứng chỉ HTTPS với khóa ký token: chúng bảo vệ hai lớp khác nhau.
+Do not disable signature or issuer checks to bypass integration errors. You must find the root cause in metadata, client config, keys, clock skew, or requests. Also distinguish HTTPS certificates from token signing keys: they protect two different layers.
 
-### SAML upstream
+### Upstream SAML
 
-Hai bên cần thống nhất entity ID, endpoint SSO, endpoint nhận phản hồi, khóa/chứng chỉ ký, định danh người dùng và yêu cầu liên quan đến binding hoặc chữ ký. Metadata hỗ trợ trao đổi cấu hình nhưng vẫn phải đến từ một nguồn được tin cậy.
+Both sides must agree on entity IDs, SSO endpoints, response endpoints, signing keys/certificates, user identifiers, and requirements related to bindings or signatures. Metadata assists configuration exchange but must still come from a trusted source.
 
-Tham khảo [SAML identity providers](https://github.com/keycloak/keycloak/blob/main/docs/documentation/server_admin/topics/identity-broker/saml.adoc) để đối chiếu các trường và hành vi của phiên bản sử dụng.
+Refer to [SAML identity providers](https://github.com/keycloak/keycloak/blob/main/docs/documentation/server_admin/topics/identity-broker/saml.adoc) to verify fields and behavior for the version in use.
 
-Không lấy một chứng chỉ xuất hiện trong phản hồi bất kỳ rồi coi đó là khóa tin cậy. Mối quan hệ tin cậy phải được thiết lập trước; phản hồi đăng nhập phải được kiểm tra theo quan hệ đó.
+Do not take a certificate appearing inside an arbitrary response and treat it as a trusted key. The trust relationship must be established beforehand, and login responses must be verified against that relationship.
 
-### Email và mức bảo đảm xác thực
+### Email and Authentication Assurance Levels
 
-Cấu hình Trust Email, thông tin `email_verified` và sync mode có thể ảnh hưởng trạng thái xác minh email trong Keycloak. Chỉ bật niềm tin này khi hiểu quy trình xác minh của provider và ai có quyền thay đổi dữ liệu. Các lựa chọn chung của provider được mô tả tại [General IdP configuration](https://github.com/keycloak/keycloak/blob/main/docs/documentation/server_admin/topics/identity-broker/configuration.adoc).
+The Trust Email setting, `email_verified` information, and sync mode can affect email verification status in Keycloak. Enable this trust only when you understand the provider's verification process and who is allowed to modify the data. General provider options are described in [General IdP configuration](https://github.com/keycloak/keycloak/blob/main/docs/documentation/server_admin/topics/identity-broker/configuration.adoc).
 
-Không suy rằng email đã xác minh đồng nghĩa người dùng đã dùng MFA. Tương tự, tuyên bố của IdP rằng nó có MFA không bảo đảm mọi phiên đều đạt mức bảo đảm ứng dụng yêu cầu.
+Do not infer that a verified email means the user used MFA. Likewise, an IdP's claim that it supports MFA does not guarantee every session meets the assurance level required by the application.
 
-Nếu có yêu cầu về MFA, thời gian xác thực hoặc độ mạnh của phương thức, cần thiết lập hợp đồng tín hiệu giữa hai phía, kiểm tra các claim/context được hỗ trợ và cách Keycloak phát hành kết quả cho client. Việc sao chép một chuỗi `acr` hoặc `amr` vào token chưa tự chứng minh chính sách xác thực đã được thực thi.
+If there are requirements for MFA, authentication time, or method strength, a signal contract must be established between both parties, checking supported claims/contexts and how Keycloak issues results to clients. Copying an `acr` or `amr` string into a token does not by itself prove an authentication policy was enforced.
 
-## 8. Quy trình cấu hình một tích hợp đầu tiên
+## 8. Process for Configuring a First Integration
 
-Ví dụ dùng realm thử nghiệm `workforce-lab`, client ứng dụng `learning-web` và provider alias `corporate-oidc`.
+Example using test realm `workforce-lab`, application client `learning-web`, and provider alias `corporate-oidc`.
 
-1. **Xác định hợp đồng.** Ghi rõ nhóm người dùng được vào, định danh ngoài ổn định, thuộc tính cần lấy, quy tắc liên kết và nơi quản lý credential.
-2. **Chuẩn bị ứng dụng phía Keycloak.** Cấu hình client theo OIDC/SAML phù hợp, redirect URI hoặc endpoint ứng dụng chính xác và quyền cần thiết.
-3. **Tạo provider trong đúng realm.** Tại Identity Providers, chọn loại provider phù hợp; nhập cấu hình từ nguồn tin cậy và chọn alias có chủ đích.
-4. **Đăng ký quan hệ ở upstream.** Dùng chính URI broker mà Keycloak hiển thị cho provider, cùng các endpoint/metadata tương ứng. Không suy callback từ trí nhớ nếu môi trường có proxy hoặc context path.
-5. **Thiết lập kiểm tra tin cậy.** Đối chiếu issuer/entity ID, khóa ký, endpoint HTTPS, credential client và quá trình thay khóa.
-6. **Chọn flow và mapper.** Bắt đầu với quyền tối thiểu, quy tắc liên kết được kiểm chứng và chính sách đồng bộ dữ liệu rõ ràng.
-7. **Thử người dùng mới và người dùng đã tồn tại.** Kiểm tra tài khoản được tạo/liên kết đúng, không sinh bản trùng ngoài ý muốn và không chiếm tài khoản cũ.
-8. **Kiểm tra kết quả ở ứng dụng.** Xác minh issuer, audience, subject và quyền mà ứng dụng thực nhận; không chỉ nhìn trang báo đăng nhập thành công.
-9. **Thử lỗi và vận hành.** Bao gồm callback sai, hết phiên, từ chối đăng nhập, thiếu claim, thay khóa, upstream không truy cập được và logout.
+1. **Define the contract.** Document allowed user groups, stable external identifier, required attributes, linking rules, and where credentials are managed.
+2. **Prepare the application side in Keycloak.** Configure the client with appropriate OIDC/SAML settings, exact redirect URIs or application endpoints, and needed permissions.
+3. **Create the provider in the right realm.** Under Identity Providers, select the appropriate provider type, enter configuration from a trusted source, and choose a deliberate alias.
+4. **Register the relationship upstream.** Use the exact broker URI displayed by Keycloak for the provider, along with corresponding endpoints/metadata. Do not guess the callback from memory if the environment has proxies or context paths.
+5. **Configure trust validation.** Verify issuer/entity ID, signing keys, HTTPS endpoints, client credentials, and key rotation procedures.
+6. **Select flows and mappers.** Start with least-privilege permissions, verified linking rules, and clear data sync policies.
+7. **Test new and existing users.** Verify accounts are created/linked properly without unintended duplicates or takeovers of existing accounts.
+8. **Inspect results at the application.** Verify the issuer, audience, subject, and permissions the application actually receives—do not just look at a login success page.
+9. **Test failures and operations.** Include wrong callbacks, expired sessions, denied logins, missing claims, key rotation, unreachable upstream, and logout.
 
-Giữ alias ổn định trong vòng đời tích hợp. Đổi alias có thể tác động URI, cấu hình định tuyến và liên kết đang có; đó là thay đổi cần có kế hoạch kiểm thử và migration.
+Keep the alias stable throughout the integration lifecycle. Changing the alias can affect URIs, routing config, and existing links; it is a change requiring testing and a migration plan.
 
-Nếu mục tiêu chỉ là đăng nhập, không bật lưu token upstream một cách mặc định theo thói quen. Khả năng lưu hoặc cho đọc token ngoài cần một yêu cầu riêng, đánh giá quyền và thời hạn lưu. Token upstream không phải thứ ứng dụng tự động cần nhận để chứng minh nó đã đăng nhập qua Keycloak.
+If the goal is solely login, do not enable storing upstream tokens by default out of habit. Storing or allowing reads of external tokens requires a separate requirement, permission review, and retention limit. Upstream tokens are not something applications automatically need to prove they logged in via Keycloak.
 
-## 9. Phiên, đăng xuất và thu hồi có nhiều lớp
+## 9. Multi-Layer Sessions, Logout, and Revocation
 
-Sau một lần đăng nhập có thể tồn tại:
-
-```text
-Phiên ứng dụng
-Phiên SSO Keycloak
-Phiên tại upstream IdP
-Token do Keycloak phát hành
-Token upstream nếu được sử dụng hoặc lưu theo cấu hình
-```
-
-Đăng xuất khỏi ứng dụng chưa chắc kết thúc phiên Keycloak. Kết thúc phiên Keycloak chưa chắc kết thúc phiên upstream nếu giao thức hoặc cấu hình không hỗ trợ liên kết logout đầy đủ. Nếu phiên upstream còn sống, lần đăng nhập tiếp theo có thể diễn ra nhanh mà không yêu cầu nhập lại credential.
-
-Cần lập bảng hành vi mong muốn cho từng hướng:
-
-| Sự kiện | Câu hỏi phải trả lời bằng kiểm thử |
-|---|---|
-| Người dùng bấm đăng xuất ở ứng dụng | Những phiên nào bị kết thúc? |
-| Quản trị viên thu hồi phiên Keycloak | Ứng dụng và API nhận biết khi nào? |
-| Người dùng bị vô hiệu hóa ở upstream | Phiên hoặc token đang có ở Keycloak còn dùng được bao lâu? |
-| Provider bị tắt hoặc liên kết bị gỡ | Đường đăng nhập mới và phiên cũ thay đổi thế nào? |
-| Quyền bị thay đổi ở upstream | Khi nào thay đổi đến dữ liệu Keycloak và token ứng dụng? |
-
-Không coi mỗi lần refresh token Keycloak là một lần bắt buộc kiểm tra lại upstream. Chính sách phiên, đồng bộ và thu hồi phải xác định độ trễ chấp nhận được, đặc biệt với tài khoản đặc quyền hoặc người rời tổ chức.
-
-### Sẵn sàng cao không loại bỏ phụ thuộc upstream
-
-Nhiều node Keycloak giúp giảm một số rủi ro hạ tầng của broker, nhưng đăng nhập mới vẫn có thể phụ thuộc DNS, TLS, endpoint của IdP và kết nối mạng. Khi upstream không khả dụng, không tự động chuyển sang mật khẩu yếu hơn hoặc tạo tài khoản mới để vượt lỗi.
-
-Đường truy cập khẩn cấp cho quản trị viên, nếu cần, phải được thiết kế riêng, giới hạn quyền, giám sát và kiểm thử. Không biến nó thành đường vòng công khai cho mọi tài khoản.
-
-## 10. Nhiều tenant và lựa chọn provider
-
-Một realm có thể cấu hình nhiều IdP, nhưng cấu hình nhiều provider không tự tạo ranh giới phân quyền giữa các tenant. Cần xác định người dùng nào được dùng provider nào và được vào tài nguyên của tenant nào.
-
-Một ví dụ:
+After a login, the following may exist:
 
 ```text
-Provider partner-a xác thực thành công một người dùng.
-Người dùng nhận một tài khoản trong realm chung.
-Ứng dụng phải kiểm tra quyền vào tenant A.
-Không được cho vào tenant B chỉ vì cả hai tenant dùng chung realm.
+Application session
+Keycloak SSO session
+Session at upstream IdP
+Tokens issued by Keycloak
+Upstream tokens if used or stored per configuration
 ```
 
-Email domain có thể hỗ trợ gợi ý định tuyến, nhưng người dùng nhập `@partner-a.example` không tự chứng minh họ là thành viên đối tác A. Quyền cần dựa trên dữ liệu được xác minh và chính sách của tổ chức.
+Logging out of an application may not end the Keycloak session. Ending the Keycloak session may not end the upstream session if protocols or configurations do not support full logout coordination. If the upstream session remains alive, the next login may proceed quickly without prompting for credentials again.
 
-Ẩn provider khỏi trang đăng nhập là thay đổi hiển thị. Không coi việc ẩn nút là chính sách cấm sử dụng nếu vẫn có đường yêu cầu provider. Các gợi ý định tuyến phải được kiểm tra cùng điều kiện chấp nhận danh tính và quyền tài nguyên.
+A table of expected behaviors should be established for each direction:
 
-Lựa chọn một realm cho mỗi tenant hay nhiều tenant trong một realm còn phụ thuộc yêu cầu cô lập, quản trị và vận hành. Dù chọn mô hình nào, cần lập rõ quan hệ tenant–provider–client–role thay vì suy từ tên hiển thị.
-
-## 11. Chẩn đoán lỗi theo ranh giới
-
-| Triệu chứng | Ranh giới nên kiểm tra |
+| Event | Question That Must Be Answered by Testing |
 |---|---|
-| Upstream báo redirect URI không hợp lệ | Đăng ký client broker, hostname và URI callback thực tế |
-| Upstream xác thực xong nhưng Keycloak từ chối | Chữ ký, issuer/entity ID, audience, thời gian và trạng thái luồng |
-| Keycloak hỏi liên kết tài khoản | Danh tính ngoài chưa có liên kết và đang đi qua first login flow |
-| Người dùng mới bị tạo trùng | Định danh ngoài, alias, quy tắc liên kết và lịch sử thay đổi |
-| Ứng dụng nhận thiếu claim | Mapper phía IdP, dữ liệu người dùng, client scope và protocol mapper |
-| Đăng nhập được nhưng không có quyền | Ánh xạ role/group và kiểm tra phân quyền ứng dụng |
-| Thay quyền ở upstream chưa có hiệu lực | Sync mode, thời điểm đăng nhập, phiên và token đã phát hành |
-| Logout xong đăng nhập lại ngay | Phiên Keycloak/upstream còn tồn tại hoặc hành vi SSO được thiết kế |
-| Chỉ lỗi ở một node | Cấu hình triển khai, kết nối mạng, thời gian và trạng thái cụm |
+| User clicks logout in application | Which sessions are terminated? |
+| Administrator revokes Keycloak session | When do applications and APIs recognize it? |
+| User is disabled upstream | How long do existing Keycloak sessions or tokens remain usable? |
+| Provider is disabled or link is removed | How do new login paths and old sessions change? |
+| Permissions change upstream | When does the change reach Keycloak data and application tokens? |
 
-Thu thập realm, provider alias, client, thời điểm, mã tương quan và loại lỗi từ nguồn được bảo vệ. Không đưa authorization code, token, assertion SAML đầy đủ hoặc client secret vào ticket công khai.
+Do not assume every Keycloak token refresh forces a re-check with upstream. Session, sync, and revocation policies must define acceptable latency, especially for privileged accounts or departing personnel.
 
-Giải mã một token chỉ giúp quan sát nội dung; nó không thay kiểm tra chữ ký và điều kiện giao thức. Khi thử nghiệm, chỉ dùng dữ liệu và công cụ được phép, không tải token thật lên trang phân tích công khai.
+### High Availability Does Not Eliminate Upstream Dependencies
 
-## 12. Bài thực hành thiết kế và tiêu chí hoàn thành
+Multiple Keycloak nodes reduce certain broker infrastructure risks, but new logins can still depend on DNS, TLS, IdP endpoints, and network connectivity. When upstream is unavailable, do not automatically fall back to weaker passwords or create new accounts to bypass the failure.
 
-Hãy thiết kế tích hợp cho một hệ thống học tập có nhân viên và đối tác:
+Emergency access paths for administrators, if needed, must be designed separately, privilege-scoped, monitored, and tested. Never turn them into a public bypass for all accounts.
 
-- Nhân viên dùng IdP doanh nghiệp, đối tác dùng IdP riêng.
-- Hai nhóm cùng dùng ứng dụng OIDC `learning-web`.
-- Quyền quản trị khóa học chỉ đến từ quy trình nội bộ được phê duyệt.
-- Tài khoản có cùng email từ hai IdP không được tự động gộp chỉ vì email trùng.
-- Người dùng không còn thuộc tổ chức phải mất quyền trong một thời gian đã được định nghĩa.
+## 10. Multi-Tenancy and Provider Selection
 
-Tài liệu thiết kế cần trả lời được:
+A single realm can configure multiple IdPs, but configuring multiple providers does not automatically create authorization boundaries between tenants. You must define which users may use which providers and which tenant resources they can access.
 
-1. Keycloak đóng vai trò nào ở mỗi kết nối và ứng dụng tin issuer nào?
-2. Callback của ứng dụng khác callback broker ở đâu?
-3. Dùng định danh nào để duy trì liên kết với từng IdP?
-4. Điều kiện tạo mới hoặc liên kết tài khoản hiện có là gì?
-5. Nguồn nào được phép ghi từng thuộc tính và cấp từng role?
-6. Bước MFA hoặc tái xác thực được thực thi ở đâu, với bằng chứng nào?
-7. Đăng xuất, vô hiệu hóa người dùng và thay quyền có hiệu lực sau bao lâu?
-8. Điều gì xảy ra khi một upstream bị lỗi hoặc thay khóa ký?
+An example:
 
-Kiểm thử ít nhất người dùng mới, người dùng đã liên kết, trùng email, thiếu thuộc tính, bị vô hiệu hóa, thay nhóm, truy cập sai tenant và logout nhiều lớp. Chỉ kiểm thử nút đăng nhập thành công chưa đủ để xác nhận một tích hợp broker an toàn.
+```text
+Provider partner-a successfully authenticates a user.
+The user receives an account in the shared realm.
+Applications must verify permission to access tenant A.
+Do not grant access to tenant B merely because both tenants share a realm.
+```
 
-Khi đọc một luồng brokering, hãy theo dõi riêng ba dòng thông tin: ai đã xác thực người dùng, danh tính đó được gắn với tài khoản nào trong Keycloak, và quyền nào được phát hành cho ứng dụng. Ba quyết định này phối hợp với nhau nhưng phải có căn cứ và chính sách riêng.
+Email domains can assist routing hints, but a user entering `@partner-a.example` does not prove membership in partner A. Permissions must rely on verified data and organizational policy.
+
+Hiding a provider from the login page is a UI change. Do not treat hiding a button as a prohibition policy if paths to request the provider still exist. Routing hints must be checked alongside identity acceptance conditions and resource permissions.
+
+Choosing one realm per tenant versus multiple tenants in one realm also depends on isolation, governance, and operational requirements. Regardless of the model chosen, explicitly map out the tenant–provider–client–role relationships rather than inferring them from display names.
+
+## 11. Diagnosing Errors by Boundary
+
+| Symptom | Boundary to Inspect |
+|---|---|
+| Upstream reports invalid redirect URI | Broker client registration, hostname, and actual callback URI |
+| Upstream authenticates successfully but Keycloak rejects | Signatures, issuer/entity ID, audience, clock skew, and flow state |
+| Keycloak prompts for account linking | Unlinked external identity going through first login flow |
+| Duplicate new users created | External identifier, alias, linking rules, and change history |
+| Application receives missing claims | IdP mappers, user data, client scopes, and protocol mappers |
+| Login succeeds but lacks permissions | Role/group mappings and application authorization checks |
+| Upstream permission change not taking effect | Sync mode, login timing, sessions, and already-issued tokens |
+| Immediate re-login after logout | Existing Keycloak/upstream sessions or designed SSO behavior |
+| Error occurs on only one node | Deployment configuration, network connectivity, clock, and cluster state |
+
+Collect the realm, provider alias, client, timestamp, correlation ID, and error type from protected sources. Do not place authorization codes, tokens, full SAML assertions, or client secrets into public tickets.
+
+Decoding a token only helps inspect its contents; it does not replace signature verification and protocol checks. During testing, use only permitted data and tools—never upload real tokens to public decoding websites.
+
+## 12. Design Exercise and Completion Criteria
+
+Design an integration for a learning system serving employees and partners:
+
+- Employees use the enterprise IdP; partners use their own IdP.
+- Both groups use the OIDC application `learning-web`.
+- Course administration permissions come only from an approved internal process.
+- Accounts with the same email from two IdPs must not auto-merge solely due to matching emails.
+- Users no longer belonging to the organization must lose access within a defined timeframe.
+
+The design document must answer:
+
+1. What role does Keycloak play on each connection, and which issuer does the application trust?
+2. How does the application callback differ from the broker callback?
+3. What identifier maintains the link with each IdP?
+4. What are the conditions for creating a new account or linking an existing account?
+5. Which source is allowed to write each attribute and assign each role?
+6. Where is MFA or re-authentication enforced, and with what evidence?
+7. How quickly do logout, user disablement, and permission changes take effect?
+8. What happens when an upstream fails or rotates signing keys?
+
+Test at least new users, linked users, duplicate emails, missing attributes, disabled users, group changes, cross-tenant access attempts, and multi-layer logout. Testing only that a login button succeeds is insufficient to confirm a secure broker integration.
+
+When reading a brokering flow, track three separate threads of information: who authenticated the user, which Keycloak account that identity attaches to, and what permissions are issued to the application. These three decisions work together, yet each must have its own basis and policy.

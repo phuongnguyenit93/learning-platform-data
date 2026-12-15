@@ -1,56 +1,56 @@
-# Chính sách tổng hợp và chiến lược kết hợp kết quả
+# Aggregated Policies and Result Combination Strategies
 
-## 1. Một tập policy đúng chưa chắc tạo ra quyết định đúng
+## 1. A Correct Set of Policies Does Not Guarantee a Correct Decision
 
-Một hành động nhạy cảm thường phải thỏa mãn nhiều điều kiện. Ví dụ, người duyệt hóa đơn phải có năng lực xét duyệt, lời gọi phải đến từ ứng dụng được chấp nhận và thời điểm xử lý phải nằm trong khoảng cho phép.
+A sensitive action usually must satisfy multiple conditions. For example, an invoice approver must have review capability, the call must come from an accepted application, and the processing time must fall within the allowed range.
 
-Mỗi policy có thể kiểm tra chính xác điều kiện của mình, nhưng hệ thống vẫn cấp quyền sai nếu cách kết hợp kết quả không phù hợp. Khi nghiệp vụ yêu cầu “có quyền xét duyệt **và** trong giờ cho phép”, việc dùng chiến lược “chỉ cần một điều kiện đạt” sẽ mở quyền ngoài mong muốn.
+Each individual policy may check its own condition accurately, yet the system still grants permissions wrongly if the way results are combined is inappropriate. When the business requires "has review permission **and** within allowed hours", using a "only one condition needs to pass" strategy opens unintended permissions.
 
-Trong Keycloak Authorization Services, cần phân biệt:
+In Keycloak Authorization Services, distinguish:
 
-- **Policy đơn:** đánh giá một điều kiện hoặc một nhóm điều kiện theo loại policy đang dùng.
-- **Aggregate policy:** tham chiếu các policy khác và kết hợp kết quả thành một policy có thể tái sử dụng.
-- **Decision strategy:** quy tắc dùng để kết hợp các kết quả tại một tầng đánh giá.
-- **Logic của policy:** lựa chọn diễn giải kết quả theo logic dương hoặc phủ định.
+- **Individual policy:** evaluates a single condition or condition group depending on the policy type used.
+- **Aggregate policy:** references other policies and combines their results into a reusable policy.
+- **Decision strategy:** the rule used to combine results at an evaluation layer.
+- **Policy logic:** the choice of interpreting the result using positive or negative logic.
 
-Bài học tập trung vào việc chuyển yêu cầu nghiệp vụ thành một cây quyết định rõ ràng, chọn chiến lược đúng ở từng tầng và chứng minh rằng các điều kiện bắt buộc không bị một nhánh cho phép rộng hơn vượt qua.
+This lesson focuses on translating business requirements into a clear decision tree, choosing the right strategy at each layer, and proving that mandatory conditions cannot be bypassed by a broader permit branch.
 
-## 2. Từ câu nghiệp vụ đến biểu thức logic
+## 2. From Business Sentence to Logical Expression
 
-Xét yêu cầu cho scope `approve` của API hóa đơn:
+Consider the requirement for the `approve` scope of the invoice API:
 
-> Người dùng có role xét duyệt hoặc thuộc nhóm tài chính cấp cao; đồng thời lời gọi phải đến từ client được chấp nhận và nằm trong khung thời gian cho phép.
+> The user holds the reviewer role or belongs to the senior finance group; at the same time, the call must come from an accepted client and occur within the allowed time window.
 
-Ký hiệu các điều kiện:
+Let the conditions be denoted:
 
-| Ký hiệu | Ý nghĩa |
+| Symbol | Meaning |
 | --- | --- |
-| `R` | Có role xét duyệt phù hợp |
-| `G` | Thuộc nhóm tài chính cấp cao được cấu hình |
-| `W` | Nằm trong khung thời gian cho phép |
-| `C` | Ngữ cảnh client đáp ứng điều kiện được cấu hình |
+| `R` | Has the appropriate reviewer role |
+| `G` | Belongs to the configured senior finance group |
+| `W` | Within the allowed time window |
+| `C` | Client context meets the configured condition |
 
-Biểu thức mong muốn:
+Desired expression:
 
 ```text
 (R OR G) AND W AND C
 ```
 
-Dấu ngoặc rất quan trọng. Biểu thức sau có ý nghĩa khác:
+Parentheses matter greatly. The following expression has a different meaning:
 
 ```text
 R OR (G AND W AND C)
 ```
 
-Với biểu thức thứ hai, người có `R` có thể được cho phép dù không thỏa `W` hoặc `C`. Đây có thể là một đường bỏ qua kiểm soát mà người cấu hình không chủ ý tạo ra.
+With the second expression, someone holding `R` can be permitted even without satisfying `W` or `C`. That can become a control bypass that the configurator did not intend to create.
 
-Cách viết “phải có role xét duyệt hoặc nhóm cấp cao và đúng giờ” trong tài liệu dễ gây hiểu nhầm. Trước khi cấu hình, hãy viết điều kiện bằng từ AND, OR và dấu ngoặc, rồi thống nhất ví dụ được phép và bị cấm.
+Writing "must have the reviewer role or senior group and be on time" in documentation easily causes ambiguity. Before configuring, write conditions using explicit AND, OR, and parentheses, then agree on permitted and forbidden examples.
 
-Giới hạn tenant, trạng thái hóa đơn và nguyên tắc người tạo không được tự duyệt vẫn cần được thực thi ở nơi có dữ liệu đáng tin cậy. Nếu chưa có policy phù hợp để đánh giá chúng trong Keycloak, API phải kiểm tra. Không xem biểu thức trên là toàn bộ kiểm soát nghiệp vụ nếu yêu cầu còn các điều kiện khác.
+Tenant boundaries, invoice status, and the rule that the creator cannot self-approve still must be enforced where trusted data resides. If there are no suitable policies evaluating them in Keycloak, the API must check them. Do not treat the expression above as the complete business control if the requirement includes other conditions.
 
-## 3. Aggregate policy là một nút trong cây quyết định
+## 3. An Aggregate Policy Is a Node in the Decision Tree
 
-Có thể tổ chức ví dụ thành hai aggregate policy:
+The example can be organized into two aggregate policies:
 
 ```text
 A-eligible-approver
@@ -67,359 +67,359 @@ A-approval-preconditions
     P-accepted-client
 ```
 
-Sau đó, permission cho scope `approve` tham chiếu `A-approval-preconditions`.
+Then, the permission for the `approve` scope references `A-approval-preconditions`.
 
 ```mermaid
 flowchart TD
-    PERM[Permission: approve hóa đơn] --> ALL[Aggregate: điều kiện phê duyệt\nUnanimous]
-    ALL --> ANY[Aggregate: đủ tư cách\nAffirmative]
-    ANY --> R[Role xét duyệt]
-    ANY --> G[Nhóm tài chính cấp cao]
-    ALL --> W[Trong khung thời gian]
-    ALL --> C[Client được chấp nhận]
+    PERM[Permission: approve invoice] --> ALL[Aggregate: approval preconditions\nUnanimous]
+    ALL --> ANY[Aggregate: eligible approver\nAffirmative]
+    ANY --> R[Reviewer role]
+    ANY --> G[Senior finance group]
+    ALL --> W[Within time window]
+    ALL --> C[Accepted client]
 ```
 
-Aggregate policy không tự xác định hóa đơn nào được bảo vệ. Permission vẫn là nơi nối policy với resource hoặc scope phù hợp.
+An aggregate policy does not determine which invoices are protected. The permission remains the place that connects policies to the appropriate resource or scope.
 
-Việc đặt tên các aggregate theo ý nghĩa nghiệp vụ giúp người đọc nhận ra vai trò của chúng. Một tên như `approval-preconditions` rõ hơn `policy-03`, nhưng tên tốt không thay thế việc xem chiến lược và các policy con thực tế.
+Naming aggregates after their business meaning helps readers recognize their roles. A name like `approval-preconditions` is clearer than `policy-03`, though a good name does not replace checking the actual strategy and child policies.
 
-Không tạo chu trình tham chiếu giữa các aggregate. Một cây hoặc đồ thị phụ thuộc có hướng không vòng sẽ dễ đánh giá, kiểm tra và quản lý hơn. Không thiết kế phụ thuộc vào hành vi xử lý lỗi khi cấu hình vòng lặp bị hệ thống từ chối.
+Do not create reference cycles between aggregates. A directed acyclic graph or tree of dependencies is easier to evaluate, test, and manage. Do not design around error-handling behavior when cyclic configurations are rejected by the system.
 
-## 4. Affirmative: một kết quả cho phép là đủ
+## 4. Affirmative: One Permit Result Is Enough
 
-Ở một tầng tổng hợp dùng `Affirmative`, ít nhất một policy con cho phép có thể tạo kết quả cho phép tại tầng đó.
+At an aggregation layer using `Affirmative`, at least one child policy permitting can produce a permit result at that layer.
 
-Với hai policy `P1` và `P2`:
+With two policies `P1` and `P2`:
 
 | `P1` | `P2` | Affirmative |
 | --- | --- | --- |
-| Từ chối | Từ chối | Từ chối |
-| Cho phép | Từ chối | Cho phép |
-| Từ chối | Cho phép | Cho phép |
-| Cho phép | Cho phép | Cho phép |
+| Deny | Deny | Deny |
+| Permit | Deny | Permit |
+| Deny | Permit | Permit |
+| Permit | Permit | Permit |
 
-Chiến lược này phù hợp với các **con đường thay thế hợp lệ**. Ví dụ, có role xét duyệt hoặc thuộc một nhóm được chấp nhận đều đủ thỏa điều kiện về tư cách.
+This strategy suits **valid alternative paths**. For instance, holding a reviewer role or belonging to an accepted group both satisfy the eligibility condition.
 
-Nó không phù hợp để nối các điều kiện bắt buộc đồng thời. Nếu “có role” và “đúng khung giờ” được nối bằng `Affirmative`, người ngoài khung giờ vẫn có thể được cho phép nhờ role.
+It is unsuitable for joining simultaneously mandatory conditions. If "has role" and "within time window" are joined by `Affirmative`, someone outside the time window can still be permitted via the role.
 
-Một policy con trả từ chối không có nghĩa nó sẽ phủ quyết các policy còn lại. Vì vậy, không gắn một policy có tên `block-outside-hours` vào một tập `Affirmative` rồi suy rằng nó có thể ngăn mọi nhánh cho phép khác.
+One child policy returning deny does not mean it vetoes the remaining policies. Therefore, do not attach a policy named `block-outside-hours` into an `Affirmative` set and assume it can block every other permit branch.
 
-## 5. Unanimous: tất cả điều kiện tham gia phải cho phép
+## 5. Unanimous: All Participating Conditions Must Permit
 
-`Unanimous` phù hợp khi mọi policy tham gia tại tầng đó đều là điều kiện bắt buộc.
+`Unanimous` is appropriate when every participating policy at that layer is a mandatory condition.
 
 | `P1` | `P2` | Unanimous |
 | --- | --- | --- |
-| Từ chối | Từ chối | Từ chối |
-| Cho phép | Từ chối | Từ chối |
-| Từ chối | Cho phép | Từ chối |
-| Cho phép | Cho phép | Cho phép |
+| Deny | Deny | Deny |
+| Permit | Deny | Deny |
+| Deny | Permit | Deny |
+| Permit | Permit | Permit |
 
-Trong ví dụ, `A-approval-preconditions` yêu cầu:
+In the example, `A-approval-preconditions` requires:
 
 ```text
-Đủ tư cách AND đúng thời gian AND đúng client
+Eligible AND right time AND right client
 ```
 
-Một điều kiện không đạt phải làm nút tổng hợp này từ chối.
+A single unsatisfied condition must cause this aggregation node to deny.
 
-Tuy nhiên, chỉ đặt một aggregate thành `Unanimous` chưa chứng minh quyết định cuối cùng không thể bị vượt qua. Nếu một permission khác hoặc tầng kết hợp bên ngoài vẫn cho phép qua một đường rộng hơn, request cuối cùng có thể có kết quả khác.
+However, merely setting one aggregate to `Unanimous` does not prove the final decision cannot be bypassed. If another permission or an outer combination layer still permits through a broader path, the final request can yield a different outcome.
 
-Cũng không nên gắn mọi điều kiện của mọi nghiệp vụ vào một aggregate chung. Điều kiện bắt buộc cho `approve` chưa chắc phải áp dụng cho `read`. Tái sử dụng cần bám theo ý nghĩa nghiệp vụ và phạm vi hành động.
+Nor should you stuff every condition of every business flow into a single shared aggregate. Mandatory conditions for `approve` do not necessarily apply to `read`. Reuse should follow business semantics and action scope.
 
-## 6. Consensus: số kết quả cho phép phải chiếm ưu thế
+## 6. Consensus: Permits Must Outnumber Denies
 
-Với `Consensus`, số policy cho phép phải lớn hơn số policy từ chối tại tầng tổng hợp đó. Khi hòa, kết quả không trở thành cho phép.
+With `Consensus`, the number of permitting policies must be strictly greater than the number of denying policies at that aggregation layer. On a tie, the result does not become permit.
 
-Với ba policy:
+With three policies:
 
-| Số cho phép | Số từ chối | Consensus |
+| Permits | Denies | Consensus |
 | --- | --- | --- |
-| 0 | 3 | Từ chối |
-| 1 | 2 | Từ chối |
-| 2 | 1 | Cho phép |
-| 3 | 0 | Cho phép |
+| 0 | 3 | Deny |
+| 1 | 2 | Deny |
+| 2 | 1 | Permit |
+| 3 | 0 | Permit |
 
-Với bốn policy, hai cho phép và hai từ chối là hòa; muốn cho phép phải có ít nhất ba kết quả cho phép.
+With four policies, two permits and two denies is a tie; to permit, at least three permit results are needed.
 
-Chiến lược này chỉ phù hợp khi nghiệp vụ thực sự chấp nhận cách tính theo đa số. Nó không thay thế điều kiện bắt buộc. Nếu “đúng tenant” là bắt buộc, không đưa điều kiện này vào một cuộc bỏ phiếu mà hai điều kiện khác có thể thắng nó.
+This strategy only fits when the business genuinely accepts majority voting. It does not replace mandatory conditions. If "correct tenant" is mandatory, do not put that condition into a vote where two other conditions could outvote it.
 
-### Đếm policy không đồng nghĩa đếm những bằng chứng độc lập
+### Counting Policies Does Not Mean Counting Independent Evidence
 
-Nếu ba policy đều kiểm tra những role gần như tương đương, chúng không nhất thiết là ba nguồn bằng chứng độc lập. Việc thêm các policy tương đương có thể thay đổi kết quả đa số mà không tăng mức tin cậy của quyết định.
+If three policies all check nearly equivalent roles, they are not necessarily three independent sources of evidence. Adding equivalent policies can alter a majority outcome without increasing decision assurance.
 
-Ví dụ, hai policy dựa trên role đến từ cùng một nguồn quản trị cùng cho phép, trong khi điều kiện bắt buộc về thời gian từ chối. `Consensus` có thể cho phép theo tỷ lệ 2–1, dù nghiệp vụ muốn ngoài giờ phải bị chặn.
+For example, two role-based policies coming from the same administrative source both permit, while a mandatory time condition denies. `Consensus` could permit by a 2–1 margin, even though the business intended out-of-hours access to be blocked.
 
-### Aggregate lồng nhau được tính theo từng tầng
+### Nested Aggregates Are Computed Layer by Layer
 
-Giả sử `A1` tổng hợp năm policy con và trả từ chối. Ở tầng ngoài, `A1` chỉ đóng góp kết quả của chính nó, không tự chuyển thành năm phiếu từ chối.
+Suppose `A1` aggregates five child policies and returns deny. At the outer layer, `A1` contributes only its own single result, not automatically five deny votes.
 
 ```text
-A-final dùng Consensus:
-  A1 -> Từ chối
-  P6 -> Cho phép
-  P7 -> Cho phép
+A-final uses Consensus:
+  A1 -> Deny
+  P6 -> Permit
+  P7 -> Permit
 
-Kết quả tại A-final: Cho phép
+Result at A-final: Permit
 ```
 
-Không tính đa số bằng cách gom tất cả policy lá của cả cây. Cần đánh giá từ dưới lên theo cấu trúc thực tế.
+Do not compute majority by flattening every leaf policy across the entire tree. Evaluate bottom-up according to the actual structure.
 
-## 7. Logic dương và logic phủ định
+## 7. Positive Logic and Negative Logic
 
-Logic dương giữ ý nghĩa kết quả của policy; logic phủ định đảo ý nghĩa kết quả theo cơ chế của policy đó.
+Positive logic preserves the policy's outcome meaning; negative logic inverts the outcome meaning per that policy's mechanism.
 
-Ví dụ dùng group:
+Example using a group:
 
 ```text
 P-member-of-blocked-approvers
-  Điều kiện: thuộc group blocked-approvers
-  Logic dương:
-    Có trong group    -> Cho phép về mặt kết quả policy này
-    Không trong group -> Từ chối
+  Condition: belongs to group blocked-approvers
+  Positive logic:
+    In group     -> Permit for this policy's result
+    Not in group -> Deny
 ```
 
-Tên group có chữ `blocked` không làm kết quả tự trở thành từ chối. Policy đang kiểm tra tư cách thành viên; khi điều kiện đúng, kết quả dương của nó là đúng.
+A group name containing the word `blocked` does not make the result automatically become deny. The policy is checking membership; when the condition holds, its positive outcome is true.
 
-Để biểu diễn “không thuộc nhóm bị chặn”, có thể dùng logic phủ định phù hợp:
+To express "not in the blocked group", appropriate negative logic can be used:
 
 ```text
 P-not-blocked
-  Điều kiện cơ sở: thuộc group blocked-approvers
-  Logic phủ định:
-    Có trong group    -> Từ chối
-    Không trong group -> Cho phép
+  Base condition: belongs to group blocked-approvers
+  Negative logic:
+    In group     -> Deny
+    Not in group -> Permit
 ```
 
-Sau đó, nếu yêu cầu là có tư cách xét duyệt **và** không bị chặn:
+Then, if the requirement is to be eligible **and** not blocked:
 
 ```text
-A-final dùng Unanimous:
+A-final uses Unanimous:
   A-eligible-approver
   P-not-blocked
 ```
 
-Nếu dùng `Affirmative` cho hai policy này, một người bị chặn nhưng có tư cách xét duyệt vẫn có thể được cho phép bởi nhánh còn lại.
+If `Affirmative` is used for these two policies, someone who is blocked yet eligible can still be permitted by the other branch.
 
-### Phủ định một aggregate làm đổi cả biểu thức
+### Negating an Aggregate Changes the Entire Expression
 
-Với logic dương:
+With positive logic:
 
 ```text
 A = P1 AND P2
 ```
 
-Nếu phủ định kết quả của aggregate:
+If the aggregate's result is negated:
 
 ```text
 NOT (P1 AND P2)
 ```
 
-Biểu thức này tương đương:
+This expression is equivalent to:
 
 ```text
 (NOT P1) OR (NOT P2)
 ```
 
-Nó khác với “cả hai điều kiện đều không đạt”:
+It differs from "neither condition holds":
 
 ```text
 (NOT P1) AND (NOT P2)
 ```
 
-Do đó, đặt logic phủ định ở policy lá và đặt ở aggregate là hai thay đổi khác nhau. Khi dùng phủ định, phải viết lại biểu thức đầy đủ và kiểm tra các trường hợp biên; không chỉ nhìn tên policy.
+Therefore, placing negative logic on a leaf policy and placing it on an aggregate are two different changes. When using negation, rewrite the full expression and test edge cases; do not rely solely on policy names.
 
-## 8. Có nhiều tầng kết hợp kết quả
+## 8. Multiple Result-Combination Layers Exist
 
-Một quyết định có thể đi qua các tầng sau:
+A decision can pass through the following layers:
 
-| Tầng | Đang kết hợp gì? | Câu hỏi cần kiểm tra |
+| Layer | What is being combined? | Question to verify |
 | --- | --- | --- |
-| Aggregate policy | Kết quả của các policy con | AND, OR hay đa số đúng với nghiệp vụ? |
-| Permission | Các policy liên kết với permission | Có policy nào tạo đường cho phép thay thế ngoài ý muốn? |
-| Resource server | Các permission liên quan được đánh giá theo cấu hình | Một permission rộng có thể làm kết quả cuối cùng được cho phép không? |
-| Điểm thực thi của API | Kết quả phân quyền với kiểm tra token và điều kiện nghiệp vụ | API có thực sự yêu cầu mọi điều kiện bắt buộc? |
+| Aggregate policy | Results of child policies | Does AND, OR, or majority match the business requirement? |
+| Permission | Policies linked to the permission | Does any policy create an unintended alternative permit path? |
+| Resource server | Relevant permissions evaluated per configuration | Can a broad permission cause the final result to permit? |
+| API enforcement point | Authorization result with token checks and business conditions | Does the API actually enforce all mandatory conditions? |
 
-Cách hiển thị tùy chọn và hành vi cụ thể cần được đối chiếu với phiên bản đang triển khai. Không suy rằng chỉ có một trường `Decision Strategy` áp dụng cho toàn bộ cây.
+Option display and exact behavior must be checked against the deployed version. Do not assume a single `Decision Strategy` field applies to the entire tree.
 
-Ví dụ về đường cấp quyền vượt qua kiểm soát:
+Example of a control-bypass grant path:
 
 ```text
-Permission A: approve trên hóa đơn
-  Policy: đủ tư cách AND đúng giờ
-  Kết quả: Từ chối
+Permission A: approve on invoice
+  Policy: eligible AND on time
+  Result: Deny
 
-Permission B: quyền rộng áp dụng cùng yêu cầu
-  Policy: mọi người dùng trong nhóm employees
-  Kết quả: Cho phép
+Permission B: broad permission applying to the same request
+  Policy: all users in employees group
+  Result: Permit
 ```
 
-Nếu tầng kết hợp các permission cho phép theo một kết quả chấp thuận, permission B có thể làm yêu cầu thành công dù permission A đã từ chối.
+If the permission-combination layer permits based on one approving result, Permission B can make the request succeed even though Permission A denied it.
 
-Cách xử lý không phải chỉ sửa tên hoặc thêm một policy từ chối vào permission A. Cần xác định toàn bộ permission áp dụng cho resource và scope, rồi thu hẹp hoặc loại bỏ đường cấp quyền thừa.
+The fix is not merely renaming or adding a deny policy into Permission A. You must identify all permissions applicable to the resource and scope, then narrow or remove redundant grant paths.
 
-Đặc biệt chú ý permission áp dụng theo resource type, scope dùng chung, resource mặc định hoặc cấu hình mẫu ban đầu. Chúng có thể cùng tham gia những yêu cầu mà người cấu hình tưởng chỉ đi qua một permission riêng.
+Pay particular attention to permissions applying by resource type, shared scopes, default resources, or initial sample configurations. They can silently participate in requests that the configurator thought went through only one dedicated permission.
 
-## 9. Quy trình xây dựng cây policy
+## 9. Workflow for Building a Policy Tree
 
-### Bước 1: Viết hợp đồng truy cập
+### Step 1: Write the Access Contract
 
-Nêu rõ chủ thể, resource, scope và các điều kiện bắt buộc. Ví dụ:
+State clearly the subject, resource, scope, and mandatory conditions. Example:
 
 ```text
 Resource server: invoice-api
 Scope: approve
-Đối tượng: hóa đơn được yêu cầu
-Điều kiện trong cây policy: (R OR G) AND W AND C
-Điều kiện nghiệp vụ tại API: đúng tenant, trạng thái cho phép,
-                           không vi phạm tách biệt nhiệm vụ
+Object: requested invoice
+Conditions in policy tree: (R OR G) AND W AND C
+Business conditions in API: correct tenant, permitted status,
+                            no separation-of-duties violation
 ```
 
-Phải chỉ rõ phần nào được kiểm tra ở Keycloak và phần nào nằm ở API. Một ô trống trong tài liệu không được hiểu là hệ thống tự kiểm tra.
+You must specify which parts are checked in Keycloak and which stay in the API. A blank cell in a document must not be assumed to be automatically checked by the system.
 
-### Bước 2: Chuẩn hóa các policy lá
+### Step 2: Standardize Leaf Policies
 
-Mỗi policy lá nên có ý nghĩa dễ kiểm chứng. Ví dụ, `P-within-approval-window` chỉ đại diện khoảng thời gian được phép; không đồng thời mang ý nghĩa “đúng thời gian hoặc quản trị viên”.
+Each leaf policy should have an easily verifiable meaning. For instance, `P-within-approval-window` only represents the allowed time range; it does not simultaneously mean "on time or administrator".
 
-Kiểm tra dữ liệu đầu vào của từng loại policy:
+Inspect the inputs for each policy type:
 
-- Role được lấy từ realm hay client nào, có composite hoặc kế thừa liên quan không?
-- Group nào được tham chiếu, và membership ở nhóm con được xử lý như thế nào trong cấu hình?
-- Thời gian được đánh giá theo thiết lập nào, gồm những biên bắt đầu và kết thúc nào?
-- Client trong ngữ cảnh đánh giá được nhận diện thế nào, có đúng danh tính caller dự kiến không?
+- Which realm or client are roles drawn from; are composite roles or inheritance involved?
+- Which groups are referenced, and how is subgroup membership handled in the configuration?
+- Under what setting is time evaluated, including which start and end boundaries?
+- How is the client in the evaluation context identified; is it the expected caller identity?
 
-Không tin các giá trị role, group hoặc client do caller tự gửi trong một JSON tùy ý. Ngữ cảnh phân quyền phải được tạo từ dữ liệu đã xác thực và nguồn tin cậy.
+Do not trust role, group, or client values self-submitted by the caller in arbitrary JSON. Authorization context must be constructed from verified data and authoritative sources.
 
-### Bước 3: Tạo aggregate theo từng nhóm ý nghĩa
+### Step 3: Create Aggregates by Semantic Group
 
-Tạo một aggregate OR cho các cách đáp ứng tư cách. Tạo aggregate AND bên ngoài cho các điều kiện bắt buộc. Chọn chiến lược một cách tường minh, không dựa vào giá trị mặc định mà người khác có thể hiểu khác.
+Create an OR aggregate for alternative ways to meet eligibility. Create an outer AND aggregate for mandatory conditions. Choose strategies explicitly rather than relying on defaults that others might interpret differently.
 
-Giữ số tầng vừa đủ để biểu đạt yêu cầu. Một cây quá sâu làm khó việc tìm nhánh nào cho phép và tăng nguy cơ hiểu sai ảnh hưởng của một thay đổi.
+Keep the tree just deep enough to express the requirement. An overly deep tree makes it hard to trace which branch permitted and increases the risk of misjudging the impact of a change.
 
-### Bước 4: Nối aggregate với permission đúng phạm vi
+### Step 4: Connect Aggregates to Scoped Permissions
 
-Chọn resource hoặc resource type, scope và policy tương ứng. Đảm bảo permission cho `read` không vô tình được dùng như căn cứ cho `approve`.
+Select the corresponding resource or resource type, scope, and policy. Ensure a permission for `read` is not accidentally used as grounds for `approve`.
 
-Rà soát các permission khác có thể cùng áp dụng, bao gồm cấu hình được tạo mặc định. Không chỉ xem permission vừa tạo.
+Review other permissions that may also apply, including configurations created by default. Do not look only at the permission you just created.
 
-### Bước 5: Kiểm tra đường thực thi của API
+### Step 5: Verify the API Enforcement Path
 
-API phải xác thực token hoặc phản hồi quyết định theo hợp đồng tích hợp, kiểm tra đúng resource và scope rồi thực thi kết quả. Tài khoản hoặc token có quyền cho hóa đơn khác không được dùng để duyệt hóa đơn hiện tại.
+The API must validate the token or decision response per the integration contract, check the exact resource and scope, and enforce the result. An account or token with permission for another invoice must not be usable to approve the current invoice.
 
-Chế độ thực thi cần phù hợp với tài nguyên được bảo vệ. Không để chế độ dễ dãi hoặc một nhánh xử lý lỗi cho phép request vượt qua khi không có quyết định hợp lệ.
+The enforcement mode must suit the protected resource. Do not leave a permissive mode or error-handling branch allowing requests through without a valid decision.
 
-## 10. Ma trận kiểm thử cho biểu thức lồng nhau
+## 10. Test Matrix for Nested Expressions
 
-Với biểu thức `(R OR G) AND W AND C`, các ca sau làm rõ từng điều kiện:
+For `(R OR G) AND W AND C`, the following cases clarify each condition:
 
-| `R` | `G` | `W` | `C` | Mong đợi | Điều được chứng minh |
+| `R` | `G` | `W` | `C` | Expected | What is proven |
 | --- | --- | --- | --- | --- | --- |
-| Không | Không | Có | Có | Từ chối | Thiếu mọi con đường đáp ứng tư cách |
-| Có | Không | Có | Có | Cho phép | Role là một con đường hợp lệ |
-| Không | Có | Có | Có | Cho phép | Group là con đường thay thế hợp lệ |
-| Có | Có | Có | Có | Cho phép | Thỏa mọi nhóm điều kiện |
-| Có | Không | Không | Có | Từ chối | Role không vượt qua giới hạn thời gian |
-| Không | Có | Không | Có | Từ chối | Group không vượt qua giới hạn thời gian |
-| Có | Không | Có | Không | Từ chối | Role không vượt qua giới hạn client |
-| Không | Có | Có | Không | Từ chối | Group không vượt qua giới hạn client |
-| Có | Có | Không | Không | Từ chối | Hai con đường tư cách cùng đúng vẫn chưa đủ |
+| No | No | Yes | Yes | Deny | Missing all eligibility paths |
+| Yes | No | Yes | Yes | Permit | Role is a valid path |
+| No | Yes | Yes | Yes | Permit | Group is a valid alternative path |
+| Yes | Yes | Yes | Yes | Permit | Satisfies all condition groups |
+| Yes | No | No | Yes | Deny | Role does not bypass time limit |
+| No | Yes | No | Yes | Deny | Group does not bypass time limit |
+| Yes | No | Yes | No | Deny | Role does not bypass client limit |
+| No | Yes | Yes | No | Deny | Group does not bypass client limit |
+| Yes | Yes | No | No | Deny | Both eligibility paths passing is still insufficient |
 
-Đây là ma trận tiêu biểu, không phải toàn bộ tổ hợp. Với một cây nhỏ, có thể liệt kê đầy đủ bảng chân trị để tránh bỏ sót. Với cây lớn, vẫn cần bảo đảm mỗi điều kiện bắt buộc có ít nhất một ca nó thất bại trong khi các điều kiện khác đều đạt.
+This is a representative matrix, not the full truth table. For a small tree, you can enumerate the full truth table to avoid omissions. For larger trees, still ensure every mandatory condition has at least one case where it fails while all other conditions pass.
 
-Kiểm thử thêm:
+Additional tests:
 
-- Thêm một policy con vào aggregate và xác nhận nó làm thay đổi kết quả theo đúng ý nghĩa mong muốn.
-- Thay đổi membership, role kế thừa hoặc cấu hình client và dùng ngữ cảnh mới để kiểm tra.
-- Truy cập resource khác, scope khác và tenant khác.
-- Kiểm tra trước, đúng biên và sau khoảng thời gian được phép.
-- Kiểm tra trường hợp không có permission phù hợp, policy lỗi hoặc dịch vụ quyết định không sẵn sàng.
-- Kiểm tra đường truy cập trực tiếp vào API, không chỉ luồng từ giao diện.
+- Add a child policy to an aggregate and confirm it changes the outcome according to the intended semantics.
+- Change membership, inherited roles, or client configuration and test with the new context.
+- Access a different resource, different scope, and different tenant.
+- Test before, right at the boundary of, and after the allowed time range.
+- Test cases with no matching permission, misconfigured policy, or decision service unavailable.
+- Test direct API access paths, not only UI flows.
 
-Một ca đáng lẽ bị cấm nhưng API trả dữ liệu hoặc thay đổi trạng thái thành công là lỗi phân quyền, dù công cụ đánh giá policy riêng lẻ cho kết quả từ chối.
+A case that should be forbidden yet succeeds in returning data or mutating state via the API is an authorization bug, even if the individual policy evaluator reports deny.
 
-## 11. Chẩn đoán khi kết quả trái mong đợi
+## 11. Diagnosing Unexpected Outcomes
 
-### Policy đơn đúng nhưng permission cho phép sai
+### Individual Policy Is Correct, but Permission Permits Wrongly
 
-Kiểm tra danh sách policy được liên kết và chiến lược của permission. Một policy khác có thể đang cho phép theo OR.
+Check the list of linked policies and the permission's strategy. Another policy may be permitting via OR.
 
-### Aggregate từ chối nhưng request vẫn thành công
+### Aggregate Denies, Yet Request Succeeds
 
-Tìm tất cả permission áp dụng cho resource và scope. Kiểm tra tầng kết hợp permission, token quyền cũ, cache và điểm thực thi tại API. Có thể request đã đi qua một đường không sử dụng quyết định vừa quan sát.
+Find all permissions applying to the resource and scope. Inspect the permission-combination layer, stale permission tokens, caches, and the API enforcement point. The request may have taken a path that did not use the observed decision.
 
-### Người có role bất ngờ được phép
+### Someone with a Role Is Unexpectedly Permitted
 
-Mở rộng role composite và kiểm tra group kế thừa theo cấu hình. Tên role được gán trực tiếp chưa phản ánh mọi điều kiện role mà policy có thể nhìn thấy.
+Expand composite roles and check group inheritance per configuration. Directly assigned role names may not reflect all role conditions visible to the policy.
 
-### Ngoài giờ vẫn được phép
+### Out-of-Hours Access Is Still Permitted
 
-Kiểm tra điều kiện thời gian có nằm trong aggregate AND bắt buộc hay chỉ là một nhánh OR. Xác định thời điểm policy được đánh giá và việc quyền đã cấp có được giữ trong token hoặc cache qua thời điểm kết thúc hay không.
+Check whether the time condition sits inside the mandatory AND aggregate or only in an OR branch. Determine when the policy is evaluated and whether granted permissions are held in a token or cache past the end time.
 
-### Thêm policy làm quyền rộng hơn
+### Adding a Policy Broadens Permissions
 
-Với `Affirmative`, thêm một nhánh có thể tạo một con đường cho phép mới. Với `Consensus`, thêm một policy có thể làm thay đổi tỷ lệ phiếu. Việc “thêm kiểm tra” không mặc nhiên làm hệ thống chặt hơn.
+With `Affirmative`, adding a branch can create a new permit path. With `Consensus`, adding a policy can shift the vote ratio. "Adding a check" does not inherently make the system stricter.
 
-### Tên policy là deny nhưng nó không phủ quyết
+### Policy Is Named Deny, Yet Does Not Veto
 
-Xem logic dương hoặc phủ định và chiến lược của tầng chứa policy. Tên hiển thị không định nghĩa độ ưu tiên. Một kết quả từ chối tại một nhánh không tự có tính chất deny-overrides toàn cục.
+Inspect positive or negative logic and the strategy of the layer containing the policy. Display names do not define precedence. A deny outcome in one branch does not automatically carry global deny-overrides semantics.
 
-Không sửa lỗi bằng cách cấp role quản trị rộng hoặc thêm một policy luôn cho phép để request chạy được. Cần tìm đúng nút trong cây đã đánh giá khác với hợp đồng.
+Do not fix errors by granting broad administrative roles or adding an always-permit policy just to make a request run. Find the exact node in the tree that evaluated differently from the contract.
 
-## 12. Token, cache và thời điểm đánh giá
+## 12. Tokens, Caching, and Evaluation Timing
 
-Một policy thời gian hoặc membership có thể thay đổi sau khi quyền đã được cấp. Nếu API sử dụng một token quyền còn hiệu lực hoặc cache quyết định, nó có thể chưa đánh giá lại ngay tại thời điểm dữ liệu thay đổi.
+A time or membership policy can change after permission was granted. If the API uses a still-valid permission token or decision cache, it may not immediately re-evaluate when data changes.
 
-Ví dụ:
+Example:
 
 ```text
-16:55 -> Policy cho phép và quyền được cấp
-17:00 -> Khung giờ kết thúc
-17:02 -> API nhận request cùng token quyền còn hiệu lực
+16:55 -> Policy permits and permission is granted
+17:00 -> Time window closes
+17:02 -> API receives request with still-valid permission token
 ```
 
-Kết quả ở 17:02 phụ thuộc thiết kế thực thi. Nếu API chỉ xác minh token còn hạn mà không đánh giá lại giới hạn thời gian, giới hạn kết thúc lúc 17:00 có thể chưa được áp dụng như nghiệp vụ kỳ vọng.
+The outcome at 17:02 depends on the enforcement design. If the API only verifies token expiration without re-evaluating the time limit, the 17:00 cutoff may not be enforced as the business expects.
 
-Cần quyết định rõ:
+Decide explicitly:
 
-- Quyền phải phản ánh điều kiện tại lúc cấp hay tại lúc sử dụng?
-- Mức trễ chấp nhận được sau khi đổi role, group hoặc policy là bao lâu?
-- Thời hạn token và thời gian cache phù hợp là gì?
-- Khi cần thu hồi khẩn cấp, có biện pháp nào được kiểm chứng?
+- Must permissions reflect conditions at issuance time or at use time?
+- What is the acceptable lag after changing roles, groups, or policies?
+- What are appropriate token lifetimes and cache durations?
+- When emergency revocation is needed, what verified mechanism exists?
 
-Không mặc định sửa policy sẽ lập tức làm mọi token và cache đã tồn tại mất hiệu lực. Với điều kiện phải luôn đúng tại thời điểm ghi dữ liệu, cân nhắc đánh giá lại hoặc kiểm tra bổ sung ngay trong đường xử lý nghiệp vụ.
+Do not assume editing a policy immediately invalidates all existing tokens and caches. For conditions that must always hold at write time, consider re-evaluating or adding checks directly in the business processing path.
 
-Các lỗi mạng, dữ liệu ngữ cảnh thiếu hoặc phản hồi không hợp lệ phải được xử lý theo hợp đồng bảo mật. Không coi lỗi đánh giá là một phiếu cho phép, cũng không tự động đổi sang chiến lược dễ dãi để duy trì khả dụng.
+Network errors, missing context data, or invalid responses must be handled per the security contract. Never treat an evaluation error as a permit vote, nor automatically switch to a permissive strategy to maintain availability.
 
-## 13. Quản lý thay đổi aggregate policy dùng chung
+## 13. Managing Changes to Shared Aggregate Policies
 
-Một aggregate có thể được nhiều permission hoặc aggregate khác tham chiếu. Sửa một policy lá có thể lan tác động tới nhiều resource và scope.
+An aggregate can be referenced by multiple permissions or other aggregates. Editing one leaf policy can propagate across many resources and scopes.
 
-Trước khi thay đổi, xác định:
+Before making a change, identify:
 
-| Nội dung cần biết | Lý do |
+| Information needed | Reason |
 | --- | --- |
-| Các aggregate và permission đang tham chiếu | Ước lượng phạm vi ảnh hưởng |
-| Biểu thức logic trước và sau | Nhận ra thay đổi mở rộng hay thu hẹp quyền |
-| Các role, group, client, thời gian liên quan | Chuẩn bị ngữ cảnh kiểm thử thực tế |
-| Đường cấp quyền song song | Tránh bỏ sót một nhánh vẫn cho phép |
-| Token và cache có thể còn hiệu lực | Hiểu thời điểm thay đổi tác động tới API |
-| Cách quay lại cấu hình trước | Xử lý nhanh khi thay đổi gây kết quả ngoài dự kiến |
+| Referencing aggregates and permissions | Estimate blast radius |
+| Logical expression before and after | Spot whether the change broadens or narrows permissions |
+| Related roles, groups, clients, and times | Prepare realistic test contexts |
+| Parallel grant paths | Avoid missing a branch that still permits |
+| Tokens and caches that may still be valid | Understand when changes affect the API |
+| Rollback procedure | Respond quickly if changes cause unintended outcomes |
 
-Một thay đổi tưởng nhỏ như thêm `P-emergency-access` vào aggregate `Affirmative` có thể mở một con đường truy cập mới cho mọi permission dùng aggregate đó. Nếu truy cập khẩn cấp cần điều kiện bổ sung, hãy biểu diễn điều kiện đó trong một nhánh có cấu trúc rõ ràng và kiểm thử riêng.
+A seemingly minor change such as adding `P-emergency-access` to an `Affirmative` aggregate can open a new access path for every permission using that aggregate. If emergency access requires extra conditions, express those conditions in a clearly structured branch and test them separately.
 
-Với nghiệp vụ nhạy cảm, lưu mô tả biểu thức, bảng ca kiểm thử và dấu vết thay đổi cấu hình. Không lưu token hoặc secret thật trong tài liệu kiểm thử.
+For sensitive business operations, preserve the expression description, test case table, and configuration change trail. Do not store real tokens or secrets in test documentation.
 
-## 14. Tiêu chí hoàn thành một mô hình kết hợp policy
+## 14. Completion Criteria for a Policy Combination Model
 
-Một cấu hình có cơ sở để đưa vào sử dụng khi:
+A configuration has a solid basis for production use when:
 
-1. Yêu cầu nghiệp vụ đã được viết thành biểu thức có dấu ngoặc rõ ràng.
-2. Từng policy lá có ý nghĩa, dữ liệu đầu vào và kết quả mong đợi được xác định.
-3. Aggregate dùng đúng AND, OR hoặc đa số theo từng nhóm điều kiện.
-4. Logic phủ định được kiểm tra bằng bảng chân trị, không dựa vào tên policy.
-5. Permission và tầng kết hợp bên ngoài không tạo đường cấp quyền vượt qua điều kiện bắt buộc.
-6. API thực thi đúng quyết định cho chủ thể, resource và scope cụ thể.
-7. Các ca phủ định, trường hợp lỗi và độ trễ do token hoặc cache đã được kiểm tra.
-8. Có chủ sở hữu và quy trình rà soát tác động khi thay đổi policy dùng chung.
+1. Business requirements are written as expressions with clear parentheses.
+2. Each leaf policy's meaning, input data, and expected outcome are defined.
+3. Aggregates use the right AND, OR, or majority strategy for each condition group.
+4. Negative logic is verified with a truth table rather than relying on policy names.
+5. Permissions and outer combination layers do not create grant paths bypassing mandatory conditions.
+6. The API enforces the exact decision for the specific subject, resource, and scope.
+7. Negative cases, error cases, and lag from tokens or caches have been tested.
+8. There is an owner and an impact-review process for modifying shared policies.
 
-Aggregate policy giúp chia một quy tắc phức tạp thành những phần có thể hiểu và tái sử dụng. Độ an toàn của mô hình phụ thuộc vào cách nối các phần đó và cách API thực thi kết quả, đặc biệt là việc giữ mọi điều kiện bắt buộc trên tất cả các đường có thể dẫn tới cho phép.
+Aggregate policies help break a complex rule into understandable, reusable parts. The safety of the model depends on how those parts are wired together and how the API enforces the outcome—especially preserving every mandatory condition across all paths that can lead to a permit.

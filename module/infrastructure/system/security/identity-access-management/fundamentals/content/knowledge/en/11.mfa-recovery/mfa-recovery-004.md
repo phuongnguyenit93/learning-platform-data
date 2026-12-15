@@ -1,145 +1,145 @@
-# MFA backup factor — Phương thức xác thực dự phòng
+# MFA backup factor — Backup Authentication Methods
 
-## 1. Vì sao MFA cần phương án dự phòng?
+## 1. Why does MFA need a backup option?
 
-Một người dùng biết đúng mật khẩu nhưng không thể đăng nhập vì điện thoại chứa ứng dụng xác thực đã hỏng. Nếu hệ thống không có phương án dự phòng, tài khoản có thể bị khóa ngoài trong thời gian dài. Nếu nhân viên hỗ trợ chỉ cần nghe câu “tôi mất điện thoại” rồi tắt MFA, kẻ tấn công có thể sử dụng chính quy trình đó để chiếm tài khoản.
+A user knows the right password but cannot sign in because the phone holding the authenticator app broke. If the system has no backup option, the account can be locked out for a long time. If support staff merely hear "I lost my phone" and turn off MFA, attackers can exploit that exact process to take over accounts.
 
-**MFA backup factor** thường được dùng để chỉ phương thức xác thực thay thế đã chuẩn bị trước, giúp người dùng tiếp tục chứng minh quyền kiểm soát tài khoản khi phương thức thường dùng không khả dụng. Trong thực tế, cách gọi này có thể bao gồm authenticator dự phòng, mã dự phòng hoặc một cơ chế recovery. Cần phân biệt vai trò của từng loại thay vì coi chúng tương đương.
+**MFA backup factor** is commonly used to refer to an alternative authentication method prepared in advance, helping the user continue proving control over the account when the usual method is unavailable. In practice, this phrasing can encompass backup authenticators, backup codes, or a recovery mechanism. The role of each type must be distinguished rather than treated as equivalent.
 
-Ví dụ, một quản trị viên dùng khóa bảo mật A hằng ngày và đã đăng ký khóa B từ trước. Khi A bị thất lạc, người đó có thể dùng B trong một luồng xác thực đáp ứng chính sách, rồi thu hồi A. Trường hợp này khác với việc người đó mất mọi authenticator và phải chứng minh lại quyền sở hữu tài khoản qua recovery.
+For example, an administrator uses security key A daily and pre-registered key B. When A is lost, they can use B in a policy-compliant authentication flow, then revoke A. This case differs from losing all authenticators and having to re-prove account ownership through recovery.
 
-Trong IAM, phương án dự phòng cần phục vụ đồng thời hai mục tiêu: duy trì khả năng truy cập hợp lệ và giữ đúng mức bảo đảm xác thực. Sau khi xác thực, quyền nghiệp vụ vẫn được kiểm soát bằng RBAC, ABAC và nguyên tắc ít quyền nhất.
+In IAM, backup options must serve two goals simultaneously: maintaining legitimate access availability and preserving authentication assurance. After authentication, business permissions remain governed by RBAC, ABAC, and the principle of least privilege.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt yếu tố xác thực, authenticator, bản sao credential và phương thức recovery.
-- Đánh giá tính độc lập của một phương án dự phòng.
-- Thiết kế luồng đăng ký, sử dụng, thay thế và thu hồi authenticator dự phòng.
-- Ngăn fallback trở thành đường bỏ qua MFA.
-- Liên hệ quyết định dự phòng với phiên, SSO, kiểm toán và vòng đời quyền.
+- Distinguish authentication factors, authenticators, credential copies, and recovery methods.
+- Evaluate the independence of a backup option.
+- Design enrollment, usage, replacement, and revocation flows for backup authenticators.
+- Prevent fallback from becoming an MFA bypass path.
+- Connect backup decisions with sessions, SSO, auditing, and authorization lifecycles.
 
-## 2. Phân biệt factor, authenticator và recovery
+## 2. Distinguishing factor, authenticator, and recovery
 
-### 2.1. Nhiều thiết bị chưa chắc tạo nhiều yếu tố
+### 2.1. Multiple devices do not necessarily create multiple factors
 
-**Factor** là loại bằng chứng, chẳng hạn điều người dùng biết, vật họ kiểm soát hoặc đặc điểm sinh trắc. **Authenticator** là phương tiện cụ thể dùng để cung cấp bằng chứng trong một cơ chế xác thực.
+A **factor** is an evidence category, such as something the user knows, something they control, or a biometric characteristic. An **authenticator** is the concrete means used to provide evidence within an authentication mechanism.
 
-Hai mật khẩu vẫn thuộc cùng nhóm bằng chứng kiến thức. Hai khóa bảo mật cùng được dùng như bằng chứng sở hữu cũng không tự biến thành hai loại yếu tố. Một authenticator có thể hỗ trợ nhiều yếu tố trong một cơ chế được triển khai phù hợp, ví dụ credential mật mã kết hợp xác minh người dùng cục bộ. Không quyết định số yếu tố bằng cách đếm số màn hình hoặc số thiết bị.
+Two passwords still belong to the same knowledge category. Two security keys both used as possession evidence do not automatically become two factor types. A single authenticator can support multiple factors in an appropriately implemented mechanism, such as a cryptographic credential combined with local user verification. Do not determine the factor count by counting screens or devices.
 
-Vì vậy, “khóa B dự phòng cho khóa A” thường có nghĩa B thay thế vai trò của A trong một luồng xác thực. Người dùng không nhất thiết phải trình cả hai khóa ở mỗi lần đăng nhập.
+Thus, "key B as backup for key A" usually means B substitutes for A's role in an authentication flow. The user does not necessarily have to present both keys at every sign-in.
 
-### 2.2. Bốn khái niệm hay bị trộn lẫn
+### 2.2. Four commonly confused concepts
 
-| Khái niệm | Ví dụ | Ý nghĩa đối với thiết kế |
+| Concept | Example | Design implication |
 | --- | --- | --- |
-| Authenticator bổ sung | Khóa bảo mật thứ hai được đăng ký riêng | Có binding riêng với tài khoản, có thể quản lý và thu hồi riêng |
-| Bản sao của cùng credential | Cùng một seed TOTP được đưa vào hai ứng dụng | Tăng khả năng sử dụng, nhưng các bản sao chia sẻ bí mật |
-| Credential được đồng bộ | Một passkey có mặt trên nhiều thiết bị qua cơ chế đồng bộ | Khả năng phục hồi phụ thuộc cả hệ sinh thái quản lý credential |
-| Phương thức recovery | Mã khôi phục hoặc quy trình xác minh lại được chuẩn bị trước | Giúp khôi phục khi không đủ khả năng xác thực theo mức yêu cầu |
+| Additional authenticator | A second security key registered separately | Has its own binding to the account; can be managed and revoked individually |
+| Copy of the same credential | Same TOTP seed imported into two apps | Increases usability, but copies share the same secret |
+| Synced credential | A passkey present on multiple devices via synchronization | Recoverability depends on the credential-management ecosystem |
+| Recovery method | Recovery codes or pre-configured re-verification flow | Enables recovery when unable to authenticate at the required level |
 
-Trong một số sản phẩm, mã dự phòng có thể tham gia trực tiếp vào luồng xác thực; trong sản phẩm khác, nó chỉ mở một bước khôi phục. Chính sách cần nêu rõ trường hợp nào được hỗ trợ. Không mặc định một mã khôi phục có cùng thuộc tính với authenticator thường dùng.
+In some products, backup codes can participate directly in authentication flows; in others, they only unlock a recovery step. Policy must specify which cases are supported. Do not assume a recovery code has the same properties as a daily-use authenticator.
 
-NIST khuyến khích duy trì ít nhất hai phương tiện xác thực riêng biệt để giảm nhu cầu recovery và yêu cầu cho phép gắn nhiều authenticator vào một tài khoản. Việc gắn thêm cần được xác thực ở mức phù hợp và có thông báo độc lập. Tham khảo [NIST — Binding an Additional Authenticator](https://pages.nist.gov/800-63-4/sp800-63b/events/#binding-an-additional-authenticator).
+NIST encourages maintaining at least two distinct authenticators to reduce recovery needs and requires allowing multiple authenticators to be bound to an account. Binding an additional one must be authenticated at an appropriate level with independent notification. See [NIST — Binding an Additional Authenticator](https://pages.nist.gov/800-63-4/sp800-63b/events/#binding-an-additional-authenticator).
 
-## 3. Đánh giá tính độc lập của phương án dự phòng
+## 3. Evaluating the independence of a backup option
 
-Hai phương thức có tên khác nhau vẫn có thể mất cùng lúc. Một dự phòng tốt cần được đánh giá theo sự cố cụ thể mà nó phải chịu được.
+Two methods with different names can still be lost at the same time. A good backup must be evaluated against the specific failure modes it is expected to survive.
 
-### 3.1. Những phụ thuộc cần kiểm kê
+### 3.1. Shared dependencies to inventory
 
-| Phụ thuộc chung | Ví dụ | Sự cố có thể làm mất cả phương thức chính và dự phòng |
+| Shared dependency | Example | Incident that loses both primary and backup |
 | --- | --- | --- |
-| Thiết bị | TOTP và SMS đều dùng trên một điện thoại | Mất hoặc hỏng điện thoại |
-| Vị trí lưu giữ | Hai khóa bảo mật nằm trong cùng một túi | Mất túi hoặc trộm cắp |
-| Tài khoản đồng bộ | Hai ứng dụng lấy credential từ cùng một tài khoản cloud | Mất quyền truy cập tài khoản đồng bộ |
-| Bí mật nền tảng | Hai ứng dụng TOTP dùng cùng seed | Seed bị lộ, cần thay thế đồng thời |
-| Kênh khôi phục | Email và phương thức dự phòng đều cần mở khóa cùng một điện thoại | Không thể truy cập kênh để khôi phục thiết bị |
-| Hạ tầng tổ chức | Mọi phương thức đều phụ thuộc một dịch vụ xác thực nội bộ | Dịch vụ chung ngừng hoạt động |
+| Device | TOTP and SMS both used on one phone | Lost or broken phone |
+| Storage location | Two security keys kept in the same bag | Lost bag or theft |
+| Sync account | Two apps pull credentials from the same cloud account | Loss of access to sync account |
+| Underlying secret | Two TOTP apps using the same seed | Seed exposed, requiring simultaneous replacement |
+| Recovery channel | Email and backup method both require unlocking the same phone | Cannot access channel to recover device |
+| Organizational infrastructure | All methods depend on one internal auth service | Shared service outage |
 
-Ví dụ, việc lưu ảnh recovery code trong thư viện ảnh của chính điện thoại chứa TOTP có thể không giúp ích khi điện thoại mất và tài khoản ảnh cũng cần TOTP đó để đăng nhập. Đây là một vòng phụ thuộc trong recovery.
+For instance, saving a photo of recovery codes in the photo library of the exact phone holding TOTP may not help when the phone is lost and the photo account also requires that TOTP to sign in. This is a circular dependency in recovery.
 
-Tính độc lập có nhiều mức. Cất một khóa thứ hai ở vị trí khác giúp chống mất thiết bị cùng lúc, nhưng không giải quyết sự cố của IdP đang quản lý cả hai khóa. Không nên tuyên bố “đã có dự phòng” mà không nói rõ dự phòng cho nguy cơ nào.
+Independence has degrees. Keeping a second key at another location protects against losing both devices at once, but does not solve an outage of the IdP managing both keys. Never claim "backup exists" without stating which failure mode it backs up against.
 
-### 3.2. Tính sẵn sàng và khả năng chống chiếm quyền
+### 3.2. Availability and takeover resistance
 
-Một phương thức rất thuận tiện khi mất điện thoại có thể làm tăng nguy cơ chiếm quyền nếu dễ bị giả mạo hoặc thay đổi. Quyết định dự phòng cần xem cả:
+A method that is very convenient when a phone is lost can increase takeover risk if it is easy to forge or change. Backup decisions must examine all of the following:
 
-- Người dùng hợp lệ có sử dụng được khi gặp sự cố dự kiến không?
-- Kẻ tấn công cần chiếm những gì để sử dụng đường thay thế đó?
-- Đường thay thế có được phép thực hiện cùng thao tác nhạy cảm như phương thức chính không?
-- Khi một thành phần bị nghi ngờ, có thể thu hồi đúng phần liên quan không?
+- Can a legitimate user actually use it during the expected incident?
+- What must an attacker compromise to use that alternative path?
+- Is the alternative path allowed to perform the same sensitive operations as the primary method?
+- When one component is suspected compromised, can the exact relevant part be revoked?
 
-Với tài khoản đặc quyền, hệ thống có thể yêu cầu một authenticator dự phòng đáp ứng cùng yêu cầu chống phishing như phương thức chính. Một luồng khôi phục riêng vẫn có thể tồn tại, nhưng không tự động được cấp mọi quyền quản trị sau một bằng chứng yếu hơn.
+For privileged accounts, the system may require a backup authenticator to meet the same phishing-resistance requirement as the primary method. A separate recovery flow may still exist, but must not automatically grant full administrative permissions after weaker evidence.
 
-## 4. Các phương án dự phòng phổ biến
+## 4. Common backup options
 
-### 4.1. Khóa bảo mật được đăng ký riêng
+### 4.1. Separately registered security keys
 
-Người dùng đăng ký một khóa sử dụng thường xuyên và một khóa dự phòng. Mỗi credential cần có định danh rõ trong hệ thống để có thể xem trạng thái, xác định lần dùng và thu hồi đúng binding.
+The user registers a primary key for regular use and a backup key. Each credential needs a distinct identifier in the system so its status can be viewed, usage tracked, and the exact binding revoked.
 
-Khóa dự phòng cần tương thích với thiết bị và phần mềm sẽ dùng trong sự cố. Ví dụ, một khóa chỉ có cổng USB không phù hợp với một thiết bị dự phòng không có cổng tương ứng, trừ khi đã chuẩn bị cách kết nối được hỗ trợ.
+The backup key must be compatible with the devices and software used during an incident. For example, a USB-only key does not fit a backup device lacking that port unless a supported adapter/connection is prepared.
 
-Sở hữu khóa không tự xác định đầy đủ mức bảo đảm. Hệ thống vẫn phải kiểm tra cơ chế xác thực, các bằng chứng kết hợp, yêu cầu xác minh người dùng và chính sách của thao tác. Chạm để xác nhận hiện diện không đồng nghĩa đã thực hiện xác minh người dùng bằng PIN hoặc sinh trắc.
+Possessing a key does not by itself fully determine assurance level. The system must still verify the authentication mechanism, combined evidence, user verification requirements, and operation policy. Touching for user presence does not equal performing user verification via PIN or biometric.
 
-### 4.2. Passkey và đồng bộ credential
+### 4.2. Passkeys and credential synchronization
 
-Passkey có thể cải thiện khả năng tiếp tục truy cập khi một thiết bị không còn dùng được. Tuy nhiên, một credential được đồng bộ qua nhiều thiết bị không nhất thiết tương đương nhiều credential độc lập do ứng dụng quản lý riêng.
+Passkeys can improve continuity of access when one device becomes unusable. However, a credential synced across multiple devices is not necessarily equivalent to multiple independent credentials managed separately by the application.
 
-WebAuthn phân biệt khả năng credential được sao lưu và trạng thái sao lưu hiện tại qua thông tin backup eligibility và backup state. Các thông tin này không phải bằng chứng rằng người dùng đã có hai phương án độc lập hoặc rằng thiết bị dự phòng đang ở vị trí an toàn. Tham khảo [W3C WebAuthn — Credential Backup State](https://www.w3.org/TR/webauthn-3/#sctn-credential-backup).
+WebAuthn distinguishes whether a credential can be backed up and its current backup state via backup eligibility and backup state flags. These flags are not proof that the user holds two independent options or that the backup device is in a safe location. See [W3C WebAuthn — Credential Backup State](https://www.w3.org/TR/webauthn-3/#sctn-credential-backup).
 
-Trong một thiết kế dự phòng, cần xem xét cách người dùng khôi phục tài khoản của nhà cung cấp đồng bộ, credential có sẵn khi mất thiết bị chính hay không và hậu quả khi chính tài khoản đồng bộ bị chiếm quyền.
+In a backup design, consider how the user recovers their sync provider account, whether the credential is available if the primary device is lost, and the consequences if the sync account itself is compromised.
 
-Không suy ra rằng passkey đồng bộ tự mất thuộc tính chống phishing chỉ vì có cơ chế đồng bộ. Cần đánh giá riêng giao thức xác thực, bảo vệ credential và rủi ro của đường khôi phục hệ sinh thái.
+Do not infer that synced passkeys automatically lose phishing resistance merely because sync exists. Separately evaluate the authentication protocol, credential protection, and ecosystem recovery risks.
 
-### 4.3. TOTP dự phòng
+### 4.3. Backup TOTP
 
-Một số hệ thống cho phép đăng ký nhiều authenticator TOTP với seed riêng. Nếu có hỗ trợ này, mỗi binding có thể được xác minh và quản lý riêng theo chính sách.
+Some systems allow registering multiple TOTP authenticators with separate seeds. Where supported, each binding can be verified and managed individually under policy.
 
-Nếu người dùng sao chép cùng một seed sang hai ứng dụng, cả hai đều có thể sinh mã cho cùng credential. Đây là dự phòng về khả năng sử dụng, nhưng không phải tách biệt về bí mật. Khi seed đó bị lộ, việc xóa một bản sao trên một điện thoại không làm bản sao khác hoặc kẻ tấn công mất khả năng sinh mã.
+If a user copies the same seed into two apps, both can generate codes for the same credential. This provides usability redundancy, not secret isolation. When that seed is exposed, deleting one copy on one phone does not remove the other copy's or an attacker's ability to generate codes.
 
-TOTP cần được đánh giá đúng giới hạn chống phishing của nó. Cho phép TOTP làm fallback cho một thao tác yêu cầu phương thức chống phishing là thay đổi mức bảo đảm, dù giao diện vẫn hiển thị “MFA”.
+TOTP must be evaluated accurately for its phishing-resistance limits. Allowing TOTP as a fallback for an operation requiring a phishing-resistant method changes the assurance level, even if the UI still displays "MFA."
 
-### 4.4. Mã dự phòng hoặc recovery code
+### 4.4. Backup codes or recovery codes
 
-Mã chuẩn bị trước có ích khi thiết bị không dùng được, nhưng cần được bảo quản như bí mật có quyền tác động đến tài khoản. Không gửi mã cho nhân viên hỗ trợ hoặc nhập vào trang không thuộc hệ thống hợp lệ.
+Pre-generated codes are useful when a device is unusable, but must be guarded like secrets with account-impacting authority. Do not send codes to support staff or enter them into sites outside the legitimate system.
 
-Một thiết kế có thể lưu verifier thay cho mã gốc, giới hạn thử, tiêu thụ mã khi chấp nhận và thay thế bộ mã theo quy trình được phép. Nếu tạo bộ mã mới để thay bộ cũ, cần vô hiệu hóa bộ cũ theo hợp đồng của sản phẩm. Không báo “đã đổi mã” nhưng vẫn chấp nhận những mã cũ chưa dùng.
+A design can store verifiers instead of raw codes, enforce attempt limits, consume codes upon acceptance, and replace code sets through authorized workflows. When generating a new set to replace an old one, invalidate the old set per product contract. Do not report "codes rotated" while still accepting unused old codes.
 
-Trong luồng minh họa của bài, recovery code được dùng để hỗ trợ khôi phục và ràng buộc authenticator mới, cùng bằng chứng bổ sung mà chính sách yêu cầu. Nó không tự cấp phiên quản trị đầy đủ.
+In this lesson's illustrative flow, recovery codes support recovery and binding a new authenticator, alongside any additional evidence required by policy. They do not on their own issue a full administrative session.
 
-### 4.5. SMS, email và hỗ trợ thủ công
+### 4.5. SMS, email, and manual support
 
-Độ tiện lợi không đủ để quyết định đây là phương thức dự phòng thích hợp. Cần đánh giá nguy cơ chiếm số điện thoại, kiểm soát hộp thư, phụ thuộc cùng thiết bị và khả năng bị lừa trong quy trình hỗ trợ.
+Convenience is not enough to make these suitable backup methods. Evaluate phone-number hijacking risks, mailbox control, same-device dependency, and social-engineering susceptibility in support flows.
 
-Không biến việc biết email, số điện thoại hoặc một số thông tin cá nhân thành quyền tắt MFA. Cũng không đăng ký một số điện thoại mới trong lúc recovery rồi ngay lập tức dùng chính số mới đó làm bằng chứng duy nhất rằng người gọi là chủ tài khoản.
+Do not turn knowledge of an email, phone number, or some personal details into authority to disable MFA. Likewise, do not register a new phone number during recovery and immediately use that newly added number as the sole proof that the caller is the account owner.
 
-Nếu có quy trình hỗ trợ thủ công, các bằng chứng, quyền của nhân viên, phê duyệt và phạm vi truy cập sau khôi phục cần được định nghĩa trước. Một tài khoản hỗ trợ bị chiếm không nên có quyền âm thầm thay mọi authenticator của mọi quản trị viên.
+If a manual support process exists, accepted evidence, staff permissions, approvals, and post-recovery access scope must be predefined. A compromised support account should not have authority to silently swap every administrator's authenticators.
 
-## 5. Đăng ký phương thức dự phòng khi còn quyền truy cập
+## 5. Enrolling backup methods while access remains
 
-### 5.1. Chuẩn bị trước sự cố
+### 5.1. Prepare before an incident
 
-Thời điểm thuận lợi để đăng ký phương thức dự phòng là khi người dùng vẫn có khả năng xác thực hợp lệ bằng phương thức đã gắn. Chờ đến lúc mất mọi phương thức mới bắt đầu tìm cách thêm một authenticator khác sẽ đẩy hệ thống sang bài toán recovery khó hơn.
+The right time to enroll a backup method is while the user can still authenticate validly with an already bound method. Waiting until all methods are lost forces the system into a harder recovery problem.
 
-Luồng đăng ký minh họa:
+Illustrative enrollment flow:
 
-1. Người dùng mở phần quản lý phương thức xác thực trong phiên hợp lệ.
-2. Backend yêu cầu xác thực lại đủ mới và đủ mức cho việc thêm authenticator.
-3. Backend tạo giao dịch đăng ký gắn với account, tenant, mục đích và thời hạn.
-4. Người dùng thực hiện bước chứng minh kiểm soát authenticator mới theo giao thức tương ứng.
-5. Backend xác minh bằng chứng và chỉ kích hoạt binding sau khi thành công.
-6. Hệ thống thông báo qua kênh đã thiết lập, hiển thị cách nhận biết và thu hồi nếu đăng ký trái phép.
-7. Người dùng thử một lần xác thực bằng phương thức mới trước khi cất giữ dự phòng.
+1. The user opens authentication method management in a valid session.
+2. The backend requires sufficiently recent and strong re-authentication to add an authenticator.
+3. The backend creates an enrollment transaction bound to account, tenant, purpose, and expiration.
+4. The user proves control over the new authenticator per the corresponding protocol.
+5. The backend verifies the evidence and activates the binding only after success.
+6. The system notifies established channels, showing how to recognize and revoke unauthorized registrations.
+7. The user tests one authentication with the new method before storing it away as a backup.
 
-OWASP xem thay đổi MFA là thao tác có rủi ro, khuyến nghị xác thực lại bằng phương thức đã đăng ký và không chỉ dựa vào phiên đang mở. Tham khảo [OWASP — Changing MFA Factors](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html#changing-mfa-factors).
+OWASP classifies MFA changes as risky operations, recommending re-authentication with a registered method rather than relying solely on an open session. See [OWASP — Changing MFA Factors](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html#changing-mfa-factors).
 
-### 5.2. Không tin cờ trạng thái từ client
+### 5.2. Do not trust status flags from the client
 
-Client có thể gửi một tên hiển thị như “khóa dự phòng”, nhưng tên đó không chứng minh loại authenticator, đặc tính bảo mật hoặc việc đăng ký đã hoàn tất. Backend phải lấy kết luận từ giao thức và dữ liệu đã xác minh.
+The client may submit a display name like "backup key," but that label does not prove authenticator type, security properties, or completed registration. The backend must derive conclusions from the protocol and verified data.
 
-Ví dụ, giao diện báo thành công sau khi hiển thị QR TOTP chưa có nghĩa người dùng đã cài đặt và kiểm soát seed. Binding cần hoàn tất bước kiểm tra tương ứng trước khi được tính là phương án sẵn sàng.
+For example, the UI reporting success right after displaying a TOTP QR does not mean the user has configured and controls the seed. The binding must complete the corresponding verification step before counting as a ready option.
 
-Một metadata minh họa cho binding:
+Illustrative metadata for a binding:
 
 ```text
 binding_id
@@ -155,50 +155,50 @@ revoked_at
 revocation_reason
 ```
 
-`display_label` là thông tin nhận diện cho người dùng, không phải đầu vào quyết định mức bảo đảm. `verified_capabilities` cần phản ánh dữ liệu đáng tin cậy mà hệ thống thực sự có, không phải những thuộc tính do client tự khai.
+`display_label` is identifying information for the user, not an input determining assurance level. `verified_capabilities` must reflect trustworthy data the system actually possesses, not client-asserted attributes.
 
-### 5.3. Bảo vệ dữ liệu đúng theo loại credential
+### 5.3. Protect data according to credential type
 
-Public-key credential cho phép server xác minh bằng khóa công khai; TOTP cần bí mật dùng chung để tính mã; mã khôi phục có thể được kiểm tra bằng verifier theo thiết kế. Không dùng một quy tắc lưu trữ duy nhất cho mọi loại dữ liệu.
+Public-key credentials allow server verification using the public key; TOTP requires a shared secret to compute codes; recovery codes can be checked via verifiers by design. Do not apply a single storage rule to all data types.
 
-Không lưu seed TOTP, mã dự phòng hoặc nội dung bí mật trong audit log và hệ thống phân tích. Tên gọi “backup” không làm dữ liệu bớt nhạy cảm.
+Do not store TOTP seeds, backup codes, or secret contents in audit logs and analytics systems. Calling something "backup" does not make the data less sensitive.
 
-## 6. Chọn đúng đường khi phương thức chính không khả dụng
+## 6. Choosing the right path when the primary method is unavailable
 
 ```mermaid
 flowchart TD
-    A[Phương thức chính không dùng được] --> B{Còn authenticator đã gắn và dùng được?}
-    B -->|Có| C[Xác thực bằng authenticator thay thế]
-    C --> D{Đủ yêu cầu của thao tác?}
-    D -->|Có| E[Cấp phiên phù hợp với chính sách]
-    D -->|Chưa đủ| F[Yêu cầu bằng chứng bổ sung hoặc từ chối thao tác]
-    B -->|Không| G[Bắt đầu recovery theo chính sách]
-    G --> H[Xác minh tổ hợp bằng chứng được chấp nhận]
-    H --> I[Cấp quyền giới hạn để khôi phục authenticator]
-    I --> J[Gắn và kiểm tra authenticator mới]
-    J --> K[Xử lý binding và phiên bị ảnh hưởng]
-    K --> L[Xác thực lại để truy cập nghiệp vụ]
+    A[Primary method unavailable] --> B{Usable bound authenticator remains?}
+    B -->|Yes| C[Authenticate with alternative authenticator]
+    C --> D{Meets operation requirements?}
+    D -->|Yes| E[Issue policy-compliant session]
+    D -->|Insufficient| F[Require additional evidence or deny operation]
+    B -->|No| G[Start policy-defined recovery]
+    G --> H[Verify accepted evidence combination]
+    H --> I[Grant limited authority to recover authenticator]
+    I --> J[Bind and verify new authenticator]
+    J --> K[Handle affected bindings and sessions]
+    K --> L[Re-authenticate for business access]
 ```
 
-Nhánh dùng authenticator thay thế vẫn phải kiểm tra đủ các bằng chứng cần thiết. Ví dụ, nếu luồng yêu cầu mật khẩu cộng khóa bảo mật, việc chuyển từ khóa chính sang khóa dự phòng không tự bỏ bước mật khẩu.
+The alternative-authenticator branch must still check all required evidence. For example, if the flow requires a password plus a security key, switching from the primary key to the backup key does not automatically skip the password step.
 
-Ngược lại, nếu một authenticator đáp ứng nhiều yếu tố trong cơ chế được chấp nhận, không cần tự thêm một yếu tố khác chỉ vì người dùng đang dùng thiết bị dự phòng. Quyết định dựa trên chính sách và kết quả xác minh, không dựa trên nhãn “primary” hoặc “backup”.
+Conversely, if one authenticator satisfies multiple factors under an accepted mechanism, do not arbitrarily add another factor just because the user is using a backup device. Decisions rely on policy and verification results, not on "primary" or "backup" labels.
 
-### Recovery không đồng nghĩa đăng nhập thông thường
+### Recovery does not equal normal login
 
-Trong ví dụ của bài, một phiên recovery chỉ có quyền thực hiện những bước khôi phục đã xác định. Nó không được đọc dữ liệu nghiệp vụ, cấp quyền hay gọi API quản trị chỉ vì người gọi đã trình một recovery code hợp lệ.
+In this lesson's example, a recovery session only has authority to perform defined recovery steps. It must not read business data, grant permissions, or call administrative APIs merely because the caller presented a valid recovery code.
 
-Backend phải thực thi giới hạn này. Chuyển giao diện sang màn hình “khôi phục MFA” nhưng vẫn cấp một access token có đầy đủ quyền là không đủ.
+The backend must enforce this restriction. Redirecting the UI to an "MFA recovery" screen while still issuing a full-privilege access token is insufficient.
 
-Sau khi gắn phương thức mới, cần đánh giá lại trạng thái tài khoản, các yêu cầu xác thực và quyền truy cập. Việc khôi phục credential không tự khôi phục một vai trò đã bị thu hồi trước đó.
+After binding a new method, re-evaluate account state, authentication requirements, and access permissions. Recovering a credential does not automatically restore a previously revoked role.
 
-## 7. Ví dụ chính sách cho cổng vận hành nội bộ
+## 7. Policy example for an internal operations portal
 
-Giả sử cổng vận hành yêu cầu MFA chống phishing cho các thao tác quản trị. Mỗi quản trị viên được hướng dẫn đăng ký một khóa sử dụng hằng ngày và một khóa dự phòng giữ ở vị trí khác.
+Suppose an operations portal requires phishing-resistant MFA for administrative operations. Each administrator is instructed to register a daily-use key and a backup key kept in a separate location.
 
-Khi mất khóa chính, khóa dự phòng có thể tham gia luồng quản trị nếu bằng chứng xác minh đáp ứng chính sách. Khi mất cả hai khóa, người dùng đi qua recovery có kiểm soát. Recovery code, nếu có, chỉ là một phần của tổ hợp bằng chứng được yêu cầu cho tài khoản đặc quyền.
+When the primary key is lost, the backup key can participate in administrative flows if verification evidence satisfies policy. When both keys are lost, the user goes through controlled recovery. Recovery codes, if present, form only part of the evidence combination required for privileged accounts.
 
-Cấu hình dưới đây là mô hình do bài học đặt ra, không phải schema của một sản phẩm IAM cụ thể:
+The configuration below is a lesson-defined model, not the schema of a specific IAM product:
 
 ```yaml
 mfaBackupPolicy:
@@ -226,78 +226,78 @@ mfaBackupPolicy:
     revokeReportedCompromisedBindings: true
 ```
 
-Thời hạn 600 giây là lựa chọn minh họa. Trường `requireAdditionalVerifiedEvidence` không tự xác định bằng chứng nào đủ: tài liệu vận hành và phần thực thi phải nêu rõ tổ hợp bằng chứng, người có quyền phê duyệt và điều kiện áp dụng.
+The 600-second lifetime is an illustrative choice. The `requireAdditionalVerifiedEvidence` field does not by itself define what evidence suffices: operational documentation and implementation must specify the evidence combination, approvers, and conditions.
 
-Chính sách cũng cần xử lý người dùng không có thiết bị tương thích hoặc có nhu cầu hỗ trợ tiếp cận. Giải pháp thay thế phải được đánh giá và triển khai thành một luồng có trách nhiệm rõ ràng, thay vì để nhân viên tự tạo ngoại lệ không được ghi nhận.
+Policy must also address users without compatible devices or with accessibility needs. Alternatives must be evaluated and implemented as accountable flows rather than letting staff invent unrecorded exceptions.
 
-## 8. Mất thiết bị, thay thế và thu hồi
+## 8. Device loss, replacement, and revocation
 
-### 8.1. Mất phương thức chính nhưng còn dự phòng
+### 8.1. Losing the primary method while holding a backup
 
-Ví dụ, quản trị viên mất khóa A và vẫn có khóa B đã đăng ký:
+For example, an administrator loses key A and still has registered key B:
 
-1. Xác thực bằng B trong luồng đáp ứng chính sách.
-2. Xác định đúng binding của A và báo mất hoặc nghi ngờ bị chiếm.
-3. Thu hồi A theo quy trình phù hợp; không cần đợi sử dụng lại A để xác nhận việc mất.
-4. Kiểm tra phiên và hoạt động đáng ngờ nếu có dấu hiệu lạm dụng.
-5. Đăng ký khóa C để khôi phục khả năng dự phòng.
-6. Kiểm tra C dùng được và thông báo thay đổi cho chủ tài khoản.
+1. Authenticate with B in a policy-compliant flow.
+2. Identify A's exact binding and report it lost or suspected compromised.
+3. Revoke A per appropriate procedure; do not wait for A to be used again to confirm the loss.
+4. Check sessions and suspicious activity if signs of abuse exist.
+5. Enroll key C to restore backup capability.
+6. Verify C works and notify the account owner of the changes.
 
-Nếu A và B là hai bản sao của cùng một bí mật TOTP, việc “thu hồi A” tại server có thể không tách riêng được từng bản sao. Cần thay seed và xử lý mọi nơi giữ seed cũ theo thiết kế. Đổi mật khẩu tài khoản không làm seed TOTP cũ tự mất hiệu lực.
+If A and B are two copies of the same TOTP secret, "revoking A" on the server may not isolate individual copies. Rotate the seed and handle every place holding the old seed by design. Changing the account password does not automatically invalidate an old TOTP seed.
 
-### 8.2. Thay thiết bị theo kế hoạch
+### 8.2. Planned device replacement
 
-Khi thiết bị cũ chưa có dấu hiệu bị xâm phạm, có thể đăng ký và xác minh thiết bị mới trước khi gỡ thiết bị cũ để tránh khóa ngoài. Khi có bằng chứng credential đã bị chiếm, ưu tiên ngăn sử dụng credential đó và dùng phương án recovery phù hợp nếu cần.
+When the old device shows no signs of compromise, the new device can be registered and verified before removing the old device to avoid lockout. When there is evidence a credential was compromised, prioritize blocking use of that credential and use appropriate recovery paths if needed.
 
-Hai tình huống này có thứ tự xử lý khác nhau. Một quy tắc luôn đợi thiết bị thay thế sẵn sàng rồi mới thu hồi credential bị chiếm có thể kéo dài thời gian kẻ tấn công còn truy cập được.
+These two scenarios have different ordering. A rule that always waits until a replacement device is ready before revoking a compromised credential can extend the window during which an attacker retains access.
 
-### 8.3. Gỡ phương thức cuối cùng
+### 8.3. Removing the last method
 
-Gỡ authenticator cuối cùng có thể khiến tài khoản không còn đáp ứng chính sách MFA. Backend cần chặn việc gỡ ngoài quy trình cho phép hoặc đưa người dùng vào luồng thay thế được kiểm soát.
+Removing the last authenticator can leave the account non-compliant with MFA policy. The backend must block removal outside authorized workflows or route the user into a controlled replacement flow.
 
-Không chỉ ẩn nút xóa trên giao diện: API quản trị, ứng dụng di động và các đường đồng bộ cũng cần thực thi cùng quyết định. Với nhân viên hỗ trợ, quyền xóa binding cuối cùng phải được giới hạn và kiểm toán theo mức nhạy cảm của tài khoản.
+Do not merely hide the delete button in the UI: admin APIs, mobile apps, and sync paths must enforce the same decision. For support staff, permission to remove the last binding must be restricted and audited according to account sensitivity.
 
-### 8.4. Phiên đã cấp không tự mất hiệu lực
+### 8.4. Issued sessions are not automatically invalidated
 
-Thu hồi authenticator ngăn những lần xác thực mới bằng binding đó, nhưng không tự chứng minh mọi phiên đã cấp từ trước đã bị hủy. Cần xem xét session cookie, refresh token, phiên tại IdP và phiên local của các ứng dụng.
+Revoking an authenticator prevents new authentications with that binding, but does not prove all previously issued sessions have been terminated. Review session cookies, refresh tokens, IdP sessions, and local application sessions.
 
-Trong SSO, IdP thường quản lý binding MFA. Ứng dụng dựa vào kết quả xác thực và hợp đồng về mức bảo đảm, thời điểm xác thực và thu hồi phiên. Một lần recovery ở IdP không phải lý do để ứng dụng bỏ kiểm tra quyền truy cập của chính nó.
+In SSO, the IdP typically manages MFA bindings. Applications rely on authentication outcomes and contracts regarding assurance level, authentication time, and session revocation. A recovery at the IdP is no reason for an application to skip its own authorization checks.
 
-## 9. Mã dự phòng và quyền khôi phục dùng một lần
+## 9. Backup codes and single-use recovery authority
 
-Mã dự phòng cần chống việc dùng lại sau khi đã chấp nhận. Hai request đồng thời không được cùng tiêu thụ thành công một mã và tạo ra hai quyền khôi phục độc lập.
+Backup codes must resist reuse after acceptance. Two concurrent requests must not both successfully consume the same code and create two independent recovery grants.
 
-Một mô hình xử lý minh họa:
+An illustrative processing model:
 
 ```text
-1. Kiểm tra account, tenant, mục đích và giới hạn thử.
-2. Xác minh mã và các bằng chứng bổ sung được chính sách yêu cầu.
-3. Kiểm tra mã thuộc bộ hiện hành và chưa bị sử dụng hoặc thu hồi.
-4. Trong một giao dịch:
-   - Đánh dấu mã đã tiêu thụ bằng cập nhật có điều kiện.
-   - Tạo quyền recovery giới hạn, gắn đúng account và mục đích.
-5. Chỉ báo thành công khi giao dịch hoàn tất.
+1. Check account, tenant, purpose, and attempt limits.
+2. Verify code and additional evidence required by policy.
+3. Verify code belongs to the active set and is neither used nor revoked.
+4. Within a single transaction:
+   - Mark the code consumed using a conditional update.
+   - Create a limited recovery grant bound to the right account and purpose.
+5. Report success only when the transaction completes.
 ```
 
-Nếu bước tạo quyền recovery thất bại, trạng thái tiêu thụ phải nhất quán với kết quả trả về. Không coi kiểm tra mã thành công trong bộ nhớ là đủ để kết luận toàn bộ luồng đã hoàn tất.
+If creating the recovery grant fails, consumption state must remain consistent with the returned outcome. Do not treat an in-memory code verification pass as sufficient to conclude the whole flow succeeded.
 
-Quyền recovery cũng phải có thời hạn, phạm vi và khả năng thu hồi. Mất mã hoặc nghi ngờ bị lộ có thể đòi hỏi thay thế bộ mã; không dùng chính một mã đã bị thu hồi để xác thực yêu cầu cấp mã mới.
+Recovery authority must also have an expiration, scope, and revocability. Lost codes or suspected exposure may require replacing the code set; never use a revoked code to authenticate a request for new codes.
 
-NIST phân biệt các lớp phương thức recovery và yêu cầu thông báo khi account recovery diễn ra. Khi áp dụng một tiêu chuẩn cụ thể, cần kiểm tra đúng yêu cầu của lớp mã và mức bảo đảm được chọn, thay vì gộp mọi loại “backup code” vào một cấu hình. Xem [NIST — Account Recovery](https://pages.nist.gov/800-63-4/sp800-63b/events/#account-recovery).
+NIST distinguishes classes of recovery methods and requires notification when account recovery occurs. When applying a specific standard, verify the exact requirements for the selected code class and assurance level rather than lumping every "backup code" into one configuration. See [NIST — Account Recovery](https://pages.nist.gov/800-63-4/sp800-63b/events/#account-recovery).
 
-## 10. Trải nghiệm người dùng và kiểm toán
+## 10. User experience and auditing
 
-### 10.1. Hướng dẫn có thể thực hiện được
+### 10.1. Actionable guidance
 
-Giao diện nên giúp người dùng biết đang có những phương thức nào, phương thức nào đã xác minh và cách xử lý khi mất thiết bị. Tên hiển thị như “khóa mang theo” và “khóa cất dự phòng” giúp phân biệt, nhưng không cần tiết lộ bí mật.
+The UI should help users see which methods exist, which are verified, and how to handle a lost device. Display names like "everyday key" and "stored backup key" aid recognition without exposing secrets.
 
-Sau khi đăng ký, hướng dẫn người dùng kiểm tra phương thức dự phòng trước khi cất giữ. Không yêu cầu họ xóa phương thức đang dùng chỉ để thử phương án mới. Với mã recovery, cần có hướng dẫn bảo quản và sử dụng qua đúng kênh, tránh tạo phụ thuộc vòng với thiết bị cần khôi phục.
+After enrollment, guide users to test the backup method before storing it away. Do not force them to delete their active method just to test the new option. For recovery codes, provide guidance on storage and use through the right channel, avoiding circular dependencies with the device being backed up.
 
-Nút “thử cách khác” chỉ nên đưa đến những phương thức hợp lệ theo chính sách. Một lựa chọn fallback hiển thị được không có nghĩa nó được quyền mở mọi chức năng của tài khoản.
+A "try another way" button should lead only to policy-compliant methods. An option being displayed as a fallback does not mean it has authority to open every account feature.
 
-### 10.2. Sự kiện kiểm toán
+### 10.2. Audit events
 
-Ví dụ sự kiện đăng ký authenticator dự phòng:
+Example audit event for registering a backup authenticator:
 
 ```text
 event_type: AUTHENTICATOR_BOUND
@@ -311,50 +311,50 @@ policy_version: internal-operators-v1
 result: SUCCESS
 ```
 
-Tên trường là mô hình minh họa. `binding_reference` dùng để đối chiếu, không được trở thành một bí mật đủ để đăng nhập. Không ghi seed, recovery code, OTP hoặc token của phiên recovery trong sự kiện.
+Field names are an illustrative model. `binding_reference` is for correlation and must not become a secret sufficient to sign in. Do not log seeds, recovery codes, OTPs, or recovery session tokens in events.
 
-Ngoài đăng ký, cần quan sát việc sử dụng phương thức thay thế, thu hồi, thay bộ mã, recovery thất bại và thay đổi qua tài khoản hỗ trợ. Thông báo bảo mật nên đi qua kênh đã thiết lập; một kênh vừa được thêm trong cùng giao dịch không tự tạo ra sự kiểm chứng độc lập.
+Beyond enrollment, observe alternative-method usage, revocations, code-set rotations, failed recoveries, and changes by support accounts. Security notifications should go through established channels; a channel newly added in the same transaction does not provide independent verification.
 
-### 10.3. Chỉ số vận hành
+### 10.3. Operational metrics
 
-Các chỉ số có thể gồm tỷ lệ tài khoản có phương án dự phòng đã xác minh, tỷ lệ đăng nhập thay thế thất bại, số lần recovery và thời gian khôi phục. Có thể đo độ lâu chưa sử dụng phương thức dự phòng để hỗ trợ nhắc kiểm tra, nhưng không tự kết luận nó đã mất hiệu lực chỉ vì lâu chưa dùng.
+Metrics can include the proportion of accounts with a verified backup option, alternative-login failure rate, recovery count, and recovery duration. Staleness of a backup method can be measured to prompt checkups, without automatically treating it as invalid merely because it has not been used recently.
 
-Số lượng binding cao không đủ chứng minh khả năng phục hồi tốt: ba bản sao phụ thuộc cùng một thiết bị hoặc tài khoản đồng bộ vẫn có thể mất cùng lúc. Việc đánh giá tính độc lập cần dựa vào thông tin thực tế và giới hạn những gì server có thể quan sát.
+A high binding count does not prove strong recoverability: three copies depending on the same device or sync account can still be lost together. Evaluating independence must rely on real information and the limits of what the server can observe.
 
-## 11. Những tình huống cần kiểm chứng khi triển khai
+## 11. Scenarios to verify during implementation
 
-Bảng này là tiêu chí cho thiết kế và kiểm thử tích hợp, không phải báo cáo chạy thử của một ứng dụng:
+This table provides criteria for design and integration testing, not a test report of a specific application:
 
-| Tình huống | Điều kiện cần xác minh |
+| Scenario | Condition to verify |
 | --- | --- |
-| Phương thức chính không dùng được, dự phòng hợp lệ | Luồng thay thế vẫn thực thi đủ yêu cầu xác thực |
-| Dự phòng không đạt yêu cầu của thao tác quản trị | Không cấp quyền chỉ dựa trên nhãn đã bật MFA |
-| Có phiên cũ nhưng chưa xác thực lại đủ mức | Không âm thầm thêm authenticator mới |
-| Đăng ký bị gián đoạn trước bước xác minh | Binding chưa hoàn tất không được tính là sẵn sàng |
-| Client đổi tên hoặc loại phương thức trong request | Backend không tin các thuộc tính tự khai |
-| Cùng binding được gửi cho account hoặc tenant khác | Không xác thực chéo tài khoản |
-| Hai request dùng cùng recovery code | Chỉ một lần tiêu thụ thành công |
-| Bộ mã cũ đã bị thay thế | Mã của bộ cũ không được dùng lại |
-| Credential bị thu hồi giữa lúc xác minh | Quyết định cuối cùng kiểm tra trạng thái hiện hành |
-| Xóa authenticator cuối cùng qua API | Không bỏ qua chính sách thay thế và recovery |
-| Phiên recovery gọi API nghiệp vụ | Backend từ chối quyền ngoài phạm vi |
-| TOTP seed đã thay nhưng điện thoại cũ còn ứng dụng | Mã từ seed cũ không được chấp nhận |
-| Thu hồi authenticator sau nghi ngờ bị chiếm | Xử lý phiên và token theo chính sách thực tế |
-| Bật log, trace và hỗ trợ chẩn đoán | Không lộ seed, mã hoặc token nhạy cảm |
+| Primary method unavailable, backup valid | Alternative flow still enforces all authentication requirements |
+| Backup does not meet administrative operation requirements | No permission granted based solely on an MFA-enabled label |
+| Old session exists without sufficient re-authentication | New authenticator cannot be silently added |
+| Enrollment interrupted before verification step | Incomplete binding is not counted as ready |
+| Client changes method name or type in request | Backend does not trust self-asserted attributes |
+| Same binding submitted for another account or tenant | No cross-account authentication |
+| Two requests use the same recovery code | Only one consumption succeeds |
+| Old code set was replaced | Codes from the old set cannot be reused |
+| Credential revoked mid-verification | Final decision checks current state |
+| Delete last authenticator via API | Replacement and recovery policy cannot be bypassed |
+| Recovery session calls business API | Backend denies out-of-scope access |
+| TOTP seed rotated while old phone still holds app | Codes from old seed are rejected |
+| Authenticator revoked after suspected compromise | Sessions and tokens handled according to actual policy |
+| Logs, traces, and diagnostic tools enabled | No seeds, codes, or sensitive tokens exposed |
 
-Khi thử phương án dự phòng, cần kiểm tra cả đường thành công và quyền thực tế sau đó. Một response đăng nhập thành công chưa chứng minh hệ thống đã giữ đúng mức bảo đảm của thao tác tiếp theo.
+When testing backup options, verify both the happy path and the resulting effective permissions. A successful login response does not prove the system preserved the right assurance level for subsequent operations.
 
-## 12. Bài tập thiết kế
+## 12. Design exercise
 
-Một quản trị viên có passkey trên điện thoại, TOTP trên cùng điện thoại và recovery code lưu trong một ứng dụng chỉ mở được bằng tài khoản đồng bộ của điện thoại. Cổng quản trị yêu cầu MFA chống phishing cho thao tác cấp quyền. Người này mất điện thoại trong chuyến công tác.
+An administrator has a passkey on their phone, TOTP on the same phone, and recovery codes stored in an app that only unlocks using the phone's sync account. The admin portal requires phishing-resistant MFA for granting permissions. The administrator loses the phone on a business trip.
 
-Hãy phân tích:
+Analyze:
 
-1. Những phương thức nào phụ thuộc chung vào thiết bị hoặc tài khoản đồng bộ?
-2. Phương thức nào thực sự còn dùng được khi mất điện thoại?
-3. Có thể dùng TOTP hoặc recovery code để cấp ngay phiên quản trị hay không, và quyết định phụ thuộc chính sách nào?
-4. Nếu không còn authenticator đáp ứng yêu cầu, luồng recovery cần xác minh gì trước khi gắn thiết bị mới?
-5. Credential và phiên cũ nào cần thu hồi khi nghi ngờ điện thoại đã bị truy cập trái phép?
-6. Sau khôi phục, nên chuẩn bị thêm phương án nào để tránh lặp lại điểm phụ thuộc chung?
+1. Which methods share a dependency on the device or sync account?
+2. Which methods actually remain usable when the phone is lost?
+3. Can TOTP or a recovery code immediately issue an administrative session, and which policies govern that decision?
+4. If no compliant authenticator remains, what must the recovery flow verify before binding a new device?
+5. Which old credentials and sessions must be revoked if unauthorized access to the phone is suspected?
+6. After recovery, what additional option should be prepared to avoid repeating the single point of failure?
 
-Một thiết kế đạt yêu cầu cần chỉ ra được khả năng dùng phương án dự phòng khi có sự cố, mức bảo đảm mà nó cung cấp và cách kết thúc quyền recovery. Mục tiêu là giúp người dùng hợp lệ tiếp tục truy cập trong khi mọi đường thay thế vẫn được quản lý như một phần của hệ thống IAM.
+A sound design must demonstrate backup usability during an incident, the assurance level it provides, and how recovery authority terminates. The objective is to keep legitimate users able to access systems while all alternative paths remain governed as part of the IAM system.

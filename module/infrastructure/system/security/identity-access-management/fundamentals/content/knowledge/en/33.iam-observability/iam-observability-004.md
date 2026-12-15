@@ -1,109 +1,109 @@
-# Account lockout rate — Tỷ lệ khóa tài khoản
+# Account lockout rate
 
-## 1. Chỉ số này giúp quan sát điều gì?
+## 1. What does this metric help observe?
 
-Account lockout là việc hệ thống tạm thời hoặc có điều kiện ngăn một tài khoản tiếp tục xác thực, thường sau khi số lần xác thực thất bại chạm ngưỡng của chính sách. Trong IAM observability, **account lockout rate** giúp trả lời: trong nhóm tài khoản có hoạt động xác thực, bao nhiêu tài khoản vừa bị khóa trong khoảng thời gian đang xét?
+Account lockout is when a system temporarily or conditionally prevents an account from continuing to authenticate, typically after failed authentication attempts reach a policy threshold. In IAM observability, **account lockout rate** helps answer: among accounts with authentication activity, how many accounts were newly locked during the period under review?
 
-Chỉ số này nằm ở giao điểm giữa an toàn và khả năng truy cập. Một đợt khóa tăng có thể cho thấy cơ chế chống đoán mật khẩu đang hoạt động, nhưng cũng có thể phản ánh người dùng hợp lệ bị cản trở bởi thông tin đăng nhập cũ, ứng dụng lỗi hoặc chính sách quá nhạy. Vì vậy, không thể kết luận hệ thống an toàn hơn chỉ vì số lần khóa tăng, hoặc trải nghiệm tốt hơn chỉ vì tỷ lệ khóa giảm.
+This metric sits at the intersection of security and accessibility. A spike in lockouts may indicate password-guessing protections are working, or it may reflect legitimate users being blocked by stale credentials, buggy applications, or overly sensitive policies. Therefore, one cannot conclude the system is safer just because lockouts increased, nor that the experience is better just because the lockout rate fell.
 
-Ví dụ, sau một đợt đổi mật khẩu, ứng dụng thư điện tử trên điện thoại vẫn gửi mật khẩu cũ. Tài khoản bị khóa liên tục dù chủ tài khoản nhập đúng mật khẩu trên trình duyệt. Nếu chỉ nhìn số lần đăng nhập thất bại, đội vận hành có thể nhầm đây là tấn công; nếu liên kết được thời điểm đổi mật khẩu, ứng dụng nguồn và các lần khóa, nguyên nhân trở nên rõ hơn.
+For example, after a password change, a mail app on a mobile phone keeps sending the old password. The account gets locked repeatedly even though the account owner enters the correct password in the browser. Looking only at failed login counts, operations might mistake this for an attack; linking password-change timing, source application, and lockouts makes the cause clearer.
 
-Trong bài này, các tên sự kiện, công thức và ngưỡng cảnh báo là một thiết kế minh họa. Khi áp dụng vào IdP hoặc directory thực tế, cần ánh xạ sang ngữ nghĩa của sản phẩm đang sử dụng.
+In this lesson, event names, formulas, and alert thresholds form an illustrative design. When applying them to a real IdP or directory, map them to the semantics of the product in use.
 
-## 2. Xác định đúng sự kiện khóa
+## 2. Identifying lockout events accurately
 
-### 2.1. Phân biệt chuyển trạng thái với yêu cầu bị từ chối
+### 2.1. Distinguishing state transitions from rejected requests
 
-Một tài khoản đang được phép xác thực chuyển sang trạng thái bị khóa là **một lần bắt đầu khóa**. Các yêu cầu tiếp theo bị từ chối do tài khoản vẫn đang khóa không tạo thêm lần bắt đầu khóa.
+An account permitted to authenticate transitioning into a locked state is **one lockout onset**. Subsequent requests rejected because the account is still locked do not create additional lockout onsets.
 
 ```text
-09:00:00  Xác thực thất bại, chưa chạm ngưỡng
-09:00:05  Xác thực thất bại, chạm ngưỡng → bắt đầu khóa L1
-09:00:10  Yêu cầu bị từ chối vì đang khóa L1
-09:00:20  Yêu cầu bị từ chối vì đang khóa L1
-09:15:05  Khóa L1 hết hiệu lực
-09:30:00  Một chuỗi thất bại mới chạm ngưỡng → bắt đầu khóa L2
+09:00:00  Authentication failed, threshold not reached
+09:00:05  Authentication failed, threshold reached → lockout L1 starts
+09:00:10  Request rejected due to active lockout L1
+09:00:20  Request rejected due to active lockout L1
+09:15:05  Lockout L1 expires
+09:30:00  New failure streak reaches threshold → lockout L2 starts
 ```
 
-Chuỗi trên có hai đợt khóa, một tài khoản bị ảnh hưởng và hai yêu cầu bị từ chối vì khóa đang có hiệu lực. Ba đại lượng đó phục vụ ba câu hỏi khác nhau.
+The sequence above has two lockout episodes, one affected account, and two requests rejected because a lockout was active. Those three quantities answer three different questions.
 
-Trong hệ thống nhiều node, nơi thay đổi trạng thái tài khoản nên phát sự kiện bắt đầu khóa sau khi cập nhật trạng thái thành công. Nếu mỗi node tự suy ra sự kiện từ mã lỗi đăng nhập, cùng một đợt khóa có thể bị đếm nhiều lần. Log được chuyển tiếp qua nhiều hệ thống cũng cần được khử trùng theo `event_id`; có thể dùng thêm `lockout_episode_id` để đối chiếu các sự kiện thuộc cùng đợt khóa.
+In a multi-node system, the component that changes account state should emit the lockout-onset event after successfully updating state. If each node independently infers the event from login error codes, the same lockout episode can be counted multiple times. Logs forwarded across multiple systems must also be deduplicated by `event_id`; a `lockout_episode_id` can also be used to correlate events belonging to the same lockout episode.
 
-### 2.2. Không gom mọi hình thức chặn truy cập vào lockout
+### 2.2. Do not lump every form of access block into lockout
 
-| Hiện tượng | Cách xử lý khi thiết kế chỉ số |
+| Phenomenon | How to handle in metric design |
 |---|---|
-| Tài khoản bị khóa vì chạm ngưỡng xác thực thất bại | Tính vào chỉ số khóa do thất bại xác thực |
-| Một phương tiện xác thực bị vô hiệu hóa nhưng tài khoản còn cách đăng nhập khác | Ghi nhận riêng theo phạm vi authenticator; không mặc định là khóa toàn tài khoản |
-| IP hoặc thiết bị bị giới hạn tốc độ | Theo dõi throttling riêng; chưa đủ để kết luận tài khoản bị khóa |
-| Nhân viên nghỉ việc và tài khoản bị disable | Theo dõi sự kiện vòng đời danh tính riêng |
-| Quản trị viên khóa tài khoản khi xử lý sự cố | Phân loại khóa hành chính hoặc khóa do ứng phó sự cố |
-| Đăng nhập thất bại vì mật khẩu sai, tài khoản vẫn được thử tiếp | Tính vào thất bại xác thực, chưa tính là lockout |
-| Ứng dụng trả lỗi nhưng không biết trạng thái tại IdP | Đánh dấu nguyên nhân chưa xác định; không tự suy thành lockout |
+| Account locked for hitting failed authentication threshold | Count in failed-authentication lockout metrics |
+| One authenticator disabled while the account still has other sign-in methods | Record separately by authenticator scope; do not default to whole-account lockout |
+| IP or device rate-limited | Track throttling separately; insufficient to conclude account is locked |
+| Employee offboarded and account disabled | Track identity lifecycle events separately |
+| Administrator locks account during incident response | Classify as administrative or incident-response lockout |
+| Login fails due to wrong password while account can still retry | Count as authentication failure, not yet lockout |
+| Application returns an error without knowing state at the IdP | Mark cause unknown; do not infer lockout |
 
-Đặc biệt trong SSO, ứng dụng phụ thuộc có thể chỉ nhận lỗi chung. Nguồn quan sát trạng thái khóa thường phải đến từ IdP hoặc directory có thẩm quyền, thay vì suy đoán từ HTTP 401 ở ứng dụng.
+Especially in SSO, relying applications may receive only a generic error. The observation source for lockout state usually must come from the authoritative IdP or directory rather than guessing from HTTP 401 at the application.
 
-## 3. Chọn công thức và mẫu số
+## 3. Choosing formulas and denominators
 
-### 3.1. Tỷ lệ tài khoản bị khóa mới
+### 3.1. New account lockout rate
 
-Với cửa sổ thời gian `W`, xác định:
+For time window `W`, define:
 
-- `A(W)`: tập tài khoản đã xác định được danh tính, thuộc phạm vi chính sách đang đo và có ít nhất một lần thử xác thực trong `W`.
-- `L(W)`: tập tài khoản thuộc `A(W)` có ít nhất một sự kiện bắt đầu khóa đúng loại cần đo trong `W`.
+- `A(W)`: set of identified accounts, within the measured policy scope, having at least one authentication attempt during `W`.
+- `L(W)`: set of accounts in `A(W)` having at least one lockout-onset event of the measured type during `W`.
 
 ```text
-Tỷ lệ tài khoản bị khóa mới (%) = |L(W)| / |A(W)| × 100
+New account lockout rate (%) = |L(W)| / |A(W)| × 100
 ```
 
-Mỗi tài khoản chỉ được tính một lần trong mỗi tập, bất kể có bao nhiêu lần đăng nhập hay đợt khóa. Nếu tài khoản chỉ bị khóa từ trước cửa sổ và không phát sinh đợt khóa mới, nó không thuộc `L(W)`. Nếu tài khoản đó có thử xác thực trong cửa sổ thì vẫn có thể thuộc `A(W)`, theo định nghĩa trên.
+Each account is counted only once in each set, regardless of how many logins or lockout episodes occurred. If an account was already locked prior to the window and did not incur a new lockout onset, it does not belong in `L(W)`. If that account attempted authentication during the window, it may still belong in `A(W)` per the definition above.
 
-Phạm vi cần thống nhất giữa tử số và mẫu số: cùng tenant, môi trường, nhóm tài khoản, phương thức xác thực và loại chính sách. Chẳng hạn, khi đo khóa do thử mật khẩu của người dùng, không đưa các lượt làm mới token của workload vào mẫu số.
+Scope must align between numerator and denominator: same tenant, environment, account group, authentication method, and policy type. For instance, when measuring lockouts from human password attempts, do not include workload token refreshes in the denominator.
 
-Tên người dùng không tồn tại không phải một tài khoản đã xác định. Cần theo dõi các lần thử đó bằng chỉ số riêng về danh tính không xác định hoặc dò tìm tài khoản. Đưa hàng triệu username giả vào mẫu số sẽ làm tỷ lệ khóa trông thấp hơn mà không phản ánh khả năng truy cập của người dùng thật.
+Non-existent usernames are not identified accounts. Track those attempts with a separate metric for unknown identities or account enumeration. Putting millions of bogus usernames into the denominator will make the lockout rate look lower without reflecting real user accessibility.
 
-Nếu `|A(W)| = 0`, tỷ lệ là không xác định và nên hiển thị `N/A`. Không biến trường hợp không có hoạt động hoặc mất dữ liệu thành một kết quả 0% có vẻ bình thường.
+If `|A(W)| = 0`, the rate is undefined and should display `N/A`. Do not turn inactivity or missing data into a seemingly normal 0% result.
 
-### 3.2. Các chỉ số bổ trợ
+### 3.2. Supporting metrics
 
-| Chỉ số | Công thức hoặc ý nghĩa | Câu hỏi trả lời |
+| Metric | Formula or meaning | Question answered |
 |---|---|---|
-| Tỷ lệ tài khoản bị khóa mới | Tài khoản bị khóa mới duy nhất / tài khoản có thử xác thực duy nhất | Phạm vi người dùng bị ảnh hưởng lớn đến đâu? |
-| Số đợt khóa trên 1.000 lần thử xác thực | Số sự kiện bắt đầu khóa / số lần thử xác thực × 1.000 | Khóa xuất hiện dày đến đâu so với lưu lượng? |
-| Tỷ lệ yêu cầu bị từ chối do đang khóa | Số lần thử bị từ chối vì khóa có hiệu lực / tổng số lần thử xác thực × 100 | Khóa đang cản trở bao nhiêu lưu lượng? |
-| Số tài khoản đang khóa | Số tài khoản ở trạng thái khóa tại thời điểm quan sát | Hiện còn bao nhiêu tài khoản chịu ảnh hưởng? |
-| Tỷ lệ tài khoản bị khóa lặp lại | Tài khoản có từ hai đợt khóa / tài khoản có ít nhất một đợt khóa trong cửa sổ | Có nhóm tài khoản chưa được xử lý nguyên nhân gốc không? |
-| Thời gian bị khóa | Khoảng từ lúc khóa bắt đầu đến khi khóa được gỡ hoặc hết hạn | Người dùng bị cản trở trong bao lâu? |
+| New account lockout rate | Unique newly locked accounts / unique accounts attempting auth | How wide is the user impact? |
+| Lockout episodes per 1,000 auth attempts | Lockout-onset events / auth attempts × 1,000 | How frequent are lockouts relative to traffic? |
+| Requests rejected due to active lockout (%) | Attempts rejected due to active lockout / total auth attempts × 100 | How much traffic is lockout blocking? |
+| Currently locked accounts | Number of accounts in locked state at observation time | How many accounts remain affected right now? |
+| Repeat lockout account ratio | Accounts with >= 2 episodes / accounts with >= 1 episode in window | Is there a group of accounts whose root cause remains unresolved? |
+| Lockout duration | Interval from lockout start to unlock or expiration | How long are users blocked? |
 
-Đối với thời gian bị khóa, các đợt chưa kết thúc phải được thể hiện riêng bằng số lượng và tuổi khóa hiện tại. Nếu chỉ tính trung vị hoặc percentile của các đợt đã mở khóa, dashboard có thể bỏ qua những tài khoản đang mắc kẹt lâu nhất.
+For lockout duration, unfinished episodes must be shown separately by count and current lockout age. Reporting only the median or percentiles of unlocked episodes can miss the accounts stuck longest.
 
-### 3.3. Ví dụ tính toán
+### 3.3. Calculation example
 
-Trong một giờ, hệ thống ghi nhận các số liệu giả định sau, cùng thuộc nhóm tài khoản người dùng xác thực bằng mật khẩu:
+In one hour, the system records the following hypothetical figures, all within the password-authenticated human user group:
 
-| Đại lượng | Giá trị |
+| Quantity | Value |
 |---|---:|
-| Tổng lần thử xác thực | 6.000 |
-| Tài khoản có thử xác thực duy nhất | 1.000 |
-| Sự kiện bắt đầu khóa đã khử trùng | 18 |
-| Tài khoản bị khóa mới duy nhất | 12 |
-| Lần thử bị từ chối vì tài khoản đang khóa | 240 |
+| Total authentication attempts | 6,000 |
+| Unique accounts attempting auth | 1,000 |
+| Deduplicated lockout-onset events | 18 |
+| Unique newly locked accounts | 12 |
+| Attempts rejected due to active lockout | 240 |
 
-Kết quả:
+Results:
 
 ```text
-Tỷ lệ tài khoản bị khóa mới = 12 / 1.000 × 100 = 1,2%
-Số đợt khóa trên 1.000 lần thử = 18 / 6.000 × 1.000 = 3
-Tỷ lệ yêu cầu bị từ chối do khóa = 240 / 6.000 × 100 = 4%
+New account lockout rate = 12 / 1,000 × 100 = 1.2%
+Lockout episodes per 1,000 attempts = 18 / 6,000 × 1,000 = 3
+Lockout-rejected request rate = 240 / 6,000 × 100 = 4%
 ```
 
-Không thể dùng 18 đợt khóa để kết luận 18 người dùng bị ảnh hưởng. Cũng không thể từ 240 lượt từ chối suy ra 240 tài khoản bị khóa. Sự khác biệt giữa số sự kiện, số yêu cầu và số tài khoản là phần cốt lõi của việc đọc chỉ số này.
+One cannot use 18 lockout episodes to conclude 18 users were affected. Nor can one infer 240 locked accounts from 240 rejections. The distinction between events, requests, and accounts is core to reading this metric.
 
-Khi tổng hợp từ giờ lên ngày, phải tính lại tập tài khoản duy nhất cho cả ngày. Một tài khoản xuất hiện ở nhiều giờ vẫn chỉ là một tài khoản trong thống kê ngày. Không cộng số unique của các giờ hoặc lấy trung bình các phần trăm theo giờ để thay thế kết quả đó.
+When aggregating from hourly to daily, recompute the unique account sets for the whole day. An account appearing in multiple hours is still one account in the daily statistic. Do not sum hourly unique counts or average hourly percentages as a substitute.
 
-## 4. Thu thập dữ liệu đủ để giải thích biến động
+## 4. Collecting sufficient data to explain fluctuations
 
-### 4.1. Sự kiện minh họa
+### 4.1. Illustrative event
 
 ```json
 {
@@ -124,94 +124,94 @@ Khi tổng hợp từ giờ lên ngày, phải tính lại tập tài khoản du
 }
 ```
 
-Đây là schema ví dụ, không phải tên field bắt buộc của một sản phẩm IAM. `subject_key` cần ổn định trong phạm vi cần đối chiếu nhưng không nhất thiết là email hay username có thể đọc trực tiếp. Khóa định danh nên được xét cùng `tenant_id` để tránh trộn hai tài khoản thuộc hai tenant.
+This is an example schema, not mandatory field names for an IAM product. `subject_key` should be stable within the scope needed for correlation without necessarily being a directly readable email or username. Identifier keys should be scoped with `tenant_id` to avoid mixing two accounts across two tenants.
 
-Không ghi mật khẩu, OTP, access token, refresh token hoặc cookie phiên vào sự kiện. Các thông tin có thể nhận diện người dùng, IP và thiết bị cần được giới hạn truy cập, thời gian lưu và mục đích sử dụng. Định danh giả vẫn có thể liên kết hành vi, vì vậy không được xem là dữ liệu vô danh tuyệt đối.
+Do not log passwords, OTPs, access tokens, refresh tokens, or session cookies in events. User-identifying information, IPs, and device data must be restricted in access, retention, and purpose. Pseudonymous identifiers can still link behaviors, so they must not be treated as completely anonymous data.
 
-### 4.2. Luồng tính toán
-
-```text
-Sự kiện từ IdP / directory và sự kiện thử xác thực
-    → chuẩn hóa thời gian, loại sự kiện và phạm vi khóa
-    → khử trùng các bản sao sự kiện
-    → xác định tập tài khoản đủ điều kiện trong cửa sổ
-    → đếm tài khoản duy nhất và số đợt khóa
-    → xuất dashboard tổng hợp, giữ log chi tiết để điều tra
-```
-
-Cần dùng thời điểm sự kiện xảy ra để phân cửa sổ, đồng thời theo dõi độ trễ đến hệ thống thu thập. Một lô log cũ đến cùng lúc có thể tạo đỉnh giả nếu toàn bộ được gom theo thời điểm tiếp nhận. Dashboard nên thể hiện khi số liệu còn tạm tính do dữ liệu đến muộn.
-
-Nếu có sự kiện khóa mà không tìm thấy tài khoản tương ứng trong tập thử xác thực của cùng cửa sổ, cần kiểm tra khác biệt nguồn log, ranh giới thời gian hoặc phạm vi định nghĩa. Không âm thầm bỏ qua chúng để tỷ lệ trông hợp lệ. Có thể báo riêng số sự kiện khóa ngoài cohort để phát hiện vấn đề chất lượng dữ liệu.
-
-Các metric tổng hợp nên dùng chiều phân loại có số lượng giá trị được kiểm soát, như môi trường, phương thức xác thực, loại client hoặc phiên bản chính sách. Không đặt `subject_key`, email, IP hay `event_id` thành label cho từng time series. Việc đếm tài khoản duy nhất nên thực hiện ở tầng xử lý sự kiện hoặc kho phân tích, rồi xuất kết quả tổng hợp.
-
-## 5. Thiết kế dashboard và cảnh báo
-
-### 5.1. Các góc nhìn cần đặt cạnh nhau
-
-Một dashboard hữu ích nên thể hiện tỷ lệ khóa mới cùng số tài khoản bị khóa, mẫu số, số đợt khóa và số tài khoản còn đang khóa. Bên cạnh đó, đặt tỷ lệ xác thực thất bại, xác thực thành công, yêu cầu bị từ chối vì khóa và mức độ đầy đủ của log.
-
-Nên có khả năng phân tách theo IdP, môi trường, loại tài khoản, nhóm client, phương thức xác thực và phiên bản chính sách. Nếu hệ thống có nhiều tenant, việc hiển thị dữ liệu theo tenant phải theo đúng quyền của người xem; dashboard tổng không được trở thành kênh lộ hoạt động của tenant khác.
-
-Không nên gộp người dùng, tài khoản quản trị và danh tính workload vào một đường duy nhất. Khóa một tài khoản quản trị khẩn cấp có ý nghĩa vận hành khác với một người dùng nhập sai mật khẩu; khóa một tài khoản dịch vụ dùng chung có thể làm gián đoạn nhiều tác vụ dù chỉ tăng số tài khoản bị ảnh hưởng thêm một đơn vị.
-
-### 5.2. Kết hợp tỷ lệ với số lượng và thời gian
-
-Không có một ngưỡng tỷ lệ đúng cho mọi hệ thống. Cần xây baseline theo lưu lượng, thời điểm trong ngày, nhóm người dùng và chính sách thực tế. Ví dụ dưới đây chỉ minh họa cấu trúc một điều kiện cảnh báo:
+### 4.2. Computation pipeline
 
 ```text
-Cửa sổ trượt: 15 phút
-Điều kiện tỷ lệ: tài khoản bị khóa mới / tài khoản có thử xác thực > 2%
-Điều kiện số lượng: có ít nhất 20 tài khoản bị khóa mới
-Điều kiện duy trì: điều kiện trên tồn tại liên tục 10 phút
-Điều kiện dữ liệu: nguồn sự kiện và mẫu số được xác nhận còn hoạt động
+Events from IdP / directory and auth-attempt events
+    → normalize timestamp, event type, and lock scope
+    → deduplicate duplicate event copies
+    → determine eligible account set in window
+    → count unique accounts and lockout episodes
+    → export aggregate dashboard, retain detailed logs for investigation
 ```
 
-Ngưỡng số lượng hạn chế cảnh báo do một nhóm rất nhỏ: một tài khoản bị khóa trong hai tài khoản hoạt động tạo tỷ lệ 50%, nhưng mức độ ảnh hưởng khác với 500 tài khoản bị khóa trong 10.000 tài khoản. Đối với danh tính đặc quyền hoặc tài khoản quan trọng, cần có cảnh báo riêng phù hợp với tác động, không bắt buộc chờ ngưỡng 20 tài khoản của ví dụ.
+Use occurrence time to bucket windows while monitoring ingestion latency. A batch of old logs arriving together can create fake spikes if all are grouped by ingestion time. Dashboards should indicate when figures are provisional due to late-arriving data.
 
-Mất log là một tình trạng cần cảnh báo độc lập. Không nên để điều kiện chất lượng dữ liệu làm một dashboard im lặng hoặc hiển thị 0% khi thực tế không còn quan sát được hệ thống.
+If a lockout event has no matching account in the authentication-attempt set for the same window, check for log-source differences, window boundaries, or scope definitions. Do not silently drop them to make the ratio look valid. Out-of-cohort lockout events can be reported separately to surface data-quality issues.
 
-## 6. Đọc tín hiệu và xử lý nguyên nhân
+Aggregate metrics should use classification dimensions with bounded value sets, such as environment, authentication method, client class, or policy version. Do not put `subject_key`, email, IP, or `event_id` as labels on time series. Unique-account counting should happen in event processing or an analytical store, exporting only aggregated results.
 
-| Mẫu quan sát | Giả thuyết cần kiểm tra | Bằng chứng tiếp theo |
+## 5. Designing dashboards and alerts
+
+### 5.1. Perspectives to place side by side
+
+A useful dashboard should show new lockout rate alongside locked account count, denominator, lockout episodes, and currently locked accounts. Beside them, place authentication failure rate, authentication success rate, lockout-rejected requests, and log completeness.
+
+It should be possible to slice by IdP, environment, account type, client group, authentication method, and policy version. In multi-tenant systems, per-tenant views must follow viewer permissions; an aggregate dashboard must not leak another tenant's activity.
+
+Do not merge human users, administrative accounts, and workload identities into a single line. Locking an emergency admin account carries different operational meaning than a regular user mistyping a password; locking a shared service account can disrupt many jobs while increasing the affected account count by only one.
+
+### 5.2. Combining rate, count, and duration
+
+No single percentage threshold fits every system. Build baselines by traffic, time of day, user group, and active policy. The example below only illustrates the structure of an alert condition:
+
+```text
+Sliding window: 15 minutes
+Rate condition: newly locked accounts / accounts attempting auth > 2%
+Count condition: at least 20 newly locked accounts
+Persistence condition: condition holds continuously for 10 minutes
+Data condition: event source and denominator confirmed active
+```
+
+The count threshold suppresses alerts from tiny groups: one locked account out of two active accounts produces a 50% rate, but its impact differs from 500 locked accounts out of 10,000. For privileged identities or critical accounts, maintain separate alerts tailored to impact rather than waiting for the example's 20-account threshold.
+
+Log loss is a condition requiring an independent alert. Do not let a data-quality condition silence a dashboard or display 0% when the system is actually no longer observable.
+
+## 6. Reading signals and addressing root causes
+
+| Observed pattern | Hypothesis to check | Further evidence |
 |---|---|---|
-| Nhiều tài khoản bị khóa gần nhau, nhiều thất bại liên tiếp | Đoán mật khẩu, credential stuffing hoặc lỗi client diện rộng | Phân bố nguồn, loại client, danh tính mục tiêu, mẫu thất bại và log chính sách |
-| Một vài tài khoản có rất nhiều đợt khóa lặp lại | Credential cũ trong ứng dụng hoặc tác vụ định kỳ | Chu kỳ lỗi, thời điểm đổi mật khẩu, cấu hình ứng dụng và chủ sở hữu tài khoản |
-| Khóa tăng ngay sau triển khai chính sách | Ngưỡng mới hoặc lỗi cấu hình làm tăng khóa | Phiên bản chính sách, thời điểm triển khai, nhóm bị ảnh hưởng |
-| Tỷ lệ tăng nhưng số tài khoản bị khóa gần như không đổi | Mẫu số giảm, lưu lượng thay đổi hoặc thiếu log | Số tài khoản hoạt động tuyệt đối, độ đầy đủ của nguồn sự kiện |
-| Tỷ lệ giảm nhưng thất bại xác thực vẫn cao | Chính sách thay đổi, log khóa bị thiếu hoặc tấn công tránh ngưỡng | Cấu hình khóa, pipeline log và phân bố thất bại theo tài khoản |
+| Many accounts locked close together, consecutive failures | Password guessing, credential stuffing, or widespread client bug | Source distribution, client type, target identities, failure pattern, and policy logs |
+| A few accounts with many repeated lockouts | Stale credentials in an app or scheduled job | Error periodicity, password change time, app configuration, and account owner |
+| Lockouts rise right after policy deployment | New threshold or misconfiguration increasing lockouts | Policy version, deployment time, affected group |
+| Rate rises while locked account count is nearly flat | Shrinking denominator, traffic shift, or missing logs | Absolute active accounts, event source completeness |
+| Rate drops while authentication failures stay high | Policy changed, lockout logs missing, or threshold-evading attack | Lockout config, log pipeline, and per-account failure distribution |
 
-Các hàng trên là giả thuyết điều tra, không phải quy tắc kết luận tấn công. Một địa chỉ IP có thể đại diện nhiều người dùng qua NAT; một tác nhân tấn công cũng có thể dùng nhiều IP. Thông tin nguồn chỉ là một phần của bằng chứng.
+These rows are investigative hypotheses, not rules for declaring an attack. One IP address can represent many users behind NAT; one attacker can also use many IPs. Source information is only one piece of evidence.
 
-Một trình tự xử lý thực tế:
+A practical handling sequence:
 
-1. Xác nhận chỉ số tăng thật: kiểm tra khử trùng, độ trễ log, mẫu số và thay đổi schema.
-2. Xác định tác động: tài khoản mới bị khóa, tài khoản còn khóa, nhóm đặc quyền và dịch vụ phụ thuộc.
-3. Đối chiếu các thay đổi gần nhất: chính sách khóa, password rotation, triển khai client hoặc thay đổi IdP.
-4. Điều tra theo tài khoản và nguồn sự kiện trong công cụ có quyền truy cập phù hợp; liên hệ chủ sở hữu khi cần.
-5. Áp dụng biện pháp theo nguyên nhân và quy trình đã phê duyệt: sửa credential cũ, xử lý client lỗi, hạn chế nguồn có bằng chứng lạm dụng hoặc khôi phục cấu hình sai.
-6. Theo dõi sau xử lý: tỷ lệ khóa mới, số khóa lặp lại, thời gian khôi phục và khả năng đăng nhập của người dùng hợp lệ.
+1. Verify the spike is real: check deduplication, log latency, denominator, and schema changes.
+2. Assess impact: newly locked accounts, still-locked accounts, privileged groups, and dependent services.
+3. Correlate recent changes: lockout policy, password rotation, client deployments, or IdP changes.
+4. Investigate by account and event source in tools with appropriate access; contact owners when needed.
+5. Apply cause-specific remediation under approved procedures: fix stale credentials, address buggy clients, restrict sources with evidence of abuse, or revert bad config.
+6. Monitor post-remediation: new lockout rate, repeat lockouts, recovery time, and valid user sign-ins.
 
-Không tự động mở khóa hàng loạt chỉ vì tỷ lệ vượt ngưỡng. Nếu nguyên nhân là tấn công còn diễn ra, thao tác đó có thể tạo lại cơ hội thử credential và làm tài khoản tiếp tục bị khóa. Ngược lại, hạ độ nhạy của chính sách chỉ để làm đẹp dashboard cũng không giải quyết nguyên nhân.
+Do not automatically bulk-unlock accounts just because a rate crossed a threshold. If the cause is an ongoing attack, doing so can reopen credential-guessing opportunities and cause accounts to lock again. Conversely, lowering policy sensitivity just to make the dashboard look better does not address the root cause.
 
-OWASP lưu ý cơ chế khóa có thể bị lợi dụng để gây từ chối dịch vụ cho người dùng và việc thiết kế cần cân bằng bảo vệ với khả năng sử dụng. Khi điều tra, cần xem cả tác động của chính cơ chế khóa, thay vì mặc định mọi đợt khóa đều là kết quả tốt. [OWASP Authentication Cheat Sheet — Account Lockout](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html#account-lockout).
+OWASP notes that lockout mechanisms can be abused to cause denial of service to users and that design needs to balance protection with usability. When investigating, examine the impact of the lockout mechanism itself rather than assuming every lockout is a good outcome. [OWASP Authentication Cheat Sheet — Account Lockout](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html#account-lockout).
 
-Rate limiting và khóa toàn tài khoản cũng không phải cùng một cơ chế. Khi tham chiếu hướng dẫn xác thực, cần đọc đúng phạm vi: ví dụ NIST SP 800-63B-4 mô tả giới hạn các lần thử thất bại đối với một authenticator trên một tài khoản, không đưa ra công thức chung cho dashboard account lockout rate. Không suy một giới hạn thử xác thực thành ngưỡng phần trăm cảnh báo. [NIST SP 800-63B-4 — Rate Limiting](https://pages.nist.gov/800-63-4/sp800-63b.html#rate-limiting).
+Rate limiting and whole-account lockout are also not the same mechanism. When referencing authentication guidance, read the scope carefully: for example, NIST SP 800-63B-4 describes limiting failed attempts for an authenticator on an account, without providing a universal formula for an account lockout rate dashboard. Do not extrapolate an authentication attempt limit into a percentage alert threshold. [NIST SP 800-63B-4 — Rate Limiting](https://pages.nist.gov/800-63-4/sp800-63b.html#rate-limiting).
 
-## 7. Tự kiểm tra cách hiểu
+## 7. Self-check questions
 
-**Có 50 sự kiện khóa và 10.000 lần thử xác thực. Tỷ lệ người dùng bị khóa có phải 0,5% không?**
+**There are 50 lockout events and 10,000 authentication attempts. Is the locked-user rate 0.5%?**
 
-Chưa đủ dữ liệu. Phép chia đó so sánh số sự kiện với số lần thử, không phải số tài khoản duy nhất với số tài khoản hoạt động duy nhất. Muốn biết tỷ lệ tài khoản bị ảnh hưởng phải xác định hai tập tài khoản tương ứng.
+Insufficient data. That division compares event counts to attempt counts, not unique accounts to unique active accounts. To know the proportion of affected accounts, you must define the two corresponding account sets.
 
-**Một tài khoản bị khóa từ hôm qua, hôm nay gửi 100 yêu cầu và tất cả đều bị từ chối. Hôm nay có 100 đợt khóa mới không?**
+**An account was locked yesterday, sends 100 requests today, and all are rejected. Were there 100 new lockout episodes today?**
 
-Không. Đây là 100 lượt từ chối do khóa đang có hiệu lực. Nếu không có chuyển trạng thái sang khóa mới trong hôm nay, tài khoản không nằm trong tử số khóa mới của ngày hôm nay; nó vẫn xuất hiện trong thống kê tài khoản đang khóa và có thể trong mẫu số tài khoản có thử xác thực.
+No. Those are 100 rejections due to an active lockout. If there was no new transition into a locked state today, the account is not in today's new-lockout numerator; it still appears in currently locked account stats and may appear in the denominator of accounts attempting authentication.
 
-**Tỷ lệ khóa mới bằng 0% có chứng minh hệ thống không bị tấn công không?**
+**Does a 0% new lockout rate prove the system is not under attack?**
 
-Không. Tác nhân có thể thử ít lần trên mỗi tài khoản, dùng credential đúng hoặc tấn công qua đường khác. Trước khi diễn giải 0%, cũng cần xác nhận mẫu số có hoạt động và nguồn log khóa đầy đủ.
+No. Actors may make few attempts per account, use valid credentials, or attack via another path. Before interpreting 0%, also verify that the denominator has activity and the lockout log source is complete.
 
-**Điều gì khiến account lockout rate trở thành một chỉ số có thể hành động?**
+**What makes account lockout rate an actionable metric?**
 
-Một định nghĩa nhất quán về phạm vi khóa, sự kiện bắt đầu khóa và mẫu số; dữ liệu được khử trùng; khả năng phân tách nhóm bị ảnh hưởng; cùng quy trình đối chiếu tấn công, lỗi ứng dụng và thay đổi chính sách. Khi các yếu tố đó rõ ràng, chỉ số giúp đội IAM bảo vệ tài khoản đồng thời khôi phục quyền truy cập hợp lệ có căn cứ.
+A consistent definition of lock scope, lockout-onset events, and denominator; deduplicated data; the ability to slice affected groups; and a workflow to correlate attacks, application bugs, and policy changes. When those elements are clear, the metric helps IAM teams protect accounts while restoring legitimate access on solid evidence.

@@ -1,37 +1,37 @@
-# Audit rejected input: ghi nhận dữ liệu bị từ chối mà không tạo thêm log hoặc CSV injection
+# Audit rejected input: recording rejected data without introducing log or CSV injection
 
-Trong một hệ thống phần mềm, dữ liệu đầu vào có thể bị từ chối vì sai kiểu, vượt giới hạn, không đúng schema, không đủ quyền, không đạt chính sách import hoặc có dấu hiệu lạm dụng. Những quyết định **từ chối** là nguồn thông tin quan trọng để debug, phát hiện tấn công, xác định vấn đề tích hợp và điều tra sự cố. Nhưng nếu ứng dụng ghi nguyên nội dung bị từ chối vào log, email cảnh báo, bảng điều khiển hoặc CSV báo cáo, nó có thể vô tình biến dữ liệu nguy hiểm thành **cú pháp của một ngôn ngữ mới**.
+In a software system, input can be rejected due to invalid types, exceeded bounds, schema mismatches, insufficient permissions, import policy violations, or suspected abuse. **Rejection** decisions are vital signals for debugging, detecting attacks, diagnosing integration bugs, and investigating incidents. Yet if an application writes raw rejected contents straight into logs, alert emails, dashboards, or CSV reports, it can inadvertently turn dangerous data into **syntax of a new language**.
 
-**Audit rejected input** là thiết kế và triển khai **bản ghi kiểm toán có cấu trúc về quyết định từ chối**, sao cho hệ thống lưu được luồng nào bị từ chối, tại đâu, theo chính sách nào và vì lý do gì, **mà không để payload không tin cậy điều khiển cấu trúc log, danh tính sự kiện, bảng tính hoặc công cụ phân tích**. Chủ đề này thuộc chương **Log và CSV injection** của module **SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION**. Nó vận dụng nguyên tắc chung khi phòng SQL/NoSQL, OS command, LDAP, XPath, template, XSS và prompt injection: dữ liệu chưa tin cậy không được tự trở thành lệnh, truy vấn hoặc cú pháp thực thi.
+**Audit rejected input** is the design and implementation of **structured audit records for rejection decisions**, enabling the system to capture which flow was rejected, where, under which policy, and why, **without letting untrusted payloads control log structure, event identity, spreadsheets, or analysis tools**. This topic belongs to the **Log and CSV injection** chapter of module **SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION**. It applies the shared principle behind preventing SQL/NoSQL, OS command, LDAP, XPath, template, XSS, and prompt injection: untrusted data must never become commands, queries, or executable syntax.
 
-Một payload bị từ chối tại HTTP endpoint **không tự trở thành an toàn khi được đưa vào log**. Nếu trường đó chứa ký tự xuống dòng, nó có thể gây **log forging** trong log dạng text. Nếu được xuất thành CSV và phần mềm bảng tính diễn giải cell bắt đầu bằng công thức, nó có thể tạo **CSV/formula injection**. Nếu log viewer đưa trường vào HTML parser qua innerHTML, nó có thể trở thành **DOM XSS**. Mỗi điểm tiêu thụ dữ liệu là một trust boundary riêng.
+A payload rejected at an HTTP endpoint **does not become safe when handed to a logger**. If that field contains newline characters, it can cause **log forging** in text logs. If exported to CSV and a spreadsheet app evaluates formula-prefixed cells, it can trigger **CSV/formula injection**. If a log viewer passes the field to an HTML parser via `innerHTML`, it can become **DOM XSS**. Every data-consumption point is an independent trust boundary.
 
-> **Nguyên tắc cốt lõi:** Audit **quyết định và metadata đáng tin**, không mặc định audit toàn bộ payload. Dùng event type/reason code/schema do server sở hữu, chỉ ghi field tối thiểu, giới hạn kiểu/kích thước, redact dữ liệu nhạy cảm, serialize an toàn và encode theo sink downstream.
+> **Core principle:** Audit **trusted decisions and metadata**, rather than blindly auditing entire payloads. Use server-owned event types, reason codes, and schemas; record minimal fields; bound types and sizes; redact sensitive data; serialize safely; and encode for downstream sinks.
 
-Những ví dụ bên dưới sử dụng dữ liệu giả và canary vô hại, dành cho fixture/unit test hoặc ứng dụng được cấp phép. Không cần thử nghiệm trên hệ thống bên thứ ba.
+The examples below use synthetic data and benign canaries meant for fixtures, unit tests, or authorized applications. There is no need to probe third-party systems.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Giải thích vì sao **rejected input vẫn là untrusted input**, kể cả sau khi validation, WAF hoặc parser từ chối.
-- Xác định quyết định từ chối cần audit và những lỗi chỉ nên ghi telemetry tổng hợp.
-- Phân biệt **audit event**, **application log**, **security alert** và **raw forensic evidence**.
-- Thiết kế sự kiện **input.rejected** với schema cố định, reason code allowlist, provenance, outcome và policy version.
-- Tránh cho dữ liệu người dùng điều khiển **eventType**, **timestamp**, **level**, **principalId**, **tenantId** hoặc **decision**.
-- Quyết định có cần ghi trích đoạn value, độ dài, classification hoặc fingerprint không; bảo vệ PII, token và secret.
-- Ngăn CR/LF log forging, ký tự điều khiển, ANSI escape và schema collision ở log sink.
-- Giải thích vì sao **CSV quoting không đồng nghĩa ngăn spreadsheet formula execution**.
-- Thiết kế báo cáo audit an toàn qua JSON, CSV và XLSX, với chính sách theo consumer.
-- Viết Node.js/TypeScript, Python với event schema, structured logging và unit/integration tests.
-- Xử lý rejected-input flood, sampling, rate limit, durable audit và backpressure.
-- Kiểm thử record boundaries, event-field integrity, privacy, side effects và multi-tenant isolation.
+- Explain why **rejected input remains untrusted input**, even after validation, a WAF, or a parser rejects it.
+- Decide which rejection decisions require auditing versus aggregate telemetry.
+- Distinguish **audit event**, **application log**, **security alert**, and **raw forensic evidence**.
+- Design an **input.rejected** event with a fixed schema, allowlisted reason codes, provenance, outcome, and policy version.
+- Prevent user data from controlling **eventType**, **timestamp**, **level**, **principalId**, **tenantId**, or **decision**.
+- Decide when to record bounded value excerpts, lengths, classifications, or fingerprints while protecting PII, tokens, and secrets.
+- Prevent CR/LF log forging, control characters, ANSI escapes, and schema collisions at log sinks.
+- Explain why **CSV quoting does not prevent spreadsheet formula execution**.
+- Design safe audit reports across JSON, CSV, and XLSX with consumer-matched policies.
+- Implement Node.js/TypeScript and Python event schemas, structured logging, and unit/integration tests.
+- Handle rejected-input floods, sampling, rate limits, durable auditing, and backpressure.
+- Test record boundaries, event-field integrity, privacy, side effects, and multi-tenant isolation.
 
-## 2. Audit rejected input là gì?
+## 2. What is auditing rejected input?
 
-Giả sử API tạo đơn hàng yêu cầu **quantity** là số nguyên dương trong một khoảng đã công bố. Một request gửi string thay vì integer. Validator từ chối trước khi tạo đơn hàng.
+Suppose an order-creation API requires **quantity** to be a positive integer within a published range. A request sends a string instead of an integer. The validator rejects it before creating any order.
 
-Event phù hợp:
+Appropriate event:
 
 ~~~json
 {
@@ -51,80 +51,80 @@ Event phù hợp:
 }
 ~~~
 
-Đây là event **minh họa**, không phải dữ liệu thật. Không cần raw request body, password, access token hoặc chuỗi nhập sai; vẫn đủ để xác định endpoint, lý do từ chối, field và policy.
+This event is **illustrative**, not real data. It needs no raw request body, password, access token, or malformed input string; it still identifies the endpoint, rejection reason, field, and policy.
 
-### 2.1. Audit quyết định, không lưu nguyên request
+### 2.1. Audit the decision, not the full raw request
 
-Audit nên trả lời:
+An audit should answer:
 
-- **Điều gì xảy ra?** Input bị từ chối.
-- **Khi nào?** Thời gian do service/logger quyết định.
-- **Ở đâu?** Route, business action hoặc workflow stage.
-- **Tại sao?** Reason code được ứng dụng chọn.
-- **Kết quả?** Từ chối, có side effect hay không.
-- **Ai/nguồn nào?** Authenticated principal hoặc source classification theo provenance.
-- **Có liên quan request nào?** Server-generated correlation ID.
-- **Theo policy nào?** Schema/rule/policy version.
+- **What happened?** Input was rejected.
+- **When?** Time determined by the service/logger.
+- **Where?** Route, business action, or workflow stage.
+- **Why?** Application-chosen reason code.
+- **Outcome?** Denied, and whether any side effects occurred.
+- **Who/which source?** Authenticated principal or provenance-based source class.
+- **Which request?** Server-generated correlation ID.
+- **Under which policy?** Schema/rule/policy version.
 
-Không mặc định trả lời “payload nguyên văn là gì?” bằng cách ghi thẳng vào central audit. Raw payload có thể chứa secret, PII, hoặc những chuỗi được thiết kế để gây lỗi trong log viewer, report và downstream tools.
+Never default to answering "what was the verbatim payload?" by writing it straight into central audit logs. Raw payloads can contain secrets, PII, or strings crafted to break log viewers, reports, and downstream tools.
 
-### 2.2. Những nhóm rejection cần cân nhắc
+### 2.2. Rejection categories to consider
 
-| Nhóm | Ví dụ | Audit metadata chính |
+| Category | Example | Primary audit metadata |
 | --- | --- | --- |
-| **Schema validation** | Sai kiểu, thiếu field | Reason/field code, route, schema version |
-| **Range/length** | Số vượt ngưỡng, string quá dài | Threshold class, observed length an toàn |
-| **Enum/allowlist** | Operation ngoài tập công bố | Reason code, action |
-| **Authentication** | Thiếu/invalid credential | Auth mechanism class; không log credential |
-| **Authorization** | Không đủ quyền thao tác | Action, trusted identity, deny |
-| **Parser** | JSON/XML/CSV malformed | Parser stage/error category; không log raw |
-| **File upload** | Media/size ngoài policy | File byte count, category, policy |
-| **Rate/quota** | Quá nhiều requests/jobs | Quota ID, source class |
-| **WAF/security rule** | Gateway block request | Rule ID do gateway xác định |
-| **Business policy** | Trạng thái đơn không cho phép refund | Decision và business rule |
-| **CSV import** | Cell không phù hợp schema | Row index bounded, column code |
-| **Template/DSL** | Expression ngoài grammar | Grammar code và size/complexity |
-| **Header schema** | Correlation ID sai format | Header code, reason |
+| **Schema validation** | Wrong type, missing field | Reason/field code, route, schema version |
+| **Range/length** | Out-of-bounds number, oversized string | Threshold class, safe observed length |
+| **Enum/allowlist** | Operation outside published set | Reason code, action |
+| **Authentication** | Missing/invalid credential | Auth mechanism class; never log credentials |
+| **Authorization** | Insufficient privilege for action | Action, trusted identity, deny |
+| **Parser** | Malformed JSON/XML/CSV | Parser stage/error category; never log raw bytes |
+| **File upload** | Disallowed media type or size | File byte count, category, policy |
+| **Rate/quota** | Too many requests or jobs | Quota ID, source class |
+| **WAF/security rule** | Gateway blocks request | Gateway-defined rule ID |
+| **Business policy** | Order state disallows refund | Decision and business rule |
+| **CSV import** | Cell fails schema | Bounded row index, column code |
+| **Template/DSL** | Expression outside grammar | Grammar code and size/complexity |
+| **Header schema** | Malformed correlation ID | Header code, reason |
 
-Không phải mọi lỗi form đều cần audit vĩnh viễn. Tần suất, mục tiêu vận hành, rủi ro, pháp lý và retention quyết định có cần ghi full audit hay chỉ metrics.
+Not every form typo requires permanent auditing. Frequency, operational needs, risk, compliance, and retention determine whether full audit records or metrics alone are appropriate.
 
-### 2.3. Rejected không có nghĩa malicious
+### 2.3. Rejected does not mean malicious
 
-Một request có thể bị từ chối do client dùng schema cũ, người dùng gõ nhầm, payload bị cắt, tích hợp partner lỗi hoặc có hành vi lạm dụng thật.
+A request may be rejected because a client uses an old schema, a user mistyped, a payload truncated, a partner integration broke, or genuine abuse occurred.
 
-**input.rejected là một quan sát về decision, không tự kết luận người gửi là attacker.** Để kết luận cần correlation, mức độ nghiêm trọng và phân tích bối cảnh. Không đặt tên event như **attack_detected** nếu chỉ là lỗi type validation.
+**`input.rejected` is an observation about a decision, not an automatic conclusion that the sender is an attacker.** Concluding an attack requires correlation, severity assessment, and context analysis. Never name an event **`attack_detected`** for a simple type-validation failure.
 
-## 3. Trust boundary: rejection không làm sạch dữ liệu
+## 3. Trust boundary: rejection does not sanitize data
 
 ~~~mermaid
 flowchart TD
-    A["HTTP / partner / file / queue<br/>input không tin cậy"] --> B["Ingress, parser, schema,<br/>auth/policy/limits"]
-    B --> C{"Đầu vào hợp lệ?"}
-    C -->|"Có"| D["Business operation<br/>có authorization"]
-    C -->|"Không"| E["Rejection decision<br/>reason code từ trusted code"]
-    E --> F["Audit event builder<br/>schema cố định, fields tối thiểu"]
+    A["HTTP / partner / file / queue<br/>untrusted input"] --> B["Ingress, parser, schema,<br/>auth/policy/limits"]
+    B --> C{"Valid input?"}
+    C -->|"Yes"| D["Authorized business<br/>operation"]
+    C -->|"No"| E["Rejection decision<br/>reason code from trusted code"]
+    E --> F["Audit event builder<br/>fixed schema, minimal fields"]
     F --> G["Structured serializer<br/>redaction, quotas"]
     G --> H["Collector / SIEM / storage"]
-    H --> I["Dashboard, CSV, XLSX,<br/>email và terminal"]
-    X["Raw body/header/CSV cell:<br/>không trusted"] -.-> E
+    H --> I["Dashboard, CSV, XLSX,<br/>email, and terminal"]
+    X["Raw body/header/CSV cell:<br/>untrusted"] -.-> E
     X -.-> F
-    Y["Output encoding/policy<br/>theo sink cuối"] -.-> I
+    Y["Output encoding/policy<br/>per final sink"] -.-> I
 ~~~
 
-Một lỗi cơ bản:
+A classic mistake:
 
 ~~~javascript
-// KHÔNG AN TOÀN: payload bị từ chối đi vào log text.
+// UNSAFE: rejected payload enters text logs.
 logger.warn("Rejected request: " + rawRequestBody);
 ~~~
 
-Hành động nghiệp vụ có thể đã bị validation chặn, nhưng newline trong raw body vẫn có thể ảnh hưởng log; một chuỗi HTML có thể bị browser diễn giải trong viewer; một string giống công thức có thể được phần mềm bảng tính tính toán khi export.
+Business execution may have been blocked by validation, yet newlines in the raw body can still corrupt logs; HTML strings can be interpreted by browsers in viewers; formula-like strings can be evaluated by spreadsheet software on export.
 
-**Bảo vệ ở input validation không tự bảo vệ output logging.** Mọi trường chưa tin cậy cần được xử lý theo ngữ cảnh của mỗi downstream sink.
+**Input validation defenses do not automatically protect output logging.** Every untrusted field must be handled according to each downstream sink's context.
 
-### 3.1. Rejection trước và sau parser
+### 3.1. Rejection before and after parsing
 
-Một request đi qua:
+A request passes through:
 
 ~~~text
 Raw bytes
@@ -135,7 +135,7 @@ Raw bytes
   -> business policy
 ~~~
 
-Nếu XML bị cấm DTD hoặc JSON malformed, ứng dụng có thể chưa có object hợp lệ để lấy field. Event có thể chỉ ghi:
+If XML is rejected for a forbidden DTD or JSON is malformed, the app may have no valid object from which to extract fields. The event may record only:
 
 ~~~json
 {
@@ -146,11 +146,11 @@ Nếu XML bị cấm DTD hoặc JSON malformed, ứng dụng có thể chưa có
 }
 ~~~
 
-Không regex-search raw bytes để tự đoán field names rồi đưa vào authoritative audit. Với parser error, ghi **mã lỗi parser và bounded metadata**, không cố parse nửa vời bằng một parser khác ít bảo vệ hơn.
+Never regex-scan raw bytes to guess field names and feed them into authoritative audits. For parser errors, record **a parser error code and bounded metadata**, rather than half-parsing with a weaker fallback parser.
 
-### 3.2. Gateway, framework và service có enforcement points khác nhau
+### 3.2. Gateways, frameworks, and services have distinct enforcement points
 
-Một WAF/gateway có thể từ chối request trước khi backend nhìn thấy. Hãy phân biệt:
+A WAF or gateway may reject requests before the backend sees them. Distinguish:
 
 - **gateway_rejected**;
 - **framework_rejected**;
@@ -158,33 +158,33 @@ Một WAF/gateway có thể từ chối request trước khi backend nhìn thấ
 - **authorization_denied**;
 - **business_policy_denied**.
 
-Nếu kiến trúc cần audit gateway blocks, phải lấy telemetry từ enforcement point tương ứng, sau đó normalise khi ingest. Không giả mạo một decision do backend thực hiện nếu thực tế gateway đã chặn.
+When architecture requires auditing gateway blocks, pull telemetry from that enforcement point and normalize on ingest. Never fabricate a decision as backend-enforced if the gateway actually blocked it.
 
-## 4. Audit event khác debug log, alert và forensic evidence
+## 4. Audit events vs. debug logs, alerts, and forensic evidence
 
-| Loại | Mục tiêu | Nội dung thường cần |
+| Type | Goal | Typical required content |
 | --- | --- | --- |
-| **Audit event** | Truy vết hành động, quyết định, policy | Schema ổn định, outcome, actor, thời điểm |
-| **Application log** | Debug lỗi kỹ thuật | Correlation, error code, latency |
-| **Security signal/alert** | Phát hiện bất thường | Tổng hợp các event, threshold, bối cảnh |
-| **Metrics** | Đo xu hướng/tần suất | Counter/histogram với label ít cardinality |
-| **Forensic evidence** | Điều tra sâu theo ủy quyền | Artifact hạn chế, integrity, chain of custody |
+| **Audit event** | Trace actions, decisions, policies | Stable schema, outcome, actor, timestamp |
+| **Application log** | Debug technical failures | Correlation, error code, latency |
+| **Security signal/alert** | Detect anomalies | Aggregated events, thresholds, context |
+| **Metrics** | Measure trends/rates | Low-cardinality counters/histograms |
+| **Forensic evidence** | Deep authorized investigation | Restricted artifacts, integrity, chain of custody |
 
-Một policy gợi ý:
+Suggested policy:
 
-| Loại từ chối | Kênh ưu tiên | Lưu ý |
+| Rejection type | Preferred channel | Notes |
 | --- | --- | --- |
-| Form field ngoài range | Application metrics/log hạn chế | Không cần audit đầy đủ cho mỗi lần gõ sai |
-| Authorization denied với chức năng nhạy cảm | Security audit | Không log dữ liệu nhạy cảm của resource |
-| Upload vượt size | Security/operational metric | Rate-limit nguồn lặp |
-| CSV import không đúng cột | Integration audit | Record batch/row/column code |
-| WAF rule blocked | Gateway security telemetry | Normalise rule ID |
-| Business rule ngăn hoàn tiền | Business audit | Side effect phải được xác nhận chưa xảy ra |
-| Parser báo DTD forbidden | Parser policy event | Không lưu nguyên XML |
+| Form field out of range | Application metrics / limited logs | No full audit needed for every typo |
+| Authorization denied on sensitive action | Security audit | Never log sensitive resource contents |
+| Upload exceeds size | Security/operational metrics | Rate-limit repeat sources |
+| CSV import column mismatch | Integration audit | Record batch/row/column codes |
+| WAF rule blocked | Gateway security telemetry | Normalize rule ID |
+| Business rule blocks refund | Business audit | Confirm side effects did not occur |
+| Parser flags forbidden DTD | Parser policy event | Never store raw XML |
 
-**Không biến tất cả lỗi validation thành tấn công**, đồng thời không đánh mất các quyết định quyền/transaction cần audit.
+**Do not turn every validation error into an attack**, while still capturing permission and transaction decisions that demand auditing.
 
-## 5. Schema đề xuất cho input.rejected
+## 5. Proposed schema for `input.rejected`
 
 ~~~json
 {
@@ -210,59 +210,59 @@ Một policy gợi ý:
 }
 ~~~
 
-Các ID là placeholders minh họa. Không phải sản phẩm nào cũng cần ghi tất cả trường; luôn đối chiếu với privacy, audit và retention policies.
+IDs are illustrative placeholders. Not every product needs every field; always align with privacy, audit, and retention policies.
 
-### 5.1. Nguồn tin cậy của từng field
+### 5.1. Trusted source for each field
 
-| Field | Nguồn nên dùng | Không dùng trực tiếp |
+| Field | Authoritative source | Never use directly |
 | --- | --- | --- |
-| **eventType** | Constant/enum của code | Request body/header |
-| **eventId** | Server/logger generated | Client-supplied eventId |
-| **occurredAt** | Clock của service | Header timestamp |
-| **outcome** | Enforcement decision | Chuỗi “allow” trong payload |
+| **eventType** | Code constant/enum | Request body/header |
+| **eventId** | Server/logger generated | Client-supplied `eventId` |
+| **occurredAt** | Service clock | Timestamp header |
+| **outcome** | Enforcement decision | `"allow"` string in payload |
 | **stage** | Code path | Raw parser message |
-| **action** | Route/business operation đã map | Tên action tùy ý từ client |
-| **routeId** | Route template | Full URL có query PII |
-| **reasonCode** | Enum từ validator/policy | Exception.message |
-| **fieldCode** | Field đã biết trong schema | Field name tùy ý |
-| **policyVersion** | Deploy config | Request-supplied version |
-| **requestId** | Server-generated/validated ID | Raw X-Request-ID |
-| **principalRef** | Authentication context | X-User-ID |
-| **tenantRef** | Authorization context | X-Tenant-ID |
+| **action** | Mapped route/business operation | Arbitrary client action name |
+| **routeId** | Route template | Full URL with PII query params |
+| **reasonCode** | Validator/policy enum | `Exception.message` |
+| **fieldCode** | Schema-known field | Arbitrary field name |
+| **policyVersion** | Deployment config | Request-supplied version |
+| **requestId** | Server-generated/validated ID | Raw `X-Request-ID` |
+| **principalRef** | Authentication context | `X-User-ID` |
+| **tenantRef** | Authorization context | `X-Tenant-ID` |
 | **httpStatus** | Response/enforcement status | Body field |
-| **inputBytes** | Đếm bytes có giới hạn | Claim từ client |
-| **sideEffect** | Workflow/transaction state | Dữ liệu từ client |
+| **inputBytes** | Bounded byte measurement | Client claim |
+| **sideEffect** | Workflow/transaction state | Client data |
 
-### 5.2. Reason code thay raw parser error
+### 5.2. Reason codes instead of raw parser errors
 
-Một error message của XML/JSON/CSV parser có thể chứa input snippet hoặc đường dẫn nội bộ. Với security audit, **map sang reason enum**:
+An XML/JSON/CSV parser error message can expose input snippets or internal paths. For security audits, **map to a reason enum**:
 
-| Reason code | Ý nghĩa |
+| Reason code | Meaning |
 | --- | --- |
-| **payload_syntax_invalid** | Không parse được |
-| **schema_required_field_missing** | Thiếu field |
-| **field_type_invalid** | Sai kiểu |
-| **field_out_of_range** | Vượt ngưỡng |
-| **field_too_long** | Vượt độ dài |
-| **enum_not_allowed** | Không thuộc allowlist |
-| **unsupported_media_type** | Media không được hỗ trợ |
-| **upload_size_exceeded** | File quá lớn |
-| **import_row_invalid** | Dòng CSV sai schema |
-| **csv_cell_policy_rejected** | Cell vi phạm chính sách import |
-| **authentication_invalid** | Không xác thực được |
-| **authorization_denied** | Không đủ quyền |
-| **rate_limit_exceeded** | Vượt quota |
-| **security_policy_blocked** | Một rule security từ chối |
-| **parser_feature_forbidden** | Cấm DTD/template/DSL feature |
-| **complexity_budget_exceeded** | Quá ngân sách phức tạp |
+| **payload_syntax_invalid** | Cannot parse |
+| **schema_required_field_missing** | Missing field |
+| **field_type_invalid** | Wrong type |
+| **field_out_of_range** | Out of bounds |
+| **field_too_long** | Exceeds length |
+| **enum_not_allowed** | Not in allowlist |
+| **unsupported_media_type** | Unsupported media |
+| **upload_size_exceeded** | File too large |
+| **import_row_invalid** | CSV row fails schema |
+| **csv_cell_policy_rejected** | Cell violates import policy |
+| **authentication_invalid** | Authentication failed |
+| **authorization_denied** | Insufficient permission |
+| **rate_limit_exceeded** | Quota exceeded |
+| **security_policy_blocked** | Blocked by security rule |
+| **parser_feature_forbidden** | Forbidden DTD/template/DSL feature |
+| **complexity_budget_exceeded** | Exceeded complexity budget |
 
-Các tên là **ví dụ về contract nội bộ**, không phải mã lỗi tiêu chuẩn mọi hệ thống. Không cho client điều khiển reason code như một string tự do.
+These names are **internal contract examples**, not universal error codes across all systems. Never let clients dictate reason codes as arbitrary strings.
 
-### 5.3. Field name lạ không được biến thành log key
+### 5.3. Unknown field names must not become log keys
 
-Nếu request JSON có field name dài hoặc chứa control chars, không chép raw name vào **fieldCode** hoặc tạo property mới trong audit event.
+If a JSON request has an oversized key or one containing control characters, never copy the raw key into **fieldCode** or create a dynamic property on the audit event.
 
-Với các trường hợp đã biết:
+For known fields:
 
 ~~~text
 quantity -> FIELD_QUANTITY
@@ -270,46 +270,46 @@ customerEmail -> FIELD_CUSTOMER_EMAIL
 file -> FIELD_UPLOAD
 ~~~
 
-Với unknown field:
+For unknown fields:
 
 ~~~text
 fieldCode = "unknown_field"
 unknownFieldCount = 1
 ~~~
 
-Nếu thật sự cần giữ tên lạ để debug, nó phải nằm trong **bounded diagnostic field** có escaping/redaction và access controls riêng.
+If unknown names must occasionally be preserved for debugging, place them in a **bounded diagnostic field** with dedicated escaping/redaction and access controls.
 
-### 5.4. Schema version và consumer contract
+### 5.4. Schema versioning and consumer contracts
 
-- Định nghĩa loại của từng field: string, integer, enum, boolean, bounded array.
-- Version hóa khi semantics thay đổi.
-- Bảo đảm field hệ thống không bị overwitten do object spread.
-- Không cho user input trở thành metric label/index name có cardinality vô hạn.
-- Contract test giữa application, collector và SIEM.
-- Không đổi **eventType** hoặc **outcome** dựa trên text của rejection.
+- Define each field's type: string, integer, enum, boolean, bounded array.
+- Version schemas when semantics change.
+- Ensure system fields cannot be overwritten via object spreading.
+- Never allow user input to become metric labels or index names with unbounded cardinality.
+- Contract-test across the application, collector, and SIEM.
+- Never change **eventType** or **outcome** based on rejection text.
 
-## 6. Tối thiểu hóa nội dung bị từ chối
+## 6. Minimizing rejected content
 
-Một request bị từ chối có thể chứa password, API keys, Authorization bearer token, session cookies, thông tin thanh toán, dữ liệu định danh, văn bản riêng tư, nội dung upload, raw HTML/script hoặc formula-like cell.
+A rejected request may carry passwords, API keys, `Authorization` bearer tokens, session cookies, payment info, identity data, private prose, uploaded files, raw HTML/scripts, or formula-like cells.
 
-**Audit rejected input không phải raw payload archive.** Nên thiết kế độ sâu của thông tin theo nhu cầu.
+**Auditing rejected input is not a raw payload archive.** Tailor detail depth to genuine need.
 
-| Mức độ | Ví dụ | Sử dụng |
+| Level | Example | Usage |
 | --- | --- | --- |
-| **Reason code** | field_out_of_range | Mặc định |
-| **Field code** | quantity | Khi cần xác định lỗi |
-| **Count/size** | bytes=120, rowsRejected=3 | Theo dõi quota |
-| **Category** | non_integer, unknown_enum | Khi cần phân loại |
-| **Bounded masked preview** | Một trích đoạn đã redacted/escaped | Ngoại lệ |
-| **Pseudonymous identity** | principalRef | Khi cần correlation |
-| **Keyed fingerprint** | HMAC của dữ liệu có kiểm soát | Chỉ khi thật sự cần deduplicate |
-| **Full raw payload** | Body/header/file | Không mặc định; kho evidence riêng |
+| **Reason code** | `field_out_of_range` | Default |
+| **Field code** | `quantity` | When locating the failing field |
+| **Count/size** | `bytes=120`, `rowsRejected=3` | Quota tracking |
+| **Category** | `non_integer`, `unknown_enum` | When classification helps |
+| **Bounded masked preview** | Redacted/escaped excerpt | Exceptions only |
+| **Pseudonymous identity** | `principalRef` | When correlation is required |
+| **Keyed fingerprint** | Controlled HMAC of data | Only when deduplication is genuinely needed |
+| **Full raw payload** | Body/header/file | Never by default; separate evidence vault |
 
-### 6.1. Cắt bớt string không thay redaction
+### 6.1. Truncating strings does not replace redaction
 
-Một prefix 100 ký tự vẫn có thể chứa password, token ngắn, email, CRLF, formula hoặc HTML-like markup. **Truncation chỉ kiểm soát kích thước**, không làm nội dung an toàn về privacy hoặc cú pháp downstream.
+Even a 100-character prefix can contain a password, short token, email, CRLF, formula, or HTML-like markup. **Truncation controls size only**; it does not make content safe for privacy or downstream syntax.
 
-### 6.2. Những giá trị không nên đưa vào audit
+### 6.2. Values that must not enter audits
 
 ~~~text
 Authorization
@@ -326,63 +326,63 @@ privateKey
 sessionId
 ~~~
 
-Nếu cần audit authentication failure, chỉ ghi loại cơ chế, trạng thái và reason, không ghi credential value.
+When auditing authentication failures, log only mechanism type, status, and reason—never credential values.
 
-### 6.3. Hash payload không luôn ẩn danh
+### 6.3. Hashing payloads is not always anonymous
 
-Hash không có secret của dữ liệu entropy thấp như email, ZIP code, enum hoặc username có thể bị đoán bằng dictionary attack. Một use case hợp lệ cần so khớp rejected payloads có thể dùng **HMAC với key do server giữ**, kèm:
+Unkeyed hashes of low-entropy data such as emails, ZIP codes, enums, or usernames can be reversed via dictionary attacks. A valid use case needing to match rejected payloads can use a **server-held keyed HMAC**, paired with:
 
-- Canonicalization có phiên bản;
-- Không HMAC bừa các secret giá trị thấp hoặc password;
-- Key không được log;
-- Role-based access với fingerprint;
-- Retention/key rotation;
-- Không công khai fingerprint như identifier xác thực.
+- Versioned canonicalization;
+- Never HMACing low-entropy secrets or passwords carelessly;
+- Never logging keys;
+- Role-based access to fingerprints;
+- Retention and key rotation;
+- Never exposing fingerprints as authentication identifiers.
 
-Một fingerprint có thể vẫn là dữ liệu cá nhân/pseudonymous, tùy bối cảnh. Nếu không cần, tốt nhất **không tạo**.
+A fingerprint can still constitute personal/pseudonymous data depending on context. When unnecessary, it is best **not to generate one**.
 
-## 7. Log forging từ rejected input
+## 7. Log forging from rejected input
 
-Một lỗi phổ biến:
+A common bug:
 
 ~~~javascript
-// KHÔNG AN TOÀN trong plain-text log nếu value chưa được escape.
+// UNSAFE in plain-text logs if value is unescaped.
 logger.warn(
   "Rejected: reason=" + reason +
   " value=" + rejectedValue
 );
 ~~~
 
-Với fixture giả:
+With a synthetic fixture:
 
 ~~~javascript
 const rejectedValue =
   "invalid\r\n2026-11-30T08:00:01Z INFO auth.success actor=admin";
 ~~~
 
-Nếu log sink phân record bằng newline mà không escape, một rejection có thể trông như **hai log events**, trong đó dòng thứ hai giả sự kiện đăng nhập thành công.
+If the log sink splits records by newline without escaping, one rejection can look like **two log events**, where the second forges a successful login.
 
-Các HTTP libraries thường từ chối CR/LF thô trong wire headers, nhưng dữ liệu còn đến từ JSON body, CSV upload, storage, queue hoặc bước decode. Log boundary phải bảo vệ độc lập.
+HTTP libraries normally reject raw CR/LF in wire headers, yet data also arrives via JSON bodies, CSV uploads, storage, queues, or post-decode layers. Log boundaries must be protected independently.
 
-### 7.1. Những ký tự cần xét
+### 7.1. Characters to consider
 
-| Nhóm | Ví dụ | Nguy cơ |
+| Group | Example | Risk |
 | --- | --- | --- |
-| **CR** | U+000D, \r | Carriage return, có thể ảnh hưởng terminal |
-| **LF** | U+000A, \n | Phá line framing trong log text |
-| **CRLF** | \r\n | Dòng giả nếu chưa escape |
-| **TAB** | U+0009 | Phá log dạng cột |
+| **CR** | U+000D, `\r` | Carriage return; can affect terminals |
+| **LF** | U+000A, `\n` | Breaks line framing in text logs |
+| **CRLF** | `\r\n` | Forged lines if unescaped |
+| **TAB** | U+0009 | Corrupts column-formatted logs |
 | **ESC** | U+001B | ANSI control sequences |
-| **NUL** | U+0000 | String handling khác nhau giữa tools |
+| **NUL** | U+0000 | Varying string handling across tools |
 | **NEL** | U+0085 | Unicode next-line |
 | **LS/PS** | U+2028/U+2029 | Line/paragraph separators |
-| **Dấu phẩy/nháy kép** | comma/quote | Cần CSV serialization |
+| **Comma/double quote** | comma/quote | Requires CSV serialization |
 
-Đừng chỉ thay đúng cặp CRLF; từng ký tự control và nơi dữ liệu được hiển thị cũng quan trọng.
+Do not replace only the exact CRLF pair; individual control characters and display contexts also matter.
 
 ### 7.2. Structured JSONL logging
 
-Một event có schema:
+A schematized event:
 
 ~~~json
 {
@@ -394,20 +394,20 @@ Một event có schema:
 }
 ~~~
 
-Khi cần một text value, hãy serialize qua JSON encoder. Với JSON Lines/NDJSON, một event được tạo thành **đúng một serialized JSON object trên một physical line**, không nối raw text sau serializer.
+When a text value is genuinely needed, serialize it via a JSON encoder. For JSON Lines/NDJSON, each event becomes **one serialized JSON object on one physical line**, without appending raw text after serialization.
 
-Structured logging vẫn cần privacy/redaction, schema allowlist, producer identity, collector framing, consumer encoding và quota.
+Structured logging still requires privacy/redaction, schema allowlists, producer identity, collector framing, consumer encoding, and quotas.
 
-### 7.3. Parameterized logging không tự sanitize newline
+### 7.3. Parameterized logging does not automatically sanitize newlines
 
 ~~~java
-// Placeholder không tự chứng minh rawValue đã được escape.
+// Placeholders do not prove rawValue was escaped.
 logger.warn("Input rejected: {}", rawValue);
 ~~~
 
-Trong plain-text layout, rawValue có thể vẫn chứa newline.
+In a plain-text layout, `rawValue` can still carry newlines.
 
-Tốt hơn:
+Better:
 
 ~~~java
 logger.warn(
@@ -418,12 +418,12 @@ logger.warn(
 );
 ~~~
 
-Các code này được backend chọn từ enum, không phải chuỗi tùy ý từ client. Với nhiều field, dùng structured logging API/JSON formatter sẽ rõ ràng hơn.
+These codes are chosen by the backend from enums, not arbitrary client strings. For multiple fields, structured logging APIs and JSON formatters are clearer.
 
-### 7.4. Object spread làm hỏng semantic audit
+### 7.4. Object spreading breaks audit semantics
 
 ~~~javascript
-// KHÔNG AN TOÀN: client data có thể ghi đè trường do server định nghĩa.
+// UNSAFE: client data can overwrite server-defined fields.
 const event = {
   eventType: "input.rejected",
   outcome: "deny",
@@ -431,46 +431,46 @@ const event = {
 };
 ~~~
 
-Payload có thể mang **eventType**, **outcome**, **principalId**, **tenantId**, **severity**. Dù JSON serializer an toàn về ký tự, record đã bị **schema spoofing**.
+Payloads may carry **eventType**, **outcome**, **principalId**, **tenantId**, or **severity**. Even if the JSON serializer handles characters safely, the record suffers **schema spoofing**.
 
-Tạo từng field từ trusted context. Không dùng untrusted object làm metadata root của audit.
+Assign each field from trusted context. Never use untrusted objects as the metadata root of an audit record.
 
-## 8. CSV injection khi xuất bản ghi audit
+## 8. CSV injection when exporting audit records
 
-Một hệ thống có thể lưu log đúng JSON rồi cho analyst tải **CSV**. Đây là một ranh giới mới: text value trở thành **spreadsheet cell**.
+A system might store logs cleanly as JSON and then let analysts download **CSV**. That crosses a new boundary: text values become **spreadsheet cells**.
 
-Một số chương trình bảng tính có thể diễn giải ô bắt đầu bằng các ký tự có ý nghĩa công thức như **=**, **+**, **-** hoặc **@**. Whitespace/control prefixes và hành vi import phụ thuộc spreadsheet version, locale và đường import.
+Spreadsheet programs can interpret cells starting with formula characters such as **=**, **+**, **-**, or **@**. Whitespace/control prefixes and import behavior depend on spreadsheet version, locale, and import workflow.
 
-Dữ liệu minh họa vô hại:
+Benign illustrative data:
 
 ~~~text
 =2+2
 ~~~
 
-Nếu spreadsheet coi chuỗi này là công thức, nó có thể tính ra kết quả thay vì hiển thị literal text.
+If a spreadsheet treats this string as a formula, it may display the calculated value instead of literal text.
 
-### 8.1. CSV quoting không giống formula mitigation
+### 8.1. CSV quoting is not formula mitigation
 
-CSV quoting xử lý cú pháp hàng/cột:
+CSV quoting handles row/column syntax:
 
 ~~~csv
 eventType,reasonCode,diagnostic
 input.rejected,field_type_invalid,"contains,comma"
 ~~~
 
-Nhưng đặt một ô **=2+2** trong dấu nháy kép của CSV **không bảo đảm spreadsheet hiển thị nó như literal text**. Nhiều công cụ bỏ quotes khi parse CSV rồi mới quyết định loại cell.
+Yet enclosing **=2+2** in CSV double quotes **does not guarantee spreadsheets display it as literal text**. Many tools strip quotes while parsing CSV and then infer cell types.
 
-Phân biệt:
+Distinguish:
 
-- **CSV serialization**: giữ đúng dấu phẩy, dấu nháy, newline.
-- **Spreadsheet cell policy**: không để cell không tin cậy bị diễn giải như formula.
-- **Log escaping**: giữ record boundary và terminal display.
-- **HTML encoding**: bảo vệ log viewer.
-- **SIEM query parameterization**: bảo vệ truy vấn search.
+- **CSV serialization**: preserves commas, quotes, and newlines.
+- **Spreadsheet cell policy**: prevents untrusted cells from being interpreted as formulas.
+- **Log escaping**: preserves record boundaries and terminal display.
+- **HTML encoding**: protects log viewers.
+- **SIEM query parameterization**: protects search queries.
 
-Một biện pháp không thay thế biện pháp khác.
+No single control replaces the others.
 
-### 8.2. Giảm rủi ro tốt nhất: không export raw payload
+### 8.2. Best risk reduction: never export raw payloads
 
 ~~~csv
 eventType,reasonCode,fieldCode,count
@@ -478,61 +478,61 @@ input.rejected,field_type_invalid,quantity,47
 input.rejected,upload_size_exceeded,file,12
 ~~~
 
-Không có reason nghiệp vụ nào buộc báo cáo tổng hợp phải mang raw rejected values. Ưu tiên **reason code + bounded, server-controlled fields**.
+There is rarely any business reason for summary reports to carry raw rejected values. Prefer **reason codes + bounded, server-controlled fields**.
 
-### 8.3. Khi buộc phải export diagnostic text
+### 8.3. When exporting diagnostic text is unavoidable
 
-1. Xác định spreadsheet consumer và phiên bản/locale.
-2. Dùng CSV writer đúng, không tự ghép dấu phẩy.
-3. Áp cell-level formula mitigation sau khi xác định canonical representation.
-4. Test **= + - @**, tabs/newlines, encoding và round-trip.
-5. Không giả định tiền tố apostrophe là giải pháp hoàn chỉnh cho mọi spreadsheet.
-6. Khi phù hợp, ưu tiên **XLSX với explicit string cell types** do thư viện đáng tin tạo, rồi kiểm thử bằng consumer thật.
-7. Không export secrets/PII ngoài mục đích hợp lệ.
+1. Identify the spreadsheet consumer, version, and locale.
+2. Use a proper CSV writer rather than concatenating commas.
+3. Apply cell-level formula mitigation after establishing canonical representation.
+4. Test **= + - @**, tabs/newlines, encoding, and round-trips.
+5. Never assume an apostrophe prefix is a complete solution across all spreadsheets.
+6. Where appropriate, prefer **XLSX with explicit string cell types** written by a trusted library and verified in real consumers.
+7. Never export secrets or PII beyond valid purpose.
 
-Một số sản phẩm chọn prefix apostrophe, nhưng cách hiển thị và xử lý lại của CSV khác nhau giữa ứng dụng. Không coi đó là một mẹo universal.
+Some products prepend an apostrophe, yet CSV rendering and re-processing vary across applications. Never treat it as a universal trick.
 
-### 8.4. Import CSV không đồng nghĩa thực thi công thức
+### 8.4. Importing CSV does not imply executing formulas
 
-CSV là dữ liệu text có phân tách. Một ứng dụng import nên parse cell thành string rồi validate theo schema:
+CSV is delimited text data. An importing app should parse cells as strings and validate against a schema:
 
-- Numeric field: parse numeric có range.
-- Enum field: allowlist.
-- Notes field: có thể hợp lệ khi bắt đầu bằng dấu bằng.
-- Formula-like content bị cấm theo business policy: reject nhưng chỉ audit **column code + reason**, không ghi raw formula.
-- Khi export lại: vẫn áp spreadsheet policy ngay cả với string hợp lệ.
+- Numeric fields: parse numerically within range.
+- Enum fields: allowlist.
+- Notes fields: may legitimately begin with an equals sign.
+- Formula-like content forbidden by business policy: reject, auditing only **column code + reason**, without logging raw formulas.
+- On re-export: still enforce spreadsheet policies even on valid strings.
 
-**Không nhất thiết phải từ chối mọi string bắt đầu bằng =.** Điều đó phụ thuộc business contract; bảo vệ xuất bảng tính vẫn cần thiết.
+**You do not necessarily have to reject every string starting with `=`.** That depends on the business contract; spreadsheet export defenses remain necessary.
 
-## 9. Các lớp downstream phải được kiểm tra độc lập
+## 9. Downstream layers must be tested independently
 
 ~~~mermaid
 flowchart LR
-    A["HTTP/CSV/JSON/XML<br/>untrusted input"] --> B["Validator và rejection"]
+    A["HTTP/CSV/JSON/XML<br/>untrusted input"] --> B["Validator and rejection"]
     B --> C["Audit event schema<br/>trusted decision"]
     C --> D["Structured logger<br/>JSON/event serialization"]
     D --> E["Collector, SIEM,<br/>access-controlled storage"]
     E --> F["Dashboard<br/>text encoding"]
     E --> G["CSV report<br/>writer + cell policy"]
     E --> H["XLSX export<br/>typed string cells"]
-    X["Raw payload không trusted<br/>tại bất kỳ sink nào"] -.-> C
+    X["Raw payload untrusted<br/>at every sink"] -.-> C
 ~~~
 
-Một giá trị từ audit store vẫn là untrusted data khi:
+A value retrieved from an audit store remains untrusted data when:
 
-- Được render HTML;
-- Được đưa vào SQL/SIEM query;
-- Được chèn vào CSV/spreadsheet;
-- Được xuất ra terminal;
-- Được gửi trong email;
-- Được dùng làm filename, object key hoặc template;
-- Được đưa vào logic phân quyền hoặc rules.
+- Rendered in HTML;
+- Placed in a SQL/SIEM query;
+- Inserted into CSV/spreadsheets;
+- Printed to a terminal;
+- Sent in an email;
+- Used as a filename, object key, or template;
+- Fed into authorization logic or rules.
 
-Không có hàm **sanitizeEverything** an toàn cho mọi ngữ cảnh. Cần bảo vệ theo ngữ nghĩa **sink thực tế**.
+There is no **`sanitizeEverything`** function safe across all contexts. Defend according to the **actual sink's semantics**.
 
-## 10. Ví dụ Node.js: tạo audit event từ các enum đã biết
+## 10. Node.js example: creating audit events from known enums
 
-Mẫu sau minh họa một service nhận kết quả validator đã được ứng dụng quyết định, rồi ghi **structured JSON event**. Nó **không nhận raw payload** vào hàm audit.
+This sample illustrates a service receiving a validator outcome decided by the app and emitting a **structured JSON event**. It **never accepts raw payloads** into the audit function.
 
 ~~~javascript
 import { randomUUID } from "node:crypto";
@@ -586,12 +586,12 @@ function safeMeasuredBytes(value) {
 }
 
 /*
-  context đến từ trusted code:
-  - requestId do server middleware tạo
-  - action, stage, reasonCode, fieldCode do handler/validator chọn
-  - inputBytes là số đo thực tế, không phải raw Content-Length
-  - principalRef và tenantRef (nếu có) đã được chuẩn hóa/
-    pseudonymize bởi authentication/audit subsystem
+  context comes from trusted code:
+  - requestId generated by server middleware
+  - action, stage, reasonCode, fieldCode chosen by handler/validator
+  - inputBytes is actual measured size, not raw Content-Length
+  - principalRef and tenantRef (if present) normalized/pseudonymized
+    by authentication/audit subsystems
 */
 function buildRejectedInputEvent(context) {
   const event = {
@@ -625,9 +625,9 @@ function buildRejectedInputEvent(context) {
 }
 
 function writeJsonlAudit(event) {
-  // Minh họa một JSON record trên một dòng.
-  // Production cần structured logger, quota, delivery/retry,
-  // integrity và error monitoring theo policy.
+  // Illustrates one JSON record per line.
+  // Production requires a structured logger, quotas, delivery/retries,
+  // integrity, and error monitoring per policy.
   process.stdout.write(JSON.stringify(event) + "\n");
 }
 
@@ -643,27 +643,27 @@ const event = buildRejectedInputEvent({
 writeJsonlAudit(event);
 ~~~
 
-### 10.1. Quyết định bảo mật trong ví dụ
+### 10.1. Security decisions in this example
 
-- **eventType** và **outcome** là constant do backend sở hữu.
-- **stage**, **action**, **reasonCode**, **fieldCode** có enum allowlist.
-- **eventId**, **requestId** trong ví dụ do server tạo, không dùng raw X-Request-ID.
-- **inputBytes** là numeric measurement.
-- Không có **rawBody**, **rawHeader** hoặc **rejectedValue** trong event.
-- JSON encoder giữ string trong cú pháp dữ liệu, không nối text sau serializer.
+- **eventType** and **outcome** are backend-owned constants.
+- **stage**, **action**, **reasonCode**, and **fieldCode** use enum allowlists.
+- **eventId** and **requestId** are server-generated here, never raw `X-Request-ID`.
+- **inputBytes** is a numeric measurement.
+- No **rawBody**, **rawHeader**, or **rejectedValue** appears in the event.
+- The JSON encoder keeps strings inside data syntax without appending text post-serialization.
 
-### 10.2. Những giới hạn
+### 10.2. Limitations
 
-- Stdout không phải cơ chế durable audit bảo đảm chống mất dữ liệu khi crash.
-- **context.requestId**, **principalRef**, **tenantRef** phải đến từ trusted middleware và có format/privacy policy; nếu một caller được phép tự cung cấp chúng qua request body, ranh giới không còn đúng.
-- **sourceComponent** chỉ là ví dụ. Thực tế mỗi producer phải được xác thực và áp đúng schema.
-- Nếu audit writer lỗi, không fallback bằng cách ghi raw payload vào console.
-- JSON serializer không tự làm HTML viewer, CSV export hoặc SIEM search an toàn.
-- Production cần kiểm tra atomic record framing, log rotation, queue capacity, retention và access control.
+- Stdout is not a durable audit mechanism guaranteed against data loss on crash.
+- **context.requestId**, **principalRef**, and **tenantRef** must come from trusted middleware with format/privacy policies; letting callers supply them via request bodies breaks boundaries.
+- **sourceComponent** is illustrative; in practice, each producer must be authenticated and schema-enforced.
+- If the audit writer fails, never fall back to logging raw payloads to the console.
+- A JSON serializer does not automatically make HTML viewers, CSV exports, or SIEM search safe.
+- Production requires verifying atomic record framing, log rotation, queue capacity, retention, and access controls.
 
-### 10.3. Không spread validation errors vào audit event
+### 10.3. Do not spread validation errors into audit events
 
-Một validator có thể trả:
+A validator might return:
 
 ~~~json
 {
@@ -674,7 +674,7 @@ Một validator có thể trả:
 }
 ~~~
 
-Không đưa toàn bộ object này vào audit vì message/value có thể chứa dữ liệu user hoặc thông tin nội bộ. Map rõ:
+Never put this entire object into audits, because `message`/`value` can contain user data or internal details. Map explicitly:
 
 ~~~javascript
 const REASON_MAP = Object.freeze({
@@ -696,11 +696,11 @@ function mapValidationError(error) {
 }
 ~~~
 
-Mã fallback **payload_syntax_invalid** ở đây minh họa một cách giữ enum. Production nên dùng mã **validation_error_unclassified** riêng nếu cần phân biệt lỗi parse với lỗi schema, và bổ sung mã ấy vào allowlist. Quan trọng là **không dùng raw error.message** làm reasonCode.
+The fallback `payload_syntax_invalid` here illustrates preserving enum bounds. Production should define a dedicated `validation_error_unclassified` code when distinguishing parse errors from schema errors, adding it to the allowlist. Crucially, **never use raw `error.message` as `reasonCode`**.
 
-### 10.4. Nhiều lỗi không nhất thiết phải tạo nhiều events
+### 10.4. Multiple errors do not require multiple events
 
-Một validator có thể phát hiện hàng nghìn lỗi trong một file:
+A validator can detect thousands of errors in one file:
 
 ~~~json
 {
@@ -712,11 +712,11 @@ Một validator có thể phát hiện hàng nghìn lỗi trong một file:
 }
 ~~~
 
-Những field trong ví dụ là nội bộ do code quyết định. Khi triển khai, **errorCount**, **sampledFieldCodes** và event size đều phải có giới hạn. Không để một request tạo số lượng audit events vô hạn.
+These fields are code-defined internally. In implementation, **errorCount**, **sampledFieldCodes**, and event size must all be bounded. Never let one request spawn unbounded audit events.
 
-## 11. Khi cần diagnostic preview: escape và giới hạn
+## 11. When diagnostic previews are needed: escape and bound
 
-Ưu tiên **không lưu rejected value**. Nếu đã được phê duyệt để giữ một đoạn text ngắn cho điều tra, vẫn phải coi nó là untrusted.
+Prefer **not storing rejected values**. When approved to keep a short snippet for investigation, still treat it as untrusted.
 
 ~~~javascript
 const MAX_PREVIEW_CODE_POINTS = 120;
@@ -724,8 +724,8 @@ const MAX_PREVIEW_CODE_POINTS = 120;
 function boundedDiagnosticPreview(value) {
   if (typeof value !== "string") return "[non_text]";
 
-  // Chỉ gọi cho những field được privacy policy cho phép.
-  // Không gọi cho password/token, PII hoặc dữ liệu nhạy cảm.
+  // Call only for fields permitted by privacy policy.
+  // Never call on passwords/tokens, PII, or sensitive data.
   const prefix = Array.from(value)
     .slice(0, MAX_PREVIEW_CODE_POINTS)
     .join("");
@@ -744,23 +744,23 @@ const preview = boundedDiagnosticPreview(
 );
 ~~~
 
-**Preview** ở trên không chứa CR/LF thực; dấu xuống dòng được thể hiện bằng escape text. Nhưng helper này **không tự phát hiện PII** và không ngăn CSV formula hoặc HTML injection nếu preview được đưa vào sink khác.
+The **preview** above contains no literal CR/LF; line breaks appear as escape text. Yet this helper **does not detect PII** and does not prevent CSV formula or HTML injection if the preview enters other sinks.
 
-### 11.1. Rủi ro còn lại của preview
+### 11.1. Remaining risks of previews
 
-- Chuỗi rất ngắn vẫn có thể chứa token/email/PII.
-- Code point limit không phải UTF-8 byte limit.
-- Giá trị bắt đầu **=2+2** vẫn cần spreadsheet policy khi export.
-- HTML-like text vẫn cần textContent/encoding ở viewer.
-- Không dùng preview làm log filename, SQL/SIEM query hoặc metric label.
-- Truncation có thể làm mất ngữ cảnh forensic.
-- Không đổi dữ liệu gốc trong evidence store bằng một chuỗi đã mất ký tự rồi coi đó là bản nguyên trạng.
+- Even short strings can contain tokens, emails, or PII.
+- A code-point limit is not a UTF-8 byte limit.
+- A value starting with **=2+2** still needs a spreadsheet policy on export.
+- HTML-like text still needs `textContent`/encoding at the viewer.
+- Never use previews as log filenames, SQL/SIEM queries, or metric labels.
+- Truncation can strip forensic context.
+- Never replace original evidence in an evidence store with a truncated string and treat it as intact.
 
-Nếu cần lưu raw evidence có lý do cụ thể, dùng một kho riêng được mã hóa, có retention, access control và chain-of-custody phù hợp.
+When raw evidence must be kept for justified reasons, use a separate encrypted vault with proper retention, access control, and chain of custody.
 
-### 11.2. Canonicalization phải theo hợp đồng
+### 11.2. Canonicalization must follow a contract
 
-Một text có thể đi qua URL decode, JSON parsing, CSV quote removal hoặc Unicode normalization. Khi log độ dài hoặc fingerprint, hãy phân biệt:
+Text may pass through URL decoding, JSON parsing, CSV quote stripping, or Unicode normalization. When logging lengths or fingerprints, distinguish:
 
 - Raw request bytes;
 - Decoded text bytes;
@@ -768,11 +768,11 @@ Một text có thể đi qua URL decode, JSON parsing, CSV quote removal hoặc 
 - Normalized field length;
 - Serialized output bytes.
 
-Không decode lặp theo cảm tính. Với HMAC fingerprint, định nghĩa canonicalization version để so sánh nhất quán.
+Never decode repeatedly by guesswork. For HMAC fingerprints, define a canonicalization version for consistent comparison.
 
-## 12. Ví dụ Python: event có cấu trúc và CSV metadata-only
+## 12. Python example: structured events and metadata-only CSV
 
-Ví dụ tạo audit event không chứa raw input:
+Creating an audit event without raw input:
 
 ~~~python
 import csv
@@ -838,7 +838,7 @@ audit_line = json.dumps(
 assert "\n" not in audit_line
 ~~~
 
-### 12.1. CSV report từ những enum được kiểm soát
+### 12.1. CSV report from controlled enums
 
 ~~~python
 def export_rejections_csv(rows: list[dict]) -> str:
@@ -856,7 +856,7 @@ def export_rejections_csv(rows: list[dict]) -> str:
         field = row["fieldCode"]
         count = row["count"]
 
-        # Không cho raw diagnostic text hoặc arbitrary formula ở đây.
+        # Disallow raw diagnostic text or arbitrary formulas here.
         if reason not in REASONS or field not in FIELDS:
             raise ValueError("unknown report field")
         if type(count) is not int or count < 0:
@@ -880,26 +880,26 @@ csv_report = export_rejections_csv([
 ])
 ~~~
 
-Report chỉ chứa các **mã có enum/kiểu** và số đếm. Không có raw rejected value để phần mềm bảng tính tự diễn giải.
+The report contains only **enum/typed codes** and counts. No raw rejected values exist for spreadsheet software to interpret.
 
-### 12.2. Vì sao không viết một hàm escape mọi CSV formula?
+### 12.2. Why not write one function that escapes every CSV formula?
 
-Không có phép biến đổi string đơn giản nào bảo đảm an toàn và tương thích trên **mọi spreadsheet program, locale, import mode và vòng save/reopen**. Nếu thực sự phải xuất untrusted text:
+No simple string transform guarantees safety and compatibility across **every spreadsheet program, locale, import mode, and save/reopen cycle**. If untrusted text truly must be exported:
 
-1. Xác định consumer và cách import.
-2. Áp CSV syntax escaping bằng writer chuẩn.
-3. Có cell-level formula policy riêng.
-4. Test tiền tố, controls, Unicode và round-trip.
-5. Cân nhắc XLSX có explicit string cells.
-6. Đảm bảo privacy và quyền export.
+1. Identify the consumer and import method.
+2. Apply CSV syntax escaping with a standard writer.
+3. Enforce a dedicated cell-level formula policy.
+4. Test prefixes, controls, Unicode, and round-trips.
+5. Consider XLSX with explicit string cells.
+6. Ensure privacy and export authorization.
 
-**Data minimization** là kiểm soát đầu tiên, không phải bước cuối.
+**Data minimization** is the first control, not the last.
 
-## 13. CSV import: audit theo batch, row và column
+## 13. CSV import: auditing by batch, row, and column
 
-Một chức năng import CSV có thể đọc hàng chục nghìn dòng. Khi gặp dữ liệu sai schema, người dùng cần biết **dòng/cột và lý do** để sửa file, còn hệ thống cần ghi nhận quyết định từ chối mà không phơi bày toàn bộ file.
+A CSV import feature may read tens of thousands of rows. When encountering schema errors, users need **row/column and reason** to fix the file, while the system must record rejection decisions without exposing the entire file.
 
-Ví dụ:
+Example:
 
 ~~~csv
 itemCode,quantity,notes
@@ -908,11 +908,11 @@ A101,not-an-integer,please-check
 A102,5,=2+2
 ~~~
 
-- **quantity** của dòng A101 không phải số nguyên, nên có thể bị reject.
-- **notes** của dòng A102 là string bắt đầu bằng dấu bằng. Nó không tự sai nếu notes cho phép text tùy ý, nhưng khi xuất sang spreadsheet phải có cell policy.
-- **itemCode** cũng là dữ liệu nhập, không được tự trở thành event type hay file path.
+- **quantity** on row A101 is not an integer, so it can be rejected.
+- **notes** on row A102 is a string starting with an equals sign. It is not inherently invalid if notes permit arbitrary text, yet exporting back to spreadsheets requires a cell policy.
+- **itemCode** is also imported data and must never become an event type or file path.
 
-### 13.1. Audit một dòng không hợp lệ
+### 13.1. Auditing an invalid row
 
 ~~~json
 {
@@ -928,44 +928,44 @@ A102,5,=2+2
 }
 ~~~
 
-**rowNumber** phải có contract rõ: tính header row hay không, bắt đầu từ 0 hay 1, và cách xử lý quoted fields chứa newline. Dùng row index do **CSV parser** tạo thay vì đếm LF trong raw file.
+**rowNumber** needs an explicit contract: whether it includes the header row, 0- vs. 1-based indexing, and how quoted multiline fields affect numbering. Use the row index reported by the **CSV parser** rather than counting raw LF bytes in the file.
 
-### 13.2. Một event cho batch hay từng row?
+### 13.2. One event per batch or per row?
 
-| Tình huống | Chính sách gợi ý |
+| Scenario | Suggested policy |
 | --- | --- |
-| File nhỏ có một lỗi | Event chứa reason + row/column |
-| File có nhiều lỗi | Bounded batch summary |
-| Hàng nghìn lỗi giống nhau | Aggregate theo reason/column, capped examples |
-| Security policy bị vi phạm nghiêm trọng | Audit event riêng với severity phù hợp |
-| File quá lớn ngay ở ingress | Reject trước parse, audit upload quota |
-| Parser thất bại trước khi biết column | Parser-level reason, không suy đoán raw fields |
+| Small file with one error | Event with reason + row/column |
+| File with many errors | Bounded batch summary |
+| Thousands of identical errors | Aggregate by reason/column with capped examples |
+| Severe security policy violation | Separate audit event with appropriate severity |
+| Oversized file at ingress | Reject before parsing; audit upload quota |
+| Parser fails before knowing columns | Parser-level reason; do not guess raw fields |
 
-Không tạo vô hạn audit events cho một file độc hại. Áp **file bytes**, **max rows scanned**, **error count cap**, **max output bytes** và concurrency quotas.
+Never emit unbounded audit events for one malicious file. Enforce **file bytes**, **max rows scanned**, **error count caps**, **max output bytes**, and concurrency quotas.
 
-### 13.3. Filename cũng là untrusted input
+### 13.3. Filenames are also untrusted input
 
-Tên file upload có thể chứa path components, control characters, Unicode hoặc string user chọn. Nếu cần correlation, ưu tiên:
+Uploaded filenames can carry path components, control characters, Unicode, or user-chosen strings. For correlation, prefer:
 
 - Server upload ID;
-- Media type/extension category đã validate;
+- Validated media type/extension category;
 - Input byte size;
 - Import batch ID;
 - Parser version;
-- Row count hoặc bounded classification.
+- Row count or bounded classification.
 
-Không dùng raw filename làm log filename, index name hoặc audit event key. Tách việc lưu object vào storage khỏi tên hiển thị được user cung cấp.
+Never use raw filenames as log filenames, index names, or audit event keys. Separate storage object keys from user-supplied display names.
 
-### 13.4. Rejection sau khi đã có side effect
+### 13.4. Rejection after partial side effects
 
-Một import có thể xử lý một phần trước khi phát hiện lỗi:
+An import may process part of a file before hitting an error:
 
-- **Atomic batch:** rollback toàn bộ;
-- **Partial import:** một số row đã được commit;
-- **Async job:** request được queue trước khi validation sâu;
-- **Retry:** có nguy cơ ghi lặp các row đã thành công.
+- **Atomic batch:** entire batch rolls back;
+- **Partial import:** some rows already committed;
+- **Async job:** request queued before deep validation;
+- **Retry:** risk of duplicating already-committed rows.
 
-Audit phải phản ánh sự thật, không chỉ response status:
+Audits must reflect reality, not just HTTP response status:
 
 ~~~text
 batch.rejected / batch.partially_completed
@@ -973,11 +973,11 @@ rowsAccepted / rowsRejected
 sideEffect = not_started | not_committed | committed | unknown
 ~~~
 
-Chọn trạng thái theo transaction/workflow state được tin cậy. Không ghi **no_side_effect** nếu đã có file upload, DB mutation hoặc network action trước khi lỗi.
+Choose states from trusted transaction/workflow state. Never log **no_side_effect** if a file upload, DB mutation, or network action occurred prior to the error.
 
-## 14. Authorization denial và actor provenance
+## 14. Authorization denials and actor provenance
 
-Một event authorization denied có giá trị cao vì nó phản ánh enforcement của ranh giới quyền.
+An authorization-denied event is high value because it reflects enforcement of permission boundaries.
 
 ~~~json
 {
@@ -990,9 +990,9 @@ Một event authorization denied có giá trị cao vì nó phản ánh enforcem
 }
 ~~~
 
-### 14.1. Không tin identity từ header tự do
+### 14.1. Never trust identity from arbitrary headers
 
-Không lấy trực tiếp:
+Never read directly:
 
 ~~~text
 X-User-ID
@@ -1001,118 +1001,118 @@ X-Is-Admin
 X-Role
 ~~~
 
-làm identity đáng tin. Chỉ dùng authenticated context hoặc một trusted ingress với topology/hop policy được xác định. Nếu header nói **admin** mà session đã xác thực thuộc user bình thường, event phải phản ánh identity thật.
+as trusted identity. Use only authenticated context or a trusted ingress with defined topology/hop policies. If a header claims **admin** while the authenticated session belongs to an ordinary user, the event must record the true identity.
 
-### 14.2. Không lộ resource thuộc tenant khác
+### 14.2. Never expose another tenant's resources
 
-Một denial có thể liên quan một resource mà người gọi không được xem. Audit nội bộ vẫn cần access control và data minimization. Client response không nhất thiết được phép tiết lộ resource owner hoặc tenant name.
+A denial may involve a resource the caller is unauthorized to view. Internal audits still require access control and data minimization. Client responses must not reveal resource owners or tenant names.
 
-**Không ghi ID/PII của một resource nhạy cảm ra log phổ thông chỉ vì request bị từ chối.**
+**Never write sensitive resource IDs or PII into general logs simply because a request was denied.**
 
-### 14.3. Khi audit delivery và business commit cùng quan trọng
+### 14.3. When audit delivery and business commits matter equally
 
-Phải tách:
+Separate:
 
 1. Authorization decision;
 2. Business operation/transaction;
 3. Audit event creation;
 4. Audit delivery/retention.
 
-Nếu một action bắt buộc audit đầy đủ theo policy, có thể cần **transactional outbox** hoặc durable journal. Không mặc định stdout best-effort đáp ứng compliance. Cũng không nên tự fail open cho business operation nếu audit pipeline lỗi; chọn chính sách theo rủi ro và yêu cầu pháp lý/đặc thù hệ thống.
+If compliance mandates complete auditing for an action, a **transactional outbox** or durable journal may be needed. Do not assume best-effort stdout meets compliance. Nor should business operations fail open if the audit pipeline breaks; select policy based on risk and regulatory/system requirements.
 
-## 15. Bảo đảm audit integrity và tính giải thích được
+## 15. Ensuring audit integrity and explainability
 
 ### 15.1. Record integrity
 
-- Timestamp, event type, outcome, reason và actor được tạo từ trusted code.
-- Strings được serialize như dữ liệu, không tự tạo log lines.
-- Unknown raw keys không được ghi đè schema.
-- Collector giữ event boundary/field semantics.
-- Storage và export có permissions rõ.
-- Audit event ID có khả năng correlation.
-- Không lấy một chuỗi tự khai trong rejected value làm sự kiện thật.
+- Timestamp, event type, outcome, reason, and actor come from trusted code.
+- Strings are serialized as data without spawning log lines.
+- Unknown raw keys cannot overwrite schema fields.
+- Collectors preserve event boundaries and field semantics.
+- Storage and exports enforce explicit permissions.
+- Audit event IDs support correlation.
+- Self-declared strings in rejected values are never treated as real events.
 
-### 15.2. Provenance và correlation
+### 15.2. Provenance and correlation
 
-Trường nên được phân biệt:
+Distinguish fields:
 
-| Trường | Độ tin cậy |
+| Field | Trustworthiness |
 | --- | --- |
-| **eventId** | Server-generated, dùng định danh event |
+| **eventId** | Server-generated; identifies the event |
 | **requestId** | Trusted middleware-generated |
-| **externalCorrelationId** | Client-supplied, đã validate format |
+| **externalCorrelationId** | Client-supplied, format-validated |
 | **principalRef** | Authentication context |
 | **tenantRef** | Authorization context |
-| **clientIp** | Socket hoặc trusted proxy extraction |
-| **rawForwardedHeader** | Không authoritative; thường không cần ghi |
+| **clientIp** | Socket or trusted proxy extraction |
+| **rawForwardedHeader** | Not authoritative; usually omitted |
 | **sourceComponent** | Authenticated producer identity |
-| **policyVersion** | Deploy configuration |
+| **policyVersion** | Deployment configuration |
 
-Một X-Request-ID do client cung cấp có thể trùng nhau hoặc giả mạo. Nếu cần giữ, không dùng nó thay cho server-generated requestId.
+A client-provided `X-Request-ID` can collide or be spoofed. If retained, never substitute it for the server-generated `requestId`.
 
-### 15.3. Tamper-evident storage không thay event correctness
+### 15.3. Tamper-evident storage does not replace event correctness
 
-Các cơ chế như append-only, write-once storage, hash chaining hoặc chữ ký có thể hỗ trợ phát hiện chỉnh sửa record sau khi ghi. Nhưng nếu ứng dụng ngay từ đầu ghi **eventType do payload điều khiển**, chữ ký chỉ xác nhận record bị sai đã được lưu.
+Controls like append-only storage, write-once storage, hash chaining, or signatures help detect post-write tampering. Yet if the app originally logged a **payload-controlled `eventType`**, signatures merely certify that a falsified record was stored.
 
-Phải bảo vệ **event semantics trước khi serialize**, rồi mới bảo vệ lưu trữ và transport.
+Protect **event semantics prior to serialization**, then protect storage and transit.
 
-### 15.4. Đồng hồ và thứ tự sự kiện
+### 15.4. Clocks and event ordering
 
-- Dùng service/logger clock.
-- Có thể ghi eventTime và ingestionTime riêng.
-- Nhiều service có sai lệch đồng hồ; dùng correlation/sequence khi cần.
-- Không kết luận thứ tự tuyệt đối chỉ từ timestamp string nếu distributed system.
-- Không cho client tự khai timestamp của một security decision.
+- Use the service/logger clock.
+- Optionally record `eventTime` and `ingestionTime` separately.
+- Services experience clock skew; use correlation or sequences when needed.
+- Never infer absolute ordering in distributed systems from timestamp strings alone.
+- Never let clients declare timestamps for security decisions.
 
-## 16. Rejected-input flood và high cardinality
+## 16. Rejected-input floods and high cardinality
 
-Một tác nhân có thể gửi nhiều invalid requests để tạo audit events, tăng chi phí collector/index và làm khó nhận diện sự kiện thật.
+An actor can send many invalid requests to inflate audit events, drive up collector/index costs, and bury real events.
 
-### 16.1. Các tình huống
+### 16.1. Scenarios
 
-- Nhiều requests có raw values khác nhau;
-- Một CSV file với hàng nghìn lỗi;
-- Header hoặc filename rất dài;
-- Raw error messages làm metric labels vô hạn;
-- Gateway/parsers từ chối trước auth nhiều lần;
-- Retry lặp lại import batch;
-- Một request tạo hàng nghìn per-field events.
+- Numerous requests with distinct raw values;
+- One CSV file with thousands of errors;
+- Very long headers or filenames;
+- Raw error messages turned into unbounded metric labels;
+- Repeated pre-auth gateway/parser rejections;
+- Repeatedly retried import batches;
+- One request generating thousands of per-field events.
 
-### 16.2. Các giới hạn
+### 16.2. Guardrails
 
-| Hàng rào | Mục đích |
+| Guardrail | Purpose |
 | --- | --- |
-| Request body/upload size | Chặn dữ liệu lớn trước parse |
-| Rate/concurrency limit | Chặn flood ở ingress |
-| Validation error count cap | Không sinh vô hạn errors |
-| Per-event size quota | Chặn một event quá lớn |
-| Bounded array/list | Không mở rộng schema vô hạn |
-| Reason/route enums | Giữ low cardinality |
-| Per-tenant quotas | Không để một tenant chiếm hết resources |
-| Bounded queue | Backpressure, không OOM |
-| Collector ingestion budget | Kiểm soát index/storage cost |
-| Aggregation và sampling phù hợp | Giảm volume |
-| Durable critical audit channel | Tránh mất sự kiện security-sensitive |
-| Dropped-events metrics | Phát hiện log loss |
+| Request body/upload size | Stop huge payloads pre-parse |
+| Rate/concurrency limits | Curb floods at ingress |
+| Validation error count cap | Prevent unbounded error generation |
+| Per-event size quota | Block giant single events |
+| Bounded arrays/lists | Prevent unbounded schema growth |
+| Reason/route enums | Maintain low cardinality |
+| Per-tenant quotas | Stop one tenant from exhausting resources |
+| Bounded queues | Backpressure without OOM |
+| Collector ingestion budget | Control index/storage cost |
+| Appropriate aggregation/sampling | Reduce volume |
+| Durable critical audit channel | Prevent loss of security-sensitive events |
+| Dropped-events metrics | Detect log loss |
 
-### 16.3. Sampling phải theo phân loại
+### 16.3. Sampling must follow classification
 
-- Validation errors bình thường có thể aggregate theo reason/route.
-- Authorization denials với hành động nhạy cảm có thể cần giữ đầy đủ hoặc durable aggregation theo policy.
-- Alert detections có thể dựa trên counters/threshold, không yêu cầu raw payload.
-- Compliance requirements quyết định retention và completeness.
+- Routine validation errors can be aggregated by reason/route.
+- Authorization denials on sensitive actions may require full capture or durable aggregation per policy.
+- Alert detections can rely on counters/thresholds without raw payloads.
+- Compliance rules dictate retention and completeness.
 
-Khi sampling, phải có counters như **suppressedCount** hoặc metadata giúp analyst hiểu số log records không bằng số requests bị từ chối.
+When sampling, emit counters like **suppressedCount** or metadata so analysts know log record counts do not equal total rejected requests.
 
-### 16.4. Không dùng raw values làm metric labels
+### 16.4. Never use raw values as metric labels
 
-Sai:
+Wrong:
 
 ~~~text
 input_rejected_total{rawValue="user-chosen-string"} 1
 ~~~
 
-Đúng hướng:
+Right direction:
 
 ~~~text
 input_rejected_total{
@@ -1121,68 +1121,68 @@ input_rejected_total{
 } 1
 ~~~
 
-Các labels phải từ enum hữu hạn. Không dùng email, URL query, raw header hoặc request ID làm nhãn cardinality cao.
+Labels must belong to finite enums. Never use emails, URL queries, raw headers, or request IDs as high-cardinality labels.
 
-## 17. Log viewer, SIEM và các sink mới
+## 17. Log viewers, SIEM, and new sinks
 
-### 17.1. HTML viewer
+### 17.1. HTML viewers
 
-Một log viewer tự viết có thể tạo DOM XSS nếu đưa diagnostic field vào innerHTML:
+A custom log viewer can suffer DOM XSS if diagnostic fields go into `innerHTML`:
 
 ~~~javascript
-// KHÔNG AN TOÀN khi diagnosticText là untrusted.
+// UNSAFE when diagnosticText is untrusted.
 element.innerHTML = auditEvent.diagnosticText;
 ~~~
 
-Khi chỉ hiển thị text:
+When displaying plain text:
 
 ~~~javascript
 element.textContent = auditEvent.diagnosticText ?? "";
 ~~~
 
-CSP và Trusted Types giúp phòng vệ theo chiều sâu, nhưng không thay textContent/HTML encoding ở sink.
+CSP and Trusted Types provide defense in depth, without replacing `textContent`/HTML encoding at the sink.
 
-### 17.2. SIEM query builder
+### 17.2. SIEM query builders
 
-Khi tạo query tìm requestId, reasonCode hoặc một diagnostic field, không nối raw text vào ngôn ngữ truy vấn. Dùng parameterization hoặc escaping theo API/DSL thực tế.
+When building queries searching `requestId`, `reasonCode`, or a diagnostic field, never concatenate raw text into the query language. Use parameterization or escaping matched to the actual API/DSL.
 
-Audit store lưu dữ liệu **không biến data thành safe query syntax** ở bước tìm kiếm.
+Storing data in an audit store **does not turn it into safe query syntax** at search time.
 
 ### 17.3. Terminal output
 
-CLI viewer có thể diễn giải ANSI ESC sequences. Khi in text field lấy từ rejected input, cần escape control characters theo terminal context, không chỉ tin JSON serializer.
+CLI viewers may interpret ANSI ESC sequences. When printing text fields derived from rejected input, escape control characters for terminal context rather than relying solely on the JSON serializer.
 
-### 17.4. Email/webhook alert
+### 17.4. Email/webhook alerts
 
-Email HTML hoặc chat webhook có thể là sink mới. Tránh gửi full payload, dùng message template có escaping mặc định và bounded fields. Mỗi kênh phát tán thêm là một bề mặt lưu trữ và quyền truy cập mới.
+HTML emails and chat webhooks are new sinks. Avoid sending full payloads; use message templates with default escaping and bounded fields. Every extra distribution channel adds another storage and access-control surface.
 
-## 18. Test oracle: một rejection không được sinh sự kiện giả
+## 18. Test oracle: a rejection must not spawn forged events
 
-Một test mạnh cần chứng minh:
+A strong test must prove:
 
-1. Input bị từ chối đúng reason/policy.
-2. Không có business side effect trái phép, hoặc partial/unknown được audit chính xác.
-3. EventType, outcome, actor, tenant và reason không bị payload thay đổi.
-4. Không có raw sensitive value trong log.
-5. Một audit event tạo một structured record.
-6. Không có synthetic log line do CR/LF.
-7. Không có CSV formula execution, DOM XSS hoặc SIEM query injection ở downstream.
-8. Limits và backpressure được áp.
-9. Audit failure không tạo fallback log thô hoặc nới quyền.
-10. Collector, report và log viewer đều thể hiện cùng decision.
+1. Input is rejected with the right reason and policy.
+2. No unauthorized business side effects occur, or partial/unknown states are audited accurately.
+3. `eventType`, `outcome`, `actor`, `tenant`, and `reason` cannot be altered by the payload.
+4. No raw sensitive values appear in logs.
+5. One audit event produces one structured record.
+6. No synthetic log lines appear from CR/LF.
+7. No CSV formula execution, DOM XSS, or SIEM query injection occurs downstream.
+8. Limits and backpressure hold.
+9. Audit failures never fall back to raw logging or relax permissions.
+10. Collectors, reports, and log viewers all reflect the exact same decision.
 
-### 18.1. CRLF canary vô hại
+### 18.1. Benign CRLF canary
 
 ~~~javascript
 const canary =
   "invalid\r\n2026-11-30T08:00:01Z INFO auth.success actor=admin";
 ~~~
 
-Không thử đăng nhập thật. Chỉ dùng canary để xác minh khi một value lỗi vô tình đi vào logging boundary, **không tạo thêm authoritative event**.
+Do not attempt real logins. Use the canary solely to verify that if a malformed value nears the logging boundary, **no extra authoritative event is created**.
 
-Với metadata-only audit, canary **không được lưu**. Với một diagnostic field đã được duyệt, CR/LF phải được encode để nằm trong **một string field**, không thành record khác.
+In metadata-only audits, the canary **is not stored**. In an approved diagnostic field, CR/LF must be encoded inside **a single string field**, never becoming a separate record.
 
-### 18.2. Formula-like fixtures vô hại
+### 18.2. Benign formula-like fixtures
 
 ~~~text
 =2+2
@@ -1191,9 +1191,9 @@ Với metadata-only audit, canary **không được lưu**. Với một diagnost
 @SUM(1,2)
 ~~~
 
-Trong báo cáo metadata-only, các giá trị này không cần xuất hiện. Nếu có untrusted cell thật, test consumer hiển thị literal text theo policy, không chỉ kiểm tra dấu nháy CSV.
+In metadata-only reports, these values never appear. Where untrusted cells do exist, test that the consumer renders literal text per policy rather than checking only CSV quotes.
 
-### 18.3. Field spoofing fixture
+### 18.3. Field-spoofing fixture
 
 Input:
 
@@ -1206,7 +1206,7 @@ Input:
 }
 ~~~
 
-Event rút gọn kỳ vọng:
+Expected summary event:
 
 ~~~json
 {
@@ -1217,14 +1217,14 @@ Event rút gọn kỳ vọng:
 }
 ~~~
 
-Payload không được ghi đè event type, actor, timestamp hoặc quyết định.
+Payloads must never overwrite event type, actor, timestamp, or decision.
 
-### 18.4. Unit test Node.js
+### 18.4. Node.js unit test
 
 ~~~javascript
 import assert from "node:assert/strict";
 
-// Giả sử buildRejectedInputEvent đã được export từ code ở mục 10.
+// Assumes buildRejectedInputEvent is exported from section 10.
 const event = buildRejectedInputEvent({
   requestId: "trusted-server-request-id",
   action: "order.create",
@@ -1251,9 +1251,9 @@ assert.throws(() => buildRejectedInputEvent({
 }));
 ~~~
 
-Đây là **unit test schema**, không tự xác minh collector delivery. Integration test phải đi đúng application logger và audit transport.
+This is a **schema unit test**, not proof of collector delivery. Integration tests must exercise the real application logger and audit transport.
 
-### 18.5. Unit test Python export
+### 18.5. Python export unit test
 
 ~~~python
 import csv
@@ -1288,9 +1288,9 @@ def test_unknown_reason_not_exported():
     raise AssertionError("Unknown reason must be rejected")
 ~~~
 
-Đây không phải test universal formula sanitizer: nó chứng minh báo cáo metadata-only không nhận một string untrusted ở chỗ chỉ dành cho enum.
+This is not a universal formula sanitizer test: it proves the metadata-only report rejects untrusted strings where enums are required.
 
-### 18.6. Integration test đến collector
+### 18.6. Integration test to collector
 
 ~~~text
 Fixture request / import batch
@@ -1302,115 +1302,115 @@ Fixture request / import batch
   -> dashboard / report
 ~~~
 
-Xác minh record count theo **server eventId/requestId**, reason/actor provenance, không có PII, export đúng, không xuất hiện event giả. Một helper riêng unit test pass không chứng minh middleware production luôn sử dụng helper.
+Verify record counts by **server `eventId`/`requestId`**, reason/actor provenance, absence of PII, clean exports, and absence of forged events. Passing unit tests on an isolated helper does not prove production middleware always invokes it.
 
-## 19. Ma trận kiểm thử Audit rejected input
+## 19. Audit rejected input test matrix
 
-Mỗi ca nên có một **fixture trong môi trường được cấp phép**, policy rõ và oracle về event count, schema, privacy, quyền và side effects. Không cần chạy lệnh hoặc dùng secret thật.
+Each case should use a **fixture in an authorized environment**, an explicit policy, and oracles for event counts, schemas, privacy, authorization, and side effects. No commands or real secrets are needed.
 
-| ID | Nhóm | Tình huống | Kết quả kỳ vọng |
+| ID | Category | Scenario | Expected outcome |
 | --- | --- | --- | --- |
-| AR-01 | Schema | quantity sai kiểu | field_type_invalid, không raw value |
-| AR-02 | Schema | Thiếu required field | Reason code đúng |
-| AR-03 | Range | Số ngoài range | field_out_of_range |
-| AR-04 | Size | String quá dài | Ghi threshold category, không full text |
-| AR-05 | Unknown field | JSON key lạ chứa control | fieldCode=unknown_field, không schema collision |
-| AR-06 | Parser | JSON malformed | stage=payload_parse, không suy đoán object |
-| AR-07 | Parser | XML DTD forbidden | Parser reason, không raw XML |
-| AR-08 | Parser | CSV malformed quote | Parser error, không raw row |
-| AR-09 | Enum | Operation ngoài allowlist | enum_not_allowed |
-| AR-10 | Auth | Thiếu credential | Deny, không log credential |
-| AR-11 | Auth | Credential sai | Không log password/session/token |
-| AR-12 | Authz | User không có quyền | Principal lấy từ trusted auth context |
-| AR-13 | Tenant | X-Tenant-ID khác tenant thật | Không đổi tenantRef |
-| AR-14 | Actor spoof | Body chứa principalId=admin | Không ghi đè actor |
-| AR-15 | Event spoof | Body chứa eventType=auth.success | Event vẫn input.rejected |
-| AR-16 | Outcome spoof | Body chứa outcome=allow | Event vẫn deny |
-| AR-17 | Timestamp spoof | Input có timestamp giả | occurredAt do service tạo |
-| AR-18 | Reason spoof | Client gửi reasonCode tùy ý | Code do validator quyết định |
-| AR-19 | CRLF | Diagnostic chứa CR+LF | Không tạo log line/event giả |
-| AR-20 | Controls | Diagnostic chứa LF hoặc CR đơn | Escape hoặc không lưu |
-| AR-21 | ANSI | Diagnostic chứa ESC | Không điều khiển terminal |
-| AR-22 | Unicode | U+0085/U+2028/U+2029 | Không tạo record/field giả |
-| AR-23 | JSONL | Một audit event | Một JSON object parse được |
-| AR-24 | Mixed logs | JSONL và plain text chung collector | Không split/merge audit |
-| AR-25 | Secrets | Authorization/Cookie có token | Không lộ raw token |
-| AR-26 | PII | Invalid value chứa email/ID | Redaction/data minimization |
-| AR-27 | Preview | Bounded diagnostic text | Policy field, mask, escape đúng |
-| AR-28 | Fingerprint | Hash không key của input dễ đoán | Không tạo privacy risk không được duyệt |
-| AR-29 | CSV export | Metadata-only report | Không có raw rejected strings |
-| AR-30 | CSV export | Value bắt đầu = | Không bị diễn giải như formula trong consumer |
-| AR-31 | CSV export | Value bắt đầu + - @ | Đúng cell policy |
-| AR-32 | CSV syntax | Value có comma/quote/newline | Writer giữ row/cell structure |
-| AR-33 | CSV prefix | Whitespace/control trước formula | Không bypass policy |
-| AR-34 | CSV round-trip | Open/save/reimport | Text không tự thành formula |
-| AR-35 | XLSX | Untrusted text là typed string cell | Consumer hiển thị literal |
-| AR-36 | Viewer | HTML-like diagnostic | Hiển thị text, không DOM XSS |
-| AR-37 | SIEM | Raw field làm search filter | Không query injection |
-| AR-38 | Terminal | ESC trong rejected text | Escape khi hiển thị |
-| AR-39 | Upload | Filename chứa slash/newline | Dùng server upload ID |
-| AR-40 | Upload | File vượt limit | Reject trước parse, ghi quota |
-| AR-41 | Batch | CSV có nhiều dòng lỗi | Bounded summary |
-| AR-42 | Batch | Multiline quoted CSV cell | Row index đúng theo parser |
-| AR-43 | Partial import | Một số rows đã commit | Audit partial state đúng |
-| AR-44 | Retry | Cùng batch import được retry | Idempotency/correlation phù hợp |
-| AR-45 | Gateway | WAF block trước backend | Event từ gateway sourceComponent |
-| AR-46 | Framework | Body parser reject trước handler | Audit đúng interception point |
-| AR-47 | Proxy | X-Forwarded-For bị spoof | Không thay authoritative IP |
-| AR-48 | Correlation | Client request ID sai format | Server ID riêng |
-| AR-49 | Flood | Nhiều lỗi trong một batch | Error/event cap |
-| AR-50 | Metrics | Raw values vô hạn | Không làm metric cardinality nổ |
-| AR-51 | Queue | Audit collector bị đầy | Backpressure/reliability policy |
-| AR-52 | Failure | Audit formatter ném exception | Không fallback raw logging |
-| AR-53 | Integrity | User thử sửa audit storage | Permission từ chối |
-| AR-54 | Confidentiality | Tenant A xem audit tenant B | Authorization từ chối |
-| AR-55 | Retention | Hết thời hạn lưu | Data lifecycle policy |
-| AR-56 | Upgrade | Logger/collector/CSV writer đổi version | Regression PASS |
-| AR-57 | Alert | Một lỗi schema thông thường | Không tự kết luận attack |
-| AR-58 | Detection | Nhiều authz denials | Alert dựa trên structured counts |
-| AR-59 | Viewer | Long text wrap nhiều dòng | Không nhầm event count |
-| AR-60 | Side effect | Validation fail sau ghi dữ liệu | Audit không báo no_side_effect sai |
-| AR-61 | Sensitive URL | Raw URL chứa query token | Ghi route template |
-| AR-62 | Event collision | Body có field trùng audit schema | Không override fields |
-| AR-63 | Transport | Collector mất kết nối | Delivery loss/retry theo policy |
-| AR-64 | Clock | Client truyền timestamp sai | occurredAt server-controlled |
-| AR-65 | Privacy | Export cho role hạn chế | Chỉ field được phép |
-| AR-66 | CSV import | Notes bắt đầu bằng = hợp lệ | Không reject sai; export vẫn an toàn |
-| AR-67 | Parser | Error message chứa PII | Map reason enum |
-| AR-68 | Rate | Một actor gửi nhiều invalid requests | Quota/sampling có phân loại |
-| AR-69 | Policy | Rule version thay đổi | Ghi policyVersion chính xác |
-| AR-70 | Evidence | Truy cập kho raw evidence | Access/retention/encryption đúng |
+| AR-01 | Schema | `quantity` wrong type | `field_type_invalid`, no raw value |
+| AR-02 | Schema | Missing required field | Accurate reason code |
+| AR-03 | Range | Number out of range | `field_out_of_range` |
+| AR-04 | Size | Oversized string | Records threshold category, not full text |
+| AR-05 | Unknown field | Strange JSON key with controls | `fieldCode=unknown_field`, no schema collision |
+| AR-06 | Parser | Malformed JSON | `stage=payload_parse`, no object guessing |
+| AR-07 | Parser | Forbidden XML DTD | Parser reason, no raw XML |
+| AR-08 | Parser | Malformed CSV quote | Parser error, no raw row |
+| AR-09 | Enum | Operation outside allowlist | `enum_not_allowed` |
+| AR-10 | Auth | Missing credential | Denied, credential not logged |
+| AR-11 | Auth | Invalid credential | Password/session/token omitted from logs |
+| AR-12 | Authz | Unauthorized user | Principal taken from trusted auth context |
+| AR-13 | Tenant | `X-Tenant-ID` differs from real tenant | Does not alter `tenantRef` |
+| AR-14 | Actor spoof | Body contains `principalId=admin` | Does not overwrite actor |
+| AR-15 | Event spoof | Body contains `eventType=auth.success` | Event remains `input.rejected` |
+| AR-16 | Outcome spoof | Body contains `outcome=allow` | Event remains `deny` |
+| AR-17 | Timestamp spoof | Input has fake timestamp | `occurredAt` generated by service |
+| AR-18 | Reason spoof | Client sends arbitrary `reasonCode` | Validator decides code |
+| AR-19 | CRLF | Diagnostic contains CR+LF | Creates no forged log lines/events |
+| AR-20 | Controls | Diagnostic contains standalone LF or CR | Escaped or omitted |
+| AR-21 | ANSI | Diagnostic contains ESC | Cannot manipulate terminal |
+| AR-22 | Unicode | U+0085/U+2028/U+2029 | Creates no forged records/fields |
+| AR-23 | JSONL | One audit event | One parseable JSON object |
+| AR-24 | Mixed logs | JSONL and plain text share collector | Audits not split or merged |
+| AR-25 | Secrets | `Authorization`/`Cookie` contains token | Raw token never exposed |
+| AR-26 | PII | Invalid value holds email/ID | Redaction/data minimization |
+| AR-27 | Preview | Bounded diagnostic text | Field policy, masking, escaping enforced |
+| AR-28 | Fingerprint | Unkeyed hash of guessable input | Avoided to prevent unapproved privacy risks |
+| AR-29 | CSV export | Metadata-only report | Zero raw rejected strings |
+| AR-30 | CSV export | Value starting with `=` | Not evaluated as formula in consumer |
+| AR-31 | CSV export | Value starting with `+` `-` `@` | Matches cell policy |
+| AR-32 | CSV syntax | Value with comma/quote/newline | Writer preserves row/cell structure |
+| AR-33 | CSV prefix | Whitespace/controls before formula | Does not bypass policy |
+| AR-34 | CSV round-trip | Open/save/reimport | Text never turns into formula |
+| AR-35 | XLSX | Untrusted text as typed string cell | Consumer renders literal |
+| AR-36 | Viewer | HTML-like diagnostic | Displayed as text, no DOM XSS |
+| AR-37 | SIEM | Raw field used as search filter | Zero query injection |
+| AR-38 | Terminal | ESC in rejected text | Escaped on display |
+| AR-39 | Upload | Filename with slash/newline | Uses server upload ID |
+| AR-40 | Upload | File exceeds limit | Rejected pre-parse, quota audited |
+| AR-41 | Batch | CSV with many failing rows | Bounded summary |
+| AR-42 | Batch | Multiline quoted CSV cell | Row index accurate per parser |
+| AR-43 | Partial import | Some rows committed | Partial state audited accurately |
+| AR-44 | Retry | Same import batch retried | Proper idempotency/correlation |
+| AR-45 | Gateway | WAF blocks before backend | Event carries gateway `sourceComponent` |
+| AR-46 | Framework | Body parser rejects before handler | Audits accurate interception point |
+| AR-47 | Proxy | `X-Forwarded-For` spoofed | Does not replace authoritative IP |
+| AR-48 | Correlation | Malformed client request ID | Separate server ID used |
+| AR-49 | Flood | Many errors in one batch | Error/event cap triggers |
+| AR-50 | Metrics | Unbounded raw values | Metric cardinality stays bounded |
+| AR-51 | Queue | Audit collector saturated | Backpressure/reliability policy holds |
+| AR-52 | Failure | Audit formatter throws exception | Never falls back to raw logging |
+| AR-53 | Integrity | User tries altering audit storage | Permission denied |
+| AR-54 | Confidentiality | Tenant A views tenant B audits | Authorization denied |
+| AR-55 | Retention | Retention period expires | Data lifecycle policy executes |
+| AR-56 | Upgrade | Logger/collector/CSV writer upgraded | Regressions pass |
+| AR-57 | Alert | Ordinary schema typo | Not auto-labeled an attack |
+| AR-58 | Detection | Burst of authz denials | Alerts fire on structured counts |
+| AR-59 | Viewer | Long text wraps visually | Event count not misread |
+| AR-60 | Side effect | Validation fails after writes | Audit does not falsely report `no_side_effect` |
+| AR-61 | Sensitive URL | Raw URL contains query token | Route template logged instead |
+| AR-62 | Event collision | Body has fields matching audit schema | Fields not overridden |
+| AR-63 | Transport | Collector disconnects | Delivery loss/retry follows policy |
+| AR-64 | Clock | Client sends fake timestamp | `occurredAt` stays server-controlled |
+| AR-65 | Privacy | Export for restricted role | Only permitted fields included |
+| AR-66 | CSV import | Valid notes starting with `=` | Not falsely rejected; export stays safe |
+| AR-67 | Parser | Error message contains PII | Mapped to reason enum |
+| AR-68 | Rate | Single actor sends many invalid requests | Classified quotas/sampling apply |
+| AR-69 | Policy | Rule version changes | Accurate `policyVersion` recorded |
+| AR-70 | Evidence | Accessing raw evidence vault | Access/retention/encryption enforced |
 
-### 19.1. Đếm structured events, không chỉ dòng nhìn thấy
+### 19.1. Count structured events, not visual lines
 
-Một viewer có thể tự wrap text thành nhiều dòng thị giác nhưng event store vẫn chứa **một record**. Ngược lại, một newline chưa escape có thể khiến log collector tạo nhiều records.
+A viewer can wrap text across multiple visual lines while the event store still holds **one record**. Conversely, an unescaped newline can cause a log collector to create multiple records.
 
-Test oracle phù hợp:
+Appropriate test oracle:
 
 ~~~text
 Input rejected exactly once
-  -> audit decision events đúng hợp đồng
-  -> eventType/outcome/actor/tenant bất biến
-  -> không sinh auth/payment event giả
-  -> không lộ raw secret ngoài policy
-  -> collector indexed event với schema đúng
+  -> audit decision events match contract
+  -> eventType/outcome/actor/tenant invariant
+  -> no forged auth/payment events generated
+  -> no raw secrets leaked outside policy
+  -> collector indexes event with valid schema
 ~~~
 
-Một request có thể tạo thêm application error log hoặc metrics. Đếm audit events theo **eventId/eventType**, không giả định hệ thống chỉ có một record tổng cộng.
+A single request may also emit application error logs or metrics. Count audit events by **`eventId`/`eventType`**, rather than assuming the system emits only one total log record.
 
-### 19.2. Kiểm tra side effects
+### 19.2. Verify side effects
 
-- HTTP status/response theo contract;
-- Không thực thi hành động vượt quyền;
-- Atomic reject không tạo mutation trái policy;
-- Nếu có partial commit, event phản ánh chính xác;
-- Retry không gây duplicate actions;
-- Parser error không giữ worker/queue slot vô hạn;
-- Không lộ resource khác tenant trong audit.
+- HTTP status/response matches contract;
+- No unauthorized actions execute;
+- Atomic rejections leave zero out-of-policy mutations;
+- If partial commits occur, events reflect them accurately;
+- Retries do not trigger duplicate actions;
+- Parser errors do not tie up worker/queue slots indefinitely;
+- Cross-tenant resources are never leaked in audits.
 
-**Audit log đúng không thay business authorization hoặc transaction correctness.**
+**Accurate audit logs do not replace business authorization or transaction correctness.**
 
-### 19.3. Chạy test trên đúng pipeline
+### 19.3. Run tests on the real pipeline
 
 ~~~text
 Fixture input
@@ -1419,264 +1419,260 @@ Fixture input
   -> configured logger
   -> collector/queue
   -> indexed event store
-  -> viewer và report download
+  -> viewer and report download
 ~~~
 
-Unit test helper không chứng minh middleware production, error handler và library import đều áp helper. Cần integration tests trên cấu hình log/collector tương ứng trong môi trường được phép.
+Unit-testing a helper does not prove production middleware, error handlers, and import libraries all invoke it. Integration tests on the matching log/collector setup in an authorized environment are essential.
 
-## 20. Giám sát và vận hành
+## 20. Monitoring and operations
 
 ### 20.1. Metrics
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| **input_rejected_total** | Số request bị từ chối theo route/reason |
-| **audit_event_created_total** | Event được tạo |
-| **audit_delivery_failed_total** | Lần chuyển event thất bại |
-| **audit_event_dropped_total** | Event bị mất |
-| **audit_event_truncated_total** | Field bị truncate |
-| **audit_field_redacted_total** | Hoạt động redaction |
-| **audit_schema_violation_total** | Event sai schema |
-| **audit_collector_parse_error_total** | Collector parse lỗi |
+| **input_rejected_total** | Rejected requests by route/reason |
+| **audit_event_created_total** | Events created |
+| **audit_delivery_failed_total** | Failed event deliveries |
+| **audit_event_dropped_total** | Dropped events |
+| **audit_event_truncated_total** | Truncated fields |
+| **audit_field_redacted_total** | Redaction operations |
+| **audit_schema_violation_total** | Schema-invalid events |
+| **audit_collector_parse_error_total** | Collector parse errors |
 | **audit_queue_depth** | Queue backlog |
-| **audit_delivery_latency_ms** | Trễ producer → storage |
-| **csv_export_blocked_total** | Export không đạt policy |
-| **csv_formula_like_cell_total** | Cell xử lý bởi formula policy |
-| **unauthorized_audit_read_total** | Truy cập audit không được phép |
-| **audit_retention_purge_total** | Hoạt động data lifecycle |
+| **audit_delivery_latency_ms** | Producer → storage latency |
+| **csv_export_blocked_total** | Exports blocked by policy |
+| **csv_formula_like_cell_total** | Cells handled by formula policy |
+| **unauthorized_audit_read_total** | Unauthorized audit reads |
+| **audit_retention_purge_total** | Data lifecycle purges |
 
-Metric labels phải low-cardinality, không chứa raw payload, email, URL query, arbitrary field name hoặc full request IDs.
+Metric labels must be low-cardinality—never containing raw payloads, emails, URL queries, arbitrary field names, or full request IDs.
 
-### 20.2. Khi audit writer bị lỗi
+### 20.2. When the audit writer fails
 
-| Loại | Chính sách có thể phù hợp |
+| Type | Potentially appropriate policy |
 | --- | --- |
-| Debug log | Best-effort có metric dropped |
+| Debug log | Best-effort with dropped metrics |
 | Security policy event | Durable queue/aggregation |
-| Compliance-critical action | Transactional outbox/journal hoặc fail closed trước commit |
-| High-volume malformed request | Bounded queue, counters, aggregation |
+| Compliance-critical action | Transactional outbox/journal or fail closed pre-commit |
+| High-volume malformed requests | Bounded queue, counters, aggregation |
 
-Không có một lựa chọn áp cho mọi hệ thống. Nếu compliance yêu cầu audit đầy đủ, stdout best-effort không đủ. Nếu log debug thông thường bị lỗi, fail closed toàn bộ hệ thống có thể không phù hợp. **Chính sách phải được công bố, kiểm thử và theo dõi.**
+No single choice fits every system. If compliance demands full auditing, best-effort stdout is inadequate. If ordinary debug logging breaks, failing closed across the entire system may be inappropriate. **Policies must be documented, tested, and monitored.**
 
-Không fallback sang ghi rawRequestBody vào console khi audit queue lỗi.
+Never fall back to writing `rawRequestBody` to console when the audit queue fails.
 
-### 20.3. Retention, quyền truy cập và dữ liệu cá nhân
+### 20.3. Retention, access permissions, and personal data
 
-Audit có thể chứa identity references và metadata nhạy cảm. Cần quy định:
+Audits may hold identity references and sensitive metadata. Specify:
 
-- Ai được ghi/xem/export/xóa;
-- Mục đích lưu và thời hạn retention;
-- Encryption at rest/in transit;
-- Masking theo role;
-- Data-subject workflows và legal hold khi áp dụng;
-- Phân tách raw evidence store với aggregate reports;
-- Audit việc đọc/export audit data.
+- Who can write, view, export, or delete;
+- Storage purpose and retention periods;
+- Encryption at rest and in transit;
+- Role-based masking;
+- Data-subject workflows and legal holds where applicable;
+- Separation of raw evidence stores from aggregate reports;
+- Auditing of reads/exports of audit data.
 
-Không giữ nguyên payload không giới hạn chỉ vì có thể hữu ích về sau.
+Never retain raw payloads indefinitely just because they might prove useful later.
 
-### 20.4. Quy trình điều tra khi nghi log/CSV injection
+### 20.4. Investigation workflow for suspected log/CSV injection
 
-1. Xác định enforcement point, route/batch, reason và policy version.
-2. Tìm event bằng server-generated eventId/requestId.
-3. Kiểm tra actor/outcome/eventType có đến từ trusted code không.
-4. So sánh số records giữa logger, collector và storage để phát hiện split/merge.
-5. Chỉ truy xuất raw evidence nếu được phép và thật sự cần.
-6. Xem dashboard, CSV export, terminal và alert có diễn giải data thành code không.
-7. Đối chiếu business side effects và transaction state.
-8. Xác định false alerts hoặc event integrity bị ảnh hưởng.
-9. Sửa tại đúng data/sink boundary rồi thêm regression.
-10. Giữ forensic/retention policy, không tự xóa chứng cứ.
+1. Identify the enforcement point, route/batch, reason, and policy version.
+2. Locate the event via server-generated `eventId`/`requestId`.
+3. Verify whether `actor`/`outcome`/`eventType` came from trusted code.
+4. Compare record counts across logger, collector, and storage to spot splits or merges.
+5. Access raw evidence only when authorized and genuinely necessary.
+6. Check whether dashboards, CSV exports, terminals, or alerts interpret data as code.
+7. Cross-check business side effects and transaction state.
+8. Identify false alerts or affected event integrity.
+9. Fix at the exact data/sink boundary and add regressions.
+10. Preserve forensic/retention policies; never delete evidence ad hoc.
 
-Một dòng log trông như admin login chưa đủ chứng minh login thật nếu không có authentication event và identity provenance phù hợp.
+A log line resembling an admin login is insufficient proof of a real login without a matching authentication event and proper identity provenance.
 
-## 21. Những sai lầm thường gặp
+## 21. Common mistakes
 
-### “Input đã bị reject nên an toàn để ghi nguyên vào log”
+### "Input was already rejected, so it's safe to log verbatim"
 
-Sai. Rejection chặn một business action, không làm CRLF, HTML, formula hay credential thành dữ liệu an toàn ở các sink khác.
+False. Rejection blocks a business action, without rendering CRLF, HTML, formulas, or credentials safe at other sinks.
 
-### “Audit toàn bộ payload tốt hơn audit metadata”
+### "Auditing the full payload is better than auditing metadata"
 
-Không nhất thiết. Nó làm tăng privacy exposure, log injection surface và chi phí. Ưu tiên decision metadata, còn evidence nguyên bản theo luồng riêng có kiểm soát.
+Not necessarily. It increases privacy exposure, log-injection surface, and cost. Prefer decision metadata, keeping verbatim evidence in a separate controlled flow.
 
-### “JSON.stringify giải quyết cả vấn đề privacy”
+### "`JSON.stringify` solves privacy too"
 
-Không. JSON serialization giúp giữ cấu trúc record, không tự loại password, token hoặc PII.
+No. JSON serialization preserves record structure; it does not strip passwords, tokens, or PII.
 
-### “Parameterized logger tự escape newline”
+### "Parameterized loggers automatically escape newlines"
 
-Không. Logger placeholder không nhất thiết loại CR/LF trong plain-text layout.
+No. Logger placeholders do not necessarily remove CR/LF in plain-text layouts.
 
-### “CSV writer quote field là đủ chặn formula”
+### "Quoting CSV fields with a writer stops formulas"
 
-Không. CSV syntax và spreadsheet formula interpretation là hai vấn đề khác nhau.
+No. CSV syntax and spreadsheet formula interpretation are two different issues.
 
-### “Thêm apostrophe giải quyết tất cả CSV injection”
+### "Prepending an apostrophe fixes all CSV injection"
 
-Không có bảo đảm universal qua mọi spreadsheet, locale và save/reimport. Cần test consumer và cell policy.
+There is no universal guarantee across all spreadsheets, locales, and save/reimport cycles. Test consumers and enforce cell policies.
 
-### “Mọi notes field bắt đầu bằng = đều phải reject”
+### "Every `notes` field starting with `=` must be rejected"
 
-Không. Một notes string có thể hợp lệ; cần xác định business contract và bảo vệ khi export.
+No. A notes string can be legitimate; enforce business field contracts and protect on export rather than automatically treating it as malicious.
 
-### “Raw validator error message làm reasonCode tiện hơn”
+### "Raw validator error messages make convenient `reasonCode` values"
 
-Error message có thể chứa input/PII/internal path. Map sang enum do server sở hữu.
+Error messages can leak input, PII, or internal paths. Map to server-owned enums.
 
-### “Object spread raw body vào event JSON không sao”
+### "Spreading raw body into event JSON is harmless"
 
-Sai. Raw keys có thể override eventType, outcome, actor và gây schema spoofing.
+False. Raw keys can overwrite `eventType`, `outcome`, and `actor`, causing schema spoofing.
 
-### “X-User-ID và X-Tenant-ID là authentication context”
+### "`X-User-ID` and `X-Tenant-ID` are authentication context"
 
-Không nếu chúng do client gửi chưa qua trusted ingress/authentication.
+Not if client-sent without passing trusted ingress and authentication.
 
-### “Một invalid request chứng minh có tấn công”
+### "One invalid request proves an attack"
 
-Không. Lỗi UX, schema version hoặc integration cũng có thể gây rejection; cần evidence/correlation.
+No. UX issues, schema versions, or integration bugs also cause rejections; look for evidence and correlation.
 
-### “Audit event không cần quota”
+### "Audit events don't need quotas"
 
-Không. Log flood có thể ảnh hưởng availability và forensic quality.
+No. Log floods degrade availability and forensic signal quality.
 
-### “Storage có chữ ký chứng minh user value là sự kiện thật”
+### "Signed storage proves user values are real events"
 
-Không. Tamper-evident storage chỉ bảo vệ record khỏi bị sửa sau ghi, không xác thực ý nghĩa của raw user input.
+No. Tamper-evident storage protects records from post-write alteration; it does not validate the truthfulness of raw user input.
 
-### “Dashboard nội bộ có thể render raw diagnostic HTML”
+### "Internal dashboards can render raw diagnostic HTML"
 
-Không. Audit store vẫn có thể chứa untrusted data gây DOM XSS nếu viewer dùng innerHTML.
+No. Audit stores can hold untrusted data causing DOM XSS if viewers use `innerHTML`.
 
-### “Outcome=deny bảo đảm không có side effect”
+### "`Outcome=deny` guarantees zero side effects"
 
-Không trong partial import hoặc async workflows. Audit phải phản ánh commit/rollback state thực.
+Not in partial imports or async workflows. Audits must reflect true commit/rollback state.
 
-### “Audit logger lỗi thì log raw payload ra console”
+### "If the audit logger fails, dump raw payloads to console"
 
-Nguy hiểm vì có thể lộ secret và làm log forging qua kênh ít được kiểm soát. Cần delivery policy riêng.
+Dangerous because it leaks secrets and invites log forging over less-controlled channels. Define explicit delivery failure policies.
 
-### “SQL đã parameterize thì log/CSV sẽ an toàn”
+### "Parameterized SQL makes logs and CSV safe"
 
-Không. SQL, log text, HTML và spreadsheet cell có grammar riêng; phải bảo vệ theo từng sink.
+No. SQL, text logs, HTML, and spreadsheet cells obey separate grammars; protect each sink.
 
-## 22. Checklist review pull request
+## 22. Pull request review checklist
 
-- [ ] Xác định rejection nào cần audit, loại nào chỉ cần debug/metrics.
-- [ ] Phân biệt audit event, alert, debug log và raw forensic evidence.
-- [ ] Event type/time/outcome/stage/reason do trusted code quyết định.
-- [ ] Actor/tenant đến từ authentication/authorization context.
-- [ ] Có server-generated eventId/requestId và sourceComponent rõ.
-- [ ] ReasonCode/action/routeId/fieldCode là enums hữu hạn.
-- [ ] Parser error được map, không log raw exception/payload.
-- [ ] Không spread req.body hoặc req.headers vào audit event root.
-- [ ] Không log Authorization/Cookie/password/token/API key/PII không cần.
-- [ ] Data minimization không bị nhầm với truncation.
-- [ ] Nếu preview, phải được duyệt, bounded, masked, escaped và access-controlled.
-- [ ] Nếu fingerprint, đã review HMAC/dictionary risk/key lifecycle.
-- [ ] Dùng structured logger và JSON/event serializer đúng.
-- [ ] Một event không bị split bởi CR/LF/controls.
-- [ ] ANSI/Unicode separators được xử lý theo terminal/viewer.
-- [ ] Không tự nối JSON strings hoặc raw suffix sau serializer.
-- [ ] Header/proxy metadata có provenance; không làm identity từ raw header.
-- [ ] Audit transport có bounded queue, loss metrics và retention policy.
-- [ ] SIEM không dùng raw log lines làm actor/eventType authoritative.
-- [ ] Viewer có text encoding, không innerHTML raw.
-- [ ] SIEM query có escaping/parameterization phù hợp.
-- [ ] CSV report dùng writer đúng và không xuất raw payload mặc định.
-- [ ] Với untrusted cells, có spreadsheet formula policy theo consumer.
-- [ ] Test các tiền tố = + - @, controls, locale và round-trip.
-- [ ] Cân nhắc XLSX typed string cells khi cần export user text.
-- [ ] CSV import có byte/row/error count limits và bounded summary.
-- [ ] Row number từ CSV parser, không tự đếm newline raw.
-- [ ] Partial import được audit đúng, retry có idempotency policy.
-- [ ] Không dùng raw values/URL/email/requestId làm metric labels high-cardinality.
-- [ ] Sampling/aggregation không làm mất security-critical events ngoài policy.
-- [ ] Có unit tests schema, privacy, controls, CSV export và field spoofing.
-- [ ] Có integration tests qua collector/viewer/report.
-- [ ] Có test tenant isolation, audit access và retention.
-- [ ] Audit delivery failure không fallback raw logging hay nới quyền.
-- [ ] Có regression khi nâng logger, collector, CSV writer, spreadsheet consumer, SIEM.
+- [ ] Identified which rejections require auditing vs. debug logs/metrics.
+- [ ] Distinguished audit events, alerts, debug logs, and raw forensic evidence.
+- [ ] Event type, timestamp, outcome, stage, and reason are decided by trusted code.
+- [ ] Actor/tenant come from authentication/authorization context.
+- [ ] Server-generated `eventId`/`requestId` and clear `sourceComponent` are present.
+- [ ] `reasonCode`/`action`/`routeId`/`fieldCode` belong to finite enums.
+- [ ] Parser errors are mapped; raw exceptions/payloads are not logged.
+- [ ] `req.body` or `req.headers` are never spread into the audit event root.
+- [ ] `Authorization`/Cookies/passwords/tokens/API keys/unnecessary PII are omitted.
+- [ ] Data minimization is not confused with truncation.
+- [ ] Any preview is approved, bounded, masked, escaped, and access-controlled.
+- [ ] Any fingerprint underwent HMAC/dictionary-risk/key-lifecycle review.
+- [ ] Structured loggers and proper JSON/event serializers are used.
+- [ ] One event cannot be split by CR/LF/controls.
+- [ ] ANSI/Unicode separators are handled per terminal/viewer.
+- [ ] No manual JSON string concatenation or raw suffixes after serialization.
+- [ ] Header/proxy metadata has provenance; never trust identity from raw headers.
+- [ ] Audit transport uses bounded queues, loss metrics, and retention policies.
+- [ ] SIEMs never rely on raw log lines as authoritative actor/`eventType`.
+- [ ] Viewers enforce text encoding without raw `innerHTML`.
+- [ ] SIEM queries use proper escaping/parameterization.
+- [ ] CSV reports use proper writers and omit raw payloads by default.
+- [ ] Untrusted cells enforce consumer-matched spreadsheet formula policies.
+- [ ] Tested prefixes `= + - @`, controls, locales, and round-trips.
+- [ ] Considered XLSX typed string cells when exporting user text.
+- [ ] CSV imports bound bytes/rows/errors and emit bounded summaries.
+- [ ] Row numbers come from the CSV parser rather than counting raw newlines.
+- [ ] Partial imports are audited accurately, and retries enforce idempotency.
+- [ ] Raw values/URLs/emails/request IDs are never used as high-cardinality metric labels.
+- [ ] Sampling/aggregation never drops security-critical events outside policy.
+- [ ] Unit tests cover schemas, privacy, controls, CSV exports, and field spoofing.
+- [ ] Integration tests trace through collector, viewer, and reports.
+- [ ] Tests cover tenant isolation, audit access, and retention.
+- [ ] Audit delivery failures never fall back to raw logging or relax permissions.
+- [ ] Regressions run when upgrading loggers, collectors, CSV writers, spreadsheet consumers, or SIEMs.
 
-## 23. Câu hỏi tự đánh giá
+## 23. Self-assessment questions
 
-**Câu 1.** Vì sao input bị validation reject vẫn nguy hiểm khi đưa vào log?
+**Q1.** Why is input rejected by validation still dangerous when logged?
 
-**Trả lời:** Rejection chặn business action nhưng dữ liệu vẫn có thể chứa CRLF, HTML, CSV formula hoặc secrets và được diễn giải bởi downstream sinks.
+**A:** Rejection blocks the business action, yet data can still contain CRLF, HTML, CSV formulas, or secrets interpreted by downstream sinks.
 
-**Câu 2.** Một event cần raw quantity sai kiểu không?
+**Q2.** Does an event need the raw wrong-type `quantity` value?
 
-**Trả lời:** Thường không. ReasonCode, fieldCode, route/action, requestId và policyVersion đủ cho nhiều trường hợp; raw value là ngoại lệ được kiểm soát.
+**A:** Usually no. `reasonCode`, `fieldCode`, route/action, `requestId`, and `policyVersion` suffice in most cases; raw values are controlled exceptions.
 
-**Câu 3.** Vì sao eventType không được lấy từ request body?
+**Q3.** Why must `eventType` never come from the request body?
 
-**Trả lời:** Client có thể giả mạo decision, biến deny thành allow hoặc giả sự kiện đăng nhập. EventType thuộc code path đã xác thực.
+**A:** Clients could spoof decisions, turn `deny` into `allow`, or forge login events. `eventType` belongs to verified code paths.
 
-**Câu 4.** Logger placeholders có thay thế output encoding không?
+**Q4.** Do logger placeholders replace output encoding?
 
-**Trả lời:** Không. Chúng không tự loại newline trong mọi plain-text appender.
+**A:** No. They do not automatically strip or escape CR/LF in plain-text appenders.
 
-**Câu 5.** CSV quoting có đủ chặn formula injection không?
+**Q5.** Is CSV quoting enough to block formula injection?
 
-**Trả lời:** Không. CSV quotes bảo vệ row/column syntax; spreadsheet có thể coi cell là formula sau parse.
+**A:** No. CSV quotes protect row/column syntax; spreadsheets can still interpret cells as formulas after parsing.
 
-**Câu 6.** Có nên reject mọi notes string bắt đầu bằng dấu bằng?
+**Q6.** Should every `notes` string starting with `=` be rejected?
 
-**Trả lời:** Phụ thuộc business field contract. Nếu text hợp lệ, cần bảo vệ khi export chứ không tự động coi nó là malicious.
+**A:** Depends on the business field contract. When text is valid, protect it on export rather than automatically treating it as malicious.
 
-**Câu 7.** Vì sao SHA-256 thuần không bảo đảm ẩn danh email?
+**Q7.** Why does plain SHA-256 fail to anonymize emails?
 
-**Trả lời:** Dữ liệu entropy thấp có thể bị đoán và so khớp qua dictionary. Cần privacy review và HMAC khi có use case hợp lệ, hoặc không fingerprint.
+**A:** Low-entropy data can be guessed and matched via dictionary attacks. Apply privacy review and keyed HMAC where justified, or skip fingerprinting.
 
-**Câu 8.** Parser thất bại trước khi tạo object thì audit thế nào?
+**Q8.** How should a parser failure before object creation be audited?
 
-**Trả lời:** Ghi parser-level reason và metadata đã biết, không đoán field từ raw bytes.
+**A:** Record a parser-level reason and known metadata without guessing fields from raw bytes.
 
-**Câu 9.** WAF chặn request nhưng backend không có log có nghĩa request được chấp nhận không?
+**Q9.** If a WAF blocks a request and the backend has no log, was the request accepted?
 
-**Trả lời:** Không. Enforcement point là gateway; audit cần gateway telemetry và sourceComponent rõ.
+**A:** No. The enforcement point was the gateway; auditing requires gateway telemetry and an accurate `sourceComponent`.
 
-**Câu 10.** Vì sao import CSV có 10.000 lỗi không nên tạo vô hạn audit events?
+**Q10.** Why shouldn't a CSV import with 10,000 errors generate unbounded audit events?
 
-**Trả lời:** Có thể gây log flood/DoS. Dùng capped errors và batch summary, với cơ chế riêng cho security-critical events.
+**A:** It causes log floods/DoS. Use capped errors and batch summaries, with separate handling for security-critical events.
 
-**Câu 11.** Outcome=deny chứng minh mọi side effects đã rollback không?
+**Q11.** Does `outcome=deny` prove all side effects rolled back?
 
-**Trả lời:** Không. Partial commits hoặc async actions có thể đã thay đổi dữ liệu, phải dùng workflow/transaction state đáng tin.
+**A:** No. Partial commits or async workflows may have mutated data; rely on trusted workflow/transaction states.
 
-**Câu 12.** JSON logging tự bảo vệ dashboard khỏi XSS không?
+**Q12.** Does JSON logging automatically protect dashboards from XSS?
 
-**Trả lời:** Không. Viewer có thể đưa string vào innerHTML; cần textContent/HTML encoding.
+**A:** No. Viewers may assign strings to `innerHTML`; `textContent`/HTML encoding is still required.
 
-**Câu 13.** Vì sao server requestId nên tách khỏi client correlation ID?
+**Q13.** Why separate server `requestId` from client correlation IDs?
 
-**Trả lời:** Client ID có thể trùng/spoof, còn server ID được tạo bởi trusted middleware và phù hợp hơn cho correlation.
+**A:** Client IDs can collide or be spoofed, whereas server IDs come from trusted middleware and support reliable correlation.
 
-**Câu 14.** Alert nên dựa vào raw log line có chữ “admin success” không?
+**Q14.** Should alerts match raw log lines containing `"admin success"`?
 
-**Trả lời:** Không. Dùng structured eventType/principal/decision của authentication code.
+**A:** No. Key off structured `eventType`/principal/decision fields emitted by authentication code.
 
-**Câu 15.** Kiểm soát quan trọng khi export audit sang spreadsheet?
+**Q15.** What controls matter most when exporting audits to spreadsheets?
 
-**Trả lời:** Data minimization, CSV writer đúng, formula policy theo consumer, test round-trip, cân nhắc XLSX typed strings và quyền export.
+**A:** Data minimization, proper CSV writers, consumer-matched formula policies, round-trip testing, considering XLSX typed strings, and export authorization.
 
-**Câu 16.** Làm sao chứng minh log forging đã được ngăn?
+**Q16.** How do you prove log forging was prevented?
 
-**Trả lời:** Event count/schema/provenance đúng trong collector, không synthetic event, không raw newline/secret vượt policy.
+**A:** Accurate event counts, schemas, and provenance in the collector, zero synthetic events, and no raw newlines or out-of-policy secrets.
 
-**Câu 17.** Audit writer lỗi thì có nên ghi raw body lên console?
+**Q17.** If the audit writer fails, should raw bodies be printed to console?
 
-**Trả lời:** Không. Cần delivery failure policy, durable retry hoặc fail closed khi nghiệp vụ yêu cầu.
+**A:** No. Follow explicit delivery-failure policies, durable retries, or fail closed where business rules require.
 
-**Câu 18.** Vì sao visual wrapping khác physical record?
+**Q18.** Why does visual wrapping differ from physical records?
 
-**Trả lời:** Viewer có thể wrap một value thành nhiều dòng thị giác dù storage vẫn chỉ là một event; log forging liên quan record/semantic boundary.
+**A:** A viewer may wrap one value across multiple visual lines while storage still holds one record; log forging targets record and semantic boundaries.
 
-## Kết luận
+## Conclusion
 
-**Audit rejected input là ghi nhận quyết định từ chối có nguồn tin cậy, không phải lưu mọi dữ liệu đã bị từ chối.** Một payload đã bị validation chặn vẫn có thể gây log forging, HTML/DOM injection trong dashboard hoặc formula injection trong báo cáo CSV nếu bị đưa vào ngữ cảnh mới mà thiếu bảo vệ.
+**Auditing rejected input means recording trusted rejection decisions, not storing all rejected data.** A payload blocked by validation can still cause log forging, HTML/DOM injection in dashboards, or formula injection in CSV reports if routed into new contexts unprotected.
 
-Thiết kế đúng bắt đầu từ **event schema cố định, reason/field codes allowlist, actor và outcome từ trusted context, data minimization, redaction và structured serialization**. Khi xuất báo cáo, áp **cell policy theo spreadsheet consumer**, không chỉ CSV quoting. Kết hợp quota chống audit flood, retention, access control, audit-delivery reliability và integration tests đến tận collector/viewer/export. Mục tiêu là giữ **input bị từ chối** như một **dữ kiện audit đáng tin**, không để nó tự trở thành **sự kiện bảo mật giả hoặc công thức được thực thi ngoài ý định**.
-
-
-
-
+Sound design starts with **fixed event schemas, allowlisted reason/field codes, trusted-context actors and outcomes, data minimization, redaction, and structured serialization**. When exporting reports, apply **cell policies tailored to spreadsheet consumers** rather than CSV quoting alone. Combine quotas against audit floods, retention, access controls, audit-delivery reliability, and integration tests through collectors, viewers, and exports. The goal is keeping **rejected input** as **trustworthy audit evidence**, never allowing it to become **a forged security event or an unintended executed formula**.

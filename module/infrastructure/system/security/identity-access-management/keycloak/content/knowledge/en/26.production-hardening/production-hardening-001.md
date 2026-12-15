@@ -1,47 +1,47 @@
-# Hostname cố định và issuer nhất quán
+# Fixed Hostname and Consistent Issuer
 
-Trong một hệ thống đăng nhập tập trung, địa chỉ công khai của Keycloak là một phần của cấu hình tin cậy. Ứng dụng không chỉ cần tới được máy chủ; nó còn phải xác định đúng hệ thống phát hành token, tải đúng metadata và gửi người dùng tới đúng địa chỉ đăng nhập.
+In a centralized login system, Keycloak's public address is part of the trust configuration. Applications do not merely need to reach the server; they must also identify the exact token-issuing system, fetch the right metadata, and send users to the right login address.
 
-Một cụm Keycloak có thể có nhiều node, nhiều IP và nhiều đường mạng nội bộ, nhưng một realm dùng cùng danh tính phát hành phải có **issuer nhất quán**. Nếu issuer thay đổi theo node, request header hoặc đường đi qua proxy, đăng nhập có thể lỗi không ổn định và việc kiểm tra nguồn token có thể bị cấu hình sai.
+A Keycloak cluster may have multiple nodes, multiple IPs, and multiple internal network paths, but a realm sharing the same issuing identity must have a **consistent issuer**. If the issuer changes depending on the node, request headers, or proxy path, logins can fail intermittently and token source validation can become misconfigured.
 
-Bài học thuộc chương **Bảo vệ sản xuất**, trình bày cách chọn hostname chuẩn, phối hợp TLS và reverse proxy, kiểm chứng issuer, đồng thời quản lý thay đổi địa chỉ mà không làm suy yếu xác thực. Các nguyên tắc áp dụng cho ứng dụng web, ứng dụng di động, API, gateway và dịch vụ nền sử dụng Keycloak, không phụ thuộc framework.
+This lesson belongs to the **Production Hardening** chapter and presents how to choose a canonical hostname, coordinate TLS and reverse proxies, verify the issuer, and manage address changes without weakening authentication. The principles apply to web applications, mobile applications, APIs, gateways, and background services using Keycloak, independent of framework.
 
-## 1. Hostname, URL công khai và issuer khác nhau thế nào?
+## 1. How Do Hostname, Public URL, and Issuer Differ?
 
-Giả sử địa chỉ công khai của Keycloak là:
+Suppose Keycloak's public address is:
 
 ```text
 https://sso.example.com
 ```
 
-Realm phục vụ nền tảng học tập là `learning`. Issuer OIDC thường có dạng:
+The realm serving the learning platform is `learning`. The OIDC issuer typically has the form:
 
 ```text
 https://sso.example.com/realms/learning
 ```
 
-Discovery document của realm được lấy tại:
+The realm's discovery document is fetched at:
 
 ```text
 https://sso.example.com/realms/learning/.well-known/openid-configuration
 ```
 
-Trong mô hình này:
+In this model:
 
-| Khái niệm | Ví dụ | Vai trò |
+| Concept | Example | Role |
 |---|---|---|
-| Hostname công khai | `sso.example.com` | Tên DNS mà các bên dùng để truy cập dịch vụ |
-| Public base URL | `https://sso.example.com` | Scheme, hostname, port nếu có và đường dẫn gốc được công bố |
-| Realm | `learning` | Miền cấu hình và danh tính thuộc Keycloak |
-| Issuer | `https://sso.example.com/realms/learning` | Định danh chính xác của bên phát hành token cho realm |
-| Backend address | `http://kc-node-1.internal:8080` | Địa chỉ vận chuyển giữa proxy và node, thường không phải issuer công khai |
-| Client redirect URI | `https://app.example.com/oidc/callback` | Nơi ứng dụng nhận kết quả đăng nhập, thuộc cấu hình client |
+| Public hostname | `sso.example.com` | DNS name used by parties to access the service |
+| Public base URL | `https://sso.example.com` | Published scheme, hostname, port if any, and base path |
+| Realm | `learning` | Configuration and identity domain within Keycloak |
+| Issuer | `https://sso.example.com/realms/learning` | Exact identifier of the token issuer for the realm |
+| Backend address | `http://kc-node-1.internal:8080` | Transport address between proxy and node, usually not the public issuer |
+| Client redirect URI | `https://app.example.com/oidc/callback` | Where the application receives the login result, part of client configuration |
 
-Issuer không chỉ là hostname. Khác scheme, port hoặc path cũng có thể tạo ra một issuer khác. Việc đổi tên realm cũng tác động tới issuer theo đường dẫn realm.
+The issuer is not just the hostname. Differences in scheme, port, or path can also produce a different issuer. Renaming a realm also affects the issuer via the realm path.
 
-### Issuer là một chuỗi định danh cần khớp chính xác
+### The Issuer Is an Identifier String Requiring Exact Matching
 
-Các giá trị sau không được tự coi là cùng issuer:
+The following values must not be automatically treated as the same issuer:
 
 ```text
 https://sso.example.com/realms/learning
@@ -51,74 +51,74 @@ https://sso.example.com/auth/realms/learning
 https://sso-alias.example.com/realms/learning
 ```
 
-Ứng dụng phải dùng quy tắc so khớp issuer theo giao thức/thư viện tương ứng, không tự bỏ qua scheme, port hoặc path để “làm cho đăng nhập chạy được”. Cũng không nên tự chuẩn hóa dấu gạch chéo cuối hoặc thành phần URL khác rồi làm nới điều kiện xác thực.
+Applications must follow the issuer-matching rules of the corresponding protocol/library, and must not arbitrarily ignore the scheme, port, or path just to "make login work." Nor should they normalize trailing slashes or other URL components on their own in a way that relaxes validation conditions.
 
-## 2. Vì sao hostname cố định là yêu cầu bảo mật?
+## 2. Why Is a Fixed Hostname a Security Requirement?
 
-### 2.1. Ổn định ranh giới tin cậy
+### 2.1. Stabilizing the Trust Boundary
 
-Resource server thường kiểm tra `iss` của access token. Ứng dụng OIDC dùng metadata và kiểm tra issuer của ID token theo flow. Nếu mỗi node phát hành một issuer khác nhau, bên nhận có thể gặp lỗi xác thực tùy node phục vụ request.
+Resource servers typically validate the `iss` claim of access tokens. OIDC applications use metadata and validate the ID token's issuer according to the flow. If each node issues a different issuer, the relying party may encounter validation failures depending on which node serves the request.
 
-Một cách sửa sai nguy hiểm là tắt kiểm tra issuer hoặc chấp nhận mọi issuer kết thúc bằng tên realm. Điều này làm mất ràng buộc giữa token và đúng hệ thống phát hành.
+A dangerous workaround is disabling issuer validation or accepting any issuer ending with the realm name. This breaks the binding between the token and the exact issuing system.
 
-Hostname cố định giúp hệ thống giữ được một danh tính công khai dù hạ tầng bên dưới thay đổi.
+A fixed hostname helps the system maintain a single public identity even when the underlying infrastructure changes.
 
-### 2.2. Giảm phụ thuộc vào header do request mang tới
+### 2.2. Reducing Dependence on Request-Supplied Headers
 
-Khi một hệ thống xây URL từ `Host`, `Forwarded` hoặc `X-Forwarded-*` mà không có ràng buộc tin cậy phù hợp, người gửi có thể tác động tới địa chỉ được sinh ra.
+When a system constructs URLs from `Host`, `Forwarded`, or `X-Forwarded-*` without proper trust constraints, the sender can influence the generated addresses.
 
-Tùy chức năng và cấu hình, hệ quả có thể liên quan tới redirect, liên kết gửi email, metadata hoặc các URL khác. Cố định hostname và chỉ tin header do proxy được kiểm soát cung cấp giúp giảm bề mặt này.
+Depending on the feature and configuration, the consequences can affect redirects, email links, metadata, or other URLs. Fixing the hostname and trusting only headers supplied by controlled proxies reduces this attack surface.
 
-Hostname cố định không thay thế cho kiểm tra redirect URI của client. Hai cấu hình bảo vệ hai quan hệ khác nhau: địa chỉ của identity provider và đích chuyển hướng về ứng dụng.
+A fixed hostname does not replace client redirect URI validation. The two configurations protect two different relationships: the identity provider's address and the redirect destination back to the application.
 
-### 2.3. Hạn chế lộ topology nội bộ
+### 2.3. Limiting Exposure of Internal Topology
 
-Nếu discovery hoặc redirect chứa `kc-node-2.internal:8080`, trình duyệt người dùng có thể không truy cập được và đồng thời nhận thông tin không cần thiết về mạng nội bộ.
+If discovery or redirects contain `kc-node-2.internal:8080`, the user's browser may be unable to reach it while simultaneously receiving unnecessary information about the internal network.
 
-Địa chỉ backend nên phục vụ vận chuyển nội bộ. Metadata công khai phải phản ánh kiến trúc truy cập đã được lựa chọn và kiểm chứng.
+Backend addresses should serve internal transport. Public metadata must reflect the chosen and verified access architecture.
 
-## 3. Chọn một địa chỉ chuẩn trước khi triển khai
+## 3. Choose a Canonical Address Before Deployment
 
-Một lựa chọn tốt cần ổn định đủ lâu để các ứng dụng và đối tác cấu hình tin cậy. Trước khi chốt địa chỉ, xác định:
+A good choice must remain stable long enough for applications and partners to configure trust. Before locking in an address, determine:
 
-- Domain thuộc quyền quản lý của tổ chức và có kế hoạch duy trì.
-- HTTPS với chứng thư hợp lệ cho hostname được công bố.
-- Port công khai và có hay không có path prefix.
-- Realm tương ứng với môi trường, tenant và mô hình phân tách danh tính.
-- Ứng dụng, API và đối tác nào cần truy cập discovery, JWKS và các endpoint khác.
-- Cách người dùng bên ngoài và workload nội bộ đi tới cùng danh tính issuer.
+- A domain owned by the organization with a plan for ongoing maintenance.
+- HTTPS with a valid certificate for the published hostname.
+- The public port and whether there is a path prefix.
+- The realm corresponding to the environment, tenant, and identity isolation model.
+- Which applications, APIs, and partners need access to discovery, JWKS, and other endpoints.
+- How external users and internal workloads reach the same issuer identity.
 
-Ví dụ phân tách môi trường:
+Example of environment separation:
 
-| Môi trường | Địa chỉ công khai | Issuer realm ví dụ |
+| Environment | Public address | Example realm issuer |
 |---|---|---|
 | Production | `https://sso.example.com` | `https://sso.example.com/realms/learning` |
 | Staging | `https://sso.staging.example.com` | `https://sso.staging.example.com/realms/learning` |
-| Development dùng chung | `https://sso.dev.example.com` | `https://sso.dev.example.com/realms/learning` |
+| Shared Development | `https://sso.dev.example.com` | `https://sso.dev.example.com/realms/learning` |
 
-Tên realm giống nhau không làm các môi trường trở thành cùng issuer. Bên nhận production không nên chấp nhận issuer staging chỉ vì chúng có cùng cấu trúc claim hoặc dùng cùng phần mềm.
+Having the same realm name does not make different environments the same issuer. Production relying parties must not accept a staging issuer just because they share the same claim structure or run the same software.
 
-Không dùng hostname của một pod hoặc một máy ảo làm địa chỉ công khai của realm nếu dịch vụ sẽ được thay node hoặc mở rộng cụm.
+Do not use the hostname of a single pod or VM as the realm's public address if the service will replace nodes or scale the cluster.
 
-## 4. Reverse proxy phải bảo toàn địa chỉ công khai
+## 4. The Reverse Proxy Must Preserve the Public Address
 
-Một kiến trúc thường gặp:
+A common architecture:
 
 ```mermaid
 flowchart LR
-    USER[Trình duyệt hoặc ứng dụng] -->|HTTPS sso.example.com| EDGE[Reverse proxy / Load balancer]
-    EDGE -->|Kết nối backend được kiểm soát| KC1[Keycloak node 1]
-    EDGE -->|Kết nối backend được kiểm soát| KC2[Keycloak node 2]
+    USER[Browser or application] -->|HTTPS sso.example.com| EDGE[Reverse proxy / Load balancer]
+    EDGE -->|Controlled backend connection| KC1[Keycloak node 1]
+    EDGE -->|Controlled backend connection| KC2[Keycloak node 2]
     KC1 --> DB[(Database)]
     KC2 --> DB
-    API[Resource server] -->|Discovery / JWKS theo địa chỉ chuẩn| EDGE
+    API[Resource server] -->|Discovery / JWKS via canonical address| EDGE
 ```
 
-TLS có thể kết thúc ở proxy hoặc tiếp tục được mã hóa đến Keycloak. Lựa chọn đó phải đi cùng cấu hình scheme công khai và ranh giới mạng đúng.
+TLS may terminate at the proxy or remain encrypted all the way to Keycloak. That choice must be paired with the right public scheme configuration and network boundaries.
 
-### Ví dụ cấu hình minh họa
+### Illustrative Configuration Example
 
-Với các phiên bản Keycloak có mô hình hostname và proxy options tương ứng, một ví dụ không dùng path prefix là:
+For Keycloak versions with corresponding hostname and proxy options, an example without a path prefix is:
 
 ```text
 KC_HOSTNAME=https://sso.example.com
@@ -127,20 +127,20 @@ KC_PROXY_HEADERS=xforwarded
 KC_HTTP_ENABLED=true
 ```
 
-Ý nghĩa của ví dụ:
+Meaning of the example:
 
-- Khai báo đầy đủ URL công khai để tránh suy scheme/port công khai từ request một cách không cần thiết.
-- Dùng hostname cố định thay vì cho phép định danh công khai thay theo request.
-- Chọn đúng họ header mà reverse proxy thực sự tạo ra.
-- Cho phép HTTP ở backend trong mô hình TLS kết thúc tại proxy.
+- Declare the full public URL to avoid unnecessarily inferring the public scheme/port from the request.
+- Use a fixed hostname rather than allowing the public identity to vary per request.
+- Select the exact header family that the reverse proxy actually produces.
+- Enable HTTP on the backend in a proxy-terminated TLS model.
 
-Đây là phần cấu hình minh họa cho kiến trúc cụ thể, không phải cấu hình production đầy đủ. Cần kiểm tra tùy chọn và hành vi trên phiên bản đang chạy, đồng thời cấu hình database, credential, tài nguyên và những thành phần liên quan.
+This is an illustrative configuration snippet for a specific architecture, not a complete production configuration. You must verify options and behavior on the running version, and also configure the database, credentials, resources, and related components.
 
-Nếu backend dùng HTTP, mạng phải ngăn người dùng truy cập trực tiếp listener này; chỉ các proxy hoặc thành phần được phép mới được đi tới. Khi mạng backend không đủ đáng tin hoặc yêu cầu bảo mật đòi hỏi, dùng TLS tới Keycloak thay vì suy rằng HTTP nội bộ luôn an toàn.
+If the backend uses HTTP, the network must prevent users from directly reaching this listener; only authorized proxies or components may access it. When the backend network is not sufficiently trustworthy or security requirements demand it, use TLS to Keycloak instead of assuming internal HTTP is always safe.
 
-### Ví dụ proxy ghi đè header
+### Example of Proxy Overwriting Headers
 
-Đoạn Nginx minh họa dưới đây giả định Nginx là điểm nhận HTTPS trực tiếp từ client và chỉ phục vụ hostname đã chọn:
+The illustrative Nginx snippet below assumes Nginx is the direct HTTPS termination point for clients and serves only the selected hostname:
 
 ```nginx
 upstream keycloak_backend {
@@ -167,112 +167,112 @@ server {
 }
 ```
 
-Điểm cần chú ý là proxy tạo ra các header theo dữ liệu mà nó kiểm soát. Không chuyển nguyên `X-Forwarded-Host` hoặc `X-Forwarded-Proto` do client ngoài gửi vào rồi coi đó là thông tin đáng tin cậy.
+The key point is that the proxy generates headers based on data it controls. Do not pass through `X-Forwarded-Host` or `X-Forwarded-Proto` sent by external clients as-is and treat them as trustworthy information.
 
-Nếu Nginx đứng sau một load balancer khác, `$remote_addr` là địa chỉ peer nhìn thấy tại tầng này, không nhất thiết là IP người dùng. Khi đó cần thiết kế chuỗi proxy tin cậy, xử lý địa chỉ nguồn và chính sách ghi đè header tương ứng. Không dùng cấu hình ví dụ như một mô hình đúng cho mọi chuỗi nhiều proxy.
+If Nginx sits behind another load balancer, `$remote_addr` is the peer address seen at this layer, not necessarily the user's IP. In that case, you must design a trusted proxy chain, source address handling, and header-overwriting policy accordingly. Do not treat the example configuration as a valid model for every multi-proxy chain.
 
-Proxy cũng cần từ chối hoặc xử lý an toàn hostname không được phục vụ, thay vì để một virtual host mặc định vô tình đưa mọi `Host` vào backend. Kiểm soát này bổ sung cho cấu hình hostname của Keycloak.
+The proxy must also reject or safely handle unserved hostnames instead of letting a default virtual host accidentally forward every `Host` to the backend. This control complements Keycloak's hostname configuration.
 
-## 5. Không được tin forwarded header từ mọi nơi
+## 5. Never Trust Forwarded Headers from Everywhere
 
-`Forwarded` và `X-Forwarded-*` chỉ có ý nghĩa tin cậy khi request đến từ thành phần được phép khai báo chúng.
+`Forwarded` and `X-Forwarded-*` are trustworthy only when the request comes from a component authorized to declare them.
 
-Các điều kiện cần đồng thời được đáp ứng:
+All of the following conditions must be met simultaneously:
 
-1. Keycloak chỉ nhận lưu lượng backend từ các nguồn đã chọn, bằng chính sách mạng hoặc cơ chế phù hợp.
-2. Proxy loại bỏ hoặc ghi đè các header có thể bị client ngoài cung cấp.
-3. Keycloak được cấu hình đúng loại header đang dùng.
-4. Nếu phiên bản có cơ chế giới hạn proxy tin cậy theo địa chỉ, cấu hình đó phù hợp với topology thực tế.
-5. Các đường truy cập phụ không bỏ qua ranh giới proxy đã thiết kế.
+1. Keycloak accepts backend traffic only from selected sources, enforced by network policy or an equivalent mechanism.
+2. The proxy strips or overwrites headers that external clients might supply.
+3. Keycloak is configured for the exact header family in use.
+4. If the version supports restricting trusted proxies by address, that configuration matches the actual topology.
+5. Secondary access paths do not bypass the designed proxy boundary.
 
-Không coi việc backend nằm trong một subnet “nội bộ” là đủ. Một workload bị chiếm quyền trong subnet đó có thể gửi request trực tiếp với header tự chọn nếu chính sách mạng cho phép.
+Do not assume that placing the backend in an "internal" subnet is enough. A compromised workload in that subnet can send direct requests with arbitrary headers if network policies allow it.
 
-Hostname cố định bảo vệ cách xác định một số URL công khai, nhưng forwarded header còn có thể liên quan tới địa chỉ client, kiểm tra origin hoặc quyết định khác. Vì vậy vẫn phải bảo vệ ranh giới header ngay cả khi issuer đã ổn định.
+A fixed hostname protects how certain public URLs are determined, but forwarded headers can still affect client addresses, origin checks, or other decisions. Therefore, the header boundary must still be protected even when the issuer is already stable.
 
-## 6. Path prefix phải nhất quán từ ngoài vào trong
+## 6. Path Prefixes Must Be Consistent from Outside to Inside
 
-Một số tổ chức công bố Keycloak dưới:
+Some organizations publish Keycloak under:
 
 ```text
 https://identity.example.com/auth
 ```
 
-Khi đó issuer realm có thể là:
+In that case, the realm issuer might be:
 
 ```text
 https://identity.example.com/auth/realms/learning
 ```
 
-Có hai mô hình triển khai cần phân biệt:
+Two deployment models must be distinguished:
 
-- Backend phục vụ cùng prefix và proxy giữ nguyên đường dẫn.
-- Proxy nhận prefix bên ngoài rồi viết lại đường dẫn trước khi chuyển backend, với cấu hình URL công khai tương ứng.
+- The backend serves the same prefix and the proxy preserves the path as-is.
+- The proxy receives the external prefix and rewrites the path before forwarding to the backend, paired with the corresponding public URL configuration.
 
-Mỗi mô hình cần cấu hình Keycloak/proxy phù hợp. Không trộn lẫn cách viết lại path ở proxy với một cấu hình backend cũng tự thêm prefix, vì có thể tạo URL lặp `/auth/auth/...`. Ngược lại, thiếu prefix có thể khiến discovery hoặc redirect chỉ tới đường dẫn không tồn tại.
+Each model requires matching Keycloak/proxy configuration. Do not mix path rewriting at the proxy with a backend configuration that also adds the prefix, as this can produce duplicate `/auth/auth/...` URLs. Conversely, missing the prefix can cause discovery or redirects to point to nonexistent paths.
 
-Các tùy chọn hostname và HTTP relative path có vai trò khác nhau: địa chỉ được công bố và đường dẫn server thực sự phục vụ. Phải kiểm chứng cả hai thay vì suy rằng thêm prefix vào một nơi sẽ tự sửa mọi tầng.
+The hostname and HTTP relative path options serve different roles: the published address versus the path the server actually serves. Both must be verified rather than assuming adding a prefix in one place will automatically fix every layer.
 
-Trước khi mở dịch vụ, kiểm tra ít nhất:
+Before opening the service, verify at least:
 
-- URL discovery công khai.
-- `issuer`, authorization endpoint, token endpoint và JWKS URI được trả về.
-- Trang đăng nhập, tài nguyên giao diện và callback của client.
-- Logout và các liên kết gửi qua email nếu được sử dụng.
-- Đường đi từ mạng nội bộ lẫn trình duyệt bên ngoài.
+- The public discovery URL.
+- The returned `issuer`, authorization endpoint, token endpoint, and JWKS URI.
+- The login page, UI assets, and client callbacks.
+- Logout and email links, if used.
+- Paths from both the internal network and external browsers.
 
-## 7. Frontchannel, backchannel và địa chỉ quản trị
+## 7. Frontchannel, Backchannel, and Admin Addresses
 
 ### 7.1. Frontchannel
 
-Frontchannel là các tương tác đi qua trình duyệt, chẳng hạn chuyển người dùng tới trang đăng nhập. Các URL này cần truy cập được từ thiết bị người dùng và phù hợp với HTTPS công khai.
+Frontchannel interactions pass through the browser, such as redirecting users to the login page. These URLs must be reachable from user devices and match public HTTPS.
 
-Một URL nội bộ chỉ truy cập được từ máy chủ ứng dụng không phù hợp để chuyển trình duyệt người dùng Internet tới đăng nhập.
+An internal URL reachable only from application servers is unsuitable for redirecting Internet users' browsers to log in.
 
 ### 7.2. Backchannel
 
-Backchannel là tương tác giữa các máy chủ, như đổi code lấy token, introspection hoặc tải JWKS. Một số triển khai có đường mạng nội bộ riêng cho các thao tác này.
+Backchannel interactions occur server-to-server, such as exchanging a code for a token, introspection, or fetching JWKS. Some deployments have a dedicated internal network path for these operations.
 
-**Đường mạng khác không đồng nghĩa với issuer khác.** Có thể dùng DNS phân vùng hoặc định tuyến nội bộ để cùng hostname chuẩn đi tới địa chỉ phù hợp. Khi dùng cách này, vẫn phải bảo đảm chứng thư, SNI, kiểm tra TLS và endpoint công bố đúng.
+**A different network path does not mean a different issuer.** Split-horizon DNS or internal routing can be used so the same canonical hostname resolves to the appropriate address. When using this approach, you must still ensure certificates, SNI, TLS verification, and published endpoints are correct.
 
-Nếu chọn khả năng backchannel động mà phiên bản Keycloak hỗ trợ, cần cấu hình và kiểm thử rõ tác động tới metadata và URL. Không bật nó chỉ để che một cấu hình hostname công khai sai.
+If using dynamic backchannel capabilities supported by your Keycloak version, clearly configure and test their impact on metadata and URLs. Do not enable them merely to mask an incorrect public hostname configuration.
 
-Không sửa `iss` hoặc tắt kiểm tra issuer ở resource server vì workload gọi token endpoint qua mạng nội bộ. Resource server phải kiểm tra danh tính phát hành đã được thống nhất.
+Do not modify `iss` or disable issuer validation on resource servers just because workloads call the token endpoint over an internal network. Resource servers must validate the agreed-upon issuing identity.
 
-### 7.3. Hostname quản trị
+### 7.3. Admin Hostname
 
-Có thể công bố giao diện quản trị qua một hostname riêng theo khả năng của phiên bản đang chạy, ví dụ:
+The administration interface can be published under a separate hostname depending on the running version's capabilities, for example:
 
 ```text
 https://admin-sso.example.com
 ```
 
-Địa chỉ quản trị riêng giúp tổ chức đường truy cập, nhưng **không tự là biện pháp chặn truy cập quản trị qua các đường khác**. Cần áp dụng chính sách tại proxy, mạng, phương thức xác thực và phân quyền quản trị.
+A dedicated admin address helps organize access paths, but **is not by itself a control that blocks admin access over other paths**. Policies must be enforced at the proxy, network, authentication method, and admin authorization layers.
 
-Cũng cần phân biệt giao diện/API quản trị với listener hoặc endpoint quản lý hạ tầng như health và metrics. Không vô tình đưa các cổng hoặc endpoint phục vụ vận hành ra Internet chỉ vì đã thiết kế một hostname quản trị riêng.
+It is also necessary to distinguish the admin UI/API from infrastructure management listeners or endpoints such as health and metrics. Do not inadvertently expose operational ports or endpoints to the Internet just because a dedicated admin hostname was designed.
 
-## 8. Nhiều node và nhiều vùng vẫn phải có cùng issuer
+## 8. Multiple Nodes and Multiple Regions Must Still Share the Same Issuer
 
-Trong một cụm cùng realm và cùng danh tính phát hành, mọi node cần thống nhất cấu hình URL công khai. Các giá trị lấy từ biến môi trường, chart, manifest hoặc cấu hình triển khai phải được kiểm tra giữa các replica.
+In a cluster serving the same realm and issuing identity, every node must agree on the public URL configuration. Values sourced from environment variables, charts, manifests, or deployment configs must be checked across all replicas.
 
-Những khác biệt thường gây lỗi:
+Common discrepancies that cause failures:
 
-- Một node vẫn dùng HTTP hoặc port backend làm URL công khai.
-- Một vùng dùng prefix `/auth`, vùng khác dùng `/`.
-- Một bản triển khai còn cấu hình cũ hoặc một realm có giá trị frontend URL riêng không còn đúng.
-- Proxy ở hai vùng tạo forwarded header khác nhau.
-- Một node nhận request trực tiếp ngoài đường load balancer chuẩn.
+- One node still uses HTTP or the backend port as the public URL.
+- One region uses the `/auth` prefix while another uses `/`.
+- One deployment retains an old config, or a realm has a custom frontend URL override that is no longer valid.
+- Proxies in two regions generate different forwarded headers.
+- One node receives direct requests bypassing the canonical load balancer path.
 
-Không cấu hình mỗi node với hostname công khai riêng để giải quyết cân bằng tải. Load balancer hoặc lớp định tuyến nên chọn node, trong khi danh tính công khai vẫn ổn định.
+Do not configure each node with its own public hostname to solve load balancing. The load balancer or routing layer should select the node while the public identity remains stable.
 
-Trong mô hình nhiều vùng, DNS hoặc traffic manager có thể chuyển `sso.example.com` sang vùng dự phòng. Việc chuyển địa chỉ IP không cần làm thay issuer, nhưng dữ liệu, khóa, phiên, phiên bản và cấu hình tin cậy vẫn cần kế hoạch đồng bộ/phục hồi riêng.
+In a multi-region model, DNS or a traffic manager may fail over `sso.example.com` to a standby region. Changing IP addresses does not require changing the issuer, though data, keys, sessions, versions, and trust configuration still require separate synchronization/recovery plans.
 
-Hai hệ thống độc lập tình cờ dùng cùng URL không tự trở thành một authority an toàn. Nếu chúng không thống nhất dữ liệu, khóa và quy trình vận hành, việc chia sẻ issuer có thể gây lỗi hoặc làm mờ ranh giới tin cậy.
+Two independent systems that happen to use the same URL do not automatically form a secure authority. If they do not unify data, keys, and operational procedures, sharing an issuer can cause failures or blur trust boundaries.
 
-## 9. Kiểm chứng discovery và token
+## 9. Verifying Discovery and Tokens
 
-### 9.1. Đọc discovery công khai
+### 9.1. Reading Public Discovery
 
-Các lệnh dưới đây chỉ đọc metadata của hostname ví dụ; thay bằng môi trường được phép khảo sát:
+The commands below only read metadata from the example hostname; substitute an environment you are authorized to inspect:
 
 ```bash
 curl --fail --silent --show-error \
@@ -280,30 +280,30 @@ curl --fail --silent --show-error \
   | jq '{issuer, authorization_endpoint, token_endpoint, jwks_uri, end_session_endpoint}'
 ```
 
-Kết quả cần được đối chiếu với thiết kế. Trong mô hình chỉ dùng địa chỉ công khai chuẩn, không được xuất hiện hostname node, HTTP ngoài dự kiến, port backend hoặc prefix sai.
+The output must be checked against the design. In a model using only the canonical public address, no node hostnames, unexpected HTTP schemes, backend ports, or wrong prefixes should appear.
 
-Không dùng tùy chọn bỏ kiểm tra chứng thư TLS để biến một phép thử thất bại thành thành công. Lỗi chứng thư là một phần của vấn đề cần xử lý.
+Do not use options that skip TLS certificate verification to turn a failed test into a passing one. Certificate errors are part of the problem that needs fixing.
 
-### 9.2. Đối chiếu issuer của token
+### 9.2. Cross-Checking the Token Issuer
 
-Với token lấy qua một flow kiểm thử hợp lệ:
+For a token obtained through a valid test flow:
 
-1. Xác thực chữ ký theo tập khóa của issuer đã cấu hình.
-2. Kiểm tra `iss` khớp issuer dự kiến theo yêu cầu giao thức.
-3. Kiểm tra audience, thời gian, loại token và các điều kiện của flow.
-4. Đối chiếu issuer với giá trị trong discovery.
+1. Verify the signature against the key set of the configured issuer.
+2. Check that `iss` matches the expected issuer per protocol requirements.
+3. Check audience, timestamps, token type, and flow conditions.
+4. Cross-check the issuer against the value in discovery.
 
-Giải mã payload JWT để nhìn thấy `iss` chỉ là đọc dữ liệu do token mang theo, chưa phải xác thực. Không lấy một issuer bất kỳ từ token chưa xác thực rồi tự tải khóa ở đó và tin nó.
+Decoding a JWT payload to inspect `iss` merely reads data carried by the token; it is not validation. Never extract an arbitrary issuer from an unverified token, fetch keys from it, and trust it.
 
-### 9.3. Kiểm tra tính ổn định qua nhiều đường đi
+### 9.3. Checking Consistency Across Multiple Paths
 
-Thực hiện kiểm tra qua load balancer, các vùng phục vụ và những tình huống failover được cho phép. Nếu cần kiểm tra từng node, duy trì ngữ cảnh host/TLS đúng và dùng đường chẩn đoán được bảo vệ, tránh mở backend công khai chỉ để thử.
+Run checks through the load balancer, across serving regions, and under authorized failover scenarios. If individual nodes must be checked, preserve proper host/TLS context and use protected diagnostic paths, avoiding opening the backend publicly just for testing.
 
-Một lần đọc discovery thành công không chứng minh mọi replica có cùng cấu hình. Cần kết hợp cấu hình triển khai và những lần kiểm tra được định tuyến có chủ đích.
+A single successful discovery read does not prove every replica shares the same configuration. Combine deployment configuration review with deliberately routed checks.
 
-### 9.4. Kiểm tra header giả mạo
+### 9.4. Testing Forged Headers
 
-Trong phạm vi kiểm thử được cho phép, gửi request metadata với header forwarded do client cố ý cung cấp, chẳng hạn:
+Within authorized testing scope, send a metadata request with deliberately client-supplied forwarded headers, for example:
 
 ```bash
 curl --fail --silent --show-error \
@@ -313,119 +313,119 @@ curl --fail --silent --show-error \
   | jq '{issuer, authorization_endpoint, token_endpoint, jwks_uri}'
 ```
 
-Kỳ vọng là proxy loại bỏ/ghi đè dữ liệu đó hoặc từ chối request theo chính sách, và hệ thống không công bố URL của bên ngoài ý muốn. Đánh giá thêm các đường redirect và email bằng quy trình kiểm thử phù hợp; một endpoint đúng không chứng minh mọi URL khác đều đúng.
+The expectation is that the proxy strips/overwrites that data or rejects the request per policy, and the system does not advertise unintended external URLs. Additionally evaluate redirect paths and emails using appropriate test procedures; one correct endpoint does not prove all other URLs are correct.
 
-## 10. Bảng kiểm thử trước khi đưa vào phục vụ
+## 10. Pre-Production Verification Checklist
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected result |
 |---|---|
-| Đọc discovery qua hostname chuẩn | Issuer và endpoint đúng kiến trúc |
-| Lấy token qua flow hợp lệ | `iss` ổn định và token được bên nhận đúng cấu hình chấp nhận |
-| Token từ staging đưa vào API production | Bị từ chối vì không thuộc issuer tin cậy |
-| Gửi forwarded header giả từ client ngoài | Không thay địa chỉ được công bố hoặc làm vượt ranh giới tin cậy |
-| Truy cập backend trực tiếp từ mạng không được phép | Bị chính sách mạng ngăn chặn |
-| Chuyển request sang node/vùng khác | Không đổi issuer hoặc scheme/prefix ngoài ý muốn |
-| Truy cập bằng hostname alias chưa được hỗ trợ | Bị từ chối hoặc xử lý theo thiết kế rõ ràng, không tạo issuer tùy biến |
-| Truy cập giao diện quản trị ngoài mạng cho phép | Bị chặn bởi biện pháp kiểm soát thực sự |
-| Cấp lại chứng thư TLS hoặc đổi IP | Issuer không đổi và kiểm tra TLS vẫn thành công |
-| Gửi email thao tác tài khoản trong môi trường kiểm thử | Liên kết trỏ đúng địa chỉ chuẩn, không lộ node nội bộ |
+| Read discovery via canonical hostname | Issuer and endpoints match architecture |
+| Obtain token via valid flow | `iss` is stable and token is accepted by properly configured relying parties |
+| Staging token presented to production API | Rejected because it does not belong to a trusted issuer |
+| Forged forwarded headers sent from external client | Does not alter published addresses or cross trust boundaries |
+| Direct backend access from unauthorized network | Blocked by network policy |
+| Request routed to another node/region | Does not change issuer or introduce unintended scheme/prefix |
+| Access using unsupported alias hostname | Rejected or handled per explicit design, without generating ad-hoc issuers |
+| Access admin interface outside allowed network | Blocked by actual access controls |
+| TLS certificate renewal or IP change | Issuer remains unchanged and TLS checks still pass |
+| Account action email sent in test environment | Links point to canonical address, without exposing internal nodes |
 
-Các phép thử không thay thế việc xem cấu hình và ranh giới mạng. Chúng cung cấp bằng chứng rằng các thành phần đang thực hiện hành vi đã thiết kế.
+Tests do not replace reviewing configurations and network boundaries. They provide evidence that components are enforcing the designed behavior.
 
-## 11. Chẩn đoán các lỗi thường gặp
+## 11. Diagnosing Common Issues
 
 ### `issuer mismatch`
 
-So sánh ba giá trị: issuer cấu hình ở client/API, `issuer` trong discovery và `iss` trong token. Tiếp theo kiểm tra scheme, hostname, port, prefix, realm và dấu gạch chéo.
+Compare three values: the issuer configured on the client/API, `issuer` in discovery, and `iss` in the token. Next, check the scheme, hostname, port, prefix, realm, and trailing slashes.
 
-Nếu lỗi chỉ xảy ra một phần lưu lượng, kiểm tra từng replica, vùng triển khai và cache metadata. Không tắt issuer validation để giảm lỗi tạm thời.
+If the error affects only part of the traffic, inspect each replica, deployment region, and metadata cache. Do not disable issuer validation as a temporary workaround.
 
-### Redirect về HTTP dù người dùng vào HTTPS
+### Redirects to HTTP Even When Users Connect Over HTTPS
 
-Kiểm tra mô hình kết thúc TLS, public URL đầy đủ, loại proxy header và việc proxy có ghi đè scheme đúng không. Một tầng proxy ở giữa có thể làm mất hoặc sửa thông tin trước khi request tới Keycloak.
+Check the TLS termination model, full public URL, proxy header type, and whether the proxy overwrites the scheme properly. An intermediate proxy layer may be dropping or altering information before the request reaches Keycloak.
 
-### Discovery chứa hostname nội bộ
+### Discovery Contains Internal Hostnames
 
-Kiểm tra hostname cố định, cấu hình frontend URL ở realm nếu có, backchannel và đường truy cập đang dùng. Đừng sửa response discovery bằng thao tác thay chuỗi tại proxy rồi để token vẫn chứa issuer khác.
+Check the fixed hostname, realm-level frontend URL configuration if set, backchannel settings, and the access path in use. Do not patch the discovery response via string replacement at the proxy while leaving tokens with a different issuer.
 
-### Đăng nhập được nhưng callback hoặc logout lỗi
+### Login Succeeds but Callback or Logout Fails
 
-Kiểm tra redirect URI của client, prefix, scheme và endpoint được công bố. Hostname của Keycloak đúng không chứng minh callback của ứng dụng cũng đúng.
+Check the client's redirect URIs, prefix, scheme, and published endpoints. A correct Keycloak hostname does not prove the application's callback is also correct.
 
-### Chỉ môi trường nội bộ gọi thất bại
+### Calls Fail Only in the Internal Environment
 
-Kiểm tra DNS, route, SNI, trust store và khả năng truy cập hostname chuẩn. Tránh chuyển ứng dụng sang issuer nội bộ chỉ để đi vòng một lỗi mạng có thể sửa trực tiếp.
+Check DNS, routing, SNI, trust store, and reachability of the canonical hostname. Avoid switching applications to an internal issuer just to work around a network issue that can be fixed directly.
 
-### Đổi cấu hình rồi vẫn có URL cũ
+### Old URLs Persist After Configuration Changes
 
-Kiểm tra node chưa restart/reload theo yêu cầu, cấu hình realm riêng, cache của client/gateway và cấu hình triển khai ghi đè. Phân biệt URL cũ trong token đã phát hành với URL mà hệ thống đang phát hành mới.
+Check for nodes not restarted/reloaded as required, realm-specific overrides, client/gateway caches, and overriding deployment configs. Distinguish old URLs inside already-issued tokens from URLs newly issued by the system.
 
-## 12. Đổi hostname là thay đổi quan hệ tin cậy
+## 12. Changing the Hostname Is Changing a Trust Relationship
 
-Chuyển từ:
+Migrating from:
 
 ```text
 https://old-sso.example.com/realms/learning
 ```
 
-sang:
+to:
 
 ```text
 https://sso.example.com/realms/learning
 ```
 
-không chỉ là đổi DNS. Token mới có thể mang issuer mới, trong khi token cũ vẫn có issuer cũ. Client, API, gateway, ứng dụng di động và đối tác có thể đang pin issuer hoặc lưu discovery trong cache.
+is not just a DNS change. New tokens will carry the new issuer while existing tokens still carry the old issuer. Clients, APIs, gateways, mobile apps, and partners may pin the issuer or cache discovery metadata.
 
-Kế hoạch chuyển đổi cần bao gồm:
+A migration plan must include:
 
-1. Danh mục các bên đang tin issuer cũ và cách cập nhật cấu hình của họ.
-2. DNS, chứng thư, proxy, path và endpoint ở địa chỉ mới.
-3. Những client có cấu hình callback/logout hoặc liên kết phụ thuộc địa chỉ cũ.
-4. Cách xử lý token và session được tạo trước khi chuyển đổi.
-5. Khoảng thời gian hỗ trợ chuyển tiếp nếu có, với các issuer được liệt kê rõ ràng và kiểm tra đầy đủ.
-6. Tiêu chí kết thúc địa chỉ/issuer cũ và kế hoạch rollback có thể kiểm chứng.
+1. An inventory of all parties trusting the old issuer and how their configurations will be updated.
+2. DNS, certificates, proxies, paths, and endpoints at the new address.
+3. Clients with callback/logout configurations or links depending on the old address.
+4. Handling of tokens and sessions created before the cutover.
+5. A transition support window if needed, with explicitly listed issuers and thorough testing.
+6. Criteria for retiring the old address/issuer and a verifiable rollback plan.
 
-Một HTTP redirect từ hostname cũ sang hostname mới không sửa `iss` bên trong token đã phát hành và không buộc mọi thư viện tự chấp nhận issuer mới. Những tương tác backchannel cũng không nên được giả định sẽ tự theo redirect theo cùng cách trình duyệt.
+An HTTP redirect from the old hostname to the new hostname does not rewrite `iss` inside already-issued tokens and does not force libraries to automatically accept the new issuer. Nor should backchannel interactions be assumed to follow redirects in the same way browsers do.
 
-Nếu trong giai đoạn chuyển đổi một API phải tin hai issuer, cần cấu hình rõ từng issuer, nguồn khóa và chính sách audience tương ứng. Không thay bằng “chấp nhận bất kỳ issuer nào cùng domain” hoặc “bỏ qua `iss` trong vài ngày”.
+If an API must trust two issuers during a transition period, explicitly configure each issuer, its key source, and its corresponding audience policy. Do not replace that with "accept any issuer on the same domain" or "skip `iss` for a few days."
 
-Không dùng lại domain cũ cho bên khác khi còn ứng dụng hoặc đối tác có thể tiếp tục truy cập và tin nó. Việc quản lý vòng đời domain là một phần của vòng đời danh tính phát hành.
+Do not repurpose the old domain for another party while applications or partners may still reach out to it and trust it. Domain lifecycle management is part of the issuing identity lifecycle.
 
-## 13. Ví dụ: failover mà không đổi issuer
+## 13. Example: Failover Without Changing the Issuer
 
-Một nền tảng học tập có hai vùng phục vụ, cùng kế hoạch dữ liệu và khóa đã được thiết kế cho mục tiêu phục hồi. Cả hai dùng URL công khai:
+A learning platform has two serving regions, with data and key plans already designed for recovery objectives. Both use the public URL:
 
 ```text
 https://sso.example.com
 ```
 
-Khi vùng chính ngừng hoạt động, traffic manager chuyển hostname này tới vùng dự phòng. Ứng dụng vẫn cấu hình issuer:
+When the primary region goes down, the traffic manager switches this hostname to the standby region. Applications remain configured with the issuer:
 
 ```text
 https://sso.example.com/realms/learning
 ```
 
-Những điều cần xác nhận trong diễn tập:
+Items to verify during drills:
 
-- Chứng thư của điểm phục vụ dự phòng hợp lệ cho hostname chuẩn.
-- Node dự phòng phát hành cùng issuer dự kiến.
-- Public key, trạng thái dữ liệu và chính sách phiên phù hợp với kế hoạch phục hồi.
-- Discovery/JWKS và token endpoint truy cập được từ cả người dùng và dịch vụ nội bộ.
-- Không phát sinh URL chứa hostname riêng của vùng dự phòng.
+- The standby serving point's certificate is valid for the canonical hostname.
+- Standby nodes issue the same expected issuer.
+- Public keys, data state, and session policies align with the recovery plan.
+- Discovery/JWKS and token endpoints are reachable from both users and internal services.
+- No URLs containing a standby-region-specific hostname are generated.
 
-Nếu failover tạo issuer `https://sso-dr.example.com/realms/learning` ngoài kế hoạch, đó là thay đổi danh tính phát hành. Không xử lý bằng cách tắt issuer validation tại API; cần sửa cấu hình hoặc thực hiện một kế hoạch chuyển đổi issuer có chủ đích.
+If failover inadvertently produces the issuer `https://sso-dr.example.com/realms/learning`, that constitutes a change in issuing identity. Do not handle it by disabling issuer validation at the API; fix the configuration or execute a deliberate issuer migration plan.
 
-## 14. Tiêu chí hoàn thành cấu hình
+## 14. Configuration Completion Criteria
 
-Một cấu hình hostname và issuer sẵn sàng phục vụ cần có bằng chứng rằng:
+A hostname and issuer configuration ready for production needs evidence that:
 
-- Địa chỉ công khai, scheme, port, prefix và realm đã được chốt rõ.
-- Discovery và token mới công bố cùng issuer dự kiến.
-- Mọi node/vùng phục vụ giữ được danh tính đó.
-- Reverse proxy không tin nguyên header forwarded từ client ngoài.
-- Backend và đường quản trị có biện pháp hạn chế truy cập phù hợp.
-- Ứng dụng/API kiểm tra issuer cùng chữ ký, audience và các điều kiện giao thức cần thiết.
-- Đường nội bộ, đường công khai và failover đã được kiểm thử.
-- Thay đổi hostname được quản lý như thay đổi quan hệ tin cậy.
+- The public address, scheme, port, prefix, and realm are clearly locked in.
+- Discovery and newly issued tokens advertise the same expected issuer.
+- All nodes/regions preserve that identity.
+- Reverse proxies do not blindly trust forwarded headers from external clients.
+- Backend and admin paths have appropriate access restrictions.
+- Applications/APIs validate the issuer along with signatures, audience, and required protocol conditions.
+- Internal paths, public paths, and failover have been tested.
+- Hostname changes are managed as trust-relationship changes.
 
-Hostname cố định tạo ra một điểm nhận diện ổn định cho Keycloak. Issuer nhất quán giúp mọi bên xác thực tiếp tục biết chính xác hệ thống nào đang được tin, kể cả khi proxy, node và địa chỉ mạng bên dưới thay đổi.
+A fixed hostname establishes a stable point of identification for Keycloak. A consistent issuer ensures all verifying parties continue to know exactly which system is being trusted, even as underlying proxies, nodes, and network addresses change.

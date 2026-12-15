@@ -1,72 +1,72 @@
-# Certificate management
+# Certificate Management
 
-Trong chương **Mã hóa và khóa**, **certificate management** (quản lý chứng thư số) là quá trình quản trị toàn bộ vòng đời của chứng thư số và những thành phần liên quan: **xác lập danh tính cần chứng thực, lựa chọn nơi phát hành, tạo và bảo vệ khóa, yêu cầu cấp chứng thư, triển khai, kiểm tra chuỗi tin cậy, theo dõi, gia hạn, thay khóa, thu hồi và loại bỏ**. Mục đích là bảo đảm rằng một hệ thống đang tin **đúng khóa công khai gắn với đúng danh tính trong đúng phạm vi**, theo chính sách và thời điểm được kiểm tra.
+In the **Encryption and Keys** chapter, **certificate management** is the governance of the entire lifecycle of digital certificates and related components: **establishing the identity to be certified, selecting the issuer, generating and protecting keys, requesting issuance, deploying, verifying trust chains, monitoring, renewing, rotating keys, revoking, and retiring**. The goal is to ensure a system trusts **the right public key bound to the right identity within the right scope**, per policy and at the assessed time.
 
-Một nền tảng học trực tuyến dùng HTTPS trên miền công khai, mTLS giữa API và report worker, chứng thư của một CA nội bộ cho dịch vụ quản trị, và chứng thư ký mã/artifact cho pipeline phát hành. Mỗi loại có **mục đích, nguồn tin cậy, điều kiện sử dụng, hạn dùng và rủi ro khác nhau**. Nếu hệ thống chỉ xem bảng điều khiển của CA có trạng thái “Issued” rồi kết luận mọi kết nối an toàn, có thể bỏ sót certificate hết hạn thực tế đang được load bởi một pod cũ, một chain thiếu intermediate, trust store không được cập nhật hoặc một private key đã bị sao chép trái phép.
+An online learning platform uses HTTPS on a public domain, mTLS between its API and report worker, an internal CA's certificates for admin services, and code/artifact signing certificates for release pipelines. Each type carries **different purposes, trust sources, usage conditions, lifespans, and risks**. If a system checks only a CA console showing "Issued" and declares all connections secure, it can miss an expired certificate actually loaded on an old pod, a chain missing an intermediate, an un-updated trust store, or an unauthorized copy of a private key.
 
-Bài học thuộc module **SECURITY_SECURITY_ASSURANCE**: xây dựng cách đánh giá có bằng chứng rằng hệ thống đáp ứng các mục tiêu bảo mật, từ phân tích rủi ro, yêu cầu và security controls đến kiểm thử, audit, khắc phục phát hiện và tổ chức chương trình security assurance liên tục trong phát triển/vận hành. Vì vậy, thay vì chỉ học lệnh tạo chứng thư, chúng ta sẽ nối **risk → certificate requirements → controls → tests/evidence → assessment → finding/remediation → residual risk**.
+This lesson belongs to the **SECURITY_SECURITY_ASSURANCE** module: building evidence-based assessments proving a system meets security objectives—from risk analysis, requirements, and security controls through testing, auditing, finding remediation, and organizing continuous security assurance across development and operations. Thus, rather than merely learning certificate creation commands, we connect **risk → certificate requirements → controls → tests/evidence → assessment → finding/remediation → residual risk**.
 
-**Ý chính:** Chứng thư số không tự tạo an toàn. Nó hỗ trợ xác thực và thiết lập tin cậy **nếu** khóa riêng được bảo vệ, danh tính được kiểm chứng phù hợp, client xác minh chứng thư đúng, chứng thư được sử dụng cho mục đích thích hợp và vòng đời được vận hành/kiểm tra liên tục.
+**Key point:** Digital certificates do not create security by themselves. They support authentication and trust establishment **if** private keys are protected, identities are properly vetted, clients validate certificates accurately, certificates serve their intended purpose, and lifecycles are continuously operated and verified.
 
-## 1. Kết quả học tập
+## 1. Learning Outcomes
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích certificate, public/private key, CSR, CA, PKI, trust anchor và certificate chain.
-2. Đọc các trường X.509 quan trọng: subject, issuer, SAN, validity, serial number, key usage, extended key usage, basic constraints và fingerprint.
-3. Phân biệt chứng thư server TLS, client/mTLS, workload, CA, code signing và những use cases khác.
-4. Phân tích rủi ro từ certificate hết hạn, cấu hình validation sai, CA/trust store sai, private key bị lộ hoặc cấp nhầm danh tính.
-5. Xây quy trình inventory, issuance, deployment, renewal, rotation, revocation, retirement và xử lý sự cố.
-6. Xác định rõ ownership giữa service owner, PKI/CA team, platform, application, security assurance và risk owner.
-7. Thiết kế kiểm thử **chain validation, identity matching, certificate purpose, key continuity/rotation, revocation behavior, fail closed** trong môi trường Java và dịch vụ phân tán.
-8. Xây evidence catalog và **Claim–Argument–Evidence (CAE)**; phân biệt design, implementation và operating effectiveness.
-9. Tổ chức giám sát certificate expiry, thay đổi trust, phát hành bất thường và chất lượng automation.
-10. Nhận diện finding, evidence gap, exception và quyết định residual risk theo thẩm quyền.
+1. Explain certificates, public/private keys, CSRs, CAs, PKI, trust anchors, and certificate chains.
+2. Read critical X.509 fields: subject, issuer, SAN, validity, serial number, key usage, extended key usage, basic constraints, and fingerprint.
+3. Distinguish TLS server, client/mTLS, workload, CA, code signing, and other certificate use cases.
+4. Analyze risks from expired certificates, misconfigured validation, wrong CAs/trust stores, leaked private keys, or mis-issued identities.
+5. Establish workflows for inventory, issuance, deployment, renewal, rotation, revocation, retirement, and incident handling.
+6. Define clear ownership across service owners, PKI/CA teams, platform, application, security assurance, and risk owners.
+7. Design tests for **chain validation, identity matching, certificate purpose, key continuity/rotation, revocation behavior, and fail closed** in Java and distributed services.
+8. Build evidence catalogs and **Claim–Argument–Evidence (CAE)**; distinguish design, implementation, and operating effectiveness.
+9. Organize monitoring for certificate expiry, trust changes, anomalous issuance, and automation health.
+10. Identify findings, evidence gaps, exceptions, and make residual risk decisions within authority.
 
-## 2. Chứng thư số thực chất là gì?
+## 2. What Is a Digital Certificate Actually?
 
-### 2.1. Khái niệm cơ bản
+### 2.1. Core Concepts
 
-Trong nhiều hệ thống, một chứng thư theo định dạng **X.509** chứa:
+In many systems, an **X.509** certificate contains:
 
-- **Public key** của chủ thể;
-- **Danh tính và thuộc tính** mà chứng thư mô tả;
-- **Tổ chức phát hành** và các thông số nhận diện;
-- **Khoảng thời gian hiệu lực**;
-- **Hạn chế/công dụng** của khóa hoặc chứng thư;
-- **Chữ ký số** của bên phát hành đối với phần nội dung chứng thư.
+- The subject's **public key**;
+- **Identity and attributes** described by the certificate;
+- **Issuing organization** and identifying parameters;
+- **Validity period**;
+- **Restrictions/intended uses** of the key or certificate;
+- **Digital signature** of the issuer over the certificate contents.
 
-Chứng thư nói theo ngôn ngữ đơn giản: “bên phát hành xác nhận khóa công khai này gắn với những thông tin danh tính/thuộc tính được nêu, trong những điều kiện đã định”.
+In plain terms, a certificate says: "the issuer confirms this public key is bound to the stated identity/attributes under the defined conditions."
 
-**Chứng thư thường là dữ liệu công khai; private key tương ứng mới là bí mật phải bảo vệ.** Không lưu trữ, gắn vào ticket hoặc gửi private key cho người khác chỉ vì đã có file certificate hợp lệ.
+**Certificates are generally public data; the corresponding private key is the secret that must be protected.** Never store, attach to tickets, or send private keys to others simply because you hold a valid certificate file.
 
-### 2.2. Certificate, key pair, CSR và private key
+### 2.2. Certificate, Key Pair, CSR, and Private Key
 
-| Thành phần | Vai trò | Bảo vệ/vận hành |
+| Component | Role | Protection / Operations |
 |---|---|---|
-| **Private key** | Dùng ký hoặc thực hiện thao tác mật mã tương ứng, chứng minh quyền kiểm soát khóa | Phải hạn chế truy cập; ưu tiên cơ chế quản lý khóa phù hợp rủi ro |
-| **Public key** | Khóa được các bên dùng xác minh chữ ký/thao tác theo thuật toán | Có thể công bố; cần ràng buộc đúng danh tính qua trust |
-| **Certificate** | Gắn public key với chủ thể và điều kiện do issuer ký | Phải xác minh chain, tên, purpose, thời gian và policy |
-| **CSR — Certificate Signing Request** | Yêu cầu cấp certificate chứa public key và thông tin yêu cầu, thường có proof of possession | Không thông thường chứa private key; nội dung yêu cầu vẫn phải kiểm tra |
-| **CA — Certificate Authority** | Thực thể cấp và ký chứng thư theo chính sách | CA signing keys là tài sản bảo mật trọng yếu |
-| **Trust anchor** | Điểm xuất phát được client tin theo cấu hình/chính sách | Phải quản trị chặt việc thêm/xóa, phiên bản và phân phối |
-| **Chain** | Chuỗi từ leaf qua các CA trung gian tới trust anchor | Phải xác minh các ràng buộc, không chỉ thấy issuer name |
+| **Private key** | Signs or performs corresponding cryptographic operations, proving key control | Access must be restricted; prioritize key management suited to risk |
+| **Public key** | Key used by parties to verify signatures/operations per algorithm | Can be published; must bind to the right identity via trust |
+| **Certificate** | Binds a public key to a subject and conditions, signed by an issuer | Must verify chain, name, purpose, validity, and policy |
+| **CSR — Certificate Signing Request** | Certificate issuance request carrying the public key and requested details, typically with proof of possession | Normally contains no private key; requested content still needs validation |
+| **CA — Certificate Authority** | Entity issuing and signing certificates per policy | CA signing keys are critical security assets |
+| **Trust anchor** | Starting point trusted by a client per configuration/policy | Additions/removals, versioning, and distribution must be tightly governed |
+| **Chain** | Sequence from leaf through intermediate CAs up to a trust anchor | Must verify constraints, not merely inspect issuer names |
 
-**Định danh trong certificate không bằng authorization.** Một service có certificate hợp lệ với tên “report-worker” chưa đương nhiên có quyền xuất mọi bảng điểm.
+**An identity inside a certificate does not equal authorization.** A service holding a valid certificate named "report-worker" does not automatically hold rights to export all student grades.
 
-### 2.3. Certificate khác mật khẩu và bearer token
+### 2.3. How Certificates Differ from Passwords and Bearer Tokens
 
-Certificate cung cấp bằng chứng về một **public key** và danh tính trong phạm vi tin cậy. Khi thực hiện TLS/mTLS, các bên cần xác minh chain và chứng minh quyền kiểm soát private key tương ứng thông qua handshake. Điều này khác bearer token: ai có token hợp lệ có thể dùng theo những điều kiện hệ thống chấp nhận.
+A certificate provides evidence of a **public key** and identity within a trust scope. During TLS/mTLS, peers must verify the chain and prove possession of the corresponding private key via the handshake. This differs from a bearer token: anyone holding a valid token can use it under conditions accepted by the system.
 
-Tuy nhiên, nếu **private key bị sao chép**, một bên khác có thể giả mạo chủ thể trong những điều kiện sử dụng nhất định. Vì vậy “certificate là dữ liệu công khai” **không đồng nghĩa có thể chia sẻ file keystore chứa cả private key**.
+However, if a **private key is copied**, another party can impersonate the subject under applicable usage conditions. Therefore, "certificates are public data" **does not mean keystore files containing private keys can be shared**.
 
-## 3. PKI và chuỗi tin cậy
+## 3. PKI and the Chain of Trust
 
-### 3.1. Các thành phần điển hình
+### 3.1. Typical Components
 
-**Public Key Infrastructure (PKI)** bao gồm công nghệ, quy trình và vai trò để cấp, quản lý, kiểm tra và thu hồi chứng thư cũng như quản trị tin cậy.
+**Public Key Infrastructure (PKI)** encompasses technologies, processes, and roles to issue, manage, verify, and revoke certificates as well as govern trust.
 
-Một cấu trúc minh họa:
+An illustrative structure:
 
 ~~~mermaid
 flowchart TD
@@ -82,815 +82,815 @@ flowchart TD
     APP --> A
 ~~~
 
-Trong thực tế, một **root CA** có thể được giữ offline và dùng để ký các issuing/intermediate CAs. Một số môi trường dùng public CAs, private CAs, managed certificate services hoặc mô hình mesh/workload identity. Mỗi mô hình có ranh giới trách nhiệm khác nhau; không phải mọi PKI đều có một bộ phận RA tách riêng.
+In practice, a **root CA** may stay offline and sign issuing/intermediate CAs. Some environments use public CAs, private CAs, managed certificate services, or mesh/workload identity models. Each model carries different responsibility boundaries; not every PKI has a separate RA unit.
 
-### 3.2. Root CA, intermediate CA và leaf
+### 3.2. Root CA, Intermediate CA, and Leaf
 
-- **Root CA:** điểm tin cậy được phân phối hoặc cấu hình trong trust store. Self-signed root certificate không tự được tin chỉ vì tự ký; client tin nó vì được **chọn làm trust anchor**.
-- **Intermediate/issuing CA:** phát hành các chứng thư trong phạm vi được root/CA cao hơn ủy quyền, chịu constraint và policy.
-- **Leaf/end-entity certificate:** chứng thư được server, client hoặc workload sử dụng cho mục đích cụ thể, thông thường không được quyền ký chứng thư như CA.
+- **Root CA:** trust point distributed or configured in a trust store. A self-signed root certificate is not trusted simply because it is self-signed; clients trust it because it was **chosen as a trust anchor**.
+- **Intermediate/issuing CA:** issues certificates within authority delegated by a root/higher CA, bound by constraints and policy.
+- **Leaf/end-entity certificate:** certificate used by a server, client, or workload for a specific purpose, normally prohibited from signing certificates as a CA.
 
-Đường xác thực có thể là:
+A verification path may look like:
 
 ~~~text
-Trusted root (được cấu hình)
-  └── Intermediate CA (chữ ký/constraints hợp lệ)
-         └── Leaf certificate (đúng tên và công dụng)
+Trusted root (configured)
+  └── Intermediate CA (valid signature/constraints)
+         └── Leaf certificate (matching name and usage)
 ~~~
 
-**Tìm được chuỗi issuer-subject phù hợp không tự chứng minh chain hợp lệ.** Client phải thực hiện path validation theo quy tắc áp dụng: chữ ký, validity, basic constraints, key usage, name constraints/policy khi có, độ mạnh thuật toán, trust anchor, và quy tắc revocation/status theo cách client đã cấu hình.
+**Finding a matching issuer-subject chain does not automatically prove the chain is valid.** Clients must execute path validation per applicable rules: signatures, validity, basic constraints, key usage, name constraints/policies where present, algorithm strength, trust anchors, and revocation/status rules as configured on the client.
 
-### 3.3. Trust store và keystore
+### 3.3. Trust Store and Keystore
 
-- **Trust store:** tập các CA/trust anchors hoặc đối tượng được tin theo chính sách để xác minh certificate của bên kia.
-- **Keystore:** kho chứa key material hoặc certificate entries dùng bởi một hệ thống; tùy định dạng/công cụ có thể chứa private key cùng chain hoặc chỉ public certificates.
-- **Key management system/HSM:** hệ thống/cơ chế quản lý và thực hiện hoạt động với khóa; mức bảo vệ, exportability và audit tùy loại.
+- **Trust store:** set of CAs/trust anchors or objects trusted by policy to verify the peer's certificate.
+- **Keystore:** repository holding key material or certificate entries used by a system; depending on format/tool, it may hold private keys plus chains or public certificates only.
+- **Key management system/HSM:** system/mechanism managing and executing key operations; protection level, exportability, and auditing vary by type.
 
-Không nên diễn giải keystore luôn đồng nghĩa “an toàn” hoặc trust store luôn chỉ có root CA. Cần kiểm tra **entries thực tế, quyền đọc/sửa, cách phân phối và runtime configuration**.
+Do not assume a keystore is always "secure" or that a trust store holds only root CAs. Inspect **actual entries, read/write permissions, distribution methods, and runtime configurations**.
 
-### 3.4. Root of trust là quyết định quản trị
+### 3.4. Root of Trust Is a Governance Decision
 
-Một root/CA được cài vào trust store có thể ảnh hưởng **rất nhiều phiên giao tiếp**. Nếu ứng dụng thêm một CA không được kiểm soát vào trust store “để TLS hết lỗi”, rủi ro là mở rộng số tổ chức/khóa có khả năng chứng thực những danh tính mà ứng dụng chấp nhận.
+A root/CA installed in a trust store can impact **numerous communication sessions**. If an app adds an unvetted CA to its trust store "to stop TLS errors," it risks expanding the set of organizations/keys capable of certifying identities accepted by that app.
 
-Vì vậy thêm/xóa root phải có **owner, căn cứ, approval, kiểm thử kết nối và rollback**. Không được coi root rollout chỉ là thay file cấu hình.
+Adding/removing roots must therefore have **owners, justification, approvals, connection tests, and rollbacks**. Never treat root rollouts as mere config file edits.
 
-## 4. Cấu trúc X.509 cần biết
+## 4. Essential X.509 Structure
 
-### 4.1. Các trường thường xuất hiện
+### 4.1. Common Fields
 
-| Thuộc tính | Mục đích | Câu hỏi assurance |
+| Attribute | Purpose | Assurance Question |
 |---|---|---|
-| **Version** | Phiên bản cấu trúc X.509 | Client/tool có xử lý đúng extension cần thiết không? |
-| **Serial number** | Nhận diện certificate trong phạm vi issuer | Dùng được khi theo dõi, revoke và điều tra không? |
-| **Issuer** | CA phát hành chứng thư | Issuer thuộc chain được phê duyệt không? |
-| **Subject** | Thông tin định danh/chủ thể | Có được xác minh theo policy không? |
-| **Subject Alternative Name (SAN)** | Các tên/định danh bổ sung như DNS hoặc IP | Tên endpoint thật có khớp với chứng thư không? |
-| **Not Before / Not After** | Khoảng hiệu lực | Có còn hiệu lực theo đồng hồ và policy không? |
-| **Subject Public Key Info** | Thuật toán và public key | Thuật toán/độ mạnh phù hợp baseline? |
-| **Signature algorithm** | Thuật toán chữ ký của issuer | Có được client chấp nhận và thuộc policy hiện hành? |
-| **Basic Constraints** | Phân biệt CA và khả năng ký cấp dưới | Leaf có bị dùng như CA trái phép không? |
-| **Key Usage** | Các công dụng mật mã được phép | Sử dụng khóa có phù hợp chứng thư không? |
-| **Extended Key Usage (EKU)** | Mục đích cấp cao như server/client auth tùy certificate | Dùng certificate đúng role không? |
-| **SKI/AKI** | Gợi ý định danh khóa chủ thể/issuer | Chain building có nhất quán không? |
-| **CRL Distribution Points/AIA** | Nguồn status/issuer bổ trợ khi có | Client có kiểm tra hoặc sử dụng theo thiết kế? |
-| **Certificate Policies / Name Constraints** | Điều kiện/policy bổ sung khi xuất hiện | Path validator có thực thi ràng buộc phù hợp không? |
-| **Fingerprint** | Dấu băm để nhận diện certificate bytes | Có truy vết đúng certificate runtime không? |
+| **Version** | X.509 structure version | Do clients/tools properly handle required extensions? |
+| **Serial number** | Identifies certificate within issuer scope | Usable for tracking, revocation, and investigations? |
+| **Issuer** | CA that issued the certificate | Does issuer belong to an approved chain? |
+| **Subject** | Subject identity details | Validated according to policy? |
+| **Subject Alternative Name (SAN)** | Additional names/identifiers like DNS or IP | Does actual endpoint name match the certificate? |
+| **Not Before / Not After** | Validity window | Currently valid per accurate clocks and policy? |
+| **Subject Public Key Info** | Algorithm and public key | Algorithm/strength compliant with baseline? |
+| **Signature algorithm** | Issuer's signing algorithm | Accepted by clients and within current policy? |
+| **Basic Constraints** | Distinguishes CA and subordinate signing capability | Prevented leaf from acting illegally as a CA? |
+| **Key Usage** | Permitted cryptographic uses | Does key usage match the certificate? |
+| **Extended Key Usage (EKU)** | High-level purpose like server/client auth per certificate | Is the certificate used for the right role? |
+| **SKI/AKI** | Subject/issuer key identifier hints | Is chain building consistent? |
+| **CRL Distribution Points/AIA** | Supplementary status/issuer sources where present | Do clients check or use them as designed? |
+| **Certificate Policies / Name Constraints** | Additional conditions/policies when present | Does path validator enforce appropriate constraints? |
+| **Fingerprint** | Hash digest identifying certificate bytes | Traces accurately to runtime certificates? |
 
-Chỉ xem hai trường subject/expiry **không đủ** cho chứng nhận an toàn của một kết nối.
+Checking only subject and expiry **is insufficient** to certify a secure connection.
 
-### 4.2. SAN và hostname verification
+### 4.2. SAN and Hostname Verification
 
-Trong HTTPS hiện đại, **DNS names/IPs được kỳ vọng nằm trong SAN** theo quy tắc của client/chứng thư tương ứng. Không thiết kế ứng dụng chỉ so Common Name (CN) theo cách tự viết rồi bỏ qua SAN. Khi client truy cập hostname, cần xác minh **certificate hợp lệ cho đúng hostname** đang gọi, không chỉ chữ ký CA.
+In modern HTTPS, **DNS names/IPs are expected inside SAN** per corresponding client/certificate rules. Never design apps that manually compare only Common Name (CN) while ignoring SAN. When a client hits a hostname, verify **the certificate is valid for the exact called hostname**, not just CA-signed.
 
-Ví dụ certificate chứa SAN DNS cho API công khai không có nghĩa có thể dùng với một hostname nội bộ khác, hoặc với IP literal không có quy tắc khớp tên tương ứng.
+For instance, a certificate holding a DNS SAN for a public API cannot automatically serve a different internal hostname or an IP literal without matching rules.
 
-**SNI (Server Name Indication)** giúp server lựa chọn certificate khi phục vụ nhiều tên trên một địa chỉ; nó không thay hostname verification ở client.
+**SNI (Server Name Indication)** helps a server select a certificate when serving multiple names on one address; it does not replace client-side hostname verification.
 
-### 4.3. Basic Constraints, KU và EKU
+### 4.3. Basic Constraints, KU, and EKU
 
-Một leaf TLS có thể được cấp cho **server authentication**, trong khi client certificate mTLS phục vụ **client authentication**; chứng thư CA lại có giới hạn riêng về khả năng ký. Hãy xác định **công dụng được phép** theo trường X.509, loại certificate, chính sách phát hành và cách TLS client/server kiểm tra.
+A TLS leaf may be issued for **server authentication**, while an mTLS client certificate serves **client authentication**; CA certificates have distinct signing constraints. Determine **permitted uses** from X.509 fields, certificate type, issuance policy, and how TLS clients/servers enforce checks.
 
-Không nên suy ra certificate do một CA được tin phát hành thì hợp lệ **cho mọi mục đích**. Một certificate chỉ phù hợp code signing cũng không được tự dùng làm server TLS mà không xác minh các ràng buộc.
+Never assume a certificate from a trusted CA is valid **for every purpose**. Nor may a certificate suited only for code signing serve as a TLS server certificate without validating constraints.
 
-### 4.4. Certificate fingerprint dùng để đối chiếu
+### 4.4. Using Certificate Fingerprints for Reconciliation
 
-Fingerprint giúp nhận diện phiên bản certificate trong inventory hoặc khi điều tra. Thường chọn hash có độ mạnh phù hợp policy, ví dụ SHA-256 cho việc nhận diện; **fingerprint không phải secret** và không chứng minh chủ thể đáng tin nếu không có chain/identity validation.
+Fingerprints help identify certificate instances in inventories or investigations. Pick a policy-compliant hash strength, such as SHA-256 for identification; **fingerprints are not secrets** and do not prove trustworthiness without chain/identity validation.
 
-Khi certificate được **gia hạn với key mới hoặc cùng key**, fingerprint sẽ thay đổi nếu nội dung certificate thay đổi; hệ thống inventory phải theo dõi **instance/version**, không chỉ subject name.
+When a certificate is **renewed with a new key or the same key**, its fingerprint changes if certificate bytes change; inventories must track **instances/versions**, not just subject names.
 
-## 5. TLS certificate verification: client thực sự kiểm tra gì?
+## 5. TLS Certificate Verification: What Do Clients Actually Check?
 
-### 5.1. Các bước mang tính khái niệm
+### 5.1. Conceptual Steps
 
-Một TLS client được cấu hình đúng thường cần:
+A properly configured TLS client typically must:
 
-1. Nhận certificate chain của server và **xây đường tin cậy** tới trust anchor được chấp nhận.
-2. Xác minh chữ ký/constraints/validity và các quy tắc path validation liên quan.
-3. Xác minh **tên endpoint** tương ứng với định danh trong certificate.
-4. Kiểm tra certificate phù hợp **công dụng server TLS** và chính sách thuật toán.
-5. Xử lý **trạng thái thu hồi** theo khả năng, yêu cầu và cơ chế client thực tế.
-6. Xác minh proof of possession/handshake, các thuật toán phiên và policy TLS phù hợp.
-7. Chỉ khi xác thực bên kia thành công mới tin kênh giao tiếp, đồng thời vẫn thực hiện **application authorization**.
+1. Receive the server's certificate chain and **build a trust path** to an accepted trust anchor.
+2. Verify signatures/constraints/validity and relevant path validation rules.
+3. Verify the **endpoint name** matches an identifier in the certificate.
+4. Confirm the certificate fits **TLS server usage** and algorithm policies.
+5. Handle **revocation status** per actual client capabilities, requirements, and mechanisms.
+6. Verify proof of possession/handshake, session algorithms, and fitting TLS policies.
+7. Trust the channel only after peer authentication succeeds, while still enforcing **application authorization**.
 
-Đây là mô hình tổng quát. Chi tiết thay đổi giữa TLS versions, client libraries và policy. Quan trọng là **không tự viết một phép so sánh issuer đơn giản rồi coi bằng path validation**.
+This is a general model. Details vary across TLS versions, client libraries, and policies. Crucially, **never write a naive issuer comparison and call it path validation**.
 
-### 5.2. Một số chống mẫu nguy hiểm
+### 5.2. Dangerous Anti-Patterns
 
-- Bỏ kiểm tra chain/hostname khi certificate tự ký làm môi trường thử nghiệm lỗi.
-- Dùng trust-all verifier trong Java hoặc HTTP client cho cả production.
-- Cho phép một certificate sai tên vì “được ký bởi CA đúng”.
-- Chấp nhận certificate hết hạn để “giữ dịch vụ sống” mà không đánh giá rủi ro/biện pháp hạn chế.
-- Trust tất cả certificates do client gửi, không giới hạn CA và mapping identity cho mTLS.
-- Gắn private key vào image hoặc repository vì triển khai thủ công cho tiện.
-- Không kiểm tra certificate thực tại **ingress/proxy/sidecar**, chỉ xem file trong hệ thống cấp phát.
+- Skipping chain/hostname checks when self-signed certificates break test environments.
+- Using trust-all verifiers in Java or HTTP clients even in production.
+- Allowing a wrong-name certificate because it was "signed by the right CA."
+- Accepting expired certificates to "keep the service alive" without risk evaluation/mitigations.
+- Trusting all client-sent certificates without constraining CAs and identity mappings in mTLS.
+- Embedding private keys inside images or repositories for manual deployment convenience.
+- Skipping checks on actual **ingress/proxy/sidecar** certificates, looking only at provisioning files.
 
-**Không nên giải quyết lỗi TLS bằng việc tắt certificate validation.** Cần xác minh nguyên nhân: tên, chain, trust store, đồng hồ, đường mạng, SNI, certificate purpose hoặc cấu hình sai.
+**Never solve TLS errors by disabling certificate validation.** Identify the root cause: name, chain, trust store, clock, network path, SNI, certificate purpose, or misconfiguration.
 
-### 5.3. Chứng thư hợp lệ không bằng hệ thống được cấp quyền
+### 5.3. Valid Certificate Does Not Mean Authorized System
 
-Khi ứng dụng gọi dịch vụ analytics vendor, chứng thư TLS đúng chỉ hỗ trợ việc client giao tiếp với endpoint có danh tính tương ứng trong mô hình tin cậy. Nó **không chứng minh** việc chuyển dữ liệu học viên qua endpoint đó được data owner, privacy policy hoặc hợp đồng cho phép. Mã hóa và xác thực đường truyền là **một control trong chuỗi**.
+When an app calls an analytics vendor service, a valid TLS certificate only helps ensure the client talks to the matching endpoint identity within the trust model. It **does not prove** sending student data to that endpoint is authorized by the data owner, privacy policy, or contract. Transport encryption and authentication are **one control in the chain**.
 
-## 6. Các loại certificate và ranh giới áp dụng
+## 6. Certificate Types and Applicability Boundaries
 
-| Loại | Dùng để | Owner/risk nổi bật | Evidence điển hình |
+| Type | Used For | Notable Owner / Risk | Typical Evidence |
 |---|---|---|---|
-| **Public TLS server** | Xác thực endpoint công khai qua HTTPS | Domain owner, ingress/platform; hết hạn và sai SAN | Certificate runtime, chain/name tests, inventory |
-| **Private/internal TLS server** | Xác thực endpoint nội bộ | Private CA trust và service identity governance | Internal CA policy, runtime trust-store tests |
-| **mTLS client certificate** | Chứng minh danh tính client/workload trong TLS | Workload owner, mapping và revoke | Cert issuance, SAN/EKU, authz and negative tests |
-| **Service-mesh workload identity** | Danh tính service trong mesh khi dùng certificate | Workload scope, control plane, sidecar, policy | Mesh config, actual peer auth, rotation logs |
-| **Device certificate** | Định danh thiết bị trong phạm vi hệ thống | Device onboarding, reissue, loss/decommission | Device inventory, enrollment/revoke evidence |
-| **Code signing certificate** | Chữ ký artifact/mã theo policy | Signer key custody, build provenance và verifier | Signed artifact, verification, signer lifecycle |
-| **Document/email signing certificate** | Chữ ký tài liệu hoặc thông điệp theo mục đích | Danh tính người ký, keys, verification | Signature validation, certificate policy |
-| **CA/intermediate certificate** | Cấp chứng thư thuộc phạm vi ủy quyền | Key custody, constraints, audit và compromise impact | CA audit, profile, key control, trust review |
-| **Certificate trong môi trường thử nghiệm** | Kiểm thử TLS và luồng phát hành nội bộ | Tách biệt production/test trust | Scope/config, negative trust tests |
+| **Public TLS server** | Authenticating public endpoints via HTTPS | Domain owner, ingress/platform; expiry and wrong SAN | Runtime certificates, chain/name tests, inventory |
+| **Private/internal TLS server** | Authenticating internal endpoints | Private CA trust and service identity governance | Internal CA policy, runtime trust-store tests |
+| **mTLS client certificate** | Proving client/workload identity in TLS | Workload owner, mapping, and revocation | Cert issuance, SAN/EKU, authz and negative tests |
+| **Service-mesh workload identity** | Service identity in mesh when certificate-backed | Workload scope, control plane, sidecar, policy | Mesh config, actual peer auth, rotation logs |
+| **Device certificate** | Identifying devices within system scope | Device onboarding, reissuance, loss/decommission | Device inventory, enrollment/revocation evidence |
+| **Code signing certificate** | Signing artifacts/code per policy | Signer key custody, build provenance, verifier | Signed artifacts, verification, signer lifecycle |
+| **Document/email signing certificate** | Signing documents or messages per purpose | Signer identity, keys, verification | Signature validation, certificate policy |
+| **CA/intermediate certificate** | Issuing certificates within delegated authority | Key custody, constraints, audit, compromise impact | CA audits, profiles, key controls, trust reviews |
+| **Test environment certificate** | Testing TLS and internal release flows | Separating production/test trust | Scope/configs, negative trust tests |
 
-Vì các use cases khác nhau, **một danh sách “certificate hết hạn” không phải toàn bộ chương trình assurance**. Cần kiểm soát issuer, identity, key use, trust, deployment và revoke cho từng nhóm.
+Because use cases differ, **a list of "expiring certificates" is not the entire assurance program**. Govern issuers, identities, key usage, trust, deployment, and revocation for each category.
 
-## 7. Các risk scenarios trọng yếu
+## 7. Critical Risk Scenarios
 
-| Risk ID | Kịch bản | Hậu quả có thể | Biện pháp thường cần |
+| Risk ID | Scenario | Potential Consequence | Typically Needed Controls |
 |---|---|---|---|
-| CERT-R01 | Certificate endpoint production hết hạn mà không đổi kịp | Gián đoạn TLS, giảm availability | Inventory, expiry monitoring, automated renewal/reload |
-| CERT-R02 | Server triển khai certificate sai tên/SAN | Client không xác minh được endpoint hoặc có người bỏ validation | SAN testing, deployment gate |
-| CERT-R03 | Chain thiếu intermediate hoặc dùng trust anchor chưa được cài | Một số clients không xây được chain, sự cố không đồng nhất | Chain tests theo client population |
-| CERT-R04 | Private key server/workload bị sao chép trái phép | Khả năng giả mạo endpoint/chủ thể trong phạm vi sử dụng | Protected key custody, revoke/reissue, incident response |
-| CERT-R05 | CA cấp nhầm certificate cho danh tính khác | Giả mạo đối tượng bị ảnh hưởng | Identity/domain control validation, issuance governance |
-| CERT-R06 | Client tự tắt hostname/chain verification | Chấp nhận bên kia không đáng tin, tăng nguy cơ trung gian | Safe TLS defaults, negative tests, code/config review |
-| CERT-R07 | Trust store chứa CA không được phê duyệt | Mở rộng ngoài ý muốn nguồn có thể chứng thực | Trust anchor inventory, change approval |
-| CERT-R08 | CA root/intermediate bị xâm phạm hoặc phải thay | Ảnh hưởng lớn tới chuỗi tin cậy/phát hành | Protected CA keys, rollover/recovery planning |
-| CERT-R09 | Renew thành công ở CA nhưng pod/edge chưa reload | Certificate runtime hết hạn dù dashboard báo OK | Runtime probes, rollout/reload checks |
-| CERT-R10 | mTLS certificate hợp lệ nhưng mapping identity quá rộng | Service ngoài nhiệm vụ được gọi API nhạy cảm | Authorization policy, SAN/SPIFFE mapping tests |
-| CERT-R11 | Certificate bị thu hồi nhưng peer không kiểm tra khi policy yêu cầu | Đường giả mạo/ủy quyền cũ có thể tiếp tục | Revocation design, actual client behavior tests |
-| CERT-R12 | Certificate/key dùng lại quá rộng nhiều môi trường | Một key lộ ảnh hưởng nhiều service/tenants | Key isolation, issuance profiles và scoped keys |
-| CERT-R13 | ACME/issuance automation bị chiếm hoặc DNS challenge sai quyền | Phát hành certificate trái phép, thao túng domain validation | Credential controls, DNS/IAM review, CT monitoring |
-| CERT-R14 | Cert inventory bỏ sót server cũ, sidecar hoặc API vendor | Hết hạn hoặc trust drift không được phát hiện | Discovery + reconciliation |
-| CERT-R15 | Certificate hết hạn ở pipeline ký artifact | Ngưng phát hành hoặc sai verification policy | Signer lifecycle, build/release tests |
+| CERT-R01 | Production endpoint certificate expires unrenewed | TLS outage, reduced availability | Inventory, expiry monitoring, automated renewal/reload |
+| CERT-R02 | Server deploys certificate with wrong name/SAN | Clients fail endpoint verification or teams disable validation | SAN testing, deployment gates |
+| CERT-R03 | Chain misses intermediate or uses uninstalled trust anchor | Some clients fail chain building, inconsistent outages | Chain tests across client population |
+| CERT-R04 | Server/workload private key copied illicitly | Endpoint/subject impersonation within usage scope | Protected key custody, revoke/reissue, incident response |
+| CERT-R05 | CA mis-issues certificate for another identity | Impersonation of affected target | Identity/domain control validation, issuance governance |
+| CERT-R06 | Client disables hostname/chain verification | Accepts untrusted peers, heightened MITM risk | Safe TLS defaults, negative tests, code/config reviews |
+| CERT-R07 | Trust store holds unapproved CA | Unintended expansion of certifying authorities | Trust anchor inventory, change approvals |
+| CERT-R08 | Root/intermediate CA compromised or must rotate | Broad impact across trust/issuance chains | Protected CA keys, rollover/recovery planning |
+| CERT-R09 | Renewed at CA yet pod/edge didn't reload | Runtime certificate expires despite green dashboard | Runtime probes, rollout/reload checks |
+| CERT-R10 | Valid mTLS certificate mapped too broadly | Out-of-duty service calls sensitive APIs | Authorization policies, SAN/SPIFFE mapping tests |
+| CERT-R11 | Certificate revoked yet peer skips check when policy requires | Spoofing/old authorization continues | Revocation design, actual client behavior tests |
+| CERT-R12 | Certificate/key reused broadly across environments | Single key leak hits multiple services/tenants | Key isolation, issuance profiles, scoped keys |
+| CERT-R13 | ACME/issuance automation compromised or overbroad DNS challenge rights | Unauthorized cert issuance, domain validation manipulation | Credential controls, DNS/IAM reviews, CT monitoring |
+| CERT-R14 | Cert inventory misses legacy servers, sidecars, or vendor APIs | Undetected expiration or trust drift | Discovery + reconciliation |
+| CERT-R15 | Signing certificate expires in artifact pipeline | Halts releases or breaks verification policies | Signer lifecycle, build/release tests |
 
-Mức rủi ro phải đánh giá theo **asset, impact, likelihood, hiện trạng control, phạm vi và evidence**, không mặc định mọi certificate hết hạn đều cùng mức nghiêm trọng. Ví dụ lỗi endpoint công khai có thể gây gián đoạn học vụ; lỗi mTLS client certificate có thể làm hệ thống export bất hoạt; CA key compromise có thể ảnh hưởng toàn bộ chuỗi của nhiều dịch vụ.
+Risk levels must be assessed by **asset, impact, likelihood, existing controls, scope, and evidence**, never assuming all expired certs carry identical severity. For example, a public endpoint failure can disrupt learning delivery; an mTLS client certificate failure can halt exports; a CA key compromise can impact entire chains across numerous services.
 
-## 8. Vòng đời certificate từ đầu tới cuối
+## 8. End-to-End Certificate Lifecycle
 
 ~~~mermaid
 flowchart TD
-    A["Nhận diện nhu cầu + identity + service owner"] --> B["Policy/CA profile + approval"]
+    A["Identify need + identity + service owner"] --> B["Policy/CA profile + approval"]
     B --> C["Key generation + CSR/enrollment"]
     C --> D["Identity validation + issuance"]
     D --> E["Deploy certificate + key + chain"]
     E --> F["Runtime verification + evidence"]
-    F --> G["Monitoring expiry, trust, status, inventory"]
-    G --> H{"Sự kiện nào?"}
-    H -->|"Gần hết hạn"| I["Renew/reissue + rollout/reload + retest"]
-    H -->|"Lộ key / sai issuance"| J["Contain, revoke, reissue, investigate"]
-    H -->|"Ngừng service"| K["Retire cert/key, remove trust/access"]
+    F --> G["Monitor expiry, trust, status, inventory"]
+    G --> H{"Which event?"}
+    H -->|"Near expiry"| I["Renew/reissue + rollout/reload + retest"]
+    H -->|"Key leak / misissuance"| J["Contain, revoke, reissue, investigate"]
+    H -->|"Service retired"| K["Retire cert/key, remove trust/access"]
     I --> F
     J --> F
-    K --> L["Archive records theo policy + cập nhật inventory"]
+    K --> L["Archive records per policy + update inventory"]
 ~~~
 
-Vòng đời thực tế không nhất thiết tuyến tính. Một leaf cert có thể được **reissue vì SAN thay đổi** trước khi hết hạn; một CA có thể cần rollover; một credential có thể bị thu hồi do key compromise; một service có thể dùng certificate ngắn hạn được cấp tự động nhiều lần trong ngày.
+Actual lifecycles are rarely strictly linear. A leaf cert might be **reissued due to SAN changes** prior to expiry; a CA might need rollover; a credential might be revoked upon key compromise; a service might use short-lived certificates re-issued automatically multiple times a day.
 
-### 8.1. Phân biệt các hành động
+### 8.1. Distinguishing Actions
 
-- **Renewal:** nhận certificate mới khi sắp hết hạn; key có thể được giữ hoặc thay tùy policy/profile.
-- **Rekey/key rotation:** tạo/thay key pair, đòi hỏi cập nhật certificate và những quan hệ dùng khóa.
-- **Reissue:** cấp certificate mới vì thay danh tính, SAN, issuer, policy hoặc sự cố.
-- **Revocation:** đánh dấu certificate không còn được tin trước khi hết hạn theo cơ chế PKI; mức hiệu quả phụ thuộc client/usage.
-- **Retirement:** đưa cert/key/service ra khỏi vận hành; xử lý trust, logs và dữ liệu liên quan.
-- **CA rollover:** thay signing chain/trust anchor với kế hoạch tương thích và kiểm thử.
-- **Reload:** bảo đảm thành phần thực tế sử dụng cert/key/chain mới thay vì tiếp tục giữ bản cũ trong memory.
+- **Renewal:** obtaining a new certificate approaching expiration; keys may be retained or rotated per policy/profile.
+- **Rekey/key rotation:** generating/replacing the key pair, requiring certificate updates and key-binding updates.
+- **Reissue:** issuing a new certificate due to identity, SAN, issuer, policy changes, or incidents.
+- **Revocation:** marking a certificate untrusted prior to expiration via PKI mechanisms; real effectiveness depends on clients/usage.
+- **Retirement:** removing cert/key/service from active service; cleaning up trust, logs, and dependent data.
+- **CA rollover:** swapping signing chains/trust anchors with compatibility plans and testing.
+- **Reload:** ensuring the live process actually adopts the new cert/key/chain rather than holding stale copies in memory.
 
-**Renewed trong hệ thống CA không đồng nghĩa deployed, và deployed không đồng nghĩa toàn bộ clients đã tin đúng.**
+**Renewed in the CA system does not equal deployed, and deployed does not equal trusted by all clients.**
 
-## 9. Phân công trách nhiệm và quyền phê duyệt
+## 9. Responsibility Assignment and Approval Authority
 
-| Vai trò | Trách nhiệm chính |
+| Role | Primary Responsibilities |
 |---|---|
-| **Service/application owner** | Xác định endpoint, dữ liệu/risk, domain/identity, yêu cầu availability, dependency và owner certificate |
-| **PKI/CA team** | Certificate profiles, issuance/revocation services, CA security, trust governance trong phạm vi |
-| **Platform/Cloud/SRE** | Key/secret storage, ingress/sidecar/keystore deployment, renew/reload, monitoring và rollback |
-| **Application/Java team** | TLS/mTLS client behavior, hostname validation, authz, trust configuration và regression tests |
-| **Identity/workload owner** | Chứng minh quyền được cấp tên/service identity, lifecycle khi đổi/thu hồi |
-| **Security/GRC/Assurance** | Baseline, evidence contract, kiểm tra control, findings, reporting |
-| **Incident response** | Điều tra key compromise, misissuance, containment, escalation |
-| **Vendor/procurement owner** | Điều kiện chứng thư/trust với bên thứ ba và báo thay đổi |
-| **Risk owner** | Quyết định xử lý residual risk trong thẩm quyền |
-| **Independent assessor/auditor** | Đánh giá evidence theo scope, method và mức độc lập được giao |
+| **Service/application owner** | Identifies endpoints, data/risk, domains/identities, availability needs, dependencies, and certificate owners |
+| **PKI/CA team** | Certificate profiles, issuance/revocation services, CA security, trust governance in scope |
+| **Platform/Cloud/SRE** | Key/secret storage, ingress/sidecar/keystore deployment, renewal/reload, monitoring, and rollback |
+| **Application/Java team** | TLS/mTLS client behavior, hostname validation, authz, trust configs, and regression tests |
+| **Identity/workload owner** | Justifies entitlement to service names/identities; manages lifecycle upon changes/revocation |
+| **Security/GRC/Assurance** | Baselines, evidence contracts, control verification, findings, reporting |
+| **Incident response** | Investigates key compromises, misissuance, containment, escalation |
+| **Vendor/procurement owner** | Third-party certificate/trust terms and change notifications |
+| **Risk owner** | Decides residual risk treatment within authority |
+| **Independent assessor/auditor** | Evaluates evidence per assigned scope, methodology, and independence |
 
-### 9.1. Phân biệt accountability
+### 9.1. Distinguishing Accountability
 
-Một tên service owner trong certificate inventory giúp liên hệ khi certificate sắp hết hạn, nhưng **owner kỹ thuật** mới vận hành renewal, **CA owner** vận hành issuance policy và **risk owner** quyết định những ngoại lệ có tác động lớn. Một team có thể kiêm vai trò trong tổ chức nhỏ, song phải giữ rõ **ai phê duyệt, ai thực hiện, ai kiểm chứng**.
+Listing a service owner in a certificate inventory helps route expiration alerts, yet the **technical owner** operates renewal, the **CA owner** governs issuance policies, and the **risk owner** decides major exceptions. Small organizations may combine roles on one team, while keeping clear **who approves, who executes, and who verifies**.
 
-### 9.2. RACI mẫu
+### 9.2. Sample RACI
 
 R = Responsible, A = Accountable, C = Consulted, I = Informed.
 
-| Hoạt động | Service owner | PKI/CA | Platform | App team | Assurance | Risk owner |
+| Activity | Service Owner | PKI/CA | Platform | App Team | Assurance | Risk Owner |
 |---|---|---|---|---|---|---|
-| Xác định identity, SAN và criticality | A/R | C | C | C | C | I |
-| Phê duyệt profile và CA trust | C | A/R | C | C | C | I |
-| Tạo/bảo vệ workload key | C | C | A/R tùy thiết kế | R khi tự quản lý | C | I |
-| Cấp và revoke certificate | C | A/R | R automation | C | I | I |
-| Triển khai/reload/rollback | I | C | A/R | R kiểm tra ứng dụng | C | I |
-| Kiểm thử endpoint/mTLS | C | C | R | A/R theo scope | C | I |
-| Thu thập và review evidence | C | R | R | R | A/R hoặc assessor | I |
-| Chấp nhận residual risk | C | C | C | C | C | A/R |
+| Define identity, SAN, and criticality | A/R | C | C | C | C | I |
+| Approve profile and CA trust | C | A/R | C | C | C | I |
+| Generate/protect workload keys | C | C | A/R by design | R if self-managed | C | I |
+| Issue and revoke certificates | C | A/R | R automation | C | I | I |
+| Deploy/reload/rollback | I | C | A/R | R app checks | C | I |
+| Test endpoints/mTLS | C | C | R | A/R by scope | C | I |
+| Collect and review evidence | C | R | R | R | A/R or assessor | I |
+| Accept residual risk | C | C | C | C | C | A/R |
 
-Bảng chỉ là ví dụ tổ chức. Khi nhiều người tham gia thực thi, cần **một accountable owner thật** cho từng service/control và điều kiện escalation rõ.
+This table is an organizational example. When multiple teams share execution, establish **one true accountable owner** per service/control and clear escalation rules.
 
-## 10. Certificate inventory: biết có những gì để quản lý
+## 10. Certificate Inventory: Know What Exists to Manage It
 
-### 10.1. Vì sao inventory quan trọng?
+### 10.1. Why Inventory Matters
 
-Một tổ chức có thể có:
+An organization may possess:
 
-- Certificates ở public load balancers/ingress.
-- Certificates trên máy chủ reverse proxy hoặc Java application server.
-- mTLS leaf certs trong sidecars, containers hoặc service mesh.
-- Chứng thư VPN, thiết bị, agent, CI/CD, API gateway.
-- Certificates của database, message broker, search/monitoring.
-- Private root/intermediate CAs và trust bundles.
-- Code-signing certificates và khóa ký release.
-- Chứng thư của vendor endpoints mà ứng dụng dựa vào.
-- Legacy certificates vẫn còn trong image/keystore hoặc job batch.
+- Certificates on public load balancers/ingress.
+- Certificates on reverse proxy hosts or Java application servers.
+- mTLS leaf certs in sidecars, containers, or service meshes.
+- VPN, device, agent, CI/CD, and API gateway certificates.
+- Database, message broker, and search/monitoring certificates.
+- Private root/intermediate CAs and trust bundles.
+- Code-signing certificates and release signing keys.
+- Vendor endpoint certificates relied upon by applications.
+- Legacy certificates lingering in images/keystores or batch jobs.
 
-Nếu chỉ kiểm kê những certificate mua từ một CA công khai, nhiều certificates nội bộ có thể bị bỏ sót.
+Inventorying only certificates purchased from one public CA will omit numerous internal certificates.
 
-### 10.2. Trường của inventory record
+### 10.2. Inventory Record Fields
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| **Certificate/asset ID** | ID nội bộ ổn định; phân biệt service với certificate instance |
-| **Fingerprint, issuer, serial** | Nhận diện certificate đang sử dụng |
-| **Subject, SAN, EKU, KU** | Xác định danh tính và công dụng |
-| **Validity and renewal horizon** | Theo dõi trước khi hết hạn |
-| **Key algorithm/properties** | Đối chiếu baseline/key custody, không lưu private key |
-| **CA/profile/trust anchor** | Nguồn phát hành và policy tin cậy |
+| **Certificate/asset ID** | Stable internal ID; distinguishes service from certificate instance |
+| **Fingerprint, issuer, serial** | Identifies the specific certificate in use |
+| **Subject, SAN, EKU, KU** | Identifies subject identity and intended uses |
+| **Validity and renewal horizon** | Enables tracking ahead of expiration |
+| **Key algorithm/properties** | Reconciles against baseline/key custody; never store private key |
+| **CA/profile/trust anchor** | Issuance source and trust policy |
 | **Environment and endpoint** | URL/host/port/service/workload/cloud account/region |
-| **Deployment location** | Ingress, JVM keystore, sidecar, HSM hoặc secret reference |
-| **Service, technical, risk owners** | Quyền quyết định và vận hành |
-| **Automation/renewal mechanism** | ACME, managed service, internal issuer hoặc manual |
-| **Dependencies/client population** | Những clients cần tin certificate/CA |
-| **Certificate state** | Requested, issued, deployed, expiring, revoked, retired… |
-| **Last runtime verification** | Kết quả test thực tế, scope, time, tool |
-| **Alert and escalation route** | Khi renew fail/expiry/compromise ai xử lý? |
-| **Linked evidence/findings** | Truy vết kết luận, remediation và ngoại lệ |
+| **Deployment location** | Ingress, JVM keystore, sidecar, HSM, or secret reference |
+| **Service, technical, risk owners** | Decision and operational authority |
+| **Automation/renewal mechanism** | ACME, managed service, internal issuer, or manual |
+| **Dependencies/client population** | Which clients must trust the certificate/CA |
+| **Certificate state** | Requested, issued, deployed, expiring, revoked, retired, etc. |
+| **Last runtime verification** | Actual test outcome, scope, time, tool |
+| **Alert and escalation route** | Who responds to failed renewals/expiry/compromise? |
+| **Linked evidence/findings** | Traces conclusions, remediation, and exceptions |
 
-Không đặt private key, password hoặc recovery secret vào inventory. Nếu ghi secret reference, quyền truy cập tới secret store phải được quản lý theo vai trò.
+Never place private keys, passwords, or recovery secrets into the inventory. If recording secret references, govern access to the secret store by role.
 
-### 10.3. Inventory có thể mồ côi
+### 10.3. Inventories Can Become Orphaned
 
-Một certificate vẫn còn trong ingress cũ nhưng owner/team đã giải thể là rủi ro vì không ai nhận alert hoặc thay khóa. Các bước xử lý:
+A certificate remaining on a legacy ingress whose owner/team disbanded poses a risk because nobody receives alerts or rotates keys. Handling steps:
 
-1. Xác minh endpoint và luồng sử dụng thực, không chỉ nhìn tên CN.
-2. Xác định service và data criticality, các client phụ thuộc.
-3. Giao interim owner và giới hạn exposure nếu cần.
-4. Xác định CA/renewal mechanism và thời gian còn lại.
-5. Đánh giá quyền private key, trust store và sử dụng certificate.
-6. Chọn khôi phục ownership hoặc retirement có kiểm soát.
-7. Ghi evidence cho việc gỡ bỏ/thu hồi và kiểm tra không ảnh hưởng service khác.
+1. Verify live endpoints and actual traffic flows, not just CN names.
+2. Identify service and data criticality plus dependent clients.
+3. Assign an interim owner and constrain exposure if needed.
+4. Identify the CA/renewal mechanism and remaining validity.
+5. Assess private key access, trust stores, and certificate usage.
+6. Choose ownership restoration or controlled retirement.
+7. Record removal/revocation evidence and confirm no other services break.
 
-### 10.4. Discovery và reconciliation
+### 10.4. Discovery and Reconciliation
 
-Có thể kết hợp:
+Combine:
 
-- Export từ public/private CA và certificate manager.
-- Cloud/ingress, Kubernetes secret/cert manager, load balancer inventories.
-- JVM keystore và các secret/certificate references có kiểm soát.
-- TLS scanning đối với **endpoint do tổ chức quản lý và được phép kiểm tra**.
-- Service registry/CMDB và deployment inventory.
+- Exports from public/private CAs and certificate managers.
+- Cloud/ingress, Kubernetes secret/cert manager, and load balancer inventories.
+- Controlled JVM keystores and secret/certificate references.
+- TLS scanning against **organization-owned and authorized endpoints**.
+- Service registries/CMDBs and deployment inventories.
 - Code-signing/key management records.
-- Kết quả thực tế từ app client, synthetic probes và logs.
+- Runtime telemetry from app clients, synthetic probes, and logs.
 
-**Không một nguồn duy nhất chắc chắn đầy đủ.** Chương trình assurance phải đối chiếu CA-issued inventory với những certs thực sự deployed, cũng như những endpoints thực có với service registry.
+**No single source is guaranteed complete.** Assurance programs must reconcile CA-issued inventories against actually deployed certs, as well as live endpoints against service registries.
 
-## 11. Nguồn phát hành, certificate profiles và chính sách
+## 11. Issuers, Certificate Profiles, and Policies
 
-### 11.1. Lựa chọn CA phù hợp mục đích
+### 11.1. Selecting a Purpose-Fit CA
 
-Một service công khai thường cần certificate phù hợp với trust ecosystem của client; một workload nội bộ có thể dùng private CA hoặc identity issuer được tổ chức quản lý. Không nên buộc mọi service dùng **cùng một CA** hoặc cùng profile chỉ vì dễ vận hành.
+A public service usually requires certificates matching clients' trust ecosystems; an internal workload may use a private CA or organization-managed identity issuer. Never force all services onto **the same CA** or same profile purely for operational simplicity.
 
-Cần đánh giá:
+Evaluate:
 
-- Client population tin CA nào?
-- Identity/domain validation được thực hiện ở mức nào?
-- Có yêu cầu giới hạn SAN, EKU, key algorithm, validity, issuance authority không?
-- Private key được tạo/bảo vệ ở đâu?
-- Cơ chế renew/revoke/reissue có thể tự động và đo được không?
-- CA compromise hoặc CA downtime ảnh hưởng hệ thống ra sao?
-- Có yêu cầu pháp lý/hợp đồng về loại chứng thư hoặc nhà cung cấp không?
-- Rollover CA và phân phối trust bundles được thiết kế thế nào?
+- Which CAs does the client population trust?
+- At what level is identity/domain validation performed?
+- Are SAN, EKU, key algorithm, validity, and issuance authority constraints needed?
+- Where are private keys generated/protected?
+- Can renew/revoke/reissue be automated and measured?
+- How does CA compromise or CA downtime impact systems?
+- Are there legal/contractual requirements on certificate types or providers?
+- How are CA rollovers and trust bundle distributions designed?
 
-### 11.2. Certificate profile
+### 11.2. Certificate Profile
 
-Một **certificate profile** mô tả những thuộc tính và ràng buộc được phép cho một nhóm certificates, ví dụ:
+A **certificate profile** specifies permitted attributes and constraints for a certificate class, such as:
 
-- Loại identity: public DNS server, internal service, client identity, code signing.
-- Nguồn và cách xác minh danh tính trước phát hành.
-- Allowed subjects/SAN patterns, namespaces, tenants và ownership.
-- Key algorithms/key sizes/curves và cách lưu private key được duyệt.
-- EKU/KU, basic constraints, CA vs leaf và validity policy.
-- Policy về renew/reissue/key rotation/revoke.
-- Cơ chế approval, audit, rate/abuse control và separation of duties.
-- Mức giám sát/phản ứng với misissuance.
+- Identity type: public DNS server, internal service, client identity, code signing.
+- Source and method of pre-issuance identity verification.
+- Allowed subjects/SAN patterns, namespaces, tenants, and ownership.
+- Approved key algorithms/sizes/curves and private key storage mechanisms.
+- EKU/KU, basic constraints, CA vs. leaf, and validity policy.
+- Policies for renewal/reissuance/key rotation/revocation.
+- Approval, auditing, rate/abuse controls, and separation of duties.
+- Monitoring/response for misissuance.
 
-Không nên đặt một thời hạn/thuật toán như quy tắc vĩnh viễn cho mọi môi trường. Yêu cầu có thể thay đổi theo **client compatibility, baseline, CA rules và nghĩa vụ áp dụng**. Hồ sơ vận hành phải ghi phiên bản profile được phê duyệt.
+Avoid encoding a single lifespan/algorithm as a permanent rule for every environment. Requirements evolve with **client compatibility, baselines, CA rules, and applicable obligations**. Operational records must cite approved profile versions.
 
-## 12. Enrollment, CSR và certificate issuance
+## 12. Enrollment, CSR, and Certificate Issuance
 
-### 12.1. Ai được yêu cầu cấp chứng thư?
+### 12.1. Who Can Request a Certificate?
 
-Một yêu cầu cấp certificate phải có **service/identity owner** và quy trình kiểm chứng quyền đối với danh tính cần chứng thực. Với DNS của một endpoint công khai, bên phát hành phải xác minh quyền kiểm soát domain theo policy và các yêu cầu áp dụng; với private PKI, tổ chức phải xác minh quyền yêu cầu identity/namespace.
+A certificate request requires a **service/identity owner** and a process verifying entitlement to the requested identity. For public endpoint DNS names, issuers must validate domain control per policy and applicable rules; for private PKI, the organization must verify entitlement to the identity/namespace.
 
-Các điều kiện **không đủ**:
+**Insufficient conditions:**
 
-- Client tự điền tên service vào CSR nên mặc định được cấp.
-- Người có quyền DNS tạm thời được coi là chủ của mọi domain vĩnh viễn.
-- CI/CD runner có thể yêu cầu bất kỳ SAN nào trong công ty.
-- CA chỉ kiểm tra CSR được ký, không kiểm tra requester có quyền với danh tính.
-- Cấp certificate theo tin nhắn thiếu approval/evidence theo policy.
+- A client puts a service name into a CSR and gets approved by default.
+- Anyone holding temporary DNS access is treated as permanent owner of all domains.
+- A CI/CD runner can request any SAN across the company.
+- The CA checks only that the CSR is signed without verifying the requester's identity entitlement.
+- Issuing certificates via chat messages lacking policy-required approvals/evidence.
 
-CSR có thể chứng minh quyền kiểm soát private key tương ứng nhưng **không tự chứng minh quyền sở hữu domain, service hoặc danh tính nghiệp vụ**.
+A CSR proves possession of the matching private key, yet **does not prove ownership of a domain, service, or business identity**.
 
-### 12.2. Luồng issuance
+### 12.2. Issuance Flow
 
-1. **Request:** service ID, subject, SAN, purpose, environment, owner và hạn cần thiết.
-2. **Policy/profile:** quyết định CA, thuật toán, công dụng, validity và yêu cầu bảo vệ khóa.
-3. **Identity validation:** xác thực quyền yêu cầu name/namespace hoặc domain.
-4. **Key generation:** tạo private key tại cơ chế được phê duyệt, kiểm soát export.
-5. **CSR/enrollment:** gửi public key và thông tin yêu cầu tới issuer.
-6. **Approval/issuance:** CA áp dụng policy, ký certificate và ghi audit.
-7. **Distribution:** certificate/chain đến nơi dùng; private key không chuyển qua ticket hoặc kênh trái policy.
-8. **Deployment/reload:** ứng dụng/ingress nạp đúng key, leaf cert và chain.
-9. **Verification:** kiểm tra served certificate, trust chain, identity, purpose và client behavior.
-10. **Record:** lưu issuer, serial, fingerprint, owner, approval, evidence và kỳ review.
+1. **Request:** service ID, subject, SAN, purpose, environment, owner, and needed lifespan.
+2. **Policy/profile:** determines CA, algorithm, usage, validity, and key protection rules.
+3. **Identity validation:** verifies entitlement to request the name/namespace or domain.
+4. **Key generation:** creates private key in an approved mechanism with export controls.
+5. **CSR/enrollment:** submits public key and request attributes to the issuer.
+6. **Approval/issuance:** CA applies policy, signs certificate, and writes audit logs.
+7. **Distribution:** certificate/chain reaches target; private keys never travel via tickets or unapproved channels.
+8. **Deployment/reload:** app/ingress loads the right key, leaf cert, and chain.
+9. **Verification:** inspects served certificate, trust chain, identity, purpose, and client behavior.
+10. **Record:** logs issuer, serial, fingerprint, owner, approval, evidence, and review period.
 
-### 12.3. Phép kiểm thử issuance
+### 12.3. Issuance Tests
 
-- Request SAN nằm **ngoài namespace được phép** phải bị từ chối.
-- Requester không có quyền không được yêu cầu certificate cho service của nhóm khác.
-- Certificate thực tế phải có SAN, KU/EKU, validity, issuer theo profile.
-- Private key được tạo/bảo vệ theo approved key custody.
-- Certificate mới chỉ ở trạng thái Issued không được coi là Deployed/Loaded.
-- Issuance và reissue có dấu vết, owner và khả năng đối chiếu.
-- Misissuance phải có đường containment, revoke/reissue và incident handling.
+- Requests for SANs **outside authorized namespaces** must be denied.
+- Unauthorized requesters cannot request certificates for another team's service.
+- Issued certificates must match SAN, KU/EKU, validity, and issuer per profile.
+- Private keys are generated/protected under approved key custody.
+- A newly Issued certificate is not treated as Deployed/Loaded.
+- Issuance and reissuance carry traces, owners, and reconciliation capability.
+- Misissuance triggers containment, revoke/reissue, and incident workflows.
 
-**Claim có thể kiểm chứng:** chỉ những yêu cầu được phê duyệt mới được cấp danh tính thuộc namespace X trong kỳ Y. Cần xem **population issuance events**, approval records và negative tests, không chỉ một CSR mẫu hợp lệ.
+**Testable claim:** only approved requests received identities in namespace X during period Y. Inspect **issuance event populations**, approval records, and negative tests, not merely one valid sample CSR.
 
-## 13. Bảo vệ private key và key custody
+## 13. Private Key Protection and Key Custody
 
-### 13.1. Private key là tài sản mật mã trọng yếu
+### 13.1. Private Keys Are Critical Cryptographic Assets
 
-Một certificate có chain hợp lệ vẫn có thể bị lạm dụng nếu private key bị sao chép. Kiểm soát thường cần:
+A certificate with a valid chain can still be abused if its private key is copied. Controls typically require:
 
-- Key generation với thư viện, thuật toán và nguồn ngẫu nhiên phù hợp baseline.
-- Quyền dùng private key giới hạn vào workload/owner đúng scope.
-- Không hardcode private key/keystore passwords trong repository, image, logs, ticket.
-- Giới hạn quyền file, secret store, backup, dump và công cụ quản trị.
-- HSM/managed key service hoặc non-exportable keys khi phù hợp tác động.
-- Tách các quyền tạo, phê duyệt, phân phối, dùng, thu hồi và review theo risk.
-- Quy tắc key reuse, rotation, mất khóa, compromise và decommission.
-- Kế hoạch phục hồi dịch vụ khi key mất nhưng không sao chép key tùy tiện.
-- Audit logging cho thao tác nhạy cảm và xử lý khi key bị nghi lộ.
+- Key generation using baseline-compliant libraries, algorithms, and random sources.
+- Restricting private key usage to scoped workloads/owners.
+- Never hardcoding private keys/keystore passwords in repositories, images, logs, or tickets.
+- Restricting permissions on files, secret stores, backups, dumps, and admin tools.
+- HSMs/managed key services or non-exportable keys commensurate with impact.
+- Segregating create, approve, distribute, use, revoke, and review privileges by risk.
+- Rules for key reuse, rotation, key loss, compromise, and decommissioning.
+- Service recovery plans upon key loss without casually duplicating keys.
+- Audit logging for sensitive operations and handling suspected leaks.
 
-### 13.2. Không nhầm public certificates với private keys
+### 13.2. Do Not Confuse Public Certificates with Private Keys
 
-| Artifact | Tính nhạy cảm | Kiểm soát |
+| Artifact | Sensitivity | Controls |
 |---|---|---|
-| Public leaf certificate | Thông thường công khai; có thể lộ metadata service | Integrity, correct chain/identity |
-| Root/intermediate certificate | Public trong nhiều mô hình | Quyền **tin** phải được phê duyệt |
-| CSR | Thường chứa public key và thông tin yêu cầu, không chứa private key | Identity validation và bảo vệ metadata phù hợp |
-| Private key | Bí mật | Key custody, access limits, rotation và incident response |
-| Keystore chứa private key | Bí mật dù file chứa cả certificate công khai | Bảo vệ file/password và runtime |
-| Trust store | Thường chứa public certs | Bảo vệ integrity và quyền thay anchors |
-| HSM credential/PIN/keystore password | Bí mật | Secret management, access/audit |
-| Certificate fingerprint | Định danh public | Dùng đối chiếu; không thay TLS validation |
+| Public leaf certificate | Normally public; may reveal service metadata | Integrity, accurate chain/identity |
+| Root/intermediate certificate | Public in many models | Permission to **trust** must be approved |
+| CSR | Normally contains public key and request info, no private key | Identity validation and metadata protection |
+| Private key | Secret | Key custody, access limits, rotation, incident response |
+| Keystore containing private key | Secret even though file also holds public certs | Protect file/password and runtime |
+| Trust store | Typically holds public certs | Protect integrity and anchor modification rights |
+| HSM credential/PIN/keystore password | Secret | Secret management, access/audit |
+| Certificate fingerprint | Public identifier | Reconciliation only; does not replace TLS validation |
 
-**Đuôi file không chứng minh nội dung**: PEM có thể chứa cả private key, PKCS#12 thường có thể đóng gói key và certificates. Đừng tự đưa bất kỳ PEM bundle nào lên hệ thống quản lý ticket mà chưa kiểm tra thành phần nhạy cảm.
+**File extensions do not guarantee contents:** PEM files can hold private keys, and PKCS#12 files typically bundle keys and certificates. Never upload any PEM bundle to ticketing systems without inspecting for sensitive contents.
 
-### 13.3. HSM không làm mất trách nhiệm assurance
+### 13.3. HSMs Do Not Eliminate Assurance Duties
 
-HSM hoặc managed key service có thể giới hạn khả năng export key và hỗ trợ audit. Nhưng vẫn phải kiểm tra:
+HSMs or managed key services can block key export and support auditing. Still verify:
 
-- Ai có quyền yêu cầu **ký** hoặc **phát hành** cho danh tính?
-- Key có thể bị sử dụng cho purpose trái policy không?
-- Có phân tách người đề nghị/duyệt/thực hiện quyền lớn không?
-- Quyền truy cập HSM có được review và giám sát không?
-- HSM unavailable/compromised thì issuance và recovery ra sao?
-- Backup/replication có tăng blast radius không?
-- Evidence từ provider có bao phủ **scope, kỳ, loại khóa và operation** cần kết luận không?
+- Who can request **signing** or **issuance** for identities?
+- Can keys be misused for out-of-policy purposes?
+- Are proposers, approvers, and executors of high-privilege actions separated?
+- Is HSM access reviewed and monitored?
+- When the HSM is unavailable/compromised, how do issuance and recovery work?
+- Do backups/replication expand blast radius?
+- Does provider evidence cover the **scope, period, key types, and operations** needed for conclusions?
 
-Một câu “key nằm trong HSM” chỉ hỗ trợ **một phần** control claim.
+Saying "the key sits in an HSM" supports only **one part** of a control claim.
 
-### 13.4. Key reuse và blast radius
+### 13.4. Key Reuse and Blast Radius
 
-Khi cùng một private key/certificate được dùng trên nhiều service, mất quyền kiểm soát tại một endpoint có thể ảnh hưởng các endpoint khác. Dùng SAN certificate chung hay centralized key distribution có thể có lý do vận hành, nhưng phải cân đối **blast radius, quyền phân phối, compatibility, key rotation và khả năng khoanh vùng**. Không mặc định một phương án luôn đúng cho mọi hệ thống.
+When one private key/certificate serves multiple services, losing control at one endpoint compromises others. Shared SAN certificates or centralized key distribution may have operational reasons, yet must balance **blast radius, distribution privileges, compatibility, key rotation, and isolation capability**. Never assume one pattern fits every system.
 
-## 14. Trust stores, keystores và ứng dụng Java
+## 14. Trust Stores, Keystores, and Java Applications
 
-### 14.1. TLS có thể kết thúc ở nhiều nơi
+### 14.1. TLS Can Terminate in Multiple Places
 
-Trong hệ thống Java:
+In Java systems:
 
-- Reverse proxy/load balancer có thể terminate TLS trước Java backend.
-- Java server có thể tự terminate TLS qua keystore/SSL configuration.
-- Java outbound HTTP client cần trust anchors để xác minh remote server.
-- mTLS có thể yêu cầu identity certificate/private key và trust store của peer.
-- Sidecar/service mesh có thể quản lý mTLS ngoài tiến trình JVM.
-- JDK/runtime version, framework và native proxy có thể dùng trust settings khác nhau.
-- Thay file keystore trên disk **chưa chắc** JVM/proxy đang nạp certificate mới.
+- Reverse proxies/load balancers may terminate TLS ahead of Java backends.
+- Java servers may terminate TLS directly via keystore/SSL settings.
+- Outbound Java HTTP clients need trust anchors to verify remote servers.
+- mTLS may require peer identity certificates/private keys and peer trust stores.
+- Sidecars/service meshes may handle mTLS outside the JVM process.
+- JDK/runtime versions, frameworks, and native proxies may use distinct trust settings.
+- Replacing a keystore file on disk **does not guarantee** the JVM/proxy loaded the new certificate.
 
-Muốn đánh giá chính xác phải xác định **TLS endpoint thực**, cấu hình runtime và client population, không chỉ một đường dẫn file config.
+Accurate assessment requires identifying **actual TLS endpoints**, runtime configurations, and client populations—not merely a file path in config.
 
-### 14.2. JKS, PKCS#12 và managed secrets
+### 14.2. JKS, PKCS#12, and Managed Secrets
 
-**JKS** là định dạng keystore đặc thù Java; **PKCS#12** là định dạng container có thể mang private keys và certificates. Khả năng mặc định, mật mã và compatibility phụ thuộc phiên bản Java/tool. Nên chọn theo policy và yêu cầu tương tác, không dựa vào một nhận định “JKS luôn tốt hơn” hoặc “PKCS#12 tự bảo mật hơn”.
+**JKS** is a Java-specific keystore format; **PKCS#12** is a container format able to hold private keys and certificates. Default behaviors, cryptography, and compatibility depend on Java/tool versions. Choose per policy and interoperability needs, rather than assuming "JKS is always better" or "PKCS#12 is automatically safer."
 
-Trong cloud, key có thể do secret manager, KMS/HSM hoặc proxy giữ. Khi đó việc review một JVM keystore không nhất thiết bao phủ server TLS đang hoạt động.
+In the cloud, keys may live in secret managers, KMS/HSM, or proxies. Reviewing a JVM keystore then won't necessarily cover active server TLS.
 
-### 14.3. Trust store change là thay đổi bảo mật
+### 14.3. Trust Store Changes Are Security Changes
 
-Khi Java HTTP client báo certificate error, không nên thêm tùy tiện một CA vào trust store chỉ để tránh lỗi. Cần:
+When a Java HTTP client throws a certificate error, never blindly append a CA to the trust store just to silence errors. Instead:
 
-1. Xác minh issuer, chain, SAN, SNI, đồng hồ và trust anchor kỳ vọng.
-2. Phân biệt server gửi chain không đầy đủ với client thiếu CA hợp lệ.
-3. Xác nhận quyền và approval trước khi thêm trust anchor.
-4. Đánh giá phạm vi ảnh hưởng tới mọi kết nối dùng trust store.
-5. Test kết nối hợp lệ **và negative tests** với chain/tên sai.
-6. Lưu config/version/build/deployment evidence và rollback plan.
+1. Check issuer, chain, SAN, SNI, system clock, and expected trust anchor.
+2. Distinguish a server sending an incomplete chain from a client lacking a valid CA.
+3. Confirm authority and approvals before adding a trust anchor.
+4. Assess blast radius across all connections sharing that trust store.
+5. Test valid connections **and negative tests** with wrong chains/names.
+6. Retain config/version/build/deployment evidence and rollback plans.
 
-**Không dùng trust-all verifier hoặc bỏ hostname verification trong production.** Ngoại lệ test phải được cô lập và kiểm tra không lan sang release.
+**Never use trust-all verifiers or disable hostname verification in production.** Test exceptions must remain isolated and verified not to leak into releases.
 
-## 15. Renewal, rotation và rollout không gián đoạn
+## 15. Renewal, Rotation, and Zero-Downtime Rollout
 
-### 15.1. Expiry phải được nhìn từ client thực
+### 15.1. Expiry Must Be Observed from Real Clients
 
-CA manager báo chứng thư đã Renewed không chứng minh endpoint đang phục vụ bản mới. Một load balancer, pod, JVM hoặc sidecar có thể vẫn giữ certificate cũ trong memory.
+A CA manager reporting a certificate as Renewed does not prove endpoints serve the new cert. Load balancers, pods, JVMs, or sidecars may still hold the old certificate in memory.
 
-Cần phân biệt:
+Distinguish:
 
-| Trạng thái | Ý nghĩa | Evidence |
+| State | Meaning | Evidence |
 |---|---|---|
-| **Issued** | CA đã cấp certificate | Issuance record, serial/fingerprint |
-| **Available** | Cert/chain và key material sẵn sàng theo policy | Secret reference/version |
-| **Deployed** | Deployment/config đã được cập nhật | Change/release event |
-| **Loaded/served** | Runtime thật đang dùng certificate mong muốn | TLS handshake/fingerprint probe |
-| **Trusted by clients** | Client population trọng yếu xác minh thành công | Client tests, handshake telemetry |
-| **Old version retired** | Certificate/key cũ không còn sử dụng trái policy | Scan, secret cleanup, revoke khi cần |
-| **Renewal mechanism healthy** | Job có thể tiếp tục cấp/rollout | Health and failure alert evidence |
+| **Issued** | CA signed the certificate | Issuance record, serial/fingerprint |
+| **Available** | Cert/chain and key material staged per policy | Secret reference/version |
+| **Deployed** | Deployment/config updated | Change/release event |
+| **Loaded/served** | Live runtime serves the intended certificate | TLS handshake/fingerprint probe |
+| **Trusted by clients** | Critical client populations verify cleanly | Client tests, handshake telemetry |
+| **Old version retired** | Old cert/key no longer used out of policy | Scans, secret cleanup, revoke where needed |
+| **Renewal mechanism healthy** | Job continues issuing/rolling out reliably | Health and failure alert evidence |
 
-### 15.2. Renewal không tự bằng key rotation
+### 15.2. Renewal Does Not Automatically Equal Key Rotation
 
-**Renewal** tạo certificate mới, có thể với key pair cũ hoặc mới theo profile. **Rekey** mới thay private/public key pair. **Reissue** có thể do SAN, issuer, profile, compromise hoặc identity thay đổi. Phải ghi từng operation chính xác, không suy ra đã rotate key chỉ từ số serial mới.
+**Renewal** produces a new certificate, potentially reusing the old key pair or generating a new one per profile. **Rekeying** swaps the private/public key pair. **Reissuance** may result from SAN, issuer, profile, compromise, or identity changes. Record exact operations—never infer key rotation solely from a new serial number.
 
-### 15.3. Quy trình rollout gợi ý
+### 15.3. Suggested Rollout Workflow
 
-1. Inventory endpoints, owners và nhóm clients phụ thuộc.
-2. Cấp cert mới theo profile, xác minh ownership và key custody.
-3. Deploy tới một phần hệ thống/canary nếu kiến trúc cho phép.
-4. Xác minh **served cert**, chain, SAN, TLS version/policy và mTLS nếu có.
-5. Test clients quan trọng, kể cả Java runtime khác nhau trong scope.
-6. Rollout tiếp, theo dõi handshake failures, traffic, errors.
-7. Xác nhận mọi instance/pod/region dùng bản mới.
-8. Retire bản cũ, revoke nếu cần, xử lý secrets theo policy.
-9. Cập nhật inventory, evidence và đánh giá residual risk.
+1. Inventory endpoints, owners, and dependent client groups.
+2. Issue the new cert per profile, verifying ownership and key custody.
+3. Deploy to a subset/canary if architecture permits.
+4. Verify **served cert**, chain, SAN, TLS version/policy, and mTLS if applicable.
+5. Test critical clients, including diverse in-scope Java runtimes.
+6. Continue rollout while monitoring handshake failures, traffic, and errors.
+7. Confirm every instance/pod/region serves the new cert.
+8. Retire old certs, revoke if needed, and dispose of secrets per policy.
+9. Update inventory, evidence, and reassess residual risk.
 
-### 15.4. CA rollover và trust migration
+### 15.4. CA Rollover and Trust Migration
 
-Khi đổi CA/root, có thể phải phân phối **trust anchors mới tới clients trước**, kiểm tra một giai đoạn tương thích rồi chuyển leaf chain. Sau khi clients được xác minh tin chain mới, mới loại trust cũ theo kế hoạch.
+When changing CAs/roots, distribute **new trust anchors to clients first**, verify during a compatibility window, then swap leaf chains. Only after clients are verified trusting the new chain should legacy trust be removed per plan.
 
-Cần xét client embedded/legacy, JVM runtime cũ, private mesh, offline workloads và third-party clients. Không bỏ CA cũ đột ngột nếu chưa biết client dependencies; cũng không giữ một CA không còn đáng tin vô thời hạn.
+Account for embedded/legacy clients, older JVM runtimes, private meshes, offline workloads, and third-party clients. Neither drop old CAs abruptly before knowing client dependencies nor keep untrusted CAs indefinitely.
 
-## 16. Revocation và trạng thái chứng thư
+## 16. Revocation and Certificate Status
 
-### 16.1. Revocation không tự cưỡng chế ở mọi client
+### 16.1. Revocation Is Not Self-Enforcing on Every Client
 
-**Certificate revocation** có nghĩa issuer hoặc hệ thống tin cậy biểu thị certificate không nên được chấp nhận trước khi Not After, chẳng hạn do key compromise, sai danh tính hoặc kết thúc dịch vụ. Nhưng kết quả phụ thuộc **cách client kiểm tra certificate status**.
+**Certificate revocation** means the issuer or trust system signals a certificate should no longer be trusted prior to `Not After`, e.g., due to key compromise, mis-issued identity, or service decommission. Actual impact depends on **how clients check certificate status**.
 
-Một certificate xuất hiện trong CRL nhưng client không kiểm tra CRL/OCSP có thể vẫn được chấp nhận trong một số cấu hình. Vì vậy không thể lấy screenshot “Revoked” của CA làm bằng chứng mọi endpoint/client đã ngừng tin.
+A certificate listed on a CRL may still be accepted if a client skips CRL/OCSP checks in certain configurations. Never take a "Revoked" screenshot in a CA console as proof all endpoints/clients stopped trusting it.
 
-### 16.2. Cơ chế thường gặp
+### 16.2. Common Mechanisms
 
-| Cơ chế | Ý nghĩa | Câu hỏi assurance |
+| Mechanism | Meaning | Assurance Question |
 |---|---|---|
-| **CRL** | Danh sách các certificate đã thu hồi do issuer ký | Client có dùng, cập nhật cache và fail mode thế nào? |
-| **OCSP** | Truy vấn trạng thái cert qua OCSP responder | Client có kiểm tra phản hồi, xử lý timeout? |
-| **OCSP stapling** | Server chuyển status response trong handshake khi hỗ trợ | Client có dùng/verify, policy yêu cầu gì? |
-| **Short-lived certificate** | Giới hạn thời gian certificate cũ còn hiệu lực | Automation/rekey/issuance có đáng tin không? |
-| **Trust anchor removal** | Client không còn tin nguồn cấp phát cụ thể | Blast radius, rollback, compatibility? |
-| **Identity/authorization revocation** | Hạn chế quyền service/actor trên ứng dụng | Certificate vẫn hợp lệ nhưng authz có chặn không? |
+| **CRL** | Issuer-signed list of revoked certificates | Do clients fetch it, and how do caching and fail modes behave? |
+| **OCSP** | Queries certificate status via an OCSP responder | Do clients check responses and handle timeouts? |
+| **OCSP stapling** | Server sends status response inside handshake when supported | Do clients consume/verify it; what does policy require? |
+| **Short-lived certificate** | Caps how long an old certificate remains valid | Are automation/rekey/issuance reliable? |
+| **Trust anchor removal** | Clients stop trusting a specific issuing source | Blast radius, rollback, compatibility? |
+| **Identity/authorization revocation** | Revokes service/actor access at the application tier | Even if cert stays valid, does authz block it? |
 
-### 16.3. Soft fail và hard fail
+### 16.3. Soft Fail and Hard Fail
 
-- **Hard-fail:** từ chối kết nối nếu yêu cầu kiểm tra status không được đáp ứng.
-- **Soft-fail:** có thể tiếp tục khi status service unreachable.
-- **Không kiểm tra trực tuyến:** phụ thuộc validity, trust, identity hoặc cơ chế thay thế.
+- **Hard-fail:** rejects connections if required status checks cannot be completed.
+- **Soft-fail:** may proceed when status responders are unreachable.
+- **No online check:** relies on validity periods, trust anchors, identity, or alternative controls.
 
-Mỗi cách có đánh đổi giữa availability và khả năng ngăn certificate bị thu hồi. **Không áp một quy tắc bất biến** cho mọi client. Phải xác định requirement theo risk, test hành vi thực và ghi limitations.
+Each approach trades off availability against blocking revoked certificates. **Never impose one rigid rule** on every client. Define requirements by risk, test real behavior, and document limitations.
 
-### 16.4. Khi key bị lộ
+### 16.4. Upon Key Compromise
 
-1. Xác định phạm vi key, certificate, endpoints và người có thể truy cập.
-2. Bảo vệ evidence và thực hiện containment.
-3. **Không renew bằng chính private key đã bị compromise**.
-4. Tạo key mới từ nguồn đáng tin, cấp certificate mới.
-5. Deploy/reload, kiểm tra chain/identity và các clients.
-6. Revoke cert cũ và áp thêm biện pháp khi client không kiểm tra revocation.
-7. Rotate credentials/permissions liên quan nếu có rủi ro lan rộng.
-8. Đối chiếu logs, issuance events, hệ thống chia sẻ key.
-9. Gỡ private key copies không hợp lệ, cập nhật inventory/incident/risk.
-10. Retest đường sử dụng certificate cũ theo client policy.
+1. Determine affected keys, certificates, endpoints, and potential accessors.
+2. Preserve evidence and execute containment.
+3. **Never renew using the compromised private key**.
+4. Generate new keys from trusted sources and issue new certificates.
+5. Deploy/reload and verify chains/identities and clients.
+6. Revoke old certs and add compensating controls where clients skip revocation checks.
+7. Rotate linked credentials/permissions if lateral risks exist.
+8. Reconcile logs, issuance events, and key-sharing systems.
+9. Remove illicit private key copies; update inventory/incident/risk records.
+10. Retest legacy-cert paths against client policies.
 
-## 17. Incident response cho key, CA và trust
+## 17. Incident Response for Keys, CAs, and Trust
 
-### 17.1. Sự cố có thể gặp
+### 17.1. Possible Incidents
 
-- Private key/PKCS#12 bị commit vào repository hoặc gửi nhầm.
-- Cert được cấp cho hostname không đúng owner.
-- Intermediate CA signing key bị nghi xâm nhập.
-- Trust store bị thêm CA ngoài phê duyệt.
-- Client chấp nhận certificate bị thu hồi trái policy.
-- Certificate hết hạn gây outage tại API, database hoặc worker.
-- mTLS certificate hợp lệ được map thành quá nhiều quyền.
-- Pipeline ký artifact có key signer bị lộ.
+- Private keys/PKCS#12 committed to repositories or sent erroneously.
+- Cert issued for a hostname outside the owner's authority.
+- Intermediate CA signing key suspected compromised.
+- Unapproved CA inserted into a trust store.
+- Clients accepting revoked certificates against policy.
+- Expired certificate causing API, database, or worker outages.
+- Valid mTLS certificate mapped to excessive permissions.
+- Artifact signing pipeline suffers signer key exposure.
 
-### 17.2. Quy trình xử lý và bằng chứng
+### 17.2. Response Process and Evidence
 
 **Triage → scope → containment → evidence preservation → impact assessment → revoke/reissue/rekey → deploy/trust changes → retest → post-incident review**.
 
-Cần ghi issuer/serial/fingerprint, SAN, key references, service owners, environments, relevant logs, changes và clients impacted. Nếu key bị lộ, **không tự khẳng định đã xảy ra impersonation**, nhưng cũng không coi “không thấy traffic lạ” là bằng chứng an toàn khi telemetry không bao phủ mọi đường.
+Record issuers/serials/fingerprints, SANs, key references, service owners, environments, relevant logs, changes, and impacted clients. If a key leaked, **do not assume impersonation definitely happened**, yet never cite "no weird traffic seen" as safety proof when telemetry misses paths.
 
-Trong những tình huống cần thông báo bên thứ ba hoặc tuân thủ nghĩa vụ, Security/IR, Legal, Privacy và risk owner phối hợp theo quy trình; không dùng bài học này để tự áp mốc pháp lý chung.
+When third-party notifications or regulatory obligations apply, Security/IR, Legal, Privacy, and risk owners coordinate per established workflows; never derive legal timelines solely from this educational guide.
 
-## 18. mTLS và workload identity
+## 18. mTLS and Workload Identity
 
-### 18.1. Mutual TLS thêm lớp xác thực nào?
+### 18.1. What Authentication Layer Does Mutual TLS Add?
 
-Trong **mutual TLS (mTLS)**, server không chỉ đưa certificate để client kiểm tra; client cũng trình certificate và chứng minh quyền kiểm soát khóa riêng trong handshake theo cơ chế giao thức. Điều này hỗ trợ **xác thực hai chiều**.
+In **mutual TLS (mTLS)**, not only does the server present a certificate for the client to verify; the client also presents a certificate and proves private key possession in the handshake per protocol. This supports **bidirectional authentication**.
 
-Tuy nhiên cần phân biệt:
+However, distinguish:
 
-- **TLS identity validation:** certificate chain, validity, purpose và client/server identity được xác minh.
-- **Workload binding:** certificate được cấp cho đúng service/namespace/identity đang chạy.
-- **Application authorization:** service đó có được gọi endpoint, tenant, hành động cụ thể không?
-- **Lifecycle:** service còn hiệu lực, certificate/key có thuộc profile hợp lệ không?
-- **Monitoring/response:** log peer identity, denial, authz decision và sự kiện lạm dụng.
+- **TLS identity validation:** certificate chain, validity, purpose, and client/server identities verified.
+- **Workload binding:** certificate issued to the exact running service/namespace/identity.
+- **Application authorization:** is that service permitted to invoke the specific endpoint, tenant, and action?
+- **Lifecycle:** is the service still active and the certificate/key within a valid profile?
+- **Monitoring/response:** logging peer identities, denials, authz decisions, and abuse events.
 
-Một report-worker có certificate hợp lệ do private CA cấp **không tự có quyền tải toàn bộ điểm học viên**. mTLS xác thực peer; hệ thống vẫn cần giới hạn authorization theo data owner và policy.
+A `report-worker` holding a valid private-CA certificate **does not automatically gain rights to download all student grades**. mTLS authenticates the peer; systems must still enforce authorization per data owner and policy.
 
-### 18.2. Những câu hỏi assurance cho mTLS
+### 18.2. Assurance Questions for mTLS
 
-| Lĩnh vực | Điều cần chứng minh |
+| Domain | What Must Be Proven |
 |---|---|
-| **CA trust** | Client/server chỉ tin issuer/trust anchors được phê duyệt theo thiết kế |
-| **Client identity** | Certificate SAN/identity được map đúng workload |
-| **Issuer authorization** | Chỉ workload được phép yêu cầu certificate cho identity đó |
-| **Private key custody** | Key ở đúng workload, không bị chia sẻ trái policy |
-| **Certificate purpose** | EKU/KU và chain đáp ứng vai trò server/client theo policy |
-| **Effective authorization** | Peer không thể dùng cert hợp lệ để vượt tenant/function/object |
-| **Endpoint coverage** | Không tồn tại đường plaintext hoặc cổng admin bypass control |
-| **Rotation/revocation** | Sau đổi/thu hồi identity, quyền truy cập thay theo policy |
-| **CA rollover** | Cả hai phía nhận đúng trust update và kiểm thử |
-| **Audit** | Truy vết peer identity, API action và decisions có độ tin cậy |
+| **CA trust** | Clients/servers trust only design-approved issuers/trust anchors |
+| **Client identity** | Certificate SAN/identity maps accurately to the workload |
+| **Issuer authorization** | Only authorized workloads can request certificates for that identity |
+| **Private key custody** | Keys remain with intended workloads without out-of-policy sharing |
+| **Certificate purpose** | EKU/KU and chains match server/client roles per policy |
+| **Effective authorization** | Peers cannot use valid certs to cross tenant/function/object boundaries |
+| **Endpoint coverage** | Zero plaintext paths or admin ports bypassing controls |
+| **Rotation/revocation** | After rotating/revoking identities, access updates per policy |
+| **CA rollover** | Both sides receive trust updates and pass verification |
+| **Audit** | Peer identities, API actions, and decisions trace reliably |
 
-### 18.3. Negative tests quan trọng
+### 18.3. Critical Negative Tests
 
-1. Client không có certificate khi endpoint yêu cầu mTLS bị từ chối.
-2. Client có cert từ untrusted CA bị từ chối.
-3. Client có cert đúng CA nhưng sai identity/namespace không vượt authentication/authorization boundary.
-4. Cert hết hạn, sai EKU/identity hoặc sai chain được xử lý đúng.
-5. Client hợp lệ nhưng không được quyền với learner/class/tenant khác bị từ chối.
-6. Path admin/health/debug/internal port được kiểm tra theo chính sách, không bỏ bypass.
-7. Khi trust CA được đổi, clients cũ/mới xử lý đúng trong rollout.
-8. Revocation/failure mode phải được test trong những trường hợp threat model yêu cầu.
-9. Không chỉ kiểm tra client cert; client vẫn phải xác minh server certificate.
-10. Logs/evidence gắn từng test với certificate serial/fingerprint, service version và môi trường.
+1. Client lacking a certificate against an mTLS-enforced endpoint is rejected.
+2. Client with a cert from an untrusted CA is rejected.
+3. Client with a cert from the right CA but wrong identity/namespace cannot bypass authN/authZ boundaries.
+4. Expired certs, wrong EKUs/identities, or broken chains are handled properly.
+5. Valid client lacking access to another learner/class/tenant is denied.
+6. Admin/health/debug/internal ports are verified per policy with no bypasses.
+7. During CA trust changes, old/new clients behave cleanly throughout rollout.
+8. Revocation/failure modes are tested where threat models require.
+9. Do not check only client certs; clients must still validate server certificates.
+10. Logs/evidence tie each test to certificate serials/fingerprints, service versions, and environments.
 
-## 19. Service mesh, Kubernetes và certificate ngắn hạn
+## 19. Service Meshes, Kubernetes, and Short-Lived Certificates
 
-### 19.1. Workload certificate trong mesh
+### 19.1. Workload Certificates in a Mesh
 
-Trong một service mesh, control plane hoặc một authority có thể cấp certificate identity cho workload; sidecars/gateways xử lý TLS và thay cert tự động. Các rủi ro cần xét:
+In a service mesh, a control plane or authority can issue identity certificates to workloads; sidecars/gateways manage TLS and auto-rotate certs. Risks to examine:
 
-- Service account hoặc namespace bị gán sai identity.
-- Policy mTLS chỉ áp dụng một phần đường vào/ra.
-- Sidecar bypass cho phép kết nối không được kiểm tra.
-- Issuer trust quá rộng hoặc client mapping không gắn đúng tenant.
-- Rotation thất bại và nhiều pods hết hạn gần nhau.
-- Workload đã retired nhưng còn secret/cert hoặc quyền ứng dụng.
-- Control plane/CA bị lạm dụng để cấp certificate trái phép.
+- Service accounts or namespaces assigned wrong identities.
+- mTLS policies applied only partially to ingress/egress paths.
+- Sidecar bypasses permitting uninspected connections.
+- Overbroad issuer trust or client mappings not bound to tenants.
+- Failed rotations causing pods to expire around the same time.
+- Retired workloads retaining secrets/certs or application privileges.
+- Control plane/CA abuse issuing unauthorized certificates.
 
-**Không thể chỉ nhìn cờ “mTLS enabled” để kết luận mọi luồng đã được mã hóa và xác thực.** Cần traffic inventory, sidecar/gateway config, runtime verification và kiểm tra các đường bypass.
+**Never look solely at an "mTLS enabled" toggle to conclude all flows are encrypted and authenticated.** Inspect traffic inventories, sidecar/gateway configs, runtime verification, and bypass checks.
 
-### 19.2. Certificate ngắn hạn có đánh đổi
+### 19.2. Trade-offs of Short-Lived Certificates
 
-Một certificate ngắn hạn có thể giảm thời gian sử dụng key/cert cũ trong một số mô hình, nhưng yêu cầu **automation đáng tin** và không bảo vệ khỏi issuer bị chiếm hoặc authorization sai. Đặc biệt:
+Short-lived certificates reduce stale key/cert lifespans in certain models, yet require **dependable automation** and do not protect against a compromised issuer or flawed authorization. Specifically:
 
-- Renew job có thể chết âm thầm.
-- Chứng thư mới ở secret nhưng process không reload.
-- Client trust store không cập nhật kịp khi CA đổi.
-- Pod khởi động khi CA unavailable.
-- Key dùng chung hoặc quyền service quá rộng vẫn tồn tại.
-- Evidence pipeline không thu được trạng thái served cert.
+- Renewal jobs can fail silently.
+- New certs land in secrets without process reloads.
+- Client trust stores fail to update on time during CA changes.
+- Pods boot while the CA is unreachable.
+- Shared keys or overly broad service permissions persist.
+- Evidence pipelines fail to capture served cert states.
 
-Tần suất renew và thời gian hiệu lực cần theo profile/threat model, không có một số giờ/ngày mặc định cho mọi workload.
+Renewal frequency and lifespans must reflect profiles/threat models rather than defaulting to one fixed hour/day number for every workload.
 
-### 19.3. Kubernetes Secret không tự chứng minh bảo vệ key
+### 19.3. Kubernetes Secrets Do Not Automatically Prove Key Protection
 
-Nếu private key nằm trong Kubernetes Secret, cần kiểm tra **RBAC, quyền đọc secret, encryption-at-rest ở nơi lưu khi áp dụng, namespace isolation, audit, secret rotation, người có quyền cluster và kiểm soát triển khai**. Tên đối tượng Secret không đủ để kết luận key không thể bị truy cập trái phép.
+If private keys reside in Kubernetes Secrets, verify **RBAC, secret read access, etcd encryption at rest where applicable, namespace isolation, audits, secret rotation, cluster-admin privileges, and deployment controls**. A Secret object name alone does not prove keys are safe from illicit access.
 
-Nếu cert-manager hoặc issuer controller tự gia hạn, cần đối chiếu **issuance records → Secret version → ingress/sidecar reference → actual served certificate → client acceptance**.
+If `cert-manager` or issuer controllers auto-renew, reconcile **issuance records → Secret version → ingress/sidecar reference → actual served certificate → client acceptance**.
 
-## 20. ACME và automation cấp/gia hạn
+## 20. ACME and Issuance/Renewal Automation
 
-### 20.1. ACME là gì?
+### 20.1. What Is ACME?
 
-**Automated Certificate Management Environment (ACME)** là giao thức hỗ trợ tự động hóa yêu cầu, xác minh quyền đối với tên/identity theo các challenge/flow được hỗ trợ và phát hành/gia hạn certificate. Với các use cases TLS công khai, một số challenge có thể dựa trên kiểm soát HTTP hoặc DNS tùy profile.
+**Automated Certificate Management Environment (ACME)** is a protocol automating requests, identity/name validation via supported challenges/flows, and certificate issuance/renewal. For public TLS use cases, challenges often verify HTTP or DNS control per profile.
 
-Automation giảm thao tác thủ công nhưng tạo những **quyền có khả năng yêu cầu danh tính** phải quản trị.
+Automation reduces manual toil yet introduces **identity-requesting privileges** requiring strict governance.
 
-### 20.2. Rủi ro của issuance automation
+### 20.2. Risks of Issuance Automation
 
-| Risk | Dấu hiệu | Control |
+| Risk | Indicator | Control |
 |---|---|---|
-| ACME credentials lộ | Actor không được phép có thể yêu cầu cấp certificate | Secret management, scoped permissions |
-| DNS API quyền quá rộng | Controller sửa record không thuộc zone/namespace cần | Least privilege và owner review |
-| Challenge sai cấu hình | Renew liên tục fail hoặc luồng xác minh không được bảo vệ | Challenge validation và health monitoring |
-| Request SAN quá rộng | Dev cấp cert cho tên không thuộc service | Profile và namespace constraints |
-| CAA/DNS drift | Chính sách CA/domain thay ngoài ý muốn | DNS change review, monitoring |
-| Retry liên tục | Issuance churn, gián đoạn do rate/operational limits | Retry/backoff, test environment |
-| Issued nhưng runtime cũ | Dashboard CA xanh nhưng endpoint hết hạn | Runtime probes và rollout verification |
-| CA unavailable | Không cấp kịp certificate | Buffer, alert, recovery plan |
-| Trust change không báo | Client không chấp nhận new chain | Client compatibility tests |
-| Cert issuance bất thường | Có thể cấp cho domain ngoài approval | Issuance/CT monitoring và incident process |
+| Leaked ACME credentials | Unauthorized actors request certificates | Secret management, scoped permissions |
+| Overbroad DNS API privileges | Controller edits records outside target zones/namespaces | Least privilege and owner reviews |
+| Misconfigured challenges | Continuous renewal failures or exposed verification flows | Challenge validation and health monitoring |
+| Overbroad SAN requests | Devs issue certs for names outside their service | Profiles and namespace constraints |
+| CAA/DNS drift | CA/domain policies altered unexpectedly | DNS change reviews, monitoring |
+| Continuous retries | Issuance churn, outages from rate/operational limits | Retry/backoff, test environments |
+| Issued yet stale runtime | Green CA dashboard while endpoint expires | Runtime probes and rollout checks |
+| CA unavailable | Fails to issue certs in time | Buffers, alerts, recovery plans |
+| Unannounced trust change | Clients reject new chains | Client compatibility tests |
+| Anomalous issuance | Certs issued for unapproved domains | Issuance/CT monitoring and incident workflows |
 
-**CAA (Certification Authority Authorization)** hỗ trợ giới hạn những CA được phép phát hành trong những bối cảnh DNS/public CA thích hợp. Nó không thay kiểm soát DNS credentials, owner approvals và kiểm chứng certificates đang được phát hành.
+**CAA (Certification Authority Authorization)** helps constrain which CAs may issue for public DNS domains where supported. It does not replace DNS credential controls, owner approvals, and monitoring issued certificates.
 
-### 20.3. Tự động hóa không đồng nghĩa tự cấp mọi danh tính
+### 20.3. Automation Does Not Mean Free Issuance for All Identities
 
-Trong private PKI, nếu developer có thể dùng một API key để xin certificate mang tên bất kỳ production service nào, hệ thống đã trao quyền chứng thực identity quá rộng. Cần kiểm tra **requester entitlement, namespace restrictions, key custody và audit**.
+In private PKI, if developers can use one API key to request certificates bearing any production service name, identity attestation rights are overly broad. Audit **requester entitlements, namespace restrictions, key custody, and audit trails**.
 
-## 21. Certificate Transparency và phát hành bất thường
+## 21. Certificate Transparency and Anomalous Issuance
 
-**Certificate Transparency (CT)** tạo khả năng quan sát những certificates được đưa vào các public logs theo hệ sinh thái hỗ trợ. Giám sát CT cho domain có thể giúp phát hiện:
+**Certificate Transparency (CT)** provides visibility into certificates logged in public logs within supporting ecosystems. Monitoring CT for domains helps spot:
 
-- Certificates mới nhưng không có request/approval trong inventory.
-- Issuer/SAN không dự kiến.
-- Cấp phát do DNS/ACME automation bị thay đổi.
-- Certificates cho các subdomains mà service owner không nhận ra.
+- New certificates lacking corresponding requests/approvals in inventory.
+- Unexpected issuers/SANs.
+- Issuance driven by altered DNS/ACME automation.
+- Certificates for subdomains unrecognized by service owners.
 
-Tuy nhiên:
+However:
 
-- CT không thay identity/domain control validation trước issuance.
-- Một certificate trong CT chưa chứng minh endpoint sử dụng certificate đó.
-- Không thấy trong CT không chứng minh private PKI hoặc mTLS certs không tồn tại.
-- CT log entry không chứng minh private key được bảo vệ.
-- Alert cần người điều tra theo issuer, serial, SAN, domain owner và issuance history.
+- CT does not replace pre-issuance identity/domain control checks.
+- A certificate appearing in CT does not prove an endpoint serves it.
+- Absence from CT does not prove private PKI or mTLS certs do not exist.
+- A CT log entry does not prove the private key is protected.
+- Alerts require human investigation by issuer, serial, SAN, domain owner, and issuance history.
 
-Một CT monitor chỉ có ích khi có **monitoring owner, process triage, danh sách domain, false-positive handling, thời gian phản hồi theo risk và bằng chứng xử lý**.
+A CT monitor is only effective alongside a **monitoring owner, triage workflow, domain inventory, false-positive handling, risk-aligned response times, and closure evidence**.
 
-## 22. Chứng thư ký mã, thiết bị và use cases khác
+## 22. Code-Signing, Device, and Other Certificate Use Cases
 
-### 22.1. Code-signing certificate
+### 22.1. Code-Signing Certificates
 
-Certificate ký mã hỗ trợ xác minh artifact được ký bởi **key/signing identity** được chấp nhận theo chính sách và chữ ký gắn với nội dung artifact. Nhưng nó **không tự chứng minh** source code an toàn, build reproducible hoặc pipeline không bị xâm nhập.
+Code-signing certificates help verify artifacts were signed by a policy-accepted **key/signing identity** bound to artifact contents. However, they **do not prove** source code is vulnerability-free, builds are reproducible, or pipelines weren't compromised.
 
-Các control cần đánh giá:
+Controls to assess:
 
-- Signer identity và cấp quyền ký.
-- Private key custody, HSM/managed signer nếu phù hợp.
-- Commit/build/artifact digest, approval và deployment provenance.
-- Chữ ký có được verifier thật sự kiểm tra không?
-- Key/cert được rotate, revoke, retired thế nào?
-- Thời điểm ký và chính sách xác minh signatures lịch sử.
-- Có thể ký artifact trái quy trình bằng cùng một key không?
-- Audit log của signing operation và control với pipeline account.
+- Signer identities and signing authorization.
+- Private key custody, HSM/managed signers where appropriate.
+- Commit/build/artifact digests, approvals, and deployment provenance.
+- Whether verifiers actually check signatures.
+- How keys/certs are rotated, revoked, and retired.
+- Signing timestamps and verification policies for historical signatures.
+- Whether the same key can sign artifacts out-of-process.
+- Audit logs of signing operations and pipeline account controls.
 
-### 22.2. Historical signatures
+### 22.2. Historical Signatures
 
-Với một số hệ thống ký mã/tài liệu, một chữ ký từ quá khứ có thể được xác minh bằng policy liên quan đến **thời điểm ký, trusted timestamp, chain/revocation status và tài liệu đi kèm**. Không mặc định chứng thư ký hết hạn ngày hôm nay làm mọi chữ ký được tạo hợp lệ trước đây tự trở thành vô giá trị.
+For certain code/document signing systems, past signatures may be validated under policies factoring **signing time, trusted timestamps, chain/revocation status at signing, and bundled materials**. Never assume an expired signing cert today automatically invalidates every legitimate historical signature.
 
-Quy tắc xác minh lịch sử phụ thuộc mục đích và chính sách riêng, không nên áp cách kiểm tra thời gian hiện tại của HTTPS server một cách máy móc.
+Historical verification rules depend on specific purposes and policies rather than mechanically applying live HTTPS server clock checks.
 
-### 22.3. Device/client certificates
+### 22.3. Device/Client Certificates
 
-Một thiết bị bị mất hoặc nhân sự nghỉ việc có thể khiến client certificate **cần revoke/rekey hoặc thay quyền trên server**. Certificate còn hiệu lực mật mã không đồng nghĩa người dùng/thiết bị còn được phép truy cập. Phải đồng bộ **identity lifecycle, device registry, certificate inventory và authorization**.
+A lost device or departing employee may require **revoking/rekeying a client certificate or adjusting server permissions**. A cryptographically unexpired certificate does not mean a user/device remains authorized. Synchronize **identity lifecycles, device registries, certificate inventories, and authorization**.
 
-## 23. Security assurance cho certificate management
+## 23. Security Assurance for Certificate Management
 
-### 23.1. Từ certificate inventory tới assurance
+### 23.1. From Certificate Inventory to Assurance
 
-Một tổ chức có thể có danh sách 10.000 certificates, tỷ lệ hết hạn thấp và một service ACME tự gia hạn. Nhưng để chứng minh mục tiêu bảo mật, cần biết:
+An organization may track 10,000 certificates, boast low expiration rates, and run auto-renewing ACME services. Yet proving security objectives requires knowing:
 
-1. Certificate nào thuộc **production và tài sản trọng yếu**?
-2. Những certificate nào **đang thực sự được phục vụ**?
-3. Endpoint và client có **xác minh đúng danh tính, chain và purpose**?
-4. Certificate được cấp bởi **đúng issuer** qua approval và identity proofing phù hợp?
-5. Private keys có **được bảo vệ và quản lý vòng đời**?
-6. Rotation/revocation có được **thực thi** theo phương pháp đã thiết kế?
-7. Clients, proxy, JVM, devices và vendor connections nào chưa có evidence?
-8. Khi có lỗi, finding và risk owner quyết định thế nào?
+1. Which certificates belong to **production and critical assets**?
+2. Which certificates are **actually served live**?
+3. Do endpoints and clients **verify identities, chains, and purposes properly**?
+4. Were certificates issued by **the right issuers** via proper approvals and identity proofing?
+5. Are private keys **protected and lifecycle-managed**?
+6. Are rotation/revocation **executed** as designed?
+7. Which clients, proxies, JVMs, devices, and vendor links lack evidence?
+8. When defects arise, how do findings and risk owners decide?
 
-Inventory là **điểm khởi đầu của scope**, không phải bằng chứng mọi control đạt.
+Inventory is the **starting point of scope**, not proof every control passes.
 
-### 23.2. Control statements ví dụ
+### 23.2. Example Control Statements
 
-| Control ID | Objective | Control statement | Owner |
+| Control ID | Objective | Control Statement | Owner |
 |---|---|---|---|
-| CERT-CTRL-01 | Không có endpoint trọng yếu vô chủ | Tất cả TLS/mTLS services trong scope có certificate, identity, owner và expiry metadata | Platform + service owners |
-| CERT-CTRL-02 | Không cấp certificate sai identity | Issuance tuân theo validated ownership, approved CA/profile và audit | PKI/CA |
-| CERT-CTRL-03 | Bảo vệ key | Private key chỉ tạo/lưu/sử dụng trong cơ chế được phê duyệt và theo least privilege | PKI/Platform |
-| CERT-CTRL-04 | Đúng danh tính peer | TLS client/server kiểm tra trust chain, SAN/purpose và policy không bị disable | App/Platform |
-| CERT-CTRL-05 | Không gián đoạn vì expiry đã biết | Renew/reissue và runtime rollout trong khoảng thời gian theo policy | SRE/Platform |
-| CERT-CTRL-06 | Giảm lạm dụng cert/key cũ | Revocation/rekey/identity retirement được thực hiện và test phù hợp | PKI/Identity |
-| CERT-CTRL-07 | mTLS không vượt quyền nghiệp vụ | Peer identity mapping và authz scope được kiểm soát | App + service owner |
-| CERT-CTRL-08 | Trust anchors được quản trị | Thêm/xóa CA và rollover có approval, test, evidence và rollback | PKI/Security |
-| CERT-CTRL-09 | Giám sát và ứng phó | Certificate health/issuance anomalies, key compromise được phát hiện và xử lý | SecOps/Platform |
-| CERT-CTRL-10 | Phát hành artifact đáng tin | Signer identity, key custody và verification có trace tới build | Release Engineering |
+| CERT-CTRL-01 | No ownerless critical endpoints | All in-scope TLS/mTLS services have certificate, identity, owner, and expiry metadata | Platform + service owners |
+| CERT-CTRL-02 | No wrong-identity issuance | Issuance follows validated ownership, approved CAs/profiles, and audits | PKI/CA |
+| CERT-CTRL-03 | Key protection | Private keys generated/stored/used only in approved mechanisms under least privilege | PKI/Platform |
+| CERT-CTRL-04 | Accurate peer identity | TLS clients/servers enforce trust chains, SAN/purpose, and policy without disables | App/Platform |
+| CERT-CTRL-05 | Zero outages from known expiry | Renew/reissue and runtime rollout occur within policy windows | SRE/Platform |
+| CERT-CTRL-06 | Curb old cert/key abuse | Revocation/rekey/identity retirement executed and tested appropriately | PKI/Identity |
+| CERT-CTRL-07 | mTLS cannot exceed business rights | Peer identity mapping and authz scope are enforced | App + service owners |
+| CERT-CTRL-08 | Governed trust anchors | Adding/removing CAs and rollovers require approval, tests, evidence, and rollback | PKI/Security |
+| CERT-CTRL-09 | Monitoring and response | Cert health/issuance anomalies and key compromises are detected and handled | SecOps/Platform |
+| CERT-CTRL-10 | Trusted artifact release | Signer identity, key custody, and verification trace back to builds | Release Engineering |
 
-Đây là **control IDs nội bộ minh họa**, không phải mã lấy từ một standard bên ngoài.
+These are **illustrative internal control IDs**, not clauses from an external standard.
 
-### 23.3. Design, implementation, operating effectiveness
+### 23.3. Design, Implementation, and Operating Effectiveness
 
-| Lớp | Câu hỏi | Bằng chứng | Không được kết luận thay |
+| Layer | Question | Evidence | Cannot Substitute For |
 |---|---|---|---|
-| **Design** | Policy, CA topology, profile, trust boundary, rotation/revocation plan có đúng risk? | PKI design, threat model, certificate baseline, RACI | Chưa chứng minh runtime đã triển khai |
-| **Implementation** | Certificate/key/chain/trust settings thật có đúng trên endpoint/client? | Runtime probes, config/keystore inspection, validation tests | Một snapshot không chứng minh hoạt động cả kỳ |
-| **Operating** | Issuance, renewal, reload, monitoring, revocation và incident control hoạt động ổn định trong kỳ? | Job histories, rotation records, access reviews, alert tests, incident/retest | Không tự bao phủ những endpoints chưa inventoried |
+| **Design** | Do policies, CA topology, profiles, trust boundaries, and rotation/revocation plans match risks? | PKI design, threat model, cert baseline, RACI | Does not prove runtime deployment |
+| **Implementation** | Are live cert/key/chain/trust settings accurate on endpoints/clients? | Runtime probes, config/keystore inspection, validation tests | One snapshot does not prove full-period operation |
+| **Operating** | Did issuance, renewal, reload, monitoring, revocation, and incident controls run reliably over the period? | Job histories, rotation records, access reviews, alert tests, incident/retest | Does not cover uninventoried endpoints |
 
-Một policy “mọi certificate sẽ tự gia hạn trước expiry” chỉ mô tả **kỳ vọng**. Bằng chứng operating effectiveness phải cho thấy cơ chế **đã hoạt động**, hoặc chí ít có test health/negative cases đủ cơ sở cho claim được nêu.
+A policy stating "all certificates auto-renew prior to expiry" states only an **expectation**. Operating effectiveness evidence must show the mechanism **actually worked**, or at least provide health/negative test evidence supporting the stated claim.
 
-## 24. Claim–Argument–Evidence (CAE) cho certificate assurance
+## 24. Claim–Argument–Evidence (CAE) for Certificate Assurance
 
-### 24.1. Claim mẫu cho API production
+### 24.1. Sample Claim for a Production API
 
-> Trong phạm vi các endpoint HTTPS production của nền tảng học được liệt kê và kỳ đánh giá xác định, server certificates được cấp cho đúng danh tính và mục đích, đang được triển khai với chain/trust phù hợp, được giám sát và gia hạn theo chính sách; các sai lệch và phần chưa đủ bằng chứng được báo riêng.
+> Within the scope of listed production HTTPS endpoints of the learning platform and the defined assessment period, server certificates are issued to verified identities and purposes, deployed with appropriate chains/trust, monitored, and renewed per policy; deviations and evidence gaps are reported separately.
 
 ### 24.2. Argument
 
-1. Có một endpoint inventory đầy đủ dựa trên service registry và discovery đã được đối chiếu.
-2. Certificate identity/SAN/issuer/profile gắn với owner và danh tính được phê duyệt.
-3. Private keys được bảo vệ theo key custody baseline; có audit khi thao tác nhạy cảm.
-4. Runtime endpoint phục vụ certificate/chain đúng; clients trọng yếu xác minh đúng.
-5. Renewal/reissue tự động hoặc quy trình thủ công có alerts, owners và runbooks.
-6. Sau rollout, old certificates/trust thay đổi được kiểm soát.
-7. Khi compromise/revocation xảy ra, có test và khả năng phản ứng phù hợp.
-8. Assessor đánh giá evidence, không dùng approval thay technical validation.
+1. A complete endpoint inventory exists, reconciled across service registries and discovery.
+2. Certificate identities/SANs/issuers/profiles tie to approved owners and identities.
+3. Private keys are protected under key custody baselines with audits for sensitive actions.
+4. Runtime endpoints serve accurate certificates/chains; key clients verify properly.
+5. Automated renewal/reissuance or manual workflows have alerts, owners, and runbooks.
+6. Post-rollout, old certificates/trust changes are controlled.
+7. When compromise/revocation occurs, tests and response capabilities exist.
+8. Assessors inspect evidence rather than substituting approvals for technical validation.
 
 ### 24.3. Evidence
 
-- Service/domain/endpoint inventory và owners.
-- CA issuance log, serial/fingerprint, identity validation/approval.
-- Certificate profile, key custody/access review, secret references đã che nhạy cảm.
+- Service/domain/endpoint inventories and owners.
+- CA issuance logs, serials/fingerprints, identity validation/approvals.
+- Certificate profiles, key custody/access reviews, sanitized secret references.
 - TLS client/server runtime probes, SAN/chain/purpose validation results.
-- Keystore/trust-store versions và deployment mapping.
-- CI/CD/config changes, reload/renew job logs và alerts.
-- CA rollover, revocation/rekey test reports và incident records.
-- Exception/finding/remediation/retest history.
-- Assessment report ghi **scope, period, clients, limitations và reviewer**.
+- Keystore/trust-store versions and deployment mappings.
+- CI/CD/config changes, reload/renewal job logs, and alerts.
+- CA rollover, revocation/rekey test reports, and incident records.
+- Exception/finding/remediation/retest histories.
+- Assessment report specifying **scope, period, clients, limitations, and reviewer**.
 
-### 24.4. Phạm vi kết luận phải chính xác
+### 24.4. Scope of Conclusions Must Be Exact
 
-Nếu mới kiểm tra public ingress nhưng chưa kiểm tra database mTLS, không được viết “tất cả kết nối được xác thực bằng chứng thư hợp lệ”. Nếu CA manager cho thấy issued cert mới nhưng endpoint runtime vẫn chưa được probe, chưa đủ evidence cho claim **loaded/served**. Nếu không có log để kiểm tra renew trong cả kỳ, cần ghi giới hạn **operating evidence**, không suy từ một certificate hiện đang hợp lệ rằng automation đã ổn định suốt kỳ.
+If public ingress was checked yet database mTLS wasn't, never write "all connections are authenticated with valid certificates." If the CA manager shows a newly issued cert yet runtime endpoints remain unprobed, evidence does not support **loaded/served**. If renewal logs are missing for the full period, record an **operating evidence limitation** rather than extrapolating steady automation from one currently valid cert.
 
-Một claim đúng phạm vi và có ghi ngoại lệ đáng tin hơn tuyên bố “certificate compliant 100%” không giải thích nguồn hay phương pháp.
+A properly scoped claim noting exceptions is far more credible than an unsubstantiated "100% certificate compliant" assertion.
 
-## 25. Evidence standard cho certificate management
+## 25. Evidence Standard for Certificate Management
 
-### 25.1. Evidence phải chứng minh đúng claim
+### 25.1. Evidence Must Prove the Right Claim
 
-| Thuộc tính | Câu hỏi cần đối chiếu | Ví dụ evidence chưa đủ |
+| Attribute | Question to Reconcile | Example Insufficient Evidence |
 |---|---|---|
-| **Relevance** | Artifact chứng minh issuance, key custody, trust validation hay runtime expiry? | Bản PDF chính sách để khẳng định certificate đang loaded |
-| **Scope** | Những endpoints, ports, regions, pods, JVMs, client groups nào đã kiểm tra? | Chỉ test một public domain, bỏ internal mTLS |
-| **Completeness** | Inventory có public/private CA, mesh, clients, devices, signing keys? | CA export chỉ từ một issuer |
-| **Freshness/period** | Bằng chứng đúng thời điểm/phiên bản và kỳ kết luận? | Screenshot certificate cũ trước deployment |
-| **Provenance** | Tool, nguồn, người thu thập, hostname/SNI, timestamp, config có rõ? | File certificate không biết lấy từ endpoint nào |
-| **Integrity** | Có thể phát hiện thay đổi nội dung, đối chiếu bản gốc? | Bản đã chỉnh sửa metadata không còn audit history |
-| **Reliability** | Probe có thực hiện đúng chain/name/purpose và xử lý lỗi không? | Tool chỉ so Not After, không verify trust |
-| **Representativeness** | Sample bao phủ nhóm clients và CA/algorithms quan trọng? | Test một JVM mới, bỏ client cũ đang dùng |
-| **Repeatability** | Người khác có thể lặp cách thu và so expected/actual? | “SRE kiểm tra thấy ổn” thiếu phương pháp |
-| **Confidentiality** | Evidence có làm lộ private key, password, secrets hoặc kiến trúc nhạy cảm? | Đính kèm cả PKCS#12 và password trong ticket |
+| **Relevance** | Does the artifact prove issuance, key custody, trust validation, or runtime expiry? | Policy PDF cited to prove a cert is loaded live |
+| **Scope** | Which endpoints, ports, regions, pods, JVMs, client groups were tested? | Testing one public domain while skipping internal mTLS |
+| **Completeness** | Does inventory span public/private CAs, meshes, clients, devices, signing keys? | CA export from only one issuer |
+| **Freshness/period** | Does evidence match current release/time and assessment period? | Old certificate screenshot prior to deploy |
+| **Provenance** | Are tool, source, collector, hostname/SNI, timestamp, and config clear? | Certificate file with unknown endpoint origin |
+| **Integrity** | Can content tampering be detected and traced to originals? | Edited metadata lacking audit history |
+| **Reliability** | Did probes verify chain/name/purpose and error handling accurately? | Tool checking only `Not After` without trust checks |
+| **Representativeness** | Do samples span critical client groups and CAs/algorithms? | Testing one new JVM while skipping legacy clients in use |
+| **Repeatability** | Can peers reproduce collection and compare expected/actual? | "SRE checked and looks fine" without methodology |
+| **Confidentiality** | Does evidence leak private keys, passwords, secrets, or sensitive internals? | Attaching PKCS#12 plus password in a ticket |
 
-### 25.2. Evidence metadata tối thiểu
+### 25.2. Minimum Evidence Metadata
 
-Một record cần ghi:
+Each record should capture:
 
 1. **Evidence ID, claim/control/risk IDs**.
-2. **Service, hostname, port, environment, region/pod/client** thuộc phạm vi.
-3. **Certificate identity:** issuer, serial, fingerprint, SAN, EKU và validity metadata, không lưu key.
+2. **Service, hostname, port, environment, region/pod/client** in scope.
+3. **Certificate identity:** issuer, serial, fingerprint, SAN, EKU, and validity metadata—never keys.
 4. **Trust source:** CA/profile/trust anchor version.
-5. **Kỳ và thời điểm:** event time, collection time, timezone, assessment period.
-6. **Method/tool:** command/script, client/JDK/proxy version và expected behavior.
+5. **Period and timestamps:** event time, collection time, timezone, assessment period.
+6. **Method/tool:** command/script, client/JDK/proxy versions, expected behavior.
 7. **Certificate deployment mapping:** secret version, config, commit, build, release.
-8. **Expected và actual:** chain/name/purpose/expiry/revoke/handshake behavior.
-9. **Owner và reviewer:** ai tạo evidence, ai kiểm tra và quyết định.
-10. **Exclusions/limitations:** endpoints hoặc client populations chưa đánh giá.
-11. **Linked findings/retest:** tình trạng lệch, remediation và kết luận lại.
-12. **Data handling:** mức nhạy cảm, nơi lưu và retention của hồ sơ.
+8. **Expected and actual:** chain/name/purpose/expiry/revocation/handshake behavior.
+9. **Owner and reviewer:** who produced evidence, who reviewed and decided.
+10. **Exclusions/limitations:** unassessed endpoints or client populations.
+11. **Linked findings/retest:** deviations, remediation, and re-verification.
+12. **Data handling:** sensitivity level, storage location, and record retention.
 
-### 25.3. Mẫu certificate assurance record YAML
+### 25.3. Sample Certificate Assurance Record YAML
 
-Mẫu chỉ chứa **giá trị giả định để học**, không phải kết quả kiểm chứng production.
+This sample contains **hypothetical educational values**, not live production test results.
 
 ~~~yaml
 evidence_id: EVD-CERT-LEARNING-API-001
@@ -946,70 +946,70 @@ triggers:
   - "Key exposure, misissuance or TLS incident"
 ~~~
 
-Không được điền sẵn status “Pass” khi chưa kiểm tra. Chỉ vì certificate trong YAML có SAN đúng không có nghĩa endpoint đang phục vụ nó.
+Never pre-populate status as "Pass" before verification. Having the right SAN inside YAML does not prove the endpoint serves it.
 
-### 25.4. Không thu private key như bằng chứng audit
+### 25.4. Do Not Collect Private Keys as Audit Evidence
 
-Assessor không nên yêu cầu đội kỹ thuật gửi private key/keystore password để “kiểm tra đúng key”. Có thể kiểm tra **certificate/key public correspondence bằng cơ chế phù hợp, cấu hình, key reference, access controls và test handshake** mà không lấy bản sao private key. Với HSM non-exportable, cần chọn kỹ thuật chứng minh quyền kiểm soát key qua operation/test và audit được phê duyệt.
+Assessors must not ask engineering teams to send private keys/keystore passwords to "verify matching keys." Verify **public certificate/key correspondence via suitable mechanisms, configs, key references, access controls, and test handshakes** without copying private keys. For non-exportable HSM keys, prove key control via authorized operations/tests and audits.
 
-## 26. Test matrix cho certificate assurance
+## 26. Test Matrix for Certificate Assurance
 
-| Test ID | Risk/control | Kiểm tra | Kỳ vọng |
+| Test ID | Risk / Control | Check | Expected |
 |---|---|---|---|
-| CERT-T01 | Certificate inventory | Đối chiếu service registry, endpoints và CA records | Mọi endpoint trọng yếu có owner/cert record hoặc gap |
-| CERT-T02 | Runtime expiry | Kiểm tra cert thực ở host/SNI/port | Not Before/Not After đúng và chưa hết hạn theo policy |
-| CERT-T03 | SAN/hostname | Kết nối với tên đúng và tên không phù hợp trong môi trường test | Đúng được tin, sai tên bị từ chối |
-| CERT-T04 | Chain/trust anchor | Xác minh chain tới trust store đã duyệt | Không chấp nhận CA không được tin |
-| CERT-T05 | Key usage/EKU | Đối chiếu certificate profile với server/client role | Không dùng cert sai purpose |
-| CERT-T06 | Issuance authorization | Request SAN ngoài phạm vi đã duyệt | CA/issuer từ chối và audit |
-| CERT-T07 | Key custody | Review quyền secret/HSM/keystore | Chỉ identities có thẩm quyền được dùng key |
-| CERT-T08 | Renewal/reload | Diễn tập gia hạn và rollout | Endpoint thật dùng cert mới; clients thành công |
-| CERT-T09 | Revocation behavior | Simulate cert revoked trong phạm vi test được phép | Client phản ứng theo chính sách cụ thể |
-| CERT-T10 | mTLS missing cert | Gọi endpoint bắt buộc mTLS không có client cert | Từ chối ở TLS boundary |
-| CERT-T11 | mTLS unauthorized identity | Dùng cert hợp lệ nhưng service ngoài quyền | Không vượt authorization |
-| CERT-T12 | Session/connection lifetime | Kiểm tra kết nối lâu, cert thay giữa chừng | Hành vi phù hợp thiết kế reconnect/rotation |
-| CERT-T13 | Trust-store change | Thử thay anchor theo approval/rollout | Trust đúng và wrong-CA test fail |
-| CERT-T14 | CA rollover | Phân phối bundle mới, chuyển leaf chain | Client groups được hỗ trợ tiếp tục hợp lệ |
-| CERT-T15 | Expiry alert | Synthetic near-expiry event và lỗi renewal | Alert tới owner, ticket/escalation hoạt động |
-| CERT-T16 | Compromise response | Tabletop key leak/misissuance | Owner, rotate/revoke/retest được xác định và diễn tập |
-| CERT-T17 | Code signing | Verify artifact signature và identity | Artifact trái signer policy không được chấp nhận |
-| CERT-T18 | Device/service retirement | Retire identity/certificate | Quyền cũ mất hiệu lực theo policy |
-| CERT-T19 | Private PKI audit | Review CA permissions, log, profile, key controls | Không có cấp phát sai/ngoài policy chưa xử lý |
-| CERT-T20 | Legacy endpoint | Discovery scan đối chiếu owner/renewal | Endpoint chưa quản lý được tạo finding hoặc đưa scope rõ |
-| CERT-T21 | Clock skew | Kiểm tra ranh giới validity trong test | Validation không bỏ qua hạn hoặc thời điểm |
-| CERT-T22 | Runtime drift | So CA-issued cert với ingress/JVM/pod đang dùng | Mismatch được phát hiện, không báo pass giả |
-| CERT-T23 | Monitoring health | Cố ý làm probe thất bại trong test | Monitoring báo mất quan sát, không báo 0 lỗi |
-| CERT-T24 | Certificate/key misbinding | Nạp cert và key không khớp trong môi trường test | Deploy/handshake thất bại, có cảnh báo |
-| CERT-T25 | Certificate purpose/identity | Client đúng CA nhưng khác endpoint identity | Hostname/peer mapping bị từ chối |
+| CERT-T01 | Certificate inventory | Reconcile service registry, endpoints, and CA records | All critical endpoints have owner/cert records or logged gaps |
+| CERT-T02 | Runtime expiry | Inspect live cert on host/SNI/port | Valid Not Before/Not After per policy |
+| CERT-T03 | SAN/hostname | Connect with valid and mismatched names in test env | Valid trusted; wrong name rejected |
+| CERT-T04 | Chain/trust anchor | Verify chain to approved trust store | Untrusted CAs rejected |
+| CERT-T05 | Key usage/EKU | Compare cert profile against server/client role | Wrong-purpose certs rejected |
+| CERT-T06 | Issuance authorization | Request out-of-scope SAN | CA/issuer denies and audits |
+| CERT-T07 | Key custody | Review secret/HSM/keystore permissions | Only authorized identities can use keys |
+| CERT-T08 | Renewal/reload | Rehearse renewal and rollout | Live endpoint serves new cert; clients succeed |
+| CERT-T09 | Revocation behavior | Simulate revoked cert in authorized test scope | Clients react per specific policy |
+| CERT-T10 | mTLS missing cert | Call mTLS-required endpoint without client cert | Denied at TLS boundary |
+| CERT-T11 | mTLS unauthorized identity | Valid cert belonging to out-of-scope service | Does not bypass authorization |
+| CERT-T12 | Session/connection lifetime | Test long-lived connections across cert rotation | Behavior matches reconnect/rotation design |
+| CERT-T13 | Trust-store change | Modify anchor per approval/rollout | Proper trust passes; wrong-CA test fails |
+| CERT-T14 | CA rollover | Distribute new bundle, transition leaf chains | Supported client groups remain valid |
+| CERT-T15 | Expiry alert | Synthetic near-expiry event and renewal error | Alerts reach owners; ticketing/escalation works |
+| CERT-T16 | Compromise response | Tabletop key leak/misissuance | Owners, rotate/revoke/retest defined and rehearsed |
+| CERT-T17 | Code signing | Verify artifact signature and identity | Non-compliant signer artifacts rejected |
+| CERT-T18 | Device/service retirement | Retire identity/certificate | Legacy access terminated per policy |
+| CERT-T19 | Private PKI audit | Review CA permissions, logs, profiles, key controls | Zero unaddressed out-of-policy issuances |
+| CERT-T20 | Legacy endpoint | Discovery scan vs. owners/renewal | Unmanaged endpoints yield findings or clear scoping |
+| CERT-T21 | Clock skew | Test validity boundaries | Validation honors expiry and timestamps |
+| CERT-T22 | Runtime drift | Compare CA-issued cert to live ingress/JVM/pod | Mismatches caught; no false pass |
+| CERT-T23 | Monitoring health | Intentionally fail probe in test | Monitoring alerts loss of visibility instead of 0 errors |
+| CERT-T24 | Certificate/key misbinding | Load mismatched cert and key in test env | Deploy/handshake fails with alert |
+| CERT-T25 | Certificate purpose/identity | Client from valid CA but different endpoint identity | Hostname/peer mapping rejected |
 
-### 26.1. Positive và negative testing
+### 26.1. Positive and Negative Testing
 
-**Positive tests** kiểm tra clients hợp lệ kết nối được đúng endpoint với chính sách cần thiết; chúng bảo vệ availability và đúng chức năng.
+**Positive tests** verify valid clients connect to intended endpoints under required policies, protecting availability and correctness.
 
-**Negative tests** cố gắng dùng chain không đáng tin, sai hostname, sai purpose, expired/revoked certificate, không có client cert, hoặc cert hợp lệ nhưng **không có application authorization**. Chỉ khi kết hợp hai chiều mới có cơ sở rằng policy không quá chặt gây outage hoặc quá rộng gây chấp nhận giả.
+**Negative tests** attempt untrusted chains, wrong hostnames, wrong purposes, expired/revoked certs, missing client certs, or valid certs **lacking application authorization**. Only combining both sides proves policies are neither too strict (causing outages) nor too permissive (allowing spoofed acceptance).
 
-### 26.2. Kiểm tra fail mode
+### 26.2. Testing Fail Modes
 
-Mô hình bảo đảm cần hỏi:
+Assurance models must ask:
 
-- Certificate hết hạn hoặc sai danh tính có bị **từ chối**?
-- Nếu CA/status server unreachable, client làm gì?
-- Khi trust store thiếu intermediate/root, client có fallback không đúng không?
-- Khi renewal job thất bại, có cảnh báo trước thời hạn có thể khắc phục không?
-- Khi trust new CA chưa được rollout, có rollback an toàn không?
-- Khi client cert hợp lệ nhưng role/service bị revoke, ứng dụng có **deny** không?
+- Are expired or wrong-identity certificates **rejected**?
+- If the CA/status responder is unreachable, what does the client do?
+- When a trust store misses an intermediate/root, does the client improperly fall back?
+- When a renewal job fails, do alerts fire early enough to fix?
+- When new CA trust isn't rolled out yet, is there a safe rollback?
+- When a client cert is valid yet its role/service is revoked, does the app **deny**?
 
-Test trong môi trường kiểm soát và được phép; không phá kết nối production của người dùng thật chỉ để diễn tập.
+Test inside controlled, authorized environments; never break real user production connections merely for drills.
 
-### 26.3. Sampling và coverage
+### 26.3. Sampling and Coverage
 
-Không có tỷ lệ cố định đủ cho mọi PKI. Với nhiều endpoints, có thể kết hợp **continuous runtime probes**, sampling cấu hình các nhóm tương đương, test canary và kiểm tra chuyên sâu trên services critical. Tuy nhiên không được suy rộng từ một load balancer đã test sang các JVM, native agents hoặc services khác nếu trust settings/versions không tương đương.
+No fixed percentage fits every PKI. Across numerous endpoints, combine **continuous runtime probes**, config sampling across equivalent groups, canary testing, and deep checks on critical services. Never generalize from one tested load balancer to separate JVMs, native agents, or services if trust settings/versions differ.
 
-## 27. Công cụ và lệnh kiểm tra certificate
+## 27. Tools and Commands for Certificate Inspection
 
-Các ví dụ dưới dùng **tên miền giả định, file giả định**. Chúng nhằm hỗ trợ inspection trong môi trường bạn sở hữu hoặc được phép kiểm tra, **không phải yêu cầu chạy thực tế trên hệ thống của người học**.
+The examples below use **hypothetical domains and files**. They aid inspection in environments you own or are authorized to test, **not as mandatory live commands against student systems**.
 
-### 27.1. Đọc certificate public từ file bằng OpenSSL
+### 27.1. Reading a Public Certificate File with OpenSSL
 
 ~~~bash
 openssl x509 -in server.crt -noout -subject -issuer -serial -dates
@@ -1019,24 +1019,24 @@ openssl x509 -in server.crt -noout -ext keyUsage
 openssl x509 -in server.crt -noout -ext extendedKeyUsage
 ~~~
 
-Các tùy chọn phụ thuộc phiên bản OpenSSL và nội dung extension. Khi extension không tồn tại hoặc không in được, cần xem profile hoặc dùng công cụ phù hợp, không tự coi đó là lỗi ở mọi use case.
+Options depend on OpenSSL versions and present extensions. If an extension is absent or unprinted, review the profile or use appropriate tools rather than assuming an error across every use case.
 
-**Điều chứng minh được:** certificate bytes trong file có những trường nhất định. **Chưa chứng minh:** certificate đó đang được load ở production, private key được bảo vệ hoặc client thực tin chain.
+**What this proves:** certificate bytes in the file hold specific fields. **What remains unproven:** whether production loads that certificate, private keys are protected, or clients trust the chain.
 
-### 27.2. Kiểm tra thời điểm hết hạn
+### 27.2. Checking Expiration Window
 
 ~~~bash
-# 2,592,000 giây tương đương 30 ngày minh họa.
-# Exit code cho biết certificate còn hiệu lực sau khoảng này hay không.
+# 2,592,000 seconds equals an illustrative 30 days.
+# Exit code indicates whether the certificate remains valid after this window.
 openssl x509 -in server.crt -noout -checkend 2592000
 ~~~
 
-Đây là **phép kiểm tra validity theo thời điểm**, không kiểm tra SAN, chain, usage, revocation hoặc endpoint đang sử dụng cert đó. Khoảng 30 ngày chỉ là **tham số ví dụ**, phải chọn threshold theo policy và khả năng khắc phục.
+This is a **point-in-time validity check**; it ignores SAN, chains, usage, revocation, or endpoints serving the cert. Thirty days is an **illustrative parameter**; set thresholds per policy and remediation lead times.
 
-### 27.3. Xem certificate thực đang được phục vụ
+### 27.3. Inspecting the Live Served Certificate
 
 ~~~bash
-# Thay hostname bằng endpoint thật thuộc phạm vi được phép kiểm tra.
+# Replace hostname with a real endpoint within authorized test scope.
 openssl s_client \
   -connect api.learning.example:443 \
   -servername api.learning.example \
@@ -1045,9 +1045,9 @@ openssl s_client \
   -showcerts
 ~~~
 
-Cần đối chiếu chain, served leaf, issuer, fingerprint và tên; kiểm tra trust theo store thật của client đang xét. Kết quả từ một máy chạy OpenSSL **không bảo đảm mọi browser/JVM/embedded client** có cùng trust behavior, và một handshake thành công không chứng minh application authorization.
+Reconcile chain, served leaf, issuer, fingerprint, and name; check trust against the target client's actual store. Results from one host running OpenSSL **do not guarantee every browser/JVM/embedded client** behaves identically, and a successful handshake does not prove application authorization.
 
-### 27.4. Kiểm tra path validation bằng CA bundle được phê duyệt
+### 27.4. Checking Path Validation Against an Approved CA Bundle
 
 ~~~bash
 openssl verify \
@@ -1056,26 +1056,26 @@ openssl verify \
   server.crt
 ~~~
 
-Kết quả verify với bộ root/intermediate đã cho hỗ trợ claim **chain trust trong điều kiện tool sử dụng**. Không dùng như bằng chứng tự động cho hostname, revocation, full TLS handshake hoặc runtime endpoint. Tùy policy có thể cần các tùy chọn purpose/hostname và kiểm thử riêng.
+Verification against given root/intermediates supports **chain trust under the tool's conditions**. Do not treat it as automatic proof of hostname, revocation, full TLS handshake, or runtime endpoints. Purpose/hostname flags and separate checks may be required per policy.
 
-### 27.5. Kiểm tra certificate/keystore bằng keytool
+### 27.5. Inspecting Certificates/Keystores with keytool
 
 ~~~bash
-# Đọc certificate public.
+# Print public certificate.
 keytool -printcert -file server.crt -v
 
-# Xem entries trong PKCS#12 keystore do bạn có quyền quản lý.
-# Công cụ có thể nhắc nhập mật khẩu tương tác.
+# List entries inside a PKCS#12 keystore you are authorized to manage.
+# The tool may prompt interactively for a password.
 keytool -list -v \
   -storetype PKCS12 \
   -keystore service-identity.p12
 ~~~
 
-**Không thêm password thật vào command line, source code hoặc file log** để chạy ví dụ. Output có thể lộ metadata service, alias, path, thông tin organization; giới hạn nơi lưu báo cáo. Keytool listing không thay chứng minh runtime đang dùng đúng entry.
+**Never pass real passwords on command lines, in source code, or in log files** to run examples. Output can expose service metadata, aliases, paths, and organization details; restrict where reports are stored. Keytool listings do not prove runtime uses the matching entry.
 
-### 27.6. Java HTTPS client: ưu tiên validation mặc định
+### 27.6. Java HTTPS Client: Prefer Default Validation
 
-Ví dụ Java tiêu chuẩn minh họa dùng TLS client behavior mặc định, **không cài TrustManager chấp nhận mọi certificate**:
+Standard Java example demonstrating default TLS client behavior **without installing an accept-all TrustManager**:
 
 ~~~java
 import java.net.URI;
@@ -1095,9 +1095,9 @@ public final class LearningApiHealthCheck {
                 .GET()
                 .build();
 
-        // TLS certificate, chain và endpoint identity được
-        // xử lý bởi HTTPS implementation và cấu hình trust.
-        // Không thay bằng trust-all hoặc vô hiệu hostname check.
+        // TLS certificate, chain, and endpoint identity are
+        // handled by HTTPS implementation and trust configuration.
+        // Do not replace with trust-all or disable hostname checks.
         HttpResponse<String> response = client.send(
                 request,
                 HttpResponse.BodyHandlers.ofString());
@@ -1107,9 +1107,9 @@ public final class LearningApiHealthCheck {
 }
 ~~~
 
-Đây là ví dụ **một HTTPS request**, chưa đầy đủ xử lý timeout, observability, application authorization hoặc business logic. Chính sách trust của chương trình phụ thuộc JDK, trust configuration và môi trường. Test runtime cần xác định cụ thể **JVM và endpoint version**.
+This illustrates **a single HTTPS request**, omitting full timeout handling, observability, application authorization, and business logic. Trust behavior depends on JDK, trust configuration, and environment. Runtime testing must cite exact **JVM and endpoint versions**.
 
-### 27.7. Code parsing X.509 không phải path validation
+### 27.7. Parsing X.509 in Code Is Not Path Validation
 
 ~~~java
 import java.io.InputStream;
@@ -1140,31 +1140,31 @@ public final class CertificateMetadata {
 }
 ~~~
 
-**Cảnh báo:** CertificateFactory **chỉ parse certificate** ở ví dụ này; nó không thiết lập trust anchor, không chạy PKIX path validation, không kiểm tra hostname hoặc revocation. Không dùng output này để đánh dấu endpoint “trusted”.
+**Warning:** `CertificateFactory` **only parses certificates** here; it sets no trust anchor, executes no PKIX path validation, and checks neither hostnames nor revocation. Never use this output to mark an endpoint "trusted."
 
-## 28. Case study: certificate lifecycle cho nền tảng học Java
+## 28. Case Study: Certificate Lifecycle for a Java Learning Platform
 
-### 28.1. Bối cảnh
+### 28.1. Context
 
-Nền tảng học gồm:
+The learning platform comprises:
 
-- Public API HTTPS cho web và mobile.
-- Java Learning API chạy sau ingress/load balancer.
-- Java Report Worker xử lý job export.
-- PostgreSQL/managed database có TLS.
-- Một internal certificate issuer cung cấp workload identities.
-- Partner analytics được gọi qua HTTPS.
-- CI/CD ký release artifacts.
-- Cloud secret manager và certificate automation.
+- Public HTTPS API for web and mobile.
+- Java Learning API running behind an ingress/load balancer.
+- Java Report Worker handling export jobs.
+- PostgreSQL/managed database with TLS.
+- An internal certificate issuer provisioning workload identities.
+- Partner analytics called over HTTPS.
+- CI/CD signing release artifacts.
+- Cloud secret manager and certificate automation.
 
-Lãnh đạo hỏi: **“Làm sao chứng minh các kết nối và danh tính được quản lý bằng chứng thư đúng chính sách, không bị hết hạn bất ngờ, và một key bị lộ có thể xử lý được?”**
+Leadership asks: **"How do we prove connections and identities are governed by policy-compliant certificates, won't expire unexpectedly, and a leaked key can be handled?"**
 
-### 28.2. Data flow và trust boundaries
+### 28.2. Data Flow and Trust Boundaries
 
 ~~~mermaid
 flowchart LR
     B["Browser / Mobile"] -->|"HTTPS server TLS"| I["Public Ingress"]
-    I -->|"Internal TLS theo design"| A["Java Learning API"]
+    I -->|"Internal TLS by design"| A["Java Learning API"]
     A -->|"mTLS workload identity"| W["Export Worker"]
     A -->|"TLS"| D[("Database")]
     W -->|"Private storage / TLS"| O[("Export Objects")]
@@ -1177,473 +1177,468 @@ flowchart LR
     M --> W
 ~~~
 
-Sơ đồ là **một phương án kiến trúc minh họa**. Trong thực tế TLS có thể terminate ở nơi khác; phải xác minh runtime thay vì suy đoán từ sơ đồ.
+This diagram is an **illustrative architectural pattern**. In reality TLS might terminate elsewhere; verify runtime state rather than guessing from diagrams.
 
-### 28.3. Risk scenarios ưu tiên
+### 28.3. Priority Risk Scenarios
 
-| Risk | Đường gây hại | Impact |
+| Risk | Threat Path | Impact |
 |---|---|---|
-| R-1: Public certificate expires | Ingress vẫn phục vụ leaf cũ dù CA renew | Web/mobile không kết nối được |
-| R-2: Wrong SAN/chain | Java/mobile clients không tin endpoint mới | Outage hoặc nhóm kỹ thuật có xu hướng bỏ validation |
-| R-3: Worker identity compromised | Private key mTLS bị lộ hoặc dùng chung | Service giả mạo worker, tăng rủi ro dữ liệu |
-| R-4: mTLS mapped too broadly | Cert của một service hợp lệ gọi export ngoài scope | Truy cập dữ liệu ngoài quyền |
-| R-5: Trust store drift | Java service thêm CA không được duyệt | Chấp nhận peer ngoài nguồn tin cậy |
-| R-6: CA rollover fails | JVM cũ chưa có root mới | Internal service outage |
-| R-7: Monitoring blind spot | Chỉ theo dõi CA dashboard, bỏ runtime | Không phát hiện cert vẫn hết hạn |
-| R-8: Vendor changed chain | External HTTPS dependency thay certificate/issuer | Kết nối fail hoặc bị xử lý không an toàn |
-| R-9: Signing key misuse | Pipeline hoặc signer account bị chiếm | Artifact có chữ ký nhưng không được phép phát hành |
+| R-1: Public certificate expires | Ingress keeps serving old leaf despite CA renewal | Web/mobile cannot connect |
+| R-2: Wrong SAN/chain | Java/mobile clients reject new endpoint | Outage or teams tempted to turn off validation |
+| R-3: Worker identity compromised | mTLS private key leaked or shared | Spoofed worker service, heightened data risk |
+| R-4: mTLS mapped too broadly | Valid service cert calls out-of-scope export | Unauthorized data access |
+| R-5: Trust store drift | Java service adds unapproved CA | Accepts peers outside trusted sources |
+| R-6: CA rollover fails | Old JVMs lack new root | Internal service outage |
+| R-7: Monitoring blind spot | Tracks only CA dashboard, ignores runtime | Fails to catch expired live certs |
+| R-8: Vendor changed chain | External HTTPS dependency swaps cert/issuer | Connection breaks or handled insecurely |
+| R-9: Signing key misuse | Pipeline or signer account compromised | Unauthorized artifacts carry valid signatures |
 
-### 28.4. Xây control map
+### 28.4. Building the Control Map
 
-| Control | Technical implementation | Evidence/test |
+| Control | Technical Implementation | Evidence / Tests |
 |---|---|---|
-| Certificate inventory | Service registry, CA, cloud, mesh discovery | Inventory reconciliation, owner and criticality |
+| Certificate inventory | Service registry, CA, cloud, mesh discovery | Inventory reconciliation, owners, and criticality |
 | Public TLS identity | Approved SAN/issuer/profile, ingress rollout | Runtime SNI/name/chain tests |
 | Internal mTLS identity | Issuer namespace constraints, service mapping | Peer cert and unauthorized identity tests |
 | Key custody | Secret/HSM/IAM policies, workload binding | Permissions review, key-handling tests |
-| Rotation | ACME/issuer controller, reload mechanism | Job history, fingerprint diff, client test |
-| Client trust | JVM/proxy truststore approval and rollout | Config version, wrong-CA/hostname tests |
+| Rotation | ACME/issuer controller, reload mechanism | Job history, fingerprint diffs, client tests |
+| Client trust | JVM/proxy truststore approval and rollout | Config versions, wrong-CA/hostname tests |
 | Authorization | Report-worker API permissions, tenant checks | Negative export tests, job/file side effects |
-| Incident | Key compromise runbook and responders | Tabletop exercise, issue/revoke/retest record |
-| Code signing | Signing service policy and release verification | Signed artifact, build provenance, verifier output |
+| Incident | Key compromise runbook and responders | Tabletop exercise, issue/revoke/retest records |
+| Code signing | Signing service policy and release verification | Signed artifacts, build provenance, verifier output |
 
-### 28.5. Chuỗi hoạt động renewal
+### 28.5. Renewal Workflow Sequence
 
-Giả sử public ingress certificate được xác định là sắp hết hạn:
+Suppose the public ingress certificate is flagged near expiry:
 
-1. Monitoring phát hiện theo **certificate thực được served**; ticket gắn service owner.
-2. Renewal controller kiểm tra quyền domain và lấy certificate mới.
-3. Certificate/key/chain được phân phối vào secret hoặc managed certificate resource đúng.
-4. Ingress được rollout/reload; kiểm tra từng region/instance.
-5. Probe TLS với SNI và expected hostname, ghi fingerprint/serial.
-6. Browser/mobile và Java clients đại diện kết nối thành công.
-7. Kiểm tra lỗi handshake và dữ liệu availability theo thời gian rollout.
-8. Loại secret/cert cũ theo policy, revoke khi cần.
-9. Đối chiếu CA issuance record với runtime và inventory.
-10. Reviewer xác nhận evidence, không chỉ nhìn ticket Renewed.
+1. Monitoring detects based on **actual served certificate**; ticket routes to service owner.
+2. Renewal controller verifies domain entitlement and obtains a new certificate.
+3. Certificate/key/chain are staged into the proper secret or managed certificate resource.
+4. Ingress rolls out/reloads; each region/instance is checked.
+5. TLS probe verifies SNI and expected hostname, logging fingerprint/serial.
+6. Representative browser/mobile and Java clients connect successfully.
+7. Handshake errors and availability metrics are monitored during rollout.
+8. Old secrets/certs are retired per policy and revoked if needed.
+9. CA issuance records reconcile against runtime and inventory.
+10. Reviewers confirm evidence rather than trusting only a "Renewed" ticket.
 
-**Assurance conclusion hợp lệ:** các endpoints/clients được kiểm tra đang sử dụng cert mới đúng policy tại thời điểm và trong phạm vi xác định, còn các đường chưa probe được ghi riêng.
+**Valid assurance conclusion:** tested endpoints/clients are serving the policy-compliant new certificate at the assessed time and within scope; unprobed paths are documented separately.
 
-### 28.6. Kịch bản nghi lộ worker key
+### 28.6. Suspected Worker Key Exposure Scenario
 
-Một secret chứa mTLS private key của report-worker bị phát hiện trong artifact cũ có nhiều người đọc.
+A secret holding the `report-worker` mTLS private key is spotted in an old artifact readable by many users.
 
-**Cần làm:**
+**Required actions:**
 
-- Đánh giá ai có thể truy cập artifact, trong thời kỳ nào; bảo toàn bằng chứng.
-- Giới hạn quyền và tạo key pair mới.
-- Cấp certificate cho đúng worker identity qua issuer đã được kiểm soát.
-- Deploy mới, kiểm tra worker/API tin đúng chain và authz scope.
-- Revoke/retire certificate cũ; nếu client không dùng revocation, áp control bổ sung.
-- Kiểm tra actor có cert hợp lệ nhưng không được quyền tenant có bị chặn.
-- Kiểm tra logs để xác định có dấu hiệu lạm dụng; ghi độ bất định.
-- Thu hồi secret cũ, tăng kiểm soát artifacts và xây regression/audit.
-- Đánh giá residual risk và quyết định sự cố theo thẩm quyền.
+- Assess who could access the artifact and during what window; preserve evidence.
+- Restrict permissions and generate a new key pair.
+- Issue a certificate for the exact worker identity through the governed issuer.
+- Deploy new credentials; confirm worker/API trust the right chain and authz scope.
+- Revoke/retire old certificate; if clients skip revocation checks, add compensating controls.
+- Verify an actor holding a valid cert without tenant permissions is blocked.
+- Inspect logs for abuse indicators; document uncertainty.
+- Revoke old secrets, tighten artifact controls, and add regressions/audits.
+- Assess residual risk and close the incident per authority.
 
-**Không nên** chỉ renew certificate với chính key bị lộ, cũng không được tuyên bố không có ảnh hưởng vì chưa thấy log mTLS bất thường khi log coverage chưa được kiểm chứng.
+**Do not** merely renew the certificate with the exposed key, nor claim zero impact from absent anomalous mTLS logs when log coverage is unproven.
 
-## 29. Quản lý finding, exception và residual risk
+## 29. Managing Findings, Exceptions, and Residual Risk
 
-### 29.1. Trạng thái đánh giá
+### 29.1. Assessment Statuses
 
-| Kết luận | Điều kiện | Cách xử lý |
+| Conclusion | Condition | Handling |
 |---|---|---|
-| **Pass/Supported** | Control đạt tiêu chí với evidence đủ trong scope/kỳ | Ghi claim, limitations và tiếp tục monitoring |
-| **Fail/Unsupported** | Có bằng chứng chain/identity/key/lifecycle sai requirement | Finding, containment, remediation và retest |
-| **Insufficient evidence** | Thiếu inventory, runtime test, log, client coverage hoặc hồ sơ đáng tin | Bổ sung chứng cứ, không tự gắn Pass |
-| **Not applicable** | Không có đối tượng/điều kiện áp dụng, được giải thích và phê duyệt | Lưu rationale và trigger đánh giá lại |
-| **Exception/risk acceptance** | Sai lệch nội bộ có quyết định đúng thẩm quyền và điều kiện | Theo dõi riêng; control failure vẫn tồn tại |
+| **Pass/Supported** | Control meets criteria with sufficient in-scope/period evidence | Document claims, limitations, and continue monitoring |
+| **Fail/Unsupported** | Evidence shows chain/identity/key/lifecycle violates requirements | Finding, containment, remediation, and retest |
+| **Insufficient evidence** | Lacks inventory, runtime tests, logs, client coverage, or credible records | Supplement evidence; never auto-mark Pass |
+| **Not applicable** | Target/condition doesn't apply, explained and approved | Save rationale and reassessment triggers |
+| **Exception/risk acceptance** | Internal deviation decided within authority under conditions | Track separately; underlying control failure remains |
 
-### 29.2. Finding: CA dashboard xanh nhưng runtime cũ
+### 29.2. Finding: Green CA Dashboard Yet Stale Runtime
 
-**Observation:** Issuance system cấp certificate mới, nhưng một ingress instance ở region phụ vẫn phục vụ certificate cũ đã quá hạn.
+**Observation:** Issuance system issued a new certificate, yet an ingress instance in a secondary region still serves the expired old certificate.
 
-**Evidence:** endpoint hostname/SNI, served cert fingerprint, time, instance/region mapping, CA issuance record, secret/deployment version, client errors.
+**Evidence:** endpoint hostname/SNI, served cert fingerprint, timestamp, instance/region mapping, CA issuance record, secret/deployment version, client errors.
 
-**Root causes cần điều tra:** reload không diễn ra, controller bỏ sót target, ingress reference sai, secret mount không cập nhật, monitoring chỉ xem CA status hoặc target không nằm trong inventory.
+**Root causes to investigate:** reload never ran, controller missed target, wrong ingress reference, un-updated secret mount, monitoring looked only at CA status, or target omitted from inventory.
 
-**Remediation:** giới hạn tác động nếu cần, deploy/reload đúng, bổ sung retry/monitoring/alert, chạy test trên mọi instances quan trọng, đối chiếu registry và retest cả client population.
+**Remediation:** bound impact if needed, deploy/reload cleanly, add retries/monitoring/alerts, test across all critical instances, reconcile registry, and retest client populations.
 
-**Không đóng finding** chỉ vì certificate manager báo Active. Phải xác minh **certificate thực đang served và các client có khả năng xác thực nó**.
+**Never close the finding** solely because certificate manager shows Active. Verify **the actual served certificate and clients' ability to validate it**.
 
-### 29.3. Exception: legacy client chưa tin CA mới
+### 29.3. Exception: Legacy Client Doesn't Yet Trust New CA
 
-Một client cũ không hỗ trợ chain mới và chưa thể thay ngay. Nhóm vận hành có thể đề xuất migration plan và kiểm soát bù trừ. Hồ sơ phải ghi:
+An older client doesn't support the new chain and cannot be upgraded immediately. Operations may propose a migration plan and compensating controls. Records must capture:
 
-- Client và service scope, certificate/CA identity, traffic và data sensitivity.
-- Thời hạn, nguyên nhân và những phương án đã đánh giá.
-- Tác động tới availability và trust/security.
-- Những control bù trừ đã thực thi và kiểm thử.
-- Người phê duyệt đúng thẩm quyền, nghĩa vụ áp dụng.
-- Timeline thay thế client, monitoring và review trigger.
-- Bằng chứng rollout/retirement cuối cùng.
+- Client and service scope, certificate/CA identities, traffic, and data sensitivity.
+- Timeframe, root cause, and evaluated alternatives.
+- Impact on availability and trust/security.
+- Implemented and tested compensating controls.
+- Authorized approvers and applicable obligations.
+- Client replacement timeline, monitoring, and review triggers.
+- Final rollout/retirement evidence.
 
-**Không được xử lý bằng cách tắt hostname verification mặc định cho toàn ứng dụng.** Khi có ngoại lệ trong một môi trường kiểm soát, cần bảo đảm không tạo đường tin cậy quá rộng.
+**Never solve by disabling hostname verification globally across an application.** When granting a controlled exception, ensure it creates no overly broad trust paths.
 
-### 29.4. Risk acceptance không đổi sự thật kỹ thuật
+### 29.4. Risk Acceptance Does Not Alter Technical Reality
 
-Nếu certificate chain fail theo tiêu chí được phê duyệt, risk owner có thể cân nhắc **cách xử lý/tác động kinh doanh** trong thẩm quyền, nhưng bản ghi kiểm thử vẫn là Fail. Không được coi một chữ ký acceptance là bằng chứng chứng thư hợp lệ hoặc là quyền bỏ qua nghĩa vụ pháp lý/hợp đồng bắt buộc.
+If a certificate chain fails approved criteria, the risk owner may decide **business treatment/impact** within authority, yet the technical test remains Fail. Never treat a signed acceptance as proof of a valid certificate or permission to waive mandatory legal/contractual obligations.
 
-## 30. Continuous certificate assurance và metrics
+## 30. Continuous Certificate Assurance and Metrics
 
-### 30.1. Continuous không có nghĩa một job hết hạn
+### 30.1. Continuous Means More Than One Expiration Job
 
-Một chương trình certificate assurance trưởng thành có thể kết hợp:
+A mature certificate assurance program combines:
 
-- **Inventory reconciliation:** so CMDB/service registry, endpoints thực, CA issued lists và secret stores.
-- **Runtime health probes:** TLS handshake, served fingerprint, SAN, issuer, trust chain, thời hạn và client compatibility.
-- **Issuance anomaly detection:** request trái phép, SAN/issuer bất thường, certificate ngoài inventory.
-- **Key custody monitoring:** secret access, keystore/file access, HSM usage và những thay đổi quyền.
-- **Renewal automation health:** job success/failure, retry, target rollout và thời gian còn lại.
-- **Revocation/retirement verification:** certificate không còn sử dụng trái policy; effective access của service bị loại bỏ.
-- **Trust-store change review:** CA import/removal, JVM image updates và CA rollover.
-- **mTLS policy testing:** peer identity mapping, authorization và bypass coverage.
-- **Incident and tabletop exercises:** khả năng phản ứng khi key exposure hoặc CA misissuance.
-- **Evidence quality checks:** monitor/probe hoạt động, data sources đủ, time/region rõ.
-- **Periodic risk review:** điều chỉnh profile, thuật toán, CA service, dependency và scope khi có thay đổi.
+- **Inventory reconciliation:** cross-checking CMDB/service registries, live endpoints, CA-issued lists, and secret stores.
+- **Runtime health probes:** TLS handshakes, served fingerprints, SANs, issuers, trust chains, expiries, and client compatibility.
+- **Issuance anomaly detection:** unauthorized requests, unexpected SANs/issuers, out-of-inventory certs.
+- **Key custody monitoring:** secret access, keystore/file access, HSM usage, and permission shifts.
+- **Renewal automation health:** job success/failures, retries, target rollouts, and time remaining.
+- **Revocation/retirement checks:** no out-of-policy old cert usage; retired service access stripped.
+- **Trust-store change reviews:** CA additions/removals, JVM image updates, and CA rollovers.
+- **mTLS policy testing:** peer identity mappings, authorization, and bypass coverage.
+- **Incident and tabletop drills:** response readiness for key exposure or CA misissuance.
+- **Evidence quality checks:** monitors/probes healthy, data sources complete, timestamps/regions explicit.
+- **Periodic risk reviews:** updating profiles, algorithms, CA services, dependencies, and scope upon changes.
 
-Các phép kiểm tra có thể chạy theo **mỗi release, theo lịch, trước expiry, sau trust change hoặc theo sự kiện incident**. Chu kỳ do tổ chức xác định theo rủi ro; không cần chạy mọi kiểm thử mỗi phút.
+Checks can run **per release, on schedule, ahead of expiry, post-trust-change, or upon incidents**. Cadence reflects risk; not every check needs running every minute.
 
-### 30.2. Trigger phải tái đánh giá
+### 30.2. Mandatory Reassessment Triggers
 
-- Thêm hostname, SAN, internal service, tenant, region hoặc API vendor.
-- Thay CA/issuer, root/intermediate trust, certificate profile hoặc thuật toán.
-- Đổi JVM, proxy, ingress, sidecar, SSL library, device clients hoặc trust stores.
-- Tạo/hủy workload identity, IAM/service account mapping.
-- Thêm ACME controller hoặc thay DNS credentials/records.
-- Phát hiện key exposure, misissuance hoặc endpoint có cert bất thường.
-- Renewal/rollout/reload thất bại, incident TLS handshake.
-- Có requirement thuật toán, policy hoặc nghĩa vụ mới liên quan.
-- Một certificate không còn owner hoặc inventory/monitoring coverage giảm.
-- Application authorization gắn certificate identity đã đổi.
+- Adding hostnames, SANs, internal services, tenants, regions, or vendor APIs.
+- Changing CAs/issuers, root/intermediate trusts, certificate profiles, or algorithms.
+- Upgrading JVMs, proxies, ingresses, sidecars, SSL libraries, device clients, or trust stores.
+- Creating/retiring workload identities or IAM/service account mappings.
+- Adding ACME controllers or changing DNS credentials/records.
+- Discovering key exposures, misissuance, or endpoints serving unexpected certs.
+- Renewal/rollout/reload failures or TLS handshake incidents.
+- New algorithm, policy, or applicable compliance mandates.
+- Orphaned certificates or drops in inventory/monitoring coverage.
+- Changes to application authorization tied to certificate identities.
 
-### 30.3. Metrics và giới hạn
+### 30.3. Metrics and Caveats
 
-| Metric | Mục tiêu | Cảnh báo diễn giải |
+| Metric | Target | Interpretation Caveat |
 |---|---|---|
-| **% endpoints trọng yếu có owner và inventory** | Accountability | Nếu discovery chưa đủ, mẫu số có thể sai |
-| **% runtime certificates được probe thành công** | Độ phủ trạng thái thực | Probe một region không bao phủ mọi nơi |
-| **Số certs critical gần hết hạn không có plan** | Dự phòng availability | Chỉ theo dõi issued certs bỏ sót deployed certs |
-| **% renewals verified loaded/served** | Chất lượng rollout | CA status không tự chứng minh runtime |
-| **Số failed renew/reload jobs quá hạn** | Khả năng khắc phục automation | Một failure critical có thể nghiêm trọng hơn nhiều success |
-| **% certificate keys có owner/custody policy** | Quản trị key material | Có owner không chứng minh quyền thực tế đúng |
-| **% unauthorized issuance tests bị từ chối** | Chất lượng identity governance | Samples không đủ có thể che lỗi policy khác |
-| **Số unapproved trust anchors** | Trust-store hygiene | Phải xác minh cả trust anchors embedded trong apps |
-| **% mTLS endpoints có peer identity/authz tests** | Xác thực và phân quyền service | mTLS configured không chứng minh không có bypass |
-| **% client populations đạt CA rollover test** | Compatibility và resilience | Một JVM hiện đại không đại diện embedded clients |
-| **Số certificates/key exposure findings mở/quá hạn** | Rủi ro tồn đọng | Ít finding có thể do chưa quan sát đủ |
-| **% remediations đã retest trên target thật** | Độ tin cậy khắc phục | Ticket Done hoặc renewed không đủ |
-| **Thời gian phát hiện và xử lý key compromise** | Incident capability | Không phản ánh incidents không được phát hiện |
-| **Số certificate instances không có owner/không dùng** | Dọn nợ hạ tầng | Thao tác xóa vội có thể làm hỏng dependency |
-| **Số evidence gaps critical còn mở** | Độ bất định chưa giải quyết | Không được tính gap là Pass |
+| **% of critical endpoints with owners and inventory** | Accountability | Weak discovery skews the denominator |
+| **% of runtime certificates probed cleanly** | Live state coverage | Probing one region doesn't cover everywhere |
+| **Critical certs near expiry lacking plans** | Availability prevention | Tracking issued certs alone misses deployed certs |
+| **% of renewals verified loaded/served** | Rollout quality | CA status doesn't prove runtime |
+| **Overdue failed renew/reload jobs** | Automation recovery | One critical failure outweighs many successes |
+| **% of certificate keys with owner/custody policies** | Key material governance | Having an owner doesn't prove effective permissions |
+| **% of unauthorized issuance tests denied** | Identity governance quality | Small samples can mask other policy flaws |
+| **Count of unapproved trust anchors** | Trust-store hygiene | Must inspect app-embedded trust anchors too |
+| **% of mTLS endpoints with peer identity/authz tests** | Service authN and authZ | Configured mTLS doesn't prove zero bypasses |
+| **% of client populations passing CA rollover tests** | Compatibility and resilience | One modern JVM doesn't represent embedded clients |
+| **Open/overdue cert/key exposure findings** | Residual risk backlog | Few findings may reflect blind spots |
+| **% of remediations retested on live targets** | Fix reliability | Ticket Done or Renewed is insufficient |
+| **Mean time to detect and contain key compromise** | Incident capability | Excludes undetected incidents |
+| **Ownerless/unused certificate instances** | Infrastructure hygiene | Hasty deletion can break hidden dependencies |
+| **Open critical evidence gaps** | Unresolved uncertainty | Never score gaps as Pass |
 
-### 30.4. Dashboard tránh “100% TLS green” giả
+### 30.4. Dashboards Avoiding Fake "100% TLS Green"
 
-Một dashboard có thể hiển thị 100% certificates chưa hết hạn nhưng bỏ sót:
+A dashboard can show 100% unexpired certificates while missing:
 
-- Endpoint legacy không nằm trong inventory.
-- JVM client tắt hostname verification.
-- Private key chung nhiều services.
-- mTLS identity mapping cho phép truy cập trái scope.
-- Certificate ở CA manager không trùng served certificate.
-- Intermediate CA có vấn đề hoặc trust store chứa CA ngoài policy.
-- Service dùng self-signed cert và client bỏ validation.
-- Sidecar bị bypass hoặc plaintext fallback.
-- Revocation status không được kiểm tra khi requirement đòi hỏi.
+- Uninventoried legacy endpoints.
+- JVM clients disabling hostname verification.
+- Private keys shared across services.
+- mTLS identity mappings permitting out-of-scope access.
+- Mismatches between CA-manager certs and live served certs.
+- Broken intermediate CAs or out-of-policy CAs in trust stores.
+- Services using self-signed certs while clients skip validation.
+- Bypassed sidecars or plaintext fallbacks.
+- Missing revocation checks where required.
 
-Do đó báo cáo phải đi kèm **scope, mẫu số, thời kỳ, nguồn, loại phép kiểm tra, những gì chưa chứng minh và residual risk**.
+Reports must therefore include **scope, denominators, timeframe, sources, check types, unproven items, and residual risks**.
 
-## 31. Những sai lầm thường gặp
+## 31. Common Mistakes
 
-### “Certificate còn hạn nghĩa kết nối an toàn”
+### "Valid expiration date means the connection is secure"
 
-Chưa đủ. Cần kiểm tra chain/trust, SAN/hostname, công dụng, client behavior, key protection và authorization. Một certificate đúng ngày có thể bị phát hành cho identity sai.
+Insufficient. Check chain/trust, SAN/hostname, purpose, client behavior, key protection, and authorization. A valid-dated certificate may be issued to the wrong identity.
 
-### “Certificate do một CA được tin cấp có thể dùng cho mọi tên”
+### "A cert signed by a trusted CA works for any name"
 
-Không. Hostname/SAN matching, key usage/EKU và các ràng buộc path/identity phải được thực thi theo use case. Tin CA không mặc định tin mọi danh tính mà CA có thể cấp.
+No. Hostname/SAN matching, key usage/EKU, and path/identity constraints must be enforced per use case. Trusting a CA does not mean trusting any arbitrary identity it can issue.
 
-### “CSR được ký nghĩa requester sở hữu domain”
+### "A signed CSR means the requester owns the domain"
 
-Không. CSR thường chứng minh quyền kiểm soát private key, nhưng phải có **domain/identity validation** riêng theo profile/CA policy.
+No. A CSR proves private key control, yet separate **domain/identity validation** per profile/CA policy is mandatory.
 
-### “Root tự ký nên không đáng tin, hoặc tự ký nên tự đáng tin”
+### "Self-signed roots are untrustworthy—or automatically trustworthy"
 
-Cả hai cách nói quá đơn giản. Một trust anchor được chấp nhận vì **quyết định trust distribution/policy**, không phải chỉ vì tính self-signed. Client cần trust anchor và path validation phù hợp.
+Both oversimplify. A trust anchor is accepted via **explicit trust distribution/policy decisions**, not self-signedness itself. Clients need proper trust anchors and path validation.
 
-### “Có file .crt nghĩa có cả private key”
+### "Having a .crt file means you have the private key"
 
-Không mặc định. Certificate thường chứa public key. Ngược lại, PEM/P12 có thể chứa private key, phải bảo vệ và kiểm tra trước chia sẻ.
+Not by default. Certificates usually hold public keys. Conversely, PEM/P12 files can embed private keys—protect and inspect them before sharing.
 
-### “Mã hóa TLS thay application authorization”
+### "TLS encryption replaces application authorization"
 
-Không. TLS bảo vệ/xác thực kênh trong mô hình, không tự giới hạn người dùng hoặc service có quyền xem điểm học viên lớp nào.
+No. TLS protects/authenticates channels within its model; it does not restrict which user or service may view which class's grades.
 
-### “Client lỗi TLS thì tắt verification để giữ uptime”
+### "If a client gets a TLS error, turn off verification to keep uptime"
 
-Đây là anti-pattern nguy hiểm: nó làm mất căn cứ xác thực bên kia. Phải sửa chain, SAN, trust store, key/cert, CA rollover hoặc client config đúng.
+Dangerous anti-pattern: destroys peer authentication. Fix the chain, SAN, trust store, key/cert, CA rollover, or client config properly.
 
-### “CA manager báo Renewed là endpoint đã an toàn”
+### "CA manager says Renewed so the endpoint is safe"
 
-Chưa đủ. Cần runtime probe, reload, các instance/regions, client trust và deployment mapping.
+Insufficient. Verify runtime probes, reloads, all instances/regions, client trust, and deployment mappings.
 
-### “Renew certificate đồng nghĩa rotate key”
+### "Renewing a certificate equals rotating the key"
 
-Không luôn đúng. Một cert mới có thể dùng cùng key; key rotation cần được chứng minh qua sự kiện tạo/thay key và key custody.
+Not always. A new cert may reuse the same key; prove key rotation via key generation/swap events and key custody.
 
-### “Revoke trên CA là tất cả client lập tức ngừng tin”
+### "Revoking at the CA immediately stops all clients trusting it"
 
-Không mặc định. Các clients có thể khác nhau về CRL/OCSP/status/fail mode, và một số hệ thống dùng short-lived cert hoặc trust changes. Phải test behavior thật.
+Not automatically. Clients vary in CRL/OCSP/status/fail modes, and some architectures rely on short-lived certs or trust updates. Test real behavior.
 
-### “Certificate ngắn hạn giải quyết mọi vấn đề”
+### "Short-lived certificates solve everything"
 
-Không nếu automation lỗi, issuer bị lạm dụng, service identity sai hoặc runtime không reload.
+Not if automation fails, issuers are abused, service identities are wrong, or runtimes fail to reload.
 
-### “Dùng mTLS là không cần authz”
+### "Using mTLS means no authz needed"
 
-Không. Một peer được xác thực vẫn có thể thiếu quyền nghiệp vụ đối với endpoint, tenant hoặc đối tượng.
+No. An authenticated peer can still lack business permissions for an endpoint, tenant, or object.
 
-### “Kubernetes Secret tự bảo vệ mọi private key”
+### "Kubernetes Secrets protect all private keys by themselves"
 
-Không. Cần xem RBAC, encryption, access logs, pod/namespace boundaries, deployment privileges và secret lifecycle.
+No. Inspect RBAC, encryption, access logs, pod/namespace boundaries, deployment privileges, and secret lifecycles.
 
-### “Dùng một wildcard certificate cho mọi service luôn đơn giản và an toàn”
+### "One wildcard certificate across all services is always simple and safe"
 
-Không thể kết luận như vậy. Cần cân đối phạm vi tên, chia sẻ key, blast radius, secret distribution và khả năng rotation.
+Incorrect generalization. Weigh name scope, key sharing, blast radius, secret distribution, and rotation impact.
 
-### “Certificate Transparency chứng minh endpoint đang dùng certificate”
+### "Certificate Transparency proves the endpoint uses that certificate"
 
-CT có thể giúp theo dõi certificates công khai được log; không chứng minh deployment, key custody, TLS validation hoặc inventory private PKI.
+CT monitors publicly logged certificates; it does not prove deployment, key custody, TLS validation, or private PKI inventories.
 
-### “Một OpenSSL verify thành công chứng minh Java client sẽ luôn kết nối”
+### "A passing OpenSSL verify proves Java clients will always connect"
 
-Không. Trust store, thuật toán, hostname checks, TLS policy và JDK/client population có thể khác. Phải kiểm tra runtime ứng dụng thật.
+No. Trust stores, algorithms, hostname checks, TLS policies, and JDK/client populations can differ. Verify actual application runtimes.
 
-### “Code signing certificate chứng minh ứng dụng không có lỗ hổng”
+### "A code-signing certificate proves the app is vulnerability-free"
 
-Không. Signature chỉ hỗ trợ xác minh nội dung được ký và signer theo policy. Cần thêm build provenance, secure SDLC và application testing.
+No. Signatures help verify signed content and signer identity per policy. Build provenance, secure SDLC, and application testing remain required.
 
-### “Không có alert có nghĩa không có certificate issue”
+### "No alerts means no certificate issues"
 
-Không nếu inventory/probe/alert routing lỗi. Phải kiểm tra sức khỏe hệ thống monitoring.
+Not if inventories/probes/alert routing broke. Verify monitoring health.
 
-### “Thiếu evidence nghĩa certificate chắc chắn bị lỗi”
+### "Missing evidence means the certificate is definitely broken"
 
-Thiếu evidence là **bất định**, không tự chứng minh fail; nhưng cũng không có cơ sở kết luận pass.
+Missing evidence is **uncertainty**, not automatic proof of failure—yet provides zero basis to conclude pass.
 
-### “Risk acceptance đổi Fail thành Pass”
+### "Risk acceptance turns Fail into Pass"
 
-Acceptance là quyết định quản trị có giới hạn, không thay kết quả kiểm thử hoặc nghĩa vụ bắt buộc.
+Acceptance is a bounded governance decision, not a change to test outcomes or mandatory obligations.
 
-### “Certificate chỉ cần review khi gần hết hạn”
+### "Certificates only need review near expiration"
 
-Certificate/CA/key/trust có thể thay đổi vì service deployment, DNS, identity, vendor, incident, chính sách hay thuật toán. Cần **change-driven reassessment**.
+Certificates/CAs/keys/trust can change via service deploys, DNS, identities, vendors, incidents, policies, or algorithms. Maintain **change-driven reassessment**.
 
-## 32. Bài tập thực hành
+## 32. Practical Exercises
 
-### Bài tập A — Phân biệt certificate, key và trust
+### Exercise A — Distinguishing Certificates, Keys, and Trust
 
-Một backend Java cần gọi HTTPS API của đối tác. Nhân viên vận hành thấy lỗi xác minh certificate và đề xuất đưa toàn bộ certificate server cùng private key vào Java truststore.
+A Java backend must call a partner's HTTPS API. An operator sees a certificate verification error and proposes importing the server's entire certificate plus private key into the Java truststore.
 
-Hãy giải thích:
+Explain:
 
-1. Trust store có vai trò gì; client cần public certificates hay private key của server?
-2. Phải kiểm tra SAN, chain, trust anchor và client runtime nào?
-3. Vì sao gửi private key của đối tác vào trust store là không phù hợp?
-4. Những rủi ro nào xuất hiện nếu thay bằng TrustManager luôn chấp nhận?
-5. Evidence nào xác nhận sau sửa client chỉ tin đúng danh tính?
-6. Những điều gì vẫn cần kiểm tra ở application authorization?
+1. What role does a trust store play; does a client need the server's public certificates or private key?
+2. Which SANs, chains, trust anchors, and client runtimes must be verified?
+3. Why is placing a partner's private key in a trust store inappropriate?
+4. What risks emerge if replaced with an always-accept `TrustManager`?
+5. What evidence confirms post-fix that the client trusts only the exact identity?
+6. What still needs checking in application authorization?
 
-**Gợi ý:** Client kiểm tra public certificate/trust chain; private key của server không phải tài liệu cần phân phối cho client.
+**Hint:** Clients verify public certificates/trust chains; server private keys are never materials to distribute to clients.
 
-### Bài tập B — Renewal không bằng served certificate
+### Exercise B — Renewal Does Not Equal Served Certificate
 
-Một cloud certificate manager báo certificate mới đã cấp, còn 90 ngày tới hạn. Nhưng một số người học trên ứng dụng mobile nhận lỗi TLS.
+A cloud certificate manager reports a new certificate issued with 90 days remaining. Yet some mobile app learners receive TLS errors.
 
-Hãy lập kế hoạch điều tra:
+Build an investigation plan covering:
 
-- Endpoint/SNI, region, proxy, load balancer và runtime instances.
-- Served fingerprint/serial, chain, hostname và validity.
-- Deployment/secret references và reload history.
-- Khác biệt về trust store giữa mobile/JVM/browser clients.
-- Lựa chọn containment/rollback an toàn.
-- Điều kiện đánh dấu renewal hoàn thành.
-- Monitoring bổ sung để tránh false-green.
+- Endpoints/SNI, regions, proxies, load balancers, and runtime instances.
+- Served fingerprints/serials, chains, hostnames, and validity.
+- Deployment/secret references and reload histories.
+- Trust store differences across mobile/JVM/browser clients.
+- Safe containment/rollback options.
+- Criteria to mark renewal complete.
+- Additional monitoring to avoid false-greens.
 
-**Gợi ý:** Dashboard CA và certificate được served có thể khác nhau; ghi evidence tại từng đường ảnh hưởng.
+**Hint:** CA dashboards and served certificates can diverge; collect evidence along each affected path.
 
-### Bài tập C — mTLS không thay authorization
+### Exercise C — mTLS Does Not Replace Authorization
 
-Learning API chỉ cho report-worker xuất dữ liệu lớp đã được cấp nhiệm vụ. Worker có mTLS certificate hợp lệ nhưng do lỗi policy, nó có thể xuất mọi tenant.
+Learning API allows `report-worker` to export data solely for assigned classes. The worker holds a valid mTLS certificate yet due to a policy flaw can export all tenants.
 
-Hãy phân biệt:
+Distinguish:
 
-1. Những gì mTLS đã chứng minh.
-2. Những gì authorization chưa chứng minh.
-3. Service identity được lấy từ SAN/namespace/issuer theo mô hình nào?
-4. Test một client certificate sai CA, một client đúng CA nhưng sai identity và một client hợp lệ nhưng không được phép tới tenant khác.
-5. Bằng chứng cần từ TLS, app audit, job/file và deployment.
-6. Risk owner nên nhận báo cáo ra sao?
+1. What mTLS already proved.
+2. What authorization has not proven.
+3. How service identity is extracted from SAN/namespace/issuer under the model.
+4. Tests for a wrong-CA client cert, right-CA wrong-identity client cert, and valid client unauthorized for another tenant.
+5. Evidence required from TLS, app audits, jobs/files, and deployments.
+6. How the risk owner should receive the report.
 
-### Bài tập D — Thiết kế issuance policy
+### Exercise D — Designing an Issuance Policy
 
-Tổ chức dùng private CA cho production. Team A có một automation token và xin certificate mang tên service của Team B.
+An organization uses a private CA for production. Team A holds an automation token and requests a certificate bearing Team B's service name.
 
-Tạo security requirements cho:
+Write security requirements for:
 
-- Requester authentication và identity ownership validation.
-- Namespace/service account entitlement.
-- CSR/public key verification và SAN/EKU constraints.
-- Approval, audit và key custody.
-- Negative tests đối với unauthorized SAN.
-- Reissue/revoke và incident response.
-- Evidence review theo kỳ.
+- Requester authentication and identity ownership validation.
+- Namespace/service account entitlements.
+- CSR/public key checks and SAN/EKU constraints.
+- Approvals, auditing, and key custody.
+- Negative tests for unauthorized SANs.
+- Reissuance/revocation and incident response.
+- Periodic evidence reviews.
 
-**Gợi ý:** CA ký đúng thuật toán vẫn có thể cấp **nhầm identity** nếu quy trình authorization sai.
+**Hint:** A CA signing with proper algorithms can still issue **the wrong identity** if authorization workflows fail.
 
-### Bài tập E — Private key bị lộ
+### Exercise E — Compromised Private Key
 
-Một file PKCS#12 chứa server private key production xuất hiện trong một artifact repository có quyền đọc quá rộng.
+A PKCS#12 file holding a production server private key appears in an overly readable artifact repository.
 
-Hãy viết incident response plan:
+Write an incident response plan:
 
-1. Xác định phạm vi service, cert serial, key reuse và người có thể đọc.
-2. Bảo toàn evidence mà không chia sẻ lại private key.
-3. Containment, rekey/reissue, deployment/reload và rollback hợp lệ.
-4. Revocation behavior của clients và biện pháp bổ sung.
-5. Điều tra dấu hiệu giả mạo hoặc lạm dụng, nêu uncertainties.
-6. Retest client trust và application behavior.
-7. Quy trình đánh giá impact, approval, communications theo thẩm quyền.
-8. Cập nhật key custody, pipeline và alert rules.
+1. Scope affected services, cert serials, key reuse, and potential readers.
+2. Preserve evidence without re-exposing the private key.
+3. Containment, rekey/reissue, deployment/reload, and safe rollback.
+4. Client revocation behavior and compensating measures.
+5. Hunting for impersonation or abuse indicators, stating uncertainties.
+6. Retesting client trust and application behavior.
+7. Impact assessment, approvals, and communications per authority.
+8. Updating key custody, pipelines, and alert rules.
 
-**Gợi ý:** Không renew với chính compromised key. Không kết luận chắc chắn chưa bị lạm dụng chỉ từ việc không có alert.
+**Hint:** Never renew with the compromised key. Never assert zero abuse solely from absent alerts.
 
-### Bài tập F — CA rollover cho JVM cũ
+### Exercise F — CA Rollover for Legacy JVMs
 
-Một internal CA phải đổi intermediate/root theo kế hoạch, trong khi hệ thống có Java services chạy nhiều JDK versions và một client thiết bị không thường xuyên được cập nhật.
+An internal CA must rotate its intermediate/root per schedule while the estate runs Java services on diverse JDK versions plus an infrequently updated device client.
 
-Hãy xây thứ tự rollout:
+Sequence the rollout:
 
-- Inventory clients, trust stores và certificate dependencies.
-- Kế hoạch phân phối trust anchors trước khi chuyển leaf.
-- Test chain/name/EKU trong những nhóm clients.
-- Cơ chế giữ trust giai đoạn giao nhau và thời điểm retire.
-- Rollback và xử lý client không tương thích.
-- Evidence về trust-store version, runtime handshake và remediation.
-- Điều kiện go/no-go và residual risk của legacy device.
+- Inventory clients, trust stores, and certificate dependencies.
+- Plan trust-anchor distribution ahead of leaf cutover.
+- Test chains/names/EKUs across client cohorts.
+- Mechanisms to keep dual trust during overlap and retirement timing.
+- Rollback and handling incompatible clients.
+- Evidence for trust-store versions, runtime handshakes, and remediation.
+- Go/no-go criteria and legacy device residual risk.
 
-### Bài tập G — Đọc certificate chưa phải assurance
+### Exercise G — Reading a Certificate Is Not Assurance
 
-Assessor nhận ảnh chụp một file certificate có SAN đúng, Not After còn ba tháng, issuer là CA được duyệt. Service owner đề nghị kết luận tất cả traffic tới API được xác thực đúng suốt quý.
+An assessor receives a screenshot of a certificate file with the right SAN, three months before `Not After`, from an approved CA. The service owner asks to conclude all API traffic was properly authenticated all quarter.
 
-Hãy chỉ ra:
+Identify:
 
-- Claim nào được hỗ trợ thực sự?
-- Những evidence nào thiếu về runtime, client, trust store, private key, kỳ?
-- Những đường TLS terminate nào cần inventoried?
-- Cần test sai hostname/chain và kiểm tra revocation khi policy yêu cầu không?
-- Nếu chưa có evidence về mobile SDK cũ, kết luận nên viết thế nào?
+- Which claim is actually supported?
+- Which evidence is missing across runtime, clients, trust stores, private keys, and period?
+- Which TLS termination paths need inventorying?
+- Are wrong-hostname/chain tests and revocation checks needed per policy?
+- Absent evidence on an older mobile SDK, how should the conclusion be phrased?
 
-### Bài tập H — Tạo control register và metrics
+### Exercise H — Building a Control Register and Metrics
 
-Một nền tảng có 200 TLS endpoints, 10% là internal mTLS, một số certs được cấp từ CA khác và 15 endpoints chưa có owner rõ. Certificate manager theo dõi chỉ những certs do nó cấp.
+A platform has 200 TLS endpoints, 10% internal mTLS, some certs from external CAs, and 15 endpoints lacking clear owners. Certificate manager tracks only certs it issued.
 
-Hãy tạo:
+Produce:
 
-1. Data model inventory với owners, SAN, issuer, serial, expiry, key reference, runtime locations.
-2. Discovery và reconciliation plan giữa CA, ingress, JVM, mesh và service registry.
-3. Risk-based priority cho endpoints không owner.
-4. Tối thiểu năm controls có test methods và evidence.
-5. Metrics không đánh đồng “CA managed” với “runtime trusted”.
-6. Findings và exception process cho legacy certs.
-7. Lộ trình automation/monitoring theo criticality.
+1. An inventory data model with owners, SANs, issuers, serials, expiries, key references, and runtime locations.
+2. A discovery and reconciliation plan across CAs, ingress, JVMs, meshes, and service registries.
+3. Risk-based prioritization for ownerless endpoints.
+4. At least five controls with test methods and evidence.
+5. Metrics avoiding equating "CA managed" with "runtime trusted."
+6. Findings and exception workflows for legacy certs.
+7. Automation/monitoring roadmap by criticality.
 
-### Bài tập I — Certificate signing và release chain
+### Exercise I — Code Signing and Release Chains
 
-Một pipeline tạo artifact Java JAR, ký nó bằng key trong hệ thống signing, sau đó deploy lên production. Security team chỉ có bản ghi “signature valid”.
+A pipeline builds a Java JAR, signs it with a key in the signing system, and deploys to production. Security holds only a record stating "signature valid."
 
-Hãy phân tích:
+Analyze:
 
-- Chữ ký hợp lệ chứng minh điều gì?
-- Làm sao đối chiếu signer identity, key custody, commit, build, artifact digest và deployment?
-- Nếu signing key bị lộ, hệ thống có biết những artifacts nào cần review?
-- Revocation/cert expiry và historical signatures được kiểm tra theo policy nào?
-- Cần những controls nào để ngăn artifact sai vẫn được ký bằng key hợp lệ?
+- What does a valid signature prove?
+- How to reconcile signer identity, key custody, commit, build, artifact digest, and deployment?
+- If the signing key leaks, does the system know which artifacts need review?
+- Under which policy are revocation/cert expiry and historical signatures checked?
+- Which controls stop an invalid artifact from being signed by a valid key?
 
-### Bài tập J — Assurance report có failure và evidence gaps
+### Exercise J — Assurance Report with Failures and Evidence Gaps
 
-Một kỳ đánh giá giả định ghi nhận:
+A hypothetical review period records:
 
-- Inventory có 80 public endpoints; discovery phát hiện thêm 6 endpoints chưa biết.
-- 70 certificates do CA manager quản lý đã được tự renew gần đây.
-- 2 ingress production vẫn phục vụ certificate cũ, một cái đã hết hạn.
-- 15 internal mTLS services chưa có negative trust/authorization tests.
-- Một nhóm Java client tắt hostname verification để xử lý lỗi trust.
-- CT monitor phát hiện một certificate mới cho subdomain không có owner.
-- Chưa có log chứng minh private CA key custody được review trong kỳ.
+- Inventory lists 80 public endpoints; discovery finds 6 unknown endpoints.
+- 70 CA-manager certificates auto-renewed recently.
+- 2 production ingresses still serve old certs, one already expired.
+- 15 internal mTLS services lack negative trust/authorization tests.
+- One Java client group disabled hostname verification to bypass trust errors.
+- CT monitor spotted a new certificate for an ownerless subdomain.
+- No logs exist proving private CA key custody was reviewed during the period.
 
-Hãy viết báo cáo:
+Write the report addressing:
 
-1. Những phần nào là **control failure**, **inventory gap** và **insufficient evidence**?
-2. Risk scenarios, impact và ưu tiên remediation theo business criticality.
-3. Việc nào cần containment tức thời và ai sở hữu?
-4. Những tests/evidence để đóng từng finding?
-5. Có được kết luận “100% certificate compliant” không?
-6. Cách báo scope, kỳ, assumptions và residual risk cho CISO.
-7. Trigger nào cần bổ sung để tránh tái diễn?
+1. Which items are **control failures**, **inventory gaps**, and **insufficient evidence**?
+2. Risk scenarios, impact, and remediation priorities by business criticality.
+3. What requires immediate containment and who owns it?
+4. Tests/evidence needed to close each finding?
+5. Can "100% certificate compliant" be concluded?
+6. How to report scope, period, assumptions, and residual risk to the CISO.
+7. Which triggers to add to prevent recurrence?
 
-**Gợi ý:** Runtime cert expired và hostname verification disabled là sai lệch quan sát được; missing mTLS tests và CA custody logs là evidence gaps. Certificate trong CT cần điều tra trước khi khẳng định phát hành trái phép.
+**Hint:** Expired runtime cert and disabled hostname verification are observed failures; missing mTLS tests and CA custody logs are evidence gaps. The CT certificate needs investigation before confirming unauthorized issuance.
 
-## 33. Checklist cho certificate management có bằng chứng
+## 33. Evidence-Based Certificate Management Checklist
 
-Checklist sau giúp rà soát chương trình; **tích đủ ô không tự chứng minh mọi certificate/control đã đạt**.
+The checklist below aids program reviews; **checking every box does not automatically prove all certificates/controls pass**.
 
-- [ ] Có inventory public/internal TLS, mTLS, device, CA và signing certificates thuộc scope.
-- [ ] Những endpoints/identities trọng yếu có service owner, technical owner và risk owner rõ.
-- [ ] Inventory có SAN, issuer/serial/fingerprint, validity, purpose, endpoint và deployment references.
-- [ ] Không lưu private key hoặc password trong inventory/evidence.
-- [ ] CA/profile, identity vetting và issuance authorization được phê duyệt.
-- [ ] CSR/public key không bị coi thay bằng chứng quyền sở hữu domain/identity.
-- [ ] Private keys có key custody controls, RBAC, rotation và incident plan theo risk.
-- [ ] Đã phân biệt trust store, keystore, CA certificate, leaf cert và key material.
-- [ ] TLS clients thực hiện chain, hostname/identity, purpose và policy checks phù hợp.
-- [ ] Không có trust-all hoặc hostname verification disabled ngoài ngoại lệ cô lập có kiểm soát.
-- [ ] mTLS peer identities được map đúng workload và application authorization.
-- [ ] Có kiểm tra bypass/plaintext paths khi kiến trúc cần mTLS.
-- [ ] Certificate renew/reissue và key rotation được phân biệt rõ trong records.
-- [ ] Runtime served certificate được so với CA issuance/deployment, không chỉ dashboard.
-- [ ] Có alert trước expiry, health checks và escalation tới owner theo criticality.
-- [ ] Renewal controller, DNS/ACME credentials, issuer scopes được bảo vệ.
-- [ ] Revocation/status/fail behavior được hiểu và test trong clients cần thiết.
-- [ ] CA/trust rollover có compatibility plan, review và rollback.
-- [ ] Certificate Transparency/issuance anomaly monitoring được áp dụng khi phù hợp.
-- [ ] Service/devices retired có certificate/key/trust/authorization cleanup.
-- [ ] Code signing certificate và verifier được quản lý nếu nằm trong scope.
-- [ ] Có test matrix positive/negative, key mismatch, expiry, chain, identity và mTLS.
-- [ ] Bằng chứng đúng client/JDK/proxy, environment, deployment/build và kỳ đánh giá.
-- [ ] Evidence có provenance, completeness, reliability, integrity và limitations.
-- [ ] Phân biệt design, implementation và operating effectiveness.
-- [ ] Assessment ghi rõ Pass, Fail, Insufficient evidence, N/A và exception theo policy.
-- [ ] Findings có impact, owner, deadline, fix, retest và residual risk decision.
-- [ ] Không dùng risk acceptance để đổi Fail thành Pass hoặc bỏ nghĩa vụ bắt buộc.
-- [ ] Có trigger reassessment khi CA, SAN, clients, vendor, key, trust, cert hoặc app policy đổi.
-- [ ] Báo cáo lãnh đạo nêu **đã chứng minh điều gì, chưa chứng minh điều gì và những rủi ro nào vẫn còn**.
+- [ ] Inventory covers in-scope public/internal TLS, mTLS, device, CA, and signing certificates.
+- [ ] Critical endpoints/identities have clear service, technical, and risk owners.
+- [ ] Inventory tracks SANs, issuers/serials/fingerprints, validity, purposes, endpoints, and deployment refs.
+- [ ] Zero private keys or passwords stored in inventories/evidence.
+- [ ] CAs/profiles, identity vetting, and issuance authorization are approved.
+- [ ] CSRs/public keys are not treated as proof of domain/identity ownership.
+- [ ] Private keys have custody controls, RBAC, rotation, and incident plans aligned to risk.
+- [ ] Trust stores, keystores, CA certs, leaf certs, and key material are clearly distinguished.
+- [ ] TLS clients enforce chain, hostname/identity, purpose, and policy checks.
+- [ ] No trust-all or disabled hostname verification outside isolated, controlled exceptions.
+- [ ] mTLS peer identities map accurately to workloads and application authorization.
+- [ ] Bypass/plaintext paths checked where architecture requires mTLS.
+- [ ] Certificate renew/reissue and key rotation distinguished clearly in records.
+- [ ] Runtime served certificates reconciled against CA issuance/deployments, not just dashboards.
+- [ ] Pre-expiry alerts, health checks, and owner escalations exist by criticality.
+- [ ] Renewal controllers, DNS/ACME credentials, and issuer scopes are protected.
+- [ ] Revocation/status/fail behaviors understood and tested in required clients.
+- [ ] CA/trust rollovers have compatibility plans, reviews, and rollbacks.
+- [ ] Certificate Transparency/issuance anomaly monitoring applied where fitting.
+- [ ] Retired services/devices undergo cert/key/trust/authorization cleanup.
+- [ ] Code-signing certificates and verifiers governed if in scope.
+- [ ] Test matrix covers positive/negative, key mismatch, expiry, chain, identity, and mTLS.
+- [ ] Evidence matches actual clients/JDKs/proxies, environments, deployments/builds, and periods.
+- [ ] Evidence maintains provenance, completeness, reliability, integrity, and limitations.
+- [ ] Design, implementation, and operating effectiveness distinguished.
+- [ ] Assessments clearly record Pass, Fail, Insufficient evidence, N/A, and exceptions per policy.
+- [ ] Findings carry impact, owner, deadline, fix, retest, and residual risk decisions.
+- [ ] Risk acceptance never turns Fail into Pass or waives mandatory obligations.
+- [ ] Reassessment triggers exist for CA, SAN, client, vendor, key, trust, cert, or app policy changes.
+- [ ] Executive reporting states **what was proven, what remains unproven, and what risks persist**.
 
-## 34. Ghi nhớ
+## 34. Key Takeaways
 
-- **Certificate management là quản trị vòng đời certificate và tin cậy**, từ xác minh danh tính, tạo/bảo vệ key, issuance, deployment tới renewal, revocation, retirement và assurance.
-- **Certificate gắn public key với identity theo chữ ký/policy issuer; private key phải được bảo vệ**. CSR không tự chứng minh quyền sở hữu danh tính.
-- **Chain trust, SAN/hostname, validity, KU/EKU, thuật toán, trust anchor và client behavior** đều quan trọng; chỉ xem Not After không đủ.
-- **CA issued không bằng deployed, deployed không bằng loaded/served, served không bằng client trusted**. Cần evidence cho từng mắt xích.
-- **Renewal khác key rotation**; khi key compromised, phải xử lý rekey/reissue, trust, revoke và các đường lạm dụng phù hợp.
-- **mTLS xác thực peer nhưng không thay application authorization** đối với chức năng, tenant hoặc dữ liệu.
-- Trust store/CA roots là **quyết định bảo mật lớn**, còn tắt hostname verification hoặc trust-all là anti-pattern nghiêm trọng.
-- ACME, short-lived certificates, HSM và managed CA hỗ trợ automation/custody nhưng **không tự loại bỏ rủi ro identity, authorization và vận hành**.
-- Revocation phải được đánh giá qua **hành vi client thực**, không chỉ trạng thái Revoked trong CA dashboard.
-- Security assurance cần **risk → requirements/controls → test/evidence → claim/assessment → finding/remediation → residual risk**, với scope, period và limitations rõ ràng.
-- Chương trình trưởng thành duy trì **inventory reconciliation, runtime verification, alerting, key/CA lifecycle governance, incident response và continuous reassessment** trong phát triển và vận hành.
-
-
-
-
-
+- **Certificate management governs the certificate and trust lifecycle**, from identity verification, key generation/protection, issuance, and deployment through renewal, revocation, retirement, and assurance.
+- **Certificates bind public keys to identities via issuer signatures/policies; private keys require protection.** A CSR does not prove identity ownership.
+- **Chain trust, SAN/hostname, validity, KU/EKU, algorithms, trust anchors, and client behavior** all matter; checking `Not After` alone fails.
+- **CA issued does not equal deployed, deployed does not equal loaded/served, and served does not equal client trusted.** Evidence is required for every link.
+- **Renewal differs from key rotation**; upon key compromise, execute rekey/reissue, trust updates, revocation, and abuse investigations.
+- **mTLS authenticates peers yet never replaces application authorization** over functions, tenants, or data.
+- Trust stores/CA roots are **major security decisions**, while disabling hostname verification or using trust-all are critical anti-patterns.
+- ACME, short-lived certificates, HSMs, and managed CAs aid automation/custody yet **do not eliminate identity, authorization, and operational risks**.
+- Revocation must be evaluated via **actual client behavior**, not merely a Revoked badge in a CA dashboard.
+- Security assurance requires **risk → requirements/controls → tests/evidence → claims/assessments → findings/remediation → residual risk**, with explicit scope, timeframe, and limitations.
+- Mature programs sustain **inventory reconciliation, runtime verification, alerting, key/CA lifecycle governance, incident response, and continuous reassessment** across development and operations.

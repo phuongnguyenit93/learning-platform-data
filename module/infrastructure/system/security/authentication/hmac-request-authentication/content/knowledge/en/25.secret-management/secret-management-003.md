@@ -1,21 +1,21 @@
-# Secret encryption trong quản lý shared secret cho HMAC request authentication
+# Secret Encryption in Shared Secret Management for HMAC Request Authentication
 
-## 1. Vì sao shared secret của HMAC phải được mã hóa khi lưu trữ?
+## 1. Why Must an HMAC Shared Secret Be Encrypted at Rest?
 
-Trong module `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`, một HTTP client và server dùng **shared secret** để xác thực request bằng HMAC. Client tạo **canonical request** từ method, raw URI/query, những HTTP headers đã ký và/hoặc digest của raw body theo một hợp đồng byte-level; server lấy đúng secret rồi tính lại HMAC. Sau bước so chữ ký, hệ thống cần kiểm tra timestamp/nonce chống replay, key rotation, proxy/gateway và thực hiện **authorization riêng** trên action và tài nguyên thực tế.
+In module `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`, an HTTP client and server use a **shared secret** to authenticate requests with HMAC. The client builds a **canonical request** from method, raw URI/query, signed HTTP headers, and/or a digest of the raw body according to a byte-level contract; the server retrieves the exact secret and recomputes the HMAC. After comparing signatures, the system checks timestamp/nonce for replay protection, handles key rotation, tests proxies/gateways, and performs **separate authorization** on the actual action and resource.
 
-Bài **“Secret encryption”** thuộc chương **“Secret management”** tập trung vào một vấn đề nằm *trước* bước verify HMAC: **server phải lưu shared secret ở đâu, mã hóa thế nào, ai có quyền giải mã, và làm gì khi khóa mã hóa hoặc secret bị lộ?**
+The lesson **“Secret Encryption”** in the **“Secret management”** chapter focuses on a problem *prior* to HMAC verification: **where should the server store the shared secret, how should it be encrypted, who has permission to decrypt it, and what should be done if the encryption key or secret is compromised?**
 
-Nếu một cơ sở dữ liệu lưu thông tin:
+If a database stores:
 
 ```text
 key_id              client_id          hmac_secret
 kid_checkout_v7     cli_checkout_42    plain_32_random_secret_bytes
 ```
 
-thì kẻ lấy được bản sao database, backup hoặc snapshot có thể có nguyên secret để **tính chữ ký HMAC hợp lệ** cho các request mới. Timestamp và nonce không thể cứu hệ thống nếu attacker đã biết shared secret: họ có thể tự tạo timestamp mới, nonce mới và chữ ký mới.
+then anyone obtaining a database copy, backup, or snapshot gets the raw secret and can **compute valid HMAC signatures** for new requests. Timestamps and nonces cannot save the system if an attacker already knows the shared secret: they can generate a fresh timestamp, a fresh nonce, and a new signature.
 
-Giải pháp **encryption at rest** nhằm giảm thiệt hại khi *một số nơi lưu dữ liệu* bị đọc trái phép. Một thiết kế tốt không lưu secret dạng plaintext trong record; nó lưu **ciphertext có xác thực**, kèm metadata mã hóa, còn khóa giải mã được quản lý trong một **ranh giới tin cậy tách biệt** như KMS, Vault hoặc HSM.
+**Encryption at rest** aims to limit damage when *certain storage locations* are read without authorization. A sound design does not store secrets in plaintext in records; it stores **authenticated ciphertext**, along with encryption metadata, while the decryption key is managed inside a **separate trust boundary** such as KMS, Vault, or an HSM.
 
 ```text
 Untrusted / less-trusted storage:
@@ -35,58 +35,58 @@ Authorized HMAC verifier:
     verify time/nonce, then authorize operation
 ```
 
-**Không nhầm hai thao tác:**
+**Do not confuse the two operations:**
 
-- **Mã hóa shared secret khi lưu (`Secret encryption`):** bảo vệ secret nằm trong database, backup hoặc secret store khỏi truy cập trái phép trong một threat model nhất định.
-- **Tính HMAC của HTTP request:** chứng minh request được bên biết shared secret tạo ra, bảo vệ tính toàn vẹn những trường được ký; **không mã hóa body HTTP**, không tự bảo mật dữ liệu khi truyền.
+- **Encrypting the shared secret at rest (`Secret encryption`):** protects the secret residing in a database, backup, or secret store against unauthorized access under a specific threat model.
+- **Computing HMAC over an HTTP request:** proves the request was produced by a party knowing the shared secret and protects the integrity of signed fields; **it does not encrypt the HTTP body** and does not provide confidentiality in transit.
 
-> **Nguyên tắc:** Encryption at rest giảm rủi ro lộ secret từ nơi lưu trữ, nhưng **không** bảo vệ hoàn toàn trước attacker đã kiểm soát tiến trình có quyền gọi KMS giải mã hoặc chiếm được shared secret trên client. Bảo vệ HMAC cần kết hợp encryption, IAM, TLS, key lifecycle, audit, HMAC verification, chống replay và authorization.
+> **Principle:** Encryption at rest reduces the risk of secret exposure from storage, but **does not** fully protect against an attacker who controls a process authorized to call KMS decrypt or who steals the shared secret from the client. Securing HMAC requires combining encryption, IAM, TLS, key lifecycle, auditing, HMAC verification, replay protection, and authorization.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt **HMAC signing key**, **data-encryption key (DEK)**, **key-encryption key (KEK)**, `keyId`, `secretRef` và key version.
-2. Giải thích **envelope encryption** và cách dùng **AES-256-GCM** để mã hóa/authenticate secret bytes.
-3. Thiết kế encryption context / **AAD** gắn ciphertext với **trusted key ID, client ID, audience và canonical request version**; không đưa thông tin trạng thái mutable vào AAD thiếu suy nghĩ.
-4. Sử dụng KMS/Vault/HSM với **least privilege**, không để DEK/KEK plaintext nằm cạnh ciphertext.
-5. Viết ví dụ Java 17+ mã hóa/giải mã secret 32 bytes bằng `AES/GCM/NoPadding`, IV 12 bytes và tag 128-bit.
-6. Phân biệt **rotate KEK / rewrap DEK** với **rotate shared secret HMAC / cấp key ID mới**.
-7. Xử lý fail-closed, cache, memory exposure, backup/restore, revoke và sự cố KMS outage.
-8. Tích hợp kiểm tra chữ ký, timestamp/nonce, proxy/gateway và authorization mà không cấp quyền chỉ từ việc decrypt thành công.
-9. Thiết kế kiểm thử ciphertext tampering, AAD mismatch, sai key, concurrency, revocation, IAM và recovery.
+1. Distinguish **HMAC signing key**, **data-encryption key (DEK)**, **key-encryption key (KEK)**, `keyId`, `secretRef`, and key version.
+2. Explain **envelope encryption** and how to use **AES-256-GCM** to encrypt/authenticate secret bytes.
+3. Design encryption context / **AAD** binding ciphertext to **trusted key ID, client ID, audience, and canonical request version**; avoid putting mutable state in AAD carelessly.
+4. Use KMS/Vault/HSM with **least privilege**, never leaving plaintext DEKs/KEKs alongside ciphertext.
+5. Write Java 17+ code to encrypt/decrypt a 32-byte secret using `AES/GCM/NoPadding`, a 12-byte IV, and a 128-bit tag.
+6. Distinguish **rotating a KEK / rewrapping a DEK** from **rotating an HMAC shared secret / issuing a new key ID**.
+7. Handle fail-closed behavior, caching, memory exposure, backup/restore, revocation, and KMS outage incidents.
+8. Integrate signature checks, timestamp/nonce, proxy/gateway, and authorization without granting permissions merely because decryption succeeded.
+9. Design tests for ciphertext tampering, AAD mismatch, wrong keys, concurrency, revocation, IAM, and recovery.
 
-## 2. Threat model: mã hóa bảo vệ khỏi ai, không bảo vệ khỏi ai?
+## 2. Threat Model: Who Does Encryption Protect Against, and Who Not?
 
-Không có khái niệm “secret đã được encrypt nên an toàn trước mọi cuộc tấn công”. Phải xác định **attacker lấy được gì**.
+There is no such thing as “the secret is encrypted so it is safe from all attacks.” You must define **what the attacker can obtain**.
 
-| Tình huống | Secret encryption bảo vệ được đến đâu? | Kiểm soát bổ sung |
+| Scenario | How far does secret encryption protect? | Additional controls |
 | --- | --- | --- |
-| Attacker đọc bản sao bảng database chứa ciphertext, không có quyền KMS decrypt | **Có thể ngăn lấy plaintext secret** nếu crypto/keys/IAM đúng | Encryption có xác thực, KMS tách biệt, DB least privilege. |
-| Lộ backup/snapshot chỉ chứa ciphertext và wrapped DEK | Giảm nguy cơ lộ secret khi KEK không lộ | Backup encryption, policy và retention, tránh export KEK. |
-| Attacker chỉ đọc source code, không có credentials | Secret không nên xuất hiện trong source | Secret scanning, CI policy, không hardcode keys. |
-| Attacker có quyền ứng dụng gọi KMS decrypt tùy ý | **Không bảo vệ hoàn toàn**; họ có thể yêu cầu ứng dụng/KMS giải mã | IAM theo service/key/context, host isolation, audit, anomaly detection. |
-| Attacker chiếm memory JVM đã load plaintext HMAC key | Encryption at rest **không** làm mất plaintext trong RAM | Hardening runtime, giảm lifetime, hạn chế dumps/debug, non-exportable HSM. |
-| Attacker giữ secret trên client hợp lệ | Có thể ký request mới; server-side encryption **không giúp** | Client secret hygiene, rotate/revoke, rate limit, authorization. |
-| Attacker đọc log chứa `X-HMAC-Signature` của một request | Có thể replay nếu window/store có vấn đề; chưa có secret | Redaction, TLS, timestamp/nonce atomic state. |
-| Attacker sửa ciphertext/metadata trong DB | AEAD/AAD có thể phát hiện sửa hoặc đổi binding | Integrity-protected context, metadata ownership, fail-closed. |
-| Attacker sửa quyền client/grants trong IAM | Encrypt secret không tự chặn cấp quyền trái phép | IAM authorization, audit, change control, segregation of duties. |
-| Attacker nắm quyền admin KMS và database | Có thể vượt ranh giới bảo vệ | Tách nhiệm vụ, approvals, HSM, monitored break-glass. |
+| Attacker reads a copy of the DB table containing ciphertext, without KMS decrypt permission | **Can prevent recovering the plaintext secret** if crypto/keys/IAM are sound | Authenticated encryption, separate KMS, DB least privilege. |
+| Backup/snapshot leak containing only ciphertext and wrapped DEK | Reduces secret exposure risk if KEK is not leaked | Backup encryption, policies and retention, avoid exporting KEK. |
+| Attacker reads only source code, no credentials | Secrets should never appear in source | Secret scanning, CI policies, no hardcoded keys. |
+| Attacker gains application permissions to call KMS decrypt arbitrarily | **Does not fully protect**; they can ask the app/KMS to decrypt | IAM scoped by service/key/context, host isolation, auditing, anomaly detection. |
+| Attacker dumps JVM memory holding a loaded plaintext HMAC key | Encryption at rest **does not** remove plaintext from RAM | Runtime hardening, minimize lifetime, restrict dumps/debugging, non-exportable HSM. |
+| Attacker obtains the secret on a legitimate client | Can sign new requests; server-side encryption **does not help** | Client secret hygiene, rotation/revocation, rate limits, authorization. |
+| Attacker reads logs containing a request's `X-HMAC-Signature` | May replay if window/store has flaws; does not reveal secret | Redaction, TLS, atomic timestamp/nonce state. |
+| Attacker modifies ciphertext/metadata in DB | AEAD/AAD can detect tampering or context swaps | Integrity-protected context, metadata ownership, fail-closed. |
+| Attacker modifies client permissions/grants in IAM | Encrypting secrets does not block unauthorized grant edits | IAM authorization, auditing, change control, segregation of duties. |
+| Attacker holds admin control over both KMS and database | Can bypass protection boundary | Separation of duties, approvals, HSM, monitored break-glass. |
 
-### 2.1 “Database encryption” có nhiều mức khác nhau
+### 2.1 “Database Encryption” Has Multiple Levels
 
-Có ít nhất bốn cách bảo vệ, không thể đánh đồng:
+There are at least four protection approaches that must not be equated:
 
-- **Full-disk / volume encryption:** bảo vệ thiết bị lưu trữ hoặc snapshot vật lý; ứng dụng đọc DB hợp lệ thường vẫn thấy plaintext.
-- **Transparent database encryption (TDE):** có thể bảo vệ datafiles/backup theo cấu hình, nhưng tài khoản DB có quyền SELECT thường đọc được giá trị đã giải mã.
-- **Application-level envelope encryption:** DB chứa **ciphertext của từng shared secret**; ứng dụng cần gọi KMS/secret provider theo quyền mới giải mã.
-- **Vault/HSM-managed secret/key:** ứng dụng lưu **secret reference** và gọi API được cấp quyền; một số HSM/KMS có thể **tính MAC mà không export raw HMAC key**, giảm việc đưa plaintext vào JVM.
+- **Full-disk / volume encryption:** protects physical storage media or volume snapshots; legitimate apps reading the DB still see plaintext.
+- **Transparent database encryption (TDE):** protects datafiles/backups as configured, yet a DB account with SELECT privileges typically reads decrypted values.
+- **Application-level envelope encryption:** the DB holds **ciphertext of each shared secret**; the app must invoke KMS/secret provider under authorization to decrypt.
+- **Vault/HSM-managed secret/key:** the app stores a **secret reference** and calls an authorized API; some HSMs/KMSs can **compute MACs without exporting the raw HMAC key**, reducing plaintext in the JVM.
 
-Trong threat model “một tài khoản DB read-only bị lộ nhưng KMS được tách quyền”, application-level envelope encryption thường tăng bảo vệ so với chỉ TDE. Nhưng nếu verifier bị chiếm quyền và có quyền decrypt mọi secret, encryption at rest **không phải ranh giới bảo vệ đủ mạnh**.
+Under the threat model “a read-only DB account is compromised while KMS permissions remain isolated,” application-level envelope encryption adds meaningful protection over TDE alone. However, if the verifier itself is compromised with permission to decrypt all secrets, encryption at rest **is not a sufficient boundary**.
 
-### 2.2 Không thể thay HMAC secret bằng một hash không đảo ngược
+### 2.2 You Cannot Replace an HMAC Secret with an Irreversible Hash
 
-Đối với xác thực password, lưu salted one-way password hash thường phù hợp vì server so kết quả của password nhập vào. HMAC request authentication khác: server phải **tính HMAC từ secret** hoặc nhờ một trusted MAC service tính/verify.
+For password authentication, storing a salted one-way password hash works because the server compares the output of the submitted password. HMAC request authentication is different: the server must **compute the HMAC from the secret** or have a trusted MAC service compute/verify it.
 
 ```text
 Password verification:
@@ -98,11 +98,11 @@ HMAC request verification:
     canonical request -> HMAC(key, request bytes) -> expected tag
 ```
 
-Không thể tùy tiện lưu `SHA256(secret)` rồi dùng hash đó như thể nó là cùng secret: HMAC với `SHA256(secret)` sẽ là **một khóa khác**, và nếu mọi client biết cách tính khóa mới thì đặc tính bảo mật phải được đánh giá như một protocol khác. Nếu chỉ lưu hash mà không thể truy cập key material bằng cơ chế khác, server không thể verify chữ ký đúng hợp đồng ban đầu.
+You cannot arbitrarily store `SHA256(secret)` and use that hash as if it were the same secret: HMAC with `SHA256(secret)` uses **a different key**, and if every client knows how to derive that key, its security properties must be evaluated as a separate protocol. If only a hash is stored with no way to access the key material, the server cannot verify signatures under the original contract.
 
-## 3. Phân biệt HMAC key, DEK, KEK, key ID và secret reference
+## 3. Distinguishing HMAC Key, DEK, KEK, Key ID, and Secret Reference
 
-Xét một credential của ứng dụng checkout:
+Consider a checkout application credential:
 
 ```text
 keyId                 = kid_checkout_v7
@@ -110,55 +110,55 @@ clientId              = cli_checkout_42
 audience              = payments-api/prod
 hmacAlgorithm         = HmacSHA256
 requestCanonical      = HMAC-REQUEST/SECRET-ENC-V1
-hmacKeyPlaintext      = [32 random bytes]       # KHÔNG lưu plaintext
-dekPlaintext          = [32 random AES bytes]   # Chỉ tạm thời trong trusted process
-dekWrapped            = [ciphertext by KMS]     # Có thể lưu cùng record
+hmacKeyPlaintext      = [32 random bytes]       # DO NOT store plaintext
+dekPlaintext          = [32 random AES bytes]   # Transient only in trusted process
+dekWrapped            = [ciphertext by KMS]     # May be stored alongside record
 kekReference          = kms://security/prod/hmac-secret-wrap-key
 secretCiphertext      = [AES-GCM ciphertext + authentication tag]
 secretIv              = [12 random bytes]
 encryptionFormat      = HMAC-SECRET-ENVELOPE/V1
 ```
 
-| Thành phần | Vai trò | Ai được sở hữu/quản lý? | Có được gửi trong HTTP request? |
+| Component | Role | Who owns/manages it? | Sent in HTTP requests? |
 | --- | --- | --- | --- |
-| `keyId` | Public-ish selector tìm credential record đúng | Credential registry | **Có**, dưới dạng signed header/auth-param theo contract. |
-| `clientId` / principal | Định danh client/actor sau authentication | Trusted client directory/IAM | Không cần; không tin client claim làm principal. |
-| **Raw HMAC key** | Secret để `HmacSHA256(canonical)` | Client được cấp + trusted server MAC service | **Không bao giờ** gửi. |
-| **DEK** | AES key mã hóa raw HMAC secret ở nơi lưu | KMS generate và/hoặc trusted encryption component | **Không**. |
-| **KEK / wrapping key** | Bảo vệ DEK khi DEK được lưu | KMS/HSM/key vault, có key policy riêng | **Không**. |
-| `wrappedDek` | DEK đã được wrap/encrypt | Registry/DB có thể lưu ciphertext | **Không**. |
-| `secretRef` | Trusted path/identifier tới stored secret/envelope | Registry phía server | **Không** cho client tự chọn. |
-| IV/nonce **của AES-GCM** | Bảo đảm uniqueness của AEAD encrypt operation | Encryption component | Không cần gửi trong HMAC HTTP request. |
-| `X-HMAC-Nonce` | Chống replay của **HTTP signing attempt** | Client sinh, server atomic reserve | **Có và phải được ký**. |
-| `kekKeyVersion` | Xác định phiên bản KEK/wrapping key | KMS/key management | Không phải HMAC key version. |
+| `keyId` | Public-ish selector to look up the right credential record | Credential registry | **Yes**, as a signed header/auth-param per contract. |
+| `clientId` / principal | Client/actor identifier established after authentication | Trusted client directory/IAM | Not required; never trust client claims as principal. |
+| **Raw HMAC key** | Secret for `HmacSHA256(canonical)` | Provisioned client + trusted server MAC service | **Never** send. |
+| **DEK** | AES key encrypting the raw HMAC secret at rest | KMS-generated and/or trusted encryption component | **No**. |
+| **KEK / wrapping key** | Protects the DEK when stored | KMS/HSM/key vault with dedicated key policy | **No**. |
+| `wrappedDek` | Wrapped/encrypted DEK | Registry/DB may store ciphertext | **No**. |
+| `secretRef` | Trusted path/identifier to stored secret/envelope | Server-side registry | **No** client-controlled selection. |
+| **AES-GCM** IV/nonce | Ensures uniqueness of an AEAD encrypt operation | Encryption component | Not sent in HMAC HTTP requests. |
+| `X-HMAC-Nonce` | Replay protection for an **HTTP signing attempt** | Client-generated, server atomically reserved | **Yes, and must be signed**. |
+| `kekKeyVersion` | Identifies KEK/wrapping key version | KMS/key management | Not the HMAC key version. |
 
-**Ba tên “key” không được dùng lẫn nhau:**
+**Three names containing “key” must not be conflated:**
 
-1. **HMAC key** là secret cấp cho một client để tạo chữ ký request.
-2. **DEK** là khóa mã hóa HMAC key **khi lưu**.
-3. **KEK** là khóa cấp cao **mã hóa DEK**.
+1. **HMAC key:** the secret issued to a client to generate request signatures.
+2. **DEK:** the key encrypting the HMAC key **at rest**.
+3. **KEK:** the higher-level key **encrypting the DEK**.
 
-Không dùng **chính raw HMAC secret làm AES encryption key**, không dùng cùng DEK để làm HMAC signing secret, không dùng `keyId` làm AES-GCM IV. Tách chức năng cryptographic keys giảm nhầm lẫn về algorithm, compromise và rotation.
+Never use **the raw HMAC secret itself as an AES encryption key**, never use the DEK as an HMAC signing secret, and never use `keyId` as an AES-GCM IV. Separating cryptographic key roles prevents algorithm confusion, limits compromise, and clarifies rotation.
 
-### 3.1 Secret encryption không phải secret encoding
+### 3.1 Secret Encryption Is Not Secret Encoding
 
-- Base64/hex **chỉ là cách biểu diễn bytes**, không bảo mật.
-- `AES/GCM/NoPadding` với khóa bí mật độc lập tạo **ciphertext có xác thực**.
-- `KMS wrap` bảo vệ DEK để có thể lưu cùng encrypted secret.
-- `SHA-256(secret)` là hash, không phải ciphertext có thể giải mã.
-- TLS mã hóa **trong khi truyền**, không thay at-rest encryption.
+- Base64/hex **is only a byte representation**, providing no confidentiality.
+- `AES/GCM/NoPadding` with an independent secret key produces **authenticated ciphertext**.
+- `KMS wrap` protects the DEK so it can be stored beside the encrypted secret.
+- `SHA-256(secret)` is a hash, not decryptable ciphertext.
+- TLS encrypts **in transit**, not replacing encryption at rest.
 
-Một hệ thống lưu `Base64(hmacSecret)` trong DB rồi đặt tên cột `encrypted_secret` **vẫn đang lưu secret ở dạng dễ phục hồi**, không có encryption bảo vệ.
+A system storing `Base64(hmacSecret)` in a database column named `encrypted_secret` **is still storing an easily recoverable secret**, with zero cryptographic confidentiality.
 
-## 4. Envelope encryption: hai tầng khóa và một record bí mật
+## 4. Envelope Encryption: Two Key Tiers and One Secret Record
 
-**Envelope encryption** dùng một DEK để encrypt data, còn một KEK/KMS key để protect DEK. Lưu DEK đã được wrap cạnh data ciphertext là một thực hành bình thường **khi chỉ KMS có thể unwrap và quyền decrypt được kiểm soát**.
+**Envelope encryption** uses a DEK to encrypt data and a KEK/KMS key to protect the DEK. Storing the wrapped DEK next to the data ciphertext is standard practice **when only KMS can unwrap it and decrypt permissions are controlled**.
 
 ```mermaid
 flowchart TD
-    A[Provisioning service cần lưu 32-byte HMAC secret] --> B[KMS GenerateDataKey theo trusted key/context]
-    B --> C[Plaintext DEK trong memory có kiểm soát]
-    B --> D[Wrapped DEK từ KMS]
+    A[Provisioning service needs to store 32-byte HMAC secret] --> B[KMS GenerateDataKey under trusted key/context]
+    B --> C[Plaintext DEK in controlled memory]
+    B --> D[Wrapped DEK from KMS]
     C --> E[AES-256-GCM Encrypt HMAC secret]
     A --> E
     F[Trusted immutable key binding] --> G[AAD / encryption context]
@@ -167,61 +167,61 @@ flowchart TD
     H --> I[(Secret envelope store)]
     D --> I
     C --> J[Zeroize DEK best effort]
-    I --> K[Verifier lấy record đúng theo keyId]
-    K --> L[KMS DecryptDataKey với trusted context]
-    L --> M[AES-GCM Decrypt và verify tag/AAD]
+    I --> K[Verifier loads record by exact keyId]
+    K --> L[KMS DecryptDataKey with trusted context]
+    L --> M[AES-GCM Decrypt and verify tag/AAD]
     M --> N[Use raw secret for HMAC verification]
     N --> O[Discard plaintext copies best effort]
 ```
 
-### 4.1 Bước encrypt tại thời điểm provisioning
+### 4.1 Encryption Steps at Provisioning Time
 
-1. Một admin/workflow **được authorization** yêu cầu cấp key cho `cli_checkout_42`.
-2. Server cấp key ID duy nhất và tạo **raw HMAC secret 32 bytes** bằng CSPRNG hoặc HSM.
-3. Server lấy **client/audience/canonical version** từ metadata đã được phê duyệt, không từ một request ngẫu nhiên.
-4. KMS tạo **DEK plaintext 32 bytes** cùng wrapped DEK dưới KEK được phép.
-5. Server tạo **IV AES-GCM 12 bytes mới**, dựng AAD từ **trusted immutable binding**.
-6. AES-256-GCM encrypt raw HMAC secret với DEK và AAD, sinh `ciphertext||tag`.
-7. Lưu **encryption version + wrapped DEK + KEK reference + IV + ciphertext/tag** vào secret store/registry trong một consistency boundary phù hợp.
-8. Chỉ gửi raw HMAC secret cho client theo **kênh provisioning bảo mật**, hạn chế số lần hiển thị; loại bỏ plaintext tạm khỏi bộ nhớ ở mức có thể, không đưa vào log.
-9. Nếu bất kỳ bước nào lỗi, không đánh dấu key `ACTIVE`; cleanup orphan records/DEKs theo runbook.
+1. An **authorized** admin/workflow requests provisioning a key for `cli_checkout_42`.
+2. The server allocates a unique key ID and generates a **32-byte raw HMAC secret** using a CSPRNG or HSM.
+3. The server obtains **client/audience/canonical version** from approved metadata, not from an arbitrary request.
+4. KMS generates a **32-byte plaintext DEK** plus a wrapped DEK under an authorized KEK.
+5. The server generates a **fresh 12-byte AES-GCM IV** and builds AAD from the **trusted immutable binding**.
+6. AES-256-GCM encrypts the raw HMAC secret with the DEK and AAD, producing `ciphertext||tag`.
+7. Store **encryption version + wrapped DEK + KEK reference + IV + ciphertext/tag** in the secret store/registry within an appropriate consistency boundary.
+8. Deliver the raw HMAC secret to the client once over a **secure provisioning channel**, limiting visibility; clear temporary plaintext from memory as far as possible and never log it.
+9. If any step fails, do not mark the key `ACTIVE`; clean up orphan records/DEKs per runbook.
 
-### 4.2 Bước decrypt khi xác minh request
+### 4.2 Decryption Steps During Request Verification
 
-1. Ingress kiểm tra framing, header duplicates, byte limits; đọc `keyId` như **untrusted selector**.
-2. Registry **exact-lookup** `keyId` ra key record thuộc client, kiểm tra trạng thái/algorithm/audience/canonical version.
-3. Verifier chỉ lấy encrypted secret bằng **trusted secretRef / record ID**, không nối raw header thành vault path.
-4. KMS unwrap DEK với **trusted encryption context** và identity có `kms:Decrypt` phù hợp.
-5. AES-GCM decrypt ciphertext; tag và AAD phải hợp lệ. **Không trả plaintext nếu tag sai**.
-6. Dùng raw HMAC secret để tính expected MAC trên canonical HTTP request **do server tự dựng**.
-7. So full tag HMAC bằng primitive thích hợp; kiểm tra clock, timestamp/nonce, key/client current rồi tạo principal.
-8. Chỉ sau authentication mới xét **authorization** trên tenant/resource thực tế.
+1. Ingress checks framing, duplicate headers, and byte limits; reads `keyId` as an **untrusted selector**.
+2. Registry performs an **exact lookup** of `keyId` to get the client's key record, checking status/algorithm/audience/canonical version.
+3. The verifier fetches the encrypted secret solely via **trusted `secretRef` / record ID**, never concatenating raw headers into a vault path.
+4. KMS unwraps the DEK with the **trusted encryption context** using an identity holding appropriate `kms:Decrypt` access.
+5. AES-GCM decrypts the ciphertext; both tag and AAD must pass. **Never return plaintext if the tag fails**.
+6. Use the raw HMAC secret to compute the expected MAC over the canonical HTTP request **reconstructed by the server**.
+7. Compare the full HMAC tag with an appropriate primitive; check clock, timestamp/nonce, and current key/client status, then create the principal.
+8. Only after authentication does the system evaluate **authorization** on the actual tenant/resource.
 
-Mã hóa secret **không** làm thay đổi bytes của HMAC secret mà client đã được cấp: sau decrypt, verifier phải dùng **đúng raw bytes ban đầu**. Nếu server dùng UTF-8 bytes của chuỗi Base64 ciphertext/wrapped DEK để làm HMAC key, MAC sẽ sai. Nếu decrypt thất bại, **fail-closed**, tuyệt đối không thử “default secret” hoặc chấp nhận request không có HMAC.
+Encrypting the secret **must not** alter the HMAC secret bytes provisioned to the client: after decryption, the verifier must use **the exact original raw bytes**. If the server uses the UTF-8 bytes of a Base64 ciphertext or wrapped DEK string as the HMAC key, the MAC will be wrong. On decryption failure, **fail closed** — never fall back to a “default secret” or accept unauthenticated requests.
 
-### 4.3 Khi không cần tự quản envelope
+### 4.3 When Managing Your Own Envelope Is Unnecessary
 
-Nếu một managed secret store đã cung cấp encryption at rest, scoped access và audit phù hợp, application có thể chỉ giữ:
+If a managed secret store already provides encryption at rest, scoped access, and proper auditing, the application may simply hold:
 
 ```text
 keyId -> trusted secretRef
 clientId, status, algorithm, canonicalVersion, audience
 ```
 
-rồi gọi API `GetSecretValue` tương đương khi verify. Không cần thêm một lớp AES tự viết **chỉ để gọi là an toàn hơn** nếu điều đó tăng plaintext copies và độ phức tạp IAM. Ngoài ra, khi HSM/KMS hỗ trợ **HMAC signing/verification với non-exportable HMAC key**, có thể để raw key material **không bao giờ rời** thiết bị bảo mật.
+and invoke an equivalent `GetSecretValue` API during verification. There is no need to add a custom AES layer **just to appear extra secure** if doing so increases plaintext copies and IAM complexity. Additionally, when an HSM/KMS supports **HMAC signing/verification with non-exportable HMAC keys**, the raw key material can **never leave** the security device.
 
-## 5. Thiết kế storage và binding: ciphertext không nên “đổi chủ”
+## 5. Storage Design and Binding: Ciphertext Must Not “Change Owners”
 
-Một lỗi khó thấy là server lưu ciphertext trong bảng A nhưng không ràng buộc nó với **keyId/clientId/audience**. Attacker có quyền sửa DB có thể **swap ciphertext** của key A sang record B; khi service giải mã, nó có thể dùng nhầm HMAC key rồi gán kết quả verify sai client.
+A subtle vulnerability occurs when the server stores ciphertext in table A without binding it to **keyId/clientId/audience**. An attacker with DB write access could **swap the ciphertext** of key A into record B; when the service decrypts it, it may use the wrong HMAC key and attribute verification to the wrong client.
 
-Hệ thống cần hai hàng rào:
+The system needs two guardrails:
 
-- **Trusted registry ownership:** key ID → client ID/secretRef/audience/status là metadata do hệ thống quản lý có integrity và quyền ghi hạn chế.
-- **Authenticated encryption binding (AAD):** ciphertext của raw HMAC secret được gắn với một bộ metadata **bất biến**; nếu thay ciphertext/key context hoặc nhầm record, **GCM authentication fail**.
+- **Trusted registry ownership:** `keyId → clientId/secretRef/audience/status` is system-managed metadata with integrity and restricted write access.
+- **Authenticated encryption binding (AAD):** the ciphertext of the raw HMAC secret is bound to a set of **immutable** metadata; if ciphertext/key context is modified or records are swapped, **GCM authentication fails**.
 
-### 5.1 Mẫu database schema
+### 5.1 Sample Database Schema
 
-Đây là SQL định hướng quan hệ, không phải migration production hoàn chỉnh:
+This is relational guidance SQL, not a complete production migration:
 
 ```sql
 CREATE TABLE hmac_credentials (
@@ -251,13 +251,13 @@ CREATE TABLE hmac_credentials (
 );
 ```
 
-Ở ví dụ, `secret_ciphertext` lưu `AES-GCM ciphertext||tag`, còn `gcm_iv` lưu đúng IV 12 bytes; `wrapped_dek` là blob do KMS trả về. Kiểu `BYTEA` là ví dụ của PostgreSQL; RDBMS khác có binary/blob tương đương.
+In this example, `secret_ciphertext` stores `AES-GCM ciphertext||tag`, `gcm_iv` stores the exact 12-byte IV, and `wrapped_dek` is the KMS-returned blob. `BYTEA` is a PostgreSQL example; other RDBMSs have equivalent binary/blob types.
 
-**Quan trọng:** Các ràng buộc SQL không tự chứng minh GCM IV đúng 12 bytes, ciphertext đúng format, KMS policy an toàn hoặc key ownership bất biến. Service phải kiểm tra và cơ sở dữ liệu phải dùng constraints/triggers/permissions/audit phù hợp.
+**Important:** SQL constraints alone do not prove the GCM IV is 12 bytes, the ciphertext format is valid, KMS policy is secure, or key ownership is immutable. The service must validate them and the database must enforce appropriate constraints, triggers, permissions, and auditing.
 
-### 5.2 AAD bind những trường nào?
+### 5.2 Which Fields Should AAD Bind?
 
-Trong ví dụ `HMAC-SECRET-ENVELOPE/V1`, AAD gồm:
+In the `HMAC-SECRET-ENVELOPE/V1` example, AAD contains:
 
 ```text
 encryption-domain-version = HMAC-SECRET-ENVELOPE/V1
@@ -268,21 +268,21 @@ hmacAlgorithm             = HmacSHA256
 requestCanonicalVersion   = HMAC-REQUEST/SECRET-ENC-V1
 ```
 
-Mỗi thành phần được encode **có length prefix**, không nối bằng delimiter có thể xuất hiện trong giá trị, không lấy trực tiếp JSON chưa xác thực từ request.
+Each component is **length-prefixed**, never joined with a delimiter that could appear inside values, and never taken directly from untrusted request JSON.
 
-**Không nên đưa `keyStatus` hoặc `lastUsedAt` vào AAD** nếu chúng thay đổi thường xuyên: khi chuyển ACTIVE → VERIFY_ONLY → REVOKED, ciphertext sẽ không decrypt được nếu decryption code dùng trạng thái mới làm AAD, trừ khi chủ động re-encrypt; đó là thiết kế không cần thiết và dễ lỗi. **Key status phải được kiểm tra độc lập** bởi registry/IAM.
+**Do not put `keyStatus` or `lastUsedAt` into AAD** if they change over time: when transitioning `ACTIVE → VERIFY_ONLY → REVOKED`, ciphertext would fail to decrypt if decryption passed the new status as AAD unless explicitly re-encrypted — an unnecessary, error-prone design. **Key status must be checked independently** by the registry/IAM.
 
-Nếu thay đổi một trong những metadata **đã được AAD bind**, quy trình phải **re-encrypt có kiểm soát hoặc cấp key mới**, không đổi metadata rồi hy vọng GCM decrypt được. Tránh dùng AAD từ row DB do attacker có quyền sửa trọn vẹn mà không có trusted reference/constraint: AAD chỉ có giá trị bảo vệ theo **nguồn dữ liệu và khóa đúng**.
+If any metadata **already bound in AAD** must change, the workflow must **perform a controlled re-encryption or issue a new key**, never mutate metadata and hope GCM decrypts. Avoid taking AAD blindly from a DB row that an attacker can alter completely without trusted references/constraints: AAD only protects according to **data source integrity and the right key**.
 
-### 5.3 Length-prefix giải quyết nhập nhằng
+### 5.3 Length-Prefixing Eliminates Ambiguity
 
-Nối mù:
+Naive concatenation:
 
 ```text
 keyId + ":" + clientId + ":" + audience
 ```
 
-có thể nhập nhằng khi identifier được phép chứa `:`. Với mỗi trường, encode số byte UTF-8 + bytes để giữ biên:
+is ambiguous if identifiers may contain `:`. For each field, encode its UTF-8 byte length followed by its bytes to preserve boundaries:
 
 ```text
 [2-byte length][UTF-8 value]
@@ -290,34 +290,34 @@ có thể nhập nhằng khi identifier được phép chứa `:`. Với mỗi t
 ...
 ```
 
-Hai tuple khác nhau không nên cho cùng một chuỗi AAD. AAD không cần bí mật, nhưng phải **được giữ nguyên và được xác thực bởi GCM tag**.
+Two distinct tuples must never produce the same AAD byte sequence. AAD does not need to be secret, but must **remain intact and be authenticated by the GCM tag**.
 
-## 6. AES-256-GCM: chọn đúng primitive và tham số
+## 6. AES-256-GCM: Choosing the Right Primitive and Parameters
 
-AES-GCM là một **AEAD (authenticated encryption with associated data)**. Nó đảm bảo **confidentiality** cho plaintext và phát hiện thay đổi trái phép ở ciphertext cùng AAD (với xác suất giả mạo rất nhỏ) khi được dùng đúng.
+AES-GCM is an **AEAD (authenticated encryption with associated data)** cipher. It provides **confidentiality** for plaintext and detects unauthorized tampering of ciphertext and AAD (up to negligible forgery probability) when used properly.
 
-### 6.1 Tham số cho ví dụ của bài
+### 6.1 Parameters for This Lesson's Example
 
-| Tham số | Giá trị mẫu | Giải thích |
+| Parameter | Sample value | Explanation |
 | --- | --- | --- |
-| AES key / DEK | 32 bytes = 256 bits, CSPRNG/KMS | **Khác** raw HMAC secret 32 bytes. |
-| GCM IV | 12 bytes = 96 bits, mới cho mỗi encryption với DEK | Không dùng lại cặp **(DEK, IV)**; uniqueness là bất biến bảo mật. |
+| AES key / DEK | 32 bytes = 256 bits, CSPRNG/KMS | **Distinct** from the 32-byte raw HMAC secret. |
+| GCM IV | 12 bytes = 96 bits, fresh per encryption under a DEK | Never reuse a **(DEK, IV)** pair; uniqueness is a security invariant. |
 | Authentication tag | 128 bits = 16 bytes | `GCMParameterSpec(128, iv)`. |
-| Plaintext | 32-byte HMAC secret theo policy bài | Không dùng UTF-8 của hex/Base64 string thay raw key. |
-| AAD | Trusted immutable binding keyId/clientId/audience/... | Ràng buộc ciphertext với credential đúng. |
-| Output Java JCA | `ciphertext || GCM tag` | `Cipher.doFinal()` trả combined bytes theo provider contract. |
-| Envelope version | `HMAC-SECRET-ENVELOPE/V1` | Tách khỏi HMAC request canonical version và KEK version. |
-| Wrapping | KMS encrypt/wrap của DEK | KEK plaintext không nằm trong app/DB. |
+| Plaintext | 32-byte HMAC secret per lesson policy | Never use UTF-8 of a hex/Base64 string as the raw key. |
+| AAD | Trusted immutable binding keyId/clientId/audience/... | Binds ciphertext to the right credential. |
+| Java JCA output | `ciphertext \|\| GCM tag` | `Cipher.doFinal()` returns combined bytes per provider contract. |
+| Envelope version | `HMAC-SECRET-ENVELOPE/V1` | Separate from HTTP canonical version and KEK version. |
+| Wrapping | KMS encrypt/wrap of DEK | Plaintext KEK never resides in app/DB. |
 
-**IV của GCM không phải HTTP replay nonce.** IV phục vụ encryption at rest; `X-HMAC-Nonce` phục vụ phát hiện HTTP requests trùng. Dùng timestamp làm IV, cố định IV=0 cho nhiều lần encrypt dưới cùng DEK hoặc sao chép IV từ record khác có thể phá GCM.
+**A GCM IV is not an HTTP replay nonce.** The IV serves encryption at rest; `X-HMAC-Nonce` detects duplicate HTTP requests. Using timestamps as IVs, fixing IV=0 across encryptions under the same DEK, or copying IVs between records breaks GCM.
 
-**Quy tắc quan trọng nhất của GCM:** Với một DEK, **không bao giờ dùng lại cùng IV cho hai lần encrypt**. Dùng **mỗi secret encryption một DEK mới do KMS sinh** giảm sự phụ thuộc vào quản lý IV đa bản ghi; vẫn cần IV random 12 bytes phù hợp và quy trình retry/reencrypt không vô tình tái dùng cặp (DEK, IV). Với yêu cầu cực cao hoặc số lượng rất lớn dưới một DEK, cần strategy uniqueness/counter và cryptographic review, không chỉ dựa vào “khó trùng”.
+**The most critical GCM rule:** Under any single DEK, **never reuse the same IV for two encryptions**. Generating a **fresh KMS-issued DEK per secret encryption** reduces multi-record IV management risk; you still need a proper 12-byte random IV and must ensure retry/re-encrypt workflows never accidentally reuse `(DEK, IV)`. For extreme scale or very high volumes under one DEK, implement explicit uniqueness/counter strategies and cryptographic review rather than relying solely on “low collision chance.”
 
-### 6.2 Vì sao cần authenticated encryption?
+### 6.2 Why Is Authenticated Encryption Required?
 
-AES-CBC với padding tự thiết kế không tự xác thực ciphertext. Nếu quên MAC riêng hoặc xử lý lỗi padding khác nhau, có thể tạo padding oracle/tampering. AES-GCM kết hợp mã hóa và authentication tag.
+AES-CBC with custom padding does not authenticate ciphertext. Omitting a separate MAC or handling padding errors differently can enable padding oracle / tampering attacks. AES-GCM combines encryption and an authentication tag.
 
-Ví dụ:
+For example:
 
 ```text
 Original:
@@ -335,37 +335,37 @@ Use wrong DEK:
   authentication failure -> reject.
 ```
 
-**Không bỏ qua `AEADBadTagException`, không trả plaintext một phần** và không có “best-effort decrypt” rồi tiếp tục tính HMAC. Lỗi decrypt là lỗi credential backend/integrity: cần fail-closed, alert và điều tra, không phải tín hiệu để thử một secret không rõ nguồn.
+**Never ignore `AEADBadTagException`, never return partial plaintext**, and never attempt “best-effort decrypt” and proceed to compute HMAC. A decrypt error is a credential backend/integrity failure: fail closed, alert, and investigate — never treat it as a signal to try an unverified secret.
 
-### 6.3 Không tự thiết kế thuật toán mật mã
+### 6.3 Do Not Roll Your Own Cryptography
 
-Các anti-pattern:
+Anti-patterns:
 
 ```text
-encryptedSecret = secret XOR keyIdBytes                // không an toàn
-encryptedSecret = Base64(secret)                       // encoding, không encrypt
-encryptedSecret = AES-ECB(secret)                      // lộ cấu trúc, thiếu integrity
-encryptedSecret = AES-CBC(secret) without integrity     // thiếu authentication
-DEK = SHA256(keyId)                                    // public, không bí mật
-IV = 000000000000000000000000 for every encryption     // phá GCM uniqueness
-sameKey = both raw HMAC secret and AES DEK              // trộn trách nhiệm khóa
+encryptedSecret = secret XOR keyIdBytes                // insecure
+encryptedSecret = Base64(secret)                       // encoding, not encryption
+encryptedSecret = AES-ECB(secret)                      // leaks structure, no integrity
+encryptedSecret = AES-CBC(secret) without integrity     // lacks authentication
+DEK = SHA256(keyId)                                    // public, not secret
+IV = 000000000000000000000000 for every encryption     // breaks GCM uniqueness
+sameKey = both raw HMAC secret and AES DEK              // mixes key responsibilities
 ```
 
-Ưu tiên thư viện/managed service đã được kiểm định và API AEAD chuẩn. Ví dụ Java 17 bên dưới **minh họa việc sử dụng primitive**, không thay cả quy trình KMS, secret provisioning và đánh giá side-channel production.
+Prefer vetted libraries/managed services and standard AEAD APIs. The Java 17 example below **illustrates primitive usage**, and does not replace full KMS integration, secret provisioning, or production side-channel review.
 
-## 7. Java 17+: lớp mã hóa/giải mã raw HMAC secret bằng AES-GCM
+## 7. Java 17+: Encrypting/Decrypting Raw HMAC Secrets with AES-GCM
 
-Lớp `HmacSecretEnvelopeV1` minh họa phần **local AEAD** khi đã có một **32-byte DEK hợp lệ từ nguồn đáng tin**. Nó **không tự tạo hoặc wrap DEK với KMS**, vì mỗi provider có SDK/IAM khác nhau. Quy trình production phải lấy DEK từ KMS/Vault và bảo vệ DEK riêng.
+Class `HmacSecretEnvelopeV1` illustrates the **local AEAD** layer once a **valid 32-byte DEK from a trusted source** is obtained. It **does not generate or wrap DEKs with KMS**, as each provider has distinct SDKs/IAM. Production workflows must obtain DEKs from KMS/Vault and protect them separately.
 
-Mã giới hạn:
+Code constraints:
 
-- Chỉ mã hóa **32-byte raw HMAC secret** của `HmacSHA256`.
-- DEK phải đúng 32 bytes, độc lập secret.
-- IV do `SecureRandom` sinh **12 bytes mới**.
-- Tag 128 bits, ciphertext output phải đúng **48 bytes** cho plaintext 32 bytes.
-- AAD được build từ trusted binding với length-prefix UTF-8.
-- Envelope record clone mảng để tránh caller sửa dữ liệu đã đóng gói.
-- Mọi mismatch/decrypt error bị từ chối; không mặc định trả key rỗng.
+- Encrypts only **32-byte raw HMAC secrets** for `HmacSHA256`.
+- DEK must be exact 32 bytes, independent of the secret.
+- IV generated by `SecureRandom` as **fresh 12 bytes**.
+- 128-bit tag; ciphertext output must be exact **48 bytes** for 32-byte plaintext.
+- AAD constructed from trusted binding using length-prefixed UTF-8.
+- `Envelope` record clones arrays to prevent caller mutation of sealed data.
+- Any mismatch/decrypt error is rejected; never falls back to an empty key.
 
 ### 7.1 `HmacSecretEnvelopeV1`
 
@@ -392,7 +392,7 @@ public final class HmacSecretEnvelopeV1 {
 
     private HmacSecretEnvelopeV1() {}
 
-    // Chỉ lấy từ credential metadata đáng tin, không từ raw HTTP headers.
+    // Populate ONLY from trusted credential metadata, never raw HTTP headers.
     public record Binding(
             String keyId,
             String clientId,
@@ -438,7 +438,7 @@ public final class HmacSecretEnvelopeV1 {
     }
 
     /**
-     * rawSecret: HMAC shared secret 32 bytes.
+     * rawSecret: 32-byte HMAC shared secret.
      * plaintextDek: 32-byte independent AES DEK from trusted KMS.
      * binding: immutable key/client/audience metadata from registry.
      *
@@ -471,8 +471,8 @@ public final class HmacSecretEnvelopeV1 {
     }
 
     /**
-     * Nếu IV/ciphertext/AAD/DEK bị thay đổi, không trả plaintext.
-     * AEAD authentication failure là một lỗi phải xử lý fail-closed.
+     * If IV/ciphertext/AAD/DEK is altered, returns no plaintext.
+     * AEAD authentication failure must be handled fail-closed.
      */
     public static byte[] decrypt(
             Envelope envelope,
@@ -500,8 +500,8 @@ public final class HmacSecretEnvelopeV1 {
                 new GCMParameterSpec(GCM_TAG_BITS, iv));
         cipher.updateAAD(aad(trustedBinding));
 
-        // Khi tag/AAD sai sẽ ném AEADBadTagException (subtype
-        // của BadPaddingException). Không dùng plaintext bị lỗi.
+        // Wrong tag/AAD throws AEADBadTagException (subtype
+        // of BadPaddingException). Never use corrupted plaintext.
         byte[] rawSecret = cipher.doFinal(sealed);
         if (rawSecret.length != HMAC_SECRET_BYTES) {
             throw new GeneralSecurityException(
@@ -519,12 +519,12 @@ public final class HmacSecretEnvelopeV1 {
             throw new IllegalArgumentException(
                     "Expected 32-byte HMAC secret and independent DEK");
         }
-        // Caller/KMS provisioning phải bảo đảm material độc lập.
+        // Caller/KMS provisioning must ensure independent key material.
     }
 
     /**
-     * Từng giá trị được prefix bằng 2 bytes unsigned big-endian length.
-     * AAD phải đến từ trusted immutable metadata, không từ HTTP claim.
+     * Each value is prefixed with a 2-byte unsigned big-endian length.
+     * AAD must come from trusted immutable metadata, never HTTP claims.
      */
     private static byte[] aad(Binding binding) {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
@@ -550,38 +550,38 @@ public final class HmacSecretEnvelopeV1 {
 }
 ```
 
-**Điểm cần nắm:**
+**Key points:**
 
-1. `SecretKeySpec` nhận **plaintext DEK**, không nhận raw HMAC secret làm khóa AES. Hệ thống phải có KMS/IAM bảo vệ DEK riêng.
-2. `Cipher.getInstance("AES/GCM/NoPadding")` dùng **JCA/JCE**. GCM không có padding block thủ công; `doFinal` encrypt 32-byte plaintext thành 32-byte ciphertext + 16-byte tag.
-3. `cipher.updateAAD(aad(binding))` chạy trước `doFinal`, bind ciphertext với key/client/audience/version bất biến.
-4. `SecureRandom` sinh IV mới khi encrypt. **Không dùng lại (DEK, IV)** qua retries hoặc re-encrypt operation.
-5. `Envelope` sao chép các mảng trong constructor/accessor. Nó chỉ giữ encrypted data; mảng secret/decrypted DEK và provider internal copies vẫn cần lifecycle riêng.
-6. `Binding` phải lấy từ **trusted registry**. Attacker không được tự tạo binding bằng `X-Client-Id` hoặc `X-Audience` để bypass ownership.
-7. `decrypt` trả raw secret **chỉ sau khi GCM xác thực tag thành công**. Lỗi phải được propagating thành lỗi hạ tầng/integrity, **không** thành secret mặc định.
-8. `FORMAT` là **encryption envelope version**, độc lập với version HTTP canonical. Khi đổi format encrypt, cần plan migration và backward-compatibility theo server policy.
-9. 32-byte HMAC secret là **lựa chọn policy của mẫu**; những hệ thống có độ dài material khác cần version/threat model tương ứng, không âm thầm cắt/truncate.
-10. Việc xóa byte[] tạm chỉ **best effort**: JVM, provider và OS có thể giữ bản sao. Với yêu cầu raw key **không được xuất khỏi HSM**, cần dùng non-exportable MAC service thay vì codec này.
+1. `SecretKeySpec` receives the **plaintext DEK**, never the raw HMAC secret as the AES key. The system needs KMS/IAM to protect the DEK separately.
+2. `Cipher.getInstance("AES/GCM/NoPadding")` uses **JCA/JCE**. GCM has no manual block padding; `doFinal` encrypts 32-byte plaintext into 32-byte ciphertext + 16-byte tag.
+3. `cipher.updateAAD(aad(binding))` runs before `doFinal`, binding ciphertext to immutable key/client/audience/version.
+4. `SecureRandom` generates a fresh IV on encryption. **Never reuse `(DEK, IV)`** across retries or re-encrypt operations.
+5. `Envelope` clones arrays in its constructor and accessors. It only holds encrypted data; secret/decrypted DEK arrays and provider internal copies still require separate lifecycles.
+6. `Binding` must come from a **trusted registry**. An attacker must never construct a binding using `X-Client-Id` or `X-Audience` to bypass ownership.
+7. `decrypt` returns the raw secret **only after GCM tag verification succeeds**. Errors must propagate as infrastructure/integrity errors, **never** as a default secret.
+8. `FORMAT` is the **encryption envelope version**, independent of the HTTP canonical version. When changing encryption formats, plan migration and backward compatibility per server policy.
+9. The 32-byte HMAC secret is a **sample policy choice**; systems with different material lengths need corresponding versions/threat models, never silent truncation.
+10. Clearing temporary `byte[]` is only **best effort**: JVM, providers, and OS may retain copies. If policy requires raw keys **never to leave an HSM**, use a non-exportable MAC service instead of this codec.
 
-### 7.2 Chú ý các giới hạn của ví dụ
+### 7.2 Note the Limitations of the Example
 
-`HmacSecretEnvelopeV1` là **primitive mô phỏng phần AES-GCM**. Nó **không**:
+`HmacSecretEnvelopeV1` is a **primitive modeling only the AES-GCM piece**. It **does not**:
 
-- Kết nối KMS hay phân quyền IAM;
-- Sinh, wrap hoặc rewrap DEK thông qua provider;
-- Bảo đảm không tồn tại plaintext secret trong heap/dumps;
-- Lưu record vào DB transaction;
-- Chứng minh GCM nonce uniqueness toàn hệ thống;
-- Xử lý client provisioning/rotation/revocation;
-- Thực thi authorization cho HTTP request.
+- Connect to KMS or enforce IAM authorization;
+- Generate, wrap, or rewrap DEKs through a provider;
+- Guarantee absence of plaintext secrets in heap/dumps;
+- Persist records inside a DB transaction;
+- Prove system-wide GCM nonce uniqueness;
+- Handle client provisioning/rotation/revocation;
+- Enforce authorization for HTTP requests.
 
-Không nên sao chép một ví dụ dùng random DEK vào production rồi **lưu DEK plaintext** cùng envelope. Khi DEK plaintext bị lộ từ cùng DB, mã hóa secret không còn bảo vệ được trong threat model database breach.
+Never copy an example using a random in-memory DEK into production and **store the plaintext DEK** alongside the envelope. If a plaintext DEK leaks from the same DB, secret encryption provides no protection under a database breach threat model.
 
-## 8. Java 17+: unit test encrypt/decrypt, tamper và AAD mismatch
+## 8. Java 17+: Unit Testing Encrypt/Decrypt, Tampering, and AAD Mismatch
 
-Ví dụ thử nghiệm dùng **chỉ các khóa random trong memory**, không mở file và không kết nối KMS. Trong production, DEK phải từ hệ thống quản lý khóa được phê duyệt.
+The test example uses **only in-memory random keys**, opens no files, and connects to no KMS. In production, DEKs must come from an approved key management system.
 
-### 8.1 Một fixture có thể thực thi với JDK 17
+### 8.1 A Runnable Fixture on JDK 17
 
 ```java
 import java.security.MessageDigest;
@@ -618,7 +618,7 @@ public final class EnvelopeRoundTripExample {
                         "HMAC secret did not round-trip");
             }
 
-            // Thay ciphertext nhưng giữ tag => AEAD must fail.
+            // Alter ciphertext while keeping tag => AEAD must fail.
             byte[] tampered = envelope.ciphertextAndTag();
             tampered[0] ^= 0x01;
             var altered = new HmacSecretEnvelopeV1.Envelope(
@@ -628,7 +628,7 @@ public final class EnvelopeRoundTripExample {
                     HmacSecretEnvelopeV1.decrypt(
                             altered, dek, correct));
 
-            // Hoán đổi client binding => AAD mismatch => fail.
+            // Swap client binding => AAD mismatch => fail.
             var wrongClient = new HmacSecretEnvelopeV1.Binding(
                     "kid_checkout_v7",
                     "cli_reconcile_42",
@@ -666,11 +666,11 @@ public final class EnvelopeRoundTripExample {
 }
 ```
 
-**Test này xác minh tính đúng đắn chức năng**, không chứng minh mọi đường chạy luôn constant-time hoặc KMS production an toàn. Không log `rawHmacSecret` hoặc `recovered` để “nhìn cho rõ”. Với lỗi sai ciphertext length, codec có thể ném `IllegalArgumentException` trước khi thực hiện GCM, đó cũng phải được xử lý fail-closed.
+**This test verifies functional correctness**, not that every execution path is constant-time or that production KMS is secure. Never log `rawHmacSecret` or `recovered` just to “inspect them.” For invalid ciphertext lengths, the codec may throw `IllegalArgumentException` before GCM runs, which must also be handled fail-closed.
 
-### 8.2 Tách “sai AAD” khỏi “lỗi client secret” trong telemetry
+### 8.2 Separating “Wrong AAD” from “Client Secret Error” in Telemetry
 
-Nếu AES-GCM decrypt fail, server **chưa có trusted raw HMAC secret** để xác minh request. Không nên trả `invalid HMAC signature` rồi âm thầm thử secret khác, vì điều đó che khuất một lỗi dữ liệu/khóa hạ tầng. Nội bộ có thể ghi:
+If AES-GCM decryption fails, the server **has no trusted raw HMAC secret** to verify the request. Do not return `invalid HMAC signature` and quietly try another secret, as that masks a data/key infrastructure failure. Internally you can record:
 
 ```text
 hmac_secret_decrypt_integrity_failure
@@ -679,24 +679,24 @@ hmac_kms_unavailable
 hmac_key_registry_binding_mismatch
 ```
 
-Response công khai vẫn cần tránh lộ key tồn tại/trạng thái, nhưng ops phải biết đây là **incident về secret storage**, không phải lỗi canonicalization của một client.
+Public responses still must avoid leaking key existence/state, while ops must see that this is a **secret storage incident**, not a client canonicalization error.
 
-## 9. Tích hợp KMS/Vault/HSM mà không để lộ KEK
+## 9. Integrating KMS/Vault/HSM Without Exposing the KEK
 
-Trong production, **KEK nên được quản lý bên ngoài application**, và plaintext DEK chỉ xuất hiện trong bộ nhớ được giới hạn thời gian/quyền nếu cần local AES-GCM.
+In production, **the KEK should be managed outside the application**, and plaintext DEKs should exist only in time- and permission-bounded memory when local AES-GCM is needed.
 
-### 9.1 Hai cách triển khai phổ biến
+### 9.1 Common Deployment Patterns
 
-| Mô hình | Server cần giữ gì? | Ưu điểm | Lưu ý |
+| Pattern | What does the server store? | Advantages | Considerations |
 | --- | --- | --- | --- |
-| **KMS envelope encryption** | Wrapped DEK, IV, AES-GCM ciphertext/tag, trusted metadata | Tách KEK khỏi DB, có KMS policy/audit; encrypt data bằng AEAD local | Plaintext DEK và HMAC secret có mặt tạm trong JVM. |
-| **Vault/secret manager** | Trusted `secretRef` và metadata mapping | Đơn giản hóa rotate, truy cập, secret version và audit | `GetSecretValue` có thể trả plaintext vào process; phụ thuộc provider/IAM. |
-| **HSM/non-exportable HMAC key** | Key handle / reference, policy | Có thể không export raw key; giảm memory exposure | Không phải mọi provider cho phép raw HMAC theo contract; latency/quota/algorithms cần kiểm chứng. |
-| **Tự hardcode AES KEK trong config** | Cả ciphertext và KEK dễ cùng bị compromise | Dễ prototype, **không khuyến nghị** | Phá separation of duties, secret rotation và audit. |
+| **KMS envelope encryption** | Wrapped DEK, IV, AES-GCM ciphertext/tag, trusted metadata | Separates KEK from DB, provides KMS policy/audit; local AEAD encryption | Plaintext DEK and HMAC secret reside briefly in the JVM. |
+| **Vault/secret manager** | Trusted `secretRef` and metadata mapping | Simplifies rotation, access, secret versioning, and auditing | `GetSecretValue` returns plaintext into process; depends on provider/IAM. |
+| **HSM/non-exportable HMAC key** | Key handle / reference, policy | Can avoid exporting raw keys; reduces memory exposure | Not all providers support raw HMAC matching your contract; verify latency/quota/algorithms. |
+| **Hardcoded AES KEK in config** | Both ciphertext and KEK easily compromised together | Quick to prototype, **not recommended** | Breaks separation of duties, secret rotation, and auditing. |
 
-Không khẳng định mọi `KMS.encrypt`/`KMS.decrypt` đều dùng được để tạo **HMAC tag**. Có dịch vụ hỗ trợ API MAC chuyên dụng, có dịch vụ chỉ hỗ trợ encryption/wrapping; thiết kế phải khớp capability thực tế.
+Do not assume every `KMS.encrypt`/`KMS.decrypt` can generate **HMAC tags**. Some services provide dedicated MAC APIs while others only support encryption/wrapping; your design must match actual capabilities.
 
-### 9.2 Pseudocode provisioning với KMS
+### 9.2 Provisioning Pseudocode with KMS
 
 ```text
 function provisionHmacCredential(trustedClient, requestPolicy):
@@ -738,11 +738,11 @@ function provisionHmacCredential(trustedClient, requestPolicy):
         clearBestEffort(rawHmacSecret)
 ```
 
-`kms.generateDataKey` là **tên API khái niệm**, không phải một hàm có sẵn trong JDK. Provider có thể có request types và semantics khác; một số không trả raw DEK hoặc sử dụng authenticated encryption context theo cách riêng.
+`kms.generateDataKey` is a **conceptual API name**, not a built-in JDK method. Providers have different request types and semantics; some do not return a raw DEK or handle authenticated encryption context in provider-specific ways.
 
-**Lưu ý về transaction:** KMS call không tham gia DB transaction; nếu DB insert fail sau GenerateDataKey, bạn có wrapped key orphan hoặc chưa có credential row. Phải có cleanup/retry chính xác và trạng thái `STAGED`. Không đánh dấu key ACTIVE trước khi envelope hoàn chỉnh và client provisioning được xác nhận.
+**Transaction note:** KMS calls do not participate in DB transactions; if the DB insert fails after `GenerateDataKey`, you may have an orphan wrapped key or no credential row. Ensure proper cleanup/retry and `STAGED` state. Never mark a key `ACTIVE` before the envelope is complete and client provisioning is confirmed.
 
-### 9.3 Pseudocode decrypt khi verify
+### 9.3 Decryption Pseudocode During Verification
 
 ```text
 function loadHmacSecretForVerify(untrustedKeyId):
@@ -775,45 +775,45 @@ function loadHmacSecretForVerify(untrustedKeyId):
         clearBestEffort(plaintextDek)
 ```
 
-`aTrustedSecretHandleWithScopedLifetime` ở đây là abstraction, không phải lớp JDK. Nó phải định nghĩa ai sở hữu plaintext, khi nào xóa và không cho worker bất kỳ giữ secret vô hạn. Không tạo một global mutable `byte[]` rồi mọi code có thể đọc/cập nhật; nếu cache secret, phải có policy rõ như mục 12.
+`aTrustedSecretHandleWithScopedLifetime` is an abstraction here, not a JDK class. It must define who owns the plaintext, when it is cleared, and prevent arbitrary workers from retaining secrets indefinitely. Never create a global mutable `byte[]` readable/updatable by arbitrary code; if caching secrets, enforce explicit policies as in Section 12.
 
-### 9.4 IAM tối thiểu và separation of duties
+### 9.4 Least-Privilege IAM and Separation of Duties
 
-| Identity | Quyền cần thiết | Không nên có |
+| Identity | Required permissions | Permissions to deny |
 | --- | --- | --- |
-| Provisioning service | `GenerateDataKey`/encrypt với KEK đã duyệt, ghi credential STAGED | Decrypt toàn bộ keys khác client/environment tùy ý. |
-| HMAC verifier service | Read metadata đúng audience; `DecryptDataKey` cho tập key được phép verify | Create/modify credential ownership, export KEK, thay key grants. |
-| Rotation worker | Quyền rewrap/re-encrypt có thời hạn và audit | Quyền đọc tài nguyên business/authorization không liên quan. |
-| DBA/backup operator | Backup/restore ciphertext và schema | KMS Decrypt cho mọi secret, nếu không thực sự cần. |
-| Security admin | Approve revoke, change KMS policy, key lifecycle | Khả năng truy vấn plaintext secret hàng loạt mà không review. |
-| Metrics/log collector | Chỉ telemetry redacted | Raw MAC, plaintext secret, wrapped DEK không cần thiết. |
+| Provisioning service | `GenerateDataKey`/encrypt with approved KEK, write STAGED credential | Arbitrarily decrypting keys of other clients/environments. |
+| HMAC verifier service | Read metadata for exact audience; `DecryptDataKey` for allowed verify keys | Create/modify credential ownership, export KEK, alter key grants. |
+| Rotation worker | Time-bound, audited rewrap/re-encrypt permissions | Reading unrelated business resources or authorization grants. |
+| DBA/backup operator | Backup/restore ciphertext and schema | KMS Decrypt for all secrets unless strictly required. |
+| Security admin | Approve revocations, update KMS policies, manage key lifecycle | Bulk querying plaintext secrets without review. |
+| Metrics/log collector | Redacted telemetry only | Raw MACs, plaintext secrets, unnecessary wrapped DEKs. |
 
-Một KMS policy cần buộc environment/service/tenant **đúng scope**; khi provider hỗ trợ encryption context, nên bind nó với immutable key identity. Giới hạn tần suất decrypt, quản lý grants và audit `GenerateDataKey`/`Decrypt`, thiết kế break-glass có phê duyệt riêng.
+A KMS policy must enforce **strict scoping** by environment/service/tenant; when the provider supports encryption context, bind it to immutable key identity. Rate-limit decrypt calls, govern grants, audit `GenerateDataKey`/`Decrypt`, and require explicit approval for break-glass access.
 
-## 10. Gắn mã hóa secret vào HMAC verifier mà không nhầm quyền
+## 10. Integrating Secret Encryption Into the HMAC Verifier Without Confusing Permissions
 
-Mã hóa at rest chỉ là **cách mang raw secret vào bước mật mã HMAC**. Nó không thay canonicalization hay cơ chế chống replay.
+Encryption at rest is merely **how the raw secret reaches the HMAC cryptographic step**. It does not replace canonicalization or replay protection.
 
-### 10.1 Hợp đồng HTTP request minh họa: SECRET-ENC-V1
+### 10.1 Illustrative HTTP Request Contract: SECRET-ENC-V1
 
-Ví dụ credential của `cli_checkout_42` có `keyId=kid_checkout_v7`. Hệ thống dùng:
+Suppose `cli_checkout_42` has `keyId=kid_checkout_v7`. The system uses:
 
-| Thành phần | Quy tắc `HMAC-REQUEST/SECRET-ENC-V1` |
+| Component | `HMAC-REQUEST/SECRET-ENC-V1` rule |
 | --- | --- |
-| HMAC algorithm | `HmacSHA256`, full 32-byte MAC, Base64 standard padded 44 chars |
-| Method | `POST`, đúng HTTP method thực thi |
-| Raw target | `/v1/tenants/t-42/payments?mode=instant`; không decode/sort query ngầm |
-| Audience | `payments-api/prod` từ server config/key metadata |
-| Signed header | `Content-Type: application/json` singleton |
-| Key selector | `X-HMAC-Key-Id` singleton, ký nguyên value |
-| Timestamp | `X-HMAC-Timestamp` Unix epoch seconds ASCII canonical, ký |
-| Replay nonce | `X-HMAC-Nonce` 16 random bytes / 32 lowercase hex, ký |
-| Body | SHA-256 của raw application body bytes sau HTTP framing, trước content transform |
-| Encoding | 11 dòng UTF-8 nối LF, không LF cuối |
-| Secret encryption | **Không xuất hiện trên wire**: envelope DEK/KEK/IV là chi tiết server-side |
-| Authorization | Principal từ trusted key/client registry sau HMAC; quyền kiểm tra độc lập |
+| HMAC algorithm | `HmacSHA256`, full 32-byte MAC, standard padded Base64 44 chars |
+| Method | `POST`, exact executed HTTP method |
+| Raw target | `/v1/tenants/t-42/payments?mode=instant`; no silent query decoding/sorting |
+| Audience | `payments-api/prod` from server config/key metadata |
+| Signed header | Singleton `Content-Type: application/json` |
+| Key selector | Singleton `X-HMAC-Key-Id`, exact value signed |
+| Timestamp | `X-HMAC-Timestamp` canonical ASCII Unix epoch seconds, signed |
+| Replay nonce | `X-HMAC-Nonce` 16 random bytes / 32 lowercase hex, signed |
+| Body | SHA-256 of raw application body bytes after HTTP framing, before content transforms |
+| Encoding | 11 UTF-8 lines joined by LF, no trailing LF |
+| Secret encryption | **Absent from the wire**: DEK/KEK/IV envelope is purely server-side |
+| Authorization | Principal from trusted key/client registry after HMAC; permissions checked independently |
 
-### 10.2 Canonical request gồm đúng 11 dòng
+### 10.2 Canonical Request Consists of Exactly 11 Lines
 
 ```text
 HMAC-REQUEST/SECRET-ENC-V1
@@ -825,13 +825,13 @@ content-type:application/json
 x-hmac-key-id:kid_checkout_v7
 x-hmac-timestamp:1767268800
 x-hmac-nonce:7d46b2dd65d618a32ba74de99da88d80
-body-size:<so-byte-body-thuc-te>
+body-size:<actual-body-byte-count>
 body-sha256:<hex-lowercase-SHA256-raw-body>
 ```
 
-`1767268800` là fixture thời gian `2026-01-01T12:00:00Z`, không phải timestamp hợp lệ mặc định tại thời điểm production khác. Hai placeholder cuối phải được thay bằng size/digest **tính từ byte[] thực gửi**; signature thực phải được tính, không dùng ví dụ text như tag hoàn chỉnh.
+`1767268800` is a time fixture `2026-01-01T12:00:00Z`, not a valid default timestamp at another production time. The last two placeholders must be replaced by size/digest **computed from the actual `byte[]` sent**; the real signature must be computed rather than copying a sample placeholder string.
 
-### 10.3 Ví dụ HTTP request được ký
+### 10.3 Signed HTTP Request Example
 
 ```http
 POST /v1/tenants/t-42/payments?mode=instant HTTP/1.1
@@ -845,39 +845,39 @@ X-HMAC-Signature: <base64-32-byte-hmac-sha256>
 {"amountMinor":125000,"currency":"VND"}
 ```
 
-Client đã có raw HMAC secret do provisioning cấp, **không cần biết** server lưu nó dưới AES-GCM/KMS key nào. Một ngày server rewrap DEK từ KEK v1 sang v2, **client không cần ký lại chỉ vì thay KEK** — raw HMAC key không đổi. Nhưng khi raw HMAC key được rotate sang key ID mới, client phải nhận secret mới và ký bằng `keyId` tương ứng.
+The client already holds the provisioned raw HMAC secret and **does not need to know** which AES-GCM/KMS key the server stores it under. If the server rewraps the DEK from KEK v1 to v2, **the client does not need to re-sign just because the KEK changed** — the raw HMAC key is unchanged. However, when the raw HMAC key rotates to a new key ID, the client must receive the new secret and sign with the corresponding `keyId`.
 
-### 10.4 Pipeline verify đầy đủ
+### 10.4 Full Verification Pipeline
 
 ```mermaid
 flowchart TD
     A[HTTP ingress] --> B[Validate framing, duplicate headers, size]
     B --> C[Exact lookup keyId -> trusted key/client record]
     C --> D{Key status, audience, algorithm, version allowed?}
-    D -- Không --> X[Reject authentication]
-    D -- Có --> E[Load encrypted envelope by trusted secretRef]
+    D -- No --> X[Reject authentication]
+    D -- Yes --> E[Load encrypted envelope by trusted secretRef]
     E --> F[KMS unwrap DEK with trusted context]
     F --> G[AES-GCM decrypt + tag/AAD validation]
     G --> H{Secret decrypt successful?}
-    H -- Không --> U[Fail-closed + alert]
-    H -- Có --> I[Build canonical from actual HTTP request]
+    H -- No --> U[Fail-closed + alert]
+    H -- Yes --> I[Build canonical from actual HTTP request]
     I --> J[HMAC-SHA256 + timing-safe compare full tag]
     J --> K{HMAC valid?}
-    K -- Không --> X
-    K -- Có --> L[Clock health + timestamp + current key/client]
+    K -- No --> X
+    K -- Yes --> L[Clock health + timestamp + current key/client]
     L --> M{Freshness and status OK?}
-    M -- Không --> X
-    M -- Có --> N[Atomic reserve nonce in shared replay store]
+    M -- No --> X
+    M -- Yes --> N[Atomic reserve nonce in shared replay store]
     N --> O{New nonce and store healthy?}
-    O -- Không --> U
-    O -- Có --> P[Create authenticated principal]
+    O -- No --> U
+    O -- Yes --> P[Create authenticated principal]
     P --> Q[Authorization on actual action/tenant/resource]
     Q --> R{Authorized?}
-    R -- Không --> Y[Reject forbidden]
-    R -- Có --> S[Business/idempotency workflow]
+    R -- No --> Y[Reject forbidden]
+    R -- Yes --> S[Business/idempotency workflow]
 ```
 
-### 10.5 Server Java 17 pseudocode
+### 10.5 Server Java 17 Pseudocode
 
 ```java
 // PSEUDOCODE: components below are application-defined, not JDK.
@@ -904,7 +904,7 @@ if (client == null || !client.enabled()) {
     return;
 }
 
-// Đọc trusted encryption binding, không tin X-Client-Id/Host raw.
+// Read trusted encryption binding, do not trust raw X-Client-Id/Host.
 SecretEnvelope stored = secretStore.getByTrustedRef(
         key.secretRef());
 
@@ -931,7 +931,7 @@ try {
     clearBestEffort(rawHmacSecret);
 }
 
-// Freshness/time/revocation/nonce phải tiếp tục fail-closed.
+// Freshness/time/revocation/nonce must continue fail-closed.
 if (!clockHealth.healthy()
         || !timestampPolicy.accepts(req.timestamp())
         || !keyRegistry.isStillCurrent(key)
@@ -957,37 +957,37 @@ if (!authorization.canPerform(
 businessService.process(principal, req);
 ```
 
-**Lưu ý:** Không bắt `Exception` tổng quát quanh toàn pipeline rồi trả `authentication=true`. KMS unwrap fail, AEAD tag sai, vault access denied hoặc nonce store outage **đều phải ngăn request đi tới business**. Cần phân loại lỗi nội bộ để alert/recover; thông báo công khai tránh lộ secret existence và chi tiết crypto.
+**Note:** Never wrap the entire pipeline in a broad `catch (Exception)` and return `authentication=true`. KMS unwrap failure, AEAD tag failure, vault access denied, or nonce store outage **must all block the request from reaching business logic**. Categorize errors internally for alerting/recovery; keep public error messages free of secret existence and crypto details.
 
-### 10.6 Mã hóa không tạo quyền cho key
+### 10.6 Encryption Does Not Grant Permissions to a Key
 
-Một client `cli_checkout_42` biết HMAC secret hợp lệ có thể tự ký `POST /v1/tenants/t-99/payments`. Encryption at rest của secret không ngăn chủ key **cố tình tạo request tới tenant khác**. Nếu không có grant trên `t-99`, authorization phải từ chối.
+A client `cli_checkout_42` holding a valid HMAC secret can sign `POST /v1/tenants/t-99/payments`. Encrypting the secret at rest does not stop the key owner from **deliberately crafting a request to another tenant**. Without a grant on `t-99`, authorization must reject it.
 
-**Authentication:** ai có thể chứng minh biết secret tương ứng với key record?
+**Authentication:** who can prove knowledge of the secret matching the key record?
 
-**Authorization:** principal đó có quyền `createPayment` trên **resource thật** mà controller/DB xử lý không?
+**Authorization:** does that principal have permission `createPayment` on **the actual resource** processed by the controller/DB?
 
-Hai quyết định độc lập; ciphertext decrypt đúng cũng không tạo role/admin quyền đặc biệt.
+These are two independent decisions; decrypting ciphertext validly does not confer any admin role or special privilege.
 
-## 11. Rotation: ba loại “xoay khóa” không được đánh đồng
+## 11. Rotation: Three Types of “Key Rotation” That Must Not Be Equated
 
-Có ít nhất ba hoạt động khác nhau:
+There are at least three distinct operations:
 
-| Hoạt động | Thay đổi gì? | Có cần client đổi HMAC secret/key ID? | Mục tiêu |
+| Operation | What changes? | Does client need to change HMAC secret/key ID? | Goal |
 | --- | --- | --- | --- |
-| **KEK rotation / DEK rewrap** | Thay wrapping key hoặc wrapped DEK; HMAC secret và DEK có thể giữ nguyên | **Không**, nếu raw HMAC secret không đổi | Giới hạn rủi ro wrapping key và đáp ứng crypto policy. |
-| **DEK rotation / secret re-encryption** | Sinh DEK mới + IV mới, re-encrypt **cùng HMAC secret** | **Không**, nếu raw secret không đổi | Thay đổi data key bảo vệ ciphertext; nâng format/crypto policy. |
-| **HMAC secret rotation** | Sinh **raw HMAC secret mới**, cấp **key ID mới** và credential record mới | **Có** | Thu hồi khả năng ký của key cũ; đáp ứng compromise/credential lifetime. |
+| **KEK rotation / DEK rewrap** | Changes wrapping key or wrapped DEK; HMAC secret and DEK may stay the same | **No**, if the raw HMAC secret is unchanged | Limits wrapping-key exposure and meets crypto policy. |
+| **DEK rotation / secret re-encryption** | Generates new DEK + new IV, re-encrypts **the same HMAC secret** | **No**, if raw secret is unchanged | Rotates data key protecting ciphertext; upgrades format/crypto policy. |
+| **HMAC secret rotation** | Generates **fresh raw HMAC secret**, issues **new key ID** and new credential record | **Yes** | Revokes old key's signing ability; addresses compromise/credential lifetime. |
 
-### 11.1 Rewrap DEK không tương đương revoke HMAC key
+### 11.1 Rewrapping the DEK Is Not Equivalent to Revoking the HMAC Key
 
-Giả sử secret S của key `kid_checkout_v7` bị lộ từ client. Ops rewrap DEK từ KEK A sang KEK B, DB có ciphertext mới hoặc wrapped key mới, nhưng **S vẫn là S**. Attacker đã biết S vẫn có thể tính HMAC cho mọi canonical request thuộc key v7 khi key còn ACTIVE/VERIFY_ONLY.
+Suppose secret S of key `kid_checkout_v7` leaks from a client. Ops rewraps the DEK from KEK A to KEK B; the DB now holds new ciphertext or a new wrapped key, yet **S is still S**. An attacker who already knows S can still compute HMACs for every canonical request under v7 while v7 remains ACTIVE/VERIFY_ONLY.
 
-**Phải rotate HMAC key material và revoke key v7.** Rewrap KEK chỉ xử lý rủi ro ở tầng encryption at rest; nó **không** thu hồi kiến thức về plaintext secret đã bị lộ.
+**You must rotate the HMAC key material and revoke key v7.** Rewrapping the KEK only addresses risk at the encryption-at-rest layer; it **does not** revoke knowledge of a leaked plaintext secret.
 
-### 11.2 Rewrap đúng
+### 11.2 Proper Rewrapping
 
-Một quy trình an toàn:
+A safe workflow:
 
 ```text
 old wrapping KEK + wrapped DEK
@@ -1008,23 +1008,23 @@ verify decrypt via policy, audit revisions
 retire old KEK only after all ciphertext/backups are recoverable
 ```
 
-Khi provider hỗ trợ **KMS re-encrypt** mà không xuất plaintext DEK về ứng dụng, ưu tiên tính năng đó. Nếu phải unwrap/re-wrap DEK trong process, giới hạn lifetime, audit, cleanup, IAM và bảo vệ plaintext. Không cho verifier tự thử ngẫu nhiên mọi KEK versions khi lỗi: dùng `kekRef`/envelope version **từ trusted metadata** và migration policy rõ ràng.
+When the provider supports **KMS re-encrypt** without exporting the plaintext DEK to the application, prefer that feature. If DEK unwrap/re-wrap must happen in-process, bound its lifetime, audit, clean up, enforce IAM, and protect plaintext. Never let the verifier randomly try all KEK versions on error: use the `kekRef`/envelope version **from trusted metadata** and an explicit migration policy.
 
-### 11.3 DEK rotation / re-encrypt raw secret
+### 11.3 DEK Rotation / Re-Encrypting the Raw Secret
 
-Để đổi DEK:
+To rotate a DEK:
 
-1. Xác thực quyền rotation worker và trạng thái record.
-2. Dùng old KEK unwrap old DEK và old AES-GCM decrypt raw HMAC secret trong trusted process.
-3. KMS sinh **DEK mới độc lập**, worker tạo **IV mới** và encrypt raw secret với AAD theo metadata đáng tin.
-4. Lưu envelope mới atomically/versioned, tránh readers thấy **new IV nhưng old ciphertext**.
-5. Verify decryption/integrity của bản mới trước cutover; kiểm tra backup/rollback policy.
-6. Dọn copies plaintext và retire old wrapped DEK theo retention/audit.
-7. **Không đổi keyId/clientId/principal** chỉ vì thay khóa mã hóa at rest.
+1. Verify the rotation worker's permissions and the record's state.
+2. Use the old KEK to unwrap the old DEK and decrypt the raw HMAC secret via old AES-GCM inside a trusted process.
+3. Have KMS generate a **fresh independent DEK**, generate a **fresh IV**, and encrypt the raw secret with AAD from trusted metadata.
+4. Persist the new envelope atomically/versioned so readers never observe **new IV with old ciphertext**.
+5. Verify decryption/integrity of the new record before cutover; check backup/rollback policy.
+6. Wipe plaintext copies and retire the old wrapped DEK per retention/audit.
+7. **Do not change `keyId`/`clientId`/`principal`** merely because the at-rest encryption key changed.
 
-Nếu binding AAD thay đổi khi migration, đó là **bước riêng** phải có trusted metadata mapping/approval. Không “sửa” AAD mismatch bằng cách bỏ AAD.
+If AAD bindings change during migration, that is a **separate step** requiring trusted metadata mapping/approval. Never “fix” an AAD mismatch by dropping AAD.
 
-### 11.4 Rotation raw HMAC secret
+### 11.4 Rotating the Raw HMAC Secret
 
 ```text
 client = cli_checkout_42
@@ -1033,66 +1033,66 @@ client = cli_checkout_42
   +-- keyId kid_checkout_v8   ACTIVE,      secret S8 (fresh)
 ```
 
-S7 và S8 là **hai raw secrets khác nhau**, mỗi credential có envelope/DEK/wrapped DEK riêng. Server exact-lookup theo key ID; không thử S7 rồi S8 nếu client khai `kid_checkout_v8`. Khi v7 REVOKED, MAC tính bằng S7 dù đúng vẫn bị từ chối.
+S7 and S8 are **two distinct raw secrets**, each credential having its own envelope/DEK/wrapped DEK. The server performs an exact lookup by key ID; never try S7 then S8 if the client declares `kid_checkout_v8`. Once v7 is REVOKED, MACs computed with S7 are rejected even if mathematically valid.
 
-**Replay domain** nên được ghim theo client/principal + audience theo contract, không reset chỉ vì đổi key version. Còn authorization kiểm tra principal trên resource; đổi key không tự cấp thêm scopes.
+The **replay domain** should be pinned to client/principal + audience per contract, not reset merely because the key version changed. Meanwhile, authorization checks the principal on the resource; changing keys never grants extra scopes.
 
-## 12. Secret caching và memory: encryption at rest có điểm mù
+## 12. Secret Caching and Memory: Encryption at Rest Has Blind Spots
 
-Một số verifier giải mã shared secret **trong mỗi request**; số khác cache plaintext secret hoặc key handle để giảm KMS latency. Cả hai có trade-off.
+Some verifiers decrypt the shared secret **on every request**; others cache the plaintext secret or key handle to reduce KMS latency. Both carry trade-offs.
 
-### 12.1 Cache bằng gì và trong bao lâu?
+### 12.1 What to Cache and for How Long?
 
-| Phương án | Lợi ích | Rủi ro |
+| Approach | Benefit | Risk |
 | --- | --- | --- |
-| Không cache plaintext, gọi KMS/secret manager mỗi verify | Giới hạn plaintext lifetime, dễ revoke trong nhiều thiết kế | KMS latency/cost, quota, dependency availability. |
-| Cache decrypted HMAC secret vài giây/phút | Giảm latency và throughput load | Plaintext nằm trong JVM heap, stale after revoke, memory dumps. |
-| Cache encrypted envelope + metadata | Ít plaintext stored in process | Vẫn cần KMS unwrap khi verify; cache metadata status có thể stale. |
-| Cache non-exportable HSM key handle | Không mang raw key ra JVM nếu provider hỗ trợ | Policy/handle lifetime và HSM dependency cần quản lý. |
-| Persist plaintext key ra local file để “cache qua restart” | Nhanh | Thường phá at-rest encryption và secret lifecycle. |
+| No plaintext caching; call KMS/secret manager per verify | Minimizes plaintext lifetime, simplifies revocation in many designs | KMS latency/cost, quotas, dependency availability. |
+| Cache decrypted HMAC secret for seconds/minutes | Reduces latency and throughput load | Plaintext stays in JVM heap, stale after revoke, memory dumps. |
+| Cache encrypted envelope + metadata | Less plaintext stored in process | Still needs KMS unwrap per verify; cached metadata status may go stale. |
+| Cache non-exportable HSM key handle | Keeps raw key out of JVM if provider supports it | Handle/policy lifetime and HSM dependency must be managed. |
+| Persist plaintext key to local file to “cache across restarts” | Fast | Usually breaks at-rest encryption and secret lifecycle. |
 
-Khi cache raw secrets, hãy xác định:
+When caching raw secrets, specify:
 
-- Scope cache theo **exact keyId + immutable key revision/secret version**, không theo raw client claim.
-- LRU/TTL bounded, entry size/quota, tránh attacker tạo triệu key IDs làm full cache.
-- Revocation/disable client phải invalidate hoặc vượt được cache bằng **authoritative status recheck**.
-- Không chia cache key material giữa staging và production.
-- Không ghi plaintext ra swap/dump/log/metrics/exception; giới hạn diagnostic tools.
-- Có cách shutdown/evict best-effort để xóa mảng nếu implementation cho phép, nhưng không hứa JVM xóa mọi bản sao.
+- Scope the cache by **exact `keyId` + immutable key revision/secret version**, never by raw client claims.
+- Bounded LRU/TTL, entry limits/quotas to prevent attackers from flooding cache with millions of key IDs.
+- Revocation/client disabling must invalidate or override the cache via **authoritative status rechecks**.
+- Never share cached key material between staging and production.
+- Never write plaintext to swap/dumps/logs/metrics/exceptions; restrict diagnostic tools.
+- Implement best-effort shutdown/eviction wiping of arrays if supported, without promising the JVM erases all copies.
 
-### 12.2 Zeroization trong Java có giới hạn
+### 12.2 Zeroization in Java Has Limits
 
-`Arrays.fill(byteArray, (byte) 0)` có thể giảm lifetime của một số plaintext copies do caller sở hữu. Nhưng:
+`Arrays.fill(byteArray, (byte) 0)` can shorten the lifetime of some caller-owned plaintext copies. However:
 
-- `SecretKeySpec` có thể copy key bytes; JCA provider có thể có internal copies.
-- JVM GC, JIT, heap dump, swapping hoặc virtual memory có thể giữ dữ liệu.
-- Java `String` bất biến, không phải nơi lý tưởng để lưu secret lâu dài vì khó xóa.
-- `getEncoded()` có thể tạo một byte[] copy mới; cần quản lý ownership của copy đó.
-- Không lưu secret trong record/toString/log; không serialize object secret vào tracing.
+- `SecretKeySpec` may copy key bytes; JCA providers may retain internal copies.
+- JVM GC, JIT, heap dumps, swapping, or virtual memory can preserve data.
+- Java `String` is immutable and unsuitable for long-lived secret storage because it is hard to clear.
+- `getEncoded()` may allocate a new `byte[]` copy; manage ownership of that copy.
+- Never store secrets in record `toString()`, logs, or serialize secret objects into traces.
 
-**Bảo vệ chính vẫn là least privilege, process isolation và giảm thời gian/độ rộng tiếp xúc**. Nếu threat model không chấp nhận raw HMAC key xuất hiện trong JVM, dùng HSM/MAC service non-exportable thích hợp.
+**Primary defenses remain least privilege, process isolation, and minimizing exposure time and surface.** If your threat model forbids raw HMAC keys from ever appearing in the JVM, use an appropriate non-exportable HSM/MAC service.
 
-### 12.3 “Decrypt on every request” cũng cần quota
+### 12.3 “Decrypt on Every Request” Also Needs Quotas
 
-Attacker có thể gửi một triệu request dùng một `keyId` tồn tại nhưng signature sai; nếu verifier gọi KMS decrypt cho tất cả, có thể tạo **KMS cost/latency DoS**.
+An attacker can send a million requests with an existing `keyId` and invalid signatures; if the verifier calls KMS decrypt on all of them, this causes **KMS cost/latency DoS**.
 
-Trước KMS:
+Before calling KMS:
 
-- Validate method, URI/framing, header occurrences, size limits và signature encoding.
-- Exact key lookup + policy status/audience/canonical version, rate limit theo nguồn/endpoint.
-- Quota/negative-cache bounded cho random key IDs.
-- Giới hạn concurrency KMS unwrap và timeouts, circuit breaker **fail-closed**.
-- Phân biệt errors và metrics để không lộ existence của key qua response.
+- Validate method, URI/framing, header occurrences, size limits, and signature encoding.
+- Exact key lookup + policy status/audience/canonical version, and rate-limit per source/endpoint.
+- Quota / bounded negative cache for random key IDs.
+- Limit KMS unwrap concurrency and timeouts, with a **fail-closed** circuit breaker.
+- Differentiate errors and metrics internally without leaking key existence in responses.
 
-**Không chấp nhận MAC sai hay bypass KMS khi quota hết.** Availability được giải bằng cache/quota/architecture, không bỏ authentication.
+**Never accept bad MACs or bypass KMS when quotas exhaust.** Availability is solved via caching, quotas, and architecture — not by dropping authentication.
 
-## 13. Backup/restore, disaster recovery và vòng đời KEK
+## 13. Backup/Restore, Disaster Recovery, and KEK Lifecycle
 
-Một encrypted secret record chỉ có ích nếu tổ chức **có thể phục hồi DEK/KEK đúng policy** khi xảy ra sự cố, nhưng không để backup trở thành đường lộ plaintext.
+An encrypted secret record is only useful if the organization **can recover the DEK/KEK under policy** during an incident, without turning backups into a plaintext leak vector.
 
-### 13.1 Backup phải chứa gì?
+### 13.1 What Must a Backup Contain?
 
-Nếu dùng envelope encryption, bản backup thường cần:
+With envelope encryption, backups typically require:
 
 ```text
 Credential metadata:
@@ -1113,183 +1113,183 @@ Operational recovery:
     rotation/revocation log
 ```
 
-Backup **không nên chứa plaintext secret hoặc KEK plaintext** chỉ vì phục hồi cho “dễ”. Nếu KMS key bị hủy không thể phục hồi, wrapped DEKs có thể trở nên **không decrypt được vĩnh viễn**. Cần kế hoạch KMS lifecycle, retention, khóa không thể xóa trước hạn, DR regions và test restore có kiểm soát.
+Backups **must never contain plaintext secrets or plaintext KEKs** just to make recovery “easier.” If a KMS key is permanently destroyed, wrapped DEKs become **permanently undecryptable**. Plan KMS lifecycle, retention, deletion protection, DR regions, and controlled restore drills.
 
-### 13.2 Multi-region KMS và dữ liệu encryption
+### 13.2 Multi-Region KMS and Encrypted Data
 
-Các vấn đề cần lên kế hoạch:
+Issues to plan for:
 
-- KEK reference có sẵn trong DR region không, hay phải rewrap?
-- Có copy ciphertext nhưng **không** có quyền decrypt ở DR region?
-- KMS replication/backup có bảo toàn policy/audit và encryption context không?
-- Credential metadata/ciphertext có khớp cùng revision sau failover không?
-- Restore có vô tình phục hồi key `REVOKED` thành `ACTIVE` hoặc reset nonce replay store không?
-- Secret đã revoke có bị “sống lại” nếu restore một DB snapshot cũ không?
+- Is the KEK reference available in the DR region, or must it be rewrapped?
+- Could ciphertext be replicated **without** decrypt permissions in the DR region?
+- Does KMS replication/backup preserve policies/audits and encryption context?
+- Do credential metadata and ciphertext match the same revision after failover?
+- Could restore accidentally revert a `REVOKED` key back to `ACTIVE` or wipe the nonce replay store?
+- Could a revoked secret “come back to life” by restoring an old DB snapshot?
 
-**Không coi backup ciphertext là hoàn chỉnh** nếu KMS/secret policy không cho unwrap ở recovery target. Ngược lại, không mở `kms:Decrypt *` toàn tổ chức chỉ để DR dễ. DR access cần least privilege, approval và kiểm tra định kỳ bằng **test credentials**, không làm lộ production secrets.
+**Never consider a ciphertext backup complete** if KMS/secret policies do not permit unwrapping at the recovery target. Conversely, never open `kms:Decrypt *` org-wide just to simplify DR. DR access needs least privilege, approvals, and periodic testing using **test credentials** without exposing production secrets.
 
-### 13.3 KMS deletion và crypto-shredding
+### 13.3 KMS Deletion and Crypto-Shredding
 
-Xóa KEK có thể khiến ciphertext/wrapped DEKs trở nên không thể decrypt — đây có thể là một phần chiến lược **crypto-shredding**, nhưng rất dễ gây mất dữ liệu nếu nhiều secrets/backup còn phụ thuộc KEK đó. Không thực hiện destructive deletion nếu chưa có dependency graph, retention approval, migration/rewrap và key-recovery policy.
+Deleting a KEK can render ciphertext/wrapped DEKs undecryptable — which can be part of a **crypto-shredding** strategy, yet easily causes data loss if other secrets/backups still depend on that KEK. Never execute destructive deletion without a dependency graph, retention approval, migration/rewrap, and key-recovery policy.
 
-**Revoke HMAC key** không nhất thiết xóa KEK: nhiều credentials khác có thể vẫn phụ thuộc KEK. Ngược lại **revoke client** phải làm verifier không accept key/client đó ngay cả khi secret trong KMS vẫn decrypt được.
+**Revoking an HMAC key** does not necessarily delete the KEK: many other credentials may depend on the same KEK. Conversely, **revoking a client** must make the verifier reject that key/client even if the secret in KMS remains decryptable.
 
-## 14. Error handling, observability và kiểm soát rò rỉ secret
+## 14. Error Handling, Observability, and Controlling Secret Leaks
 
-### 14.1 Phân loại lỗi nội bộ
+### 14.1 Internal Error Classification
 
-| Error category | Ý nghĩa | Phản ứng an toàn |
+| Error category | Meaning | Safe reaction |
 | --- | --- | --- |
-| `KEY_ID_NOT_FOUND` | Selector không có trusted record | Reject authentication generic; không dùng secret default. |
-| `KEY_REVOKED_OR_EXPIRED` | Credential không được verify | Reject, invalidate cache theo policy. |
-| `CLIENT_DISABLED` | Client ownership không còn hợp lệ | Reject **mọi keys** của client. |
-| `KMS_ACCESS_DENIED` | Verifier thiếu quyền unwrap | **Fail-closed**, alert policy/permission. |
-| `KMS_UNAVAILABLE` | Vault/KMS outage/quota/network | **Fail-closed**, có thể trả 503 theo policy. |
-| `ENVELOPE_VERSION_UNSUPPORTED` | Ciphertext chưa được migration/không được hỗ trợ | Reject, không tự thử legacy cipher. |
-| `AEAD_TAG_MISMATCH` | Sai DEK/IV/ciphertext/AAD hoặc tampering | Reject, alert integrity incident; không xuất plaintext. |
-| `HMAC_TAG_MISMATCH` | Decrypt được key nhưng request MAC sai | Reject authentication; không reserve nonce. |
-| `NONCE_ALREADY_USED` | HMAC pass nhưng signed attempt đã dùng | Reject replay. |
-| `NONCE_STORE_UNAVAILABLE` | Không chứng minh uniqueness | **Fail-closed**, không fallback Map local. |
-| `AUTHORIZATION_DENIED` | MAC/replay pass nhưng principal thiếu quyền | 403/404 theo API/resource policy; không tạo side effect. |
+| `KEY_ID_NOT_FOUND` | Selector has no trusted record | Generic authentication reject; never use a default secret. |
+| `KEY_REVOKED_OR_EXPIRED` | Credential not permitted for verification | Reject, invalidate cache per policy. |
+| `CLIENT_DISABLED` | Client ownership no longer valid | Reject **all keys** of the client. |
+| `KMS_ACCESS_DENIED` | Verifier lacks unwrap permission | **Fail closed**, alert on policy/permission drift. |
+| `KMS_UNAVAILABLE` | Vault/KMS outage/quota/network | **Fail closed**, optionally return 503 per policy. |
+| `ENVELOPE_VERSION_UNSUPPORTED` | Unmigrated/unsupported ciphertext format | Reject, never try legacy ciphers automatically. |
+| `AEAD_TAG_MISMATCH` | Wrong DEK/IV/ciphertext/AAD or tampering | Reject, alert on integrity incident; never output plaintext. |
+| `HMAC_TAG_MISMATCH` | Key decrypted, but request MAC invalid | Reject authentication; do not reserve nonce. |
+| `NONCE_ALREADY_USED` | HMAC passed, but signed attempt already used | Reject replay. |
+| `NONCE_STORE_UNAVAILABLE` | Cannot prove uniqueness | **Fail closed**, never fall back to local Map. |
+| `AUTHORIZATION_DENIED` | MAC/replay passed, but principal lacks permission | 403/404 per API/resource policy; no side effects. |
 
-Không nên trả chính xác “KMS A key version 7 bị disable” hay toàn bộ `secretRef`/AAD ra HTTP response. Public error normalization giúp hạn chế key enumeration. **Telemetry nội bộ** vẫn cần đủ loại sự cố để xử lý đúng, nhưng không chứa secret bytes.
+Never return details like “KMS A key version 7 is disabled” or full `secretRef`/AAD in HTTP responses. Public error normalization helps mitigate key enumeration. **Internal telemetry** still needs clear incident categories without containing secret bytes.
 
-### 14.2 Những dữ liệu không nên ghi log
+### 14.2 Data Never to Log
 
-- Raw HMAC secret, plaintext DEK, plaintext KEK;
-- Base64/hex của những khóa đó, kể cả “chỉ 8 ký tự đầu” nếu không có policy;
-- HTTP `Authorization`/`X-HMAC-Signature` đầy đủ vì có thể bị replay;
-- Full canonical request chứa URL/body/PII/token nhạy cảm;
-- KMS decrypt response, raw ciphertext/whole wrapped DEK ngoài môi trường kiểm soát;
-- Stack traces/exception object chứa key material trong message;
-- Client secret trong audit event của provisioning.
+- Raw HMAC secrets, plaintext DEKs, plaintext KEKs;
+- Base64/hex encodings of those keys, even “just the first 8 chars” without explicit policy;
+- Full HTTP `Authorization`/`X-HMAC-Signature` headers since they may be replayed;
+- Full canonical requests containing URLs/bodies/PII/sensitive tokens;
+- KMS decrypt responses, raw ciphertext/full wrapped DEKs outside controlled environments;
+- Stack traces/exception objects containing key material in messages;
+- Client secrets in provisioning audit events.
 
-Tín hiệu an toàn hơn có thể là **request correlation ID**, outcome category, bounded key/client ID **đã được xác thực và được phép log**, key revision, envelope version, KMS latency/availability, decrypt failure counts, cache hit ratio và nonce replay counts. Raw key ID chưa HMAC verify **không phải bằng chứng client đó gửi request**.
+Safer signals include **request correlation IDs**, outcome categories, bounded **authenticated and log-approved** key/client IDs, key revisions, envelope versions, KMS latency/availability, decrypt failure counts, cache hit ratios, and nonce replay counts. Unverified raw key IDs **do not prove that client sent the request**.
 
-### 14.3 Các chỉ số nên theo dõi
+### 14.3 Metrics to Monitor
 
-| Metric | Mục đích |
+| Metric | Purpose |
 | --- | --- |
-| `hmac_kms_unwrap_latency_seconds` | Theo dõi latency/quota của dependency bảo mật. |
-| `hmac_kms_access_denied_total` | Phát hiện IAM drift hoặc request ngoài phạm vi. |
-| `hmac_envelope_aead_failure_total` | Cảnh báo tampering, record swap hoặc mismatch metadata. |
-| `hmac_envelope_unsupported_version_total` | Phát hiện migration chưa hoàn tất. |
-| `hmac_secret_plaintext_cache_entries` | Giám sát giới hạn plain secret memory. |
-| `hmac_key_revocation_lag_seconds` | Kiểm tra revocation SLO qua replicas. |
-| `hmac_secret_rotation_due_total` | Theo dõi credential sắp hết hạn theo policy. |
-| `hmac_nonce_replay_total` | Phân biệt replay khỏi KMS/integrity errors. |
-| `hmac_authorization_denied_total` | Phát hiện request authenticated nhưng không có quyền. |
+| `hmac_kms_unwrap_latency_seconds` | Track latency/quota of security dependency. |
+| `hmac_kms_access_denied_total` | Detect IAM drift or out-of-scope requests. |
+| `hmac_envelope_aead_failure_total` | Alert on tampering, record swaps, or metadata mismatches. |
+| `hmac_envelope_unsupported_version_total` | Detect incomplete migrations. |
+| `hmac_secret_plaintext_cache_entries` | Monitor plaintext secret memory footprint. |
+| `hmac_key_revocation_lag_seconds` | Verify revocation SLO across replicas. |
+| `hmac_secret_rotation_due_total` | Track credentials approaching policy expiration. |
+| `hmac_nonce_replay_total` | Distinguish replays from KMS/integrity errors. |
+| `hmac_authorization_denied_total` | Detect authenticated requests lacking authorization. |
 
-### 14.4 Chẩn đoán KMS outage
+### 14.4 Diagnosing a KMS Outage
 
-1. Kiểm tra KMS/Vault health, quota và IAM grant vừa thay đổi.
-2. Xác định chỉ một wrapping key/region bị ảnh hưởng hay tất cả credentials.
-3. Không bật bypass decrypt, không chuyển sang secret env var dự phòng plaintext không được phê duyệt.
-4. Nếu cần failover, dùng DR key/policy **đã chuẩn bị và test**; không dùng blind fallback KEK.
-5. Chuyển instance/traffic khi không có khả năng verify; trả lỗi unavailable phù hợp.
-6. Bảo vệ cache plaintext (nếu có) theo documented revocation/SLO thay vì “cache vô hạn để chống outage”.
-7. Audit mọi lần thay đổi policy hoặc credential revision; ngăn một bản restore cũ làm sống lại key revoked.
-8. Sau khôi phục, kiểm tra HMAC request test-only, clock, nonce store và authorization end-to-end.
+1. Check KMS/Vault health, quotas, and recent IAM grant changes.
+2. Determine whether one wrapping key/region or all credentials are affected.
+3. Never enable decryption bypass, and never switch to unapproved plaintext env var fallbacks.
+4. If failover is required, use **pre-prepared and tested** DR keys/policies; never use a blind fallback KEK.
+5. Shed/redirect traffic when unable to verify; return appropriate unavailable errors.
+6. Govern any plaintext cache strictly per documented revocation/SLO rather than “cache forever to survive outages.”
+7. Audit all policy or credential revision changes; prevent old restores from reviving revoked keys.
+8. After recovery, verify test-only HMAC requests, clocks, nonce store, and end-to-end authorization.
 
-## 15. Những anti-pattern về Secret encryption
+## 15. Secret Encryption Anti-Patterns
 
-| Anti-pattern | Rủi ro | Sửa thế nào |
+| Anti-pattern | Risk | How to fix |
 | --- | --- | --- |
-| Lưu raw HMAC secret plaintext trong DB/JSON config | Lộ DB = lộ credential | Dùng secret manager hoặc envelope encryption. |
-| Đặt tên cột `encrypted_secret` nhưng lưu Base64(secret) | Chỉ encoding, không confidentiality | AEAD + protected DEK/KEK. |
-| Lưu ciphertext và plaintext DEK/KEK ở cùng DB | Đánh mất key separation | KMS/HSM key management, wrapped DEK. |
-| Hardcode KEK vào source hoặc image/container | Source/image breach = decrypt toàn bộ | KMS, IAM, secret delivery/rotation. |
-| Dùng `AES/ECB` hoặc CBC thiếu integrity | Tampering không phát hiện/khả năng oracle | AEAD như AES-GCM với authenticated tag/AAD. |
-| Tái sử dụng IV dưới cùng DEK | Có thể phá nghiêm trọng GCM security | Fresh DEK/unique IV policy; audit encryption routines. |
-| Dùng timestamp/HMAC nonce làm GCM IV | Confuse hai loại nonce, dễ lặp | Random 12-byte GCM IV riêng, ký HTTP nonce riêng. |
-| Bỏ GCM tag check khi decrypt lỗi | Sử dụng plaintext không tin cậy | Fail-closed, không trả một phần plaintext. |
-| AAD lấy nguyên `X-Client-Id` do user khai | Record swap/identity confusion | Trusted immutable key/client mapping. |
-| Không bind ciphertext với key ID/client/audience | Swap encrypted secret giữa records khó bị phát hiện | Stable AAD + KMS context + registry integrity. |
-| Cho key ID tự tạo KMS path | Confused deputy/path traversal | Exact lookup secretRef do server quản lý. |
-| Rewrap KEK rồi coi HMAC secret đã được rotate | Attacker biết secret cũ vẫn ký được | Cấp HMAC secret mới/key ID mới, revoke key cũ. |
-| Rotate HMAC key bằng cách chỉ đổi key ID nhưng giữ secret | Key compromise không được khắc phục | Fresh independently random raw secret. |
-| Cache plaintext secret vô hạn, không invalidation | Key revoke không có hiệu lực, memory exposure | Bounded TTL/revision, fresh status checks. |
-| KMS outage → chọn default key hoặc skip HMAC | Authentication bypass | Fail-closed + resilience ở dependency. |
-| Giải mã được secret → coi client authorized mọi resource | Bỏ authorization | Verify MAC/time/nonce rồi policy theo actual resource. |
-| Dùng HMAC key chung cho nhiều clients | Không phân biệt signer, impersonation | Credential/secret riêng cho mỗi client. |
-| Restore DB cũ làm key REVOKED thành ACTIVE | Credential cũ được sống lại | Security state reconciliation/invalidation sau restore. |
+| Storing raw HMAC secret plaintext in DB/JSON config | DB leak = credential leak | Use secret manager or envelope encryption. |
+| Naming column `encrypted_secret` while storing Base64(secret) | Encoding only, no confidentiality | AEAD + protected DEK/KEK. |
+| Storing ciphertext and plaintext DEK/KEK in the same DB | Loses key separation | KMS/HSM key management, wrapped DEK. |
+| Hardcoding KEK in source or image/container | Source/image breach = decrypt everything | KMS, IAM, secret delivery/rotation. |
+| Using `AES/ECB` or unauthenticated CBC | Undetected tampering / oracle attacks | AEAD such as AES-GCM with authenticated tag/AAD. |
+| Reusing IV under the same DEK | Severely breaks GCM security | Fresh DEK / unique IV policy; audit encryption routines. |
+| Using timestamp/HMAC nonce as GCM IV | Conflates two nonce types, easy reuse | Dedicated random 12-byte GCM IV; sign HTTP nonce separately. |
+| Ignoring GCM tag check on decrypt error | Uses untrusted plaintext | Fail closed, never return partial plaintext. |
+| Building AAD from user-supplied `X-Client-Id` | Record swap / identity confusion | Trusted immutable key/client mapping. |
+| Not binding ciphertext to key ID/client/audience | Swapping encrypted secrets between records goes undetected | Stable AAD + KMS context + registry integrity. |
+| Letting key ID build KMS path directly | Confused deputy / path traversal | Exact lookup of server-managed `secretRef`. |
+| Rewrapping KEK and assuming HMAC secret rotated | Attacker holding old secret can still sign | Issue fresh HMAC secret / new key ID, revoke old key. |
+| Rotating HMAC key by changing only key ID while keeping secret | Key compromise remains unresolved | Fresh independently random raw secret. |
+| Caching plaintext secret indefinitely without invalidation | Revocation fails to take effect, memory exposure | Bounded TTL/revision, fresh status checks. |
+| KMS outage → pick default key or skip HMAC | Authentication bypass | Fail closed + dependency resilience. |
+| Secret decrypted → treat client as authorized for all resources | Bypasses authorization | Verify MAC/time/nonce then enforce policy on actual resource. |
+| Sharing one HMAC key across multiple clients | Cannot distinguish signers, impersonation | Dedicated credential/secret per client. |
+| Restoring old DB turns REVOKED key back to ACTIVE | Revoked credential resurrected | Post-restore security state reconciliation/invalidation. |
 
-### 15.1 Vì sao “mã hóa hai lần” không tự động an toàn gấp đôi?
+### 15.1 Why “Encrypting Twice” Is Not Automatically Twice as Secure
 
-Hai lớp mã hóa chỉ hữu ích khi có **threat boundaries và key management** rõ. Nếu cả hai khóa AES đều nằm trong cùng environment variable mà ứng dụng/attacker truy cập được, double encryption không thay đổi nhiều rủi ro. Ngược lại, mỗi lớp có thể tăng lỗi cấu hình, trì hoãn rotation và khó recovery.
+Two layers of encryption help only when there are distinct **threat boundaries and key management**. If both AES keys sit in the same environment variable accessible to the app/attacker, double encryption barely changes risk. Conversely, extra layers increase misconfiguration, delay rotation, and complicate recovery.
 
-Ưu tiên **một thiết kế envelope/managed secret store chuẩn, tách quyền, có authenticated encryption, audit và quy trình phục hồi** hơn nhiều lớp crypto tự viết.
+Prefer **one standard envelope/managed secret store design with separated permissions, authenticated encryption, auditing, and recovery procedures** over layered custom crypto.
 
-## 16. Ma trận kiểm thử Secret encryption và HMAC toàn tuyến
+## 16. Test Matrix for Secret Encryption and End-to-End HMAC
 
-Kiểm thử nên tách **AES-GCM primitive**, **KMS/secret storage integration**, **key lifecycle** và **HTTP authentication/authorization**. Không test một cách vòng tròn chỉ bằng “encrypt rồi decrypt trong cùng process, so secret bằng một hàm có sẵn”, vì KMS IAM, backup, metadata và proxy vẫn có thể sai.
+Testing should separate **AES-GCM primitives**, **KMS/secret storage integration**, **key lifecycle**, and **HTTP authentication/authorization**. Do not test circularly by only doing “encrypt then decrypt in the same process and compare secrets with a helper,” because KMS IAM, backups, metadata, and proxies can still be misconfigured.
 
-| Case | Tình huống | Kết quả kỳ vọng |
+| Case | Scenario | Expected outcome |
 | --- | --- | --- |
-| E01 | Sinh 32-byte HMAC secret và 32-byte DEK độc lập bằng CSPRNG. | Hai material khác nhiệm vụ, không derive từ key ID. |
-| E02 | AES-256-GCM encrypt một raw HMAC secret 32 bytes. | IV 12 bytes, ciphertext||tag 48 bytes theo ENVELOPE-V1. |
-| E03 | Decrypt với đúng DEK/IV/AAD. | Khôi phục chính xác 32 raw HMAC key bytes. |
-| E04 | Sửa một byte ciphertext, giữ tag cũ. | GCM tag fail, không trả plaintext. |
-| E05 | Sửa một byte tag. | GCM tag fail, fail-closed. |
-| E06 | Sửa IV của envelope nhưng giữ tag/ciphertext. | Authentication fail, không dùng secret. |
-| E07 | Dùng DEK khác để decrypt. | Authentication fail. |
-| E08 | Dùng `clientId` khác làm AAD. | Authentication fail; không swap credential giữa clients. |
-| E09 | Dùng `keyId` khác làm AAD. | Authentication fail; mapping immutable. |
-| E10 | Dùng audience staging thay production. | AAD/KMS context mismatch; reject. |
-| E11 | Dùng canonical version khác trong AAD. | Reject mismatch, không thử nhiều formats bừa bãi. |
-| E12 | Lưu plaintext DEK cùng DB ciphertext. | Security review ngăn kiến trúc này. |
-| E13 | Lưu Base64(secret) rồi coi encrypted. | Test/inspection phát hiện secret trực tiếp recover được. |
-| E14 | Dùng raw HMAC secret làm AES DEK. | Review phát hiện key reuse across purpose. |
-| E15 | Hai AES encrypt operations tái sử dụng cùng (DEK,IV). | Test/monitoring phát hiện violation, không ship. |
-| E16 | KMS unwrap trả permission denied. | Fail-closed + alert, không dùng default key. |
-| E17 | KMS network timeout/outage. | Request không đi tới business; có thể trả 503 theo policy. |
-| E18 | KMS encrypt thành công nhưng DB insert fail. | Không activate credential; cleanup/retry an toàn. |
-| E19 | Ciphertext row có envelope version lạ. | Reject, không fallback cipher/version không duyệt. |
-| E20 | Record bị swap wrapped DEK và ciphertext giữa hai keys. | AAD/KMS context hoặc GCM tag ngăn accept. |
-| E21 | Record key clientId đổi trực tiếp mà không re-encrypt. | Reject mutation hoặc AAD mismatch; owner phải immutable. |
-| E22 | KeyId duplicate trong provisioning. | Unique constraint từ chối; không overwrite. |
-| E23 | Client ID lấy từ HTTP header khác trusted registry. | Không dùng làm AAD/principal; reject nếu policy cấm. |
-| E24 | Key secret được cấp nhưng client chưa xác minh provisioning. | Credential STAGED, không ACTIVE sai thời điểm. |
-| E25 | Key thuộc client DISABLED; envelope decrypt được. | Không accept dù secret hợp lệ. |
-| E26 | Key REVOKED nhưng raw HMAC secret decrypt được. | Reject authentication, không tạo principal. |
-| E27 | Key VERIFY_ONLY trong thời gian grace. | Có thể verify theo policy, không coi là ACTIVE để cấp mới. |
-| E28 | Client dùng key ID v8 nhưng MAC bằng secret v7. | Exact lookup v8; HMAC fail, không thử fallback v7. |
-| E29 | Rewrap KEK thành công, raw HMAC secret không đổi. | Client signature vẫn verify với same key ID. |
-| E30 | Chỉ rewrap KEK sau khi raw HMAC secret đã bị lộ. | Incident test chỉ rõ key compromise chưa được xử lý. |
-| E31 | Rotate raw HMAC secret v7→v8. | Key ID mới + fresh secret, v7 revoke/expire theo policy. |
-| E32 | Re-encrypt same raw HMAC secret bằng DEK mới. | IV mới, ciphertext mới; MAC output client-side không đổi. |
-| E33 | KEK cũ bị xóa trước khi backup ciphertext được rewrap. | Restore test thất bại; lifecycle chặn xóa sớm. |
-| E34 | Backup được restore nhưng KMS không có đúng KEK/context. | Fail-closed; DR runbook nêu phụ thuộc khóa. |
-| E35 | Restore snapshot cũ làm REVOKED thành ACTIVE. | Reconcile security state, reject credential đã revoke. |
-| E36 | Cùng request đi qua HTTP/1.1 và HTTP/2 gateway. | Same canonical bytes hoặc reject rewrite; secret encryption độc lập. |
-| E37 | Gateway đổi `%2F` thành slash trong raw path. | HMAC mismatch/reject, không blame KMS. |
-| E38 | JSON body bị reserialize sau client ký. | Body digest/HMAC mismatch; at-rest decrypt vẫn thành công. |
-| E39 | Timestamp bị sửa trong request nhưng MAC không ký field đó. | Test phát hiện protocol bug; timestamp phải được ký. |
-| E40 | Replay nguyên signed request trong timestamp window. | Atomic nonce store chặn duplicate; encryption không tự chặn. |
-| E41 | Nonce store timeout nhưng HMAC và decrypt đều đúng. | Fail-closed, không xử lý business. |
-| E42 | TTL nonce 300s với freshness [-300,+30]. | Test phát hiện replay gap; TTL phải >= acceptance lifetime. |
-| E43 | Multi-region nonce stores không đồng bộ. | Test phát hiện duplicate admission; cần consistency. |
-| E44 | Cache raw secret chưa invalidation sau key revoke. | Không accept; status/revision recheck/freshness policy. |
-| E45 | Attacker có read-only DB, không có KMS Decrypt. | Không thể lấy raw secret trực tiếp chỉ từ ciphertext trong threat model. |
-| E46 | Attacker có cả DB và KMS Decrypt rộng. | Threat model ghi nhận breach, tăng least privilege/monitoring. |
-| E47 | Attacker đọc heap dump lúc verifier đang giữ raw key. | Test quy trình hardening, không tuyên bố at-rest encryption bảo vệ RAM. |
-| E48 | Raw shared secret vô tình được log lúc provisioning. | Secret scanning/log review chặn; rotate nếu lộ. |
-| E49 | Client ký HMAC hợp lệ cho tenant ngoài grant. | Authentication pass có thể, authorization DENY. |
-| E50 | Một credential client chia raw secret với client khác. | Security test phát hiện cross-client impersonation risk. |
-| E51 | AES-GCM decrypt error bị bắt và trả secret 32 zero bytes. | Review/test chặn fallback, fail-closed. |
-| E52 | Cùng keyId trỏ secretRef khác sau cache update không revision. | Detect record mismatch, refuse stale binding. |
-| E53 | Secret manager cho quyền decrypt không giới hạn audience/env. | IAM test từ chối cross-audience/cross-environment. |
-| E54 | High volume MAC-invalid requests gây KMS quota exhaustion. | Rate limiting/quota/admission control; không bypass auth. |
-| E55 | Thay mutable `keyStatus` làm AAD rồi revoke key. | Test phát hiện decrypt break; AAD chỉ dùng immutable fields. |
-| E56 | Ciphertext length 31 bytes hoặc IV length khác 12. | Reject format trước crypto; không dùng plaintext không đủ. |
-| E57 | Base64 signature decode thành 16 bytes nhưng HMAC yêu cầu full 32. | Reject transport; timing-safe compare full tag. |
-| E58 | Two clients có keyId gần giống nhau khác case. | Exact lookup + stable binding, không normalize tùy ý. |
-| E59 | Gateway tự gửi `X-Verified-Principal` không được bảo vệ. | Strip/overwrite, trusted channel; backend authz riêng. |
-| E60 | Independent Java/Go/Node interop fixture với cùng decrypted secret. | Canonical bytes/HMAC tag khớp; KMS/encryption không đổi giao thức. |
+| E01 | Generate 32-byte HMAC secret and 32-byte DEK independently via CSPRNG. | Two distinct key materials, never derived from key ID. |
+| E02 | AES-256-GCM encrypt a 32-byte raw HMAC secret. | 12-byte IV, 48-byte `ciphertext\|\|tag` per ENVELOPE-V1. |
+| E03 | Decrypt with matching DEK/IV/AAD. | Recovers exact 32 raw HMAC key bytes. |
+| E04 | Flip one byte of ciphertext, keep old tag. | GCM tag fails, no plaintext returned. |
+| E05 | Flip one byte of tag. | GCM tag fails, fail closed. |
+| E06 | Alter envelope IV while keeping tag/ciphertext. | Authentication fails, secret unused. |
+| E07 | Decrypt with a different DEK. | Authentication fails. |
+| E08 | Pass different `clientId` in AAD. | Authentication fails; prevents swapping credentials between clients. |
+| E09 | Pass different `keyId` in AAD. | Authentication fails; immutable mapping enforced. |
+| E10 | Use staging audience instead of production. | AAD/KMS context mismatch; reject. |
+| E11 | Use different canonical version in AAD. | Reject mismatch, never try multiple formats blindly. |
+| E12 | Store plaintext DEK alongside DB ciphertext. | Security review blocks this architecture. |
+| E13 | Store Base64(secret) and treat as encrypted. | Test/inspection detects directly recoverable secret. |
+| E14 | Use raw HMAC secret as AES DEK. | Review catches cross-purpose key reuse. |
+| E15 | Two AES encrypt operations reuse same `(DEK, IV)`. | Test/monitoring catches violation, block release. |
+| E16 | KMS unwrap returns permission denied. | Fail closed + alert, never use default key. |
+| E17 | KMS network timeout/outage. | Request never reaches business logic; may return 503 per policy. |
+| E18 | KMS encrypt succeeds but DB insert fails. | Do not activate credential; safe cleanup/retry. |
+| E19 | Ciphertext row has unknown envelope version. | Reject, never fall back to unapproved cipher/version. |
+| E20 | Wrapped DEK and ciphertext swapped between two key records. | AAD/KMS context or GCM tag prevents acceptance. |
+| E21 | Key record `clientId` mutated directly without re-encryption. | Reject mutation or AAD mismatch; owner must stay immutable. |
+| E22 | Duplicate `keyId` during provisioning. | Unique constraint rejects; no overwrite. |
+| E23 | Client ID from HTTP header differs from trusted registry. | Never used as AAD/principal; reject if policy forbids. |
+| E24 | Secret provisioned but client has not verified provisioning. | Credential remains STAGED, never prematurely ACTIVE. |
+| E25 | Key belongs to DISABLED client; envelope decrypts. | Reject even if secret is valid. |
+| E26 | Key REVOKED while raw HMAC secret still decrypts. | Reject authentication, never create principal. |
+| E27 | Key VERIFY_ONLY during grace period. | Verifiable per policy, not treated as ACTIVE for new issuance. |
+| E28 | Client sends key ID v8 while computing MAC with secret v7. | Exact lookup v8; HMAC fails, no fallback to v7. |
+| E29 | KEK rewrap succeeds, raw HMAC secret unchanged. | Client signatures still verify with the same key ID. |
+| E30 | Only KEK rewrapped after raw HMAC secret leaked. | Incident test flags unresolved key compromise. |
+| E31 | Rotate raw HMAC secret v7→v8. | New key ID + fresh secret, v7 revoked/expired per policy. |
+| E32 | Re-encrypt same raw HMAC secret with new DEK. | New IV, new ciphertext; client-side MAC output unchanged. |
+| E33 | Old KEK deleted before backup ciphertexts rewrapped. | Restore test fails; lifecycle blocks premature deletion. |
+| E34 | Backup restored, yet KMS lacks matching KEK/context. | Fail closed; DR runbook documents key dependency. |
+| E35 | Old snapshot restore reverts REVOKED key to ACTIVE. | Security state reconciled, revoked credential rejected. |
+| E36 | Same request traverses HTTP/1.1 and HTTP/2 gateways. | Identical canonical bytes or reject rewrite; secret encryption independent. |
+| E37 | Gateway decodes `%2F` to slash in raw path. | HMAC mismatch/reject, do not blame KMS. |
+| E38 | JSON body reserialized after client signs. | Body digest/HMAC mismatch; at-rest decrypt still succeeded. |
+| E39 | Timestamp modified in request while MAC omits that field. | Test catches protocol bug; timestamp must be signed. |
+| E40 | Replay identical signed request within timestamp window. | Atomic nonce store blocks duplicate; encryption alone does not. |
+| E41 | Nonce store times out while HMAC and decrypt both succeed. | Fail closed, no business execution. |
+| E42 | Nonce TTL 300s with freshness `[-300,+30]`. | Test detects replay gap; TTL must be >= acceptance lifetime. |
+| E43 | Multi-region nonce stores out of sync. | Test detects duplicate admission; consistency required. |
+| E44 | Raw secret cache not invalidated after key revoke. | Reject; status/revision recheck/freshness policy enforced. |
+| E45 | Attacker has read-only DB, no KMS Decrypt. | Cannot directly extract raw secret from ciphertext under threat model. |
+| E46 | Attacker holds both DB and broad KMS Decrypt. | Threat model records breach; tighten least privilege/monitoring. |
+| E47 | Attacker reads heap dump while verifier holds raw key. | Tests runtime hardening; never claim at-rest encryption protects RAM. |
+| E48 | Raw shared secret accidentally logged during provisioning. | Secret scanning/log review catches it; rotate if leaked. |
+| E49 | Client signs valid HMAC for out-of-grant tenant. | Authentication may pass, authorization DENIES. |
+| E50 | One client credential shares raw secret with another client. | Security test catches cross-client impersonation risk. |
+| E51 | AES-GCM decrypt error caught and returns 32 zero bytes. | Review/test blocks fallback; fail closed. |
+| E52 | Same `keyId` points to different `secretRef` after revisionless cache update. | Detect record mismatch, refuse stale binding. |
+| E53 | Secret manager grants decrypt without audience/env bounds. | IAM test denies cross-audience/cross-environment access. |
+| E54 | High volume of MAC-invalid requests causes KMS quota exhaustion. | Rate limiting/quotas/admission control; never bypass auth. |
+| E55 | Put mutable `keyStatus` in AAD then revoke key. | Test catches decrypt breakage; AAD uses immutable fields only. |
+| E56 | Ciphertext length 31 bytes or IV length != 12. | Reject format before crypto; never use truncated plaintext. |
+| E57 | Base64 signature decodes to 16 bytes while HMAC requires full 32. | Reject at transport; timing-safe compare full tag. |
+| E58 | Two clients have similar keyIds differing only by case. | Exact lookup + stable binding, never normalize arbitrarily. |
+| E59 | Gateway forwards unprotected `X-Verified-Principal`. | Strip/overwrite, trusted channel; backend enforces separate authz. |
+| E60 | Independent Java/Go/Node interop fixture with same decrypted secret. | Canonical bytes/HMAC tag match; KMS/encryption leaves protocol intact. |
 
-### 16.1 Golden vector nên chứng minh cả hai tầng
+### 16.1 Golden Vectors Should Prove Both Layers
 
-Một fixture toàn diện phải tách:
+A comprehensive fixture should separate:
 
 **A. Encryption-layer fixture:**
 
@@ -1325,11 +1325,11 @@ verifiedClientId       = cli_checkout_42
 authorization          = separately_evaluated_for_actual_resource
 ```
 
-Đây là **khung dữ liệu fixture** chứ chưa phải các vectors đã được tính số cụ thể; test suite thực phải chứa IV/DEK/secret **test-only** cùng ciphertext/tag, body digest và expected HMAC đã được tính **độc lập**. Không dùng `encrypt` rồi `decrypt` của cùng một class làm toàn bộ bằng chứng interoperability hay storage security.
+This is a **fixture structure**, not numerically computed vectors yet; a real test suite must populate **test-only** IV/DEK/secret along with independently computed ciphertext/tag, body digest, and expected HMAC. Never rely solely on calling `encrypt` then `decrypt` on the same class as complete proof of interoperability or storage security.
 
-### 16.2 Test negative theo security boundaries
+### 16.2 Negative Tests by Security Boundary
 
-Các assertions nên kiểm tra **không có side effect**:
+Assertions should verify **no side effects occur**:
 
 ```text
 assert KMS_UNAVAILABLE -> NO_AUTHENTICATED_PRINCIPAL
@@ -1342,11 +1342,11 @@ assert SECRET_ROTATED -> OLD_SECRET_NOT_ACCEPTED_AFTER_REVOKE
 assert DB_RESTORE -> REVOKED_KEYS_STAY_REVOKED
 ```
 
-Sau khi lắp ghép thật, kiểm thử cả concurrency, large body streaming, KMS throttling, cache stale, proxy rewrite và failover. **Khóa đúng không đảm bảo business đúng** nếu router/authorization không khớp tài nguyên được ký.
+Once assembled, also test concurrency, large body streaming, KMS throttling, stale caches, proxy rewrites, and failover. **The right key does not ensure valid business execution** if routing/authorization mismatches the signed resource.
 
-## 17. Tình huống thực hành: database bị đọc trộm, KMS bị cấu hình sai và rotation không hiệu lực
+## 17. Case Study: Database Stolen, KMS Misconfigured, and Ineffective Rotation
 
-**Bối cảnh:** Một API thanh toán Java 17 dùng HMAC-SHA256. Đội vận hành lưu:
+**Context:** A Java 17 payments API uses HMAC-SHA256. The ops team stores:
 
 ```text
 hmac_keys:
@@ -1354,24 +1354,24 @@ hmac_keys:
    base64_dek, gcm_iv, key_status
 ```
 
-DEK được `Base64` rồi lưu thẳng ở DB cùng ciphertext. Ciphertext được tạo bằng AES-GCM nhưng developer **dùng cùng IV cố định** cho mọi lần encrypt với một DEK tái sử dụng. KMS chỉ dùng để mã hóa một bản sao backup, còn API verifier không cần KMS để decrypt DB. Hai clients của một tenant được cấp **cùng raw HMAC secret** để “giảm công provisioning”.
+The DEK is `Base64`-encoded and stored directly in the DB beside the ciphertext. Ciphertext is encrypted with AES-GCM, yet developers **reused the same fixed IV** for every encryption under a reused DEK. KMS is used only to encrypt a backup copy, while the API verifier needs no KMS to decrypt the DB. Two clients of a tenant were issued **the exact same raw HMAC secret** to “save provisioning effort.”
 
-Sau một sự cố, attacker lấy được DB dump. Ops lập tức thay `kekRef` từ KEK-v1 sang KEK-v2 và tuyên bố secrets đã “được rotate”. Nhưng raw HMAC secret trên các clients **không đổi**. Cùng lúc, một gateway chuyển HTTP/2 `:path` thành decoded URL, và backend coi principal từ `X-Verified-Client` mà client có thể tự gửi. API chấp nhận retry thanh toán bằng nonce mới nhưng không có idempotency record.
+After an incident, an attacker steals a DB dump. Ops immediately changes `kekRef` from KEK-v1 to KEK-v2 and declares secrets “rotated.” Yet the raw HMAC secrets on the clients **never changed**. At the same time, a gateway decodes HTTP/2 `:path` into a decoded URL, and the backend trusts a client-sendable `X-Verified-Client` header. The API accepts payment retries with new nonces while lacking an idempotency record.
 
-### 17.1 Phân tích nguyên nhân
+### 17.1 Root-Cause Analysis
 
-1. **DEK lưu Base64 cạnh ciphertext không hề được bảo vệ.** Attacker giải mã Base64 để lấy raw AES DEK, rồi decrypt secret; đó là lỗi separation of keys, không phải lỗi Base64 library.
-2. **IV cố định + DEK tái sử dụng phá bất biến GCM uniqueness.** Phải ngừng dùng mô hình đó; ưu tiên một DEK riêng cho mỗi encryption và IV mới, đánh giá lại toàn bộ ciphertext đã tạo bằng scheme sai.
-3. **KMS chỉ mã hóa backup không bảo vệ DB dump** trong mô hình khi DEK plaintext nằm ở DB. Cần wrapped DEK và KMS decrypt policy cho đường production, hoặc managed secret store phù hợp.
-4. **Hai clients dùng cùng raw HMAC secret** không thể được phân biệt bằng khả năng tạo MAC. Client A có thể mạo danh client B nếu server dùng key IDs khác nhưng cùng secret. Phải cấp material riêng và gán ownership immutable.
-5. **Đổi KEK reference không rotate raw HMAC secret.** Attacker đã có secret vẫn ký được; cần **revoke key IDs cũ và cấp secrets mới** cho clients.
-6. **Gateway rewrite raw target làm HMAC mismatch hoặc route confusion.** Chọn điểm verify trước rewrite, bảo toàn signed bytes qua trust boundary hoặc nâng canonical contract có version; không thử mọi URL variant để chấp nhận MAC.
-7. **Header `X-Verified-Client` client tự khai không đáng tin.** Gateway phải strip/overwrite, backend chỉ tin authenticated context qua kênh nội bộ bảo vệ; authorization vẫn kiểm tra actual resource.
-8. **Nonce mới không phải idempotency.** Hai retry mới có thể cùng tạo payment dù HMAC/time/nonce đều pass. Cần signed idempotency key hoặc state server-side, unique constraint/transaction/outbox/reconciliation theo nghiệp vụ.
-9. **IAM KMS quá rộng hoặc sai** cần phân tách provisioning, verifier và rotation worker; DB operator không mặc định có quyền decrypt.
-10. **Cache/backup cần được kiểm tra:** sau revoke, một replica không được accept key cũ vì plaintext cache stale; restore không được làm sống lại key revoked.
+1. **Storing a Base64 DEK next to ciphertext offers zero protection.** The attacker Base64-decodes the raw AES DEK and decrypts the secret; this is a key-separation failure, not a Base64 library flaw.
+2. **Fixed IV + reused DEK breaks the GCM uniqueness invariant.** Stop using that scheme immediately; prefer a dedicated DEK per encryption with fresh IVs, and re-evaluate all ciphertexts created under the broken scheme.
+3. **KMS encrypting backups only does not protect DB dumps** when plaintext DEKs sit in the DB. Production requires wrapped DEKs with KMS decrypt policy, or an appropriate managed secret store.
+4. **Two clients sharing one raw HMAC secret** cannot be distinguished by MAC generation capability. Client A can impersonate Client B if the server maps distinct key IDs to the same secret. Issue dedicated key material with immutable ownership.
+5. **Changing a KEK reference does not rotate the raw HMAC secret.** An attacker who already obtained the secret can still sign; **revoke the old key IDs and issue new secrets** to clients.
+6. **Gateway rewriting raw targets causes HMAC mismatches or route confusion.** Verify before rewriting, preserve signed bytes across trust boundaries, or version the canonical contract; never try multiple URL variants to make a MAC match.
+7. **Self-asserted `X-Verified-Client` headers are untrusted.** The gateway must strip/overwrite them, and the backend must trust only authenticated context over a protected internal channel; authorization still checks the actual resource.
+8. **A new nonce is not idempotency.** Two fresh retries can both charge a payment even though HMAC/time/nonce all pass. Require a signed idempotency key or server-side state with unique constraints/transactions/outbox/reconciliation per business rules.
+9. **Overly broad or misconfigured KMS IAM** must separate provisioning, verifier, and rotation workers; DB operators should not have decrypt rights by default.
+10. **Caches and backups must be audited:** after revocation, no replica may accept old keys via stale plaintext caches, and restores must never revive revoked keys.
 
-### 17.2 Kế hoạch khắc phục theo thứ tự
+### 17.2 Ordered Remediation Plan
 
 ```text
 CONTAINMENT
@@ -1403,35 +1403,34 @@ OPERATIONS
   -> alert on decrypt tag failure, access denied and replay
 ```
 
-### 17.3 Câu hỏi tự kiểm tra
+### 17.3 Self-Check Questions
 
-1. **Mã hóa HMAC secret khi lưu** khác **ký HTTP request bằng HMAC** ở điểm nào?
-2. Vì sao một database lưu `Base64(secret)` chưa đáp ứng encryption at rest?
-3. DEK, KEK và raw HMAC key phục vụ ba mục đích gì? Có nên dùng cùng bytes không?
-4. Một `keyId` đến từ HTTP header có phải là tên client đã xác thực không?
-5. Envelope encryption lưu những trường gì bên cạnh ciphertext?
-6. Nếu attacker đọc DB dump nhưng không có quyền KMS decrypt, boundary nào giúp bảo vệ secret?
-7. Nếu attacker đã chiếm JVM có `kms:Decrypt`, encryption at rest có ngăn họ lấy plaintext không?
-8. Vì sao AES-GCM cần IV duy nhất với cùng DEK và authentication tag?
-9. IV của GCM khác `X-HMAC-Nonce` HTTP ra sao?
-10. AAD dùng làm gì và vì sao lấy `clientId`/`audience` từ trusted registry?
-11. Vì sao không đưa mutable `keyStatus` làm AAD nếu nó sẽ đổi khi rotation/revocation?
-12. Trong Java 17, `AES/GCM/NoPadding` với tag 128 bits encrypt secret 32 bytes cho ciphertext/tag tổng bao nhiêu bytes?
-13. `AEADBadTagException` có cho phép trả plaintext một phần rồi tính HMAC tiếp không?
-14. Tại sao rewrap DEK dưới KEK mới **không** giải quyết một raw HMAC secret đã lộ?
-15. Rotate HMAC secret cần thay những giá trị nào và vì sao không tái sử dụng key ID?
-16. Khi client DISABLED hoặc key REVOKED, decrypted HMAC secret có làm request hợp lệ không?
-17. Vì sao plaintext cache trong JVM cần TTL/revision/invalidation và vẫn có memory exposure?
-18. Vì sao KMS outage không được xử lý bằng default secret hoặc bypass authentication?
-19. Khi restore backup, làm thế nào tránh làm key đã revoke sống lại?
-20. Khi HTTP/2 gateway rewrite URI, encryption at rest có giúp signature khớp không?
-21. Client có HMAC hợp lệ ký request đến tenant ngoài grant, kiểm soát nào phải từ chối?
-22. Hai requests có nonce khác nhau nhưng cùng payment intent có thể tạo double charge không?
-23. Những test nào chứng minh ciphertext swap giữa hai client records bị phát hiện?
-24. Khi dùng non-exportable HSM MAC key, server có nhất thiết nhận raw HMAC secret bytes vào JVM không?
-25. Nếu KEK bị mất vĩnh viễn, điều gì xảy ra với các wrapped DEK và backup?
-26. Vì sao không nên dùng cùng IAM principal cho DBA, verifier và security admin?
-27. Tại sao golden vector encryption và golden vector HTTP HMAC cần được kiểm tra tách rời?
+1. How does **encrypting an HMAC secret at rest** differ from **signing an HTTP request with HMAC**?
+2. Why does storing `Base64(secret)` in a database fail to satisfy encryption at rest?
+3. What three roles do DEK, KEK, and raw HMAC key serve? Should they ever share bytes?
+4. Is a `keyId` arriving in an HTTP header an authenticated client identity?
+5. What fields does envelope encryption store beside the ciphertext?
+6. If an attacker reads a DB dump without KMS decrypt access, what boundary protects the secret?
+7. If an attacker compromises a JVM holding `kms:Decrypt`, does encryption at rest stop them from reading plaintext?
+8. Why does AES-GCM require a unique IV per DEK and an authentication tag?
+9. How does a GCM IV differ from the HTTP `X-HMAC-Nonce`?
+10. What is AAD for, and why take `clientId`/`audience` from a trusted registry?
+11. Why omit mutable `keyStatus` from AAD if it changes during rotation/revocation?
+12. In Java 17, `AES/GCM/NoPadding` with a 128-bit tag encrypting a 32-byte secret yields how many ciphertext+tag bytes?
+13. Does `AEADBadTagException` allow returning partial plaintext and continuing to compute HMAC?
+14. Why does rewrapping a DEK under a new KEK **not** remediate a leaked raw HMAC secret?
+15. Which values change when rotating an HMAC secret, and why never reuse key IDs?
+16. When a client is DISABLED or key REVOKED, does a decrypted HMAC secret make a request valid?
+17. Why do plaintext caches in the JVM need TTL/revision/invalidation while still carrying memory exposure?
+18. Why must a KMS outage never be handled with a default secret or bypassing authentication?
+19. When restoring a backup, how do you prevent a revoked key from coming back to life?
+20. When an HTTP/2 gateway rewrites the URI, does encryption at rest help signatures match?
+21. A client with a valid HMAC signs a request for an out-of-grant tenant; which control must deny it?
+22. Can two requests with different nonces but the same payment intent cause a double charge?
+23. Which tests prove ciphertext swapping between two client records is detected?
+24. When using a non-exportable HSM MAC key, must the server receive raw HMAC secret bytes in the JVM?
+25. If a KEK is permanently lost, what happens to wrapped DEKs and backups?
+26. Why shouldn't DBA, verifier, and security admin share the same IAM principal?
+27. Why should encryption golden vectors and HTTP HMAC golden vectors be tested separately?
 
-**Ghi nhớ:** **Secret encryption** bảo vệ **shared secret HMAC khi lưu**, không thay thao tác ký/xác minh HTTP request. Mẫu an toàn là dùng **KMS/Vault/HSM**, tách **raw HMAC key – DEK – KEK**, mã hóa raw secret bằng **AES-256-GCM với IV mới và AAD gắn trusted immutable key/client/audience metadata**, rồi chỉ giải mã trong một trust boundary được cấp quyền. **Rewrap KEK không phải rotate HMAC secret**: secret đã lộ phải được thay bằng material mới, key ID mới và revoke credential cũ. Khi verify, server vẫn phải exact-lookup key ID, tái tạo canonical request từ HTTP thật, so full HMAC tag timing-safe, kiểm tra timestamp/nonce, key/client status và **authorization trên actual resource**; mọi lỗi decrypt/KMS/store phải **fail-closed**, không bypass.
-
+**Takeaway:** **Secret encryption** protects **HMAC shared secrets at rest**, not replacing HTTP request signing/verification. A safe pattern uses **KMS/Vault/HSM**, separates **raw HMAC key – DEK – KEK**, encrypts the raw secret with **AES-256-GCM using a fresh IV and AAD bound to trusted immutable key/client/audience metadata**, and decrypts only inside an authorized trust boundary. **Rewrapping a KEK is not rotating an HMAC secret**: a leaked secret must be replaced with fresh material, a new key ID, and revocation of the old credential. During verification, the server still must exact-lookup the key ID, reconstruct the canonical request from actual HTTP, perform timing-safe full-tag comparison, verify timestamp/nonce, key/client status, and **authorization on the actual resource**; any decrypt/KMS/store failure must **fail closed**, never bypass.

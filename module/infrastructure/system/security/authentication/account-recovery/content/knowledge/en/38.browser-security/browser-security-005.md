@@ -1,53 +1,53 @@
 # Recovery page cache policy
 
-## 1. Cache policy bảo vệ điều gì trong luồng khôi phục?
+## 1. What does a cache policy protect in the recovery flow?
 
-Trang khôi phục tài khoản có thể chứa email được che một phần, trạng thái xác minh, token chống CSRF, thông tin thiết bị hoặc hướng dẫn dành riêng cho một lần recovery. Các dữ liệu này cần xuất hiện đúng người, đúng thời điểm và đúng bước.
+An account recovery page may contain a partially masked email address, verification state, CSRF tokens, device information, or instructions specific to a single recovery attempt. This data must appear to the right person, at the right time, and on the right step.
 
-Ví dụ:
+Example:
 
-1. Người dùng A mở biểu mẫu khôi phục MFA trên máy dùng chung.
-2. A hoàn tất thao tác và rời trang.
-3. Người dùng B mở lại cùng URL hoặc bấm Back.
-4. Một bản sao cũ có thể làm B thấy thông tin của A hoặc một giao diện có vẻ vẫn còn quyền tiếp tục.
+1. User A opens the MFA recovery form on a shared computer.
+2. A finishes the operation and leaves the page.
+3. User B reopens the same URL or clicks Back.
+4. A stale copy might show B information belonging to A, or an interface that still appears authorized to continue.
 
-Một tình huống khác xảy ra khi CDN lưu HTML theo đường dẫn nhưng bỏ qua query và cookie: response dành cho một lần khôi phục có thể được phục vụ cho người khác.
+Another scenario happens when a CDN caches HTML by pathname while ignoring query strings and cookies: a response meant for one recovery attempt can be served to someone else.
 
-**Recovery page cache policy** là thiết kế quyết định dữ liệu recovery được lưu ở đâu, được tái sử dụng khi nào và cách ứng dụng xử lý bản hiển thị đã cũ. Nó cần phối hợp với việc kiểm tra quyền tại server. Không có chính sách cache nào tự biến một token hết hạn thành hợp lệ.
+**Recovery page cache policy** is the design deciding where recovery data may be stored, when it may be reused, and how the application handles stale rendered copies. It must work in concert with server-side authorization checks. No cache policy by itself turns an expired token into a valid one.
 
-Các URL, cookie và giá trị trong bài chỉ để minh họa.
+URLs, cookies, and values in this article are illustrative only.
 
-## 2. Có nhiều lớp giữ lại nội dung
+## 2. Multiple layers retain content
 
-Không nên dùng từ “cache trình duyệt” để chỉ mọi bản sao.
+Do not use the phrase "browser cache" to refer to every kind of copy.
 
-| Lớp | Nội dung có thể được giữ | Quyết định thiết kế |
+| Layer | Content that may be retained | Design decision |
 | --- | --- | --- |
-| HTTP cache trong trình duyệt | Response HTML, JSON, tài nguyên | Áp dụng chính sách HTTP phù hợp từng response |
-| Shared cache tại proxy hoặc CDN | Response phục vụ nhiều client | Bypass lưu và đọc cache cho các route recovery nhạy cảm |
-| Service Worker Cache API | Request/response do mã ứng dụng lưu | Loại recovery khỏi chiến lược cache và offline fallback |
-| Back/forward cache, gọi tắt bfcache | Trạng thái trang khi điều hướng lịch sử | Xử lý việc trang được phục hồi với trạng thái cũ |
-| Bộ nhớ và lưu trữ ứng dụng | State trong JavaScript, localStorage, IndexedDB | Không tự lưu bí mật hoặc biểu mẫu recovery để phục hồi tiện lợi |
+| Browser HTTP cache | HTML, JSON, asset responses | Apply appropriate HTTP policy per response |
+| Shared cache at proxy or CDN | Responses served to multiple clients | Bypass cache writes and reads for sensitive recovery routes |
+| Service Worker Cache API | Requests/responses saved by application code | Exclude recovery from cache strategies and offline fallbacks |
+| Back/forward cache, abbreviated bfcache | Page state during history navigation | Handle pages restored with stale state |
+| Application memory and storage | State in JavaScript, localStorage, IndexedDB | Do not auto-save recovery secrets or forms for convenience |
 
-Một response đi qua CDN trước khi đến trình duyệt. Nếu CDN đã trả bản sao sai, header mà origin dự định gửi ở request mới chưa chắc đã có cơ hội đến client.
+A response passes through the CDN before reaching the browser. If the CDN serves a wrong cached copy, headers the origin intended to send on a fresh request may never reach the client.
 
-Ngược lại, response đã có header đúng vẫn có thể bị mã ứng dụng chủ động lưu vào một cơ chế khác. Vì thế, cần xác định từng lớp chịu trách nhiệm thay vì chỉ thêm một header rồi coi toàn bộ vấn đề đã được giải quyết.
+Conversely, a response with the right headers can still be proactively saved by application code into another mechanism. Therefore, identify the responsibility of each layer instead of adding one header and considering the entire issue solved.
 
-## 3. Phân biệt các chỉ thị HTTP thường gặp
+## 3. Distinguishing common HTTP directives
 
-Với response, các chỉ thị sau có ý nghĩa khác nhau:
+For responses, the following directives have distinct meanings:
 
-| Chỉ thị | Ý nghĩa chính |
+| Directive | Primary meaning |
 | --- | --- |
-| `no-store` | Không lưu response để tái sử dụng trong HTTP cache |
-| `no-cache` | Phải xác thực lại trước khi tái sử dụng bản lưu |
-| `private` | Shared cache không lưu; private cache vẫn có thể lưu |
-| `max-age=0` | Thời gian freshness bằng không |
-| `must-revalidate` | Bản stale phải được xác thực lại trước khi dùng |
+| `no-store` | Do not store the response for reuse in an HTTP cache |
+| `no-cache` | Must revalidate before reusing a stored copy |
+| `private` | Shared caches must not store; private caches may still store |
+| `max-age=0` | Freshness lifetime is zero |
+| `must-revalidate` | Stale copies must be revalidated before use |
 
-Đây là các khái niệm trong [RFC 9111 về HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111.html#name-response-directives).
+These are concepts from [RFC 9111 on HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111.html#name-response-directives).
 
-Ví dụ, `private, no-cache` có thể phù hợp cho một số trang cá nhân cần xác thực lại, nhưng vẫn không diễn đạt mục tiêu “không lưu response recovery nhạy cảm”. Bài này chọn `no-store` cho nhóm response đó.
+For instance, `private, no-cache` may suit some personalized pages requiring revalidation, yet still does not express the goal "do not store sensitive recovery responses". This article selects `no-store` for that group of responses.
 
 ```http
 HTTP/1.1 200 OK
@@ -55,42 +55,42 @@ Content-Type: text/html; charset=UTF-8
 Cache-Control: no-store
 ```
 
-`no-cache` không đồng nghĩa “không có cache”. `private` không đồng nghĩa “người dùng khác trên cùng máy không thể nhìn thấy”. Tên chỉ thị cần được đọc theo cơ chế lưu và tái sử dụng, không theo nghĩa đời thường của từ.
+`no-cache` does not mean "do not cache". `private` does not mean "another user on the same machine cannot see it". Directive names must be read according to storage and reuse semantics, not colloquial English meaning.
 
-Không cần ghép mọi chỉ thị vào một chuỗi dài để tạo cảm giác mạnh hơn. Các header như `Pragma` hoặc thời điểm `Expires` trong quá khứ không thay thế mục tiêu của `no-store`.
+There is no need to pile every directive into one long string to feel stronger. Headers such as `Pragma` or an `Expires` timestamp in the past do not replace the purpose of `no-store`.
 
-## 4. Chính sách mặc định cho vùng recovery
+## 4. Default policy for the recovery zone
 
-Thiết kế minh họa sử dụng quy tắc sau:
+The illustrative design uses the following rule:
 
-> Mọi response chứa dữ liệu hoặc trạng thái của một lần khôi phục đều nhận `Cache-Control: no-store`.
+> Every response containing data or state of a recovery attempt receives `Cache-Control: no-store`.
 
-[OWASP HTTP Headers Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/HTTP_Headers_Cheat_Sheet.html#cache-control) cũng nêu `no-store` để tránh lưu response chứa thông tin nhạy cảm.
+The [OWASP HTTP Headers Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/HTTP_Headers_Cheat_Sheet.html#cache-control) also specifies `no-store` to avoid caching responses carrying sensitive information.
 
-Phạm vi nên dựa vào dữ liệu và route, không chỉ dựa vào HTTP status:
+Scope should be determined by data and routes, not solely by HTTP status codes:
 
-| Response | Chính sách trong thiết kế |
+| Response | Policy in design |
 | --- | --- |
-| Trang tiếp nhận liên kết có token | `no-store` |
-| Biểu mẫu đặt lại mật khẩu | `no-store` |
-| Trang xác minh mất MFA hoặc passkey | `no-store` |
-| JSON mô tả bước recovery đang được phép | `no-store` |
-| Redirect sau khi đổi token lấy phiên giới hạn | `no-store` |
-| Thông báo token hết hạn, đã dùng hoặc không hợp lệ | `no-store` |
-| Kết quả hoàn tất hay hủy một lần recovery | `no-store` |
-| JavaScript/CSS chung có tên theo nội dung, không cá nhân hóa | Có thể dùng chính sách cache tài nguyên tĩnh riêng |
+| Page ingesting a tokenized link | `no-store` |
+| Password reset form | `no-store` |
+| Lost-MFA or passkey verification page | `no-store` |
+| JSON describing permitted recovery step | `no-store` |
+| Redirect after exchanging token for a limited session | `no-store` |
+| Notice of expired, used, or invalid token | `no-store` |
+| Completion or cancellation result of a recovery attempt | `no-store` |
+| Shared content-hashed JavaScript/CSS, non-personalized | May use a separate static asset cache policy |
 
-Một trang lỗi không trở thành dữ liệu công khai chỉ vì trả `400`, `404` hoặc `410`. Nó vẫn có thể chứa thông tin từ request hoặc trạng thái recovery.
+An error page does not become public data simply because it returns `400`, `404`, or `410`. It can still contain request details or recovery state.
 
-Cũng không nên suy ra rằng POST làm mọi response tự an toàn khỏi lưu trữ. Quy tắc của vùng recovery phải áp dụng độc lập với giả định đó.
+Nor should you assume POST automatically makes every response safe from storage. Recovery-zone rules must apply independently of that assumption.
 
-Nếu HTML chỉ là khung tĩnh hoàn toàn không chứa dữ liệu người dùng, có thể thiết kế cache riêng cho khung. Khi đó, dữ liệu recovery phải được lấy qua endpoint không lưu cache, và giao diện chưa được coi là có quyền tiếp tục trước khi nhận trạng thái hợp lệ từ server. Với nhiều ứng dụng, dùng `no-store` cho toàn bộ HTML recovery giúp giảm số ngoại lệ phải quản lý.
+If the HTML is purely a static shell containing zero user data, a separate cache design for the shell is possible. In that case, recovery data must be fetched from a non-cached endpoint, and the UI must not treat itself as authorized to proceed before receiving valid state from the server. For many applications, using `no-store` for all recovery HTML reduces the number of exceptions to manage.
 
-## 5. Gắn chính sách trước các nhánh xử lý
+## 5. Attach the policy before processing branches
 
-Nếu chỉ đặt header trong nhánh thành công, các nhánh lỗi hoặc middleware chuyển hướng có thể bỏ sót chính sách.
+If headers are set only in the success branch, error branches or redirect middleware can omit the policy.
 
-Pseudocode cho một pipeline phục vụ recovery:
+Pseudocode for a recovery serving pipeline:
 
 ```text
 if request belongs to sensitive recovery routes:
@@ -105,9 +105,9 @@ if an error response or redirect replaces the original response:
 send response
 ```
 
-Đây là mô hình trách nhiệm, không phải đoạn cấu hình dùng nguyên xi cho mọi framework. Nơi triển khai có thể là filter, middleware hoặc lớp tạo response, miễn chính sách đi theo response cuối cùng.
+This is a responsibility model, not verbatim configuration for every framework. Implementation may live in a filter, middleware, or response-building layer, provided the policy stays attached to the final response.
 
-Ví dụ redirect sau một POST hợp lệ:
+Example redirect after a valid POST:
 
 ```http
 HTTP/1.1 303 See Other
@@ -117,15 +117,15 @@ Referrer-Policy: no-referrer
 Set-Cookie: recovery_session=DEMO_NOT_VALID; Path=/recovery; Secure; HttpOnly; SameSite=Lax
 ```
 
-Trang ở `/recovery/continue` cũng phải có chính sách của chính nó. Header trên redirect không thay thế header cho response đích. Các API ngoài đường dẫn cookie cần thiết kế phiên và phạm vi cookie phù hợp; ví dụ trên không cấp phiên recovery cho toàn bộ ứng dụng.
+The page at `/recovery/continue` must also carry its own policy. Headers on a redirect do not replace headers for the target response. APIs outside the cookie path need appropriate session and cookie-scope design; the example above does not grant a recovery session for the entire application.
 
-`Referrer-Policy` xử lý thông tin nguồn của request tiếp theo. Nó là lớp bảo vệ khác với cache policy, dù cả hai thường xuất hiện trên trang mang token.
+`Referrer-Policy` governs origin information sent on subsequent requests. It is a different protective layer from cache policy, even though both often appear on pages carrying tokens.
 
-Với response nhạy cảm, thiết kế không cần tối ưu bằng validator `ETag` hay `Last-Modified`. Nếu ứng dụng chủ động hỗ trợ conditional request, không được để một nhánh trả `304` bỏ qua việc kiểm tra phiên hoặc quyền recovery hiện tại. `304` gắn với tái sử dụng một biểu diễn đã lưu, không phải thông báo “người dùng đã được xác thực”.
+For sensitive responses, the design does not need optimization with `ETag` or `Last-Modified` validators. If the application actively supports conditional requests, a branch returning `304` must never skip checking the current session or recovery privileges. `304` pertains to reusing a stored representation, not an assertion that "the user is authenticated".
 
-## 6. Shared cache: không biến URL thành ranh giới người dùng
+## 6. Shared caches: do not turn URLs into user boundaries
 
-Xét cấu hình nguy hiểm:
+Consider a dangerous configuration:
 
 ```text
 Origin response:
@@ -137,34 +137,34 @@ CDN cache key:
   query and cookies are ignored
 ```
 
-Nếu response bị lưu, request với `TOKEN_B` có thể gặp nội dung của `TOKEN_A`. Đây là rò dữ liệu ngay cả khi backend vẫn từ chối mọi thao tác không có quyền.
+If the response is cached, a request with `TOKEN_B` could receive `TOKEN_A`'s content. That is data leakage even if the backend still rejects every unauthorized action.
 
-Hướng thiết kế cho vùng recovery:
+Design direction for the recovery zone:
 
-- Định nghĩa route nhạy cảm trên cùng cách chuẩn hóa URL mà ứng dụng sử dụng.
-- Bypass cả đọc bản cache hiện có và ghi response mới tại CDN/proxy.
-- Giữ header từ origin; tránh rule “cache mọi HTML” ghi đè chính sách.
-- Không phục vụ bản stale của response recovery khi origin lỗi hoặc mất kết nối.
-- Bao phủ cả đường dẫn đã rewrite, các phiên bản ngôn ngữ và endpoint API liên quan.
+- Define sensitive routes using the same URL normalization the application uses.
+- Bypass both reading existing cached entries and writing new responses at the CDN/proxy.
+- Preserve origin headers; prevent "cache all HTML" rules from overriding the policy.
+- Do not serve stale copies of recovery responses when the origin fails or loses connectivity.
+- Cover rewritten paths, localized variants, and related API endpoints.
 
-Chỉ thêm cookie vào cache key không đạt cùng mục tiêu với việc không lưu nội dung nhạy cảm. Nó còn tạo nhiều biến thể dữ liệu cá nhân trong shared cache. `Vary: Cookie` cũng không thay cho quyết định không lưu.
+Merely adding cookies to the cache key does not achieve the same goal as not storing sensitive content. It also creates numerous variants of personal data inside the shared cache. `Vary: Cookie` likewise does not substitute for a decision not to cache.
 
-Khi có `Set-Cookie`, không nên mặc nhiên coi toàn bộ hạ tầng sẽ bỏ qua cache. Cấu hình thực tế của các lớp trung gian vẫn cần tuân theo chính sách route.
+When `Set-Cookie` is present, do not assume every infrastructure component automatically skips caching. Actual intermediate-layer configurations must still obey route policies.
 
-Tài nguyên tĩnh không cá nhân hóa có thể tiếp tục được cache. Không để HTML recovery nhạy cảm dùng chung rule chỉ vì đường dẫn của nó có phần mở rộng giống một tài nguyên tĩnh.
+Non-personalized static assets can remain cached. Never let sensitive recovery HTML share a rule merely because its path carries an extension resembling a static resource.
 
-## 7. Service Worker cần quyết định riêng
+## 7. Service Workers require a separate decision
 
-Theo [tài liệu chính thức về chiến lược cache của Service Worker](https://developer.chrome.com/docs/workbox/caching-strategies-overview/#the_cache_interface_versus_the_http_cache), Cache API tách biệt với HTTP cache. `Cache-Control` không quyết định những gì mã ứng dụng chủ động đưa vào Cache API.
+According to the [official documentation on Service Worker caching strategies](https://developer.chrome.com/docs/workbox/caching-strategies-overview/#the_cache_interface_versus_the_http_cache), the Cache API is separate from the HTTP cache. `Cache-Control` does not govern what application code explicitly puts into the Cache API.
 
-Vì vậy, các thao tác sau không phù hợp với response recovery nhạy cảm:
+Therefore, the following operation is inappropriate for sensitive recovery responses:
 
 ```javascript
-// Ví dụ điều cần tránh: chủ động giữ một response recovery.
+// Example to avoid: actively retaining a recovery response.
 await cache.put(request, recoveryResponse.clone());
 ```
 
-Thiết kế phù hợp hơn là định tuyến recovery tới mạng và không có fallback chứa dữ liệu cũ. Ví dụ dưới đây là một nhánh trong router Service Worker duy nhất của ứng dụng:
+A more suitable design routes recovery requests to the network with no fallback containing stale data. The example below is one branch inside the application's single Service Worker router:
 
 ```javascript
 self.addEventListener("fetch", (event) => {
@@ -181,7 +181,7 @@ self.addEventListener("fetch", (event) => {
   if (isRecovery) {
     event.respondWith(
       fetch(event.request, { cache: "no-store" }).catch(() =>
-        new Response("Can ket noi mang de tiep tuc khoi phuc.", {
+        new Response("Network connection required to continue recovery.", {
           status: 503,
           headers: {
             "Content-Type": "text/plain; charset=UTF-8",
@@ -193,47 +193,47 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // Các chiến lược cho route khác thuộc router của ứng dụng.
+  // Strategies for other routes belonging to the application router.
 });
 ```
 
-Phạm vi đường dẫn trong ví dụ cần được thay bằng mapping thật, bao gồm route theo ngôn ngữ hoặc route sau rewrite. Nhánh này phải được tích hợp vào luồng định tuyến chính; không chỉ thêm một listener rồi để nhánh cache tổng quát khác vẫn xử lý cùng dữ liệu.
+Path scopes in the example should be replaced with actual mappings, including localized or rewritten routes. This branch must be integrated into the main routing flow; do not simply add a listener while another generic caching branch still processes the same data.
 
-Chế độ `cache: "no-store"` ở fetch điều khiển việc dùng HTTP cache cho request đó. Nó không xóa các bản đã bị mã cũ lưu trong Cache API, cũng không thay cho response header từ server hoặc rule bypass của CDN.
+The `cache: "no-store"` option on fetch controls HTTP cache usage for that request. It does not delete copies previously saved by older code in the Cache API, nor does it replace server response headers or CDN bypass rules.
 
-Không đưa các URL token vào danh sách precache. Không đồng bộ lại offline một POST đổi mật khẩu, gỡ MFA hoặc đăng ký passkey chỉ vì thư viện có tính năng background sync: lúc phát lại, quyền và ngữ cảnh có thể đã đổi.
+Do not include tokenized URLs in precache lists. Never replay offline POSTs for password changes, MFA removal, or passkey registration just because a library offers background sync: by replay time, privileges and context may have changed.
 
-## 8. Back/forward cache không phải HTTP cache
+## 8. Back/forward cache is not the HTTP cache
 
-Bfcache có thể giữ một trang đã tải cùng trạng thái của nó để phục hồi nhanh khi người dùng Back hoặc Forward. Một biểu mẫu cũ có thể trở lại mà không tương đương việc tải một response mới từ server.
+Bfcache can hold a loaded page along with its state for fast restoration when the user navigates Back or Forward. A stale form can reappear without equaling a fresh response fetch from the server.
 
-Không khẳng định `Cache-Control: no-store` luôn ngăn bfcache trên mọi trình duyệt. [Tài liệu Chrome về no-store và bfcache](https://developer.chrome.com/docs/web-platform/bfcache-ccns) mô tả việc cho phép một số trang `no-store` vào bfcache với các điều kiện riêng. Hành vi này khác với HTTP cache và có thể thay đổi theo trình duyệt.
+Do not claim `Cache-Control: no-store` always prevents bfcache across all browsers. [Chrome documentation on no-store and bfcache](https://developer.chrome.com/docs/web-platform/bfcache-ccns) describes permitting certain `no-store` pages into bfcache under specific conditions. This behavior differs from the HTTP cache and can vary by browser.
 
-Thiết kế giao diện recovery nên coi việc trang được phục hồi là thời điểm trạng thái có thể đã cũ:
+Recovery UI design should treat page restoration as a moment when state may already be stale:
 
-1. Vô hiệu hóa thao tác nhạy cảm trong lúc đồng bộ trạng thái.
-2. Yêu cầu server xác nhận phiên còn hạn và bước hiện tại.
-3. Nếu quyền đã hết hoặc thao tác đã hoàn tất, chuyển sang thông báo trung tính.
-4. Chỉ mở thao tác phù hợp với trạng thái mới được xác nhận.
-5. Nếu mất mạng, không cho phép dựa vào dữ liệu cũ để tiếp tục.
+1. Disable sensitive actions while synchronizing state.
+2. Ask the server to confirm whether the session is still valid and what the current step is.
+3. If privileges have expired or the action already completed, switch to a neutral notice.
+4. Enable only actions matching the newly confirmed state.
+5. If offline, do not allow proceeding based on stale data.
 
-Sự kiện `pageshow` và thuộc tính `persisted` hỗ trợ nhận biết việc phục hồi; xem [hướng dẫn bfcache của web.dev](https://web.dev/articles/bfcache#observe_when_a_page_is_restored_from_bfcache). Ứng dụng cũng có thể cần đồng bộ khi tab quay lại sau thời gian dài, kể cả khi không có sự kiện phục hồi bfcache.
+The `pageshow` event and `persisted` property help detect restoration; see [web.dev's bfcache guide](https://web.dev/articles/bfcache#observe_when_a_page_is_restored_from_bfcache). Applications may also need to sync when a tab returns after a long period, even without a bfcache restore event.
 
-Việc ẩn hoặc xóa dữ liệu nhạy cảm khỏi giao diện trước khi rời trang giúp giảm nguy cơ hiển thị lại. Tuy nhiên, callback vòng đời không được bảo đảm chạy trong mọi tình huống kết thúc tiến trình. Không hứa rằng một handler phía client sẽ xóa hết ảnh chụp trạng thái hoặc mọi dấu vết trên thiết bị.
+Hiding or clearing sensitive data from the UI before leaving the page lowers redisplay risk. However, lifecycle callbacks are not guaranteed to execute in every process-termination scenario. Never promise that a client-side handler will wipe all state snapshots or every trace on the device.
 
-## 9. Server vẫn là nơi quyết định quyền
+## 9. The server remains the authority on permissions
 
-Một biểu mẫu được phục hồi có thể còn hiện nút “Tiếp tục” dù token đã dùng. Điều đó là vấn đề giao diện; nó chỉ trở thành khả năng thực hiện trái phép nếu server tin trạng thái cũ từ client.
+A restored form may still show a "Continue" button even after the token has been spent. That is a UI issue; it only becomes unauthorized execution if the server trusts stale client state.
 
-Mỗi thao tác thay đổi tài khoản cần xác minh lại:
+Every account-changing action needs to re-verify:
 
-- Phiên recovery còn hiệu lực và chưa bị thu hồi.
-- Phiên gắn với đúng tài khoản và mục đích.
-- Bước xác minh cần thiết đã hoàn tất.
-- Token hoặc quyền một lần chưa được tiêu thụ.
-- Request đạt các yêu cầu chống CSRF và chống lạm dụng tương ứng.
+- The recovery session is valid and unrevoked.
+- The session binds to the exact account and purpose.
+- Required verification steps are complete.
+- Single-use tokens or grants have not been consumed.
+- The request meets applicable CSRF and anti-abuse requirements.
 
-Chuyển trạng thái cần nguyên tử để hai tab hoặc hai request đồng thời không dùng lại quyền một lần. Ví dụ:
+State transitions must be atomic so two tabs or concurrent requests cannot reuse a one-time grant. Example:
 
 ```text
 state before:
@@ -247,40 +247,40 @@ state after:
   stale browser form receives an unavailable/expired outcome
 ```
 
-Khôi phục mật khẩu, gỡ MFA và đăng ký passkey là những mục đích khác nhau. Việc lấy được một biểu mẫu cũ hoặc một phiên chỉ dành cho mật khẩu không cấp quyền thay các yếu tố xác thực khác.
+Password recovery, MFA removal, and passkey registration are distinct purposes. Obtaining a stale form or a password-only session grants no permission to alter other authentication factors.
 
-Kết quả hoàn tất cũng không nên trở thành bản sao cache chứa bí mật mới. Ví dụ, không đưa mã khôi phục vừa cấp vào URL để trang thành công có thể được mở lại tùy ý.
+Completion results should likewise not become cached copies holding new secrets. For example, do not put newly issued backup codes into the URL so the success page can be arbitrarily reopened.
 
-## 10. Khi đã từng cache sai trước đó
+## 10. When improper caching occurred previously
 
-Thêm header mới bảo vệ các response nhận chính sách mới; nó không phải lệnh thu hồi mọi bản sao từng tồn tại.
+Adding new headers protects responses receiving the new policy; it is not a command that revokes all previously existing copies.
 
-Một kế hoạch khắc phục có thể gồm:
+A remediation plan may include:
 
-| Nơi từng lưu dữ liệu | Cách xử lý có phạm vi |
+| Where data was stored | Scoped remediation |
 | --- | --- |
-| CDN hoặc reverse proxy | Bypass route và vô hiệu hóa các bản cache liên quan |
-| Cache API của phiên bản Service Worker cũ | Migration xóa đúng cache/key recovery đã biết |
-| State hoặc storage do ứng dụng tự tạo | Dừng ghi và xóa đúng dữ liệu recovery thuộc phạm vi sửa |
-| HTTP cache hoặc lịch sử trên thiết bị người dùng | Giảm dữ liệu còn giá trị, thu hồi quyền nếu cần; không giả định có thể xóa từ xa toàn bộ |
-| Phiên recovery tạo từ token có khả năng lộ | Xử lý theo phạm vi sự cố và quyền đã cấp |
+| CDN or reverse proxy | Bypass routes and invalidate related cached entries |
+| Cache API of old Service Worker versions | Migration removing exact known recovery caches/keys |
+| Application-created state or storage | Stop writing and remove exact recovery data within fix scope |
+| HTTP cache or history on user devices | Reduce remaining value of data, revoke privileges if needed; do not assume all copies can be wiped remotely |
+| Recovery sessions created from potentially exposed tokens | Handle according to incident scope and granted privileges |
 
-Không xóa toàn bộ dữ liệu của origin một cách mặc định chỉ để xử lý một route. Hành động đó có thể ảnh hưởng tài khoản đang dùng, dữ liệu offline hợp lệ hoặc ứng dụng khác cùng origin. Cần hiểu chính xác phạm vi trước khi dùng cơ chế dọn dữ liệu rộng.
+Do not wipe all origin data by default just to address one route. Doing so can affect active user accounts, legitimate offline data, or other applications on the same origin. Understand the exact scope before using broad cleanup mechanisms.
 
-Nếu bản cache chứa token còn hiệu lực hoặc dữ liệu đủ để tiếp tục recovery, cần xem xét thu hồi token và phiên liên quan. Nếu chỉ có thông tin hiển thị, vẫn phải đánh giá rò dữ liệu nhưng không nên suy luận ngay rằng mọi tài khoản đã bị chiếm đoạt.
+If cached entries held still-valid tokens or data sufficient to continue recovery, evaluate revoking the related tokens and sessions. If only display information was cached, still assess data exposure without immediately concluding every account was compromised.
 
-Mục tiêu khắc phục gồm cả ngừng tạo bản sao mới và giảm giá trị của bản sao đã có.
+Remediation goals include both stopping new copies from being created and reducing the value of existing ones.
 
-## 11. Những giới hạn cần hiểu rõ
+## 11. Limitations to understand clearly
 
-| Nhận định sai | Cách hiểu phù hợp |
+| Misconception | Accurate understanding |
 | --- | --- |
-| `no-cache` cấm lưu response | Nó yêu cầu xác thực lại trước khi dùng bản lưu |
-| `private` ngăn người dùng sau trên cùng máy xem lại | Nó phân biệt shared cache với private cache |
-| Có `no-store` thì Back luôn tải lại từ mạng | Bfcache và lịch sử có cơ chế riêng |
-| Response có cookie thì CDN chắc chắn không lưu | Cần chính sách route và cấu hình trung gian phù hợp |
-| Tắt cache ở client là đủ | Origin, shared cache và mã ứng dụng đều có trách nhiệm |
-| Cache policy làm token không thể bị lộ | Log, referrer, mã trang và nội dung chia sẻ là các đường khác |
-| Giao diện vẫn hiện biểu mẫu nghĩa là quyền còn hiệu lực | Server phải xác định quyền hiện tại ở mỗi thao tác |
+| `no-cache` forbids storing responses | It requires revalidation before using a stored copy |
+| `private` prevents subsequent users on the same machine from seeing it | It distinguishes shared caches from private caches |
+| Having `no-store` means Back always reloads from network | Bfcache and history have separate mechanics |
+| Responses with cookies will certainly not be cached by CDNs | Requires explicit route policies and intermediate configurations |
+| Disabling cache on the client is sufficient | Origin, shared caches, and application code all share responsibility |
+| Cache policy makes tokens impossible to leak | Logs, referrers, page scripts, and shared content are separate channels |
+| UI still showing the form means privileges are still active | The server must determine current authority on every operation |
 
-Chính sách trong bài giữ response recovery nhạy cảm ngoài HTTP cache, loại chúng khỏi cache do ứng dụng điều khiển, và xử lý giao diện phục hồi như một trạng thái có thể đã cũ. Quyền thay đổi tài khoản luôn được quyết định từ trạng thái hiện hành phía server.
+The policy in this article keeps sensitive recovery responses out of HTTP caches, excludes them from application-controlled caches, and treats restored UIs as potentially stale state. Authority to alter an account is always decided from current server-side state.

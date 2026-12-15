@@ -1,280 +1,280 @@
-# Cryptography test: kiểm chứng yêu cầu sử dụng mật mã trong hệ thống
+# Cryptography testing: verifying cryptographic requirements in a system
 
-## 1. Kiểm thử mật mã nhằm chứng minh điều gì?
+## 1. What does cryptography testing aim to prove?
 
-**Cryptography test** trong kiểm thử yêu cầu bảo mật là tập hoạt động xác minh rằng hệ thống dùng các cơ chế mật mã đúng mục đích, đúng chính sách và đúng phạm vi đã đặc tả. Nó không chỉ kiểm tra một hàm mã hóa có giải mã lại được dữ liệu hay không.
+**Cryptography testing** in security requirements testing is the set of activities verifying that the system uses cryptographic mechanisms for the right purpose, under the right policy, and within the specified scope. It does not merely check whether an encryption function can decrypt data back.
 
-Một phép thử mã hóa rồi giải mã thành công chưa trả lời được những câu hỏi quan trọng: dữ liệu bị sửa có bị từ chối không, ngữ cảnh của tổ chức có được ràng buộc đúng không, ai có thể dùng khóa, khóa cũ có còn phục hồi được bản sao lưu, và lỗi dịch vụ khóa có làm ứng dụng chuyển sang lưu dữ liệu rõ hay không?
+A successful encrypt-then-decrypt test does not answer critical questions: is modified data rejected, is organization context bound properly, who can use the keys, can old keys still recover backups, and does a key service error cause the app to fall back to storing plaintext?
 
-Trong module yêu cầu bảo mật, đầu ra cần là bằng chứng gắn với từng cam kết về bí mật, toàn vẹn, xác thực nguồn, danh tính kết nối và vòng đời khóa. Những bằng chứng đó phục vụ quyết định thiết kế và phát hành; chúng không phải chứng minh toán học rằng một thuật toán an toàn trước mọi đối thủ.
+In the security requirements module, the output must be evidence tied to each commitment on confidentiality, integrity, origin authentication, connection identity, and key lifecycle. That evidence serves design and release decisions; it is not a mathematical proof that an algorithm is secure against every adversary.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Chuyển mục tiêu bảo vệ thành yêu cầu mật mã có điều kiện chấp nhận rõ.
-- Tách kiểm thử primitive, tích hợp thư viện, giao thức và luồng nghiệp vụ.
-- Thiết kế ca đúng, ca sai và ca lỗi cho mã hóa, xác minh, khóa và kết nối.
-- Xác định điều không thể kết luận chỉ từ kiểm thử chức năng hoặc mẫu dữ liệu.
-- Liên kết bằng chứng với rủi ro, kiến trúc, cấu hình và phiên bản triển khai.
+- Turn protection objectives into cryptographic requirements with clear acceptance criteria.
+- Separate testing of primitives, library integration, protocols, and business flows.
+- Design positive, negative, and failure cases for encryption, verification, keys, and connections.
+- Identify what cannot be concluded solely from functional tests or data samples.
+- Link evidence to risks, architecture, configuration, and deployment versions.
 
-Các thuật ngữ, định danh và cấu hình trong ví dụ phục vụ việc học. Khi triển khai thực tế, thuật toán, tham số và thời hạn phải theo chính sách mật mã được tổ chức phê duyệt cho thời điểm, dữ liệu và môi trường áp dụng.
+Terms, identifiers, and configurations in the examples serve learning. In real deployments, algorithms, parameters, and lifetimes must follow the cryptographic policy approved by the organization for the time, data, and environment of application.
 
-## 2. Bắt đầu từ mục tiêu và yêu cầu, không từ tên thuật toán
+## 2. Start from objectives and requirements, not algorithm names
 
-### 2.1. Phân biệt các thuộc tính cần bảo vệ
+### 2.1. Distinguishing properties to protect
 
-| Mục tiêu | Cơ chế có thể liên quan | Điều phải được kiểm chứng |
+| Objective | Mechanisms potentially involved | What must be verified |
 | --- | --- | --- |
-| Bí mật dữ liệu | Mã hóa lưu trữ hoặc truyền tải | Chủ thể không có quyền không nhận được dữ liệu rõ qua các đường trong phạm vi |
-| Toàn vẹn và xác thực dữ liệu | Mã hóa có xác thực, MAC hoặc chữ ký | Sửa dữ liệu hoặc dùng sai ngữ cảnh bị phát hiện và xử lý đúng |
-| Xác minh phía kết nối | Cơ chế xác thực trong kênh bảo vệ | Đúng đối tác và đúng danh tính mong đợi, không chỉ có kênh mã hóa |
-| Bảo vệ mật khẩu lưu trữ | Hàm dẫn xuất hoặc băm mật khẩu theo chính sách | Lưu đúng định dạng, tham số và xác minh đúng mật khẩu |
-| Cô lập quyền dùng khóa | Dịch vụ khóa, danh tính và chính sách truy cập | Chỉ danh tính được cấp quyền dùng đúng thao tác, đúng khóa |
-| Khả năng phục hồi | Bản sao mã hóa, khóa và cấu hình cần thiết | Khôi phục được dữ liệu hợp lệ mà không mở sai quyền truy cập |
+| Data confidentiality | Encryption at rest or in transit | Unauthorized subjects cannot obtain plaintext through in-scope paths |
+| Data integrity and authenticity | Authenticated encryption, MAC, or signatures | Data tampering or wrong context usage is detected and handled properly |
+| Peer identity verification | Authentication mechanisms in protected channels | Right counterparty and expected identity, not merely an encrypted channel |
+| Stored password protection | Password-derivation or hashing functions per policy | Stored in right format, parameters, and verifies passwords properly |
+| Key usage isolation | Key service, identities, and access policies | Only authorized identities perform the right operations with the right keys |
+| Recoverability | Encrypted backups, keys, and required configuration | Valid data can be restored without opening wrong access permissions |
 
-Mã hóa không thay thế phân quyền. Một người dùng không được phép vẫn có thể nhận dữ liệu rõ nếu ứng dụng giải mã và trả dữ liệu mà không kiểm tra quyền. Ngược lại, dữ liệu đã mã hóa không tự có tính toàn vẹn nếu cơ chế được chọn không cung cấp thuộc tính đó hoặc ứng dụng bỏ qua kết quả xác minh.
+Encryption does not replace authorization. An unauthorized user can still receive plaintext if the application decrypts and returns data without checking permissions. Conversely, encrypted data does not automatically have integrity if the chosen mechanism lacks that property or the application ignores verification results.
 
-### 2.2. Ví dụ yêu cầu có thể xác minh
+### 2.2. Examples of verifiable requirements
 
-| Định danh | Cam kết minh họa | Bằng chứng cần có |
+| Identifier | Illustrative commitment | Required evidence |
 | --- | --- | --- |
-| CR-01 | Tệp báo cáo phải dùng cơ chế bảo vệ bí mật và toàn vẹn được chính sách cho phép | Cấu hình, đường gọi thực tế, kiểm thử sửa dữ liệu và xử lý lỗi |
-| CR-02 | Bản mã phải được ràng buộc với đúng tổ chức, tài nguyên và phiên bản định dạng | Kiểm thử đổi ngữ cảnh, đổi tài nguyên và đường kiểm tra quyền |
-| CR-03 | Chỉ danh tính được phép mới dùng được thao tác mật mã tương ứng với khóa | Kiểm tra chính sách và thử danh tính ngoài phạm vi |
-| CR-04 | Việc sinh và dùng nonce phải đáp ứng quy tắc của cơ chế đã chọn | Đánh giá thiết kế, kiểm tra đồng thời, khởi động lại và khôi phục trạng thái |
-| CR-05 | Mọi kết nối thuộc phạm vi phải đáp ứng chính sách kênh bảo vệ và xác minh đúng phía đối tác | Kiểm thử kết nối hợp lệ, sai danh tính và cấu hình không được phép |
-| CR-06 | Xoay vòng khóa không làm bản ghi được phép giữ trở nên không thể đọc ngoài dự kiến | Kiểm thử dữ liệu cũ, dữ liệu mới, quyền và phục hồi |
-| CR-07 | Mật khẩu phải được lưu bằng cơ chế dẫn xuất hoặc băm mật khẩu theo chính sách, không lưu dạng rõ | Kiểm tra bản ghi, tham số và hành vi xác minh |
+| CR-01 | Report files must use policy-permitted confidentiality and integrity protection mechanisms | Configuration, actual call paths, data-tampering tests, and error handling |
+| CR-02 | Ciphertext must be bound to the right organization, resource, and format version | Context-swap, resource-swap, and permission-check path tests |
+| CR-03 | Only authorized identities may use cryptographic operations corresponding to a key | Policy inspection and testing out-of-scope identities |
+| CR-04 | Nonce generation and usage must satisfy the rules of the chosen mechanism | Design review, concurrency, restart, and state-recovery tests |
+| CR-05 | All in-scope connections must meet protected-channel policy and verify the right peer | Valid connection, wrong identity, and disallowed configuration tests |
+| CR-06 | Key rotation must not render retainable records unexpectedly unreadable | Old data, new data, permissions, and recovery tests |
+| CR-07 | Passwords must be stored using policy-compliant password-derivation or hashing mechanisms, never plaintext | Record inspection, parameters, and verification behavior |
 
-Các câu trên là bản tóm tắt. Đặc tả đầy đủ cần chỉ ra phạm vi dữ liệu, lớp thực thi, chính sách và phiên bản, nguồn có thẩm quyền, hành vi lỗi và tiêu chí chi tiết. Không dùng cụm “mã hóa mạnh” làm kết quả mong đợi duy nhất.
+The sentences above are summaries. Full specifications must state data scope, enforcement layer, policy and version, authoritative sources, failure behavior, and detailed criteria. Do not use the phrase "strong encryption" as the sole expected outcome.
 
-## 3. Tổ chức các lớp kiểm thử và nguồn kết quả mong đợi
+## 3. Organizing test layers and sources of expected results
 
-### 3.1. Không tự viết primitive để phục vụ sản phẩm
+### 3.1. Do not write custom primitives for production
 
-Ứng dụng thường tích hợp thư viện hoặc dịch vụ mật mã đã được lựa chọn và đánh giá. Công việc kiểm thử tập trung vào việc lựa chọn, cấu hình và sử dụng đúng, cùng hành vi của toàn luồng. Một nhóm ứng dụng không nên xem việc tự viết thuật toán rồi cho vài dữ liệu mẫu chạy qua là thay thế cho đánh giá mật mã chuyên môn.
+Applications normally integrate selected and vetted cryptographic libraries or services. Testing focuses on selection, configuration, proper usage, and end-to-end flow behavior. An application team should not treat writing a custom algorithm and running a few sample inputs through it as a substitute for specialist cryptographic review.
 
-| Lớp xác minh | Câu hỏi chính | Giới hạn |
+| Verification layer | Primary question | Limitations |
 | --- | --- | --- |
-| Primitive hoặc provider | Kết quả có khớp bộ vector tham chiếu được chọn không? | Không chứng minh ứng dụng quản lý khóa và quyền đúng |
-| Lớp tích hợp | Chế độ, tham số, định dạng và lỗi được xử lý đúng không? | Có thể chưa bao phủ cấu hình triển khai thật |
-| Dịch vụ và quyền khóa | Danh tính nào dùng được khóa, khi nào và qua thao tác nào? | Chính sách đúng chưa chứng minh không có bản rõ trong luồng khác |
-| Giao thức kết nối | Có xác minh đúng đối tác, chính sách và điều kiện bắt tay không? | Kết nối đúng không tự chứng minh phân quyền nghiệp vụ |
-| Luồng đầu cuối | Dữ liệu được bảo vệ từ tiếp nhận tới lưu, đọc, xuất và phục hồi ra sao? | Chỉ bao phủ phiên bản, cấu hình và kịch bản đã đánh giá |
+| Primitive or provider | Do results match selected reference test vectors? | Does not prove the application manages keys and permissions properly |
+| Integration layer | Are modes, parameters, formats, and errors handled properly? | May not cover real deployment configuration |
+| Key service and permissions | Which identity can use which key, when, and via which operation? | Right policy does not prove no plaintext exists in other flows |
+| Connection protocol | Are peer, policy, and handshake conditions verified properly? | Right connection does not automatically prove business authorization |
+| End-to-end flow | How is data protected from ingestion to storage, reading, export, and recovery? | Covers only the evaluated version, configuration, and scenarios |
 
-### 3.2. Vector tham chiếu khác với phép thử vòng kín
+### 3.2. Reference vectors vs round-trip tests
 
-Phép thử vòng kín có dạng giải mã kết quả vừa mã hóa rồi so với đầu vào. Nó hữu ích để kiểm tra tương thích cơ bản, nhưng hai phía cùng sai theo một cách vẫn có thể cho kết quả khớp.
+A round-trip test decrypts the just-encrypted result and compares with input. It helps check basic compatibility, yet both sides failing in the same way can still match.
 
-Vector tham chiếu có kết quả đã biết giúp đối chiếu độc lập hơn. Hồ sơ kiểm thử cần ghi nguồn, phiên bản, bộ dữ liệu và cơ chế cụ thể được vector bao phủ. Không dùng một vector cho chế độ hoặc định dạng khác rồi coi đó là xác minh đầy đủ.
+Reference vectors with known answers give a more independent comparison. Test records must note the source, version, dataset, and specific mechanism covered by the vectors. Do not use a vector for another mode or format and treat it as complete verification.
 
-Với cơ chế ngẫu nhiên hoặc phụ thuộc nonce, muốn so sánh chính xác kết quả cần bộ đầu vào cố định đúng theo định nghĩa phép thử. Không đưa nonce hoặc khóa cố định của bộ kiểm thử vào cấu hình sản phẩm.
+For randomized or nonce-dependent mechanisms, exact output comparison requires fixed inputs defined per the test specification. Never put a test suite's fixed nonces or keys into production configuration.
 
-### 3.3. Mock chỉ chứng minh được phần hợp đồng mà nó mô phỏng
+### 3.3. Mocks prove only the contract they simulate
 
-Mock dịch vụ khóa có thể giúp thử nhánh timeout, từ chối quyền hoặc định dạng phản hồi. Nó không chứng minh chính sách quyền thật, khóa thật hay hành vi của dịch vụ đang triển khai.
+A key-service mock can help test timeout branches, permission denials, or response formats. It does not prove real permission policies, real keys, or the behavior of the deployed service.
 
-Nên phân biệt kiểm thử dùng đối tượng thay thế với kiểm thử tích hợp dùng khóa thử nghiệm và cấu hình được kiểm soát. Mỗi kết quả cần ghi lớp nào đã được xác minh, tránh dùng một ca với mock để đóng yêu cầu về quyền dùng khóa trong môi trường thật.
+Distinguish tests using test doubles from integration tests using test keys and controlled configurations. Each result must state which layer was verified; avoid closing a real-environment key-usage-permission requirement with a single mocked case.
 
-## 4. Kiểm thử mã hóa có xác thực và ràng buộc ngữ cảnh
+## 4. Testing authenticated encryption and context binding
 
-### 4.1. Kiểm tra đường hợp lệ nhưng không dừng ở đó
+### 4.1. Test the valid path, yet do not stop there
 
-Với cơ chế mã hóa có xác thực, thường cần kiểm tra dữ liệu rõ, bản mã, nonce, thẻ xác thực và dữ liệu liên kết nếu cơ chế có sử dụng. Dữ liệu liên kết, thường gọi là AAD, được xác thực cùng bản mã nhưng không vì thế mà được giữ bí mật.
+For authenticated encryption mechanisms, you typically need to check plaintext, ciphertext, nonce, authentication tag, and associated data if used by the mechanism. Associated data, commonly called AAD, is authenticated alongside ciphertext yet is not thereby kept confidential.
 
-Một tập ca cơ bản gồm:
+A baseline case set includes:
 
-- Mã hóa và giải mã đúng dữ liệu với khóa và ngữ cảnh hợp lệ.
-- Dữ liệu rỗng nếu hợp đồng cho phép, dữ liệu có byte bằng không và dữ liệu nhị phân.
-- Dữ liệu Unicode và dữ liệu đi qua các bước tuần tự hóa thực tế.
-- Bản mã bị đổi, thiếu, cắt cụt hoặc ghép thêm dữ liệu theo từng lớp định dạng.
-- Thẻ xác thực thiếu, sai độ dài hoặc bị thay đổi.
-- Nonce sai hoặc ngữ cảnh liên kết khác với lúc mã hóa.
-- Khóa không đúng hoặc phiên bản khóa không thể sử dụng theo chính sách.
+- Encrypting and decrypting exact data with a valid key and context.
+- Empty data if permitted by contract, data with zero bytes, and binary data.
+- Unicode data and data passing through real serialization steps.
+- Ciphertext modified, missing, truncated, or appended across each format layer.
+- Authentication tag missing, wrong length, or altered.
+- Wrong nonce or associated context differing from encryption time.
+- Wrong key or key version unusable per policy.
 
-Kết quả mong đợi không chỉ là có lỗi. Với một báo cáo được đặc tả phải xác minh toàn bộ trước khi công bố, hệ thống không được trả dữ liệu rõ hữu ích, tạo tệp tải được hoặc ghi nội dung chưa được xác thực sang log trước khi từ chối.
+Expected outcomes are not merely an error. For a report specified to require full verification before publication, the system must not return usable plaintext, create downloadable files, or log unauthenticated content before denying.
 
-### 4.2. Ràng buộc đúng tổ chức và tài nguyên
+### 4.2. Binding to the right organization and resource
 
-Giả sử báo cáo thuộc tổ chức A và tài nguyên R. Ngữ cảnh được xác thực có thể bao gồm định danh tổ chức, định danh tài nguyên và phiên bản định dạng theo thiết kế đã chọn. Khi đổi sang tổ chức B hoặc tài nguyên khác, giải mã không được thành công trong ngữ cảnh mới.
+Suppose a report belongs to organization A and resource R. Authenticated context may include organization ID, resource ID, and format version per the chosen design. When swapped to organization B or another resource, decryption must not succeed under the new context.
 
-Cần kiểm tra cách mã hóa ngữ cảnh thành byte. Ghép chuỗi mơ hồ hoặc thứ tự trường không thống nhất có thể làm hai ngữ cảnh khác nhau bị hiểu như nhau, hoặc làm dữ liệu hợp lệ không thể đọc. Dùng quy tắc biểu diễn rõ, có phiên bản và kiểm tra các giá trị rỗng, thiếu hoặc khác kiểu có liên quan.
+Check how context is encoded into bytes. Ambiguous string concatenation or inconsistent field ordering can cause two distinct contexts to be parsed identically, or make valid data unreadable. Use explicit, versioned encoding rules and test relevant empty, missing, or wrong-type values.
 
-AAD không thay thế phân quyền. Nếu ứng dụng cho người không có quyền yêu cầu mã hóa hoặc giải mã tùy ý dưới ngữ cảnh của tổ chức khác, việc cơ chế mật mã xác thực đúng ngữ cảnh chưa bảo vệ được ranh giới nghiệp vụ.
+AAD does not replace authorization. If the app lets an unauthorized user arbitrarily request encryption or decryption under another organization's context, the cryptographic mechanism verifying context properly does not protect the business boundary.
 
-### 4.3. Toàn vẹn không tự ngăn phát lại
+### 4.3. Integrity alone does not prevent replay
 
-Một thông điệp cũ nhưng còn nguyên vẹn có thể vẫn xác minh thành công về mặt mật mã. Nếu nghiệp vụ không cho phép xử lý lại, cần yêu cầu riêng về số thứ tự, định danh giao dịch, thời hạn hoặc trạng thái đã dùng, cùng kiểm thử phát lại.
+An old yet intact message may still verify cryptographically. If business rules forbid reprocessing, separate requirements are needed for sequence numbers, transaction IDs, deadlines, or used state, along with replay tests.
 
-Không viết ca kiểm thử bắt buộc mọi lần giải mã lại cùng một bản mã phải thất bại nếu hợp đồng cho phép đọc nhiều lần. Phân biệt xác thực dữ liệu với tính mới và tính duy nhất của một hành động nghiệp vụ.
+Do not write tests requiring every subsequent decryption of the same ciphertext to fail if the contract allows multiple reads. Distinguish data authenticity from freshness and uniqueness of a business action.
 
-### 4.4. Xử lý luồng và dữ liệu từng phần
+### 4.4. Streaming and chunked data
 
-Nếu định dạng chia dữ liệu thành nhiều phần được xác thực riêng, cần biết cam kết là toàn vẹn từng phần hay toàn vẹn toàn đối tượng. Kiểm thử đổi thứ tự, bỏ phần, lặp phần, cắt phần cuối và tráo phần giữa hai đối tượng theo phạm vi thiết kế.
+If a format splits data into separately authenticated chunks, know whether the commitment is per-chunk integrity or whole-object integrity. Test reordering, dropping chunks, duplicating chunks, truncating trailing chunks, and swapping chunks between two objects within design scope.
 
-Một phần xác thực thành công không tự chứng minh toàn bộ báo cáo đã đầy đủ. Nếu yêu cầu chỉ cho công bố đối tượng hoàn chỉnh, phải có cách xác nhận cấu trúc và hoàn tất toàn bộ trước khi đánh dấu tài nguyên sẵn sàng.
+One chunk authenticating successfully does not automatically prove the entire report is complete. If requirements allow publishing only complete objects, there must be a way to confirm full structure and completion before marking the resource ready.
 
-## 5. Nonce, ngẫu nhiên và những điều mẫu dữ liệu không chứng minh được
+## 5. Nonces, randomness, and what data samples cannot prove
 
-### 5.1. Quy tắc nonce phụ thuộc cơ chế đã chọn
+### 5.1. Nonce rules depend on the chosen mechanism
 
-Một số cơ chế yêu cầu không lặp nonce với cùng khóa; các cơ chế khác có yêu cầu riêng về độ ngẫu nhiên, cấu trúc hoặc cách dùng giá trị khởi tạo. Không áp dụng một quy tắc chung cho mọi thuật toán hoặc chế độ.
+Some mechanisms require non-repeating nonces with the same key; others have specific requirements on randomness, structure, or how initialization values are used. Do not apply one blanket rule across every algorithm or mode.
 
-Với một thiết kế có yêu cầu duy nhất theo khóa, kiểm thử cần xét:
+For a design requiring per-key uniqueness, testing should examine:
 
-- Nhiều luồng hoặc nhiều nút cùng mã hóa bằng cùng phạm vi khóa.
-- Khởi động lại tiến trình hoặc khôi phục snapshot chứa trạng thái bộ đếm cũ.
-- Thử lại sau khi mất phản hồi nhưng thao tác đã thực hiện.
-- Xoay vòng khóa và cách xác định phạm vi duy nhất theo từng phiên bản khóa.
-- Nhân bản môi trường hoặc cấu hình làm nhiều bộ sinh dùng cùng trạng thái.
+- Multiple threads or multiple nodes encrypting under the same key scope.
+- Process restarts or restoring snapshots containing stale counter state.
+- Retries after lost responses when the operation already executed.
+- Key rotation and how uniqueness scope is defined per key version.
+- Cloned environments or configurations causing multiple generators to share state.
 
-Kiểm tra không thấy trùng trong một mẫu lớn chỉ là bằng chứng cho mẫu đó. Nó không chứng minh thiết kế bảo đảm duy nhất trong mọi điều kiện, đặc biệt sau rollback hoặc đồng thời phân tán.
+Checking that no duplicates appeared in a large sample is evidence only for that sample. It does not prove the design guarantees uniqueness under all conditions, especially after rollback or distributed concurrency.
 
-### 5.2. Không dùng phép kiểm tra ngẫu nhiên đơn giản làm chứng nhận an toàn
+### 5.2. Do not use simple randomness tests as security certification
 
-Một chuỗi trông ngẫu nhiên hoặc vượt vài kiểm tra thống kê không chứng minh nguồn ngẫu nhiên phù hợp cho mật mã. Cần xác minh ứng dụng dùng nguồn được phê duyệt, không dùng seed cố định ngoài môi trường thử và xử lý đúng khi nguồn cần thiết không khả dụng.
+A string looking random or passing a few statistical checks does not prove the randomness source is suitable for cryptography. Verify the app uses an approved source, uses no fixed seed outside test environments, and handles unavailability of the required source properly.
 
-Nếu yêu cầu chọn một cơ chế mã hóa ngẫu nhiên, có thể kiểm tra các lần mã hóa được tổ chức đúng theo thiết kế và nguồn ngẫu nhiên thực sự được sử dụng. Không lấy điều kiện “mọi bản mã phải khác nhau” áp cho một cơ chế có tính xác định được cho phép bởi hợp đồng.
+If requirements select a randomized encryption mechanism, verify encryptions are organized per design and the randomness source is actually used. Do not apply "every ciphertext must differ" to a deterministic mechanism permitted by contract.
 
-### 5.3. Đánh giá thiết kế đi cùng kiểm thử lỗi
+### 5.3. Design review accompanies failure testing
 
-Với bộ đếm hoặc trạng thái cấp nonce, cần xem cách lưu bền vững và phối hợp giữa các nút. Ca khởi động lại và rollback cần được thiết kế có chủ đích; chỉ chạy hàm mã hóa nhiều lần trong một tiến trình sẽ không chạm tới lỗi này.
+For counters or nonce-issuing state, inspect durable persistence and cross-node coordination. Restart and rollback cases must be designed deliberately; merely calling the encrypt function many times in one process will not hit these bugs.
 
-Nếu không đủ cơ sở đánh giá điều kiện an toàn của cơ chế, giữ yêu cầu ở trạng thái chưa đủ bằng chứng và chuyển phần thiết kế tới người có chuyên môn phù hợp. Không suy ra hiệu lực chỉ từ việc thư viện không báo lỗi.
+If there is insufficient basis to evaluate a mechanism's safety conditions, keep the requirement in an insufficient-evidence state and route the design part to qualified specialists. Do not infer effectiveness merely because the library threw no error.
 
-## 6. Kiểm thử toàn bộ vòng đời khóa
+## 6. Testing the full key lifecycle
 
-### 6.1. Tạo, lưu, sử dụng và giới hạn quyền
+### 6.1. Creation, storage, usage, and permission limits
 
-Một khóa có thể an toàn về thuật toán nhưng bị lộ hoặc bị dùng ngoài mục đích. Kiểm thử phải đối chiếu danh tính được phép, thao tác được phép, phạm vi dữ liệu và chính sách khóa thực tế.
+A key can be algorithmically sound yet exposed or used outside its intended purpose. Tests must verify permitted identities, permitted operations, data scope, and actual key policies.
 
-| Giai đoạn | Ca cần xem xét | Kết quả mong đợi theo yêu cầu |
+| Stage | Cases to consider | Expected outcome per requirement |
 | --- | --- | --- |
-| Tạo hoặc nhập khóa | Tạo sai tham số, nhập nguồn không được phép, dùng cấu hình thử | Bị từ chối hoặc bị chặn theo chính sách |
-| Lưu và phân phối | Khóa hoặc dữ liệu khóa xuất hiện trong cấu hình, log, tệp tạm | Không xuất hiện ngoài nơi và danh tính được phép |
-| Sử dụng | Danh tính đúng, sai tổ chức, sai thao tác, môi trường khác | Chỉ các tổ hợp được cấp quyền mới thành công |
-| Xoay vòng | Dữ liệu mới dùng phiên bản mới, dữ liệu cũ đọc theo chính sách | Không mất khả năng đọc hợp lệ hoặc dùng nhầm khóa |
-| Thu hồi hoặc vô hiệu hóa | Khóa bị khóa sử dụng, phiên hoặc cache còn giữ quyền hay vật liệu khóa | Hành vi đúng giới hạn và điều kiện đã đặc tả |
-| Phục hồi và kết thúc | Mất dịch vụ chính, khôi phục khóa, ngừng giữ dữ liệu | Đáp ứng yêu cầu phục hồi và vòng đời đã duyệt |
+| Creation or import | Creating with wrong parameters, importing untrusted source, using test config | Rejected or blocked per policy |
+| Storage and distribution | Keys or key material appearing in configs, logs, temporary files | Absent outside permitted locations and identities |
+| Usage | Right identity, wrong org, wrong operation, different environment | Only granted combinations succeed |
+| Rotation | New data uses new version, old data read per policy | No loss of valid readability or wrong key usage |
+| Revocation or disabling | Key blocked from use, sessions or caches still holding rights or key material | Behavior meets specified limits and conditions |
+| Recovery and retirement | Primary service loss, key restoration, ceasing data retention | Satisfies approved recovery and lifecycle requirements |
 
-Danh tính được phép mã hóa không mặc nhiên được phép giải mã, quản trị hoặc xuất khóa. Cần thử từng thao tác thực tế thay vì coi một phép gọi thành công là đã xác minh toàn bộ chính sách.
+An identity allowed to encrypt is not implicitly allowed to decrypt, administer, or export keys. Test each real operation rather than treating one successful call as verifying the entire policy.
 
-### 6.2. Envelope encryption và dữ liệu khóa
+### 6.2. Envelope encryption and data keys
 
-Trong mô hình mã hóa phong bì, dữ liệu thường được bảo vệ bằng khóa dữ liệu; khóa dữ liệu được bảo vệ tiếp bởi một khóa bọc hoặc dịch vụ quản lý khóa. Kiểm thử cần phân biệt bản khóa dữ liệu được bọc với khóa dữ liệu dạng rõ và metadata chọn phiên bản.
+In an envelope encryption model, data is typically protected by a data key; the data key is further protected by a wrapping key or key management service. Tests must distinguish wrapped data keys from plaintext data keys and version-selection metadata.
 
-Các ca đáng chú ý gồm tráo khóa dữ liệu đã bọc giữa hai đối tượng, sai phiên bản khóa bọc, sửa metadata, dịch vụ khóa từ chối và phản hồi lỗi giữa các bước. Không được để lỗi lấy khóa làm hệ thống lưu hoặc trả dữ liệu rõ như một chế độ dự phòng.
+Notable cases include swapping wrapped data keys between two objects, wrong wrapping key version, tampered metadata, key service denials, and mid-step errors. Key-retrieval failures must never make the app store or return plaintext as a fallback mode.
 
-Nếu có cache khóa hoặc kết quả truy cập, đặc tả phải nêu thời gian và điều kiện sử dụng, cách thu hồi, phạm vi danh tính và hành vi khi dịch vụ khóa lỗi. Việc khóa bị vô hiệu hóa ở nguồn không tự chứng minh mọi nơi đang giữ vật liệu khóa cũng ngừng sử dụng ngay lập tức.
+If caching keys or access results exists, specifications must state validity duration and conditions, revocation method, identity scope, and behavior when the key service fails. Disabling a key at the source does not prove every place holding key material stops using it immediately.
 
-### 6.3. Xoay vòng không đồng nghĩa xóa ngay khóa cũ
+### 6.3. Rotation does not mean immediately deleting old keys
 
-Khóa mới có thể được dùng cho dữ liệu mới trong khi khóa cũ còn cần để đọc dữ liệu được phép giữ. Kiểm thử phải theo chính sách chuyển đổi, không mặc định mọi dữ liệu cũ phải bị mã hóa lại ngay hoặc mọi khóa cũ phải bị xóa ngay.
+New keys can be used for new data while old keys remain needed to read retainable data. Tests must follow transition policy; do not assume all old data must be re-encrypted immediately or all old keys deleted immediately.
 
-Nếu có yêu cầu ngừng đọc dữ liệu sau một quyết định hủy khóa, cần xét mọi phiên bản khóa, bản sao, cache và đường phục hồi nằm trong phạm vi. Không chỉ xóa một tham chiếu trong ứng dụng rồi kết luận dữ liệu ở mọi nơi đã không thể đọc.
+If requirements demand stopping reads after a key-destruction decision, examine all key versions, copies, caches, and recovery paths within scope. Do not merely delete one reference in the app and conclude data everywhere is unreadable.
 
-### 6.4. Phục hồi dữ liệu mã hóa cần cả khóa và quyền
+### 6.4. Recovering encrypted data requires both keys and permissions
 
-Diễn tập phải kiểm tra bản sao dữ liệu, metadata, phiên bản khóa, danh tính dịch vụ và cấu hình đủ để giải mã đúng trong môi trường phục hồi được phép. Đồng thời xác nhận không tái mở quyền đã thu hồi hoặc nới quyền chỉ để bài diễn tập thành công.
+Drills must check data backups, metadata, key versions, service identities, and configurations sufficient to decrypt properly in the permitted recovery environment. Simultaneously confirm revoked permissions are not reopened or loosened merely to make the drill pass.
 
-Nếu bản sao còn nhưng khóa cần thiết đã mất hoặc không thể được sử dụng hợp lệ, mục tiêu phục hồi có thể không đạt. Đây là khoảng trống yêu cầu và thiết kế, không phải lỗi có thể bỏ qua vì bước sao lưu báo thành công.
+If backups remain yet required keys are lost or cannot be validly used, recovery objectives may fail. This is a requirement and design gap, not an error skippable because the backup step reported success.
 
-## 7. Kiểm thử bảo vệ dữ liệu trên đường truyền
+## 7. Testing data-in-transit protection
 
-### 7.1. Xác định mọi đoạn kết nối trong phạm vi
+### 7.1. Identifying every connection segment in scope
 
-Một kết nối bảo vệ giữa trình duyệt và điểm kết thúc TLS không chứng minh đoạn sau đó tới ứng dụng hoặc kho dữ liệu cũng đáp ứng chính sách. Vẽ các đoạn kết nối, nơi kết thúc bảo vệ và danh tính cần xác minh tại từng đoạn.
+A protected connection between browser and TLS termination point does not prove downstream segments to the app or data store also meet policy. Map connection segments, where protection terminates, and which identities must be verified on each segment.
 
-| Đường kết nối | Điều cần kiểm tra |
+| Connection path | What to check |
 | --- | --- |
-| Người dùng tới điểm tiếp nhận | Chính sách kênh, chứng thư và danh tính máy chủ mong đợi |
-| Điểm tiếp nhận tới dịch vụ | Đoạn nội bộ có nằm trong yêu cầu bảo vệ không, xác minh đối tác thế nào |
-| Dịch vụ tới kho dữ liệu hoặc khóa | Cấu hình phía client, danh tính đích và quyền ứng dụng |
-| Tác vụ nền tới dịch vụ ngoài | Không dùng cấu hình bỏ xác minh, không rò dữ liệu qua đường chuyển hướng |
-| Kết nối có xác thực hai phía | Đúng danh tính mỗi phía và ánh xạ danh tính đó tới quyền được phép |
+| User to ingress | Channel policy, certificates, and expected server identity |
+| Ingress to services | Whether internal segments fall under protection requirements, how peers are verified |
+| Service to data or key store | Client-side configuration, target identity, and app permissions |
+| Background job to external service | No verification-skipping config, no data leaks via redirects |
+| Mutually authenticated connections | Exact identity of each side and mapping that identity to permitted rights |
 
-### 7.2. Ca hợp lệ, sai danh tính và cấu hình bị cấm
+### 7.2. Valid, wrong-identity, and prohibited-configuration cases
 
-Chuẩn bị chứng thư và môi trường thử được kiểm soát để xác minh các trường hợp: đối tác hợp lệ, chứng thư hết hạn hoặc chưa có hiệu lực, tên hoặc danh tính không khớp, chuỗi tin cậy không được chấp nhận và thiếu chứng thư phía client khi hợp đồng yêu cầu.
+Prepare controlled test certificates and environments to verify: valid peer, expired or not-yet-valid certificate, hostname or identity mismatch, untrusted chain, and missing client certificate when required by contract.
 
-Đồng thời kiểm tra việc từ chối phiên bản giao thức, cấu hình hoặc đường truyền không được chính sách cho phép. Bộ giá trị cụ thể phải lấy từ chính sách đang áp dụng; một danh sách nhúng trong bài học không thay thế việc cập nhật chính sách.
+Also test rejecting protocol versions, configurations, or cipher paths disallowed by policy. Exact values must come from the active policy; a list embedded in a lesson does not replace updating against policy.
 
-Khi thử một client, phải kiểm tra chính cấu hình xác minh của client đó. Nếu công cụ kiểm thử tắt xác minh chứng thư để kết nối được, kết quả không chứng minh ứng dụng đang xác minh danh tính máy chủ đúng.
+When testing a client, verify that exact client's verification configuration. If the test tool disables certificate verification just to connect, the result does not prove the app verifies server identity properly.
 
-### 7.3. Lỗi phải xảy ra trước khi lộ dữ liệu cần bảo vệ
+### 7.3. Failures must occur before exposing protected data
 
-Không chỉ nhìn việc kết nối cuối cùng có báo lỗi. Xác nhận bí mật hoặc dữ liệu nhạy cảm không được gửi trên một đoạn không được phép trước khi chuyển hướng, thử lại hoặc báo lỗi.
+Do not check only whether the connection eventually errors out. Confirm secrets or sensitive data are not sent over an unauthorized segment before redirecting, retrying, or failing.
 
-Kênh mã hóa tới sai đối tác vẫn có thể làm lộ dữ liệu. Vì vậy, “bắt tay thành công” hoặc “có TLS” không đủ để đóng yêu cầu về đúng danh tính kết nối.
+An encrypted channel to the wrong peer can still leak data. Hence, "handshake succeeded" or "TLS enabled" is insufficient to close requirements on proper connection identity.
 
-## 8. Kiểm thử chữ ký, MAC và hàm băm
+## 8. Testing signatures, MACs, and hash functions
 
-### 8.1. Xác minh đúng byte và đúng nguồn tin cậy
+### 8.1. Verifying the right bytes and the right trust source
 
-Với chữ ký hoặc MAC, kiểm thử cần có dữ liệu hợp lệ, dữ liệu bị sửa, chữ ký hoặc MAC bị sửa, thiếu trường bắt buộc, sai khóa và sai ngữ cảnh theo cơ chế đã chọn. Cần xác định chính xác byte nào được bảo vệ và quy tắc biểu diễn dữ liệu có cấu trúc.
+For signatures or MACs, tests need valid data, modified data, modified signature or MAC, missing required fields, wrong key, and wrong context per chosen mechanism. Pin down exactly which bytes are protected and rules for representing structured data.
 
-Nếu có header hoặc metadata chọn thuật toán, khóa hay phiên bản, không cho dữ liệu không tin cậy tự quyết định bỏ qua chính sách. Kiểm thử các lựa chọn ngoài danh sách cho phép và sự ràng buộc giữa khóa, bên phát hành hoặc đối tượng mà hệ thống tin cậy.
+If headers or metadata select algorithms, keys, or versions, do not let untrusted data choose to bypass policy. Test choices outside the allowed list and bindings between keys, issuers, or objects trusted by the system.
 
-Hai bản JSON có thể tương đương ở mức ý nghĩa nhưng khác byte. Thiết kế phải xác định ký byte gốc hay một dạng chuẩn; kiểm thử theo đúng hợp đồng đó thay vì tự tuần tự hóa lại rồi mong mọi biểu diễn đều được chấp nhận.
+Two JSON documents can be semantically equivalent yet differ in bytes. Design must specify signing raw bytes or a canonical form; test against that exact contract rather than re-serializing and expecting every representation to be accepted.
 
-### 8.2. Chữ ký hợp lệ chưa đủ cho chấp nhận nghiệp vụ
+### 8.2. Valid signatures are insufficient for business acceptance
 
-Một thông điệp có chữ ký đúng vẫn có thể dành cho bên nhận khác, đã hết hạn hoặc đã được xử lý. Nếu hệ thống sử dụng token hoặc thông điệp có ngữ nghĩa này, cần ca riêng cho bên phát hành, bên nhận, thời hạn, mục đích và phát lại theo yêu cầu.
+A validly signed message may still be intended for another recipient, expired, or already processed. If the system uses tokens or messages with such semantics, separate cases are needed for issuer, audience, lifetime, purpose, and replay per requirements.
 
-Không trộn lỗi xác minh mật mã với lỗi phân quyền, nhưng cần kiểm tra chúng phối hợp đúng trên toàn luồng. Thông điệp chỉ được dùng khi mọi điều kiện bắt buộc đều đáp ứng.
+Do not confuse cryptographic verification errors with authorization errors, yet test that they coordinate properly across the full flow. Messages may be used only when every mandatory condition is met.
 
-### 8.3. Hàm băm thông thường không tự xác thực người gửi
+### 8.3. Plain hash functions do not authenticate senders
 
-Một checksum hoặc digest không có bí mật có thể giúp phát hiện thay đổi vô ý khi có giá trị tham chiếu đáng tin cậy. Nếu kẻ tấn công sửa được cả dữ liệu lẫn digest đi kèm, phép so sánh đơn thuần không cung cấp xác thực nguồn như MAC hoặc chữ ký phù hợp.
+A checksum or digest without a secret can help detect accidental changes when a trusted reference value exists. If an attacker can alter both data and the accompanying digest, mere comparison provides no origin authentication like an appropriate MAC or signature.
 
-Vì vậy, yêu cầu “kiểm tra toàn vẹn” phải nói rõ đối thủ có thể sửa gì và nguồn nào được tin cậy. Không dùng một phép thử digest khớp để đóng yêu cầu chống sửa đổi chủ động khi mô hình đe dọa không được đáp ứng.
+Therefore, "integrity check" requirements must clarify what an adversary can alter and which sources are trusted. Do not use a matching digest test to close an active-tampering protection requirement when the threat model is unsatisfied.
 
-## 9. Kiểm thử lưu trữ và xác minh mật khẩu
+## 9. Testing password storage and verification
 
-### 9.1. Không nhầm mật khẩu với dữ liệu cần giải mã lại
+### 9.1. Do not confuse passwords with data needing decryption back
 
-Với yêu cầu lưu mật khẩu, cơ chế thường nhằm xác minh đầu vào mà không lưu mật khẩu dạng rõ hoặc thiết kế khả năng giải mã lấy lại mật khẩu. Cần đối chiếu cơ chế dẫn xuất hoặc băm mật khẩu, định dạng lưu và tham số với chính sách đã chọn.
+For password storage requirements, mechanisms normally aim to verify input without storing plaintext passwords or designing decryption back to recover passwords. Check the password-derivation or hashing mechanism, storage format, and parameters against the chosen policy.
 
-Một phép băm nhanh dùng cho checksum không tự phù hợp với mục tiêu chống đoán mật khẩu ngoại tuyến. Kiểm thử chức năng không đủ để kết luận tham số có mức bảo vệ phù hợp; cần đánh giá chính sách, tài nguyên và mô hình đe dọa.
+A fast hash meant for checksums is not automatically suitable for offline password-guessing resistance. Functional tests alone cannot conclude parameters offer adequate protection; evaluate policy, resources, and threat model.
 
-### 9.2. Những ca nên có
+### 9.2. Cases to include
 
-- Mật khẩu đúng được xác minh, mật khẩu sai bị từ chối.
-- Cùng một mật khẩu được tạo ở các bản ghi khác nhau theo cơ chế salt đã đặc tả, không vô tình dùng cấu hình cố định ngoài môi trường thử.
-- Salt và tham số được lưu đúng định dạng; salt không được coi là bí mật thay cho khóa.
-- Tham số cũ còn được xử lý theo chính sách chuyển đổi, việc nâng cấp không làm mất khả năng đăng nhập hợp lệ ngoài dự kiến.
-- Đầu vào rỗng, dài, Unicode và biểu diễn khác nhau được xử lý theo hợp đồng nhất quán.
-- Mật khẩu và vật liệu nhạy cảm không xuất hiện trong log, báo cáo lỗi hoặc dữ liệu kiểm thử được chia sẻ.
-- Giới hạn tài nguyên và hành vi với nhiều yêu cầu xác minh đồng thời đáp ứng yêu cầu vận hành và chống lạm dụng.
+- Correct password verifies; wrong password is rejected.
+- Same password stored across different records follows specified salting, without accidentally using fixed config outside test environments.
+- Salts and parameters are stored in the right format; salts are not treated as secrets replacing keys.
+- Legacy parameters remain handled per migration policy; upgrades do not unexpectedly break valid logins.
+- Empty, long, Unicode inputs and alternate representations are handled under a consistent contract.
+- Passwords and sensitive material do not appear in logs, error reports, or shared test data.
+- Resource limits and behavior under many concurrent verification requests meet operational and anti-abuse requirements.
 
-Không tự bỏ khoảng trắng, đổi chữ hoặc chuẩn hóa mật khẩu nếu hợp đồng không quy định. Kiểm thử cần xác minh đúng cách hệ thống tiếp nhận và biểu diễn đầu vào, tránh việc đăng ký và đăng nhập dùng hai quy tắc khác nhau.
+Do not strip whitespace, fold case, or normalize passwords yourself unless specified by contract. Tests must verify exactly how the system ingests and represents inputs, preventing registration and login from using two different rules.
 
-### 9.3. Kết luận cần đúng phạm vi
+### 9.3. Conclusions must match scope
 
-Một bản ghi không chứa chuỗi mật khẩu ở dạng dễ tìm chưa chứng minh đã dùng đúng cơ chế. Cần kiểm tra cấu hình, đường thực thi và định dạng thực tế. Ngược lại, không sao chép mật khẩu thật vào công cụ tìm kiếm log để tạo bằng chứng; dùng dữ liệu thử được kiểm soát.
+A record lacking an easily searchable plaintext string does not prove the right mechanism was used. Inspect configuration, execution paths, and actual formats. Conversely, never copy real passwords into log-search tools to gather evidence; use controlled test data.
 
-## 10. Ví dụ đầu cuối: bảo vệ báo cáo học viên
+## 10. End-to-end example: protecting learner reports
 
-### 10.1. Luồng và ngữ cảnh thử
+### 10.1. Flow and test context
 
-Giả sử worker tạo báo cáo cho tổ chức A. Ứng dụng mã hóa báo cáo bằng cơ chế có xác thực đã được phê duyệt, lưu metadata có phiên bản và chỉ cấp dữ liệu rõ sau khi kiểm tra quyền. Dịch vụ khóa quản lý thao tác cần thiết; log chỉ giữ định danh và kết quả, không giữ nội dung hoặc bí mật.
+Suppose a worker generates reports for organization A. The app encrypts reports using an approved authenticated mechanism, stores versioned metadata, and serves plaintext only after checking permissions. The key service manages required operations; logs retain only identifiers and outcomes, without contents or secrets.
 
 ```mermaid
 flowchart LR
-    W[Worker tạo báo cáo] --> E[Lớp mã hóa và ngữ cảnh]
-    E --> S[Kho bản mã và metadata]
-    E --> K[Dịch vụ khóa]
-    U[Người dùng] --> A[Kiểm tra danh tính và quyền]
-    A --> D[Đọc và xác minh trước khi cấp nội dung]
+    W[Report generation worker] --> E[Encryption and context layer]
+    E --> S[Ciphertext and metadata store]
+    E --> K[Key service]
+    U[User] --> A[Identity and permission check]
+    A --> D[Read and verify before serving content]
     D --> S
     D --> K
-    D --> L[Audit không chứa bí mật]
+    D --> L[Secret-free audit]
 ```
 
-Cần các tổ chức A và B, tài nguyên riêng, danh tính được phép và không được phép, khóa thử hoặc tham chiếu khóa thử, dữ liệu nhị phân có thể nhận diện và một kho bằng chứng được kiểm soát.
+You need organizations A and B, separate resources, authorized and unauthorized identities, test keys or test key references, identifiable binary data, and a controlled evidence store.
 
-### 10.2. Pseudocode cho một nhóm ca âm
+### 10.2. Pseudocode for a negative case group
 
-Đoạn sau mô tả ý định kiểm thử qua lớp tích hợp thật trong môi trường thử. Hàm `rejectWithoutPlaintext` phải kiểm tra cả lỗi, đầu ra và các tác dụng phụ liên quan; nó không chỉ bắt một ngoại lệ bất kỳ.
+The following describes test intent across real integration layers in a test environment. `rejectWithoutPlaintext` must check errors, outputs, and related side effects; it does not merely catch any exception.
 
 ```text
 contextA = encodeContext(tenant=A, object=R1, format=1)
@@ -300,124 +300,124 @@ assert unauthorizedIdentity.cannotUseKey(testKeyA)
 assert noSecretOrPlaintextInLogs()
 ```
 
-`differentTestKey` phải thực sự là khóa khác theo fixture đã xác nhận. Các thao tác sửa dữ liệu phải thay đúng phần cần kiểm tra và giữ các phần khác hợp lệ khi có thể, để biết đang kiểm tra xác thực mật mã hay chỉ lỗi phân tích định dạng.
+`differentTestKey` must genuinely be a different key per confirmed fixtures. Tampering operations should alter the exact part under test while keeping other parts valid where possible, so it is clear you are testing cryptographic verification rather than format parsing errors.
 
-### 10.3. Mở rộng tới lỗi và vòng đời
+### 10.3. Extending to failures and lifecycle
 
-| Nhóm ca | Điều kiện | Điều phải quan sát |
+| Case group | Condition | What must be observed |
 | --- | --- | --- |
-| Quyền dữ liệu | Người A tham chiếu báo cáo B | Từ chối trước khi tiết lộ nội dung, không nhờ quyền rộng của dịch vụ để đọc hộ |
-| Ngữ cảnh | Tráo metadata hoặc bản mã giữa hai báo cáo | Không chấp nhận dữ liệu dưới ngữ cảnh sai |
-| Dịch vụ khóa lỗi | Timeout, từ chối quyền hoặc khóa không dùng được | Không chuyển sang lưu rõ, không công bố tài nguyên chưa hoàn tất |
-| Xoay vòng | Tạo báo cáo trước và sau đổi phiên bản khóa | Dữ liệu mới dùng cấu hình mới, dữ liệu cũ đọc theo chính sách |
-| Phục hồi | Khôi phục kho bản mã và các phụ thuộc cần thiết | Đọc được dữ liệu được phép, quyền hiện hành vẫn được tôn trọng |
-| Audit | Thành công và thất bại mật mã | Có sự kiện phù hợp, không lộ khóa, token hoặc dữ liệu báo cáo |
+| Data permissions | Person A references report B | Denied before disclosing content, without using broad service permissions to read on their behalf |
+| Context | Swapping metadata or ciphertext between two reports | Data not accepted under wrong context |
+| Key service failure | Timeout, permission denial, or unusable key | Does not fall back to plaintext storage, does not publish incomplete resources |
+| Rotation | Creating reports before and after key version change | New data uses new config, old data read per policy |
+| Recovery | Restoring ciphertext store and required dependencies | Permitted data readable, current permissions still respected |
+| Audit | Cryptographic successes and failures | Appropriate events present, no exposed keys, tokens, or report data |
 
-## 11. Biên dữ liệu, lỗi và tài nguyên
+## 11. Data boundaries, failures, and resources
 
-### 11.1. Dữ liệu đầu vào và định dạng
+### 11.1. Input data and formats
 
-Kiểm tra dữ liệu rỗng nếu được phép, kích thước quanh giới hạn, dữ liệu nhị phân, metadata thiếu hoặc sai kiểu, phiên bản định dạng không hỗ trợ và độ dài trường bất hợp lệ. Nếu định dạng có độ dài khai báo, đối chiếu với dữ liệu thực tế và hành vi khi cắt cụt.
+Test empty data if permitted, near-limit sizes, binary data, missing or wrong-type metadata, unsupported format versions, and invalid field lengths. If the format declares lengths, verify against actual data and truncation behavior.
 
-Không mặc định dữ liệu rỗng luôn bị cấm hoặc luôn được phép. Cơ chế có thể hỗ trợ một đầu vào mà ứng dụng không cho phép; kết quả mong đợi phải theo cả hợp đồng thư viện và yêu cầu nghiệp vụ ở lớp tương ứng.
+Do not assume empty data is always forbidden or always permitted. A mechanism may support inputs the app disallows; expected outcomes must obey both library contracts and business requirements at the corresponding layer.
 
-### 11.2. Không để lỗi tạo đường tiết lộ
+### 11.2. Do not let errors create leak paths
 
-Lỗi xác minh không được làm ứng dụng thử một cơ chế yếu hơn ngoài chính sách hoặc trả dữ liệu chưa xác thực. Cần kiểm tra nhánh dự phòng, thử lại, thông báo lỗi và việc dọn dữ liệu tạm.
+Verification failures must not cause the app to try a weaker out-of-policy mechanism or return unauthenticated data. Check fallback branches, retries, error messages, and temporary data cleanup.
 
-Thông báo bên ngoài nên theo hợp đồng, không lộ vật liệu khóa hoặc nội dung. Chi tiết phục vụ điều tra có thể được ghi ở nơi được kiểm soát nếu được phép, nhưng không được biến log thành bản sao dữ liệu rõ.
+External messages should follow contract, exposing no key material or content. Diagnostic details may be logged in controlled locations if allowed, yet must never turn logs into plaintext copies.
 
-### 11.3. Hiệu năng cần đo cùng cấu hình an toàn
+### 11.3. Performance must be measured under secure config
 
-Đo độ trễ và tài nguyên với chính cấu hình mật mã được phê duyệt, kích thước dữ liệu đại diện và số lượng đồng thời phù hợp. Một kết quả nhanh hơn đạt được bằng tắt xác minh, giảm tham số ngoài chính sách hoặc bỏ kiểm tra chứng thư không phải cải thiện đáp ứng yêu cầu.
+Measure latency and resources with the exact approved cryptographic config, representative data sizes, and suitable concurrency. Faster results achieved by disabling verification, lowering parameters outside policy, or skipping certificate checks are not improvements meeting requirements.
 
-Với kiểm thử tài nguyên, giới hạn môi trường và dữ liệu thử phải được kiểm soát. Kết quả timeout cần được phân biệt với lỗi xác thực hoặc dữ liệu hỏng, để tránh kết luận sai và không tạo cơ chế thử lại vô hạn.
+For resource testing, environment limits and test data must be controlled. Timeouts must be distinguished from verification errors or corrupted data to avoid false conclusions and infinite retry loops.
 
-## 12. Bằng chứng và giới hạn kết luận
+## 12. Evidence and conclusion boundaries
 
-### 12.1. Hồ sơ một lần xác minh
+### 12.1. Record of a verification run
 
-Nên ghi định danh yêu cầu, chính sách mật mã và phiên bản, thư viện hoặc provider, cấu hình, bản dựng, môi trường, tham chiếu khóa thử, nguồn vector nếu dùng, dữ liệu thử và kết quả. Chỉ lưu định danh hoặc metadata khóa phù hợp, không lưu khóa bí mật vào hồ sơ thông thường.
+Record requirement ID, cryptographic policy and version, library or provider, configuration, build, environment, test key reference, vector source if used, test data, and results. Store only appropriate key identifiers or metadata, never secret keys in routine records.
 
-Phân biệt rõ kiểm thử chức năng, kiểm tra cấu hình, đánh giá thiết kế và diễn tập. Một hàng “PASS” không cho biết loại bằng chứng hoặc đường thực thi nào đã được kiểm tra.
+Clearly distinguish functional testing, configuration inspection, design review, and drills. A single "PASS" row does not show which evidence type or execution path was checked.
 
-Ví dụ liên kết:
+Link example:
 
 ```text
-Rủi ro tráo bản mã giữa hai tổ chức
-  -> CR-02: ràng buộc ngữ cảnh tổ chức và tài nguyên
-  -> Thiết kế biểu diễn ngữ cảnh, kiểm tra quyền và metadata
-  -> Ca đổi tổ chức, đổi tài nguyên, sai phiên bản và dữ liệu bị sửa
-  -> Kết quả theo bản dựng, cấu hình và lớp tích hợp
-  -> Đánh giá phần còn lại và quyết định phát hành
+Risk of swapping ciphertext between two organizations
+  -> CR-02: bind organization and resource context
+  -> Context encoding design, permission checks, and metadata
+  -> Cases swapping org, swapping resource, wrong version, and modified data
+  -> Results by build, configuration, and integration layer
+  -> Assessment of remaining gaps and release decision
 ```
 
-### 12.2. Những điều không thể kết luận từ vài phép thử
+### 12.2. What cannot be concluded from a few tests
 
-- Mã hóa rồi giải mã thành công không chứng minh thuật toán, quản lý khóa và toàn bộ luồng đều an toàn.
-- Không tìm thấy chuỗi dữ liệu rõ trong một mẫu không chứng minh mọi bản sao đều được mã hóa.
-- Không thấy nonce trùng trong mẫu không chứng minh thiết kế không thể tái sử dụng nonce.
-- Kết quả thống kê ngẫu nhiên không tự chứng nhận nguồn phù hợp cho mật mã.
-- Một phép đo thời gian không chứng minh không có kênh rò rỉ qua thời gian; đánh giá loại này cần thiết kế và phương pháp chuyên biệt.
-- Một công cụ kiểm tra TLS không chứng minh mọi client của ứng dụng xác minh đúng danh tính đích.
-- Một kết quả đúng trên môi trường thử không tự áp dụng cho cấu hình khóa và quyền của môi trường khác.
+- Successful encrypt-then-decrypt does not prove the algorithm, key management, and full flow are secure.
+- Not finding plaintext strings in one sample does not prove all copies are encrypted.
+- Seeing no duplicate nonces in a sample does not prove the design cannot reuse nonces.
+- Statistical randomness results do not certify a source suitable for cryptography.
+- A timing measurement does not prove absence of timing side channels; such assessments require specialized design and methodology.
+- One TLS scanner result does not prove every client in the application properly verifies target identity.
+- A passing result in a test environment does not automatically apply to another environment's key config and permissions.
 
-Khi thay provider, chính sách, định dạng, cơ chế nonce, dịch vụ khóa, cấu hình TLS hoặc cách phục hồi, cần đánh giá tác động tới bằng chứng cũ. Không phải thay đổi nào cũng buộc chạy lại mọi ca, nhưng phần bị ảnh hưởng phải được xác định và xác minh phù hợp.
+When changing providers, policies, formats, nonce mechanisms, key services, TLS configurations, or recovery procedures, evaluate impact on old evidence. Not every change forces rerunning all cases, yet impacted parts must be identified and verified appropriately.
 
-### 12.3. Điều kiện đóng yêu cầu
+### 12.3. Conditions to close a requirement
 
-Chỉ kết luận đạt trong phạm vi khi mọi tiêu chí bắt buộc có bằng chứng phù hợp và các đường liên quan được bao phủ. Nếu mới kiểm tra vòng kín nhưng chưa kiểm tra quyền khóa hoặc lỗi xác thực, giữ trạng thái một phần hoặc chưa đủ bằng chứng.
+Conclude passing within scope only when all mandatory criteria have appropriate evidence and relevant paths are covered. If only round-trips were tested without key permissions or verification failures, keep status partial or insufficient evidence.
 
-Rủi ro còn lại và ngoại lệ, nếu có, phải được báo cáo riêng theo thẩm quyền. Không dùng việc chấp nhận rủi ro để đổi một phép kiểm tra thất bại thành thành công.
+Residual risks and exceptions, if any, must be reported separately per authority. Never use risk acceptance to turn a failed check into a pass.
 
-## 13. Những lỗi kiểm thử thường gặp
+## 13. Common testing mistakes
 
-| Lỗi | Vì sao chưa đủ hoặc nguy hiểm | Cách sửa |
+| Mistake | Why insufficient or dangerous | Fix |
 | --- | --- | --- |
-| Chỉ thử mã hóa rồi giải mã | Hai phía có thể cùng cấu hình sai; bỏ toàn vẹn và quyền | Thêm vector phù hợp, ca âm và kiểm thử toàn luồng |
-| Thấy bản mã khác nhau là kết luận an toàn | Chưa chứng minh nguồn ngẫu nhiên, nonce hoặc chế độ dùng đúng | Đánh giá quy tắc cơ chế và thiết kế sinh giá trị |
-| Dùng khóa cố định của fixture ngoài môi trường thử | Biến dữ liệu thử thành cấu hình sản phẩm | Tách nguồn và quyền khóa theo môi trường, kiểm tra cấu hình triển khai |
-| Sửa dữ liệu nhưng chỉ xác nhận có ngoại lệ | Có thể lỗi ở parser hoặc đã tiết lộ dữ liệu trước lỗi | Xác định lớp cần kiểm tra và quan sát đầu ra, trạng thái |
-| AAD đúng nên coi phân quyền đúng | Người gọi trái phép có thể yêu cầu dịch vụ dùng đúng ngữ cảnh hộ | Kiểm tra quyền nghiệp vụ và quyền khóa riêng |
-| Có TLS nhưng bỏ xác minh đối tác | Có thể mã hóa tới sai phía | Kiểm tra danh tính, chuỗi tin cậy và cấu hình client |
-| Dùng digest làm bằng chứng xác thực nguồn | Đối thủ có thể sửa cả dữ liệu lẫn digest nếu nguồn không tin cậy | Đặc tả mô hình đe dọa và cơ chế xác thực phù hợp |
-| Mock khóa thành công nên đóng yêu cầu quyền | Chưa thử chính sách và danh tính thật trong môi trường đánh giá | Có kiểm thử tích hợp được kiểm soát |
-| Xoay khóa mới rồi bỏ khóa cũ ngay | Có thể làm mất khả năng đọc dữ liệu cần giữ | Kiểm thử chính sách chuyển đổi và phục hồi |
-| KMS lỗi thì lưu rõ để giữ dịch vụ | Làm mất thuộc tính bảo vệ đang bắt buộc | Đặc tả hành vi lỗi an toàn và kiểm tra nhánh dự phòng |
-| Chạy nhanh bằng cấu hình yếu hơn | Không đo cấu hình sẽ được phép triển khai | Đo cùng chính sách, tham số và điều kiện thực tế |
-| Đưa khóa hoặc dữ liệu thật vào báo cáo | Tạo thêm nơi lộ bí mật | Dùng dữ liệu thử và tham chiếu được cấp quyền |
+| Testing only encrypt then decrypt | Both sides may share wrong config; misses integrity and permissions | Add suitable vectors, negative cases, and full-flow tests |
+| Concluding security because ciphertexts differ | Does not prove randomness source, nonce, or right mode | Evaluate mechanism rules and value-generation design |
+| Using fixed fixture keys outside test environments | Turns test data into production configuration | Separate key sources and permissions by environment; inspect deployed config |
+| Modifying data yet asserting only an exception | Error may occur in parser or leak data beforehand | Identify target layer and observe outputs and state |
+| Treating right AAD as right authorization | Unauthorized callers may ask the service to use the right context for them | Check business permissions and key permissions separately |
+| Enabling TLS yet skipping peer verification | May encrypt to the wrong party | Check identity, trust chain, and client config |
+| Using digests as origin-authentication evidence | Adversaries can alter both data and digest if source is untrusted | Specify threat model and proper authentication mechanism |
+| Closing permission requirements after mocked key passes | Real policy and identities remain untested in the evaluation environment | Have controlled integration checks |
+| Rotating to new keys and dropping old keys immediately | Can break readability of retainable data | Test transition and recovery policies |
+| Storing plaintext on KMS errors to keep service up | Drops mandatory protection property | Specify safe failure behavior and test fallback branches |
+| Benchmarking with weaker config | Does not measure deployable configuration | Measure with real policy, parameters, and conditions |
+| Putting real keys or real data into reports | Creates another secret exposure point | Use test data and authorized references |
 
-## 14. Thực hành và điều kiện bàn giao
+## 14. Practice and handoff conditions
 
-### 14.1. Bài tập thiết kế bộ kiểm thử
+### 14.1. Test-suite design exercise
 
-Một dịch vụ lưu báo cáo cho nhiều tổ chức, sử dụng mã hóa có xác thực và dịch vụ quản lý khóa. Worker có quyền tạo báo cáo, API tải có quyền đọc sau khi kiểm tra người dùng. Nhóm chuẩn bị thêm xoay vòng khóa, thay cấu hình TLS của client và phục hồi báo cáo từ bản sao lưu.
+A service stores reports for multiple organizations, using authenticated encryption and a key management service. Workers have permission to create reports; the download API has permission to read after checking the user. The team plans to add key rotation, update client TLS configs, and restore reports from backups.
 
-Hãy thực hiện:
+Perform the following:
 
-1. Viết yêu cầu riêng cho bí mật, toàn vẹn, ngữ cảnh tổ chức, quyền dùng khóa và hành vi lỗi.
-2. Chọn các lớp bằng chứng cần thiết; nêu ca nào dùng mock và ca nào phải dùng tích hợp thật trong môi trường thử.
-3. Thiết kế ca dữ liệu hợp lệ, bản mã bị sửa, thẻ bị sửa, sai khóa và sai ngữ cảnh.
-4. Chỉ ra vì sao kiểm tra AAD không thay thế kiểm tra quyền đọc báo cáo.
-5. Xác định quy tắc nonce của cơ chế đã chọn và cách đánh giá đồng thời, khởi động lại, rollback.
-6. Viết ca từ chối đối tác TLS sai danh tính và cấu hình không được phép theo chính sách áp dụng.
-7. Kiểm tra dữ liệu trước và sau xoay vòng, cùng trường hợp dịch vụ khóa không khả dụng.
-8. Thiết kế diễn tập phục hồi có khóa, metadata, danh tính và quyền hiện hành.
-9. Ghi bằng chứng, giới hạn kết luận và phần rủi ro còn lại cho từng yêu cầu.
+1. Write separate requirements for confidentiality, integrity, organization context, key usage permissions, and failure behavior.
+2. Select needed evidence layers; state which cases use mocks and which must use real integration in the test environment.
+3. Design cases for valid data, modified ciphertext, modified tag, wrong key, and wrong context.
+4. Explain why AAD checks do not substitute for report-read permission checks.
+5. Identify nonce rules of the chosen mechanism and how to evaluate concurrency, restarts, and rollbacks.
+6. Write cases rejecting TLS peers with wrong identity and disallowed configurations per active policy.
+7. Test data before and after rotation, plus key service unavailability.
+8. Design a recovery drill covering keys, metadata, identities, and current permissions.
+9. Record evidence, conclusion boundaries, and residual risks for each requirement.
 
-Không cần tự chọn thuật toán hoặc tham số chỉ để hoàn thành bài tập. Nếu đầu vào đó chưa được quyết định, ghi thành câu hỏi thiết kế phải được xác nhận trước khi chốt tiêu chí chấp nhận.
+You do not need to pick algorithms or parameters yourself just to finish the exercise. If those inputs remain undecided, log them as design questions requiring confirmation before finalizing acceptance criteria.
 
-### 14.2. Điểm kiểm tra khi bàn giao
+### 14.2. Handoff checkpoints
 
-- Mục tiêu bảo vệ và mô hình đe dọa được phân biệt rõ.
-- Chính sách, cơ chế, tham số và phạm vi áp dụng có nguồn và phiên bản.
-- Có kiểm tra độc lập phù hợp, không chỉ phép thử vòng kín.
-- Các ca sửa dữ liệu, sai ngữ cảnh, sai khóa và lỗi xác minh được bao phủ.
-- Không tiết lộ dữ liệu rõ hoặc tạo tài nguyên hợp lệ ngoài ý muốn khi thất bại.
-- Quy tắc nonce và nguồn ngẫu nhiên được đánh giá bằng thiết kế cùng các phép thử liên quan.
-- Quyền dùng khóa, xoay vòng, thu hồi, cache và phục hồi được kiểm tra theo yêu cầu.
-- Kênh truyền kiểm tra cả chính sách và danh tính đối tác trên các đoạn thuộc phạm vi.
-- Audit và bằng chứng không chứa bí mật hoặc dữ liệu thật ngoài phạm vi được phép.
-- Kết quả gắn với bản dựng, cấu hình, môi trường và giới hạn kết luận rõ ràng.
+- Protection objectives and threat models are clearly distinguished.
+- Policies, mechanisms, parameters, and applicability scope have sources and versions.
+- Appropriate independent checks exist, not only round-trip tests.
+- Tampering, wrong context, wrong key, and verification-failure cases are covered.
+- Failures neither leak plaintext nor create unintended valid resources.
+- Nonce rules and randomness sources are evaluated via design alongside relevant tests.
+- Key permissions, rotation, revocation, caches, and recovery are tested per requirements.
+- Transport channels test both policy and peer identity across in-scope segments.
+- Audits and evidence contain no secrets or out-of-scope real data.
+- Results tie cleanly to builds, configurations, environments, and conclusion boundaries.
 
-Một bộ cryptography test hữu ích cho biết hệ thống đã thực thi thuộc tính bảo vệ nào, trên dữ liệu và đường đi nào, với bằng chứng gì. Nó đồng thời làm rõ những phần còn phụ thuộc vào thiết kế, chính sách, chuyên môn mật mã và vận hành, để quyết định phát hành không dựa trên việc một hàm mã hóa đơn lẻ đã chạy thành công.
+A useful cryptography test suite shows which protection properties the system enforced, on which data and paths, with what evidence. It also clarifies parts still dependent on design, policy, cryptographic expertise, and operations so release decisions never rest on a lone encryption function running successfully.

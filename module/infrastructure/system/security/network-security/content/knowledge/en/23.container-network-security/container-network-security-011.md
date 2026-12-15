@@ -1,63 +1,63 @@
-# Kiểm soát image có tiến trình mạng không cần thiết: từ chuỗi cung ứng đến runtime container
+# Controlling Images with Unnecessary Network Processes: From Supply Chain to Container Runtime
 
-## 1. Vì sao cần kiểm soát tiến trình mạng đi kèm container image?
+## 1. Why Control Network Processes Bundled in Container Images?
 
-Một ứng dụng Java chỉ cần tiếp nhận HTTPS tại một cổng được công bố có thể được đóng gói vào một container image chứa **SSH daemon, công cụ quản trị từ xa, web server phụ, dịch vụ debug, công cụ chuyển tiếp TCP** hoặc một script tự chạy nhiều tiến trình. Những thành phần đó có thể xuất hiện do lựa chọn base image quá rộng, package phụ thuộc, cấu hình khởi động cũ, tool của nhà cung cấp hoặc hành vi đáng ngờ trong chuỗi cung ứng.
+A Java application that only needs to accept HTTPS on one published port can end up packaged inside a container image carrying an **SSH daemon, remote administration utilities, an auxiliary web server, debugging services, TCP forwarding tools**, or a startup script that launches multiple processes on its own. Those components can creep in through overly broad base images, transitive packages, legacy startup scripts, vendor tooling, or suspicious supply-chain activity.
 
-Giả sử nhóm vận hành mong đợi:
+Suppose the operations team expects:
 
 ```text
 Container: order-api
 Main process: java -jar /app/order-api.jar
 Inbound listener: TCP/8080 (application API)
-Outbound: database TCP/5432, DNS theo nhu cầu, HTTPS tới dịch vụ đã duyệt
-Debug/admin listeners: không có trong Production
+Outbound: database TCP/5432, DNS as needed, HTTPS to approved services
+Debug/admin listeners: none in Production
 ```
 
-Nếu khi chạy thực tế còn xuất hiện `sshd` trên TCP/22, server debug trên TCP/5005, một HTTP admin listener trên TCP/9090 hoặc một tiến trình tạo kết nối ra ngoài không rõ đích, đây là **chênh lệch giữa hành vi mong đợi và hành vi thật**. Không phải mọi chênh lệch đều chứng minh mã độc; nhưng nó cần được điều tra, quyết định cho phép hoặc loại bỏ có căn cứ.
+If running the workload reveals `sshd` on TCP/22, a debug server on TCP/5005, an HTTP admin listener on TCP/9090, or an outbound process connecting to an unknown target, that represents a **drift between expected and actual behavior**. Not every discrepancy proves malware, yet each must be investigated and justified for approval or removal.
 
-**Phân biệt cơ bản:** *OCI/container image* là **artifact bất động gồm filesystem layers, metadata và cấu hình chạy mặc định**. Bản thân image đang nằm trong registry **không có tiến trình đang chạy, không mở socket và không thể tự nhận kết nối**. Tiến trình mạng xuất hiện khi container được tạo/chạy, do **ENTRYPOINT/CMD, ứng dụng, supervisor, hook, injected code, user thao tác hoặc nền tảng runtime**. Vì vậy “kiểm soát image có tiến trình mạng không cần thiết” nghĩa là kiểm soát **khả năng, cấu hình và hành vi** của phần mềm được phân phối bằng image.
+**Fundamental distinction:** an *OCI/container image* is an **immutable artifact consisting of filesystem layers, metadata, and default launch configuration**. While sitting in a registry, the image **runs no processes, opens no sockets, and cannot accept connections**. Network processes appear only when a container is created/started—via **`ENTRYPOINT`/`CMD`, the application, a supervisor, hooks, injected code, operator actions, or runtime orchestration**. Therefore, "controlling images with unnecessary network processes" means governing the **capabilities, configuration, and runtime behavior** of software shipped in images.
 
-Trong mô-đun **SECURITY_NETWORK_SECURITY**, nội dung này kết nối **an ninh chuỗi cung ứng, phân đoạn mạng, firewall, zero-trust, IDS/IPS, egress filtering, TLS/mTLS, quản trị container/Kubernetes và giám sát lưu lượng**. Một image gọn giúp giảm bề mặt tấn công, nhưng **network policy mới thực thi giới hạn reachability**, còn ứng dụng vẫn phải có authentication/authorization.
+Within the **SECURITY_NETWORK_SECURITY** module, this ties together **supply-chain security, network segmentation, firewalls, Zero Trust, IDS/IPS, egress filtering, TLS/mTLS, container/Kubernetes governance, and traffic monitoring**. A lean image shrinks the attack surface, **network policy enforces reachability limits**, and the application still needs authentication and authorization.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Xác định tiến trình, socket và lưu lượng **được phép** theo contract của workload.
-2. Phân biệt **image content, cấu hình build, OCI metadata, container runtime, Pod và host network**.
-3. Kiểm tra **ENTRYPOINT/CMD, base image, packages, SBOM và runtime processes/listeners** bằng cách an toàn.
-4. Giảm phần mềm không cần thiết bằng **multi-stage build, minimal runtime, non-root, capability reduction và egress restrictions**.
-5. Hiểu **`EXPOSE`, `-p`, `hostNetwork`, `containerPort`, Service, Ingress, NetworkPolicy** không đồng nghĩa nhau.
-6. Thiết kế kiểm tra CI/CD, baseline hành vi, kiểm thử âm tính và quy trình xử lý tiến trình/socket bất thường.
+1. Define **permitted** processes, sockets, and traffic under a workload contract.
+2. Distinguish **image contents, build config, OCI metadata, container runtime, Pod, and host networking**.
+3. Inspect **`ENTRYPOINT`/`CMD`, base images, packages, SBOMs, and runtime processes/listeners** safely.
+4. Eliminate unnecessary software via **multi-stage builds, minimal runtimes, non-root execution, capability drops, and egress restrictions**.
+5. Understand why **`EXPOSE`, `-p`, `hostNetwork`, `containerPort`, `Service`, `Ingress`, and `NetworkPolicy`** are not synonymous.
+6. Design CI/CD gates, behavior baselines, negative tests, and response procedures for unexpected processes or sockets.
 
-## 2. Phân biệt bốn đối tượng: image, container, Pod và node
+## 2. Distinguishing Four Entities: Image, Container, Pod, and Node
 
-| Đối tượng | Bản chất | Thông tin mạng/proccess cần kiểm |
+| Entity | Nature | Process/Network Evidence to Check |
 |---|---|---|
-| **Container image** | các layers, OCI config, manifest/digest, package/binaries | có daemon/tools gì, ENTRYPOINT/CMD, EXPOSE, user, entrypoint scripts, SBOM |
-| **Container đang chạy** | tiến trình thực thi trong namespaces/cgroups với filesystem từ image | PID, subprocess, listening sockets, established connections, privileges, environment |
-| **Kubernetes Pod** | nhóm containers có một số resources và **network namespace chung** | app containers, sidecars, init containers, shared Pod IP/ports, traffic policies |
-| **Node/host** | kernel và container runtime cùng các dịch vụ của host | hostNetwork/hostPort, privileged containers, host processes, container escape, CNI and firewall |
+| **Container image** | Layers, OCI config, manifest/digest, packages/binaries | Bundled daemons/tools, `ENTRYPOINT`/`CMD`, `EXPOSE`, user, startup scripts, SBOM |
+| **Running container** | Processes executing in namespaces/cgroups with image rootfs | PIDs, subprocesses, listening sockets, established connections, privileges, env |
+| **Kubernetes Pod** | Group of containers sharing select resources and a **shared network namespace** | App containers, sidecars, init containers, shared Pod IP/ports, traffic policies |
+| **Node / host** | Kernel, container runtime, and host services | `hostNetwork`/`hostPort`, privileged containers, host processes, escape paths, CNI/firewall |
 
-Một package như `openssh-server` có mặt trong filesystem **chưa chứng minh `sshd` đang chạy**. Ngược lại, **một ứng dụng Java duy nhất** có thể mở cả TCP/8080, TCP/9090 và outbound WebSocket; chỉ đếm số PID bằng 1 sẽ bỏ sót listeners ngoài contract.
+Having `openssh-server` on disk **does not prove `sshd` is running**. Conversely, **a single Java process** can bind TCP/8080, TCP/9090, and open outbound WebSockets; simply checking `PID count == 1` misses out-of-contract listeners.
 
-### 2.1. Ba câu hỏi độc lập
+### 2.1. Three Independent Questions
 
-1. **Có thành phần nào đáng lẽ không được đóng gói?** Xem image/layers/SBOM.
-2. **Có tiến trình hoặc socket nào đáng lẽ không được chạy?** Xem runtime.
-3. **Một socket hoặc kết nối có thể tới được từ đâu?** Xem bind address, namespace, port publishing, Service/Ingress, network/firewall policy và đường qua proxy.
+1. **Was anything packaged that shouldn't be there?** Inspect image/layers/SBOM.
+2. **Is any process or socket running that shouldn't be?** Inspect runtime.
+3. **Where can a socket or connection be reached from?** Inspect bind addresses, namespaces, published ports, Service/Ingress, network/firewall policies, and proxy paths.
 
-**Image sạch ≠ runtime không thể bị xâm nhập. Runtime không mở port ≠ không thể có outbound exfiltration. Firewall chặn inbound ≠ phần mềm thừa không còn rủi ro.**
+**Clean image ≠ immune runtime. Zero listening ports ≠ zero outbound exfiltration. Inbound firewall ≠ zero risk from extra bundled software.**
 
-## 3. Thiết lập “hợp đồng tiến trình và mạng” cho từng workload
+## 3. Establishing a "Process and Network Contract" per Workload
 
-Trước khi loại bỏ một binary hoặc đóng port, cần biết **ứng dụng thật sự cần gì**. Một service giao tiếp theo HTTP/gRPC có hành vi khác worker chỉ đọc queue.
+Before stripping binaries or closing ports, define what **the application legitimately requires**. An HTTP/gRPC service behaves very differently from an offline queue worker.
 
-Ví dụ contract lý tưởng:
+Illustrative contract:
 
 ```yaml
-# Tài liệu kiểm soát minh họa, không phải Kubernetes/Docker manifest.
+# Illustrative governance document, NOT a Kubernetes/Docker manifest.
 service: order-api
 environment: production
 image_owner: commerce-team
@@ -93,309 +93,309 @@ runtime:
 exception_requirements: [owner, reason, approval, expires_at]
 ```
 
-`<approved-digest>` là **ký hiệu giữ chỗ**, không phải digest hợp lệ để triển khai. Các values cần được thay bằng thông tin từ hệ thống build và policy đã duyệt.
+`<approved-digest>` is a **placeholder**, not a deployable digest. Populate real values from approved build pipelines and policies.
 
-### 3.1. Hợp đồng cần bao phủ những thành phần nào?
+### 3.1. What Should a Contract Cover?
 
-- **Application PID chính** và subprocess hợp lệ: worker pools, language runtime helper, exporter, sandboxed child process.
-- **Inbound listener:** transport, bind address, port, purpose và nguồn được phép.
-- **Outbound flows:** DNS, database, cloud metadata khi cần, secrets, registry/artifact, telemetry và third-party APIs.
-- **Health, metrics, admin và debug endpoints:** ai truy cập, có cần tách cổng hoặc workload không.
-- **Sidecar/init container:** ai sở hữu, vì sao xuất hiện, có chia sẻ network namespace hay quyền host không.
-- **Filesystem/runtime privileges:** user, capabilities, seccomp/AppArmor/SELinux nếu dùng, mount, secrets.
-- **Thay đổi có lịch:** version mới có thêm listener hợp lệ phải qua review; không giữ allowlist tĩnh mãi.
+- **Primary application PID** and valid child processes: worker pools, language helpers, exporters, sandboxed children.
+- **Inbound listeners:** transport, bind address, port, purpose, and allowed sources.
+- **Outbound flows:** DNS, databases, cloud metadata if required, secrets, registries/artifacts, telemetry, and approved external APIs.
+- **Health, metrics, admin, and debug endpoints:** authorized callers and whether ports or workloads should be separated.
+- **Sidecars / init containers:** ownership, rationale, and shared network namespace or host privileges.
+- **Filesystem / runtime privileges:** user, capabilities, seccomp/AppArmor/SELinux profiles, mounts, and secrets.
+- **Planned changes:** new releases introducing legitimate listeners must pass review rather than keeping a frozen allowlist forever.
 
-### 3.2. Các dạng service cần contract riêng
+### 3.2. Service Archetypes Requiring Distinct Contracts
 
-| Kiểu workload | Hành vi mong đợi | Điều bất thường ví dụ |
+| Workload Archetype | Expected Behavior | Example Anomaly |
 |---|---|---|
-| REST API | lắng nghe app port, outbound DB/IdP | `sshd` hoặc unauthenticated JMX ngoài contract |
-| Background worker | thường **không cần inbound application port** | bất ngờ mở HTTP admin trên `0.0.0.0` |
-| API gateway | nhiều listeners và upstream connections được quản lý | dynamic proxy tự chuyển traffic tới arbitrary destination |
-| DNS proxy | UDP/TCP 53 theo thiết kế | resolver công cộng trái chính sách |
-| Service mesh sidecar | listener/redirect nội bộ theo sản phẩm | port mới không có ownership, bypass mesh |
-| Monitoring exporter | metrics port với phạm vi giới hạn | metrics/debug không auth bị public |
-| Database | DB port và replication/health theo vendor | web console phụ không được kiểm soát |
+| REST API | Listens on app port, outbound DB/IdP | Unexpected `sshd` or unauthenticated JMX outside contract |
+| Background worker | Often **needs no inbound app port** | Unexpected HTTP admin listener on `0.0.0.0` |
+| API gateway | Multiple managed listeners and upstreams | Dynamic proxy forwarding traffic to arbitrary targets |
+| DNS proxy | UDP/TCP 53 per design | Out-of-policy public resolver forwarding |
+| Service mesh sidecar | Internal interception listeners/redirects per mesh | Unowned new port or mesh bypass |
+| Monitoring exporter | Scoped metrics port | Unauthenticated metrics/debug exposed publicly |
+| Database | DB port and vendor replication/health ports | Ungoverned auxiliary web console |
 
-**Không có một “cổng nguy hiểm” tuyệt đối**. TCP/22, 5005 hay 9090 có thể cần cho một hệ thống chuyên biệt, nhưng phải có justification, AuthN/AuthZ, network restrictions và logging tương ứng.
+**No port number is universally "evil."** TCP/22, 5005, or 9090 may belong in specialized infrastructure—provided there is documented justification, AuthN/AuthZ, network restrictions, and logging.
 
-## 4. Mô hình mối đe dọa: phần mềm thừa có thể tạo rủi ro gì?
+## 4. Threat Model: What Risks Does Extra Software Introduce?
 
-Một daemon hoặc thư viện network không cần thiết mở rộng **attack surface** dù chưa bị khai thác:
+An unneeded daemon or network library expands the **attack surface** even before active exploitation:
 
-- **Listening service không cần:** tăng parser/protocol handlers có thể bị quét hoặc tấn công nếu reachability cho phép.
-- **Debug/management endpoint:** có thể lộ biến môi trường, memory, stack trace, heap dump hoặc cho thao tác nhạy cảm tùy sản phẩm/cấu hình.
-- **Remote administration daemon:** tạo credential/authentication surface ngoài giải pháp truy cập chính thức.
-- **Outbound client/agent không rõ:** có thể gọi đích bên ngoài, gửi telemetry không được phép hoặc bị lợi dụng để exfiltrate.
-- **Process supervisor không cần:** có thể khởi động lại daemon bị vô hiệu hóa bằng cách sửa process hiện tại.
-- **Package thừa có CVE:** tăng công sức vá và nguy cơ khai thác khi component được gọi.
-- **Tool có thể bị lạm dụng:** `curl`, `nc`, shell, interpreters, package managers có thể hỗ trợ hoạt động hậu xâm nhập, dù **bản thân sự hiện diện không chứng minh độc hại**.
+- **Unneeded listening service:** adds protocol parsers exposed to scanning or exploitation wherever reachable.
+- **Debug/management endpoints:** can leak environment variables, heap/memory, stack traces, or expose dangerous operations depending on config.
+- **Remote administration daemons:** create credential/authentication paths outside approved platform access.
+- **Unknown outbound clients/agents:** can beacon externally, ship unapproved telemetry, or assist exfiltration.
+- **Unneeded process supervisors:** automatically respawn daemons killed during containment if config isn't cleaned.
+- **Extra packages with CVEs:** drive patching churn and risk exploitation when invoked.
+- **Abusable utilities:** `curl`, `nc`, shells, interpreters, and package managers aid post-exploitation tasks, though **their presence alone does not prove malice**.
 
-### 4.1. Cân bằng hai hướng phòng vệ
+### 4.1. Balancing Two Defensive Tracks
 
-**Giảm khả năng thực thi:** loại daemon/package không cần, không cung cấp entrypoint phụ, không bật remote debugging, không dùng privileged mode.
+**Shrink execution capability:** strip unneeded daemons/packages, avoid auxiliary entrypoints, disable remote debug flags, and disallow `privileged` mode.
 
-**Giới hạn khi vẫn xảy ra thực thi:** network allowlist, non-root, least capabilities, seccomp, read-only root filesystem, runtime monitoring, service identity và application authorization.
+**Constrain impact if execution happens:** enforce network allowlists, non-root users, least capabilities, seccomp, read-only root filesystems, runtime detection, workload identity, and app authorization.
 
-**Điểm cốt lõi:** scan image chỉ thấy một phần của rủi ro, **runtime và network enforcement phải cùng tham gia**.
+**Core point:** image scanning covers only half the risk—**runtime and network enforcement must close the loop**.
 
-## 5. OCI image metadata: nhìn gì trước khi chạy?
+## 5. OCI Image Metadata: What to Inspect Before Running?
 
-Một OCI/Docker image thường mô tả **filesystem layers**, config và một số metadata. Những trường hữu ích gồm:
+An OCI/Docker image defines **filesystem layers**, runtime config, and metadata. Key fields include:
 
-| Thành phần | Vai trò | Điều cần kiểm |
+| Field | Role | What to Check |
 |---|---|---|
-| `ENTRYPOINT` | chương trình chạy mặc định khi container start | có gọi shell script, supervisor hoặc daemon phụ không? |
-| `CMD` | tham số/lệnh mặc định, có thể bị override | có flag bật debug/management không? |
-| `USER` | UID/GID thực thi mặc định | có đang chạy root dù không cần? |
-| `EXPOSE` | metadata mô tả port dự kiến | có phù hợp contract, nhưng **không tự mở firewall** |
-| `ENV` | biến môi trường mặc định | có flag bật listener/debug, hoặc **bí mật bị đóng gói** không? |
-| `WORKDIR` | thư mục chạy mặc định | path có quyền phù hợp không? |
-| Image layers/history | dấu vết Dockerfile/build steps | có cài package thừa, download script không xác minh không? |
-| Manifest digest | nội dung artifact bất biến tham chiếu | release có được pin/attest theo digest không? |
-| Labels/annotations | metadata owner/build/provenance | dùng để inventory, **không tự chứng minh tin cậy** |
+| `ENTRYPOINT` | Default executable launched at start | Invokes shell scripts, supervisors, or extra daemons? |
+| `CMD` | Default arguments/command (overridable) | Enables debug or management flags? |
+| `USER` | Default execution UID/GID | Defaults to root unnecessarily? |
+| `EXPOSE` | Metadata declaring expected ports | Matches contract? (**Does not open firewalls**) |
+| `ENV` | Default environment variables | Enables debug listeners or **hardcodes bundled secrets**? |
+| `WORKDIR` | Default working directory | Appropriate path permissions? |
+| Image layers/history | Trace of Dockerfile build steps | Installs extra packages or unverified download scripts? |
+| Manifest digest | Immutable content-addressable reference | Releases pinned/attested by digest? |
+| Labels / annotations | Owner/build/provenance metadata | Useful for inventory; **not cryptographic trust by itself** |
 
-### 5.1. Xem cấu hình image theo cách read-only
+### 5.1. Inspecting Image Config Read-Only
 
 ```bash
-# Image giả định đã có trong local Docker daemon được cấp phép.
+# Assumes the image is already pulled in an authorized local Docker daemon.
 docker image inspect registry.example.com/orders/api:approved
 
-# Chỉ xem một số trường cấu hình thay vì in toàn bộ metadata.
+# View targeted config fields rather than dumping full JSON.
 docker image inspect \
   --format '{{json .Config.Entrypoint}} {{json .Config.Cmd}} {{json .Config.User}} {{json .Config.ExposedPorts}}' \
   registry.example.com/orders/api:approved
 
-# Xem các layer instructions/size của image đã có.
+# Inspect layer instructions and sizes for an existing image.
 docker image history --no-trunc registry.example.com/orders/api:approved
 ```
 
-Đây là **lệnh quan sát**; `docker image inspect` không khởi chạy image. Một số Docker clients/configs và image types có output khác nhau. `image history` có thể không mô tả đầy đủ **mọi package hoặc byte được chép trong layer**; cần SBOM/file inventory.
+These are **observation commands**; `docker image inspect` never starts a container. Output formats vary across clients and image types, and `image history` omits exact details of **every file copied into a layer**—pair with SBOMs and filesystem inspection.
 
-### 5.2. Metadata không phải runtime truth
+### 5.2. Metadata Is Not Runtime Truth
 
-- `EXPOSE 8080` không bắt buộc app phải lắng nghe 8080.
-- Image không khai `EXPOSE 22` vẫn có thể chạy `sshd` trên TCP/22 nếu script khởi động nó.
-- `ENTRYPOINT ["java",...]` không bảo đảm Java không mở **nhiều sockets**.
-- `USER 10001` có thể bị override bởi deployment config.
-- Nếu Kubernetes Pod có **sidecar**, image chính không mô tả được toàn bộ Pod behavior.
+- `EXPOSE 8080` does not force the app to listen on 8080.
+- An image omitting `EXPOSE 22` can still launch `sshd` on TCP/22 from a startup script.
+- `ENTRYPOINT ["java", ...]` does not stop Java from binding **multiple sockets**.
+- `USER 10001` can be overridden by deployment config.
+- In a Kubernetes Pod with **sidecars**, the main app image metadata never describes the whole Pod.
 
-**Nhìn metadata là bước phát hiện lệch thiết kế, không phải kết luận port đang được mở.**
+**Inspecting metadata catches design drift early; it does not prove which ports are open at runtime.**
 
-## 6. Base image: vì sao image quá rộng gây khó kiểm soát?
+## 6. Base Images: Why Bloated Bases Are Hard to Govern
 
-Một base image mang hệ điều hành và nhiều packages đa dụng có thể chứa phần mềm **không phục vụ workload**:
+A general-purpose OS base image bundles software that **serves no runtime workload need**:
 
-- SSH server/client, telnet client, FTP daemon hoặc debugging tools.
-- Daemons, init systems, cron và process managers.
-- Shells, package managers, compilers, interpreters không cần trong runtime.
-- Web server phụ, metrics agent hoặc database clients cũ.
-- Thư viện có CVE trong dependency graph dù không phải mọi CVE đều khai thác được.
+- SSH servers/clients, telnet clients, FTP daemons, or network debug utilities.
+- Background daemons, init systems, cron, and process managers.
+- Shells, package managers, compilers, and interpreters unnecessary at runtime.
+- Auxiliary web servers, metrics agents, or stale database clients.
+- Libraries carrying CVEs in the dependency tree, even if not all are reachable.
 
-**Phân biệt:** một `ssh` **client binary** trong image không có nghĩa có một `sshd` **server process** đang chạy. Package manager được cài không đồng nghĩa nó mở socket. Việc đánh giá phải dựa vào **chức năng, cấu hình thực thi và mức độ cần thiết**.
+**Distinguish carefully:** having an `ssh` **client binary** on disk does not mean an `sshd` **server process** is running. Having a package manager installed does not mean it opens a socket. Assess **functionality, runtime invocation, and actual necessity**.
 
-### 6.1. Những lựa chọn giảm bề mặt
+### 6.1. Strategies to Shrink Surface Area
 
-1. **Multi-stage builds:** build với SDK/compiler trong stage riêng, copy chỉ artifact vào runtime.
-2. **Minimal runtime image:** JRE thay JDK nếu chức năng/observability cho phép; image nhỏ đã được quản trị.
-3. **Distroless hoặc tương đương:** tránh shell/package manager không cần; vẫn phải biết cách debug và vá.
-4. **Dùng runtime user không phải root**, gắn quyền đọc file đúng.
-5. **Không bật init/supervisor theo thói quen** khi chỉ chạy một service.
-6. **Không ghép nhiều ứng dụng** vào cùng container nếu không có lý do rõ.
-7. **Pin digest, scan và rebuild định kỳ**, vì ngay cả image gọn cũng có thể có CVE và phiên bản runtime lỗi thời.
+1. **Multi-stage builds:** keep SDKs/compilers in build stages and copy only runtime artifacts forward.
+2. **Minimal runtime images:** choose JRE over JDK when runtime/observability tools allow; use governed slim bases.
+3. **Distroless or equivalent:** remove unneeded shells and package managers while planning controlled diagnostics and patching.
+4. **Run as a non-root user**, setting minimal file permissions.
+5. **Avoid reflexively enabling init/supervisors** when running a single service.
+6. **Avoid packing multiple apps** into one container without strict justification.
+7. **Pin digests, scan, and rebuild regularly**, because even lean bases acquire CVEs and stale runtimes.
 
-### 6.2. Minimal không có nghĩa tuyệt đối an toàn
+### 6.2. Minimal Does Not Mean Invulnerable
 
-- Một binary Go/Java duy nhất vẫn có thể mở network listeners và thực thi chức năng nhạy cảm.
-- Image không có shell có thể bị tấn công qua lỗ hổng app hoặc dependency.
-- Distroless có thể khiến **điều tra tại chỗ** khó hơn; cần endpoint telemetry và ephemeral debug workflow có kiểm soát.
-- Thời gian cập nhật base và khả năng patch quan trọng hơn chỉ số kích thước image.
-- “Zero CVE scanner finding” không chứng minh không có backdoor hoặc runtime misbehavior.
+- A single Go or Java binary can still bind unexpected network listeners and expose dangerous features.
+- A shell-less image remains vulnerable to application or library flaws.
+- Distroless hinders **ad-hoc live inspection**, making host/eBPF telemetry and controlled ephemeral debug flows essential.
+- Base freshness and patch cadence matter more than raw megabytes saved.
+- "Zero scanner CVEs" never proves the absence of backdoors or runtime misconfiguration.
 
-## 7. ENTRYPOINT, CMD và startup script: điểm khởi động thật sự
+## 7. `ENTRYPOINT`, `CMD`, and Startup Scripts: The Real Launch Point
 
-Một container thường bắt đầu từ **PID 1 trong PID namespace của nó** hoặc một process được container runtime quản lý. Dockerfile `ENTRYPOINT`/`CMD` chỉ là cấu hình mặc định; Kubernetes `command`/`args` và runtime configuration có thể override.
+A container normally starts as **PID 1 in its PID namespace** or under a runtime shim. Dockerfile `ENTRYPOINT`/`CMD` only provide defaults; Kubernetes `command`/`args` and runtime overrides can replace them.
 
-### 7.1. Ví dụ startup có daemon ngoài ý muốn
+### 7.1. Example Startup Launching an Unintended Daemon
 
 ```sh
 #!/bin/sh
-# Ví dụ anti-pattern để phân tích, KHÔNG sử dụng làm entrypoint.
+# Anti-pattern example for analysis ONLY; DO NOT use as an entrypoint.
 service ssh start
 java -jar /app/order-api.jar
 ```
 
-Script này cố gắng khởi động SSH service trước ứng dụng. Nếu image chứa init/service scripts phù hợp và process có đủ quyền, một daemon phụ có thể tồn tại mà người đọc Dockerfile chỉ chú ý đến Java.
+This script attempts to start SSH before launching Java. If init scripts and privileges exist in the image, an auxiliary daemon starts silently even though Dockerfile reviewers focused on Java.
 
-**Thiết kế tốt hơn:** nếu không cần SSH daemon, **không cài và không khởi động nó**. Dùng kênh quản trị container/nền tảng được phê duyệt như `kubectl logs`, `kubectl exec` hoặc hệ thống observability với RBAC/audit, thay vì tự mở SSH server trong application container.
+**Better design:** if no SSH daemon is required, **never install or start it**. Rely on authorized platform admin workflows—`kubectl logs`, audited `kubectl exec`, or observability pipelines with RBAC—rather than embedding SSH inside app containers.
 
-### 7.2. Exec form và tín hiệu dừng
+### 7.2. Exec Form and Signal Handling
 
 ```dockerfile
-# Ví dụ đúng khi container chỉ chạy một ứng dụng:
+# Clean pattern for a single-application container:
 ENTRYPOINT ["java", "-jar", "/app/order-api.jar"]
 ```
 
-Exec form thường tránh một lớp shell không cần và giúp tín hiệu đến process đúng cách, tùy runtime. Nếu entrypoint **phải là script**, nên dùng `exec java ...` ở bước cuối để không giữ shell làm parent không cần thiết, đồng thời xử lý signals/cleanup phù hợp.
+Exec form avoids an unnecessary shell wrapper and delivers termination signals straight to the app per runtime rules. If a wrapper script **is genuinely needed**, end with `exec java ...` so no extra shell lingers as parent, while handling signals/cleanup cleanly.
 
-### 7.3. Supervisor hoặc nhiều tiến trình khi nào hợp lệ?
+### 7.3. When Is a Supervisor or Multi-Process Container Legitimate?
 
-Một số image đặc thù như networking gateway, monitoring agent hoặc legacy multi-process appliance thật sự cần supervisor. Đó là **ngoại lệ cần tài liệu hóa**:
+Specialized containers—network gateways, monitoring agents, or legacy multi-process appliances—genuinely need supervisors. Treat those as **documented exceptions**:
 
-- Liệt kê tất cả child processes và ports.
-- Kiểm tra lifecycle, restart, logging và signal handling.
-- Không trao quyền root hoặc host network không cần.
-- Có owner, admission policy và runtime detection riêng.
+- Catalog every child process and port.
+- Verify lifecycle, restarts, logging, and signal propagation.
+- Never grant root or host networking unnecessarily.
+- Assign owners, admission exemptions, and tailored runtime alerts.
 
-**Không coi mọi container nhiều process là độc hại**; hãy so với contract đã duyệt.
+**Do not flag every multi-process container as malicious**; evaluate against the approved contract.
 
-## 8. `EXPOSE` không phải mở port: phân biệt các cơ chế công bố
+## 8. `EXPOSE` Does Not Open Ports: Separating Publication Mechanisms
 
-| Cơ chế | Công dụng | Có tự làm service public không? |
+| Mechanism | Purpose | Makes Service Public Automatically? |
 |---|---|---|
-| Dockerfile `EXPOSE 8080` | khai báo **metadata** port mà app dự kiến dùng | **không** |
-| `docker run -p 127.0.0.1:8080:8080` | map host loopback port vào container port | không trực tiếp mở cho mọi network interface, nhưng còn phụ thuộc host networking/policy |
-| `docker run -p 8080:8080` | publish trên host theo default binding và Docker/network settings | có thể truy cập từ mạng ngoài nếu host/firewall/routing cho phép |
-| `docker run -P` | publish các port được khai báo trong image theo cơ chế Docker | **có thể tạo port mappings** không mong đợi |
-| Kubernetes `containerPort: 8080` | metadata/documentation để đặt tên cổng/probes, networking tools | **không tự tạo Service/public exposure** |
-| Kubernetes `Service` | virtual endpoint/routing cho Pods được chọn theo loại Service | mức reachability tùy ClusterIP/NodePort/LoadBalancer và network |
-| `Ingress` / Gateway API | định nghĩa HTTP routing từ gateway vào service | tùy controller, LB, TLS và routes |
-| `hostPort` | expose container port trên node host theo hỗ trợ CNI | có thể mở đường ngoài Pod qua node |
-| `hostNetwork: true` | dùng network namespace của node | có thể thay đổi ranh giới rất lớn; phải hạn chế |
-| Process bind `127.0.0.1` | nhận kết nối tại loopback **của network namespace đó** | không phải mặc định public qua Pod IP |
-| Process bind `0.0.0.0` | nghe trên IPv4 interfaces trong namespace | cần network policy/service/firewall để giới hạn nguồn |
+| Dockerfile `EXPOSE 8080` | Declares **metadata** of expected app port | **No** |
+| `docker run -p 127.0.0.1:8080:8080` | Maps host loopback port to container port | Not exposed across external NICs directly, still subject to host networking/policy |
+| `docker run -p 8080:8080` | Publishes on host per default bind and Docker/network config | Externally reachable if host firewalls/routes permit |
+| `docker run -P` | Publishes all image-declared `EXPOSE` ports per Docker rules | **Can publish unintended port mappings** |
+| Kubernetes `containerPort: 8080` | Metadata/docs for port naming, probes, and tools | **Does not create a Service or public exposure** |
+| Kubernetes `Service` | Virtual endpoint/routing to selected Pods by Service type | Reachability depends on ClusterIP/NodePort/LoadBalancer and networking |
+| `Ingress` / Gateway API | HTTP/TLS routing from gateway into services | Depends on controller, LB, TLS, and routes |
+| `hostPort` | Binds container port onto the node host per CNI support | Can expose path bypassing Pod isolation via node |
+| `hostNetwork: true` | Shares the node's network namespace | Widens boundaries sharply; restrict strictly |
+| Process binds `127.0.0.1` | Accepts connections on **that network namespace's** loopback | Not reachable directly via Pod IP |
+| Process binds `0.0.0.0` | Listens on IPv4 interfaces inside namespace | Requires NetworkPolicy/Service/firewalls to restrict callers |
 
-### 8.1. Port không khai báo vẫn có thể mở
+### 8.1. Undeclared Ports Can Still Listen
 
-Nếu ứng dụng tự gọi `bind(0.0.0.0:5005)` hoặc config bật JDWP trên 5005, socket có thể hoạt động **dù Dockerfile không có `EXPOSE 5005`**. Tương tự, `EXPOSE 8080` tồn tại không chứng minh process đang listen.
+If an application calls `bind(0.0.0.0:5005)` or JVM flags enable JDWP on 5005, the socket opens **even without `EXPOSE 5005` in the Dockerfile**. Likewise, `EXPOSE 8080` does not prove a process is actually listening.
 
-**Đánh giá “port exposure” cần kết hợp:** listener thực tế + bind interface + container/Pod network + publish/Service/Ingress + network/firewall policy + authentication.
+**Evaluating "port exposure" requires combining:** live listeners + bind address + container/Pod network + publishing/Service/Ingress + network/firewall policies + authentication.
 
-### 8.2. IPv6 và dual-stack
+### 8.2. IPv6 and Dual-Stack
 
-Một tiến trình lắng nghe `[::]:8080` có thể có hành vi IPv6/IPv4 khác nhau theo socket options/kernel, runtime và network settings. Không kiểm tra chỉ `0.0.0.0` rồi bỏ qua IPv6. Trong cloud/Kubernetes dual-stack cần kiểm tra cả network paths và IPv4/IPv6 firewall rules.
+A process listening on `[::]:8080` can behave differently across IPv6/IPv4 depending on socket options (`IPV6_V6ONLY`), kernel settings, runtime, and CNI. Never inspect only `0.0.0.0` and ignore IPv6. In dual-stack cloud/Kubernetes environments, verify both routes and IPv4/IPv6 firewall rules.
 
-## 9. Linux namespaces: ai nhìn thấy process và port?
+## 9. Linux Namespaces: Who Sees Processes and Ports?
 
-Linux container isolation dựa trên các cơ chế như **PID namespace, network namespace, mount namespace, cgroups và Linux security controls**. Chúng cung cấp cô lập có giới hạn, **không đồng nghĩa với một máy ảo hoặc kernel riêng**.
+Linux container isolation relies on **PID namespaces, network namespaces, mount namespaces, cgroups, and Linux security modules**. They deliver bounded isolation—**not a VM or separate kernel**.
 
-### 9.1. Network namespace
+### 9.1. Network Namespace
 
-Một network namespace có interfaces, addresses, routing table và một tập sockets tương ứng. `127.0.0.1` bên trong container thông thường **không phải** loopback của host.
+A network namespace owns isolated interfaces, IP addresses, routing tables, and sockets. Inside an ordinary container, **`127.0.0.1` is not the host's loopback**.
 
-Trong **Kubernetes Pod**, nhiều containers trong cùng Pod thường **chia sẻ network namespace**: chung Pod IP và loopback, có thể kết nối đến socket của nhau qua `127.0.0.1`; đồng thời **không thể hai container cùng bind cùng địa chỉ/port/protocol** một cách tùy ý trong namespace đó.
+Inside a **Kubernetes Pod**, regular containers **share a single network namespace**: sharing one Pod IP and loopback, able to call each other's sockets on `127.0.0.1`, while **unable to bind the exact same address/port/protocol twice** in that namespace.
 
-### 9.2. PID namespace
+### 9.2. PID Namespace
 
-Containers trong cùng Pod **không nhất thiết chia sẻ PID namespace** trừ khi được cấu hình hoặc cơ chế nền tảng tạo khác đi. Vì vậy:
+Containers inside one Pod **do not necessarily share a PID namespace** unless `shareProcessNamespace` or platform configs enable it. Consequently:
 
-- App container có thể **thấy socket/port của sidecar** qua shared network namespace.
-- Nhưng `ps` trong app container có thể **không thấy PID sidecar**, tùy PID namespace.
-- Người điều tra phải kiểm tra **toàn Pod**, không chỉ process list từ container chính.
+- An app container may **see a sidecar's TCP port** over shared loopback/network namespace.
+- Yet `ps` inside the app container **hides the sidecar's PID** when PID namespaces remain separate.
+- Investigators must inspect the **entire Pod**, not just `ps` in the primary container.
 
-### 9.3. Host networking và privileged modes
+### 9.3. Host Networking and Privileged Modes
 
-`hostNetwork: true` làm Pod dùng network namespace của host theo mô hình Kubernetes, khiến giả định “loopback chỉ trong Pod” không còn đúng như Pod thông thường. Các cấu hình `hostPID`, privileged containers, hostPath mounts và capabilities quá rộng cũng có thể giảm ranh giới cô lập.
+`hostNetwork: true` attaches the Pod to the node's network namespace, breaking the assumption that "loopback stays inside the Pod." `hostPID`, `privileged`, `hostPath` mounts, and broad capabilities similarly erode isolation.
 
-**Không áp một cách mù quáng hướng dẫn “bind 127.0.0.1 là an toàn”** với hostNetwork hoặc hệ thống có sidecar không đáng tin cùng namespace.
+**Never blindly assume "binding `127.0.0.1` is safe"** when `hostNetwork` is enabled or untrusted sidecars share the Pod namespace.
 
-## 10. Xem container runtime: tiến trình nào thực sự chạy?
+## 10. Inspecting Container Runtimes: What Processes Are Actually Running?
 
-Khi điều tra được cấp quyền, nên bắt đầu bằng **inventory read-only**:
+For authorized triage, start with **read-only inventory**:
 
 ```bash
-# Liệt kê container trong Docker environment được cấp phép.
+# List containers in an authorized Docker environment.
 docker ps --no-trunc
 
-# Xem cấu hình container, entrypoint, user, network mode, ports và trạng thái.
+# Inspect container config, entrypoint, user, network mode, ports, and state.
 docker inspect <approved-container-name>
 
-# Quan sát process list do Docker daemon báo về container.
+# View process list reported by the Docker daemon for the container.
 docker top <approved-container-name>
 
-# Xem port mappings mà Docker daemon quản lý.
+# Check port mappings managed by the Docker daemon.
 docker port <approved-container-name>
 ```
 
-Đây là **lệnh kiểm tra thông tin**, nhưng access tới Docker daemon/socket thường có **quyền rất cao** trên host. Chỉ cấp quyền này cho operator/tool được phê duyệt; không gắn Docker socket vào application container để “dễ xem”.
+These are **inspection commands**, yet access to the Docker daemon/socket carries **high host privileges**. Grant daemon access strictly to approved operators/tools; never mount the Docker socket into app containers "for easier visibility."
 
-### 10.1. Xem trong container khi đã được ủy quyền
+### 10.1. Inspecting Inside an Authorized Container
 
 ```bash
-# Trong container/lab có sẵn công cụ tương ứng:
+# Inside a lab container containing diagnostic utilities:
 ps -eo pid,ppid,user,comm,args
 
-# Listening TCP/UDP sockets; tên process có thể cần quyền bổ sung.
+# Listening TCP/UDP sockets; process names may require extra privileges.
 ss -lntup
 
-# Các kết nối TCP/UDP được kernel báo qua ss.
+# Active TCP/UDP sockets reported by kernel via ss.
 ss -tunap
 
-# Chỉ xem một số thông tin hệ thống process nếu được cấp quyền.
+# Inspect process command line when authorized.
 cat /proc/1/cmdline
 ```
 
-Lệnh `cat /proc/1/cmdline` trả chuỗi phân tách bởi NUL, có thể không dễ đọc và **command-line arguments đôi khi chứa bí mật**; không copy thẳng vào logs công khai. Một số minimal/distroless images **không có `ps`, `ss`, `cat` hoặc shell**: đó không phải bằng chứng “không có socket”.
+`cat /proc/1/cmdline` returns NUL-delimited text that may look concatenated and **command-line flags sometimes contain secrets**; never paste raw output into public logs. Minimal/distroless containers often **lack `ps`, `ss`, `cat`, and shells**—their absence proves nothing about open sockets.
 
-### 10.2. Tính read-only của việc quan sát
+### 10.2. Observer Effect of Exec Commands
 
-`docker exec`/`kubectl exec` khởi chạy một **process mới trong container** và vì thế không hoàn toàn không làm thay đổi trạng thái runtime; nó khác với `inspect`/`top`. Ở Production, ưu tiên **runtime telemetry từ node/eBPF, platform tooling và logs**, hoặc debug session được kiểm soát. Không chạy công cụ lạ có thể thay đổi môi trường đang điều tra.
+`docker exec`/`kubectl exec` spawns a **new process inside the container**, meaning it mutates runtime state slightly unlike `inspect`/`top`. In production, prefer **node/eBPF telemetry, platform observability, and logs**, or tightly governed debug sessions. Avoid running ad-hoc tools that disturb the runtime under investigation.
 
-### 10.3. Quyền quan sát bị giới hạn
+### 10.3. Limited Visibility Permissions
 
-Các lệnh `ss -p`, `lsof` hoặc đọc `/proc/<pid>` có thể **không hiển thị process/owner** do Linux permissions, namespace hoặc security profiles. Kết quả thiếu process mapping không có nghĩa socket vô chủ. Cần dùng công cụ được cấp phép ở đúng namespace/node và bảo vệ dữ liệu.
+`ss -p`, `lsof`, or reading `/proc/<pid>` may **omit process names/owners** due to Linux permissions, namespaces, or AppArmor/SELinux profiles. Missing process mapping does not mean a socket has no owner. Use authorized tools in the right namespace/node and handle outputs carefully.
 
-## 11. Listener, socket và outbound connection: các dạng cần phân biệt
+## 11. Listeners, Sockets, and Outbound Connections: Cases to Distinguish
 
-| Dấu hiệu | Ví dụ | Diễn giải đúng |
+| Indicator | Example | Accurate Interpretation |
 |---|---|---|
-| TCP LISTEN tại `0.0.0.0:8080` | application API | có listener trên interfaces IPv4 trong namespace, **không tự chứng minh reachable từ Internet** |
-| TCP LISTEN tại `127.0.0.1:9090` | local metrics/debug | trong cùng network namespace, các containers cùng Pod có thể truy cập |
-| TCP LISTEN tại `[::]:8443` | IPv6 server socket | cần kiểm tra IPv4/IPv6 stack behavior |
-| UDP socket tại port 53 | DNS resolver/forwarder | UDP không có TCP LISTEN state tương đương; cần kiểm tra bind và mục đích |
-| TCP ESTABLISHED tới DB | API → database | có flow hiện tại; chưa chứng minh mọi request được ủy quyền |
-| TCP SYN/attempt tới external IP | outbound connector | cần đối chiếu DNS, workload role và egress policy |
-| Unix-domain socket | `/run/app.sock` | không phải IP port; có thể gây rủi ro qua mounts/permissions |
-| `SO_REUSEPORT`/multiworker sockets | nhiều process cùng port khi được cấu hình hợp lệ | có thể là thiết kế đúng, cần inspect owners |
-| Connection đã đóng | không còn trong output tức thời | snapshots có thể bỏ lỡ process/socket tồn tại rất ngắn |
+| TCP `LISTEN` on `0.0.0.0:8080` | Application API | Listening across namespace IPv4 interfaces; **does not prove Internet reachability** |
+| TCP `LISTEN` on `127.0.0.1:9090` | Local metrics/debug | Reachable by sibling containers sharing the same Pod network namespace |
+| TCP `LISTEN` on `[::]:8443` | IPv6 server socket | Inspect IPv4/IPv6 dual-stack socket behavior |
+| UDP socket on port 53 | DNS resolver/forwarder | UDP lacks TCP `LISTEN` states; inspect bindings and purpose |
+| TCP `ESTABLISHED` to DB | API → database | Active connection; does not verify every query is authorized |
+| TCP `SYN`/attempts to external IP | Outbound connector | Correlate with DNS, workload role, and egress policy |
+| Unix-domain socket | `/run/app.sock` | Not an IP port; carries risk via bind mounts and file permissions |
+| `SO_REUSEPORT` / multi-worker sockets | Multiple PIDs sharing a port | Can be legitimate multi-worker design; verify owners |
+| Short-lived / closed connections | Absent in point-in-time snapshot | Snapshots miss transient processes and ephemeral sockets |
 
-### 11.1. Inbound ít không có nghĩa outbound an toàn
+### 11.1. Few Inbound Listeners Does Not Guarantee Safe Outbound Behavior
 
-Một container không có bất cứ port lắng nghe nào vẫn có thể **gửi HTTPS ra ngoài**, gọi cloud metadata service, DNS tunneling hoặc một endpoint chưa được phê duyệt nếu chính sách egress cho phép. Vì vậy inventory phải có **connections và destinations**, không chỉ listening sockets.
+A container opening zero inbound ports can still **beacon out over HTTPS**, query cloud metadata, tunnel over DNS, or connect to unapproved targets if egress is open. Inventories must cover **connections and destinations**, not merely listening sockets.
 
-### 11.2. Port được mở có thể không do image chính
+### 11.2. Open Ports Might Not Belong to the App Image
 
-Một sidecar mesh proxy, init-to-runtime agent, CNI component hoặc admission-injected container có thể mở sockets chung trong Pod. Tên process trong một PID namespace có thể không phản ánh toàn bộ network namespace; cần ghép dữ liệu theo **Pod UID, container ID, namespace và node**.
+A mesh sidecar proxy, runtime agent, CNI helper, or admission-injected container can open sockets inside the Pod. Process lists inside one PID namespace may hide sibling containers; correlate by **Pod UID, container ID, namespace, and node**.
 
-## 12. Java/Spring Boot: các cổng phụ thường bị bỏ sót
+## 12. Java/Spring Boot: Secondary Ports Frequently Overlooked
 
-Một ứng dụng `java -jar app.jar` có thể có **một process nhưng nhiều network endpoints**:
+A single `java -jar app.jar` can spawn **one process opening multiple network endpoints**:
 
-| Tính năng | Khả năng mở kết nối/listener | Kiểm soát |
+| Feature | Connection/Listener Potential | Control |
 |---|---|---|
-| HTTP/Tomcat/Netty server | app port, ví dụ TCP/8080 | giới hạn ingress từ gateway và authentication |
-| Spring Boot Actuator | health/metrics/admin endpoints có thể trên app port hoặc management port riêng | giới hạn `exposure.include`, auth và network visibility |
-| Remote JDWP debugger | debug listener khi bật JVM agent | **không bật trên Production** nếu không có exception được kiểm soát |
-| JMX remote | network listener/management ports khi cấu hình remote JMX | tránh public, yêu cầu TLS/auth nếu thật sự cần |
-| Embedded H2 console | web UI phục vụ DB test | vô hiệu hóa trong Production nếu không cần |
-| DevTools/live reload | hỗ trợ development, có thể kéo thêm capabilities | không đóng gói chế độ development vào production image |
-| Micrometer/Prometheus exporter | metrics endpoint | chỉ cho monitoring identity/network được phép |
-| HTTP client/gRPC/database driver | outbound connections | egress allowlist, TLS hostname validation, credentials tối thiểu |
+| HTTP/Tomcat/Netty server | App port, e.g., TCP/8080 | Restrict gateway ingress and enforce authentication |
+| Spring Boot Actuator | Health/metrics/admin routes on app port or separate management port | Limit `exposure.include`, auth, and network reachability |
+| Remote JDWP debugger | Debug listener when JVM debug agent enabled | **Disable in Production** absent strictly controlled exceptions |
+| JMX remote | Management listener ports when remote JMX enabled | Never expose publicly; require TLS/auth if genuinely needed |
+| Embedded H2 console | Web UI for test DB | Disable in Production |
+| DevTools / live reload | Development tooling bringing extra capabilities | Never package dev mode in production images |
+| Micrometer / Prometheus exporter | Metrics scraping endpoint | Allow only approved monitoring identities/networks |
+| HTTP/gRPC/DB clients | Outbound connections | Enforce egress allowlists, TLS hostname validation, minimal credentials |
 
-### 12.1. Không kết luận chỉ theo process name
+### 12.1. Never Rely on Process Count Alone
 
-Một tiến trình Java có thể tự bind `0.0.0.0:5005` khi được bật JDWP hoặc một library cho phép management server. Vì vậy:
+A single JVM process can bind `0.0.0.0:5005` when JDWP is enabled or spin up an embedded management server via library config. Hence:
 
 ```text
 process count == 1
-  KHÔNG SUY RA
+  DOES NOT IMPLY
 listening ports == 1
 ```
 
-### 12.2. Spring Boot configuration minh họa
+### 12.2. Illustrative Spring Boot Configuration
 
 ```yaml
-# application-prod.yml - ví dụ, phải ghép security controls thực.
+# application-prod.yml — illustrative; pair with real security controls.
 server:
   port: 8080
 management:
@@ -412,161 +412,161 @@ spring:
       enabled: false
 ```
 
-Ví dụ này **chỉ giới hạn một số endpoints và tắt H2 console**. Nó **không tự cấu hình authentication**, không chặn Java mở sockets khác và không ngăn người khác dùng `/actuator/health` nếu ingress/network cho phép. Với production cần xét **Spring Security, actuator endpoint sensitivity, management address/port, ingress routing và logs**.
+This snippet **merely restricts exposed endpoints and disables the H2 console**. It **does not configure authentication**, stop Java from opening other sockets, or prevent callers from querying `/actuator/health` if network paths permit. Production setups must review **Spring Security, actuator sensitivity, management address/port isolation, ingress routing, and logging**.
 
-### 12.3. Management port riêng có tác động đến probes
+### 12.3. Separate Management Ports Affect Health Probes
 
-Nếu đặt `management.server.address=127.0.0.1` cho một management listener riêng, **Kubernetes HTTP probe thông thường gửi tới Pod IP** có thể không truy cập được socket chỉ bind Pod loopback. Phải chọn probe phù hợp (HTTP trên reachable management port, exec probe, hoặc endpoint health tích hợp app port) và kiểm chứng với CNI/sidecar thực tế; **không mở admin port ra Internet để sửa probe**.
+Binding `management.server.address=127.0.0.1` for a dedicated management listener stops **standard kubelet HTTP probes targeting the Pod IP** from reaching loopback. Pick appropriate probe designs (reachable management port with controls, `exec` probes if compatible, or app-port health routes) and verify with live CNI/sidecars—**never expose an admin port externally just to pass probes**.
 
-### 12.4. Không đưa bí mật vào debug logs
+### 12.4. Keep Secrets Out of Debug Output
 
-JVM process arguments, system properties, heap dumps, thread dumps và actuator environment/config endpoints có thể chứa token, URL có credentials hoặc thông tin hệ thống. Chỉ thu thập qua **kênh quản trị được cấp quyền**, có masking/retention và không mặc định public chúng.
+JVM arguments, system properties, heap dumps, thread dumps, and Actuator env/config endpoints frequently expose tokens, database URLs with credentials, and internal topology. Restrict collection to **authorized admin channels**, apply masking and retention rules, and never expose them broadly.
 
-## 13. Dockerfile: đóng gói chỉ phần mềm được phép
+## 13. Dockerfiles: Packaging Only Approved Software
 
-Một mẫu Dockerfile runtime đơn giản cho Spring Boot artifact đã build:
+A clean runtime Dockerfile for a pre-built Spring Boot artifact:
 
 ```dockerfile
-# Minh họa: chọn runtime base được tổ chức phê duyệt, scan
-# và pin bằng digest trong CI/CD Production.
+# Illustrative: select an org-approved runtime base, scan it,
+# and pin by digest in Production CI/CD.
 FROM eclipse-temurin:21-jre
 
 WORKDIR /app
 
-# Không cài SSH daemon, cron, package manager bổ sung hay debug server.
-# Artifact đã được build, test và scan trong pipeline riêng.
+# Omit SSH daemons, cron, extra package managers, or debug servers.
+# Artifact was built, tested, and scanned in a separate pipeline stage.
 COPY --chown=10001:10001 target/order-api.jar /app/order-api.jar
 
 USER 10001:10001
 
-# EXPOSE là metadata; không mở firewall/port publishing.
+# EXPOSE is metadata only; does not open firewalls or publish ports.
 EXPOSE 8080
 
 ENTRYPOINT ["java", "-jar", "/app/order-api.jar"]
 ```
 
-**Điểm được minh họa:**
+**Design highlights:**
 
-- Dùng **JRE thay vì JDK** nếu ứng dụng không cần JDK tools lúc chạy.
-- Không thêm daemon hoặc shell script giấu tiến trình phụ.
-- Dùng **non-root UID/GID** và artifact có ownership phù hợp.
-- Chỉ mô tả app port `8080`; không bật debug/admin listener ngoài contract.
-- Giữ runtime image nhỏ và có thể kiểm tra.
+- Chooses **JRE over JDK** when JDK tools are unneeded at runtime.
+- Avoids extra daemons or shell wrappers hiding background processes.
+- Sets a **non-root UID/GID** and matching artifact ownership.
+- Documents only app port `8080`, enabling zero out-of-contract debug/admin listeners.
+- Keeps the runtime image small and inspectable.
 
-**Hạn chế cần nhớ:**
+**Important caveats:**
 
-- `eclipse-temurin:21-jre` là **tag có thể thay đổi**; production nên **pin đúng digest** và dùng quy trình cập nhật base được phê duyệt.
-- Base JRE vẫn có thể chứa tiện ích hệ điều hành hoặc thành phần không dùng; cần **SBOM + scanning + runtime tests**.
-- Chỉ có `USER` không thay Kubernetes `securityContext`, seccomp, capabilities hay network rules.
-- Binary Java vẫn có thể mở listeners theo config/env/JVM flags. Phải đo socket **sau khi start**.
-- Nếu volume được mount với quyền không phù hợp, app có thể không chạy; kiểm tra writable paths (tmp/log/heap) theo cơ chế triển khai.
-- Trong môi trường Java 21, tương thích application/JVM flag vẫn cần test đầy đủ theo build thực tế.
+- `eclipse-temurin:21-jre` is a **mutable tag**; production pipelines must **pin immutable digests** on an approved base-update cadence.
+- Even a slim JRE contains OS utilities and libraries; combine **SBOM + scanning + runtime verification**.
+- `USER` alone never replaces Kubernetes `securityContext`, seccomp, capabilities, or network rules.
+- The Java binary can still bind extra listeners via config, env vars, or JVM options—measure sockets **after startup**.
+- Volume mounts with wrong permissions can break startup; test writable paths (`tmp`/logs/heap) under your runtime mode.
+- Verify application compatibility and JVM options carefully for Java 21 against real builds.
 
-### 13.1. Multi-stage build ở mức ý tưởng
+### 13.1. Multi-Stage Build Concept
 
 ```text
 Stage 1: builder
-  JDK + build tool + source/tests
-  → build artifact, SBOM, tests
+  JDK + build tools + source/tests
+  → produce artifact, SBOM, test results
 
 Stage 2: runtime
   approved minimal JRE + app artifact
-  → non-root, no build tools, one declared entrypoint
+  → non-root, zero build tools, single declared entrypoint
 ```
 
-Đừng sao chép toàn bộ `/usr/bin`, package caches hoặc build workspace từ builder sang runtime. **Multi-stage build không tự miễn nhiễm supply-chain attack**: nếu artifact đã bị sửa trước khi copy, runtime image gọn vẫn chứa phần mềm độc hại.
+Never copy entire `/usr/bin`, package caches, or build workspaces from builder to runtime. **Multi-stage builds do not stop upstream tampering**: if the artifact was compromised before copying, the slim runtime image still ships compromised code.
 
-## 14. Kiểm tra package, filesystem và SBOM trước khi phát hành
+## 14. Checking Packages, Filesystems, and SBOMs Pre-Release
 
-**Software Bill of Materials (SBOM)** là danh mục component/dependency được xây từ nguồn và artifact. Nó hữu ích để phát hiện:
+A **Software Bill of Materials (SBOM)** inventories components/dependencies from builds and images. It helps catch:
 
-- Package server không cần: `openssh-server`, `dropbear`, `inetd`, database server, embedded web server cũ.
-- Công cụ chẩn đoán có khả năng network chưa được phê duyệt.
-- Thư viện vulnerable hoặc không có owner.
-- Thay đổi dependency bất ngờ giữa hai bản build.
-- Ứng dụng tự mang runtime/framework version không thuộc baseline.
+- Unneeded server packages: `openssh-server`, `dropbear`, `inetd`, database engines, legacy web servers.
+- Unapproved network diagnostic utilities.
+- Vulnerable or unowned libraries.
+- Unexpected dependency shifts between releases.
+- Non-baseline runtimes or frameworks bundled directly by apps.
 
-### 14.1. SBOM không phải danh sách tiến trình đang chạy
+### 14.1. An SBOM Is Not a Running Process List
 
-Một SBOM có thể cho biết image chứa `libcurl` hoặc `openssh-client`; điều đó **không chứng minh** container khởi động SSH server. Ngược lại, một binary tĩnh hoặc code tự mở socket **có thể không được mô tả đầy đủ** qua package-manager inventory.
+An SBOM showing `libcurl` or `openssh-client` **does not prove** the container launches an SSH server. Conversely, a static binary or app-embedded server opening sockets **may not appear cleanly** in OS package-manager databases.
 
-Vì vậy cần các nguồn:
+Combine five visibility layers:
 
-1. **Package inventory/SBOM** từ build artifact.
-2. **Filesystem/binary inspection** và review Dockerfile/entrypoint.
-3. **Static/configuration analysis** cho debug flags, startup hooks và listeners.
-4. **Runtime process/socket/network inventory** ở staging/Production.
-5. **Behavior monitoring** phát hiện sự thay đổi về sau.
+1. **Package/dependency inventory (SBOM)** from build artifacts.
+2. **Filesystem/binary inspection** plus Dockerfile/entrypoint review.
+3. **Static/config analysis** catching debug flags, startup hooks, and listener configs.
+4. **Runtime process/socket/network inventory** in staging and Production.
+5. **Continuous behavioral monitoring** catching post-deploy drift.
 
-### 14.2. Các loại scanning giải quyết câu hỏi khác nhau
+### 14.2. Different Scanners Answer Different Questions
 
-| Công cụ/kiểu kiểm tra | Thường phát hiện | Không tự chứng minh |
+| Tool / Check Type | Typically Detects | Does Not Prove Alone |
 |---|---|---|
-| Vulnerability scanner | CVEs và package version/known exposure | daemon có đang chạy hoặc có thể truy cập không |
-| SBOM generator | thành phần, dependency và nguồn | mọi binary được tải động hoặc malicious behavior |
-| Dockerfile/IaC linter | cấu hình `USER`, base pin, privileged, image policies | runtime listener thực sự |
-| Secret scanner | hardcoded secrets trong filesystem/layers/logs | network egress được phép |
-| Image signing/attestation | nguồn, build/provenance theo hệ thống tin cậy | code không có lỗ hổng logic |
-| Runtime process/network sensor | exec, sockets, process ancestry, outbound flows | toàn bộ logic ứng dụng hoặc business AuthZ |
+| Vulnerability scanner | CVEs, package versions, known exposures | Whether a daemon runs or is reachable |
+| SBOM generator | Packages, libraries, provenance inventory | Dynamically fetched binaries or runtime malice |
+| Dockerfile / IaC linter | `USER`, digest pinning, privileged flags, image policies | Actual sockets opened at runtime |
+| Secret scanner | Hardcoded secrets across layers/filesystems/logs | Permitted outbound network paths |
+| Image signing / attestation | Origin, builder identity, provenance under trust policy | Absence of app logic bugs or extra flags |
+| Runtime process/network sensor | `exec`, sockets, process ancestry, outbound flows | Full app business logic or API AuthZ |
 
-**Kết luận:** kết hợp kiểm soát **phát hành image** và **hành vi khi chạy** mới đáp ứng mục tiêu chủ đề.
+**Takeaway:** combining **pre-release image controls** with **runtime enforcement/detection** achieves true coverage.
 
-## 15. Image provenance: ai tạo artifact và có bị thay không?
+## 15. Image Provenance: Who Built It and Was It Tampered With?
 
-Không chỉ hỏi “image có gói gì” mà phải hỏi **“image này đến từ pipeline nào và có đúng artifact được duyệt?”**.
+Ask not just "what packages are inside?" but **"which pipeline built this image, and is this the approved artifact?"**
 
-Các cơ chế hữu ích:
+Key controls:
 
-- **Registry allowlist:** chỉ pull từ registry/repository được phê duyệt.
-- **Digest pinning:** triển khai image theo immutable digest thay vì tag mutable khi áp dụng.
-- **Signature/provenance attestation:** xác minh artifact xuất phát từ build identity/pipeline hợp lệ với công cụ như Sigstore/cosign hoặc giải pháp tương đương.
-- **SBOM attestation:** liên kết thông tin thành phần với đúng image digest.
-- **SLSA/SSDF controls:** bảo vệ build process, source dependencies, artifacts và credentials.
-- **Admission policy:** Kubernetes hoặc deployment control plane từ chối unsigned/unapproved images theo chính sách.
-- **Continuous rebuild:** cập nhật base/dependencies và ký artifact mới theo phiên bản/phê duyệt.
+- **Registry allowlist:** pull strictly from approved registries/repositories.
+- **Digest pinning:** deploy by immutable `sha256` digest instead of mutable tags.
+- **Signature / provenance attestation:** verify builds came from trusted builders/identities via Sigstore/cosign or equivalent.
+- **SBOM attestation:** bind SBOMs cryptographically to the exact image digest.
+- **SLSA / SSDF controls:** secure build environments, dependencies, artifacts, and signing credentials.
+- **Admission policies:** reject unsigned or unapproved images in Kubernetes/deployment planes.
+- **Continuous rebuilds:** refresh bases/dependencies regularly and re-sign new digests.
 
-### 15.1. Một image được ký vẫn có thể chạy daemon sai
+### 15.1. A Signed Image Can Still Run Unwanted Daemons
 
-Chữ ký xác minh **artifact/provenance theo trust policy**, không bảo đảm nội dung đúng yêu cầu nghiệp vụ. Nếu pipeline được tin vô tình cài thêm SSH daemon hoặc bật debug listener, image vẫn có thể được ký hợp lệ. Phải bổ sung **policy về packages, entrypoint, runtime sockets và network access**.
+Signatures verify **origin/provenance against trust policy**, not functional security of bundled software. If a trusted pipeline accidentally bundles an SSH daemon or enables debug ports, the resulting image carries a valid signature. Pair provenance with **package, entrypoint, socket, and network policies**.
 
-### 15.2. Kiểm soát tag drift
+### 15.2. Controlling Tag Drift
 
-Một Pod ghi `image: registry.example.com/api:latest` có thể nhận nội dung khác giữa các lần deploy/pull. Điều này làm việc đối chiếu SBOM, logs và rule exceptions khó hơn. Nên ghi **digest, build ID, provenance và configuration version** vào inventory/telemetry.
+Deploying `image: registry.example.com/api:latest` lets successive pulls fetch different contents, breaking SBOM correlation, log attribution, and exception tracking. Record **image digest, build ID, provenance, and config version** in telemetry.
 
-## 16. Runtime hardening: làm giảm quyền nếu tiến trình lạ xuất hiện
+## 16. Runtime Hardening: Limiting Blast Radius if Unknown Processes Appear
 
-Một tiến trình ngoài mong đợi nguy hiểm hơn khi container có đặc quyền lớn. Linux container security controls gồm:
+Unexpected network processes cause far greater harm when containers hold broad privileges. Core Linux container hardening includes:
 
-- **Non-root UID/GID** và user namespaces/rootless theo khả năng runtime.
-- **Drop Linux capabilities** không cần, chỉ add chính xác capability có justification.
-- **`allowPrivilegeEscalation: false` / no-new-privileges**, khi platform hỗ trợ.
-- **Seccomp** để giới hạn một số system calls, dùng profile được duyệt.
-- **AppArmor/SELinux** khi có cơ chế thực thi phù hợp.
-- **Read-only root filesystem** và mounts được hạn chế.
-- **Không dùng privileged container**, hostPID, hostNetwork hoặc hostPath trừ khi có exception.
-- **Không gắn Docker/containerd socket** hoặc host credentials vào application Pod.
-- **Resource limits** cho CPU/memory/PIDs khi phù hợp workload.
+- **Non-root UID/GID**, plus user namespaces / rootless modes where supported.
+- **Drop all Linux capabilities**, adding back only explicitly justified ones.
+- **`allowPrivilegeEscalation: false` / `no-new-privileges`** where supported.
+- **Seccomp** restricting syscalls via an approved profile.
+- **AppArmor / SELinux** profiles when supported by host/runtime.
+- **Read-only root filesystem** with narrowly scoped mounts.
+- **Disallow `privileged`, `hostPID`, `hostNetwork`, and risky `hostPath`** absent approved exceptions.
+- **Never mount Docker/containerd sockets** or host credentials into app Pods.
+- **Resource limits** on CPU, memory, and PIDs tuned to workloads.
 
-### 16.1. `NET_ADMIN` và `NET_RAW` có ý nghĩa gì?
+### 16.1. What Do `NET_ADMIN` and `NET_RAW` Mean?
 
-`CAP_NET_ADMIN` liên quan nhiều thao tác quản trị mạng (routing, firewall, interfaces...) theo phạm vi kernel; `CAP_NET_RAW` liên quan raw/packet sockets theo các điều kiện hệ thống. Một API thông thường hiếm khi cần chúng.
+`CAP_NET_ADMIN` authorizes powerful network operations (routing, firewalls, interfaces) within namespace scope; `CAP_NET_RAW` permits raw/packet sockets under kernel rules. Ordinary business APIs rarely need either.
 
-**Không cấp `NET_ADMIN` hoặc privileged chỉ để ứng dụng bind TCP/8080.** Linux thường cho bind cổng cao không cần capability đặc biệt. Nếu cần bind cổng thấp, nên cân nhắc **front proxy/LB port mapping** hoặc capability cụ thể với policy, không cấp `ALL`.
+**Never grant `NET_ADMIN` or `privileged` merely so an app binds TCP/8080.** Linux lets unprivileged processes bind high ports (`>= 1024`) natively. If an app ever needs a privileged low port, prefer **proxy/LB port mapping** or tightly scoped mechanisms over broad capabilities.
 
-### 16.2. Seccomp không phải network firewall
+### 16.2. Seccomp Is Not a Network Firewall
 
-Seccomp có thể giới hạn syscalls nhưng không phải một hệ thống **allowlist FQDN/TCP destination** thay cho network policy. Một process được phép gọi `connect()` vẫn cần egress firewall/identity policy để giới hạn đích. Tương tự, **non-root không tự ngăn mở listener** ở port cao.
+Seccomp filters syscalls rather than providing an **FQDN/TCP destination allowlist** in place of NetworkPolicy. A process permitted to call `connect()` still requires egress firewalls and identity policies to constrain peers. Likewise, **running non-root never stops binding high ports**.
 
-### 16.3. Read-only root filesystem vẫn cần đường ghi hợp lệ
+### 16.3. Read-Only Root Filesystems Still Need Valid Writable Paths
 
-Java hoặc sidecars có thể cần `/tmp`, cache/temp file, certificate trust material hoặc writable mount. Thiết kế `readOnlyRootFilesystem` cùng **ephemeral volumes và file permissions** phù hợp, không sửa bằng cách vô hiệu hóa toàn bộ hardening khi ứng dụng gặp lỗi.
+Java and sidecars often need `/tmp`, cache/temp space, truststore generation, or logs. Design `readOnlyRootFilesystem: true` with bounded **`emptyDir` volumes and proper permissions**, rather than disabling hardening at the first startup failure.
 
-## 17. Kubernetes Deployment: baseline cho một Java API
+## 17. Kubernetes Deployment: Baseline for a Java API
 
-Ví dụ triển khai tham khảo:
+Illustrative reference deployment:
 
 ```yaml
-# Manifest giản lược để học, chưa có Service/Ingress/NetworkPolicy.
+# Simplified learning manifest; omits Service, Ingress, and NetworkPolicy.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -617,27 +617,27 @@ spec:
             sizeLimit: 64Mi
 ```
 
-**Bắt buộc điều chỉnh trước khi áp dụng:**
+**Mandatory adjustments before deployment:**
 
-- Digest giữ chỗ không hợp lệ; thay bằng digest đã được build, scan, ký và phê duyệt.
-- `/actuator/health/readiness` phải tồn tại, có health group phù hợp và không lộ dữ liệu; Spring Boot profile/Actuator config cần được kiểm thử.
-- `automountServiceAccountToken: false` phù hợp khi workload **không cần Kubernetes API**; nếu cần, dùng service account tối thiểu thay vì bật token mặc định và quyền rộng.
-- Có thể cần thêm writable directories cho Java/container runtime; test với read-only root filesystem.
-- `containerPort` **không giới hạn ingress**, không phải firewall.
-- Một container có securityContext chặt vẫn có thể mở socket trên TCP/5005 nếu app config cho phép; cần **network policy và runtime detection**.
-- Kubelet/ingress/monitoring probes và NetworkPolicy phải hỗ trợ luồng thật; không mở toàn namespace chỉ để health check chạy.
-- Pod admission policies có thể cần yêu cầu cả `seccompProfile` ở cấp Pod hoặc container theo khả năng nền tảng.
+- Placeholder digest is invalid; substitute a built, scanned, signed, approved digest.
+- `/actuator/health/readiness` must exist with proper health groups exposing no sensitive info; verify Spring Boot profiles and Actuator config.
+- `automountServiceAccountToken: false` fits workloads needing **no Kubernetes API access**; otherwise bind a dedicated minimal-privilege ServiceAccount.
+- Additional writable `emptyDir` paths may be required for JVM/runtime temp needs; test thoroughly.
+- `containerPort` **never filters ingress**; it is not a firewall.
+- Even with strict `securityContext`, Java can still bind TCP/5005 if misconfigured; enforce **NetworkPolicies and runtime sensors**.
+- Ensure kubelet/ingress/monitoring probes work cleanly with NetworkPolicies rather than opening whole namespaces.
+- Platform Pod admission policies may mandate `seccompProfile` at Pod or container level.
 
-**Giới hạn:** đây là deployment baseline, không gồm PodDisruptionBudget, Service, HPA, IAM/cloud secrets, TLS, imagePullSecrets, admission configuration hay application-level authorization.
+**Scope limit:** this baseline omits `PodDisruptionBudget`, `Service`, `HPA`, IAM/cloud secrets, TLS, `imagePullSecrets`, admission configs, and app-layer authorization.
 
-## 18. Kubernetes NetworkPolicy: hạn chế đường đi của listener và egress
+## 18. Kubernetes NetworkPolicy: Constraining Listener Reachability and Egress
 
-Ngay cả khi image chỉ chứa đúng ứng dụng, một container vẫn có thể bị xâm nhập qua lỗ hổng app và mở socket mới bằng code sẵn có. **Kubernetes NetworkPolicy** giúp giảm khả năng các Pods khác kết nối tới socket ngoài dự kiến và hạn chế destination của traffic do workload khởi tạo.
+Even when an image contains only the intended binary, an app vulnerability can still open rogue sockets or hijack existing code paths. **Kubernetes NetworkPolicy** restricts which peers can reach unintended listeners and constrains outbound targets.
 
-### 18.1. Default-deny trong một namespace
+### 18.1. Default-Deny Within a Namespace
 
 ```yaml
-# Staging/lab trước khi đưa vào production.
+# Test in staging/lab before rolling out to production.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -650,14 +650,14 @@ spec:
     - Egress
 ```
 
-Đây là chính sách chọn mọi Pod trong namespace và tạo isolation cho hai directions theo **standard NetworkPolicy semantics**. Nó **không phủ định** traffic đã được một NetworkPolicy khác cho phép, vì những allow rules **được cộng dồn**.
+This selects all Pods in the namespace and isolates both directions under **standard NetworkPolicy semantics**. Because allow rules are **additive (unioned)**, this policy does not cancel traffic allowed by another matching policy.
 
-**Chỉ có ý nghĩa khi CNI/dataplane triển khai NetworkPolicy đúng.** Kubernetes API có thể lưu manifest dù plugin thực thi chưa hỗ trợ đầy đủ. Kiểm chứng bằng các flow tests, không chỉ `kubectl get networkpolicy`.
+**Effective only when enforced by your CNI/dataplane.** The API server stores YAML even if the plugin lacks enforcement. Always verify via flow tests, not merely `kubectl get networkpolicy`.
 
-### 18.2. Chỉ cho ingress gateway vào API và egress đúng nơi
+### 18.2. Allowing Only Ingress Gateway In and Approved Targets Out
 
 ```yaml
-# Minh họa: namespace/labels phải khớp với deployment thực.
+# Illustrative: namespace and labels must match live deployment.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -701,81 +701,81 @@ spec:
           port: 53
 ```
 
-Phân tích:
+Breakdown:
 
-1. Policy chọn `app=order-api` trong `production`.
-2. Ingress chỉ cho từ các Pods gateway có label phù hợp trong `ingress-system` tới TCP/8080.
-3. Egress tới `orders-db` **cùng namespace**, trên TCP/5432.
-4. DNS egress cho Pods trong `kube-system` có label phù hợp trên UDP/TCP 53.
-5. `namespaceSelector` và `podSelector` **đặt trong cùng một `from`/`to` entry** có nghĩa lọc đồng thời. Nếu viết thành **hai entries riêng**, ta thường tạo hợp của các nhóm, có thể cho phép nhiều Pods hơn dự định.
+1. Policy governs `app=order-api` in `production`.
+2. Ingress permits only matching gateway Pods in `ingress-system` to TCP/8080.
+3. Egress permits `orders-db` **in the same namespace** on TCP/5432.
+4. DNS egress targets matching Pods in `kube-system` on UDP/TCP 53.
+5. Putting `namespaceSelector` and `podSelector` **in one `from`/`to` entry** requires both simultaneously (AND). Splitting into **two entries** creates OR logic, widening access far beyond intent.
 
-**Ràng buộc thực tế:**
+**Practical caveats:**
 
-- Label DNS `k8s-app=kube-dns` có thể **không đúng** với cluster dùng NodeLocal DNS hoặc một CoreDNS deployment khác.
-- Traffic tới Kubernetes Service/VIP có thể chịu tác động của NAT/packet processing và NetworkPolicy implementation; không suy rằng mọi `ipBlock`/Pod selector cho service translation giống nhau.
-- Egress tới IdP, cloud secrets service, metrics collector hoặc object storage **chưa có trong mẫu**; cần bổ sung chính xác theo inventory.
-- DB Pod cũng phải có ingress policy cho đúng source, nếu bị cô lập.
-- Health checks từ kubelet/node và sidecar có thể cần phân tích riêng theo dataplane.
-- Labels là metadata quản trị; bảo vệ **RBAC, admission, namespace ownership**, không cho ứng dụng tùy ý nhận label gateway.
+- Label `k8s-app=kube-dns` may **not match** clusters using NodeLocal DNSCache or differently labeled CoreDNS deployments.
+- Service/VIP NAT and CNI translation affect enforcement points; never assume identical `ipBlock` or selector behavior across all CNIs.
+- Egress for IdPs, cloud secret managers, telemetry collectors, and object storage **is omitted here** and must be added per dependency inventory.
+- The database Pod itself needs matching ingress policies if ingress-isolated.
+- Kubelet/node probes and sidecar traffic must be checked against the live dataplane.
+- Labels are control-plane metadata; lock down **RBAC, admission, and namespace governance** so arbitrary apps cannot claim gateway labels.
 
-### 18.3. NetworkPolicy không xóa daemon
+### 18.3. NetworkPolicy Does Not Remove Daemons
 
-Nếu `sshd` vẫn chạy nhưng inbound đã bị NetworkPolicy chặn, nguy cơ bên ngoài giảm nhưng **daemon thừa và package có CVE vẫn tồn tại**. Một Pod khác cùng network namespace, đường hostNetwork hoặc cấu hình CNI đặc biệt có thể thay reachability. Đích cuối của remediation vẫn là **loại bỏ tiến trình và thành phần không cần**, đồng thời giữ network controls để phòng vệ sâu.
+If `sshd` still runs behind a blocking NetworkPolicy, external exposure drops yet **the unnecessary daemon and its CVEs stay present**. Shared-namespace Pods, `hostNetwork`, or special CNI paths can alter reachability. Full remediation requires **removing unneeded software and processes** while keeping network policies as defense in depth.
 
-## 19. Sidecar, init container và service mesh: kiểm kê toàn bộ Pod
+## 19. Sidecars, Init Containers, and Service Meshes: Inventory the Full Pod
 
-Một Pod có thể chứa:
+A Pod can run multiple containers:
 
 ```text
 Pod order-api
-  ├─ init container (chuẩn bị cấu hình rồi kết thúc)
+  ├─ init container (prepares config then exits)
   ├─ app container (java -jar ...)
   ├─ service mesh proxy sidecar
-  └─ telemetry/secret agent sidecar (nếu kiến trúc yêu cầu)
+  └─ telemetry/secret agent sidecar (if architecture requires)
 ```
 
-Với Pod networking thông thường, các containers **chia sẻ network namespace**. Vì vậy:
+Under standard Pod networking, containers **share one network namespace**. Therefore:
 
-- Sidecar có thể bind một **local admin port** có thể truy cập từ app container qua loopback.
-- App container có thể thấy port nhưng không thấy PID sidecar do PID namespaces khác.
-- Một container chạy độc hại trong cùng Pod có thể gọi local admin endpoint nếu endpoint không có xác thực/quyền thích hợp.
-- Các ports của sidecar có thể thay đổi sau nâng cấp mesh/agent, cần owner và phiên bản baseline.
-- Init container thường kết thúc trước khi app chạy, nhưng nó có thể **ghi files/volumes**, cài cấu hình hoặc tác động startup behavior; không bỏ qua khi đánh giá supply chain.
+- A sidecar may bind a **local admin port** reachable from the app container over loopback.
+- The app container may reach that port while unable to see the sidecar's PID when PID namespaces stay separate.
+- A compromised container inside the Pod can hit unauthenticated local admin ports.
+- Sidecar ports evolve across mesh/agent upgrades, requiring versioned baselines and owners.
+- Init containers exit before the app starts, yet can **write shared volumes**, mutate configs, or alter startup; include them in supply-chain reviews.
 
-### 19.1. Cổng mesh nội bộ có phải bất thường?
+### 19.1. Are Internal Mesh Ports Anomalous?
 
-Không nhất thiết. Mesh proxy có thể cần inbound/outbound interception listeners, health/admin/metrics ports. Nên lập contract theo **loại proxy và phiên bản**:
+Not automatically. Mesh proxies open interception listeners, health, admin, and metrics sockets. Maintain contracts per **proxy type and version**:
 
-| Loại listener | Có thể hợp lệ khi | Điều kiện kiểm soát |
+| Listener Type | Valid When | Control Conditions |
 |---|---|---|
-| Traffic interception | sidecar/gateway được platform inject | không public ngoài phạm vi, CNI/iptables/eBPF rules đúng |
-| Local admin interface | control plane/agent cần | bind và auth theo sản phẩm, không tin mọi process trong Pod |
-| Metrics listener | monitoring collector có quyền | restricted sources, redaction, không lộ secrets |
-| Certificate/SDS interface | cung cấp workload credentials | bảo vệ Unix socket/permissions và identity |
-| Unexpected debug listener | không có approved owner | điều tra, disable/remove nếu không cần |
+| Traffic interception | Sidecar/gateway injected by platform | Not externally exposed; verified CNI/iptables/eBPF redirects |
+| Local admin interface | Required by control plane/agent | Strict bind and auth per product; do not implicitly trust all Pod processes |
+| Metrics listener | Authorized monitoring collector | Restricted sources, redaction, zero secrets exposed |
+| Certificate / SDS interface | Delivers workload identities | Harden Unix socket permissions and identity checks |
+| Unexpected debug listener | No approved owner | Investigate and disable/remove if unnecessary |
 
-### 19.2. Sidecar injection và policy drift
+### 19.2. Sidecar Injection and Policy Drift
 
-Nếu webhook/admission controller tự inject sidecar vào Pod, build image của app **không thấy** sidecar đó. Kiểm kê cả:
+When mutating webhooks inject sidecars automatically, app image scans **never see** those sidecars. Inventory:
 
-1. Deployment/PodSpec **sau khi admission mutation**.
-2. Versions/digests của sidecar images.
-3. Runtime process/socket inventory ở **cùng Pod UID**.
-4. CNI/mesh network redirection rules.
-5. Credentials/volumes/host networking mà sidecar có thể truy cập.
+1. Final `PodSpec` **post-admission mutation**.
+2. Digests and versions of injected sidecar images.
+3. Runtime process/socket telemetry mapped to the **same Pod UID**.
+4. CNI/mesh interception/redirection rules.
+5. Credentials, volumes, and host capabilities held by sidecars.
 
-**Không khuyến nghị tắt mesh/sidecar tùy tiện** để giảm số process. Nếu mesh là điểm thực thi mTLS, tắt sidecar có thể khiến đường traffic mất bảo vệ hoặc ngừng hoạt động.
+**Never disable mesh sidecars haphazardly** just to cut process counts; if mTLS enforces peer authentication, dropping sidecars removes transport protection or breaks traffic.
 
-## 20. Egress: container không cần listener vẫn có thể gọi Internet
+## 20. Egress: A Container With Zero Listeners Can Still Reach the Internet
 
-Một background worker chỉ có outbound connections không đương nhiên an toàn. Nó có thể:
+A background worker opening zero listening ports is not automatically harmless. It can:
 
-- Kết nối DB/queue đúng contract.
-- Gọi DNS/IdP/secrets manager để hoạt động.
-- Gửi logs và metrics tới collector.
-- Hoặc, nếu bị xâm nhập, kết nối tới **đích ngoài chính sách**.
+- Connect to approved DBs/queues per contract.
+- Call DNS, IdPs, or secret managers.
+- Export logs and metrics.
+- Or, if compromised, connect to **unauthorized external infrastructure**.
 
-### 20.1. Egress policy theo dependency
+### 20.1. Dependency-Driven Egress Policy
 
 ```mermaid
 flowchart LR
@@ -792,94 +792,94 @@ flowchart LR
     APP -. "DENY according to policy" .-> OUT
 ```
 
-Không nên viết duy nhất `allow egress 443 to 0.0.0.0/0` cho mọi workload khi threat model yêu cầu hạn chế exfiltration. Nhưng cũng không thể thay bằng một rule DNS tên miền chung nếu CNI/firewall không hỗ trợ FQDN enforcement có độ tin cậy phù hợp.
+Avoid writing blanket `allow egress 443 to 0.0.0.0/0` when threat models guard against exfiltration. Equally, never rely on domain rules if your CNI/firewall lacks trustworthy FQDN enforcement.
 
-### 20.2. Limitations của egress filtering
+### 20.2. Egress Filtering Limitations
 
-- Kubernetes standard NetworkPolicy chủ yếu diễn tả **IP blocks, namespace/pod selectors và ports**, không phải một FQDN allowlist đầy đủ.
-- Cloud APIs có endpoints/addresses biến động; cần **private endpoints, resource/IAM policies và cơ chế egress gateway** nếu phù hợp.
-- DNS response có thể đổi; chỉ cho DNS resolver không có nghĩa mọi resolved destination đều hợp lệ.
-- IPv6 phải được xét độc lập nếu cluster/network hỗ trợ dual-stack.
-- NAT và mesh redirect có thể làm điểm quan sát IP nguồn/đích khác nhau.
-- HostNetwork/privileged workloads có thể cần enforcement ở node/cloud, không chỉ Pod NetworkPolicy.
+- Standard Kubernetes NetworkPolicy expresses **IP blocks, Pod/namespace selectors, and ports**, not native FQDN allowlists.
+- Cloud APIs use shifting IPs; pair **private endpoints, IAM/resource policies, and egress gateways** as appropriate.
+- DNS answers rotate; allowing DNS never restricts subsequent TCP targets by itself.
+- Govern IPv6 independently on dual-stack networks.
+- NAT and mesh redirection alter source/destination IPs across observation points.
+- `hostNetwork` and privileged workloads need node/cloud enforcement beyond Pod NetworkPolicy.
 
-### 20.3. Egress không thay app authorization
+### 20.3. Egress Does Not Replace App Authorization
 
-Nếu API được phép gọi object-storage provider, việc đó không đồng nghĩa được phép ghi **mọi bucket/account**. Cần kết hợp **cloud IAM/service identity, resource policy, encryption/DLP, request logging và egress controls**.
+Allowing network reachability to cloud object storage never limits which **buckets or accounts** an app accesses. Enforce **cloud IAM/workload identity, resource policies, encryption/DLP, request auditing, and egress filters** together.
 
-## 21. Image scanning và runtime behavior: hai vòng bảo vệ liên tiếp
+## 21. Image Scanning and Runtime Behavior: Two Consecutive Rings of Defense
 
-Một quy trình thực tế:
+An integrated operational pipeline:
 
 ```mermaid
 flowchart TD
     SRC["Source + dependencies"] --> BUILD["Hermetic/controlled build"]
     BUILD --> SBOM["SBOM + CVE + secret + config scanning"]
     SBOM --> POL{"Image policy approved?"}
-    POL -->|Không| REJ["Reject / fix build"]
-    POL -->|Có| SIGN["Sign + attest digest"]
+    POL -->|No| REJ["Reject / fix build"]
+    POL -->|Yes| SIGN["Sign + attest digest"]
     SIGN --> ADM["Admission verifies image + Pod config"]
     ADM --> RUN["Run container in controlled network"]
     RUN --> OBS["Observe processes, listeners, outbound flows"]
     OBS --> MATCH{"Matches approved runtime contract?"}
-    MATCH -->|Không| TRIAGE["Alert, classify, isolate if needed"]
-    MATCH -->|Có| BASE["Baseline + continuous monitoring"]
+    MATCH -->|No| TRIAGE["Alert, classify, isolate if needed"]
+    MATCH -->|Yes| BASE["Baseline + continuous monitoring"]
 ```
 
-**Đây là pipeline mục tiêu, không phải một sản phẩm duy nhất làm hết.** Những dự án nhỏ có thể bắt đầu từ SBOM + image policy + Kubernetes securityContext + runtime alerts tối thiểu, rồi tăng độ chi tiết theo mức rủi ro và năng lực đội vận hành.
+**This illustrates a target pipeline, not a single tool.** Smaller teams can start with SBOM + basic image policies + Kubernetes `securityContext` + essential runtime alerts, maturing scope over time.
 
-### 21.1. Kiểm soát tại build time
+### 21.1. Build-Time Controls
 
-- Kiểm tra base image có owner, version/digest và lịch vá.
-- Kiểm tra Dockerfile cài daemon/network tools không cần.
-- Kiểm tra `ENTRYPOINT/CMD` và startup scripts; tìm flag bật debug.
-- Scan dependencies, SBOM và secrets.
-- Review image history, multi-arch variants và layers.
-- Chạy test trên **image được phát hành**, không chỉ source tree.
-- Ghi provenance và ký đúng digest.
+- Enforce owned, versioned/digest-pinned base images with active patch cadences.
+- Lint Dockerfiles for unnecessary daemons and network utilities.
+- Audit `ENTRYPOINT`/`CMD` and startup scripts for debug flags.
+- Scan dependencies, SBOMs, and embedded secrets.
+- Inspect image layer history and multi-arch manifests.
+- Run automated tests against the **built release image**, not solely source code.
+- Record provenance and cryptographically sign exact digests.
 
-### 21.2. Kiểm soát tại deploy time
+### 21.2. Deploy-Time Controls
 
-- Chỉ chấp nhận registry/digests/signatures được duyệt.
-- Từ chối hoặc kiểm tra ngoại lệ với **privileged, hostNetwork, hostPID, excessive capabilities, root user, hostPath/socket mounts**.
-- Giới hạn namespace, service account và imagePullSecrets.
-- Áp NetworkPolicy/firewall và cấu hình TLS.
-- Kiểm tra môi trường `JAVA_TOOL_OPTIONS`/`JAVA_OPTS` không bật JDWP/JMX ngoài contract.
+- Admit only approved registries, digests, and valid signatures.
+- Reject or strictly gate **`privileged`, `hostNetwork`, `hostPID`, excess capabilities, root UIDs, and hostPath/socket mounts**.
+- Constrain namespaces, ServiceAccounts, and `imagePullSecrets`.
+- Enforce NetworkPolicies, cloud firewalls, and TLS settings.
+- Audit `JAVA_TOOL_OPTIONS`/`JAVA_OPTS` so JDWP/JMX cannot sneak in outside contracts.
 
-### 21.3. Kiểm soát tại runtime
+### 21.3. Runtime Controls
 
-- Quan sát process starts/exec và **socket bind/listen**.
-- Quan sát outbound connects, DNS destinations và unusual traffic patterns.
-- Cảnh báo listener mới sau deploy hoặc không thuộc baseline.
-- Tương quan container ID, image digest, Pod UID, namespace, node và workload owner.
-- Phân biệt **release thay đổi có phê duyệt** với sự kiện xuất hiện bất thường.
-- Khi nghi compromise, bảo toàn log/bằng chứng và theo incident response playbook.
+- Monitor process `exec` and **socket `bind`/`listen`** events.
+- Monitor outbound `connect`s, DNS destinations, and anomalous patterns.
+- Alert on unexpected listeners appearing post-deploy or outside baseline.
+- Correlate container ID, image digest, Pod UID, namespace, node, and owner.
+- Separate **approved release rollouts** from anomalous runtime shifts.
+- On suspected compromise, preserve logs/evidence and execute incident playbooks.
 
-## 22. Runtime detection: nhìn hành vi thay vì chỉ xem `ps` một lần
+## 22. Runtime Detection: Watching Behavior Over One-Off `ps` Snapshots
 
-Một snapshot `ps` hoặc `ss` có thể bỏ lỡ tiến trình chạy ngắn, socket được mở rồi đóng, hoặc chỉ xuất hiện sau khi một feature được gọi. Runtime sensors có thể quan sát các sự kiện **process exec, socket bind, TCP connect, DNS, filesystem hoặc capabilities** theo cơ chế được platform hỗ trợ.
+Point-in-time `ps` or `ss` snapshots miss short-lived processes, transient sockets, or listeners triggered only by specific features. Runtime sensors observe kernel-level **`exec`, socket `bind`, TCP `connect`, DNS, filesystem, and capability events** where platform-supported.
 
-### 22.1. Những loại tín hiệu hữu ích
+### 22.1. Valuable Detection Signals
 
-| Tín hiệu | Ví dụ điều kiện đáng chú ý | Đánh giá đúng |
+| Signal | Example Trigger | Proper Assessment |
 |---|---|---|
-| Unexpected process exec | một network daemon ngoài process allowlist | có thể là agent hợp lệ hoặc dấu hiệu compromise; xem parent/image digest |
-| New listening port | cổng debug không thuộc release contract | xác minh namespace, bind address và reachability |
-| Repeated outbound connects | nhiều đích mới ngoài dependency map | đối chiếu rollout, SDK updates, DNS và policy |
-| Raw sockets / elevated capability use | process yêu cầu networking capabilities bất thường | cần kiểm tra workload role; một số agent mạng hợp lệ |
-| Shell spawn in minimal app | shell mới trong runtime image ứng dụng | kiểm tra debug/incident session có quyền hay không |
-| Modified startup/config files | listener xuất hiện sau thay đổi volume/env | đối chiếu changes và audit trail |
-| New sidecar/container | Pod mutation không được phê duyệt | xem admission, deploy/mesh version |
+| Unexpected process `exec` | Network daemon outside process allowlist | Could be valid agent or compromise; check parent and image digest |
+| New listening port | Debug socket outside release contract | Verify namespace, bind address, and reachability |
+| Repeated outbound connects | Unlisted destinations outside dependency graph | Correlate rollouts, SDK updates, DNS, and egress policy |
+| Raw sockets / elevated capabilities | Process invokes unusual networking capabilities | Check workload role; legitimate for some network agents |
+| Shell spawned in minimal app | Interactive shell in production app container | Verify authorized incident/debug session vs. intrusion |
+| Altered startup/config files | New listener following volume/env edits | Check change management and audit logs |
+| New sidecar/container | Unexpected Pod mutation | Check admission webhooks, deploy, and mesh version |
 
-### 22.2. eBPF và kernel-event telemetry
+### 22.2. eBPF and Kernel-Event Telemetry
 
-Một số hệ thống runtime detection dùng **eBPF hoặc cơ chế kernel audit khác** để theo dõi sự kiện mà không cần cài `ss`/`ps` vào application image. Công cụ dạng này có thể là cloud-native runtime sensors hoặc giải pháp như Falco/Tetragon theo khả năng sản phẩm.
+Runtime detectors frequently leverage **eBPF or kernel audit hooks** to collect behavior without bundling `ss`/`ps` inside app images (via cloud-native sensors or tools like Falco/Tetragon depending on platform).
 
-**Không tự mặc định eBPF sẽ thấy mọi thứ**: còn phụ thuộc kernel, privileges, CNI, sampling, dropped events, policy configuration, container ID mapping và khả năng của sensor. Sensors cũng cần được harden; không chạy privileged agent không rõ nguồn chỉ để tìm tiến trình thừa.
+**Never assume eBPF sees everything automatically**: visibility depends on kernel versions, privileges, CNI integration, sampling, ring-buffer drops, container ID mapping, and sensor rules. Harden sensors themselves too—never run unvetted privileged agents solely to hunt extra processes.
 
-### 22.3. Runtime baseline phải có phiên bản
+### 22.3. Version Your Runtime Baselines
 
-Không nên tạo alert “có bao nhiêu PID khác 1” hoặc “mọi outbound 443 đều đáng ngờ”. Baseline cần gắn:
+Avoid naive alerts like "PID != 1" or "every outbound 443." Bind baselines to:
 
 ```text
 service + environment + image digest + deployment revision
@@ -888,27 +888,27 @@ service + environment + image digest + deployment revision
   + exception/version + owner
 ```
 
-Khi release mới thay đổi hợp lệ, cập nhật contract và kiểm thử; không tắt alert hoàn toàn chỉ vì một lần phát sinh false positive.
+When legitimate releases evolve, update contracts and tests rather than muting alerts permanently over one false positive.
 
-## 23. Kiểm soát bằng admission, policy-as-code và cấu hình cluster
+## 23. Governance via Admission, Policy-as-Code, and Cluster Config
 
-**Admission policies** hữu ích để chặn những triển khai có đặc tính làm tăng khả năng chạy tiến trình mạng không cần:
+**Admission policies** block deployments exhibiting traits linked to rogue network processes:
 
-- Image đến từ registry không được duyệt hoặc không có digest/signature hợp lệ theo policy.
-- `privileged: true`, `hostNetwork: true` hoặc `hostPID: true` không có exception.
-- `runAsUser: 0` hoặc không xác định non-root policy.
-- Added capabilities ngoài allowlist.
-- Host-mounted Docker socket và những hostPath nguy hiểm.
-- Container dùng command/args không khớp approved runtime configuration.
-- Namespace Production thiếu network policy/identity constraints được yêu cầu.
+- Images from unapproved registries or lacking valid digests/signatures.
+- `privileged: true`, `hostNetwork: true`, or `hostPID: true` without explicit exemptions.
+- `runAsUser: 0` or missing non-root controls.
+- Capabilities beyond a narrow allowlist.
+- Host-mounted Docker sockets or hazardous `hostPath` mounts.
+- Container `command`/`args` diverging from approved runtime config.
+- Production namespaces missing baseline NetworkPolicies or workload identity rules.
 
-### 23.1. Admission không tự biết mã trong image làm gì
+### 23.1. Admission Cannot Inspect Code Compiled Inside Images
 
-Một policy chỉ nhìn PodSpec **không thấy tất cả** daemon/package bên trong image hoặc JVM flags được xây vào file cấu hình. Cần **image metadata/SBOM attestation và runtime behavioral checks**.
+A PodSpec policy **cannot see** embedded packages inside layers or JVM flags baked inside config files. Combine admission with **SBOM/image attestations and runtime behavioral verification**.
 
-### 23.2. Policy-as-code theo release
+### 23.2. Release Policy-as-Code
 
-Một ví dụ rule bằng ngôn ngữ khái niệm:
+Conceptual rule example:
 
 ```text
 IF environment == production
@@ -922,216 +922,216 @@ IF environment == production
 END
 ```
 
-Đoạn này **không phải cú pháp OPA/Gatekeeper/Kyverno thực thi**. Triển khai cần viết rule đúng engine, đặt chế độ audit/enforce, kiểm tra failurePolicy và làm canary để tránh chặn rollout khi admission webhook lỗi.
+This snippet is **not runnable OPA/Gatekeeper/Kyverno syntax**. Real implementations must use engine-specific policies, start in audit mode, configure safe `failurePolicy` settings, and canary test so webhook faults do not halt all cluster rollouts.
 
-### 23.3. Phòng ngừa bypass admission
+### 23.3. Preventing Admission Bypasses
 
-Kiểm soát quyền:
+Audit control-plane authority:
 
-- Ai được sửa admission config, mutating webhook, validation rules?
-- Ai được tạo workload ở namespace khác không có policy?
-- Ai được tạo Pod trực tiếp bỏ qua Deployment pipeline?
-- Ai được dùng exception/`hostNetwork`/privileged hoặc tạo ephemeral debug container?
-- Ai được đổi service account, labels hoặc image reference?
+- Who can edit admission configs, mutating webhooks, and validation policies?
+- Who can deploy into un-governed namespaces?
+- Who can launch raw Pods bypassing CI/CD deployment pipelines?
+- Who can grant `hostNetwork`/`privileged` exemptions or spin up ephemeral debug containers?
+- Who can change ServiceAccounts, Pod labels, or image references?
 
-Một pipeline chặt nhưng operator có quyền trực tiếp sửa cluster không có audit/approval vẫn có thể bị bypass ở control plane.
+Even a strict CI pipeline can be bypassed if operators wield un-audited direct cluster-edit rights.
 
-## 24. Network namespaces, host firewall và hai đường bypass thường gặp
+## 24. Network Namespaces, Host Firewalls, and Common Bypass Paths
 
-### 24.1. `hostNetwork` và `hostPort`
+### 24.1. `hostNetwork` and `hostPort`
 
-Pod dùng `hostNetwork: true` hoặc container có host port mapping có thể làm socket từ application trở nên reachable theo đường **node network** thay vì đường Pod IP dự kiến. Standard Kubernetes NetworkPolicy **không bảo đảm hành vi giống nhau** cho host-networked workloads giữa các CNI.
+Pods configured with `hostNetwork: true` or `hostPort` mappings can expose app sockets straight via **node networking**, bypassing expected Pod IP paths. Standard Kubernetes NetworkPolicy **does not guarantee identical enforcement** for host-networked traffic across CNIs.
 
-Nếu workload thực sự cần host networking như một node agent/network appliance:
+Whenever a workload genuinely requires host networking (e.g., node agents or network appliances):
 
-1. Document owner và tại sao Pod network không đủ.
-2. Bind addresses/ports theo principle of least exposure.
-3. Áp **host firewall/cloud SG/NSG** và identity checks.
-4. Giảm capabilities/host mounts theo khả năng.
-5. Theo dõi socket/listener và runtime behavior bằng node-aware telemetry.
+1. Document the owner and why Pod networking cannot suffice.
+2. Bind addresses/ports with least exposure.
+3. Enforce **host firewalls / cloud SG/NSGs** and peer authentication.
+4. Minimize Linux capabilities and host mounts.
+5. Monitor sockets/listeners and runtime behavior via node-aware telemetry.
 
-### 24.2. Docker socket và runtime API
+### 24.2. Docker Socket and Runtime APIs
 
-Mount `/var/run/docker.sock` hoặc container runtime socket vào app container có thể cung cấp quyền quản lý containers/host ở mức rất cao tùy runtime configuration. Đây là **nguy cơ control-plane escalation**, không chỉ một “port lạ”.
+Mounting `/var/run/docker.sock` or containerd runtime sockets into app containers can grant broad host/container control depending on runtime settings. Treat this as **control-plane escalation**, far beyond "an extra port."
 
-Không gắn runtime socket để hỗ trợ health check hoặc đọc danh sách process; dùng telemetry collector/daemon có RBAC/privileges phù hợp và API có kiểm soát.
+Never mount runtime sockets for health checks or process listing; rely on RBAC-governed platform telemetry agents and authenticated APIs.
 
-### 24.3. Các đường khác
+### 24.3. Additional Exposure Vectors
 
-- NodePort/LoadBalancer Service được tạo thêm ngoài review.
-- Ingress/Gateway route trỏ vào debug service.
-- Host-level reverse proxy forwarding tới Pod loopback/sidecar ports.
-- Pod chạy trong network namespace của một thành phần đặc biệt.
-- Cloud firewall chỉ kiểm IPv4 trong khi IPv6 policy rộng.
-- Service mesh bypass, direct Pod IP hoặc đường không qua ingress khi NetworkPolicy thiếu.
+- Ad-hoc NodePort/LoadBalancer Services bypassing architecture review.
+- Ingress/Gateway routes inadvertently targeting debug services.
+- Host-level reverse proxies forwarding to Pod loopback/sidecars.
+- Pods sharing special components' network namespaces.
+- Cloud firewalls filtering IPv4 while leaving IPv6 rules open.
+- Mesh bypasses, direct Pod IP calls, or missing NetworkPolicies skipping ingress.
 
-**Đừng coi `EXPOSE` là điểm kiểm soát duy nhất**: thực tế cần lập đồ thị request path từ client tới listener, kể cả đường ngoài ý muốn.
+**Never treat `EXPOSE` as a real boundary:** trace full request graphs from every caller to every listener, including accidental routes.
 
-## 25. Chuỗi cung ứng và các layers: “xóa file” không luôn xóa dấu vết
+## 25. Supply Chain and Layers: "Deleting a File" Does Not Always Erase It
 
-Docker/OCI layers thường là bất biến theo content address. Nếu một Dockerfile ở layer sớm đã thêm package, secret hoặc binary, rồi layer sau chạy `rm -rf`, file đó có thể **không xuất hiện trong final merged filesystem** nhưng bytes từ layer cũ vẫn có thể nằm trong image layers được phân phối.
+Docker/OCI layers are immutable content-addressed archives. If an earlier Dockerfile `RUN` downloads a package, secret, or tool and a later `RUN rm -rf` removes it, the file disappears from the **merged runtime filesystem** yet its bytes remain embedded inside distributed **image layers**.
 
-### 25.1. Anti-pattern
+### 25.1. Anti-Pattern
 
 ```dockerfile
-# KHÔNG dùng ví dụ này để lưu secret hoặc tool nhạy cảm.
+# DO NOT use this pattern to store secrets or sensitive tools.
 FROM some-approved-base
 RUN download-and-install-debug-tools
 RUN rm -rf /opt/debug-tools
 ```
 
-Lệnh `download-and-install-debug-tools` chỉ là **ký hiệu minh họa**, không phải command thực. Vấn đề là **lịch sử layers** có thể giữ bytes của tool đã xóa.
+`download-and-install-debug-tools` is a **symbolic placeholder**, not a real command. The underlying trap is that **layer history** retains deleted artifacts.
 
-### 25.2. Thiết kế phù hợp hơn
+### 25.2. Stronger Design
 
-- Dùng **multi-stage** và chỉ copy cần thiết sang final image.
-- Khi cần cài/gỡ build dependencies trong một stage dùng shell, hiểu layer mechanics và kiểm tra final artifact.
-- Không đưa **secret build tokens** vào Dockerfile `ARG`/`ENV` hoặc layer; dùng build secret mechanisms và kiểm chứng không rò rỉ.
-- Scan image **theo digest final** cả filesystem và layers/history nếu scanner hỗ trợ.
-- Ghi software provenance và rebuild sạch khi phát hiện thành phần thừa.
+- Use **multi-stage builds** copying strictly required artifacts into the final image.
+- When installing/removing temporary build deps in one `RUN`, understand layer boundaries and verify the final artifact.
+- Never place **build secrets/tokens** into `ARG`/`ENV` or layers; use ephemeral build secret mounts and scan for leaks.
+- Scan the **final digest** across both merged rootfs and historical layers where supported.
+- Record provenance and perform clean rebuilds whenever unwanted components surface.
 
-**“Binary không còn trong rootfs đang chạy”** khác với **“binary chưa từng có trong artifact layers/registry”**. Tùy loại rủi ro, cả hai đều cần xem.
+**"Binary absent from live rootfs"** is not equivalent to **"binary absent from shipped registry layers."** Verify both per risk model.
 
-## 26. Phân biệt CVE finding và listener thực sự nguy hiểm
+## 26. Distinguishing CVE Noise from Truly Hazardous Listeners
 
-Một image scanner có thể báo CVE trong network package; runtime detector có thể báo một listener mới. Cả hai tín hiệu cần **triage**.
+Scanners flag CVEs in network libraries; runtime detectors flag new listeners. Both demand **structured triage**.
 
-### 26.1. Quy trình ưu tiên rủi ro
+### 26.1. Risk Prioritization Checklist
 
-| Câu hỏi | Ý nghĩa |
+| Question | Significance |
 |---|---|
-| Component có thực sự nằm trong artifact được triển khai? | kiểm chứng SBOM/image digest, tránh nhầm image chưa chạy |
-| Binary/library có được gọi hoặc load không? | giảm nhiễu nhưng **không phủ định mọi đường khai thác** |
-| Có listener trên interface nào và port nào? | ảnh hưởng khả năng tiếp cận |
-| Có nguồn mạng nào đi được tới listener? | xem firewall, Service/Ingress, network policies và host paths |
-| Có authentication/TLS và quyền gì? | ước lượng hậu quả |
-| Workload chạy với quyền gì? | root/privileged/capabilities/secret mounts |
-| Có data access hoặc network egress nào? | lateral movement/exfiltration |
-| Có fix/rebuild an toàn và owner không? | chuyển từ phát hiện sang hành động |
+| Is the component actually inside the deployed digest? | Verify via SBOM/digest; avoid stale image false alarms |
+| Is the binary/library invoked or loaded? | Filters noise, though **never disproves every exploit path** |
+| Which interface and port host the listener? | Determines local vs. remote reachability |
+| Which network sources can reach it? | Check firewalls, Service/Ingress, NetworkPolicies, host paths |
+| What authentication/TLS and permissions apply? | Assesses exploitation impact |
+| Under what privileges does the workload run? | Root, `privileged`, capabilities, mounted secrets |
+| Which data or egress paths exist? | Evaluates lateral movement and exfiltration risk |
+| Is there an owner and safe rebuild/patch path? | Turns triage into remediation |
 
-### 26.2. Đừng loại bỏ mọi công cụ chẩn đoán một cách cực đoan
+### 26.2. Avoid Over-Correcting Diagnostic Access
 
-Việc bỏ shell trong runtime có thể phù hợp với stateless API, nhưng một networking appliance hoặc hỗ trợ sản phẩm chuyên dụng có thể cần công cụ quan sát đã được kiểm soát. Đánh giá **functional necessity + exploitability + access controls**, và nếu cần ngoại lệ thì giới hạn thời hạn/quyền.
+Stripping shells works nicely for stateless APIs, while specialized network appliances or vendor troubleshooting flows may legitimately require controlled inspection utilities. Weigh **operational need + exploitability + access guardrails**, gating exceptions with strict scopes and expirations.
 
-### 26.3. VEX và exploitability context
+### 26.3. VEX and Exploitability Context
 
-Thông tin **Vulnerability Exploitability eXchange (VEX)** có thể hỗ trợ giải thích một CVE **không áp dụng** theo ngữ cảnh hoặc thành phần không bị ảnh hưởng. Nhưng đó không phải lý do bỏ qua **process/sockets không nằm trong contract**: CVE applicability và runtime exposure là hai lớp kiểm tra khác nhau.
+**Vulnerability Exploitability eXchange (VEX)** documents when a CVE is **not applicable** in a specific build/context. However, VEX never excuses **out-of-contract processes or sockets**: CVE status and unapproved runtime network exposure are separate checks.
 
-## 27. Ví dụ điều tra ít xâm nhập trên Kubernetes
+## 27. Low-Impact Kubernetes Investigation Workflow
 
-Khi được cấp quyền và trong đúng context, có thể bắt đầu bằng:
+With valid authorization and cluster context, start read-only:
 
 ```bash
-# Xem containers, images, labels, security contexts từ PodSpec.
+# Inspect containers, images, labels, and securityContext in PodSpec.
 kubectl get pod order-api-0 -n production -o yaml
 
-# Xem trạng thái/Events được Kubernetes ghi.
+# View status and recorded Kubernetes Events.
 kubectl describe pod order-api-0 -n production
 
-# Xem các NetworkPolicy trong namespace.
+# Inspect NetworkPolicies in the namespace.
 kubectl get networkpolicy -n production
 
-# Xem Services liên quan; tránh kết luận chỉ từ containerPort.
+# Inspect Services; never infer exposure solely from containerPort.
 kubectl get service -n production
 
-# Xem log của container ứng dụng nếu được phép.
+# Read authorized application logs.
 kubectl logs order-api-0 -n production -c api --tail=200
 ```
 
-**Chú ý:**
+**Notes:**
 
-- `order-api-0` là tên giả định. Deployment thường tạo tên Pod khác StatefulSet; lấy đúng tên từ inventory đã được phép.
-- `kubectl get pod -o yaml` có thể chứa metadata/env references, annotations và thông tin nội bộ; không xuất dữ liệu nhạy cảm vào kênh không được phân quyền.
-- `kubectl logs` có thể chứa token nếu ứng dụng log sai; bật redaction và hạn chế retention.
-- Không phải tất cả runtime processes/listening sockets đều hiện trong PodSpec hoặc event logs.
-- `kubectl get networkpolicy` chỉ cho thấy cấu hình API; phải xác minh **CNI enforcement** bằng tests.
+- `order-api-0` is illustrative; Deployments generate Pod names differently than StatefulSets—pull real names from authorized inventory.
+- `kubectl get pod -o yaml` can reveal env references, annotations, and internal metadata; keep outputs inside authorized channels.
+- `kubectl logs` can leak tokens if apps log carelessly; enforce redaction and retention.
+- Runtime-spawned processes and sockets do not all appear in PodSpecs or Events.
+- `kubectl get networkpolicy` reflects declared API state only; verify **live CNI enforcement** via tests.
 
-### 27.1. Khi image không có shell
+### 27.1. When the Image Has No Shell
 
-Không nhất thiết nên sửa image và deploy lại chỉ để cài `ss`/`ps`. Các lựa chọn phù hợp hơn:
+Do not rebuild production images solely to install `ss` or `ps`. Prefer:
 
-1. Dùng **runtime agent/eBPF/network telemetry** đã phê duyệt.
-2. Dùng **ephemeral debug container** trong môi trường và quyền cho phép, kiểm soát image và audit.
-3. Dùng **node/network namespace inspection** theo incident-response procedure, không cho ứng dụng tùy ý chiếm quyền host.
-4. Phân tích **container logs, deployment manifest, packet/flow metadata và process events**.
+1. Approved **runtime/eBPF/network telemetry agents**.
+2. Authorized **ephemeral debug containers** under RBAC, image controls, and auditing.
+3. **Node/network namespace inspection** following IR procedures, without granting apps host privileges.
+4. Correlating **container logs, deployment manifests, flow records, and process events**.
 
-Ephemeral container debugging vẫn là **hành động thay đổi runtime/Pod**; nó cần authorization và có thể làm nhiễu bằng chứng điều tra. Không tự coi nó read-only.
+Note that launching an ephemeral debug container **modifies runtime/Pod state**; authorize it formally and account for forensic impact rather than assuming it is purely read-only.
 
-### 27.2. Kiểm tra runtime từ host có rủi ro riêng
+### 27.2. Node-Level Inspection Carries Its Own Risk
 
-Quan sát `/proc`, network namespaces hoặc eBPF ở node có thể yêu cầu quyền cao. Chỉ sử dụng agent/tooling có owner và logging rõ. **Không chạy `nsenter` hoặc thay iptables trên production node** chỉ để trả lời một câu hỏi kiểm kê thông thường.
+Inspecting `/proc`, network namespaces, or eBPF on worker nodes requires elevated rights. Restrict to owned, audited agents. **Never run `nsenter` or edit `iptables` on production nodes** casually just to answer routine inventory questions.
 
-## 28. Thiết kế negative tests và thử nghiệm reachability an toàn
+## 28. Designing Negative Tests and Safe Reachability Checks
 
-Một bài kiểm thử tốt không chỉ cho thấy **API TCP/8080 trả HTTP 200**, mà còn xác minh **các ports không được duyệt không thể truy cập** theo network policy, và không có process lạ ở runtime.
+Thorough testing proves not only that **TCP/8080 returns HTTP 200**, but also that **unapproved ports are unreachable** under NetworkPolicy and zero unauthorized processes appear at runtime.
 
-### 28.1. Phân biệt ba kiểu test
+### 28.1. Three Complementary Test Types
 
-1. **Image test:** scan SBOM/layers/entrypoint/config để tìm thành phần bị cấm.
-2. **Runtime test:** trong staging, ghi lại process tree và listening sockets sau startup, khi có traffic và sau vài hoạt động nghiệp vụ.
-3. **Reachability test:** từ một nguồn được phép và một nguồn **không được phép** thử kết nối đến ports theo contract, kiểm tra firewall/policy verdict.
+1. **Image checks:** scan SBOMs, layers, entrypoints, and configs for prohibited software.
+2. **Runtime checks:** in staging, capture process trees and listening sockets at startup, under traffic, and across normal workflows.
+3. **Reachability checks:** from both authorized and **unauthorized** callers, probe contract and non-contract ports to verify real firewall/policy verdicts.
 
-### 28.2. Snapshot và quan sát theo thời gian
+### 28.2. Point-in-Time Snapshots vs. Lifecycle Observation
 
-Một tiến trình debug chỉ khởi động khi feature flag được bật hoặc khi nhận admin command. Vì vậy cần test:
+Debug listeners may activate only when feature flags flip or admin commands arrive. Observe across:
 
-- Start container/Pod.
-- Sau readiness.
-- Trong luồng nghiệp vụ tiêu biểu (GET/POST/queue processing).
-- Khi reload certificate/config hoặc rolling deployment.
-- Khi bật feature đã được phê duyệt.
-- Khi ứng dụng phục hồi từ lỗi/đổi network path.
+- Initial container/Pod startup.
+- Post-readiness.
+- Active business traffic (GET/POST/queue work).
+- Config/certificate reloads and rolling updates.
+- Approved feature-flag toggles.
+- Error recovery and network failovers.
 
-Các thử nghiệm phải **không gửi tải hoặc payload gây hại** vào hệ thống bên ngoài. Chạy trên staging hoặc workload được phép với dữ liệu giả.
+Tests must **never inject harmful load or attack payloads** into external infrastructure. Execute in staging or authorized lab workloads with synthetic data.
 
-### 28.3. Vì sao “connection refused” chưa đủ?
+### 28.3. Why "Connection Refused" Alone Is Ambiguous
 
-Một test tới TCP/5005 thất bại có thể do:
+A failed probe to TCP/5005 could stem from:
 
-- Không có process listen.
-- Process bind loopback trong namespace khác.
-- Host/Pod firewall chặn.
-- DNS hoặc route sai.
-- NetworkPolicy chưa có hiệu lực nhưng service chưa khởi chạy.
+- No process listening at all.
+- Process bound only to loopback in a different namespace.
+- Host or Pod firewall rejection.
+- Broken DNS or routing.
+- Unready service despite unenforced NetworkPolicy.
 
-**Phải đối chiếu runtime listener + effective network policy + nguồn test** để nói rõ kiểm soát nào đã hoạt động.
+**Correlate runtime socket state + live NetworkPolicy enforcement + test caller identity** to verify which control actually blocked the path.
 
-## 29. Ma trận kiểm thử chấp nhận
+## 29. Acceptance Test Matrix
 
-| Test case | Kỳ vọng | Bằng chứng |
+| Test Case | Expected Result | Evidence |
 |---|---|---|
-| Image được phép theo digest | có owner và provenance | admission/build attestation |
-| Image chứa package SSH server không cần | bị reject hoặc có remediation/exception | SBOM + package file inventory |
-| Dockerfile có service startup phụ | được review và chỉ cho nếu hợp lệ | Dockerfile/entrypoint audit |
-| Docker `EXPOSE` khác runtime contract | cảnh báo drift, không kết luận socket đã mở | OCI metadata + runtime test |
-| Java API có đúng listener TCP/8080 | pass nếu listener được phép | runtime socket inventory |
-| Java API bật debug listener TCP/5005 | fail nếu không có exception | runtime sensor + JVM config |
-| Process mới ngoài allowlist | alert/triage và xác minh owner | exec event, process ancestry |
-| Image có non-root user | runtime thực chạy đúng UID | container inspect + Pod securityContext |
-| Privileged/hostNetwork ngoài chính sách | admission reject | admission decision + PodSpec |
-| Container không gắn runtime socket | không có mount không được duyệt | PodSpec/host mount inventory |
-| Pod ingress từ gateway tới TCP/8080 | allow | CNI verdict + application test |
-| Pod khác namespace tới TCP/8080 | deny nếu không được phép | connectivity test + policy |
-| Gateway tới TCP/5005 | deny khi ngoài contract | no reachability + event |
-| API egress tới DB TCP/5432 | allow nếu cần | flow logs + DB auth |
-| API egress tới đích Internet trái phép | deny | egress policy + controlled negative test |
-| API egress DNS hợp lệ | allow theo resolver thực | DNS resolution + network evidence |
-| Unknown sidecar listener | cảnh báo và kiểm tra injection owner | PodSpec + runtime process/socket |
-| NetworkPolicy được áp nhưng CNI không thực thi | test fail → blocker triển khai | CNI + negative test |
-| Pod dùng IPv6 | chính sách đạt mức tương đương IPv4 | IPv6 socket/route/policy |
-| Read-only filesystem + writable tmp | app hoạt động, không ghi rootfs | startup/health + Pod config |
-| Secret exposed in environment/log | fail security policy | secret scanner/controlled audit |
-| Image rebuild bỏ daemon | daemon/binary không còn theo yêu cầu | SBOM/layer comparison + runtime test |
-| Rollout/rollback | không sinh listener ngoài baseline | canary runtime evidence |
-| Ephemeral debug session | chỉ được tạo theo RBAC/audit | admission/audit trail |
-| Service/Ingress thêm port ngoài contract | block/review | resource diff + network exposure test |
+| Image approved by digest | Valid owner and provenance | Admission / build attestation |
+| Image contains unneeded SSH server package | Rejected or remediated/exempted | SBOM + package inventory |
+| Dockerfile starts auxiliary services | Reviewed and allowed only with justification | Dockerfile / entrypoint audit |
+| Docker `EXPOSE` diverges from contract | Flags drift without assuming socket is open | OCI metadata + runtime snapshot |
+| Java API opens expected TCP/8080 listener | Passes when in contract | Runtime socket inventory |
+| Java API enables TCP/5005 debug listener | Fails release without approved exception | Runtime sensor + JVM flags |
+| New process outside allowlist | Alerts/triaged with owner verification | `exec` event + process ancestry |
+| Non-root image user | Container actually executes under expected UID | Container inspect + Pod `securityContext` |
+| Out-of-policy `privileged`/`hostNetwork` | Admission rejects | Admission decision + PodSpec |
+| Container omits runtime socket mounts | Zero unauthorized socket mounts | PodSpec / mount inventory |
+| Pod ingress from gateway to TCP/8080 | Permitted | CNI verdict + app test |
+| Pod in another namespace probes TCP/8080 | Denied unless explicitly allowed | Connectivity test + policy |
+| Gateway probes out-of-contract TCP/5005 | Denied | Unreachable + drop event |
+| API egress to DB TCP/5432 | Permitted when contracted | Flow logs + DB auth |
+| API egress to unauthorized Internet | Denied | Egress policy + negative test |
+| Valid API DNS egress | Permitted to actual resolver | DNS lookup + flow evidence |
+| Unknown sidecar listener | Alerted and injection owner checked | PodSpec + runtime process/socket |
+| NetworkPolicy present yet unenforced by CNI | Test fails → release blocker | CNI check + negative test |
+| Pod uses IPv6 | Parity with IPv4 controls | IPv6 sockets, routes, policies |
+| Read-only rootfs + writable `/tmp` | App runs cleanly without rootfs writes | Startup health + Pod config |
+| Secret exposed in env or logs | Fails security gate | Secret scanner / controlled audit |
+| Image rebuilt without unwanted daemon | Binary/daemon absent as required | SBOM/layer diff + runtime check |
+| Rollout / rollback | Introduces no out-of-baseline listeners | Canary runtime evidence |
+| Ephemeral debug session | Permitted strictly under RBAC/auditing | Admission / audit trail |
+| Service/Ingress adds out-of-contract port | Blocked / gated for review | Resource diff + exposure test |
 
-**Không có một test đơn lẻ đủ chứng minh an toàn**. Các testcase cần **expected + actual + policy evidence**, và nếu test bị lỗi do hệ thống lab chưa sẵn sàng thì phải phân biệt với việc security control thực thi đúng.
+**No single check proves complete safety.** Every test record requires **expected + actual + policy evidence**, distinguishing lab environment failures from working security enforcement.
 
-### 29.1. Một record kiểm thử mẫu
+### 29.1. Sample Test Record
 
 ```yaml
-# Minh họa kết quả test trong staging, không phải cấu hình triển khai.
+# Illustrative staging test record, NOT deployment config.
 test_id: CONTAINER-NET-PROC-011
 workload: order-api
 environment: authorized-staging
@@ -1150,13 +1150,13 @@ result: PENDING
 review_owner: platform-security
 ```
 
-Các cổng bị cấm trong mẫu **chỉ tương ứng contract ví dụ**, không phải chính sách universal. Một service có thể dùng 9090 hợp lệ cho metrics nội bộ nếu bảo vệ đúng.
+Prohibited ports here **match the illustrative contract only**, not a universal rule. Another service may legitimately expose 9090 for internal metrics when properly authenticated and segmented.
 
-## 30. Tình huống thực hành: Java API bị lộ listener debug
+## 30. Practical Case: Java API Exposes a Debug Listener
 
-### 30.1. Bối cảnh
+### 30.1. Context
 
-Nhóm phát triển có một Java API container triển khai trên Kubernetes:
+A team deploys a Java API container on Kubernetes:
 
 ```text
 Public HTTPS Load Balancer
@@ -1165,79 +1165,79 @@ Public HTTPS Load Balancer
   -> Database (5432)
 ```
 
-Image build từ JRE, không có SSH server. Nhưng ở môi trường staging, runtime detector ghi nhận **một Java process đang listen TCP/5005** bên cạnh TCP/8080.
+The image uses a slim JRE with no SSH server. In staging, however, a runtime detector flags **a Java process listening on TCP/5005** alongside TCP/8080.
 
-### 30.2. Điều tra hợp lý
+### 30.2. Structured Investigation
 
-Không kết luận ngay rằng “image bị cài mã độc”. Những giả thuyết cần kiểm tra:
+Do not jump straight to "the image contains malware." Test plausible hypotheses:
 
-- JVM được khởi động cùng **JDWP agent option** qua `JAVA_TOOL_OPTIONS`, `JAVA_OPTS`, command/args hoặc wrapper script.
-- Build/deployment image dùng nhầm **debug profile**.
-- Developer vô tình để một debug container/agent có cùng namespace mạng.
-- Admission webhook/sidecar injection đưa vào listener khác.
-- Socket được gán nhầm cho process vì chỉ nhìn Pod-level network namespace.
+- JVM launched with **JDWP agent options** via `JAVA_TOOL_OPTIONS`, `JAVA_OPTS`, Pod `args`, or wrapper scripts.
+- Release pipeline accidentally packaged a **debug build profile**.
+- An engineer left a debug sidecar/agent sharing the Pod's network namespace.
+- Admission/sidecar injection introduced another listener.
+- Pod-level telemetry misattributed a sibling container's socket to the Java process.
 
-### 30.3. Kiểm tra theo ranh giới
+### 30.3. Boundary-by-Boundary Checks
 
-1. **Image:** xác minh digest, Dockerfile, entrypoint, SBOM và provenance.
-2. **Deployment:** xem PodSpec sau admission, env/config references và securityContext.
-3. **Runtime:** đối chiếu process tree, socket owners, bind address, namespace, startup events.
-4. **Network:** xem NetworkPolicy, Service/Ingress, Pod IP/hostNetwork và reachability từ gateway/Pods khác.
-5. **Identity:** xem debug endpoint có thể bị dùng để truy cập memory/secret hoặc thao tác nhạy cảm không.
-6. **Logs:** correlation image version, revision, node, timestamp và changes.
+1. **Image:** check digest, Dockerfile, entrypoint, SBOM, and provenance.
+2. **Deployment:** inspect post-admission `PodSpec`, env/config references, and `securityContext`.
+3. **Runtime:** inspect process tree, socket owners, bind addresses, namespaces, and startup events.
+4. **Network:** check NetworkPolicy, Services/Ingresses, Pod IP/`hostNetwork`, and reachability from gateways and other Pods.
+5. **Identity:** evaluate whether the debug endpoint could dump memory/secrets or run code.
+6. **Logs:** correlate image digest, deployment revision, node, timestamp, and recent edits.
 
-### 30.4. Khắc phục
+### 30.4. Remediation
 
-- Loại **JDWP remote listener** khỏi production/staging configurations nếu không có nhu cầu đã phê duyệt.
-- Nếu cần debug ngắn hạn, dùng **quy trình được phép**, phạm vi network rất hẹp, authentication và thời gian kết thúc rõ.
-- Chặn port ngoài contract ở network policy/firewall, **không chỉ ẩn `EXPOSE`**.
-- Bổ sung CI config test phát hiện debug flags và runtime listener test.
-- Kiểm chứng sau redeploy bằng cả image metadata, socket snapshots và negative tests.
-- Kiểm tra logs/credential exposure nếu debug endpoint từng reachable từ nguồn không được phép.
+- Strip **JDWP remote listeners** from staging/production configs unless an approved exception applies.
+- When brief remote debugging is genuinely required, use an **authorized workflow** with tight network scoping, authentication, and strict expiration.
+- Block out-of-contract ports in NetworkPolicy/firewalls rather than **merely deleting `EXPOSE`**.
+- Add CI config checks catching debug flags plus runtime listener assertions.
+- Re-verify post-redeploy across image metadata, socket snapshots, and negative tests.
+- Audit secret exposure and access logs if the debug port was ever reachable from untrusted sources.
 
-### 30.5. Bài học
+### 30.5. Key Lesson
 
-Trong tình huống này, **image không có daemon thừa** nhưng **process Java hợp lệ tự mở network listener thừa**. Chỉ scan packages hoặc `ps` sẽ dễ bỏ sót. Phải xem **ứng dụng + configuration + runtime socket + reachability**.
+Here, **the image carried zero extra daemons**, yet **the legitimate Java process itself opened an unauthorized network listener**. Package scanning or `ps` alone would miss it—visibility requires **application config + runtime sockets + reachability checks**.
 
-## 31. Quản lý ngoại lệ cho network process cần thiết
+## 31. Managing Exceptions for Legitimate Network Processes
 
-Một số ứng dụng như **VPN agent, DNS forwarder, sidecar mesh, IDS sensor hoặc legacy management appliance** có lý do chính đáng để chạy nhiều tiến trình hoặc có raw/host network access.
+Workloads such as **VPN agents, DNS forwarders, mesh sidecars, IDS sensors, or legacy management appliances** legitimately run multiple processes or require raw/host networking.
 
-Nếu cần ngoại lệ, record nên ghi:
+Record every exception with:
 
-| Trường | Lý do |
+| Field | Rationale |
 |---|---|
-| Workload/image digest | biết đúng artifact và deployment nào |
-| Executable/process + command fingerprint | biết chính xác process được chấp nhận |
-| Listener/protocol/bind/source | giới hạn network exposure |
-| Outbound destinations | ngăn egress tùy ý |
-| Capabilities/privileges | giới hạn quyền hệ điều hành |
-| Authentication/TLS | bảo vệ dịch vụ quản trị nếu có |
-| Business justification | chứng minh chức năng thực sự cần |
-| Owner/approver | người chịu trách nhiệm |
-| Expiry/review date | tránh ngoại lệ vô thời hạn |
-| Monitoring/alerts | phát hiện drift và lạm dụng |
-| Removal/replacement plan | giảm nợ kỹ thuật và rủi ro |
+| Workload / image digest | Pinpoints exact approved artifact and deployment |
+| Executable / process + command fingerprint | Identifies exact permitted binary/invocation |
+| Listener / protocol / bind / allowed sources | Constrains network exposure |
+| Outbound destinations | Prevents arbitrary egress |
+| Capabilities / privileges | Bounds OS-level rights |
+| Authentication / TLS | Secures admin/management endpoints |
+| Business justification | Proves genuine functional necessity |
+| Owner / approver | Assigns accountability |
+| Expiration / review date | Prevents permanent exception sprawl |
+| Monitoring / alerts | Detects configuration drift or abuse |
+| Removal / replacement plan | Drives technical debt reduction |
 
-**Ngoại lệ không đồng nghĩa mở toàn bộ egress hoặc privileged mode.** Có thể cho phép một listener nội bộ trên đúng namespace/port nhưng giữ non-root và network restrictions.
+**An exception never excuses wide-open egress or `privileged` mode.** You can permit one internal listener on a specific namespace/port while preserving non-root execution and tight network rules.
 
-## 32. STRIDE threat modeling cho image và runtime network processes
+## 32. STRIDE Threat Modeling for Image and Runtime Network Processes
 
-| STRIDE | Kịch bản | Điều kiện dẫn tới rủi ro | Phòng vệ |
+| STRIDE | Scenario | Conditions Enabling Risk | Mitigation |
 |---|---|---|---|
-| **Spoofing** | tiến trình giả làm service quản trị hoặc sidecar | process/port names được tin hơn identity | image provenance, Pod/workload identity, TLS/mTLS và approval |
-| **Spoofing** | người lạ truy cập debug service | debug listener reachable, thiếu AuthN | disable debug, network deny, authenticated debug workflow |
-| **Tampering** | startup script bị thay để khởi động daemon phụ | build pipeline/volume/entrypoint có thể bị sửa | signature, immutable images, RBAC, read-only filesystem, audit |
-| **Tampering** | PodSpec/labels/NetworkPolicy bị sửa | cluster admin/RBAC quá rộng | admission policy, change control, drift alerts |
-| **Repudiation** | không biết ai tạo listener mới | thiếu exec/socket telemetry và deploy revision | runtime audit, image digest, request/incident correlation |
-| **Information disclosure** | actuator/JMX/debug lộ secrets | endpoint không kiểm soát, access logs thiếu | disable, authenticated access, redaction, network isolation |
-| **Information disclosure** | app không listen nhưng gửi dữ liệu ra ngoài | egress allow-any, compromised code | egress policy, IAM/resource controls, anomaly detection |
-| **Denial of Service** | daemon thừa chiếm CPU/port hoặc nhận quá nhiều kết nối | không có process/port budgets | resource limits, listener inventory, firewall/rate limits |
-| **Denial of Service** | policy siết quá mạnh chặn health/DNS | dependency chưa được inventory | staging, canary, positive/negative tests |
-| **Elevation of privilege** | container có host socket/`NET_ADMIN` bị lạm dụng | quá nhiều Linux capabilities/host mounts | non-root, least capabilities, seccomp, host isolation |
-| **Elevation of privilege** | container chạy trong host network và debug port được public | thiếu host-level network restrictions | deny hostNetwork, host firewall, admission guardrails |
+| **Spoofing** | Rogue process impersonates admin service or sidecar | Process/port names trusted over strong identity | Image provenance, Pod/workload identity, TLS/mTLS, reviews |
+| **Spoofing** | Outsider accesses debug listener | Reachable debug port lacking AuthN | Disable debug, network deny, authenticated debug workflow |
+| **Tampering** | Startup script modified to start extra daemon | Mutable build pipeline, volumes, or entrypoints | Image signatures, immutable digests, RBAC, read-only rootfs, audits |
+| **Tampering** | PodSpec, labels, or NetworkPolicy altered | Over-broad cluster admin / RBAC | Admission policies, change control, drift alerts |
+| **Repudiation** | Unclear who introduced a new listener | Missing `exec`/socket telemetry and deploy correlation | Runtime audit, digest tracking, deployment correlation |
+| **Information disclosure** | Actuator, JMX, or debug leaks secrets | Unauthenticated endpoint, missing access logs | Disable endpoints, require auth, redact logs, isolate network |
+| **Information disclosure** | Zero-listener app exfiltrates data outbound | Wide egress allow-any or compromised app code | Egress policy, IAM/resource controls, anomaly detection |
+| **Denial of Service** | Extra daemon exhausts CPU/ports or connection limits | Missing process/port budgets | Resource limits, listener inventory, firewalls/rate limits |
+| **Denial of Service** | Overly tight policies break health checks or DNS | Missing dependency inventory | Staging tests, canary rollouts, positive/negative suites |
+| **Elevation of privilege** | Container with host socket or `CAP_NET_ADMIN` abused | Excess capabilities or host mounts | Non-root, least capabilities, seccomp, host isolation |
+| **Elevation of privilege** | `hostNetwork` container exposes debug port publicly | Missing host-level firewall restrictions | Block `hostNetwork`, host firewalls, admission guardrails |
 
-### 32.1. Trust boundaries
+### 32.1. Trust Boundaries
 
 ```mermaid
 flowchart LR
@@ -1251,187 +1251,187 @@ flowchart LR
     SENSOR["Runtime telemetry"] -. "Process + socket events" .-> POD
 ```
 
-Mỗi ranh giới cần xác định **ai có quyền thay đổi**, dữ liệu nào có thể tin và bằng chứng nào dùng khi có sự cố. Nếu attacker kiểm soát CI builder hoặc deployment credentials, họ có thể đưa daemon ngoài contract vào một image **được triển khai hợp lệ về mặt kỹ thuật**.
+Every boundary needs clear **change authority**, explicit trust criteria, and forensic evidence. If an attacker compromises CI builders or deployment credentials, they can slip out-of-contract daemons into images that are **technically validly deployed**.
 
-### 32.2. Residual risk
+### 32.2. Residual Risk
 
-Một image tối giản và runtime process đúng baseline vẫn có thể chứa **lỗi application logic, unsafe deserialization, dependency compromise hoặc credential leakage**. Segmentation và hardening giúp giảm bề mặt/ảnh hưởng, nhưng cần tiếp tục **application security, patch management, IAM và SOC monitoring**.
+Even lean images and compliant process baselines still face **app logic flaws, unsafe deserialization, compromised libraries, and credential leaks**. Hardening and segmentation shrink impact, while **application security, patching, IAM, and SOC monitoring** remain essential.
 
-## 33. Playbook khi phát hiện tiến trình/socket mạng ngoài contract
+## 33. Playbook When an Out-of-Contract Network Process or Socket Is Detected
 
-### A — Triage và xác định nguồn
+### A — Triage and Attribution
 
-1. Ghi **timestamp, cluster/namespace, Pod UID, container ID, image digest, node và release revision**.
-2. Xác minh process/socket thực tồn tại; phân biệt socket của app, sidecar và host.
-3. Ghi bind interface, protocol/port, process ancestry và **network reachability**.
-4. Đối chiếu contract, exception list, last deployment và admission mutations.
-5. Kiểm tra có **outbound connections lạ, admin/debug requests, credential access hoặc file changes** không.
-6. Phân loại **approved change, accidental misconfiguration, suspicious activity hoặc confirmed compromise** dựa trên bằng chứng.
+1. Record **timestamp, cluster/namespace, Pod UID, container ID, image digest, node, and release revision**.
+2. Confirm the live process/socket; distinguish app, sidecar, and host processes.
+3. Capture bind interface, protocol/port, process ancestry, and **actual network reachability**.
+4. Compare against the workload contract, active exceptions, last deploy, and admission mutations.
+5. Check for **unusual outbound connections, admin/debug traffic, secret reads, or file modifications**.
+6. Classify based on evidence: **approved change, accidental misconfiguration, suspicious activity, or confirmed compromise**.
 
 ### B — Containment
 
-Khi có nguy cơ cao, phối hợp incident commander/platform owner:
+For high-risk findings, coordinate with the incident commander and platform owner:
 
-- Hạn chế network paths tới listener không cần thiết bằng **effective network policy/firewall**.
-- Cô lập workload có dấu hiệu compromise, cân nhắc **evidence preservation** và khả năng mất data in memory.
-- Thu hồi tokens/credentials nếu có bằng chứng hoặc nguy cơ lộ.
-- Chặn image digest/config chưa được phê duyệt ở admission/deployment policy.
-- Nếu tiến trình được inject từ sidecar/webhook, điều tra **control-plane credentials** và các Pods chịu ảnh hưởng.
-- Tránh làm thay đổi host/container hàng loạt trước khi thu thập bằng chứng tối thiểu theo quy trình.
+- Block network reachability to the unexpected listener using **verified effective NetworkPolicies/firewalls**.
+- Isolate potentially compromised workloads while balancing **evidence preservation** and volatile memory loss.
+- Revoke/rotate tokens and credentials if exposure occurred or is suspected.
+- Block unapproved image digests/configs at admission/deployment gates.
+- If injected via sidecar/webhook, investigate **control-plane credentials** and sibling Pods.
+- Avoid mass destructive changes across nodes/containers before securing minimal forensic evidence per procedure.
 
-**Lưu ý quan trọng:** thêm một NetworkPolicy `default-deny` **không bảo đảm chặn traffic** nếu policies khác vẫn allow, CNI không enforce hoặc Pod hostNetwork. Khi cô lập phải chứng minh hiệu lực thật và xem các đường node/cloud.
+**Important caution:** applying a `default-deny` NetworkPolicy **does not guarantee blocking** if overlapping policies still allow traffic, the CNI skips enforcement, or the Pod uses `hostNetwork`. Confirm real blocking and check node/cloud firewalls.
 
-### C — Remediation và recovery
+### C — Remediation and Recovery
 
-1. Sửa Dockerfile/dependencies/entrypoint/config bật daemon/port thừa.
-2. Rebuild image mới từ base/source được kiểm soát; scan/SBOM/sign đúng digest.
-3. Thay deployment qua rollout có kiểm chứng; tránh sửa file trực tiếp trong running Pod như giải pháp lâu dài.
-4. Xác minh sockets/processes sau startup, workloads hợp lệ và network negative tests.
-5. Rà soát quyền IAM/K8s RBAC, admission và exceptions.
-6. Kiểm tra application data/secret exposure và log access nếu listener từng reachable.
-7. Bổ sung regression tests, alert và post-incident review.
+1. Fix the Dockerfile, dependencies, entrypoint, or config enabling the extra daemon/port.
+2. Rebuild from clean controlled sources/bases; run scans, SBOM, and digest signing.
+3. Roll out clean deployments under change control rather than patching files inside running Pods permanently.
+4. Re-verify startup sockets/processes, valid business traffic, and negative network tests.
+5. Audit IAM, Kubernetes RBAC, admission controls, and active exceptions.
+6. Assess data/secret exposure and log trails if the unexpected listener was reachable.
+7. Add regression checks, alerts, and post-incident reviews.
 
-### D — Tiêu chí đóng sự cố
+### D — Incident Closure Criteria
 
-- Root cause được giải thích dựa trên evidence.
-- Image mới không chứa thành phần trái policy, hoặc exception được phê duyệt.
-- Runtime listener/process inventory khớp contract.
-- Các đường truy cập ngoài allowlist bị chặn ở điểm thực thi được xác minh.
-- Application vẫn đạt SLO, health checks/DNS/telemetry hoạt động.
-- Credentials bị ảnh hưởng đã được xử lý; audit không còn dấu hiệu misbehavior.
+- Root cause established with verifiable evidence.
+- Newly deployed image omits violating components (or carries an approved exception).
+- Live runtime listener/process inventory matches contract.
+- Unapproved network paths proven blocked at verified enforcement points.
+- Application meets SLOs with healthy DNS, readiness, and telemetry.
+- Impacted credentials handled; audits confirm zero lingering misbehavior.
 
-**Không coi “đã xóa `EXPOSE`” là hoàn tất**, vì socket vẫn có thể được mở bởi application.
+**Never mark remediation complete simply by removing `EXPOSE`**, because application code can still open the socket.
 
-## 34. Rollout kiểm soát theo giai đoạn để tránh outage
+## 34. Phased Rollout Without Causing Outages
 
-### Giai đoạn 1 — Inventory, không chặn ngay
+### Phase 1 — Inventory Without Blocking
 
-- Liệt kê image digests, base images, owners, Dockerfile/entrypoint và current Pod manifests.
-- Thu thập runtime process/listener snapshots và flow telemetry trong cửa sổ đại diện.
-- Tách process/port **approved, unknown, prohibited**.
-- Xem môi trường dev/staging/Production, architecture và các exception đang tồn tại.
+- Catalog image digests, base images, owners, Dockerfiles/entrypoints, and live Pod manifests.
+- Collect runtime process/listener snapshots and flow telemetry over representative windows.
+- Tag observed processes/ports as **approved, unknown, or prohibited**.
+- Cover dev/staging/Production differences and existing exceptions.
 
-### Giai đoạn 2 — Thiết kế baseline
+### Phase 2 — Define Baselines
 
-- Lập process/network contract cho từng workload type.
-- Loại các daemon không cần trong build.
-- Định nghĩa image admission, securityContext và egress/ingress policy.
-- Xác định DNS, IdP, DB, metrics, readiness và backup dependencies.
-- Chỉ rõ ngưỡng alert và owner/approver.
+- Author process/network contracts per workload archetype.
+- Strip unnecessary daemons during image builds.
+- Specify image admission, `securityContext`, and ingress/egress policies.
+- Map DNS, IdP, DB, telemetry, readiness, and backup dependencies.
+- Set alert thresholds, owners, and approvers.
 
-### Giai đoạn 3 — Shadow/monitor trong staging
+### Phase 3 — Shadow / Monitor in Staging
 
-- Chạy image đã build bằng config tương đương Production.
-- So sánh process tree, listeners, outbound flows với baseline.
-- Test app API, health, log, cert rotation, scaling và graceful shutdown.
-- Ghi false positives cho sidecar, ephemeral helper, liveness agent.
-- Không tự động fail release chỉ từ một tên process không hiểu; cần một policy quyết định có căn cứ.
+- Run built images under production-equivalent configs.
+- Diff runtime process trees, listeners, and outbound flows against contracts.
+- Test business APIs, readiness, logging, certificate rotation, autoscaling, and shutdown.
+- Tune out false positives from legitimate sidecars, ephemeral helpers, or agents.
+- Avoid failing releases blindly on unfamiliar process names; require evidence-backed policy verdicts.
 
-### Giai đoạn 4 — Canary và enforce
+### Phase 4 — Canary and Enforce
 
-- Bật admission rules/baseline network policies cho một nhóm workloads/namespace có kế hoạch.
-- Test **allowed flows và denied flows** từ đúng network identity.
-- Theo dõi 4xx/5xx, latency, DNS failures, crash loops, network deny verdicts.
-- Chặn release khi có **prohibited listener** hoặc policy bypass được xác minh.
-- Rollback có kiểm soát, **không mở toàn bộ ingress/egress** chỉ để phục hồi.
+- Enable admission rules and baseline NetworkPolicies across targeted canary workloads/namespaces.
+- Test **permitted and denied flows** from real network identities.
+- Monitor 4xx/5xx rates, latency, DNS errors, crash loops, and policy drop verdicts.
+- Block releases introducing verified **prohibited listeners** or policy bypasses.
+- Roll back safely under change control—**never open allow-all ingress/egress** just to restore availability.
 
-### Giai đoạn 5 — Vận hành liên tục
+### Phase 5 — Continuous Operations
 
-- Review image updates và dependency/CVE exposure.
-- Đối chiếu runtime behavior theo digest/release.
-- Duy trì process/network contracts và exception expirations.
-- Phát hiện rule drift, sidecar injection mới, image tag change và privileged configs.
-- Diễn tập xử lý sự cố ít nhất theo chu kỳ tổ chức yêu cầu.
+- Review base updates and dependency/CVE exposure routinely.
+- Reconcile runtime behavior by image digest and release revision.
+- Maintain contracts and expire stale exceptions.
+- Alert on policy drift, unexpected sidecar injections, mutable tags, and privileged flags.
+- Run incident response drills on your organization's cadence.
 
-## 35. Những hiểu lầm phổ biến
+## 35. Common Misconceptions
 
-1. **“Image có tiến trình đang chạy ngay trong registry.”** Image là artifact bất động; process xuất hiện ở runtime.
-2. **“Có `openssh-client` nghĩa là container chạy `sshd`.”** Client binary khác server daemon.
-3. **“Không có SSH daemon là không thể truy cập container.”** Control plane/debug APIs và network/services khác vẫn tồn tại.
-4. **“`EXPOSE 8080` mở cổng ra Internet.”** Đây là metadata; publishing/routing/firewall quyết định đường truy cập.
-5. **“Không khai `EXPOSE 5005` nghĩa là debugger không listen.”** App có thể bind port mà không có metadata.
-6. **“Có `containerPort` nghĩa Kubernetes đã mở Service.”** Service/Ingress và network policies là đối tượng khác.
-7. **“Bind `127.0.0.1` là an toàn trong mọi trường hợp.”** Sidecars cùng Pod và hostNetwork làm thay đổi phạm vi.
-8. **“Một PID tức chỉ một TCP port.”** JVM/Go server có thể mở nhiều sockets.
-9. **“Distroless bảo đảm không có backdoor.”** Minimal runtime vẫn chứa executable logic và dependencies.
-10. **“Image scanner không báo CVE thì không có tiến trình lạ.”** CVE scan không giám sát runtime.
-11. **“SBOM chứa `curl` là bằng chứng data exfiltration.”** Cần hành vi, đích, thời điểm và context.
-12. **“Không có listener nghĩa container không truy cập mạng.”** Outbound connects vẫn xảy ra.
-13. **“NetworkPolicy đã apply nghĩa là CNI chắc chắn enforce.”** Phải kiểm chứng dataplane và negative flows.
-14. **“Một default-deny NetworkPolicy luôn thắng allow rules khác.”** Standard policies có semantics cộng dồn.
-15. **“Một Pod có nhiều containers thì mỗi container có localhost riêng.”** Containers trong cùng Pod thường chia sẻ network namespace.
-16. **“`ps` trong app container chắc chắn thấy mọi process của sidecar.”** PID namespaces có thể khác.
-17. **“Chặn inbound TCP/22 đồng nghĩa có thể giữ SSH server mãi.”** Thành phần thừa vẫn tăng attack surface.
-18. **“Non-root làm ứng dụng không thể mở socket.”** Non-root thường vẫn bind được high ports.
-19. **“Seccomp là firewall theo destination IP.”** Seccomp lọc syscalls, không thay network allowlist.
-20. **“`NET_ADMIN` cần thiết cho Java web app.”** API trên port cao thường không cần quyền network admin.
-21. **“Bỏ shell luôn khiến điều tra dễ hơn.”** Cần observability và authorized debug workflow riêng.
-22. **“Xóa file trong layer sau sẽ xóa hoàn toàn khỏi image.”** Bytes có thể còn ở layers trước.
-23. **“Ký image nghĩa mọi daemon trong image được phép.”** Signature/provenance không thay security policy.
-24. **“NetworkPolicy chặn đích xấu là đủ, không cần app AuthZ.”** Ứng dụng/DB vẫn phải xác thực và phân quyền.
-25. **“Một snapshot `ss` không thấy port thì nó chưa bao giờ được mở.”** Listener có thể transient/được bật sau.
-26. **“Docker daemon access chỉ là quyền đọc logs.”** Docker socket/daemon APIs có thể có quyền host rất cao.
-27. **“Sidecar do platform inject nên không cần scan/audit.”** Sidecar cũng là image/process và có thể mở listeners.
-28. **“Lỗi port access đồng nghĩa NetworkPolicy deny đã hoạt động.”** Có thể là DNS, service, routing hoặc TLS failure.
-29. **“Chỉ kiểm IPv4 là đủ.”** Một listener IPv6 có thể có đường truy cập khác.
-30. **“Cài thêm SSH để debug production là mặc định hợp lý.”** Nên dùng authorized platform debug và quan sát có kiểm soát.
+1. **"An image runs processes while sitting in a registry."** Images are static artifacts; processes launch at runtime.
+2. **"Having `openssh-client` means the container runs `sshd`."** A client binary differs completely from a server daemon.
+3. **"No SSH daemon means nobody can reach the container."** Control-plane APIs, debug ports, and app endpoints remain accessible if exposed.
+4. **"`EXPOSE 8080` opens a port to the Internet."** It is metadata; port publishing, Services, routing, and firewalls govern reachability.
+5. **"Omitting `EXPOSE 5005` means the debugger isn't listening."** Applications bind ports independently of Dockerfile metadata.
+6. **"Setting `containerPort` creates a Kubernetes Service."** Services, Ingresses, and NetworkPolicies are separate objects.
+7. **"Binding `127.0.0.1` is always safe."** Sibling sidecars sharing a Pod network namespace and `hostNetwork` change loopback exposure.
+8. **"One PID equals one TCP port."** JVM or Go binaries commonly bind multiple sockets.
+9. **"Distroless guarantees zero backdoors."** Minimal runtimes still execute app logic and bundled dependencies.
+10. **"Zero scanner CVEs means no unexpected processes."** Vulnerability scanners do not monitor runtime behavior.
+11. **"Seeing `curl` in an SBOM proves exfiltration."** Attribution requires observed execution, destinations, timing, and context.
+12. **"Zero listening sockets means zero network risk."** Compromised apps still initiate outbound connections.
+13. **"Applying NetworkPolicy YAML guarantees CNI enforcement."** Always verify dataplane behavior via negative tests.
+14. **"A `default-deny` NetworkPolicy overrides overlapping allow rules."** Standard NetworkPolicies use additive allow semantics.
+15. **"Each container in a multi-container Pod gets its own localhost."** Standard Pods share one network namespace across containers.
+16. **"`ps` inside the app container always shows sidecar processes."** Separate PID namespaces can hide sibling processes.
+17. **"Blocking inbound TCP/22 makes keeping `sshd` harmless."** Unused packages/daemons keep CVEs and local attack surface around.
+18. **"Running non-root prevents opening sockets."** Unprivileged users bind high ports (`>= 1024`) freely.
+19. **"Seccomp replaces destination-IP firewalls."** Seccomp filters syscalls, not network destination allowlists.
+20. **"`CAP_NET_ADMIN` is needed for Java web apps."** High-port APIs require no network admin privileges.
+21. **"Removing shells always improves troubleshooting."** Pair minimal images with telemetry and governed debug workflows.
+22. **"Running `rm` in a later Dockerfile layer erases bytes from the image."** Earlier immutable layers preserve deleted bytes.
+23. **"Image signatures approve every bundled daemon."** Provenance proves origin, not compliance with runtime security policy.
+24. **"Blocking bad destinations via NetworkPolicy replaces app AuthZ."** Apps and DBs still require authentication and authorization.
+25. **"A clean `ss` snapshot proves a port never opens."** Transient or flag-driven listeners only appear under certain conditions.
+26. **"Docker socket access is just log reading."** Daemon APIs grant extensive host/container control.
+27. **"Platform-injected sidecars need no scanning or audits."** Sidecars are images/processes that open sockets and hold credentials.
+28. **"Connection errors prove NetworkPolicy blocked the port."** DNS, Service, routing, or TLS failures produce errors too.
+29. **"Testing IPv4 alone is sufficient."** Dual-stack IPv6 listeners can expose separate paths.
+30. **"Installing SSH inside production containers is normal for debugging."** Use authorized platform observability and controlled debug channels instead.
 
-## 36. Câu hỏi tự kiểm tra và bài tập
+## 36. Self-Check Questions and Exercises
 
-**Câu 1.** Vì sao nói “image đang chạy `sshd`” không chính xác về mặt kỹ thuật? Image và container khác nhau thế nào?
+**Q1.** Why is saying "the image is running `sshd`" technically inaccurate? How do images and containers differ?
 
-**Câu 2.** Phân biệt package `openssh-client`, package `openssh-server`, process `sshd` và listener TCP/22. Các bằng chứng nào chứng minh từng sự kiện?
+**Q2.** Distinguish the `openssh-client` package, `openssh-server` package, `sshd` process, and TCP/22 listener. Which evidence proves each one?
 
-**Câu 3.** Vì sao Dockerfile `EXPOSE 8080` không đồng nghĩa public port, và vì sao một listener không có EXPOSE vẫn có thể reachable?
+**Q3.** Why doesn't Dockerfile `EXPOSE 8080` publish a port, and why can an un-`EXPOSE`d listener still become reachable?
 
-**Câu 4.** Trong một Kubernetes Pod có app Java và mesh sidecar, vì sao app container có thể kết nối `127.0.0.1` tới cổng sidecar nhưng không nhìn thấy process sidecar qua `ps`?
+**Q4.** In a Kubernetes Pod with a Java app and mesh sidecar, why can the app hit `127.0.0.1:<sidecar-port>` yet fail to see the sidecar's PID via `ps`?
 
-**Câu 5.** Một image chỉ có process Java. Hãy liệt kê năm kiểu network listener/connection vẫn có thể tồn tại.
+**Q5.** An image runs only one Java process. List five distinct network listeners or connections it could still maintain.
 
-**Câu 6.** So sánh tác dụng của SBOM scanner, vulnerability scanner, image signature, admission policy và runtime socket detection. Công cụ nào không thể thay công cụ nào?
+**Q6.** Compare SBOM generators, vulnerability scanners, image signatures, admission policies, and runtime socket detection. Which controls cannot substitute for which others?
 
-**Câu 7.** Trong Spring Boot, vì sao nên tắt H2 console và giới hạn Actuator endpoints ở Production? Cần kiểm soát thêm gì ngoài `management.endpoints.web.exposure.include`?
+**Q7.** In Spring Boot, why should Production disable the H2 console and restrict Actuator endpoints? What controls are still needed beyond `management.endpoints.web.exposure.include`?
 
-**Câu 8.** Vì sao bind management listener về Pod loopback có thể làm HTTP readiness probe do kubelet gửi tới Pod IP thất bại?
+**Q8.** Why can binding a management listener to Pod loopback cause kubelet HTTP readiness probes targeting the Pod IP to fail?
 
-**Câu 9.** Một NetworkPolicy default deny đã được tạo nhưng debug port vẫn reachable. Nêu ít nhất sáu giả thuyết hợp lý.
+**Q9.** A `default-deny` NetworkPolicy was applied, yet a debug port stays reachable. Provide at least six plausible explanations.
 
-**Câu 10.** NetworkPolicy `namespaceSelector` và `podSelector` trong cùng peer khác với hai peers tách riêng ở điểm nào?
+**Q10.** How does placing `namespaceSelector` and `podSelector` in a single peer item differ from splitting them into two separate items?
 
-**Câu 11.** Vì sao container không có inbound listener vẫn cần egress policy và cloud IAM?
+**Q11.** Why does a container with zero inbound listeners still require egress policies and cloud IAM?
 
-**Câu 12.** Tác dụng và giới hạn của `runAsNonRoot`, `readOnlyRootFilesystem`, `drop: ALL` và `seccompProfile: RuntimeDefault` là gì?
+**Q12.** Explain the benefits and limitations of `runAsNonRoot`, `readOnlyRootFilesystem`, `drop: ALL`, and `seccompProfile: RuntimeDefault`.
 
-**Câu 13.** Tại sao `CAP_NET_ADMIN` không nên được cấp cho API chỉ dùng TCP/8080?
+**Q13.** Why should `CAP_NET_ADMIN` not be granted to an API merely serving TCP/8080?
 
-**Câu 14.** Dockerfile tải một tool ở layer A rồi xóa ở layer B. Vì sao scan/layer audit vẫn có thể phát hiện byte của tool?
+**Q14.** A Dockerfile fetches a tool in layer A and removes it in layer B. Why can layer audits still detect bytes of that tool?
 
-**Câu 15.** Image được ký bằng pipeline hợp lệ nhưng runtime mở debugger ngoài contract. Những biện pháp nào cần phối hợp để giảm rủi ro?
+**Q15.** An image carries a valid pipeline signature yet opens an out-of-contract debugger at runtime. Which layered defenses catch and contain that risk?
 
-**Câu 16.** Phân biệt việc process **listen**, socket **reachable** và user **authorized**. Cho ví dụ một trường hợp mỗi điều kiện sai.
+**Q16.** Distinguish a process **listening**, a socket being **reachable**, and a caller being **authorized**. Give one example where each condition fails independently.
 
-**Bài tập A — process/network contract:** thiết kế contract cho một Spring Boot API, background worker và metrics sidecar. Mô tả expected processes, inbound listeners, outbound roles, TLS, owner và exceptions.
+**Exercise A — Process/Network Contract:** write contracts for a Spring Boot API, background worker, and metrics sidecar specifying expected processes, inbound listeners, outbound roles, TLS, owners, and exception rules.
 
-**Bài tập B — Dockerfile review:** xem một Dockerfile lab có base image đầy package, shell startup và `EXPOSE 22 8080 5005`. Đề xuất runtime image tối thiểu, cách xử lý SSH/debug tool và quá trình test. Không cần cố chạy dịch vụ rủi ro ngoài lab.
+**Exercise B — Dockerfile Review:** audit a lab Dockerfile built atop a full OS base, using a shell launcher, and declaring `EXPOSE 22 8080 5005`. Propose a minimal runtime image, daemon/debug removal, and test plan without running risky services externally.
 
-**Bài tập C — OCI/SBOM:** trên image tự quản lý, thu thập `docker image inspect`, image history và SBOM; so sánh metadata với runtime process/socket snapshot. Ghi rõ cái gì **không thể kết luận** từ từng nguồn.
+**Exercise C — OCI/SBOM:** on a self-owned image, collect `docker image inspect`, image history, and an SBOM, then compare against runtime process/socket snapshots. Note explicitly what **cannot be concluded** from each source.
 
-**Bài tập D — Kubernetes policies:** trên cluster staging được cấp phép, tạo namespace/Pod demo, dùng NetworkPolicy default deny và allow gateway→API TCP/8080, API→DB TCP/5432, DNS cần thiết. Kiểm thử cả Pod được phép và Pod ngoài allowlist.
+**Exercise D — Kubernetes Policies:** in an authorized staging cluster, deploy demo Pods/namespaces using default-deny NetworkPolicy plus narrow allows for gateway → API TCP/8080, API → DB TCP/5432, and required DNS. Test both permitted and unauthorized Pods.
 
-**Bài tập E — Java debug:** thiết kế negative test phát hiện JDWP/JMX listener không được phép trong image release. Phân biệt image config, JVM options, process list, listening port, Service/Ingress và network reachability.
+**Exercise E — Java Debug:** design a negative test detecting rogue JDWP/JMX listeners in release builds, separating image config, JVM options, process lists, listening sockets, Service/Ingress config, and network reachability.
 
-**Bài tập F — egress:** mô hình hóa một worker chỉ cần queue, DNS và metrics. Thiết kế egress segmentation, identity/resource policy và alert khi worker gọi Internet ngoài hợp đồng.
+**Exercise F — Egress:** model a worker needing only queue, DNS, and metrics access. Design egress segmentation, identity/resource controls, and alerts if the worker initiates out-of-contract Internet calls.
 
-**Bài tập G — STRIDE:** đánh giá một cluster có CI/CD build image, private registry, mutating admission webhook, mesh sidecars và runtime detector. Tìm các đường vượt kiểm soát khi attacker có quyền sửa image tag, Pod labels hoặc privileged workloads.
+**Exercise G — STRIDE:** review a cluster with CI image builds, private registries, mutating admission webhooks, mesh sidecars, and runtime sensors. Map bypass paths if attackers gain rights to alter image tags, Pod labels, or privileged workloads.
 
-**Bài tập H — incident response:** giả định SOC thấy container mở TCP/9090 mới và outbound HTTPS tới một đích không được phê duyệt. Lập checklist bảo toàn chứng cứ, phân biệt false positive/compromise, containment, rebuild và test trước khi release.
+**Exercise H — Incident Response:** assume the SOC detects a container binding TCP/9090 and opening HTTPS to an unapproved target. Build a checklist covering evidence preservation, false-positive vs. compromise triage, containment, clean rebuild, and pre-release verification.
 
-## 37. Tổng kết
+## 37. Summary
 
-**Kiểm soát image có tiến trình mạng không cần thiết** không thể chỉ dựa vào việc kiểm Dockerfile `EXPOSE` hoặc đếm packages. **Image là artifact**, còn **process, socket và network flow là sự kiện runtime**. Một image có daemon thừa có thể chưa chạy; một Java process duy nhất cũng có thể mở debug listener hoặc gửi dữ liệu ra ngoài ngoài contract.
+**Controlling images with unnecessary network processes** goes far beyond scanning `EXPOSE` lines or counting OS packages. **An image is a static artifact**, while **processes, sockets, and flows happen at runtime**. An image holding an extra daemon may never start it; conversely, one legitimate Java process can quietly open a debug port or exfiltrate outbound data outside contract.
 
-Phương pháp hiệu quả gồm: định nghĩa **hợp đồng tiến trình/network** cho từng service; kiểm kê **base image, ENTRYPOINT/CMD, packages, layers, SBOM và provenance**; giảm runtime dependencies bằng **minimal images và multi-stage build**; áp **non-root, least capabilities, seccomp, read-only filesystem**, kiểm soát **Kubernetes admission, NetworkPolicy và cloud firewall**; liên tục quan sát **process exec, socket binds và outbound connections** theo image digest/Pod identity.
+Effective engineering combines: defining **process/network contracts** per workload; inspecting **base images, `ENTRYPOINT`/`CMD`, packages, layers, SBOMs, and provenance**; shrinking runtime footprints via **minimal images and multi-stage builds**; hardening with **non-root users, least capabilities, seccomp, read-only filesystems**, **Kubernetes admission, NetworkPolicy, and cloud firewalls**; and continuously monitoring **`exec` events, socket binds, and outbound traffic** correlated to image digests and Pod identities.
 
-Đừng nhầm **“không có port được khai báo”** với **“không có listener”**, hay **“không đi tới được port”** với **“phần mềm thừa đã bị loại”**. Khi triển khai trong môi trường cloud/Kubernetes, phải xét **shared Pod network namespace, sidecars, hostNetwork, Service/Ingress, IPv6, DNS và egress**. Cuối cùng, kiểm thử phải chứng minh đồng thời: **request hợp lệ được phục vụ, network paths trái phép bị chặn và runtime behavior khớp baseline**.
+Never equate **"no declared port"** with **"no listener,"** or **"port unreachable"** with **"extra software removed."** In cloud/Kubernetes environments, account for **shared Pod network namespaces, sidecars, `hostNetwork`, Services/Ingresses, IPv6, DNS, and egress**. Above all, verification must prove simultaneously that **legitimate traffic succeeds, unauthorized paths are blocked, and live runtime behavior stays aligned with baseline**.
 
-**Tài liệu tham khảo để đọc sâu:** Open Container Initiative (*OCI Image Specification*, *OCI Runtime Specification*); Docker documentation (*Dockerfile reference*, *EXPOSE*, *ENTRYPOINT*, image layers, security/rootless mode); Kubernetes documentation (*Pods*, *Container Lifecycle*, *NetworkPolicy*, *Security Context*, *Pod Security Standards*, *Ephemeral Containers*); Linux kernel documentation về namespaces, capabilities, seccomp, cgroups và eBPF; NIST SP 800-190 (*Application Container Security Guide*); NIST SP 800-207 (*Zero Trust Architecture*); NIST SP 800-218 (*Secure Software Development Framework*); SLSA supply-chain security framework; SPDX/CycloneDX SBOM specifications; Sigstore/cosign provenance guidance; OWASP Docker Security, Kubernetes Security, SSRF và API Security guidance; tài liệu chính thức của Spring Boot Actuator, OpenJDK JDWP/JMX và giải pháp CNI/runtime detection thực tế.
+**Further reading:** Open Container Initiative (*OCI Image Specification*, *OCI Runtime Specification*); Docker documentation (*Dockerfile reference*, *EXPOSE*, *ENTRYPOINT*, image layers, security/rootless mode); Kubernetes documentation (*Pods*, *Container Lifecycle*, *NetworkPolicy*, *Security Context*, *Pod Security Standards*, *Ephemeral Containers*); Linux kernel documentation on namespaces, capabilities, seccomp, cgroups, and eBPF; NIST SP 800-190 (*Application Container Security Guide*); NIST SP 800-207 (*Zero Trust Architecture*); NIST SP 800-218 (*Secure Software Development Framework*); SLSA supply-chain security framework; SPDX/CycloneDX SBOM specifications; Sigstore/cosign provenance guidance; OWASP Docker Security, Kubernetes Security, SSRF, and API Security guidance; official Spring Boot Actuator, OpenJDK JDWP/JMX docs, and deployed CNI/runtime detector documentation.

@@ -1,62 +1,62 @@
-# Crypto erasure: Xóa dữ liệu bằng cách hủy khả năng giải mã thông qua khóa
+# Crypto Erasure: Erasing Data by Destroying Decryption Capability via Keys
 
-> **Chương:** Key destruction  
-> **Bài học:** Crypto erasure  
-> **Module:** `SECURITY_KEY_MANAGEMENT_FUNDAMENTALS` — hiểu vòng đời khóa mật mã từ tạo, cấp phát, lưu trữ, sử dụng, xoay vòng đến thu hồi và hủy; kết nối mật mã đối xứng, bất đối xứng, chữ ký số, KMS/HSM, envelope encryption, kiểm soát truy cập và kiểm toán để thiết kế hệ thống bảo vệ khóa an toàn.
+> **Chapter:** Key destruction  
+> **Lesson:** Crypto erasure  
+> **Module:** `SECURITY_KEY_MANAGEMENT_FUNDAMENTALS` — understanding the cryptographic key lifecycle from generation, distribution, storage, usage, and rotation to revocation and destruction; connecting symmetric cryptography, asymmetric cryptography, digital signatures, KMS/HSM, envelope encryption, access control, and auditing to design secure key protection systems.
 
-## 1. Tình huống: Xóa object nhưng dữ liệu vẫn nằm trong backup
+## 1. Scenario: Object Deleted, Yet Data Still Resides in Backups
 
-Một dịch vụ SaaS nhận yêu cầu xóa hồ sơ của một khách hàng. Hồ sơ có mặt trong:
+A SaaS service receives a customer record deletion request. The record exists in:
 
-- Object storage chính và các object versions cũ.
-- Replica ở hai region.
-- Backup snapshot hàng ngày.
-- Data lake phục vụ phân tích.
-- Cache và temporary files của worker.
-- Một bản export được tạo cho hệ thống downstream.
-- KMS giữ KEK dùng để bọc các DEK của hồ sơ.
+- Primary object storage and older object versions.
+- Replicas across two regions.
+- Daily backup snapshots.
+- An analytics data lake.
+- Worker caches and temporary files.
+- An export generated for a downstream system.
+- KMS holding the KEK used to wrap the record's DEKs.
 
-Đội vận hành xóa record trong database và object hiện tại, nhưng ciphertext vẫn tồn tại trong snapshots và archive. Nếu tổ chức giữ ciphertext lâu hơn thời hạn cần thiết, một cách thiết kế có thể là **crypto erasure**: làm cho dữ liệu được mã hóa không còn khả năng giải mã bằng cách hủy đúng key material cần thiết.
+The operations team deletes the database row and current object, yet ciphertext persists in snapshots and archives. If the organization retains ciphertext longer than needed, one design option is **crypto erasure**: rendering encrypted data undecryptable by destroying the exact required key material.
 
-Nhưng đội ngũ phát hiện thêm:
+However, the team discovers additional facts:
 
-1. DEK của hồ sơ được bọc bằng KEK dùng chung cho hàng triệu object.
-2. Một worker từng cache plaintext DEK trong memory.
-3. Backup của envelope metadata vẫn còn trong một vault khác.
-4. Một bản export downstream đã được giải mã thành plaintext.
-5. KEK có bản replica và cơ chế recovery mà người vận hành chưa kiểm kê.
+1. The record's DEK is wrapped by a KEK shared across millions of objects.
+2. A worker once cached the plaintext DEK in memory.
+3. Backups of envelope metadata still exist in another vault.
+4. A downstream export was already decrypted into plaintext.
+5. The KEK has replicas and recovery mechanisms the operators have not yet inventoried.
 
-Nếu xóa KEK dùng chung, hệ thống có thể làm mất dữ liệu của hàng triệu khách hàng. Nếu chỉ xóa wrapped DEK trong database, một bản backup khác có thể vẫn chứa nó. Nếu hủy key trong KMS, plaintext đã export và raw key đã bị sao chép không biến mất.
+Deleting the shared KEK would lose data for millions of customers. Deleting only the wrapped DEK in the database leaves another backup still holding it. Destroying the key in KMS does not make exported plaintext or already-copied raw keys vanish.
 
-**Crypto erasure** không phải thao tác xóa file. Đây là phương pháp làm cho ciphertext không còn khả năng được giải mã bằng cách loại bỏ mọi khả năng khôi phục key material cần thiết, trong một phạm vi và threat model được xác định.
+**Crypto erasure** is not a file-delete command. It is a method of making ciphertext undecryptable by eliminating all recoverability of the required key material, within a defined scope and threat model.
 
-> **Nguyên tắc:** Crypto erasure chỉ có thể được khẳng định khi dữ liệu đã được mã hóa đúng, key cần thiết là độc lập cho phạm vi cần xóa, mọi bản sao hoặc đường tái tạo key đã được xử lý, và không còn plaintext copies nằm ngoài phạm vi kiểm soát. Nếu chưa chứng minh được các điều kiện đó, hãy báo trạng thái `UNKNOWN` hoặc `INCOMPLETE`.
+> **Principle:** Crypto erasure can be asserted only when data was properly encrypted, the required key is isolated to the deletion scope, all copies or regeneration paths of the key have been addressed, and no plaintext copies remain outside controlled scope. Until those conditions are proven, report `UNKNOWN` or `INCOMPLETE`.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Định nghĩa crypto erasure/cryptographic erasure/crypto-shredding và phân biệt với xóa file, xóa database record, revoke, disable, key rotation và media sanitization.
-2. Giải thích điều kiện mật mã và vận hành để việc hủy key thực sự làm mất khả năng giải mã.
-3. Thiết kế key hierarchy và DEK/KEK để hỗ trợ xóa theo object, tenant hoặc data class.
-4. Phân tích vì sao hủy một KEK dùng chung có thể gây mất dữ liệu diện rộng.
-5. Kiểm kê key copies, wrapped DEKs, replicas, backups, escrow, caches, derived keys và plaintext exports.
-6. Đánh giá giới hạn của KMS/HSM deletion, pending deletion, replication và provider-managed recovery.
-7. Phân biệt xóa confidentiality của ciphertext với xóa plaintext đã bị sao chép.
-8. Xử lý dữ liệu trong backups, archives, analytics, snapshots, logs và downstream systems.
-9. Thiết kế legal hold, retention, authorization, dual control và deletion gates.
-10. Đọc ví dụ Java 17 kiểm tra điều kiện đủ trước khi cho phép một workflow crypto erasure.
-11. Xây dựng test, audit evidence và runbook chứng minh crypto erasure đúng phạm vi.
+1. Define crypto erasure / cryptographic erasure / crypto-shredding and distinguish it from file deletion, database record deletion, revocation, disabling, key rotation, and media sanitization.
+2. Explain cryptographic and operational conditions required for key destruction to genuinely eliminate decryption capability.
+3. Design key hierarchies and DEK/KEK isolation supporting deletion per object, tenant, or data class.
+4. Analyze why destroying a shared KEK can cause widespread data loss.
+5. Inventory key copies, wrapped DEKs, replicas, backups, escrow, caches, derived keys, and plaintext exports.
+6. Evaluate limits of KMS/HSM deletion, pending deletion, replication, and provider-managed recovery.
+7. Distinguish erasing confidentiality of ciphertext from erasing already-copied plaintext.
+8. Handle data across backups, archives, analytics, snapshots, logs, and downstream systems.
+9. Design legal holds, retention, authorization, dual control, and deletion gates.
+10. Read a Java 17 example checking sufficient conditions before allowing a crypto erasure workflow.
+11. Build tests, audit evidence, and runbooks proving accurately scoped crypto erasure.
 
 ---
 
-## 2. Crypto erasure là gì?
+## 2. What Is Crypto Erasure?
 
-**Crypto erasure** (còn gọi là *cryptographic erasure* hoặc *crypto-shredding*) là phương pháp làm cho dữ liệu đã mã hóa trở nên không thể giải mã theo threat model đã xác định bằng cách hủy key material cần thiết để giải mã dữ liệu đó, đồng thời loại bỏ các bản sao/đường recovery có thể khôi phục key.
+**Crypto erasure** (also called *cryptographic erasure* or *crypto-shredding*) is a method of rendering encrypted data undecryptable under a defined threat model by destroying the key material required to decrypt that data, while eliminating copies/recovery paths capable of reconstructing the key.
 
-Dữ liệu ciphertext có thể vẫn nằm trên media sau khi key bị hủy. Mục tiêu là người không còn key hợp lệ không thể lấy plaintext từ ciphertext bằng các phương tiện khả thi theo giả định bảo mật của hệ thống.
+Ciphertext may still sit on media after the key is destroyed. The objective is that anyone lacking a valid key cannot recover plaintext from ciphertext by feasible means under the system's security assumptions.
 
-### 2.1. Mô hình đơn giản
+### 2.1. Simple Model
 
 ```text
 Plaintext P
@@ -76,60 +76,60 @@ Crypto erasure:
   remove or govern every other copy/recovery path
 ```
 
-Nếu attacker chỉ có ciphertext và không có key, một thuật toán mạnh cùng key ngẫu nhiên đủ entropy có thể bảo vệ confidentiality. Khi key duy nhất bị hủy và không thể tái tạo/khôi phục, ciphertext còn lại không còn đường giải mã thực tế theo giả định đó.
+If an attacker holds only ciphertext without keys, a strong algorithm with an adequately random high-entropy key protects confidentiality. Once the sole key is destroyed and cannot be regenerated/recovered, remaining ciphertext has no practical decryption path under those assumptions.
 
-### 2.2. Điều crypto erasure không làm
+### 2.2. What Crypto Erasure Does Not Do
 
-Crypto erasure không tự:
+Crypto erasure does not automatically:
 
-- Xóa bytes ciphertext khỏi disk, object store, tape hoặc backup.
-- Xóa plaintext đã được tải về trước đó.
-- Xóa raw key đã bị attacker exfiltrate.
-- Xóa mọi bản sao DEK trong heap dump, swap, snapshot hoặc log.
-- Thu hồi token/session đã được phát hành.
-- Vô hiệu hóa chữ ký số đã được tạo.
-- Xóa public key/certificate hoặc dữ liệu không được mã hóa bằng key đó.
-- Xóa dữ liệu downstream đã được giải mã hoặc transform.
-- Chứng minh media đã được sanitization theo tiêu chuẩn vật lý.
-- Khôi phục dữ liệu nếu key bị hủy nhầm.
+- Erase ciphertext bytes from disks, object stores, tapes, or backups.
+- Erase plaintext already downloaded earlier.
+- Erase raw keys already exfiltrated by attackers.
+- Erase every DEK copy in heap dumps, swap, snapshots, or logs.
+- Revoke already-issued tokens/sessions.
+- Invalidate already-created digital signatures.
+- Delete public keys/certificates or data not encrypted under that key.
+- Delete downstream data already decrypted or transformed.
+- Prove physical media was sanitized per physical standards.
+- Recover data if a key was destroyed by mistake.
 
-**Không được diễn đạt “dữ liệu đã bị xóa khỏi mọi nơi” nếu thực tế chỉ key path đã bị hủy.** Mô tả chính xác hơn là “khả năng giải mã các ciphertext nằm trong scope đã bị loại bỏ theo điều kiện và giả định đã ghi”.
+**Never state "data was deleted everywhere" if in reality only the key path was destroyed.** A more accurate description is "decryption capability for ciphertexts within scope was eliminated under the documented conditions and assumptions."
 
-### 2.3. Crypto erasure và xóa dữ liệu thông thường
+### 2.3. Crypto Erasure vs Conventional Data Deletion
 
-| Phương pháp | Tác động | Điều cần kiểm |
+| Method | Impact | What to check |
 |---|---|---|
-| Xóa database row | Xóa một bản ghi logic. | Replica, WAL, backup, export. |
-| Xóa object hiện tại | Xóa current object/reference. | Versioning, snapshots, archive. |
-| Xóa ciphertext | Xóa một bản mã ở một vị trí. | Các bản sao khác và media semantics. |
-| Revoke access | Ngăn principal truy cập qua đường đó. | Raw key/ciphertext copies vẫn có thể tồn tại. |
-| Disable key | Ngăn operation theo provider state. | Có thể enable lại; provider semantics. |
-| Destroy key material | Hủy key theo provider/lifecycle. | Backup, escrow, replicas, exports. |
-| Crypto erasure | Loại bỏ mọi đường khôi phục key cần cho ciphertext trong scope. | Key uniqueness, copies, derivation, plaintext và recovery paths. |
-| Media sanitization | Xử lý media theo quy trình sanitization. | Physical/logical media và tiêu chuẩn áp dụng. |
+| Delete database row | Deletes one logical record. | Replicas, WAL, backups, exports. |
+| Delete current object | Deletes current object/reference. | Versioning, snapshots, archives. |
+| Delete ciphertext | Deletes one ciphertext copy in one location. | Other copies and media semantics. |
+| Revoke access | Blocks principal access via that path. | Raw key/ciphertext copies may persist. |
+| Disable key | Blocks operations per provider state. | Can be re-enabled; provider semantics. |
+| Destroy key material | Destroys key per provider/lifecycle. | Backups, escrow, replicas, exports. |
+| Crypto erasure | Eliminates all key recovery paths needed for in-scope ciphertexts. | Key uniqueness, copies, derivation, plaintext, and recovery paths. |
+| Media sanitization | Processes media per sanitization procedure. | Physical/logical media and applicable standards. |
 
-### 2.4. Crypto erasure là một claim có điều kiện
+### 2.4. Crypto Erasure Is a Conditional Claim
 
-Không thể chỉ nhìn thấy KMS báo `PendingDeletion` hoặc `Destroyed` rồi kết luận toàn bộ dữ liệu đã được crypto-erased. Cần bằng chứng rằng:
+You cannot merely see KMS report `PendingDeletion` or `Destroyed` and conclude all data has been crypto-erased. Evidence is needed that:
 
-- Dữ liệu đã được mã hóa trước khi lưu.
-- Key phù hợp và độc lập với scope.
-- Không có plaintext copies nằm ngoài phạm vi.
-- Không có bản sao raw key hoặc wrapped key có thể khôi phục.
-- Không còn key derivation path.
-- Không còn provider backup/replica/escrow ngoài dự kiến.
-- Mọi data copies cần xử lý đã được xác định.
-- Provider semantics và deletion state đã được xác minh.
+- Data was encrypted prior to storage.
+- Key is appropriate and isolated to the scope.
+- No plaintext copies exist outside scope.
+- No recoverable raw key or wrapped key copies remain.
+- No key derivation path remains.
+- No unexpected provider backups/replicas/escrow remain.
+- All data copies requiring handling were identified.
+- Provider semantics and deletion state were verified.
 
 ---
 
-## 3. Điều kiện mật mã để crypto erasure có hiệu lực
+## 3. Cryptographic Conditions for Effective Crypto Erasure
 
-### 3.1. Dữ liệu phải được mã hóa trước khi lưu
+### 3.1. Data Must Be Encrypted Before Storage
 
-Crypto erasure không thể xóa dữ liệu plaintext bằng cách hủy một key chưa từng bảo vệ dữ liệu đó.
+Crypto erasure cannot erase plaintext data by destroying a key that never protected that data.
 
-Ví dụ không được bảo vệ:
+Unprotected example:
 
 ```text
 database stores plaintext
@@ -137,87 +137,87 @@ backup stores plaintext
 KMS stores an unrelated key
 ```
 
-Xóa KMS key không tác động tới plaintext trong database/backup.
+Deleting the KMS key has no effect on plaintext in the database/backups.
 
-### 3.2. Key phải có entropy và được sinh đúng cách
+### 3.2. Keys Must Have Sufficient Entropy and Proper Generation
 
-Key cần được tạo bằng CSPRNG hoặc cơ chế sinh key đã được phê duyệt, với entropy/độ dài phù hợp thuật toán.
+Keys must be generated using a CSPRNG or approved key-generation mechanism with entropy/length suited to the algorithm.
 
-Nếu key được tạo từ password yếu hoặc seed có thể đoán, hủy bản copy hiện tại chưa đủ nếu attacker có thể brute-force hoặc tái tạo key từ nguồn còn lại.
+If a key derives from a weak password or predictable seed, destroying the current copy is insufficient if attackers can brute-force or regenerate the key from remaining sources.
 
-### 3.3. Key phải gắn với phạm vi xóa rõ ràng
+### 3.3. Keys Must Match a Clear Erasure Scope
 
-Nếu một DEK mã hóa cả hồ sơ cần giữ và hồ sơ cần xóa, hủy DEK sẽ làm mất khả năng giải mã cả hai.
+If one DEK encrypts both retained records and records needing deletion, destroying the DEK loses decryptability for both.
 
-Thiết kế cần xác định granularity:
+Designs must define granularity:
 
 - Per object.
-- Per record hoặc nhóm record có lifecycle giống nhau.
+- Per record or record group sharing lifecycles.
 - Per tenant.
 - Per data class.
 - Per retention partition.
 
-Granularity càng nhỏ thì blast radius khi xóa nhầm càng hẹp, nhưng chi phí key management, metadata và KMS operations có thể tăng.
+Finer granularity narrows accidental-deletion blast radius, though key management, metadata, and KMS operation overhead may grow.
 
-### 3.4. Phải không còn bản sao key có thể sử dụng
+### 3.4. No Usable Key Copies May Remain
 
-Các bản sao có thể tồn tại ở:
+Copies may persist in:
 
-- Raw DEK trong application memory.
-- Key object trong KMS/HSM.
-- Wrapped DEK trong envelope metadata.
-- Backup/replica của wrapped DEK.
+- Raw DEKs in application memory.
+- Key objects in KMS/HSM.
+- Wrapped DEKs in envelope metadata.
+- Backups/replicas of wrapped DEKs.
 - Key escrow.
-- HSM backup domain.
-- Export/import package.
-- Secret manager hoặc local keystore.
-- Crash dump, heap dump, swap và VM snapshot.
-- Derived key có thể tái tạo từ master secret.
-- Một KEK khác có thể unwrap cùng DEK.
+- HSM backup domains.
+- Export/import packages.
+- Secret managers or local keystores.
+- Crash dumps, heap dumps, swap, and VM snapshots.
+- Derived keys regenerable from a master secret.
+- Another KEK able to unwrap the same DEK.
 
-Không thể khẳng định crypto erasure nếu một trong các đường này vẫn còn và có thể khôi phục key.
+Crypto erasure cannot be asserted if any of these paths persists and can recover the key.
 
-### 3.5. Không còn cách tái tạo key
+### 3.5. No Way to Regenerate the Key Remains
 
-Nếu key được derive:
+If a key is derived:
 
 ```text
 DEK = HKDF(masterSecret, salt, info)
 ```
 
-thì xóa DEK cache không đủ nếu `masterSecret`, `salt` và `info` vẫn còn và có thể chạy lại HKDF.
+deleting the DEK cache is insufficient while `masterSecret`, `salt`, and `info` remain and can re-run HKDF.
 
-Nếu muốn crypto-erase riêng một object, không nên dựa vào một master secret còn tồn tại để tái tạo deterministic key cho object đó, trừ khi có thêm một secret per-object được hủy độc lập.
+To independently crypto-erase one object, do not rely on a surviving master secret to deterministically recreate that object's key unless an independent per-object secret is destroyed alongside it.
 
-### 3.6. Thuật toán và implementation phải còn an toàn
+### 3.6. Algorithms and Implementations Must Remain Secure
 
-Crypto erasure giả định ciphertext không thể được giải mã khả thi nếu thiếu key. Nếu thuật toán yếu, key ngắn, nonce reuse nghiêm trọng hoặc implementation có lỗ hổng, việc hủy key không cứu được confidentiality đã bị phá theo một đường khác.
+Crypto erasure assumes ciphertext cannot be feasibly decrypted without the key. With weak algorithms, short keys, severe nonce reuse, or implementation bugs, destroying the key cannot rescue confidentiality already broken via another route.
 
-Với AEAD như AES-GCM, cần bảo đảm nonce discipline, tag verification, key separation và AAD binding. Crypto erasure không thay thế thiết kế mã hóa đúng.
+For AEAD like AES-GCM, enforce nonce discipline, tag verification, key separation, and AAD binding. Crypto erasure does not replace sound cryptographic design.
 
 ---
 
-## 4. Threat model: Ai còn có thể đọc dữ liệu sau khi hủy key?
+## 4. Threat Model: Who Can Still Read Data After Key Destruction?
 
-### 4.1. Phân biệt các đối thủ
+### 4.1. Distinguishing Adversaries
 
-| Đối thủ | Có thể còn gì? | Crypto erasure có giúp không? |
+| Adversary | What might they still hold? | Does crypto erasure help? |
 |---|---|---|
-| Người chỉ giữ ciphertext | Ciphertext copy. | Có thể, nếu không còn key/recovery path và crypto an toàn. |
-| Người giữ ciphertext + wrapped DEK | Bản mã và key được bọc. | Có thể, nếu wrapping key duy nhất đã bị hủy và không có bản sao. |
-| Người giữ raw DEK | Key plaintext và ciphertext. | Không; destroy KMS object không xóa bản sao của họ. |
-| Người giữ plaintext export | Dữ liệu rõ. | Không. |
-| Admin có thể restore KMS/HSM backup | Có thể khôi phục key. | Chưa hiệu lực cho tới khi backup/recovery path được xử lý. |
-| Attacker kiểm soát host khi DEK resident | Có thể đọc memory/dump. | Không nếu họ đã lấy key trước khi destroy. |
-| Operator có quyền re-enable key | Có thể khôi phục operation. | Disable chưa phải irreversible erasure. |
-| Downstream system có bản sao plaintext | Dữ liệu đã giải mã. | Không; cần downstream deletion process riêng. |
+| Holder of ciphertext only | Ciphertext copies. | Potentially yes, if no key/recovery paths remain and crypto is sound. |
+| Holder of ciphertext + wrapped DEK | Ciphertext and wrapped key. | Potentially yes, if the sole wrapping key was destroyed with no copies. |
+| Holder of raw DEK | Plaintext key and ciphertext. | No; destroying KMS objects does not delete their copy. |
+| Holder of plaintext export | Clear data. | No. |
+| Admin able to restore KMS/HSM backups | Can recover key. | Ineffective until backup/recovery paths are handled. |
+| Attacker controlling host while DEK resident | Can read memory/dumps. | No if they grabbed the key prior to destruction. |
+| Operator authorized to re-enable key | Can restore operations. | Disabling is not irreversible erasure. |
+| Downstream system with plaintext copy | Already-decrypted data. | No; requires separate downstream deletion workflow. |
 
-### 4.2. Xác định thời điểm exposure
+### 4.2. Identifying Exposure Timelines
 
-Cần xác định:
+Determine:
 
 ```text
-T_encrypt       = dữ liệu được mã hóa
+T_encrypt       = data encrypted
 T_last_plaintext_export
 T_last_raw_key_access
 T_key_disable
@@ -226,28 +226,28 @@ T_last_backup/escrow copy eliminated
 T_erasure_verified
 ```
 
-Nếu raw key có thể đã bị lộ trước `T_key_destroy`, việc destroy không đảo ngược exposure. Closure report phải ghi rõ khoảng thời gian và residual risk.
+If a raw key could have leaked before `T_key_destroy`, destruction does not reverse exposure. Closure reports must note the exposure window and residual risk.
 
-### 4.3. Attacker giữ key từ trước
+### 4.3. Attacker Held Key Earlier
 
-Giả sử attacker đã tải:
+Suppose an attacker downloaded:
 
 ```text
 ciphertext-C
 raw-DEK-A
 ```
 
-Tổ chức hủy DEK-A trong KMS ngày hôm nay. Attacker vẫn có thể giải mã ciphertext-C bằng bản DEK-A họ đã lưu.
+The organization destroys `DEK-A` in KMS today. The attacker can still decrypt `ciphertext-C` using their saved copy of `DEK-A`.
 
-Vì vậy, crypto erasure chỉ chống việc **khôi phục trong tương lai từ các bản sao còn nằm dưới quyền kiểm soát của tổ chức**, không thu hồi key đã bị exfiltrate.
+Thus, crypto erasure prevents only **future recovery from copies still under organizational control**, not recalling exfiltrated keys.
 
-### 4.4. Threat model cần nêu rõ trust boundary
+### 4.4. Threat Models Must State Trust Boundaries Clearly
 
-Một tuyên bố erasure nên chỉ ra có bao gồm hay không:
+An erasure claim should indicate whether it includes:
 
-- Cloud provider internal backup.
+- Cloud provider internal backups.
 - KMS/HSM replication.
-- Backup vault và offline escrow.
+- Backup vaults and offline escrow.
 - Employee/admin privileged access.
 - Customer-managed exports.
 - End-user devices.
@@ -255,13 +255,13 @@ Một tuyên bố erasure nên chỉ ra có bao gồm hay không:
 - Forensic/legal evidence.
 - Previously exfiltrated data.
 
-Không mở rộng claim vượt quá những nơi tổ chức có thể xác minh.
+Never extend claims beyond what the organization can verify.
 
 ---
 
-## 5. Key hierarchy quyết định khả năng crypto erasure
+## 5. Key Hierarchy Determines Crypto Erasure Capability
 
-### 5.1. Envelope encryption cơ bản
+### 5.1. Basic Envelope Encryption
 
 ```mermaid
 flowchart TD
@@ -274,11 +274,11 @@ flowchart TD
     WD --> O
 ```
 
-Nếu mọi object dùng cùng một KEK, hủy KEK có thể khiến nhiều wrapped DEKs không thể unwrap. Nhưng điều đó cũng có thể làm mất khả năng đọc **mọi object** phụ thuộc KEK, không chỉ object cần xóa.
+If all objects share one KEK, destroying the KEK makes many wrapped DEKs unwrappable. Yet it also destroys readability for **every object** depending on that KEK, not just the target object.
 
-### 5.2. Per-object DEK với shared KEK
+### 5.2. Per-Object DEK with Shared KEK
 
-Mỗi object có DEK riêng:
+Each object gets its own DEK:
 
 ```text
 Object A -> DEK-A -> wrapped by KEK-shared
@@ -286,23 +286,23 @@ Object B -> DEK-B -> wrapped by KEK-shared
 Object C -> DEK-C -> wrapped by KEK-shared
 ```
 
-Ưu điểm:
+Benefits:
 
-- Ciphertext mỗi object độc lập.
-- Có thể re-encrypt từng object.
-- Giới hạn blast radius của DEK.
-- Có thể thiết kế xóa envelope/DEK path theo object.
+- Each object's ciphertext is independent.
+- Objects can be re-encrypted individually.
+- Limits blast radius of a DEK.
+- Envelope/DEK paths can be designed for per-object deletion.
 
-Giới hạn:
+Limitations:
 
-- Nếu chỉ xóa wrapped DEK-A khỏi primary database nhưng backup vẫn có wrapped DEK-A, key vẫn có thể phục hồi qua KEK-shared.
-- Nếu raw DEK-A từng được cache/export, xóa envelope không xóa raw copy.
-- Nếu attacker có KEK-shared và bản wrapped DEK-A, họ có thể unwrap.
-- Hủy KEK-shared sẽ ảnh hưởng B và C.
+- Deleting `wrapped DEK-A` only from primary database leaves backups holding `wrapped DEK-A` recoverable via `KEK-shared`.
+- If `raw DEK-A` was cached/exported, deleting envelopes does not erase raw copies.
+- An attacker holding `KEK-shared` and `wrapped DEK-A` can unwrap it.
+- Destroying `KEK-shared` breaks B and C.
 
-### 5.3. Per-object wrapping key
+### 5.3. Per-Object Wrapping Key
 
-Một mô hình có key hủy độc lập:
+A model with independently destructible keys:
 
 ```text
 Object A -> DEK-A -> wrapped by KEK-A
@@ -310,29 +310,29 @@ Object B -> DEK-B -> wrapped by KEK-B
 Object C -> DEK-C -> wrapped by KEK-C
 ```
 
-Hủy duy nhất KEK-A có thể loại bỏ đường unwrap DEK-A nếu:
+Destroying `KEK-A` alone eliminates the unwrap path for `DEK-A` if:
 
-- KEK-A không có raw copies.
-- Không có backup/replica/escrow có thể khôi phục.
-- Không có alternate wrapping key cho DEK-A.
-- Không có derived path.
-- Không có plaintext hoặc raw DEK copies.
-- Provider deletion semantics được xác minh.
+- `KEK-A` has no raw copies.
+- No backups/replicas/escrow can recover it.
+- No alternate wrapping key exists for `DEK-A`.
+- No derived path exists.
+- No plaintext or raw DEK copies remain.
+- Provider deletion semantics are verified.
 
-Chi phí có thể cao nếu mỗi object tạo một KMS key resource riêng. Có thể dùng per-object secret/wrapping layer được quản lý bằng một hierarchy khác, nhưng phải phân tích kỹ khả năng xóa độc lập.
+Costs can rise if each object creates a separate KMS key resource. Per-object secrets/wrapping layers managed under another hierarchy can be used, provided independent destructibility is carefully analyzed.
 
-### 5.4. Per-tenant key
+### 5.4. Per-Tenant Key
 
 ```text
 Tenant A -> KEK-A -> DEKs for tenant A
 Tenant B -> KEK-B -> DEKs for tenant B
 ```
 
-Hủy KEK-A có thể xóa khả năng giải mã cả tenant A, nhưng không cho phép xóa riêng một record của tenant A nếu DEKs cùng được bọc bởi KEK-A và không có tầng riêng hơn.
+Destroying `KEK-A` can erase decryptability for all of Tenant A, yet does not permit deleting an individual record of Tenant A if DEKs share `KEK-A` without a finer tier.
 
-### 5.5. Hierarchical key wrapping
+### 5.5. Hierarchical Key Wrapping
 
-Một kiến trúc nhiều tầng:
+A multi-tier architecture:
 
 ```text
 Root recovery key
@@ -346,62 +346,62 @@ Root recovery key
                               +--> Ciphertext
 ```
 
-Muốn xóa một object, cần hủy object-level key path; không nhất thiết hủy tenant KEK hoặc root recovery key.
+To erase one object, destroy the object-level key path; no need to destroy the tenant KEK or root recovery key.
 
-Nhưng nếu object wrapping key được backup dưới root và có thể restore, hủy object-level KMS object chưa chắc đủ. Phải tính cả recovery chain.
+Yet if the object wrapping key is backed up under root and restorable, destroying the object-level KMS object is insufficient. Account for the full recovery chain.
 
-### 5.6. Chọn granularity theo yêu cầu xóa
+### 5.6. Choosing Granularity per Deletion Requirement
 
-| Granularity | Lợi ích | Blast radius khi xóa |
+| Granularity | Benefit | Blast radius on destruction |
 |---|---|---|
-| Per record | Xóa rất chi tiết. | Nhỏ nếu key độc lập thật. |
-| Per object | Phù hợp object storage. | Một object/generation. |
-| Per tenant | Dễ quản lý tenant lifecycle. | Toàn bộ dữ liệu tenant. |
-| Per data class | Quản lý theo retention. | Một nhóm dữ liệu lớn. |
-| Global KEK | Quản lý đơn giản hơn. | Có thể ảnh hưởng toàn hệ thống. |
+| Per record | Very fine deletion. | Small if keys are truly independent. |
+| Per object | Fits object storage. | One object/generation. |
+| Per tenant | Easy tenant lifecycle management. | All data of that tenant. |
+| Per data class | Managed by retention. | One large data group. |
+| Global KEK | Simpler management. | Can impact the entire system. |
 
-Không chọn global key rồi kỳ vọng crypto-shred theo record.
+Never choose a global key and expect record-level crypto-shredding.
 
 ---
 
-## 6. DEK, KEK và wrapped key: Xóa cái nào?
+## 6. DEK, KEK, and Wrapped Keys: Which to Destroy?
 
-### 6.1. Xóa raw DEK
+### 6.1. Deleting Raw DEKs
 
-Nếu DEK chỉ tồn tại trong một key store có khả năng destroy và không có copies khác, hủy DEK có thể loại bỏ khả năng decrypt payload.
+If a DEK exists solely in a destroyable key store with no other copies, destroying the DEK eliminates payload decryptability.
 
-Nhưng trong envelope encryption, DEK thường được lưu dưới dạng **wrapped DEK** để có thể mở lại sau này. Khi đó:
+Yet in envelope encryption, DEKs are typically saved as **wrapped DEKs** for later opening. Then:
 
-- Hủy một object handle chứa DEK nhưng giữ wrapped DEK và KEK có thể cho phép tái tạo DEK.
-- Xóa một bản wrapped DEK nhưng backup còn bản khác thì chưa đủ.
-- Hủy shared KEK sẽ tác động các wrapped DEKs khác.
-- Xóa raw DEK khỏi app memory chỉ giảm một bản copy.
+- Destroying a key handle holding a DEK while keeping wrapped DEK and KEK allows recreating the DEK.
+- Deleting one wrapped DEK while backups hold another copy is insufficient.
+- Destroying a shared KEK impacts other wrapped DEKs.
+- Clearing raw DEKs from app memory reduces only one copy.
 
-### 6.2. Xóa wrapped DEK
+### 6.2. Deleting Wrapped DEKs
 
-Wrapped DEK là ciphertext của key, không phải raw key. Xóa tất cả bản sao wrapped DEK có thể loại bỏ đường khôi phục trong một thiết kế cụ thể, nếu không có raw DEK hoặc alternate wrap.
+Wrapped DEKs are ciphertexts of keys, not raw keys. Deleting all copies of a wrapped DEK can eliminate recovery paths in a given design, provided no raw DEKs or alternate wraps exist.
 
-Nhưng đây là một claim phụ thuộc inventory: phải tìm được mọi bản sao trong primary, version history, replica, archive, backup, logs, cache và downstream.
+However, this is an inventory-dependent claim: you must find every copy across primary stores, version histories, replicas, archives, backups, logs, caches, and downstream systems.
 
-### 6.3. Xóa KEK
+### 6.3. Destroying KEKs
 
-Hủy KEK có thể khiến toàn bộ wrapped DEKs không mở được. Nếu KEK được dùng chung, blast radius rất lớn.
+Destroying a KEK renders all wrapped DEKs under it unopenable. For shared KEKs, the blast radius is huge.
 
-Trước khi hủy cần:
+Before destruction:
 
-- Inventory mọi wrapped DEKs.
-- Xác định các object còn cần retention.
-- Kiểm backup/replica/escrow.
-- Xác định key version và provider semantics.
-- Có owner approval và DR/legal review.
+- Inventory all wrapped DEKs.
+- Identify objects still needing retention.
+- Check backups/replicas/escrow.
+- Confirm key version and provider semantics.
+- Obtain owner approval and DR/legal review.
 
-### 6.4. Hủy root key
+### 6.4. Destroying Root Keys
 
-Hủy root/master key có thể làm mất khả năng khôi phục cả một hệ hierarchy. Đây là hành động có hậu quả diện rộng, không nên dùng để xóa một object đơn lẻ.
+Destroying root/master keys can lose recoverability for an entire hierarchy. This carries system-wide consequences and should never be used to erase a single object.
 
-### 6.5. Quy tắc thực tế
+### 6.5. Practical Rule
 
-Crypto erasure cần loại bỏ **mọi đường giải mã**, không chỉ một loại object cụ thể. Trước khi hành động phải trả lời:
+Crypto erasure must eliminate **every decryption path**, not merely one specific object type. Before acting, answer:
 
 ```text
 Which exact key material decrypts the target data?
@@ -414,11 +414,11 @@ Which plaintext copies already escaped?
 
 ---
 
-## 7. Derived keys và nguy cơ tái tạo sau khi xóa
+## 7. Derived Keys and Regeneration Risk Post-Deletion
 
-### 7.1. HKDF và deterministic derivation
+### 7.1. HKDF and Deterministic Derivation
 
-Ví dụ:
+Example:
 
 ```text
 DEK-A = HKDF(
@@ -429,64 +429,64 @@ DEK-A = HKDF(
 )
 ```
 
-Nếu chỉ xóa DEK-A cache mà giữ `tenantMasterSecret` và `objectId`, hệ thống có thể derive lại DEK-A.
+Deleting only the `DEK-A` cache while retaining `tenantMasterSecret` and `objectId` allows the system to re-derive `DEK-A`.
 
-### 7.2. Xóa salt không nhất thiết xóa khả năng tái tạo
+### 7.2. Deleting Salt Does Not Prevent Regeneration
 
-Salt thường không phải secret. Nếu salt được biết hoặc có thể suy ra từ object ID, xóa bản salt khỏi database không làm key không thể tái tạo.
+Salts are typically non-secret. If the salt is known or derivable from an object ID, deleting the salt record from the database does not make the key un-regenerable.
 
-### 7.3. Thiết kế để xóa một object độc lập
+### 7.3. Designing for Independent Per-Object Erasure
 
-Có thể dùng một secret entropy độc lập per object hoặc object wrapping key độc lập, sao cho không thể derive lại từ master còn tồn tại.
+Use an independent per-object entropy secret or independent object wrapping key so it cannot be re-derived from a surviving master.
 
-Nếu dùng derivation, cần có một secret per-object được bảo vệ và có thể destroy độc lập. Không coi `info`, object ID hoặc salt là key material bí mật.
+If using derivation, include a protected per-object secret capable of independent destruction. Never treat `info`, object IDs, or salts as secret key material.
 
-### 7.4. Master key deletion có blast radius
+### 7.4. Master Key Deletion Blast Radius
 
-Nếu mọi tenant/object key được derive từ một master, hủy master có thể làm mất toàn bộ dữ liệu phụ thuộc. Điều này có thể phù hợp khi xóa toàn bộ tenant hoặc data partition, nhưng nguy hiểm nếu chỉ xóa một record.
+If all tenant/object keys derive from one master, destroying the master wipes all dependent data. This may suit full-tenant or data-partition erasure, yet is dangerous for single-record deletion.
 
-### 7.5. Derived key inventory
+### 7.5. Derived Key Inventory
 
-Ghi:
+Record:
 
 - Master key ID/version.
 - KDF/algorithm/version.
 - Salt/context schema version.
 - `info`/domain separation identifier.
 - Scope (tenant/object).
-- Có thể derive lại hay không.
-- Nguồn recovery của master.
-- Các output đã export/cache.
+- Whether re-derivable.
+- Master recovery sources.
+- Exported/cached outputs.
 
-Không ghi IKM/master secret vào metadata.
+Never record IKM/master secrets into metadata.
 
 ---
 
-## 8. Kiểm kê mọi bản sao key và dữ liệu
+## 8. Inventorying All Key and Data Copies
 
-### 8.1. Dependency inventory
+### 8.1. Dependency Inventory
 
-Một inventory tối thiểu nên có:
+A minimal inventory should cover:
 
-| Thành phần | Câu hỏi |
+| Component | Question |
 |---|---|
-| Primary ciphertext | Có object/current version nào? |
-| Noncurrent versions | Storage versioning có giữ bản cũ không? |
-| Wrapped DEK | Bao nhiêu envelopes và ở đâu? |
-| Raw DEK | Có từng export ra app/process không? |
-| KEK | Immutable ID/version và state? |
-| Alternate wraps | DEK có được bọc dưới KEK khác không? |
-| KMS/HSM replica | Region/account/partition nào? |
-| Backup | Snapshot, archive, offline vault nào? |
-| Escrow | Ai giữ recovery capability? |
-| Derived keys | Có thể tái tạo từ master không? |
+| Primary ciphertext | Which objects/current versions exist? |
+| Noncurrent versions | Does storage versioning keep old copies? |
+| Wrapped DEKs | How many envelopes and where? |
+| Raw DEKs | Ever exported into apps/processes? |
+| KEK | Immutable ID/version and state? |
+| Alternate wraps | Are DEKs wrapped under other KEKs? |
+| KMS/HSM replicas | Which regions/accounts/partitions? |
+| Backups | Which snapshots, archives, offline vaults? |
+| Escrow | Who holds recovery capabilities? |
+| Derived keys | Reconstructible from a master? |
 | Memory copies | Heap/core dumps, swap, VM snapshots? |
-| Plaintext copies | Export, analytics, cache, downstream? |
-| Logs/traces | Có secret hoặc plaintext không? |
-| Third parties | Processor nào đã nhận bản giải mã? |
-| Legal hold | Có yêu cầu giữ dữ liệu/bản chứng cứ không? |
+| Plaintext copies | Exports, analytics, caches, downstream? |
+| Logs/traces | Any secrets or plaintext? |
+| Third parties | Which processors received decrypted copies? |
+| Legal hold | Any obligations to keep data/evidence? |
 
-### 8.2. Dependency graph
+### 8.2. Dependency Graph
 
 ```mermaid
 flowchart TB
@@ -500,11 +500,11 @@ flowchart TB
     AB --> V["Archive snapshot"]
 ```
 
-Xóa KEK-v5 sẽ ảnh hưởng object A, B, backup và có thể không làm gì với worker dump đã chứa raw DEK-A hoặc downstream plaintext.
+Deleting `KEK-v5` impacts objects A, B, and backups, yet may do nothing to worker dumps already holding raw `DEK-A` or downstream plaintext.
 
-### 8.3. `UNKNOWN` phải là trạng thái chính thức
+### 8.3. `UNKNOWN` Must Be an Official State
 
-Ví dụ:
+Example:
 
 ```text
 dependency=offline-archive-2024
@@ -512,40 +512,40 @@ status=UNKNOWN
 reason=restore-not-tested
 ```
 
-Không tự chuyển thành `ERASED` chỉ vì không tìm thấy log truy cập. Archive chưa kiểm tra vẫn có thể giữ wrapped key/ciphertext.
+Never auto-mark `ERASED` simply because no access logs appear. Uninspected archives may still hold wrapped keys/ciphertexts.
 
-### 8.4. Mẫu số phải bao gồm mọi nơi trong scope
+### 8.4. Denominators Must Cover Everything in Scope
 
-Nếu báo “100% objects erased” nhưng không tính backups, replicas, exports hoặc legal holds, báo cáo gây hiểu nhầm. Ghi rõ scope, excluded systems và lý do.
+Reporting "100% objects erased" while excluding backups, replicas, exports, or legal holds is misleading. Explicitly document scope, excluded systems, and rationale.
 
-### 8.5. Inventory không chỉ là một lần quét
+### 8.5. Inventory Is Not a One-Time Scan
 
-Key có thể được tạo/backup/export sau snapshot inventory. Cần freeze hoặc kiểm soát thay đổi trong deletion window, snapshot inventory có timestamp, và reconcile các events phát sinh sau đó.
+Keys may be created/backed up/exported after an inventory snapshot. Freeze or gate changes during the deletion window, timestamp inventory snapshots, and reconcile subsequent events.
 
 ---
 
-## 9. KMS/HSM: Disable, schedule deletion và destroy
+## 9. KMS/HSM: Disable, Schedule Deletion, and Destroy
 
-### 9.1. Disable không đồng nghĩa crypto erasure
+### 9.1. Disable Is Not Crypto Erasure
 
-Disable thường ngăn operation theo trạng thái provider, nhưng:
+Disable usually halts operations per provider state, yet:
 
-- Có thể enable lại.
-- Key material vẫn tồn tại.
-- Backup/replica có thể vẫn có.
-- Exported raw key vẫn hoạt động.
-- Wrapped key có thể vẫn được unwrap khi re-enable hoặc qua path khác.
+- Can be re-enabled.
+- Key material persists.
+- Backups/replicas may remain.
+- Exported raw keys keep working.
+- Wrapped keys can still unwrap once re-enabled or via other paths.
 
-Disable có thể là bước containment/validation trước khi destroy, nhưng không nên tự báo crypto-erased.
+Disable can serve as a containment/validation step prior to destruction, yet never self-reports as crypto-erased.
 
-### 9.2. Pending deletion không phải destroyed
+### 9.2. Pending Deletion Is Not Destroyed
 
-Một số KMS cung cấp trạng thái chờ xóa và khoảng thời gian có thể hủy lịch xóa. Trong thời gian này, key có thể vẫn recoverable hoặc có semantics riêng.
+Some KMS services provide a pending-deletion state and cancellation window. During this period, keys may remain recoverable or exhibit provider-specific semantics.
 
-Phải đọc đúng provider contract cho:
+Read exact provider contracts for:
 
 - Key type.
-- Generated hay imported material.
+- Generated vs imported material.
 - Region/account.
 - Replica/multi-region behavior.
 - Pending deletion window.
@@ -553,51 +553,51 @@ Phải đọc đúng provider contract cho:
 - Backup/restore/escrow.
 - Irreversibility point.
 
-Không suy luận từ một provider sang provider khác.
+Never extrapolate from one provider to another.
 
-### 9.3. HSM object deletion
+### 9.3. HSM Object Deletion
 
-HSM có thể có:
+HSMs may involve:
 
 - Key object deletion.
 - Partition/session cleanup.
-- Backup domain.
-- Secure backup/restore package.
+- Backup domains.
+- Secure backup/restore packages.
 - Replicated HSM clusters.
 - Vendor-specific zeroization.
-- Tamper response.
+- Tamper responses.
 
-Xóa object trên một partition chưa chứng minh không còn backup object ở security domain khác.
+Deleting an object on one partition does not prove no backup objects remain in another security domain.
 
-### 9.4. KMS provider-managed backup
+### 9.4. KMS Provider-Managed Backups
 
-Provider có thể giữ internal durability/replication mà customer không trực tiếp nhìn thấy. Cần xác định chính xác provider tuyên bố điều gì và API cho phép gì.
+Providers may maintain internal durability/replication invisible to customers. Determine precisely what providers commit and what APIs allow.
 
-Nếu provider không cung cấp customer-visible evidence về từng internal copy, report nên ghi giới hạn trust vào provider service boundary, không tự tuyên bố đã kiểm từng physical copy.
+If a provider supplies no customer-visible evidence for individual internal copies, reports should note the trust boundary on the provider service rather than claiming physical copy verification.
 
-### 9.5. Key alias không phải material
+### 9.5. Key Aliases Are Not Material
 
-Xóa alias hoặc chuyển alias sang key khác không hủy material của old key. Cần thao tác lifecycle trên immutable key resource/material version theo đúng provider semantics.
+Deleting or repointing an alias to another key does not destroy the old key's material. Run lifecycle operations against immutable key resources/material versions per exact provider semantics.
 
-### 9.6. Customer-managed và provider-managed key
+### 9.6. Customer-Managed vs Provider-Managed Keys
 
-Phân biệt:
+Distinguish:
 
-- Customer-managed key resource.
+- Customer-managed key resources.
 - Provider-managed internal key material.
 - Imported/BYOK material.
-- HSM-generated non-exportable key.
-- External key manager reference.
+- HSM-generated non-exportable keys.
+- External key manager references.
 
-Mỗi loại có deletion/recovery semantics khác nhau. Không dùng chung một runbook “delete key” cho tất cả.
+Each has different deletion/recovery semantics. Never apply one generic "delete key" runbook to all of them.
 
 ---
 
-## 10. Backup, replica và escrow: Kẻ thù lớn nhất của crypto erasure
+## 10. Backups, Replicas, and Escrow: Crypto Erasure's Biggest Adversaries
 
-### 10.1. Backup có thể giữ key sống sau deletion
+### 10.1. Backups Can Keep Keys Alive Post-Deletion
 
-Ví dụ:
+Example:
 
 ```text
 Day 1: backup wrapped-DEK-A + KEK backup
@@ -605,89 +605,89 @@ Day 10: primary KEK destroyed
 Day 30: restore old backup package
 ```
 
-Nếu backup KEK/escrow vẫn có thể restore, key path chưa thực sự biến mất.
+If backup KEKs/escrow remain restorable, the key path has not truly disappeared.
 
-### 10.2. Immutable backup
+### 10.2. Immutable Backups
 
-Immutable/WORM backup bảo vệ tính toàn vẹn và chống xóa sớm, nhưng có thể mâu thuẫn với yêu cầu crypto erasure ngay lập tức. Cần thiết kế:
+Immutable/WORM backups protect integrity against premature deletion, yet can conflict with immediate crypto erasure demands. Design for:
 
 - Per-object/per-tenant key isolation.
-- Retention của key backups.
+- Retention of key backups.
 - Legal hold exceptions.
-- Backup encryption hierarchy.
-- Erasure timing và audit.
+- Backup encryption hierarchies.
+- Erasure timing and auditing.
 - Provider-specific object lock semantics.
 
-### 10.3. Replication có thể nhân bản key path
+### 10.3. Replication Can Multiply Key Paths
 
-Cross-region replication có thể copy envelope metadata và wrapped DEKs. Nếu chỉ xóa primary metadata, replica vẫn có đường decrypt.
+Cross-region replication can copy envelope metadata and wrapped DEKs. Deleting only primary metadata leaves replicas with decryption paths.
 
-### 10.4. Escrow và recovery shares
+### 10.4. Escrow and Recovery Shares
 
-Nếu có M-of-N shares để phục hồi KEK, crypto erasure phải xem các shares/recovery authority có thể reconstruct key hay không. Xóa KMS object nhưng giữ đủ shares để restore có thể không phải erasure.
+If M-of-N shares exist to recover a KEK, crypto erasure must assess whether shares/recovery authorities can reconstruct the key. Deleting a KMS object while keeping enough shares to restore may negate erasure.
 
-### 10.5. Backup expiry không tự đồng nghĩa key erasure
+### 10.5. Backup Expiry Alone Does Not Equal Key Erasure
 
-Chờ backup hết retention chỉ có ý nghĩa khi:
+Waiting for backup retention expiry is meaningful only when:
 
-- Retention enforcement được xác minh.
-- Không có copy/export khác.
-- Key backup không tồn tại ở vault khác.
-- Backup media lifecycle được xử lý.
-- Không có legal hold kéo dài.
+- Retention enforcement is verified.
+- No other copies/exports exist.
+- Key backups do not reside in another vault.
+- Backup media lifecycles are handled.
+- No legal holds extend retention.
 
-### 10.6. Recovery design và erasure design phải cùng tồn tại
+### 10.6. Recovery Design and Erasure Design Must Coexist
 
-Backup tốt giúp khôi phục khi disaster, nhưng backup key có thể cản trở crypto erasure. Phải xác định policy theo data class: dữ liệu nào cần recoverability dài hạn, dữ liệu nào cần erasure độc lập, ai được override và audit thế nào.
+Good backups aid disaster recovery, yet key backups can obstruct crypto erasure. Define policies per data class: which data requires long-term recoverability, which requires independent erasure, who may override, and how it is audited.
 
 ---
 
-## 11. Plaintext copies: Phần crypto erasure không thể xử lý
+## 11. Plaintext Copies: What Crypto Erasure Cannot Touch
 
-### 11.1. Các bản sao plaintext thường bị quên
+### 11.1. Commonly Forgotten Plaintext Copies
 
-- API response đã trả cho client.
-- Browser cache/download.
+- API responses already returned to clients.
+- Browser caches/downloads.
 - Mobile local storage.
-- Search index.
-- Analytics warehouse.
+- Search indexes.
+- Analytics warehouses.
 - BI extracts.
 - Email attachments.
-- Temporary export.
-- Support ticket.
+- Temporary exports.
+- Support tickets.
 - Debug logs.
 - Crash dumps.
-- In-memory cache.
-- Third-party processor.
-- Printed copy.
+- In-memory caches.
+- Third-party processors.
+- Printed copies.
 
-### 11.2. Key deletion không tác động plaintext
+### 11.2. Key Deletion Does Not Affect Plaintext
 
-Nếu một downstream system đã nhận plaintext, xóa DEK không làm dữ liệu đó biến mất. Cần downstream deletion request/contract, audit acknowledgment hoặc media sanitization phù hợp.
+If a downstream system already received plaintext, deleting the DEK does not remove that data. Downstream deletion requests/contracts, audit acknowledgments, or suitable media sanitization are needed.
 
-### 11.3. Plaintext caches
+### 11.3. Plaintext Caches
 
-Cache có thể tồn tại sau khi database record bị xóa. Cần TTL, invalidation, memory cleanup, distributed cache controls và audit.
+Caches can outlive deleted database records. Enforce TTLs, invalidation, memory cleanup, distributed cache controls, and auditing.
 
-### 11.4. Memory dumps
+### 11.4. Memory Dumps
 
-Raw DEK có thể tồn tại trong heap/core dump hoặc snapshot. Nếu dump được lưu, key có thể còn recoverable sau khi KMS key bị destroy. Phải xử lý dump artifacts và access.
+Raw DEKs can sit in heap/core dumps or snapshots. If dumps are retained, keys may remain recoverable after KMS key destruction. Handle dump artifacts and access.
 
-### 11.5. Derived/aggregated data
+### 11.5. Derived/Aggregated Data
 
-Dữ liệu phân tích có thể không còn giữ nguyên record nhưng vẫn chứa thông tin có thể nhận diện/khôi phục. Đánh giá theo data governance/privacy policy; crypto erasure ở tầng object không tự xóa aggregates.
+Analytics data may shed raw record shapes yet preserve identifiable/recoverable information. Evaluate under data governance/privacy policies; object-level crypto erasure does not delete aggregates.
 
 ---
 
-## 12. Public-key cryptography và giới hạn của crypto erasure
+## 12. Public-Key Cryptography and Limits of Crypto Erasure
 
-### 12.1. Private key decrypt dữ liệu
+### 12.1. Private Keys Decrypting Data
 
-Nếu dữ liệu được mã hóa cho public key và chỉ private key tương ứng có thể giải mã, hủy private key có thể loại bỏ một đường decrypt — nếu không có bản private key khác, escrow hoặc recipient key khác.
+If data is encrypted for a public key and only the matching private key can decrypt it, destroying the private key can eliminate a decryption path—provided no other private key copies, escrow, or recipient keys exist.
 
-### 12.2. Multiple recipients
+### 12.2. Multiple Recipients
 
-Một ciphertext có thể được mã hóa key DEK rồi DEK được wrap cho nhiều recipient public keys:
+A ciphertext may be encrypted under a DEK which is then wrapped for multiple recipient public keys:
 
 ```text
 DEK-A
@@ -696,33 +696,33 @@ DEK-A
   +--> wrapped for recovery key
 ```
 
-Hủy một private key không đủ nếu recipient khác hoặc recovery key vẫn mở được DEK.
+Destroying one private key is insufficient if another recipient or recovery key can still unwrap the DEK.
 
-### 12.3. Public key không phải secret
+### 12.3. Public Keys Are Not Secrets
 
-Xóa public key không làm mất private key, và thường không tạo crypto erasure cho ciphertext. Public key có thể được tái tạo từ private key hoặc vẫn có bản sao rộng rãi.
+Deleting a public key does not destroy the private key, and generally creates no crypto erasure for ciphertext. Public keys can be derived from private keys or already exist widely.
 
-### 12.4. Signing key không xóa dữ liệu đã ký
+### 12.4. Signing Keys Do Not Erase Signed Data
 
-Hủy private signing key ngăn ký mới bằng key đó nếu không còn copies, nhưng:
+Destroying a private signing key stops new signing with that key if no copies remain, yet:
 
-- Không xóa signed document.
-- Không làm chữ ký cũ mất khả năng verify.
-- Không thu hồi chữ ký đã phát.
-- Không xóa public key/certificate.
-- Không xóa token đã được ký.
+- Does not delete signed documents.
+- Does not make old signatures unverifiable.
+- Does not revoke issued signatures.
+- Does not delete public keys/certificates.
+- Does not delete signed tokens.
 
-Nếu mục tiêu là vô hiệu hóa authentication token, cần revocation/session controls; đó là bài toán khác với crypto erasure.
+If the goal is invalidating authentication tokens, use revocation/session controls—a different problem from crypto erasure.
 
-### 12.5. Certificate revocation không phải crypto erasure
+### 12.5. Certificate Revocation Is Not Crypto Erasure
 
-CRL/OCSP/trust store updates thay đổi quyết định trust. Chúng không hủy key material hoặc ciphertext. Phải tách confidentiality erasure khỏi authenticity/trust revocation.
+CRL/OCSP/trust store updates alter trust decisions. They do not destroy key material or ciphertexts. Separate confidentiality erasure from authenticity/trust revocation.
 
 ---
 
-## 13. Crypto erasure theo data lifecycle và retention
+## 13. Crypto Erasure Across Data Lifecycle and Retention
 
-### 13.1. Data lifecycle
+### 13.1. Data Lifecycle
 
 ```mermaid
 flowchart LR
@@ -737,56 +737,56 @@ flowchart LR
     Destroy --> Verify["Verify scope and record evidence"]
 ```
 
-### 13.2. Erasure trigger
+### 13.2. Erasure Triggers
 
-Có thể là:
+Triggers may include:
 
-- User/customer erasure request.
+- User/customer erasure requests.
 - Contract termination.
 - Retention expiry.
-- Data minimization policy.
-- Decommission tenant.
+- Data minimization policies.
+- Tenant decommissioning.
 - Incident response.
-- End of cryptoperiod kết hợp data disposal.
+- End of cryptoperiod combined with data disposal.
 
-Trigger phải được xác thực, có scope và authorization. Không cho client gửi một `keyId` bất kỳ để tự hủy.
+Triggers must be authenticated, scoped, and authorized. Never let clients pass arbitrary `keyId` values for self-destruction.
 
-### 13.3. Legal hold và regulatory retention
+### 13.3. Legal Holds and Regulatory Retention
 
-Nếu có legal hold, litigation, audit hoặc retention requirement, không tự hủy key khiến dữ liệu bắt buộc phải giữ trở nên không thể truy cập.
+When legal holds, litigation, audits, or retention obligations apply, never destroy keys making mandatory-retained data inaccessible.
 
-Cần quyết định:
+Determine:
 
-- Hold áp dụng dữ liệu nào.
-- Hold có ngăn crypto erasure hay không.
-- Ai có thẩm quyền release hold.
-- Dữ liệu/key có được tách sang restricted archive không.
-- Khi nào được tiếp tục erasure.
+- Which data the hold covers.
+- Whether the hold blocks crypto erasure.
+- Who holds authority to release holds.
+- Whether data/keys can move to a restricted archive.
+- When erasure may resume.
 
-### 13.4. Erasure có thể theo cohort
+### 13.4. Cohort-Based Erasure
 
-Một tenant có thể có nhiều data classes với retention khác nhau. Không nhất thiết xóa toàn bộ tenant key khi một record hết hạn. Dùng per-object/per-class key granularity nếu yêu cầu xóa khác nhau.
+A tenant may hold multiple data classes with differing retention rules. Destroying the entire tenant key when one record expires is unnecessary. Use per-object/per-class key granularity when erasure requirements diverge.
 
-### 13.5. Data lifecycle phải bao gồm downstream
+### 13.5. Data Lifecycle Must Include Downstream
 
-Erasure request cần xác định controller/processor responsibilities, downstream deletion propagation, backups, analytics và evidence. Không coi một KMS operation là toàn bộ privacy workflow.
+Erasure requests must define controller/processor duties, downstream deletion propagation, backups, analytics, and evidence. Never treat one KMS call as the entire privacy workflow.
 
 ---
 
-## 14. Thiết kế crypto-erasure-friendly từ đầu
+## 14. Designing for Crypto-Erasure from the Start
 
-### 14.1. Key isolation
+### 14.1. Key Isolation
 
-- DEK unique per object/generation hoặc per erasure unit.
-- KEK scope phù hợp tenant/data class.
-- Immutable key ID/version trong envelope.
-- Không dùng global DEK cho dữ liệu khác retention.
-- Không tạo alternate wraps nếu không cần.
-- Không để derived key có thể tái tạo từ master còn tồn tại nếu cần xóa độc lập.
+- Unique DEK per object/generation or per erasure unit.
+- KEK scope aligned with tenant/data class.
+- Immutable key IDs/versions in envelopes.
+- Never share global DEKs across differing retention periods.
+- Avoid creating unnecessary alternate wraps.
+- Never allow derived keys regenerable from surviving masters if independent erasure is needed.
 
-### 14.2. Envelope format có version
+### 14.2. Versioned Envelope Format
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```json
 {
@@ -802,11 +802,11 @@ Ví dụ minh họa:
 }
 ```
 
-Đây là schema minh họa, không phải response của KMS provider. `tenantRef`/`objectGenerationId` phải được kiểm qua trusted registry và authorization, không tin metadata do caller tự cung cấp.
+This is an illustrative schema, not a KMS provider response. `tenantRef`/`objectGenerationId` must be checked against trusted registries and authorization, never trusting caller-supplied metadata blindly.
 
-### 14.3. AAD binding
+### 14.3. AAD Binding
 
-AAD có thể bind:
+AAD can bind:
 
 - Tenant ID.
 - Immutable object generation.
@@ -815,25 +815,25 @@ AAD có thể bind:
 - Content key ID.
 - Schema version.
 
-Điều này chống substitution/cross-tenant confusion. Nhưng nếu AAD chứa key ID mutable, rewrap có thể làm tag fail. Phân tách content AAD và wrapping context theo protocol.
+This prevents substitution/cross-tenant confusion. Yet if AAD embeds mutable key IDs, rewrapping can cause tag failures. Separate content AAD from wrapping context per protocol.
 
-### 14.4. Không để envelope metadata chứa raw DEK
+### 14.4. Never Put Raw DEKs in Envelope Metadata
 
-`wrappedDek` là ciphertext/wrapped material, vẫn cần access control và integrity. Không đưa plaintext DEK vào JSON/manifest/log để thuận tiện restore.
+`wrappedDek` is ciphertext/wrapped material yet still needs access control and integrity. Never put plaintext DEKs into JSON/manifests/logs for restore convenience.
 
-### 14.5. Recovery policy phải có giới hạn
+### 14.5. Recovery Policies Must Have Bounds
 
-Backup/escrow của per-object wrapping keys có thể phá mục tiêu xóa độc lập. Thiết kế cần nói rõ key nào được backup, thời gian giữ, ai restore, và khi nào không còn recovery path.
+Backups/escrow of per-object wrapping keys can defeat independent erasure. Designs must specify which keys are backed up, retention periods, restore authorities, and when recovery paths cease.
 
-### 14.6. Không dùng shared key cho mục tiêu xóa granular
+### 14.6. Never Use Shared Keys for Granular Erasure Goals
 
-Nếu nhiều objects dùng cùng DEK, xóa một object bằng crypto erasure sẽ kéo theo mọi object khác. Nếu cùng KEK nhưng DEK độc lập, có thể xóa theo DEK path mà không hủy shared KEK — nhưng phải loại bỏ mọi bản sao của DEK/wrapped DEK và không có alternate path.
+If multiple objects share a DEK, crypto-erasing one object takes all others down with it. If sharing a KEK with independent DEKs, you can erase along the DEK path without destroying the shared KEK—provided all DEK/wrapped-DEK copies and alternate paths are eliminated.
 
 ---
 
-## 15. Quy trình crypto erasure có kiểm soát
+## 15. Controlled Crypto Erasure Workflow
 
-### 15.1. Tám pha tổng quát
+### 15.1. Eight Generalized Phases
 
 ```mermaid
 flowchart TD
@@ -846,18 +846,18 @@ flowchart TD
     G --> H["8. Verify, audit and close with residual limits"]
 ```
 
-### 15.2. Pha 1 — Xác thực yêu cầu
+### 15.2. Phase 1 — Authenticate Request
 
-- Xác thực requester/tenant owner.
-- Xác minh quyền yêu cầu erasure.
-- Ghi request ID, purpose và timestamp.
-- Chống replay/double execution.
-- Không cho phép client tự truyền arbitrary KMS key ID.
-- Kiểm quyền legal/compliance và policy.
+- Authenticate requester/tenant owner.
+- Verify erasure request permissions.
+- Log request ID, purpose, and timestamp.
+- Prevent replay/double execution.
+- Reject arbitrary client-passed KMS key IDs.
+- Check legal/compliance and policy permissions.
 
-### 15.3. Pha 2 — Xác định chính xác phạm vi
+### 15.3. Phase 2 — Resolve Exact Scope
 
-Ghi:
+Record:
 
 ```text
 tenant
@@ -870,166 +870,166 @@ known downstream processors
 erasureUnitId
 ```
 
-Không dùng logical alias hoặc tên file mơ hồ làm định danh duy nhất.
+Never rely on logical aliases or ambiguous filenames as sole identifiers.
 
-### 15.4. Pha 3 — Inventory toàn bộ key path
+### 15.4. Phase 3 — Inventory All Key Paths
 
-Tìm:
+Locate:
 
-- Raw DEK/key objects.
+- Raw DEKs/key objects.
 - Wrapped DEK references.
-- KEK and parent keys.
+- KEKs and parent keys.
 - Alternate wrapping keys/recipients.
 - Derived-key masters.
 - KMS/HSM replicas.
 - Backup/escrow packages.
 - Heap/core dumps and snapshots.
 - Plaintext exports/caches.
-- Data lake/search indexes/downstream copies.
+- Data lakes/search indexes/downstream copies.
 
-### 15.5. Pha 4 — Legal hold, retention và recovery check
+### 15.5. Phase 4 — Legal Hold, Retention, and Recovery Checks
 
-- Có legal hold không?
-- Backup retention còn bắt buộc không?
-- Data có cần lưu để audit nhưng không cần truy cập thường xuyên không?
-- Có bản sao plaintext bên downstream không?
-- Có customer-owned exports không?
-- Key có dùng chung với data cần giữ không?
-- Recovery path nào sẽ bị phá hủy?
+- Are legal holds active?
+- Is backup retention still mandatory?
+- Must data stay archived for audits despite infrequent access?
+- Do downstream plaintext copies exist?
+- Do customer-owned exports exist?
+- Is the key shared with retained data?
+- Which recovery paths will break?
 
-Nếu chưa rõ, không tự tiến hành destructive operation.
+If unclear, do not proceed with destructive operations.
 
-### 15.6. Pha 5 — Approval và separation of duties
+### 15.6. Phase 5 — Approvals and Separation of Duties
 
-- Data owner xác nhận scope.
-- Key custodian xác nhận dependency graph.
-- Security phê duyệt risk/cryptographic design.
-- Legal/compliance xác nhận hold/retention.
-- Operator thực hiện thao tác.
-- Auditor/independent reviewer kiểm evidence.
+- Data owner confirms scope.
+- Key custodian confirms dependency graph.
+- Security approves risk/cryptographic design.
+- Legal/compliance confirms holds/retention.
+- Operator executes operation.
+- Auditor/independent reviewer inspects evidence.
 
-Key deletion có blast radius lớn nên yêu cầu dual control/quorum theo policy.
+Key deletion carries large blast radius and requires dual control/quorum per policy.
 
-### 15.7. Pha 6 — Destroy đúng key path
+### 15.7. Phase 6 — Destroy Exact Key Paths
 
-- Xác định exact immutable key IDs/material versions.
-- Disable/restrict nếu cần để validation.
-- Hủy key material theo provider-supported procedure.
-- Xóa/revoke alternate wraps và recovery capabilities theo scope.
-- Xử lý HSM backup/replica/escrow.
-- Không destroy shared KEK nếu chỉ cần erase một object.
-- Ghi provider request IDs và actual state readback.
+- Identify exact immutable key IDs/material versions.
+- Disable/restrict if needed for validation.
+- Destroy key material via provider-supported procedures.
+- Delete/revoke alternate wraps and recovery capabilities in scope.
+- Handle HSM backups/replicas/escrow.
+- Never destroy a shared KEK when erasing only one object.
+- Record provider request IDs and actual state readbacks.
 
-### 15.8. Pha 7 — Reconcile mọi bản sao
+### 15.8. Phase 7 — Reconcile All Copies
 
-- Primary database/object versions.
-- Replicas và regional copies.
-- Backup snapshots và archive.
+- Primary databases/object versions.
+- Replicas and regional copies.
+- Backup snapshots and archives.
 - Key escrow/recovery shares.
-- Caches, memory, dumps và temporary files.
+- Caches, memory, dumps, and temp files.
 - Analytics/search/downstream processors.
 - External exports/processor acknowledgments.
-- Media sanitization khi policy yêu cầu.
+- Media sanitization when policy requires.
 
-Không tự khẳng định mọi physical copy đã biến mất nếu provider không cung cấp evidence đó.
+Never assert all physical copies disappeared unless the provider supplies that evidence.
 
-### 15.9. Pha 8 — Verify và closeout
+### 15.9. Phase 8 — Verify and Closeout
 
-- Key state/deletion evidence từ provider.
-- Không còn alternate unwrap/derive path theo inventory.
-- Representative ciphertext không còn decrypt được bằng authorized recovery path trong controlled test (không brute-force).
-- Không ảnh hưởng data ngoài scope.
-- Audit/approval hoàn chỉnh.
-- Residual limitations và unknowns được nêu rõ.
-- Erasure certificate/report không chứa raw secrets.
+- Key state/deletion evidence from provider.
+- Zero alternate unwrap/derive paths remaining per inventory.
+- Representative ciphertext fails decryption via authorized recovery paths in controlled tests (no brute force).
+- Out-of-scope data unaffected.
+- Audits/approvals complete.
+- Residual limitations and unknowns clearly stated.
+- Erasure certificates/reports contain no raw secrets.
 
 ---
 
-## 16. KMS/HSM deletion semantics: Điều cần đọc kỹ
+## 16. KMS/HSM Deletion Semantics: What to Read Carefully
 
-### 16.1. Các trạng thái không đồng nghĩa
+### 16.1. States Are Not Synonymous
 
-| Trạng thái | Ý nghĩa thường gặp | Crypto-erasure claim? |
+| State | Common meaning | Crypto-erasure claim? |
 |---|---|---|
-| Active | Có thể thực hiện operation theo policy. | Không. |
-| Disabled | Operation bị chặn theo provider state. | Chưa. |
-| Scheduled/pending deletion | Chờ xóa, có thể có cancellation window. | Chưa. |
-| Destroyed/deleted | Provider báo key material/object đã bị hủy theo semantics. | Chỉ là một bằng chứng trong toàn bộ key-path review. |
-| Alias removed | Tên logic không còn trỏ key. | Không. |
-| Grant revoked | Principal mất quyền theo grant đó. | Không. |
-| HSM object deleted | Object bị xóa khỏi boundary cụ thể. | Cần kiểm backup/replica/security domain. |
+| Active | Operations permitted per policy. | No. |
+| Disabled | Operations blocked per provider state. | Not yet. |
+| Scheduled/pending deletion | Awaiting deletion, possibly with cancel window. | Not yet. |
+| Destroyed/deleted | Provider reports key material/object destroyed per semantics. | Only one piece of evidence in full key-path review. |
+| Alias removed | Logical name no longer points to key. | No. |
+| Grant revoked | Principal lost grant permissions. | No. |
+| HSM object deleted | Object removed from specific boundary. | Must check backups/replicas/security domains. |
 
-### 16.2. Provider-specific questions
+### 16.2. Provider-Specific Questions
 
-Trước khi dùng KMS/HSM cho crypto erasure, xác minh:
+Before using KMS/HSM for crypto erasure, verify:
 
-1. Generated key material có internal backup không?
-2. Imported key có reimport/expiration behavior gì?
-3. Deletion có pending window không?
-4. Có thể cancel deletion không?
-5. Multi-region replica có bị xóa cùng không?
-6. Key material version cũ có còn được dùng decrypt không?
-7. HSM backup blob có thể restore không?
-8. External key manager có thể tái cung cấp material không?
-9. Audit event nào chứng minh destruction?
-10. Provider có cam kết gì về physical media sanitization và giới hạn nào?
+1. Does generated key material have internal backups?
+2. What reimport/expiration behaviors apply to imported keys?
+3. Does deletion have a pending window?
+4. Can deletion be canceled?
+5. Are multi-region replicas deleted together?
+6. Can older key material versions still decrypt?
+7. Can HSM backup blobs restore objects?
+8. Can external key managers re-supply material?
+9. Which audit events prove destruction?
+10. What physical media sanitization commitments and limits does the provider state?
 
-### 16.3. Không tự suy đoán internal copies
+### 16.3. Do Not Guess Internal Copies
 
-Với provider-managed KMS, customer có thể không quan sát physical backup copies. Khi đó cần dựa trên provider contract, service controls, deletion confirmation và risk acceptance. Ghi rõ điều gì đã kiểm được và điều gì nằm trong trust boundary của provider.
+In provider-managed KMS, customers may lack visibility into physical backup copies. Rely on provider contracts, service controls, deletion confirmations, and risk acceptance. Document what was verified vs what lies inside the provider trust boundary.
 
-### 16.4. External key manager
+### 16.4. External Key Managers
 
-Nếu KMS dùng external key manager/HYOK, phải xem:
+If KMS uses an external key manager/HYOK, check:
 
-- External key service có bản backup riêng không?
-- Key material có thể được restore từ HSM khác không?
-- Connectivity loss có làm key tạm unavailable hay permanently destroyed?
-- Provider cache/cached key material có tồn tại không?
-- Erasure request có phải propagate tới external manager không?
+- Does the external key service hold separate backups?
+- Can key material restore from another HSM?
+- Does connectivity loss make keys temporarily unavailable or permanently destroyed?
+- Do provider caches/cached key material exist?
+- Must erasure requests propagate to the external manager?
 
-### 16.5. Không thử destructive operation trên production
+### 16.5. Never Test Destructive Operations in Production
 
-Kiểm provider deletion semantics bằng test key và isolated environment. Không schedule/delete production KEK để “xem có restore được không”.
+Verify provider deletion semantics using test keys in isolated environments. Never schedule/delete production KEKs just to "see if it can restore."
 
 ---
 
-## 17. Backups và immutable retention
+## 17. Backups and Immutable Retention
 
-### 17.1. Xóa key có thể xung đột với backup retention
+### 17.1. Key Deletion Can Conflict with Backup Retention
 
-Một tổ chức có thể phải giữ encrypted backups nhiều tháng/năm. Crypto erasure có thể làm chúng không còn decrypt được trước khi media retention kết thúc, nếu policy cho phép và key copies được kiểm soát.
+Organizations may need to retain encrypted backups for months/years. Crypto erasure can render them undecryptable before media retention ends, if policy permits and key copies are controlled.
 
-### 17.2. Per-object key backup có thể phá erasure
+### 17.2. Per-Object Key Backups Can Defeat Erasure
 
-Nếu backup vault lưu per-object KEK hoặc đủ recovery shares, tổ chức có thể restore key sau khi primary key đã bị destroy. Do đó backup design phải quy định:
+If backup vaults store per-object KEKs or sufficient recovery shares, organizations can restore keys after primary keys are destroyed. Backup designs must specify:
 
-- Có backup object-level key hay không.
+- Whether object-level keys are backed up.
 - Backup key retention.
 - Key deletion propagation.
 - Escrow exceptions.
 - Erasure timing.
-- Restore authorization và audit.
+- Restore authorization and auditing.
 
-### 17.3. Immutable ciphertext và mutable key path
+### 17.3. Immutable Ciphertext vs Mutable Key Paths
 
-Có thể giữ immutable ciphertext để đáp ứng storage retention nhưng destroy key để đạt confidentiality erasure. Tuy nhiên cần chắc chắn không còn đường giải mã và không có plaintext copy.
+You can retain immutable ciphertext to meet storage retention while destroying keys to achieve confidentiality erasure. Yet ensure zero decryption paths and zero plaintext copies remain.
 
-### 17.4. Backup catalog cũng chứa metadata nhạy cảm
+### 17.4. Backup Catalogs Also Hold Sensitive Metadata
 
-Catalog có thể tiết lộ tenant/object/key references. Cần access control và retention; nhưng không nhầm việc xóa catalog với xóa key material.
+Catalogs can reveal tenant/object/key references. Enforce access controls and retention; yet never confuse deleting catalogs with deleting key material.
 
-### 17.5. Restore sau erasure phải bị chặn
+### 17.5. Restores Post-Erasure Must Be Blocked
 
-DR restore không được vô tình khôi phục key đã bị xóa hợp lệ. Cần erasure tombstone/denylist hoặc authoritative lifecycle registry được backup độc lập và replay vào recovery environment.
+DR restores must not accidentally restore legitimately erased keys. Use erasure tombstones/denylists or authoritative lifecycle registries backed up independently and replayed into recovery environments.
 
-Nếu backup catalog cũ không biết erasure đã xảy ra, restore có thể hồi sinh key path. Đây là một trong những failure mode quan trọng nhất.
+If an old backup catalog lacks knowledge of an erasure, restores can resurrect key paths. This is one of the most critical failure modes.
 
 ---
 
-## 18. Erasure tombstone và chống resurrection
+## 18. Erasure Tombstones and Anti-Resurrection
 
-### 18.1. Vấn đề
+### 18.1. The Problem
 
 ```text
 T0: Backup snapshot contains wrapped DEK-A and key metadata
@@ -1038,13 +1038,13 @@ T2: Disaster recovery restores snapshot from T0
 T3: Old key reference or backup copy is restored
 ```
 
-Nếu recovery system không biết erasure đã xảy ra, key/data path có thể sống lại.
+If recovery systems do not know erasure happened, key/data paths can resurrect.
 
-### 18.2. Tombstone là gì?
+### 18.2. What Is a Tombstone?
 
-Một **erasure tombstone** là record bất biến/được bảo vệ ghi rằng một erasure unit, key ID hoặc generation đã bị hủy theo policy và không được restore/reactivate.
+An **erasure tombstone** is an immutable/protected record stating that an erasure unit, key ID, or generation was destroyed per policy and must not be restored/reactivated.
 
-Có thể chứa:
+It may contain:
 
 ```text
 erasureRequestId
@@ -1058,74 +1058,74 @@ approval references
 restore-deny status
 ```
 
-Không chứa raw key material.
+It contains no raw key material.
 
-### 18.3. Tombstone phải nằm ngoài backup bị rollback
+### 18.3. Tombstones Must Sit Outside Rolled-Back Backups
 
-Nếu tombstone chỉ ở cùng database snapshot cũ, restore snapshot có thể làm mất tombstone. Cần một registry/audit domain độc lập, versioned/append-only và có thể replay trong DR.
+If tombstones sit inside the same old database snapshot, restoring the snapshot erases the tombstone. Maintain an independent, versioned/append-only registry/audit domain replayable during DR.
 
-### 18.4. Chặn resurrection trong restore workflow
+### 18.4. Blocking Resurrection in Restore Workflows
 
-Trước khi restore key backup:
+Before restoring key backups:
 
 1. Load authoritative erasure tombstones.
-2. Kiểm key ID, object generation và erasure scope.
-3. Deny restore/reimport cho key đã bị crypto-erased.
+2. Check key IDs, object generations, and erasure scopes.
+3. Deny restore/reimport for crypto-erased keys.
 4. Reconcile old backup manifests.
-5. Audit denied resurrection attempt.
+5. Audit denied resurrection attempts.
 
-### 18.5. Tombstone không phải key destruction
+### 18.5. Tombstones Are Not Key Destruction
 
-Tombstone chặn hệ thống khôi phục key theo policy. Nó không xóa bản raw key attacker đã có và không thay provider deletion. Cần cả hai controls.
+Tombstones block systems from restoring keys per policy. They do not delete raw keys held by attackers and do not replace provider deletion. Both controls are needed.
 
 ---
 
-## 19. Data copies và media sanitization
+## 19. Data Copies and Media Sanitization
 
-### 19.1. Crypto erasure và media sanitization bổ sung nhau
+### 19.1. Crypto Erasure and Media Sanitization Complement Each Other
 
-Crypto erasure có thể hữu ích khi dữ liệu đã mã hóa và key có thể được hủy độc lập. Media sanitization xử lý media theo phương pháp phù hợp (clear, purge, destroy theo tiêu chuẩn/thiết bị).
+Crypto erasure excels when data is encrypted and keys can be destroyed independently. Media sanitization handles media via suitable methods (clear, purge, destroy per standards/devices).
 
-Nếu threat model yêu cầu loại bỏ vật lý hoặc provider không thể xác nhận key-copy elimination, media sanitization hoặc data deletion khác có thể vẫn cần.
+If threat models demand physical elimination or providers cannot verify key-copy elimination, media sanitization or other data deletion remains necessary.
 
-### 19.2. Không phải mọi media đều có cùng semantics
+### 19.2. Not All Media Share Identical Semantics
 
-- HDD.
-- SSD/NVMe với wear leveling.
+- HDDs.
+- SSDs/NVMe with wear leveling.
 - Tape.
-- Object storage nội bộ cloud.
+- Cloud-internal object storage.
 - VM disks/snapshots.
 - RAM/hibernation.
 - Mobile flash.
-- Backup appliance.
+- Backup appliances.
 
-Overwrite một logical file không chứng minh mọi physical block đã bị ghi đè, nhất là trên flash và managed storage.
+Overwriting one logical file does not prove all physical blocks were overwritten, particularly on flash and managed storage.
 
-### 19.3. Cloud storage
+### 19.3. Cloud Storage
 
-Customer thường không kiểm soát physical media. Phải dựa trên provider data deletion/sanitization contract, encryption-at-rest design, key management và audit. Không tuyên bố đã physically overwrite sector nếu không có bằng chứng.
+Customers rarely control physical media. Rely on provider data deletion/sanitization contracts, encryption-at-rest designs, key management, and audits. Never claim physical sector overwrites without evidence.
 
-### 19.4. Key deletion không thay secure disposal của media
+### 19.4. Key Deletion Does Not Replace Secure Media Disposal
 
-Nếu media có plaintext data, raw key hoặc unencrypted export, crypto erasure của một KEK không xử lý được các nội dung đó. Cần inventory và sanitization phù hợp.
+If media holds plaintext data, raw keys, or unencrypted exports, crypto erasure of a KEK leaves those contents untouched. Inventory and sanitize appropriately.
 
 ---
 
-## 20. Java 17: Deletion gate trước khi thực hiện crypto erasure
+## 20. Java 17: Deletion Gate Before Executing Crypto Erasure
 
-Ví dụ sau mô phỏng một **policy gate** kiểm tra evidence trước khi cho phép workflow gọi provider destroy operation. Code **không thực sự xóa key**.
+The example below simulates a **policy gate** checking evidence before permitting a workflow to invoke provider destruction operations. The code **does not actually delete keys**.
 
-Các điều kiện được kiểm:
+Checked conditions:
 
-- Dữ liệu đã được mã hóa trước khi lưu.
-- Key scope đủ hẹp và không dùng chung ngoài phạm vi.
-- Key copies, wrappers, replicas, backups và escrow đã được kiểm kê.
-- Không còn alternate derivation path.
-- Plaintext copies đã được xử lý theo policy.
-- Legal hold/retention đã được giải quyết.
-- Dual control/approval đã hoàn tất.
-- Provider deletion semantics đã được xác minh.
-- Erasure tombstone/restore-deny control đã sẵn sàng.
+- Data encrypted prior to storage.
+- Key scope sufficiently narrow and unshared outside scope.
+- Key copies, wrappers, replicas, backups, and escrow inventoried.
+- No alternate derivation paths remain.
+- Plaintext copies handled per policy.
+- Legal holds/retention cleared.
+- Dual control/approvals complete.
+- Provider deletion semantics verified.
+- Erasure tombstones/restore-deny controls ready.
 
 ```java
 import java.util.ArrayList;
@@ -1269,37 +1269,37 @@ public final class CryptoErasureGateDemo {
 }
 ```
 
-### 20.1. Kết quả dự kiến
+### 20.1. Expected Output
 
 ```text
 ERASURE_ELIGIBLE_FOR_APPROVED_PROVIDER_WORKFLOW
 ```
 
-Đây chỉ là kết quả khi tất cả boolean evidence trong demo là `true`. Nó không chứng minh evidence đó là thật hoặc provider đã xóa key.
+This only reflects all demo boolean flags set to `true`. It does not prove the evidence is genuine or that the provider deleted the key.
 
-### 20.2. Negative case
+### 20.2. Negative Case
 
-Nếu `backupsAndEscrowReviewed=false` hoặc `keyIsUniqueToScope=false`, gate trả `ERASURE_BLOCKED` và liệt kê blocker. Không được override bằng cách set mọi boolean thành `true` chỉ để hoàn tất workflow.
+If `backupsAndEscrowReviewed=false` or `keyIsUniqueToScope=false`, the gate returns `ERASURE_BLOCKED` and lists blockers. Never override by setting booleans to `true` just to finish a workflow.
 
-### 20.3. Giới hạn của demo
+### 20.3. Limitations of the Demo
 
-- Boolean evidence được truyền vào; code không tự kiểm KMS/HSM, backup vault hay legal system.
-- Không có authenticated actor, RBAC/ABAC, signature hoặc approval backend.
-- Không thực hiện `DeleteKey`, `Destroyable.destroy()` hoặc crypto operation nào.
-- Không xử lý race giữa inventory snapshot và key creation/backup mới.
-- Không có distributed transaction/tombstone replication.
-- Không chứng minh không có plaintext copies ngoài hệ thống.
-- Production cần signed evidence references, timestamps, source identity và provider readback.
+- Boolean evidence is passed in; code does not inspect KMS/HSM, backup vaults, or legal systems.
+- No authenticated actors, RBAC/ABAC, signatures, or approval backends.
+- Executes no `DeleteKey`, `Destroyable.destroy()`, or crypto operations.
+- Does not address race conditions between inventory snapshots and new key creation/backups.
+- No distributed transactions/tombstone replication.
+- Does not prove absence of off-system plaintext copies.
+- Production requires signed evidence references, timestamps, source identities, and provider readbacks.
 
-### 20.4. Tại sao gate chỉ trả “eligible”?
+### 20.4. Why Does the Gate Return Only "Eligible"?
 
-Authorization và thực thi deletion là hai bước khác nhau. Một controller production phải revalidate ngay trước destructive call, dùng idempotency/operation ID, kiểm actual key state sau call và reconcile tombstone. Không nên cho một kết quả kiểm tra cũ tự động xóa key sau nhiều giờ.
+Authorization and deletion execution are two distinct steps. A production controller must revalidate immediately before destructive calls, use idempotency/operation IDs, inspect actual post-call key states, and reconcile tombstones. Never allow stale check results from hours earlier to auto-delete keys.
 
 ---
 
-## 21. Pseudocode workflow crypto erasure
+## 21. Crypto Erasure Workflow Pseudocode
 
-Đoạn sau là **pseudocode** mô tả control flow, không phải API của một cloud provider:
+The snippet below is **pseudocode** illustrating control flow, not any cloud provider's API:
 
 ```text
 cryptoErase(erasureRequest):
@@ -1334,36 +1334,36 @@ cryptoErase(erasureRequest):
   closeWithExplicitScopeAndResidualLimitations()
 ```
 
-### 21.1. Freeze writes và key references
+### 21.1. Freeze Writes and Key References
 
-Nếu vẫn có worker tạo object/envelope mới trong lúc inventory, deletion có thể bỏ sót dependency vừa sinh. Có thể dùng lifecycle state `ERASURE_IN_PROGRESS`, chặn writes mới và chặn key reference creation trong scope.
+If workers keep creating objects/envelopes during inventory, deletion may miss newly generated dependencies. Use a lifecycle state like `ERASURE_IN_PROGRESS` to block new writes and key reference creation in scope.
 
-### 21.2. Revalidate ngay trước destructive action
+### 21.2. Revalidate Immediately Before Destructive Action
 
-Giữa inventory và destroy có thể có:
+Between inventory and destroy, changes may occur:
 
 - New wrapped DEK.
 - New replica.
 - Backup snapshot.
 - New escrow package.
 - Legal hold.
-- Restore operation đang chạy.
+- In-flight restore operation.
 
-Cần revalidate và serialize destructive lifecycle changes theo scope.
+Revalidate and serialize destructive lifecycle changes per scope.
 
-### 21.3. Idempotency và retry
+### 21.3. Idempotency and Retries
 
-Provider timeout không có nghĩa destroy thất bại; có thể provider đã thực hiện nhưng response bị mất. Dùng operation ID, readback state và reconciliation trước retry. Không lặp blind destructive call.
+A provider timeout does not mean destroy failed; the provider may have executed it while the response was lost. Use operation IDs, state readbacks, and reconciliation before retrying. Never blindly repeat destructive calls.
 
-### 21.4. Tombstone phải được commit an toàn
+### 21.4. Tombstones Must Commit Safely
 
-Nếu destroy key thành công nhưng tombstone write thất bại, DR có thể restore backup cũ và hồi sinh key path. Cần thiết kế durable/independent tombstone store và recovery procedure xử lý trạng thái partial failure.
+If key destruction succeeds yet tombstone writes fail, DR could restore old backups and resurrect key paths. Design durable/independent tombstone stores and recovery procedures for partial-failure states.
 
 ---
 
-## 22. Audit evidence và erasure report
+## 22. Audit Evidence and Erasure Reports
 
-### 22.1. Sự kiện cần ghi
+### 22.1. Events to Record
 
 ```text
 ERASURE_REQUEST_RECEIVED
@@ -1386,30 +1386,30 @@ ERASURE_VERIFICATION_COMPLETED
 ERASURE_CLOSED_WITH_LIMITATIONS
 ```
 
-### 22.2. Trường metadata
+### 22.2. Metadata Fields
 
-| Field | Mục đích |
+| Field | Purpose |
 |---|---|
 | `erasureRequestId` | Correlation. |
-| `erasureUnitId` | Scope logic. |
+| `erasureUnitId` | Logical scope. |
 | `tenant/objectGenerationRefs` | Data lineage. |
 | `immutableKeyIds/materialVersions` | Key identity. |
 | `keyPurpose/algorithm` | Crypto context. |
-| `inventorySnapshotRef` | Bằng chứng dependency. |
+| `inventorySnapshotRef` | Dependency evidence. |
 | `legalHold/retentionDecisionRef` | Governance. |
 | `actor/approver/custodian` | Accountability. |
-| `providerOperationId/state` | Kết quả provider. |
+| `providerOperationId/state` | Provider result. |
 | `tombstoneVersion` | Anti-resurrection. |
 | `backupReplicaReconciliation` | Coverage. |
 | `downstreamAcknowledgmentRefs` | External systems. |
-| `scope/exclusions/unknowns` | Giới hạn claim. |
-| `completedAtUtc` | Thời điểm. |
+| `scope/exclusions/unknowns` | Claim bounds. |
+| `completedAtUtc` | Timestamp. |
 
-Không ghi raw DEK/KEK, private key, HSM PIN, recovery shares hoặc plaintext data vào erasure report.
+Never write raw DEKs/KEKs, private keys, HSM PINs, recovery shares, or plaintext data into erasure reports.
 
-### 22.3. Report phải mô tả scope và exclusions
+### 22.3. Reports Must Describe Scope and Exclusions
 
-Ví dụ:
+Example:
 
 ```text
 Erasure status: VERIFIED_WITH_SCOPE_LIMITS
@@ -1421,195 +1421,195 @@ Provider internal physical media: governed by provider service contract
 Previously exfiltrated copies: cannot be technically recalled
 ```
 
-Không ghi `COMPLETE_EVERYWHERE` nếu không có khả năng kiểm chứng mọi copy.
+Never write `COMPLETE_EVERYWHERE` without ability to verify every copy.
 
-### 22.4. Không dùng hash của key làm bằng chứng xóa
+### 22.4. Do Not Use Key Hashes as Proof of Erasure
 
-Hash fingerprint của key có thể hỗ trợ inventory nhưng không chứng minh key đã bị hủy. Đặc biệt, nếu key entropy thấp, hash có thể hỗ trợ brute-force. Dùng immutable IDs/provider evidence và protected audit, không log raw key hash một cách mặc định.
+Key fingerprint hashes help inventorying, yet do not prove key destruction. Especially for low-entropy keys, hashes could aid brute-force attacks. Use immutable IDs/provider evidence and protected audits rather than logging raw key hashes by default.
 
 ---
 
-## 23. Failure modes và cách xử lý
+## 23. Failure Modes and Handling
 
-| Failure | Hậu quả | Hành động |
+| Failure | Consequence | Action |
 |---|---|---|
-| Key dùng chung ngoài scope | Hủy key làm mất dữ liệu khác. | Block; thiết kế lại granularity hoặc migrate trước. |
-| Backup giữ wrapped DEK | Key có thể phục hồi. | Reconcile backup/escrow hoặc chờ retention/approved deletion. |
-| Raw DEK đã export | Destroy KMS object không xóa copy. | Incident response; đánh giá exposure. |
-| Derived key tái tạo được | Key xuất hiện lại sau erasure. | Hủy derivation root/secret per-object và mọi copies. |
-| KMS key disabled nhưng re-enable được | Chưa phải irreversible erasure. | Dùng lifecycle destroy theo provider semantics. |
-| Pending deletion còn cancelable | Recovery path còn tồn tại. | Chờ trạng thái final, verify. |
-| Replica không nhận tombstone | DR có thể resurrect key. | Propagate/reconcile trước close. |
-| Legal hold đang active | Erasure có thể vi phạm retention. | Block và escalate. |
-| Plaintext export tồn tại | Confidentiality không bị xóa. | Downstream deletion/processor process. |
-| HSM backup domain giữ key | Restore lại được. | Xử lý backup domain theo policy. |
-| Inventory stale | Bỏ sót key copy mới. | Freeze writes và revalidate snapshot. |
-| Destroy call timeout | Không biết provider đã xóa chưa. | Readback/reconcile bằng operation ID. |
-| Tombstone write fail | Backup restore có thể hồi sinh key. | Block closure, commit tombstone qua recovery path. |
-| Backup restore bỏ qua tombstone | Key/data path resurrect. | Enforce denylist trước import/restore. |
-| Erasure scope mơ hồ | Xóa nhầm dữ liệu. | Immutable object IDs và owner approval. |
-| AEAD design yếu | Ciphertext có thể bị đọc dù key bị xóa. | Đánh giá algorithm/nonce/key strength và residual risk. |
-| KMS provider không xác nhận physical copies | Không thể claim physical erasure. | Ghi trust boundary/provider contract. |
-| Downstream processor không phản hồi | Không xác nhận plaintext deletion. | `UNKNOWN`, theo dõi/contract escalation. |
-| Analytics aggregate còn dữ liệu cá nhân | Erasure object không xóa aggregate. | Data governance assessment và deletion path. |
-| Restore key bị compromise | Tái kích hoạt attacker capability. | Không restore active; replace/revoke. |
-| Hủy root key quá rộng | Mất dữ liệu nhiều tenant. | Block, dual control, blast-radius review. |
+| Key shared outside scope | Destroying key loses other data. | Block; redesign granularity or migrate first. |
+| Backup keeps wrapped DEK | Key remains recoverable. | Reconcile backup/escrow or wait for retention/approved deletion. |
+| Raw DEK exported | Destroying KMS object leaves copy intact. | Incident response; assess exposure. |
+| Derived key regenerable | Key reappears post-erasure. | Destroy per-object derivation root/secret and all copies. |
+| KMS key disabled yet re-enableable | Not irreversible erasure. | Execute lifecycle destroy per provider semantics. |
+| Pending deletion still cancelable | Recovery path remains. | Wait for final state and verify. |
+| Replica misses tombstone | DR may resurrect key. | Propagate/reconcile prior to closure. |
+| Legal hold active | Erasure may violate retention. | Block and escalate. |
+| Plaintext exports exist | Confidentiality not erased. | Downstream deletion/processor workflow. |
+| HSM backup domain keeps key | Restorable. | Handle backup domain per policy. |
+| Stale inventory | Misses new key copies. | Freeze writes and revalidate snapshot. |
+| Destroy call timeouts | Unclear if provider deleted. | Readback/reconcile by operation ID. |
+| Tombstone write fails | Backup restore may resurrect key. | Block closure; commit tombstone via recovery path. |
+| Backup restore ignores tombstones | Key/data path resurrects. | Enforce denylist before import/restore. |
+| Ambiguous erasure scope | Deletes wrong data. | Immutable object IDs and owner approval. |
+| Weak AEAD design | Ciphertext readable despite key deletion. | Assess algorithm/nonce/key strength and residual risk. |
+| KMS provider does not confirm physical copies | Cannot claim physical erasure. | Document trust boundary/provider contract. |
+| Downstream processor unresponsive | Plaintext deletion unconfirmed. | `UNKNOWN`; track/contract escalation. |
+| Analytics aggregates retain personal data | Object erasure leaves aggregates. | Data governance assessment and deletion path. |
+| Restored key is compromised | Reactivates attacker capability. | Never restore active; replace/revoke. |
+| Over-broad root key destruction | Multi-tenant data loss. | Block, dual control, blast-radius review. |
 
 ---
 
-## 24. Case study A: Crypto-erase một hồ sơ trong object storage
+## 24. Case Study A: Crypto-Erasing a Record in Object Storage
 
-### 24.1. Thiết kế
+### 24.1. Design
 
-Mỗi object generation có:
+Each object generation has:
 
-- DEK riêng.
-- Object-level wrapping key hoặc recovery path có thể xóa độc lập.
-- Immutable object generation ID.
-- Authenticated envelope và AAD.
+- A dedicated DEK.
+- An independently erasable object-level wrapping key or recovery path.
+- An immutable object generation ID.
+- Authenticated envelope and AAD.
 - Key inventory record.
-- Tombstone store độc lập.
+- Independent tombstone store.
 
-### 24.2. Quy trình
+### 24.2. Workflow
 
-1. Xác thực erasure request.
-2. Resolve mọi object generations và downstream copies.
-3. Kiểm legal hold/retention.
-4. Freeze writes cho erasure unit.
+1. Authenticate erasure request.
+2. Resolve all object generations and downstream copies.
+3. Check legal hold/retention.
+4. Freeze writes for the erasure unit.
 5. Inventory raw/wrapped DEKs, KEK, backups, replicas, escrow.
-6. Xác minh object-level key path không dùng chung.
-7. Approve destruction theo dual control.
-8. Destroy đúng object-level key path.
-9. Commit tombstone vào authoritative recovery registry.
-10. Propagate tombstone vào DR/backup restore workflows.
+6. Verify object-level key path is unshared.
+7. Approve destruction under dual control.
+8. Destroy exact object-level key path.
+9. Commit tombstone to authoritative recovery registry.
+10. Propagate tombstone into DR/backup restore workflows.
 11. Reconcile downstream plaintext copies.
-12. Ghi report scope/exclusions.
+12. Record report scope/exclusions.
 
-### 24.3. Nếu dùng shared KEK
+### 24.3. If Using a Shared KEK
 
-Không hủy shared KEK để xóa một object. Phải loại bỏ unique DEK recovery path của object đó và mọi bản sao của wrapped DEK/raw DEK, hoặc thiết kế lại key hierarchy để hỗ trợ erasure độc lập.
-
----
-
-## 25. Case study B: Xóa toàn bộ tenant
-
-### 25.1. Bối cảnh
-
-Tenant A kết thúc hợp đồng và yêu cầu xóa dữ liệu. Hệ thống dùng tenant-specific KEK bọc DEKs cho tất cả objects của tenant.
-
-### 25.2. Điều kiện
-
-- KEK-A không dùng chung với tenant khác.
-- Không có raw KEK-A export.
-- Mọi DEK chỉ được wrap theo key path thuộc tenant A.
-- Backup/escrow/replicas được kiểm kê.
-- Không có legal hold.
-- Plaintext exports/downstream đã được xử lý.
-- Tombstone tenant-level được lưu độc lập.
-
-### 25.3. Hành động
-
-Destroy tenant KEK-A có thể là crypto-erasure cho toàn bộ ciphertext phụ thuộc KEK-A, nếu không còn đường recovery nào. Phải xác minh key isolation và provider deletion semantics.
-
-### 25.4. Residual risk
-
-- Plaintext đã tải xuống trước đó vẫn có thể tồn tại.
-- Ciphertext có thể còn trên backup.
-- Provider internal media deletion có thể theo service contract.
-- Legal/audit records có thể cần giữ metadata.
-- Customer-owned copies nằm ngoài control của service.
+Never destroy a shared KEK to erase one object. Eliminate that object's unique DEK recovery path and all copies of wrapped DEKs/raw DEKs, or redesign the key hierarchy to support independent erasure.
 
 ---
 
-## 26. Case study C: Derived key từ master secret
+## 25. Case Study B: Deleting an Entire Tenant
 
-### 26.1. Bối cảnh
+### 25.1. Context
 
-Ứng dụng derive DEK bằng HKDF từ tenant master secret và object ID. Không lưu DEK lâu dài.
+Tenant A terminates contracts and requests data deletion. The system uses a tenant-specific KEK wrapping DEKs for all objects of the tenant.
 
-### 26.2. Lỗi thiết kế
+### 25.2. Conditions
 
-Đội ngũ xóa derived key cache và salt record nhưng vẫn giữ tenant master. Vì object ID là public, DEK có thể được derive lại.
+- `KEK-A` is not shared with other tenants.
+- No raw `KEK-A` exports exist.
+- All DEKs are wrapped solely along Tenant A's key path.
+- Backups/escrow/replicas inventoried.
+- Zero legal holds.
+- Plaintext exports/downstream handled.
+- Tenant-level tombstones stored independently.
 
-### 26.3. Cải tiến
+### 25.3. Action
 
-- Dùng independent per-object secret hoặc wrapping key.
-- Hoặc nếu xóa toàn tenant, hủy tenant master và mọi bản recovery.
-- Đánh giá impact lên tất cả objects derive từ master.
-- Không coi salt/`info` là secret.
-- Có inventory mapping từ master version tới data dependencies.
+Destroying Tenant `KEK-A` can achieve crypto-erasure for all ciphertexts depending on `KEK-A`, provided no recovery paths remain. Verify key isolation and provider deletion semantics.
 
-### 26.4. Bài học
+### 25.4. Residual Risk
 
-Không thể xóa độc lập một derived key trong khi vẫn giữ đầy đủ inputs bí mật để tái tạo nó.
+- Previously downloaded plaintexts may persist.
+- Ciphertext may persist in backups.
+- Provider internal media deletion follows service contracts.
+- Legal/audit records may retain metadata.
+- Customer-owned copies sit outside service control.
 
 ---
 
-## 27. Negative tests và acceptance criteria
+## 26. Case Study C: Derived Keys from a Master Secret
 
-| Test | Tình huống | Expected |
+### 26.1. Context
+
+An application derives DEKs using HKDF from a tenant master secret and object ID. DEKs are not stored long-term.
+
+### 26.2. Design Flaw
+
+The team clears derived key caches and salt records while retaining the tenant master. Because object IDs are public, DEKs can be re-derived.
+
+### 26.3. Improvements
+
+- Use independent per-object secrets or wrapping keys.
+- Or, if deleting the whole tenant, destroy the tenant master and all recovery copies.
+- Assess impact across all objects derived from the master.
+- Never treat salts/`info` as secrets.
+- Maintain inventory mapping master versions to data dependencies.
+
+### 26.4. Lesson
+
+You cannot independently erase a derived key while keeping all secret inputs needed to recreate it.
+
+---
+
+## 27. Negative Tests and Acceptance Criteria
+
+| Test | Scenario | Expected |
 |---|---|---|
-| `CE-01` | Object dùng shared KEK với data ngoài scope. | Destruction gate block. |
-| `CE-02` | Backup còn wrapped DEK. | `UNKNOWN/INCOMPLETE`; block. |
-| `CE-03` | Raw DEK từng export, chưa xử lý dump. | Không claim crypto-erased. |
-| `CE-04` | HKDF master vẫn còn và derive lại được key. | Block erasure claim. |
+| `CE-01` | Object uses shared KEK with out-of-scope data. | Destruction gate blocks. |
+| `CE-02` | Backup still holds wrapped DEK. | `UNKNOWN/INCOMPLETE`; block. |
+| `CE-03` | Raw DEK once exported; dumps unhandled. | Do not claim crypto-erased. |
+| `CE-04` | HKDF master survives and key is re-derivable. | Block erasure claim. |
 | `CE-05` | Legal hold active. | Block destructive action. |
-| `CE-06` | Pending deletion vẫn cancelable. | Chưa báo complete. |
-| `CE-07` | HSM replica còn key object. | Block/continue reconciliation. |
-| `CE-08` | Restore snapshot trước erasure. | Tombstone ngăn key resurrection. |
-| `CE-09` | Destroy call timeout. | Readback/reconcile, không blind retry. |
-| `CE-10` | Client truyền arbitrary key ID. | Deny; resolve scope từ trusted registry. |
-| `CE-11` | DEK được wrap cho recipient thứ hai. | Block tới khi alternate path xử lý. |
-| `CE-12` | Downstream plaintext export chưa được xác nhận xóa. | Report `INCOMPLETE/UNKNOWN`. |
-| `CE-13` | Tombstone store unavailable. | Không close erasure workflow. |
-| `CE-14` | Inventory snapshot stale, có write mới. | Revalidate/freeze; block. |
-| `CE-15` | KMS key disabled nhưng có thể enable. | Không coi là destroyed. |
-| `CE-16` | Public signing key bị xóa, private key còn. | Không claim confidentiality erasure. |
-| `CE-17` | Private signing key bị destroy, signed document còn. | Không claim document erased. |
-| `CE-18` | Ciphertext đã được export cùng raw DEK. | Ghi residual exposure; không claim attacker copy unreadable. |
+| `CE-06` | Pending deletion still cancelable. | Do not report complete. |
+| `CE-07` | HSM replica retains key object. | Block/continue reconciliation. |
+| `CE-08` | Restore pre-erasure snapshot. | Tombstone blocks key resurrection. |
+| `CE-09` | Destroy call times out. | Readback/reconcile; no blind retry. |
+| `CE-10` | Client passes arbitrary key ID. | Deny; resolve scope from trusted registry. |
+| `CE-11` | DEK wrapped for a second recipient. | Block until alternate path handled. |
+| `CE-12` | Downstream plaintext export deletion unconfirmed. | Report `INCOMPLETE/UNKNOWN`. |
+| `CE-13` | Tombstone store unavailable. | Do not close erasure workflow. |
+| `CE-14` | Inventory snapshot stale; new writes occurred. | Revalidate/freeze; block. |
+| `CE-15` | KMS key disabled yet re-enableable. | Do not treat as destroyed. |
+| `CE-16` | Public signing key deleted while private key persists. | Do not claim confidentiality erasure. |
+| `CE-17` | Private signing key destroyed while signed document remains. | Do not claim document erased. |
+| `CE-18` | Ciphertext exported alongside raw DEK. | Record residual exposure; do not claim attacker copy unreadable. |
 
-### 27.1. Test không được destructive trên production
+### 27.1. Tests Must Not Be Destructive in Production
 
-Dùng test key/object và isolated backup domain. Không hủy production KEK để thử xem data có decrypt được không.
+Use test keys/objects and isolated backup domains. Never destroy production KEKs to test whether data decrypts.
 
-### 27.2. Kiểm thử không chỉ là “Decrypt fail”
+### 27.2. Verification Is Not Just "Decrypt Fails"
 
-Một decrypt failure có thể do KMS outage, IAM deny, wrong AAD, corrupt ciphertext hoặc wrong key ID. Cần phân biệt:
+A decrypt failure could result from KMS outages, IAM denies, wrong AAD, corrupt ciphertext, or wrong key IDs. Distinguish:
 
 - Provider confirms key destroyed.
-- No approved alternate key path.
-- Backup/replica/escrow reconciled.
-- Tombstone enforced.
+- Zero approved alternate key paths.
+- Backups/replicas/escrow reconciled.
+- Tombstones enforced.
 - Test path fails for the expected reason.
 
-Không brute-force hay thử key tùy tiện.
+Never brute-force or try arbitrary keys.
 
-### 27.3. Kiểm tra không ảnh hưởng ngoài scope
+### 27.3. Verify Out-of-Scope Data Remains Unaffected
 
-Với key hierarchy shared, test các object/tenant ngoài scope vẫn decrypt được trước khi đóng workflow. Đây là control chống xóa nhầm hàng loạt.
+For shared key hierarchies, verify out-of-scope objects/tenants still decrypt before closing workflows. This guards against accidental mass deletion.
 
 ---
 
-## 28. Runbook production: Crypto erasure
+## 28. Production Runbook: Crypto Erasure
 
-### Pha A — Intake và xác thực
+### Phase A — Intake and Authentication
 
-- Nhận erasure request và xác thực requester.
-- Ghi request ID, tenant, data subject/object scope.
+- Receive erasure request and authenticate requester.
+- Record request ID, tenant, data subject/object scope.
 - Resolve immutable object generations.
-- Kiểm business/legal authority.
-- Phân loại data classes và retention.
+- Verify business/legal authority.
+- Classify data classes and retention.
 
-### Pha B — Inventory
+### Phase B — Inventory
 
-- Freeze new writes/key references cho scope.
+- Freeze new writes/key references for scope.
 - Snapshot key dependency graph.
 - Inventory DEKs, KEKs, wrapping keys, root/derived keys.
 - Inventory raw/wrapped copies, replicas, backups, escrow.
-- Inventory plaintext exports, cache, logs, analytics và downstream processors.
-- Ghi `UNKNOWN` cho nơi chưa xác minh.
+- Inventory plaintext exports, caches, logs, analytics, and downstream processors.
+- Mark `UNKNOWN` for unverified locations.
 
-### Pha C — Approval
+### Phase C — Approval
 
 - Data owner approval.
 - Key custodian verification.
@@ -1618,19 +1618,19 @@ Với key hierarchy shared, test các object/tenant ngoài scope vẫn decrypt �
 - Independent approver/quorum.
 - Confirm recovery/DR consequences.
 
-### Pha D — Execute
+### Phase D — Execute
 
 - Revalidate inventory/key state.
-- Disable/restrict theo staged policy nếu cần.
-- Destroy exact key path qua provider-supported workflow.
+- Disable/restrict per staged policy if needed.
+- Destroy exact key path via provider-supported workflow.
 - Verify provider state.
 - Process all required copies/recovery paths.
 - Commit immutable tombstone.
 - Propagate tombstone to recovery systems.
 
-### Pha E — Reconcile
+### Phase E — Reconcile
 
-- Primary, replica, backup, archive.
+- Primary, replicas, backups, archives.
 - HSM/KMS security domains.
 - Derived-key inputs.
 - Memory dumps/snapshots.
@@ -1638,208 +1638,208 @@ Với key hierarchy shared, test các object/tenant ngoài scope vẫn decrypt �
 - Restore workflow anti-resurrection.
 - Media sanitization where required.
 
-### Pha F — Verify and close
+### Phase F — Verify and Close
 
 - Confirm no approved recovery path remains in declared scope.
 - Verify data outside scope remains available.
 - Record provider operation evidence.
-- Record exclusions, unknowns and residual risks.
+- Record exclusions, unknowns, and residual risks.
 - Revoke temporary credentials/grants.
-- Issue erasure report/certificate theo policy.
+- Issue erasure report/certificate per policy.
 
 ---
 
-## 29. Checklist production: Crypto erasure
+## 29. Production Checklist: Crypto Erasure
 
-### Thiết kế
+### Design
 
-- [ ] Dữ liệu được mã hóa trước khi lưu.
-- [ ] Key được sinh từ nguồn entropy/algorithm đã duyệt.
-- [ ] Key granularity đáp ứng erasure scope.
-- [ ] Không dùng chung DEK cho dữ liệu có retention khác nhau.
-- [ ] Key hierarchy không có alternate recovery path không kiểm soát.
-- [ ] Derived-key design có thể xóa đúng scope.
-- [ ] Envelope lưu immutable IDs, versions và authenticated context.
-- [ ] Backup/escrow strategy tương thích erasure policy.
-- [ ] Tombstone store độc lập với snapshot có thể rollback.
+- [ ] Data encrypted before storage.
+- [ ] Keys generated from approved entropy/algorithms.
+- [ ] Key granularity matches erasure scope.
+- [ ] DEKs not shared across differing retention periods.
+- [ ] Key hierarchy has no uncontrolled alternate recovery paths.
+- [ ] Derived-key designs allow exact-scope deletion.
+- [ ] Envelopes store immutable IDs, versions, and authenticated context.
+- [ ] Backup/escrow strategies align with erasure policies.
+- [ ] Tombstone stores stay independent of rollbackable snapshots.
 
-### Trước khi xóa
+### Before Deletion
 
-- [ ] Erasure request được authenticate/authorize.
-- [ ] Immutable object generations và tenant scope đã resolve.
-- [ ] Inventory raw/wrapped keys, KEKs, replicas, backups, escrow.
-- [ ] Memory dumps, swap, snapshots và caches được xét.
-- [ ] Plaintext exports/downstream copies được kiểm.
-- [ ] Legal hold/retention được clear hoặc exception được phê duyệt.
-- [ ] Shared key blast radius được đánh giá.
-- [ ] Owner và independent custodian phê duyệt.
-- [ ] Inventory được revalidate ngay trước destructive call.
+- [ ] Erasure request authenticated/authorized.
+- [ ] Immutable object generations and tenant scope resolved.
+- [ ] Inventoried raw/wrapped keys, KEKs, replicas, backups, escrow.
+- [ ] Memory dumps, swap, snapshots, and caches examined.
+- [ ] Plaintext exports/downstream copies checked.
+- [ ] Legal holds/retention cleared or exceptions approved.
+- [ ] Shared key blast radius evaluated.
+- [ ] Owner and independent custodian approved.
+- [ ] Inventory revalidated right before destructive calls.
 
-### Thực hiện và xác minh
+### Execution and Verification
 
-- [ ] Exact provider key IDs/material versions được destroy.
-- [ ] Provider semantics/pending deletion window được kiểm.
-- [ ] KMS/HSM actual state readback.
-- [ ] Backup/replica/escrow recovery path đã reconcile.
-- [ ] Derived key không thể tái tạo từ secret còn tồn tại.
-- [ ] Tombstone được commit và propagate.
-- [ ] Restore workflow chặn resurrection.
-- [ ] Downstream plaintext deletion có acknowledgment hoặc residual status.
-- [ ] Data ngoài scope vẫn decrypt/verify được.
-- [ ] Audit không chứa raw key/plaintext.
-- [ ] Report nêu scope, exclusions, unknowns và provider trust boundary.
+- [ ] Exact provider key IDs/material versions destroyed.
+- [ ] Provider semantics/pending deletion windows checked.
+- [ ] KMS/HSM actual state read back.
+- [ ] Backup/replica/escrow recovery paths reconciled.
+- [ ] Derived keys cannot be regenerated from surviving secrets.
+- [ ] Tombstones committed and propagated.
+- [ ] Restore workflows block resurrection.
+- [ ] Downstream plaintext deletions have acknowledgments or residual status.
+- [ ] Out-of-scope data still decrypts/verifies.
+- [ ] Audits contain no raw keys/plaintext.
+- [ ] Reports state scope, exclusions, unknowns, and provider trust boundaries.
 
 ---
 
-## 30. Câu hỏi tự kiểm tra
+## 30. Self-Check Questions
 
-**Câu 1.** Crypto erasure là gì?
+**Q1.** What is crypto erasure?
 
-**Gợi ý:** hủy mọi đường khôi phục key cần thiết để ciphertext trong scope không còn decryptable theo threat model.
+**Hint:** destroying all key recovery paths needed so in-scope ciphertexts are no longer decryptable under the threat model.
 
-**Câu 2.** Crypto erasure có xóa ciphertext khỏi backup không?
+**Q2.** Does crypto erasure delete ciphertexts from backups?
 
-**Gợi ý:** không; ciphertext có thể còn nhưng không có key hợp lệ.
+**Hint:** no; ciphertexts may persist while lacking valid keys.
 
-**Câu 3.** Nếu attacker đã lấy raw DEK và ciphertext, destroy KMS key có thu hồi được bản copy không?
+**Q3.** If an attacker took raw DEKs and ciphertext, does destroying the KMS key recall their copy?
 
-**Gợi ý:** không; không đảo ngược exfiltration.
+**Hint:** no; exfiltration cannot be reversed.
 
-**Câu 4.** Vì sao key phải unique theo erasure scope?
+**Q4.** Why must keys be unique to the erasure scope?
 
-**Gợi ý:** shared key làm xóa nhầm dữ liệu ngoài scope hoặc không thể xóa granular.
+**Hint:** shared keys cause accidental deletion of out-of-scope data or block granular deletion.
 
-**Câu 5.** Per-object DEK được bọc bằng shared KEK có đủ để xóa riêng object không?
+**Q5.** Is a per-object DEK wrapped under a shared KEK sufficient to erase a single object?
 
-**Gợi ý:** chỉ nếu mọi bản sao DEK/wrapped DEK và recovery path của object được xử lý; không hủy shared KEK.
+**Hint:** only if all DEK/wrapped-DEK copies and object recovery paths are handled; never destroy the shared KEK.
 
-**Câu 6.** Vì sao xóa một wrapped DEK khỏi primary DB chưa đủ?
+**Q6.** Why is deleting a wrapped DEK only from the primary DB insufficient?
 
-**Gợi ý:** backup, replica, archive, alternate wrap hoặc raw DEK copies có thể còn.
+**Hint:** backups, replicas, archives, alternate wraps, or raw DEK copies may persist.
 
-**Câu 7.** Vì sao hủy shared KEK có blast radius lớn?
+**Q7.** Why does destroying a shared KEK have a large blast radius?
 
-**Gợi ý:** nhiều DEKs/objects phụ thuộc nó.
+**Hint:** many DEKs/objects depend on it.
 
-**Câu 8.** HKDF-derived DEK có thể tái tạo khi nào?
+**Q8.** When can an HKDF-derived DEK be regenerated?
 
-**Gợi ý:** khi master IKM và inputs/context còn.
+**Hint:** while master IKM and inputs/context survive.
 
-**Câu 9.** Xóa salt có đủ ngăn derive lại không?
+**Q9.** Is deleting the salt sufficient to prevent re-derivation?
 
-**Gợi ý:** thường không; salt không phải secret và có thể được lưu/rebuild.
+**Hint:** usually no; salts are non-secret and can be stored/rebuilt.
 
-**Câu 10.** Disable KMS key có phải crypto erasure không?
+**Q10.** Is disabling a KMS key crypto erasure?
 
-**Gợi ý:** không; có thể re-enable hoặc còn key copies/recovery.
+**Hint:** no; it can be re-enabled or key copies/recovery may persist.
 
-**Câu 11.** Pending deletion có nghĩa key đã irreversibly destroyed chưa?
+**Q11.** Does pending deletion mean a key is irreversibly destroyed?
 
-**Gợi ý:** không nhất thiết; semantics/window phụ thuộc provider.
+**Hint:** not necessarily; semantics/windows depend on the provider.
 
-**Câu 12.** Vì sao cần erasure tombstone?
+**Q12.** Why are erasure tombstones needed?
 
-**Gợi ý:** chặn backup restore hồi sinh key đã bị xóa hợp lệ.
+**Hint:** to prevent backup restores from resurrecting validly erased keys.
 
-**Câu 13.** Tombstone có thay thế provider key destruction không?
+**Q13.** Do tombstones replace provider key destruction?
 
-**Gợi ý:** không; nó chặn restore theo policy nhưng không xóa key material.
+**Hint:** no; they block restores per policy yet do not erase key material.
 
-**Câu 14.** Vì sao tombstone phải nằm ngoài snapshot cũ?
+**Q14.** Why must tombstones stay outside old snapshots?
 
-**Gợi ý:** restore snapshot có thể rollback mất tombstone.
+**Hint:** snapshot restores can roll back and lose tombstones.
 
-**Câu 15.** Crypto erasure có xóa plaintext downstream không?
+**Q15.** Does crypto erasure delete downstream plaintext?
 
-**Gợi ý:** không; cần downstream deletion process.
+**Hint:** no; a downstream deletion workflow is required.
 
-**Câu 16.** Destroy private signing key có xóa signed document không?
+**Q16.** Does destroying a private signing key delete signed documents?
 
-**Gợi ý:** không; chữ ký vẫn có thể verify bằng public key.
+**Hint:** no; signatures can still verify with public keys.
 
-**Câu 17.** Xóa public key có làm ciphertext không decryptable không?
+**Q17.** Does deleting a public key render ciphertext undecryptable?
 
-**Gợi ý:** không; private key mới là khả năng decrypt trong mô hình public-key encryption.
+**Hint:** no; private keys hold decryption capability in public-key encryption.
 
-**Câu 18.** Vì sao cần kiểm multiple recipients trong public-key envelope?
+**Q18.** Why check multiple recipients in public-key envelopes?
 
-**Gợi ý:** recipient khác có thể vẫn unwrap cùng DEK.
+**Hint:** other recipients can still unwrap the same DEK.
 
-**Câu 19.** Media sanitization khác crypto erasure như thế nào?
+**Q19.** How does media sanitization differ from crypto erasure?
 
-**Gợi ý:** một bên xử lý media; bên kia loại bỏ khả năng giải mã bằng key destruction.
+**Hint:** one processes media; the other eliminates decryption capability via key destruction.
 
-**Câu 20.** Vì sao legal hold có thể chặn crypto erasure?
+**Q20.** Why can legal holds block crypto erasure?
 
-**Gợi ý:** key destruction có thể làm dữ liệu bắt buộc lưu giữ không thể truy cập.
+**Hint:** key destruction can render mandatory-retained data inaccessible.
 
-**Câu 21.** KMS provider không công khai physical backup copies thì báo cáo nên nói gì?
+**Q21.** If a KMS provider does not expose physical backup copies, what should reports say?
 
-**Gợi ý:** nêu provider trust boundary/contract và giới hạn evidence, không overclaim.
+**Hint:** state provider trust boundaries/contracts and evidence limits without overclaiming.
 
-**Câu 22.** Nếu inventory còn `UNKNOWN`, có được báo complete không?
+**Q22.** If inventory still shows `UNKNOWN`, can completion be reported?
 
-**Gợi ý:** không; unknown critical dependencies chặn claim.
+**Hint:** no; unknown critical dependencies block claims.
 
-**Câu 23.** Vì sao cần freeze writes trong lúc inventory?
+**Q23.** Why freeze writes during inventory?
 
-**Gợi ý:** tránh tạo key/envelope dependency mới sau snapshot.
+**Hint:** avoids creating new key/envelope dependencies post-snapshot.
 
-**Câu 24.** Destroy timeout thì nên retry ngay không?
+**Q24.** If destroy times out, should it be retried immediately?
 
-**Gợi ý:** không; readback/reconcile theo operation ID trước.
+**Hint:** no; readback/reconcile by operation ID first.
 
-**Câu 25.** Một key có thể restore từ escrow sau khi KMS object bị destroy. Crypto erasure đã hoàn tất chưa?
+**Q25.** A key can be restored from escrow after the KMS object was destroyed. Is crypto erasure complete?
 
-**Gợi ý:** chưa, nếu escrow còn khả năng phục hồi key.
+**Hint:** no, if escrow still allows key recovery.
 
-**Câu 26.** Tại sao phải kiểm data ngoài scope sau khi destroy?
+**Q26.** Why check out-of-scope data after destruction?
 
-**Gợi ý:** xác minh key granularity và tránh collateral data loss.
+**Hint:** verifies key granularity and prevents collateral data loss.
 
-**Câu 27.** Vì sao không dùng global KEK để crypto-shred từng record?
+**Q27.** Why shouldn't a global KEK be used to crypto-shred individual records?
 
-**Gợi ý:** hủy key có thể làm mất khả năng decrypt mọi record dùng KEK đó.
+**Hint:** destroying the key loses decryptability across all records using that KEK.
 
-**Câu 28.** Nếu object ciphertext còn trong immutable backup, crypto erasure có thể vẫn đạt không?
+**Q28.** If object ciphertext remains in immutable backups, can crypto erasure still succeed?
 
-**Gợi ý:** có thể theo threat model nếu mọi key/recovery path đã bị hủy và không có plaintext/raw key copies; phải nêu rõ scope và retention.
+**Hint:** potentially under the threat model if all key/recovery paths were destroyed with zero plaintext/raw key copies; state scope and retention clearly.
 
 ---
 
-## 31. Tổng kết: Crypto erasure là xóa khả năng giải mã, không phải phép màu xóa mọi bản sao
+## 31. Summary: Crypto Erasure Erases Decryptability, Not a Magic Eraser for Every Copy
 
-Crypto erasure có thể là một công cụ mạnh để xử lý dữ liệu đã mã hóa, đặc biệt khi cần giữ ciphertext trong backup/immutable storage nhưng muốn loại bỏ khả năng truy cập về sau. Tuy nhiên, hiệu lực phụ thuộc hoàn toàn vào thiết kế key hierarchy và khả năng kiểm kê mọi đường recovery.
+Crypto erasure can be a powerful tool for handling encrypted data, especially when ciphertext must stay in backups/immutable storage while eliminating future access. Yet its effectiveness hinges entirely on key hierarchy design and ability to inventory every recovery path.
 
-Những điểm cốt lõi:
+Core takeaways:
 
-1. **Hủy key chỉ hiệu quả khi đó là key path duy nhất** để giải mã dữ liệu trong scope.
-2. **Per-object/per-tenant key isolation** quyết định khả năng xóa granular và blast radius.
-3. **Revoke, disable, alias removal và pending deletion không đồng nghĩa destroy.**
-4. **Wrapped DEK, backup, replica, escrow và derived keys** đều có thể giữ đường khôi phục.
-5. **Hủy shared KEK có thể làm mất dữ liệu ngoài scope**; cần dependency graph và dual control.
-6. **Plaintext exports, raw key exfiltration và memory dumps không biến mất** khi key trong KMS bị destroy.
-7. **Tombstone chống resurrection** giúp DR không khôi phục key đã bị xóa.
-8. **Legal hold, retention và downstream processors** phải nằm trong erasure workflow.
-9. **Provider KMS/HSM semantics khác nhau**; phải đọc đúng contract và ghi trust boundary.
-10. **Media sanitization và crypto erasure bổ sung nhau**, không thay thế nhau trong mọi tình huống.
-11. **Test cả negative path và data ngoài scope** để chứng minh không xóa nhầm.
-12. **UNKNOWN không phải PASS**; không overclaim khi backup/escrow/downstream chưa được kiểm.
+1. **Key destruction works only when it is the sole key path** to decrypt in-scope data.
+2. **Per-object/per-tenant key isolation** dictates granular erasure capability and blast radius.
+3. **Revoke, disable, alias removal, and pending deletion do not equal destroy.**
+4. **Wrapped DEKs, backups, replicas, escrow, and derived keys** can all preserve recovery paths.
+5. **Destroying shared KEKs can lose out-of-scope data**; use dependency graphs and dual control.
+6. **Plaintext exports, raw key exfiltration, and memory dumps do not vanish** when KMS keys are destroyed.
+7. **Anti-resurrection tombstones** keep DR from restoring deleted keys.
+8. **Legal holds, retention, and downstream processors** belong inside erasure workflows.
+9. **Provider KMS/HSM semantics differ**; read exact contracts and document trust boundaries.
+10. **Media sanitization and crypto erasure complement each other**, not replacing one another in all cases.
+11. **Test both negative paths and out-of-scope data** to prove no collateral erasure occurred.
+12. **UNKNOWN is not PASS**; never overclaim while backups/escrow/downstream remain unverified.
 
-Một quy trình crypto erasure đáng tin cậy trả lời được bốn câu hỏi: **dữ liệu nào được bảo vệ, key nào có thể giải mã, mọi đường khôi phục key nằm ở đâu, và bằng chứng nào chứng minh những đường đó đã bị loại bỏ trong đúng phạm vi?**
+A trustworthy crypto erasure workflow answers four questions: **which data is protected, which keys can decrypt it, where every key recovery path resides, and what evidence proves those paths were eliminated within the exact scope?**
 
-### Tài liệu nền
+### Background References
 
-- **NIST SP 800-57 Part 1**, *Recommendation for Key Management* — key lifecycle, protection, compromise, backup và destruction.
-- **NIST SP 800-88**, *Guidelines for Media Sanitization* — media sanitization và cryptographic erase khi áp dụng; cần theo revision hiện hành và phạm vi thiết bị.
-- **NIST SP 800-130**, *A Framework for Designing Key Management Systems* — key hierarchy, custody, lifecycle và governance.
-- **NIST SP 800-53 Rev. 5**, *Security and Privacy Controls for Information Systems and Organizations* — access control, audit, media protection, contingency và data disposal.
-- **FIPS 140-3**, *Security Requirements for Cryptographic Modules* — HSM boundary, key handling và roles/services.
-- **NIST SP 800-38D**, *Recommendation for Block Cipher Modes of Operation: GCM and GMAC* — AEAD, nonce và authentication.
-- **NIST SP 800-38F**, *Methods for Key Wrapping* — bảo vệ key material khi wrapping.
-- **PKCS #11 (Cryptoki)** — HSM key object attributes và lifecycle operations.
+- **NIST SP 800-57 Part 1**, *Recommendation for Key Management* — key lifecycle, protection, compromise, backups, and destruction.
+- **NIST SP 800-88**, *Guidelines for Media Sanitization* — media sanitization and cryptographic erase where applicable; follow current revision and device scope.
+- **NIST SP 800-130**, *A Framework for Designing Key Management Systems* — key hierarchy, custody, lifecycle, and governance.
+- **NIST SP 800-53 Rev. 5**, *Security and Privacy Controls for Information Systems and Organizations* — access control, auditing, media protection, contingency, and data disposal.
+- **FIPS 140-3**, *Security Requirements for Cryptographic Modules* — HSM boundaries, key handling, and roles/services.
+- **NIST SP 800-38D**, *Recommendation for Block Cipher Modes of Operation: GCM and GMAC* — AEAD, nonces, and authentication.
+- **NIST SP 800-38F**, *Methods for Key Wrapping* — protecting key material during wrapping.
+- **PKCS #11 (Cryptoki)** — HSM key object attributes and lifecycle operations.
 - **Java SE 17 JCA/JCE documentation** — key objects, `Destroyable`, provider operations.
-- **OWASP Key Management Cheat Sheet** — key storage, lifecycle, backup, rotation và destruction.
-- **OWASP Cryptographic Storage Cheat Sheet** — DEK/KEK, envelope encryption và data protection.
-- **OWASP Secrets Management Cheat Sheet** — secret lifecycle, access và exposure.
-- **OWASP Logging Cheat Sheet** — audit evidence và tránh ghi key/plaintext vào logs.
+- **OWASP Key Management Cheat Sheet** — key storage, lifecycle, backups, rotation, and destruction.
+- **OWASP Cryptographic Storage Cheat Sheet** — DEK/KEK, envelope encryption, and data protection.
+- **OWASP Secrets Management Cheat Sheet** — secret lifecycle, access, and exposure.
+- **OWASP Logging Cheat Sheet** — audit evidence and keeping keys/plaintext out of logs.

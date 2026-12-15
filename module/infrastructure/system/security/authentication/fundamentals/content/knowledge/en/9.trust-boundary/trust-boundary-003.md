@@ -1,128 +1,128 @@
-# Application và identity provider — Ranh giới tin cậy trong xác thực liên kết
+# Application and Identity Provider — Trust Boundaries in Federated Authentication
 
-Khi một ứng dụng cung cấp nút **“Đăng nhập với tổ chức”** hoặc **“Đăng nhập bằng nhà cung cấp danh tính”**, ứng dụng thường không trực tiếp kiểm tra mật khẩu, passkey hay MFA của người dùng. Thay vào đó, nó **tin vào một kết quả xác thực được một Identity Provider (IdP) đã cấu hình phát hành**, với các điều kiện kỹ thuật và chính sách cụ thể. Đường nối giữa ứng dụng và IdP là một **trust boundary** quan trọng: thông tin từ một hệ thống khác chỉ có thể trở thành danh tính đăng nhập nội bộ sau khi ứng dụng xác minh đúng nguồn, đúng mục đích, đúng phiên yêu cầu và đúng mức bảo đảm.
+When an application offers a **“Sign in with Organization”** or **“Sign in with Identity Provider”** button, it typically does not directly verify the user's password, passkey, or MFA. Instead, it **trusts an authentication result issued by a configured Identity Provider (IdP)** under specific technical and policy conditions. The link between the application and the IdP is a critical **trust boundary**: information from another system can become a local login identity only after the application verifies the correct source, intended purpose, initiating request session, and required assurance level.
 
-Bài học thuộc chủ đề **Trust boundary** của nền tảng **authentication**. Ta sẽ theo dõi toàn bộ đường đi từ credential (mật khẩu, MFA, passkey hoặc chứng chỉ), kết quả xác thực liên kết, token và phiên cho tới liên kết danh tính, khôi phục tài khoản và phòng chống phishing, replay hoặc chiếm quyền truy cập. Trọng tâm là xác định chính xác **ứng dụng cần tin gì, không được tin gì, phải kiểm tra ở đâu và xử lý ra sao khi IdP hoặc luồng liên kết gặp sự cố**.
+This lesson belongs to the **Trust boundary** chapter of **authentication** fundamentals. We trace the entire path from credentials (password, MFA, passkey, or certificate), federated authentication results, tokens, and sessions to account linking, account recovery, and defending against phishing, replay, or account takeover. The focus is determining exactly **what the application should trust, what it must not trust, where checks belong, and how to respond when the IdP or federation flow fails**.
 
-## 1. Kết quả học tập
+## 1. Learning Outcomes
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích vai trò của ứng dụng, IdP, trình duyệt, authorization server và resource server trong một luồng đăng nhập liên kết.
-2. Vẽ sơ đồ **trust boundary** của OIDC và chỉ ra điểm dữ liệu chưa đáng tin trở thành một khẳng định danh tính đã được kiểm chứng.
-3. Phân biệt việc **IdP xác thực người dùng** với việc **ứng dụng cấp phiên và quyết định quyền truy cập**.
-4. Giải thích luồng **OpenID Connect Authorization Code + PKCE**, mục đích của `state`, `nonce`, redirect URI và các phép kiểm tra ID token.
-5. Thiết kế mapping giữa **issuer + subject** của IdP và account ID nội bộ; tránh account takeover do liên kết bằng email hoặc nhận nhầm IdP.
-6. Xác định cách giới hạn độ tin cậy với `acr`, `amr`, `auth_time`, chính sách MFA và step-up authentication.
-7. Liệt kê và kiểm thử các lỗi như issuer mix-up, token substitution, replay, open redirect, sai audience, chiếm phiên, lạm dụng recovery và cấu hình tin cậy quá rộng.
-8. Xây dựng bộ kiểm soát để quản lý vòng đời tích hợp IdP: khóa ký, thay đổi cấu hình, tài khoản bị vô hiệu hóa, logout, outage, log và giám sát.
+1. Explain the roles of the application, IdP, browser, authorization server, and resource server in a federated login flow.
+2. Draw the **trust boundary** diagram for OIDC and pinpoint where untrusted data becomes a verified identity assertion.
+3. Distinguish between **the IdP authenticating the user** and **the application issuing a session and deciding access permissions**.
+4. Explain the **OpenID Connect Authorization Code + PKCE** flow, the purposes of `state`, `nonce`, redirect URIs, and ID token validation checks.
+5. Design mapping between the IdP's **issuer + subject** and internal account IDs, avoiding account takeover from email-based linking or IdP confusion.
+6. Specify how to constrain trust using `acr`, `amr`, `auth_time`, MFA policies, and step-up authentication.
+7. Enumerate and test flaws such as issuer mix-up, token substitution, replay, open redirects, wrong audience, session hijacking, recovery abuse, and overly broad trust configuration.
+8. Establish operational lifecycle controls for IdP integration: signing keys, configuration changes, disabled accounts, logout, outages, logging, and monitoring.
 
-## 2. Ai làm gì trong kiến trúc?
+## 2. Who Does What in the Architecture?
 
-Hãy dùng ví dụ giả định **LearnHub**: học viên đăng nhập vào cổng học bằng tài khoản trường **CampusID**; LearnHub là ứng dụng có dữ liệu bài học, còn CampusID sở hữu cơ chế xác thực và quản lý credential.
+Let us use a hypothetical example, **LearnHub**: students sign in to the learning portal using their school account **CampusID**; LearnHub holds lesson data, while CampusID owns authentication mechanisms and credential management.
 
-| Thành phần | Vai trò | Phải chịu trách nhiệm |
+| Component | Role | Responsibilities |
 | --- | --- | --- |
-| **Người dùng / claimant** | Khẳng định danh tính và thực hiện thao tác xác thực | Sử dụng credential của mình; có thể bị phishing hoặc mất thiết bị. |
-| **User agent (trình duyệt)** | Chuyển hướng giữa LearnHub và CampusID, giữ cookie theo origin | Không phải thành phần mà máy chủ có thể tin tuyệt đối; redirect, URL và dữ liệu client có thể bị tác động. |
-| **Application / Relying Party (RP)** | Tin vào IdP đã định cấu hình để xác thực đăng nhập | Khởi tạo request, kiểm tra kết quả, liên kết đúng tài khoản, cấp phiên nội bộ, phân quyền và quản lý logout/recovery của ứng dụng. |
-| **Identity Provider / OpenID Provider (OP)** | Xác thực người dùng và phát hành khẳng định danh tính theo OIDC | Quản lý credential/MFA/passkey, chính sách xác thực và ký ID token; duy trì định danh `sub`. |
-| **Authorization server** | Phát hành authorization code và token theo OAuth 2.0/OIDC | Kiểm soát client, redirect URI, PKCE, token endpoint và phạm vi. Trong OIDC, OP đảm nhiệm chức năng này. |
-| **Resource server / API** | Bảo vệ dữ liệu hoặc nghiệp vụ phía máy chủ | Kiểm tra token/phiên và quyền cho từng request; không chỉ tin UI đã đăng nhập. |
-| **Credential store / authenticator** | Chứa hoặc kiểm tra vật liệu xác thực | Có thể thuộc IdP; RP không mặc nhiên được đọc mật khẩu, private key hoặc bí mật MFA. |
+| **User / claimant** | Asserts identity and performs authentication actions | Uses their credentials; may be phished or lose a device. |
+| **User agent (browser)** | Redirects between LearnHub and CampusID, stores per-origin cookies | Not a component the server can trust unconditionally; redirects, URLs, and client data can be tampered with. |
+| **Application / Relying Party (RP)** | Relies on a configured IdP to authenticate logins | Initiates requests, verifies results, links the right account, issues internal sessions, authorizes actions, and manages app logout/recovery. |
+| **Identity Provider / OpenID Provider (OP)** | Authenticates users and issues OIDC identity assertions | Manages credentials/MFA/passkeys, authentication policies, and ID token signing; maintains `sub` identifiers. |
+| **Authorization server** | Issues authorization codes and tokens per OAuth 2.0/OIDC | Controls clients, redirect URIs, PKCE, token endpoints, and scopes. In OIDC, the OP performs this role. |
+| **Resource server / API** | Protects server-side data and business operations | Validates tokens/sessions and permissions on every request; does not merely trust UI login state. |
+| **Credential store / authenticator** | Stores or verifies authentication material | May belong to the IdP; the RP does not inherently read passwords, private keys, or MFA secrets. |
 
-**Ba ranh giới cần tách bạch:**
+**Three boundaries to keep distinct:**
 
-- **Người dùng ↔ IdP:** IdP kiểm tra bằng chứng xác thực, ví dụ mật khẩu kèm TOTP hoặc passkey/WebAuthn. Kết quả phụ thuộc chính sách, credential đã ghi danh và khả năng chống phishing/replay của authenticator.
-- **IdP ↔ ứng dụng:** IdP chuyển một **assertion/kết quả xác thực** mà RP chỉ chấp nhận sau khi kiểm tra giao thức, chữ ký, issuer, audience, thời gian và ngữ cảnh yêu cầu.
-- **Ứng dụng ↔ tài nguyên:** RP cấp phiên ứng dụng hoặc token theo kiến trúc nội bộ; API xác thực yêu cầu và kiểm tra **authorization** độc lập. Một danh tính đã xác thực không tự có mọi quyền.
+- **User ↔ IdP:** The IdP verifies authentication proof, such as password plus TOTP or passkey/WebAuthn. The outcome depends on policy, enrolled credentials, and phishing/replay resistance of the authenticator.
+- **IdP ↔ application:** The IdP transmits an **assertion/authentication result** that the RP accepts only after verifying protocol compliance, signature, issuer, audience, timestamps, and request context.
+- **Application ↔ resources:** The RP issues an application session or internal token per architecture; APIs authenticate requests and enforce **authorization** independently. An authenticated identity does not automatically possess all permissions.
 
-Trong **SAML**, ứng dụng thường là **Service Provider (SP)**, IdP phát hành SAML assertion. Trong **OIDC**, ứng dụng là **Relying Party (RP)** và IdP là **OpenID Provider (OP)**. Hai giao thức có cách đóng gói/kiểm tra khác nhau; nguyên lý ranh giới tin cậy là tương tự.
+In **SAML**, the application is typically the **Service Provider (SP)** and the IdP issues a SAML assertion. In **OIDC**, the application is the **Relying Party (RP)** and the IdP is the **OpenID Provider (OP)**. While packaging and validation mechanics differ, the underlying trust boundary principles are the same.
 
-## 3. Vì sao đây là trust boundary?
+## 3. Why Is This a Trust Boundary?
 
-Dữ liệu đi qua một trust boundary khi được tạo hoặc kiểm soát bởi miền quản trị khác. Việc CampusID phát hành một ID token không khiến LearnHub mặc nhiên tin mọi trường trong token. LearnHub chỉ nên tin token sau khi xác định **CampusID có phải IdP được phép cho luồng này**, token **có được phát hành cho LearnHub**, **đang còn hiệu lực**, **đến từ đúng phiên đăng nhập vừa khởi tạo**, và **đại diện đúng subject cần đăng nhập**.
+Data crosses a trust boundary when it is produced or controlled by a different administrative domain. CampusID issuing an ID token does not make LearnHub implicitly trust every field in that token. LearnHub should trust the token only after confirming **CampusID is an authorized IdP for this flow**, the token **was issued for LearnHub**, **is still valid**, **came from the exact login transaction just initiated**, and **represents the right subject to sign in**.
 
 ~~~mermaid
 flowchart LR
-    U["Người dùng / thiết bị"] -->|"1. Xác thực credential"| OP["CampusID — Identity Provider"]
-    B["Trình duyệt"] <-->|"2. Redirect / callback"| RP["LearnHub — Relying Party"]
-    B <-->|"Đi tới trang đăng nhập"| OP
-    RP -->|"3. Code exchange qua back channel"| OP
+    U["User / device"] -->|"1. Verify credentials"| OP["CampusID — Identity Provider"]
+    B["Browser"] <-->|"2. Redirect / callback"| RP["LearnHub — Relying Party"]
+    B <-->|"Navigate to login page"| OP
+    RP -->|"3. Code exchange via back channel"| OP
     OP -->|"4. ID token / token response"| RP
-    RP -->|"5. Kiểm tra token, liên kết account"| DB[("Identity mapping nội bộ")]
-    RP -->|"6. Cấp session LearnHub"| B
-    B -->|"7. Session hoặc access token"| API["LearnHub API"]
-    API -->|"8. Xác thực + kiểm tra quyền"| DATA[("Tài nguyên")]
+    RP -->|"5. Verify token, link account"| DB[("Internal identity mapping")]
+    RP -->|"6. Issue LearnHub session"| B
+    B -->|"7. Session or access token"| API["LearnHub API"]
+    API -->|"8. Authenticate + authorize"| DATA[("Resources")]
 ~~~
 
-Sơ đồ là mô hình logic của **OIDC Authorization Code Flow**, không thể hiện mọi thông điệp và chi tiết triển khai. Ở bước 2, trình duyệt thường mang authorization code qua redirect; ở bước 3–4, ứng dụng có backend đổi code tại token endpoint của OP. Đó là sự phân chia quan trọng: **trình duyệt vận chuyển dữ liệu qua kênh front channel nhưng không được tự xác nhận token hợp lệ hoặc tự tuyên bố đã đăng nhập**.
+This diagram shows a logical model of the **OIDC Authorization Code Flow**, omitting individual message details and implementation specifics. In step 2, the browser typically carries the authorization code via redirect; in steps 3–4, a backend-enabled application exchanges the code at the OP's token endpoint. That split is crucial: **the browser transports data over the front channel but must never self-verify tokens or declare itself logged in**.
 
-### 3.1. Những điểm vượt qua ranh giới
+### 3.1. Boundary Crossing Points
 
-| Dữ liệu/giao dịch | Xuất phát | Khi nào RP được tin? |
+| Data / Transaction | Origin | When Can the RP Trust It? |
 | --- | --- | --- |
-| Nút “Đăng nhập CampusID” | UI/trình duyệt | Chỉ là yêu cầu bắt đầu đăng nhập; chưa có khẳng định danh tính. |
-| Authorization response có `code`, `state` | Redirect qua trình duyệt | Sau khi đối chiếu `state` với giao dịch đang chờ, xác định đúng nhà phát hành theo thiết kế đa IdP và dùng code exchange an toàn. |
-| ID token | Token endpoint/OP theo luồng hợp lệ | Chỉ sau kiểm tra chữ ký, `iss`, `aud`, thời hạn và các điều kiện OIDC/ngữ cảnh. |
-| `sub`, `email`, `name`, `groups` | Claims do OP cung cấp | Chỉ sau xác minh token và **áp chính sách riêng cho từng claim**; mức độ tin không giống nhau. |
-| `acr`, `amr`, `auth_time` | Kết quả/phản hồi xác thực của OP | Chỉ khi đúng issuer và RP hiểu ý nghĩa, nguồn gốc, cách kiểm tra của giá trị. |
-| App session | RP phát hành | Chỉ tạo sau khi hoàn tất toàn bộ kiểm tra đăng nhập và mapping tài khoản; phải bảo vệ phiên. |
-| Quyền đọc/sửa dữ liệu | Backend/API | Chỉ sau kiểm tra authorization cho subject, role, tài nguyên và điều kiện nghiệp vụ. |
+| “Sign in with CampusID” button | UI/browser | Only a request to initiate login; not an identity assertion yet. |
+| Authorization response with `code`, `state` | Browser redirect | After matching `state` with the pending transaction, confirming the expected issuer in multi-IdP designs, and performing secure code exchange. |
+| ID token | Token endpoint/OP in a valid flow | Only after checking signature, `iss`, `aud`, expiration, and OIDC/context conditions. |
+| `sub`, `email`, `name`, `groups` | Claims supplied by OP | Only after token verification and **applying per-claim policies**; trust levels differ across claims. |
+| `acr`, `amr`, `auth_time` | OP authentication outcome/response | Only when the issuer is valid and the RP understands the value's meaning, provenance, and verification rules. |
+| App session | Issued by RP | Created only after completing all login checks and account mapping; session must be protected. |
+| Read/write data permissions | Backend/API | Only after enforcing authorization for subject, role, resource, and business conditions. |
 
-**Câu hỏi thực dụng:** “Ai có thể tạo hoặc thay đổi trường này?”. Nếu câu trả lời là **trình duyệt, URL callback, local storage hoặc một IdP chưa được cấp quyền**, RP không được coi giá trị đó là nguồn sự thật.
+**Pragmatic question:** “Who could create or alter this field?” If the answer is **the browser, callback URL, local storage, or an unauthorized IdP**, the RP must never treat that value as a source of truth.
 
-## 4. Luồng OIDC Authorization Code + PKCE
+## 4. OIDC Authorization Code + PKCE Flow
 
-OIDC bổ sung thông tin **xác thực danh tính** trên nền OAuth 2.0. OAuth 2.0 vốn tập trung vào **ủy quyền truy cập tài nguyên**; có access token không đủ để kết luận người dùng vừa được xác thực là ai. Khi đăng nhập bằng OIDC, ứng dụng xử lý **ID token** và giao thức xác thực riêng; **access token** được dùng cho API/resource server theo đúng audience và scope.
+OIDC adds **identity authentication** on top of OAuth 2.0. OAuth 2.0 focuses on **resource access authorization**; holding an access token alone is insufficient to conclude who just authenticated. During OIDC login, the application processes an **ID token** and authentication protocol rules; **access tokens** are used for APIs/resource servers matching their audience and scope.
 
 ~~~mermaid
 sequenceDiagram
-    actor U as Người dùng
-    participant B as Trình duyệt
+    actor U as User
+    participant B as Browser
     participant RP as LearnHub RP
     participant OP as CampusID OP
-    U->>B: Chọn đăng nhập với trường
+    U->>B: Choose sign in with school
     B->>RP: GET /login/campus
-    RP->>RP: Tạo state, nonce, PKCE verifier, giao dịch chờ
-    RP-->>B: Redirect tới authorization endpoint
-    B->>OP: Yêu cầu authorize (code + PKCE + state + nonce)
-    OP->>U: Xác thực credential và MFA theo policy
-    OP-->>B: Redirect với code và state
-    B->>RP: Callback có code, state
-    RP->>RP: Đối chiếu state, client/issuer và giao dịch chờ
+    RP->>RP: Generate state, nonce, PKCE verifier, pending transaction
+    RP-->>B: Redirect to authorization endpoint
+    B->>OP: Authorize request (code + PKCE + state + nonce)
+    OP->>U: Verify credentials and MFA per policy
+    OP-->>B: Redirect with code and state
+    B->>RP: Callback with code, state
+    RP->>RP: Match state, client/issuer, and pending transaction
     RP->>OP: POST token endpoint (code, redirect_uri, PKCE verifier)
-    OP-->>RP: ID token và token response
-    RP->>RP: Xác minh ID token, nonce, subject, bảo đảm
-    RP->>RP: Tìm/liên kết account, áp chính sách truy cập
-    RP-->>B: Cấp session cookie an toàn và redirect nội bộ
-    B->>RP: Request kèm session
-    RP->>RP: Kiểm tra phiên và quyền
+    OP-->>RP: ID token and token response
+    RP->>RP: Verify ID token, nonce, subject, assurance
+    RP->>RP: Lookup/link account, enforce access policy
+    RP-->>B: Issue secure session cookie and internal redirect
+    B->>RP: Request with session
+    RP->>RP: Verify session and permissions
 ~~~
 
-### 4.1. Trước redirect: khởi tạo đúng giao dịch
+### 4.1. Before Redirect: Initializing the Transaction Correctly
 
-RP chọn **issuer/OP từ cấu hình được phép**, rồi tạo dữ liệu ngẫu nhiên khó đoán cho từng giao dịch:
+The RP selects an **issuer/OP from permitted configuration**, then generates unpredictable random values per transaction:
 
-- **`state`**: ràng buộc authorization response với request đã khởi tạo để chống CSRF/login CSRF và lỗi ghép nhầm callback. Lưu server-side hoặc dùng cơ chế bảo vệ toàn vẹn tương đương và so sánh khi callback.
-- **`nonce`**: gắn ID token với yêu cầu xác thực tương ứng; khi yêu cầu/cấp nonce, RP cần xác minh giá trị trong ID token đúng giao dịch để chống dùng lại/substitution.
-- **PKCE `code_verifier`** và `code_challenge` với **S256**: giúp bảo vệ authorization code nếu bị chặn hoặc bị dùng bởi client khác không có verifier; vẫn cần kiểm tra state, issuer và token.
-- **Redirect URI**: dùng URI đã đăng ký tại OP và so khớp chính xác theo yêu cầu giao thức/cấu hình, tránh wildcard rộng hoặc open redirect.
-- **Giao dịch chờ**: ghi ngữ cảnh như phiên khởi tạo, IdP đích, target action, thời gian hết hạn, trạng thái chưa dùng và thông tin chống replay.
+- **`state`:** binds the authorization response to the initiated request to defend against CSRF/login CSRF and callback mix-ups. Store server-side or use equivalent integrity protection and compare on callback.
+- **`nonce`:** binds the ID token to the corresponding authentication request; when requested/issued, the RP must verify the ID token's value matches the transaction to prevent replay/substitution.
+- **PKCE `code_verifier`** and `code_challenge` with **`S256`:** protects the authorization code if intercepted or used by another client lacking the verifier; `state`, issuer, and token checks are still required.
+- **Redirect URI:** use a URI registered at the OP with exact matching per protocol/configuration requirements; avoid broad wildcards or open redirects.
+- **Pending transaction:** record context such as initiating session, target IdP, target action, expiration time, unused state, and anti-replay metadata.
 
-Không đặt bí mật đăng nhập, mã OTP, private key hoặc client secret trong redirect URL. Với confidential client, **client authentication** tại token endpoint cần thực hiện theo phương thức đã đăng ký; PKCE không tự thay thế yêu cầu xác thực client tương ứng.
+Never put login secrets, OTP codes, private keys, or client secrets in redirect URLs. For confidential clients, **client authentication** at the token endpoint must follow the registered method; PKCE does not replace corresponding client authentication requirements.
 
-### 4.2. Callback: kiểm tra trước khi cấp phiên
+### 4.2. Callback: Verify Before Issuing a Session
 
-Sau redirect, callback là một **điểm tiếp nhận dữ liệu từ bên ngoài**. Một quy trình an toàn ở mức khái niệm:
+After redirect, the callback is an **external input entry point**. A sound conceptual verification sequence:
 
-1. Tìm giao dịch đăng nhập chờ bằng ngữ cảnh server đáng tin; xác minh `state`, tuổi giao dịch, tính duy nhất và đúng IdP đã chọn. Với đa IdP, triển khai biện pháp chống **authorization server mix-up** thích hợp, ví dụ kiểm tra issuer trong authorization response nếu giao thức/hỗ trợ áp dụng và ràng buộc endpoint với issuer cố định.
-2. Gửi authorization code tới **token endpoint của issuer đã ghi trong giao dịch**, sử dụng `code_verifier` đúng lần khởi tạo và redirect URI tương ứng.
-3. Kiểm tra ID token: thuật toán/chữ ký bằng khóa được chấp nhận từ issuer, **`iss`** đúng issuer, **`aud`** chứa client ID của LearnHub, `exp` còn hạn; xét `iat`, `azp`, `nonce`, `auth_time` và các điều kiện khác theo OIDC/profile triển khai. Không chấp nhận token thiếu chữ ký hoặc thuật toán không được phép.
-4. Lấy **`sub`** từ ID token đã xác minh, tra bảng mapping bằng **`(issuer, sub)`**. Kiểm tra tài khoản nội bộ còn hoạt động, được cấp quyền dùng IdP này và không bị khóa bởi chính sách của LearnHub.
-5. Kiểm tra chính sách assurance: nếu cần MFA, WebAuthn chống phishing hoặc xác thực gần đây, chỉ chấp nhận khi kết quả và ngữ nghĩa claim đã kiểm chứng đạt yêu cầu; nếu không, yêu cầu step-up hoặc từ chối.
-6. **Tiêu thụ giao dịch đăng nhập một lần**, tạo session ứng dụng mới và thiết lập cookie an toàn. Không cho client tự gán role, account ID hoặc session ID.
-7. Ghi sự kiện cần thiết để giám sát, nhưng không lưu code, access token, ID token, session secret hoặc thông tin credential trong log.
+1. Look up the pending login transaction via trusted server context; verify `state`, transaction age, uniqueness, and selected IdP. In multi-IdP setups, implement appropriate **authorization server mix-up** defenses, such as checking the issuer parameter in the authorization response where supported and pinning endpoints to a fixed issuer.
+2. Send the authorization code to the **token endpoint of the issuer recorded in the transaction**, using the original `code_verifier` and matching redirect URI.
+3. Verify the ID token: signature/algorithm using accepted keys from the issuer, **`iss`** matching the expected issuer, **`aud`** containing LearnHub's client ID, non-expired `exp`; evaluate `iat`, `azp`, `nonce`, `auth_time`, and other conditions per OIDC/deployment profile. Reject unsigned tokens or disallowed algorithms.
+4. Extract **`sub`** from the verified ID token and look up the mapping by **`(issuer, sub)`**. Verify the local account is active, permitted to use this IdP, and not locked by LearnHub policy.
+5. Check assurance policy: if MFA, phishing-resistant WebAuthn, or recent authentication is required, accept only when verified claim results and semantics meet requirements; otherwise trigger step-up or deny.
+6. **Consume the login transaction once**, create a fresh application session, and set a secure cookie. Never let the client assign roles, account IDs, or session IDs.
+7. Log required monitoring events without writing codes, access tokens, ID tokens, session secrets, or credential material to logs.
 
 ~~~text
 handleOidcCallback(callback, browserSession):
@@ -144,26 +144,26 @@ handleOidcCallback(callback, browserSession):
     return createFreshApplicationSession(account.id)
 ~~~
 
-Pseudocode chỉ mô tả **các bất biến kiểm soát**. Triển khai thật nên dùng thư viện OIDC đã được duy trì và kiểm thử, chú ý điều kiện đặc thù của profile, response mode, client type và cách xử lý lỗi. Nếu giao dịch đã được tiêu thụ, code dùng lại, state sai hoặc issuer không phù hợp, RP phải **không cấp phiên**.
+This pseudocode describes **control invariants**. Production implementations should use a maintained, well-tested OIDC library, paying close attention to profile-specific requirements, response modes, client types, and error handling. If the transaction is already consumed, the code is reused, `state` is invalid, or the issuer mismatches, the RP must **not issue a session**.
 
-### 4.3. ID token không phải access token
+### 4.3. ID Token Is Not Access Token
 
-| Nội dung | ID token | Access token |
+| Aspect | ID Token | Access Token |
 | --- | --- | --- |
-| Mục đích | Đưa khẳng định về sự kiện xác thực và subject tới RP | Cho phép client truy cập resource server trong phạm vi cấp |
-| Bên nhận chính | OIDC client/RP, thông qua audience dành cho client | Resource server/API có audience dành cho tài nguyên |
-| Kiểm tra trọng tâm | Issuer, client audience, chữ ký, hạn, nonce và điều kiện OIDC | Issuer/authority, audience resource, chữ ký hoặc introspection, hạn, scope/quyền và ràng buộc khác |
-| Sai lầm điển hình | Gửi ID token để gọi API như vé truy cập | Dùng access token bất kỳ để khẳng định user đã xác thực |
+| Purpose | Conveys assertions about an authentication event and subject to the RP | Authorizes a client to access a resource server within granted scope |
+| Primary Recipient | OIDC client/RP, via client-targeted audience | Resource server/API with resource-targeted audience |
+| Core Checks | Issuer, client audience, signature, expiration, nonce, and OIDC conditions | Issuer/authority, resource audience, signature or introspection, expiration, scope/permissions, and other bindings |
+| Typical Mistake | Sending ID token to call APIs as an access pass | Using an arbitrary access token as proof a user authenticated |
 
-Một token hợp lệ về mặt chữ ký vẫn có thể **không hợp lệ về mục đích** khi audience sai hoặc được tạo cho client/API khác. Token không nên được chuyển tùy ý giữa các trust boundary.
+A token with a valid signature can still be **invalid for the intended purpose** if the audience is wrong or it was minted for a different client/API. Tokens must never cross trust boundaries arbitrarily.
 
-## 5. Claim và định danh: dữ liệu nào đủ để liên kết tài khoản?
+## 5. Claims and Identifiers: Which Data Suffices to Link Accounts?
 
-Sự tin cậy với OP **không đồng nghĩa** với việc mọi thuộc tính người dùng do OP đưa ra đều ổn định, duy nhất hoặc phù hợp để cấp quyền.
+Trusting an OP **does not mean** every user attribute returned by the OP is stable, unique, or suitable for granting access.
 
-### 5.1. Vì sao phải liên kết bằng `issuer + subject`?
+### 5.1. Why Must Linking Use `issuer + subject`?
 
-Trong OIDC, `sub` là subject identifier có ý nghĩa trong phạm vi **issuer**. Hai OP khác nhau có thể dùng cùng chuỗi `sub` nhưng đại diện hai chủ thể khác nhau. Một OP có thể dùng **pairwise subject identifier** khác nhau cho các client/sector theo cấu hình. Vì thế, ánh xạ địa phương nên dùng **cặp `(iss, sub)`** và duy trì account ID nội bộ riêng.
+In OIDC, `sub` is a subject identifier scoped to the **issuer**. Two different OPs can emit the exact same `sub` string while representing two completely different subjects. An OP may also issue different **pairwise subject identifiers** per client/sector depending on configuration. Thus, local mapping should use the **`(iss, sub)` pair** and maintain a distinct internal account ID.
 
 ~~~text
 Local account: account-314
@@ -176,25 +176,25 @@ Linked identities:
     accountId: account-314
 ~~~
 
-Các địa chỉ tên miền trên là **ví dụ giả định**. Không dựa vào ID nội bộ của đối tác khi chưa gắn issuer, không giả định `sub` của OP A có nghĩa ở OP B.
+The domain names above are **hypothetical examples**. Never rely on partner internal IDs without pairing them with the issuer, and never assume OP A's `sub` means the same entity at OP B.
 
-**Lỗi nguy hiểm:** Tự động ghép hai tài khoản chỉ vì email trùng nhau. Email có thể chưa được xác minh, thay đổi theo thời gian, được tái cấp cho người khác hoặc bị quản lý bởi miền khác. Ngay cả `email_verified=true` cũng chỉ nói đến cách OP xác minh email theo chính sách của họ; không tự chứng minh người dùng sở hữu tài khoản LearnHub cũ.
+**Dangerous flaw:** Automatically merging two accounts solely because their emails match. Email addresses can be unverified, change over time, be reassigned to another person, or be controlled by a different domain. Even `email_verified=true` only reflects how that OP verified the email under its own policy; it does not prove the user owns an existing LearnHub account.
 
-### 5.2. Quy tắc cho liên kết, tạo mới và hủy liên kết
+### 5.2. Rules for Linking, Provisioning, and Unlinking
 
-- **Đăng nhập bằng liên kết đã biết:** tìm đúng mapping `(issuer, sub)`, kiểm tra trạng thái tài khoản và chính sách.
-- **Lần đầu đăng nhập:** tạo tài khoản mới chỉ theo chính sách đăng ký/provisioning; nếu có tài khoản cũ trùng email, yêu cầu quy trình liên kết an toàn thay vì tự sáp nhập.
-- **Liên kết thêm IdP:** người dùng phải có phiên hiện tại đã xác thực đủ mạnh và thực hiện giao dịch liên kết mới với IdP đích; gắn kết quả với đúng account/phiên và thông báo cho chủ tài khoản.
-- **Hủy liên kết:** xác thực lại khi cần, ngăn xóa credential cuối cùng dẫn tới khóa tài khoản ngoài ý muốn và cân nhắc thu hồi phiên/token.
-- **Đổi email hoặc tên:** không thay account mapping chỉ dựa vào thuộc tính hồ sơ; cập nhật theo chính sách riêng.
-- **Tài khoản bị vô hiệu hóa ở IdP:** LearnHub cần chiến lược **deprovisioning** hoặc kiểm tra trạng thái theo mức rủi ro; phiên cũ không nhất thiết biến mất ngay khi IdP vô hiệu hóa người dùng.
-- **Đồng bộ nhóm/quyền:** claim `groups`/`roles` chỉ được dùng sau khi thống nhất nguồn, ngữ nghĩa và vòng đời; vẫn áp kiểm tra quyền của LearnHub tại API.
+- **Logging in with a known link:** look up the exact `(issuer, sub)` mapping, check account status and policy.
+- **First-time login:** create a new account only per registration/provisioning policy; if an existing account has a matching email, require an explicit, secure linking workflow rather than auto-merging.
+- **Linking an additional IdP:** the user must have a strongly authenticated current session and complete a fresh linking transaction with the target IdP; bind the result to the right account/session and notify the account owner.
+- **Unlinking:** require reauthentication when needed, block removing the last credential if it would cause unintended lockout, and consider revoking sessions/tokens.
+- **Email or name changes:** never alter account mappings based solely on profile attributes; update profile fields under separate policies.
+- **Account disabled at IdP:** LearnHub needs a **deprovisioning** or risk-appropriate status-check strategy; existing sessions do not automatically vanish when the IdP disables a user.
+- **Group/role synchronization:** `groups`/`roles` claims may be used only after aligning source, semantics, and lifecycle; always enforce LearnHub authorization at the API.
 
-### 5.3. Đừng để IdP cấp quyền vượt thiết kế của ứng dụng
+### 5.3. Do Not Let the IdP Grant Privileges Beyond Application Design
 
-CampusID có thể cho biết một người thuộc nhóm “lecturer”, nhưng LearnHub phải định nghĩa nhóm nào được đổi thành role nào, trong điều kiện nào và có cần phê duyệt nội bộ không. Mọi mapping từ **external role** sang **internal permission** là một quyết định ở trust boundary.
+CampusID may report that a person belongs to the `"lecturer"` group, yet LearnHub must define which groups map to which roles, under what conditions, and whether internal approval is required. Every mapping from **external role** to **internal permission** is a trust-boundary decision.
 
-Ví dụ kiểm tra:
+Example check:
 
 ~~~text
 verifiedExternalIdentity = (iss, sub)
@@ -211,199 +211,199 @@ permissions = internalPolicy.evaluate(
 assert permissions.allow(requestedAction)
 ~~~
 
-Không đọc một trường `role=admin` do browser gửi rồi áp vào session. Nếu OP thay đổi cách phát hành nhóm, ứng dụng phải phát hiện và kiểm tra lại mapping thay vì tự cấp quyền mới.
+Never read a browser-submitted `role=admin` field and apply it to the session. If an OP changes how it emits groups, the application must detect and re-verify the mapping rather than implicitly granting new privileges.
 
-## 6. Chọn và tin cậy đúng Identity Provider
+## 6. Selecting and Trusting the Right Identity Provider
 
-Ứng dụng có thể hỗ trợ **một OP** hoặc **nhiều OP** cho nhiều trường/khách hàng. Thiết kế đa IdP làm tăng nguy cơ dùng nhầm authority, issuer, client configuration và subject mapping.
+An application may support **a single OP** or **multiple OPs** for different schools/customers. Multi-IdP designs increase the risk of confusing authorities, issuers, client configurations, and subject mappings.
 
-### 6.1. Danh sách tin cậy phải rõ ràng
+### 6.1. Explicit Trust Allowlist
 
-Với mỗi IdP được phép, RP quản lý:
+For each permitted IdP, the RP manages:
 
-| Thành phần cấu hình | Yêu cầu |
+| Configuration Element | Requirement |
 | --- | --- |
-| **Issuer** | Danh tính canonical chính xác và ổn định của OP; phải so khớp với `iss` của token. |
-| **Client ID và redirect URIs** | Từng client thuộc OP tương ứng; không dùng chung nhầm audience. |
-| **Authorization/token/JWKS endpoints** | Lấy từ cấu hình hoặc metadata đáng tin, gắn với issuer; không nhận endpoint tùy ý từ client. |
-| **Thuật toán và khóa ký được phép** | Xác minh chữ ký bằng khóa đúng issuer; từ chối thuật toán không được chấp nhận và khóa từ nguồn lạ. |
-| **Định nghĩa claim và mức assurance** | Mapping `acr`, `amr`, `auth_time`, nhóm, email và quy tắc provisioning theo hợp đồng với OP. |
-| **Quy trình vận hành** | Xoay khóa, khóa client, thu hồi quyền, outage, thay đổi tenant, log và người chịu trách nhiệm. |
+| **Issuer** | Exact, canonical, stable identity of the OP; must match token `iss`. |
+| **Client ID and redirect URIs** | Dedicated client per corresponding OP; never mix audiences across IdPs. |
+| **Authorization/token/JWKS endpoints** | Sourced from configuration or trusted metadata pinned to the issuer; never accept arbitrary endpoints from the client. |
+| **Allowed signing algorithms and keys** | Verify signatures with keys belonging to the right issuer; reject disallowed algorithms and keys from unknown sources. |
+| **Claim definitions and assurance levels** | Map `acr`, `amr`, `auth_time`, groups, email, and provisioning rules per OP agreement. |
+| **Operational procedures** | Key rotation, client secrets, permission revocation, outages, tenant changes, logging, and ownership. |
 
-### 6.2. Discovery/JWKS là một bề mặt tấn công
+### 6.2. Discovery/JWKS Is an Attack Surface
 
-OIDC Discovery giúp RP tìm metadata của OP và **JWKS** giúp lấy khóa công khai để kiểm tra chữ ký. Tuy nhiên, nếu RP cho người dùng gửi một URL issuer hoặc JWKS tùy ý mà không xác minh allowlist/tenant, attacker có thể hướng hệ thống đến **IdP giả** hoặc endpoint nội bộ (rủi ro **SSRF**).
+OIDC Discovery helps RPs locate OP metadata, and **JWKS** provides public keys for signature validation. However, if an RP lets users submit an arbitrary issuer or JWKS URL without allowlist/tenant validation, an attacker can steer the system to a **rogue IdP** or internal endpoints (**SSRF** risk).
 
-Trong sản phẩm cho phép đăng nhập với nhiều tổ chức, quy trình onboarding IdP nên được kiểm soát: xác minh quyền quản trị miền/tenant theo yêu cầu, áp allowlist/chính sách, xác minh TLS, quản lý metadata tin cậy và chống redirect không an toàn. Khóa ký mới có thể xuất hiện do **rotation**; ứng dụng cần hỗ trợ cập nhật khóa theo quy trình được tin cậy nhưng không chấp nhận `jku`, `x5u` hay URL khóa tùy ý bên trong token nếu chưa có chính sách kiểm soát nguồn phù hợp.
+In products supporting multi-organization login, IdP onboarding must be controlled: verify domain/tenant administration ownership as required, apply allowlists/policies, enforce TLS verification, manage trusted metadata, and prevent unsafe redirects. New signing keys can appear due to **rotation**; the application should support key updates through a trusted process without accepting `jku`, `x5u`, or arbitrary key URLs inside tokens unless backed by proper source controls.
 
-### 6.3. Issuer mix-up và confusion
+### 6.3. Issuer Mix-Up and Confusion
 
-Nếu LearnHub gửi request sang CampusID nhưng xử lý callback bằng cấu hình của PartnerID, authorization code hoặc kết quả có thể bị trao đổi với sai endpoint. **Mix-up** là nhóm lỗi nguy hiểm trong hệ thống nhiều authorization server. RP cần lưu **OP dự kiến cho mỗi giao dịch** và ràng buộc callback/code exchange với issuer đó; khi hỗ trợ, áp cơ chế issuer identification trong authorization response theo chuẩn tương ứng, kết hợp các bảo vệ CSRF/PKCE.
+If LearnHub sends a request to CampusID but handles the callback using PartnerID's configuration, the authorization code or response could be exchanged with the wrong endpoint. **Mix-up** is a dangerous vulnerability class in multi-authorization-server systems. The RP must record the **expected OP per transaction** and bind the callback/code exchange to that issuer; where supported, enforce issuer identification in the authorization response per standards alongside CSRF/PKCE defenses.
 
-**Quy tắc dễ nhớ:** issuer phải được chọn **trước khi redirect** theo cấu hình đáng tin; **không** để URL callback hoặc một claim chưa kiểm chứng quyết định “nên tin issuer nào”.
+**Rule of thumb:** The issuer must be selected **before redirecting** from trusted configuration; **never** let a callback URL or unverified claim decide “which issuer to trust.”
 
-## 7. Thông tin mức bảo đảm từ IdP: có thể dựa vào đến đâu?
+## 7. Assurance Information from the IdP: How Far Can You Rely on It?
 
-Một OP có thể hỗ trợ nhiều phương thức: mật khẩu, TOTP, push, khóa bảo mật, passkey với xác minh người dùng hoặc xác thực dựa trên chứng chỉ. RP đôi khi cần mức bảo đảm cao hơn cho hành động nhạy cảm, tức **step-up authentication**.
+An OP may support several methods: passwords, TOTP, push notifications, security keys, passkeys with user verification, or certificate-based authentication. An RP sometimes needs higher assurance for sensitive actions—namely **step-up authentication**.
 
-| Claim/tham số | Công dụng | Giới hạn |
+| Claim / Parameter | Purpose | Limitation |
 | --- | --- | --- |
-| `auth_time` | Thời điểm xác thực người dùng tại OP | Nói đến tính gần đây, không tự chứng minh mức MFA. |
-| `acr` | Authentication Context Class Reference mà OP khẳng định | Phải thống nhất ngữ nghĩa giữa RP và OP; không tự gán một mức tùy ý. |
-| `amr` | Các phương thức xác thực được dùng | Cần hiểu ý nghĩa thực tế và chính sách của OP; nhãn không thay chứng cứ kỹ thuật. |
-| `max_age` | RP yêu cầu tuổi xác thực tối đa trong OIDC | Freshness, không tự bảo đảm phishing resistance. |
-| `prompt=login` | Yêu cầu OP tương tác đăng nhập lại | Không tự nâng phương thức yếu lên mức cao. |
-| `acr_values` | RP nêu lớp xác thực mong muốn | OP có thể không đáp ứng giá trị yêu cầu; RP phải kiểm tra **kết quả thực tế**. |
+| `auth_time` | Timestamp when the user authenticated at the OP | Reflects recency, does not prove MFA strength on its own. |
+| `acr` | Authentication Context Class Reference asserted by the OP | Semantics must be agreed between RP and OP; never assign arbitrary levels. |
+| `amr` | Authentication methods used | Requires understanding OP's actual meaning and policy; labels do not replace technical proof. |
+| `max_age` | RP requests maximum authentication age in OIDC | Checks freshness, does not ensure phishing resistance. |
+| `prompt=login` | Requests interactive reauthentication at the OP | Does not upgrade a weak method to a strong one. |
+| `acr_values` | RP specifies desired authentication class | OP might not satisfy the requested value; RP must check the **actual result**. |
 
-**Tình huống:** Giảng viên LearnHub đã đăng nhập qua CampusID bằng mật khẩu. Trước khi xuất dữ liệu nhạy cảm, LearnHub yêu cầu OP thực hiện step-up bằng WebAuthn/passkey phù hợp. LearnHub cần yêu cầu OP theo cấu hình đã thỏa thuận, rồi kiểm tra `auth_time` và `acr`/`amr` có đáng tin, đủ mạnh và đủ mới hay không. Nếu thiếu claim bắt buộc hoặc không đạt policy, API xuất dữ liệu **không được thực thi**.
+**Scenario:** A LearnHub instructor logged in via CampusID using a password. Before exporting sensitive grades, LearnHub asks the OP to perform step-up using a compliant WebAuthn/passkey method. LearnHub must request step-up per agreed configuration, then verify that `auth_time` and `acr`/`amr` are trustworthy, sufficiently strong, and sufficiently fresh. If required claims are missing or fail policy, the export API **must not execute**.
 
-Chữ ký ID token chứng minh OP ký token đó, **không tự chứng minh** rằng OP đã áp dụng đúng chính sách MFA mà RP muốn. Cần có hợp đồng kỹ thuật, cấu hình, kiểm thử và giám sát chất lượng IdP theo mức rủi ro.
+An ID token signature proves the OP signed that token; **it does not prove** the OP enforced the exact MFA policy the RP intended. Technical agreements, configuration validation, testing, and IdP quality monitoring proportional to risk are essential.
 
-## 8. Phiên của ứng dụng và phiên của IdP là hai phạm vi khác nhau
+## 8. Application Sessions and IdP Sessions Are Two Distinct Scopes
 
-Người dùng có thể có:
+A user can simultaneously hold:
 
-1. **IdP session:** cookie/phiên tại miền CampusID dùng cho Single Sign-On (SSO).
-2. **Application session:** cookie/phiên tại miền LearnHub sau khi RP xác minh đăng nhập.
-3. **Access token/refresh token:** được phát hành cho client/resource theo phạm vi, có vòng đời riêng.
+1. **IdP session:** cookie/session on CampusID's domain enabling Single Sign-On (SSO).
+2. **Application session:** cookie/session on LearnHub's domain created after the RP verifies login.
+3. **Access token/refresh token:** issued to client/resource within scope, with its own lifecycle.
 
-**Đăng xuất khỏi LearnHub** có thể thu hồi phiên ứng dụng nhưng không kết thúc phiên CampusID. Ngược lại, **đăng xuất khỏi CampusID** không tự động khiến mọi ứng dụng thu hồi phiên nếu chưa triển khai logout notification/coordination phù hợp.
+**Logging out of LearnHub** revokes the application session without ending the CampusID session. Conversely, **logging out of CampusID** does not automatically invalidate every application's session unless appropriate logout notification/coordination is implemented.
 
-### 8.1. Tạo và bảo vệ application session
+### 8.1. Creating and Protecting the Application Session
 
-Sau khi xác thực liên kết thành công, LearnHub phải phát hành **session ID mới** đủ entropy, tránh session fixation. Với ứng dụng web HTTPS dùng cookie tham chiếu, một cấu hình minh họa:
+After federated authentication succeeds, LearnHub must issue a **fresh session ID** with high entropy to prevent session fixation. For HTTPS web applications using reference cookies, an illustrative configuration:
 
 ~~~http
 Set-Cookie: __Host-session=<opaque-random-value>; Path=/; Secure; HttpOnly; SameSite=Lax
 ~~~
 
-Trong ví dụ này, `Secure` buộc gửi cookie qua HTTPS, `HttpOnly` hạn chế JavaScript đọc cookie, `SameSite` giảm một số tình huống cookie được gửi qua site khác. Prefix `__Host-` yêu cầu `Secure`, `Path=/` và không có `Domain`. Cookie vẫn cần chính sách **idle timeout**, **absolute timeout**, thu hồi, quản lý nhiều thiết bị, chống **CSRF** và **XSS**. SameSite không tự thay thế kiểm soát CSRF cho mọi kiểu request.
+In this example, `Secure` restricts transport to HTTPS, `HttpOnly` prevents JavaScript from reading the cookie, and `SameSite` mitigates certain cross-site cookie attachments. The `__Host-` prefix enforces `Secure`, `Path=/`, and no `Domain`. Cookies still require **idle timeout**, **absolute timeout**, revocation, multi-device management, and **CSRF** / **XSS** defenses. `SameSite` alone does not replace CSRF controls for every request pattern.
 
-Nếu ứng dụng dùng token tự chứa, phải kiểm tra issuer/audience/expiry/scope đúng resource và có chiến lược thu hồi, TTL phù hợp. Không để access token hoặc refresh token trong URL; bảo vệ nơi lưu token theo loại client và mô hình đe dọa.
+If the application uses self-contained tokens, it must validate issuer/audience/expiry/scope per resource and maintain appropriate revocation strategies and TTLs. Never put access tokens or refresh tokens in URLs; protect token storage according to client type and threat model.
 
-### 8.2. Logout, session expiry và deprovisioning
+### 8.2. Logout, Session Expiry, and Deprovisioning
 
-- **Local logout:** vô hiệu phiên LearnHub và xóa cookie liên quan; không tuyên bố đã đăng xuất mọi ứng dụng nếu thực tế chưa có cơ chế.
-- **Federated logout:** có thể sử dụng các cơ chế logout phù hợp của giao thức/OP, ví dụ OIDC RP-Initiated Logout hoặc Back-Channel Logout khi được hỗ trợ và triển khai đúng. Cần xác minh thông điệp logout trước khi thu hồi phiên.
-- **IdP account disabled:** RP không tự động biết ngay ở mọi mô hình. Đối với hệ thống rủi ro cao, thiết kế thông báo vòng đời, đồng bộ trạng thái, session TTL/revalidation và thu hồi nội bộ.
-- **Mất mạng hoặc IdP outage:** phiên ứng dụng hiện có có thể được tiếp tục theo chính sách rủi ro, nhưng các luồng login/step-up mới cần OP có thể thất bại an toàn. Không hạ MFA hoặc bỏ qua kiểm tra issuer chỉ vì IdP tạm gián đoạn.
-- **Thay đổi tenant/issuer:** yêu cầu quy trình migration và kiểm chứng mapping rõ ràng; không tự ghép token của issuer mới với `sub` của issuer cũ.
+- **Local logout:** invalidate the LearnHub session and clear relevant cookies; do not claim the user is logged out everywhere if no federated mechanism exists.
+- **Federated logout:** use supported protocol/OP logout mechanisms, such as OIDC RP-Initiated Logout or Back-Channel Logout when properly implemented. Verify logout messages before revoking sessions.
+- **IdP account disabled:** the RP does not automatically know immediately in all models. For high-risk systems, design lifecycle notifications, status synchronization, bounded session TTL/revalidation, and internal revocation.
+- **Network loss or IdP outage:** existing application sessions may continue per risk policy, whereas new logins/step-ups requiring the OP should fail safely. Never downgrade MFA or skip issuer checks just because the IdP is temporarily unavailable.
+- **Tenant/issuer changes:** require explicit migration and mapping verification procedures; never blindly merge a new issuer's tokens with an old issuer's `sub`.
 
-## 9. Recovery và credential lifecycle nằm qua nhiều biên
+## 9. Recovery and Credential Lifecycle Span Multiple Boundaries
 
-IdP có thể quản lý mật khẩu, MFA, passkey, chứng chỉ và quy trình khôi phục của họ. LearnHub có thể quản lý thêm **account mapping, session, quyền, thông tin liên lạc và phương thức khôi phục nội bộ**. Phải xác định **hệ thống nào có quyền cấp lại loại bằng chứng nào**.
+The IdP may manage passwords, MFA, passkeys, certificates, and its own recovery workflows. LearnHub may additionally manage **account mappings, sessions, permissions, contact details, and local recovery methods**. It must be clear **which system has authority to re-issue which kind of proof**.
 
-Ví dụ một giáo viên mất passkey CampusID:
+For example, suppose an instructor loses their CampusID passkey:
 
-- **CampusID** xử lý khôi phục credential theo chính sách của IdP và phát hành kết quả đăng nhập mới khi được phép.
-- **LearnHub** chỉ chấp nhận kết quả đăng nhập sau khi xác minh giao thức; nếu tài khoản LearnHub có mức bảo đảm riêng cho sửa điểm, nó phải kiểm tra mức đó thay vì tự cho qua vì vừa có token mới.
-- Nếu người dùng muốn **liên kết một IdP khác**, LearnHub cần yêu cầu xác thực đủ mạnh với tài khoản hiện tại và với IdP mới, tránh chiếm quyền qua email trùng hoặc help desk.
-- Nếu OP vô hiệu hóa danh tính, LearnHub cần kế hoạch **deprovisioning** để quyền và phiên không kéo dài ngoài chính sách.
-- Nếu hỗ trợ can thiệp thủ công, nhân viên hỗ trợ phải có quy trình xác minh và audit tương xứng; **đường khôi phục yếu** có thể vô hiệu lợi ích của MFA hoặc passkey chống phishing.
+- **CampusID** handles credential recovery under IdP policy and issues new login assertions when permitted.
+- **LearnHub** accepts login assertions only after protocol verification; if the LearnHub account enforces an independent assurance level for grade editing, it must verify that level rather than bypassing it because a fresh token arrived.
+- If a user wants to **link a different IdP**, LearnHub must require strong authentication on both the existing account and the new IdP, avoiding takeover via matching email or help desk social engineering.
+- If the OP disables an identity, LearnHub needs a **deprovisioning** plan so access and sessions do not outlive policy limits.
+- If support staff intervene manually, they must follow verification and audit procedures commensurate with risk; a **weak recovery path** can negate the protection of phishing-resistant MFA or passkeys.
 
-**Tư duy vòng đời:** không chỉ hỏi “người dùng đăng nhập được không?”, mà còn “ai có quyền ghi danh, đổi, thu hồi, chuyển IdP và khôi phục danh tính, sau đó phiên cũ còn hiệu lực không?”.
+**Lifecycle mindset:** Ask not only “can the user log in?”, but also “who is allowed to enroll, change, revoke, switch IdPs, and recover an identity—and do old sessions remain valid afterward?”
 
-## 10. Mô hình đe dọa: những kiểu tấn công qua ranh giới
+## 10. Threat Model: Cross-Boundary Attacks
 
-| Đe dọa | Điểm tấn công | Hậu quả | Kiểm soát cần thiết |
+| Threat | Attack Point | Consequence | Necessary Control |
 | --- | --- | --- | --- |
-| **Phishing tại IdP giả** | Người dùng ↔ trang đăng nhập | Lộ mật khẩu/OTP, chiếm credential | Cấu hình IdP đúng, phương thức chống phishing như WebAuthn, giám sát và bảo vệ recovery. |
-| **Login CSRF / session swapping** | Trình duyệt ↔ callback | Nạn nhân bị đăng nhập vào account khác | `state` liên kết giao dịch/phiên, nonce và kiểm tra đúng identity. |
-| **Authorization code replay** | Redirect/code exchange | Dùng lại hoặc đánh cắp code | Code một lần, thời hạn ngắn, PKCE, token endpoint và client binding phù hợp. |
-| **Issuer mix-up** | RP nhiều IdP ↔ callback | Dùng code/token với sai authority | Ghim issuer theo giao dịch, kiểm tra issuer response khi áp dụng, endpoint cố định theo cấu hình. |
-| **ID token substitution** | Token từ client/OP khác | Nhận sai tài khoản hoặc ứng dụng | Chữ ký, `iss`, `aud`, `azp` khi cần, `nonce`, thời hạn và mapping. |
-| **Thuật toán/khóa ký không được phép** | Parser token/JWKS | Chấp nhận token giả mạo | Danh sách thuật toán được phép, kiểm tra khóa đúng issuer, quy trình rotation an toàn. |
-| **Open redirect / redirect URI quá rộng** | Authorization response | Rò rỉ code/token, chuyển người dùng sang website giả | Redirect URI khớp chính xác, không redirect tùy ý sau callback, allowlist return URL. |
-| **SSRF qua discovery/JWKS động** | IdP onboarding/configuration | Truy cập endpoint nội bộ, nhận khóa từ nguồn lạ | Chỉ sử dụng issuer/metadata đã phê duyệt, chặn URL tùy ý, xác minh TLS và nguồn khóa. |
-| **Account takeover qua email matching** | External claims → local account | Liên kết sai tài khoản | Mapping `(issuer, sub)`, xác thực lại khi linking, không tự hợp nhất bằng email. |
-| **Privilege escalation qua role claim** | IdP groups → app authorization | Được cấp quyền cao trái phép | Mapping theo tenant/issuer đã duyệt, kiểm tra quyền server-side, least privilege. |
-| **Assurance downgrade** | IdP step-up ↔ RP | Thao tác nhạy cảm dùng phương thức yếu | Kiểm tra `acr`/`amr`/`auth_time` theo hợp đồng và policy thực tế. |
-| **Session hijacking** | Trình duyệt ↔ LearnHub | Bỏ qua lần đăng nhập ban đầu | Cookie an toàn, chống XSS/CSRF, TTL, thu hồi phiên, step-up hành động nhạy cảm. |
-| **Logout/deprovisioning gap** | IdP ↔ RP session lifecycle | User đã mất quyền vẫn có phiên hoạt động | Đồng bộ vòng đời, xác minh logout notification, revalidation và TTL phù hợp. |
-| **Recovery yếu** | Help desk/IdP recovery → app | Vượt qua MFA/passkey và liên kết lại tài khoản | Bằng chứng recovery tương xứng, cảnh báo và kiểm soát thêm/xóa credential. |
+| **Phishing at fake IdP** | User ↔ login page | Password/OTP theft, credential compromise | Proper IdP config, phishing-resistant methods like WebAuthn, monitoring and recovery protection. |
+| **Login CSRF / session swapping** | Browser ↔ callback | Victim logged into attacker's account | Transaction/session-bound `state`, `nonce`, and identity verification. |
+| **Authorization code replay** | Redirect/code exchange | Reusing or stealing codes | Single-use codes, short lifetime, PKCE, proper token endpoint and client binding. |
+| **Issuer mix-up** | Multi-IdP RP ↔ callback | Exchanging code/token with wrong authority | Pin issuer per transaction, check issuer response where applicable, fixed configured endpoints. |
+| **ID token substitution** | Token from another client/OP | Wrong account or wrong app accepted | Signature, `iss`, `aud`, `azp` if applicable, `nonce`, expiration, and mapping. |
+| **Disallowed algorithm/signing key** | Token parser/JWKS | Forged tokens accepted | Algorithm allowlist, issuer-scoped key verification, secure rotation workflow. |
+| **Open redirect / overly broad redirect URI** | Authorization response | Code/token leakage, redirecting user to malicious site | Exact redirect URI matching, no arbitrary post-callback redirects, return URL allowlist. |
+| **SSRF via dynamic discovery/JWKS** | IdP onboarding/configuration | Reaching internal endpoints, accepting keys from rogue source | Use approved issuers/metadata only, block arbitrary URLs, verify TLS and key provenance. |
+| **Account takeover via email matching** | External claims → local account | Wrong accounts linked | `(issuer, sub)` mapping, reauthentication during linking, no auto-merge by email. |
+| **Privilege escalation via role claim** | IdP groups → app authorization | Unauthorized elevated privileges | Approved per-tenant/issuer mapping, server-side authorization, least privilege. |
+| **Assurance downgrade** | IdP step-up ↔ RP | Sensitive action executed with weak factor | Verify `acr`/`amr`/`auth_time` against contract and real policy. |
+| **Session hijacking** | Browser ↔ LearnHub | Bypassing initial authentication | Secure cookies, XSS/CSRF protection, TTL, session revocation, step-up on sensitive actions. |
+| **Logout/deprovisioning gap** | IdP ↔ RP session lifecycle | Revoked user retains active session | Lifecycle sync, verified logout notifications, revalidation, and bounded TTLs. |
+| **Weak recovery** | Help desk/IdP recovery → app | Bypassing MFA/passkeys and re-linking accounts | Proportionate recovery evidence, alerts, and controls on adding/removing credentials. |
 
-Một **trust boundary có thể thất bại ngay cả khi HTTPS còn nguyên vẹn**: ví dụ RP kiểm tra chữ ký token từ một OP bất kỳ, dùng email thay `sub`, hoặc bỏ qua `aud`. TLS bảo vệ kênh vận chuyển giữa các điểm kết nối; nó không thay thế việc quyết định **nguồn nào được tin cho mục đích nào**.
+A **trust boundary can fail even when HTTPS is intact**: for instance, an RP verifying token signatures from any OP, using email instead of `sub`, or ignoring `aud`. TLS protects the transport channel between endpoints; it does not replace deciding **which source is trusted for what purpose**.
 
-## 11. Quan sát, kiểm thử và ứng phó sự cố
+## 11. Observability, Testing, and Incident Response
 
-### 11.1. Những sự kiện nên quan sát
+### 11.1. Events Worth Observing
 
-Các sự kiện có ích gồm: bắt đầu đăng nhập federated; callback thành công/thất bại theo mã nguyên nhân; issuer mismatch; sai state/nonce; token signature hoặc audience invalid; tài khoản chưa linked; yêu cầu và kết quả step-up; thêm/xóa IdP link; deprovisioning; logout và session revocation. Nên log timestamp, correlation ID, issuer ID đã chuẩn hóa, account ID nội bộ nếu xác định được, loại sự kiện và kết quả. Tránh ghi credential, authorization code, ID/access/refresh token hoặc dữ liệu cá nhân vượt nhu cầu.
+Useful events include: federated login start; callback success/failure with reason codes; issuer mismatch; invalid `state`/`nonce`; invalid token signature or audience; unlinked account; step-up requests and results; IdP link addition/removal; deprovisioning; logout and session revocation. Log timestamps, correlation IDs, normalized issuer IDs, internal account IDs when resolved, event types, and outcomes. Avoid logging credentials, authorization codes, ID/access/refresh tokens, or excessive personal data.
 
-Theo dõi đột biến sai `state`, sai issuer, tăng tỷ lệ đăng nhập thất bại tại một IdP, thay đổi JWKS bất thường, nhiều yêu cầu liên kết tài khoản và tỷ lệ recovery tăng. Hệ thống cảnh báo cần tránh gây false positive khi IdP outage hoặc khi người dùng đổi thiết bị hàng loạt.
+Watch for spikes in invalid `state`, issuer mismatches, elevated failure rates at a given IdP, unusual JWKS changes, surges in account linking requests, and increased recovery volume. Alerting should avoid false positives during IdP outages or mass device migrations.
 
-### 11.2. Bộ ca kiểm thử chấp nhận
+### 11.2. Acceptance Test Suite
 
-| Trường hợp | Kết quả mong đợi |
+| Case | Expected Result |
 | --- | --- |
-| Callback thiếu hoặc sai `state` | RP từ chối, không cấp phiên. |
-| Authorization code đã dùng hoặc hết hạn | Code exchange không thành công; không tạo session. |
-| Callback được gắn với IdP A nhưng token trả từ IdP B | RP từ chối do issuer/mapping không đúng. |
-| ID token hợp lệ về chữ ký nhưng `aud` của client khác | RP từ chối. |
-| ID token có `iss` không khớp IdP đã chọn | RP từ chối. |
-| ID token có `exp` quá hạn hoặc sai `nonce` | RP từ chối. |
-| ID token dùng thuật toán hoặc khóa từ nguồn chưa được phép | RP từ chối. |
-| Hai IdP khác nhau cùng trả `sub=123` | Ánh xạ thành hai danh tính khác nhau nếu chưa liên kết hợp lệ. |
-| Email từ IdP mới trùng tài khoản có sẵn | Không tự sáp nhập; yêu cầu liên kết an toàn. |
-| Claim `role=admin` từ OP không được cấp quyền role | Không tạo quyền admin LearnHub. |
-| Step-up yêu cầu MFA chống phishing nhưng OP trả mức thấp | API nhạy cảm từ chối hoặc yêu cầu phương thức phù hợp. |
-| Người dùng đổi email ở IdP nhưng `sub` giữ nguyên | Mapping tài khoản không tự đổi sang người khác. |
-| IdP disable user nhưng RP còn session | Ứng dụng xử lý theo chính sách session/deprovisioning đã kiểm thử, không giả định logout tức thì. |
-| RP logout thành công | Phiên RP vô hiệu; phạm vi logout với IdP được phản ánh đúng. |
-| Request tới admin API với session học viên hợp lệ | Bị từ chối vì authorization, dù authentication thành công. |
-| Client tự gửi `userId` hoặc `authenticated=true` | Backend bỏ qua và dựa vào dữ liệu phiên/token đã xác minh. |
-| JWKS/discovery URL do client chỉ định đến host nội bộ | RP không fetch nguồn không được cho phép. |
-| Hai request cùng tiêu thụ một giao dịch đăng nhập | Tối đa một giao dịch được hoàn tất; replay bị từ chối. |
+| Callback missing or invalid `state` | RP rejects, issues no session. |
+| Used or expired authorization code | Code exchange fails; no session created. |
+| Callback tied to IdP A, token returned from IdP B | RP rejects due to issuer/mapping mismatch. |
+| Validly signed ID token with another client's `aud` | RP rejects. |
+| ID token with `iss` not matching selected IdP | RP rejects. |
+| Expired `exp` or mismatched `nonce` in ID token | RP rejects. |
+| ID token using disallowed algorithm or unapproved key source | RP rejects. |
+| Two different IdPs both returning `sub=123` | Mapped to two distinct identities unless explicitly linked. |
+| Email from new IdP matches an existing account | No auto-merge; explicit secure linking required. |
+| Claim `role=admin` from unapproved OP role mapping | Does not grant LearnHub admin privileges. |
+| Step-up requires phishing-resistant MFA, OP returns weak level | Sensitive API rejects or demands compliant method. |
+| User changes email at IdP while `sub` remains unchanged | Account mapping does not switch to someone else. |
+| IdP disables user while RP session remains active | App enforces tested session/deprovisioning policy, does not assume instant logout. |
+| Successful RP logout | RP session invalidated; IdP logout scope accurately reflected. |
+| Request to admin API with valid student session | Denied by authorization despite valid authentication. |
+| Client self-sends `userId` or `authenticated=true` | Backend ignores and relies solely on verified session/token data. |
+| Client-specified JWKS/discovery URL pointing to internal host | RP refuses to fetch unapproved source. |
+| Two concurrent requests consume the same login transaction | At most one transaction completes; replay is rejected. |
 
-Khi kiểm thử, dùng môi trường và tài khoản đã được cấp phép. Cố tình mô phỏng token giả hoặc issuer sai bằng fixture/test provider; không gửi credential thật vào log hay công cụ thử nghiệm công khai.
+During testing, use authorized environments and test accounts. Intentionally simulate forged tokens or mismatched issuers via fixtures/test providers; never submit real credentials to logs or public testing tools.
 
-## 12. Bài thực hành tổng hợp: tích hợp CampusID vào LearnHub
+## 12. Capstone Exercise: Integrating CampusID into LearnHub
 
-**Yêu cầu giả định:** LearnHub chấp nhận đăng nhập từ hai nhà cung cấp: CampusID cho giảng viên/học viên và PartnerID cho đối tác. Chỉ giảng viên có vai trò được xác nhận theo chính sách mới được sửa điểm. Quản trị viên muốn cấp quyền cho người khác phải step-up bằng phương thức chống phishing phù hợp. LearnHub duy trì session riêng và dữ liệu phân quyền nội bộ.
+**Hypothetical requirements:** LearnHub accepts logins from two providers: CampusID for instructors/students and PartnerID for partners. Only instructors whose role is confirmed by policy may edit grades. Administrators granting permissions to others must step up using an approved phishing-resistant method. LearnHub maintains its own sessions and internal authorization data.
 
-### 12.1. Sản phẩm cần hoàn thành
+### 12.1. Deliverables
 
-1. **Sơ đồ kiến trúc:** xác định trình duyệt, LearnHub RP/API, hai OP, kho account mapping, session store và các trust boundary.
-2. **Sequence diagram cho login:** ghi nơi tạo/kiểm tra `state`, `nonce`, PKCE, nơi trao đổi code, nơi xác minh ID token và lúc tạo session.
-3. **Bảng mapping:** `(issuer, sub) → localAccountId`, chính sách email, tạo mới và liên kết tài khoản có chủ đích.
-4. **Chính sách quyền và assurance:** ai được sửa điểm, khi nào yêu cầu step-up, claim nào phải kiểm tra, điều gì xảy ra khi OP không trả `acr` mong muốn.
-5. **Vòng đời:** logout LearnHub, logout OP, disable tại OP, link/unlink IdP, recovery và thu hồi session.
-6. **Threat model và test cases:** tối thiểu tám tình huống, có kết quả hệ thống kiểm chứng được.
+1. **Architecture diagram:** identify browser, LearnHub RP/API, both OPs, account mapping store, session store, and trust boundaries.
+2. **Login sequence diagram:** annotate where `state`, `nonce`, and PKCE are created/verified, where codes are exchanged, where ID tokens are verified, and when sessions are created.
+3. **Mapping table:** `(issuer, sub) → localAccountId`, email policy, provisioning, and intentional account linking.
+4. **Authorization and assurance policy:** who can edit grades, when step-up is required, which claims must be checked, and what happens if the OP does not return the expected `acr`.
+5. **Lifecycle design:** LearnHub logout, OP logout, disabling at OP, IdP link/unlink, recovery, and session revocation.
+6. **Threat model and test cases:** at least eight scenarios with verifiable backend outcomes.
 
-### 12.2. Mẫu bảng kiểm tra theo ranh giới
+### 12.2. Boundary Verification Template
 
-| Boundary | Dữ liệu qua biên | Điều kiện tin cậy | Nếu không đạt |
+| Boundary | Data Crossing Boundary | Trust Condition | On Failure |
 | --- | --- | --- | --- |
-| Trình duyệt → LearnHub login start | Lựa chọn IdP/tenant | Lựa chọn thuộc danh sách được phép và gắn với tenant | Không redirect tới issuer tùy ý. |
-| Trình duyệt → callback | `code`, `state` | Giao dịch chờ hợp lệ, đúng OP, chống CSRF/replay | Không đổi code, không tạo phiên. |
-| LearnHub → token endpoint | Authorization code + PKCE | Endpoint thuộc issuer đã ghim, TLS và client auth đúng profile | Không chấp nhận phản hồi không đáng tin. |
-| OP → LearnHub | ID token | Chữ ký, issuer, audience, expiry, nonce và policy | Từ chối đăng nhập/step-up. |
-| Claims → account mapping | `iss`, `sub`, email, groups | Mapping đã cấp quyền, claim semantics đã duyệt | Không tự ghép email/cấp role. |
-| LearnHub → API tài nguyên | Session/token app | Phiên hợp lệ, quyền và assurance đủ cho hành động | HTTP 401/403 hoặc step-up theo contract. |
-| IdP → LearnHub lifecycle | Logout/deprovisioning events | Nguồn/phương thức được xác minh và mapping chính xác | Không thu hồi tùy tiện hoặc bỏ qua cảnh báo quan trọng. |
+| Browser → LearnHub login start | IdP/tenant selection | Selection belongs to allowlist and matches tenant | Do not redirect to arbitrary issuer. |
+| Browser → callback | `code`, `state` | Valid pending transaction, expected OP, CSRF/replay protected | Do not exchange code, do not create session. |
+| LearnHub → token endpoint | Authorization code + PKCE | Endpoint belongs to pinned issuer, TLS and client auth per profile | Reject untrusted response. |
+| OP → LearnHub | ID token | Signature, issuer, audience, expiry, nonce, and policy | Reject login/step-up. |
+| Claims → account mapping | `iss`, `sub`, email, groups | Approved mapping, vetted claim semantics | Do not auto-merge email or grant roles. |
+| LearnHub → resource API | App session/token | Valid session, sufficient permissions and assurance for action | HTTP 401/403 or step-up per contract. |
+| IdP → LearnHub lifecycle | Logout/deprovisioning events | Verified source/method and accurate mapping | Do not arbitrarily revoke or ignore critical alerts. |
 
-### 12.3. Câu hỏi tự kiểm tra
+### 12.3. Self-Check Questions
 
-1. Vì sao ứng dụng không nên dùng access token bất kỳ làm bằng chứng đăng nhập?
-2. Đâu là khác biệt giữa **tin một IdP** và **tin tất cả claim do IdP cung cấp**?
-3. Vì sao `(issuer, sub)` an toàn hơn email làm khóa liên kết?
-4. `state`, `nonce` và PKCE bảo vệ những phần khác nhau nào của luồng?
-5. Một ID token có chữ ký đúng nhưng audience sai phải được xử lý ra sao?
-6. Khi một hệ thống hỗ trợ nhiều IdP, làm thế nào ngăn **mix-up**?
-7. Nếu giảng viên đã có phiên nhưng chưa MFA, yêu cầu sửa điểm có được thực thi không?
-8. Logout khỏi IdP có tự động vô hiệu session của RP không? Điều kiện nào khiến nó có thể xảy ra?
-9. Vì sao cập nhật JWKS hoặc issuer từ dữ liệu client tùy ý có thể tạo rủi ro?
-10. Trong trường hợp mất passkey và phải recovery, đâu là trách nhiệm của OP và đâu là trách nhiệm của RP?
+1. Why should an application not treat any arbitrary access token as proof of login?
+2. What is the difference between **trusting an IdP** and **trusting every claim supplied by that IdP**?
+3. Why is `(issuer, sub)` safer than email as an account linking key?
+4. Which distinct parts of the flow do `state`, `nonce`, and PKCE protect?
+5. How must an ID token with a valid signature yet wrong audience be handled?
+6. When supporting multiple IdPs, how do you prevent **issuer mix-up**?
+7. If an instructor has a session without MFA, should a grade-editing request succeed?
+8. Does logging out of the IdP automatically invalidate the RP's session? Under what conditions can it happen?
+9. Why does updating JWKS or issuers from arbitrary client input introduce risk?
+10. When a passkey is lost and recovery is required, what are the OP's responsibilities vs. the RP's responsibilities?
 
-**Tiêu chí hoàn thành:** Người học chỉ ra được ở từng điểm vượt qua trust boundary **ai phát hành dữ liệu, ai được phép tin, phép kiểm tra bắt buộc, tài khoản/quyền nào được ánh xạ và hành động nào phải bị từ chối khi thiếu bằng chứng**. Có thể kiểm thử được mọi điều kiện quan trọng ở backend là dấu hiệu một thiết kế đang đi đúng hướng.
+**Completion criteria:** Learners can identify at each trust-boundary crossing **who issues the data, who is permitted to trust it, mandatory validation checks, which account/permissions map to it, and which actions must be denied when proof is lacking**. Being able to test every critical condition on the backend indicates the design is on the right track.
 
-## 13. Tài liệu đọc thêm
+## 13. Further Reading
 
-- **OpenID Connect Core 1.0**: ID token, `iss`, `sub`, `aud`, `nonce`, `auth_time`, `acr`, `amr` và quy trình xác minh.
-- **OAuth 2.0 Security Best Current Practice** và các chuẩn liên quan: bảo vệ authorization request/response, redirect URI, PKCE, issuer mix-up và token.
-- **OpenID Connect Discovery, Session/Logout specifications**: metadata, JWKS và các cách phối hợp vòng đời phiên khi OP hỗ trợ.
-- **OWASP Authentication Cheat Sheet, Session Management Cheat Sheet, OAuth2 Cheat Sheet và ASVS**: chuyển trust boundary thành yêu cầu triển khai và kiểm thử.
-- **NIST SP 800-63**: đánh giá bảo đảm xác thực, liên kết danh tính và yêu cầu khi phụ thuộc hệ thống nhận dạng bên ngoài.
-- **W3C WebAuthn/FIDO2**: hiểu kỹ bảo đảm của các phương thức chống phishing được IdP sử dụng.
+- **OpenID Connect Core 1.0**: ID token, `iss`, `sub`, `aud`, `nonce`, `auth_time`, `acr`, `amr`, and validation procedures.
+- **OAuth 2.0 Security Best Current Practice** and related standards: securing authorization requests/responses, redirect URIs, PKCE, issuer mix-up, and tokens.
+- **OpenID Connect Discovery, Session/Logout specifications**: metadata, JWKS, and session lifecycle coordination patterns where supported by the OP.
+- **OWASP Authentication Cheat Sheet, Session Management Cheat Sheet, OAuth2 Cheat Sheet, and ASVS**: translating trust boundaries into implementation and testing requirements.
+- **NIST SP 800-63**: evaluating authentication assurance, identity federation, and requirements when relying on external identity systems.
+- **W3C WebAuthn/FIDO2**: understanding the guarantees of phishing-resistant methods used by IdPs.
 
-Khi áp dụng vào sản phẩm thật, hãy đối chiếu **phiên bản chuẩn hiện hành**, cấu hình và cam kết của từng IdP, mô hình client và mức nhạy cảm của tài nguyên. **Ranh giới tin cậy chỉ được bảo vệ khi kiểm tra được triển khai đúng ở nơi dữ liệu được chấp nhận và nơi quyền truy cập được thực thi.**
+When applying to production products, verify against **current standard versions**, each IdP's exact configuration and guarantees, client architecture, and resource sensitivity. **A trust boundary is protected only when checks are enforced accurately where data is accepted and where access is executed.**

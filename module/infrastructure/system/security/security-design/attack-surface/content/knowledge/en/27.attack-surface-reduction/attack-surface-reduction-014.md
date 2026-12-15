@@ -1,127 +1,127 @@
-# Reduce trust boundary crossings: giảm các điểm chuyển miền tin cậy không cần thiết
+# Reduce trust boundary crossings: eliminating unnecessary trust transitions
 
-Trust boundary là ranh giới giữa hai miền có mức tin cậy, quyền quản trị, danh tính, chính sách hoặc trách nhiệm bảo vệ khác nhau. Khi dữ liệu, request, credential hoặc quyền đi qua ranh giới đó, hệ thống phải xác minh lại ai đang gửi, thành phần nhận có được phép xử lý hay không, dữ liệu có toàn vẹn không và ngữ cảnh có được giữ đúng không. Mỗi lần crossing có thể tạo thêm một điểm cần xác thực, authorization, kiểm tra schema, mã hóa, logging và xử lý lỗi.
+A trust boundary is the boundary between two domains that differ in trust level, administrative authority, identity, policy, or protection responsibility. Whenever data, requests, credentials, or privileges cross that boundary, the system must re-verify who is sending, whether the receiver is authorized to process, whether data integrity holds, and whether context is preserved accurately. Each crossing introduces another point requiring authentication, authorization, schema validation, encryption, logging, and error handling.
 
-Reduce trust boundary crossings là quá trình loại bỏ các lần chuyển miền không cần thiết, gom các luồng tương đồng vào một đường được kiểm soát, giảm dữ liệu và quyền đi qua mỗi crossing, đồng thời giữ lại các ranh giới cần thiết để cô lập tài sản có mức nhạy cảm khác nhau. Mục tiêu không phải làm mọi thành phần cùng tin cậy nhau. Mục tiêu là giảm các lần chuyển giao không có giá trị nghiệp vụ, làm rõ các crossing còn lại và bảo đảm mỗi crossing có identity, policy, data contract và owner cụ thể.
+Reducing trust boundary crossings is the practice of eliminating unnecessary domain transitions, consolidating similar flows into controlled pathways, minimizing the data and privileges passing across each crossing, and preserving boundaries needed to isolate assets of differing sensitivity. The goal is not making every component trust one another. The goal is eliminating transitions lacking business value, clarifying remaining crossings, and ensuring every crossing holds an explicit identity, policy, data contract, and owner.
 
-Trong module **SECURITY_SECURITY_DESIGN_ATTACK_SURFACE**, cần lập bản đồ trust zone và crossing theo source, destination, principal, data classification, protocol, purpose và control. Từ đó xác định các đường vòng, API chồng chéo, dữ liệu bị sao chép nhiều lần, service dùng credential quá rộng và các tích hợp không cần thiết. Kiến trúc sau khi giảm crossing cần có ít đường truy cập hơn, ít dữ liệu lan truyền hơn và dễ xác minh hơn.
+In module **SECURITY_SECURITY_DESIGN_ATTACK_SURFACE**, map trust zones and crossings by source, destination, principal, data classification, protocol, purpose, and control. From there, pinpoint detours, overlapping APIs, repeatedly copied data, overly privileged service credentials, and unneeded integrations. The resulting architecture should exhibit fewer access paths, narrower data propagation, and clearer verifiability.
 
-## 1. Trust boundary crossing là gì?
+## 1. What is a trust boundary crossing?
 
-Trust boundary crossing xảy ra khi một request, dữ liệu, credential hoặc quyền đi từ miền này sang miền khác có chính sách hoặc mức tin cậy khác nhau. Ranh giới có thể nằm giữa:
+A trust boundary crossing occurs when a request, piece of data, credential, or privilege moves from one domain to another with differing security policies or trust levels. Boundaries may lie between:
 
-- Browser/mobile client và backend.
-- Internet và private network.
-- API gateway và application service.
-- Service của team A và service của team B.
-- Workload runtime và cloud control plane.
-- Namespace hoặc cluster khác nhau.
-- Tenant hoặc customer khác nhau.
-- Tổ chức nội bộ và third-party provider.
-- Production và development/staging.
-- Data plane và management/control plane.
-- Build pipeline và production deployment.
+- Browser/mobile clients and backends.
+- The Internet and private networks.
+- API gateways and application services.
+- Team A's service and Team B's service.
+- Workload runtime and cloud control planes.
+- Different namespaces or clusters.
+- Different tenants or customers.
+- Internal organizations and third-party providers.
+- Production and development/staging.
+- Data plane and management/control plane.
+- Build pipelines and production deployments.
 
-Một crossing không nhất thiết là một packet đi qua firewall. Nó có thể là một service gửi dữ liệu cho service khác, một workload assume role, một event được publish sang broker, một file được export hoặc một admin dùng credential để thao tác trên hệ thống khác.
+A crossing is not necessarily a packet traversing a firewall. It can be one service sending data to another service, a workload assuming a role, an event published to a broker, a file exported, or an administrator using credentials to act on another system.
 
-### 1.1. Crossing và trust zone
+### 1.1. Crossings and trust zones
 
-- **Trust zone:** miền có policy, identity, owner và mức bảo vệ tương đối nhất quán.
-- **Trust boundary:** ranh giới giữa hai zone hoặc hai miền trách nhiệm.
-- **Crossing:** một lần dữ liệu, request, identity hoặc quyền đi qua boundary.
-- **Trust relationship:** quy tắc cho phép một principal hoặc zone tin một principal/zone khác.
-- **Control point:** nơi xác thực, authorization, validation, encryption, inspection hoặc audit được thực hiện.
+- **Trust zone:** a domain with relatively uniform policies, identities, owners, and protection levels.
+- **Trust boundary:** the boundary between two zones or two domains of responsibility.
+- **Crossing:** a single traversal of data, requests, identities, or privileges across a boundary.
+- **Trust relationship:** a rule permitting one principal or zone to trust another principal/zone.
+- **Control point:** the point where authentication, authorization, validation, encryption, inspection, or auditing is enforced.
 
-Một hệ thống có thể có nhiều zone trong cùng một VPC hoặc cluster. Ngược lại, hai service ở hai cloud account khác nhau có thể được kết nối bằng một trust relationship rất hẹp. Không dùng network location làm bằng chứng duy nhất về trust.
+A single system can contain multiple zones inside the same VPC or cluster. Conversely, two services across separate cloud accounts can be linked by a very narrow trust relationship. Never use network location as sole proof of trust.
 
-## 2. Vì sao cần giảm crossing?
+## 2. Why reduce crossings?
 
-Mỗi crossing có thể tạo thêm:
+Each crossing can introduce:
 
-- Một identity cần xác minh.
-- Một authorization decision cần thực hiện.
-- Một data contract và schema cần duy trì.
-- Một bản sao dữ liệu cần bảo vệ.
-- Một credential hoặc token cần quản lý.
-- Một network route và firewall rule cần review.
-- Một điểm log, retry, queue và cache.
-- Một dependency có thể lỗi hoặc bị compromise.
-- Một nơi cần kiểm tra tenant, purpose và data classification.
+- Another identity to verify.
+- Another authorization decision to enforce.
+- Another data contract and schema to maintain.
+- Another data copy to protect.
+- Another credential or token to manage.
+- Another network route and firewall rule to review.
+- Another logging, retry, queue, and caching point.
+- Another dependency capable of failing or being compromised.
+- Another spot to validate tenant, purpose, and data classification.
 
-Nếu một luồng nghiệp vụ đi qua nhiều service không cần thiết, dữ liệu có thể được copy, transform hoặc log nhiều lần. Một service trung gian có thể trở thành confused deputy khi dùng quyền của chính nó để thực hiện yêu cầu của caller mà không giữ ngữ cảnh ban đầu.
+If a business flow traverses unnecessary services, data may be copied, transformed, or logged repeatedly. An intermediate service can become a confused deputy when using its own privileges to carry out a caller's request without preserving original context.
 
-Giảm crossing hợp lý giúp:
+Sensible crossing reduction helps:
 
-- Thu hẹp attack surface và số đường lateral movement.
-- Giảm nơi phải cấp credential hoặc quyền truy cập.
-- Giảm dữ liệu nhạy cảm được truyền và lưu trữ.
-- Đơn giản hóa audit, incident response và ownership.
-- Giảm lỗi cấu hình giữa gateway, proxy, service và data store.
-- Tăng khả năng xác minh end-to-end.
+- Shrink the attack surface and lateral movement paths.
+- Reduce locations requiring credentials or access grants.
+- Reduce sensitive data transmitted and stored.
+- Simplify auditing, incident response, and ownership.
+- Reduce misconfigurations between gateways, proxies, services, and data stores.
+- Improve end-to-end verifiability.
 
-Tuy nhiên, gộp mọi thành phần vào một trust zone lớn có thể làm tăng blast radius. Giảm crossing không có nghĩa xóa segmentation hoặc cho mọi service dùng chung credential.
+However, collapsing everything into one massive trust zone increases blast radius. Reducing crossings never means removing segmentation or sharing credentials across all services.
 
-## 3. Phân biệt crossing cần thiết và crossing dư thừa
+## 3. Distinguishing necessary crossings from redundant crossings
 
-Một crossing có thể cần thiết để thực thi separation of duties, bảo vệ dữ liệu nhạy cảm, cô lập tenant, kiểm soát third-party hoặc tách control plane khỏi data plane.
+Crossings can be essential to enforce separation of duties, protect sensitive data, isolate tenants, govern third parties, or isolate the control plane from the data plane.
 
-| Loại crossing | Lý do thường gặp | Hướng xử lý |
+| Crossing type | Common rationale | Handling |
 |---|---|---|
-| Client → API | Người dùng yêu cầu nghiệp vụ | Giữ; chuẩn hóa entry point và authorization |
-| API → service nghiệp vụ | Chia bounded context hoặc ownership | Giữ nếu có trách nhiệm riêng; giảm call không cần |
-| Service → database | Đọc/ghi dữ liệu | Giữ; dùng identity riêng và quyền hẹp |
-| Service → service trùng chức năng | Kiến trúc phân mảnh hoặc legacy | Hợp nhất hoặc loại bỏ nếu không có lý do |
-| Service → third party | Thanh toán, email, analytics hoặc SaaS | Giữ; dùng adapter và data minimization |
-| Runtime → management plane | Deploy, secret hoặc vận hành | Giới hạn chặt; tách identity và network |
-| Tenant A → Tenant B | Chia sẻ hoặc quản trị liên tenant | Chỉ cho phép theo policy rõ và audit |
-| Public → debug/admin | Troubleshooting hoặc cấu hình cũ | Thường loại bỏ hoặc chuyển vào management zone |
+| Client → API | Users request business actions | Keep; standardize entry points and authorization |
+| API → business service | Separate bounded contexts or ownership | Keep if distinct accountability exists; trim needless calls |
+| Service → database | Read/write data | Keep; enforce dedicated identities and narrow permissions |
+| Service → duplicating service | Fragmented or legacy architecture | Consolidate or eliminate if unjustified |
+| Service → third party | Payments, email, analytics, or SaaS | Keep; use adapters and data minimization |
+| Runtime → management plane | Deployments, secrets, or operations | Strictly restrict; separate identities and networks |
+| Tenant A → Tenant B | Cross-tenant sharing or administration | Allow solely under explicit policies and auditing |
+| Public → debug/admin | Troubleshooting or legacy configuration | Usually eliminate or move into management zones |
 
-Một crossing được xem là dư thừa khi không có use case được owner xác nhận, lặp lại một chức năng đã có ở nơi khác, truyền dữ liệu nhiều hơn cần thiết hoặc tồn tại chỉ vì cấu hình cũ.
+A crossing is considered redundant when it lacks an owner-confirmed use case, duplicates an existing capability elsewhere, transmits more data than necessary, or persists solely due to legacy configurations.
 
-## 4. Inventory trust zone và crossing
+## 4. Inventorying trust zones and crossings
 
-Trước khi thay đổi kiến trúc, cần lập inventory có thể truy vết.
+Before altering architecture, build a traceable inventory.
 
 ### 4.1. Trust zone inventory
 
-| Trường | Nội dung |
+| Field | Content |
 |---|---|
-| Zone ID/name | Định danh miền tin cậy |
-| Owner | Team hoặc tổ chức chịu trách nhiệm |
-| Assets | Service, host, database, workload, endpoint |
-| Environment | Production, staging, development hoặc lab |
-| Identity model | User, workload, service account, federation |
+| Zone ID/name | Trust domain identifier |
+| Owner | Accountable team or organization |
+| Assets | Services, hosts, databases, workloads, endpoints |
+| Environment | Production, staging, development, or lab |
+| Identity model | Users, workloads, service accounts, federation |
 | Data classification | Public, internal, confidential, restricted |
 | Network scope | VPC, subnet, namespace, cluster, private/public |
 | Security policy | Authentication, authorization, encryption, logging |
-| Management plane | Ai có thể thay đổi cấu hình hoặc cấp quyền |
-| Dependencies | Zone/service mà miền này tin cậy |
-| Evidence | Diagram, inventory, policy và owner review |
+| Management plane | Who can alter configurations or grant permissions |
+| Dependencies | Zones/services trusted by this domain |
+| Evidence | Diagrams, inventories, policies, and owner reviews |
 
 ### 4.2. Crossing inventory
 
-| Trường | Nội dung |
+| Field | Content |
 |---|---|
-| Crossing ID | ID duy nhất |
-| Source zone | Miền gửi |
-| Destination zone | Miền nhận |
-| Initiator | User, service, workload hoặc operator |
-| Identity/token | Principal, issuer, audience, scope hoặc certificate |
-| Data | Payload, field, file, event hoặc credential |
-| Purpose | Lý do nghiệp vụ |
-| Protocol/path | HTTP, gRPC, queue, database, file, webhook hoặc tunnel |
-| Frequency | Số lần, schedule hoặc trigger |
+| Crossing ID | Unique ID |
+| Source zone | Sending domain |
+| Destination zone | Receiving domain |
+| Initiator | User, service, workload, or operator |
+| Identity/token | Principal, issuer, audience, scope, or certificate |
+| Data | Payloads, fields, files, events, or credentials |
+| Purpose | Business rationale |
+| Protocol/path | HTTP, gRPC, queue, database, file, webhook, or tunnel |
+| Frequency | Count, schedule, or trigger |
 | Trust control | Authentication, authorization, validation, encryption |
-| Data handling | Transform, cache, log, retention và deletion |
-| Owner | Source owner và destination owner |
-| Decision | Keep, reduce, consolidate, remove hoặc exception |
-| Evidence | Config, traffic, schema, test và audit |
+| Data handling | Transformations, caches, logs, retention, and deletion |
+| Owner | Source owner and destination owner |
+| Decision | Keep, reduce, consolidate, remove, or exception |
+| Evidence | Configs, traffic, schemas, tests, and audits |
 
-Không ghi token, secret hoặc dữ liệu cá nhân đầy đủ vào inventory. Dùng reference, field path và data classification.
+Never write full tokens, secrets, or personal data into inventories. Use references, field paths, and data classifications.
 
-## 5. Mô hình hóa data flow và trust boundary
+## 5. Modeling data flows and trust boundaries
 
-Sơ đồ data flow cần cho thấy dữ liệu đi từ đâu, qua thành phần nào, được biến đổi ở đâu và crossing nào áp dụng policy.
+Data flow diagrams must show where data originates, which components it traverses, where it is transformed, and which crossings enforce policy.
 
 ~~~mermaid
 flowchart LR
@@ -134,469 +134,469 @@ flowchart LR
     Admin["Admin identity"] -. separate management path .-> Control["Management zone"]
 ~~~
 
-Sơ đồ chỉ là ví dụ. Với mỗi mũi tên, ghi source/destination, identity, data, purpose và control. Nếu một crossing không có owner hoặc purpose, cần điều tra trước khi quyết định giữ hay loại bỏ.
+This diagram is illustrative only. On each arrow, record source/destination, identity, data, purpose, and controls. If a crossing lacks an owner or purpose, investigate before deciding whether to retain or remove it.
 
-### 5.1. Crossing không chỉ là network call
+### 5.1. Crossings beyond network calls
 
-Các loại crossing khác:
+Other types of crossings:
 
-- Copy dữ liệu từ database sang data warehouse.
-- Export CSV hoặc backup sang storage account khác.
-- Publish event chứa customer information.
-- Gửi email/webhook đến đối tác.
-- Gắn secret vào environment của container.
-- Token exchange giữa identity provider và service.
-- Dùng CI/CD identity để cập nhật production.
-- Nhân viên support tải dữ liệu về máy local.
+- Copying data from a database to a data warehouse.
+- Exporting CSVs or backups to another storage account.
+- Publishing events containing customer information.
+- Sending emails/webhooks to partners.
+- Injecting secrets into container environments.
+- Token exchanges between identity providers and services.
+- Using CI/CD identities to update production.
+- Support staff downloading data to local machines.
 
-### 5.2. Xác định dữ liệu và quyền đi qua
+### 5.2. Identifying data and privileges crossing boundaries
 
-Với mỗi crossing, xác định:
+For each crossing, determine:
 
-- Dữ liệu nào được gửi?
-- Có field nhạy cảm hoặc credential không?
-- Ai là subject và actor?
-- Destination có thực sự cần dữ liệu đó không?
-- Token/certificate có audience và scope phù hợp không?
-- Có transformation hoặc redaction nào?
-- Có copy, cache, retry hoặc log payload không?
-- Khi quyền bị thu hồi, bản sao ở destination được xử lý thế nào?
+- What data is transmitted?
+- Are sensitive fields or credentials included?
+- Who is the subject and who is the actor?
+- Does the destination genuinely need that data?
+- Do tokens/certificates have appropriate audiences and scopes?
+- What transformations or redactions apply?
+- Are payloads copied, cached, retried, or logged?
+- When access is revoked, how are destination copies handled?
 
-## 6. Đánh giá rủi ro của crossing
+## 6. Assessing crossing risk
 
-Không phải crossing nào cũng có mức rủi ro giống nhau. Đánh giá theo:
+Not all crossings carry equal risk. Evaluate by:
 
-- **Data sensitivity:** dữ liệu public, internal, confidential hay restricted.
-- **Privilege delta:** destination có quyền cao hơn source không?
-- **Trust distance:** khác owner, tenant, organization hoặc control plane đến mức nào?
-- **Exposure:** public, private, partner hoặc management network.
-- **Identity assurance:** user/workload identity có xác thực mạnh không?
-- **Authorization precision:** scope theo action/resource/tenant có hẹp không?
-- **Data volume:** một request gửi bao nhiêu record/field?
-- **Frequency:** crossing diễn ra liên tục hay theo batch?
-- **Persistence:** dữ liệu/token được lưu bao lâu?
-- **Detection:** có audit/correlation và alert không?
-- **Failure behavior:** retry/fallback có mở đường khác không?
+- **Data sensitivity:** public, internal, confidential, or restricted data.
+- **Privilege delta:** does the destination hold higher privileges than the source?
+- **Trust distance:** how far apart are owners, tenants, organizations, or control planes?
+- **Exposure:** public, private, partner, or management network.
+- **Identity assurance:** are user/workload identities strongly authenticated?
+- **Authorization precision:** are scopes narrowed by action/resource/tenant?
+- **Data volume:** how many records/fields travel per request?
+- **Frequency:** is the crossing continuous or batched?
+- **Persistence:** how long are data/tokens retained?
+- **Detection:** are auditing/correlation and alerts active?
+- **Failure behavior:** do retries/fallbacks open alternate paths?
 
-Một crossing gửi dữ liệu public đến CDN có thể ít rủi ro hơn crossing cho phép workload quyền thấp gọi management API bằng service identity đặc quyền. Cần đánh giá cả quyền và dữ liệu, không chỉ số lượng hop.
+A crossing sending public data to a CDN carries lower risk than one letting a low-privilege workload call a management API using a privileged service identity. Evaluate both privileges and data, not merely hop counts.
 
-## 7. Nguyên tắc giảm crossing
+## 7. Principles for reducing crossings
 
-### 7.1. Loại bỏ crossing không có purpose
+### 7.1. Eliminate crossings without purpose
 
-- Xóa API hoặc integration không còn consumer.
-- Dọn webhook, queue subscription và route cũ.
-- Loại bỏ debug/admin listener khỏi public zone.
-- Xóa bản sao dữ liệu và pipeline đồng bộ không còn cần.
-- Thu hồi trust relationship và credential không còn owner.
+- Delete APIs or integrations with no remaining consumers.
+- Clean up stale webhooks, queue subscriptions, and routes.
+- Remove debug/admin listeners from public zones.
+- Delete redundant data copies and sync pipelines.
+- Revoke unowned trust relationships and credentials.
 
-### 7.2. Hợp nhất đường truy cập tương đồng
+### 7.2. Consolidate similar access paths
 
-- Dùng một entry point được quản lý cho cùng một loại consumer khi phù hợp.
-- Chuẩn hóa API gateway hoặc BFF để tránh client gọi trực tiếp nhiều backend.
-- Dùng service adapter cho một third-party provider thay vì nhiều service tự kết nối.
-- Hợp nhất schema/event contract trùng lặp.
+- Use a single managed entry point for the same class of consumers where suitable.
+- Standardize API gateways or BFFs to prevent clients from calling numerous backends directly.
+- Use a dedicated service adapter for a third-party provider rather than letting multiple services connect directly.
+- Consolidate duplicate schemas/event contracts.
 
-Không biến gateway thành nơi có quyền truy cập mọi dữ liệu. Gateway cần route và identity context tối thiểu; service đích vẫn kiểm tra authorization.
+Do not turn gateways into entities holding access to all data. Gateways need minimal routing and identity context; target services still enforce authorization.
 
-### 7.3. Giảm dữ liệu và quyền qua crossing
+### 7.3. Minimize data and privileges crossing boundaries
 
-- Chỉ gửi field cần thiết.
-- Dùng reference ID thay payload đầy đủ.
-- Token exchange/downscope cho audience đích.
-- Dùng workload identity riêng cho từng service.
-- Giới hạn egress destination và API scope.
-- Không chuyển tiếp bearer token đến service không thuộc audience.
+- Send solely required fields.
+- Use reference IDs instead of full payloads.
+- Perform token exchange/downscoping for target audiences.
+- Assign dedicated workload identities per service.
+- Restrict egress destinations and API scopes.
+- Never forward bearer tokens to services outside the intended audience.
 
-### 7.4. Giữ các ranh giới quan trọng
+### 7.4. Preserve critical boundaries
 
-Giữ boundary khi cần:
+Retain boundaries where required:
 
-- Tách tenant/customer.
-- Tách production và development.
-- Tách public data plane và privileged management plane.
-- Tách signing key/secret management khỏi runtime.
-- Tách third-party và internal service.
-- Tách dữ liệu restricted khỏi analytics/general workload.
-- Tách người tạo thay đổi và người phê duyệt.
+- Isolate tenants/customers.
+- Separate production and development.
+- Separate public data planes and privileged management planes.
+- Separate signing keys/secret management from runtimes.
+- Isolate third parties from internal services.
+- Isolate restricted data from analytics/general workloads.
+- Separate change creators from approvers.
 
-Giảm số lần crossing nhưng vẫn duy trì policy rõ ràng tại boundary cần thiết.
+Reduce crossing count while preserving clear policy enforcement at essential boundaries.
 
-## 8. Kiến trúc service và bounded context
+## 8. Service architecture and bounded contexts
 
-Một hệ thống microservice có thể tạo nhiều crossing do service nhỏ, call chain dài hoặc shared responsibility không rõ. Cần xem xét:
+Microservice architectures can generate excessive crossings via overly granular services, deep call chains, or unclear shared responsibilities. Examine:
 
-- Service có bounded context và owner riêng không?
-- Call chain có nhiều hop chỉ để chuyển tiếp dữ liệu không?
-- Service trung gian có thực hiện business rule hay chỉ proxy?
-- Một chức năng có thể được xử lý trong cùng domain mà không phá ownership không?
-- Shared database có làm mờ boundary dữ liệu không?
-- Service có gọi trực tiếp database của service khác không?
+- Do services have distinct bounded contexts and owners?
+- Do call chains span multiple hops merely forwarding data?
+- Do intermediate services enforce business rules or merely proxy?
+- Can a function live inside the same domain without breaking ownership?
+- Do shared databases blur data boundaries?
+- Do services query another service's database directly?
 
-### 8.1. Khi nào nên hợp nhất?
+### 8.1. When to consolidate?
 
-Hợp nhất service hoặc xử lý trong cùng boundary có thể phù hợp khi:
+Consolidating services or processing within one boundary can fit when:
 
-- Hai thành phần luôn được deploy và vận hành cùng nhau.
-- Không có yêu cầu isolation hoặc independent scaling rõ ràng.
-- Call qua boundary chỉ chuyển tiếp payload không thay đổi.
-- Ownership và business responsibility thực tế đã thuộc cùng team/domain.
-- Việc hợp nhất không làm tăng quyền hoặc blast radius quá mức.
+- Two components are always deployed and operated together.
+- No clear isolation or independent scaling need exists.
+- Cross-boundary calls merely forward unaltered payloads.
+- Ownership and business accountability already belong to the same team/domain.
+- Consolidation does not excessively elevate privileges or blast radius.
 
-### 8.2. Khi nào không nên hợp nhất?
+### 8.2. When not to consolidate?
 
-Không nên gộp nếu:
+Do not merge when:
 
-- Dữ liệu hoặc chức năng có mức nhạy cảm khác nhau.
-- Cần separation of duties hoặc compliance boundary.
-- Một service có quyền đặc biệt cần được cô lập.
-- Tenant isolation cần boundary riêng.
-- Third-party hoặc partner phải được giới hạn.
-- Blast radius sau compromise sẽ tăng đáng kể.
+- Data or functions have differing sensitivity levels.
+- Separation of duties or compliance boundaries are needed.
+- One service holds special privileges requiring isolation.
+- Tenant isolation requires dedicated boundaries.
+- Third parties or partners must remain constrained.
+- Post-compromise blast radius would rise substantially.
 
-Giảm crossing là tối ưu trust path, không phải giảm số service bằng mọi giá.
+Reducing crossings means optimizing trust paths, not minimizing service counts at any cost.
 
-## 9. API gateway và Backend for Frontend
+## 9. API gateways and Backends for Frontends
 
-API gateway/BFF có thể giảm số public crossing bằng cách cung cấp một entry point cho client và gọi backend qua private path.
+API gateways/BFFs can reduce public crossings by providing a single entry point for clients and calling backends over private paths.
 
-Lợi ích:
+Benefits:
 
-- Client không cần biết nhiều backend endpoint.
-- Authentication và protocol handling được chuẩn hóa.
-- Có thể giới hạn route, rate và request size.
-- Có thể giảm payload và ghép dữ liệu cần thiết.
-- Backend có thể không cần public exposure.
+- Clients need not know numerous backend endpoints.
+- Authentication and protocol handling are standardized.
+- Routes, rates, and request sizes can be constrained.
+- Payloads can be trimmed and required data aggregated.
+- Backends need not expose public interfaces.
 
-Rủi ro nếu thiết kế sai:
+Risks if misdesigned:
 
-- Gateway trở thành confused deputy có quyền quá rộng.
-- Gateway tin header identity do client gửi.
-- Gateway forward token đến mọi downstream.
-- Backend có thể bị gọi trực tiếp bỏ qua gateway.
-- Một policy chung không đủ phân biệt resource/tenant.
+- Gateways become overly privileged confused deputies.
+- Gateways trust client-supplied identity headers.
+- Gateways forward tokens indiscriminately to all downstream services.
+- Backends remain callable directly, bypassing the gateway.
+- One coarse policy fails to distinguish resources/tenants.
 
-Kiểm soát:
+Controls:
 
-- Gateway strip header identity không tin cậy.
-- Dùng workload identity cho gateway-backend.
-- Token audience/scope theo service đích.
-- Backend xác minh identity hoặc trusted assertion theo contract.
-- Private network và policy chặn direct bypass.
-- Authorization theo object/tenant vẫn được thực hiện ở nơi truy cập dữ liệu.
+- Gateways strip untrusted identity headers.
+- Use workload identities between gateway and backends.
+- Scope token audiences/permissions per destination service.
+- Backends verify identities or trusted assertions per contract.
+- Private networks and policies block direct bypasses.
+- Object/tenant authorization still executes where data is accessed.
 
-## 10. Service-to-service identity và token propagation
+## 10. Service-to-service identity and token propagation
 
-Mỗi crossing giữa service cần identity rõ ràng. Tránh dùng một service credential chung cho nhiều workload.
+Every inter-service crossing needs explicit identity. Avoid sharing one service credential across workloads.
 
-Kiểm soát:
+Controls:
 
-- Workload identity riêng cho từng service.
-- Short-lived token hoặc certificate.
-- Audience giới hạn theo service đích.
-- Scope chỉ bao gồm action/resource cần thiết.
-- Giữ actor gốc và workload thực thi riêng biệt.
-- Token exchange/downscoping khi service gọi downstream.
-- Không truyền bearer token đến service không liên quan.
-- Audit subject, actor, client và destination.
+- Dedicated workload identities per service.
+- Short-lived tokens or certificates.
+- Audiences restricted to the target service.
+- Scopes containing solely required actions/resources.
+- Keep original actors and executing workloads distinct.
+- Token exchange/downscoping when calling downstream services.
+- Never pass bearer tokens to unrelated services.
+- Audit subject, actor, client, and destination.
 
-Nếu service A gọi service B thay user, B cần biết request đến từ workload A và user/subject gốc nào. Không để service identity mạnh hơn tự động cấp quyền cho caller mà không kiểm tra policy.
+If service A calls service B on behalf of a user, B needs to know the request came from workload A and which original user/subject initiated it. Never allow a stronger service identity to automatically grant permissions to callers without policy verification.
 
-## 11. Network segmentation và private connectivity
+## 11. Network segmentation and private connectivity
 
-Giảm crossing có thể bao gồm thu hẹp đường mạng:
+Reducing crossings can include narrowing network paths:
 
-- Đưa backend không cần public vào private subnet/service network.
-- Loại bỏ route trực tiếp giữa workload không liên quan.
-- Dùng private endpoint cho cloud service.
-- Dùng egress gateway/proxy cho third-party traffic.
-- Giới hạn ingress/egress theo service identity và destination.
-- Tách management network khỏi workload/data network.
-- Dùng NetworkPolicy/security group cụ thể thay rule mở rộng.
+- Place backends not needing public access into private subnets/service networks.
+- Eliminate direct routes between unrelated workloads.
+- Use private endpoints for cloud services.
+- Route third-party traffic through egress gateways/proxies.
+- Restrict ingress/egress by service identity and destination.
+- Separate management networks from workload/data networks.
+- Use targeted NetworkPolicies/security groups instead of broad rules.
 
-Private network không đồng nghĩa trusted. Workload nội bộ có thể bị compromise; vẫn cần authentication, authorization và segmentation giữa các service.
+Private networks do not equal trusted environments. Internal workloads can be compromised; inter-service authentication, authorization, and segmentation remain necessary.
 
-## 12. Data minimization và event-driven crossing
+## 12. Data minimization and event-driven crossings
 
-Message broker có thể giảm kết nối trực tiếp giữa nhiều service, nhưng event bus cũng là một trust boundary. Một event có thể được nhiều consumer nhận và lưu lại lâu dài.
+Message brokers reduce direct point-to-point connections, yet an event bus is still a trust boundary. One event can be consumed by many services and retained long-term.
 
-Kiểm soát:
+Controls:
 
-- Chỉ publish field cần cho consumer.
-- Ưu tiên event chứa reference ID thay vì payload đầy đủ.
-- Version schema và kiểm tra compatibility.
-- ACL theo topic/consumer identity.
-- Tách topic theo data classification và tenant khi cần.
-- Không đưa secret, token hoặc PII không cần vào event.
-- Mã hóa và giới hạn retention.
-- Kiểm tra dead-letter queue, retry store và replay.
-- Audit producer, consumer và schema version.
+- Publish only fields required by consumers.
+- Prefer events carrying reference IDs over full payloads.
+- Version schemas and verify compatibility.
+- Enforce ACLs per topic/consumer identity.
+- Split topics by data classification and tenant when needed.
+- Exclude unneeded secrets, tokens, or PII from events.
+- Encrypt and limit retention.
+- Inspect dead-letter queues, retry stores, and replays.
+- Audit producers, consumers, and schema versions.
 
-Không dùng event bus để broadcast mọi dữ liệu cho mọi service. Publish rộng làm tăng số crossing và số bản sao dữ liệu.
+Do not use event buses to broadcast all data to every service. Broad publishing multiplies crossings and data copies.
 
-## 13. Third-party và partner integration
+## 13. Third-party and partner integrations
 
-Third-party integration thường là crossing giữa hai tổ chức có identity, logging, incident response và retention khác nhau.
+Third-party integrations typically cross organizational boundaries with differing identity, logging, incident response, and retention regimes.
 
-Giảm crossing:
+Reduce crossings:
 
-- Dùng một adapter/gateway chuyên trách cho mỗi provider hoặc nhóm provider.
-- Không cho mọi internal service kết nối Internet trực tiếp.
-- Chỉ gửi dữ liệu theo purpose và contract.
-- Tách credential theo integration.
-- Dùng egress allowlist và private connectivity nếu phù hợp.
-- Xác minh webhook signature, issuer, replay protection và event ID.
-- Có timeout, retry, circuit breaker và idempotency.
-- Review data residency, retention và deletion.
-- Có owner và quy trình revoke integration.
+- Use a dedicated adapter/gateway per provider or provider group.
+- Prevent arbitrary internal services from connecting directly to the Internet.
+- Transmit solely data justified by purpose and contract.
+- Separate credentials per integration.
+- Enforce egress allowlists and private connectivity where appropriate.
+- Verify webhook signatures, issuers, replay protections, and event IDs.
+- Configure timeouts, retries, circuit breakers, and idempotency.
+- Review data residency, retention, and deletion.
+- Maintain owners and integration revocation procedures.
 
-Adapter không nên giữ quyền đọc toàn bộ dữ liệu nếu chỉ cần một phần để thực hiện giao dịch.
+Adapters must not retain broad data read permissions if only a subset is needed to execute transactions.
 
-## 14. Multi-tenant boundary
+## 14. Multi-tenant boundaries
 
-Trong SaaS, tenant boundary thường là ranh giới quan trọng nhất. Không giảm crossing bằng cách dùng chung một đường truy cập không có tenant context.
+In SaaS, the tenant boundary is often the most critical boundary. Never reduce crossings by sharing access paths devoid of tenant context.
 
-Kiểm soát:
+Controls:
 
-- Tenant context lấy từ authenticated identity hoặc trusted claim.
-- Destination xác minh tenant/resource ownership.
-- Không tin tenant ID do client tự gửi.
-- Cache key, queue, event và search index giữ tenant isolation.
-- Service identity chỉ được truy cập tenant cần thiết.
-- Cross-tenant support có purpose, approval và audit.
-- Export và backup có scope/retention rõ.
+- Derive tenant context from authenticated identities or trusted claims.
+- Destinations validate tenant/resource ownership.
+- Never trust client-submitted tenant IDs.
+- Keep cache keys, queues, events, and search indexes tenant-isolated.
+- Service identities access solely required tenants.
+- Cross-tenant support requires purpose, approval, and auditing.
+- Exports and backups enforce explicit scope/retention.
 
-Một gateway chung có thể phục vụ nhiều tenant nhưng cần giữ authorization theo từng request và không cache response giữa các tenant.
+A shared gateway can serve multiple tenants yet must maintain per-request authorization and never serve cached responses across tenants.
 
-## 15. Data store, cache, backup và analytics
+## 15. Data stores, caches, backups, and analytics
 
-Một crossing không kết thúc khi API trả response. Dữ liệu có thể tiếp tục đi qua:
+A crossing does not end when an API returns a response. Data continues traversing:
 
-- Cache và CDN.
-- Search index.
-- Data warehouse/lake.
-- Backup/snapshot.
-- Log và telemetry.
-- Export file và support bundle.
-- Replication và disaster recovery.
+- Caches and CDNs.
+- Search indexes.
+- Data warehouses/lakes.
+- Backups/snapshots.
+- Logs and telemetry.
+- Export files and support bundles.
+- Replication and disaster recovery.
 
-Giảm crossing và data duplication:
+Reduce crossings and data duplication:
 
-- Không copy toàn bộ database sang analytics nếu chỉ cần aggregate.
-- Pseudonymize hoặc tokenize field nhận dạng.
-- Chỉ replicate bảng/field được duyệt.
-- Giới hạn identity của backup/analytics job.
-- Tách key và storage theo classification.
-- Đặt retention và deletion cho bản sao.
-- Không cache response đã phân quyền cho user khác.
-- Không đưa secret/PII vào log.
+- Never copy entire databases into analytics when only aggregates are needed.
+- Pseudonymize or tokenize identifying fields.
+- Replicate solely approved tables/fields.
+- Scope backup/analytics job identities.
+- Separate keys and storage by classification.
+- Enforce retention and deletion on copies.
+- Never cache authorized responses for other users.
+- Keep secrets/PII out of logs.
 
-## 16. Management plane và control plane
+## 16. Management plane and control plane
 
-Management plane có thể thay đổi service, identity, network, secret và policy. Không để traffic nghiệp vụ thông thường đi vào cùng đường quản trị nếu không cần.
+Management planes can modify services, identities, networks, secrets, and policies. Do not route routine business traffic along administrative paths unnecessarily.
 
-Kiểm soát:
+Controls:
 
-- Tách admin endpoint và management port khỏi public application route.
-- Dùng identity đặc quyền riêng.
-- MFA/step-up và just-in-time elevation.
-- Private admin network hoặc bastion.
-- Approval độc lập cho thay đổi có blast radius lớn.
-- Audit thay đổi role, policy, network và logging.
-- Không để workload runtime tự thay đổi trust root hoặc security guardrail.
+- Separate admin endpoints and management ports from public business routes.
+- Use dedicated privileged identities.
+- Enforce MFA/step-up and just-in-time elevation.
+- Use private admin networks or bastions.
+- Require independent approval for high-blast-radius changes.
+- Audit role, policy, network, and logging changes.
+- Prevent runtime workloads from altering trust roots or security guardrails.
 
-Một control plane có thể cần truy cập nhiều service; quyền của nó phải được giới hạn, giám sát và review riêng.
+A control plane may need to access many services; its privileges must be restricted, monitored, and reviewed independently.
 
-## 17. CI/CD và deployment boundary
+## 17. CI/CD and deployment boundaries
 
-Pipeline kết nối repository, runner, artifact store, secret manager và production. Giảm crossing bằng:
+Pipelines bridge repositories, runners, artifact stores, secret managers, and production. Reduce crossings via:
 
-- Runner ephemeral và phân vùng theo mức trust.
-- Workload identity ngắn hạn, audience/scope hẹp.
-- Artifact provenance/signature.
-- Tách build identity khỏi deployment identity.
-- Production approval độc lập.
-- Không chuyển secret production sang job từ fork/untrusted branch.
-- Hạn chế pipeline có thể sửa IAM, cluster role hoặc audit.
-- Dùng private deployment path và allowlist target.
+- Ephemeral runners segmented by trust tier.
+- Short-lived workload identities with narrow audiences/scopes.
+- Artifact provenance/signatures.
+- Separating build identities from deployment identities.
+- Independent production approvals.
+- Never passing production secrets to jobs from forks/untrusted branches.
+- Restricting pipelines able to alter IAM, cluster roles, or auditing.
+- Using private deployment paths and target allowlists.
 
-Không gộp build và deploy vào một identity có quyền rộng chỉ để giảm số bước. Tách identity có thể tạo thêm một crossing nhưng giảm privilege coupling và blast radius.
+Do not merge build and deploy into a single broadly privileged identity merely to cut steps. Separating identities may introduce a boundary crossing yet reduces privilege coupling and blast radius.
 
-## 18. Logging, telemetry và audit
+## 18. Logging, telemetry, and auditing
 
-Một crossing cần để lại đủ metadata để điều tra:
+Crossings must leave sufficient metadata for investigation:
 
-- Source/destination zone và service.
-- Actor, subject và workload identity.
-- Purpose, tenant và resource reference.
-- Data classification hoặc field group.
-- Decision allow/deny và policy version.
-- Request ID, event ID và timestamp.
-- Transform/redaction và consumer.
+- Source/destination zones and services.
+- Actor, subject, and workload identity.
+- Purpose, tenant, and resource reference.
+- Data classification or field group.
+- Allow/deny decisions and policy versions.
+- Request IDs, event IDs, and timestamps.
+- Transformations/redactions and consumers.
 
-Không log token, secret hoặc payload nhạy cảm nguyên vẹn. Audit log cũng là một data flow; cần bảo vệ nơi lưu, retention và quyền truy cập.
+Never log verbatim tokens, secrets, or sensitive payloads. Audit logs themselves constitute a data flow; protect storage, retention, and access permissions.
 
-## 19. Failure mode, retry và fallback
+## 19. Failure modes, retries, and fallbacks
 
-Giảm crossing không được làm một service trở thành điểm lỗi không có phương án phục hồi. Ngược lại, fallback có thể mở đường thay thế nếu thiết kế không rõ.
+Reducing crossings must not create unrecoverable single points of failure. Conversely, fallbacks can open alternate paths if poorly designed.
 
-Kiểm tra:
+Verify:
 
-- Timeout và retry có tạo request trùng không?
-- Circuit breaker có chuyển sang endpoint khác không?
-- Fail-open có bỏ qua authorization hoặc policy không?
-- Queue retry/dead-letter có giữ payload nhạy cảm không?
-- Cache fallback có trả dữ liệu theo quyền cũ không?
-- Service discovery có route đến endpoint legacy không?
-- Backup/DR có mở lại port hoặc trust relationship đã loại bỏ không?
+- Do timeouts and retries generate duplicate requests?
+- Do circuit breakers fail over to different endpoints?
+- Does fail-open bypass authorization or policies?
+- Do retry/dead-letter queues retain sensitive payloads?
+- Do cache fallbacks serve stale-permissioned data?
+- Does service discovery route to legacy endpoints?
+- Do backups/DR reopen removed ports or trust relationships?
 
-Fallback cần cùng security invariant với đường chính. Không giảm crossing bằng cách bỏ kiểm tra khi dependency không khả dụng.
+Fallbacks must preserve the exact security invariants of primary paths. Never reduce crossings by skipping checks when dependencies fail.
 
-## 20. Đánh giá lợi ích và trade-off
+## 20. Evaluating benefits and trade-offs
 
-Một thay đổi có thể giảm số crossing nhưng làm tăng coupling, shared privilege hoặc blast radius. Đánh giá:
+A change may cut crossings while increasing coupling, shared privileges, or blast radius. Evaluate:
 
-- Số public entry point giảm bao nhiêu?
-- Số service/identity có quyền truy cập dữ liệu giảm hay tăng?
-- Dữ liệu được copy ít hơn hay nhiều hơn?
-- Có tăng quyền cho gateway hoặc shared service không?
-- Boundary quan trọng có bị xóa không?
-- Khả năng deploy/scale/incident isolation có thay đổi không?
-- Có thêm single point of failure không?
-- Có thể audit và revalidate dễ hơn không?
+- How many public entry points are eliminated?
+- Do services/identities holding data access increase or decrease?
+- Is data copied less or more?
+- Are gateway or shared service privileges inflated?
+- Were essential boundaries removed?
+- How do deployment/scaling/incident isolation change?
+- Was a single point of failure introduced?
+- Does end-to-end auditing and revalidation get simpler?
 
-Đánh giá theo attack path và business outcome, không chỉ đếm số service call.
+Evaluate against attack paths and business outcomes rather than merely counting service calls.
 
-## 21. Quy trình giảm trust boundary crossings
+## 21. Process for reducing trust boundary crossings
 
-1. **Chốt phạm vi:** ứng dụng, tenant, cloud account, cluster, third-party và data domain.
-2. **Lập trust zone inventory:** owner, asset, identity, data và security policy.
-3. **Lập crossing inventory:** source, destination, principal, purpose, data và protocol.
-4. **Vẽ data flow:** request, event, token, file, cache, backup và management path.
-5. **Đánh giá risk:** data sensitivity, privilege delta, exposure, frequency và blast radius.
-6. **Phân loại crossing:** keep, reduce, consolidate, remove hoặc exception.
-7. **Thiết kế target flow:** giảm call, data, identity và network path không cần.
-8. **Kiểm tra trade-off:** không xóa tenant, management, compliance hoặc separation-of-duties boundary cần thiết.
-9. **Thực hiện theo change plan:** cập nhật source of truth, credential, route và policy.
-10. **Kiểm thử:** positive/negative, tenant isolation, identity, data minimization và failure behavior.
-11. **Giám sát:** audit crossing mới, data copy, route và permission change.
-12. **Cập nhật inventory:** owner, evidence, residual risk và review date.
+1. **Finalize scope:** applications, tenants, cloud accounts, clusters, third parties, and data domains.
+2. **Build trust zone inventory:** owners, assets, identities, data, and security policies.
+3. **Build crossing inventory:** sources, destinations, principals, purposes, data, and protocols.
+4. **Map data flows:** requests, events, tokens, files, caches, backups, and management paths.
+5. **Assess risk:** data sensitivity, privilege delta, exposure, frequency, and blast radius.
+6. **Classify crossings:** keep, reduce, consolidate, remove, or exception.
+7. **Design target flows:** cut unnecessary calls, data, identities, and network paths.
+8. **Check trade-offs:** never erase essential tenant, management, compliance, or separation-of-duties boundaries.
+9. **Execute per change plan:** update sources of truth, credentials, routes, and policies.
+10. **Test:** positive/negative, tenant isolation, identity, data minimization, and failure behavior.
+11. **Monitor:** audit new crossings, data copies, routes, and permission edits.
+12. **Update inventory:** owners, evidence, residual risks, and review dates.
 
-## 22. Ví dụ thực tế: giảm crossing trong luồng đặt hàng
+## 22. Practical example: reducing crossings in an ordering flow
 
-Một ứng dụng mobile gọi trực tiếp Profile API, Order API và Billing API. Mỗi API có public route, tự xác minh token và tự truy cập một số field hồ sơ. Order service lại gọi Billing, Billing gọi payment provider; một event chứa thông tin khách hàng được gửi cho nhiều consumer.
+A mobile app calls the Profile API, Order API, and Billing API directly. Each API exposes public routes, validates tokens independently, and reads profile fields directly. The Order service calls Billing, Billing calls a payment provider, and an event containing customer details broadcasts to multiple consumers.
 
-### 22.1. Vấn đề
+### 22.1. Issues
 
-- Client biết và gọi nhiều backend endpoint.
-- Public exposure lặp lại ở nhiều service.
-- Token user được chuyển tiếp đến downstream không cần thiết.
-- Event chứa nhiều field hơn nhu cầu consumer.
-- Một số service đọc trực tiếp dữ liệu hồ sơ dùng chung.
+- Clients know and call multiple backend endpoints.
+- Public exposure is duplicated across multiple services.
+- User tokens are forwarded downstream unnecessarily.
+- Events carry more fields than consumers need.
+- Several services read shared profile data directly.
 
-### 22.2. Thiết kế giảm crossing
+### 22.2. Crossing-reduction design
 
-- Mobile client gọi một BFF/API entry point.
-- BFF xác minh user session và chỉ gọi service cần thiết.
-- Service-to-service dùng workload identity và token audience riêng.
-- Order service gọi Billing qua private service path.
-- Billing adapter là nơi duy nhất kết nối payment provider.
-- Event chỉ chứa order reference và field cần cho consumer.
-- Profile data được lấy qua API/projection có authorization, không dùng shared database access.
-- Public route của service nội bộ được loại bỏ sau khi xác minh không còn consumer.
+- Mobile clients call a single BFF/API entry point.
+- BFF verifies user sessions and calls solely required services.
+- Service-to-service calls use workload identities and dedicated token audiences.
+- Order service calls Billing over private service paths.
+- Billing adapter is the sole component connecting to the payment provider.
+- Events carry solely order references and consumer-required fields.
+- Profile data is fetched via an authorized API/projection rather than shared database access.
+- Public routes of internal services are retired after verifying zero remaining consumers.
 
-### 22.3. Kiểm tra trade-off
+### 22.3. Checking trade-offs
 
-BFF trở thành một thành phần quan trọng nên cần availability, rate limit và audit. Nó không được có quyền đọc mọi tenant hoặc forward token tùy ý. Backend vẫn kiểm tra object/tenant policy. Payment adapter cần credential riêng và không nhận toàn bộ profile nếu chỉ cần thông tin thanh toán tối thiểu.
+The BFF becomes critical infrastructure requiring high availability, rate limiting, and auditing. It must not read all tenants or forward tokens arbitrarily. Backends still enforce object/tenant policies. The payment adapter requires dedicated credentials and must not receive full profiles if minimal payment details suffice.
 
-Sau thay đổi, kiểm tra direct backend route bị chặn, token không bị forward sai audience, event payload được giảm, tenant isolation giữ nguyên và các consumer hợp lệ vẫn hoạt động.
+Post-change, verify direct backend routes are blocked, tokens are never forwarded with mismatched audiences, event payloads are reduced, tenant isolation holds, and valid consumers operate properly.
 
-## 23. Inventory và baseline
+## 23. Inventories and baselines
 
 ### 23.1. Crossing decision record
 
-| Trường | Nội dung |
+| Field | Content |
 |---|---|
-| Crossing ID | Định danh |
-| Source/destination | Zone, service và owner |
+| Crossing ID | Identifier |
+| Source/destination | Zones, services, and owners |
 | Purpose | Business reason |
-| Identity | Actor, subject, workload và audience |
-| Data | Field, classification, volume và retention |
-| Protocol | API, event, file, database hoặc network |
-| Existing control | Authn, authz, encryption, audit và network |
-| Risk | Privilege delta, blast radius và exposure |
+| Identity | Actor, subject, workload, and audience |
+| Data | Fields, classification, volume, and retention |
+| Protocol | API, event, file, database, or network |
+| Existing controls | Authn, authz, encryption, audit, and network |
+| Risk | Privilege delta, blast radius, and exposure |
 | Decision | Keep, reduce, consolidate, remove, exception |
-| Change | Owner, change ID, due date và rollback |
-| Validation | Test và evidence |
+| Change | Owner, change ID, due date, and rollback |
+| Validation | Tests and evidence |
 
-### 23.2. Baseline khuyến nghị
+### 23.2. Recommended baseline
 
-| Miền | Baseline |
+| Domain | Baseline |
 |---|---|
-| Ownership | Mỗi zone/crossing có owner |
-| Purpose | Mỗi crossing có business purpose |
-| Data | Chỉ gửi field cần thiết |
-| Identity | Workload identity riêng và least privilege |
-| Token | Audience/scope đúng destination |
-| Network | Private path, egress allowlist và segmentation |
-| API | Gateway/BFF khi phù hợp; backend vẫn authorize |
-| Events | Topic ACL, schema và payload tối thiểu |
-| Third party | Adapter, credential riêng và retention |
-| Tenant | Context được xác minh ở destination |
-| Management | Tách control plane và admin identity |
-| Logging | Metadata đủ điều tra, không log secret |
-| Lifecycle | Review khi thêm service, integration hoặc data consumer |
+| Ownership | Every zone/crossing has an owner |
+| Purpose | Every crossing has a business purpose |
+| Data | Transmit solely required fields |
+| Identity | Dedicated workload identities and least privilege |
+| Tokens | Audiences/scopes match destination |
+| Network | Private paths, egress allowlists, and segmentation |
+| APIs | Gateway/BFF where suitable; backends still authorize |
+| Events | Topic ACLs, schemas, and minimal payloads |
+| Third parties | Adapters, dedicated credentials, and retention |
+| Tenants | Context verified at destination |
+| Management | Separated control plane and admin identities |
+| Logging | Sufficient investigative metadata; no logged secrets |
+| Lifecycle | Reviewed when adding services, integrations, or data consumers |
 
-## 24. Checklist kiểm thử
+## 24. Testing checklist
 
-| Trường hợp | Kết quả mong đợi |
+| Case | Expected outcome |
 |---|---|
-| Crossing có owner và purpose | Có record và evidence |
-| Crossing không còn consumer | Được loại bỏ hoặc có exception |
-| Client gọi nhiều backend | Được review khả năng gom entry point |
-| Gateway gọi backend | Identity và audience được giới hạn |
-| Service chuyển token user | Chỉ forward khi audience/scope cho phép |
-| Event chứa PII | Chỉ field cần thiết được publish |
-| Third-party integration | Có adapter, credential riêng và egress scope |
-| Tenant A gọi data tenant B | Bị từ chối ở destination |
-| Cache dùng chung | Không trả response theo quyền của principal khác |
-| Admin route | Không đi qua public business path |
-| CI/CD deployment | Build identity tách khỏi deploy privilege |
-| Backup/analytics copy | Data minimization và retention được áp dụng |
-| Fallback/retry | Không bỏ qua authorization hoặc mở route khác |
-| Boundary được hợp nhất | Blast radius và separation-of-duties được review |
-| Crossing mới xuất hiện | Có owner, purpose và monitoring |
-| Remediation | Positive/negative test và rollback được xác minh |
+| Crossing has owner and purpose | Record and evidence exist |
+| Crossing lacks consumers | Removed or governed by exception |
+| Clients calling multiple backends | Reviewed for entry-point consolidation |
+| Gateway calling backends | Identities and audiences restricted |
+| Service forwarding user tokens | Forwarded solely when audience/scope permits |
+| Events containing PII | Only necessary fields published |
+| Third-party integrations | Dedicated adapter, dedicated credentials, and egress scope |
+| Tenant A requesting Tenant B data | Denied at destination |
+| Shared caches | Never return responses permissioned for another principal |
+| Admin routes | Do not traverse public business paths |
+| CI/CD deployments | Build identity separated from deploy privileges |
+| Backup/analytics copies | Data minimization and retention enforced |
+| Fallbacks/retries | Never bypass authorization or open alternate routes |
+| Consolidated boundaries | Blast radius and separation of duties reviewed |
+| New crossing appearing | Has owner, purpose, and monitoring |
+| Remediation | Positive/negative tests and rollback verified |
 
-## 25. Sai lầm thường gặp
+## 25. Common mistakes
 
-- **Coi mọi crossing là xấu:** một số boundary cần thiết để cô lập tenant, data và management plane.
-- **Gộp mọi service vào một trust zone:** làm tăng blast radius và shared privilege.
-- **Thêm gateway nhưng giữ bypass route:** crossing công khai vẫn còn.
-- **Gateway có quyền quá rộng:** tạo confused deputy.
-- **Forward cùng một bearer token đến mọi service:** audience và scope không còn chính xác.
-- **Dùng chung database để giảm API call:** phá ownership và làm rộng quyền dữ liệu.
-- **Broadcast event đầy đủ:** tăng bản sao và consumer không cần thiết.
-- **Coi private network là trusted:** workload nội bộ vẫn cần identity và authorization.
-- **Không kiểm tra cache/backup/log:** dữ liệu vẫn đi qua các crossing phụ.
-- **Xóa boundary admin:** làm lẫn management và business traffic.
-- **Không đánh giá fallback:** đường dự phòng có thể bỏ qua policy.
-- **Chỉ đếm số hop:** bỏ qua privilege delta, data sensitivity và blast radius.
-- **Không cập nhật inventory:** crossing cũ và mới không được theo dõi.
+- **Treating all crossings as bad:** certain boundaries are essential to isolate tenants, data, and management planes.
+- **Merging every service into one trust zone:** inflates blast radius and shared privileges.
+- **Adding a gateway while leaving bypass routes:** public crossings remain open.
+- **Over-privileged gateways:** create confused deputies.
+- **Forwarding one bearer token to every service:** invalidates audiences and scopes.
+- **Sharing databases to reduce API calls:** breaks ownership and widens data privileges.
+- **Broadcasting full events:** multiplies copies and unneeded consumers.
+- **Assuming private networks are trusted:** internal workloads still require identity and authorization.
+- **Overlooking caches/backups/logs:** data still traverses secondary crossings.
+- **Removing admin boundaries:** mixes management and business traffic.
+- **Ignoring fallbacks:** backup paths can bypass policies.
+- **Counting hops alone:** overlooks privilege delta, data sensitivity, and blast radius.
+- **Not updating inventories:** old and new crossings go untracked.
 
-## 26. Tự kiểm tra
+## 26. Self-check
 
-1. Trust zone, trust boundary và crossing khác nhau như thế nào?
-2. Vì sao giảm crossing có thể giảm attack surface?
-3. Khi nào cần giữ boundary để bảo vệ tenant hoặc management plane?
-4. Crossing inventory cần ghi những trường nào?
-5. Vì sao một gateway có thể trở thành confused deputy?
-6. Token audience và workload identity giúp giới hạn service-to-service crossing ra sao?
-7. Event bus giảm coupling nhưng có thể tạo data exposure nào?
-8. Vì sao shared database có thể làm mờ trust boundary?
-9. Cần kiểm tra những bản sao dữ liệu nào ngoài API response?
-10. Làm thế nào giảm public entry point mà vẫn giữ backend authorization?
-11. Fallback/retry có thể mở đường bypass nào?
-12. Sau khi hợp nhất crossing, cần kiểm tra blast radius và tenant isolation ra sao?
+1. How do trust zone, trust boundary, and crossing differ?
+2. Why can reducing crossings shrink the attack surface?
+3. When must boundaries be preserved to protect tenants or management planes?
+4. Which fields belong in a crossing inventory?
+5. Why can a gateway become a confused deputy?
+6. How do token audiences and workload identities constrain service-to-service crossings?
+7. Event buses reduce coupling, yet what data exposure can they introduce?
+8. Why can shared databases blur trust boundaries?
+9. Which data copies beyond API responses need inspection?
+10. How do you reduce public entry points while keeping backend authorization?
+11. What bypass paths can fallbacks/retries open?
+12. After consolidating crossings, how do you verify blast radius and tenant isolation?
 
-Khi trả lời được các câu hỏi này, bạn có thể lập bản đồ trust zone và crossing, xác định đường chuyển giao dư thừa, giảm dữ liệu và quyền đi qua từng boundary, hợp nhất entry point khi phù hợp và giữ lại các ranh giới cần thiết. Một kiến trúc tốt có ít crossing không cần thiết, mỗi crossing còn lại có purpose và owner rõ, đồng thời có identity, policy, data contract và evidence để kiểm soát.
+Once you can answer these questions, you can map trust zones and crossings, spot redundant handoffs, reduce data and privileges traversing boundaries, consolidate entry points where appropriate, and preserve essential boundaries. A well-designed architecture minimizes unnecessary crossings while ensuring every remaining crossing holds an explicit purpose, owner, identity, policy, data contract, and governance evidence.

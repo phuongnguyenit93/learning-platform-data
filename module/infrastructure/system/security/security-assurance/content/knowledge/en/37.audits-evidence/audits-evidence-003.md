@@ -1,186 +1,186 @@
-# Audit criteria: Xây dựng tiêu chí kiểm toán bảo mật có thể kiểm chứng
+# Audit Criteria: Building Verifiable Security Audit Criteria
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích **audit criteria** và phân biệt nó với mục tiêu kiểm toán, phạm vi, điều kiện kiểm soát, thủ tục đánh giá, bằng chứng và phát hiện.
-2. Chuyển mục tiêu bảo mật, rủi ro, yêu cầu nội bộ và nghĩa vụ bên ngoài thành tiêu chí **cụ thể, có nguồn gốc, có phạm vi, có điều kiện đánh giá**.
-3. Thiết kế một **audit criteria register** gắn mỗi tiêu chí với đối tượng, owner, yêu cầu, phương pháp kiểm tra, mẫu kiểm tra, bằng chứng, quy tắc quyết định và lịch tái đánh giá.
-4. Lựa chọn và kết hợp các phương pháp **examine – interview – test** để đánh giá thiết kế, triển khai và hiệu lực vận hành của security controls.
-5. Phân biệt **conformity, nonconformity, not applicable, insufficient evidence và risk acceptance**, tránh kết luận đạt khi dữ liệu không đủ.
-6. Viết audit finding có căn cứ, điều kiện thực tế, nguyên nhân, tác động, hành động khắc phục, chủ sở hữu và phương pháp xác minh lại.
-7. Tổ chức kiểm toán và security assurance liên tục từ **risk → requirement → audit criterion → control → test → evidence → decision → remediation**.
+1. Explain **audit criteria** and distinguish them from audit objectives, scope, control conditions, assessment procedures, evidence, and findings.
+2. Translate security objectives, risks, internal requirements, and external obligations into criteria that are **specific, sourced, scoped, and evaluable**.
+3. Design an **audit criteria register** linking each criterion to subject, owner, requirement, inspection method, test sample, evidence, decision rule, and reassessment schedule.
+4. Select and combine **examine – interview – test** methods to evaluate design, implementation, and operating effectiveness of security controls.
+5. Distinguish **conformity, nonconformity, not applicable, insufficient evidence, and risk acceptance**, avoiding passing conclusions when data is insufficient.
+6. Write audit findings with basis, actual condition, cause, impact, corrective action, owner, and re-verification method.
+7. Structure auditing and continuous security assurance from **risk → requirement → audit criterion → control → test → evidence → decision → remediation**.
 
-## 1. Audit criteria là gì và tại sao quan trọng?
+## 1. What Are Audit Criteria and Why Do They Matter?
 
-**Audit criteria** là tập hợp yêu cầu, chính sách, quy trình, tiêu chuẩn hoặc kỳ vọng được sử dụng làm **căn cứ đối chiếu với bằng chứng kiểm toán**. Nói đơn giản, audit criteria trả lời câu hỏi: **"Đối tượng được kiểm tra phải đáp ứng điều gì?"**
+**Audit criteria** are the set of requirements, policies, procedures, standards, or expectations used as **a benchmark against which audit evidence is compared**. Simply put, audit criteria answer the question: **"What must the inspected subject satisfy?"**
 
-Trong bảo mật, nếu không định nghĩa tiêu chí trước khi thu thập dữ liệu, auditor có thể rơi vào ba tình huống:
+In security, failing to define criteria before gathering data pushes auditors into three traps:
 
-- Thu được hàng nghìn log và ảnh chụp cấu hình nhưng không chứng minh được điều kiện đạt.
-- Cùng một hiện trạng, mỗi người đánh giá kết luận khác nhau vì kỳ vọng mơ hồ.
-- Bị thuyết phục bởi một bộ tài liệu có vẻ đầy đủ mà bỏ qua rủi ro trọng yếu hoặc phạm vi triển khai thực tế.
+- Collecting thousands of logs and configuration screenshots yet failing to prove passing conditions.
+- Having different assessors reach conflicting conclusions on the same state because expectations are vague.
+- Being persuaded by a seemingly thorough document set while overlooking material risks or actual deployment scope.
 
-Trong mô-đun **SECURITY_SECURITY_ASSURANCE**, tiêu chí kiểm toán là cầu nối giữa **phân tích rủi ro, security objectives, security controls, kiểm thử, audit, finding và remediation**. Chương trình security assurance liên tục cần xác định *đúng cái phải đạt*, *cách kiểm chứng*, *bằng chứng cần có* và *mức độ tin cậy của kết luận*.
+Within the **SECURITY_SECURITY_ASSURANCE** module, audit criteria bridge **risk analysis, security objectives, security controls, testing, audits, findings, and remediation**. A continuous security assurance program must define *exactly what must be achieved*, *how to verify it*, *what evidence is required*, and *the confidence level of conclusions*.
 
-Ví dụ không đủ rõ:
+Unclear example:
 
-> "Quyền truy cập production phải an toàn."
+> "Production access must be secure."
 
-Ví dụ có thể kiểm toán:
+Auditable example:
 
-> "Trong phạm vi các danh tính người dùng có quyền quản trị production và được xác định từ inventory IAM tại thời điểm đánh giá, việc đăng nhập tương tác phải được bảo vệ bằng MFA theo chính sách SEC-IAM-04 phiên bản 3.2; mọi ngoại lệ phải có phê duyệt còn hiệu lực, phạm vi và hạn xử lý. Việc đáp ứng được kiểm tra bằng cấu hình xác thực, quyền hiệu lực, log thử nghiệm và danh sách ngoại lệ."
+> "Within the scope of human identities holding production administrative permissions as identified from the IAM inventory at assessment time, interactive sign-ins must be protected by MFA per approved policy SEC-IAM-04 version 3.2; any exceptions must have active approval, defined scope, and expiration. Conformity is verified via authentication configuration, effective permissions, test logs, and the exception register."
 
-Ví dụ thứ hai xác định **đối tượng, yêu cầu, nguồn chính sách, phương pháp và ngoại lệ**. Ngưỡng, công nghệ hoặc tần suất thực tế phải được tổ chức phê duyệt theo rủi ro; bài học không giả định một chính sách mẫu áp dụng cho tất cả hệ thống.
+The second example defines **subject, requirement, policy source, method, and exceptions**. Actual thresholds, technologies, or frequencies must be approved by the organization based on risk; this lesson does not assume a single template policy fits all systems.
 
-### 1.1. Phân biệt các khái niệm gần nhau
+### 1.1. Distinguishing Related Concepts
 
-| Thành phần | Câu hỏi trả lời | Ví dụ |
+| Element | Question Answered | Example |
 |---|---|---|
-| **Audit objective** | Cuộc kiểm toán muốn xác định điều gì? | Đánh giá mức đáp ứng yêu cầu kiểm soát quyền truy cập production. |
-| **Audit scope** | Hệ thống, kỳ, pháp nhân, tenant và khu vực nào được kiểm tra? | Ba production cloud accounts trong quý IV. |
-| **Audit criteria** | Lấy yêu cầu nào để đánh giá đạt hay không đạt? | SEC-IAM-04 v3.2: người dùng đặc quyền phải dùng MFA. |
-| **Control** | Cơ chế hoặc hoạt động nào giúp đáp ứng yêu cầu? | IdP conditional access, PAM, access review, break-glass governance. |
-| **Test procedure** | Người kiểm toán làm gì để đánh giá criterion? | Kiểm tra cấu hình IdP, đối chiếu IAM inventory, chạy negative authentication test được phép. |
-| **Audit evidence** | Dữ liệu nào thực sự hỗ trợ kết quả? | Export IAM, policy, IdP config, kết quả đăng nhập thử, event log. |
-| **Observation / finding** | Thực tế khác yêu cầu thế nào, tại đâu? | Hai tài khoản đặc quyền không thuộc chính sách MFA được yêu cầu. |
-| **Audit conclusion** | Kết quả toàn bộ phạm vi kiểm toán thế nào? | Hai tiêu chí không phù hợp; các tiêu chí còn lại đánh giá trong phạm vi và giới hạn ghi rõ. |
+| **Audit objective** | What does the audit aim to determine? | Assess conformity with production access control requirements. |
+| **Audit scope** | Which systems, period, legal entities, tenants, and regions are examined? | Three production cloud accounts during Q4. |
+| **Audit criteria** | Which requirement determines pass or fail? | SEC-IAM-04 v3.2: privileged users must use MFA. |
+| **Control** | Which mechanism or activity helps fulfill the requirement? | IdP conditional access, PAM, access review, break-glass governance. |
+| **Test procedure** | What does the auditor do to evaluate the criterion? | Inspect IdP configuration, reconcile IAM inventory, run authorized negative auth test. |
+| **Audit evidence** | What data actually supports the result? | IAM export, policy, IdP config, test sign-in result, event logs. |
+| **Observation / finding** | How does reality differ from the requirement, and where? | Two privileged accounts fall outside the required MFA policy. |
+| **Audit conclusion** | What is the outcome across the entire audit scope? | Two criteria non-conforming; remaining criteria assessed within stated scope and limits. |
 
-**Một security control không phải tự nó là audit criterion.** Ví dụ "dùng SIEM" là một cơ chế. Tiêu chí cần nói rõ sự kiện nào phải được thu, phát hiện và chuyển cảnh báo trong điều kiện nào.
+**A security control is not by itself an audit criterion.** For example, "use SIEM" is a mechanism. The criterion must state which events must be collected, detected, and routed as alerts under what conditions.
 
-### 1.2. Tiêu chí kiểm toán không phải tiêu chí tùy ý của auditor
+### 1.2. Audit Criteria Are Not Arbitrary Auditor Preferences
 
-Audit criteria cần có **cơ sở thẩm quyền hoặc cơ sở được các bên liên quan chấp thuận**: yêu cầu pháp lý áp dụng, hợp đồng, tiêu chuẩn trong phạm vi được lựa chọn, policy nội bộ, control baseline, security requirements hay mục tiêu kinh doanh được phê duyệt.
+Audit criteria must rest on **authoritative or stakeholder-accepted bases**: applicable legal requirements, contracts, selected in-scope standards, internal policies, control baselines, security requirements, or approved business objectives.
 
-Auditor có thể đề xuất tiêu chí hoặc câu hỏi kiểm tra, nhưng không nên âm thầm biến **best practice cá nhân** thành nghĩa vụ bắt buộc rồi ghi nonconformity khi tổ chức chưa áp dụng yêu cầu đó. Nếu phát hiện rủi ro nằm ngoài tiêu chí, có thể báo **observation, recommendation hoặc risk finding** theo quy chế kiểm toán, tách biệt với vi phạm một yêu cầu đã được xác lập.
+An auditor may propose criteria or test questions, but must not quietly turn **personal best practices** into mandatory obligations and log nonconformities when the organization has not adopted them. If a risk is discovered outside existing criteria, report it as an **observation, recommendation, or risk finding** per audit governance, separate from violating an established requirement.
 
-## 2. Nguồn hình thành audit criteria
+## 2. Sources of Audit Criteria
 
-Audit criteria thường đến từ nhiều nguồn, nhưng không phải nguồn nào cũng ràng buộc mọi tổ chức.
+Audit criteria typically originate from multiple sources, though not every source binds every organization.
 
-| Nguồn | Ví dụ | Cần làm rõ |
+| Source | Example | Must Clarify |
 |---|---|---|
-| **Pháp luật/quy định** | Nghĩa vụ bảo vệ hoặc lưu dữ liệu theo lĩnh vực, khu vực pháp lý. | Pháp nhân, loại dữ liệu, thời điểm hiệu lực, phạm vi áp dụng và cách diễn giải được phê duyệt. |
-| **Hợp đồng/điều khoản dịch vụ** | Cam kết thông báo sự cố, quyền audit, bảo vệ dữ liệu, SLA. | Các bên, dịch vụ, ngoại lệ, kỳ hợp đồng, trigger và phép đo. |
-| **Tiêu chuẩn/chương trình đánh giá được chọn** | ISO/IEC 27001, SOC 2 Trust Services Criteria hoặc baseline khác. | Phiên bản, scope, loại đánh giá, trách nhiệm và kỳ kiểm tra. |
-| **Security policy nội bộ** | Privileged access, encryption, secure change, logging policy. | Owner, phiên bản có hiệu lực, đối tượng và ngoại lệ. |
-| **Kiến trúc và security requirements** | Không cho workload public truy cập DB chứa PII; áp dụng least privilege. | Threat model, ranh giới tin cậy, hệ thống và cách kiểm tra. |
-| **Risk treatment/control objectives** | Tăng phát hiện lạm dụng quyền quản trị cloud. | Kịch bản rủi ro, mức rủi ro chấp nhận, control và người phê duyệt. |
-| **Quy trình vận hành được phê duyệt** | Access review hàng quý; rollback kiểm soát khi deploy. | Tần suất, hồ sơ, người làm, thời gian khắc phục và bằng chứng. |
+| **Laws/regulations** | Sector or jurisdictional data protection or retention duties. | Legal entity, data type, effective date, applicability scope, and approved interpretation. |
+| **Contracts/service terms** | Incident notification commitments, audit rights, data protection, SLAs. | Parties, services, exceptions, contract term, triggers, and measurement rules. |
+| **Selected standards/schemes** | ISO/IEC 27001, SOC 2 Trust Services Criteria, or other baselines. | Version, scope, assessment type, responsibilities, and review period. |
+| **Internal security policies** | Privileged access, encryption, secure change, logging policies. | Owner, active version, target subjects, and exceptions. |
+| **Architecture and security requirements** | Prohibit public workloads from accessing PII DBs; enforce least privilege. | Threat model, trust boundaries, systems, and verification method. |
+| **Risk treatment/control objectives** | Improve detection of cloud admin privilege abuse. | Risk scenario, risk appetite, controls, and approver. |
+| **Approved operational procedures** | Quarterly access reviews; deployment verification rollbacks. | Frequency, records, operators, remediation timeline, and evidence. |
 
-Cần xác minh **phiên bản và phạm vi** của mỗi nguồn. Một chính sách mới có hiệu lực ngày 1/11 không mặc nhiên dùng để kết luận các hành vi tháng 9 đã vi phạm, trừ khi có nghĩa vụ khác có hiệu lực tại thời điểm đó.
+Verify the **version and scope** of every source. A policy taking effect on November 1 cannot automatically be used to rule September actions non-compliant unless another obligation applied at that earlier time.
 
-### 2.1. Sử dụng framework và chuẩn tham chiếu đúng cách
+### 2.1. Using Frameworks and Reference Standards Properly
 
-- **ISO 19011** cung cấp hướng dẫn kiểm toán hệ thống quản lý, gồm nguyên tắc, quản lý chương trình và phương pháp kiểm toán. Việc tham khảo hướng dẫn này không tự tạo ra mọi yêu cầu bảo mật kỹ thuật.
-- **ISO/IEC 27001** đưa ra yêu cầu về hệ thống quản lý an toàn thông tin. Khi kiểm tra tổ chức theo chuẩn này, phải xác định đúng điều khoản, phạm vi ISMS, Statement of Applicability (SoA), yêu cầu kiểm soát và tình trạng thực tế.
-- **ISO/IEC 27002** cung cấp hướng dẫn về các kiểm soát an toàn thông tin; không nên mặc định toàn bộ nội dung hướng dẫn đều là nghĩa vụ pháp lý hoặc tiêu chí chứng nhận áp dụng giống nhau.
-- **NIST SP 800-53A** mô tả các phương pháp và mục tiêu đánh giá kiểm soát trong hệ thống phù hợp, hữu ích khi xây dựng thủ tục examine, interview, test; cần dùng bản và phạm vi mà tổ chức chọn.
-- **SOC 2** là một loại báo cáo assurance với tiêu chí, phạm vi, thời kỳ và ý kiến kiểm toán xác định; không nên tự biến một báo cáo SOC 2 của nhà cung cấp thành xác nhận rằng mọi control của khách hàng đã đạt.
+- **ISO 19011** provides guidance on auditing management systems, including principles, program management, and audit methods. Referencing it does not by itself create technical security requirements.
+- **ISO/IEC 27001** specifies requirements for an information security management system. Assessing against it requires identifying exact clauses, ISMS scope, Statement of Applicability (SoA), control requirements, and actual status.
+- **ISO/IEC 27002** provides guidance on information security controls; do not assume all guidance content carries identical legal force or certification criteria.
+- **NIST SP 800-53A** describes assessment procedures and objectives for relevant systems, helpful when structuring examine, interview, and test steps; use the version and scope selected by the organization.
+- **SOC 2** is a type of assurance report with defined criteria, scope, period, and audit opinion; do not treat a vendor's SOC 2 report as confirming that all customer controls pass.
 
-Các nguồn này hỗ trợ **thiết kế audit program** nhưng không thay thế bước xác định quy định, điều khoản hợp đồng, phương pháp và phiên bản thực sự áp dụng.
+These sources assist in **designing an audit program** but do not replace identifying applicable regulations, contractual terms, methods, and active versions.
 
-### 2.2. Xử lý nguồn có thể mâu thuẫn
+### 2.2. Resolving Potentially Conflicting Sources
 
-Ví dụ chính sách A yêu cầu log giữ 90 ngày, hợp đồng B yêu cầu một phạm vi log giữ 180 ngày, còn quy định C có yêu cầu khác cho dữ liệu cá nhân. Không chọn ngẫu nhiên một con số.
+Suppose policy A requires 90-day log retention, contract B requires 180-day retention for a specific log scope, and regulation C sets another rule for personal data. Do not pick a number arbitrarily.
 
-Cách xử lý:
+Resolution steps:
 
-1. Xác định dữ liệu, hệ thống, pháp nhân và người nhận liên quan tới từng yêu cầu.
-2. Ghi nguồn, ngày hiệu lực, phạm vi và người có thẩm quyền diễn giải.
-3. Đưa xung đột tới legal/compliance/risk owner để thống nhất cách thực thi hợp lệ.
-4. Tài liệu hóa tiêu chí cuối cùng, lý do áp dụng và ngoại lệ/biện pháp bù trừ nếu có.
-5. Kiểm tra cấu hình thực và retention theo đúng tập dữ liệu, không chỉ đọc một biến cấu hình.
+1. Identify the data, systems, legal entities, and recipients tied to each requirement.
+2. Record source, effective date, scope, and interpretation authority.
+3. Escalate conflicts to legal/compliance/risk owners to agree on valid execution.
+4. Document the final criterion, applicability rationale, and any exceptions/compensating controls.
+5. Verify actual configuration and retention against the exact dataset, not just a single config variable.
 
-**Auditor không tự giải quyết xung đột pháp lý** bằng việc chọn tiêu chí dễ đạt hơn hoặc nghiêm ngặt hơn tùy ý.
+**Auditors do not resolve legal conflicts unilaterally** by arbitrarily choosing an easier or stricter criterion.
 
-## 3. Tiêu chí tốt phải kiểm chứng được
+## 3. Good Criteria Must Be Verifiable
 
-Một tiêu chí hữu ích không nhất thiết dài, nhưng phải đủ chính xác để **hai reviewer độc lập, dùng cùng bằng chứng và quy tắc quyết định, đưa ra kết luận nhất quán**.
+A useful criterion does not have to be long, but must be precise enough that **two independent reviewers using the same evidence and decision rules reach consistent conclusions**.
 
-### 3.1. Thành phần của một criterion
+### 3.1. Components of a Criterion
 
-| Trường | Mục đích | Câu hỏi kiểm tra |
+| Field | Purpose | Verification Question |
 |---|---|---|
-| **Criterion ID** | Truy vết ổn định giữa kỳ đánh giá và findings. | Mã duy nhất là gì? |
-| **Source/version** | Căn cứ và hiệu lực. | Policy/standard/contract nào, bản nào? |
-| **Control objective / risk** | Ý nghĩa bảo mật của tiêu chí. | Chống kịch bản rủi ro nào? |
-| **Population / scope** | Mẫu số và đối tượng phải tuân thủ. | Mọi admin user, workload hay một tập được phê duyệt? |
-| **Condition / requirement** | Hành vi hoặc trạng thái bắt buộc. | Phải bật gì, ai xét duyệt, điều kiện nào bị cấm? |
-| **Time / frequency** | Khi nào và trong khoảng thời gian nào? | Tại thời điểm đánh giá, liên tục, mỗi lần thay đổi hay hàng quý? |
-| **Method / evidence** | Cách quan sát và dữ liệu chứng minh. | Examine, interview, test; log hoặc cấu hình nào? |
-| **Decision rule** | Khi nào Pass/Fail/Unknown/Not applicable? | Có cho phép ngoại lệ không? Xử lý thiếu dữ liệu thế nào? |
-| **Owner / reviewer** | Người chịu trách nhiệm và người đánh giá. | Ai duy trì control, ai phê duyệt conclusion? |
+| **Criterion ID** | Stable traceability across assessment cycles and findings. | What is the unique identifier? |
+| **Source/version** | Basis and effective status. | Which policy/standard/contract, and which version? |
+| **Control objective / risk** | Security rationale of the criterion. | Which risk scenario does it mitigate? |
+| **Population / scope** | Denominator and subjects required to comply. | All admin users, workloads, or an approved subset? |
+| **Condition / requirement** | Required state or behavior. | What must be enabled, who approves, what is prohibited? |
+| **Time / frequency** | When and over what period? | Point-in-time, continuous, per-change, or quarterly? |
+| **Method / evidence** | How to observe and what data proves it. | Examine, interview, test; which logs or configs? |
+| **Decision rule** | When is it Pass/Fail/Unknown/Not applicable? | Are exceptions allowed? How is missing data handled? |
+| **Owner / reviewer** | Accountable operator and assessor. | Who maintains the control, and who approves the conclusion? |
 
-**Ví dụ mơ hồ:** "Hệ thống backup thường xuyên và an toàn."
+**Vague example:** "Systems are backed up regularly and securely."
 
-**Ví dụ kiểm chứng được:** "Đối với các database production được phân loại Critical trong inventory ngày đánh giá, backup job theo chính sách DR-DATA-05 v2 phải được cấu hình và chạy đúng lịch; mỗi database có ít nhất một lần restore thử thành công trong kỳ đánh giá được định nghĩa; bản khôi phục đáp ứng test đọc và nhất quán; thất bại phải có ticket và xử lý theo SLA của chính sách."
+**Verifiable example:** "For production databases classified as Critical in the assessment-date inventory, backup jobs per policy DR-DATA-05 v2 must be configured and run on schedule; each database has at least one successful restore test within the defined assessment period; restored copies pass read and consistency tests; failures have tickets handled per policy SLA."
 
-Tiêu chí này phân biệt **backup exists** với **recoverability tested**. Nếu chính sách chưa quy định tần suất restore, hãy ghi đó là **thiếu sót cần xây dựng yêu cầu** chứ không tự đặt thành một vi phạm không có cơ sở.
+This criterion distinguishes **backup exists** from **recoverability tested**. If policy has not yet specified restore frequency, record a **requirement gap needing definition** rather than inventing an unsupported violation.
 
-### 3.2. Cách biến tuyên bố mơ hồ thành tiêu chí
+### 3.2. Turning Vague Statements into Criteria
 
 ~~~mermaid
 flowchart TD
-    A["Mục tiêu / rủi ro"] --> B["Chọn nguồn yêu cầu có hiệu lực"]
-    B --> C["Xác định population và kỳ"]
-    C --> D["Viết điều kiện kiểm chứng"]
-    D --> E["Chọn phương pháp và evidence"]
-    E --> F["Xác định quy tắc Pass/Fail/Unknown"]
-    F --> G["Phê duyệt và lập lịch đánh giá"]
-    G --> H["Thực thi, phát hiện, khắc phục"]
+    A["Objective / risk"] --> B["Select effective requirement source"]
+    B --> C["Define population and period"]
+    C --> D["Write verifiable condition"]
+    D --> E["Choose method and evidence"]
+    E --> F["Define Pass/Fail/Unknown rules"]
+    F --> G["Approve and schedule assessment"]
+    G --> H["Execute, detect, remediate"]
     H --> G
 ~~~
 
-Bắt đầu với câu "bảo đảm privileged access được kiểm soát":
+Starting with "ensure privileged access is controlled":
 
-1. **Risk:** credential admin bị dùng trái phép.
-2. **Requirement:** privileged access được phê duyệt, xác thực phù hợp và thu hồi khi không cần.
-3. **Population:** human admin, service principal và break-glass có phạm vi khác nhau; không ép cùng một phép thử nếu bản chất quyền khác nhau.
-4. **Criterion A:** mọi quyền admin cấp mới phải có approval hợp lệ và dấu vết cấp quyền.
-5. **Criterion B:** mọi human interactive privileged login trong scope phải đáp ứng MFA policy.
-6. **Criterion C:** tài khoản admin hết nhiệm vụ phải bị thu hồi theo deadline định sẵn.
-7. **Criterion D:** mọi thay đổi quyền admin phải tạo audit event và detection/notification theo mục tiêu được phê duyệt.
+1. **Risk:** admin credentials are used unauthorizedly.
+2. **Requirement:** privileged access is approved, appropriately authenticated, and revoked when unneeded.
+3. **Population:** human admins, service principals, and break-glass accounts have different scopes; do not force identical tests when privilege nature differs.
+4. **Criterion A:** all newly granted admin permissions must have valid approval and a provisioning trail.
+5. **Criterion B:** all in-scope human interactive privileged logins must satisfy MFA policy.
+6. **Criterion C:** admin accounts whose duties ended must be revoked within the defined deadline.
+7. **Criterion D:** all admin permission changes must generate audit events and detection/notification per approved objectives.
 
-Những criterion này liên quan cùng rủi ro nhưng cần **control và evidence khác nhau**. Không gom thành một tiêu chí "IAM đạt" khiến không thể xác định phần nào chưa đạt.
+These criteria address the same risk yet demand **different controls and evidence**. Do not lump them into a single "IAM passes" criterion that hides which part failed.
 
-### 3.3. Trạng thái liên tục khác sự kiện trong kỳ
+### 3.3. Continuous State vs. In-Period Events
 
-Một số yêu cầu đòi trạng thái tại mọi thời điểm (ví dụ không có public storage không được phê duyệt). Một số yêu cầu liên quan đến mỗi lần xảy ra sự kiện (mọi thay đổi quyền phải có approval). Một số yêu cầu có tần suất (access review theo quý).
+Some requirements demand a continuous state (e.g., no unapproved public storage). Others govern each event occurrence (every permission change requires approval). Others have periodic cadence (quarterly access reviews).
 
-Phải định nghĩa:
+Specify:
 
-- **Point-in-time:** ảnh chụp cấu hình tại mốc T chứng minh trạng thái ở T, không chứng minh cả quý.
-- **Period of operation:** muốn đánh giá cả quý, cần change history, log, snapshot định kỳ hoặc kiểm tra control qua kỳ.
-- **Event-driven:** đánh giá trên population của tất cả event trong kỳ hoặc mẫu đã chọn.
-- **Frequency-based:** kiểm tra những lần phải thực hiện theo lịch, deadline và evidence hoàn tất.
+- **Point-in-time:** configuration snapshot at time T proves state at T, not the entire quarter.
+- **Period of operation:** evaluating the whole quarter requires change history, logs, periodic snapshots, or testing control operation over the period.
+- **Event-driven:** evaluate across the population of all in-period events or a selected sample.
+- **Frequency-based:** check scheduled occurrences, deadlines, and completion evidence.
 
-Một ảnh IAM chụp cuối quý không chứng minh không có quyền admin không phê duyệt được cấp rồi thu hồi giữa quý.
+An IAM snapshot taken at quarter-end does not prove no unapproved admin privilege was granted and later revoked mid-quarter.
 
-## 4. Audit criteria register: tài liệu trung tâm
+## 4. Audit Criteria Register: The Central Record
 
-Không nên để tiêu chí rải rác trong email hoặc từng bảng tính của auditor. **Audit criteria register** giúp gắn requirement với test, evidence và owner theo phiên bản.
+Do not leave criteria scattered across emails or individual auditor spreadsheets. An **Audit Criteria Register** links requirements to tests, evidence, and owners by version.
 
-### 4.1. Mẫu YAML minh họa
+### 4.1. Illustrative YAML Template
 
 ~~~yaml
 criterion_id: AC-IAM-001
-title: "Approval cho thay đổi quyền quản trị production"
+title: "Approval for production administrative permission changes"
 source:
   document: "SEC-IAM-04"
   version: "3.2"
   effective_from: "2026-10-01"
-objective: "Ngăn cấp đặc quyền production trái thẩm quyền"
+objective: "Prevent unauthorized granting of production privileges"
 scope:
   environments: ["production"]
-  assets: "IAM inventory tại đầu và cuối kỳ, kèm change records"
-  event_population: "mọi lần cấp hoặc tăng quyền admin trong kỳ"
+  assets: "IAM inventory at period start and end, plus change records"
+  event_population: "all admin privilege grants or elevations during period"
 assessment_period:
   start_utc: "2026-11-01T00:00:00Z"
   end_utc_exclusive: "2026-12-01T00:00:00Z"
 criterion:
-  requirement: "Mỗi thay đổi phải có approval hợp lệ trước khi hiệu lực"
+  requirement: "Each change must have valid approval prior to taking effect"
   exception_policy: "SEC-EXC-02"
 assessment:
   methods: ["examine", "test", "interview"]
@@ -190,259 +190,259 @@ assessment:
     - "approved change records"
     - "exception approvals"
   decision_rule:
-    pass: "Mọi item được kiểm tra có approval đúng scope và thời điểm"
-    fail: "Có item hợp lệ trong mẫu kiểm tra thiếu approval cần có"
-    inconclusive: "Nguồn không đủ hoặc không xác minh được completeness"
+    pass: "All inspected items have approvals matching scope and timing"
+    fail: "Any valid item in the test sample lacks required approval"
+    inconclusive: "Sources insufficient or completeness cannot be verified"
 owner: "IAM platform team"
 reviewer: "Independent assurance reviewer"
 ~~~
 
-Đây là **schema minh họa**, không phải cấu hình dùng được trực tiếp trong công cụ audit nào. Điều kiện PASS trong ví dụ là kết luận **đối với population/mẫu được kiểm tra**, không tự suy rằng kiểm tra mẫu nhỏ chứng minh 100% mọi thay đổi trong toàn kỳ.
+This is an **illustrative schema**, not a directly executable config for any specific audit tool. The PASS condition here applies **to the tested population/sample**; do not infer that checking a small sample proves 100% of all changes across the entire period.
 
-### 4.2. Traceability matrix
+### 4.2. Traceability Matrix
 
-| Risk ID | Requirement | Criterion ID | Control | Phương pháp | Evidence ID |
+| Risk ID | Requirement | Criterion ID | Control | Method | Evidence ID |
 |---|---|---|---|---|---|
-| R-IAM-01 | Không cấp admin ngoài thẩm quyền. | AC-IAM-001 | Approval workflow + IAM audit. | Examine approval, test đối chiếu lịch sử quyền. | EV-001, EV-002. |
-| R-LOG-02 | Nhận biết thay đổi làm yếu audit. | AC-LOG-003 | Audit logging + tamper alert. | Test trong sandbox và examine pipeline logs. | EV-010, EV-011. |
-| R-DR-03 | Khôi phục dữ liệu Critical đúng RPO. | AC-DR-002 | Backup + replication + restore. | Quan sát restore và đối chiếu recovery point. | EV-020, EV-021. |
-| R-APP-04 | Không cho phép truy cập API ngoài quyền. | AC-APP-004 | Server-side authorization. | Negative authorization test, code/config examine. | EV-030, EV-031. |
-| R-TPR-05 | Dữ liệu gửi vendor trong phạm vi cho phép. | AC-TPR-005 | Data minimization + scoped token. | Review data flow, test payload và access deny. | EV-040, EV-041. |
+| R-IAM-01 | No unauthorized admin grants. | AC-IAM-001 | Approval workflow + IAM audit. | Examine approvals, test reconciling role history. | EV-001, EV-002. |
+| R-LOG-02 | Detect changes weakening auditing. | AC-LOG-003 | Audit logging + tamper alert. | Sandbox test and examine pipeline logs. | EV-010, EV-011. |
+| R-DR-03 | Recover Critical data within RPO. | AC-DR-002 | Backup + replication + restore. | Observe restore and verify recovery point. | EV-020, EV-021. |
+| R-APP-04 | Prevent out-of-scope API access. | AC-APP-004 | Server-side authorization. | Negative authorization test, examine code/config. | EV-030, EV-031. |
+| R-TPR-05 | Data sent to vendors stays within permitted scope. | AC-TPR-005 | Data minimization + scoped tokens. | Review data flow, test payloads and access denials. | EV-040, EV-041. |
 
-Một tiêu chí có thể hỗ trợ nhiều risk và một risk có thể cần nhiều criteria. **Coverage của register** phải được đánh giá theo rủi ro: không đồng nghĩa số tiêu chí càng nhiều càng tốt.
+One criterion may support multiple risks, and one risk may require multiple criteria. **Register coverage** must be evaluated against risk: having more criteria does not automatically mean better coverage.
 
-## 5. Phương pháp đánh giá: examine, interview, test
+## 5. Assessment Methods: Examine, Interview, Test
 
-Ba nhóm phương pháp thường bổ trợ nhau:
+Three complementary method groups:
 
-| Phương pháp | Thực hiện | Loại bằng chứng | Giới hạn |
+| Method | Execution | Evidence Type | Limitations |
 |---|---|---|---|
-| **Examine (xem xét)** | Kiểm tra chính sách, cấu hình, raw log, architecture diagram, ticket và records. | Documents, exports, config snapshots, event history. | Có thể cũ, bị chỉnh sửa, không phản ánh vận hành. |
-| **Interview (phỏng vấn)** | Hỏi owner, operator, người phê duyệt, người trực về quy trình và thực tế. | Lời giải thích, xác nhận vai trò, bối cảnh và minh họa thao tác. | Lời nói đơn thuần không đủ chứng minh control đang hoạt động. |
-| **Test (thử nghiệm)** | Quan sát/đưa input có kiểm soát để xem behavior hoặc chạy truy vấn trên dữ liệu nguồn. | Kết quả kiểm thử, log, trạng thái, độ trễ, alert và deny response. | Giới hạn bởi scope, môi trường, dữ liệu, thời điểm và an toàn. |
+| **Examine** | Inspect policies, configurations, raw logs, architecture diagrams, tickets, and records. | Documents, exports, config snapshots, event history. | May be outdated, altered, or fail to reflect runtime operation. |
+| **Interview** | Question owners, operators, approvers, and on-call staff on processes and practice. | Explanations, role confirmations, context, and walkthroughs. | Verbal statements alone cannot prove a control is operating. |
+| **Test** | Observe/supply controlled input to verify behavior or query source datasets. | Test results, logs, states, latency, alerts, and deny responses. | Constrained by scope, environment, data, timing, and safety. |
 
-**Triangulation:** kết hợp nhiều loại nguồn để tăng độ tin cậy. Ví dụ để đánh giá offboarding tài khoản:
+**Triangulation:** combine multiple source types to boost reliability. For instance, to evaluate account offboarding:
 
-1. Examine HR/identity termination records và chính sách thu hồi quyền.
-2. Examine IAM audit/access inventory tại các mốc phù hợp.
-3. Interview owner về trường hợp ngoại lệ.
-4. Test truy cập bằng test account đã được phép hoặc xác minh denial qua evidence phù hợp.
+1. Examine HR/identity termination records and revocation policies.
+2. Examine IAM audit/access inventory at relevant timestamps.
+3. Interview owners regarding exception handling.
+4. Test access using an authorized test account or verify denial via appropriate evidence.
 
-Nếu chính sách nói tự động thu hồi trong 24 giờ nhưng audit ghi một account vẫn hoạt động 5 ngày, bằng chứng cấu hình "automation enabled" không đủ để kết luận đạt.
+If policy states automatic revocation within 24 hours yet audit records show an account remained active for 5 days, configuration evidence showing "automation enabled" is insufficient for a passing conclusion.
 
-### 5.1. Thiết kế thủ tục kiểm tra chuẩn
+### 5.1. Designing Standard Test Procedures
 
-Mỗi test procedure cần mô tả:
+Each test procedure should document:
 
-- **Purpose:** tiêu chí và claim nào được kiểm tra.
-- **Preconditions:** quyền, môi trường, population, kỳ đánh giá, version.
-- **Steps:** cách chọn dữ liệu, câu truy vấn, hành động quan sát, expected outputs.
-- **Evidence:** nguồn gốc, định dạng, liên kết raw/normalized, timestamp và người thực hiện.
-- **Acceptance:** điều kiện Pass, Fail, Unknown/Inconclusive.
-- **Safety:** chỉ thao tác được ủy quyền; giới hạn thay đổi vào production; cleanup.
-- **Limitations:** phần control chưa được thử, độ tin cậy của nguồn và khả năng tổng quát hóa.
+- **Purpose:** which criterion and claim are being checked.
+- **Preconditions:** access rights, environment, population, assessment period, version.
+- **Steps:** data selection, queries, observed actions, expected outputs.
+- **Evidence:** provenance, format, raw/normalized links, timestamp, and executor.
+- **Acceptance:** conditions for Pass, Fail, Unknown/Inconclusive.
+- **Safety:** authorized actions only; limit production changes; cleanup.
+- **Limitations:** untested control aspects, source reliability, generalizability.
 
-Một thủ tục kiểm toán tốt cho phép người đánh giá khác **thực hiện lại ở phạm vi tương đương**, đồng thời biết rõ khi nào kết quả không thể tái lập vì dữ liệu biến động.
+A well-written audit procedure enables another assessor to **repeat the check within an equivalent scope**, while clarifying when dynamic data prevents exact reproduction.
 
-## 6. Lựa chọn population và lấy mẫu đúng cách
+## 6. Selecting Population and Sampling Properly
 
-### 6.1. Population là gì?
+### 6.1. What Is Population?
 
-**Population** là toàn bộ đối tượng hoặc sự kiện thuộc điều kiện của criterion trong kỳ đánh giá. Ví dụ: mọi sự kiện cấp quyền admin production từ 1/11 đến trước 1/12 UTC, hoặc toàn bộ storage bucket chứa dữ liệu Confidential đang tồn tại ngày 28/11.
+**Population** is the complete set of subjects or events meeting a criterion's conditions within the assessment period—for example, all production admin permission grant events from Nov 1 to before Dec 1 UTC, or all storage buckets holding Confidential data existing on Nov 28.
 
-Nếu population không đầy đủ, một mẫu ngẫu nhiên từ bảng đã lọc có thể tạo kết luận sai dù từng item trong mẫu được đánh giá đúng.
+If the population is incomplete, a random sample drawn from a filtered table can yield false conclusions even if every sampled item is accurately tested.
 
-Các lỗi thường gặp:
+Common errors:
 
-- Chỉ xuất audit ở một cloud region, bỏ các region khác.
-- Không bao gồm service accounts, break-glass và quyền gián tiếp qua group.
-- Chỉ xem quyền tại cuối kỳ, bỏ thay đổi phát sinh rồi thu hồi trước đó.
-- API phân trang nhưng client chỉ tải trang đầu.
-- Log được lấy mẫu, thiếu event do retention/ingestion lỗi.
-- Nhiều bảng dùng ID khác nhau dẫn tới de-dup sai hoặc bỏ sót.
+- Exporting audits from only one cloud region, omitting others.
+- Excluding service accounts, break-glass accounts, and indirect group permissions.
+- Checking permissions only at period-end, missing mid-period grants later revoked.
+- Paginated APIs where the client fetches only the first page.
+- Sampled logs missing events due to retention/ingestion failures.
+- Multiple tables using incompatible IDs causing faulty deduplication or omissions.
 
-### 6.2. Full population hay sampling?
+### 6.2. Full Population or Sampling?
 
-| Cách kiểm tra | Phù hợp khi | Hạn chế cần ghi |
+| Testing Approach | Appropriate When | Limitations to Document |
 |---|---|---|
-| **100% population automated test** | Có tập dữ liệu đầy đủ, quy tắc kiểm chứng rõ, chi phí thấp. | Chất lượng kết quả phụ thuộc nguồn và logic test; dữ liệu đầy đủ chưa chắc field đáng tin. |
-| **Statistical sampling** | Muốn suy luận một tính chất của population theo mức tin cậy và sai số xác định, với thiết kế mẫu hợp lệ. | Cần phương pháp thống kê, khung mẫu, giả định và kích thước mẫu được quyết định trước. |
-| **Risk-based / judgmental sampling** | Tập trung tài sản Critical, quyền cao, ngoại lệ, thay đổi nhạy cảm hoặc giai đoạn có sự cố. | Giúp tìm vấn đề nhưng không cho phép suy tỷ lệ lỗi của toàn population như mẫu xác suất. |
-| **Targeted negative testing** | Cần xác minh một tình huống bị cấm, ví dụ user không có quyền đọc secret. | Một tình huống fail/pass không đại diện mọi đường truy cập. |
+| **100% population automated test** | Complete dataset exists, clear verifiable rules, low cost. | Result quality depends on source and test logic; complete rows do not guarantee field accuracy. |
+| **Statistical sampling** | Need to infer a population property at a defined confidence and margin of error, using valid sample design. | Requires statistical method, sampling frame, assumptions, and pre-determined sample size. |
+| **Risk-based / judgmental sampling** | Focus on Critical assets, high privileges, exceptions, sensitive changes, or incident windows. | Uncovers issues, but cannot extrapolate population error rates like probability sampling. |
+| **Targeted negative testing** | Need to verify a prohibited condition, e.g., user cannot read secrets. | A single pass/fail case does not represent all access paths. |
 
-Không đưa ra kết luận "95% tài khoản an toàn" từ 20 tài khoản được chọn thủ công. Nếu cần tỷ lệ tin cậy thống kê, phải thiết kế phương pháp lấy mẫu và reporting phù hợp; **không tự chế cỡ mẫu chung cho mọi cuộc audit**.
+Never conclude "95% of accounts are secure" from 20 manually picked accounts. If statistical confidence rates are required, design an appropriate sampling and reporting methodology; **never invent a generic sample size for every audit**.
 
-### 6.3. Ví dụ kiểm tra 300 lần tăng quyền
+### 6.3. Example: Testing 300 Privilege Escalations
 
-Population có 300 sự kiện tăng quyền trong kỳ. Auditor chọn 40 trường hợp risk-based, gồm toàn bộ thay đổi tới quyền cấp cluster và các sự kiện ngoài giờ, tìm thấy 3 trường hợp thiếu approval.
+The population contains 300 privilege escalation events in the period. The auditor selects 40 risk-based cases—including all cluster-level privilege changes and off-hours events—and finds 3 cases lacking approval.
 
-Có thể kết luận:
+Valid conclusions:
 
-- **3 trường hợp trong mẫu đã không đáp ứng criterion** nếu source và approval được xác minh.
-- Cần đánh giá tác động, root cause và mở rộng phạm vi xem xét.
-- Không được tuyên bố "tỷ lệ thiếu approval của toàn kỳ = 3/40 = 7,5%" theo nghĩa thống kê đại diện, vì mẫu chọn theo rủi ro.
-- Nếu không xác minh được 300 sự kiện là population đầy đủ, còn có **scope/telemetry gap** cần ghi riêng.
+- **3 cases in the sample failed to meet the criterion** once source and approval status are verified.
+- Impact, root cause, and potential scope expansion must be evaluated.
+- Do not claim "the period-wide missing-approval rate = 3/40 = 7.5%" as a statistically representative figure, because selection was risk-based.
+- If the 300 events are not verified as the complete population, record a separate **scope/telemetry gap**.
 
-### 6.4. Xác minh tính đầy đủ của nguồn
+### 6.4. Verifying Source Completeness
 
-Trước khi test, xem:
+Before testing, verify:
 
-1. Có inventory tài sản/identities và các sự kiện trong kỳ không?
-2. API export có pagination token, timeout, rate limit hoặc filter ẩn không?
-3. Có đối chiếu số record với nguồn hoặc sequence/heartbeat không?
-4. Có parser error, dropped events, storage lag hoặc retention hết hạn không?
-5. Có actor/target không thể nối vì thiếu identifier không?
-6. Có evidence được chỉnh sửa sau acquisition không? Provenance và hash được quản lý ra sao?
+1. Are asset/identity inventories and in-period events present?
+2. Do API exports suffer pagination tokens, timeouts, rate limits, or hidden filters?
+3. Are record counts reconciled against sources or sequence/heartbeat markers?
+4. Were there parser errors, dropped events, storage lags, or expired retention?
+5. Are there unjoinable actors/targets due to missing identifiers?
+6. Was evidence modified post-acquisition? How are provenance and hashes managed?
 
-**Không có sự kiện trong log** có thể là **không xảy ra hành vi** hoặc **không quan sát được hành vi**. Kiểm toán không được coi hai khả năng là một.
+**No events in logs** may mean **the behavior did not occur** or **the behavior was not observed**. Audits must never treat the two possibilities as identical.
 
-## 7. Chất lượng bằng chứng để ra quyết định
+## 7. Evidence Quality for Decision-Making
 
-Bằng chứng cần **thích hợp (appropriate)** và **đủ (sufficient)** đối với criterion. Lượng file lớn không thay thế tính liên quan hay nguồn đáng tin.
+Evidence must be **appropriate** and **sufficient** for the criterion. Large file volume does not substitute for relevance or trustworthy sources.
 
-### 7.1. Sáu câu hỏi về evidence
+### 7.1. Six Questions About Evidence
 
-| Thuộc tính | Câu hỏi | Dấu hiệu vấn đề |
+| Attribute | Question | Red Flag |
 |---|---|---|
-| **Relevance** | Có trực tiếp chứng minh điều kiện của criterion? | Chụp dashboard CPU cho tiêu chí MFA. |
-| **Reliability** | Nguồn, quyền, integrity và quá trình thu có đáng tin? | CSV được sửa tay không có nguồn đối chiếu. |
-| **Completeness** | Bao phủ đúng population, kỳ, tenant, region và field? | Chỉ log một cluster trong năm cluster. |
-| **Recency** | Phù hợp thời điểm/kỳ kiểm toán? | Chính sách mới cho kỳ cũ, scan đã quá lâu. |
-| **Corroboration** | Có nguồn độc lập hoặc test hỗ trợ claim không? | Chỉ lời cam kết "chúng tôi luôn review". |
-| **Traceability** | Reviewer truy từ finding tới raw event/test/version được không? | Ảnh chụp không ID, không timestamp, không môi trường. |
+| **Relevance** | Does it directly prove the criterion's condition? | CPU dashboard screenshot for an MFA criterion. |
+| **Reliability** | Are source, permissions, integrity, and collection trustworthy? | Manually edited CSV lacking source cross-checks. |
+| **Completeness** | Does it cover the right population, period, tenant, region, and fields? | Logs from one cluster out of five. |
+| **Recency** | Does it match the evaluated timestamp/period? | New policy applied to prior period, or stale scan. |
+| **Corroboration** | Do independent sources or tests support the claim? | Verbal promise "we always review." |
+| **Traceability** | Can a reviewer trace from finding to raw event/test/version? | Screenshot lacking ID, timestamp, and environment. |
 
-### 7.2. Design effectiveness, implementation và operating effectiveness
+### 7.2. Design Effectiveness, Implementation, and Operating Effectiveness
 
-Một security control có thể tồn tại dưới ba trạng thái rất khác:
+A security control can exist in three very different states:
 
-- **Thiết kế phù hợp (design):** chính sách, logic và phân quyền được xây sao cho nếu hoạt động đúng sẽ đáp ứng criterion.
-- **Đã triển khai (implementation):** công cụ, cấu hình, workflow thực sự tồn tại trong hệ thống thuộc scope.
-- **Hoạt động hiệu lực (operating effectiveness):** control đã vận hành đúng, đủ thời gian và đạt kết quả trong tình huống cần thiết.
+- **Design effectiveness:** policy, logic, and permissions are structured so that, if executed properly, they fulfill the criterion.
+- **Implementation:** tools, configurations, and workflows actually exist in in-scope systems.
+- **Operating effectiveness:** the control operated properly, across the required duration, achieving intended outcomes when needed.
 
-Ví dụ:
+Examples:
 
-| Claim | Bằng chứng có thể dùng | Không được kết luận chỉ từ |
+| Claim | Usable Evidence | Cannot Conclude Solely From |
 |---|---|---|
-| Chính sách phân quyền được phê duyệt. | Policy có owner/version/approval. | Lời nói "có chính sách". |
-| MFA được cấu hình cho admin production. | IAM inventory và IdP policy snapshot, effective assignments. | File PDF mô tả quy định MFA. |
-| MFA thực sự bị bắt buộc khi đăng nhập. | Test được phép, authentication logs, conditional-access evaluation. | Nhìn thấy checkbox "enabled". |
-| Thay đổi quyền được xét duyệt trong quý. | Population change events, approval timestamps, exceptions. | Một ticket mẫu hoặc lịch review. |
-| Thay đổi audit log được phát hiện. | Source audit, detection rule, thử nghiệm và alert timeline. | Rule tồn tại trong SIEM nhưng chưa từng chạy. |
+| Access policy is approved. | Policy with owner/version/approval. | Verbal claim "we have a policy." |
+| MFA is configured for prod admins. | IAM inventory and IdP policy snapshot, effective assignments. | PDF file describing MFA rules. |
+| MFA is actually enforced at sign-in. | Authorized test, authentication logs, conditional-access evaluation. | Seeing an "enabled" checkbox. |
+| Privilege changes were reviewed in Q4. | Population change events, approval timestamps, exceptions. | One sample ticket or calendar invite. |
+| Audit log tampering is detected. | Source audits, detection rule, test run, and alert timeline. | Rule existing in SIEM that has never triggered. |
 
-**Có thể đạt ở một cấp và chưa đủ bằng chứng ở cấp khác**. Do đó thiết kế audit program cần nói rõ đang đánh giá **design**, **implementation**, **operation** hay **effectiveness**; không gom mọi đánh giá thành "control passed".
+**A control can pass at one level yet lack evidence at another.** Audit programs must therefore explicitly state whether they evaluate **design**, **implementation**, **operation**, or **effectiveness**; never collapse all evaluations into "control passed."
 
-### 7.3. Bằng chứng dẫn xuất và dữ liệu nhạy cảm
+### 7.3. Derived Evidence and Sensitive Data
 
-Khi dùng bảng normalized event, report tổng hợp hoặc screenshot:
+When using normalized event tables, summary reports, or screenshots:
 
-- Lưu tham chiếu raw/source, query, parser version, timestamp và người thu.
-- Ghi các phép biến đổi có thể làm thay đổi kết luận: timezone conversion, filtering, dedup, aggregation.
-- Dùng evidence ID và kho truy cập kiểm soát; tránh nhúng token, PII hoặc secret vào ticket công khai.
-- Khi vì quyền riêng tư phải redaction, dùng bản dẫn xuất và lưu dấu phương pháp.
-- Không sửa nguyên bản evidence rồi coi nó là raw.
+- Retain raw/source references, queries, parser versions, timestamps, and collector identity.
+- Document transformations that could alter conclusions: timezone conversion, filtering, deduplication, aggregation.
+- Use evidence IDs and access-controlled repositories; avoid placing tokens, PII, or secrets into public tickets.
+- Where privacy requires redaction, use derived copies and record the method.
+- Never alter original evidence and present it as raw.
 
-Hash hoặc storage immutable có thể hỗ trợ integrity sau acquisition nhưng **không tự chứng minh nguồn đúng hoặc dữ liệu đầy đủ**.
+Hashes or immutable storage support post-acquisition integrity, but **do not prove the original source was accurate or complete**.
 
-## 8. Quy tắc đánh giá và xử lý ngoại lệ
+## 8. Evaluation Rules and Exception Handling
 
-### 8.1. Kết luận theo từng criterion
+### 8.1. Verdict per Criterion
 
-Một bộ trạng thái minh họa:
+An illustrative status set:
 
-| Kết quả | Ý nghĩa | Hành động |
+| Outcome | Meaning | Action |
 |---|---|---|
-| **Conform / PASS** | Bằng chứng đủ, thích hợp và đáp ứng tiêu chí trong scope đã kiểm tra. | Lưu chứng cứ, kết luận và kỳ đánh giá tiếp theo. |
-| **Nonconform / FAIL** | Có bằng chứng hợp lệ cho thấy đối tượng không đáp ứng yêu cầu áp dụng. | Ghi finding, tác động, owner, hành động và retest. |
-| **Inconclusive / Insufficient evidence** | Không đủ bằng chứng hoặc không xác minh được nguồn/population để quyết định. | Thu thêm dữ liệu, ghi gap, không tính là PASS. |
-| **Not applicable** | Có căn cứ cho thấy criterion không áp dụng cho đối tượng/kỳ. | Ghi lý do, người phê duyệt và bằng chứng scope. |
-| **Not assessed / Not run** | Có áp dụng nhưng chưa thực hiện phép đánh giá. | Ghi phạm vi bỏ trống và kế hoạch kiểm tra. |
-| **Accepted risk / Exception** | Chưa đáp ứng yêu cầu nhưng rủi ro được người có thẩm quyền xử lý theo cơ chế ngoại lệ. | Lưu approval, controls bù trừ, scope, expiry; không biến thành PASS. |
+| **Conform / PASS** | Sufficient, appropriate evidence satisfies the criterion within tested scope. | Preserve evidence, conclusion, and next review date. |
+| **Nonconform / FAIL** | Valid evidence shows the subject failed an applicable requirement. | Log finding, impact, owner, action, and retest. |
+| **Inconclusive / Insufficient evidence** | Insufficient evidence or unverified source/population to decide. | Collect additional data, record gap, never mark PASS. |
+| **Not applicable** | Sound basis shows the criterion does not apply to subject/period. | Document rationale, approver, and scope evidence. |
+| **Not assessed / Not run** | Applicable, but assessment procedure has not yet run. | Document omitted scope and testing plan. |
+| **Accepted risk / Exception** | Requirement unmet, but risk is managed by authorized exception mechanism. | Record approval, compensating controls, scope, expiry; do not turn into PASS. |
 
-Nếu pháp lý hoặc chương trình kiểm toán dùng hệ thuật ngữ riêng, cần mapping rõ vào các trạng thái tương ứng. **Chấp nhận rủi ro** là quyết định quản trị, không làm thay đổi thực tế một control đã/đang không đáp ứng criterion.
+If regulations or audit schemes mandate specific terminology, map clearly into equivalent statuses. **Risk acceptance** is a governance decision and does not alter the factual reality that a control failed or is failing to meet a criterion.
 
-### 8.2. Quy tắc xử lý một trường hợp ngoại lệ
+### 8.2. Rules for Evaluating an Exception
 
-Ví dụ policy yêu cầu MFA cho quản trị viên, còn tài khoản emergency access dùng cơ chế bảo vệ và giám sát đặc thù.
+Suppose policy requires MFA for administrators, while emergency access accounts use specialized protection and monitoring.
 
-Auditor cần xác định:
+The auditor must determine:
 
-1. Policy có cho phép cơ chế ngoại lệ đó không?
-2. Tài khoản nào thuộc phạm vi, mục đích và quyền hiệu lực?
-3. Ai phê duyệt, ngày hiệu lực/hết hạn và điều kiện giám sát?
-4. Control bù trừ đã hoạt động và được test chưa?
-5. Ngoại lệ có được rà soát và thu hồi khi hết nhu cầu không?
+1. Does the policy permit that exception mechanism?
+2. Which accounts are covered, for what purpose, and with what effective permissions?
+3. Who approved it, what are effective/expiration dates, and what monitoring applies?
+4. Are compensating controls operating and tested?
+5. Are exceptions reviewed and revoked when no longer needed?
 
-Nếu policy **không** cho ngoại lệ, một giấy chấp nhận rủi ro nội bộ có thể là quyết định tạm thời, nhưng auditor vẫn cần báo cáo sự không phù hợp theo yêu cầu áp dụng. Nếu policy định nghĩa một con đường tuân thủ thay thế hợp lệ, cần đánh giá theo đúng điều kiện của con đường đó.
+If the policy does **not** permit exceptions, an internal risk acceptance may be a temporary management decision, yet the auditor must still report nonconformity against applicable requirements. If the policy defines a valid alternative compliance path, evaluate strictly against the conditions of that path.
 
-### 8.3. Severity không thay thế verdict
+### 8.3. Severity Does Not Replace Verdict
 
-Một nonconformity có thể có **mức ảnh hưởng thấp hoặc cao**; ngược lại một dữ liệu thiếu có thể tạo **assurance gap nghiêm trọng** khi phạm vi là hệ thống Critical. Vì vậy nên tách:
+A nonconformity may carry **low or high impact**; conversely, missing data can create a **critical assurance gap** when the scope covers Critical systems. Separate:
 
 - **Criterion verdict:** Pass/Fail/Inconclusive/Not applicable.
-- **Risk severity:** tác động, xác suất/khả năng lạm dụng, phạm vi phơi nhiễm, tính khẩn cấp.
-- **Evidence confidence:** mức độ tin cậy và đủ dữ liệu cho kết luận.
+- **Risk severity:** impact, likelihood/exploitability, exposure scope, urgency.
+- **Evidence confidence:** reliability and sufficiency of data supporting the conclusion.
 
-Không tự động gán tất cả FAIL là Critical hay tất cả Inconclusive là Low.
+Never automatically mark all FAILs as Critical or all Inconclusives as Low.
 
-## 9. Ví dụ đầy đủ: kiểm toán quyền IAM và logging ở cloud production
+## 9. Complete Example: Auditing IAM Privileges and Logging in Cloud Production
 
-### 9.1. Bối cảnh
+### 9.1. Context
 
-Tổ chức có ba production cloud accounts và các workload Kubernetes. Risk assessment xác định hai kịch bản ưu tiên:
+An organization operates three production cloud accounts and Kubernetes workloads. Risk assessment identifies two priority scenarios:
 
-- **R1:** một danh tính có quyền cấp đặc quyền admin trái chính sách.
-- **R2:** thay đổi cấu hình tắt audit logging khiến hoạt động không được phát hiện.
+- **R1:** an identity holds unauthorized admin privilege grants contrary to policy.
+- **R2:** a configuration change disables audit logging, leaving activity undetected.
 
-Tổ chức có các policy được phê duyệt:
+The organization has approved policies:
 
-- **SEC-IAM-04 v3.2:** các thay đổi cấp quyền quản trị production phải có phê duyệt hợp lệ và audit trail.
-- **SEC-LOG-07 v1.4:** audit nguồn trọng yếu phải được bật và việc vô hiệu hóa phải được cảnh báo theo thời gian mục tiêu được phê duyệt.
+- **SEC-IAM-04 v3.2:** production administrative privilege grant changes must have valid approval and an audit trail.
+- **SEC-LOG-07 v1.4:** critical audit sources must be enabled, and disabling them must alert within approved target times.
 
-Mục đích kiểm toán là **đánh giá tiêu chí trong kỳ tháng 11**, không xác nhận mọi rủi ro IAM/cloud đã được loại bỏ.
+The audit purpose is **evaluating criteria during November**, not certifying that all IAM/cloud risks are eliminated.
 
-### 9.2. Ma trận tiêu chí
+### 9.2. Criteria Matrix
 
-| Criterion ID | Điều kiện đạt | Population/scope | Phương pháp | Evidence |
+| Criterion ID | Passing Condition | Population/Scope | Method | Evidence |
 |---|---|---|---|---|
-| AC-IAM-01 | Thay đổi quyền admin có approval đúng actor, resource và thời điểm trước khi có hiệu lực. | Mọi IAM/RBAC privilege grant trong 3 accounts và clusters production trong kỳ. | Examine IAM audit + approved change; test join quyền hiệu lực. | EV-01 export audit, EV-02 approval records. |
-| AC-IAM-02 | Human admin interactive sign-in chịu chính sách MFA được phê duyệt, trừ đường compliance thay thế hợp lệ nếu có. | Effective privileged human accounts trong scope. | Examine IdP policy + test access theo quyền được cấp. | EV-03 IAM inventory, EV-04 IdP config, EV-05 test result. |
-| AC-LOG-01 | Tất cả nguồn audit được xác định Critical đã bật và đang gửi event đầy đủ theo baseline trong kỳ. | Cloud audit, IdP audit, Kubernetes API audit của scope. | Examine inventory/config; source heartbeat, completeness checks. | EV-06 source coverage, EV-07 pipeline health. |
-| AC-LOG-02 | Một hành động làm yếu audit được phát hiện và chuyển alert trong mốc được phê duyệt. | Hành vi kiểm thử được phép trên audit policy/collector. | Test positive/negative và đo event → alert → delivered. | EV-08 raw event, EV-09 rule version, EV-10 alert/case timeline. |
-| AC-GOV-01 | Exception liên quan IAM/logging có owner, approval, hạn và rà soát. | Mọi exception còn hiệu lực trong kỳ. | Examine exception register, review approvals và expiry. | EV-11 exceptions, EV-12 reviews. |
+| AC-IAM-01 | Admin privilege changes have approval matching actor, resource, and timing prior to effective time. | All IAM/RBAC privilege grants across 3 prod accounts and clusters in period. | Examine IAM audit + approved changes; test joining effective permissions. | EV-01 audit export, EV-02 approval records. |
+| AC-IAM-02 | Human admin interactive sign-ins are governed by approved MFA policy, unless a valid alternative compliance path exists. | Effective privileged human accounts in scope. | Examine IdP policy + test access per granted permissions. | EV-03 IAM inventory, EV-04 IdP config, EV-05 test result. |
+| AC-LOG-01 | All designated Critical audit sources are enabled and delivering complete events per baseline in period. | In-scope cloud audit, IdP audit, Kubernetes API audit. | Examine inventory/config; source heartbeat, completeness checks. | EV-06 source coverage, EV-07 pipeline health. |
+| AC-LOG-02 | An action weakening auditing is detected and alerts routed within approved targets. | Authorized test actions on audit policy/collector. | Positive/negative testing and measure event → alert → delivered. | EV-08 raw event, EV-09 rule version, EV-10 alert/case timeline. |
+| AC-GOV-01 | IAM/logging exceptions have owner, approval, expiry, and reviews. | All active exceptions in period. | Examine exception register, review approvals and expiry. | EV-11 exceptions, EV-12 reviews. |
 
-Chú ý **AC-IAM-01 và AC-LOG-01 đòi đánh giá population và health khác nhau**. Một bản xuất IAM đầy đủ không bảo đảm Kubernetes API audit đã được bật, và một test SIEM thành công không bảo đảm người trực xử lý alert đúng yêu cầu.
+Note that **AC-IAM-01 and AC-LOG-01 require evaluating different populations and health metrics**. A complete IAM export does not guarantee Kubernetes API auditing is enabled, and a successful SIEM test does not prove on-call staff handle alerts properly.
 
-### 9.3. Thủ tục kiểm tra AC-IAM-01
+### 9.3. Test Procedure for AC-IAM-01
 
-**Bước A — Scope:** xác định ba account, clusters, namespaces, service principals và đối tượng có quyền cấp admin. Chốt epoch/kỳ đánh giá theo UTC.
+**Step A — Scope:** identify the three accounts, clusters, namespaces, service principals, and subjects authorized to grant admin roles. Lock epoch/assessment period in UTC.
 
-**Bước B — Population:** xuất IAM change audit có thành công, bao gồm create/update/bind/unbind, các role có quyền tương đương admin và thay đổi quyền gián tiếp qua group nếu nằm trong yêu cầu.
+**Step B — Population:** export IAM change audits, including create/update/bind/unbind, admin-equivalent roles, and indirect group privilege changes if within requirements.
 
-**Bước C — Completeness:** kiểm tra account/region coverage, pagination, filter, ingestion lag, duplicate và missing actor/target; đối chiếu với inventory và configuration history.
+**Step C — Completeness:** verify account/region coverage, pagination, filters, ingestion lag, duplicates, and missing actors/targets; reconcile against inventory and configuration history.
 
-**Bước D — Matching:** nối event với approval record theo actor, target, action, scope và thời gian; không chỉ kiểm tra ticket tồn tại.
+**Step D — Matching:** join events to approval records by actor, target, action, scope, and timestamp; do not merely check that a ticket exists.
 
-**Bước E — Test:** thực hiện một change có kiểm soát trong sandbox để xác minh log mang đủ field phục vụ criterion; dùng lại truy vấn cho tập production đã được cấp phép.
+**Step E — Test:** perform a controlled change in sandbox to verify logs carry sufficient fields for the criterion; reuse the query against the authorized production dataset.
 
-**Bước F — Verdict:** đối với event thiếu approval, xác nhận yêu cầu có áp dụng và không có exception hợp lệ; lập finding. Với event thiếu raw audit, đánh dấu inconclusive hoặc data gap theo nguồn, không coi là pass.
+**Step F — Verdict:** for events lacking approval, verify applicability and absence of valid exceptions; log a finding. For events lacking raw audit fields, mark inconclusive or source data gap—do not mark pass.
 
-### 9.4. Kết quả tình huống
+### 9.4. Scenario Results
 
-Giả sử export đã kiểm tra cho thấy:
+Suppose the inspected export reveals:
 
-- 134 sự kiện thay đổi quyền được xác định là thuộc population.
-- Sau khi đối chiếu có 130 sự kiện có approval hợp lệ.
-- 2 sự kiện thiếu approval theo policy.
-- 2 sự kiện có record audit nhưng không đủ actor ID để xác minh approval.
-- AC-LOG-02 test tạo event lúc 10:00:00, alert lúc 10:01:15 và delivered lúc 10:01:30; mục tiêu minh họa là delivered trong 2 phút.
+- 134 permission-change events identified in the population.
+- Reconciliation matches 130 events with valid approvals.
+- 2 events lack policy-required approvals.
+- 2 events have audit records yet lack sufficient actor IDs to verify approval.
+- The AC-LOG-02 test generates an event at 10:00:00, alert at 10:01:15, and delivery at 10:01:30; illustrative target is delivery within 2 minutes.
 
-**Kết luận đúng:**
+**Accurate Conclusions:**
 
-- **AC-IAM-01: FAIL** cho các trường hợp xác minh thiếu approval; đồng thời mở data-quality finding cho hai event không đủ actor, không lặng lẽ coi là đạt.
-- **AC-LOG-02:** test đã đáp ứng thời gian *cho tình huống kiểm thử được mô tả*, với điều kiện log/alert có nguồn gốc rõ và đường truyền là đường cần kiểm tra. Kết quả này không tự chứng minh mọi kỹ thuật tắt logging đều bị phát hiện.
-- Nếu chưa kiểm tra completeness của toàn bộ nguồn, không nên tuyên bố "134 là toàn bộ sự kiện trong kỳ" như một sự thật đã được xác minh.
+- **AC-IAM-01: FAIL** for verified unapproved changes; simultaneously open a data-quality finding for the two events lacking actor attribution rather than quietly passing them.
+- **AC-LOG-02:** the test met the timing target *for the described test scenario*, provided log/alert provenance is clear and the tested path is the target path. This does not prove every logging-bypass technique is detected.
+- Without verifying completeness across all sources, do not claim "134 represents 100% of events in the period" as a verified fact.
 
-### 9.5. Mẫu bảng kết quả theo từng criterion
+### 9.5. Sample Result Sheet per Criterion
 
 ~~~text
 ASSESSMENT_ID: AUD-2026-11-CLOUD
@@ -464,139 +464,139 @@ REMEDIATION: enforce approval gate, repair actor attribution,
 RETEST: pending
 ~~~
 
-Mẫu chỉ minh họa định dạng trình bày. Trong thực tế cần tách **nonconformity do thiếu approval** với **evidence/data gap do thiếu actor** khi quy trình ghi findings riêng.
+This template illustrates presentation format only. In practice, separate **nonconformity due to missing approval** from **evidence/data gap due to missing actor** when processes track distinct finding types.
 
-## 10. Viết audit finding từ tiêu chí và bằng chứng
+## 10. Writing Audit Findings from Criteria and Evidence
 
-Một finding hữu ích thường trình bày:
+A useful finding typically presents:
 
-1. **Criterion:** yêu cầu chính xác, nguồn, phiên bản và phạm vi.
-2. **Condition:** thực trạng quan sát được, bao nhiêu trường hợp, ở đâu, khi nào.
-3. **Evidence:** raw/source ID, test result, dữ liệu đối chiếu và giới hạn.
-4. **Cause:** nguyên nhân đã được xác minh hoặc giả thuyết đang điều tra; không đoán.
-5. **Effect/risk:** tác động hoặc rủi ro hợp lý, không thổi phồng thành sự cố đã xảy ra nếu chưa có bằng chứng.
-6. **Recommendation/action:** control sửa cần thiết, owner, deadline, cách xác minh.
-7. **Management response:** phản hồi, plan hoặc risk acceptance theo thẩm quyền.
-8. **Retest result:** kết luận sau khắc phục bằng phép kiểm chứng, không chỉ xác nhận có ticket đóng.
+1. **Criterion:** exact requirement, source, version, and scope.
+2. **Condition:** observed state, count of instances, where, when.
+3. **Evidence:** raw/source IDs, test results, reconciliation data, and limitations.
+4. **Cause:** verified root cause or hypothesis under investigation; do not guess.
+5. **Effect/risk:** reasonable impact or risk, without exaggerating into an actual incident absent evidence.
+6. **Recommendation/action:** needed remediation controls, owner, deadline, verification method.
+7. **Management response:** response, plan, or authorized risk acceptance.
+8. **Retest result:** post-remediation verification conclusion via testing, not merely a closed ticket.
 
-### 10.1. Ví dụ finding
+### 10.1. Finding Example
 
-**Criterion:** SEC-IAM-04 v3.2 yêu cầu phê duyệt trước khi cấp đặc quyền trong production.
+**Criterion:** SEC-IAM-04 v3.2 requires approval before granting production privileges.
 
-**Condition:** trong tập event đã kiểm tra, hai lần tăng quyền admin thành công không có approval hợp lệ tương ứng theo actor, target và timestamp.
+**Condition:** among inspected events, two successful admin privilege escalations lacked matching valid approvals by actor, target, and timestamp.
 
-**Evidence:** IAM audit event EV-0012, EV-0013; danh sách approval EV-0021 và truy vấn đối chiếu có version.
+**Evidence:** IAM audit events EV-0012, EV-0013; approval list EV-0021 and versioned reconciliation query.
 
-**Risk:** quyền được tăng mà không qua xét duyệt có thể làm tăng khả năng lạm dụng và khó quy trách nhiệm. Bằng chứng hiện có **chưa chứng minh** các tài khoản đó đã bị chiếm quyền hoặc thực hiện tấn công.
+**Risk:** unreviewed privilege escalations increase likelihood of misuse and weaken accountability. Current evidence **does not establish** that those accounts were compromised or used maliciously.
 
-**Root cause:** chưa xác định; cần điều tra các đường cấp quyền qua API/automation ngoài workflow.
+**Root cause:** undetermined; requires investigating API/automation provisioning paths outside workflow.
 
-**Action:** giới hạn đường thay đổi quyền, bổ sung approval gate và detection, đánh giá quyền hiện tại, rà soát hoạt động trong kỳ; có owner, hạn và regression tests.
+**Action:** restrict permission-change paths, add approval gates and detection, review current privileges, inspect in-period activity; assign owner, deadline, and regression tests.
 
-**Closure:** chỉ đóng khi việc sửa đã được triển khai và kiểm tra với test case có thay đổi không được phép, cùng review những quyền còn hiệu lực. Trường hợp không thể sửa theo hạn phải có exception/risk decision rõ; không chuyển status của finding sang "resolved" chỉ vì đã phê duyệt plan.
+**Closure:** close only after fixes are deployed and verified with unauthorized-change test cases, alongside a review of active privileges. If unfixable by deadline, execute an explicit exception/risk decision; do not flip finding status to "resolved" merely because a plan was approved.
 
-### 10.2. Tránh nhầm finding với recommendation
+### 10.2. Avoid Confusing Findings with Recommendations
 
-| Trường hợp | Cách trình bày phù hợp |
+| Case | Appropriate Presentation |
 |---|---|
-| Có yêu cầu rõ và thực tế không đáp ứng. | Nonconformity/finding theo chính sách kiểm toán. |
-| Evidence thiếu, không thể xác minh control. | Evidence gap hoặc inconclusive với action bổ sung. |
-| Control đạt yêu cầu nhưng có thể tăng mức bảo vệ. | Improvement opportunity/recommendation, không giả danh vi phạm. |
-| Risk ngoài scope/criterion hiện có. | Risk observation và đề xuất risk assessment, không tùy ý gán nonconformity. |
-| Ngoại lệ được chấp thuận hợp lệ nhưng tạo residual risk. | Ghi risk/exception, kiểm tra điều kiện và ngày hết hạn. |
+| Clear requirement exists and reality fails to meet it. | Nonconformity/finding per audit policy. |
+| Evidence missing; control cannot be verified. | Evidence gap or inconclusive with follow-up action. |
+| Control meets requirement, yet protection could improve. | Improvement opportunity/recommendation; do not mislabel as violation. |
+| Risk falls outside current scope/criteria. | Risk observation proposing risk assessment; do not arbitrarily assign nonconformity. |
+| Validly approved exception creates residual risk. | Record risk/exception, verify conditions and expiration date. |
 
-## 11. Ranh giới kiểm toán, tính độc lập và đạo đức
+## 11. Audit Boundaries, Independence, and Ethics
 
-### 11.1. Tính độc lập không đồng nghĩa xa rời hệ thống
+### 11.1. Independence Does Not Mean Detachment from Systems
 
-Người đánh giá nên có vị thế đủ độc lập để kiểm tra bằng chứng và báo cáo finding khách quan. Chủ sở hữu control có thể cung cấp tài liệu và giải thích nhưng không nên tự đơn phương xóa kết quả fail do mình gây ra.
+Assessors need sufficient independence to inspect evidence and report findings objectively. Control owners may supply documents and explanations, but must not unilaterally delete fail results they caused.
 
-Với tổ chức nhỏ khó phân vai, cần các biện pháp bù trừ như reviewer khác phê duyệt kết luận, giữ raw evidence chống sửa, hoặc đánh giá định kỳ bởi bên độc lập theo rủi ro.
+In small organizations where role separation is hard, apply compensating measures such as another reviewer approving conclusions, tamper-resistant raw evidence storage, or periodic independent reviews based on risk.
 
-### 11.2. Kiểm tra có quyền và giới hạn tác động
+### 11.2. Authorized Testing and Impact Limits
 
-Audit test kỹ thuật cần:
+Technical audit tests require:
 
-- Phạm vi và quyền được xác nhận trước khi thực hiện.
-- Dữ liệu/test account và môi trường phù hợp.
-- Không tự ý xóa log, tắt MFA production, cấp cluster-admin hay làm gián đoạn dịch vụ để chứng minh điểm yếu.
-- Ghi lại thao tác tạo ra thay đổi, thời gian, người thực hiện và cleanup.
-- Có phương án xử lý khi test vô tình kích hoạt incident response.
+- Scope and permissions confirmed prior to execution.
+- Appropriate test data/accounts and environments.
+- No arbitrary log deletion, disabling production MFA, granting cluster-admin, or service disruption to prove weaknesses.
+- Recording change-inducing actions, timestamps, executors, and cleanup.
+- Contingency plans if testing inadvertently triggers incident response.
 
-Một bài test xâm nhập thực tế không nhất thiết là cách tốt nhất để chứng minh criterion nếu có thể dùng negative access test, sandbox, policy simulation hoặc replay event được kiểm soát.
+Live exploitation testing is not always the best way to prove a criterion if negative access tests, sandboxes, policy simulations, or controlled event replays suffice.
 
-### 11.3. Bảo vệ bằng chứng kiểm toán
+### 11.3. Protecting Audit Evidence
 
-Bằng chứng IAM, audit log, kiến trúc hoặc báo cáo vendor có thể chứa dữ liệu cá nhân, bí mật, thông tin bảo mật nhạy cảm. Cần áp dụng:
+IAM evidence, audit logs, architecture diagrams, or vendor reports may contain personal data, secrets, and sensitive security details. Apply:
 
-- RBAC, phân loại dữ liệu, lưu trữ mã hóa và audit truy cập.
-- Redaction trên bản dẫn xuất; giữ nguồn phù hợp theo thẩm quyền.
-- Retention theo mục đích, kỳ kiểm toán và nghĩa vụ áp dụng.
-- Link tới bằng chứng gốc bằng ID; không sao chép secrets vào báo cáo.
-- Integrity/hash/version khi cần, với chain-of-custody phù hợp mức rủi ro.
+- RBAC, data classification, encrypted storage, and access auditing.
+- Redaction on derived copies; retain raw sources per authority.
+- Retention aligned with purpose, audit cycles, and applicable obligations.
+- Referencing raw evidence by ID; never copy secrets into reports.
+- Integrity/hashing/versioning where needed, with chain-of-custody commensurate with risk.
 
-**Audit criteria phải điều chỉnh theo khả năng thu dữ liệu hợp pháp và an toàn**, nhưng không nên lược bỏ rủi ro trọng yếu chỉ vì dữ liệu khó tiếp cận. Nếu không kiểm tra được, ghi rõ limitation và tìm cách đánh giá thay thế.
+**Audit criteria must adapt to lawful and safe data collection**, without omitting material risks simply because data is hard to access. Where untestable, document the limitation and seek alternative evaluation methods.
 
-## 12. Audit criteria cho bên thứ ba và cloud shared responsibility
+## 12. Audit Criteria for Third Parties and Cloud Shared Responsibility
 
-Khi kiểm toán một SaaS hoặc cloud provider, cần tách:
+When auditing a SaaS or cloud provider, separate:
 
-- **Vendor criterion:** nhà cung cấp phải đáp ứng điều gì theo hợp đồng/phạm vi báo cáo?
-- **Customer criterion:** tổ chức phải cấu hình hoặc vận hành gì tại tenant/integration?
-- **Shared criterion:** hoạt động yêu cầu cả hai phối hợp như incident notification, access revocation hoặc data deletion.
+- **Vendor criterion:** what must the provider meet per contract/report scope?
+- **Customer criterion:** what must the organization configure or operate in its tenant/integration?
+- **Shared criterion:** activities requiring coordination such as incident notification, access revocation, or data deletion.
 
-Ví dụ:
+Examples:
 
-| Criterion | Bên chịu trách nhiệm | Cách đánh giá |
+| Criterion | Responsible Party | Evaluation Approach |
 |---|---|---|
-| Vendor bảo vệ dữ liệu trong data plane theo phạm vi thỏa thuận. | Vendor. | Scope báo cáo độc lập, hợp đồng, technical evidence phù hợp. |
-| Tenant production bật MFA và hạn chế quyền API token. | Customer. | Tenant config, IAM export, negative test. |
-| Sự cố ảnh hưởng dữ liệu được thông báo qua kênh và thời hạn được thỏa thuận. | Vendor và customer. | Contract, contact list, exercise hoặc incident sample. |
-| Offboarding thu hồi token và ngừng data flow. | Customer. | Revoke test, network/API logs, integration inventory. |
-| Vendor xóa dữ liệu theo thỏa thuận và nghĩa vụ áp dụng. | Vendor. | Deletion procedure, confirmation, scope/retention limits. |
+| Vendor protects data in the data plane per agreed scope. | Vendor. | Independent report scope, contract, appropriate technical evidence. |
+| Production tenant enforces MFA and restricts API token permissions. | Customer. | Tenant config, IAM export, negative tests. |
+| Data-impacting incidents are notified via agreed channels and timelines. | Vendor and customer. | Contract, contact lists, exercises, or incident samples. |
+| Offboarding revokes tokens and halts data flows. | Customer. | Revocation tests, network/API logs, integration inventory. |
+| Vendor deletes data per agreement and applicable obligations. | Vendor. | Deletion procedure, confirmations, scope/retention limits. |
 
-Đọc báo cáo SOC 2/ISO của vendor phải đối chiếu **pháp nhân, hệ thống, kỳ, loại kiểm tra, exceptions, phạm vi subservice và nghĩa vụ phía khách hàng**. Báo cáo bên thứ ba không tự chứng minh cấu hình IAM/API của tenant khách hàng đạt.
+Reading a vendor's SOC 2/ISO report requires checking **legal entity, systems, period, testing type, exceptions, subservice scope, and customer responsibilities**. A third-party report does not prove the customer tenant's IAM/API configurations conform.
 
-Nếu vendor không chia sẻ raw event vì bảo mật, có thể dùng assurance report, walkthrough có kiểm soát hoặc test phía khách hàng, nhưng ghi rõ phần không có bằng chứng trực tiếp và độ tin cậy còn lại.
+If a vendor cannot share raw events for security reasons, use assurance reports, controlled walkthroughs, or customer-side tests, documenting the lack of direct evidence and remaining confidence level.
 
-## 13. Audit criteria cho hệ thống cloud-native và vận hành liên tục
+## 13. Audit Criteria for Cloud-Native Systems and Continuous Operations
 
-### 13.1. Những criterion kỹ thuật tiêu biểu
+### 13.1. Representative Technical Criteria
 
-| Lĩnh vực | Ví dụ criterion có thể đo | Evidence thường dùng |
+| Domain | Measurable Criterion Example | Typical Evidence |
 |---|---|---|
-| **IAM** | Các lần tăng đặc quyền trong kỳ có approval hợp lệ; user admin chịu MFA policy. | IAM inventory/history, IdP policy, approval audit, access tests. |
-| **Kubernetes workload** | Workload thuộc scope không chạy privileged/hostPath ngoài exception đã phê duyệt. | Admission policy, PodSpecs hiện thực, runtime snapshot, exception register. |
-| **Network segregation** | Các đường truy cập nhạy cảm chỉ cho phép source/destination được định nghĩa. | Network policy, effective rules, authorized reachability tests, flow logs. |
-| **Encryption & keys** | Data store thuộc scope dùng encryption và key ownership phù hợp policy. | Storage/IAM/KMS config, key access tests, rotation/audit. |
-| **Security logging** | Nguồn critical gửi event và việc ngừng nguồn được cảnh báo. | Source inventory, pipeline health, canary, alert evidence. |
-| **Detection & response** | Một threat use case xác định tạo alert đúng kênh trong mục tiêu thời gian. | Rule version, positive/negative tests, event-alert-case timeline. |
-| **Change management** | Thay đổi production có review/approval và artifact traceability. | Git commit, CI/CD records, deployed digest, approvals. |
-| **Vulnerability remediation** | Findings trong scope được xử lý theo SLA/risk policy hoặc có ngoại lệ hợp lệ. | Scanner scope, tickets, patch status, retest/exception. |
-| **Backup/DR** | Dịch vụ Critical phục hồi đạt tiêu chí RTO/RPO đã phê duyệt trong kịch bản test. | Exercise, recovery point markers, timestamps, data validation. |
-| **Third-party** | Tích hợp quan trọng chỉ dùng permissions/data đã phê duyệt và có review còn hiệu lực. | OAuth/IAM snapshot, data-flow tests, vendor evidence review. |
+| **IAM** | Privilege escalations in period have valid approval; admin users governed by MFA policy. | IAM inventory/history, IdP policy, approval audits, access tests. |
+| **Kubernetes workloads** | In-scope workloads do not run privileged/hostPath outside approved exceptions. | Admission policies, actual PodSpecs, runtime snapshots, exception register. |
+| **Network segregation** | Sensitive access paths permit only defined sources/destinations. | Network policies, effective rules, authorized reachability tests, flow logs. |
+| **Encryption & keys** | In-scope datastores use policy-compliant encryption and key ownership. | Storage/IAM/KMS configs, key access tests, rotation/audits. |
+| **Security logging** | Critical sources emit events and stream interruptions trigger alerts. | Source inventory, pipeline health, canaries, alert evidence. |
+| **Detection & response** | Defined threat use cases generate alerts in target channels within time goals. | Rule versions, positive/negative tests, event-alert-case timelines. |
+| **Change management** | Production changes have review/approval and artifact traceability. | Git commits, CI/CD records, deployed digests, approvals. |
+| **Vulnerability remediation** | In-scope findings are remediated per SLA/risk policy or carry valid exceptions. | Scanner scope, tickets, patch status, retests/exceptions. |
+| **Backup/DR** | Critical services recover within approved RTO/RPO targets in test scenarios. | Exercises, recovery point markers, timestamps, data validation. |
+| **Third parties** | Critical integrations hold only approved permissions/data and active reviews. | OAuth/IAM snapshots, data-flow tests, vendor evidence reviews. |
 
-Đây là **ví dụ loại criterion**, không phải bộ chuẩn kiểm toán bắt buộc. Từng hàng phải được chuyển thành requirement cụ thể với threshold, scope, period và decision rule của tổ chức.
+These are **illustrative criterion types**, not mandatory audit standards. Each row must be translated into concrete requirements with organizational thresholds, scope, period, and decision rules.
 
-### 13.2. Liên hệ IaC, Policy as Code và Continuous Control Monitoring
+### 13.2. Relating IaC, Policy as Code, and Continuous Control Monitoring
 
-Một số criterion phù hợp kiểm tra tự động:
+Some criteria suit automated checks:
 
-- Không tạo storage bucket public trong phạm vi data classification nhất định.
-- Không cấp cloud IAM wildcard permission ngoài danh sách đã phê duyệt.
-- Kubernetes workload có securityContext/Pod Security phù hợp baseline.
-- Backup retention và logging source được cấu hình theo policy.
-- Artifact deployed có digest thuộc tập đã được phê duyệt.
+- No public storage buckets created within designated data classification scopes.
+- No cloud IAM wildcard permissions outside approved allowlists.
+- Kubernetes workloads conform to baseline `securityContext`/Pod Security.
+- Backup retention and logging sources are configured per policy.
+- Deployed artifacts match approved digests.
 
-**Policy as Code** có thể kiểm tra cấu hình trước deploy và quan sát trạng thái sau deploy. Tuy nhiên, cần phân biệt:
+**Policy as Code** can check configurations pre-deploy and observe post-deploy posture. However, distinguish:
 
-1. **Pre-deployment test:** xác minh manifest/IaC định triển khai không vi phạm criterion.
-2. **Runtime drift test:** xác minh trạng thái thực sau khi deploy.
-3. **Operating effectiveness:** xác minh controls thực sự ngăn chặn, ghi log hoặc xử lý hành vi theo thời gian.
+1. **Pre-deployment test:** verifies manifests/IaC about to deploy do not violate criteria.
+2. **Runtime drift test:** verifies actual post-deployment posture.
+3. **Operating effectiveness:** verifies controls actively block, log, or handle behavior over time.
 
-Một pipeline CI green không chứng minh runtime chưa bị sửa qua console/API sau deploy. Continuous monitoring cũng không thay thế hoàn toàn review con người khi criterion cần đánh giá ngữ cảnh, phê duyệt và hiệu quả.
+A green CI pipeline does not prove runtime was not modified via console/API post-deploy. Continuous monitoring likewise does not fully replace human judgment when criteria require evaluating context, approvals, and effectiveness.
 
-### 13.3. Ví dụ pseudo-policy và quy tắc quyết định
+### 13.3. Pseudo-Policy and Decision Rule Example
 
 ~~~text
 CRITERION: AC-K8S-SEC-005
@@ -624,9 +624,9 @@ EVIDENCE:
   effective PodSpec, approval record and reviewer
 ~~~
 
-**Cẩn trọng:** trường hợp policy cho phép ngoại lệ phải được giải thích đúng theo văn bản có hiệu lực. Không được bỏ qua các workload thiếu telemetry và coi là compliant.
+**Caution:** where policy permits exceptions, interpret strictly per active text. Never skip workloads lacking telemetry and count them as compliant.
 
-## 14. Từ audit criteria đến chương trình assurance liên tục
+## 14. From Audit Criteria to a Continuous Assurance Program
 
 ~~~mermaid
 flowchart TD
@@ -636,121 +636,121 @@ flowchart TD
     D --> E["Examine / Interview / Test"]
     E --> F["Evidence quality review"]
     F --> G{"Verdict"}
-    G -->|Conform| H["Lưu evidence, theo dõi và tái đánh giá"]
+    G -->|Conform| H["Retain evidence, monitor, and reassess"]
     G -->|Nonconform| I["Finding + remediation + retest"]
-    G -->|Inconclusive| J["Làm rõ data gap + kiểm tra lại"]
+    G -->|Inconclusive| J["Clarify data gap + re-check"]
     I --> E
     J --> E
     H --> A
 ~~~
 
-### 14.1. Khi nào phải cập nhật criteria?
+### 14.1. When Must Criteria Be Updated?
 
-- Thay đổi luật, hợp đồng, policy hoặc framework/version.
-- Thay đổi kiến trúc, cloud account, cluster, data classification hoặc trust boundary.
-- Có rủi ro mới, phát hiện security incident hoặc thay đổi mức tác động.
-- Phát hiện criterion không thể đo hoặc bằng chứng quá yếu.
-- Biên bản kiểm toán cho thấy reviewer diễn giải tiêu chí không nhất quán.
-- Thay đổi chủ sở hữu control, quy trình, nhà cung cấp hay cách thu telemetry.
-- Các ngoại lệ kéo dài, findings lặp lại hoặc nguy cơ drift.
+- Changes in laws, contracts, policies, or framework/versions.
+- Changes in architecture, cloud accounts, clusters, data classification, or trust boundaries.
+- New risks, security incidents, or shifted impact levels.
+- Discovering a criterion is unmeasurable or evidence is too weak.
+- Audit workpapers show inconsistent criterion interpretation across reviewers.
+- Changes in control owners, processes, vendors, or telemetry collection.
+- Prolonged exceptions, repeat findings, or drift risks.
 
-Đổi criterion sau khi thấy kết quả fail để hợp thức hóa trạng thái không nên được dùng làm cách đóng finding. Nếu yêu cầu thực sự cần điều chỉnh, ghi decision, thẩm quyền, ngày hiệu lực, rủi ro và **kết quả theo tiêu chí cũ**, rồi áp dụng tiêu chí mới đúng thời điểm.
+Changing criteria after seeing a FAIL result solely to legitimize current posture must not be used to close findings. If a requirement genuinely needs adjustment, record the decision, authority, effective date, risk, and **results under the prior criterion**, then apply the new criterion at the appropriate effective time.
 
-### 14.2. Quản lý phiên bản tiêu chí
+### 14.2. Criterion Version Management
 
-Đề xuất kiểm soát:
+Recommended controls:
 
-- Mỗi criterion có ID ổn định, semantic/version hoặc lịch sử sửa đổi.
-- Ghi source version, effective date, approved date, scope change.
-- Khi thay đổi threshold hoặc phương pháp đánh giá, ghi tác động lên so sánh giữa các kỳ.
-- Test procedure và evidence result tham chiếu **criterion version** đã dùng.
-- Không ghi đè lịch sử đánh giá cũ khi cập nhật policy.
-- Có reviewer signoff và lưu artifact ở nơi kiểm soát truy cập.
+- Give each criterion a stable ID, semantic/version number, or revision history.
+- Record source version, effective date, approval date, and scope changes.
+- When thresholds or assessment methods change, document impact on cross-period comparisons.
+- Test procedures and evidence results reference the **criterion version** used.
+- Do not overwrite historical evaluation records when policies update.
+- Maintain reviewer sign-off and store artifacts in access-controlled repositories.
 
-### 14.3. KPI hỗ trợ quản lý chương trình
+### 14.3. KPIs Supporting Program Management
 
-| Chỉ số | Cách đọc | Lưu ý |
+| Metric | How to Read | Note |
 |---|---|---|
-| **Criteria coverage** | Tỷ lệ risk/control objectives trong scope có criterion và owner rõ. | Tiêu chí tồn tại không đồng nghĩa test hiệu quả. |
-| **Assessment execution coverage** | Tỷ lệ criterion đến hạn được đánh giá đủ theo phương pháp đã định. | Không tính Not run như Pass. |
-| **Evidence sufficiency rate** | Tỷ lệ phép đánh giá có evidence thích hợp và đủ cho verdict. | Mẫu số, định nghĩa và độ tin cậy phải công bố. |
-| **Nonconformity trend** | Số finding theo loại, severity, kỳ, rủi ro và tỷ lệ tái diễn. | Số finding ít có thể phản ánh kiểm tra yếu. |
-| **Remediation retest rate** | Findings đã được xác minh lại / findings đã báo khắc phục. | Ticket đóng chưa đủ để tính retest thành công. |
-| **Exception aging** | Ngoại lệ quá hạn, sắp hết hạn và rủi ro tồn dư. | Cần owner, phạm vi và điều kiện rà soát. |
-| **Data-quality gap** | Tỷ lệ criterion chưa kết luận do thiếu nguồn/population. | Đặc biệt quan trọng ở môi trường cloud và log phân tán. |
-| **Assessment consistency** | Số bất đồng reviewer theo tiêu chí/quy tắc đánh giá. | Dùng cải tiến criterion mơ hồ. |
+| **Criteria coverage** | Share of in-scope risk/control objectives with clear criteria and owners. | Criterion existence does not guarantee effective testing. |
+| **Assessment execution coverage** | Share of due criteria fully assessed per defined method. | Do not count Not run as Pass. |
+| **Evidence sufficiency rate** | Share of assessments having appropriate and sufficient evidence for a verdict. | Denominator, definitions, and reliability must be disclosed. |
+| **Nonconformity trend** | Finding counts by type, severity, period, risk, and recurrence rate. | Low finding counts may reflect weak testing. |
+| **Remediation retest rate** | Re-verified findings / findings reported as remediated. | Ticket closure alone does not count as successful retest. |
+| **Exception aging** | Overdue exceptions, expiring exceptions, and residual risk. | Requires owner, scope, and review conditions. |
+| **Data-quality gap** | Share of criteria inconclusive due to missing sources/population. | Especially critical in cloud and distributed logging environments. |
+| **Assessment consistency** | Reviewer disagreements per criterion/decision rule. | Use to refine ambiguous criteria. |
 
-Chỉ số phải giúp **ưu tiên hành động**, không khuyến khích auditor giảm chất lượng để tăng tỷ lệ Pass.
+Metrics must drive **prioritized action**, not incentivize auditors to lower quality to boost Pass rates.
 
-## 15. Bài tập tình huống: tiêu chí thiếu chính xác
+## 15. Case Exercise: Imprecise Criteria
 
-**Bối cảnh:** chính sách của công ty viết "Mọi hệ thống quan trọng phải có khả năng khôi phục và giám sát bảo mật tốt". Auditor kiểm tra ba hệ thống và kết luận đều đạt vì có backup và dashboard. Sau một sự cố, đội vận hành không giải mã được backup của hệ thống A, SIEM không nhận log từ cluster B và alert của hệ thống C không có người trực tiếp nhận.
+**Context:** Company policy states "All critical systems must have strong recoverability and security monitoring." An auditor checks three systems and concludes all pass because backups and dashboards exist. Following an incident, operations cannot decrypt system A's backup, SIEM receives no logs from cluster B, and system C's alerts have no active on-call recipient.
 
-### 15.1. Phân tích vấn đề
+### 15.1. Problem Analysis
 
-1. **Nguồn yêu cầu mơ hồ:** không xác định hệ thống quan trọng là những hệ thống nào; không định nghĩa recoverability và giám sát tốt.
-2. **Thiếu tiêu chí đo:** RTO/RPO, thời điểm restore test, logging source coverage, detection, routing và SLA chưa được làm rõ.
-3. **Bằng chứng không đủ:** backup job và dashboard chỉ thể hiện một phần cấu hình, không chứng minh khôi phục hoặc phản ứng thật.
-4. **Population thiếu:** chưa đối chiếu danh sách mọi hệ thống Critical và các nguồn telemetry bắt buộc.
-5. **Audit conclusion vượt phạm vi:** trạng thái "đạt" được đưa ra dù chưa thử khả năng giải mã, khôi phục và nhận alert.
-6. **Finding cần xử lý cả hai cấp:** lỗ hổng vận hành thực tế và lỗ hổng thiết kế audit criteria/assessment procedure.
+1. **Ambiguous requirement source:** fails to define which systems are critical; lacks definitions for recoverability and good monitoring.
+2. **Missing measurable criteria:** RTO/RPO, restore test cadence, logging source coverage, detection, routing, and SLAs are undefined.
+3. **Insufficient evidence:** backup jobs and dashboards only show partial configs, failing to prove actual recovery or response.
+4. **Incomplete population:** failed to reconcile all Critical systems and mandatory telemetry sources.
+5. **Overreaching audit conclusion:** "pass" issued without testing decryption, restoration, and alert delivery.
+6. **Findings needed at two levels:** actual operational gaps and design gaps in audit criteria/assessment procedures.
 
-### 15.2. Viết lại ba tiêu chí
+### 15.2. Rewriting Three Criteria
 
-**AC-DR-01:** "Đối với mọi hệ thống Critical theo BIA và scope đánh giá, phải có restoration exercise trong chu kỳ chính sách; thành công được xác định bằng khôi phục chức năng nghiệp vụ, kiểm tra dữ liệu, quyền giải mã và mốc RTO/RPO được chấp thuận. Kết quả chưa thử không được tính là đạt."
+**AC-DR-01:** "For all Critical systems per BIA and assessment scope, a restoration exercise must occur within the policy cycle; success is defined by restoring business functionality, verifying data integrity, decryption access, and approved RTO/RPO targets. Untested items cannot be marked passing."
 
-**AC-LOG-01:** "Đối với mọi nguồn audit Critical theo logging inventory, hệ thống phải phát và truyền event về pipeline theo baseline; có kiểm tra telemetry health/coverage và ghi nhận vùng dữ liệu thiếu."
+**AC-LOG-01:** "For all Critical audit sources per logging inventory, systems must generate and transmit events to the pipeline per baseline; telemetry health/coverage checks are executed and data gaps recorded."
 
-**AC-DET-01:** "Đối với những use case phát hiện thuộc phạm vi ưu tiên, thử nghiệm có kiểm soát phải tạo alert đủ context và đến đúng người/kênh trong mốc thời gian được chấp thuận; positive, negative và routing test được lưu kết quả."
+**AC-DET-01:** "For priority detection use cases, controlled tests must generate alerts with adequate context reaching the designated person/channel within approved time targets; positive, negative, and routing test results are retained."
 
-Các chu kỳ và ngưỡng phải lấy từ chính sách có hiệu lực, BIA và risk appetite. Nếu tổ chức chưa có, báo một **control design gap** và yêu cầu owner phê duyệt thay vì giả định một tiêu chuẩn mới rồi cho FAIL tất cả.
+Cycles and thresholds must draw from active policy, BIA, and risk appetite. If the organization lacks them, report a **control design gap** and require owner approval rather than inventing standards and failing everything.
 
-### 15.3. Ma trận kiểm tra sau sửa
+### 15.3. Post-Fix Verification Matrix
 
-| Test ID | Điều kiện kiểm thử | Expected | Evidence |
+| Test ID | Test Condition | Expected | Evidence |
 |---|---|---|---|
-| DR-T01 | Khôi phục bản backup A trong môi trường được phép, sử dụng key và quyền của đường recovery. | Giải mã, khôi phục và kiểm tra chức năng/data integrity theo contract; ghi achieved RTO/RPO. | Restore job, key-access test, app validation, timeline. |
-| LOG-T01 | So inventory với nguồn cloud/K8s và kiểm tra heartbeat. | Mọi nguồn bắt buộc trong scope có telemetry hợp lệ hoặc gap được ghi. | Asset inventory, source health và audit records. |
-| DET-T01 | Tạo sự kiện phát hiện có kiểm soát trong phạm vi đã duyệt. | Alert có actor/target, delivered đúng kênh, thời gian trong SLA. | Raw event, detection rule version, alert/case timeline. |
-| DET-T02 | Hành vi hợp lệ gần giống rule nhưng không vi phạm. | Không báo sai theo negative test contract. | Fixture/authorized test, test result. |
-| GOV-T01 | Kiểm tra một số exception theo thẩm quyền và kỳ. | Phạm vi, approval, hạn, compensating control và review đều đầy đủ. | Exception register, approvals, test evidence. |
+| DR-T01 | Restore backup A in an authorized environment using recovery-path keys and permissions. | Decrypt, restore, and verify functional/data integrity per contract; record achieved RTO/RPO. | Restore job, key-access test, app validation, timeline. |
+| LOG-T01 | Reconcile inventory with cloud/K8s sources and inspect heartbeats. | All required in-scope sources show valid telemetry or documented gaps. | Asset inventory, source health, and audit records. |
+| DET-T01 | Generate controlled detection event within approved scope. | Alert includes actor/target, delivered to right channel within SLA. | Raw event, detection rule version, alert/case timeline. |
+| DET-T02 | Benign activity resembling the rule without violating policy. | No false alert per negative test contract. | Fixture/authorized test, test result. |
+| GOV-T01 | Inspect sample exceptions by authority and period. | Scope, approval, expiry, compensating controls, and reviews are complete. | Exception register, approvals, test evidence. |
 
-Khi kiểm tra lần đầu có thể có kết quả **FAIL hoặc INCONCLUSIVE**, đây là kết quả có giá trị vì chỉ ra nơi cần sửa và bằng chứng còn thiếu.
+Initial checks may yield **FAIL or INCONCLUSIVE**—a valuable result showing where fixes and missing evidence lie.
 
-## 16. Checklist trước khi chốt một audit criterion
+## 16. Checklist Before Finalizing an Audit Criterion
 
-- [ ] Criterion có ID, source, version, ngày hiệu lực và owner.
-- [ ] Audit objective và risk/control objective được diễn giải rõ.
-- [ ] Phạm vi gồm hệ thống, dữ liệu, account, tenant, môi trường và kỳ đánh giá.
-- [ ] Population có mẫu số hoặc tiêu chí xây dựng danh sách đối tượng.
-- [ ] Điều kiện đạt mô tả trạng thái/hành vi có thể quan sát, không dùng từ mơ hồ.
-- [ ] Threshold, deadline, frequency và phương pháp đo được chốt khi cần.
-- [ ] Có quy tắc cụ thể cho ngoại lệ, biến thể hợp lệ và trường hợp không áp dụng.
-- [ ] Đã phân biệt đánh giá design, implementation và operating effectiveness.
-- [ ] Phương pháp examine/interview/test được chọn theo rủi ro và tính khả thi.
-- [ ] Có danh mục evidence cần thu, nguồn, timestamp, phiên bản và cách bảo vệ.
-- [ ] Kiểm tra completeness của nguồn trước khi tin vào kết quả từ dữ liệu.
-- [ ] Sampling có phương pháp và giới hạn kết luận rõ.
-- [ ] Kết quả Pass/Fail/Inconclusive/Not assessed/Not applicable được định nghĩa.
-- [ ] Risk acceptance được ghi riêng, không biến sự không phù hợp thành Pass.
-- [ ] Finding liên kết criterion, condition, evidence và impact mà không suy diễn quá mức.
-- [ ] Remediation có owner, deadline, test chấp nhận và retest.
-- [ ] Bằng chứng được lưu đúng quyền, bảo toàn provenance, bảo vệ PII/secret.
-- [ ] Có reviewer đủ độc lập và khả năng tái hiện/đối chiếu kết luận.
-- [ ] Những thay đổi policy, kiến trúc, threat hoặc nguồn log kích hoạt review criterion.
-- [ ] Kết luận báo cáo chỉ áp dụng cho **đúng phạm vi, kỳ, phương pháp và dữ liệu đã kiểm chứng**.
+- [ ] Criterion has ID, source, version, effective date, and owner.
+- [ ] Audit objective and risk/control objective are clearly articulated.
+- [ ] Scope includes systems, data, accounts, tenants, environments, and assessment period.
+- [ ] Population has a denominator or criteria for building the subject list.
+- [ ] Passing conditions describe observable states/behaviors without vague wording.
+- [ ] Thresholds, deadlines, frequencies, and measurement methods are locked where needed.
+- [ ] Explicit rules handle exceptions, valid variants, and not-applicable cases.
+- [ ] Evaluation distinguishes design, implementation, and operating effectiveness.
+- [ ] Examine/interview/test methods are chosen based on risk and feasibility.
+- [ ] Required evidence list specifies sources, timestamps, versions, and protection.
+- [ ] Source completeness is verified before trusting data-derived conclusions.
+- [ ] Sampling defines methodology and explicit conclusion limits.
+- [ ] Pass/Fail/Inconclusive/Not assessed/Not applicable verdicts are defined.
+- [ ] Risk acceptance is recorded separately without converting nonconformity into Pass.
+- [ ] Findings connect criteria, condition, evidence, and impact without over-extrapolation.
+- [ ] Remediation has owner, deadline, acceptance test, and retest.
+- [ ] Evidence is stored with proper access control, provenance preserved, PII/secrets protected.
+- [ ] Sufficiently independent reviewer exists and conclusions are reproducible/verifiable.
+- [ ] Changes in policy, architecture, threats, or log sources trigger criterion review.
+- [ ] Report conclusions apply strictly to the **verified scope, period, method, and data**.
 
-## 17. Câu hỏi tự đánh giá
+## 17. Self-Assessment Questions
 
-1. Audit objective, audit criteria và audit evidence khác nhau ở điểm nào? Hãy đặt một ví dụ cho quyền truy cập cloud.
-2. Vì sao "SIEM đã được bật" không đủ làm criterion cho năng lực phát hiện hành vi tắt audit logging?
-3. Một policy version mới có hiệu lực từ tháng 11 có thể dùng trực tiếp để kết luận mọi sự kiện tháng 9 không phù hợp không? Cần xem gì?
-4. Khi auditor tìm thấy một thay đổi quyền thiếu approval trong mẫu risk-based, có được suy tỷ lệ lỗi của toàn bộ population không?
-5. Làm thế nào phân biệt control được thiết kế phù hợp, đã được triển khai và vận hành hiệu lực?
-6. Khi raw IAM log thiếu actor ID, vì sao không nên mặc định event đạt hoặc không có rủi ro?
-7. Risk acceptance có làm cho một nonconformity tự động trở thành Pass không?
-8. Một báo cáo SOC 2 của SaaS có tự chứng minh tenant khách hàng đã bật MFA và phân quyền đúng không?
-9. Nếu hai reviewer dùng cùng evidence nhưng ra kết luận khác nhau, cần xem lại những yếu tố nào của criterion và test procedure?
-10. Hãy viết một criterion có ID, source/version, population, period, condition, evidence, method và verdict cho mục tiêu backup recovery hoặc detection engineering mà bạn lựa chọn.
+1. How do audit objective, audit criteria, and audit evidence differ? Give an example for cloud access permissions.
+2. Why is "SIEM is enabled" insufficient as a criterion for detecting actions that disable audit logging?
+3. Can a policy version effective from November directly rule all September events non-compliant? What must be checked?
+4. When an auditor finds an unapproved permission change in a risk-based sample, can the error rate be extrapolated to the full population?
+5. How do you distinguish a control that is properly designed, implemented, and operating effectively?
+6. When raw IAM logs lack actor IDs, why should the event not be assumed compliant or risk-free?
+7. Does risk acceptance automatically turn a nonconformity into Pass?
+8. Does a SaaS provider's SOC 2 report prove the customer tenant has MFA enabled and permissions properly configured?
+9. If two reviewers reach different conclusions using the same evidence, which elements of the criterion and test procedure should be revisited?
+10. Draft a criterion with ID, source/version, population, period, condition, evidence, method, and verdict for a backup recovery or detection engineering objective of your choice.
 
-**Điểm cốt lõi:** **Audit criteria là thước đo đã được xác lập và có thể kiểm chứng**, không phải tên một công cụ hay cảm nhận của người đánh giá. Trong security assurance, một tiêu chí có giá trị khi liên kết được **rủi ro và yêu cầu với control thực tế, phép thử thích hợp, bằng chứng đủ độ tin cậy, quy tắc kết luận minh bạch và vòng khắc phục**. Chỉ khi đó audit mới hỗ trợ cải thiện bảo mật liên tục thay vì tạo một danh sách checkbox đã được đánh dấu.
+**Core takeaway:** **Audit criteria are established, verifiable benchmarks**, not tool names or assessor impressions. In security assurance, a criterion delivers value when it connects **risks and requirements to real controls, appropriate tests, trustworthy evidence, transparent decision rules, and remediation loops**. Only then do audits support continuous security improvement rather than producing a checked-off box list.

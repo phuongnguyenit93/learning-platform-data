@@ -1,147 +1,147 @@
-# Ghi nhận cơ sở xử lý cùng với mục đích
+# Documenting Lawful Basis Alongside Purpose
 
-Một nền tảng học tập có thể xử lý cùng một địa chỉ email để tạo tài khoản, gửi thông báo về khóa học, trả lời yêu cầu hỗ trợ hoặc giới thiệu sản phẩm mới. **Dữ liệu giống nhau không có nghĩa các hoạt động xử lý có cùng mục đích và cùng cơ sở pháp lý.** Nếu chỉ ghi một dòng “có email, đã đồng ý”, tổ chức rất khó giải thích tại sao mỗi hoạt động được thực hiện, cần dữ liệu gì, người học đã được thông báo thế nào và điều gì phải thay đổi khi mục đích mở rộng.
+A learning platform may process the same email address to create an account, send course notifications, reply to support requests, or promote new products. **Identical data does not mean processing activities share the same purpose or the same lawful basis.** If an organization only writes one line—"have email, consented"—it will struggle to explain why each activity occurs, which data is needed, how learners were informed, and what must change when purposes expand.
 
-Bài học thuộc chương **Cơ sở xử lý** của module **SECURITY_DATA_PROTECTION_PRIVACY**. Trọng tâm là cách **ghi nhận cơ sở xử lý (lawful basis/legal basis) cùng với mục đích** thành một hồ sơ có thể kiểm tra, cập nhật và sử dụng trong thiết kế sản phẩm. Việc này kết nối với bảo vệ quyền riêng tư trên toàn bộ vòng đời dữ liệu: xác định mục đích, tối thiểu hóa dữ liệu, thông báo minh bạch, thực hiện quyền của chủ thể dữ liệu, *Privacy by Design*, chia sẻ, lưu giữ, xóa và đánh giá tác động.
+This lesson belongs to the **Lawful Basis for Processing** chapter of the **SECURITY_DATA_PROTECTION_PRIVACY** module. The focus is how to **document lawful basis alongside purpose** in a record that can be audited, updated, and used in product design. This connects to privacy protection across the entire data lifecycle: purpose specification, data minimization, transparent notices, exercising data subject rights, *Privacy by Design*, sharing, retention, deletion, and impact assessment.
 
-> **Lưu ý phạm vi:** Các căn cứ xử lý, điều kiện sử dụng, ngoại lệ và nghĩa vụ chứng minh khác nhau theo hệ thống pháp luật, loại dữ liệu, chủ thể, hoạt động và vai trò tổ chức. Bài này dạy **phương pháp quản trị và ghi nhận**; ví dụ pháp lý chỉ mang tính minh họa, không thay cho việc xác định quy định hiện hành áp dụng cho hệ thống thực tế.
+> **Scope note:** Lawful bases, usage conditions, exceptions, and evidentiary duties vary across legal systems, data types, data subjects, activities, and organizational roles. This lesson teaches **governance and documentation methodology**; legal examples are illustrative only and do not substitute for verifying currently effective regulations applying to a real system.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **mục đích xử lý** với **cơ sở xử lý**, hiểu vì sao cần ghi cả hai cho từng hoạt động.
-2. Nhận diện những thông tin bắt buộc về ngữ cảnh: chủ thể dữ liệu, loại dữ liệu, vai trò tổ chức, nguồn, bên nhận và các điều kiện pháp lý liên quan.
-3. Xây dựng một **sổ đăng ký hoạt động xử lý** có liên kết giữa mục đích, căn cứ, lý do lựa chọn và bằng chứng.
-4. Tránh dùng “đã có sự đồng ý” như một nhãn chung cho mọi xử lý; hiểu trách nhiệm quản lý sự đồng ý khi căn cứ này được sử dụng.
-5. Xác định các sự kiện phải đánh giá lại khi thêm trường dữ liệu, mục đích mới, bên nhận mới hoặc thay đổi quyền, thời hạn lưu giữ.
-6. Áp dụng cách ghi nhận vào tình huống nền tảng học tập có nhiều mục đích xử lý cùng dữ liệu người học.
+1. Distinguish **processing purpose** from **lawful basis**, understanding why both must be documented for each activity.
+2. Identify mandatory contextual details: data subjects, data types, organizational roles, sources, recipients, and related legal conditions.
+3. Build a **record of processing activities** linking purpose, basis, selection rationale, and evidence.
+4. Avoid using "has consent" as a blanket label for all processing; understand consent management duties when that basis is used.
+5. Identify reassessment triggers when adding data fields, new purposes, new recipients, or changing rights and retention periods.
+6. Apply documentation practices to a learning platform scenario processing the same learner data for multiple purposes.
 
-## 2. Hai câu hỏi không thể thay thế cho nhau
+## 2. Two Questions That Cannot Replace Each Other
 
-### 2.1. Mục đích: “Xử lý dữ liệu để làm gì?”
+### 2.1. Purpose: "What Is the Data Processed For?"
 
-**Mục đích xử lý** mô tả kết quả cụ thể tổ chức cần đạt được từ việc xử lý dữ liệu cá nhân.
+**Processing purpose** describes the concrete outcome an organization aims to achieve from processing personal data.
 
-Ví dụ tương đối cụ thể:
+Relatively specific examples:
 
-- Xác thực tài khoản để cho phép người học truy cập khóa đã đăng ký.
-- Lưu vị trí đang học để người học tiếp tục bài học bị gián đoạn.
-- Gửi thông báo xác nhận khi khóa học được hoàn thành.
-- Giải quyết phiếu yêu cầu hỗ trợ kỹ thuật do người học tạo.
-- Phát hiện hành vi đăng nhập bất thường để bảo vệ tài khoản.
+- Authenticating an account to allow learners access to enrolled courses.
+- Saving current learning position so learners can resume an interrupted lesson.
+- Sending confirmation notifications when a course is completed.
+- Resolving technical support tickets created by learners.
+- Detecting anomalous login behavior to protect accounts.
 
-Các câu như “nâng cao trải nghiệm”, “phát triển kinh doanh” hoặc “tối ưu dữ liệu” thường quá rộng để đánh giá sự cần thiết của từng trường hoặc giới hạn cách dùng. Một mục đích đủ rõ giúp trả lời: **đầu ra là gì, cho ai, từ loại dữ liệu nào và trong ngữ cảnh nào?**
+Phrases like "enhance experience," "grow the business," or "optimize data" are usually too broad to assess necessity per field or bound usage. A sufficiently clear purpose answers: **what is the output, for whom, from which data types, and in what context?**
 
-### 2.2. Cơ sở xử lý: “Dựa vào căn cứ nào để thực hiện?”
+### 2.2. Lawful Basis: "On What Ground Is It Carried Out?"
 
-**Cơ sở xử lý** là căn cứ được pháp luật áp dụng cho phép hoặc công nhận đối với một hoạt động xử lý cụ thể, với những điều kiện cần đáp ứng. Cơ sở không được xác định chỉ vì hoạt động có ích, vì hệ thống đã thu được dữ liệu, hoặc vì nhân viên có quyền truy cập dữ liệu.
+**Lawful basis** is the ground permitted or recognized by applicable law for a specific processing activity, subject to conditions that must be met. A basis is not established merely because an activity is useful, because the system already collected the data, or because staff have permission to read it.
 
-Ví dụ, một hệ thống có thể được phép xử lý một số thông tin để thực hiện dịch vụ người dùng yêu cầu theo căn cứ phù hợp trong một khung pháp lý, nhưng hoạt động tiếp thị ngoài phạm vi dịch vụ cần được **đánh giá riêng**. Không tự suy ra “đã có tài khoản thì mọi hoạt động tiếp thị đều được phép”.
+For example, a system may be permitted to process certain info to deliver a user-requested service under a suitable basis in a legal framework, yet out-of-scope marketing must be **evaluated separately**. Never infer "they have an account, so all marketing activities are allowed."
 
-### 2.3. Bảng phân biệt
+### 2.3. Distinction Table
 
-| Thành phần | Mục đích xử lý | Cơ sở xử lý |
+| Element | Processing Purpose | Lawful Basis |
 | --- | --- | --- |
-| Câu hỏi | Vì sao và để đạt kết quả gì? | Dựa vào căn cứ nào, với điều kiện gì? |
-| Ví dụ cách mô tả | “Lưu trạng thái hoàn thành để người học xem chứng nhận.” | “Căn cứ đã được xác định, có phân tích điều kiện theo luật áp dụng.” |
-| Đầu vào để đánh giá | Nhu cầu nghiệp vụ, phạm vi, dữ liệu tối thiểu, tác động. | Quy định, vai trò, loại dữ liệu, hoàn cảnh, lựa chọn của cá nhân và điều kiện của căn cứ. |
-| Bằng chứng | Tài liệu yêu cầu, luồng dữ liệu, mô tả chức năng. | Nhận xét pháp lý, kết quả đánh giá, hồ sơ thông báo/sự đồng ý khi áp dụng. |
-| Khi phải xem lại | Thay kết quả, cách dùng, bên nhận, mức chi tiết hoặc đối tượng. | Khi mục đích/ngữ cảnh/căn cứ hoặc điều kiện áp dụng thay đổi. |
+| Question | Why and to achieve what outcome? | On what ground, under which conditions? |
+| Example description | "Store completion status so learners can view certificates." | "Identified basis, with conditions analyzed under applicable law." |
+| Assessment inputs | Business need, scope, minimal data, impact. | Regulations, roles, data types, context, individual choices, and basis conditions. |
+| Evidence | Requirements docs, data flows, feature specs. | Legal input, assessment outcomes, notice/consent records where applicable. |
+| When to revisit | Changing output, usage, recipients, granularity, or subjects. | When purpose/context/basis or applicable conditions change. |
 
-**Nguyên tắc:** Chỉ ghi “mục đích: quản lý học tập” mà thiếu căn cứ là chưa đủ. Chỉ ghi “căn cứ: sự đồng ý” mà không nêu rõ đồng ý cho **hoạt động nào** cũng chưa đủ.
+**Principle:** Recording only "purpose: learning management" without a basis is insufficient. Recording only "basis: consent" without specifying **for which activity** is equally insufficient.
 
-## 3. Không có một căn cứ pháp lý chung cho mọi hệ thống
+## 3. There Is No Single Universal Legal Basis for Every System
 
-### 3.1. Các nhóm căn cứ thường được nhắc tới
+### 3.1. Commonly Referenced Groups of Bases
 
-Một số khung pháp lý, chẳng hạn **GDPR của Liên minh châu Âu**, quy định các nhóm cơ sở xử lý dữ liệu cá nhân như sự đồng ý, sự cần thiết để thực hiện hợp đồng, tuân thủ nghĩa vụ pháp lý, bảo vệ lợi ích sống còn, thực hiện nhiệm vụ vì lợi ích công hoặc quyền hạn công, và lợi ích hợp pháp khi đáp ứng các điều kiện liên quan.
+Certain legal frameworks, such as the **European Union's GDPR**, prescribe categories of bases for processing personal data, including consent, necessity for contract performance, compliance with a legal obligation, protecting vital interests, performing a task in the public interest or official authority, and legitimate interests when relevant conditions are satisfied.
 
-Danh sách này **không phải danh sách tự động áp dụng tại Việt Nam hoặc mọi quốc gia**. Một hệ thống chịu nhiều khung pháp lý có thể phải lập phân tích khác nhau cho cùng một luồng dữ liệu. Có quy định riêng cho dữ liệu nhạy cảm, trẻ em, dữ liệu lao động, dịch vụ cụ thể, việc chuyển dữ liệu hoặc một hoạt động xử lý đặc thù.
+This list **is not an automatic list applying in Vietnam or every country**. A system subject to multiple legal frameworks may require different analyses for the same data flow. Dedicated rules exist for sensitive data, children, employment data, specific services, data transfers, or particular processing operations.
 
-Để học cách ghi nhận, có thể phân biệt các **loại tình huống thường cần xác minh**:
+To learn how to document, distinguish **types of scenarios commonly needing verification**:
 
-| Tình huống | Câu hỏi cần phân tích, không phải kết luận mặc định |
+| Scenario | Analytical Questions, Not Default Conclusions |
 | --- | --- |
-| Cá nhân tự lựa chọn cho một mục đích | Sự đồng ý có phải căn cứ phù hợp không? Điều kiện tự nguyện, cụ thể, được thông tin và rút lại được áp dụng thế nào? |
-| Cung cấp dịch vụ theo yêu cầu/hợp đồng | Dữ liệu cụ thể có thật sự cần thiết để thực hiện phần dịch vụ hoặc nghĩa vụ tương ứng không? |
-| Thực hiện nghĩa vụ theo luật | Quy định nào đặt ra nghĩa vụ, chủ thể nào phải thực hiện, cần giữ những loại dữ liệu nào? |
-| Bảo vệ tính mạng/lợi ích sống còn | Hoàn cảnh nào thỏa điều kiện chặt chẽ của căn cứ này theo luật áp dụng? |
-| Thực hiện nhiệm vụ công | Tổ chức có đúng vai trò và thẩm quyền theo luật không? |
-| Bảo vệ lợi ích hợp pháp | Khung pháp lý có cho phép áp dụng không? Đã đánh giá sự cần thiết, lợi ích của bên liên quan và quyền cá nhân chưa? |
+| Individual opts in for a purpose | Is consent an appropriate basis? How do voluntariness, specificity, informedness, and withdrawal apply? |
+| Providing service per request/contract | Is the specific data genuinely necessary to deliver that service component or obligation? |
+| Fulfilling statutory obligations | Which rule imposes the duty, who is obligated, which data types must be kept? |
+| Protecting life / vital interests | Which circumstances satisfy the strict conditions of this basis under applicable law? |
+| Performing a public task | Does the organization hold the exact role and legal authority? |
+| Protecting legitimate interests | Does the legal framework permit it? Were necessity, stakeholder interests, and individual rights assessed? |
 
-**Không chọn căn cứ theo mức độ thuận tiện cho sản phẩm.** Căn cứ phải phù hợp hoạt động và điều kiện thực tế; nếu chưa rõ, ghi trạng thái **chưa xác định**, chuyển đầu mối chuyên trách và chưa triển khai hoạt động cần căn cứ đó.
+**Do not choose a basis by product convenience.** The basis must fit the activity and factual conditions; if unclear, mark status **undetermined**, route to specialist contacts, and withhold launching the activity needing that basis.
 
-### 3.2. Không phải sự đồng ý lúc nào cũng đúng
+### 3.2. Consent Is Not Always Right
 
-Một ứng dụng không nên thiết kế hộp kiểm cho mọi thao tác chỉ để “có sự đồng ý”. Trong một số bối cảnh, xử lý thật sự cần thiết để cung cấp dịch vụ hoặc thực hiện nghĩa vụ có thể có căn cứ khác theo luật áp dụng. Nếu tổ chức dựa vào sự đồng ý, họ còn phải đáp ứng các yêu cầu của căn cứ này, trong đó có việc làm rõ phạm vi và xử lý rút lại khi pháp luật yêu cầu.
+An app should not build checkboxes for every operation just to "have consent." In some contexts, processing genuinely necessary to deliver a service or fulfill an obligation may have another basis under applicable law. If an organization relies on consent, it must also satisfy that basis's requirements, including clarifying scope and handling withdrawal when mandated by law.
 
-Ngược lại, không thể viện dẫn một căn cứ khác chỉ để bỏ qua sự từ chối hoặc rút lại sự đồng ý của cá nhân. Khi đánh giá thay đổi căn cứ, cần kiểm tra **tính hợp lệ thực chất**, nghĩa vụ thông báo, kỳ vọng và quyền của người có dữ liệu; không sửa nhãn trong database để hợp thức hóa hoạt động đã diễn ra.
+Conversely, one cannot invoke another basis merely to bypass an individual's refusal or consent withdrawal. When assessing a basis change, verify **substantive validity**, notice duties, expectations, and rights of the data subject—never edit a database label to legitimize processing that already happened.
 
-### 3.3. Dữ liệu có mức độ nhạy cảm cao có thể có điều kiện bổ sung
+### 3.3. Highly Sensitive Data May Carry Additional Conditions
 
-Một căn cứ xử lý dữ liệu cá nhân ở mức chung chưa chắc đáp ứng mọi điều kiện đối với dữ liệu sức khỏe, sinh trắc học hoặc nhóm dữ liệu mà pháp luật áp dụng bảo vệ tăng cường. Tương tự, dữ liệu trẻ em, người phụ thuộc, dữ liệu quan hệ lao động hoặc dữ liệu từ người thứ ba có thể cần những phân tích riêng.
+A general personal data processing basis may not satisfy every condition for health data, biometrics, or categories receiving heightened protection under applicable law. Similarly, data of children, dependents, employment relationships, or third-party data may require dedicated analysis.
 
-Vì vậy, bản ghi về căn cứ nên có trường **“điều kiện bổ sung/ngoại lệ cần xét”** và đường dẫn đến bằng chứng, thay vì một nhãn đơn lẻ mang ý nghĩa “đã xong mọi nghĩa vụ”.
+Accordingly, basis records should include an **"additional conditions / exceptions to examine"** field and links to evidence, rather than a single tag implying "all obligations done."
 
-## 4. Đơn vị ghi nhận: từng hoạt động xử lý gắn với mục đích
+## 4. Unit of Documentation: Each Processing Activity Paired with Purpose
 
-Một tài khoản người học có thể có nhiều mục đích xử lý:
+A learner account may involve multiple processing purposes:
 
-| Hoạt động xử lý | Mục đích cụ thể | Vì sao cần một bản ghi riêng? |
+| Processing Activity | Specific Purpose | Why Keep a Separate Record? |
 | --- | --- | --- |
-| Tạo/đăng nhập tài khoản | Cấp quyền vào dịch vụ và xác thực người dùng. | Bản chất xử lý khác tiếp thị. |
-| Lưu tiến độ | Tiếp tục bài học dở và ghi nhận trạng thái. | Trường và thời hạn có thể khác hồ sơ tài khoản. |
-| Gửi thông báo hệ thống | Thông tin giao dịch hoặc trạng thái khóa học. | Cần tách thông báo thiết yếu với nội dung quảng bá. |
-| Gợi ý bài học | Cá nhân hóa gợi ý nội dung. | Có thể tạo hồ sơ hành vi hoặc dữ liệu suy luận mới. |
-| Gửi bản tin tiếp thị | Giới thiệu khóa học mới hoặc chương trình khác. | Mục đích, cách lựa chọn và bên nhận có thể khác. |
-| Theo dõi đăng nhập bất thường | Phát hiện rủi ro tài khoản. | Có thể cần tín hiệu kỹ thuật, quyền và thời hạn riêng. |
-| Báo cáo cho quản lý | Tổng hợp hiệu quả đào tạo ở mức phù hợp. | Dễ thay đổi người nhận và tác động đến nhân viên. |
+| Account creation / login | Grant service access and authenticate users. | Processing nature differs from marketing. |
+| Saving progress | Resume unfinished lessons and track status. | Fields and retention may differ from account profile. |
+| Sending system alerts | Transaction or course status updates. | Must separate essential notices from promotional content. |
+| Lesson recommendations | Personalize content suggestions. | May create behavioral profiles or new inferred data. |
+| Sending marketing newsletters | Introduce new courses or other programs. | Purpose, choice mechanism, and recipients may differ. |
+| Monitoring anomalous logins | Detect account risks. | May require dedicated technical signals, permissions, and retention. |
+| Management reporting | Summarize training effectiveness appropriately. | Recipients and employee impact can shift easily. |
 
-Không nhất thiết tạo một bản ghi cho **mỗi câu lệnh SQL** hay **mỗi endpoint** nếu chúng cùng phục vụ một hoạt động có mục đích, ngữ cảnh và điều kiện thống nhất. Nhưng không nên gộp các mục đích khác nhau thành một nhãn chung để tránh đánh giá.
+One need not create a record for **every SQL query** or **every endpoint** if they jointly serve one activity with uniform purpose, context, and conditions. Yet never merge distinct purposes under a generic label to avoid assessment.
 
-### 4.1. Quan hệ nhiều-nhiều cần được làm rõ
+### 4.1. Clarifying Many-to-Many Relationships
 
-- **Một trường dữ liệu** như email có thể được sử dụng cho nhiều mục đích.
-- **Một mục đích** có thể cần nhiều hoạt động và nhiều trường dữ liệu.
-- **Một hoạt động** có thể phải đáp ứng nhiều nghĩa vụ khác nhau.
-- **Một hệ thống** có thể chịu nhiều khung pháp lý hoặc vai trò khác nhau tùy đối tượng và ngữ cảnh.
+- **One data field** such as email may serve multiple purposes.
+- **One purpose** may require multiple activities and multiple fields.
+- **One activity** may have to satisfy multiple distinct obligations.
+- **One system** may face multiple legal frameworks or roles depending on subjects and context.
 
-Do đó, nên tạo **mã hoạt động xử lý** và **mã mục đích** ổn định, sau đó gắn căn cứ đã được xem xét theo ngữ cảnh áp dụng. Mô hình không nên ép tất cả trường của một tài khoản dùng cùng một căn cứ xử lý.
+Therefore, create stable **processing activity IDs** and **purpose IDs**, then attach bases reviewed per applicable context. Models must not force all fields of an account under the same processing basis.
 
-## 5. Những trường cần ghi trong một sổ đăng ký
+## 5. Fields Needed in a Register
 
-Một *purpose & lawful-basis register* là bảng hoặc cấu trúc hồ sơ cho phép người có trách nhiệm tìm lại lý do, quyết định và bằng chứng của hoạt động xử lý.
+A *purpose & lawful-basis register* is a table or record structure enabling accountable persons to trace the rationale, decisions, and evidence of processing activities.
 
-### 5.1. Cấu trúc tối thiểu đề xuất
+### 5.1. Recommended Minimum Structure
 
-| Nhóm | Trường đề xuất | Ý nghĩa |
+| Group | Suggested Fields | Meaning |
 | --- | --- | --- |
-| Định danh | `activity_id`, `purpose_id`, phiên bản | Giữ tham chiếu ổn định khi tích hợp và thay đổi. |
-| Chủ sở hữu | Nhóm nghiệp vụ, người phê duyệt, đầu mối quyền riêng tư | Ai định nghĩa mục đích và ai chịu trách nhiệm quyết định. |
-| Mục đích | Mô tả, đầu ra, giới hạn ngoài phạm vi | Cho phép so sánh yêu cầu mới với phạm vi đã xét. |
-| Chủ thể | Nhóm người có dữ liệu, nguồn thu trực tiếp/gián tiếp | Biết ai bị ảnh hưởng, kể cả người không có tài khoản. |
-| Dữ liệu | Loại dữ liệu, sự cần thiết, mức nhạy cảm | Cơ sở tối thiểu hóa và xác định điều kiện bổ sung. |
-| Phạm vi pháp lý | Quốc gia/khung áp dụng, vai trò thực tế các bên | Tránh dùng một nhãn căn cứ cho mọi nơi. |
-| Cơ sở xử lý | Loại căn cứ, quy định tham chiếu, lý do chọn | Giải thích căn cứ theo hoạt động cụ thể. |
-| Điều kiện | Điều kiện cụ thể, đánh giá bổ sung | Ví dụ điều kiện của sự đồng ý hoặc các hạn chế riêng. |
-| Bằng chứng | Mã hồ sơ, đường dẫn đến quyết định, ngày hiệu lực | Kiểm chứng nội dung đã được xem xét. |
-| Minh bạch | Thông báo áp dụng và phiên bản | Đối chiếu điều tổ chức thực sự làm với điều đã thông tin. |
-| Quyền chủ thể | Các quyền và cách đáp ứng phù hợp với hoạt động | Hỗ trợ tiếp nhận/yêu cầu hợp lệ. |
-| Bên nhận | Nhóm nội bộ, đối tác, công cụ xử lý phụ | Theo dõi chia sẻ và trách nhiệm phối hợp. |
-| Vòng đời | Quy tắc lưu giữ, xóa/ẩn danh, ngoại lệ | Tránh giữ không giới hạn hoặc bỏ sót bản sao. |
-| Rủi ro | Kết quả sàng lọc, đánh giá tác động khi cần | Gắn biện pháp giảm thiểu với hoạt động. |
-| Thay đổi | Ngày rà soát, điều kiện kích hoạt rà soát lại, lịch sử | Không dùng một quyết định cũ cho mục đích mới. |
+| Identification | `activity_id`, `purpose_id`, version | Maintains stable references across integrations and changes. |
+| Owners | Business team, approver, privacy contact | Who defines the purpose and who owns the decision. |
+| Purpose | Description, outputs, out-of-scope limits | Allows comparing new requests against reviewed scope. |
+| Subjects | Data subject group, direct/indirect source | Knows who is affected, including non-account holders. |
+| Data | Data types, necessity, sensitivity level | Foundation for minimization and identifying extra conditions. |
+| Legal scope | Country/framework, actual party roles | Avoids applying one basis label everywhere. |
+| Lawful basis | Basis type, cited provision, selection rationale | Explains the basis per specific activity. |
+| Conditions | Specific conditions, extra assessments | E.g., consent conditions or specific constraints. |
+| Evidence | Record ID, link to decision, effective date | Proves contents were actually reviewed. |
+| Transparency | Applicable notice and version | Reconciles what the org actually does vs. what it disclosed. |
+| Subject rights | Rights and response methods suited to activity | Supports intake and valid requests. |
+| Recipients | Internal teams, partners, subprocessors | Tracks sharing and coordination duties. |
+| Lifecycle | Retention rules, deletion/anonymization, exceptions | Prevents unbounded storage or missed copies. |
+| Risk | Screening outcomes, impact assessment where needed | Links mitigations to the activity. |
+| Changes | Review date, reassessment triggers, history | Stops reusing old decisions for new purposes. |
 
-**Không cần lưu bản sao dữ liệu cá nhân của người thật vào sổ đăng ký** để chứng minh việc đánh giá. Thường chỉ cần loại dữ liệu, nguồn, mã hồ sơ và tham chiếu đến hệ thống lưu bằng chứng được kiểm soát.
+**Do not store copies of real personal data inside the register** to prove assessment. Typically only data categories, sources, record IDs, and references to controlled evidence stores are needed.
 
-### 5.2. Mẫu YAML minh họa
+### 5.2. Illustrative YAML Template
 
 ~~~yaml
 activity_id: learning-progress-v1
 purpose_id: resume-learning
 purpose_description: >-
-  Lưu vị trí đang học để người học tiếp tục từ điểm đã dừng.
+  Save current learning position so learners resume where they stopped.
 processing_role: to_be_determined_for_actual_service
 jurisdiction_scope: confirm_applicable_requirements
 data_subjects:
@@ -184,15 +184,15 @@ review:
     - new_inference_or_automated_decision
 ~~~
 
-Mẫu trên **chưa phải hồ sơ hợp lệ để triển khai** vì các trường pháp lý và quy trình đang để *pending*. Đây là chủ ý: không tự bịa một căn cứ hay trích dẫn điều luật khi chưa biết dịch vụ, chủ thể, vai trò và khung pháp luật áp dụng.
+The template above is **not yet a valid record for deployment** because legal and process fields remain *pending*. That is intentional: never invent a basis or cite legal clauses without knowing the service, subjects, roles, and applicable legal framework.
 
-### 5.3. Mẫu JSON cho hệ thống quản trị
+### 5.3. JSON Template for Governance Systems
 
 ~~~json
 {
   "activity_id": "course-announcement-v2",
   "purpose_id": "notify-course-completion",
-  "purpose_description": "Gửi thông báo hoàn thành khóa đến tài khoản người học",
+  "purpose_description": "Send course completion notifications to learner accounts",
   "data_fields": ["account_reference", "delivery_address", "course_label"],
   "basis": {
     "status": "requires_review",
@@ -211,47 +211,47 @@ Mẫu trên **chưa phải hồ sơ hợp lệ để triển khai** vì các tr�
 }
 ~~~
 
-Trong một hệ thống thật, có thể bổ sung *effective date*, người phê duyệt, trạng thái đã duyệt và giới hạn truy cập theo quyền. Không dùng giá trị `requires_review` để chạy hoạt động như thể đã có đủ căn cứ.
+In a real system, add *effective date*, approver, approved status, and role-based access controls. Never let `requires_review` run an activity as if sufficient basis existed.
 
-## 6. Ghi lý do lựa chọn, không chỉ ghi nhãn
+## 6. Documenting Rationale, Not Just Labels
 
-Một trường `lawful_basis: consent` không đủ giải thích sự đồng ý liên quan đến điều gì, được đưa ra khi nào, bằng cách nào và có phù hợp với điều kiện áp dụng không. Tương tự, `lawful_basis: contract` không chứng minh rằng **mọi dữ liệu tổ chức muốn xử lý đều cần thiết** để cung cấp dịch vụ.
+A `lawful_basis: consent` field fails to explain what consent covers, when it was given, how, and whether applicable conditions were met. Similarly, `lawful_basis: contract` does not prove **all data the organization wants to process is necessary** to deliver the service.
 
-### 6.1. Năm ý cần có trong phần lập luận
+### 6.1. Five Elements Needed in Justification
 
-1. **Hoạt động và mục đích:** xác định dữ liệu được dùng để tạo kết quả cụ thể nào.
-2. **Ngữ cảnh và vai trò:** người có dữ liệu, mối quan hệ với tổ chức, nguồn thu và vai trò của các bên.
-3. **Căn cứ dự kiến và điều kiện:** khung luật nào áp dụng, căn cứ nào phù hợp và tiêu chí nào cần đáp ứng.
-4. **Sự cần thiết và giới hạn:** tại sao từng nhóm dữ liệu cần cho mục đích; phương án nào giảm dữ liệu hơn.
-5. **Bằng chứng và quyết định:** tài liệu pháp lý, thông báo, đánh giá, người phê duyệt, thời điểm và điều kiện rà soát lại.
+1. **Activity and purpose:** specify which data creates which concrete outcome.
+2. **Context and roles:** data subjects, relationship to organization, collection source, and party roles.
+3. **Candidate basis and conditions:** which legal framework applies, which basis fits, and which criteria must be met.
+4. **Necessity and boundaries:** why each data group is needed for the purpose; which lower-data option exists.
+5. **Evidence and decision:** legal memos, notices, assessments, approvers, timestamps, and re-review conditions.
 
-### 6.2. Mẫu lời giải thích chưa tốt và tốt hơn
+### 6.2. Weak vs. Better Explanations
 
-**Chưa tốt:**
+**Weak:**
 
-> Cơ sở: người dùng đã đồng ý điều khoản. Mục đích: cung cấp và cải thiện dịch vụ.
+> Basis: user agreed to terms. Purpose: provide and improve service.
 
-**Tốt hơn về mặt cấu trúc (chưa phải kết luận pháp lý):**
+**Better structurally (not yet a legal conclusion):**
 
-> Hoạt động: lưu tiến độ học của tài khoản đang đăng nhập. Mục đích: giúp người học tiếp tục vị trí đang dở. Dữ liệu dự kiến: mã tài khoản, mã bài và trạng thái. Căn cứ xử lý: cần được đánh giá theo khung pháp luật áp dụng; hồ sơ lựa chọn phải giải thích vì sao hoạt động đáp ứng điều kiện của căn cứ. Hoạt động tiếp thị hoặc đánh giá nhân sự nằm ngoài phạm vi mô tả này.
+> Activity: save learning progress of logged-in accounts. Purpose: help learners resume where they paused. Planned data: account ID, lesson ID, and state. Lawful basis: requires evaluation under applicable legal framework; selection record must explain why the activity meets basis conditions. Marketing or employee evaluation sits outside this description's scope.
 
-Cấu trúc thứ hai cho phép người đánh giá xác định câu hỏi pháp lý cụ thể, phát hiện dữ liệu thừa và ngăn việc dùng lại ngoài phạm vi.
+The second structure lets reviewers pinpoint concrete legal questions, spot excess data, and block out-of-scope reuse.
 
-## 7. Khi sử dụng sự đồng ý: phải ghi gì?
+## 7. When Using Consent: What Must Be Recorded?
 
-Nếu hoạt động dựa vào **sự đồng ý**, không nên chỉ lưu giá trị boolean `consent=true` ở cấp tài khoản rồi sử dụng cho mọi mục đích.
+If an activity relies on **consent**, do not merely store a boolean `consent=true` at the account level and apply it across all purposes.
 
-Tùy pháp luật áp dụng, hồ sơ sự đồng ý có thể cần thể hiện:
+Depending on applicable law, consent records may need to capture:
 
-- **Chủ thể và phạm vi:** ai đưa ra lựa chọn, cho mục đích nào, dữ liệu hoặc loại xử lý nào.
-- **Thông tin đã cung cấp:** nội dung thông báo và phiên bản điều khoản tại thời điểm lựa chọn.
-- **Hành động thể hiện lựa chọn:** thao tác và điều kiện để xác định ý chí thực sự.
-- **Thời điểm và nguồn:** ngày, kênh và hệ thống tiếp nhận lựa chọn.
-- **Tính tự nguyện/khả năng lựa chọn:** bối cảnh có gây áp lực, gộp mục đích hay gây hiểu nhầm không.
-- **Rút lại hoặc thay đổi:** cách tiếp nhận, thời điểm có hiệu lực và các hệ thống cần ngừng xử lý khi áp dụng.
-- **Điều kiện đặc thù:** nhóm tuổi, đại diện hợp lệ hoặc điều kiện bổ sung theo luật áp dụng.
+- **Subject and scope:** who made the choice, for which purpose, which data or processing types.
+- **Information provided:** notice content and terms version at the time of choice.
+- **Affirmative action:** user gesture and conditions establishing genuine intent.
+- **Timestamp and source:** date, channel, and system capturing the choice.
+- **Voluntariness / choice availability:** whether context created pressure, bundled purposes, or misled users.
+- **Withdrawal or change:** intake method, effective time, and systems required to halt processing where applicable.
+- **Special conditions:** age groups, valid representation, or extra statutory conditions.
 
-### 7.1. Ví dụ mô hình sự lựa chọn theo mục đích
+### 7.1. Example Purpose-Based Choice Model
 
 ~~~json
 {
@@ -265,193 +265,193 @@ Tùy pháp luật áp dụng, hồ sơ sự đồng ý có thể cần thể hi�
 }
 ~~~
 
-Đây chỉ là **bản ghi giả lập để học cấu trúc**. Trường `choice` hoặc dấu thời gian tự nó không chứng minh đã đáp ứng đủ điều kiện về sự đồng ý. Nếu người dùng rút lại theo quy trình áp dụng, cần cập nhật trạng thái, dừng các luồng tương ứng và phối hợp các bên nhận khi cần.
+This is only a **mock record for learning structure**. The `choice` field or timestamp alone does not prove consent conditions were satisfied. If the user withdraws per applicable workflows, update status, halt corresponding flows, and coordinate recipients where needed.
 
-### 7.2. Hai lỗi đặc biệt nguy hiểm
+### 7.2. Two Particularly Dangerous Mistakes
 
-**Gộp nhiều mục đích:** một lựa chọn “Tôi đồng ý nhận thông tin, phân tích hành vi và chia sẻ cho đối tác” có thể không đáp ứng yêu cầu cụ thể/tự nguyện trong bối cảnh áp dụng. Cần đánh giá khả năng phân tách các mục đích khác nhau.
+**Bundling multiple purposes:** an option reading "I agree to receive updates, behavioral analytics, and partner sharing" may fail specificity/voluntariness requirements in context. Assess separating distinct purposes.
 
-**Âm thầm đổi căn cứ sau khi rút lại:** khi người dùng không muốn tiếp tục nhận tiếp thị, tổ chức không nên tự đổi nhãn sang “lợi ích hợp pháp” để tiếp tục cùng một hoạt động mà không có phân tích và điều kiện phù hợp. Một căn cứ phải được xác định dựa trên nội dung và hoàn cảnh thực tế, không phải để vô hiệu hóa lựa chọn của cá nhân.
+**Silently switching basis after withdrawal:** when users stop wanting marketing, an organization should not switch the label to "legitimate interests" to continue the exact same activity without proper analysis and conditions. A basis must be determined from factual content and context—not to nullify individual choice.
 
-## 8. Khi không dựa vào sự đồng ý: vẫn cần bằng chứng
+## 8. When Not Relying on Consent: Evidence Is Still Required
 
-Bản ghi xử lý nên nêu **căn cứ được xác định**, lý do đáp ứng điều kiện và nguồn chứng minh phù hợp với trường hợp cụ thể.
+Processing records must state the **identified basis**, rationale for meeting conditions, and supporting sources suited to the concrete case.
 
-| Tình huống cần xác minh | Ví dụ bằng chứng hoặc câu hỏi |
+| Scenario to Verify | Example Evidence or Question |
 | --- | --- |
-| Thực hiện hợp đồng/dịch vụ | Hợp đồng hoặc mô tả dịch vụ nào? Vì sao trường dữ liệu là cần thiết để thực hiện phần nghĩa vụ đó? |
-| Nghĩa vụ pháp lý | Quy định cụ thể nào yêu cầu xử lý? Ai là chủ thể có nghĩa vụ? Phạm vi và thời hạn thế nào? |
-| Bảo vệ lợi ích sống còn | Sự kiện và điều kiện đặc biệt nào khiến căn cứ này có thể áp dụng? |
-| Thực hiện nhiệm vụ công | Quy định giao nhiệm vụ hoặc quyền hạn nào? Cơ quan/tổ chức có vai trò phù hợp không? |
-| Lợi ích hợp pháp nơi được phép | Lợi ích cụ thể nào, xử lý có cần thiết không, tác động tới cá nhân được cân nhắc như thế nào? |
-| Cơ sở/ngoại lệ theo quy định khác | Điều khoản, phạm vi áp dụng và điều kiện bảo vệ bổ sung là gì? |
+| Contract / service performance | Which contract or service spec? Why is the field necessary to perform that obligation? |
+| Legal obligation | Which exact rule mandates processing? Who is the obligated party? Scope and duration? |
+| Protecting vital interests | Which emergency event and special conditions make this basis applicable? |
+| Performing public task | Which rule vests the task or authority? Does the agency/org hold the right role? |
+| Legitimate interests where permitted | Which specific interest, is processing necessary, how is impact on individuals weighed? |
+| Other regulatory basis / exception | What are the clause, applicability scope, and supplemental safeguards? |
 
-Một nhãn “nghĩa vụ pháp lý” mà không chỉ ra nghĩa vụ nào là chưa đủ để phục vụ kiểm tra. Một nhãn “lợi ích hợp pháp” nếu pháp luật áp dụng không công nhận hoặc điều kiện không thỏa cũng không thể tạo ra quyền xử lý.
+A "legal obligation" label without naming the obligation is insufficient for audit. A "legitimate interests" label where applicable law does not recognize it or conditions fail cannot grant processing authority either.
 
-**Không suy diễn từ việc cơ sở dữ liệu đang tồn tại.** “Đã có bảng đó” là thông tin kỹ thuật, không phải căn cứ pháp lý.
+**Do not infer from an existing database.** "That table already exists" is a technical fact, not a legal basis.
 
-## 9. Liên kết mục đích, căn cứ và dòng chảy dữ liệu
+## 9. Linking Purpose, Basis, and Data Flows
 
-Ghi căn cứ trong bảng quản trị nhưng để pipeline thực tế không chịu ràng buộc sẽ tạo khoảng cách giữa chính sách và vận hành.
+Recording bases in a governance table while leaving live pipelines unconstrained creates a gap between policy and operations.
 
 ~~~mermaid
 flowchart TD
-    A["Yêu cầu tính năng hoặc hoạt động xử lý"] --> B["Định nghĩa mục đích cụ thể"]
-    B --> C["Xác định chủ thể, nguồn và dữ liệu tối thiểu"]
-    C --> D["Đánh giá căn cứ theo khung pháp lý áp dụng"]
-    D --> E{"Đã đáp ứng điều kiện cần thiết?"}
-    E -- "Chưa / chưa rõ" --> F["Điều chỉnh hoặc chưa triển khai; chuyển đánh giá"]
-    E -- "Có" --> G["Ghi mục đích + căn cứ + bằng chứng + người duyệt"]
-    G --> H["Đối chiếu thông báo, quyền, bên nhận và lưu giữ"]
-    H --> I["Thực thi trên API, pipeline và phân quyền"]
-    I --> J["Giám sát mục đích thực tế và thay đổi"]
-    J --> K{"Đổi dữ liệu, mục đích, bên nhận, thời hạn?"}
-    K -- "Có" --> B
-    K -- "Không" --> J
+    A["Feature request or processing activity"] --> B["Define specific purpose"]
+    B --> C["Identify subjects, sources, and minimum data"]
+    C --> D["Assess basis under applicable legal framework"]
+    D --> E{"Required conditions met?"}
+    E -- "No / unclear" --> F["Adjust or hold deployment; route for review"]
+    E -- "Yes" --> G["Record purpose + basis + evidence + approver"]
+    G --> H["Cross-check notice, rights, recipients, and retention"]
+    H --> I["Enforce across APIs, pipelines, and access control"]
+    I --> J["Monitor actual purposes and changes"]
+    J --> K{"Data, purpose, recipients, or retention changed?"}
+    K -- "Yes" --> B
+    K -- "No" --> J
 ~~~
 
-Sơ đồ thể hiện chu trình quản trị. Các bước pháp lý cụ thể và thẩm quyền phê duyệt phải tuân thủ quy định, chính sách thực tế. **Một mục đích chỉ được “duyệt” trên giấy không thay thế việc kiểm tra request, log, kho lưu và tích hợp thực tế.**
+The diagram depicts the governance cycle. Specific legal steps and approval authorities must follow real regulations and policies. **A purpose "approved" on paper does not replace checking live requests, logs, stores, and integrations.**
 
-### 9.1. Liên kết với danh mục dữ liệu
+### 9.1. Linking to the Data Inventory
 
-Có thể tổ chức thông tin thành ba phần:
+Information can be organized into three parts:
 
-- **Purpose registry:** danh mục mục đích, chủ sở hữu, phạm vi và căn cứ đã đánh giá.
-- **Data inventory/map:** bảng, trường, log, tệp, luồng chuyển, bên nhận và thời hạn.
-- **Evidence references:** thông báo, tài liệu đánh giá, kết quả phê duyệt, thông tin về lựa chọn và hồ sơ đánh giá tác động.
+- **Purpose registry:** catalog of purposes, owners, scopes, and assessed bases.
+- **Data inventory / map:** tables, fields, logs, files, transfer flows, recipients, and retention periods.
+- **Evidence references:** notices, assessment docs, approval records, choice logs, and impact assessments.
 
-Các phần có thể nằm trong một công cụ hoặc nhiều hệ thống, miễn là có **mã tham chiếu ổn định** và người chịu trách nhiệm duy trì. Tránh tạo các bản sao nhạy cảm trong hồ sơ quản trị nếu chỉ cần tham chiếu.
+These parts can reside in one tool or multiple systems, provided **stable reference IDs** and maintenance owners exist. Avoid duplicating sensitive values inside governance records when references suffice.
 
-### 9.2. Liên kết với ứng dụng và API
+### 9.2. Linking to Applications and APIs
 
-Ví dụ, endpoint cập nhật tiến độ chỉ nhận trường cần thiết; middleware xác định tài khoản từ phiên đã xác thực; quy tắc quyền kiểm tra người dùng có thể thay đổi tiến độ nào. Bản đồ dữ liệu liên kết endpoint đến hoạt động `learning-progress-v1`. Nếu đội sản phẩm muốn đưa sự kiện chi tiết sang công cụ phân tích, đó là thay đổi cần đối chiếu mục đích và căn cứ **trước khi mở luồng**.
+For instance, a progress update endpoint accepts only needed fields; middleware identifies the account from an authenticated session; authorization rules verify which progress the user may modify. The data map links the endpoint to activity `learning-progress-v1`. If Product wants to stream granular events to an analytics tool, that change requires cross-checking purpose and basis **before opening the stream**.
 
-Mã mục đích giúp kiểm tra thiết kế, nhưng **không phải biện pháp bảo vệ tự động**: quyền thực tế, cấu hình pipeline và thông tin gửi ra ngoài phải được xác minh.
+Purpose IDs aid design checks, yet **are not automatic protections**: real permissions, pipeline configs, and outbound payloads must be verified.
 
-## 10. Thay đổi mục đích: không sửa nhãn để hợp thức hóa việc dùng lại
+## 10. Purpose Changes: Do Not Edit Labels to Legitimize Reuse
 
-Một sản phẩm thường trải qua nhiều thay đổi: thêm báo cáo, AI, tích hợp đối tác hoặc chức năng xuất dữ liệu. Khi mục đích, phạm vi hoặc điều kiện thay đổi đáng kể, cần tạo đánh giá mới hoặc phiên bản mới thay vì sửa lịch sử để làm như hoạt động mới luôn nằm trong căn cứ ban đầu.
+A product evolves often: adding reports, AI, partner integrations, or export features. When purpose, scope, or conditions change substantially, create a fresh assessment or new version rather than rewriting history to make the new activity appear covered by the original basis.
 
-### 10.1. Sự kiện kích hoạt đánh giá lại
+### 10.1. Triggers for Reassessment
 
-| Sự kiện | Câu hỏi cần xem |
+| Event | Questions to Check |
 | --- | --- |
-| Thêm tính năng gợi ý | Đây có phải mục đích xử lý mới? Có dữ liệu suy luận mới không? |
-| Dùng log an ninh để phân tích marketing | Mục đích ban đầu và mục đích mới liên quan thế nào? Căn cứ dùng tiếp có phù hợp không? |
-| Gửi dữ liệu cho nhà cung cấp AI | Bên nhận là ai, có mục đích riêng hay sử dụng để huấn luyện không? |
-| Xây báo cáo cho quản lý | Người nhận, mức chi tiết, tác động đến nhân viên có thay đổi không? |
-| Tăng thời hạn lưu từ một đợt hỗ trợ sang vô thời hạn | Mục đích và điều kiện giữ dữ liệu mới là gì? |
-| Thu dữ liệu nhạy cảm hoặc dữ liệu trẻ em | Có điều kiện bổ sung và nghĩa vụ đặc thù không? |
-| Chuyển hoạt động sang quốc gia/đối tượng mới | Có thay đổi khung pháp lý, quyền và hạn chế chuyển dữ liệu không? |
-| Thay đổi cách tiếp nhận/rút lại sự đồng ý | Hồ sơ chứng minh, các luồng xử lý và quyền chủ thể đã được cập nhật chưa? |
+| Adding recommendation feature | Is this a new processing purpose? Is new inferred data generated? |
+| Using security logs for marketing analytics | How do original and new purposes relate? Is a further-use basis appropriate? |
+| Sending data to an AI provider | Who is the recipient; do they have own purposes or train models? |
+| Building management reports | Have recipients, granularity, or employee impacts changed? |
+| Extending retention from support window to indefinite | What are the new purpose and conditions for keeping data? |
+| Collecting sensitive or children's data | Are there extra conditions and dedicated obligations? |
+| Expanding activity to new country/audience | Do legal frameworks, rights, and transfer limits change? |
+| Changing consent intake / withdrawal flows | Are proof logs, processing pipelines, and subject rights updated? |
 
-### 10.2. Phiếu so sánh trước và sau
+### 10.2. Before-and-After Comparison Form
 
 ~~~text
-Mã hoạt động hiện tại:
-Mục đích hiện tại:
-Cơ sở xử lý và điều kiện đã ghi:
-Dữ liệu, chủ thể và người nhận hiện tại:
+Current activity ID:
+Current purpose:
+Recorded lawful basis and conditions:
+Current data, subjects, and recipients:
 
-Đề xuất thay đổi:
-Mục đích mới hoặc mở rộng:
-Trường dữ liệu và dữ liệu suy luận phát sinh:
-Người nhận, nơi xử lý và thời hạn mới:
-Tác động đối với cá nhân:
-Phương án ít dữ liệu hơn:
-Căn cứ/điều kiện phải đánh giá lại:
-Thông báo và quyền cần xem xét:
-Kết quả sàng lọc đánh giá tác động:
-Người chịu trách nhiệm và người phê duyệt:
-Kết quả: sửa thiết kế / chưa triển khai / cho phép theo điều kiện
-Thời điểm rà soát tiếp theo:
+Proposed change:
+New or expanded purpose:
+New fields and resulting inferred data:
+New recipients, processing locations, and retention:
+Impact on individuals:
+Lower-data alternatives:
+Bases/conditions requiring reassessment:
+Notices and rights to review:
+Impact assessment screening outcome:
+Accountable owner and approver:
+Outcome: redesign / hold / conditionally permitted
+Next review date:
 ~~~
 
-Việc có phiếu đầy đủ **không tự tạo ra căn cứ hợp lệ**. Hồ sơ phải dẫn tới quyết định có thực chất, có giới hạn và có cách kiểm chứng sau khi triển khai.
+Completing the form **does not create a valid basis on its own**. Records must drive substantive decisions, clear boundaries, and post-deployment verification.
 
-## 11. Minh bạch và quyền của chủ thể dựa trên hồ sơ mục đích
+## 11. Transparency and Data Subject Rights Based on Purpose Records
 
-Khi tổ chức biết từng mục đích, họ có thể giải thích rõ hơn cho người có dữ liệu:
+When an organization knows each purpose, it can explain things more clearly to data subjects:
 
-- Thông tin nào được sử dụng, để làm việc gì và theo căn cứ/điều kiện phù hợp nào.
-- Ai xử lý, bên nhận nào tham gia và dữ liệu được giữ bao lâu hoặc theo tiêu chí nào.
-- Có lựa chọn nào áp dụng, cách liên hệ và các quyền được thực hiện trong hoàn cảnh nào.
-- Nếu mục đích thay đổi, điều gì cần được thông báo hoặc đánh giá bổ sung.
+- Which info is used, for what task, and under which appropriate basis/conditions.
+- Who processes it, which recipients participate, and how long or by what criteria it is retained.
+- Which choices apply, how to contact, and under which circumstances rights are exercised.
+- If purposes change, what requires disclosure or extra review.
 
-**Không nên coi một thông báo dài, chung chung là bằng chứng đủ cho mọi hoạt động**. Hồ sơ phải đối chiếu được mục đích ghi trong sản phẩm với thông tin thực tế cá nhân nhận được.
+**Never treat one long, generic notice as sufficient proof for all activities.** Records must map purposes documented in the product to actual disclosures individuals receive.
 
-### 11.1. Yêu cầu rút lại sự đồng ý
+### 11.1. Consent Withdrawal Requests
 
-Khi hoạt động thực sự dựa trên sự đồng ý và người có dữ liệu rút lại theo quy định áp dụng, tổ chức cần xác định **những luồng nào đang dùng căn cứ đó**. Nếu có một mục đích tách biệt và căn cứ hợp lệ khác, cần phân tích rạch ròi để không tùy tiện dừng hoặc tiếp tục sai phạm vi.
+When an activity genuinely relies on consent and the data subject withdraws per applicable rules, the organization must identify **which flows rely on that basis**. Where a separate purpose and distinct valid basis exist, delineate cleanly so flows neither stop arbitrarily nor continue out of scope.
 
-Ví dụ, việc dừng nhận bản tin marketing không nhất thiết đồng nghĩa phải xóa toàn bộ bản ghi cần thiết cho một giao dịch hoặc nghĩa vụ giữ lại hợp pháp. Ngược lại, không thể tiếp tục gửi marketing chỉ vì email vẫn nằm trong hồ sơ tài khoản phục vụ dịch vụ.
+For example, stopping marketing newsletters does not automatically require deleting records necessary for a transaction or valid retention obligation. Conversely, marketing cannot continue merely because the email remains on the service account profile.
 
-### 11.2. Yêu cầu truy cập, sửa hoặc xóa
+### 11.2. Access, Rectification, or Deletion Requests
 
-Sổ mục đích giúp định vị:
+A purpose register helps locate:
 
-1. Loại dữ liệu nào đang có và ở những hệ thống nào.
-2. Hoạt động xử lý nào sử dụng dữ liệu đó và dựa vào căn cứ đã xác định nào.
-3. Dữ liệu đã chuyển cho bên nhận nào.
-4. Phần nào có thể phải chỉnh sửa, xóa, hạn chế hoặc giữ lại theo điều kiện/ngoại lệ áp dụng.
-5. Ai chịu trách nhiệm phối hợp và phản hồi đúng thời hạn.
+1. Which data categories exist and in which systems.
+2. Which processing activities use that data and under which identified basis.
+3. Which recipients received the data.
+4. Which portions may require correction, deletion, restriction, or retention under applicable conditions/exceptions.
+5. Who owns coordination and timely response.
 
-Phải cân nhắc quyền, ngoại lệ, danh tính người yêu cầu và quyền riêng tư của người khác. Không tự động trả toàn bộ tệp có dữ liệu nhiều người khi một cá nhân yêu cầu truy cập.
+Account for rights, exceptions, requester identity, and others' privacy. Never automatically return an entire file containing multiple people's data when one person requests access.
 
-## 12. Bên nhận và nhà cung cấp: ghi cơ sở theo đúng vai trò
+## 12. Recipients and Vendors: Recording Basis by Actual Role
 
-Một nhà cung cấp hạ tầng có thể xử lý dữ liệu theo chỉ dẫn; một đối tác khác có thể tự xác định mục đích xử lý riêng. **Vai trò thực tế** ảnh hưởng tới trách nhiệm, thỏa thuận và yêu cầu áp dụng, chứ không chỉ tên gọi trong hợp đồng.
+An infrastructure provider may process data on instructions; another partner may independently determine processing purposes. **Actual roles** govern responsibilities, agreements, and applicable rules—not merely labels in a contract.
 
-Trước khi chuyển dữ liệu, cần hỏi:
+Before transferring data, ask:
 
-1. Hoạt động chia sẻ phục vụ mục đích đã ghi hay mục đích mới?
-2. Bên nhận thực hiện phần xử lý nào, và có sử dụng dữ liệu vì mục đích riêng không?
-3. Cơ sở xử lý và điều kiện chia sẻ theo luật áp dụng đã được xác định chưa?
-4. Có thể gửi ít dữ liệu hơn hoặc chỉ gửi báo cáo tổng hợp đã kiểm tra rủi ro nhận diện không?
-5. Dữ liệu đi đến đâu, ai có quyền truy cập, có nhà cung cấp phụ không?
-6. Cách phối hợp yêu cầu chủ thể, lưu giữ, xóa và kết thúc hợp tác là gì?
+1. Does sharing serve an already recorded purpose or a new purpose?
+2. Which processing step does the recipient execute, and do they use data for their own purposes?
+3. Have lawful basis and sharing conditions under applicable law been established?
+4. Can less data or only aggregate reports checked for re-identification risk be sent?
+5. Where does data go, who has access, and are there subprocessors?
+6. How are subject rights requests, retention, deletion, and offboarding coordinated?
 
-**Hợp đồng với nhà cung cấp không tự làm mọi mục đích sử dụng dữ liệu trở nên hợp pháp.** Cần đối chiếu giữa mục đích, căn cứ, điều kiện chia sẻ và luồng dữ liệu thực tế.
+**A vendor contract does not make every data use lawful.** Reconcile purposes, bases, sharing conditions, and actual data flows.
 
-## 13. Thời hạn lưu giữ gắn với mục đích và căn cứ
+## 13. Retention Periods Tied to Purpose and Basis
 
-Một bản ghi về căn cứ không nên tách khỏi quyết định **giữ dữ liệu đến khi nào**. Hai mục đích dùng cùng email có thể có thời hạn và cách xử lý hết hạn khác nhau, tùy nhu cầu và quy định.
+A basis record must not be separated from deciding **until when data is kept**. Two purposes using the same email may have different durations and expiry handling depending on needs and rules.
 
-| Mục đích minh họa | Câu hỏi lưu giữ |
+| Illustrative Purpose | Retention Question |
 | --- | --- |
-| Xác thực tài khoản | Giữ thông tin nào trong khi dịch vụ còn hiệu lực và sau khi đóng tài khoản? |
-| Hoàn thành khóa học | Có nghĩa vụ lưu chứng cứ hoàn thành hoặc thời hạn theo chính sách đã duyệt không? |
-| Gửi thông báo marketing tùy chọn | Khi người dùng thay đổi lựa chọn, các danh sách gửi và bên nhận được cập nhật ra sao? |
-| An ninh và điều tra sự cố | Thời hạn cần cho phát hiện/điều tra và nghĩa vụ áp dụng là gì? |
-| Báo cáo học tập tổng hợp | Có còn cần giữ bản ghi nhận diện cấp cá nhân sau khi tạo báo cáo không? |
+| Account authentication | Which info stays while service is active and after account closure? |
+| Course completion | Is there an obligation or approved policy duration to retain completion proof? |
+| Optional marketing notifications | When users change preferences, how are mailing lists and vendors updated? |
+| Security and incident investigation | What duration is needed for detection/investigation and applicable obligations? |
+| Aggregate learning reports | Is keeping individual-level records still needed after generating reports? |
 
-Không xác lập một số ngày lưu giữ mặc định cho mọi tình huống. Cần ghi **quy tắc, sự kiện bắt đầu, ngoại lệ, người quyết định và cơ chế xóa/ẩn danh**.
+Avoid setting one default retention day count across all situations. Record **rules, start events, exceptions, decision-makers, and deletion/anonymization methods**.
 
-Quá trình xóa có thể phải xét database, cache, nhật ký, bản sao lưu, kho phân tích, tệp xuất và nhà cung cấp. Trường hợp nghĩa vụ giữ lại còn hiệu lực, tổ chức cần ghi lý do và kiểm soát sử dụng trong phạm vi cho phép; không xóa bằng mọi giá hoặc giữ vô hạn chỉ vì dữ liệu có thể hữu ích về sau.
+Deletion may need to cover databases, caches, logs, backups, analytics warehouses, export files, and vendors. Where valid retention obligations apply, record the rationale and restrict usage within permitted scope—neither deleting recklessly nor keeping indefinitely just in case data proves useful later.
 
-## 14. Đánh giá tác động quyền riêng tư khi rủi ro tăng
+## 14. Privacy Impact Assessment When Risk Rises
 
-Ghi mục đích và căn cứ là điều kiện quan trọng để thực hiện *Privacy Impact Assessment* khi cần, nhưng **không thay thế đánh giá tác động**.
+Documenting purpose and basis is an important prerequisite for conducting a *Privacy Impact Assessment* when needed, yet **does not replace an impact assessment**.
 
-Một số tín hiệu cần sàng lọc:
+Screening signals include:
 
-- Theo dõi hành vi ở quy mô lớn hoặc kết hợp dữ liệu từ nhiều bối cảnh.
-- Dữ liệu nhạy cảm, trẻ em hoặc người có vị thế dễ bị tổn thương.
-- Chấm điểm, phân loại hoặc ra quyết định ảnh hưởng đáng kể đến cá nhân.
-- Thay đổi mục đích ngoài kỳ vọng hợp lý của người có dữ liệu.
-- Chia sẻ rộng, chuyển dữ liệu sang môi trường hoặc bên nhận mới.
-- Kéo dài thời hạn hoặc tăng độ chi tiết tạo khả năng tái nhận diện.
-- Khó cung cấp minh bạch, khó thực hiện quyền hoặc khó ngừng xử lý.
+- Large-scale behavioral tracking or combining data across multiple contexts.
+- Sensitive data, children, or vulnerable persons.
+- Scoring, classification, or decisions significantly affecting individuals.
+- Purpose shifts beyond data subjects' reasonable expectations.
+- Broad sharing, moving data to new environments or recipients.
+- Extending retention or increasing granularity enabling re-identification.
+- Difficulty providing transparency, exercising rights, or halting processing.
 
-Đánh giá nên xem **sự cần thiết, tính tương xứng, rủi ro đối với cá nhân, biện pháp giảm thiểu và rủi ro còn lại**. Việc bắt buộc đánh giá, hình thức và người phê duyệt phải được xác định theo quy định/chính sách áp dụng.
+Assessments should examine **necessity, proportionality, risks to individuals, mitigations, and residual risks**. Mandatory triggers, format, and approvers must follow applicable rules/policies.
 
-## 15. Case study: ghi cơ sở xử lý cho nền tảng học tập
+## 15. Case Study: Documenting Lawful Basis for a Learning Platform
 
-### 15.1. Bối cảnh
+### 15.1. Context
 
-Một tổ chức vận hành nền tảng khóa học cho nhân viên và khách hàng. Sản phẩm có đăng nhập, lưu tiến độ, gửi xác nhận hoàn thành, gửi bản tin khóa học, báo cáo theo phòng ban và phát hiện truy cập bất thường.
+An organization operates a course platform for employees and retail customers. Features include login, progress saving, completion notices, course newsletters, department reports, and anomalous access detection.
 
-Nhóm sản phẩm đề xuất lưu một trường duy nhất ở bảng người dùng:
+Product proposes storing one field on the users table:
 
 ~~~json
 {
@@ -461,203 +461,203 @@ Nhóm sản phẩm đề xuất lưu một trường duy nhất ở bảng ngư�
 }
 ~~~
 
-**Vấn đề:** hai giá trị boolean không nói được mục đích nào đang xử lý, quyền nào có thể thực hiện, căn cứ áp dụng trong quan hệ lao động hay quan hệ khách hàng, hoặc một mục đích đã được thông báo hay chưa.
+**Problem:** two booleans fail to state which purpose is active, which rights apply, which basis fits employment vs. consumer relationships, or whether a purpose was even disclosed.
 
-### 15.2. Tách thành từng hoạt động để đánh giá
+### 15.2. Separating into Activities for Assessment
 
-| Hoạt động | Mục đích cụ thể | Dữ liệu ứng viên | Vấn đề căn cứ/điều kiện phải làm rõ |
+| Activity | Specific Purpose | Candidate Data | Basis / Condition Issues to Clarify |
 | --- | --- | --- | --- |
-| Đăng nhập | Xác thực và cấp quyền truy cập. | Mã tài khoản, dữ liệu xác thực cần thiết. | Vai trò dịch vụ, căn cứ phù hợp, nghĩa vụ bảo vệ và lưu giữ. |
-| Tiếp tục học | Lưu vị trí hoặc trạng thái học. | Mã tài khoản, mã bài, tiến độ. | Quan hệ với dịch vụ được cung cấp, sự cần thiết, thông báo. |
-| Thông báo hoàn thành | Thông báo một sự kiện giao dịch học tập. | Địa chỉ nhận, mã khóa, trạng thái. | Phân biệt thông báo nghiệp vụ với marketing; điều kiện tương ứng. |
-| Bản tin khóa học mới | Gửi nội dung quảng bá tùy chọn. | Địa chỉ nhận, lựa chọn liên quan. | Căn cứ và quản lý lựa chọn, khả năng từ chối/rút lại khi áp dụng. |
-| Báo cáo phòng ban | Đánh giá tiến độ đào tạo ở mức cần thiết. | Nhóm, tỷ lệ hoàn thành; có thể không cần dữ liệu cấp cá nhân. | Người nhận, độ chi tiết, quan hệ lao động, nguy cơ nhóm nhỏ. |
-| An ninh tài khoản | Phát hiện đăng nhập bất thường. | Thời điểm, tín hiệu kỹ thuật phù hợp. | Mục đích an ninh riêng, sự cần thiết, bảo vệ log và thời hạn. |
+| Login | Authenticate and grant access. | Account ID, needed auth credentials. | Service role, appropriate basis, protection and retention duties. |
+| Resume learning | Save position or learning state. | Account ID, lesson ID, progress. | Link to provided service, necessity, notice. |
+| Completion notification | Notify a learning transaction event. | Recipient address, course ID, status. | Distinguish operational notice from marketing; corresponding conditions. |
+| New course newsletter | Send optional promotional content. | Recipient address, relevant choice. | Basis and choice management, refusal/withdrawal capability where applicable. |
+| Department report | Assess training progress at needed level. | Group, completion rate; individual data may be unneeded. | Recipients, granularity, employment context, small-group risk. |
+| Account security | Detect anomalous logins. | Timestamp, suitable technical signals. | Dedicated security purpose, necessity, log protection and duration. |
 
-**Không điền một căn cứ cụ thể vào bảng** chỉ vì tên hoạt động nghe quen thuộc. Căn cứ phải được xác định sau khi biết khung luật, chủ thể, vai trò, điều kiện của dịch vụ, thiết kế và việc xử lý thực tế.
+**Do not fill in a specific basis in the table** merely because an activity name sounds familiar. The basis must be determined after knowing the legal framework, subjects, roles, service terms, design, and actual processing.
 
-### 15.3. Lập hồ sơ cho hai hoạt động
+### 15.3. Documenting Two Activities
 
-**Hoạt động A — Tiếp tục bài học**
+**Activity A — Resuming Lessons**
 
-- Mục đích: người học quay lại vị trí đã dừng.
-- Dữ liệu đề xuất: mã tài khoản, mã bài, vị trí hoặc trạng thái.
-- Ngoài phạm vi: dùng để lập điểm đánh giá năng suất cá nhân nếu chưa có đánh giá riêng.
-- Căn cứ: được người phụ trách xác định và ghi lý do theo quy định áp dụng.
-- Thông báo: mô tả lưu tiến độ và các thông tin cần thiết khác.
-- Thời hạn: theo quy tắc được duyệt cho mục đích học.
-- Thay đổi kích hoạt rà soát: thêm theo dõi từng lần nhấp chuột, gợi ý AI hoặc người nhận khác.
+- Purpose: learner returns to where they paused.
+- Proposed data: account ID, lesson ID, position or state.
+- Out of scope: scoring individual employee productivity without separate assessment.
+- Basis: determined by accountable person with recorded rationale under applicable rules.
+- Notice: describes progress saving and other required info.
+- Retention: per approved rule for learning purposes.
+- Change triggers for review: adding per-click tracking, AI recommendations, or new recipients.
 
-**Hoạt động B — Bản tin quảng bá**
+**Activity B — Promotional Newsletter**
 
-- Mục đích: giới thiệu khóa mới, khác thông báo xác nhận hoàn thành.
-- Dữ liệu ứng viên: địa chỉ nhận và lựa chọn liên quan; không cần toàn bộ lịch sử học nếu nội dung không cá nhân hóa.
-- Căn cứ: đánh giá riêng; nếu dùng sự đồng ý thì áp dụng các điều kiện chứng minh và quản lý lựa chọn theo luật.
-- Quy trình: người dùng có kênh thay đổi lựa chọn; các danh sách gửi và nhà cung cấp phải nhận trạng thái phù hợp.
-- Thời hạn: gắn với mục đích và yêu cầu xử lý khi lựa chọn thay đổi.
-- Ngoài phạm vi: bán danh sách email hoặc dùng cho mục đích đối tác khác chưa được đánh giá.
+- Purpose: introduce new courses, distinct from completion confirmations.
+- Candidate data: recipient address and preference; full learning history unneeded if content is non-personalized.
+- Basis: separate review; if using consent, apply statutory proof and choice-management conditions.
+- Workflow: user has a preference channel; mailing lists and vendors receive accurate statuses.
+- Retention: tied to purpose and handling duties when preferences change.
+- Out of scope: selling email lists or using for unassessed partner purposes.
 
-### 15.4. Tình huống thay đổi: từ tỷ lệ phòng ban sang xếp hạng nhân viên
+### 15.4. Change Scenario: From Department Rates to Employee Rankings
 
-Nhóm nhân sự đang nhận báo cáo **tỷ lệ hoàn thành theo phòng ban**. Sau đó họ yêu cầu **bảng xếp hạng từng nhân viên theo thời điểm đăng nhập và thời gian xem video**.
+HR currently receives **completion rates by department**. Later they request **individual employee rankings by login time and video watch duration**.
 
-Cần xem lại toàn bộ mối liên kết: mục đích, dữ liệu, người bị ảnh hưởng, mức chi tiết, căn cứ, nghĩa vụ minh bạch, tác động việc làm, người nhận, thời hạn và đánh giá tác động khi cần. Không thể coi hoạt động mới là “vẫn mục đích đào tạo” mà bỏ qua thay đổi đáng kể.
+Re-examine the entire chain: purpose, data, affected persons, granularity, basis, transparency duties, employment impact, recipients, retention, and impact assessment where needed. Never treat the new activity as "still training purpose" to bypass significant changes.
 
-Một phương án ít dữ liệu hơn có thể là báo cáo tỷ lệ hoàn thành ở mức nhóm phù hợp, tránh dữ liệu chi tiết hoặc nhóm nhỏ có thể tiết lộ cá nhân. Nhưng **ngay cả báo cáo tổng hợp** cũng phải được đánh giá khả năng nhận diện, mục đích và điều kiện chia sẻ.
+A lower-data option could be group-level completion rates avoiding granular records or small cohorts that reveal individuals. Yet **even aggregate reports** must be assessed for identifiability, purpose, and sharing conditions.
 
-### 15.5. Bản đồ quan hệ hồ sơ
+### 15.5. Record Relationship Map
 
 ~~~mermaid
 flowchart LR
-    U["Dữ liệu người học: email, ID, tiến độ"] --> P1["Mục đích: xác thực"]
-    U --> P2["Mục đích: tiếp tục bài"]
-    U --> P3["Mục đích: bản tin marketing"]
-    U --> P4["Mục đích: báo cáo"]
-    P1 --> B1["Hồ sơ căn cứ + điều kiện 1"]
-    P2 --> B2["Hồ sơ căn cứ + điều kiện 2"]
-    P3 --> B3["Hồ sơ căn cứ + điều kiện 3"]
-    P4 --> B4["Hồ sơ căn cứ + điều kiện 4"]
-    B1 --> E["Thông báo, bằng chứng, quyền, hạn lưu"]
+    U["Learner data: email, ID, progress"] --> P1["Purpose: authentication"]
+    U --> P2["Purpose: resume lesson"]
+    U --> P3["Purpose: marketing newsletter"]
+    U --> P4["Purpose: reporting"]
+    P1 --> B1["Basis record + conditions 1"]
+    P2 --> B2["Basis record + conditions 2"]
+    P3 --> B3["Basis record + conditions 3"]
+    P4 --> B4["Basis record + conditions 4"]
+    B1 --> E["Notices, evidence, rights, retention limits"]
     B2 --> E
     B3 --> E
     B4 --> E
 ~~~
 
-Sơ đồ chỉ mô tả cách tách hồ sơ. Một dữ liệu có thể được xử lý cho nhiều mục đích, nhưng các hoạt động đó phải có phân tích và ranh giới phù hợp; **không tự sao chép cùng một nhãn căn cứ** cho mọi mũi tên.
+The diagram illustrates separating records. One dataset may serve multiple purposes, yet those activities require proper analysis and boundaries; **never copy the same basis label across every arrow**.
 
-## 16. Tổ chức trách nhiệm và quy trình phê duyệt
+## 16. Organizing Responsibilities and Approval Workflows
 
-| Nhóm vai trò | Trách nhiệm điển hình | Bằng chứng để kiểm tra |
+| Role Group | Typical Responsibility | Audit Evidence |
 | --- | --- | --- |
-| Chủ sản phẩm/nghiệp vụ | Mô tả mục đích, đầu ra, dữ liệu cần thiết và lý do thay đổi. | Yêu cầu nghiệp vụ, mô tả mục đích, quyết định phạm vi. |
-| Phụ trách quyền riêng tư/pháp lý | Đánh giá căn cứ, điều kiện, thông báo, quyền và vấn đề luật áp dụng. | Hồ sơ nhận xét, kết quả đánh giá, điều kiện phê duyệt. |
-| Kỹ sư phần mềm/dữ liệu | Kết nối activity ID với API, schema, pipeline, quyền và vòng đời. | Bản đồ luồng, cấu hình, kiểm tra request, log và lưu giữ. |
-| Bảo mật | Kiểm soát truy cập, bảo vệ bí mật, phân quyền và sự cố. | Kết quả rà soát quyền, biện pháp bảo vệ và hồ sơ sự cố. |
-| Nhóm vận hành/chăm sóc | Thực hiện thông báo, lựa chọn và yêu cầu của chủ thể khi áp dụng. | Quy trình, ticket và kết quả xử lý. |
-| Quản lý nhà cung cấp | Rà soát bên nhận, vai trò, mục đích và điều kiện chuyển dữ liệu. | Hợp đồng, danh mục bên nhận, xác nhận kết thúc xử lý. |
-| Người có thẩm quyền phê duyệt | Quyết định theo phân cấp tổ chức sau khi điều kiện được đánh giá. | Phiên bản, ngày phê duyệt, giới hạn và điều kiện rà soát lại. |
+| Product / Business Owner | Describe purpose, outputs, needed data, and change rationale. | Business requirements, purpose description, scope decisions. |
+| Privacy / Legal Lead | Assess basis, conditions, notices, rights, and applicable legal issues. | Review memos, assessment outputs, approval conditions. |
+| Software / Data Engineers | Bind activity IDs to APIs, schemas, pipelines, permissions, and lifecycle. | Flow maps, configs, request/log/retention checks. |
+| Security | Access controls, secrets protection, authorization, and incidents. | Permission review results, safeguards, incident records. |
+| Operations / Support | Execute notices, preferences, and subject requests as applicable. | SOPs, tickets, handling outcomes. |
+| Vendor Management | Review recipients, roles, purposes, and transfer conditions. | Contracts, recipient lists, end-of-processing confirmations. |
+| Approval Authority | Decide per organizational hierarchy after conditions are assessed. | Version, approval date, limits, and re-review triggers. |
 
-**Không giao toàn bộ công việc cho một người điền biểu mẫu.** Chủ nghiệp vụ cần nêu mục đích thực, kỹ thuật cần xác nhận luồng dữ liệu thật, còn chuyên trách cần đánh giá điều kiện căn cứ. Phân công cụ thể phụ thuộc cấu trúc từng tổ chức.
+**Do not dump the whole task onto one person filling a form.** Business owners must state actual purposes, engineering must verify live data flows, and specialists must assess basis conditions. Exact division depends on organizational structure.
 
-### 16.1. Trạng thái quản trị nên có ý nghĩa thực
+### 16.1. Governance Statuses Should Carry Real Meaning
 
-Có thể dùng một chu trình:
+A lifecycle can use:
 
-- **Draft:** mô tả mục đích đang được soạn.
-- **Under review:** đang đánh giá căn cứ và các điều kiện.
-- **Approved with conditions:** đã hoàn thành quy trình tương ứng, kèm điều kiện phải thực thi.
-- **Active:** hoạt động đang xử lý trong phạm vi đã được xác định.
-- **Suspended:** hoạt động bị tạm ngừng khi chưa đáp ứng điều kiện hoặc có vấn đề phải khắc phục.
-- **Retired:** mục đích không còn hoạt động; xử lý dữ liệu còn lưu theo nghĩa vụ và quy tắc hết hạn.
+- **Draft:** purpose description being drafted.
+- **Under review:** assessing basis and conditions.
+- **Approved with conditions:** completed corresponding workflow, with enforceable conditions attached.
+- **Active:** activity processing within defined scope.
+- **Suspended:** activity paused when conditions fail or issues need remediation.
+- **Retired:** purpose inactive; handle remaining data per obligations and expiry rules.
 
-Trạng thái là ví dụ quản trị, **không có giá trị pháp lý tự thân**. Không chuyển từ Draft sang Active chỉ vì một tài khoản quản trị đã nhập chữ “consent”.
+Statuses are governance examples, **carrying no legal validity on their own**. Never promote Draft to Active simply because an admin account typed the word "consent."
 
-## 17. Điểm kiểm tra trong vòng đời phát triển sản phẩm
+## 17. Checkpoints in the Product Development Lifecycle
 
-### 17.1. Trước khi xây tính năng
+### 17.1. Before Building a Feature
 
-- Mục đích có đủ cụ thể để kiểm chứng không?
-- Căn cứ và điều kiện theo luật áp dụng đã được đánh giá chưa?
-- Những trường dữ liệu nào thực sự cần, có phương án ít dữ liệu hơn không?
-- Người được nhắc đến nhưng không trực tiếp dùng dịch vụ có bị ảnh hưởng không?
-- Có cần thông báo, lựa chọn hoặc đánh giá tác động trước khi xử lý không?
+- Is the purpose concrete enough to verify?
+- Have basis and conditions under applicable law been evaluated?
+- Which fields are strictly needed, and are lower-data options available?
+- Are people mentioned without directly using the service affected?
+- Are notices, choices, or impact assessments needed before processing?
 
-### 17.2. Trước khi phát hành
+### 17.2. Before Release
 
-- Hồ sơ mục đích và căn cứ có trạng thái được phép triển khai theo quy trình không?
-- API và SDK thực sự thu những trường nào, so với danh mục?
-- Log, cache, queue, kho phân tích có tạo bản sao hoặc mục đích phụ không?
-- Bên nhận, nhà cung cấp và nơi xử lý có khớp hồ sơ không?
-- Quyền, minh bạch, lưu giữ và xóa đã được triển khai chưa?
+- Do purpose and basis records hold a deployable status per workflow?
+- Which fields do APIs and SDKs actually collect compared to the catalog?
+- Do logs, caches, queues, or analytics stores create extra copies or secondary purposes?
+- Do recipients, vendors, and processing locations match records?
+- Are rights, transparency, retention, and deletion implemented?
 
-### 17.3. Khi vận hành và thay đổi
+### 17.3. During Operations and Change
 
-- Tính năng, event hoặc báo cáo nào mới xuất hiện?
-- Có sử dụng dữ liệu nguồn để huấn luyện AI hoặc suy luận về con người không?
-- Người dùng thay đổi lựa chọn hoặc thực hiện quyền thì những luồng nào phải cập nhật?
-- Có mở rộng sang quốc gia, đối tượng người dùng hoặc nhóm dữ liệu khác không?
-- Có bản ghi cũ được dùng tiếp dù mục đích đã kết thúc không?
+- Which new features, events, or reports appeared?
+- Is source data used to train AI or make inferences about people?
+- When users change preferences or exercise rights, which flows must update?
+- Is there expansion to new countries, audiences, or data categories?
+- Are old records still used even though the purpose ended?
 
-### 17.4. Khi kết thúc xử lý
+### 17.4. At End of Processing
 
-- Căn cứ hoặc mục đích còn hiệu lực không?
-- Dữ liệu nào vẫn cần giữ do nghĩa vụ hoặc ngoại lệ hợp lệ?
-- Các hệ thống chính, bản sao, log, môi trường test và nhà cung cấp được xử lý ra sao?
-- Có bằng chứng hoàn tất và ngày đóng hoạt động không?
+- Are the basis or purpose still valid?
+- Which data still requires retention due to valid obligations or exceptions?
+- How are primary systems, copies, logs, test environments, and vendors handled?
+- Is there completion evidence and an activity retirement date?
 
-## 18. Những sai lầm thường gặp
+## 18. Common Mistakes
 
-| Sai lầm | Vì sao sai | Cách khắc phục |
+| Mistake | Why Incorrect | How to Fix |
 | --- | --- | --- |
-| “Có tên trong database là đủ căn cứ để xử lý.” | Sự tồn tại của dữ liệu không chứng minh tính hợp pháp của mục đích mới. | Xác định riêng từng hoạt động, mục đích, căn cứ và điều kiện. |
-| “Một checkbox chung bao trùm mọi mục đích.” | Khó chứng minh phạm vi và điều kiện lựa chọn. | Đánh giá tách mục đích và hồ sơ lựa chọn phù hợp. |
-| “Cứ dùng sự đồng ý vì dễ giải thích.” | Có thể không phù hợp hoàn cảnh hoặc không bảo đảm các điều kiện áp dụng. | Xác định căn cứ thật theo bối cảnh và luật hiện hành. |
-| “Nếu rút lại thì đổi nhãn căn cứ để tiếp tục.” | Việc đổi nhãn không tạo ra cơ sở hợp lệ. | Đánh giá căn cứ trước xử lý; xử lý rút lại đúng phạm vi và nghĩa vụ. |
-| “Chỉ cần ghi mục đích, không cần bằng chứng.” | Không thể chứng minh các điều kiện đã được xét. | Lưu lập luận, tham chiếu, người chịu trách nhiệm và phiên bản. |
-| “Một tài khoản chỉ có một cơ sở xử lý.” | Các hoạt động khác nhau có thể có mục đích và điều kiện khác nhau. | Liên kết căn cứ với activity/purpose ID, không chỉ user ID. |
-| “Căn cứ hợp lệ nghĩa là được thu mọi thông tin.” | Tính cần thiết, giảm thu, minh bạch, an ninh và các nghĩa vụ vẫn tồn tại. | Gắn đánh giá dữ liệu tối thiểu và vòng đời với hồ sơ. |
-| “Đối tác ký hợp đồng là có thể dùng dữ liệu tùy ý.” | Mục đích, vai trò, căn cứ và điều kiện bên nhận vẫn phải được xem xét. | Ghi rõ luồng chia sẻ và giới hạn dùng tiếp. |
-| “Sổ đăng ký đã duyệt nên hệ thống không cần kiểm tra.” | Pipeline và API thực tế có thể vượt phạm vi đã ghi. | Đối chiếu payload, quyền, báo cáo và luồng thực thi. |
-| “Quyết định năm trước áp dụng mãi mãi.” | Mục đích, pháp luật, công nghệ và người nhận thay đổi. | Đặt trigger, phiên bản và chu kỳ rà soát phù hợp. |
+| "Being in the database is enough basis to process." | Existence of data does not prove lawfulness of a new purpose. | Specify each activity, purpose, basis, and conditions separately. |
+| "One shared checkbox covers all purposes." | Hard to prove scope and choice conditions. | Assess separated purposes and suitable choice records. |
+| "Just use consent because it's easy to explain." | May not fit context or fail applicable conditions. | Identify true basis per context and current effective law. |
+| "If withdrawn, swap basis label to continue." | Relabeling does not create a valid basis. | Assess basis pre-processing; handle withdrawal within scope and duties. |
+| "Only record purpose, no evidence needed." | Cannot prove conditions were examined. | Store rationale, references, accountable persons, and versions. |
+| "One account has only one lawful basis." | Different activities may have differing purposes and conditions. | Link basis to activity/purpose ID, not solely user ID. |
+| "Valid basis means collect any info." | Necessity, minimization, transparency, security, and duties remain. | Bind minimal data and lifecycle assessment to records. |
+| "Vendor signed contract so can use data freely." | Purpose, roles, basis, and recipient conditions still need review. | Explicitly document sharing flows and reuse limits. |
+| "Register approved so system needs no checks." | Live pipelines and APIs can exceed recorded scope. | Verify payloads, permissions, reports, and execution flows. |
+| "Last year's decision applies forever." | Purposes, laws, tech, and recipients evolve. | Set triggers, versioning, and suitable review cadences. |
 
-## 19. Câu hỏi tự kiểm tra
+## 19. Self-Check Questions
 
-**Câu 1.** Nền tảng lưu email để tạo tài khoản. Nhóm marketing muốn dùng ngay email đó để gửi bản tin. Vì sao phải có bước đánh giá riêng?
+**Question 1.** A platform stores email to create accounts. Marketing wants to use that email immediately for newsletters. Why is a separate assessment step needed?
 
-**Gợi ý:** Tạo tài khoản và gửi marketing là các mục đích khác nhau; cần xác định căn cứ và điều kiện cho hoạt động tiếp thị, minh bạch, lựa chọn/quyền và bên nhận nếu có.
+**Guidance:** Account creation and marketing are distinct purposes; must determine basis and conditions for marketing, transparency, choices/rights, and recipients if any.
 
-**Câu 2.** Vì sao giá trị `processing_allowed=true` không đủ làm hồ sơ cơ sở xử lý?
+**Question 2.** Why is `processing_allowed=true` insufficient as a lawful basis record?
 
-**Gợi ý:** Không biết hoạt động nào, mục đích, căn cứ, khung luật, người đưa ra lựa chọn, điều kiện, thông báo, bằng chứng và thời hạn.
+**Guidance:** Does not show which activity, purpose, basis, legal framework, decision-maker, conditions, notice, evidence, or retention limit applies.
 
-**Câu 3.** Nếu hệ thống dùng cùng một mã người học để đăng nhập và để lưu tiến độ, có cần ghi hai hoạt động không?
+**Question 3.** If a system uses the same learner ID for login and saving progress, must two activities be recorded?
 
-**Gợi ý:** Nên phân biệt mục đích và hoạt động tương ứng nếu chúng có phạm vi, điều kiện, dữ liệu hoặc hệ quả khác nhau; không đồng nhất căn cứ chỉ vì dùng chung mã.
+**Guidance:** Distinguish corresponding purposes and activities if they differ in scope, conditions, data, or consequences; never unify bases merely for sharing an ID.
 
-**Câu 4.** Tại sao không thể tự dùng danh sách sáu căn cứ của GDPR làm danh sách áp dụng mặc định cho một dịch vụ bất kỳ?
+**Question 4.** Why cannot GDPR's six-basis list serve as the default list for any arbitrary service?
 
-**Gợi ý:** Hệ thống pháp luật, vai trò, chủ thể, loại dữ liệu và quy định đặc thù có thể khác; cần xác định luật áp dụng và điều kiện thực tế.
+**Guidance:** Legal systems, roles, subjects, data categories, and specific rules may differ; must verify applicable law and factual conditions.
 
-**Câu 5.** Một người dùng rút lại sự đồng ý nhận bản tin. Hồ sơ mục đích giúp xử lý điều gì?
+**Question 5.** A user withdraws newsletter consent. What does the purpose record help handle?
 
-**Gợi ý:** Xác định luồng marketing nào dựa vào sự đồng ý đó, nơi lưu lựa chọn, các bên nhận và tác vụ cần dừng/cập nhật; không mặc nhiên xóa mọi dữ liệu của mục đích độc lập khác có căn cứ hợp lệ.
+**Guidance:** Identifies which marketing flows rely on that consent, where preferences sit, recipients, and tasks to halt/update; avoids blindly deleting data of independent purposes holding valid bases.
 
-**Câu 6.** Nhóm sản phẩm đổi từ báo cáo tỷ lệ hoàn thành chung sang chấm điểm từng nhân viên. Điều gì cần được đánh giá lại?
+**Question 6.** Product shifts from general completion rate reports to scoring individual employees. What must be reassessed?
 
-**Gợi ý:** Mục đích, tác động đến cá nhân, căn cứ, dữ liệu mới, người nhận, độ tin cậy, minh bạch, hạn lưu và đánh giá tác động khi cần.
+**Guidance:** Purpose, individual impact, basis, new data, recipients, reliability, transparency, retention limits, and impact assessment where needed.
 
-**Câu 7.** Khi ghi “cơ sở: tuân thủ nghĩa vụ pháp lý”, cần thêm thông tin gì?
+**Question 7.** When writing "basis: compliance with a legal obligation," what extra info is required?
 
-**Gợi ý:** Nghĩa vụ/quy định cụ thể, đối tượng có nghĩa vụ, phạm vi dữ liệu cần thiết, thời hạn và bằng chứng đánh giá.
+**Guidance:** Specific obligation/rule, obligated entity, necessary data scope, duration, and assessment evidence.
 
-**Câu 8.** Một đối tác xử lý dữ liệu theo chỉ dẫn của tổ chức. Vì sao vẫn phải ghi luồng chia sẻ trong hồ sơ mục đích?
+**Question 8.** A partner processes data on the organization's instructions. Why must the sharing flow still appear in the purpose record?
 
-**Gợi ý:** Để xác định vai trò, mục đích, phạm vi dữ liệu, trách nhiệm, điều kiện chia sẻ, quyền chủ thể, giữ/xóa và khả năng kiểm tra thực tế.
+**Guidance:** To establish roles, purpose, data scope, responsibilities, sharing conditions, subject rights, retention/deletion, and practical auditability.
 
-## 20. Checklist hoàn thiện một bản ghi mục đích và cơ sở xử lý
+## 20. Checklist to Complete a Purpose and Lawful Basis Record
 
-- [ ] Hoạt động và mục đích được mô tả cụ thể, có người chịu trách nhiệm.
-- [ ] Chủ thể dữ liệu, nguồn thu, vai trò tổ chức và khung pháp lý áp dụng được xác định.
-- [ ] Các loại dữ liệu và lý do cần thiết của từng nhóm đã được ghi.
-- [ ] Cơ sở xử lý được xác định theo đúng bối cảnh, không dùng nhãn mặc định.
-- [ ] Có lập luận, điều kiện áp dụng và tham chiếu bằng chứng phù hợp.
-- [ ] Nếu dựa vào sự đồng ý, có cơ chế chứng minh và quản lý lựa chọn/rút lại theo quy định.
-- [ ] Những điều kiện bổ sung cho loại dữ liệu hoặc nhóm chủ thể đặc thù đã được kiểm tra.
-- [ ] Thông báo minh bạch tương ứng với cách xử lý thực tế và được ghi phiên bản.
-- [ ] Quyền của chủ thể và quy trình đáp ứng được xác định.
-- [ ] Bên nhận, nhà cung cấp, luồng chuyển và giới hạn dùng tiếp được ghi nhận.
-- [ ] Thời hạn/tiêu chí lưu giữ và cách xóa hoặc ẩn danh được xác định.
-- [ ] Có sàng lọc rủi ro và đánh giá tác động khi cần.
-- [ ] API, pipeline, log, báo cáo và tích hợp đã được đối chiếu với mục đích đã ghi.
-- [ ] Có trạng thái phê duyệt thực, lịch sử phiên bản, sự kiện phải đánh giá lại.
-- [ ] Nếu chưa đủ điều kiện, có trạng thái chưa triển khai và người xử lý vấn đề.
+- [ ] Activity and purpose described concretely with an accountable owner.
+- [ ] Data subjects, collection source, organizational roles, and applicable legal framework identified.
+- [ ] Data categories and necessity rationale per group documented.
+- [ ] Lawful basis determined accurately for context; no default labels used.
+- [ ] Reasoning, applicable conditions, and suitable evidence references included.
+- [ ] If relying on consent, demonstrable proof and choice/withdrawal management exist per rules.
+- [ ] Supplemental conditions for special data types or subject groups verified.
+- [ ] Transparency notice matches actual processing and is versioned.
+- [ ] Data subject rights and response workflows defined.
+- [ ] Recipients, vendors, transfer flows, and reuse restrictions recorded.
+- [ ] Retention duration/criteria and deletion or anonymization methods specified.
+- [ ] Risk screening and impact assessment performed where needed.
+- [ ] APIs, pipelines, logs, reports, and integrations reconciled against recorded purposes.
+- [ ] Real approval status, version history, and reassessment triggers exist.
+- [ ] If conditions are unmet, marked not-deployed with an owner resolving open issues.
 
-Checklist giúp phát hiện khoảng trống; **nó không phải bản xác nhận tuân thủ pháp luật** khi chưa có đánh giá phù hợp theo luật hiện hành.
+Checklists help uncover gaps; **they are not legal compliance certificates** without proper evaluation under currently effective law.
 
-## 21. Kết luận
+## 21. Conclusion
 
-**Mục đích cho biết dữ liệu được xử lý để làm gì; cơ sở xử lý giải thích vì sao hoạt động cụ thể đó được phép thực hiện theo điều kiện của pháp luật áp dụng.** Cả hai cần được ghi nhận cùng nhau, kèm dữ liệu cần thiết, chủ thể liên quan, vai trò, căn cứ tham chiếu, thông báo, bên nhận, quyền cá nhân, thời hạn, bằng chứng và người chịu trách nhiệm.
+**Purpose tells what data is processed to do; lawful basis explains why that specific activity is permitted under conditions of applicable law.** Both must be documented together, accompanied by required data, involved subjects, roles, cited bases, notices, recipients, individual rights, retention limits, evidence, and accountable owners.
 
-Trong module **SECURITY_DATA_PROTECTION_PRIVACY**, sổ đăng ký mục đích và cơ sở xử lý là điểm kết nối giữa quyết định nghiệp vụ, thiết kế *Privacy by Design*, minh bạch, quản lý chia sẻ, lưu giữ, xóa, thực hiện quyền và đánh giá tác động. Một hồ sơ tốt giúp phát hiện việc mở rộng mục đích sớm và kiểm chứng rằng hệ thống xử lý đúng những gì tổ chức đã xác định.
+In the **SECURITY_DATA_PROTECTION_PRIVACY** module, the purpose and lawful basis register connects business decisions, *Privacy by Design*, transparency, sharing governance, retention, deletion, rights execution, and impact assessment. Good records surface purpose creep early and verify the system processes strictly what the organization established.
 
-**Trước mỗi hoạt động dùng dữ liệu cá nhân, hãy hỏi: “Mục đích cụ thể là gì, cơ sở xử lý nào thực sự phù hợp, bằng chứng nào chứng minh điều kiện, và ai chịu trách nhiệm nếu mục đích thay đổi?”**
+**Before every activity using personal data, ask: "What is the exact purpose, which lawful basis genuinely fits, what evidence proves the conditions, and who owns it if the purpose changes?"**

@@ -1,32 +1,32 @@
 # Search index protection
 
-## 1. Vì sao chỉ mục tìm kiếm cần được bảo vệ như một kho dữ liệu?
+## 1. Why must search indexes be protected like data stores?
 
-**Search index protection** là tập yêu cầu bảo vệ dữ liệu, quyền truy cập và tính đúng đắn trong toàn bộ vòng đời của chỉ mục tìm kiếm: lấy dữ liệu nguồn, biến đổi, lập chỉ mục, truy vấn, lưu bản sao, cập nhật, xóa và phục hồi.
+**Search index protection** is the set of requirements protecting data, access rights, and correctness across the entire lifecycle of a search index: reading source data, transformation, indexing, querying, storing copies, updating, deleting, and recovery.
 
-Một ứng dụng có thể bảo vệ database tốt nhưng vẫn làm lộ dữ liệu qua search. Ví dụ, hồ sơ hỗ trợ chỉ cho phép nhân viên được phân công đọc, trong khi API tìm kiếm dùng một tài khoản có quyền đọc toàn bộ chỉ mục. Nếu không áp đúng phạm vi quyền, tiêu đề, đoạn trích hoặc số lượng kết quả có thể tiết lộ nội dung mà API hồ sơ không cho đọc.
+An application can protect its database well yet still leak data through search. For example, support tickets allow reads only by assigned staff, while the search API uses an account authorized to read the entire index. Without enforcing proper permission scope, titles, snippets, or hit counts can expose content the ticket API withholds.
 
-Chỉ mục không đơn thuần là cấu trúc tăng tốc có thể bỏ qua trong mô hình dữ liệu. Nó có thể giữ nội dung, bản nguồn, token từ văn bản, giá trị phục vụ sắp xếp, metadata quyền và các dạng dữ liệu dẫn xuất. Dữ liệu cũng có thể xuất hiện trong replica, chỉ mục cũ, snapshot, cache, log truy vấn và hàng đợi lập chỉ mục.
+Indexes are not merely acceleration structures safely omitted from data models. They can hold content, source documents, text tokens, sorting values, permission metadata, and derived representations. Data can also live in replicas, old indexes, snapshots, caches, query logs, and indexing queues.
 
-Bài học thuộc chương Data protection, tập trung chuyển các nguy cơ đó thành yêu cầu bảo mật cụ thể, đo được và có thể nghiệm thu. Các thời hạn, tên chỉ mục và tài nguyên trong bài là ví dụ của một hệ thống giả định, không phải giá trị mặc định hay ngưỡng áp dụng chung.
+This lesson belongs to the Data protection chapter and focuses on translating those risks into concrete, measurable, verifiable security requirements. Durations, index names, and resources here are examples for a hypothetical system, not defaults or universal thresholds.
 
-Sau bài học, người học có thể đặc tả:
+After this lesson, learners can specify:
 
-- Dữ liệu nào được phép đi vào chỉ mục và hình thức lưu giữ tương ứng.
-- Cách áp quyền theo tenant, tài liệu và trường trên mọi đường đọc.
-- Cách kiểm soát độ trễ khi thu hồi quyền, xóa dữ liệu hoặc thay đổi mức nhạy cảm.
-- Yêu cầu đối với pipeline, cache, snapshot, reindex và bằng chứng kiểm thử.
+- Which data may enter the index and in what stored form.
+- How permissions by tenant, document, and field are enforced on every read path.
+- How lag is controlled upon permission revocation, data deletion, or sensitivity changes.
+- Requirements for pipelines, caches, snapshots, reindexing, and test evidence.
 
-## 2. Dữ liệu có thể lộ ở những bề mặt nào?
+## 2. On which surfaces can data leak?
 
-Giả sử một hệ thống tìm kiếm phiếu hỗ trợ có các trường:
+Suppose a support-ticket search system has these fields:
 
 ```json
 {
   "documentId": "ticket-demo-42",
   "tenantId": "tenant-demo-a",
-  "title": "Yêu cầu điều chỉnh hồ sơ học tập",
-  "searchText": "Nội dung đã được chọn cho mục đích tìm kiếm",
+  "title": "Learning profile adjustment request",
+  "searchText": "Content selected for search purpose",
   "readPrincipalIds": ["group:support-demo-a"],
   "sourceRevision": 108,
   "classification": "INTERNAL",
@@ -34,128 +34,128 @@ Giả sử một hệ thống tìm kiếm phiếu hỗ trợ có các trường:
 }
 ```
 
-Đây là mô hình minh họa, không phải schema đủ cho mọi hệ thống. `tenantId`, danh sách quyền và phiên bản phải được suy ra từ nguồn có thẩm quyền; không được tin nguyên các giá trị do người dùng cuối tự khai.
+This is an illustrative model, not a complete schema for every system. `tenantId`, permission lists, and revisions must come from authoritative sources; never trust raw end-user claims.
 
-| Bề mặt | Ví dụ dữ liệu có thể bị tiết lộ |
+| Surface | Examples of data that may leak |
 |---|---|
-| Kết quả tài liệu | ID, tiêu đề, nội dung, trường metadata |
-| Highlight hoặc snippet | Đoạn văn nhạy cảm dù phần kết quả chính đã bỏ trường đó |
-| Autocomplete, suggestion, sửa chính tả | Tên hoặc cụm từ chỉ xuất hiện trong tài liệu bị hạn chế |
-| Facet, aggregation và total count | Sự tồn tại và số lượng hồ sơ thuộc một nhóm nhạy cảm |
-| Sắp xếp, scoring và thống kê thuật ngữ | Tín hiệu về dữ liệu ngoài phạm vi mà người gọi được đọc |
-| API đọc khác | Get theo ID, đọc hàng loạt, export, truy vấn nhiều chỉ mục |
-| API quản trị hoặc chẩn đoán | Mapping, term vector, explain, profile hoặc thông tin cấu trúc |
-| Pipeline và vận hành | Payload lỗi, slow log, trace, snapshot và bản reindex |
+| Document results | IDs, titles, contents, metadata fields |
+| Highlights or snippets | Sensitive excerpts even when main results drop that field |
+| Autocomplete, suggestions, spellcheck | Names or phrases appearing only in restricted documents |
+| Facets, aggregations, and total counts | Existence and counts of records in a sensitive group |
+| Sorting, scoring, and term statistics | Signals about out-of-scope data the caller cannot read |
+| Other read APIs | Get by ID, bulk reads, exports, multi-index queries |
+| Admin or diagnostic APIs | Mappings, term vectors, explain, profile, or structural info |
+| Pipelines and operations | Error payloads, slow logs, traces, snapshots, and reindex copies |
 
-Một yêu cầu “không trả tài liệu trái quyền” chưa bao phủ hết bảng này. Cần xác định rõ cả dữ liệu hiển thị lẫn tín hiệu tồn tại mà policy muốn bảo vệ.
+A requirement saying “do not return unauthorized documents” does not cover this whole table. Explicitly define both displayed data and existence signals the policy intends to protect.
 
-Nếu chỉ mục chứa vector hoặc nhiều chunk cho một tài liệu, quyền và vòng đời phải bao phủ từng chunk, metadata, trích dẫn và đường truy xuất nội dung. Không coi vector là dữ liệu vô hại chỉ vì không hiển thị dưới dạng câu văn.
+If an index holds vectors or multiple chunks per document, permissions and lifecycles must cover every chunk, metadata item, citation, and content-retrieval path. Never treat vectors as harmless merely because they are not displayed as prose.
 
-## 3. Mô hình đe dọa và bất biến bảo mật
+## 3. Threat model and security invariants
 
-### 3.1. Các rủi ro cần truy vết
+### 3.1. Risks to trace
 
-| Mã | Tình huống | Hệ quả |
+| Code | Scenario | Consequence |
 |---|---|---|
-| R1 | Người dùng tenant A truy vấn được dữ liệu tenant B | Rò rỉ giữa khách hàng hoặc tổ chức |
-| R2 | Một trường nhạy cảm được ẩn ở giao diện nhưng còn trong index hoặc API khác | Đọc hoặc suy luận nội dung ngoài nhu cầu |
-| R3 | Quyền ở nguồn đã bị thu hồi nhưng chỉ mục, cache hoặc phiên tìm kiếm còn dùng trạng thái cũ | Tiếp tục tiết lộ sau mốc phải ngừng |
-| R4 | Sự kiện cũ hoặc dữ liệu giả ghi đè tenant, ACL hay trạng thái xóa | Mở rộng quyền hoặc làm sống lại dữ liệu |
-| R5 | Tài khoản tìm kiếm có quyền ghi, quản trị hoặc tạo snapshot quá rộng | Sửa kết quả, phá dữ liệu hoặc xuất cả kho |
-| R6 | Reindex, restore hoặc chỉ mục cũ không có policy hiện tại | Tạo đường đọc vòng qua kiểm soát đang áp dụng |
-| R7 | Query tốn tài nguyên hoặc export hàng loạt | Gián đoạn dịch vụ hoặc tăng quy mô lấy dữ liệu |
-| R8 | Query, kết quả và credential bị ghi trong telemetry | Tạo thêm kho dữ liệu nhạy cảm ngoài dự kiến |
+| R1 | Tenant A user queries tenant B data | Cross-customer or cross-organization leak |
+| R2 | Sensitive field hidden in UI remains in index or another API | Reading or inferring content beyond need |
+| R3 | Source permissions revoked while index, cache, or search session keeps old state | Continued exposure past stop deadline |
+| R4 | Stale events or forged data overwrite tenant, ACL, or deletion status | Broadens permissions or resurrects data |
+| R5 | Search account holds excessive write, admin, or snapshot rights | Alters results, destroys data, or exports whole store |
+| R6 | Reindex, restore, or legacy index lacks current policy | Creates bypass around active controls |
+| R7 | Expensive queries or bulk exports | Service disruption or large-scale extraction |
+| R8 | Queries, results, and credentials written to telemetry | Creates unexpected shadow sensitive data stores |
 
-### 3.2. Bất biến phải công bố
+### 3.2. Invariants to publish
 
-Với hệ thống giả định, có thể đặt các bất biến:
+For the hypothetical system, define these invariants:
 
-1. Mọi dữ liệu hoặc tín hiệu được phép trả phải nằm trong phạm vi tenant và policy của người gọi tại thời điểm áp dụng contract.
-2. Người dùng không thể mở rộng phạm vi đó bằng cách sửa query, chọn chỉ mục, chọn field hoặc đổi endpoint.
-3. Dữ liệu không được tìm kiếm khi thiếu metadata bảo mật bắt buộc hoặc khi không chứng minh được metadata còn đủ mới theo yêu cầu.
-4. Tài khoản đọc không được dùng quyền ghi, alias, snapshot hoặc reindex để tạo một bản sao dễ truy cập hơn.
-5. Việc xóa hay thu hồi không được bị đảo ngược bởi replay sự kiện, rollback hoặc restore.
+1. All returned data or signals must stay within the caller's tenant and policy scope at contract enforcement time.
+2. Users cannot expand that scope by modifying queries, choosing indexes, selecting fields, or switching endpoints.
+3. Data is unsearchable when mandatory security metadata is missing or cannot be proven fresh enough per requirements.
+4. Read accounts cannot use write, alias, snapshot, or reindex privileges to create an easier-to-access copy.
+5. Deletions or revocations cannot be reversed by event replays, rollbacks, or restores.
 
-Không mô tả bất biến tuyệt đối nếu kiến trúc còn chấp nhận một cửa sổ cũ. Phải nói rõ mốc bắt đầu, ngân sách thời gian và hành vi khi không giữ được ngân sách đó.
+Never state absolute invariants if the architecture accepts a staleness window. Explicitly state start anchors, time budgets, and behavior when budgets cannot be held.
 
-## 4. Giảm dữ liệu ngay trước khi lập chỉ mục
+## 4. Minimize data right before indexing
 
-### 4.1. Lập danh mục trường theo mục đích
+### 4.1. Catalog fields by purpose
 
-Từng trường cần có quyết định riêng về khả năng tìm kiếm, lưu giữ, trả về, tổng hợp và retention. Không sao chép toàn bộ row hoặc JSON nguồn chỉ vì thuận tiện.
+Each field needs explicit decisions for searchability, storage, returnability, aggregation, and retention. Never copy whole source rows or JSON payloads merely for convenience.
 
-| Trường minh họa | Quyết định của profile tìm phiếu hỗ trợ |
+| Illustrative field | Support-ticket search profile decision |
 |---|---|
-| `documentId` | Giữ định danh tham chiếu, vẫn kiểm quyền khi mở hồ sơ |
-| `tenantId`, metadata quyền | Bắt buộc, lấy từ nguồn tin cậy, chỉ dùng theo policy |
-| `title`, `searchText` | Chỉ nhận nội dung đã được duyệt cho tìm kiếm |
-| Email, số điện thoại | Chỉ đưa vào nếu có nhu cầu rõ ràng và profile truy vấn phù hợp |
-| Mật khẩu, mã khôi phục, access token, private key | Không đưa vào chỉ mục nghiệp vụ này |
-| Nội dung ghi chú riêng | Không gộp vào trường tìm kiếm chung cho mọi nhân viên |
-| Payload debug hoặc bản request gốc | Không lưu kèm tài liệu tìm kiếm |
+| `documentId` | Keep reference ID; still verify permissions when opening ticket |
+| `tenantId`, permission metadata | Mandatory, sourced from trusted authority, used strictly per policy |
+| `title`, `searchText` | Accept only content approved for search |
+| Email, phone number | Include only with clear need and matching query profile |
+| Passwords, recovery codes, access tokens, private keys | Exclude from this business index |
+| Private note contents | Never merge into general search fields for all staff |
+| Debug payloads or raw requests | Never store alongside search documents |
 
-Profile phải bao phủ cả nội dung trong file đính kèm và các trường tự do. Chỉ cấm một tên field không ngăn người dùng dán credential vào một trường văn bản được phép.
+Profiles must cover attachment contents and free-text fields too. Banning a field name does not stop users from pasting credentials into an allowed text field.
 
-### 4.2. Không searchable không có nghĩa là không lưu
+### 4.2. Non-searchable does not mean non-stored
 
-Trong Elasticsearch, `_source` chứa nội dung JSON được gửi khi lập chỉ mục và có thể được trả qua thao tác đọc; xem [tài liệu về `_source`](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/mapping-source-field). Vì vậy, tắt khả năng lập chỉ mục của một field không phải bằng chứng rằng giá trị đã bị loại khỏi dữ liệu lưu hoặc mọi đường đọc.
+In Elasticsearch, `_source` holds the JSON submitted at indexing time and can be returned via read operations; see [`_source` documentation](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/mapping-source-field). Therefore, disabling indexing on a field is not proof that the value was removed from stored data or all read paths.
 
-Tương tự, một lựa chọn chỉ trả vài field trong response không tự tạo ranh giới quyền. [Tài liệu retrieve selected fields](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/retrieve-selected-fields) mô tả những cách lấy field khác nhau; đặc tả bảo mật phải đánh giá toàn bộ cách đọc được cấp cho tài khoản.
+Similarly, selecting only a few fields in responses does not build an authorization boundary. [Retrieve selected fields documentation](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/retrieve-selected-fields) shows different ways to fetch fields; security specifications must assess every read capability granted to an account.
 
-Cách giảm phơi lộ trực tiếp là không gửi dữ liệu không cần thiết vào search ngay từ đầu. Sau đó mới bổ sung các kiểm soát theo tài liệu, field và endpoint phù hợp.
+The direct way to lower exposure is never sending unneeded data to search in the first place. Then layer document-, field-, and endpoint-appropriate controls on top.
 
-### 4.3. Schema phải được quản lý
+### 4.3. Schemas must be governed
 
-Dùng allowlist cho tài liệu đầu ra của indexer và đánh giá thay đổi mapping. Một field mới hoặc một multi-field có thể mở thêm khả năng truy vấn, trả giá trị hay tổng hợp.
+Use an allowlist for indexer output documents and review mapping changes. A new field or multi-field can open extra query, retrieval, or aggregation capabilities.
 
-Không yêu cầu “dùng strict mapping là đủ”. Cần đặc tả cả việc biến đổi payload, nội dung trường tự do, lỗi schema và nơi giữ bản ghi bị cách ly.
+Do not say “strict mapping is enough.” Specify payload transformation, free-text contents, schema errors, and quarantine handling for rejected records.
 
-## 5. Tách tenant, quyền tài liệu và quyền trường
+## 5. Separating tenants, document permissions, and field permissions
 
-### 5.1. Tách index hay dùng index chung?
+### 5.1. Separate indexes or shared index?
 
-| Phương án | Lợi ích có thể đạt | Điều vẫn phải kiểm soát |
+| Approach | Potential benefit | What still needs control |
 |---|---|---|
-| Chỉ mục riêng theo tenant hoặc miền nhạy cảm | Giảm mức dùng chung dữ liệu và đơn giản hóa một số quyền | Wildcard, tài khoản đa tenant, snapshot, routing và endpoint quản trị |
-| Chỉ mục chung có metadata quyền | Thuận tiện cho vận hành nhiều tập dữ liệu | Predicate bắt buộc, DLS/FLS phù hợp, giới hạn suy luận và mọi API đọc |
-| Cluster hoặc deployment riêng | Tạo ranh giới hạ tầng mạnh hơn cho miền cần cô lập | IAM, quyền quản trị, repository và kết nối giữa các hệ thống |
+| Separate index per tenant or sensitive domain | Lowers shared data footprint and simplifies some permissions | Wildcards, multi-tenant accounts, snapshots, routing, admin endpoints |
+| Shared index with permission metadata | Operational convenience across many datasets | Mandatory predicates, proper DLS/FLS, inference limits, all read APIs |
+| Separate cluster or deployment | Stronger infrastructure isolation for sensitive domains | IAM, admin rights, repositories, cross-system connections |
 
-Tên index, alias hoặc routing không tự chứng minh cách ly. Phải chứng minh người gọi không thể chọn một tên khác, truy cập chỉ mục gốc hoặc đi qua một thao tác không áp bộ lọc tương ứng.
+Index names, aliases, or routing alone do not prove isolation. Prove callers cannot pick another name, hit raw underlying indexes, or invoke an operation skipping filters.
 
-### 5.2. DLS và FLS là các cơ chế có phạm vi cụ thể
+### 5.2. DLS and FLS are scoped mechanisms
 
-**Document-level security — DLS** giới hạn tài liệu được đọc; **field-level security — FLS** giới hạn trường được đọc. Cần xác nhận hành vi của sản phẩm, phiên bản và cấu hình đang dùng, kể cả cách kết hợp nhiều role.
+**Document-level security (DLS)** restricts readable documents; **field-level security (FLS)** restricts readable fields. Confirm behavior for your exact product, version, and configuration, including how multiple roles combine.
 
-Ví dụ, [tài liệu DLS của OpenSearch](https://docs.opensearch.org/latest/security/access-control/document-level-security/) phân biệt kiểm soát đọc với quyền ghi và lưu ý kiểu dữ liệu của thuộc tính dùng cho điều kiện quyền. Trường chứa ID tenant hoặc principal cần so khớp chính xác theo contract; không dùng phân tích toàn văn khiến hai ID khác nhau trở thành các token dễ khớp nhầm.
+For instance, [OpenSearch DLS documentation](https://docs.opensearch.org/latest/security/access-control/document-level-security/) distinguishes read controls from write permissions and notes field-type requirements for filter predicates. Fields storing tenant or principal IDs need exact-match semantics per contract; avoid full-text analysis that could tokenize two distinct IDs into accidental matches.
 
-[FLS của OpenSearch](https://docs.opensearch.org/latest/security/access-control/field-level-security/) cũng yêu cầu xem xét subfield và tương tác với DLS. Một đặc tả chỉ nhắc tên field cha có thể bỏ sót đường truy cập qua biến thể của nó.
+[OpenSearch FLS](https://docs.opensearch.org/latest/security/access-control/field-level-security/) also requires reviewing subfields and interactions with DLS. Specifications naming only parent fields can miss access paths through their variants.
 
-Quyền thực tế phải được kiểm tra sau khi hợp nhất mọi role, nhóm, API key và quyền kế thừa. Không nghiệm thu từng role riêng lẻ rồi suy rằng tổ hợp role vẫn giữ cùng mức hạn chế.
+Effective permissions must be tested after merging all roles, groups, API keys, and inherited privileges. Never sign off on roles individually and assume their combination keeps the same restrictions.
 
-### 5.3. Không suy rộng cơ chế sang mọi loại rò rỉ
+### 5.3. Do not over-extrapolate mechanisms to every leak type
 
-Elastic ghi nhận các giới hạn của DLS, bao gồm ảnh hưởng của thống kê toàn index tới scoring và một số khả năng suy ra thông tin tổng hợp; xem [giới hạn document/field security](https://www.elastic.co/docs/deploy-manage/users-roles/cluster-or-deployment-auth/controlling-access-at-document-field-level).
+Elastic documents DLS limitations, including effects of index-wide term statistics on scoring and certain aggregate-inference vectors; see [document and field access control limits](https://www.elastic.co/docs/deploy-manage/users-roles/cluster-or-deployment-auth/controlling-access-at-document-field-level).
 
-Nếu yêu cầu là tenant A không được suy ra sự tồn tại dữ liệu tenant B, phải đánh giá mức cô lập và các API được mở tương ứng. Không thay yêu cầu này bằng câu “đã bật DLS”. Có thể phải tách miền dữ liệu hoặc đóng tính năng không đáp ứng bảo đảm.
+If requirements forbid tenant A from inferring the existence of tenant B data, evaluate isolation level and enabled APIs accordingly. Never substitute “DLS is enabled” for that requirement. Separate data domains or disabling non-compliant features may be necessary.
 
-## 6. Cổng tìm kiếm phải tạo phạm vi từ ngữ cảnh tin cậy
+## 6. Search gateways must scope from trusted context
 
-Một kiến trúc có cổng tìm kiếm trung gian có thể giúp kiểm soát contract công khai. Tuy nhiên, cổng chỉ hữu ích khi client không có đường gọi trực tiếp search engine bằng tài khoản quyền rộng.
+An intermediary search gateway helps enforce public contracts. However, the gateway helps only if clients lack direct paths to query the search engine with broad accounts.
 
 ```mermaid
 flowchart LR
-    U[Người dùng] --> G[Search API]
-    G --> A[Xác thực và policy hiện hành]
-    G --> Q[Bộ tạo query có scope bắt buộc]
-    Q --> I[Search engine được bảo vệ]
-    I --> F[Kiểm tra và tạo response]
+    U[User] --> G[Search API]
+    G --> A[Authentication and current policy]
+    G --> Q[Scoped query builder]
+    Q --> I[Protected search engine]
+    I --> F[Verify and build response]
     F --> U
-    S[Nguồn có thẩm quyền] --> P[Pipeline có version và ACL]
+    S[Authoritative source] --> P[Versioned pipeline with ACLs]
     P --> I
-    I --> B[Snapshot được bảo vệ]
+    I --> B[Protected snapshots]
 ```
 
-Mã giả:
+Pseudocode:
 
 ```text
 search(identity, userInput):
@@ -178,187 +178,187 @@ search(identity, userInput):
     return buildAuthorizedResponse(result, context, authorization)
 ```
 
-Ở đây, `principalSet` do hệ thống quyền xác định; không lấy từ tham số người dùng tự gửi. `AND` là sự kết hợp bắt buộc, không phải một nhánh tùy chọn mà query toàn văn có thể làm vô hiệu.
+Here, `principalSet` comes from the authorization system, never user-supplied parameters. `AND` is a mandatory conjunction, not an optional clause that full-text query syntax can override.
 
-API công khai có thể chỉ cho nhập từ khóa, bộ lọc nghiệp vụ đã duyệt và lựa chọn sắp xếp trong allowlist. Nếu cho gửi DSL đầy đủ, cần phân tích tác động của từng khả năng; không mặc định DSL là đầu vào vô hại vì nó không phải SQL.
+Public APIs may accept only keywords, approved business filters, and allowlisted sort choices. If accepting full query DSLs, analyze the impact of every feature; never assume a DSL is harmless merely because it is not SQL.
 
-Trong ví dụ, client không tự chọn index, field tùy ý, script, truy vấn liên cluster hoặc chức năng quản trị. Các nhu cầu đó, nếu có, dùng contract và quyền riêng.
+In the example, clients cannot select indexes, arbitrary fields, scripts, cross-cluster searches, or admin functions. Such needs, if valid, use separate contracts and permissions.
 
-## 7. Lọc trước khi tính kết quả, không chỉ sau khi lấy hits
+## 7. Filter before computing results, not only after fetching hits
 
-### 7.1. Vì sao post-filter ở ứng dụng chưa đủ?
+### 7.1. Why application-side post-filtering is insufficient
 
-Một cách làm yếu là tìm trên toàn bộ dữ liệu, nhận 100 hits rồi xóa tài liệu trái quyền trước khi trả response. Cách này có thể vẫn để lộ:
+A weak pattern searches everything, pulls 100 hits, and strips unauthorized documents before returning the response. That can still leak:
 
-- Tổng số kết quả hoặc các bucket thống kê tính trên tập rộng hơn.
-- Gợi ý hoặc highlight được tạo từ tài liệu không được phép.
-- Dấu vết qua phân trang, sắp xếp và sự hiện diện của dữ liệu ngoài phạm vi.
-- Payload nhạy cảm đi vào bộ nhớ, trace hoặc log của ứng dụng trung gian.
+- Total hit counts or statistical buckets computed over the broader set.
+- Suggestions or highlights built from unauthorized documents.
+- Traces via pagination, sorting, and presence of out-of-scope data.
+- Sensitive payloads entering intermediate app memory, traces, or logs.
 
-Yêu cầu đúng phải đặt phạm vi quyền vào nơi các kết quả hoặc tín hiệu được tính, và kiểm chứng từng tính năng. Kiểm lại quyền cho từng hit có thể là lớp bổ sung, nhưng không sửa được một aggregation đã tính từ dữ liệu trái quyền.
+Proper requirements place permission scope where results and signals are computed, and verify every feature. Re-checking each hit can serve as defense in depth, yet cannot fix an aggregation already computed over unauthorized records.
 
-### 7.2. Mỗi tính năng có contract riêng
+### 7.2. Each feature needs its own contract
 
-| Tính năng | Yêu cầu cần có |
+| Feature | Required controls |
 |---|---|
-| Hits và get theo ID | Chỉ trả tài liệu trong tenant và quyền hiện hành |
-| Snippet, highlight | Chỉ tạo từ field và phiên bản nội dung được phép |
-| Facet, count, aggregation | Chỉ dùng tập dữ liệu được phép hoặc bị tắt nếu không đáp ứng bảo đảm |
-| Autocomplete, suggestion | Có phạm vi quyền phù hợp; không dùng từ điển toàn hệ thống nếu gây lộ |
-| Export và truy vấn nhiều tài liệu | Giữ quyền theo từng đối tượng và giới hạn quy mô |
-| Cuộn trang hoặc phiên tìm kiếm dài | Xử lý thay đổi quyền và thời hạn context theo policy |
-| Truy vấn vector hoặc chunk | Áp đúng quyền ở khâu truy xuất và dữ liệu trả về |
+| Hits and get by ID | Return only documents matching tenant and current permissions |
+| Snippets, highlights | Generate only from permitted fields and content versions |
+| Facets, counts, aggregations | Use only permitted dataset or disable if guarantees fail |
+| Autocomplete, suggestions | Scope permissions properly; never use system-wide dictionaries if leaking |
+| Exports and multi-document reads | Enforce per-object rights and volume limits |
+| Pagination or long search sessions | Handle permission shifts and context expirations per policy |
+| Vector or chunk queries | Enforce permissions at retrieval and on returned content |
 
-Không tự giả định mọi tính năng hỗ trợ cùng kiểu lọc hoặc DLS. Nếu tính năng không hỗ trợ kiểm soát cần thiết, đặc tả phải chọn giải pháp khác hoặc loại nó khỏi profile được phép.
+Never assume every feature supports the same filters or DLS. If a feature lacks required controls, specifications must pick an alternative or exclude it from the allowed profile.
 
-### 7.3. Không tái sử dụng snippet cũ sau khi policy đổi
+### 7.3. Never reuse stale snippets after policy changes
 
-Một tài liệu vẫn có thể được đọc nhưng một đoạn nội dung đã bị xóa hoặc chuyển sang mức nhạy cảm cao hơn. Chỉ kiểm tra “người dùng còn quyền đọc tài liệu” không đủ để cho phép trả snippet cũ.
+A document may stay readable while a paragraph was deleted or raised in sensitivity. Checking only “user still has read access to document” is insufficient to return old snippets.
 
-Cần gắn output với phiên bản nội dung và policy thích hợp, hoặc lấy đoạn hiển thị từ nguồn đã được làm sạch hiện hành. Quy tắc đồng bộ phải bao phủ thay đổi field, không chỉ thay đổi ACL của cả tài liệu.
+Bind outputs to appropriate content and policy versions, or pull snippets from currently sanitized sources. Synchronization rules must cover field edits, not just document-level ACL changes.
 
-## 8. Độ mới của ACL là một yêu cầu bảo mật
+## 8. ACL freshness is a security requirement
 
-### 8.1. Phân biệt ghi nhận thay đổi với ngừng tiết lộ
+### 8.1. Distinguish recording changes from stopping disclosure
 
-Chuỗi cập nhật có thể đi qua nhiều mốc:
+Updates can pass through multiple milestones:
 
 ```text
-T0: nguồn commit thu hồi quyền hoặc thay đổi dữ liệu
-T1: sự kiện xuất hiện trong queue
-T2: indexer xử lý phiên bản mới
-T3: thay đổi có hiệu lực trên đường search thực tế
-T4: cache, context cũ và đường đọc khác không còn trả dữ liệu bị cấm
+T0: source commits permission revocation or data edit
+T1: event enters queue
+T2: indexer processes new version
+T3: change takes effect on live search paths
+T4: caches, old contexts, and other read paths stop returning forbidden data
 ```
 
-HTTP thành công từ một thao tác ghi index không tự chứng minh mọi đường tìm kiếm đã thấy trạng thái mới. Elasticsearch có cơ chế near-real-time search và refresh; xem [tài liệu near-real-time search](https://www.elastic.co/docs/manage-data/data-store/near-real-time-search). Không dùng một refresh interval mặc định như bằng chứng về thời hạn thu hồi quyền toàn hệ thống.
+An HTTP success from an indexing call does not prove every search path sees the new state. Elasticsearch uses near-real-time search and refreshes; see [near-real-time search documentation](https://www.elastic.co/docs/manage-data/data-store/near-real-time-search). Never cite a default refresh interval as proof of system-wide revocation timing.
 
-### 8.2. Ví dụ ngân sách thu hồi
+### 8.2. Example revocation budget
 
-> Sau khi nguồn có thẩm quyền commit quyết định thu hồi tại T0, mọi response tìm kiếm được phát hành từ T0 + 60 giây trở đi phải không còn tiết lộ hits, snippet hoặc thống kê thuộc phạm vi quyền đã bị thu hồi.
+> After the authoritative source commits a revocation at T0, all search responses emitted at or after T0 + 60 seconds must stop disclosing hits, snippets, or statistics belonging to the revoked scope.
 
-Đây là mục tiêu của hệ thống giả định. Muốn cam kết phải chỉ ra cơ chế: quyền hiện hành tại query gateway, metadata cập nhật có bảo đảm, overlay thu hồi hoặc phương án tương đương. Cơ chế phải bao phủ toàn bộ output được cho phép.
+This is a target for the hypothetical system. Committing to it requires specifying mechanisms: live permission checks at the query gateway, guaranteed metadata updates, revocation overlays, or equivalents. Mechanisms must cover all allowed outputs.
 
-Nếu độ cũ vượt ngân sách hoặc không xác minh được trạng thái, hệ thống phải ngừng phục vụ phạm vi bị ảnh hưởng hay từ chối tính năng liên quan. Không tiếp tục trả kết quả cũ vô hạn vì queue đang lag.
+If staleness exceeds the budget or state cannot be verified, stop serving the affected scope or disable related features. Never keep serving stale results indefinitely just because queues lag.
 
-Đặc tả cũng cần nêu hành vi của request đang chạy và dữ liệu đã được giao trước mốc. Không thể thu hồi tri thức mà người nhận đã đọc; yêu cầu ở đây kiểm soát việc tiếp tục phát hành dữ liệu từ hệ thống.
+Specifications must also state behavior for in-flight requests and data delivered before the cutoff. Knowledge a recipient already read cannot be recalled; requirements here govern stopping further system disclosure.
 
-### 8.3. Đo ở phía consumer
+### 8.3. Measure on the consumer side
 
-Đo từ quyết định ở nguồn tới response cuối cùng mà các node, replica, cache hoặc context có thể trả. Theo dõi queue lag là một chỉ báo, không thay thế phép đo kết quả.
+Measure from source decision to final responses nodes, replicas, caches, or contexts can emit. Monitoring queue lag is an indicator, not a substitute for measuring outcomes.
 
-Nếu chỉ có số liệu p99, cần nói rõ cách xử lý các trường hợp vượt ngưỡng. Một yêu cầu không chấp nhận tiết lộ quá hạn phải có chặn phục vụ khi quá hạn, không chỉ đặt cảnh báo.
+If reporting only p99, specify handling for tail outliers. A requirement permitting zero overdue exposure must block serving when past budget rather than merely alerting.
 
-## 9. Pipeline phải bảo vệ tenant, ACL và tính toàn vẹn
+## 9. Pipelines must protect tenant, ACLs, and integrity
 
-### 9.1. Dữ liệu và metadata phải đi cùng nhau
+### 9.1. Data and metadata must travel together
 
-Indexer cần có danh tính workload riêng, chỉ nhận nguồn và phạm vi được cấp. Tenant, ACL, classification và trạng thái hiệu lực phải đến từ nguồn đáng tin cậy hoặc được xác minh trước khi ghi.
+Indexers need dedicated workload identities granted only approved sources and scopes. Tenants, ACLs, classifications, and active statuses must originate from trusted sources or be verified before writing.
 
-Thiếu ACL không được hiểu thành public. Sự kiện không hợp lệ cần bị từ chối hoặc cách ly trong vùng có bảo vệ, không đưa vào index bằng một quyền mặc định rộng hơn.
+Missing ACLs must never default to public. Invalid events must be rejected or quarantined in protected storage, never indexed under broader defaults.
 
-Nếu một tài liệu sinh nhiều chunk, mọi chunk phải kế thừa đúng metadata và source revision. Cập nhật ACL hoặc xóa phải bao phủ toàn bộ tập chunk, kể cả bản được tạo bởi pipeline cũ.
+If one document yields multiple chunks, every chunk must inherit proper metadata and source revisions. ACL updates or deletions must cover the whole chunk set, including chunks created by older pipelines.
 
-### 9.2. Sự kiện cũ không được làm sống lại dữ liệu
+### 9.2. Stale events must not resurrect data
 
-Yêu cầu cần xử lý trùng lặp, đảo thứ tự và retry. Một bản cập nhật cũ không được ghi đè ACL mới; một sự kiện tạo cũ không được tái tạo tài liệu sau khi đã xóa.
+Requirements must handle duplicates, out-of-order delivery, and retries. Stale updates must never overwrite newer ACLs; stale create events must never recreate documents after deletion.
 
-Một cách đặc tả là dùng revision có thứ tự từ nguồn có thẩm quyền, bao phủ trạng thái dữ liệu và quyền liên quan. Nếu nội dung và ACL có luồng version riêng, phải có quy tắc kết hợp rõ ràng; không tùy ý chọn timestamp lớn hơn rồi coi trạng thái đã nhất quán.
+One specification uses ordered revisions from the authoritative source covering data and relevant permissions. If content and ACLs have independent version streams, define explicit merge rules; never blindly pick the higher timestamp and assume consistency.
 
-Trạng thái xóa hoặc tombstone cần được giữ đủ cho cửa sổ replay mà hệ thống cho phép, hoặc có cơ chế đối chiếu nguồn tương đương. Xóa tombstone quá sớm có thể mở đường cho dữ liệu cũ quay lại.
+Deletion markers or tombstones must survive at least across the supported replay window, or pair with equivalent source reconciliation. Purging tombstones too early reopens paths for stale data to return.
 
-### 9.3. Phân biệt chấp nhận ghi với hoàn tất bảo vệ
+### 9.3. Distinguish write acceptance from protection completion
 
-Một bulk request có thể có lỗi ở từng phần tử. Pipeline phải kiểm kết quả của từng thao tác, retry có kiểm soát và theo dõi độ hội tụ của cả nội dung lẫn ACL. Không đánh dấu batch hoàn tất chỉ vì lớp HTTP đã trả thành công.
+A bulk request can fail per item. Pipelines must check individual operation outcomes, retry boundedly, and track convergence of both content and ACLs. Never mark batches complete solely because the HTTP layer returned success.
 
-Job đối soát cần phát hiện tài liệu thiếu, thừa, sai tenant, sai revision hoặc khác policy. Việc đối soát không được tự nới quyền để làm số lượng bản ghi khớp nhau.
+Reconciliation jobs must detect missing, extra, wrong-tenant, wrong-revision, or policy-mismatched documents. Reconciliation must never widen permissions just to make record counts match.
 
-## 10. Cache, phân trang và đường truy cập trực tiếp
+## 10. Caches, pagination, and direct access paths
 
-Cache response của ứng dụng phải phân biệt những ngữ cảnh có quyền khác nhau. Key cache có thể cần tenant, phạm vi quyền, phiên bản policy, query chuẩn hóa, field và lựa chọn phân trang theo thiết kế. Cache chỉ theo chuỗi từ khóa dễ trả kết quả của người trước cho người sau.
+Application response caches must separate contexts with differing permissions. Cache keys may need tenant, permission scope, policy version, normalized query, fields, and pagination options per design. Caching solely by keyword string easily leaks prior users' results to subsequent callers.
 
-Không mặc định “cùng role” nghĩa là cùng quyền: hai người có cùng tên role vẫn có thể khác tenant, nhóm, quyền trên tài liệu hoặc thời hạn được cấp.
+Never assume “same role” means identical permissions: two users sharing a role name can still differ in tenant, groups, per-document grants, or grant expirations.
 
-Khi quyền thay đổi, cần invalidation hoặc cơ chế version/TTL cùng kiểm tra hiện hành đáp ứng ngân sách. TTL riêng lẻ không bảo đảm thu hồi nhanh hơn chính TTL và các độ trễ khác.
+When permissions change, apply invalidation or version/TTL mechanisms plus live checks meeting budgets. TTL alone never guarantees revocation faster than the TTL plus other latencies.
 
-Context phân trang, cursor hoặc point-in-time phải được ràng buộc với người gọi và scope. Nếu context giữ trạng thái cũ, cần hủy, làm mới hoặc áp policy hiện hành trước khi tiếp tục trả dữ liệu theo contract. Không cho một cursor trở thành credential chuyển giao tùy ý.
+Pagination contexts, cursors, or point-in-time handles must bind to callers and scope. If contexts retain old state, cancel, refresh, or reapply current policy before returning further data per contract. Never let a cursor act as a transferable bearer credential.
 
-Những đường vòng phải nằm trong kiểm thử:
+Bypass paths to include in tests:
 
-- Endpoint đọc theo ID hoặc đọc hàng loạt không đi qua UI search.
-- Tên chỉ mục cũ, alias khác, wildcard và chỉ mục sau rollover.
-- Dashboard, API console, export và credential dùng cho chẩn đoán.
-- Truy cập trực tiếp từ mạng nội bộ hoặc workload khác.
-- Truy vấn nhiều chỉ mục hay liên cluster nếu được triển khai.
+- Get-by-ID or bulk-read endpoints bypassing the search UI.
+- Old index names, alternate aliases, wildcards, and post-rollover indexes.
+- Dashboards, API consoles, exports, and diagnostic credentials.
+- Direct access from internal networks or other workloads.
+- Multi-index or cross-cluster queries if enabled.
 
-## 11. Quyền vận hành, mã hóa và giới hạn tài nguyên
+## 11. Operational permissions, encryption, and resource limits
 
-### 11.1. Tách danh tính theo nhiệm vụ
+### 11.1. Separate identities by duty
 
-| Danh tính | Quyền minh họa |
+| Identity | Illustrative permissions |
 |---|---|
-| Search API | Đọc những index và chức năng phục vụ đã duyệt; không ghi hoặc quản trị |
-| Indexer | Ghi cập nhật trong phạm vi nguồn và index được cấp; không quản lý role hoặc repository |
-| Job xóa/đối soát | Các thao tác cần thiết theo nhiệm vụ, có audit và giới hạn phạm vi |
-| Job snapshot/restore | Quyền backup/restore riêng, không dùng làm credential phục vụ người dùng |
-| Quản trị khẩn cấp | Quyền có thời hạn, xác thực phù hợp và truy vết theo quy trình |
+| Search API | Read approved serving indexes and features; no writes or admin |
+| Indexer | Write updates within granted sources and indexes; no role or repository management |
+| Delete/reconciliation job | Necessary task operations, audited and scoped |
+| Snapshot/restore job | Separate backup/restore permissions, never used as user-serving credentials |
+| Emergency admin | Time-bound privileges, strong authentication, audited per procedure |
 
-Quyền đọc tài liệu không được kéo theo quyền snapshot, clone, reindex hoặc đổi alias để mở một bản sao. Phải kiểm tra các thao tác thực tế của engine, không chỉ tên vai trò do nhóm phát triển đặt.
+Document read rights must never imply snapshot, clone, reindex, or alias-swap rights to open copies. Inspect real engine operations, not just role names chosen by developers.
 
-### 11.2. Mã hóa bảo vệ lớp nào?
+### 11.2. Which layers does encryption protect?
 
-Dùng kênh mã hóa và xác minh danh tính đầu cuối theo thiết kế cho kết nối client, gateway, node, pipeline và repository. Bảo vệ dữ liệu lưu trên volume, snapshot và bản sao tương ứng; quản lý khóa tách khỏi dữ liệu theo mô hình vận hành.
+Use encrypted channels and endpoint identity verification per design across client, gateway, node, pipeline, and repository connections. Protect stored data on volumes, snapshots, and copies accordingly; manage keys separately from data per operational model.
 
-Mã hóa ổ đĩa không ngăn một tài khoản được cấp search đọc dữ liệu qua engine đang chạy. Mã hóa trường trước khi lập chỉ mục cũng có thể thay đổi khả năng tìm kiếm; không tuyên bố mã hóa thông thường giữ nguyên mọi chức năng full-text.
+Disk encryption does not stop an account granted search access from reading data through the running engine. Encrypting fields before indexing also alters search capabilities; never claim standard encryption preserves every full-text feature.
 
-Nếu dùng biến đổi để tìm kiếm định danh nhạy cảm, phải đánh giá riêng khả năng dò đầu vào, rò rỉ quan hệ bằng nhau và quyền sử dụng khóa. Đây không phải lý do để tự xây một cơ chế mã hóa tìm kiếm rồi bỏ qua đánh giá mật mã.
+If using transforms to search sensitive identifiers, separately assess input guessing, equality leakage, and key-use permissions. Never invent custom searchable encryption and skip cryptographic review.
 
-### 11.3. Tài nguyên và quy mô truy xuất
+### 11.3. Resources and extraction scale
 
-Contract nên giới hạn page size, kích thước query, thời gian xử lý, số bucket, truy vấn tốn tài nguyên và export. Áp quota phù hợp theo tenant hoặc workload để một khách hàng không làm cạn tài nguyên dùng chung.
+Contracts should cap page size, query size, processing time, bucket counts, expensive queries, and exports. Apply quotas per tenant or workload so one customer cannot exhaust shared resources.
 
-Rate limit không thay thế phân quyền. Một kết quả trái quyền vẫn là lỗi dù chỉ được đọc một lần. Khi quá tải hoặc timeout, không được bỏ bộ lọc bảo mật để tìm kiếm nhanh hơn.
+Rate limits do not replace authorization. One unauthorized result is still a defect even if read only once. Under overload or timeouts, never drop security filters just to return results faster.
 
-## 12. Xóa dữ liệu, reindex và snapshot
+## 12. Data deletion, reindexing, and snapshots
 
-### 12.1. Tách các mục tiêu xóa
+### 12.1. Separate deletion goals
 
-Cần phân biệt:
+Distinguish:
 
-1. **Ngừng phục vụ dữ liệu** qua mọi đường đọc trong ngân sách bảo mật.
-2. **Loại khỏi các cấu trúc online** gồm index, chunk, cache và bản cũ theo kế hoạch.
-3. **Hết hạn bản sao lịch sử** theo retention của snapshot, queue và backup.
-4. **Loại bỏ dữ liệu trên phương tiện lưu trữ** theo cơ chế và phạm vi có thể chứng minh.
+1. **Stop serving data** across all read paths within the security budget.
+2. **Remove from online structures** including indexes, chunks, caches, and old copies per plan.
+3. **Expire historical copies** per snapshot, queue, and backup retention.
+4. **Sanitize storage media** via provable mechanisms and scope.
 
-Một thao tác delete thành công không tự chứng minh bốn mục tiêu đều hoàn tất. Việc biến mất khỏi kết quả không đồng nghĩa mọi bản sao vật lý và snapshot đã biến mất.
+A successful delete call does not prove all four goals finished. Disappearing from search results does not mean physical copies and snapshots are gone.
 
-Ví dụ hệ thống giả định có ngân sách ngừng tiết lộ 60 giây và mục tiêu làm sạch index online 15 phút. Hai mục tiêu này cần bằng chứng riêng; thời hạn backup cũng phải được công bố riêng, không suy ra từ hai con số trên.
+For instance, the hypothetical system has a 60-second disclosure-stop budget and a 15-minute online-index cleanup target. Each needs separate evidence; backup deadlines must also be published separately rather than inferred from those two numbers.
 
-### 12.2. Reindex phải áp policy hiện tại
+### 12.2. Reindexing must enforce current policy
 
-Chỉ mục mới không được mở cho consumer trước khi có mapping, quyền, schema tối thiểu và bộ kiểm tra bảo mật phù hợp. Khi chuyển alias hoặc route, cần xác nhận dữ liệu mới nhất, ACL, tombstone và giới hạn truy cập.
+New indexes must not open to consumers before mappings, permissions, minimal schemas, and security checks pass. When switching aliases or routes, verify latest data, ACLs, tombstones, and access limits.
 
-Rollback cũng là một quyết định bảo mật. Không quay lại index cũ chứa quyền hoặc nội dung đã bị thu hồi chỉ vì nó từng hoạt động tốt.
+Rollbacks are security decisions too. Never revert to an old index holding revoked permissions or deleted content merely because it once worked well.
 
-Sau cutover, chỉ mục cũ cần được đóng quyền phục vụ và xử lý theo retention. Việc bỏ alias không đủ nếu tài khoản vẫn được đọc index bằng tên gốc.
+After cutover, lock serving rights on old indexes and handle them per retention. Removing an alias is insufficient if accounts can still read the index by its raw name.
 
-### 12.3. Snapshot có thể giữ nhiều hơn dữ liệu tìm kiếm
+### 12.3. Snapshots can retain more than search data
 
-Snapshot có thể chứa dữ liệu và trạng thái cấu hình của hệ thống; xem [tài liệu snapshot and restore của Elastic](https://www.elastic.co/docs/deploy-manage/tools/snapshot-and-restore). Repository phải có kiểm soát đọc, ghi, mã hóa và retention riêng.
+Snapshots can hold both data and system configuration state; see [Elastic snapshot and restore documentation](https://www.elastic.co/docs/deploy-manage/tools/snapshot-and-restore). Repositories require dedicated read, write, encryption, and retention controls.
 
-Tài liệu về [tạo và bảo vệ snapshot](https://www.elastic.co/docs/deploy-manage/tools/snapshot-and-restore/create-snapshots) cũng lưu ý dữ liệu nhạy cảm trong một số feature state. Quyền đọc repository không được coi là ít nhạy cảm hơn quyền đọc index chỉ vì nội dung ở dạng backup.
+Documentation on [creating and securing snapshots](https://www.elastic.co/docs/deploy-manage/tools/snapshot-and-restore/create-snapshots) also notes sensitive data inside certain feature states. Repository read rights must never be treated as less sensitive than index read rights just because content sits in backup form.
 
-Restore phải vào môi trường cô lập, áp lại policy hiện tại và các quyết định xóa/thu hồi liên quan trước khi phục vụ. Kiểm tra cả credential, role, alias và cấu hình được khôi phục; không để trạng thái bảo mật cũ thay thế trạng thái đã được sửa.
+Restores must target isolated environments, reapplying current policies and deletion/revocation decisions before serving. Inspect restored credentials, roles, aliases, and configs too; never let stale security state overwrite fixed state.
 
-Xử lý retention bằng cơ chế snapshot/repository được hỗ trợ; không tự xóa tùy tiện file thành phần của một repository đang dùng. Đặc tả phải ghi rõ điều gì được xóa, khi nào và bằng chứng nào xác nhận phạm vi đó.
+Handle retention via supported snapshot/repository mechanisms; never arbitrarily delete component files of an active repository. Specifications must state what is deleted, when, and what evidence confirms that scope.
 
-## 13. Logging và phản ứng khi phát hiện rò rỉ
+## 13. Logging and response upon discovering leaks
 
-Chuỗi tìm kiếm có thể chứa email, số điện thoại, tên người hoặc một đoạn bí mật mà người dùng dán vào. Không coi query là metadata vô hại để ghi đầy đủ ở mọi lớp proxy, analytics và slow log.
+Search strings can contain emails, phone numbers, names, or secrets pasted by users. Never treat queries as harmless metadata safe to log in full across proxies, analytics, and slow logs.
 
-Audit nên giữ thông tin đủ điều tra như danh tính kiểm toán, tenant, route, phiên bản policy, quyết định, phạm vi thao tác và correlation ID. Việc giữ query hoặc kết quả chi tiết, nếu thật sự cần, phải có mục đích, giới hạn truy cập, thời hạn và xử lý nhạy cảm riêng.
+Audits should capture enough info for investigation: audit identity, tenant, route, policy version, decision, operation scope, and correlation ID. Retaining detailed queries or results, if genuinely required, needs its own purpose, access restrictions, duration, and sensitive handling.
 
-Sự kiện minh họa:
+Illustrative event:
 
 ```yaml
 eventType: SEARCH_SCOPE_ENFORCEMENT
@@ -371,32 +371,32 @@ reasonCode: AUTHORIZATION_STATE_TOO_OLD
 correlationId: trace-demo-573
 ```
 
-Khi phát hiện dữ liệu bị lập chỉ mục quá mức hoặc trả sai scope, quy trình cần:
+When discovering over-indexed data or wrong-scope responses, procedures must:
 
-- Chặn đường phục vụ bị ảnh hưởng và thu hồi credential liên quan khi cần.
-- Xác định index, generation, snapshot, cache và các luồng export đã chịu tác động.
-- Bảo toàn bằng chứng được kiểm soát trước khi thực hiện thao tác làm mất dấu vết.
-- Sửa nguồn lỗi, làm sạch hoặc tái tạo chỉ mục, rồi kiểm chứng các bất biến trước khi mở lại.
-- Đánh giá những response đã được giao; việc sửa index hiện tại không thu hồi được dữ liệu đã rời hệ thống.
+- Block affected serving paths and revoke relevant credentials as needed.
+- Identify impacted indexes, generations, snapshots, caches, and export streams.
+- Preserve controlled evidence before running steps that erase traces.
+- Fix root causes, sanitize or rebuild indexes, and verify invariants before reopening.
+- Assess already-delivered responses; fixing current indexes does not recall data that already left the system.
 
-## 14. Bộ yêu cầu bảo mật mẫu có thể nghiệm thu
+## 14. Verifiable sample security requirement set
 
-| ID | Yêu cầu | Rủi ro và bằng chứng |
+| ID | Requirement | Risks and evidence |
 |---|---|---|
-| SEARCH-01 | Mỗi profile tìm kiếm có allowlist dữ liệu lưu, tìm, trả và tổng hợp; schema mới phải được đánh giá | R2, R8; mapping, payload đầu ra indexer và dữ liệu canary |
-| SEARCH-02 | Mọi đường đọc áp tenant và policy từ danh tính tin cậy; client không tự chọn scope rộng hơn | R1; kiểm quyền hiệu lực và ca sửa query/tenant/index |
-| SEARCH-03 | Hits, snippet, suggestion, count và aggregation đáp ứng cùng policy về dữ liệu được tiết lộ; chức năng không đáp ứng bị đóng | R1, R2; kiểm từng feature và API được cấp |
-| SEARCH-04 | Metadata quyền phải có nguồn gốc và revision xác định; thiếu hoặc không hợp lệ dẫn đến cách ly/từ chối | R4; test payload thiếu, giả mạo và sai kiểu dữ liệu |
-| SEARCH-05 | Thu hồi quyền hoặc xóa ở nguồn ngăn phát hành dữ liệu bị cấm sau ngân sách đã công bố, kể cả cache và context cũ | R3; đo end-to-end với nhiều node và phụ thuộc lỗi |
-| SEARCH-06 | Event trùng, đảo thứ tự và replay không khôi phục quyền hay dữ liệu đã bị loại | R3, R4; kiểm trạng thái sau retry, replay và restart |
-| SEARCH-07 | Danh tính phục vụ tìm kiếm không có quyền ghi, quản lý bảo mật, snapshot hoặc thao tác tạo bản sao ngoài nhiệm vụ | R5; rà quyền hợp nhất và thử thao tác bị cấm |
-| SEARCH-08 | Cache và cursor được ràng buộc với ngữ cảnh quyền; không chia sẻ kết quả giữa các scope khác nhau | R1, R3; cùng query qua hai user/tenant và sau thu hồi |
-| SEARCH-09 | Reindex, cutover và rollback chỉ dùng generation đáp ứng policy hiện tại | R6; kiểm quyền trước chuyển, sau chuyển và khi rollback |
-| SEARCH-10 | Xóa, retention và restore bao phủ index, chunk, bản cũ, vùng trung gian và snapshot theo phạm vi công bố | R3, R6; diễn tập xóa/restore và hồ sơ retention |
-| SEARCH-11 | Query và output nhạy cảm không bị ghi ngoài vùng telemetry đã cấp; audit bảo vệ được quyết định truy cập | R8; kiểm proxy, engine, app, queue lỗi và cấu hình log |
-| SEARCH-12 | Có quota và giới hạn query/export; quá tải không làm bỏ qua policy bảo mật | R7; thử tải và lỗi với dữ liệu kiểm thử phân quyền |
+| SEARCH-01 | Each search profile has an allowlist of stored, indexed, returned, and aggregated data; schema changes require review | R2, R8; mappings, indexer output payloads, canary data |
+| SEARCH-02 | Every read path enforces tenant and policy from trusted identity; clients cannot select broader scopes | R1; effective permission checks and tampered query/tenant/index cases |
+| SEARCH-03 | Hits, snippets, suggestions, counts, and aggregations enforce identical disclosure policy; non-compliant features stay disabled | R1, R2; test each enabled feature and API |
+| SEARCH-04 | Permission metadata has verified provenance and revision; missing or invalid metadata causes quarantine/denial | R4; missing, spoofed, and mistyped payload tests |
+| SEARCH-05 | Source permission revocations or deletions halt forbidden disclosure past published budget, including caches and old contexts | R3; end-to-end timing across nodes and dependency faults |
+| SEARCH-06 | Duplicate, out-of-order, and replayed events never restore revoked permissions or deleted data | R3, R4; state checks across retries, replays, and restarts |
+| SEARCH-07 | Search-serving identities lack write, security-admin, snapshot, or copy-creation privileges outside duties | R5; audit merged permissions and attempt forbidden actions |
+| SEARCH-08 | Caches and cursors bind to permission context; never share results across distinct scopes | R1, R3; identical queries across users/tenants and post-revocation |
+| SEARCH-09 | Reindex, cutover, and rollback use only generations compliant with current policy | R6; verify permissions pre-cutover, post-cutover, and on rollback |
+| SEARCH-10 | Deletion, retention, and restore cover indexes, chunks, old copies, staging, and snapshots per published scope | R3, R6; deletion/restore drills and retention records |
+| SEARCH-11 | Sensitive queries and outputs are excluded outside approved telemetry; audits protect access decisions | R8; check proxies, engine, app, error queues, log configs |
+| SEARCH-12 | Quotas and query/export limits exist; overload never bypasses security policies | R7; load and fault tests with permissioned test data |
 
-Một đặc tả chi tiết cho ngân sách thu hồi có thể là:
+A detailed specification for the revocation budget might be:
 
 ```yaml
 id: SEARCH-05
@@ -417,43 +417,43 @@ evidence:
 owner: search-platform
 ```
 
-Yêu cầu này chỉ khả thi khi kiến trúc có cơ chế giữ ngân sách và chặn phục vụ khi cần. Việc thêm field `sourceRevision` vào index nhưng không kiểm nó ở đâu không tạo ra bảo đảm về độ mới.
+This requirement is achievable only when the architecture has mechanisms to enforce budgets and block serving when necessary. Adding `sourceRevision` to the index without checking it anywhere creates zero freshness guarantee.
 
-## 15. Ma trận kiểm thử đúng ranh giới
+## 15. Boundary-accurate test matrix
 
-Đây là tiêu chí thiết kế kiểm thử, chưa phải kết quả QA của một triển khai cụ thể. Dùng dữ liệu tổng hợp và tài khoản có thẩm quyền trong môi trường kiểm thử.
+These are test design criteria, not QA results of a specific implementation. Use synthetic data and authorized accounts in test environments.
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected outcome |
 |---|---|
-| Cùng từ khóa có tài liệu ở tenant A và B, người gọi chỉ thuộc A | Chỉ có dữ liệu và tín hiệu được phép cho A theo contract |
-| Client sửa tenant, tên index, wildcard hoặc field | Không mở rộng scope; yêu cầu không hợp lệ bị từ chối |
-| Người gọi có nhiều role chồng lấn | Quyền hợp nhất vẫn đáp ứng profile đã duyệt |
-| Field nhạy cảm không hiện ở UI nhưng được yêu cầu qua API khác | Không đọc hoặc truy vấn trái contract được |
-| Từ khóa canary chỉ có trong tài liệu bị hạn chế | Không xuất hiện qua snippet, suggestion hoặc thống kê bị cấm |
-| Gọi get, multi-get, multi-search, export hoặc route được bật khác | Có cùng bảo đảm quyền ở điểm thực thi tương ứng |
-| Thu hồi quyền trong khi có request và cursor đang hoạt động | Không phát hành dữ liệu bị cấm sau mốc đã đặc tả |
-| Thay nội dung nhạy cảm nhưng giữ nguyên quyền đọc tài liệu | Không trả snippet cũ ngoài contract phiên bản |
-| Queue chậm, policy lỗi hoặc thiếu metadata ACL | Không fallback sang kết quả không lọc hoặc quyền public |
-| Event cập nhật cũ đến sau xóa hoặc thu hồi | Không làm sống lại tài liệu hay ACL cũ |
-| Hai user có cùng từ khóa nhưng quyền tài liệu khác nhau | Không nhận cache response của nhau |
-| Cutover và rollback qua index cũ | Không phục vụ generation vi phạm policy hiện tại |
-| Restore snapshot trước khi có quyết định xóa | Áp lại quyết định trước khi mở phục vụ |
-| Query tốn tài nguyên hoặc export vượt hạn mức | Bị giới hạn theo contract, không bỏ điều kiện bảo mật |
-| Rà telemetry trên cả ca thành công và lỗi | Không có credential hoặc nội dung ngoài chính sách log |
+| Same keyword matches docs in tenants A and B; caller belongs only to A | Receives only data and signals permitted for A per contract |
+| Client alters tenant, index name, wildcard, or field | Scope does not expand; invalid requests rejected |
+| Caller holds multiple overlapping roles | Effective permissions still honor approved profile |
+| Sensitive field absent from UI yet requested via another API | Cannot read or query out of contract |
+| Canary keyword exists only in restricted document | Absent from snippets, suggestions, and forbidden statistics |
+| Invoke get, multi-get, multi-search, export, or other enabled routes | Identical permission guarantees at corresponding enforcement points |
+| Revoke permission while requests and cursors are active | Zero forbidden data emitted after specified cutoff |
+| Edit sensitive content while keeping document read access | No stale snippets returned outside version contract |
+| Queue lags, policy fails, or ACL metadata missing | Never falls back to unfiltered results or public access |
+| Stale update event arrives after deletion or revocation | Never resurrects document or old ACL |
+| Two users run identical keyword with different document rights | Never receive each other's cached responses |
+| Cutover and rollback across old index | Never serve a generation violating current policy |
+| Restore snapshot predating deletion decision | Reapply decisions before opening serving |
+| Expensive query or export exceeding quotas | Bounded per contract without dropping security checks |
+| Audit telemetry across both success and failure cases | No credentials or off-policy content in logs |
 
-Không chỉ đếm HTTP status. Cần kiểm response body, highlight, count, bucket, cache, context, tài liệu thực tế trong index và hành vi của API trực tiếp được cấp. Một response rỗng ở UI không chứng minh search engine không có đường đọc vòng.
+Do not check HTTP status codes alone. Inspect response bodies, highlights, counts, buckets, caches, contexts, actual index documents, and direct APIs. An empty UI response does not prove the search engine lacks a bypass read path.
 
-Đối với yêu cầu chống suy luận giữa tenant, ca thử phải phù hợp với tín hiệu đang muốn che giấu. Kiểm một canary qua một query chỉ là một phần bằng chứng; không chứng minh không có mọi kênh suy luận có thể xảy ra.
+For cross-tenant anti-inference requirements, test cases must match the signal being hidden. Testing one canary via one query is only partial evidence; it does not prove every possible inference channel is closed.
 
-## 16. Những lỗi đặc tả thường gặp
+## 16. Common specification mistakes
 
-- **Chỉ bảo vệ database nguồn.** Bỏ qua bản sao tìm kiếm và vòng đời riêng của nó.
-- **Ẩn field ở giao diện là đủ.** Chưa kiểm source, API khác, highlight, subfield và aggregation.
-- **Thêm tenant filter do client gửi.** Chưa có ranh giới tin cậy ngăn sửa scope.
-- **Lọc hits sau khi tìm kiếm toàn bộ.** Để metadata và tín hiệu đã được tính trên dữ liệu trái quyền.
-- **Thu hồi quyền đồng nghĩa queue sẽ cập nhật sau.** Không có ngân sách hoặc chặn phục vụ khi độ trễ quá lớn.
-- **Tài khoản search dùng chung tài khoản quản trị.** Làm tăng phạm vi đọc, sửa và xuất dữ liệu khi bị lạm dụng.
-- **Reindex và restore là việc thuần vận hành.** Bỏ qua khả năng quay lại policy và dữ liệu cũ.
-- **Delete thành công là dữ liệu biến mất ở mọi nơi.** Không tách ngừng phục vụ, làm sạch online và retention bản sao.
+- **Protecting only the source database.** Overlooks the search copy and its separate lifecycle.
+- **Hiding fields in the UI is enough.** Fails to check `_source`, alternate APIs, highlights, subfields, and aggregations.
+- **Adding client-sent tenant filters.** Lacks trust boundaries stopping scope tampering.
+- **Post-filtering hits after searching everything.** Leaves metadata and signals computed over unauthorized data.
+- **Assuming permission revocation means the queue catches up later.** Lacks budgets or serving blocks when lag grows too large.
+- **Sharing admin credentials with search accounts.** Expands read, tamper, and export blast radius on compromise.
+- **Treating reindex and restore as purely operational tasks.** Ignores reintroducing old policies and deleted data.
+- **Assuming delete success removes data everywhere.** Fails to separate stopping serving, online cleanup, and copy retention.
 
-Bảo vệ chỉ mục tìm kiếm đòi hỏi coi mọi kết quả và tín hiệu của search là một lần công bố dữ liệu. Yêu cầu tốt xác định dữ liệu được phép lập chỉ mục, phạm vi quyền tại thời điểm công bố, giới hạn độ cũ và hành vi khi không chứng minh được các điều kiện đó. Từ các bất biến này mới chọn cơ chế kiến trúc và bằng chứng nghiệm thu phù hợp.
+Search index protection requires treating every search result and signal as a data disclosure. Good requirements state what data may be indexed, permission scope at disclosure time, staleness limits, and behavior when those conditions cannot be proven. Only from those invariants should architectural mechanisms and acceptance evidence be selected.

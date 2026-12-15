@@ -1,98 +1,98 @@
-# Emergency access evidence — Bằng chứng truy cập khẩn cấp trong PAM
+# Emergency Access Evidence — Break-Glass Evidence in PAM
 
-## 1. Vì sao truy cập khẩn cấp cần một hồ sơ riêng?
+## 1. Why Does Emergency Access Need a Separate Record?
 
-Khi hệ thống xác thực, vault hoặc quy trình cấp quyền thông thường gặp sự cố, đội vận hành có thể phải sử dụng cơ chế truy cập khẩn cấp, thường gọi là emergency access hoặc break-glass. Quyền này có thể rất rộng và đường truy cập có thể khác đường được giám sát hằng ngày. Vì vậy, việc khôi phục dịch vụ thành công chưa đủ để kết luận lần sử dụng đó được quản lý tốt.
+When authentication systems, vaults, or standard provisioning workflows experience outages, operations teams may have to use an emergency access mechanism, commonly called emergency access or break-glass. These privileges can be very broad and the access path may differ from daily monitored paths. Therefore, successfully restoring service is insufficient to conclude that the usage was well governed.
 
-Emergency access evidence là tập bằng chứng giúp một người không tham gia xử lý sự cố dựng lại được:
+Emergency access evidence is the body of proof enabling someone uninvolved in the incident response to reconstruct:
 
-- Vì sao phải dùng đường khẩn cấp tại thời điểm đó.
-- Ai ra quyết định, ai thực hiện và ai giám sát.
-- Quyền, tài khoản và tài nguyên nào thực sự được sử dụng.
-- Những hành động nào đã xảy ra, với kết quả và tác động gì.
-- Việc sử dụng kết thúc khi nào, quyền tạm thời và phiên truy cập được xử lý ra sao.
-- Những thiếu hụt nào còn tồn tại, ai chịu trách nhiệm khắc phục và ai rà soát kết luận.
+- Why the emergency path had to be used at that time.
+- Who made the decision, who executed actions, and who monitored.
+- Which privileges, accounts, and resources were actually used.
+- Which actions occurred, with what outcomes and impacts.
+- When usage ended, and how temporary privileges and access sessions were handled.
+- Which gaps remain, who is accountable for remediation, and who reviewed the conclusion.
 
-Trong module PAM, hồ sơ này nối hoạt động kiểm kê tài khoản đặc quyền, kiểm soát cấp quyền, vault, giám sát phiên và ứng phó sự cố với khả năng giải trình. Mục tiêu của bài là thiết kế hồ sơ có thể kiểm tra, đặc biệt khi một phần hạ tầng thu thập bằng chứng cũng đang hỏng.
+Within the PAM module, this record connects privileged account inventory, provisioning controls, vaulting, session monitoring, and incident response to accountability. This lesson aims to design a verifiable record, especially when part of the evidence collection infrastructure is also degraded.
 
-Một nguyên tắc quan trọng: không được sửa lịch sử để hồ sơ trông đầy đủ. Nếu quyết định được ghi bổ sung sau sự kiện, phải giữ cả thời điểm quyết định được cho là đã xảy ra và thời điểm bản ghi được tạo, kèm nguồn xác nhận.
+A critical rule: never alter history to make a record appear complete. If a decision is recorded retroactively after the event, preserve both the time the decision reportedly occurred and the time the record was created, accompanied by a confirmation source.
 
-## 2. Phân biệt sự kiện, bằng chứng và kết luận
+## 2. Distinguishing Events, Evidence, and Conclusions
 
-Ba lớp thông tin thường bị trộn lẫn:
+Three layers of information are frequently conflated:
 
-| Lớp | Ví dụ | Giá trị và giới hạn |
+| Layer | Example | Value and Limitations |
 | --- | --- | --- |
-| Sự kiện nguồn | Hệ thống ghi nhận tài khoản khẩn cấp đăng nhập lúc 02:16 | Chứng minh hệ thống đã ghi sự kiện đó; chưa tự xác định người cầm credential |
-| Bằng chứng được bảo quản | Bản xuất log có phạm vi truy vấn, người xuất, thời gian thu thập và mã băm | Giúp kiểm tra nguồn gốc, phạm vi và sự thay đổi của bản xuất |
-| Nhận định rà soát | Các thao tác phù hợp phạm vi xử lý sự cố | Là kết luận cần dẫn tới bằng chứng cụ thể, người đánh giá và tiêu chí áp dụng |
+| Source event | System recorded emergency account login at 02:16 | Proves the system logged that event; does not independently identify who held the credential |
+| Preserved evidence | Log export with query scope, exporter, collection time, and hash | Helps verify export provenance, scope, and integrity changes |
+| Review assessment | Actions aligned with incident response scope | A conclusion requiring links to specific evidence, evaluator, and applied criteria |
 
-Ảnh chụp ticket ghi “đã duyệt” có thể hỗ trợ chứng minh một quyết định được ghi nhận. Nó không tự chứng minh quyết định đã có trước lúc cấp quyền. Bản ghi đăng nhập thành công chứng minh một hoạt động xác thực; nó không chứng minh mọi hành động sau đăng nhập đều hợp lệ.
+A ticket screenshot saying "approved" can help prove a decision was logged. It does not by itself prove the decision preceded privilege issuance. A successful login log proves an authentication event; it does not prove all post-login actions were valid.
 
-Bài học thực hành là viết mỗi kết luận theo dạng: nhận định, bằng chứng hỗ trợ, giới hạn và người chịu trách nhiệm. Khi thiếu liên kết giữa các lớp, giữ trạng thái chưa xác định thay vì suy đoán.
+The practical lesson is to write each conclusion in the form: assessment, supporting evidence, limitations, and accountable person. When links between layers are missing, maintain an undetermined state rather than speculating.
 
-## 3. Hồ sơ phải trả lời những câu hỏi nào?
+## 3. What Questions Must the Record Answer?
 
-Thiết kế hồ sơ từ các câu hỏi kiểm tra, không chỉ từ những trường mà công cụ PAM đang cung cấp.
+Design the record around verification questions, not merely around fields currently offered by PAM tools.
 
-| Câu hỏi | Bằng chứng thường dùng | Điểm cần đối chiếu |
+| Question | Commonly Used Evidence | Points to Reconcile |
 | --- | --- | --- |
-| Có tình huống khẩn cấp thật không? | Incident, cảnh báo, ghi nhận mất khả năng truy cập bình thường | Mức độ ảnh hưởng, thời điểm và lý do đường chuẩn không dùng được |
-| Người sử dụng có thuộc nhóm được phép không? | Danh sách được ủy quyền có phiên bản, lịch trực, xác minh danh tính | Thẩm quyền tại thời điểm sử dụng, không chỉ danh sách hiện tại |
-| Việc kích hoạt có đúng quy trình không? | Quyết định, phê duyệt hoặc căn cứ kích hoạt theo runbook | Thời điểm, người có thẩm quyền và loại tình huống |
-| Đã sử dụng tài khoản và quyền nào? | Account ID, bản ghi checkout, role assignment, xác thực | Định danh ổn định, tenant hoặc môi trường và tài nguyên đích |
-| Đã làm gì? | Audit tại đích, bản ghi phiên, thay đổi cấu hình | Thao tác, kết quả, đối tượng bị thay đổi và phần không quan sát được |
-| Có giám sát không? | Cảnh báo, xác nhận của SOC, nhật ký người quan sát | Thời gian gửi, nhận, phản hồi và lỗi chuyển tiếp |
-| Đã kết thúc sử dụng an toàn chưa? | Kết thúc phiên, thu hồi quyền tạm, xử lý credential, kiểm thử sau phục hồi | Phân biệt tài khoản thường trực với quyền được cấp thêm trong sự cố |
-| Có rà soát độc lập không? | Báo cáo hậu kiểm, quyết định xử lý ngoại lệ | Người đánh giá, phạm vi bằng chứng và các việc còn mở |
+| Was there a genuine emergency? | Incident, alerts, record of normal access unavailability | Impact severity, timing, and why standard path was unusable |
+| Did the operator belong to an authorized group? | Versioned authorization list, on-call schedule, identity check | Authority at usage time, not just current list |
+| Did activation follow procedure? | Decision, approval, or runbook activation basis | Timestamp, authorized person, and scenario type |
+| Which account and privileges were used? | Account ID, checkout record, role assignment, authentication | Stable ID, tenant or environment, and target resource |
+| What was done? | Target audit, session recording, config changes | Actions, outcomes, changed objects, and unobserved parts |
+| Was it monitored? | Alerts, SOC acknowledgement, observer logs | Sent, received, response times, and forwarding errors |
+| Was usage safely terminated? | Session termination, temporary privilege revocation, credential handling, post-recovery checks | Distinguish standing accounts from privileges added during the incident |
+| Was there an independent review? | Post-incident review report, exception handling decisions | Evaluator, evidence scope, and open items |
 
-Bảng trên là mô hình thiết kế cho bài học, không phải một danh sách tự động chứng nhận tuân thủ. Tổ chức phải xác định tiêu chí, thời hạn lưu và yêu cầu bổ sung theo phạm vi hệ thống của mình.
+The table above is a design model for this lesson, not an automated compliance certification checklist. Organizations must define criteria, retention periods, and extra requirements per their system scope.
 
-## 4. Chuẩn bị bằng chứng trước khi sự cố xảy ra
+## 4. Preparing Evidence Before an Incident Occurs
 
-### 4.1. Xác định trước cơ chế và chủ sở hữu
+### 4.1. Pre-Define Mechanisms and Owners
 
-Mỗi cơ chế emergency access cần có định danh, chủ sở hữu, tài nguyên được bảo vệ, người được phép kích hoạt, cách lấy credential hoặc phương tiện xác thực và điều kiện sử dụng.
+Each emergency access mechanism needs an identifier, owner, protected resources, personnel authorized to activate, method to retrieve credentials or authenticators, and usage conditions.
 
-Nên lưu phiên bản runbook và chính sách áp dụng. Sau ba tháng, quy trình có thể đã đổi; chỉ giữ đường dẫn tới phiên bản mới nhất sẽ làm người rà soát khó biết quy trình nào có hiệu lực khi sự kiện xảy ra.
+Retain versions of runbooks and applicable policies. Three months later, procedures may have changed; keeping only a link to the latest version makes it hard for reviewers to know which procedure governed the event.
 
-Cần phân biệt ít nhất hai mô hình:
+Distinguish at least two models:
 
-- Tài khoản khẩn cấp luôn được duy trì sẵn, có quyền cần thiết để phục hồi khả năng quản trị.
-- Quyền khẩn cấp được cấp tạm hoặc mở rộng trong một khoảng thời gian, có cơ chế hết hạn hay thu hồi.
+- Standing emergency accounts kept ready with privileges needed to restore administration.
+- Emergency privileges granted or expanded temporarily for a window, with expiration or revocation mechanisms.
 
-Kết thúc một lần sử dụng không đồng nghĩa phải vô hiệu hóa mọi tài khoản khẩn cấp. Điều đó có thể phá hỏng khả năng phục hồi của lần sau. Hồ sơ phải ghi chính xác phần nào được kết thúc, phần nào được thu hồi và cấu hình sẵn sàng nào được duy trì theo thiết kế.
+Ending a single usage does not mean disabling every emergency account. That could break recovery capability for the next incident. Records must specify exactly what was terminated, what was revoked, and which readiness configuration remains maintained by design.
 
-### 4.2. Chuẩn bị nguồn ghi nhận độc lập
+### 4.2. Prepare Independent Logging Sources
 
-Nếu mọi nguồn bằng chứng đều phụ thuộc vào cùng IdP, cùng vault và cùng mạng đang gặp sự cố, tổ chức có thể vừa mất đường quản trị vừa mất khả năng quan sát.
+If all evidence sources depend on the same IdP, vault, and network currently failing, the organization can lose both administrative paths and observability simultaneously.
 
-Trước sự cố, nên xác định:
+Before an incident, identify:
 
-1. Nguồn audit tại hệ thống đích.
-2. Nguồn đăng nhập hoặc xác thực.
-3. Nguồn cấp quyền, checkout hoặc sử dụng phương tiện khẩn cấp.
-4. Nơi nhận cảnh báo và người trực.
-5. Cách ghi chép thay thế khi ticketing hay SIEM không truy cập được.
-6. Cách đồng bộ bản ghi thay thế sau khi hệ thống phục hồi.
+1. Audit sources on target systems.
+2. Login or authentication sources.
+3. Grant, checkout, or emergency media usage sources.
+4. Alert destinations and on-call responders.
+5. Fallback recording methods when ticketing or SIEM is unreachable.
+6. How fallback records synchronize after system recovery.
 
-Độc lập không có nghĩa mỗi nguồn chắc chắn đầy đủ. Cần ghi rõ nguồn nào tồn tại, ai truy cập được, độ trễ dự kiến và thời gian dữ liệu còn sẵn để xuất.
+Independence does not mean every source is guaranteed complete. Document which sources exist, who has access, expected latency, and how long data remains exportable.
 
-### 4.3. Kiểm tra bằng diễn tập
+### 4.3. Validate Through Drills
 
-Diễn tập phải kiểm tra cả đường truy cập và đường bằng chứng. Một lần đăng nhập thử thành công nhưng không sinh cảnh báo hoặc không xuất được audit vẫn để lại thiếu hụt.
+Drills must test both access paths and evidence pipelines. A test login that succeeds yet fails to emit an alert or exportable audit still leaves a gap.
 
-Đánh dấu rõ sự kiện là diễn tập. Giữ phạm vi, người cho phép, kết quả và lỗi phát hiện để tránh nhầm lần thử với sự cố thật.
+Clearly tag events as drills. Retain scope, authorizer, results, and discovered defects to avoid confusing tests with real incidents.
 
-Trong hướng dẫn riêng cho Microsoft Entra, Microsoft khuyến nghị theo dõi hoạt động đăng nhập và audit của tài khoản emergency access, tạo cảnh báo và rà soát sau khi sử dụng. Đây là ví dụ triển khai theo sản phẩm, không phải yêu cầu cấu hình chung cho mọi hệ thống PAM. [Microsoft Learn — Manage emergency access accounts](https://learn.microsoft.com/en-us/entra/identity/role-based-access-control/security-emergency-access).
+In guidance specific to Microsoft Entra, Microsoft recommends monitoring sign-in and audit activity of emergency access accounts, generating alerts, and reviewing post-use. This is a product-specific implementation example, not a universal config mandate for all PAM systems. [Microsoft Learn — Manage emergency access accounts](https://learn.microsoft.com/en-us/entra/identity/role-based-access-control/security-emergency-access).
 
-## 5. Thu thập bằng chứng trong lúc kích hoạt và sử dụng
+## 5. Collecting Evidence During Activation and Use
 
-### 5.1. Tạo mã tham chiếu ngay khi có thể
+### 5.1. Assign a Reference ID as Soon as Possible
 
-Một lần sử dụng nên có mã sự kiện thống nhất, chẳng hạn EA-DEMO-014. Mã này liên kết incident, ticket khẩn, bản ghi checkout, phiên truy cập, cảnh báo và hồ sơ rà soát.
+Each usage should carry a unified event ID, such as `EA-DEMO-014`. This ID links the incident, emergency ticket, checkout record, access session, alerts, and review record.
 
-Không phải hệ thống nào cũng cho gắn mã vào log. Khi đó, lập bảng tương quan bằng các định danh thực:
+Not every system supports tagging IDs inside logs. When unsupported, maintain a correlation table with real identifiers:
 
 ~~~text
 Emergency event: EA-DEMO-014
@@ -105,54 +105,54 @@ Administrative operation: operation-774
 Session: not available — direct emergency path
 ~~~
 
-Các giá trị trong ví dụ là giả lập. Account ID hoặc object ID ổn định thường hữu ích hơn tên hiển thị vì tên có thể đổi. Với hệ thống nhiều tenant, cùng một tên tài khoản không đủ để xác định đúng đối tượng.
+Values in this example are simulated. Stable account IDs or object IDs are usually more useful than display names because names can change. In multi-tenant systems, an account name alone is insufficient to identify the exact object.
 
-### 5.2. Ghi nguyên nhân và căn cứ kích hoạt
+### 5.2. Record Cause and Activation Basis
 
-“P1, cần gấp” là lý do quá mơ hồ. Một ghi nhận tốt nên nêu:
+"P1, urgent" is too vague a justification. A solid record states:
 
-- Dịch vụ nào mất khả năng quản trị và ảnh hưởng thực tế.
-- Đường cấp quyền chuẩn bị lỗi ở đâu hoặc vì sao không đáp ứng được tình huống.
-- Hành động phục hồi dự kiến và phạm vi tài nguyên.
-- Người ra quyết định, căn cứ trong runbook và thời gian sử dụng dự kiến.
-- Cách liên hệ người giám sát hoặc người có thẩm quyền.
+- Which service lost manageability and actual impact.
+- Where the standard provisioning path failed or why it could not handle the situation.
+- Intended recovery actions and resource scope.
+- Decision-maker, runbook basis, and expected usage duration.
+- How observers or authorized personnel were contacted.
 
-Không yêu cầu người xử lý lặp lại các thao tác gây gián đoạn chỉ để tạo thêm log chứng minh sự cố. Bằng chứng có thể là cảnh báo, kết quả lỗi sẵn có hoặc ghi nhận trực tiếp với giới hạn được nêu rõ.
+Do not ask responders to repeat disruptive actions solely to generate extra logs proving the incident. Evidence can be alerts, existing error outputs, or direct notes with clearly stated limitations.
 
-### 5.3. Phê duyệt và hậu kiểm phải có nhãn đúng
+### 5.3. Approvals and Post-Incident Reviews Must Carry Accurate Labels
 
-Có thể có các trường hợp khác nhau tùy quy trình đã được tổ chức cho phép:
+Different scenarios can occur depending on organizationally authorized workflows:
 
-| Trường hợp | Cách ghi nhận |
+| Scenario | How to Record |
 | --- | --- |
-| Phê duyệt trước | Thời điểm quyết định, người phê duyệt, phạm vi và tham chiếu bản ghi |
-| Quyền kích hoạt đã được ủy quyền trước theo runbook | Phiên bản runbook, điều kiện được đáp ứng, người kích hoạt và thông báo |
-| Không lấy được phê duyệt trước, có cơ chế ngoại lệ được định nghĩa | Điều kiện ngoại lệ, nỗ lực liên hệ, người ra quyết định và thời hạn rà soát |
-| Không có căn cứ cho phép phù hợp | Ghi nhận sai lệch hoặc nghi vấn sử dụng trái phép và chuyển xử lý |
+| Prior approval | Decision time, approver, scope, and record reference |
+| Activation pre-authorized per runbook | Runbook version, satisfied conditions, activator, and notification |
+| Prior approval unreachable, defined exception mechanism used | Exception conditions, contact attempts, decision-maker, and review deadline |
+| No valid authorization basis | Record discrepancy or suspected unauthorized use and escalate |
 
-Bản phê duyệt được tạo sau không được đổi nhãn thành “phê duyệt trước”. Người rà soát có thể chấp nhận hoặc không chấp nhận ngoại lệ, nhưng không thể làm thay đổi thứ tự sự kiện đã xảy ra.
+An approval created afterward must never be relabeled "prior approval". Reviewers can accept or reject an exception, yet cannot alter the historical sequence of events that occurred.
 
-Hồ sơ cần tách thời điểm cuộc gọi, thời điểm tạo ticket và thời điểm người liên quan xác nhận lại nội dung cuộc gọi. Nếu thời điểm cuộc gọi chỉ dựa vào lời kể, phải ghi rõ.
+Records must separate the call timestamp, ticket creation timestamp, and timestamp when involved parties confirmed call contents. If the call time relies solely on verbal recall, explicitly state so.
 
-### 5.4. Quy trách nhiệm khi dùng tài khoản chung
+### 5.4. Attributing Accountability When Using Shared Accounts
 
-Log của tài khoản break-glass dùng chung thường chỉ cho thấy tài khoản kỹ thuật. Để quy hoạt động cho một cá nhân, cần thêm chứng cứ như:
+Logs of shared break-glass accounts typically show only the technical account. Attributing activity to an individual requires extra evidence such as:
 
-- Người nhận phương tiện xác thực hoặc bản ghi custody của thiết bị.
-- Người checkout credential từ vault hoặc mở kho dự phòng.
-- Thiết bị quản trị và danh tính phiên trên thiết bị.
-- Người quan sát hoặc xác nhận độc lập.
-- Thời điểm bàn giao nếu thay người thao tác.
+- Recipient of the authenticator or device custody record.
+- Person who checked out the credential from the vault or opened backup storage.
+- Admin workstation and session identity on that workstation.
+- Observer or independent confirmation.
+- Handoff timestamp if operators rotated.
 
-Địa chỉ IP không tự chứng minh một người cụ thể, nhất là khi nhiều người dùng chung jump host hoặc đi qua NAT. Lịch trực chứng minh ai được phân công, không tự chứng minh ai đã thao tác.
+An IP address does not independently prove a specific person, especially when multiple people share a jump host or traverse NAT. On-call schedules prove who was assigned, not who actually executed actions.
 
-Nếu nhiều người đồng thời sử dụng cùng tài khoản mà không tách được hoạt động, ghi rõ giới hạn quy trách nhiệm. Không chọn tên một người để lấp trường trống.
+If multiple people concurrently use the same account without separable activity, state the attribution limitation explicitly. Never pick one name to fill an empty field.
 
-### 5.5. Ghi hành động và kết quả
+### 5.5. Recording Actions and Outcomes
 
-Tùy hệ thống, bằng chứng có thể là bản ghi phiên, audit API, lịch sử lệnh, thay đổi chính sách hoặc audit database. Nên kết hợp nguồn tại đích với nguồn PAM khi có.
+Depending on the system, evidence may be session recordings, API audits, command histories, policy changes, or database audits. Combine target sources with PAM sources whenever available.
 
-Một bản ghi hành động cần giúp hiểu:
+An action record should clarify:
 
 ~~~text
 02:18:11Z — operator person-042, account account-bg-02
@@ -163,69 +163,69 @@ Reason: restore normal administrative sign-in
 Evidence: audit event operation-774; configuration versions v18 -> v19
 ~~~
 
-Đây là ví dụ mô tả cấu trúc, không phải schema của một nhà cung cấp.
+This is a structural illustration, not a vendor schema.
 
-Không đưa password, token, private key hay mã khôi phục vào hồ sơ. Với lệnh có thể chứa secret, cần thiết kế cách ghi nhận và bảo vệ bản gốc từ trước. Bản dùng cho rà soát có thể được che dữ liệu; phải giữ quan hệ giữa bản gốc và bản đã xử lý, thay vì sửa âm thầm bản gốc.
+Never put passwords, tokens, private keys, or recovery codes into records. For commands that might contain secrets, pre-design capture and raw-copy protection. Review copies can be redacted; preserve the link between original and processed copy rather than silently modifying the original.
 
-## 6. Kết thúc sử dụng: bằng chứng khép lại cửa sổ đặc quyền
+## 6. Ending Usage: Evidence Closing the Privileged Window
 
-Trạng thái “incident resolved” thường chỉ phản ánh dịch vụ đã phục hồi. Hồ sơ emergency access còn cần xác nhận phần đặc quyền đã được xử lý.
+An "incident resolved" status usually reflects only service recovery. The emergency access record also needs confirmation that the privileged aspect was properly closed.
 
-Các hành động phải được lựa chọn theo mô hình truy cập thực tế:
+Actions must be chosen according to actual access mechanics:
 
-| Đối tượng | Bằng chứng kết thúc phù hợp |
+| Subject | Appropriate Closure Evidence |
 | --- | --- |
-| Phiên tương tác | Session end, logout hoặc thao tác chấm dứt phiên với kết quả |
-| Quyền được cấp thêm tạm thời | Sự kiện thu hồi hoặc hết hạn, kiểm tra quyền hiệu lực sau đó |
-| Credential đã được tiết lộ | Quyết định rotate, reissue hoặc xử lý theo chính sách và kết quả thực hiện |
-| Token hoặc phiên còn hiệu lực | Thao tác thu hồi có hỗ trợ, phạm vi tác dụng và phần chưa vô hiệu ngay |
-| Thiết bị xác thực dự phòng | Biên bản hoàn trả hoặc tái niêm phong và người tiếp nhận |
-| Tài khoản emergency thường trực | Kiểm tra cấu hình sẵn sàng, bảo quản phương tiện và không còn phiên sử dụng ngoài kế hoạch |
-| Thay đổi khẩn cấp trên hệ thống đích | Diff, change record, xác minh phục hồi và quyết định giữ lại hoặc rollback |
+| Interactive session | Session end, logout, or session termination action with outcome |
+| Temporarily added privileges | Revocation or expiration event, subsequent effective privilege check |
+| Disclosed credential | Decision to rotate, reissue, or handle per policy, and execution outcome |
+| Active tokens or sessions | Supported revocation actions, effective scope, and portions not immediately invalidated |
+| Backup authenticators | Return or re-sealing log and receiving custodian |
+| Standing emergency accounts | Readiness config check, media custody check, and no unscheduled active sessions |
+| Emergency target changes | Diff, change record, recovery verification, and keep-or-rollback decision |
 
-Đổi mật khẩu không tự chứng minh mọi token hay phiên đã bị vô hiệu hóa. Khả năng thu hồi phụ thuộc hệ thống đích, loại token và cách ứng dụng xác thực. Hồ sơ phải phản ánh thao tác thực sự đã làm và điều gì đã kiểm chứng.
+Changing a password does not automatically prove all tokens or sessions were invalidated. Revocation capabilities depend on target systems, token types, and application authentication design. Records must reflect actions actually performed and what was verified.
 
-Nếu không thể hoàn tất một việc, ghi chủ sở hữu, hạn xử lý, rủi ro còn lại và người có thẩm quyền quyết định biện pháp tạm thời. Không gắn nhãn “đã thu hồi” chỉ vì đã tạo ticket yêu cầu thu hồi.
+If an item cannot be completed, record the owner, deadline, residual risk, and authorized decision-maker for interim measures. Never mark "revoked" merely because a revocation ticket was created.
 
-Sau khi thay credential hoặc phương tiện, cần xác nhận cơ chế khẩn cấp vẫn sử dụng được theo quy trình kiểm thử được phép. Khép lại lần dùng hiện tại và duy trì khả năng phục hồi là hai mục tiêu cùng phải được xem xét.
+After rotating credentials or media, verify the emergency mechanism remains usable via an authorized test procedure. Closing current usage and maintaining recovery readiness are twin goals that must both be evaluated.
 
-## 7. Chuẩn hóa thời gian và tương quan sự kiện
+## 7. Time Normalization and Event Correlation
 
-### 7.1. Giữ cả thời gian sự kiện và thời gian thu thập
+### 7.1. Preserve Both Event Time and Collection Time
 
-Một log có thể xảy ra lúc 02:16 nhưng chỉ tới SIEM lúc 02:27. Hai mốc đó trả lời hai câu hỏi khác nhau.
+A log may occur at 02:16 yet reach SIEM only at 02:27. Those two milestones answer two different questions.
 
-Hồ sơ nên giữ:
+Records should preserve:
 
-- Thời gian sự kiện do hệ thống nguồn ghi.
-- Múi giờ hoặc độ lệch UTC trong bản ghi.
-- Thời gian SIEM tiếp nhận nếu có.
-- Thời gian người thu thập xuất hoặc sao chép dữ liệu.
-- Thông tin sai lệch đồng hồ được biết, cùng căn cứ đo.
+- Event time recorded by the source system.
+- Time zone or UTC offset within the record.
+- SIEM ingestion time if applicable.
+- Export or copy time by the collector.
+- Known clock skew details along with measurement basis.
 
-Không thêm hậu tố Z vào một timestamp giờ địa phương chưa được chuyển đổi. Ví dụ, 09:16:00+07:00 và 02:16:00Z biểu diễn cùng một thời điểm, nhưng 09:16:00Z là thời điểm khác.
+Never append a `Z` suffix to an unconverted local-time timestamp. For example, `09:16:00+07:00` and `02:16:00Z` represent the same instant, whereas `09:16:00Z` is a different instant.
 
-Nếu đồng hồ nguồn bị chậm, giữ nguyên giá trị nguồn và tạo cột thời gian chuẩn hóa riêng. Không sửa log gốc. Khi sai lệch chỉ được ước lượng, biểu diễn khoảng bất định thay vì gán độ chính xác giả tạo tới mili giây.
+If a source clock is behind, preserve the raw source value and add a separate normalized-time column. Never edit raw logs. When skew is only estimated, express the uncertainty interval rather than asserting artificial millisecond precision.
 
-### 7.2. Chọn cửa sổ đủ rộng và ghi phạm vi
+### 7.2. Choose Wide-Enough Windows and Document Scope
 
-Truy vấn chỉ đúng phút đăng nhập có thể bỏ sót chuẩn bị trước đó, đăng nhập thất bại, thay đổi quyền hoặc phiên còn kéo dài sau lúc sự cố được tuyên bố khôi phục.
+Querying only the exact login minute can miss prior preparation, failed logins, privilege changes, or sessions persisting after the incident was declared recovered.
 
-Ghi rõ thời gian bắt đầu và kết thúc truy vấn, bao gồm hay loại trừ mốc biên, bộ lọc tài khoản, tenant, tài nguyên và nguồn. Khi kiểm tra dữ liệu tới trễ, ghi một lần truy vấn bổ sung và quan hệ của nó với lần xuất trước.
+Record query start and end times, inclusive/exclusive boundary handling, account filters, tenants, resources, and sources. When checking late-arriving data, log the supplemental query and its relation to the prior export.
 
-Cần giải thích ý nghĩa của ba tình huống:
+Explain the meaning of three outcomes:
 
-- Không tìm thấy sự kiện trong phạm vi truy vấn đã nêu.
-- Nguồn xác nhận có dữ liệu bao phủ phạm vi nhưng không có sự kiện phù hợp.
-- Không có đủ dữ liệu để kết luận vì nguồn bị gián đoạn hoặc đã hết thời gian lưu.
+- No events found within the stated query scope.
+- Source confirmed data covers the scope with zero matching events.
+- Insufficient data to conclude because the source was interrupted or past retention.
 
-Ba kết quả này không tương đương.
+These three outcomes are not equivalent.
 
-## 8. Đóng gói và bảo quản bằng chứng
+## 8. Packaging and Preserving Evidence
 
-### 8.1. Tách bản gốc, bản phân tích và báo cáo
+### 8.1. Separate Originals, Analysis, and Reports
 
-Một cấu trúc logic cho hồ sơ có thể là:
+A logical structure for the record could be:
 
 ~~~text
 EA-DEMO-014/
@@ -242,19 +242,19 @@ EA-DEMO-014/
     action-items.csv
 ~~~
 
-Đây là mô hình minh họa trong bài học, không phải yêu cầu tạo các file đó khi đọc bài.
+This is an illustrative model in the lesson, not a mandate to create these files while reading.
 
-Bản xuất từ hệ thống cũng là một sản phẩm thu thập: nó không mặc nhiên chứa toàn bộ log nguồn. Vì vậy, ngoài nội dung cần giữ công cụ, bộ lọc, phân trang, giới hạn số bản ghi và lỗi xuất nếu có.
+A system export is itself a collection artifact: it does not inherently contain all source logs. Therefore, alongside content, retain tool, filters, pagination, row limits, and export errors if any.
 
-Báo cáo dẫn tới các artifact bằng ID hoặc đường dẫn ổn định có kiểm soát truy cập. Tránh chỉ dùng link tới một màn hình dashboard có bộ lọc thay đổi hoặc link hết hạn.
+Reports reference artifacts by ID or access-controlled stable paths. Avoid relying solely on links to live dashboard views with mutable filters or expiring links.
 
-### 8.2. Mã băm và giới hạn của nó
+### 8.2. Hashes and Their Limits
 
-Mã băm SHA-256 có thể giúp phát hiện artifact thay đổi so với giá trị đã ghi nhận. Nó không tự chứng minh artifact là thật, đầy đủ hoặc đã được tạo trước sự cố.
+SHA-256 hashes help detect whether an artifact changed relative to a recorded value. They do not independently prove an artifact is authentic, complete, or created prior to the incident.
 
-Nếu một người có thể sửa cả file và manifest chứa hash mà không để lại dấu vết, việc hai giá trị khớp nhau không đủ bảo đảm tính toàn vẹn lịch sử. Có thể cần nơi lưu có kiểm soát phiên bản, quyền ghi tách biệt, nhật ký truy cập, cơ chế lưu bất biến hoặc ký xác nhận phù hợp thiết kế.
+If someone can modify both the file and the manifest holding the hash without leaving traces, matching hashes do not sufficiently guarantee historical integrity. Version-controlled storage, separated write permissions, access logs, immutable storage, or signed attestations aligned with design may be required.
 
-Ví dụ kiểm tra một artifact đã được phép thu thập bằng PowerShell:
+Example checking an authorized collected artifact using PowerShell:
 
 ~~~powershell
 $artifactPath = 'C:\Evidence-Lab\EA-DEMO-014\source\target-audit-export.json'
@@ -262,13 +262,13 @@ $artifactHash = Get-FileHash -LiteralPath $artifactPath -Algorithm SHA256
 $artifactHash | Select-Object Algorithm, Hash, Path
 ~~~
 
-Lệnh chỉ tính mã băm của file hiện có. Khi bàn giao, bên nhận tính lại và so với giá trị tham chiếu được bảo vệ. Đừng diễn giải việc hash khớp thành kết luận “mọi hoạt động emergency đều hợp lệ”.
+The command merely hashes the existing file. Upon handoff, the recipient recomputes and compares against a protected reference value. Do not interpret matching hashes as concluding "all emergency activities were compliant".
 
-### 8.3. Theo dõi quá trình thu thập và bàn giao
+### 8.3. Tracking Collection and Handoff
 
-Chuỗi quản lý bằng chứng nên ghi ai lấy dữ liệu từ đâu, thời điểm nào, bằng cách nào, chuyển cho ai và đã làm biến đổi gì.
+Chain-of-custody should record who pulled data from where, when, how, transferred to whom, and what transformations occurred.
 
-Với mỗi artifact, có thể ghi:
+For each artifact, you can record:
 
 ~~~yaml
 artifactId: ev-014-03
@@ -287,83 +287,83 @@ collection:
   paginationVerified: true
 integrity:
   algorithm: SHA-256
-  digest: "<gia-tri-hex-64-ky-tu-tu-file-thuc-te>"
+  digest: "<64-char-hex-value-from-actual-file>"
 classification: restricted-security
 storageRef: evidence-store/EA-DEMO-014/ev-014-03
 ~~~
 
-Ngày tháng và định danh ở đây là giả lập. Trường digest là placeholder, không phải hash hợp lệ. Chỉ đánh dấu exportComplete hoặc paginationVerified sau khi thực sự kiểm tra; nếu công cụ không cho xác định tính đầy đủ, lưu giới hạn đó.
+Dates and identifiers here are simulated. The `digest` field is a placeholder, not a valid hash. Mark `exportComplete` or `paginationVerified` only after actual verification; if the tool cannot determine completeness, log that limitation.
 
-### 8.4. Lưu trữ, truy cập và hủy
+### 8.4. Storage, Access, and Destruction
 
-Hồ sơ emergency access có thể chứa danh tính, địa chỉ mạng, cấu hình nhạy cảm và dữ liệu xuất hiện trong phiên. Chỉ người có nhiệm vụ mới được xem phần cần thiết; quyền xem báo cáo không mặc nhiên bao gồm quyền tải bản ghi phiên đầy đủ.
+Emergency access records may contain identities, network addresses, sensitive configs, and data visible during sessions. Only personnel with need-to-know should view relevant portions; report viewing rights do not inherently include rights to download full session recordings.
 
-Chính sách cần xác định thời gian lưu, chủ sở hữu, phạm vi sao lưu, người được xuất bản sao và cách xử lý yêu cầu giữ dữ liệu phục vụ điều tra. Không tự đặt một thời gian lưu chung cho mọi tổ chức hoặc cho rằng số ngày lưu mặc định của SIEM đáp ứng mọi nghĩa vụ.
+Policies must specify retention periods, owners, backup scope, authorized copy exporters, and handling of investigative preservation holds. Do not arbitrarily set one universal retention period for every organization or assume default SIEM retention satisfies all obligations.
 
-Khi hết thời gian lưu và không còn yêu cầu giữ, việc hủy phải theo quy trình áp dụng, bao gồm bản sao liên quan trong phạm vi quản lý. Hồ sơ hủy có thể giữ định danh artifact và quyết định xử lý mà không giữ lại nội dung đã được phép xóa.
+When retention expires and no hold remains, destruction must follow applicable procedures, including related copies within managed scope. Destruction records may retain artifact identifiers and disposition decisions without retaining content authorized for deletion.
 
-## 9. Khi PAM, SIEM hoặc ticketing bị gián đoạn
+## 9. When PAM, SIEM, or Ticketing Is Disrupted
 
-Emergency access được thiết kế để ứng phó với thất bại của đường thông thường, nên khả năng thu thập bằng chứng trong chế độ suy giảm phải được chuẩn bị trước.
+Emergency access is designed for failures of normal paths, so evidence collection capabilities in degraded mode must be prepared beforehand.
 
-### 9.1. PAM proxy không hoạt động
+### 9.1. PAM Proxy Down
 
-Nếu runbook cho phép đường truy cập trực tiếp, có thể không có session recording từ PAM. Cần ghi đây là đường trực tiếp và giải thích lý do. Không tạo một session ID giả để hồ sơ giống trường hợp chuẩn.
+If runbooks permit a direct access path, PAM session recording may not exist. Document this as a direct path and explain why. Never fabricate a fake session ID to make the record resemble a standard case.
 
-Nguồn thay thế có thể là audit tại đích, log hệ điều hành, ghi nhận trên máy quản trị và người quan sát. Mỗi nguồn có giới hạn. Bản ghi người quan sát thường không bao phủ mọi API nền hoặc mọi thao tác tự động.
+Alternative sources include target audits, OS logs, admin workstation records, and human observers. Each source has limits. Observer notes rarely capture all background APIs or automated operations.
 
-Nếu không có nguồn nào ghi chi tiết hành động, phải thừa nhận khoảng trống. Kết quả khôi phục dịch vụ không bù được việc thiếu lịch sử thao tác.
+If no source logged action details, acknowledge the gap. Successful service restoration does not compensate for missing operation history.
 
-### 9.2. SIEM không nhận log
+### 9.2. SIEM Not Receiving Logs
 
-Phân biệt lỗi thu thập tập trung với việc hệ thống đích không ghi log. Có thể dữ liệu còn tồn tại tại nguồn và xuất được sau khi phục hồi.
+Separate centralized collection failures from target systems failing to log. Data may still exist at the source and be exportable after recovery.
 
-Ghi nhận khoảng gián đoạn, khả năng buffer, thời gian dữ liệu nguồn còn sẵn và người chịu trách nhiệm thu thập. Sau phục hồi, đối chiếu dữ liệu tới trễ, số lượng bản ghi và sự kiện kích hoạt cảnh báo. Không chỉ đính kèm một cảnh báo sinh muộn rồi kết luận cảnh báo đã hoạt động kịp thời.
+Record the outage window, buffering capacity, how long source data remains available, and who is accountable for collection. Post-recovery, reconcile late-arriving data, record counts, and alert triggers. Do not attach a late-generated alert and conclude alerting operated in a timely manner.
 
-### 9.3. Ticketing không truy cập được
+### 9.3. Ticketing Unreachable
 
-Dùng biểu mẫu dự phòng đã được chấp thuận hoặc ghi nhận trên kênh liên lạc thay thế theo runbook. Giữ thông tin người tạo, người nhận, thời gian và nội dung quyết định.
+Use pre-approved fallback forms or log via an alternative communication channel per runbook. Retain author, recipient, timestamp, and decision content.
 
-Khi nhập lại vào ticketing, giữ mã dự phòng và thời gian tạo bản ghi gốc. Thời gian ticket mới được tạo phải là thời gian nhập lại thực tế. Bản nhập lại là bản bổ sung có nguồn, không phải bằng chứng rằng ticket đã tồn tại trước đó.
+When re-entering into ticketing, preserve the fallback ID and original creation timestamp. The new ticket creation timestamp must be the actual re-entry time. Re-entry is a sourced supplemental record, not proof the ticket existed earlier.
 
-### 9.4. Bằng chứng nghi bị can thiệp
+### 9.4. Suspected Evidence Tampering
 
-Nếu nghi tài khoản đặc quyền đã xóa hoặc sửa audit, cần chuyển xử lý theo quy trình ứng phó sự cố. Bảo toàn các bản sao độc lập còn lại, ghi rõ mức tin cậy và tránh kết luận chỉ từ nguồn có thể đã bị kiểm soát.
+If a privileged account is suspected of deleting or altering audit logs, escalate per incident response procedures. Preserve remaining independent copies, state confidence levels, and avoid concluding solely from a source potentially under attacker control.
 
-Không xóa các artifact mâu thuẫn. Mâu thuẫn giữa hai nguồn có thể là dấu hiệu sai đồng hồ, lỗi tương quan hoặc hành vi đáng điều tra.
+Do not delete conflicting artifacts. Discrepancies between two sources may indicate clock errors, correlation bugs, or behavior worth investigating.
 
-## 10. Ví dụ: khôi phục đường quản trị bị khóa
+## 10. Example: Restoring a Locked-Out Admin Path
 
-Tình huống giả lập: một thay đổi chính sách khiến đội quản trị không thể đăng nhập bằng đường thông thường. Tài khoản emergency đã được thiết kế sẵn để phục hồi quản trị. PAM proxy đang không khả dụng, nhưng hệ thống đích vẫn ghi audit.
+Simulated scenario: a policy change locked the admin team out of normal sign-in. A standing emergency account was pre-designed to restore administration. The PAM proxy is unavailable, yet the target system continues logging audits.
 
-### 10.1. Timeline được dựng từ bằng chứng
+### 10.1. Timeline Reconstructed from Evidence
 
-| Thời gian UTC | Sự kiện | Bằng chứng | Nhận định ban đầu |
+| UTC Time | Event | Evidence | Initial Assessment |
 | --- | --- | --- | --- |
-| 02:10 | Cảnh báo mất đăng nhập quản trị | ev-014-01, cảnh báo nguồn | Xác nhận có ảnh hưởng; chưa biết nguyên nhân |
-| 02:12 | Incident commander quyết định dùng runbook khẩn | ev-014-02, bản ghi kênh dự phòng | Quyết định trước khi lấy phương tiện |
-| 02:14 | person-042 nhận phương tiện của account-bg-02 | ev-014-04, custody record | Liên kết con người với tài khoản |
-| 02:16 | Đăng nhập emergency thành công | ev-014-05, sign-in event | Chưa tự chứng minh các thay đổi tiếp theo |
-| 02:18 | Vô hiệu chính sách mới policy-17 | ev-014-03, operation-774 | Cần đối chiếu diff và phạm vi được phép |
-| 02:22 | Xác minh đăng nhập thường hoạt động lại | ev-014-06, kết quả kiểm thử | Chứng minh phục hồi chức năng được kiểm tra |
-| 02:24 | Người dùng đăng xuất | ev-014-07, session hoặc audit tương ứng | Cần xét phần phiên/token khác còn hiệu lực |
-| 02:27 | SOC nhận cảnh báo đăng nhập emergency | ev-014-08, thời gian tiếp nhận | Cảnh báo tới chậm so với 02:16 |
-| 02:35 | Hoàn trả phương tiện; hoàn tất các bước kết thúc được áp dụng | ev-014-09, custody và checklist | Cần kiểm tra từng bước có kết quả |
-| 03:10 | Xuất audit để bảo quản | manifest và receipt thu thập | Đây là thời gian thu thập, không phải thời gian hành động |
+| 02:10 | Alert for admin sign-in loss | ev-014-01, source alert | Confirmed impact; root cause unknown |
+| 02:12 | Incident commander decides to invoke emergency runbook | ev-014-02, fallback channel log | Decision preceded media retrieval |
+| 02:14 | person-042 receives media for account-bg-02 | ev-014-04, custody record | Links human to account |
+| 02:16 | Emergency sign-in succeeds | ev-014-05, sign-in event | Does not independently prove subsequent changes |
+| 02:18 | Disables new policy policy-17 | ev-014-03, operation-774 | Reconcile diff and allowed scope |
+| 02:22 | Verifies normal sign-in works again | ev-014-06, test result | Proves functional recovery was tested |
+| 02:24 | User logs out | ev-014-07, corresponding session or audit | Assess other active sessions/tokens |
+| 02:27 | SOC receives emergency sign-in alert | ev-014-08, receipt time | Alert arrived late compared to 02:16 |
+| 02:35 | Returns media; completes applicable closure steps | ev-014-09, custody and checklist | Verify each step has an outcome |
+| 03:10 | Exports audit for preservation | manifest and collection receipt | This is collection time, not action time |
 
-Việc SOC nhận cảnh báo lúc 02:27 phải được ghi như một độ trễ. Nếu tiêu chí nội bộ yêu cầu nhận sớm hơn, đây là sai lệch cần xử lý dù đội vận hành khôi phục dịch vụ thành công.
+SOC receiving the alert at 02:27 must be logged as latency. If internal criteria require earlier receipt, this is a discrepancy needing remediation even though operations restored service successfully.
 
-### 10.2. Hai kết luận có thể cùng đúng
+### 10.2. Two Conclusions Can Both Be True
 
-Kết luận vận hành: đường quản trị đã phục hồi và thay đổi thực hiện phù hợp mục tiêu incident, dựa trên operation-774, diff cấu hình và kiểm thử.
+Operational conclusion: the administrative path was restored and the executed change aligned with incident objectives, based on `operation-774`, config diff, and testing.
 
-Kết luận bằng chứng: không có session recording vì đường emergency trực tiếp; audit tại đích cho thấy thay đổi được nêu, nhưng không thay thế hoàn toàn quan sát phiên. Cảnh báo tới chậm, cần mở việc khắc phục và kiểm tra lại.
+Evidence conclusion: no session recording exists due to direct emergency path; target audit shows the stated change, yet does not fully substitute for session observation. Alert arrived late, requiring opening remediation and retesting.
 
-Một hồ sơ trung thực có thể được lập đầy đủ về các thông tin hiện biết, trong khi vẫn mang ngoại lệ kiểm soát chưa xử lý xong. Không ép mọi kết quả thành PASS chỉ để đóng incident.
+An honest record can be fully complete regarding known facts while still carrying unresolved control exceptions. Never force every outcome to PASS just to close an incident.
 
-## 11. Mẫu báo cáo lần sử dụng
+## 11. Usage Report Template
 
-Mẫu dưới đây là cấu trúc minh họa để thiết kế hồ sơ, không phải schema bắt buộc của PAM hay tiêu chuẩn chứng nhận.
+The template below is an illustrative structure for designing records, not a mandatory PAM schema or certification standard.
 
 ~~~yaml
 event:
@@ -415,89 +415,89 @@ review:
   remediationRef: action-014
 ~~~
 
-Một số điểm cần đọc đúng:
+Key points to read accurately:
 
-- actual-emergency phân biệt với diễn tập hoặc một lần sử dụng bị nghi trái phép.
-- authorizationMode mô tả cách quyết định được thực hiện, không thay thế bằng chứng quyết định.
-- not-applicable phải có lý do. Không dùng nó để che việc quên thu hồi quyền đã cấp.
-- evidenceRef phải trỏ tới artifact thực có trong manifest và có thể truy cập theo quyền.
-- verified là kết quả kiểm tra có dẫn chứng, không phải lời cam kết.
-- findings-open giữ rõ các phát hiện còn tồn tại, ngay cả khi không còn phiên emergency đang hoạt động.
+- `actual-emergency` distinguishes from drills or suspected unauthorized use.
+- `authorizationMode` describes how the decision occurred, not replacing decision evidence.
+- `not-applicable` requires a reason. Do not use it to mask forgetting to revoke granted privileges.
+- `evidenceRef` must point to an actual artifact in the manifest accessible per permissions.
+- `verified` is a cited check outcome, not a promise.
+- `findings-open` keeps remaining findings explicit, even when no active emergency session remains.
 
-## 12. Rà soát sau sự kiện
+## 12. Post-Incident Review
 
-Người rà soát nên độc lập với người trực tiếp thao tác ở mức khả thi theo mô hình tổ chức. Nếu không tách được vai trò, ghi xung đột và bố trí kiểm tra bổ sung phù hợp.
+The reviewer should be independent from the direct operator as far as organizational model permits. If roles cannot be separated, log the conflict and arrange suitable supplemental verification.
 
-Quá trình rà soát nên đi từ lần sử dụng thực tế tới bằng chứng, rồi mới so với tiêu chí:
+The review process should move from actual usage to evidence, then compare against criteria:
 
-1. Xác nhận mọi lần sử dụng tài khoản emergency trong cửa sổ đều có mã sự kiện hoặc được điều tra.
-2. Đối chiếu người thao tác với danh sách được ủy quyền có hiệu lực.
-3. Kiểm tra trình tự quyết định, nhận phương tiện, đăng nhập và hành động.
-4. So hành động thực tế với mục tiêu, phạm vi và thay đổi được cho phép.
-5. Kiểm tra nguồn bằng chứng, khoảng trống và tính nhất quán thời gian.
-6. Xác nhận kết thúc quyền hoặc phiên theo đối tượng thực tế.
-7. Ghi kết luận riêng cho tính phù hợp của việc sử dụng và mức đầy đủ của bằng chứng.
-8. Giao chủ sở hữu, thời hạn và bằng chứng xác nhận khắc phục cho từng phát hiện.
+1. Confirm every emergency account usage in the window has an event ID or investigation.
+2. Reconcile the operator against the effective authorized list.
+3. Check the sequence of decision, media receipt, login, and actions.
+4. Compare actual actions against objectives, scope, and permitted changes.
+5. Check evidence sources, gaps, and time consistency.
+6. Confirm closure of privileges or sessions per actual object type.
+7. Record separate conclusions for usage appropriateness and evidence adequacy.
+8. Assign owners, deadlines, and closure verification evidence for each finding.
 
-Việc không tìm thấy ticket cho một log emergency cần được điều tra, không nên loại log đó khỏi mẫu kiểm tra. Ngược lại, ticket có trạng thái đóng nhưng không có log tương ứng cũng cần làm rõ: có thể lần kích hoạt bị hủy, truy cập không thành công, sai phạm vi truy vấn hoặc thiếu dữ liệu.
+Finding no ticket for an emergency log must be investigated, not dropped from the inspection sample. Conversely, a closed ticket lacking corresponding logs also requires clarification: activation may have been canceled, login failed, query scope mismatched, or data missing.
 
-Rà soát phải bao gồm các lần thất bại, bị từ chối hoặc bị hủy khi chúng nằm trong phạm vi đã xác định. Chỉ xem phiên thành công có thể bỏ sót thử nghiệm credential, sử dụng sai hoặc lỗi của cơ chế khẩn cấp.
+Reviews must include failed, denied, or canceled attempts within defined scope. Inspecting only successful sessions can miss credential probing, misuse, or emergency mechanism defects.
 
-## 13. Liên hệ với yêu cầu kiểm soát
+## 13. Relating to Control Requirements
 
-Có thể lập bảng liên hệ giữa câu hỏi kiểm soát và bằng chứng, nhưng cần giữ tiêu chí đánh giá tách khỏi kết quả.
+You can map control questions to evidence, while keeping evaluation criteria separate from outcomes.
 
-| Mục tiêu | Bằng chứng liên quan | Kết quả có thể ghi |
+| Objective | Relevant Evidence | Possible Recorded Outcomes |
 | --- | --- | --- |
-| Chỉ người được phép kích hoạt | Danh sách ủy quyền, quyết định và custody | Đủ căn cứ, có sai lệch hoặc chưa xác định |
-| Hoạt động đặc quyền có thể truy vết | Sign-in, audit tại đích, timeline và giới hạn | Bao phủ đầy đủ theo tiêu chí hoặc có khoảng trống cụ thể |
-| Quyền và phiên được xử lý sau sử dụng | Sự kiện thu hồi, kết thúc phiên và kiểm tra hiệu lực | Đã xác nhận từng đối tượng hoặc còn việc mở |
-| Bằng chứng được bảo quản | Manifest, hash, quyền lưu trữ, nhật ký bàn giao | Kiểm tra được các thuộc tính đã thiết kế |
-| Sử dụng được rà soát | Báo cáo độc lập, phát hiện và remediation | Hoàn tất rà soát; phát hiện đã đóng hoặc còn mở |
+| Only authorized persons activate | Authorization list, decision, and custody | Sufficient basis, discrepancy present, or undetermined |
+| Privileged activity is traceable | Sign-in, target audit, timeline, and limits | Complete coverage per criteria or specific gaps |
+| Privileges and sessions handled post-use | Revocation events, session end, and effective checks | Confirmed per object or open items remain |
+| Evidence preserved | Manifest, hash, storage permissions, handoff logs | Designed properties verifiable |
+| Usage reviewed | Independent report, findings, and remediation | Review complete; findings closed or open |
 
-NIST SP 800-53 cung cấp danh mục kiểm soát để tổ chức lựa chọn và điều chỉnh theo bối cảnh. Bảng liên hệ của bài là gợi ý thiết kế hồ sơ, không phải phép chứng minh tự động tương đương một baseline hoặc tiêu chuẩn khác. NIST cũng lưu ý rằng quan hệ mapping giữa các khuôn khổ không mặc nhiên là tương đương. [NIST — SP 800-53 Rev. 5](https://csrc.nist.gov/pubs/sp/800/53/r5/upd1/final).
+NIST SP 800-53 provides a control catalog for organizations to select and tailor by context. The lesson's mapping table is a record design suggestion, not automated proof of equivalence to another baseline or standard. NIST also notes that framework mappings do not inherently imply equivalence. [NIST — SP 800-53 Rev. 5](https://csrc.nist.gov/pubs/sp/800/53/r5/upd1/final).
 
-Không suy ra rằng có WORM, có hash hoặc có ticket là đã đáp ứng toàn bộ yêu cầu kiểm toán. Mỗi cơ chế chỉ hỗ trợ một số thuộc tính và còn phụ thuộc cấu hình, phạm vi, quyền quản trị và việc thực thi thực tế.
+Do not infer that having WORM, hashes, or tickets meets every audit requirement. Each mechanism only supports certain properties and depends on configuration, scope, administrative permissions, and actual execution.
 
-## 14. Các lỗi hồ sơ thường gặp
+## 14. Common Record Mistakes
 
-| Lỗi | Hệ quả | Cách xử lý phù hợp |
+| Mistake | Consequence | Appropriate Handling |
 | --- | --- | --- |
-| Chỉ đính kèm ảnh đăng nhập | Không thấy hành động và kết thúc | Bổ sung audit, phạm vi và bằng chứng kết thúc |
-| Tạo ticket sau nhưng ghi như đã duyệt trước | Làm sai trình tự lịch sử | Giữ thời điểm thực, ghi bổ sung có nguồn |
-| Dùng display name làm định danh duy nhất | Nhầm tài khoản hoặc tenant | Giữ ID ổn định và môi trường |
-| Chỉ giữ log trong SIEM | Có thể mất dữ liệu khi hết thời gian lưu | Xuất và bảo quản theo chính sách đã xác định |
-| Chỉ hash file ở cuối kỳ rà soát | Không chứng minh các thay đổi trước thời điểm hash | Ghi thời điểm thu thập, custody và giới hạn |
-| Đồng nhất logout với mọi quyền đã hết | Có thể bỏ sót phiên, token hoặc quyền bổ sung | Kiểm tra từng loại quyền và phiên |
-| Chỉ ghi “không có log” | Không biết không có sự kiện hay thiếu dữ liệu | Ghi độ bao phủ, truy vấn và tình trạng nguồn |
-| Che dữ liệu trực tiếp trên bản gốc | Mất khả năng kiểm tra lại | Tạo bản dẫn xuất và ghi thao tác che |
-| Đóng phát hiện khi chỉ mới giao việc | Không có bằng chứng khắc phục | Giữ mở tới khi có kết quả kiểm tra |
-| Vô hiệu hóa tài khoản emergency theo thói quen | Có thể mất đường phục hồi | Áp dụng đúng mô hình tài khoản và runbook |
-| Loại lần truy cập không có ticket khỏi mẫu | Bỏ sót sự kiện đáng điều tra | Đối chiếu từ log sang hồ sơ và từ hồ sơ sang log |
+| Attaching only login screenshots | Hides actions and closure | Add target audit, scope, and closure evidence |
+| Creating ticket afterward yet recording as prior approval | Distorts historical sequence | Preserve real times; record sourced supplemental entry |
+| Using display name as sole ID | Confuses accounts or tenants | Keep stable IDs and environment |
+| Keeping logs only in SIEM | Data may be lost upon retention expiry | Export and preserve per defined policy |
+| Hashing files only at review period end | Fails to prove pre-hash changes | Record collection time, custody, and limits |
+| Equating logout with all privileges ended | May miss sessions, tokens, or added rights | Inspect each privilege type and session |
+| Writing only "no logs" | Unclear whether no events or missing data | Document coverage, query, and source health |
+| Redacting directly on the original copy | Loses re-verifiability | Create derived copy and log redaction |
+| Closing findings when only assigned | Lacks remediation evidence | Keep open until verification results arrive |
+| Habitually disabling emergency accounts | May break recovery path | Apply proper account model and runbook |
+| Dropping unticketed access from sample | Misses events needing investigation | Reconcile logs-to-records and records-to-logs |
 
-## 15. Thực hành xây dựng một evidence packet
+## 15. Exercise: Building an Evidence Packet
 
-Sử dụng dữ liệu giả lập, không lấy secret hay bản ghi phiên thật để làm bài tập.
+Use simulated data; never pull real secrets or real session recordings for exercises.
 
-Cho tình huống: một kỹ sư dùng tài khoản emergency trên máy quản trị dùng chung. Log đăng nhập có lúc 10:03:00+07:00; cuộc gọi cho người phụ trách được thuật lại là lúc 10:01; ticket được tạo lúc 10:12; SIEM nhận sự kiện lúc 10:18. Hệ thống đích ghi một thay đổi cấu hình lúc 03:05:00Z. Không có session recording vì proxy không hoạt động. Credential được thay sau xử lý, nhưng chưa có xác nhận về phiên/token còn hiệu lực.
+Scenario: an engineer uses an emergency account on a shared admin workstation. Login log shows `10:03:00+07:00`; call to the person in charge is recounted as 10:01; ticket was created at 10:12; SIEM received the event at 10:18. The target system logged a config change at `03:05:00Z`. No session recording exists because the proxy was down. Credential was changed post-handling, yet no confirmation exists regarding remaining active sessions/tokens.
 
-Hãy tạo hồ sơ thể hiện:
+Create a record showing:
 
-1. Timeline giữ nguyên timestamp nguồn và có cột chuẩn hóa UTC.
-2. Phân biệt cuộc gọi được thuật lại, bản ghi cuộc gọi nếu có và ticket tạo bổ sung.
-3. Những bằng chứng cần thêm để quy hoạt động cho kỹ sư cụ thể trên máy dùng chung.
-4. Phạm vi thay đổi, kết quả phục hồi và các nguồn có thể đối chiếu.
-5. Khoảng trống session recording cùng giới hạn kết luận.
-6. Việc cần làm để xác nhận không còn truy cập ngoài ý định sau thay credential.
-7. Manifest và bản ghi bàn giao cho các artifact giả lập.
-8. Kết luận rà soát ghi rõ điều đã chứng minh, điều chưa chứng minh và phát hiện còn mở.
+1. Timeline preserving source timestamps with a normalized UTC column.
+2. Distinction among recounted call, call log if any, and retroactively created ticket.
+3. Additional evidence needed to attribute activity to the specific engineer on the shared workstation.
+4. Change scope, recovery outcome, and cross-checkable sources.
+5. Session recording gap alongside conclusion limitations.
+6. Actions needed to confirm no unintended access remains after credential change.
+7. Manifest and handoff record for the simulated artifacts.
+8. Review conclusion clearly stating what was proven, what remains unproven, and open findings.
 
-Hồ sơ thực hành đạt mục tiêu khi một người khác có thể lần từ mỗi kết luận tới bằng chứng, hiểu được thứ tự sự kiện và nhìn thấy các giới hạn mà không cần hỏi lại người xử lý.
+The practice record succeeds when another person can trace every conclusion to evidence, understand event ordering, and see limitations without questioning the responder.
 
-## 16. Nguyên tắc cần nhớ
+## 16. Principles to Remember
 
-Bằng chứng emergency access là chuỗi liên kết giữa nguyên nhân, thẩm quyền, danh tính, quyền, hành động và việc kết thúc. Không một artifact đơn lẻ nào thay thế được chuỗi đó.
+Emergency access evidence is the chain linking cause, authority, identity, privileges, actions, and closure. No single artifact replaces that chain.
 
-Hãy thiết kế nguồn ghi nhận trước sự cố, thu thập theo khả năng thực tế trong sự cố và đối chiếu sau phục hồi. Giữ bản gốc, nguồn gốc thu thập, thời gian và các bước bàn giao; bảo vệ dữ liệu nhạy cảm bằng phân quyền và bản dùng cho rà soát được xử lý phù hợp.
+Design logging sources before incidents, collect within actual incident constraints, and reconcile post-recovery. Retain originals, collection provenance, timestamps, and handoff steps; protect sensitive data via access control and appropriately processed review copies.
 
-Khi bằng chứng thiếu, ghi rõ thiếu ở đâu và ảnh hưởng tới kết luận nào. Một báo cáo nêu đúng giới hạn và giao việc khắc phục có giá trị hơn một báo cáo đánh dấu đầy đủ nhưng không thể kiểm chứng.
+When evidence is missing, document exactly where it is missing and which conclusion it affects. A report accurately stating limitations and assigning remediation is far more valuable than one marked complete yet unverifiable.

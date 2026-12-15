@@ -1,211 +1,211 @@
-# Account, principal và subject
+# Account, Principal, and Subject
 
-Trong một hệ thống quản lý danh tính và quyền truy cập (IAM), câu hỏi “ai đang truy cập?” thường có nhiều lớp trả lời. Một nhân viên có hồ sơ trong hệ thống nhân sự, có tài khoản trên ứng dụng, đăng nhập qua nhà cung cấp danh tính và gửi yêu cầu bằng một phiên đã xác thực. Khi yêu cầu đến API, hệ thống có thể kiểm tra quyền của người dùng, của ứng dụng đang gọi thay người dùng, hoặc của cả hai.
+In an Identity and Access Management (IAM) system, the question "who is accessing?" often has multiple layers of answers. An employee has a record in the HR system, has an account in the application, signs in through an identity provider, and sends requests using an authenticated session. When a request arrives at an API, the system may check permissions of the user, of the application calling on the user's behalf, or both.
 
-Ba từ **account**, **principal** và **subject** giúp mô tả những lớp này. Chúng liên quan chặt chẽ nhưng không phải ba tên gọi có thể thay thế cho nhau trong mọi ngữ cảnh. Hiểu rõ chúng là nền tảng để thiết kế xác thực, quản lý phiên, RBAC, ABAC, SSO và vòng đời quyền theo nguyên tắc ít quyền nhất.
+The three terms **account**, **principal**, and **subject** help describe these layers. They are closely related, yet are not three interchangeable names across all contexts. Understanding them clearly is foundational for designing authentication, session management, RBAC, ABAC, SSO, and permission lifecycles under the least privilege principle.
 
-## 1. Ba khái niệm cốt lõi
+## 1. Three core concepts
 
-### 1.1. Account: bản ghi được hệ thống quản lý
+### 1.1. Account: a record managed by the system
 
-**Account**, hay tài khoản, là một bản ghi mà hệ thống tạo và quản lý để biểu diễn một người, một ứng dụng, một dịch vụ hoặc một thực thể khác trong phạm vi của hệ thống đó.
+An **account** is a record that a system creates and manages to represent a person, an application, a service, or another entity within that system's scope.
 
-Một tài khoản thường có:
+An account typically has:
 
-- Mã định danh nội bộ.
-- Loại tài khoản: người dùng, dịch vụ, tài khoản đặc quyền hoặc loại khác.
-- Trạng thái: chờ kích hoạt, hoạt động, bị khóa, bị vô hiệu hóa hoặc đã xóa.
-- Thông tin hồ sơ và liên kết tới danh tính bên ngoài.
-- Quan hệ với tổ chức, nhóm, vai trò và các quyền được cấp.
-- Chính sách hoặc tham chiếu đến phương thức xác thực, nếu tài khoản có khả năng đăng nhập.
+- An internal identifier.
+- An account type: user, service, privileged account, or other type.
+- A status: pending activation, active, locked, disabled, or deleted.
+- Profile information and links to external identities.
+- Relationships with organizations, groups, roles, and granted permissions.
+- Policies or references to authentication methods, if the account can sign in.
 
-Ví dụ, ứng dụng quản lý hóa đơn có tài khoản nội bộ `acct-2048` của Lan. Bản ghi này chứa trạng thái hoạt động, đơn vị công tác và liên kết tới tài khoản của Lan ở hệ thống SSO.
+For example, the invoicing application has an internal account `acct-2048` for Lan. This record holds active status, business unit, and a link to Lan's account in the SSO system.
 
-Tài khoản không nhất thiết lưu mật khẩu. Một ứng dụng dùng SSO có thể chỉ lưu mã tài khoản nội bộ cùng liên kết tới nhà cung cấp danh tính. Một tài khoản cũng có thể tồn tại trước khi người dùng đăng nhập lần đầu hoặc tiếp tục tồn tại dưới dạng lưu vết sau khi quyền truy cập đã bị thu hồi.
+An account does not necessarily store a password. An application using SSO might only store an internal account ID alongside a link to the identity provider. An account may also exist before a user's first login or continue existing for audit trail purposes after access permissions have been revoked.
 
-> Trong bài này, “account” chủ yếu có nghĩa là tài khoản người dùng hoặc dịch vụ trong một miền quản lý. Một số nền tảng dùng cùng từ này để chỉ vùng chứa tài nguyên, tổ chức hoặc phạm vi thanh toán. Khi đọc tài liệu sản phẩm, cần xác định nghĩa cụ thể trước khi áp dụng mô hình.
+> In this lesson, "account" primarily means a user or service account within a management domain. Some platforms use the same word to refer to a resource container, organization, or billing scope. When reading product documentation, determine its specific meaning before applying the model.
 
-### 1.2. Principal: danh tính dùng trong xử lý bảo mật
+### 1.2. Principal: the identity used in security processing
 
-**Principal** là danh tính được hệ thống bảo mật nhận diện và sử dụng khi xử lý xác thực, cấp quyền hoặc ghi nhận hành động.
+A **principal** is an identity recognized and used by the security system when handling authentication, authorization, or recording actions.
 
-Trong một yêu cầu đã xác thực, principal thường là danh tính mà hệ thống đã thiết lập sau khi kiểm tra bằng chứng xác thực. Principal có thể đại diện cho:
+In an authenticated request, the principal is typically the identity the system has established after verifying authentication evidence. A principal can represent:
 
-- Một người dùng.
-- Một ứng dụng hoặc dịch vụ.
-- Một workload như tiến trình, pod hoặc tác vụ chạy theo lịch.
-- Một danh tính được ủy quyền thực hiện hành động trong phạm vi nhất định.
+- A user.
+- An application or service.
+- A workload such as a process, pod, or scheduled job.
+- An identity delegated to perform actions within a certain scope.
 
-Ví dụ:
+Examples:
 
 ```text
 Principal: user:acct-2048
 Principal: service:invoice-exporter
 ```
 
-Tiền tố `user:` và `service:` ở đây chỉ là quy ước minh họa nhằm tránh nhầm loại danh tính; không phải cú pháp IAM bắt buộc.
+The prefixes `user:` and `service:` here are merely illustrative conventions to avoid confusing identity types; they are not mandatory IAM syntax.
 
-Không nên hiểu principal luôn là một đối tượng chỉ xuất hiện sau đăng nhập. Khi cấu hình chính sách, hệ thống có thể gọi một danh tính được khai báo sẵn là principal, dù chưa có yêu cầu nào đang chạy. Một số framework cũng dùng principal mặc định cho truy cập ẩn danh. Vì vậy, **có principal trong cấu trúc dữ liệu chưa đủ để kết luận yêu cầu đã được xác thực**; cần kiểm tra trạng thái và nguồn thiết lập danh tính.
+Do not assume a principal is always an object that appears only after login. During policy configuration, a system may refer to a pre-declared identity as a principal even when no request is running. Some frameworks also use a default principal for anonymous access. Therefore, **having a principal in a data structure is insufficient to conclude a request is authenticated**; status and how the identity was established must be checked.
 
-### 1.3. Subject: chủ thể mà ngữ cảnh bảo mật đang nói tới
+### 1.3. Subject: the entity the security context refers to
 
-**Subject**, hay chủ thể, là thực thể được mô hình bảo mật xem là bên thực hiện hoặc yêu cầu một hành động. Trong mô hình cấp quyền phổ biến:
+A **subject** is the entity that the security model treats as performing or requesting an action. In common authorization models:
 
 ```text
-Subject + Action + Resource + Context → Permit hoặc Deny
+Subject + Action + Resource + Context → Permit or Deny
 ```
 
-Ví dụ:
+Example:
 
-- Subject: tài khoản Lan.
-- Action: đọc hóa đơn.
-- Resource: hóa đơn `inv-9001`.
-- Context: tổ chức hiện tại, trạng thái phiên và mức xác thực.
+- Subject: Lan's account.
+- Action: read invoice.
+- Resource: invoice `inv-9001`.
+- Context: current organization, session state, and authentication level.
 
-Principal thường cung cấp danh tính đã được thiết lập để xây dựng subject của yêu cầu. Subject có thể bao gồm nhiều thông tin hơn một mã danh tính: loại thực thể, tenant, thuộc tính, nhóm và quan hệ ủy quyền.
+The principal usually supplies the established identity used to construct the request's subject. A subject can include more information than a single identity ID: entity type, tenant, attributes, groups, and delegation relationships.
 
-Tuy nhiên, **nghĩa chính xác của subject phụ thuộc mô hình hoặc API**:
+However, **the exact meaning of subject depends on the model or API**:
 
-- Trong mô hình cấp quyền, subject là chủ thể được đánh giá.
-- Trong một token, trường `sub` chỉ định chủ thể mà token nói tới theo quy tắc của loại token đó.
-- Trong Java JAAS, một `Subject` có thể chứa một tập các `Principal` cùng thông tin xác thực; principal và subject không phải hai đối tượng đồng nhất.
+- In an authorization model, the subject is the party being evaluated.
+- In a token, the `sub` field specifies the subject the token refers to per that token type's rules.
+- In Java JAAS, a `Subject` can contain a set of `Principal` objects along with credentials; principal and subject are not identical objects.
 
-Do đó, không có quy tắc tổng quát “subject luôn bằng principal” hoặc “subject luôn là bản ghi account”. Mỗi hệ thống cần định nghĩa rõ cách ánh xạ giữa chúng.
+Consequently, there is no universal rule that "subject always equals principal" or "subject is always the account record". Each system must clearly define the mapping between them.
 
-### 1.4. Bảng phân biệt nhanh
+### 1.4. Quick comparison table
 
-| Khái niệm | Câu hỏi chính | Ví dụ | Điểm cần nhớ |
+| Concept | Main question | Example | Key point to remember |
 |---|---|---|---|
-| Account | Hệ thống quản lý bản ghi nào? | Tài khoản nội bộ `acct-2048` | Có vòng đời tạo, cấp phát, khóa và thu hồi |
-| Principal | Danh tính nào được cơ chế bảo mật nhận diện? | `user:acct-2048` trong yêu cầu đã xác thực | Phải biết loại danh tính và nguồn tin cậy |
-| Subject | Đang đánh giá hoặc mô tả chủ thể nào? | Lan cùng thuộc tính tenant trong quyết định đọc hóa đơn | Ý nghĩa phụ thuộc mô hình, framework hoặc loại token |
-| Credential | Bằng chứng nào dùng để chứng minh danh tính hoặc quyền gọi? | Mật khẩu, khóa riêng, token truy cập | Là bằng chứng, không phải bản thân account |
-| Session | Ngữ cảnh truy cập nào được duy trì qua nhiều yêu cầu? | Phiên trình duyệt sau khi Lan đăng nhập | Có thời hạn và cơ chế chấm dứt riêng |
+| Account | Which record does the system manage? | Internal account `acct-2048` | Has a lifecycle of creation, provisioning, locking, and revocation |
+| Principal | Which identity is recognized by the security mechanism? | `user:acct-2048` in an authenticated request | Must know identity type and trusted source |
+| Subject | Which party is being evaluated or described? | Lan with tenant attributes in an invoice read decision | Meaning depends on model, framework, or token type |
+| Credential | What evidence proves identity or calling authority? | Password, private key, access token | Evidence, not the account itself |
+| Session | Which access context is maintained across requests? | Browser session after Lan logs in | Has its own lifetime and termination mechanisms |
 
-## 2. Đi từ con người tới một quyết định cấp quyền
+## 2. Going from a human to an authorization decision
 
-Xét ứng dụng hóa đơn của công ty An Bình:
+Consider the invoicing application of An Binh company:
 
-1. Lan là một người trong tổ chức.
-2. Nhà cung cấp danh tính của công ty quản lý danh tính đăng nhập của Lan.
-3. Ứng dụng hóa đơn có tài khoản nội bộ `acct-2048`, liên kết với danh tính bên ngoài đó.
-4. Lan hoàn tất xác thực tại nhà cung cấp danh tính.
-5. Ứng dụng kiểm tra kết quả đăng nhập, tìm đúng liên kết và thiết lập phiên.
-6. Khi Lan gọi API, lớp bảo mật khôi phục principal từ ngữ cảnh phiên hợp lệ.
-7. Lớp cấp quyền xây dựng subject và kiểm tra quyền với hành động, tài nguyên, tenant và các điều kiện liên quan.
+1. Lan is a person in the organization.
+2. The company's identity provider manages Lan's login identity.
+3. The invoicing application has an internal account `acct-2048`, linked to that external identity.
+4. Lan completes authentication at the identity provider.
+5. The application verifies the login result, finds the right link, and establishes a session.
+6. When Lan calls an API, the security layer restores the principal from the valid session context.
+7. The authorization layer constructs the subject and checks permissions against the action, resource, tenant, and relevant conditions.
 
-Sơ đồ sau mô tả luồng dùng phiên, không phải quy trình chung cho mọi loại token:
+The following diagram illustrates a session-based flow, not a universal process for all token types:
 
 ```mermaid
 flowchart TD
-    A[Lan thực hiện đăng nhập] --> B[Nhà cung cấp danh tính xác thực]
-    B --> C[Ứng dụng kiểm tra kết quả đăng nhập]
-    C --> D[Ánh xạ danh tính ngoài sang account nội bộ]
-    D --> E[Kiểm tra trạng thái account và tạo phiên]
-    E --> F[API nhận yêu cầu với phiên hợp lệ]
-    F --> G[Thiết lập principal và subject của yêu cầu]
-    G --> H[Đánh giá action, resource và context]
-    H --> I[Cho phép hoặc từ chối]
+    A[Lan performs login] --> B[Identity provider authenticates]
+    B --> C[Application verifies login result]
+    C --> D[Map external identity to internal account]
+    D --> E[Check account status and create session]
+    E --> F[API receives request with valid session]
+    F --> G[Establish principal and request subject]
+    G --> H[Evaluate action, resource, and context]
+    H --> I[Allow or deny]
 ```
 
-Có hai quyết định khác nhau:
+There are two distinct decisions:
 
-- **Xác thực:** bằng chứng có đủ để thiết lập danh tính này không?
-- **Cấp quyền:** chủ thể này có được thực hiện hành động cụ thể trên tài nguyên cụ thể trong hoàn cảnh hiện tại không?
+- **Authentication:** is the evidence sufficient to establish this identity?
+- **Authorization:** is this subject permitted to perform the specific action on the specific resource under the current circumstances?
 
-Việc xác thực thành công không có nghĩa Lan được xem mọi hóa đơn. Tài khoản vẫn có thể bị vô hiệu hóa ở ứng dụng, không thuộc tenant của hóa đơn hoặc thiếu quyền đọc.
+Successful authentication does not mean Lan can view all invoices. The account might still be disabled in the application, not belong to the invoice's tenant, or lack read permissions.
 
-MFA có thể tăng mức bảo đảm của bước xác thực hoặc đáp ứng điều kiện xác thực bổ sung. MFA không tự cấp cho subject một vai trò quản trị.
+MFA can increase the assurance level of the authentication step or satisfy additional authentication conditions. MFA does not automatically grant the subject an administrative role.
 
-## 3. Quan hệ giữa các thực thể không nhất thiết là một–một
+## 3. Relationships between entities are not necessarily one-to-one
 
-### 3.1. Một người có thể có nhiều account
+### 3.1. One person can have multiple accounts
 
-Lan có thể có:
+Lan may have:
 
-- Tài khoản làm việc thông thường.
-- Tài khoản quản trị dùng cho công việc đặc quyền.
-- Tài khoản ở một môi trường thử nghiệm riêng.
+- A regular work account.
+- An administrative account used for privileged tasks.
+- An account in a separate testing environment.
 
-Cả ba liên quan tới cùng một người nhưng là ba tài khoản có phạm vi quyền và vòng đời khác nhau. Việc tách tài khoản giúp hạn chế sử dụng đặc quyền trong công việc hàng ngày và ghi nhận rõ hành động nào dùng quyền quản trị.
+All three relate to the same person, yet they are three accounts with different permission scopes and lifecycles. Separating accounts helps limit privilege usage in daily work and clearly records which actions used administrative rights.
 
-Để kiểm toán, có thể lưu quan hệ từ các tài khoản tới cùng hồ sơ nhân sự. Không vì quan hệ này mà tự động hợp nhất quyền của chúng.
+For auditing, relationships from those accounts to the same HR record may be stored. That relationship must not automatically merge their permissions.
 
-### 3.2. Một account có thể hỗ trợ nhiều cách xác thực
+### 3.2. One account can support multiple authentication methods
 
-Tài khoản `acct-2048` có thể cho phép đăng nhập bằng SSO và một phương thức dự phòng được kiểm soát. Trong mỗi luồng, hệ thống phải liên kết kết quả xác thực với đúng account theo quy tắc rõ ràng.
+Account `acct-2048` may allow signing in via SSO and a controlled fallback method. In each flow, the system must link the authentication result to the right account according to clear rules.
 
-Không nên tạo một account mới chỉ vì người dùng đổi khóa bảo mật, đổi mật khẩu hoặc thay chứng thư. Credential có vòng đời riêng. Việc thay credential thường không cần thay danh tính ổn định của account.
+Do not create a new account just because a user replaces a security key, changes a password, or rotates a certificate. Credentials have their own lifecycle. Changing a credential usually does not require changing the account's stable identifier.
 
-Ngược lại, nhiều credential không đồng nghĩa với MFA. MFA đòi hỏi phối hợp các yếu tố xác thực theo chính sách phù hợp; hai mật khẩu vẫn là cùng một loại yếu tố.
+Conversely, multiple credentials do not equal MFA. MFA requires combining authentication factors according to an appropriate policy; two passwords remain the same factor type.
 
-### 3.3. Một account có thể gắn với nhiều danh tính ngoài
+### 3.3. One account can bind to multiple external identities
 
-Một ứng dụng có thể cho cùng account đăng nhập qua hai nhà cung cấp danh tính khác nhau. Mỗi liên kết bên ngoài cần lưu riêng nguồn phát hành và định danh chủ thể của nguồn đó.
+An application may let the same account sign in via two different identity providers. Each external link must separately store the issuer and the subject identifier from that source.
 
-Việc liên kết tài khoản phải dựa trên bằng chứng sở hữu và quy trình được kiểm soát. Không tự động gộp hai account chỉ vì chúng có cùng email hoặc tên hiển thị. Email có thể thay đổi, được tái cấp hoặc mang ý nghĩa khác nhau giữa các nguồn danh tính.
+Account linking must rely on proof of ownership and a controlled process. Do not automatically merge two accounts just because they share an email or display name. Emails can change, be reassigned, or carry different meanings across identity sources.
 
-### 3.4. Một người có thể có nhiều membership trong cùng ứng dụng
+### 3.4. One person can have multiple memberships within the same application
 
-Trong một ứng dụng nhiều tenant, Lan có thể là người xem tại tenant A và là người duyệt hóa đơn tại tenant B.
+In a multi-tenant application, Lan may be a viewer in tenant A and an invoice approver in tenant B.
 
-Có thể thiết kế một account dùng chung cho Lan và hai membership:
+A design could use one shared account for Lan and two memberships:
 
 ```text
 acct-2048
-  ├─ membership tại tenant-a: invoice_viewer
-  └─ membership tại tenant-b: invoice_approver
+  ├─ membership in tenant-a: invoice_viewer
+  └─ membership in tenant-b: invoice_approver
 ```
 
-Đây là một lựa chọn thiết kế, không phải quy tắc bắt buộc. Dù dùng một account hay nhiều account, quyết định cấp quyền vẫn phải xác định đúng tenant và quyền trong tenant đó.
+This is a design choice, not a mandatory rule. Whether using one account or multiple accounts, authorization decisions still must identify the correct tenant and permissions within that tenant.
 
-Không thể suy ra rằng quyền của Lan tại tenant B áp dụng cho một hóa đơn của tenant A.
+One cannot infer that Lan's permissions in tenant B apply to an invoice belonging to tenant A.
 
-### 3.5. Workload cũng có danh tính
+### 3.5. Workloads also have identities
 
-Một tác vụ xuất báo cáo có thể hoạt động mà không có người dùng tương tác. Khi đó:
+A report export job may run without an interactive user. In that case:
 
-- Account hoặc cấu hình quản lý danh tính ghi nhận dịch vụ nào được phép hoạt động.
-- Principal của yêu cầu là danh tính workload.
-- Subject được đánh giá là workload đó, cùng các thuộc tính và giới hạn của nó.
+- The account or identity management configuration records which service is allowed to operate.
+- The request's principal is the workload identity.
+- The evaluated subject is that workload, along with its attributes and limits.
 
-Một số nền tảng thiết lập principal của workload từ quan hệ tin cậy và cấu hình định danh mà không cần một hàng “user account” trong cơ sở dữ liệu ứng dụng.
+Some platforms establish a workload's principal from trust relationships and identity configurations without needing a "user account" row in an application database.
 
-Điều này cho thấy principal không bắt buộc phải ánh xạ tới tài khoản con người. Thiết kế IAM cần phân biệt danh tính con người và danh tính workload, đồng thời quản lý chủ sở hữu, mục đích và vòng đời của cả hai.
+This demonstrates that a principal does not have to map to a human account. IAM designs must distinguish human identities from workload identities, while managing ownership, purpose, and lifecycle for both.
 
-## 4. Phân biệt identifier, credential và quyền
+## 4. Distinguishing identifiers, credentials, and permissions
 
-Một sai lầm phổ biến là coi mọi chuỗi liên quan đến đăng nhập đều là “danh tính”.
+A common mistake is treating every string related to login as "identity".
 
-| Thành phần | Chức năng | Có tự chứng minh quyền truy cập không? |
+| Component | Function | Does it prove access rights by itself? |
 |---|---|---|
-| `account_id` | Chỉ tới một account nội bộ | Không |
-| Username hoặc email | Giúp tìm account hoặc hiển thị thông tin | Không |
-| `principal_id` | Chỉ tới danh tính trong miền bảo mật | Không, cần ngữ cảnh tin cậy |
-| Mật khẩu hoặc bằng chứng từ khóa riêng | Tham gia chứng minh danh tính theo cơ chế xác thực | Chỉ có ý nghĩa khi được kiểm tra đúng cơ chế |
-| Session cookie hoặc access token | Cho phép hệ thống khôi phục hoặc xác minh ngữ cảnh truy cập theo thiết kế | Phải kiểm tra tính hợp lệ và tiếp tục cấp quyền |
-| Role hoặc permission | Mô tả quyền hoặc tập quyền được cấp | Phải gắn với đúng chủ thể, phạm vi và trạng thái |
+| `account_id` | Points to an internal account | No |
+| Username or email | Helps find an account or display information | No |
+| `principal_id` | Points to an identity within a security domain | No, requires trusted context |
+| Password or private key proof | Participates in proving identity per authentication mechanism | Meaningful only when verified by the proper mechanism |
+| Session cookie or access token | Allows the system to restore or verify access context by design | Must be validated and still requires authorization |
+| Role or permission | Describes granted permission or permission set | Must bind to the right subject, scope, and status |
 
-Biết mã `acct-2048` không chứng minh người gửi yêu cầu là Lan. API không được tin một trường `accountId` do client gửi rồi thiết lập principal từ giá trị đó.
+Knowing ID `acct-2048` does not prove the sender is Lan. An API must not trust a client-supplied `accountId` field and establish a principal from that value.
 
-Ví dụ, trong yêu cầu:
+For example, in the request:
 
 ```http
 GET /api/invoices/inv-9001
 X-User-Id: acct-2048
 ```
 
-header `X-User-Id` chỉ là dữ liệu do bên gửi cung cấp nếu API trực tiếp cho phép client đặt nó. Một hệ thống có gateway tin cậy có thể truyền thông tin danh tính qua header, nhưng phải bảo vệ đường truyền, xác thực gateway và ngăn client giả mạo hoặc bỏ qua gateway. Tên header tự nó không tạo ra sự tin cậy.
+the `X-User-Id` header is merely sender-supplied data if the API allows clients to set it directly. A system with a trusted gateway might forward identity information via headers, yet must protect the channel, authenticate the gateway, and prevent clients from spoofing or bypassing the gateway. A header name does not create trust on its own.
 
-Tương tự, mã tài nguyên trong URL chỉ xác định tài nguyên được yêu cầu. Nó không chứng minh subject có quyền truy cập tài nguyên đó.
+Similarly, a resource ID in the URL only identifies the requested resource. It does not prove the subject has permission to access that resource.
 
-## 5. Định danh ổn định và phạm vi định danh
+## 5. Stable identifiers and identifier scoping
 
-### 5.1. Định danh phải đi cùng miền có ý nghĩa
+### 5.1. Identifiers must accompany a meaningful domain
 
-Chuỗi `42` không đủ để nhận diện một người dùng nếu hai nhà cung cấp danh tính đều có subject mang giá trị `42`.
+The string `42` does not suffice to identify a user if two identity providers both have a subject with value `42`.
 
-Một khóa liên kết bên ngoài nên chứa ít nhất thông tin về nguồn phát hành và định danh trong nguồn đó. Với OIDC, cặp `issuer` và `subject` thường được biểu diễn bằng hai claim `iss` và `sub`:
+An external link key should contain at least information about the issuer and the identifier within that issuer. With OIDC, the `issuer` and `subject` pair is typically represented by the two claims `iss` and `sub`:
 
 ```text
 Identity link:
@@ -214,66 +214,66 @@ Identity link:
   local_account_id: acct-2048
 ```
 
-Không dùng `sub` trần làm khóa duy nhất cho toàn bộ các issuer được chấp nhận.
+Do not use a bare `sub` as a unique key across all accepted issuers.
 
-Nếu hệ thống hỗ trợ nhiều cấu hình liên kết, nhiều loại giao thức hoặc miền danh tính có quy tắc khác nhau, mô hình dữ liệu có thể cần thêm khóa của cấu hình liên kết. Cần áp dụng quy tắc định danh của giao thức và nhà cung cấp tương ứng.
+If the system supports multiple federation configurations, multiple protocol types, or identity domains with different rules, the data model may also need a key for the federation configuration. Identifier rules of the respective protocol and provider must be followed.
 
-### 5.2. Subject trong OIDC không phải email
+### 5.2. Subject in OIDC is not an email
 
-Trong một ID token OIDC hợp lệ, `sub` xác định người dùng tại issuer theo ngữ cảnh mà issuer cấp. Nó không phải:
+In a valid OIDC ID token, `sub` identifies the user at the issuer within the context issued by that issuer. It is not:
 
-- Địa chỉ email.
-- Tên đăng nhập.
-- Mã phiên.
-- Một role.
-- Mã account nội bộ bắt buộc của ứng dụng.
+- An email address.
+- A username.
+- A session ID.
+- A role.
+- A mandatory internal application account ID.
 
-Một issuer có thể sử dụng subject dạng pairwise, khiến cùng một người nhận các giá trị `sub` khác nhau ở các nhóm client khác nhau. Vì vậy, không giả định các ứng dụng luôn nhìn thấy cùng một `sub`, kể cả khi chúng dùng chung hệ thống đăng nhập.
+An issuer may use pairwise subjects, causing the same person to receive different `sub` values across different client groups. Therefore, do not assume applications always see the same `sub`, even when they share a login system.
 
-Liên kết chỉ được sử dụng sau khi ứng dụng đã kiểm tra kết quả xác thực theo luồng OIDC. Đọc được chuỗi `iss` và `sub` từ JSON chưa đủ để tin rằng người gửi có danh tính đó.
+Links should only be used after the application has verified the authentication result per the OIDC flow. Reading `iss` and `sub` strings from JSON is insufficient to trust that the sender holds that identity.
 
-### 5.3. Subject trong access token phụ thuộc loại token
+### 5.3. Subject in an access token depends on token type
 
-Không áp nghĩa của `sub` trong ID token cho mọi access token hoặc mọi hệ thống JWT.
+Do not apply the meaning of `sub` in an ID token to all access tokens or all JWT systems.
 
-Trong một token truy cập, chủ thể có thể là người dùng hoặc một ứng dụng/workload, tùy luồng và quy ước của hệ thống phát hành. Có access token là chuỗi opaque mà API cần tra cứu qua cơ chế được hỗ trợ, thay vì tự giải mã như JWT.
+In an access token, the subject can be a user or an application/workload, depending on the flow and conventions of the issuing system. Some access tokens are opaque strings that the API must look up through a supported mechanism rather than decoding locally like a JWT.
 
-API phải xác định rõ:
+The API must clearly define:
 
-- Chấp nhận loại token nào.
-- Tin issuer nào và token được cấp cho API nào.
-- Claim hoặc kết quả tra cứu nào xác định subject và client.
-- Khi nào subject là người dùng, khi nào là workload.
-- Scope, quyền và quan hệ ủy quyền được diễn giải ra sao.
+- Which token types are accepted.
+- Which issuers are trusted and which APIs tokens are issued for.
+- Which claims or lookup results determine the subject and client.
+- When the subject is a user versus when it is a workload.
+- How scopes, permissions, and delegation relationships are interpreted.
 
-ID token phục vụ kết quả xác thực tại client trong OIDC; không dùng nó làm token truy cập API chỉ vì token chứa thông tin người dùng.
+OIDC ID tokens serve the authentication result at the client; do not use them as API access tokens merely because they contain user information.
 
-### 5.4. Không tái sử dụng định danh nội bộ cho thực thể mới
+### 5.4. Do not reuse internal identifiers for new entities
 
-Giả sử tài khoản `acct-2048` bị xóa, sau đó địa chỉ email của Lan được cấp cho một nhân viên khác. Account mới cần có định danh nội bộ khác.
+Suppose account `acct-2048` is deleted, and later Lan's email address is assigned to another employee. The new account must have a different internal identifier.
 
-Nếu tái sử dụng `acct-2048`, hệ thống có thể gán nhầm:
+If `acct-2048` were reused, the system could mistakenly assign:
 
-- Các quyền chưa được dọn sạch.
-- Quyền sở hữu tài nguyên.
-- Liên kết tới hệ thống bên ngoài.
-- Lịch sử hành động của người cũ.
+- Uncleaned permissions.
+- Resource ownership.
+- Links to external systems.
+- Action history of the previous person.
 
-Định danh ổn định giúp theo dõi một thực thể xuyên suốt vòng đời của nó. Định danh đó không nên được chuyển cho một thực thể khác chỉ vì trùng email hoặc tên đăng nhập.
+Stable identifiers allow tracking an entity throughout its lifecycle. That identifier must not be transferred to another entity simply because of a matching email or username.
 
-## 6. Subject, principal và actor trong luồng ủy quyền
+## 6. Subject, principal, and actor in delegation flows
 
-Ứng dụng gọi API thay người dùng là trường hợp dễ gây nhầm lẫn nhất.
+An application calling an API on behalf of a user is the case most prone to confusion.
 
-Giả sử Lan cho phép ứng dụng báo cáo đọc một phần dữ liệu hóa đơn. Khi ứng dụng báo cáo gọi API, cần phân biệt:
+Suppose Lan authorizes a reporting app to read a portion of invoice data. When the reporting app calls the API, we must distinguish:
 
-- **Người dùng được đại diện:** Lan.
-- **Client hoặc actor đang thực hiện lời gọi:** ứng dụng báo cáo.
-- **Account nội bộ được ánh xạ:** tài khoản của Lan trong ứng dụng hóa đơn.
-- **Phạm vi ủy quyền:** phần quyền mà ứng dụng được phép sử dụng.
-- **Tài nguyên và tenant đích:** dữ liệu cụ thể đang được yêu cầu.
+- **Represented user:** Lan.
+- **Calling client or actor:** the reporting app.
+- **Mapped internal account:** Lan's account in the invoicing application.
+- **Delegation scope:** the subset of permissions the application is allowed to use.
+- **Target resource and tenant:** the specific data being requested.
 
-Một mô hình ngữ cảnh có thể là:
+A context model might look like:
 
 ```text
 Request context:
@@ -285,43 +285,43 @@ Request context:
     - invoices:read
 ```
 
-Đây là mô hình minh họa, không phải bộ claim chuẩn của OAuth.
+This is an illustrative model, not a standard OAuth claim set.
 
-Với trường hợp này, quyết định cho phép cần xét đồng thời quyền của Lan trên tài nguyên, quyền mà ứng dụng thực sự được ủy quyền sử dụng và các điều kiện hiện hành. Không nên để scope của ứng dụng tự mở rộng quyền vốn có của người dùng.
+In this case, the allow decision must simultaneously consider Lan's permissions on the resource, the permissions actually delegated to the application, and current conditions. An application's scopes should not automatically expand the user's inherent permissions.
 
-Nếu cùng ứng dụng gọi bằng danh tính riêng để chạy tác vụ nền, subject có thể trở thành workload. Khi đó không được tự thêm một người dùng giả định vào yêu cầu.
+If the same application calls using its own identity to run a background task, the subject can become a workload. In that case, an assumed human user must not be artificially attached to the request.
 
-Cũng cần phân biệt **ủy quyền** với **mạo danh được quản trị**. Chức năng hỗ trợ “xem như người dùng” phải ghi nhận được cả người thực hiện thật và người được đại diện. Nếu log chỉ lưu subject hiệu lực, tổ chức có thể không biết ai đã kích hoạt hành động.
+It is also necessary to distinguish **delegation** from **governed impersonation**. A support feature to "act as user" must record both the real actor and the represented person. If logs record only the effective subject, the organization may not know who triggered the action.
 
-Không phải token hay framework nào cũng biểu diễn đầy đủ chuỗi actor. Nếu sản phẩm cần thông tin đó cho cấp quyền hoặc kiểm toán, thiết kế phải có cách lưu và truyền thông tin tin cậy tương ứng.
+Not every token or framework fully represents the actor chain. If a product needs that information for authorization or auditing, the design must provide a trusted way to store and transmit it.
 
-## 7. Mô hình dữ liệu và ngữ cảnh yêu cầu
+## 7. Data model and request context
 
-### 7.1. Tách các quan hệ có vòng đời khác nhau
+### 7.1. Separate relationships with different lifecycles
 
-Một mô hình đơn giản có thể gồm:
+A simple model might include:
 
-| Thành phần | Dữ liệu minh họa | Mục đích |
+| Component | Illustrative data | Purpose |
 |---|---|---|
-| Account | ID, loại, trạng thái | Quản lý thực thể nội bộ |
-| External identity link | Issuer, subject, account ID | Liên kết kết quả xác thực với account |
-| Tenant membership | Account ID, tenant ID, trạng thái | Xác định quan hệ với từng tổ chức |
-| Role assignment | Chủ thể nhận quyền, role, phạm vi, thời hạn | Quản lý việc cấp quyền |
-| Session | Account ID, thời điểm xác thực, thời hạn, trạng thái | Duy trì và chấm dứt truy cập |
-| Workload identity configuration | Danh tính dịch vụ, chủ sở hữu, quan hệ tin cậy | Quản lý truy cập của workload |
+| Account | ID, type, status | Manage internal entity |
+| External identity link | Issuer, subject, account ID | Link authentication results to an account |
+| Tenant membership | Account ID, tenant ID, status | Determine relationship with each organization |
+| Role assignment | Grantee subject, role, scope, expiration | Manage permission grants |
+| Session | Account ID, authentication time, expiration, status | Maintain and terminate access |
+| Workload identity configuration | Service identity, owner, trust relationship | Manage workload access |
 
-Không nhất thiết mỗi hàng trong bảng là một bảng SQL. Điểm quan trọng là không gộp chúng thành một trường mơ hồ như `user`, rồi dùng cùng trường đó cho mọi mục đích.
+Each row in the table does not necessarily require its own SQL table. The important point is not collapsing them into one ambiguous `user` field and using that same field for every purpose.
 
-Ví dụ:
+For example:
 
-- Đổi tên hiển thị không làm thay đổi account ID.
-- Hết hạn membership tại tenant A không bắt buộc xóa account toàn cục.
-- Thu hồi một role không nhất thiết đóng mọi phiên.
-- Vô hiệu hóa account cần tác động tới truy cập theo chính sách thu hồi đã thiết kế.
+- Changing a display name does not alter the account ID.
+- Expiring membership in tenant A does not require deleting the global account.
+- Revoking a role does not necessarily close all sessions.
+- Disabling an account must affect access according to the designed revocation policy.
 
-### 7.2. Ngữ cảnh bảo mật ở phía server
+### 7.2. Server-side security context
 
-Ví dụ giả mã:
+Pseudocode example:
 
 ```text
 function readInvoice(request, invoiceId):
@@ -360,34 +360,34 @@ function readInvoice(request, invoiceId):
     return invoice
 ```
 
-Mục tiêu của giả mã là làm rõ ranh giới:
+The goal of the pseudocode is to clarify boundaries:
 
-1. Xác thực kiểm tra bằng chứng và thiết lập thông tin danh tính tin cậy.
-2. Ánh xạ account xác định bản ghi nội bộ và trạng thái của nó.
-3. Tenant và tài nguyên xác định phạm vi quyết định.
-4. Cấp quyền đánh giá yêu cầu thực tế.
-5. Kiểm toán lưu được chủ thể, actor nếu có, hành động và tài nguyên.
+1. Authentication verifies evidence and establishes trusted identity information.
+2. Account mapping identifies the internal record and its status.
+3. Tenant and resource establish the decision scope.
+4. Authorization evaluates the actual request.
+5. Auditing records the subject, actor if any, action, and resource.
 
-Trong triển khai thật, cách trả lỗi, truy xuất tài nguyên và ghi log còn phải phù hợp với yêu cầu bảo mật, hiệu năng và khả năng quan sát của ứng dụng.
+In real implementations, error responses, resource retrieval, and logging must also align with the application's security, performance, and observability requirements.
 
-### 7.3. Không biến principal thành toàn bộ hồ sơ người dùng
+### 7.3. Do not turn the principal into the entire user profile
 
-Principal thường chỉ cần thông tin phục vụ xử lý bảo mật. Đưa toàn bộ hồ sơ nhân sự, dữ liệu cá nhân hoặc mọi quan hệ quyền vào session/token có thể gây:
+A principal typically only needs information relevant to security processing. Putting an entire HR profile, personal data, or every permission relationship into a session or token can cause:
 
-- Rò rỉ thông tin không cần thiết.
-- Dữ liệu quyền cũ tồn tại lâu sau khi được thay đổi.
-- Tăng kích thước dữ liệu truyền.
-- Nhầm lẫn giữa dữ liệu hiển thị và dữ liệu được phép dùng để quyết định quyền.
+- Unnecessary information leakage.
+- Stale permission data persisting long after changes.
+- Increased payload size in transit.
+- Confusion between display data and data permitted for making permission decisions.
 
-Nên giữ danh tính ổn định và các thông tin cần thiết cho cơ chế đang dùng. Với thuộc tính thay đổi hoặc có yêu cầu thu hồi nhanh, cần quy định rõ nguồn dữ liệu, thời điểm làm mới và giới hạn chấp nhận dữ liệu cũ.
+Keep stable identifiers and information needed for the mechanism in use. For mutable attributes or rapid revocation requirements, define the data source, refresh timing, and staleness tolerance clearly.
 
-## 8. Áp dụng vào RBAC, ABAC và nguyên tắc ít quyền nhất
+## 8. Applying to RBAC, ABAC, and the least privilege principle
 
-### 8.1. Trong RBAC
+### 8.1. In RBAC
 
-RBAC gán quyền thông qua role. Role phải gắn với một chủ thể hoặc quan hệ thành viên cụ thể trong phạm vi xác định.
+RBAC assigns permissions through roles. A role must bind to a specific subject or membership within a defined scope.
 
-Ví dụ:
+Example:
 
 ```text
 Assignee: user:acct-2048
@@ -395,67 +395,67 @@ Role: invoice_viewer
 Scope: tenant-a
 ```
 
-Tên role giống nhau ở hai tenant không có nghĩa việc gán role ở tenant này có hiệu lực ở tenant kia.
+Identical role names across two tenants do not mean a role assignment in one tenant takes effect in the other.
 
-Không nên dùng email làm khóa duy nhất của role assignment. Khi email thay đổi hoặc được tái cấp, quyền có thể đi theo sai thực thể.
+Do not use email as the unique key for role assignments. When an email changes or is reassigned, permissions could follow the wrong entity.
 
-### 8.2. Trong ABAC
+### 8.2. In ABAC
 
-ABAC đánh giá thuộc tính của subject, tài nguyên và ngữ cảnh.
+ABAC evaluates attributes of the subject, resource, and context.
 
-Ví dụ chính sách minh họa:
+Illustrative policy example:
 
 ```text
-Cho phép invoice.read khi:
+Allow invoice.read when:
   subject.membershipStatus == ACTIVE
-  và subject.tenantId == resource.tenantId
-  và subject.department == resource.department
-  và subject có quyền invoice.read trong tenant đó
+  and subject.tenantId == resource.tenantId
+  and subject.department == resource.department
+  and subject has invoice.read permission in that tenant
 ```
 
-Thuộc tính subject phải đến từ nguồn có thẩm quyền hoặc một cơ chế xác minh phù hợp. Không chấp nhận `department=finance` trong request body làm bằng chứng rằng người gọi thuộc phòng tài chính.
+Subject attributes must come from an authoritative source or a proper verification mechanism. Do not accept `department=finance` in a request body as proof that the caller belongs to the finance department.
 
-Cũng không nên mặc định mọi thuộc tính từ nhà cung cấp danh tính đều được phép dùng để cấp quyền. Hệ thống cần biết issuer nào có thẩm quyền với thuộc tính nào, cách ánh xạ và mức độ cập nhật của dữ liệu.
+Also do not assume every attribute from an identity provider is permitted for granting access. The system must know which issuer is authoritative for which attributes, how they map, and how fresh the data is.
 
-### 8.3. Với workload và tài khoản đặc quyền
+### 8.3. With workloads and privileged accounts
 
-Tài khoản xuất hóa đơn chỉ cần đọc và xuất dữ liệu trong phạm vi công việc. Nó không nên được cấp quyền quản trị người dùng chỉ vì cả hai chức năng chạy trong cùng hệ thống.
+An invoice-export account only needs to read and export data within its job scope. It should not be granted user administration rights simply because both functions run in the same system.
 
-Tương tự, tài khoản quản trị của Lan cần được kiểm soát riêng với tài khoản làm việc thường ngày. Cơ chế cấp quyền tạm thời, xác thực bổ sung và kiểm toán có thể dựa vào việc phân biệt chính xác principal đang sử dụng.
+Similarly, Lan's administrative account must be controlled separately from her regular work account. Temporary permission grants, additional authentication, and auditing can rely on accurately distinguishing the active principal.
 
-Danh tính càng rõ, việc giới hạn quyền và truy tìm trách nhiệm càng cụ thể.
+The clearer the identity, the more specific the permission boundaries and accountability tracking.
 
-## 9. Vòng đời account không đồng nhất với vòng đời truy cập
+## 9. Account lifecycle is not identical to access lifecycle
 
-Một account có thể bị vô hiệu hóa trong cơ sở dữ liệu trong khi phiên hoặc token đã phát hành vẫn còn được hệ thống khác chấp nhận.
+An account can be disabled in a database while previously issued sessions or tokens continue to be accepted by other systems.
 
-Ví dụ:
+Example:
 
-1. Lúc 09:00, Lan đăng nhập và nhận quyền truy cập.
-2. Lúc 09:10, quản trị viên vô hiệu hóa account.
-3. Lúc 09:12, Lan gửi một token chưa hết hạn tới API.
-4. Nếu API chỉ kiểm tra tính hợp lệ của token và không có cơ chế cập nhật trạng thái hoặc thu hồi phù hợp, yêu cầu có thể vẫn được chấp nhận.
+1. At 09:00, Lan signs in and receives access.
+2. At 09:10, an administrator disables the account.
+3. At 09:12, Lan sends an unexpired token to an API.
+4. If the API only checks token validity without appropriate status updates or revocation mechanisms, the request may still be accepted.
 
-Vì vậy, chính sách ngừng truy cập cần chỉ rõ tác động tới:
+Therefore, access termination policies must explicitly specify impacts on:
 
-- Account và membership.
-- Session.
-- Refresh token và khả năng cấp token mới.
-- Access token đã phát hành.
-- API key, chứng thư hoặc credential của workload.
-- Bản sao quyền và trạng thái trong các hệ thống liên kết.
+- Account and membership.
+- Sessions.
+- Refresh tokens and the ability to issue new tokens.
+- Already issued access tokens.
+- API keys, certificates, or workload credentials.
+- Replicated permissions and status in federated systems.
 
-SSO không tự bảo đảm rằng khóa tài khoản ở một nơi sẽ chấm dứt tức thì mọi quyền truy cập ở mọi ứng dụng. Độ trễ phụ thuộc cách ứng dụng kiểm tra trạng thái, cơ chế thu hồi, thời hạn token, cache và đồng bộ cấp phát tài khoản.
+SSO does not guarantee that locking an account in one place terminates all access across all applications immediately. Latency depends on how applications check status, revocation mechanisms, token lifetimes, caches, and account provisioning synchronization.
 
-Ở mức thiết kế nền tảng, cần trả lời được: **sau khi thu hồi, tối đa bao lâu một yêu cầu cũ còn có thể được chấp nhận, và cơ chế nào thực thi giới hạn đó?**
+At the platform design level, one must be able to answer: **after revocation, for at most how long can an old request still be accepted, and what mechanism enforces that limit?**
 
-Không nên xóa toàn bộ dấu vết định danh chỉ để ngăn truy cập. Có thể cần giữ bản ghi hoặc tham chiếu định danh theo chính sách lưu giữ, trong khi tách biệt và chấm dứt khả năng xác thực, phát hành phiên và sử dụng quyền.
+Do not delete all identifier trails merely to block access. Retaining records or identifier references per retention policies may be necessary, while isolating and terminating authentication, session issuance, and permission usage.
 
-## 10. Kiểm toán cần lưu được những gì?
+## 10. What does auditing need to store?
 
-Bản ghi kiểm toán hữu ích cần trả lời “ai đã làm gì, trên đối tượng nào, trong ngữ cảnh nào và kết quả ra sao”.
+Useful audit records must answer "who did what, on which object, in what context, and with what outcome".
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```json
 {
@@ -474,104 +474,103 @@ Ví dụ minh họa:
 }
 ```
 
-Đây là cấu trúc sự kiện minh họa; hệ thống thực tế cần thêm thời điểm và các trường phù hợp với mục tiêu vận hành.
+This is an illustrative event structure; real systems need timestamps and fields appropriate to operational goals.
 
-Một số nguyên tắc:
+Several principles:
 
-- Ghi định danh ổn định thay vì chỉ ghi tên hiển thị.
-- Phân biệt subject hiệu lực và actor/client trong luồng ủy quyền.
-- Ghi tenant hoặc phạm vi cần thiết để giải thích quyết định.
-- Với workload, lưu danh tính workload và thông tin liên quan đến chủ sở hữu qua hệ thống quản lý danh tính.
-- Không ghi mật khẩu, private key, session cookie hoặc toàn bộ bearer token vào log.
-- Chỉ ghi thông tin danh tính và thuộc tính cần thiết, với quyền truy cập và thời hạn lưu phù hợp.
+- Log stable identifiers rather than only display names.
+- Distinguish the effective subject and the actor/client in delegation flows.
+- Log the tenant or scope necessary to explain the decision.
+- For workloads, record the workload identity and ownership information through the identity management system.
+- Do not log passwords, private keys, session cookies, or full bearer tokens.
+- Log only necessary identity and attribute information, with proper access controls and retention periods.
 
-Một sự kiện “Lan đọc hóa đơn” là chưa đủ nếu nhiều người có cùng tên hoặc lời gọi thực tế do một ứng dụng thực hiện thay Lan.
+An event saying "Lan read an invoice" is insufficient if multiple people share the same name or the actual call was made by an application on Lan's behalf.
 
-## 11. Những lỗi thiết kế thường gặp
+## 11. Common design errors
 
-| Lỗi | Hậu quả | Cách thiết kế phù hợp hơn |
+| Error | Consequence | Better design approach |
 |---|---|---|
-| Đồng nhất account với email | Đổi hoặc tái cấp email làm sai liên kết quyền | Dùng account ID ổn định; email là thuộc tính |
-| Tin `userId` do client gửi | Kẻ gọi có thể chọn danh tính của người khác | Lấy principal từ cơ chế xác thực tin cậy |
-| Dùng `sub` không kèm issuer | Hai nguồn danh tính có thể bị nhập nhầm | Ánh xạ theo nguồn và định danh có phạm vi |
-| Tự liên kết account theo email trùng nhau | Có thể gộp nhầm danh tính hoặc chiếm account | Có quy trình liên kết và bằng chứng sở hữu |
-| Xem xác thực thành công là đủ quyền | Người dùng truy cập ngoài phạm vi được cấp | Kiểm tra subject, action, resource và context |
-| Gộp người dùng và client thành một chuỗi không rõ nghĩa | Không giải thích được ủy quyền và trách nhiệm | Giữ rõ subject, client/actor và phạm vi ủy quyền |
-| Dùng chung một account cho nhiều người | Mất khả năng quy trách nhiệm cá nhân | Dùng danh tính cá nhân và cấp quyền qua nhóm/role |
-| Dùng account quản trị cho mọi tác vụ | Tăng phạm vi tác động khi phiên bị lộ | Tách công việc thường ngày và công việc đặc quyền |
-| Khóa account nhưng bỏ qua session/token | Truy cập đã cấp có thể tiếp tục | Thiết kế thu hồi trên các thành phần liên quan |
-| Tin tenant do client khai báo mà không kiểm tra | Truy cập chéo tenant | Kiểm tra membership và tenant của tài nguyên |
+| Equating account with email | Changing or reassigning email breaks permission links | Use stable account ID; treat email as an attribute |
+| Trusting client-supplied `userId` | Callers can choose someone else's identity | Obtain principal from trusted authentication mechanism |
+| Using `sub` without issuer | Two identity sources can collide | Map by source and scoped identifier |
+| Auto-linking accounts by matching email | Can wrongly merge identities or enable account takeover | Use linking workflows and proof of ownership |
+| Treating successful authentication as sufficient permission | Users access outside granted scope | Check subject, action, resource, and context |
+| Merging user and client into an ambiguous string | Cannot explain delegation and accountability | Keep subject, client/actor, and delegation scope clear |
+| Sharing one account among multiple people | Loses individual accountability | Use personal identities and grant permissions via groups/roles |
+| Using admin account for all tasks | Widens impact if session is compromised | Separate daily tasks and privileged tasks |
+| Locking account while ignoring sessions/tokens | Granted access can continue | Design revocation across relevant components |
+| Trusting client-declared tenant without checking | Cross-tenant access | Verify membership and resource's tenant |
 
-Tài khoản dùng chung đôi khi tồn tại vì giới hạn của một hệ thống cũ. Khi đó, cần kiểm soát người được sử dụng, cách lấy credential và dấu vết truy cập; việc có lý do vận hành không khôi phục được khả năng phân biệt cá nhân vốn đã mất ở hệ thống đích.
+Shared accounts sometimes exist due to legacy system limitations. In such cases, control who may use them, how credentials are retrieved, and access trails; having an operational reason does not restore individual differentiation lost at the target system.
 
-## 12. Tình huống thực hành
+## 12. Practice scenarios
 
-### Tình huống A: Một người, hai vai trò ở hai tenant
+### Scenario A: One person, two roles across two tenants
 
-Lan dùng cùng một account cho hai tổ chức:
+Lan uses the same account across two organizations:
 
 ```text
 tenant-a → invoice_viewer
 tenant-b → invoice_approver
 ```
 
-Lan yêu cầu duyệt hóa đơn thuộc tenant A.
+Lan requests to approve an invoice belonging to tenant A.
 
-**Phân tích:** principal vẫn là danh tính của Lan. Subject của quyết định cần gắn với ngữ cảnh tenant A. Quyền duyệt ở tenant B không đáp ứng yêu cầu tại tenant A. Hệ thống phải từ chối nếu Lan không có quyền duyệt phù hợp tại tenant A.
+**Analysis:** the principal remains Lan's identity. The decision's subject must bind to tenant A's context. Approval rights in tenant B do not satisfy requests in tenant A. The system must deny if Lan lacks appropriate approval permissions in tenant A.
 
-### Tình huống B: Tác vụ đêm xuất báo cáo
+### Scenario B: Overnight report export job
 
-Một tác vụ chạy lúc nửa đêm gọi API để xuất báo cáo đã được tổ chức cho phép.
+A job running at midnight calls an API to export a report authorized by the organization.
 
-**Phân tích:** principal có thể là workload `service:invoice-exporter`. Không cần giả định có một người dùng đang đăng nhập. Hệ thống cấp quyền cho workload theo mục đích, tenant và tài nguyên được cấp, đồng thời quản lý chủ sở hữu và credential hoặc quan hệ tin cậy của nó.
+**Analysis:** the principal can be the workload `service:invoice-exporter`. Assuming a signed-in human user is unnecessary. The system grants permissions to the workload according to its purpose, tenant, and granted resources, while managing its owner and credentials or trust relationships.
 
-Người tạo tác vụ có thể được lưu như thông tin quản trị hoặc actor ở bước cấu hình. Người đó không tự động trở thành subject của mọi lời gọi chạy nền sau này.
+The person who created the job may be recorded as administrative or configuration-step actor metadata. That person does not automatically become the subject of every subsequent background call.
 
-### Tình huống C: Hai issuer có cùng subject
+### Scenario C: Two issuers share the same subject
 
-Hai nhà cung cấp danh tính đều trả về `sub=usr-100`.
+Two identity providers both return `sub=usr-100`.
 
-**Phân tích:** không có đủ căn cứ coi đây là cùng một người. Cần phân biệt từng cặp issuer–subject và chỉ liên kết với cùng account khi có quy trình hợp lệ. Trùng chuỗi định danh không tạo ra quan hệ tin cậy giữa hai miền.
+**Analysis:** there is insufficient basis to treat these as the same person. Each issuer–subject pair must be distinguished and linked to the same account only via a valid workflow. Matching identifier strings do not establish trust between two domains.
 
-### Tình huống D: Lan đổi email
+### Scenario D: Lan changes email
 
-Email của Lan đổi từ `lan.old@example.test` sang `lan.new@example.test`.
+Lan's email changes from `lan.old@example.test` to `lan.new@example.test`.
 
-**Phân tích:** nếu vẫn là cùng account và liên kết danh tính hợp lệ, account ID không cần đổi. Các role assignment, quyền sở hữu và log vẫn tham chiếu định danh ổn định. Email mới được cập nhật như thuộc tính theo nguồn dữ liệu có thẩm quyền.
+**Analysis:** if it remains the same account and valid identity link, the account ID does not need to change. Role assignments, ownership, and logs continue referencing the stable identifier. The new email is updated as an attribute from the authoritative source.
 
-### Tình huống E: Ứng dụng báo cáo gọi thay Lan
+### Scenario E: Reporting app calls on Lan's behalf
 
-Ứng dụng có phạm vi được ủy quyền là đọc hóa đơn, nhưng yêu cầu xóa một hóa đơn.
+The application has delegated scope to read invoices, yet requests to delete an invoice.
 
-**Phân tích:** quyền của Lan và phạm vi được ủy quyền cho ứng dụng đều cần được kiểm tra. Việc Lan có quyền xóa không tự cấp quyền xóa cho ứng dụng báo cáo. API phải từ chối khi phạm vi ủy quyền không đáp ứng hành động.
+**Analysis:** both Lan's permissions and the scope delegated to the application must be checked. That Lan has delete permission does not automatically grant delete permission to the reporting application. The API must deny when the delegation scope does not cover the action.
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-check questions
 
-1. Một account dùng SSO có bắt buộc lưu mật khẩu không?
-2. Vì sao cùng một người có thể có hai principal khác nhau trong hai lần truy cập?
-3. Account ID trong request body có đủ để thiết lập danh tính người gọi không?
-4. Trong OIDC, vì sao không dùng email hoặc `sub` trần làm khóa liên kết chung cho mọi issuer?
-5. Khi ứng dụng gọi thay người dùng, cần phân biệt những bên nào?
-6. Vì sao role ở tenant A không tự có hiệu lực tại tenant B?
-7. Khi account bị vô hiệu hóa, cần xem xét thêm những thành phần truy cập nào?
-8. Principal của một tác vụ tự động có nhất thiết là một tài khoản con người không?
+1. Must an account using SSO store a password?
+2. Why might the same person have two different principals across two access attempts?
+3. Is an Account ID in the request body sufficient to establish the caller's identity?
+4. In OIDC, why should email or bare `sub` not be used as a universal linking key across all issuers?
+5. When an application calls on behalf of a user, which parties must be distinguished?
+6. Why does a role in tenant A not automatically apply in tenant B?
+7. When an account is disabled, what additional access components must be examined?
+8. Must the principal of an automated task be a human account?
 
-Gợi ý trả lời:
+Answer hints:
 
-1. Không. Account có thể liên kết tới nhà cung cấp danh tính và không xác thực bằng mật khẩu cục bộ.
-2. Người đó có thể sử dụng account thường, account quản trị hoặc danh tính thuộc miền khác; quan hệ với cùng một người không hợp nhất các quyền.
-3. Không. Đây là dữ liệu do client cung cấp; principal phải được thiết lập qua cơ chế tin cậy.
-4. Email có thể thay đổi hoặc được tái cấp; `sub` có phạm vi tại issuer và còn có thể khác nhau theo cấu hình pairwise.
-5. Subject/người dùng được đại diện, client hoặc actor thực hiện lời gọi, cùng phạm vi và điều kiện ủy quyền.
-6. Role assignment có phạm vi. Cấp quyền phải đối chiếu đúng tenant của tài nguyên.
-7. Session, refresh token, access token, credential và dữ liệu quyền hoặc trạng thái tại các hệ thống liên quan.
-8. Không. Workload có thể dùng danh tính riêng và phải được quản lý vòng đời, chủ sở hữu và quyền phù hợp.
+1. No. An account can link to an identity provider and not authenticate with a local password.
+2. That person might use a regular account, an administrative account, or an identity belonging to another domain; association with the same human does not merge permissions.
+3. No. That is client-supplied data; the principal must be established via a trusted mechanism.
+4. Email can change or be reassigned; `sub` is scoped to the issuer and may also differ under pairwise configurations.
+5. The represented subject/user, the calling client or actor, as well as the delegation scope and conditions.
+6. Role assignments are scoped. Authorization must check against the resource's exact tenant.
+7. Sessions, refresh tokens, access tokens, credentials, and permission or status data in related systems.
+8. No. Workloads can use their own identities and must have appropriate lifecycle, ownership, and permission management.
 
-## 14. Những điểm cần ghi nhớ
+## 14. Key takeaways
 
-Account là bản ghi được quản lý; principal là danh tính mà cơ chế bảo mật nhận diện; subject là chủ thể mà một mô hình, quyết định hoặc token đang mô tả. Cách ánh xạ giữa chúng phải được định nghĩa theo hệ thống cụ thể.
+Account is the managed record; principal is the identity recognized by the security mechanism; subject is the entity a model, decision, or token is describing. The mapping among them must be defined per specific system.
 
-Thiết kế tốt giữ định danh ổn định, phân biệt bằng chứng xác thực với danh tính, phân biệt người dùng với workload và actor, đồng thời gắn mọi quyết định quyền với tài nguyên cùng phạm vi thực tế.
+Good design preserves stable identifiers, distinguishes authentication evidence from identity, separates users from workloads and actors, and binds every permission decision to the actual resource and scope.
 
-Từ nền tảng này, MFA giúp kiểm soát mức bảo đảm xác thực; SSO và liên kết danh tính giải quyết ánh xạ giữa các miền; RBAC và ABAC quyết định quyền; quản lý phiên, đặc quyền và vòng đời account giúp duy trì hoặc thu hồi truy cập theo chính sách.
-
+From this foundation, MFA controls authentication assurance; SSO and identity federation resolve cross-domain mapping; RBAC and ABAC decide permissions; and session, privilege, and account lifecycle management maintain or revoke access per policy.

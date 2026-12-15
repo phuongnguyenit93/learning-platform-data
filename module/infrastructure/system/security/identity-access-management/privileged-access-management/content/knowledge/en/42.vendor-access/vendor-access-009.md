@@ -1,89 +1,89 @@
-# Third-party evidence: bằng chứng truy cập đặc quyền của bên thứ ba
+# Third-party evidence: Privileged access evidence for third parties
 
-## 1. Bằng chứng cần trả lời điều gì?
+## 1. What must evidence answer?
 
-Một kỹ sư của nhà cung cấp truy cập máy chủ để xử lý sự cố. Ticket đã được duyệt, phiên đi qua PAM và nhóm vận hành thấy dịch vụ hoạt động trở lại. Những thông tin đó chưa đủ để trả lời: người nào thực sự truy cập, họ nhận quyền gì, thao tác trên tài nguyên nào, quyền đã kết thúc chưa và dữ liệu nào chứng minh các kết luận này.
+A vendor engineer accesses a server to resolve an incident. The ticket was approved, the session ran through PAM, and operations sees the service recover. Those facts alone are insufficient to answer: which exact person accessed, which privileges they received, what operations they performed on which resources, whether privileges terminated, and which data proves those conclusions.
 
-**Third-party evidence** trong PAM là tập bằng chứng có nguồn gốc và mối liên hệ rõ ràng về toàn bộ vòng đời truy cập đặc quyền của bên thứ ba. Bằng chứng bao gồm hồ sơ nhà cung cấp, danh tính cá nhân, căn cứ phê duyệt, quyền được cấp, credential hoặc lease được sử dụng, phiên truy cập, hoạt động tại hệ thống đích và kết quả thu hồi. Mục tiêu là tái dựng được một lần truy cập mà không phải dựa hoàn toàn vào lời kể của người tham gia.
+**Third-party evidence** in PAM is the collection of clearly sourced and correlated proof spanning the entire third-party privileged access lifecycle. Evidence includes vendor records, individual identities, approval bases, granted privileges, credentials or leases used, access sessions, target-system activities, and revocation results. The objective is reconstructing an access event without relying solely on participants' recollections.
 
-Bên thứ ba có thể là hãng bảo trì, đối tác triển khai, chuyên gia tư vấn hoặc nhà thầu phụ. Một tài khoản thuộc doanh nghiệp không tự động trở thành tài khoản nội bộ về mặt trách nhiệm: tài khoản đó vẫn phải gắn với đơn vị cung cấp và người bảo trợ trong doanh nghiệp.
+Third parties may include maintenance vendors, implementation partners, consultants, or subcontractors. An enterprise-owned account does not automatically become an internal account in terms of accountability: it must still tie to the external provider and an internal sponsor.
 
-Có hai nhóm bằng chứng cần phân biệt:
+Two evidence categories must be distinguished:
 
-| Nhóm | Ví dụ | Trả lời được | Không tự chứng minh được |
+| Category | Examples | What it answers | What it does NOT prove by itself |
 |---|---|---|---|
-| Bảo đảm về nhà cung cấp | Hồ sơ đánh giá, cam kết kiểm soát, báo cáo đánh giá độc lập | Nhà cung cấp được xem xét và chấp thuận theo quy trình nào | Một kỹ sư cụ thể đã làm gì trong phiên cụ thể |
-| Bằng chứng giao dịch truy cập | Sự kiện xác thực, phê duyệt JIT, phiên PAM, audit tại target, kết quả thu hồi | Diễn biến và phạm vi của lần truy cập | Toàn bộ kiểm soát của nhà cung cấp luôn hiệu quả |
+| Vendor assurance | Assessment records, control commitments, independent audit reports | How the vendor was vetted and accepted under process | What a specific engineer did in a specific session |
+| Access transaction evidence | Auth events, JIT approvals, PAM sessions, target audits, revocation results | Sequence and scope of the access event | That all vendor controls are perpetually effective |
 
-Một báo cáo đánh giá tốt không thay thế nhật ký phiên. Ngược lại, có video một phiên cũng không chứng minh doanh nghiệp đã đánh giá nhà cung cấp, cấp đúng phạm vi hoặc thu hồi tất cả quyền còn tồn tại.
+A strong assessment report does not replace session logs. Conversely, having video of a session does not prove the enterprise vetted the vendor, scoped privileges properly, or revoked all residual rights.
 
-Sau bài học này, người học cần có khả năng thiết kế một gói bằng chứng cho vendor access, tìm mắt xích còn thiếu, đánh giá giới hạn của từng nguồn và kiểm chứng việc kết thúc truy cập mà không đưa secret vào hồ sơ.
+After this lesson, learners should be able to design an evidence package for vendor access, spot missing links, evaluate source limitations, and verify access termination without exposing secrets inside records.
 
-## 2. Đơn vị quản lý là một lần truy cập có trách nhiệm
+## 2. The unit of management is an accountable access event
 
-Nếu chỉ gom log theo tên nhà cung cấp, doanh nghiệp sẽ khó phân biệt các kỹ sư, các hợp đồng và các môi trường. Nếu chỉ gom theo tài khoản target, doanh nghiệp có thể mất danh tính con người khi PAM dùng một tài khoản dịch vụ được chia sẻ ở phía hệ thống đích.
+Grouping logs solely by vendor name makes it hard to distinguish engineers, contracts, and environments. Grouping solely by target account loses human identity whenever PAM brokers a shared service account on the target system.
 
-Một hồ sơ bằng chứng cần nối được ít nhất các định danh sau:
+An evidence record must correlate at least the following identifiers:
 
-- **Vendor ID:** định danh ổn định của đơn vị cung cấp; nhà thầu phụ phải được nhận diện riêng khi có liên quan.
-- **External subject ID:** định danh bất biến của cá nhân hoặc workload; email là thuộc tính hiển thị, không nên là khóa liên kết duy nhất.
-- **Sponsor và resource owner:** người bảo trợ việc sử dụng bên thứ ba và chủ thể chịu trách nhiệm về tài nguyên.
-- **Request ID và approval ID:** yêu cầu công việc, quyết định phê duyệt và phiên bản phạm vi đã được duyệt.
-- **Grant ID hoặc lease ID:** lần cấp quyền hoặc cấp credential cụ thể, gồm thời điểm bắt đầu và kết thúc.
-- **Session ID:** phiên do PAM/broker quản lý; một yêu cầu có thể phát sinh nhiều phiên.
-- **Target identity:** tài nguyên và tài khoản/quyền hiệu lực ở phía đích.
-- **Event ID và artifact ID:** sự kiện và tệp bằng chứng được dùng để tái dựng diễn biến.
+- **Vendor ID:** stable identifier for the providing entity; subcontractors must be distinctly identified where relevant.
+- **External subject ID:** immutable identifier for an individual or workload; email is a display attribute and should not be the sole linkage key.
+- **Sponsor and resource owner:** the party sponsoring third-party use and the owner accountable for the resource.
+- **Request ID and approval ID:** the work request, approval decision, and exact approved scope version.
+- **Grant ID or lease ID:** the specific privilege or credential issuance, including start and end timestamps.
+- **Session ID:** the PAM/broker-managed session; a single request may spawn multiple sessions.
+- **Target identity:** the target resource and effective account or privilege on the target side.
+- **Event ID and artifact ID:** events and evidence files used to reconstruct sequence.
 
-Không dùng IP làm bằng chứng duy nhất của danh tính. IP có thể thuộc NAT, proxy hoặc thiết bị trung gian. Tên tài khoản cũng có thể được tái sử dụng sau khi nhân sự rời nhà cung cấp. Khóa bất biến và lịch sử ánh xạ theo thời gian giúp tránh gán nhầm hoạt động.
+Never use IP addresses as sole proof of identity. IPs may belong to NATs, proxies, or intermediary hosts. Account names may also be recycled after staff leave a vendor. Immutable keys and time-bounded mapping histories prevent misattributing activity.
 
-Mối liên hệ điển hình:
+Typical relationships:
 
 ~~~mermaid
 flowchart LR
-    V[Nhà cung cấp và cá nhân] --> R[Yêu cầu có phạm vi]
-    R --> A[Phê duyệt]
-    A --> G[Grant hoặc credential lease]
-    G --> S[Phiên PAM]
-    S --> T[Audit ở hệ thống đích]
-    G --> C[Thu hồi và kiểm chứng]
-    S --> E[Gói bằng chứng có manifest]
+    V[Vendor and individual] --> R[Scoped request]
+    R --> A[Approval]
+    A --> G[Grant or credential lease]
+    G --> S[PAM session]
+    S --> T[Target system audit]
+    G --> C[Revocation and verification]
+    S --> E[Evidence package with manifest]
     T --> E
     C --> E
 ~~~
 
-Sơ đồ không có nghĩa mọi hệ thống đã dùng chung một ID. Khi phải nối dữ liệu từ nhiều sản phẩm, cần ghi rõ quy tắc liên kết, mức tin cậy và trường hợp chưa liên kết được. Một phép ghép dựa trên tài khoản, target và khoảng thời gian chỉ là suy luận; không nên trình bày nó như một liên kết trực tiếp bằng session ID.
+The diagram does not imply every system shares a single ID natively. When joining data across products, document join rules, confidence levels, and unlinked cases. Correlation built on account name, target, and time proximity is an inference; never present it as a direct Session ID link.
 
-## 3. Lập ma trận bằng chứng trước khi mở quyền
+## 3. Build an evidence matrix before opening access
 
-Bằng chứng hiệu quả phải được thiết kế cùng quy trình cấp quyền. Sau khi phiên đã kết thúc, không thể tạo lại bản ghi hình hay nhật ký chưa từng được thu thập.
+Effective evidence must be designed alongside the provisioning workflow. Once a session ends, missing video recordings or uncollected logs cannot be regenerated retroactively.
 
-Ma trận dưới đây là một mẫu triển khai, không phải yêu cầu cứng cho mọi sản phẩm:
+The matrix below is an implementation template, not a rigid requirement for every product:
 
-| Giai đoạn | Bằng chứng cần có | Nguồn ưu tiên | Người chịu trách nhiệm |
+| Phase | Required evidence | Preferred source | Accountable owner |
 |---|---|---|---|
-| Chấp thuận vendor | Đơn vị, công việc, sponsor, điều kiện được phép truy cập | Hồ sơ quản lý nhà cung cấp và hệ thống yêu cầu | Chủ hợp đồng/sponsor |
-| Đăng ký danh tính | Cá nhân, vendor, định danh ngoài, thời hạn được tham gia | Nguồn danh tính và hồ sơ onboarding | Nhóm IAM |
-| Yêu cầu công việc | Mục đích, target, quyền, thời gian, phương thức truy cập | Ticket hoặc cổng yêu cầu | Người yêu cầu |
-| Phê duyệt | Người duyệt, quyết định, phạm vi đã duyệt, thời điểm | Workflow có audit | Resource owner |
-| Cấp quyền | Grant/lease, quyền hiệu lực, TTL, policy version | PAM/vault và hệ thống cấp quyền | Nhóm PAM |
-| Thiết lập phiên | Danh tính, kết quả xác thực, thiết bị theo chính sách, đường truy cập | IdP và broker | Nhóm IAM/PAM |
-| Thực hiện công việc | Phiên, lệnh nếu có, truyền tệp, thay đổi tại target | Broker và audit target | Vận hành/SOC |
-| Kết thúc | Đóng phiên, thu hồi grant, vô hiệu hóa credential/token, kiểm chứng | PAM và cơ chế kiểm tra độc lập | Nhóm PAM/target owner |
-| Đóng hồ sơ | Manifest, thiếu hụt, người kiểm tra, giới hạn kết luận | Kho bằng chứng | Evidence owner |
+| Vendor onboarding | Entity, work scope, sponsor, permitted access conditions | Vendor management records & request system | Contract owner / sponsor |
+| Identity registration | Individual, vendor, external ID, participation expiration | Identity source & onboarding records | IAM team |
+| Work request | Purpose, target, privileges, timeframe, access method | Ticketing or request portal | Requester |
+| Approval | Approver, decision, approved scope, timestamp | Audited workflow | Resource owner |
+| Privilege issuance | Grant/lease, effective rights, TTL, policy version | PAM/vault & provisioning system | PAM team |
+| Session setup | Identity, auth outcome, policy-compliant device, access path | IdP and broker | IAM/PAM team |
+| Work execution | Session, commands if captured, file transfers, target changes | Broker and target audits | Operations / SOC |
+| Closure | Session close, grant revocation, credential/token invalidation, verification | PAM and independent check mechanisms | PAM team / target owner |
+| Case closure | Manifest, gaps, reviewer, conclusion boundaries | Evidence repository | Evidence owner |
 
-Với mỗi loại bằng chứng, bổ sung các thuộc tính: có bắt buộc không, phải có trước hay sau truy cập, thời gian trễ chấp nhận được, nơi lưu, người được xem, thời hạn lưu theo chính sách và cách xử lý nếu thiếu.
+For each evidence type, specify whether it is mandatory, required pre- or post-access, acceptable lag, storage location, allowed viewers, retention duration per policy, and handling if missing.
 
-Ví dụ, môi trường thử nghiệm có thể dùng audit lệnh thay cho quay màn hình nếu chính sách cho phép. Môi trường nhạy cảm có thể yêu cầu cả broker audit và target audit. Quyết định cần xuất phát từ tác động và khả năng quan sát thực tế, không phải từ mong muốn thu thập càng nhiều càng tốt.
+For example, test environments might accept command audits instead of screen recording if policy allows. Sensitive environments might require both broker and target audits. Decisions must reflect impact and real observability rather than a desire to collect everything blindly.
 
-Trước khi mở đường truy cập, kiểm tra một luồng mẫu để biết broker có ghi đúng target, event có mang correlation ID và bản ghi có thể phát lại hay không. Đèn báo “recording enabled” là cấu hình; khả năng đọc được tệp của phiên thực tế mới là bằng chứng vận hành.
+Before opening an access path, run a sample flow to confirm the broker logs the right target, events carry correlation IDs, and recordings play back properly. A "recording enabled" indicator is configuration; being able to read an actual session file is operational evidence.
 
-## 4. Phạm vi được duyệt phải là dữ liệu có thể đối chiếu
+## 4. Approved scope must be reconcilable data
 
-Ticket ghi “hỗ trợ hệ thống” quá rộng để đánh giá một phiên đặc quyền. Phạm vi nên chỉ rõ môi trường, target hoặc nhóm target, thao tác được phép, khoảng thời gian, tài khoản/quyền và giới hạn truyền dữ liệu.
+A ticket stating "system support" is too broad to evaluate a privileged session. Scope should specify environment, target or target group, permitted operations, timeframe, account/privileges, and data-transfer constraints.
 
-Các thay đổi trong phạm vi cần có lịch sử. Nếu bổ sung máy chủ giữa phiên, bằng chứng phải cho biết ai duyệt phần bổ sung, thời điểm nào và nó áp dụng cho grant nào. Không sửa nội dung ticket hiện tại rồi dùng bản mới để giải thích ngược một hành động đã xảy ra trước khi được duyệt.
+Scope changes need history. If a server is added mid-session, evidence must show who approved the addition, when, and to which grant it applies. Never edit current ticket text and use the updated text to retroactively justify an action taken before approval.
 
-Ví dụ yêu cầu giả lập:
+Simulated request example:
 
 ~~~yaml
 accessRequest:
@@ -91,71 +91,71 @@ accessRequest:
   vendorId: VND-017
   externalSubjectId: ext-subject-083
   sponsorId: employee-214
-  purpose: Phân tích lỗi kết nối của dịch vụ thanh toán trong lab
+  purpose: Analyze payment service connection fault in lab
   environment: lab
   targets:
     - assetId: app-lab-02
       allowedRole: support-diagnostics
   permittedActions:
-    - Đọc trạng thái dịch vụ và log đã che dữ liệu nhạy cảm
-    - Thu thập bộ chẩn đoán vào kho nội bộ được chỉ định
+    - Read service status and masked logs
+    - Collect diagnostics bundle into designated internal store
   prohibitedActions:
-    - Tạo tài khoản hoặc khóa truy cập lâu dài
-    - Sao chép dữ liệu khách hàng ra ngoài
+    - Create persistent accounts or access keys
+    - Copy customer data externally
   validFrom: "2026-11-27T02:00:00Z"
   validUntil: "2026-11-27T03:00:00Z"
   approvalId: APR-601
   scopeVersion: 3
 ~~~
 
-Đây là biểu diễn minh họa, không phải schema của một sản phẩm PAM. Không đưa mật khẩu, private key, OTP hay token còn hiệu lực vào yêu cầu. Nếu cần liên kết credential, sử dụng ID đối tượng trong vault hoặc lease ID, không dùng chính giá trị credential.
+This is an illustrative representation, not a PAM product schema. Never insert passwords, private keys, OTPs, or live tokens into requests. When credential linkage is needed, reference the vault object ID or lease ID, never the credential value itself.
 
-Quyết định phê duyệt phải được gắn với scope version. Chỉ lưu approval ID mà không biết approval đó duyệt nội dung nào sẽ làm mất khả năng đối chiếu quyền thực tế với quyền đã được phép.
+Approval decisions must bind to `scopeVersion`. Storing an approval ID without knowing what scope version it authorized destroys the ability to reconcile actual privileges against approved privileges.
 
-## 5. Bằng chứng trong phiên: phối hợp broker và hệ thống đích
+## 5. In-session evidence: coordinating broker and target
 
-PAM broker quan sát đường truy cập đi qua nó. Hệ thống đích quan sát hoạt động mà nó có khả năng audit. Hai góc nhìn bổ sung cho nhau.
+The PAM broker observes traffic passing through it. The target system observes actions within its audit capabilities. These two views complement each other.
 
-| Nguồn | Điểm mạnh | Giới hạn cần ghi nhận |
+| Source | Strength | Limitation to document |
 |---|---|---|
-| IdP/xác thực | Xác định lần xác thực, subject và các điều kiện đã được đánh giá | Xác thực thành công không chứng minh target đã cấp đúng quyền |
-| PAM broker | Nối danh tính yêu cầu với phiên, đường truy cập, sự kiện điều khiển | Có thể không nhìn thấy đường truy cập đi vòng hoặc hành động nằm ngoài giao thức được hỗ trợ |
-| Vault/credential service | Ghi nhận cấp secret, lease, luân chuyển, thu hồi | Secret đã được lấy ra có thể được sử dụng ngoài broker nếu kiến trúc cho phép |
-| Audit của target | Ghi thao tác, quyền hiệu lực, thay đổi tài nguyên | Có thể thiếu danh tính con người nếu chỉ ghi tài khoản dùng chung |
-| Truyền tệp | Ghi nhận hướng truyền, đích, kích thước hoặc digest khi có | Không tự chứng minh mọi dữ liệu đã rời hệ thống qua mọi kênh |
-| Recording | Tái hiện một phần tương tác của người thao tác | Không bảo đảm bao phủ API, tiến trình nền hoặc mọi chi tiết của hành động |
-| Network telemetry | Cho thấy kết nối, đường đi và target được liên hệ | Không thay thế audit thao tác hay ánh xạ danh tính |
+| IdP / authentication | Identifies auth attempt, subject, and evaluated conditions | Auth success does not prove target granted proper privileges |
+| PAM broker | Links request identity to session, access path, control events | May miss bypass paths or actions outside supported protocols |
+| Vault / credential service | Logs secret issuance, leases, rotations, revocations | Extracted secrets might be used outside the broker if architecture permits |
+| Target audits | Logs actions, effective rights, resource modifications | May lack human identity if logging only shared accounts |
+| File transfers | Logs direction, destination, size, or digest where present | Does not prove no data exited via every possible channel |
+| Recording | Reconstructs part of operator interaction | Does not guarantee coverage of APIs, background jobs, or full action details |
+| Network telemetry | Shows connections, paths, and contacted targets | Does not substitute for action audits or identity mapping |
 
-### 5.1. Tài khoản dùng chung ở target
+### 5.1. Shared accounts on the target
 
-Nếu target chỉ hỗ trợ tài khoản quản trị chung, PAM có thể vẫn quy trách nhiệm cho từng người bằng cách giữ chuỗi liên kết giữa external subject, grant và phiên. Tuy nhiên, mức độ quy trách nhiệm còn phụ thuộc việc chặn đường đi vòng, cách kiểm soát credential và khả năng gắn hoạt động đích với phiên.
+If a target supports only a shared administrative account, PAM can still attribute individuals by preserving links across external subject, grant, and session. However, attribution strength depends on blocking bypass paths, controlling credentials, and tying target actions to sessions.
 
-Hai phiên cùng dùng một tài khoản trong cùng khoảng thời gian có thể tạo mơ hồ nếu target không có session ID hoặc dấu hiệu tách biệt. Phải đánh dấu phần mơ hồ đó, hoặc cải thiện thiết kế bằng tài khoản tạm riêng, định danh phiên được hỗ trợ hay giới hạn đồng thời. Không chọn ngẫu nhiên một kỹ sư để gán mọi sự kiện của tài khoản chung.
+Two concurrent sessions sharing one account create ambiguity if the target lacks session IDs or separating markers. Flag that ambiguity explicitly, or improve design via ephemeral individual accounts, supported session tags, or concurrency limits. Never randomly pick an engineer to blame for all shared-account events.
 
-### 5.2. Lệnh và thay đổi thực tế
+### 5.2. Commands versus actual changes
 
-Một lệnh xuất hiện trong nhật ký broker có thể chỉ chứng minh lệnh đã được nhập/gửi. Muốn kết luận thay đổi thành công, cần thêm kết quả thực thi hoặc audit/trạng thái ở target.
+A command appearing in broker logs may prove only that it was typed or sent. Concluding a change succeeded requires execution results or target-side audits/state.
 
-Ví dụ, “đã gọi lệnh khởi động lại dịch vụ” khác với “dịch vụ đã khởi động lại và healthy”. Hồ sơ nên tách:
+For instance, "issued service restart command" differs from "service restarted and healthy". Records should separate:
 
-1. Hành động được yêu cầu hoặc phát lệnh.
-2. Kết quả được thành phần thực thi báo về.
-3. Trạng thái được quan sát ở target.
-4. Kết luận của người rà soát dựa trên các dữ liệu đó.
+1. Requested or issued action.
+2. Result reported by the executing component.
+3. Observed state at the target.
+4. Reviewer's conclusion based on those inputs.
 
-Không phải phiên nào cũng cần quay toàn bộ màn hình. Nhưng nếu chính sách yêu cầu recording, một log “session started” không thể thay cho tệp recording đọc được.
+Not every session requires full screen video. Yet when policy requires recording, a "session started" log entry cannot substitute for a readable recording file.
 
-### 5.3. Workload và hỗ trợ tự động
+### 5.3. Workloads and automated support
 
-Vendor có thể gọi API bằng workload thay vì đăng nhập tương tác. Khi đó, bằng chứng cần liên kết workload identity, đơn vị sở hữu, phiên bản tích hợp nếu phù hợp, grant/token identifier an toàn để lưu, request ID và audit của API.
+Vendors may call APIs using workloads rather than interactive logins. Evidence must then link workload identity, owning entity, integration version if relevant, safely storable grant/token identifier, request ID, and API audit logs.
 
-Không ép mọi hoạt động tự động thành “session video”. Hãy chọn dấu vết phù hợp giao thức, đồng thời chứng minh workload không nhận quyền rộng hoặc tồn tại lâu hơn công việc đã được duyệt.
+Do not force every automated operation into "session video". Choose protocol-appropriate traces while proving the workload neither received broad rights nor outlived approved work.
 
-## 6. Chuẩn hóa sự kiện để liên kết mà không làm mất nguồn
+## 6. Normalizing events for correlation without losing origin
 
-Một bản ghi chuẩn hóa nên giữ được ID của sự kiện gốc, nguồn, thời gian sự kiện, thời gian tiếp nhận và các trường tương quan. Không chỉ lưu câu mô tả đọc được như “vendor đã truy cập”.
+A normalized record should preserve the original event ID, source, event time, ingestion time, and correlation fields—not merely a human-readable string like "vendor accessed system".
 
-Ví dụ sự kiện giả lập sau khi broker chấp nhận mở phiên:
+Simulated event after the broker accepts opening a session:
 
 ~~~json
 {
@@ -188,168 +188,168 @@ Ví dụ sự kiện giả lập sau khi broker chấp nhận mở phiên:
   },
   "result": {
     "outcome": "success",
-    "meaning": "Broker đã chấp nhận và thiết lập phiên"
+    "meaning": "Broker accepted and established session"
   },
   "rawEvidenceRef": "evidence://CASE-VND-204/broker/events-02"
 }
 ~~~
 
-Trường meaning chỉ rõ kết quả thuộc bước nào; success của việc mở phiên không có nghĩa công việc đã hoàn thành.
+The `meaning` field clarifies which step succeeded; session-open success does not mean the task completed.
 
-Các điểm cần giữ khi chuẩn hóa:
+Key normalization rules:
 
-- Phân biệt external subject với target account; không ghi đè trường này bằng trường kia.
-- Bảo toàn event ID gốc để đối chiếu với hệ thống nguồn.
-- Ghi rõ bản ghi được tạo lại, chuyển đổi hoặc che dữ liệu theo phiên bản xử lý nào.
-- Phân biệt kết quả thành công, thất bại, đang xử lý và chưa biết.
-- Giữ bản gốc theo chính sách, còn bản chuẩn hóa phục vụ tìm kiếm và đối chiếu.
-- Ghi nhận sự kiện đến trễ; không bỏ qua chỉ vì hồ sơ đã qua một lần rà soát.
+- Distinguish external subject from target account; never overwrite one with the other.
+- Preserve native event IDs to reconcile back to source systems.
+- Record processing version when logs are regenerated, transformed, or redacted.
+- Separate success, failure, in-progress, and unknown outcomes.
+- Retain raw originals per policy, using normalized copies for search and correlation.
+- Capture late-arriving events; do not drop them simply because a file already passed one review.
 
-Tên trường ở ví dụ chỉ là thiết kế minh họa. Không giả định mọi sản phẩm đã xuất đủ các trường này. Những trường không thu được phải được biểu diễn là thiếu/không áp dụng kèm lý do, thay vì điền giá trị phỏng đoán để hoàn thiện schema.
+Field names in the example are illustrative. Do not assume every product emits all of them. Uncollected fields must appear as missing/not-applicable with justification rather than fabricating guessed values to satisfy a schema.
 
-## 7. Thời gian, thứ tự sự kiện và khả năng phát hiện thiếu hụt
+## 7. Time, event ordering, and gap detection
 
-Một timeline có giá trị khi biết thời gian đó đến từ đâu và chính xác đến mức nào. Nên dùng định dạng có múi giờ rõ ràng, giữ thời gian gốc, chuẩn hóa để truy vấn và theo dõi độ lệch đồng hồ của các nguồn.
+A timeline has value only when you know where timestamps originate and how accurate they are. Use explicit time zones, keep original timestamps, normalize for querying, and track clock skew across sources.
 
-Cần phân biệt ba thời điểm:
+Distinguish three timestamps:
 
-| Thời điểm | Ý nghĩa | Ví dụ vấn đề |
+| Timestamp | Meaning | Example issue |
 |---|---|---|
-| Event time | Nguồn cho rằng hành động xảy ra lúc nào | Đồng hồ target bị chậm |
-| Ingestion/observed time | Hệ thống thu thập nhận hoặc quan sát bản ghi lúc nào | Queue chuyển log bị nghẽn |
-| Review time | Người hoặc quy trình đánh giá dữ liệu lúc nào | Hồ sơ được xem trước khi log đến đủ |
+| Event time | When the source claims the action happened | Target clock drifts behind |
+| Ingestion / observed time | When collection received or saw the record | Log-forwarding queue backed up |
+| Review time | When a human or workflow evaluated the data | Case reviewed before all logs arrived |
 
-Không sắp xếp mù mọi nguồn theo một cột rồi kết luận thứ tự tuyệt đối. Nếu độ lệch có thể lớn hơn khoảng cách hai sự kiện, chỉ nên kết luận chúng xảy ra trong một khoảng không chắc chắn hoặc dựa thêm quan hệ nhân quả như grant ID.
+Never sort blindly across sources by a single column and assert absolute ordering. Where skew may exceed the gap between two events, conclude only that they occurred within an uncertainty window or rely additionally on causal links like grant IDs.
 
-Ví dụ timeline mong đợi cho yêu cầu trên:
+Expected timeline example for the request above:
 
-| Mốc | Dấu vết | Điều cần đối chiếu |
+| Milestone | Trace | What to reconcile |
 |---|---|---|
-| 02:05 | Approval APR-601 duyệt scope version 3 | Người duyệt có thẩm quyền, phạm vi chưa thay |
-| 02:11 | Grant grant-098 được kích hoạt | Target/quyền và TTL nằm trong yêu cầu |
-| 02:12 | Session session-782 bắt đầu | Người dùng và đường truy cập khớp grant |
-| 02:20 | Thu thập chẩn đoán tại app-lab-02 | Thao tác nằm trong phạm vi |
-| 02:36 | Session kết thúc | Có kết quả đóng phiên |
-| 02:37 | Thu hồi grant và lease liên quan | Có kết quả, không chỉ có yêu cầu thu hồi |
-| 02:39 | Kiểm tra không còn phiên/quyền được theo dõi | Biết phạm vi và cách kiểm tra |
-| Sau khoảng trễ thu thập đã định | Đóng hồ sơ bằng chứng | Không còn nguồn bắt buộc đang chờ |
+| 02:05 | Approval APR-601 approves scope version 3 | Approver had authority, scope unchanged |
+| 02:11 | Grant grant-098 activated | Target/rights and TTL match request |
+| 02:12 | Session session-782 starts | User and access path match grant |
+| 02:20 | Diagnostics collected on app-lab-02 | Operations stayed in scope |
+| 02:36 | Session ends | Closure outcome recorded |
+| 02:37 | Related grant and lease revoked | Outcome present, not merely revoke request |
+| 02:39 | Check for no lingering monitored sessions/rights | Scope and check method known |
+| After defined collection lag | Close evidence case | No mandatory sources still pending |
 
-Các giờ trên là ví dụ thiết kế. Không mặc định mọi hệ thống phải đáp ứng một ngưỡng phút cụ thể.
+Timestamps above are design illustrations. Do not assume every system must hit a specific minute threshold.
 
-Khả năng phát hiện thiếu log cần dựa thêm heartbeat, health của collector, sequence number nếu nguồn hỗ trợ và đối soát số lượng phiên. “Không tìm thấy hoạt động bất thường” chỉ có ý nghĩa trong phạm vi nguồn đang hoạt động và khoảng thời gian có dữ liệu.
+Detecting missing logs relies additionally on heartbeats, collector health, sequence numbers where supported, and reconciling session counts. "No anomalous activity found" holds meaning only across active sources and timeframes with data.
 
-## 8. Kết thúc phiên chưa phải là kết thúc quyền
+## 8. Session closure does not equal privilege closure
 
-Đây là điểm dễ tạo hồ sơ trông đầy đủ nhưng kết luận sai. Một vendor có thể đóng phiên broker trong khi:
+This is where records easily look complete while drawing wrong conclusions. A vendor can close a broker session while:
 
-- Quyền nhóm vẫn còn ở target.
-- Token API chưa hết hiệu lực.
-- Credential đã được lấy ra nhưng chưa được luân chuyển/vô hiệu hóa.
-- Phiên phía target hoặc tiến trình nền vẫn tồn tại.
-- Kỹ sư đã tạo khóa, tài khoản hay đường truy cập thứ cấp ngoài phạm vi.
-- Truy cập qua tích hợp hoặc target khác của cùng công việc chưa được đóng.
+- Group privileges persist on the target.
+- API tokens have not yet expired.
+- Extracted credentials remain unrotated/undisabled.
+- Target sessions or background processes survive.
+- The engineer created out-of-scope keys, accounts, or secondary access paths.
+- Access via integrations or other targets of the same engagement remains open.
 
-Tập bằng chứng kết thúc cần bao phủ các đường quyền thuộc phạm vi công việc, không chỉ một session ID.
+Closure evidence must cover all privilege paths within the work scope, not just one Session ID.
 
 ~~~text
 Session ended
     ↓
-Yêu cầu thu hồi các grant/lease liên quan
+Request revocation of related grants/leases
     ↓
-Ghi nhận kết quả từ từng thành phần thực thi
+Record outcomes from each enforcement component
     ↓
-Kiểm tra quyền và phiên tồn tại ở phạm vi target đã xác định
+Check lingering privileges and sessions across defined target scope
     ↓
-Ghi kết luận, ngoại lệ và phần chưa kiểm chứng
+Record conclusions, exceptions, and unverified items
 ~~~
 
-Sự kiện “revoke requested” chứng minh hệ thống đã nhận yêu cầu; chưa chứng minh quyền bị thu hồi. Trường hợp broker mất kết nối với target phải được ghi là đang chờ hoặc chưa xác minh, không chuyển thành thành công chỉ vì ticket đã đóng.
+A "revoke requested" event proves the system received a request; it does not prove privileges were revoked. When the broker loses connectivity to the target, mark status pending or unverified rather than flipping to success just because the ticket closed.
 
-Bằng chứng kiểm chứng có thể bao gồm kết quả truy vấn membership/quyền hiệu lực, danh sách phiên còn hoạt động, trạng thái lease, xác nhận credential đã luân chuyển và một phép thử truy cập bị từ chối trong môi trường, tài khoản và phương pháp đã được cho phép.
+Verification evidence may include membership/effective-privilege query outputs, active session lists, lease statuses, credential rotation confirmations, and an authorized denied-access test inside permitted environments, accounts, and methods.
 
-Không lặp lại credential còn hiệu lực trong phép thử hoặc xuất chúng vào log. Không thực hiện phép thử gây khóa tài khoản, ảnh hưởng dịch vụ hay vượt phạm vi được duyệt. Khi chỉ kiểm tra một phần đường truy cập, kết luận phải nói rõ phần đó; không suy rộng thành “mọi khả năng truy cập đã bị xóa”.
+Do not replay live credentials in tests or print them into logs. Do not run tests that lock out accounts, disrupt services, or exceed approved scope. When testing only a subset of access paths, qualify the conclusion explicitly; never generalize to "all access capability removed".
 
-Nếu phát hiện tài khoản hoặc khóa ngoài phạm vi, chuyển sang quy trình xử lý sự cố/ngoại lệ được doanh nghiệp quy định. Ghi lại việc phát hiện và trách nhiệm xử lý, không sửa hồ sơ để che khoảng trống.
+If out-of-scope accounts or keys surface, transition to the enterprise's incident/exception workflow. Log the discovery and remediation ownership rather than altering files to hide gaps.
 
-## 9. Bảo vệ tính toàn vẹn và nguồn gốc của bằng chứng
+## 9. Protecting evidence integrity and provenance
 
-Tính toàn vẹn và tính đúng đắn là hai thuộc tính khác nhau. Digest khớp giúp phát hiện tệp đã đổi so với giá trị tham chiếu. Nó không tự chứng minh nội dung ban đầu đúng, người xuất tệp trung thực hay nguồn đã ghi đầy đủ sự kiện.
+Integrity and truthfulness are distinct properties. A matching digest detects whether a file changed relative to a reference value. It does not prove original content was accurate, the exporter was honest, or the source logged all events.
 
-Một thiết kế bằng chứng cần phối hợp:
+Evidence design must combine:
 
-1. **Thu thập từ nguồn được kiểm soát:** danh tính collector, quyền đọc, kết nối, cấu hình nguồn và thời điểm lấy.
-2. **Bảo toàn bản gốc:** lưu theo chính sách và giới hạn quyền sửa/xóa, tách khỏi quyền quản trị thường ngày khi phù hợp.
-3. **Manifest và digest:** liên kết artifact ID, đường dẫn, kích thước, thuật toán/digest, nguồn và thời gian xuất.
-4. **Audit việc truy cập kho:** ai xem, xuất, tạo bản dẫn xuất hay thay đổi cấu hình lưu trữ.
-5. **Lưu dấu xử lý:** chuyển định dạng, che dữ liệu hoặc trích xuất đều có nguồn cha và phương pháp.
-6. **Kiểm tra khả năng đọc:** artifact phải mở được bằng công cụ và quyền được quản lý, kể cả khi đã mã hóa.
+1. **Controlled collection:** collector identity, read rights, connectivity, source config, and retrieval time.
+2. **Original preservation:** policy-compliant storage separating modification/deletion rights from routine admin privileges where appropriate.
+3. **Manifests and digests:** linking artifact ID, path, size, algorithm/digest, source, and export time.
+4. **Repository access audits:** who viewed, exported, derived copies, or altered storage config.
+5. **Processing provenance:** format conversions, masking, or extractions track parent sources and methods.
+6. **Readability checks:** artifacts openable with managed tools and permissions, even when encrypted.
 
-Nếu kẻ sửa tệp cũng thay được manifest và digest mà không để lại dấu vết, digest riêng lẻ không cung cấp bảo đảm mạnh. Có thể bảo vệ manifest bằng cơ chế ký hoặc kho có kiểm soát tính bất biến, tùy thiết kế. Chữ ký xác nhận quan hệ với khóa và dữ liệu được ký; vẫn phải quản lý khóa, xác định bên ký và đánh giá độ tin cậy của nguồn.
+If someone modifying a file can also alter the manifest and digest tracelessly, digests alone offer weak assurance. Manifests can be protected via signing or immutable storage controls, depending on design. Signatures confirm linkage to a key and signed payload; key management, signer identity, and source trustworthiness still require assessment.
 
-Mã hóa bảo vệ tính bí mật, nhưng không thay thế chính sách truy cập và lưu vết. Bản ghi được mã hóa mà không còn khóa giải mã hoặc công cụ đọc cũng có thể không phục vụ được điều tra.
+Encryption protects confidentiality, yet does not substitute for access policies and audit trails. Encrypted recordings missing decryption keys or reader tools can also fail during investigations.
 
-### 9.1. Chuỗi quản lý bằng chứng
+### 9.1. Chain of custody
 
-Chuỗi quản lý bằng chứng mô tả ai thu thập, ai bàn giao, ai truy cập và xử lý gì trên artifact. Mỗi lần chuyển giao nên ghi:
+Chain of custody tracks who collected, transferred, accessed, and processed an artifact. Each handoff should record:
 
-- Artifact ID và digest tham chiếu.
-- Người/hệ thống giao, người/hệ thống nhận.
-- Thời gian và mục đích chuyển.
-- Vị trí nguồn, vị trí đích được kiểm soát.
-- Kết quả kiểm tra và bản dẫn xuất nếu có.
+- Artifact ID and reference digest.
+- Handing-over person/system and recipient person/system.
+- Transfer time and purpose.
+- Controlled source location and destination location.
+- Verification results and derived copies if any.
 
-Không cần tạo thủ tục nặng cho mọi log vận hành. Nhưng với gói dùng cho điều tra hoặc đánh giá quan trọng, thiếu lịch sử chuyển giao sẽ làm giảm khả năng giải thích vì sao bản đang xem là bản thu được từ nguồn.
+Heavy ceremony is unnecessary for every routine operational log. Yet for packages supporting investigations or critical reviews, missing custody history undermines explaining why the reviewed copy matches source captures.
 
-### 9.2. Ví dụ kiểm tra digest trong PowerShell
+### 9.2. Example digest verification in PowerShell
 
-Đoạn dưới chỉ minh họa cách đối chiếu một tệp đã xuất với digest đáng tin cậy trong manifest. Đường dẫn và tên tệp là dữ liệu lab.
+The snippet below illustrates matching an exported file against a trusted digest from a manifest. Paths and filenames are lab data.
 
 ~~~powershell
 $evidenceFile = 'C:\PamLab\Evidence\CASE-VND-204\broker-events.jsonl'
-$expectedDigest = '<SHA256_TU_MANIFEST_DA_DUOC_KIEM_TRA>'
+$expectedDigest = '<SHA256_FROM_VERIFIED_MANIFEST>'
 
 if ($expectedDigest -notmatch '^[0-9A-Fa-f]{64}$') {
-    throw 'Digest tham chiếu không hợp lệ.'
+    throw 'Invalid reference digest.'
 }
 
 $actualDigest = (Get-FileHash -LiteralPath $evidenceFile -Algorithm SHA256).Hash
 
 if ($actualDigest -ine $expectedDigest) {
-    throw 'Digest không khớp; cần điều tra trước khi sử dụng artifact.'
+    throw 'Digest mismatch; investigate before using artifact.'
 }
 
-'Artifact khớp digest tham chiếu.'
+'Artifact matches reference digest.'
 ~~~
 
-Kết quả khớp chỉ có giá trị trong giới hạn đã nêu. Không dùng thông báo này để kết luận tệp “không thể bị giả mạo” hoặc “chứng minh đầy đủ mọi thao tác”.
+A match holds validity only within stated bounds. Never use this output to claim the file "cannot be forged" or "proves every operation completely".
 
-## 10. Nhận bằng chứng do nhà cung cấp cung cấp
+## 10. Accepting vendor-supplied evidence
 
-Trong một số mô hình, doanh nghiệp không kiểm soát toàn bộ nguồn log. Nhà cung cấp có thể gửi báo cáo công việc, log công cụ hỗ trợ hoặc bản trích xuất từ hệ thống của họ.
+In some models, the enterprise does not control every log source. Vendors may send work reports, support tool logs, or exports from their systems.
 
-Cần phân biệt rõ:
+Distinguish clearly:
 
-| Loại | Cách ghi trong hồ sơ | Cách sử dụng |
+| Type | How to record in case | How to use |
 |---|---|---|
-| Thu trực tiếp từ nguồn doanh nghiệp kiểm soát | Nguồn, collector, artifact gốc | Làm nguồn đối chiếu hoạt động tại hệ thống doanh nghiệp |
-| Nhà cung cấp xuất từ hệ thống của họ | Người xuất, nguồn tự khai, cách xuất, thời gian, digest | Đánh giá nguồn gốc và đối chiếu với dấu vết độc lập |
-| Nhà cung cấp viết báo cáo tường thuật | Người viết, phạm vi, thời điểm, các tham chiếu | Dùng giải thích công việc; không coi là thay thế log máy |
-| Ảnh chụp màn hình | Người tạo, thời gian, bối cảnh được biết | Là chứng cứ bổ sung, khó bảo đảm đầy đủ diễn biến |
-| Tệp đã che dữ liệu/chuyển đổi | Nguồn cha, phương pháp xử lý, phần bị bỏ | Dùng đúng giới hạn của bản dẫn xuất |
+| Directly collected from enterprise-controlled sources | Source, collector, raw artifact | Primary reconciliation source for enterprise-side activity |
+| Exported by vendor from their systems | Exporter, self-declared source, export method, time, digest | Evaluate provenance and cross-check against independent traces |
+| Vendor-written narrative report | Author, scope, time, references | Explains work intent; never replaces machine logs |
+| Screenshots | Creator, time, known context | Supplementary evidence; weak guarantee of full sequence |
+| Masked / transformed files | Parent source, processing method, omitted sections | Use strictly within derivative limitations |
 
-Ví dụ, vendor nói “chỉ tải log ứng dụng”. Broker có sự kiện tải tệp, target có đường dẫn gói chẩn đoán và kho nội bộ nhận đúng digest. Ba nguồn này hỗ trợ kết luận tốt hơn một email xác nhận.
+For instance, a vendor states "only downloaded application logs". The broker has a file download event, the target shows the diagnostic bundle path, and the internal store received the matching digest. These three sources substantiate the conclusion better than an email confirmation.
 
-Ngược lại, nếu vendor gửi tệp log không có event ID, không rõ múi giờ và không mô tả bộ lọc khi xuất, cần ghi thiếu hụt đó. Không tự thêm timestamp hoặc nhận xét như thể chúng có trong bản gốc.
+Conversely, if a vendor sends a log lacking event IDs, time zones, or export filter details, document those deficiencies. Never inject timestamps or annotations as if they originated in the raw file.
 
-Kênh tiếp nhận artifact nên được kiểm soát quyền, có quét/kiểm tra tệp phù hợp và hạn chế việc mở nội dung chủ động trên máy phân tích. Tệp do vendor gửi có thể chứa secret hoặc dữ liệu nhạy cảm ngoài dự kiến. Nếu phát hiện, cô lập theo quy trình xử lý hiện hành, hạn chế phân phối và ghi lại bản dẫn xuất đã che; không chép dữ liệu đó vào ticket rộng người xem.
+Artifact intake channels should enforce access controls, perform appropriate file scanning/inspection, and limit active content execution on analyst workstations. Vendor-supplied files may unexpectedly contain secrets or sensitive data. If found, isolate per current procedures, restrict distribution, and retain a masked derivative; never copy raw secrets into widely visible tickets.
 
-Thỏa thuận vận hành nên xác định từ đầu những sự kiện vendor phải cung cấp, thời gian cung cấp, đầu mối giải trình, quyền truy cập bản gốc và cách kết thúc khi vendor không còn khả năng cung cấp dữ liệu. Những nội dung này cần được doanh nghiệp xác lập theo chính sách và các bên phụ trách; một mẫu kỹ thuật không thay thế quyết định đó.
+Operational agreements should establish upfront which events the vendor must deliver, delivery SLAs, points of accountability, raw access rights, and exit procedures when the vendor ceases providing data. These terms must be established by the enterprise per policy and stakeholders; technical templates do not replace those decisions.
 
-## 11. Thiết kế gói bằng chứng có thể kiểm tra lại
+## 11. Designing an auditable evidence package
 
-Một gói bằng chứng nên có cấu trúc ổn định, không chỉ là tệp ZIP chứa nhiều log khó tìm.
+An evidence package needs a stable layout rather than a ZIP full of hard-to-navigate logs.
 
-Ví dụ tổ chức logic:
+Logical layout example:
 
 ~~~text
 CASE-VND-204/
@@ -371,9 +371,9 @@ CASE-VND-204/
     └── findings.yml
 ~~~
 
-Đây là mô hình tổ chức, không yêu cầu sao chép mọi recording vào cùng thư mục. Recording lớn có thể được giữ trong kho riêng, với tham chiếu ổn định, quyền truy cập phù hợp và bằng chứng kiểm tra khả năng đọc. Một URL tạm sắp hết hạn không phải tham chiếu lưu trữ bền vững.
+This is a logical model, not a requirement to duplicate every recording into one folder. Large recordings may remain in separate stores with stable references, appropriate access permissions, and readability proof. An expiring temporary URL is not a durable storage reference.
 
-Manifest minh họa:
+Illustrative manifest:
 
 ~~~yaml
 evidencePackage:
@@ -392,43 +392,43 @@ evidencePackage:
       sourceNativeId: REQ-VND-204-v3
       path: request/approved-scope-v3.json
       digestAlgorithm: SHA-256
-      digest: "<DIGEST_THUC_TE_DUOC_TINH_KHI_XUAT>"
+      digest: "<ACTUAL_DIGEST_COMPUTED_ON_EXPORT>"
       classification: internal-restricted
     - id: ART-002
       sourceSystem: pam-broker-lab-01
       sourceNativeId: session-782
       path: broker/session-782-events.jsonl
       digestAlgorithm: SHA-256
-      digest: "<DIGEST_THUC_TE_DUOC_TINH_KHI_XUAT>"
+      digest: "<ACTUAL_DIGEST_COMPUTED_ON_EXPORT>"
       classification: internal-restricted
   knownGaps:
     - id: GAP-01
-      description: Chưa nhận audit target cho khoảng 02:18 đến 02:24 UTC
+      description: Target audits not yet received for 02:18 to 02:24 UTC
       ownerId: target-operations
-      impact: Chưa xác nhận được đầy đủ hoạt động tại target trong khoảng này
+      impact: Unable to fully verify target-side activity during this interval
       state: OPEN
   review:
     outcome: NEEDS_FOLLOW_UP
     reviewedBy: reviewer-031
 ~~~
 
-Các digest trong ví dụ là placeholder, không phải giá trị kiểm tra hợp lệ. Khi triển khai, chỉ dùng kết quả tính từ tệp thật và quy trình xác minh nguồn tham chiếu.
+Digests in this example are placeholders, not valid verification values. During deployment, use only hashes computed from real files and verified source-reference workflows.
 
-Hồ sơ đang PARTIAL không được gắn nhãn hoàn tất chỉ vì tất cả đường dẫn trong manifest đều tồn tại. Cần biết danh mục bằng chứng bắt buộc nào còn thiếu và hệ quả đối với kết luận.
+A PARTIAL case must not be labeled complete simply because every path listed in the manifest exists. Know which mandatory evidence items are missing and how that impacts conclusions.
 
-Nếu bổ sung artifact sau rà soát, tạo lịch sử phiên bản hoặc bản bổ sung có liên kết rõ ràng. Không âm thầm sửa kết luận đã phát hành. Bản cũ và bản mới cần giải thích được quan hệ theo chính sách lưu trữ của tổ chức.
+If artifacts are added post-review, create version history or an explicitly linked addendum. Never silently overwrite published conclusions. Old and new revisions must remain explainable under organizational retention policy.
 
-## 12. Tính đầy đủ: bắt đầu từ tập truy cập phải có bằng chứng
+## 12. Completeness: start from the access set requiring evidence
 
-Một lỗi phổ biến là bắt đầu từ kho recording rồi thấy mọi recording đều có ticket, từ đó kết luận mọi vendor access đều được ghi nhận. Cách này bỏ sót chính những phiên không có recording.
+A common mistake is starting from the recording store, observing every recording has a ticket, and concluding all vendor access is documented. That misses every session lacking a recording.
 
-Để kiểm tra tính đầy đủ, phải bắt đầu từ một tập đối chiếu có phạm vi rõ ràng, chẳng hạn mọi grant vendor được kích hoạt trong khoảng thời gian. Sau đó kiểm tra các bằng chứng mong đợi cho từng grant. Bổ sung đối soát từ phía target và network để tìm đường truy cập ngoài tập grant được quản lý.
+To test completeness, start from a clearly scoped reference population—such as every vendor grant activated within a period. Then check expected evidence for each grant. Add target-side and network reconciliation to surface access paths outside the managed grant population.
 
-Mẫu truy vấn khái niệm:
+Conceptual query template:
 
 ~~~sql
--- Pseudocode: tên bảng và cột cần ánh xạ theo hệ thống thực tế.
--- Tập gốc gồm mọi grant vendor đã kích hoạt trong phạm vi rà soát.
+-- Pseudocode: table and column names must map to live systems.
+-- Base set comprises all vendor grants activated inside the review window.
 SELECT
     g.grant_id,
     g.request_id,
@@ -451,103 +451,103 @@ WHERE g.activated_at >= :window_start
   AND g.activated_at < :window_end;
 ~~~
 
-Truy vấn này là điểm xuất phát, chưa phải quy tắc kết luận hoàn chỉnh:
+This query is a starting point, not a complete conclusion rule:
 
-- Một grant có thể không được sử dụng; cần lý do và bằng chứng kết thúc grant, không bịa phiên.
-- Grant cho API/workload có thể cần audit request thay vì pam_sessions.
-- Một grant có nhiều phiên sẽ tạo nhiều hàng; phải tổng hợp theo đúng quan hệ một-nhiều.
-- Grant chưa đến hạn không nên bị kết luận thu hồi thất bại; vẫn cần biết nó còn hiệu lực.
-- PRESENT không có nghĩa dữ liệu đúng phạm vi, đọc được hoặc đầy đủ.
-- Bản ghi thu hồi có kết quả thất bại vẫn là bằng chứng hiện diện, nhưng kiểm soát chưa đạt.
-- Bảng grant không bao phủ tài khoản/đường đi vòng chưa được đưa vào PAM.
+- A grant may go unused; record the reason and grant-closure evidence instead of inventing a session.
+- API/workload grants may require request audits rather than `pam_sessions`.
+- A grant spawning multiple sessions produces multiple rows; aggregate accurately per one-to-many relationships.
+- Unexpired grants must not be flagged as revocation failures; still track that they remain active.
+- `PRESENT` does not mean data is in-scope, readable, or complete.
+- A revocation record showing failure is still present evidence, yet control verification failed.
+- Grant tables do not cover bypass accounts or paths not yet onboarded into PAM.
 
-Sau bước tìm thiếu hụt, cần đối chiếu quyền hiệu lực, target, thời gian và chủ thể. Những chỗ ghép nhờ khoảng thời gian hoặc tên tài khoản phải có nhãn về phương pháp và mức chắc chắn.
+After identifying gaps, reconcile effective privileges, targets, timestamps, and subjects. Joins relying on time windows or account names must carry explicit labels for method and confidence level.
 
-## 13. Giảm dữ liệu nhạy cảm mà vẫn giữ khả năng giải trình
+## 13. Minimizing sensitive data while preserving accountability
 
-Bằng chứng PAM có thể chứa thông tin định danh, đường dẫn nội bộ, cấu hình, dữ liệu ứng dụng và giá trị nhạy cảm vô tình xuất hiện trên màn hình. Thu thập toàn bộ không đồng nghĩa ai cũng được xem toàn bộ.
+PAM evidence can hold identifiers, internal paths, configs, application data, and sensitive values inadvertently shown on screen. Collecting everything does not mean everyone may view everything.
 
-Một mô hình phân quyền có thể tách:
+An authorization model can separate:
 
-| Vai trò | Quyền phù hợp theo nhiệm vụ |
+| Role | Appropriate task-aligned permissions |
 |---|---|
-| Sponsor/resource owner | Xem tình trạng và kết luận về yêu cầu thuộc phạm vi mình phụ trách |
-| Người rà soát bằng chứng | Đọc các artifact cần thiết để đối chiếu |
-| Người điều tra được cấp quyền | Đọc bản gốc nhạy cảm khi có căn cứ và phạm vi được duyệt |
-| Người quản trị kho | Vận hành lưu trữ; quyền đọc nội dung cần được xem xét riêng |
-| Vendor | Xem hoặc nhận phần bằng chứng của mình theo thỏa thuận, sau kiểm tra dữ liệu |
+| Sponsor / resource owner | View status and conclusions for requests within their domain |
+| Evidence reviewer | Read artifacts necessary for reconciliation |
+| Authorized investigator | Read sensitive originals with valid justification and approved scope |
+| Store administrator | Operate storage; content read rights require separate review |
+| Vendor | View or receive their portion of evidence per agreement, after data vetting |
 
-Thực hiện che hoặc loại bỏ secret tại nguồn nếu có thể, nhưng phải hiểu cơ chế đó có làm mất dấu vết hành động cần thiết hay không. Bản che dữ liệu nên có liên kết với bản gốc được bảo vệ và ghi rõ những lớp dữ liệu đã bị loại, trong phạm vi chính sách cho phép.
+Mask or strip secrets at the source where feasible, while assessing whether doing so erases necessary action trails. Masked copies should link to protected originals and list omitted data classes where permitted by policy.
 
-Không đưa full recording hoặc log chứa secret vào email, ticket công khai hay báo cáo tổng hợp. Báo cáo thường chỉ cần artifact ID, kết luận và đoạn trích đã được kiểm tra. Quyền xuất dữ liệu phải có audit vì xuất ra ngoài kho sẽ tạo thêm một bản sao cần quản lý.
+Never put full recordings or secret-bearing logs into emails, public tickets, or summary reports. Reports typically need only artifact IDs, conclusions, and vetted excerpts. Exports must be audited since exporting outside the store creates an additional managed copy.
 
-Thời hạn lưu phải được xác định theo chính sách, mục đích, cam kết và yêu cầu áp dụng của doanh nghiệp. Không lấy thời hạn mặc định của một sản phẩm làm câu trả lời chung. Nếu một vụ việc có yêu cầu giữ bằng chứng, quy trình xử lý phải ngăn xóa theo lịch trong đúng phạm vi và ghi nhận việc giữ đó.
+Retention durations must follow organizational policy, purpose, commitments, and applicable requirements. Never adopt a product default as a universal answer. When a case requires an evidence hold, workflows must block scheduled deletion within exact scope and log the hold.
 
-Việc hết hợp đồng với vendor không tự động có nghĩa phải xóa ngay mọi bằng chứng, cũng không cho phép giữ vô thời hạn. Quy trình kết thúc phải tách thu hồi quyền truy cập khỏi quyết định lưu/xóa hồ sơ theo chính sách.
+Vendor contract termination does not automatically mandate erasing all evidence immediately, nor permit keeping it indefinitely. Offboarding must separate access revocation from policy-driven record retention/deletion decisions.
 
-## 14. Tình huống thực hành: hồ sơ “đủ tệp” nhưng chưa đủ kết luận
+## 14. Practice scenario: a "file-complete" case lacking conclusive proof
 
-Giả sử vendor xử lý lỗi ở app-lab-02. Hồ sơ có ticket, approval, recording và email xác nhận hoàn tất. Khi đối chiếu, nhóm PAM thấy:
+Suppose a vendor troubleshoots an error on `app-lab-02`. The file contains a ticket, approval, recording, and completion email. On reconciliation, the PAM team finds:
 
-1. Recording mang session-782 và target đúng.
-2. Ticket hiện tại hiển thị scope version 4, nhưng approval APR-601 duyệt version 3.
-3. Target audit có một lần đăng nhập bằng tài khoản hỗ trợ sau khi phiên broker kết thúc.
-4. Vault ghi revoke requested, chưa có kết quả luân chuyển credential.
-5. Log target được chuyển đến trễ; collector có khoảng gián đoạn.
+1. The recording carries `session-782` and the right target.
+2. The current ticket shows scope version 4, whereas approval `APR-601` approved version 3.
+3. Target audits show one login under the support account after the broker session ended.
+4. Vault logs show `revoke requested`, with no credential rotation result.
+5. Target logs arrived late; the collector experienced an outage gap.
 
-### 14.1. Những điều có thể kết luận ngay
+### 14.1. What can be concluded immediately
 
-Có bằng chứng về một phiên broker cụ thể và phạm vi target của phiên đó. Có yêu cầu thu hồi được phát ra. Có dấu vết ở target cần tiếp tục liên kết.
+There is evidence of a specific broker session and its target scope. A revocation request was issued. Target-side traces exist needing further correlation.
 
-Chưa thể kết luận mọi thao tác đều được phê duyệt theo version 4, quyền đã kết thúc hay lần đăng nhập sau phiên chắc chắn thuộc kỹ sư vendor.
+You cannot conclude all operations were approved under version 4, privileges terminated, or the post-session login definitively came from the vendor engineer.
 
-### 14.2. Hướng xử lý hồ sơ
+### 14.2. How to process the case
 
-Giữ approval gốc và lấy lại phạm vi version 3 từ lịch sử. Xác định nội dung version 4 được sửa lúc nào, có cần phê duyệt mới hay không. Đối chiếu lần đăng nhập sau phiên bằng dữ liệu mạng, tài khoản, session và lịch sử cấp credential; ghi rõ nếu chưa đủ cơ sở quy trách nhiệm.
+Retain the original approval and pull scope version 3 from history. Determine when version 4 was edited and whether new approval was required. Cross-check the post-session login against network, account, session, and credential issuance logs; explicitly note if attribution remains inconclusive.
 
-Kiểm tra trạng thái thu hồi thực tế, khả năng credential vẫn dùng được và những phiên/quyền còn lại trong phạm vi đã xác định. Đánh dấu việc gián đoạn collector và chờ dữ liệu đến theo quy trình thu thập, không coi dữ liệu chưa đến là “không có hoạt động”.
+Verify actual revocation status, whether credentials remain usable, and any lingering sessions/privileges within defined scope. Flag the collector outage and await data per collection workflows, never treating missing delayed data as "no activity".
 
-Nếu phát hiện hành vi ngoài phạm vi hoặc quyền còn mở, chuyển xử lý theo quy trình vận hành/sự cố. Hồ sơ bằng chứng ghi nhận việc đó và người nhận trách nhiệm, thay vì chỉ đổi ticket thành Done.
+If out-of-scope behavior or open privileges are found, transition to operational/incident workflows. Evidence files record the finding and accountable owner rather than merely setting the ticket to Done.
 
-### 14.3. Kết luận có giới hạn
+### 14.3. Bounded conclusion
 
-Một kết luận phù hợp có thể là:
+An appropriate conclusion reads:
 
-> Đã xác nhận phiên broker session-782 truy cập app-lab-02 bằng grant-098. Phạm vi đã được duyệt là version 3. Chưa xác nhận được việc thu hồi credential và chưa liên kết chắc chắn lần đăng nhập tại target sau khi phiên kết thúc. Hồ sơ đang chờ xử lý GAP-01 và GAP-02.
+> Verified broker session `session-782` accessed `app-lab-02` under `grant-098`. Approved scope was version 3. Credential revocation remains unverified and the post-session target login could not be conclusively attributed. Case remains open pending `GAP-01` and `GAP-02`.
 
-Cách viết này tách sự kiện đã xác minh, giới hạn quan sát và phần cần theo dõi. Nó hữu ích hơn một câu “vendor compliant” không chỉ rõ căn cứ.
+This wording separates verified facts, observation limits, and follow-up items. It is far more useful than an unsubstantiated "vendor compliant" label.
 
-## 15. Những lỗi thiết kế thường gặp
+## 15. Common design flaws
 
-| Lỗi | Hệ quả | Cách cải thiện |
+| Flaw | Consequence | Improvement |
 |---|---|---|
-| Dùng email làm khóa duy nhất | Nhầm người khi email đổi hoặc được tái sử dụng | Dùng subject ID ổn định và lịch sử thuộc vendor |
-| Chỉ lưu trạng thái ticket hiện tại | Mất phạm vi thực sự được duyệt | Giữ scope version và audit thay đổi |
-| Chỉ ghi tài khoản target | Không xác định người ngoài đã dùng tài khoản chung | Nối subject, grant, broker session và target event |
-| Chỉ giữ screenshot/recording | Bỏ sót API, tiến trình nền và thay đổi tại target | Bổ sung nguồn audit phù hợp giao thức |
-| Xem revoke requested là hoàn tất | Quyền hoặc credential có thể còn hiệu lực | Lưu kết quả thực thi và kiểm chứng |
-| Đánh đồng digest với sự thật | Bỏ qua nguồn log sai hoặc thiếu ngay từ đầu | Bảo vệ nguồn thu, manifest và lịch sử xử lý |
-| Ghép log theo timestamp tuyệt đối | Gán nhầm sự kiện do lệch đồng hồ | Theo dõi sai số và dùng ID liên kết |
-| Đếm artifact để đo tính đầy đủ | Không phát hiện phiên chưa được thu thập | Đối chiếu từ tập grant/phiên/target cần có |
-| Cho vendor tự sửa bằng chứng chính | Khó phân biệt bản gốc và bản đã thay | Kiểm soát tiếp nhận, quyền lưu và phiên bản |
-| Đưa raw log vào báo cáo rộng người xem | Mở rộng rò rỉ dữ liệu hoặc secret | Dùng tham chiếu và trích xuất được kiểm soát |
-| Chỉ quan sát đường broker | Không phát hiện đường truy cập đi vòng | Đối soát target, network và cấu hình đường truy cập |
+| Using email as sole key | Misattribution when emails change or recycle | Use stable subject IDs and vendor history |
+| Storing only current ticket state | Loses what scope was actually approved | Preserve scope versions and change audits |
+| Recording only target account | Fails to identify which external person used a shared account | Link subject, grant, broker session, and target events |
+| Keeping only screenshots / recordings | Misses APIs, background processes, and target changes | Add protocol-appropriate audit sources |
+| Treating `revoke requested` as complete | Privileges or credentials may stay active | Record execution outcomes and verification |
+| Equating digests with truth | Ignores flawed or incomplete source logs upfront | Protect collectors, manifests, and processing history |
+| Joining logs by absolute timestamp | Misassigns events due to clock skew | Track skew and use correlation IDs |
+| Counting artifacts to measure completeness | Misses uncollected sessions | Reconcile against expected grants/sessions/targets |
+| Letting vendors edit primary evidence | Hard to tell originals from altered copies | Control intake, storage rights, and versioning |
+| Putting raw logs into wide-audience reports | Broadens data or secret leakage | Use references and controlled excerpts |
+| Observing only the broker path | Misses bypass access paths | Reconcile target, network, and access path configs |
 
-Các lỗi này có thể tồn tại đồng thời. Một recording có digest tốt vẫn có thể thuộc sai phiên; một grant có thời hạn đúng vẫn có thể để lại token; một hồ sơ có đủ số tệp vẫn có thể thiếu audit trong chính khoảng thời gian quan trọng.
+These flaws can coexist. A recording with a valid digest can still belong to the wrong session; a properly time-bound grant can still leave behind tokens; a file-complete package can still lack audits across the most critical interval.
 
-## 16. Tự kiểm tra thiết kế bằng chứng
+## 16. Self-check on evidence design
 
-Với một lần truy cập cụ thể, thử trả lời bằng artifact tham chiếu được, thay vì câu trả lời dựa vào trí nhớ:
+For one concrete access event, try answering using referenceable artifacts rather than memory:
 
-1. Danh tính nào của vendor đã được doanh nghiệp chấp thuận, và người đó thuộc đơn vị nào ở thời điểm truy cập?
-2. Ai chịu trách nhiệm bảo trợ và ai duyệt quyền cho tài nguyên?
-3. Phê duyệt áp dụng cho phạm vi và phiên bản nào?
-4. Grant/lease nào đã đưa quyền đó vào hiệu lực, trong khoảng thời gian nào?
-5. Những phiên, request API hoặc hành động nào đã thực sự dùng quyền?
-6. Hành động tại target có được liên kết trực tiếp hay chỉ suy luận?
-7. Nguồn nào bị gián đoạn, đến trễ hoặc không có khả năng quan sát?
-8. Quyền, credential và phiên còn lại đã được kiểm chứng kết thúc đến mức nào?
-9. Artifact có nguồn gốc, digest tham chiếu, quyền đọc và lịch sử xử lý rõ ràng không?
-10. Kết luận có phân biệt dữ liệu hiện diện, kiểm soát đạt và phần chưa biết không?
+1. Which vendor identity did the enterprise authorize, and which entity did that person belong to at access time?
+2. Who served as sponsor and who approved privileges for the resource?
+3. Which scope and version did the approval cover?
+4. Which grant/lease activated those privileges, and for what timeframe?
+5. Which sessions, API requests, or actions actually used the privileges?
+6. Are target-side actions directly linked or merely inferred?
+7. Which sources suffered outages, delays, or lacked visibility?
+8. To what extent were remaining privileges, credentials, and sessions verified terminated?
+9. Do artifacts have clear provenance, reference digests, read permissions, and processing history?
+10. Does the conclusion distinguish present data, passing controls, and unknowns?
 
-Một thiết kế tốt giúp người không tham gia phiên có thể tái dựng các mắt xích này. Khi chưa trả lời được, việc cần làm là ghi rõ khoảng trống, người chịu trách nhiệm và giới hạn kết luận. Bằng chứng bên thứ ba có giá trị khi nó làm rõ trách nhiệm và diễn biến của quyền đặc biệt, kể cả khi kết quả cho thấy kiểm soát chưa hoàn tất.
+A strong design enables someone uninvolved in the session to reconstruct these links. Where answers are unavailable, record the gaps, accountable owners, and conclusion limits explicitly. Third-party evidence delivers value when it clarifies accountability and the trajectory of special privileges—even when findings reveal controls were incomplete.

@@ -1,154 +1,154 @@
-# Joiner là gì trong vòng đời danh tính IAM?
+# What Is a Joiner in the IAM Identity Lifecycle?
 
-## 1. Khái niệm Joiner
+## 1. The Joiner Concept
 
-**Joiner** là giai đoạn một cá nhân hoặc chủ thể mới **bắt đầu có quan hệ hợp lệ với tổ chức hoặc bắt đầu được phép truy cập một phạm vi hệ thống**. Trong mô hình quản lý vòng đời danh tính **Joiner–Mover–Leaver (JML)**, Joiner tập trung vào việc xác nhận người mới, thiết lập danh tính số, tạo hoặc liên kết tài khoản và cấp **quyền truy cập ban đầu phù hợp với nhu cầu công việc**.
+**Joiner** is the phase in which a new individual or subject **begins a valid relationship with an organization or is first permitted to access a system scope**. In the **Joiner–Mover–Leaver (JML)** identity lifecycle model, Joiner focuses on verifying the newcomer, establishing a digital identity, creating or linking accounts, and granting **initial access appropriate to job needs**.
 
-Đối với nhân sự, Joiner thường được kích hoạt bởi sự kiện tuyển dụng hoặc bắt đầu hợp đồng. Đối với nhà thầu, chuyên gia tư vấn, thực tập sinh hay đối tác, nguồn sự kiện có thể đến từ **hệ thống quản lý hợp đồng** hoặc người bảo trợ nội bộ (*sponsor*). Joiner không đồng nghĩa với chỉ một thao tác “tạo user” trên hệ thống.
+For employees, Joiner is typically triggered by a hiring event or contract start. For contractors, consultants, interns, or partners, the event source may come from a **contract management system** or an internal *sponsor*. Joiner is not synonymous with merely a single "create user" operation on a system.
 
-Câu hỏi cơ bản của Joiner gồm:
+Fundamental Joiner questions include:
 
-- **Ai** chuẩn bị gia nhập và nguồn nào xác nhận mối quan hệ đó?
-- **Danh tính đã được xác minh đến mức phù hợp chưa?**
-- **Khi nào** quan hệ hoặc quyền truy cập bắt đầu có hiệu lực?
-- **Tài khoản nào** cần được tạo hoặc liên kết?
-- **Người đó được làm gì**, tại ứng dụng và dữ liệu nào, theo chính sách nào?
-- **Ai phê duyệt** quyền bổ sung và **làm sao xác nhận** các quyền đã được cấp đúng?
-- **Điều gì xảy ra** nếu ngày bắt đầu đổi, hợp đồng bị hủy hoặc quá trình cấp phát thất bại?
+- **Who** is about to join and which source confirms that relationship?
+- **Has the identity been verified to an appropriate level?**
+- **When** does the relationship or access take effect?
+- **Which accounts** need to be created or linked?
+- **What is that person allowed to do**, in which applications and data, and under which policy?
+- **Who approves** additional access and **how is it verified** that permissions have been granted correctly?
+- **What happens** if the start date changes, the contract is cancelled, or provisioning fails?
 
-Mục tiêu là giúp người mới làm việc đúng thời điểm, đồng thời duy trì **least privilege (đặc quyền tối thiểu)** và có thể truy vết việc cấp quyền.
+The goal is to enable newcomers to work at the right time while maintaining **least privilege** and ensuring access grants remain traceable.
 
-### 1.1. Joiner trong bức tranh JML
+### 1.1. Joiner in the JML Picture
 
-| Giai đoạn | Tín hiệu nghiệp vụ thường gặp | Mục tiêu về quyền truy cập |
+| Phase | Common Business Signals | Access Objectives |
 |---|---|---|
-| **Joiner** — gia nhập | Tuyển dụng, bắt đầu hợp đồng, được chấp thuận tham gia dự án | Xác minh danh tính; tạo tài khoản; cấp quyền cần thiết |
-| **Mover** — thay đổi | Chuyển bộ phận, vai trò, dự án hoặc thay đổi phạm vi hợp đồng | Tính lại quyền; cấp quyền mới; thu hồi quyền cũ |
-| **Leaver** — rời khỏi | Nghỉ việc, hết hợp đồng, kết thúc hợp tác | Vô hiệu hóa truy cập, thu hồi phiên/token và quyền tồn dư |
+| **Joiner** — onboarding | Hiring, contract start, approved project participation | Verify identity; create accounts; grant required access |
+| **Mover** — change | Transferring department, role, project, or changing contract scope | Recalculate access; grant new access; revoke old access |
+| **Leaver** — offboarding | Resignation, contract expiration, end of collaboration | Disable access, revoke sessions/tokens and residual access |
 
-JML là mô hình **xử lý sự kiện**. Một người có thể là Joiner lần đầu, trở thành Mover nhiều lần, nghỉ việc, rồi được tuyển lại. Vì vậy hệ thống cần định danh ổn định và quy tắc rõ ràng cho **rehire (tái tuyển dụng)**, không giả định mỗi lần gia nhập luôn là một người hoàn toàn mới.
+JML is an **event-processing** model. A person can be a first-time Joiner, become a Mover multiple times, leave, and later be rehired. Therefore, the system needs a stable identifier and clear rules for **rehire**, without assuming that every onboarding event is always a completely new person.
 
-### 1.2. Danh tính, tài khoản và quyền là ba lớp khác nhau
+### 1.2. Identity, Account, and Entitlement Are Three Distinct Layers
 
-- **Danh tính (identity):** bản ghi đại diện cho con người hoặc chủ thể trong hệ thống quản lý IAM.
-- **Tài khoản (account):** thực thể kỹ thuật để truy cập IdP hoặc ứng dụng; một danh tính có thể tương ứng với nhiều tài khoản.
-- **Quyền (entitlement):** các khả năng truy cập cụ thể như đọc tài liệu, xem báo cáo, tạo yêu cầu hoặc quản trị tài nguyên.
+- **Identity:** the record representing the person or subject in the IAM management system.
+- **Account:** the technical entity used to access an IdP or application; one identity may correspond to multiple accounts.
+- **Entitlement:** specific access capabilities such as reading documents, viewing reports, creating requests, or administering resources.
 
-Ví dụ: một nhân viên có một **worker ID** trong HRIS, một danh tính IAM, một tài khoản tại **Identity Provider (IdP)** và một số tài khoản ứng dụng. Tạo xong tài khoản IdP chưa có nghĩa toàn bộ quyền ở các ứng dụng đã tồn tại; ngược lại, chưa thể cho rằng một người được dùng mọi tài nguyên chỉ vì họ đã đăng nhập thành công.
+For example, an employee has one **worker ID** in the HRIS, one IAM identity, one account in the **Identity Provider (IdP)**, and several application accounts. Creating the IdP account does not mean all permissions in target applications already exist; conversely, it cannot be assumed that a person is allowed to use every resource simply because they logged in successfully.
 
-## 2. Sự kiện nào bắt đầu Joiner?
+## 2. Which Events Trigger Joiner?
 
-Trong tổ chức có hệ thống nhân sự, quy trình có thể bắt đầu từ sự kiện **hợp đồng được duyệt**, **chuẩn bị nhận việc** hoặc **ngày làm việc bắt đầu**, tùy chính sách.
+In organizations with HR systems, the process may start from an **approved contract**, **pre-onboarding**, or **work start date** event, depending on policy.
 
-| Tình huống | Nguồn có thẩm quyền điển hình | Điểm cần xác minh |
+| Scenario | Typical Authoritative Source | Points to Verify |
 |---|---|---|
-| Nhân viên mới | HRIS/HCM hoặc quy trình tuyển dụng đã xác nhận | Mã nhân viên, loại hợp đồng, ngày hiệu lực, quản lý |
-| Nhân viên chuyển từ một pháp nhân khác | HRIS của các đơn vị và quy tắc chuyển đổi danh tính | Có phải cùng người? Tài khoản/quyền cũ xử lý thế nào? |
-| Thực tập sinh | HRIS hoặc hệ thống chương trình thực tập | Thời hạn, người hướng dẫn, phạm vi công việc |
-| Nhà thầu | Hệ thống hợp đồng/VMS và sponsor được chỉ định | Công ty đối tác, hợp đồng, ngày hết hạn và chủ sở hữu |
-| Đối tác dự án | Hệ thống quản lý đối tác hoặc lời mời được duyệt | Phạm vi tài nguyên, ranh giới tenant, thời gian hợp tác |
-| Nhân viên tái tuyển dụng | HRIS và quy trình đối soát hồ sơ lịch sử | Ghép đúng người và không tự khôi phục quyền cũ |
+| New employee | HRIS/HCM or confirmed recruiting workflow | Worker ID, contract type, effective date, manager |
+| Employee transferring from another legal entity | HRIS of the respective entities and identity transition rules | Is it the same person? How are old accounts/permissions handled? |
+| Intern | HRIS or internship program system | Term, supervisor, scope of work |
+| Contractor | Contract/VMS system and designated sponsor | Partner company, contract, expiration date, and owner |
+| Project partner | Partner management system or approved invitation | Resource scope, tenant boundary, collaboration duration |
+| Rehired employee | HRIS and historical record reconciliation process | Match the right person and do not auto-restore old permissions |
 
-**Nguồn có thẩm quyền (authoritative source)** là nguồn được tổ chức xác định có quyền công bố loại dữ liệu hoặc sự kiện đó. HRIS có thể là nguồn chuẩn cho ngày bắt đầu làm việc, nhưng chưa chắc là nguồn chuẩn cho **quyền quản trị hệ thống**; quyền quản trị thường cần phê duyệt riêng của chủ sở hữu hệ thống và bộ phận bảo mật.
+An **authoritative source** is a source designated by the organization as having authority to publish that type of data or event. HRIS may be the authoritative source for the work start date, but it is not necessarily the authoritative source for **system administration privileges**; administrative privileges usually require separate approval from the system owner and the security team.
 
-Một sự kiện “đã tạo bản ghi nhân sự” cũng chưa chắc đồng nghĩa “được phép đăng nhập ngay”. Cần phân biệt **thời điểm ghi nhận**, **ngày bắt đầu có hiệu lực** và **thời điểm cấp quyền**.
+An event indicating "HR record created" does not necessarily mean "allowed to log in immediately." It is necessary to distinguish **recording time**, **effective start date**, and **access provisioning time**.
 
-## 3. Những trạng thái quan trọng trong Joiner
+## 3. Important States in Joiner
 
-Joiner có thể trải qua nhiều trạng thái trước khi người dùng thực sự làm việc.
+A Joiner can pass through several states before the user actually begins working.
 
-| Trạng thái nghiệp vụ minh họa | Ý nghĩa | Hành động IAM tương ứng |
+| Illustrative Business State | Meaning | Corresponding IAM Action |
 |---|---|---|
-| `REQUESTED` | Có yêu cầu gia nhập nhưng chưa xác nhận đầy đủ | Kiểm tra điều kiện; chưa cấp quyền nghiệp vụ |
-| `APPROVED` | Quan hệ làm việc/hợp tác đã được duyệt | Tạo kế hoạch cấp phát, chờ thời điểm hợp lệ |
-| `PREPROVISIONED` | Tài khoản được chuẩn bị trước | Có thể tạo hồ sơ IdP nhưng giữ chính sách chặn truy cập |
-| `PENDING_PROOFING` | Chưa xác minh đủ danh tính | Chờ xác minh hoặc xử lý ngoại lệ |
-| `PENDING_ENTITLEMENT_APPROVAL` | Quyền bổ sung chưa được duyệt | Chỉ cấp quyền nền được chính sách cho phép |
-| `ACTIVATION_READY` | Đủ điều kiện nhưng chưa đến lúc kích hoạt | Lên lịch theo mốc hiệu lực và chính sách |
-| `ACTIVE` | Danh tính và quyền cần thiết đã sẵn sàng | Cho phép truy cập theo RBAC/ABAC |
-| `PROVISIONING_FAILED` | Có hệ thống đích xử lý không thành công | Retry, cảnh báo và không khẳng định đã hoàn tất |
-| `CANCELLED` | Sự kiện gia nhập bị hủy | Khóa/hủy phần chuẩn bị, thu hồi quyền đã tạo |
+| `REQUESTED` | An onboarding request exists but is not yet fully confirmed | Check conditions; do not grant business access yet |
+| `APPROVED` | Employment/collaboration relationship is approved | Create provisioning plan, wait for valid effective time |
+| `PREPROVISIONED` | Accounts are prepared in advance | IdP profile may be created while keeping an access-blocking policy |
+| `PENDING_PROOFING` | Identity not yet sufficiently verified | Wait for verification or handle exception |
+| `PENDING_ENTITLEMENT_APPROVAL` | Additional permissions not yet approved | Grant only policy-allowed baseline permissions |
+| `ACTIVATION_READY` | Eligible but not yet time to activate | Schedule according to effective milestone and policy |
+| `ACTIVE` | Identity and required permissions are ready | Allow access according to RBAC/ABAC |
+| `PROVISIONING_FAILED` | One or more target systems failed to process | Retry, alert, and do not claim completion |
+| `CANCELLED` | Onboarding event was cancelled | Lock/cancel preparations, revoke any created permissions |
 
-Đây là **một tập trạng thái minh họa**, không phải schema bắt buộc cho mọi sản phẩm. Nhiều hệ thống phân biệt trạng thái hồ sơ HR, tài khoản IdP và từng entitlement. Chẳng hạn, sự kiện Joiner đã `APPROVED` nhưng ứng dụng đích vẫn chưa tạo tài khoản thì **quyền truy cập chưa sẵn sàng**.
+This is an **illustrative set of states**, not a mandatory schema for every product. Many systems separate the states of the HR profile, the IdP account, and individual entitlements. For instance, if a Joiner event is `APPROVED` but the target application has not yet created the account, **access is not ready**.
 
 ```mermaid
 stateDiagram-v2
     [*] --> REQUESTED
-    REQUESTED --> APPROVED: HR / sponsor xác nhận
-    REQUESTED --> CANCELLED: Hủy gia nhập
-    APPROVED --> PREPROVISIONED: Chuẩn bị danh tính / tài khoản
-    APPROVED --> CANCELLED: Hủy hợp đồng
-    PREPROVISIONED --> PENDING_PROOFING: Chưa đủ xác minh
-    PENDING_PROOFING --> ACTIVATION_READY: Xác minh và phê duyệt đạt
-    PREPROVISIONED --> ACTIVATION_READY: Đã đáp ứng điều kiện
-    ACTIVATION_READY --> ACTIVE: Đến ngày hiệu lực, cấp quyền và đối soát
-    ACTIVATION_READY --> CANCELLED: Hủy trước ngày bắt đầu
-    ACTIVE --> PROVISIONING_FAILED: Một đích chưa cấp xong
-    PROVISIONING_FAILED --> ACTIVE: Đối soát thành công
+    REQUESTED --> APPROVED: HR / sponsor confirms
+    REQUESTED --> CANCELLED: Onboarding cancelled
+    APPROVED --> PREPROVISIONED: Prepare identity / account
+    APPROVED --> CANCELLED: Contract cancelled
+    PREPROVISIONED --> PENDING_PROOFING: Insufficient verification
+    PENDING_PROOFING --> ACTIVATION_READY: Verification and approvals passed
+    PREPROVISIONED --> ACTIVATION_READY: Conditions satisfied
+    ACTIVATION_READY --> ACTIVE: Effective date reached, grant access and reconcile
+    ACTIVATION_READY --> CANCELLED: Cancelled before start date
+    ACTIVE --> PROVISIONING_FAILED: A target not yet provisioned
+    PROVISIONING_FAILED --> ACTIVE: Reconciliation succeeded
     CANCELLED --> [*]
 ```
 
-Khi thiết kế triển khai, nên mô hình hóa thất bại thành **trạng thái theo từng tác vụ hoặc ứng dụng**, bởi một người có thể đăng nhập IdP thành công nhưng chưa có tài khoản trong hệ thống báo cáo. Một nhãn tổng `ACTIVE` chỉ nên được dùng với ý nghĩa đã định nghĩa rõ.
+When designing an implementation, failures should be modeled as **per-task or per-application states**, because a person may be able to log in to the IdP successfully while still lacking an account in the reporting system. An overall `ACTIVE` label should only be used with a clearly defined meaning.
 
-## 4. Ai chịu trách nhiệm trong quá trình Joiner?
+## 4. Who Is Responsible in the Joiner Process?
 
-Joiner thường đi qua nhiều bộ phận và hệ thống. Cần xác định ai là nguồn xác nhận, ai phê duyệt và ai thực thi quyền.
+Joiner typically crosses multiple departments and systems. It is necessary to define who serves as the confirmation source, who approves, and who enforces permissions.
 
-| Vai trò/thành phần | Trách nhiệm |
+| Role / Component | Responsibility |
 |---|---|
-| **HR / bộ phận quản lý hợp đồng** | Xác nhận quan hệ, mã nhân sự, ngày hiệu lực, loại lao động, trạng thái |
-| **Người quản lý hoặc sponsor** | Xác nhận nhu cầu công việc và phạm vi tham gia, đề xuất quyền bổ sung |
-| **Identity proofing** | Xác minh người đang yêu cầu kích hoạt đúng với chủ thể trong hồ sơ có thẩm quyền |
-| **IAM / IGA** | Liên kết danh tính, điều phối workflow, policy, phê duyệt, rà soát và audit |
-| **IdP / directory** | Tạo danh tính kỹ thuật, thông tin xác thực, MFA và chính sách đăng nhập |
-| **Chủ sở hữu hệ thống/dữ liệu** | Phê duyệt entitlement nhạy cảm, kiểm soát xung đột nhiệm vụ |
-| **SCIM / provisioning connector** | Tạo, cập nhật tài khoản/nhóm ở ứng dụng có hỗ trợ tích hợp |
-| **Ứng dụng đích** | Thực thi quyền thực tế, duy trì nhóm, role, token hoặc phiên ứng dụng |
-| **An ninh và kiểm toán** | Kiểm tra bất thường, chứng cứ phê duyệt, SLA và quyền được cấp |
+| **HR / contract management** | Confirms relationship, worker ID, effective date, worker type, status |
+| **Manager or sponsor** | Confirms business need and participation scope, requests additional access |
+| **Identity proofing** | Verifies that the person requesting activation matches the subject in the authoritative record |
+| **IAM / IGA** | Correlates identity, orchestrates workflows, policies, approvals, reviews, and audits |
+| **IdP / directory** | Creates technical identity, credentials, MFA, and login policies |
+| **System / data owner** | Approves sensitive entitlements, checks separation of duties |
+| **SCIM / provisioning connector** | Creates and updates accounts/groups in applications supporting integration |
+| **Target application** | Enforces actual permissions, maintains groups, roles, tokens, or app sessions |
+| **Security and audit** | Reviews anomalies, approval evidence, SLAs, and granted permissions |
 
-**SSO (Single Sign-On)** giúp người dùng dùng phiên xác thực tập trung để đăng nhập nhiều ứng dụng. **SCIM (System for Cross-domain Identity Management)** là giao thức thường dùng để đồng bộ người dùng và nhóm. Hai cơ chế phục vụ các phần khác nhau của Joiner: **SSO giải quyết đường đăng nhập; SCIM giải quyết một phần tạo/cập nhật tài khoản**. Quyền trong ứng dụng vẫn cần được kiểm tra theo khả năng và cấu hình thực tế.
+**SSO (Single Sign-On)** lets users use a centralized authentication session to log in to multiple applications. **SCIM (System for Cross-domain Identity Management)** is a protocol commonly used to synchronize users and groups. The two mechanisms serve different parts of Joiner: **SSO handles the login path; SCIM handles part of account creation/updates**. In-application permissions still need to be verified against actual capabilities and configuration.
 
-## 5. Dữ liệu đầu vào cần có
+## 5. Required Input Data
 
-Mức dữ liệu cần thiết phải phù hợp chính sách; không nên sao chép toàn bộ hồ sơ nhân sự sang IAM.
+The level of data required must match policy; one should not copy the entire HR file into IAM.
 
-| Trường logic | Ví dụ | Mục đích |
+| Logical Field | Example | Purpose |
 |---|---|---|
-| `worker_id` | `W-2108` | Khóa nhân sự ổn định để đối soát |
-| `employment_id` | `E-8870` | Phân biệt các hợp đồng hoặc quan hệ việc làm |
-| `worker_type` | `EMPLOYEE` | Chọn chính sách nhân viên/nhà thầu |
-| `employment_status` | `APPROVED` | Xác định quan hệ được chấp thuận |
-| `start_at` | `2026-12-01T09:00:00+07:00` | Mốc bắt đầu có hiệu lực |
-| `end_at` | `2027-03-01T00:00:00+07:00` hoặc `null` | Hạn kết thúc nếu có |
-| `department_id` | `DATA` | Đầu vào ánh xạ role hoặc nhóm |
-| `job_code` | `DATA-ANALYST` | Xác định quyền nền theo vị trí |
-| `manager_id` | `W-1030` | Xác định người quản lý/phê duyệt |
-| `source_system` | `HRIS-PRIMARY` | Truy vết nguồn sự thật |
-| `event_id`, `record_version` | `join-001`, `42` | Chống xử lý lặp và sự kiện cũ |
+| `worker_id` | `W-2108` | Stable worker key for reconciliation |
+| `employment_id` | `E-8870` | Distinguishes contracts or employment relationships |
+| `worker_type` | `EMPLOYEE` | Selects employee/contractor policy |
+| `employment_status` | `APPROVED` | Determines whether relationship is approved |
+| `start_at` | `2026-12-01T09:00:00+07:00` | Effective start timestamp |
+| `end_at` | `2027-03-01T00:00:00+07:00` or `null` | Expiration date if applicable |
+| `department_id` | `DATA` | Input for role or group mapping |
+| `job_code` | `DATA-ANALYST` | Determines baseline access by position |
+| `manager_id` | `W-1030` | Identifies manager/approver |
+| `source_system` | `HRIS-PRIMARY` | Traces source of truth |
+| `event_id`, `record_version` | `join-001`, `42` | Prevents duplicate processing and stale events |
 
-Các giá trị trên là **ví dụ**, không phải cấu trúc bắt buộc. Tổ chức cần có *data contract* mô tả trường, nguồn, kiểu dữ liệu, quyền truy cập, quy tắc cập nhật và các trường hợp thiếu/mâu thuẫn.
+The values above are **examples**, not a mandatory structure. The organization needs a *data contract* describing fields, sources, data types, access permissions, update rules, and missing/conflicting data cases.
 
-### 5.1. Vì sao không dùng email làm khóa chính?
+### 5.1. Why Not Use Email as the Primary Key?
 
-Email, username và họ tên có thể thay đổi hoặc trùng. Định danh Joiner phải dựa vào **khóa ổn định do nguồn có thẩm quyền cấp**, có quy trình ghép đúng người trong trường hợp tái tuyển dụng hoặc chuyển pháp nhân. Không nên tự động gộp hai danh tính chỉ vì email trùng nhau.
+Email, username, and full name can change or collide. Joiner identification must rely on a **stable key issued by an authoritative source**, with a process to match the right person in rehire or legal-entity transfer scenarios. Two identities should not be automatically merged simply because their email addresses match.
 
-### 5.2. Cần phân biệt thời điểm nào?
+### 5.2. Which Timestamps Must Be Distinguished?
 
-- **`occurred_at`:** lúc sự kiện được ghi nhận tại nguồn.
-- **`received_at`:** lúc IAM nhận sự kiện.
-- **`effective_at`:** lúc quan hệ gia nhập chính thức có hiệu lực.
-- **`activated_at`:** lúc đăng nhập hoặc quyền được kích hoạt.
-- **`verified_at`:** lúc xác minh thực tế trạng thái tại đích.
+- **`occurred_at`:** when the event was recorded at the source.
+- **`received_at`:** when IAM received the event.
+- **`effective_at`:** when the onboarding relationship officially takes effect.
+- **`activated_at`:** when login or permissions are activated.
+- **`verified_at`:** when the actual state at the target is verified.
 
-Những mốc này có thể khác nhau. Một bản ghi HRIS nhập trước ngày bắt đầu vài tuần không đồng nghĩa quyền truy cập nghiệp vụ được cấp ngay ngày nhập.
+These timestamps can differ. An HRIS record entered weeks before the start date does not mean business access is granted on the entry date.
 
-## 6. Quy trình Joiner từ đầu đến cuối
+## 6. End-to-End Joiner Workflow
 
-### Bước 1 — Tiếp nhận sự kiện gia nhập có thẩm quyền
+### Step 1 — Receive an Authoritative Joiner Event
 
-IAM nhận sự kiện qua webhook, API, đồng bộ định kỳ hoặc batch. Hệ thống cần xác thực nguồn, kiểm tra cấu trúc, quan hệ lao động và mốc hiệu lực, đồng thời tránh xử lý sự kiện trùng.
+IAM receives the event via webhook, API, scheduled sync, or batch. The system must authenticate the source, validate the structure, employment relationship, and effective timestamp, while avoiding duplicate event processing.
 
-Ví dụ một thông điệp logic phục vụ Joiner:
+Example of a logical message for Joiner:
 
 ```json
 {
@@ -169,58 +169,58 @@ Ví dụ một thông điệp logic phục vụ Joiner:
 }
 ```
 
-Thông điệp là **mẫu minh họa**; thông tin thực tế cần được chuẩn hóa theo hợp đồng dữ liệu của tổ chức. Nếu HR sửa hoặc hủy sự kiện, IAM phải nhận ra phiên bản cập nhật và xử lý hậu quả đã phát sinh ở các hệ thống đích.
+The message is an **illustrative sample**; actual data must be standardized according to the organization's data contract. If HR modifies or cancels the event, IAM must recognize the updated version and handle any downstream effects already created in target systems.
 
-### Bước 2 — Nhận diện danh tính và xử lý trường hợp trùng
+### Step 2 — Identify the Identity and Handle Duplicates
 
-IAM kiểm tra `worker_id` và quan hệ làm việc đã tồn tại chưa:
+IAM checks whether `worker_id` and the employment relationship already exist:
 
-- **Chưa có danh tính:** tạo identity record mới và liên kết nguồn HR.
-- **Đã có danh tính hợp lệ:** xem xét trường hợp tuyển lại, hợp đồng song song hoặc chuyển pháp nhân; không tạo user trùng.
-- **Có xung đột dữ liệu:** tạm dừng và yêu cầu xử lý có thẩm quyền.
-- **Thông tin không đủ:** giữ trạng thái chờ, tránh tạo tài khoản với danh tính không xác định.
+- **No existing identity:** create a new identity record and link it to the HR source.
+- **Valid existing identity:** evaluate rehire, concurrent contracts, or legal-entity transfer; do not create duplicate users.
+- **Data conflict:** pause and require authoritative resolution.
+- **Insufficient information:** hold in a pending state to avoid creating an account for an unconfirmed identity.
 
-### Bước 3 — Xác minh đúng người sẽ sử dụng tài khoản
+### Step 3 — Verify the Right Person Will Use the Account
 
-**Identity proofing** giúp đảm bảo người được phép kích hoạt là chủ thể gắn với bản ghi nghiệp vụ. Tùy mức rủi ro, có thể cần đối chiếu giấy tờ/nguồn đã xác minh, xác minh trực tiếp hoặc từ xa, hoặc một quy trình tin cậy khác đã được phê duyệt.
+**Identity proofing** ensures the person authorized to activate is the subject tied to the business record. Depending on risk level, this may require checking verified documents/sources, in-person or remote verification, or another approved trust workflow.
 
-Điểm cần nhớ: **bản ghi HRIS hợp lệ không chứng minh người đang thao tác online đúng là người trong hồ sơ**. Mặt khác, xác minh danh tính thành công không đồng nghĩa người đó có quan hệ lao động đã có hiệu lực.
+Key point to remember: **a valid HRIS record does not prove the person acting online is actually the person in the record**. Conversely, successful identity verification does not mean that person already has an effective employment relationship.
 
-### Bước 4 — Tạo hoặc chuẩn bị tài khoản IdP
+### Step 4 — Create or Prepare the IdP Account
 
-IAM có thể tạo trước tài khoản IdP, gán trạng thái chưa kích hoạt và chuẩn bị username, thuộc tính tổ chức, phương thức xác thực. Người dùng được thiết lập **MFA, passkey hoặc authenticator** theo chính sách.
+IAM can pre-create the IdP account in an inactive state and prepare the username, organizational attributes, and authentication method. The user sets up **MFA, passkey, or authenticator** per policy.
 
-Việc phân phối thông tin kích hoạt phải dùng **kênh được kiểm soát**, tránh gửi mật khẩu mặc định hoặc bí mật lâu dài qua kênh không an toàn. Quy trình tự phục vụ cần ràng buộc với danh tính đã xác minh và chống lạm dụng.
+Distribution of activation details must use a **controlled channel**, avoiding sending default passwords or long-lived secrets over insecure channels. Self-service flows must bind to a verified identity and prevent abuse.
 
-### Bước 5 — Tính quyền truy cập cần thiết
+### Step 5 — Calculate Required Access
 
-Từ vai trò và dữ liệu nghiệp vụ, IAM/IGA xác định quyền nền và quyền bổ sung:
+From the role and business data, IAM/IGA determines baseline access and additional permissions:
 
-- **RBAC:** gán quyền theo role, chẳng hạn `data_analyst_viewer`.
-- **ABAC:** đánh giá thuộc tính như dự án, đơn vị, thời điểm và độ nhạy tài nguyên.
-- **Chủ sở hữu tài nguyên:** phê duyệt quyền yêu cầu riêng, chẳng hạn xuất dữ liệu nhạy cảm.
-- **Separation of Duties (SoD):** kiểm tra người dùng không đồng thời nắm các quyền xung đột.
-- **Quyền có thời hạn:** cấp tạm thời và tự thu hồi khi hết nhu cầu, nếu policy cho phép.
+- **RBAC:** assigns permissions by role, such as `data_analyst_viewer`.
+- **ABAC:** evaluates attributes such as project, unit, time, and resource sensitivity.
+- **Resource owner:** approves separately requested permissions, such as exporting sensitive data.
+- **Separation of Duties (SoD):** verifies the user does not simultaneously hold conflicting permissions.
+- **Time-bound access:** grants temporary access and automatically revokes it when no longer needed, if policy allows.
 
-Một người thuộc phòng Tài chính **không tự động** có quyền phê duyệt thanh toán; chức danh là dữ liệu đầu vào, còn quyền nhạy cảm phải qua chính sách và phê duyệt phù hợp.
+A person in the Finance department does **not automatically** receive payment approval rights; job title is an input, while sensitive permissions must go through appropriate policies and approvals.
 
-### Bước 6 — Provision tài khoản và entitlement tới ứng dụng
+### Step 6 — Provision Accounts and Entitlements to Applications
 
-IAM đồng bộ tài khoản và nhóm qua **SCIM/API** khi ứng dụng hỗ trợ, hoặc một quy trình quản trị có kiểm soát nếu ứng dụng chưa có connector. Cần biết quyền nào được quản lý tập trung, quyền nào vẫn nằm trong ứng dụng.
+IAM synchronizes accounts and groups via **SCIM/API** when supported by the application, or through a controlled administrative process if the application lacks a connector. It must be clear which permissions are managed centrally and which remain local to the application.
 
-Một số ứng dụng dùng **Just-in-Time (JIT) provisioning**: khi người dùng đăng nhập SSO lần đầu, ứng dụng tạo hồ sơ local. JIT chỉ phù hợp khi ứng dụng có chính sách kiểm tra người dùng được chấp thuận; **xác thực IdP thành công không nên tự động cấp mọi quyền**.
+Some applications use **Just-in-Time (JIT) provisioning**: when a user logs in via SSO for the first time, the application creates a local profile. JIT is only appropriate when the application has policies verifying the user is approved; **successful IdP authentication should not automatically grant all permissions**.
 
-### Bước 7 — Kích hoạt theo thời gian và điều kiện
+### Step 7 — Activate Based on Time and Conditions
 
-Chỉ khi **nguồn nhân sự/hợp đồng hợp lệ, proofing đạt yêu cầu, phê duyệt cần thiết đã có và mốc hiệu lực đã đến**, hệ thống mới kích hoạt các quyền tương ứng.
+Only when **the HR/contract source is valid, proofing meets requirements, necessary approvals are in place, and the effective timestamp has arrived** does the system activate the corresponding permissions.
 
-Có thể tạo tài khoản từ trước (*pre-provisioning*) nhưng giữ quyền đăng nhập hoặc quyền nghiệp vụ ở trạng thái bị hạn chế cho đến ngày bắt đầu. Một sự kiện hủy hợp đồng trước ngày gia nhập phải khiến hệ thống thu hồi những chuẩn bị đã thực hiện.
+Accounts may be created ahead of time (*pre-provisioning*) while keeping login or business permissions restricted until the start date. A contract cancellation event before the onboarding date must cause the system to revoke all preparations already made.
 
-### Bước 8 — Đối soát kết quả và bàn giao
+### Step 8 — Reconcile Results and Hand Off
 
-Workflow cần xác minh trạng thái cuối tại IdP và từng ứng dụng đích: tài khoản có tồn tại, có được kích hoạt đúng không, nhóm/quyền có khớp chính sách không, các lỗi cấp phát nào chưa được xử lý.
+The workflow must verify the final state at the IdP and each target application: does the account exist, is it properly activated, do groups/permissions match policy, and are there any unresolved provisioning errors?
 
-Kết quả **“request sent”** hoặc **“HTTP 200”** chưa luôn là bằng chứng rằng quyền đã hiệu lực. Các hệ thống có thể xử lý bất đồng bộ, có cache hoặc chỉ hỗ trợ một phần thao tác đồng bộ. Kết quả cần được kiểm tra theo đặc tính của đích.
+A **"request sent"** or **"HTTP 200"** result is not always proof that permissions are in effect. Systems may process asynchronously, cache state, or only support partial sync operations. Results must be verified according to the target's characteristics.
 
 ```mermaid
 sequenceDiagram
@@ -229,35 +229,35 @@ sequenceDiagram
     participant IAM as IAM / IGA
     participant Proof as Identity Proofing
     participant IdP as IdP
-    participant App as Ứng dụng đích
-    HR->>IAM: Joiner approved (ID, vai trò, effective_at)
-    IAM->>IAM: Kiểm tra nguồn, trùng ID và chính sách
-    IAM->>Proof: Yêu cầu xác minh đúng subject
-    Proof-->>IAM: Kết quả proofing có căn cứ
-    IAM->>IdP: Tạo / chuẩn bị tài khoản
-    IAM->>IAM: Tính role và các phê duyệt entitlement
-    IAM->>App: SCIM/API tạo tài khoản và gán quyền
-    App-->>IAM: Kết quả cấp phát
-    IAM->>IdP: Kích hoạt theo chính sách và ngày hiệu lực
-    IAM->>App: Đọc lại trạng thái tài khoản / quyền
-    App-->>IAM: Trạng thái thực tế hoặc lỗi
-    IAM-->>HR: Trạng thái Joiner và ngoại lệ cần xử lý
+    participant App as Target Application
+    HR->>IAM: Joiner approved (ID, role, effective_at)
+    IAM->>IAM: Check source, duplicate ID, and policy
+    IAM->>Proof: Request verification of right subject
+    Proof-->>IAM: Evidenced proofing result
+    IAM->>IdP: Create / prepare account
+    IAM->>IAM: Compute roles and entitlement approvals
+    IAM->>App: SCIM/API create account and assign permissions
+    App-->>IAM: Provisioning result
+    IAM->>IdP: Activate per policy and effective date
+    IAM->>App: Read back account / permission state
+    App-->>IAM: Actual state or error
+    IAM-->>HR: Joiner status and exceptions to handle
 ```
 
-## 7. Chính sách quyền ban đầu: đủ dùng, đúng lúc, đúng phạm vi
+## 7. Initial Access Policy: Sufficient, Timely, Scoped
 
-Một thiết kế Joiner tốt tính **quyền cần có (desired access)** trước khi cấp quyền thực tế.
+A good Joiner design computes **desired access** before granting actual permissions.
 
-| Loại quyền | Ví dụ | Chính sách đề xuất |
+| Access Type | Example | Recommended Policy |
 |---|---|---|
-| **Quyền nền** | Cổng nhân viên, tài liệu giới thiệu | Có thể cấp tự động theo quan hệ hợp lệ và policy |
-| **Quyền theo vai trò** | Xem báo cáo bộ phận | Gán theo role và điều kiện ABAC |
-| **Quyền theo dự án** | Truy cập kho tài liệu dự án P1 | Yêu cầu dự án/sponsor hợp lệ và thời hạn phù hợp |
-| **Quyền nhạy cảm** | Xem dữ liệu cá nhân, phê duyệt giao dịch | Cần phê duyệt của chủ sở hữu và kiểm tra SoD |
-| **Quyền đặc quyền** | Quản trị tenant hoặc hệ thống | Quy trình đặc biệt; ưu tiên quyền có thời hạn / JIT access |
-| **Quyền của hệ thống kỹ thuật** | Token cho pipeline hoặc service account | Có owner và cơ chế cấp danh tính máy riêng |
+| **Baseline access** | Employee portal, onboarding docs | May be auto-granted based on valid relationship and policy |
+| **Role-based access** | View department reports | Assigned by role and ABAC conditions |
+| **Project-based access** | Access project P1 document repo | Requires valid project/sponsor and appropriate duration |
+| **Sensitive access** | View personal data, approve transactions | Requires owner approval and SoD check |
+| **Privileged access** | Tenant or system administration | Special workflow; prefer time-bound / JIT access |
+| **Technical system access** | Tokens for pipelines or service accounts | Has an owner and separate machine identity issuance |
 
-Mã giả dưới đây minh họa cách **tách điều kiện cấp quyền và xác nhận hiệu lực**, không phải cú pháp của một sản phẩm IAM cụ thể:
+The pseudocode below illustrates **separating grant conditions from effective validation**, not the syntax of a specific IAM product:
 
 ```text
 joiner = authoritative_source.get_approved_joiner(worker_id)
@@ -285,193 +285,193 @@ if now >= joiner.effective_at and identity.is_eligible:
 reconcile_effective_access(identity, target_systems)
 ```
 
-Các quyền theo nhóm có thể được thừa hưởng gián tiếp hoặc kết hợp với quyền gán trực tiếp. Do đó, **tính quyền hiệu lực** phải xét các nguồn quyền thực tế, không chỉ danh sách nhóm mà IAM dự định gán.
+Group-based permissions can be inherited indirectly or combined with directly assigned permissions. Therefore, **calculating effective access** must examine actual permission sources, not just the list of groups IAM intends to assign.
 
-## 8. Joiner và mối liên hệ giữa IdP, SSO, SCIM
+## 8. Joiner and the Relationship Between IdP, SSO, and SCIM
 
-Ba thành phần này thường đi cùng nhau nhưng chức năng không trùng nhau.
+These three components often work together, but their functions do not overlap.
 
-| Thành phần | Trong Joiner làm gì? | Điều chưa giải quyết |
+| Component | What Does It Do in Joiner? | What Does It Not Solve? |
 |---|---|---|
-| **IdP** | Cấp danh tính đăng nhập, MFA, chính sách phiên và trạng thái tài khoản | Không tự xác minh hợp đồng hoặc phê duyệt mọi quyền |
-| **SSO / Federation** | Cho người mới đăng nhập ứng dụng bằng phiên hoặc assertion/token từ IdP | Không bảo đảm mọi ứng dụng đã có local account hay role |
-| **SCIM / API Provisioning** | Tạo, cập nhật, vô hiệu hóa tài khoản/nhóm trong ứng dụng có hỗ trợ | Không thay thế xác thực và phê duyệt nghiệp vụ |
-| **RBAC/ABAC** | Quyết định nhóm, vai trò hoặc điều kiện truy cập | Không bảo đảm danh tính ban đầu được proofing chính xác |
-| **IGA / Access Governance** | Yêu cầu, phê duyệt, rà soát quyền, SoD và audit | Cần connector hoặc workflow để thực thi trên hệ thống đích |
+| **IdP** | Issues login identity, MFA, session policies, and account status | Does not verify contracts or approve every permission on its own |
+| **SSO / Federation** | Lets newcomers log in to apps using an IdP session or assertion/token | Does not guarantee every app has a local account or role |
+| **SCIM / API Provisioning** | Creates, updates, disables accounts/groups in supported applications | Does not replace authentication or business approvals |
+| **RBAC/ABAC** | Determines groups, roles, or access conditions | Does not guarantee initial identity proofing was accurate |
+| **IGA / Access Governance** | Requests, approves, reviews access, checks SoD, and audits | Needs connectors or workflows to enforce on target systems |
 
-**Federated identity** cho phép ứng dụng tin cậy IdP của tổ chức khác, hữu ích với đối tác. Tuy nhiên, đối tác xác thực đúng một tài khoản **không tự bảo đảm** tài khoản đó được phép vào tài nguyên của doanh nghiệp nhận truy cập. Vẫn cần sponsor, phê duyệt, thời hạn và chính sách theo tài nguyên.
+**Federated identity** allows an application to trust another organization's IdP, which is useful for partners. However, a partner authenticating an account properly **does not guarantee** that account is permitted to access the receiving enterprise's resources. A sponsor, approval, duration, and resource-level policies are still required.
 
-## 9. Những trường hợp đặc biệt của Joiner
+## 9. Special Joiner Cases
 
-### 9.1. Pre-hire và tài khoản tạo sớm
+### 9.1. Pre-Hire and Early-Created Accounts
 
-Để sẵn sàng ngày đầu, tổ chức có thể chuẩn bị địa chỉ email, máy tính và tài khoản trước khi nhân viên bắt đầu. Trạng thái chuẩn bị phải tách khỏi **trạng thái được đăng nhập và sử dụng tài nguyên**. Nếu HR hủy tuyển hoặc lùi ngày bắt đầu, IAM phải sửa kế hoạch hoặc vô hiệu hóa các quyền đã tạo.
+To be ready on day one, an organization may prepare an email address, computer, and accounts before the employee starts. Preparation state must be separated from **state permitted to log in and use resources**. If HR cancels the hire or pushes back the start date, IAM must revise the plan or disable created permissions.
 
-### 9.2. Rehire: một người trở lại làm việc
+### 9.2. Rehire: Someone Returning to Work
 
-Khi một nhân viên quay lại, IAM cần xác minh **đúng là cùng một người**, đánh giá chính sách tái sử dụng danh tính/tài khoản và kiểm tra trạng thái credential cũ. Không mặc nhiên phục hồi nhóm, API key hoặc role đặc quyền từ hợp đồng đã kết thúc. Tập quyền mới cần được tính từ **vai trò hiện tại và phê duyệt mới**.
+When an employee returns, IAM must verify **it is the exact same person**, evaluate identity/account reuse policy, and check the status of old credentials. Do not implicitly restore groups, API keys, or privileged roles from the ended contract. The new permission set must be computed from the **current role and fresh approvals**.
 
-### 9.3. Nhiều quan hệ hoặc vị trí đồng thời
+### 9.3. Multiple Concurrent Relationships or Positions
 
-Một người có thể vừa là nhân viên của đơn vị A vừa tham gia dự án B hoặc có nhiều hợp đồng hợp lệ. Nên tách **person**, **employment/engagement** và **assignment** để gắn quyền đúng phạm vi. Kết thúc một assignment không nhất thiết chấm dứt toàn bộ danh tính nhưng phải tác động đến các quyền chỉ dựa vào assignment đó.
+One person might simultaneously be an employee of unit A and participate in project B, or hold multiple valid contracts. **Person**, **employment/engagement**, and **assignment** should be separated to bind permissions to the right scope. Ending one assignment does not necessarily terminate the entire identity, but must affect permissions grounded solely in that assignment.
 
-### 9.4. Contractor và đối tác
+### 9.4. Contractors and Partners
 
-Với nhà thầu, nguồn có thẩm quyền có thể là VMS, hợp đồng hoặc sponsor. Hệ thống nên có **ngày hết hạn**, người chịu trách nhiệm nội bộ, phạm vi dự án, quy trình gia hạn và thu hồi. Tránh tạo tài khoản nhà thầu vĩnh viễn chỉ vì phía đối tác còn duy trì IdP.
+For contractors, the authoritative source may be a VMS, contract, or sponsor. The system should have an **expiration date**, internal responsible owner, project scope, renewal workflow, and revocation process. Avoid creating permanent contractor accounts simply because the partner side still maintains an IdP.
 
-### 9.5. Người dùng không hoàn thành proofing hoặc MFA
+### 9.5. Users Unable to Complete Proofing or MFA
 
-Nếu bằng chứng nhận diện mâu thuẫn, không thể hoàn thành xác minh từ xa hoặc gặp khó khăn với thiết bị, workflow nên hỗ trợ **kênh xác minh thay thế có kiểm soát** và người phê duyệt ngoại lệ. Không tự bỏ qua bước kiểm tra chỉ để đạt KPI kích hoạt.
+If identification evidence conflicts, remote verification cannot be completed, or the user faces device difficulties, the workflow should support a **controlled alternative verification channel** and an exception approver. Do not bypass checks just to hit activation KPIs.
 
-### 9.6. Tài khoản dịch vụ không có sự kiện HR Joiner
+### 9.6. Service Accounts Without an HR Joiner Event
 
-**Service account, workload identity, bot và CI/CD runner** cũng cần quy trình “gia nhập” về mặt kỹ thuật: đăng ký chủ sở hữu, mục đích, môi trường, quyền và credential. Tuy nhiên, chúng không phải nhân viên mới và thường lấy sự kiện từ **service catalog, CMDB, nền tảng workload hoặc quy trình đăng ký ứng dụng**. Không dùng giấy tờ cá nhân hoặc trạng thái HR để giả lập identity proofing cho máy.
+**Service accounts, workload identities, bots, and CI/CD runners** also need a technical "onboarding" process: registering owner, purpose, environment, permissions, and credentials. However, they are not new employees and typically derive events from a **service catalog, CMDB, workload platform, or application registration workflow**. Do not use personal ID documents or HR status to simulate identity proofing for machines.
 
-## 10. Tính nhất quán, idempotency và xử lý lỗi
+## 10. Consistency, Idempotency, and Error Handling
 
-Trong hệ thống thực tế, các bước Joiner không nhất thiết hoàn tất ngay lập tức. API có thể timeout, webhook đến lặp, trạng thái HR thay đổi hồi tố, hoặc quyền mới bị từ chối do policy.
+In real-world systems, Joiner steps do not necessarily complete immediately. APIs can time out, webhooks can arrive multiple times, HR status can change retroactively, or new permissions can be rejected by policy.
 
-### 10.1. Sự kiện lặp và đến sai thứ tự
+### 10.1. Duplicate and Out-of-Order Events
 
-Giả sử HRIS gửi sự kiện Joiner phiên bản `42` hai lần, rồi một sự kiện sửa ngày bắt đầu phiên bản `43`. IAM cần:
+Suppose HRIS sends Joiner event version `42` twice, followed by a start-date modification event version `43`. IAM must:
 
-- Dùng **event ID** hoặc khóa giao dịch tương đương để chống xử lý lặp.
-- Dùng **version/snapshot** có thẩm quyền để tránh áp dụng dữ liệu cũ đè lên dữ liệu mới.
-- Kiểm tra quan hệ người–hợp đồng đúng trước khi tạo hoặc liên kết tài khoản.
-- Thiết kế hành động provisioning **idempotent**, để retry không tạo user hay grant trùng.
-- Có cơ chế xử lý hủy tuyển hoặc thay đổi ngày hiệu lực sau khi đã pre-provision.
+- Use an **event ID** or equivalent transaction key to prevent duplicate processing.
+- Use an authoritative **version/snapshot** to avoid overwriting newer data with stale data.
+- Verify the proper person–contract relationship before creating or linking accounts.
+- Design **idempotent** provisioning actions so retries do not create duplicate users or grants.
+- Have a mechanism to handle hire cancellations or effective-date changes after pre-provisioning.
 
-Không nên suy luận dữ liệu mới hơn chỉ từ thời điểm thông điệp đến: một sự kiện được giao trễ có thể mô tả trạng thái cũ.
+Do not infer fresher data solely from message arrival time: a delayed event can describe an older state.
 
-### 10.2. Lỗi cấp phát và quyền chưa sẵn sàng
+### 10.2. Provisioning Failures and Access Not Ready
 
-Ví dụ IdP đã tạo tài khoản nhưng connector đến ứng dụng quản lý dự án trả lỗi. Joiner có thể ở trạng thái **đăng nhập được nhưng chưa làm đủ công việc**. Quy trình cần ghi tác vụ nào lỗi, retry với cơ chế hợp lý, cảnh báo đội sở hữu và yêu cầu xử lý thủ công khi vượt hạn.
+For example, the IdP created the account, but the connector to the project management app returned an error. The Joiner may be in a state where they **can log in but cannot do their full job**. The workflow must log which task failed, retry with reasonable backoff, alert the owning team, and require manual handling once retries are exhausted.
 
-Nếu quyền nhạy cảm chưa có phê duyệt, **không nên cấp tạm quyền đó chỉ để vượt qua lỗi workflow**. Các quyền nền khác có thể tiếp tục nếu chính sách cho phép; trạng thái hoàn tất cần phản ánh chính xác phạm vi đã xác minh.
+If sensitive permissions lack approval, **do not temporarily grant them just to get past a workflow error**. Other baseline permissions can proceed if policy allows; the completion status must accurately reflect the verified scope.
 
-### 10.3. Kiểm tra quyền đã cấp thực tế
+### 10.3. Verifying Actual Granted Permissions
 
-Một yêu cầu tạo nhóm thành công chưa bảo đảm **toàn bộ quyền hiệu lực** giống ý định. Có thể còn role mặc định quá rộng của ứng dụng, nhóm được thừa hưởng hoặc quyền gán trực tiếp. Việc đối soát cần đối chiếu ít nhất:
+A successful group creation request does not guarantee **all effective permissions** match intent. There may be overly broad application default roles, inherited groups, or directly assigned permissions. Reconciliation should cross-check at least:
 
-1. **Nguồn nghiệp vụ:** quan hệ và ngày hiệu lực còn hợp lệ.
-2. **Chính sách:** tập entitlement nào được phép.
-3. **Trạng thái đích:** tài khoản, nhóm, role, quyền trực tiếp và các ngoại lệ thực sự tồn tại.
-4. **Bằng chứng:** thao tác đã được kiểm tra, thời điểm và người/tác nhân thực hiện.
+1. **Business source:** the relationship and effective date remain valid.
+2. **Policy:** which set of entitlements is permitted.
+3. **Target state:** accounts, groups, roles, direct permissions, and exceptions that actually exist.
+4. **Evidence:** the operation was verified, timestamp, and executing actor/agent.
 
-## 11. Ví dụ hoàn chỉnh: nhân viên phân tích dữ liệu mới
+## 11. Complete Example: New Data Analyst Employee
 
-Giả sử **An** được tuyển vào nhóm Phân tích dữ liệu, làm việc từ ngày **01/12/2026**. HRIS cung cấp mã nhân viên `W-2108` và người quản lý `W-1030`. An cần dùng cổng nội bộ, công cụ cộng tác và dữ liệu tổng hợp đã ẩn thông tin nhạy cảm; quyền xem dữ liệu khách hàng chi tiết phải được duyệt riêng.
+Suppose **An** is hired into the Data Analytics team, starting work on **01/12/2026**. HRIS provides worker ID `W-2108` and manager `W-1030`. An needs access to the internal portal, collaboration tools, and aggregated data with sensitive fields masked; permission to view detailed customer data must be approved separately.
 
-**Ngày 23/11 — Nhận hồ sơ Joiner:** HRIS phát sự kiện đã duyệt với ngày bắt đầu 01/12. IAM tạo identity record, xác định An chưa từng có danh tính ở hệ thống và ghi trạng thái chờ.
+**23/11 — Receive Joiner record:** HRIS emits an approved event with a 01/12 start date. IAM creates an identity record, determines An has no prior identity in the system, and records a pending state.
 
-**Ngày 24–28/11 — Chuẩn bị:** quy trình proofing xác minh An là đúng người đã được tuyển. IdP chuẩn bị tài khoản, đăng ký MFA và đưa ra quy trình kích hoạt bảo mật. Quyền nghiệp vụ chỉ được bật theo chính sách và thời điểm bắt đầu.
+**24–28/11 — Preparation:** the proofing workflow verifies An is the right person hired. The IdP prepares the account, enrolls MFA, and initiates a secure activation flow. Business permissions are turned on only according to policy and start time.
 
-**Ngày 01/12 — Kích hoạt:** IAM kiểm tra trạng thái HR vẫn hợp lệ, đến đúng thời gian hiệu lực và các phê duyệt đã hoàn tất. Tài khoản được phép đăng nhập; SCIM/API tạo hoặc cập nhật tài khoản ứng dụng, cấp quyền nền và role `data_analyst_viewer`. Hệ thống đối soát để chắc chắn An chỉ xem được dữ liệu tổng hợp.
+**01/12 — Activation:** IAM verifies HR status is still valid, the effective time has arrived, and approvals are complete. The account is permitted to log in; SCIM/API creates or updates application accounts, granting baseline permissions and the `data_analyst_viewer` role. The system reconciles to ensure An can only view aggregated data.
 
-**Sau kích hoạt — Quyền bổ sung:** nếu An cần truy cập bộ dữ liệu nhạy cảm cho dự án P1, quản lý tạo yêu cầu và chủ sở hữu dữ liệu phê duyệt một entitlement có giới hạn. IAM kiểm tra SoD và ngày hết hạn trước khi cấp; quyết định này tách biệt với việc An đã hoàn thành Joiner.
+**Post-activation — Additional access:** if An needs access to a sensitive dataset for project P1, the manager creates a request and the data owner approves a scoped entitlement. IAM checks SoD and expiration date before granting; this decision is separate from An's Joiner completion.
 
-| Thời điểm | Hành động | Bằng chứng dự kiến |
+| Time | Action | Expected Evidence |
 |---|---|---|
-| Khi HR duyệt | Nhận bản ghi `W-2108`, ngày hiệu lực | Event ID, source/version, trạng thái hợp đồng |
-| Trước ngày bắt đầu | Proofing, tạo tài khoản chờ | Kết quả proofing, identity ID, trạng thái IdP |
-| Khi có hiệu lực | Kích hoạt và cấp quyền nền | Quy tắc áp dụng, bản ghi grant, kết quả hệ thống đích |
-| Sau cấp phát | Kiểm tra danh sách quyền thực tế | Đối soát desired/actual, lỗi và ngoại lệ |
-| Khi có nhu cầu thêm | Phê duyệt quyền dự án P1 | Request, approver, purpose, expiry và audit |
+| When HR approves | Receive record `W-2108`, effective date | Event ID, source/version, contract status |
+| Before start date | Proofing, create pending account | Proofing result, identity ID, IdP status |
+| When effective | Activate and grant baseline access | Applied rules, grant records, target system results |
+| Post-provisioning | Verify actual permission list | Desired/actual reconciliation, errors, and exceptions |
+| When more is needed | Approve project P1 access | Request, approver, purpose, expiry, and audit |
 
-**Biến thể quan trọng:** nếu HR thông báo hủy tuyển trước 01/12, IAM phải chặn kích hoạt, đóng các tài khoản đã chuẩn bị, thu hồi token/quyền đã phát hành nếu có và lưu dấu vết hủy. Không thể để pre-provisioning trở thành tài khoản mồ côi.
+**Important variation:** if HR reports a hire cancellation before 01/12, IAM must block activation, close prepared accounts, revoke issued tokens/permissions if any, and log the cancellation trail. Pre-provisioning must never become orphan accounts.
 
-## 12. Sai lầm phổ biến và hậu quả
+## 12. Common Mistakes and Consequences
 
-| Sai lầm | Hậu quả | Cách kiểm soát |
+| Mistake | Consequence | Control |
 |---|---|---|
-| Tự tạo user khi có email tuyển dụng | Dễ mạo danh, trùng tài khoản hoặc thiếu căn cứ hợp đồng | Chỉ dùng sự kiện/nguồn có thẩm quyền |
-| Dùng tên hoặc email làm khóa identity | Ghép nhầm người, khó xử lý đổi tên và rehire | ID ổn định, quy trình liên kết danh tính |
-| Cấp quyền ngay ngày HR nhập hồ sơ | Người chưa bắt đầu vẫn truy cập được | Phân biệt thời điểm ghi nhận và hiệu lực |
-| Proofing bị bỏ qua | Người khác có thể kích hoạt tài khoản của nhân viên thật | Xác minh danh tính phù hợp rủi ro, kiểm soát kênh kích hoạt |
-| Chỉ tạo tài khoản IdP rồi coi Joiner hoàn tất | Ứng dụng chưa provision, người dùng không làm được việc | Đối soát ứng dụng và quyền thực tế |
-| Đồng nhất SSO với provisioning | Có đăng nhập liên kết nhưng thiếu local account hoặc role | Phân biệt SSO và SCIM/API |
-| Gán role theo chức danh không kiểm tra | Cấp thừa quyền hoặc xung đột SoD | RBAC/ABAC, phê duyệt quyền nhạy cảm |
-| Retry không idempotent | Trùng tài khoản, grant hoặc tác vụ | Event ID, version, khóa giao dịch, reconcile |
-| Không xử lý hủy tuyển | Tài khoản được chuẩn bị còn tồn tại | Workflow CANCELLED và thu hồi |
-| Rehire tự phục hồi mọi quyền cũ | Quyền tồn dư của công việc trước quay lại | Tính quyền mới, rà soát credential và account |
-| Không gắn nhà thầu với sponsor/hạn cuối | Tài khoản thiếu chủ sở hữu, hoạt động quá lâu | Bắt buộc owner và hạn truy cập |
-| Không lưu phê duyệt và log | Khó giải thích quyền được cấp từ đâu | Audit gắn source event, approver và execution |
+| Auto-creating users upon receiving a recruiting email | Easy impersonation, duplicate accounts, or lack of contract basis | Use only authoritative events/sources |
+| Using name or email as the identity key | Wrong person matched, hard to handle name changes and rehires | Stable ID, identity linking workflow |
+| Granting access the day HR enters the record | People who haven't started can access systems | Separate recording time from effective time |
+| Skipping proofing | Someone else could activate a real employee's account | Risk-appropriate identity verification, controlled activation channel |
+| Treating IdP account creation alone as Joiner complete | Apps aren't provisioned, user cannot work | Reconcile applications and actual permissions |
+| Equating SSO with provisioning | Federated login works but local account or role is missing | Distinguish SSO from SCIM/API |
+| Assigning roles by job title without checks | Over-provisioning or SoD conflicts | RBAC/ABAC, approval for sensitive permissions |
+| Non-idempotent retries | Duplicate accounts, grants, or tasks | Event ID, version, transaction lock, reconcile |
+| Not handling hire cancellations | Prepared accounts remain active | CANCELLED workflow and revocation |
+| Auto-restoring all old permissions on rehire | Residual access from previous job returns | Recompute new permissions, review credentials and accounts |
+| Not tying contractors to a sponsor/expiration | Ownerless accounts stay active too long | Enforce owner and access expiration |
+| Not logging approvals and execution | Hard to explain where permissions came from | Audit linking source event, approver, and execution |
 
-## 13. Kiểm toán, đối soát và chỉ số vận hành
+## 13. Auditing, Reconciliation, and Operational Metrics
 
-Một quy trình Joiner có thể vận hành nhanh nhưng vẫn **không an toàn** nếu quyền không được kiểm soát và không có khả năng truy vết.
+A Joiner process can run quickly yet still be **insecure** if permissions are uncontrolled and lack traceability.
 
-### 13.1. Thông tin cần ghi nhận
+### 13.1. Information to Record
 
-| Nhóm | Trường ví dụ | Câu hỏi phục vụ |
+| Category | Example Fields | Question Answered |
 |---|---|---|
-| Danh tính | `identity_id`, `worker_id`, `source_system` | Tài khoản thuộc người nào và do nguồn nào xác nhận? |
-| Quan hệ | `employment_id`, `worker_type`, `effective_at` | Vì sao và từ khi nào được phép tham gia? |
-| Proofing | `proofing_result`, `verified_at`, `method_ref` | Việc xác minh đúng người đã hoàn tất chưa? |
-| Cấp tài khoản | `account_id`, `target_system`, `account_state` | Hệ thống nào đã tạo tài khoản? |
-| Quyền | `entitlement`, `policy_version`, `valid_until` | Quyền nào được cấp theo quy tắc nào? |
-| Phê duyệt | `requested_by`, `approved_by`, `business_reason` | Ai chịu trách nhiệm quyền bổ sung? |
-| Thực thi | `operation_id`, `execution_result`, `observed_state` | Đích có thực sự thực hiện thay đổi? |
-| Đối soát | `reconciled_at`, `exception_id` | Đã kiểm tra và xử lý sai lệch chưa? |
+| Identity | `identity_id`, `worker_id`, `source_system` | Who owns the account and which source confirmed them? |
+| Relationship | `employment_id`, `worker_type`, `effective_at` | Why and from when are they allowed to participate? |
+| Proofing | `proofing_result`, `verified_at`, `method_ref` | Was verifying the right person completed? |
+| Account creation | `account_id`, `target_system`, `account_state` | Which systems created an account? |
+| Permissions | `entitlement`, `policy_version`, `valid_until` | Which permissions were granted under which rule? |
+| Approval | `requested_by`, `approved_by`, `business_reason` | Who is accountable for additional permissions? |
+| Execution | `operation_id`, `execution_result`, `observed_state` | Did the target actually execute the change? |
+| Reconciliation | `reconciled_at`, `exception_id` | Were discrepancies checked and resolved? |
 
-Audit log nên ghi metadata cần thiết, **không tự động sao chép giấy tờ xác minh danh tính, mật khẩu, token hoặc dữ liệu HR nhạy cảm**.
+Audit logs should record necessary metadata, and **must not automatically copy identity proofing documents, passwords, tokens, or sensitive HR data**.
 
-### 13.2. Một số chỉ số hữu ích
+### 13.2. Useful Metrics
 
-- **Time to provision:** từ khi quan hệ hợp lệ có hiệu lực đến khi các tài khoản/quyền cần thiết được xác nhận sẵn sàng.
-- **First-day readiness:** tỷ lệ người mới có thể truy cập bộ công cụ cần thiết đúng ngày đầu.
-- **Joiner exception rate:** tỷ lệ yêu cầu thiếu thông tin, trùng danh tính, lỗi connector hoặc thiếu phê duyệt.
-- **Overprovisioning rate:** tỷ lệ hoặc số quyền được cấp vượt quá chính sách mong muốn.
-- **Orphan account rate:** tài khoản không đối soát được với danh tính/quan hệ hợp lệ.
-- **Reconciliation success:** tỷ lệ hệ thống đích đã xác minh phù hợp với trạng thái mong muốn.
-- **Cancellation cleanup:** thời gian và mức độ hoàn tất khi sự kiện gia nhập bị hủy.
+- **Time to provision:** from when a valid relationship takes effect to when required accounts/permissions are verified ready.
+- **First-day readiness:** percentage of newcomers able to access required tools on day one.
+- **Joiner exception rate:** percentage of requests missing info, having duplicate identities, connector errors, or missing approvals.
+- **Overprovisioning rate:** percentage or count of permissions granted beyond desired policy.
+- **Orphan account rate:** accounts that cannot be reconciled against a valid identity/relationship.
+- **Reconciliation success:** percentage of target systems verified to match desired state.
+- **Cancellation cleanup:** time and completeness of cleanup when an onboarding event is cancelled.
 
-Không có một SLA áp dụng cho mọi tổ chức. Thời hạn và mức ưu tiên cần phụ thuộc rủi ro, loại tài khoản, độ nhạy dữ liệu và cam kết nghiệp vụ.
+No single SLA applies to every organization. Timeframes and priorities should depend on risk, account type, data sensitivity, and business commitments.
 
-## 14. Joiner kết nối thế nào với Mover và Leaver?
+## 14. How Does Joiner Connect to Mover and Leaver?
 
-Thiết kế Joiner tốt giúp các bước sau dễ kiểm soát. Ngay từ lúc cấp quyền lần đầu, IAM nên biết:
+Good Joiner design makes subsequent steps easy to control. From the initial permission grant, IAM should know:
 
-- **Quyền do đâu mà có:** role nền, thuộc tính, dự án, phê duyệt hay ngoại lệ.
-- **Quyền gắn với quan hệ nào:** hợp đồng, phòng ban, vị trí, assignment hoặc sponsor.
-- **Ai là người sở hữu:** quản lý, chủ sở hữu dữ liệu và bộ phận phụ trách.
-- **Quyền hết hạn khi nào:** khi chuyển dự án, hết hợp đồng, hết phê duyệt hoặc khi bị thu hồi.
-- **Hệ thống đích nào phải cập nhật:** IdP, ứng dụng SaaS, hệ thống local và credential liên quan.
+- **Where the permission came from:** baseline role, attribute, project, approval, or exception.
+- **Which relationship it is tied to:** contract, department, position, assignment, or sponsor.
+- **Who owns it:** manager, data owner, and responsible team.
+- **When it expires:** upon project transfer, contract end, approval expiration, or revocation.
+- **Which target systems must be updated:** IdP, SaaS apps, local systems, and related credentials.
 
-Khi người dùng thành **Mover**, IAM có thể tính chênh lệch giữa quyền đang có và quyền mới rồi **thu hồi quyền cũ**, tránh tích lũy đặc quyền. Khi thành **Leaver**, IAM có thể truy xuất đầy đủ tài khoản, nhóm, phiên, token hoặc quyền trực tiếp để vô hiệu hóa và đối soát.
+When a user becomes a **Mover**, IAM can compute the delta between existing and new permissions and **revoke old permissions**, preventing privilege accumulation. When they become a **Leaver**, IAM can retrieve all accounts, groups, sessions, tokens, or direct permissions to disable and reconcile them.
 
-Nếu Joiner tạo tài khoản thủ công nhưng không liên kết với identity ID và nguồn nghiệp vụ, các bước Mover/Leaver sau này sẽ khó tìm đủ tài khoản và dễ để lại **quyền truy cập tồn dư (residual access)**.
+If Joiner creates accounts manually without linking them to an identity ID and business source, later Mover/Leaver steps will struggle to find all accounts and will easily leave behind **residual access**.
 
-## 15. Các tình huống kiểm thử Joiner nên có
+## 15. Joiner Test Scenarios to Have
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected Outcome |
 |---|---|
-| HRIS xác nhận người mới, thông tin đầy đủ | Tạo/link đúng danh tính; chỉ cấp quyền theo policy |
-| Chưa đến ngày bắt đầu | Có thể pre-provision nhưng chặn quyền chưa được phép |
-| Bản ghi HR thiếu ID hoặc mâu thuẫn | Chặn/đưa xử lý ngoại lệ, không đoán danh tính |
-| Email trùng một tài khoản khác | Không tự động liên kết vào tài khoản cũ |
-| Proofing chưa đạt | Không kích hoạt quyền yêu cầu mức proofing đó |
-| Quyền nhạy cảm chưa được phê duyệt | Không tự grant; ghi nhận yêu cầu chờ |
-| Cấp role gây xung đột SoD | Chặn quyền xung đột hoặc chuyển phê duyệt được phép |
-| Webhook Joiner được gửi lặp | Không tạo thêm danh tính/tài khoản hoặc grant trùng |
-| HR sửa ngày bắt đầu | Lịch kích hoạt được cập nhật; không áp dụng sự kiện cũ |
-| HR hủy tuyển sau khi tạo tài khoản chờ | Khóa/thu hồi mọi quyền đã chuẩn bị; không để tài khoản mồ côi |
-| SCIM/API tới một ứng dụng lỗi | Ghi trạng thái lỗi, retry/alert, chưa đánh dấu verified |
-| Người cũ được tái tuyển | Xác minh liên kết đúng người; quyền cũ không tự hồi phục |
-| Nhà thầu hết hạn hợp đồng | Có quy trình Leaver hoặc hạn truy cập tự thu hồi |
-| Quyền thực tế khác policy | Đối soát phát hiện, ghi ngoại lệ và khắc phục |
+| HRIS confirms newcomer with complete info | Correctly create/link identity; grant only policy-compliant access |
+| Before start date | Pre-provisioning allowed, but block unauthorized permissions |
+| HR record missing ID or conflicting | Block/route to exception handling; do not guess identity |
+| Email matches another account | Do not auto-link to the old account |
+| Proofing incomplete | Do not activate permissions requiring that proofing level |
+| Sensitive permission unapproved | Do not auto-grant; log pending request |
+| Role assignment causes SoD conflict | Block conflicting permission or route to authorized approval |
+| Duplicate Joiner webhook delivered | Do not create extra identities/accounts or duplicate grants |
+| HR updates start date | Activation schedule updated; do not apply stale event |
+| HR cancels hire after pending account created | Lock/revoke all prepared permissions; leave no orphan accounts |
+| SCIM/API to one app fails | Record error state, retry/alert, do not mark verified |
+| Former employee rehired | Verify match to right person; old permissions do not auto-restore |
+| Contractor contract expires | Leaver workflow runs or access expiry auto-revokes |
+| Actual permissions differ from policy | Reconciliation detects, logs exception, and remediates |
 
-## 16. Nguyên tắc cần ghi nhớ
+## 16. Principles to Remember
 
-**Joiner là quy trình đưa một người mới từ quan hệ nghiệp vụ hợp lệ đến danh tính số và quyền truy cập ban đầu đã được kiểm soát.** Để thực hiện tốt, cần kết hợp:
+**Joiner is the process of taking a newcomer from a valid business relationship to a controlled digital identity and initial access.** Doing it well requires combining:
 
-1. **Nguồn sự thật rõ ràng:** HRIS/HCM, hợp đồng hoặc sponsor có thẩm quyền, với ID ổn định và ngày hiệu lực chính xác.
-2. **Xác minh đúng người:** identity proofing và liên kết danh tính an toàn trước khi kích hoạt.
-3. **Cấp tài khoản đúng điều kiện:** IdP, MFA và phương thức kích hoạt bảo mật; pre-provision không đồng nghĩa quyền đã có hiệu lực.
-4. **Cấp quyền tối thiểu:** RBAC/ABAC, phê duyệt quyền nhạy cảm, kiểm tra SoD và hạn sử dụng khi cần.
-5. **Phân biệt đăng nhập và đồng bộ:** SSO/federation phục vụ đăng nhập; SCIM/API hỗ trợ provisioning; ứng dụng đích thực thi quyền.
-6. **Chịu lỗi và khôi phục được:** idempotency, xử lý sự kiện cũ, thay đổi ngày bắt đầu, hủy tuyển và lỗi hệ thống đích.
-7. **Đối soát và lưu bằng chứng:** trạng thái thực tế, nguồn cấp quyền, người phê duyệt và kết quả kiểm tra phải được truy vết.
-8. **Chuẩn bị cho Mover–Leaver:** mọi tài khoản và quyền cấp khi Joiner cần có owner, căn cứ nghiệp vụ và cơ chế thu hồi.
+1. **Clear source of truth:** authoritative HRIS/HCM, contract, or sponsor, with stable IDs and accurate effective dates.
+2. **Verify the right person:** identity proofing and safe identity linking before activation.
+3. **Conditional account provisioning:** IdP, MFA, and secure activation methods; pre-provisioning does not mean permissions are already active.
+4. **Least-privilege authorization:** RBAC/ABAC, approval for sensitive access, SoD checks, and expiration dates when needed.
+5. **Distinguish login from synchronization:** SSO/federation serves login; SCIM/API supports provisioning; target apps enforce permissions.
+6. **Fault tolerance and recoverability:** idempotency, handling stale events, start-date changes, hire cancellations, and target system errors.
+7. **Reconciliation and evidence retention:** actual state, permission source, approver, and verification results must be traceable.
+8. **Prepare for Mover–Leaver:** every account and permission granted during Joiner needs an owner, business basis, and revocation mechanism.
 
-Một người mới có thể hoàn tất Joiner về mặt vận hành khi họ dùng được công cụ công việc; về mặt quản trị IAM, điều quan trọng hơn là **đúng danh tính, đúng quyền, đúng thời điểm và có chứng cứ để thay đổi hoặc thu hồi quyền trong suốt vòng đời**.
+A newcomer may complete Joiner operationally when they can use their work tools; from an IAM governance perspective, what matters more is **the right identity, the right permissions, at the right time, with evidence to modify or revoke access throughout the lifecycle**.

@@ -1,44 +1,44 @@
-# Security contact notification — Thông báo tới liên hệ bảo mật
+# Security contact notification
 
-## 1. Liên hệ bảo mật là ai trong luồng khôi phục?
+## 1. Who is a security contact in a recovery flow?
 
-**Security contact notification** là thông báo về sự kiện bảo mật được gửi tới một liên hệ đã được thiết lập để nhận cảnh báo liên quan đến tài khoản. Trong khôi phục tài khoản, thông báo giúp chủ tài khoản hoặc người được chỉ định nhận biết hoạt động khi mật khẩu, MFA, passkey hoặc thiết bị xác thực có thể không còn trong tầm kiểm soát.
+A **security contact notification** is a notice about a security event sent to a contact established to receive account-related alerts. In account recovery, notifications help the account owner or a designated person recognize activity when passwords, MFA, passkeys, or authentication devices may no longer be under control.
 
-Trong bài này, **liên hệ bảo mật** được hiểu là một quan hệ nhận cảnh báo đã được đăng ký và có phạm vi xác định. Đó có thể là địa chỉ phụ của chính chủ tài khoản hoặc một người được chỉ định, nếu sản phẩm hỗ trợ. Một nhóm an ninh của tổ chức chỉ thuộc phạm vi này khi có chính sách và quyền nhận thông tin tương ứng; không mặc định gửi dữ liệu tài khoản cá nhân tới quản trị viên bất kỳ.
+In this article, a **security contact** is understood as a registered alert-receiving relationship with a defined scope. It may be a secondary address of the account owner themselves or a designated person, if the product supports that. An organization's security team falls within this scope only when corresponding policies and data-access permissions exist; do not send personal account data to arbitrary administrators by default.
 
-Cần phân biệt vai trò nhận cảnh báo với những vai trò khác:
+Distinguish the alert-receiving role from other roles:
 
-| Vai trò | Mục đích | Điều không tự có |
+| Role | Purpose | What it does not inherently grant |
 | --- | --- | --- |
-| Notification contact | Nhận thông tin về sự kiện trong phạm vi được cho phép | Quyền khôi phục hoặc thay yếu tố xác thực |
-| Recovery contact | Tham gia một phương thức khôi phục đã được thiết kế riêng | Quyền phê duyệt mọi loại tác vụ |
-| Recovery approver | Ra quyết định trong một quy trình có thẩm quyền cụ thể | Quyền truy cập toàn bộ dữ liệu tài khoản |
-| Kênh liên hệ mới khai báo trong request | Nhận trao đổi theo bước xử lý được cho phép | Tư cách liên hệ bảo mật đã đăng ký |
-| Bộ phận hỗ trợ | Hỗ trợ theo quy trình và quyền công việc | Quyền bỏ qua bằng chứng chỉ vì nhận được email |
+| Notification contact | Receive information about events within allowed scope | Permission to recover or change authentication factors |
+| Recovery contact | Participate in a specifically designed recovery method | Permission to approve every kind of action |
+| Recovery approver | Make decisions in a specific authoritative workflow | Access to all account data |
+| New contact channel declared in request | Receive communications for permitted processing steps | Status as a registered security contact |
+| Support team | Assist per workflow and job permissions | Permission to skip evidence solely because an email was received |
 
-Cùng một người có thể giữ nhiều vai trò, nhưng từng vai trò phải được thiết lập riêng. Việc người đó nhận một cảnh báo không tự kích hoạt quyền của vai trò khác.
+The same person may hold multiple roles, but each role must be established separately. Receiving an alert does not automatically activate privileges of another role.
 
-[NIST SP 800-63B-4, mục Account Notifications](https://pages.nist.gov/800-63-4/sp800-63b/events/#notification) mô tả thông báo độc lập tới người dùng hoặc người được chỉ định để hỗ trợ phát hiện gian lận. Tiêu chuẩn cũng phân biệt recovery contacts với địa chỉ nhận thông báo. Bài này dùng sự phân biệt đó để xây dựng mô hình minh họa; các trường dữ liệu và chính sách ví dụ không phải tuyên bố đáp ứng toàn bộ tiêu chuẩn.
+[NIST SP 800-63B-4, Account Notifications](https://pages.nist.gov/800-63-4/sp800-63b/events/#notification) describes independent notifications to users or designated persons to aid fraud detection. The standard also distinguishes recovery contacts from notification addresses. This article uses that distinction to build an illustrative model; the example fields and policies are not a claim of full standard compliance.
 
-## 2. Mục tiêu và ranh giới tin cậy
+## 2. Goals and trust boundaries
 
-Một liên hệ bổ sung có thể giúp chủ tài khoản biết sự kiện khi thiết bị chính bị mất hoặc hộp thư chính không còn tiếp cận được. Tuy nhiên, liên hệ bổ sung cũng tạo thêm nơi nhận dữ liệu và có thể đã lỗi thời, bị chiếm quyền hoặc không còn phù hợp.
+An additional contact can help the account owner learn of events when the primary device is lost or the primary inbox is inaccessible. However, additional contacts also create extra data-receiving endpoints that may be outdated, compromised, or no longer appropriate.
 
-Thiết kế cần giữ ba ranh giới:
+The design must preserve three boundaries:
 
-1. **Ranh giới lựa chọn người nhận:** người nhận đến từ quan hệ đã được thiết lập bằng quy trình có thẩm quyền, không từ địa chỉ tùy ý trong request khôi phục.
-2. **Ranh giới tiết lộ:** mỗi người nhận chỉ thấy dữ liệu cần cho vai trò của họ.
-3. **Ranh giới hành động:** đọc, xác nhận đã xem hoặc báo cáo một cảnh báo không đồng nghĩa với cho phép khôi phục.
+1. **Recipient selection boundary:** recipients come from relationships established through an authoritative process, not from arbitrary addresses in a recovery request.
+2. **Disclosure boundary:** each recipient sees only the data needed for their role.
+3. **Action boundary:** reading, acknowledging receipt, or reporting an alert does not mean authorizing recovery.
 
-Ví dụ, người yêu cầu có thể nhập email của nạn nhân rồi cung cấp “email của người thân để xác nhận”. Địa chỉ mới đó chưa có tư cách liên hệ bảo mật. Nếu hệ thống tự gửi hồ sơ khôi phục hoặc nút phê duyệt tới đó, người yêu cầu đang tự chọn người xác nhận cho chính mình.
+For example, a requester enters the victim's email and then supplies “a relative's email for confirmation.” That new address does not yet hold security contact status. If the system automatically sends the recovery dossier or an approval button there, the requester is choosing their own verifier.
 
-Một thiết kế an toàn cần biểu diễn rõ nguồn gốc quan hệ liên hệ, quyền đã được cấp và phiên bản còn hiệu lực. Kiểm tra cú pháp email chỉ xác nhận định dạng; việc xác nhận kiểm soát hộp thư ở một thời điểm cũng chưa chứng minh người đó là chủ tài khoản hoặc được phép phê duyệt thay MFA.
+A secure design must explicitly represent the origin of the contact relationship, granted permissions, and active version. Checking email syntax only validates format; confirming inbox control at one point in time also does not prove that person is the account owner or authorized to approve MFA changes.
 
-## 3. Thiết lập liên hệ trước khi xảy ra sự cố
+## 3. Establishing contacts before incidents occur
 
-Quan hệ nhận cảnh báo nên được thiết lập trong một luồng quản lý tài khoản có kiểm tra quyền phù hợp. Đối với tài khoản tổ chức, có thể dùng quy trình quản trị đã được phê duyệt. Không coi việc đang có một session là đủ cho mọi thay đổi nhạy cảm đối với kênh bảo mật.
+Alert-receiving relationships should be established in an account management flow with appropriate authorization checks. For organizational accounts, an approved administrative workflow can be used. Do not treat having an existing session as sufficient for all sensitive changes to security channels.
 
-Một vòng đời minh họa:
+An illustrative lifecycle:
 
 ~~~text
 PROPOSED
@@ -57,42 +57,42 @@ ACTIVE
    +--> EXPIRED
 ~~~
 
-Ý nghĩa từng bước cần được quy định:
+The meaning of each step must be specified:
 
-- Chủ thể có thẩm quyền đề xuất người nhận và phạm vi nhận.
-- Hệ thống xác nhận kênh theo cơ chế phù hợp.
-- Nếu người nhận là một người khác, sản phẩm có thể yêu cầu họ chấp nhận vai trò và biết loại thông tin sẽ nhận.
-- Chỉ quan hệ đủ điều kiện mới chuyển sang ACTIVE.
-- Việc thu hồi, hết hạn hoặc tạm dừng phải có hiệu lực đối với những công việc gửi chưa hoàn tất theo policy.
+- An authorized principal proposes the recipient and receiving scope.
+- The system verifies the channel using an appropriate mechanism.
+- If the recipient is another person, the product may require them to accept the role and know what kinds of information they will receive.
+- Only eligible relationships transition to `ACTIVE`.
+- Revocation, expiration, or suspension must take effect for pending send jobs per policy.
 
-Các bước xác minh và chấp nhận có thể được kết hợp trong một trải nghiệm, nhưng về dữ liệu vẫn cần biết điều gì đã được chứng minh. Một email xác nhận không nên đồng thời tạo quyền phê duyệt khôi phục nếu người nhận chỉ đồng ý nhận cảnh báo.
+Verification and acceptance steps can be combined in one experience, yet data-wise the system still needs to know what has been proven. A confirmation email should not simultaneously grant recovery approval authority if the recipient only agreed to receive alerts.
 
-Thư mời trước khi quan hệ có hiệu lực cần tiết lộ ít thông tin. Nó không được chứa dữ liệu recovery request, mã xác thực của chủ tài khoản hoặc lịch sử bảo mật. Chức năng mời cũng cần chống gửi rác tới một địa chỉ chưa đồng ý nhận.
+Invitation messages before the relationship takes effect should disclose minimal information. They must not contain recovery request data, the owner's verification codes, or security history. The invitation feature must also prevent spam toward addresses that have not consented to receive messages.
 
-Trong giao diện quản lý, chủ tài khoản cần xem được những liên hệ đang có hiệu lực và phạm vi nhận. Với người nhận là người khác, cần có cách từ chối hoặc rút khỏi quan hệ của chính họ. Hành động này không được biến thành quyền đóng tài khoản của người đã chỉ định.
+In the management UI, the account owner should be able to view active contacts and receiving scopes. For third-party recipients, there must be a way to decline or withdraw from their own relationship. This action must not become a privilege to close the designating user's account.
 
-## 4. Những sự kiện nào nên được gửi?
+## 4. Which events should be sent?
 
-Không phải mọi lần nhập sai email hoặc mọi lần thử mã đều cần gửi cho mọi liên hệ. Sự kiện phải có ý nghĩa rõ và được ánh xạ vào policy phù hợp.
+Not every mistyped email or code attempt needs to be sent to every contact. Events must be meaningful and mapped to appropriate policies.
 
-| Sự kiện | Nội dung có thể thông báo | Điều cần phân biệt |
+| Event | Content that may be notified | What must be distinguished |
 | --- | --- | --- |
-| Yêu cầu khôi phục được chấp nhận | Có một giao dịch đã bắt đầu, với thời điểm và loại tác vụ | Chưa chứng minh người yêu cầu là chủ tài khoản |
-| Nhánh xem xét được mở | Có một quy trình cần được chủ tài khoản lưu ý | Không tự cấp quyền cho liên hệ xem hồ sơ |
-| Quyền thực hiện tác vụ được cấp | Một bước cho phép cụ thể đã xảy ra, nếu policy yêu cầu cảnh báo | Tác vụ chưa nhất thiết hoàn tất |
-| Mật khẩu hoặc yếu tố xác thực được thay | Thay đổi cụ thể đã commit thành công | Không mô tả thành sự kiện chỉ mới bắt đầu |
-| Liên hệ bảo mật được thêm, thay hoặc thu hồi | Cấu hình nhận cảnh báo đã thay đổi | Người nhận mới không phải nguồn duy nhất để xác nhận thay đổi |
-| Phát hiện chuỗi yêu cầu bất thường | Một tín hiệu cần xem xét theo policy | Không khẳng định chắc chắn ai là kẻ tấn công |
+| Recovery request accepted | A transaction started, with timestamp and action type | Does not prove the requester is the account owner |
+| Review branch opened | A process requires the account owner's attention | Does not grant contacts permission to view the dossier |
+| Permission to perform action granted | A specific authorization step occurred, if policy requires alerting | Action has not necessarily completed |
+| Password or authentication factor changed | Specific change committed successfully | Do not describe as an event that only just started |
+| Security contact added, changed, or revoked | Alert-receiving configuration changed | The new recipient is not the sole source to confirm the change |
+| Anomalous request sequence detected | A signal requiring review per policy | Do not definitively assert who the attacker is |
 
-[OWASP Multifactor Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html#changing-mfa-factors) khuyến nghị thông báo qua kênh khác khi yếu tố MFA thay đổi. Với bài này, điểm áp dụng là giữ cảnh báo về thay đổi đã hoàn tất như một sự kiện có ý nghĩa riêng, thay vì coi thư khởi tạo là bằng chứng thay thế.
+The [OWASP Multifactor Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html#changing-mfa-factors) recommends notifying via another channel when MFA factors change. For this article, the key application is keeping alerts about completed changes as a distinct meaningful event, rather than treating an initiation email as substitute evidence.
 
-Thông báo cần dựa trên sự kiện đã được xác nhận, không dựa vào việc trình duyệt đã mở một màn hình. Một giao dịch bị rollback không được tạo ra cảnh báo rằng yếu tố xác thực đã thay thành công.
+Notifications should be based on confirmed events, not on whether a browser opened a screen. A rolled-back transaction must not emit an alert saying an authentication factor changed successfully.
 
-Không công khai danh sách liên hệ bảo mật qua endpoint khôi phục chưa xác thực. Câu trả lời như “đã gửi tới người thân có email a***@...” có thể làm lộ quan hệ cá nhân hoặc giúp dò tài khoản.
+Do not expose the list of security contacts through unauthenticated recovery endpoints. Responses like “sent to your relative with email a***@...” can leak personal relationships or aid account enumeration.
 
-## 5. Chọn người nhận và kiểm tra quyền tiết lộ
+## 5. Selecting recipients and checking disclosure permissions
 
-Có thể xem quyết định gửi là kết quả của một hàm chính sách:
+The sending decision can be viewed as the output of a policy function:
 
 ~~~text
 resolveRecipients(
@@ -103,109 +103,109 @@ resolveRecipients(
 )
 ~~~
 
-Đầu vào phải đến từ ngữ cảnh server tin cậy. Một account ID hoặc tenant ID do client gửi không tự chứng minh quyền truy cập.
+Inputs must come from trusted server context. A client-sent account ID or tenant ID does not by itself prove access rights.
 
-Quy trình lựa chọn minh họa:
+Illustrative selection flow:
 
-1. Xác nhận sự kiện thuộc đúng tài khoản và tenant.
-2. Nạp các quan hệ nhận cảnh báo phù hợp với loại sự kiện.
-3. Kiểm tra vai trò, trạng thái, phiên bản và phạm vi tiết lộ.
-4. Lưu quyết định người nhận cùng phiên bản policy.
-5. Tạo một ý định gửi riêng cho từng người nhận và kênh cần thiết.
-6. Kiểm tra lại điều kiện còn áp dụng trước khi gọi nhà cung cấp.
+1. Confirm the event belongs to the correct account and tenant.
+2. Load alert-receiving relationships matching the event type.
+3. Check role, status, version, and disclosure scope.
+4. Persist the recipient decision alongside the policy version.
+5. Create a separate send intent for each required recipient and channel.
+6. Re-verify applicability before calling the provider.
 
-Chọn người nhận tại thời điểm sự kiện giúp giải thích ai đáng lẽ được thông báo. Kiểm tra lại trước khi gửi giúp xử lý trường hợp người nhận đã bị thu hồi hoặc mất quyền trong lúc công việc chờ.
+Selecting recipients at event time helps explain who ought to be notified. Re-checking before sending handles cases where a recipient was revoked or lost permissions while the job was queued.
 
-Không giải quyết thay đổi này bằng cách tự thay địa chỉ trong job cũ bằng địa chỉ mới nhất của tài khoản. Đó là thay người nhận của một quyết định đã có. Nếu policy yêu cầu chọn lại, cần ghi nhận quyết định mới và lý do.
+Do not resolve such changes by blindly replacing the address in an old job with the account's latest address. That alters the recipient of an existing decision. If policy requires re-selection, record the new decision and reason.
 
-Nếu áp dụng một tiêu chuẩn có yêu cầu cụ thể về tập địa chỉ phải được thông báo, policy lựa chọn phải đáp ứng đúng yêu cầu đó. Không lấy ví dụ “chọn một liên hệ phù hợp” làm lý do bỏ các đích gửi bắt buộc.
+If applying a standard with specific requirements about the set of addresses that must be notified, the selection policy must satisfy those exact requirements. Do not use the example “pick a suitable contact” as a reason to drop mandatory destinations.
 
-## 6. Khi thêm hoặc thay liên hệ bảo mật
+## 6. When adding or changing a security contact
 
-Thay liên hệ nhận cảnh báo là một thao tác nhạy cảm: người chiếm session có thể cố chuyển cảnh báo sang địa chỉ của họ trước khi mở khôi phục hoặc thay MFA.
+Changing an alert contact is a sensitive operation: a session hijacker might try to redirect alerts to their own address before initiating recovery or changing MFA.
 
-Một mô hình cập nhật có thể tách:
+An update model can separate:
 
-- Quan hệ cũ đã có hiệu lực.
-- Quan hệ mới đang chờ xác minh hoặc chấp nhận.
-- Sự kiện yêu cầu thay đổi.
-- Sự kiện thay đổi thực sự có hiệu lực.
-- Các thông báo về thay đổi gửi theo policy.
+- The existing active relationship.
+- The new relationship awaiting verification or acceptance.
+- The change-request event.
+- The effective change event.
+- Notifications about the change sent per policy.
 
-Việc xác nhận địa chỉ mới không tự chứng minh rằng người khởi xướng có quyền thay liên hệ cũ. Hai câu hỏi này cần hai kiểm tra tương ứng.
+Verifying a new address does not prove the initiator has authority to replace the old contact. These two questions require two corresponding checks.
 
-Đối với thay đổi nhạy cảm, policy có thể yêu cầu cảnh báo qua kênh đã được thiết lập trước đó và qua kênh mới sau khi đủ điều kiện. Mục đích là tránh để người nhận mới trở thành nơi duy nhất biết việc thay đổi. Không áp dụng quy tắc gửi tới địa chỉ cũ một cách mù quáng nếu địa chỉ đó đã được xác định là bị thu hồi hoặc có nguy cơ tiết lộ dữ liệu; ngoại lệ cần có phạm vi và nội dung tối thiểu rõ ràng.
+For sensitive changes, policy may require alerting via previously established channels and via the new channel once eligible. The goal is to avoid making the new recipient the only place aware of the change. Do not apply a rule to send to the old address blindly if that address has been identified as revoked or posing a data-disclosure risk; exceptions need clear scope and minimal content.
 
-Nếu có thời gian chờ trước khi liên hệ mới có thể tham gia khôi phục, hãy phân biệt thời gian đó với quyền nhận thông báo. Một địa chỉ vừa được xác minh có thể đủ điều kiện nhận xác nhận thiết lập, nhưng chưa chắc đủ điều kiện nhận dữ liệu giao dịch hoặc cung cấp bằng chứng khôi phục.
+If there is a waiting period before a new contact can participate in recovery, distinguish that waiting period from permission to receive notifications. A newly verified address might be eligible to receive setup confirmation, yet not eligible to receive transaction data or provide recovery evidence.
 
-Khi hệ thống đã có dấu hiệu bị chiếm đoạt, không để việc thay liên hệ trong cùng luồng trở thành cách xóa mọi kênh cảnh báo cũ mà không có kiểm soát. Nhánh xử lý khẩn cấp phải xác định ai có quyền ra quyết định, căn cứ nào được dùng và cách lưu lịch sử.
+When the system already shows signs of compromise, do not allow contact changes within the same flow to become a way to wipe out all old alert channels unchecked. Emergency paths must define who has decision authority, what evidence is used, and how history is preserved.
 
-## 7. Nội dung phải phù hợp với từng vai trò
+## 7. Content must fit each role
 
-Chủ tài khoản và một người chỉ được chỉ định nhận cảnh báo không nhất thiết cần thấy cùng nội dung. Việc gửi cùng một template đầy đủ cho tất cả người nhận có thể làm lộ thông tin không cần thiết.
+The account owner and a person designated solely to receive alerts do not necessarily need to see the exact same content. Sending the same full template to all recipients can disclose unnecessary information.
 
-Một mẫu cho người được chỉ định nhận cảnh báo có thể là:
+A template for a designated alert recipient might be:
 
 ~~~text
-Tiêu đề: Có sự kiện bảo mật cần được lưu ý
+Subject: Security event requiring attention
 
-Một yêu cầu khôi phục quyền truy cập đã được ghi nhận
-đối với tài khoản mà bạn đã đồng ý nhận cảnh báo bảo mật.
+An access recovery request has been recorded
+for an account for which you agreed to receive security alerts.
 
-Thời điểm sự kiện: 24/11/2026, 16:10 (UTC+07:00)
-Loại sự kiện: Bắt đầu khôi phục quyền truy cập
+Event time: 2026-11-24, 16:10 (UTC+07:00)
+Event type: Access recovery initiated
 
-Thông báo này không yêu cầu bạn cung cấp mã xác thực
-và không trao quyền thay đổi tài khoản.
+This notification does not ask you to provide verification codes
+and grants no authority to modify the account.
 
-Nếu cần xem thông tin trong phạm vi được cho phép,
-hãy tự mở ứng dụng hoặc trang web chính thức
-và truy cập mục liên hệ bảo mật.
+If you need to view information within your permitted scope,
+please open the official app or website directly
+and visit the security contacts section.
 
-Nếu bạn không còn muốn giữ vai trò này,
-hãy quản lý quan hệ nhận cảnh báo của mình
-qua kênh chính thức.
+If you no longer wish to hold this role,
+manage your alert-receiving relationship
+through official channels.
 ~~~
 
-Mẫu trên chỉ phù hợp với một quan hệ đã ACTIVE và được phép biết loại sự kiện này. Không gửi nó như thư mời tới một địa chỉ chưa được chấp nhận.
+The template above applies only to an `ACTIVE` relationship permitted to know about this event type. Do not send it as an invitation to an unaccepted address.
 
-Nếu một người nhận cảnh báo cho nhiều tài khoản, có thể cần nhãn phân biệt đã được thống nhất trước. Nhãn phải nằm trong phạm vi được phép chia sẻ; không mặc định dùng tên pháp lý, email đầy đủ hoặc tên doanh nghiệp nhạy cảm. Tránh đưa chi tiết tài khoản vào tiêu đề và push trên màn hình khóa.
+If one person receives alerts for multiple accounts, a pre-agreed distinguishing label may be needed. Labels must stay within permitted sharing scope; do not default to legal names, full emails, or sensitive business names. Avoid putting account details in subjects and lock-screen push notifications.
 
-Dữ liệu không nên có trong thông báo cảnh báo thuần túy:
+Data that should not appear in plain alert notifications:
 
-- Token khôi phục, OTP, mã dự phòng, cookie hoặc liên kết tạo session.
-- Hồ sơ giấy tờ, ảnh xác minh, câu trả lời kiểm tra danh tính.
-- Điểm rủi ro chi tiết hoặc tiêu chí có thể giúp vượt kiểm soát.
-- Danh sách toàn bộ yếu tố xác thực và các liên hệ khác.
-- Nội dung do người khởi xướng tự nhập nhưng được trình bày như sự thật đã xác minh.
+- Recovery tokens, OTPs, backup codes, cookies, or session-creating links.
+- ID dossiers, verification photos, identity-check answers.
+- Detailed risk scores or criteria that could help bypass controls.
+- Full lists of authentication factors and other contacts.
+- Initiator-entered content presented as verified facts.
 
-Nếu cùng một người còn là recovery contact theo một phương thức khác, thông điệp chứa mã khôi phục phải thuộc hợp đồng và luồng tương ứng. Không thêm mã vào template cảnh báo chỉ vì người nhận “đáng tin”.
+If the same person is also a recovery contact under another method, messages containing recovery codes must belong to that corresponding contract and flow. Do not add codes to an alert template simply because the recipient is “trusted.”
 
-## 8. Phản hồi của liên hệ có giá trị gì?
+## 8. What value do contact responses have?
 
-Một số sản phẩm cho liên hệ báo “không nhận ra hoạt động này”, xác nhận đã xem hoặc đề nghị chủ tài khoản kiểm tra. Cần biểu diễn đúng giá trị của từng phản hồi.
+Some products allow contacts to report “do not recognize this activity,” acknowledge viewing, or suggest the account owner check. Each response's value must be represented accurately.
 
-| Phản hồi | Ý nghĩa có thể ghi nhận | Không được tự suy ra |
+| Response | Meaning that can be recorded | What must not be inferred |
 | --- | --- | --- |
-| Đã xem | Có một tín hiệu tương tác theo cơ chế được thiết kế | Chủ tài khoản đã đọc hoặc đồng ý |
-| Báo hoạt động đáng ngờ | Có một báo cáo cần xem xét | Danh tính kẻ tấn công đã được xác định |
-| Không phản hồi | Chưa có phản hồi được hệ thống ghi nhận | Sự kiện được chấp thuận |
-| Từ chối tiếp tục vai trò | Người nhận rút khỏi quan hệ nhận cảnh báo tương ứng | Người đó có quyền hủy tài khoản |
-| Phê duyệt trong luồng riêng | Một quyết định hợp lệ nếu vai trò và bằng chứng đáp ứng | Mọi điều kiện khôi phục khác đã hoàn tất |
+| Viewed | An interaction signal occurred per the designed mechanism | Account owner read or consented |
+| Reported suspicious activity | A report requires review | Attacker's identity has been determined |
+| No response | No response recorded by the system yet | Event is approved |
+| Declined continuing role | Recipient withdrew from the corresponding alert relationship | That person has authority to close the account |
+| Approved in a separate flow | A valid decision if role and evidence satisfy requirements | All other recovery conditions have completed |
 
-Một email đã phát thành công không phải bằng chứng đồng thuận. Việc nhà cung cấp báo có lượt mở cũng không đáng được coi là xác minh danh tính; trình xem trước hoặc phần mềm bảo vệ thư có thể tương tác với nội dung.
+A successfully delivered email is not proof of consent. Provider-reported opens also do not merit being treated as identity verification; previewers or mail-protection software can interact with content.
 
-Nếu có liên kết báo cáo, liên kết phải có phạm vi hẹp. Nó không được trực tiếp thay mật khẩu, thu hồi mọi session hoặc hủy mọi phương thức xác thực chỉ bằng một GET. Trang xác nhận và hành động tiếp theo cần kiểm tra quyền hoặc capability đúng mục đích.
+If a report link exists, the link must have a narrow scope. It must not directly change passwords, revoke all sessions, or cancel all authentication methods via a single GET. Confirmation pages and follow-up actions must check permissions or purpose-scoped capabilities.
 
-Chức năng báo cáo cũng cần chống lạm dụng. Một kẻ biết hoặc lấy được liên kết cảnh báo không được dùng nó để khóa tài khoản vô thời hạn. Tín hiệu từ liên hệ có thể đưa giao dịch vào xem xét theo policy; tác động cụ thể phải được thiết kế riêng.
+Reporting features also need anti-abuse controls. Someone who knows or obtains an alert link must not be able to use it to lock an account indefinitely. Signals from contacts can place the transaction into review under policy; concrete impacts must be designed separately.
 
-Không coi im lặng sau một khoảng thời gian là phê duyệt mặc định chỉ vì thông báo đã được gửi. Nếu quy trình có bước chờ, điều kiện kết thúc bước đó phải được nêu rõ và không thay thế bằng chứng cần thiết.
+Do not treat silence after a period of time as implicit approval just because a notification was sent. If a workflow has a waiting step, the completion conditions of that step must be explicitly stated and must not replace required evidence.
 
-## 9. Mô hình dữ liệu liên hệ và thông báo
+## 9. Contact and notification data model
 
-Cần tách quan hệ người nhận khỏi từng lần gửi. Quan hệ trả lời “ai được nhận gì”; công việc gửi trả lời “sự kiện này đã được thông báo tới đâu”.
+Recipient relationships must be separated from individual send attempts. The relationship answers “who gets what”; the send job answers “where has this event been notified.”
 
-Một cấu trúc quan hệ minh họa:
+An illustrative relationship structure:
 
 ~~~text
 SecurityContactDesignation
@@ -227,15 +227,15 @@ SecurityContactDesignation
   establishmentPolicyVersion
 ~~~
 
-Trong đó:
+Where:
 
-- endpointRef trỏ tới kênh nhận được quản lý; không phải địa chỉ lấy từ request khôi phục hiện tại.
-- version phân biệt các lần thay đổi quan hệ hoặc đích gửi.
-- role và disclosureProfile giới hạn quyền nhận thông tin.
-- establishedBy và policy version giúp giải thích nguồn gốc việc chỉ định.
-- acceptedAt chỉ có ý nghĩa theo quy trình chấp nhận của sản phẩm; nó không phải thời điểm phê duyệt recovery request.
+- `endpointRef` points to a managed receiving channel; not an address taken from the current recovery request.
+- `version` distinguishes modifications to the relationship or destination.
+- `role` and `disclosureProfile` restrict information-receiving privileges.
+- `establishedBy` and policy version explain the origin of the designation.
+- `acceptedAt` has meaning only for the product's acceptance workflow; it is not a recovery request approval timestamp.
 
-Một công việc gửi có thể chứa:
+A send job might contain:
 
 ~~~json
 {
@@ -252,95 +252,95 @@ Một công việc gửi có thể chứa:
 }
 ~~~
 
-Các định danh trên chỉ là dữ liệu minh họa và không phải bearer token. Quyền đọc notification phải được kiểm tra độc lập với việc biết ID.
+The identifiers above are illustrative data only and are not bearer tokens. Permission to read a notification must be checked independently of knowing its ID.
 
-Có thể dùng khóa logic gồm source event, designation, designation version, channel và notification type để nhận biết cùng một ý định gửi. Việc đổi bản dịch hoặc template trong một lần retry không nên tự tạo thêm một thông báo nghiệp vụ mới.
+A logical key consisting of source event, designation, designation version, channel, and notification type can identify the same send intent. Changing a translation or template during a retry should not create a new business notification.
 
-Nếu cần gửi lại theo yêu cầu hợp lệ, hãy biểu diễn thành hành động gửi lại có căn cứ và giới hạn riêng. Không xóa dấu vết lần trước để biến mọi lần retry thành “lần gửi đầu tiên”.
+If resending is needed upon a valid request, represent it as a separate resend action with its own justification and limits. Do not erase traces of the previous attempt to turn every retry into a “first send.”
 
-## 10. Chuyển phát và thay đổi quyền trong lúc chờ
+## 10. Delivery and permission changes while pending
 
-Có thể lưu sự kiện và ý định gửi trong một giao dịch cơ sở dữ liệu, rồi để worker chuyển phát sau commit. Mục đích là giữ được công việc cần làm nếu tiến trình dừng, đồng thời tránh gửi cho sự kiện đã rollback.
+Events and send intents can be saved in one database transaction, then delivered by a worker after commit. The goal is to preserve pending work if the process stops while avoiding sending for rolled-back events.
 
-Một luồng minh họa:
+An illustrative flow:
 
 ~~~mermaid
 sequenceDiagram
     participant R as Recovery Service
-    participant D as Cơ sở dữ liệu
+    participant D as Database
     participant W as Notification Worker
-    participant P as Nhà cung cấp
-    participant C as Liên hệ bảo mật
-    R->>D: Commit sự kiện và quyết định người nhận
-    W->>D: Nhận ý định gửi đã commit
-    W->>D: Kiểm tra phiên bản quan hệ và phạm vi còn hiệu lực
-    alt Người nhận còn đủ điều kiện
-        W->>P: Gửi nội dung theo disclosure profile
-        P-->>C: Chuyển phát
-        P-->>W: Kết quả theo hợp đồng nhà cung cấp
-        W->>D: Lưu trạng thái và tham chiếu chuyển phát
-    else Quan hệ không còn đủ điều kiện
-        W->>D: Ghi quyết định không gửi hoặc đánh giá lại
+    participant P as Provider
+    participant C as Security Contact
+    R->>D: Commit event and recipient decision
+    W->>D: Claim committed send intent
+    W->>D: Check relationship version and active scope
+    alt Recipient still eligible
+        W->>P: Send content per disclosure profile
+        P-->>C: Deliver
+        P-->>W: Result per provider contract
+        W->>D: Save status and delivery reference
+    else Relationship no longer eligible
+        W->>D: Record suppression or re-evaluate
     end
 ~~~
 
-Sơ đồ không bảo đảm nhà cung cấp chỉ gửi một lần. Nếu timeout xảy ra sau khi họ đã nhận yêu cầu, worker có thể chưa biết kết quả. Cần dùng định danh chuyển phát ổn định và cơ chế loại trùng của nhà cung cấp nếu có; nếu không, chính sách phải xử lý khả năng gửi trùng với số lần thử lại hữu hạn.
+The diagram does not guarantee the provider sends only once. If a timeout occurs after they accepted the request, the worker may not know the outcome. Use stable delivery identifiers and provider deduplication mechanisms if available; otherwise, policy must handle possible duplicates with bounded retries.
 
-Nếu quan hệ bị thu hồi trong lúc job chờ, worker không được tiếp tục gửi hồ sơ nhạy cảm chỉ vì người nhận từng hợp lệ. Một thông báo tối thiểu về chính việc thu hồi, nếu policy yêu cầu, cần là loại thông báo và quyết định riêng.
+If the relationship is revoked while the job is pending, the worker must not continue sending sensitive dossiers merely because the recipient was once eligible. A minimal notice about the revocation itself, if policy requires it, must be a separate notification type and decision.
 
-Đối với nhóm bảo mật của tổ chức, thành viên nhóm có thể thay đổi. Cần xác định notification gửi tới một endpoint được tổ chức quản lý hay tới từng người có quyền tại một phiên bản cụ thể. Không để một người mới gia nhập nhóm tự nhận toàn bộ thông báo lịch sử đang chờ mà chưa kiểm tra phạm vi.
+For organizational security teams, team membership can change. Define whether notifications go to an organization-managed endpoint or to individual authorized members at a specific version. Do not let a new team member automatically receive all pending historical notifications without scope checks.
 
-Ngay cả sau kiểm tra trước khi gửi vẫn có thể xảy ra thay đổi đồng thời. Vì vậy, nội dung nên ít dữ liệu, còn trang xem chi tiết phải kiểm tra lại quyền tại thời điểm mở. Dữ liệu đã gửi ra ngoài không thể được bảo vệ chỉ bằng việc thu hồi quyền trong cơ sở dữ liệu sau đó.
+Even after pre-send checks, concurrent changes can still occur. Therefore, content should contain minimal data, and detail pages must re-check permissions when opened. Data already sent externally cannot be protected merely by revoking database permissions afterward.
 
-## 11. Chống lạm dụng và xử lý liên hệ không khả dụng
+## 11. Abuse prevention and handling unavailable contacts
 
-Một liên hệ bảo mật có thể nhận cảnh báo cho nhiều tài khoản. Nếu chỉ giới hạn theo account ID, kẻ tấn công vẫn có thể làm đầy cùng một hộp thư qua nhiều tài khoản khác nhau hoặc lạm dụng chức năng mời liên hệ.
+One security contact can receive alerts for multiple accounts. If limited solely by account ID, attackers can still flood the same inbox across different accounts or abuse the contact invitation feature.
 
-Có thể phối hợp ngân sách theo nguồn, tài khoản, người nhận, tenant và loại sự kiện. Việc loại trùng cùng một job cần tách khỏi quyết định giảm tần suất nhiều sự kiện khác nhau.
+Budgets can be combined across source, account, recipient, tenant, and event type. Deduplicating a single job must be kept separate from rate-reducing multiple distinct events.
 
-Các lựa chọn cần được định nghĩa rõ:
+Options must be clearly defined:
 
-- Giới hạn thư mời trước khi quan hệ được chấp nhận.
-- Gộp cảnh báo khởi tạo có cùng tính chất khi phù hợp.
-- Giữ chính sách riêng cho thay đổi yếu tố đã hoàn tất hoặc thay liên hệ bảo mật.
-- Không để lưu lượng khởi tạo rác dùng hết ngân sách và che mọi cảnh báo quan trọng.
-- Ghi nhận quyết định hạn chế gửi mà không làm lộ danh sách người nhận cho người khởi xướng.
+- Rate-limit invitations before a relationship is accepted.
+- Coalesce initiation alerts of similar nature where appropriate.
+- Maintain separate policies for completed factor changes or security contact changes.
+- Do not let junk initiation traffic exhaust budgets and mask critical alerts.
+- Record throttling decisions without disclosing the recipient list to the initiator.
 
-Khi email bị trả lại, số điện thoại không còn hoạt động hoặc push endpoint hết hiệu lực, hệ thống cần phản ánh được độ tin cậy của kênh. Không tự chuyển sang địa chỉ mới do người đang khôi phục đưa ra.
+When emails bounce, phone numbers become inactive, or push endpoints expire, the system needs to reflect channel reliability. Do not automatically switch to a new address provided by the person undergoing recovery.
 
-Nếu có nhiều kênh đã được đăng ký phù hợp, policy có thể chọn cách chuyển tiếp hoặc leo thang đã định trước. Không có kênh khả dụng không đồng nghĩa với “không cần cảnh báo nữa”, cũng không tự cho phép bỏ điều kiện xác minh của luồng khôi phục.
+If multiple registered suitable channels exist, policy can select a predefined failover or escalation path. Having no available channel does not mean “no alert needed,” nor does it permit dropping verification conditions of the recovery flow.
 
-Nếu quy trình bắt buộc phải có một bước thông báo hoặc xem xét trước khi tiếp tục, cần xác định rõ trạng thái chặn và cách xử lý ngoại lệ. Không dùng một lỗi nhà cung cấp để ngầm biến việc khôi phục thành đã được phê duyệt.
+If the workflow requires a notification or review step before proceeding, clearly define the blocking state and exception handling. Do not let a provider failure implicitly turn recovery into approved.
 
-## 12. Lịch sử, quyền riêng tư và khả năng giải thích
+## 12. History, privacy, and explainability
 
-Lịch sử cần đủ để trả lời:
+History must suffice to answer:
 
-- Sự kiện nào tạo ra thông báo?
-- Người nhận được chọn theo quan hệ và phiên bản nào?
-- Policy nào cho phép tiết lộ loại dữ liệu đó?
-- Ý định gửi đã được lưu, nhà cung cấp đã chấp nhận hay có báo cáo chuyển phát?
-- Có quyết định không gửi, thay thế hoặc hạn chế nào?
-- Phản hồi nào đã được nhận và tác động nào thực sự được cho phép?
+- Which event generated the notification?
+- Under which relationship and version was the recipient selected?
+- Which policy permitted disclosing that kind of data?
+- Was the send intent saved, accepted by the provider, or reported delivered?
+- Were there any suppress, replace, or throttle decisions?
+- What responses were received and what impacts were actually permitted?
 
-Tránh một cờ chung “notified = true” cho cả tài khoản nếu thực tế có nhiều người nhận. Nó không thể hiện được người nào bị lỗi, người nào đã mất quyền và ý nghĩa của trạng thái thành công.
+Avoid a single account-wide `notified = true` flag when there are actually multiple recipients. It cannot show who failed, who lost permissions, or the meaning of the success state.
 
-Không cần sao chép nguyên nội dung thư, địa chỉ đầy đủ và mọi biến template vào tất cả log. Có thể giữ tham chiếu, phiên bản template, kết quả chuyển phát và dữ liệu tối thiểu theo chính sách lưu giữ. Nếu cần lưu nội dung để giải quyết tranh chấp, phải kiểm soát quyền đọc và thời hạn tương ứng.
+There is no need to copy raw message text, full addresses, and all template variables into every log. References, template versions, delivery results, and minimal data can be kept under retention policies. If content must be stored for dispute resolution, enforce corresponding read access and retention limits.
 
-Nhân viên hỗ trợ không mặc nhiên có quyền xem mọi liên hệ hoặc mở hồ sơ của người nhận. Quyền truy cập cần gắn với nhiệm vụ, tài khoản và tenant phù hợp. Lịch sử quan hệ cũng có thể tiết lộ quan hệ cá nhân nên cần được bảo vệ.
+Support agents do not inherently have permission to view every contact or open recipient dossiers. Access must be tied to appropriate duties, accounts, and tenants. Relationship history can also reveal personal relationships and therefore requires protection.
 
-## 13. Tình huống vận dụng
+## 13. Applied scenario
 
-Một người dùng mất điện thoại chứa MFA và passkey. Tài khoản đã có một email bảo mật phụ của chính họ và một người thân chỉ được nhận cảnh báo tối thiểu. Trong yêu cầu khôi phục, người dùng khai báo thêm một email mới để trao đổi.
+A user loses a phone containing MFA and passkeys. The account already has a secondary security email of their own and a relative designated to receive minimal alerts only. In the recovery request, the user declares an additional new email for communication.
 
-Mô hình xử lý phù hợp cần thể hiện:
+An appropriate handling model must show:
 
-1. Email mới chưa tự thay thế hai quan hệ nhận cảnh báo đã được thiết lập.
-2. Người thân nhận nội dung theo phạm vi NOTIFICATION_ONLY; thư không chứa OTP, hồ sơ xác minh hay nút thay MFA.
-3. Chủ tài khoản có thể nhận thông tin chi tiết hơn nếu kênh và policy cho phép; nội dung vẫn không tiết lộ bí mật.
-4. Người thân báo không nhận ra hoạt động là một tín hiệu xem xét, không tự trở thành lệnh khóa tài khoản.
-5. Nếu người thân rút khỏi vai trò trước khi một job đang chờ được gửi, hệ thống đánh giá lại job và ghi rõ quyết định.
-6. Khi thay MFA thực sự hoàn tất, cảnh báo dựa trên sự kiện hoàn tất tương ứng, không dựa vào việc đã gửi thư khởi tạo.
-7. Dù các thông báo đều được nhà cung cấp chấp nhận, quyền khôi phục và việc tạo session vẫn phụ thuộc vào bằng chứng và policy của luồng chính.
+1. The new email does not automatically replace the two established alert-receiving relationships.
+2. The relative receives content under `NOTIFICATION_ONLY` scope; the message contains no OTPs, verification dossiers, or MFA-change buttons.
+3. The account owner may receive more detailed information if channels and policy allow; content still discloses no secrets.
+4. The relative reporting unrecognized activity is a review signal, not automatically an account-lock command.
+5. If the relative withdraws from the role before a pending job is sent, the system re-evaluates the job and explicitly records the decision.
+6. When MFA replacement actually completes, the alert is driven by the corresponding completion event, not by having sent an initiation message.
+7. Even if all notifications are accepted by providers, recovery privileges and session creation still depend on evidence and policy of the primary flow.
 
-Trong mô hình dữ liệu và xử lý, **quyền nhận thông tin**, **quyền đưa ra quyết định** và **quyền thực hiện tác vụ** phải được kiểm tra riêng. Một liên hệ bảo mật chỉ có quyền mà quan hệ đã thiết lập thực sự cấp cho họ.
+In the data and processing model, **permission to receive information**, **permission to make decisions**, and **permission to perform actions** must be checked separately. A security contact holds only the permissions that the established relationship actually grants them.

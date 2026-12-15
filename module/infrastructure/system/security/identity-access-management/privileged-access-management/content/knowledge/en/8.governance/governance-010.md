@@ -1,237 +1,237 @@
-# RACI cho PAM
+# RACI for PAM
 
-Trong quản lý truy cập đặc quyền (Privileged Access Management — PAM), một sự cố vận hành có thể bắt đầu từ khoảng trống trách nhiệm: đội PAM cho rằng chủ ứng dụng phải xác nhận quyền, chủ ứng dụng nghĩ đội bảo mật đã kiểm tra, còn tài khoản quản trị vẫn tồn tại mà không ai quyết định có nên giữ lại.
+In Privileged Access Management (PAM), an operational incident can start from an accountability gap: the PAM team assumes the application owner validates permissions, the application owner thinks security already checked them, and an administrative account persists with nobody deciding whether it should stay.
 
-**RACI** giúp làm rõ ai thực hiện, ai chịu trách nhiệm cuối cùng, ai cần được tham vấn và ai cần được thông báo cho từng hoạt động. Với PAM, ma trận này cần nối được việc kiểm kê tài khoản, xác nhận ownership, cấp quyền tối thiểu, JIT/JEA, quản lý vault, luân chuyển credential, giám sát phiên, kiểm toán và ứng phó sự cố.
+**RACI** clarifies who executes, who holds ultimate accountability, who must be consulted, and who must be informed for each activity. For PAM, this matrix must connect account inventory, ownership confirmation, least privilege grants, JIT/JEA, vault management, credential rotation, session monitoring, auditing, and incident response.
 
-Bài học thuộc chương **Governance**, tập trung vào tài khoản quản trị, tài khoản dịch vụ và hạ tầng nhạy cảm. Các vai trò và ma trận bên dưới là mẫu thiết kế để điều chỉnh theo tổ chức, không phải một cơ cấu trách nhiệm bắt buộc hoặc cấu hình của sản phẩm PAM.
+This lesson belongs to the **Governance** chapter and focuses on administrative accounts, service accounts, and sensitive infrastructure. The roles and matrices below are design templates to adapt per organization, not a mandatory accountability structure or configuration of any PAM product.
 
-## 1. Kết quả cần đạt
+## 1. Learning outcomes
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Diễn giải đúng bốn thành phần R, A, C, I và phân biệt trách nhiệm với quyền truy cập kỹ thuật.
-- Chia một quy trình PAM thành các hoạt động có đầu ra đủ rõ để phân công.
-- Lập ma trận có một đầu mối A cho mỗi hoạt động, không bỏ trống người thực hiện.
-- Xử lý trường hợp một người giữ nhiều vai trò, người phê duyệt vắng mặt hoặc owner không còn hợp lệ.
-- Liên kết RACI với workflow, bằng chứng và đường escalation trong vận hành thực tế.
+- Interpret the four components R, A, C, and I accurately and distinguish accountability from technical access rights.
+- Break a PAM process into activities with outputs clear enough to assign.
+- Build a matrix with exactly one A per activity and no missing performers.
+- Handle one person holding multiple roles, absent approvers, or invalid owners.
+- Link RACI to workflows, evidence, and escalation paths in live operations.
 
-## 2. Hiểu đúng R, A, C và I
+## 2. Understanding R, A, C, and I properly
 
-| Ký hiệu | Ý nghĩa | Câu hỏi cần trả lời |
+| Letter | Meaning | Question to answer |
 | --- | --- | --- |
-| R — Responsible | Người hoặc đội trực tiếp thực hiện công việc | Ai tạo ra đầu ra hoặc thực hiện hành động? |
-| A — Accountable | Đầu mối chịu trách nhiệm cuối cùng về kết quả của hoạt động | Ai phải bảo đảm công việc được hoàn tất đúng và xử lý khi không đạt? |
-| C — Consulted | Bên được tham vấn trước hoặc trong quá trình ra quyết định | Cần ý kiến của ai để làm đúng và hiểu tác động? |
-| I — Informed | Bên được thông báo về quyết định hoặc kết quả | Ai cần biết để phối hợp hoặc theo dõi? |
+| R — Responsible | Person or team directly executing the work | Who produces the output or performs the action? |
+| A — Accountable | Single point ultimately accountable for the activity outcome | Who must ensure completion and handle shortfalls? |
+| C — Consulted | Party consulted before or during decision-making | Whose input is needed to get it right and understand impact? |
+| I — Informed | Party notified of decisions or outcomes | Who needs to know to coordinate or monitor? |
 
-Trong mô hình của bài học, **mỗi hoạt động có đúng một A và ít nhất một R**. Có thể có nhiều R khi công việc cần nhiều bên, nhưng phải ghi rõ phần việc và điểm bàn giao. Một vai trò có thể đồng thời là A và R nếu không vi phạm yêu cầu phân tách nhiệm vụ.
+In this lesson’s model, **each activity has exactly one A and at least one R**. Multiple Rs may exist when work spans teams, provided scopes and handoffs are stated. One role may be both A and R if doing so does not violate separation-of-duties requirements.
 
-C là trao đổi hai chiều để lấy ý kiến cần thiết. I chủ yếu là thông báo; được đưa vào danh sách nhận thông báo không tạo ra quyền phủ quyết hoặc thẩm quyền phê duyệt.
+C involves two-way communication to gather required input. I is primarily notification; being on a notification list confers no veto power or approval authority.
 
-### 2.1. A không đồng nghĩa có mọi quyền kỹ thuật
+### 2.1. A does not mean holding all technical rights
 
-Một resource owner có thể chịu trách nhiệm quyết định phạm vi truy cập nhưng không cần biết mật khẩu quản trị. Account owner có thể chịu trách nhiệm nhu cầu tài khoản nhưng không được tự phê duyệt yêu cầu đặc quyền của chính mình.
+A resource owner may be accountable for deciding access scope without needing to know administrative passwords. An account owner may be accountable for account existence need without being allowed to self-approve their own privileged requests.
 
-RACI mô tả trách nhiệm tổ chức. Quyền gọi API, đọc secret, sửa policy hoặc mở phiên phải được quản lý riêng bằng cơ chế phân quyền, xác thực và phê duyệt phù hợp.
+RACI describes organizational accountability. Rights to call APIs, read secrets, edit policies, or open sessions must be governed separately via authorization, authentication, and approval controls.
 
 ```text
-RACI: ai chịu trách nhiệm cho hoạt động?
-Phân quyền: ai được thực hiện thao tác trên hệ thống?
-Workflow: yêu cầu đi qua những quyết định và bước nào?
-Evidence: điều gì chứng minh quyết định và hành động đã xảy ra?
+RACI: who is accountable for the activity?
+Authorization: who may execute operations on the system?
+Workflow: which decisions and steps does a request traverse?
+Evidence: what proves decisions and actions occurred?
 ```
 
-Bốn lớp cần khớp nhau. Việc sửa một ô trong ma trận không tự thay đổi cấu hình quyền trên hệ thống đích.
+All four layers must align. Editing a cell in a matrix does not alter permission configurations on target systems.
 
-### 2.2. Một A không có nghĩa bỏ qua mọi thẩm quyền khác
+### 2.2. One A does not override other authorities
 
-Nếu một yêu cầu gồm quyết định nhu cầu tài khoản, quyết định quyền trên tài nguyên và chấp nhận ngoại lệ rủi ro, đó là các hoạt động khác nhau. Mỗi hoạt động cần A riêng đúng thẩm quyền.
+If a request spans deciding account need, deciding resource access scope, and accepting a risk exception, those are distinct activities. Each activity needs its own A with matching authority.
 
-Không nên ghép cả quy trình thành một hàng rồi chỉ định nhiều A để thể hiện rằng nhiều bên cùng tham gia. Cách đó làm mất ranh giới quyết định. Hãy tách hoạt động và mô tả điều kiện để bước sau được phép bắt đầu.
+Do not collapse an entire process into one row and assign multiple As to show multi-team involvement. That blurs decision boundaries. Split the activities and specify conditions before the next step may start.
 
-## 3. Chọn đúng vai trò trước khi lập ma trận
+## 3. Selecting the right roles before building a matrix
 
-Các ký hiệu sau dùng nhất quán trong bài. Khi áp dụng, cần ánh xạ chúng tới đơn vị và người có thẩm quyền thực tế.
+The codes below are used consistently throughout this lesson. When applying them, map them to actual organizational units and authorized individuals.
 
-| Ký hiệu | Vai trò | Phạm vi chính |
+| Code | Role | Primary scope |
 | --- | --- | --- |
-| GOV | Chủ sở hữu chương trình/chính sách PAM | Phạm vi chương trình, quy tắc trách nhiệm và điều phối các khoảng trống |
-| AO | Account owner | Mục đích, nhu cầu tồn tại và vòng đời tài khoản |
-| RO | Resource owner | Điều kiện và phạm vi tác động lên tài nguyên |
-| TECH | Technical owner/đội vận hành dịch vụ | Phụ thuộc ứng dụng, tính đúng kỹ thuật và khôi phục dịch vụ |
-| OPS | Đội vận hành IAM/PAM | Thực thi quản lý tài khoản, vault, phiên và cơ chế cấp/thu hồi được giao |
-| SEC | Đội bảo mật/giám sát | Phân tích rủi ro, giám sát và hỗ trợ xử lý bất thường |
-| REQ | Người hoặc chủ thể yêu cầu | Cung cấp nhu cầu và thực hiện công việc trong phạm vi được cấp |
-| APP | Người phê duyệt được ủy quyền | Quyết định truy cập trong phạm vi ủy quyền của RO hoặc chính sách tương ứng |
-| IC | Người điều phối sự cố được chỉ định | Điều phối quyết định và phối hợp theo quy trình ứng phó |
-| RISK | Người có thẩm quyền chấp nhận rủi ro | Quyết định ngoại lệ trong phạm vi được tổ chức giao |
-| REV | Bên xem xét/đánh giá độc lập | Kiểm tra bằng chứng và kết luận với mức độc lập phù hợp |
+| GOV | PAM program/policy owner | Program scope, accountability rules, and coordinating gaps |
+| AO | Account owner | Purpose, existence need, and account lifecycle |
+| RO | Resource owner | Conditions and scope of impact on target resources |
+| TECH | Technical owner/service operations team | Application dependencies, technical correctness, and service recovery |
+| OPS | IAM/PAM operations team | Operating assigned account, vault, session, and provisioning/revocation mechanisms |
+| SEC | Security/monitoring team | Risk analysis, monitoring, and supporting anomaly response |
+| REQ | Requester or requesting subject | Providing business need and performing work within granted scope |
+| APP | Delegated approver | Deciding access within authority delegated by RO or corresponding policy |
+| IC | Designated incident coordinator | Coordinating incident decisions and response actions per process |
+| RISK | Risk acceptance authority | Deciding exceptions within organizationally delegated scope |
+| REV | Independent reviewer/assessor | Evaluating evidence and reaching conclusions with appropriate independence |
 
-Không mặc định OPS là owner nghiệp vụ của mọi tài khoản trong vault. Không mặc định SEC có quyền chấp nhận mọi rủi ro vì họ hiểu bảo mật. Quyền quyết định cần xuất phát từ cơ chế ủy quyền của tổ chức.
+Do not assume OPS is the business owner of every account in the vault. Do not assume SEC holds authority to accept every risk simply because they understand security. Decision authority must derive from organizational delegation.
 
-Một người có thể là AO và TECH của một dịch vụ. Một nhóm có thể thực hiện cả OPS và SEC ở tổ chức nhỏ. Những trường hợp đó phải được xử lý ở cấp danh tính và hành động, không chỉ nhìn tên vai trò khác nhau trong bảng.
+One person may be both AO and TECH for a service. One team may handle both OPS and SEC in a small organization. Such overlaps must be governed at the identity and action level, not merely by differing role names in a table.
 
-## 4. Chia hoạt động theo kết quả có thể kiểm chứng
+## 4. Splitting activities by verifiable outcomes
 
-Một hàng như “quản lý tài khoản đặc quyền” quá rộng vì bao gồm nhiều quyết định và hành động. Nên chia thành các đầu ra rõ ràng:
-
-```text
-Xác nhận nhu cầu tồn tại
-  -> đầu ra: mục đích và owner được xác nhận
-
-Phê duyệt phạm vi quyền
-  -> đầu ra: capability, tài nguyên và điều kiện được duyệt
-
-Triển khai quyền đã duyệt
-  -> đầu ra: cấu hình thực tế khớp hồ sơ phê duyệt
-
-Thu hồi sau thời hạn
-  -> đầu ra: quyền mất hiệu lực trên phạm vi đích, hoặc trạng thái chưa xác định
-
-Xem xét độc lập
-  -> đầu ra: kết luận, phát hiện và việc cần khắc phục
-```
-
-Với mỗi hoạt động, cần bổ sung điều kiện đầu vào, thời hạn theo profile, nguồn bằng chứng và đường escalation. RACI không thay runbook, nhưng phải đủ rõ để biết ai sở hữu kết quả khi runbook thất bại.
-
-### Khi có nhiều R
-
-Ví dụ, TECH và OPS cùng tham gia luân chuyển credential:
-
-- TECH xác định consumer, cách cập nhật, ảnh hưởng và kiểm tra dịch vụ.
-- OPS thực hiện phần quản lý credential/vault được giao và ghi kết quả.
-- A của hoạt động bảo đảm các phần được phối hợp, xử lý lỗi và không đóng việc khi còn consumer chưa rõ.
-
-“Nhiều R” không nên có nghĩa ai cũng nghĩ bên kia sẽ bắt đầu. Cần chỉ định người điều phối hoặc điểm tiếp nhận công việc trong workflow.
-
-## 5. Ma trận cho inventory và vòng đời tài khoản
-
-Trong các bảng, cột A chỉ có một vai trò. Một vai trò xuất hiện cả A và R nghĩa là vừa chịu trách nhiệm cuối cùng vừa thực hiện phần việc tương ứng. Danh sách C/I có thể được điều chỉnh để tránh thông báo không cần thiết hoặc lộ thông tin nhạy cảm.
-
-| Mã | Hoạt động và đầu ra | A | R | C | I |
-| --- | --- | --- | --- | --- | --- |
-| L1 | Duy trì phạm vi và quy tắc trách nhiệm của chương trình PAM | GOV | GOV, SEC | OPS, AO, RO, TECH | Các đơn vị áp dụng |
-| L2 | Phát hiện, định danh và ghi nhận tài khoản trong phạm vi | GOV | OPS | TECH, RO, SEC | AO nếu đã xác định |
-| L3 | Xác nhận nhu cầu tồn tại và nhận ownership tài khoản | AO | AO, TECH | RO, SEC | OPS, GOV |
-| L4 | Xác nhận phạm vi quyền cần thiết trên tài nguyên | RO | TECH, AO | OPS, SEC | GOV |
-| L5 | Triển khai tài khoản/quyền đúng hồ sơ đã được duyệt | OPS | OPS | TECH, RO | AO, SEC |
-| L6 | Xác nhận hết nhu cầu sử dụng tài khoản | AO | AO, TECH | RO, SEC | OPS |
-| L7 | Thực hiện thu hồi theo quyết định hợp lệ và ghi kết quả | OPS | OPS, TECH | RO, SEC | AO |
-| L8 | Điều phối xử lý tài khoản chưa có owner hợp lệ | GOV | OPS, TECH | RO, SEC | Bên sở hữu dịch vụ liên quan |
-
-### Giải thích các ranh giới quan trọng
-
-**L2 và L3:** phát hiện một tài khoản chưa có owner vẫn phải có đầu mối chịu trách nhiệm điều phối. Không để L2 phụ thuộc vào một AO chưa tồn tại. Khi tìm được owner ứng viên, cần xác nhận thẩm quyền và việc nhận trách nhiệm trước khi coi L3 hoàn tất.
-
-**L4 và L5:** RO chịu trách nhiệm về phạm vi quyền được chấp nhận trên tài nguyên. OPS chịu trách nhiệm triển khai đúng quyết định đó. OPS không được tự mở rộng quyền để “cho chạy được” rồi xem đó là một phần triển khai thông thường.
-
-**L6 và L7:** AO xác nhận nhu cầu đã kết thúc; OPS/TECH thực hiện việc thu hồi và kiểm tra. Một email “không dùng nữa” chưa chứng minh principal, credential và phiên trên đích đã mất tác dụng.
-
-**L8:** GOV chịu trách nhiệm giải quyết khoảng trống điều phối, không tự trở thành owner nghiệp vụ vĩnh viễn. Nếu có trách nhiệm tạm thời, cần ghi phạm vi, thời hạn và người chấp nhận đúng thẩm quyền.
-
-Các bước bắt buộc theo sự kiện nhân sự hoặc ứng phó sự cố cần tuân theo chính sách tương ứng. Không để việc chưa tìm được AO làm trì hoãn vô thời hạn một quyết định thu hồi đã có thẩm quyền.
-
-## 6. Ma trận cho sử dụng quyền và vận hành PAM
-
-| Mã | Hoạt động và đầu ra | A | R | C | I |
-| --- | --- | --- | --- | --- | --- |
-| O1 | Lập yêu cầu truy cập đúng mục đích, đích và thời gian | REQ | REQ | TECH | AO, RO |
-| O2 | Quyết định truy cập theo phạm vi ủy quyền | RO | APP | TECH, SEC khi điều kiện yêu cầu | REQ, OPS |
-| O3 | Kích hoạt quyền JIT/phiên theo quyết định hợp lệ | OPS | OPS | TECH | REQ, APP |
-| O4 | Luân chuyển credential có đánh giá phụ thuộc và kết quả dịch vụ | TECH | TECH, OPS | AO, RO | SEC |
-| O5 | Thu thập, bảo vệ và chuyển bằng chứng tới nơi quản lý | OPS | OPS | SEC, TECH | GOV |
-| O6 | Giám sát, phân loại và xử lý tín hiệu truy cập bất thường | SEC | SEC | OPS, TECH | AO, RO theo phạm vi |
-| O7 | Thu hồi quyền/phiên theo thời hạn và xác minh kết quả | OPS | OPS, TECH | SEC | REQ, AO, RO |
-| O8 | Xem xét định kỳ quyền còn cần thiết trên tài nguyên | RO | AO, TECH | OPS, SEC | GOV |
-
-### O2: phê duyệt được ủy quyền vẫn phải có ranh giới
-
-APP thực hiện quyết định trong phạm vi được RO hoặc cơ chế thẩm quyền tương ứng ủy quyền; RO là đầu mối chịu trách nhiệm cuối cùng về hoạt động này trong ma trận mẫu.
-
-Điều đó không có nghĩa mọi yêu cầu luôn cần hai lần bấm duyệt của RO và APP. Workflow phải xác định rõ ai được ra quyết định cho trường hợp cụ thể. Nếu cần nhiều cấp phê duyệt, hãy mô tả từng điều kiện và trách nhiệm riêng, không tự suy từ số người xuất hiện trong RACI.
-
-Nếu RO trực tiếp quyết định thì người giữ vai trò RO cũng thực hiện R của O2. Dù cách nào, cần kiểm tra người phê duyệt không phải người yêu cầu khi chính sách yêu cầu độc lập, và quyết định không vượt tài nguyên, capability hoặc thời gian được ủy quyền.
-
-### O3: OPS thực thi quyết định, không thay thế quyết định
-
-OPS có thể vận hành một cơ chế kích hoạt tự động. RACI vẫn phải chỉ ra đội chịu trách nhiệm khi cơ chế đó cấp sai quyền hoặc bỏ qua điều kiện.
-
-Nếu yêu cầu bị lỗi kỹ thuật, OPS không tự chuyển sang một tài khoản toàn quyền ngoài hồ sơ đã duyệt. Thay đổi phạm vi phải quay lại quyết định đúng thẩm quyền hoặc đường khẩn cấp đã được định nghĩa.
-
-### O4: luân chuyển không kết thúc ở vault
-
-TECH chịu trách nhiệm phối hợp đánh giá consumer, cập nhật ứng dụng, cache, kết nối dài hạn và kiểm tra dịch vụ. OPS thực hiện các phần quản lý secret/vault được giao và cung cấp bằng chứng.
-
-Cần ghi rõ ai xác nhận credential cũ hết tác dụng, ai xác nhận workload hoạt động và ai quyết định phương án khôi phục khi lỗi. Một sự kiện vault báo thành công chưa đủ để đóng toàn bộ O4.
-
-### O5 và O6: có log khác với có người xử lý
-
-OPS giữ trách nhiệm vận hành đường thu thập và bảo vệ bằng chứng được giao. SEC chịu trách nhiệm phân tích và xử lý tín hiệu theo quy trình. Nếu pipeline log hỏng, không đẩy toàn bộ trách nhiệm sang người phân tích; nếu log đã có nhưng cảnh báo không được xử lý, cần xem hoạt động O6.
-
-Giới hạn lưu giữ, quyền xem bằng chứng và cách lọc secret phải được quy định trong chính sách liên quan. I không có nghĩa được đọc mọi bản ghi phiên hoặc dữ liệu nhạy cảm.
-
-### O7: thu hồi cần một kết quả có thể tin cậy
-
-Phải phân biệt hết hạn theo yêu cầu, hành động thu hồi đã gửi và quyền thực tế không còn hiệu lực. Khi chưa xác nhận được, OPS giữ trạng thái chưa xác định, phối hợp TECH/SEC và escalation theo profile; không đóng việc chỉ vì hết thời gian chờ.
-
-Việc cùng OPS thực hiện và kiểm tra kỹ thuật thường ngày không tự thay thế đánh giá độc lập. Những hoạt động yêu cầu tách người triển khai với người xác nhận phải được thể hiện trong workflow và ma trận chi tiết phù hợp.
-
-## 7. Ma trận cho ngoại lệ, sự cố và đánh giá độc lập
-
-| Mã | Hoạt động và đầu ra | A | R | C | I |
-| --- | --- | --- | --- | --- | --- |
-| G1 | Quyết định ngoại lệ rủi ro có phạm vi và thời hạn | RISK | AO, TECH lập hồ sơ | RO, SEC, OPS | GOV và bên thực hiện liên quan |
-| G2 | Điều phối containment và xử lý sự cố đặc quyền | IC | SEC, OPS, TECH | AO, RO | GOV, RISK theo mức độ |
-| G3 | Điều phối sử dụng break-glass theo chính sách khẩn cấp | IC | OPS, TECH | RO, SEC nếu có thể liên hệ | AO, GOV |
-| G4 | Xem xét độc lập bằng chứng và kết luận đánh giá | REV | REV | AO, RO, TECH, OPS, SEC | GOV, RISK theo phạm vi |
-
-### Ngoại lệ không chỉ là một phê duyệt kỹ thuật
-
-Trong G1, AO/TECH lập hồ sơ về nhu cầu, hạn chế, tác động, kiểm soát bù và kế hoạch xử lý. SEC tham vấn về rủi ro; RISK ra quyết định trong thẩm quyền được giao.
-
-Chấp nhận rủi ro không tự cấp quyền trên mọi tài nguyên. Nếu ngoại lệ kéo theo thay đổi phạm vi truy cập, quyết định của RO và triển khai tương ứng vẫn cần được thực hiện. Các điều kiện này là các hoạt động khác nhau nên không tạo thêm A trong cùng một hàng.
-
-### Thẩm quyền khẩn cấp phải được xác định trước
-
-G2 và G3 chỉ áp dụng khi tổ chức có quy trình chỉ định IC và ủy quyền tương ứng. Bảng RACI không tự cho phép bất kỳ người nào xưng là người điều phối rồi bỏ qua kiểm soát.
-
-Nếu quy trình ứng phó cần quyết định khẩn cấp khi một bên C không liên hệ được, phải có điều kiện, phạm vi và bằng chứng cho tình huống đó. Không đặt một người không thể liên hệ thành điểm chặn tuyệt đối mà chưa thiết kế đường dự phòng.
-
-Break-glass cần giữ được danh tính người dùng thực tế, lý do, thời gian, phạm vi và xem xét sau sử dụng. Việc review sau sự kiện không thay thế yêu cầu có thẩm quyền tại thời điểm sử dụng, trừ khi chính sách khẩn cấp đã xác định cơ chế đó.
-
-### Độc lập phải được xét ở cấp con người
-
-G4 dùng vai trò REV để tách kết luận đánh giá khỏi người tự triển khai kiểm soát. Nếu cùng một người vừa triển khai vừa đóng vai REV, tên cột khác nhau không tạo ra độc lập.
-
-Ở tổ chức nhỏ, có thể cần reviewer từ đội khác, kiểm tra của cấp có thẩm quyền hoặc cơ chế kiểm soát bù đã được chấp thuận. Cần ghi giới hạn và lý do thay vì tuyên bố độc lập hình thức.
-
-## 8. Ánh xạ RACI vào người thực và workflow
-
-### 8.1. Role phải phân giải được theo phạm vi
-
-`RO` không phải một người duy nhất cho cả tổ chức. Người giữ vai trò phụ thuộc tài nguyên, môi trường, đơn vị và thời điểm. `AO` cũng cần liên kết đúng principal và vòng đời tài khoản.
-
-Một bản ghi ánh xạ nên chứa:
+A row like “manage privileged accounts” is too broad because it bundles many decisions and actions. Split it into clear outputs:
 
 ```text
-Vai trò tổ chức
-Phạm vi tài nguyên/tài khoản
-Người hoặc nhóm được chỉ định
-Người chịu trách nhiệm hiện tại có thể liên hệ
-Nguồn thẩm quyền và bằng chứng nhận trách nhiệm
-Thời gian hiệu lực
-Đại diện dự phòng và giới hạn ủy quyền
-Đường escalation
+Confirm existence need
+  -> output: purpose and owner confirmed
+
+Approve privilege scope
+  -> output: capabilities, resources, and conditions approved
+
+Implement approved privileges
+  -> output: actual configuration matches approval record
+
+Revoke at expiration
+  -> output: privileges inactive across target scope, or unverified status recorded
+
+Independent review
+  -> output: conclusions, findings, and required remediation
 ```
 
-Một mailbox nhóm chỉ là kênh liên hệ nếu không có cơ chế giao việc và người nhận trách nhiệm. Một nhóm có nhiều thành viên vẫn cần cách xác định ai là người tiếp nhận và ai được ra quyết định cho công việc cụ thể.
+For each activity, add input conditions, profile-based deadlines, evidence sources, and escalation paths. RACI does not replace runbooks, yet must clarify who owns outcomes when a runbook fails.
 
-### 8.2. Phân giải từ nguồn tin cậy
+### When multiple Rs exist
 
-Workflow phải lấy người phê duyệt và phạm vi thẩm quyền từ nguồn được quản lý. Không tin trường `approver_id`, `owner_id` hoặc nhãn môi trường do chính người yêu cầu gửi lên mà chưa đối chiếu.
+For example, TECH and OPS collaborate on credential rotation:
 
-Giả mã dưới đây chỉ minh họa ý tưởng, không phải chương trình triển khai:
+- TECH identifies consumers, update methods, impact, and service verification.
+- OPS executes assigned credential/vault tasks and logs results.
+- The activity’s A ensures coordination, error handling, and prevents closing while consumers remain unknown.
+
+“Multiple Rs” must never mean each party waits for the other to start. Designate a coordinator or intake point in the workflow.
+
+## 5. Matrix for account inventory and lifecycle
+
+In these tables, column A contains only one role. A role appearing in both A and R is both ultimately accountable and executing its corresponding part. C/I lists can be tailored to avoid noisy alerts or sensitive data exposure.
+
+| ID | Activity and output | A | R | C | I |
+| --- | --- | --- | --- | --- | --- |
+| L1 | Maintain PAM program scope and accountability rules | GOV | GOV, SEC | OPS, AO, RO, TECH | Applicable units |
+| L2 | Discover, identify, and record in-scope accounts | GOV | OPS | TECH, RO, SEC | AO if identified |
+| L3 | Confirm existence need and accept account ownership | AO | AO, TECH | RO, SEC | OPS, GOV |
+| L4 | Confirm required privilege scope on resources | RO | TECH, AO | OPS, SEC | GOV |
+| L5 | Provision accounts/privileges matching approved profile | OPS | OPS | TECH, RO | AO, SEC |
+| L6 | Confirm end of account usage need | AO | AO, TECH | RO, SEC | OPS |
+| L7 | Execute revocation per valid decision and record outcome | OPS | OPS, TECH | RO, SEC | AO |
+| L8 | Coordinate handling of accounts lacking valid owner | GOV | OPS, TECH | RO, SEC | Related service owners |
+
+### Explaining critical boundaries
+
+**L2 and L3:** discovering an ownerless account still requires a coordinated owner. Do not block L2 on a non-existent AO. Once a candidate owner is found, verify authority and acceptance before marking L3 complete.
+
+**L4 and L5:** RO is accountable for approved privilege scope on resources. OPS is accountable for implementing that exact decision. OPS must not expand rights “to make it work” and treat that as routine implementation.
+
+**L6 and L7:** AO confirms need has ended; OPS/TECH execute revocation and verify. An email saying “no longer used” does not prove target principals, credentials, and sessions lost validity.
+
+**L8:** GOV owns resolving coordination gaps rather than becoming permanent business owner. If interim responsibility is assigned, record scope, duration, and proper approval.
+
+Mandatory actions from HR events or incident response must follow respective policies. Do not let searching for an AO indefinitely delay an authorized revocation decision.
+
+## 6. Matrix for privilege usage and PAM operations
+
+| ID | Activity and output | A | R | C | I |
+| --- | --- | --- | --- | --- | --- |
+| O1 | Submit access request with valid purpose, target, and timeframe | REQ | REQ | TECH | AO, RO |
+| O2 | Decide access within delegated authority | RO | APP | TECH, SEC when required by conditions | REQ, OPS |
+| O3 | Activate JIT privileges/sessions per valid decision | OPS | OPS | TECH | REQ, APP |
+| O4 | Rotate credentials assessing dependencies and service outcomes | TECH | TECH, OPS | AO, RO | SEC |
+| O5 | Collect, protect, and forward evidence to managed store | OPS | OPS | SEC, TECH | GOV |
+| O6 | Monitor, triage, and handle anomalous access signals | SEC | SEC | OPS, TECH | AO, RO per scope |
+| O7 | Revoke privileges/sessions at expiration and verify outcomes | OPS | OPS, TECH | SEC | REQ, AO, RO |
+| O8 | Periodically review remaining needed privileges on resources | RO | AO, TECH | OPS, SEC | GOV |
+
+### O2: delegated approval still has boundaries
+
+APP executes decisions within authority delegated by RO or equivalent policy; RO holds ultimate accountability for this activity in the sample matrix.
+
+That does not mean every request requires two separate clicks from RO and APP. Workflows must specify who decides each case. When multi-level approval is required, state separate conditions and duties rather than inferring them from headcount in RACI.
+
+If RO decides directly, the person holding RO also performs O2’s R. Either way, verify the approver is not the requester when independence is required, and that the decision stays within authorized resources, capabilities, and time limits.
+
+### O3: OPS enforces decisions, not replaces them
+
+OPS may operate automated activation mechanisms. RACI must still identify who is accountable when that mechanism grants excessive rights or skips checks.
+
+If a request fails technically, OPS must not switch to a full-admin account outside the approved record. Scope changes must return to proper authority or a defined emergency path.
+
+### O4: rotation does not end at the vault
+
+TECH is accountable for coordinating consumer checks, app updates, caches, long-lived connections, and service checks. OPS executes assigned secret/vault steps and supplies evidence.
+
+Specify who confirms old credentials lose validity, who confirms workloads run properly, and who decides rollback on failure. A vault success event alone cannot close all of O4.
+
+### O5 and O6: having logs differs from handling them
+
+OPS owns operating the assigned collection pipeline and protecting evidence. SEC owns analyzing and handling signals per procedure. If a logging pipeline breaks, do not shift full blame onto analysts; if logs exist yet alerts go unhandled, inspect activity O6.
+
+Retention limits, evidence viewing rights, and secret filtering must appear in relevant policies. Being I does not grant access to read every session recording or sensitive record.
+
+### O7: revocation requires a trustworthy outcome
+
+Distinguish requested expiration, dispatched revocation action, and actual loss of effective privilege. When unconfirmed, OPS retains unverified status, coordinates with TECH/SEC, and escalates per profile—never closing solely because a timeout elapsed.
+
+Routine technical checks by OPS do not replace independent review. Activities requiring separation between implementer and verifier must reflect that in workflows and detailed matrices.
+
+## 7. Matrix for exceptions, incidents, and independent review
+
+| ID | Activity and output | A | R | C | I |
+| --- | --- | --- | --- | --- | --- |
+| G1 | Decide risk exception with scope and expiration | RISK | AO, TECH prepare record | RO, SEC, OPS | GOV and relevant implementers |
+| G2 | Coordinate containment and privileged incident response | IC | SEC, OPS, TECH | AO, RO | GOV, RISK by severity |
+| G3 | Coordinate break-glass usage per emergency policy | IC | OPS, TECH | RO, SEC if reachable | AO, GOV |
+| G4 | Independently review evidence and reach assessment conclusion | REV | REV | AO, RO, TECH, OPS, SEC | GOV, RISK per scope |
+
+### Exceptions are more than technical approval
+
+In G1, AO/TECH document need, constraints, impact, compensating controls, and remediation plan. SEC advises on risk; RISK decides within delegated authority.
+
+Risk acceptance does not automatically grant permissions across resources. If an exception entails access scope changes, RO decisions and corresponding enforcement still apply. Because these are separate activities, do not add multiple As to one row.
+
+### Emergency authority must be pre-defined
+
+G2 and G3 apply only where the organization designates ICs and corresponding delegation. A RACI table does not empower anyone to declare themselves coordinator and bypass controls.
+
+If response procedures require emergency decisions when a C party is unreachable, define criteria, scope, and evidence for that case. Never turn an unreachable person into an absolute blocker without designing a fallback.
+
+Break-glass must preserve actual user identity, rationale, timeframe, scope, and post-use review. Post-event review does not replace authorization required at usage time unless emergency policy explicitly defines that mechanism.
+
+### Independence must be evaluated at human level
+
+G4 uses REV to separate assessment conclusions from those implementing controls. If the same person both implements and acts as REV, different column names create no independence.
+
+In small organizations, reviewers from another team, supervisory checks, or approved compensating controls may be needed. Document limits and rationale rather than claiming formalistic independence.
+
+## 8. Mapping RACI to real people and workflows
+
+### 8.1. Roles must resolve by scope
+
+`RO` is not one person organization-wide. Role holders depend on resource, environment, business unit, and time. `AO` must likewise link to exact principals and account lifecycles.
+
+A mapping record should contain:
+
+```text
+Organizational role
+Resource/account scope
+Designated person or group
+Current reachable accountable person
+Authority source and acceptance evidence
+Validity period
+Backup delegate and delegation limits
+Escalation path
+```
+
+A group mailbox is merely a contact channel without work assignment and accountability tracking. A multi-member group still needs clarity on who picks up work and who holds decision authority for specific tasks.
+
+### 8.2. Resolving from authoritative sources
+
+Workflows must fetch approvers and authority scope from managed sources. Never trust `approver_id`, `owner_id`, or environment labels submitted by the requester without verification.
+
+The pseudocode below illustrates the concept only, not production code:
 
 ```text
 subject = authenticated_subject()
@@ -248,48 +248,48 @@ record_request_and_routing(subject, request, role_mapping.version)
 route_to_approval(approver, request)
 ```
 
-Nếu phạm vi yêu cầu đi qua nhiều RO, có thể phải tách thành các quyết định theo tài nguyên hoặc dùng cơ chế ủy quyền liên phạm vi được phê duyệt. Không chọn ngẫu nhiên một RO rồi coi người đó có thẩm quyền với tất cả đích.
+If request scope spans multiple ROs, split into per-resource decisions or use an approved cross-scope delegation mechanism. Never pick one RO arbitrarily and assume authority over all targets.
 
-### 8.3. Workflow phải giữ được dấu vết từng vai trò
+### 8.3. Workflows must preserve per-role trails
 
-Mỗi lần thực hiện nên liên kết được:
+Each execution should link:
 
-- Mã hoạt động RACI và phiên bản ma trận áp dụng.
-- Danh tính người yêu cầu, người quyết định và người thực hiện thực tế.
-- Tài khoản, capability, tài nguyên và khoảng thời gian liên quan.
-- Nguồn ủy quyền, quyết định, thay đổi cấu hình và kết quả trên đích.
-- Phần chưa xác định, escalation và người tiếp nhận tiếp theo.
+- RACI activity ID and applicable matrix version.
+- Identities of requester, decision-maker, and actual performer.
+- Account, capability, resource, and timeframe involved.
+- Delegation source, decision, configuration change, and target outcome.
+- Unverified items, escalations, and next recipient.
 
-Không nhất thiết phải chép toàn bộ ma trận vào mỗi sự kiện. Cần tham chiếu được tới phiên bản và giữ đủ thông tin để giải thích ai giữ vai trò nào tại thời điểm hành động.
+Do not copy the entire matrix into every event. Reference the version and store sufficient context to explain who held which role at action time.
 
-### 8.4. Người vắng mặt và chuyển giao trách nhiệm
+### 8.4. Absent owners and responsibility handovers
 
-Người dự phòng chỉ được xử lý trong phạm vi ủy quyền còn hiệu lực. Không tự chọn người đang online hoặc người đã từng bấm duyệt một yêu cầu cũ.
+Backups act only within valid delegated scope. Do not randomly pick whoever is online or approved a prior request.
 
-Khi AO/RO chuyển vị trí, cập nhật ánh xạ và chuyển giao có chấp nhận. Nếu người cũ không còn hợp lệ mà chưa có người mới, phải thể hiện khoảng trống và dùng escalation; không tiếp tục ghi họ là A để bảng trông đầy đủ.
+When AO/RO transfers roles, update mappings and execute handover with acceptance. If the former holder is no longer valid and no replacement exists, surface the gap and escalate rather than keeping them listed as A to make the table look complete.
 
-RACI cần nêu nơi tiếp nhận khi có khoảng trống. Với tài khoản thiếu owner, hoạt động L8 bảo đảm có trách nhiệm điều phối mà chưa giả vờ đã có owner nghiệp vụ.
+RACI must show intake points for gaps. For ownerless accounts, activity L8 ensures coordination accountability without pretending a business owner exists.
 
-## 9. Ví dụ: yêu cầu JIT trên database production
+## 9. Example: JIT request on a production database
 
-Một người trực cần thực hiện tác vụ bảo trì đã được định nghĩa trên database production trong 20 phút. Con số này chỉ mô tả tình huống, không phải thời lượng chuẩn cho mọi môi trường.
+An on-call engineer needs to perform a defined maintenance task on a production database for 20 minutes. This number illustrates the scenario only, not a universal duration across environments.
 
-### Luồng bình thường
+### Normal flow
 
-1. **O1:** REQ nêu tác vụ, đích, thời gian và lý do. TECH được hỏi nếu cần làm rõ ảnh hưởng kỹ thuật.
-2. **O2:** APP được phân giải từ nguồn thẩm quyền của RO, kiểm tra phạm vi và xung đột với REQ. RO chịu trách nhiệm cuối cùng cho cơ chế quyết định trong phạm vi của mình.
-3. **O3:** OPS hoặc cơ chế tự động do OPS vận hành chỉ kích hoạt capability trên tập đích được duyệt, trong khoảng thời gian được cấp.
-4. **O5/O6:** bằng chứng được thu thập; SEC theo dõi các tín hiệu thuộc quy trình giám sát.
-5. **O7:** khi đến hạn, OPS/TECH kiểm tra kết thúc quyền, gồm những token hoặc phiên liên quan theo khả năng nền tảng. Phần chưa xác nhận được tiếp tục là việc đang mở.
+1. **O1:** REQ specifies task, target, duration, and rationale. TECH is consulted if technical impact needs clarification.
+2. **O2:** APP resolves from RO’s authority source, checking scope and conflicts with REQ. RO remains ultimately accountable for the decision mechanism within their scope.
+3. **O3:** OPS or OPS-run automation activates capabilities only on approved targets for the granted window.
+4. **O5/O6:** evidence is collected; SEC monitors signals under monitoring workflows.
+5. **O7:** at expiration, OPS/TECH verify termination, including relevant tokens or sessions per platform capability. Unverified parts remain open tasks.
 
-### Khi người trực đồng thời là quản trị viên PAM
+### When the on-call engineer is also a PAM admin
 
-Người đó có thể giữ vai trò REQ và cũng thuộc đội OPS. Điều này không cho phép họ dùng quyền sửa workflow để tự trở thành APP hoặc đổi target của yêu cầu.
+That person may act as REQ while belonging to OPS. This does not permit them to edit workflows to become APP or alter request targets.
 
-Cần kiểm soát quyền sửa chính sách, ánh xạ approver và cấu hình thực thi. Nếu chính sách yêu cầu độc lập, một người khác đúng thẩm quyền phải quyết định truy cập. Log phải giữ danh tính thực tế thay vì chỉ ghi “đội PAM”.
+Control permissions to edit policies, approver mappings, and enforcement configurations. Where policy requires independence, another authorized person must decide access. Logs must record the real individual identity rather than merely “PAM team.”
 
-### Khi thu hồi chưa được xác nhận
+### When revocation is unconfirmed
 
-PAM báo đã kết thúc lần kích hoạt nhưng kết nối database vẫn có khả năng thực hiện tác vụ. OPS không được đóng O7 theo thông báo phía PAM. TECH xác định hành vi phiên/token, SEC hỗ trợ đánh giá rủi ro và việc được escalation theo profile.
+PAM reports activation ended, yet a database connection can still execute tasks. OPS must not close O7 solely on PAM’s notice. TECH determines session/token behavior, SEC supports risk evaluation, and the item escalates per profile.
 
-Nếu chuyển thành sự cố, IC tiếp nhận trách nhiệm điều phối G2. Điều đó không xóa lịch sử O7 hoặc biến kết quả chưa xác định thành đã thu hồi; workflow phải giữ liên kết giữa công việc vận hành và hồ sơ sự cố.
+If elevated to an incident, IC assumes G2 coordination accountability. That does not erase O7 history or turn an unverified result into revoked; workflows must link operational tasks and incident records.

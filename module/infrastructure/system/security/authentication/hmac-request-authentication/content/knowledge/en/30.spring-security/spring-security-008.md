@@ -1,105 +1,105 @@
-# Request matcher trong Spring Security: xác định chính xác HTTP request cần xác thực HMAC
+# Request Matcher in Spring Security: Accurately Identifying HTTP Requests Requiring HMAC Authentication
 
-## 1. Bối cảnh và mục tiêu
+## 1. Context and Objectives
 
-Trong module `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`, một HTTP client ký request bằng shared secret và server xác minh chữ ký trên **canonical request** đã thỏa thuận (method, URI, những header được ký và/hoặc body). Bên cạnh việc tính toán HMAC đúng, server phải trả lời câu hỏi quan trọng: **request nào bắt buộc đi qua cơ chế HMAC?**
+In the `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION` module, an HTTP client signs a request using a shared secret and the server verifies the signature against an agreed **canonical request** (method, URI, signed headers, and/or body). Beyond computing the HMAC correctly, the server must answer a critical question: **which requests are required to pass through the HMAC mechanism?**
 
-Đó là vai trò của **RequestMatcher** trong Spring Security. Đây là một cơ chế so khớp request để quyết định áp dụng chuỗi filter hoặc quy tắc bảo mật nào. RequestMatcher **không tự kiểm tra chữ ký HMAC** và **không tự cấp quyền truy cập**.
+That is the role of **RequestMatcher** in Spring Security. It is a request-matching mechanism that decides which filter chain or security rule applies. A RequestMatcher **does not verify HMAC signatures itself** and **does not grant access permissions on its own**.
 
-Sau bài học, người học có thể:
+After this lesson, the learner will be able to:
 
-- Phân biệt `securityMatcher(...)`, `requestMatchers(...)` và `OncePerRequestFilter.shouldNotFilter(...)`.
-- Thiết kế phạm vi endpoint HMAC theo HTTP method, path và, khi cần, đặc điểm khác của request.
-- Cấu hình thứ tự `SecurityFilterChain` để request không rơi ra ngoài vùng bảo vệ.
-- Kết hợp xác thực HMAC với `Authentication`, `SecurityContext` và kiểm tra authority.
-- Viết các kiểm thử cho request hợp lệ, sai chữ ký, sai method, sai path và tình huống qua proxy/gateway.
+- Distinguish between `securityMatcher(...)`, `requestMatchers(...)`, and `OncePerRequestFilter.shouldNotFilter(...)`.
+- Design the HMAC endpoint scope by HTTP method, path, and, where needed, other request attributes.
+- Configure `SecurityFilterChain` ordering so requests do not fall outside protected boundaries.
+- Combine HMAC authentication with `Authentication`, `SecurityContext`, and authority checks.
+- Write tests for valid requests, invalid signatures, wrong methods, wrong paths, and proxy/gateway scenarios.
 
-> **Phạm vi phiên bản:** Ví dụ Java dùng phong cách cấu hình Spring Security 6.x, Spring MVC và Spring Boot 3.x. API matcher cụ thể có thể thay đổi giữa các dòng Spring Security; phải đối chiếu phiên bản dự án khi áp dụng.
+> **Version scope:** The Java examples use Spring Security 6.x, Spring MVC, and Spring Boot 3.x configuration style. Specific matcher APIs may vary across Spring Security releases; verify against your project version when applying.
 
-## 2. RequestMatcher thực sự làm gì?
+## 2. What Does RequestMatcher Actually Do?
 
-`RequestMatcher` là interface có phép kiểm tra gần với ý tưởng sau:
+`RequestMatcher` is an interface whose check follows this idea:
 
 ```java
 boolean matches(HttpServletRequest request);
 ```
 
-Kết quả `true` chỉ nói rằng request **thuộc phạm vi** của một matcher. Việc chặn hay cho phép còn phụ thuộc vào thành phần đang sử dụng matcher.
+A `true` result only indicates that the request **belongs to the scope** of a matcher. Whether the request is blocked or allowed depends on the component using the matcher.
 
-Xem xét API nội bộ:
+Consider an internal API:
 
-| HTTP request | Chính sách ví dụ | Vì sao |
+| HTTP Request | Example Policy | Why |
 | --- | --- | --- |
-| `POST /internal/orders` | Bắt buộc HMAC và quyền `ORDERS_CREATE` | Tạo đơn hàng |
-| `PUT /internal/orders/42` | Bắt buộc HMAC và quyền `ORDERS_UPDATE` | Sửa đơn hàng |
-| `GET /internal/orders` | Không nằm trong nhóm endpoint ký; từ chối theo mặc định | Method chưa được công bố |
-| `POST /internal/orders/42` | Từ chối theo mặc định | Khác hợp đồng định tuyến |
-| `GET /actuator/health` | Có chính sách riêng nếu muốn công bố | Không phải tác vụ ghi đơn hàng |
+| `POST /internal/orders` | Requires HMAC and `ORDERS_CREATE` authority | Create order |
+| `PUT /internal/orders/42` | Requires HMAC and `ORDERS_UPDATE` authority | Update order |
+| `GET /internal/orders` | Not in the signed endpoint set; denied by default | Method not exposed |
+| `POST /internal/orders/42` | Denied by default | Does not match routing contract |
+| `GET /actuator/health` | Dedicated policy if exposed | Not an order-writing operation |
 
-Nếu chỉ so khớp `/internal/**` rồi tin rằng mọi đường dẫn dưới đó giống nhau, hệ thống có thể buộc ký cả endpoint public hoặc vô tình bỏ qua kiểm tra method/permission. Vì vậy hợp đồng route phải được xác định rõ trước khi triển khai.
+If you simply match `/internal/**` and assume all paths beneath it behave identically, the system might force signing on public endpoints or accidentally skip method/permission checks. Therefore, the route contract must be clearly defined before implementation.
 
-### Ba nơi RequestMatcher xuất hiện
+### Three Places Where RequestMatcher Appears
 
-| Vị trí | Câu hỏi được giải quyết | Hệ quả |
+| Location | Question Resolved | Effect |
 | --- | --- | --- |
-| `http.securityMatcher(matcher)` | Chuỗi `SecurityFilterChain` này có xử lý request không? | Chọn **một** chuỗi filter phù hợp đầu tiên |
-| `authorizeHttpRequests(a -> a.requestMatchers(matcher)...)` | Quy tắc phân quyền nào áp dụng trong chuỗi đã chọn? | Chọn quy tắc ủy quyền theo thứ tự khai báo |
-| `OncePerRequestFilter.shouldNotFilter(...)` | Filter tự viết có bỏ qua request này không? | Bỏ qua hoặc chạy **riêng filter đó**, không thay đổi quy tắc ủy quyền |
+| `http.securityMatcher(matcher)` | Should this `SecurityFilterChain` handle the request? | Selects **one** first-matching filter chain |
+| `authorizeHttpRequests(a -> a.requestMatchers(matcher)...)` | Which authorization rule applies inside the selected chain? | Selects authorization rules in declaration order |
+| `OncePerRequestFilter.shouldNotFilter(...)` | Should this custom filter skip this request? | Skips or runs **only that filter**, without changing authorization rules |
 
-Ví dụ, `permitAll()` trong cấu hình authorization không bảo đảm custom HMAC filter sẽ ngừng chạy: filter vẫn có thể kiểm tra chữ ký và trả 401 trước khi đến bước cấp quyền. Tương tự, bỏ qua filter bằng `shouldNotFilter(...)` không khiến một route tự động trở thành an toàn.
+For example, `permitAll()` in authorization configuration does not guarantee a custom HMAC filter will stop running: the filter may still verify the signature and return 401 before reaching the authorization step. Likewise, skipping a filter via `shouldNotFilter(...)` does not make a route automatically safe.
 
-## 3. Luồng xử lý: chọn chain, xác thực, phân quyền
+## 3. Processing Flow: Chain Selection, Authentication, Authorization
 
-Spring Security sử dụng `FilterChainProxy` để tìm **SecurityFilterChain đầu tiên** có matcher phù hợp. Chỉ các filter thuộc chain được chọn mới chạy; các chain phía sau không tiếp tục xét cho cùng request.
+Spring Security uses `FilterChainProxy` to locate **the first `SecurityFilterChain`** whose matcher matches. Only the filters belonging to the selected chain execute; subsequent chains are not evaluated for the same request.
 
 ```mermaid
 flowchart TD
-    A["HTTP request"] --> B{"Khớp signedRoutes trong chain ưu tiên 1?"}
-    B -- "Có" --> C["Chạy HMAC security chain"]
-    C --> D{"Chữ ký, timestamp và nonce hợp lệ?"}
-    D -- "Không" --> E["401 Unauthorized"]
-    D -- "Có" --> F["Đưa Authentication vào SecurityContext"]
-    F --> G{"Có authority tương ứng?"}
-    G -- "Không" --> H["403 Forbidden"]
-    G -- "Có" --> I["Controller xử lý request"]
-    B -- "Không" --> J["Chạy fallback security chain"]
-    J --> K["Từ chối route chưa khai báo hoặc áp dụng chính sách khác"]
+    A["HTTP request"] --> B{"Matches signedRoutes in priority-1 chain?"}
+    B -- "Yes" --> C["Run HMAC security chain"]
+    C --> D{"Valid signature, timestamp, and nonce?"}
+    D -- "No" --> E["401 Unauthorized"]
+    D -- "Yes" --> F["Place Authentication into SecurityContext"]
+    F --> G{"Has corresponding authority?"}
+    G -- "No" --> H["403 Forbidden"]
+    G -- "Yes" --> I["Controller processes request"]
+    B -- "No" --> J["Run fallback security chain"]
+    J --> K["Deny undeclared routes or apply another policy"]
 ```
 
-Hai nguyên tắc quan trọng:
+Two important principles:
 
-1. **Thứ tự chain là một phần của chính sách bảo mật.** Chain có phạm vi cụ thể nên đứng trước chain tổng quát. Một chain khớp `/**` đặt quá sớm có thể nuốt toàn bộ request trước khi HMAC chain được chọn.
-2. **Luôn xác định cách xử lý request không khớp chain nào.** Nếu không có `SecurityFilterChain` phù hợp, Spring Security không áp các filter của nó lên request đó. Một fallback chain với `anyRequest().denyAll()` giúp tránh khoảng trống bảo vệ trong ví dụ API kín.
+1. **Chain ordering is part of the security policy.** More specific chains should come before general chains. A chain matching `/**` placed too early can swallow all requests before the HMAC chain is ever selected.
+2. **Always define how requests matching no chain are handled.** If no `SecurityFilterChain` matches, Spring Security does not apply its filters to that request. A fallback chain with `anyRequest().denyAll()` prevents protection gaps in closed API examples.
 
-Trong từng chain, các quy tắc `requestMatchers(...)` của `authorizeHttpRequests` cũng được xét theo thứ tự. Quy tắc cụ thể phải đứng trước quy tắc tổng quát; thường kết thúc bằng `anyRequest().denyAll()` hoặc chính sách tường minh khác.
+Within each chain, `requestMatchers(...)` rules in `authorizeHttpRequests` are also evaluated in order. Specific rules must precede general rules, typically ending with `anyRequest().denyAll()` or another explicit policy.
 
-## 4. Các kiểu matcher và cách chọn
+## 4. Matcher Types and How to Choose
 
-### 4.1. So khớp method kết hợp path
+### 4.1. Matching Method Together with Path
 
-Đối với HTTP API ký HMAC, method là một phần của hợp đồng. `POST /internal/orders` và `GET /internal/orders` là hai request khác nhau, dù cùng path. Có thể dùng overload nhận `HttpMethod` để diễn đạt rõ:
+For HMAC-signed HTTP APIs, the HTTP method is part of the contract. `POST /internal/orders` and `GET /internal/orders` are two different requests even with the same path. You can use the overload taking `HttpMethod` to express this clearly:
 
 ```java
 requestMatchers(HttpMethod.POST, "/internal/orders")
 requestMatchers(HttpMethod.PUT, "/internal/orders/{id}")
 ```
 
-Đây là các ví dụ lời gọi trong DSL authorization; ở nơi cần tái sử dụng cùng đối tượng matcher, ta sẽ tạo `MvcRequestMatcher` cụ thể như phần sau.
+These are examples of calls in the authorization DSL; where the same matcher object needs to be reused, create concrete `MvcRequestMatcher` instances as shown later.
 
-### 4.2. MVC matcher, path pattern và servlet path
+### 4.2. MVC Matcher, Path Patterns, and Servlet Path
 
-Với Spring MVC, `MvcRequestMatcher` bám theo cách Spring MVC ánh xạ đường dẫn. Điều này hữu ích khi endpoint có path variable như `/internal/orders/{id}`. Một số lưu ý:
+With Spring MVC, `MvcRequestMatcher` aligns with how Spring MVC maps paths. This is helpful when endpoints use path variables like `/internal/orders/{id}`. A few notes:
 
-- Path dùng để so khớp thường được hiểu theo phạm vi servlet/application, không phải tùy ý nối chuỗi với URL tuyệt đối; phải xem cấu hình context path và servlet path thực tế.
-- Nếu `DispatcherServlet` dùng servlet path tùy chỉnh, cấu hình builder/matcher với servlet path tương ứng; nếu không, matcher có thể lệch so với controller.
-- `/orders/{id}`, `/orders/*` và `/orders/**` thể hiện độ rộng khác nhau. Không dùng wildcard rộng nếu hợp đồng chỉ cho phép một cấp tài nguyên.
-- Cách xử lý slash cuối, ký tự đã mã hóa, dấu chấm phẩy và path bị chuẩn hóa phụ thuộc cơ chế matching, servlet container và firewall. Cần kiểm thử theo đúng stack triển khai.
+- Paths used for matching are normally interpreted relative to the servlet/application scope, not arbitrary concatenation with absolute URLs; inspect the actual context path and servlet path configuration.
+- If `DispatcherServlet` uses a custom servlet path, configure the builder/matcher with the matching servlet path; otherwise the matcher may diverge from the controller.
+- `/orders/{id}`, `/orders/*`, and `/orders/**` express different breadths. Do not use broad wildcards if the contract permits only a single resource level.
+- Handling of trailing slashes, encoded characters, semicolons, and normalized paths depends on the matching mechanism, servlet container, and firewall. Test against the exact deployment stack.
 
-Trong các phiên bản Spring Security mới hơn, một số ứng dụng dùng `PathPatternRequestMatcher`. Không nên trộn nhiều kiểu matcher với các quy tắc path khác nhau mà chưa kiểm thử hành vi tương ứng.
+In newer Spring Security versions, some applications use `PathPatternRequestMatcher`. Avoid mixing multiple matcher types with different path rules without testing their behavior.
 
-### 4.3. Tổ hợp matcher
+### 4.3. Combining Matchers
 
-`OrRequestMatcher` phù hợp khi **một** chain HMAC bảo vệ nhiều endpoint được khai báo rõ. `AndRequestMatcher` kết hợp nhiều điều kiện, còn `NegatedRequestMatcher` đảo kết quả.
+`OrRequestMatcher` fits when **one** HMAC chain protects multiple explicitly declared endpoints. `AndRequestMatcher` combines multiple conditions, and `NegatedRequestMatcher` inverts a result.
 
 ```java
 RequestMatcher signedRoutes = new OrRequestMatcher(
@@ -108,18 +108,18 @@ RequestMatcher signedRoutes = new OrRequestMatcher(
 );
 ```
 
-Có thể viết matcher dựa trên header hoặc predicate tùy chỉnh, nhưng **không nên dùng sự hiện diện của `X-Signature` làm điều kiện duy nhất để đưa request vào HMAC chain**. Kẻ tấn công chỉ cần bỏ header sẽ khiến request không khớp chain nếu route không được bảo vệ bởi fallback. HMAC route phải được xác định chủ yếu từ **endpoint được bảo vệ**, còn header là dữ liệu để *xác minh*.
+While you can write header-based or custom predicate matchers, **you should not use the presence of `X-Signature` as the sole condition to route a request into the HMAC chain**. An attacker only has to omit the header to prevent the request from matching the chain if the route lacks fallback protection. HMAC routes must be determined primarily by **the protected endpoints**, while headers are inputs for *verification*.
 
-## 5. Ví dụ triển khai: chain HMAC dành riêng cho endpoint nội bộ
+## 5. Implementation Example: Dedicated HMAC Chain for Internal Endpoints
 
-Giả sử dịch vụ Java công bố hai thao tác:
+Suppose a Java service exposes two operations:
 
-- `POST /internal/orders`: chỉ client được cấp quyền `ORDERS_CREATE`.
-- `PUT /internal/orders/{id}`: chỉ client được cấp quyền `ORDERS_UPDATE`.
+- `POST /internal/orders`: only clients granted `ORDERS_CREATE`.
+- `PUT /internal/orders/{id}`: only clients granted `ORDERS_UPDATE`.
 
-HMAC verifier lấy key theo `keyId` do request cung cấp, xác minh canonical request và kiểm tra timestamp/nonce chống replay. Sau khi xác thực, verifier trả về một `Authentication` đã xác thực; authorities được tra từ **thông tin cấp quyền phía server** gắn với key/client, không lấy từ header mà client tự khai báo.
+The HMAC verifier retrieves the key using the `keyId` provided in the request, verifies the canonical request, and checks the timestamp/nonce against replay. After authentication, the verifier returns an authenticated `Authentication`; authorities are looked up from **server-side authorization data** associated with the key/client, not from self-declared client headers.
 
-### 5.1. Định nghĩa và tái sử dụng matcher
+### 5.1. Defining and Reusing Matchers
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -169,11 +169,11 @@ class HmacSecurityConfiguration {
         HmacAuthenticationFilter hmacFilter
     ) throws Exception {
         http
-            // Chỉ route đã ký thuộc chain này.
+            // Only signed routes belong to this chain.
             .securityMatcher(routes.all())
             .sessionManagement(session ->
                 session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
-            // API machine-to-machine stateless, không dùng cookie đăng nhập.
+            // Stateless machine-to-machine API; does not use browser login cookies.
             .csrf(AbstractHttpConfigurer::disable)
             .httpBasic(AbstractHttpConfigurer::disable)
             .formLogin(AbstractHttpConfigurer::disable)
@@ -195,7 +195,7 @@ class HmacSecurityConfiguration {
     @Order(2)
     SecurityFilterChain fallbackChain(HttpSecurity http) throws Exception {
         return http
-            // Không gọi securityMatcher: chain này là catch-all.
+            // No securityMatcher call: this chain acts as catch-all.
             .authorizeHttpRequests(auth -> auth
                 .anyRequest().denyAll())
             .build();
@@ -203,19 +203,19 @@ class HmacSecurityConfiguration {
 }
 ```
 
-Đoạn trên minh họa cách phối hợp matcher. Những điểm cần hiểu:
+The snippet illustrates how matchers work together. Key takeaways:
 
-1. Cùng đối tượng `routes.all()` được dùng để chọn chain, còn `routes.create()` và `routes.update()` dùng để phân quyền. Điều này giảm nguy cơ hai nơi khai báo phạm vi khác nhau.
-2. `@Order(1)` đứng trước `@Order(2)`; fallback xử lý các request nằm ngoài hợp đồng endpoint ký.
-3. HMAC là cơ chế **authentication**; `hasAuthority(...)` là **authorization**. Một client có chữ ký đúng nhưng chỉ được phép tạo đơn hàng vẫn không được sửa đơn hàng.
-4. CSRF được tắt **trong chain stateless dành riêng cho machine-to-machine API**. Không suy rộng thao tác này sang các luồng đăng nhập bằng browser/cookie.
-5. Trong ứng dụng thực, nếu còn API công khai hoặc endpoint vận hành, hãy thêm chain/quy tắc cụ thể cho chúng trước fallback và kiểm tra thứ tự. Ví dụ này cố ý từ chối mọi route khác.
+1. The same `routes.all()` object selects the chain, while `routes.create()` and `routes.update()` enforce authorization. This reduces the risk of declaring mismatched scopes in two places.
+2. `@Order(1)` precedes `@Order(2)`; the fallback handles requests outside the signed endpoint contract.
+3. HMAC is **authentication**; `hasAuthority(...)` is **authorization**. A client with a valid signature that is only permitted to create orders still cannot update orders.
+4. CSRF is disabled **in the stateless chain dedicated to a machine-to-machine API**. Do not generalize this to browser/cookie login flows.
+5. In a real application, if public APIs or operational endpoints also exist, add explicit chains/rules for them before the fallback and verify ordering. This example intentionally denies all other routes.
 
-Lưu ý: nếu ứng dụng có nhiều servlet hoặc mapping đặc biệt, cấu hình matcher theo servlet tương ứng và xác minh lại trên `MockMvc`/môi trường tích hợp. Không sao chép pattern mà chưa xét prefix do gateway và servlet cung cấp.
+Note: if the application has multiple servlets or special mappings, configure matchers for the respective servlet and verify with `MockMvc`/integration environments. Do not copy patterns without accounting for prefixes introduced by gateways and servlets.
 
-### 5.2. HMAC filter: nhận diện danh tính, không tự quyết định quyền
+### 5.2. HMAC Filter: Establishing Identity Without Deciding Permissions
 
-Một verifier nên có hợp đồng rõ ràng: chỉ trả về `Authentication` với `isAuthenticated() == true` sau khi **toàn bộ** điều kiện xác thực đã thành công.
+A verifier should have a clear contract: return an `Authentication` with `isAuthenticated() == true` only after **all** authentication checks succeed.
 
 ```java
 import jakarta.servlet.http.HttpServletRequest;
@@ -228,7 +228,7 @@ public interface HmacVerifier {
 }
 ```
 
-Filter đặt kết quả vào `SecurityContext` và trả 401 nếu xác thực thất bại:
+The filter places the result into `SecurityContext` and returns 401 if authentication fails:
 
 ```java
 import jakarta.servlet.FilterChain;
@@ -276,11 +276,11 @@ public final class HmacAuthenticationFilter extends OncePerRequestFilter {
 }
 ```
 
-Đây là lớp tích hợp, **không phải** hiện thực thuật toán HMAC. Trong `HmacVerifier` thực tế cần thực hiện đầy đủ: xác định key còn hiệu lực, chuẩn hóa canonical request theo hợp đồng chung, tính/xác minh HMAC bằng phép so sánh phù hợp chống rò rỉ thời gian, xác nhận timestamp trong cửa sổ cho phép, và ghi nhận nonce một cách nguyên tử để chặn replay. Nếu các bước này thiếu, có RequestMatcher đúng cũng không tạo ra xác thực an toàn.
+This is an integration layer, **not** an HMAC algorithm implementation. In a real `HmacVerifier`, you must perform the full set of checks: resolve a currently valid key, normalize the canonical request per the shared contract, compute/verify HMAC with a timing-safe comparison, confirm the timestamp is within the allowed window, and atomically record the nonce to block replay. If any of these steps are missing, even a correct `RequestMatcher` will not yield secure authentication.
 
-Lỗi xác thực nên được xử lý tại filter hoặc qua entry point thích hợp: custom filter nằm trước một số thành phần xử lý exception của Spring Security có thể không được chúng tự động bắt lỗi. Không trả chi tiết như “key nào tồn tại”, chữ ký kỳ vọng hoặc shared secret cho client.
+Authentication failures should be handled inside the filter or via an appropriate entry point: a custom filter placed before certain Spring Security exception-handling components may not have its exceptions caught automatically by them. Do not return details such as "which key exists," the expected signature, or the shared secret to the client.
 
-Nếu đăng ký `HmacAuthenticationFilter` dưới dạng Spring bean và đồng thời gắn bằng `addFilterBefore(...)`, Spring Boot có thể tự đăng ký nó như servlet filter chạy ngoài Spring Security chain. Trong trường hợp đó, cần vô hiệu hóa **servlet auto-registration** cho bean filter để tránh thực thi hai lần và chạy trên endpoint ngoài ý muốn:
+If `HmacAuthenticationFilter` is registered as a Spring bean and also attached via `addFilterBefore(...)`, Spring Boot may auto-register it as a servlet filter running outside the Spring Security chain. In that case, disable **servlet auto-registration** for the filter bean to avoid double execution and running on unintended endpoints:
 
 ```java
 import org.springframework.boot.web.servlet.FilterRegistrationBean;
@@ -301,11 +301,11 @@ FilterRegistrationBean<HmacAuthenticationFilter> hmacFilterRegistration(
 }
 ```
 
-Hai bean cuối có thể khai báo trong cùng class cấu hình ở mục 5.1; chúng được tách ra chỉ để làm rõ vấn đề đăng ký filter.
+The last two beans can be declared in the same configuration class from section 5.1; they are shown separately only to highlight the filter registration issue.
 
-### 5.3. Khi nào dùng shouldNotFilter?
+### 5.3. When to Use `shouldNotFilter`?
 
-Nếu hệ thống có **một chain** nhưng HMAC filter chỉ áp dụng cho vài route, có thể dùng cùng `RequestMatcher` bên trong filter:
+If a system has **a single chain** where the HMAC filter applies only to certain routes, the same `RequestMatcher` can be used inside the filter:
 
 ```java
 private final RequestMatcher signedRoutes;
@@ -316,13 +316,13 @@ protected boolean shouldNotFilter(HttpServletRequest request) {
 }
 ```
 
-Đây là đoạn bổ sung minh họa (cần field và constructor tương ứng). Nó chỉ quyết định filter có chạy hay không. Vẫn phải cấu hình `authorizeHttpRequests` để các endpoint cần ký **đòi hỏi Authentication/authority HMAC**, đồng thời bảo đảm không có cơ chế xác thực khác vô tình vượt qua điều kiện đó. Với chain HMAC riêng ở mục 5.1, `shouldNotFilter` không cần thiết vì `securityMatcher` đã thu hẹp phạm vi toàn chain.
+This is an illustrative snippet (requiring the corresponding field and constructor). It only determines whether the filter runs. You must still configure `authorizeHttpRequests` so endpoints requiring signatures **demand HMAC Authentication/authorities**, while ensuring no other authentication mechanism can accidentally satisfy that condition. With the dedicated HMAC chain in section 5.1, `shouldNotFilter` is unnecessary because `securityMatcher` already narrows the entire chain's scope.
 
-## 6. Đừng nhầm route matcher với canonical request
+## 6. Do Not Confuse Route Matchers with the Canonical Request
 
-RequestMatcher dùng để chọn **chính sách bảo vệ**. Canonical request dùng để tạo **thông điệp được ký**. Hai khái niệm liên quan nhưng có quy tắc riêng.
+RequestMatcher selects **which protection policy applies**. The canonical request builds **the signed message**. The two concepts are related, yet governed by separate rules.
 
-Giả sử client ký:
+Suppose the client signs:
 
 ```text
 POST
@@ -331,77 +331,77 @@ include=items&tenant=acme
 x-client-id:worker-17
 x-request-timestamp:2026-11-28T03:00:00Z
 x-request-nonce:6f0a1c...
-sha256:<digest-cua-raw-body>
+sha256:<digest-of-raw-body>
 ```
 
-Đây chỉ là ví dụ minh họa các trường; trong một giao thức thật phải định nghĩa **chính xác byte**, thứ tự field, ký tự xuống dòng, cách escape/encode URI, quy tắc sắp xếp query, header nào được ký và cách tạo digest. Phía client và server phải cùng thực hiện một hợp đồng canonicalization có phiên bản.
+This is only an illustration of fields; a real protocol must specify **exact bytes**, field order, line endings, URI escaping/encoding rules, query sorting rules, which headers are signed, and how the digest is computed. Both client and server must implement a versioned canonicalization contract.
 
-Request `POST /internal/orders?tenant=acme&include=items` vẫn có thể khớp cùng endpoint matcher, nhưng chữ ký chỉ hợp lệ nếu verifier diễn giải và chuẩn hóa query đúng hợp đồng. Không coi query “không quan trọng với router” là “không cần được ký”. Với API có tenant, danh tính tenant trong path/query/body còn cần được **ràng buộc với key/client được cấp quyền**.
+A request `POST /internal/orders?tenant=acme&include=items` may still match the same endpoint matcher, yet the signature is valid only if the verifier parses and normalizes the query per the contract. Do not treat query parameters as "irrelevant to the router" and therefore "not needing to be signed." For multi-tenant APIs, the tenant identity in the path/query/body must also be **bound to the authorized key/client**.
 
-### Những điểm dễ lệch khi qua proxy hoặc gateway
+### Divergence Points Across Proxies or Gateways
 
-| Yếu tố | Tác động đến matcher | Tác động đến chữ ký |
+| Factor | Impact on Matcher | Impact on Signature |
 | --- | --- | --- |
-| Đổi prefix `/gateway/internal` thành `/internal` | Server có thể chỉ thấy đường dẫn sau rewrite | Client và server phải thống nhất path nào là đối tượng ký |
-| Encode `%2F`, dấu `+`, đường dẫn có `..` | Firewall/container có thể từ chối hoặc chuẩn hóa | Ký trên representation khác nhau làm lệch signature, hoặc tạo cách hiểu mơ hồ |
-| Context path/servlet path | MVC matcher cần đúng phạm vi | Canonical URI phải theo hợp đồng, không đoán từ pattern |
-| Đổi/thêm header ở gateway | Matcher header (nếu có) có thể đổi kết quả | Header nằm trong canonical request phải ổn định |
-| Body parser hoặc middleware đọc body trước | Matcher path thường không bị ảnh hưởng | Digest phải dùng đúng byte body; downstream còn phải đọc được body |
+| Rewriting prefix `/gateway/internal` to `/internal` | Server may see only the post-rewrite path | Client and server must agree on which path is signed |
+| Encoded `%2F`, `+`, `..` path segments | Firewall/container may reject or normalize | Signing different representations breaks signatures or creates ambiguity |
+| Context path / servlet path | MVC matcher requires accurate scope | Canonical URI must follow contract, not pattern guessing |
+| Gateway adding/modifying headers | Header matchers (if any) may change result | Signed headers in the canonical request must remain stable |
+| Body parser or middleware reading body early | Path matchers are usually unaffected | Digest must use exact body bytes; downstream must still read the body |
 
-Không tin mù quáng các header `X-Forwarded-*` do internet client gửi. Nếu ứng dụng cần dùng thông tin forwarded, chỉ chấp nhận từ proxy đáng tin, cấu hình rõ ràng điểm xác thực và kiểm thử đường đi request thực tế.
+Never blindly trust `X-Forwarded-*` headers sent by internet clients. If the application needs forwarded information, accept it only from trusted proxies, configure the authentication boundary clearly, and test the real request path.
 
-Khi verifier đọc request body để tính digest, hãy thiết kế wrapper/buffering phù hợp và có giới hạn dung lượng để controller vẫn đọc được body sau xác thực. `ContentCachingRequestWrapper` không mặc nhiên biến input stream đã tiêu thụ thành stream có thể đọc lại; phải kiểm thử với payload thực.
+When the verifier reads the request body to compute the digest, design an appropriate wrapper/buffering mechanism with size limits so the controller can still read the body after authentication. `ContentCachingRequestWrapper` does not by default turn an already-consumed input stream into a replayable stream; test with real payloads.
 
-## 7. Những sai lầm có thể gây bypass
+## 7. Mistakes That Can Cause Bypasses
 
-### 7.1. Match theo header “có chữ ký”
+### 7.1. Matching by "Signature Header Present"
 
 ```java
-// Sai ý tưởng: request không có header sẽ không thuộc HMAC chain.
+// Flawed idea: requests without the header bypass the HMAC chain.
 RequestMatcher wrong = request ->
     request.getHeader("X-Signature") != null;
 ```
 
-Khi header bị bỏ, route nghiệp vụ có thể chuyển sang chain khác. Quy tắc an toàn là chọn route cần HMAC bằng method/path, rồi yêu cầu verifier bác bỏ request thiếu header. Fallback vẫn phải từ chối những route không có chính sách được công bố.
+When the header is omitted, the business route can fall into another chain. The safe rule is to select HMAC-required routes by method/path, then let the verifier reject requests missing the header. A fallback must still deny routes without a published policy.
 
-### 7.2. Dùng permitAll để “bỏ qua filter”
+### 7.2. Using `permitAll` to "Skip the Filter"
 
-`permitAll()` quyết định **ủy quyền**. Nó không thay đổi việc custom filter chạy trước đó. Nếu một endpoint cần public, hãy đặt nó ngoài HMAC chain, hoặc có quy tắc bỏ qua filter được kiểm soát và kiểm thử đầy đủ.
+`permitAll()` controls **authorization**. It does not stop a custom filter from running earlier. If an endpoint must be public, place it outside the HMAC chain, or define controlled, thoroughly tested filter-skip rules.
 
-### 7.3. Có chữ ký hợp lệ nên cấp mọi quyền
+### 7.3. Granting All Permissions on a Valid Signature
 
-Chữ ký hợp lệ chứng minh bên gửi biết secret tương ứng và nội dung được ký không bị thay đổi theo hợp đồng. Nó **không** chứng minh client có quyền sửa mọi order/tenant. `Authentication` phải mang authorities từ server; `requestMatchers(...)` và kiểm tra quyền đối với tài nguyên cụ thể vẫn cần thiết.
+A valid signature proves the sender knows the corresponding secret and the signed contents were not modified under the contract. It **does not** prove the client has permission to modify every order/tenant. `Authentication` must carry server-derived authorities; `requestMatchers(...)` and resource-specific permission checks remain mandatory.
 
-### 7.4. Chỉ kiểm path, bỏ HTTP method
+### 7.4. Checking Only Path While Ignoring HTTP Method
 
-Nếu matcher `/internal/orders/**` bảo vệ mọi method, chính sách có thể khó quản lý khi thêm endpoint mới. Nếu matcher chỉ bảo vệ `POST` nhưng controller lại thêm `PATCH` và fallback không chặn, `PATCH` có thể đi vào nhánh thiếu HMAC. Hãy quản lý method/path như một hợp đồng, bổ sung kiểm thử khi route thay đổi.
+If a matcher `/internal/orders/**` covers all methods, policy management becomes error-prone as new endpoints are added. If a matcher covers only `POST` while a controller adds `PATCH` and no fallback blocks it, `PATCH` can slip through without HMAC. Manage method/path together as a contract and add tests whenever routes change.
 
-### 7.5. Dựa vào pattern để chống replay
+### 7.5. Relying on Patterns for Replay Protection
 
-Matcher không xử lý timestamp, nonce, key rotation, hay so sánh chữ ký. Chống replay cần ghi nhận nonce **nguyên tử** theo key/client, trong khoảng thời gian phù hợp, kể cả khi chạy nhiều instance. Với yêu cầu idempotency, nonce/replay và idempotency key phục vụ mục tiêu khác nhau; không đánh đồng chúng.
+Matchers do not handle timestamps, nonces, key rotation, or signature comparison. Replay protection requires **atomic** nonce recording scoped to key/client over an appropriate window, including across multiple instances. For idempotency needs, nonces/replay and idempotency keys serve distinct goals; do not conflate them.
 
-### 7.6. Bỏ qua error dispatch, async và đăng ký filter trùng
+### 7.6. Ignoring Error Dispatches, Async, and Duplicate Filter Registration
 
-`OncePerRequestFilter` có quy tắc về dispatch loại async/error và phạm vi “once” theo một lần xử lý. Không nên giả định mọi dispatch đều được ký lại như HTTP request mới. Xác định rõ điểm kiểm tra request gốc, filter registration và hành vi khi xảy ra forward/error trong ứng dụng.
+`OncePerRequestFilter` has specific rules for async/error dispatches and the scope of "once" per execution. Do not assume every dispatch is re-signed like a new HTTP request. Clearly define where original requests are checked, filter registration, and behavior during forward/error dispatches.
 
-## 8. Kiểm thử RequestMatcher và chính sách HMAC
+## 8. Testing RequestMatcher and HMAC Policy
 
-Cần kiểm cả **route chọn chain nào** lẫn **kết quả xác thực/phân quyền**. `MockMvc` với Spring Security filter chain giúp kiểm tra tầng HTTP; thêm kiểm thử tích hợp sau proxy nếu production có rewrite.
+You must test both **which chain a route selects** and **the authentication/authorization outcome**. `MockMvc` with the Spring Security filter chain tests the HTTP layer; add integration tests behind a proxy if production performs rewrites.
 
-| Tình huống | Matcher/chain mong đợi | Kết quả mong đợi |
+| Scenario | Expected Matcher/Chain | Expected Outcome |
 | --- | --- | --- |
-| `POST /internal/orders`, chữ ký đúng, key có `ORDERS_CREATE` | HMAC chain | Controller xử lý thành công |
-| `POST /internal/orders`, thiếu hoặc sai chữ ký | HMAC chain | 401 |
-| `POST /internal/orders`, chữ ký đúng nhưng thiếu `ORDERS_CREATE` | HMAC chain | 403 |
-| `PUT /internal/orders/42`, chữ ký đúng, có `ORDERS_UPDATE` | HMAC chain | Controller xử lý thành công |
-| `PUT /internal/orders/42`, timestamp hết hạn | HMAC chain | 401 |
-| Cùng key/nonce được gửi lại trong cửa sổ kiểm tra | HMAC chain | 401 hoặc mã lỗi đã quy ước cho replay |
-| `GET /internal/orders` hoặc `PATCH /internal/orders/42` | Fallback chain | Bị từ chối |
-| `POST /internal/orders/42` | Fallback chain | Bị từ chối |
-| Path có encoding/slash bất thường | Theo firewall và hợp đồng route | Từ chối nếu không được hỗ trợ; không được bypass |
-| Request đi qua gateway có rewrite prefix | Đúng chain sau rewrite | Verifier và client vẫn khớp canonical request |
+| `POST /internal/orders`, valid signature, key has `ORDERS_CREATE` | HMAC chain | Controller succeeds |
+| `POST /internal/orders`, missing or invalid signature | HMAC chain | 401 |
+| `POST /internal/orders`, valid signature but lacks `ORDERS_CREATE` | HMAC chain | 403 |
+| `PUT /internal/orders/42`, valid signature, has `ORDERS_UPDATE` | HMAC chain | Controller succeeds |
+| `PUT /internal/orders/42`, expired timestamp | HMAC chain | 401 |
+| Same key/nonce replayed within the check window | HMAC chain | 401 or contract-defined replay error code |
+| `GET /internal/orders` or `PATCH /internal/orders/42` | Fallback chain | Rejected |
+| `POST /internal/orders/42` | Fallback chain | Rejected |
+| Path with unusual encoding/slashes | Per firewall and route contract | Rejected if unsupported; never bypassed |
+| Request via gateway with prefix rewrite | Correct chain post-rewrite | Verifier and client still match canonical request |
 
-Ví dụ kiểm tra request thiếu chữ ký:
+Example test for a request missing a signature:
 
 ```java
 @Test
@@ -413,17 +413,17 @@ void createOrderWithoutSignatureIsUnauthorized() throws Exception {
 }
 ```
 
-Để test này có ý nghĩa, cấu hình test phải nạp **filter chain thực** và sử dụng HMAC verifier từ chối header thiếu. Không dùng `@WithMockUser` để thay thế cho việc kiểm tra chữ ký ở những ca kiểm thử tích hợp HMAC; annotation đó không chứng minh verifier đã chạy. Có thể dùng fake key registry và đồng hồ cố định để tạo signature hợp lệ, kiểm tra replay, và mô phỏng quyền khác nhau giữa các client.
+For this test to be meaningful, the test setup must load the **real filter chain** and use an HMAC verifier that rejects missing headers. Do not use `@WithMockUser` as a substitute for signature checks in HMAC integration tests; that annotation does not prove the verifier ran. You can use a fake key registry and a fixed clock to generate valid signatures, test replay, and simulate different permissions across clients.
 
-Khi debug, bật logging của Spring Security ở mức phù hợp trong môi trường kiểm thử để quan sát chain/rule nào được chọn. Log các thông tin như HTTP method, route đã chuẩn hóa, keyId đã che bớt, lý do từ chối dạng mã; **không log shared secret, canonical body nhạy cảm hoặc chữ ký kỳ vọng**.
+When debugging, enable Spring Security logging at an appropriate level in test environments to observe which chain/rule was selected. Log fields such as HTTP method, normalized route, masked keyId, and coded rejection reason; **never log shared secrets, sensitive canonical bodies, or expected signatures**.
 
-## 9. Quy trình thiết kế áp dụng cho dự án
+## 9. Design Workflow for Projects
 
-1. **Lập bảng endpoint** ghi rõ method, path, loại client, bắt buộc HMAC hay không, authority cần có và chính sách mặc định.
-2. **Tạo RequestMatcher theo hợp đồng route**, ưu tiên một nguồn khai báo được tái sử dụng để chọn chain và xét quyền.
-3. **Xếp chain cụ thể trước chain tổng quát**; có fallback tường minh và test các method/route chưa được hỗ trợ.
-4. **Triển khai HMAC verifier độc lập với matcher**: kiểm canonical bytes, key status/rotation, clock skew, timestamp, nonce, body digest và điều kiện replay.
-5. **Gắn Authentication đã xác minh với authority phía server**, sau đó kiểm phân quyền ở request matcher và ở tầng dữ liệu khi liên quan tài nguyên/tenant cụ thể.
-6. **Kiểm thử ma trận method/path cùng biến thể chữ ký**, gồm qua proxy, URI encoding, request body và các trường hợp 401/403.
+1. **Create an endpoint table** specifying method, path, client type, whether HMAC is mandatory, required authority, and default policy.
+2. **Create `RequestMatcher`s from the route contract**, preferring a single reused declaration source for chain selection and authorization.
+3. **Order specific chains before general chains**; include an explicit fallback and test unsupported methods/routes.
+4. **Implement the HMAC verifier independently of matchers**: validate canonical bytes, key status/rotation, clock skew, timestamp, nonce, body digest, and replay rules.
+5. **Attach verified `Authentication` with server-side authorities**, then enforce authorization at request matchers and at the data layer for specific resources/tenants.
+6. **Test the method/path matrix along with signature variations**, including through proxies, URI encoding, request bodies, and `401`/`403` cases.
 
-**Điểm cần nhớ:** RequestMatcher trả lời “request này đi vào chính sách bảo vệ nào?”, HMAC verifier trả lời “ai gửi request và nội dung ký có hợp lệ không?”, còn authorization trả lời “danh tính đó được phép thực hiện hành động này không?”. Cả ba phải khớp với nhau để tránh route lọt khỏi cơ chế xác thực hoặc bị cấp quyền quá rộng.
+**Key takeaway:** RequestMatcher answers "which protection policy does this request enter?", the HMAC verifier answers "who sent the request and is the signed content valid?", and authorization answers "is that identity allowed to perform this action?". All three must align so that routes neither escape authentication nor receive overly broad permissions.

@@ -1,69 +1,69 @@
-# Key owner — Chủ sở hữu và trách nhiệm đối với khóa mật mã
+# Key Owner — Ownership and Accountability for Cryptographic Keys
 
-> **Chương:** Key inventory  
-> **Module:** SECURITY_KEY_MANAGEMENT_FUNDAMENTALS — hiểu vòng đời khóa mật mã từ tạo, cấp phát, lưu trữ, sử dụng, xoay vòng đến thu hồi và hủy; kết nối mật mã đối xứng, bất đối xứng, chữ ký số, KMS/HSM, envelope encryption, kiểm soát truy cập và kiểm toán để thiết kế hệ thống bảo vệ khóa an toàn.
+> **Chapter:** Key inventory  
+> **Module:** SECURITY_KEY_MANAGEMENT_FUNDAMENTALS — understanding the cryptographic key lifecycle from creation, provisioning, storage, usage, and rotation to revocation and destruction; connecting symmetric/asymmetric cryptography, digital signatures, KMS/HSM, envelope encryption, access control, and auditing to design secure key protection systems.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Định nghĩa **key owner** trong quản lý khóa và phân biệt chủ sở hữu chịu trách nhiệm với **key custodian**, người giữ khóa kỹ thuật, key administrator, service owner và data owner.
-2. Giải thích vì sao **key inventory phải có người/nhóm chịu trách nhiệm rõ ràng** cho từng khóa hoặc nhóm khóa có kiểm soát, dù khóa nằm trong KMS/HSM và không thể xuất ra.
-3. Thiết kế bản ghi inventory có **owner, backup owner, key purpose, scope, custodian, trạng thái, cryptoperiod, phụ thuộc dữ liệu, version, policy và audit**.
-4. Áp dụng **RACI**, nguyên tắc quyền tối thiểu, phân tách nhiệm vụ, phê duyệt thay đổi và kiểm tra định kỳ trong quy trình key management.
-5. Phân công trách nhiệm xuyên suốt vòng đời **tạo, cấp phát, sử dụng, rotation, revocation, backup/DR, cryptographic erasure và hủy**.
-6. Phân biệt quyền sở hữu ở cấp **DEK, KEK, master/root key, khóa ký, TLS private key, PSK và pepper**.
-7. Xử lý **ownerless key**, thay đổi đội ngũ, chuyển chủ sở hữu, hệ thống ngừng hoạt động và sự cố khóa bị lộ.
-8. Đọc ví dụ **JSON, Java và truy vấn SQL** để phát hiện inventory thiếu owner, kiểm tra policy và tổ chức công việc vận hành.
+1. Define **key owner** in key management and distinguish the accountable owner from **key custodian**, technical holder, key administrator, service owner, and data owner.
+2. Explain why a **key inventory must assign a clear accountable person/team** for each key or controlled key group, even when keys reside in a KMS/HSM and are non-exportable.
+3. Design an inventory record containing **owner, backup owner, key purpose, scope, custodian, state, cryptoperiod, data dependencies, version, policy, and audit**.
+4. Apply **RACI**, least privilege, separation of duties, change approvals, and periodic reviews across key management workflows.
+5. Assign responsibilities across the **create, provision, use, rotation, revocation, backup/DR, cryptographic erasure, and destruction** lifecycle.
+6. Distinguish ownership across **DEK, KEK, master/root key, signing key, TLS private key, PSK, and pepper**.
+7. Handle **ownerless keys**, team changes, ownership transfers, system decommissioning, and key compromise incidents.
+8. Read **JSON, Java, and SQL** examples to detect inventory records missing owners, enforce policy checks, and organize operational work.
 
-## 2. Key owner là ai?
+## 2. Who Is the Key Owner?
 
-**Key owner** là **chủ thể được tổ chức giao trách nhiệm giải trình (accountability)** đối với một khóa mật mã hoặc phạm vi khóa được xác định. Key owner chịu trách nhiệm bảo đảm khóa có mục đích sử dụng hợp lệ, người dùng và hệ thống được cấp quyền phù hợp, vòng đời được quản lý, và rủi ro được xử lý theo chính sách.
+The **key owner** is the **entity assigned organizational accountability** for a cryptographic key or defined key scope. The key owner is responsible for ensuring the key has a valid purpose, appropriate users and systems are authorized, its lifecycle is managed, and risks are handled per policy.
 
-Trong doanh nghiệp, key owner thường là **một vai trò hoặc một nhóm nghiệp vụ/kỹ thuật ổn định**, được gắn với **một cá nhân chịu trách nhiệm chính và người thay thế** theo quy trình nội bộ. Key owner không nhất thiết là người thực hiện mọi thao tác trên KMS/HSM.
+In an enterprise, the key owner is typically **a stable role or business/engineering team**, paired with **a primary accountable individual and an alternate** under internal procedures. The key owner does not necessarily execute every KMS/HSM operation personally.
 
-Ví dụ:
+Examples:
 
-- **Payments Security Owner** chịu trách nhiệm về khóa ký lệnh thanh toán.
-- **Billing Platform Owner** chịu trách nhiệm về các KEK bảo vệ dữ liệu hóa đơn.
-- **Identity Security Owner** chịu trách nhiệm về khóa ký token truy cập và chính sách rotation của khóa đó.
-- **PKI/Infrastructure Owner** chịu trách nhiệm về CA key hoặc một lớp trust anchor, với phê duyệt đặc biệt nếu có ảnh hưởng rộng.
+- **Payments Security Owner** is accountable for payment-order signing keys.
+- **Billing Platform Owner** is accountable for KEKs protecting invoice data.
+- **Identity Security Owner** is accountable for access-token signing keys and their rotation policy.
+- **PKI/Infrastructure Owner** is accountable for CA keys or a trust-anchor layer, with elevated approval gates given the broad impact.
 
-Tên nhóm ở đây chỉ là **ví dụ minh họa**, không đại diện cấu trúc tổ chức mặc định. Điều quan trọng là **ai có thẩm quyền ra quyết định và ai phải xử lý khi có sự cố**, không phải tên phòng ban.
+These team names are **illustrative examples**, not a prescribed org chart. What matters is **who holds decision-making authority and who must respond during an incident**, not department labels.
 
-### 2.1. Key owner không đồng nghĩa người biết byte của khóa
+### 2.1. Key Owner Does Not Mean Knowing the Key Bytes
 
-Đây là điểm dễ nhầm nhất:
+This is the most common source of confusion:
 
-- **Ownership** là trách nhiệm về mục đích, phạm vi, quyền, rủi ro, kế hoạch thay/thu hồi và hủy khóa.
-- **Custody** là việc bảo quản, vận hành hoặc kiểm soát kỹ thuật đối với vật liệu khóa.
-- **Possession** là việc một principal thực sự có quyền sở hữu/nhìn thấy/giữ byte khóa hoặc dùng key handle.
-- **Usage permission** là quyền thực hiện các hoạt động cụ thể như `Encrypt`, `Decrypt`, `Sign`, `Verify`, `Wrap`, `Unwrap`.
+- **Ownership** is accountability for purpose, scope, permissions, risk, rotation/revocation plans, and destruction.
+- **Custody** is the safeguarding, operation, or technical control of key material.
+- **Possession** is when a principal actually holds, reads, or retains key bytes or uses a key handle.
+- **Usage permission** is authorization to invoke specific operations such as `Encrypt`, `Decrypt`, `Sign`, `Verify`, `Wrap`, or `Unwrap`.
 
-Một key owner có thể **không có quyền `Decrypt` hoặc export key material**. Đây thường là lựa chọn hợp lý để giảm rủi ro. Ngược lại, workload có quyền `Decrypt` có thể **không có quyền** đặt cryptoperiod hay phê duyệt hủy khóa.
+A key owner may **lack `Decrypt` or key-material export permissions**—which is often the right design to reduce risk. Conversely, a workload with `Decrypt` access may **lack authority** to set cryptoperiods or approve key destruction.
 
-> **Câu hỏi quản trị cốt lõi:** Nếu khóa bị lộ, sắp hết hạn hoặc không ai biết còn được dùng ở đâu, **ai phải đưa ra quyết định và chịu trách nhiệm hoàn tất xử lý?**
+> **Core governance question:** If a key is compromised, nearing expiration, or nobody knows where it is still used, **who must make the decision and ensure resolution is completed?**
 
-Nếu inventory không trả lời được, khóa chưa được quản trị đầy đủ.
+If the inventory cannot answer this, the key is not fully governed.
 
-## 3. Vì sao key owner là trường quan trọng trong key inventory?
+## 3. Why Key Owner Is a Critical Field in Key Inventory
 
-Một tổ chức có thể quản lý hàng nghìn khóa trong AWS KMS, Google Cloud KMS, Azure Key Vault, HSM, keystore ứng dụng, service mesh, CI/CD hoặc hệ thống PKI. **Danh sách khóa kỹ thuật không tự trả lời mục đích nghiệp vụ và trách nhiệm của từng khóa.**
+An organization may manage thousands of keys across AWS KMS, Google Cloud KMS, Azure Key Vault, HSMs, application keystores, service meshes, CI/CD, or PKI systems. **A technical list of keys cannot by itself state each key's business purpose and accountability.**
 
-Không có owner rõ ràng dẫn đến:
+Lacking a clear owner leads to:
 
-1. **Rotation bị bỏ quên:** không ai xác định khi nào cần đổi khóa hoặc kiểm thử khả năng đọc dữ liệu cũ.
-2. **Quyền quá rộng:** grant tích lũy qua nhiều năm mà không ai phê duyệt hoặc rà soát.
-3. **Khóa không còn sử dụng:** tài nguyên tốn chi phí hoặc tạo bề mặt tấn công mà không có người quyết định hủy.
-4. **Mất khả năng khôi phục:** KEK/private key bị hủy trong khi backup vẫn phụ thuộc.
-5. **Ứng phó sự cố chậm:** SOC tìm thấy truy cập giải mã bất thường nhưng không xác định được owner để đánh giá ảnh hưởng.
-6. **Đổi chủ sở hữu không đồng bộ:** một đội ngừng vận hành, khóa vẫn gắn với email cá nhân đã nghỉ việc.
-7. **Không thể chứng minh kiểm soát:** khi kiểm toán hỏi “ai phê duyệt và rà soát key usage?”, doanh nghiệp chỉ có log API.
-8. **Rủi ro tập trung:** một master key bảo vệ nhiều hệ thống nhưng không có nhóm chịu trách nhiệm phối hợp các bên phụ thuộc.
+1. **Forgotten rotation:** nobody determines when to rotate keys or verify readability of legacy data.
+2. **Overly broad permissions:** grants accumulate over years with no one approving or reviewing them.
+3. **Unused keys lingering:** resources incur costs or widen the attack surface with nobody authorized to destroy them.
+4. **Loss of recoverability:** KEKs/private keys get destroyed while backups still depend on them.
+5. **Slow incident response:** SOC spots anomalous decryption access but cannot locate an owner to assess blast radius.
+6. **Out-of-sync ownership changes:** a team shuts down while keys remain tied to a departed employee's email.
+7. **Inability to prove controls:** when auditors ask "who approved and reviewed key usage?", the enterprise has only raw API logs.
+8. **Concentration risk:** one master key protects multiple systems with no accountable group coordinating dependent parties.
 
-Key inventory vì vậy cần kết hợp **metadata kỹ thuật** (key ID, algorithm, location, state) và **metadata quản trị** (owner, purpose, approvals, review dates, dependencies, policy).
+A key inventory must therefore combine **technical metadata** (key ID, algorithm, location, state) with **governance metadata** (owner, purpose, approvals, review dates, dependencies, policy).
 
-### 3.1. Ví dụ “có key ID nhưng không có owner”
+### 3.1. Example: "Key ID Present, Owner Missing"
 
 ```text
 key-id: prod-payments-kek-2026
@@ -74,127 +74,127 @@ last-used: recent
 owner: null
 ```
 
-Bản ghi này chưa đủ để trả lời:
+This record cannot answer:
 
-- Đội nào có quyền đổi policy hoặc phê duyệt grant?
-- Key đang bảo vệ những DEK và dữ liệu nào?
-- Nếu cần rotate, ai lên kế hoạch rewrap và kiểm thử restore?
-- Nếu bị nghi lộ, ai quyết định có cần re-encrypt dữ liệu hay không?
-- Nếu khóa không còn sử dụng, ai có quyền chấp thuận hủy?
+- Which team has authority to change policies or approve grants?
+- Which DEKs and datasets does this key protect?
+- If rotation is needed, who plans rewrapping and tests restores?
+- If compromise is suspected, who decides whether data must be re-encrypted?
+- Once unused, who has authority to approve destruction?
 
-**Key ID hữu ích cho API; owner hữu ích cho trách nhiệm và ra quyết định. Hai trường bổ sung nhau.**
+**Key ID serves APIs; owner serves accountability and decision-making. Both fields complement each other.**
 
-## 4. Phân biệt key owner với các vai trò liên quan
+## 4. Distinguishing Key Owner from Related Roles
 
-| Vai trò | Trách nhiệm chính | Có nhất thiết truy cập key material? |
+| Role | Primary Responsibilities | Requires Access to Key Material? |
 | --- | --- | --- |
-| **Key owner** | Chịu trách nhiệm cuối cùng về purpose, policy, lifecycle, risk và approval | **Không** |
-| **Backup/delegate owner** | Thay thế khi owner vắng mặt theo phạm vi ủy quyền | **Không** |
-| **Key custodian** | Bảo quản, giám sát hoặc thực hiện thao tác vận hành khóa theo quy trình | Tùy kiến trúc; ưu tiên giới hạn quyền |
-| **KMS/HSM administrator** | Vận hành nền tảng, cấu hình tài nguyên, hỗ trợ backup/HA, quyền kỹ thuật được giao | Không mặc nhiên được export/decrypt |
-| **Data owner** | Quyết định phân loại dữ liệu, retention và quyền xử lý dữ liệu | **Không** |
-| **Application/service owner** | Chịu trách nhiệm hệ thống gọi các API mật mã, tích hợp và sự cố dịch vụ | Chỉ trong phạm vi cần dùng |
-| **Security architect/policy owner** | Xây tiêu chuẩn thuật toán, cryptoperiod, mô hình phân quyền và kiểm soát | **Không** |
-| **IAM administrator** | Cấp/sửa/revoke các quyền theo chính sách/phê duyệt | Không mặc nhiên có quyền dùng khóa |
-| **Auditor/SOC** | Giám sát sự kiện, rà soát kiểm soát và điều tra dấu hiệu bất thường | **Không** |
-| **Incident commander** | Điều phối xử lý sự cố, phối hợp owner và bên liên quan | Theo quyền khẩn cấp được kiểm soát |
+| **Key owner** | Ultimate accountability for purpose, policy, lifecycle, risk, and approvals | **No** |
+| **Backup/delegate owner** | Covers when the owner is unavailable within delegated authority | **No** |
+| **Key custodian** | Safeguards, monitors, or performs operational key tasks per procedure | Architecture-dependent; prefer minimal permissions |
+| **KMS/HSM administrator** | Operates platform, configures resources, supports backup/HA, assigned technical rights | Not implicitly granted export/decrypt |
+| **Data owner** | Determines data classification, retention, and data processing rights | **No** |
+| **Application/service owner** | Accountable for systems calling crypto APIs, integration, and service incidents | Only within required operational scope |
+| **Security architect/policy owner** | Defines algorithm standards, cryptoperiods, access models, and controls | **No** |
+| **IAM administrator** | Grants/modifies/revokes permissions per policy/approvals | Not implicitly granted key usage |
+| **Auditor/SOC** | Monitors events, reviews controls, and investigates anomalies | **No** |
+| **Incident commander** | Coordinates incident response across owners and stakeholders | Under controlled emergency authority |
 
-Một người có thể đảm nhiệm nhiều vai trò trong tổ chức nhỏ, nhưng cần **biết rõ xung đột lợi ích và giới hạn quyền**. Với khóa có tác động lớn, nên có separation of duties giữa người **đề xuất**, **phê duyệt** và **thực hiện** những thay đổi nhạy cảm.
+One person may wear multiple hats in a small organization, yet **conflicts of interest and privilege boundaries must remain clear**. For high-impact keys, enforce separation of duties among those who **propose**, **approve**, and **execute** sensitive changes.
 
-### 4.1. Key owner khác tài khoản IAM mang tên “Owner”
+### 4.1. Key Owner Differs from an IAM Role Named "Owner"
 
-Một sản phẩm cloud có thể đặt tên quyền hoặc role là `Owner`, `Key Administrator`, `CryptoKey Encrypter/Decrypter`... Chúng là **quyền trên tài nguyên** theo định nghĩa của nhà cung cấp.
+A cloud product may name a permission or role `Owner`, `Key Administrator`, or `CryptoKey Encrypter/Decrypter`. Those are **provider-defined resource permissions**.
 
-**Key owner trong inventory là một khái niệm quản trị tổ chức**. Việc gán role cloud `Owner` cho một service account không tự khiến service account đó trở thành người chịu trách nhiệm giải trình hoặc có quyền phê duyệt việc hủy khóa.
+**Key owner in an inventory is an organizational governance concept.** Assigning a cloud `Owner` role to a service account does not make that service account an accountable business owner or grant it authority to approve key destruction.
 
-Tương tự, trường `createdBy` chỉ cho biết ai đã tạo tài nguyên trong một thời điểm; **creator không nhất thiết là current owner**.
+Similarly, `createdBy` only records who created the resource at one moment; **the creator is not necessarily the current owner**.
 
-### 4.2. Nên có một primary accountable owner
+### 4.2. Designate One Primary Accountable Owner
 
-Một khóa có thể phục vụ nhiều hệ thống. Cần có **một đầu mối accountability chính thức** cho quyết định vòng đời, đồng thời ghi các **stakeholder/dependent owners** có quyền được tham vấn.
+A single key can serve multiple systems. Establish **one formal primary accountability point** for lifecycle decisions while also listing **stakeholder/dependent owners** who must be consulted.
 
-Nếu có “ba owner cùng chịu trách nhiệm” mà không ai chịu trách nhiệm cuối cùng, khi đến thời điểm hủy hoặc xử lý sự cố có thể không ai ra quyết định. Mô hình phù hợp là:
+If "three owners share responsibility" with no final decision-maker, nobody may step up when destruction or an incident hits. A sound model includes:
 
-- **Primary accountable owner**: một nhóm/vai trò được định danh ổn định.
-- **Named accountable person/on-call**: đầu mối hiện tại và người thay thế.
-- **Technical custodian**: đội vận hành KMS/HSM hoặc secret manager.
-- **Dependent data/application owners**: các bên phải được tham vấn khi tác động đến dữ liệu.
-- **Security approver**: vai trò phê duyệt ngoại lệ/rủi ro khi chính sách yêu cầu.
+- **Primary accountable owner**: a stably named team/role.
+- **Named accountable person/on-call**: current point of contact and alternate.
+- **Technical custodian**: team operating the KMS/HSM or secret manager.
+- **Dependent data/application owners**: parties consulted whenever data impact occurs.
+- **Security approver**: role approving exceptions/risks when policy requires.
 
-## 5. Key owner phải quyết định những gì?
+## 5. What Decisions Must a Key Owner Make?
 
-Để ownership trở thành kiểm soát thực tế thay vì trường text, tổ chức cần quy định **quyền quyết định và nghĩa vụ** của owner.
+For ownership to act as a real control rather than a text field, the organization must define the owner's **decision rights and obligations**.
 
-### 5.1. Trước khi tạo khóa
+### 5.1. Before Key Creation
 
-Owner phải trả lời:
+The owner must answer:
 
-- Khóa phục vụ **mục đích nào**: mã hóa dữ liệu, bọc khóa, ký số, MAC, TLS hay một nhiệm vụ khác?
-- Phạm vi dữ liệu/ứng dụng/tenant nào được bảo vệ?
-- Khóa có cần **KMS/HSM, non-exportable, BYOK/HYOK**, hay phần mềm được phê duyệt?
-- Thuật toán, độ mạnh, key usage, thời hạn dùng và cách cấp phát nào được phép?
-- Ai được yêu cầu `Encrypt`/`Decrypt`/`Sign`/`Unwrap` hoặc thay policy?
-- Khi khóa bị lộ/mất/thu hồi, dữ liệu và hệ thống nào bị ảnh hưởng?
-- Backup/DR và khả năng di chuyển nhà cung cấp có cần thiết?
-- Owner và backup owner có đủ thẩm quyền với rủi ro của khóa không?
+- What **purpose** does the key serve: data encryption, key wrapping, digital signing, MAC, TLS, or another task?
+- Which data, applications, and tenants are protected?
+- Does the key require **KMS/HSM, non-exportable, BYOK/HYOK**, or approved software storage?
+- Which algorithms, strengths, key usages, lifetimes, and provisioning methods are allowed?
+- Who is permitted to call `Encrypt`/`Decrypt`/`Sign`/`Unwrap` or alter policies?
+- If compromised, lost, or revoked, which data and systems are affected?
+- Are backup/DR and cross-provider portability required?
+- Do the owner and backup owner hold sufficient authority for the key's risk tier?
 
-### 5.2. Trong thời gian sử dụng
+### 5.2. During Active Use
 
-Owner chịu trách nhiệm bảo đảm:
+The owner is accountable for ensuring:
 
-1. Inventory phản ánh **mục đích và owner hiện tại**.
-2. Các quyền truy cập được **phê duyệt, tối thiểu và rà soát định kỳ**.
-3. Key state, expiration, cryptoperiod và rotation plan không bị bỏ quên.
-4. Mọi thay đổi lớn như export, import, disable, grant rộng, multi-region replication hoặc schedule deletion đều có kiểm soát phù hợp.
-5. Đội vận hành có runbook xử lý lỗi KMS/HSM và sự cố khóa.
-6. Các ứng dụng phụ thuộc biết định dạng ciphertext, wrapped DEK, key reference và phiên bản khóa.
-7. Có log và bằng chứng thực thi các quyết định, không chỉ lời hứa từ tài liệu.
+1. The inventory reflects the **current purpose and owner**.
+2. Access permissions are **approved, minimal, and periodically reviewed**.
+3. Key state, expiration, cryptoperiod, and rotation plans are never neglected.
+4. Major changes—export, import, disable, broad grants, multi-region replication, or scheduled deletion—have appropriate controls.
+5. Operations teams maintain runbooks for KMS/HSM outages and key incidents.
+6. Dependent apps understand ciphertext formats, wrapped DEKs, key references, and key versions.
+7. Logs and execution evidence back up decisions—not merely promises in documentation.
 
-### 5.3. Khi ngừng dùng hoặc xảy ra sự cố
+### 5.3. Upon Retirement or Incident
 
-Owner cần tham gia quyết định:
+The owner must participate in deciding:
 
-- Khóa có còn cần để **decrypt/verify dữ liệu lịch sử** hay không?
-- Thao tác nào cần thực hiện: **rotate, rewrap, re-encrypt, revoke grant, disable, destroy**?
-- Có phải thông báo tới data owner, SOC, bên tuân thủ hoặc khách hàng không?
-- Có cần chuyển tiếp ownership khi dịch vụ được bàn giao?
-- Khóa được hủy ở thời điểm nào là hợp lệ theo retention và khả năng restore?
+- Is the key still required to **decrypt/verify historical data**?
+- Which actions are needed: **rotate, rewrap, re-encrypt, revoke grant, disable, or destroy**?
+- Must data owners, SOC, compliance, or customers be notified?
+- Does ownership need to transfer when a service changes hands?
+- When is destruction valid under retention rules and restore capabilities?
 
-**Không tự đánh đồng “key đã disable” với “không còn nguy cơ”, hoặc “khóa không xuất được” với “không thể bị lạm dụng”.**
+**Never equate "key is disabled" with "no remaining risk," or "non-exportable key" with "cannot be abused."**
 
-## 6. Thiết kế metadata owner trong key inventory
+## 6. Designing Owner Metadata in a Key Inventory
 
-Một bản ghi inventory nên đủ thông tin để **tìm owner, biết trách nhiệm, đánh giá blast radius và ra quyết định vòng đời**.
+An inventory record should carry enough detail to **locate the owner, clarify accountability, assess blast radius, and drive lifecycle decisions**.
 
-### 6.1. Các nhóm trường thiết yếu
+### 6.1. Essential Field Groups
 
-| Nhóm | Trường ví dụ | Ý nghĩa |
+| Group | Example Fields | Meaning |
 | --- | --- | --- |
-| **Định danh** | `inventoryId`, `providerKeyId`, `version`, `keyAlias` | Trỏ đúng khóa, tránh nhầm alias với key material |
-| **Tổ chức** | `ownerTeamId`, `primaryContactId`, `backupOwnerId` | Xác định trách nhiệm và người thay thế |
-| **Vận hành** | `custodianTeamId`, `platformOwnerId`, `supportQueue` | Biết ai thực thi thay đổi kỹ thuật |
-| **Phụ thuộc** | `applicationIds`, `dataAssetIds`, `tenantScope` | Đánh giá hệ thống/dữ liệu bị tác động |
-| **Mục đích** | `keyPurpose`, `usageAllowlist`, `dataClassification` | Phân loại hoạt động mật mã được phép |
-| **Mật mã** | `algorithm`, `keySizeOrCurve`, `provider`, `protectionBoundary` | Kiểm soát độ mạnh và nơi lưu |
-| **Trạng thái** | `state`, `enabledAt`, `retiredAt` | Theo dõi lifecycle, không nhầm active/disabled/destroyed |
-| **Chu kỳ** | `createdAt`, `rotationDueAt`, `lastReviewAt` | Lập kế hoạch rà soát/rotation |
-| **Chính sách** | `policyRef`, `approvalTicket`, `exceptionRef` | Truy nguyên cơ sở phê duyệt |
-| **Khôi phục** | `backupPlanRef`, `restoreTestAt`, `retentionRef` | Ngăn xóa khóa khi vẫn cần backup |
-| **Kiểm toán** | `lastAccessReviewAt`, `changeLogRef`, `incidentRef` | Chứng minh quyết định và sự kiện |
-| **Phạm vi** | `environment`, `region`, `trustDomain` | Chống lẫn dev/prod hoặc cross-tenant |
+| **Identity** | `inventoryId`, `providerKeyId`, `version`, `keyAlias` | Point to the exact key; avoid confusing aliases with key material |
+| **Organization** | `ownerTeamId`, `primaryContactId`, `backupOwnerId` | Identify accountability and alternate contacts |
+| **Operations** | `custodianTeamId`, `platformOwnerId`, `supportQueue` | Know who executes technical changes |
+| **Dependencies** | `applicationIds`, `dataAssetIds`, `tenantScope` | Assess impacted systems and datasets |
+| **Purpose** | `keyPurpose`, `usageAllowlist`, `dataClassification` | Classify permitted cryptographic operations |
+| **Cryptography** | `algorithm`, `keySizeOrCurve`, `provider`, `protectionBoundary` | Track strength and storage boundary |
+| **State** | `state`, `enabledAt`, `retiredAt` | Track lifecycle; avoid mixing active/disabled/destroyed |
+| **Schedule** | `createdAt`, `rotationDueAt`, `lastReviewAt` | Plan reviews and rotations |
+| **Policy** | `policyRef`, `approvalTicket`, `exceptionRef` | Trace approval basis |
+| **Recovery** | `backupPlanRef`, `restoreTestAt`, `retentionRef` | Prevent deleting keys still needed by backups |
+| **Audit** | `lastAccessReviewAt`, `changeLogRef`, `incidentRef` | Prove decisions and historical events |
+| **Scope** | `environment`, `region`, `trustDomain` | Prevent dev/prod mix-ups or cross-tenant leaks |
 
-**Tuyệt đối không lưu raw key material, private key, seed, PSK, pepper, DEK plaintext hoặc thông tin phục hồi bí mật trong inventory.** Inventory lưu **tham chiếu và metadata**, không phải bản sao kho bí mật.
+**Never store raw key material, private keys, seeds, PSKs, peppers, plaintext DEKs, or secret recovery materials inside the inventory.** Inventory stores **references and metadata**, not a duplicate secret vault.
 
-### 6.2. Chọn owner identifier bền vững
+### 6.2. Choosing Durable Owner Identifiers
 
-Không nên chỉ ghi:
+Avoid recording only:
 
 ```text
-owner: "anh Minh"
+owner: "Minh"
 ownerEmail: "minh@example.invalid"
 ```
 
-Vì email và nhân sự có thể thay đổi. Thay vào đó:
+because emails and personnel change. Instead:
 
 ```text
 ownerTeamId: "team-billing-platform"
@@ -203,22 +203,22 @@ backupOwnerTeamId: "team-security-operations"
 supportQueue: "queue-billing-crypto"
 ```
 
-Các giá trị minh họa phải được đối chiếu với **directory/CMDB thực tế**. ID nhóm bền vững giúp gắn ownership với **vai trò tổ chức**, trong khi người chịu trách nhiệm theo ca/on-call có thể thay đổi qua directory.
+These illustrative values must reconcile against an **actual directory/CMDB**. Durable team IDs tie ownership to an **organizational role**, while individual contacts/on-call rotations update cleanly via the directory.
 
-Một đội dự phòng **không tự động có quyền quản trị tất cả khóa**: quyền thực hiện phải tuân RACI và quy trình ủy quyền đã định.
+A backup team **does not automatically hold admin privileges on all keys**: execution rights must follow RACI and defined delegation workflows.
 
-### 6.3. Alias không phải key version
+### 6.3. An Alias Is Not a Key Version
 
-Một alias như `billing-kek-prod` có thể được trỏ sang khóa khác khi rotate. Trong inventory phải phân biệt:
+An alias like `billing-kek-prod` can be repointed to another key during rotation. The inventory must distinguish:
 
-- **Logical key / key family**: tài sản ở cấp nghiệp vụ và policy.
-- **Concrete key resource / key material version**: phiên bản cụ thể có thể giải mã/verify dữ liệu lịch sử.
-- **Alias**: tên tham chiếu có thể thay đổi đích theo nhà cung cấp.
-- **Ownership**: có thể ở mức key family và được kế thừa có kiểm soát xuống version.
+- **Logical key / key family**: the asset at the business and policy level.
+- **Concrete key resource / key material version**: the specific version capable of decrypting/verifying historical data.
+- **Alias**: a provider-level reference whose target can change.
+- **Ownership**: can be maintained at the key family level and inherited cleanly down to versions.
 
-Đừng ghi “owner của alias” rồi bỏ qua những key version lịch sử hoặc tài nguyên không còn xuất hiện trong alias nhưng vẫn cần cho backup.
+Do not record "owner of the alias" while neglecting historical key versions or resources no longer targeted by the alias yet still required for backups.
 
-## 7. Ví dụ bản ghi inventory có owner
+## 7. Example Inventory Record with Owner
 
 ```json
 {
@@ -254,238 +254,238 @@ Một alias như `billing-kek-prod` có thể được trỏ sang khóa khác kh
 }
 ```
 
-**Đây là cấu trúc minh họa**, không phải schema bắt buộc của một sản phẩm KMS. Thời hạn rotation và những ngày tháng trong ví dụ **không phải mức áp dụng chung**. Các URI và ID là giá trị giả định phục vụ học tập.
+**This is an illustrative structure**, not a mandatory schema for any KMS product. Rotation periods and dates in the example are **not universal defaults**. URIs and IDs are fictitious placeholders for learning.
 
-Những nguyên tắc cần giữ:
+Principles to uphold:
 
-1. **Owner và custodian tách biệt**; không suy từ người tạo khóa.
-2. Mọi trường có thể thay đổi cần **audit history** để biết ai thay và lý do.
-3. **Không chứa vật liệu khóa dạng rõ**.
-4. Tham chiếu key/version phải đủ chính xác để kiểm kê dependency.
-5. Trạng thái `enabled` chỉ cho biết một phần lifecycle; cần biết **approved for new encryption** hay **decrypt-only** khi policy yêu cầu.
-6. Review và rotation phải tạo **công việc có owner**, không chỉ ngày tháng.
-7. Nếu key bao phủ nhiều tài sản, phụ thuộc nên lưu dạng quan hệ/CMDB để tra cứu và cập nhật, không chỉ một chuỗi mô tả.
+1. **Separate owner and custodian**; never infer owner from the key creator.
+2. Any mutable field requires **audit history** showing who changed it and why.
+3. **Never contain plaintext key material.**
+4. Key/version references must be exact enough for dependency inventorying.
+5. `enabled` covers only part of the lifecycle; track **approved for new encryption** vs. **decrypt-only** when policy requires.
+6. Reviews and rotations must generate **actionable tasks with owners**, not passive calendar dates.
+7. If a key covers many assets, store dependencies as relational/CMDB links for querying and updates rather than a free-text description.
 
-## 8. Mô hình RACI cho key owner
+## 8. RACI Model for Key Owners
 
-**RACI** là cách phân công:
+**RACI** assigns responsibilities as follows:
 
-- **R — Responsible:** người/nhóm trực tiếp thực hiện.
-- **A — Accountable:** người/nhóm chịu trách nhiệm cuối cùng và có thẩm quyền phê duyệt theo policy.
-- **C — Consulted:** bên phải được tham vấn.
-- **I — Informed:** bên cần được thông báo.
+- **R — Responsible:** person/team directly executing the task.
+- **A — Accountable:** person/team bearing ultimate accountability and approval authority per policy.
+- **C — Consulted:** parties providing input before decisions.
+- **I — Informed:** parties notified of outcomes.
 
-Bảng minh họa một cách phân trách nhiệm cho khóa bảo vệ dữ liệu:
+Illustrative responsibility matrix for a data-protection key:
 
-| Hoạt động | Key owner | Key custodian/KMS team | Data owner | Security | SOC/Audit |
+| Activity | Key Owner | Key Custodian / KMS Team | Data Owner | Security | SOC / Audit |
 | --- | --- | --- | --- | --- | --- |
-| Xác định mục đích và phạm vi khóa | **A** | C | **R** | C | I |
-| Tạo key resource theo yêu cầu đã duyệt | **A** | **R** | C | C | I |
-| Định nghĩa chính sách thuật toán/độ mạnh | C | C | C | **A/R** | I |
-| Cấp quyền sử dụng khóa theo nghiệp vụ | **A** | **R** | C | C | I |
-| Rà soát grant/usage định kỳ | **A** | R | C | C | I |
-| Lập kế hoạch rotation | **A** | R | C | C | I |
-| Thực hiện rotation/rewrap | **A** | **R** | C | C | I |
-| Điều phối đánh giá ảnh hưởng khi khóa nghi lộ | **A** | R | C | C | **R** |
-| Quyết định hủy khóa sau đối soát phụ thuộc | **A** | R | C | C | I |
-| Kiểm toán độc lập | I | C | I | C | **A/R** |
+| Define key purpose and scope | **A** | C | **R** | C | I |
+| Create key resource per approved request | **A** | **R** | C | C | I |
+| Define algorithm/strength policy | C | C | C | **A/R** | I |
+| Grant key usage per business need | **A** | **R** | C | C | I |
+| Conduct periodic grant/usage review | **A** | R | C | C | I |
+| Plan rotation | **A** | R | C | C | I |
+| Execute rotation/rewrap | **A** | **R** | C | C | I |
+| Coordinate impact assessment on suspected compromise | **A** | R | C | C | **R** |
+| Decide key destruction after dependency reconciliation | **A** | R | C | C | I |
+| Independent audit | I | C | I | C | **A/R** |
 
-**Đây là ví dụ để thảo luận**, không phải mẫu phân quyền bắt buộc. Trong tổ chức thật, một số hoạt động có thể do security, data owner hoặc ban quản trị rủi ro giữ quyền **A** theo luật, tiêu chuẩn hoặc mức độ nhạy cảm.
+**This is an example for discussion**, not a mandatory authorization template. In real organizations, security, data owners, or risk committees may hold **A** for certain activities based on regulations, standards, or sensitivity tiers.
 
-Một RACI tốt cần **rõ một đầu mối A cho mỗi quyết định**, tránh tình trạng “mọi người đều tham gia nhưng không ai chịu trách nhiệm cuối cùng”.
+A solid RACI enforces **exactly one A per decision**, avoiding "everyone participates, nobody is ultimately accountable."
 
-### 8.1. Khi nào cần dual control hoặc quorum?
+### 8.1. When Are Dual Control or Quorum Needed?
 
-Với CA root key, master key có phạm vi rộng, khóa ký tài chính hoặc hành động hủy không thể đảo ngược, có thể yêu cầu:
+For CA root keys, broad-scope master keys, financial signing keys, or irreversible destruction actions, consider requiring:
 
-- Hai người độc lập phê duyệt/tác nghiệp theo nguyên tắc **dual control**.
-- M-of-N approvals hoặc quorum tại HSM/KMS khi có khả năng.
-- Người phê duyệt không đồng thời là người thực hiện thay đổi.
-- Hạn chế break-glass, thời hạn quyền ngắn và hậu kiểm.
+- Two independent approvers/operators under **dual control**.
+- M-of-N approvals or quorum within the HSM/KMS where supported.
+- Separating the approver from the person executing the change.
+- Restricted break-glass access with short TTLs and post-incident review.
 
-Không phải mọi DEK ngắn hạn đều cần hội đồng phê duyệt. Mức kiểm soát phải **tương xứng tác động**, số lượng khóa, độ tự động hóa và yêu cầu tuân thủ.
+Not every short-lived DEK requires a review board. Control strength should be **proportional to impact**, key volume, automation, and compliance obligations.
 
-## 9. Vòng đời khóa nhìn từ trách nhiệm của owner
+## 9. Key Lifecycle Viewed Through Owner Responsibilities
 
 ```mermaid
 flowchart TD
-    A["Có nhu cầu bảo vệ dữ liệu/chữ ký"] --> B["Xác định key owner, purpose và scope"]
-    B --> C["Phê duyệt chính sách và tạo khóa"]
-    C --> D["Cấp quyền và đăng ký inventory"]
-    D --> E["Sử dụng, giám sát, rà soát"]
-    E --> F{"Đến hạn rotation / đổi quyền / sự cố?"}
-    F -->|"Chưa"| E
-    F -->|"Có"| G["Owner đánh giá tác động và phê duyệt phương án"]
-    G --> H["Custodian/workload thực hiện thay đổi"]
-    H --> I["Kiểm thử giải mã/verify và cập nhật inventory"]
-    I --> J{"Còn phụ thuộc/retention?"}
-    J -->|"Có"| E
-    J -->|"Không"| K["Phê duyệt hủy, kiểm tra và lưu audit"]
+    A["Need to protect data or signatures"] --> B["Define key owner, purpose, and scope"]
+    B --> C["Approve policy and create key"]
+    C --> D["Provision permissions and register in inventory"]
+    D --> E["Use, monitor, review"]
+    E --> F{"Rotation due / permission change / incident?"}
+    F -->|"No"| E
+    F -->|"Yes"| G["Owner assesses impact and approves plan"]
+    G --> H["Custodian/workload executes change"]
+    H --> I["Test decryption/verify and update inventory"]
+    I --> J{"Remaining dependencies or retention?"}
+    J -->|"Yes"| E
+    J -->|"No"| K["Approve destruction, verify, and record audit"]
 ```
 
-### 9.1. Khi tạo khóa
+### 9.1. At Key Creation
 
-- **Owner** xác nhận mục đích, thuật toán/key usage, dữ liệu và rủi ro.
-- **Custodian** tạo key trong KMS/HSM/provider được duyệt.
-- **Inventory** lưu key reference, owner, version, scope, policy và người chịu trách nhiệm hỗ trợ.
-- **Security** hoặc nhóm phê duyệt kiểm tra các trường hợp vượt chính sách.
+- **Owner** confirms purpose, algorithm/key usage, dataset, and risk.
+- **Custodian** creates the key in an approved KMS/HSM/provider.
+- **Inventory** records key reference, owner, version, scope, policy, and support contacts.
+- **Security** or designated approvers review policy exceptions.
 
-**Không tạo key rồi “gán owner sau cho đủ hồ sơ”** như quy trình mặc định. Đặc biệt với production key, owner nên được biết trước khi cấp quyền sử dụng.
+**Never create keys first and "backfill the owner later for paperwork"** as a default habit. Especially for production keys, the owner should be established before granting usage permissions.
 
-### 9.2. Khi cấp phát và sử dụng
+### 9.2. During Provisioning and Use
 
-Owner phải biết **ai có quyền dùng key và vì sao**, nhất là:
+The owner must know **who has key usage permissions and why**, particularly:
 
-- `Encrypt` và `Decrypt`: khác nhau về khả năng làm lộ plaintext.
-- `Wrap` và `Unwrap`: khác nhau về khả năng phục hồi DEK.
-- `Sign`: tạo bằng chứng chữ ký, nguy cơ lạm dụng có thể cao.
-- `Verify`: thường sử dụng public key, không cần private key.
-- `Export`: có thể làm tăng bề mặt tấn công hoặc trái policy.
-- `Disable`/`Delete`: ảnh hưởng availability và retention.
-- `UpdatePolicy`/`Grant`: có thể mở rộng quyền cho principal khác.
+- `Encrypt` vs. `Decrypt`: different exposure risks regarding plaintext.
+- `Wrap` vs. `Unwrap`: different risks regarding DEK recovery.
+- `Sign`: creates signature assertions with potentially high abuse impact.
+- `Verify`: typically uses public keys and does not require the private key.
+- `Export`: can enlarge the attack surface or violate policy.
+- `Disable`/`Delete`: impacts availability and retention.
+- `UpdatePolicy`/`Grant`: can expand privileges to other principals.
 
-**Owner phê duyệt phạm vi quyền, nhưng không nên mặc nhiên nắm tất cả những quyền đó.**
+**The owner approves the permission scope, yet should not implicitly possess all those operational rights.**
 
-### 9.3. Khi rà soát định kỳ
+### 9.3. During Periodic Reviews
 
-Các câu hỏi cần trả lời:
+Questions to answer:
 
-1. Owner và backup owner còn hoạt động trong tổ chức không?
-2. Ứng dụng và dữ liệu phụ thuộc còn tồn tại không?
-3. Có quyền nào không còn phù hợp, chủ thể không dùng nữa hoặc grant vượt scope không?
-4. Key có đang được dùng để **encrypt mới**, chỉ **decrypt cũ**, hay hoàn toàn không sử dụng?
-5. Cryptoperiod/rotation/recovery test có đến hạn?
-6. Có quyết định ngoại lệ cần gia hạn hay chấm dứt?
-7. Có thay đổi phân loại dữ liệu, tenant hoặc yêu cầu pháp lý?
+1. Are the owner and backup owner still active in the organization?
+2. Do the dependent applications and datasets still exist?
+3. Are any permissions stale, principals inactive, or grants exceeding scope?
+4. Is the key actively used for **new encryption**, restricted to **legacy decryption**, or completely idle?
+5. Are cryptoperiod, rotation, or recovery tests due?
+6. Are there approved exceptions requiring renewal or closure?
+7. Have data classification, tenants, or regulatory requirements changed?
 
-Rà soát nên để lại **bằng chứng có phiên bản**: người phê duyệt, ngày, phạm vi, phát hiện, hành động khắc phục và thời hạn hoàn tất.
+Reviews should leave **versioned evidence**: approver, date, scope, findings, remediation actions, and completion deadlines.
 
-## 10. Key owner theo từng loại tài sản mật mã
+## 10. Key Ownership Across Cryptographic Asset Types
 
-Vai trò owner thay đổi theo **mục đích và blast radius** của khóa, không chỉ theo nơi lưu.
+Owner roles shift with a key's **purpose and blast radius**, not merely its storage location.
 
-| Loại khóa/bí mật | Owner thường phù hợp | Phụ thuộc/rủi ro cần quản trị |
+| Key / Secret Type | Typically Appropriate Owner | Dependencies / Risks to Govern |
 | --- | --- | --- |
-| **DEK** | Data/application owner theo key family và data scope | Dữ liệu cụ thể; nonce, encryption format, retention |
-| **KEK** | Owner của hệ thống bảo vệ dữ liệu, phối hợp security | Có thể bọc rất nhiều DEK; blast radius lớn |
-| **Master/root key** | Nhóm quản trị crypto cấp cao/PKI/security được ủy quyền | Nhiều hệ thống phụ thuộc, yêu cầu dual control |
-| **Private signing key** | Chủ thể chịu trách nhiệm về hành động ký hoặc phát hành | Giả mạo chữ ký, thời hạn xác minh lịch sử, revocation |
-| **TLS private key** | Service/workload owner; PKI custodian quản lý cấp phát | Danh tính peer, downtime khi cert/key hết hạn |
-| **CA key / trust anchor** | PKI/security governance | Niềm tin của nhiều dịch vụ, phát hành sai danh tính |
-| **HMAC key** | Owner của giao thức/service sử dụng MAC | Xác thực thông điệp, key scope, rotation |
-| **PSK** | Owner của hệ thống/key-establishment protocol | Ai biết PSK, phân phối, revoke khi thiết bị lộ |
-| **Pepper** | Identity/authentication service owner | Xác minh mật khẩu và khó khăn khi rotation |
-| **Ephemeral session keys** | Owner của service/giao thức quản lý phiên ở mức chính sách | Không nhất thiết tạo record inventory từng phiên |
-| **Public verification key** | Owner của danh tính/chữ ký liên quan | Phân phối tin cậy, phiên bản và khả năng verify lịch sử |
+| **DEK** | Data/application owner by key family and data scope | Specific data; nonce rules, encryption format, retention |
+| **KEK** | Owner of the data-protection system, coordinated with security | May wrap many DEKs; large blast radius |
+| **Master/root key** | Authorized senior crypto/PKI/security governance group | Multiple dependent systems; dual control required |
+| **Private signing key** | Entity accountable for signing or release actions | Signature forgery, historical verification window, revocation |
+| **TLS private key** | Service/workload owner; PKI custodian manages issuance | Peer identity, downtime if cert/key expires |
+| **CA key / trust anchor** | PKI/security governance | Trust across many services; misissuance impact |
+| **HMAC key** | Owner of the protocol/service using the MAC | Message authentication, key scope, rotation |
+| **PSK** | Owner of the system/key-establishment protocol | Who knows the PSK, distribution, revocation on device compromise |
+| **Pepper** | Identity/authentication service owner | Password verification and rotation difficulty |
+| **Ephemeral session keys** | Service/protocol owner managing sessions at policy level | Usually no need for per-session inventory records |
+| **Public verification key** | Owner of the corresponding identity/signature domain | Trusted distribution, versions, and historical verification |
 
-### 10.1. Có cần inventory từng DEK cho mỗi file?
+### 10.1. Do You Need an Inventory Record for Every Per-File DEK?
 
-Không phải mọi hệ thống đều nên tạo một record quản trị thủ công cho **hàng triệu DEK tạm thời**. Một mô hình có thể phân tầng:
+Not every system should create manual governance records for **millions of ephemeral or per-object DEKs**. A hierarchical model works cleanly:
 
-- **Key family/policy record:** owner của các DEK thuộc ứng dụng, tenant hoặc data class.
-- **Concrete object metadata:** mỗi file lưu wrapped DEK, key reference, algorithm và version cần giải mã.
-- **KEK/root key record:** quản trị riêng vì blast radius lớn.
-- **Automated discovery/audit:** đếm DEK, kiểm tra policy và đối chiếu dependency.
+- **Key family/policy record:** owner of DEKs belonging to an app, tenant, or data class.
+- **Concrete object metadata:** each file stores its wrapped DEK, key reference, algorithm, and version needed for decryption.
+- **KEK/root key record:** governed individually due to high blast radius.
+- **Automated discovery/audit:** counts DEKs, enforces policy, and reconciles dependencies.
 
-Điều kiện là hệ thống vẫn **truy ra được owner và quy trình xử lý** cho bất kỳ data key nào khi cần. Không tạo hàng triệu bản ghi owner thủ công chỉ để tăng số lượng inventory mà không có giá trị vận hành.
+The requirement is that the system can **trace back to an owner and handling workflow** for any data key when needed. Do not generate millions of manual owner records merely to inflate inventory counts with zero operational value.
 
-### 10.2. Owner của khóa ký không nhất thiết là người ký
+### 10.2. Signing Key Owner Need Not Be the Signer
 
-Với khóa ký release phần mềm:
+For a software release signing key:
 
-- **Release Security Owner** có thể chịu trách nhiệm policy của khóa.
-- **CI/CD workload** được cấp quyền `Sign` trong phạm vi release đã phê duyệt.
-- **HSM custodian** vận hành key handle và phần cứng.
-- **Code reviewer/release approver** phê duyệt nội dung bản phát hành.
+- **Release Security Owner** may own key policy.
+- **CI/CD workload** receives `Sign` permission within approved release pipelines.
+- **HSM custodian** operates the key handle and hardware.
+- **Code reviewer/release approver** approves the release contents.
 
-Không nên gán owner cho tài khoản CI/CD chỉ vì đó là principal gọi `Sign`. Cần phân biệt **người chịu trách nhiệm với khóa**, **người phê duyệt bản phát hành** và **workload thực thi chữ ký**.
+Do not assign ownership to a CI/CD service account merely because it invokes `Sign`. Separate **key accountability**, **release approval**, and **signing execution workload**.
 
-### 10.3. Owner của public key cần thiết khi không có secret?
+### 10.3. Do Public Keys Need an Owner When There Is No Secret?
 
-Có. Public key không bí mật nhưng **nguồn gốc và ánh xạ identity** rất quan trọng. Nếu key directory bị thay công khai cho một dịch vụ, Sender có thể mã hóa DEK cho attacker. Owner chịu trách nhiệm về key registration, rotation, trust distribution và revocation theo scope.
+Yes. Public keys are not confidential, yet **provenance and identity mapping** are critical. If a service's public key directory is tampered with, a sender could encrypt DEKs for an attacker. The owner is accountable for key registration, rotation, trust distribution, and scoped revocation.
 
-## 11. Owner và policy phân quyền trên KMS/HSM
+## 11. Owners and Permission Policies in KMS/HSM
 
-KMS/HSM hỗ trợ thực thi một phần các quyết định quản trị, nhưng không tự suy ra business owner từ metadata key.
+KMS/HSMs enforce parts of governance decisions, yet they do not infer business owners from raw key metadata.
 
-### 11.1. Thiết kế quyền tối thiểu
+### 11.1. Least-Privilege Permission Design
 
-Ví dụ một KEK bảo vệ hóa đơn:
+Example for a KEK protecting invoices:
 
-| Principal | Quyền | Lý do |
+| Principal | Permission | Rationale |
 | --- | --- | --- |
-| `billing-write-service` | `GenerateDataKey` hoặc `Encrypt/Wrap` theo thiết kế | Mã hóa dữ liệu mới |
-| `billing-read-service` | `Decrypt/Unwrap` trên scope cần thiết | Đọc hóa đơn khi đã qua authorization |
-| `kms-platform-operator` | Quản lý vận hành được phê duyệt, không phải mặc nhiên plaintext decrypt | Vận hành nền tảng |
-| `security-auditor` | Read-only policy/audit metadata | Kiểm toán |
-| `billing-key-owner` | Phê duyệt yêu cầu quyền/rotation trong workflow | Accountability, không bắt buộc runtime decrypt |
+| `billing-write-service` | `GenerateDataKey` or `Encrypt/Wrap` per design | Encrypting new data |
+| `billing-read-service` | `Decrypt/Unwrap` within required scope | Reading invoices after authorization |
+| `kms-platform-operator` | Approved operational admin, not implicit plaintext decrypt | Platform operations |
+| `security-auditor` | Read-only policy/audit metadata | Auditing |
+| `billing-key-owner` | Approves access/rotation requests in workflow | Accountability; runtime decrypt not required |
 
-Cần giới hạn theo **môi trường, tenant, key ID, purpose, encryption context/AAD** khi API hỗ trợ, và tránh để quyền rộng hơn chức năng thực tế. Các tên API khác nhau theo nhà cung cấp; bảng minh họa **ý định bảo mật**, không phải cú pháp IAM chung.
+Scope access by **environment, tenant, key ID, purpose, and encryption context/AAD** where APIs support it, avoiding privileges broader than actual functionality. Exact API names vary by vendor; this table illustrates **security intent**, not universal IAM syntax.
 
-### 11.2. Encryption context không thay kiểm tra quyền
+### 11.2. Encryption Context Does Not Replace Authorization
 
-Một KMS có thể hỗ trợ **encryption context** để ràng buộc ciphertext với metadata khi mã hóa/giải mã. Nhưng nếu workload có quyền `Decrypt` rộng và tự điền context theo request của attacker, không thể chỉ dựa vào context để bảo đảm tenant isolation.
+A KMS may support **encryption context** to bind ciphertexts to metadata like service, environment, or tenant. Yet if a workload holds broad `Decrypt` access and populates context directly from an attacker's request, context alone cannot guarantee tenant isolation.
 
-Owner cần xác nhận:
+The owner must ensure:
 
-- Context đến từ **identity và object được xác minh**, không từ input tùy ý.
-- IAM/grants giới hạn key và workload ở mức thích hợp.
-- Ứng dụng kiểm tra ownership/quyền trên object trước khi unwrap.
-- Kết quả từ KMS không bị trả tự do cho client không được phép.
-- Logging của context không làm lộ dữ liệu nhạy cảm.
+- Context comes from **verified identity and object state**, not arbitrary input.
+- IAM/grants scope keys and workloads tightly.
+- The application verifies object ownership/permissions before unwrapping.
+- KMS outputs are never returned freely to unauthorized clients.
+- Context logging never leaks sensitive data.
 
-### 11.3. Non-exportable key vẫn có thể bị lạm dụng
+### 11.3. Non-Exportable Keys Can Still Be Abused
 
-Một private key trong HSM có thể không export được. Tuy nhiên workload có quyền `Sign` có thể tạo chữ ký trái phép; workload có quyền `Decrypt/Unwrap` có thể phục hồi DEK.
+A private key inside an HSM may be non-exportable. Nevertheless, a workload holding `Sign` can forge signatures; a workload holding `Decrypt/Unwrap` can recover DEKs.
 
-Vì vậy **owner phải kiểm soát quyền dùng khóa**, không chỉ quyền “xem byte khóa”. Cần có rate limit, cảnh báo bất thường, phê duyệt thao tác nhạy cảm và cơ chế thu hồi credential khi workload bị xâm nhập.
+Therefore, **the owner must govern key usage rights**, not merely "viewing key bytes." Implement rate limits, anomaly alerts, approvals for sensitive actions, and credential revocation when a workload is compromised.
 
-## 12. Owner quyết định rotation và cryptoperiod như thế nào?
+## 12. How Owners Decide Rotation and Cryptoperiods
 
-**Rotation** không phải một thao tác đồng nhất cho mọi khóa. Key owner phối hợp với custodian và dependent owners để chọn **mục tiêu và ảnh hưởng**.
+**Rotation** is not one uniform action across all keys. The key owner works with custodians and dependent owners to determine **targets and impact**.
 
-### 12.1. Ba thao tác cần phân biệt
+### 12.1. Three Distinct Operations
 
-| Hoạt động | Thay đổi gì? | Owner phải kiểm tra |
+| Action | What Changes? | What the Owner Must Verify |
 | --- | --- | --- |
-| **Rotate KEK/recipient key** | Key dùng để wrap/unwrap phiên bản mới | Dữ liệu cũ còn phụ thuộc phiên bản cũ không? |
-| **Rewrap DEK** | Cùng DEK được bọc bằng key mới | Có được phép tiếp tục dùng chính DEK đó không? |
-| **Re-encrypt với DEK mới** | Đổi DEK và mã hóa lại dữ liệu | Dữ liệu, backup, thông lượng, độ sẵn sàng và tính nguyên tử |
-| **Rotate private signing key** | Khóa ký cho tác vụ mới được thay | Public key/chứng thư lịch sử vẫn cần verify không? |
-| **Rotate TLS key/certificate** | Credential xác thực peer thay đổi | Trust, SAN, hostname, thời hạn và downtime |
-| **Rotate PSK/pepper** | Bí mật xác thực/thêm lớp bảo vệ thay đổi | Phân phối, migration verifier và khả năng login |
+| **Rotate KEK/recipient key** | Key used to wrap/unwrap new versions | Does legacy data still depend on older versions? |
+| **Rewrap DEK** | Same DEK wrapped under a new key | Is continuing to use the exact same DEK permissible? |
+| **Re-encrypt with new DEK** | Swap DEK and re-encrypt data | Data volume, backups, throughput, availability, atomicity |
+| **Rotate private signing key** | Signing key for new operations is replaced | Are historical public keys/certificates still needed for verification? |
+| **Rotate TLS key/certificate** | Peer authentication credential changes | Trust, SANs, hostnames, expiration, and downtime |
+| **Rotate PSK/pepper** | Authentication secret / hardening layer changes | Distribution, verifier migration, and login continuity |
 
-**Rewrap DEK không sửa được vấn đề DEK đã bị lộ.** Nếu attacker biết byte DEK cũ, họ vẫn có thể giải mã ciphertext đã dùng DEK đó, dù cùng DEK đã được bọc lại dưới KEK mới.
+**Rewrapping a DEK does not fix a compromised DEK.** If an attacker knows the old DEK bytes, they can still decrypt ciphertexts encrypted with that DEK even after rewrapping it under a new KEK.
 
-### 12.2. Cryptoperiod khác thời hạn lưu dữ liệu
+### 12.2. Cryptoperiod Differs from Data Retention Period
 
-Một KEK có thể đã hết thời hạn dùng cho **encrypt/wrap mới** nhưng vẫn cần hoạt động **decrypt/unwrap lịch sử** tới khi toàn bộ dữ liệu được di chuyển hoặc hết retention.
+A KEK may expire for **new encrypt/wrap** operations while still needing to remain active for **historical decrypt/unwrap** until all data migrates or retention ends.
 
-Owner phải phân biệt:
+Owners must distinguish:
 
-- **Origination-usage period:** khoảng được phép tạo ciphertext/chữ ký mới theo policy.
-- **Recipient-usage period:** khoảng còn cần giải mã/verify dữ liệu lịch sử theo policy.
-- **Disable/revoke:** chặn sử dụng trong một số phạm vi.
-- **Destroy:** loại bỏ khả năng dùng khóa sau khi kiểm tra dependency.
+- **Originator-usage period:** window allowed to create new ciphertexts/signatures per policy.
+- **Recipient-usage period:** window still needed to decrypt/verify historical data per policy.
+- **Disable/revoke:** blocking usage within defined scopes.
+- **Destroy:** eliminating key usability after verifying dependencies.
 
-Không hủy khóa chỉ vì “hôm nay tới hạn rotate”. Đối với những loại khóa có rủi ro cao, cần lịch cụ thể, diễn tập và phê duyệt trước khi thực hiện.
+Never destroy a key merely because "today is the scheduled rotation date." For high-risk keys, require explicit schedules, rehearsals, and approvals before execution.
 
-### 12.3. Chịu trách nhiệm kiểm thử restore
+### 12.3. Accountability for Restore Testing
 
-Sau rotation, owner phải bảo đảm:
+Following rotation, the owner must ensure:
 
-1. Dữ liệu mới được mã hóa/ký bằng key đúng version.
-2. Dữ liệu cũ vẫn có thể giải mã/verify đúng chính sách.
-3. Snapshot/backup/DR có đủ metadata và khả năng dùng khóa lịch sử.
-4. Ứng dụng không fallback sang alias/key cũ ngoài kế hoạch.
-5. Quyền cũ được giảm dần và được hủy khi hợp lệ.
-6. Có bằng chứng hoàn thành và rollback/incident plan.
+1. New data is encrypted/signed using the right key version.
+2. Old data remains decryptable/verifiable per policy.
+3. Snapshots/backups/DR retain sufficient metadata and historical key access.
+4. Applications do not unexpectedly fall back to old aliases/keys.
+5. Legacy permissions are progressively reduced and removed when safe.
+6. Completion evidence and rollback/incident plans are documented.
 
-## 13. Key owner trong quy trình incident response
+## 13. Key Owner in the Incident Response Process
 
-Khi SOC phát hiện dấu hiệu lộ khóa hoặc sử dụng bất thường, cần có **đường liên hệ owner rõ ràng**, không phụ thuộc “hỏi xem ai nhớ đã tạo khóa này”.
+When SOC detects signs of key compromise or anomalous usage, there must be a **clear owner contact path**, rather than "asking around to see who remembers creating this key."
 
-### 13.1. Phân chia trách nhiệm khi có sự cố
+### 13.1. Division of Responsibilities During an Incident
 
 ```mermaid
 sequenceDiagram
@@ -495,167 +495,167 @@ sequenceDiagram
     participant OWN as Key owner
     participant KMS as KMS/HSM custodian
     participant APP as Dependent application/data owners
-    SOC->>INV: Tra cứu key ID / alias / fingerprint
-    INV-->>SOC: Owner, backup, scope, dependencies
-    SOC->>OWN: Thông báo sự cố và phạm vi ban đầu
-    OWN->>APP: Đánh giá dữ liệu, nghiệp vụ và blast radius
-    OWN->>KMS: Yêu cầu hành động được phê duyệt
-    KMS->>KMS: Giới hạn grant / disable / rotate theo runbook
-    KMS-->>SOC: Bằng chứng thao tác và audit
-    APP-->>OWN: Kết quả rewrap/re-encrypt/khôi phục
-    OWN-->>SOC: Xác nhận rủi ro còn lại, kế hoạch và sign-off
+    SOC->>INV: Look up key ID / alias / fingerprint
+    INV-->>SOC: Owner, backups, scope, dependencies
+    SOC->>OWN: Notify incident and initial scope
+    OWN->>APP: Assess data, business impact, and blast radius
+    OWN->>KMS: Request approved containment action
+    KMS->>KMS: Restrict grants / disable / rotate per runbook
+    KMS-->>SOC: Operation evidence and audit logs
+    APP-->>OWN: Rewrap/re-encrypt/recovery results
+    OWN-->>SOC: Confirm residual risk, plan, and sign-off
 ```
 
-**Trong sự cố khẩn cấp**, runbook có thể cho phép incident commander hoặc người được ủy quyền thực hiện chặn truy cập trước khi owner phê duyệt thông thường. Phải ghi rõ điều kiện break-glass, phạm vi, bằng chứng, thời gian và hậu kiểm, tránh để owner approval trở thành điểm nghẽn gây thiệt hại.
+**During emergencies**, runbooks may authorize an incident commander or delegate to block access prior to standard owner approval. Explicitly define break-glass conditions, scope, evidence, duration, and post-incident review so owner approval never becomes a harmful bottleneck.
 
-### 13.2. Tùy loại khóa bị lộ mà hành động khác nhau
+### 13.2. Actions Vary by Compromised Key Type
 
-| Trường hợp | Rủi ro | Owner cần phối hợp quyết định |
+| Case | Risk | Owner Must Coordinate Decisions On |
 | --- | --- | --- |
-| **DEK plaintext bị lộ** | Dữ liệu được mã hóa bằng DEK có thể bị đọc | Thay DEK/re-encrypt theo phạm vi, xử lý bản sao/backup |
-| **KEK bị lộ** | Nhiều wrapped DEK có thể bị mở | Khoanh vùng dependency, thay KEK, đánh giá DEK và dữ liệu bị ảnh hưởng |
-| **Private signing key bị lộ** | Chữ ký mới có thể bị giả mạo | Revoke/rotate, cập nhật trust, rà chữ ký và timestamp lịch sử |
-| **TLS private key bị lộ** | Giả mạo peer, nguy cơ kênh và phiên tùy giao thức | Rotate cert/key, revoke, kiểm tra session và forward secrecy |
-| **PSK bị lộ** | Peer biết PSK có thể bị giả mạo | Phân phối PSK mới, cập nhật mapping, thu hồi PSK cũ |
-| **Pepper bị lộ** | Mất lớp bảo vệ nếu chỉ DB bị lộ, tăng rủi ro password cracking | Rotation/version, đánh giá reset và ảnh hưởng verifier |
-| **Key bị xóa/mất không có backup** | Có thể mất khả năng giải mã/verify hợp lệ | Đánh giá DR/restore, impact và nghĩa vụ retention |
-| **Grant `Decrypt` quá rộng** | Workload bị chiếm có thể dùng key mà không export | Thu hồi grant, điều tra mọi use event và dữ liệu đã truy cập |
+| **Plaintext DEK exposed** | Data encrypted under that DEK can be read | Replace DEK/re-encrypt within scope; handle copies/backups |
+| **KEK exposed** | Multiple wrapped DEKs may be unwrapped | Isolate dependencies, replace KEK, assess impacted DEKs and data |
+| **Private signing key exposed** | New signatures can be forged | Revoke/rotate, update trust, review historical signatures and timestamps |
+| **TLS private key exposed** | Peer impersonation; channel/session risk per protocol | Rotate cert/key, revoke, review sessions and forward secrecy |
+| **PSK exposed** | Any peer holding the PSK can be impersonated | Distribute new PSK, update mappings, revoke old PSK |
+| **Pepper exposed** | Loses extra layer if DB leaks, raises password cracking risk | Rotate/version, assess resets and verifier impact |
+| **Key deleted/lost without backup** | Permanent loss of valid decryption/verification | Assess DR/restore options, impact, and retention obligations |
+| **Overly broad `Decrypt` grant** | Compromised workload can abuse key without export | Revoke grant, investigate all use events and accessed data |
 
-**Chỉ rewrap khi KEK bị nghi lộ không tự chứng minh mọi DEK cũ đã an toàn**, vì attacker có thể đã giải bọc chúng. Quyết định phải dựa trên khả năng truy cập thực tế, log, thời điểm lộ và phạm vi ciphertext/DEK.
+**Simply rewrapping after a suspected KEK compromise does not prove old DEKs are safe**, because an attacker may already have unwrapped them. Decisions must weigh actual access paths, logs, exposure timing, and ciphertext/DEK scope.
 
-### 13.3. Owner phải nhận được cảnh báo đúng lúc
+### 13.3. Owners Must Receive Alerts on Time
 
-Inventory cần liên kết tới:
+The inventory should link to:
 
-- Support queue hoặc nhóm on-call hiện hành.
-- Backup owner.
-- Escalation path khi owner không phản hồi.
-- Severity và thời hạn đánh giá theo phân loại khóa.
-- System/data owners có thể chịu ảnh hưởng.
-- Runbook incident và các quyền khẩn cấp.
+- Active support queues or on-call rotations.
+- Backup owners.
+- Escalation paths when an owner does not respond.
+- Severity levels and triage SLAs aligned with key classification.
+- Potentially impacted system/data owners.
+- Incident runbooks and emergency authorizations.
 
-Một địa chỉ email cá nhân có thể là **thông tin liên hệ bổ sung**, không nên là **điểm phụ thuộc duy nhất** của quy trình khẩn cấp.
+A personal email address may serve as **supplementary contact info**, never as the **sole single point of failure** for emergency workflows.
 
-## 14. Chuyển giao ownership khi thay đổi tổ chức
+## 14. Ownership Transfer During Organizational Changes
 
-Một rủi ro vận hành phổ biến là người hoặc nhóm tạo khóa chuyển bộ phận, nghỉ việc, hoặc hệ thống đổi chủ. Nếu chỉ để owner là email cũ, key inventory nhanh chóng trở thành dữ liệu lỗi thời.
+A common operational risk is that the person or team who created a key transfers, leaves the company, or a system changes hands. Leaving an old email in the owner field quickly turns the inventory stale.
 
-### 14.1. Quy trình ownership transfer
+### 14.1. Ownership Transfer Workflow
 
-1. **Người/nhóm đề xuất** chuyển ownership nêu key ID/family, lý do và phạm vi tài sản.
-2. **Owner mới** xác nhận tiếp nhận trách nhiệm, key purpose, policy, dependencies và các công việc còn tồn.
-3. **Security/data owners** phê duyệt nếu phạm vi thay đổi ảnh hưởng dữ liệu/tuân thủ.
-4. **Custodian** cập nhật inventory và các workflow/policy liên quan theo nhiệm vụ được phân quyền.
-5. **IAM** được rà soát: owner mới không mặc nhiên có quyền decrypt/export; owner cũ mất quyền không còn cần.
-6. **On-call/escalation** và runbook được cập nhật.
-7. **Hai bên đối soát** rotation due, key versions cũ, restore test, incident và approval chưa đóng.
-8. Ghi **audit event** với thời gian hiệu lực, old owner, new owner, người phê duyệt và ticket.
+1. **Requester** proposes the transfer, citing key ID/family, rationale, and asset scope.
+2. **New owner** confirms acceptance of accountability, key purpose, policy, dependencies, and open tasks.
+3. **Security/data owners** approve if the change affects data governance or compliance boundaries.
+4. **Custodian** updates the inventory and linked workflows/policies under authorized duties.
+5. **IAM** is reviewed: the new owner does not implicitly gain decrypt/export rights; the old owner loses unneeded privileges.
+6. **On-call/escalation** paths and runbooks are updated.
+7. **Both parties reconcile** upcoming rotation due dates, legacy key versions, restore tests, open incidents, and pending approvals.
+8. Record an **audit event** with effective timestamp, old owner, new owner, approver, and ticket.
 
-### 14.2. Ownership transfer khác key rotation
+### 14.2. Ownership Transfer Differs from Key Rotation
 
-Nếu chỉ thay chủ sở hữu hành chính, **không phải lúc nào cũng cần đổi key material**. Nhưng nếu owner cũ hoặc đội cũ vẫn có quyền sử dụng private key/KEK, cần đánh giá revoke/rotate theo threat model.
+Administrative ownership changes **do not always require replacing key material**. However, if the former owner or team retained access to private keys/KEKs, evaluate revocation/rotation under the threat model.
 
-Ví dụ:
+Examples:
 
-- Nhân sự chuyển đội nhưng không có quyền đọc secret: cập nhật owner và quyền workflow có thể đủ.
-- Một nhân sự rời tổ chức từng có bản sao plaintext private key hoặc PSK: phải đánh giá **nguy cơ bí mật bị giữ lại**, có thể cần rotation/revocation.
-- Một service account bị bàn giao giữa tenant khác nhau: phải đánh giá trust boundary, key scope và khả năng tách khóa.
+- An employee transfers teams without ever having read raw secrets: updating ownership and workflow permissions may suffice.
+- A departing employee once held a plaintext private key or PSK copy: assess **retained secret risk**, likely requiring rotation/revocation.
+- A service account is handed off between distinct tenants: evaluate trust boundaries, key scope, and key separation.
 
-**Đổi tên người chịu trách nhiệm không tự vô hiệu các bản sao key material hay credential cũ.**
+**Renaming the accountable owner does not invalidate old copies of key material or old credentials.**
 
-## 15. Ownerless key: khóa không có người chịu trách nhiệm
+## 15. Ownerless Keys: Keys Without Accountability
 
-**Ownerless key** là khóa không thể xác định được owner đáng tin cậy hoặc owner đã không còn khả dụng, dù key resource vẫn tồn tại. Nó có thể ở trạng thái enabled, disabled, pending deletion hoặc đã tạo nhiều wrapped DEK.
+An **ownerless key** is a key resource that still exists in the environment yet lacks an identifiable, available, trustworthy owner—whether enabled, disabled, pending deletion, or still protecting wrapped DEKs.
 
-### 15.1. Dấu hiệu khóa mồ côi
+### 15.1. Indicators of an Orphan Key
 
-- `ownerTeamId` rỗng, không tồn tại hoặc tham chiếu một nhóm đã giải thể.
-- Chỉ có `createdBy` là tài khoản cá nhân đã nghỉ việc.
-- Key có grant đang hoạt động nhưng không có application/data owner xác nhận.
-- Alias đổi nhiều lần, không ai biết key version cũ phục vụ object nào.
-- Có bản backup chứa wrapped DEK nhưng key không xuất hiện trong inventory chính.
-- KMS/HSM key tồn tại mà không có ticket, policy, runbook hoặc lịch review.
-- Owner được gán cho một tài khoản máy không có người chịu trách nhiệm trong tổ chức.
+- `ownerTeamId` is blank, nonexistent, or points to a disbanded team.
+- Only `createdBy` exists, pointing to a departed user account.
+- Active key grants exist with no application/data owner acknowledging them.
+- Aliases shifted multiple times, leaving nobody sure which objects depend on old key versions.
+- Backups contain wrapped DEKs whose key is absent from the main inventory.
+- A KMS/HSM key exists without tickets, policy, runbook, or review schedule.
+- Ownership is assigned to a machine account lacking human organizational accountability.
 
-### 15.2. Không xóa ownerless key ngay lập tức
+### 15.2. Never Delete an Ownerless Key Immediately
 
-Khi thấy key không owner, thao tác **delete ngay** có thể phá vỡ hệ thống hoặc khiến backup mất khả năng giải mã. Quy trình an toàn:
+When discovering an unowned key, **immediate deletion** can break production or render backups undecryptable. Safe procedure:
 
-1. Đánh dấu trạng thái quản trị **`owner_unassigned` hoặc `ownership_review_required`** trong inventory/workflow.
-2. Liệt kê key references, tags, grants, audit use events, phụ thuộc ciphertext/wrapped DEK, backup và workload.
-3. Xác minh lịch sử tạo, change ticket và đội từng quản lý; không dựa duy nhất vào tag do requester tự nhập.
-4. Chỉ định **temporary accountable owner** theo chính sách trong thời gian điều tra.
-5. Kiểm tra có nên **chặn việc tạo ciphertext mới** bằng key này trong khi vẫn cho phép decrypt lịch sử hay không.
-6. Chỉ khi xác định purpose, dependency và owner mới mới tiến hành transfer/rotation hoặc hủy.
-7. Ghi bằng chứng và thời hạn đóng vấn đề.
+1. Flag governance status as **`owner_unassigned` or `ownership_review_required`** in inventory/workflow.
+2. Enumerate key references, tags, grants, audit usage events, ciphertext/wrapped DEK dependencies, backups, and workloads.
+3. Verify creation history, change tickets, and past managing teams; do not rely solely on requester-supplied tags.
+4. Assign a **temporary accountable owner** per policy during investigation.
+5. Assess whether to **block creating new ciphertexts** with the key while retaining historical decryption.
+6. Only proceed to ownership transfer, rotation, or destruction after establishing purpose, dependencies, and a new owner.
+7. Record evidence and closure deadlines.
 
-### 15.3. Kỹ thuật tìm owner khi metadata thiếu
+### 15.3. Techniques for Finding an Owner When Metadata Is Missing
 
-Các nguồn có thể hữu ích:
+Helpful sources include:
 
-- KMS resource tags/labels và policy hiện hành.
-- IAM principals/grants/service accounts sử dụng key.
-- Audit logs: caller, workload, role, khung thời gian, hành động `Encrypt`/`Decrypt`/`Sign`.
-- IaC repository/CMDB/deployment manifest ở hệ thống quản trị được phép.
-- Mapping alias, key version, object encryption metadata và wrapped DEK.
-- Tài liệu thay đổi, runbook, backup/DR và ticket.
+- Current KMS resource tags/labels and policies.
+- IAM principals, grants, and service accounts using the key.
+- Audit logs: callers, workloads, roles, time windows, `Encrypt`/`Decrypt`/`Sign` actions.
+- IaC repositories, CMDB, and deployment manifests in authorized governance systems.
+- Alias mappings, key versions, object encryption metadata, and wrapped DEKs.
+- Change records, runbooks, backup/DR docs, and tickets.
 
-**Audit caller chỉ là bằng chứng hỗ trợ.** Principal gọi `Decrypt` nhiều nhất **không tự động** là accountable owner; có thể chỉ là một batch job có quyền rộng.
+**Audit callers are only supporting evidence.** The principal calling `Decrypt` most often is **not automatically** the accountable owner; it might simply be an over-privileged batch job.
 
-## 16. Định kỳ đối soát inventory với KMS/HSM và hệ thống thực
+## 16. Periodically Reconciling Inventory Against KMS/HSM and Live Systems
 
-Key inventory thường có nguy cơ “đẹp trên giấy nhưng lỗi thời”. Owner cần có cơ chế **reconciliation**:
+Key inventories risk becoming "accurate on paper, stale in reality." Owners need a **reconciliation** mechanism:
 
 ```mermaid
 flowchart TD
-    A["Lấy danh sách key resource, versions, aliases từ provider"] --> B["Đối chiếu inventory theo stable key ID"]
-    B --> C{"Có owner và mapping hợp lệ?"}
-    C -->|"Không"| D["Tạo finding ownerless / stale owner"]
-    C -->|"Có"| E["Đối chiếu grants, usage, state, policy"]
-    E --> F{"Có khác biệt hoặc quá hạn review?"}
-    F -->|"Có"| G["Giao task cho owner + custodian"]
-    F -->|"Không"| H["Lưu bằng chứng attestation"]
+    A["Fetch key resources, versions, aliases from provider"] --> B["Match against inventory via stable key ID"]
+    B --> C{"Valid owner and mapping?"}
+    C -->|"No"| D["Create ownerless / stale owner finding"]
+    C -->|"Yes"| E["Compare grants, usage, state, policy"]
+    E --> F{"Drift or overdue review?"}
+    F -->|"Yes"| G["Assign task to owner + custodian"]
+    F -->|"No"| H["Record attestation evidence"]
     D --> G
-    G --> I["Khắc phục, phê duyệt và cập nhật inventory"]
+    G --> I["Remediate, approve, and update inventory"]
     I --> H
 ```
 
-### 16.1. Nguồn chân lý ở đâu?
+### 16.1. Where Does the Source of Truth Live?
 
-Trong tổ chức, có thể có:
+Within an organization:
 
-- **Cloud KMS/HSM** là nguồn trạng thái tài nguyên kỹ thuật hiện tại.
-- **Key inventory/CMDB** là nguồn authoritative cho owner, purpose, dependencies và governance.
-- **IAM** là nguồn quyền đang thực thi.
-- **Ticketing/change management** là nguồn approvals và exception.
-- **Data catalog** là nguồn phụ thuộc dữ liệu.
+- **Cloud KMS/HSM** is the source for live technical resource states.
+- **Key inventory/CMDB** is the authoritative source for owner, purpose, dependencies, and governance.
+- **IAM** is the source for active enforced permissions.
+- **Ticketing/change management** is the source for approvals and exceptions.
+- **Data catalog** is the source for data dependencies.
 
-Không nhất thiết dồn tất cả vào một database, nhưng phải **xác định rõ hệ thống nào authoritative cho trường nào**, và cơ chế đồng bộ/đối soát khi có mâu thuẫn.
+You do not need to force everything into one database, yet you must **define which system is authoritative for each field** and establish sync/reconciliation rules when conflicts arise.
 
-### 16.2. Dùng tag/label có đủ không?
+### 16.2. Are Tags/Labels Enough?
 
-Tags/labels giúp khám phá và lọc, nhưng:
+Tags/labels help discovery and filtering, but they:
 
-- Có thể bị thiếu hoặc người tạo đặt sai.
-- Không luôn bảo vệ bằng policy cứng nếu quyền sửa tag rộng.
-- Có thể lưu email/name cũ.
-- Không tự có lịch sử phê duyệt và các phụ thuộc dữ liệu.
-- Không cho biết ai chịu trách nhiệm ký xác nhận review.
+- Can be missing or mis-entered by creators.
+- Are not always protected by strict policies if tag-edit permissions are broad.
+- May hold stale emails or team names.
+- Lack approval history and data dependency graphs.
+- Do not prove who signed off on periodic reviews.
 
-Có thể dùng tag `ownerTeamId` làm **tham chiếu đến registry**, rồi kiểm tra ID tồn tại, group còn hoạt động và mapping đúng với key purpose.
+You can use an `ownerTeamId` tag as a **pointer to the registry**, then verify that the ID exists, the team is active, and the mapping aligns with key purpose.
 
-### 16.3. Không dùng “last used” làm bằng chứng duy nhất để hủy
+### 16.3. Never Use "Last Used" as Sole Evidence for Destruction
 
-Một key lâu không có `Decrypt` event **không có nghĩa** nó không còn cần. Backup hoặc archive có thể chỉ được restore sau nhiều tháng/năm. Audit log có thể chưa được bật trong quá khứ hoặc nhà cung cấp không ghi đủ loại hoạt động.
+A key showing no recent `Decrypt` events **does not mean** it is no longer needed. Backups or archives may only be restored months or years later. Audit logging might not have been enabled historically, or the provider might omit certain operation types.
 
-Quyết định hủy phải xem **retention, backup, snapshot, archived signatures, consumer contracts và dependencies**, không chỉ một biểu đồ usage thấp.
+Destruction decisions must examine **retention, backups, snapshots, archived signatures, consumer contracts, and dependencies**, not merely a low-usage chart.
 
-## 17. Ví dụ SQL: phát hiện thiếu owner và review quá hạn
+## 17. SQL Examples: Detecting Missing Owners and Overdue Reviews
 
-Giả sử tổ chức có bảng metadata **không chứa key material**:
+Suppose an organization maintains a metadata table **containing no key material**:
 
 ```sql
--- Schema minh họa. Không lưu DEK/KEK hoặc private key trong bảng này.
+-- Illustrative schema. Never store DEKs/KEKs or private keys in this table.
 CREATE TABLE key_inventory (
     inventory_id         VARCHAR(128) PRIMARY KEY,
     provider_key_id      VARCHAR(512) NOT NULL UNIQUE,
@@ -671,14 +671,14 @@ CREATE TABLE key_inventory (
     updated_at           TIMESTAMP NOT NULL
 );
 
--- Directory tổ chức đồng bộ từ nguồn có thẩm quyền.
+-- Organizational directory synced from an authoritative source.
 CREATE TABLE organization_team (
     team_id    VARCHAR(128) PRIMARY KEY,
     is_active  BOOLEAN NOT NULL
 );
 ```
 
-### 17.1. Khóa thiếu hoặc có owner không còn hợp lệ
+### 17.1. Keys Missing or Assigned to an Inactive Owner
 
 ```sql
 SELECT
@@ -697,12 +697,12 @@ WHERE
     OR t.is_active = FALSE;
 ```
 
-Đây là **truy vấn tìm bất thường**, không phải thao tác disable/delete. Khi phát hiện phải mở finding, điều tra dependency và giao cho temporary owner đúng quy trình.
+This is an **anomaly detection query**, not a disable/delete action. Findings must trigger dependency investigation and assignment to a temporary owner per workflow.
 
-### 17.2. Khóa quá hạn review hoặc rotation
+### 17.2. Keys Overdue for Review or Rotation
 
 ```sql
--- Mốc 90 ngày chỉ là ví dụ cho chính sách đánh giá owner.
+-- 90 days is only an illustrative threshold for owner review policy.
 SELECT
     inventory_id,
     provider_key_id,
@@ -718,13 +718,13 @@ WHERE lifecycle_state IN ('enabled', 'decrypt_only')
   );
 ```
 
-**Cú pháp `INTERVAL '90 days'` minh họa cho PostgreSQL và các hệ tương thích**; có thể cần chỉnh ở SQL Server, MySQL hoặc engine khác.
+**`INTERVAL '90 days'` illustrates PostgreSQL-compatible syntax**; adjust for SQL Server, MySQL, or other engines.
 
-Điều kiện `rotation_due_at < CURRENT_TIMESTAMP` không tự chứng minh vi phạm bảo mật: có thể có ngoại lệ được phê duyệt hoặc quy trình rollover đã bắt đầu. Owner phải kiểm tra **approval/exception và công việc khắc phục** trước khi đưa kết luận.
+`rotation_due_at < CURRENT_TIMESTAMP` does not automatically prove a security violation: an approved exception or active rollover may be underway. The owner must verify **approvals/exceptions and remediation tasks** before concluding noncompliance.
 
-### 17.3. Phát hiện dependency mồ côi
+### 17.3. Detecting Orphaned Dependencies
 
-Nếu một bảng `encrypted_object_key_reference` lưu `provider_key_id` của các object mã hóa, truy vấn phát hiện tham chiếu không có inventory record:
+If an `encrypted_object_key_reference` table stores `provider_key_id` for encrypted objects, find references lacking an inventory record:
 
 ```sql
 SELECT
@@ -737,13 +737,13 @@ WHERE k.provider_key_id IS NULL
 GROUP BY d.provider_key_id;
 ```
 
-Đây là mẫu thiết kế quan hệ, **giả định bảng dependency tồn tại trong hệ thống thật**. Không tạo bảng phụ thuộc bằng cách trích xuất plaintext DEK. Chỉ cần **key reference và định danh object phù hợp bảo mật dữ liệu**.
+This is a relational pattern **assuming a dependency table exists in the real system**. Never build dependency tables by extracting plaintext DEKs; persist only **key references and data-classification-appropriate object identifiers**.
 
-## 18. Java: validate owner metadata trước khi cấp quyền dùng key
+## 18. Java: Validating Owner Metadata Before Granting Key Usage
 
-Một ứng dụng quản trị inventory có thể bắt buộc record có owner hợp lệ trước khi cho phép tạo grant cho khóa production.
+An inventory governance app can require valid owner metadata before permitting grant creation for production keys.
 
-Ví dụ Java 17 dưới đây chỉ kiểm tra **metadata và tổ chức**, không quản lý crypto API, không truy cập private key và không thay IAM/KMS policy của nhà cung cấp.
+The Java 17 snippet below validates **only metadata and organizational status**; it does not call crypto APIs, touch private keys, or replace cloud IAM/KMS policies.
 
 ```java
 import java.time.LocalDate;
@@ -824,8 +824,8 @@ public final class KeyOwnershipPolicy {
             throw new SecurityException("Ownership review missing or stale");
         }
 
-        // Phần bên ngoài vẫn phải kiểm tra approvals, key grants,
-        // algorithm, key usage, tenant/object scope và KMS key state.
+        // External enforcement must still check approvals, key grants,
+        // algorithm, key usage, tenant/object scope, and KMS key state.
     }
 
     private static void requireActive(
@@ -844,289 +844,289 @@ public final class KeyOwnershipPolicy {
 }
 ```
 
-### 18.1. Cách đọc logic
+### 18.1. Reading the Logic
 
-- Record không được tạo thiếu owner/backup/custodian ID.
-- Trước khi dùng khóa production mới, policy kiểm tra owner và các team đang hoạt động.
-- Kiểm tra **review date** còn hiệu lực theo chính sách.
-- Trạng thái `DECRYPT_ONLY` không được dùng trong đường **tạo ciphertext mới**.
-- Purpose phải nằm trong allowlist minh họa.
-- Lỗi dẫn tới **fail closed** ở tầng quản trị, không tạo grant/cấu hình mới.
+- Records cannot be constructed with missing owner/backup/custodian IDs.
+- Before approving new production usage, policy verifies active owner and supporting teams.
+- Checks that the **review date** falls within the policy window.
+- `DECRYPT_ONLY` keys cannot pass the **new ciphertext creation** check.
+- Purpose must appear in the illustrative allowlist.
+- Failures **fail closed** at the governance layer without provisioning new grants/configs.
 
-### 18.2. Giới hạn của đoạn mã
+### 18.2. Limitations of the Code
 
-1. `TeamDirectory` chỉ là interface để minh họa. Triển khai thật cần xác minh người gọi, đọc directory đáng tin, cache và xử lý outage; không tin team ID do client tự khai báo.
-2. Mức `maxReviewAgeDays` không phải con số chuẩn chung; phải nhận từ **policy có version**.
-3. Metadata có thể bị sửa trái phép. Bản ghi và quyết định owner cần có **authorization, audit và chống chỉnh sửa**.
-4. Không chỉ dựa vào kiểm tra record để cho phép `Decrypt`. Cần KMS IAM, kiểm tra ứng dụng/tenant/object và policy xử lý dữ liệu.
-5. Một khóa vẫn cần giải mã lịch sử có thể ở `DECRYPT_ONLY`; không nên dùng cùng hàm “new use” để chặn mọi hoạt động hợp lệ.
-6. Với khóa tự động tạo theo policy, kiểm tra owner có thể diễn ra tại **parent key family/approved template**, còn record cụ thể kế thừa trách nhiệm theo quy tắc đã được quản trị.
+1. `TeamDirectory` is an illustrative interface. Real implementations must authenticate callers, query a trusted directory, handle caching and outages, and never trust client-supplied team IDs.
+2. `maxReviewAgeDays` is not a universal constant; retrieve it from a **versioned policy**.
+3. Metadata can be tampered with. Records and ownership decisions require **authorization, auditing, and tamper protection**.
+4. Record checks alone never authorize `Decrypt`. You still need KMS IAM, app/tenant/object checks, and data handling policies.
+5. Keys still needed for historical decryption may sit in `DECRYPT_ONLY`; do not reuse the "new use" gate to block legitimate historical reads.
+6. For policy-automated keys, ownership checks may occur on the **parent key family/approved template**, with child records inheriting accountability under governed rules.
 
-**Key ownership validation là kiểm soát quản trị, không phải primitive mật mã.**
+**Key ownership validation is a governance control, not a cryptographic primitive.**
 
-## 19. Key owner trong môi trường multi-cloud, multi-tenant và BYOK
+## 19. Key Owners in Multi-Cloud, Multi-Tenant, and BYOK Environments
 
-### 19.1. Multi-cloud
+### 19.1. Multi-Cloud
 
-Một tổ chức có thể lưu khóa trong nhiều cloud/provider. Tên role, alias, key state và cách rotation có thể khác nhau.
+An enterprise may store keys across multiple clouds/providers where role names, aliases, key states, and rotation mechanisms differ.
 
-Nên chuẩn hóa những khái niệm governance:
+Standardize governance concepts:
 
-- `inventoryId` do tổ chức kiểm soát.
-- `provider` và `providerKeyId` đủ để tìm tài nguyên chính xác.
-- `ownerTeamId` và `custodianTeamId` từ directory nội bộ.
-- `environment`, `region`, `tenantScope` và `keyPurpose`.
-- `dependentDataAssets` và `policyRef`.
-- Mapping trạng thái kỹ thuật thành trạng thái governance nội bộ.
+- Organization-controlled `inventoryId`.
+- `provider` and `providerKeyId` sufficient to locate the exact resource.
+- `ownerTeamId` and `custodianTeamId` from the internal directory.
+- `environment`, `region`, `tenantScope`, and `keyPurpose`.
+- `dependentDataAssets` and `policyRef`.
+- Mapping technical states onto internal governance states.
 
-**Không giả định alias trùng tên ở hai region/cloud mang cùng key material.** Owner phải xác định khả năng khôi phục ciphertext/wrapped DEK trong từng môi trường.
+**Never assume identical alias names across two regions/clouds share the same key material.** The owner must confirm recoverability of ciphertexts/wrapped DEKs within each environment.
 
-### 19.2. Multi-tenant
+### 19.2. Multi-Tenant
 
-Có những mô hình:
+Common models include:
 
-1. **Một KEK dùng chung cho nhiều tenant**, với application-level isolation và policy/authorization nghiêm ngặt.
-2. **Một KEK cho mỗi tenant**, giúp tách scope và hỗ trợ một số thao tác thu hồi riêng.
-3. **Khách hàng quản lý khóa (BYOK/CMEK)**, nhà cung cấp dịch vụ sử dụng khóa theo cấp quyền.
-4. **HYOK/External Key Manager**, tùy giải pháp sản phẩm hỗ trợ.
+1. **One shared KEK across tenants**, relying on strict application-level isolation and authorization policies.
+2. **One KEK per tenant**, separating scope and supporting per-tenant revocation flows.
+3. **Customer-managed keys (BYOK/CMEK)**, where the service provider uses keys under delegated grants.
+4. **HYOK/External Key Manager**, depending on product capabilities.
 
-Trong mọi mô hình phải phân biệt:
+In all models, distinguish:
 
-- **Customer/data owner**: chủ thể quyết định dữ liệu của họ.
-- **Cryptographic key owner theo hợp đồng**: người chịu trách nhiệm lifecycle/key availability.
-- **Technical custodian**: bên thực thi hoặc giữ key material.
-- **Service provider**: bên vận hành ứng dụng phụ thuộc khóa.
-- **Emergency decision authority**: ai có thể disable/revoke trong sự cố.
+- **Customer/data owner**: party governing their own data.
+- **Contractual cryptographic key owner**: party accountable for key lifecycle/availability.
+- **Technical custodian**: party executing or holding key material.
+- **Service provider**: party operating the key-dependent application.
+- **Emergency decision authority**: who can disable/revoke during an incident.
 
-Không dùng nhãn “customer-owned key” như bằng chứng mặc định rằng khách hàng tự quản lý tất cả quyền hoặc rằng nhà cung cấp không thể nhìn thấy plaintext data trong runtime. **Mô hình trách nhiệm chia sẻ** phải được thể hiện trong hợp đồng, kiến trúc và inventory.
+Never treat the label "customer-owned key" as automatic proof that the customer manages all permissions or that the provider cannot view plaintext data at runtime. **Shared responsibility models** must be reflected in contracts, architecture, and inventory.
 
-### 19.3. Khách hàng xóa khóa thì hệ thống nào chịu ảnh hưởng?
+### 19.3. Which Systems Are Impacted If a Customer Deletes Their Key?
 
-Nếu khách hàng có quyền disable/delete một key BYOK, ứng dụng có thể lập tức không giải mã được dữ liệu liên quan. Provider cần biết:
+If a customer has permission to disable/delete a BYOK key, the application may immediately lose the ability to decrypt associated data. The provider needs to know:
 
-- Khóa nào đang bảo vệ DEK/object của tenant?
-- Trạng thái key sẽ ảnh hưởng online read/write, backup và restore thế nào?
-- Có retention/legal hold ngăn hủy không?
-- Ai được thông báo và thời hạn phản hồi?
-- Trách nhiệm xử lý khi khách hàng thu hồi key là của ai?
-- Có đường khôi phục hợp pháp và phù hợp hợp đồng không?
+- Which key protects each tenant's DEKs/objects?
+- How does key state affect online reads/writes, backups, and restores?
+- Do retention rules or legal holds prevent destruction?
+- Who gets notified and under what response SLA?
+- Who handles operational fallout when a customer revokes a key?
+- Is there a lawful, contractually compliant recovery path?
 
-Key owner ở hai phía có thể **khác nhau theo trách nhiệm**. Inventory nội bộ vẫn cần một **internal accountable owner** cho tác động của hệ thống dù khách hàng kiểm soát vật liệu khóa.
+Key owners on each side may carry **different responsibilities**. The internal inventory still needs an **internal accountable owner** for system impact even when the customer controls the key material.
 
-## 20. Chỉ số và kiểm toán chất lượng ownership
+## 20. Metrics and Auditing Ownership Quality
 
-Để đo hiệu quả của key inventory, đừng chỉ đếm “đã có bao nhiêu khóa”. Hãy đo **khả năng giải trình và thực thi**.
+To measure key inventory effectiveness, do not merely count "how many keys exist." Measure **accountability and enforceability**.
 
-### 20.1. Chỉ số có ích
+### 20.1. Useful Metrics
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| **Owner coverage** | Tỷ lệ key family/resource trong scope có owner hợp lệ |
-| **Active owner coverage** | Tỷ lệ owner team còn hoạt động trong directory |
-| **Backup coverage** | Tỷ lệ khóa có backup owner/escalation được xác nhận |
-| **Review freshness** | Tỷ lệ ownership/access review trong thời hạn policy |
-| **Rotation on-time** | Tỷ lệ rotation/phương án được hoàn thành đúng hạn hoặc có exception hợp lệ |
-| **Orphan backlog** | Số ownerless key và tuổi của finding chưa xử lý |
-| **Dependency mapping coverage** | Tỷ lệ khóa quan trọng có mapping data/application/backup |
-| **Restore validation coverage** | Tỷ lệ khóa có diễn tập đọc dữ liệu lịch sử theo yêu cầu |
-| **Incident owner response** | Thời gian liên hệ owner và xác nhận đánh giá ảnh hưởng |
-| **Privileged grant review** | Tỷ lệ các grant `Decrypt/Sign/Unwrap/Export` được rà soát |
-| **Destruction evidence** | Tỷ lệ yêu cầu hủy có phê duyệt, kiểm tra phụ thuộc và bằng chứng thực thi |
+| **Owner coverage** | Percentage of in-scope key families/resources with a valid owner |
+| **Active owner coverage** | Percentage whose owner team remains active in the directory |
+| **Backup coverage** | Percentage of keys with a confirmed backup owner/escalation path |
+| **Review freshness** | Percentage of ownership/access reviews completed within policy window |
+| **Rotation on-time** | Percentage of rotations/plans completed on time or holding valid exceptions |
+| **Orphan backlog** | Count of ownerless keys and age of open findings |
+| **Dependency mapping coverage** | Percentage of critical keys mapped to data/apps/backups |
+| **Restore validation coverage** | Percentage of keys passing required historical data restore drills |
+| **Incident owner response** | Time to reach owner and confirm impact assessment |
+| **Privileged grant review** | Percentage of `Decrypt/Sign/Unwrap/Export` grants reviewed |
+| **Destruction evidence** | Percentage of destruction requests backed by approval, dependency checks, and execution evidence |
 
-Một metric 100% owner coverage có thể **vẫn không có ý nghĩa** nếu mọi khóa bị gán cho nhóm `unknown` hoặc một tài khoản chung không ai theo dõi.
+A 100% owner coverage metric can **still be meaningless** if every key is assigned to an `unknown` team or an unmonitored shared account.
 
-### 20.2. Công thức coverage minh họa
+### 20.2. Illustrative Coverage Formula
 
 \[
 \text{Owner Coverage} =
-\frac{\text{Số khóa trong phạm vi có owner hợp lệ và còn hoạt động}}
-{\text{Tổng số khóa trong phạm vi đã kiểm kê}}
+\frac{\text{In-scope keys with valid and active owner}}
+{\text{Total inventoried keys in scope}}
 \times 100\%
 \]
 
-Cần công bố rõ **phạm vi mẫu số**: key family, concrete key resource, key version, production hay toàn tổ chức; có tính ephemeral session keys hay không.
+Clearly state the **denominator scope**: key families, concrete key resources, key versions, production vs. enterprise-wide, and whether ephemeral session keys are included.
 
-Khi báo cáo **rotation compliance**, nên tính ngoại lệ có phê duyệt riêng thay vì âm thầm loại bỏ khỏi mẫu số để làm đẹp tỷ lệ.
+When reporting **rotation compliance**, track approved exceptions separately rather than silently dropping them from the denominator to inflate percentages.
 
-### 20.3. Bằng chứng kiểm toán
+### 20.3. Audit Evidence
 
-Một bộ bằng chứng có thể gồm:
+An evidence package may include:
 
-- Bản ghi inventory và lịch sử owner transfer.
-- Policy và approval ticket của key creation/rotation/retirement.
-- KMS/HSM key state và grants.
-- Access review attestation được owner ký/xác nhận.
-- Ticket xử lý orphan key.
-- Báo cáo restore test và dependency reconciliation.
-- Log thay policy, break-glass, disable/delete và kết quả sự cố.
+- Inventory records and owner transfer history.
+- Policies and approval tickets for key creation/rotation/retirement.
+- KMS/HSM key states and grants.
+- Owner-signed/confirmed access review attestations.
+- Orphan-key remediation tickets.
+- Restore test reports and dependency reconciliation outputs.
+- Policy change, break-glass, disable/delete, and incident closure logs.
 
-**Không dùng việc thu thập bằng chứng làm lý do sao chép private key hoặc DEK plaintext** sang hệ thống kiểm toán.
+**Never use audit evidence collection as an excuse to copy private keys or plaintext DEKs** into auditing systems.
 
-## 21. Case study: KEK hóa đơn bị “mất chủ”
+## 21. Case Study: The "Ownerless" Invoice KEK
 
-### 21.1. Bối cảnh
+### 21.1. Context
 
-Một công ty SaaS dùng envelope encryption:
+A SaaS company uses envelope encryption:
 
-- Mỗi hóa đơn được mã hóa bằng **DEK ngẫu nhiên**.
-- DEK được bọc dưới **KEK** trong KMS.
-- Database lưu ciphertext hóa đơn và wrapped DEK.
-- Một nhóm cũ đã tạo KEK; người tạo resource đã rời công ty.
-- Inventory còn `createdBy`, nhưng `ownerTeamId` rỗng.
-- KMS ghi nhận nhiều lần gọi `Unwrap` từ production workload và backup/restore jobs.
+- Each invoice is encrypted with a **random DEK**.
+- Each DEK is wrapped under a KMS **KEK**.
+- The database stores invoice ciphertexts and wrapped DEKs.
+- A legacy team created the KEK; the resource creator left the company.
+- Inventory contains `createdBy`, yet `ownerTeamId` is blank.
+- KMS logs record frequent `Unwrap` calls from production workloads and backup/restore jobs.
 
-Một yêu cầu audit hỏi ai đang chịu trách nhiệm với KEK, khi nào rotate và ai sẽ xử lý nếu KMS key bị disable. Không ai trả lời chắc chắn.
+An audit asks who is accountable for the KEK, when it rotates, and who responds if the KMS key gets disabled. Nobody knows for sure.
 
-### 21.2. Cách xử lý sai
+### 21.2. Incorrect Approach
 
-Nhóm vận hành nhìn `last used` gần đây, gán `ownerTeamId = "platform-admin"` cho đủ trường, rồi xem vấn đề đã xong. Một nhân viên khác đề nghị xóa key cũ và tạo key mới vì “key không còn owner”.
+Operations checks recent `last used` timestamps, sets `ownerTeamId = "platform-admin"` to fill the blank field, and considers the issue closed. Another engineer suggests deleting the old key and creating a new one because "it has no owner."
 
-Cả hai cách đều thiếu bước quan trọng:
+Both responses miss vital steps:
 
-- **Platform-admin** có thể chỉ là custodian, không phải owner của dữ liệu/ứng dụng.
-- Xóa key cũ có thể làm **hàng triệu wrapped DEK không giải bọc được**.
-- Chỉ đổi trường owner không xác nhận ai sẽ phê duyệt grant, rotation hay DR.
-- Không có bằng chứng chính thức owner mới chấp nhận trách nhiệm.
+- **Platform-admin** may only be a custodian, not the owner of the data or application.
+- Deleting the old key could render **millions of wrapped DEKs un-unwrappable**.
+- Simply editing the owner field does not establish who approves grants, rotations, or DR.
+- There is no formal evidence of a new owner accepting accountability.
 
-### 21.3. Phương án phù hợp
+### 21.3. Proper Remediation
 
-1. Tạo finding `OWNER_UNASSIGNED`; không hủy khóa.
-2. Từ KMS key ID, inventory và audit, tìm ứng dụng/dữ liệu phụ thuộc.
-3. Xác nhận **Billing Platform** chịu trách nhiệm nghiệp vụ về lifecycle KEK.
-4. Chỉ định **primary accountable owner**, backup và custodian; owner chấp thuận.
-5. Rà soát grant `Encrypt/Decrypt/Wrap/Unwrap` và các batch jobs hiện tại.
-6. Kiểm tra cryptoperiod, key versions, wrapped DEK trong database/backup.
-7. Lập kế hoạch rotation nếu cần; kiểm thử **rewrap** và khả năng đọc dữ liệu lịch sử.
-8. Bổ sung support queue/escalation, runbook và lịch review.
-9. Lưu audit/ticket thể hiện ownership transfer và các quyết định quyền.
-10. Tự động cảnh báo nếu owner team không còn hoạt động trong directory.
+1. Open an `OWNER_UNASSIGNED` finding; do not destroy the key.
+2. Using the KMS key ID, inventory, and audit logs, trace dependent apps and datasets.
+3. Confirm **Billing Platform** holds business accountability for the KEK lifecycle.
+4. Designate a **primary accountable owner**, backup, and custodian; obtain owner acceptance.
+5. Review `Encrypt/Decrypt/Wrap/Unwrap` grants and active batch jobs.
+6. Inspect cryptoperiods, key versions, and wrapped DEKs across databases/backups.
+7. Plan rotation if needed; test **rewrap** and historical data readability.
+8. Add support queue/escalation, runbook, and review schedule.
+9. Record audit/tickets capturing ownership transfer and permission decisions.
+10. Alert automatically whenever an owner team becomes inactive in the directory.
 
-### 21.4. Sơ đồ trách nhiệm sau khắc phục
+### 21.4. Post-Remediation Responsibility Map
 
 ```mermaid
 flowchart LR
-    K["Billing KEK trong KMS"] --> O["Accountable owner: Billing Platform"]
+    K["Billing KEK in KMS"] --> O["Accountable owner: Billing Platform"]
     K --> C["Custodian: KMS Platform"]
     K --> D["Dependent data: invoices + backups"]
-    O --> P["Phê duyệt policy, grant và rotation"]
-    C --> E["Thực thi theo change ticket"]
-    D --> R["Restore test và retention"]
+    O --> P["Approve policy, grants, and rotation"]
+    C --> E["Execute per change ticket"]
+    D --> R["Restore tests and retention"]
     P --> A["Audit & ownership review"]
     E --> A
     R --> A
 ```
 
-**Điểm chính:** mục tiêu không chỉ là thêm giá trị vào cột `owner` mà là **tạo đường ra quyết định, thực thi và kiểm toán** cho toàn bộ vòng đời.
+**Key takeaway:** the goal is not merely populating the `owner` column, but **establishing decision-making, execution, and audit pathways** across the entire lifecycle.
 
-## 22. Checklist khi giao một khóa cho key owner
+## 22. Checklist for Assigning a Key to an Owner
 
-| Câu hỏi | Dấu hiệu đạt |
+| Question | Passing Indicator |
 | --- | --- |
-| Owner là một nhóm/vai trò ổn định và có người phụ trách hiện hành? | Team ID hợp lệ, có primary contact |
-| Có backup owner và escalation path? | Người thay thế, support queue, SLA theo policy |
-| Owner đã xác nhận purpose/scope? | Bản ghi purpose/tenant/data classification được duyệt |
-| Custodian và platform được xác định? | Có đội vận hành, key resource chính xác |
-| Key ID, alias và version được phân biệt? | Không nhầm alias với bản sao key material |
-| Algorithm, key usage, protection boundary đúng chính sách? | Provider/config/profile và key policy rõ |
-| Ai được phép Encrypt/Decrypt/Sign/Wrap/Unwrap? | Grants được owner phê duyệt và kiểm toán |
-| Có mapping dữ liệu/ứng dụng/backup phụ thuộc? | Tra được blast radius khi khóa mất/lộ |
-| Cryptoperiod, rotation và last review có hợp lệ? | Due dates hoặc ngoại lệ được duyệt |
-| Có kế hoạch xử lý khi lộ DEK/KEK/private key? | Runbook và escalation đã diễn tập |
-| Có kiểm thử khả năng restore ciphertext và key version cũ? | Bằng chứng DR/restore gần đây theo policy |
-| Quy trình transfer khi owner nghỉ/đổi team? | Ticket, reviewer, ownership history |
-| Hủy khóa có cần xác nhận retention và dữ liệu lịch sử? | Gate trước `Destroy`/`ScheduleDeletion` |
-| Inventory không chứa key material bí mật? | Security review và kiểm tra quyền DB |
-| Có reconciliation từ KMS/HSM/CMDB/IAM? | Automation findings và owner attestation |
-| Có tách quyền phê duyệt và thực thi với khóa nhạy cảm? | RACI/dual control được áp dụng khi cần |
+| Is the owner a stable team/role with a current point of contact? | Valid Team ID, primary contact assigned |
+| Are backup owner and escalation path defined? | Alternate contact, support queue, SLA per policy |
+| Has the owner confirmed purpose and scope? | Approved purpose/tenant/data classification record |
+| Are custodian and platform clearly identified? | Assigned operations team, exact key resource |
+| Are key ID, alias, and version distinguished? | Aliases not confused with key material copies |
+| Do algorithm, key usage, and protection boundary fit policy? | Clear provider/config/profile and key policy |
+| Who is allowed to Encrypt/Decrypt/Sign/Wrap/Unwrap? | Grants approved by owner and audited |
+| Are dependent data/apps/backups mapped? | Blast radius queryable if key is lost or exposed |
+| Are cryptoperiod, rotation, and last review valid? | Due dates or approved exceptions tracked |
+| Is there an incident plan for DEK/KEK/private key compromise? | Rehearsed runbook and escalation |
+| Have restores of old ciphertexts and key versions been tested? | Recent DR/restore evidence per policy |
+| Is there a transfer workflow if the owner leaves/switches teams? | Tickets, reviewers, ownership history |
+| Does destruction verify retention and historical data? | Gate before `Destroy`/`ScheduleDeletion` |
+| Is the inventory free of secret key material? | Security review and DB access controls |
+| Is inventory reconciled against KMS/HSM/CMDB/IAM? | Automated findings and owner attestation |
+| Are approval and execution separated for sensitive keys? | RACI/dual control enforced where needed |
 
-## 23. Bài tập tự kiểm tra
+## 23. Self-Check Exercises
 
-**Câu 1.** Một người tạo KEK trong KMS và sau đó nghỉ việc. Có thể mặc định người đó là current key owner không?
+**Q1.** Someone creates a KMS KEK and later leaves the company. Can you assume they remain the current key owner?
 
-**Gợi ý:** Không. `createdBy` ghi người tạo ở một thời điểm; ownership phải thuộc vai trò/nhóm chịu trách nhiệm hiện hành, có contact và quy trình chuyển giao.
+**Hint:** No. `createdBy` records the creator at a point in time; ownership must belong to a current accountable role/team with active contacts and a handover process.
 
-**Câu 2.** Tại sao key owner không nên mặc nhiên có quyền `Decrypt` mọi dữ liệu dùng khóa của mình?
+**Q2.** Why shouldn't a key owner implicitly hold `Decrypt` access to all data using their key?
 
-**Gợi ý:** Accountability không đồng nghĩa quyền sử dụng key material. Least privilege và separation of duties giúp hạn chế blast radius và lạm dụng đặc quyền.
+**Hint:** Accountability does not equal permission to use key material. Least privilege and separation of duties limit blast radius and privilege abuse.
 
-**Câu 3.** Một khóa trong KMS có alias, algorithm, trạng thái enabled và ngày tạo. Inventory chưa có owner. Nó đã đủ để gọi là quản trị vòng đời đầy đủ chưa?
+**Q3.** A KMS key has an alias, algorithm, enabled state, and creation date, while the inventory lacks an owner. Is this full lifecycle governance?
 
-**Gợi ý:** Chưa. Còn thiếu người chịu trách nhiệm, purpose/scope, phụ thuộc dữ liệu, quyền, kế hoạch rotation, backup/DR và audit/approval.
+**Hint:** No. It still lacks an accountable owner, purpose/scope, data dependencies, permissions, rotation plan, backup/DR, and audit/approval records.
 
-**Câu 4.** Một KEK bảo vệ DEK của ba dịch vụ. Ba đội đều được gọi là owner, không ai có quyền quyết định cuối cùng. Rủi ro là gì?
+**Q4.** A KEK protects DEKs for three services. All three teams are labeled owners, with none holding final decision authority. What is the risk?
 
-**Gợi ý:** Mất accountability. Cần một primary accountable owner với các dependent owners được tham vấn và quy trình phê duyệt rõ.
+**Hint:** Diffused accountability. You need one primary accountable owner, with dependent owners consulted and a clear approval workflow.
 
-**Câu 5.** Một key version không được gọi `Decrypt` trong 18 tháng nhưng backup còn giữ dữ liệu được mã hóa bằng key đó. Có thể hủy ngay không?
+**Q5.** A key version saw zero `Decrypt` calls in 18 months, yet backups still hold data encrypted with it. Can it be destroyed now?
 
-**Gợi ý:** Không. Usage thấp không chứng minh hết dependency. Cần đối soát retention, backup, test restore và phê duyệt hủy.
+**Hint:** No. Low usage does not prove zero dependencies. Reconcile retention, backups, restore tests, and destruction approvals first.
 
-**Câu 6.** Một ứng dụng dùng mỗi file một DEK. Có cần tạo một ticket chủ sở hữu riêng cho hàng triệu DEK không?
+**Q6.** An app uses one DEK per file. Must you create separate owner tickets for millions of DEKs?
 
-**Gợi ý:** Không nhất thiết. Có thể quản trị owner theo key family/tenant/data class, kế thừa xuống DEK cụ thể và giữ metadata đủ để truy nguyên.
+**Hint:** Not necessarily. Manage ownership at the key family/tenant/data-class level, inherit down to concrete DEKs, and retain enough metadata for traceability.
 
-**Câu 7.** Một đội phát hiện KEK bị lộ, chỉ rewrap các DEK dưới KEK mới. Điều đó luôn đủ không?
+**Q7.** A team discovers a compromised KEK and only rewraps DEKs under a new KEK. Is that always sufficient?
 
-**Gợi ý:** Không. Attacker có thể đã unwrap DEK cũ; cần đánh giá khả năng lộ DEK và dữ liệu, có thể phải re-encrypt bằng DEK mới.
+**Hint:** No. An attacker may already have unwrapped old DEKs; assess DEK and data exposure, potentially requiring re-encryption under new DEKs.
 
-**Câu 8.** Một service account có role cloud `Owner` trên khóa. Nó có phải accountable key owner theo inventory không?
+**Q8.** A service account holds the cloud `Owner` role on a key. Is it the accountable key owner in the inventory?
 
-**Gợi ý:** Không. Role cloud là quyền kỹ thuật; cần owner là vai trò/nhóm chịu trách nhiệm với người phê duyệt và escalation rõ.
+**Hint:** No. A cloud role is a technical permission; the owner must be an accountable organizational role/team with clear approvers and escalation.
 
-**Câu 9.** Khi đổi owner từ Team A sang Team B, liệu luôn phải sinh DEK/KEK mới?
+**Q9.** When transferring ownership from Team A to Team B, must you always generate new DEKs/KEKs?
 
-**Gợi ý:** Không. Transfer trách nhiệm khác rotation. Cần đánh giá đội cũ còn nắm secret/quyền gì và thay key khi threat model yêu cầu.
+**Hint:** No. Responsibility transfer differs from rotation. Assess what secrets/permissions the prior team held and rotate when the threat model demands it.
 
-**Câu 10.** Một key owner thuộc Billing nhưng KMS do Platform vận hành. Ai chịu trách nhiệm xác nhận rewrap hóa đơn cũ và restore backup?
+**Q10.** A key owner sits in Billing while Platform operates the KMS. Who is accountable for confirming old invoice rewraps and backup restores?
 
-**Gợi ý:** Owner chịu trách nhiệm bảo đảm kết quả và quyết định, Platform thực thi kỹ thuật theo RACI, data/application owners phối hợp test.
+**Hint:** The owner is accountable for outcomes and decisions; Platform executes technical steps per RACI; data/app owners collaborate on testing.
 
-**Câu 11.** Một public key được đăng trên key directory không chứa bí mật. Nó có cần owner không?
+**Q11.** A public key published in a key directory contains no secret. Does it still need an owner?
 
-**Gợi ý:** Có. Danh tính, nguồn tin cậy, rotation và khả năng bị thay thế public key vẫn ảnh hưởng bảo mật của người nhận.
+**Hint:** Yes. Identity binding, trust source, rotation, and public-key substitution risks still affect recipient security.
 
-**Câu 12.** Một hệ thống dùng BYOK do khách hàng quản lý. Nhà cung cấp dịch vụ có thể bỏ hoàn toàn internal key owner không?
+**Q12.** A system uses customer-managed BYOK. Can the service provider drop internal key owners completely?
 
-**Gợi ý:** Không. Cần owner nội bộ cho dependency, availability, hỗ trợ khách hàng, xử lý key revocation, backup và trách nhiệm theo hợp đồng.
+**Hint:** No. Internal owners remain needed for dependencies, availability, customer support, handling customer key revocation, backups, and contractual duties.
 
-**Câu 13.** Nếu SOC phát hiện `Decrypt` tăng đột biến nhưng owner không phản hồi, quy trình nào cần tồn tại?
+**Q13.** If SOC spots a `Decrypt` spike and the owner does not respond, what process must exist?
 
-**Gợi ý:** Backup owner/on-call, escalation SLA và break-glass có giới hạn/phê duyệt/hậu kiểm theo độ nghiêm trọng; không để incident bị kẹt vì một cá nhân vắng mặt.
+**Hint:** Backup owner/on-call, escalation SLAs, and scoped/approved/post-audited break-glass procedures; incidents must not stall on one absent individual.
 
-**Câu 14.** Có thể coi tag `ownerTeamId` là bằng chứng owner đã phê duyệt access grant không?
+**Q14.** Can an `ownerTeamId` tag serve as proof that the owner approved an access grant?
 
-**Gợi ý:** Không. Tag là metadata; approval cần workflow, identity đã xác thực, lịch sử thay đổi và attestation.
+**Hint:** No. A tag is metadata; approvals require workflows, authenticated identities, change logs, and attestation.
 
-**Câu 15.** Ownerless key có `lastUsedAt` là ngày hôm qua. Có thể tự suy owner là service gọi nhiều nhất không?
+**Q15.** An ownerless key has `lastUsedAt` from yesterday. Can you automatically infer the top caller service is the owner?
 
-**Gợi ý:** Không. Caller có thể là một job dùng key mà không chịu trách nhiệm lifecycle. Cần điều tra dependency, change history và owner confirmation.
+**Hint:** No. The caller might be a batch job merely using the key without owning its lifecycle. Investigate dependencies, change history, and confirm ownership.
 
-**Câu 16.** Tại sao “key trong HSM và non-exportable” không loại bỏ nghĩa vụ kiểm soát owner?
+**Q16.** Why doesn't "key in HSM and non-exportable" eliminate the owner's control obligations?
 
-**Gợi ý:** Có thể lạm dụng API `Sign/Decrypt`, thay grants, hủy key, bỏ qua rotation hoặc không khôi phục được dữ liệu. Ownership quản trị những rủi ro đó.
+**Hint:** `Sign/Decrypt` APIs can still be abused, grants altered, keys destroyed, rotations skipped, or data rendered unrecoverable. Ownership governs all those risks.
 
-## 24. Ghi nhớ
+## 24. Takeaways
 
-1. **Key owner là vai trò chịu trách nhiệm giải trình đối với khóa**, không đồng nghĩa người tạo resource, nắm byte khóa hay có role cloud `Owner`.
-2. **Inventory phải liên kết key ID/version với owner ổn định, backup owner, custodian, purpose, scope, dependencies và policy**, đủ để liên hệ đúng người khi thay khóa hoặc xảy ra sự cố.
-3. **Ownership phải có quyết định thực thi được**: phê duyệt quyền, rà soát, rotation, rewrap/re-encrypt, revocation, DR, hủy và audit.
-4. **RACI và separation of duties** giúp tách người chịu trách nhiệm, người vận hành KMS/HSM và người được phép dùng khóa. Khóa có tác động lớn có thể cần dual control.
-5. **Key owner phải hiểu đặc điểm từng loại khóa**: DEK, KEK, master/root key, khóa ký, TLS key, PSK, pepper và public key có rủi ro, cryptoperiod và dependency khác nhau.
-6. **Ownerless key là finding cần điều tra, không phải lý do để xóa ngay.** Trước khi hủy cần xác định ciphertext/wrapped DEK, dữ liệu lịch sử, backup và retention.
-7. **Ownership transfer khác key rotation.** Chuyển trách nhiệm không tự thu hồi quyền hoặc key material cũ; phải đánh giá tác động và ghi lịch sử.
-8. **KMS/HSM và inventory bổ sung nhau**: KMS bảo vệ/thực thi thao tác, còn owner bảo đảm mục đích, accountability, quyền, rủi ro và lifecycle được quản trị.
-9. **Reconciliation và attestation định kỳ** giúp inventory không bị lỗi thời khi nhóm, cloud resource hoặc ứng dụng thay đổi.
-10. **Chỉ đo coverage là chưa đủ**: phải xác nhận owner còn hoạt động, có phản hồi, phê duyệt, xử lý finding, thử restore và chứng minh kiểm soát trong audit.
+1. **Key owner is an organizational accountability role for a key**, not synonymous with resource creator, key-byte holder, or cloud `Owner` role.
+2. **Inventory must link key IDs/versions to a stable owner, backup owner, custodian, purpose, scope, dependencies, and policy**, enabling rapid outreach during changes or incidents.
+3. **Ownership must carry enforceable decision rights**: approving access, reviews, rotations, rewrap/re-encrypt, revocation, DR, destruction, and audits.
+4. **RACI and separation of duties** keep accountable owners, KMS/HSM operators, and key-using workloads distinct; high-impact keys may require dual control.
+5. **Key owners must understand asset nuances**: DEKs, KEKs, master/root keys, signing keys, TLS keys, PSKs, peppers, and public keys carry different risks, cryptoperiods, and dependencies.
+6. **An ownerless key is an investigation finding, not a reason for immediate deletion.** Verify ciphertexts/wrapped DEKs, historical data, backups, and retention before destroying.
+7. **Ownership transfer differs from key rotation.** Reassigning accountability does not automatically revoke old privileges or key material; assess impact and log history.
+8. **KMS/HSM and inventory complement each other**: KMS protects keys and executes operations, while the owner ensures purpose, accountability, permissions, risks, and lifecycles are governed.
+9. **Periodic reconciliation and attestation** prevent inventories from decaying as teams, cloud resources, or applications evolve.
+10. **Measuring coverage alone is not enough**: confirm owners remain active, responsive, approving, resolving findings, testing restores, and proving controls in audits.
 
-### Tài liệu tham khảo
+### References
 
-- **NIST SP 800-57 Part 1 — Recommendation for Key Management: General:** vai trò và trách nhiệm trong key management, phân loại khóa, cryptoperiod và vòng đời.
-- **NIST SP 800-57 Part 2 — Best Practices for Key Management Organizations:** tổ chức quản trị khóa, trách nhiệm, chính sách và vận hành.
-- **NIST SP 800-130 — A Framework for Designing Cryptographic Key Management Systems:** cấu trúc trách nhiệm, thành phần và quyết định thiết kế hệ thống quản lý khóa.
-- **NIST SP 800-152 — A Profile for U.S. Federal Cryptographic Key Management Systems:** tham khảo mô hình hệ thống và kiểm soát theo phạm vi phù hợp.
-- **OWASP Key Management Cheat Sheet:** sinh, phân phối, lưu giữ, sử dụng, rotation, thu hồi và hủy khóa.
-- **OWASP Cryptographic Storage Cheat Sheet:** scope DEK/KEK, key separation và bảo vệ dữ liệu mã hóa.
-- **NIST SP 800-53 — Security and Privacy Controls:** các nhóm kiểm soát access control, audit, configuration và trách nhiệm vận hành liên quan.
-- **ISO/IEC 27001 và ISO/IEC 27002:** tham khảo hệ thống quản lý an ninh thông tin, quyền hạn, asset management và kiểm soát theo phạm vi áp dụng.
+- **NIST SP 800-57 Part 1 — Recommendation for Key Management: General:** key management roles and responsibilities, key classification, cryptoperiods, and lifecycles.
+- **NIST SP 800-57 Part 2 — Best Practices for Key Management Organizations:** organizational key governance, roles, policies, and operations.
+- **NIST SP 800-130 — A Framework for Designing Cryptographic Key Management Systems:** responsibility structures, components, and CKMS design decisions.
+- **NIST SP 800-152 — A Profile for U.S. Federal Cryptographic Key Management Systems:** reference system model and applicable controls.
+- **OWASP Key Management Cheat Sheet:** key generation, distribution, storage, use, rotation, revocation, and destruction.
+- **OWASP Cryptographic Storage Cheat Sheet:** DEK/KEK scoping, key separation, and protecting encrypted data.
+- **NIST SP 800-53 — Security and Privacy Controls:** access control, audit, configuration, and operational accountability control families.
+- **ISO/IEC 27001 and ISO/IEC 27002:** information security management systems, access control, asset management, and applicable controls.
 
-Trong hệ thống thực tế, **owner model phải phù hợp mô hình tổ chức, ràng buộc pháp lý, sản phẩm KMS/HSM và data classification**. Bài này cung cấp cơ sở và ví dụ thiết kế inventory; bước QA chuyên môn tiếp theo có thể rà soát schema, chính sách và luồng phê duyệt theo nền tảng đích.
+In real systems, **the ownership model must fit your org structure, legal constraints, KMS/HSM products, and data classification**. This lesson lays the foundation and inventory design patterns; subsequent specialist QA reviews can validate schemas, policies, and approval flows against your target platform.

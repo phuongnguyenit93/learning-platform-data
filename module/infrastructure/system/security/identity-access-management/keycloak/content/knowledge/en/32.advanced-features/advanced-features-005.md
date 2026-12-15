@@ -1,205 +1,205 @@
-# SCIM cùng khả năng đồng bộ người dùng, nhóm theo phiên bản
+# SCIM and Version-Specific User and Group Synchronization Capabilities
 
-Một hệ thống đăng nhập tập trung cần biết tài khoản nào được tạo, ai đã chuyển bộ phận, người nào vừa nghỉ việc và thành viên của nhóm nào đã thay đổi. Nếu những thao tác này chỉ được làm thủ công trên từng hệ thống, dữ liệu dễ lệch và quyền có thể tồn tại lâu hơn nhu cầu thực tế.
+A centralized login system needs to know which accounts are created, who changed departments, who recently left the organization, and whose group memberships changed. When these updates are performed only manually across individual systems, data drifts out of sync and permissions can persist longer than actually needed.
 
-**SCIM — System for Cross-domain Identity Management** chuẩn hóa giao diện quản lý dữ liệu danh tính, đặc biệt là người dùng và nhóm. Trong Keycloak, cần phân biệt chuẩn SCIM với khả năng cụ thể của phiên bản đang dùng: có endpoint nào, thao tác nào được hỗ trợ, hệ thống nào đóng vai trò client và ai là nguồn dữ liệu có thẩm quyền.
+**SCIM — System for Cross-domain Identity Management** standardizes an interface for managing identity data, especially users and groups. In Keycloak, distinguish the SCIM standard from the specific capabilities of the running version: which endpoints exist, which operations are supported, which system acts as client, and which is the authoritative source of data.
 
-Bài này tập trung vào provisioning, đồng bộ và thu hồi quyền theo vòng đời tài khoản. Các ứng dụng sử dụng Keycloak có thể thuộc bất kỳ nền tảng lập trình nào.
+This lesson focuses on provisioning, synchronization, and permission revocation across the account lifecycle. Applications integrating with Keycloak may use any programming platform.
 
-## 1. SCIM giải quyết bài toán gì?
+## 1. What Problem Does SCIM Solve?
 
-SCIM định nghĩa schema danh tính cùng giao thức HTTP để trao đổi và quản lý tài nguyên. Hai nhóm tài nguyên cốt lõi là **User** và **Group**. Schema được mô tả trong [RFC 7643](https://www.rfc-editor.org/rfc/rfc7643.html); giao thức được mô tả trong [RFC 7644](https://www.rfc-editor.org/rfc/rfc7644.html).
+SCIM defines an identity schema along with an HTTP protocol for exchanging and managing resources. The two core resource types are **User** and **Group**. The schema is specified in [RFC 7643](https://www.rfc-editor.org/rfc/rfc7643.html); the protocol is specified in [RFC 7644](https://www.rfc-editor.org/rfc/rfc7644.html).
 
-Một mô hình triển khai:
+A deployment model:
 
 ```text
-Nguồn vòng đời nhân sự hoặc nền tảng quản trị danh tính
+HR lifecycle source or identity governance platform
                          │
-                         │ SCIM client thực hiện provisioning
+                         │ SCIM client performs provisioning
                          ▼
                   SCIM service provider
                          │
                          ▼
-                 Người dùng và group ở đích
+                  Target users and groups
 ```
 
-Nguồn nhân sự không nhất thiết tự gọi SCIM. Một nền tảng quản trị danh tính hoặc connector có thể nhận dữ liệu nhân sự, áp dụng chính sách rồi gọi API đích.
+The HR source does not necessarily call SCIM directly. An identity governance platform or connector may ingest HR data, apply policies, and then call the target API.
 
-SCIM cung cấp cách trao đổi dữ liệu. Nó không tự xác định nhân viên nào nên có quyền gì, group nào được ánh xạ thành role hoặc khi nào một tài khoản phải bị khóa khẩn cấp. Các quyết định này thuộc chính sách và quy trình vận hành.
+SCIM provides a mechanism to exchange data. It does not determine on its own which employee should hold which permissions, which group maps to which role, or when an account must be locked immediately. Those decisions belong to policy and operational procedures.
 
-## 2. Phân biệt SCIM, federation và đăng nhập liên kết
+## 2. Distinguishing SCIM, Federation, and Federated Login
 
-| Cơ chế | Mục đích chính | Câu hỏi điển hình |
+| Mechanism | Primary purpose | Typical question |
 |---|---|---|
-| SCIM provisioning | Tạo, cập nhật, vô hiệu hóa hoặc xóa dữ liệu danh tính qua API theo khả năng hỗ trợ | Tài khoản và thành viên group ở đích đã phản ánh nguồn chưa? |
-| User federation như LDAP | Kết nối và làm việc với nguồn người dùng ngoài theo cấu hình | Keycloak tìm và xác thực người dùng từ nguồn nào? |
-| Identity brokering OIDC/SAML | Chuyển xác thực sang IdP ngoài và xử lý danh tính trả về | Người dùng đăng nhập bằng nhà cung cấp nào? |
-| Admin REST API | Quản trị tài nguyên theo giao diện riêng của Keycloak | Công cụ tự động hóa thực hiện thao tác quản trị nào? |
+| SCIM provisioning | Create, update, deactivate, or delete identity data via API per supported capability | Do target accounts and group memberships reflect the source? |
+| User federation such as LDAP | Connects and interacts with external user stores per configuration | From which source does Keycloak look up and authenticate users? |
+| OIDC/SAML identity brokering | Delegates authentication to an external IdP and processes returned identity | Which provider did the user sign in with? |
+| Admin REST API | Administers resources through Keycloak's proprietary interface | Which administrative operations do automation tools perform? |
 
-Đăng nhập thành công qua một IdP không chứng minh tài khoản nghỉ việc đã được vô hiệu hóa ở mọi hệ thống. Tương tự, provisioning một tài khoản không tự chứng minh người dùng có mật khẩu, MFA và flow đăng nhập sử dụng được.
+Successful login through an IdP does not prove a terminated employee's account has been disabled in every system. Similarly, provisioning an account does not automatically prove the user has a password, MFA, and a working login flow.
 
-Các cơ chế có thể cùng tồn tại, nhưng cần phân quyền sở hữu rõ ràng. Nếu LDAP và SCIM cùng được phép sửa một thuộc tính mà không có quy tắc, giá trị có thể bị ghi đè qua lại.
+Mechanisms can coexist, but ownership must be cleanly assigned. If both LDAP and SCIM are allowed to overwrite the same attribute without rules, values can ping-pong back and forth.
 
-## 3. Khả năng hỗ trợ của Keycloak thay đổi theo phiên bản
+## 3. Keycloak Support Varies by Version
 
-### 3.1. Không dùng một kết luận cũ cho mọi phiên bản
+### 3.1. Do Not Apply an Old Conclusion to Every Version
 
-Keycloak 26.8.0 công bố SCIM API được chuyển từ preview sang supported, phục vụ quản lý người dùng và nhóm trong realm. Bản phát hành cũng nêu các cải tiến về thuộc tính nhiều giá trị, quyền User Profile và tìm kiếm theo quyền quản trị chi tiết. Thông tin này không nên được áp ngược cho mọi phiên bản cũ. [Ghi chú phát hành Keycloak 26.8.0](https://www.keycloak.org/2026/10/keycloak-2680-released).
+Keycloak 26.8.0 announced the SCIM API moving from preview to supported for managing users and groups in a realm. The release also noted improvements around multi-valued attributes, User Profile permissions, and searching under fine-grained admin permissions. This information should not be back-applied to older versions. [Keycloak 26.8.0 Release Notes](https://www.keycloak.org/2026/10/keycloak-2680-released).
 
-Khi đánh giá một môi trường, ghi đủ:
+When assessing an environment, record completely:
 
-- Phiên bản Keycloak và bản phân phối đang chạy.
-- SCIM là API tích hợp, tính năng preview ở bản đó hay phần mở rộng bên ngoài.
-- Cơ chế được bật ở cấp server và realm như thế nào.
-- Chiều provisioning: hệ thống ngoài đẩy vào Keycloak hay Keycloak đẩy sang hệ thống khác.
-- Các giới hạn về schema, filter, phân trang, quyền và nguồn người dùng.
+- Running Keycloak version and distribution.
+- Whether SCIM is the built-in API, a preview feature in that version, or a third-party extension.
+- How the mechanism is enabled at server and realm levels.
+- Provisioning direction: external system pushing into Keycloak or Keycloak pushing to external systems.
+- Limits on schemas, filters, pagination, permissions, and user sources.
 
-Không suy ra có SCIM service provider thì cũng có một bộ máy outbound provisioning hoàn chỉnh. Hai vai trò phải được xác minh riêng.
+Do not assume having a SCIM service provider implies a complete outbound provisioning engine as well. Both roles must be verified separately.
 
-### 3.2. Ma trận khả năng trước khi tích hợp
+### 3.2. Pre-Integration Capability Matrix
 
-| Khả năng | Điều cần xác nhận ở phiên bản/provider |
+| Capability | What to confirm on the version/provider |
 |---|---|
-| Users | Tạo, đọc, sửa toàn phần, PATCH, xóa và vô hiệu hóa |
-| Groups | Tạo, đọc, sửa, xóa và thay đổi thành viên |
-| Discovery | Schema, resource type và metadata khả năng |
-| Filter | Toán tử, thuộc tính, phép kết hợp và giới hạn thực tế |
-| Phân trang | Tham số, kích thước tối đa và hành vi khi dữ liệu biến động |
-| Extension | Enterprise User và thuộc tính tùy chỉnh cần dùng |
-| Nguồn ngoài | Đọc/ghi người dùng federation và giới hạn tương ứng |
-| Quyền | Phân quyền theo thao tác, tài nguyên và tenant |
-| Đồng thời | ETag/version hoặc cơ chế tránh ghi đè nếu có |
-| Bulk/đồng bộ tăng dần | Có được hỗ trợ thật không, không suy từ tên chuẩn |
-| Kiểm toán | Sự kiện nào được ghi và có nhận diện được connector không |
+| Users | Create, read, full replace, PATCH, delete, and deactivate |
+| Groups | Create, read, update, delete, and membership changes |
+| Discovery | Schemas, resource types, and capability metadata |
+| Filter | Operators, attributes, compound expressions, and practical limits |
+| Pagination | Parameters, max page size, and behavior while data changes |
+| Extensions | Enterprise User and required custom attributes |
+| External stores | Reading/writing federated users and corresponding limits |
+| Permissions | Authorization per operation, resource, and tenant |
+| Concurrency | ETag/version or overwrite-prevention mechanisms if present |
+| Bulk/incremental sync | Whether genuinely supported, never inferred from spec names |
+| Auditing | Which events are logged and whether the connector is identified |
 
-Một endpoint trả lời được không chứng minh connector tương thích. Hai bên có thể khác nhau về filter mà connector gửi, dạng PATCH hoặc thuộc tính bắt buộc.
+An endpoint returning responses does not prove connector compatibility. Two parties can differ on filters the connector sends, PATCH formats, or required attributes.
 
-### 3.3. Khi dùng phần mở rộng
+### 3.3. When Using Extensions
 
-Với phần mở rộng SCIM, đánh giá phiên bản tương thích, cách ánh xạ thuộc tính, quyền quản trị cần dùng, vòng đời hỗ trợ và hành vi lỗi. Không tự xem khả năng của một provider bên ngoài là cam kết của Keycloak tích hợp.
+For third-party SCIM extensions, evaluate version compatibility, attribute mapping, required admin permissions, support lifecycle, and error behavior. Never treat capabilities of an external provider as commitments of built-in Keycloak.
 
-Khi chuyển từ phần mở rộng sang API tích hợp, cần kế hoạch định danh và đối soát. Nếu đích mới tạo ID khác, connector có thể hiểu mọi tài khoản là mới rồi tạo bản sao hoặc xóa sai.
+When migrating from an extension to the built-in API, prepare an identifier and reconciliation plan. If the new target generates different IDs, a connector might interpret every account as new and create duplicates or issue wrong deletions.
 
-## 4. SCIM API tích hợp: bật và phân quyền đúng phạm vi
+## 4. Built-In SCIM API: Enabling and Scoping Permissions Properly
 
-Tài liệu Keycloak hiện hành mô tả API theo realm tại `/realms/<realm>/scim/v2`, có các endpoint discovery, `/Users` và `/Groups`. Cần bật SCIM cho realm sau khi khả năng server sẵn sàng. Truy cập dùng client phù hợp, token và quyền quản trị cần thiết; tài liệu cũng quy định audience cho SCIM API. [Quản lý người dùng và nhóm qua SCIM](https://www.keycloak.org/docs/latest/server_admin/#_scim).
+Current Keycloak documentation describes the per-realm API at `/realms/<realm>/scim/v2`, with discovery, `/Users`, and `/Groups` endpoints. SCIM must be enabled for the realm once server capability is ready. Access uses an appropriate client, token, and required admin permissions; documentation also specifies the audience for the SCIM API. [Managing Users and Groups via SCIM](https://www.keycloak.org/docs/latest/server_admin/#_scim).
 
-Khi áp dụng, kiểm tra đúng hướng dẫn của phiên bản đang chạy. Không cấp quyền quản trị toàn nền tảng chỉ để connector tìm hoặc cập nhật một tập người dùng nếu có cơ chế giới hạn phù hợp.
+When applying, consult the guide for your exact running version. Never grant platform-wide super-admin privileges just so a connector can search or update a subset of users when narrower scoping mechanisms exist.
 
-Một trình tự triển khai hợp lý:
+A sensible rollout sequence:
 
-1. Tạo danh tính client riêng cho connector và quản lý thông tin xác thực trong kho bí mật.
-2. Xác định thao tác cần dùng: chỉ đọc, tạo/cập nhật người dùng, quản lý nhóm hay toàn bộ vòng đời.
-3. Cấu hình quyền và phạm vi token tương ứng, xác minh bằng ca cho phép/từ chối.
-4. Xác định URL công khai, audience và đường proxy đúng với môi trường.
-5. Bật và kiểm tra discovery theo quyền được yêu cầu.
-6. Tạo một tài nguyên thử nghiệm rồi đọc lại trạng thái.
+1. Create a dedicated client identity for the connector and manage credentials in a secrets vault.
+2. Define required operations: read-only, create/update users, group management, or full lifecycle.
+3. Configure matching permissions and token scopes, verifying with allow and deny test cases.
+4. Confirm public URL, audience, and proxy path for the environment.
+5. Enable and verify discovery under required permissions.
+6. Create a test resource and read back its state.
 
-Không đưa client secret hoặc access token vào tệp cấu hình chia sẻ, lịch sử lệnh hay log HTTP. Connector có thể có quyền tác động lớn đến vòng đời tài khoản, nên bản thân nó là một thành phần nhạy cảm.
+Never put client secrets or access tokens into shared configuration files, command history, or HTTP logs. A connector often holds high-impact authority over account lifecycles, making it a sensitive component in its own right.
 
-## 5. Mô hình dữ liệu và ánh xạ danh tính
+## 5. Data Model and Identity Mapping
 
-### 5.1. Phân biệt `id`, `externalId` và `userName`
+### 5.1. Distinguishing `id`, `externalId`, and `userName`
 
-| Thuộc tính | Vai trò khái niệm | Điều cần lưu ý |
+| Attribute | Conceptual role | Notes |
 |---|---|---|
-| `id` | Định danh tài nguyên do service provider cấp | Không tự đặt bằng email hoặc giả định bằng ID ở hệ thống khác |
-| `externalId` | Tham chiếu từ phía provisioning client | Cần không gian nguồn rõ ràng; không mặc định duy nhất toàn cầu |
-| `userName` | Tên người dùng theo schema và chính sách | Có thể đổi; xung đột phải được xử lý |
-| `active` | Trạng thái quản trị tài khoản theo diễn giải của provider | Cần kiểm tra ánh xạ tới khả năng đăng nhập và quyền |
-| `emails` | Thuộc tính email nhiều giá trị theo schema | Không dùng email làm bằng chứng liên kết danh tính duy nhất |
-| `members` của Group | Quan hệ thành viên ở group | Cần dùng đúng định danh và khả năng thao tác của provider |
+| `id` | Resource identifier assigned by the service provider | Do not set it to email or assume it equals an ID in another system |
+| `externalId` | Reference from the provisioning client side | Needs an explicit source namespace; not globally unique by default |
+| `userName` | Username per schema and policy | Can change; collisions must be handled |
+| `active` | Account administrative status as interpreted by the provider | Verify how it maps to login capability and permissions |
+| `emails` | Multi-valued email attribute per schema | Do not use email as sole proof of identity linking |
+| Group `members` | Group membership relationships | Must use exact provider identifiers and supported operations |
 
-Các thuộc tính lõi và quy tắc schema thuộc [SCIM Core Schema](https://www.rfc-editor.org/rfc/rfc7643.html). Hợp đồng triển khai phải chỉ rõ cách ánh xạ sang dữ liệu Keycloak.
+Core attributes and schema rules belong to [SCIM Core Schema](https://www.rfc-editor.org/rfc/rfc7643.html). The deployment contract must specify how they map to Keycloak data.
 
-Một bảng liên kết của hệ thống đồng bộ có thể dùng:
+A synchronization link table might use:
 
 ```text
 (source_system, source_subject_id, target_realm)
     → target_scim_user_id
 ```
 
-Bảng này giúp thao tác lặp lại cập nhật đúng tài khoản ngay cả khi email hoặc tên đăng nhập đổi. Phải bảo vệ nó như dữ liệu danh tính và có cách phục hồi nhất quán với trạng thái đích.
+This table lets repeated operations update the right account even when email or username changes. Protect it as identity data and maintain a recovery strategy consistent with target state.
 
-### 5.2. Thuộc tính tùy chỉnh không tự mang cùng ý nghĩa
+### 5.2. Custom Attributes Do Not Automatically Share Meaning
 
-Các trường như bộ phận, mã nhân sự, tenant hoặc nhóm kinh doanh cần hợp đồng tên, kiểu, số lượng giá trị, giá trị rỗng và quyền sửa. Một extension schema được hỗ trợ không có nghĩa mọi thuộc tính nội bộ nên được phát hành hoặc cho connector ghi.
+Fields such as department, employee ID, tenant, or business unit need a contract covering name, type, cardinality, nullability, and edit permissions. Supporting an extension schema does not mean every internal attribute should be exposed or writable by the connector.
 
-Đặc biệt, thuộc tính ảnh hưởng đến quyền phải có nguồn đáng tin cậy. Không cho một nguồn hồ sơ tự phục vụ tùy ý đặt thuộc tính mà mapper hoặc API coi là quyền quản trị.
+In particular, attributes affecting permissions must come from a trusted source. Never let a self-service profile source arbitrarily set attributes that mappers or APIs treat as administrative rights.
 
-### 5.3. Mật khẩu và MFA là bài toán riêng
+### 5.3. Passwords and MFA Are a Separate Concern
 
-Đồng bộ hồ sơ và nhóm không đồng nghĩa đồng bộ toàn bộ credential. Không mặc định mật khẩu đã băm, passkey, TOTP hoặc trạng thái MFA có thể chuyển qua SCIM theo cùng cách.
+Synchronizing profiles and groups does not equate to synchronizing all credentials. Do not assume hashed passwords, passkeys, TOTP, or MFA states can be transferred via SCIM in the same way.
 
-Cần xác định phương thức xác thực thực tế: người dùng đăng nhập qua IdP ngoài, qua nguồn federation hay thông tin xác thực tại Keycloak. Những trường schema hoặc thao tác credential mà provider hỗ trợ phải được đánh giá riêng; không đọc hoặc ghi bí mật chỉ để kiểm tra người dùng đã tồn tại.
+Identify the actual authentication method: whether users sign in via an external IdP, a federation source, or credentials stored in Keycloak. Any credential schema fields or operations supported by a provider must be evaluated separately; never read or write secrets just to check whether a user exists.
 
-## 6. Thiết lập nguồn dữ liệu có thẩm quyền
+## 6. Establishing Authoritative Data Sources
 
-### 6.1. Quyền sở hữu theo thuộc tính
+### 6.1. Attribute-Level Ownership
 
-Ví dụ chính sách:
+Example policy:
 
-| Dữ liệu | Nguồn có thẩm quyền | Đích khác được làm gì? |
+| Data | Authoritative source | What may other targets do? |
 |---|---|---|
-| Mã nhân sự và trạng thái làm việc | Hệ thống nhân sự/quản trị danh tính | Đọc và áp dụng thay đổi |
-| Tên hiển thị | Theo chính sách tổ chức | Có thể cho sửa cục bộ nếu đã quy định |
-| Group nghiệp vụ | Nguồn provisioning được duyệt | Không tự thêm quyền quản trị từ tên group |
-| Role quản trị nền tảng | Quy trình quản trị riêng | Connector thông thường không tự cấp |
-| MFA và khôi phục tài khoản | Hệ thống xác thực theo thiết kế | Không ghi đè bởi đồng bộ hồ sơ ngoài phạm vi |
+| Employee ID and employment status | HR / identity governance system | Read and apply changes |
+| Display name | Per organizational policy | May allow local edits if defined |
+| Business groups | Approved provisioning source | Do not automatically derive admin rights from group names |
+| Platform admin roles | Dedicated governance workflow | Routine connectors do not self-grant |
+| MFA and account recovery | Authentication system per design | Not overwritten by out-of-scope profile sync |
 
-Quyền sở hữu phải bao gồm giá trị bị xóa hoặc rỗng. Nếu nguồn bỏ một thuộc tính, đích giữ nguyên, xóa hay áp giá trị mặc định? Không quyết định tùy hứng theo cách request được tạo.
+Ownership must cover deleted or empty values. If the source removes an attribute, should the target keep it, clear it, or apply a default? Never leave this to chance based on how requests happen to be built.
 
-### 6.2. Một chiều hay hai chiều?
+### 6.2. One-Way or Two-Way?
 
-Đồng bộ một chiều thường dễ xác định trách nhiệm hơn: nguồn quyết định, connector đưa trạng thái mong muốn đến đích. Đồng bộ hai chiều cần thêm quy tắc phát hiện xung đột, tránh vòng lặp và giải quyết thay đổi đồng thời.
+One-way synchronization makes accountability clearer: the source decides, and the connector delivers the desired state to the target. Two-way synchronization adds conflict detection, loop prevention, and concurrent-change resolution rules.
 
-“Giá trị mới nhất thắng” chỉ có ý nghĩa khi định nghĩa được thời gian, nguồn đáng tin cậy và thứ tự xử lý. Với khóa tài khoản hoặc thu hồi quyền, một bản cập nhật hồ sơ cũ đến muộn không được vô tình kích hoạt lại tài khoản.
+"Latest value wins" is meaningful only when timestamps, trusted sources, and processing order are well defined. For account locking or permission revocation, a stale profile update arriving late must never accidentally reactivate an account.
 
-## 7. Vòng đời joiner, mover, leaver
+## 7. Joiner, Mover, Leaver Lifecycle
 
-### 7.1. Joiner: tạo người dùng mới
+### 7.1. Joiner: Creating a New User
 
-Quy trình nên:
+The workflow should:
 
-1. Xác minh dữ liệu nguồn hợp lệ và định danh ổn định.
-2. Tìm liên kết hiện có theo quy tắc được hỗ trợ.
-3. Tạo tài khoản khi chưa có, ghi lại ID đích.
-4. Gán group tối thiểu được duyệt.
-5. Chuẩn bị cách kích hoạt/đăng nhập và MFA theo thiết kế.
-6. Đọc lại, đối chiếu trạng thái và thử một luồng đại diện.
+1. Validate source data and stable identifiers.
+2. Look up existing links per supported rules.
+3. Create the account if absent, recording the target ID.
+4. Assign minimal approved groups.
+5. Prepare activation/login and MFA per design.
+6. Read back, reconcile state, and test a representative flow.
 
-Không tự động gộp tài khoản chỉ vì cùng email. Nếu gặp xung đột, đưa vào quy trình xử lý có người chịu trách nhiệm thay vì tạo quyền cho tài khoản “gần giống nhất”.
+Never auto-merge accounts merely because they share an email address. On collision, route to an exception workflow with clear ownership instead of granting permissions to the "closest-looking" account.
 
-### 7.2. Mover: chuyển bộ phận hoặc vai trò
+### 7.2. Mover: Changing Departments or Roles
 
-Thay đổi group cần xem xét cả thêm và gỡ. Chỉ thêm nhóm mới mà không thu hồi nhóm cũ có thể tạo tích lũy quyền.
+Group changes must cover both additions and removals. Adding new groups without revoking old ones leads to permission accumulation.
 
-Nếu thứ tự thao tác quan trọng, xác định khoảng chuyển tiếp có được phép đồng thời hai nhóm không. Nếu không, thiết kế quy trình phù hợp và kiểm tra trạng thái cuối, chứ không giả định nhiều request SCIM tạo thành một giao dịch chung.
+If operation order matters, decide whether holding both groups briefly during transition is allowed. If not, design an appropriate workflow and verify final state rather than assuming multiple SCIM requests form a single atomic transaction.
 
-Quyền hiệu lực có thể đến từ group lồng nhau, role tổng hợp, gán trực tiếp và mapper. Gỡ một group chưa chứng minh mọi đường cấp quyền đã được loại bỏ.
+Effective permissions can come from nested groups, composite roles, direct assignments, and mappers. Removing one group alone does not prove every permission path has been removed.
 
-### 7.3. Leaver: vô hiệu hóa và thu hồi truy cập
+### 7.3. Leaver: Deactivation and Access Revocation
 
-Tài khoản nghỉ việc cần một quy trình rõ thời hạn:
+Departing accounts require a clear, time-bounded workflow:
 
 ```text
-Nguồn xác nhận nghỉ việc hoặc khóa khẩn cấp
-→ connector áp trạng thái tại đích
-→ đối soát nhóm/quyền theo chính sách
-→ xử lý phiên và token theo yêu cầu
-→ kiểm tra đăng nhập mới và truy cập tài nguyên
-→ ghi nhận bằng chứng hoàn tất
+Source confirms termination or emergency lock
+→ connector applies status at target
+→ reconcile groups/permissions per policy
+→ handle sessions and tokens as required
+→ verify new logins and resource access are blocked
+→ record completion evidence
 ```
 
-`active=false` cần được xác minh theo provider: nó ánh xạ đến trạng thái nào, ảnh hưởng đăng nhập mới ra sao và có tác động gì đến phiên đã tồn tại. Không mặc định một lần PATCH tự làm mọi API từ chối access token đã cấp.
+`active=false` must be verified against the provider: which state it maps to, how it affects new logins, and what impact it has on existing sessions. Do not assume a single PATCH makes every API immediately reject previously issued access tokens.
 
-Xóa tài khoản và vô hiệu hóa là hai thao tác khác nhau. Chính sách phải cân nhắc liên kết dữ liệu ứng dụng, kiểm toán, khả năng khôi phục và nghĩa vụ lưu giữ của tổ chức. Không dùng xóa hàng loạt như cách sửa một feed nguồn tạm thời thiếu dữ liệu.
+Deleting an account and deactivating it are two different operations. Policy must weigh application data links, auditing, recoverability, and organizational retention duties. Never use bulk deletion as a fix for a source feed temporarily missing records.
 
-## 8. Ví dụ giao thức bằng dữ liệu giả
+## 8. Protocol Examples with Dummy Data
 
-Các request sau mô tả SCIM 2.0 ở mức minh họa. Base URL, schema extension, quyền và thao tác được hỗ trợ phải được kiểm tra với provider thực tế.
+The requests below illustrate SCIM 2.0 conceptually. Base URL, extension schemas, permissions, and supported operations must be checked against the actual provider.
 
-### 8.1. Tạo tài khoản
+### 8.1. Creating an Account
 
 ```http
 POST /realms/workforce/scim/v2/Users HTTP/1.1
@@ -223,9 +223,9 @@ Accept: application/scim+json
 }
 ```
 
-Lưu ID do đích trả về và kiểm tra tài nguyên đã được tạo đúng. Không coi dữ liệu request là bằng chứng rằng mọi trường đều được chấp nhận và lưu nguyên vẹn.
+Save the ID returned by the target and verify the resource was created accurately. Do not treat the request payload as proof that all fields were accepted and stored intact.
 
-### 8.2. Vô hiệu hóa theo trạng thái nguồn
+### 8.2. Deactivating Based on Source Status
 
 ```http
 PATCH /realms/workforce/scim/v2/Users/<TARGET_USER_ID> HTTP/1.1
@@ -241,124 +241,124 @@ Content-Type: application/scim+json
 }
 ```
 
-Sau thao tác, đọc lại trạng thái và chạy kiểm tra truy cập phù hợp. Không ghi header xác thực hoặc request nhạy cảm vào log để chứng minh tác vụ đã chạy.
+Afterward, read back the status and run appropriate access verification. Do not log authentication headers or sensitive requests to prove the job ran.
 
-### 8.3. Chọn PUT và PATCH có chủ đích
+### 8.3. Choosing PUT and PATCH Deliberately
 
-SCIM dùng PUT cho thay thế tài nguyên và PATCH cho cập nhật một phần khi được hỗ trợ. PATCH có các thao tác như thêm, gỡ hoặc thay giá trị theo quy tắc SCIM; không được xem nó là JSON Patch tùy ý. [SCIM Protocol](https://www.rfc-editor.org/rfc/rfc7644.html).
+SCIM uses PUT for full resource replacement and PATCH for partial updates when supported. PATCH defines operations such as add, remove, or replace according to SCIM rules; do not treat it as arbitrary JSON Patch. [SCIM Protocol](https://www.rfc-editor.org/rfc/rfc7644.html).
 
-Đặc biệt, một connector gửi PUT với tập trường thiếu có thể làm thay đổi dữ liệu ngoài ý muốn theo ngữ nghĩa thay thế. Cần biết các trường mà connector sở hữu và kiểm thử với tài nguyên có thuộc tính ngoài tập đó.
+In particular, a connector sending PUT with a partial set of fields may unintentionally alter or drop data under replacement semantics. Know which fields the connector owns and test against resources carrying attributes outside that set.
 
-## 9. Đồng bộ group và tác động đến quyền
+## 9. Group Synchronization and Permission Impact
 
-### 9.1. Group không tự tương đương role
+### 9.1. Groups Are Not Automatically Equivalent to Roles
 
-SCIM chuẩn hóa nhóm và quan hệ thành viên; cách group Keycloak được gắn role hoặc phát hành vào token là cấu hình khác. Không ánh xạ tên group thành quyền đặc biệt mà thiếu bảng chính sách được duyệt.
+SCIM standardizes groups and memberships; how Keycloak groups attach to roles or emit claims into tokens is a separate configuration. Never map group names into special privileges without an approved policy table.
 
-Ví dụ:
+Example:
 
-| Group nguồn | Group đích | Quyền hiệu lực dự kiến |
+| Source group | Target group | Expected effective permissions |
 |---|---|---|
-| hr-sales | workforce/sales | Quyền nghiệp vụ bán hàng đã định |
-| hr-sales-leads | workforce/sales-leads | Thêm quyền duyệt trong phạm vi được phép |
-| hr-platform-admins | Không tự chuyển | Cấp quyền quản trị theo quy trình riêng |
+| hr-sales | workforce/sales | Defined sales business permissions |
+| hr-sales-leads | workforce/sales-leads | Additional approval permissions within allowed scope |
+| hr-platform-admins | Not auto-transferred | Administrative permissions granted via separate workflow |
 
-Cần kiểm tra người dùng được thêm, gỡ và chuyển nhóm, kể cả trường hợp còn role trực tiếp hoặc quan hệ kế thừa khác.
+Test users being added, removed, and moved between groups, including cases where direct roles or other inherited relationships remain.
 
-### 9.2. Định danh nhóm và thành viên
+### 9.2. Group Identifiers and Membership
 
-Dùng ID ổn định trong bảng liên kết thay vì chỉ tên hiển thị. Khi nhóm đổi tên, connector nên cập nhật đúng nhóm hiện có thay vì tạo một nhóm khác rồi để quyền cũ tồn tại.
+Use stable IDs in the link table rather than display names alone. When a group is renamed, the connector should update the existing group instead of creating a new group while leaving old permissions behind.
 
-Kiểm tra khả năng group lồng nhau, thành viên nhiều nhóm và hạn chế của provider. Không giả định schema cho phép một quan hệ thì Keycloak hoặc connector đang dùng đã triển khai đầy đủ quan hệ đó.
+Check nested-group support, multi-group membership, and provider limits. Do not assume that because the schema allows a relationship, Keycloak or your connector fully implements it.
 
-### 9.3. Bảo vệ nhóm nhạy cảm
+### 9.3. Protecting Sensitive Groups
 
-Các group mang quyền quản trị hoặc thuộc mô hình đặc biệt cần ranh giới riêng. API hiện hành có thể áp dụng bảo vệ hoặc hạn chế với một số tài nguyên; bản tích hợp phải kiểm tra hành vi thực tế thay vì liên tục retry mọi lỗi quyền.
+Groups carrying administrative rights or belonging to special models require dedicated boundaries. Current APIs may enforce protections or restrictions on certain resources; integrations must verify actual behavior rather than endlessly retrying permission errors.
 
-Một yêu cầu bị từ chối do bảo vệ tài nguyên không nên được “sửa” bằng cách cấp connector thêm toàn bộ quyền hoặc chuyển sang sửa trực tiếp cơ sở dữ liệu.
+A request rejected by resource protection should never be "fixed" by granting the connector full permissions or switching to direct database edits.
 
-## 10. Retry, thứ tự và đối soát
+## 10. Retries, Ordering, and Reconciliation
 
-### 10.1. Không coi POST là tự động lặp an toàn
+### 10.1. Do Not Treat POST as Automatically Safe to Repeat
 
-Nếu request tạo tài khoản timeout, đích có thể đã tạo thành công nhưng connector chưa nhận phản hồi. Gửi lại ngay có thể gặp xung đột hoặc tạo bản sao tùy dữ liệu và provider.
+If an account creation request times out, the target may have already created the account without the connector receiving the response. Retrying immediately can cause conflicts or duplicates depending on data and provider.
 
-Cần có cơ chế tra cứu/đối chiếu theo định danh nguồn và bảng liên kết, xử lý xung đột rõ ràng và ghi trạng thái công việc. Không kết luận “không nhận được 2xx” đồng nghĩa chắc chắn chưa có thay đổi.
+Implement lookup/reconciliation by source identifier and link table, clear conflict handling, and job state tracking. Never conclude "no 2xx received" guarantees no change occurred.
 
-### 10.2. Xử lý lỗi theo loại
+### 10.2. Handling Errors by Category
 
-| Nhóm lỗi | Hướng xử lý |
+| Error category | Handling approach |
 |---|---|
-| Mất mạng/timeout/lỗi tạm thời | Retry có giới hạn và backoff, rồi đối soát trạng thái |
-| Dữ liệu không hợp lệ | Sửa dữ liệu/schema; không retry vô hạn |
-| Xung đột định danh | Điều tra ánh xạ; không tự gộp tài khoản |
-| Thiếu quyền hoặc token không hợp lệ | Kiểm tra thông tin xác thực, quyền, audience và cấu hình |
-| Tài nguyên không còn tồn tại | Đối soát nguồn/đích và quyết định tạo lại hay kết thúc liên kết |
-| Thao tác không được hỗ trợ | Đổi tích hợp theo khả năng, không giả lập bằng hành vi nguy hiểm |
+| Network loss/timeout/transient error | Bounded retries with backoff, then reconcile state |
+| Invalid data | Fix data/schema; do not retry infinitely |
+| Identifier collision | Investigate mapping; never auto-merge accounts |
+| Insufficient permission or invalid token | Check credentials, permissions, audience, and configuration |
+| Resource no longer exists | Reconcile source/target and decide whether to recreate or end link |
+| Unsupported operation | Adapt integration to capabilities; avoid risky workarounds |
 
-Luôn đọc phản hồi SCIM và tài liệu provider trong ngữ cảnh cụ thể. Mã HTTP giúp phân loại nhưng không thay thế phân tích trạng thái thực tế.
+Always read SCIM responses and provider docs in context. HTTP status codes help classify errors, not replace actual state inspection.
 
-### 10.3. Đối soát định kỳ vẫn cần thiết
+### 10.3. Periodic Reconciliation Remains Necessary
 
-Một feed sự kiện có thể bị thiếu, xử lý sai thứ tự hoặc có lỗi kéo dài. Cần định kỳ so sánh trạng thái mong muốn với trạng thái đích, đặc biệt là tài khoản bị khóa và quyền bị thu hồi.
+An event feed can drop messages, process out of order, or suffer prolonged failures. Periodically compare desired state against target state, especially locked accounts and revoked permissions.
 
-Phân trang phải xử lý toàn bộ tập kết quả theo khả năng server. Không lấy trang đầu rồi coi là danh sách đầy đủ. Nếu dữ liệu thay đổi trong khi quét, cần thiết kế đối soát để không bỏ sót hoặc xóa nhầm.
+Pagination must traverse the entire result set per server capabilities. Never fetch only the first page and treat it as complete. If data changes while scanning, design reconciliation to avoid misses or wrongful deletions.
 
-Đồng bộ tăng dần bằng mốc thời gian, filter hoặc cơ chế thay đổi phải được provider hỗ trợ thật. Không giả định mọi server có feed tombstone cho tài khoản đã xóa hoặc chấp nhận mọi filter `meta.lastModified`.
+Incremental sync using timestamps, filters, or change feeds must be genuinely supported by the provider. Do not assume every server provides a tombstone feed for deleted accounts or accepts arbitrary `meta.lastModified` filters.
 
-### 10.4. Chặn tác động hàng loạt ngoài dự kiến
+### 10.4. Guarding Against Unintended Mass Impact
 
-Có thể đặt các ngưỡng bảo vệ vận hành như: số tài khoản bị vô hiệu hóa/xóa bất thường, nguồn trả danh sách rỗng hoặc tỷ lệ lỗi vượt ngưỡng. Khi gặp, dừng phần tác động và điều tra theo runbook thay vì tiếp tục xóa toàn bộ đích.
+Operational safety thresholds can include: abnormal counts of deactivations/deletions, empty source feeds, or error rates exceeding limits. When triggered, pause destructive actions and investigate via runbook instead of wiping the target.
 
-Ngưỡng phải phù hợp quy mô và tình huống nghiệp vụ; nó không được làm mất đường khóa khẩn cấp các tài khoản thật sự cần thu hồi. Cần phân biệt sự cố feed với một đợt thay đổi có kế hoạch đã được xác nhận.
+Thresholds must fit scale and business scenarios; they must not block emergency locking of accounts that truly require revocation. Distinguish a feed failure from an approved, planned bulk change.
 
-## 11. Quan sát và bằng chứng đồng bộ
+## 11. Observability and Synchronization Evidence
 
-Các chỉ số hữu ích gồm:
+Useful metrics include:
 
-- Độ trễ từ thay đổi nguồn đến trạng thái đích được xác nhận.
-- Số tài nguyên tạo/cập nhật/vô hiệu hóa/xóa thành công và thất bại.
-- Số xung đột định danh và mục chờ xử lý.
-- Backlog, retry, thời gian xử lý và lỗi theo loại.
-- Sai lệch phát hiện qua đối soát.
-- Thời gian hoàn tất thu hồi quyền cho tài khoản quan trọng.
+- Latency from source change to confirmed target state.
+- Count of succeeded and failed resource creates/updates/deactivations/deletions.
+- Identifier conflicts and pending queue items.
+- Backlog, retries, processing duration, and errors by category.
+- Drift detected by reconciliation.
+- Time to complete permission revocation for critical accounts.
 
-Phân biệt “request đã được gửi”, “API trả thành công”, “đã đọc lại đúng trạng thái” và “truy cập đã bị chặn đúng yêu cầu”. Đây là các mốc khác nhau.
+Distinguish "request sent," "API returned success," "state read back accurately," and "access actually blocked as required." These are separate milestones.
 
-Log nên chứa định danh công việc, client/nguồn, realm, loại thao tác, ID tài nguyên theo chính sách và kết quả đã chuẩn hóa. Không ghi token, secret, mật khẩu hoặc toàn bộ hồ sơ người dùng khi chỉ cần biết thao tác thành công.
+Logs should include job ID, client/source, realm, operation type, resource ID per policy, and normalized result. Never log tokens, secrets, passwords, or entire user profiles when only operation outcome is needed.
 
-## 12. Ma trận kiểm thử trước khi vận hành
+## 12. Pre-Operations Test Matrix
 
-| Ca | Điều cần chứng minh |
+| Case | What to prove |
 |---|---|
-| Tạo người dùng mới | Không thiếu thuộc tính bắt buộc; ID nguồn/đích được liên kết đúng |
-| Chạy lại sau timeout | Không tạo tài khoản trùng hoặc ghi đè ngoài ý muốn |
-| Đổi tên/email | Vẫn cập nhật đúng người dùng qua định danh ổn định |
-| Trùng email/userName | Xung đột được xử lý an toàn, không gộp sai |
-| Thuộc tính nhiều giá trị | Không mất giá trị hoặc đổi kiểu ngoài hợp đồng |
-| PATCH/PUT | Chỉ tác động đúng phạm vi, không làm mất dữ liệu ngoài sở hữu |
-| Thêm/gỡ group | Quyền được cấp và thu hồi đúng tại token/API |
-| Group đổi tên | Không tạo nhóm dư hoặc để quyền cũ tồn tại |
-| Người dùng federation | Hành vi đọc/ghi/xóa đúng giới hạn và không bị nguồn tái tạo ngoài dự kiến |
-| Vô hiệu hóa | Đăng nhập mới, phiên và token có hành vi đã định |
-| Sai realm/tenant | Connector không đọc hoặc sửa tài nguyên ngoài phạm vi |
-| Thiếu quyền/sai audience | API từ chối và có lỗi chẩn đoán an toàn |
-| Dữ liệu nhiều trang | Không bỏ sót tài nguyên, đối soát đúng khi dữ liệu biến động |
-| Nguồn lỗi/trả rỗng | Không xóa hoặc khóa hàng loạt ngoài chủ đích |
-| Thay đổi đồng thời/đến muộn | Không kích hoạt lại tài khoản hoặc khôi phục quyền đã thu hồi |
-| Nâng cấp provider/Keycloak | Khả năng, schema, filter và định danh còn tương thích |
+| Create new user | No missing required attributes; source/target IDs linked properly |
+| Re-run after timeout | No duplicate accounts or unintended overwrites |
+| Rename/email change | Still updates the right user via stable identifier |
+| Duplicate email/userName | Collision handled safely, no wrong merge |
+| Multi-valued attributes | No dropped values or out-of-contract type changes |
+| PATCH/PUT | Impacts only owned scope, does not drop unowned data |
+| Add/remove group | Permissions granted and revoked accurately in tokens/APIs |
+| Group rename | Does not create extra groups or leave old permissions intact |
+| Federated users | Read/write/delete stay within limits without unexpected source recreation |
+| Deactivation | New logins, sessions, and tokens behave as defined |
+| Wrong realm/tenant | Connector cannot read or modify out-of-scope resources |
+| Missing permission/wrong audience | API rejects with safe diagnostic errors |
+| Multi-page datasets | No skipped resources, accurate reconciliation under concurrent change |
+| Source failure/empty response | No unintended mass deletions or lockouts |
+| Concurrent/late changes | Never reactivates accounts or restores revoked permissions |
+| Provider/Keycloak upgrade | Capabilities, schemas, filters, and identifiers remain compatible |
 
-## 13. Tiêu chí sẵn sàng
+## 13. Readiness Criteria
 
-- Đã xác định phiên bản, provider và chiều provisioning cụ thể.
-- Discovery và các khả năng connector sử dụng đã được kiểm chứng.
-- Có định danh nguồn ổn định và bảng liên kết có thể phục hồi.
-- Quyền sở hữu thuộc tính, group và trạng thái tài khoản rõ ràng.
-- Connector có quyền tối thiểu, đúng audience và bí mật được quản lý.
-- Joiner/mover/leaver bao phủ cả tạo và thu hồi quyền.
-- Retry, đối soát và ngưỡng tác động hàng loạt hoạt động.
-- Có ca kiểm tra tài khoản federation, tenant và quyền bị từ chối.
-- Hành vi phiên/token sau vô hiệu hóa được hiểu và đáp ứng yêu cầu.
-- Có giám sát độ trễ và người xử lý các mục thất bại.
+- Exact version, provider, and provisioning direction are defined.
+- Discovery and capabilities used by the connector are verified.
+- Stable source identifiers and a recoverable link table are in place.
+- Ownership of attributes, groups, and account status is clear.
+- Connector has least privilege, proper audience, and managed secrets.
+- Joiner/mover/leaver flows cover both granting and revoking permissions.
+- Retries, reconciliation, and mass-impact thresholds are operational.
+- Test cases cover federated accounts, tenant isolation, and denied permissions.
+- Post-deactivation session/token behavior is understood and meets requirements.
+- Latency monitoring and owners for failed items are assigned.
 
-SCIM giúp chuẩn hóa cách đưa trạng thái danh tính đến một hệ thống đích. Khả năng đồng bộ đáng tin cậy chỉ hình thành khi chuẩn giao thức được kết hợp với đúng hỗ trợ phiên bản, nguồn dữ liệu có thẩm quyền, ánh xạ định danh và quy trình xác nhận quyền đã được cấp hoặc thu hồi thật sự.
+SCIM standardizes delivering identity state to a target system. Reliable synchronization comes only from combining protocol standards with exact version support, authoritative data sources, identifier mapping, and procedures verifying that permissions were truly granted or revoked.

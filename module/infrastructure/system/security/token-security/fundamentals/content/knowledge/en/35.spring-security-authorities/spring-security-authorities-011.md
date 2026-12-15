@@ -1,93 +1,93 @@
-# Tenant authority trong Spring Security
+# Tenant Authority in Spring Security
 
-**Chương:** Spring Security authorities  
-**Chủ đề:** Tenant authority  
-**Phạm vi module:** SECURITY_TOKEN_SECURITY_FUNDAMENTALS — mô hình tin cậy và vòng đời token bảo mật, xác thực và phân quyền bằng access token/refresh token, JWT/opaque token trong OAuth 2.0/OIDC.
+**Chapter:** Spring Security authorities  
+**Topic:** Tenant authority  
+**Module scope:** SECURITY_TOKEN_SECURITY_FUNDAMENTALS — trust models and secure token lifecycles, authentication and authorization with access tokens/refresh tokens, and JWT/opaque tokens in OAuth 2.0/OIDC.
 
-## 1. Tenant authority giải quyết vấn đề gì?
+## 1. What Problem Does Tenant Authority Solve?
 
-Trong hệ thống **multi-tenant** (đa khách hàng/tổ chức), nhiều tenant dùng chung một ứng dụng nhưng dữ liệu và quyền của họ phải được cách ly. Một người có thể là quản trị viên tại tenant A, chỉ được đọc tại tenant B và không có quyền gì tại tenant C.
+In a **multi-tenant** system, multiple tenants share a single application while their data and permissions must remain isolated. One person might be an administrator in tenant A, read-only in tenant B, and have zero permissions in tenant C.
 
-**Tenant authority** là cách biểu diễn **quyền thực hiện một hành động trong ngữ cảnh tenant cụ thể** để Spring Security tham gia quyết định cho phép hoặc từ chối truy cập. Đây là mô hình thiết kế của ứng dụng trên nền **GrantedAuthority**, không phải một kiểu authority hay một claim JWT chuẩn được Spring Security định nghĩa sẵn.
+**Tenant authority** is a way of representing **the permission to perform an action within a specific tenant context** so Spring Security can participate in allow/deny decisions. It is an application-level design pattern built on top of **`GrantedAuthority`**, not a built-in authority type or standard JWT claim predefined by Spring Security.
 
-Ví dụ:
+Example:
 
-| Người dùng | Tenant | Quyền | Kết quả mong muốn |
+| User | Tenant | Permissions | Desired Outcome |
 |---|---|---|---|
-| An | tenant-a | orders:read, orders:write | Xem và sửa đơn hàng thuộc tenant-a |
-| An | tenant-b | orders:read | Chỉ xem đơn hàng thuộc tenant-b |
-| An | tenant-c | Không có | Không truy cập dữ liệu tenant-c |
-| Bình | tenant-a | orders:read | Chỉ xem đơn hàng thuộc tenant-a |
+| An | tenant-a | orders:read, orders:write | View and edit orders belonging to tenant-a |
+| An | tenant-b | orders:read | Only view orders belonging to tenant-b |
+| An | tenant-c | None | No access to tenant-c data |
+| Binh | tenant-a | orders:read | Only view orders belonging to tenant-a |
 
-Nếu chỉ kiểm tra authority chung như **ROLE_ADMIN** hoặc **SCOPE_orders.write**, ứng dụng có nguy cơ cho phép An dùng quyền tại tenant A để sửa dữ liệu tenant B. Hai điều kiện cần được đáp ứng đồng thời:
+Checking only a generic authority such as **ROLE_ADMIN** or **SCOPE_orders.write** risks allowing An to use privileges from tenant A to modify tenant B's data. Two conditions must be satisfied simultaneously:
 
-1. Chủ thể có **quyền thao tác** phù hợp trong tenant đang được yêu cầu.
-2. **Đối tượng dữ liệu** thực sự thuộc tenant đã được phép truy cập.
+1. The subject holds the appropriate **action permission** inside the requested tenant.
+2. The **data object** actually belongs to that authorized tenant.
 
-Mục tiêu sau bài học: phân biệt identity, role, scope và tenant authority; chọn cách biểu diễn quyền trong token; ánh xạ claims thành authorities; thực thi kiểm soát tenant ở HTTP, service và database; kiểm thử ngăn truy cập chéo tenant.
+Learning goals for this lesson: distinguish identity, role, scope, and tenant authority; choose how to represent permissions in tokens; map claims to authorities; enforce tenant controls across HTTP, service, and database layers; and write tests preventing cross-tenant access.
 
-## 2. Các khái niệm không được đánh đồng
+## 2. Concepts That Must Not Be Equated
 
-| Khái niệm | Trả lời câu hỏi | Ví dụ | Điều cần nhớ |
+| Concept | Question Answered | Example | What to Remember |
 |---|---|---|---|
-| Authentication | Ai đang gọi API? | subject = user-123 | Xác thực thành công chưa đồng nghĩa có quyền đọc dữ liệu |
-| Tenant identity | Đang thao tác trong tenant nào? | tid = tenant-a | Phải có nguồn đáng tin và ràng buộc với tài nguyên |
-| Role | Trong tenant đó, chủ thể đảm nhiệm vai trò gì? | ADMIN, VIEWER | Vai trò có thể khác nhau giữa các tenant |
-| Permission / authority | Chủ thể được thực hiện hành động nào? | TENANT_ORDERS_READ | Spring Security kiểm tra GrantedAuthority, chuỗi tên do ứng dụng quy định |
-| OAuth 2.0 scope | Access token được cấp phạm vi ủy quyền nào? | SCOPE_orders.read | Scope có thể là phạm vi API chung, không tự mang ngữ cảnh tenant |
-| Resource ownership | Bản ghi thuộc tenant nào? | orders.tenant_id = tenant-a | Phải kiểm tra tại nơi truy xuất dữ liệu |
+| Authentication | Who is calling the API? | subject = user-123 | Successful authentication does not mean permission to read data |
+| Tenant identity | Which tenant is being operated on? | tid = tenant-a | Must come from a trusted source and bind to resources |
+| Role | Within that tenant, what role does the subject hold? | ADMIN, VIEWER | Roles can vary across tenants |
+| Permission / authority | Which action may the subject perform? | TENANT_ORDERS_READ | Spring Security checks `GrantedAuthority`, an app-defined string |
+| OAuth 2.0 scope | What authorization scope was granted to the access token? | SCOPE_orders.read | Scopes may be broad API scopes carrying no tenant context |
+| Resource ownership | Which tenant owns the record? | orders.tenant_id = tenant-a | Must be enforced where data is queried |
 
-Trong Spring Security:
+In Spring Security:
 
-- **Authentication** chứa principal và tập **GrantedAuthority** đã được ánh xạ.
-- **hasAuthority('TENANT_ORDERS_READ')** so khớp nguyên văn một authority.
-- **hasRole('ADMIN')** theo quy ước mặc định tìm authority **ROLE_ADMIN**. Role không tự gắn tenant.
-- **JwtGrantedAuthoritiesConverter** mặc định có thể ánh xạ scope của JWT thành các authority mang tiền tố **SCOPE_**; nó không tự hiểu claim **tid** hay permission riêng của tenant.
+- **Authentication** holds the principal and the set of mapped **GrantedAuthority** instances.
+- **hasAuthority('TENANT_ORDERS_READ')** matches an authority literally.
+- **hasRole('ADMIN')** looks for authority **ROLE_ADMIN** under default conventions. Roles are not automatically tenant-scoped.
+- **JwtGrantedAuthoritiesConverter** can map JWT scopes to **SCOPE_**-prefixed authorities by default; it does not automatically understand a **tid** claim or tenant-specific permissions.
 
-Vì vậy, một authority như **TENANT_ORDERS_READ** chỉ có ý nghĩa *trong tenant hiện hành* khi ứng dụng đồng thời kiểm tra tenant hiện hành. Nếu bỏ bước này, tên authority nghe có vẻ an toàn nhưng vẫn có thể dẫn tới leo thang quyền giữa các tenant.
+Therefore, an authority like **TENANT_ORDERS_READ** is meaningful *within the active tenant* only when the application also verifies the active tenant. Skipping that check turns a safe-sounding authority name into potential cross-tenant privilege escalation.
 
-## 3. Mô hình tin cậy: token chứng minh gì, ứng dụng còn phải kiểm tra gì?
+## 3. Trust Model: What the Token Proves vs. What the App Must Check
 
-Một kiến trúc thường gặp:
+A common architecture:
 
 ~~~mermaid
 flowchart TD
-    A[Client gửi access token] --> B[Spring Security Resource Server]
-    B --> C{JWT hợp lệ hoặc opaque token active?}
-    C -->|Không| D[401 Unauthorized]
-    C -->|Có| E[Đọc claims đã được xác thực]
-    E --> F[Ánh xạ scope và tenant permissions thành authorities]
-    F --> G{Có permission và tenant phù hợp?}
-    G -->|Không| H[403 Forbidden]
-    G -->|Có| I[Truy vấn dữ liệu theo tenant_id + resource_id]
-    I --> J{Có bản ghi thuộc tenant?}
-    J -->|Không| K[404 Not Found]
-    J -->|Có| L[Trả dữ liệu được phép]
+    A[Client sends access token] --> B[Spring Security Resource Server]
+    B --> C{Valid JWT or active opaque token?}
+    C -->|No| D[401 Unauthorized]
+    C -->|Yes| E[Read verified claims]
+    E --> F[Map scopes and tenant permissions to authorities]
+    F --> G{Matching permission and tenant?}
+    G -->|No| H[403 Forbidden]
+    G -->|Yes| I[Query data by tenant_id + resource_id]
+    I --> J{Record belongs to tenant?}
+    J -->|No| K[404 Not Found]
+    J -->|Yes| L[Return permitted data]
 ~~~
 
-**Ranh giới tin cậy quan trọng:**
+**Critical trust boundaries:**
 
-1. **Authorization Server / Identity Provider** xác thực người dùng, xác định tenant membership và quyền, phát hành access token cho API phù hợp.
-2. **Resource Server** xác thực nguồn và tính hợp lệ của token trước khi tin các claims: chữ ký JWT hoặc kết quả introspection của opaque token, issuer, audience, thời hạn và các yêu cầu khác.
-3. **Ứng dụng nghiệp vụ** đối chiếu quyền của người dùng với tenant trên đường dẫn/ngữ cảnh và tenant sở hữu tài nguyên. Token hợp lệ vẫn có thể bị từ chối truy cập.
-4. **Database hoặc lớp repository** giới hạn dữ liệu theo tenant. Quy tắc này là lớp bảo vệ độc lập với bộ lọc HTTP.
+1. **Authorization Server / Identity Provider** authenticates the user, resolves tenant memberships and permissions, and issues access tokens for target APIs.
+2. **Resource Server** validates token provenance and validity before trusting claims: JWT signature or opaque introspection result, issuer, audience, lifetime, and other checks.
+3. **Business application** matches user permissions against the tenant in the path/context and the tenant owning the resource. Even a valid token can be denied access.
+4. **Database or repository layer** constrains data by tenant. This rule acts as an independent defense layer below HTTP filters.
 
-Không dùng tenant ID từ URL, header **X-Tenant-Id**, request body hoặc query parameter như bằng chứng người dùng thuộc tenant đó. Những giá trị này chỉ là **tenant được yêu cầu**; chúng phải được kiểm tra với quyền lấy từ nguồn tin cậy. Không giải mã payload JWT rồi tin ngay khi chưa xác minh token.
+Never treat a tenant ID from the URL, **X-Tenant-Id** header, request body, or query parameter as proof that the user belongs to that tenant. Those values are merely the **requested tenant**; they must be verified against permissions from a trusted source. Never decode a JWT payload and trust it without verifying the token.
 
-### Ví dụ luồng truy cập
+### Example Access Flow
 
-An có access token cho **tenant-a**, quyền **orders:read**. Khi gọi:
+An holds an access token for **tenant-a** with permission **orders:read**. When calling:
 
 ~~~http
 GET /api/tenants/tenant-a/orders/70e50b36-9e0d-48ad-9dc4-7b522667d3e9
 Authorization: Bearer <access-token>
 ~~~
 
-Resource Server xác thực token, Spring Security thấy quyền đọc, ứng dụng xác nhận **tid = tenant-a**, và repository tìm đơn hàng bằng **cả order_id lẫn tenant_id**. Nếu An thay đường dẫn thành **tenant-b**, yêu cầu phải bị từ chối dù access token còn hiệu lực và vẫn có authority đọc đơn hàng.
+The Resource Server validates the token, Spring Security sees the read authority, the application confirms **tid = tenant-a**, and the repository queries the order by **both order_id and tenant_id**. If An alters the path to **tenant-b**, the request must be denied even though the access token is valid and carries the read-orders authority.
 
-## 4. Thiết kế claims cho access token
+## 4. Designing Access Token Claims
 
-Một lựa chọn đơn giản, dễ kiểm tra là **mỗi access token được cấp cho một active tenant**. Payload minh họa dưới đây là dữ liệu *sau khi token đã được xác thực*, không phải mẫu token có thể tự sửa ở client:
+A simple, auditable option is **one active tenant per access token**. The illustrative payload below represents data *after token verification*, not a template clients can edit:
 
 ~~~json
 {
@@ -103,38 +103,38 @@ Một lựa chọn đơn giản, dễ kiểm tra là **mỗi access token đư�
 }
 ~~~
 
-Các trường chính:
+Key fields:
 
-| Claim | Ý nghĩa | Nơi xử lý |
+| Claim | Meaning | Where Handled |
 |---|---|---|
-| iss | Bên phát hành token được tin cậy | Cấu hình/validator của Resource Server |
-| aud | API đích được phép sử dụng token | Audience validator, phải khớp API hiện tại |
-| sub | Định danh chủ thể | Principal và audit |
-| iat, nbf, exp | Thời điểm phát hành, bắt đầu hiệu lực, hết hạn | Token validator; có dung sai đồng hồ phù hợp |
-| tid | Tenant hiện hành đã được bên phát hành xác nhận | Kiểm tra bằng tenant của yêu cầu |
-| tenant_permissions | Quyền trong tenant thuộc claim tid | Converter / dịch vụ phân quyền |
-| scope | Phạm vi OAuth 2.0 được cấp cho client | Mapping SCOPE_ hoặc policy riêng |
+| iss | Trusted token issuer | Resource Server configuration/validator |
+| aud | Target API permitted to accept the token | Audience validator; must match current API |
+| sub | Subject identifier | Principal and audit |
+| iat, nbf, exp | Issued at, not before, expiration times | Token validator, with bounded clock skew |
+| tid | Active tenant confirmed by the issuer | Verified against requested tenant |
+| tenant_permissions | Permissions within the tenant in `tid` | Converter / authorization service |
+| scope | OAuth 2.0 scope granted to the client | `SCOPE_` mapping or dedicated policy |
 
-**tid** và **tenant_permissions** là claims tùy biến; đặt tên và định nghĩa chính xác trong hợp đồng giữa Authorization Server và Resource Server. Tenant ID nên là định danh ổn định, không dùng tên hiển thị dễ đổi hoặc có khả năng trùng. Permission cũng cần một danh mục tên được định nghĩa trước.
+**tid** and **tenant_permissions** are custom claims; specify their exact names and definitions in the contract between the Authorization Server and Resource Server. Tenant IDs should be immutable identifiers, not changeable or potentially colliding display names. Permissions likewise require a predefined vocabulary.
 
-Chỉ Authorization Server đáng tin mới được quyết định tenant membership và quyền tương ứng. Client có thể *yêu cầu* chọn tenant khi đăng nhập/đổi tenant, nhưng máy chủ phải xác minh membership trước khi cấp token có claim **tid** mới. Không nên để API nhận bất kỳ giá trị **tid** do client gửi rồi tự thêm authorities tương ứng.
+Only a trusted Authorization Server may determine tenant membership and corresponding rights. A client may *request* to select a tenant on login or tenant switch, yet the server must verify membership before issuing a token with a new **tid** claim. Never let an API accept an arbitrary **tid** sent by a client and grant authorities from it.
 
-### Một người có nhiều tenant
+### A User Belonging to Multiple Tenants
 
-Có hai cách thiết kế thông dụng:
+Two common designs:
 
-| Thiết kế | Cách vận hành | Rủi ro/cân nhắc |
+| Design | How It Operates | Risks / Considerations |
 |---|---|---|
-| Một active tenant trên mỗi access token | Chuyển tenant qua luồng cấp token/đổi token có kiểm tra membership; **tid** và permissions ứng với duy nhất tenant đó | Kiểm tra quyền đơn giản, nhưng cần quy trình đổi tenant |
-| Một token chứa quyền của nhiều tenant | Claim có cấu trúc gắn từng tenant với permission riêng; mỗi request chọn tenant và kiểm tra đúng nhánh | Cần bộ kiểm tra theo tenant, token lớn và dễ sai khi gộp quyền |
+| One active tenant per access token | Switch tenants via a membership-checked token issuance/exchange flow; **tid** and permissions apply solely to that tenant | Simple permission checks, though requires a tenant-switch flow |
+| One token holding permissions for multiple tenants | Structured claim binding each tenant to its own permissions; each request selects a tenant and checks the matching branch | Requires tenant-keyed evaluators, larger tokens, and risk of merging permissions incorrectly |
 
-Nếu token có quyền **tenant-a:orders:write** và **tenant-b:orders:read**, tuyệt đối không gộp thành một authority chung **TENANT_ORDERS_WRITE** rồi sử dụng authority ấy cho mọi tenant. Với phương án nhiều tenant, chính sách phải tra theo khóa tenant cụ thể, ví dụ **permissions[requestedTenantId]**, trước khi ra quyết định.
+If a token holds **tenant-a:orders:write** and **tenant-b:orders:read**, never flatten them into a single shared authority **TENANT_ORDERS_WRITE** usable across every tenant. In multi-tenant-in-token designs, policy must look up by the specific tenant key, such as **permissions[requestedTenantId]**, before making a decision.
 
-## 5. Triển khai với Spring Security 6 và OAuth 2.0 Resource Server
+## 5. Implementation with Spring Security 6 and OAuth 2.0 Resource Server
 
-Ví dụ dưới đây sử dụng **JWT access token** cho một active tenant. Giả định Resource Server đã cấu hình **JwtDecoder**, trusted issuer và bộ kiểm tra audience cho **orders-api**; phần ví dụ tập trung vào việc chuyển claims đã xác thực thành authorities.
+The example below uses a **JWT access token** for a single active tenant. Assume the Resource Server already configures **JwtDecoder**, trusted issuer, and audience validation for **orders-api**; the snippet focuses on converting verified claims to authorities.
 
-### 5.1. Ánh xạ permissions thành GrantedAuthority
+### 5.1. Mapping Permissions to GrantedAuthority
 
 ~~~java
 import java.util.ArrayList;
@@ -182,7 +182,7 @@ public class SecurityConfig {
             List<String> permissions =
                 jwt.getClaimAsStringList("tenant_permissions");
 
-            // Chỉ cấp tenant authority khi token có ngữ cảnh tenant.
+            // Grant tenant authorities only when the token carries a tenant context.
             if (tokenTenantId != null && !tokenTenantId.isBlank()
                     && permissions != null) {
                 for (String permission : permissions) {
@@ -194,7 +194,7 @@ public class SecurityConfig {
                             authorities.add(new SimpleGrantedAuthority(
                                 "TENANT_ORDERS_WRITE"));
                         default -> {
-                            // Quyền ngoài danh mục không được tự động cấp.
+                            // Unlisted permissions are not granted automatically.
                         }
                     }
                 }
@@ -207,17 +207,17 @@ public class SecurityConfig {
 }
 ~~~
 
-Converter có ba lựa chọn có chủ đích:
+The converter makes three deliberate choices:
 
-- Giữ mapping scope theo mặc định (**SCOPE_...**) để các chính sách API chung vẫn có thể dùng scope; permission tenant được bổ sung với tên riêng.
-- Chỉ chấp nhận các permission có trong **allowlist**. Không gắn nguyên văn bất kỳ chuỗi claim nào thành authority đặc quyền, đặc biệt khi nguồn token không được kiểm soát chặt.
-- Không coi authority **TENANT_ORDERS_READ** là quyền xuyên mọi tenant. Đây chỉ là quyền trong **tid** của access token; điều kiện tenant vẫn cần được thực thi tại service.
+- Preserves default scope mapping (**SCOPE_...**) so broad API policies can still use scopes; tenant permissions are added with distinct names.
+- Accepts only permissions in an **allowlist**. Never convert arbitrary claim strings verbatim into privileged authorities, especially when token sources are not tightly controlled.
+- Never treats **TENANT_ORDERS_READ** as valid across all tenants. It applies only within the access token's **tid**; the tenant check must still be enforced in the service.
 
-Đoạn code minh họa tập trung vào ánh xạ quyền. Khi triển khai thật, phải cấu hình decoder/validator kiểm tra chữ ký, thuật toán được chấp nhận, **iss**, **aud**, **exp**, **nbf** và những yêu cầu riêng của tổ chức. **issuer-uri** giúp Resource Server tìm cấu hình/khoá công khai phù hợp, nhưng **audience** vẫn cần được xác minh rõ ràng cho API được bảo vệ. Không dùng ID token của OIDC hoặc refresh token thay cho access token tại API.
+This illustrative code focuses on authority mapping. In real deployments, configure decoders/validators to check signatures, accepted algorithms, **iss**, **aud**, **exp**, **nbf**, and organization-specific requirements. **issuer-uri** helps the Resource Server discover configuration/public keys, yet **audience** still requires explicit validation for the protected API. Never substitute OIDC ID tokens or refresh tokens for API access tokens.
 
-### 5.2. Kiểm tra tenant được yêu cầu
+### 5.2. Verifying the Requested Tenant
 
-Tạo một thành phần chính sách trả về false nếu principal không phải JWT authentication hoặc claim **tid** không trùng với tenant trong yêu cầu:
+Create a policy component returning false if the principal is not a JWT authentication or the **tid** claim does not match the requested tenant:
 
 ~~~java
 import org.springframework.security.core.Authentication;
@@ -240,7 +240,7 @@ public class TenantGuard {
 }
 ~~~
 
-Áp dụng chính sách khi truy cập dữ liệu:
+Enforce the policy when accessing data:
 
 ~~~java
 import java.util.UUID;
@@ -269,117 +269,117 @@ public class OrderService {
 }
 ~~~
 
-Trong ví dụ, **Order** và **OrderRepository** là các kiểu nghiệp vụ của ứng dụng; repository cần cung cấp truy vấn có cả **tenantId** và **orderId**. Chú thích **@P("tenantId")** giúp Spring Security biết tên tham số để biểu thức **#tenantId** hoạt động ổn định dù cách biên dịch không giữ tên tham số.
+In the example, **Order** and **OrderRepository** are application domain types; the repository must provide a query taking both **tenantId** and **orderId**. The **@P("tenantId")** annotation ensures Spring Security resolves the parameter name reliably for **#tenantId** even if compiler options omit parameter names.
 
-Ba tầng kiểm soát có vai trò khác nhau:
+Three control layers play distinct roles:
 
-1. HTTP yêu cầu đã xác thực trước khi đi vào API tenant.
-2. **@PreAuthorize** yêu cầu cả quyền đọc lẫn claim **tid** trùng tenant đang gọi. Đối với thao tác ghi, dùng permission **TENANT_ORDERS_WRITE** tương ứng.
-3. Repository truy vấn theo **tenant_id** và **id**, do đó không thể trả về đơn hàng của tenant khác chỉ vì client biết ID bản ghi.
+1. HTTP requires authentication before entering the tenant API.
+2. **@PreAuthorize** requires both the read authority and that **tid** matches the target tenant. For write operations, use **TENANT_ORDERS_WRITE** accordingly.
+3. The repository queries by **tenant_id** and **id**, preventing returning another tenant's order simply because the client knows the record ID.
 
-Nếu chỉ gọi **findById(orderId)** rồi mới so sánh sau khi đã tải dữ liệu, hệ thống dễ bỏ sót kiểm tra ở các nhánh khác, phát sinh rò rỉ log/cache hoặc lỗi kiểm soát truy cập. Nên đưa điều kiện tenant vào truy vấn ngay từ đầu; database row-level security có thể bổ sung một lớp bảo vệ khi hệ thống đủ phức tạp.
+Calling **findById(orderId)** first and comparing afterwards in memory makes it easy to miss checks on other code paths, leak data via logs/caches, or create access-control flaws. Include the tenant predicate in the query from the outset; database row-level security can add an extra defense layer as complexity grows.
 
-### 5.3. HTTP status và lỗi phải xử lý
+### 5.3. HTTP Statuses and Errors to Handle
 
-| Tình huống | Phản hồi thường gặp | Ý nghĩa |
+| Scenario | Common Response | Meaning |
 |---|---|---|
-| Không có token, token sai chữ ký/hết hạn, token bị từ chối | 401 | Không có xác thực hợp lệ cho API |
-| Token hợp lệ nhưng thiếu authority hoặc tid không khớp tenant yêu cầu | 403 | Đã xác thực nhưng không được phép thực hiện hành động |
-| Được phép truy vấn tenant, nhưng bản ghi không tồn tại trong tenant đó | 404 | Không tìm thấy tài nguyên trong phạm vi được phép |
+| Missing token, bad signature/expired, rejected token | 401 | No valid authentication for the API |
+| Valid token lacking authority or `tid` mismatches requested tenant | 403 | Authenticated but unauthorized to perform the action |
+| Permitted to query tenant, yet record does not exist in that tenant | 404 | Resource not found within the permitted scope |
 
-Có hệ thống chủ động dùng **404** cho một số truy cập bị cấm để hạn chế tiết lộ sự tồn tại của tài nguyên; cần có chính sách nhất quán và tránh ghi dữ liệu nhạy cảm trong phản hồi lỗi.
+Some systems intentionally return **404** on certain forbidden accesses to avoid disclosing resource existence; maintain a consistent policy and avoid leaking sensitive details in error responses.
 
-## 6. Những biến thể thường gặp
+## 6. Common Variations
 
-### 6.1. Authority chứa tenant ID ngay trong tên
+### 6.1. Embedding the Tenant ID Directly in the Authority Name
 
-Một số ứng dụng biểu diễn quyền dưới dạng **TENANT_tenant-a_ORDERS_READ**. Cách này có thể phù hợp với tập tenant nhỏ và việc kiểm tra đã được đóng gói cẩn thận. Tuy nhiên, ứng dụng phải chuẩn hóa tenant ID và cấu trúc tên để tránh đụng độ/nhầm lẫn, phải đảm bảo chỉ phát hành authority từ entitlement đã xác minh, và vẫn kiểm tra tài nguyên thực sự thuộc tenant tương ứng.
+Some applications represent permissions as **TENANT_tenant-a_ORDERS_READ**. This can work for small tenant counts when checks are carefully encapsulated. However, the application must normalize tenant IDs and naming formats to avoid collisions/ambiguities, ensure authorities are emitted solely from verified entitlements, and still verify that the target resource actually belongs to that tenant.
 
-Với hệ thống có nhiều tenant hoặc quyền thay đổi thường xuyên, việc nhét mọi cặp tenant–permission vào một tập chuỗi authorities thường làm token lớn, khó thu hồi và dễ vô tình gộp quyền. Thiết kế **active tenant + permission** hoặc **policy service nhận tenantId và permission** thường dễ kiểm soát hơn.
+In systems with many tenants or frequently changing permissions, packing every tenant–permission pair into a flat authorities set bloats tokens, complicates revocation, and invites accidental permission merging. **Active tenant + permissions** or a **policy service taking tenantId and permission** is generally easier to govern.
 
-### 6.2. Opaque access token
+### 6.2. Opaque Access Tokens
 
-Opaque token không chứa payload JWT mà Resource Server tự xác minh chữ ký được. Server thường dùng **introspection endpoint** của Authorization Server để xác nhận token còn active và nhận về các thuộc tính cần thiết. Sau introspection, ứng dụng vẫn phải kiểm tra tenant, permission và tenant của bản ghi như với JWT.
+Opaque tokens do not carry a JWT payload whose signature the Resource Server can verify locally. The server typically uses the Authorization Server's **introspection endpoint** to confirm the token is active and receive needed attributes. After introspection, the application still checks tenant, permissions, and the record's tenant just as with JWTs.
 
-**JwtAuthenticationToken** và converter ở trên là ví dụ riêng cho JWT; khi dùng opaque token phải cấu hình **OpaqueTokenIntrospector** và ánh xạ principal/authorities tương ứng. Không giả định rằng đổi loại token sẽ tự giải quyết bài toán phân quyền tenant.
+**JwtAuthenticationToken** and the converter above are JWT-specific examples; with opaque tokens, configure **OpaqueTokenIntrospector** and map principals/authorities accordingly. Never assume switching token formats solves tenant authorization automatically.
 
-### 6.3. RBAC, ABAC và policy ở cấp đối tượng
+### 6.3. RBAC, ABAC, and Object-Level Policies
 
-- **RBAC**: role trong tenant được ánh xạ thành permission, ví dụ TENANT_ADMIN → orders:read và orders:write.
-- **ABAC**: quyết định phụ thuộc thuộc tính bổ sung, ví dụ tenant, phòng ban, trạng thái đơn hàng, chủ sở hữu, thời gian.
-- **Resource-based authorization**: một người có thể đọc một đơn hàng cụ thể nhưng không có quyền đọc mọi đơn hàng trong tenant.
+- **RBAC**: roles inside a tenant map to permissions, e.g., TENANT_ADMIN → orders:read and orders:write.
+- **ABAC**: decisions depend on additional attributes such as tenant, department, order status, owner, or time.
+- **Resource-based authorization**: a user may read one specific order without having permission to read all orders in the tenant.
 
-Tenant authority là một điều kiện trong quyết định phân quyền; nó không thay thế rule nghiệp vụ ở cấp đối tượng. Nếu dữ liệu phân quyền thay đổi tức thời hoặc logic quá phức tạp, đưa quyết định vào service/policy engine có thể phù hợp hơn việc cố mã hóa toàn bộ chính sách trong JWT.
+Tenant authority is one input to an authorization decision; it does not replace object-level business rules. When permissions change instantaneously or logic grows complex, moving evaluation into a service/policy engine may fit better than encoding every policy into JWTs.
 
-## 7. Vòng đời token và sự thay đổi quyền tenant
+## 7. Token Lifecycle and Tenant Permission Changes
 
-Tenant authority chịu tác động trực tiếp từ vòng đời access token:
+Tenant authority is directly affected by the access token lifecycle:
 
-| Giai đoạn | Trách nhiệm cần thực hiện |
+| Stage | Responsibilities to Fulfill |
 |---|---|
-| Đăng nhập / chọn tenant | Xác thực người dùng; tra membership và quyền của tenant được chọn từ nguồn đáng tin |
-| Phát hành token | Gắn **tid**, permission tối thiểu, **aud** chính xác, issuer và thời gian sống hợp lý; ký JWT hoặc quản lý opaque token |
-| Tiếp nhận token | Xác thực chữ ký hoặc introspection; kiểm tra issuer, audience, hạn dùng và trạng thái hợp lệ |
-| Ánh xạ & quyết định | Chuyển claims đã xác thực thành authorities; đối chiếu tenant hiện hành với tenant được yêu cầu |
-| Truy cập dữ liệu | Mọi truy vấn/sửa đổi bám tenant_id; áp dụng thêm kiểm tra cấp bản ghi |
-| Thu hồi membership / giảm quyền | Không tiếp tục cấp token với quyền cũ; cân nhắc token TTL ngắn, kiểm tra quyền hiện thời, token version hoặc cơ chế thu hồi/introspection |
-| Đổi tenant | Cấp token mới cho active tenant hợp lệ hoặc đánh giá lại quyền từng tenant; không đổi tenant chỉ bằng sửa header |
+| Login / select tenant | Authenticate user; look up memberships and permissions for the selected tenant from a trusted source |
+| Token issuance | Attach **tid**, minimal permissions, exact **aud**, issuer, and reasonable lifetime; sign JWT or manage opaque token |
+| Token reception | Verify signature or introspect; validate issuer, audience, expiration, and valid state |
+| Mapping & decision | Convert verified claims into authorities; match active tenant against requested tenant |
+| Data access | Scope every query/mutation by `tenant_id`; apply additional record-level checks |
+| Membership revocation / downgrade | Stop issuing tokens with old permissions; consider short token TTLs, current-permission checks, token versioning, or revocation/introspection |
+| Tenant switch | Issue a new token for a valid active tenant or re-evaluate per-tenant permissions; never switch tenants merely by editing headers |
 
-**JWT đã phát hành thường tiếp tục có hiệu lực đến khi hết hạn** nếu API chỉ kiểm tra chữ ký/thời gian và không có cơ chế thu hồi bổ sung. Khi người dùng bị xóa khỏi tenant hoặc hạ quyền, chính sách cần xác định độ trễ chấp nhận được: access token ngắn hạn, denylist theo **jti** (nếu hạ tầng hỗ trợ), token version, kiểm tra membership tại server ở hành động nhạy cảm, hoặc opaque token có introspection. Không khẳng định rằng xóa vai trò trong database sẽ tự làm JWT cũ mất hiệu lực.
+**Issued JWTs generally remain valid until expiration** if the API checks only signatures/timestamps without additional revocation controls. When a user is removed from a tenant or downgraded, policy must define acceptable lag: short-lived access tokens, **jti** denylists (if supported by infrastructure), token versioning, server-side membership checks on sensitive actions, or opaque tokens with introspection. Never claim that deleting a role row in the database automatically invalidates existing JWTs.
 
-**Refresh token** chỉ phục vụ nhận access token mới tại Authorization Server. Phải lưu trữ và bảo vệ phù hợp, cân nhắc rotation và phát hiện reuse; khi refresh hoặc đổi tenant phải xác minh membership mới nhất. Refresh token không dùng làm bearer token để truy cập API nghiệp vụ.
+**Refresh tokens** serve only to obtain new access tokens at the Authorization Server. Store and protect them properly, consider rotation and reuse detection, and re-verify current memberships upon refresh or tenant switching. Never accept refresh tokens as bearer tokens on business APIs.
 
-Để giảm hậu quả token bị đánh cắp hoặc phát lại:
+To reduce the impact of stolen or replayed tokens:
 
-- Dùng TLS; tránh ghi access token, refresh token hoặc toàn bộ claims nhạy cảm vào log.
-- Giữ access token ngắn hạn và cấp theo nguyên tắc ít quyền nhất; cân nhắc DPoP/mTLS nếu hạ tầng hỗ trợ ràng buộc token với bên gửi.
-- Với ứng dụng trình duyệt, cân nhắc BFF hoặc session cookie **HttpOnly, Secure, SameSite** và kiểm soát CSRF khi dùng cookie; đánh giá kỹ rủi ro lưu token trong JavaScript-accessible storage.
-- Không dùng token dành cho API khác (**aud** khác), token của issuer không tin cậy hoặc ID token OIDC để vượt qua kiểm tra quyền.
-- Gắn tenant vào cache key, job, event và tác vụ bất đồng bộ; không để tenant context của request trước lan sang request/tác vụ sau.
+- Use TLS; avoid writing access tokens, refresh tokens, or sensitive claims into logs.
+- Keep access tokens short-lived and least-privileged; consider DPoP/mTLS if infrastructure supports sender-constrained tokens.
+- For browser apps, consider a BFF or **HttpOnly, Secure, SameSite** session cookies with CSRF controls; carefully weigh risks of storing tokens in JavaScript-accessible storage.
+- Never accept tokens meant for other APIs (different **aud**), untrusted issuers, or OIDC ID tokens to bypass permission checks.
+- Include tenant in cache keys, jobs, events, and async tasks; never let one request's tenant context bleed into subsequent requests or tasks.
 
-## 8. Sai lầm phổ biến và cách khắc phục
+## 8. Common Mistakes and Fixes
 
-| Sai lầm | Hậu quả | Cách làm đúng |
+| Mistake | Consequence | Correct Approach |
 |---|---|---|
-| Chỉ kiểm tra **authenticated()** | Mọi người đã đăng nhập có thể tới endpoint tenant | Kiểm tra permission và tenant |
-| Chỉ kiểm tra **hasAuthority('TENANT_ORDERS_READ')** | Quyền đọc tenant A có thể bị dùng cho tenant B | So **tid** với tenant yêu cầu và giới hạn query |
-| Tin **X-Tenant-Id** hoặc tenant trong path như membership | Client tự chọn tenant khác | Xác minh quyền từ token tin cậy hoặc kho entitlement |
-| Giải mã JWT nhưng bỏ qua verify signature, issuer, audience, expiry | Token giả/cấp cho API khác được tin | Dùng Resource Server và validators đúng |
-| Gộp quyền nhiều tenant vào authority chung | Leo thang quyền ngang tenant | Ràng buộc mỗi permission với đúng tenant |
-| Truy vấn bản ghi chỉ bằng ID | Rò rỉ dữ liệu chéo tenant khi quên kiểm tra | Query theo **tenant_id + resource_id** |
-| Chuyển role thành authority không có allowlist | Claim ngoài hợp đồng có thể tạo quyền đặc biệt | Map qua danh mục permission được cho phép |
-| Dựa vào JWT dài hạn sau khi thu hồi quyền | Quyền cũ vẫn được chấp nhận | Chiến lược TTL/thu hồi và kiểm tra quyền động |
-| Tưởng **SCOPE_** đồng nghĩa quyền tenant | Scope chung bị dùng cho dữ liệu tenant cụ thể | Phân biệt scope API và quyền tenant |
+| Checking only **authenticated()** | Any signed-in user can reach tenant endpoints | Check both permission and tenant |
+| Checking only **hasAuthority('TENANT_ORDERS_READ')** | Read rights for tenant A can be used on tenant B | Compare **tid** with requested tenant and scope queries |
+| Trusting **X-Tenant-Id** or path tenant as membership | Clients can pick arbitrary tenants | Verify permissions from a trusted token or entitlement store |
+| Decoding JWT while skipping signature, issuer, audience, expiry checks | Forged or cross-API tokens are trusted | Use Resource Server and proper validators |
+| Merging multiple tenants' permissions into shared authorities | Cross-tenant privilege escalation | Bind each permission to the right tenant |
+| Querying records by ID alone | Cross-tenant data leaks when checks are missed | Query by **tenant_id + resource_id** |
+| Converting roles to authorities without an allowlist | Out-of-contract claims can grant special privileges | Map through an allowed permission catalog |
+| Relying on long-lived JWTs after permission revocation | Stale permissions continue to be accepted | TTL/revocation strategy and dynamic permission checks |
+| Assuming **SCOPE_** implies tenant permission | Broad API scopes used for tenant-specific data | Separate API scopes from tenant permissions |
 
-## 9. Kịch bản kiểm thử nên có
+## 9. Recommended Test Scenarios
 
-Giả sử token của An có **tid = tenant-a**, **tenant_permissions = [orders:read]** và audience hợp lệ cho orders-api.
+Suppose An's token has **tid = tenant-a**, **tenant_permissions = [orders:read]**, and a valid audience for orders-api.
 
-| Test | Request / điều kiện | Kết quả mong đợi |
+| Test | Request / Condition | Expected Result |
 |---|---|---|
-| Cùng tenant, đủ quyền | GET đơn hàng thuộc tenant-a | Cho phép (200 nếu tồn tại) |
-| Khác tenant, cùng permission | GET dưới đường dẫn tenant-b | Từ chối (thường 403) |
-| Cùng tenant, thiếu quyền ghi | PUT đơn hàng tenant-a | 403 |
-| Tài nguyên ID thuộc tenant khác | GET đường dẫn tenant-a với order ID của tenant-b | 404 do query lọc tenant |
-| Không có token | GET endpoint bảo vệ | 401 |
-| Token hết hạn / chữ ký sai | GET endpoint bảo vệ | 401 |
-| Audience không dành cho orders-api | GET endpoint bảo vệ | 401 |
-| Claim tid bị thiếu hoặc rỗng | GET endpoint tenant | Không có tenant authority hoặc bị tenant guard chặn |
-| Permission không nhận diện | Claim chứa orders:superadmin | Không tự cấp authority mới |
-| Đã mất membership nhưng JWT chưa hết hạn | Gọi API sau khi bị hạ quyền | Tuân theo chính sách thu hồi đã thiết kế; test rõ độ trễ |
-| Chuyển tenant hợp lệ | Đổi từ tenant-a sang tenant-b | Chỉ quyền được phê duyệt cho tenant-b được áp dụng |
-| Cache/async job | Hai tenant có ID bản ghi trùng nhau | Không dùng lẫn dữ liệu hoặc tenant context |
+| Same tenant, sufficient permission | GET order belonging to tenant-a | Allowed (200 if present) |
+| Different tenant, same permission | GET under tenant-b path | Denied (typically 403) |
+| Same tenant, missing write permission | PUT order in tenant-a | 403 |
+| Resource ID belongs to another tenant | GET under tenant-a path with tenant-b order ID | 404 due to tenant-filtered query |
+| Missing token | GET protected endpoint | 401 |
+| Expired token / invalid signature | GET protected endpoint | 401 |
+| Audience not intended for orders-api | GET protected endpoint | 401 |
+| Missing or blank `tid` claim | GET tenant endpoint | No tenant authorities granted or blocked by tenant guard |
+| Unrecognized permission | Claim contains `orders:superadmin` | Does not automatically grant new authority |
+| Membership lost while JWT unexpired | Call API after downgrade | Follows designed revocation policy; explicitly test lag |
+| Valid tenant switch | Switch from tenant-a to tenant-b | Only permissions approved for tenant-b apply |
+| Cache / async job | Two tenants share identical record IDs | No cross-contamination of data or tenant context |
 
-Cần bổ sung kiểm thử tích hợp với **Spring Security Test**, token hợp lệ đã ký hoặc decoder/introspector giả lập phù hợp, cùng repository/database thật hoặc test database để chứng minh truy vấn bị giới hạn bởi tenant. Kiểm thử chỉ mock mỗi **hasAuthority** sẽ không phát hiện lỗi cách ly dữ liệu ở repository.
+Add integration tests with **Spring Security Test**, valid signed tokens or appropriate stub decoders/introspectors, and a real or test database to prove queries are tenant-scoped. Tests mocking only **hasAuthority** will not catch missing tenant isolation in repositories.
 
-## 10. Bài toán tự kiểm tra
+## 10. Self-Check Problem
 
-**Tình huống:** Một token hợp lệ chứa quyền đọc cho tenant A và quyền ghi cho tenant B. Nhóm phát triển gộp tất cả permissions thành **TENANT_ORDERS_READ** và **TENANT_ORDERS_WRITE**, rồi dùng **@PreAuthorize("hasAuthority('TENANT_ORDERS_WRITE')")** cho mọi URL **/api/tenants/{tenantId}/orders**.
+**Scenario:** A valid token holds read permission for tenant A and write permission for tenant B. The development team merges all permissions into **TENANT_ORDERS_READ** and **TENANT_ORDERS_WRITE**, then uses **@PreAuthorize("hasAuthority('TENANT_ORDERS_WRITE')")** across all **/api/tenants/{tenantId}/orders** URLs.
 
-**Câu hỏi:** Người dùng có thể thực hiện thao tác không được phép nào? Sửa thiết kế như thế nào?
+**Question:** What unauthorized action can the user perform? How should you fix the design?
 
-**Gợi ý trả lời:** Vì authority ghi đã bị gộp, request ghi vào tenant A cũng có thể vượt qua kiểm tra dù người dùng chỉ có quyền ghi tại B. Cần kiểm tra permission **trong ngữ cảnh tenant được yêu cầu**, dùng access token theo active tenant hoặc policy kiểm tra mapping tenant → permissions; đồng thời mọi lệnh cập nhật phải lọc theo tenant_id của dữ liệu.
+**Answer hint:** Because write authorities were merged, a write request targeting tenant A passes the check even though the user only has write permission in tenant B. You must evaluate permissions **within the requested tenant context**, using one active tenant per access token or a policy evaluating a tenant → permissions map; at the same time, every update query must filter by the data's `tenant_id`.
 
-### Ghi nhớ
+### Key Takeaways
 
-**Một access token hợp lệ không đồng nghĩa có quyền truy cập mọi tenant.** Spring Security authorities trả lời câu hỏi chủ thể có loại quyền nào; thiết kế tenant authority phải bổ sung câu hỏi quyền ấy **được áp dụng ở tenant nào** và **tài nguyên nào thực sự thuộc tenant đó**. Ba kiểm soát — token đáng tin, permission đúng tenant và truy cập dữ liệu có ràng buộc tenant — phải xuất hiện cùng nhau để chống truy cập chéo tenant.
+**A valid access token does not mean permission to access every tenant.** Spring Security authorities answer what kind of permissions a subject holds; tenant authority design must also answer **which tenant** those permissions apply to and **which tenant actually owns the resource**. All three controls — trusted tokens, tenant-scoped permissions, and tenant-bound data access — must work together to prevent cross-tenant access.

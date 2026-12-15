@@ -1,96 +1,96 @@
-# Thiết kế hệ thống analytics tôn trọng quyền riêng tư
+# Designing a Privacy-Respecting Analytics System
 
-> **Chương:** Thực hành theo tình huống  
-> **Học phần:** SECURITY_DATA_PROTECTION_PRIVACY — bảo vệ quyền riêng tư trong toàn bộ vòng đời dữ liệu cá nhân, từ xác định mục đích, giảm thu thập, thông báo minh bạch và quyền của chủ thể dữ liệu đến Privacy by Design, quản lý chia sẻ, lưu giữ, xóa dữ liệu và đánh giá tác động quyền riêng tư.
+> **Chapter:** Scenario Exercises  
+> **Module:** SECURITY_DATA_PROTECTION_PRIVACY — protecting privacy across the entire personal data lifecycle, from purpose specification, collection minimization, transparent notice, and data subject rights to Privacy by Design, sharing management, retention, data deletion, and privacy impact assessments.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân tích một yêu cầu analytics thành **mục đích đo lường cụ thể**, chỉ số cần thiết, nhóm người liên quan và quyết định sản phẩm được hỗ trợ.
-2. Thiết kế luồng dữ liệu từ thiết bị đến collector, pipeline, kho phân tích và dashboard, xác định rõ dữ liệu cá nhân tại từng điểm.
-3. Chọn mô hình định danh, event schema, mức chi tiết, thời hạn lưu và kỹ thuật tổng hợp phù hợp với mục đích.
-4. Thiết kế cơ chế lựa chọn và thông báo phù hợp với cơ sở xử lý, đồng thời thực thi trạng thái đó ở SDK, API, backend, nhà cung cấp và job nền.
-5. Giảm nguy cơ tái nhận diện, theo dõi chéo dịch vụ, truy cập quá mức và suy luận thuộc tính từ tập dữ liệu analytics.
-6. Lập kế hoạch kiểm thử, DPIA/PIA khi cần, chỉ số chất lượng và bằng chứng để kiểm chứng hệ thống sau triển khai.
-7. Xử lý các tình huống khó như người dùng từ chối, rút lại, trẻ em, dữ liệu nhạy cảm, nhiều thiết bị, offline, vendor và yêu cầu xóa.
+1. Break down an analytics request into **specific measurement purposes**, required metrics, affected user groups, and supported product decisions.
+2. Design data flows from devices to collectors, pipelines, analytics warehouses, and dashboards, clearly identifying personal data at each point.
+3. Choose identifier models, event schemas, precision levels, retention periods, and aggregation techniques appropriate to the purpose.
+4. Design choice and notice mechanisms aligned with processing bases, and enforce those states across SDKs, APIs, backends, vendors, and background jobs.
+5. Reduce risks of re-identification, cross-service tracking, excessive access, and attribute inference from analytics datasets.
+6. Plan testing, DPIA/PIA where needed, quality metrics, and evidence to verify the system post-deployment.
+7. Handle edge cases such as user opt-outs, withdrawals, children, sensitive data, multi-device usage, offline behavior, vendors, and deletion requests.
 
-## 2. Tình huống: sản phẩm muốn hiểu hành vi sử dụng
+## 2. Scenario: Product Wants to Understand Usage Behavior
 
-Một nền tảng học tập muốn xây hệ thống analytics để trả lời:
+A learning platform wants to build an analytics system to answer:
 
-- Người học có hoàn thành bài học không?
-- Bước nào khiến người dùng thường bỏ dở?
-- Tính năng tìm kiếm có giúp tìm được nội dung cần thiết?
-- Người học quay lại theo tuần với tỷ lệ như thế nào?
-- Nhóm thiết bị hoặc phiên bản ứng dụng nào có lỗi trải nghiệm nhiều hơn?
+- Do learners complete lessons?
+- Which step causes users to drop off most often?
+- Does search help users find needed content?
+- At what rate do learners return weekly?
+- Which device groups or app versions experience more usability errors?
 
-Đề xuất ban đầu của nhóm phát triển là cài một SDK analytics, gắn ID ổn định vào tất cả sự kiện, thu toàn bộ thao tác chuột/chạm, URL, nội dung tìm kiếm, vị trí, thời điểm chính xác, thông tin thiết bị và gửi tới nhà cung cấp bên thứ ba. Dữ liệu được giữ vô thời hạn để “sau này có thể phân tích thêm”.
+The development team's initial proposal is to install an analytics SDK, attach a stable ID to every event, capture all mouse/touch interactions, URLs, search queries, locations, exact timestamps, and device details, and send them to a third-party vendor. Data would be kept indefinitely "so we can analyze more later."
 
-Cách làm này tạo ra rủi ro lớn hơn nhu cầu đo lường được nêu. Hệ thống có thể ghi nhận thói quen học, chủ đề quan tâm, lịch trình hoạt động và thông tin có thể nhạy cảm; một định danh ổn định còn cho phép liên kết sự kiện trong thời gian dài hoặc giữa nhiều dịch vụ.
+This approach creates risks exceeding the stated measurement need. The system could record study habits, topics of interest, activity schedules, and potentially sensitive info; a stable identifier also allows linking events over long periods or across multiple services.
 
-**Nhiệm vụ thiết kế:** xây analytics đủ trả lời câu hỏi sản phẩm, đồng thời giới hạn dữ liệu, mục đích, người truy cập, bên nhận và thời gian lưu. Mỗi quyết định phải có lý do và phép thử để chứng minh.
+**Design task:** build analytics sufficient to answer product questions while limiting data, purposes, accessors, recipients, and retention periods. Every decision must have a rationale and tests to prove compliance.
 
-## 3. Bắt đầu bằng câu hỏi sản phẩm, không bắt đầu bằng SDK
+## 3. Start with Product Questions, Not SDKs
 
-Trước khi chọn công cụ, hãy xác định **quyết định nào sẽ được cải thiện nhờ số liệu**.
+Before picking tools, define **which decisions will be improved by the metrics**.
 
-| Câu hỏi sản phẩm | Chỉ số có thể cần | Không tự động cần |
+| Product Question | Potentially Needed Metrics | Not Automatically Needed |
 |---|---|---|
-| Người học có hoàn thành bài không? | Số lượt bắt đầu/hoàn thành theo bài, tỷ lệ hoàn thành theo cohort | Nội dung câu trả lời, mọi lần chạm màn hình |
-| Bước nào có tỷ lệ bỏ dở cao? | Event bắt đầu và hoàn thành theo bước, thời lượng dạng khoảng | Ghi toàn bộ thao tác bàn phím |
-| Tìm kiếm có hiệu quả không? | Có kết quả/không có kết quả, nhóm truy vấn đã phân loại | Lưu nguyên văn mọi truy vấn nếu không cần |
-| Phiên bản nào nhiều lỗi hơn? | Phiên bản app, loại lỗi, loại thiết bị tổng quát | Định danh phần cứng ổn định xuyên ứng dụng |
-| Mức sử dụng theo tuần thay đổi ra sao? | Số người dùng hoạt động theo tuần hoặc số phiên theo định nghĩa | Lịch sử hành vi chi tiết vô thời hạn |
+| Do learners complete lessons? | Start/completion counts per lesson, cohort completion rates | Answer contents, every screen tap |
+| Which step has high drop-off? | Step start and completion events, bucketed durations | Recording all keystrokes |
+| Is search effective? | Results/no-results flags, categorized query groups | Storing verbatim text of every query if unnecessary |
+| Which version has more errors? | App version, error category, broad device type | Stable cross-app hardware identifiers |
+| How does weekly usage change? | Weekly active counts or session counts by definition | Indefinite detailed behavioral histories |
 
-### 3.1. Viết mục đích dưới dạng có thể kiểm chứng
+### 3.1. Write Testable Purpose Statements
 
-Một mục đích quá rộng như “cải thiện trải nghiệm và phân tích kinh doanh” khó xác định giới hạn. Một mục đích tốt hơn:
+An overly broad purpose like "improve experience and business analytics" makes setting boundaries hard. A better purpose:
 
-> Đo tỷ lệ bắt đầu và hoàn thành bài học theo tuần, loại nội dung và phiên bản ứng dụng nhằm xác định các bước có tỷ lệ bỏ dở cao để cải thiện luồng học.
+> Measure lesson start and completion rates by week, content type, and app version to identify steps with high drop-off rates and improve learning flows.
 
-Từ mục đích này có thể xác định event cần thiết, mức tổng hợp, thời gian lưu và người được xem báo cáo.
+From this purpose, required events, aggregation levels, retention durations, and report viewers can be defined.
 
-### 3.2. Tách mục đích có bản chất khác nhau
+### 3.2. Separate Distinct Purposes
 
-Không gộp những việc sau thành một mục đích duy nhất:
+Do not bundle the following into a single purpose:
 
-- Phân tích vận hành sản phẩm.
-- Theo dõi lỗi và hiệu năng.
-- Marketing hoặc quảng cáo cá nhân hóa.
-- Phân tích hành vi theo dõi người dùng trên nhiều dịch vụ.
-- Nghiên cứu sản phẩm với dữ liệu chi tiết.
-- Phát hiện gian lận hoặc bảo mật.
+- Product operational analytics.
+- Error and performance monitoring.
+- Marketing or personalized advertising.
+- Cross-service behavioral user tracking.
+- Product research using granular data.
+- Fraud detection or security.
 
-Mỗi mục đích có nhu cầu, cơ sở xử lý, thông báo, lựa chọn, dữ liệu và thời hạn khác nhau. Việc người dùng cho phép một mục đích không tự động cho phép các mục đích còn lại.
+Each purpose has distinct needs, processing bases, notices, choices, data, and lifespans. User permission for one purpose does not automatically authorize the rest.
 
-## 4. Xây data inventory và event taxonomy
+## 4. Build a Data Inventory and Event Taxonomy
 
-### 4.1. Lập bản đồ luồng
+### 4.1. Map the Flow
 
-Một hệ thống analytics điển hình có các thành phần:
+A typical analytics system includes:
 
-1. **Ứng dụng web/mobile:** ghi nhận sự kiện phát sinh.
-2. **SDK hoặc event adapter:** chuẩn hóa tên, thuộc tính và trạng thái lựa chọn.
-3. **Collector/API gateway:** xác thực nguồn, áp chính sách và lọc dữ liệu.
-4. **Stream/queue:** chuyển sự kiện bất đồng bộ.
-5. **Raw zone:** lưu sự kiện ở mức chi tiết với quyền hạn chế.
-6. **Processing layer:** lọc, khử trùng lặp, phân loại và tổng hợp.
-7. **Warehouse/mart:** lưu dữ liệu phân tích theo mục đích.
-8. **Dashboard/BI:** hiển thị số liệu theo vai trò.
-9. **Nhà cung cấp:** có thể nhận một phần sự kiện hoặc xử lý hạ tầng theo hợp đồng.
+1. **Web/mobile app:** captures arising events.
+2. **SDK or event adapter:** normalizes names, properties, and preference states.
+3. **Collector/API gateway:** authenticates sources, enforces policies, and filters data.
+4. **Stream/queue:** transfers events asynchronously.
+5. **Raw zone:** stores granular events with restricted access.
+6. **Processing layer:** filters, deduplicates, classifies, and aggregates.
+7. **Warehouse/mart:** stores purpose-scoped analytics data.
+8. **Dashboard/BI:** displays role-scoped metrics.
+9. **Vendors:** may receive partial events or process infrastructure under contract.
 
 ~~~mermaid
 flowchart TD
-    A["Web/Mobile"] --> B["Event adapter và privacy gate"]
+    A["Web/Mobile"] --> B["Event adapter and privacy gate"]
     B --> C["Collector/API gateway"]
-    C --> D["Queue với schema version"]
-    D --> E["Raw zone giới hạn quyền"]
+    C --> D["Queue with schema version"]
+    D --> E["Restricted raw zone"]
     E --> F["Filter, aggregate, deduplicate"]
     F --> G["Analytics warehouse/mart"]
-    G --> H["Dashboard theo vai trò"]
-    C --> I["Vendor được phê duyệt"]
-    J["Purpose và preference service"] --> B
+    G --> H["Role-based dashboard"]
+    C --> I["Approved vendor"]
+    J["Purpose and preference service"] --> B
     J --> C
     J --> D
     K["Retention/deletion workflow"] --> E
@@ -98,27 +98,27 @@ flowchart TD
     K --> I
 ~~~
 
-Sơ đồ chỉ mô tả kiến trúc tham chiếu. Việc thực thi quyền lựa chọn nên có điểm kiểm soát tại client lẫn server; không dựa vào một cờ giao diện đơn lẻ.
+The diagram shows a reference architecture. Choice enforcement should have checkpoints on both client and server; do not rely on a single UI flag.
 
-### 4.2. Phân loại trường dữ liệu
+### 4.2. Classify Data Fields
 
-| Nhóm | Ví dụ | Cách xử lý gợi ý |
+| Category | Examples | Suggested Handling |
 |---|---|---|
-| **Event name** | `lesson_started`, `lesson_completed` | Tên giới hạn, không chứa tên người hoặc nội dung tự do |
-| **Business context** | `content_type`, `step_id` | Chỉ dùng giá trị danh mục đã kiểm duyệt |
-| **Time** | thời gian phát sinh | Làm tròn hoặc gom theo khoảng khi không cần độ chính xác cao |
-| **Session reference** | mã phiên ngẫu nhiên | Giới hạn thời hạn và phạm vi; tránh ID ổn định nếu không cần |
-| **Account reference** | ID tài khoản | Có thể là dữ liệu cá nhân giả danh; kiểm soát liên kết |
-| **Device/network** | loại thiết bị, IP | Không lưu IP đầy đủ nếu không cần; tách log bảo mật khỏi analytics |
-| **User-generated content** | câu hỏi, câu trả lời, tìm kiếm | Tránh thu nội dung thô; ưu tiên phân loại hoặc bộ đếm |
-| **Sensitive context** | chủ đề sức khỏe, tài chính, trẻ em | Loại khỏi analytics mặc định hoặc đánh giá riêng rất chặt |
-| **Derived attributes** | nhóm quan tâm, mức độ tương tác | Vẫn có thể liên quan cá nhân; đánh giá suy luận và tái nhận diện |
+| **Event name** | `lesson_started`, `lesson_completed` | Restricted names; no personal names or free-text content |
+| **Business context** | `content_type`, `step_id` | Allow only vetted categorical values |
+| **Time** | occurrence timestamp | Round or bucket when high precision is unnecessary |
+| **Session reference** | random session ID | Limit lifespan and scope; avoid stable IDs if unneeded |
+| **Account reference** | account ID | May be pseudonymous personal data; control linkage |
+| **Device/network** | device type, IP | Do not store full IP if unneeded; separate security logs from analytics |
+| **User-generated content** | questions, answers, searches | Avoid capturing raw text; prefer categories or counters |
+| **Sensitive context** | health, finance, children's topics | Exclude from default analytics or assess very strictly |
+| **Derived attributes** | interest groups, engagement level | Can still relate to individuals; assess inference and re-identification |
 
-### 4.3. Đặt schema allowlist
+### 4.3. Enforce Schema Allowlists
 
-Không nên cho client gửi tùy ý một object với hàng trăm thuộc tính. Tạo schema có allowlist theo event, kiểu dữ liệu, miền giá trị và mục đích.
+Do not let clients send arbitrary objects with hundreds of properties. Create schemas with allowlists per event, data types, value domains, and purposes.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -133,108 +133,108 @@ Ví dụ:
 }
 ~~~
 
-Đây là dữ liệu tổng hợp giả. Không có tên, email, nội dung bài làm, IP hay ID thiết bị ổn định. Ngay cả khi không có trường định danh trực tiếp, tổ hợp thời gian, nội dung hiếm và nhóm nhỏ có thể làm một người dễ được nhận diện; cần đánh giá theo bối cảnh.
+This is synthetic aggregate data. It lacks names, emails, assignment content, IPs, or stable device IDs. Even without direct identifiers, combinations of timing, rare content, and small groups can make an individual identifiable; evaluate in context.
 
-## 5. Thiết kế event theo nguyên tắc tối thiểu hóa
+## 5. Minimization-Driven Event Design
 
-Một event nên thu **đúng điều cần để trả lời câu hỏi sản phẩm**.
+An event should capture **exactly what is needed to answer the product question**.
 
-| Event rộng và rủi ro | Event tối thiểu hơn | Lý do |
+| Broad and Risky Event | More Minimal Event | Rationale |
 |---|---|---|
-| `every_click` kèm tọa độ và nội dung màn hình | `lesson_step_completed` | Đo bước hoàn thành mà không ghi mọi thao tác |
-| `search_query_raw` | `search_result_count_band`, `query_category` | Đánh giá hiệu quả tìm kiếm không cần lưu văn bản thô |
-| `full_url_with_params` | `screen_id` đã allowlist | Tránh token, email hoặc dữ liệu cá nhân trong query string |
-| `user_profile_snapshot` | Một số thuộc tính phân nhóm đã được đánh giá | Không sao chép toàn bộ hồ sơ vào kho analytics |
-| `precise_timestamp_and_location` | Khoảng thời gian hoặc khu vực tổng quát khi thực sự cần | Hạn chế suy luận lịch sinh hoạt |
-| `free_text_error_context` | `error_code` và nhóm lỗi | Tránh log nội dung người dùng hoặc bí mật |
+| `every_click` with coordinates and screen text | `lesson_step_completed` | Measures step completion without logging every action |
+| `search_query_raw` | `search_result_count_band`, `query_category` | Evaluates search effectiveness without storing raw text |
+| `full_url_with_params` | allowlisted `screen_id` | Avoids tokens, emails, or personal data in query strings |
+| `user_profile_snapshot` | Selected evaluated cohort attributes | Avoids copying entire profiles into analytics stores |
+| `precise_timestamp_and_location` | Time buckets or broad region when truly needed | Limits inferring daily schedules |
+| `free_text_error_context` | `error_code` and error category | Avoids logging user content or secrets |
 
-### 5.1. Tránh auto-capture mặc định
+### 5.1. Avoid Default Auto-Capture
 
-Các tính năng tự động ghi toàn bộ click, session replay, nội dung form, clipboard hoặc DOM có thể thu thập cả mật khẩu, thông tin thanh toán, hồ sơ cá nhân và dữ liệu nhạy cảm.
+Features that automatically record all clicks, session replays, form inputs, clipboards, or DOMs can capture passwords, payment details, personal profiles, and sensitive data.
 
-Nếu chức năng replay thực sự cần thiết:
+If replay functionality is truly necessary:
 
-- Tắt mặc định đối với trang/form có dữ liệu nhạy cảm.
-- Mask trường nhập liệu và vùng nội dung riêng tư.
-- Chặn capture clipboard, token, session secret và nội dung không cần.
-- Giới hạn nhóm người truy cập, retention và vendor.
-- Kiểm thử trên dữ liệu giả để chứng minh mask hoạt động.
-- Cân nhắc giải pháp đo sự kiện có cấu trúc thay cho replay.
+- Disable by default on pages/forms containing sensitive data.
+- Mask input fields and private content areas.
+- Block capturing clipboards, tokens, session secrets, and unnecessary content.
+- Restrict viewer groups, retention, and vendors.
+- Test with synthetic data to prove masking works.
+- Consider structured event measurement instead of replay.
 
-### 5.2. Giảm độ chính xác có chủ đích
+### 5.2. Intentional Precision Reduction
 
-Hãy hỏi mỗi trường có thực sự cần độ chính xác hiện tại không:
+Ask whether each field truly needs its current precision:
 
-- Thời gian theo giây hay theo giờ/ngày?
-- Tuổi chính xác hay nhóm tuổi?
-- Vị trí GPS hay quốc gia/khu vực rộng?
-- ID ổn định hay session reference ngắn hạn?
-- Chuỗi tự do hay một enum?
-- Mỗi event hay bộ đếm theo ngày?
+- Time by second, or by hour/day?
+- Exact age, or age band?
+- GPS coordinates, or country/broad region?
+- Stable ID, or short-lived session reference?
+- Free-text string, or an enum?
+- Per-event records, or daily counters?
 
-Giảm độ chính xác có thể làm giảm khả năng nhận diện và suy luận; tuy nhiên, **không tự động biến dữ liệu thành vô danh**.
+Reducing precision can lower identification and inference risks; however, **it does not automatically make data anonymous**.
 
-## 6. Định danh: anonymous, pseudonymous và aggregate
+## 6. Identification: Anonymous, Pseudonymous, and Aggregate
 
-| Cách tiếp cận | Mô tả | Giới hạn |
+| Approach | Description | Limitations |
 |---|---|---|
-| **Không định danh ở cấp người** | Chỉ lưu bộ đếm hoặc sự kiện tổng hợp | Có thể không hỗ trợ phân tích cohort hoặc journey cá nhân |
-| **Session ID ngẫu nhiên** | Liên kết sự kiện trong một phiên | Vẫn có thể nhận diện qua nội dung, thời gian hoặc IP |
-| **Pseudonymous ID** | Thay định danh trực tiếp bằng mã tham chiếu | Có thể nối lại bằng bảng ánh xạ/secret hoặc nguồn khác |
-| **Stable account ID** | Theo dõi cùng tài khoản lâu dài | Tăng khả năng liên kết lịch sử và xây hồ sơ |
-| **Aggregate data** | Số liệu gộp theo nhóm | Nhóm quá nhỏ hoặc truy vấn lặp có thể tiết lộ cá nhân |
+| **No person-level ID** | Store only counters or aggregate events | May not support cohort or individual journey analysis |
+| **Random session ID** | Link events within a single session | Still potentially identifiable via content, timing, or IP |
+| **Pseudonymous ID** | Replace direct identifiers with a reference code | Re-linkable via mapping tables/secrets or external sources |
+| **Stable account ID** | Track the same account long-term | Increases historical linkage and profiling capability |
+| **Aggregate data** | Figures grouped by cohorts | Tiny groups or repeated queries can disclose individuals |
 
-### 6.1. Không gọi hash là ẩn danh
+### 6.1. Do Not Call Hashes Anonymous
 
-Hash của email hoặc số điện thoại có thể bị dò từ không gian giá trị có cấu trúc, nhất là khi không có secret phù hợp. HMAC với khóa bí mật hạn chế một số nguy cơ đối chiếu, nhưng dữ liệu vẫn là giả danh nếu tổ chức có thể liên kết theo khóa hoặc nguồn khác.
+Hashes of emails or phone numbers can be brute-forced from structured value spaces, especially without proper secrets. HMAC with a secret key mitigates certain matching risks, yet data remains pseudonymous if the organization can re-link via keys or other sources.
 
-### 6.2. Thiết kế session reference
+### 6.2. Designing Session References
 
-Nếu sản phẩm cần phân tích chuỗi sự kiện trong một phiên, có thể dùng mã ngẫu nhiên chỉ tồn tại trong thời hạn ngắn. Không tái sử dụng session ID cho nhiều mục đích hoặc nhiều dịch vụ; không ghi ID đó vào URL công khai hoặc log bên ngoài nếu không cần.
+If the product must analyze event sequences within one session, use a random token that expires shortly. Never reuse session IDs across multiple purposes or services; avoid putting them in public URLs or external logs if unneeded.
 
-### 6.3. Tách bảng ánh xạ
+### 6.3. Isolate Mapping Tables
 
-Nếu có lý do hợp lệ để nối analytics về tài khoản, lưu bảng ánh xạ trong vùng riêng, với quyền hẹp và thời hạn xác định. Nhóm phân tích chỉ nên nhận mã giả danh hoặc dữ liệu tổng hợp khi có thể. Truy cập bảng ánh xạ phải có owner, audit và mục đích rõ.
+If a valid reason exists to link analytics back to accounts, store mapping tables in an isolated zone with narrow permissions and defined lifespans. Analysts should receive only pseudonymous codes or aggregate data whenever possible. Access to mapping tables must have an owner, audit trail, and clear purpose.
 
-## 7. Cơ chế lựa chọn, thông báo và điểm thu thập
+## 7. Choice Mechanisms, Notices, and Collection Gates
 
-Không thể quyết định một mô hình consent chung cho mọi analytics. Cần xác định **cơ sở xử lý theo từng mục đích, khu vực, loại dữ liệu và cách công nghệ được sử dụng**. Khi xử lý cần consent, phải có hành vi lựa chọn hợp lệ và có thể chứng minh; khi dùng căn cứ khác, vẫn có nghĩa vụ minh bạch và quyền tương ứng.
+You cannot decide a single consent model for all analytics. Determine **processing bases per purpose, region, data type, and technology used**. Where processing requires consent, there must be a valid, demonstrable opt-in action; where relying on another basis, transparency obligations and corresponding rights still apply.
 
-### 7.1. Yêu cầu thiết kế
+### 7.1. Design Requirements
 
-- Thông báo mô tả loại event, mục đích, bên nhận và thời hạn ở mức dễ hiểu.
-- Lựa chọn analytics tách biệt với marketing và các mục đích khác.
-- Không tự khởi tạo SDK hoặc gửi event tùy chọn trước khi có điều kiện phù hợp.
-- Thay đổi hoặc rút lại được truyền tới client, collector, queue, warehouse và vendor liên quan.
-- Không dùng lỗi mạng hoặc thiếu bản ghi preference để suy diễn là đồng ý.
-- Có thể truy cập cài đặt quyền riêng tư và xem thông tin đang áp dụng.
-- Nội dung và lựa chọn phù hợp nhóm người dùng, bao gồm yêu cầu riêng với trẻ em nếu có.
+- Notices describe event types, purposes, recipients, and retention in clear language.
+- Analytics choices are separate from marketing and other purposes.
+- Do not initialize SDKs or send optional events before appropriate conditions are met.
+- Changes or withdrawals propagate to clients, collectors, queues, warehouses, and relevant vendors.
+- Never treat network errors or missing preference records as implied consent.
+- Users can access privacy settings and see active choices.
+- Copy and choices suit user groups, including specific requirements for children if applicable.
 
-### 7.2. Luồng lựa chọn
+### 7.2. Choice Flow
 
 ~~~mermaid
 flowchart TD
-    A["Người dùng mở tính năng"] --> B["Hiển thị thông tin cần thiết"]
-    B --> C{"Có điều kiện xử lý hợp lệ?"}
-    C -->|Chưa rõ / chưa có lựa chọn cần thiết| D["Không gửi event tùy chọn"]
-    C -->|Có| E["Thu event trong đúng mục đích"]
-    D --> F["Lưu trạng thái và phiên bản theo thiết kế"]
+    A["User opens feature"] --> B["Display required notice"]
+    B --> C{"Valid processing condition?"}
+    C -->|Unclear / required choice missing| D["Do not send optional events"]
+    C -->|Yes| E["Collect events strictly within purpose"]
+    D --> F["Save state and version per design"]
     E --> F
-    F --> G["Người dùng thay đổi/rút lại"]
-    G --> H["Cập nhật nguồn trạng thái có thẩm quyền"]
-    H --> I["Ngăn event mới và xử lý queue/vendor phù hợp"]
-    I --> J["Kiểm chứng bằng request và audit"]
+    F --> G["User changes/withdraws"]
+    G --> H["Update authoritative state source"]
+    H --> I["Block new events and handle queues/vendors appropriately"]
+    I --> J["Verify via requests and audits"]
 ~~~
 
-### 7.3. Kiểm thử thứ tự sự kiện
+### 7.3. Testing Event Ordering
 
-Ghi network từ trước khi trang tải. Một lỗi phổ biến là SDK chạy trước khi CMP/preference service tải xong. Banner hiển thị sau đó không sửa được event đã gửi trước lựa chọn trong trường hợp cần chờ lựa chọn.
+Capture network traffic before the page loads. A common bug is an SDK firing before the CMP/preference service finishes loading. A banner shown afterward cannot undo events already transmitted prior to choice when waiting for choice is required.
 
-## 8. Kiến trúc đề xuất: privacy gate và collector
+## 8. Proposed Architecture: Privacy Gate and Collector
 
-### 8.1. Privacy gate phía client
+### 8.1. Client-Side Privacy Gate
 
-Client có thể lọc event trước khi gửi, nhưng đây chỉ là lớp giảm rủi ro. Client không phải nguồn đáng tin tuyệt đối: có thể bị sửa, lỗi hoặc bị gọi trực tiếp.
+Clients can filter events before sending, but this is only a risk-reduction layer. Clients are not fully trusted sources: they can be modified, buggy, or bypassed directly.
 
 ~~~ts
 type AnalyticsPurpose = "product_analytics";
@@ -281,20 +281,20 @@ function buildLessonCompletedEvent(
 }
 ~~~
 
-Đây là ví dụ minh họa; trạng thái lựa chọn trong production phải được xác thực và đồng bộ theo thiết kế. Không dùng code client làm bằng chứng duy nhất về cơ sở xử lý.
+This is an illustrative example; production preference state must be authenticated and synchronized per design. Never rely on client code as sole proof of a processing basis.
 
-### 8.2. Collector phía server
+### 8.2. Server-Side Collector
 
-Collector cần:
+The collector must:
 
-1. Xác thực ứng dụng/token và tenant.
-2. Kiểm tra event name và schema version allowlist.
-3. Kiểm tra mục đích và trạng thái lựa chọn có thẩm quyền.
-4. Loại trường không được phép, secret, nội dung tự do và định danh dư thừa.
-5. Giới hạn kích thước, tần suất và loại event.
-6. Gắn mốc nhận sự kiện theo server; phân biệt event time và ingestion time.
-7. Ghi lỗi bằng mã kỹ thuật, không log toàn bộ payload.
-8. Đưa event vào đúng vùng lưu giữ và pipeline đã phê duyệt.
+1. Authenticate apps/tokens and tenants.
+2. Validate event names and schema versions against allowlists.
+3. Verify purpose and authoritative preference state.
+4. Strip disallowed fields, secrets, free text, and excess identifiers.
+5. Limit payload sizes, rates, and event types.
+6. Stamp server receipt time; distinguish event time from ingestion time.
+7. Log errors using technical codes without logging full payloads.
+8. Route events into approved retention zones and pipelines.
 
 ~~~ts
 type CollectorDecision =
@@ -316,8 +316,8 @@ function validateEvent(
     return { accepted: false, reason: "invalid_schema" };
   }
 
-  // Collector production còn cần kiểm tra kiểu, miền giá trị,
-  // danh tính client, quyền tenant, preference và quota.
+  // A production collector must also validate types, value domains,
+  // client identity, tenant authorization, preferences, and quotas.
   return {
     accepted: true,
     normalized: {
@@ -330,366 +330,366 @@ function validateEvent(
 }
 ~~~
 
-Ví dụ này chỉ minh họa allowlist. Trong triển khai thật, không cast dữ liệu không tin cậy để bỏ qua runtime validation. Cần schema validator, giới hạn độ dài, giá trị enum, quyền client và kiểm soát chống giả mạo.
+This example illustrates allowlisting only. In real implementations, never cast untrusted data to bypass runtime validation. Use schema validators, length limits, enum checks, client permissions, and anti-spoofing controls.
 
-## 9. Dữ liệu suy luận và nguy cơ tái nhận diện
+## 9. Inferred Data and Re-Identification Risks
 
-Ngay cả khi đã loại bỏ tên/email, analytics có thể tạo ra thuộc tính suy luận như:
+Even after removing names/emails, analytics can generate inferred attributes such as:
 
-- Người học quan tâm một chủ đề sức khỏe hoặc tài chính.
-- Một người sử dụng ứng dụng vào khung giờ rất đặc thù.
-- Người dùng có thể đang ở một trường học hoặc cơ sở nhất định.
-- Một nhóm nhỏ có hành vi rất khác biệt.
-- Một chuỗi sự kiện hiếm có thể liên kết với bài đăng hoặc dữ liệu công khai khác.
+- A learner is interested in a health or financial topic.
+- Someone uses the app during highly distinctive hours.
+- A user is likely located at a specific school or facility.
+- A small group exhibits outlier behavior.
+- A rare event sequence links to public posts or external datasets.
 
-**Dữ liệu suy luận vẫn có thể là dữ liệu cá nhân** nếu liên quan tới một cá nhân có thể nhận diện trực tiếp hoặc gián tiếp theo luật áp dụng.
+**Inferred data can still be personal data** if it relates to a directly or indirectly identifiable individual under applicable law.
 
-### 9.1. Kiểm tra rủi ro tổ hợp
+### 9.1. Check Combinatorial Risks
 
-Các trường không nhạy cảm riêng lẻ có thể tạo rủi ro khi kết hợp. Ví dụ: loại thiết bị + phút truy cập + bài học hiếm + khu vực nhỏ có thể chỉ tới một người. Cần xem xét:
+Fields harmless individually can create risk in combination. For example: device type + minute of access + rare lesson + small region can point to one person. Evaluate:
 
-- Độ hiếm của tổ hợp thuộc tính.
-- Nhóm nhỏ nhất trong báo cáo.
-- Khả năng đối chiếu với nguồn ngoài.
-- Khả năng nối chuỗi sự kiện theo thời gian.
-- Số truy vấn liên tiếp mà người xem dashboard có thể tạo.
+- Rarity of attribute combinations.
+- Smallest cell size in reports.
+- Cross-referencing potential with external sources.
+- Ability to chain events over time.
+- Number of consecutive queries dashboard viewers can execute.
 
-### 9.2. Kỹ thuật giảm rủi ro
+### 9.2. Risk Reduction Techniques
 
-- Tổng hợp theo thời gian/khu vực rộng hơn.
-- Loại hoặc gộp nhóm nhỏ.
-- Giới hạn chiều phân tích kết hợp.
-- Kiểm soát truy vấn tùy ý, xuất dữ liệu và lịch sử query.
-- Áp dụng differential privacy cho thống kê khi phù hợp.
-- Kiểm tra tấn công differencing qua nhiều báo cáo gần giống nhau.
-- Giảm retention của raw event.
+- Aggregate across wider time/region buckets.
+- Suppress or merge small groups.
+- Limit combinable breakdown dimensions.
+- Control ad hoc queries, exports, and query histories.
+- Apply differential privacy to statistics when appropriate.
+- Test for differencing attacks across closely overlapping reports.
+- Shorten raw event retention.
 
-Một ngưỡng nhóm tối thiểu như \(k=10\) có thể được dùng làm **quy tắc sàng lọc nội bộ minh họa**, nhưng không phải bảo đảm chống tái nhận diện hoặc tiêu chuẩn pháp lý phổ quát.
+A minimum group threshold like \(k=10\) can serve as an **illustrative internal screening rule**, not a guarantee against re-identification or a universal legal standard.
 
-## 10. Aggregation, cohort và differential privacy
+## 10. Aggregation, Cohorts, and Differential Privacy
 
-### 10.1. Aggregate trước khi chia sẻ
+### 10.1. Aggregate Before Sharing
 
-Thay vì gửi event cấp người cho nhiều nhóm, pipeline có thể tổng hợp theo ngày, loại nội dung và phiên bản sản phẩm. Chỉ số được công bố phải tránh nhóm quá nhỏ hoặc nhiều chiều khiến một cá nhân dễ lộ.
+Instead of distributing person-level events to many groups, pipelines can aggregate by day, content type, and product version. Published metrics must avoid tiny groups or high dimensionality that expose individuals.
 
-### 10.2. K-anonymity và giới hạn
+### 10.2. K-Anonymity and Limitations
 
-K-anonymity kiểm tra xem mỗi tổ hợp thuộc tính quasi-identifier có xuất hiện ít nhất \(k\) lần trong tập dữ liệu hay không. Nhưng nó không ngăn mọi rủi ro:
+K-anonymity verifies whether each combination of quasi-identifier attributes appears at least \(k\) times in a dataset. Yet it does not stop all risks:
 
-- Các nhóm có thể đồng nhất về thuộc tính nhạy cảm.
-- Có thể liên kết với dữ liệu bên ngoài.
-- Thay đổi dữ liệu hoặc truy vấn có thể làm lộ thông tin.
-- Giá trị \(k\) không tự quyết định dữ liệu đã vô danh.
+- Groups may be homogeneous on sensitive attributes.
+- External datasets can enable linkage.
+- Data updates or queries can leak information.
+- A \(k\) value alone does not establish anonymization.
 
-### 10.3. Differential privacy cho thống kê analytics
+### 10.3. Differential Privacy for Analytics Statistics
 
-Differential privacy có thể giới hạn mức một cá nhân ảnh hưởng đến đầu ra thống kê, theo cơ chế, adjacency và ngân sách đã xác định. Cần quyết định đơn vị bảo vệ:
+Differential privacy can bound how much one individual influences statistical outputs under a defined mechanism, adjacency definition, and privacy budget. Choose the unit of protection:
 
-- **Event-level:** thay đổi một event.
-- **User-level:** thay đổi toàn bộ đóng góp của một người trong khoảng thời gian.
-- **Household/group-level:** nếu một đơn vị đại diện có thể chứa nhiều cá nhân và mục tiêu cần bảo vệ nhóm đó.
+- **Event-level:** changing one event.
+- **User-level:** changing one person's entire contribution within a window.
+- **Household/group-level:** when a unit represents multiple individuals and the goal is protecting that group.
 
-Với hành vi analytics, **user-level DP** có thể phù hợp hơn event-level nếu một người tạo nhiều sự kiện và mục tiêu là bảo vệ sự tham gia của người đó. Cần giới hạn đóng góp mỗi người, accounting và kiểm tra utility.
+For behavioral analytics, **user-level DP** may fit better than event-level if one person generates many events and the goal is protecting their participation. Enforce per-user contribution bounds, budget accounting, and utility checks.
 
-Không gắn nhãn “DP” chỉ vì đã cộng nhiễu ngẫu nhiên. Phải có cơ chế, phân tích ngân sách, cách tính composition và tài liệu hóa giả định.
+Never slap a "DP" label on data just for adding random noise. Document the mechanism, budget analysis, composition accounting, and assumptions.
 
-## 11. Lưu giữ, xóa và vòng đời dữ liệu analytics
+## 11. Retention, Deletion, and Analytics Data Lifecycle
 
-Mỗi lớp dữ liệu nên có mục đích, owner, thời hạn và quy trình xóa.
+Each data tier should have a purpose, owner, retention period, and deletion workflow.
 
-| Lớp dữ liệu | Thời hạn tham khảo minh họa | Lý do và điều kiện |
+| Data Tier | Illustrative Reference Period | Rationale and Conditions |
 |---|---|---|
-| Raw events | 7–30 ngày | Chỉ cho debug/đối soát cần thiết; khoảng thời gian phải được đánh giá thực tế |
-| Pseudonymous session data | 30–90 ngày | Phân tích cohort ngắn hạn; cần kiểm soát liên kết |
-| Aggregate product metrics | Theo nhu cầu báo cáo | Không phải mọi tập tổng hợp đều vô danh; đánh giá nhóm nhỏ |
-| Security logs | Theo chính sách bảo mật riêng | Không gộp mục đích bảo mật với analytics sản phẩm |
-| Export/temporary tables | TTL ngắn theo tác vụ | Xóa sau khi hoàn tất, quản lý bản sao |
-| Vendor-side events | Theo hợp đồng và mục đích | Có cơ chế truy vấn/xóa và xác minh với nhà cung cấp |
+| Raw events | 7–30 days | Strictly for necessary debugging/reconciliation; duration must be assessed in practice |
+| Pseudonymous session data | 30–90 days | Short-term cohort analysis; requires linkage controls |
+| Aggregate product metrics | Per reporting need | Not all aggregates are anonymous; evaluate small cells |
+| Security logs | Per separate security policy | Never merge security purposes with product analytics |
+| Exports/temporary tables | Short task-based TTL | Delete upon completion, manage copies |
+| Vendor-side events | Per contract and purpose | Establish query/deletion and vendor verification mechanisms |
 
-Các khoảng trên chỉ là ví dụ thiết kế, không phải khuyến nghị áp dụng phổ quát. Thời hạn thực tế phải được xác định theo mục đích, mức rủi ro, nghĩa vụ pháp luật và nhu cầu chứng minh.
+These intervals are design examples, not universal recommendations. Actual periods must be set according to purpose, risk, statutory obligations, and evidentiary needs.
 
-### 11.1. Quy trình xóa
+### 11.1. Deletion Workflow
 
-Khi nhận yêu cầu hợp lệ hoặc dữ liệu đến hạn:
+Upon a valid request or data expiration:
 
-1. Xác định chủ thể, account/session reference và phạm vi mục đích.
-2. Tạo manifest các đích: raw store, warehouse, index, cache, export, vendor và backup.
-3. Xóa hoặc hạn chế xử lý theo căn cứ và phạm vi.
-4. Chặn event mới/queue cũ tái tạo dữ liệu ngoài ý muốn.
-5. Kiểm tra replica và vendor; phân biệt nhận yêu cầu với xác minh hoàn tất.
-6. Xử lý backup theo chính sách, ngăn dữ liệu hồi sinh khi restore.
-7. Ghi kết quả, ngoại lệ giữ hợp lệ, bằng chứng và phản hồi phù hợp.
+1. Identify the subject, account/session references, and purpose scope.
+2. Build a destination manifest: raw store, warehouse, indexes, caches, exports, vendors, and backups.
+3. Delete or restrict processing per basis and scope.
+4. Block new events/stale queues from unintentionally recreating data.
+5. Verify replicas and vendors; distinguish request receipt from verified completion.
+6. Handle backups per policy, preventing resurrection upon restore.
+7. Record results, valid retention exceptions, evidence, and appropriate responses.
 
-### 11.2. Rút lại lựa chọn không đồng nghĩa xóa toàn bộ
+### 11.2. Withdrawing Choice Does Not Equal Full Erasure
 
-Tắt analytics tùy chọn phải ngăn hoạt động tương lai thuộc phạm vi lựa chọn đó khi cơ chế áp dụng yêu cầu. Dữ liệu đã thu có thể cần xử lý theo quyền xóa, retention hoặc căn cứ khác; không hứa xóa toàn bộ chỉ vì toggle đổi trạng thái.
+Turning off optional analytics must stop future activities within that choice's scope when required by the applicable mechanism. Previously collected data may need handling under erasure rights, retention rules, or other bases; do not promise full deletion merely because a toggle changed state.
 
-## 12. Kiểm soát truy cập và phân tách nhiệm vụ
+## 12. Access Control and Segregation of Duties
 
-Analytics có thể trở thành kho dữ liệu rộng và hấp dẫn. Phải phân quyền theo **vai trò, mục đích, mức chi tiết và thời hạn**.
+Analytics can become a broad, attractive data repository. Enforce permissions by **role, purpose, granularity, and duration**.
 
-| Vai trò | Quyền phù hợp theo nhu cầu | Không mặc định cấp |
+| Role | Need-Based Access | Not Granted by Default |
 |---|---|---|
-| Product manager | Dashboard tổng hợp theo tính năng/cohort đủ lớn | Raw events và mapping tài khoản |
-| Data analyst | Dataset giả danh/tổng hợp trong workspace kiểm soát | Bảng ánh xạ, hồ sơ nghiệp vụ gốc |
-| Data engineer | Pipeline và schema; dữ liệu cần để vận hành | Quyền truy vấn mọi trường nhạy cảm vô thời hạn |
-| Support | Công cụ hỗ trợ theo hồ sơ được phân công | Warehouse analytics toàn bộ người dùng |
-| Security | Log phục vụ điều tra theo mục đích | Quyền tùy ý sử dụng log cho marketing |
-| Vendor | Đúng dữ liệu và mục đích hợp đồng | Dữ liệu ngoài phạm vi hoặc quyền chia sẻ tiếp không kiểm soát |
+| Product manager | Aggregate dashboards by sufficiently large features/cohorts | Raw events and account mappings |
+| Data analyst | Pseudonymous/aggregate datasets in controlled workspaces | Mapping tables, source business profiles |
+| Data engineer | Pipelines and schemas; data needed for operations | Indefinite queries across all sensitive fields |
+| Support | Support tools scoped to assigned cases | Full-user analytics warehouse |
+| Security | Investigative logs per purpose | Arbitrary use of logs for marketing |
+| Vendor | Contracted data and purposes | Out-of-scope data or uncontrolled onward sharing |
 
-### 12.1. Các kiểm soát cần có
+### 12.1. Required Controls
 
-- Quyền theo tenant và dataset.
-- Hạn chế export, download và truy vấn ad hoc.
-- MFA và quyền đặc quyền theo thời hạn.
-- Access review định kỳ, thu hồi khi chuyển vai trò/kết thúc hợp đồng.
-- Audit truy cập tới raw data và bảng ánh xạ.
-- Tách môi trường dev/test/prod, dùng dữ liệu giả ở test.
-- Hạn chế truy cập khẩn cấp và ghi nhận đầy đủ.
-- Không dùng chung tài khoản hoặc API key.
+- Per-tenant and per-dataset permissions.
+- Restrictions on exports, downloads, and ad hoc queries.
+- MFA and time-bound privileged access.
+- Periodic access reviews, revocation upon role change/contract end.
+- Auditing access to raw data and mapping tables.
+- Separate dev/test/prod environments; use synthetic data in test.
+- Restrict and fully log emergency access.
+- No shared accounts or API keys.
 
-### 12.2. Chống suy luận từ dashboard
+### 12.2. Preventing Dashboard Inference
 
-Người dùng dashboard có thể suy ra thông tin qua các truy vấn gần giống nhau, dù không bao giờ xem raw data. Cần giới hạn dimension/filter, group size, export, tốc độ truy vấn và lịch sử truy vấn; với báo cáo nhạy cảm, đánh giá differential privacy hoặc cơ chế kiểm soát truy vấn phù hợp.
+Dashboard users can deduce information through closely similar queries without ever seeing raw data. Limit dimensions/filters, minimum group sizes, exports, query rates, and query histories; for sensitive reports, evaluate differential privacy or query-auditing controls.
 
-## 13. Nhà cung cấp analytics và chia sẻ dữ liệu
+## 13. Analytics Vendors and Data Sharing
 
-Trước khi tích hợp vendor, hãy xác định:
+Before integrating a vendor, determine:
 
-- Dữ liệu nào được gửi và mục đích nào?
-- Vendor xử lý theo chỉ dẫn hay có mục đích độc lập?
-- Có dùng dữ liệu để cải thiện mô hình/dịch vụ riêng hoặc kết hợp với dữ liệu khách hàng khác không?
-- Địa điểm lưu, bên xử lý phụ và chuyển dữ liệu xuyên biên giới như thế nào?
-- Có thể cấu hình tắt auto-capture, IP collection, cross-device ID và quảng cáo không?
-- Thời hạn lưu, xóa, backup và bằng chứng xóa có ra sao?
-- Tổ chức có thể xuất hoặc xóa dữ liệu theo yêu cầu không?
-- Ai nhận cảnh báo khi vendor thay đổi SDK, schema hoặc chính sách?
+- What data is sent and for what purpose?
+- Does the vendor process on instructions or have independent purposes?
+- Is data used to improve proprietary models/services or combined with other customers' data?
+- What are storage locations, subprocessors, and cross-border data transfers?
+- Can auto-capture, IP collection, cross-device IDs, and ad features be disabled?
+- What are retention, deletion, backup policies, and deletion proofs?
+- Can the organization export or delete data upon request?
+- Who gets alerted when the vendor changes SDKs, schemas, or policies?
 
-### 13.1. Kiểm tra hợp đồng và kỹ thuật cùng lúc
+### 13.1. Verify Contracts and Engineering Together
 
-Một hợp đồng có điều khoản giới hạn mục đích không chứng minh SDK không gửi trường thừa. Một cấu hình SDK tối thiểu cũng không thay hợp đồng, cơ sở xử lý hoặc cơ chế chuyển dữ liệu phù hợp. Cần kiểm tra **hợp đồng, data flow, cấu hình và network request**.
+A contract containing purpose-limitation clauses does not prove an SDK isn't sending extra fields. A minimal SDK configuration also does not replace contracts, processing bases, or transfer safeguards. Inspect **contracts, data flows, configurations, and network requests**.
 
-### 13.2. Cẩn trọng với vendor có nhiều sản phẩm
+### 13.2. Caution with Multi-Product Vendors
 
-Cùng một nhà cung cấp có thể cung cấp analytics, quảng cáo, crash reporting, session replay và data warehouse. Không dùng một lần thẩm định vendor để phê duyệt tất cả sản phẩm và tính năng của họ. Phạm vi dữ liệu, vai trò và điều kiện phải được xét cụ thể.
+A single vendor may offer analytics, advertising, crash reporting, session replay, and a data warehouse. Never use one vendor assessment to approve all of its products and features. Data scope, roles, and conditions must be reviewed specifically.
 
-## 14. Đánh giá rủi ro và DPIA/PIA
+## 14. Risk Assessment and DPIA/PIA
 
-Một hệ thống analytics có thể tạo rủi ro cao tùy loại dữ liệu, quy mô, khả năng theo dõi, nhóm người và mục đích suy luận. Không phải cứ có analytics là bắt buộc DPIA ở mọi nơi, cũng không phải mọi hoạt động analytics đều rủi ro thấp.
+An analytics system can create high risk depending on data types, scale, tracking capability, populations, and inference goals. Having analytics does not mandate a DPIA everywhere, nor are all analytics activities low risk.
 
-### 14.1. Kịch bản rủi ro
+### 14.1. Risk Scenarios
 
-| Kịch bản | Tác động có thể xảy ra | Biện pháp xem xét |
+| Scenario | Potential Impact | Safeguards to Consider |
 |---|---|---|
-| ID ổn định nối nhiều ứng dụng | Lập hồ sơ hành vi dài hạn | Session ID ngắn hạn, tách mục đích, giới hạn liên kết |
-| Nội dung tìm kiếm thô chứa thông tin nhạy cảm | Lộ chủ đề hoặc tình trạng riêng tư | Phân loại trên client, không lưu raw query, schema allowlist |
-| Dashboard nhóm rất nhỏ | Tái nhận diện người cụ thể | Suppression, aggregation, query control |
-| SDK gửi trước khi có lựa chọn hợp lệ | Xử lý ngoài điều kiện đã xác định | Privacy gate, kiểm thử thứ tự request |
-| Vendor kết hợp dữ liệu | Mở rộng mục đích/định danh | Contract, config, audit, hạn chế ID |
-| Data warehouse giữ vô hạn | Tăng hậu quả khi truy cập sai | Retention schedule, deletion, owner |
-| Log analytics chứa token/IP | Lạm dụng tài khoản hoặc theo dõi | Redaction, retention, phân tách log |
-| Mô hình suy luận thuộc tính | Suy ra dữ liệu nhạy cảm | Purpose limitation, kiểm soát query, đánh giá inference |
+| Stable ID links multiple apps | Long-term behavioral profiling | Short-lived session IDs, purpose separation, linkage limits |
+| Raw search queries contain sensitive info | Exposure of private topics or conditions | Client classification, no raw query storage, schema allowlists |
+| Tiny dashboard groups | Re-identification of specific individuals | Suppression, aggregation, query controls |
+| SDK fires before valid choice | Processing outside defined conditions | Privacy gate, request-ordering tests |
+| Vendor combines data | Purpose/identifier creep | Contracts, configs, audits, ID restrictions |
+| Warehouse retains indefinitely | Amplified breach impact | Retention schedules, deletion, owners |
+| Analytics logs hold tokens/IPs | Account abuse or tracking | Redaction, retention, log segregation |
+| Attribute inference models | Deducing sensitive data | Purpose limitation, query controls, inference assessment |
 
-### 14.2. Câu hỏi DPIA/PIA
+### 14.2. DPIA/PIA Questions
 
-- Có cần theo dõi hành vi ở cấp cá nhân hay chỉ cần tổng hợp?
-- Có dùng dữ liệu trẻ em, sức khỏe, tài chính hoặc dữ liệu dễ gây hại không?
-- Có theo dõi quy mô lớn hoặc liên kết nhiều nguồn không?
-- Có quyết định tự động hoặc profiling ảnh hưởng đáng kể tới cá nhân không?
-- Người dùng có kỳ vọng hợp lý về việc phân tích không?
-- Có cách đạt mục đích với ít dữ liệu hơn không?
-- Quyền lựa chọn, quyền truy cập/xóa và cơ chế phản đối có hoạt động thực tế không?
-- Rủi ro còn lại và điều kiện tham vấn/phê duyệt theo luật áp dụng là gì?
+- Is person-level behavioral tracking required, or does aggregation suffice?
+- Does it involve children's, health, financial, or harm-prone data?
+- Is there large-scale monitoring or multi-source linkage?
+- Is there automated decision-making or profiling significantly affecting individuals?
+- Do users have reasonable expectations of this analysis?
+- Can the purpose be achieved with less data?
+- Do choice, access/deletion rights, and objection mechanisms work in practice?
+- What are residual risks and consultation/approval conditions under applicable law?
 
-## 15. Chỉ số chất lượng analytics và privacy
+## 15. Analytics and Privacy Quality Metrics
 
-Không nên tối ưu một phía. Cần đo đồng thời độ hữu ích, tính đầy đủ, chất lượng và hiệu quả bảo vệ dữ liệu.
+Do not optimize one side alone. Measure utility, completeness, quality, and data protection effectiveness simultaneously.
 
-| Nhóm | Metric | Ý nghĩa |
+| Category | Metric | Meaning |
 |---|---|---|
-| **Product utility** | Event coverage, completion funnel, metric stability | Analytics trả lời được câu hỏi sản phẩm không? |
-| **Data quality** | Invalid schema rate, duplicate rate, late event rate | Dữ liệu có nhất quán và đáng tin? |
-| **Minimization** | Số trường theo event, tỷ lệ field bị loại, raw event volume | Có thu nhiều hơn nhu cầu không? |
-| **Consent/choice** | Event blocked đúng trạng thái, propagation latency, mismatch rate | Lựa chọn có hiệu lực trên mọi điểm không? |
-| **Retention/deletion** | Raw data age, overdue deletion, verified deletion rate | Dữ liệu có được xóa đúng chính sách? |
-| **Access** | Privileged access, export count, stale account count | Ai truy cập và có vượt nhu cầu không? |
-| **Vendor** | Data fields shared, outstanding deletion requests, config drift | Đối tác có nhận đúng và giữ đúng phạm vi không? |
-| **Re-identification risk** | Small-cell suppression, query anomalies | Có thể suy ra cá nhân từ báo cáo không? |
+| **Product utility** | Event coverage, completion funnel, metric stability | Does analytics answer product questions? |
+| **Data quality** | Invalid schema rate, duplicate rate, late event rate | Is data consistent and reliable? |
+| **Minimization** | Fields per event, rejected field rate, raw event volume | Are we collecting more than needed? |
+| **Consent/choice** | Correctly blocked events, propagation latency, mismatch rate | Are choices enforced across every point? |
+| **Retention/deletion** | Raw data age, overdue deletions, verified deletion rate | Is data deleted per policy? |
+| **Access** | Privileged access, export count, stale account count | Who accesses data and is it excessive? |
+| **Vendor** | Data fields shared, outstanding deletion requests, config drift | Are partners receiving and keeping exact scope? |
+| **Re-identification risk** | Small-cell suppression, query anomalies | Can individuals be deduced from reports? |
 
-### 15.1. Không biến privacy metric thành công cụ theo dõi người dùng
+### 15.1. Do Not Turn Privacy Metrics into User Tracking
 
-Để đo consent, có thể cần đếm số event bị chặn hoặc độ trễ đồng bộ. Không nhất thiết lưu chi tiết hành vi từng người hoặc nội dung cá nhân. Metric được thiết kế để quan sát **hệ thống**, không mở ra mục đích theo dõi mới.
+Measuring consent may require counting blocked events or sync latency. Storing individual behavioral details or personal content is unnecessary. Metrics are designed to observe the **system**, not open a new tracking purpose.
 
-### 15.2. Đo hiệu lực, không chỉ có cấu hình
+### 15.2. Measure Effectiveness, Not Just Configuration
 
-“Đã bật mask” không đủ; test payload để xác minh. “Đã có retention” không đủ; lấy mẫu xác minh raw event hết hạn. “Đã có consent API” không đủ; thử rút lại rồi kiểm tra queue và vendor.
+"Masking enabled" is not enough; test payloads to verify. "Retention configured" is not enough; sample raw events to verify expiration. "Consent API exists" is not enough; test withdrawal and inspect queues and vendors.
 
-## 16. Kế hoạch triển khai theo giai đoạn
+## 16. Phased Deployment Plan
 
-| Giai đoạn | Công việc | Điều kiện chuyển bước |
+| Phase | Work | Gate to Advance |
 |---|---|---|
-| **1. Discovery** | Câu hỏi sản phẩm, mục đích, data inventory, vendor | Mọi event có owner và lý do |
-| **2. Design** | Schema, ID, precision, notice/choice, retention, access | Privacy/security review và DPIA khi cần |
-| **3. Build** | Privacy gate, collector, schema validation, aggregation | Unit/integration test đạt |
-| **4. Pre-release** | Network inspection, MIA/re-identification review phù hợp, access test, deletion test | Lỗi nghiêm trọng đã xử lý |
-| **5. Rollout** | Feature flag, nhóm thử, monitoring và kill switch | Metric ổn định và không vi phạm điều kiện |
-| **6. Operations** | Access review, retention, vendor review, audit và cải tiến | Có owner, lịch và evidence |
+| **1. Discovery** | Product questions, purposes, data inventory, vendors | Every event has an owner and rationale |
+| **2. Design** | Schemas, IDs, precision, notice/choice, retention, access | Privacy/security review and DPIA if needed |
+| **3. Build** | Privacy gate, collector, schema validation, aggregation | Unit/integration tests pass |
+| **4. Pre-release** | Network inspection, appropriate MIA/re-id review, access tests, deletion tests | Critical issues resolved |
+| **5. Rollout** | Feature flags, pilot groups, monitoring, and kill switch | Metrics stable and no condition violations |
+| **6. Operations** | Access reviews, retention, vendor reviews, audits, and improvements | Owners, schedules, and evidence in place |
 
-### 16.1. Cổng phát hành
+### 16.1. Release Gate
 
-Không mở analytics production chỉ vì dashboard hiển thị đúng. Trước khi phát hành, cần xác minh:
+Do not enable production analytics simply because dashboards look right. Before release, verify:
 
-- Tất cả event có mục đích và schema đã duyệt.
-- Không gửi trường ngoài allowlist.
-- Trạng thái lựa chọn hoạt động đúng.
-- Không có capture nhạy cảm ngoài phạm vi.
-- Quyền truy cập và export đúng vai trò.
-- Vendor và chuyển dữ liệu được phê duyệt.
-- Retention/xóa đã có cách thực thi và kiểm tra.
-- Rủi ro còn lại có người phê duyệt đúng thẩm quyền.
+- All events have approved purposes and schemas.
+- No fields outside the allowlist are sent.
+- Choice states function properly.
+- No out-of-scope sensitive capture exists.
+- Access and export rights match roles.
+- Vendors and data transfers are approved.
+- Retention/deletion mechanisms are enforceable and tested.
+- Residual risks have authorized sign-off.
 
-### 16.2. Rollout và khả năng dừng
+### 16.2. Rollout and Kill Switch
 
-Có thể triển khai theo phần nhỏ với feature flag, giới hạn event và kill switch để ngừng collector/SDK khi phát hiện gửi dữ liệu sai. Kill switch phải được thử trước; không giả định chỉ tắt UI sẽ ngăn mọi nguồn gửi tới server.
+Roll out incrementally using feature flags, event caps, and a kill switch to halt collectors/SDKs if improper data transmission is detected. Test the kill switch beforehand; never assume disabling a UI switch stops all server-bound traffic.
 
-## 17. Ma trận kiểm thử tình huống
+## 17. Scenario Test Matrix
 
-| Test ID | Kịch bản | Kết quả mong đợi |
+| Test ID | Scenario | Expected Result |
 |---|---|---|
-| ANA-01 | Người dùng mới chưa có lựa chọn | Event tùy chọn không gửi trước khi điều kiện phù hợp |
-| ANA-02 | Từ chối analytics | SDK/collector/backend không xử lý event thuộc mục đích bị từ chối |
-| ANA-03 | Rút lại sau khi đã bật | Event mới bị chặn; queue và vendor xử lý theo trạng thái hiệu lực |
-| ANA-04 | Event chứa trường ngoài schema | Collector từ chối hoặc loại theo chính sách; không ghi raw payload vào log |
-| ANA-05 | URL có token/email trong query | Không chuyển nguyên URL vào analytics |
-| ANA-06 | Search query chứa thông tin sức khỏe | Không lưu raw query; xử lý theo phân loại và mục đích |
-| ANA-07 | Session replay trên form nhạy cảm | Mask/chặn capture đã được kiểm chứng |
-| ANA-08 | Nhóm dashboard chỉ có một người | Suppress hoặc áp dụng kiểm soát phù hợp |
-| ANA-09 | Truy vấn liên tiếp để suy luận | Có giới hạn và phát hiện differencing |
-| ANA-10 | Người dùng chuyển tenant | Không nối nhầm event và quyền truy cập giữa tenant |
-| ANA-11 | Vendor thay SDK/schema | Phát hiện thay đổi, không tự cho phép trường mới |
-| ANA-12 | Đến hạn raw event | Job xóa được xác minh tại nguồn, replica và kho phụ |
-| ANA-13 | Restore backup | Deletion tombstone/decision được tái áp dụng trước khi phục vụ |
-| ANA-14 | Event gửi lại do retry | Idempotent, không nhân đôi số liệu ngoài định nghĩa |
-| ANA-15 | Ứng dụng offline rồi đồng bộ | Preference mới được kiểm tra trước khi gửi event cũ |
-| ANA-16 | Dữ liệu tổng hợp có nhóm nhỏ | Báo cáo không phơi lộ cá nhân |
-| ANA-17 | Nhân viên phân tích export raw data | Quyền bị từ chối nếu không có phê duyệt phù hợp |
-| ANA-18 | Tài khoản vendor hết hợp đồng | Credential/quyền bị thu hồi và xác minh |
-| ANA-19 | Thêm mục đích marketing | Không được thừa hưởng lựa chọn analytics |
-| ANA-20 | Thay đổi mục đích hoặc loại dữ liệu | Đánh giá privacy/notice/DPIA được mở lại khi cần |
+| ANA-01 | New user with no choice yet | Optional events not sent before conditions are met |
+| ANA-02 | Deny analytics | SDK/collector/backend do not process events for denied purpose |
+| ANA-03 | Withdraw after enabling | New events blocked; queues and vendors honor active state |
+| ANA-04 | Event contains out-of-schema field | Collector rejects or strips per policy; raw payload not logged |
+| ANA-05 | URL contains token/email in query | Full URL not passed into analytics |
+| ANA-06 | Search query contains health info | Raw query not stored; handled per categorization and purpose |
+| ANA-07 | Session replay on sensitive form | Verified masking/capture blocking |
+| ANA-08 | Dashboard cell has only one user | Suppressed or appropriate controls applied |
+| ANA-09 | Consecutive queries to infer data | Throttled and differencing detected |
+| ANA-10 | User switches tenants | Events and access rights do not cross between tenants |
+| ANA-11 | Vendor updates SDK/schema | Change detected; new fields not auto-permitted |
+| ANA-12 | Raw events reach expiration | Deletion job verified across sources, replicas, and secondary stores |
+| ANA-13 | Backup restore | Deletion tombstones/decisions reapplied before serving |
+| ANA-14 | Event resent due to retry | Idempotent, no unintended metric inflation |
+| ANA-15 | App offline then syncs | Latest preference checked before sending queued events |
+| ANA-16 | Aggregate data has small groups | Reports do not expose individuals |
+| ANA-17 | Analyst exports raw data | Denied without appropriate approval |
+| ANA-18 | Vendor contract ends | Credentials/permissions revoked and verified |
+| ANA-19 | Add marketing purpose | Does not inherit analytics choice |
+| ANA-20 | Purpose or data type changes | Privacy/notice/DPIA review reopened as needed |
 
-## 18. Tình huống quyết định: nhóm sản phẩm yêu cầu thêm trường
+## 18. Decision Scenario: Product Team Requests Additional Fields
 
-Sau khi analytics vận hành, PM đề nghị thêm:
+Once analytics is live, the PM asks to add:
 
-- Ngày sinh đầy đủ để “phân tích theo tuổi”.
-- Vị trí GPS để “hiểu bối cảnh học tập”.
-- Nguyên văn từ khóa tìm kiếm để “biết nhu cầu”.
-- ID tài khoản ổn định để đo hành trình nhiều tháng.
-- Event xem video từng giây để “cải thiện nội dung”.
+- Full date of birth to "analyze by age."
+- GPS location to "understand study context."
+- Verbatim search keywords to "know demand."
+- Stable account IDs to measure multi-month journeys.
+- Per-second video viewing events to "improve content."
 
-### 18.1. Cách phản hồi có cấu trúc
+### 18.1. Structured Response Method
 
-Không trả lời có/không dựa trên cảm tính. Với mỗi trường:
+Do not answer yes/no on gut feeling. For each field:
 
-1. Xác định câu hỏi sản phẩm cụ thể.
-2. Xác định chỉ số cần đo và quyết định tương ứng.
-3. Thử phương án ít dữ liệu hơn (nhóm tuổi, khu vực rộng, category, event hoàn thành).
-4. Đánh giá dữ liệu có nhạy cảm, có thể nhận diện hoặc suy luận gì.
-5. Kiểm tra mục đích/cơ sở xử lý, minh bạch và lựa chọn.
-6. Xác định retention, bên nhận, access và deletion.
-7. Đánh giá DPIA/PIA và phê duyệt.
-8. Chỉ thêm schema sau khi có owner, test và bằng chứng.
+1. Identify the concrete product question.
+2. Identify the needed metric and corresponding decision.
+3. Try lower-data alternatives (age bands, broad regions, categories, completion events).
+4. Assess whether the data is sensitive, identifiable, or enables inference.
+5. Check purpose/processing basis, transparency, and choices.
+6. Define retention, recipients, access, and deletion.
+7. Assess DPIA/PIA and approvals.
+8. Add to schema only after owner, tests, and evidence are ready.
 
-### 18.2. Ví dụ quyết định
+### 18.2. Example Decisions
 
-| Trường yêu cầu | Phương án ít dữ liệu hơn | Quyết định mẫu |
+| Requested Field | Lower-Data Option | Sample Decision |
 |---|---|---|
-| Ngày sinh đầy đủ | Nhóm tuổi đủ rộng, nếu thực sự cần | Không nhận ngày sinh vào analytics mặc định |
-| GPS | Khu vực rộng hoặc bỏ | Loại trừ nếu không chứng minh nhu cầu |
-| Search text thô | Danh mục chủ đề/bộ đếm | Không lưu raw query |
-| ID ổn định dài hạn | Session ID ngắn hạn hoặc tổng hợp | Chỉ dùng ID lâu dài nếu có lý do và đánh giá |
-| Video event từng giây | Event bắt đầu/hoàn thành và khoảng thời lượng | Đo ở mức event hữu ích, không capture liên tục |
+| Full date of birth | Sufficiently broad age band, if truly needed | Do not ingest DOB into analytics by default |
+| GPS | Broad region or omit | Exclude unless necessity is proven |
+| Raw search text | Topic categories/counters | Do not store raw queries |
+| Long-term stable ID | Short-lived session ID or aggregate | Use long-term ID only with justification and assessment |
+| Per-second video events | Start/completion events and duration buckets | Measure at useful event level, not continuous capture |
 
-Đây là quyết định minh họa. Tổ chức phải đánh giá bối cảnh, nghĩa vụ và mục đích cụ thể trước khi kết luận.
+These are illustrative decisions. Organizations must evaluate context, obligations, and specific purposes before concluding.
 
-## 19. Bài tập thực hành
+## 19. Practical Exercises
 
-### Bài tập A — Chọn event cần thiết
+### Exercise A — Selecting Necessary Events
 
-PM cần biết người dùng bỏ dở video ở đâu. Nhóm đề xuất ghi mọi click, timestamp chính xác, IP, account ID và nội dung form.
+The PM needs to know where users abandon videos. The team proposes logging every click, exact timestamps, IP, account ID, and form content.
 
-**Yêu cầu:** Thiết kế bộ event tối thiểu, định danh, thời hạn lưu và phép kiểm thử chứng minh.
+**Task:** Design minimal events, identifiers, retention periods, and verification tests.
 
-**Gợi ý:** Dùng event bắt đầu, hoàn thành và có thể là mốc nội dung đã chuẩn hóa; tránh thu nội dung form; làm tròn thời gian, dùng session reference có hạn; kiểm tra schema, request, retention và dashboard.
+**Hint:** Use start, completion, and optionally standardized content checkpoints; avoid capturing form text; round timestamps, use short-lived session references; test schemas, requests, retention, and dashboards.
 
-### Bài tập B — Từ chối nhưng event vẫn đến
+### Exercise B — Denied Yet Events Still Arrive
 
-Người dùng từ chối analytics, nhưng SDK đã gửi event đầu tiên và backend vẫn nhận event qua queue.
+The user denies analytics, yet the SDK already fired the initial event and the backend still receives queued events.
 
-**Yêu cầu:** Chỉ ra các lớp cần kiểm tra và cách xác định thời điểm xử lý hợp lệ.
+**Task:** Point out layers to check and how to determine valid processing start times.
 
-**Gợi ý:** Network từ trước khi SDK khởi tạo; trạng thái nguồn có thẩm quyền; collector; retry/queue; server-side forwarding và vendor. Không chỉ sửa toggle giao diện.
+**Hint:** Network traffic prior to SDK init; authoritative preference state; collector; retries/queues; server-side forwarding and vendors. Do not fix only the UI toggle.
 
-### Bài tập C — Dashboard lộ một người
+### Exercise C — Dashboard Exposes One Individual
 
-Một bộ lọc cho biết đúng một học sinh đã truy cập một bài học đặc biệt vào một khung giờ.
+A filter shows that exactly one student accessed a special lesson during a specific time slot.
 
-**Yêu cầu:** Tại sao dữ liệu aggregate vẫn có thể tiết lộ cá nhân? Nêu các biện pháp.
+**Task:** Why can aggregate data still disclose an individual? List safeguards.
 
-**Gợi ý:** Nhóm nhỏ, dữ liệu phụ trợ và truy vấn lặp. Có thể suppress, gộp dimension/thời gian, giới hạn query/export hoặc dùng DP phù hợp.
+**Hint:** Small groups, auxiliary data, and repeated queries. Apply suppression, dimension/time coarsening, query/export limits, or appropriate DP.
 
-### Bài tập D — Vendor thêm trường tự động
+### Exercise D — Vendor Auto-Adds Fields
 
-Phiên bản SDK mới bắt đầu thu thêm device identifier và nội dung màn hình.
+A new SDK version begins collecting extra device identifiers and screen contents.
 
-**Yêu cầu:** Phải làm gì trước khi rollout?
+**Task:** What must be done before rollout?
 
-**Gợi ý:** Chặn schema lạ, kiểm tra release note/config/network, đánh giá mục đích và hợp đồng, test mask, update inventory/DPIA và chỉ mở khi phê duyệt.
+**Hint:** Block unknown schemas, check release notes/configs/network, review purposes and contracts, test masking, update inventory/DPIA, and enable only upon approval.
 
-### Bài tập E — Xóa dữ liệu nhưng backup còn
+### Exercise E — Data Deleted Yet Backups Remain
 
-Raw event và warehouse đã xóa, snapshot backup vẫn chứa dữ liệu đến kỳ purge sau.
+Raw events and the warehouse were deleted, while backup snapshots still contain data until the next purge cycle.
 
-**Yêu cầu:** Báo cáo trạng thái thế nào, cần kiểm soát gì?
+**Task:** How should status be reported and what controls are needed?
 
-**Gợi ý:** Tách active-systems deletion và backup purge; hạn chế truy cập, retention rõ, tái áp dụng quyết định xóa khi restore, không tuyên bố mọi bản sao đã bị xóa.
+**Hint:** Separate active-systems deletion from backup purge; restrict backup access, define retention, reapply deletion decisions upon restore, and do not claim all copies are erased.
 
-## 20. Checklist trước khi triển khai analytics
+## 20. Pre-Analytics Deployment Checklist
 
-- [ ] Mục đích và quyết định sản phẩm được mô tả cụ thể, có owner.
-- [ ] Mỗi event và thuộc tính có data owner, purpose và schema.
-- [ ] Đã loại bỏ auto-capture và nội dung tự do không cần thiết.
-- [ ] Đã cân nhắc không định danh, session ID ngắn hạn và tổng hợp trước khi dùng ID ổn định.
-- [ ] Timestamp, IP, URL, thiết bị và dữ liệu suy luận được giảm tới mức cần.
-- [ ] Có thông báo phù hợp; cơ sở xử lý và consent/choice được xác định theo từng mục đích.
-- [ ] Preference được kiểm tra trên client, collector, queue, backend và vendor.
-- [ ] Lỗi mạng, offline, retry và thay đổi/rút lại đã được kiểm thử.
-- [ ] Dashboard có kiểm soát nhóm nhỏ, query differencing, export và quyền theo vai trò.
-- [ ] Hợp đồng, vai trò, subprocessors và luồng xuyên biên giới của vendor đã được đánh giá.
-- [ ] Retention schedule bao phủ raw, aggregate, log, export, backup và vendor.
-- [ ] Quy trình xóa ngăn dữ liệu hồi sinh qua queue, sync và restore.
-- [ ] Có DPIA/PIA hoặc đánh giá rủi ro phù hợp khi cần.
-- [ ] Có test về re-identification, membership/inference phù hợp threat model khi dữ liệu và mô hình tạo rủi ro.
-- [ ] Có kill switch, giám sát schema drift và quy trình ứng cứu.
-- [ ] Bằng chứng không chứa PII, token hoặc payload nhạy cảm không cần thiết.
-- [ ] Các thay đổi mục đích, trường, vendor và phiên bản SDK tạo trigger review.
-- [ ] Đã xác định chỉ số utility, quality, minimization, retention, access và privacy.
-- [ ] Rủi ro còn lại, ngoại lệ và người phê duyệt được ghi nhận.
+- [ ] Purposes and product decisions specifically described with owners.
+- [ ] Every event and property has a data owner, purpose, and schema.
+- [ ] Unnecessary auto-capture and free-text content eliminated.
+- [ ] No-ID, short-lived session ID, and aggregation evaluated before stable IDs.
+- [ ] Timestamps, IPs, URLs, devices, and inferred data minimized to needed levels.
+- [ ] Appropriate notices exist; processing bases and consent/choice defined per purpose.
+- [ ] Preferences enforced across client, collector, queue, backend, and vendors.
+- [ ] Network errors, offline behavior, retries, and changes/withdrawals tested.
+- [ ] Dashboards enforce small-cell controls, query differencing limits, export restrictions, and RBAC.
+- [ ] Vendor contracts, roles, subprocessors, and cross-border flows evaluated.
+- [ ] Retention schedules cover raw, aggregate, logs, exports, backups, and vendors.
+- [ ] Deletion workflows prevent data resurrection via queues, syncs, and restores.
+- [ ] Appropriate DPIA/PIA or risk assessments completed when required.
+- [ ] Re-identification and threat-model-appropriate membership/inference tests exist when data and models create risk.
+- [ ] Kill switches, schema drift monitoring, and incident procedures ready.
+- [ ] Evidence contains no unnecessary PII, tokens, or sensitive payloads.
+- [ ] Changes to purposes, fields, vendors, and SDK versions trigger re-review.
+- [ ] Utility, quality, minimization, retention, access, and privacy metrics defined.
+- [ ] Residual risks, exceptions, and approvers documented.
 
-## 21. Ghi nhớ
+## 21. Takeaways
 
-Một hệ thống analytics tốt bắt đầu từ **câu hỏi sản phẩm**, lựa chọn event tối thiểu và giới hạn phạm vi xử lý. Nó không cần thu mọi thứ chỉ vì SDK có thể thu. Định danh ổn định, nội dung tự do, vị trí chính xác, dữ liệu suy luận, dashboard nhóm nhỏ và bản sao vendor đều có thể làm tăng rủi ro quyền riêng tư.
+A good analytics system starts from **product questions**, selects minimal events, and bounds processing scope. It does not collect everything simply because an SDK can. Stable identifiers, free text, precise locations, inferred data, small-group dashboards, and vendor copies all elevate privacy risk.
 
-Hãy thiết kế privacy gate, schema allowlist, collector có kiểm tra, quyền truy cập theo mục đích, tổng hợp phù hợp, retention và deletion có xác minh. Sau triển khai, đo cả giá trị analytics lẫn hiệu lực kiểm soát. Nếu thêm trường, mục đích, vendor hoặc mô hình suy luận mới, hãy mở lại đánh giá trước khi mở rộng xử lý. Đó là cách đưa Privacy by Design vào toàn bộ vòng đời dữ liệu analytics.
+Design privacy gates, schema allowlists, validating collectors, purpose-scoped access, appropriate aggregation, and verifiable retention and deletion. Post-deployment, measure both analytics value and control effectiveness. Whenever adding new fields, purposes, vendors, or inference models, reopen assessments before expanding processing. That is how Privacy by Design operates across the analytics data lifecycle.
 
-### Tài liệu tham khảo định hướng
+### Guiding References
 
-- **GDPR — Regulation (EU) 2016/679:** Điều 5 (nguyên tắc), Điều 6 (cơ sở xử lý), Điều 12–14 (minh bạch), Điều 17 (xóa), Điều 25 (bảo vệ theo thiết kế), Điều 28 (bên xử lý), Điều 35 (DPIA). https://eur-lex.europa.eu/eli/reg/2016/679/oj
-- **NIST Privacy Framework:** phương pháp quản trị rủi ro quyền riêng tư theo vòng đời. https://www.nist.gov/privacy-framework
-- **NIST Privacy Risk Assessment Methodology:** tham khảo cách mô tả sự kiện xử lý và tác động đến cá nhân trong đánh giá rủi ro. https://www.nist.gov/privacy-framework
-- **W3C — Data Privacy Vocabulary (DPV):** từ vựng mô tả mục đích, dữ liệu và xử lý quyền riêng tư. https://w3c.github.io/dpv/
-- **IETF — Privacy Considerations for Internet Protocols (RFC 6973):** nguyên tắc và cân nhắc quyền riêng tư trong thiết kế giao thức. https://www.rfc-editor.org/rfc/rfc6973
-- **Dwork & Roth — The Algorithmic Foundations of Differential Privacy:** nền tảng kỹ thuật DP và giới hạn bảo vệ. https://doi.org/10.1561/0400000042
-- **OWASP — Logging Cheat Sheet:** định hướng tránh ghi log dữ liệu nhạy cảm và bí mật không cần thiết. https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html
+- **GDPR — Regulation (EU) 2016/679:** Article 5 (principles), Article 6 (lawfulness), Articles 12–14 (transparency), Article 17 (erasure), Article 25 (data protection by design), Article 28 (processors), Article 35 (DPIA). https://eur-lex.europa.eu/eli/reg/2016/679/oj
+- **NIST Privacy Framework:** lifecycle privacy risk governance methodology. https://www.nist.gov/privacy-framework
+- **NIST Privacy Risk Assessment Methodology:** reference for describing processing events and individual impacts in risk assessments. https://www.nist.gov/privacy-framework
+- **W3C — Data Privacy Vocabulary (DPV):** vocabulary describing privacy purposes, data, and processing. https://w3c.github.io/dpv/
+- **IETF — Privacy Considerations for Internet Protocols (RFC 6973):** privacy principles and considerations in protocol design. https://www.rfc-editor.org/rfc/rfc6973
+- **Dwork & Roth — The Algorithmic Foundations of Differential Privacy:** technical foundations and protection bounds of DP. https://doi.org/10.1561/0400000042
+- **OWASP — Logging Cheat Sheet:** guidance on avoiding unnecessary logging of sensitive data and secrets. https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html
 
-Các ví dụ, thời hạn và ngưỡng trong bài là minh họa thiết kế, không phải nghĩa vụ pháp lý phổ quát. Cơ sở xử lý, thông báo, consent, thời hạn lưu, quyền trẻ em, chuyển dữ liệu và DPIA phải được xác định theo pháp luật và bối cảnh thực tế tại nơi triển khai.
+Examples, periods, and thresholds in this lesson are design illustrations, not universal legal obligations. Processing bases, notices, consent, retention periods, children's rights, data transfers, and DPIAs must be determined according to applicable laws and deployment context.

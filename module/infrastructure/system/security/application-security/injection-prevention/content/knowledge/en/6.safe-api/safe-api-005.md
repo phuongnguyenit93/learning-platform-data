@@ -1,62 +1,62 @@
-# Command API tách argument: phòng chống OS command injection
+# Argument-Separated Command APIs: Preventing OS Command Injection
 
-## 1. Vì sao phải tách executable, argument và shell?
+## 1. Why Separate Executable, Arguments, and Shell?
 
-Khi ứng dụng gọi một chương trình của hệ điều hành để tìm kiếm văn bản, xử lý ảnh, chuyển đổi tài liệu, nén tệp hoặc tương tác với công cụ quản trị, dữ liệu từ HTTP request, cookie, file tải lên hay API đối tác có thể đi vào lời gọi chương trình. Nếu ứng dụng **ghép dữ liệu không tin cậy thành một chuỗi lệnh shell**, ký tự do người dùng cung cấp có thể được shell diễn giải thành cú pháp thực thi.
+When an application invokes an operating system program to search text, process images, convert documents, compress files, or interact with administrative tools, data from HTTP requests, cookies, uploaded files, or partner APIs may enter the program call. If the application **concatenates untrusted data into a shell command string**, user-supplied characters can be interpreted by the shell as execution syntax.
 
-**Command API tách argument** là nhóm API cho phép lập trình viên chỉ rõ chương trình cần chạy (*executable*) và danh sách đối số (*argument vector*, thường gọi là `argv`). Với API gọi trực tiếp chương trình, dữ liệu trong mỗi phần tử argument được truyền thành một đối số theo cơ chế của hệ điều hành/runtime, thay vì được shell phân tích như một chuỗi lệnh tổng hợp.
+**Argument-separated command APIs** are APIs that let developers specify the program to run (*executable*) and its list of arguments (*argument vector*, commonly called `argv`). With APIs that invoke a program directly, data in each argument element is passed as a distinct argument through the OS/runtime mechanism rather than being parsed by a shell as one combined command string.
 
-Đây là một lớp phòng vệ trọng tâm của mô-đun **Injection Prevention** khi xử lý **OS command injection**. Nó tương tự nguyên tắc tách **cấu trúc và giá trị** trong prepared statement SQL, nhưng các thư viện và quy tắc của chương trình dòng lệnh có những khác biệt cần hiểu.
+This is a core defense layer in the **Injection Prevention** module when addressing **OS command injection**. It mirrors the principle of separating **structure and values** in SQL prepared statements, though command-line libraries and rules have distinct nuances to understand.
 
-Sau bài học, người đọc có thể:
+After this lesson, readers can:
 
-- Phân biệt **shell command string** và **executable + arguments**; nhận diện các API vô tình gọi shell.
-- Áp dụng `execFile`/`spawn` của Node.js, `subprocess.run([...], shell=False)` của Python và các API tương tự theo cách an toàn.
-- Phát hiện **argument/option injection** ngay cả khi đã loại bỏ shell.
-- Giới hạn executable, đường dẫn, quyền hệ điều hành, môi trường, thời gian chạy và lượng dữ liệu vào/ra.
-- Thiết kế kiểm thử để xác nhận input đặc biệt vẫn là dữ liệu và không làm thay đổi thao tác được phép.
+- Distinguish **shell command strings** from **executable + arguments** and spot APIs that invoke a shell implicitly.
+- Safely apply Node.js `execFile`/`spawn`, Python `subprocess.run([...], shell=False)`, and equivalent APIs.
+- Detect **argument/option injection** even after eliminating the shell.
+- Constrain executables, paths, OS privileges, environment, runtime duration, and I/O volume.
+- Design tests verifying that special input stays data and does not alter permitted operations.
 
-## 2. Phân biệt chuỗi shell và argument vector
+## 2. Distinguishing a Shell String from an Argument Vector
 
-Hai lời gọi sau có kiến trúc khác nhau:
+The two calls below have fundamentally different architectures:
 
 ```text
-Không an toàn khi có input không tin cậy:
+Unsafe with untrusted input:
 
     application
         └─ shell -c "grep -n <input> /srv/app/catalog.txt"
                         ↑
-               shell phân tích cú pháp
+               shell parses syntax
 
-Thiết kế ưu tiên:
+Preferred design:
 
     application
         └─ execFile("/usr/bin/grep",
                     ["-F", "-n", "-e", <input>, "--", "/srv/app/catalog.txt"])
                                   ↑
-                      input là một phần tử argv
+                      input is a single argv element
 ```
 
-Shell có thể hiểu các toán tử như `;`, `&&`, `||`, `|`, `>`, `<`, phép thay thế lệnh `$(...)` hoặc các quy tắc biến môi trường/quote tùy hệ điều hành và shell. Nếu một chuỗi đầu vào được ghép vào câu lệnh, các ký tự đó có thể thay đổi số lệnh được chạy, pipeline hoặc file đích.
+A shell can interpret operators such as `;`, `&&`, `||`, `|`, `>`, `<`, command substitution `$(...)`, or environment/quoting rules depending on the OS and shell. If an input string is concatenated into a command, those characters can alter the number of commands executed, pipelines, or target files.
 
-Khi API gọi trực tiếp một executable mà **không khởi tạo shell**, các dấu như `;` hoặc `|` trong một phần tử `argv` thường chỉ là ký tự dữ liệu đối với bước phân tích của shell. Tuy nhiên, chương trình được gọi có thể tự diễn giải đối số như **option, biểu thức tìm kiếm, template, URL, đường dẫn hoặc script**. Vì vậy, việc tách argument giải quyết một ranh giới cú pháp quan trọng nhưng **không chứng minh mọi input đều an toàn đối với chương trình đích**.
+When an API invokes an executable directly **without spawning a shell**, tokens like `;` or `|` inside an `argv` element remain plain data characters with respect to shell parsing. However, the invoked program itself can still interpret arguments as **options, search expressions, templates, URLs, paths, or scripts**. Thus, separating arguments solves an important syntax boundary, yet **does not prove every input is safe for the target program**.
 
-| Đặc điểm | Ghép chuỗi cho shell | Chạy chương trình với argv |
+| Characteristic | Concatenating a Shell String | Running a Program with argv |
 | --- | --- | --- |
-| Đối tượng nhận đầu tiên | Shell/command interpreter | Chương trình đã chọn trực tiếp (thông qua API runtime/OS) |
-| Ký tự điều khiển shell | Có thể thay đổi cách chạy lệnh | Không được shell phân tích nếu thực sự không gọi shell |
-| Phân tách dấu cách | Shell quyết định tách token theo cú pháp | Mỗi phần tử mảng được truyền như một argument |
-| Option dạng `-x` hoặc `--output` | Vẫn có thể bị chương trình đích diễn giải | **Vẫn** có thể bị chương trình đích diễn giải |
-| Input có cấu trúc chuyên biệt | Có thể ảnh hưởng cả shell và công cụ | Vẫn cần kiểm tra theo ngữ nghĩa công cụ |
-| Lựa chọn khuyến nghị | Tránh khi có dữ liệu không tin cậy | Ưu tiên, kèm validation và giới hạn quyền/tài nguyên |
+| First receiver | Shell / command interpreter | Selected program directly (via runtime/OS API) |
+| Shell control characters | Can alter how commands execute | Not parsed by a shell if no shell is invoked |
+| Whitespace splitting | Shell splits tokens by syntax | Each array element passes as one argument |
+| Options like `-x` or `--output` | Can still be interpreted by target program | **Still** can be interpreted by target program |
+| Domain-structured input | Can affect both shell and tool | Still requires validation per tool semantics |
+| Recommended choice | Avoid with untrusted data | Prefer, paired with validation and privilege/resource limits |
 
-### Ví dụ rủi ro khi ghép chuỗi
+### Example of Risk When Concatenating Strings
 
 ```ts
 import { exec } from "node:child_process";
 
-// KHÔNG AN TOÀN: rawTerm đến từ request.
-// Đoạn này chỉ nhằm minh họa mẫu lỗi.
+// UNSAFE: rawTerm comes from a request.
+// This snippet only illustrates the vulnerable pattern.
 function unsafeSearch(rawTerm: string) {
   exec("grep -n -F " + rawTerm + " /srv/app/catalog.txt", (error, stdout) => {
     // ...
@@ -64,59 +64,59 @@ function unsafeSearch(rawTerm: string) {
 }
 ```
 
-Với cách ghép này, một chuỗi do client cung cấp có thể chứa dấu cách, phép điều khiển shell hoặc cú pháp thay thế lệnh. Dù dùng `grep -F`, tùy chọn `-F` chỉ yêu cầu `grep` tìm chuỗi cố định; nó **không** vô hiệu hóa việc shell phân tích câu lệnh trước đó.
+With this concatenation, a client-supplied string can contain spaces, shell control operators, or command substitution syntax. Even with `grep -F`, the `-F` flag only tells `grep` to match fixed strings; it **does not** disable the shell's prior parsing of the command string.
 
-## 3. Các API phổ biến và điểm cần kiểm tra
+## 3. Common APIs and What to Check
 
-| Nền tảng | API ưu tiên cho lệnh + argument | API/cách dùng cần tránh hoặc đánh giá kỹ |
+| Platform | Preferred API for Command + Arguments | APIs / Patterns to Avoid or Audit Carefully |
 | --- | --- | --- |
-| Node.js | `child_process.execFile(file, args, options)` hoặc `spawn(file, args, { shell: false })` | `exec(commandString)`; `spawn(..., { shell: true })`; gọi `sh -c`/`cmd /c` với input |
+| Node.js | `child_process.execFile(file, args, options)` or `spawn(file, args, { shell: false })` | `exec(commandString)`; `spawn(..., { shell: true })`; invoking `sh -c`/`cmd /c` with input |
 | Python | `subprocess.run([program, arg1, ...], shell=False)`; `Popen([...], shell=False)` | `os.system()`, `subprocess.run(commandString, shell=True)` |
-| Java | `new ProcessBuilder(program, arg1, ...).start()` | Gọi `sh -c`/`cmd /c`; phụ thuộc vào xử lý command string không rõ ràng |
-| Go | `exec.Command(program, arg1, ...).Run()` | `exec.Command("sh", "-c", commandFromUser)` hoặc gọi command interpreter tương tự |
-| .NET | `ProcessStartInfo` với `UseShellExecute = false` và `ArgumentList` khi môi trường hỗ trợ | Nối một chuỗi `Arguments` thủ công, nhất là khi lệnh chạy qua shell/batch interpreter |
+| Java | `new ProcessBuilder(program, arg1, ...).start()` | Invoking `sh -c`/`cmd /c`; relying on ambiguous command-string handling |
+| Go | `exec.Command(program, arg1, ...).Run()` | `exec.Command("sh", "-c", commandFromUser)` or invoking similar command interpreters |
+| .NET | `ProcessStartInfo` with `UseShellExecute = false` and `ArgumentList` where supported | Manually concatenating an `Arguments` string, especially through shell/batch interpreters |
 
-**Lưu ý:** các API có hành vi phụ thuộc hệ điều hành, phiên bản runtime và cách chương trình đích phân tích command line. Trên Windows, tiến trình thường nhận một command-line string do runtime xây dựng từ các argument và chương trình đích tự parse; một số chương trình không dùng quy tắc parsing thông thường. Tệp `.bat`/`.cmd` thực thi qua command interpreter có nguy cơ parsing riêng. Ưu tiên binary/executable được tin cậy hoặc API thư viện chuyên dụng thay vì cho input đi qua `cmd.exe` hay PowerShell.
+**Note:** API behavior depends on operating system, runtime version, and how the target program parses command lines. On Windows, a process typically receives a single command-line string built by the runtime from arguments, which the target program parses itself; some programs follow non-standard parsing rules. `.bat`/`.cmd` files executed via command interpreters introduce separate parsing risks. Prefer trusted native binaries/executables or dedicated library APIs rather than routing input through `cmd.exe` or PowerShell.
 
-Đặc biệt, viết `spawn("sh", ["-c", userInput], { shell: false })` **vẫn không an toàn**: executable được gọi ở đây chính là shell. Đặt `shell: false` không biến nội dung dành cho `-c` thành dữ liệu.
+In particular, writing `spawn("sh", ["-c", userInput], { shell: false })` **is still unsafe**: the executable itself is the shell. Setting `shell: false` does not turn the content passed to `-c` into harmless data.
 
-## 4. Quy trình thiết kế command API an toàn
+## 4. Process for Designing Safe Command APIs
 
-### Bước 1 — Cân nhắc bỏ lời gọi lệnh hệ điều hành
+### Step 1 — Consider Eliminating OS Command Calls
 
-Nếu thư viện chuẩn đã hỗ trợ chức năng, ưu tiên gọi API trực tiếp như đọc/ghi file, nén dữ liệu, xử lý ảnh, gọi HTTP hoặc tính hash. Việc bỏ subprocess có thể giảm rủi ro về quyền, tính tương thích, môi trường và kiểm soát tài nguyên. Chỉ sử dụng công cụ dòng lệnh khi cần thiết.
+If the standard library already supports the capability—file I/O, compression, image processing, HTTP calls, or hashing—prefer direct API calls. Removing subprocesses reduces risks around privileges, portability, environment, and resource control. Use CLI tools only when necessary.
 
-### Bước 2 — Cố định chương trình được chạy
+### Step 2 — Fix the Executable to Run
 
-Không để client chọn tên chương trình, đường dẫn binary hay câu lệnh tổng quát. Dùng executable do ứng dụng chỉ định, ưu tiên đường dẫn tuyệt đối đã triển khai/kiểm soát (ví dụ `/usr/bin/grep` trên môi trường Linux xác định). Nếu sản phẩm hỗ trợ nhiều thao tác, ánh xạ mã thao tác từ allowlist tới chương trình và bộ argument được thiết kế trước.
+Never let clients choose the program name, binary path, or general commands. Use an application-designated executable, preferring a deployed/controlled absolute path (e.g., `/usr/bin/grep` on a known Linux environment). If the product supports multiple operations, map an allowlisted operation code to a predefined program and argument template.
 
-Tương tự, `cwd`, các biến môi trường, file đầu vào/đầu ra, đường dẫn log và thư mục tạm cần chính sách rõ ràng. Nếu gọi chương trình theo tên ngắn, kiểm soát `PATH` để tránh chạy nhầm executable trong thư mục không đáng tin cậy; việc đặt đường dẫn tuyệt đối giúp giảm một số rủi ro tìm kiếm chương trình.
+Likewise, `cwd`, environment variables, input/output files, log paths, and temp directories need clear policies. If invoking by short name, control `PATH` to avoid executing a binary in an untrusted directory; absolute paths reduce program-lookup risks.
 
-### Bước 3 — Truyền mỗi giá trị thành một argument riêng
+### Step 3 — Pass Each Value as a Separate Argument
 
-Sử dụng mảng `argv`. Không tự nối argument bằng dấu cách, không thêm quote thủ công với giả định rằng chuỗi cuối cùng sẽ được shell xử lý theo ý muốn. Tách chính xác giữa argument cố định do server định nghĩa với argument chứa dữ liệu từ client.
+Use an `argv` array. Never concatenate arguments with spaces or add manual quotes assuming the resulting string will be parsed by a shell as intended. Clearly separate server-defined fixed arguments from client-supplied data arguments.
 
-Nếu cần pipeline, cân nhắc dùng API stream/pipe giữa các subprocess được gọi trực tiếp hoặc thư viện chuyên dụng; không vì muốn sử dụng `|`, `>`, `&&` mà quay về một chuỗi shell chứa dữ liệu không tin cậy.
+If pipelines are needed, consider stream/pipe APIs between directly spawned subprocesses or purpose-built libraries; never revert to a shell string containing untrusted data just to use `|`, `>`, or `&&`.
 
-### Bước 4 — Kiểm soát cú pháp của *chính chương trình đích*
+### Step 4 — Constrain the Syntax of the *Target Program Itself*
 
-Chương trình có thể diễn giải `-v`, `--recursive`, `--output=...` hoặc argument ở vị trí nhất định như option. Dùng **allowlist** cho lựa chọn dạng enum, kiểm tra kiểu/độ dài/định dạng, và khi công cụ hỗ trợ thì đặt `--` trước tên file/giá trị positional bắt đầu bằng `-`.
+Programs can interpret `-v`, `--recursive`, `--output=...`, or positional arguments as options. Use an **allowlist** for enum-style options, validate types/lengths/formats, and—when the tool supports it—place `--` before filenames or positional values starting with `-`.
 
-Với `grep`, `-e <pattern>` xác định rõ argument tiếp theo là pattern; `-F` chỉ định literal matching; `--` chấm dứt phần option theo quy tắc của công cụ phù hợp. **Không phải mọi CLI đều hỗ trợ `--`**; phải đọc hợp đồng command cụ thể. Không cho phép client cung cấp nguyên cả mảng argument hay thêm option tùy ý.
+With `grep`, `-e <pattern>` explicitly marks the next argument as the pattern; `-F` specifies literal matching; `--` ends option parsing per compatible tools' rules. **Not every CLI supports `--`**; consult the specific command's contract. Never allow clients to supply an entire argument array or append arbitrary options.
 
-### Bước 5 — Giảm quyền và giới hạn tài nguyên
+### Step 5 — Reduce Privileges and Limit Resources
 
-Chạy tiến trình với tài khoản có quyền tối thiểu; giới hạn quyền đọc/ghi file và quyền mạng theo nhu cầu, cấu hình `cwd` và `env` có kiểm soát, đóng hoặc quản lý `stdin`, áp dụng timeout, giới hạn output/buffer, đồng thời giới hạn tần suất và số tiến trình song song. Với tác vụ dài, cần chính sách huỷ tiến trình và xử lý tiến trình con phù hợp.
+Run the process under a least-privilege account; restrict filesystem and network access as needed, set controlled `cwd` and `env`, close or manage `stdin`, enforce timeouts, cap output/buffers, and rate-limit concurrency and parallel process counts. Long-running tasks need cancellation policies and proper child-process cleanup.
 
-Timeout hoặc `maxBuffer` chỉ giảm rủi ro lạm dụng tài nguyên, **không** bảo vệ khỏi một chương trình có quyền quá lớn. Với công cụ chấp nhận script hay macro, kể cả một argument riêng cũng có thể dẫn tới thực thi mã bên trong chương trình.
+Timeouts or `maxBuffer` only mitigate resource abuse; they **do not** protect against an overly privileged program. For tools accepting scripts or macros, even a single isolated argument can lead to code execution inside the program.
 
-### Bước 6 — Xử lý lỗi an toàn
+### Step 6 — Handle Errors Safely
 
-Phân biệt lỗi validation, exit code nghiệp vụ, timeout và lỗi hệ thống. Không trả raw `stderr`, đường dẫn nội bộ, biến môi trường, secret hay command line nhạy cảm cho client. Ghi log có cấu trúc về loại lỗi và request ID; ẩn thông tin bí mật, dữ liệu người dùng nhạy cảm và input có ký tự điều khiển để tránh log injection.
+Distinguish validation errors, business exit codes, timeouts, and system failures. Never return raw `stderr`, internal paths, environment variables, secrets, or sensitive command lines to clients. Emit structured logs with error category and request ID; redact secrets, sensitive user data, and control characters in input to prevent log injection.
 
-## 5. Ví dụ Node.js: tìm dữ liệu với `execFile` và argument cố định
+## 5. Node.js Example: Searching Data with `execFile` and Fixed Arguments
 
-Giả sử API cần tìm một chuỗi literal trong file danh mục do **server** quản lý. Client chỉ được nhập từ khóa, không được chọn chương trình, tên file, option hoặc thư mục. Môi trường triển khai giả định là Linux với `/usr/bin/grep` đã có sẵn.
+Suppose an API searches a literal string in a **server-managed** catalog file. Clients may only enter a keyword—not pick the program, filename, options, or directory. The deployment environment is assumed to be Linux with `/usr/bin/grep` available.
 
 ```ts
 import { execFile } from "node:child_process";
@@ -143,10 +143,10 @@ export async function searchCatalog(rawTerm: unknown): Promise<string> {
     const { stdout } = await execFileAsync(
       GREP_BINARY,
       [
-        "-F",            // Tìm literal thay vì regex
-        "-n",            // Kèm số dòng
-        "-e", term,      // Term là giá trị của -e, kể cả khi bắt đầu bằng '-'
-        "--", CATALOG_FILE, // File cố định; '--' kết thúc danh sách option
+        "-F",            // Match literal instead of regex
+        "-n",            // Include line numbers
+        "-e", term,      // Term is the value for -e, even if starting with '-'
+        "--", CATALOG_FILE, // Fixed file; '--' ends the option list
       ],
       {
         cwd: "/srv/app",
@@ -158,34 +158,34 @@ export async function searchCatalog(rawTerm: unknown): Promise<string> {
     );
     return stdout;
   } catch (error) {
-    // Với grep: exit code 1 nghĩa là không tìm thấy dòng khớp.
+    // For grep: exit code 1 means no matching lines were found.
     if (typeof error === "object" &&
         error !== null &&
         "code" in error &&
         error.code === 1) {
       return "";
     }
-    throw error; // Handler phía ngoài ánh xạ lỗi hệ thống an toàn.
+    throw error; // Outer handler maps system errors safely.
   }
 }
 ```
 
-Trong HTTP handler, validate request schema, gọi `searchCatalog` với một trường thuộc request đã parse, rồi chuyển lỗi validation thành `400` hoặc `422` theo hợp đồng. Những lỗi `ENOENT`, thiếu quyền, timeout hoặc vượt bộ đệm output cần được ghi log thích hợp và chuyển thành lỗi API an toàn; không nên gửi nguyên exception cho client.
+In the HTTP handler, validate the request schema, invoke `searchCatalog` with a parsed request field, and map validation errors to `400` or `422` per contract. Errors like `ENOENT`, permission denied, timeouts, or output buffer overflows should be logged appropriately and mapped to safe API errors rather than returning raw exceptions to the client.
 
-**Vì sao ví dụ này giảm nguy cơ command injection?**
+**Why does this example reduce command injection risk?**
 
-1. `GREP_BINARY` và `CATALOG_FILE` là cấu hình server kiểm soát. Người gọi chỉ có thể thay giá trị `term`.
-2. `execFile` gọi binary trực tiếp, không khởi tạo shell mặc định. Dấu `;`, `|`, `&&` hay `$(...)` nằm trong `term` không được shell diễn giải.
-3. `-e` đánh dấu chính xác phần tử tiếp theo là pattern, vì vậy `term="-r"` không trở thành option `-r`. `-F` loại bỏ ý nghĩa regex đối với pattern; regex injection và shell injection là các bài toán khác nhau.
-4. `--` trước đường dẫn file bảo vệ trường hợp tên file bắt đầu bằng dấu trừ, theo quy ước công cụ. Ở ví dụ này file vốn là đường dẫn cố định, nhưng cách đặt vẫn thể hiện ranh giới option.
-5. Bộ kiểm tra giới hạn chuỗi và loại `NUL`/xuống dòng theo nghiệp vụ. Nếu cần tìm cả xuống dòng, cần một hợp đồng khác và giới hạn tương ứng; kiểm tra này **không thay thế** việc dùng argv an toàn.
-6. `timeout` và `maxBuffer` giúp kiểm soát phần nào rủi ro tài nguyên. Đối với tập dữ liệu lớn hoặc đầu ra không thể ước lượng, cân nhắc streaming kết hợp giới hạn byte và cơ chế hủy tiến trình rõ ràng.
+1. `GREP_BINARY` and `CATALOG_FILE` are server-controlled configuration. Callers can only vary `term`.
+2. `execFile` invokes the binary directly without starting a shell by default. `;`, `|`, `&&`, or `$(...)` inside `term` are not interpreted by a shell.
+3. `-e` explicitly marks the next element as the pattern, so `term="-r"` does not become the `-r` option. `-F` removes regex semantics from the pattern; regex injection and shell injection are separate problems.
+4. `--` before the file path protects against filenames starting with a dash per tool convention. Here the file path is fixed, yet the placement still demonstrates the option boundary.
+5. Validation bounds string length and rejects `NUL`/newlines per business rules. If multiline search is needed, a different contract and limits apply; these checks **do not replace** safe argv usage.
+6. `timeout` and `maxBuffer` help constrain resource risks. For large datasets or unbounded outputs, consider streaming with byte limits and explicit process termination.
 
-**Không nên hiểu ví dụ là một công cụ tìm kiếm production hoàn chỉnh.** Quyền đọc file, kiểm soát số dòng kết quả, giới hạn số request đồng thời, định dạng phản hồi, xử lý Unicode và logic phân quyền tùy hệ thống cần được thiết kế riêng. Nếu không có nhu cầu gọi CLI, tìm kiếm bằng thư viện hoặc database là lựa chọn đáng cân nhắc.
+**Do not treat this example as a complete production search engine.** File read permissions, result line caps, concurrency limits, response formatting, Unicode handling, and system-specific authorization logic must be designed separately. If CLI invocation is unnecessary, library- or database-based search is worth considering.
 
-## 6. Ví dụ Python: `subprocess` với argument list
+## 6. Python Example: `subprocess` with an Argument List
 
-Python cũng cung cấp cơ chế tương đương. Ví dụ dưới đây cố định executable, option và file nguồn; `check=False` cho phép phân biệt exit code `0` (có kết quả), `1` (không có kết quả) và các mã lỗi khác.
+Python provides an equivalent mechanism. The example below fixes the executable, options, and source file; `check=False` lets us distinguish exit code `0` (matches found), `1` (no matches), and other error codes.
 
 ```python
 import os
@@ -220,101 +220,101 @@ def search_catalog(raw_term: object) -> str:
     return result.stdout
 ```
 
-Ví dụ Python này **chưa giới hạn lượng output được giữ trong bộ nhớ**: `subprocess.run(..., stdout=PIPE)` thường thu toàn bộ output trước khi trả về. Với dữ liệu hoặc số kết quả lớn, phải dùng streaming và cơ chế giới hạn/huỷ riêng, hoặc chuyển sang API tìm kiếm trực tiếp. Không đánh đồng `timeout` với giới hạn bộ nhớ hay dung lượng output.
+This Python example **does not bound output buffered in memory**: `subprocess.run(..., stdout=PIPE)` collects the entire output before returning. For large datasets or result volumes, use streaming with explicit size limits and cancellation, or switch to a direct search API. Never equate `timeout` with memory or output-size limits.
 
-Tương tự, `subprocess.run(["sh", "-c", userInput], shell=False)` vẫn gọi shell thông qua `sh -c`, nên cách đó vẫn có thể gây command injection.
+Similarly, `subprocess.run(["sh", "-c", userInput], shell=False)` still invokes a shell via `sh -c`, so command injection remains possible.
 
-## 7. Khi argv đã tách mà vẫn có lỗ hổng
+## 7. Vulnerabilities That Persist Even with Separated `argv`
 
-### 7.1. Option/argument injection
+### 7.1. Option / Argument Injection
 
-Một số CLI xem argument bắt đầu bằng `-` là option. Ví dụ, câu lệnh định xử lý tên file từ người dùng nhưng lại truyền nó vào vị trí nơi công cụ phân tích option có thể khiến `--output=...` thay đổi file ghi, hoặc `--recursive` mở rộng phạm vi thao tác.
+Some CLIs treat arguments starting with `-` as options. For example, a command meant to process a user-supplied filename placed in an option-parsing position could allow `--output=...` to alter the destination file, or `--recursive` to expand scope.
 
-Giải pháp là **không cấp nguyên option từ client**, dùng allowlist cho mỗi lựa chọn được hỗ trợ, xác định đúng vị trí positional và dùng `--` nếu công cụ hỗ trợ. Với option nhận giá trị, sử dụng cú pháp rõ ràng theo tài liệu công cụ (như `-e` trước pattern của `grep`). Không áp dụng `--` một cách máy móc cho những chương trình không có quy ước này.
+The fix is to **never accept raw options from clients**, allowlist each supported choice, fix positional placements, and use `--` where supported. For options taking values, use explicit syntax per the tool's documentation (such as `-e` before `grep`'s pattern). Never apply `--` blindly to programs lacking that convention.
 
-### 7.2. Nội dung argument được công cụ hiểu thành chương trình
+### 7.2. Argument Content Interpreted as a Program by the Tool
 
-Một argument truyền cho `python -c`, `node -e`, `bash -c`, `powershell -Command` hoặc trình thông dịch template có thể được **chính công cụ** diễn giải thành mã nguồn. Khi đó không gọi shell bên ngoài cũng không giúp biến nội dung argument thành dữ liệu an toàn. Tránh chuyển input không tin cậy vào các option thực thi script; dùng API dành cho dữ liệu, parser và policy sandbox phù hợp nếu bắt buộc.
+An argument passed to `python -c`, `node -e`, `bash -c`, `powershell -Command`, or a template interpreter can be evaluated as source code by **the tool itself**. Avoiding an external shell does not turn that argument into safe data. Avoid passing untrusted input to script-executing flags; use data APIs, parsers, and appropriate sandboxing policies if truly required.
 
-### 7.3. Đường dẫn và tên file không tin cậy
+### 7.3. Untrusted Paths and Filenames
 
-Truyền đường dẫn thành một argument riêng ngăn shell tách token, nhưng không ngăn `../`, đường dẫn tuyệt đối, symlink, chồng lấn thư mục hoặc đọc/ghi ngoài phạm vi được phép. Hãy giới hạn thư mục cơ sở, kiểm tra canonical path/real path và quyền thực tế, chú ý nguy cơ race condition giữa kiểm tra và sử dụng khi có tác nhân khác thay đổi filesystem.
+Passing a path as a separate argument prevents shell token splitting, but does not prevent `../`, absolute paths, symlinks, directory overlap, or unauthorized reads/writes. Restrict base directories, verify canonical/real paths and actual permissions, and account for race conditions between checking and using when other actors can modify the filesystem.
 
-Nếu có thể, giữ quyền sở hữu file ở server; chỉ nhận ID của tài nguyên và ánh xạ sang đường dẫn đã được phân quyền. Không dựa vào filename từ client như một cơ chế xác thực.
+Whenever possible, keep file ownership server-side; accept only resource IDs and map them to authorized paths. Never rely on client-supplied filenames for authorization.
 
-### 7.4. Biến môi trường, thư mục làm việc và executable không tin cậy
+### 7.4. Untrusted Environment Variables, Working Directory, and Executables
 
-Một số chương trình đọc config, plugin, helper executable hoặc script từ `PATH`, `HOME`, `cwd` và các biến môi trường. Thậm chí argv an toàn vẫn có thể gặp rủi ro nếu executable bị thay thế, thư mục làm việc cho phép attacker ghi, hoặc công cụ tự tải plugin/đọc file cấu hình ngoài dự kiến.
+Some programs load configs, plugins, helper executables, or scripts from `PATH`, `HOME`, `cwd`, and environment variables. Even safe `argv` can be compromised if the executable is replaced, the working directory is attacker-writable, or the tool loads unexpected plugins/configs.
 
-Cần quản lý binary và dependency đáng tin cậy, môi trường tối thiểu, thư mục làm việc cố định và quyền hệ điều hành đúng mức. Trong container, dùng filesystem chỉ đọc và profile hạn chế quyền khi phù hợp.
+Manage trusted binaries and dependencies, minimal environments, fixed working directories, and proper OS permissions. Inside containers, use read-only filesystems and restricted privilege profiles when appropriate.
 
-### 7.5. Windows và các wrapper tự gọi shell
+### 7.5. Windows and Self-Shelling Wrappers
 
-Một số workflow trên Windows chạy file `.bat`, `.cmd`, gọi `cmd.exe /c` hoặc thông qua PowerShell. Khi chuỗi lệnh được đưa đến command interpreter, các quy tắc quoting và escaping của interpreter quay trở lại. Ưu tiên gọi trực tiếp executable đáng tin cậy, thư viện chuyên dụng hoặc giao diện API cho tác vụ; kiểm thử trên đúng hệ điều hành mục tiêu thay vì suy hành vi từ Linux.
+Some Windows workflows run `.bat`/`.cmd` files, invoke `cmd.exe /c`, or go through PowerShell. Once a command string hits a command interpreter, interpreter quoting and escaping rules return. Prefer calling trusted executables directly, purpose-built libraries, or task APIs; test on the actual target OS instead of extrapolating behavior from Linux.
 
-## 8. Kết hợp với những phòng vệ injection khác
+## 8. Combining with Other Injection Defenses
 
-| Bối cảnh | Tách argument có đủ không? | Phòng vệ bổ sung |
+| Context | Is Separating Arguments Enough? | Additional Defenses |
 | --- | --- | --- |
-| **OS command injection** qua shell string | Loại bỏ shell khỏi đường chạy thường là bước cốt lõi. | Cố định executable, validate argument, hạn chế quyền, timeout/output/rate limit. |
-| **Argument/option injection** vào CLI | Chưa đủ: chương trình đích vẫn parse argv. | Allowlist option, định vị positional, `--` hoặc cờ nhận giá trị theo tài liệu. |
-| **SQL/NoSQL injection** | Không trực tiếp liên quan. | Prepared statement cho giá trị SQL, kiểm tra kiểu/filter NoSQL, allowlist cấu trúc. |
-| **LDAP/XPath injection** | Không trực tiếp liên quan. | API an toàn hoặc escaping theo ngữ cảnh, validate cấu trúc. |
-| **Template/XSS** | Không trực tiếp liên quan. | Không render input như template code; output encoding đúng HTML/attribute/URL/JS context. |
-| **Prompt injection** | Chạy subprocess tách argument không xử lý chỉ dẫn độc hại trong văn bản LLM. | Phân tách dữ liệu và chỉ dẫn có thẩm quyền, giới hạn tool và xác minh hành động. |
+| **OS command injection** via shell string | Removing the shell from the execution path is usually the core step. | Fix executable, validate arguments, restrict privileges, timeout/output/rate limits. |
+| **Argument/option injection** into CLI | Not enough: target program still parses `argv`. | Allowlist options, fix positional slots, use `--` or value-taking flags per docs. |
+| **SQL/NoSQL injection** | Not directly applicable. | Prepared statements for SQL values, NoSQL type/filter checks, structural allowlists. |
+| **LDAP/XPath injection** | Not directly applicable. | Safe APIs or context-specific escaping, structural validation. |
+| **Templates / XSS** | Not directly applicable. | Never render input as template code; context-aware output encoding for HTML/attribute/URL/JS. |
+| **Prompt injection** | Argument-separated subprocesses do not address malicious directives in LLM text. | Separate data from authoritative instructions, constrain tools, verify actions. |
 
-Trong hệ thống thực, một request có thể đi qua nhiều sink. Chẳng hạn file name được đưa vào trình chuyển đổi, kết quả được lưu vào database rồi hiển thị trên trang quản trị. Mỗi ranh giới cần kiểm tra lại phương thức sử dụng; việc đã dùng `execFile` an toàn không bảo đảm kết quả sau đó cũng an toàn để nối vào SQL hoặc chèn vào HTML.
+In real systems, a single request may cross multiple sinks. For instance, a filename goes into a converter, the result is saved to a database, and then displayed on an admin page. Re-verify safety at each boundary; using `execFile` safely does not make its output safe to concatenate into SQL or inject into HTML.
 
-## 9. Ma trận kiểm thử an toàn cho command API
+## 9. Security Test Matrix for Command APIs
 
-Kiểm thử trên môi trường kiểm soát, dùng file dữ liệu thử nghiệm và executable đáng tin cậy. Các chuỗi đáng ngờ trong bảng là **dữ liệu kiểm thử**, mục tiêu là xác nhận không tạo thêm lệnh, không mở rộng quyền hay thay đổi cấu trúc thực thi.
+Test in controlled environments using test data files and trusted executables. Suspicious strings in the table are **test inputs** meant to confirm no extra commands execute, no privileges expand, and execution structure stays intact.
 
-| Ca kiểm thử | Input/trạng thái | Kỳ vọng |
+| Test Case | Input / State | Expectation |
 | --- | --- | --- |
-| Từ khóa thông thường | `term="book"` | Công cụ chỉ tìm literal `book` trong file đã chọn. |
-| Có khoảng trắng | `term="blue book"` | Giá trị là **một argument**, không bị tách thành hai token. |
-| Dấu chấm phẩy | `term="a; echo X"` | Dấu `;` là dữ liệu tìm kiếm, không chạy lệnh `echo` thứ hai. |
-| Toán tử shell | `term="x && y"` hoặc `term="x | y"` | Không hình thành chuỗi điều khiển shell/pipeline. |
-| Command substitution | `term="$(echo X)"` | Không có lệnh lồng được thực thi. |
-| Chuỗi bắt đầu bằng dấu trừ | `term="-r"` | Được truyền là pattern qua `-e`, không đổi option. |
-| Ký tự regex | `term=".*"` | Với `grep -F`, được hiểu là chuỗi literal chứ không phải regex. |
-| Ký tự xuống dòng/NUL | Chuỗi có `\n`, `\r` hoặc `\0` | Bị từ chối theo hợp đồng schema của ví dụ. |
-| Đầu vào quá dài | Hơn 64 UTF-16 code unit trong ví dụ Zod | Bị từ chối trước khi chạy subprocess. |
-| Client gửi tên chương trình | Trường tự thêm `command`/`binary` | Không ảnh hưởng lựa chọn executable; request schema nên từ chối field không khai báo. |
-| Client gửi option tùy ý | `--output=...` ở trường không hỗ trợ | Bị từ chối hoặc chỉ coi là dữ liệu ở vị trí xác định; không cấp quyền ghi file. |
-| File vượt quyền | ID trỏ tới file không thuộc người gọi | Bị chặn bởi phân quyền/giới hạn tài nguyên phía server. |
-| Không có kết quả | `grep` trả exit code 1 | Trả kết quả rỗng theo hợp đồng, không làm lộ stderr. |
-| Timeout hoặc output lớn | Tiến trình treo hoặc vượt `maxBuffer` | Tiến trình bị hủy/xử lý lỗi theo chính sách, không trả stack trace hoặc dữ liệu bí mật. |
-| Khác hệ điều hành | Linux/Windows với cách spawn khác nhau | Xác minh binary và chính sách platform; không âm thầm bật shell. |
+| Normal keyword | `term="book"` | Tool searches only literal `book` in the chosen file. |
+| With whitespace | `term="blue book"` | Value stays **one argument**, not split into two tokens. |
+| Semicolon | `term="a; echo X"` | `;` is search data; no second `echo` command runs. |
+| Shell operators | `term="x && y"` or `term="x | y"` | Forms no shell control chain or pipeline. |
+| Command substitution | `term="$(echo X)"` | No nested command executes. |
+| Dash-prefixed string | `term="-r"` | Passed as pattern via `-e`, does not alter options. |
+| Regex characters | `term=".*"` | With `grep -F`, treated as literal string rather than regex. |
+| Newline / NUL | String containing `\n`, `\r`, or `\0` | Rejected per the example schema contract. |
+| Oversized input | Over 64 UTF-16 code units in Zod example | Rejected before spawning subprocess. |
+| Client sends program name | Extra `command`/`binary` field | Does not affect executable selection; request schema should reject undeclared fields. |
+| Client sends arbitrary options | `--output=...` in unsupported field | Rejected or treated strictly as positional data; grants no file write capability. |
+| Out-of-scope file | ID pointing to another user's file | Blocked by server-side authorization / resource limits. |
+| No matches | `grep` exits with code 1 | Returns empty result per contract without leaking `stderr`. |
+| Timeout or large output | Process hangs or exceeds `maxBuffer` | Process terminated / error handled per policy without exposing stack traces or secrets. |
+| Cross-OS differences | Linux vs. Windows spawn behavior | Verify binary and platform policy; never silently enable shell. |
 
-Ngoài HTTP status, nên kiểm tra thực tế **tên executable, danh sách argv, `shell` flag, quyền file, exit code, tài nguyên sử dụng và các tác dụng phụ**. Có thể thay executable bằng chương trình giả (*fake executable*) trong unit/integration test để ghi lại các argument; không cần thực hiện payload tấn công trên máy dùng chung.
+Beyond HTTP status codes, verify the actual **executable name, `argv` list, `shell` flag, file permissions, exit code, resource consumption, and side effects**. You can substitute a *fake executable* in unit/integration tests to record received arguments without running attack payloads on shared machines.
 
-## 10. Các sai lầm phổ biến
+## 10. Common Mistakes
 
-- **“Đã quote input nên an toàn.”** Quoting bằng tay phụ thuộc shell và platform, dễ sai khi có escape/encoding hoặc dữ liệu được biến đổi ở lớp khác.
-- **“`spawn` luôn an toàn.”** `spawn` với `shell: true` hoặc gọi trực tiếp `sh -c` vẫn chuyển input qua shell.
-- **“Tách argv là đã chống mọi injection.”** CLI vẫn có option injection, template expression, script interpreter và đường dẫn nguy hiểm.
-- **“`--` hoạt động cho mọi công cụ.”** Đây là quy ước được nhiều CLI hỗ trợ, không phải bảo đảm chung; cần kiểm tra tài liệu chương trình cụ thể.
-- **“Dùng đường dẫn tuyệt đối là đủ.”** Binary cố định nhưng `cwd`, env, config, helper, quyền file hoặc thư mục có thể còn không tin cậy.
-- **“Đầu vào đã validate thì có thể bỏ sandbox/quyền.”** Một lỗi thư viện hoặc công cụ có thể dẫn tới tác động lớn nếu subprocess có quyền quá cao.
-- **“`timeout` đã giới hạn tài nguyên.”** Timeout không thay thế giới hạn bộ nhớ, output, file descriptors, số tiến trình hay số request đồng thời.
-- **“Chạy qua `bash -c` rồi truyền argument riêng cũng an toàn.”** Nếu chuỗi do user kiểm soát nằm trong nội dung lệnh cho `-c`, shell vẫn diễn giải nó.
-- **“Mọi lỗi subprocess đều phải trả nguyên stderr.”** Stderr có thể chứa đường dẫn, thông tin nội bộ hoặc dữ liệu nhạy cảm; cần ánh xạ lỗi và log có chọn lọc.
-- **“Một lần bảo vệ command là đủ cho cả pipeline.”** Dữ liệu trả về từ công cụ vẫn phải được xử lý an toàn ở database, HTML, template hoặc LLM.
+- **"We quoted input, so it's safe."** Manual quoting depends on shell and platform and breaks easily under escaping/encoding differences or transformations in other layers.
+- **"`spawn` is always safe."** `spawn` with `shell: true` or directly invoking `sh -c` still routes input through a shell.
+- **"Separating `argv` stops all injection."** CLIs still have option injection, template expressions, script interpreters, and unsafe path handling.
+- **"`--` works for every tool."** It is a convention supported by many CLIs, not a universal guarantee; check each program's documentation.
+- **"Using an absolute path is enough."** Even with a fixed binary, `cwd`, env, configs, helpers, file permissions, or directories can remain untrusted.
+- **"Input validation removes the need for sandboxing/privileges."** A library or tool bug can still have severe impact if the subprocess holds excessive privileges.
+- **"`timeout` limits all resources."** Timeouts do not replace memory, output, file descriptor, process count, or concurrency limits.
+- **"Running via `bash -c` with separate arguments is safe."** If a user-controlled string is inside the command string passed to `-c`, the shell still interprets it.
+- **"All subprocess errors should return raw `stderr`."** `stderr` can leak paths, internal details, or sensitive data; map errors and log selectively.
+- **"Protecting the command once protects the whole pipeline."** Output returned from tools must still be handled safely when passed to databases, HTML, templates, or LLMs.
 
-## 11. Checklist triển khai
+## 11. Implementation Checklist
 
-Trước khi đưa một tính năng gọi chương trình hệ điều hành vào production, hãy tự kiểm tra:
+Before shipping a feature that invokes an OS program, verify:
 
-1. Có thư viện/API hệ thống nào thay được subprocess không? Nếu vẫn cần subprocess, executable có được chọn cố định từ phía server không?
-2. API có nhận **file + argv** mà không sử dụng shell không? Có wrapper, `.bat`/`.cmd` hoặc `-c` nào vô tình đưa input trở lại command interpreter không?
-3. Client có thể kiểm soát option, thư mục, file đầu ra, đường dẫn binary, env hoặc `cwd` không? Nếu có, cơ chế allowlist/phân quyền là gì?
-4. Từng argument có schema rõ ràng, giới hạn chiều dài, quy tắc kiểu, enum và cơ chế xử lý option bắt đầu bằng `-` không?
-5. Chương trình đích có hiểu argument như script, regex, template, URL hoặc đường dẫn không? Các kiểu dữ liệu đó đã có chính sách riêng chưa?
-6. Tiến trình có chạy dưới danh tính quyền tối thiểu, với file system/network được giới hạn và binary đáng tin cậy không?
-7. Có timeout, giới hạn stdout/stderr, concurrency, kích thước input và chính sách hủy tiến trình không?
-8. Handler có phân biệt dữ liệu không hợp lệ, không có kết quả và lỗi hệ thống; đồng thời tránh rò rỉ stack trace/secret không?
-9. Bộ kiểm thử có bao gồm dấu cách, toán tử shell, option bắt đầu `-`, đường dẫn vượt quyền và hành vi thực tế trên đúng hệ điều hành triển khai không?
-10. Mọi dữ liệu trước/sau subprocess còn được bảo vệ theo ngữ cảnh khi đưa sang SQL, NoSQL, HTML, LDAP/XPath, template hoặc LLM không?
+1. Can a library or system API replace the subprocess? If a subprocess is still needed, is the executable fixed server-side?
+2. Does the API accept **file + argv** without invoking a shell? Are there any wrappers, `.bat`/`.cmd` scripts, or `-c` flags inadvertently feeding input back into a command interpreter?
+3. Can clients control options, directories, output files, binary paths, env, or `cwd`? If so, what allowlist/authorization enforces them?
+4. Does each argument have an explicit schema, length limit, type rule, enum, and handling for `-`-prefixed values?
+5. Does the target program interpret arguments as scripts, regexes, templates, URLs, or paths? Do those data types have dedicated policies?
+6. Does the process run under a least-privilege identity with restricted filesystem/network access and trusted binaries?
+7. Are timeouts, stdout/stderr limits, concurrency caps, input sizes, and process cancellation policies in place?
+8. Does the handler distinguish invalid input, empty results, and system errors while preventing stack trace/secret leaks?
+9. Do tests cover whitespace, shell operators, `-`-prefixed options, unauthorized paths, and actual behavior on the target deployment OS?
+10. Is all data before and after the subprocess protected contextually when flowing into SQL, NoSQL, HTML, LDAP/XPath, templates, or LLMs?
 
-**Nguyên tắc cốt lõi:** khi phải chạy công cụ hệ điều hành, hãy **cố định executable và tách dữ liệu thành từng argument bằng API không dùng shell**. Tiếp tục kiểm soát cách chương trình đích hiểu argument, quyền của tiến trình và tài nguyên thực thi. Nhờ đó dữ liệu không tin cậy có cơ hội được xử lý như **dữ liệu**, thay vì trở thành cú pháp điều khiển lệnh.
+**Core principle:** When an OS tool must be executed, **fix the executable and pass data as separate arguments via a shell-free API**. Continue constraining how the target program parses arguments, process privileges, and execution resources. That ensures untrusted data is treated as **data** rather than command-control syntax.

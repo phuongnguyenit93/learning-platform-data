@@ -1,124 +1,124 @@
-# Attribute context encoding: mã hóa đúng giá trị thuộc tính HTML để phòng chống XSS
+# Attribute context encoding: properly encoding HTML attribute values to prevent XSS
 
-## 1. Vì sao thuộc tính HTML là một ranh giới bảo mật riêng?
+## 1. Why are HTML attributes a distinct security boundary?
 
-Trong HTML, dữ liệu có thể xuất hiện ở **nội dung phần tử** hoặc ở **giá trị thuộc tính**. Hai vị trí này không có cùng quy tắc phân tích cú pháp. Ví dụ:
+In HTML, data can appear in **element content** or in an **attribute value**. These two positions do not share the same parsing rules. For example:
 
 ~~~html
-<p>Tên hiển thị</p>
-<input type="text" value="Tên hiển thị">
+<p>Display name</p>
+<input type="text" value="Display name">
 ~~~
 
-Ở thẻ `p`, dữ liệu nằm trong **HTML text context**. Ở thẻ `input`, dữ liệu nằm trong **HTML attribute value context**, cụ thể là giá trị của thuộc tính `value`, được bao bởi dấu nháy kép. Nếu ứng dụng đưa dữ liệu không đáng tin vào vị trí này bằng cách nối chuỗi thô, người gửi có thể làm HTML parser hiểu sai điểm kết thúc thuộc tính hoặc tạo thêm cấu trúc HTML mà ứng dụng không định tạo.
+In the `p` tag, data sits in the **HTML text context**. In the `input` tag, data sits in the **HTML attribute value context**—specifically the value of the `value` attribute, enclosed in double quotes. If an application places untrusted data into this position via raw string concatenation, the sender can cause the HTML parser to misread where the attribute ends or create additional HTML structure the application never intended.
 
-**Attribute context encoding** là việc biểu diễn những ký tự có ý nghĩa với cú pháp thuộc tính HTML thành dạng an toàn, để giá trị do người dùng cung cấp vẫn nằm **bên trong một thuộc tính đã được ứng dụng quyết định trước**. Cách thực hiện điển hình là **bao giá trị thuộc tính bằng dấu nháy** và dùng **HTML attribute escaping/encoding** do thư viện hoặc template engine cung cấp.
+**Attribute context encoding** is the representation of characters significant to HTML attribute syntax in a safe form, keeping user-supplied values **inside an attribute predetermined by the application**. The standard practice is to **enclose attribute values in quotes** and use **HTML attribute escaping/encoding** provided by a library or template engine.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~python
-# KHÔNG AN TOÀN: user_name đi thẳng vào HTML source.
+# UNSAFE: user_name goes directly into HTML source.
 html = '<input type="text" value="' + user_name + '">'
 ~~~
 
-Với đầu vào chỉ là text bình thường, kết quả có vẻ đúng. Nhưng khi chuỗi chứa dấu nháy kép hoặc ký hiệu HTML, đoạn HTML sau phép nối có thể bị parser hiểu thành các thuộc tính hoặc phần tử ngoài ý định.
+For inputs containing only ordinary text, the result looks fine. However, when the string contains double quotes or HTML symbols, the concatenated HTML can be interpreted by the parser as unintended attributes or elements.
 
-Trong bài **“Attribute context encoding”** thuộc chương **“XSS và HTML injection”** của module `SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION`, trọng tâm là giữ dữ liệu không đáng tin ở vai trò **giá trị thuộc tính**, không cho nó trở thành **cú pháp HTML hoặc cú pháp ở những ngôn ngữ lồng bên trong thuộc tính**.
+In the lesson **“Attribute context encoding”** under the **“XSS and HTML injection”** chapter of module `SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION`, the focus is keeping untrusted data in the role of an **attribute value**, preventing it from becoming **HTML syntax or syntax in sublanguages nested inside attributes**.
 
-Module bao quát SQL/NoSQL, OS command, LDAP, XPath, template, XSS và prompt injection, với nguyên tắc chung: **dữ liệu không tin cậy không được diễn giải như lệnh, truy vấn, mã hay chỉ dẫn có thẩm quyền**. HTML attribute là một sink cần xử lý bằng **output encoding đúng ngữ cảnh**, khác với SQL parameter binding hoặc shell argument arrays.
+The module covers SQL/NoSQL, OS command, LDAP, XPath, template, XSS, and prompt injection, with a common principle: **untrusted data must not be interpreted as commands, queries, code, or authoritative instructions**. An HTML attribute is a sink requiring **context-appropriate output encoding**, distinct from SQL parameter binding or shell argument arrays.
 
-### Mục tiêu sau bài học
+### Learning goals
 
-1. Phân biệt HTML text context, quoted/unquoted attribute value và các **ngữ cảnh lồng** như URL, JavaScript, CSS.
-2. Hiểu cách dấu nháy, `&` và những ký tự đặc biệt ảnh hưởng HTML parser.
-3. Dùng **attribute encoding** đúng khi tạo HTML bằng template engine hoặc API chuyên dụng.
-4. Biết vì sao không nên tạo thuộc tính không có dấu nháy hoặc cho người dùng quyết định attribute name.
-5. Phân biệt **HTML attribute escaping** với **URL validation**, JavaScript escaping, CSS policy và HTML sanitization.
-6. Áp dụng an toàn trong Jinja2/Flask, Java, DOM API và frontend frameworks.
-7. Viết test để chứng minh đầu vào không tạo thêm thuộc tính, phần tử hoặc hành vi ngoài ý định.
+1. Distinguish HTML text context, quoted/unquoted attribute values, and **nested contexts** such as URL, JavaScript, and CSS.
+2. Understand how quotes, `&`, and special characters affect the HTML parser.
+3. Use proper **attribute encoding** when generating HTML via a template engine or dedicated API.
+4. Know why you must avoid unquoted attributes or letting users choose attribute names.
+5. Distinguish **HTML attribute escaping** from **URL validation**, JavaScript escaping, CSS policy, and HTML sanitization.
+6. Apply safely in Jinja2/Flask, Java, DOM APIs, and frontend frameworks.
+7. Write tests proving input creates no extra attributes, elements, or unintended behavior.
 
-## 2. HTML parser hiểu thuộc tính như thế nào?
+## 2. How does the HTML parser understand attributes?
 
-Một phần tử có thể gồm **tag name**, **attribute name** và **attribute value**:
+An element can consist of a **tag name**, **attribute names**, and **attribute values**:
 
 ~~~html
 <input
   id="customer-name"
   type="text"
   value="Alice Nguyen"
-  aria-label="Tên khách hàng"
+  aria-label="Customer name"
 >
 ~~~
 
-Ở đây, `id`, `type`, `value` và `aria-label` là tên thuộc tính do code xác định. `Alice Nguyen` và `Tên khách hàng` là **giá trị**. Đầu vào bên ngoài chỉ nên được điền vào những value positions mà ứng dụng đã kiểm soát.
+Here, `id`, `type`, `value`, and `aria-label` are attribute names defined by code. `Alice Nguyen` and `Customer name` are **values**. External input should only fill value positions controlled by the application.
 
-HTML có thể biểu diễn thuộc tính theo nhiều dạng:
+HTML can represent attributes in several forms:
 
 ~~~html
-<div title="Giá trị trong nháy kép">...</div>
-<div title='Giá trị trong nháy đơn'>...</div>
-<div title=mot_gia_tri_khong_nhay>...</div>
+<div title="Double-quoted value">...</div>
+<div title='Single-quoted value'>...</div>
+<div title=an_unquoted_value>...</div>
 ~~~
 
-Về bảo mật, **ưu tiên luôn đặt giá trị động trong dấu nháy**. Giá trị không có dấu nháy có nhiều ký tự cần tránh hơn, bao gồm khoảng trắng và một số ký hiệu đặc biệt; dùng một giá trị do người dùng quyết định ở vị trí không được quote làm code khó kiểm tra và dễ phát sinh lỗi.
+For security, **prefer always placing dynamic values in quotes**. Unquoted values have more characters to guard against, including whitespace and certain special symbols; placing a user-controlled value in an unquoted position makes code hard to verify and error-prone.
 
-### 2.1. Ba tình huống khi đưa cùng một chuỗi vào HTML
+### 2.1. Three scenarios when placing the same string into HTML
 
-| Vị trí | Mẫu | Vấn đề cần kiểm soát |
+| Position | Pattern | Issue to control |
 | --- | --- | --- |
-| HTML text | `<span>DATA</span>` | Dữ liệu không tạo tag/markup ngoài ý định |
-| Quoted attribute | `<input value="DATA">` | Dữ liệu không kết thúc dấu nháy hoặc tạo thuộc tính mới |
-| Unquoted attribute | `<input value=DATA>` | Khoảng trắng, dấu nháy và nhiều ký tự có thể đổi ranh giới token |
+| HTML text | `<span>DATA</span>` | Data does not create unintended tags/markup |
+| Quoted attribute | `<input value="DATA">` | Data does not terminate quotes or create new attributes |
+| Unquoted attribute | `<input value=DATA>` | Whitespace, quotes, and many characters can shift token boundaries |
 
-Ngoài ba tình huống này còn có **ngữ cảnh con**: giá trị `href` là URL, `style` là CSS, `onclick` là mã JavaScript và `srcdoc` là HTML của một tài liệu khác. Với chúng, HTML attribute encoding **cần nhưng không đủ** hoặc thậm chí không phải cách phù hợp để cho phép nội dung tùy ý.
+Beyond these three scenarios lie **subcontexts**: `href` values are URLs, `style` is CSS, `onclick` is JavaScript code, and `srcdoc` is HTML of another document. For these, HTML attribute encoding is **necessary but insufficient**—or not even the right approach to permit arbitrary content.
 
-### 2.2. Sơ đồ đường đi từ input tới browser
+### 2.2. Flow diagram from input to browser
 
 ~~~mermaid
 flowchart TD
-    A["Dữ liệu không tin cậy<br/>request / database / webhook"] --> B["Xác thực quyền + schema validation"]
-    B --> C{"Đặt dữ liệu vào đâu?"}
-    C --> D["Text / attribute value<br/>được framework bind"]
-    C --> E["Nối raw vào HTML source"]
-    D --> F["Encoding theo context"]
-    E --> G["HTML parser có thể hiểu<br/>nhầm thành syntax"]
+    A["Untrusted data<br/>request / database / webhook"] --> B["Permission check + schema validation"]
+    B --> C{"Where is data placed?"}
+    C --> D["Text / attribute value<br/>bound by framework"]
+    C --> E["Concatenated raw into HTML source"]
+    D --> F["Context-specific encoding"]
+    E --> G["HTML parser may misinterpret<br/>as syntax"]
     F --> H["HTML parser"]
     G --> H
-    H --> I{"Thuộc tính có interpreter con?"}
-    I -->|Không| J["Giá trị dữ liệu"]
+    H --> I{"Does attribute have a sub-interpreter?"}
+    I -->|No| J["Data value"]
     I -->|URL| K["URL policy + URL parser"]
-    I -->|JavaScript / CSS / srcdoc| L["Không nhận raw code;<br/>dùng API/DSL hạn chế"]
+    I -->|JavaScript / CSS / srcdoc| L["Do not accept raw code;<br/>use restricted API/DSL"]
 ~~~
 
-**Điểm quyết định:** vị trí của dữ liệu trong output phải được xác định **trước khi chọn encoder**. Một hàm HTML escaping dùng bừa cho mọi trường hợp không thay thế được việc nhận diện sink.
+**Decision point:** the data's position in output must be determined **before selecting an encoder**. An HTML escaping function applied indiscriminately to every case does not substitute for identifying the sink.
 
-## 3. Ví dụ lỗi: dữ liệu kết thúc thuộc tính sớm
+## 3. Bug example: data terminating an attribute early
 
-Giả sử ứng dụng tạo HTML bằng cách nối chuỗi:
+Suppose an application builds HTML via string concatenation:
 
 ~~~python
 def render_search_box_unsafe(query: str) -> str:
     return '<input name="q" value="' + query + '">'
 ~~~
 
-Nếu người dùng nhập:
+If a user enters:
 
 ~~~text
 " data-preview="enabled
 ~~~
 
-HTML được tạo thành:
+The generated HTML becomes:
 
 ~~~html
 <input name="q" value="" data-preview="enabled">
 ~~~
 
-Tác giả chương trình chỉ định tạo `name` và `value`, nhưng parser có thể nhận thêm thuộc tính `data-preview`. Đây là ví dụ **thay đổi cấu trúc HTML không mang hành vi phá hoại** để minh họa *attribute breakout*. Trong tình huống thực tế, việc tạo một thuộc tính hoặc cấu trúc ngoài ý định có thể mở đường cho HTML injection/XSS tùy thuộc tag, attribute, browser và chính sách hệ thống.
+The program's author intended to create `name` and `value`, yet the parser can receive an additional `data-preview` attribute. This is a **non-destructive HTML structural modification** example illustrating *attribute breakout*. In real situations, creating an unintended attribute or structure can open paths to HTML injection/XSS depending on the tag, attribute, browser, and system policies.
 
-**Nguyên nhân gốc không phải người dùng nhập một ký tự “xấu”, mà là ứng dụng đặt chuỗi đó vào source HTML mà không có encoding cho attribute context.**
+**The root cause is not that the user entered a “bad” character, but that the application placed the string into HTML source without encoding for the attribute context.**
 
-### 3.1. Dùng encoder thay vì nối raw
+### 3.1. Using an encoder instead of raw concatenation
 
-Python cung cấp `html.escape` có tham số `quote=True` để xử lý một tập ký tự quan trọng khi sinh HTML:
+Python provides `html.escape` with parameter `quote=True` to handle a key set of characters when generating HTML:
 
 ~~~python
 from html import escape
@@ -131,159 +131,159 @@ def render_search_box(query: str) -> str:
     return '<input name="q" value="' + safe_value + '">'
 ~~~
 
-Với đầu vào ở trên, phần source giá trị sẽ có dạng:
+With the input above, the value source takes the form:
 
 ~~~html
 <input name="q" value="&quot; data-preview=&quot;enabled">
 ~~~
 
-HTML parser hiểu toàn bộ phần đã encode là **một giá trị `value`**. Không có thuộc tính `data-preview` mới do input tạo ra.
+The HTML parser understands the entire encoded segment as **one `value` value**. No new `data-preview` attribute is created by the input.
 
-**Lưu ý:** ví dụ trên cho mục đích học tập khi tạo một fragment HTML đơn giản. Trong ứng dụng thực, **template engine có autoescape đúng context** hoặc DOM/framework binding thường dễ bảo trì và ít lỗi hơn việc tự nối HTML dù đã gọi `html.escape`.
+**Note:** the example above is for learning purposes when producing a simple HTML fragment. In real applications, a **template engine with context-aware autoescaping** or DOM/framework binding is usually easier to maintain and less error-prone than manually concatenating HTML even when calling `html.escape`.
 
-## 4. Các ký tự cần encode trong quoted attribute
+## 4. Characters requiring encoding in quoted attributes
 
-Ở HTML attribute value context, các ký tự có ý nghĩa cú pháp và ký tự tham chiếu entity cần được xử lý theo quy tắc của HTML.
+In HTML attribute value context, syntactically significant characters and entity reference characters must be handled per HTML rules.
 
-| Ký tự dữ liệu | Dạng HTML entity thường dùng | Lý do |
+| Data character | Common HTML entity form | Reason |
 | --- | --- | --- |
-| `&` | `&amp;` | Ngăn dữ liệu bị hiểu thành character reference; bảo toàn giá trị literal |
-| `<` | `&lt;` | Tránh ký hiệu mở markup và hỗ trợ serialize an toàn |
-| `>` | `&gt;` | Tránh ký hiệu kết thúc markup trong HTML source |
-| `"` | `&quot;` | Không kết thúc giá trị bọc trong dấu nháy kép |
-| `'` | `&#x27;` hoặc `&#39;` | Không kết thúc giá trị bọc trong dấu nháy đơn |
+| `&` | `&amp;` | Prevents data from being read as a character reference; preserves literal value |
+| `<` | `&lt;` | Avoids markup-opening symbol and supports safe serialization |
+| `>` | `&gt;` | Avoids markup-closing symbol in HTML source |
+| `"` | `&quot;` | Does not terminate values wrapped in double quotes |
+| `'` | `&#x27;` or `&#39;` | Does not terminate values wrapped in single quotes |
 
-Đây là những dạng tham khảo phổ biến, **không bắt buộc dùng đúng một chuỗi entity duy nhất**. Các thư viện có thể dùng numeric character references tương đương. Không nên tự viết hàng loạt `replace(...)`; hãy dùng **HTML attribute encoder** đã được kiểm chứng.
+These are common reference forms; **there is no requirement to use one exact entity spelling**. Libraries may use equivalent numeric character references. Do not write a string of `replace(...)` calls yourself; use a proven **HTML attribute encoder**.
 
-### 4.1. Có phải lúc nào cả hai dấu nháy đều cần encode?
+### 4.1. Do both quote types always need encoding?
 
-Nếu giá trị được bọc trong **nháy kép**, dấu nháy kép là ký tự trực tiếp chấm dứt attribute value; dấu nháy đơn không có vai trò tương tự trong chính ngữ cảnh ấy. Nếu bọc trong **nháy đơn**, điều ngược lại xảy ra. Nhiều encoder thông dụng encode **cả hai dấu nháy** để dùng ổn định với quoted attributes. Đây là lựa chọn thực tế tốt.
+If a value is wrapped in **double quotes**, the double quote is the character that directly terminates the attribute value; the single quote has no equivalent role in that exact context. When wrapped in **single quotes**, the reverse applies. Many common encoders encode **both quote types** to work reliably with quoted attributes. This is a good practical choice.
 
-Tuy nhiên, **không vì có encoder encode dấu nháy mà được bỏ dấu nháy quanh attribute**. Giá trị không quote còn có các quy tắc delimiter khác và nên được tránh hoàn toàn đối với dữ liệu động.
+However, **having an encoder that encodes quotes does not mean you may omit quotes around attributes**. Unquoted values have different delimiter rules and should be avoided completely for dynamic data.
 
-### 4.2. Không tự encode các dấu đặc biệt theo cảm tính
+### 4.2. Do not encode special characters by guesswork
 
-Ví dụ:
+Example:
 
 ~~~python
-# Không nên tự xây encoder thiếu ngữ cảnh.
+# Do not build an ad-hoc contextless encoder.
 safe = user_input.replace('"', "&quot;")
 ~~~
 
-Đoạn này chưa xử lý `&`, dấu nháy đơn và các trường hợp encoding khác; dễ dẫn đến lỗi double encoding hoặc thiếu encoding sau khi code được tái sử dụng ở ngữ cảnh khác.
+This snippet misses `&`, single quotes, and other encoding cases; it easily leads to double-encoding bugs or missing encoding when code is reused in another context.
 
-**Không dùng HTML escaping để xử lý CSS, JavaScript, URL scheme hoặc template expression source.** Một giá trị có thể được encode đúng ở tầng HTML nhưng vẫn nguy hiểm khi được một parser lồng bên trong đánh giá.
+**Do not use HTML escaping to sanitize CSS, JavaScript, URL schemes, or template expression source.** A value can be properly encoded at the HTML layer yet remain dangerous when evaluated by an inner nested parser.
 
-## 5. Luôn quote giá trị động của thuộc tính
+## 5. Always quote dynamic attribute values
 
-So sánh hai mẫu:
+Compare two patterns:
 
 ~~~html
-<!-- KHÔNG NÊN: attribute value động không có dấu nháy -->
+<!-- DISCOURAGED: unquoted dynamic attribute value -->
 <input value={{ user_name }}>
 
-<!-- NÊN: attribute value động có dấu nháy -->
+<!-- RECOMMENDED: quoted dynamic attribute value -->
 <input value="{{ user_name }}">
 ~~~
 
-Ví dụ giả định template engine có autoescaping HTML bật và `user_name` được truyền như context variable, không phải source template do user viết.
+The example assumes a template engine with HTML autoescaping enabled and `user_name` passed as a context variable, not user-written template source.
 
-Ở bản không quote, nếu `user_name` chứa khoảng trắng, parser có thể hiểu phần sau là token thuộc tính mới nếu escaping không đủ cho unquoted context. **Quoting làm ranh giới rõ ràng và đơn giản hóa quy tắc encoding**.
+In the unquoted version, if `user_name` contains spaces, the parser can read the following part as a new attribute token if escaping is insufficient for unquoted contexts. **Quoting makes boundaries explicit and simplifies encoding rules**.
 
-### 5.1. Lỗi thường gặp khi đổi style HTML
+### 5.1. Common mistake when switching HTML style
 
-Một team có thể dùng cùng biến trong hai template:
+A team might use the same variable in two templates:
 
 ~~~html
 <input title="{{ note }}">
 <input title={{ note }}>
 ~~~
 
-Dù cả hai trông tương tự, **không được dùng kết luận an toàn từ bản thứ nhất để mặc định bản thứ hai đúng**. Với dữ liệu động, quy tắc review là: **quote + encoder của attribute context**, không phụ thuộc may mắn của tập input hiện tại.
+Even though both look similar, **do not carry over safety conclusions from the first to assume the second is right**. For dynamic data, the review rule is: **quotes + attribute-context encoder**, not luck with the current input sample.
 
-### 5.2. Thuộc tính boolean không phải chuỗi “true/false” bất kỳ
+### 5.2. Boolean attributes are not arbitrary “true/false” strings
 
-Một số HTML attributes như `disabled`, `checked`, `required` có tính chất **boolean theo sự hiện diện**. Tạo markup dạng `disabled="false"` vẫn có thể làm phần tử **bị vô hiệu hóa** vì thuộc tính hiện diện.
+Certain HTML attributes such as `disabled`, `checked`, and `required` act as **presence-based booleans**. Generating markup like `disabled="false"` can still cause the element **to be disabled** because the attribute is present.
 
-Không tạo các thuộc tính như vậy bằng string interpolation tùy ý:
+Do not create such attributes via arbitrary string interpolation:
 
 ~~~html
-<!-- Có thể không có nghĩa như người viết nghĩ -->
-<button disabled="{{ user_flag }}">Lưu</button>
+<!-- May not mean what the author thinks -->
+<button disabled="{{ user_flag }}">Save</button>
 ~~~
 
-Thay vào đó, dùng template condition do server kiểm soát hoặc framework DOM property binding:
+Instead, use server-controlled template conditions or framework DOM property bindings:
 
 ~~~javascript
 button.disabled = Boolean(isDisabledByTrustedPolicy);
 ~~~
 
-`isDisabledByTrustedPolicy` phải là kết quả logic được server/ứng dụng kiểm chứng; khả năng bật hoặc tắt UI không thay cho authorization ở API.
+`isDisabledByTrustedPolicy` must be the result of server/application-verified logic; toggling UI enable/disable states does not replace API authorization.
 
-## 6. HTML attribute encoding khác HTML text encoding
+## 6. HTML attribute encoding differs from HTML text encoding
 
-Khi dữ liệu nằm trong body text:
+When data sits in body text:
 
 ~~~html
 <p>{{ display_name }}</p>
 ~~~
 
-mục tiêu chính là ngăn text trở thành markup. Khi dữ liệu nằm trong thuộc tính:
+the main goal is stopping text from becoming markup. When data sits in an attribute:
 
 ~~~html
 <input aria-label="{{ display_name }}">
 ~~~
 
-mục tiêu còn bao gồm **giữ nguyên ranh giới của một attribute value**. Trong nhiều template engine, HTML autoescape cho cả text và quoted attribute values thường đủ để biểu diễn các ký tự đặc biệt thông dụng. Tuy nhiên, cách chọn API encoder chuyên dụng vẫn quan trọng trong các thư viện tách biệt context.
+the goal also includes **preserving the boundary of a single attribute value**. In many template engines, HTML autoescape for both text and quoted attribute values typically handles common special characters. Still, choosing dedicated encoder APIs remains vital in libraries that separate contexts.
 
-| Nơi dùng dữ liệu | Cơ chế phù hợp |
+| Where data is used | Appropriate mechanism |
 | --- | --- |
 | HTML text node | HTML text encoding / safe text binding |
 | HTML quoted attribute value | HTML attribute encoding / quoted attribute binding |
-| HTML attribute name | Chọn **tên literal/allowlist**; không coi là một value có thể escape tùy ý |
-| URL trong `href` | URL construction + scheme/host policy **và** HTML attr binding |
-| JavaScript trong event attribute | Không đưa raw input vào JS source; dùng event listener và data API |
-| CSS trong `style` | Dùng class/preset hoặc CSS property binding với type/value restrictions |
-| HTML trong `srcdoc` | Không cho raw HTML tùy ý; riêng một HTML document sink |
-| Template source | Giữ source tin cậy; input đi qua render variables |
+| HTML attribute name | Choose **literal/allowlisted name**; do not treat as a value to escape arbitrarily |
+| URL in `href` | URL construction + scheme/host policy **and** HTML attr binding |
+| JavaScript in event attribute | Do not put raw input in JS source; use event listeners and data APIs |
+| CSS in `style` | Use classes/presets or CSS property binding with type/value restrictions |
+| HTML in `srcdoc` | Do not allow arbitrary raw HTML; separate HTML document sink |
+| Template source | Keep source trusted; pass input through render variables |
 
-**Đừng dựa vào tên gọi “HTML escape” để suy luận an toàn cho mọi nơi.** Phải xác minh library/framework có hỗ trợ quoted attribute context thực sự và không có lựa chọn nào tắt escaping.
+**Do not rely on the name “HTML escape” to infer safety everywhere.** Verify that the library/framework genuinely supports quoted attribute contexts and has no option disabling escaping.
 
-## 7. Browser sẽ decode HTML entities như thế nào?
+## 7. How does the browser decode HTML entities?
 
-HTML source an toàn có thể trông như:
+Safe HTML source might look like:
 
 ~~~html
 <input value="&quot; data-preview=&quot;enabled">
 ~~~
 
-Khi browser phân tích, nó **giải mã character references trong attribute value**. Giá trị DOM sau parse là:
+When the browser parses it, it **decodes character references inside the attribute value**. The parsed DOM value is:
 
 ~~~text
 " data-preview="enabled
 ~~~
 
-Điều này **không có nghĩa encoding thất bại**. HTML tokenizer đã quyết định rằng những ký tự được decode nằm **trong giá trị attribute hiện tại**, không phải delimiter ngoài attribute. Dấu nháy được tạo ra khi decode entity **không bị parser dùng lại để đóng thuộc tính** trong cùng lượt tokenize.
+This **does not mean encoding failed**. The HTML tokenizer already determined that the decoded characters lie **within the current attribute value**, not as delimiters outside the attribute. Quotes produced when decoding entities **are not reused by the parser to close the attribute** in the same tokenization pass.
 
-### 7.1. Không double decode rồi ghép lại thành HTML
+### 7.1. Do not double-decode and concatenate back into HTML
 
-Một pipeline có thể gây nguy hiểm nếu:
+A pipeline becomes dangerous if:
 
-1. Dữ liệu được HTML-encode trước khi xuất.
-2. Một helper/browser code lấy giá trị đã decode.
-3. Code nối giá trị đó vào một chuỗi HTML source mới.
-4. `innerHTML` hoặc một HTML parser khác parse source lần nữa.
+1. Data is HTML-encoded before output.
+2. A helper or browser script reads the decoded value.
+3. Code concatenates that value into a new HTML source string.
+4. `innerHTML` or another HTML parser parses the source again.
 
-Ví dụ:
+Example:
 
 ~~~javascript
 const original = input.getAttribute("value");
 
-// ANTI-PATTERN: đưa giá trị đã được decode vào HTML source mới.
+// ANTI-PATTERN: putting the decoded value into new HTML source.
 preview.innerHTML = '<input value="' + original + '">';
 ~~~
 
-Thay vào đó, gán dữ liệu qua DOM properties:
+Instead, assign data via DOM properties:
 
 ~~~javascript
 const field = document.createElement("input");
@@ -292,24 +292,24 @@ field.value = original;
 preview.replaceChildren(field);
 ~~~
 
-**Mỗi lần đưa dữ liệu vào một parser mới là một trust boundary mới.** Không giữ trạng thái “đã escape một lần nên an toàn mãi mãi”.
+**Every time data enters a new parser is a new trust boundary.** Do not keep a mindset of “escaped once so safe forever.”
 
-### 7.2. Vì sao phải encode dấu &?
+### 7.2. Why must `&` be encoded?
 
-Nếu input ban đầu chứa chuỗi ký tự literal `&quot;` và ứng dụng muốn **hiển thị chính chuỗi ấy**, dấu `&` phải được encode thành `&amp;` trong HTML source. Nếu không, trình duyệt có thể hiểu `&quot;` là một character reference và hiển thị dấu nháy thay vì sáu ký tự dữ liệu ban đầu.
+If the original input contains the literal six-character string `&quot;` and the application wants to **display that exact string**, `&` must be encoded as `&amp;` in HTML source. Otherwise, the browser will interpret `&quot;` as a character reference and display a quote mark instead of the original six data characters.
 
-Điểm quan trọng là **giữ nguyên giá trị dữ liệu**, không phải chỉ ngăn thay đổi cấu trúc.
+What matters is **preserving the data value**, not merely preventing structural breaks.
 
-## 8. Python/Jinja2: attribute binding với autoescape
+## 8. Python/Jinja2: attribute binding with autoescape
 
-Trong Jinja2, một cách an toàn phổ biến là giữ template source do code kiểm soát, đưa giá trị user vào **render context** và bật autoescape cho HTML:
+In Jinja2, a common safe approach keeps template source controlled by code, passes user values into the **render context**, and enables HTML autoescape:
 
 ~~~python
 from jinja2 import DictLoader, Environment, select_autoescape
 
 TEMPLATES = {
     "profile.html": """
-        <label for="display-name">Tên hiển thị</label>
+        <label for="display-name">Display name</label>
         <input
             id="display-name"
             type="text"
@@ -340,35 +340,35 @@ def render_profile(display_name: str, label: str) -> str:
     )
 ~~~
 
-**Vì sao an toàn hơn nối chuỗi raw?**
+**Why is this safer than raw concatenation?**
 
-- `value` và `aria-label` là tên thuộc tính cố định.
-- Dấu nháy bao quanh giá trị được viết **trong template source**.
-- Autoescape xử lý dữ liệu trước khi tạo HTML output.
-- Chuỗi user có dấu nháy, `<` hoặc `&` vẫn được dùng như **value**.
-- Không compile nội dung user thành template source ở một bước sau.
+- `value` and `aria-label` are fixed attribute names.
+- Quotes enclosing values are written **in the template source**.
+- Autoescape processes data before generating HTML output.
+- User strings with quotes, `<`, or `&` remain **values**.
+- User content is never compiled as template source in a subsequent step.
 
-### 8.1. Những cách vô tình tắt bảo vệ trong Jinja
+### 8.1. Ways protection is accidentally disabled in Jinja
 
 ~~~html
-<!-- KHÔNG NÊN với input chưa được tin cậy: bỏ escaping -->
+<!-- DISCOURAGED with untrusted input: skips escaping -->
 <input value="{{ display_name | safe }}">
 ~~~
 
-Và:
+And:
 
 ~~~python
 from markupsafe import Markup
 
-# KHÔNG NÊN: đánh dấu input raw là HTML trusted.
+# DISCOURAGED: marking raw input as trusted HTML.
 trusted = Markup(user_input)
 ~~~
 
-Filter `safe` hoặc `Markup(...)` chỉ phù hợp khi giá trị thực sự là **HTML đã được kiểm soát nguồn và xử lý theo chính sách**. Không dùng để “sửa” việc dấu nháy hiển thị dưới dạng entity trong HTML source: browser sẽ decode entity đúng khi đọc value.
+The `safe` filter or `Markup(...)` is appropriate only when the value is genuinely **HTML with verified provenance and policy-compliant sanitization**. Do not use them to “fix” quotes appearing as entities in HTML source: the browser decodes entities properly when reading the value.
 
-### 8.2. Flask render_template và render_template_string
+### 8.2. Flask render_template and render_template_string
 
-Với Flask, hướng phổ biến:
+With Flask, the common pattern:
 
 ~~~python
 from flask import render_template, request
@@ -379,15 +379,15 @@ def profile():
     return render_template(
         "profile.html",
         display_name=display_name,
-        label="Tên hiển thị",
+        label="Display name",
     )
 ~~~
 
-Tên template nên do server chọn, file template nằm trong nguồn tin cậy, và biến được đi qua context. `render_template_string` **không tự nguy hiểm** khi source là literal tin cậy; rủi ro SSTI xuất hiện nếu user content trở thành source được parse. Đó là **lớp lỗi khác** bên cạnh HTML attribute injection.
+Template names should be chosen by the server, template files reside in trusted sources, and variables pass through the context. `render_template_string` **is not automatically dangerous** when the source is a trusted literal; SSTI risk arises if user content becomes parsed source. That is a **separate vulnerability class** alongside HTML attribute injection.
 
-## 9. Java: sử dụng encoder cho HTML attribute
+## 9. Java: using an encoder for HTML attributes
 
-Trong ứng dụng Java sinh HTML bằng code, nên dùng một encoder hỗ trợ context cụ thể, ví dụ thư viện **OWASP Java Encoder** với API `Encode.forHtmlAttribute(...)` (cần khai báo dependency phù hợp dự án).
+In Java applications generating HTML in code, use a context-specific encoder such as the **OWASP Java Encoder** library with `Encode.forHtmlAttribute(...)` (declaring the appropriate project dependency).
 
 ~~~java
 import org.owasp.encoder.Encode;
@@ -405,23 +405,23 @@ public final class ProfileHtml {
 }
 ~~~
 
-**Ý nghĩa của `Encode.forHtmlAttribute`:** encode chuỗi như **giá trị của HTML attribute**, không phải như một thuộc tính có tên hoặc ngữ nghĩa tùy ý. Tên `value` và cấu trúc thẻ vẫn phải được code kiểm soát.
+**Meaning of `Encode.forHtmlAttribute`:** encodes a string as the **value of an HTML attribute**, not as an arbitrary attribute name or semantics. The `value` name and tag structure must still be controlled by code.
 
-Dù có encoder, việc trực tiếp ghép HTML dài thường khó review; với nhiều view, một template engine có autoescape đúng cấu hình hoặc một DOM/component framework là lựa chọn tốt hơn.
+Even with an encoder, concatenating large HTML fragments directly is hard to review; for full views, a properly configured autoescaping template engine or DOM/component framework is better.
 
-### 9.1. Không dùng nhầm encoder giữa context
+### 9.1. Do not mix encoders across contexts
 
-- Encoder HTML attribute không phải encoder cho **JavaScript source**.
-- URL encoding chỉ dành cho **URL components** theo rules của URL; nó không thay HTML attribute encoding khi URL được đưa vào HTML source.
-- XML escaping và HTML5 parsing không có mọi chi tiết giống nhau; hãy chọn API đúng output format.
-- CSV escaping không thay HTML escaping, kể cả một field có nguồn từ CSV.
-- SQL parameter binding không ngăn XSS khi nội dung DB được đưa vào HTML.
+- An HTML attribute encoder is not an encoder for **JavaScript source**.
+- URL encoding is only for **URL components** per URL rules; it does not replace HTML attribute encoding when a URL is put into HTML source.
+- XML escaping and HTML5 parsing do not share every detail; pick the API matching the output format.
+- CSV escaping does not replace HTML escaping, even for a field originating from CSV.
+- SQL parameter binding does not prevent XSS when DB content is placed into HTML.
 
-Nếu giá trị đã được encode và sau đó ứng dụng chuyển sang một sink khác (HTML text, JS code, CSS hoặc JSON), hãy **giữ dữ liệu gốc như data** và dùng cơ chế theo sink mới, không copy chuỗi entity đã encode như một “safe string” toàn cục.
+If an encoded value is later moved by the application to another sink (HTML text, JS code, CSS, or JSON), **keep the original data as data** and apply the mechanism for the new sink rather than copying an entity-encoded string as a global “safe string.”
 
-## 10. JavaScript DOM: tránh tạo markup string
+## 10. JavaScript DOM: avoid building markup strings
 
-Khi tạo giao diện ở browser, cách đáng tin cậy hơn là dùng DOM API cho các thuộc tính và text cố định:
+When building UI in the browser, the more reliable approach is using DOM APIs for fixed attributes and text:
 
 ~~~javascript
 function makeProfileInput(userName) {
@@ -433,44 +433,44 @@ function makeProfileInput(userName) {
   input.type = "text";
   input.name = "display_name";
   input.value = userName;
-  input.setAttribute("aria-label", "Tên hiển thị");
+  input.setAttribute("aria-label", "Display name");
 
   return input;
 }
 ~~~
 
-Ở đây `input.value = userName` đặt giá trị qua property API, không bắt browser parse một chuỗi HTML như source. Dấu nháy trong `userName` chỉ là dữ liệu input.
+Here `input.value = userName` sets the value via property API, avoiding forcing the browser to parse an HTML string as source. Quotes inside `userName` are simply input data.
 
-So sánh:
+Compare:
 
 ~~~javascript
-// KHÔNG AN TOÀN: dynamic HTML source với attribute value raw.
+// UNSAFE: dynamic HTML source with raw attribute value.
 container.innerHTML =
   '<input name="display_name" value="' + userName + '">';
 
-// NÊN: tạo element và gán data qua DOM API.
+// RECOMMENDED: create element and assign data via DOM API.
 const field = document.createElement("input");
 field.name = "display_name";
 field.value = userName;
 container.replaceChildren(field);
 ~~~
 
-### 10.1. setAttribute có luôn an toàn không?
+### 10.1. Is setAttribute always safe?
 
-**Không.** `setAttribute("title", userText)` đặt text vào một thuộc tính có ngữ nghĩa văn bản và thường không đi qua HTML markup parser. Nhưng `setAttribute("onclick", userCode)` đặt giá trị vào **event-handler code context**, nơi browser có thể xử lý như JavaScript. Tương tự, `setAttribute("href", rawUrl)` không tự xác minh URL scheme và `setAttribute("style", rawCss)` vẫn giao dữ liệu cho CSS parser.
+**No.** `setAttribute("title", userText)` puts text into a text-semantic attribute and normally bypasses the HTML markup parser. Yet `setAttribute("onclick", userCode)` places the value into an **event-handler code context**, where the browser can evaluate it as JavaScript. Similarly, `setAttribute("href", rawUrl)` does not validate the URL scheme, and `setAttribute("style", rawCss)` hands data to the CSS parser.
 
-DOM API giúp bỏ bước **HTML serialization/parsing** nhưng không tự vô hiệu hóa **interpreter con của attribute**.
+DOM APIs eliminate the **HTML serialization/parsing** step, but do not automatically disable **attribute sub-interpreters**.
 
-### 10.2. Đặt tên thuộc tính cố định
+### 10.2. Keep attribute names fixed
 
-Không nên:
+Avoid:
 
 ~~~javascript
-// KHÔNG NÊN: attribute name đến thẳng từ user input.
+// DISCOURAGED: attribute name comes directly from user input.
 element.setAttribute(requestedAttribute, userValue);
 ~~~
 
-Thay vào đó, chỉ cho phép những **thuộc tính literal phù hợp sản phẩm**:
+Instead, permit only **product-appropriate literal attributes**:
 
 ~~~javascript
 const ALLOWED_TEXT_ATTRIBUTES = new Set([
@@ -490,11 +490,11 @@ function setAllowedTextAttribute(element, name, value) {
 }
 ~~~
 
-Danh sách này chỉ gồm các thuộc tính có semantics tương đối phù hợp cho text trong **tình huống minh họa**. Production cần xem từng tag, role, privacy và nơi giá trị sẽ được dùng tiếp.
+This list includes attributes with relatively text-appropriate semantics for an **illustrative scenario**. Production code must evaluate each tag, role, privacy aspect, and downstream use.
 
-## 11. React, Vue và framework binding
+## 11. React, Vue, and framework bindings
 
-Các framework UI hiện đại thường cung cấp **data binding** để gán text và attributes mà không phải tự nối một string HTML. Ví dụ React JSX:
+Modern UI frameworks normally provide **data binding** to assign text and attributes without concatenating HTML strings manually. React JSX example:
 
 ~~~jsx
 function ProfileField({ displayName, description }) {
@@ -510,7 +510,7 @@ function ProfileField({ displayName, description }) {
 }
 ~~~
 
-Nếu `displayName`/`description` là string thông thường, React sẽ dùng cơ chế render/binding của framework thay vì yêu cầu lập trình viên tự đưa raw text vào HTML source. Điều này giúp giảm nguy cơ **attribute breakout**. Tuy vậy, framework không tự xác định quyền của người dùng hoặc policy của những thuộc tính có ngữ nghĩa đặc biệt.
+When `displayName`/`description` are ordinary strings, React uses the framework's rendering/binding mechanism instead of requiring raw text insertion into HTML source. This reduces **attribute breakout** risks. Still, frameworks do not enforce user permissions or policies for attributes with special semantics.
 
 Vue:
 
@@ -525,46 +525,46 @@ Vue:
 </template>
 ~~~
 
-Đây là binding cho các **tên thuộc tính cố định**. Với Vue, tránh dùng `v-html` để đưa HTML ngoài vào DOM nếu không có chính sách sanitization phù hợp. Tương tự, React có `dangerouslySetInnerHTML` cần đánh giá riêng.
+This binds **fixed attribute names**. In Vue, avoid using `v-html` to insert external HTML into the DOM without an appropriate sanitization policy. Likewise, React's `dangerouslySetInnerHTML` requires separate evaluation.
 
-### 11.1. URL vẫn cần policy
+### 11.1. URLs still need policy
 
 ~~~jsx
-// Chưa đủ nếu rawUrl do bên ngoài điều khiển.
-<a href={rawUrl}>Mở liên kết</a>
+// Insufficient if rawUrl is externally controlled.
+<a href={rawUrl}>Open link</a>
 ~~~
 
-Việc `href` được bind qua JSX không chứng minh URL scheme/host đáng tin. Cần dùng **URL policy** phù hợp trước khi đặt value; nhiều framework có các cơ chế cảnh báo/hạn chế riêng theo phiên bản, nhưng không nên dựa hoàn toàn vào mặc định nếu ứng dụng cho phép điều hướng tới URL ngoài.
+Binding `href` through JSX does not prove the URL scheme/host is trusted. Apply an appropriate **URL policy** before setting the value; while frameworks have version-specific warnings/restrictions, do not rely solely on defaults if the app permits external URL navigation.
 
-### 11.2. Không đưa text ngoài vào event-handler source
+### 11.2. Do not put external text into event-handler source
 
 ~~~jsx
-// NÊN: handler là code tin cậy; giá trị là data.
+// RECOMMENDED: handler is trusted code; value is data.
 <button onClick={() => openAuthorizedDocument(documentId)}>
-  Mở tài liệu
+  Open document
 </button>
 ~~~
 
-`openAuthorizedDocument` còn phải xác minh quyền tài liệu ở backend. Framework binding không thay thế API authorization. Không biến một chuỗi nhận từ client thành source JavaScript handler.
+`openAuthorizedDocument` must still verify document permissions on the backend. Framework binding does not replace API authorization. Never turn a client-received string into JavaScript handler source.
 
-## 12. URL attributes: encoding không thay kiểm tra URL
+## 12. URL attributes: encoding does not replace URL checks
 
-Giá trị của `href`, `src`, `action`, `formaction` và một số URL-valued attributes vừa nằm trong **HTML attribute** vừa được browser hiểu là **URL** hoặc tài nguyên.
+Values of `href`, `src`, `action`, `formaction`, and other URL-valued attributes sit inside an **HTML attribute** while also being interpreted by the browser as **URLs** or resources.
 
-Ví dụ:
+Example:
 
 ~~~html
-<a href="{{ destination }}">Xem tài liệu</a>
+<a href="{{ destination }}">View document</a>
 ~~~
 
-Nếu template engine autoescape, dấu nháy và `&` sẽ không phá HTML attribute. Tuy nhiên, **URL đã được encode hợp lệ trong HTML vẫn có thể là một URL có scheme hoặc đích không được phép**.
+If the template engine autoescapes, quotes and `&` will not break out of the HTML attribute. However, a **URL validly encoded in HTML can still carry a disallowed scheme or destination**.
 
-### 12.1. Hai bước kiểm soát độc lập
+### 12.1. Two independent control steps
 
-1. **Xây và kiểm tra URL**: scheme, origin/host, path, redirect, userinfo và những hạn chế khác theo mục đích.
-2. **Đặt URL vào HTML quoted attribute** bằng template engine/DOM property/attribute encoder phù hợp.
+1. **Construct and validate the URL:** scheme, origin/host, path, redirects, userinfo, and other constraints matching the purpose.
+2. **Place the URL into a quoted HTML attribute** using an appropriate template engine/DOM property/attribute encoder.
 
-Ví dụ xây link với **đường dẫn nội bộ do server định nghĩa**:
+Example building a link with a **server-defined internal path**:
 
 ~~~python
 from urllib.parse import urlencode
@@ -575,23 +575,23 @@ def product_link(product_id: str) -> str:
     if not (1 <= len(product_id) <= 64) or not product_id.isalnum():
         raise ValueError("Invalid product ID")
 
-    # Path cố định, data chỉ đi vào query parameter đã encode cho URL.
+    # Fixed path; data goes solely into URL-encoded query parameter.
     return "/products/view?" + urlencode({"id": product_id})
 ~~~
 
-Sau đó, trong Jinja2:
+Then, in Jinja2:
 
 ~~~html
-<a href="{{ product_url }}">Xem sản phẩm</a>
+<a href="{{ product_url }}">View product</a>
 ~~~
 
-`urlencode` bảo vệ **URL query component**, còn HTML autoescape bảo vệ **HTML attribute context**. Nếu `product_url` được tạo từ input raw tùy ý thay vì từ server-controlled URL builder, cần thêm chính sách chặn URL nguy hiểm.
+`urlencode` protects the **URL query component**, while HTML autoescape protects the **HTML attribute context**. If `product_url` were built from arbitrary raw input rather than a server-controlled URL builder, a policy blocking dangerous URLs would be required.
 
-### 12.2. Không chỉ kiểm tra chuỗi bắt đầu bằng "http"
+### 12.2. Do not merely check if the string starts with "http"
 
-Các kiểm tra dạng `rawUrl.startswith("http")` hoặc chuỗi con `"example.org" in rawUrl` dễ sai. URL parser có các quy tắc về scheme, host, dấu gạch chéo, encoding, userinfo và redirect. Nếu cho phép liên kết ngoài, nên dùng thư viện URL chuẩn và **allowlist scheme như `https` cùng host/origin đúng mục đích**; đồng thời xem xét redirect và chính sách tải resource.
+Checks like `rawUrl.startswith("http")` or substring `"example.org" in rawUrl` are error-prone. URL parsers have rules for schemes, hosts, slashes, encodings, userinfo, and redirects. When permitting external links, use a standard URL library and **allowlist schemes like `https` along with exact purpose-matched hosts/origins**; also evaluate redirects and resource loading policies.
 
-Một ví dụ policy thu hẹp cho link ngoài (chỉ minh họa, không phải URL verifier tổng quát):
+A narrow example policy for external links (illustrative only, not a universal URL verifier):
 
 ~~~python
 from urllib.parse import urlsplit
@@ -617,39 +617,39 @@ def validate_external_link(raw: str) -> str:
     return raw
 ~~~
 
-**Phạm vi:** ví dụ dành cho **liên kết hiển thị** với host cố định. Nó không phải chính sách đủ cho server-side URL fetching hay SSRF; trường hợp fetch cần kiểm soát DNS/IP, redirect, network egress và TLS. Với URL rối, cũng cần thống nhất parser của backend và browser, kiểm tra normalize/encoding và canonicalization phù hợp.
+**Scope:** this example is for **displayed links** to a fixed host. It is not sufficient for server-side URL fetching or SSRF; fetching requires DNS/IP, redirect, network egress, and TLS controls. For tricky URLs, also align backend and browser parsers, and verify proper normalization/encoding and canonicalization.
 
-### 12.3. Tránh những attribute có thể gây tác dụng ngoài ý định
+### 12.3. Avoid attributes that can trigger unintended effects
 
-Ngay cả URL hợp lệ có thể dẫn đến lộ dữ liệu qua request tải ảnh, tracking, submit form hoặc mở trang ngoài. Cần chọn đúng attribute/tag, CSP, referrer policy, navigation policy và authorization. Đối với link mở tab mới, dùng `rel="noopener noreferrer"` theo mục tiêu bảo mật/riêng tư phù hợp.
+Even a valid URL can leak data via image loads, tracking, form submissions, or opening external pages. Select appropriate attributes/tags, CSP, referrer policy, navigation policy, and authorization. For links opening in a new tab, use `rel="noopener noreferrer"` matching security/privacy goals.
 
-**Một chuỗi được HTML-attribute-encode không có nghĩa URL đáng tin.**
+**An HTML-attribute-encoded string does not mean the URL is trustworthy.**
 
-## 13. Event-handler attributes là JavaScript context, không phải text
+## 13. Event-handler attributes are JavaScript context, not text
 
-Một lỗi nghiêm trọng là đưa user input vào event attribute:
+A serious mistake is placing user input into an event attribute:
 
 ~~~html
-<!-- KHÔNG AN TOÀN về thiết kế: data nằm trong JS source. -->
+<!-- UNSAFE by design: data sits inside JS source. -->
 <button onclick="performSearch('{{ search_term }}')">
-  Tìm kiếm
+  Search
 </button>
 ~~~
 
-Cho dù `search_term` được HTML-attribute-encode, browser sẽ **decode HTML character references** trước khi JavaScript engine xử lý nội dung handler. Ở bước thứ hai, dấu nháy hoặc ký tự khác có thể mang ý nghĩa với **JavaScript string literal**.
+Even if `search_term` is HTML-attribute-encoded, the browser **decodes HTML character references** before the JavaScript engine evaluates the handler content. In that second stage, quotes or other characters can carry syntactic meaning inside the **JavaScript string literal**.
 
-Vì vậy:
+Therefore:
 
-- **Không đưa dữ liệu ngoài vào inline event attributes** như `onclick`, `onmouseover`, `onerror`.
-- Không xem HTML escaping là đủ để tạo JavaScript source.
-- Dùng `addEventListener` với code cố định; lấy dữ liệu bằng DOM property hoặc biến được truyền an toàn.
-- Nếu phải truyền dữ liệu từ backend sang JS, dùng JSON serialization/transport được thiết kế đúng context, không ghép trực tiếp vào source JavaScript trong HTML.
+- **Do not place external data into inline event attributes** such as `onclick`, `onmouseover`, or `onerror`.
+- Do not treat HTML escaping as sufficient to build JavaScript source.
+- Use `addEventListener` with fixed code; retrieve data via DOM properties or safely passed variables.
+- If data must pass from backend to JS, use context-appropriate JSON serialization/transport instead of concatenating directly into JavaScript source within HTML.
 
-### 13.1. Cách an toàn hơn
+### 13.1. Safer approach
 
 ~~~html
 <input id="search-term" type="text" value="{{ search_term }}">
-<button id="search-button" type="button">Tìm kiếm</button>
+<button id="search-button" type="button">Search</button>
 ~~~
 
 ~~~javascript
@@ -662,37 +662,37 @@ button.addEventListener("click", () => {
 });
 ~~~
 
-`performSearchWithAuthorizedApi` là interface ứng dụng minh họa. API backend phải kiểm tra input/quyền riêng; việc giữ dữ liệu ngoài khỏi JavaScript source chỉ giải quyết một phần của đường tấn công.
+`performSearchWithAuthorizedApi` is an illustrative application interface. The backend API must still check inputs/permissions separately; keeping external data out of JavaScript source addresses only part of the attack path.
 
-### 13.2. setAttribute không làm event handler an toàn
+### 13.2. setAttribute does not make event handlers safe
 
 ~~~javascript
-// ANTI-PATTERN: DOM API không tự an toàn khi attribute là code.
+// ANTI-PATTERN: DOM API is not automatically safe when the attribute is code.
 button.setAttribute("onclick", untrustedString);
 ~~~
 
-Đây vẫn là đưa text vào **JavaScript handler context**, dù không có phép nối HTML. Cách sửa là **không nhận handler source từ user**.
+This still puts text into a **JavaScript handler context**, even without HTML concatenation. The fix is **never accepting handler source from users**.
 
-## 14. style attribute là CSS context
+## 14. The style attribute is a CSS context
 
-Thuộc tính `style` được HTML parser đọc như attribute value, nhưng sau đó được **CSS parser** đánh giá. HTML attribute encoding chỉ đảm bảo ranh giới dấu nháy/markup, **không hạn chế ngữ nghĩa CSS**.
+The `style` attribute is read by the HTML parser as an attribute value, then evaluated by the **CSS parser**. HTML attribute encoding only protects quote/markup boundaries; it **does not restrict CSS semantics**.
 
 ~~~html
-<!-- Không nên cho client quyết định cả chuỗi CSS -->
+<!-- Do not let the client decide an entire CSS string -->
 <div style="{{ user_supplied_css }}">...</div>
 ~~~
 
-Rủi ro phụ thuộc browser, CSS features, URL loading và chính sách hệ thống. Không dùng một hàm escape HTML rồi xem raw CSS của người dùng là đáng tin.
+Risks depend on browser, CSS features, URL loading, and system policies. Never run an HTML escape function and then treat user-supplied raw CSS as trustworthy.
 
-### 14.1. Chọn class hoặc preset
+### 14.1. Choose classes or presets
 
-Nếu mục tiêu là chọn màu nhãn, hãy nhận enum:
+If the goal is selecting a badge color, accept an enum:
 
 ~~~json
 {"badge_style": "warning"}
 ~~~
 
-Backend/frontend map sang class cố định:
+Backend/frontend maps it to fixed classes:
 
 ~~~javascript
 const CLASS_BY_STYLE = {
@@ -708,167 +708,167 @@ function applyBadgeStyle(element, styleKey) {
 }
 ~~~
 
-Nếu cần CSS property động như kích thước, hãy dùng **typed numeric value với giới hạn và đơn vị cố định**, không nhận nguyên declaration hay stylesheet. Ngay cả `element.style.setProperty(...)` vẫn là giao diện CSS, nên property name và value phải được giới hạn theo nhu cầu.
+If a dynamic CSS property such as size is needed, accept a **typed numeric value with bounds and a fixed unit**, rather than accepting raw declarations or stylesheets. Even `element.style.setProperty(...)` is a CSS interface, so property names and values must be restricted to requirements.
 
-## 15. srcdoc, srcset và các thuộc tính phức hợp
+## 15. srcdoc, srcset, and composite attributes
 
-Không phải mọi attribute nhận một string đơn giản:
+Not every attribute accepts a simple string:
 
-| Thuộc tính / nhóm | Ngữ nghĩa bên trong | Hướng phòng vệ |
+| Attribute / group | Inner semantics | Defense direction |
 | --- | --- | --- |
-| `srcdoc` của `iframe` | **HTML document** được browser parse riêng | Không nhận raw HTML tùy ý; sandbox/isolation/sanitizer theo threat model |
-| `srcset` | Danh sách URL và image descriptors | Xây từ URL/descriptor đã validate; không nối raw list |
-| `style` | CSS declarations | Dùng class/preset hoặc property-specific restrictions |
-| `on*` | JavaScript event handler source | Không nhận data vào code; addEventListener |
+| `iframe` `srcdoc` | **HTML document** parsed separately by browser | Reject arbitrary raw HTML; sandbox/isolation/sanitizer per threat model |
+| `srcset` | List of URLs and image descriptors | Build from validated URLs/descriptors; do not concatenate raw lists |
+| `style` | CSS declarations | Use classes/presets or property-specific restrictions |
+| `on*` | JavaScript event handler source | Reject data in code; use `addEventListener` |
 | `href`, `src`, `action`, `formaction` | URL/navigation/resource | Validate URL semantics, then attr binding |
-| `target` | Nơi mở browsing context | Chọn từ enum và phối hợp `rel` phù hợp |
-| `sandbox` / `allow` trên iframe | Capability policy | Do code tin cậy quyết định, không nhận text tự do |
-| `nonce`, `integrity` | Thuộc tính ảnh hưởng CSP/subresource integrity | Do cơ chế bảo mật của ứng dụng cấp; không cho client tự đặt |
+| `target` | Where to open browsing context | Pick from enum and pair with appropriate `rel` |
+| `sandbox` / `allow` on iframe | Capability policy | Decided by trusted code, no free-form text |
+| `nonce`, `integrity` | Attributes affecting CSP/subresource integrity | Issued by application's security mechanisms; clients cannot set |
 
-### 15.1. srcdoc có thể nhận HTML sau khi attribute được parse
+### 15.1. srcdoc can receive HTML after the attribute is parsed
 
-Một iframe:
+An iframe:
 
 ~~~html
 <iframe srcdoc="{{ user_html }}"></iframe>
 ~~~
 
-có thể được dựng **đúng quoted attribute** nhờ HTML autoescape, nhưng browser vẫn diễn giải giá trị `srcdoc` như **HTML document**. Do đó, nếu user HTML không được kiểm soát, bạn đã tạo một **HTML injection sink mới** bên trong iframe. Cần đánh giá sanitizer, iframe sandbox, origin isolation và policy tài nguyên nếu sản phẩm thật sự yêu cầu render user-authored HTML.
+can be built as a **valid quoted attribute** thanks to HTML autoescape, yet the browser still interprets the `srcdoc` value as an **HTML document**. Therefore, if `user_html` is uncontrolled, you have created a **new HTML injection sink** inside the iframe. Evaluate sanitizers, iframe sandboxing, origin isolation, and resource policies if the product truly requires rendering user-authored HTML.
 
-**HTML attribute encoding không biến một chuỗi HTML tùy ý thành “plain text document” trong `srcdoc`.**
+**HTML attribute encoding does not turn an arbitrary HTML string into a “plain text document” inside `srcdoc`.**
 
-### 15.2. srcset không phải một URL đơn lẻ
+### 15.2. srcset is not a single URL
 
-`srcset` có cú pháp danh sách URL kèm width/density descriptors. Nếu ứng dụng cho client gửi toàn bộ `srcset` raw, một URL validator cho một link đơn có thể không bao phủ hết. Hãy dùng **mảng object có schema** gồm URL đã kiểm soát và width/density hợp lệ, sau đó serialize bằng một builder đáng tin.
+`srcset` has a list syntax of URLs paired with width/density descriptors. If the application lets clients send an entire raw `srcset`, a single-link URL validator may not cover it. Use a **schema-validated array of objects** containing verified URLs and valid widths/densities, then serialize with a trusted builder.
 
-## 16. Attribute name là cấu trúc, không phải attribute value
+## 16. Attribute names are structure, not attribute values
 
-Một anti-pattern khác:
+Another anti-pattern:
 
 ~~~python
-# KHÔNG AN TOÀN: user chọn tên thuộc tính hoặc toàn bộ fragment.
+# UNSAFE: user picks attribute name or entire fragment.
 html = "<div " + user_attribute_name + '="' + safe_value + '"></div>'
 ~~~
 
-Dù `safe_value` đã được encode đúng, `user_attribute_name` vẫn nằm ở **vị trí cú pháp**. Nó có thể quyết định browser sẽ diễn giải value như text, URL, event code, CSS hay thậm chí ảnh hưởng chính sách security-sensitive attributes.
+Even if `safe_value` is properly encoded, `user_attribute_name` sits in a **syntactic position**. It can dictate whether the browser interprets the value as text, URL, event code, CSS, or even alter security-sensitive attributes.
 
-**Không có một “attribute name encoder” tổng quát có thể biến arbitrary input thành tên thuộc tính an toàn về ngữ nghĩa.** Phải dùng:
+**There is no universal “attribute name encoder” that turns arbitrary input into a semantically safe attribute name.** You must use:
 
-- Tên literal do developer chọn.
-- Một **allowlist** rất nhỏ theo tag và mục đích.
-- Kiểm tra quyền trước khi cho phép chọn thuộc tính nhạy cảm.
-- DOM/component APIs với tên thuộc tính cố định nếu có thể.
+- Literal names chosen by developers.
+- A very small **allowlist** scoped by tag and purpose.
+- Permission checks before allowing sensitive attributes to be chosen.
+- DOM/component APIs with fixed attribute names whenever possible.
 
-### 16.1. Cho user chọn option thay vì attribute
+### 16.1. Let users pick options instead of attributes
 
-Thay vì:
+Instead of:
 
 ~~~json
 {"attribute_name": "onclick", "attribute_value": "some text"}
 ~~~
 
-hãy thiết kế:
+design:
 
 ~~~json
 {"field_hint": "shipping_address"}
 ~~~
 
-Backend map `field_hint` sang thuộc tính dữ liệu thích hợp, ví dụ `aria-label` hoặc text hiển thị, từ tập đã được duyệt. Người dùng chỉ chọn **tính năng nghiệp vụ**, không chọn ngữ pháp HTML.
+The backend maps `field_hint` to an appropriate data attribute, such as `aria-label` or displayed text, from an approved set. Users select only **business features**, never HTML grammar.
 
-## 17. data-* và aria-* cũng không tự tin cậy ở sink tiếp theo
+## 17. data-* and aria-* are not automatically trusted at downstream sinks
 
-Thuộc tính `data-*` hữu ích để truyền metadata tới JavaScript và thường mang ngữ nghĩa dữ liệu:
+`data-*` attributes are useful for passing metadata to JavaScript and normally carry data semantics:
 
 ~~~html
 <div id="preview" data-note="{{ note }}"></div>
 ~~~
 
-Nếu autoescaping đúng, `note` không phá HTML attribute. Nhưng JavaScript có thể đọc:
+With proper autoescaping, `note` does not break out of the HTML attribute. Yet JavaScript might read it:
 
 ~~~javascript
 const note = document.getElementById("preview").dataset.note;
 ~~~
 
-Giá trị lấy ra **vẫn là dữ liệu không đáng tin**. Nếu tiếp tục:
+The extracted value **is still untrusted data**. If code continues:
 
 ~~~javascript
-// ANTI-PATTERN: biến data-note thành HTML source.
+// ANTI-PATTERN: turning data-note into HTML source.
 panel.innerHTML = note;
 ~~~
 
-có thể phát sinh **DOM XSS** ở sink thứ hai. Cách an toàn:
+**DOM XSS** can arise at the second sink. Safer way:
 
 ~~~javascript
 panel.textContent = note;
 ~~~
 
-Tương tự, `aria-label`, `title` hoặc `alt` không tự là nguồn dữ liệu đáng tin cho một bước xử lý khác. Nếu chuỗi được dùng trong selector, URL, JSON, search expression hoặc LLM prompt, phải đánh giá **ngữ cảnh mới**.
+Similarly, `aria-label`, `title`, or `alt` are not automatically trusted data sources for subsequent processing steps. If the string is used in selectors, URLs, JSON, search expressions, or LLM prompts, evaluate the **new context**.
 
-### 17.1. Không lạm dụng data-* để lưu bí mật
+### 17.1. Do not misuse data-* to store secrets
 
-`data-*` thường truy cập được từ DOM/page scripts, extension hoặc người dùng đang xem trang. Không lưu token xác thực, secret, thông tin nội bộ hoặc dữ liệu tenant khác vào attribute chỉ vì nó “ẩn trên UI”.
+`data-*` is typically accessible from DOM/page scripts, extensions, or anyone viewing the page. Do not store auth tokens, secrets, internal information, or another tenant's data in attributes merely because they are “hidden in the UI.”
 
-HTML encoding **không mã hóa bí mật** và không phải cơ chế bảo vệ truy cập.
+HTML encoding **does not encrypt secrets** and is not an access control mechanism.
 
-## 18. Input validation, encoding và sanitization có vai trò khác nhau
+## 18. Input validation, encoding, and sanitization serve different roles
 
-| Biện pháp | Giải quyết chính | Không thay thế được |
+| Measure | Primary problem solved | Cannot replace |
 | --- | --- | --- |
-| **Schema validation** | Kiểu dữ liệu, độ dài, enum, business format | Contextual output encoding |
-| **HTML attribute encoding** | Ngăn value trở thành cú pháp markup/attribute mới | URL policy, JS/CSS code safety |
-| **URL validation** | Kiểm soát scheme/host/path và mục đích điều hướng | HTML attribute encoding khi serialize |
-| **HTML sanitization** | Cho phép subset HTML an toàn khi phải nhận rich text | Template source safety, authorization, nested sinks ngoài policy |
-| **DOM safe APIs** | Truyền data qua properties/text thay vì parse HTML string | URL/CSS/event semantics của thuộc tính |
-| **CSP / Trusted Types** | Giảm tác động của một số XSS và hạn chế unsafe DOM sinks | Thay thế code-side contextual encoding |
-| **Authorization** | Kiểm tra actor có quyền xem/đổi tài nguyên không | Browser parsing và output encoding |
+| **Schema validation** | Data type, length, enum, business format | Contextual output encoding |
+| **HTML attribute encoding** | Prevents value from becoming markup/new attributes | URL policy, JS/CSS code safety |
+| **URL validation** | Controls scheme/host/path and navigation targets | HTML attribute encoding when serialized |
+| **HTML sanitization** | Permits safe HTML subset when rich text is needed | Template source safety, authorization, nested sinks outside policy |
+| **DOM safe APIs** | Passes data via properties/text instead of parsing HTML strings | URL/CSS/event semantics of attributes |
+| **CSP / Trusted Types** | Reduces impact of certain XSS and restricts unsafe DOM sinks | Code-side contextual encoding |
+| **Authorization** | Checks whether actor may view/modify resource | Browser parsing and output encoding |
 
-### 18.1. “Chỉ nhận chữ và số” có đủ không?
+### 18.1. Is “alphanumeric only” sufficient?
 
-Một form họ tên, địa chỉ hoặc ghi chú có thể hợp lệ khi chứa dấu nháy, dấu `&` hoặc ký tự Unicode. Cấm hết ký tự đặc biệt vừa gây hỏng chức năng vừa không giải quyết nguyên nhân nếu code vẫn nối raw input ở vị trí HTML source.
+A form for full names, addresses, or notes can validly contain quotes, `&`, or Unicode characters. Banning all special characters both breaks functionality and fails to fix the root cause if code concatenates raw input into HTML source.
 
-Validate theo nghiệp vụ, rồi **encode khi xuất ra đúng sink**. Ví dụ tên `O'Brien` hoàn toàn có thể nằm trong `value="..."` an toàn khi encode attribute.
+Validate per business rules, then **encode on output matching the sink**. For instance, the name `O'Brien` fits safely inside `value="..."` when attribute-encoded.
 
-### 18.2. Rich text là nhu cầu riêng
+### 18.2. Rich text is a distinct requirement
 
-Nếu ứng dụng cho phép người dùng nhập HTML có định dạng, không nên đặt raw markup vào `title`, `value` hoặc một attribute thông thường. Dùng rich-text editor/AST, sanitizer với tập tag/attribute/URL cho phép, render ở **HTML content sink** được kiểm soát và vẫn giới hạn các thuộc tính nhạy cảm. Sanitizer phải được duy trì theo phiên bản và kiểm thử thực tế.
+If the app lets users enter formatted HTML, do not put raw markup into `title`, `value`, or an ordinary attribute. Use a rich-text editor/AST, a sanitizer with allowed tags/attributes/URLs, render at a controlled **HTML content sink**, and still restrict sensitive attributes. Sanitizers must be version-maintained and tested realistically.
 
-## 19. Encoding khi nào? Tránh double encoding và ngữ cảnh lẫn lộn
+## 19. When to encode? Avoid double encoding and mixed contexts
 
-**Quy tắc:** lưu và xử lý data ở dạng giá trị phù hợp; **encode càng gần điểm xuất ra sink càng tốt** theo loại sink đó.
+**Rule:** store and process data as value data; **encode as close to the output sink as possible** matching that sink's type.
 
-Ví dụ một tên người dùng có `&`:
+Example of a username containing `&`:
 
 ~~~text
-Dữ liệu nguồn:
+Source data:
   R&D
 
-HTML source trong quoted attr:
+HTML source in quoted attr:
   value="R&amp;D"
 
-Giá trị DOM sau parse:
+DOM value after parsing:
   R&D
 ~~~
 
-Nếu ứng dụng encode từ lúc ghi database rồi đến khi render lại encode lần thứ hai, browser có thể hiển thị `R&amp;D` như text thay vì `R&D`, gây **double encoding**.
+If the application encodes when writing to the database and encodes a second time when rendering, the browser may display `R&amp;D` as text instead of `R&D`, causing **double encoding**.
 
-### 19.1. Không tự decode để “sửa” hiển thị
+### 19.1. Do not decode manually to “fix” display
 
-Một sai lầm tương tự là gọi HTML entity decoding trên giá trị được người dùng nhập **trước khi đưa raw trở lại HTML source**, khiến ranh giới escaping biến mất. Quy tắc tốt hơn:
+A similar mistake is calling HTML entity decoding on user-entered values **before putting them back raw into HTML source**, destroying the escaping boundary. Better rules:
 
-- Không đánh dấu dữ liệu chưa tin cậy là safe HTML.
-- Không lưu một “chuỗi đã escaped cho mọi mục đích”.
-- Để template engine/DOM API xử lý đúng ngữ cảnh cuối.
-- Nếu pipeline thực sự có nhiều lớp encoding, định nghĩa contract rõ ở từng bước; kiểm thử đường đi end-to-end.
+- Never mark untrusted data as safe HTML.
+- Never store an “already escaped for all purposes” string.
+- Let the template engine/DOM API handle the exact final context.
+- If a pipeline truly has multiple encoding layers, define an explicit contract at each step and test end-to-end.
 
-### 19.2. Canonicalization khác encoding
+### 19.2. Canonicalization differs from encoding
 
-URL decoding, Unicode normalization, loại bỏ khoảng trắng và biến đổi case có thể thay đổi giá trị trước khi xuất. Chúng cần diễn ra theo **hợp đồng của field**; không được validate một giá trị rồi sử dụng phiên bản khác sau bước transform mà không kiểm tra lại.
+URL decoding, Unicode normalization, whitespace trimming, and case folding can alter values before output. They must follow the **field's contract**; never validate one value and use a different post-transform version without rechecking.
 
-Tuy nhiên, canonicalization **không thay thế** HTML attribute escaping. Một chuỗi đã normalize vẫn có thể chứa dấu nháy hoặc `&` có ý nghĩa với HTML.
+Still, canonicalization **does not replace** HTML attribute escaping. A normalized string can still contain quotes or `&` meaningful to HTML.
 
-## 20. Case study: hồ sơ người dùng và nút mở tài liệu
+## 20. Case study: user profile and open-document button
 
-Một trang hồ sơ hiển thị tên và cung cấp liên kết đến tài liệu mà người dùng được phép xem.
+A profile page displays a name and provides a link to a document the user is permitted to view.
 
 Request:
 
@@ -879,26 +879,26 @@ Request:
 }
 ~~~
 
-### 20.1. Thiết kế ban đầu có ba lỗi
+### 20.1. Initial design with three flaws
 
 ~~~python
-# KHÔNG AN TOÀN: ghép raw input vào HTML.
+# UNSAFE: concatenating raw input into HTML.
 name = request_data["display_name"]
 url = request_data.get("document_url", "")
 
 html = (
     '<input name="display_name" value="' + name + '">'
-    '<a href="' + url + '">Mở tài liệu</a>'
+    '<a href="' + url + '">Open document</a>'
 )
 ~~~
 
-Vấn đề:
+Problems:
 
-1. `name` có thể phá attribute value.
-2. `url` được client chọn tùy ý, không có URL policy.
-3. Không chứng minh actor có quyền xem tài liệu; một URL hoặc ID hợp lệ không tự là authorization.
+1. `name` can break out of the attribute value.
+2. `url` is arbitrarily chosen by the client with no URL policy.
+3. No proof the actor is authorized to view the document; a valid URL or ID is not authorization.
 
-### 20.2. Thiết kế cải tiến
+### 20.2. Improved design
 
 Backend:
 
@@ -911,17 +911,17 @@ def build_document_path(actor, doc_id, repository):
     if not doc_id.isascii() or not doc_id.replace("_", "").isalnum():
         raise ValueError("Invalid document ID")
 
-    # Helper nghiệp vụ: xác minh quyền actor + tenant đối với document.
+    # Business helper: verify actor + tenant permission for document.
     repository.require_can_view(actor, doc_id)
 
-    # Chọn route nội bộ cố định, encode path component khi cần.
+    # Pick fixed internal route, encode path component as needed.
     return "/documents/" + quote(doc_id, safe="")
 ~~~
 
 Template `profile.html`:
 
 ~~~html
-<label for="display-name">Tên hiển thị</label>
+<label for="display-name">Display name</label>
 <input
   id="display-name"
   type="text"
@@ -930,27 +930,27 @@ Template `profile.html`:
 >
 
 <a href="{{ document_path }}" rel="noopener">
-  Mở tài liệu
+  Open document
 </a>
 ~~~
 
-Server render `display_name` và `document_path` bằng template engine có **HTML autoescape bật**. `document_path` được tạo từ route do server kiểm soát, không phải URL tùy ý client gửi. Endpoint `/documents/...` phải **tự kiểm tra quyền một lần nữa** khi tài liệu được tải, không chỉ ở lúc tạo link.
+The server renders `display_name` and `document_path` using a template engine with **HTML autoescape enabled**. `document_path` is constructed from a server-controlled route, not an arbitrary client-sent URL. The `/documents/...` endpoint must **verify permissions again** when the document is loaded, not only when generating the link.
 
-`repository.require_can_view` là helper ứng dụng minh họa, không phải API có sẵn. Hệ thống thật phải xác minh tenant/owner/role và trạng thái tài liệu; không coi path là bí mật bảo vệ truy cập.
+`repository.require_can_view` is an illustrative application helper, not a built-in API. Real systems must verify tenant/owner/role and document state; never treat paths as access-control secrets.
 
-### 20.3. Những điều cần test
+### 20.3. What to test
 
-- Tên có dấu nháy, `&`, dấu `<`, `>` hiển thị lại đúng trong input.
-- HTML parser chỉ thấy đúng những thuộc tính mà template đã định.
-- `href` vẫn là route nội bộ đã được server tạo.
-- User tenant A không thể tạo hoặc mở link tới document tenant B.
-- DOM không có inline event handler hoặc dynamic style do input tạo.
-- User data đọc từ DB không bị gắn nhãn safe HTML khi render lại.
-- Một giá trị đã được decode từ DOM không được ghép vào `innerHTML` ở bước tiếp theo.
+- Names with quotes, `&`, `<`, `>` render back accurately inside the input.
+- The HTML parser sees only the exact attributes defined by the template.
+- `href` remains the server-generated internal route.
+- A tenant A user cannot generate or open links to tenant B documents.
+- DOM contains no inline event handlers or dynamic styles created by input.
+- User data read from DB is not labeled safe HTML upon re-rendering.
+- A value decoded from the DOM is not concatenated into `innerHTML` in a subsequent step.
 
-## 21. Viết unit test cho attribute encoding
+## 21. Writing unit tests for attribute encoding
 
-Có thể kiểm tra một HTML fragment với Python `html.parser.HTMLParser`. Đây là kiểm thử parser chuẩn của Python, **không phải trình duyệt đầy đủ**, nhưng hữu ích để phát hiện việc input tạo thêm thuộc tính.
+An HTML fragment can be checked with Python's `html.parser.HTMLParser`. This is a standard Python parser test, **not a full browser**, yet useful for detecting when input creates extra attributes.
 
 ~~~python
 from html import escape
@@ -997,22 +997,22 @@ def test_literal_entity_text_is_preserved():
     assert attrs[0]["value"] == value
 ~~~
 
-Điều quan trọng trong assertions:
+Key assertions:
 
-- Parser chỉ có **một phần tử input**.
-- Tập attribute names vẫn là **tập cố định** do code tạo.
-- Giá trị DOM/parsed attribute đúng bằng **dữ liệu gốc**.
-- Không chỉ so sánh output source có chuỗi `&quot;` vì encoder có thể sử dụng dạng entity tương đương.
+- The parser finds only **one input element**.
+- The set of attribute names remains the **fixed set** created by code.
+- The DOM/parsed attribute value equals the **original data**.
+- Do not assert only that output source contains `&quot;` since encoders may use equivalent entity forms.
 
-### 21.1. Hạn chế của unit test này
+### 21.1. Limitations of this unit test
 
-`HTMLParser` không mô phỏng đầy đủ HTML5 browser parsing, DOM mutations, JavaScript execution, CSS/URL semantics hoặc framework hydration. Với ứng dụng giao diện quan trọng, cần bổ sung **browser-based integration tests** để kiểm tra DOM sau render và sự kiện thực tế.
+`HTMLParser` does not fully simulate browser HTML5 parsing, DOM mutations, JavaScript execution, CSS/URL semantics, or framework hydration. For critical UI applications, supplement with **browser-based integration tests** to check post-render DOM and real events.
 
-Không sử dụng các chuỗi thử phá hoại, gọi mạng hay truy xuất dữ liệu thật. Input có dấu nháy và tên attribute phụ vô hại đủ để minh họa ranh giới markup.
+Do not use destructive test strings, outbound network calls, or real data access. Harmless inputs containing quotes and extra attribute names suffice to demonstrate markup boundaries.
 
-## 22. Browser integration test: kiểm tra DOM thay vì chỉ xem HTML string
+## 22. Browser integration test: inspect DOM rather than only HTML strings
 
-Ví dụ dạng kiểm thử bằng Playwright (JavaScript), giả định trang test đã tải một form được render từ dữ liệu tổng hợp:
+Illustrative Playwright (JavaScript) test example, assuming the test page loads a form rendered from synthetic data:
 
 ~~~javascript
 import { test, expect } from "@playwright/test";
@@ -1020,169 +1020,169 @@ import { test, expect } from "@playwright/test";
 test("quoted attribute preserves user data", async ({ page }) => {
   const value = '" data-preview="enabled';
 
-  // Route test trong hệ thống thực phải nhận dữ liệu test qua fixture
-  // hoặc cơ chế API giả lập; không gửi dữ liệu khách hàng thật.
+  // Test routes in real systems must receive test data via fixtures
+  // or mock APIs; never send real customer data.
   await page.goto("/test/profile-attribute");
 
   const input = page.locator('input[name="display_name"]');
   await expect(input).toHaveCount(1);
 
-  // Giả định server đã render value từ fixture.
+  // Assumes the server rendered value from the fixture.
   await expect(input).toHaveAttribute("value", value);
   await expect(input).not.toHaveAttribute("data-preview");
 });
 ~~~
 
-Đây là **khung test**; fixture/route cần được xây dựng trong ứng dụng test. Không thể kiểm chứng encoding từ `page.goto` nếu fixture không thật sự đưa `value` qua **đường server render cần kiểm tra**. Nên tạo test fixture có input đúng chuỗi này rồi render bằng template production tương ứng.
+This is a **test skeleton**; fixtures/routes must be built in the test application. You cannot verify encoding from `page.goto` unless the fixture actually passes `value` through the **server render path under test**. Build a test fixture with that exact input string and render it using the corresponding production template.
 
-### 22.1. Nên assert những gì?
+### 22.1. What should be asserted?
 
-1. DOM có đúng số lượng phần tử/tag dự kiến.
-2. Không có attribute mới ngoài những thuộc tính template định nghĩa.
-3. `getAttribute` hoặc DOM property trả **giá trị literal gốc**.
-4. Không xuất hiện inline `on*` handler từ dữ liệu.
-5. Link không mang scheme/host ngoài policy.
-6. Text hiển thị và giá trị ô nhập không bị double encoding.
-7. Những đường render khác như email preview, table cell, tooltip và export cũng được thử nếu chúng sử dụng attribute binding.
+1. DOM has the exact expected count of elements/tags.
+2. No new attributes appear beyond those defined by the template.
+3. `getAttribute` or DOM properties return the **exact original literal value**.
+4. No inline `on*` handlers arise from data.
+5. Links carry no out-of-policy schemes/hosts.
+6. Displayed text and input field values show no double encoding.
+7. Secondary render paths like email previews, table cells, tooltips, and exports are also tested if they use attribute bindings.
 
-## 23. Ma trận kiểm thử theo context
+## 23. Context-based test matrix
 
-| Ngữ cảnh | Input hoặc tình huống | Kỳ vọng |
+| Context | Input or scenario | Expected |
 | --- | --- | --- |
-| `value="..."` | Dấu nháy kép | Không kết thúc attribute, DOM giữ nguyên value |
-| `title='...'` | Dấu nháy đơn | Không kết thúc attribute |
-| Quoted attribute | `&`, `<`, `>` | Value bảo toàn, source được encode |
-| Quoted attribute | Text `&quot;` literal | DOM giữ nguyên chuỗi literal |
-| Unquoted value | Dữ liệu có khoảng trắng | Không dùng thiết kế này; chuyển sang quoted binding |
-| Event handler | Raw text từ user ở `onclick` | Không có data-to-code; dùng event listener |
-| `href` | URL có scheme ngoài allowlist | Bị từ chối trước khi bind |
-| `src` / `formaction` | URL điều hướng/tải resource | URL policy riêng theo mục đích |
-| `style` | CSS source do user gửi | Bị từ chối hoặc map sang class/preset |
-| `srcdoc` | User-authored HTML | Cô lập/sanitize theo chính sách; không coi attribute encode là đủ |
-| `srcset` | Danh sách URL/descriptors | Validate từng thành phần rồi serialize có cấu trúc |
-| Dynamic attribute name | Client gửi `onerror`/`href` | Bị từ chối nếu ngoài allowlist |
-| `data-*` | Chuỗi có HTML-like text | Lưu như data, consumer tiếp theo dùng `textContent` |
-| Boolean attribute | Value là chuỗi `false` | Bind boolean semantic thay vì interpolate string |
-| Server template | Input chứa `{{ ... }}` | Chỉ là value, không được compile thành template |
-| Stored content | Text đọc từ database | Vẫn encode tại output sink |
-| Unicode | Tiếng Việt, emoji, combining characters | Bảo toàn dữ liệu và encoding |
-| Double encoding | `R&D` | DOM là `R&D`, không thành `R&amp;D` |
-| Cross-tenant | Field/URL tới resource khác tenant | API từ chối dù encoding đúng |
-| Output reuse | DOM attribute đưa vào `innerHTML` | Không parse lại; dùng safe DOM properties |
-| Browser differences | Cùng fragment trên browser hỗ trợ | DOM có cùng thuộc tính và value mong đợi |
+| `value="..."` | Double quote | Does not close attribute; DOM preserves value |
+| `title='...'` | Single quote | Does not close attribute |
+| Quoted attribute | `&`, `<`, `>` | Value preserved, source encoded |
+| Quoted attribute | Literal `&quot;` text | DOM preserves literal string |
+| Unquoted value | Data containing spaces | Design avoided; switched to quoted binding |
+| Event handler | Raw user text in `onclick` | No data-to-code; use event listener |
+| `href` | URL with out-of-allowlist scheme | Rejected before binding |
+| `src` / `formaction` | Navigation/resource-load URL | Dedicated URL policy matching purpose |
+| `style` | User-submitted CSS source | Rejected or mapped to classes/presets |
+| `srcdoc` | User-authored HTML | Isolated/sanitized per policy; attribute encoding not treated as enough |
+| `srcset` | List of URLs/descriptors | Validate each component then serialize structurally |
+| Dynamic attribute name | Client sends `onerror`/`href` | Rejected if outside allowlist |
+| `data-*` | String with HTML-like text | Stored as data; downstream consumer uses `textContent` |
+| Boolean attribute | Value is string `false` | Bind boolean semantics rather than interpolating strings |
+| Server template | Input containing `{{ ... }}` | Only a value, not compiled as template |
+| Stored content | Text read from database | Still encoded at output sink |
+| Unicode | Vietnamese, emoji, combining characters | Data and encoding preserved |
+| Double encoding | `R&D` | DOM is `R&D`, not `R&amp;D` |
+| Cross-tenant | Field/URL to another tenant's resource | API rejects despite valid encoding |
+| Output reuse | DOM attribute fed into `innerHTML` | Not reparsed; use safe DOM properties |
+| Browser differences | Same fragment across supported browsers | DOM has the exact same expected attributes and values |
 
-## 24. Những ngộ nhận thường gặp
+## 24. Common misconceptions
 
-**“Chỉ escape dấu `<` và `>` là đủ.”** Không. Trong quoted attribute, dấu nháy delimiting đóng vai trò trọng yếu; dấu `&` cũng cần xử lý để bảo toàn data và tránh entity interpretation.
+**“Escaping `<` and `>` alone is enough.”** No. In quoted attributes, delimiting quotes play a crucial role; `&` also must be handled to preserve data and avoid entity interpretation.
 
-**“Cứ có dấu nháy quanh attribute là an toàn.”** Chưa đủ nếu input không được encode. Dấu nháy xuất hiện trong input có thể kết thúc value sớm khi nối raw.
+**“Putting quotes around attributes makes them safe.”** Insufficient if input is unencoded. Quotes inside input can terminate the value early during raw concatenation.
 
-**“Có HTML attribute encoder thì bất kỳ attribute nào cũng an toàn.”** Không. `onclick` chứa JavaScript, `style` chứa CSS, `href` chứa URL và `srcdoc` chứa HTML document. Mỗi loại có semantics và policy khác.
+**“With an HTML attribute encoder, any attribute is safe.”** No. `onclick` holds JavaScript, `style` holds CSS, `href` holds URLs, and `srcdoc` holds HTML documents. Each has distinct semantics and policies.
 
-**“setAttribute tự loại bỏ mọi XSS.”** Không. DOM API không parse markup string thông thường, nhưng value ở event handler hoặc URL attribute vẫn có thể được interpreter khác xử lý.
+**“setAttribute eliminates all XSS.”** No. The DOM API does not parse ordinary markup strings, yet values in event handlers or URL attributes can still be processed by other interpreters.
 
-**“URL encoding thay cho HTML attribute encoding.”** Không. URL encoding dùng để xây thành phần URL; khi serialize URL vào HTML source vẫn cần HTML attribute binding/encoding. Và cả hai không thay URL scheme validation.
+**“URL encoding replaces HTML attribute encoding.”** No. URL encoding constructs URL components; when serializing a URL into HTML source, HTML attribute binding/encoding is still needed. And neither replaces URL scheme validation.
 
-**“Autoescape giúp an toàn ngay cả khi dùng `|safe`.”** Không. Các marker “safe” thường bỏ qua escaping theo cơ chế engine, cần audit chặt và không áp với input raw.
+**“Autoescape keeps things safe even when using `|safe`.”** No. “Safe” markers typically skip escaping per engine design, require strict auditing, and must not be applied to raw input.
 
-**“HTML entity trong source là giá trị người dùng sẽ nhìn thấy.”** Browser sẽ decode entities. Nên test parsed DOM value và tránh double escaping.
+**“HTML entities in source are what users will see.”** Browsers decode entities. Test parsed DOM values and avoid double escaping.
 
-**“Unquoted attribute có autoescape nên chắc chắn an toàn.”** Không nên mặc định. Quoted attribute values là quy tắc thiết kế đơn giản và đáng tin hơn.
+**“Unquoted attributes with autoescape are definitely safe.”** Do not assume so. Quoted attribute values are a simpler and more reliable design rule.
 
-**“Data attribute chỉ chứa data nên luôn an toàn.”** Chỉ ở bước tạo attribute có thể an toàn. Nếu JS đọc `dataset` rồi đưa vào `innerHTML`/URL/code sink, rủi ro mới phát sinh.
+**“Data attributes only hold data so they're always safe.”** Creating the attribute may be safe. If JS reads `dataset` and passes it into `innerHTML`/URL/code sinks, new risk arises.
 
-**“Đã lưu bằng prepared SQL thì không cần HTML encoding.”** Sai. SQL binding chống SQL injection tại database; nội dung từ DB vẫn không đáng tin khi được đưa vào HTML.
+**“Stored via prepared SQL so HTML encoding is unnecessary.”** False. SQL binding prevents SQL injection at the database; DB content remains untrusted when placed into HTML.
 
-**“CSP thay thế escaping.”** Không. CSP là defense in depth với những điều kiện cụ thể, không thay việc giữ dữ liệu trong đúng context. Một số lỗi markup, URL và lộ dữ liệu vẫn xảy ra dù CSP được bật.
+**“CSP replaces escaping.”** No. CSP is defense in depth under specific conditions, not a substitute for keeping data in its proper context. Markup, URL, and data-leak bugs can still happen with CSP enabled.
 
-**“Encode ngay lúc lưu database là tốt nhất.”** Không mặc định. Chuỗi đã encode cho HTML attribute có thể sai khi dùng trong JSON/SQL/CSV; hãy encode theo sink ở lúc render.
+**“Encoding right when saving to the database is best.”** Not by default. A string encoded for an HTML attribute can be wrong when used in JSON/SQL/CSV; encode per sink at render time.
 
-## 25. Checklist code review
+## 25. Code review checklist
 
-1. **Đã xác định HTML sink chưa?** Dữ liệu đi vào text node, quoted attribute, unquoted attribute, URL, JS, CSS hay `srcdoc`?
-2. **Có nối HTML source từ input không?** Tìm string concatenation, template literals hoặc `innerHTML` chứa request/DB values.
-3. **Attribute value có luôn được quote không?** Tránh `title=DATA` hoặc `value=DATA` với text động.
-4. **Attribute encoder có đúng context không?** Thư viện/template engine có autoescape thật sự bật và không bị đánh dấu safe?
-5. **Những ký tự `& < > " '` được xử lý và bảo toàn data đúng không?**
-6. **Attribute name/tag name có cố định không?** Nếu động, đã allowlist theo tag/operation?
-7. **URL-valued attribute có URL policy riêng không?** Scheme, host/origin, path, redirects và authorization?
-8. **Có inline `on*` event handlers nhận raw input không?** Thay bằng listener và variables.
-9. **Có style/srcdoc/srcset là sublanguage sink không?** Dùng cấu trúc, presets hoặc isolation thay raw text.
-10. **Boolean/security attributes có do code/permissions quyết định không?** Tránh input quyết định `disabled`, `sandbox`, `nonce`, `integrity` tùy ý.
-11. **Có DOM `setAttribute` ở thuộc tính nguy hiểm hoặc dùng `innerHTML` không?**
-12. **Dữ liệu từ `data-*`/DOM attribute có đi sang parser khác không?** Khi đó cần bảo vệ ở sink tiếp theo.
-13. **Template engine có bị render hai lần không?** User data phải là context variable, không thành template source.
-14. **Có double encoding/decoding ngoài ý muốn không?** Test parsed DOM value bằng input có `&quot;` và `&`.
-15. **Có authorization theo tenant/resource trước render và ở endpoint đích không?**
-16. **Đã thử trong browser thật chưa?** Assert DOM attribute names, values, link destinations và handlers.
-17. **Có kiểm thử Unicode, quote, whitespace, null/empty, độ dài và dữ liệu nhiều nguồn không?**
-18. **Output có dùng lại trong email, PDF, JSON, CSV hoặc AI tools không?** Mỗi sink cần chính sách riêng.
+1. **Identified the HTML sink?** Does data go into a text node, quoted attribute, unquoted attribute, URL, JS, CSS, or `srcdoc`?
+2. **Concatenating HTML source from input?** Look for string concatenation, template literals, or `innerHTML` containing request/DB values.
+3. **Are attribute values always quoted?** Avoid `title=DATA` or `value=DATA` with dynamic text.
+4. **Does the attribute encoder match the context?** Is library/template engine autoescape genuinely enabled and not marked `safe`?
+5. **Are `& < > " '` handled and data preserved properly?**
+6. **Are attribute/tag names fixed?** If dynamic, allowlisted per tag/operation?
+7. **Do URL-valued attributes have a dedicated URL policy?** Scheme, host/origin, path, redirects, and authorization?
+8. **Do inline `on*` event handlers receive raw input?** Replace with listeners and variables.
+9. **Are `style`/`srcdoc`/`srcset` sublanguage sinks present?** Use structured builders, presets, or isolation instead of raw text.
+10. **Are boolean/security attributes decided by code/permissions?** Prevent input from arbitrarily setting `disabled`, `sandbox`, `nonce`, `integrity`.
+11. **Is DOM `setAttribute` used on dangerous attributes or `innerHTML` used?**
+12. **Does data from `data-*`/DOM attributes flow to another parser?** Protect at the downstream sink too.
+13. **Is the template engine rendering twice?** User data must be context variables, never template source.
+14. **Is there unintended double encoding/decoding?** Test parsed DOM values with inputs containing `&quot;` and `&`.
+15. **Is tenant/resource authorization enforced before rendering and at target endpoints?**
+16. **Tested in a real browser?** Assert DOM attribute names, values, link destinations, and handlers.
+17. **Tested Unicode, quotes, whitespace, null/empty, lengths, and multi-source data?**
+18. **Is output reused in email, PDF, JSON, CSV, or AI tools?** Each sink needs its own policy.
 
-## 26. Bài tập thực hành
+## 26. Practice exercises
 
-### Bài 1 — Giữ đúng ranh giới attribute
+### Exercise 1 — Preserving attribute boundaries
 
-Cho đoạn mã:
+Given the code:
 
 ~~~python
 html = '<input value="' + request.args["name"] + '">'
 ~~~
 
-**Yêu cầu:** giải thích vì sao input có dấu nháy kép có thể tạo thuộc tính mới. Viết lại với HTML attribute encoder và dẫn giải vì sao parsed DOM vẫn giữ nguyên value.
+**Task:** explain why input with a double quote can create a new attribute. Rewrite using an HTML attribute encoder and explain why the parsed DOM still preserves the exact value.
 
-### Bài 2 — Quoted và unquoted
+### Exercise 2 — Quoted vs unquoted
 
-So sánh:
+Compare:
 
 ~~~html
 <input title="{{ note }}">
 <input title={{ note }}>
 ~~~
 
-**Yêu cầu:** trình bày khác biệt HTML parser context và lý do chọn mẫu thứ nhất với autoescape bật. Nêu trường hợp nào vẫn không an toàn dù quote đầy đủ (ví dụ khi tên thuộc tính là event handler).
+**Task:** present the HTML parser context differences and why the first pattern is chosen with autoescape enabled. State a case where it remains unsafe despite full quoting (for example, when the attribute name is an event handler).
 
-### Bài 3 — URL không chỉ là markup
+### Exercise 3 — URLs are more than markup
 
-Một ứng dụng có:
+An application has:
 
 ~~~html
-<a href="{{ target_url }}">Mở trang</a>
+<a href="{{ target_url }}">Open page</a>
 ~~~
 
-**Yêu cầu:** liệt kê hai bước độc lập để bảo vệ link; giải thích vì sao HTML encoding không chứng minh scheme/origin hợp lệ. Đề xuất mẫu tạo relative URL từ route và ID do server đã kiểm tra.
+**Task:** list two independent steps to protect the link; explain why HTML encoding does not prove a valid scheme/origin. Propose a pattern generating a relative URL from a server-verified route and ID.
 
-### Bài 4 — DOM API và interpreter con
+### Exercise 4 — DOM APIs and sub-interpreters
 
-Một developer đổi từ nối `innerHTML` sang:
+A developer switches from concatenating `innerHTML` to:
 
 ~~~javascript
 button.setAttribute("onclick", userValue);
 ~~~
 
-**Yêu cầu:** phân tích vì sao rủi ro data-to-JavaScript vẫn tồn tại. Viết lại bằng `addEventListener` và `input.value` hoặc `dataset`, nhưng không biên dịch chuỗi thành handler source.
+**Task:** analyze why the data-to-JavaScript risk remains. Rewrite using `addEventListener` and `input.value` or `dataset`, without compiling strings as handler source.
 
-### Bài 5 — Double encoding
+### Exercise 5 — Double encoding
 
-Ứng dụng lưu `R&amp;D` vào DB vì tưởng đã “làm sạch HTML”, sau đó Jinja autoescape thêm lần nữa.
+An app stores `R&amp;D` in the DB thinking it “cleaned HTML,” then Jinja autoescapes a second time.
 
-**Yêu cầu:** mô tả vì sao tên hiển thị bị sai; đề xuất lưu giá trị `R&D` ở data layer và encode chỉ tại sink HTML/attribute thích hợp. Nêu test bằng DOM value sau parse.
+**Task:** describe why the displayed name becomes corrupted; propose storing `R&D` in the data layer and encoding only at the appropriate HTML/attribute sink. Specify a test checking the post-parse DOM value.
 
-### Bài 6 — data-* dẫn đến DOM XSS
+### Exercise 6 — data-* leading to DOM XSS
 
-Template an toàn:
+Safe template:
 
 ~~~html
 <div id="comment" data-note="{{ note }}"></div>
 ~~~
 
-Script đọc `dataset.note` rồi nối vào `innerHTML`.
+A script reads `dataset.note` and concatenates it into `innerHTML`.
 
-**Yêu cầu:** xác định bước tạo attribute có thể đúng, nhưng bước tiêu thụ value ở sink mới sai như thế nào; sửa bằng `textContent`.
+**Task:** identify how creating the attribute can be right while consuming the value at the new sink is wrong; fix using `textContent`.
 
-## 27. Kết luận
+## 27. Conclusion
 
-**Attribute context encoding** là kỹ thuật nền tảng chống HTML injection/XSS khi giá trị không đáng tin được đưa vào **thuộc tính HTML có dấu nháy**. Ứng dụng phải giữ **attribute name, tag structure và vị trí dữ liệu** do code tin cậy kiểm soát; dùng HTML attribute encoder hoặc framework binding phù hợp để dấu nháy, `&` và các ký tự đặc biệt không thoát khỏi vai trò **value**.
+**Attribute context encoding** is the foundational technique against HTML injection/XSS when untrusted values are placed into **quoted HTML attributes**. Applications must keep **attribute names, tag structure, and data placement** controlled by trusted code, using an HTML attribute encoder or appropriate framework binding so quotes, `&`, and special characters cannot escape their role as **values**.
 
-Tuy nhiên, **một thuộc tính HTML có thể chứa thêm một ngôn ngữ**: URL trong `href`, JavaScript trong `onclick`, CSS trong `style`, HTML document trong `srcdoc` hoặc danh sách URL trong `srcset`. Vì vậy, **encoding đúng HTML chưa tự làm nội dung của các subcontext này an toàn**. Hướng bền vững là không cho data quyết định code/attribute name, dùng DOM/component APIs, URL validation, class/preset allowlist, data model tối thiểu và quyền phù hợp.
+However, **an HTML attribute can contain another language**: URLs in `href`, JavaScript in `onclick`, CSS in `style`, HTML documents in `srcdoc`, or URL lists in `srcset`. Therefore, **correct HTML encoding alone does not make content inside those subcontexts safe**. The durable approach is keeping data from dictating code/attribute names, using DOM/component APIs, URL validation, class/preset allowlists, minimal data models, and appropriate authorization.
 
-Nguyên tắc xuyên suốt module phòng chống injection là **tách dữ liệu khỏi cú pháp tại từng sink**. Một chuỗi đã được lưu an toàn trong SQL vẫn cần HTML attribute encoding khi render; một giá trị đã an toàn trong HTML attribute vẫn cần kiểm soát mới nếu được đưa sang JavaScript, CSS, shell, template, XPath hoặc công cụ AI. Đọc đúng ngữ cảnh trước khi chọn encoding là chìa khóa để bảo vệ ranh giới này.
+The overarching principle across the injection prevention module is **separating data from syntax at every sink**. A string safely saved in SQL still needs HTML attribute encoding when rendered; a value already safe in an HTML attribute still needs fresh controls if passed into JavaScript, CSS, shell, template, XPath, or AI tools. Reading the exact context before picking an encoding is the key to defending this boundary.

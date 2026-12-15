@@ -1,304 +1,304 @@
-# Assume breach
+# Assume Breach
 
-Trong một hệ thống doanh nghiệp, kẻ tấn công có thể lấy được mật khẩu của nhân viên, đánh cắp phiên đăng nhập, chiếm một máy chủ ứng dụng hoặc khai thác một thư viện có lỗ hổng. Nếu thiết kế bảo mật chỉ dựa vào giả định rằng mạng nội bộ luôn đáng tin cậy và mọi thành phần bên trong đều an toàn, một điểm xâm nhập ban đầu có thể trở thành bàn đạp để truy cập nhiều hệ thống khác.
+In an enterprise system, an attacker can obtain an employee's password, steal a login session, compromise an application server, or exploit a vulnerable library. If security design assumes solely that the internal network is always trustworthy and every component inside is safe, one initial foothold can become a launchpad to access many other systems.
 
-**Assume breach** là nguyên tắc thiết kế và vận hành yêu cầu tổ chức luôn tính đến khả năng một tài khoản, thiết bị, ứng dụng hoặc workload đã bị xâm phạm. Từ giả định đó, hệ thống phải giới hạn quyền và phạm vi truy cập, quan sát hoạt động, phát hiện hành vi bất thường, cô lập thành phần bị ảnh hưởng và phục hồi có kiểm soát. Nguyên tắc này là một phần quan trọng trong tư duy **Zero Trust**.
+**Assume breach** is a design and operational principle requiring an organization to consistently account for the possibility that an account, device, application, or workload has already been compromised. Under that assumption, the system must restrict permissions and access scope, observe activity, detect anomalous behavior, isolate affected components, and recover under control. This principle is a core pillar of **Zero Trust** thinking.
 
-Trong chương trình **security assurance**, Assume breach đặt ra một câu hỏi thực tế: *Nếu một lớp phòng thủ đã thất bại và kẻ tấn công có được một điểm tựa ban đầu, các lớp kiểm soát còn lại có ngăn họ lan sang tài sản khác, phát hiện hành vi nguy hiểm, giới hạn thiệt hại và hỗ trợ phục hồi được không?* Câu trả lời cần dựa trên kiểm thử, cấu hình, dữ liệu vận hành và bằng chứng có thể truy vết.
+In a **security assurance** program, Assume breach poses a practical question: *If one layer of defense has failed and an attacker holds an initial foothold, can the remaining control layers prevent lateral spread to other assets, detect dangerous behavior, limit damage, and support recovery?* Answers must rest on testing, configuration, operational data, and traceable evidence.
 
-## 1. Hiểu đúng nguyên tắc Assume breach
+## 1. Understanding the Assume breach principle properly
 
-Assume breach không phải tuyên bố rằng hệ thống chắc chắn đã bị xâm nhập. Đây là cách đặt giả định bảo thủ khi thiết kế và kiểm tra hệ thống: **không dựa vào niềm tin rằng một lớp bảo vệ sẽ luôn ngăn được mọi cuộc tấn công**. Tổ chức vẫn phòng ngừa xâm nhập, nhưng đồng thời chuẩn bị cho tình huống phòng ngừa thất bại.
+Assume breach is not a declaration that the system has definitely been compromised. It is a conservative design and testing assumption: **never rely on the belief that a single defensive layer will always stop every attack**. The organization still prevents intrusions, while simultaneously preparing for when prevention fails.
 
-Một số câu hỏi thể hiện tư duy này:
+Questions reflecting this mindset:
 
-- Nếu mật khẩu hoặc token của một nhân viên bị đánh cắp, kẻ tấn công có thể truy cập những ứng dụng và dữ liệu nào?
-- Nếu một workload bị chiếm quyền, nó có thể gọi những dịch vụ nội bộ nào, đọc những bí mật nào và gửi dữ liệu ra đâu?
-- Nếu một máy chủ trong subnet ứng dụng bị kiểm soát, phân đoạn mạng và chính sách truy cập có ngăn việc di chuyển ngang (*lateral movement*) không?
-- Nếu tài khoản quản trị bị chiếm, có cơ chế giới hạn quyền, xác thực tăng cường, phê duyệt và ghi nhận hoạt động không?
-- Nếu dữ liệu bị sửa hoặc mã hóa trái phép, tổ chức có phát hiện, xác định phạm vi và khôi phục bản sao sạch được không?
+- If an employee's password or token is stolen, which applications and data can an attacker reach?
+- If a workload is hijacked, which internal services can it call, which secrets can it read, and where can it exfiltrate data?
+- If a server in an application subnet is controlled, do network segmentation and access policies block lateral movement?
+- If an administrative account is compromised, are there privilege limits, strengthened authentication, approvals, and activity logging?
+- If data is altered or encrypted without authorization, can the organization detect it, determine scope, and restore clean copies?
 
-### 1.1. Assume breach trong Zero Trust
+### 1.1. Assume breach in Zero Trust
 
-Zero Trust loại bỏ niềm tin mặc định chỉ dựa trên vị trí mạng, quyền truy cập trước đây hoặc việc một thiết bị đang ở trong mạng nội bộ. Quyết định truy cập cần dựa trên danh tính, trạng thái thiết bị hoặc workload, tài nguyên được yêu cầu, chính sách và tín hiệu rủi ro phù hợp. Quyền cần được giới hạn theo nhu cầu và có thể được đánh giá lại khi ngữ cảnh thay đổi.
+Zero Trust eliminates default trust based solely on network location, past access, or a device residing on an internal network. Access decisions must rest on identity, device or workload state, requested resource, policy, and appropriate risk signals. Permissions must be scoped to need and re-evaluated when context changes.
 
-Assume breach bổ sung một góc nhìn về hậu quả: ngay cả khi một danh tính hoặc thành phần đã vượt qua một bước xác thực, nó vẫn có thể bị xâm phạm. Vì vậy, xác thực thành công không đồng nghĩa với quyền truy cập vô hạn, và một vùng mạng nội bộ không nên trở thành vùng tin cậy rộng.
+Assume breach adds a consequence-focused perspective: even when an identity or component passes an authentication step, it could still be compromised. Thus, successful authentication does not grant unlimited access, and an internal network zone should not serve as a broad trust zone.
 
-| Cách nghĩ dựa trên vùng tin cậy truyền thống | Tư duy Zero Trust và Assume breach |
+| Traditional trust-zone thinking | Zero Trust and Assume breach thinking |
 | --- | --- |
-| Thiết bị vào mạng nội bộ được xem là đáng tin hơn mặc định | Vị trí mạng không tự cấp quyền; mỗi yêu cầu được đánh giá theo danh tính, tài nguyên và chính sách |
-| Một lần đăng nhập thành công có thể mở phiên truy cập rộng | Quyền được giới hạn theo ứng dụng, dữ liệu, hành động và thời gian cần thiết |
-| Máy chủ trong cùng subnet có thể giao tiếp rộng | Luồng giao tiếp được cho phép rõ ràng; phân đoạn hạn chế di chuyển ngang |
-| Tập trung vào ngăn chặn xâm nhập ban đầu | Kết hợp phòng ngừa, phát hiện, cô lập, ứng cứu và phục hồi |
-| Sau khi cấp quyền, ít xem xét lại | Đánh giá lại quyền và ngữ cảnh khi có tín hiệu rủi ro hoặc thay đổi trạng thái |
+| Devices entering the internal network are trusted more by default | Network location grants no automatic privileges; each request is evaluated by identity, resource, and policy |
+| One successful login opens a broad access session | Permissions are bounded to needed applications, data, actions, and duration |
+| Servers in the same subnet can communicate broadly | Communication flows are explicitly permitted; segmentation restricts lateral movement |
+| Focuses primarily on preventing initial intrusion | Combines prevention, detection, containment, response, and recovery |
+| Rarely re-reviewed after permissions are granted | Re-evaluates permissions and context upon risk signals or state changes |
 
-### 1.2. Assume breach không thay thế phòng ngừa
+### 1.2. Assume breach does not replace prevention
 
-Tổ chức vẫn cần vá lỗ hổng, MFA, bảo vệ endpoint, mã hóa, secure coding, quản lý danh tính và các biện pháp phòng thủ khác. Assume breach giúp kiểm tra xem các lớp kiểm soát còn lại có đủ sức hạn chế hậu quả nếu một biện pháp phòng ngừa thất bại hay không.
+Organizations still need vulnerability patching, MFA, endpoint protection, encryption, secure coding, identity management, and other defensive measures. Assume breach tests whether the remaining control layers have enough strength to limit consequences if one preventive measure fails.
 
-Nếu chỉ tập trung phát hiện sau xâm nhập mà bỏ qua phòng ngừa, tổ chức sẽ chấp nhận số sự cố không cần thiết. Ngược lại, nếu chỉ tập trung phòng ngừa, một lỗi đơn lẻ có thể tạo ra thiệt hại lớn vì hệ thống không được chuẩn bị cho tình huống bị vượt qua.
+Focusing only on post-breach detection while neglecting prevention accepts unnecessary incidents. Conversely, focusing solely on prevention means a single flaw can cause massive damage because the system is unprepared for circumvention.
 
-## 2. Mục tiêu bảo mật khi giả định đã có điểm xâm nhập
+## 2. Security objectives when assuming an initial compromise
 
-Assume breach chuyển trọng tâm từ câu hỏi “làm sao để không ai vào được?” sang một tập câu hỏi đầy đủ hơn: “nếu một chủ thể đã vào được, họ có thể làm gì, bị phát hiện khi nào, bị giới hạn ra sao và hệ thống phục hồi thế nào?”. Các mục tiêu thường gặp gồm:
+Assume breach shifts focus from "how do we keep everyone out?" to a fuller set of questions: "if a subject gets in, what can they do, when are they detected, how are they constrained, and how does the system recover?" Common objectives include:
 
-1. **Giảm phạm vi ảnh hưởng (limit blast radius):** một tài khoản hoặc workload bị xâm phạm không được tự động mở đường đến toàn bộ môi trường.
-2. **Ngăn di chuyển ngang:** hạn chế khả năng dùng điểm xâm nhập ban đầu để tiếp cận máy chủ, dịch vụ, tài khoản hoặc dữ liệu khác.
-3. **Bảo vệ dữ liệu và thao tác quan trọng:** giới hạn đọc, sửa, xóa, xuất dữ liệu và thay đổi cấu hình theo quyền cụ thể.
-4. **Phát hiện đủ sớm:** nhận biết hành vi khác thường hoặc vi phạm chính sách bằng telemetry có chất lượng và cảnh báo có thể hành động.
-5. **Cô lập và thu hồi quyền:** vô hiệu hóa phiên, token, thông tin xác thực hoặc kết nối bị xâm phạm; cô lập thiết bị/workload trong phạm vi an toàn.
-6. **Duy trì hoạt động thiết yếu:** giữ các chức năng quan trọng hoạt động hoặc phục hồi theo mục tiêu đã thống nhất.
-7. **Khôi phục trạng thái đáng tin cậy:** phục hồi dữ liệu, danh tính, khóa và workload từ nguồn sạch; xác minh trước khi đưa trở lại production.
-8. **Tạo bằng chứng:** có thể chứng minh các kiểm soát trên hoạt động trong phạm vi, phiên bản và điều kiện đã đánh giá.
+1. **Limit blast radius:** a compromised account or workload must not automatically open paths to the entire environment.
+2. **Prevent lateral movement:** restrict using an initial foothold to reach other servers, services, accounts, or data.
+3. **Protect critical data and operations:** constrain reading, modifying, deleting, exporting data, and configuration changes to specific privileges.
+4. **Detect early enough:** recognize anomalous behavior or policy violations via quality telemetry and actionable alerts.
+5. **Isolate and revoke access:** invalidate compromised sessions, tokens, credentials, or connections; isolate devices/workloads safely.
+6. **Sustain essential operations:** keep critical functions running or recover to agreed objectives.
+7. **Restore a trustworthy state:** recover data, identities, keys, and workloads from clean sources; verify before returning to production.
+8. **Produce evidence:** prove these controls operate within the assessed scope, versions, and conditions.
 
-### 2.1. Blast radius là gì?
+### 2.1. What is blast radius?
 
-*Blast radius* là phạm vi tài sản và hoạt động có thể bị ảnh hưởng khi một thành phần hoặc danh tính bị xâm phạm. Phạm vi này có thể gồm số lượng tài khoản, workload, hệ thống, tenant, bản ghi dữ liệu hoặc quy trình nghiệp vụ bị tác động.
+*Blast radius* is the scope of assets and operations that can be impacted when a component or identity is compromised. This scope may include numbers of accounts, workloads, systems, tenants, data records, or impacted business processes.
 
-Ví dụ, một tài khoản dịch vụ chỉ được đọc một bucket chứa tệp đầu vào sẽ có blast radius nhỏ hơn tài khoản có quyền quản trị toàn bộ tài khoản cloud. Nếu tài khoản đầu tiên bị chiếm, thiệt hại tiềm năng bị giới hạn ở một tập tài nguyên cụ thể. Nếu tài khoản thứ hai bị chiếm, kẻ tấn công có thể thay đổi mạng, tạo danh tính mới, đọc bí mật và vô hiệu hóa logging.
+For example, a service account permitted only to read one input-file bucket has a smaller blast radius than an account holding administrative rights over the whole cloud account. If the first account is hijacked, potential damage is confined to a specific resource set. If the second is hijacked, an attacker can alter networks, create new identities, read secrets, and disable logging.
 
-Giảm blast radius không chỉ là chia subnet. Cần giới hạn đồng thời quyền danh tính, quyền dữ liệu, luồng mạng, quyền quản trị, bí mật, khả năng xuất dữ liệu và phạm vi điều khiển hạ tầng.
+Reducing blast radius is not just splitting subnets. It requires simultaneously constraining identity permissions, data permissions, network flows, administrative rights, secrets, export capabilities, and infrastructure control scope.
 
-## 3. Các lớp kiểm soát hỗ trợ Assume breach
+## 3. Control layers supporting Assume breach
 
-Không có một control đơn lẻ thực hiện đầy đủ nguyên tắc này. Một kiến trúc có khả năng chống chịu cần phối hợp nhiều lớp, mỗi lớp có mục đích và bằng chứng riêng.
+No single control fulfills this principle alone. A resilient architecture coordinates multiple layers, each with distinct purposes and evidence.
 
-### 3.1. Danh tính và quyền truy cập tối thiểu
+### 3.1. Identity and least privilege access
 
-Danh tính người dùng, tài khoản dịch vụ và workload là một ranh giới kiểm soát quan trọng. Các biện pháp thường gồm:
+User identities, service accounts, and workloads form a critical control boundary. Common measures include:
 
-- MFA hoặc xác thực mạnh, đặc biệt với quyền quản trị và thao tác nhạy cảm.
-- Quyền tối thiểu (*least privilege*) theo tài nguyên và hành động; tránh tài khoản dùng chung và quyền quản trị thường trực.
-- Quyền tạm thời (*just-in-time access*) có thời hạn, lý do và phê duyệt phù hợp.
-- Danh tính workload riêng, credential ngắn hạn và cơ chế luân chuyển/thu hồi.
-- Kiểm tra trạng thái thiết bị, mức bảo đảm danh tính và ngữ cảnh truy cập khi phù hợp.
-- Rà soát định kỳ quyền, danh tính không còn sử dụng và quyền vượt nhu cầu.
+- MFA or strong authentication, especially for administrative privileges and sensitive actions.
+- Least privilege by resource and action; avoid shared accounts and permanent admin privileges.
+- Temporary privileges (*just-in-time access*) with duration, rationale, and proper approval.
+- Dedicated workload identities, short-lived credentials, and rotation/revocation mechanisms.
+- Checking device state, identity assurance level, and access context where appropriate.
+- Periodic reviews of privileges, dormant identities, and excess permissions.
 
-Assurance cần kiểm tra cả đường cấp quyền hợp lệ và đường lạm dụng: token bị đánh cắp có thể làm gì, refresh token tồn tại bao lâu, quyền bị thu hồi có hiệu lực sau bao lâu, tài khoản dịch vụ có thể dùng credential ở môi trường khác hay không.
+Assurance must inspect both legitimate grant paths and abuse paths: what a stolen token can do, how long refresh tokens live, how soon revoked privileges take effect, and whether service accounts can use credentials in other environments.
 
-### 3.2. Phân đoạn mạng và kiểm soát luồng giao tiếp
+### 3.2. Network segmentation and communication flow control
 
-Phân đoạn mạng (*network segmentation*) chia hệ thống thành các vùng hoặc miền giao tiếp có chính sách rõ ràng. Microsegmentation áp dụng giới hạn chi tiết hơn đến workload hoặc nhóm workload. Mục tiêu là chỉ cho phép luồng cần thiết, từ đúng nguồn đến đúng đích, trên đúng giao thức và cổng.
+*Network segmentation* divides systems into zones or communication domains with clear policies. Microsegmentation applies finer limits down to individual workloads or workload groups. The objective is permitting only necessary flows, from the right source to the right target, on the right protocol and port.
 
-Ví dụ, một máy chủ web có thể gọi API nghiệp vụ qua cổng được quy định, nhưng không được kết nối trực tiếp tới database quản trị hoặc máy chủ backup. Database chỉ chấp nhận kết nối từ các workload được phê duyệt. Quyền quản trị hạ tầng đi qua một đường truy cập riêng có xác thực mạnh và ghi nhận.
+For example, a web server can call a business API over a designated port, yet cannot connect directly to an administrative database or backup server. Databases accept connections only from approved workloads. Infrastructure administration travels over a separate access path with strong authentication and logging.
 
-Phân đoạn chỉ có ý nghĩa khi được kiểm chứng trong môi trường đang chạy. Một sơ đồ mạng đẹp không chứng minh firewall rule, security group, service mesh hoặc network policy đã được cấu hình đúng. Cần kiểm tra cả luồng được phép và luồng phải bị chặn, bao gồm IPv4/IPv6, DNS, giao thức quản trị, đường dự phòng và thay đổi cấu hình.
+Segmentation is meaningful only when verified in the running environment. A neat network diagram does not prove firewall rules, security groups, service meshes, or network policies are configured right. Test both allowed flows and flows that must be blocked, covering IPv4/IPv6, DNS, management protocols, backup paths, and configuration changes.
 
-### 3.3. Bảo vệ workload, ứng dụng và bí mật
+### 3.3. Protecting workloads, applications, and secrets
 
-Một workload có thể bị khai thác qua lỗ hổng ứng dụng, dependency, cấu hình hoặc quyền của container. Các lớp bảo vệ có thể gồm:
+A workload can be exploited via application bugs, dependencies, misconfigurations, or container privileges. Protective layers may include:
 
-- Chạy tiến trình với user không đặc quyền; giảm capability và quyền hệ điều hành.
-- Giới hạn quyền container, filesystem, namespace và quyền truy cập metadata service.
-- Xác minh nguồn gốc artifact, chữ ký và cấu hình triển khai.
-- Quản lý secret qua hệ thống chuyên dụng; tránh hard-code và tránh để secret trong image, log hoặc repository.
-- Giới hạn quyền của workload identity theo API và tài nguyên cụ thể.
-- Giám sát hành vi tiến trình, thay đổi file, kết nối mạng và truy cập secret bất thường.
+- Running processes as non-privileged users; reducing OS capabilities and rights.
+- Restricting container rights, filesystems, namespaces, and metadata service access.
+- Verifying artifact provenance, signatures, and deployment configurations.
+- Managing secrets via dedicated secret systems; avoiding hard-coding and preventing secrets in images, logs, or repositories.
+- Constraining workload identity permissions to specific APIs and resources.
+- Monitoring process behavior, file modifications, network connections, and anomalous secret access.
 
-Nếu một container bị chiếm, assurance phải trả lời được liệu kẻ tấn công có thể thoát khỏi container, truy cập node, lấy credential của workload khác hoặc gọi API quản trị cluster hay không.
+If a container is breached, assurance must answer whether an attacker can escape the container, access the node, steal another workload's credentials, or call cluster management APIs.
 
-### 3.4. Bảo vệ dữ liệu và đường xuất dữ liệu
+### 3.4. Protecting data and exfiltration paths
 
-Kẻ tấn công có thể không cần chiếm toàn bộ hệ thống; chỉ cần đọc hoặc xuất được dữ liệu có giá trị. Cần kiểm soát quyền ở mức đối tượng và thao tác, phân loại dữ liệu, mã hóa, giới hạn tải xuống, kiểm soát chia sẻ, theo dõi truy cập hàng loạt và bảo vệ khóa.
+Attackers may not need to take over the whole system; simply reading or exporting valuable data suffices. Control object- and action-level permissions, data classification, encryption, download limits, sharing controls, bulk-access monitoring, and key protection.
 
-Các đường xuất dữ liệu cần được xét riêng: API export, truy vấn báo cáo, URL tải tạm thời, object storage, backup, snapshot, log, cache và tài khoản hỗ trợ. Một endpoint được bảo vệ tốt không chứng minh các đường khác cũng an toàn.
+Exfiltration paths require dedicated review: export APIs, report queries, temporary download URLs, object storage, backups, snapshots, logs, caches, and support accounts. One well-protected endpoint does not prove other paths are safe.
 
-### 3.5. Telemetry, logging và phát hiện
+### 3.5. Telemetry, logging, and detection
 
-Giả định breach chỉ có giá trị vận hành khi tổ chức có khả năng nhận biết dấu hiệu xâm phạm. Telemetry hữu ích có thể bao gồm:
+Assuming breach only yields operational value when the organization can recognize signs of compromise. Useful telemetry may include:
 
-- Đăng nhập, xác thực thất bại, MFA, tạo và thu hồi token.
-- Cấp quyền, thay đổi role, dùng quyền quản trị và truy cập khẩn cấp.
-- Truy cập dữ liệu nhạy cảm, xuất dữ liệu lớn hoặc hành vi bất thường theo tenant.
-- Kết nối giữa workload, DNS, lưu lượng ra ngoài và thay đổi chính sách mạng.
-- Tạo workload, thay đổi image, truy cập secret và hành động trên control plane.
-- Thay đổi logging, tắt agent bảo vệ, sửa chính sách cảnh báo hoặc xóa dấu vết.
+- Logins, failed authentications, MFA, token issuance and revocation.
+- Permission grants, role changes, admin privilege use, and emergency access.
+- Sensitive data access, bulk exports, or anomalous cross-tenant behavior.
+- Workload-to-workload connections, DNS, outbound traffic, and network policy changes.
+- Workload creation, image changes, secret access, and control-plane actions.
+- Logging changes, disabled security agents, altered alert rules, or log deletion.
 
-Log cần có thời gian đồng bộ, định danh chủ thể, tài nguyên, hành động, kết quả và correlation ID khi phù hợp. Phải bảo vệ tính toàn vẹn, quyền truy cập và thời hạn lưu giữ; tránh ghi dữ liệu nhạy cảm vượt nhu cầu. Cảnh báo cần có người nhận, quy trình xử lý và kiểm tra khả năng hoạt động đầu-cuối.
+Logs need synchronized clocks, subject identifiers, resources, actions, outcomes, and correlation IDs where appropriate. Protect integrity, access permissions, and retention; avoid recording sensitive data beyond necessity. Alerts must have recipients, handling procedures, and verified end-to-end operability.
 
-### 3.6. Cô lập, ứng cứu và phục hồi
+### 3.6. Containment, response, and recovery
 
-Phát hiện mà không thể hành động sẽ không hạn chế được thiệt hại. Tổ chức cần quy trình để:
+Detection without the ability to act will not limit damage. Organizations need procedures to:
 
-- Thu hồi phiên, token, khóa hoặc credential nghi bị lộ.
-- Vô hiệu hóa tài khoản hoặc chuyển tài khoản sang trạng thái hạn chế.
-- Cô lập endpoint/workload hoặc chặn luồng mạng có nguy cơ.
-- Bảo toàn chứng cứ phục vụ điều tra.
-- Xác định phạm vi ảnh hưởng, kiểm tra persistence và đường truy cập còn lại.
-- Phục hồi dữ liệu và dịch vụ từ nguồn sạch, thay credential và xác minh cấu hình trước khi mở lại.
+- Revoke suspected compromised sessions, tokens, keys, or credentials.
+- Disable accounts or move accounts into restricted states.
+- Isolate risky endpoints/workloads or block threatening network flows.
+- Preserve evidence for investigation.
+- Determine scope of impact, check for persistence and remaining access paths.
+- Recover data and services from clean sources, rotate credentials, and verify configurations before reopening.
 
-Các hành động tự động cần có guardrail. Ví dụ, cô lập một node database có thể ngăn lan truyền nhưng cũng làm gián đoạn dịch vụ. Quy trình phải xác định hành động nào được tự động thực hiện, hành động nào cần người phê duyệt, cách xử lý ngoại lệ và cách hoàn tác an toàn.
+Automated actions require guardrails. For example, isolating a database node may stop spread while disrupting service. Procedures must clarify which actions run automatically, which require human approval, how exceptions work, and how to roll back safely.
 
-## 4. Kiểm chứng theo kịch bản: từ điểm xâm nhập đến giới hạn thiệt hại
+## 4. Scenario-based verification: from foothold to damage limitation
 
-Assurance không nên chỉ xác nhận rằng từng control được bật. Cần đánh giá chuỗi tấn công giả định, bởi kẻ tấn công thường kết hợp nhiều điểm yếu để đạt mục tiêu.
+Assurance should not merely confirm individual controls are turned on. Evaluate assumed attack chains, because attackers typically combine multiple weaknesses to reach objectives.
 
-Một kịch bản mẫu:
+A sample scenario:
 
-1. Nhân viên bị lừa cung cấp thông tin đăng nhập hoặc phiên truy cập bị đánh cắp.
-2. Kẻ tấn công dùng phiên đó truy cập ứng dụng nội bộ.
-3. Từ ứng dụng, họ tìm cách truy cập API hoặc workload khác.
-4. Họ tìm secret, mở rộng quyền hoặc di chuyển ngang.
-5. Họ truy cập dữ liệu nhạy cảm, tạo persistence hoặc tìm đường xuất dữ liệu.
-6. Hệ thống phát hiện tín hiệu bất thường, cô lập tài khoản/workload và tổ chức điều tra.
+1. An employee is phished for credentials or a login session is stolen.
+2. The attacker uses that session to access an internal application.
+3. From the application, they attempt to reach other APIs or workloads.
+4. They search for secrets, escalate privileges, or move laterally.
+5. They access sensitive data, establish persistence, or seek exfiltration paths.
+6. The system detects anomalous signals, isolates the account/workload, and initiates investigation.
 
-Mỗi bước là một cơ hội để một hoặc nhiều control ngăn chặn, phát hiện hoặc giảm tác động. Không nhất thiết mọi bước đều bị chặn; mục tiêu là giới hạn chuỗi tấn công và chứng minh các biện pháp có hiệu lực.
+Every step is an opportunity for one or more controls to block, detect, or reduce impact. Not every step must be blocked; the objective is breaking the attack chain and proving measures are effective.
 
 ```mermaid
 flowchart TD
-    A[Điểm xâm nhập giả định: phiên người dùng bị đánh cắp] --> B{Quyền truy cập có bị giới hạn?}
-    B -->|Có| C[Chỉ truy cập ứng dụng và tài nguyên được cấp]
-    B -->|Không| X[Nguy cơ mở rộng quyền]
-    C --> D{Di chuyển ngang có bị chặn?}
-    D -->|Có| E[Luồng trái phép bị từ chối và ghi nhận]
-    D -->|Không| X
-    E --> F{Hành vi bất thường có được phát hiện?}
-    F -->|Có| G[Thu hồi phiên và điều tra]
-    F -->|Không| H[Nguy cơ tiếp tục hoạt động]
-    G --> I[Cô lập, xác định phạm vi, phục hồi]
+    A[Assumed foothold: stolen user session] --> B{Are access permissions restricted?}
+    B -->|Yes| C[Access limited to granted apps and resources]
+    B -->|No| X[Risk of privilege expansion]
+    C --> D{Is lateral movement blocked?}
+    D -->|Yes| E[Unauthorized flows denied and logged]
+    D -->|No| X
+    E --> F{Is anomalous behavior detected?}
+    F -->|Yes| G[Revoke session and investigate]
+    F -->|No| H[Risk of continued activity]
+    G --> I[Contain, scope impact, recover]
     H --> X
 ```
 
-### 4.1. Kịch bản A: tài khoản người dùng bị chiếm
+### 4.1. Scenario A: compromised user account
 
-**Mục tiêu assurance:** tài khoản bị chiếm không thể truy cập dữ liệu hoặc chức năng vượt quá quyền được cấp; tổ chức có thể phát hiện và thu hồi quyền kịp thời.
+**Assurance objective:** a compromised account cannot access data or functions beyond granted privileges; the organization can detect and revoke access promptly.
 
-| Giai đoạn | Câu hỏi kiểm chứng | Bằng chứng cần thu thập |
+| Stage | Verification question | Evidence to collect |
 | --- | --- | --- |
-| Đăng nhập | MFA và chính sách xác thực có được áp dụng cho nhóm tài khoản quan trọng không? | Cấu hình IdP, kết quả kiểm thử chính sách, danh sách ngoại lệ |
-| Sử dụng phiên | Token có giới hạn audience, scope, thời hạn và khả năng thu hồi không? | Cấu hình token, test vòng đời phiên, kết quả thu hồi |
-| Truy cập ứng dụng | API có kiểm tra quyền theo từng tài nguyên và tenant không? | Test truy cập trái quyền, review code và policy |
-| Hành vi bất thường | Truy cập hàng loạt hoặc từ ngữ cảnh khác thường có tạo cảnh báo không? | Sự kiện mô phỏng, alert, ticket và thời gian xử lý |
-| Ứng cứu | Có thể vô hiệu hóa phiên và ngăn đăng nhập lại bằng credential bị lộ không? | Kết quả diễn tập, audit trail, xác nhận thu hồi |
+| Login | Are MFA and authentication policies enforced for critical accounts? | IdP config, policy test results, exception list |
+| Session use | Are tokens restricted in audience, scope, lifetime, and revocability? | Token config, session lifecycle tests, revocation results |
+| App access | Do APIs enforce per-resource and per-tenant authorization? | Unauthorized access tests, code and policy reviews |
+| Anomalous behavior | Do bulk accesses or anomalous contexts trigger alerts? | Simulated events, alerts, tickets, and handling times |
+| Response | Can sessions be invalidated and re-login blocked with exposed credentials? | Exercise results, audit trails, revocation confirmation |
 
-Một điểm cần chú ý là MFA không giải quyết mọi trường hợp chiếm phiên. Kẻ tấn công có thể lấy cookie hoặc token sau khi người dùng đã xác thực. Vì vậy, cần xem xét bảo vệ phiên, ràng buộc token với ngữ cảnh phù hợp, phát hiện hành vi, giới hạn quyền và khả năng thu hồi.
+Note that MFA does not solve every session-hijacking case. Attackers can steal cookies or tokens after a user authenticates. Therefore, inspect session protection, contextual token binding, behavioral detection, privilege limits, and revocation capability.
 
-### 4.2. Kịch bản B: workload bị chiếm quyền
+### 4.2. Scenario B: compromised workload
 
-**Mục tiêu assurance:** workload bị xâm phạm không thể tự do truy cập hệ thống khác, lấy secret có phạm vi rộng hoặc xuất dữ liệu không được phép.
+**Assurance objective:** a breached workload cannot freely access other systems, fetch broad secrets, or exfiltrate unauthorized data.
 
-| Giai đoạn | Câu hỏi kiểm chứng | Bằng chứng cần thu thập |
+| Stage | Verification question | Evidence to collect |
 | --- | --- | --- |
-| Runtime | Workload có chạy với quyền tối thiểu và cấu hình hạn chế không? | Manifest, runtime policy, kết quả kiểm tra cấu hình |
-| Danh tính workload | Credential có ngắn hạn và chỉ cho phép đúng API cần thiết không? | IAM policy, token claim, test quyền |
-| Mạng | Workload có thể kết nối đến đích không nằm trong allowlist không? | Network policy, flow log, test kết nối âm tính |
-| Secret | Workload có đọc được secret của ứng dụng khác không? | Policy secret manager, test truy cập trái quyền, audit log |
-| Phát hiện | Hành vi tiến trình hoặc kết nối bất thường có được ghi nhận không? | Telemetry, rule cảnh báo, kết quả diễn tập |
-| Cô lập | Có thể cô lập workload mà vẫn bảo toàn chứng cứ và phục hồi dịch vụ không? | Kịch bản diễn tập, timeline và biên bản hậu kiểm |
+| Runtime | Does the workload run with minimal OS privileges and restricted config? | Manifests, runtime policies, config scan results |
+| Workload identity | Are credentials short-lived and scoped strictly to required APIs? | IAM policies, token claims, privilege tests |
+| Network | Can the workload connect to destinations outside the allowlist? | Network policies, flow logs, negative connectivity tests |
+| Secrets | Can the workload read another app's secrets? | Secret manager policies, unauthorized access tests, audit logs |
+| Detection | Are anomalous processes or connections recorded? | Telemetry, alert rules, exercise results |
+| Containment | Can the workload be isolated while preserving evidence and restoring service? | Exercise scenarios, timelines, post-mortem records |
 
-Không nên kết luận workload an toàn chỉ vì container không chạy bằng root. Cần kiểm tra capability, quyền mount, host namespace, socket quản trị, service account, metadata endpoint, secret và luồng mạng thực tế.
+Do not conclude a workload is safe solely because a container runs non-root. Inspect capabilities, mount permissions, host namespaces, management sockets, service accounts, metadata endpoints, secrets, and actual network flows.
 
-### 4.3. Kịch bản C: tài khoản quản trị bị xâm phạm
+### 4.3. Scenario C: compromised administrative account
 
-**Mục tiêu assurance:** quyền quản trị có phạm vi hẹp, được giám sát, có thể thu hồi và không cho phép một tài khoản đơn lẻ vô hiệu hóa mọi lớp phòng thủ mà không bị phát hiện.
+**Assurance objective:** admin privileges are narrowly scoped, monitored, revocable, and prevent a single account from disabling all defense layers undetected.
 
-Kiểm tra các câu hỏi:
+Questions to verify:
 
-- Có tách tài khoản quản trị khỏi tài khoản làm việc hằng ngày không?
-- Quyền quản trị có được cấp theo thời hạn và theo nhiệm vụ không?
-- Thay đổi chính sách IAM, network, logging và backup có cần phê duyệt hoặc xác minh độc lập không?
-- Có cảnh báo khi tạo principal mới, nâng quyền, tắt logging, xóa backup hoặc thay đổi khóa không?
-- Có tài khoản khẩn cấp (*break-glass*) được bảo vệ, giám sát và rà soát sau khi sử dụng không?
-- Có cách khôi phục quyền quản trị nếu IdP hoặc tài khoản quản trị chính bị xâm phạm không?
+- Are administrative accounts separated from daily work accounts?
+- Are administrative privileges time-bounded and task-scoped?
+- Do changes to IAM, network, logging, and backup policies require approval or independent verification?
+- Are alerts raised on new principal creation, privilege elevation, logging shutdown, backup deletion, or key changes?
+- Are emergency (*break-glass*) accounts protected, monitored, and reviewed after use?
+- Is there a way to recover administrative control if the IdP or primary admin account is compromised?
 
-Với tài khoản có khả năng thay đổi control plane, cần xem xét cơ chế bảo vệ độc lập và lưu trữ log ngoài phạm vi quyền mà tài khoản đó có thể xóa. Nếu cùng một quyền có thể vừa gây sự cố vừa xóa toàn bộ bằng chứng, assurance cần ghi nhận đây là điểm tập trung rủi ro.
+For accounts able to alter the control plane, inspect independent protection mechanisms and store logs beyond the reach of privileges that could delete them. If the same privilege can both cause an incident and erase all evidence, assurance must flag this concentration of risk.
 
-## 5. Thiết kế bài kiểm tra Assume breach
+## 5. Designing Assume breach tests
 
-Một bài kiểm tra tốt bắt đầu bằng mục tiêu và giới hạn an toàn, không bắt đầu bằng công cụ tấn công. Các bài kiểm tra có thể gồm review kiến trúc, kiểm tra cấu hình, test quyền, mô phỏng sự kiện, purple-team exercise, diễn tập tabletop hoặc red-team exercise được phê duyệt.
+A good test begins with objectives and safety bounds, not attack tools. Tests can include architecture reviews, configuration checks, permission tests, event simulations, purple-team exercises, tabletop drills, or authorized red-team exercises.
 
-### 5.1. Xác định phạm vi và quy tắc thực hiện
+### 5.1. Defining scope and rules of engagement
 
-Trước khi kiểm tra, cần xác định:
+Before testing, define:
 
-- Hệ thống, tenant, môi trường, workload và danh tính nằm trong phạm vi.
-- Kịch bản giả định và mục tiêu cần kiểm chứng.
-- Những thao tác được phép, thao tác bị cấm và giới hạn tải.
-- Dữ liệu thử nghiệm, cách bảo vệ dữ liệu thật và phương án dừng khẩn cấp.
-- Người liên hệ, cửa sổ kiểm thử, quy trình thông báo và xử lý sự cố ngoài dự kiến.
-- Bằng chứng cần thu thập và nơi lưu trữ an toàn.
+- In-scope systems, tenants, environments, workloads, and identities.
+- Assumed scenarios and verification objectives.
+- Permitted actions, prohibited actions, and load limits.
+- Test data, protection of real data, and emergency stop procedures.
+- Points of contact, test windows, notification and unexpected-incident handling processes.
+- Evidence to collect and secure storage locations.
 
-Kiểm thử trong production cần có phê duyệt và kiểm soát tác động phù hợp. Ưu tiên môi trường đại diện hoặc dữ liệu thử nghiệm khi có thể. Không để hoạt động kiểm tra tạo ra truy cập trái phép vào dữ liệu thật, làm gián đoạn dịch vụ hoặc gây ảnh hưởng đến bên thứ ba.
+Testing in production requires approval and appropriate impact controls. Prefer representative environments or synthetic test data whenever possible. Never allow test activities to cause unauthorized access to real data, service outages, or third-party impact.
 
-### 5.2. Xây dựng ma trận kiểm chứng
+### 5.2. Building a verification matrix
 
-| Kịch bản | Control kỳ vọng | Phép kiểm tra | Kết quả cần quan sát |
+| Scenario | Expected control | Verification test | Outcome to observe |
 | --- | --- | --- | --- |
-| Phiên người dùng bị đánh cắp | Scope và quyền theo tài nguyên, giới hạn phiên, thu hồi | Dùng danh tính thử nghiệm với quyền hạn chế; thử truy cập tài nguyên ngoài phạm vi | Yêu cầu trái quyền bị từ chối; phiên có thể thu hồi; sự kiện được ghi |
-| Workload bị chiếm | Workload identity, least privilege, network policy | Dùng workload kiểm thử để gọi dịch vụ không được cấp quyền | Kết nối hoặc API bị từ chối và có telemetry phù hợp |
-| Di chuyển ngang | Phân đoạn và allowlist luồng | Thử các luồng kết nối không được phê duyệt trong môi trường kiểm thử | Không thiết lập được kết nối trái phép; luồng được ghi nhận |
-| Xuất dữ liệu bất thường | Giới hạn export, kiểm tra quyền, phát hiện hành vi | Mô phỏng khối lượng xuất bằng dữ liệu thử nghiệm | Hành vi bị giới hạn hoặc cảnh báo theo chính sách |
-| Tắt logging | Bảo vệ cấu hình và giám sát thay đổi | Mô phỏng thay đổi quyền được phê duyệt trong môi trường kiểm thử | Thao tác bị kiểm soát, cảnh báo đến nơi nhận độc lập |
-| Credential bị thu hồi | Thu hồi token/secret và cập nhật quyền | Dùng credential thử nghiệm sau khi thu hồi | Credential không còn truy cập được trong ngưỡng quy định |
-| Phục hồi sau xâm phạm | Backup sạch, quy trình rebuild và xác minh | Diễn tập phục hồi theo kịch bản | Dịch vụ phục hồi trong RTO/RPO; cấu hình và danh tính được xác minh |
+| Stolen user session | Resource-scoped access, session limits, revocation | Use a restricted test identity; attempt access to out-of-scope resources | Unauthorized request denied; session revocable; event logged |
+| Compromised workload | Workload identity, least privilege, network policy | Use a test workload to call unauthorized services | Connection or API denied with appropriate telemetry |
+| Lateral movement | Segmentation and flow allowlists | Test unapproved connection flows in test environment | Unauthorized connection cannot establish; flow recorded |
+| Anomalous data export | Export limits, authz checks, behavioral detection | Simulate export volume using test data | Behavior restricted or alerted per policy |
+| Disabling logging | Config protection and change monitoring | Simulate an authorized privilege change in test environment | Action controlled; alert reaches independent recipient |
+| Revoked credentials | Token/secret revocation and permission updates | Use test credentials after revocation | Credentials lose access within defined threshold |
+| Post-breach recovery | Clean backups, rebuild process, and verification | Rehearse scenario-based recovery | Services recover within RTO/RPO; configs and identities verified |
 
-Kết quả cần phân biệt rõ: **control ngăn được hành vi**, **control phát hiện nhưng không ngăn**, **control không hoạt động**, hoặc **chưa đủ dữ liệu để kết luận**. Một cảnh báo xuất hiện sau khi dữ liệu thử nghiệm đã bị truy cập có thể chứng minh khả năng phát hiện, nhưng không chứng minh khả năng ngăn truy cập.
+Results must clearly distinguish: **control prevented the action**, **control detected but did not prevent**, **control failed**, or **insufficient data to conclude**. An alert firing after test data was already accessed proves detection capability, not prevention.
 
-### 5.3. Đo thời gian và phạm vi ảnh hưởng
+### 5.3. Measuring time and blast radius
 
-Với mỗi kịch bản, có thể ghi nhận:
+For each scenario, record:
 
-- Thời gian từ hành vi thử nghiệm đến khi sự kiện được thu thập.
-- Thời gian từ sự kiện đến cảnh báo có thể hành động.
-- Thời gian từ cảnh báo đến khi người trực xác nhận.
-- Thời gian thu hồi phiên hoặc cô lập thành phần.
-- Số lượng tài nguyên và danh tính mà điểm xâm nhập có thể tiếp cận.
-- Số lượng luồng trái phép bị chặn, được phép ngoài dự kiến hoặc chưa được kiểm tra.
-- Thời gian phục hồi và mức mất dữ liệu thực tế so với mục tiêu.
+- Time from test action until event collection.
+- Time from event until actionable alert.
+- Time from alert until on-call acknowledgement.
+- Time to revoke session or isolate component.
+- Number of resources and identities reachable from the foothold.
+- Number of unauthorized flows blocked, unexpectedly allowed, or untested.
+- Actual recovery time and data loss compared to targets.
 
-Các mốc thời gian phải dùng đồng hồ đồng bộ và định nghĩa điểm bắt đầu/kết thúc thống nhất. Ví dụ, *time to contain* có thể tính từ thời điểm sự kiện được xác nhận đến thời điểm tài khoản hoặc workload không còn thực hiện được hành vi nguy hiểm. Nếu mỗi nhóm dùng cách tính khác nhau, số liệu không thể so sánh.
+Timelines must use synchronized clocks and consistent start/end definitions. For example, *time to contain* may measure from event confirmation until the account or workload can no longer perform dangerous actions. If teams calculate differently, metrics cannot be compared.
 
-## 6. Ví dụ kiến trúc: giới hạn ảnh hưởng trong nền tảng đa tenant
+## 6. Architecture example: limiting impact in a multi-tenant platform
 
-Giả sử một nền tảng SaaS chạy trên Kubernetes, phục vụ nhiều tổ chức. Các thành phần chính gồm:
+Suppose a SaaS platform runs on Kubernetes serving multiple organizations. Key components include:
 
-- Người dùng đăng nhập qua Identity Provider (IdP).
-- API gateway xác thực token và chuyển yêu cầu đến dịch vụ nghiệp vụ.
-- Workload dùng danh tính riêng để gọi database và object storage.
-- Network policy giới hạn giao tiếp giữa các namespace và workload.
-- Secret manager cấp credential theo phạm vi.
-- Hệ thống telemetry tập trung nhận audit log, network flow và cảnh báo runtime.
-- Backup được quản lý bằng danh tính và quyền tách biệt với workload production.
+- Users sign in via an Identity Provider (IdP).
+- API gateway validates tokens and forwards requests to business services.
+- Workloads use dedicated identities to call databases and object storage.
+- Network policies constrain communication across namespaces and workloads.
+- Secret manager issues scoped credentials.
+- Centralized telemetry collects audit logs, network flows, and runtime alerts.
+- Backups are managed with identities and privileges separate from production workloads.
 
 ```mermaid
 flowchart TB
-    U[Người dùng / thiết bị] --> I[Identity Provider]
+    U[Users / devices] --> I[Identity Provider]
     I --> P[Policy Decision Point]
     U --> E[Policy Enforcement Point / API Gateway]
     P --> E
     E --> A[Workload API]
-    A --> D[(Database theo tenant)]
+    A --> D[(Tenant-scoped Database)]
     A --> O[(Object Storage)]
     A --> S[Secret Manager]
-    A -. telemetry .-> T[Logging và Detection]
+    A -. telemetry .-> T[Logging and Detection]
     D -. audit .-> T
     O -. audit .-> T
-    N[Network Policy / Segmentation] -. giới hạn luồng .-> A
-    N -. giới hạn luồng .-> D
-    T --> R[Alert và Incident Response]
-    R --> X[Thu hồi quyền / Cô lập / Phục hồi]
-    B[Backup với quyền tách biệt] --> X
+    N[Network Policy / Segmentation] -. restrict flows .-> A
+    N -. restrict flows .-> D
+    T --> R[Alerts and Incident Response]
+    R --> X[Revoke privileges / Isolate / Recover]
+    B[Backups with separate privileges] --> X
 ```
 
-Sơ đồ chỉ mô tả ý tưởng. Một hệ thống thực tế có thể dùng nhiều policy enforcement point ở gateway, service mesh, workload agent hoặc lớp dữ liệu. Điều quan trọng là vị trí thực thi chính sách phải bao phủ các đường truy cập thực tế và có bằng chứng cho thấy không thể bỏ qua nó.
+This diagram illustrates the concept only. A real system may deploy multiple policy enforcement points at gateways, service meshes, workload agents, or data layers. Crucially, policy enforcement must cover actual access paths with evidence that it cannot be bypassed.
 
-### 6.1. Xây dựng kịch bản kiểm chứng
+### 6.1. Building a verification scenario
 
-Giả định một pod API bị khai thác thông qua lỗi xử lý đầu vào. Nhóm assurance tạo workload kiểm thử trong namespace đại diện và xác minh các điều sau:
+Assume an API pod is exploited via an input-handling flaw. The assurance team deploys a test workload in a representative namespace and verifies:
 
-1. Pod chạy với quyền hệ điều hành tối thiểu; không có quyền truy cập host hoặc socket quản trị ngoài nhu cầu.
-2. Workload identity chỉ được phép đọc đúng nhóm secret cần thiết.
-3. Pod không thể kết nối trực tiếp tới database của tenant khác hoặc control plane Kubernetes.
-4. API vẫn kiểm tra tenant và quyền trên từng tài nguyên, kể cả khi yêu cầu đến từ workload hợp lệ.
-5. Truy cập secret bất thường và luồng mạng ngoài allowlist tạo telemetry có thể truy vết.
-6. Nhóm vận hành có thể cô lập pod, thu hồi danh tính và triển khai lại từ image đã xác minh.
-7. Quy trình phục hồi dữ liệu không phụ thuộc vào credential của workload bị xâm phạm.
+1. The pod runs with minimal OS privileges; no unnecessary host or management socket access.
+2. Workload identity is permitted to read only the required group of secrets.
+3. The pod cannot connect directly to another tenant's database or the Kubernetes control plane.
+4. APIs still enforce tenant and per-resource authorization even when requests come from a valid workload.
+5. Anomalous secret reads and non-allowlisted network flows generate traceable telemetry.
+6. Operations can isolate the pod, revoke its identity, and redeploy from a verified image.
+7. Data recovery procedures do not rely on the compromised workload's credentials.
 
-Nếu pod đọc được secret của nhiều dịch vụ, đó là bằng chứng blast radius lớn hơn dự kiến. Nếu network policy chặn kết nối nhưng log không ghi nhận được sự kiện, khả năng ngăn chặn có thể tốt trong kịch bản đó nhưng khả năng điều tra còn thiếu. Nếu alert được tạo nhưng không có người nhận, control phát hiện chưa hoàn chỉnh về mặt vận hành.
+If the pod can read secrets across multiple services, that proves a larger blast radius than intended. If network policies block connections without logging events, prevention may work in that scenario while investigative capability is lacking. If alerts fire without recipients, detection control is operationally incomplete.
 
-### 6.2. Minh họa policy mạng
+### 6.2. Illustrative network policy
 
-Ví dụ Kubernetes NetworkPolicy sau minh họa ý tưởng chỉ cho phép pod API nhận lưu lượng từ namespace gateway và chỉ cho phép egress tới DNS cùng database được chọn. Đây là mẫu rút gọn; nhãn, selector, cổng và khả năng hỗ trợ phụ thuộc vào CNI và cấu hình cluster thực tế.
+The following Kubernetes `NetworkPolicy` illustrates permitting the API pod to receive traffic only from the gateway namespace and egress only to DNS and the selected database. This is a simplified sample; labels, selectors, ports, and support depend on the CNI and actual cluster configuration.
 
 ```yaml
 apiVersion: networking.k8s.io/v1
@@ -346,49 +346,49 @@ spec:
           port: 53
 ```
 
-Chỉ áp dụng YAML không chứng minh chính sách có hiệu lực. Cần xác minh CNI thực thi NetworkPolicy, nhãn không thể bị workload tự ý sửa, DNS được giới hạn đúng, các đường egress khác bị chặn và không có policy khác mở rộng quyền ngoài dự kiến. Cũng cần đánh giá khả năng truy cập từ node, host network, service mesh, proxy và các đường quản trị.
+Merely applying YAML does not prove the policy is in effect. Verify the CNI enforces `NetworkPolicy`, workloads cannot alter their own labels, DNS is appropriately constrained, other egress paths are blocked, and no other policies widen access unexpectedly. Also assess access from nodes, host networks, service meshes, proxies, and administrative paths.
 
-## 7. Xây dựng assurance case cho Assume breach
+## 7. Building an assurance case for Assume breach
 
-Một assurance case tổ chức kết luận thành claim, lập luận và bằng chứng. Nó giúp người đánh giá hiểu vì sao tổ chức tin rằng hệ thống có thể giới hạn hậu quả của một điểm xâm nhập.
+An assurance case structures conclusions into claims, arguments, and evidence. It helps assessors understand why the organization believes the system can limit the consequences of a breach point.
 
-### 7.1. Claim cấp cao và các claim thành phần
+### 7.1. High-level claim and subclaims
 
-Ví dụ claim cấp cao:
+Example high-level claim:
 
-> **CLM-AB-01:** Trong phạm vi dịch vụ và phiên bản được đánh giá, việc một danh tính người dùng hoặc workload đơn lẻ bị xâm phạm không tự động cho phép truy cập không giới hạn đến các tài nguyên khác; hành vi nguy hiểm thuộc kịch bản đã xác định có thể được phát hiện, xử lý và phục hồi theo tiêu chí đã phê duyệt.
+> **CLM-AB-01:** Within the assessed service scope and version, compromise of a single user or workload identity does not automatically permit unrestricted access to other resources; dangerous behaviors within defined scenarios can be detected, handled, and recovered per approved criteria.
 
-Claim này cần được chia nhỏ, chẳng hạn:
+This claim should be decomposed, for example:
 
-- `CLM-AB-01A`: Danh tính và quyền được giới hạn theo tài nguyên, hành động và thời hạn.
-- `CLM-AB-01B`: Luồng giao tiếp giữa workload được giới hạn theo chính sách.
-- `CLM-AB-01C`: Truy cập dữ liệu và secret được kiểm soát theo phạm vi.
-- `CLM-AB-01D`: Telemetry và cảnh báo bao phủ các hành vi trong kịch bản.
-- `CLM-AB-01E`: Tổ chức có thể thu hồi quyền, cô lập thành phần và phục hồi trong mục tiêu đã định.
+- `CLM-AB-01A`: Identities and permissions are restricted by resource, action, and duration.
+- `CLM-AB-01B`: Workload-to-workload communication flows are restricted by policy.
+- `CLM-AB-01C`: Access to data and secrets is scope-controlled.
+- `CLM-AB-01D`: Telemetry and alerts cover behaviors in the scenarios.
+- `CLM-AB-01E`: The organization can revoke access, isolate components, and recover within defined objectives.
 
 ```mermaid
 flowchart TD
-    C[CLM-AB-01: Giới hạn hậu quả của điểm xâm nhập]
-    C --> A[CLM-AB-01A: Quyền danh tính bị giới hạn]
-    C --> B[CLM-AB-01B: Luồng workload bị giới hạn]
-    C --> D[CLM-AB-01C: Dữ liệu và secret được bảo vệ]
-    C --> E[CLM-AB-01D: Phát hiện có hiệu lực]
-    C --> F[CLM-AB-01E: Cô lập và phục hồi được]
-    A --> X1[Policy và test quyền]
-    B --> X2[Network policy và test luồng]
-    D --> X3[Data access test và secret audit]
-    E --> X4[Telemetry, alert và diễn tập]
-    F --> X5[Thu hồi, cô lập và restore exercise]
+    C[CLM-AB-01: Limit consequences of a breach point]
+    C --> A[CLM-AB-01A: Identity permissions restricted]
+    C --> B[CLM-AB-01B: Workload flows restricted]
+    C --> D[CLM-AB-01C: Data and secrets protected]
+    C --> E[CLM-AB-01D: Detection effective]
+    C --> F[CLM-AB-01E: Containment and recovery achievable]
+    A --> X1[Policies and permission tests]
+    B --> X2[Network policies and flow tests]
+    D --> X3[Data access tests and secret audits]
+    E --> X4[Telemetry, alerts, and drills]
+    F --> X5[Revocation, isolation, and restore exercises]
 ```
 
-### 7.2. Ví dụ hồ sơ bằng chứng
+### 7.2. Sample evidence register
 
-Một evidence register có thể dùng cấu trúc sau. Các giá trị trong dấu ngoặc nhọn là chỗ điền dữ liệu thực, không phải kết quả đã kiểm tra.
+An evidence register can use the following structure. Values in angle brackets are placeholders for real data, not verified results.
 
 ```yaml
 assurance_case:
   id: CLM-AB-01
-  claim: "Điểm xâm nhập đơn lẻ bị giới hạn trong phạm vi rủi ro đã đánh giá"
+  claim: "Single breach point is contained within assessed risk scope"
   scope:
     service: "<service-name>"
     environment: "<environment>"
@@ -432,109 +432,109 @@ assurance_case:
   decision: "<accepted-rejected-or-pending>"
 ```
 
-Hồ sơ cần trỏ tới hiện vật gốc có thể truy cập và kiểm tra, như policy version, commit, cấu hình triển khai, test run, log, ticket và biên bản diễn tập. Không nên chỉ ghi “đã kiểm tra” hoặc lưu ảnh chụp mà không có thông tin về phạm vi, thời gian và phiên bản.
+Registers should point to accessible, inspectable source artifacts such as policy versions, commits, deployment configs, test runs, logs, tickets, and exercise reports. Do not merely write "checked" or attach screenshots lacking scope, timestamp, and version information.
 
-### 7.3. Tiêu chí chất lượng bằng chứng
+### 7.3. Evidence quality criteria
 
-- **Đúng kịch bản:** bằng chứng gắn với điểm xâm nhập và hành vi cần đánh giá, không phải một kiểm tra chung không liên quan.
-- **Đúng phạm vi:** bao phủ các đường truy cập, danh tính, workload và dữ liệu nằm trong claim; nêu rõ phần bị loại trừ.
-- **Đúng phiên bản:** chỉ ra commit, image digest, policy version, cấu hình và môi trường được kiểm tra.
-- **Có thể lặp lại:** nêu dữ liệu thử nghiệm, bước thực hiện, điều kiện, kết quả và người/hệ thống thực hiện.
-- **Có tính độc lập phù hợp:** các rủi ro cao nên có review độc lập hoặc phương pháp xác minh khác với cơ chế đã tạo ra control.
-- **Có tính thời điểm:** bằng chứng phải được đánh giá lại sau thay đổi đáng kể về danh tính, mạng, workload, dữ liệu, cloud policy hoặc threat model.
-- **Có cả kết quả bất lợi:** ghi nhận test thất bại, alert bị bỏ lỡ, ngoại lệ và phát hiện chưa khắc phục.
+- **Scenario-relevant:** evidence ties to the foothold and behavior being evaluated, not an unrelated generic check.
+- **Properly scoped:** covers access paths, identities, workloads, and data within the claim; clearly notes exclusions.
+- **Version-accurate:** identifies commit, image digest, policy version, configuration, and tested environment.
+- **Repeatable:** documents test data, execution steps, conditions, results, and executor/system.
+- **Appropriately independent:** high-risk areas should have independent reviews or verification methods distinct from what generated the control.
+- **Current:** evidence must be re-evaluated after significant changes to identities, networks, workloads, data, cloud policies, or threat models.
+- **Includes adverse outcomes:** records failed tests, missed alerts, exceptions, and open findings.
 
-Một policy review xác nhận cấu hình khai báo không thay thế bài kiểm tra luồng thực tế. Một alert test chứng minh pipeline gửi cảnh báo trong tình huống thử nghiệm không chứng minh mọi hành vi nguy hiểm đều được phát hiện. Cần trình bày giới hạn của từng loại bằng chứng.
+A policy review confirming declarative configuration does not replace actual flow testing. An alert test proving the pipeline sends an alert in one test case does not prove every dangerous behavior is detected. State the limitations of each evidence type.
 
-## 8. Chỉ số theo dõi khả năng chống chịu
+## 8. Metrics for tracking resilience
 
-Chỉ số giúp theo dõi xu hướng, nhưng phải gắn với định nghĩa, mẫu số, phạm vi và mục tiêu. Không nên biến chúng thành điểm số duy nhất đại diện cho mức an toàn.
+Metrics help track trends, yet must bind to definitions, denominators, scopes, and targets. Never turn them into a single score representing overall security posture.
 
-| Chỉ số | Ý nghĩa | Cách diễn giải và giới hạn |
+| Metric | Meaning | Interpretation and limitations |
 | --- | --- | --- |
-| **MTTD** (Mean Time to Detect) | Thời gian trung bình từ sự kiện xâm phạm được xác định đến khi phát hiện | Cần định nghĩa thời điểm bắt đầu; phụ thuộc chất lượng telemetry và phạm vi sự kiện được quan sát |
-| **MTTC** (Mean Time to Contain) | Thời gian trung bình để hạn chế hoặc cô lập sự cố sau khi được xác nhận | Phải nêu rõ “contained” nghĩa là hành vi nguy hiểm đã bị chặn ở đâu |
-| **Time to revoke** | Thời gian từ yêu cầu thu hồi đến khi token/credential không còn sử dụng được | Đo trên các đường xác thực và cache thực tế, không chỉ thời điểm API trả thành công |
-| **Attack path coverage** | Tỷ lệ kịch bản hoặc đường tấn công quan trọng đã được kiểm chứng | Mẫu số phải đến từ threat model; số lượng test lớn không bảo đảm bao phủ rủi ro lớn |
-| **Segmentation escape attempts blocked** | Các luồng trái phép trong tập kiểm thử bị chặn | Cần ghi cả luồng chưa thử và luồng được phép ngoài dự kiến |
-| **Alert actionability** | Tỷ lệ cảnh báo thử nghiệm được chuyển tới đúng người và có hành động theo quy trình | Một cảnh báo được tạo nhưng không được nhận hoặc xử lý không phải kết quả vận hành đầy đủ |
-| **Recovery against RTO/RPO** | Kết quả phục hồi so với thời gian và mức mất dữ liệu mục tiêu | Chỉ có giá trị khi thực sự thử khôi phục từ bản sao lưu và nguồn sạch |
-| **Excessive privilege** | Danh tính có quyền vượt nhu cầu đã xác định | Cần phân loại theo mức nhạy cảm, thời gian tồn tại và khả năng khai thác |
+| **MTTD** (Mean Time to Detect) | Average time from a defined compromise event to detection | Must define start point; depends on telemetry quality and observed event scope |
+| **MTTC** (Mean Time to Contain) | Average time to limit or isolate an incident after confirmation | Must specify where "contained" means dangerous behavior was blocked |
+| **Time to revoke** | Time from revocation request until tokens/credentials stop working | Measure across actual auth paths and caches, not just API success responses |
+| **Attack path coverage** | Ratio of critical scenarios or attack paths verified | Denominator must derive from threat model; high test counts do not ensure high-risk coverage |
+| **Segmentation escape attempts blocked** | Unauthorized flows blocked within the test suite | Record untested flows and unexpectedly allowed flows too |
+| **Alert actionability** | Ratio of test alerts routed to right responders and acted upon per process | An alert generated but unreceived or unhandled is an incomplete operational outcome |
+| **Recovery against RTO/RPO** | Recovery results vs. target time and data loss bounds | Valid only when actually testing restoration from backups and clean sources |
+| **Excessive privilege** | Identities holding privileges exceeding defined need | Classify by sensitivity, duration, and exploitability |
 
-Ví dụ, “95% alert được tạo trong vòng 5 phút” chưa cho biết cảnh báo có đúng, có được người trực nhận hay có giúp cô lập sự cố hay không. “100% luồng thử nghiệm bị chặn” cũng không có ý nghĩa nếu threat model bỏ sót đường truy cập quan trọng. Chỉ số phải được đọc cùng phát hiện định tính và bằng chứng kiểm tra.
+For instance, "95% of alerts generated within 5 minutes" does not indicate whether alerts were accurate, received by on-call staff, or helped isolate the incident. "100% of tested flows blocked" is likewise meaningless if the threat model omitted critical access paths. Metrics must be read alongside qualitative findings and test evidence.
 
-## 9. Tích hợp Assume breach vào vòng đời phát triển và vận hành
+## 9. Integrating Assume breach into development and operations
 
-Assume breach cần xuất hiện trong thiết kế, triển khai và vận hành; không nên chỉ là một bài diễn tập an ninh hằng năm.
+Assume breach must appear across design, deployment, and operations—not merely as an annual security drill.
 
-| Giai đoạn | Hoạt động | Bằng chứng đầu ra |
+| Phase | Activities | Output evidence |
 | --- | --- | --- |
-| Thiết kế | Threat modeling với giả định danh tính, thiết bị hoặc workload có thể bị xâm phạm; xác định blast radius mục tiêu | Threat model, trust boundary, luồng dữ liệu và yêu cầu segmentation |
-| Phát triển | Review quyền, xử lý token, secret, API authorization và log | Code review, test quyền, secret scan và kết quả kiểm tra |
-| Build | Kiểm tra image, dependency, cấu hình và provenance | SBOM, scan result, image digest và attestations nếu áp dụng |
-| Triển khai | Kiểm tra IAM, network policy, runtime policy, logging và guardrail | Policy-as-code result, deployment evidence, cấu hình thực tế |
-| Vận hành | Giám sát danh tính, workload, luồng mạng, dữ liệu và thay đổi control plane | Log, alert, ticket, dashboard và kiểm tra sức khỏe telemetry |
-| Diễn tập | Mô phỏng điểm xâm nhập, di chuyển ngang, thu hồi và phục hồi trong phạm vi được duyệt | Kịch bản, timeline, kết quả, phát hiện và bài học |
-| Sau sự cố | Xác định blast radius, khôi phục, cập nhật threat model và kiểm soát | Incident report, remediation evidence và quyết định rủi ro còn lại |
+| Design | Threat modeling assuming identities, devices, or workloads may be compromised; define target blast radius | Threat model, trust boundaries, data flows, and segmentation requirements |
+| Development | Review permissions, token handling, secrets, API authorization, and logging | Code reviews, permission tests, secret scans, and check results |
+| Build | Inspect images, dependencies, configurations, and provenance | SBOMs, scan results, image digests, and attestations if applicable |
+| Deployment | Check IAM, network policies, runtime policies, logging, and guardrails | Policy-as-code results, deployment evidence, actual configurations |
+| Operations | Monitor identities, workloads, network flows, data, and control-plane changes | Logs, alerts, tickets, dashboards, and telemetry health checks |
+| Exercises | Simulate footholds, lateral movement, revocation, and recovery within approved scope | Scenarios, timelines, results, findings, and lessons learned |
+| Post-incident | Scope blast radius, recover, update threat models and controls | Incident reports, remediation evidence, and residual risk decisions |
 
-### 9.1. Đưa kiểm tra vào CI/CD
+### 9.1. Embedding checks in CI/CD
 
-Một số kiểm tra có thể tự động hóa trong pipeline:
+Several checks can be automated in pipelines:
 
-- Policy-as-code để phát hiện quyền IAM quá rộng hoặc cấu hình mạng không phù hợp.
-- Kiểm tra image và workload security context trước khi triển khai.
-- Kiểm thử API authorization và truy cập chéo tenant.
-- Xác minh secret không nằm trong source, image hoặc artifact.
-- Kiểm tra cấu hình logging, audit và cảnh báo bắt buộc.
-- Kiểm tra drift giữa cấu hình khai báo và môi trường triển khai.
+- Policy-as-code detecting overly broad IAM permissions or improper network configs.
+- Inspecting images and workload security contexts before deployment.
+- Testing API authorization and cross-tenant access.
+- Verifying secrets do not reside in source, images, or artifacts.
+- Checking mandatory logging, audit, and alert configurations.
+- Detecting drift between declarative configurations and deployed environments.
 
-Pipeline có thể chặn phát hành khi một điều kiện nghiêm trọng không đạt, ví dụ workload mới yêu cầu quyền quản trị cluster mà không có phê duyệt. Tuy nhiên, pipeline chỉ kiểm tra những quy tắc đã được viết và những dữ liệu nó nhìn thấy. Cần kiểm thử định kỳ chính pipeline, policy và khả năng phát hiện drift.
+Pipelines can block releases when critical conditions fail—for example, a new workload requesting cluster-admin rights without approval. However, pipelines check only written rules and visible data. Periodically test the pipelines, policies, and drift detection themselves.
 
-### 9.2. Duy trì bằng chứng sau thay đổi
+### 9.2. Maintaining evidence after changes
 
-Khi thay đổi role, token lifetime, service mesh, network policy, secret manager, cluster, logging pipeline hoặc backup, các claim liên quan có thể mất hiệu lực. Nhóm cần xác định thay đổi nào kích hoạt kiểm tra lại và liên kết bằng chứng mới với phiên bản triển khai.
+When roles, token lifetimes, service meshes, network policies, secret managers, clusters, logging pipelines, or backups change, related claims may become invalid. Teams need to define which changes trigger re-testing and link fresh evidence to deployed versions.
 
-Không nên dùng kết quả pentest hoặc diễn tập cũ để khẳng định một kiến trúc đã thay đổi vẫn có cùng mức bảo vệ. Bằng chứng phải phản ánh trạng thái hiện tại hoặc giải thích rõ vì sao phần được kiểm tra không bị ảnh hưởng.
+Do not cite old pentest or drill results to assert that a changed architecture maintains the same protection level. Evidence must reflect current state or clearly explain why tested portions remain unaffected.
 
-## 10. Những sai lầm thường gặp
+## 10. Common mistakes
 
-| Sai lầm | Hệ quả | Cách cải thiện |
+| Mistake | Consequence | Improvement |
 | --- | --- | --- |
-| Hiểu Assume breach là bỏ qua phòng ngừa | Tăng số điểm xâm nhập có thể xảy ra | Duy trì phòng ngừa và kiểm tra khả năng hạn chế hậu quả song song |
-| Chỉ tập trung vào phân đoạn mạng | Quyền danh tính, API, secret và dữ liệu vẫn có thể quá rộng | Kết hợp segmentation với least privilege, workload identity và data access control |
-| Cho rằng MFA ngăn mọi chiếm đoạt tài khoản | Token hoặc phiên hợp lệ có thể bị đánh cắp sau xác thực | Bảo vệ vòng đời phiên, giới hạn token, phát hiện hành vi và thu hồi |
-| Có log nhưng không có quy trình phản ứng | Sự kiện không dẫn đến hành động | Kiểm tra alert-to-response, người nhận, trực vận hành và quyền cô lập |
-| Chỉ kiểm tra từng control riêng lẻ | Bỏ sót đường kết hợp nhiều điểm yếu | Kiểm thử theo attack path và kịch bản đầu-cuối |
-| Tạo quá nhiều cảnh báo | Cảnh báo quan trọng bị chìm trong nhiễu | Đo chất lượng, ưu tiên theo rủi ro và diễn tập khả năng xử lý |
-| Cho rằng policy khai báo đã được thực thi | Cấu hình runtime hoặc thành phần mạng có thể không hỗ trợ | Kiểm tra hành vi thực tế, cả luồng được phép và bị chặn |
-| Cô lập tự động không có guardrail | Có thể gây gián đoạn lớn hoặc phá hủy chứng cứ | Xác định mức tự động hóa, phê duyệt, ngoại lệ và quy trình hoàn tác |
-| Có backup nhưng chưa thử restore | Không biết dữ liệu có sạch và khôi phục được không | Diễn tập phục hồi, xác minh integrity và tách quyền backup |
-| Dùng một chỉ số để tuyên bố đã đạt Zero Trust | Che khuất khoảng trống về phạm vi và giả định | Dùng assurance case, ma trận kiểm chứng và nhiều loại bằng chứng |
+| Thinking Assume breach means skipping prevention | Increases potential intrusion points | Maintain prevention while testing consequence limitation |
+| Focusing only on network segmentation | Identity, API, secret, and data permissions may remain too broad | Combine segmentation with least privilege, workload identity, and data access controls |
+| Assuming MFA stops all account takeovers | Valid tokens or sessions can be stolen post-authentication | Protect session lifecycles, limit tokens, detect anomalies, and revoke |
+| Having logs without a response workflow | Events do not lead to action | Test alert-to-response, recipients, on-call ops, and containment permissions |
+| Testing only individual controls in isolation | Misses attack paths chaining multiple weaknesses | Test by attack paths and end-to-end scenarios |
+| Generating too many alerts | Critical alerts drown in noise | Measure quality, prioritize by risk, and drill handling capability |
+| Assuming declared policies are enforced | Runtime configs or network components may lack enforcement | Test actual behavior for both allowed and blocked flows |
+| Automated isolation without guardrails | May cause major outages or destroy evidence | Define automation levels, approvals, exceptions, and rollback steps |
+| Having backups without testing restores | Unknown whether data is clean and recoverable | Rehearse recovery, verify integrity, and separate backup privileges |
+| Using one metric to claim Zero Trust achieved | Masks scope gaps and assumptions | Use assurance cases, verification matrices, and diverse evidence |
 
-## 11. Checklist đánh giá Assume breach
+## 11. Assume breach assessment checklist
 
-Trước khi kết luận một hệ thống có khả năng giới hạn hậu quả của điểm xâm nhập, hãy xem xét:
+Before concluding a system can limit consequences from a breach point, review:
 
-- [ ] Đã xác định tài sản quan trọng, trust boundary và kịch bản xâm phạm thực tế.
-- [ ] Đã mô tả blast radius tối đa chấp nhận được cho danh tính và workload quan trọng.
-- [ ] Quyền người dùng, quản trị và workload được giới hạn theo nhiệm vụ, tài nguyên và thời gian.
-- [ ] Phiên, token và secret có cơ chế thu hồi; thời gian thu hồi đã được đo.
-- [ ] Luồng mạng và giao tiếp giữa workload có chính sách rõ ràng, được kiểm tra thực tế.
-- [ ] API và lớp dữ liệu kiểm tra quyền theo đối tượng, tenant và hành động.
-- [ ] Log bao phủ các sự kiện quan trọng, có đồng bộ thời gian và được bảo vệ.
-- [ ] Cảnh báo được chuyển đến đúng người và có quy trình xử lý đã diễn tập.
-- [ ] Có thể cô lập tài khoản, endpoint hoặc workload mà vẫn bảo toàn chứng cứ.
-- [ ] Có quy trình phục hồi từ nguồn sạch; backup và danh tính phục hồi được bảo vệ tách biệt.
-- [ ] Đã kiểm thử ít nhất các kịch bản điểm xâm nhập phù hợp với threat model.
-- [ ] Các phát hiện, ngoại lệ, giả định và rủi ro còn lại có chủ sở hữu và người phê duyệt.
-- [ ] Có sự kiện kích hoạt đánh giá lại khi kiến trúc, quyền, dữ liệu hoặc mối đe dọa thay đổi.
+- [ ] Are critical assets, trust boundaries, and realistic compromise scenarios defined?
+- [ ] Is maximum acceptable blast radius described for key identities and workloads?
+- [ ] Are user, admin, and workload permissions bounded by task, resource, and duration?
+- [ ] Do sessions, tokens, and secrets have revocation mechanisms; has revocation time been measured?
+- [ ] Do network flows and workload communications have clear policies tested in reality?
+- [ ] Do APIs and data layers check permissions by object, tenant, and action?
+- [ ] Do logs cover key events, have synchronized clocks, and receive protection?
+- [ ] Are alerts routed to the right people with rehearsed response procedures?
+- [ ] Can accounts, endpoints, or workloads be isolated while preserving evidence?
+- [ ] Are recovery workflows from clean sources established; are backups and recovery identities separately protected?
+- [ ] Have at least breach-point scenarios aligned with the threat model been tested?
+- [ ] Do findings, exceptions, assumptions, and residual risks have owners and approvers?
+- [ ] Are reassessment triggers defined for architecture, permission, data, or threat changes?
 
-Checklist là công cụ định hướng. Việc đánh dấu đủ các mục không tự động chứng minh mọi kịch bản tấn công đã được xử lý; cần xem phạm vi, chất lượng và kết quả của bằng chứng đằng sau từng mục.
+Checklists are directional tools. Checking all boxes does not automatically prove every attack scenario is mitigated; inspect the scope, quality, and outcomes of evidence behind each item.
 
-## 12. Kết luận
+## 12. Conclusion
 
-Assume breach yêu cầu thiết kế hệ thống với nhận thức rằng một tài khoản, thiết bị hoặc workload có thể bị xâm phạm. Khi đó, quyền truy cập phải bị giới hạn, các vùng và luồng giao tiếp phải được kiểm soát, hoạt động cần được quan sát, hành vi nguy hiểm phải được phát hiện và tổ chức phải có khả năng cô lập, điều tra và phục hồi.
+Assume breach requires designing systems with the awareness that an account, device, or workload can be compromised. Consequently, access must be restricted, zones and communication paths controlled, activity observed, dangerous behaviors detected, and the organization capable of isolating, investigating, and recovering.
 
-Trong security assurance, nguyên tắc này được kiểm chứng bằng các kịch bản cụ thể: giả định một điểm xâm nhập, theo dõi những tài nguyên mà nó có thể tiếp cận, kiểm tra các lớp ngăn chặn và phát hiện, đo thời gian thu hồi/cô lập, rồi xác minh khả năng phục hồi. Bằng chứng cần gắn với phiên bản, môi trường, chính sách và phạm vi rõ ràng; phát hiện và rủi ro còn lại phải được ghi nhận.
+In security assurance, this principle is verified through concrete scenarios: assuming a breach point, tracing reachable resources, checking preventive and detective layers, measuring revocation/containment times, and verifying recovery capability. Evidence must bind to clear versions, environments, policies, and scope; findings and residual risks must be documented.
 
-**Một hệ thống theo tư duy Assume breach không được đánh giá chỉ bằng việc có bao nhiêu lớp phòng thủ. Nó cần chứng minh rằng khi một lớp đã thất bại, các lớp còn lại vẫn giới hạn được hậu quả và giúp tổ chức khôi phục trạng thái đáng tin cậy.**
+**An Assume breach system is not evaluated merely by how many defensive layers it possesses. It must prove that when one layer fails, the remaining layers still contain the impact and enable the organization to restore a trustworthy state.**

@@ -1,197 +1,197 @@
 # Identity assurance
 
-**Identity assurance** (*mức độ bảo đảm danh tính*) là mức tin cậy rằng danh tính số được thiết lập đúng cho người hoặc thực thể mà nó tuyên bố đại diện. Câu hỏi trung tâm là: **“Danh tính được gắn với ai, dựa vào bằng chứng và quy trình kiểm tra nào?”** Khái niệm này khác với câu hỏi **“Người đang đăng nhập có kiểm soát authenticator của danh tính ấy không?”**.
+**Identity assurance** is the level of confidence that a digital identity has been properly established for the person or entity it claims to represent. The central question is: **"Who is the identity bound to, based on what evidence and verification process?"** This concept differs from the question **"Does the person currently logging in control the authenticator for that identity?"**.
 
-Đây là chủ đề thuộc chương **Mức độ tin cậy** trong module **SECURITY_AUTHENTICATION_FUNDAMENTALS**. Hiểu identity assurance giúp xây dựng luồng đăng ký, mật khẩu, MFA, passkey, chứng chỉ, token, phiên, liên kết IdP và khôi phục account an toàn. Người học sẽ biết đánh giá identity proofing theo rủi ro, mô hình hóa ranh giới tin cậy, phòng mạo danh và không đánh đồng xác thực chống phishing với xác minh danh tính thực.
+This topic belongs to the **Assurance Levels** chapter in the **SECURITY_AUTHENTICATION_FUNDAMENTALS** module. Understanding identity assurance helps build secure registration flows, passwords, MFA, passkeys, certificates, tokens, sessions, IdP federation, and account recovery. Learners will learn to evaluate identity proofing by risk, model trust boundaries, prevent impersonation, and avoid equating phishing-resistant authentication with real-world identity verification.
 
-## 1. Danh tính số có thể đúng hoặc bị gán nhầm
+## 1. Digital Identities Can Be Accurate or Misbound
 
-Một ứng dụng học tập cho phép người dùng tự nhập tên, xác minh email và đăng ký passkey. Passkey có thể xác thực rất tốt việc người đăng nhập kiểm soát khóa đã đăng ký, nhưng **không chứng minh rằng tên họ tự nhập là tên thật**. Nếu ứng dụng cấp chứng chỉ nghề nghiệp mang tên đó mà không có quy trình identity proofing phù hợp, kẻ gian có thể đạt chứng chỉ dưới tên người khác.
+A learning application allows users to self-enter a name, verify an email, and register a passkey. The passkey can authenticate very well that the person logging in controls the registered key, but **it does not prove that the name they entered is their real name**. If the application issues professional certificates bearing that name without an appropriate identity proofing process, a malicious actor could obtain a certificate under someone else's name.
 
-Ngược lại, công ty có thể kiểm tra hồ sơ nhân sự rất kỹ để biết chính xác một nhân viên là ai, nhưng nếu nhân viên chỉ đăng nhập bằng mật khẩu dễ bị phishing thì kẻ tấn công vẫn có thể chiếm phiên của họ. Cần bảo đảm **cả việc xác lập danh tính và việc sử dụng danh tính sau đó**.
+Conversely, a company may inspect HR records thoroughly to know exactly who an employee is, yet if employees log in only with phishable passwords, an attacker can still hijack their sessions. Both **establishing the identity and using that identity afterward** must be secured.
 
-| Khái niệm | Câu hỏi | Ví dụ |
+| Concept | Question | Example |
 | --- | --- | --- |
-| **User identity** | Hệ thống biểu diễn chủ thể nào? | Định danh nội bộ `usr-91a` trong tenant `org-7`. |
-| **Identity proofing** | Quy trình nào kiểm tra mối liên hệ giữa danh tính số và người thực? | Đối chiếu hồ sơ đăng ký với bằng chứng và nguồn đáng tin cậy. |
-| **Identity assurance** | Có thể tin kết quả thiết lập danh tính đến mức nào? | Chính sách proofing được đánh giá theo yêu cầu bảo đảm đã chọn. |
-| **Authentication** | Người hiện tại chứng minh quyền kiểm soát credential như thế nào? | Passkey ký challenge, TOTP, mật khẩu. |
-| **Authorization** | Sau khi xác thực, người này được làm gì? | Được cấp chứng chỉ hoặc duyệt hồ sơ học viên. |
-| **Account** | Dịch vụ quản lý trạng thái, dữ liệu và liên kết quyền qua bản ghi nào? | Account hoạt động, bị đình chỉ hoặc đã đóng. |
+| **User identity** | Which subject does the system represent? | Internal identifier `usr-91a` in tenant `org-7`. |
+| **Identity proofing** | What process verifies the link between a digital identity and a real person? | Cross-checking registration records against evidence and trusted sources. |
+| **Identity assurance** | To what extent can the identity establishment result be trusted? | Proofing policy evaluated against the selected assurance requirements. |
+| **Authentication** | How does the current user prove control over a credential? | Passkey signing a challenge, TOTP, password. |
+| **Authorization** | After authenticating, what is this person allowed to do? | Allowed to issue certificates or approve learner records. |
+| **Account** | Through which record does the service manage state, data, and permission bindings? | An active, suspended, or closed account. |
 
-**Danh tính thực**, **danh tính số**, **account**, **credential** và **principal trong phiên** có liên quan nhưng không đồng nhất. Mối liên hệ giữa chúng phải được xác lập đúng và duy trì an toàn.
+**Real identity**, **digital identity**, **account**, **credential**, and **session principal** are related but not identical. The relationships among them must be properly established and securely maintained.
 
-### 1.1. Xác minh email chưa phải xác minh danh tính pháp lý
+### 1.1. Email Verification Is Not Legal Identity Verification
 
-Nếu ứng dụng gửi một mã đến email và người dùng nhập đúng, nó có cơ sở rằng người dùng đang kiểm soát hộp thư hoặc có thể nhận mã ở thời điểm ấy. Điều đó không tự động chứng minh:
+If an application sends a code to an email and the user enters it correctly, it has basis that the user controls the mailbox or could receive the code at that time. That does not automatically prove that:
 
-- Họ và tên, tuổi hoặc tư cách nhân viên đã khai báo là đúng.
-- Hộp thư vẫn thuộc cùng một người trong tương lai.
-- Người kiểm soát hộp thư được phép tiếp quản một account cũ có email tương tự.
-- Chủ thể đã đạt một mức identity assurance cao theo tiêu chuẩn.
+- The declared full name, age, or employee status is accurate.
+- The mailbox will continue to belong to the same person in the future.
+- The person controlling the mailbox is permitted to take over an older account with a similar email.
+- The subject has achieved a high standard-defined identity assurance level.
 
-Email và số điện thoại có thể đổi chủ, tái cấp hoặc bị chiếm. Khi ứng dụng cần xác minh người thật, phải có bằng chứng và quy trình tương ứng với mục đích.
+Email addresses and phone numbers can change owners, be recycled, or be compromised. When an application needs to verify a real person, evidence and processes fit for that purpose are required.
 
-## 2. Ba trục bảo đảm IAL, AAL và FAL
+## 2. Three Assurance Axes: IAL, AAL, and FAL
 
-Các hướng dẫn danh tính số như **NIST SP 800-63** phân biệt những trục bảo đảm có mục đích khác nhau:
+Digital identity guidelines such as **NIST SP 800-63** distinguish assurance axes with different purposes:
 
-- **IAL (Identity Assurance Level):** mức bảo đảm của việc **xác lập và chứng minh danh tính** thông qua identity proofing.
-- **AAL (Authentication Assurance Level):** mức bảo đảm rằng người đang đăng nhập kiểm soát authenticator gắn với danh tính ấy.
-- **FAL (Federation Assurance Level):** mức bảo đảm của việc **truyền và tiếp nhận kết quả xác thực** giữa nhà cung cấp danh tính (IdP) và ứng dụng sử dụng danh tính (relying party, RP).
+- **IAL (Identity Assurance Level):** the assurance level of **establishing and verifying an identity** through identity proofing.
+- **AAL (Authentication Assurance Level):** the assurance level that the person logging in controls the authenticator bound to that identity.
+- **FAL (Federation Assurance Level):** the assurance level of **transmitting and receiving authentication results** between an Identity Provider (IdP) and a consuming application (relying party, RP).
 
-Các điều kiện chính thức phụ thuộc **phiên bản tiêu chuẩn, bối cảnh và yêu cầu tuân thủ**. Bài này cung cấp mô hình khái niệm để học thiết kế; không thể chỉ nhìn một thao tác rồi tự tuyên bố đã đạt mức NIST cụ thể.
+Formal conditions depend on the **standard version, context, and compliance requirements**. This lesson provides a conceptual model for learning design; one cannot look at a single operation and self-declare compliance with a specific NIST level.
 
-| Trục | Vấn đề phải giải quyết | Sai lầm thường gặp |
+| Axis | Problem Addressed | Common Mistake |
 | --- | --- | --- |
-| IAL | Ai đã được cấp identity và căn cứ nào xác minh người đó? | Nghĩ rằng dùng passkey sẽ nâng mức xác minh danh tính thật. |
-| AAL | Có phải đúng người kiểm soát authenticator đang sử dụng hay không? | Cho rằng có giấy tờ danh tính là đủ để chống chiếm tài khoản. |
-| FAL | RP có thể tin assertion/claims từ IdP ra sao? | Tin ID token chỉ vì giải mã thấy email hoặc một trường `verified`. |
+| IAL | Who was issued the identity and on what basis were they verified? | Thinking that using a passkey raises the verification level of real-world identity. |
+| AAL | Is the right person controlling the authenticator currently in use? | Assuming having identity documents is enough to stop account takeover. |
+| FAL | How can the RP trust assertions/claims from the IdP? | Trusting an ID token just because decoding it shows an email or a `verified` field. |
 
-### 2.1. Trực giác về các mức IAL
+### 2.1. Intuition About IAL Levels
 
-Các mức **IAL1, IAL2, IAL3** thường được dùng để tổ chức yêu cầu identity proofing. Hiểu khái quát:
+Levels **IAL1, IAL2, and IAL3** are commonly used to organize identity proofing requirements. Conceptual overview:
 
-| Mức | Ý nghĩa học thuật | Ví dụ bối cảnh |
+| Level | Conceptual Meaning | Context Example |
 | --- | --- | --- |
-| **IAL1** | Yêu cầu kiểm chứng danh tính ngoài đời hạn chế; có thể dùng thuộc tính do chủ thể tự khai. | Cộng đồng trao đổi hoặc lớp học không cấp quyền dựa trên danh tính pháp lý. |
-| **IAL2** | Cần quy trình kiểm chứng bằng chứng và liên hệ với chủ thể ở mức đáng tin hơn để giảm rủi ro mạo danh. | Dịch vụ có hậu quả đáng kể nếu gắn dữ liệu hoặc quyền cho sai người. |
-| **IAL3** | Mức bảo đảm cao hơn, với yêu cầu nghiêm ngặt hơn đối với quy trình xác minh, sự hiện diện/giám sát và chống giả mạo theo chuẩn áp dụng. | Nghiệp vụ rất nhạy cảm, sai danh tính có hậu quả nghiêm trọng. |
+| **IAL1** | Limited real-world identity verification requirements; may use self-asserted attributes from the subject. | Discussion communities or classes that do not grant rights based on legal identity. |
+| **IAL2** | Requires a more trustworthy process for verifying evidence and linking to the subject to reduce impersonation risk. | Services with significant consequences if data or privileges are bound to the wrong person. |
+| **IAL3** | Higher assurance level, with stricter requirements on the verification process, presence/supervision, and anti-spoofing per the applicable standard. | Very sensitive operations where wrong identity has severe consequences. |
 
-**Không thể suy IAL từ một yếu tố đơn lẻ:** “đã chụp căn cước”, “đã quét khuôn mặt”, “đã gọi video” hoặc “đã được nhân viên hỗ trợ đánh dấu verified” không tự đủ điều kiện. Cần kiểm tra **toàn bộ quy trình**: nguồn bằng chứng, tính hợp lệ, đối chiếu người trình bày, bảo vệ dữ liệu, kiểm soát gian lận, xử lý ngoại lệ và việc liên kết kết quả với account.
+**IAL cannot be inferred from a single factor:** "took a photo of an ID card," "scanned a face," "held a video call," or "marked verified by support staff" is not sufficient on its own. The **entire process** must be examined: evidence source, validity, matching the presenter, data protection, fraud controls, exception handling, and binding the result to the account.
 
-### 2.2. Các trục không bù trừ tùy tiện
+### 2.2. The Axes Do Not Arbitrarily Compensate for Each Other
 
-Không nên tính `assurance = IAL + AAL + FAL` rồi cấp quyền chỉ theo tổng điểm. Một dịch vụ có thể bắt buộc **IAL phù hợp để cấp chứng chỉ thật**, **AAL phù hợp để đăng nhập**, **FAL phù hợp khi nhận kết quả từ IdP**. AAL cao không bù được cho identity được cấp nhầm; IAL cao cũng không bù được cho credential bị lừa qua phishing.
+One should not compute `assurance = IAL + AAL + FAL` and grant access based merely on the total score. A service may mandate an **appropriate IAL to issue real certificates**, an **appropriate AAL to log in**, and an **appropriate FAL when receiving results from an IdP**. High AAL does not make up for an identity issued to the wrong person; high IAL does not make up for credentials stolen via phishing.
 
-Điểm rủi ro đăng nhập như “thiết bị lạ, IP lạ” cũng khác với IAL: đó là tín hiệu của một **sự kiện xác thực**, không đánh giá trực tiếp nguồn gốc danh tính số.
+Login risk scores such as "unfamiliar device, unfamiliar IP" also differ from IAL: they are signals of an **authentication event**, not a direct evaluation of the origin of the digital identity.
 
-## 3. Quy trình identity proofing
+## 3. The Identity Proofing Process
 
-Có thể hình dung proofing qua những hoạt động liên tiếp hoặc phối hợp:
+Proofing can be viewed as sequential or coordinated activities:
 
-1. **Identity resolution (phân giải):** Xác định đủ thông tin để phân biệt người yêu cầu với người khác trong phạm vi hệ thống, ví dụ hồ sơ nhân viên nào được nói đến.
-2. **Evidence collection (thu thập):** Tiếp nhận bằng chứng phù hợp, có thể là tài liệu, dữ liệu từ hệ thống đáng tin hoặc chứng cứ do chương trình proofing chấp nhận.
-3. **Evidence validation (kiểm tra bằng chứng):** Xem chứng cứ có thật, hợp lệ, còn hiệu lực, không bị sửa và đến từ nguồn đáng tin không.
-4. **Identity verification (đối chiếu chủ thể):** Kiểm tra người đang đăng ký có phải người mà bằng chứng mô tả không.
-5. **Binding/enrollment (liên kết và ghi danh):** Gắn kết quả proofing với định danh nội bộ ổn định và account/credential được kiểm soát.
-6. **Lifecycle (duy trì):** Xử lý thay đổi thuộc tính, nghi vấn gian lận, đình chỉ, khôi phục và tái kiểm chứng khi rủi ro thay đổi.
+1. **Identity resolution:** Determining enough information to distinguish the requester from others within the system's scope, such as which employee record is referenced.
+2. **Evidence collection:** Receiving appropriate evidence, which may be documents, data from a trusted system, or evidence accepted by the proofing program.
+3. **Evidence validation:** Checking whether the evidence is genuine, valid, unexpired, unaltered, and from a trusted source.
+4. **Identity verification:** Checking whether the person enrolling is the person described by the evidence.
+5. **Binding/enrollment:** Attaching the proofing result to a stable internal identifier and a controlled account/credential.
+6. **Lifecycle:** Handling attribute changes, suspected fraud, suspension, recovery, and re-proofing when risk changes.
 
-Ví dụ, kiểm tra một căn cước là thật mới đáp ứng **validation**. Một người khác vẫn có thể cầm căn cước thật của chủ sở hữu. Bước **verification** phải giải quyết việc người xuất trình có đúng là người mà bằng chứng nói đến không.
+For example, checking that an ID card is genuine only satisfies **validation**. Another person could still hold the owner's genuine ID card. The **verification** step must address whether the presenter is indeed the person named in the evidence.
 
-### 3.1. Resolution: phân biệt hai người trùng thông tin
+### 3.1. Resolution: Distinguishing Two People with Matching Details
 
-Hai nhân viên có thể trùng họ tên; một email công ty có thể được cấp lại cho người mới. Bước phân giải cần xác định các thuộc tính đủ để tránh gắn nhầm hồ sơ. Không dùng tên hoặc email làm khóa chính liên kết identity nếu chúng có thể thay đổi hoặc trùng trong phạm vi cần quản lý.
+Two employees may share a full name; a company email might be reassigned to a new hire. The resolution step must identify attributes sufficient to avoid misbinding records. Do not use name or email as the primary identity-linking key if they can change or collide within the managed scope.
 
-Khóa nội bộ như `user_identity_id` nên ổn định; liên kết bên ngoài cần đúng nguồn, ví dụ cặp `(issuer, subject)` của IdP, và kèm `tenant_id` trong hệ thống đa tổ chức theo chính sách dữ liệu.
+Internal keys such as `user_identity_id` should be stable; external links must match the right source, such as the IdP's `(issuer, subject)` pair, along with `tenant_id` in multi-tenant systems according to data policy.
 
-### 3.2. Validation: chứng cứ có hợp lệ không?
+### 3.2. Validation: Is the Evidence Valid?
 
-Khi kiểm tra tài liệu hoặc dữ liệu tổ chức, cần xác định:
+When checking documents or organizational data, determine:
 
-- Nguồn nào phát hành? Nguồn có thẩm quyền với loại thông tin đó không?
-- Bằng chứng còn hiệu lực, toàn vẹn, không có dấu hiệu giả mạo hoặc sửa đổi không?
-- Nếu dữ liệu nhận qua API/webhook, thông điệp có được xác minh nguồn, chữ ký/kênh và đúng mục đích không?
-- Hồ sơ có được cập nhật kịp thời? Một thuộc tính “đang là nhân viên” có thể hết đúng sau khi người đó nghỉ việc.
+- Which source issued it? Does the source have authority over that type of information?
+- Is the evidence still valid, intact, and free of signs of forgery or tampering?
+- If data arrives via API/webhook, was the message verified for source, signature/channel, and intended purpose?
+- Is the record updated in a timely manner? An attribute like "currently employed" can become false after the person leaves.
 
-Ảnh scan hoặc màn hình hiển thị kết quả `verified=true` không tự đáng tin nếu nguồn và quy trình đã bị bỏ qua.
+Scanned images or screens displaying `verified=true` are not inherently trustworthy if the source and process were bypassed.
 
-### 3.3. Verification: người nộp là ai?
+### 3.3. Verification: Who Is the Submitter?
 
-Cơ chế đối chiếu phụ thuộc mức bảo đảm và điều kiện tiếp cận: trực tiếp, từ xa có giám sát, so sánh với nguồn đáng tin cậy hoặc các hình thức proofing mà chính sách chấp nhận. Kiểm tra từ xa phải cân nhắc **ảnh/video phát lại, deepfake, camera ảo, injection và trình diễn giả**.
+Verification mechanisms depend on the assurance level and access conditions: in-person, remotely supervised, comparison against authoritative sources, or other forms of proofing accepted by policy. Remote checks must account for **replayed photos/videos, deepfakes, virtual cameras, injection, and spoofed presentations**.
 
-Kiểm tra “liveness” có thể giảm một số kiểu giả mạo nhưng không tự chứng minh danh tính thật, không phải hàng rào tuyệt đối chống deepfake và có thể từ chối nhầm người thật. Quy trình cần đánh giá độ chính xác và phương án xử lý trường hợp không thể hoàn tất kiểm tra chính.
+"Liveness" checks can reduce certain spoofing types but do not by themselves prove real identity, are not an absolute barrier against deepfakes, and can falsely reject real people. The process must evaluate accuracy and fallback handling for users unable to complete the primary check.
 
-### 3.4. Binding: kết quả phải gắn với đúng identity
+### 3.4. Binding: Results Must Attach to the Right Identity
 
-Ngay cả khi proofing đúng, kết quả vẫn có thể bị gắn nhầm với account nếu ứng dụng tìm người bằng email trùng hoặc nhận `user_id` tự khai từ client.
+Even when proofing is accurate, results can still be bound to the wrong account if the application looks up users by matching email or accepts a client-asserted `user_id`.
 
 ```mermaid
 flowchart TD
-    A["Yêu cầu đăng ký trong tenant"] --> B["Thu thập dữ liệu tối thiểu"]
-    B --> C["Thu thập và kiểm tra bằng chứng"]
-    C --> D{"Bằng chứng có hợp lệ?"}
-    D -- "Không" --> X["Từ chối hoặc kiểm tra bổ sung"]
-    D -- "Có" --> E{"Đối chiếu đúng người nộp?"}
-    E -- "Không" --> X
-    E -- "Có" --> F["Ghi nhận kết quả proofing"]
-    F --> G["Liên kết với identity/account nội bộ"]
-    G --> H["Đăng ký authenticator có kiểm chứng"]
-    H --> I["Quản lý trạng thái và quyền truy cập"]
+    A["Registration request in tenant"] --> B["Collect minimal data"]
+    B --> C["Collect and validate evidence"]
+    C --> D{"Is evidence valid?"}
+    D -- "No" --> X["Reject or additional check"]
+    D -- "Yes" --> E{"Matches the submitter?"}
+    E -- "No" --> X
+    E -- "Yes" --> F["Record proofing result"]
+    F --> G["Bind to internal identity/account"]
+    G --> H["Enroll verified authenticator"]
+    H --> I["Manage status and access permissions"]
 ```
 
-**Đăng ký authenticator sau proofing là một bước riêng.** Thiết lập đúng identity nhưng cho người lạ gắn khóa vào account có thể làm hỏng toàn bộ lợi ích của proofing trước đó.
+**Enrolling an authenticator after proofing is a separate step.** Establishing the right identity while allowing a stranger to attach a key to the account can undo all benefits of the preceding proofing.
 
-## 4. Chọn yêu cầu assurance dựa trên rủi ro
+## 4. Choosing Assurance Requirements Based on Risk
 
-Không phải ứng dụng nào cũng cần thu thập giấy tờ hoặc sinh trắc. **Thu thập quá nhiều** tăng chi phí, ảnh hưởng quyền riêng tư và có thể loại trừ người dùng hợp lệ. **Thu thập quá ít** có thể khiến người dùng mạo danh để nhận quyền, chứng chỉ hoặc lợi ích.
+Not every application needs to collect ID documents or biometrics. **Over-collecting** increases cost, harms privacy, and can exclude legitimate users. **Under-collecting** can allow users to impersonate others to obtain privileges, certificates, or benefits.
 
-Hãy xuất phát từ **hậu quả của việc xác lập danh tính sai**:
+Start from the **consequences of establishing an identity incorrectly**:
 
-| Tình huống | Hậu quả nếu nhận sai người | Hướng thiết kế |
+| Scenario | Consequence if Wrong Person Is Accepted | Design Direction |
 | --- | --- | --- |
-| Học nội dung công khai bằng biệt danh | Thấp nếu không cấp quyền hoặc chứng chỉ theo tên thật. | Có thể chấp nhận tên tự khai; giảm thu thập dữ liệu. |
-| Vào khóa đào tạo riêng cho nhân viên | Người ngoài có thể đọc tài liệu nội bộ. | Kiểm tra membership từ nguồn doanh nghiệp đáng tin, ràng buộc tenant. |
-| Cấp chứng chỉ nghề nghiệp chính thức | Chứng chỉ mang tên người khác, gian lận thành tích. | Proofing phù hợp trước khi phát hành chứng chỉ. |
-| Thay đổi người hưởng quyền lợi, nhận thanh toán | Thiệt hại tài chính, tranh chấp. | Kiểm tra danh tính mạnh hơn, xác minh lại thay đổi nhạy cảm. |
-| Cấp account quản trị hệ thống | Mạo danh gây ảnh hưởng hàng loạt tài khoản. | Proofing, phê duyệt, AAL, phân quyền và giám sát đều phải đủ mạnh. |
+| Learning public content under a pseudonym | Low if no privileges or real-name certificates are granted. | Self-asserted name may be accepted; minimize data collection. |
+| Entering internal employee-only training | Outsiders could read internal materials. | Verify membership from a trusted enterprise source, bind to tenant. |
+| Issuing official professional certificates | Certificate bears someone else's name, credential fraud. | Appropriate proofing before issuing the certificate. |
+| Changing benefit recipients, receiving payouts | Financial loss, disputes. | Stronger identity verification, re-verify sensitive changes. |
+| Provisioning system administrator accounts | Impersonation impacts large numbers of accounts. | Proofing, approval, AAL, authorization, and monitoring must all be sufficiently strong. |
 
-Quy trình lựa chọn có thể gồm:
+The selection process may include:
 
-1. Phân tích tài nguyên, hậu quả gian lận, yêu cầu pháp lý/nghiệp vụ, ảnh hưởng quyền riêng tư.
-2. Xác định **thao tác nào** cần biết danh tính thật; không buộc toàn bộ người dùng công khai làm proofing cao.
-3. Chọn mục tiêu bảo đảm theo chuẩn hoặc chính sách nội bộ có thể kiểm tra, kèm yêu cầu AAL/FAL độc lập.
-4. Xác định loại bằng chứng và nguồn chấp nhận, cách xử lý sai lệch hoặc thiếu tài liệu.
-5. Xác định ai phê duyệt, ai kiểm toán, ai được cập nhật và khi nào phải tái kiểm tra.
-6. Đo tỷ lệ gian lận, tỷ lệ từ chối nhầm, khả năng hỗ trợ và rủi ro rò rỉ dữ liệu.
+1. Analyzing resources, fraud consequences, legal/business requirements, and privacy impact.
+2. Identifying **which operations** require knowing real identity; do not force all public users through high proofing.
+3. Selecting assurance targets per a verifiable standard or internal policy, paired with independent AAL/FAL requirements.
+4. Defining acceptable evidence types and sources, and how to handle discrepancies or missing documents.
+5. Defining who approves, who audits, who may update, and when re-verification is required.
+6. Measuring fraud rates, false rejection rates, support capacity, and data breach risks.
 
-Một trường `identity_verified: true` không chứa đủ thông tin về tiêu chí, thời điểm và nguồn proofing, nên không thích hợp làm căn cứ duy nhất cho mọi quyết định nhạy cảm.
+A field like `identity_verified: true` does not contain enough information about criteria, timestamp, and proofing source, so it is unsuitable as the sole basis for sensitive decisions.
 
-## 5. Ranh giới tin cậy trong hệ thống proofing
+## 5. Trust Boundaries in a Proofing System
 
-### 5.1. Client → máy chủ
+### 5.1. Client → Server
 
-Tên, email, tài liệu, ảnh, video và mã nhân viên do client gửi **chưa đáng tin**. Máy chủ phải kiểm tra các nguồn và quy trình cần thiết; không cho client đặt `verified=true` hoặc `assurance_level=high` rồi tự cấp quyền.
+Names, emails, documents, photos, videos, and employee IDs sent by the client are **untrusted**. The server must verify the required sources and workflows; do not let the client set `verified=true` or `assurance_level=high` and self-grant permissions.
 
-### 5.2. Nhà cung cấp proofing → ứng dụng
+### 5.2. Proofing Provider → Application
 
-Nếu sử dụng dịch vụ xác minh bên ngoài, callback phải được xác thực nguồn, đúng tenant, đúng giao dịch, đúng account đích và còn hiệu lực. Kết quả một lần không được dùng lại cho nhiều yêu cầu khác nhau. Bên nhận cần **chống replay** với transaction ID/challenge và trạng thái tiêu thụ nguyên tử theo giao thức triển khai.
+If an external verification service is used, callbacks must be verified for source, correct tenant, correct transaction, correct target account, and current validity. A one-time result must not be reused across different requests. The receiver needs **replay protection** with a transaction ID/challenge and atomic consumption state per the implemented protocol.
 
-### 5.3. IdP → relying party
+### 5.3. IdP → Relying Party
 
-Một IdP có thể phát hành ID token OIDC hoặc assertion chứa thuộc tính. RP phải xác minh giao thức và quan hệ tin cậy: chữ ký/khóa đáng tin, `iss`, `aud`, thời hạn, `nonce` hoặc kiểm tra khác tùy luồng. Sau đó mới dùng cặp `(issuer, subject)` ánh xạ identity.
+An IdP may issue an OIDC ID token or assertion containing attributes. The RP must verify the protocol and trust relationship: trusted signature/keys, `iss`, `aud`, expiration, `nonce`, or other flow-dependent checks. Only then should `(issuer, subject)` be used to map the identity.
 
-**Một claim kiểu `ial=2` do bên không đáng tin gửi không đủ chứng minh IAL2.** Cần hiểu bên phát hành, chính sách proofing của họ, ngữ cảnh và hiệu lực. Trường `email_verified=true` hoặc phương thức MFA trong `amr` không tự xác minh danh tính pháp lý.
+**A claim such as `ial=2` sent by an untrusted party does not prove IAL2.** One must understand the issuer, their proofing policy, context, and validity. An `email_verified=true` field or MFA methods in `amr` do not by themselves verify legal identity.
 
-### 5.4. Proofed identity → account
+### 5.4. Proofed Identity → Account
 
-Kết quả proofing phải liên kết tới **đúng** `user_identity_id` hoặc account nội bộ. Trong hệ thống đa tenant, cùng một người thực có thể giữ hai account ở hai tổ chức; kết quả một nơi không tự động cấp membership hoặc quyền nơi khác.
+Proofing results must be linked to the **correct** `user_identity_id` or internal account. In multi-tenant systems, the same real person may hold two accounts in two organizations; a result in one place does not automatically grant membership or permissions in another.
 
-### 5.5. Account → recovery và session
+### 5.5. Account → Recovery and Session
 
-Mất passkey hay MFA thường dẫn đến quy trình khôi phục. Nếu bộ phận hỗ trợ có thể thêm authenticator mới chỉ nhờ email, kẻ tấn công có thể chiếm account đã proofing rất kỹ. **Khôi phục và liên kết credential là phần quan trọng của việc duy trì sự tin cậy**.
+Losing a passkey or MFA often leads to a recovery process. If support can add a new authenticator based only on email, an attacker can take over an account that underwent thorough proofing. **Recovery and credential binding are critical parts of maintaining trust**.
 
-Sau đăng nhập, cookie/token phiên cũng phải được bảo vệ, giới hạn thời hạn, hỗ trợ thu hồi và kiểm tra authorization trên từng tài nguyên. IAL không thay thế các biện pháp này.
+After login, session cookies/tokens must also be protected, time-limited, revocable, and authorization-checked per resource. IAL does not replace these measures.
 
-## 6. Threat model cho identity assurance
+## 6. Threat Model for Identity Assurance
 
-| Mối đe dọa | Mô tả | Biện pháp trọng tâm |
+| Threat | Description | Core Mitigation |
 | --- | --- | --- |
-| **Synthetic identity** | Tạo hồ sơ tổng hợp từ dữ liệu thật và giả. | Đối chiếu tính nhất quán của các nguồn bằng chứng và kiểm soát đăng ký. |
-| **Impersonation** | Đăng ký dưới danh tính của người khác. | Kiểm tra bằng chứng và đối chiếu người yêu cầu với danh tính trong bằng chứng. |
-| **Forged evidence** | Tài liệu giả, tài liệu đã sửa, hệ thống nguồn bị mạo danh. | Validation, nguồn tin cậy, kiểm tra toàn vẹn, nhận biết gian lận. |
-| **Deepfake / presentation / injection** | Đưa hình hoặc video giả vào kiểm tra từ xa. | Kiểm soát nguồn thu nhận, kiểm tra chống giả mạo, giám sát phù hợp và quy trình ngoại lệ. |
-| **Account linking takeover** | Tự gộp hai account vì email trùng hoặc số điện thoại tái cấp. | Liên kết bằng subject đã xác minh, chứng minh quyền kiểm soát account đích. |
-| **Callback replay** | Dùng lại kết quả proofing hợp lệ cho account khác. | Transaction ID dùng một lần, xác thực nguồn, ràng buộc subject/tenant. |
-| **Helpdesk abuse** | Nhân viên hỗ trợ bỏ qua proofing hoặc đổi chủ tài khoản tùy tiện. | Phân quyền tối thiểu, tách trách nhiệm, nhật ký và rà soát. |
-| **Stale attributes** | Tư cách nhân viên, địa chỉ hoặc giấy tờ không còn đúng. | Nguồn cập nhật, chính sách tái kiểm chứng và thu hồi quyền. |
-| **Privacy breach** | Lộ ảnh giấy tờ, sinh trắc, tài liệu kiểm tra. | Giảm thu thập, mã hóa, giới hạn quyền truy cập và thời hạn lưu dữ liệu. |
+| **Synthetic identity** | Creating a composite profile from real and fake data. | Cross-check consistency across evidence sources and registration controls. |
+| **Impersonation** | Registering under another person's identity. | Evidence validation and matching the requester to the identity in the evidence. |
+| **Forged evidence** | Fake documents, altered documents, spoofed source systems. | Validation, trusted sources, integrity checks, fraud awareness. |
+| **Deepfake / presentation / injection** | Feeding fake images or video into remote verification. | Capture-source controls, anti-spoofing checks, appropriate supervision, and exception processes. |
+| **Account linking takeover** | Auto-merging two accounts due to matching email or recycled phone number. | Link by verified subject, prove control over the target account. |
+| **Callback replay** | Reusing a valid proofing result for another account. | One-time transaction ID, source authentication, subject/tenant binding. |
+| **Helpdesk abuse** | Support staff bypassing proofing or arbitrarily changing account ownership. | Least privilege, separation of duties, audit logging, and review. |
+| **Stale attributes** | Employee status, address, or documents are no longer accurate. | Up-to-date sources, re-proofing policies, and access revocation. |
+| **Privacy breach** | Exposure of ID photos, biometrics, verification documents. | Data minimization, encryption, restricted access, and retention limits. |
 
-Đặc biệt, **chống phishing và replay ở bước authentication** vẫn cần thực hiện riêng: passkey có khả năng chống phishing khi WebAuthn được kiểm tra đúng; OTP có thể bị chuyển tiếp; phiên bị đánh cắp có thể bị lạm dụng sau khi đăng nhập. Identity assurance cao không tự ngăn các tấn công đó.
+In particular, **phishing and replay defenses at the authentication step** still must be implemented separately: passkeys provide phishing resistance when WebAuthn is properly verified; OTPs can be relayed; stolen sessions can be abused after login. High identity assurance does not by itself prevent those attacks.
 
-## 7. Ghi nhận kết quả proofing một cách truy vết được
+## 7. Recording Proofing Results Traceably
 
-Để ứng dụng kiểm tra quyết định theo đúng mục đích, có thể lưu một sự kiện proofing có chính sách, nguồn, thời gian và trạng thái. Ví dụ minh họa, không phải lược đồ chuẩn:
+For the application to evaluate decisions for the intended purpose, it can store a proofing event containing policy, source, timestamp, and status. Illustrative example, not a standard schema:
 
 ```json
 {
@@ -208,20 +208,20 @@ Sau đăng nhập, cookie/token phiên cũng phải được bảo vệ, giới 
 }
 ```
 
-Những điều quan trọng:
+Important points:
 
-- `target_assurance` biểu thị **mục tiêu/chính sách**, không tự chứng minh hệ thống đã đạt chuẩn IAL; cần đánh giá thực tế theo phiên bản chuẩn.
-- `policy_id` cho phép biết quyết định dựa trên phiên bản quy trình nào, kể cả khi chính sách đã thay đổi.
-- `evidence_ref` dẫn đến dữ liệu có phân quyền và thời hạn lưu riêng; không đưa toàn bộ ảnh giấy tờ, token hoặc sinh trắc vào JWT/phiên.
-- `user_identity_id` giữ ổn định, còn email hoặc số điện thoại chỉ là thuộc tính có thể thay đổi.
-- `review_state` cho phép tạm đình chỉ/thu hồi kết quả khi xuất hiện gian lận hoặc yêu cầu tái kiểm chứng.
+- `target_assurance` indicates the **target/policy**, not self-proof that the system meets a standard IAL; actual evaluation against the standard version is needed.
+- `policy_id` makes it possible to know which process version a decision relied on, even after policies change.
+- `evidence_ref` points to data with separate access controls and retention limits; do not place full ID photos, tokens, or biometrics into JWTs/sessions.
+- `user_identity_id` stays stable, whereas email or phone number are mutable attributes.
+- `review_state` allows suspending/revoking a result when fraud surfaces or re-proofing is required.
 
-Ví dụ giả mã xử lý callback từ nhà cung cấp:
+Example pseudocode handling a provider callback:
 
 ```text
 handleProofingCallback(message):
     result = verifyTrustedProviderMessage(message)
-    # Xác minh nguồn, chữ ký/kênh và ngữ cảnh giao dịch.
+    # Verify source, signature/channel, and transaction context.
 
     with transaction:
         request = loadPendingProofingRequest(result.transactionId)
@@ -239,88 +239,88 @@ handleProofingCallback(message):
         markTransactionConsumed(result.transactionId)
 ```
 
-Các bước kiểm tra cụ thể tùy hợp đồng API và giao thức. Mã trên nhằm chỉ ra điều bắt buộc về mặt kiến trúc: **kết quả có nguồn đáng tin, không phát lại, đúng giao dịch, đúng người và đúng tenant**. Callback đến muộn không được tự ghi đè trạng thái đình chỉ mới hơn.
+Specific checks depend on the API contract and protocol. The code above illustrates an architectural imperative: **the result comes from a trusted source, is not replayed, and matches the transaction, person, and tenant**. A late callback must not automatically overwrite a newer suspended status.
 
-## 8. Vòng đời assurance và yêu cầu kiểm tra lại
+## 8. Assurance Lifecycle and Re-Verification Requirements
 
-**Kết quả proofing không nên được xem là có hiệu lực vĩnh viễn cho mọi mục đích.** Một identity có thể giữ nguyên mã nội bộ trong khi thuộc tính hoặc tư cách của chủ thể thay đổi.
+**Proofing results should not be treated as valid forever for every purpose.** An identity may keep the same internal ID while attributes or status of the subject change.
 
-Ví dụ:
+Examples:
 
-- Nhân viên đổi email: identity vẫn là cùng người; email mới cần quy trình cập nhật/kiểm chứng phù hợp.
-- Nhân viên nghỉ việc: lịch sử xác lập danh tính có thể vẫn đúng nhưng quyền nhân viên, account và phiên phải bị xử lý theo chính sách.
-- Dữ liệu proofing phát hiện giả: hệ thống có thể đình chỉ kết quả, mở điều tra và hạn chế quyền.
-- Người dùng thêm passkey mới: cần xác thực lại hoặc chứng cứ phù hợp để bảo đảm credential mới được gắn vào đúng identity.
-- Người dùng yêu cầu sửa tên trên chứng chỉ: cần xác định đó chỉ là sửa lỗi hiển thị hay thay đổi thuộc tính danh tính đã được chứng minh.
+- Employee changes email: the identity is still the same person; the new email needs an appropriate update/verification flow.
+- Employee leaves the company: historical identity establishment may remain true, but employee privileges, account, and sessions must be handled per policy.
+- Proofing data discovered to be fraudulent: the system may suspend the result, open an investigation, and restrict access.
+- User adds a new passkey: requires reauthentication or appropriate evidence to ensure the new credential binds to the right identity.
+- User requests a name correction on a certificate: must determine whether it is merely a display typo fix or a change to a previously proved identity attribute.
 
-Phân biệt:
+Distinction:
 
-- **Re-authentication:** Yêu cầu người dùng chứng minh lại quyền kiểm soát authenticator để thực hiện hành động quan trọng.
-- **Re-proofing:** Kiểm tra lại sự liên hệ giữa danh tính số và con người ngoài đời khi có rủi ro hoặc yêu cầu mới.
+- **Re-authentication:** Requiring the user to prove control over their authenticator again for a significant action.
+- **Re-proofing:** Re-verifying the link between a digital identity and a real-world person when risk or new requirements arise.
 
-Hệ thống cần xác định **sự kiện kích hoạt** tái kiểm chứng, thời điểm rà soát và thẩm quyền phê duyệt. Không cần tự động yêu cầu giấy tờ mỗi lần đăng nhập nếu mục đích không đòi hỏi.
+The system must define **trigger events** for re-verification, review timing, and approval authority. There is no need to demand ID documents at every login if the purpose does not require it.
 
-### Quyền riêng tư và khả năng tiếp cận
+### Privacy and Accessibility
 
-Proofing có thể xử lý ảnh giấy tờ, thông tin công dân, ảnh khuôn mặt hoặc dữ liệu khó thay thế khi bị lộ. Vì thế:
+Proofing may process ID photos, citizen information, facial photos, or data hard to replace if leaked. Therefore:
 
-1. Chỉ thu thập những thuộc tính và bằng chứng cần cho mục đích đã xác định.
-2. Mã hóa, giới hạn quyền xem/sửa, ghi audit và quản lý thời hạn lưu.
-3. Không đưa dữ liệu proofing nhạy cảm vào URL, log thông thường hoặc token phân phối rộng.
-4. Có lối xử lý ngoại lệ cho người không có tài liệu phù hợp hoặc gặp khó khăn với thiết bị/công nghệ.
-5. Theo dõi tỷ lệ sai lệch và từ chối nhầm; không để người dùng hợp lệ mất quyền vô thời hạn vì một bước tự động.
+1. Collect only attributes and evidence necessary for the defined purpose.
+2. Encrypt, restrict view/edit access, audit-log, and enforce retention limits.
+3. Do not place sensitive proofing data in URLs, ordinary logs, or broadly distributed tokens.
+4. Provide exception paths for people without suitable documents or facing device/technology barriers.
+5. Monitor error and false-rejection rates; do not lock legitimate users out indefinitely due to an automated step.
 
-## 9. Tình huống thực hành: cấp chứng chỉ bằng tên tự khai
+## 9. Practical Scenario: Issuing Certificates Under Self-Asserted Names
 
-**Bối cảnh:** Một hệ thống cấp chứng chỉ hoàn thành khóa học. Người đăng ký nhập email và họ tên, xác minh email, sau đó đăng nhập bằng passkey có user verification. Khi hoàn thành bài thi, server in chứng chỉ theo tên tự khai.
+**Context:** A system issues course completion certificates. Registrants enter an email and full name, verify the email, and then log in using a passkey with user verification. Upon passing the exam, the server prints the certificate using the self-asserted name.
 
-**Phân tích:**
+**Analysis:**
 
-1. **Identity assurance:** Chưa có bằng chứng tên trên chứng chỉ thuộc đúng người thật, dù email đã được xác minh.
-2. **Authentication assurance:** Passkey có thể giúp bảo vệ lần đăng nhập và giảm phishing, nhưng không làm họ tên đúng hơn.
-3. **Authorization:** Server mới xác định account đủ điều kiện hoàn thành khóa học, chưa kiểm tra điều kiện **được phát hành chứng chỉ mang tên thật**.
-4. **Recovery:** Nếu support cho đổi tên hoặc đổi passkey mà không kiểm tra quyền kiểm soát, người khác có thể chiếm quyền hoặc thay tên trên chứng chỉ.
+1. **Identity assurance:** There is no evidence that the name on the certificate belongs to the real person, even though the email was verified.
+2. **Authentication assurance:** The passkey can protect the login event and reduce phishing, but it does not make the entered name any more accurate.
+3. **Authorization:** The server only determined that the account met course completion criteria, without checking whether it was **eligible to receive an official real-name certificate**.
+4. **Recovery:** If support allows changing the name or passkey without verifying control, someone else could take over the account or alter the name on the certificate.
 
-**Thiết kế cải tiến:** Phân biệt chứng nhận tham gia dùng tên tự khai với chứng chỉ chính thức cần proofing. Trước khi phát hành chứng chỉ chính thức, thực hiện xác minh danh tính tương xứng, gắn kết quả với `user_identity_id`, ghi nguồn/thời điểm/chính sách, và kiểm tra điều kiện này trong giao dịch cấp chứng chỉ. Vẫn duy trì passkey, bảo vệ phiên, liên kết authenticator và khôi phục tài khoản.
+**Improved design:** Distinguish participation badges using self-asserted names from official certificates requiring proofing. Before issuing an official certificate, perform commensurate identity verification, bind the result to `user_identity_id`, record source/timestamp/policy, and check this condition within the certificate issuance transaction. Continue maintaining passkey usage, session protection, authenticator binding, and account recovery.
 
-**Tình huống mở rộng:** Một nhân viên dùng cùng IdP để truy cập hai tenant. Kết quả proofing về danh tính ngoài đời có thể được xem xét dùng lại theo quan hệ tin cậy và chính sách, nhưng **tư cách nhân viên, membership và quyền** ở tenant này không tự động áp dụng ở tenant kia.
+**Extended scenario:** An employee uses the same IdP to access two tenants. Proofing results regarding real-world identity might be considered for reuse per trust relationship and policy, but **employee status, membership, and permissions** in one tenant do not automatically apply in the other tenant.
 
-## 10. Checklist đánh giá identity assurance
+## 10. Identity Assurance Evaluation Checklist
 
-- [ ] Nêu rõ **người thật/thuộc tính nào** cần được xác minh và hậu quả nếu bị gán sai.
-- [ ] Phân biệt IAL, AAL, FAL, proofing, authentication và authorization.
-- [ ] Có tiêu chí mức assurance theo chính sách/chuẩn và phiên bản cụ thể.
-- [ ] Phân giải định danh, kiểm bằng chứng và đối chiếu chủ thể thành những bước rõ ràng.
-- [ ] Xác minh nguồn và tính toàn vẹn dữ liệu; kiểm soát bằng chứng giả, deepfake và injection.
-- [ ] Gắn kết quả proofing với định danh nội bộ ổn định, account và tenant **đúng**.
-- [ ] Không tự hợp nhất danh tính bằng email hoặc số điện thoại có thể tái cấp.
-- [ ] Xác thực IdP/callback, kiểm tra đúng transaction ID và chống replay.
-- [ ] Xây chính sách bảo vệ khi thêm/xóa credential, khôi phục, đổi thuộc tính và đình chỉ account.
-- [ ] Giảm thu thập dữ liệu, phân quyền chứng cứ, quản lý thời hạn lưu và khả năng khiếu nại.
-- [ ] Kiểm tra kết quả proofing tại **điểm hành động nhạy cảm** khi chính sách yêu cầu.
-- [ ] Có audit, giám sát gian lận, tái kiểm chứng và xử lý nhân viên nghỉ việc.
+- [ ] Clearly state **which real person/attributes** need verification and the consequences of misbinding.
+- [ ] Distinguish IAL, AAL, FAL, proofing, authentication, and authorization.
+- [ ] Have assurance criteria aligned with a specific policy/standard and version.
+- [ ] Separate identity resolution, evidence validation, and subject verification into clear steps.
+- [ ] Verify data sources and integrity; guard against forged evidence, deepfakes, and injection.
+- [ ] Bind proofing results to the **correct** stable internal identifier, account, and tenant.
+- [ ] Do not auto-merge identities using email or phone numbers that can be reassigned.
+- [ ] Authenticate IdP/callbacks, verify the exact transaction ID, and prevent replay.
+- [ ] Establish protection policies for adding/removing credentials, recovery, attribute changes, and account suspension.
+- [ ] Minimize data collection, restrict access to evidence, and manage retention limits and appeals.
+- [ ] Verify proofing results at **sensitive action points** when required by policy.
+- [ ] Maintain auditing, fraud monitoring, re-proofing, and offboarding workflows.
 
-## 11. Câu hỏi tự kiểm tra
+## 11. Self-Check Questions
 
-**1. Một account đăng nhập bằng passkey chống phishing có tự đạt mức IAL cao không?**  
-Không. Passkey tăng bảo đảm xác thực, còn IAL phụ thuộc quy trình thiết lập danh tính ngoài đời.
+**1. Does an account logging in with a phishing-resistant passkey automatically achieve a high IAL?**  
+No. Passkeys increase authentication assurance, whereas IAL depends on the process of establishing the real-world identity.
 
-**2. Đã xác minh email thì có thể dùng email làm khóa chứng minh chủ tài khoản không?**  
-Không. Email có thể đổi hoặc tái cấp, và quyền kiểm soát hộp thư không tự xác minh danh tính pháp lý.
+**2. Once an email is verified, can email be used as a key proving account ownership?**  
+No. Email can change or be recycled, and control of a mailbox does not by itself verify legal identity.
 
-**3. Vì sao kiểm tài liệu thật chưa đủ?**  
-Vì người khác có thể xuất trình tài liệu thật không thuộc về họ. Cần bước đối chiếu người yêu cầu với bằng chứng.
+**3. Why is verifying that a document is genuine not enough?**  
+Because another person could present a genuine document that does not belong to them. A step matching the requester to the evidence is needed.
 
-**4. IAL và AAL xử lý hai nguy cơ khác nhau như thế nào?**  
-IAL giảm nguy cơ **cấp danh tính số cho sai người**; AAL giảm nguy cơ **người không kiểm soát authenticator hợp lệ lại đăng nhập được**.
+**4. How do IAL and AAL address two different risks?**  
+IAL reduces the risk of **issuing a digital identity to the wrong person**; AAL reduces the risk that **someone who does not control a valid authenticator manages to log in**.
 
-**5. Vì sao không chấp nhận một callback proofing chỉ vì có `outcome=approved`?**  
-Vì callback có thể giả mạo, phát lại hoặc thuộc về giao dịch/account/tenant khác. Cần xác thực nguồn và ngữ cảnh.
+**5. Why should a proofing callback not be accepted merely because it contains `outcome=approved`?**  
+Because the callback could be forged, replayed, or belong to another transaction/account/tenant. Source authentication and context verification are required.
 
-**6. Nhân viên nghỉ việc có làm danh tính lịch sử của họ sai không?**  
-Không nhất thiết. Tư cách nhân viên và quyền truy cập phải bị cập nhật/thu hồi; hồ sơ proofing được quản lý theo chính sách lưu giữ.
+**6. Does an employee leaving the company make their historical identity record false?**  
+Not necessarily. Employee status and access permissions must be updated/revoked; proofing records are managed under retention policies.
 
-**7. Khi nào cần re-proofing thay vì chỉ re-authentication?**  
-Khi cần xác minh lại mối liên hệ giữa identity và người thật, chẳng hạn nghi vấn giả mạo danh tính, thay đổi thuộc tính cốt lõi hoặc yêu cầu nghiệp vụ mới. Nếu chỉ cần chứng minh lại quyền kiểm soát credential thì dùng re-authentication phù hợp.
+**7. When is re-proofing needed instead of just re-authentication?**  
+When the link between the identity and the real person must be re-verified, such as suspected identity impersonation, changes to core attributes, or new business requirements. When only re-proving control of a credential is needed, re-authentication is appropriate.
 
-**Ghi nhớ:** Identity assurance trả lời **“hệ thống biết danh tính này là của ai, dựa trên chứng cứ và quy trình nào?”**. Xây dựng xác thực an toàn đòi hỏi xác lập danh tính đúng, liên kết đúng account, dùng authenticator chống phishing/replay phù hợp, bảo vệ phiên và duy trì ranh giới tin cậy trong cả đăng ký lẫn khôi phục.
+**Takeaway:** Identity assurance answers **"how does the system know whose identity this is, based on what evidence and process?"**. Building secure authentication requires establishing the right identity, binding it to the right account, using appropriate phishing/replay-resistant authenticators, protecting sessions, and maintaining trust boundaries across both enrollment and recovery.

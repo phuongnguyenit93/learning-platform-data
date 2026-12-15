@@ -1,37 +1,37 @@
 # Data quality ownership
 
-Trong chương **Accuracy và chất lượng** của module **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**, **data quality ownership** là mô hình xác định **ai chịu trách nhiệm cuối cùng về ý nghĩa, mức chất lượng, quyết định sử dụng và xử lý sai lệch của từng tài sản dữ liệu**, đồng thời phân định ai thiết kế kiểm soát, ai vận hành, ai giám sát và ai sửa nguyên nhân gốc.
+In the **Accuracy and quality** chapter of the **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION** module, **data quality ownership** is the model defining **who holds ultimate accountability for the meaning, quality level, usage decisions, and discrepancy handling of each data asset**, while distinguishing who designs controls, who operates, who monitors, and who fixes root causes.
 
-Một doanh nghiệp có thể có hàng trăm bảng, hàng nghìn trường và nhiều luồng sao chép giữa ứng dụng, data warehouse, báo cáo, dịch vụ AI, log, kho lưu trữ và đối tác. Khi số điện thoại giao hàng sai, tổng doanh thu bị đếm trùng, trạng thái đơn không nhất quán hoặc hồ sơ đã xóa vẫn hiện trong search index, một câu hỏi thường khó trả lời hơn cả việc viết câu SQL tìm bản ghi lỗi là: **ai có quyền quyết định giá trị đúng, ai chịu trách nhiệm sửa tại nguồn và ai bảo đảm các hệ thống nhận dữ liệu được cập nhật?**
+An enterprise may run hundreds of tables, thousands of fields, and numerous replication flows across apps, data warehouses, reports, AI services, logs, archives, and partners. When a delivery phone number is wrong, total revenue is double-counted, order statuses clash, or deleted profiles keep appearing in search indexes, a question harder than writing a SQL query to find bad rows is: **who holds authority to decide the right value, who is accountable for fixing the source, and who ensures consuming systems update?**
 
-**Data owner** không nhất thiết trực tiếp sửa từng giá trị, viết từng validator hay quản trị database. Trách nhiệm owner là **định nghĩa mục đích và mức chất lượng phù hợp nghiệp vụ; quyết định chấp nhận hoặc yêu cầu khắc phục rủi ro; phân công các vai trò thực thi và chứng minh dữ liệu đủ tin cậy để dùng đúng mục đích**. Data steward, producer, engineering team, custodian, consumer và các đầu mối Security/Privacy cùng tham gia nhưng không thay nhau một cách mơ hồ.
+A **data owner** does not necessarily fix every value, write every validator, or administer the database directly. The owner's responsibility is **defining purposes and business-appropriate quality levels; deciding whether to accept or remediate risks; assigning execution roles; and demonstrating data is trustworthy enough for its intended purpose**. Data stewards, producers, engineering teams, custodians, consumers, and Security/Privacy leads all participate without overlapping vaguely.
 
-Trong lĩnh vực bảo vệ dữ liệu, ownership đặc biệt quan trọng vì **độ chính xác** không thể tách khỏi **minimization**. Thu thập thêm mười trường “đề phòng đối soát” có thể tăng rủi ro và không cải thiện chất lượng; trái lại, loại bỏ một trường chứng từ cần thiết không có phương án thay thế có thể làm dữ liệu không còn đúng cho mục đích bắt buộc. Chất lượng cần được đánh giá **fit-for-purpose** cùng với classification, C/I/A, phạm vi truy cập, chia sẻ, retention, xóa và các bản sao downstream.
+In data protection, ownership matters especially because **accuracy** cannot be separated from **minimization**. Collecting ten extra fields "just in case for reconciliation" raises risk without improving quality; conversely, dropping a required evidential field without a substitute can make data inaccurate for mandatory purposes. Quality must be evaluated **fit-for-purpose** alongside classification, C/I/A, access scope, sharing, retention, deletion, and downstream copies.
 
-> **Nguyên tắc cốt lõi:** Mọi tài sản và quy tắc chất lượng quan trọng phải có **người chịu trách nhiệm quyết định**, **đội thực thi**, **tiêu chí đo**, **ngưỡng xử lý**, **đường báo lỗi** và **bằng chứng đóng sai lệch**. Không thể gọi một dataset là “đã có owner” chỉ vì có tên một phòng ban trong catalog.
+> **Core principle:** Every critical asset and quality rule must have an **accountable decision maker**, **execution team**, **measurement criteria**, **action thresholds**, **escalation path**, and **closure evidence**. A dataset cannot be called "owned" merely because a department name sits in a catalog.
 
-Bài viết cung cấp mô hình vai trò, trách nhiệm ở các cấp field/dataset/pipeline, ví dụ SQL và Java/Spring Boot, policy YAML, quy trình đo–phát hiện–khắc phục, trường hợp tranh chấp nguồn đúng, bài tập và checklist. Các ví dụ sử dụng dữ liệu giả lập, không phải quy định pháp lý hoặc chính sách cố định cho một doanh nghiệp.
+This article provides a role model, responsibilities across field/dataset/pipeline levels, SQL and Java/Spring Boot examples, YAML policies, measure–detect–remediate workflows, source-conflict cases, exercises, and checklists. Examples use simulated data and are not fixed legal mandates or static policies for any single company.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích **data quality ownership** và phân biệt ownership, stewardship, custody, production và consumption.
-2. Xác định **đơn vị gắn trách nhiệm**: data domain, data product, dataset, field, rule, pipeline và bản sao dẫn xuất.
-3. Mô tả những chiều chất lượng quan trọng như accuracy, completeness, validity, consistency, timeliness, uniqueness, integrity và provenance.
-4. Phân định ai đặt quy tắc, ai chốt **source of truth**, ai sửa tại nguồn, ai phê duyệt ngoại lệ và ai thông báo downstream.
-5. Xây **RACI** và tuyến escalation khi nhiều phòng ban cùng sử dụng một dataset.
-6. Thiết kế **data quality SLI/SLO** có mẫu số, cửa sổ đo, tác động và owner rõ ràng.
-7. Viết **data contract** chứa yêu cầu nghiệp vụ, schema, constraints, chất lượng, phân loại và quản trị vòng đời.
-8. Phân biệt kỹ thuật validation với quyết định **giá trị nghiệp vụ nào là đúng**.
-9. Tổ chức phát hiện, triage, quarantine, correction, reprocessing và kiểm chứng dữ liệu đã sửa.
-10. Gắn data quality với quyền sửa, classification/C/I/A, purpose limitation, masking, log, test, backup, retention và deletion.
-11. Kiểm thử chất lượng dữ liệu ở nguồn lẫn downstream mà không sao chép bản rõ không cần thiết.
-12. Đo hiệu quả vận hành bằng bằng chứng thay vì chỉ số dashboard thiếu người chịu trách nhiệm.
+1. Explain **data quality ownership** and distinguish ownership, stewardship, custody, production, and consumption.
+2. Identify **accountability units**: data domains, data products, datasets, fields, rules, pipelines, and derived copies.
+3. Describe key quality dimensions such as accuracy, completeness, validity, consistency, timeliness, uniqueness, integrity, and provenance.
+4. Clarify who sets rules, confirms the **source of truth**, fixes at source, approves exceptions, and notifies downstream targets.
+5. Build **RACI** matrices and escalation paths when multiple departments share a dataset.
+6. Design **data quality SLIs/SLOs** with clear denominators, measurement windows, impacts, and owners.
+7. Author **data contracts** spanning business rules, schemas, constraints, quality, classification, and lifecycle governance.
+8. Separate technical validation from deciding **which business value is right**.
+9. Organize detection, triage, quarantine, correction, reprocessing, and verification of fixed data.
+10. Connect data quality with edit permissions, classification/C/I/A, purpose limitation, masking, logs, tests, backups, retention, and deletion.
+11. Test data quality at both source and downstream without copying unnecessary plaintext.
+12. Measure operational effectiveness through evidence rather than ownerless dashboard metrics.
 
-## 2. Ownership không chỉ là có tên trên data catalog
+## 2. Ownership is more than a name in a data catalog
 
-Một catalog có thể ghi:
+A catalog might record:
 
 ~~~text
 Asset: orders.delivery_contact
@@ -39,223 +39,223 @@ Owner: Operations Department
 Status: Active
 ~~~
 
-Thông tin này chưa trả lời:
+This fails to answer:
 
-- Ai quyết định định dạng và ngữ nghĩa **recipient_phone** hợp lệ?
-- Khi phone không gọi được, lỗi thuộc nguồn người dùng, hệ thống nhập liệu hay tích hợp đối tác?
-- Khi **delivery_status** của ứng dụng khác với dữ liệu kho, bên nào là nguồn chuẩn?
-- Ai duyệt mục tiêu freshness của bản báo cáo?
-- Ai phê duyệt cách sửa dữ liệu lịch sử và thông báo người nhận?
-- Có thể thay giá trị theo lời nói của người dùng hay phải có bằng chứng/xác minh?
-- Ai xử lý ảnh hưởng tới dữ liệu đang bị legal hold hoặc yêu cầu xóa?
-- Khi xảy ra sự cố ngoài giờ, ai có quyền quyết định tạm khóa một bản export?
+- Who decides valid format and semantics for `recipient_phone`?
+- When a phone is unreachable, is the defect from the user, input system, or partner integration?
+- When app `delivery_status` differs from warehouse data, which is authoritative?
+- Who approves report freshness targets?
+- Who approves editing historical data and notifying recipients?
+- Can values change on a user's word alone, or is supporting verification required?
+- Who handles impacts on data under legal holds or deletion requests?
+- During off-hours incidents, who holds authority to pause an export?
 
-Một ownership model tốt phải gắn **quyền ra quyết định + nghĩa vụ theo dõi + tuyến hành động + bằng chứng**.
+A strong ownership model pairs **decision authority + monitoring duty + action paths + evidence**.
 
-### 2.1. Trách nhiệm cấp quản trị và cấp thực thi
+### 2.1. Governance vs. execution responsibilities
 
-| Loại trách nhiệm | Câu hỏi | Ví dụ |
+| Responsibility type | Question | Example |
 |---|---|---|
-| **Accountability** | Ai chịu trách nhiệm cuối về mức chất lượng phù hợp mục đích? | Data owner của đơn hàng |
-| **Definition** | Ai định nghĩa “đơn giao thành công” và ngưỡng hợp lệ? | Owner phối hợp chuyên gia nghiệp vụ/steward |
-| **Implementation** | Ai viết validator/query/test và sửa pipeline? | Application/data engineering |
-| **Operation** | Ai chạy job, kiểm tra lỗi, truy vết lineage? | Custodian, SRE/data operations |
-| **Correction authority** | Ai được phép đổi giá trị nguồn và theo bằng chứng nào? | Workflow đã được nghiệp vụ phê duyệt |
-| **Consumption responsibility** | Ai dùng dữ liệu và phản hồi dữ liệu không đủ tin cậy? | BI/finance/AI product owner |
-| **Independent review** | Ai xem quyền, nhãn, nghĩa vụ, an toàn và privacy? | Security/Privacy/Legal theo phạm vi |
+| **Accountability** | Who holds final accountability for fit-for-purpose quality? | Orders data owner |
+| **Definition** | Who defines "successfully delivered" and valid thresholds? | Owner partnering with domain SMEs/stewards |
+| **Implementation** | Who writes validators/queries/tests and fixes pipelines? | Application/data engineering |
+| **Operation** | Who runs jobs, monitors failures, traces lineage? | Custodian, SRE/data operations |
+| **Correction authority** | Who may alter source values and with what evidence? | Business-approved workflow |
+| **Consumption responsibility** | Who consumes data and reports untrustworthy inputs? | BI/finance/AI product owner |
+| **Independent review** | Who reviews permissions, labels, obligations, safety, and privacy? | Security/Privacy/Legal within scope |
 
-Một kỹ sư có thể phụ trách vận hành database nhưng **không có đủ thẩm quyền nghiệp vụ** để tự tuyên bố một số tiền phải là 0 hay một đơn đã giao.
+An engineer operating a database **lacks business authority** to unilaterally declare an amount should be 0 or an order is delivered.
 
-## 3. Data owner, steward, custodian, producer và consumer
+## 3. Data owner, steward, custodian, producer, and consumer
 
 ### 3.1. Data owner
 
-Data owner thường là người hoặc vai trò được tổ chức giao **quyền quyết định về ý nghĩa, mục đích sử dụng, rủi ro và tiêu chuẩn chất lượng** của một data domain hoặc asset.
+A data owner is typically a person or role granted **authority to decide meaning, usage purposes, risk, and quality standards** for a data domain or asset.
 
-Owner cần:
+Owners must:
 
-- Xác định các dữ liệu nào có giá trị và mục đích nào được phê duyệt.
-- Chọn những chiều chất lượng bắt buộc cho từng use case.
-- Thông qua business definitions và rules, ví dụ thế nào là “giao thành công”.
-- Định nghĩa chất lượng mục tiêu, ngưỡng cảnh báo và hành động khi vi phạm.
-- Phân công steward, technical owners, escalation và ưu tiên khắc phục.
-- Phê duyệt thay đổi semantics/nguồn chuẩn qua cơ chế phù hợp.
-- Đánh giá tác động khi cho phép dùng dữ liệu chưa đạt chất lượng.
-- Phối hợp xử lý quyền truy cập, chia sẻ và retention theo thẩm quyền.
+- Determine which data carries value and which purposes are approved.
+- Select mandatory quality dimensions per use case.
+- Sign off on business definitions and rules, e.g., what counts as "delivered."
+- Define quality targets, alert thresholds, and violation actions.
+- Assign stewards, technical owners, escalation paths, and remediation priorities.
+- Approve changes to semantics/authoritative sources via proper governance.
+- Assess impacts when permitting use of data below quality thresholds.
+- Coordinate access permissions, sharing, and retention within authority.
 
-Owner **không mặc nhiên là người có quyền SQL sửa mọi cột**; thẩm quyền quyết định và quyền thao tác kỹ thuật cần được phân biệt.
+Owners **are not automatically granted raw SQL UPDATE access on every column**; decision authority and technical operational privilege must stay separate.
 
 ### 3.2. Data steward
 
-Data steward duy trì ngữ nghĩa và chất lượng ở mức hoạt động:
+Data stewards maintain semantics and quality operationally:
 
-- Data dictionary, glossary, schema và field descriptions.
-- Mapping field giữa source và consumer.
-- Chăm sóc business rules, kiểm tra chất lượng, test cases.
-- Triage lỗi, xác minh source, chuẩn bị hồ sơ correction.
-- Theo dõi lineage, dữ liệu dẫn xuất, ticket và quyết định.
-- Cập nhật catalog, SLA/SLO, hướng dẫn sử dụng và quality status.
+- Data dictionaries, glossaries, schemas, and field descriptions.
+- Field mappings between sources and consumers.
+- Maintaining business rules, quality checks, and test cases.
+- Triaging errors, verifying sources, preparing correction records.
+- Tracking lineage, derived data, tickets, and decisions.
+- Updating catalogs, SLAs/SLOs, usage guidance, and quality statuses.
 
-Steward có thể đề xuất thay rule, nhưng những quyết định ảnh hưởng lớn tới nghiệp vụ hoặc nghĩa vụ phải theo quyền của owner/approver.
+Stewards can propose rule edits, yet high-impact business or compliance decisions remain under owner/approver authority.
 
 ### 3.3. Data custodian
 
-Custodian là nhóm chịu trách nhiệm **quản trị kỹ thuật và bảo vệ nơi lưu/luồng xử lý**: database, ingestion, backup, access controls, availability, retention jobs, monitoring. Custodian thực thi quy tắc đã được duyệt và cung cấp bằng chứng rằng chúng chạy thật.
+Custodians handle **technical administration and protection of storage/processing flows**: databases, ingestion, backups, access controls, availability, retention jobs, and monitoring. Custodians enforce approved rules and supply evidence they run reliably.
 
 ### 3.4. Data producer
 
-Producer là hệ thống/đội tạo hoặc cung cấp giá trị, ví dụ Order API, CRM, hệ thống nhập liệu, đối tác vận chuyển. Producer chịu trách nhiệm áp schema, validate khi có thể, gắn event time, version, provenance và thông báo khi contract thay đổi.
+Producers are systems/teams generating or supplying values, e.g., Order API, CRM, data-entry UIs, or shipping partners. Producers apply schemas, validate where feasible, attach event times, versions, and provenance, and announce contract changes.
 
 ### 3.5. Data consumer
 
-Consumer là nhóm/sản phẩm sử dụng dữ liệu: báo cáo tài chính, BI, support, ML feature pipeline. Consumer cần xác định **mức chất lượng fit-for-purpose**, không tự làm dữ liệu “chuẩn” bằng cách sửa bản copy khi chưa phối hợp với source owner.
+Consumers are teams/products using data: financial reporting, BI, support, ML feature pipelines. Consumers must define **fit-for-purpose quality needs**, never "standardizing" data by editing copies unilaterally without coordinating with source owners.
 
-### 3.6. Security, Privacy và Compliance
+### 3.6. Security, Privacy, and Compliance
 
-Các nhóm này đánh giá bảo vệ, quyền, tác động và nghĩa vụ theo phạm vi áp dụng; họ **không tự trở thành owner của mọi giá trị nghiệp vụ** chỉ vì dữ liệu mang nhãn Confidential.
+These teams review safeguards, permissions, impacts, and obligations in scope; they **do not automatically become owners of business truth** simply because data is labeled Confidential.
 
-## 4. Mô hình RACI cho data quality ownership
+## 4. RACI model for data quality ownership
 
-RACI phân biệt **Responsible** (thực hiện), **Accountable** (chịu trách nhiệm cuối), **Consulted** (được tham vấn) và **Informed** (được thông báo). Nên có một đầu mối A rõ cho từng quyết định hoặc quy trình escalation khi quyết định có nhiều domain.
+RACI separates **Responsible** (executes), **Accountable** (ultimately answerable), **Consulted** (advises), and **Informed** (notified). Each decision should have one clear A, or an escalation rule across multi-domain decisions.
 
-| Công việc | Business data owner | Steward | Producer engineer | Custodian/platform | Consumer owner | Security/Privacy |
+| Activity | Business data owner | Steward | Producer engineer | Custodian/platform | Consumer owner | Security/Privacy |
 |---|---|---|---|---|---|---|
-| Định nghĩa “đơn giao thành công” | A | R | C | I | C | I |
-| Xác định required fields theo use case | A | R | C | I | C | C |
-| Đặt ngưỡng freshness cho BI | A | R | C | C | C | I |
-| Triển khai validation ở API | C | C | A/R | C | I | C |
-| Vận hành quality checks/pipeline | C | C | R | A/R | I | C |
-| Duy trì glossary/data contract | A | R | C | C | C | C |
-| Điều tra bản ghi sai | A | R | R | C | C | C khi rủi ro liên quan |
-| Quyết định nghiệp vụ sửa giá trị | A | R | C | C | C | C nếu cần |
-| Áp correction và replay an toàn | C | C | R | A/R | I | C |
-| Đánh giá dữ liệu có đủ cho model/report | C | C | C | I | A/R | C |
-| Thiết kế kiểm soát bảo mật dữ liệu | C | C | R | R | I | A/R theo chính sách |
-| Định nghĩa nghĩa vụ privacy/legal | C | C | I | I | C | A/R theo thẩm quyền |
-| Chấp nhận sai lệch có giới hạn | A theo loại tác động | R | C | C | C | C/đồng phê duyệt khi bắt buộc |
+| Define "successfully delivered" | A | R | C | I | C | I |
+| Define required fields per use case | A | R | C | I | C | C |
+| Set BI freshness threshold | A | R | C | C | C | I |
+| Implement API validation | C | C | A/R | C | I | C |
+| Operate quality checks/pipelines | C | C | R | A/R | I | C |
+| Maintain glossary/data contracts | A | R | C | C | C | C |
+| Investigate bad records | A | R | R | C | C | C when risk applies |
+| Decide business value corrections | A | R | C | C | C | C if needed |
+| Apply corrections and safe replays | C | C | R | A/R | I | C |
+| Assess data fitness for model/report | C | C | C | I | A/R | C |
+| Design data security controls | C | C | R | R | I | A/R per policy |
+| Define privacy/legal obligations | C | C | I | I | C | A/R per authority |
+| Accept bounded discrepancies | A by impact | R | C | C | C | C/co-approve when mandatory |
 
-Bảng là **mẫu để thảo luận**, không phải phân quyền pháp lý cố định. Với hoạt động có A kỹ thuật và A nghiệp vụ khác nhau, phải định nghĩa rõ **quyết định nào thuộc mỗi bên**; không để hai người đều tưởng người kia chịu trách nhiệm.
+This table is a **discussion template**, not fixed legal delegation. Where technical A and business A differ, document **which decisions belong to whom** so neither assumes the other is responsible.
 
-### 4.1. Khi một người giữ nhiều vai trò
+### 4.1. When one person wears multiple hats
 
-Đội nhỏ có thể để một người là steward và kỹ sư vận hành, nhưng vẫn cần **ghi rõ quyền phê duyệt**, kiểm soát thay đổi, bằng chứng và nguyên tắc tách nhiệm vụ ở quyết định rủi ro cao.
+Small teams may combine steward and operations engineer roles, yet must still **record approval authority**, change controls, evidence, and separation of duties for high-risk decisions.
 
-### 4.2. Data owner không phải một địa chỉ email chung
+### 4.2. A data owner is not a shared group mailbox
 
-Một mailbox như data-team@example.test có thể dùng để tiếp nhận, nhưng phải có **người chịu trách nhiệm, người thay thế, thời gian phản hồi và quyền quyết định**. Nếu người owner chuyển việc, phải có quá trình bàn giao và review quyền.
+A mailbox like `data-team@example.test` works for intake, yet there must be **named accountable people, backups, response SLAs, and decision authority**. When an owner leaves or changes roles, execute handoff and permission reviews.
 
-## 5. Owner ở cấp nào: domain, dataset, field, pipeline hay data product?
+## 5. Ownership granularity: domain, dataset, field, pipeline, or data product?
 
-Một quyết định cần lựa chọn độ hạt của ownership.
+Decisions require selecting the right ownership granularity.
 
-| Đơn vị | Khi phù hợp | Ví dụ |
+| Unit | When fitting | Example |
 |---|---|---|
-| **Data domain** | Ngữ nghĩa chung nhiều asset | Order/Delivery domain |
-| **Data product** | Cung cấp data contract cho consumers | Delivery performance dataset |
-| **Dataset/table** | Một tập dữ liệu có lifecycle và người dùng rõ | orders, deliveries, support_tickets |
-| **Field/attribute** | Trường có semantics, độ nhạy cảm hoặc nguồn chuẩn riêng | recipient_phone, delivered_at |
-| **Rule/SLI** | Quy tắc do chuyên môn khác nhau xác nhận | delivery_status_transition_valid |
-| **Pipeline/job** | Trách nhiệm triển khai, lỗi vận hành | order_to_warehouse_etl |
-| **Derived asset** | Output được dùng cho quyết định độc lập | daily_on_time_rate |
-| **Shared reference data** | Nhiều domain dùng cùng bảng chuẩn | shipping_region_codes |
+| **Data domain** | Shared semantics across multiple assets | Order/Delivery domain |
+| **Data product** | Exposes data contracts to consumers | Delivery performance dataset |
+| **Dataset/table** | Collection with clear lifecycle and users | `orders`, `deliveries`, `support_tickets` |
+| **Field/attribute** | Fields with distinct semantics, sensitivity, or sources of truth | `recipient_phone`, `delivered_at` |
+| **Rule/SLI** | Rules validated by different specialists | `delivery_status_transition_valid` |
+| **Pipeline/job** | Implementation and operational failure ownership | `order_to_warehouse_etl` |
+| **Derived asset** | Output driving independent decisions | `daily_on_time_rate` |
+| **Shared reference data** | Standard tables shared across domains | `shipping_region_codes` |
 
-### 5.1. Một data product có thể có nhiều technical owners
+### 5.1. One data product can have multiple technical owners
 
-Ví dụ report giao hàng dùng dữ liệu từ order, delivery assignment và refund. Cần một owner chịu trách nhiệm **ngữ nghĩa của báo cáo đầu ra**, trong khi từng nguồn vẫn có owner quyết định giá trị tại domain mình. Khi quy tắc khác nhau, phải có đường đối soát và escalation liên domain.
+For example, a delivery report joins order, delivery assignment, and refund data. One owner must own **output report semantics**, while each source owner retains authority over values in their domain. When rules diverge, establish cross-domain reconciliation and escalation paths.
 
-### 5.2. Trường nhạy cảm có owner riêng không?
+### 5.2. Do sensitive fields need separate owners?
 
-Không cần tạo vô số owner cho từng cột. Có thể gắn **field steward/specialist** và kế thừa accountable owner từ asset, ngoại trừ trường có nghiệp vụ rất khác hoặc nghĩa vụ chuyên biệt. Hệ thống phải thể hiện ai quyết định nếu field gặp lỗi.
+Avoid creating endless per-column owners. Assign **field stewards/specialists** inheriting the asset's accountable owner, except where business semantics or dedicated obligations diverge sharply. Systems must show who decides when a field fails.
 
-### 5.3. Không nhầm technical lineage với accountability
+### 5.3. Do not confuse technical lineage with accountability
 
-Biết field có nguồn từ bảng X chưa chứng minh **ai chịu trách nhiệm về đúng/sai** nếu field bị transform qua pipeline. Nên lưu cả lineage kỹ thuật và business responsibility cho đầu ra.
+Knowing a field came from Table X does not prove **who is accountable for accuracy** after pipeline transforms. Track both technical lineage and business accountability for outputs.
 
-## 6. Chất lượng là “fit-for-purpose”, không phải một điểm số chung
+## 6. Quality is "fit-for-purpose," not one universal score
 
-Một giá trị có thể đúng cho tác vụ A nhưng không đủ cho tác vụ B. Ví dụ, **delivery_region** mức quận có thể đủ để lập kế hoạch năng lực, nhưng không đủ cho giao hàng tới nhà cụ thể. Một bản ghi cập nhật mỗi giờ có thể đủ cho BI hằng ngày nhưng không phù hợp điều phối giao hàng thời gian thực.
+A value right for Task A may be unfit for Task B. District-level `delivery_region` suffices for capacity planning yet fails home delivery. Hourly updates fit daily BI yet fail live dispatch.
 
-### 6.1. Các chiều chất lượng phổ biến
+### 6.1. Common quality dimensions
 
-| Chiều | Câu hỏi | Ví dụ rule |
+| Dimension | Question | Rule example |
 |---|---|---|
-| **Accuracy** | Dữ liệu phản ánh thực tế/nguồn đã xác minh đúng không? | delivered_at khớp chứng cứ giao hàng hợp lệ |
-| **Completeness** | Có đủ thông tin bắt buộc cho mục đích không? | Mỗi vận đơn active có status hợp lệ |
-| **Validity** | Giá trị thỏa miền/format/quy tắc không? | status thuộc enum đã phê duyệt |
-| **Consistency** | Dữ liệu có mâu thuẫn giữa các hệ thống không? | Tổng đơn BI phù hợp ledger sau đối soát |
-| **Timeliness/Freshness** | Có đủ mới để dùng không? | Sự kiện trạng thái tới downstream trong ngưỡng |
-| **Uniqueness** | Có bản ghi lặp sai nghiệp vụ không? | Không có hai logical orders cùng idempotency key |
-| **Integrity** | Quan hệ và ràng buộc còn đúng không? | Delivery event tham chiếu order tồn tại |
-| **Provenance** | Biết nguồn, thời điểm và biến đổi không? | status có source system và event reference |
-| **Representativeness** | Tập dữ liệu có phù hợp quần thể cần phân tích không? | Sample chỉ gồm một vùng không đại diện toàn quốc |
-| **Interpretability** | Consumer hiểu trường và đơn vị đo không? | amount ở đơn vị tiền nào; time zone là gì? |
+| **Accuracy** | Does data match reality/verified sources? | `delivered_at` matches valid delivery proof |
+| **Completeness** | Is required info present for the purpose? | Every active shipment has a valid status |
+| **Validity** | Does value satisfy domains/formats/rules? | `status` in approved enum |
+| **Consistency** | Do systems contradict each other? | BI order total matches ledger post-reconciliation |
+| **Timeliness/Freshness** | Is it fresh enough to use? | Status events reach downstream within threshold |
+| **Uniqueness** | Are there improper business duplicates? | No two logical orders share an idempotency key |
+| **Integrity** | Are links and constraints intact? | Delivery event references an existing order |
+| **Provenance** | Are origin, timestamp, and transforms known? | `status` records source system and event reference |
+| **Representativeness** | Does the dataset fit the target population? | Single-region sample cannot represent nationwide |
+| **Interpretability** | Do consumers understand fields and units? | Currency of `amount`; which timezone? |
 
-Một số chiều có các định nghĩa khác nhau theo framework; **owner phải ghi định nghĩa cụ thể** để tránh dashboard đo nhầm.
+Dimensions vary across frameworks; **owners must publish concrete definitions** so dashboards do not mismeasure.
 
-### 6.2. Accuracy không đồng nghĩa validity
+### 6.2. Accuracy is not validity
 
-Một phone có đúng định dạng vẫn có thể không còn thuộc người nhận. Một timestamp hợp lệ ISO 8601 vẫn có thể sai mốc nghiệp vụ. Một mã vùng tồn tại trong danh mục có thể không đúng địa chỉ thực.
+A validly formatted phone number can belong to someone else. A valid ISO 8601 timestamp can hold the wrong business time. A valid catalog region code may misidentify the real address.
 
-### 6.3. Completeness không phải cứ trường trống là lỗi
+### 6.3. Completeness does not mean empty fields are bugs
 
-Nếu khách không cung cấp “ghi chú giao hàng” vì không cần, null có thể hoàn toàn hợp lệ. **Không thu dữ liệu tùy chọn** có thể tốt hơn bắt người dùng điền thêm để cải thiện một tỷ lệ completeness giả.
+If a customer skipped optional "delivery notes", `null` is completely valid. **Avoiding unnecessary optional fields** beats coercing users just to inflate fake completeness percentages.
 
-### 6.4. Quality score không thay quyết định theo chiều
+### 6.4. Quality scores do not replace per-dimension decisions
 
-Một dataset có 99,9% valid formats nhưng 2% trường chuyển tiền sai vẫn có thể không thể dùng cho đối soát. Owner phải chọn chiều và ngưỡng theo **tác động tới quyết định**, không lấy trung bình vô điều kiện.
+A dataset with 99.9% valid formats yet 2% wrong transfer amounts remains unusable for settlement. Owners must pick dimensions and thresholds by **decision impact**, never blind averages.
 
-## 7. Nguồn chuẩn (source of truth) và quyền xác định sự thật
+## 7. Sources of truth and authority to determine truth
 
-Không phải mọi bảng đều là nguồn chuẩn cho mọi trường. Thông tin được nhập ở CRM, cập nhật tại Order API, xác nhận bởi đối tác vận chuyển và tổng hợp ở BI có thể khác nhau vì độ trễ hoặc ngữ nghĩa.
+Not every table is authoritative for every field. Data entered in CRM, updated in Order API, confirmed by carriers, and aggregated in BI can diverge due to lag or semantics.
 
-### 7.1. Source of truth có thể ở cấp field
+### 7.1. Source of truth can be field-level
 
-| Field | Nguồn chuẩn giả định | Bằng chứng quyết định |
+| Field | Hypothetical authoritative source | Decisive evidence |
 |---|---|---|
-| order_total | Transaction ledger/order pricing được duyệt | Quy tắc tính phí và đối soát |
-| delivery_status | Delivery state machine/event source | Event transitions hợp lệ |
-| recipient_phone | Customer contact được xác minh cho vận đơn | Workflow cập nhật liên hệ |
-| shipping_address | Địa chỉ đã chốt cho lần giao đang thực hiện | Lịch sử thay đổi và xác nhận |
-| refund_state | Payment/refund provider + ledger reconciliation | Bằng chứng xử lý/ref và trạng thái |
-| delivery_region | Derived from approved address mapping | Version của mapping/reference data |
-| report_day | Derived from delivered_at theo timezone policy | Định nghĩa ngày báo cáo |
+| `order_total` | Approved transaction ledger/order pricing | Fee formulas and reconciliation |
+| `delivery_status` | Delivery state machine/event source | Valid event transitions |
+| `recipient_phone` | Contact verified for the shipment | Contact update workflow |
+| `shipping_address` | Locked address for active shipment | Change history and confirmations |
+| `refund_state` | Payment/refund provider + ledger reconciliation | Processing refs/proof and statuses |
+| `delivery_region` | Derived from approved address mappings | Mapping/reference data version |
+| `report_day` | Derived from `delivered_at` per timezone policy | Reporting day definition |
 
-Bảng mang tính ví dụ; owner phải phê duyệt nguồn thực tế và trường hợp override.
+Illustrative table; owners must approve real sources and override rules.
 
-### 7.2. Dữ liệu đến muộn và source conflict
+### 7.2. Late data and source conflicts
 
-Một hệ thống trạng thái đơn có thể lưu “IN_DELIVERY” trong khi đối tác vừa gửi “DELIVERED”; đây có thể là **độ trễ hợp lệ**, không nhất thiết là lỗi sai tuyệt đối. Owner cần định nghĩa freshness window, event-time ordering, conflict resolution và khi nào ghi nhận discrepancy.
+An order system holding `IN_DELIVERY` while a partner just sent `DELIVERED` can reflect **normal lag**, not absolute corruption. Owners need freshness windows, event-time ordering, conflict resolution, and discrepancy logging rules.
 
-### 7.3. Không dùng “last write wins” vô điều kiện
+### 7.3. Never apply "last write wins" unconditionally
 
-Giá trị cập nhật gần nhất không mặc nhiên đáng tin nhất: dữ liệu có thể đến trễ, retry sai thứ tự, hoặc được ghi từ nguồn không có thẩm quyền. Cần **source priority, event ID, version, verified evidence và business transitions**.
+Most recently written values are not automatically truest: events arrive late, retry out of order, or come from unauthorized sources. Enforce **source priority, event IDs, versions, verified evidence, and business transitions**.
 
-### 7.4. Không tự sửa theo đa số
+### 7.4. Never auto-correct by majority vote
 
-Nếu hai hệ thống ghi 250.000 và một hệ thống ledger ghi 275.000, không thể suy giá trị phổ biến hơn là đúng. Chốt sự thật cần quy tắc nghiệp vụ và chứng cứ, không chỉ phép vote.
+If two systems read 250,000 while one ledger reads 275,000, majority frequency does not prove 250,000 is right. Establish truth via business rules and evidence, not voting.
 
-## 8. Data glossary và semantic ownership
+## 8. Data glossaries and semantic ownership
 
-Một phần đáng kể lỗi chất lượng không xuất phát từ giá trị sai, mà do **hai bên hiểu field khác nhau**.
+Many quality bugs stem not from wrong values, but from **two teams interpreting a field differently**.
 
-Ví dụ “delivery_date” có thể là:
+For example, `delivery_date` could mean:
 
-- Ngày giao dự kiến.
-- Ngày đối tác xác nhận đã giao.
-- Ngày hệ thống nhận sự kiện.
-- Ngày theo múi giờ kho dữ liệu.
-- Ngày nghiệp vụ dùng trong báo cáo SLA.
+- Estimated delivery date.
+- Date partner confirmed delivery.
+- Date system ingested the event.
+- Date in the data warehouse's timezone.
+- Business date used in SLA reports.
 
-Nếu không có business definition, một trường có kiểu DATE và không null vẫn có thể tạo báo cáo sai.
+Without a business definition, a non-null `DATE` column still corrupts reports.
 
-### 8.1. Mục glossary tối thiểu
+### 8.1. Minimal glossary entry
 
 ~~~yaml
 term_id: delivered_at
-label: Thời điểm giao thành công
+label: Successful delivery timestamp
 definition: >
-  Thời điểm của sự kiện giao thành công được chấp nhận
-  theo quy tắc trạng thái của nghiệp vụ vận chuyển.
+  Timestamp of the accepted successful delivery event
+  under shipping workflow status rules.
 data_type: timestamp_with_timezone
 business_owner_role: delivery_data_owner
 steward_role: delivery_data_steward
@@ -272,112 +272,112 @@ review_trigger:
   - new_carrier_integration
 ~~~
 
-Đây là ví dụ minh họa. Quy tắc so với order creation cần xét các tình huống migration, backfill và timezone, không áp cứng nếu domain có ngoại lệ hợp lệ.
+Illustrative example. Comparing against order creation must account for migrations, backfills, and timezones rather than imposing rigid blocks when valid exceptions exist.
 
-### 8.2. Business term khác physical column
+### 8.2. Business terms differ from physical columns
 
-Một business term có thể được hiện thực qua nhiều cột/bảng. Nếu thay tên cột mà ngữ nghĩa giữ nguyên, business owner vẫn chịu trách nhiệm; technical owner phải bảo đảm mappings và version được cập nhật.
+One business term can map across multiple columns/tables. If a column renames while semantics stay identical, the business owner stays accountable; the technical owner updates mappings and versions.
 
-### 8.3. Unit, locale và timezone
+### 8.3. Units, locales, and timezones
 
-Các lỗi phổ biến: VND vs đồng/đơn vị nhỏ, UTC vs giờ địa phương, mã quốc gia, dấu phân cách số, ngày tháng, Unicode/tiếng Việt, số điện thoại quốc tế. Owner phải quyết định canonical representation và quy tắc chuyển đổi.
+Common pitfalls: VND vs. dong/minor units, UTC vs. local time, country codes, decimal separators, date formats, Vietnamese Unicode normalization, international phone formats. Owners must establish canonical representations and conversion rules.
 
-## 9. Data contracts: nơi owner chuyển kỳ vọng thành ràng buộc
+## 9. Data contracts: where owners turn expectations into constraints
 
-Một **data contract** mô tả những gì producer cam kết với consumer: schema, semantics, validations, freshness, phạm vi, evolution và cách xử lý khi thay đổi.
+A **data contract** documents producer commitments to consumers: schemas, semantics, validations, freshness, scope, evolution, and change handling.
 
-Một contract tốt cần hai lớp:
+Good contracts have two layers:
 
-1. **Business contract:** ý nghĩa, mục đích, tiêu chí đúng, acceptance và owner.
-2. **Technical contract:** field, type, nullability, enum, event version, SLI/checks, nơi nhận và backward compatibility.
+1. **Business contract:** meaning, purpose, correctness criteria, acceptance, and owners.
+2. **Technical contract:** fields, types, nullability, enums, event versions, SLIs/checks, sinks, and backward compatibility.
 
-### 9.1. Contract nên có mục nào?
+### 9.1. What should contracts include?
 
-- Asset ID/version và producer/service ownership.
+- Asset ID/version and producer/service ownership.
 - Data owner/steward/custodian/consumer representatives.
-- Purpose, consumer use cases và criticality.
-- Classification labels/field tags và C/I/A.
+- Purpose, consumer use cases, and criticality.
+- Classification labels/field tags and C/I/A.
 - Field names, types, units, definitions, allowed nulls.
 - Stable keys, idempotency, partition/window semantics.
-- Quality rules và expected thresholds.
-- Sample datasets hư cấu và expected test results.
-- Freshness/delivery semantics (event time vs ingest time).
+- Quality rules and expected thresholds.
+- Synthetic sample datasets and expected test results.
+- Freshness/delivery semantics (event time vs. ingest time).
 - Schema evolution, deprecation/notification.
-- Failure mode: reject, quarantine, degrade, pause publication.
-- Security/field access, sharing, retention và deletion.
-- Escalation contact, remediation target, version và review trigger.
+- Failure modes: reject, quarantine, degrade, pause publication.
+- Security/field access, sharing, retention, and deletion.
+- Escalation contacts, remediation targets, versions, and review triggers.
 
-### 9.2. Contract không chỉ là OpenAPI/Avro/JSON Schema
+### 9.2. Contracts go beyond OpenAPI/Avro/JSON Schema
 
-Schema kiểm tra một số cấu trúc và format, nhưng không xác minh được mọi **accuracy**. Một timestamp đúng định dạng có thể là thời gian ingest chứ không phải giao hàng. Cần rule nghiệp vụ, nguồn chứng cứ và chủ trách nhiệm.
+Schemas check structure and formats yet miss **accuracy**. A valid timestamp could be ingestion time rather than delivery time. Business rules, evidential sources, and accountable owners are required.
 
-### 9.3. Khi consumer yêu cầu thêm dữ liệu
+### 9.3. When consumers ask for extra data
 
-Không tự cho producer thêm toàn bộ customer profile vào event vì consumer “có thể cần”. Consumer nên nêu mục đích và field tối thiểu, data owner xem xét, Security/Privacy kiểm tra nghĩa vụ khi cần, rồi version contract.
+Never let producers dump entire customer profiles into events just because consumers "might need them." Consumers state purpose and minimal fields, data owners evaluate, Security/Privacy review obligations if needed, and contracts are versioned.
 
-## 10. SLI/SLO chất lượng dữ liệu: ai đặt mục tiêu và ai đo?
+## 10. Data quality SLIs/SLOs: who sets targets and who measures?
 
-**Service Level Indicator (SLI)** ở đây là phép đo định lượng chất lượng data product. **Service Level Objective (SLO)** là ngưỡng mục tiêu cho một cửa sổ và tập dữ liệu đã xác định. Không lấy các ngưỡng ví dụ dưới đây làm SLA bắt buộc.
+A **Service Level Indicator (SLI)** here quantifies data product quality. A **Service Level Objective (SLO)** sets the target threshold over a defined window and dataset. Do not treat illustrative examples below as mandatory SLAs.
 
-### 10.1. SLI phải có mẫu số rõ
+### 10.1. SLIs must specify denominators
 
-Ví dụ completeness:
+Example completeness:
 
 ~~~text
 mandatory_field_completeness =
-    số record hợp lệ có đủ trường bắt buộc cho use case
-    ---------------------------------------------------
-    tổng số record hợp lệ thuộc scope đo
+    valid in-scope records with all required fields for use case
+    ------------------------------------------------------------
+    total valid records within measurement scope
 ~~~
 
-Nếu đưa record đã bị loại đúng theo policy vào mẫu số, kết quả có thể sai. Nếu chỉ đo bản ghi còn lại sau khi drop lỗi, tỷ lệ có thể **đẹp giả tạo**.
+Including policy-excluded records skews results. Measuring only survivors after dropping errors produces **artificially inflated** rates.
 
-### 10.2. Accuracy cần nguồn kiểm chứng
+### 10.2. Accuracy requires a verification source
 
 ~~~text
 verified_accuracy =
-    số giá trị phù hợp ground truth đã xác minh
-    --------------------------------------------
-    số giá trị được kiểm chứng trong mẫu hợp lệ
+    values matching verified ground truth
+    --------------------------------------
+    values checked in a valid sample
 ~~~
 
-Mẫu phải mô tả phương pháp lấy mẫu, phạm vi đại diện, thời điểm, sai số và chất lượng của **ground truth**. Không dùng “khớp với database B” làm accuracy nếu B cũng sao dữ liệu sai từ A.
+Sampling plans must document method, representativeness, timing, margin of error, and **ground-truth** quality. Never measure accuracy by matching Database B if B merely copies bad data from A.
 
 ### 10.3. Freshness SLI
 
 ~~~text
 data_freshness_lag =
-    thời điểm dữ liệu sẵn sàng cho consumer
-    - thời điểm sự kiện nghiệp vụ (theo định nghĩa)
+    time data becomes available to consumer
+    - business event occurrence time (per definition)
 
 on_time_delivery_ratio =
-    số event tới trong ngưỡng freshness đã phê duyệt
-    ------------------------------------------------
-    số event thuộc phạm vi đã quan sát và xác minh
+    events arriving within approved freshness threshold
+    ---------------------------------------------------
+    observed and verified events in scope
 ~~~
 
-Cần phân biệt **event time**, **ingestion time**, **processing time** và tác động retry. Nếu không biết thời điểm nghiệp vụ, không được tự coi ingestion time là thời điểm đúng.
+Distinguish **event time**, **ingestion time**, **processing time**, and retry effects. When business event time is unknown, never substitute ingestion time as truth.
 
-### 10.4. SLO theo độ quan trọng và use case
+### 10.4. Criticality- and use-case-tiered SLOs
 
-| Data use case | SLI minh họa | Nguyên tắc chọn SLO |
+| Data use case | Illustrative SLI | SLO selection principle |
 |---|---|---|
-| Điều phối giao hàng | Event freshness | Đáp ứng khoảng trễ chấp nhận được cho vận hành |
-| Báo cáo đối soát | Reconciliation discrepancy | Theo ngưỡng tài chính được duyệt |
-| BI hằng ngày | Completion before reporting cut-off | Theo thời điểm chốt báo cáo |
-| CRM liên hệ | Verified contact accuracy sample | Theo quy trình xác minh và độ cũ |
-| ML feature pipeline | Feature completeness và distribution drift | Theo yêu cầu mô hình và nguy cơ quyết định sai |
-| Audit/event evidence | Referential integrity và immutability | Theo yêu cầu bằng chứng thực tế |
+| Delivery dispatch | Event freshness | Matches tolerable operational latency |
+| Reconciliation reports | Reconciliation discrepancy | Matches approved financial tolerances |
+| Daily BI | Completion before reporting cutoff | Matches report closing schedule |
+| CRM contacts | Verified contact accuracy sample | Matches verification workflow and staleness |
+| ML feature pipelines | Feature completeness and distribution drift | Matches model requirements and wrong-decision risk |
+| Audit/event evidence | Referential integrity and immutability | Matches actual evidentiary needs |
 
-Owner xác định ngưỡng phù hợp mục đích; engineering/custodian xác định phép đo và khả năng vận hành; consumers phải xác nhận **ngưỡng đủ để dùng**, không tự chuyển SLO kỹ thuật thành bảo đảm pháp lý.
+Owners set fit-for-purpose thresholds; engineering/custodians design measurement and operability; consumers confirm **thresholds meet usage needs**, never turning technical SLOs into legal guarantees.
 
-## 11. Quality rule có người chịu trách nhiệm
+## 11. Accountable quality rules
 
-Mỗi rule cần metadata:
+Every rule needs metadata:
 
 ~~~yaml
 rule_id: DELIVERY-STATUS-TRANSITION-001
-name: Trạng thái giao hàng có chuyển tiếp hợp lệ
+name: Delivery status follows valid transitions
 owner_role: delivery_data_owner
 steward_role: delivery_data_steward
 technical_owner: delivery_api_team
@@ -403,96 +403,96 @@ review_triggers:
   - state_machine_change
 ~~~
 
-Một rule dù có tên và metric vẫn chưa có ownership nếu **không có người quyết định ngoại lệ và sửa khi không đạt**.
+A rule with a name and metric still lacks ownership if **no one holds authority to grant exceptions or fix failures**.
 
-### 11.1. Quy tắc mức độ nghiêm trọng
+### 11.1. Severity principles
 
-Một record trống trường optional có thể chấp nhận; sai settlement amount hoặc delivery status có thể gây tổn thất nghiệp vụ. Xếp severity theo **tác động và khả năng khắc phục**, không chỉ theo tỷ lệ dòng lỗi.
+A blank optional field may be acceptable; wrong settlement amounts or delivery statuses cause business harm. Rank severity by **impact and remediability**, not defective row percentage alone.
 
-### 11.2. Rule fail: reject hay quarantine?
+### 11.2. Rule fail: reject or quarantine?
 
-- **Reject:** khi dữ liệu không đủ để xử lý an toàn và producer có thể sửa.
-- **Quarantine:** khi cần giữ evidence theo mục đích hợp lệ trong vùng hạn chế để điều tra.
-- **Warn + continue:** khi lỗi không ảnh hưởng quyết định nhạy cảm và có hạn xử lý.
-- **Block publication:** khi dữ liệu có thể làm sai một báo cáo hoặc quyết định quan trọng.
-- **Manual review:** khi không thể xác định sự thật tự động.
+- **Reject:** when data is insufficient for safe processing and producers can fix it.
+- **Quarantine:** when evidence must be held under restricted access for valid investigation.
+- **Warn + continue:** when defects affect no sensitive decisions and carry remediation deadlines.
+- **Block publication:** when data could corrupt key reports or high-stakes decisions.
+- **Manual review:** when truth cannot be determined automatically.
 
-Mọi lựa chọn cần được owner/consumer chấp nhận theo loại tác động; không mặc định drop mọi record lỗi vì sẽ làm sai completeness.
+Options must be agreed by owners/consumers per impact type; never drop all defective rows by default, as that breaks completeness.
 
-## 12. Data quality lifecycle: theo dõi trách nhiệm từ nguồn tới sử dụng
+## 12. Data quality lifecycle: tracking accountability from source to use
 
-Một luồng có thể có nhiều điểm tạo sai lệch.
+Discrepancies can originate at multiple points.
 
 ~~~mermaid
 flowchart LR
     A["Data collection / entry"] --> B["Producer validation"]
     B --> C["Source-of-truth store"]
-    C --> D["ETL / event / APIs"]
+    C --> D["ETL / events / APIs"]
     D --> E["Data product / serving"]
     E --> F["Consumer use and feedback"]
     F --> G["Quality incident / correction request"]
     G --> H["Business owner + steward triage"]
     H --> I["Authorized correction at source"]
     I --> J["Reprocess / reconcile downstream"]
-    J --> K["Verify SLI, outputs and evidence"]
+    J --> K["Verify SLIs, outputs, and evidence"]
     K --> F
 ~~~
 
-### 12.1. Dữ liệu được nhập từ người dùng
+### 12.1. User-entered data
 
-Không nên chuyển mọi lỗi sang user. Form, validation, hướng dẫn nhập liệu và tích hợp có thể tạo sai. Owner cùng product team phải cải thiện **design ở điểm thu**, không chỉ xây job làm sạch sau.
+Do not blame users for every typo. Forms, validation, guidance, and integrations all contribute. Owners and product teams must improve **collection-point design**, not just build downstream cleanup jobs.
 
 ### 12.2. Data ingestion
 
-Producer nên xác thực schema và business invariants trong phạm vi có thể, gắn source provenance, event ID, version, event time; consumer kiểm tra contract và xử lý unknown/malformed an toàn.
+Producers validate schemas and business invariants where feasible, attaching source provenance, event IDs, versions, and event times; consumers enforce contracts and handle unknown/malformed inputs safely.
 
-### 12.3. ETL và biến đổi
+### 12.3. ETL and transformations
 
-Transform có thể đổi đơn vị, timezone, join thiếu khóa, loại record không chủ ý hoặc làm mất field nhạy cảm cần chứng từ. Technical owner cần unit/integration tests và lineage; output owner cần chứng minh semantics đúng.
+Transforms can alter units, timezones, drop rows on incomplete joins, or strip sensitive context needed for records. Technical owners need unit/integration tests and lineage; output owners must prove semantic correctness.
 
 ### 12.4. Consumption
 
-Consumer không chỉ “đọc dashboard”; họ cần xác nhận tiêu chí đủ tin cậy trước khi ra quyết định, phản hồi lỗi và không tự sửa raw data bản copy làm khó đối soát.
+Consumers do not merely "read dashboards"; they confirm reliability criteria before acting, report defects, and never alter local copies in ways that break reconciliation.
 
-## 13. Ai chịu trách nhiệm khi lỗi xảy ra ở downstream?
+## 13. Who is accountable when bugs happen downstream?
 
-Một lỗi có thể bắt đầu ở nguồn hoặc trong pipeline:
+Defects can start at the source or mid-pipeline:
 
-| Nguồn lỗi | Ai điều tra đầu tiên? | Ai quyết định sửa? |
+| Error origin | Who investigates first? | Who decides the fix? |
 |---|---|---|
-| Người nhập phone sai | Product/support và steward | Owner theo quy trình xác minh |
-| API cho nhập trạng thái không hợp lệ | Producer team | Business owner quyết định state rule; engineering sửa code |
-| ETL chuyển UTC sai | Data engineering | Owner đầu ra xác nhận semantics; engineering sửa |
-| BI join nhân đôi order | Analytics engineering | Report owner chốt cách tính, engineering sửa |
-| Partner gửi event trễ | Integration owner + đối tác | Domain owner chốt lateness/exception |
-| Schema thay mà consumer chưa cập nhật | Producer/consumer technical owners | Data product owners thống nhất contract |
-| Dữ liệu đã xóa còn ở index | Custodian/search owner | Privacy/Data owner xem phạm vi xóa; engineering xử lý |
-| AI suy thông tin sai từ nguồn chuẩn | AI product owner | Chủ sản phẩm quyết định validation và mức sử dụng |
+| User enters wrong phone | Product/support and steward | Owner per verification workflow |
+| API accepts invalid status | Producer team | Business owner decides state rule; engineering fixes code |
+| ETL converts UTC wrongly | Data engineering | Output owner confirms semantics; engineering fixes |
+| BI join double-counts orders | Analytics engineering | Report owner sets calculation; engineering fixes |
+| Partner sends late events | Integration owner + partner | Domain owner decides lateness/exceptions |
+| Schema shifts before consumer updates | Producer/consumer technical owners | Data product owners align contracts |
+| Deleted data remains in search index | Custodian/search owner | Privacy/Data owner reviews scope; engineering purges |
+| AI infers wrong facts from right source | AI product owner | Product owner sets validation and usage limits |
 
-### 13.1. Không “đá ticket” qua nhiều đội
+### 13.1. Do not bounce tickets across teams
 
-Tạo một **incident coordinator/triage owner** giữ trách nhiệm theo dõi đến khi có người chịu sửa gốc; các đội phối hợp theo linh kiện. Nếu chưa xác định nguyên nhân, vẫn có người chịu trách nhiệm **khôi phục an toàn và thông báo consumer**.
+Assign an **incident coordinator/triage owner** accountable for driving resolution until root-cause owners take over; component teams collaborate around them. While root cause remains open, someone remains accountable for **safe containment and consumer notice**.
 
-### 13.2. Mỗi bản sao có technical owner và lineage
+### 13.2. Every copy has a technical owner and lineage
 
-Một field sai ở data warehouse không đương nhiên do producer; có thể do transformer. Catalog cần chỉ rõ **người sở hữu tầng output** và ai kiểm tra correlation với nguồn.
+A wrong warehouse field is not automatically the producer's fault; a transformer may have caused it. Catalogs must name **output-layer owners** and who verifies source correlation.
 
-### 13.3. Không sửa bản copy để “đẹp dashboard” rồi quên nguồn
+### 13.3. Never patch copies to "pretty up dashboards" while ignoring sources
 
-Một analyst sửa CSV cục bộ không phải correction có quản trị. Nếu cần manual adjustment cho báo cáo, phải ghi điều chỉnh, approver, nguồn chứng cứ, scope và cách reconcile lại với source of truth.
+An analyst editing a local CSV is not governed correction. When manual report adjustments are unavoidable, log the adjustment, approver, evidence source, scope, and reconciliation path back to the source of truth.
 
-## 14. Quy trình phát hiện → triage → correction → xác minh
+## 14. Detect → triage → correct → verify workflow
 
-Một workflow quản trị chất lượng có thể gồm:
+A quality governance workflow can follow:
 
 ~~~mermaid
 flowchart TD
     A["Quality rule / consumer reports issue"] --> B["Open issue with asset, field, scope, evidence ref"]
     B --> C["Triage: owner + steward + technical"]
-    C --> D{"Rủi ro sử dụng sai dữ liệu?"}
-    D -->|Có| E["Block or label output as not fit-for-use"]
-    D -->|Không| F["Continue with monitored exception if approved"]
-    E --> G["Identify source, transformations and affected copies"]
+    C --> D{"Risk of misusing bad data?"}
+    D -->|Yes| E["Block or label output as not fit-for-use"]
+    D -->|No| F["Continue with monitored exception if approved"]
+    E --> G["Identify source, transforms, and affected copies"]
     F --> G
     G --> H["Determine authoritative correction"]
     H --> I["Approve and apply in controlled workflow"]
@@ -500,58 +500,58 @@ flowchart TD
     J --> K["Re-check quality and business invariants"]
     K --> L{"Verified?"}
     L -->|No| G
-    L -->|Yes| M["Close with root cause, evidence and preventive action"]
+    L -->|Yes| M["Close with root cause, evidence, and preventive action"]
 ~~~
 
-### 14.1. Triage tối thiểu phải trả lời
+### 14.1. Minimum triage questions
 
-- Asset/field/rule/version và số record ảnh hưởng.
-- Cửa sổ thời gian, môi trường và các consumers.
-- Có dữ liệu cá nhân/Restricted không; có cần bảo vệ evidence không?
-- Sai do input, nguồn, transform, merge, caching hay report semantics?
-- Có nên tạm dừng publish, ẩn kết quả hoặc yêu cầu review thủ công?
-- Ai được sửa và tiêu chí xác minh “đúng” là gì?
-- Có bản copy nào đã phát hành, export hoặc gửi đối tác?
-- SLA xử lý/notification và tình trạng hiện tại?
+- Asset/field/rule/version and affected record count?
+- Time window, environment, and consumers?
+- Personal/Restricted data involved; does evidence need extra protection?
+- Defect from input, source, transform, merge, caching, or report semantics?
+- Should publishing pause, outputs hide, or manual review trigger?
+- Who may fix, and what defines "verified correct"?
+- Were copies published, exported, or sent to partners?
+- Remediation/notification SLA and current status?
 
-### 14.2. Correction phải có bằng chứng
+### 14.2. Corrections require evidence
 
-Không tự sửa ngày sinh hoặc trạng thái thanh toán chỉ vì một user gửi tin nhắn. Tùy field cần quy trình xác minh, chứng từ hoặc source event có thẩm quyền. Một quyền UPDATE hợp lệ về kỹ thuật không đồng nghĩa quyết định sửa đã đúng nghiệp vụ.
+Never change birth dates or payment statuses solely because a user sent a chat message. Depending on the field, require verification workflows, documents, or authoritative source events. Holding technical SQL `UPDATE` rights does not make a business edit valid.
 
-### 14.3. Backfill có thể gây rủi ro mới
+### 14.3. Backfills carry fresh risks
 
-Reprocessing nhiều tháng dữ liệu cần kiểm soát tenant, purpose, quyền, load, duplicate, idempotency, logs và dữ liệu đã xóa. **Không replay bản ghi không còn được phép sử dụng** chỉ vì sửa lại pipeline.
+Reprocessing months of data requires checks on tenants, purposes, permissions, load, duplicates, idempotency, logs, and deleted data. **Never replay records no longer permitted for processing** merely to rerun a pipeline.
 
-## 15. Định nghĩa “đúng” khi có dữ liệu mâu thuẫn
+## 15. Defining "right" when sources disagree
 
-### 15.1. Ví dụ trạng thái giao hàng
+### 15.1. Delivery status example
 
-Source A: IN_DELIVERY lúc 09:15.
-Source B: DELIVERED lúc 09:14 nhưng event đến kho lúc 09:30.
-Source C: PENDING vì replica chậm.
+Source A: `IN_DELIVERY` at 09:15.
+Source B: `DELIVERED` at 09:14, yet event reached warehouse at 09:30.
+Source C: `PENDING` due to replica lag.
 
-Hệ thống không thể chọn “giá trị vừa đến cuối cùng” một cách cơ học. Owner cần state machine, event-time, source priority, nghiệp vụ hủy/trả hàng và quy tắc correction.
+Systems cannot mechanically pick "latest arriving value." Owners need state machines, event times, source priorities, cancel/return logic, and correction rules.
 
-### 15.2. Quy tắc giải quyết xung đột
+### 15.2. Conflict resolution rules
 
-1. Xác định field và tình huống nghiệp vụ.
-2. Tải source/provenance phù hợp **theo quyền**.
-3. Kiểm tra chất lượng và thẩm quyền của từng nguồn.
-4. Xét event ordering, version, timestamp semantics và idempotency.
-5. Xác định quyết định dùng ngay hay cần manual review.
-6. Ghi kết quả ở nguồn chuẩn với lý do và actor đã xác minh.
-7. Phát thông báo correction tối thiểu tới consumers.
-8. Verify lại các báo cáo, cache, index và nghĩa vụ lifecycle.
+1. Identify field and business scenario.
+2. Fetch fitting sources/provenance **per permissions**.
+3. Assess quality and authority of each source.
+4. Check event ordering, versions, timestamp semantics, and idempotency.
+5. Decide immediate resolution vs. manual review.
+6. Persist outcome at authoritative source with rationale and verified actor.
+7. Emit minimal correction notices to consumers.
+8. Re-verify reports, caches, indexes, and lifecycle duties.
 
-### 15.3. Không giữ quá nhiều dữ liệu “để chứng minh”
+### 15.3. Do not over-retain data "for proof"
 
-Chỉ giữ provenance, record reference và evidence cần thiết theo policy. Không mặc định sao toàn bộ hồ sơ khách vào một ticket không được bảo vệ để xử lý tranh chấp.
+Keep only provenance, record references, and evidence required by policy. Never dump full customer profiles into unprotected tickets to settle disputes.
 
-## 16. Các phép đo completeness, validity và uniqueness
+## 16. Measuring completeness, validity, and uniqueness
 
-Tổ chức cần quy tắc cụ thể và đúng mẫu số.
+Organizations need explicit rules and accurate denominators.
 
-### 16.1. Completeness theo trường bắt buộc
+### 16.1. Required-field completeness
 
 ~~~text
 completeness(required_field, scope) =
@@ -560,7 +560,7 @@ completeness(required_field, scope) =
     count(all eligible scope records)
 ~~~
 
-Các trường optional không nên bị tính thiếu. Một field bị bỏ vì **purpose minimization** có thể là hành vi đúng, không phải thiếu chất lượng.
+Optional fields must not count as missing. Fields omitted via **purpose minimization** reflect right behavior, not missing quality.
 
 ### 16.2. Validity
 
@@ -571,7 +571,7 @@ validity_ratio =
     count(values evaluated under those rules)
 ~~~
 
-Rule có thể gồm enum, range, state transition, format, referential relationship; một format hợp lệ không chứng minh accuracy.
+Rules cover enums, ranges, state transitions, formats, and referential links; valid formats do not prove accuracy.
 
 ### 16.3. Uniqueness
 
@@ -582,184 +582,184 @@ duplicate_rate =
     defined population for that measure
 ~~~
 
-Phải chỉ rõ **đếm nhóm hay đếm bản ghi**, key và trường hợp được phép trùng. Hai lần thanh toán khác nhau có thể có cùng amount/time nhưng không phải duplicate.
+Specify **group count vs. record count**, keys, and legitimate repetitions. Two distinct payments may share amounts/times without being duplicates.
 
-### 16.4. Không “làm đẹp” metric bằng cách drop lỗi
+### 16.4. Never "boost" metrics by dropping errors
 
-Nếu pipeline silently drops invalid records rồi chạy kiểm tra chỉ trên dữ liệu còn lại, completeness/validity có thể thành 100% giả tạo. Theo dõi cả **input count, rejected/quarantined count, published count và reasons**.
+If pipelines silently drop invalid records and check only survivors, completeness/validity hits a fake 100%. Track **input counts, rejected/quarantined counts, published counts, and reasons**.
 
-## 17. Độ chính xác, độ tin cậy và nguồn đối chiếu
+## 17. Accuracy, reliability, and reference sources
 
-Accuracy là chiều khó đo nhất khi không có ground truth trực tiếp.
+Accuracy is hardest to measure without direct ground truth.
 
-### 17.1. Các loại nguồn đối chiếu
+### 17.1. Types of reference sources
 
-| Nguồn | Có ích cho | Giới hạn |
+| Source | Useful for | Limitations |
 |---|---|---|
-| Chứng cứ nghiệp vụ đã xác minh | Đối soát trạng thái/giao dịch | Có thể đến muộn hoặc thiếu |
-| Xác minh từ người liên quan | Cập nhật liên hệ/địa chỉ | Cần xác thực người yêu cầu |
-| Hệ thống ledger có thẩm quyền | Tiền, refund, settlement | Cần xử lý pending/reversal |
-| Đối tác vận chuyển | Event giao hàng | Có độ trễ và chất lượng riêng |
-| Tập mẫu kiểm tra thủ công | Đánh giá accuracy ước lượng | Có sampling bias |
-| Quy tắc nhất quán nội bộ | Phát hiện mâu thuẫn | Hai hệ thống có thể cùng sai |
-| Dữ liệu mô phỏng/synthetic | Kiểm thử rule và corner cases | Không chứng minh accuracy production |
+| Verified business evidence | Reconciling statuses/transactions | May arrive late or incomplete |
+| Subject verification | Updating contacts/addresses | Requires authenticating requester |
+| Authoritative ledger | Money, refunds, settlements | Must handle pending/reversals |
+| Shipping partners | Delivery events | Carry own latency and quality variance |
+| Manual audit samples | Estimating accuracy | Subject to sampling bias |
+| Internal consistency rules | Spotting contradictions | Two systems can share the same error |
+| Synthetic/simulated data | Testing rules and corner cases | Does not prove production accuracy |
 
-### 17.2. Confidence không phải ground truth
+### 17.2. Confidence is not ground truth
 
-Một model có confidence 0,99 cho một địa chỉ được trích từ ảnh vẫn có thể sai. Không biến điểm ML thành chứng cứ pháp lý/nghiệp vụ; áp review và dữ liệu xác minh theo mức tác động.
+A model reporting 0.99 confidence for an extracted address can still be wrong. Never treat ML scores as legal/business proof; apply review and verification proportional to impact.
 
-### 17.3. Sampling có người chịu trách nhiệm
+### 17.3. Accountable sampling
 
-Owner phải phê duyệt quần thể, tần suất, phương pháp lấy mẫu, kích thước phù hợp và tiêu chí xử lý khi tỷ lệ lỗi vượt ngưỡng. Đo chất lượng chỉ trên record dễ truy cập có thể làm bỏ sót các nhóm khác.
+Owners approve target population, cadence, sampling method, sample size, and failure thresholds. Measuring quality only on easily accessible records misses edge populations.
 
-## 18. Ownership đối với duplicate, entity resolution và merge
+## 18. Ownership of duplicates, entity resolution, and merges
 
-Duplicate không chỉ là có hai row cùng email. Một người có thể thay email; hai người có thể dùng chung số điện thoại; một mã đơn có thể được dùng lại sai; hai giao dịch trùng thời gian chưa chắc là cùng một giao dịch.
+Duplicates are not merely two rows sharing an email. People change emails; families share phone numbers; order codes can be wrongly reused; simultaneous transactions may still be separate.
 
-### 18.1. Quy tắc merge phải do nghiệp vụ duyệt
+### 18.1. Merge rules require business approval
 
-- Thế nào là **cùng một thực thể**?
-- Mức độ tự tin nào đủ để merge tự động?
-- Field nào ưu tiên từ nguồn nào?
-- Khi merge sai, có thể tách lại không?
-- Dữ liệu cá nhân/nhạy cảm có bị liên kết rộng hơn trước không?
-- Lịch sử consent/purpose/retention của các record có khác nhau không?
-- Những consumers nào phải nhận correction/retraction?
-- Ai phê duyệt merge số lượng lớn?
+- What defines **the same entity**?
+- What confidence justifies automatic merging?
+- Which source wins per field?
+- Can bad merges be split afterward?
+- Will personal/sensitive data link more broadly than before?
+- Do consent/purpose/retention histories differ across merged records?
+- Which consumers need correction/retraction notices?
+- Who approves bulk merges?
 
-### 18.2. Thận trọng với false merge
+### 18.2. Guard against false merges
 
-Ghép nhầm hồ sơ hai người có thể gây lộ thông tin, sai quyết định, sai hóa đơn hoặc xóa nhầm. Một “cleaning job” không được tự merge chỉ vì tên và số cuối điện thoại giống nhau.
+Wrongly merging two people leaks info, breaks decisions, corrupts invoices, or triggers wrong deletions. A "cleanup job" must never merge solely on matching names and last four phone digits.
 
-### 18.3. Thận trọng với false split
+### 18.3. Guard against false splits
 
-Hai record cùng một người nhưng không được hợp nhất có thể làm sai tổng số khách hoặc khả năng xử lý yêu cầu liên quan dữ liệu. Cần đánh đổi theo domain và kiểm soát linkability.
+Two records for one person left unmerged skew customer counts and break data-subject request fulfillment. Balance trade-offs per domain and control linkability.
 
-## 19. Timeliness, event ordering và data freshness ownership
+## 19. Timeliness, event ordering, and freshness ownership
 
-Sự kiện có thể đúng về nội dung nhưng xuất hiện quá muộn để phục vụ nhiệm vụ.
+Events can hold accurate content yet arrive too late for the task.
 
-### 19.1. Phân biệt các thời điểm
+### 19.1. Distinguishing timestamps
 
-| Timestamp | Ý nghĩa |
+| Timestamp | Meaning |
 |---|---|
-| **Event time** | Khi sự kiện nghiệp vụ xảy ra |
-| **Ingestion time** | Khi hệ thống nhận được dữ liệu |
-| **Processing time** | Khi processor xử lý |
-| **Availability time** | Khi consumer có thể đọc |
-| **Correction time** | Khi giá trị được sửa sau xác minh |
-| **Business effective time** | Khi quy tắc nghiệp vụ coi thay đổi có hiệu lực |
+| **Event time** | When the business event occurred |
+| **Ingestion time** | When the system received the data |
+| **Processing time** | When the processor handled it |
+| **Availability time** | When consumers could read it |
+| **Correction time** | When values were fixed post-verification |
+| **Business effective time** | When business rules consider the change effective |
 
-Một team BI có thể cần dữ liệu đầy đủ lúc 08:00 mỗi ngày, nhưng điều phối đơn cần trạng thái gần real-time. SLO khác nhau phải có owner use case tương ứng.
+BI teams may need complete data by 08:00 daily, while dispatch needs near-real-time statuses. Distinct SLOs require matching use-case owners.
 
-### 19.2. Sự kiện đến muộn không phải luôn là dữ liệu sai
+### 19.2. Late events are not always bad data
 
-Đối tác có thể gửi event trễ do mạng. Owner và technical owner cần cơ chế watermark/lateness, backfill và correction có kiểm chứng, không âm thầm bỏ event rồi ghi báo cáo “100% thành công”.
+Partners may emit delayed events due to network lags. Owners and technical owners need watermarks/lateness policies, backfills, and verified corrections rather than silently dropping events and reporting "100% success."
 
-### 19.3. SLA với đối tác
+### 19.3. Partner SLAs
 
-Khi provider là producer, hợp đồng dữ liệu nên nêu field semantics, delivery window, schema changes, escalation và kênh correction. Tuy nhiên, không phải mọi lỗi đối tác đều do đội dữ liệu nội bộ sửa được; nội bộ vẫn cần người chịu trách nhiệm **quản lý tác động tới consumers**.
+When providers act as producers, data contracts should specify field semantics, delivery windows, schema changes, escalations, and correction channels. Still, internal teams cannot fix all partner bugs directly; someone internally must remain accountable for **managing consumer impact**.
 
-## 20. Tác động của classification và C/I/A tới chất lượng
+## 20. Impacts of classification and C/I/A on quality
 
-Chất lượng và an ninh dữ liệu giao nhau tại nhiều điểm:
+Data quality and security intersect repeatedly:
 
-- **Confidentiality:** Để đo accuracy có cần xem raw contact không? Có thể dùng mẫu scope nhỏ và reviewer được quyền?
-- **Integrity:** Nếu giá trị bị sửa sai thì báo cáo hoặc quyết định nào bị ảnh hưởng?
-- **Availability:** Hệ thống quality check lỗi có khiến workflow cần thiết ngừng không?
-- **Obligation tags:** Dữ liệu nào cần xác minh điều kiện xử lý, correction/retention riêng?
-- **Label inheritance:** Bản sao kiểm thử, quarantine hoặc evidence có còn chứa dữ liệu nhạy cảm không?
+- **Confidentiality:** does accuracy checking really need raw contacts? Can small scoped samples and authorized reviewers suffice?
+- **Integrity:** if a value is wrongly edited, which reports or decisions break?
+- **Availability:** if quality checks fail, do essential workflows halt?
+- **Obligation tags:** which data needs verification of processing conditions, corrections, or separate retention?
+- **Label inheritance:** do test copies, quarantine buckets, or evidence retain sensitive info?
 
-### 20.1. Cấp quyền sửa không tự đi theo quyền đọc
+### 20.1. Edit authority does not follow read permissions
 
-Một analyst có thể phát hiện giá trị sai nhưng không được UPDATE dữ liệu giao dịch. Owner cần workflow correction có approval; custodian thực thi theo quyền và audit. Ngược lại, admin DB có quyền ghi kỹ thuật không tự có quyền quyết định giá trị tài chính đúng.
+An analyst spotting a wrong value cannot unilaterally `UPDATE` transaction tables. Owners need approval-backed correction workflows; custodians execute per permissions and audits. Conversely, DB admins with technical write access lack authority to decide right financial numbers.
 
-### 20.2. Quarantine có thể làm tăng rủi ro
+### 20.2. Quarantine can raise risk
 
-Quarantine giữ raw invalid records để debug có thể tạo **bản sao Restricted** trong kho ít được giám sát. Cần giới hạn record/field, mã hóa khi phù hợp, quyền, TTL, audit, deletion và tránh ghi toàn payload trong ticket.
+Quarantines holding raw invalid records for debugging can become **Restricted copies** in weakly monitored stores. Limit records/fields, encrypt where fitting, restrict access, enforce TTLs, audit, delete, and keep full payloads out of tickets.
 
-### 20.3. Dữ liệu đã mask vẫn có thể đủ hoặc không đủ
+### 20.3. Masked data may or may not suffice
 
-Nếu support cần xác minh bốn số cuối điện thoại, masked view là đủ. Nếu người giao vận phải gọi người nhận, cần bản rõ của **đúng vận đơn được phân công**. Sử dụng dữ liệu đúng nhưng ở mức chi tiết không đáp ứng nhiệm vụ có thể là lỗi thiết kế, không phải lý do mở quyền toàn kho.
+If support checks last four phone digits, masked views suffice. If a driver must call the recipient, plaintext is needed **for that assigned shipment only**. Using accurate data at the wrong granularity is a design flaw, not grounds to open whole stores.
 
-## 21. Chất lượng dữ liệu và data minimization: xung đột tưởng tượng
+## 21. Data quality and data minimization: an imaginary conflict
 
-Một câu nói phổ biến là: “Muốn dữ liệu chính xác, cần thu càng nhiều trường càng tốt”. Điều này không luôn đúng.
+People often say: "To make data accurate, collect as many fields as possible." That is not always true.
 
-### 21.1. Thu ít nhưng đúng purpose
+### 21.1. Collect less, aligned with purpose
 
-Để tính tỷ lệ giao đúng hạn, thường cần mốc hẹn, mốc hoàn thành và trạng thái hợp lệ; không cần toàn bộ hồ sơ khách, số điện thoại và ghi chú tự do. Dữ liệu thừa có thể làm tăng sai lệch do join, lỗi nhập và nguy cơ liên kết.
+Computing on-time delivery rates typically needs promised time, completion time, and valid status—not full customer profiles, phones, or free-text notes. Extra fields increase join errors, typos, and linkage risks.
 
-### 21.2. Không cắt mất chứng cứ hợp lệ
+### 21.2. Do not strip valid evidence
 
-Một quy trình xác nhận giao dịch hoặc đối soát có thể cần evidence để kiểm tra sự đúng đắn. Giải pháp không phải xóa mù quáng tất cả chứng từ, mà là **lưu đúng dữ liệu cần trong vùng quyền chặt, đúng thời hạn**, trong khi analytics/portal chỉ thấy projection tối thiểu.
+Confirming transactions or reconciling ledgers may require evidence to verify accuracy. The answer is not blindly deleting all documents, but **storing needed data in tightly controlled vaults with clear retention**, while analytics/portals see minimal projections.
 
-### 21.3. “Không có giá trị” đôi khi là thông tin đúng
+### 21.3. "No value" is sometimes the accurate info
 
-Nếu một thông tin là optional theo purpose, null không tự là lỗi. Owner nên phân biệt:
+When info is optional per purpose, `null` is not automatically an error. Owners should distinguish:
 
-- Không áp dụng (not applicable).
-- Chưa được cung cấp (not provided).
-- Chưa biết (unknown).
-- Bị giới hạn hiển thị (withheld/masked).
-- Thiếu dữ liệu bắt buộc (missing required).
-- Không còn được giữ theo policy (deleted/expired).
+- Not applicable.
+- Not provided.
+- Unknown.
+- Withheld/masked from display.
+- Missing required data.
+- No longer retained per policy (deleted/expired).
 
-Gộp mọi trường hợp thành chuỗi rỗng hoặc điền một giá trị giả để đạt completeness 100% có thể làm sai dữ liệu và privacy.
+Collapsing all of these into empty strings or fake values to hit 100% completeness corrupts both data and privacy.
 
-## 22. Accuracy, correction và quyền của người liên quan
+## 22. Accuracy, corrections, and individual rights
 
-Trong các hoạt động xử lý có liên quan dữ liệu cá nhân, review chất lượng cần tính tới khả năng **người liên quan phản hồi thông tin sai và có yêu cầu được xử lý theo điều kiện áp dụng**.
+In activities involving personal data, quality reviews must account for **individuals reporting inaccuracies and submitting requests handled under applicable conditions**.
 
-### 22.1. Correction request khác sửa tự phát
+### 22.1. Correction requests differ from ad-hoc edits
 
-Một request nói “địa chỉ của tôi sai” cần:
+A request saying "my address is wrong" needs:
 
-1. Xác minh người yêu cầu phù hợp.
-2. Xác định hồ sơ và field được yêu cầu sửa.
-3. Kiểm tra source of truth, bằng chứng và tình trạng đơn.
-4. Xác định việc sửa có áp cho đơn đang giao hay hồ sơ dùng tương lai.
-5. Người có thẩm quyền chấp nhận hoặc giải thích quyết định theo quy trình.
-6. Cập nhật source, audit tối thiểu và notify các consumers cần thiết.
-7. Xem những bản copy đã xuất có thể sửa/thu hồi hay không.
-8. Theo dõi ảnh hưởng tới retention/deletion và backup restore.
+1. Appropriate verification of the requester.
+2. Identifying the profile and requested field.
+3. Checking source of truth, evidence, and order states.
+4. Clarifying whether the fix affects active deliveries or future profile use.
+5. Authorized sign-off or reasoned explanation per process.
+6. Updating source, minimal auditing, and notifying needed consumers.
+7. Checking whether issued copies can be updated/recalled.
+8. Tracking impacts on retention/deletion and backup restores.
 
-### 22.2. Lịch sử đúng đắn có thể cần giữ riêng
+### 22.2. Valid history may need separate preservation
 
-Một địa chỉ cũ đã được dùng trong vận đơn hoàn tất có thể là chứng từ về hoạt động trước đây, trong khi địa chỉ hiện tại đã đổi. Không nhất thiết overwrite mọi lịch sử thành giá trị mới. Owner cần định nghĩa **current vs historical truth**, quyền, thời hạn giữ và hiển thị cho từng mục đích.
+An old address used on a completed shipment remains proof of past fulfillment even after the current address changes. Never overwrite all history with new values. Owners must define **current vs. historical truth**, permissions, retention, and display per purpose.
 
-### 22.3. Không dùng quyền correction để lộ hồ sơ
+### 22.3. Never expose profiles via correction permissions
 
-Một API sửa thông tin không được trả dữ liệu của bất kỳ người nào chỉ vì người dùng nhập email. Cần authorization theo identity/record và tách quyền READ/UPDATE/EXPORT.
+An edit API must never return anyone's records merely because an email was submitted. Enforce identity/record authorization and separate READ/UPDATE/EXPORT permissions.
 
-## 23. Data quality ownership và retention/deletion
+## 23. Data quality ownership and retention/deletion
 
-Dữ liệu sai không mặc nhiên phải bị xóa ngay; dữ liệu đúng không mặc nhiên được giữ mãi. **Chất lượng và vòng đời là hai quyết định khác nhau**.
+Wrong data need not always be deleted instantly; accurate data need not be kept forever. **Quality and lifecycle are two distinct decisions.**
 
-| Tình huống | Câu hỏi thuộc quality ownership | Câu hỏi thuộc lifecycle governance |
+| Scenario | Quality ownership question | Lifecycle governance question |
 |---|---|---|
-| Số điện thoại khách lỗi thời | Số nào đang được xác minh cho tác vụ? | Có còn mục đích giữ lịch sử không? |
-| Hóa đơn bị nhập sai | Có chứng cứ điều chỉnh và đối soát? | Phải giữ chứng từ gốc/điều chỉnh bao lâu? |
-| Log chứa dữ liệu cá nhân | Có cần log payload để điều tra không? | TTL và bản sao downstream thế nào? |
-| Khách được xử lý yêu cầu xóa | Có còn reference cần dùng hợp lệ? | Có ngoại lệ/hold nào, xóa tới đâu? |
-| Backup cũ chứa record đã xóa | Làm thế nào tránh khôi phục dữ liệu lỗi thời? | Rotation, restore revalidation, trạng thái xóa |
-| Dataset test đã mask | Có còn đúng tính chất cần kiểm thử? | Bảng mapping, snapshot, CI artifacts được xóa khi nào? |
+| Outdated customer phone | Which number is verified for active tasks? | Does historical retention purpose remain? |
+| Mistyped invoice | Is there adjustment and reconciliation proof? | How long must original/adjusted records remain? |
+| Logs hold personal data | Are payloads needed for investigation? | What are TTLs and downstream copy rules? |
+| Customer deletion processed | Which non-identifying references stay valid? | Are holds/exceptions active; how far did deletion reach? |
+| Old backups hold deleted records | How to prevent stale resurrection? | Rotation, restore revalidation, deletion state |
+| Masked test dataset | Does it preserve properties needed to test? | When do mapping tables, snapshots, CI artifacts expire? |
 
-### 23.1. Sửa và xóa không nên bị gộp
+### 23.1. Do not conflate edits and deletions
 
-Một thao tác cập nhật có thể tạo phiên bản mới, giữ lịch sử hợp lệ. Một thao tác xóa có thể yêu cầu loại dữ liệu khỏi nguồn và downstream trong phạm vi áp dụng. **Không thay deletion bằng set field = "******"** rồi cho rằng dữ liệu gốc đã mất.
+Updates can create new versions while keeping valid history. Deletions may require removing data from sources and downstream within applicable scope. **Never replace deletion with `SET field = '******'` and claim original data is gone.**
 
-### 23.2. Sử dụng dữ liệu đã hết hạn làm ground truth là sai
+### 23.2. Using expired data as ground truth is wrong
 
-Nếu contact record không còn mục đích giữ hoặc bị thay đổi/xóa hợp lệ, một job kiểm tra chất lượng không được tự mở lại dữ liệu cũ để “phục hồi giá trị đúng”. Owner cần phối hợp với privacy/retention decision; **quality improvement không phải giấy phép vượt deletion state**.
+If a contact record expired or was validly deleted/updated, quality jobs must never reopen old backups to "restore right values." Owners coordinate with privacy/retention rules; **quality improvement is never license to override deletion states**.
 
-### 23.3. Quality status có thể được giữ tối thiểu
+### 23.3. Minimal quality status can persist
 
-Có thể cần metadata như “đã nhận một correction request, xử lý xong lúc X” nhưng không cần giữ lại raw value đã xóa. Bằng chứng chất lượng cũng là dữ liệu có vòng đời, quyền và sensitivity.
+Metadata like "correction request received and completed at X" may be needed without retaining deleted raw values. Quality evidence is itself data carrying lifecycles, permissions, and sensitivity.
 
-## 24. Lineage và trách nhiệm đối với downstream corrections
+## 24. Lineage and accountability for downstream corrections
 
-Một giá trị có thể đi từ Order API qua event bus, ETL, data warehouse, BI, search index và file export. Khi phát hiện sai ở nguồn, **không đủ sửa một row rồi đóng ticket**.
+Values flow from Order API through event buses, ETL, warehouses, BI, search indexes, and exports. Fixing one source row **does not justify closing the ticket**.
 
 ~~~mermaid
 flowchart LR
@@ -782,7 +782,7 @@ flowchart LR
 
 ### 24.1. Correction contract
 
-Một correction event có thể gồm:
+A correction event can include:
 
 ~~~json
 {
@@ -798,59 +798,59 @@ Một correction event có thể gồm:
 }
 ~~~
 
-Đây là payload giả lập; ngay cả order_ref vẫn có thể liên kết tới cá nhân, nên cần quyền, scope và retention. Không publish raw phone, address, full evidence hoặc “old/new” nhạy cảm chỉ để đồng bộ status.
+Simulated payload; even `order_ref` can link to individuals, requiring permissions, scope, and retention. Never broadcast raw phones, addresses, full evidence, or sensitive old/new snapshots just to sync statuses.
 
-### 24.2. Derived assets có owner riêng
+### 24.2. Derived assets have their own owners
 
-Source owner quyết định giá trị nghiệp vụ đúng; output owner quyết định **cách recompute báo cáo**, mốc chốt lại, nơi nhận phải cập nhật và liệu báo cáo cũ có cần thông báo đã thay đổi. Với trường hợp đã công bố, cần xem khả năng sửa hoặc đính chính thay vì ghi đè âm thầm.
+Source owners decide right business values; output owners decide **how to recompute reports**, cutoffs, which recipients need updates, and whether prior publications need errata instead of silent overwrites.
 
-### 24.3. Replay và idempotency
+### 24.3. Replays and idempotency
 
-Một correction event có thể đến nhiều lần; consumer phải chống cộng đôi hoặc áp stale version. Nếu có record đã bị xóa hoặc không còn được phép xử lý, replay phải kiểm tra **deletion/retention state hiện hành**.
+Correction events may deliver multiple times; consumers must prevent double-counting or stale-version overwrites. Where records were deleted or barred from processing, replays must respect **active deletion/retention states**.
 
-### 24.4. Không hứa điều khiển tuyệt đối mọi bản sao
+### 24.4. Never promise absolute control over every copy
 
-File đã tải và gửi ngoài có thể khó thu hồi. Quality owner cần ghi rõ những nơi có thể sửa tự động, những nơi cần thông báo người nhận và những giới hạn chưa được kiểm chứng.
+Downloaded and externally sent files are hard to recall. Quality owners must document which targets auto-sync, which require recipient notices, and which bounds remain unverified.
 
-## 25. Data quality incident: ai trực, ai quyết định và khi nào chặn dùng?
+## 25. Data quality incidents: who is on-call, who decides, and when to block usage?
 
-Một lỗi dữ liệu có thể trở thành incident nếu ảnh hưởng một quyết định quan trọng, quy mô lớn, dữ liệu nhạy cảm hoặc đã phát hành sai.
+A data defect escalates to an incident when impacting key decisions, large scale, sensitive data, or erroneous external releases.
 
-### 25.1. Quy trình tham khảo
+### 25.1. Reference workflow
 
-1. **Detect:** quality monitor, consumer report, reconciliation hoặc incident tương quan.
-2. **Record:** asset ID, rule, scope, timestamp, affected population và dấu hiệu tác động.
-3. **Assign coordinator:** một người theo dõi issue tới khi giải quyết, tránh vô chủ.
-4. **Contain:** cân nhắc tạm dừng publish/export, gắn trạng thái not-fit-for-use hoặc giới hạn workflow.
-5. **Investigate:** producer, transformations, source of truth, version, error paths và lineage.
-6. **Business decision:** owner xác nhận tiêu chí đúng và hướng correction hoặc chấp nhận ngoại lệ có điều kiện.
-7. **Implement:** technical owner áp patch, backfill/replay trong phạm vi được duyệt.
-8. **Verify:** re-run checks, reconcile downstream và kiểm tra không sinh dữ liệu thừa trong log/backup.
-9. **Communicate:** thông báo consumers và người nhận cần thiết theo mức tác động.
-10. **Prevent recurrence:** sửa quy trình thu, validation, contract, CI tests và SLO.
+1. **Detect:** quality monitors, consumer reports, reconciliations, or correlated incidents.
+2. **Record:** asset ID, rule, scope, timestamp, affected population, impact signals.
+3. **Assign coordinator:** one owner driving to closure so nothing falls between teams.
+4. **Contain:** consider pausing publishes/exports, flagging not-fit-for-use, or restricting workflows.
+5. **Investigate:** producers, transforms, sources of truth, versions, error paths, lineage.
+6. **Business decision:** owner confirms right criteria and correction path or conditional exception.
+7. **Implement:** technical owner applies patches, backfills/replays within approved scope.
+8. **Verify:** rerun checks, reconcile downstream, confirm no superfluous data leaked to logs/backups.
+9. **Communicate:** notify consumers and affected recipients proportionally.
+10. **Prevent recurrence:** fix collection, validation, contracts, CI tests, and SLOs.
 
-### 25.2. Severity dựa trên tác động, không chỉ số bản ghi
+### 25.2. Impact-based severity, not just row counts
 
-| Loại ảnh hưởng | Ví dụ | Phản ứng |
+| Impact type | Example | Response |
 |---|---|---|
-| Tác động Integrity cao | Sai tổng tiền, nhầm người nhận | Xem xét chặn tác vụ rủi ro, escalation ngay |
-| Sai lệch số lượng lớn | Nhiều đơn bị double count | Block report/publication và reconcile |
-| Lỗi freshness của dashboard ngày | Dữ liệu trễ nhưng không điều khiển thời gian thực | Cảnh báo, nhãn dữ liệu stale, khắc phục theo SLO |
-| Metadata mô tả sai | Đơn vị đo chưa rõ | Sửa glossary và consumers theo mức độ |
-| Privacy impact | Merge nhầm hai hồ sơ khách | Kết hợp privacy/security incident assessment |
-| Đối tác gửi dữ liệu lỗi | Event không đạt contract | Quarantine, liên hệ producer và biện pháp giảm tác động |
+| High integrity impact | Wrong totals, wrong recipients | Consider blocking risky actions, immediate escalation |
+| Large numerical skew | Many orders double-counted | Block reports/publications and reconcile |
+| Daily dashboard freshness lag | Delayed data not driving live ops | Warn, tag stale, fix per SLO |
+| Wrong metadata definitions | Unclear measurement units | Fix glossary and align consumers proportionally |
+| Privacy impact | Two customer profiles wrongly merged | Integrate privacy/security incident assessment |
+| Partner sends bad data | Events fail contract | Quarantine, engage producer, contain downstream impact |
 
-### 25.3. Quality incident có thể là security/privacy incident
+### 25.3. Quality incidents can be security/privacy incidents
 
-Nếu hồ sơ bị gộp nhầm và người dùng thấy dữ liệu của người khác, đó không chỉ là uniqueness issue. Cần kích hoạt quy trình bảo mật/quyền riêng tư phù hợp; **data quality owner không tự quyết định miễn thông báo hoặc loại trừ nghĩa vụ**.
+If profiles merge wrongly and users view someone else's data, that is not just a uniqueness bug. Trigger appropriate security/privacy workflows; **data quality owners cannot unilaterally waive notifications or compliance duties**.
 
-### 25.4. Trạng thái “quarantine” phải hiển thị cho consumer
+### 25.4. Make "quarantine" states visible to consumers
 
-Nếu dữ liệu đang điều tra, dashboard không nên vẫn ghi “100% accurate” hoặc dùng kết quả như bình thường. Có thể công bố quality state cùng timestamp, phạm vi và hướng dẫn hạn chế sử dụng, nhưng không tiết lộ chi tiết nhạy cảm trong trạng thái công khai.
+While under investigation, dashboards must not still claim "100% accurate" or serve results normally. Publish quality state alongside timestamp, scope, and usage restrictions without exposing sensitive details in public notices.
 
-## 26. Quyền quyết định ngoại lệ và “fit-for-use”
+## 26. Exception authority and "fit-for-use"
 
-Có trường hợp dữ liệu chưa đạt toàn bộ quality SLO nhưng vẫn đủ cho một mục đích hạn chế. Quyết định cần minh bạch:
+Sometimes data misses a quality SLO yet remains usable for a limited purpose. Exceptions must be transparent:
 
 ~~~text
 Exception decision:
@@ -866,21 +866,21 @@ Exception decision:
   Evidence: quality incident reference
 ~~~
 
-### 26.1. Không cho một người “chấp nhận” nghĩa vụ bắt buộc
+### 26.1. One person cannot "accept away" mandatory obligations
 
-Nếu quality failure làm dữ liệu không đủ để đáp ứng yêu cầu pháp lý/hợp đồng hoặc gây rủi ro không được phép chấp nhận, owner phải chọn phương án thay đổi, tạm dừng hoặc escalation có thẩm quyền. “Accepted risk” chỉ có nghĩa trong **phạm vi owner được trao quyền**.
+If a quality failure renders data insufficient for legal/contractual duties or creates unacceptable risks, owners must remediate, pause, or escalate appropriately. "Risk acceptance" applies only within **the owner's delegated authority**.
 
-### 26.2. Decision rõ theo mục đích
+### 26.2. Purpose-specific decisions
 
-Một báo cáo stale có thể đủ để xem xu hướng, không đủ để thực hiện thanh toán cuối kỳ. Cần ghi allowed/disallowed uses thay vì công bố trạng thái quality “GREEN” chung chung.
+A stale report may work for trend monitoring yet fail final period settlement. Document explicit allowed/disallowed uses rather than declaring a blanket "GREEN" quality badge.
 
-### 26.3. Ngoại lệ hết hạn phải được xử lý
+### 26.3. Expired exceptions must be resolved
 
-Một ticket được phê duyệt tạm không tự trở thành quy tắc vĩnh viễn. Cần expiration, owner, cảnh báo quá hạn và kiểm tra tiêu chí hoàn tất.
+Temporary approvals never become permanent policy automatically. Enforce expiration dates, owners, overdue alerts, and closure verification.
 
-## 27. Metadata catalog cho ownership và quality
+## 27. Catalog metadata for ownership and quality
 
-Một data catalog có thể lưu metadata vừa cho business vừa cho engineering:
+A data catalog can hold metadata serving both business and engineering:
 
 ~~~yaml
 asset_id: orders.delivery_contact
@@ -951,21 +951,21 @@ change_triggers:
   - retained_copy_or_restore_change
 ~~~
 
-Không đưa mật khẩu, số điện thoại thực hoặc hồ sơ khách vào catalog. Field tags là tín hiệu cần đánh giá; không suy tự động mọi nghĩa vụ chỉ từ tên field.
+Never put passwords, real phone numbers, or customer records into catalogs. Field tags are signals needing evaluation; never deduce all obligations solely from column names.
 
-### 27.1. Owner có thể là vai trò nhưng cần người trực thực
+### 27.1. Owners can be roles yet need real people on duty
 
-Catalog có thể trỏ tới role thay vì cá nhân để tránh phụ thuộc người nghỉ việc. Tuy nhiên phải có **cơ chế resolve sang người đang chịu trách nhiệm**, kế nhiệm, lịch trực và escalation.
+Catalogs may reference roles instead of individuals to survive staff turnover. Still, maintain **resolution to real accountable people**, backups, on-call rotations, and escalations.
 
-### 27.2. Quality state phải gắn thời gian và version
+### 27.2. Quality state must bind to timestamp and version
 
-Một trạng thái PASSED hôm qua không chứng minh dataset sau thay đổi schema hoặc backfill hôm nay vẫn đạt. Ghi measured_at, quality rule version, asset version, evaluation scope và kết quả.
+Yesterday's PASSED status does not guarantee today's dataset after schema changes or backfills. Record `measured_at`, quality rule version, asset version, evaluation scope, and outcome.
 
-## 28. SQL: kiểm tra chất lượng mà không sao chép payload không cần
+## 28. SQL: checking quality without copying unneeded payloads
 
-Ví dụ SQL sau dùng dữ liệu giả định ở bảng đơn. Query thật phải phù hợp engine và schema cụ thể, kiểm tra quyền, cost và phạm vi tenant trước production.
+The SQL examples below use hypothetical order tables. Real queries must match target engines/schemas and pass permission, cost, and tenant-scope reviews before production use.
 
-### 28.1. Completeness theo field bắt buộc
+### 28.1. Required-field completeness
 
 ~~~sql
 SELECT
@@ -982,9 +982,9 @@ WHERE merchant_id = :verified_merchant_id
   AND created_at < :to_time;
 ~~~
 
-View/query cần giới hạn đúng scope. Không đưa toàn bộ địa chỉ hoặc số điện thoại ra log chỉ để đếm null.
+Views/queries must stay scoped. Never log full addresses or phone numbers just to count nulls.
 
-### 28.2. Phát hiện status ngoài danh mục
+### 28.2. Detecting out-of-catalog statuses
 
 ~~~sql
 SELECT
@@ -1007,9 +1007,9 @@ WHERE merchant_id = :verified_merchant_id
 GROUP BY status;
 ~~~
 
-Giá trị null và danh mục có thể khác tùy version; đối chiếu từ authoritative enum, không hard-code và quên update. Nếu status chứa free text nhạy cảm, query nên **chỉ trả error category** chứ không group raw values.
+Nulls and allowed enums may vary by version; compare against authoritative enums rather than hardcoding and forgetting updates. If `status` could contain sensitive free text, return **only error categories** instead of grouping raw values.
 
-### 28.3. Duplicate theo key có ngữ nghĩa
+### 28.3. Semantic-key duplicates
 
 ~~~sql
 SELECT
@@ -1025,14 +1025,14 @@ GROUP BY
 HAVING COUNT(*) > 1;
 ~~~
 
-Ở đây giả định external_order_ref phải duy nhất trong tenant và cửa sổ phù hợp. Nếu key được reuse hợp lệ, truy vấn có thể cho false positive; owner phải định nghĩa **logical identity**.
+Assumes `external_order_ref` must be unique per tenant and window. If keys can be validly reused, this yields false positives; owners must define **logical identity**.
 
-### 28.4. Kiểm tra join nhân đôi dữ liệu
+### 28.4. Catching join row multiplication
 
-Một báo cáo tổng tiền có thể nhân đôi order_total khi JOIN orders với order_items. Cần xem grain:
+A revenue report can double-count `order_total` when joining `orders` with `order_items`. Check grain:
 
 ~~~sql
--- Minh họa cách tránh cộng số tiền cấp order nhiều lần.
+-- Illustrates avoiding summing order-level amounts repeatedly.
 WITH eligible_orders AS (
     SELECT order_id, order_total
     FROM approved_orders_quality_view
@@ -1046,11 +1046,11 @@ SELECT
 FROM eligible_orders;
 ~~~
 
-Nếu nghiệp vụ yêu cầu đối soát item-level thì phải tính ở grain phù hợp; không dùng DISTINCT như cách chữa mọi duplicate vì có thể xóa giao dịch hợp lệ.
+If business rules require item-level reconciliation, compute at item grain; never rely on `DISTINCT` as a universal duplicate cure since it can drop genuine transactions.
 
-### 28.5. Lưu quality result, không lưu mọi row bị lỗi
+### 28.5. Store quality outcomes, not every failing row
 
-Một SLI job nên phát:
+An SLI job should emit:
 
 ~~~json
 {
@@ -1064,13 +1064,13 @@ Một SLI job nên phát:
 }
 ~~~
 
-Chỉ số ví dụ là hư cấu, không phải dữ liệu thực. Khi cần xem record cụ thể để sửa, cung cấp **workflow điều tra riêng** với quyền và evidence scope tối thiểu.
+Figures are hypothetical, not real data. When specific records need fixing, provide a **separate investigation workflow** with minimal permissions and evidence scope.
 
-## 29. Java/Spring Boot: quality validation ở ranh giới nghiệp vụ
+## 29. Java/Spring Boot: quality validation at business boundaries
 
-Một nguyên tắc tốt là **validate những gì có thể xác minh ngay khi thu nhận**, nhưng không giả định mọi quy tắc accuracy có thể quyết định bằng regex.
+A good principle is **validating what can be verified at intake**, without assuming regex can decide all accuracy rules.
 
-Ví dụ:
+Example:
 
 ~~~java
 import java.time.Instant;
@@ -1147,23 +1147,23 @@ public final class DeliveryStatusQualityRule {
 }
 ~~~
 
-### 29.1. Quy tắc code minh họa chưa phải business truth
+### 29.1. Illustrative code rules are not business truth
 
-State machine thực tế có thể có hoàn hàng, thất bại giao, chuyển đối tác, đặt lại đơn, migration. Owner phải phê duyệt đầy đủ transitions và version; **không lấy ví dụ học tập để chặn các nghiệp vụ hợp lệ**.
+Real state machines handle returns, failed deliveries, carrier handoffs, reorders, and migrations. Owners must approve complete transitions and versions; **never let toy learning examples block valid operations**.
 
-### 29.2. Vì sao ValidationResult trả enum?
+### 29.2. Why does ValidationResult return an enum?
 
-Lỗi như UNKNOWN_STATUS hoặc INVALID_TRANSITION giúp diagnostic mà không cần log raw order, phone hoặc address. Nếu cần điều tra bản ghi, sử dụng event reference có quyền phù hợp.
+Codes like `UNKNOWN_STATUS` or `INVALID_TRANSITION` aid diagnostics without logging raw orders, phones, or addresses. When record investigation is needed, use role-authorized event references.
 
-### 29.3. Không tự sửa dữ liệu bằng setter
+### 29.3. Never silently alter data in setters
 
-Một service có thể phát hiện phone sai format nhưng không có nghĩa được tự đổi số. Format normalization (ví dụ trim/chuẩn mã quốc gia) phải theo rule/version; thay đổi thông tin liên lạc cần nguồn xác minh và quyền cập nhật.
+A service spotting bad phone formatting does not hold authority to guess a new number. Format normalization (e.g., trimming/country-code canonicalization) must obey versioned rules; changing contact details requires verified sources and edit rights.
 
-### 29.4. Tách validate input và verify business truth
+### 29.4. Separate input validation from business-truth verification
 
-Input validator có thể đảm bảo enum/type/range. Business reconciliation xác minh event có thật, trạng thái hợp lệ theo chứng cứ và kết quả downstream nhất quán. Hai tầng thuộc về cùng quality ownership nhưng không thay nhau.
+Input validators check enums/types/ranges. Business reconciliation verifies real event existence, evidence-backed states, and downstream consistency. Both belong under quality ownership yet cannot replace each other.
 
-## 30. Pseudocode orchestration: phát hiện, giao trách nhiệm và đóng issue
+## 30. Orchestration pseudocode: detect, assign accountability, and close issues
 
 ~~~text
 function evaluateQuality(assetRef, ruleRef, window):
@@ -1230,435 +1230,434 @@ function closeQualityIssue(issueRef, correctionRef):
     return VERIFIED_CLOSED
 ~~~
 
-Pseudocode là mô hình nghiệp vụ; triển khai thật cần transaction/consistency, idempotency, partial failure, async acknowledgments, retries, quyền, an toàn log, version conflicts và quy trình xử lý downstream không thể tự động sửa.
+Pseudocode models the workflow; real implementations require transaction/consistency handling, idempotency, partial failures, async acks, retries, permissions, log safety, version conflicts, and handling downstream targets that cannot auto-update.
 
-## 31. Quality monitoring và quyền truy cập observability
+## 31. Quality monitoring and observability access
 
-Chất lượng cần được giám sát liên tục, nhưng giám sát không nên trở thành một kênh sao chép dữ liệu nhạy cảm.
+Quality requires continuous monitoring, yet observability must not become a secondary sensitive data channel.
 
-### 31.1. Quality telemetry nên ghi gì?
+### 31.1. What should quality telemetry record?
 
-- Asset/rule reference, version và cửa sổ đo.
-- Eligible count, failed count, rejected/quarantined count.
-- Distribution summary đã đánh giá nguy cơ suy ngược.
-- Freshness lag/p95/p99 theo use case phù hợp.
-- Số lần rule fail, incident open/closed, exception expiry.
-- Source/pipeline status, watermark, replay/reconciliation state.
-- Escalation route, owner, consumer impact category.
+- Asset/rule references, versions, and measurement windows.
+- Eligible counts, failed counts, rejected/quarantined counts.
+- Summary distributions checked for re-identification risk.
+- Freshness lag/p95/p99 per fitting use case.
+- Rule failure counts, open/closed incidents, exception expirations.
+- Source/pipeline states, watermarks, replay/reconciliation statuses.
+- Escalation routes, owners, consumer impact categories.
 
-Không mặc định ghi raw phone, address, customer notes, payment tokens hay toàn bộ failed records vào logs/traces/Slack ticket.
+Never log raw phones, addresses, customer notes, payment tokens, or full failing records into logs/traces/Slack tickets by default.
 
-### 31.2. SLO dashboard không nên công bố raw evidence
+### 31.2. SLO dashboards should not expose raw evidence
 
-Một lỗi 5 bản ghi Restricted không có nghĩa gửi nguyên 5 record vào email chung. Có thể hiển thị failure count và reference; reviewer có quyền sẽ mở case workspace để xem phần evidence cần thiết.
+Five Restricted records failing does not mean emailing all five records to a broad channel. Show failure counts and references; authorized reviewers open scoped case workspaces for needed evidence.
 
-### 31.3. Alert fatigue và ownership
+### 31.3. Alert fatigue and ownership
 
-Nếu mọi alert được gửi tới group rộng nhưng không có runbook/owner, vấn đề vẫn vô chủ. Một cảnh báo cần **actionable severity, người trực, escalation, suppression rules đúng mức và liên kết tới rule**.
+Alerts routed to broad groups lacking runbooks/owners remain unowned. Alerts need **actionable severity, on-call owners, escalation, right-sized suppression rules, and rule links**.
 
 ### 31.4. Metric cardinality
 
-Không dùng customer ID, email hoặc order ID làm label của time-series metric nếu không cần; nó tạo bản sao dễ tìm kiếm, tăng cardinality và rủi ro liên kết. Dùng aggregate và opaque reference được quản trị.
+Never use customer IDs, emails, or order IDs as time-series metric labels needlessly; it creates searchable copies, high cardinality, and linkability risk. Use aggregates and governed opaque references.
 
-## 32. Data quality và những điểm chia sẻ nội bộ/đối tác
+## 32. Data quality across internal and partner sharing boundaries
 
-Một sản phẩm dữ liệu được nhiều consumer dùng cần quality contract **theo từng mục đích**, không chỉ một nhãn “Certified”.
+A data product serving multiple consumers needs **per-purpose** quality contracts, not a single "Certified" badge.
 
-### 32.1. Cùng source nhưng SLO khác
+### 32.1. Same source, different SLOs
 
-Bản báo cáo dự báo tuần có thể chấp nhận cập nhật chậm; hệ thống ngăn gian lận giao dịch cần thông tin gần thời gian thực và mức accuracy cao cho những trường quan trọng. Owner nên xác định **SLI/SLO theo consumer class**; không bắt mọi consumer cùng một yêu cầu hoặc giảm tiêu chí chung để có dashboard đẹp.
+Weekly forecast reports tolerate lag; fraud-prevention systems need near-real-time updates and high accuracy on key fields. Owners should set **SLIs/SLOs per consumer class**, avoiding forcing identical targets or watering down shared bars just for pretty dashboards.
 
-### 32.2. Chia sẻ status chất lượng không cần chia sẻ raw data
+### 32.2. Share quality status without sharing raw data
 
-Một producer có thể publish contract version, quality state, freshness timestamp, affected aggregate count và remediation ETA theo quy trình, không gửi toàn customer profiles chỉ để consumer biết dữ liệu stale.
+Producers can publish contract versions, quality states, freshness timestamps, affected aggregate counts, and remediation ETAs without sending full customer profiles just to tell consumers data is stale.
 
 ### 32.3. Partner provenance
 
-Đối tác có thể gửi dữ liệu qua API/file; cần nhận diện producer, cơ chế xác minh, contract, schema, độ tin cậy, retry, deduplication, các nghĩa vụ bảo vệ và cách báo lỗi. “Đã nhận file thành công” không đồng nghĩa **dữ liệu đúng về nghiệp vụ**.
+Partners send data via APIs/files; track producer identity, verification, contracts, schemas, reliability, retries, deduplication, protection duties, and error reporting. "File received successfully" does not equal **business-accurate data**.
 
-### 32.4. Quyền chỉnh sửa khác quyền xem
+### 32.4. Write authority differs from read authority
 
-Đối tác được phép cung cấp sự kiện giao hàng không tự được UPDATE nguồn dữ liệu đơn hàng tùy ý. Event phải qua validation, source priority và idempotency; corrections cần review khi mức tác động cao.
+Partners supplying delivery events cannot arbitrarily `UPDATE` core order records. Events pass validation, source priority, and idempotency; high-impact corrections need review.
 
-## 33. Test và dữ liệu test dưới góc nhìn quality owner
+## 33. Tests and test data from a quality owner's perspective
 
-Kiểm thử chất lượng cần có bộ dữ liệu **đại diện cho quy tắc**, không nhất thiết có dữ liệu cá nhân production.
+Quality testing needs **rule-representative datasets**, not production personal data.
 
-### 33.1. Test cases quan trọng
+### 33.1. Key test cases
 
-| Case | Kỳ vọng |
+| Case | Expectation |
 |---|---|
-| Status thuộc enum hợp lệ | Pass validation |
-| Status lạ | Reject/quarantine theo contract |
-| Null ở field optional | Không tính là completeness fail |
-| Null ở field bắt buộc cho mục đích | Quality failure được ghi |
-| Hai events cùng event ID | Idempotent, không nhân đôi |
-| Hai đơn cùng amount/time | Không tự xem là duplicate |
-| Event đến muộn nhưng hợp lệ | Xử lý theo lateness/reconciliation |
-| Event ngoài thứ tự | Không tự ghi last-write-wins trái rule |
-| Source A và B mâu thuẫn | Escalate/source priority đúng |
-| Chuyển timezone không thống nhất | Test ranh giới ngày báo cáo |
-| JOIN làm tăng số dòng | Detect grain mismatch |
-| Sửa dữ liệu nguồn | Downstream được reprocess/notify |
-| Replay correction nhiều lần | Không tạo kết quả cộng đôi |
-| Bản ghi đã bị xóa hợp lệ | Không bị hồi sinh qua replay |
-| Label nguồn nâng mức | Quarantine/evidence/share được rà soát |
-| Field mới thêm vào schema | Contract/test yêu cầu review |
-| Consumer muốn dùng trường khác purpose | Không tự chia sẻ thêm |
-| Test pipeline lỗi và log exception | Không dump raw dữ liệu thật |
-| Quality service unavailable | Không mặc định mọi dữ liệu PASS |
-| Role không có quyền sửa | Không UPDATE được dữ liệu |
-| Repair tool cố sửa cross-tenant | Bị deny theo record scope |
-| Data mart chỉ giữ aggregate | Không phát hành raw contact trái scope |
-| Backup restore cũ | Tái áp deletion/retention và quality version |
-| SLO đạt nhưng số giao dịch quan trọng sai | Severity theo impact vẫn kích hoạt xử lý |
-| Bản raw gửi đối tác có lỗi | Lập kế hoạch correction/notification theo scope |
+| Status in valid enum | Passes validation |
+| Unknown status | Rejected/quarantined per contract |
+| Null in optional field | Not counted as completeness failure |
+| Null in purpose-required field | Quality failure recorded |
+| Two events sharing event ID | Idempotent, no duplication |
+| Two orders sharing amount/time | Not assumed duplicate |
+| Late yet valid event | Handled per lateness/reconciliation |
+| Out-of-order event | Never overwrites via blind last-write-wins |
+| Sources A and B conflict | Escalated/resolved per source priority |
+| Inconsistent timezone conversions | Tests report day boundaries |
+| JOIN increases row count | Detects grain mismatch |
+| Source data corrected | Downstream reprocessed/notified |
+| Correction replayed repeatedly | No double-counted results |
+| Lawfully deleted record | Not resurrected by replays |
+| Source label elevated | Quarantine/evidence/shares re-reviewed |
+| New field added to schema | Contract/tests require review |
+| Consumer seeks out-of-purpose field | Not auto-shared |
+| Pipeline fails and logs exceptions | Zero raw real data dumped |
+| Quality service unavailable | Does not auto-mark all data PASS |
+| Role lacks edit permissions | Cannot `UPDATE` data |
+| Repair tool tries cross-tenant edit | Denied by record scope |
+| Data mart holds aggregates only | No out-of-scope raw contacts released |
+| Old backup restored | Reapplies deletions/retention and quality versions |
+| SLO met yet critical transactions wrong | Impact-based severity triggers handling |
+| Raw partner export defective | Scoped correction/notification plan triggered |
 
-### 33.2. Sử dụng synthetic data
+### 33.2. Using synthetic data
 
-Tạo các mã đơn giả lập, timestamps ranh giới, JSON malformed, null, duplicate, ngoại lệ Unicode/locale, tenant khác nhau và dữ liệu free text mẫu. Không sao chép production customer dataset chỉ để test rule, đặc biệt vào CI artifacts.
+Generate dummy order codes, boundary timestamps, malformed JSON, nulls, duplicates, Unicode/locale edge cases, multiple tenants, and sample free text. Never copy production customer datasets just to test rules—especially into CI artifacts.
 
-### 33.3. Test oracle được phê duyệt
+### 33.3. Approved test oracles
 
-Một rule “delivered_at không trước created_at” có thể có ngoại lệ vì migration/timezone. Test oracle phải phản ánh **business semantics được duyệt**, không phải giả định tự đặt bởi lập trình viên.
+A rule like "`delivered_at` never precedes `created_at`" can have exceptions from migrations/timezones. Test oracles must reflect **approved business semantics**, not developer-invented assumptions.
 
-### 33.4. Negative và positive tests
+### 33.4. Negative and positive tests
 
-- Negative: record sai không được âm thầm dùng ở quyết định rủi ro.
-- Positive: dữ liệu hợp lệ được xử lý đúng, không bị chặn vì validator quá chặt.
-- Recovery: correction được áp và consumers thấy kết quả đúng.
-- Privacy: dữ liệu nhạy cảm không rò qua issue/ticket/log.
+- Negative: defective records never silently drive high-risk decisions.
+- Positive: valid data flows cleanly without overly strict validators blocking it.
+- Recovery: corrections apply and consumers see right results.
+- Privacy: sensitive data never leaks through issues/tickets/logs.
 
-## 34. Data quality ownership cho AI/ML và phân tích
+## 34. Data quality ownership for AI/ML and analytics
 
-Mô hình dự đoán và RAG tạo ra các tầng dữ liệu mới: features, embeddings, training snapshots, retrieved context, annotations và model outputs.
+Predictive models and RAG add new data layers: features, embeddings, training snapshots, retrieved context, annotations, and model outputs.
 
-### 34.1. Ai sở hữu chất lượng dữ liệu cho model?
+### 34.1. Who owns model data quality?
 
-- **Source owner:** ý nghĩa, nguồn và chất lượng thuộc tính nguồn.
-- **Feature/data product owner:** transform, version, completeness, freshness và quality gates.
-- **ML product owner:** mức chất lượng cần cho nhiệm vụ, tác động sai quyết định, data representativeness.
-- **Security/Privacy:** quyền, purpose, data sharing, log/provider/retention.
-- **Human reviewer (nếu có):** kiểm tra output nhạy cảm theo quy trình.
+- **Source owner:** meaning, origin, and quality of source attributes.
+- **Feature/data product owner:** transforms, versions, completeness, freshness, and quality gates.
+- **ML product owner:** task quality bar, error impact, data representativeness.
+- **Security/Privacy:** permissions, purposes, sharing, logs/providers/retention.
+- **Human reviewers (where present):** check sensitive outputs per workflows.
 
-### 34.2. Sai lệch do mapping và label leakage
+### 34.2. Errors from mapping and label leakage
 
-Một feature có thể bị sai vì join nhầm người, dùng thông tin tương lai trong training, dữ liệu thiếu đại diện, timestamp không đúng hoặc nguồn bị stale. Không gán toàn bộ lỗi cho “model quality”; điều tra lineage và data contracts.
+Features break from wrong person joins, future info leaking into training, unrepresentative samples, bad timestamps, or stale sources. Never blame everything on "model quality"; inspect lineage and data contracts.
 
-### 34.3. RAG có document-level quality
+### 34.3. RAG has document-level quality
 
-Dữ liệu retrieval có thể đúng về mặt index nhưng tài liệu đã hết hiệu lực hoặc có phiên bản mâu thuẫn. Cần metadata version, validity/expiration, owner tài liệu, ACL và khả năng xóa/reindex. **Không cho chatbot tự xác định sự thật từ tài liệu không có nguồn/owner được xác minh** trong các tác vụ rủi ro.
+Retrieval items may index cleanly yet come from expired documents or conflicting versions. Maintain version metadata, validity/expiration, document owners, ACLs, and delete/reindex capability. **Never let chatbots assert truth from unverified, ownerless documents** on risky tasks.
 
-### 34.4. Dữ liệu huấn luyện không được giữ vô hạn “để nâng chất lượng”
+### 34.4. Training data cannot be kept forever "to improve quality"
 
-Mục đích cải thiện model không tự cho phép lưu prompt, hội thoại, embeddings và bản sao mãi mãi. Cần xác định điều kiện xử lý, bên nhận, retention và deletion, kể cả khi dùng third-party provider.
+Model-improvement purposes do not automatically permit retaining prompts, chats, embeddings, and copies indefinitely. Define processing conditions, recipients, retention, and deletion—including third-party providers.
 
-### 34.5. Số đo model khác số đo data quality
+### 34.5. Model metrics differ from data quality metrics
 
-Model accuracy tốt trên benchmark không chứng minh training data hoàn chỉnh, hợp lệ hay được phép sử dụng. Data quality SLI và model evaluation phải có **ownership độc lập nhưng liên kết**.
+High benchmark model accuracy proves neither training completeness, validity, nor usage permission. Data quality SLIs and model evaluations need **linked yet independent ownership**.
 
-## 35. Những chỉ số đo hiệu quả của mô hình ownership
+## 35. Metrics measuring ownership model effectiveness
 
-Đo chất lượng dữ liệu chưa đủ; cần đo liệu trách nhiệm được thực hiện hay không.
+Measuring data quality alone is insufficient; measure whether accountability actually operates.
 
-| Chỉ số | Diễn giải |
+| Metric | Interpretation |
 |---|---|
-| % critical assets có accountable owner | Bao phủ quyết định |
-| % critical fields có glossary và source of truth | Giảm tranh chấp ngữ nghĩa |
-| % quality rules có steward và technical owner | Tránh rule vô chủ |
-| % consumer SLO có owner và measurement window | Kiểm soát fit-for-purpose |
-| Số quality incidents quá hạn | Tồn đọng khắc phục |
-| MTTA/MTTR theo severity | Năng lực phát hiện và xử lý |
-| % corrections có approval và evidence | Tính truy vết quyết định |
-| % incidents có root cause preventive action | Đánh giá giảm tái diễn |
-| % downstream assets có lineage | Khả năng reconcile |
-| Số lần drift source–report bị bỏ sót | Chất lượng hợp đồng/monitor |
-| Số rule fail bị silently dropped | Rủi ro đo lường “đẹp giả” |
-| % schema changes được review | Kiểm soát thay đổi |
-| % consumer notifications đúng scope | Trách nhiệm chia sẻ kết quả |
-| % quarantine datasets có TTL và quyền | Chất lượng lifecycle và privacy |
-| Số lần quality evidence chứa raw PII không cần | Rủi ro từ công cụ giám sát |
-| % backup restores tái áp deletion và rule versions | Tránh hồi sinh dữ liệu sai/quá hạn |
+| % critical assets with accountable owner | Decision coverage |
+| % critical fields with glossary and source of truth | Reduces semantic disputes |
+| % quality rules with steward and technical owner | Prevents ownerless rules |
+| % consumer SLOs with owner and measurement window | Enforces fit-for-purpose |
+| Overdue quality incidents | Remediation backlog |
+| MTTA/MTTR by severity | Detection and response capability |
+| % corrections with approval and evidence | Decision traceability |
+| % incidents with root-cause preventive actions | Recurrence reduction |
+| % downstream assets with lineage | Reconciliation capability |
+| Missed source–report drifts | Contract/monitoring quality |
+| Rule failures silently dropped | Risk of "cosmetic" metrics |
+| % schema changes reviewed | Change control |
+| % scoped consumer notifications | Output-sharing accountability |
+| % quarantine datasets with TTL and access controls | Lifecycle and privacy quality |
+| Quality evidence incidents containing unneeded raw PII | Monitoring-tool risk |
+| % backup restores reapplying deletions and rule versions | Preventing wrong/expired resurrection |
 
-### 35.1. Không tối ưu riêng tỷ lệ PASS
+### 35.1. Do not optimize PASS rates in isolation
 
-Một đội có thể nâng KPI bằng cách đổi rule lỏng hơn, loại record lỗi khỏi mẫu hoặc chỉ đo một nguồn sạch. Owner cần review **mẫu số, phạm vi, ngoại lệ, false negative và tính đại diện**.
+Teams can lift KPIs by loosening rules, dropping bad rows from samples, or measuring only clean sources. Owners must audit **denominators, scopes, exceptions, false negatives, and representativeness**.
 
-### 35.2. Ownership có thể bị “đánh dấu cho xong”
+### 35.2. Ownership can become box-ticking
 
-100% dataset có tên owner trong catalog chưa chứng minh họ đã phê duyệt rule, trả lời incident hay xác minh correction. Kết hợp coverage với **decision records, thời gian phản hồi và bằng chứng xử lý thực tế**.
+100% of datasets listing an owner in a catalog does not prove owners approved rules, responded to incidents, or verified fixes. Pair coverage with **decision records, response times, and real remediation evidence**.
 
-## 36. Quy trình thay đổi rules và data contracts
+## 36. Change management for rules and data contracts
 
-Một thay đổi có thể làm tiêu chí chất lượng khác trước dù data values không đổi.
+Changes can shift quality criteria even when data values stay constant.
 
-Các trigger review:
+Review triggers:
 
-- Thêm field, đổi type/nullable, enum hoặc đơn vị đo.
-- Đổi định nghĩa status, payment, delivered_at hoặc customer identity.
-- Thêm source/provider/đối tác.
-- Đổi timezone, event time, watermark, late-event policy.
-- Đổi aggregation grain, join key hoặc filters.
-- Thêm consumer, use case hoặc mục đích chia sẻ mới.
-- Chuyển từ batch sang real-time hoặc thay cửa sổ freshness.
-- Thay classification/C/I/A/obligation tags.
-- Đổi retention, deletion, legal hold hoặc backup restore.
-- Thay SDK/APM, data test, AI index/feature store.
-- Phát hiện sự cố và root cause cho thấy rule thiếu trường hợp.
+- Adding fields, changing types/nullability, enums, or units.
+- Changing definitions of status, payment, `delivered_at`, or customer identity.
+- Adding sources/providers/partners.
+- Changing timezones, event times, watermarks, or late-event policies.
+- Changing aggregation grain, join keys, or filters.
+- Adding consumers, use cases, or sharing purposes.
+- Moving batch to real-time or adjusting freshness windows.
+- Changing classification/C/I/A/obligation tags.
+- Changing retention, deletion, legal holds, or backup restores.
+- Changing SDKs/APMs, test data, or AI indexes/feature stores.
+- Incidents and root causes revealing rule gaps.
 
 ### 36.1. Change governance
 
-1. Người đề nghị mô tả hiện trạng, lý do, phạm vi và impacted consumers.
-2. Steward xác định business definitions/rules bị ảnh hưởng.
-3. Data owner quyết định semantics, severity và SLO theo thẩm quyền.
-4. Technical owner đánh giá migration, compatibility và plan.
-5. Security/Privacy review nếu mở dữ liệu, quyền hoặc nghĩa vụ.
-6. Test trên synthetic và dữ liệu đã được cấp phép.
-7. Version contract, rollout và thông báo consumers.
-8. Quan sát metrics, rollback nếu sai, cập nhật catalog/lineage.
+1. Proposer describes current state, rationale, scope, and impacted consumers.
+2. Steward identifies affected business definitions/rules.
+3. Data owner decides semantics, severity, and SLOs within authority.
+4. Technical owner assesses migrations, compatibility, and rollout plan.
+5. Security/Privacy review if widening data, permissions, or obligations.
+6. Test on synthetic and authorized datasets.
+7. Version contracts, roll out, and notify consumers.
+8. Monitor metrics, roll back if wrong, update catalogs/lineage.
 
-### 36.2. Backward compatibility không chỉ là schema
+### 36.2. Backward compatibility goes beyond schemas
 
-Consumer có thể chấp nhận cột mới về mặt parser nhưng vẫn hiểu sai giá trị (ví dụ status DELIVERED được định nghĩa lại). Chuyển đổi ngữ nghĩa cần version, thông báo và test nghiệp vụ.
+Consumers may parse a new column cleanly yet misinterpret values (e.g., redefining `DELIVERED`). Semantic shifts require versioning, notices, and business tests.
 
-## 37. Case study xuyên suốt: sai lệch tỷ lệ giao đúng hạn
+## 37. End-to-end case study: on-time delivery rate discrepancy
 
-Giả sử hệ thống vận chuyển có Order API, Carrier Integration, Delivery Warehouse và BI Dashboard. Nhóm vận hành phát hiện KPI “giao đúng hạn” giảm mạnh một ngày nhưng khách hàng không phản ánh tương ứng.
+Suppose a logistics system has Order API, Carrier Integration, Delivery Warehouse, and BI Dashboard. Operations notices the "on-time delivery" KPI plunging one day despite no matching customer complaints.
 
-### 37.1. Bối cảnh
+### 37.1. Context
 
-- Order API giữ promised_at và delivery_status.
-- Carrier Integration nhận DELIVERED events từ các đối tác.
-- ETL tạo delivered_at trong warehouse.
-- BI tính on_time_rate theo ngày.
-- Một đối tác mới gửi timestamps theo giờ địa phương nhưng integration mặc định UTC.
+- Order API holds `promised_at` and `delivery_status`.
+- Carrier Integration receives `DELIVERED` events from partners.
+- ETL populates `delivered_at` in the warehouse.
+- BI computes `on_time_rate` daily.
+- A new partner sends timestamps in local time, yet integration defaults to UTC.
 
-### 37.2. Những câu hỏi ownership
+### 37.2. Ownership questions
 
-| Câu hỏi | Người chịu trách nhiệm đề xuất |
+| Question | Proposed accountable party |
 |---|---|
-| Thế nào là ngày giao và đúng hạn? | Delivery business owner |
-| Carrier payload đang dùng timezone nào? | Integration producer owner |
-| Mapping sự kiện theo schema version ra sao? | Integration engineering + steward |
-| Số liệu BI nào bị ảnh hưởng? | Reporting product owner |
-| Có cần dừng KPI phát hành không? | Report owner và business owner |
-| Có cần thông báo consumer không? | Incident coordinator |
-| Ai sửa adapter và backfill? | Technical owner/custodian |
-| Có cần xem bản ghi cá nhân không? | Chỉ reviewer đúng scope, theo policy |
-| Bao lâu giữ evidence và bản copy? | Retention/Privacy review theo phạm vi |
+| What defines delivery day and on-time? | Delivery business owner |
+| Which timezone does the carrier payload use? | Integration producer owner |
+| How should events map by schema version? | Integration engineering + steward |
+| Which BI figures are impacted? | Reporting product owner |
+| Should KPI release be paused? | Report owner and business owner |
+| Must consumers be notified? | Incident coordinator |
+| Who fixes the adapter and backfills? | Technical owner/custodian |
+| Is viewing personal records needed? | Only scoped reviewers per policy |
+| How long are evidence and copies kept? | Scoped Retention/Privacy review |
 
 ### 37.3. Triage
 
-Nhóm kiểm tra một mẫu dữ liệu giả lập/tập dữ liệu có quyền, phát hiện phần timestamps chưa có timezone offset. Không được lấy 1.000 số điện thoại khách bỏ vào ticket để so sánh vì nó **không phục vụ mục đích phát hiện lỗi timezone**.
+The team checks synthetic/authorized samples and spots timestamps missing timezone offsets. Never dump 1,000 customer phone numbers into a ticket to compare, as that **serves no purpose for diagnosing a timezone bug**.
 
 ### 37.4. Correction plan
 
-1. Xác minh provider contract: trường delivered_at là thời điểm địa phương của vùng nào.
-2. Owner phê duyệt canonical representation và business reporting day.
-3. Kỹ sư sửa mapping, gắn version, validation rule và test các time zones.
-4. Tính phạm vi batch bị ảnh hưởng, kiểm tra event đã xử lý và idempotency.
-5. Quarantine/reprocess chỉ những record cần thiết, giữ provenance và deletion state.
-6. BI recompute chỉ báo cáo bị ảnh hưởng; phát thông báo nội bộ đúng nhóm.
-7. Đối soát lại với nguồn và confirm SLO theo cửa sổ đo.
-8. Ghi root cause, review trigger và regression tests.
+1. Verify provider contract: which region's local time `delivered_at` uses.
+2. Owner approves canonical representation and business reporting day.
+3. Engineers fix mapping, add version, validation rules, and timezone tests.
+4. Scope affected batches; check processed events and idempotency.
+5. Quarantine/reprocess only needed records, preserving provenance and deletion states.
+6. BI recomputes only affected reports; sends internal notices to right groups.
+7. Reconcile against sources and confirm SLOs across measurement windows.
+8. Document root cause, review triggers, and regression tests.
 
-### 37.5. Bằng chứng đóng issue
+### 37.5. Issue closure evidence
 
-- Owner đã xác nhận ngữ nghĩa delivered_at.
-- Mapping version và change ticket được ghi.
-- Test synthetic cho UTC, giờ địa phương, cuối ngày/đổi ngày đã đạt.
-- Số input/reprocessed/rejected được đối soát.
-- KPI đầu ra khớp mẫu nghiệp vụ đã kiểm tra.
-- Không có raw PII xuất hiện trong log/ticket mới.
-- Consumers nhận thông báo về thời điểm và phiên bản số liệu đã được sửa.
-- Backups/replay tuân thủ retention và deletion state hiện hành.
+- Owner confirmed `delivered_at` semantics.
+- Mapping version and change ticket logged.
+- Synthetic tests pass for UTC, local time, and day-boundary transitions.
+- Input/reprocessed/rejected counts reconciled.
+- Output KPIs match verified business samples.
+- Zero raw PII in new logs/tickets.
+- Consumers notified of adjusted dates and versions.
+- Backups/replays respect active retention and deletion states.
 
-### 37.6. Bài học rút ra
+### 37.6. Lessons learned
 
-Lỗi không thể sửa hoàn toàn chỉ bằng cách đổi DATE() trong BI. Cần **một người quyết định ý nghĩa**, **một đội sửa nguồn/transform**, **một owner xác nhận report**, và quy trình cập nhật downstream có kiểm chứng. Đó là giá trị thực tế của data quality ownership.
+The bug cannot be fixed properly merely by tweaking `DATE()` in BI. You need **someone deciding meaning**, **a team fixing source/transforms**, **an owner verifying reports**, and verifiable downstream updates. That is the practical value of data quality ownership.
 
-## 38. Những anti-pattern phổ biến
+## 38. Common anti-patterns
 
-| Anti-pattern | Rủi ro | Cách khắc phục |
+| Anti-pattern | Risk | Fix |
 |---|---|---|
-| “Database team là owner của mọi dữ liệu” | Người vận hành không quyết định được sự thật nghiệp vụ | Tách business owner và custodian |
-| Catalog chỉ có tên phòng ban | Không ai nhận ticket/ra quyết định | Accountable person/role, escalation |
-| Steward có quyền sửa mọi giá trị | Bỏ qua thẩm quyền và evidence | Controlled correction workflow |
-| Producer tự đổi semantics không thông báo | Consumer hiểu sai, báo cáo hỏng | Versioned data contracts |
-| Dùng format validation làm accuracy | Dữ liệu hợp format vẫn sai thực tế | Provenance/ground truth |
-| Dùng một SLO cho mọi consumer | Không fit-for-purpose | SLO theo use case và criticality |
-| Đo mỗi dữ liệu đã pass filter | Quality score đẹp giả | Track all eligible/rejected/quarantined |
-| Dùng LIMIT hoặc drop null để “làm sạch” | Bỏ dữ liệu cần, sai mẫu số | Business rules và kiểm tra completeness |
-| Merge khách vì phone giống nhau | Liên kết nhầm, privacy impact | Identity resolution có review |
-| Chọn last-write-wins | Event đến muộn ghi đè sự thật | Source priority/version/event time |
-| Chỉ sửa dashboard | Source và downstream vẫn sai | Correction tại authoritative source |
-| Không có correction event/lineage | Copy khác không cập nhật | Reconcile/notify theo lineage |
-| Sửa raw value trực tiếp qua SQL ad hoc | Thiếu phê duyệt/audit | Controlled write + evidence |
-| Quarantine vô thời hạn | Bản sao nhạy cảm tích tụ | TTL, quyền và xóa |
-| Log toàn record lỗi | Lộ dữ liệu sang SIEM/ticket | Metrics/reference tối thiểu |
-| Mọi alert tới group không owner | Bị bỏ qua | On-call/triage/escalation |
-| Để quality issue là “data problem” | Không có người xử lý | Owner/steward/technical RACI |
-| Coi accuracy = thêm nhiều field | Over-collection và rủi ro | Purpose/minimization |
-| Retention suy từ quality label | Giữ thừa hoặc xóa sai | Retention riêng theo mục đích |
-| Replay không xem deletion state | Hồi sinh dữ liệu đã xóa | Restore/replay revalidation |
-| Xem AI confidence là ground truth | Quyết định sai | Verification phù hợp use case |
-| Test bằng raw production data | Lộ thông tin ở CI/dev | Synthetic hoặc transform có review |
-| Thay rule để tăng tỷ lệ pass | Che giấu sự cố | Review rule và mẫu số |
-| QA pass là release không cần privacy | Nghĩa vụ và quyền chưa được xem | Review theo data flow, purpose |
-| Report “certified” nhưng không ghi thời điểm | Người dùng tin data stale | Quality version/state/measurement window |
+| "Database team owns all data" | Operators cannot decide business truth | Separate business owners from custodians |
+| Catalog lists only department names | No one takes tickets/decisions | Named accountable people/roles, escalation |
+| Stewards can edit any value | Bypasses authority and evidence | Controlled correction workflows |
+| Producer alters semantics silently | Consumers misread, reports break | Versioned data contracts |
+| Treating format validation as accuracy | Validly formatted data still wrong | Provenance/ground truth |
+| One SLO for every consumer | Fails fit-for-purpose | Use-case- and criticality-based SLOs |
+| Measuring only rows passing filters | Fake pretty quality scores | Track all eligible/rejected/quarantined |
+| Using LIMIT or dropping nulls to "clean" | Loses needed data, skews denominators | Business rules and completeness checks |
+| Merging customers by matching phone | Wrong linkage, privacy harm | Reviewed entity resolution |
+| Picking last-write-wins | Late events overwrite truth | Source priorities/versions/event times |
+| Fixing dashboards only | Sources and downstream stay wrong | Fix at authoritative sources |
+| No correction events/lineage | Other copies fail to update | Reconcile/notify via lineage |
+| Editing raw values via ad-hoc SQL | Lacks approval/audits | Controlled writes + evidence |
+| Indefinite quarantine | Sensitive copies pile up | TTLs, permissions, deletion |
+| Logging full defective records | Leaks data to SIEM/tickets | Minimal metrics/references |
+| Routing alerts to ownerless groups | Ignored | On-call/triage/escalation |
+| Dismissing quality bugs as "data problems" | Unowned | Owner/steward/technical RACI |
+| Equating accuracy with adding fields | Over-collection and risk | Purpose/minimization |
+| Deducing retention from quality labels | Over-retains or wrongly deletes | Separate purpose-based retention |
+| Replaying without checking deletion states | Resurrects deleted data | Restore/replay revalidation |
+| Treating AI confidence as ground truth | Wrong decisions | Use-case-appropriate verification |
+| Testing with raw production data | Exposes info in CI/dev | Synthetic or reviewed transforms |
+| Loosening rules to raise pass rates | Masks incidents | Review rules and denominators |
+| QA pass means ship without privacy checks | Ignores obligations and rights | Review per data flow and purpose |
+| "Certified" reports missing timestamps | Users trust stale data | Quality versions/states/windows |
 
-## 39. Bài tập tình huống
+## 39. Case exercises
 
-### Tình huống A — Ai là owner của customer_phone?
+### Scenario A — Who owns `customer_phone`?
 
-CRM, Order API và support portal cùng lưu phone. Một khách yêu cầu sửa số; CRM đổi nhưng Order API vẫn dùng số cũ.
+CRM, Order API, and support portal all store phone numbers. A customer requests a number change; CRM updates yet Order API still uses the old number.
 
-**Câu hỏi:** Ai chịu trách nhiệm quyết định giá trị chuẩn? Ai bảo đảm sửa ở downstream?
+**Question:** Who decides the canonical value? Who ensures downstream fixes?
 
-**Gợi ý:** Xác định field-level source of truth, business owner và steward; technical owners thực thi đồng bộ. Phân biệt phone hiện tại và phone gắn với vận đơn đã phát hành; kiểm tra authorization, chứng cứ và retention.
+**Hint:** Define field-level source of truth, business owner, and steward; technical owners execute synchronization. Distinguish current phone from phones bound to already-issued shipments; check authorization, evidence, and retention.
 
-### Tình huống B — KPI completeness 100%
+### Scenario B — 100% completeness KPI
 
-Pipeline bỏ mọi record thiếu status rồi tính tỷ lệ status không null trên tập còn lại, báo 100%.
+A pipeline drops all records missing `status` and computes non-null status percentage on the remaining set, reporting 100%.
 
-**Câu hỏi:** Metric có đáng tin không?
+**Question:** Is the metric trustworthy?
 
-**Gợi ý:** Không; mẫu số đã loại record lỗi. Cần eligible inputs, rejected count, quarantine count và definition của required field theo purpose.
+**Hint:** No; the denominator excluded defective records. Track eligible inputs, rejected counts, quarantine counts, and purpose-based required field definitions.
 
-### Tình huống C — Ledger khác BI
+### Scenario C — Ledger disagrees with BI
 
-BI báo 20 tỷ doanh thu, ledger báo 19,8 tỷ. Data engineer muốn sửa bằng cách trừ tay một khoản.
+BI reports 20 billion revenue while the ledger reports 19.8 billion. A data engineer wants to manually subtract the gap.
 
-**Câu hỏi:** Có nên sửa report ngay không?
+**Question:** Should the report be patched immediately?
 
-**Gợi ý:** Chưa có business source decision. Xác minh grain, refunds, timezone, currency/unit, duplicates và authoritative ledger; owner xác nhận correction, ghi adjustments/version.
+**Hint:** Not without a business source decision. Verify grain, refunds, timezones, currencies/units, duplicates, and the authoritative ledger; owner confirms corrections and logs versioned adjustments.
 
-### Tình huống D — Event đến muộn
+### Scenario D — Late-arriving events
 
-Đối tác gửi sự kiện DELIVERED sau 3 giờ. Pipeline hằng ngày chỉ đọc events có event_time trong 24 giờ gần nhất rồi không backfill.
+A partner sends `DELIVERED` events 3 hours late. The daily pipeline reads only events with `event_time` inside the last 24 hours without backfilling.
 
-**Câu hỏi:** Đây là lỗi accuracy hay timeliness?
+**Question:** Is this an accuracy or timeliness bug?
 
-**Gợi ý:** Có thể là cả hai trên những output khác nhau; cần tách event-time, ingest-time, lateness SLO và correction plan theo consumer.
+**Hint:** Potentially both on different outputs; separate event-time, ingest-time, lateness SLOs, and consumer-specific correction plans.
 
-### Tình huống E — Số điện thoại hợp format nhưng sai người
+### Scenario E — Valid-format phone belonging to wrong person
 
-Mọi phone đều đạt regex và database có unique constraint, nhưng nhân viên phản ánh nhiều số không liên hệ được.
+Every phone passes regex and DB unique constraints, yet staff report many numbers are unreachable.
 
-**Câu hỏi:** Tại sao validity/uniqueness chưa đủ?
+**Question:** Why are validity and uniqueness insufficient?
 
-**Gợi ý:** Format và uniqueness không chứng minh quyền sở hữu/current accuracy. Cần sampling/verification và quy trình cập nhật theo purpose, không tự thu thêm thông tin quá mức.
+**Hint:** Format and uniqueness do not prove ownership/current accuracy. Use sampling/verification and purpose-scoped update flows without collecting excessive extra info.
 
-### Tình huống F — Merge nhầm hồ sơ
+### Scenario F — Wrongly merged profiles
 
-Một batch ghép người có cùng bốn số cuối điện thoại vào một profile, làm support thấy lịch sử của người khác.
+A batch job merges people sharing the last four phone digits into one profile, letting support see another person's history.
 
-**Câu hỏi:** Ai cần được tham gia xử lý?
+**Question:** Who must participate in remediation?
 
-**Gợi ý:** Data owner/steward, technical owner, Security/Privacy theo incident scope, consumers và người chịu trách nhiệm correction/deletion. Không chỉ gọi đây là duplicate issue.
+**Hint:** Data owner/steward, technical owner, Security/Privacy per incident scope, consumers, and correction/deletion handlers. Never dismiss it merely as a duplicate bug.
 
-### Tình huống G — Quarantine dữ liệu lỗi
+### Scenario G — Quarantining defective data
 
-Data team đưa các record sai validation vào bucket mở cho toàn bộ kỹ sư, giữ vô thời hạn để debug.
+The data team dumps validation-failing records into an open bucket readable by all engineers, retained forever for debugging.
 
-**Câu hỏi:** Có phù hợp data quality ownership không?
+**Question:** Does this fit data quality ownership?
 
-**Gợi ý:** Không. Cần technical custodian, nhãn, field minimization, quyền, TTL, review, evidence và cleanup; data owner quyết định xử lý lỗi.
+**Hint:** No. Requires technical custodian, labels, field minimization, narrow permissions, TTL, review, evidence, and cleanup; data owners decide error handling.
 
-### Tình huống H — Nhãn và quality bị nhập nhằng
+### Scenario H — Conflating labels with quality
 
-Dataset được gắn Restricted và một đội khẳng định “vì bảo mật cao nên chất lượng cũng cao”.
+A dataset is tagged Restricted, and a team claims "because security is high, quality must be high too."
 
-**Câu hỏi:** Kết luận có đúng không?
+**Question:** Is that conclusion right?
 
-**Gợi ý:** Không. Classification phản ánh bảo vệ/tác động; accuracy/completeness/freshness phải đo riêng. Cả hai cần liên kết qua quyền và quyết định.
+**Hint:** No. Classification reflects protection/impact; accuracy/completeness/freshness must be measured separately. Both connect through permissions and decisions.
 
-### Tình huống I — Dữ liệu đã xóa quay lại sau backfill
+### Scenario I — Deleted data returns after backfill
 
-Một data engineer replay sáu tháng events để sửa bug, vô tình khôi phục hồ sơ đã xử lý yêu cầu xóa hợp lệ.
+A data engineer replays six months of events to fix a bug, accidentally restoring profiles already processed for valid deletion requests.
 
-**Câu hỏi:** Thiếu trách nhiệm ở bước nào?
+**Question:** Where did accountability fail?
 
-**Gợi ý:** Reprocessing contract chưa kiểm tra deletion state/retention; cần owner + custodian và privacy workflow, kiểm chứng downstream và rollback khắc phục.
+**Hint:** Reprocessing contracts skipped deletion state/retention checks; requires owner + custodian and privacy workflows, downstream verification, and remediation rollbacks.
 
-### Tình huống J — Quality issue không ai nhận
+### Scenario J — Ownerless quality alerts
 
-Báo cáo mỗi ngày alert sai lệch nhưng gửi chung vào một channel; không ai có quyền xác định nguồn đúng hoặc phê duyệt patch.
+Daily reports alert on discrepancies into one shared channel; nobody holds authority to verify the right source or approve patches.
 
-**Câu hỏi:** Cần thiết lập những gì?
+**Question:** What must be established?
 
-**Gợi ý:** Accountable owner, steward, technical/on-call owner, SLA triage, escalation, correction authority và bằng chứng đóng.
+**Hint:** Accountable owner, steward, technical/on-call owner, triage SLAs, escalation, correction authority, and closure evidence.
 
-### Tình huống K — AI model output sai nguồn
+### Scenario K — AI model outputs corrupting sources
 
-Model nội bộ suy luận địa chỉ từ dữ liệu cũ và ghi thẳng vào customer profile. Người dùng không có cách sửa.
+An internal model infers addresses from old data and writes straight to customer profiles. Users have no correction path.
 
-**Câu hỏi:** Lỗ hổng thuộc ownership nào?
+**Question:** Which ownership gaps exist?
 
-**Gợi ý:** Model/data product owner, source owner, quyền ghi và verification. Prediction không phải ground truth; cần kiểm soát correction và privacy review theo tác động.
+**Hint:** Model/data product owner, source owner, write permissions, and verification. Predictions are not ground truth; enforce correction controls and impact-based privacy reviews.
 
-### Tình huống L — Hai consumer cần freshness khác nhau
+### Scenario L — Two consumers needing different freshness
 
-Nhóm vận hành cần trạng thái trong vài phút; BI chỉ cần bản chốt cuối ngày. Cả hai dùng chung pipeline, owner muốn một SLA duy nhất.
+Operations needs status within minutes; BI needs only end-of-day snapshots. Both share one pipeline, and the owner wants a single SLA.
 
-**Câu hỏi:** Thiết kế SLO tốt hơn là gì?
+**Question:** What is a better SLO design?
 
-**Gợi ý:** SLO theo consumer class và mục đích; tách cửa sổ, nguồn, measurement method, mục tiêu và owner quyết định. Có thể chia output hoặc service nếu một pipeline không đáp ứng cả hai.
+**Hint:** Tier SLOs by consumer class and purpose; separate windows, sources, measurement methods, targets, and accountable owners. Split outputs or services if one pipeline cannot satisfy both.
 
-## 40. Checklist triển khai data quality ownership
+## 40. Data quality ownership implementation checklist
 
-### 40.1. Xác định trách nhiệm
+### 40.1. Assigning accountability
 
-- [ ] Mỗi critical data domain/product/asset có accountable business owner.
-- [ ] Có steward, producer, technical custodian và consumers được liệt kê.
-- [ ] Có quy trình thay owner, người thay thế và escalation.
-- [ ] Field/rule critical có người quyết định business semantics.
-- [ ] Quyền approve correction và quyền UPDATE kỹ thuật được tách rõ.
-- [ ] RACI áp cho rule, pipeline, incident, exception và downstream reconciliation.
-- [ ] Dữ liệu dùng nhiều domain có owner đầu ra và owner từng nguồn.
+- [ ] Every critical data domain/product/asset has an accountable business owner.
+- [ ] Stewards, producers, technical custodians, and consumers are listed.
+- [ ] Owner transitions, backups, and escalation paths exist.
+- [ ] Critical fields/rules have someone deciding business semantics.
+- [ ] Correction approval authority is separated from technical `UPDATE` access.
+- [ ] RACI covers rules, pipelines, incidents, exceptions, and downstream reconciliation.
+- [ ] Multi-domain datasets assign output owners alongside source owners.
 
-### 40.2. Ngữ nghĩa và quy tắc
+### 40.2. Semantics and rules
 
-- [ ] Có business glossary, unit, timezone, null semantics và grain.
-- [ ] Source of truth được quyết định theo field khi cần.
-- [ ] Định nghĩa accuracy, completeness, validity, consistency, freshness, uniqueness theo use case.
-- [ ] Mỗi SLI có mẫu số, phạm vi, cửa sổ đo và rule version rõ.
-- [ ] SLO dựa trên consumer impact, không chỉ theo kỹ thuật.
-- [ ] Không coi format/regex pass là chứng minh accuracy.
-- [ ] Có data contract với schema/semantics/version/failure handling.
-- [ ] Có business approval cho rule hoặc state transition quan trọng.
-- [ ] Có trường hợp ngoại lệ hợp lệ và cách review.
+- [ ] Business glossary, units, timezones, null semantics, and grain exist.
+- [ ] Sources of truth defined per field where needed.
+- [ ] Accuracy, completeness, validity, consistency, freshness, and uniqueness defined by use case.
+- [ ] Every SLI states clear denominators, scopes, windows, and rule versions.
+- [ ] SLOs reflect consumer impact, not technical convenience alone.
+- [ ] Format/regex passes never treated as proof of accuracy.
+- [ ] Data contracts cover schemas/semantics/versions/failure handling.
+- [ ] Key rules and state transitions carry business approvals.
+- [ ] Valid exception cases and review paths documented.
 
-### 40.3. Triển khai và kiểm thử
+### 40.3. Implementation and testing
 
-- [ ] Producer validate tại nguồn theo khả năng và mục đích.
-- [ ] Pipeline kiểm tra schema drift, counts, dedup và referential integrity.
-- [ ] Có test timezone, late events, retries, joins, unit conversions và nulls.
-- [ ] Không drop record lỗi âm thầm để làm đẹp dashboard.
-- [ ] Correction/replay idempotent và có version.
-- [ ] Test sử dụng synthetic data hoặc bản biến đổi được duyệt.
-- [ ] Quality monitor chỉ ghi metrics/evidence tối thiểu, không log raw payload.
-- [ ] Dataset quarantine có nhãn, quyền, TTL và owner.
-- [ ] Query kiểm tra dữ liệu có tenant/row/field scope hợp lệ.
-- [ ] Có positive, negative, regression và consumer contract tests.
+- [ ] Producers validate at source within feasibility and purpose.
+- [ ] Pipelines check schema drift, counts, deduplication, and referential integrity.
+- [ ] Tests cover timezones, late events, retries, joins, unit conversions, and nulls.
+- [ ] Failing records never silently dropped to inflate dashboards.
+- [ ] Corrections/replays are idempotent and versioned.
+- [ ] Tests use synthetic data or approved transformations.
+- [ ] Quality monitors log only minimal metrics/evidence—no raw payloads.
+- [ ] Quarantine datasets carry labels, narrow permissions, TTLs, and owners.
+- [ ] Quality check queries enforce valid tenant/row/field scope.
+- [ ] Positive, negative, regression, and consumer contract tests exist.
 
-### 40.4. Vận hành và vòng đời
+### 40.4. Operations and lifecycle
 
-- [ ] Quality incident có coordinator, severity, impact và owner quyết định.
-- [ ] Tác vụ rủi ro có gate/block publication khi chất lượng không đủ.
-- [ ] Exception có allowed uses, người duyệt, expiry và review.
-- [ ] Correction tại authoritative source với evidence và audit phù hợp.
-- [ ] Consumers được thông báo theo data lineage và hậu quả.
-- [ ] Report/data product có measured_at, quality state và version.
-- [ ] Data copies ở BI/search/export/cache/partner được tính tới khi sửa.
-- [ ] Không dùng quality làm lý do thu thêm dữ liệu không cần.
-- [ ] Retention và deletion được quản trị theo purpose và nghĩa vụ riêng.
-- [ ] Backup/restore/replay tái áp xóa và quyền trước khi dùng.
-- [ ] Có review khi schema, purpose, label, provider hoặc SLO thay đổi.
-- [ ] Sự cố chất lượng có privacy/security impact được escalation tương ứng.
-- [ ] Có metrics theo dõi ownership coverage **và** hiệu quả xử lý thật.
+- [ ] Quality incidents assign coordinators, severity, impact, and decision owners.
+- [ ] High-risk actions gate/block publication when quality falls short.
+- [ ] Exceptions specify allowed uses, approvers, expirations, and reviews.
+- [ ] Corrections run at authoritative sources with fitting evidence and audits.
+- [ ] Consumers notified by data lineage and consequences.
+- [ ] Reports/data products carry `measured_at`, quality state, and version.
+- [ ] Copies in BI/search/exports/caches/partners accounted for during fixes.
+- [ ] Quality never used as an excuse to collect unneeded data.
+- [ ] Retention and deletion governed by distinct purposes and obligations.
+- [ ] Backups/restores/replays reapply deletions and permissions before use.
+- [ ] Reviews trigger on schema, purpose, label, provider, or SLO shifts.
+- [ ] Quality incidents with privacy/security impact escalate appropriately.
+- [ ] Metrics track both ownership coverage **and** real remediation effectiveness.
 
 ---
 
-**Điểm cần ghi nhớ:** **Data quality ownership** là trách nhiệm **quyết định thế nào là dữ liệu đúng và đủ cho mục đích, ai phải làm gì khi dữ liệu sai, và cách chứng minh đã khắc phục đến nơi dữ liệu được sử dụng**. Data owner chịu trách nhiệm về quyết định nghiệp vụ và mức chất lượng; steward quản trị definitions/rules; producer và custodian triển khai; consumer xác nhận mức chất lượng phù hợp tác vụ. Một chương trình trưởng thành phải có **source of truth, data contracts, SLI/SLO, RACI, incident/correction workflow, lineage, test và audit**. Chất lượng không cho phép thu hoặc giữ dữ liệu vô hạn: mọi kiểm tra, quarantine, sửa sai, replay và backup vẫn phải tôn trọng **classification, field/record permissions, minimization, retention, deletion và phạm vi chia sẻ đã được phê duyệt**.
-
+**Key takeaway:** **Data quality ownership** is the accountability for **deciding what counts as accurate and sufficient for a purpose, who must act when data fails, and how to prove fixes reached where data is consumed**. Data owners govern business decisions and quality bars; stewards manage definitions/rules; producers and custodians execute; consumers validate task fitness. A mature program maintains **sources of truth, data contracts, SLIs/SLOs, RACI, incident/correction workflows, lineage, tests, and audits**. Quality never authorizes unlimited data collection or retention: all checks, quarantines, edits, replays, and backups must still respect **classification, field/record permissions, minimization, retention, deletion, and approved sharing scope**.

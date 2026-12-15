@@ -1,92 +1,92 @@
-# List filtering cost: chi phí lọc danh sách theo quyền truy cập
+# List filtering cost: the cost of filtering lists by access permissions
 
-## 1. Vì sao lọc danh sách theo quyền vừa khó vừa tốn kém?
+## 1. Why is filtering lists by permissions both hard and expensive?
 
-Một API trả **một tài liệu** có thể lấy resource, gọi policy engine rồi cho phép hoặc từ chối. Nhưng khi trả **danh sách tài liệu**, server phải bảo đảm *từng phần tử* đều được phép xuất hiện trong kết quả. Với hàng trăm nghìn bản ghi, việc đánh giá lần lượt cho từng object có thể tạo ra nhiều truy vấn, chậm phân trang và khiến cache/search/index khó đồng bộ.
+An API returning **a single document** can fetch the resource, call the policy engine, and either permit or deny. However, when returning **a list of documents**, the server must ensure *every single item* is permitted to appear in the results. With hundreds of thousands of records, evaluating each object one by one can generate many queries, slow down pagination, and make caches/search/indexes hard to keep in sync.
 
-Trong module **SECURITY_AUTHORIZATION_FUNDAMENTALS**, quyết định phân quyền xét **subject (chủ thể), action (hành động), resource (tài nguyên), context (ngữ cảnh)**. Việc một người đã xác thực không đồng nghĩa họ được xem mọi hàng. RBAC, ABAC, quyền sở hữu/chia sẻ object và ranh giới tenant phải được thực thi **ở server**, kể cả với `GET /documents`, tìm kiếm, export hay API thống kê.
+In the **SECURITY_AUTHORIZATION_FUNDAMENTALS** module, authorization decisions evaluate **subject, action, resource, and context**. Being authenticated does not mean a user may view every row. RBAC, ABAC, object ownership/sharing, and tenant boundaries must be enforced **server-side**, including on `GET /documents`, search, exports, and analytics APIs.
 
-**List filtering cost** là tổng chi phí cần bỏ ra để trả về *chỉ những phần tử chủ thể được phép xem*; bao gồm I/O database, số lần gọi PDP, truy xuất role/ACL/thuộc tính, bộ nhớ, CPU, phân trang, tính tổng số kết quả và đồng bộ cache. Bài toán không chỉ là tối ưu độ trễ: **lọc nhanh nhưng làm rò rỉ dữ liệu không phải một kết quả đúng**.
+**List filtering cost** is the total cost paid to return *only the items a subject is permitted to see*; it includes database I/O, PDP call counts, role/ACL/attribute lookups, memory, CPU, pagination, computing total counts, and cache synchronization. The problem is not merely minimizing latency: **fast filtering that leaks data is not a correct result**.
 
-Ví dụ giả định:
+Hypothetical example:
 
-- Database có 1.000.000 tài liệu thuộc nhiều tenant; user có quyền xem 1.000 tài liệu.
-- Frontend yêu cầu 20 tài liệu mới nhất.
-- Nếu service tải toàn bộ 1.000.000 dòng, kiểm tra quyền từng dòng rồi chọn 20 dòng, hiệu năng rất kém và tiêu thụ bộ nhớ lớn.
-- Nếu service chỉ lấy 20 dòng đầu tiên từ DB **trước** khi kiểm tra quyền, có thể nhận 0–3 dòng hợp lệ dù còn nhiều tài liệu hợp lệ ở các trang sau; đồng thời `totalCount` có thể làm lộ số tài liệu chưa được phép xem.
+- The database holds 1,000,000 documents across many tenants; the user has permission to view 1,000 documents.
+- The frontend requests the 20 newest documents.
+- If the service loads all 1,000,000 rows, checks permissions row by row, and picks 20, performance is terrible and memory usage is huge.
+- If the service fetches only the first 20 rows from the DB **before** checking permissions, it might get 0–3 valid rows even though many valid documents exist on later pages; meanwhile, `totalCount` can leak the number of unauthorized documents.
 
-**Mục tiêu đúng:** thực thi authorization đủ sớm để không lộ dữ liệu, nhưng tổ chức điều kiện/truy vấn sao cho chi phí tăng theo lượng dữ liệu *có liên quan* thay vì toàn bộ bảng khi có thể.
+**The right goal:** enforce authorization early enough to prevent data leaks, while structuring conditions and queries so cost scales with *relevant* data rather than the entire table whenever possible.
 
-## 2. Phân biệt lọc nghiệp vụ, lọc tenant và lọc quyền đối tượng
+## 2. Distinguishing business filtering, tenant filtering, and object-permission filtering
 
-Một danh sách có thể có nhiều điều kiện, nhưng không nên đánh đồng:
+A list can have many conditions, which must not be conflated:
 
-| Tầng lọc | Ví dụ | Yêu cầu bảo mật |
+| Filtering layer | Example | Security requirement |
 |---|---|---|
-| Lọc nghiệp vụ | `status=ACTIVE`, `type=DOCUMENT`, tìm theo tiêu đề | Thường phục vụ nhu cầu người dùng; không tạo quyền truy cập. |
-| Lọc tenant | `resource.tenant_id = authorized_tenant_id` | Chỉ dùng tenant đã xác minh và kiểm tra membership; không tin query param. |
-| RBAC | Role `viewer` được đọc tài liệu loại `INTERNAL` trong tenant | Role phải có phạm vi và hiệu lực đúng; không áp dụng role tenant A cho B. |
-| ABAC | `classification=RESTRICTED` đòi hỏi MFA cấp 2 | Dùng context/thuộc tính đáng tin và đúng thời điểm. |
-| Object-level / ACL | `owner_id = subject.id` hoặc có grant đọc cụ thể | Kiểm tra từng object hoặc quan hệ được biểu diễn bằng truy vấn tương đương. |
-| Policy composition | Explicit deny, rule ưu tiên, quan hệ cha–con | Bộ lọc phải có cùng ngữ nghĩa với PDP; không tự đơn giản hóa sai rule. |
+| Business filter | `status=ACTIVE`, `type=DOCUMENT`, search by title | Serves user intent; grants no access permissions. |
+| Tenant filter | `resource.tenant_id = authorized_tenant_id` | Use only verified tenant and check membership; never trust query params. |
+| RBAC | Role `viewer` may read `INTERNAL` documents in tenant | Role must have proper scope and validity; never apply tenant A's role to B. |
+| ABAC | `classification=RESTRICTED` requires MFA level 2 | Use trusted, current context/attributes. |
+| Object-level / ACL | `owner_id = subject.id` or specific read grant | Check per object or express relationships via an equivalent query. |
+| Policy composition | Explicit deny, rule precedence, parent–child relations | Filter must share exact semantics with PDP; never oversimplify rules wrongly. |
 
-Lọc `WHERE tenant_id = ...` là **điều kiện cần** của một ứng dụng multi-tenant thông thường, chưa đủ để cấp quyền đọc mọi hàng trong tenant đó. Ngược lại, chỉ lọc theo owner mà không kiểm tra tenant có thể sai nếu ID hoặc dữ liệu quyền được tái sử dụng qua các tenant.
+Filtering `WHERE tenant_id = ...` is a **necessary condition** in a typical multi-tenant app, not sufficient to grant read access to every row in that tenant. Conversely, filtering only by owner without checking tenant can fail if IDs or permission records are reused across tenants.
 
-### Một chính sách mẫu xuyên suốt bài
+### Sample policy used throughout this lesson
 
-Cho phép `document:list` hiển thị document khi:
+Permit `document:list` to display a document when:
 
-1. Subject đã xác thực và được xác minh thuộc `tenant-A` đang hoạt động.
-2. Resource thuộc `tenant-A`, trạng thái `ACTIVE`.
-3. Subject là **owner**, được cấp ACL `document:read`, **hoặc** có role `viewer` trong tenant và tài liệu `INTERNAL`.
-4. Nếu `classification=RESTRICTED`, yêu cầu `mfaLevel >= 2` kể cả khi là owner hoặc được cấp ACL.
-5. Các điều kiện explicit deny khác (nếu có) vẫn phải được áp dụng; mọi trường hợp không hợp lệ bị từ chối.
+1. Subject is authenticated and verified as active in `tenant-A`.
+2. Resource belongs to `tenant-A` and has status `ACTIVE`.
+3. Subject is the **owner**, has an explicit `document:read` ACL grant, **or** holds the `viewer` role in the tenant and the document is `INTERNAL`.
+4. If `classification=RESTRICTED`, require `mfaLevel >= 2` even for owners or ACL grantees.
+5. Any other explicit deny conditions (if present) still apply; all invalid cases are denied.
 
-Đây là **policy minh họa**. Một hệ thống thật phải bổ sung logic khi có group, ACL kế thừa, trạng thái chia sẻ, tenant override và những quy tắc deny khác. Danh sách và endpoint đọc chi tiết nên có cùng định nghĩa quyền xem từng tài liệu, trừ khi sản phẩm có action `list`/`read` khác nhau được mô tả rõ.
+This is an **illustrative policy**. Real systems must add logic for groups, inherited ACLs, sharing states, tenant overrides, and other deny rules. List endpoints and detail-read endpoints should share the same definition of read permission per document unless the product explicitly defines distinct `list` and `read` actions.
 
-## 3. Ba chiến lược lọc và chi phí tương ứng
+## 3. Three filtering strategies and their respective costs
 
-| Chiến lược | Cách hoạt động | Độ phức tạp/rủi ro chính | Khi nào phù hợp |
+| Strategy | How it works | Key complexity/risk | When suitable |
 |---|---|---|---|
-| **Filter-after-fetch** | DB lấy candidate, app/PDP kiểm tra từng object rồi bỏ phần tử không hợp lệ | I/O lớn, N+1, phân trang không đầy, có nguy cơ lọt metadata/count | Tập ứng viên rất nhỏ; dùng có kiểm soát, **không** tải toàn bảng. |
-| **Query pushdown** | Biên dịch điều kiện quyền thành `WHERE`, `EXISTS`, JOIN/RLS ngay trên DB | Cần bảo đảm tương đương ngữ nghĩa policy; query/index phức tạp | Quyền có thể diễn đạt chính xác bằng dữ liệu quan hệ đáng tin cậy. |
-| **Hybrid / candidate + PDP** | DB áp dụng các điều kiện chắc chắn, PDP kiểm tra chi tiết nhóm ứng viên | Có thể phải quét nhiều batch, khó tính count/page ổn định | ABAC/policy phức tạp không thể chuyển toàn bộ xuống DB. |
+| **Filter-after-fetch** | DB fetches candidates, app/PDP checks each object and drops unauthorized items | High I/O, N+1, incomplete pages, risk of leaking metadata/counts | Very small candidate set; use with bounds, **never** load the whole table. |
+| **Query pushdown** | Compiles permission conditions into `WHERE`, `EXISTS`, JOIN/RLS directly in DB | Must prove semantic equivalence with policy; complex queries/indexes | Permissions can be expressed accurately via trusted relational data. |
+| **Hybrid / candidate + PDP** | DB applies guaranteed necessary conditions, PDP checks candidate groups in detail | May scan multiple batches, hard to compute stable counts/pages | Complex ABAC/policies that cannot be moved entirely into the DB. |
 
-Một **bộ lọc trước (prefilter)** trong chiến lược hybrid phải được thiết kế cẩn thận: để giữ đủ kết quả, prefilter cần là một **điều kiện cần** của mọi `ALLOW` (tập ứng viên là **superset** của các hàng được phép), không được tự ý lọc bỏ hàng hợp lệ. Ví dụ tenant và trạng thái là điều kiện cần trong policy ở phần trên; `owner_id = user` **không** phải điều kiện cần vì user có thể đọc qua ACL hoặc role.
+A **prefilter** in the hybrid strategy must be designed carefully: to avoid dropping valid results, the prefilter must be a **necessary condition** for every `ALLOW` (the candidate set is a **superset** of permitted rows), never arbitrarily filtering out valid rows. For instance, tenant and status are necessary conditions in the policy above; `owner_id = user` is **not** a necessary condition because users can read via ACLs or roles.
 
-Đồng thời, prefilter **không được thay thế bước PDP cuối** nếu nó mới kiểm tra được một phần điều kiện. Hai trường hợp phải phân biệt:
+At the same time, a prefilter **must not replace the final PDP step** if it checks only partial conditions. Distinguish two cases:
 
-- **Exact pushdown:** truy vấn thực thi toàn bộ policy với ngữ nghĩa tương đương, có thể trả thẳng những hàng đã được cho phép.
-- **Conservative candidate pushdown:** DB chỉ giảm ứng viên; mỗi hàng cuối cùng phải qua policy đầy đủ trước khi được đưa vào response.
+- **Exact pushdown:** the query enforces the full policy with equivalent semantics and may directly return authorized rows.
+- **Conservative candidate pushdown:** the DB merely narrows candidates; every final row must pass full policy evaluation before entering the response.
 
-## 4. Mô hình hóa chi phí để chọn phương án
+## 4. Cost modeling to choose an approach
 
-Có thể ước lượng chi phí khái niệm:
+Conceptual cost can be estimated as:
 
 \[
 T_{list} \approx T_{db} + T_{entitlements} + N_{eval}\,t_{eval} + T_{serialize} + T_{network}
 \]
 
-Trong đó `N_eval` là số object cần PDP đánh giá và `t_eval` là chi phí đánh giá trung bình; tổng thực tế còn phụ thuộc chạy song song, cache, contention, network và độ lệch dữ liệu. Nếu mỗi object còn gọi DB riêng để tìm ACL/owner, chi phí xuất hiện dạng **N+1 queries**: một truy vấn lấy danh sách cộng khoảng `N` truy vấn phụ. Độ trễ có thể tăng mạnh khi `N` lớn và có tranh chấp kết nối.
+Where `N_eval` is the number of objects the PDP must evaluate and `t_eval` is average evaluation cost; real totals also depend on parallelism, caching, contention, network, and data skew. If each object makes extra DB calls for ACL/owner, cost manifests as **N+1 queries**: one list query plus roughly `N` auxiliary queries. Latency can climb steeply when `N` is large and connections contend.
 
-Giả sử mật độ tài liệu được phép trong tập candidate là `p = 0,001` (0,1%) và kết quả phân bố ngẫu nhiên đồng đều. Để tìm được 20 bản ghi hợp lệ bằng cách quét tuần tự, số candidate kỳ vọng khoảng `20 / p = 20.000`. **Đây chỉ là minh họa toán học**, không phải benchmark; dữ liệu thực có thể tập trung theo tenant hoặc thời điểm nên số quét khác hẳn. `LIMIT 20` **trước** khi lọc quyền thường không cho ra 20 kết quả hợp lệ.
+Suppose permitted documents appear in the candidate set at density `p = 0.001` (0.1%), uniformly distributed at random. To find 20 valid records by sequential scanning, the expected number of candidates is roughly `20 / p = 20,000`. **This is purely a mathematical illustration**, not a benchmark; real data may cluster by tenant or timestamp, yielding very different scan counts. Putting `LIMIT 20` **before** permission filtering usually fails to return 20 valid results.
 
-Với exact query pushdown, DB có thể tận dụng index để chỉ đọc phần nhỏ dữ liệu. Tuy nhiên, `OR`, join ACL lớn, thuộc tính ABAC thay đổi và sort phức tạp có thể khiến query chậm; cần xem execution plan thực tế, không mặc định mọi điều kiện SQL đều hiệu quả.
+With exact query pushdown, the DB can leverage indexes to read only a small slice of data. However, `OR` clauses, large ACL joins, volatile ABAC attributes, and complex sorts can slow queries down; inspect actual execution plans rather than assuming all SQL predicates are fast.
 
-### Các chỉ số chi phí cần phân biệt
+### Cost metrics to distinguish
 
-- **Số candidate được quét** khác **số hàng trả về**, nhất là khi dùng hybrid.
-- **Số lần đánh giá policy** khác **số lần gọi mạng**: một batch request vẫn có thể thực hiện N phép kiểm tra hoặc N lần lookup bên trong.
-- **Chi phí count** khác **chi phí lấy một trang**: `COUNT(*)` trên tất cả hàng hợp lệ có thể phải quét nhiều hơn truy vấn trả 20 hàng.
-- **Tỉ lệ cache hit** chỉ có ích nếu kết quả cache còn hợp lệ khi role, resource, policy hoặc context đổi.
-- **P95/P99** và dữ liệu tenant có ACL rộng thường quan trọng hơn latency trung bình trong đo lường thực tế.
+- **Candidates scanned** differs from **rows returned**, especially in hybrid mode.
+- **Policy evaluations** differs from **network calls**: one batch request can still perform N checks or N internal lookups.
+- **Count cost** differs from **page-fetch cost**: `COUNT(*)` across all valid rows may scan far more than fetching a 20-row page.
+- **Cache hit rate** helps only when cached results remain valid across role, resource, policy, and context changes.
+- **P95/P99** and tenants with huge ACLs usually matter more than average latency in production measurements.
 
-## 5. Sai lầm phổ biến: phân trang trước rồi mới lọc quyền
+## 5. Common mistake: paginating first, filtering permissions later
 
-Mã sau có vẻ đơn giản nhưng tạo ra cả rủi ro hiệu năng lẫn tính đúng đắn:
+The following code looks simple yet introduces both performance and correctness risks:
 
 ```ts
-// KHÔNG PHÙ HỢP CHO LIST LỚN: phân trang candidate rồi mới authorize.
+// UNSUITABLE FOR LARGE LISTS: paginates candidates before authorizing.
 async function listDocumentsUnsafe(user: User, page: number) {
   const rows = await db.documents.findMany({
     skip: page * 20,
@@ -101,22 +101,22 @@ async function listDocumentsUnsafe(user: User, page: number) {
 
   return {
     data: visible,
-    totalCount: await db.documents.count() // NGUY HIỂM: có thể tiết lộ count tổng.
+    totalCount: await db.documents.count() // DANGEROUS: can leak global count.
   };
 }
 ```
 
-Vấn đề gồm: (1) không lọc tenant ở DB; (2) `take: 20` chạy trước authorization khiến trang thưa hoặc rỗng giả; (3) `skip` trên dữ liệu chưa được phép xem có thể làm thông tin phân trang và kết quả biến đổi khó giải thích; (4) N lần PDP gọi có thể chậm; (5) trả `totalCount` toàn hệ thống có thể tiết lộ quy mô dữ liệu khác tenant; (6) vòng lặp load toàn bộ row, kể cả trường nhạy cảm, vào tầng app trước khi kiểm tra quyền.
+Issues include: (1) no tenant filter in DB; (2) `take: 20` runs before authorization, leaving sparse or falsely empty pages; (3) `skip` over unauthorized data makes pagination offsets and results unpredictable; (4) N PDP calls can be slow; (5) returning system-wide `totalCount` exposes data volume of other tenants; (6) the loop loads full rows, including sensitive fields, into the app layer before permission checks.
 
-Một số hệ thống dùng **giải pháp tệ hơn**: tải toàn bộ bảng về memory rồi `.filter(...)`. Cách này còn gây áp lực RAM, GC, kết nối DB, response timeout và làm tăng phạm vi dữ liệu nhạy cảm mà service xử lý. Không thể “sửa” bằng cách ẩn bớt kết quả ở frontend vì response server đã chứa dữ liệu.
+Some systems adopt a **worse workaround**: loading the entire table into memory and calling `.filter(...)`. This piles on RAM pressure, GC pauses, DB connection exhaustion, response timeouts, and expands the sensitive data footprint inside the service. It cannot be "fixed" by hiding items on the frontend because the server response already carries the data.
 
-## 6. Query pushdown: lọc quyền ngay trong truy vấn SQL
+## 6. Query pushdown: filtering permissions directly in SQL
 
-Với policy mẫu ở mục 2, một truy vấn PostgreSQL có thể diễn đạt chính xác các điều kiện owner, ACL, role và MFA **nếu các predicate phản ánh đầy đủ policy hiện hành**:
+For the sample policy in Section 2, a PostgreSQL query can accurately express owner, ACL, role, and MFA conditions **provided the predicates fully reflect active policy**:
 
 ```sql
 -- :authorized_tenant_id, :subject_id, :has_viewer_role, :mfa_level
--- đều do server xác minh; KHÔNG đọc quyền trực tiếp từ body/query client.
+-- are all server-verified; NEVER read permissions from client body/query.
 SELECT d.id, d.title, d.updated_at
 FROM documents AS d
 WHERE d.tenant_id = :authorized_tenant_id
@@ -139,13 +139,13 @@ ORDER BY d.updated_at DESC, d.id DESC
 LIMIT :page_size_plus_one;
 ```
 
-Điều kiện `tenant_id`, `status`, owner/ACL/role và MFA được kiểm tra trước khi đưa hàng vào kết quả. `EXISTS` thường tránh nhân bản hàng như một JOIN ACL một-nhiều, nhưng hiệu năng phụ thuộc index và thống kê dữ liệu. `:page_size_plus_one` dùng để xác định còn trang tiếp theo; **không** cấp quyền trả những hàng chưa qua policy.
+`tenant_id`, `status`, owner/ACL/role, and MFA conditions are checked before rows enter the result set. `EXISTS` generally avoids multiplying rows like a one-to-many ACL JOIN, though performance depends on indexes and table statistics. `:page_size_plus_one` detects whether another page exists; it **never** authorizes returning unchecked rows.
 
-**Điều kiện áp dụng:** truy vấn này chỉ là exact pushdown đối với **policy mẫu đã nêu**, khi ACL lưu đầy đủ và role/MFA đã xác minh đúng phạm vi; nếu policy còn explicit deny, group membership, owner thuộc namespace khác, quyền kế thừa từ folder hay giới hạn theo workflow thì phải thêm các điều kiện tương ứng hoặc dùng bước PDP bổ sung. Không được mặc nhiên coi SQL là đủ chỉ vì nó chứa `tenant_id` và `owner_id`.
+**Applicability conditions:** this query is an exact pushdown only for the **stated sample policy** when ACLs are stored completely and role/MFA are verified in scope; if policy includes explicit denys, group memberships, cross-namespace owners, folder-inherited permissions, or workflow restrictions, add corresponding predicates or use an additional PDP step. Never assume SQL is sufficient merely because it includes `tenant_id` and `owner_id`.
 
-### Từ `EXISTS` đến index
+### From `EXISTS` to indexes
 
-Index cần dựa trên query plan và tần suất truy cập. Các lựa chọn **để bắt đầu thử nghiệm** có thể là:
+Indexes must follow query plans and access frequency. Initial options **to start testing** might be:
 
 ```sql
 CREATE INDEX idx_documents_tenant_status_updated
@@ -159,37 +159,37 @@ CREATE INDEX idx_documents_tenant_owner
   ON documents (tenant_id, owner_id, updated_at DESC, id DESC);
 ```
 
-Đây **không phải bộ index bắt buộc**; chúng tăng chi phí ghi, storage và bảo trì. Các truy vấn nhiều `OR` có thể không dùng index như kỳ vọng. Cần đánh giá `EXPLAIN (ANALYZE, BUFFERS)` trên **dữ liệu thử nghiệm không nhạy cảm** có phân bố tương tự production, kiểm tra số hàng quét, heap fetch, sort và khả năng kế hoạch bị lệch khi tenant lớn/nhỏ khác nhau. Chỉ chạy phân tích tác động cao trên production khi có quy trình vận hành phù hợp.
+This is **not a mandatory index set**; indexes add write, storage, and maintenance costs. Queries with multiple `OR`s may not use indexes as expected. Run `EXPLAIN (ANALYZE, BUFFERS)` on **non-sensitive test data** mirroring production distributions, inspecting scanned rows, heap fetches, sorts, and plan shifts between large and small tenants. Run high-impact analysis on production only under proper operational procedures.
 
-### Row-Level Security (RLS) và tenant
+### Row-Level Security (RLS) and tenants
 
-RLS của database có thể là lớp bảo vệ bổ sung: ngăn query vô ý trả hàng thuộc tenant khác, kể cả khi một endpoint quên điều kiện WHERE. Nhưng RLS chỉ an toàn khi **DB role không bypass RLS**, tenant/subject context được thiết lập từ server đáng tin và được reset đúng khi kết nối tái sử dụng. Nó cũng cần quy tắc cập nhật, kiểm toán và kiểm thử riêng.
+Database RLS can act as defense in depth: preventing queries from accidentally returning another tenant's rows even if an endpoint omits a WHERE clause. Yet RLS is safe only when the **DB role does not bypass RLS**, tenant/subject context is set by a trusted server, and context is properly reset upon connection reuse. It also requires dedicated migration, auditing, and testing rules.
 
-RLS **không tự thay thế** policy cấp chức năng (ví dụ chỉ `admin` mới được `report:export`) hoặc các điều kiện ABAC phụ thuộc MFA/request context mà DB không biết. Khi dùng RLS, kiểm thử phải bao phủ pool connection, transaction, đường background job và thao tác bulk.
+RLS **does not automatically replace** action-level policies (e.g., only `admin` may run `report:export`) or ABAC conditions depending on MFA/request context unknown to the DB. When using RLS, tests must cover connection pools, transactions, background job paths, and bulk operations.
 
-## 7. Khi không thể chuyển toàn bộ policy xuống database
+## 7. When the full policy cannot be pushed down to the database
 
-Có những điều kiện khó biểu diễn chính xác trong SQL: quan hệ quyền ở external authorization service, chính sách ABAC phức tạp, quyết định dựa trên chứng thực MFA mới nhất hoặc rule phụ thuộc engine khác. Khi đó, **hybrid filtering** là hướng thực tế:
+Some conditions are hard to express accurately in SQL: permissions in an external authorization service, complex ABAC policies, decisions based on fresh MFA challenges, or rules tied to another engine. In those cases, **hybrid filtering** is practical:
 
 ```mermaid
 flowchart TD
-  A[Request list từ subject đã xác thực] --> B[Resolve tenant, roles, policy/context]
-  B --> C[DB prefilter theo điều kiện cần đáng tin]
-  C --> D[Candidate batch có sort ổn định]
+  A[List request from authenticated subject] --> B[Resolve tenant, roles, policy/context]
+  B --> C[DB prefilter using trusted necessary conditions]
+  C --> D[Candidate batch with stable sort]
   D --> E[Batch PDP evaluate: subject/action/resource/context]
   E --> F{ALLOW?}
-  F -->|Có| G[Thêm vào trang kết quả]
-  F -->|DENY| H[Không trả row cho client]
-  F -->|ERROR| X[Fail closed, báo lỗi hoặc dừng theo hợp đồng]
-  G --> I{Đủ page hoặc hết candidate?}
+  F -->|Yes| G[Append to result page]
+  F -->|DENY| H[Do not return row to client]
+  F -->|ERROR| X[Fail closed, return error or stop per contract]
+  G --> I{Page full or candidates exhausted?}
   H --> I
-  I -->|Chưa| C
-  I -->|Đủ| J[Response chỉ gồm authorized rows + cursor an toàn]
+  I -->|Not yet| C
+  I -->|Done| J[Response with authorized rows + safe cursor only]
 ```
 
-Tối ưu thường dùng **batch evaluate** để giảm overhead mạng và tránh N+1 load metadata. Tuy nhiên, batch API phải bảo đảm policy đánh giá **riêng từng resource**, không dùng kết quả cho object đầu tiên để cấp quyền cả batch. Giới hạn batch size và concurrency để tránh PDP/DB bị quá tải khi tỷ lệ hàng hợp lệ thấp.
+Optimizations typically use **batch evaluate** to cut network overhead and avoid N+1 metadata loads. However, the batch API must evaluate policy **per resource**, never using the first object's result to grant the whole batch. Cap batch size and concurrency to prevent overloading PDP/DB when the authorization rate is low.
 
-### Skeleton TypeScript cho phương án hybrid
+### TypeScript skeleton for the hybrid approach
 
 ```ts
 type Candidate = { id: string; tenantId: string; updatedAt: string };
@@ -202,11 +202,11 @@ async function listVisibleDocuments(
 ) {
   const safePageSize = Math.min(Math.max(pageSize, 1), 50);
   const results: Candidate[] = [];
-  let scanCursor = cursor; // cursor trỏ tới candidate cuối ĐÃ XÉT.
+  let scanCursor = cursor; // cursor points to last EXAMINED candidate.
   let exhausted = false;
 
   while (results.length < safePageSize && !exhausted) {
-    // Phần prefilter phải là tập bao của mọi resource có thể ALLOW.
+    // Prefilter must be a superset of every resource that can ALLOW.
     const batch = await documentRepository.listCandidates({
       authorizedTenantId: principal.activeTenantId,
       status: "ACTIVE",
@@ -219,8 +219,8 @@ async function listVisibleDocuments(
       break;
     }
 
-    // PDP nhận thông tin resource đáng tin và đánh giá từng candidate.
-    // evaluateBatch phải trả verdict theo đúng ID/version đầu vào.
+    // PDP receives trusted resource info and evaluates each candidate.
+    // evaluateBatch must return verdicts matching exact input IDs/versions.
     const decisions: Map<string, Verdict> =
       await policyEngine.evaluateBatch(principal, "document:read", batch);
 
@@ -234,137 +234,137 @@ async function listVisibleDocuments(
       if (results.length === safePageSize) break;
     }
 
-    // Có thể còn candidate trong batch chưa xét nếu trang đã đầy.
-    // Không kết luận hết dữ liệu chỉ dựa trên batch ngắn lúc đó.
+    // Unexamined candidates may remain in the batch if page filled.
+    // Do not conclude data is exhausted based solely on short batch here.
     if (results.length === safePageSize) break;
     if (batch.length < 100) exhausted = true;
   }
 
   return {
     items: results,
-    // Cursor phía client phải được mã hóa/đóng gói an toàn ở API layer.
+    // Client-facing cursor must be encrypted/wrapped safely at the API layer.
     nextCursor: exhausted ? null : scanCursor
   };
 }
 ```
 
-**Giới hạn minh họa quan trọng:** ví dụ chỉ cho thấy ý tưởng quét candidate rồi PDP đánh giá; chưa có transaction/snapshot, chưa có giới hạn **tổng lượng quét**, chưa xử lý policy/role đổi giữa request, và chưa tính chính xác `hasNextPage`. Nếu batch 100 hàng có hàng chưa được xét do trang đã đầy, dùng `scanCursor` từ **candidate cuối đã xét**, không phải cuối batch; batch có thể được quét lại từ đúng vị trí ở request sau. Logic `exhausted` và `nextCursor` cần được kiểm thử khi batch nhỏ hơn limit, khi vừa đủ trang và khi quyền thay đổi.
+**Important illustrative limitations:** the example merely demonstrates scanning candidates and calling PDP; it lacks transactions/snapshots, a cap on **total scanned rows**, handling for mid-request policy/role changes, and exact `hasNextPage` calculation. If a 100-row batch still has unexamined rows when the page fills, advance `scanCursor` to the **last examined candidate**, not the end of the batch; the next request can resume scanning from that exact spot. `exhausted` and `nextCursor` logic must be tested when batches are smaller than the limit, when pages fill exactly, and when permissions change.
 
-**Không trả trực tiếp** `id`/timestamp của candidate chưa được phép xem trong cursor JSON. Cursor có thể mang thông tin tài nguyên bị từ chối; cần token cursor **opaque có bảo mật tính toàn vẹn và bảo mật nội dung** (ví dụ mã hóa xác thực) hoặc trạng thái phía server. **Chỉ ký HMAC** bảo vệ chống sửa nhưng không che giấu thông tin bên trong. Cursor nên ràng buộc subject, tenant, filter, sort, policy/entitlement snapshot và thời hạn; nếu các điều kiện thay đổi, có thể từ chối và yêu cầu lấy lại từ đầu.
+**Never return raw** `id`/timestamps of unauthorized candidates in JSON cursors. A cursor can leak info about denied resources; use an **opaque cursor token with integrity and confidentiality protection** (e.g., authenticated encryption) or server-side state. **HMAC signing alone** prevents tampering but does not hide the contents inside. Cursors should bind subject, tenant, filters, sort, policy/entitlement snapshot, and expiration; if conditions change, reject and require restarting from the beginning.
 
-Đối với hệ thống có SLA nghiêm ngặt, cần cơ chế **scan budget** và hành vi khi vượt ngưỡng. Có thể giới hạn lượng quét rồi trả lỗi/trạng thái có thể tiếp tục theo hợp đồng, nhưng không được trả các phần tử chưa qua PDP hoặc nói trang đã hết khi chưa biết. Đừng sử dụng cached `ALLOW` stale để đạt mục tiêu latency.
+Systems with strict SLAs need a **scan budget** mechanism and defined behavior when exceeded. You can cap scanned candidates and return a resumable error/status per contract, yet never return rows unverified by the PDP or falsely claim the list ended when unknown. Never use stale cached `ALLOW`s to hit latency targets.
 
-## 8. Phân trang an toàn, sắp xếp ổn định và tổng số kết quả
+## 8. Safe pagination, stable sorting, and total result counts
 
-### 8.1. Pagination phải diễn ra trên tập đã được cấp quyền
+### 8.1. Pagination must operate on the authorized set
 
-Nếu exact SQL pushdown, `ORDER BY` và `LIMIT` được áp dụng trên những hàng đã thỏa quyền, nên dễ duy trì kích thước trang chính xác. Nếu hybrid, service có thể cần nhiều batch candidate để lấp đầy trang và phải nhớ **vị trí cuối đã đánh giá**, không lấy offset theo số kết quả đã trả.
+With exact SQL pushdown, `ORDER BY` and `LIMIT` operate directly on authorized rows, making exact page sizes straightforward. With hybrid filtering, the service may need multiple candidate batches to fill a page and must track the **last evaluated position**, rather than offsetting by the number of returned items.
 
-Sắp xếp bằng khóa **xác định và duy nhất**, ví dụ `(updated_at DESC, id DESC)`. Keyset pagination thường hiệu quả hơn `OFFSET` lớn vì tránh bỏ qua nhiều hàng trước đó, nhưng **không tự giải quyết** việc quyền/nguồn dữ liệu thay đổi khi người dùng đi qua các trang. Khi dữ liệu hoặc policy đổi giữa các request, cần xác định nhất quán theo snapshot, phiên bản hoặc chấp nhận có thể thiếu/lặp theo hợp đồng API.
+Sort using a **deterministic, unique key**, such as `(updated_at DESC, id DESC)`. Keyset pagination usually outperforms large `OFFSET`s by skipping fewer prior rows, yet **does not by itself solve** shifting permissions or underlying data while a user pages through results. When data or policies change across requests, specify snapshot/version consistency or accept potential gaps/duplicates per API contract.
 
-Ví dụ tiếp tục exact SQL với keyset cursor chỉ khi có cursor hợp lệ:
+Example extending exact SQL with a keyset cursor only when a valid cursor is present:
 
 ```sql
--- Thêm vào truy vấn lọc quyền ở mục 6, cùng tập WHERE đã được xác minh:
+-- Appended to the permission-filtered query in Section 6, with the same verified WHERE:
 AND (d.updated_at, d.id) < (:cursor_updated_at, :cursor_id)
 ORDER BY d.updated_at DESC, d.id DESC
 LIMIT :page_size_plus_one;
 ```
 
-Đoạn SQL là **phần nối của truy vấn ở mục 6**, không phải câu SELECT độc lập. Không đưa predicate cursor từ dữ liệu người dùng chưa được xác thực; kiểm tra cursor ràng buộc với filter, tenant, sort và phiên bản policy.
+This SQL snippet is a **continuation of the Section 6 query**, not a standalone SELECT. Never inject cursor predicates from unvalidated user input; verify the cursor binds to filters, tenant, sort, and policy version.
 
-### 8.2. `totalCount`, facets và autocomplete có thể làm lộ dữ liệu
+### 8.2. `totalCount`, facets, and autocomplete can leak data
 
-Không trả `COUNT(*)` toàn bảng rồi lọc `items` riêng; con số đó có thể tiết lộ sự tồn tại của dữ liệu ở tenant khác. Nếu API thực sự cần `totalCount`, truy vấn đếm phải thực thi **cùng điều kiện quyền** như danh sách; với hybrid, tính count chính xác có thể tốn chi phí tương đương quét và kiểm tra toàn bộ candidate. Facet (`classification`, `owner`, `status`) và autocomplete cũng phải tính trên dữ liệu được phép xem.
+Never return a full-table `COUNT(*)` while filtering `items` separately; that figure can reveal data existence in other tenants. If the API truly needs `totalCount`, the count query must enforce the **exact same permission conditions** as the list; in hybrid mode, computing exact counts can cost as much as scanning and evaluating every candidate. Facets (`classification`, `owner`, `status`) and autocomplete must likewise compute over permitted data only.
 
-Các lựa chọn giao diện thường hợp lý hơn: chỉ trả `hasNextPage`, cho biết số item *trong trang hiện tại*, hoặc trì hoãn count chính xác khi cần. Nếu dùng count xấp xỉ, phải giải thích sai số và **không làm lộ thống kê từ tập tài nguyên không được cấp quyền**. Với thống kê công khai/đa tenant, cần policy riêng về nội dung tổng hợp được phép công bố; không tự giả định aggregated data là an toàn.
+More sensible UI alternatives include returning only `hasNextPage`, showing the count *in the current page*, or deferring exact counts when needed. If using approximate counts, document error bounds and **never leak statistics from unauthorized resources**. For public/multi-tenant statistics, establish explicit policies on publishable aggregates; never assume aggregated data is automatically safe.
 
-### 8.3. Metadata và timing cũng là bề mặt rò rỉ
+### 8.3. Metadata and timing are also leak surfaces
 
-Tên file, ID, sort key, cursor, thông báo “found 0 but scanned 20.000”, response size, metrics trả qua API hoặc thông tin lỗi có thể tiết lộ điều gì đó về các đối tượng bị từ chối. Khi thiết kế response, chỉ công bố metadata đã có policy cho phép, và tránh đưa debug info chi tiết ra client. Chênh lệch timing khó loại bỏ tuyệt đối; có thể giảm tác động bằng giới hạn rate, nhất quán xử lý lỗi và không cung cấp oracle truy vấn vô hạn.
+Filenames, IDs, sort keys, cursors, messages like "found 0 after scanning 20,000," response sizes, API-exposed metrics, or error details can leak information about denied objects. When designing responses, expose only policy-permitted metadata and avoid returning verbose debug info to clients. Timing differences are hard to eliminate completely; mitigate impact via rate limits, uniform error handling, and avoiding unlimited query oracles.
 
-## 9. ACL/group membership, chỉ mục quyền và cache
+## 9. ACL/group memberships, permission indexes, and caching
 
-Phương án join ACL trực tiếp có thể khó mở rộng khi hàng trăm nghìn nhóm, quyền kế thừa hoặc quan hệ nhiều tầng. Có thể cân nhắc **authorization index / materialized permission**: lưu tập `(subject_or_group, resource, action, tenant)` được phép để lọc nhanh; hoặc precompute một permission bitmap tùy công nghệ.
+Direct ACL joins may struggle to scale across hundreds of thousands of groups, inherited permissions, or multi-level relations. Consider an **authorization index / materialized permission**: storing permitted `(subject_or_group, resource, action, tenant)` tuples for fast filtering, or precomputing permission bitmaps depending on technology.
 
-Nhưng chi phí sẽ dịch từ **đường đọc** sang **đường cập nhật quyền**. Khi user bị xóa khỏi group, owner đổi, ACL bị thu hồi, resource chuyển tenant, classification đổi hoặc policy version tăng, chỉ mục quyền phải được cập nhật hoặc không còn được dùng. **Một permission index stale vẫn tạo lỗ hổng**, dù query nhanh.
+However, cost shifts from the **read path** to the **permission update path**. Whenever a user leaves a group, ownership changes, an ACL is revoked, a resource moves tenants, classification changes, or policy version increments, the permission index must be updated or invalidated. **A stale permission index still creates a vulnerability**, regardless of how fast the query runs.
 
-| Tối ưu | Lợi ích | Điều kiện an toàn |
+| Optimization | Benefit | Safety condition |
 |---|---|---|
-| Resolve role/group một lần/request | Giảm lookup lặp | Dữ liệu quyền đúng tenant, còn hiệu lực; xử lý lỗi fail closed. |
-| Batch load ACL cho nhiều resource | Giảm N+1 | Match đúng resource ID, tenant, policy, không trộn kết quả. |
-| Decision cache | Giảm số lần PDP đánh giá | Cache key chứa dependency và version, TTL/invalidation đáp ứng yêu cầu thu hồi. |
-| Materialized permission index | Lọc danh sách nhanh | Có version/invalidation, cơ chế cập nhật an toàn và kiểm tra nhất quán. |
-| RLS hoặc query predicate | DB ngăn trả hàng sai phạm vi | Context từ server, policy đúng, DB role/pool cấu hình an toàn. |
-| Giảm số trường trong SELECT | Giảm I/O và dữ liệu nhạy cảm trong app | Không lấy thiếu thuộc tính mà PDP cần; chỉ serialize hàng được cấp quyền. |
+| Resolve role/group once per request | Cuts duplicate lookups | Permission data tenant-accurate, active; fail-closed error handling. |
+| Batch load ACLs for multiple resources | Eliminates N+1 | Match exact resource ID, tenant, policy; never mix results. |
+| Decision cache | Cuts PDP evaluations | Cache key includes dependencies and versions; TTL/invalidation meets revocation bounds. |
+| Materialized permission index | Fast list filtering | Versioning/invalidation, safe update mechanism, and consistency checks. |
+| RLS or query predicates | DB prevents out-of-scope rows | Server-sourced context, accurate policy, safely configured DB role/pool. |
+| Fewer columns in SELECT | Cuts I/O and sensitive data in app | Do not omit PDP-required attributes; serialize only permitted rows. |
 
-Với cache **list result**, key phải ràng buộc principal, tenant, filter, sort, action, policy version, entitlement version và các dependency resource phù hợp. Chỉ cache theo `tenantId` dễ trả danh sách của user A cho user B trong cùng tenant khi ACL khác nhau. Với cache **decision**, key cần ít nhất subject, action, resource, tenant và context/policy/entitlement/resource versions thực tế. Nếu không thể chứng minh kết quả `ALLOW` còn mới, không tái sử dụng nó cho dữ liệu nhạy cảm.
+For **list result** caches, keys must bind principal, tenant, filters, sort, action, policy version, entitlement version, and relevant resource dependencies. Caching solely by `tenantId` risks serving user A's list to user B in the same tenant when ACLs differ. For **decision** caches, keys need at least subject, action, resource, tenant, and actual context/policy/entitlement/resource versions. If an `ALLOW` cannot be proven fresh, never reuse it for sensitive data.
 
-## 10. TOCTOU, nhất quán và bước đọc dữ liệu thực tế
+## 10. TOCTOU, consistency, and actual data reads
 
-List filtering không dừng ở việc tìm các ID được phép; sau đó thường còn truy vấn chi tiết, thumbnail hoặc nội dung. Giữa hai bước này, owner, ACL hoặc trạng thái resource có thể đổi (**time-of-check/time-of-use**).
+List filtering does not stop at finding permitted IDs; follow-up steps often fetch details, thumbnails, or contents. Between those two steps, owner, ACL, or resource state can change (**time-of-check/time-of-use**).
 
-Một mẫu an toàn là trả dữ liệu trực tiếp từ truy vấn exact pushdown trong cùng snapshot nhất quán; hoặc nếu hybrid cần truy vấn lần hai, ràng buộc `tenant_id`, `resource_authz_version` và những predicate quyền cần thiết tại thời điểm lấy dữ liệu. Với quyền phức tạp, có thể cần transaction/snapshot hoặc một authorization read path thống nhất. Không dùng `SELECT * WHERE id IN (...)` rồi bỏ qua kiểm tra quyền vì các ID đã từng được PDP cho phép.
+A safe pattern returns data directly from an exact-pushdown query within the same consistent snapshot; or, if hybrid mode needs a second query, binds `tenant_id`, `resource_authz_version`, and required permission predicates at data-fetch time. Complex permissions may need transactions/snapshots or a unified authorized read path. Never run `SELECT * WHERE id IN (...)` and skip permission checks just because the PDP permitted those IDs earlier.
 
-Nếu policy/role đổi trong lúc phân trang dài, quyết định giữa các batch có thể khác nhau. Thiết kế phải chọn hợp đồng rõ ràng: **policy snapshot cố định trong một request**, giới hạn thời gian của kết quả và kiểm tra quyền hiện hành khi thực thi; hoặc re-evaluate khi active policy version thay đổi. Snapshot không có nghĩa thu hồi quyền được bỏ qua vô thời hạn. Đặc biệt, truy vấn replica bị trễ, cache đa vùng và index bất đồng bộ cần được tính vào cam kết nhất quán.
+If policies/roles change during multi-page traversal, decisions between batches can differ. Design must adopt a clear contract: a **fixed policy snapshot per request**, bounding result lifetime and rechecking current permissions at execution time; or re-evaluating when active policy versions change. Snapshots must not let revocations be ignored indefinitely. In particular, lagging read replicas, multi-region caches, and async indexes must be factored into consistency commitments.
 
-**Fail closed:** nếu policy engine, ACL resolver, database authorization metadata hoặc cache version store lỗi, không được trả hàng mà trạng thái quyền chưa xác định. Với hybrid, khi `evaluateBatch` lỗi ở một candidate, cần cách xử lý lỗi toàn request theo hợp đồng hoặc một cơ chế retry an toàn; tuyệt đối không chuyển `ERROR` thành `ALLOW` để lấp đầy trang.
+**Fail closed:** if the policy engine, ACL resolver, database authorization metadata, or cache version store fails, never return rows whose permission state is undetermined. In hybrid mode, if `evaluateBatch` fails on a candidate, handle the whole-request error per contract or use a safe retry mechanism; never convert `ERROR` into `ALLOW` to fill a page.
 
-## 11. Đo lường và tối ưu trong môi trường thực
+## 11. Measuring and optimizing in realistic environments
 
-Đánh giá hiệu năng phải dựa trên dữ liệu mô phỏng sự phân bố tenant, tỉ lệ quyền, ACL và truy vấn thực. Một tenant có 10 tài liệu không đại diện cho tenant có hàng triệu tài liệu, group lồng nhau và policy ABAC nhiều rule.
+Performance evaluation must use data simulating real tenant distributions, permission ratios, ACLs, and queries. A tenant with 10 documents does not represent a tenant with millions of documents, nested groups, and multi-rule ABAC policies.
 
-### Thiết lập benchmark có ý nghĩa
+### Designing meaningful benchmarks
 
-1. **Dữ liệu:** tenant nhỏ/lớn, user thấy 0%, 1%, 20%, 100% candidate, owner/ACL/group xen kẽ; chuẩn bị phân bố `updated_at`, trạng thái và classification thực tế.
-2. **Workload:** list trang đầu/sâu, search kết hợp filter, export, count/facets; request cold/warm cache và quyền vừa bị thu hồi.
-3. **Bảo mật:** so kết quả với một **reference PDP** trên cùng bộ dữ liệu test; không lấy kết quả nhanh nhưng sai quyền làm baseline.
-4. **Theo dõi:** DB rows scanned, rows returned, index hit, round trips, PDP calls/row, batch count, CPU/RAM và p50/p95/p99 latency.
-5. **Độ mới:** đo `invalidation_lag`, quyền sau role/ACL/tenant/policy update, failure-mode khi cache/PDP unavailable.
-6. **Thay đổi có kiểm soát:** so cùng data, query pattern, concurrency, policy version; đối chiếu plan trước/sau khi thêm index hoặc pushdown.
+1. **Data:** small/large tenants, users seeing 0%, 1%, 20%, 100% of candidates, mixed owner/ACL/group grants; realistic `updated_at`, status, and classification distributions.
+2. **Workloads:** first/deep list pages, filtered search, exports, counts/facets; cold/warm caches and recently revoked permissions.
+3. **Security:** compare outputs against a **reference PDP** on the same test dataset; never accept a fast-but-wrong baseline.
+4. **Telemetry:** DB rows scanned, rows returned, index hits, round trips, PDP calls/row, batch counts, CPU/RAM, and p50/p95/p99 latency.
+5. **Freshness:** measure `invalidation_lag`, permissions right after role/ACL/tenant/policy updates, and failure modes when cache/PDP is unavailable.
+6. **Controlled changes:** compare identical data, query patterns, concurrency, and policy versions; inspect query plans before/after adding indexes or pushdowns.
 
-### Metric gợi ý
+### Suggested metrics
 
-| Metric | Giải thích |
+| Metric | Explanation |
 |---|---|
-| `authz_list_candidates_scanned` | Tổng candidate phải xem xét để tạo một trang. |
-| `authz_list_visible_rows` | Số item đã được cho phép và thực trả. |
-| `authz_policy_evaluations` | Tổng resource policy được đánh giá, kể cả trong batch. |
-| `authz_policy_batch_calls` | Số lượt gọi network tới PDP; khác số evaluations. |
-| `authz_list_db_duration_ms` | Độ trễ DB cho phần list và count. |
-| `authz_list_page_latency_ms` | Độ trễ end-to-end của endpoint; theo dõi p95/p99. |
-| `authz_list_scan_budget_exceeded` | Số lần không thể lấp trang trong giới hạn scan an toàn. |
-| `authz_permission_index_lag_ms` | Độ trễ đồng bộ permission index/cache sau thay đổi quyền. |
-| `authz_filter_consistency_failure` | Số sai khác giữa danh sách và reference policy trong test/đối chiếu. |
+| `authz_list_candidates_scanned` | Total candidates examined to construct one page. |
+| `authz_list_visible_rows` | Count of authorized and actually returned items. |
+| `authz_policy_evaluations` | Total resource policy evaluations, including inside batches. |
+| `authz_policy_batch_calls` | Network calls to the PDP; distinct from evaluation counts. |
+| `authz_list_db_duration_ms` | DB duration for listing and counting. |
+| `authz_list_page_latency_ms` | End-to-end endpoint latency; track p95/p99. |
+| `authz_list_scan_budget_exceeded` | Count of times a page could not be filled within safe scan limits. |
+| `authz_permission_index_lag_ms` | Sync delay of permission index/cache after permission changes. |
+| `authz_filter_consistency_failure` | Mismatches between list results and reference policy in tests/audits. |
 
-Không đưa `subject_id`, `document_id` hoặc tenant ID có độ đa dạng cực cao vào **label của metric** nếu có thể làm nổ cardinality. Truy vết chi tiết dùng log/audit có kiểm soát truy cập; không ghi JWT, nội dung document, danh sách ACL đầy đủ hoặc token vào telemetry. Đo lường hiệu năng không được tạo thêm đường rò rỉ dữ liệu.
+Never put `subject_id`, `document_id`, or high-cardinality tenant IDs into **metric labels** where cardinality can explode. Use access-controlled logs/audits for detailed tracing; never write JWTs, document contents, full ACL lists, or tokens into telemetry. Performance measurement must not create new data-leak channels.
 
-## 12. Kiểm thử hiệu năng phải đi kèm kiểm thử authorization
+## 12. Performance testing must accompany authorization testing
 
-| Tình huống | Kết quả đúng cần kiểm tra |
+| Scenario | Correct result to verify |
 |---|---|
-| User A list trong tenant A | Không có hàng tenant B, dù ID hoặc sort timestamp trùng. |
-| User có role `viewer` chỉ ở tenant B | Role B không được dùng để xem tenant A. |
-| Owner đọc tài liệu RESTRICTED nhưng MFA thấp | Hàng không xuất hiện, dù owner matcher khớp. |
-| ACL cấp quyền cho user không phải owner | Hàng xuất hiện đúng và không bị prefilter owner loại bỏ. |
-| ACL thu hồi hoặc owner đổi giữa các trang | Không tiếp tục trả hàng trái quyền theo consistency contract. |
-| Policy gồm explicit deny bổ sung | Exact pushdown/permission index không làm mất deny invariant. |
-| Candidate đầu tiên bị `DENY`, sau đó có hàng `ALLOW` | Trang hybrid tiếp tục scan; không trả trang rỗng giả do `LIMIT` trước policy. |
-| Cursor bị sửa, dùng lại giữa hai user/tenant | Từ chối hoặc reset an toàn; không đọc metadata của người khác. |
-| `totalCount` và facets | Chỉ tính trên tập dữ liệu được phép; không tiết lộ thống kê tenant khác. |
-| Policy engine timeout ở một candidate | Không trả candidate chưa được xác minh, ghi lỗi và fail closed. |
-| Search/export/bulk list và detail endpoint | Cùng chính sách truy cập object, không có đường vào bỏ qua quyền. |
-| Concurrent ACL mutation và list pagination | Không có TOCTOU làm xuất bản ghi vượt quyền theo cam kết nhất quán. |
-| Tenant rất lớn, user có quyền trên tập cực nhỏ | Không có quét vô hạn, có scan budget/timeout nhưng vẫn đúng quyền. |
-| User được phép xem toàn bộ tenant | Tránh PDP N+1 không cần thiết mà không bỏ qua action/context. |
+| User A lists in tenant A | Zero tenant B rows, even with matching IDs or sort timestamps. |
+| User holds `viewer` role only in tenant B | Role B cannot be used to view tenant A. |
+| Owner reads RESTRICTED doc with low MFA | Row omitted despite owner matcher matching. |
+| Non-owner user granted ACL | Row appears properly and is not dropped by an owner prefilter. |
+| ACL revoked or owner changed between pages | Unauthorized rows are not kept past consistency contract. |
+| Policy includes extra explicit deny | Exact pushdown/permission index preserves deny invariant. |
+| First candidates `DENY`, later rows `ALLOW` | Hybrid page continues scanning; no fake empty page from pre-policy `LIMIT`. |
+| Cursor tampered or reused across users/tenants | Safely rejected or reset; reads no other user's metadata. |
+| `totalCount` and facets | Computed strictly over authorized dataset; reveals no other-tenant stats. |
+| Policy engine times out on a candidate | Unverified candidates omitted, error logged, fail closed. |
+| Search/export/bulk list and detail endpoints | Identical object access policy, no permission-bypass paths. |
+| Concurrent ACL mutation and list pagination | No TOCTOU exposing unauthorized records beyond consistency pledge. |
+| Very large tenant, user permitted on tiny subset | No infinite scan; scan budget/timeout enforced while staying accurate. |
+| User allowed to view entire tenant | Avoids redundant PDP N+1 without skipping action/context checks. |
 
-### Unit test và integration test phục vụ mục tiêu khác nhau
+### Unit tests and integration tests serve different goals
 
-**Unit test policy** nên kiểm chứng `ALLOW`/`DENY` cho từng kết hợp RBAC/ABAC, tenant, object và action. **Integration test** phải chứng minh query builder thực thi đúng predicate, count/list nhất quán, cursor không làm lộ dữ liệu, repository chặn khi quyền đổi và search/export dùng policy tương đương. **Benchmark** đo chi phí sau khi tính đúng đắn đã được kiểm tra; một test endpoint dưới 100 ms nhưng trả thiếu hoặc lộ dữ liệu là thất bại, không phải tối ưu thành công.
+**Policy unit tests** should verify `ALLOW`/`DENY` for every RBAC/ABAC, tenant, object, and action combination. **Integration tests** must prove query builders emit right predicates, counts/lists agree, cursors leak nothing, repositories block when permissions change, and search/export enforce equivalent policies. **Benchmarks** measure cost after correctness is verified; a test endpoint under 100 ms that drops or leaks rows is a failure, not a successful optimization.
 
-## 13. Bài thực hành: vì sao trang có 2 phần tử dù còn 50 tài liệu hợp lệ?
+## 13. Practice exercise: why does a page have 2 items when 50 valid documents remain?
 
-Một API dùng đoạn logic:
+An API runs the following logic:
 
 ```text
 rows = DB.query("SELECT * FROM documents ORDER BY updated_at DESC LIMIT 20")
@@ -372,21 +372,21 @@ visible = rows.filter(doc => policy.canRead(user, doc))
 return { items: visible, totalCount: DB.countAllDocuments() }
 ```
 
-User được phép xem 50 tài liệu nhưng chỉ có **2 tài liệu trong 20 bản ghi mới nhất** thỏa policy. API trả `items.length = 2` và `totalCount = 200.000`.
+The user is permitted to read 50 documents, yet only **2 of the 20 newest records** satisfy the policy. The API returns `items.length = 2` and `totalCount = 200,000`.
 
-**Câu hỏi:** (1) Lỗi tính đúng đắn nào xuất hiện? (2) Có những nguy cơ bảo mật nào? (3) Sửa bằng hai chiến lược nào và đánh đổi ra sao?
+**Questions:** (1) What correctness bugs appear? (2) What security risks exist? (3) Fix using two strategies and describe their trade-offs.
 
-**Gợi ý lời giải:** `LIMIT 20` trước authorization khiến trang thưa dù còn 48 tài liệu hợp lệ ở phía sau; `COUNT(*)` không có filter làm lộ thông tin về tập dữ liệu ngoài quyền; `SELECT *` tải nhiều trường không cần thiết và có thể đưa dữ liệu nhạy cảm vào app. Nếu policy diễn đạt chính xác bằng SQL, **pushdown** tenant/role/ACL/MFA trước `ORDER BY ... LIMIT`, chỉ chọn trường cần thiết và tính count trên cùng predicate (nếu thực sự cần). Nếu policy không thể chuyển hết xuống DB, áp dụng **candidate prefilter an toàn + batch PDP**, quét đủ các batch đến khi lấp trang hoặc đạt giới hạn có hợp đồng rõ, dùng cursor opaque không lộ hàng bị DENY, không trả count toàn bảng. Cần kiểm chứng quyền sau thay đổi ACL/role và đo query plan, PDP evaluations, p95/p99.
+**Solution hints:** `LIMIT 20` before authorization yields sparse pages despite 48 valid documents remaining further down; unfiltered `COUNT(*)` leaks statistics about the unauthorized dataset; `SELECT *` loads unnecessary fields and pulls sensitive data into the app layer. If the policy maps accurately to SQL, **push down** tenant/role/ACL/MFA before `ORDER BY ... LIMIT`, select only needed columns, and count with the same predicates (if count is truly required). If policy cannot move entirely to DB, apply a **safe candidate prefilter + batch PDP**, scan enough batches to fill the page or hit a contracted budget, use opaque cursors hiding DENY rows, and omit global table counts. Verify permissions after ACL/role changes and measure query plans, PDP evaluations, and p95/p99.
 
-## 14. Checklist tối ưu list filtering mà không phá vỡ phân quyền
+## 14. Checklist for optimizing list filtering without breaking authorization
 
-1. **Định nghĩa policy chính xác:** subject/action/resource/context, RBAC/ABAC, owner/ACL, tenant, explicit deny và default deny.
-2. **Chọn điểm lọc đúng:** ưu tiên exact query pushdown/RLS khi có thể chứng minh tương đương policy; nếu hybrid, prefilter là tập bao của mọi `ALLOW` và PDP kiểm tra từng candidate.
-3. **Không phân trang sai:** chỉ trả hàng đã được cấp quyền, sắp xếp ổn định và quản lý cursor theo candidate cuối đã xét khi dùng hybrid.
-4. **Bảo vệ metadata:** count, facets, cursor, autocomplete, search và export không được tiết lộ hàng hoặc thống kê ngoài phạm vi.
-5. **Giảm N+1 và I/O:** batch entitlement/ACL, dùng index đã đo, hạn chế cột trả về, tránh tải toàn bộ tập candidate vào RAM.
-6. **Quản lý độ mới:** quyền, policy version, owner/ACL, tenant, classification, context thay đổi phải invalidate cache/index hoặc được kiểm tra lại.
-7. **Bảo vệ thời điểm sử dụng:** PEP, repository predicate/transaction và fail closed khi PDP/metadata lỗi, xử lý TOCTOU đúng cam kết consistency.
-8. **Đo cả tốc độ lẫn tính đúng:** benchmark tenant nhiều kích thước, tỉ lệ quyền khác nhau, p95/p99 và kiểm thử BOLA/IDOR, cross-tenant, role revocation.
+1. **Define policy precisely:** subject/action/resource/context, RBAC/ABAC, owner/ACL, tenant, explicit deny, and default deny.
+2. **Choose the right filter point:** prefer exact query pushdown/RLS when policy equivalence is provable; if hybrid, prefilter is a superset of all `ALLOW`s and the PDP checks every candidate.
+3. **Never paginate wrongly:** return only authorized rows, sort deterministically, and track cursor at the last examined candidate in hybrid mode.
+4. **Protect metadata:** counts, facets, cursors, autocomplete, search, and exports must never disclose out-of-scope rows or stats.
+5. **Cut N+1 and I/O:** batch entitlements/ACLs, use measured indexes, restrict selected columns, avoid loading entire candidate sets into RAM.
+6. **Manage freshness:** permission, policy version, owner/ACL, tenant, classification, and context changes must invalidate caches/indexes or trigger rechecks.
+7. **Protect time of use:** PEP, repository predicates/transactions, and fail closed on PDP/metadata errors; handle TOCTOU per consistency pledge.
+8. **Measure both speed and correctness:** benchmark varied tenant sizes and permission ratios, p95/p99, and test BOLA/IDOR, cross-tenant, and role revocation.
 
-**List filtering cost** là bài toán cân bằng **hiệu năng với tính đúng của authorization**. Tối ưu hiệu quả nhất không đơn thuần là “ít gọi PDP hơn”, mà là **giảm tập dữ liệu phải xét mà không bỏ sót người có quyền, không trả phần tử trái quyền và không tiết lộ metadata ngoài phạm vi**. Mọi cải tiến query/cache/pagination cần được đối chiếu với policy và kiểm chứng tại server trên dữ liệu, tenant và ngữ cảnh thực tế.
+**List filtering cost** is about balancing **performance with authorization correctness**. The best optimization is not simply "fewer PDP calls," but **shrinking the candidate dataset without missing authorized users, returning unauthorized items, or leaking out-of-scope metadata**. Every query/cache/pagination improvement must be checked against policy and verified server-side on real data, tenants, and contexts.

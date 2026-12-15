@@ -1,334 +1,334 @@
 # Control plane path
 
-Control plane path là đường đi qua các thành phần quản trị và điều khiển quyết định hệ thống được tạo, cấu hình, cấp quyền, định tuyến, triển khai và vận hành như thế nào. Đường này có thể bắt đầu từ tài khoản người dùng, pipeline CI/CD, API quản trị, identity provider, service account hoặc hệ thống tự động hóa; sau đó đi qua IAM, policy engine, orchestrator, cloud management API, registry, secret manager, DNS, network controller và cuối cùng tác động đến workload hoặc dữ liệu.
+A control plane path is a path through administrative and control components that govern how a system is created, configured, authorized, routed, deployed, and operated. This path can start from a user account, CI/CD pipeline, management API, identity provider, service account, or automation system; traverse IAM, policy engines, orchestrators, cloud management APIs, registries, secret managers, DNS, and network controllers; and ultimately impact workloads or data.
 
-Trong attack path, control plane thường có mức ảnh hưởng lớn hơn một workload riêng lẻ vì nó có thể thay đổi nhiều tài nguyên, cấp identity, mở rộng quyền, sửa policy hoặc triển khai code. Một attacker không nhất thiết phải khai thác trực tiếp máy chủ production; họ có thể chiếm một pipeline, một role có quyền gán role, một tài khoản quản trị hoặc một API quản lý cấu hình rồi đi theo chuỗi quyền để điều khiển hạ tầng.
+In attack path analysis, the control plane typically carries greater impact than an individual workload because it can modify many resources, grant identities, expand permissions, alter policies, or deploy code. An attacker does not necessarily have to exploit a production server directly; they can compromise a pipeline, a role authorized to assign roles, an admin account, or a configuration management API, and follow the privilege chain to control infrastructure.
 
-Mục tiêu là nhận diện các node, edge, trust boundary và điều kiện cho phép một principal tác động tới control plane; tìm đường từ điểm vào có thể bị chiếm đến mục tiêu có giá trị cao; sau đó giảm khả năng di chuyển, nâng quyền và duy trì quyền kiểm soát. Việc phân tích cần bao gồm cả đường người dùng, workload, automation, federation, quản trị khẩn cấp và các dịch vụ trung gian.
+The goal is to identify nodes, edges, trust boundaries, and conditions enabling a principal to influence the control plane; find paths from compromisable entry points to high-value targets; and then reduce lateral movement, privilege escalation, and persistence capabilities. Analysis must cover human, workload, automation, federation, emergency administration, and intermediate service paths.
 
-## 1. Control plane là gì?
+## 1. What is the control plane?
 
-Control plane là lớp quản trị và điều phối trạng thái mong muốn của hệ thống. Nó cung cấp API, controller, policy và workflow để tạo, thay đổi, xóa, cấp quyền hoặc điều phối tài nguyên. Data plane thực thi hoạt động phục vụ người dùng hoặc xử lý dữ liệu theo cấu hình do control plane quản lý.
+The control plane is the management and orchestration layer governing the desired state of a system. It provides APIs, controllers, policies, and workflows to create, update, delete, authorize, or orchestrate resources. The data plane executes user-facing operations or processes data according to configurations managed by the control plane.
 
-Ví dụ:
+Examples:
 
-- Cloud management API tạo VM, network, storage, database và IAM role.
-- Kubernetes API server quản lý Pod, Deployment, Secret, RBAC và admission policy.
-- IAM/IdP quản lý user, group, role, federation và session.
-- CI/CD control plane quản lý workflow, runner, artifact và deployment.
-- Network controller quản lý route, firewall, load balancer và DNS.
-- Secret manager quản lý secret, key, certificate và policy truy cập.
-- SaaS admin console quản lý tenant, integration, user và data export.
+- Cloud management APIs creating VMs, networks, storage, databases, and IAM roles.
+- Kubernetes API server managing Pods, Deployments, Secrets, RBAC, and admission policies.
+- IAM/IdP managing users, groups, roles, federation, and sessions.
+- CI/CD control plane managing workflows, runners, artifacts, and deployments.
+- Network controllers managing routes, firewalls, load balancers, and DNS.
+- Secret managers managing secrets, keys, certificates, and access policies.
+- SaaS admin consoles managing tenants, integrations, users, and data exports.
 
-Control plane có thể phân tán trên nhiều tài khoản, cluster, SaaS và hệ thống nội bộ. Cần xác định nơi lưu trạng thái, nơi thực thi policy, API quản trị và identity có quyền thay đổi chúng.
+The control plane can span multiple accounts, clusters, SaaS platforms, and internal systems. Identify where state is stored, where policies are enforced, management APIs, and which identities can modify them.
 
-## 2. Control plane và data plane
+## 2. Control plane vs. data plane
 
-| Khía cạnh | Control plane | Data plane |
+| Aspect | Control plane | Data plane |
 |---|---|---|
-| Vai trò | Quản lý cấu hình và trạng thái | Xử lý traffic hoặc workload |
-| Ví dụ | IAM API, Kubernetes API, deployment controller | Application, Pod, database query |
-| Quyền điển hình | Create, update, delete, assign, configure | Read, write, execute theo ứng dụng |
-| Tác động | Có thể ảnh hưởng nhiều resource | Thường tác động tới resource hoặc request cụ thể |
-| Rủi ro | Privilege escalation, policy tampering, persistence | Data theft, code execution, service abuse |
+| Role | Manages configuration and state | Processes traffic or workloads |
+| Examples | IAM API, Kubernetes API, deployment controller | Applications, Pods, database queries |
+| Typical permissions | Create, update, delete, assign, configure | Application-level read, write, execute |
+| Impact | Can affect multiple resources | Typically affects specific resources or requests |
+| Risk | Privilege escalation, policy tampering, persistence | Data theft, code execution, service abuse |
 
-Ranh giới này không phải lúc nào cũng tách biệt hoàn toàn. Một API có thể vừa quản lý cấu hình vừa xử lý dữ liệu; một controller có thể chạy trong cluster nhưng có quyền gọi cloud management API. Khi lập sơ đồ, phân loại theo chức năng và quyền thực tế, không chỉ theo tên sản phẩm.
+This boundary is not always cleanly separated. An API might both manage configurations and process data; a controller running inside a cluster might hold permissions to call cloud management APIs. When diagramming, classify by actual function and permissions, not just product name.
 
-## 3. Control plane path là gì trong attack path?
+## 3. What is a control plane path in an attack path?
 
-Control plane path là chuỗi các bước mà một principal có thể đi qua để tác động tới control plane hoặc dùng control plane để thay đổi tài nguyên khác. Mỗi bước cần một capability, ví dụ:
+A control plane path is a sequence of steps a principal can traverse to impact the control plane or use the control plane to alter other resources. Each step requires a capability, such as:
 
-- Xác thực hoặc chiếm được session của principal.
-- Gọi một API hoặc thực thi một workflow.
-- Đọc secret hoặc assume một identity khác.
-- Thay đổi group membership, role assignment hoặc policy.
-- Tạo workload, sửa image hoặc thay deployment configuration.
-- Thay route, DNS, firewall hoặc trust relationship.
-- Đọc dữ liệu hoặc điều khiển workload mục tiêu.
+- Authenticating or compromising a principal's session.
+- Calling an API or executing a workflow.
+- Reading a secret or assuming another identity.
+- Modifying group memberships, role assignments, or policies.
+- Creating workloads, modifying images, or altering deployment configurations.
+- Changing routes, DNS, firewalls, or trust relationships.
+- Reading data or controlling target workloads.
 
-Một đường có thể đi qua nhiều hệ thống. Ví dụ, quyền sửa workflow có thể dẫn đến thực thi code trong runner; runner có federation trust với cloud; cloud role có quyền cập nhật deployment; deployment mới có thể chạy dưới service identity mạnh. Phân tích phải làm rõ từng điều kiện, thay vì chỉ kết luận chung rằng pipeline “có quyền cloud”.
+A path can span multiple systems. For instance, permission to edit a workflow can lead to code execution in a runner; the runner has federation trust with the cloud; the cloud role has permission to update deployments; the new deployment can run under a powerful service identity. Analysis must spell out each condition instead of broadly concluding that the pipeline "has cloud access."
 
-## 4. Thành phần và node trong control plane graph
+## 4. Components and nodes in a control plane graph
 
-Các node thường gặp:
+Common nodes:
 
-| Nhóm node | Ví dụ | Vai trò trong đường tấn công |
+| Node group | Examples | Role in attack path |
 |---|---|---|
-| Principal | User, group, service account, workload identity | Nguồn hoặc trung gian của quyền |
-| Identity system | IdP, federation broker, token service | Xác thực và phát token |
-| Authorization | IAM, RBAC, policy engine | Quyết định quyền |
-| Management API | Cloud API, Kubernetes API, SaaS admin API | Thay đổi trạng thái |
-| Automation | CI/CD, IaC runner, operator | Thực thi thay đổi |
-| Artifact | Source repo, package registry, container registry | Nguồn code/cấu hình |
-| Secret/key service | Vault, KMS, CA | Cung cấp credential hoặc key |
-| Network control | DNS, route, firewall, gateway | Thay đổi đường truy cập |
-| Target resource | Cluster, database, storage, production workload | Mục tiêu bị tác động |
-| Evidence system | Audit log, SIEM, policy monitor | Phát hiện và điều tra |
+| Principal | User, group, service account, workload identity | Source or intermediary of privileges |
+| Identity system | IdP, federation broker, token service | Authentication and token issuance |
+| Authorization | IAM, RBAC, policy engine | Access decisions |
+| Management API | Cloud API, Kubernetes API, SaaS admin API | State modifications |
+| Automation | CI/CD, IaC runner, operator | Executes changes |
+| Artifact | Source repo, package registry, container registry | Source of code/configs |
+| Secret/key service | Vault, KMS, CA | Supplies credentials or keys |
+| Network control | DNS, route, firewall, gateway | Alters access paths |
+| Target resource | Cluster, database, storage, production workload | Impacted target |
+| Evidence system | Audit logs, SIEM, policy monitor | Detection and investigation |
 
-Mỗi node cần owner, environment, trust domain, privilege, exposure và bằng chứng cấu hình. Đừng bỏ qua node trung gian như runner, connector, identity proxy hoặc policy deployment job.
+Each node needs an owner, environment, trust domain, privilege level, exposure, and configuration evidence. Do not omit intermediate nodes such as runners, connectors, identity proxies, or policy deployment jobs.
 
-## 5. Edge và quan hệ quyền
+## 5. Edges and privilege relationships
 
-Edge biểu diễn quan hệ cho phép một node tác động đến node khác. Edge có thể là:
+Edges represent relationships enabling one node to impact another. Examples of edges:
 
-- Principal là thành viên của group.
-- Group được gán role trên scope.
-- Role có permission gọi management API.
-- Workflow có thể assume workload identity.
-- Service account có quyền đọc secret.
-- Controller có quyền tạo resource.
-- Repository có quyền phát hành artifact.
-- Artifact được deployment controller tin cậy.
-- Admin API có thể thay đổi policy hoặc trust.
+- Principal is a member of a group.
+- Group is assigned a role on a scope.
+- Role has permission to call a management API.
+- Workflow can assume a workload identity.
+- Service account has permission to read secrets.
+- Controller has permission to create resources.
+- Repository can publish artifacts.
+- Artifact is trusted by a deployment controller.
+- Admin API can modify policies or trusts.
 
-Edge cần mô tả action, scope, condition, thời hạn, nguồn cấp quyền và cách xác minh. Một đường chỉ tồn tại khi tất cả edge và điều kiện liên quan đồng thời hợp lệ. Nếu một edge yêu cầu MFA, approval hoặc protected branch, ghi rõ điều kiện đó vào graph.
+Edges must describe action, scope, condition, lifetime, privilege grant source, and verification method. A path exists only when all relevant edges and conditions hold simultaneously. If an edge requires MFA, approval, or a protected branch, explicitly record that condition in the graph.
 
-## 6. Trust boundary trong control plane
+## 6. Trust boundaries in the control plane
 
-Trust boundary là nơi quyền quản trị, identity, dữ liệu hoặc mức tin cậy thay đổi. Các boundary quan trọng:
+A trust boundary is where administrative privileges, identity, data, or trust levels change. Critical boundaries:
 
-- Corporate identity tới cloud tenant.
-- Developer workstation tới source repository.
-- Repository tới CI runner.
-- CI runner tới cloud federation.
-- Cloud account tới account khác.
-- Kubernetes namespace tới cluster scope.
-- Workload identity tới secret manager.
-- SaaS tenant tới integration bên thứ ba.
-- Production control plane tới support/vendor access.
-- Management network tới data plane.
+- Corporate identity to cloud tenant.
+- Developer workstation to source repository.
+- Repository to CI runner.
+- CI runner to cloud federation.
+- One cloud account to another account.
+- Kubernetes namespace to cluster scope.
+- Workload identity to secret manager.
+- SaaS tenant to third-party integration.
+- Production control plane to support/vendor access.
+- Management network to data plane.
 
-Mỗi boundary cần xác định ai kiểm soát, xác thực gì, policy nào được áp dụng, dữ liệu nào đi qua và audit nằm ở đâu. Không coi hai thành phần cùng một VPC, cluster hoặc organization là cùng trust domain nếu quyền quản trị khác nhau.
+At each boundary, define who controls it, what is authenticated, which policies are enforced, what data crosses, and where auditing lives. Do not treat two components in the same VPC, cluster, or organization as sharing a trust domain if administrative privileges differ.
 
-## 7. Entry point và initial access
+## 7. Entry points and initial access
 
-Control plane path thường bắt đầu từ một điểm vào có thể bị chiếm hoặc bị lạm dụng:
+A control plane path often starts from a compromisable or abusable entry point:
 
-- Phishing hoặc session theft từ tài khoản nhân viên.
-- API key hoặc refresh token bị lộ.
-- Repository, package hoặc dependency bị compromise.
-- CI workflow chạy code không tin cậy.
-- Public admin endpoint hoặc webhook misconfiguration.
-- External federation trust quá rộng.
-- Service account credential bị lộ trong image/log.
-- Vendor/support account có quyền quản trị.
-- Laptop hoặc runner có quyền truy cập management API.
+- Phishing or session theft from an employee account.
+- Exposed API keys or refresh tokens.
+- Compromised repositories, packages, or dependencies.
+- CI workflows executing untrusted code.
+- Public admin endpoints or webhook misconfigurations.
+- Overly broad external federation trust.
+- Service account credentials exposed in images/logs.
+- Vendor/support accounts with administrative privileges.
+- Laptops or runners authorized to call management APIs.
 
-Inventory entry point cần ghi exposure, authentication, owner, protection, rate limit, logging và khả năng tạo session/token. Phân biệt lỗ hổng đã được xác minh với giả định trong threat model.
+Entry point inventories must record exposure, authentication, owner, protections, rate limits, logging, and token/session issuance capability. Distinguish verified vulnerabilities from threat-model assumptions.
 
-## 8. Identity path và token exchange
+## 8. Identity paths and token exchange
 
-Identity path mô tả cách principal có được identity hoặc chuyển sang identity khác. Một đường có thể gồm user login, IdP, token broker, federation, role assumption và downstream service identity.
+An identity path describes how a principal obtains an identity or transitions to another identity. A path can span user login, IdP, token brokers, federation, role assumption, and downstream service identities.
 
-Rà soát:
+Review:
 
-- Issuer, subject, audience và trust domain có được giới hạn không?
-- Token có thời hạn ngắn và scope phù hợp không?
-- Principal nào được impersonate hoặc assume role?
-- Federation condition có ràng buộc repository, branch, workload, tenant hoặc audience không?
-- Token exchange có thể mở rộng scope hoặc thay đổi subject không?
-- Refresh/session có bị revoke khi account bị disable không?
-- Có thể tạo credential mới cho principal mạnh hơn không?
+- Are issuer, subject, audience, and trust domain constrained?
+- Do tokens have short lifetimes and appropriate scopes?
+- Which principals can impersonate or assume roles?
+- Do federation conditions bind repository, branch, workload, tenant, or audience?
+- Can token exchange expand scopes or alter subjects?
+- Are refresh tokens/sessions revoked when accounts are disabled?
+- Can new credentials be created for stronger principals?
 
-Không suy luận identity chỉ từ tên service account hoặc claim do client tự khai. Xác minh token source, signature, audience, condition và mapping tới principal thực tế.
+Do not infer identity merely from a service account name or client-asserted claims. Verify token source, signature, audience, conditions, and mapping to actual principals.
 
-## 9. IAM path và quyền quản trị quyền
+## 9. IAM paths and privilege-management rights
 
-Quyền quản trị IAM thường có khả năng tạo hoặc mở rộng quyền cho principal khác. Những action nhạy cảm gồm:
+IAM administrative privileges often carry the ability to create or expand permissions for other principals. Sensitive actions include:
 
-- Tạo, sửa và xóa role assignment.
-- Sửa role definition, permission set hoặc policy.
-- Quản lý group membership và nested group.
-- Tạo service account, access key hoặc client credential.
-- Thay federation trust hoặc identity provider.
-- Impersonate/assume principal khác.
-- Thay permission boundary, deny policy hoặc condition.
-- Tắt hoặc thay đổi audit logging.
+- Creating, editing, and deleting role assignments.
+- Modifying role definitions, permission sets, or policies.
+- Managing group memberships and nested groups.
+- Creating service accounts, access keys, or client credentials.
+- Modifying federation trusts or identity providers.
+- Impersonating/assuming other principals.
+- Altering permission boundaries, deny policies, or conditions.
+- Disabling or altering audit logging.
 
-Phân tích không chỉ tìm principal đang có role admin. Cần tìm principal có thể đạt quyền admin qua chuỗi action trung gian, kể cả khi từng quyền riêng lẻ có vẻ hạn chế.
+Analysis should not only search for principals currently holding admin roles. Find principals able to reach admin via intermediate actions, even if each individual permission appears limited.
 
-## 10. Cloud management API path
+## 10. Cloud management API paths
 
-Cloud control plane thường cung cấp API quản lý resource theo organization, folder, account/subscription, project và resource scope. Assignment ở scope cha có thể tác động tới nhiều resource con.
+Cloud control planes typically provide APIs managing resources across organization, folder, account/subscription, project, and resource scopes. Assignments at parent scopes can affect many child resources.
 
-Rà soát:
+Review:
 
-- Management API nào public hoặc có thể truy cập từ runner/workload?
-- Role nào có quyền create/update/delete resource?
-- Ai có thể gán role hoặc pass/assume role?
-- Có cross-account trust và delegated administrator không?
-- Policy condition và permission boundary có giới hạn scope không?
-- Có thể sửa network, logging, key hoặc backup policy không?
-- IaC state và deployment pipeline có thể thay đổi gì?
+- Which management APIs are public or reachable from runners/workloads?
+- Which roles have create/update/delete resource permissions?
+- Who can assign roles or pass/assume roles?
+- Are there cross-account trusts and delegated administrators?
+- Do policy conditions and permission boundaries constrain scope?
+- Can network, logging, key, or backup policies be modified?
+- What can IaC state and deployment pipelines alter?
 
-Tách quyền provisioning khỏi runtime. Một application workload thường không cần quyền quản lý IAM, network hay audit chỉ vì nó chạy trong cloud account.
+Separate provisioning privileges from runtime. An application workload generally does not need permission to manage IAM, networks, or audits simply because it runs in a cloud account.
 
-## 11. Kubernetes control plane path
+## 11. Kubernetes control plane paths
 
-Kubernetes control plane bao gồm API server, authentication/authorization, admission, scheduler, controllers và etcd. Quyền Kubernetes có thể dẫn tới quyền trên workload, Secret, node hoặc cloud identity gắn với cluster.
+The Kubernetes control plane includes the API server, authentication/authorization, admission, scheduler, controllers, and etcd. Kubernetes privileges can lead to access over workloads, Secrets, nodes, or cloud identities attached to the cluster.
 
-Các đường cần kiểm tra:
+Paths to check:
 
-- Principal có quyền tạo Pod trong namespace nhạy cảm không?
-- Có thể mount Secret hoặc host path không?
-- Có quyền `exec`, `attach`, `port-forward` hoặc đọc log nhạy cảm không?
-- Có thể tạo/sửa RoleBinding hoặc ClusterRoleBinding không?
-- Có quyền `bind`, `escalate` hoặc `impersonate` không?
-- Workload có thể truy cập node identity hoặc metadata service không?
-- Admission policy và image policy có thể bị thay đổi không?
-- Controller/operator có quyền cluster-wide hoặc cloud-wide không?
+- Does a principal have permission to create Pods in sensitive namespaces?
+- Can they mount Secrets or host paths?
+- Do they have `exec`, `attach`, `port-forward`, or sensitive log-read permissions?
+- Can they create/modify RoleBindings or ClusterRoleBindings?
+- Do they have `bind`, `escalate`, or `impersonate` permissions?
+- Can workloads access node identities or the metadata service?
+- Can admission policies and image policies be modified?
+- Do controllers/operators hold cluster-wide or cloud-wide permissions?
 
-Một quyền tạo Pod có thể trở thành đường tới credential nếu namespace cho phép mount Secret hoặc workload identity có quyền rộng. Cần phân tích permission kết hợp và policy thực thi ở cluster.
+Pod creation permissions can become a path to credentials if a namespace allows mounting Secrets or a workload identity has broad privileges. Analyze combined permissions and cluster-enforced policies.
 
-## 12. CI/CD và software delivery control plane
+## 12. CI/CD and software delivery control plane
 
-CI/CD là control plane vì nó quyết định code nào được build, ký, publish và triển khai. Workflow, runner, artifact registry, environment approval và deployment identity đều là node trong graph.
+CI/CD is a control plane because it determines what code is built, signed, published, and deployed. Workflows, runners, artifact registries, environment approvals, and deployment identities are all nodes in the graph.
 
-Rà soát:
+Review:
 
-- Ai có thể sửa workflow hoặc pipeline template?
-- Pull request từ fork có chạy trên runner có secret không?
-- Runner có quyền truy cập cloud metadata hoặc management API không?
-- Token federation có giới hạn repository, branch, workflow và audience không?
-- Ai có thể approve production deployment?
-- Artifact có được ký và xác minh provenance không?
-- Deployment controller tin nguồn artifact nào?
-- Có thể thay runner image, action, plugin hoặc dependency không?
+- Who can modify workflows or pipeline templates?
+- Do pull requests from forks run on runners holding secrets?
+- Do runners have access to cloud metadata or management APIs?
+- Does token federation restrict repository, branch, workflow, and audience?
+- Who can approve production deployments?
+- Are artifacts signed and provenance-verified?
+- Which artifact sources do deployment controllers trust?
+- Can runner images, actions, plugins, or dependencies be swapped?
 
-Phân tách build/test không tin cậy khỏi publish/sign/deploy. Không để một pipeline identity vừa sửa policy bảo vệ pipeline vừa tự phê duyệt thay đổi của nó.
+Separate untrusted build/test from publish/sign/deploy. Never let a single pipeline identity both modify policies protecting the pipeline and self-approve its own changes.
 
-## 13. Repository, artifact registry và deployment trust
+## 13. Repositories, artifact registries, and deployment trust
 
-Source repository và artifact registry là nguồn mà control plane có thể tin để triển khai code. Nếu attacker kiểm soát source, dependency hoặc artifact, họ có thể dùng deployment path để chạy code dưới identity của workload.
+Source repositories and artifact registries are sources trusted by control planes to deploy code. If an attacker controls source, dependencies, or artifacts, they can use the deployment path to run code under the workload's identity.
 
-Kiểm soát:
+Controls:
 
-- Protected branch, code owner và review độc lập.
-- Commit/tag signing khi phù hợp.
-- Dependency pinning và provenance verification.
-- Registry ACL riêng theo project/environment.
-- Artifact immutable hoặc digest-pinned.
-- Scan và policy gate trước khi publish/deploy.
-- Deployment chỉ chấp nhận artifact từ nguồn được phê duyệt.
-- Audit việc thay đổi registry, signing key và deployment source.
+- Protected branches, code owners, and independent reviews.
+- Commit/tag signing where appropriate.
+- Dependency pinning and provenance verification.
+- Per-project/environment registry ACLs.
+- Immutable or digest-pinned artifacts.
+- Scanning and policy gates before publish/deploy.
+- Deployments accept artifacts only from approved sources.
+- Audit changes to registries, signing keys, and deployment sources.
 
-Một artifact có chữ ký hợp lệ vẫn cần xác minh ai đã ký, nguồn build và policy phát hành. Chữ ký không thay thế provenance hoặc review.
+A validly signed artifact still requires verifying who signed it, the build source, and release policy. Signatures do not replace provenance or review.
 
-## 14. Secret manager, KMS và certificate authority path
+## 14. Secret manager, KMS, and certificate authority paths
 
-Secret manager, KMS và CA là control plane có thể cấp credential, ký token, giải mã dữ liệu hoặc phát hành certificate. Quyền quản trị policy hoặc key có thể tạo đường tới nhiều hệ thống.
+Secret managers, KMS, and CAs are control planes capable of issuing credentials, signing tokens, decrypting data, or issuing certificates. Policy or key administration rights can open paths to many systems.
 
-Rà soát:
+Review:
 
-- Ai có quyền đọc, export, rotate, disable hoặc destroy key?
-- Ai có thể sửa key policy hoặc secret access policy?
-- Workload identity nào được phép gọi cryptographic operation?
-- Có thể cấp certificate cho hostname/workload ngoài scope không?
-- Secret reference có thể bị thay đổi để trỏ sang secret khác không?
-- Backup, replica và audit của key service được bảo vệ thế nào?
-- Có tách quyền key custodian, operator và application consumer không?
+- Who can read, export, rotate, disable, or destroy keys?
+- Who can modify key policies or secret access policies?
+- Which workload identities are permitted to invoke cryptographic operations?
+- Can certificates be issued for out-of-scope hostnames/workloads?
+- Can secret references be altered to point to different secrets?
+- How are key service backups, replicas, and audits protected?
+- Are key custodian, operator, and application consumer roles separated?
 
-Ưu tiên non-exportable key và quyền dùng key theo operation khi phù hợp. Tách quyền đọc secret khỏi quyền quản lý policy và quyền xóa key.
+Prefer non-exportable keys and operation-scoped key permissions where appropriate. Separate secret read access from policy management and key deletion rights.
 
-## 15. Network, DNS và routing control plane
+## 15. Network, DNS, and routing control plane
 
-Network control plane điều khiển cách traffic đi giữa client, service và management endpoint. Thay đổi route, firewall, DNS, gateway hoặc load balancer có thể mở đường truy cập mới hoặc chuyển traffic tới endpoint giả.
+The network control plane governs how traffic flows between clients, services, and management endpoints. Changes to routes, firewalls, DNS, gateways, or load balancers can open new access paths or redirect traffic to forged endpoints.
 
-Rà soát:
+Review:
 
-- Ai có thể thay route table, security group, firewall và peering?
-- DNS zone và record có owner, approval và audit không?
-- Có thể tạo public listener hoặc mở management port không?
-- Load balancer backend có thể trỏ sang target ngoài trust domain không?
-- Network policy có thể bị bypass qua host network hoặc alternate interface không?
-- Có thể thay private endpoint hoặc proxy configuration không?
-- Egress policy có giới hạn metadata service và external destination không?
+- Who can modify route tables, security groups, firewalls, and peering?
+- Do DNS zones and records have owners, approvals, and auditing?
+- Can public listeners be created or management ports opened?
+- Can load balancer backends point to targets outside the trust domain?
+- Can network policies be bypassed via host networking or alternate interfaces?
+- Can private endpoints or proxy configurations be modified?
+- Do egress policies restrict metadata services and external destinations?
 
-Thay đổi network cần được xem xét như thay đổi quyền truy cập. Một route mới có thể làm management API hoặc data store tiếp cận được từ workload trước đó không có quyền.
+Network changes must be treated as access-control changes. A new route can make a management API or data store reachable from a previously unauthorized workload.
 
-## 16. SaaS admin và integration control plane
+## 16. SaaS admin and integration control plane
 
-SaaS admin console, SCIM provisioning, SSO configuration, OAuth app, webhook, marketplace integration và data export đều có thể điều khiển identity hoặc dữ liệu.
+SaaS admin consoles, SCIM provisioning, SSO configurations, OAuth apps, webhooks, marketplace integrations, and data exports can all govern identity or data.
 
-Rà soát:
+Review:
 
-- Ai có quyền tạo OAuth app hoặc integration?
-- Integration được cấp scope nào?
-- SCIM có thể tạo, disable hoặc thay group membership ra sao?
-- SSO/SAML/OIDC trust có thể bị sửa bởi ai?
-- Admin role có thể export toàn bộ tenant data không?
-- Vendor support có access path nào và thời hạn ra sao?
-- Webhook destination và signing secret được quản lý thế nào?
+- Who can create OAuth apps or integrations?
+- Which scopes are integrations granted?
+- How can SCIM create, disable, or change group memberships?
+- Who can modify SSO/SAML/OIDC trusts?
+- Can admin roles export all tenant data?
+- What access paths and durations does vendor support hold?
+- How are webhook destinations and signing secrets managed?
 
-External integration cần owner, purpose, scope, expiry, review và revoke plan. Không để ứng dụng cũ giữ quyền đọc/ghi tenant sau khi project kết thúc.
+External integrations need owners, purposes, scopes, expiries, reviews, and revocation plans. Do not allow legacy apps to retain tenant read/write access after projects conclude.
 
-## 17. Policy engine và admission control
+## 17. Policy engines and admission control
 
-Policy engine quyết định thay đổi nào được phép đi vào hệ thống. Ví dụ cloud policy, Kubernetes admission controller, CI policy gate và IaC policy check.
+Policy engines decide which changes may enter a system. Examples include cloud policies, Kubernetes admission controllers, CI policy gates, and IaC policy checks.
 
-Rà soát:
+Review:
 
-- Ai có thể sửa policy hoặc exception?
-- Policy có fail-open khi service unavailable không?
-- Có thể bỏ qua gate bằng API, console hoặc deployment path khác không?
-- Policy có kiểm tra principal, resource, environment và data classification không?
-- Exception có owner, expiry và audit không?
-- Policy bundle được ký hoặc version-control không?
-- Thay đổi policy có được test trước khi rollout không?
+- Who can modify policies or exceptions?
+- Do policies fail open when the service is unavailable?
+- Can gates be bypassed via another API, console, or deployment path?
+- Do policies check principal, resource, environment, and data classification?
+- Do exceptions have owners, expiries, and auditing?
+- Are policy bundles signed or version-controlled?
+- Are policy changes tested prior to rollout?
 
-Policy chỉ hiệu quả nếu mọi đường thay đổi đều đi qua enforcement point hoặc có detection cho bypass. Xác định cả control path chính và path khẩn cấp.
+Policies are effective only if every change path passes through an enforcement point or bypasses are detected. Identify both primary control paths and emergency paths.
 
-## 18. Controller, operator và automation identity
+## 18. Controllers, operators, and automation identities
 
-Controller/operator thường chạy liên tục để reconcile desired state. Chúng có thể có quyền rộng để sửa resource khi phát hiện drift.
+Controllers/operators typically run continuously to reconcile desired state. They often carry broad privileges to modify resources when drift is detected.
 
-Kiểm soát:
+Controls:
 
-- Mỗi controller có service identity riêng.
-- Quyền chỉ bao phủ resource và namespace cần quản lý.
-- Không dùng cluster-admin hoặc cloud-admin mặc định.
-- Config source và controller image được bảo vệ.
-- Reconcile loop có rate limit và audit.
-- Secret và token của controller có TTL/rotation phù hợp.
-- Operator không được phép tự thay đổi policy bảo vệ chính nó nếu không có control độc lập.
+- Dedicated service identity per controller.
+- Permissions cover only required resources and namespaces.
+- Avoid cluster-admin or cloud-admin by default.
+- Protect config sources and controller images.
+- Rate-limit and audit reconciliation loops.
+- Appropriate TTL/rotation for controller secrets and tokens.
+- Operators must not be permitted to alter policies protecting themselves without independent controls.
 
-Compromise controller có thể tạo persistence vì controller liên tục áp lại trạng thái do attacker kiểm soát. Điều tra cần xem cả desired state, controller permission và resource thực tế.
+A compromised controller can establish persistence because it continually reapplies attacker-controlled desired state. Investigation must inspect desired state, controller permissions, and actual resources.
 
-## 19. Cross-account và delegated administration
+## 19. Cross-account and delegated administration
 
-Delegation cho phép một principal hoặc service quản trị tài nguyên ở account/tenant khác. Nó hữu ích cho platform team và vendor nhưng mở rộng trust graph.
+Delegation lets a principal or service administer resources in another account/tenant. It helps platform teams and vendors, yet expands the trust graph.
 
-Rà soát:
+Review:
 
-- Principal gốc và account đích là ai?
-- Role assumption có condition và external ID/audience phù hợp không?
-- Có wildcard principal hoặc trust quá rộng không?
-- Delegated admin có thể cấp quyền tiếp cho principal khác không?
-- Quyền có giới hạn resource, action và thời gian không?
-- Ai phê duyệt và review delegation?
-- Khi integration kết thúc, trust và assignment được thu hồi thế nào?
+- Who are the source principal and target account?
+- Do role assumptions have proper conditions and external IDs/audiences?
+- Are there wildcard principals or overly broad trusts?
+- Can delegated admins grant further privileges to other principals?
+- Are permissions constrained by resource, action, and time?
+- Who approves and reviews delegations?
+- When an integration ends, how are trusts and assignments revoked?
 
-Theo dõi chuỗi delegation nhiều bước. Một principal có thể không có quyền trực tiếp trên production nhưng có thể assume role qua broker hoặc account trung gian.
+Trace multi-hop delegation chains. A principal might lack direct production permissions yet assume roles through a broker or intermediate account.
 
 ## 20. Control plane persistence
 
-Persistence là khả năng duy trì quyền kiểm soát sau khi initial access bị phát hiện hoặc credential ban đầu bị thu hồi. Trong control plane, persistence có thể tồn tại dưới dạng:
+Persistence is the ability to retain control after initial access is detected or initial credentials are revoked. In the control plane, persistence can take the form of:
 
-- User, group membership hoặc role assignment mới.
-- Service account, API key, OAuth client hoặc federation trust.
-- CI workflow, runner registration hoặc deployment token.
-- Admission policy, controller hoặc scheduled automation bị sửa.
-- DNS record, route, webhook hoặc connector mới.
-- Secret, certificate hoặc signing key được tạo thêm.
-- Audit rule hoặc alert bị tắt.
+- New users, group memberships, or role assignments.
+- Service accounts, API keys, OAuth clients, or federation trusts.
+- Modified CI workflows, runner registrations, or deployment tokens.
+- Modified admission policies, controllers, or scheduled automation.
+- New DNS records, routes, webhooks, or connectors.
+- Newly created secrets, certificates, or signing keys.
+- Disabled audit rules or alerts.
 
-Incident response cần inventory baseline và lịch sử thay đổi để phát hiện persistence. Chỉ reset password hoặc xóa một role assignment có thể không đủ nếu attacker đã tạo identity hoặc đường cấp quyền khác.
+Incident response requires baseline inventories and change history to detect persistence. Simply resetting passwords or deleting one role assignment may not suffice if an attacker created another identity or privilege-granting path.
 
-## 21. Attack path graph và attack tree
+## 21. Attack path graphs and attack trees
 
-Graph thể hiện node và edge thực tế; attack tree thể hiện mục tiêu và các điều kiện cần để đạt mục tiêu. Hai cách có thể kết hợp.
+Graphs illustrate concrete nodes and edges; attack trees represent goals and the conditions needed to reach them. Both can be combined.
 
-Ví dụ graph:
+Graph example:
 
 ```mermaid
 flowchart TD
@@ -344,311 +344,311 @@ flowchart TD
     K[Deployment approval] -. constrains .-> F
 ```
 
-Với mỗi edge, ghi precondition, evidence, owner, permission, likelihood và control. Không kết luận một đường khả thi chỉ vì các node tồn tại; phải xác minh principal có thể thực hiện action và điều kiện có thể được thỏa mãn.
+For each edge, document preconditions, evidence, owner, permissions, likelihood, and controls. Do not conclude a path is feasible merely because nodes exist; verify that the principal can perform the action and conditions can be satisfied.
 
-## 22. Preconditions và evidence
+## 22. Preconditions and evidence
 
-Một control plane path cần được đánh giá bằng bằng chứng cụ thể:
+A control plane path must be evaluated using concrete evidence:
 
-- IAM policy hoặc role binding thực tế.
-- Group membership và inheritance.
-- Trust/federation configuration.
-- API permission và scope.
-- Pipeline workflow, runner permission và environment rule.
-- Network route, endpoint và firewall policy.
-- Secret access policy và key permission.
-- Audit event, deployment record và resource state.
+- Actual IAM policies or role bindings.
+- Group memberships and inheritance.
+- Trust/federation configurations.
+- API permissions and scopes.
+- Pipeline workflows, runner permissions, and environment rules.
+- Network routes, endpoints, and firewall policies.
+- Secret access policies and key permissions.
+- Audit events, deployment records, and resource state.
 
-Phân loại mỗi edge là confirmed, inferred hoặc unknown. Ghi ngày quan sát, nguồn evidence, environment và cách kiểm tra. Không biến giả định thành kết luận chắc chắn.
+Classify each edge as confirmed, inferred, or unknown. Record observation date, evidence source, environment, and verification method. Never turn assumptions into definitive conclusions.
 
-## 23. Đánh giá blast radius và đường ngắn nhất
+## 23. Evaluating blast radius and shortest paths
 
-Đường ngắn nhất không phải lúc nào cũng nguy hiểm nhất. Một đường có nhiều bước nhưng ít kiểm soát độc lập có thể dễ khai thác hơn đường ngắn có MFA, approval và logging đáng tin cậy.
+The shortest path is not always the most dangerous. A path with more steps yet few independent controls may be easier to exploit than a short path guarded by MFA, approvals, and reliable logging.
 
-Đánh giá:
+Evaluate:
 
-- Quyền cao nhất có thể đạt được.
-- Số lượng resource/tenant bị ảnh hưởng.
-- Khả năng đọc hoặc thay đổi dữ liệu.
-- Khả năng tạo principal hoặc persistence.
-- Thời gian và số điều kiện cần vượt qua.
-- Mức độ độc lập của control giữa các bước.
-- Khả năng phát hiện và thu hồi.
-- Mức tin cậy của evidence.
+- Highest reachable privilege.
+- Number of affected resources/tenants.
+- Ability to read or alter data.
+- Ability to create principals or persistence.
+- Time and number of conditions to bypass.
+- Independence of controls across steps.
+- Detection and revocation capability.
+- Evidence confidence.
 
-Ưu tiên đường có quyền quản trị identity, signing key, production deployment, audit, backup hoặc dữ liệu quan trọng; đặc biệt khi một principal có thể kiểm soát nhiều control plane cùng lúc.
+Prioritize paths granting control over identity, signing keys, production deployments, audits, backups, or critical data—especially when one principal can control multiple control planes simultaneously.
 
-## 24. Least privilege và privilege separation
+## 24. Least privilege and privilege separation
 
-Giảm đường tấn công bằng cách giới hạn mỗi principal vào nhiệm vụ, resource và thời gian cần thiết.
+Reduce attack paths by constraining each principal to required duties, resources, and durations.
 
-Nguyên tắc:
+Principles:
 
-- Tách runtime role, deployment role và IAM administration role.
-- Tách build, test, publish, sign và deploy identity.
-- Tách quyền tạo assignment khỏi quyền phê duyệt.
-- Giới hạn scope ở resource hoặc namespace cần thiết.
-- Dùng JIT/PIM cho quyền nhạy cảm.
-- Hạn chế wildcard permission và broad trust.
-- Tách break-glass khỏi hoạt động thường ngày.
-- Thu hồi role, key và federation khi workload kết thúc.
+- Separate runtime roles, deployment roles, and IAM administration roles.
+- Separate build, test, publish, sign, and deploy identities.
+- Separate role assignment creation from approval rights.
+- Scope permissions to required resources or namespaces.
+- Use JIT/PIM for sensitive privileges.
+- Avoid wildcard permissions and broad trusts.
+- Separate break-glass from routine operations.
+- Revoke roles, keys, and federation when workloads retire.
 
-Least privilege cần xét quyền gián tiếp. Một role không có quyền đọc secret nhưng có quyền tạo Pod trong namespace mount được Secret vẫn có thể có đường tới credential.
+Least privilege must consider indirect permissions. A role lacking secret-read permissions that can create Pods in a namespace mounting Secrets still has a path to credentials.
 
-## 25. Control plane isolation và management access
+## 25. Control plane isolation and management access
 
-Management endpoint cần có lớp bảo vệ riêng với traffic ứng dụng thông thường.
+Management endpoints require dedicated protection separated from ordinary application traffic.
 
-Biện pháp:
+Measures:
 
-- Hạn chế management API qua private endpoint, VPN hoặc identity-aware proxy khi phù hợp.
-- Yêu cầu strong authentication và MFA cho admin.
-- Tách management network và workload network.
-- Dùng privileged workstation hoặc hardened admin device cho thao tác quan trọng.
-- Hạn chế source IP/device/session theo policy.
-- Chặn workload thông thường truy cập metadata/control endpoint không cần thiết.
-- Có break-glass path được audit và kiểm tra riêng.
-- Giám sát truy cập từ vị trí hoặc principal bất thường.
+- Restrict management APIs via private endpoints, VPNs, or identity-aware proxies where appropriate.
+- Require strong authentication and MFA for admins.
+- Separate management networks from workload networks.
+- Use privileged workstations or hardened admin devices for critical operations.
+- Restrict source IP/device/session per policy.
+- Block routine workloads from accessing unnecessary metadata/control endpoints.
+- Maintain a separately audited and tested break-glass path.
+- Monitor access from anomalous locations or principals.
 
-Network isolation không thay thế IAM. Một principal có credential hợp lệ vẫn có thể gây hại nếu quyền quá rộng; ngược lại, IAM tốt vẫn cần bảo vệ endpoint khỏi truy cập không cần thiết.
+Network isolation does not replace IAM. A principal with valid credentials can still cause harm if permissions are overly broad; conversely, strong IAM still needs endpoint protection against unnecessary exposure.
 
-## 26. Change management và approval
+## 26. Change management and approvals
 
-Thay đổi control plane cần có owner, mục đích, phạm vi, impact analysis, approval và rollback.
+Control plane changes require an owner, purpose, scope, impact analysis, approval, and rollback.
 
-Một change record nên gồm:
+A change record should include:
 
-- Principal/automation tạo thay đổi.
-- Resource, role, policy hoặc topology bị tác động.
-- Trạng thái trước/sau và expected effect.
-- Ticket, justification và approver.
-- Environment, scope và thời gian áp dụng.
-- Test evidence và rollout result.
-- Rollback hoặc recovery plan.
-- Monitoring và người chịu trách nhiệm.
+- Principal/automation initiating the change.
+- Affected resources, roles, policies, or topology.
+- Before/after state and expected effect.
+- Ticket, justification, and approver.
+- Environment, scope, and effective timeframe.
+- Test evidence and rollout result.
+- Rollback or recovery plan.
+- Monitoring and accountable owner.
 
-Thay đổi IAM, federation, CI/CD trust, network route, audit, key policy và admission control cần review theo mức rủi ro. Tránh để người tạo thay đổi tự phê duyệt chính thay đổi nhạy cảm.
+Changes to IAM, federation, CI/CD trusts, network routes, audits, key policies, and admission controls require risk-based review. Prevent change authors from self-approving sensitive changes.
 
-## 27. Audit và tamper resistance
+## 27. Auditing and tamper resistance
 
-Audit phải ghi lại ai đã thay đổi control plane, qua API nào, trên resource nào, từ đâu và kết quả ra sao.
+Audits must record who modified the control plane, via which API, on which resource, from where, and with what result.
 
-Nên theo dõi:
+Monitor:
 
-- Login, MFA, token issuance và role assumption.
+- Logins, MFA, token issuance, and role assumptions.
 - Role/group/policy/trust changes.
-- Management API create/update/delete.
-- CI workflow, runner, artifact và deployment changes.
-- Secret/key/CA policy và access events.
-- DNS, route, firewall, gateway và connector changes.
-- Kubernetes RBAC, admission, controller và workload spec changes.
-- Audit configuration, retention và export changes.
+- Management API create/update/delete calls.
+- CI workflow, runner, artifact, and deployment changes.
+- Secret/key/CA policies and access events.
+- DNS, route, firewall, gateway, and connector changes.
+- Kubernetes RBAC, admission, controller, and workload spec changes.
+- Audit configuration, retention, and export changes.
 
-Gửi log tới hệ thống độc lập mà principal đang quản trị không thể tùy ý xóa. Có cảnh báo khi logging bị tắt, sink thay đổi hoặc quyền truy cập audit bị mở rộng.
+Ship logs to an independent system that administrative principals cannot arbitrarily delete. Alert when logging is disabled, sinks change, or audit access permissions expand.
 
-## 28. Configuration drift và desired state
+## 28. Configuration drift and desired state
 
-Configuration drift xảy ra khi trạng thái thực tế khác trạng thái được phê duyệt hoặc khai báo. Drift có thể là lỗi vận hành hoặc dấu hiệu attacker đã thay control plane.
+Configuration drift occurs when actual state diverges from approved or declared state. Drift can stem from operational errors or indicate an attacker altered the control plane.
 
-Kiểm soát:
+Controls:
 
-- Quản lý cấu hình bằng IaC/version control khi phù hợp.
-- So sánh runtime state với desired state.
-- Phát hiện role, trust, route, listener, policy và controller mới.
-- Ghi nhận thay đổi ngoài pipeline chuẩn.
-- Có owner và expiry cho exception.
-- Reconcile chỉ sau khi xác minh thay đổi không hợp lệ.
-- Giữ lịch sử để điều tra và rollback.
+- Manage configuration via IaC/version control where appropriate.
+- Compare runtime state against desired state.
+- Detect new roles, trusts, routes, listeners, policies, and controllers.
+- Record out-of-band changes outside standard pipelines.
+- Maintain owners and expiries for exceptions.
+- Reconcile only after verifying unauthorized changes are not active.
+- Retain history for investigation and rollback.
 
-Không tự động overwrite mọi drift mà chưa đánh giá. Nếu attacker kiểm soát source of truth hoặc pipeline, reconcile mù quáng có thể tiếp tục áp dụng cấu hình độc hại.
+Do not blindly overwrite all drift without evaluating it. If an attacker controls the source of truth or pipeline, blind reconciliation can repeatedly reapply malicious configuration.
 
-## 29. Detection engineering cho control plane path
+## 29. Detection engineering for control plane paths
 
-Detection nên tập trung vào hành vi mở rộng quyền hoặc thay đổi trust:
+Detection should focus on privilege expansion or trust modification behaviors:
 
-- User thường tạo role admin hoặc thay đổi IAM policy.
-- Workload tạo credential hoặc assume role không thuộc nhiệm vụ.
-- Pipeline từ branch không được bảo vệ nhận production identity.
-- External principal được thêm vào trust policy.
-- Controller hoặc service account nhận quyền cluster-wide.
-- Management API được gọi từ runner/workload không mong đợi.
-- Audit log bị tắt hoặc đổi destination.
-- DNS/route/firewall thay đổi ngoài change window.
-- Secret/key policy hoặc signing key thay đổi bất thường.
+- Standard user creating admin roles or modifying IAM policies.
+- Workload creating credentials or assuming roles outside its duties.
+- Pipeline from an unprotected branch receiving a production identity.
+- External principal added to a trust policy.
+- Controller or service account receiving cluster-wide permissions.
+- Management API called from unexpected runners/workloads.
+- Audit logging disabled or sink destination changed.
+- DNS/routes/firewalls modified outside change windows.
+- Unusual changes to secret/key policies or signing keys.
 
-Detection cần baseline theo principal, environment và lịch triển khai. Tránh chỉ cảnh báo theo tên role; cần kết hợp actor, action, scope, source và change record.
+Detection requires baselines by principal, environment, and deployment schedule. Avoid alerting solely on role names; combine actor, action, scope, source, and change records.
 
-## 30. Attack path review và threat modeling
+## 30. Attack path reviews and threat modeling
 
-Một buổi review có thể thực hiện theo trình tự:
+A review session can follow this sequence:
 
-1. Chọn mục tiêu cần bảo vệ, ví dụ production cluster hoặc signing key.
-2. Xác định control plane và data plane quản lý mục tiêu.
-3. Liệt kê entry point, principal và external trust.
-4. Lập node/edge graph từ entry point tới mục tiêu.
-5. Ghi permission, scope, condition và evidence cho từng edge.
-6. Xác định các đường có thể nâng quyền, chuyển tenant hoặc tạo persistence.
-7. Đánh giá blast radius, khả năng phát hiện và khả năng thu hồi.
-8. Chọn control cắt đường hoặc giảm quyền ở nhiều bước.
-9. Gán owner, deadline và evidence cho remediation.
-10. Kiểm thử lại trong sandbox hoặc scope được phê duyệt.
+1. Select a target to protect, such as a production cluster or signing key.
+2. Identify the control planes and data planes managing the target.
+3. List entry points, principals, and external trusts.
+4. Build a node/edge graph from entry points to the target.
+5. Record permissions, scopes, conditions, and evidence for each edge.
+6. Identify paths capable of privilege escalation, tenant crossing, or persistence.
+7. Assess blast radius, detectability, and revocability.
+8. Select controls severing paths or reducing permissions across multiple steps.
+9. Assign owners, deadlines, and remediation evidence.
+10. Retest in a sandbox or approved scope.
 
-Review nên bao gồm platform, IAM, security, application, cloud, CI/CD và owner dữ liệu. Một nhóm đơn lẻ thường không nhìn thấy toàn bộ chuỗi delegation.
+Reviews should include platform, IAM, security, application, cloud, CI/CD, and data owners. Any single team typically lacks visibility across the entire delegation chain.
 
-## 31. Kiểm thử control plane path có phạm vi
+## 31. Scoped testing of control plane paths
 
-Kiểm thử phải xác định rõ account, tenant, cluster, repository, principal, API và hành động được phép. Ưu tiên read-only inspection, policy simulation và sandbox.
+Testing must explicitly define accounts, tenants, clusters, repositories, principals, APIs, and permitted actions. Prefer read-only inspection, policy simulation, and sandboxes.
 
-Kế hoạch nên ghi:
+Plans should record:
 
-- Mục tiêu và trust domain trong scope.
-- Entry principal và target resource.
-- Các edge cần xác minh.
-- Permission hoặc policy được kiểm tra.
-- Read-only hay thay đổi trong sandbox.
-- Không tạo admin assignment, credential hoặc persistence trên production.
-- Không tắt audit, policy gate hoặc security control.
-- Giới hạn request, thời gian và tác động.
-- Điều kiện dừng, owner, rollback và contact.
-- Evidence lưu policy/config metadata, không lưu secret.
+- Targets and trust domains in scope.
+- Entry principals and target resources.
+- Edges to verify.
+- Permissions or policies checked.
+- Whether read-only or changes in a sandbox.
+- Prohibition on creating admin assignments, credentials, or persistence in production.
+- Prohibition on disabling audits, policy gates, or security controls.
+- Rate, time, and impact limits.
+- Stop conditions, owners, rollback, and contacts.
+- Evidence stores policy/config metadata, never secrets.
 
-Các bước xác minh an toàn:
+Safe verification steps:
 
-1. Thu thập role, group, federation, pipeline và management API configuration trong scope.
-2. Tính effective access và delegated permission.
-3. Dùng policy simulator hoặc canary principal để kiểm tra allow/deny.
-4. Xác minh protected branch, runner trust và deployment approval.
-5. Kiểm tra scope của service account/controller và secret access.
-6. Kiểm tra đường network tới management endpoint và metadata service.
-7. Xác minh audit ghi actor, action, resource và result.
-8. Thử control cắt đường trong sandbox, rồi xác nhận target không còn reachable theo path đó.
-9. Sau khắc phục, lặp lại kiểm tra và cập nhật graph.
+1. Gather role, group, federation, pipeline, and management API configurations in scope.
+2. Compute effective access and delegated permissions.
+3. Use policy simulators or canary principals to verify allow/deny.
+4. Verify protected branches, runner trust, and deployment approvals.
+5. Check service account/controller scopes and secret access.
+6. Inspect network paths to management endpoints and metadata services.
+7. Verify audits capture actor, action, resource, and outcome.
+8. Test path-severing controls in a sandbox, then confirm the target is no longer reachable via that path.
+9. After remediation, repeat checks and update the graph.
 
-Không thực hiện privilege escalation thực tế trên tenant/cluster production ngoài phê duyệt. Dùng test identity, dry-run và môi trường cô lập.
+Do not perform real privilege escalation on production tenants/clusters without explicit authorization. Use test identities, dry runs, and isolated environments.
 
-## 32. Ứng phó khi control plane bị compromise
+## 32. Responding when a control plane is compromised
 
-Khi phát hiện principal hoặc automation bị chiếm, cần xác định phạm vi quyền đã có và mọi thay đổi được thực hiện qua control plane.
+When a compromised principal or automation is detected, determine the full scope of privileges held and every change executed through the control plane.
 
-Quy trình:
+Workflow:
 
-1. Xác định principal, session/token, entry point và thời điểm compromise.
-2. Bảo toàn IAM, management API, CI/CD, network và audit logs.
-3. Revoke session, token, key hoặc federation trust bị ảnh hưởng.
-4. Disable hoặc cô lập runner, integration, controller hoặc principal bị chiếm.
-5. Xác định role/policy/group/resource/route/secret nào đã thay đổi.
-6. Tìm persistence như user, key, OAuth app, workflow, connector hoặc DNS record mới.
-7. Xác định workload và dữ liệu bị truy cập hoặc triển khai code.
-8. Khôi phục policy/config từ nguồn đã xác minh và review độc lập.
-9. Rotate credential/key và xác minh mọi consumer đã chuyển.
-10. Kiểm tra audit integrity và khả năng attacker đã tắt detection.
-11. Kiểm tra downstream resource và session đã được phát hành.
-12. Cập nhật graph, detection, policy và access review.
+1. Identify compromised principal, session/token, entry point, and time of compromise.
+2. Preserve IAM, management API, CI/CD, network, and audit logs.
+3. Revoke affected sessions, tokens, keys, or federation trusts.
+4. Disable or isolate compromised runners, integrations, controllers, or principals.
+5. Determine which roles/policies/groups/resources/routes/secrets were altered.
+6. Hunt for persistence such as new users, keys, OAuth apps, workflows, connectors, or DNS records.
+7. Identify accessed workloads and data or deployed code.
+8. Restore policies/configs from verified sources with independent review.
+9. Rotate credentials/keys and confirm all consumers switched over.
+10. Check audit integrity and whether attackers disabled detection.
+11. Inspect downstream resources and previously issued sessions.
+12. Update graphs, detections, policies, and access reviews.
 
-Không chỉ reset mật khẩu của principal ban đầu. Attacker có thể đã tạo identity mới, thay trust policy hoặc để lại pipeline/controller tiếp tục cấp quyền.
+Do not just reset the password of the initial principal. The attacker may have created new identities, changed trust policies, or left pipelines/controllers continuing to grant privileges.
 
-## 33. Ưu tiên rủi ro và chỉ số quản lý
+## 33. Risk prioritization and management metrics
 
-Ưu tiên theo khả năng đi từ entry point tới control plane quan trọng, quyền đạt được, số resource bị ảnh hưởng và độ độc lập của các kiểm soát trên đường.
+Prioritize by likelihood of moving from entry points to critical control planes, gained privileges, affected resource counts, and independence of controls along the path.
 
-| Yếu tố | Câu hỏi đánh giá |
+| Factor | Assessment question |
 |---|---|
-| Initial access | Entry point có public, phơi nhiễm hoặc dễ bị chiếm không? |
-| Identity | Principal và token có ràng buộc đúng trust domain không? |
-| Privilege | Có thể tạo role, credential hoặc policy mới không? |
-| Scope | Quyền ở resource, project, account hay organization level? |
-| Delegation | Có thể assume/impersonate principal khác không? |
-| Automation | Pipeline/controller có quyền vượt nhiệm vụ không? |
-| Persistence | Có thể tạo identity, key, workflow hoặc trust mới không? |
-| Impact | Có thể thay workload, network, key, audit hoặc dữ liệu không? |
-| Detection | Thay đổi có được ghi và cảnh báo không? |
-| Recovery | Có thể revoke, rollback và xác minh trạng thái không? |
+| Initial access | Is the entry point public, exposed, or easy to compromise? |
+| Identity | Are principals and tokens bound to the right trust domain? |
+| Privilege | Can new roles, credentials, or policies be created? |
+| Scope | Are permissions at resource, project, account, or organization level? |
+| Delegation | Can other principals be assumed/impersonated? |
+| Automation | Do pipelines/controllers have privileges exceeding duties? |
+| Persistence | Can new identities, keys, workflows, or trusts be created? |
+| Impact | Can workloads, networks, keys, audits, or data be altered? |
+| Detection | Are changes logged and alerted? |
+| Recovery | Can revocation, rollback, and state verification be executed? |
 
-Các đường cần ưu tiên cao:
+High-priority paths:
 
-- Developer hoặc CI runner có thể đạt production deploy identity mà thiếu approval độc lập.
-- Principal có quyền sửa trust/federation và gán role ở scope rộng.
-- Workload có thể đọc secret rồi assume identity mạnh hơn.
-- Kubernetes workload có đường tới node/cloud identity hoặc cluster-admin.
-- Connector có thể copy dữ liệu sang tenant/account ngoài dự kiến.
-- Control plane admin có thể tắt audit hoặc thay log destination.
-- Vendor/external principal có quyền quản trị không có expiry.
+- Developers or CI runners able to reach production deploy identities without independent approval.
+- Principals able to edit trust/federation and assign roles across broad scopes.
+- Workloads able to read secrets and assume stronger identities.
+- Kubernetes workloads with paths to node/cloud identities or cluster-admin.
+- Connectors able to copy data to unintended tenants/accounts.
+- Control plane admins able to disable audits or change log destinations.
+- Vendor/external principals holding non-expiring administrative privileges.
 
-Chỉ số có thể theo dõi:
+Trackable metrics:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Số control plane principal có quyền admin active | Đo privileged footprint |
-| Tỷ lệ management access dùng MFA/JIT | Đo kiểm soát truy cập |
-| Số principal có thể gán role hoặc sửa trust | Theo dõi quyền nâng cấp |
-| Tỷ lệ pipeline có federation condition và approval | Đo CI trust |
-| Số path tới production không có control độc lập | Đo exposure |
-| Tỷ lệ control plane change có actor/ticket/audit | Đo traceability |
-| Số drift hoặc change ngoài workflow | Phát hiện tampering |
-| Thời gian revoke identity và restore policy | Đo containment |
-| Số external delegation quá hạn | Theo dõi trust lifecycle |
-| Tỷ lệ graph edge có evidence và owner | Đo chất lượng attack path inventory |
+| Active control plane principals with admin rights | Measures privileged footprint |
+| Percentage of management access using MFA/JIT | Measures access control |
+| Principals able to assign roles or edit trust | Tracks escalation-capable privileges |
+| Percentage of pipelines with federation conditions and approvals | Measures CI trust |
+| Paths to production lacking independent controls | Measures exposure |
+| Percentage of control plane changes with actor/ticket/audit | Measures traceability |
+| Drift or out-of-workflow changes | Detects tampering |
+| Time to revoke identity and restore policy | Measures containment |
+| Expired external delegations | Tracks trust lifecycle |
+| Percentage of graph edges with evidence and owner | Measures attack path inventory quality |
 
-Mỗi chỉ số cần định nghĩa phạm vi, mẫu số, nguồn dữ liệu và chu kỳ. Không chỉ đếm số admin; cần biết principal nào có thể trở thành admin qua đường gián tiếp.
+Define scope, denominator, data source, and cadence for every metric. Do not count only current admins; identify which principals can become admins via indirect paths.
 
-## 34. Ví dụ thực hành: từ pipeline tới production cluster
+## 34. Practical example: from pipeline to production cluster
 
-Một nhóm phát triển dùng repository để build container và triển khai lên Kubernetes production. Pipeline được cấu hình để lấy cloud token thông qua OIDC federation. Token cho phép assume role triển khai; role này có quyền cập nhật deployment và sửa một số resource cluster. Runner có thể chạy workflow từ pull request.
+A development team uses a repository to build containers and deploy to production Kubernetes. The pipeline obtains cloud tokens via OIDC federation. The token permits assuming a deployment role; that role can update deployments and modify certain cluster resources. Runners can execute workflows from pull requests.
 
-Review phát hiện workflow từ nhánh không được bảo vệ có thể được thực thi trên runner có quyền production. Federation condition chỉ kiểm tra repository, không kiểm tra branch hoặc workflow. Deployment role cũng có quyền đọc Secret trong namespace ứng dụng.
+A review discovers workflows from unprotected branches can execute on runners holding production privileges. Federation conditions check only the repository, not the branch or workflow. The deployment role also has permission to read Secrets in the application namespace.
 
-| Quan sát | Rủi ro | Hướng xử lý |
+| Observation | Risk | Remediation direction |
 |---|---|---|
-| Pull request chạy trên runner tin cậy | Code không tin cậy có thể lấy token | Tách runner và workflow untrusted |
-| Federation chỉ giới hạn repository | Workflow/branch ngoài ý muốn có thể assume role | Ràng buộc subject, branch, workflow và audience |
-| Deployment role đọc Secret | Pipeline compromise có thể lấy credential runtime | Tách deploy permission khỏi secret read |
-| Role sửa workload production | Có thể triển khai image hoặc command độc hại | Protected environment và approval độc lập |
-| Audit chỉ lưu ở cùng account | Admin bị chiếm có thể làm mất evidence | Gửi log tới hệ thống độc lập |
+| Pull requests run on trusted runners | Untrusted code can obtain tokens | Separate runners and untrusted workflows |
+| Federation scoped only to repository | Unintended workflows/branches can assume role | Bind subject, branch, workflow, and audience |
+| Deployment role reads Secrets | Pipeline compromise yields runtime credentials | Separate deploy permissions from secret reads |
+| Role updates production workloads | Malicious image or command can be deployed | Protected environments and independent approvals |
+| Audits stored in same account | Compromised admin can destroy evidence | Ship logs to an independent system |
 
-Nhóm tách CI test khỏi deploy workflow, giới hạn federation theo protected branch và workflow cụ thể, chuyển deployment sang role chỉ cập nhật resource cần thiết, loại bỏ quyền đọc Secret và yêu cầu approval production. Audit được gửi tới hệ thống độc lập. Kiểm thử sandbox xác nhận workflow từ branch không tin cậy không lấy được production token và deploy identity không thể đọc Secret.
+The team separates CI testing from deployment workflows, restricts federation to protected branches and specific workflows, switches deployment to a role that updates only required resources, removes Secret read access, and requires production approvals. Audits are shipped to an independent system. Sandbox testing confirms workflows from untrusted branches cannot obtain production tokens and the deploy identity cannot read Secrets.
 
-Ví dụ cho thấy control plane path có thể đi từ source code tới workload identity, rồi tới cluster resource. Cắt một hoặc nhiều edge bằng trust condition, permission separation và approval làm giảm đáng kể khả năng leo thang.
+This example demonstrates how a control plane path can run from source code to workload identity and onward to cluster resources. Severing one or more edges with trust conditions, permission separation, and approvals substantially reduces escalation likelihood.
 
-## 35. Sai lầm thường gặp
+## 35. Common mistakes
 
-- **Chỉ bảo vệ data plane:** bỏ qua IAM, CI/CD, policy và management API.
-- **Coi control plane nội bộ là trusted:** management endpoint vẫn cần identity và authorization.
-- **Chỉ xem role hiện tại:** bỏ sót quyền tạo role, group hoặc trust mới.
-- **Không tính quyền gián tiếp:** bỏ sót nested group, federation và delegated admin.
-- **Dùng chung automation identity:** một runner hoặc controller có thể tác động nhiều domain.
-- **Để pipeline tự phê duyệt thay đổi:** thiếu separation of duties.
-- **Cấp quyền cluster/account-wide cho controller:** blast radius vượt nhiệm vụ.
-- **Không kiểm soát source of truth:** attacker có thể sửa IaC rồi reconcile lại.
-- **Chỉ audit login:** bỏ sót policy, route, role, workflow và key changes.
-- **Không xem DLQ/connector/replay:** bỏ sót đường data copy và control path phụ.
-- **Coi MFA là đủ:** session/token đã bị chiếm vẫn có thể dùng trong phạm vi quyền.
-- **Không inventory external trust:** vendor và SaaS integration có thể giữ quyền lâu dài.
-- **Khôi phục bằng rollback mù:** có thể áp lại cấu hình độc hại từ source bị compromise.
+- **Protecting only the data plane:** overlooking IAM, CI/CD, policies, and management APIs.
+- **Treating internal control planes as trusted:** management endpoints still require identity and authorization.
+- **Inspecting only current roles:** missing permissions to create new roles, groups, or trusts.
+- **Ignoring indirect permissions:** overlooking nested groups, federation, and delegated admins.
+- **Sharing automation identities:** one runner or controller can impact multiple domains.
+- **Letting pipelines self-approve changes:** missing separation of duties.
+- **Granting cluster/account-wide rights to controllers:** blast radius exceeds duties.
+- **Failing to control sources of truth:** attackers can edit IaC and let reconciliation apply it.
+- **Auditing only logins:** missing changes to policies, routes, roles, workflows, and keys.
+- **Overlooking DLQs/connectors/replays:** missing secondary data-copy and control paths.
+- **Assuming MFA is enough:** stolen sessions/tokens remain usable within their permission scope.
+- **Not inventorying external trusts:** vendors and SaaS integrations can retain long-term access.
+- **Recovering via blind rollback:** may reapply malicious configurations from a compromised source.
 
-## 36. Checklist quản lý control plane path
+## 36. Control plane path management checklist
 
-- [ ] Đã phân biệt control plane và data plane theo chức năng thực tế.
-- [ ] Đã kiểm kê principal, IdP, IAM, management API, automation và target resource.
-- [ ] Mỗi node/edge có owner, scope, condition và evidence.
-- [ ] Entry point và initial access assumptions được ghi rõ.
-- [ ] Trust boundary giữa user, cloud, cluster, CI/CD, SaaS và vendor được xác định.
-- [ ] Effective permission bao gồm group, inheritance, federation và delegation.
-- [ ] Quyền tạo role, credential, trust và policy được giới hạn.
-- [ ] Runtime, deployment và IAM administration identity được tách.
-- [ ] CI/CD runner, repository, artifact và deployment trust được kiểm soát.
-- [ ] Kubernetes controller, service account, RBAC và admission policy được review.
-- [ ] Secret manager, KMS và CA policy có separation of duties.
-- [ ] Network, DNS, route, firewall và management endpoint có owner/approval.
-- [ ] External delegation và SaaS integration có scope, expiry và review.
-- [ ] Policy engine có kiểm soát bypass, exception và fail behavior.
-- [ ] Privileged management access dùng MFA/JIT và break-glass có audit.
-- [ ] Control plane change được ghi actor, action, resource, ticket và result.
-- [ ] Audit log được bảo vệ khỏi principal đang quản trị.
-- [ ] Configuration drift và change ngoài workflow được phát hiện.
-- [ ] Attack path graph phân biệt confirmed, inferred và unknown edge.
-- [ ] Blast radius và khả năng persistence được đánh giá.
-- [ ] Kiểm thử dùng sandbox/canary và không leo thang quyền production ngoài scope.
-- [ ] Incident response bao gồm revoke identity, tìm persistence và khôi phục control plane.
-- [ ] Inventory có evidence, review date, exception và lifecycle status.
+- [ ] Control plane and data plane are distinguished by actual function.
+- [ ] Principals, IdPs, IAM, management APIs, automation, and target resources are inventoried.
+- [ ] Every node/edge has an owner, scope, conditions, and evidence.
+- [ ] Entry points and initial access assumptions are clearly documented.
+- [ ] Trust boundaries across users, cloud, clusters, CI/CD, SaaS, and vendors are identified.
+- [ ] Effective permissions include groups, inheritance, federation, and delegation.
+- [ ] Permissions to create roles, credentials, trusts, and policies are restricted.
+- [ ] Runtime, deployment, and IAM administration identities are separated.
+- [ ] CI/CD runners, repositories, artifacts, and deployment trust are controlled.
+- [ ] Kubernetes controllers, service accounts, RBAC, and admission policies are reviewed.
+- [ ] Secret manager, KMS, and CA policies enforce separation of duties.
+- [ ] Networks, DNS, routes, firewalls, and management endpoints have owners/approvals.
+- [ ] External delegations and SaaS integrations have scopes, expiries, and reviews.
+- [ ] Policy engines control bypasses, exceptions, and failure behavior.
+- [ ] Privileged management access uses MFA/JIT and audited break-glass.
+- [ ] Control plane changes record actor, action, resource, ticket, and outcome.
+- [ ] Audit logs are protected from administrative principals.
+- [ ] Configuration drift and out-of-workflow changes are detected.
+- [ ] Attack path graph distinguishes confirmed, inferred, and unknown edges.
+- [ ] Blast radius and persistence potential are evaluated.
+- [ ] Testing uses sandboxes/canaries without out-of-scope production escalation.
+- [ ] Incident response includes revoking identities, hunting persistence, and restoring the control plane.
+- [ ] Inventories track evidence, review dates, exceptions, and lifecycle status.
 
-Control plane path mô tả cách một principal hoặc hệ thống tự động có thể đi qua các quan hệ identity, permission, API và cấu hình để thay đổi tài nguyên quan trọng. Khi tổ chức lập graph có evidence, giới hạn delegation, tách quyền quản trị, bảo vệ pipeline và management endpoint, giám sát thay đổi và kiểm tra persistence, các đường từ initial access tới quyền điều khiển production trở nên khó thực hiện hơn và dễ phát hiện, thu hồi hơn.
+A control plane path describes how a principal or automated system can traverse identity, permission, API, and configuration relationships to modify critical resources. When organizations maintain evidence-backed graphs, constrain delegation, separate administrative duties, protect pipelines and management endpoints, monitor changes, and inspect for persistence, paths from initial access to production control become harder to execute and easier to detect and revoke.

@@ -1,111 +1,111 @@
-# Kiểm thử token trước và sau revoke
+# Testing Tokens Before and After Revoke
 
-**Kiểm thử revocation không kết thúc ở việc gọi thành công endpoint `/revoke`.** Mục tiêu bảo mật cần chứng minh là: **một token được cấp hợp lệ và sử dụng được trước khi thu hồi phải bị từ chối sau khi thu hồi có hiệu lực theo chính sách**, đồng thời hệ thống **không vô tình từ chối những token không liên quan**. Giữa hành động revoke và kết quả thực tế tại API tồn tại nhiều lớp: trạng thái grant/token tại authorization server (AS), introspection, bộ nhớ đệm, độ trễ đồng bộ, cách resource server (RS) xác minh JWT hoặc opaque token và quy tắc phân quyền của từng endpoint.
+**Revocation testing does not end with a successful call to `/revoke`.** The security objective to prove is: **a token validly issued and usable before revocation must be rejected once policy-defined revocation takes effect**, while the system **must not accidentally reject unrelated tokens**. Between the revocation action and actual API behavior lie multiple layers: token/grant state at the authorization server (AS), introspection, caches, synchronization lag, how resource servers (RSs) verify JWT or opaque tokens, and each endpoint's authorization rules.
 
-Ví dụ, dịch vụ `orders-api` cho client `storefront-web` đọc đơn hàng bằng opaque access token `A1` có scope `orders:read`. Khi người dùng ngắt kết nối ứng dụng:
+For example, `orders-api` allows client `storefront-web` to read orders using opaque access token `A1` carrying scope `orders:read`. When the user disconnects the app:
 
 ```text
-Trước revoke
+Before revoke
   AS token/grant status = ACTIVE
-  Introspection(A1)    = {"active": true, ...}
-  GET /orders with A1  = 200 (nếu quyền tài nguyên cũng cho phép)
+  Introspection(A1)     = {"active": true, ...}
+  GET /orders with A1   = 200 (when resource permissions also allow)
 
-Gọi revoke
-  POST /revoke(A1)     = 200, request được xử lý theo RFC 7009
-  AS status           = REVOKED (theo scope revoke được định nghĩa)
+Call revoke
+  POST /revoke(A1)      = 200, request processed per RFC 7009
+  AS status             = REVOKED (per defined revoke scope)
 
-Sau revoke và sau giới hạn propagation đã công bố
-  Introspection(A1)    = {"active": false}
-  GET /orders with A1  = 401 invalid_token (hoặc denial hợp đồng)
-  Token khác không liên quan vẫn hoạt động theo quyền riêng của nó
+After revoke and published propagation bound
+  Introspection(A1)     = {"active": false}
+  GET /orders with A1   = 401 invalid_token (or contract denial)
+  Other unrelated tokens continue working per their own permissions
 ```
 
-**Cần phân biệt:** `POST /revoke` có thể trả HTTP 200 ngay cả với một token **không tồn tại**; response này không chứng minh token đã active trước đó. Và một JWT access token **được RS kiểm tra hoàn toàn offline** có thể vẫn qua chữ ký và `exp` sau revoke, nếu RS không có cơ chế kiểm trạng thái mới. Vì vậy bộ kiểm thử phải đánh giá **điểm quan sát thực** thay vì chỉ assert một mã HTTP.
+**Distinction needed:** `POST /revoke` can return HTTP 200 even for a **non-existent** token; that response does not prove the token was active beforehand. And an **offline-verified** JWT access token can keep passing signature and `exp` checks post-revocation if the RS lacks fresh state checks. Therefore, test suites must evaluate **real observation points** rather than asserting a single HTTP status code.
 
-Bài thuộc chương **Revocation** trong module **SECURITY_TOKEN_SECURITY_FUNDAMENTALS**. Module nghiên cứu mô hình tin cậy và vòng đời JWT/opaque token, access/refresh token trong xác thực, phân quyền và OAuth 2.0/OIDC; phát hành, kiểm tra claims, scope/audience, lưu trữ, thu hồi và chống token bị đánh cắp hoặc phát lại. Chủ đề trực tiếp ở đây là **kiểm thử token trước và sau revoke** một cách có thể lặp lại, phân biệt lỗi giao thức, lỗi cache/consistency và lỗi authorization.
+This lesson belongs to the **Revocation** chapter of module **SECURITY_TOKEN_SECURITY_FUNDAMENTALS**. The module covers trust models and lifecycles of JWT/opaque tokens, access/refresh tokens in authentication, authorization, and OAuth 2.0/OIDC; issuance, claim/scope/audience validation, storage, revocation, and preventing token theft or replay. The direct focus here is **reproducibly testing tokens before and after revocation**, separating protocol errors, cache/consistency bugs, and authorization failures.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Thiết kế test có **baseline trước revoke**, **revoke được xác nhận**, **trạng thái introspection** và **kết quả API sau revoke**.
-2. Xây dựng **test oracle** cho HTTP `200`, `401`, `403`, introspection `active=true/false` và lỗi AS.
-3. Hiểu **RFC 7009** (revocation), **RFC 7662** (introspection) và **RFC 6750** (Bearer token usage), không coi mã `200` là bằng chứng cuối.
-4. Phân loại token **access/refresh/ID**, **JWT/opaque**, **bearer/sender-constrained**, và xác định endpoint nào được kiểm.
-5. Xác định rõ **phạm vi thu hồi**: một access token, refresh token, token family, authorization grant, user/session, client hoặc tenant.
-6. Xây test **positive và negative**: token đã revoke bị từ chối, nhưng token khác đúng quyền vẫn được chấp nhận.
-7. Kiểm đúng **issuer, audience, scope, token type, lifetime, subject/tenant và resource-level authorization**; không nhầm `403` thiếu quyền với revoke.
-8. Đo **revocation propagation delay**, mô phỏng cache `active=true` cũ, replica lag, outage và races giữa revoke, refresh, API.
-9. Dùng ví dụ **Java/JUnit/Spring Security**, HTTP fixtures và test doubles để triển khai test theo từng tầng.
-10. Đưa revocation tests vào CI và vận hành bằng dữ liệu giả, không lộ token/secret, có runbook khi test thất bại.
+1. Design tests covering **pre-revoke baseline**, **confirmed revocation**, **introspection status**, and **post-revoke API behavior**.
+2. Build **test oracles** for HTTP `200`, `401`, `403`, introspection `active=true/false`, and AS errors.
+3. Apply **RFC 7009** (revocation), **RFC 7662** (introspection), and **RFC 6750** (Bearer token usage) without treating `200` as final proof.
+4. Classify **access/refresh/ID** tokens, **JWT/opaque** formats, **bearer/sender-constrained** bindings, and verify exact endpoints.
+5. Specify **revocation scope**: single access token, refresh token, token family, authorization grant, user/session, client, or tenant.
+6. Write **positive and negative** tests: revoked tokens fail while valid unrelated tokens keep working.
+7. Verify **issuer, audience, scope, token type, lifetime, subject/tenant, and resource-level authorization**, never confusing `403` insufficient permissions with revocation.
+8. Measure **revocation propagation delay**, simulating stale `active=true` caches, replica lag, outages, and revoke/refresh/API races.
+9. Use **Java/JUnit/Spring Security** examples, HTTP fixtures, and test doubles for layered testing.
+10. Run revocation tests in CI/operations with synthetic data, zero leaked tokens/secrets, and failure runbooks.
 
-## 2. Bốn điểm quan sát của một test revoke đáng tin cậy
+## 2. Four Observation Points of a Reliable Revocation Test
 
-Một integration test tốt không kiểm một điểm duy nhất:
+A solid integration test checks more than one point:
 
-| Điểm quan sát | Thực hiện | Câu hỏi được trả lời |
+| Observation Point | Action | Question Answered |
 | --- | --- | --- |
-| **A. Trước revoke** | Dùng token còn hiệu lực và đúng quyền gọi RS, introspect khi hỗ trợ | Token thật sự hoạt động trước khi thử? |
-| **B. Yêu cầu revoke** | Client có quyền gọi revocation endpoint hoặc user/admin rút grant | AS đã xử lý yêu cầu theo chính sách? |
-| **C. Trạng thái tại AS** | Introspect sau revoke hoặc đọc test-only state được cấp quyền | AS đang tính token/grant là active hay inactive? |
-| **D. Thực thi tại RS** | Gọi API bằng **cùng token bytes** sau revoke, chờ đến bound đã định nếu có | RS còn chấp nhận token cũ không? |
+| **A. Pre-revoke** | Call RS with valid, authorized token; introspect if supported | Did the token actually work before testing? |
+| **B. Revoke request** | Authorized client calls revocation endpoint or user/admin withdraws grant | Did AS process the request per policy? |
+| **C. AS state** | Introspect post-revoke or read authorized test-only state | Does AS consider the token/grant active or inactive? |
+| **D. RS enforcement** | Call API with the **same token bytes** post-revoke, waiting up to defined bound if needed | Does RS reject the old token? |
 
-Nên thêm **E. Isolation check**: token khác không thuộc phạm vi revoke vẫn có thể dùng đúng tài nguyên. Nếu test chỉ chứng minh API trả 401 sau revoke, có thể API đã bị tắt hoàn toàn, backend outage hoặc policy đổi khiến **mọi token** đều bị từ chối. Isolation test giúp phân biệt **thu hồi chính xác** với **sự cố toàn hệ thống**.
+Add **E. Isolation check**: an unrelated token outside the revocation scope still accesses its rightful resources. If a test only proves an API returns 401 after revocation, the API might have gone down, suffered an outage, or changed policies rejecting **all tokens**. Isolation testing separates **targeted revocation** from **system-wide failure**.
 
-### 2.1. Ví dụ test sai: chỉ kiểm revocation endpoint
+### 2.1. Bad Test Example: Checking Only the Revocation Endpoint
 
 ```java
-// SAI: status 200 không chứng minh RS đã từ chối token.
+// WRONG: status 200 does not prove RS rejected the token.
 assertEquals(200, revokeEndpoint.revoke(accessToken).status());
 ```
 
-RFC 7009 chủ đích hạn chế lộ token existence và có thể trả 200 cả với token không hợp lệ. Test trên chỉ kiểm **HTTP transport/response**, không kiểm token thực tế được AS/RS coi là gì.
+RFC 7009 intentionally limits token-existence disclosure and returns 200 even for invalid tokens. That test verifies only **HTTP transport/response**, not what AS/RS actually enforce.
 
-### 2.2. Ví dụ test tối thiểu đúng về ý nghĩa
+### 2.2. Minimum Meaningful Test Structure
 
 ```text
 issueTokenForTest()         -> access_token A
 requestRs(A)               -> 200 (baseline)
-introspect(A).active       -> true (nếu profile hỗ trợ)
+introspect(A).active       -> true (if supported by profile)
 revoke(A)                  -> success per RFC 7009
 waitUntilIntrospect(A)     -> active=false by deadline
 waitUntilRsRequest(A)      -> deny by deadline
 requestRs(unrelatedToken)  -> 200 (isolation check)
 ```
 
-Lệnh `waitUntil...` **không đồng nghĩa sleep tùy tiện**. Nó cần deadline, timeout, backoff, tỷ lệ request nhỏ và thu thập timestamp để xác định khi nào trạng thái mới thực sự xuất hiện. Với hệ thống không hứa revoke gần tức thì, cần test theo **security contract** thay vì áp một SLA tùy ý.
+`waitUntil...` **never means arbitrary `sleep` calls**. Use deadlines, timeouts, backoff, low polling rates, and timestamp collection to capture when the new state actually appears. Where systems do not promise near-instant revocation, test against the **security contract** rather than inventing an arbitrary SLA.
 
-## 3. Chuẩn bị test oracle: thế nào là “đúng”?
+## 3. Preparing Test Oracles: What Counts as "Pass"?
 
-Để test có thể quyết định PASS/FAIL, phải xác định:
+Before testing can decide PASS/FAIL, establish:
 
-- **Token type:** access token hay refresh token? JWT hay opaque? Bearer hay ràng buộc sender?
-- **Issuer:** AS nào cấp? Môi trường `test` hay `production`?
-- **Recipient:** token được phép dùng ở RS nào (`aud`)? Có một hay nhiều audience?
-- **Permission:** scope và tài nguyên cụ thể; 200/403 baseline được dự kiến theo chính sách nào?
-- **Revocation scope:** token cụ thể, cả refresh family, toàn grant, consent, user session hay client registration?
-- **Time boundary:** revoke lúc nào tính là committed? Độ trễ tối đa RS phải deny là bao lâu?
-- **Cache/replication model:** introspection per request, positive cache TTL, JWT offline denylist, event propagation?
-- **Failure contract:** AS timeout dẫn tới 503/401 hay fallback đã được an ninh phê duyệt? **Không tự allow** khi mất bằng chứng.
-- **Unrelated controls:** token nào phải được giữ nguyên quyền khi revoke một token khác?
+- **Token type:** access token or refresh token? JWT or opaque? Bearer or sender-constrained?
+- **Issuer:** which AS issued it? `test` or `production` environment?
+- **Recipient:** which RS (`aud`) accepts the token? Single or multiple audiences?
+- **Permissions:** exact scope and resource; which 200/403 baseline matches policy?
+- **Revocation scope:** single token, whole refresh family, entire grant, consent, user session, or client registration?
+- **Time boundary:** when is revocation considered committed? What is the max lag before RS must deny?
+- **Cache/replication model:** per-request introspection, positive cache TTL, offline JWT denylist, event propagation?
+- **Failure contract:** does AS timeout yield 503/401 or a security-approved fallback? **Never auto-allow** when evidence is missing.
+- **Unrelated controls:** which tokens must retain their permissions when another token is revoked?
 
-### 3.1. Bảng oracle minh họa
+### 3.1. Illustrative Oracle Table
 
-| Tình huống | Introspection | RS gọi endpoint đọc đúng audience/scope | Ý nghĩa |
+| Situation | Introspection | RS Read with Valid Audience/Scope | Meaning |
 | --- | --- | --- | --- |
-| Access token active | `active=true` | `200` nếu resource policy cho phép | Baseline thành công |
-| Access token đã revoke, state đã propagated | `active=false` | `401`/deny token theo RS contract | Kỳ vọng revocation |
-| Access token hết hạn | `active=false` hoặc time-check deny | `401` | **Không chứng minh revoke** |
-| Token hợp lệ nhưng thiếu scope | Có thể `active=true` | `403` | Authorization denial, không phải token invalid |
-| Token hợp lệ nhưng sai audience | Có thể `active=true` tại AS | `401`/deny token | Không chứng minh token đã revoke |
-| Token active nhưng sai tenant/resource | `active=true` | `403` | Resource policy denial |
-| Introspection endpoint trả 401 | Không có authenticated introspection result | **Deny**, có thể 503 theo contract | RS credential/config error |
-| AS không phản hồi | Không có dữ liệu active đáng tin | **Deny/fail closed** hoặc fallback đã đánh giá | Outage, không phải xác nhận revoked |
-| JWT offline còn `exp` nhưng grant revoked | AS có thể trả inactive | RS **có thể vẫn 200** nếu không kiểm revoke | Phơi bày architecture gap |
+| Access token active | `active=true` | `200` if resource policy allows | Successful baseline |
+| Access token revoked, state propagated | `active=false` | `401`/token denial per RS contract | Expected revocation |
+| Access token expired | `active=false` or time-check denial | `401` | **Does not prove revocation** |
+| Token valid yet missing scope | Possibly `active=true` | `403` | Authorization denial, not invalid token |
+| Token valid yet wrong audience | Possibly `active=true` at AS | `401`/token denial | Does not prove token revoked |
+| Token active yet wrong tenant/resource | `active=true` | `403` | Resource policy denial |
+| Introspection endpoint returns 401 | No authenticated introspection result | **Deny**, possibly 503 per contract | RS credential/config bug |
+| AS unresponsive | No trusted active data | **Deny/fail closed** or evaluated fallback | Outage, not revocation confirmation |
+| Offline JWT unexpired yet grant revoked | AS may return inactive | RS **may still return 200** without revoke checks | Exposes architecture gap |
 
-**Chốt:** `401` sau revoke là quan sát cần có, nhưng **tự nó không đủ**. Phải có baseline và test nguyên nhân. Tương tự, `active=false` không tự chứng minh do user revoke: token có thể sai, hết hạn, không tồn tại hoặc caller không được xem trạng thái.
+**Bottom line:** `401` post-revocation is necessary, yet **insufficient alone**. Always verify baseline and cause. Likewise, `active=false` does not prove user revocation: the token might be wrong, expired, non-existent, or hidden from the caller.
 
-## 4. Đường đi của test qua AS và RS
+## 4. Test Path Across AS and RS
 
 ```mermaid
 sequenceDiagram
@@ -115,33 +115,33 @@ sequenceDiagram
     participant RS as Resource Server
     T->>AS: Test-only grant/token issuance
     AS->>S: Persist ACTIVE token/grant
-    AS-->>T: Opaque access token A (không log)
+    AS-->>T: Opaque access token A (never log)
     T->>RS: GET /orders + Bearer A
-    RS->>AS: POST /introspect(A) [khi RS dùng introspection]
+    RS->>AS: POST /introspect(A) [when RS uses introspection]
     AS-->>RS: active=true, aud/scope/exp
     RS-->>T: 200 (baseline)
     T->>AS: POST /revoke(A) + authenticated client
     AS->>S: Mark REVOKED / grant invalidated
     S-->>AS: Commit
-    AS-->>T: 200 (không tiết lộ token tồn tại)
+    AS-->>T: 200 (without disclosing token existence)
     T->>AS: POST /introspect(A)
-    AS-->>T: active=false (theo token state/permissions)
+    AS-->>T: active=false (per token state/permissions)
     T->>RS: GET /orders + same Bearer A
-    RS->>AS: POST /introspect(A) hoặc kiểm cache/revocation state
+    RS->>AS: POST /introspect(A) or check cache/revocation state
     AS-->>RS: active=false
     RS-->>T: 401 / deny
 ```
 
-Trong test thực tế, **test runner không luôn được quyền introspect**; một hệ thống giới hạn introspection chỉ cho RS. Khi đó có thể:
+In real tests, **the test runner is not always permitted to introspect**; many systems restrict introspection to RSs. Options:
 
-1. Dùng một **test-only protected resource/introspection client** đã được AS ủy quyền trong môi trường cô lập; hoặc
-2. Quan sát qua RS và một **test control plane** có quyền xem grant/token state mà không truy xuất raw secret.
+1. Use an AS-authorized **test-only protected resource/introspection client** inside an isolated environment; or
+2. Observe through the RS and a **test control plane** permitted to inspect grant/token state without retrieving raw secrets.
 
-**Không mở public introspection endpoint chỉ vì test dễ làm hơn** và không dùng production client credential để lấy metadata thật.
+**Never open a public introspection endpoint just to make tests easier**, and never use production client credentials to inspect live metadata.
 
-## 5. Hợp đồng RFC 7009: revoke request và idempotency
+## 5. RFC 7009 Contract: Revoke Requests and Idempotency
 
-Client có quyền gửi request revocation qua TLS:
+An authorized client sends the revocation request over TLS:
 
 ```http
 POST /oauth2/revoke HTTP/1.1
@@ -152,26 +152,26 @@ Content-Type: application/x-www-form-urlencoded
 token=ACCESS_TOKEN_TEST_ONLY&token_type_hint=access_token
 ```
 
-Ở đây các chuỗi là **placeholder**, không phải credential thật. Form body phải dùng `application/x-www-form-urlencoded`; `token` bắt buộc và `token_type_hint` tùy chọn, chỉ là **gợi ý**. Client phải authenticate khi profile yêu cầu và AS kiểm quyền/affiliation đối với token.
+These strings are **placeholders**, not real credentials. The form body must use `application/x-www-form-urlencoded`; `token` is required and `token_type_hint` is an optional **hint**. Clients authenticate when required by profile, and the AS checks permissions/affiliation against the token.
 
-### 5.1. Không suy từ HTTP 200 rằng revoke đã tác động token
+### 5.1. Do Not Infer From HTTP 200 That Revocation Hit a Real Token
 
-RFC 7009 cho phép trả **HTTP 200 khi token không tồn tại/đã không hợp lệ**, nhằm tránh tạo token existence oracle. Vì vậy test cần phân biệt:
+RFC 7009 allows returning **HTTP 200 for non-existent/invalid tokens** to prevent creating a token existence oracle. Tests must separate:
 
 ```text
-POST /revoke(token_known_active)  -> 200
+POST /revoke(token_known_active)    -> 200
 POST /revoke(token_already_revoked) -> 200
-POST /revoke(token_unknown)      -> 200
+POST /revoke(token_unknown)         -> 200
 
 Three HTTP responses may look identical.
 Only separate state + RS enforcement tests prove the first case.
 ```
 
-Nếu AS cần thời gian xử lý revoke hoặc endpoint lỗi (ví dụ 503), test phải xử lý theo hợp đồng của AS và RFC; **không tự quy lỗi server thành thành công**.
+If the AS needs time to process or errors out (e.g., 503), tests must match the AS and RFC contract; **never treat server errors as success**.
 
-### 5.2. Vì sao cần test gọi revoke lần hai?
+### 5.2. Why Test Calling Revoke a Second Time?
 
-**Idempotent behavior** là đặc điểm quan trọng: gọi revoke lặp với cùng token không nên làm sống lại token, cấp quyền mới hoặc tiết lộ thông tin phân biệt token tồn tại.
+**Idempotent behavior** is vital: repeating revocation on the same token must never revive the token, grant new permissions, or reveal existence differences.
 
 ```text
 revoke(A) -> 200
@@ -180,22 +180,22 @@ introspect(A) -> active=false
 RS(A) -> deny
 ```
 
-Nếu client có quyền nhưng token vốn không thuộc nó, AS có thể che existence hoặc trả lỗi quyền theo policy/profile. Test phải phân biệt **authenticated caller** với **unauthenticated caller**; không bắt AS trả 200 cho một request thiếu/sai client authentication.
+If an authorized client sends a token it doesn't own, the AS may mask existence or return a permission error per policy/profile. Tests must separate **authenticated callers** from **unauthenticated callers**; never expect an AS to return 200 for missing/wrong client authentication.
 
-### 5.3. Revocation scope cần biết trước
+### 5.3. Know the Revocation Scope in Advance
 
-Theo RFC 7009 và provider policy:
+Per RFC 7009 and provider policies:
 
-- Revoke **refresh token** có thể kéo theo access tokens cùng authorization grant; RFC 7009 khuyến nghị AS hỗ trợ access-token revocation thì nên xử lý các access token cùng grant theo hướng đó.
-- Revoke một **access token** có thể ảnh hưởng refresh token/authorization grant tùy policy.
-- Revoke **một grant/session/client/tenant** là logic rộng hơn một token riêng lẻ.
-- Token đã hết hạn hoặc unknown có thể cùng response 200 nhưng không có active-state transition mới.
+- Revoking a **refresh token** may cascade to access tokens of the same authorization grant; RFC 7009 recommends an AS supporting access-token revocation handle same-grant access tokens accordingly.
+- Revoking an **access token** may affect refresh tokens/grants depending on policy.
+- Revoking a **grant/session/client/tenant** is broader than a single token.
+- Expired or unknown tokens yield the same 200 response with zero new active-state transitions.
 
-**Không viết một test cứng rằng “revoke access A luôn làm refresh R inactive” nếu AS không cam kết điều đó.** Hãy cấu hình expectation theo phạm vi revoke được công bố.
+**Never hardcode an assertion that "revoking access A always kills refresh R" unless the AS explicitly commits to it.** Align expectations with documented provider scope.
 
-## 6. Hợp đồng RFC 7662: trước và sau revoke
+## 6. RFC 7662 Contract: Before and After Revoke
 
-Resource server có thể dùng RFC 7662 introspection để hỏi AS trạng thái token:
+Resource servers can use RFC 7662 introspection to ask the AS about token status:
 
 ```http
 POST /oauth2/introspect HTTP/1.1
@@ -207,7 +207,7 @@ Accept: application/json
 token=ACCESS_TOKEN_TEST_ONLY&token_type_hint=access_token
 ```
 
-### 6.1. Trước revoke
+### 6.1. Before Revoke
 
 ```json
 {
@@ -223,9 +223,9 @@ token=ACCESS_TOKEN_TEST_ONLY&token_type_hint=access_token
 }
 ```
 
-Response là **fixture**; thời gian chỉ minh họa và sẽ không được dùng như một token còn hiệu lực vào mọi ngày. Theo RFC 7662, ngoài `active`, các fields khác **tùy chọn**; việc RS cần `aud`/`iss`/scope bắt buộc phải được giải quyết bằng AS–RS contract đáng tin.
+This response is a **fixture**; timestamps are illustrative only and should not be treated as valid on arbitrary future dates. Under RFC 7662, fields besides `active` are **optional**; RS reliance on `aud`/`iss`/scope must be backed by a trusted AS–RS contract.
 
-### 6.2. Sau revoke
+### 6.2. After Revoke
 
 ```json
 {
@@ -233,43 +233,43 @@ Response là **fixture**; thời gian chỉ minh họa và sẽ không được 
 }
 ```
 
-Response `active=false` được AS dùng khi token không active hoặc AS không cung cấp thông tin cho caller. **Không trả thêm subject, scope, nguyên nhân revoke hoặc token existence nếu không có chính sách/chuẩn phù hợp**, bởi điều đó có thể tiết lộ metadata nhạy cảm.
+The AS returns `active=false` when a token is inactive or cannot be disclosed to the caller. **Never return subject, scope, revocation reason, or existence metadata without supporting policy/standard**, as that leaks sensitive details.
 
-### 6.3. Những khẳng định test quan trọng
+### 6.3. Key Test Assertions
 
-- `active` phải là **Boolean**, không được chấp nhận `"true"` (string) hoặc chỉ kiểm HTTP `200`.
-- Nếu response thiếu `active` hoặc JSON sai, RS **fail closed**.
-- Nếu introspection trả HTTP `401/403` do RS credential sai, đó là **lỗi xác thực caller**, không phải cách chuẩn để báo token inactive.
-- Nếu AS trả `active=true` nhưng `aud` sai, thiếu scope hoặc token thuộc loại không được RS hỗ trợ, RS **vẫn từ chối**.
-- Với token bị revoke, test **không nên yêu cầu một reason field** (ví dụ `revocation_reason`) trong response public; lý do có thể chỉ có ở audit nội bộ.
+- `active` must be a **Boolean**; reject `"true"` (string) or checking only HTTP `200`.
+- If `active` is missing or JSON is malformed, RS **fails closed**.
+- If introspection returns HTTP `401/403` due to bad RS credentials, that is a **caller authentication error**, not standard inactive reporting.
+- If AS returns `active=true` with wrong `aud`, missing scope, or unsupported token type, RS **still rejects**.
+- For revoked tokens, tests **must not expect a `reason` field** (e.g., `revocation_reason`) in public responses; reasons belong in internal audits.
 
-### 6.4. Một oracle không được nhầm 401 với 403
+### 6.4. Oracles Must Not Confuse 401 with 403
 
-RS dùng Bearer authentication (RFC 6750) thường phân biệt:
+RSs using Bearer authentication (RFC 6750) typically separate:
 
-| RS response | Ví dụ | Kỳ vọng test |
+| RS Response | Example | Test Expectation |
 | --- | --- | --- |
-| **`401 Unauthorized` / `invalid_token`** | Missing, expired, revoked, invalid issuer/audience/type | Token không hợp lệ để xác thực API |
-| **`403 Forbidden` / `insufficient_scope`** | Token active nhưng thiếu `orders:write` | Authorization denied, không chứng minh revoke |
-| **`403` theo policy tài nguyên** | Token active, user ở tenant A cố đọc order tenant B | Resource denial, không phải revoke |
-| **`503`/5xx bảo vệ** | AS introspection outage, RS không thể xác minh active | **Không allow**; failure diagnosis tùy contract |
+| **`401 Unauthorized` / `invalid_token`** | Missing, expired, revoked, invalid issuer/audience/type | Token invalid for API authentication |
+| **`403 Forbidden` / `insufficient_scope`** | Token active yet lacks `orders:write` | Authorization denied; does not prove revocation |
+| **`403` per resource policy** | Active token, tenant A user reads tenant B order | Resource denial, not revocation |
+| **Protective `503`/5xx** | AS introspection outage; RS cannot verify active | **Never allow**; failure classification per contract |
 
-Không bắt buộc mọi framework map network error giống nhau; nhưng **không có đường error nào được vô tình nâng thành allow**.
+Frameworks need not map network errors identically, yet **no error path may accidentally escalate to allow**.
 
-## 7. Trước revoke: baseline phải hợp lệ thật
+## 7. Pre-Revoke: The Baseline Must Be Genuinely Valid
 
-Một bài test dễ cho kết quả “PASS giả” nếu token chưa bao giờ hoạt động. Ví dụ test nhận 401 sau revoke, nhưng token đã hết hạn từ trước.
+A test easily produces a **"false PASS"** if the token never worked to begin with—for instance, getting 401 post-revoke when the token was already expired beforehand.
 
-### 7.1. Thiết lập token test hợp lệ
+### 7.1. Setting Up Valid Test Tokens
 
-- AS test được cấu hình đúng issuer và client registration.
-- Client/subject được cấp access token có `aud=orders-api` và `scope=orders:read`.
-- `exp` đủ xa để thực hiện cả trước/sau trong cửa sổ test; không dùng token sống 1 giây với runner chậm.
-- RS `GET /v1/orders/fixture-42` có tài nguyên **thuộc đúng user/tenant** và policy cho phép.
-- Token được lưu chỉ trong bộ nhớ fixture, không in stdout, curl verbose, CI logs.
-- Hệ thống đồng hồ và fixtures không dùng timestamp cứng đã qua hạn.
+- Test AS configured with exact issuer and client registration.
+- Client/subject issued an access token with `aud=orders-api` and `scope=orders:read`.
+- `exp` set far enough out to cover both pre- and post-checks inside the test window; never use 1-second tokens on slow runners.
+- RS `GET /v1/orders/fixture-42` points to a resource **owned by the test user/tenant** and allowed by policy.
+- Tokens live solely in fixture memory, never printed to stdout, `curl -v`, or CI logs.
+- Clocks and fixtures never use hardcoded expired timestamps.
 
-### 7.2. Các assertion trước revoke
+### 7.2. Pre-Revoke Assertions
 
 ```text
 Before:
@@ -282,29 +282,29 @@ Before:
   response data belongs to intended test tenant
 ```
 
-**Nếu baseline thất bại, test phải dừng ở trạng thái SETUP_FAILED**, không tiếp tục revoke rồi nhận 401 và gọi đó là thành công. Ghi rõ lý do setup: thiếu scope, wrong aud, endpoint lỗi hay token hết hạn.
+**If the baseline fails, stop with `SETUP_FAILED`** instead of continuing to revoke, seeing 401, and calling it a pass. Log the exact setup failure: missing scope, wrong `aud`, broken endpoint, or expired token.
 
-### 7.3. Không lấy 200 từ endpoint public làm baseline
+### 7.3. Never Use a Public Endpoint 200 as a Baseline
 
-Nếu `GET /health` là public, request có hay không có token đều trả 200. Test trên endpoint này **không chứng minh token đã được xác minh**. Chọn endpoint bắt buộc authentication và có authorization policy kiểm được, kèm request **không token** phải 401.
+If `GET /health` is public, requests with or without tokens return 200. Testing on it **proves nothing about token verification**. Pick an endpoint enforcing authentication and testable authorization, plus verify a **tokenless request** returns 401.
 
-### 7.4. Không dùng expired test credentials
+### 7.4. Never Use Expired Static Test Credentials
 
-Những JWT/opaque strings được trình bày bằng mẫu tĩnh trong tài liệu chỉ để minh họa cú pháp. Hệ thống test thật phải **phát token mới trong isolated test environment**, dùng identity/secret giả do fixture quản lý.
+Static JWT/opaque strings printed in docs only illustrate syntax. Real test suites must **mint fresh tokens inside isolated test environments** using fixture-managed dummy identities/secrets.
 
-## 8. Sau revoke: tiêu chí “token không còn được dùng”
+## 8. Post-Revoke: Criteria for "Token No Longer Usable"
 
-Các bước kiểm chứng:
+Verification steps:
 
-1. **Revoke đúng token/grant:** gửi token thực đã dùng ở baseline, với authenticated caller có thẩm quyền.
-2. **Ghi mốc:** xác định thời điểm AS đã commit revoke nếu test harness có nguồn tin cậy; không chỉ dùng mốc client nhận HTTP 200.
-3. **Quan sát AS:** introspection chuyển sang `active=false`, theo latency/security contract.
-4. **Quan sát RS:** cùng token được gửi vào **cùng endpoint và cùng tài nguyên** như baseline, RS từ chối.
-5. **Kiểm unrelated token:** token `B` không trong revoke scope vẫn được RS chấp nhận theo đúng quyền riêng.
-6. **Kiểm cấp mới:** nếu revoke grant/refresh family, refresh token không thể xin access token mới từ grant đã thu hồi.
-7. **Kiểm audit:** có sự kiện revoke và denial lý do an toàn, không in raw token.
+1. **Revoke exact token/grant:** send the exact token used at baseline from an authorized authenticated caller.
+2. **Record milestone:** capture when the AS committed revocation if the harness has trusted visibility—not just when the client got HTTP 200.
+3. **Observe AS:** introspection flips to `active=false` per latency/security contract.
+4. **Observe RS:** send the same token to the **same endpoint and resource** as baseline; RS rejects.
+5. **Verify unrelated token:** token `B` outside revocation scope continues working within its own permissions.
+6. **Verify issuance blocked:** when revoking a grant/refresh family, refresh tokens can no longer mint new access tokens under that grant.
+7. **Verify audits:** revocation events and safe denial reasons exist with zero raw tokens printed.
 
-### 8.1. Test state transition, không chỉ test trạng thái cuối
+### 8.1. Test the State Transition, Not Just the Final State
 
 ```text
 Token A:
@@ -318,15 +318,15 @@ Token B:
     active AFTER
 ```
 
-Một script chỉ gửi token rác tới introspection rồi nhận false **không kiểm revocation**; nó kiểm lookup của unknown token.
+A script that merely sends junk tokens to introspection and sees `false` **does not test revocation**; it tests unknown-token lookups.
 
-### 8.2. Test sự kiện revoke không được khôi phục
+### 8.2. Test That Revocation Cannot Revert
 
-Gọi revoke hai lần, restart RS, clear cache, thậm chí failover AS vùng khác, rồi kiểm token `A` **không tự trở lại active**. Với grant terminally revoked, một replica cũ không được hồi sinh nó sau đồng bộ/restart trái policy.
+Call revoke twice, restart RSs, clear caches, even fail over AS regions, and verify token `A` **never turns active again**. For terminally revoked grants, an old replica must never resurrect it after sync/restart against policy.
 
-### 8.3. Kỳ vọng “ngay lập tức” cần định nghĩa được
+### 8.3. "Immediate" Expectations Must Be Quantifiable
 
-Ví dụ:
+Example:
 
 ```text
 Security objective:
@@ -335,22 +335,22 @@ Security objective:
   across all production RS regions.
 ```
 
-Số **10 giây chỉ là ví dụ**, không phải giới hạn RFC bắt buộc. Test phải đo thực tế và so với **SLA do hệ thống lựa chọn**, có tolerance cho đồng hồ/network/load trong thiết kế test.
+**10 seconds is purely illustrative**, not a mandatory RFC bound. Measure against your **chosen system SLA**, accounting for clock/network/load tolerances in test design.
 
-## 9. JWT tự kiểm tra và opaque introspection: test khác nhau
+## 9. Self-Verifying JWTs vs. Opaque Introspection: Different Test Expectations
 
-| Mô hình RS | Trước revoke | Sau revoke | Test cần chứng minh |
+| RS Model | Pre-Revoke | Post-Revoke | What Tests Must Prove |
 | --- | --- | --- | --- |
-| Opaque + introspection mỗi request | AS `active=true`, RS allow | AS `active=false`, RS deny | RS thực sự dùng trạng thái mới |
-| Opaque + cache positive | RS allow từ response hoặc cache | Có thể còn allow tới hết TTL/invalidation | Window stale nằm trong security objective |
-| JWT chỉ verify offline | Chữ ký/`exp`/`aud`/scope hợp lệ | **Vẫn có thể allow** sau AS revoke | Phát hiện gap giữa revoke và RS enforce |
-| JWT + AS introspection | JWT hợp lệ, AS active | AS inactive, RS deny theo cache/latency | Introspection có đọc trạng thái revoke của JWT |
-| JWT + local denylist/grant version | JWT hợp lệ, grant active | `jti`/grant bị deny ở RS | Distribution/version/staleness đúng |
-| Sender-constrained token | Token + proof/cert đúng được allow | Revoke phải deny kể cả proof đúng | Revocation độc lập proof-of-possession |
+| Opaque + per-request introspection | AS `active=true`, RS allow | AS `active=false`, RS deny | RS actually uses latest state |
+| Opaque + positive cache | RS allows from response or cache | May allow until TTL/invalidation | Stale window stays within security objective |
+| Offline-only JWT | Signature/`exp`/`aud`/scope valid | **May still allow** after AS revoke | Exposes gap between revoke and RS enforcement |
+| JWT + AS introspection | Valid JWT, AS active | AS inactive, RS denies per cache/lag | Introspection honors JWT revocation state |
+| JWT + local denylist/grant version | Valid JWT, grant active | `jti`/grant denied at RS | Distribution/versioning/staleness accurate |
+| Sender-constrained token | Valid token + proof/cert allowed | Revoke must deny even with valid proof | Revocation is independent of proof-of-possession |
 
-### 9.1. Revoking JWT không làm hỏng chữ ký
+### 9.1. Revoking a JWT Does Not Break Its Signature
 
-Ví dụ JWT access token còn `exp` 15 phút. AS nhận revoke lúc 11:02. Đến 11:03, RS validate offline và vẫn thấy signature đúng. Nếu không có denylist, grant-status lookup, introspection hoặc expiry sát:
+Suppose a JWT access token has 15 minutes until `exp`. AS receives revoke at 11:02. At 11:03, offline RS validation still sees a valid signature. Without a denylist, grant-status lookup, introspection, or tight expiry:
 
 ```text
 JWT cryptographic checks: PASS
@@ -358,23 +358,23 @@ Authorization grant now REVOKED: UNKNOWN TO RS
 RS result: may still allow
 ```
 
-**Không nên viết test đòi RS offline từ chối ngay nếu thiết kế chưa hứa điều đó.** Nhưng nếu yêu cầu nghiệp vụ là revoke trong 10 giây, kết quả allow phải được coi là **design/implementation gap**, chứ không chấp nhận vì “JWT đúng chữ ký”.
+**Do not write tests demanding an offline RS reject immediately if the design never promised that.** Yet if business requires revocation within 10 seconds, an allow outcome must fail as a **design/implementation gap** rather than passing because "the JWT signature is valid."
 
-### 9.2. Khi nào dùng short-lived token thay check trạng thái?
+### 9.2. When Do Short-Lived Tokens Substitute for State Checks?
 
-Token TTL ngắn hạn chế cửa sổ replay nhưng không bảo đảm revocation tức thì. Ví dụ access JWT sống 5 phút, revoke tại phút đầu vẫn có thể dùng thêm gần 4 phút. **SLA revocation cần phù hợp TTL và cache** hoặc phải thêm stateful enforcement.
+Short TTLs shrink the replay window without guaranteeing instant revocation. A 5-minute JWT revoked at minute 1 can still work for nearly 4 minutes. **Revocation SLAs must align with TTLs and caches** or else add stateful enforcement.
 
-### 9.3. Không nhầm refresh token với access token
+### 9.3. Never Mistake Refresh Tokens for Access Tokens
 
-Refresh token được dùng ở **token endpoint** để xin access token mới, không được chấp nhận tại RS như access token. Test cần gửi nhầm refresh token tới API và kỳ vọng deny, kể cả nếu introspection API nội bộ còn coi refresh token active.
+Refresh tokens belong at the **token endpoint** to request new access tokens and must never be accepted at RSs as access tokens. Tests should deliberately present a refresh token to the API and expect denial, even if an internal introspection API considers the refresh token active.
 
-### 9.4. OIDC ID token và logout
+### 9.4. OIDC ID Tokens and Logout
 
-OIDC ID token dùng để RP xác minh authentication result, không là bearer access token cho API. Logout RP/OP không tự đồng nghĩa revoke tất cả access JWT đã phát. Khi test “logout thì hết quyền”, cần **chỉ rõ** hệ thống có revoke grant/refresh/access hay chỉ xóa session cookie.
+OIDC ID tokens verify authentication results at the RP and are never API bearer access tokens. RP/OP logout does not automatically revoke all issued access JWTs. When testing "logout removes access," **explicitly clarify** whether the system revokes grants/refreshes/access tokens or only clears session cookies.
 
-## 10. Scope revoke: một token hay cả family/grant?
+## 10. Revocation Scope: One Token or the Whole Family/Grant?
 
-Một authorization grant có thể phát nhiều access/refresh token:
+One authorization grant can spawn multiple access/refresh tokens:
 
 ```text
 Grant G (subject=user-42, client=storefront-web)
@@ -389,25 +389,25 @@ Unrelated Grant H (same user, different client)
   +-- Access  B1 (orders-api, orders:read)
 ```
 
-### 10.1. Test từng phạm vi riêng
+### 10.1. Testing Each Scope Explicitly
 
-| Revoke action | Những điều cần kiểm | Điều không được đoán |
+| Revoke Action | What to Verify | What Must Not Be Guessed |
 | --- | --- | --- |
-| Revoke `A1` riêng | `A1` deny; R2/A2 tùy policy | Không tự giả định cả grant bị revoke |
-| Revoke `R2` | Refresh bằng R2 không cấp mới; access tokens theo cascade policy | Không mặc định A1/A2 còn hoặc mất giống mọi AS |
-| Revoke **grant G** | Mọi issuance dựa trên G bị chặn; các token G deny theo contract | Không đụng grant H nếu ngoài scope |
-| Revoke **refresh family** do reuse | Các thành viên family và access liên quan theo policy | Không suy mọi family của user đều revoke |
-| Disable client | Xin token mới bị chặn; existing tokens theo policy | Disable không tự xóa chữ ký JWT đã phát |
-| User “logout” | RP/OP session và token/grant actions theo design | Không tự gắn nghĩa all-device revoke |
-| Password reset/account lock | Phạm vi token/session chịu ảnh hưởng theo security policy | Không mặc định mọi token type đều hết hiệu lực ngay |
+| Revoke `A1` alone | `A1` denied; R2/A2 per policy | Never assume whole grant revoked |
+| Revoke `R2` | Refreshing R2 issues nothing; access tokens per cascade policy | Never assume A1/A2 behave identically across all ASs |
+| Revoke **grant G** | All G-based issuance blocked; G tokens denied per contract | Never affect out-of-scope grant H |
+| Revoke **refresh family** on reuse | Family members and related access tokens per policy | Never assume all user families revoked |
+| Disable client | New token requests blocked; existing tokens per policy | Disabling never erases signatures of already-issued JWTs |
+| User "logout" | RP/OP sessions and token/grant actions per design | Never equate automatically with all-device revocation |
+| Password reset/account lock | Affected tokens/sessions per security policy | Never assume all token types die instantly |
 
-### 10.2. Isolation không chỉ bảo vệ availability
+### 10.2. Isolation Protects More Than Availability
 
-Nếu revoke `G` vô tình revoke cả `H`, người dùng/ứng dụng hợp lệ khác có thể mất khả năng làm việc. Một token family rộng hơn dự kiến còn gây logout hàng loạt. **Test unaffected grants** là kiểm correctness, least privilege và containment, không chỉ kiểm UX.
+If revoking `G` accidentally revokes `H`, other legitimate users/apps lose service. An overly broad token family triggers mass logouts. **Testing unaffected grants** verifies correctness, least privilege, and containment—not merely UX.
 
-### 10.3. Không “hồi sinh” refresh token cũ
+### 10.3. Never "Resurrect" Old Refresh Tokens
 
-Khi một refresh token đã rotate hoặc revoke, nó không được trở thành active lần nữa chỉ vì grant được reauthorized. Một authorization mới nên phát token family mới. Test:
+Once a refresh token rotates or revokes, it must never turn active again even if the grant is reauthorized. Fresh authorizations should start fresh token families. Test:
 
 ```text
 R1 rotated -> R2
@@ -416,33 +416,33 @@ R1 remains unusable
 R2/family status follows documented reuse response
 ```
 
-Trong môi trường có network retry/race, AS cần policy rõ để tránh false positive và replay, không chỉ dựa vào một boolean ở client.
+Under network retries/races, the AS needs clear rules avoiding both false positives and replays rather than trusting a client-side boolean.
 
-## 11. Những test case âm tính phải chạy trước khi đo revoke
+## 11. Negative Baseline Tests to Run Before Measuring Revocation
 
-Để phân biệt revoke với policy/format failures, nên test có đối chứng:
+To distinguish revocation from format/policy failures, include control cases:
 
-| Trường hợp | Tình trạng token | Kết quả dự kiến |
+| Case | Token State | Expected Outcome |
 | --- | --- | --- |
-| Không gửi Bearer | Không có token | 401 |
-| Chuỗi token giả | Không được AS cấp | 401 |
-| Token đã hết hạn | `exp` trong quá khứ | 401 |
-| Token đúng chữ ký, sai issuer | Không thuộc AS tin cậy | 401 |
-| Token đúng issuer, sai audience | Dành RS khác | 401 hoặc deny token |
-| Token active, thiếu scope | Không đủ quyền endpoint | 403 |
-| Token active, sai tenant/ownership | Resource policy deny | 403 |
-| ID token vào API | Token sai mục đích | 401/deny |
-| Refresh token vào API | Token sai loại | 401/deny |
-| Token có malformed signature/JWT | Không thể xác minh | 401 |
-| DPoP/mTLS-bound token thiếu sender proof | Proof sai/thiếu | 401/deny theo profile |
+| No Bearer sent | Missing token | 401 |
+| Forged token string | Never issued by AS | 401 |
+| Expired token | `exp` in past | 401 |
+| Valid signature, wrong issuer | Not from trusted AS | 401 |
+| Right issuer, wrong audience | Meant for another RS | 401 or token denial |
+| Active token, missing scope | Insufficient endpoint rights | 403 |
+| Active token, wrong tenant/ownership | Resource policy denial | 403 |
+| ID token sent to API | Wrong token purpose | 401/deny |
+| Refresh token sent to API | Wrong token type | 401/deny |
+| Malformed signature/JWT | Cannot verify | 401 |
+| DPoP/mTLS-bound token missing sender proof | Bad/missing proof | 401/deny per profile |
 
-Nếu các negative tests này thất bại trước revoke, RS đã có **lỗ hổng validation/authorization** độc lập với revocation, cần sửa trước khi coi kết quả revoke là đáng tin.
+If these negative tests fail pre-revocation, the RS already suffers **validation/authorization bugs** independent of revocation that must be fixed before trusting revocation results.
 
-## 12. Thiết kế test environment và fixtures
+## 12. Designing the Test Environment and Fixtures
 
-Không chạy các bài revocation test phá hủy dữ liệu trên token/người dùng production. Cần một môi trường **cô lập, có issuer/keys/test clients riêng**, cho phép phát hành và thu hồi token dùng cho test một cách có kiểm soát.
+Never run destructive revocation tests against production tokens/users. Build an **isolated environment with dedicated issuers/keys/test clients** permitting controlled issuance and revocation of test tokens.
 
-### 12.1. Những thành phần tối thiểu
+### 12.1. Minimum Components
 
 ```text
 Test runner (JUnit/CI)
@@ -461,28 +461,28 @@ Test runner (JUnit/CI)
   +-- Controlled cache, replica/region simulator when needed
 ```
 
-`/oauth2/token`, `/oauth2/revoke` và `/oauth2/introspect` là các endpoint OAuth có thể có đường dẫn khác tùy AS. `test-only provisioning` là abstraction phục vụ môi trường test, **không phải endpoint chuẩn OAuth** và **không được mở công khai trong production**.
+`/oauth2/token`, `/oauth2/revoke`, and `/oauth2/introspect` paths vary by AS. `test-only provisioning` is a test-environment abstraction, **not a standard OAuth endpoint**, and **must never be exposed publicly in production**.
 
-### 12.2. Bộ fixtures đề nghị
+### 12.2. Recommended Fixture Set
 
-| Fixture | Đặc điểm | Mục đích |
+| Fixture | Characteristics | Purpose |
 | --- | --- | --- |
-| `A1` | Opaque access token, active, `aud=orders-api`, `orders:read` | Test pre/post revoke trực tiếp |
-| `A2` | Access token active, cùng grant hoặc khác grant theo testcase | Kiểm cascade revocation |
-| `B1` | Token active thuộc **unrelated grant/client** | Kiểm không revoke quá rộng |
-| `R1` | Refresh token đang active | Test refresh token revoke |
-| `R2` | Refresh token sau rotation từ R1 | Kiểm family/reuse policy |
-| `J1` | JWT access token có `jti`, expiry trong tương lai | Test offline vs revocation-aware RS |
-| `E1` | Token đã `exp` | Test expiry không bị nhầm revoke |
-| `W1` | Token đúng issuer nhưng sai audience | Test token validation |
-| `S1` | Sender-constrained token | Test proof và revoke độc lập |
+| `A1` | Active opaque access token, `aud=orders-api`, `orders:read` | Direct pre/post revocation test |
+| `A2` | Active access token, same or different grant per testcase | Cascade revocation check |
+| `B1` | Active token from **unrelated grant/client** | Ensures no over-revocation |
+| `R1` | Active refresh token | Refresh token revocation test |
+| `R2` | Refresh token rotated from R1 | Family/reuse policy test |
+| `J1` | JWT access token with `jti`, future expiry | Offline vs. revocation-aware RS test |
+| `E1` | Already-`exp` token | Ensures expiry isn't confused with revocation |
+| `W1` | Valid issuer, wrong audience | Token validation check |
+| `S1` | Sender-constrained token | Tests proof and revocation independence |
 
-**Mỗi fixture phải có giá trị sinh ngẫu nhiên/được AS phát mới**, không dùng literal `A1` làm bearer credential. Có thể đặt tên test reference nội bộ nhưng không ghi raw token vào báo cáo CI.
+**Each fixture must be freshly/randomly issued by the test AS**, never using literal `A1` as a bearer credential. Internal reference labels are fine as long as CI reports never print raw tokens.
 
-### 12.3. Sơ đồ test metadata riêng token material
+### 12.3. Separating Test Metadata from Token Material
 
 ```java
-// Các record mô hình hóa dữ liệu test, không phải OAuth library API.
+// Test data modeling records, not OAuth library APIs.
 record TestToken(
     String privateTokenValue,
     String safeFixtureLabel,
@@ -500,46 +500,46 @@ record TestCaseContext(
 ) {}
 ```
 
-`privateTokenValue` không được in bởi `toString()` sinh tự động của record trong Java nếu đối tượng bị log! **Ví dụ này nêu rủi ro**, vì Java record tạo `toString()` chứa mọi trường. Trong code thật nên dùng một secret wrapper có `toString()` được redacted, không ghi các object mang token vào logs, hoặc tách token bytes khỏi report metadata hoàn toàn.
+`privateTokenValue` would get printed by Java record's auto-generated `toString()` if the object is ever logged! **This snippet highlights that risk**, as Java records include all fields in `toString()`. In real tests, wrap secrets in a redacted wrapper, keep token-bearing objects out of logs, or completely separate token bytes from reporting metadata.
 
-### 12.4. Đồng hồ và thời hạn
+### 12.4. Clocks and Lifetimes
 
-Để test expiry và revoke riêng:
+To keep expiry and revocation tests separate:
 
-- Token dành cho revoke baseline nên có expiry đủ dài để không hết hạn ngay giữa test.
-- Test expiry sử dụng **fake clock/test issuer** phù hợp, không giả lập bằng cách sửa `exp` trong JWT đã ký.
-- Đo khoảng thời gian bằng **monotonic clock**, chẳng hạn `System.nanoTime()`, không dùng wall clock để tính duration nếu hệ thống có NTP adjustments.
-- Sự kiện audit trên nhiều máy dùng server timestamps có đồng bộ/offset được công bố và trace/request ID, không đo latency bằng cách trừ hai timestamp chưa được hiệu chỉnh.
+- Tokens for revocation baselines need lifetimes long enough not to expire mid-test.
+- Expiry tests use a proper **fake clock/test issuer**, never tampering with `exp` inside a signed JWT.
+- Measure elapsed time with a **monotonic clock** such as `System.nanoTime()`, never wall clocks vulnerable to NTP jumps.
+- Multi-machine audit correlation uses synced server timestamps with documented skew tolerances and trace/request IDs, rather than subtracting uncalibrated host timestamps.
 
-## 13. Kịch bản test E2E chuẩn: cấp → dùng → revoke → dùng lại
+## 13. Standard E2E Test Scenario: Issue → Use → Revoke → Reuse
 
-Đây là kịch bản nên được ưu tiên cho opaque access token hoặc một access token được AS hỗ trợ revocation-aware introspection.
+Preferred flow for opaque access tokens or access tokens backed by revocation-aware introspection:
 
-### 13.1. Arrange: cấp và xác minh baseline
+### 13.1. Arrange: Issue and Confirm Baseline
 
-1. Tạo user/client registration test theo policy.
-2. Phát `A1` với `aud=orders-api`, scope `orders:read`, expiry còn xa.
-3. Gọi `GET /v1/orders/fixture-42` **không token** → 401.
-4. Gọi cùng endpoint bằng `A1` → 200, kiểm dữ liệu thuộc đúng test tenant.
-5. Introspect `A1` bằng test RS/introspector có quyền → `active=true`.
-6. Nếu có `A2`/`B1`, xác minh chúng active và đúng quyền trước revoke.
+1. Create test user/client registration per policy.
+2. Issue `A1` with `aud=orders-api`, scope `orders:read`, distant expiry.
+3. Call `GET /v1/orders/fixture-42` **with no token** → 401.
+4. Call the same endpoint with `A1` → 200; verify data belongs to the right test tenant.
+5. Introspect `A1` via an authorized test RS/introspector → `active=true`.
+6. If testing `A2`/`B1`, verify both are active and authorized pre-revocation.
 
-### 13.2. Act: revoke chính xác
+### 13.2. Act: Revoke Accurately
 
-7. Gọi `POST /revoke` bằng client có thẩm quyền với **chính xác raw bytes của `A1`** đã dùng baseline.
-8. Kiểm mã phản hồi theo RFC 7009; nếu 200, không kết luận ngay RS đã từ chối.
-9. Nếu test harness biết thời điểm AS commit revoke, ghi `revokeCommittedAt` **bằng metadata an toàn**.
+7. Call `POST /revoke` from an authorized client using the **exact raw bytes of `A1`** from baseline.
+8. Check status code per RFC 7009; if 200, do not conclude RSs already reject.
+9. If the test harness observes AS commit time, record `revokeCommittedAt` **using safe metadata**.
 
-### 13.3. Assert: AS và RS thay đổi
+### 13.3. Assert: Both AS and RS Transition
 
-10. Poll introspection cho `A1` với bounded wait đến khi `active=false`.
-11. Poll `GET /v1/orders/fixture-42` bằng `A1` đến khi bị từ chối đúng kiểu invalid token.
-12. Kiểm `A1` không được dùng ở resource khác; **đừng cho phép 403 thiếu scope được coi là bằng chứng revoke** nếu test dự kiến 401.
-13. Gọi lại API bằng `B1` (unrelated grant) → vẫn 200.
-14. Gọi revoke `A1` lần nữa → xử lý idempotent; introspection vẫn false/RS deny.
-15. Kiểm logs/audit không có raw `A1`, refresh token hay client secret.
+10. Poll introspection for `A1` with bounded wait until `active=false`.
+11. Poll `GET /v1/orders/fixture-42` with `A1` until rejected as invalid token.
+12. Verify `A1` cannot access other resources; **never treat 403 insufficient scope as revocation proof** when 401 is expected.
+13. Re-call API with `B1` (unrelated grant) → still 200.
+14. Revoke `A1` a second time → idempotent; introspection stays false and RS denies.
+15. Verify logs/audits contain zero raw `A1`, refresh tokens, or client secrets.
 
-### 13.4. Test status nên có nhiều nhãn hơn PASS/FAIL
+### 13.4. Test Statuses Beyond Binary PASS/FAIL
 
 ```text
 SETUP_FAILED:
@@ -562,13 +562,13 @@ PASS:
   RS denied within SLA; unrelated controls unaffected.
 ```
 
-Những nhãn này là **gợi ý cho test reporting**, không phải OAuth error codes. Chúng giúp kỹ sư phân vùng lỗi thay vì chỉ thấy “expected 401, got 200”.
+These labels are **suggested test reporting statuses**, not OAuth error codes. They pinpoint exactly which layer broke instead of a bare "expected 401, got 200."
 
-## 14. HTTP mẫu: kiểm cùng token trước và sau revoke
+## 14. Sample HTTP Calls: Testing the Same Token Before and After Revoke
 
-Các mẫu dưới đây minh họa cách gọi endpoint trong môi trường **test cô lập**. Không copy credential sản xuất vào terminal/CI. Tránh `curl -v`, shell history lộ secret, process list, APM HTTP dumps; cân nhắc dùng test framework giữ token trong process memory thay vì truyền qua command line.
+These samples illustrate calls inside an **isolated test environment**. Never copy production credentials into terminals/CI. Avoid `curl -v`, shell history secret leaks, process lists, and APM HTTP dumps; keep tokens in test-framework process memory rather than command-line arguments.
 
-### 14.1. API trước revoke
+### 14.1. API Pre-Revoke
 
 ```http
 GET /v1/orders/fixture-42 HTTP/1.1
@@ -577,7 +577,7 @@ Authorization: Bearer ACCESS_TOKEN_A1_TEST_ONLY
 Accept: application/json
 ```
 
-Kết quả theo đúng RS fixture:
+Expected RS fixture response:
 
 ```http
 HTTP/1.1 200 OK
@@ -597,7 +597,7 @@ Content-Type: application/x-www-form-urlencoded
 token=ACCESS_TOKEN_A1_TEST_ONLY&token_type_hint=access_token
 ```
 
-Kết quả thường:
+Typical response:
 
 ```http
 HTTP/1.1 200 OK
@@ -605,7 +605,7 @@ Cache-Control: no-store
 Content-Length: 0
 ```
 
-### 14.3. Introspection sau revoke
+### 14.3. Introspection Post-Revoke
 
 ```http
 POST /oauth2/introspect HTTP/1.1
@@ -624,7 +624,7 @@ Content-Type: application/json
 {"active":false}
 ```
 
-### 14.4. API sau revoke
+### 14.4. API Post-Revoke
 
 ```http
 GET /v1/orders/fixture-42 HTTP/1.1
@@ -633,18 +633,18 @@ Authorization: Bearer ACCESS_TOKEN_A1_TEST_ONLY
 Accept: application/json
 ```
 
-Một kết quả RS theo RFC 6750:
+RFC 6750 RS response:
 
 ```http
 HTTP/1.1 401 Unauthorized
 WWW-Authenticate: Bearer error="invalid_token"
 ```
 
-Đừng khẳng định một body error JSON hoặc wording `WWW-Authenticate` cụ thể là universal cho mọi API/framework; **test contract phải được xác định theo RS**.
+Do not assume a specific JSON error body or exact `WWW-Authenticate` wording is universal across all APIs/frameworks; **pin test contracts to your RS**.
 
-### 14.5. Không trộn raw token vào kết quả test
+### 14.5. Keep Raw Tokens Out of Test Output
 
-Chỉ nên xuất báo cáo:
+Emit only sanitized reports:
 
 ```json
 {
@@ -659,13 +659,13 @@ Chỉ nên xuất báo cáo:
 }
 ```
 
-**Không đưa `access_token`, `refresh_token`, `Authorization` header hoặc raw request form chứa token vào JSON report.**
+**Never include `access_token`, `refresh_token`, `Authorization` headers, or raw revocation form bodies inside JSON test reports.**
 
-## 15. Java/JUnit: test oracle cho revocation flow
+## 15. Java / JUnit: Test Oracle for the Revocation Flow
 
-Để tránh phụ thuộc vào một AS cụ thể, tách test harness thành các phương thức domain. Phần dưới là **JUnit 5 test pseudocode**; `OAuthTestHarness` và các record response là abstraction do dự án/test fixtures triển khai, **không phải class có sẵn của Spring**.
+Abstract the test harness into domain methods to avoid coupling to one AS. Below is **JUnit 5 test pseudocode**; `OAuthTestHarness` and response records are project/fixture abstractions, **not built-in Spring classes**.
 
-### 15.1. Test hành vi trước và sau
+### 15.1. Before-and-After Behavior Test
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -683,13 +683,13 @@ final class AccessTokenRevocationIT {
             "other-web-client", "test-user-42",
             "orders-api", "orders:read");
 
-        // Baseline trước revoke phải hợp lệ thật.
+        // Pre-revoke baseline must be genuinely valid.
         assertEquals(401, harness.getOrdersWithoutToken().status());
         assertTrue(harness.introspect(a1).active());
         assertEquals(200, harness.getOrders(a1).status());
         assertEquals(200, harness.getOrders(b1).status());
 
-        // Revoke chỉ token A1 theo policy của test environment.
+        // Revoke only token A1 per test environment policy.
         assertEquals(200, harness.revokeAccessToken(a1).status());
 
         harness.awaitIntrospectionInactive(
@@ -700,21 +700,21 @@ final class AccessTokenRevocationIT {
         assertFalse(harness.introspect(a1).active());
         assertEquals(401, harness.getOrders(a1).status());
 
-        // Không phá quyền của token thuộc grant khác.
+        // Must not break tokens belonging to other grants.
         assertEquals(200, harness.getOrders(b1).status());
 
-        // Gọi revoke lại không hồi sinh token.
+        // Re-revoking must not resurrect the token.
         assertEquals(200, harness.revokeAccessToken(a1).status());
         assertEquals(401, harness.getOrders(a1).status());
     }
 }
 ```
 
-Trong đoạn mã này, `Duration.ofSeconds(10)` là **ví dụ deadline theo test policy**, không phải SLA tiêu chuẩn OAuth. Nếu AS revoke A1 dẫn tới revoke cả grant theo hợp đồng, fixture `b1` phải thật sự nằm ngoài phạm vi đó. `await...` phải có timeout/bounded polling, phân loại errors, không flood AS.
+Here `Duration.ofSeconds(10)` is an **illustrative test-policy deadline**, not a standard OAuth SLA. If AS revocation of A1 cascades to the whole grant per contract, ensure fixture `b1` genuinely sits outside that scope. `await...` must enforce bounded polling/timeouts and error classification without flooding the AS.
 
-### 15.2. Chỉ assert 401 chưa đủ
+### 15.2. Asserting Only 401 Is Insufficient
 
-Mã sau **không phải** bài test revocation đúng:
+The test below is **not** a valid revocation test:
 
 ```java
 @Test
@@ -725,9 +725,9 @@ void falsePositiveTest() {
 }
 ```
 
-Nó có thể PASS vì token chưa từng hợp lệ. Vì vậy **bắt buộc có baseline 200 hoặc bằng chứng valid trước revoke** và cùng token/endpoint được kiểm sau revoke.
+It passes even though the token was never valid. Therefore **a 200 baseline or pre-revoke validity proof is mandatory**, testing the exact same token/endpoint afterward.
 
-### 15.3. Test tách chức năng revocation và authorization
+### 15.3. Separating Revocation from Authorization
 
 ```java
 @Test
@@ -740,12 +740,12 @@ void activeButInsufficientScopeIsNotRevocation() {
     assertEquals(200, harness.getOrders(readOnly).status());
     assertEquals(403, harness.deleteOrder(readOnly).status());
 
-    // 403 này đến từ thiếu quyền write/delete,
-    // không chứng minh token đã bị revoke.
+    // This 403 stems from missing write/delete scope,
+    // not proof the token was revoked.
 }
 ```
 
-### 15.4. Test unknown token và idempotency
+### 15.4. Testing Unknown Tokens and Idempotency
 
 ```java
 @Test
@@ -764,17 +764,17 @@ void revokingUnknownOrAlreadyRevokedTokenDoesNotLeakExistence() {
 }
 ```
 
-Đây là kỳ vọng theo **hợp đồng RFC 7009 cho một request authenticated hợp lệ**. Không áp test này cho client hoàn toàn không được xác thực/được phép gọi endpoint.
+This reflects **RFC 7009 expectations for a validly authenticated request**. Never apply this expectation to clients lacking valid authentication/authority to call the endpoint.
 
-### 15.5. Không dùng một token cố định giữa các lần chạy
+### 15.5. Never Reuse Fixed Tokens Across Runs
 
-JUnit tests chạy song song hoặc lặp lại có thể trùng token/subject/client và gây **shared-state flakes**. Mỗi test cần grant/fixture riêng, isolation hoặc cleanup thích hợp, unique test account/context và không lẫn `A1` từ lần chạy hôm trước.
+Parallel or repeated JUnit runs can collide on tokens/subjects/clients causing **shared-state flakes**. Give every test its own grants/fixtures, isolated teardown, unique test accounts/contexts, and never leak yesterday's `A1` across runs.
 
-## 16. Java: bounded polling và đo độ trễ
+## 16. Java: Bounded Polling and Measuring Latency
 
-Để kiểm revoke propagation, test phải **chờ có hạn**. Không dùng `Thread.sleep(30000)` rồi kết luận “30 giây chắc đủ”, vì tốc độ AS/RS khác nhau và test không biết thực sự token bị deny lúc nào.
+To check revocation propagation, tests must **wait with an explicit bound**. Never call `Thread.sleep(30000)` assuming "30 seconds is plenty," because AS/RS speeds vary and tests learn nothing about when denial actually started.
 
-### 16.1. Hàm chờ generic dùng monotonic clock
+### 16.1. Generic Polling Helper Using a Monotonic Clock
 
 ```java
 import java.time.Duration;
@@ -812,37 +812,37 @@ public final class TestPolling {
 }
 ```
 
-Đây là helper test đơn giản; trong test suite lớn có thể dùng **Awaitility** hoặc test scheduler/fake clock. Cần xử lý exception từ network probe, jitter/backoff để tránh herd và giới hạn số request. Không dùng polling helper này trong luồng business request production.
+This is a simple test helper; larger suites can use **Awaitility** or test schedulers/fake clocks. Handle network-probe exceptions, jitter/backoff against thundering herds, and request caps. Never use this polling helper in production business paths.
 
-### 16.2. Đo hai giai đoạn khác nhau
+### 16.2. Measure Two Distinct Phases
 
 ```text
 revokeCommit -> AS introspection active=false
 revokeCommit -> RS stops accepting token
 ```
 
-AS state có thể chuyển inactive trước khi RS positive cache hết hạn. Ghi cả hai khoảng thời gian thay vì chỉ báo “revoke took 8 seconds”.
+AS state may turn inactive well before RS positive caches expire. Record both intervals instead of reporting just "revoke took 8 seconds."
 
-Ví dụ dữ liệu giả:
+Illustrative dummy measurements:
 
-| Mốc | Sự kiện |
+| Timestamp | Event |
 | --- | --- |
 | T0 | AS revoke committed |
-| T0 + 0,2 s | AS introspection trả inactive |
-| T0 + 6 s | RS X lần đầu deny |
-| T0 + 9 s | RS Y lần đầu deny |
+| T0 + 0.2 s | AS introspection returns inactive |
+| T0 + 6 s | RS X first denies |
+| T0 + 9 s | RS Y first denies |
 
-**Đó chỉ là dữ liệu minh họa, không phải số đo thực tế.** Nếu SLA là 5 giây trên **mọi RS**, test này FAIL tại cả X/Y hoặc ít nhất tại vùng còn accept quá hạn. Không cộng trừ timestamps từ máy chưa đồng bộ mà xem như đo độ trễ chính xác.
+**These are illustrative numbers only, not real measurements.** If the SLA is 5 seconds across **all RSs**, this test FAILS on both X and Y, or at any region accepting past the limit. Never subtract timestamps across unsynchronized hosts to claim precise latency.
 
-### 16.3. Tránh đo nhầm bằng revoked token đã expired
+### 16.3. Avoid Mis-Measuring via Expired Revoked Tokens
 
-Nếu `exp` xảy ra giữa lúc chờ, API có thể deny vì **expiry**, không phải revoke. Test nên bảo đảm thời gian hết hạn nằm ngoài cửa sổ đo hoặc ghi nhận riêng token expiration. Nếu không, kết quả nên là **INCONCLUSIVE**.
+If `exp` passes mid-wait, the API denies due to **expiration**, not revocation. Tests must ensure expiry lies well outside the measurement window or explicitly track token expiration—otherwise mark the result **INCONCLUSIVE**.
 
-## 17. Test Spring Security Resource Server
+## 17. Testing Spring Security Resource Server
 
-Một Resource Server dựa vào **opaque introspection** thường ánh xạ `active=false` thành token không hợp lệ. Tầng test controller/Spring có thể dùng `MockMvc` và mock introspector để kiểm enforcement; test riêng với AS thật kiểm giao thức.
+A Resource Server using **opaque introspection** maps `active=false` to an invalid token. Controller/Spring layer tests can use `MockMvc` with a mock introspector to verify enforcement, paired with separate real-AS tests for protocol correctness.
 
-### 17.1. Cấu hình minh họa
+### 17.1. Illustrative Configuration
 
 ```yaml
 spring:
@@ -855,9 +855,9 @@ spring:
           client-secret: PLACEHOLDER_FROM_TEST_SECRET_MANAGER
 ```
 
-Secret/URI này là **fixture**. Không hardcode production secret. Trong triển khai thật, RS còn phải có trusted issuer/audience/profile validation, scope, tenant và resource-level policies. **Chỉ `active=true` không đủ.**
+URI/secret are **fixtures**. Never hardcode production secrets. Real RS deployments also enforce trusted issuer/audience/profile validation, scopes, tenants, and resource-level policies. **`active=true` alone is insufficient.**
 
-### 17.2. Filter chain scope enforcement
+### 17.2. Filter Chain Scope Enforcement
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -888,11 +888,11 @@ class OrdersApiSecurity {
 }
 ```
 
-Đoạn này minh họa **scope filter**, chưa có toàn bộ security config; nếu là stateless REST API, cần xác định CSRF/session model và audience/token-type validation riêng. Đừng vô hiệu CSRF của hệ thống có cookie session chỉ vì đang viết token test.
+This illustrates a **scope filter** only, not full security configuration; stateless REST APIs still need explicit CSRF/session models and audience/token-type checks. Never disable CSRF on a cookie-session system just for token tests.
 
-### 17.3. Mock introspector trả active rồi inactive
+### 17.3. Mock Introspector Returning Active Then Inactive
 
-Ví dụ **mã kiểm thử minh họa** cho Spring Boot/Spring Framework phiên bản hỗ trợ `@MockitoBean`. Với phiên bản cũ, cách đăng ký mock test bean có thể khác. Endpoint `/v1/orders/fixture-42` phải có trong test fixture và trả 200 khi chính sách cho phép.
+**Illustrative test code** for Spring Boot/Spring Framework versions supporting `@MockitoBean`. Older versions register mock beans differently. Endpoint `/v1/orders/fixture-42` must exist in the test fixture and return 200 when permitted by policy.
 
 ```java
 import java.util.List;
@@ -950,11 +950,11 @@ class ResourceServerRevocationWebTest {
 }
 ```
 
-**Giới hạn:** test này chỉ chứng minh **Spring RS từ chối khi introspector chuyển từ principal hợp lệ sang lỗi token**. Nó **không kiểm RFC 7009, AS persistence, introspection HTTP response hoặc cache/propagation** vì introspector đã bị mock. Phải bổ sung E2E test ở `13` để chứng minh revoke thật.
+**Limitation:** this test only verifies **Spring RS rejects when the introspector flips from a valid principal to a token exception**. It **does not test RFC 7009, AS persistence, introspection HTTP calls, or caching/propagation** because the introspector is mocked. Pair it with E2E tests from section 13 to prove real revocation.
 
-### 17.4. Tại sao cần test riêng audience?
+### 17.4. Why Test Audience Separately?
 
-Trong Spring Security, chỉ cấu hình `issuer-uri` (JWT) hoặc introspection URI (opaque) **không bảo đảm** audience của API được kiểm theo mọi phiên bản/profile. Cần validator/resource policy cho `aud=orders-api`:
+In Spring Security, setting `issuer-uri` (JWT) or introspection URI (opaque) **does not guarantee** API audience validation across all versions/profiles. Add validators/resource policies enforcing `aud=orders-api`:
 
 ```text
 Introspection: active=true, aud=["payments-api"]
@@ -964,78 +964,78 @@ Expected:
   401/invalid_token or equivalent denial, never 200
 ```
 
-Không được bỏ audience check chỉ để test mock principal có thể qua filter; test sản xuất cần policy đầy đủ.
+Never drop audience checks just so mocked principals pass filters easily; production tests require full policy coverage.
 
-### 17.5. Negative test fail-closed
+### 17.5. Fail-Closed Negative Tests
 
-Test Spring RS khi:
+Test Spring RS when:
 
-- Introspection trả inactive → không có authenticated principal.
-- JSON `active` sai kiểu/thiếu → deny.
-- AS trả HTTP 401 do RS introspection secret sai → **không allow**.
-- AS timeout/5xx → **không allow**, HTTP có thể 503 theo service contract.
-- Token active thiếu scope → 403.
-- Sender-constrained proof sai → deny dù AS nói active.
+- Introspection returns inactive → no authenticated principal created.
+- JSON `active` has wrong type/is missing → deny.
+- AS returns HTTP 401 due to bad RS introspection secret → **never allow**.
+- AS times out/5xx → **never allow**, returning HTTP 503 per service contract if applicable.
+- Token active yet lacks scope → 403.
+- Wrong sender-constrained proof → deny even if AS says active.
 
-Tùy framework, network failure có thể vào handler 5xx chứ không 401; test điều quan trọng nhất là **không có business side effects trái quyền**.
+Depending on framework handlers, network errors may yield 5xx rather than 401; what matters most is **zero unauthorized business side effects**.
 
-## 18. Test cache `active=true` cũ
+## 18. Testing Stale `active=true` Caches
 
-Introspection có thể được cache để giảm latency lên AS. Nhưng một cache `active=true` tạo cửa sổ token revoked còn được dùng.
+Introspection may be cached to cut latency to the AS. Yet an `active=true` cache opens a window where revoked tokens still work.
 
-### 18.1. Timeline có thể kiểm
+### 18.1. Testable Timeline
 
 ```text
 T=00:00  AS issues A1; RS introspects -> active=true
 T=00:01  RS caches result for 30 seconds
 T=00:05  AS revokes A1; introspection server now active=false
 T=00:06  RS cache hit -> may still accept A1
-T=00:31  RS cache expires; query AS -> active=false; deny
+T=00:31  RS cache expires; queries AS -> active=false; deny
 ```
 
-Đây là **timeline minh họa**. Thời điểm cache TTL được tính từ insertion/expiration cụ thể và propagation phụ thuộc chính sách. Đừng suy mọi AS/RS đều có cache 30 giây.
+**Illustrative timeline.** Actual cache TTLs depend on insertion/expiration rules, and propagation depends on policy. Never assume every AS/RS caches for 30 seconds.
 
-### 18.2. Tiêu chí PASS/FAIL phụ thuộc hợp đồng
+### 18.2. Contract-Dependent PASS/FAIL Criteria
 
-- Nếu hệ thống **cho phép stale allow tối đa 30 giây**, test phải đảm bảo không vượt bound đó và có audit/monitoring thích hợp.
-- Nếu mục tiêu **revoke trong 2 giây**, positive cache 30 giây không đủ nếu không có **event-driven invalidation** hoặc đường check mạnh hơn.
-- Nếu token hết hạn trong 5 giây, TTL cache 30 giây **không được vượt `exp`**; RS phải tiếp tục time-check dù cache active.
-- Nếu RS đã biết token revoked, không dùng replica/cache cũ để **khôi phục active** trái thiết kế.
+- If the system **permits up to 30 seconds of stale allow**, tests must verify that bound is never exceeded, with proper audits/monitoring.
+- If the goal is **revocation within 2 seconds**, a 30-second positive cache fails without **event-driven invalidation** or tighter checks.
+- If a token expires in 5 seconds, a 30-second cache TTL **must not exceed `exp`**; RS must keep checking expiry despite cached active state.
+- Once an RS knows a token is revoked, stale replicas/caches must never **restore active** against design.
 
-### 18.3. Negative cache không biến outage thành grant
+### 18.3. Negative Caches Must Not Turn Outages into Grants
 
-Cache `active=false` có thể giúp chống token scanning nhưng cần TTL hợp lý. Một network error hoặc AS authentication failure **không được cache như `active=true`**; nếu dùng negative fallback, phải phân biệt **"revoked/unknown"** với **"introspection unavailable"** trong telemetry.
+Caching `active=false` briefly curbs token scanning yet needs tight TTL bounds. Network failures or AS authentication failures **must never be cached as `active=true`**; if using negative fallbacks, distinguish **"revoked/unknown"** from **"introspection unavailable"** in telemetry.
 
-### 18.4. Shared cache và nhiều RS
+### 18.4. Shared Caches Across Multiple RSs
 
-Một cache shared giữa `orders-api` và `payments-api` cần cô lập **issuer, resource audience, token type/policy context**; không dùng response introspection active cho orders để payments cũng accept. Raw token cũng không nên nằm trong debug key/metrics; nếu dùng digest/HMAC để đặt key cần threat model và secret management riêng.
+A cache shared between `orders-api` and `payments-api` must isolate **issuer, resource audience, and token type/policy context**; never let an active introspection cached for orders authorize payments. Keep raw tokens out of debug keys/metrics; keyed digests/HMACs need threat modeling and secret management.
 
-### 18.5. Event invalidation không miễn test TTL
+### 18.5. Event Invalidation Does Not Exempt TTL Testing
 
-AS có thể phát revoke event để evict cache. Test nên mô phỏng:
+An AS may emit revoke events to evict caches. Tests should simulate:
 
-1. Event đến đúng, cache bị xóa, request tiếp theo deny.
-2. Event bị mất, TTL vẫn giúp eventually recheck.
-3. Event đến trễ hoặc lặp, token không hồi sinh.
-4. Event của grant H không xóa nhầm mọi token không liên quan.
-5. Invalidator bị tấn công/không có quyền, RS không tự allow.
+1. Event arrives cleanly, cache clears, next request denies.
+2. Event is lost, TTL still forces eventual re-check.
+3. Event arrives late or duplicated, token never revives.
+4. Grant H's event does not wipe unrelated tokens.
+5. Unauthorized invalidators cannot trigger RS allows.
 
-## 19. Test multi-region và eventual consistency
+## 19. Testing Multi-Region and Eventual Consistency
 
-AS, token store và RS có thể ở nhiều vùng. Một request sau revoke đi qua region A có thể nhận inactive, trong khi region B dùng replica cũ trả active.
+AS, token stores, and RSs can span regions. A post-revocation request hitting region A might see inactive, while region B reading a lagging replica sees active.
 
-### 19.1. Ma trận vùng
+### 19.1. Region Matrix
 
-| AS intro region | RS region | Trước revoke | Sau revoke trước bound | Sau security bound |
+| AS Intro Region | RS Region | Pre-Revoke | Post-Revoke Pre-Bound | Post-Security-Bound |
 | --- | --- | --- | --- | --- |
-| A | A | Active / API allow | Có thể chuyển dần theo architecture | Inactive / API deny |
-| A | B | Active / API allow | Cache B có thể cũ | Inactive / API deny |
-| B | A | Active / API allow | Replica B có thể trễ | Inactive / API deny |
-| B | B | Active / API allow | Replica + cache có thể trễ | Inactive / API deny |
+| A | A | Active / API allow | Transitions per architecture | Inactive / API deny |
+| A | B | Active / API allow | Cache B may lag | Inactive / API deny |
+| B | A | Active / API allow | Replica B may lag | Inactive / API deny |
+| B | B | Active / API allow | Replica + cache may lag | Inactive / API deny |
 
-Test nên chạy **theo tất cả đường định tuyến được hỗ trợ**, không chỉ đường runner gần AS primary. Khi có failover, cũng cần kiểm revoked marker/version còn tồn tại.
+Run tests **across every supported routing path**, not solely the runner closest to the primary AS. Under failover, verify revoked markers/versions survive.
 
-### 19.2. Monotonicity test
+### 19.2. Monotonicity Tests
 
 ```text
 Observed:
@@ -1047,33 +1047,33 @@ Question:
   If not, monotonicity/replica gating has failed.
 ```
 
-Không tự tuyên bố bất cứ `active=true` tạm thời nào là violation nếu hệ thống đã công bố một bounded eventual-consistency SLA. Nhưng **sau bound**, tất cả RS paths phải deny. Với hệ thống yêu cầu monotonic denial, thiết kế state/version phải chặn việc active lại kể cả trong cửa sổ đồng bộ.
+Never flag brief `active=true` windows as bugs if the contract explicitly defines a bounded eventual-consistency SLA. **Past the bound**, however, every RS path must deny. Where strict monotonic denial is required, state/version designs must stop re-activation even inside sync windows.
 
-### 19.3. Test failover/restart
+### 19.3. Failover/Restart Tests
 
-1. Revoke `A1`, xác minh inactive ở primary.
-2. Chuyển reads sang standby/replica có policy được kiểm.
-3. Khởi động lại AS/RS/cache node phù hợp môi trường test.
-4. Introspect lại `A1` và gọi RS; phải deny khi policy yêu cầu.
-5. Kiểm grant version/denylist được persist, không mất qua restart.
+1. Revoke `A1`, confirm inactive on primary.
+2. Fail over reads to standby/replica per tested policy.
+3. Restart AS/RS/cache nodes in the test environment.
+4. Re-introspect `A1` and call RS; must deny per policy.
+5. Verify grant versions/denylists are persisted and survive restarts.
 
-**Không thực hiện disruptive failover test trên production nếu chưa có change control và isolation.**
+**Never run disruptive failover tests in production without change control and isolation.**
 
-## 20. Concurrency: race giữa revoke, refresh và API request
+## 20. Concurrency: Races Between Revoke, Refresh, and API Requests
 
-Các sự kiện có thể xảy ra đồng thời. Test không nên giả định mọi request được xử lý theo thứ tự nhìn thấy ở terminal.
+Events can overlap. Never assume requests execute strictly in terminal order.
 
-### 20.1. Revoke và API authorization đồng thời
+### 20.1. Concurrent Revoke and API Authorization
 
 ```text
 T1: RS authenticates A1, introspection active=true
 T2: AS commits revoke A1
-T3: Business operation previously authorized completes
+T3: Previously authorized business operation completes
 ```
 
-Không thể đòi revoke tại T2 tự **rollback** operation đã qua authorization trước đó. Nếu yêu cầu nghiệp vụ nhạy cảm phải chặn thao tác ngay sát commit, thiết kế có thể cần **re-check authorization at business commit**/transaction lock, độc lập với một lượt introspection lúc request entry.
+You cannot expect revocation at T2 to automatically **roll back** operations authorized earlier. If sensitive business actions must stop right up to commit, design **authorization re-checks at business commit**/transaction locks, separate from entry-time introspection.
 
-### 20.2. Revoke và refresh đồng thời
+### 20.2. Concurrent Revoke and Refresh
 
 ```text
 Client refresh R1  --------\
@@ -1081,17 +1081,17 @@ Client refresh R1  --------\
 Admin revokes grant G -----/
 ```
 
-Cần định nghĩa **linearization/commit semantics**:
+Define explicit **linearization/commit semantics**:
 
-- Nếu revoke G được commit trước khi refresh được xét cuối, refresh không được cấp token dựa trên grant đã revoked.
-- Nếu refresh được commit trước revoke, access token vừa cấp cũng phải tuân theo **cascade/expiry/deny** của grant mới bị revoked.
-- Không tạo tình trạng token “orphan” sau revoke do hai worker cùng update store không atomic.
+- If grant G revocation commits before refresh evaluates finally, refresh must not issue tokens under the revoked grant.
+- If refresh commits first, newly issued access tokens must still fall under **cascade/expiry/deny** rules of the newly revoked grant.
+- Never spawn "orphan" tokens post-revocation via non-atomic store updates.
 
-Test chạy nhiều lần với controlled barriers/latches và assertion trên **toàn bộ tokens phát từ grant**, không chỉ request cuối.
+Run repeated tests using controlled barriers/latches asserting over **all tokens issued from the grant**, not just the final request.
 
-### 20.3. Refresh-token rotation và reuse detection
+### 20.3. Refresh-Token Rotation and Reuse Detection
 
-Giả sử:
+Suppose:
 
 ```text
 R1 --refresh--> R2 + A2
@@ -1102,137 +1102,137 @@ AS revokes family F
 
 Test:
 
-1. R1 được đánh dấu rotated, không còn dùng để xin token theo rotation policy.
-2. R2 là current khi flow thành công.
-3. Reuse R1 dẫn đến `invalid_grant`/reuse handling tương ứng, không phát token mới trái policy.
-4. Nếu chính sách revoke cả family, R2 cũng không còn refresh được.
-5. Những access tokens family liên quan bị RS từ chối theo **đã công bố**; test introspection/local denylist/expiry theo thiết kế.
-6. Token ngoài family F không bị revoke ngoài ý muốn.
+1. R1 is marked rotated and cannot refresh per rotation policy.
+2. R2 becomes current on success.
+3. Reusing R1 triggers `invalid_grant`/reuse handling without issuing unlawful new tokens.
+4. Under family-revoke policies, R2 also stops refreshing.
+5. Related family access tokens are rejected by RSs per **published** introspection/local denylist/expiry design.
+6. Tokens outside family F remain untouched.
 
-**Lưu ý retry hợp lệ:** mạng có thể làm client không nhận response refresh dù AS đã rotate. Các AS có thể dùng giải pháp xử lý retry/idempotency hoặc grace policy đặc thù; phải test vừa chống attacker reuse vừa không tạo false-positive family revoke quá mức.
+**Note on legitimate retries:** networks can drop refresh responses after AS rotation. ASs may implement retry/idempotency or narrow grace extensions; test both blocking attacker reuse and avoiding excessive false-positive family revocations.
 
-### 20.4. Revoke và code exchange đồng thời
+### 20.4. Concurrent Revoke and Code Exchange
 
-Một authorization code thuộc grant G chưa được đổi, user/admin rút quyền, sau đó client gửi `POST /token`. Test cần xác minh AS **không cấp access token dựa trên grant đã vô hiệu** nếu đây là security contract. Code vẫn có thể là chuỗi syntactically valid, nhưng authorization state đã đổi.
+An authorization code under grant G is unexchanged when a user/admin pulls consent, and then the client calls `POST /token`. Tests must confirm the AS **does not mint access tokens from the invalidated grant** if required by security contract. The code may look syntactically valid, yet underlying authorization state changed.
 
-### 20.5. Không tạo lỗi race bằng test teardown
+### 20.5. Never Trigger Races via Test Teardown
 
-Nếu cleanup test grant xảy ra trước assertions, RS có thể trả 401 do teardown chứ không do revoke step. Giữ lifecycle fixtures độc lập và **cleanup sau khi kiểm đầy đủ**; khi chạy song song, mỗi testcase có grant ID riêng.
+If test grant cleanup executes before assertions finish, RSs return 401 from teardown rather than revocation. Keep fixture lifecycles independent and **clean up only after full assertions**; in parallel runs, give every testcase its own grant ID.
 
-## 21. Chẩn đoán test thất bại theo vị trí
+## 21. Diagnosing Test Failures by Layer
 
-| Kết quả quan sát | Khả năng nguyên nhân | Kiểm tiếp |
+| Observed Result | Likely Cause | Next Check |
 | --- | --- | --- |
-| Baseline đã 401 | Token không hợp lệ, issuer/aud sai, expired, RS config | Kiểm issuance, policy, fixture time |
-| Baseline 403 | Thiếu scope, tenant/resource policy | Chọn endpoint/quyền baseline đúng |
-| `/revoke` HTTP 401 | Client authentication sai | Kiểm registration, secret/key, TLS |
-| `/revoke` HTTP 200 nhưng introspection active | Revoke chưa persisted, token khác, replica lag, scope không đúng | Kiểm token reference, grant status, AS consistency |
-| Introspection inactive nhưng RS 200 | Positive cache stale, JWT offline, policy bypass, public endpoint | Kiểm RS enforcement path/cache/token type |
-| RS 401 nhưng introspection active | Token sai audience/type/exp hoặc RS misconfig | Không đánh đồng 401 với revoked |
-| AS timeout, RS 200 | **Fail-open security bug** hoặc explicit fallback có lỗ hổng | Kiểm exception handlers/circuit breaker |
-| Revoke A làm token B 401 | Cascade scope quá rộng hoặc test token chung grant | So sánh grant/family/registration |
-| Sau restart token active lại | Revocation state không persist hoặc stale replica | Kiểm DB/denylist version, cache hydration |
-| CI xanh nhưng production revoke chậm | Mock thay AS, thiếu multi-region/caches | E2E latency test với topology tương đương |
-| Token test hết hạn giữa bài | Fixture lifetime quá ngắn, clock skew | Phát token mới, safety margin, fake clock |
-| Chỉ ghi “200 revoke” vào report | Test oracle thiếu RS negative check | Thêm introspection+RS+isolation |
+| Baseline already 401 | Invalid token, wrong issuer/`aud`, expired, RS config | Check issuance, policies, fixture clocks |
+| Baseline 403 | Missing scope, tenant/resource policy | Pick authorized baseline endpoint/rights |
+| `/revoke` HTTP 401 | Wrong client authentication | Check registration, secret/key, TLS |
+| `/revoke` HTTP 200 yet introspection active | Revoke unpersisted, wrong token, replica lag, wrong scope | Check token reference, grant status, AS consistency |
+| Introspection inactive yet RS 200 | Stale positive cache, offline JWT, policy bypass, public route | Check RS enforcement path/cache/token type |
+| RS 401 yet introspection active | Wrong token audience/type/`exp` or RS misconfig | Never equate 401 blindly with revoked |
+| AS timeout, RS 200 | **Fail-open security bug** or flawed explicit fallback | Check exception handlers/circuit breakers |
+| Revoking A turns token B 401 | Overbroad cascade scope or shared grant across test tokens | Compare grants/families/registrations |
+| Token revives after restart | Unpersisted revocation state or stale replica | Check DB/denylist versions, cache hydration |
+| CI green yet production slow | Mocked AS, missing multi-region/caches | Run E2E latency tests matching prod topology |
+| Test token expires mid-test | Too-short fixture lifetime, clock skew | Issue fresh token, add margin, use fake clock |
+| Report logs only "200 revoke" | Test oracle lacks RS negative checks | Add introspection + RS + isolation assertions |
 
-### 21.1. Ba câu hỏi để định vị lỗi nhanh
+### 21.1. Three Quick Questions to Isolate Bugs
 
-1. **Trước revoke token có thực sự hợp lệ cho endpoint không?** Nếu không, test không chứng minh gì về revoke.
-2. **AS đã chuyển token/grant sang inactive chưa?** Nếu chưa, kiểm revocation persistence và policy.
-3. **RS có đọc và enforce trạng thái inactive mới nhất không?** Nếu chưa, kiểm cache/JWT offline/replication/authorization filters.
+1. **Before revocation, did the token truly work for that endpoint?** If not, the test proves nothing about revocation.
+2. **Did the AS transition the token/grant to inactive?** If not, check revocation persistence and policy.
+3. **Did the RS read and enforce the latest inactive state?** If not, check caches/offline JWTs/replication/authorization filters.
 
-### 21.2. Không “sửa test” bằng cách nới security
+### 21.2. Never "Fix Tests" by Weakening Security
 
-Không tắt audience validation, bỏ signature/JWKS, đổi exception thành allow, tăng cache TTL vô hạn hoặc thêm `sleep(60000)` để test xanh. Phải chỉnh **nguyên nhân**: token fixture, grant scope, AS state transition, RS revocation path và giới hạn propagation.
+Never disable audience checks, skip signature/JWKS validation, turn exceptions into allows, set infinite cache TTLs, or drop in `sleep(60000)` to make tests pass. Fix the **root cause**: token fixtures, grant scopes, AS state transitions, RS revocation paths, and propagation bounds.
 
-## 22. Ma trận kiểm thử revocation toàn diện
+## 22. Comprehensive Revocation Test Matrix
 
-Ma trận này phân biệt **trước revoke**, **hành động**, **trạng thái kỳ vọng** và **đường RS thực thi**. Điều kiện “AS inactive” chỉ áp dụng khi token/grant thực sự nằm trong phạm vi revoke và AS cung cấp introspection phù hợp.
+This matrix separates **pre-revoke**, **action**, **expected state**, and **RS enforcement path**. "AS inactive" applies only when the token/grant lies within revocation scope and the AS provides matching introspection.
 
-| # | Test case | Hành động | Kỳ vọng cốt lõi |
+| # | Test Case | Action | Core Expectation |
 | --- | --- | --- | --- |
-| 1 | Opaque access token hợp lệ | Baseline `GET` và introspect | `active=true`, RS 200 đúng scope |
-| 2 | Revoke opaque access A1 | `POST /revoke(A1)` | AS inactive, RS deny trong bound |
-| 3 | Revoke unknown token | Gửi random unknown token từ client authenticated | HTTP 200 theo RFC 7009, không lộ tồn tại |
-| 4 | Revoke A1 lần hai | Revoke lại sau inactive | Idempotent, token không sống lại |
-| 5 | Revoke khi A1 đã expired | Gọi revoke token quá hạn | Không nhầm expiry với revoke thành công |
-| 6 | Revoke thiếu token parameter | POST form thiếu `token` | AS báo lỗi request, không cấp quyền |
-| 7 | Revoke với hint sai | `token_type_hint=refresh_token` cho access A1 | AS xử lý hint theo contract, không đổi token type |
-| 8 | Revoke không có client auth | Caller không xác thực | Không thể revoke trái phép |
-| 9 | Revoke bằng client credential sai | Basic/keys invalid | Error appropriate, không effect ngoài policy |
-| 10 | Client khác revoke token | Caller không có authority | AS bảo vệ token ownership/existence |
-| 11 | Access token không cùng grant | Revoke A1; giữ B1 | B1 vẫn active/200 |
-| 12 | Revoke một access trong grant | Revoke A1, kiểm A2/R1 | Chỉ cascade đúng provider policy |
-| 13 | Revoke refresh token R1 | Sau revoke thử refresh R1 | Không mint token mới bằng R1 |
-| 14 | Revoke refresh token R1 cùng grant A1 | Test access token cascade | Theo documented AS scope, không tự giả định |
-| 15 | Revoke cả grant G | Revoke grant từ UI/admin | Không mint tokens từ G; RS deny theo bound |
-| 16 | Revoke consent user | Disconnect client app | New token issuance không vượt revoked consent |
-| 17 | User logout RP | Xóa local session | Không nhầm với revoke grant nếu logout policy không làm |
-| 18 | OP logout | Kết thúc SSO | Test token behavior theo OIDC/logout policy |
-| 19 | Disable client registration | Admin disable client | Không xin token mới; access tokens theo policy |
-| 20 | Account lock/password reset | Security event | Token/grant/session scope đúng chính sách |
-| 21 | Revoke refresh family do reuse | Replay rotated R1 | Reuse detection, family state theo policy |
-| 22 | Refresh retry bị mất response | Client gửi lại request hợp lệ | Policy giải quyết retry không tự cấp vô hạn |
-| 23 | JWT offline bị revoke ở AS | RS chỉ chữ ký/exp | Phát hiện stale-allow gap như đã thiết kế |
-| 24 | JWT revocation-aware | Introspection/denylist sau revoke | RS deny trước exp theo bound |
-| 25 | JWT sai chữ ký từ đầu | Không revoke | RS deny; không tính là chứng minh revoke |
-| 26 | Token sai issuer | Gửi token AS khác | RS deny independent of revocation |
-| 27 | Token sai audience | Active token dùng RS khác | RS deny; không coi là revoked |
-| 28 | Token thiếu scope | Active token gọi write API | 403, không nhầm với revoke |
-| 29 | Token sai tenant | Active token truy cập tenant khác | 403/policy deny |
-| 30 | Refresh token gửi RS | Dùng token R1 làm bearer API | RS từ chối |
-| 31 | ID token gửi RS | OIDC ID token làm access token | RS từ chối |
-| 32 | DPoP-bound token thiếu proof | Không gửi proof/ký sai | RS deny dù introspection active |
-| 33 | mTLS-bound token sai cert | Gửi cert không khớp `cnf` | RS deny |
-| 34 | DPoP/mTLS token đã revoke, proof đúng | Gửi proof hợp lệ cùng revoked token | RS vẫn deny |
-| 35 | AS introspection trả `active=false` | HTTP 200 + JSON false | RS deny, không chỉ dựa HTTP 200 |
-| 36 | AS introspection trả `"false"` string | JSON sai kiểu | Parser fail closed |
-| 37 | JSON thiếu `active` | Response sai hợp đồng | RS deny, không default true |
-| 38 | JSON malformed | Syntax lỗi/HTML error page | RS deny, alert |
-| 39 | AS introspection 401 | RS Basic/cert sai | RS không allow, alert integration |
-| 40 | AS introspection 5xx | Backend outage | RS fail closed hoặc fallback có giới hạn rõ |
-| 41 | AS timeout | Không có response | Không bypass authentication |
-| 42 | Introspection endpoint public | Không có client auth | AS không leak token metadata |
-| 43 | Introspection token scanning | Random tokens/rate burst | Rate limiting, không log raw tokens |
-| 44 | Introspection token thuộc RS khác | Caller là RS không được xem | Không leak protected metadata |
-| 45 | RS positive cache 30s | Revoke khi cache active | Time-to-deny không vượt SLA |
-| 46 | RS negative cache | Nhiều token unknown | Không tạo cache DoS/allow |
-| 47 | Cached active quá `exp` | Token hết hạn khi cache còn | RS deny do expiry |
-| 48 | Cache shared giữa API | Orders cache dùng ở Payments | Không cross-audience allow |
-| 49 | Revoke event bình thường | AS publish invalidate | Cache được evict, RS deny |
-| 50 | Revoke event mất | Không nhận invalidate | TTL/reconcile vẫn giới hạn stale-allow |
-| 51 | Revoke event trùng/đảo thứ tự | Old event đến sau new state | Không hồi sinh token |
-| 52 | AS region A/B lệch | Revoke tại A, introspect tại B | Tất cả deny trước/đúng bound |
-| 53 | RS region X/Y lệch | X cache cũ, Y mới | Đo max propagation mọi RS |
-| 54 | Failover AS sau revoke | Đổi leader/replica | Token không active trở lại |
-| 55 | Restart RS sau revoke | Rehydrate cache | Không nạp stale active trái policy |
-| 56 | Revoke và refresh đồng thời | Barrier cho hai giao dịch | Token output theo linearization/policy |
-| 57 | Revoke và GET đồng thời | Auth decision trước/sau commit | Phân biệt in-flight với new request |
-| 58 | Revoke và code exchange | Code pending khi grant revoked | Không mint trái grant liveness policy |
-| 59 | Double revoke concurrent | Hai requests cùng token | Idempotent, no grant resurrection |
-| 60 | Grant revoke đồng thời cleanup | Teardown test | Không gây false-positive deny |
-| 61 | Token leakage trong logs | App/proxy/APM ở DEBUG | Sentinel test báo lỗi nếu raw credential xuất hiện |
-| 62 | Revoke xong B1 bị từ chối | B1 thuộc grant khác | FAIL: revocation scope quá rộng |
-| 63 | AS inactive nhưng RS 200 quá SLA | Request hậu revoke | FAIL: enforcement/cache/propagation |
-| 64 | Revoke API 200 nhưng AS state active quá SLA | Query authoritative state | FAIL: persist/lookup/policy |
+| 1 | Valid opaque access token | Baseline `GET` and introspect | `active=true`, RS 200 per scope |
+| 2 | Revoke opaque access A1 | `POST /revoke(A1)` | AS inactive, RS denies within bound |
+| 3 | Revoke unknown token | Authenticated client sends random unknown token | HTTP 200 per RFC 7009, existence undisclosed |
+| 4 | Revoke A1 a second time | Re-revoke after inactive | Idempotent, token never revives |
+| 5 | Revoke expired A1 | Revoke past-`exp` token | Never confuse expiry with successful revocation |
+| 6 | Revoke missing `token` param | Form POST without `token` | AS returns request error, grants nothing |
+| 7 | Revoke with wrong hint | `token_type_hint=refresh_token` for access A1 | AS handles hint per contract, never swaps token type |
+| 8 | Revoke without client auth | Unauthenticated caller | Cannot revoke without authority |
+| 9 | Revoke with wrong client creds | Invalid Basic/keys | Appropriate error, no out-of-policy effect |
+| 10 | Another client revokes token | Unauthorized caller | AS protects token ownership/existence |
+| 11 | Unrelated grant's access token | Revoke A1; retain B1 | B1 stays active/200 |
+| 12 | Revoke one AT in a grant | Revoke A1, inspect A2/R1 | Cascades strictly per documented provider policy |
+| 13 | Revoke refresh token R1 | Attempt refreshing R1 post-revoke | R1 cannot mint new tokens |
+| 14 | Revoke R1 sharing grant with A1 | Check AT cascade | Matches documented AS scope, never guessed |
+| 15 | Revoke entire grant G | Revoke grant via UI/admin | No tokens minted from G; RS denies within bound |
+| 16 | User revokes consent | Disconnect client app | New issuance cannot exceed revoked consent |
+| 17 | User logs out RP | Clear local session | Never mistaken for grant revocation unless policy includes it |
+| 18 | OP logout | End SSO | Token behavior matches OIDC/logout policy |
+| 19 | Disable client registration | Admin disables client | Cannot request new tokens; old ATs follow policy |
+| 20 | Account lock / password reset | Security event | Token/grant/session scope matches policy |
+| 21 | Revoke refresh family on reuse | Replay rotated R1 | Reuse detection, family state per policy |
+| 22 | Refresh retry after lost response | Client resends valid request | Retry policy avoids infinite re-issuance |
+| 23 | Offline JWT revoked at AS | RS checks signature/`exp` only | Exposes stale-allow gap as designed |
+| 24 | Revocation-aware JWT | Introspection/denylist post-revoke | RS denies before `exp` within bound |
+| 25 | Bad-signature JWT from start | No revocation | RS denies; not counted as revocation proof |
+| 26 | Wrong-issuer token | Token from another AS | RS denies regardless of revocation |
+| 27 | Wrong-audience token | Active token sent to another RS | RS denies; not treated as revoked |
+| 28 | Missing-scope token | Active token calls write API | 403, never confused with revocation |
+| 29 | Wrong-tenant token | Active token accesses other tenant | 403/policy denial |
+| 30 | Refresh token sent to RS | Present R1 as API bearer | RS rejects |
+| 31 | ID token sent to RS | OIDC ID token as access token | RS rejects |
+| 32 | DPoP-bound token missing proof | Omitted/badly signed proof | RS denies even when introspection active |
+| 33 | mTLS-bound token wrong cert | Cert mismatches `cnf` | RS denies |
+| 34 | Revoked DPoP/mTLS token with valid proof | Valid proof + revoked token | RS still denies |
+| 35 | AS introspection returns `active=false` | HTTP 200 + JSON false | RS denies, not trusting HTTP 200 alone |
+| 36 | AS introspection returns `"false"` string | Type-invalid JSON | Parser fails closed |
+| 37 | JSON missing `active` | Malformed contract response | RS denies, never defaults true |
+| 38 | Malformed JSON | Syntax error/HTML error page | RS denies, alerts |
+| 39 | AS introspection 401 | Wrong RS Basic/cert | RS never allows; alerts integration error |
+| 40 | AS introspection 5xx | Backend outage | RS fails closed or bounded policy fallback |
+| 41 | AS timeout | No response | Never bypasses authentication |
+| 42 | Public introspection endpoint | No client auth | AS leaks zero token metadata |
+| 43 | Introspection token scanning | Random tokens/rate bursts | Rate limits engage, zero raw tokens logged |
+| 44 | Introspecting another RS's token | Unauthorized RS caller | Leaks no protected metadata |
+| 45 | RS positive cache 30s | Revoke while cache active | Time-to-deny never exceeds SLA |
+| 46 | RS negative cache | Flood of unknown tokens | No cache DoS/false allows |
+| 47 | Cached active outlives `exp` | Token expires while cached | RS denies via expiry |
+| 48 | Shared cache across APIs | Orders cache reused at Payments | Zero cross-audience allows |
+| 49 | Normal revoke event | AS publishes invalidate | Cache evicted, RS denies |
+| 50 | Lost revoke event | Invalidate missed | TTL/reconcile bounds stale-allow |
+| 51 | Duplicate/out-of-order revoke events | Stale event lands after new state | Never revives token |
+| 52 | AS region A/B lag | Revoke in A, introspect in B | All deny by/within bound |
+| 53 | RS region X/Y lag | X stale cache, Y fresh | Measure max propagation across all RSs |
+| 54 | AS failover post-revoke | Leader/replica switch | Token never reactivates |
+| 55 | RS restart post-revoke | Rehydrate caches | Never loads stale active against policy |
+| 56 | Concurrent revoke and refresh | Barrier across both transactions | Token output obeys linearization/policy |
+| 57 | Concurrent revoke and GET | Auth decision before/after commit | Separates in-flight from new requests |
+| 58 | Revoke and code exchange | Pending code while grant revoked | No minting against grant-liveness policy |
+| 59 | Concurrent double revoke | Two calls for same token | Idempotent, zero grant resurrection |
+| 60 | Grant revocation vs. cleanup | Test teardown | Causes no false-positive denials |
+| 61 | Token leakage in logs | App/proxy/APM at DEBUG | Sentinel test fails if raw credentials appear |
+| 62 | B1 rejected after revoking A1 | B1 belongs to another grant | FAIL: overbroad revocation scope |
+| 63 | AS inactive yet RS 200 past SLA | Post-revoke request | FAIL: enforcement/cache/propagation |
+| 64 | Revoke API 200 yet AS active past SLA | Query authoritative state | FAIL: persistence/lookup/policy |
 
-### 22.1. Nhóm test nào chạy ở đâu?
+### 22.1. Where Should Each Test Tier Run?
 
-- **Unit:** token/grant state machine, scope calculations, response parsing, error mapping, authorization rules, cache key isolation.
-- **Component:** Spring `OpaqueTokenIntrospector`, controller guards, JWKS/denylist adapters, HTTP/TLS client integration với AS giả lập.
-- **Integration:** AS thật + test database/store, revocation endpoint, introspection endpoint, refresh/token family semantics.
-- **End-to-end:** AS + RS + gateway + cache + network path; cùng token trước và sau.
-- **Resilience/chaos trong môi trường cách ly:** AS/Redis outage, replica lag, failover, concurrent revoke/refresh, event loss.
-- **Security:** unauthenticated revoke/introspection, token leakage, issuer/audience substitution, replay và sender-proof mismatch.
+- **Unit:** token/grant state machines, scope math, response parsing, error mapping, authorization rules, cache-key isolation.
+- **Component:** Spring `OpaqueTokenIntrospector`, controller guards, JWKS/denylist adapters, HTTP/TLS client integration with stub AS.
+- **Integration:** real AS + test database/store, revocation endpoint, introspection endpoint, refresh/token family semantics.
+- **End-to-end:** AS + RS + gateway + caches + network path; exact same token pre and post.
+- **Resilience/chaos in isolated sandbox:** AS/Redis outages, replica lag, failover, concurrent revoke/refresh, event loss.
+- **Security:** unauthenticated revoke/introspection, token leakage, issuer/audience substitution, replays, and sender-proof mismatches.
 
-Không coi một bài MockMvc test green là thay thế cho E2E revoke: mock có thể trả inactive mà AS thật chưa hề persist revoke.
+Never treat a green `MockMvc` test as a replacement for E2E revocation: mocks can return inactive while the real AS never persisted revocation.
 
-## 23. Thiết kế test property/invariant
+## 23. Designing Property/Invariant Tests
 
-Ngoài từng test case, có thể định nghĩa **invariants** để property-based testing hoặc state-machine testing sinh nhiều chuỗi sự kiện khác nhau.
+Beyond individual test cases, define **invariants** for property-based or state-machine testing generating diverse event sequences.
 
-### 23.1. Invariant 1 — Revoked token không được cấp quyền ngoài policy
+### 23.1. Invariant 1 — Revoked Tokens Never Authorize Out of Policy
 
 ```text
 For any token T and protected endpoint E:
@@ -1242,9 +1242,9 @@ For any token T and protected endpoint E:
   then E must not authorize a new request using T.
 ```
 
-Không dùng ký hiệu **“revoked means any in-flight transaction must rollback”** nếu nghiệp vụ không có enforcement tại commit. Tách **new request authorization** khỏi **business transaction đã được chấp thuận trước revoke**.
+Never write **"revoked means any in-flight transaction must roll back"** unless business enforces commit-time checks. Separate **new request authorization** from **business transactions already approved pre-revoke**.
 
-### 23.2. Invariant 2 — Revoke không cấp quyền mới
+### 23.2. Invariant 2 — Revocation Grants No New Rights
 
 ```text
 revoke(T) does not:
@@ -1254,9 +1254,9 @@ revoke(T) does not:
   or grant access to a different subject/tenant.
 ```
 
-Test các chuỗi revoke lặp, cache invalidation, restore client registration và reauthorization.
+Test repeated revocation sequences, cache invalidation, restoring client registrations, and reauthorization.
 
-### 23.3. Invariant 3 — Revoke không ngoài scope
+### 23.3. Invariant 3 — Revocation Never Exceeds Scope
 
 ```text
 Given token A in grant G and token B outside affected scope:
@@ -1264,9 +1264,9 @@ Given token A in grant G and token B outside affected scope:
   unless an explicit higher-level policy requires it.
 ```
 
-Nếu một admin chọn **“revoke all sessions of this user”**, scope có thể rộng hơn; test phải phản ánh action đó và không coi mọi B là unrelated.
+If an admin runs **"revoke all sessions of this user,"** scope is broader; tests must reflect that action without mistaking B for unrelated.
 
-### 23.4. Invariant 4 — Error không biến thành authenticated principal
+### 23.4. Invariant 4 — Errors Never Become Authenticated Principals
 
 ```text
 introspection_error
@@ -1276,20 +1276,20 @@ OR revoked_state
 => No authorization based on this token alone.
 ```
 
-Ngoại lệ fallback có kiểm soát phải được **mô hình hóa riêng** với bounded staleness và giới hạn endpoint; không viết catch-all `allow()`.
+Controlled fallback exceptions must be **modeled explicitly** with bounded staleness and endpoint limits; never write catch-all `allow()`.
 
-### 23.5. Invariant 5 — Scope không tự mở rộng qua refresh
+### 23.5. Invariant 5 — Refresh Never Escalates Scope
 
 ```text
 scopes(access_token_from_refresh) subset_of approved_grant_scopes
 resource/audience subset_of authorized_client_grant_policy
 ```
 
-Revoke/grant change đồng thời refresh phải không tạo token mới với quyền từ trạng thái cũ ngoài security policy.
+Revocation/grant edits concurrent with refreshes must never mint tokens carrying stale permissions beyond security policy.
 
-### 23.6. State-machine fuzzing
+### 23.6. State-Machine Fuzzing
 
-Một test generator có thể chọn chuỗi:
+A test generator can sample sequences like:
 
 ```text
 ISSUE -> INTROSPECT -> RS_GET -> REVOKE -> RS_GET
@@ -1299,11 +1299,11 @@ ISSUE -> CACHE_POSITIVE -> REVOKE -> LOSE_EVENT -> WAIT_TTL -> RS_GET
 ISSUE -> ROTATE_R1_TO_R2 -> REUSE_R1 -> RS_GET
 ```
 
-Đừng dùng fuzzing với token/credential production. Sinh fixtures trong sandbox, giới hạn request rate và bảo đảm cleanup.
+Never fuzz with production tokens/credentials. Generate sandbox fixtures, throttle request rates, and guarantee cleanup.
 
-## 24. CI pipeline và độ tin cậy của kiểm thử
+## 24. CI Pipelines and Test Reliability
 
-### 24.1. Thứ tự chạy được đề nghị
+### 24.1. Recommended Execution Order
 
 ```text
 1. Static/config checks
@@ -1328,35 +1328,35 @@ ISSUE -> ROTATE_R1_TO_R2 -> REUSE_R1 -> RS_GET
    -> credential redaction, logs, SSRF, token scanning, rate limits
 ```
 
-Không cần chạy multi-region chaos trên mỗi commit nếu quá đắt hoặc gây mất ổn định; nhưng release gate cần có bằng chứng phù hợp với **revocation security objective**.
+You don't need multi-region chaos on every commit if too expensive or destabilizing; release gates, however, need evidence matching the **revocation security objective**.
 
-### 24.2. Tách fail do môi trường khỏi fail security
+### 24.2. Separate Environment Failures from Security Failures
 
-Trong CI report nên phân biệt:
+Distinguish outcomes in CI reports:
 
-| Trạng thái | Ý nghĩa |
+| Status | Meaning |
 | --- | --- |
-| **PASS** | Baseline hợp lệ và revoke/AS/RS/isolation đều đúng contract |
-| **SETUP_FAILED** | Không phát token được, fixture/AS test chưa sẵn sàng |
-| **SECURITY_FAILED** | RS vẫn allow sau bound hoặc fail-open, revoke vượt scope |
-| **INTEGRATION_FAILED** | RS/AS schema, credentials, protocol contract sai |
-| **TIMING_INCONCLUSIVE** | Token hết hạn tự nhiên, clock/lifecycle làm test không còn phân biệt được revoke |
-| **ENVIRONMENT_UNAVAILABLE** | Sandbox AS/network/store outage, không đo được revocation objective |
+| **PASS** | Valid baseline and revoke/AS/RS/isolation all satisfy contract |
+| **SETUP_FAILED** | Unable to issue tokens; test fixture/AS unready |
+| **SECURITY_FAILED** | RS still allows past bound or fails open; overbroad revocation |
+| **INTEGRATION_FAILED** | RS/AS schemas, credentials, or protocol contracts broken |
+| **TIMING_INCONCLUSIVE** | Natural token expiry or clock skew prevents isolating revocation |
+| **ENVIRONMENT_UNAVAILABLE** | Sandbox AS/network/store outage; revocation objective unmeasurable |
 
-Không đánh đồng `ENVIRONMENT_UNAVAILABLE` với PASS. Một **security gate** có thể chặn release khi không có bằng chứng, nhưng lỗi hạ tầng cần được phân loại để điều tra đúng nơi.
+Never treat `ENVIRONMENT_UNAVAILABLE` as PASS. A **security gate** can block releases lacking proof, yet infrastructure faults need clear classification for proper triage.
 
-### 24.3. Loại bỏ test flakiness
+### 24.3. Eliminating Test Flakiness
 
-- Cấp token/refresh family riêng theo test case.
-- Không chạy revoke trên shared client session/tenant state của test khác.
-- Tránh hardcoded wall-clock `exp` đã qua.
-- Bounded polling với deadline, không phụ thuộc một `sleep` duy nhất.
-- Không assert thời điểm đồng bộ gần zero nếu architecture eventual consistency.
-- Không dùng test API endpoint public và không tạo business writes thật.
-- Khi chạy parallel, dùng unique grant/fixture identifier, teardown isolation và test-only data.
-- Không retry tới khi test xanh nếu nó chỉ làm ẩn stale-allow vượt SLA.
+- Issue dedicated tokens/refresh families per test case.
+- Never revoke shared client sessions/tenant state belonging to other tests.
+- Avoid hardcoded wall-clock `exp` timestamps that go stale.
+- Use bounded polling with deadlines rather than a single `sleep`.
+- Never assert near-zero sync lag on eventually consistent architectures.
+- Never call public test API endpoints or trigger real business writes.
+- In parallel runs, isolate with unique grant/fixture IDs, scoped teardown, and test-only data.
+- Never retry until green if retries merely mask stale-allow SLA violations.
 
-### 24.4. Báo cáo kỹ thuật có thể đọc được
+### 24.4. Readable Engineering Reports
 
 ```json
 {
@@ -1376,13 +1376,13 @@ Không đánh đồng `ENVIRONMENT_UNAVAILABLE` với PASS. Một **security gat
 }
 ```
 
-Các con số **giả định** cho minh họa. `token_fixture` là label an toàn, **không chứa raw token**. Không ghi `sub`/tenant PII nếu không cần; quyền đọc báo cáo và retention phải phù hợp.
+Numbers are **hypothetical** illustrations. `token_fixture` is a safe label, **containing zero raw tokens**. Omit `sub`/tenant PII unless needed; enforce report read controls and retention.
 
-## 25. Các bẫy bảo mật khi viết test revocation
+## 25. Security Traps When Writing Revocation Tests
 
-### 25.1. Test code vô tình in token ra stdout
+### 25.1. Test Code Accidentally Prints Tokens to Stdout
 
-Framework HTTP client thường có log request/response mặc định ở DEBUG. Nếu test in:
+HTTP client frameworks frequently log request/response bodies at DEBUG level. If tests print:
 
 ```text
 POST /revoke token=eyJhbGciOi...
@@ -1390,42 +1390,42 @@ Authorization: Bearer eyJhbGciOi...
 Authorization: Basic ...
 ```
 
-thì **pipeline đã tạo một sự cố token leakage**. Kiểm redaction trong app, proxy, APM, test runner và issue tracker. Chỉ dùng safe fixture labels, không trích prefix/suffix token để “đối chiếu”.
+the **pipeline itself created a token leakage incident**. Audit redaction across apps, proxies, APM, test runners, and issue trackers. Print only safe fixture labels—never token prefixes/suffixes for "visual matching."
 
-### 25.2. Test harness được phép revoke bất kỳ user?
+### 25.2. Can the Test Harness Revoke Any User?
 
-Một test-only admin utility có quyền revoke grant có thể nguy hiểm nếu lộ ra production. Thiết kế:
+A test-only admin utility with grant-revocation power is dangerous if shipped to production. Enforce:
 
-- Chỉ bind trong sandbox/CI và kiểm network/identity authorization.
-- Có policy và audit cho test controls.
-- Đảm bảo token issuance/revoke không dùng real user/tenant data.
-- Xóa/tắt test-only endpoints khỏi production artifact khi có thể.
+- Bind strictly in sandbox/CI with network/identity authorization.
+- Policy and auditing on test controls.
+- Zero real user/tenant data in test issuance/revocation.
+- Strip/disable test-only endpoints from production artifacts wherever possible.
 
-### 25.3. Introspection endpoint là một oracle
+### 25.3. Introspection Endpoints as Oracles
 
-Nếu bất kỳ ai có token string đều hỏi `/introspect` và nhận `sub`, `scope`, `aud`, endpoint trở thành nơi dò token existence/metadata. Test unauthorized introspection và response `active=false` tối thiểu; áp dụng caller authentication, rate limits và scope restrictions.
+If anyone holding a token string can query `/introspect` and read `sub`, `scope`, `aud`, the endpoint leaks existence/metadata. Test unauthorized introspection and minimal `active=false` responses; enforce caller auth, rate limits, and scope limits.
 
-### 25.4. AS issuer URL từ input chưa tin cậy
+### 25.4. AS Issuer URLs Taken from Untrusted Input
 
-RS nhận JWT có untrusted `iss` hoặc `jku` rồi gửi raw token tới URL trong claim → nguy cơ **SSRF và token exfiltration**. Test chỉ issuer/endpoint từ **trusted config**, không cho token lựa chọn nơi introspect.
+An RS extracting untrusted `iss` or `jku` from a JWT and posting raw tokens to that URL introduces **SSRF and token exfiltration**. Test that issuers/endpoints come strictly from **trusted config**, never letting tokens pick introspection destinations.
 
-### 25.5. Revoke không thay audience/scope validation
+### 25.5. Revocation Does Not Replace Audience/Scope Validation
 
-Ngay trước revoke, một token active **dành cho API khác** vẫn phải bị từ chối ở RS này. Nếu test chỉ dùng status 401 làm “post-revoke PASS”, có thể không phát hiện API đang bỏ audience check vì token test đã sai audience từ đầu.
+Even pre-revocation, an active token **intended for another API** must fail at this RS. If a test uses 401 alone as a "post-revoke PASS," it may fail to notice the API skipped audience checks because the test token already had the wrong audience.
 
-### 25.6. Sender-constrained token cũng phải bị revoke
+### 25.6. Sender-Constrained Tokens Must Also Be Revocable
 
-mTLS/DPoP-bound access token hạn chế replay khi attacker chỉ có bản sao token, nhưng **không biến token thành không thể revoke**. Test cùng một token với **proof/cert đúng** trước/sau revoke; nếu sau revoke vẫn allow, sender constraint không thay thế trạng thái authorization.
+mTLS/DPoP-bound access tokens block replay when attackers steal only token copies, yet **do not make tokens irrevocable**. Test the same token with **valid proofs/certs** before and after revocation; if still allowed post-revoke, sender constraints were mistakenly replacing authorization state.
 
-### 25.7. Không dùng brute force tokens để “test existence”
+### 25.7. Never Brute-Force Live Tokens to "Test Existence"
 
-Security testing về rate limiting/introspection privacy phải dùng **chuỗi giả được sinh trong sandbox với tốc độ giới hạn**, không thử tokens thật/đoán token người khác, tránh DoS và vi phạm quyền riêng tư.
+Security tests for rate limiting/introspection privacy must use **rate-capped sandbox-generated dummy strings**, never probing real tokens or guessing others' credentials, avoiding DoS and privacy breaches.
 
-## 26. Bài thực hành
+## 26. Practice Exercises
 
-### Bài A — Nhận diện false positive
+### Exercise A — Spotting a False Positive
 
-Test sau được báo “PASS”:
+This test reported "PASS":
 
 ```text
 token = "NOT_A_REAL_TOKEN"
@@ -1433,39 +1433,39 @@ POST /revoke(token) -> 200
 GET /orders with token -> 401
 ```
 
-Vì sao **không chứng minh revocation**? Thiết kế lại với bước phát token, baseline 200, introspection trước/sau và isolation token B.
+Why does this **fail to prove revocation**? Redesign it with token issuance, a 200 baseline, pre/post introspection, and an isolation token B.
 
-### Bài B — Giải thích HTTP 200 ở hai endpoint
+### Exercise B — Explaining HTTP 200 at Two Endpoints
 
 ```text
 POST /revoke(A1)       -> 200
 POST /introspect(A1)   -> 200 {"active":false}
 ```
 
-Hai `200` này có nghĩa khác nhau thế nào? Nếu `/introspect` trả `200 {"active":true}` sau revoke, cần điều tra những lớp nào trước khi kết luận lỗi?
+How do these two `200`s differ in meaning? If `/introspect` returns `200 {"active":true}` post-revoke, which layers must you inspect before declaring a bug?
 
-### Bài C — Test JWT offline
+### Exercise C — Testing Offline JWTs
 
-AS cấp JWT `J1` với `exp` còn 20 phút. Admin revoke grant tại phút thứ nhất. RS chỉ kiểm chữ ký, issuer, audience và expiry. Dự đoán RS xử lý `J1` trong 19 phút tiếp theo. Đề xuất ba chiến lược giảm window: introspection/denylist, grant-version event, hoặc TTL ngắn. Nêu trade-off availability/latency.
+AS issues JWT `J1` with 20 minutes left on `exp`. An admin revokes the grant at minute 1. The RS checks only signature, issuer, audience, and expiry. Predict RS behavior for `J1` over the next 19 minutes. Propose three strategies to shrink the window: introspection/denylist, grant-version events, or short TTL. State availability/latency trade-offs.
 
-### Bài D — Revoke refresh family
+### Exercise D — Revoking a Refresh Family
 
 ```text
 R1 -> rotate -> R2 + A2
 Replay R1 detected -> AS revokes family F
 ```
 
-Viết test trước/sau cho R1/R2/A2 và một token B1 ngoài family, với assumption rõ **family revoke cascade** của AS. Vì sao không được khẳng định mọi AS có hành vi giống nhau?
+Write pre/post tests for R1/R2/A2 plus an out-of-family token B1, stating clear assumptions about the AS's **family revoke cascade**. Why can't you assume every AS behaves identically?
 
-### Bài E — Multi-region
+### Exercise E — Multi-Region
 
-AS primary vùng A commit revoke lúc T0. Replica vùng B trễ tối đa 4 giây; RS vùng X cache active tối đa 20 giây. SLA bắt buộc time-to-deny dưới 5 giây.
+Primary AS in region A commits revocation at T0. Region B replica lags up to 4 seconds; region X RS caches active up to 20 seconds. SLA mandates time-to-deny under 5 seconds.
 
-Đề xuất cải tiến và cách đo. Vì sao một cache 20 giây có thể vi phạm SLA dù primary đã trả `active=false` ngay? Làm sao test tất cả đường RS/AS?
+Propose fixes and measurement methods. Why can a 20-second cache breach the SLA even if primary immediately returns `active=false`? How do you test all RS/AS paths?
 
-### Bài F — Scope và tenant
+### Exercise F — Scope and Tenant
 
-Introspection trả `active=true`, `aud=orders-api`, `scope=orders:read` cho user A. User gọi:
+Introspection returns `active=true`, `aud=orders-api`, `scope=orders:read` for user A. User calls:
 
 ```text
 POST /v1/orders/42/delete
@@ -1473,11 +1473,11 @@ resource.tenant = tenant-B
 user.tenant = tenant-A
 ```
 
-API phải trả gì và vì sao **không thể dùng kết quả này làm post-revoke evidence**? Hãy thay bằng một `GET`/resource đúng quyền baseline.
+What must the API return, and why **can't this result serve as post-revoke evidence**? Replace it with a baseline-authorized `GET`/resource.
 
-### Bài G — AS outage
+### Exercise G — AS Outage
 
-Một developer viết:
+A developer writes:
 
 ```java
 // Anti-pattern: fail open.
@@ -1488,40 +1488,40 @@ try {
 }
 ```
 
-Sửa theo fail-closed, giới hạn retry, alert, optional 503 và security-approved bounded fallback. Định nghĩa test khi AS trả 401/5xx/timeout/JSON malformed.
+Fix it with fail-closed behavior, bounded retries, alerts, optional 503, and a security-approved bounded fallback. Define tests for AS 401/5xx/timeout/malformed JSON.
 
-### Bài H — Race giữa revoke và API
+### Exercise H — Race Between Revoke and API
 
-Một request `DELETE /orders/42` đã được authorize trước khi revoke, nhưng transaction DB commit sau revoke. Có nhất thiết rollback được không? Nếu business cần bảo đảm không commit sau revoke, thiết kế **re-check tại commit** và test thứ tự bằng barrier.
+A `DELETE /orders/42` request passes authorization pre-revoke, yet its DB transaction commits post-revoke. Can it always roll back? If business requires blocking commits post-revoke, design a **commit-time re-check** and test ordering with a barrier.
 
-### Bài I — Spring Security MockMvc
+### Exercise I — Spring Security MockMvc
 
-Từ `ResourceServerRevocationWebTest` ở phần 17:
+Starting from `ResourceServerRevocationWebTest` in section 17:
 
-1. Mock `OpaqueTokenIntrospector` trả principal có `SCOPE_orders:read`, gọi GET nhận 200.
-2. Thay mock bằng `BadOpaqueTokenException`, cùng token gọi GET phải 401.
-3. Mock active principal sai audience, thêm audience validator để chặn.
-4. Mock valid principal thiếu scope cho POST, nhận 403.
-5. Giải thích tại sao vẫn cần E2E với AS thật và `/revoke` thật.
+1. Mock `OpaqueTokenIntrospector` returning a principal with `SCOPE_orders:read`; GET returns 200.
+2. Swap mock to throw `BadOpaqueTokenException`; GET with the same token must return 401.
+3. Mock an active principal with wrong audience; add an audience validator to block it.
+4. Mock a valid principal lacking scope for POST; receive 403.
+5. Explain why an E2E test with a real AS and real `/revoke` is still required.
 
-### Bài J — Isolation và phạm vi grant
+### Exercise J — Isolation and Grant Scope
 
-Hai tokens A1 và B1 thuộc hai grant khác nhau nhưng cùng subject và scope. Chỉ revoke A1. Kết quả:
+Two tokens A1 and B1 belong to different grants for the same subject and scope. Revoke only A1. Outcome:
 
 ```text
 A1 => 401
 B1 => 401
 ```
 
-Khi nào đây là bug revoke quá rộng? Khi nào lại là hành vi đúng vì hành động thực tế là **“revoke all sessions/user grants”**? Viết test expectations dựa trên scope đã xác định trước.
+When is this an over-revocation bug? When is it expected behavior because the actual operation was **"revoke all user sessions/grants"**? Write test expectations tied to predefined scope.
 
-### Bài K — Token đã hết hạn giữa test
+### Exercise K — Token Expiring Mid-Test
 
-Baseline `A1` có `exp` trong 3 giây, AS revoke sau 2 giây, RS deny tại giây thứ 4. Vì sao không thể kết luận revoke propagation thành công? Cách thiết kế fixture/clock để phép đo có ý nghĩa?
+Baseline `A1` has 3 seconds until `exp`, AS revokes at second 2, RS denies at second 4. Why can't you conclude revocation propagation succeeded? How do you design fixtures/clocks so measurements stay meaningful?
 
-### Bài L — Bảng kết quả kiểm thử
+### Exercise L — Test Result Table
 
-Tự xây báo cáo CI với:
+Build a CI report schema containing:
 
 ```text
 case_id
@@ -1537,104 +1537,104 @@ unrelated_token_status
 classification
 ```
 
-Không có trường raw token/header/secret. Với case FAIL, yêu cầu giải thích nguyên nhân nghi ngờ và log reason code an toàn.
+Include zero raw tokens/headers/secrets. For FAIL cases, require suspected root causes and safe reason codes.
 
-## 27. Checklist kiểm thử trước khi phát hành
+## 27. Pre-Release Testing Checklist
 
-- [ ] Test chạy trong **môi trường cô lập**, không dùng tokens, clients hoặc users production.
-- [ ] Mỗi test sinh token/grant riêng và có cleanup sau assertions, tránh shared-state flakiness.
-- [ ] Xác định rõ action revoke **access token, refresh, family, grant, client, session hay user**.
-- [ ] Baseline dùng endpoint bắt buộc xác thực, đúng issuer/audience/scope/tenant; **200 trước revoke** hoặc bằng chứng authorization tương đương.
-- [ ] Không dùng token đã hết hạn/unknown ở baseline rồi coi 401 hậu revoke là PASS.
-- [ ] Revoke request đúng RFC 7009: HTTPS POST form-urlencoded, token, hint tùy chọn, client authentication/authority.
-- [ ] Test idempotency: revoke lặp token không làm token active trở lại và không lộ token existence.
-- [ ] Revoke response 200 **không là assertion cuối**; kiểm AS token/grant state riêng.
-- [ ] Với introspection, `active` là **Boolean**, trước active và sau false theo RFC 7662/AS contract.
-- [ ] Test AS introspection 401/403/5xx/timeout/malformed response **không tạo allow**.
-- [ ] Test RS dùng **cùng token bytes, cùng endpoint/tài nguyên** trước và sau revoke.
-- [ ] RS sau revoke từ chối token trong propagation bound được thiết kế; không chấp nhận status 200 ở endpoint public làm bằng chứng.
-- [ ] Token khác ngoài revoke scope vẫn hoạt động theo đúng quyền; không revoke lan rộng ngoài policy.
-- [ ] Refresh token đã revoke không cấp access token mới; family/reuse/rotation theo chính sách được test.
-- [ ] Token sai audience/issuer/type/scope/tenant được RS từ chối **độc lập** với revocation.
-- [ ] JWT offline có security objective/TTL hoặc revocation-aware mechanism tương ứng; test không giả định signature mất hiệu lực.
-- [ ] Opaque introspection có cache TTL/invalidation hợp lý, không vượt `exp` và propagation SLA.
-- [ ] Multi-region/replica/failover/restart không làm token terminally revoked sống lại.
-- [ ] Các race revoke–refresh, revoke–API, revoke–code-exchange có thứ tự/linearization được xác định.
-- [ ] Sender-constrained tokens vẫn bị từ chối sau revoke **ngay cả khi proof hợp lệ**.
-- [ ] RS không dùng introspection URL từ untrusted token metadata; có TLS, caller auth và rate limits.
-- [ ] Test logs, metrics, APM, CI artifacts không chứa raw access/refresh/ID token, code, secret hoặc HTTP auth headers.
-- [ ] Bounded polling, controlled clock, time-to-deny measurements và reason codes được thiết lập.
-- [ ] Test failures được phân loại SETUP/AS_STATE/RS_ENFORCEMENT/ISOLATION/TIMING, không tự đổi thành PASS.
-- [ ] Có test/diễn tập incident response khi revoke không propagate trong SLA.
+- [ ] Tests run in an **isolated environment**, never using production tokens, clients, or users.
+- [ ] Every test issues fresh tokens/grants and cleans up post-assertions, preventing shared-state flakiness.
+- [ ] Explicitly define whether actions revoke **access tokens, refreshes, families, grants, clients, sessions, or users**.
+- [ ] Baselines hit auth-enforcing endpoints with matching issuer/audience/scope/tenant; **200 pre-revoke** or equivalent authorization proof.
+- [ ] Never run baselines with already-expired/unknown tokens and pass on post-revoke 401s.
+- [ ] Revoke requests follow RFC 7009: HTTPS form-urlencoded POST, `token`, optional hint, client authentication/authority.
+- [ ] Idempotency tested: repeated revocations never revive tokens and never leak token existence.
+- [ ] Revoke 200 response **is not the final assertion**; check AS token/grant state separately.
+- [ ] For introspection, `active` is **Boolean**, true before and false after per RFC 7662/AS contract.
+- [ ] Test AS introspection 401/403/5xx/timeouts/malformed responses **never grant allow**.
+- [ ] Test RS using **exact same token bytes and endpoint/resource** pre and post revocation.
+- [ ] RS rejects post-revoke within designed propagation bound; never use public-endpoint 200s as proof.
+- [ ] Out-of-scope tokens retain their permissions; no unintended broad revocation.
+- [ ] Revoked refresh tokens cannot issue new access tokens; family/reuse/rotation tested per policy.
+- [ ] Wrong-audience/issuer/type/scope/tenant tokens fail at RS **independently** of revocation.
+- [ ] Offline JWTs honor security objectives/TTLs or revocation-aware mechanisms; tests never assume signatures break.
+- [ ] Opaque introspection cache TTL/invalidation stays within `exp` and propagation SLAs.
+- [ ] Multi-region/replicas/failovers/restarts never revive terminally revoked tokens.
+- [ ] Revoke–refresh, revoke–API, and revoke–code-exchange races have defined ordering/linearization.
+- [ ] Sender-constrained tokens are still rejected post-revoke **even with valid proofs**.
+- [ ] RS never pulls introspection URLs from untrusted token metadata; enforces TLS, caller auth, and rate limits.
+- [ ] Test logs, metrics, APM, and CI artifacts contain zero raw access/refresh/ID tokens, codes, secrets, or HTTP auth headers.
+- [ ] Bounded polling, controlled clocks, time-to-deny measurements, and reason codes configured.
+- [ ] Failures classified into SETUP/AS_STATE/RS_ENFORCEMENT/ISOLATION/TIMING rather than quietly retried into PASS.
+- [ ] Incident drills exist for revocations failing to propagate within SLA.
 
-## 28. Câu hỏi tự kiểm tra
+## 28. Self-Check Questions
 
-**1. Vì sao `POST /revoke` trả 200 chưa đủ chứng minh revocation?** RFC 7009 có thể trả 200 cả với token invalid/unknown và response không đo việc RS đã từ chối.
+**1. Why isn't `POST /revoke` returning 200 enough to prove revocation?** RFC 7009 returns 200 even for invalid/unknown tokens, and that response does not measure RS rejection.
 
-**2. Cần ít nhất quan sát những gì?** Token hoạt động trước revoke, request revoke, trạng thái AS/introspection sau revoke, RS deny sau revoke và preferably unrelated token isolation.
+**2. What is the minimum set of observations needed?** Token working pre-revoke, revoke request, AS/introspection state post-revoke, RS denial post-revoke, and ideally unrelated token isolation.
 
-**3. Một token chưa từng hợp lệ, sau revoke API 401, có phải test PASS không?** Không. Thiếu baseline và state transition.
+**3. If an unvalid token produces 401 after revocation, is that a PASS?** No. It lacks a valid baseline and state transition.
 
-**4. Introspection `active=false` chứng minh user vừa nhấn revoke?** Không. Token có thể expired, unknown hoặc không thể tiết lộ metadata.
+**4. Does introspection `active=false` prove the user just clicked revoke?** No. The token could be expired, unknown, or withheld from metadata disclosure.
 
-**5. Introspection HTTP 200 + `active=false` có nên cho API qua không?** Không. RS phải từ chối.
+**5. Should an API allow access on introspection HTTP 200 + `active=false`?** No. The RS must reject.
 
-**6. Introspection HTTP 401 là “token inactive” theo RFC 7662 sao?** Không. Nó thường biểu thị caller/RS authentication hoặc authorization error; RS vẫn fail closed.
+**6. Is introspection HTTP 401 "token inactive" under RFC 7662?** No. It usually indicates caller/RS authentication or authorization error; the RS still fails closed.
 
-**7. API trả 403 vì thiếu scope sau revoke có đủ làm bằng chứng revoke không?** Không. Token có thể vẫn active nhưng thiếu quyền ngay từ đầu.
+**7. Is a 403 insufficient-scope response post-revoke sufficient proof of revocation?** No. The token could remain active while simply lacking permissions from the start.
 
-**8. Vì sao phải dùng cùng endpoint/tài nguyên trước và sau revoke?** Để tránh thay đổi policy/resource làm sai nguyên nhân của denial.
+**8. Why must tests use the exact same endpoint and resource pre and post revoke?** To prevent policy or resource changes from masking the real cause of denial.
 
-**9. Tại sao cần token B1 ngoài revoke scope?** Để chứng minh AS/RS không vô tình khóa quyền của grants không liên quan.
+**9. Why include an out-of-scope token B1?** To verify AS/RS did not accidentally revoke permissions for unrelated grants.
 
-**10. JWT còn chữ ký hợp lệ sau revoke có bất thường không?** Không. Chữ ký ký byte token; revoke là trạng thái authorization riêng.
+**10. Is it unusual for a JWT to keep a valid signature post-revoke?** No. Signatures sign token bytes; revocation is separate authorization state.
 
-**11. JWT offline validation tự biết grant revoked không?** Không nếu không có denylist, introspection, grant check hoặc cơ chế revocation-aware khác.
+**11. Does offline JWT validation know when a grant is revoked?** Not without a denylist, introspection, grant check, or other revocation-aware mechanism.
 
-**12. Opaque token tự bảo đảm revoke ngay lập tức không?** Không. Positive cache và replica lag có thể trì hoãn RS deny.
+**12. Do opaque tokens guarantee instant revocation?** No. Positive caches and replica lag can delay RS rejection.
 
-**13. Time-to-deny đo từ đâu đến đâu?** Từ thời điểm revoke authoritative commit đến khi RS không còn chấp nhận token theo security objective, với đồng hồ/telemetry đo được.
+**13. From where to where is time-to-deny measured?** From authoritative revocation commit until RSs stop accepting the token per security objective, measured via reliable clocks/telemetry.
 
-**14. Có cần test tất cả vùng RS/AS không?** Nếu hệ thống có nhiều đường định tuyến/vùng, cần bảo đảm propagation bound trên tất cả đường quan trọng.
+**14. Must all AS/RS regions be tested?** Whenever multiple routing paths/regions exist, verify propagation bounds across all critical paths.
 
-**15. Vì sao hardcoded `Thread.sleep(30000)` không phải kiểm chứng tốt?** Không cho biết thời điểm thực tế và gây flaky/chậm; nên bounded polling và deadline.
+**15. Why is hardcoded `Thread.sleep(30000)` poor verification?** It hides exact transition timing and creates flaky/slow tests; use bounded polling and deadlines.
 
-**16. Một access token active có `aud=profile-api` gọi orders API được không?** Không. Sai audience phải deny dù chưa revoke.
+**16. Can an active access token with `aud=profile-api` call Orders API?** No. Wrong audience must fail even while unrevoked.
 
-**17. Revoke refresh token có luôn revoke mọi access token cùng user không?** Không. Phạm vi cascade tùy RFC/provider policy và authorization grant.
+**17. Does revoking a refresh token always revoke every access token of that user?** No. Cascade scope depends on RFC/provider policy and authorization grants.
 
-**18. Replay refresh token cũ sau rotation kiểm điều gì?** Reuse detection, family policy, chống mint mới và ảnh hưởng tokens liên quan.
+**18. What does replaying an old refresh token post-rotation test?** Reuse detection, family policy, halting new mints, and effects on related tokens.
 
-**19. Nếu AS outage RS nên tự allow vì mạng nội bộ không?** Không. Fail closed hoặc bounded fallback đã qua security review; không có catch-all allow.
+**19. During an AS outage, should RSs allow tokens because they're on an internal network?** No. Fail closed or use a security-reviewed bounded fallback; never catch-all allow.
 
-**20. RS đã authorize trước revoke thì transaction nghiệp vụ phải tự rollback không?** Không mặc định. Cần thiết kế re-check/commit control riêng cho mục tiêu đó.
+**20. If an RS authorized before revoke, must business transactions auto-roll back?** Not by default. Add dedicated commit-time re-checks/controls when required.
 
-**21. Unit test MockMvc với mock introspection có chứng minh revoke endpoint thật hoạt động?** Không. Nó chỉ kiểm RS phản ứng với trạng thái do mock đưa ra.
+**21. Does a MockMvc unit test with mocked introspection prove the real `/revoke` endpoint works?** No. It tests only how the RS reacts to mocked states.
 
-**22. Token hết hạn tự nhiên giữa test làm mất bằng chứng gì?** Không thể tách denial do `exp` khỏi denial do revoke.
+**22. What evidence is lost if a token expires naturally mid-test?** You can no longer separate `exp`-based denial from revocation-based denial.
 
-**23. Vì sao phải test malformed `active` và HTTP errors?** Để ngăn parser/exception vô tình biến response không đáng tin thành authenticated principal.
+**23. Why test malformed `active` values and HTTP errors?** To prevent parsers/exception handlers from turning untrusted responses into authenticated principals.
 
-**24. Dữ liệu nào nên xuất trong báo cáo?** Safe fixture label, request ID, HTTP statuses, active flag, bound/observed latency, result/reason code; không raw credentials.
+**24. Which data belongs in reports?** Safe fixture labels, request IDs, HTTP statuses, active flags, bound/observed latencies, results/reason codes—never raw credentials.
 
-**25. PASS đầy đủ nên chứng minh gì?** Baseline valid, revoke accepted theo scope, AS inactive, RS deny trong bound, token khác không liên quan vẫn đúng quyền và không có token leakage.
+**25. What must a full PASS prove?** Valid baseline, accepted revocation per scope, AS inactive, RS denial within bound, unrelated tokens intact, and zero token leakage.
 
-## 29. Tài liệu tiêu chuẩn tham khảo
+## 29. Standards and References
 
-- **RFC 7009 — OAuth 2.0 Token Revocation:** revocation endpoint, response idempotency, access/refresh token revocation, token type hint và caller authentication.
-- **RFC 7662 — OAuth 2.0 Token Introspection:** `active` semantics, POST, protected metadata và introspection client authentication.
-- **RFC 6749 — The OAuth 2.0 Authorization Framework:** authorization grants, client authentication, token endpoint, refresh token và scope.
-- **RFC 6750 — OAuth 2.0 Bearer Token Usage:** Bearer access tokens, `invalid_token`, `insufficient_scope`, 401/403 và bảo vệ credential.
-- **RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens:** JWT access token, issuer/audience/expiry/client claims và resource-server validation.
-- **RFC 9700 — Best Current Practice for OAuth 2.0 Security:** token theft/replay, refresh token rotation, sender-constraining và security guidelines.
-- **RFC 7636 — Proof Key for Code Exchange (PKCE):** kiểm code exchange độc lập revoke.
-- **RFC 8707 — Resource Indicators for OAuth 2.0:** audience/resource-targeted access tokens và token separation.
-- **RFC 8705 — OAuth 2.0 Mutual-TLS Client Authentication and Certificate-Bound Access Tokens:** client authentication và sender constraint qua mTLS.
-- **RFC 9449 — OAuth 2.0 Demonstrating Proof of Possession (DPoP):** proof-of-possession, sender-bound access token và replay protection.
-- **OpenID Connect Core 1.0:** ID token, OP/RP login và phân biệt OIDC session với OAuth access/refresh token.
-- **OpenID Connect RP-Initiated Logout / Back-Channel Logout:** mô hình logout khi liên kết với AS grant/token revoke.
-- **Spring Security OAuth2 Resource Server documentation:** opaque token introspection, Bearer authentication, JWT validation, authority mapping và testing.
-- **Spring Authorization Server documentation:** revocation/introspection endpoints, token state, grants và persistence adapters.
-- **JUnit 5 User Guide:** integration test lifecycle, assertions, test isolation và execution.
+- **RFC 7009 — OAuth 2.0 Token Revocation:** revocation endpoint, response idempotency, access/refresh token revocation, token type hints, and caller authentication.
+- **RFC 7662 — OAuth 2.0 Token Introspection:** `active` semantics, POST, protected metadata, and introspection client authentication.
+- **RFC 6749 — The OAuth 2.0 Authorization Framework:** authorization grants, client authentication, token endpoint, refresh tokens, and scopes.
+- **RFC 6750 — OAuth 2.0 Bearer Token Usage:** Bearer access tokens, `invalid_token`, `insufficient_scope`, 401/403, and credential protection.
+- **RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens:** JWT access tokens, issuer/audience/expiry/client claims, and resource-server validation.
+- **RFC 9700 — Best Current Practice for OAuth 2.0 Security:** token theft/replay, refresh token rotation, sender-constraining, and security guidance.
+- **RFC 7636 — Proof Key for Code Exchange (PKCE):** testing code exchange independently of revocation.
+- **RFC 8707 — Resource Indicators for OAuth 2.0:** audience/resource-targeted access tokens and token separation.
+- **RFC 8705 — OAuth 2.0 Mutual-TLS Client Authentication and Certificate-Bound Access Tokens:** client authentication and sender constraints via mTLS.
+- **RFC 9449 — OAuth 2.0 Demonstrating Proof of Possession (DPoP):** proof-of-possession, sender-bound access tokens, and replay protection.
+- **OpenID Connect Core 1.0:** ID tokens, OP/RP logins, and separating OIDC sessions from OAuth access/refresh tokens.
+- **OpenID Connect RP-Initiated Logout / Back-Channel Logout:** logout models when integrated with AS grant/token revocation.
+- **Spring Security OAuth2 Resource Server documentation:** opaque token introspection, Bearer authentication, JWT validation, authority mapping, and testing.
+- **Spring Authorization Server documentation:** revocation/introspection endpoints, token state, grants, and persistence adapters.
+- **JUnit 5 User Guide:** integration test lifecycles, assertions, test isolation, and execution.
 
-**Kết luận:** **Một bài kiểm thử revocation đáng tin phải chứng minh chuyển trạng thái “token dùng được trước revoke” sang “chính token đó không còn cấp quyền sau revoke”, với giới hạn thời gian và phạm vi rõ ràng.** RFC 7009 trả lời cách yêu cầu thu hồi, RFC 7662 giúp quan sát `active`, còn RS là nơi quyết định thực tế API có từ chối token hay không. **JWT offline, opaque introspection cache, replication, refresh family và concurrent requests** khiến hai thời điểm này có thể khác nhau. Vì thế hãy luôn kiểm **baseline → revoke → introspection → RS denial → unaffected token**, đo revocation propagation, test fail-closed và giữ mọi token/secret ngoài log/CI artifacts. Một HTTP 200 ở `/revoke` hay một HTTP 401 không có baseline **không thay thế được bằng chứng end-to-end** rằng token đã bị thu hồi đúng và không thể bị phát lại để lấy quyền ngoài chính sách.
+**Conclusion:** **A trustworthy revocation test must prove the transition from "token works before revocation" to "that exact token no longer grants access after revocation," within explicit time bounds and scope.** RFC 7009 answers how to request revocation, RFC 7662 lets you observe `active`, and RSs decide whether APIs actually reject tokens. **Offline JWTs, opaque introspection caches, replication, refresh families, and concurrent requests** cause these moments to diverge. Always verify **baseline → revoke → introspection → RS denial → unaffected token**, measure revocation propagation, test fail-closed behavior, and keep all tokens/secrets out of logs/CI artifacts. Neither HTTP 200 at `/revoke` nor a baseline-less HTTP 401 substitutes for end-to-end proof that a token was cleanly revoked and cannot be replayed for out-of-policy access.

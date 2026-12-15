@@ -1,110 +1,110 @@
-# Policy Enforcement Point (PEP) trong PBAC và quản lý vòng đời danh tính IAM
+# Policy Enforcement Point (PEP) in PBAC and IAM Identity Lifecycle Management
 
-## 1. Policy Enforcement Point là gì?
+## 1. What is a Policy Enforcement Point?
 
-**Policy Enforcement Point (PEP)** là thành phần **chặn và kiểm soát việc thực hiện một yêu cầu truy cập** tại ranh giới của tài nguyên hoặc thao tác được bảo vệ. PEP thu thập những thông tin cần thiết về chủ thể, hành động, tài nguyên và ngữ cảnh; gửi hoặc đối chiếu chúng với chính sách; rồi **thực thi quyết định** bằng cách cho phép, từ chối, yêu cầu bước bổ sung hoặc áp dụng điều kiện đi kèm theo kiến trúc được thiết kế.
+A **Policy Enforcement Point (PEP)** is the component that **intercepts and controls execution of an access request** at the boundary of a protected resource or operation. The PEP gathers the required information about subject, action, resource, and context; sends or compares it against policies; and **enforces the decision** by allowing, denying, requiring an additional step, or applying associated conditions per the designed architecture.
 
-Trong **Policy-Based Access Control (PBAC)**, quyền truy cập không nhất thiết chỉ đến từ một nhóm hay vai trò cố định. Một chính sách có thể kết hợp danh tính, vai trò, quan hệ hợp đồng, mức nhạy cảm của tài nguyên, môi trường thực thi và điều kiện thời điểm. PEP là chỗ bảo đảm các quyết định đó **thực sự có hiệu lực đối với request**, thay vì chỉ xuất hiện trong tài liệu hay giao diện.
+In **Policy-Based Access Control (PBAC)**, access does not necessarily come from a single static group or role. A policy may combine identity, roles, contractual relationships, resource sensitivity, execution environment, and time conditions. The PEP is what ensures those decisions **actually take effect on requests**, rather than living only in documentation or the UI.
 
-Ví dụ: nhân viên A đã đăng nhập SSO và có vai trò `finance-reader`. Khi A gọi `GET /reports/584`, PEP của API kiểm tra identity hiện hành, tài nguyên `reportId=584`, pháp nhân của báo cáo, trạng thái nhân sự và các yêu cầu chính sách. Người dùng chỉ được nhận báo cáo nếu có quyết định **Permit** hợp lệ cho **chính hành động và tài nguyên ấy**. Một phiên đăng nhập hợp lệ không tự tạo quyền đọc báo cáo của pháp nhân khác.
+For example: employee A has logged in via SSO and holds the `finance-reader` role. When A calls `GET /reports/584`, the API's PEP checks current identity, resource `reportId=584`, the report's legal entity, HR status, and policy requirements. The user receives the report only if a valid **Permit** decision exists for **that exact action and resource**. A valid login session does not automatically grant access to read reports of another legal entity.
 
-Trong module **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE**, PEP kết nối quản lý danh tính **Joiner–Mover–Leaver (JML)** với **enforcement tại thời điểm truy cập**. Dữ liệu từ HRIS, Identity Provider (IdP), SSO, SCIM, RBAC/ABAC, IGA và service registry có thể ảnh hưởng quyết định; PEP phải xử lý những thay đổi này để hạn chế **quyền truy cập tồn dư** khi một người đổi vai trò, rời tổ chức hoặc workload ngừng hoạt động.
+In the **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE** module, the PEP connects **Joiner–Mover–Leaver (JML)** identity management to **access-time enforcement**. Data from HRIS, Identity Provider (IdP), SSO, SCIM, RBAC/ABAC, IGA, and service registries can affect decisions; the PEP must handle these changes to limit **residual access** when someone changes roles, leaves the organization, or a workload is decommissioned.
 
-Sau bài học, người đọc có thể giải thích vai trò PEP, phân biệt PEP với các thành phần chính sách khác, xác định vị trí enforcement đúng, xây dựng request/decision rõ phạm vi, xử lý lỗi và dữ liệu cũ an toàn, đồng thời thiết kế kiểm thử và kiểm toán cho PEP xuyên suốt JML.
+After this lesson, readers can explain the PEP's role, distinguish the PEP from other policy components, identify proper enforcement placement, construct well-scoped requests/decisions, handle errors and stale data safely, and design PEP testing and auditing across JML.
 
-> **Thông điệp cốt lõi:** chính sách chỉ bảo vệ tài nguyên khi mọi đường thực thi nhạy cảm đều đi qua một **điểm thực thi không thể bỏ qua**, được cấu hình với dữ liệu đáng tin và từ chối an toàn khi không có đủ căn cứ cho phép.
+> **Core message:** a policy protects resources only when every sensitive execution path passes through an **unbypassable enforcement point**, configured with trusted data and failing safely when authorization grounds are insufficient.
 
-## 2. PBAC, RBAC, ABAC và PEP: không nên đánh đồng
+## 2. PBAC, RBAC, ABAC, and PEP: do not conflate them
 
-Tên viết tắt **PBAC** thường được dùng cho **Policy-Based Access Control** trong ngữ cảnh kiến trúc PDP/PEP; ở một số tài liệu khác PBAC còn có thể được dùng với nghĩa *Permission-Based Access Control*. Trong bài này, **PBAC được hiểu nhất quán là kiểm soát truy cập dựa trên chính sách**, theo chủ đề *Policy enforcement point*. Cần xác nhận nghĩa thuật ngữ khi trao đổi giữa các hệ thống hoặc nhà cung cấp.
+The acronym **PBAC** is commonly used for **Policy-Based Access Control** in PDP/PEP architectures; in some other texts PBAC can also stand for *Permission-Based Access Control*. In this lesson, **PBAC consistently means Policy-Based Access Control**, matching the *Policy enforcement point* topic. Always confirm terminology across systems or vendors.
 
-| Mô hình/khái niệm | Câu hỏi trọng tâm | Ví dụ | Vai trò của PEP |
+| Model/concept | Core question | Example | PEP's role |
 | --- | --- | --- | --- |
-| **RBAC** | Chủ thể được gán role nào và role có quyền gì? | `finance-reader` có `report:read` | Thực thi kết quả đã tính từ role và quyền |
-| **ABAC** | Các thuộc tính subject/resource/action/context có thỏa điều kiện? | Chỉ đọc báo cáo thuộc pháp nhân của người dùng | Chặn request nếu thuộc tính/điều kiện không đạt |
-| **PBAC** | Chính sách phối hợp các dữ liệu và quy tắc nào để đưa ra quyết định? | Role + tenant + employment status + classification | Áp quyết định và các yêu cầu bắt buộc liên quan |
-| **ReBAC** (*relationship-based*) | Chủ thể có quan hệ được phép với tài nguyên không? | Thành viên dự án được xem tài liệu dự án | Kiểm tra quyết định theo quan hệ/graph phù hợp |
-| **PEP** | Yêu cầu này được **thực thi** hay **bị chặn** ở đâu? | Middleware của API trả `403` | Là chốt chặn, không phải mô hình cấp quyền riêng |
+| **RBAC** | Which roles are assigned to the subject and what permissions do they grant? | `finance-reader` has `report:read` | Enforces outcomes derived from roles and permissions |
+| **ABAC** | Do subject/resource/action/context attributes satisfy conditions? | Read only reports belonging to the user's legal entity | Blocks requests if attributes/conditions fail |
+| **PBAC** | How do policies combine data and rules to reach a decision? | Role + tenant + employment status + classification | Enforces the decision and mandatory requirements |
+| **ReBAC** (*relationship-based*) | Does the subject hold an allowed relationship to the resource? | Project members can view project documents | Enforces decisions based on relevant relationships/graphs |
+| **PEP** | Where is this request **enforced** or **blocked**? | API middleware returning `403` | The enforcement checkpoint, not a standalone authorization model |
 
-RBAC, ABAC, ReBAC có thể là **đầu vào hoặc cách biểu diễn chính sách** của PBAC. PEP không nhất thiết tự viết toàn bộ policy; nó có thể gọi một bộ ra quyết định chính sách độc lập rồi áp kết quả. Ngược lại, một ứng dụng có thể đánh giá và thực thi policy ngay trong cùng tiến trình, miễn **ranh giới logic và trách nhiệm được phân biệt**.
+RBAC, ABAC, and ReBAC can serve as **inputs or representations of policies** in PBAC. A PEP does not necessarily author all policies itself; it can call an independent policy decision engine and apply the result. Conversely, an application may evaluate and enforce policies in the same process, provided **logical boundaries and responsibilities remain clear**.
 
-**Authentication không phải authorization.** IdP kiểm tra credential và phát token/phiên; PEP kiểm tra yêu cầu truy cập tài nguyên có được phép theo chính sách hiện hành hay không. Người đăng nhập bằng MFA mạnh vẫn phải bị từ chối khi không có entitlement tương ứng.
+**Authentication is not authorization.** The IdP checks credentials and issues tokens/sessions; the PEP checks whether a resource access request is permitted under current policies. Someone authenticating with strong MFA must still be denied when lacking the corresponding entitlement.
 
-## 3. PEP, PDP, PAP, PIP và những ranh giới trách nhiệm
+## 3. PEP, PDP, PAP, PIP, and responsibility boundaries
 
-Một kiến trúc PBAC thường chia các trách nhiệm sau:
+A PBAC architecture typically separates these responsibilities:
 
-| Thành phần | Tên đầy đủ | Chức năng | Sai lầm cần tránh |
+| Component | Full name | Function | Mistakes to avoid |
 | --- | --- | --- | --- |
-| **PEP** | Policy Enforcement Point | Chặn request, thu thập input cần thiết, áp Permit/Deny và nghĩa vụ | Nhận quyết định nhưng vẫn chạy nghiệp vụ trước khi kiểm tra |
-| **PDP** | Policy Decision Point | Đánh giá chính sách và trả quyết định cho request cụ thể | Tin mọi thuộc tính do client tự khai mà không xác minh nguồn |
-| **PAP** | Policy Administration Point | Tạo, phê duyệt, phiên bản hóa, phân phối và quản trị policy | Sửa policy production không có review/rollback |
-| **PIP** | Policy Information Point | Cung cấp thuộc tính và dữ liệu ngữ cảnh đáng tin | Dùng thông tin HR/nhóm đã stale mà không có thời hạn hợp lệ |
-| **Identity/SSO** | IdP, Authentication Service | Xác thực và tạo phiên/claim danh tính | Đồng nhất login success với quyền tài nguyên |
-| **IGA/Provisioning** | IAM/IGA, SCIM connector | Cấp, cập nhật, thu hồi account/role/group theo lifecycle | Cho rằng `active=false` sẽ lập tức hủy mọi token ở mọi API |
+| **PEP** | Policy Enforcement Point | Intercept requests, collect required inputs, enforce Permit/Deny and obligations | Receiving decision yet running business logic before checking |
+| **PDP** | Policy Decision Point | Evaluate policies and return a decision for a specific request | Trusting client-asserted attributes without verifying source |
+| **PAP** | Policy Administration Point | Author, approve, version, distribute, and govern policies | Editing production policies without review/rollback |
+| **PIP** | Policy Information Point | Supply trusted attributes and context data | Using stale HR/group info without valid freshness limits |
+| **Identity/SSO** | IdP, Authentication Service | Authenticate and produce sessions/identity claims | Equating login success with resource permissions |
+| **IGA/Provisioning** | IAM/IGA, SCIM connector | Provision, update, revoke accounts/roles/groups by lifecycle | Assuming `active=false` instantly cancels every token across all APIs |
 
-Các vai trò trên là **khái niệm kiến trúc**, không bắt buộc phải chạy trên các máy chủ riêng. Trong hệ thống nhỏ, PEP và PDP có thể cùng nằm trong backend; ở hệ thống lớn, PDP có thể là service dùng chung hoặc engine nhúng trong từng ứng dụng. **Điểm mấu chốt** là quyết định được tính đúng ngữ cảnh và đường thực thi không cho phép vượt chốt kiểm tra.
+These roles are **architectural concepts**, not required to run on separate servers. In small systems, PEP and PDP can co-exist in the backend; in large systems, the PDP may be a shared service or an engine embedded in each app. **The key** is computing decisions in full context and ensuring execution paths cannot bypass the checkpoint.
 
-### Quan hệ với các kiến trúc chuẩn
+### Relation to standard architectures
 
-Các thuật ngữ PEP/PDP/PAP/PIP xuất hiện trong nhiều mô hình điều khiển truy cập như XACML và kiến trúc zero trust. **Không phải mọi sản phẩm sử dụng cùng cấu trúc request, kết quả hay bộ trạng thái**; khi tích hợp cần bám theo hợp đồng cụ thể của engine/chính sách, không tự giả định tên thuộc tính hay giá trị quyết định là một chuẩn JSON phổ quát.
+The terms PEP/PDP/PAP/PIP appear in many access control models such as XACML and zero-trust architectures. **Not every product uses the same request structure, outcomes, or state set**; when integrating, follow the exact contract of the engine/policy rather than assuming attribute names or decision values follow a universal JSON standard.
 
-## 4. Luồng yêu cầu: từ xác thực đến thực thi policy
+## 4. Request flow: from authentication to policy enforcement
 
 ```mermaid
 sequenceDiagram
     autonumber
     participant C as Client
     participant I as IdP / Authentication
-    participant E as PEP tại API
+    participant E as PEP at API
     participant P as PDP / Policy engine
     participant D as PIP / Trusted sources
     participant R as Resource / Business service
-    C->>I: Đăng nhập và xác thực nếu cần
-    I-->>C: Session hoặc token phù hợp
-    C->>E: Request thao tác trên tài nguyên
-    E->>E: Xác minh session/token, client và route
-    E->>D: Lấy trạng thái identity, tenant, resource, risk
-    D-->>E: Thuộc tính có nguồn và độ mới
+    C->>I: Log in and authenticate if needed
+    I-->>C: Appropriate session or token
+    C->>E: Request operation on resource
+    E->>E: Verify session/token, client, and route
+    E->>D: Fetch identity status, tenant, resource, risk
+    D-->>E: Attributes with source and freshness
     E->>P: subject + action + resource + context
-    P-->>E: Permit/Deny/No applicable/Error và obligations
-    alt Quyết định Permit và mọi nghĩa vụ bắt buộc đạt
-        E->>R: Chuyển request đã ràng buộc resource/scope
-        R-->>E: Kết quả nghiệp vụ
-        E-->>C: Dữ liệu đã lọc theo chính sách
-    else Không đủ căn cứ hoặc bị từ chối
-        E-->>C: Từ chối/step-up theo chính sách
+    P-->>E: Permit/Deny/No applicable/Error and obligations
+    alt Permit and all mandatory obligations satisfied
+        E->>R: Forward request bound to resource/scope
+        R-->>E: Business result
+        E-->>C: Data filtered per policy
+    else Insufficient evidence or denied
+        E-->>C: Deny/step-up per policy
     end
-    E->>E: Ghi audit không chứa secret
+    E->>E: Write audit log without secrets
 ```
 
-Có thể phân tách việc lấy thuộc tính: **PEP gửi subject/resource ID đến PDP, PDP tự gọi PIP**, hoặc PEP thu thập một phần ngữ cảnh. Hai kiểu đều hợp lý tùy trust boundary. Quan trọng là **PDP phải biết các trường nào đáng tin và nguồn nào có thẩm quyền**, còn PEP không được biến thuộc tính do client tự nhập thành sự thật nghiệp vụ.
+Attribute retrieval can be split: **the PEP sends subject/resource IDs to the PDP and the PDP queries the PIP**, or the PEP gathers part of the context. Both patterns make sense depending on trust boundaries. What matters is that **the PDP knows which fields are trusted and which sources are authoritative**, and the PEP never turns client-supplied fields into business truth.
 
-**Thứ tự quan trọng:** kiểm tra quyền phải diễn ra **trước hành động có side effect**. Nếu PEP gọi API xóa dữ liệu rồi mới hỏi PDP, việc trả `403` sau đó không thu hồi được thao tác đã thực hiện.
+**Order matters:** permission checks must occur **before any side-effecting action**. If the PEP calls an API to delete data and only then asks the PDP, returning `403` afterward cannot undo the executed operation.
 
-### Ba lớp chứng minh khác nhau
+### Three distinct layers of proof
 
-1. **Authentication evidence:** token/session có hợp lệ và gắn đúng chủ thể không?
-2. **Authorization decision:** chủ thể được làm action cụ thể trên resource cụ thể trong context hiện tại không?
-3. **Enforcement evidence:** service đã áp quyết định, không cho bypass và có dấu vết đủ để kiểm toán không?
+1. **Authentication evidence:** is the token/session valid and bound to the right subject?
+2. **Authorization decision:** is the subject allowed to perform the specific action on the specific resource in the current context?
+3. **Enforcement evidence:** did the service apply the decision, prevent bypass, and leave an auditable trail?
 
-Chỉ có bước 1 hoặc 2 mà thiếu bước 3 thì hệ thống vẫn có thể để lọt truy cập.
+Having step 1 or 2 without step 3 still lets unauthorized access slip through.
 
-## 5. Input của một yêu cầu authorization
+## 5. Inputs to an authorization request
 
-Một PEP nên tạo hoặc truyền **ngữ cảnh có cấu trúc**, không chỉ gửi `role=admin` hoặc `allowed=true`. Các nhóm thông tin cơ bản:
+A PEP should build or pass **structured context**, rather than just sending `role=admin` or `allowed=true`. Core information groups:
 
-| Nhóm | Thuộc tính minh họa | Nguồn cần tin cậy |
+| Group | Illustrative attributes | Trusted source |
 | --- | --- | --- |
-| **Subject** | `identityId`, `accountId`, loại nhân viên/guest/service, trạng thái JML | Identity registry, IdP, HRIS/contract, service registry |
-| **Authentication context** | Issuer, subject, authentication time, assurance, client/workload identity | Token/session được xác minh, IdP và policy được thỏa thuận |
-| **Action** | `invoice:approve`, `report:read`, `user:disable` | Route/action chuẩn hóa phía server, không lấy từ query tùy ý |
-| **Resource** | ID, owner, tenant, legal entity, classification, trạng thái | Data store/resource owner đáng tin |
-| **Environment** | Thời gian, mạng, thiết bị, chính sách rủi ro, request metadata | Hệ thống đo/kiểm chứng theo chính sách |
-| **Policy context** | Policy version, entitlement snapshot, yêu cầu step-up | PAP/IGA/PDP và nguồn chính sách được phê duyệt |
-| **Request identity** | Request ID, correlation ID, trace ID | Gateway/server, có giới hạn tránh spoofing |
+| **Subject** | `identityId`, `accountId`, employee/guest/service type, JML status | Identity registry, IdP, HRIS/contract, service registry |
+| **Authentication context** | Issuer, subject, auth time, assurance, client/workload identity | Verified token/session, IdP, and agreed policy |
+| **Action** | `invoice:approve`, `report:read`, `user:disable` | Server-normalized route/action; never from arbitrary query params |
+| **Resource** | ID, owner, tenant, legal entity, classification, state | Trusted data store/resource owner |
+| **Environment** | Time, network, device, risk policy, request metadata | Measured/verified per policy |
+| **Policy context** | Policy version, entitlement snapshot, step-up requirements | PAP/IGA/PDP and approved policy sources |
+| **Request identity** | Request ID, correlation ID, trace ID | Gateway/server, guarded against spoofing |
 
-Ví dụ input **giả định** cho PEP/PDP, không phải schema chuẩn bắt buộc:
+Example **hypothetical** PEP/PDP input, not a mandatory standard schema:
 
 ```json
 {
@@ -131,70 +131,70 @@ Ví dụ input **giả định** cho PEP/PDP, không phải schema chuẩn bắt
 }
 ```
 
-**Đừng lấy `lifecycleStatus: ACTIVE` từ JSON mà client gửi rồi mặc nhiên tin.** Trường này phải được PEP/PDP tra từ nguồn có thẩm quyền hoặc một assertion đáng tin có thời hạn/chính sách rõ ràng. Tương tự, `resource.legalEntity` cần xuất phát từ chính bản ghi báo cáo, không phải từ tham số `?legalEntity=VN` để client tự chọn.
+**Never blindly trust `lifecycleStatus: ACTIVE` sent in JSON by a client.** This field must be queried by the PEP/PDP from an authoritative source or a trusted assertion with clear expiration/policy. Likewise, `resource.legalEntity` must come from the report record itself, not from a client-editable `?legalEntity=VN` parameter.
 
-### Cần khóa định danh ổn định
+### Stable identity keys are required
 
-Email, tên đăng nhập và DN có thể đổi hoặc được tái sử dụng. PEP nên liên kết `(trustedIssuer, subject)` hoặc account binding phù hợp với **identity ID chuẩn**; tại SaaS/SCIM còn có ID User do provider cấp. Đối tượng không rõ mapping phải bị từ chối hoặc chuyển luồng review, không chọn “bản ghi đầu tiên”.
+Emails, usernames, and DNs can change or be recycled. The PEP should correlate `(trustedIssuer, subject)` or an appropriate account binding to the **canonical identity ID**; in SaaS/SCIM, there is also the provider-assigned User ID. Objects with ambiguous mappings must be denied or routed to review, never resolved by picking “the first record”.
 
-## 6. Decision: Permit, Deny, NotApplicable và lỗi đánh giá
+## 6. Decision: Permit, Deny, NotApplicable, and evaluation errors
 
-Một mô hình decision thường có trạng thái như **Permit**, **Deny**, **NotApplicable** và **Indeterminate/Error**, đặc biệt trong hệ sinh thái chính sách theo kiểu XACML. Tên, cấu trúc và ngữ nghĩa chính xác **tùy engine**. Có engine chỉ trả boolean; tổ chức phải định nghĩa rõ cách dịch kết quả sang enforcement.
+A decision model commonly includes states like **Permit**, **Deny**, **NotApplicable**, and **Indeterminate/Error**, particularly in XACML-style policy ecosystems. Exact names, structures, and semantics **depend on the engine**. Some engines return only a boolean; the organization must define clearly how outcomes translate into enforcement.
 
-| Decision | Ý nghĩa | PEP nên làm gì? |
+| Decision | Meaning | What should the PEP do? |
 | --- | --- | --- |
-| **Permit** | Chính sách áp dụng đã cho phép trong scope đã đánh giá | Chỉ thực thi nếu context còn hợp lệ và nghĩa vụ bắt buộc đã được xử lý |
-| **Deny** | Chính sách cấm hành động | Dừng thao tác, trả lỗi phù hợp, ghi audit |
-| **NotApplicable** | Không có policy nào áp dụng cho request | **Không tự coi là Permit**; thường từ chối hoặc dùng chính sách fallback được duyệt |
-| **Indeterminate / Error** | Thiếu dữ liệu, lỗi PDP/PIP hoặc xung đột không giải được | Không tự cho phép; áp quy tắc failure đã được phê duyệt |
-| **Step-up required** | Cần xác thực mạnh hơn hoặc điều kiện bổ sung | Không thực hiện thao tác trước khi điều kiện đạt; bắt đầu flow tương ứng nếu có |
-| **Permit with obligations** | Cho phép kèm việc phải làm, như mask field hoặc ghi audit bắt buộc | Áp đầy đủ obligation theo hợp đồng hoặc từ chối nếu không thể đáp ứng |
+| **Permit** | Applicable policies permitted within evaluated scope | Execute only if context remains valid and mandatory obligations are handled |
+| **Deny** | Policy forbids the action | Halt operation, return appropriate error, log audit |
+| **NotApplicable** | No policy applies to the request | **Do not treat as Permit**; typically deny or use an approved fallback policy |
+| **Indeterminate / Error** | Missing data, PDP/PIP error, or unresolved conflict | Never auto-allow; apply approved failure handling |
+| **Step-up required** | Needs stronger authentication or additional conditions | Do not execute before conditions are met; trigger flow if supported |
+| **Permit with obligations** | Permit paired with required duties, e.g., mask fields or mandatory audit | Enforce all obligations per contract or deny if unable to fulfill |
 
-**Deny-by-default** nghĩa là mọi đường truy cập không có cơ sở cho phép hợp lệ đều bị chặn. Điều này khác việc “về mặt UI, nút bấm bị ẩn”: client vẫn có thể gọi API trực tiếp, nên enforcement phải nằm ở chốt tin cậy phía server/tài nguyên.
+**Deny-by-default** means every access path lacking valid grounds for permission is blocked. This differs from “hiding a button in the UI”: clients can still call APIs directly, so enforcement must live at trusted server/resource checkpoints.
 
-### Policy combining và xung đột
+### Policy combining and conflicts
 
-Có thể tồn tại policy: role cho phép `report:read`, nhưng policy bảo vệ dữ liệu cấm xuất báo cáo mật trên thiết bị không quản lý. **PDP** cần quy tắc xử lý kết quả kết hợp rõ ràng (ví dụ deny-overrides hoặc mô hình ưu tiên có giải thích); PEP chỉ áp decision cuối và các obligation đã được định nghĩa. **Không mặc định “một Permit thắng mọi Deny”** hoặc tự cộng quyền mà bỏ qua policy giới hạn.
+Multiple policies may coexist: a role allows `report:read`, while a data-protection policy forbids exporting confidential reports on unmanaged devices. The **PDP** needs explicit result-combining rules (e.g., deny-overrides or an explainable precedence model); the PEP applies only the final decision and defined obligations. **Never assume “one Permit beats every Deny”** or sum permissions while ignoring restrictive policies.
 
-## 7. PEP có thể triển khai ở những vị trí nào?
+## 7. Where can a PEP be deployed?
 
-Không tồn tại một vị trí duy nhất đúng cho mọi tài nguyên. Cần đặt PEP ở **mọi đường vào nhạy cảm** và ở lớp có đủ thông tin để kiểm tra đúng scope.
+There is no single right location for every resource. Place PEPs on **every sensitive entrypoint** and at layers holding enough information to check exact scope.
 
-| Vị trí PEP | Ưu điểm | Giới hạn và điều cần bổ sung |
+| PEP location | Advantages | Limitations and needed complements |
 | --- | --- | --- |
-| **API Gateway** | Chặn sớm route/client/token; policy nhất quán cho nhiều API | Có thể không biết owner, tenant hoặc classification của bản ghi cụ thể |
-| **Service mesh / sidecar / proxy** | Kiểm soát identity dịch vụ, mTLS, tuyến gọi service-to-service | Không tự hiểu permission cấp đối tượng hay ngữ nghĩa nghiệp vụ |
-| **Backend middleware** | Tập trung kiểm tra authentication và quyền theo route/action | Nếu mapping route thiếu hoặc endpoint bypass middleware, có lỗ hổng |
-| **Application service/domain layer** | Biết resource thật, ownership, trạng thái giao dịch | Cần thiết kế nhất quán, tránh mỗi developer xử lý khác |
-| **Data-access layer / database policy** | Có thể giới hạn row, column hoặc tenant gần dữ liệu | Phải kiểm tra context identity truyền xuống DB và các đường truy cập khác |
-| **Job/worker/message consumer** | Chặn thao tác bất đồng bộ ngoài luồng HTTP | Phải truyền actor, trust và version chính sách đúng qua queue |
-| **Admin console/PAM** | Kiểm soát tác vụ đặc quyền và step-up | Không chỉ ẩn nút; phải khóa API backend hoặc session đặc quyền |
-| **Frontend UI** | Ẩn/khóa chức năng không phù hợp, cải thiện UX | **Không phải PEP bảo mật đủ tin cậy** vì client có thể bị sửa/bỏ qua |
+| **API Gateway** | Blocks invalid routes/clients/tokens early; uniform policy across APIs | Often lacks specific record's owner, tenant, or classification |
+| **Service mesh / sidecar / proxy** | Controls service identities, mTLS, service-to-service routes | Does not understand object-level permissions or business semantics |
+| **Backend middleware** | Centralizes authentication and route/action checks | Missing route mappings or endpoints skipping middleware leave holes |
+| **Application service/domain layer** | Knows real resources, ownership, transaction states | Needs consistent design so developers don't diverge |
+| **Data-access layer / database policy** | Restricts rows, columns, or tenants close to data | Must verify identity context passed to DB and other access paths |
+| **Job/worker/message consumer** | Blocks async operations outside HTTP flows | Must carry actor, trust, and policy version across queues |
+| **Admin console/PAM** | Controls privileged tasks and step-up | Don't just hide buttons; lock backend APIs or privileged sessions |
+| **Frontend UI** | Hides/disables inapplicable features, improves UX | **Not a trustworthy security PEP** since clients can be tampered with/bypassed |
 
-**Defense in depth** có thể gồm gateway PEP chặn request chưa xác thực, mesh PEP giới hạn service identity, backend/domain PEP kiểm tra đối tượng, rồi database kiểm tra tenant/row. Các lớp bổ sung nhau nhưng **không được giả định một lớp khác sẽ làm nhiệm vụ mà không có hợp đồng cụ thể**.
+**Defense in depth** may combine a gateway PEP rejecting unauthenticated requests, a mesh PEP constraining service identity, a backend/domain PEP checking objects, and a database enforcing tenant/row guards. Layers complement one another, yet **no layer should assume another performs a duty without an explicit contract**.
 
-### Tránh "gateway-only authorization"
+### Avoid “gateway-only authorization”
 
-Gateway thường biết `GET /reports/{id}` nhưng không biết báo cáo 584 thuộc tenant nào. Nếu gateway chỉ kiểm tra `role=finance-reader`, API có thể trả dữ liệu tenant khác qua **Broken Object-Level Authorization (BOLA/IDOR)**. Cần PEP gần logic tài nguyên hoặc khả năng gửi dữ liệu resource đáng tin đến PDP.
+A gateway typically sees `GET /reports/{id}` without knowing which tenant owns report 584. If the gateway checks only `role=finance-reader`, the API may expose another tenant's data via **Broken Object-Level Authorization (BOLA/IDOR)**. Place PEPs close to resource logic or pass trusted resource metadata to the PDP.
 
-## 8. Ràng buộc resource và tránh bypass theo đường truy cập
+## 8. Resource binding and preventing path bypasses
 
-Một chốt PEP phải **không thể bị bỏ qua** bởi đường khác, chẳng hạn RPC nội bộ, endpoint admin, batch, export CSV, GraphQL resolver, truy vấn database trực tiếp hoặc một API phiên bản cũ.
+A PEP checkpoint must be **impossible to bypass** via alternative paths such as internal RPCs, admin endpoints, batch jobs, CSV exports, GraphQL resolvers, direct database queries, or legacy API versions.
 
-Các câu hỏi thiết kế:
+Design questions:
 
-1. Request nào có thể thay đổi hoặc đọc tài nguyên? Có bao gồm `GET` trả dữ liệu nhạy cảm, upload/download, bulk operation và tác vụ async?
-2. Cùng một quyền có được kiểm tra ở **mọi route và protocol** không?
-3. Nếu gateway được phép gọi backend, liệu client khác có thể **gọi backend trực tiếp** bỏ qua gateway?
-4. Service có tin header `X-User-Id` do client gửi thay vì nhận identity từ kết nối/token đã xác minh?
-5. Một endpoint `/reports/export` có thực thi kiểm tra giống `/reports/{id}` không?
-6. Khi request chứa **nhiều resource ID**, PEP có đánh giá từng đối tượng hoặc tập đã xác định phạm vi không?
+1. Which requests can modify or read resources? Does that include sensitive `GET`s, uploads/downloads, bulk operations, and async tasks?
+2. Is the same permission enforced across **every route and protocol**?
+3. If the gateway is permitted to call the backend, can another client **call the backend directly** bypassing the gateway?
+4. Do services trust a client-supplied `X-User-Id` header instead of taking identity from verified connections/tokens?
+5. Does `/reports/export` enforce checks equivalent to `/reports/{id}`?
+6. When a request supplies **multiple resource IDs**, does the PEP evaluate each object or a scoped set?
 
-### Định danh tài nguyên ở phía server
+### Server-side resource identification
 
-Không chỉ kiểm tra rằng `request.tenantId == session.tenantId` nếu client có thể chỉnh cả hai trường. PEP phải **tải resource theo ID thực và xác định tenant/owner từ dữ liệu server**, sau đó kiểm tra điều kiện và ràng buộc truy vấn trả về đúng phạm vi.
+Never check only `request.tenantId == session.tenantId` if the client could manipulate either value. The PEP must **load the resource by real ID and determine tenant/owner from server-side data**, then check conditions and constrain queries to return only the authorized scope.
 
-Ví dụ logic an toàn hơn:
+Safer logic example:
 
 ```text
 report = reportRepository.findById(reportId)
@@ -220,31 +220,31 @@ if not applyRequiredResponseObligations(response, decision):
 return response
 ```
 
-Ví dụ là **giả mã**; mục tiêu là **không trả dữ liệu khi chưa nhận Permit hợp lệ và xử lý đầy đủ nghĩa vụ bắt buộc**. Phản hồi phải chỉ được gửi sau khi việc lọc và bảo vệ dữ liệu hoàn tất. Với báo cáo lớn, stream hoặc pagination phải kiểm tra scope tương ứng trong từng bước, không kiểm tra một trang rồi cho phép tải tất cả.
+This is **pseudocode**; the goal is **returning no data until a valid Permit is received and mandatory obligations are fulfilled**. Responses must be sent only after filtering and data protection complete. For large reports, streaming or pagination must check scope at each step rather than checking page one and exposing everything.
 
-## 9. Nghĩa vụ đi kèm quyết định (*obligations*) và advice
+## 9. Decision obligations and advice
 
-Một số hệ thống policy trả thêm **obligations** hoặc **advice**. Obligation là công việc **bắt buộc phải hoàn thành** khi áp Permit hoặc Deny theo quy tắc engine; advice thường là đề xuất không bắt buộc. Cần tham chiếu hợp đồng chính xác của PDP: không phải mọi engine hỗ trợ hoặc đặt tên hai loại như nhau.
+Some policy systems also return **obligations** or **advice**. An obligation is work that **must be completed** when enforcing Permit or Deny per engine rules; advice is typically non-mandatory guidance. Refer to the exact PDP contract: not all engines support or name both identically.
 
-| Nghĩa vụ minh họa | Ví dụ | Yêu cầu thực thi |
+| Illustrative obligation | Example | Enforcement requirement |
 | --- | --- | --- |
-| **Step-up authentication** | Yêu cầu passkey/MFA mạnh khi phê duyệt thanh toán | Không phê duyệt trước khi có phiên xác thực phù hợp |
-| **Field masking** | Ẩn một phần số tài khoản ngân hàng | Áp trước khi serialization/trả response |
-| **Row/tenant filtering** | Chỉ đọc record thuộc `partnerId` được phép | Ràng buộc ở query/domain, không lọc hình thức trên UI |
-| **Audit bắt buộc** | Ghi hành động cấp quyền quản trị | Xử lý trường hợp audit sink lỗi theo chính sách |
-| **Time-bound grant** | Chỉ cho phép thay cấu hình trong cửa sổ bảo trì | Kiểm tra thời gian hiện hành, không tin clock phía client |
-| **Approval / dual control** | Giao dịch vượt ngưỡng cần người thứ hai | Giữ giao dịch ở trạng thái chờ, không xem là hoàn tất |
-| **Data loss prevention** | Chặn export dữ liệu có nhãn nhạy cảm | Kiểm tra loại dữ liệu và kênh xuất |
+| **Step-up authentication** | Require strong passkey/MFA for payment approval | Do not approve before an appropriate auth session exists |
+| **Field masking** | Partially mask bank account numbers | Apply prior to serialization/returning response |
+| **Row/tenant filtering** | Read only records belonging to allowed `partnerId` | Constrain in query/domain, not cosmetic UI filtering |
+| **Mandatory audit** | Log administrative privilege grants | Handle audit-sink failures per policy |
+| **Time-bound grant** | Allow config changes only during maintenance windows | Check current server time; never trust client clocks |
+| **Approval / dual control** | Transactions above threshold require a second person | Hold transaction in pending state; do not mark complete |
+| **Data loss prevention** | Block export of sensitively labeled data | Check data class and export channel |
 
-Nếu PDP trả `Permit` kèm nghĩa vụ bắt buộc `maskBankAccount`, nhưng backend không thể thực hiện masking, **không được trả dữ liệu nguyên bản**. Cách xử lý an toàn là từ chối hoặc dùng một đường xử lý đã được policy chấp thuận.
+If the PDP returns `Permit` with mandatory obligation `maskBankAccount`, yet the backend cannot mask it, **never return unmasked data**. Safe handling is denying or using a policy-approved alternative path.
 
-### Phạm vi và tính nguyên tử
+### Scope and atomicity
 
-Một nghĩa vụ có thể cần thực thi **trước** hoặc **cùng** side effect (ví dụ duyệt thanh toán), trong khi việc ghi nhận sau giao dịch có thể là **post-obligation**. Phải định nghĩa hệ thống có đảm bảo nguyên tử giữa policy check, side effect và audit hay không. Không nên giả định một lời gọi PEP/PDP riêng biệt tự tạo được giao dịch phân tán nguyên tử.
+An obligation may need to execute **before** or **alongside** side effects (e.g., approving a payment), whereas post-transaction logging may be a **post-obligation**. Define whether the system guarantees atomicity across policy checks, side effects, and auditing. Never assume a standalone PEP/PDP call creates an atomic distributed transaction.
 
-## 10. Ví dụ quyết định PEP/PDP có cấu trúc
+## 10. Example structured PEP/PDP decision
 
-Dưới đây là một **hợp đồng JSON giả định** giữa policy engine và PEP của một cổng báo cáo, **không phải đặc tả chuẩn XACML/OPA**:
+Below is a **hypothetical JSON contract** between a policy engine and a reporting portal's PEP, **not a standard XACML/OPA specification**:
 
 ```json
 {
@@ -273,13 +273,13 @@ Dưới đây là một **hợp đồng JSON giả định** giữa policy engin
 }
 ```
 
-PEP phải xác minh **response đến từ PDP được tin cậy** qua kênh/service identity phù hợp và **được gắn với request**. Nếu có hệ thống phân phối hoặc cache decision, cần ràng buộc `subjectId`, action, resource, scope, thời gian và policy version để không dùng một Permit của tài nguyên A cho tài nguyên B.
+The PEP must verify that **the response came from a trusted PDP** via an appropriate channel/service identity and is **bound to the request**. If decisions are distributed or cached, bind `subjectId`, action, resource, scope, time, and policy version so a Permit for resource A is never reused for resource B.
 
-`validUntil` chỉ là trường **của hợp đồng ví dụ**, không phải thuộc tính tự động được mọi PDP cung cấp. **Thời hạn có hiệu lực không nên vượt giới hạn cache/revocation đã được phê duyệt**, đặc biệt với account đang có nguy cơ Leaver hoặc quyền đặc biệt.
+`validUntil` is merely a field in **this example contract**, not automatically provided by every PDP. **Validity windows must not exceed approved cache/revocation bounds**, especially for accounts facing Leaver risk or holding elevated privileges.
 
-## 11. Pseudocode: PEP xử lý một API nhạy cảm
+## 11. Pseudocode: PEP handling a sensitive API
 
-PEP tốt phải kiểm tra **identity, resource, decision, nghĩa vụ** và không để logic nghiệp vụ xảy ra trước khi qua chốt.
+A solid PEP verifies **identity, resource, decision, obligations** and prevents business logic from running before the checkpoint.
 
 ```text
 readFinancialReport(httpRequest):
@@ -331,143 +331,143 @@ readFinancialReport(httpRequest):
     return HTTP_200_WITH(response)
 ```
 
-Đây là **giả mã khái niệm**, không phải thư viện thực tế. Một hệ thống thật phải xử lý exception, phản hồi đã bắt đầu stream, audit bắt buộc trước/trong giao dịch, kiểm soát transaction và TOCTOU, chống resource enumeration, cũng như cách ánh xạ HTTP error theo API contract.
+This is **conceptual pseudocode**, not a real library. A real system must handle exceptions, already-started response streams, mandatory pre-/in-transaction audits, transaction and TOCTOU control, resource-enumeration defenses, and HTTP error mapping per API contract.
 
-### Hai yêu cầu kỹ thuật khó bỏ qua
+### Two non-negotiable technical requirements
 
-- **Từ chối an toàn khi không có Permit:** `null`, `undefined`, timeout, NotApplicable hoặc decision bị sai scope không được xem như cho phép.
-- **Bao phủ mọi đường gọi:** middleware, domain service, background job và dữ liệu được trả về phải có các chốt phù hợp. Không viết authorization chỉ trong controller mà bỏ qua method được job gọi trực tiếp.
+- **Fail safely when lacking Permit:** `null`, `undefined`, timeout, NotApplicable, or a scope-mismatched decision must never count as permission.
+- **Cover every call path:** middleware, domain services, background jobs, and returned payloads need proper checkpoints. Never put authorization solely in a controller while leaving a method directly callable by jobs.
 
-## 12. PIP và chất lượng dữ liệu thuộc tính
+## 12. PIP and attribute data quality
 
-Một quyết định chính sách có thể hoàn toàn sai nếu **dữ liệu đầu vào sai hoặc đã cũ**. PIP là khái niệm đại diện cho các nguồn thông tin được tin cậy, không phải “mọi API trả được JSON”.
+A policy decision can be completely wrong if **input data is inaccurate or stale**. The PIP represents trusted information sources, not “any API that returns JSON”.
 
-Ví dụ về nguồn có thẩm quyền:
+Examples of authoritative sources:
 
-| Thuộc tính | Nguồn được cân nhắc | Rủi ro nếu lấy sai |
+| Attribute | Source to consider | Risk if sourced improperly |
 | --- | --- | --- |
-| `employmentStatus` | HRIS/identity registry đã chuẩn hóa | Người đã Leaver vẫn được xem là ACTIVE |
-| `contractExpiresAt` | Contract registry/sponsor của bên tiếp nhận | Guest quá hạn vẫn có quyền |
-| `roleAssignments` | IGA role catalog, directory/IdP theo mô hình sở hữu | Grant ngoài luồng hoặc role đã bị thu hồi không thấy |
-| `resourceTenantId` | Resource store/backend đáng tin | Cross-tenant data leak khi client tự đặt tenant |
-| `classification` | Data catalog/resource owner | Tài liệu nhạy cảm bị xử lý như dữ liệu công khai |
-| `deviceTrust` | Hệ thống quản lý thiết bị/IdP theo hợp đồng | Tin header do client tự gửi là thiết bị “managed” |
-| `serviceOwner` | Service registry/workload governance | Workload không owner vẫn giữ quyền admin |
+| `employmentStatus` | Normalized HRIS/identity registry | Leaver user still treated as ACTIVE |
+| `contractExpiresAt` | Contract registry / receiving sponsor | Expired guest retains access |
+| `roleAssignments` | IGA role catalog, directory/IdP per ownership model | Out-of-band grants or unremoved roles missed |
+| `resourceTenantId` | Trusted resource store/backend | Cross-tenant data leak when client picks tenant |
+| `classification` | Data catalog / resource owner | Sensitive document treated as public data |
+| `deviceTrust` | Device management / IdP per contract | Trusting client-sent header saying device is “managed” |
+| `serviceOwner` | Service registry / workload governance | Unowned workload retains admin rights |
 
-### Độ mới, provenance và xử lý không có dữ liệu
+### Freshness, provenance, and missing data handling
 
-Thiết kế nên xác định:
+Designs should specify:
 
-1. Trường nào **bắt buộc** cho quyết định, trường nào có thể vắng mặt.
-2. Nguồn, thời điểm cập nhật, thời điểm hiệu lực, namespace và độ tin cậy của từng trường.
-3. TTL/cache policy phù hợp mức rủi ro; quyền Leaver và privileged action cần giới hạn stale dữ liệu.
-4. Đường xử lý khi PIP timeout, HRIS không truy cập được hoặc hai nguồn mâu thuẫn.
-5. Cách chứng minh một thuộc tính không bị client/connector không có thẩm quyền ghi đè.
+1. Which fields are **mandatory** for a decision and which may be absent.
+2. Source, updated time, effective time, namespace, and trust level of each field.
+3. TTL/cache policy matched to risk tier; Leaver and privileged actions need tight staleness bounds.
+4. Handling when the PIP times out, HRIS is unreachable, or two sources conflict.
+5. How to prove an attribute cannot be overwritten by an unauthorized client/connector.
 
-Không nên đưa quy tắc “thiếu `contractActive` thì coi là true” vào chính sách B2B. Với điều kiện bắt buộc, **không có dữ liệu đáng tin phải dẫn đến không cấp quyền**, trừ khi có một policy ngoại lệ được thiết kế và phê duyệt riêng.
+Never put a rule like “if `contractActive` is missing, treat as true” in B2B policies. For mandatory conditions, **lacking trusted data must lead to no grant**, unless a separately designed and approved exception policy applies.
 
-## 13. Ranh giới xác thực: IdP/SSO, token và PEP
+## 13. Authentication boundary: IdP/SSO, tokens, and the PEP
 
-IdP thường xác thực bằng passkey, mật khẩu/MFA hoặc phương thức dành cho workload. OIDC/SAML có thể mang kết quả xác thực tới ứng dụng. **PEP không thể bỏ qua bước xác minh token rồi tin một `sub` do client gửi**, cũng không nên coi `email` là khóa danh tính toàn cục.
+IdPs typically authenticate via passkeys, password/MFA, or workload methods. OIDC/SAML can deliver authentication results to apps. **A PEP cannot skip token verification and trust a client-supplied `sub`**, nor treat `email` as a global identity key.
 
-Một luồng hợp lý:
+A sound flow:
 
-1. **Xác minh token hoặc session** theo issuer, chữ ký, audience, hạn dùng và các điều kiện giao thức liên quan.
-2. **Resolve identity** theo khóa ổn định, ví dụ `(issuer, sub)` và account binding tới `identityId`.
-3. **Kiểm tra trạng thái lifecycle** và các policy cần thiết theo mức độ nhạy cảm.
-4. **Xây dựng action/resource context phía server**.
-5. **Gọi PDP hoặc đánh giá policy tin cậy**, áp decision và obligations.
-6. **Ghi audit** với trường tham chiếu không lộ bearer token.
+1. **Verify token or session** for issuer, signature, audience, expiration, and relevant protocol rules.
+2. **Resolve identity** using a stable key, e.g., `(issuer, sub)` and account binding to `identityId`.
+3. **Check lifecycle status** and policies required by sensitivity level.
+4. **Build server-side action/resource context**.
+5. **Call the PDP or evaluate trusted policies**, enforcing decisions and obligations.
+6. **Record audits** with reference fields that do not expose bearer tokens.
 
-**OIDC ID token không phải access token dùng tùy ý để gọi API**. Resource server phải kiểm tra đúng loại token, audience/scope và hợp đồng bảo mật. Một JWT có chữ ký đúng nhưng phát cho API khác không được PEP chấp nhận.
+**OIDC ID tokens are not access tokens to call arbitrary APIs.** Resource servers must check exact token type, audience/scope, and security contract. A validly signed JWT issued for a different API must be rejected by the PEP.
 
-### Reauthentication và step-up
+### Reauthentication and step-up
 
-Khi thao tác nhạy cảm như cấp quyền quản trị, đổi thông tin thanh toán hoặc xuất dữ liệu mật, policy có thể yêu cầu xác thực mới với mức đảm bảo cao hơn. PEP nên **trì hoãn hoặc chặn thao tác** rồi điều hướng đến luồng step-up được tin cậy; sau khi xác thực lại, PEP **đánh giá lại policy**, vì thuộc tính/quyền/tài nguyên có thể đã thay đổi.
+For sensitive operations like granting admin rights, changing payment details, or exporting confidential data, policies may require fresh authentication at a higher assurance level. The PEP should **defer or block the operation** and redirect to a trusted step-up flow; after re-authenticating, the PEP **re-evaluates policy**, since attributes, rights, or resources may have changed in the meantime.
 
-## 14. PEP trong Joiner: chỉ cho phép đúng thời điểm
+## 14. PEP in Joiner: permitting only at the right moment
 
-Khi một người mới gia nhập, HRIS/contract registry xác nhận quan hệ; identity proofing/enrollment liên kết đúng chủ thể với danh tính chuẩn; IAM/IGA tính quyền birthright và quyền đã được duyệt.
+When a new person joins, HRIS/contract registry confirms the relationship; identity proofing/enrollment binds the real subject to the canonical identity; IAM/IGA computes birthright and approved entitlements.
 
-PEP cần bảo đảm:
+The PEP must ensure:
 
-- **Identity/account đã được kích hoạt** theo thời điểm hiệu lực, không chỉ tồn tại entry tại IdP hoặc SCIM.
-- Chủ thể có **đúng role/entitlement được cấp**, không suy account mới = quyền truy cập toàn hệ thống.
-- Các yêu cầu của MFA, thiết bị, phiên hoặc ABAC phù hợp rủi ro.
-- Nếu provisioning đến sớm, PEP không cho sử dụng tài nguyên trước ngày bắt đầu theo policy.
-- Nếu quyền đang `PENDING_APPROVAL`, không tự quy đổi thành Permit.
-- Guest B2B phải có sponsor, tổ chức đối tác và thời hạn truy cập trong miền sở hữu tài nguyên.
+- **Identity/account is activated** per effective date, not merely existing as an IdP or SCIM entry.
+- The subject holds **assigned roles/entitlements**, never equating a new account with system-wide access.
+- MFA, device, session, or ABAC requirements match risk.
+- If provisioning arrives early, the PEP blocks resource use before the start date per policy.
+- If permissions are `PENDING_APPROVAL`, they are never treated as Permit.
+- B2B guests have a sponsor, partner organization, and access window within resource ownership.
 
-Ví dụ, SCIM tạo User `active=true` tại SaaS trước 08:00 ngày nhân viên bắt đầu. Nếu policy yêu cầu chỉ có hiệu lực từ 08:00, PEP phải có tín hiệu đáng tin về `effectiveAt` hoặc việc kích hoạt account phải được orchestration kiểm soát. **SCIM tạo account thành công không thay được enforcement theo thời điểm**.
+For example, SCIM creates User `active=true` in a SaaS app before 08:00 on the employee's start date. If policy requires effect starting at 08:00, the PEP needs a trusted `effectiveAt` signal or account activation must be orchestrated carefully. **Successful SCIM account creation does not replace effective-time enforcement.**
 
-## 15. PEP trong Mover: không để quyền cũ tiếp tục dùng
+## 15. PEP in Mover: preventing continued use of old rights
 
-**Mover** bao gồm đổi bộ phận, chức danh, dự án, cấp quản lý, pháp nhân hoặc scope dữ liệu. IAM/IGA tính `toGrant`, `toRevoke`, `toKeep` từ nguồn mới; PEP phải áp chính sách truy cập dựa trên **trạng thái quyền có hiệu lực hiện hành**.
+**Mover** covers changes in department, title, project, manager, legal entity, or data scope. IAM/IGA calculates `toGrant`, `toRevoke`, `toKeep` from new sources; the PEP must enforce access policies based on **current effective permission state**.
 
-Ví dụ:
+Example:
 
 ```text
-Trước Mover:
+Before Mover:
   roles: SALES_AGENT
   directGrant: customer-export
 
-Sau Mover:
+After Mover:
   roles: FINANCE_REPORT_READER
   revoke: SALES_AGENT, customer-export
   keep: EMPLOYEE_BASIC
 
-Rủi ro:
-  JWT còn claim SALES_AGENT
-  SaaS direct grant chưa bị thu hồi
-  cached PDP decision vẫn Permit customer-export
+Risks:
+  JWT still carries claim SALES_AGENT
+  SaaS direct grant not yet revoked
+  cached PDP decision still Permits customer-export
 ```
 
-Để giảm quyền tích lũy, cần:
+To reduce privilege accumulation:
 
-1. Tính desired entitlements và kiểm tra xung đột **Segregation of Duties (SoD)**.
-2. Thu hồi vai trò/nhóm cũ qua IdP, LDAP, SCIM hoặc connector phù hợp.
-3. Cập nhật policy/thuộc tính đầu vào PDP; invalidation cache theo identity/entitlement khi cần.
-4. Áp authorization **tại resource runtime**, không tin claim stale vô thời hạn.
-5. Xem xét kết thúc hoặc làm mới session/token có quyền cũ, đặc biệt cho quyền nhạy cảm.
-6. Đọc lại actual/effective access và kiểm tra đường thực thi không còn cho phép thao tác cũ.
+1. Compute desired entitlements and check **Segregation of Duties (SoD)** conflicts.
+2. Revoke old roles/groups via IdP, LDAP, SCIM, or appropriate connectors.
+3. Update PDP policy/attribute inputs; invalidate identity/entitlement caches as needed.
+4. Enforce authorization **at resource runtime**, never trusting stale claims indefinitely.
+5. Consider terminating or refreshing sessions/tokens holding old privileges, especially for sensitive rights.
+6. Read back actual/effective access and verify execution paths no longer permit old operations.
 
-**Một người có thể vẫn đăng nhập SSO thành công sau Mover**, vì họ vẫn là nhân viên. Điều bắt buộc là PEP không tiếp tục cho phép những action/resource đã bị thu hồi. Logout có thể hữu ích để thay claim nhưng **không thay thế gỡ entitlement và đánh giá quyền runtime**.
+**Someone may still log in via SSO successfully after Mover**, as they remain an employee. What is mandatory is that the PEP stops allowing revoked actions/resources. Logging out can help refresh claims yet **does not replace removing entitlements and evaluating runtime permissions**.
 
-## 16. PEP trong Leaver, guest hết hạn và rehire
+## 16. PEP in Leaver, expired guests, and rehire
 
-Khi HRIS hoặc nguồn hợp đồng xác nhận **Leaver**, tổ chức cần ngăn đăng nhập mới và giảm thời gian những quyền đã cấp có thể bị sử dụng. PEP là lớp **chặn truy cập tài nguyên ngay cả khi một số account hoặc token chưa kịp được dọn**.
+Once HRIS or a contract source confirms **Leaver**, the organization must block new logins and shorten the window during which granted rights can still be used. The PEP is the layer that **blocks resource access even when some accounts or tokens have not finished cleanup**.
 
-| Đường truy cập | Vấn đề còn lại sau Leaver | Biện pháp phối hợp |
+| Access path | Remaining issue post-Leaver | Coordinated measures |
 | --- | --- | --- |
-| IdP login | Account còn active trong lúc đồng bộ | Disable/chặn xác thực theo nguồn có thẩm quyền |
-| Ứng dụng SCIM | User/Group cập nhật chậm | SCIM deprovision + local account checks + reconciliation |
-| SSO session | RP giữ cookie riêng | Session invalidation hoặc account-state check tại PEP |
-| JWT access token | Token tự chứa còn `exp` trong tương lai | TTL hợp lý, revocation/introspection hoặc đánh giá trạng thái tại PEP |
-| API key/PAT | Credential không gắn browser SSO | Inventory và revoke riêng |
-| Guest B2B | Home IdP vẫn xác thực người đó | PEP phía tổ chức tiếp nhận kiểm tra guest contract/sponsor |
-| Data platform/PAM | Quyền trực tiếp hoặc phiên đặc quyền còn | Thu hồi role/session theo hệ thống và kiểm tra enforcement |
+| IdP login | Account still active during sync | Disable/block authN from authoritative source |
+| SCIM apps | Users/Groups update slowly | SCIM deprovision + local account checks + reconciliation |
+| SSO sessions | RP holds independent cookie | Session invalidation or account-state check at PEP |
+| JWT access tokens | Self-contained token has future `exp` | Reasonable TTL, revocation/introspection, or state check at PEP |
+| API keys/PATs | Credentials independent of browser SSO | Inventory and separate revocation |
+| B2B guests | Home IdP still authenticates the user | Receiving org's PEP checks guest contract/sponsor |
+| Data platform/PAM | Direct privileges or privileged sessions remain | System-specific role/session revocation and enforcement check |
 
-**PEP chỉ chặn được đường truy cập mà nó thực sự bảo vệ**. Một API bypass PEP hoặc đường gọi database trực tiếp không tự trở nên an toàn khi gateway từ chối. Cần bao phủ mọi đường vào và kiểm thử thực tế.
+**A PEP can only block access paths it actually protects.** An API bypassing the PEP or direct database access does not become safe when the gateway denies. Cover all entrypoints and test practically.
 
-### Rehire không phải hồi sinh role cũ
+### Rehire is not resurrecting old roles
 
-Khi nhân viên quay lại, hệ thống phải xác minh liên kết danh tính, quan hệ mới và **lifecycle generation**; tính lại quyền được phép từ đầu. Cache Permit cũ hoặc event Mover/Joiner cũ **không được tái kích hoạt** quyền Leaver đã thu hồi. PEP nên dùng decision gắn với trạng thái quyền hiện hành và policy version phù hợp.
+When an employee returns, verify identity linking, the new relationship, and **lifecycle generation**; recompute permitted access from scratch. Old Permit caches or old Mover/Joiner events **must not reactivate** previously revoked Leaver permissions. PEPs should use decisions bound to current permission state and the right policy version.
 
-### Leaver và fail-safe
+### Leaver and fail-safe behavior
 
-Nếu nguồn trạng thái lifecycle mất kết nối ngay sau khi có tín hiệu Leaver, tổ chức cần quy tắc đã định rõ: chẳng hạn **chặn các quyền đặc quyền, không cho dùng dữ liệu stale quá giới hạn và ưu tiên trạng thái revoke đã biết**. Không nên thiết kế “PIP lỗi ⇒ coi tất cả user là ACTIVE”.
+If the lifecycle state source loses connectivity right after a Leaver signal, the organization needs explicit rules: for example, **blocking privileged actions, disallowing overly stale data, and prioritizing known revocations**. Never design “PIP error ⇒ treat all users as ACTIVE”.
 
-## 17. PEP cho service account và workload identity
+## 17. PEP for service accounts and workload identities
 
-**Non-human identities (NHI)** như service account, container, CI/CD pipeline hoặc batch job thường dùng mTLS, client credentials, managed identity hoặc workload federation. Chúng không có phiên browser SSO như con người, nhưng **vẫn cần PEP kiểm tra quyền theo workload và tài nguyên**.
+**Non-human identities (NHI)** such as service accounts, containers, CI/CD pipelines, or batch jobs typically use mTLS, client credentials, managed identities, or workload federation. They lack human browser SSO sessions, yet **still require PEP permission checks per workload and resource**.
 
-Ví dụ một pipeline có thể nhận token ngắn hạn từ cloud B dựa trên OIDC identity của CI platform A. PEP/B policy engine phải kiểm tra:
+For example, a pipeline obtains a short-lived token in cloud B based on CI platform A's OIDC identity. Cloud B's PEP/policy engine must verify:
 
-- **Issuer, audience, subject** và chữ ký/bằng chứng liên quan đúng trust policy.
-- Scope gắn với **repo, branch, environment, namespace hoặc service account** theo claim đáng tin.
-- Workload có owner và mục đích hợp lệ trong service registry.
-- Tài nguyên đích có cho phép hành động, môi trường và thời hạn này không.
-- Trust policy không cho mọi pipeline của một tổ chức rộng được quyền production.
+- **Issuer, audience, subject**, and signature/evidence match trust policy.
+- Scope binds to **repo, branch, environment, namespace, or service account** via trusted claims.
+- Workload has a valid owner and purpose in the service registry.
+- Target resource permits this action, environment, and time window.
+- Trust policy does not grant production access to every pipeline in a broad organization.
 
 ```mermaid
 sequenceDiagram
@@ -476,295 +476,295 @@ sequenceDiagram
     participant E as Cloud PEP / API
     participant P as Policy Decision
     participant R as Production resource
-    W->>F: Xin workload token theo job
-    F-->>W: Token có issuer, audience, subject
-    W->>E: Yêu cầu deploy bằng credential hợp lệ
-    E->>E: Verify credential và trust binding
+    W->>F: Request job-scoped workload token
+    F-->>W: Token with issuer, audience, subject
+    W->>E: Request deploy with valid credential
+    E->>E: Verify credential and trust binding
     E->>P: workload identity + action deploy + environment
-    P-->>E: Permit / Deny theo policy
+    P-->>E: Permit / Deny per policy
     alt Permit
-        E->>R: Deploy trong scope đã cho
+        E->>R: Deploy within granted scope
     else Deny
-        E-->>W: Từ chối
+        E-->>W: Deny
     end
 ```
 
-**Leaver của kỹ sư tạo service account không đồng nghĩa workload đã ngừng.** IAM phải chuyển giao owner, kiểm tra quyền và credential. Khi workload thực sự kết thúc, phải revoke trust, token/secret, vai trò và đối soát; PEP cần từ chối request sau thời điểm thu hồi.
+**Leaver of the engineer who created a service account does not mean the workload stopped.** IAM must transfer ownership and inspect permissions and credentials. When a workload genuinely retires, revoke trust, tokens/secrets, roles, and reconcile; the PEP must reject requests past revocation time.
 
-Không dùng “dịch vụ chạy trong mạng nội bộ” làm lý do bỏ PEP. Service-to-service cũng cần authentication và authorization, đặc biệt với quyền dữ liệu và thao tác quản trị.
+Never cite “the service runs inside the internal network” as an excuse to omit PEPs. Service-to-service calls also need authentication and authorization, especially for data access and administrative operations.
 
-## 18. Cache quyết định và nguy cơ sử dụng quyền tồn dư
+## 18. Decision caching and residual access risk
 
-Để giảm độ trễ khi gọi PDP, PEP có thể **cache decision**. Nhưng một Permit được tính hôm qua không nên được dùng hôm nay khi nhân viên đã Leaver hoặc resource đã đổi chủ sở hữu.
+To lower PDP call latency, a PEP may **cache decisions**. However, a Permit computed yesterday must not be reused today after an employee becomes a Leaver or a resource changes owner.
 
-### Khóa cache phải đủ ngữ cảnh
+### Cache keys must be sufficiently scoped
 
-Ít nhất cần xem xét **subject, client/issuer, action, resource, scope, policy version, entitlement version và ngữ cảnh liên quan**. Không cache chung chỉ theo `userId` hoặc chỉ theo route `GET /reports/{id}` nếu quyết định phụ thuộc tenant, classification, thiết bị hoặc thời gian.
+At minimum, consider **subject, client/issuer, action, resource, scope, policy version, entitlement version, and relevant context**. Never cache broadly by `userId` or route `GET /reports/{id}` alone if the decision depends on tenant, classification, device, or time.
 
-### Chiến lược cache an toàn
+### Safe caching strategy
 
-1. Giới hạn TTL theo rủi ro và độ mới của các thuộc tính quan trọng.
-2. Phân biệt cache **Permit** với **Deny**; không giả định cùng thời gian sống.
-3. Có cơ chế invalidate khi `lifecycleStatus`, role/entitlement, hợp đồng, policy hoặc resource classification thay đổi.
-4. Gắn policy version/entitlement version và không tái sử dụng decision sau khi version đổi.
-5. Với quyền nhạy cảm, giảm hoặc loại bỏ cache Permit nếu không đảm bảo thu hồi trong cửa sổ yêu cầu.
-6. Nếu không thể kiểm chứng freshness theo chính sách, không dùng quyết định stale để cho phép.
-7. Đo **revocation latency** thực tế từ nguồn sự kiện đến khi PEP từ chối request.
+1. Bound TTL by risk and freshness requirements of critical attributes.
+2. Distinguish **Permit** vs. **Deny** caches; never assume identical lifetimes.
+3. Invalidate when `lifecycleStatus`, roles/entitlements, contracts, policies, or resource classifications change.
+4. Include policy version/entitlement version and never reuse decisions after a version change.
+5. For sensitive privileges, minimize or eliminate Permit caching if revocation within required windows cannot be guaranteed.
+6. If freshness cannot be verified per policy, never use stale decisions to allow access.
+7. Measure actual **revocation latency** from source event to PEP denial.
 
-**Không có một TTL chung** phù hợp cho mọi hệ thống. Cache 30 giây có thể hợp lý cho một kiểu quyền đọc nhất định nhưng quá dài đối với thao tác đặc quyền cần thu hồi gần tức thì. Việc chọn TTL phải gắn với yêu cầu kinh doanh và mức rủi ro, không chỉ với hiệu năng.
+**No single TTL** fits every system. A 30-second cache may be reasonable for certain reads yet far too long for privileged operations requiring near-instant revocation. TTL selection must tie to business needs and risk levels, not performance alone.
 
-### Một ví dụ dễ sai
+### An easy-to-make bug
 
-PEP cache `Permit(report:read)` theo `identityId` mà bỏ qua `resourceId`. Người dùng được xem báo cáo A, rồi mở báo cáo B của tenant khác; kết quả Permit A có thể bị tái sử dụng cho B. **Đó là lỗi ràng buộc decision**, không phải lỗi “cache chưa tối ưu”.
+A PEP caches `Permit(report:read)` keyed by `identityId` without `resourceId`. A user views report A, then opens report B in another tenant; A's Permit gets reused for B. **That is a decision-binding bug**, not an “unoptimized cache”.
 
-## 19. TOCTOU và các thao tác kéo dài
+## 19. TOCTOU and long-running operations
 
-**Time-of-Check to Time-of-Use (TOCTOU)** xảy ra khi trạng thái thay đổi **sau thời điểm kiểm tra** nhưng **trước hoặc trong lúc sử dụng quyền**. Một PEP có thể nhận Permit khi báo cáo vẫn thuộc tenant A, nhưng trước khi dữ liệu được ghi hoặc gửi đi, tài nguyên bị đổi chủ/nhãn bảo mật.
+**Time-of-Check to Time-of-Use (TOCTOU)** occurs when state changes **after the check** yet **before or during permission usage**. A PEP might receive Permit while a report belongs to tenant A, yet before data is written or sent, the resource changes owner or security label.
 
-Các tình huống thường gặp:
+Common scenarios:
 
-- Một thao tác chuyển tiền được phê duyệt lúc 10:00 nhưng thực thi lúc 10:30 sau khi tài khoản bị khóa.
-- Job export dữ liệu kéo dài hàng giờ trong khi người dùng bị Mover/Leaver.
-- Một queue message chứa `isAuthorized=true` được xử lý sau khi policy đã đổi.
-- Bulk request kiểm tra chỉ object đầu tiên nhưng thực hiện trên cả tập object.
-- Người dùng đổi resource ID sau policy check thông qua race condition hoặc alias/path không được ràng buộc.
+- A money transfer approved at 10:00 executes at 10:30 after the account was locked.
+- A multi-hour data export job runs while the user undergoes Mover/Leaver.
+- A queue message containing `isAuthorized=true` is processed after policy changes.
+- A bulk request checks only the first object yet operates on the entire batch.
+- A user swaps resource IDs post-policy-check via a race condition or unbound alias/path.
 
-### Biện pháp thiết kế
+### Design mitigations
 
-- Đưa kiểm tra quyền **gần thời điểm thực thi side effect**, nhất là với thao tác nhạy cảm.
-- Ràng buộc decision với **resource ID, action, scope và version trạng thái**.
-- Với workflow async, truyền actor identity theo cách tin cậy và **đánh giá lại tại consumer** nếu quyền phụ thuộc thời điểm thực thi.
-- Dùng transaction, optimistic concurrency, row-level policy hoặc điều kiện dữ liệu khi nền tảng hỗ trợ; không cho rằng PDP call tạo transaction với database.
-- Với stream dài, pagination hoặc bulk job, kiểm tra mỗi phạm vi hoặc tại checkpoint theo chính sách.
-- Nếu quyền bị thu hồi trong khi công việc đang chạy, cần cơ chế **hủy/pause/giới hạn kết quả** ở nơi có thể thực hiện và chính sách rõ cho tác vụ không thể đảo ngược.
+- Move permission checks **close to side-effect execution**, especially for sensitive operations.
+- Bind decisions to **resource ID, action, scope, and state version**.
+- For async workflows, pass actor identity safely and **re-evaluate at the consumer** if access depends on execution time.
+- Use transactions, optimistic concurrency, row-level policies, or conditional writes when supported; never assume a PDP call shares a transaction with the database.
+- For long streams, pagination, or bulk jobs, check each scope or checkpoint per policy.
+- If access is revoked mid-job, provide **cancel/pause/output-limiting** controls where possible and clear policies for irreversible tasks.
 
-**Không nên lưu một boolean `authorized=true` trong message queue rồi sử dụng vô thời hạn**. Nếu có capability/token ủy quyền dành riêng cho tác vụ, phải giới hạn audience, action, resource, scope, hạn và cơ chế thu hồi theo thiết kế.
+**Never store a bare boolean `authorized=true` in a message queue for indefinite use.** If issuing a task-specific authorization capability/token, bind audience, action, resource, scope, expiry, and revocation mechanisms by design.
 
-## 20. PEP khi PDP hoặc PIP không khả dụng: tính sẵn sàng và an toàn
+## 20. PEP when PDP or PIP is unavailable: availability vs. safety
 
-Một thách thức thực tế là dịch vụ ra quyết định/nguồn thuộc tính có thể lỗi mạng, timeout, chưa đồng bộ hoặc ngừng hoạt động.
+A practical challenge is that decision services or attribute sources may suffer network faults, timeouts, lag, or downtime.
 
-**Fail closed** trong authorization nghĩa là không cho phép một thao tác khi chưa có cơ sở xác thực/chính sách cần thiết để cấp quyền. Tuy nhiên, cách triển khai cần hiểu **mức dịch vụ và các đường phục hồi đã được phê duyệt**, không đồng nhất với việc sập toàn bộ hạ tầng.
+**Fail closed** in authorization means disallowing an operation when necessary authentication/policy grounds are unavailable. Yet implementation must respect **service tiers and pre-approved recovery paths**, not blindly crashing all infrastructure.
 
-| Tình huống | Phản ứng an toàn cần thiết | Lưu ý vận hành |
+| Situation | Safe response needed | Operational notes |
 | --- | --- | --- |
-| PDP timeout | Không tự tạo Permit; trả lỗi có kiểm soát | Timeout ngắn, circuit breaker, quan sát độ trễ |
-| PIP thiếu trạng thái hợp đồng | Không mặc định guest vẫn active | Cảnh báo owner và nguồn hợp đồng |
-| Policy version chưa tải xong | Dùng bộ policy đã được duyệt và còn hợp lệ **nếu policy cho phép**; nếu không, từ chối | Không dùng bản cũ quá giới hạn thu hồi |
-| Audit sink lỗi | Xử lý theo tính bắt buộc của obligation | Với audit bắt buộc cho giao dịch nhạy cảm, không “bỏ qua cho tiện” |
-| Quyền đọc công khai | Có thể có policy riêng cho dữ liệu public | Không nhầm lỗi PDP thành quyền public |
-| Quyền đặc quyền/PAM | Không cho bypass rộng khi PDP lỗi | Dự phòng có kiểm soát, tài khoản khẩn cấp theo policy |
-| Identity status conflict | Chưa rõ ACTIVE hay LEAVER | Không mở quyền nhạy cảm cho đến khi giải quyết |
-| Đồng bộ nhiều vùng | Dữ liệu policy/entitlement lệch version | Theo dõi freshness, hạn chế cache và rollout |
+| PDP timeout | Never fabricate Permit; return controlled error | Short timeouts, circuit breakers, latency monitoring |
+| PIP missing contract status | Never default guest to active | Alert owner and contract source |
+| Policy version not finished loading | Use approved valid policy set **if policy permits**; otherwise deny | Never run stale versions past revocation bounds |
+| Audit sink failed | Handle according to obligation criticality | For mandatory audits on sensitive transactions, never “skip for convenience” |
+| Public read access | Can have dedicated policy for public data | Never mistake PDP error for public access |
+| Privileged/PAM access | Never grant broad bypass on PDP outage | Controlled fallback, emergency accounts per policy |
+| Identity status conflict | Unclear ACTIVE vs. LEAVER | Withhold sensitive permissions until resolved |
+| Multi-region sync lag | Policy/entitlement version skew | Monitor freshness, limit caching and rollout |
 
-### Tránh hai cực đoan sai
+### Avoid two bad extremes
 
-**Sai 1 — Fail open:** `if (pdpError) allow()`. Đây là lỗ hổng vì kẻ tấn công có thể cố gây lỗi PDP để được truy cập.
+**Error 1 — Fail open:** `if (pdpError) allow()`. This is a vulnerability because attackers can deliberately trigger PDP errors to bypass controls.
 
-**Sai 2 — Một chính sách dự phòng không có thiết kế:** tổ chức có thể cần vận hành dịch vụ công khai hoặc đường xử lý sự cố ngay khi PDP lỗi; nên xây dựng **policy ngoại lệ cụ thể, tối thiểu, độc lập và có kiểm toán**, chứ không tắt toàn bộ authorization.
+**Error 2 — Unplanned fallback policies:** an organization may need public services or incident recovery during PDP outages; build **specific, minimal, standalone, audited exception policies**, rather than shutting off authorization altogether.
 
-### Thiết kế hiệu năng
+### Performance engineering
 
-PEP nằm trên đường request nên cần độ trễ có kiểm soát: timeout, bulk authorization có contract rõ, PDP gần service, data cache giới hạn, circuit breaker, tracing và kiểm tra tải. Tối ưu không được thay đổi **ngữ nghĩa quyền**. Một lần gọi PDP nhanh nhưng thiếu resource context không phải tối ưu an toàn.
+Since PEPs sit on the request path, latency must be controlled: timeouts, well-contracted bulk authorization, co-located PDPs, bounded data caches, circuit breakers, tracing, and load testing. Optimizations must never alter **permission semantics**. A fast PDP call lacking resource context is not a safe optimization.
 
-## 21. Policy lifecycle và quản trị thay đổi PEP/PDP
+## 21. Policy lifecycle and PEP/PDP change governance
 
-Không chỉ các danh tính có vòng đời; **policy và bản cấu hình enforcement** cũng cần được quản trị.
+Identities aren't the only things with lifecycles; **policies and enforcement configs** also require governance.
 
-Một quy trình thay đổi policy nên gồm:
+A policy change workflow should cover:
 
-1. **Authoring:** policy owner mô tả mục tiêu, subject/action/resource, ngoại lệ và tác động.
-2. **Review:** Security, application/data owner kiểm tra least privilege, SoD, tenant isolation và đường bypass.
-3. **Versioning:** lưu version, reviewer, phê duyệt và khả năng quay lại bản đã kiểm chứng.
-4. **Testing:** kiểm thử unit policy, integration PEP và negative scenarios; không chỉ “rule parse thành công”.
-5. **Staging/shadow mode:** có thể so quyết định policy mới với hiện tại mà chưa áp, nếu thiết kế bảo mật cho phép và không lộ dữ liệu.
-6. **Canary rollout:** phát hành hạn chế cho phạm vi/tenant phù hợp, giám sát Deny bất thường và rủi ro Permit sai.
-7. **Activation:** bảo đảm PEP và PDP dùng policy version phù hợp; không có cửa sổ fail-open khi reload.
-8. **Monitoring:** cảnh báo lỗi decision, độ trễ và drift giữa các PEP.
-9. **Retirement:** dừng policy cũ sau chuyển tiếp, xóa exception không còn cần và lưu audit theo chính sách.
+1. **Authoring:** policy owner defines goal, subject/action/resource, exceptions, and impact.
+2. **Review:** Security and app/data owners check least privilege, SoD, tenant isolation, and bypass paths.
+3. **Versioning:** track versions, reviewers, approvals, and ability to revert to verified states.
+4. **Testing:** unit policy tests, PEP integration tests, and negative scenarios; not merely “rules parse cleanly”.
+5. **Staging/shadow mode:** compare new policy decisions against current ones without enforcing, if security design permits without data leaks.
+6. **Canary rollout:** release narrowly by scope/tenant, monitoring unusual Denies and improper Permits.
+7. **Activation:** ensure PEPs and PDPs adopt the right policy version without fail-open reload windows.
+8. **Monitoring:** alert on decision errors, latency, and drift across PEPs.
+9. **Retirement:** retire old policies after transition, prune obsolete exceptions, and retain audits per policy.
 
-### Thử nghiệm policy không được phá quyền hiện hành
+### Policy testing must not break current access rights
 
-**Shadow mode** hữu ích để nhận diện một policy mới quá chặt, nhưng không nên phát lệnh có side effect hoặc expose dữ liệu chỉ vì policy shadow trả Permit. Quyết định shadow chỉ là **dữ liệu so sánh**, không được thay quyết định được áp trong production.
+**Shadow mode** helps spot overly strict new policies, yet must never trigger side effects or expose data simply because a shadow policy returned Permit. Shadow decisions are **comparative telemetry only**, never replacing active production decisions.
 
-**Rollback** không mặc nhiên luôn an toàn: nếu bản policy cũ cho phép quyền đã bị thu hồi vì Leaver hoặc sự cố, quay lại bản cũ có thể tái mở truy cập. Cần áp tiêu chí rollback kết hợp **policy version và nguồn trạng thái JML hiện tại**.
+**Rollback** is not automatically safe: if an older policy permitted access revoked due to Leaver or an incident, reverting could reopen access. Apply rollback criteria combining **policy version and current JML status sources**.
 
-## 22. Threat model: các lỗi PEP dễ dẫn tới vượt quyền
+## 22. Threat model: PEP flaws leading to privilege escalation
 
-| Tấn công hoặc lỗi | Kết quả xấu | Biện pháp |
+| Attack or flaw | Bad outcome | Mitigations |
 | --- | --- | --- |
-| **Bypass PEP** | Gọi backend/worker/DB qua đường không kiểm tra | Chặn ở mọi entrypoint, phân đoạn mạng, kiểm soát service identity |
-| **Tin header do client tự khai** | Giả mạo `X-User-Role: admin` | Lấy identity từ token/session/mTLS đã xác minh; bỏ header không tin cậy |
-| **BOLA/IDOR** | Đổi `resourceId` đọc tài nguyên người khác | Tra resource thật và kiểm tra object-level |
-| **Tenant confusion** | Dùng claim/resource của tenant khác | Ràng buộc issuer, subject, tenant, resource owner |
-| **Over-broad Permit** | Quyền route chung cho mọi dữ liệu | Kiểm tra action/resource/scope/classification |
-| **Missing policy = allow** | Không có rule nhưng vẫn thực thi | Deny-by-default và trạng thái NotApplicable rõ |
-| **Không thực thi obligation** | Trả dữ liệu không mask hoặc giao dịch không audit | Áp nghĩa vụ bắt buộc hoặc từ chối |
-| **Stale cache** | Mover/Leaver vẫn dùng quyền cũ | TTL, invalidation, entitlement version và readback |
-| **Lỗi PDP bị biến thành Permit** | Gây DoS lên PDP để vượt quyền | Fail closed và đường phục hồi có kiểm soát |
-| **Confused deputy** | Service được quyền rộng thực hiện thay actor không có quyền | Truyền actor/resource context đáng tin và kiểm tra từng bước |
-| **Sửa role ngoài luồng** | Claim/group cao quyền dù chưa duyệt | Nguồn chính sách, provenance và reconciliation |
-| **GraphQL/bulk bỏ lọt** | Chỉ kiểm tra request ngoài, không kiểm tra từng object | Resolver/domain PEP, scope và giới hạn theo từng phần tử |
-| **Policy injection** | Client kiểm soát biểu thức policy hoặc attribute đáng tin | PAP có phân quyền, validate input, không evaluate code tùy ý |
-| **Không bảo vệ PDP link** | Giả decision Permit hoặc sửa context | mTLS/authn giữa dịch vụ, integrity và request binding |
-| **Audit log chứa token** | Token bị đánh cắp qua observability | Redaction, tham chiếu an toàn, phân quyền log |
+| **PEP bypass** | Calling backend/worker/DB via unchecked path | Block at every entrypoint, network segmentation, service identity checks |
+| **Trusting self-asserted client headers** | Spoofing `X-User-Role: admin` | Derive identity from verified token/session/mTLS; strip untrusted headers |
+| **BOLA/IDOR** | Changing `resourceId` to read others' resources | Fetch real resource and enforce object-level checks |
+| **Tenant confusion** | Using another tenant's claims/resources | Bind issuer, subject, tenant, resource owner |
+| **Over-broad Permit** | Coarse route permission exposes all data | Check action/resource/scope/classification |
+| **Missing policy = allow** | No rule exists yet execution proceeds | Deny-by-default and explicit NotApplicable state |
+| **Ignoring obligations** | Returning unmasked data or unaudited transactions | Enforce mandatory obligations or deny |
+| **Stale cache** | Mover/Leaver continues using old rights | TTL, invalidation, entitlement versioning, readback |
+| **PDP error turned into Permit** | DoSing PDP to bypass controls | Fail closed and controlled recovery paths |
+| **Confused deputy** | Over-privileged service acts for unprivileged actor | Propagate trusted actor/resource context and check each hop |
+| **Out-of-band role edits** | High-privilege claims/groups unapproved | Policy source, provenance, reconciliation |
+| **GraphQL/bulk gaps** | Checking outer request only, skipping each item | Resolver/domain PEPs, per-element scope limits |
+| **Policy injection** | Client controls policy expressions or trusted attributes | PAP access control, input validation, never evaluate arbitrary code |
+| **Unprotected PDP link** | Spoofing Permit decisions or tampering context | Service-to-service mTLS/authN, integrity, request binding |
+| **Audit logs containing tokens** | Token theft via observability | Redaction, safe references, log access controls |
 
-**Một PEP không ngăn mọi kiểu tấn công**. Nếu API đã cho phép `report:read` nhưng có lỗi SQL injection trong truy vấn, cần kiểm soát ở tầng dữ liệu và ứng dụng. Ngược lại, chống SQL injection tốt không thay thế authorization ở PEP.
+**A PEP does not stop every class of attack.** If an API allows `report:read` yet has a SQL injection flaw in the query, data-layer and app-layer defenses are needed. Conversely, strong SQL injection prevention does not replace PEP authorization.
 
-## 23. Kiểm thử PEP: policy unit, tích hợp và end-to-end
+## 23. Testing PEPs: policy unit, integration, and end-to-end
 
-Cần kiểm thử **đúng quyết định**, **đúng enforcement** và **đúng phản ứng JML**. Một unit test của PDP trả Deny không chứng minh backend đã chặn request nếu đường gọi quên middleware.
+Test **accurate decisions**, **accurate enforcement**, and **accurate JML reactions**. A PDP unit test returning Deny does not prove the backend blocks requests if a route forgot the middleware.
 
-### Ma trận ca kiểm thử tối thiểu
+### Minimum test case matrix
 
-| ID | Kịch bản | Kết quả kỳ vọng |
+| ID | Scenario | Expected outcome |
 | --- | --- | --- |
-| P-01 | Chủ thể ACTIVE, đúng role, resource cùng tenant | Permit đúng action và scope |
-| P-02 | Không có session/token hợp lệ | Từ chối authentication, không truy vấn dữ liệu |
-| P-03 | Token đúng chữ ký nhưng sai audience | Từ chối |
-| P-04 | Token hợp lệ, không có entitlement | Deny, không thực hiện side effect |
-| P-05 | Chủ thể đổi `resourceId` sang tenant khác | Deny hoặc không tiết lộ resource theo policy |
-| P-06 | Subject hoặc resource không thể resolve chính xác | Không tự Permit |
-| P-07 | PDP trả NotApplicable/Indeterminate | Từ chối an toàn theo hợp đồng |
-| P-08 | PDP timeout/mất mạng | Không fail open, có audit và cảnh báo |
-| P-09 | Permit có obligation masking nhưng masking lỗi | Không trả dữ liệu nguyên bản |
-| P-10 | Yêu cầu step-up khi approve thanh toán | Không approve trước khi xác thực lại hợp lệ |
-| P-11 | Người dùng bị Mover, claim JWT còn role cũ | Quyền cũ bị chặn trong cửa sổ SLA |
-| P-12 | Leaver trong khi còn RP session | Không còn đường truy cập không hợp lệ |
-| P-13 | Guest hết hợp đồng, home IdP vẫn login được | PEP của bên tiếp nhận từ chối |
-| P-14 | Service workload sai branch/environment | Không được triển khai production |
-| P-15 | Cache Permit tài nguyên A dùng cho tài nguyên B | Không tái sử dụng decision |
-| P-16 | Queue job chạy sau khi actor bị thu hồi | Re-evaluate/deny theo policy |
-| P-17 | Bulk export nhiều resource, một resource không được phép | Không tiết lộ phần tử ngoài scope |
-| P-18 | Gọi backend trực tiếp bỏ gateway | Chặn bởi network/service/domain controls |
-| P-19 | PEP nhận decision bị giả từ nguồn không tin cậy | Từ chối, không thực thi |
-| P-20 | Policy rollout/rollback có Leaver mới | Không tái cấp quyền do policy cũ |
-| P-21 | Grant trực tiếp ở SaaS sau khi IdP group gỡ | E2E phát hiện quyền còn tồn dư |
-| P-22 | Audit sink cần thiết không khả dụng | Không bỏ obligation bắt buộc theo policy |
-| P-23 | Cùng request lặp sau timeout | Không thực hiện side effect trái policy/thiếu idempotency |
-| P-24 | Client gửi `lifecycleStatus=ACTIVE` giả | PEP không tin trạng thái tự khai |
+| P-01 | ACTIVE subject, valid role, same-tenant resource | Permit for exact action and scope |
+| P-02 | Missing valid session/token | Reject authentication, do not query data |
+| P-03 | Validly signed token with wrong audience | Reject |
+| P-04 | Valid token, missing entitlement | Deny, perform no side effects |
+| P-05 | Subject alters `resourceId` to another tenant | Deny or conceal resource per policy |
+| P-06 | Subject or resource cannot be resolved accurately | Do not auto-Permit |
+| P-07 | PDP returns NotApplicable/Indeterminate | Fail safely per contract |
+| P-08 | PDP timeout / network outage | Never fail open; audit and alert |
+| P-09 | Permit with masking obligation yet masking fails | Return no raw data |
+| P-10 | Step-up required when approving payment | Do not approve prior to valid reauthentication |
+| P-11 | User undergoes Mover, JWT still has old role claim | Old privilege blocked within SLA window |
+| P-12 | Leaver while RP session remains active | No invalid access paths remain |
+| P-13 | Guest contract expired, home IdP still allows login | Receiving organization's PEP denies |
+| P-14 | Service workload wrong branch/environment | Not deployed to production |
+| P-15 | Cached Permit for resource A used on resource B | Never reuse decision |
+| P-16 | Queue job runs after actor revoked | Re-evaluate/deny per policy |
+| P-17 | Bulk export of multiple resources, one disallowed | Do not disclose out-of-scope items |
+| P-18 | Calling backend directly bypassing gateway | Blocked by network/service/domain controls |
+| P-19 | PEP receives forged decision from untrusted source | Reject, do not execute |
+| P-20 | Policy rollout/rollback with recent Leaver | Old policy must not re-grant permissions |
+| P-21 | Direct SaaS grant remains after IdP group removed | E2E detects residual permission |
+| P-22 | Mandatory audit sink unavailable | Do not skip mandatory obligation per policy |
+| P-23 | Duplicate request retried after timeout | No unauthorized side effects / missing idempotency |
+| P-24 | Client sends forged `lifecycleStatus=ACTIVE` | PEP ignores self-asserted status |
 
-### Cần phân biệt ba kiểu PASS
+### Distinguish three types of PASS
 
-- **PDP decision test PASS:** engine trả đúng quyết định cho tập input kiểm thử.
-- **PEP integration test PASS:** ứng dụng thực sự chặn hoặc thực hiện action đúng kết quả và obligations.
-- **JML end-to-end PASS:** sau HRIS/IGA/SCIM/IdP thay đổi, quyền runtime đúng ở **mọi đích liên quan**, không còn truy cập tồn dư vượt SLA.
+- **PDP decision test PASS:** engine returns the right decision for test inputs.
+- **PEP integration test PASS:** application genuinely blocks or executes actions with proper outcomes and obligations.
+- **JML end-to-end PASS:** after HRIS/IGA/SCIM/IdP changes, runtime access is right across **all relevant targets**, with no residual access exceeding SLA.
 
-**Không chuyển trạng thái `SKIPPED` thành `PASS`** khi môi trường không có khả năng thử session revocation, tenant isolation hoặc service-to-service bypass. Ghi rõ phần thiếu và người chịu trách nhiệm.
+**Never mark `SKIPPED` as `PASS`** when the environment cannot test session revocation, tenant isolation, or service-to-service bypass. Record gaps and accountable owners explicitly.
 
-## 24. Kiểm toán và quan sát điểm thực thi chính sách
+## 24. Auditing and observability at Policy Enforcement Points
 
-Một sự kiện access decision cần có khả năng trả lời: **ai yêu cầu gì, tại đâu, với chính sách nào, kết quả nào đã được áp dụng và tại sao**.
+An access decision event must answer: **who requested what, where, under which policy, what outcome was applied, and why**.
 
-Các trường log đáng cân nhắc:
+Log fields worth considering:
 
-- `requestId`, thời gian, `identityId` hoặc service ID, issuer/client tham chiếu.
-- Action, resource type/ID được bảo vệ, tenant/scope và classification ở mức cần thiết.
-- PEP instance/service, PDP/policy version, decision ID, kết quả Permit/Deny/Error.
-- Reason code/tham chiếu policy (không lộ các bí mật hoặc nội dung policy nhạy cảm ra client).
-- Obligation được yêu cầu và trạng thái áp dụng; event step-up nếu có.
-- Sự kiện JML/SCIM/IGA liên quan và freshness/version của thuộc tính quan trọng.
-- Kết quả enforcement: blocked, executed, partial, async pending hoặc failed.
-- Correlation với audit nghiệp vụ ở resource owner và các exception/approval cần thiết.
+- `requestId`, timestamp, `identityId` or service ID, issuer/client reference.
+- Action, protected resource type/ID, tenant/scope, and classification where appropriate.
+- PEP instance/service, PDP/policy version, decision ID, Permit/Deny/Error result.
+- Reason codes/policy references (without leaking secrets or sensitive policy internals to clients).
+- Required obligations and fulfillment status; step-up events if applicable.
+- Related JML/SCIM/IGA events and freshness/versions of key attributes.
+- Enforcement result: blocked, executed, partial, async pending, or failed.
+- Correlation with resource-owner business audits and necessary exceptions/approvals.
 
-**Không ghi raw access token, ID token, cookie, client secret, mật khẩu, private key hoặc toàn bộ dữ liệu PII nhạy cảm** chỉ để debug. Log có thể lưu tham chiếu, mã tương quan, hash/ID được bảo vệ theo chính sách; người được quyền đọc log phải được giới hạn.
+**Never log raw access tokens, ID tokens, cookies, client secrets, passwords, private keys, or full sensitive PII** purely for debugging. Logs may record references, correlation IDs, and protected hashes/IDs per policy; restrict log read access.
 
-### Metrics vận hành
+### Operational metrics
 
-| Chỉ số | Giá trị phân tích |
+| Metric | Analytical value |
 | --- | --- |
-| **Authorization deny rate** | Phát hiện rule mới quá chặt, tấn công hoặc quyền cấp sai |
-| **PDP decision latency** | Đo thời gian đánh giá và ảnh hưởng hiệu năng |
-| **PEP enforcement coverage** | Tỷ lệ entrypoint/route/job có enforcement được xác minh |
-| **Indeterminate/timeout rate** | Chất lượng PIP/PDP, nhu cầu dự phòng |
-| **Stale decision rejection** | Số request bị từ chối vì policy/entitlement version cũ |
-| **JML revocation latency** | Từ sự kiện Leaver/Mover đến request cũ bị từ chối tại PEP |
-| **Cross-tenant deny events** | Phát hiện thao tác truy cập sai tenant |
-| **Obligation fulfillment rate** | Masking, audit, step-up thực sự hoàn thành |
-| **Privilege exception age** | Quyền ngoại lệ có owner và thời hạn hay chưa |
-| **Reconciliation drift** | Quyền đích khác desired state và tác động runtime |
+| **Authorization deny rate** | Spot overly strict new rules, attacks, or misprovisioned rights |
+| **PDP decision latency** | Measure evaluation time and performance impact |
+| **PEP enforcement coverage** | Proportion of entrypoints/routes/jobs with verified enforcement |
+| **Indeterminate/timeout rate** | PIP/PDP health and fallback requirements |
+| **Stale decision rejection** | Requests rejected due to outdated policy/entitlement version |
+| **JML revocation latency** | Time from Leaver/Mover event until old requests are denied at PEP |
+| **Cross-tenant deny events** | Detect cross-tenant access attempts |
+| **Obligation fulfillment rate** | Masking, auditing, step-up actually completed |
+| **Privilege exception age** | Whether exception rights have owners and expirations |
+| **Reconciliation drift** | Target rights diverging from desired state and runtime impact |
 
-**Deny tăng không nhất thiết là xấu.** Có thể policy mới vừa sửa lỗ hổng. Ngược lại, Permit rate cao không chứng minh an toàn; cần phân tích theo resource/action/risk tier và kiểm chứng kết quả.
+**Rising Denies are not necessarily bad.** A new policy may have just closed a vulnerability. Conversely, high Permit rates do not prove safety; analyze by resource/action/risk tier and verify actual outcomes.
 
-## 25. Tình huống thực tế: Finance Mover, token cũ và PEP
+## 25. Real-world scenario: Finance Mover, stale tokens, and the PEP
 
-Một doanh nghiệp có HRIS, IAM/IGA, IdP SSO, CRM và Finance API. Nhân viên **Lan** có `identityId=id-518`, ban đầu làm Sales với quyền xuất báo cáo khách hàng. Sau một đợt Mover, Lan chuyển sang Finance.
+An enterprise runs HRIS, IAM/IGA, IdP SSO, CRM, and a Finance API. Employee **Lan** has `identityId=id-518`, starting in Sales with permission to export customer reports. Following a Mover event, Lan transfers to Finance.
 
-### Giai đoạn A — Trước Mover
+### Phase A — Before Mover
 
-HRIS ghi `department=Sales`. IGA cấp role `SALES_AGENT`; CRM có nhóm `sales-export`. IdP phát access token/phiên hợp lệ. PEP tại CRM kiểm tra `customer:export` bằng kết quả PDP và role/scope của Lan, cho phép chỉ khi chính sách thỏa điều kiện.
+HRIS records `department=Sales`. IGA assigns `SALES_AGENT`; CRM has group `sales-export`. IdP issues valid access tokens/sessions. The CRM PEP evaluates `customer:export` via PDP results and Lan's roles/scopes, permitting only when policy conditions hold.
 
-### Giai đoạn B — Mover và quyền mới
+### Phase B — Mover and new rights
 
-HRIS phát event `sourceVersion=42` với ngày hiệu lực mới. IGA gỡ `SALES_AGENT`, cấp `FINANCE_REPORT_READER` và yêu cầu SCIM cập nhật nhóm tại SaaS. Nhưng một JWT cũ vẫn chứa role Sales, còn cache Permit ở CRM chưa hết TTL.
+HRIS emits event `sourceVersion=42` with a new effective date. IGA removes `SALES_AGENT`, grants `FINANCE_REPORT_READER`, and triggers SCIM to update SaaS groups. However, an old JWT still carries the Sales role, and CRM's Permit cache TTL hasn't expired.
 
-**Thiết kế PEP yếu:** CRM chỉ kiểm tra chữ ký JWT và `roles` trong token, cho phép tiếp tục export dù quyền trong IGA đã bị thu hồi.
+**Weak PEP design:** CRM checks only JWT signature and token `roles`, permitting exports to continue even though IGA revoked the privilege.
 
-**Thiết kế PEP có kiểm soát:** CRM kiểm tra entitlement/lifecycle version còn hợp lệ với nguồn tin cậy hoặc có cơ chế cache invalidation/revocation phù hợp, sau đó từ chối `customer:export`. Hệ thống đồng thời xử lý direct grant không do SCIM quản lý và rà soát session/token cũ. Mức độ tức thì phụ thuộc SLA và công nghệ, không tự tuyên bố mọi JWT mất hiệu lực khi SCIM trả thành công.
+**Controlled PEP design:** CRM checks current valid entitlement/lifecycle versions from trusted sources or uses proper cache invalidation/revocation, then denies `customer:export`. Meanwhile, the system cleans up direct grants unmanaged by SCIM and handles old sessions/tokens. Immediacy depends on SLA and technology—never claim SCIM success instantly invalidates every JWT.
 
-### Giai đoạn C — Truy cập Finance
+### Phase C — Finance access
 
-Lan gọi `GET /reports/584`, báo cáo thuộc pháp nhân VN với classification CONFIDENTIAL. PEP xác minh identity, tải metadata báo cáo ở server, gửi `report:read` đến PDP. PDP trả Permit kèm nghĩa vụ che số tài khoản ngân hàng và audit. PEP chỉ trả phiên bản đã mask, đúng scope tài nguyên.
+Lan calls `GET /reports/584`, belonging to legal entity VN with CONFIDENTIAL classification. The PEP verifies identity, loads server-side report metadata, and sends `report:read` to the PDP. The PDP returns Permit with obligations to mask bank account numbers and audit. The PEP returns only the masked payload within resource scope.
 
-Nếu Lan đổi ID sang một báo cáo của pháp nhân khác, PDP trả Deny hoặc không có Permit theo chính sách, và PEP không trả dữ liệu — dù token hợp lệ và role `FINANCE_REPORT_READER` có mặt.
+If Lan swaps the ID to a report from another legal entity, the PDP returns Deny or lacks Permit per policy, and the PEP withholds all data — even with a valid token and `FINANCE_REPORT_READER`.
 
-### Giai đoạn D — Leaver
+### Phase D — Leaver
 
-Sau đó Lan nghỉ việc. HRIS phát Leaver; IAM vô hiệu hóa IdP, thu hồi nhóm/account ở SaaS qua SCIM và xử lý phiên/credential. Finance API PEP vẫn phải kiểm tra trạng thái chính sách thích hợp, vì một access token tự chứa có thể còn hợp lệ theo `exp` sau logout. Những endpoint không được PEP bảo vệ được phát hiện qua kiểm thử bypass và đưa vào kế hoạch khắc phục.
+Later, Lan leaves the company. HRIS emits Leaver; IAM disables the IdP account, revokes SaaS groups/accounts via SCIM, and addresses sessions/credentials. The Finance API PEP must still check appropriate policy state, because self-contained access tokens can remain valid per `exp` post-logout. Endpoints unprotected by PEPs are uncovered by bypass testing and scheduled for remediation.
 
-**Kết quả mong muốn:** chính sách không chỉ “đúng trên giấy” mà **chặn hành động cũ, chỉ mở đúng báo cáo mới và thực sự từ chối truy cập sau Leaver**. Readback SCIM và thử API phải cùng được ghi nhận trong audit.
+**Desired outcome:** policies do not merely look “right on paper” — they **block old operations, open only new authorized reports, and genuinely refuse access post-Leaver**. Both SCIM readback and API probes must appear in audits.
 
-## 26. Những sai lầm phổ biến khi thiết kế PEP
+## 26. Common mistakes when designing PEPs
 
-**Sai lầm 1 — “PDP trả Permit là xong.”** Nếu ứng dụng quên chặn request hoặc bỏ qua obligation, policy không có hiệu lực.
+**Mistake 1 — “PDP returning Permit is enough.”** If the application forgets to block requests or skips obligations, the policy has no force.
 
-**Sai lầm 2 — “SSO login thành công nghĩa là có quyền.”** Authentication xác nhận credential/phiên; authorization phải dựa trên action/resource/policy.
+**Mistake 2 — “SSO login success means permission.”** Authentication verifies credentials/sessions; authorization depends on action/resource/policy.
 
-**Sai lầm 3 — “Gateway đã kiểm tra role, backend không cần kiểm tra nữa.”** Gateway có thể thiếu dữ liệu owner/tenant/classification; phải kiểm tra object-level tại chốt phù hợp.
+**Mistake 3 — “The gateway checked the role, so the backend doesn't have to.”** Gateways often lack owner/tenant/classification data; enforce object-level checks at the right checkpoint.
 
-**Sai lầm 4 — “Mọi JWT đúng chữ ký đều chấp nhận.”** Phải xác minh audience, issuer, thời gian, mục đích token và trạng thái quyền theo chính sách.
+**Mistake 4 — “Accept every JWT with a valid signature.”** Verify audience, issuer, time bounds, token purpose, and permission state per policy.
 
-**Sai lầm 5 — “Không lấy được policy thì tạm cho qua.”** Một đường fail-open có thể bị kẻ tấn công kích hoạt bằng việc gây lỗi PDP.
+**Mistake 5 — “If policy can't be fetched, let requests pass temporarily.”** A fail-open path can be deliberately triggered by attackers causing PDP faults.
 
-**Sai lầm 6 — “Obligation chỉ là đề xuất.”** Nếu hợp đồng định nghĩa bắt buộc, bỏ masking/audit/step-up là vi phạm policy.
+**Mistake 6 — “Obligations are just suggestions.”** When defined as mandatory by contract, skipping masking/auditing/step-up violates policy.
 
-**Sai lầm 7 — “Cache Permit theo user là đủ.”** Decision còn phụ thuộc action, resource, tenant, thời gian, policy và entitlement version.
+**Mistake 7 — “Caching Permit by user is sufficient.”** Decisions also depend on action, resource, tenant, time, policy, and entitlement versions.
 
-**Sai lầm 8 — “Chỉ cần lấy `tenantId` từ request.”** Client có thể sửa giá trị; PEP phải dựa vào resource và nguồn có thẩm quyền.
+**Mistake 8 — “Just read `tenantId` from the request.”** Clients can alter request fields; the PEP must rely on resources and authoritative sources.
 
-**Sai lầm 9 — “SCIM `active=false` hủy mọi API token.”** Deprovisioning và token lifecycle khác nhau; phải kiểm tra đường truy cập thực tế.
+**Mistake 9 — “SCIM `active=false` cancels every API token.”** Deprovisioning and token lifecycles are distinct; test actual access paths.
 
-**Sai lầm 10 — “Một lần check trước queue job là đủ mãi mãi.”** Công việc chạy sau có thể chịu trạng thái policy/JML mới; cần kiểm tra lại hoặc capability có phạm vi/hạn rõ.
+**Mistake 10 — “Checking once before queuing a job lasts forever.”** Deferred execution may hit updated policy/JML state; recheck or use tightly scoped/expiring capabilities.
 
-**Sai lầm 11 — “PEP chỉ áp dụng cho nhân viên.”** Service account, guest, ứng dụng và workload cũng cần authorization được kiểm soát.
+**Mistake 11 — “PEPs only apply to human employees.”** Service accounts, guests, apps, and workloads also require controlled authorization.
 
-**Sai lầm 12 — “Audit log nên chứa cả token để dễ điều tra.”** Ghi credential thật vào log tạo một nguồn rò rỉ mới.
+**Mistake 12 — “Audit logs should capture full tokens for debugging.”** Writing real credentials to logs creates a new leakage channel.
 
-**Sai lầm 13 — “Policy rollback luôn an toàn.”** Policy cũ có thể cho phép quyền vừa bị thu hồi; rollback phải giữ nguyên yêu cầu JML và kiểm soát rủi ro mới nhất.
+**Mistake 13 — “Policy rollback is always safe.”** Older policies might permit recently revoked permissions; rollbacks must preserve current JML requirements and risk controls.
 
-**Sai lầm 14 — “Ẩn nút thao tác là enforcement.”** UI có thể bị sửa/bỏ qua; API hoặc lớp dữ liệu phải chặn thực sự.
+**Mistake 14 — “Hiding action buttons is enforcement.”** UIs can be modified/bypassed; APIs or data layers must block for real.
 
-## 27. Checklist triển khai Policy Enforcement Point
+## 27. Policy Enforcement Point implementation checklist
 
-1. **Phạm vi:** đã liệt kê toàn bộ HTTP API, RPC, job, message consumer, database và admin path có tác động tới tài nguyên chưa?
-2. **Vị trí:** PEP nằm tại ranh giới không thể bypass; gateway, mesh, domain, data layer phối hợp có hợp đồng rõ ràng chưa?
-3. **Danh tính:** principal từ token/session/mTLS đã được xác minh issuer, audience, hạn và account binding chưa?
-4. **Input:** subject/action/resource/context có cấu trúc, trường quan trọng đến từ nguồn có thẩm quyền và có provenance chưa?
-5. **RBAC/ABAC:** đã tính role, direct grant, scope, tenant, resource owner, classification và SoD đúng chính sách chưa?
-6. **Decision:** PEP có chỉ cho Permit hợp lệ, xử lý Deny/NotApplicable/Indeterminate/Error rõ ràng không?
-7. **Obligations:** masking, row filter, step-up, audit/approval bắt buộc được áp đúng thời điểm không?
-8. **Resource-level:** kiểm tra được ID tài nguyên thực và mỗi phần tử bulk/stream, tránh BOLA/IDOR và cross-tenant không?
-9. **Chống bypass:** backend không bị gọi trực tiếp ngoài chốt; service-to-service và job async có policy tương đương không?
-10. **Lỗi và dự phòng:** PDP/PIP timeout có fail-safe phù hợp, không fail-open và có đường vận hành khẩn cấp đã phê duyệt không?
-11. **Caching:** cache key có đủ context, TTL phù hợp, invalidation khi JML/policy/resource đổi và đo được revocation latency không?
-12. **TOCTOU:** có đánh giá lại khi thực thi tác vụ kéo dài hoặc khi dữ liệu/identity đổi giữa check và use không?
-13. **Joiner:** chưa đến ngày bắt đầu hoặc chưa duyệt entitlement thì account tồn tại cũng không được truy cập sớm chứ?
-14. **Mover:** gỡ quyền cũ, cập nhật decision/cache và xử lý session/token còn claim cũ theo SLA chưa?
-15. **Leaver:** khóa mới ở IdP, deprovision SCIM, xử lý token/phiên/credential độc lập và PEP từ chối truy cập tồn dư chưa?
-16. **Guest/B2B:** resource organization có thể chặn theo hợp đồng/sponsor dù home IdP vẫn xác thực không?
-17. **Workload:** trust issuer/subject/audience, môi trường, service owner và scope được kiểm tra cho mỗi M2M action không?
-18. **Policy governance:** PAP có owner, version, approval, staging/shadow, canary, rollout và rollback an toàn không?
-19. **Kiểm thử:** unit PDP, integration PEP và JML E2E có test deny/bypass/failover/stale cache/SoD không?
-20. **Observability:** có audit decision **và enforcement thực tế**, metrics rủi ro, retry/partial và reconciliation mà không lộ secret không?
+1. **Scope:** are all HTTP APIs, RPCs, jobs, message consumers, databases, and admin paths touching resources inventoried?
+2. **Placement:** do PEPs sit at unbypassable boundaries, with clear contracts across gateway, mesh, domain, and data layers?
+3. **Identity:** are principals from tokens/sessions/mTLS verified for issuer, audience, expiry, and account binding?
+4. **Inputs:** are subject/action/resource/context structured, with critical fields from authoritative sources carrying provenance?
+5. **RBAC/ABAC:** are roles, direct grants, scopes, tenants, resource owners, classifications, and SoD computed accurately per policy?
+6. **Decision:** does the PEP allow only valid Permits and handle Deny/NotApplicable/Indeterminate/Error explicitly?
+7. **Obligations:** are mandatory masking, row filtering, step-up, and audit/approval enforced at the right time?
+8. **Resource-level:** are real resource IDs and every bulk/stream element verified to prevent BOLA/IDOR and cross-tenant leaks?
+9. **Anti-bypass:** can backends not be called directly around checkpoints; do service-to-service and async jobs have equivalent policies?
+10. **Failures and fallback:** do PDP/PIP timeouts fail safely without failing open, with approved emergency workflows?
+11. **Caching:** are cache keys complete in context, TTLs appropriate, invalidated on JML/policy/resource changes, and revocation latency measured?
+12. **TOCTOU:** are permissions re-evaluated for long-running tasks or when data/identity shifts between check and use?
+13. **Joiner:** are pre-start or unapproved accounts blocked from early access even when accounts exist?
+14. **Mover:** are old rights removed, decisions/caches updated, and stale-claim sessions/tokens handled within SLA?
+15. **Leaver:** are new IdP logins locked, SCIM deprovisioned, standalone tokens/sessions/credentials handled, and PEPs blocking residual access?
+16. **Guest/B2B:** can the resource organization block by contract/sponsor even if the home IdP still authenticates?
+17. **Workloads:** are trusted issuer/subject/audience, environment, service owner, and scope verified for every M2M action?
+18. **Policy governance:** does PAP have owners, versions, approvals, staging/shadow, canary, safe rollout, and safe rollback?
+19. **Testing:** do PDP unit, PEP integration, and JML E2E suites test denies, bypasses, failover, stale caches, and SoD?
+20. **Observability:** are both decisions **and actual enforcement**, risk metrics, retries/partials, and reconciliation logged without exposing secrets?
 
-**Policy Enforcement Point là nơi chính sách được biến thành hành động kiểm soát có thể kiểm chứng.** Một hệ thống PBAC tốt không dừng ở việc PDP tính đúng Permit hay Deny: PEP phải bảo vệ mọi đường truy cập, dùng dữ liệu đáng tin, ràng buộc quyết định với subject/action/resource/context, thực thi nghĩa vụ và phản ứng an toàn với lỗi, cache hay race condition. Khi kết nối với IdP/SSO, SCIM, RBAC/ABAC, IGA, tài khoản dịch vụ và các sự kiện **Joiner–Mover–Leaver**, PEP giúp tổ chức thực hiện **đúng người, đúng quyền, đúng tài nguyên, đúng thời điểm — và chặn quyền truy cập khi không còn hợp lệ**.
+**The Policy Enforcement Point is where policies become verifiable access controls.** A strong PBAC system does not stop at a PDP computing Permit or Deny: PEPs must cover every access path, rely on trusted data, bind decisions to subject/action/resource/context, enforce obligations, and respond safely to failures, caches, or race conditions. Connected to IdP/SSO, SCIM, RBAC/ABAC, IGA, service accounts, and **Joiner–Mover–Leaver** events, PEPs help organizations achieve **the right person, right permissions, right resources, right time — and block access once no longer valid**.

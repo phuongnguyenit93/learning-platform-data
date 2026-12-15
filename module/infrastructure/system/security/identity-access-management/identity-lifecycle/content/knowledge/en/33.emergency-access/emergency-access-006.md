@@ -1,250 +1,250 @@
-# Giám sát phiên khẩn cấp trong IAM: theo dõi break-glass, bảo toàn bằng chứng và kết thúc đặc quyền an toàn
+# Emergency Session Monitoring in IAM: Tracking Break-Glass, Preserving Evidence, and Safely Closing Privileges
 
-**Giám sát phiên khẩn cấp (emergency session monitoring)** là tập hợp hoạt động **quan sát, ghi nhận, cảnh báo, đánh giá và đối soát** những phiên truy cập được mở theo cơ chế **emergency access/break-glass** khi tổ chức cần xử lý sự cố nghiêm trọng hoặc khôi phục khả năng vận hành. Phiên khẩn cấp thường mang quyền lớn, được sử dụng ngoài workflow thông thường hoặc khi một phần hạ tầng xác thực/quản trị không khả dụng; vì vậy nó cần **kiểm soát được ai thực hiện, thực hiện việc gì, trên tài nguyên nào, trong khoảng thời gian nào và quyền còn lại gì sau khi kết thúc**.
+**Emergency session monitoring** is the set of activities for **observing, recording, alerting, evaluating, and reconciling** access sessions opened under **emergency access/break-glass** mechanisms when an organization must handle severe incidents or restore operations. Emergency sessions typically carry high privileges, occur outside routine workflows, or run when part of the authentication/administration infrastructure is unavailable; therefore, they require **controls tracking who acted, what they did, on which resources, during which timeframe, and what privileges remain afterward**.
 
-Ví dụ, một sự cố làm hệ thống IAM/SSO không thể đăng nhập thông thường. Người vận hành đã được chỉ định sử dụng phương án emergency access để khôi phục dịch vụ xác thực. Kết quả tốt không chỉ là “SSO đã chạy lại” mà còn gồm **bằng chứng phiên khẩn cấp thuộc ai, các thao tác có đúng mục đích, cảnh báo có được xử lý, credential/phiên có được thu hồi hoặc bảo vệ lại, và các thay đổi được hậu kiểm**.
+For instance, an outage prevents normal logins to the IAM/SSO system. A designated operator uses an emergency access method to restore the authentication service. A good outcome is not merely "SSO works again," but also **evidence proving whom the emergency session belonged to, that actions matched purpose, that alerts were handled, that credentials/sessions were revoked or re-secured, and that changes underwent post-incident review**.
 
-Bài học thuộc chương **Emergency access** của mô-đun **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE**, tập trung **quản lý vòng đời danh tính (IAM) theo Joiner–Mover–Leaver**: từ xác minh, tạo tài khoản và cấp quyền đến điều chỉnh khi đổi vai trò, rà soát và thu hồi khi rời tổ chức. Giám sát phiên khẩn cấp liên kết **IdP/SSO, PAM/PIM, SCIM, RBAC/ABAC, các tài khoản dịch vụ/workload, kiểm toán và giảm quyền truy cập tồn dư**.
+This lesson belongs to the **Emergency access** chapter of the **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE** module, focusing on **Joiner–Mover–Leaver IAM lifecycle management**: from verification, account creation, and provisioning through role-change adjustments, reviews, and offboarding revocation. Emergency session monitoring links **IdP/SSO, PAM/PIM, SCIM, RBAC/ABAC, service/workload accounts, auditing, and reducing residual access**.
 
-**Nguyên tắc cốt lõi:** **Break-glass là một ngoại lệ được thiết kế trước, không phải quyền bỏ qua mọi kiểm soát.** Giám sát cần hoạt động tốt trong điều kiện bình thường và có **phương án suy giảm an toàn** khi hệ thống trung tâm gặp sự cố. **“Đã ghi hình phiên” không đồng nghĩa “mọi hành động đều an toàn”**, và **“đã đóng ticket khẩn cấp” không đồng nghĩa “mọi quyền, token và phiên còn sót đã hết hiệu lực”**.
+**Core principle:** **Break-glass is a pre-designed exception, never permission to bypass all controls.** Monitoring must work well under normal conditions and provide **safe degradation** when central systems fail. **"Session recorded" does not mean "every action was safe,"** and **"emergency ticket closed" does not mean "all lingering privileges, tokens, and sessions lost validity."**
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích giám sát phiên emergency access và phân biệt **xác thực, cấp quyền, ghi nhật ký, ghi hình, cảnh báo, can thiệp và hậu kiểm**.
-2. Xác định các đối tượng phải gắn với phiên: **actor, subject/account, emergency identity, ticket/incident, target, action, scope, thời gian và policy version**.
-3. Mô tả các điểm thu thập giám sát: **PAM/bastion, IdP, PIM, hệ điều hành, cloud audit, API/PEP, database, workload và SIEM**.
-4. Thiết kế kiểm soát **trước–trong–sau phiên**: kích hoạt, theo dõi, cảnh báo, chấm dứt, khóa/rotate credential và readback quyền hiệu dụng.
-5. Phân biệt **monitoring/recording** với **prevention/enforcement** và nhận diện đường truy cập ngoài PAM/SSO.
-6. Phân loại sự kiện nguy hiểm như **vượt phạm vi, tăng quyền, thay policy, vô hiệu log, truy xuất dữ liệu lớn, truy cập chéo tenant và dùng quá hạn**.
-7. Bảo vệ **tính toàn vẹn, tính sẵn có, bí mật và giá trị chứng cứ** của log/recording, kể cả khi hạ tầng giám sát bị suy giảm.
-8. Xử lý giám sát phiên emergency access của **human privileged account, shared/legacy account và service/workload identity**.
-9. Liên kết hậu kiểm với **Joiner–Mover–Leaver**, quyền đặc quyền tồn dư, credential, session/token và ownership.
-10. Xây dựng checklist, tình huống và chỉ số để chứng minh phiên đã được **sử dụng đúng mục đích và đóng an toàn**.
+1. Explain emergency access session monitoring and distinguish **authentication, authorization, logging, recording, alerting, intervention, and post-incident review**.
+2. Identify entities that must bind to a session: **actor, subject/account, emergency identity, ticket/incident, target, action, scope, time, and policy version**.
+3. Describe monitoring collection points: **PAM/bastion, IdP, PIM, operating systems, cloud audit, API/PEP, databases, workloads, and SIEM**.
+4. Design **pre–during–post-session** controls: activation, tracking, alerting, termination, credential locking/rotation, and effective-privilege readback.
+5. Distinguish **monitoring/recording** from **prevention/enforcement** and identify access paths outside PAM/SSO.
+6. Classify dangerous events such as **scope overreach, privilege escalation, policy edits, log disabling, bulk data export, cross-tenant access, and post-expiry use**.
+7. Protect the **integrity, availability, confidentiality, and evidentiary value** of logs/recordings, even when monitoring infrastructure is degraded.
+8. Handle emergency session monitoring across **human privileged accounts, shared/legacy accounts, and service/workload identities**.
+9. Link post-incident review with **Joiner–Mover–Leaver**, residual privileges, credentials, sessions/tokens, and ownership.
+10. Build checklists, scenarios, and metrics proving sessions were **used properly and closed safely**.
 
-## 2. Phiên khẩn cấp khác phiên quản trị thường như thế nào?
+## 2. How Do Emergency Sessions Differ from Routine Admin Sessions?
 
-**Phiên quản trị thông thường** phục vụ hoạt động được lập kế hoạch hoặc hỗ trợ vận hành; có thể đi qua workflow phê duyệt, IdP/SSO, MFA và PAM/PIM như thường lệ.
+**Routine administrative sessions** serve planned operations or support tasks; they pass through normal approval workflows, IdP/SSO, MFA, and PAM/PIM.
 
-**Phiên khẩn cấp** là phiên được sử dụng theo **quy trình ngoại lệ đã định nghĩa** khi có nhu cầu bảo vệ/khôi phục hệ thống khẩn cấp, chẳng hạn:
+**Emergency sessions** are opened under a **defined exception procedure** when urgent protection or system recovery is needed, such as:
 
-- IdP hoặc MFA thông thường không khả dụng.
-- Công cụ PAM/PIM trung tâm bị gián đoạn và cần truy cập phục hồi.
-- Lỗi hạ tầng trọng yếu cần thao tác ngoài quy trình thay đổi thông thường.
-- Sự cố bảo mật đòi hành động nhanh để chặn ảnh hưởng hoặc phục hồi.
-- Đường quản trị chuẩn đã bị hỏng hoặc thiếu một phụ thuộc thiết yếu.
+- Normal IdP or MFA is unavailable.
+- Central PAM/PIM tooling is disrupted and recovery access is required.
+- Critical infrastructure failure requires operations outside standard change windows.
+- Security incidents demand rapid action to contain impact or restore services.
+- Standard admin paths broke or lost an essential dependency.
 
-**Không phải mọi phiên ngoài giờ đều là phiên khẩn cấp.** Một đợt bảo trì có lịch 02:00 vẫn có thể là quyền quản trị thông thường. Ngược lại, phiên lúc 10:00 có thể là break-glass nếu hệ thống đang sự cố và quy trình emergency access được kích hoạt đúng điều kiện.
+**Not every after-hours session is an emergency session.** Planned maintenance at 02:00 can still use routine administrative access. Conversely, a session at 10:00 can be break-glass if systems are down and emergency access workflows were properly triggered.
 
-### 2.1. Ba thứ phải tách ra
+### 2.1. Four Elements to Separate
 
-| Khái niệm | Trả lời câu hỏi | Ví dụ |
+| Concept | Question Answered | Example |
 |---|---|---|
-| **Emergency authorization** | Vì sao được dùng đường khẩn cấp, ai có thẩm quyền? | Incident INC-204, người trực ứng cứu được chỉ định |
-| **Emergency session** | Phiên/kết nối cụ thể bắt đầu, thực hiện và kết thúc thế nào? | Phiên SSH/Bastion hoặc cloud console |
-| **Session monitoring** | Quan sát, phát hiện và chứng minh hoạt động gì? | Login event, command/API audit, alert, recording |
-| **Post-use review** | Hoạt động có đúng mục đích và các quyền đã được đóng chưa? | Phê duyệt hậu kiểm, readback và rotation |
+| **Emergency authorization** | Why use the emergency path, and who authorized it? | Incident INC-204, designated on-call responder |
+| **Emergency session** | How did the specific session/connection start, run, and end? | SSH/Bastion or cloud console session |
+| **Session monitoring** | What observes, detects, and proves activity? | Login events, command/API audits, alerts, recordings |
+| **Post-use review** | Did activity fit the purpose and were privileges closed? | Post-incident approval, readback, and rotation |
 
-**Một approval không phải là session**, và **một session record không tự chứng minh việc kích hoạt đã được phê duyệt**. Cần liên kết dữ liệu của cả ba tầng.
+**An approval is not a session**, and **a session record alone does not prove activation was approved**. Data across all layers must be linked.
 
-## 3. Vì sao phải giám sát chặt khi emergency access được kích hoạt?
+## 3. Why Monitor Closely When Emergency Access Is Activated?
 
-Trong tình huống khẩn cấp, tổ chức thường chịu áp lực thời gian, hạ tầng có thể suy giảm và người vận hành cần thao tác với quyền rất lớn. Đó cũng là thời điểm dễ xuất hiện:
+During emergencies, teams face intense time pressure, infrastructure may be degraded, and operators wield broad privileges. These conditions invite:
 
-- **Lạm dụng đặc quyền:** Dùng emergency role cho nhiệm vụ không nằm trong sự cố.
-- **Sai sót do áp lực:** Xóa nhầm dữ liệu, sửa nhầm tenant, áp thay đổi quá rộng.
-- **Chiếm quyền phiên:** Credential hoặc token khẩn cấp bị dùng bởi người không có thẩm quyền.
-- **Mất giám sát:** Một phần SIEM, IdP, PAM hoặc mạng truyền log không còn hoạt động.
-- **Thiếu quy trách nhiệm:** Nhiều người biết mật khẩu break-glass hoặc cùng dùng tài khoản dùng chung.
-- **Persistence sau sự cố:** Role, key, session hoặc đường truy cập emergency vẫn còn sau khôi phục.
-- **Che dấu hành động:** Người có quyền cao có thể cố tắt audit hoặc sửa chính sách ghi log.
-- **Rò rỉ dữ liệu:** Dùng quyền rộng để đọc/export secret hay dữ liệu không liên quan.
+- **Privilege abuse:** using an emergency role for non-incident tasks.
+- **Errors under pressure:** deleting wrong data, editing the wrong tenant, applying overly broad changes.
+- **Session hijacking:** emergency credentials or tokens used by unauthorized parties.
+- **Blind spots:** parts of SIEM, IdP, PAM, or log transport failing.
+- **Weak accountability:** multiple people knowing the break-glass password or sharing generic accounts.
+- **Post-incident persistence:** roles, keys, sessions, or emergency paths surviving recovery.
+- **Concealing actions:** high-privilege operators disabling auditing or altering log retention.
+- **Data leakage:** leveraging broad privileges to read/export unrelated secrets or data.
 
-**Giám sát giúp phát hiện, điều tra và điều phối phản ứng**, nhưng không thay thế **least privilege, MFA khi khả dụng, hạn thời gian, phê duyệt phù hợp và bảo vệ tài nguyên ở PEP/API/target**.
+**Monitoring enables detection, investigation, and coordinated response**, yet does not replace **least privilege, MFA where available, time bounds, proper approvals, and resource protection at PEPs/APIs/targets**.
 
-## 4. Mục tiêu kiểm soát: an toàn và khả năng khôi phục phải cùng tồn tại
+## 4. Control Objectives: Safety and Recoverability Must Coexist
 
-Một thiết kế chỉ tập trung “mọi thao tác phải đi qua PAM” có thể tạo **single point of failure**: khi PAM bị sự cố, người vận hành không thể khôi phục chính PAM. Ngược lại, một đường emergency access không được kiểm soát có thể trở thành **cửa hậu thường trực**.
+Designs focused solely on "everything must go through PAM" can create a **single point of failure**: when PAM breaks, operators cannot recover PAM itself. Conversely, ungoverned emergency paths become **standing backdoors**.
 
-Cần cân bằng:
+Balance carefully:
 
-| Mục tiêu | Cách tiếp cận | Điều cần tránh |
+| Objective | Approach | Pitfall to Avoid |
 |---|---|---|
-| **Availability** | Có đường emergency độc lập với thành phần có thể hỏng | Phụ thuộc chính hệ thống đang bị sự cố để đăng nhập phục hồi |
-| **Accountability** | Gắn actor với emergency identity, incident và session | Một shared password không thể quy trách nhiệm |
-| **Least privilege** | Scope theo target/action khi kỹ thuật cho phép | Dùng global admin cho mọi sự cố |
-| **Monitoring** | Nhật ký đa nguồn, cảnh báo và bằng chứng độc lập | Chỉ tin bản ghi tại target mà admin có thể xóa |
-| **Timely response** | Cảnh báo bất thường, người trực giám sát, can thiệp | Ghi hình nhưng không ai xem hoặc xử lý |
-| **Safe closure** | Thu hồi grant/credential/session, readback, review thay đổi | Đóng incident rồi để quyền tồn dư |
-| **Privacy** | Giảm dữ liệu, phân quyền xem recording, retention | Thu thập token/password/PII tùy tiện |
+| **Availability** | Maintain emergency path independent of failure-prone components | Relying on the broken system itself to log in and fix it |
+| **Accountability** | Bind actors to emergency identities, incidents, and sessions | Unattributed shared passwords |
+| **Least privilege** | Scope by target/action where technically feasible | Defaulting to global admin for every incident |
+| **Monitoring** | Multi-source logs, alerts, and independent evidence | Trusting only target-local logs an admin can delete |
+| **Timely response** | Anomaly alerts, active responders, intervention authority | Recording sessions nobody watches or acts upon |
+| **Safe closure** | Revoke grants/credentials/sessions, readback, review changes | Closing incidents while leaving residual access |
+| **Privacy** | Data minimization, recording access control, retention | Capturing tokens/passwords/PII indiscriminately |
 
-**Không có cấu hình duy nhất cho mọi tổ chức.** Một trung tâm dữ liệu, cloud tenant và ứng dụng nghiệp vụ có dependency/điểm kiểm soát khác nhau. Các đường khẩn cấp phải được **đánh giá trước sự cố và diễn tập định kỳ theo chính sách**.
+**No single configuration fits every organization.** Data centers, cloud tenants, and business applications differ in dependencies and control points. Emergency paths must be **assessed before incidents and drilled periodically per policy**.
 
-## 5. Các thành phần của một phiên khẩn cấp cần được theo dõi
+## 5. Components of an Emergency Session to Track
 
-Một bản mô tả tốt nên phân biệt:
+A good record distinguishes:
 
-| Thành phần | Ý nghĩa | Ví dụ |
+| Component | Meaning | Example |
 |---|---|---|
-| **Actor** | Người thật hoặc automation thực hiện thao tác | Nhân viên trực ứng cứu P-2048 |
-| **Subject/account** | Identity/account mà target thực sự chấp nhận | `emergency-admin-02` |
-| **Emergency role/grant** | Quyền khẩn cấp đang được dùng | `directory.recovery.admin` |
-| **Incident/change** | Căn cứ kích hoạt | `INC-204` |
-| **Target/resource** | Hệ thống, máy, tenant, dữ liệu | IdP management node, tenant-A |
-| **Connection/session ID** | Định danh phiên có thể truy vết | `SES-8801` |
-| **Start/stop time** | Mốc bắt đầu và kết thúc thực tế | Timestamp kèm UTC/offset |
-| **Action** | Hành động được thực hiện | Thay cấu hình, restart service |
-| **Authorization evidence** | Approval, break-glass policy, người trực | `EMG-POL-v5` |
-| **Monitoring sources** | Nhật ký/recording nào có sẵn | Bastion, host audit, API, SIEM |
-| **Result/impact** | Hệ thống thay đổi thế nào | SSO trở lại hoạt động |
-| **Closeout evidence** | Phiên/quyền/credential được xử lý ra sao | Target readback, secret rotation |
+| **Actor** | Real human or automation executing actions | On-call responder P-2048 |
+| **Subject/account** | Identity/account actually accepted by the target | `emergency-admin-02` |
+| **Emergency role/grant** | Active emergency privilege | `directory.recovery.admin` |
+| **Incident/change** | Basis for activation | `INC-204` |
+| **Target/resource** | System, host, tenant, data | IdP management node, tenant-A |
+| **Connection/session ID** | Traceable session identifier | `SES-8801` |
+| **Start/stop time** | Actual start and end timestamps | Timestamps with UTC/offset |
+| **Action** | Operations executed | Config edits, service restarts |
+| **Authorization evidence** | Approval, break-glass policy, on-call duty | `EMG-POL-v5` |
+| **Monitoring sources** | Available logs/recordings | Bastion, host audit, API, SIEM |
+| **Result/impact** | How the system changed | SSO restored |
+| **Closeout evidence** | How sessions/privileges/credentials were handled | Target readback, secret rotation |
 
-### 5.1. Actor không nhất thiết trùng account trên target
+### 5.1. Actor Need Not Match Target Account
 
-Trong legacy system, một người có thể dùng tài khoản `root` hoặc `emergency-admin`. Audit chỉ ghi `user=root` **không đủ quy trách nhiệm cho cá nhân**. Phải có **cơ chế liên kết actor–session–target account**, chẳng hạn đăng ký yêu cầu có xác thực, credential checkout có owner hoặc broker kiểm danh tính.
+In legacy systems, someone may log in as `root` or `emergency-admin`. Audits showing only `user=root` **do not establish individual accountability**. Establish **actor–session–target account correlation**, such as authenticated requests, owned credential checkouts, or identity-aware brokers.
 
-Nếu không thể đạt attribution đầy đủ khi hạ tầng suy giảm, **phải ghi nhận giới hạn bằng chứng**, không suy đoán người thực hiện từ tên account.
+If full attribution is impossible during infrastructure degradation, **document evidence limitations explicitly** rather than guessing the actor from an account name.
 
-## 6. Kiến trúc giám sát tham chiếu
+## 6. Reference Monitoring Architecture
 
 ~~~mermaid
 flowchart TD
-    INC["Incident / Emergency declaration<br/>Mục đích + owner + phạm vi"] --> E["Emergency authorization<br/>Actor, account, TTL, policy"]
+    INC["Incident / Emergency declaration<br/>Purpose + owner + scope"] --> E["Emergency authorization<br/>Actor, account, TTL, policy"]
     ID["Identity source / IAM<br/>JML + authorized responders"] --> E
-    E --> BR["PAM/Bastion hoặc<br/>đường phục hồi dự phòng"]
+    E --> BR["PAM/Bastion or<br/>fallback recovery path"]
     BR --> PEP["PEP / Target enforcement<br/>RBAC/ABAC, resource scope"]
-    PEP --> T["IdP / Cloud / OS / DB / App<br/>Tài nguyên cần phục hồi"]
-    BR --> L1["Session metadata / recording<br/>Nếu khả dụng"]
+    PEP --> T["IdP / Cloud / OS / DB / App<br/>Target resources to recover"]
+    BR --> L1["Session metadata / recording<br/>When available"]
     T --> L2["Native target audit<br/>Command / API / config"]
     E --> L3["Approval + activation log"]
-    L1 --> SEC["Log pipeline / SIEM<br/>Cảnh báo và correlation"]
+    L1 --> SEC["Log pipeline / SIEM<br/>Alerting and correlation"]
     L2 --> SEC
     L3 --> SEC
-    SEC --> ON["SOC / Security / Incident lead<br/>Giám sát và can thiệp"]
+    SEC --> ON["SOC / Security / Incident lead<br/>Monitoring and intervention"]
     T --> VER["Post-use verification<br/>Session, role, credential, token"]
     ON --> VER
-    VER --> AUD["Audit evidence + closeout<br/>Unresolved exception nếu có"]
+    VER --> AUD["Audit evidence + closeout<br/>Unresolved exceptions if any"]
 ~~~
 
-**Mô hình là logic**, không phải yêu cầu nhất thiết phải triển khai mỗi khối thành một dịch vụ riêng. Trong tình huống **PAM/IdP/SIEM bị lỗi**, đường dự phòng cần được thiết kế **không phụ thuộc tuyệt đối vào thành phần đang hỏng**, trong khi vẫn cố gắng giữ **log cục bộ được bảo vệ, bản ghi dự phòng, nhân chứng/dual control hoặc cơ chế chuyển log khi phục hồi**.
+**This model is logical**, not a requirement to deploy every box as a separate service. During **PAM/IdP/SIEM outages**, fallback paths must avoid **absolute reliance on broken components**, while still preserving **protected local logs, fallback records, witnesses/dual control, or post-recovery log forwarding**.
 
-### 6.1. Monitoring cần đa nguồn
+### 6.1. Monitoring Needs Multiple Sources
 
-Một điểm thu thập duy nhất thường không đủ:
+A single collection point rarely suffices:
 
-- PAM broker có thể biết **ai mở phiên**, nhưng không biết hết API gọi trực tiếp từ máy.
-- Cloud audit biết **API đổi policy**, nhưng không chắc ai đang ngồi sau shared account nếu chưa có correlation.
-- Ghi hình RDP có thể thấy màn hình, nhưng khó chứng minh mọi thay đổi của service chạy nền.
-- Host audit có thể ghi command, nhưng quyền root có thể ảnh hưởng tính nguyên vẹn log cục bộ.
+- A PAM broker knows **who opened a session**, yet may miss API calls made directly from a host.
+- Cloud audits show **API policy changes**, yet may not identify who sat behind a shared account without correlation.
+- RDP screen recording shows visuals, yet struggles to prove background service modifications.
+- Host audits record commands, yet `root` rights can jeopardize local log integrity.
 
-Nên phối hợp **identity/authorization log, session metadata, native audit, application action logs và hạ tầng log độc lập** phù hợp rủi ro.
+Combine **identity/authorization logs, session metadata, native audits, app action logs, and independent log infrastructure** aligned to risk.
 
-## 7. Vòng đời phiên: trước, trong và sau emergency access
+## 7. Session Lifecycle: Before, During, and After Emergency Access
 
 ~~~mermaid
 sequenceDiagram
     autonumber
-    actor O as Người ứng cứu
+    actor O as Responder
     participant I as Incident lead / Approver
     participant E as Emergency access control
-    participant P as PAM/Bastion hoặc fallback
+    participant P as PAM/Bastion or fallback
     participant T as Target / API
     participant M as Monitoring / SOC
     participant V as Verification / Audit
 
-    O->>I: Nêu sự cố, nhiệm vụ, target, thời hạn
-    I-->>E: Xác nhận kích hoạt theo emergency policy
-    E->>E: Kiểm actor, eligibility, scope, TTL
-    E->>P: Cấp đường truy cập đã kiểm soát
+    O->>I: State incident, task, target, duration
+    I-->>E: Confirm activation per emergency policy
+    E->>E: Check actor, eligibility, scope, TTL
+    E->>P: Grant controlled access path
     P-->>M: Session start, actor, incident, target
-    O->>P: Thực hiện công việc khẩn cấp
-    P->>T: Thao tác trên tài nguyên
+    O->>P: Perform emergency tasks
+    P->>T: Execute operations on resources
     T-->>M: API/host/config events
-    M-->>I: Cảnh báo nếu vượt scope/rủi ro
-    O->>P: Kết thúc phiên
+    M-->>I: Alert on out-of-scope/risky actions
+    O->>P: End session
     P-->>M: Session end
-    E->>T: Revoke role/credential khi thích hợp
-    V->>T: Readback, verify sessions/tokens/grants
-    T-->>V: Kết quả hiện hành
-    V-->>I: Hậu kiểm hành động và quyền tồn dư
-    I-->>V: Xác nhận đóng hoặc mở exception
+    E->>T: Revoke roles/credentials as appropriate
+    V->>T: Read back, verify sessions/tokens/grants
+    T-->>V: Current observed state
+    V-->>I: Post-review actions and residual privileges
+    I-->>V: Confirm closure or open exception
 ~~~
 
-**Không phải mọi emergency đều có approval đồng bộ** trước khi hành động. Quy trình tổ chức có thể cho **kích hoạt khẩn cấp theo điều kiện được thiết kế trước**, kèm **thông báo tức thời, giám sát độc lập và hậu kiểm bắt buộc**. Không nên mô tả “approval đã có” nếu thực tế mới là **post-use approval pending**.
+**Not every emergency has synchronous pre-approval** before acting. Organizational workflows may allow **pre-designed conditional emergency activation**, paired with **instant alerts, independent monitoring, and mandatory post-review**. Never mark "approved" if in fact it is **post-use approval pending**.
 
-## 8. Trước phiên: kiểm tra căn cứ khẩn cấp và người thực hiện
+## 8. Pre-Session: Verifying Emergency Grounds and Executor
 
-Giám sát tốt bắt đầu **trước khi kết nối target**:
+Good monitoring starts **before connecting to the target**:
 
-1. **Xác minh incident:** ID, thời điểm, ảnh hưởng, mục đích khôi phục.
-2. **Xác định actor:** Identity, đơn vị, ca trực, quyền được phép dùng break-glass.
-3. **Xác định account/credential:** Emergency account nào, có owner và kiểm soát bảo vệ không.
-4. **Giới hạn target/action:** Chỉ những hệ thống và thao tác cần cho mục đích.
-5. **Giới hạn thời gian:** Session/activation TTL và điều kiện kết thúc sớm.
-6. **Đặt cơ chế giám sát:** Native logs, PAM recording, alert receiver, fallback nếu một luồng mất.
-7. **Gắn correlation:** Incident ID, activation ID, session ID và change ticket khi có.
-8. **Đặt trách nhiệm:** Ai trực giám sát, ai quyết định can thiệp, ai hậu kiểm.
-9. **Kiểm tính sẵn có:** Đường phục hồi có thực sự hoạt động khi IdP/PAM bị lỗi?
-10. **Bảo vệ bí mật:** Không dán credential/OTP/private key vào ticket hoặc bản ghi không được bảo vệ.
+1. **Verify incident:** ID, timestamp, impact, recovery goal.
+2. **Identify actor:** identity, unit, on-call shift, break-glass eligibility.
+3. **Identify account/credential:** which emergency account, verified owner and safeguards.
+4. **Bound target/actions:** only systems and actions needed for the goal.
+5. **Bound time:** session/activation TTL and early termination criteria.
+6. **Set monitoring:** native logs, PAM recording, alert recipients, fallbacks if one stream drops.
+7. **Attach correlation:** incident ID, activation ID, session ID, and change ticket if any.
+8. **Assign accountability:** who monitors live, who intervenes, who post-reviews.
+9. **Verify availability:** does the recovery path actually work if IdP/PAM fail?
+10. **Protect secrets:** never paste credentials/OTPs/private keys into tickets or unprotected records.
 
-### 8.1. “Đúng người” khác “đúng tài khoản”
+### 8.1. "Right Person" Differs from "Right Account"
 
-Một emergency account có thể đăng nhập được vì credential hợp lệ, nhưng chưa chứng minh **người cụ thể đang sử dụng đúng được phép**. Khi hệ thống bình thường suy giảm, cần phương án **out-of-band xác minh actor** đã được thiết kế sẵn; nếu không thể xác nhận tuyệt đối, phải ghi rõ mức chắc chắn và áp kiểm soát bổ sung theo rủi ro.
+An emergency account can sign in with a valid credential without proving **the authorized individual is behind it**. When normal systems degrade, use pre-designed **out-of-band actor verification**; if absolute confirmation is impossible, record the confidence level and apply risk-based supplemental controls.
 
-## 9. Trong phiên: giám sát những sự kiện nào?
+## 9. During Session: Which Events to Monitor?
 
-Một chương trình session monitoring nên ưu tiên **sự kiện có tác động bảo mật**.
+Session monitoring programs should prioritize **security-impacting events**.
 
-| Nhóm sự kiện | Dữ liệu quan sát | Cảnh báo cần cân nhắc |
+| Event Group | Observed Data | Alerts to Consider |
 |---|---|---|
-| **Activation/login** | Actor, account, factor, source, time, session | Đăng nhập ngoài quy trình hoặc đồng thời bất thường |
-| **Scope/target access** | Target ID, tenant, environment, role | Kết nối target không thuộc incident |
-| **Policy/identity changes** | Tạo user, gán role, đổi MFA/SSO config | Tự mở quyền, thay trust hoặc loại bỏ kiểm soát |
-| **Credential operations** | Truy cập vault, rotate key, tạo credential | Đọc secret không thuộc nhiệm vụ hoặc tạo key dài hạn |
-| **Infrastructure operations** | Deploy, restart, firewall, cluster config | Thay đổi ảnh hưởng nhiều hệ thống ngoài mục tiêu |
-| **Data operations** | Read/export/delete bulk, backup, restore | Export nhạy cảm, xóa hoặc thay retention |
-| **Audit modifications** | Tắt agent, đổi logging config, xóa dữ liệu audit | Nghi vấn che giấu hoạt động |
-| **Delegation/lateral movement** | Tạo session/account/role khác | Mở rộng actor/target ngoài phê duyệt |
-| **Session lifecycle** | Idle, reconnect, concurrent use, logout | Phiên kéo dài sau TTL, nối lại không có căn cứ |
-| **Monitoring health** | Log agent, broker, collector, timestamp | Mất log đúng lúc privileged activity tăng |
-| **Emergency status** | Incident open/closed, control mode | Phiên vẫn active sau khi sự cố được đóng |
+| **Activation/login** | Actor, account, factor, source, time, session | Sign-in outside workflow or anomalous concurrency |
+| **Scope/target access** | Target ID, tenant, environment, role | Connecting to targets outside the incident |
+| **Policy/identity changes** | Creating users, assigning roles, editing MFA/SSO config | Self-granting rights, altering trusts, removing controls |
+| **Credential operations** | Vault access, key rotation, credential creation | Reading unrelated secrets or minting long-lived keys |
+| **Infrastructure operations** | Deploys, restarts, firewall, cluster config | Changes impacting unrelated systems |
+| **Data operations** | Bulk read/export/delete, backup, restore | Sensitive exports, deletions, retention edits |
+| **Audit modifications** | Stopping agents, editing log config, deleting audits | Suspected activity concealment |
+| **Delegation/lateral movement** | Creating secondary sessions/accounts/roles | Expanding actors/targets beyond approval |
+| **Session lifecycle** | Idle, reconnect, concurrent use, logout | Sessions lasting past TTL, unjustified reconnects |
+| **Monitoring health** | Log agents, brokers, collectors, timestamps | Log loss coinciding with elevated activity |
+| **Emergency status** | Incident open/closed, control mode | Sessions staying active after incident closure |
 
-**Không ghi mật khẩu hoặc token nguyên văn** chỉ để đạt “khả năng quan sát”. Nên ghi **sự kiện và tham chiếu** đủ cho truy vết, hạn chế thu thập nội dung nhạy cảm không cần thiết.
+**Never log plaintext passwords or tokens** solely for "observability." Record **events and references** sufficient for traceability while curbing unnecessary sensitive content.
 
-## 10. Ghi log, ghi hình và giám sát trực tiếp khác nhau ra sao?
+## 10. How Logging, Recording, and Live Monitoring Differ
 
-| Kiểm soát | Giá trị | Giới hạn |
+| Control | Value | Limitation |
 |---|---|---|
-| **Session start/end metadata** | Biết ai kết nối đâu, khi nào, bao lâu | Không chỉ ra mọi hành động trong phiên |
-| **Command/audit logs** | Biết lệnh/API/action và kết quả | Có thể thiếu ngữ cảnh hoặc nội dung kết quả |
-| **Screen/session recording** | Hỗ trợ hậu kiểm trực quan cho phiên RDP/SSH theo cơ chế phù hợp | Không chắc thấy API/service hoạt động nền; có thể chứa secrets |
-| **Live session observation** | Có người/engine theo dõi và phản hồi trong lúc diễn ra | Cần nhân sự, SLO và kênh liên lạc |
-| **Rule-based alert** | Phát hiện hành vi ngoài profile/scope nhanh | False positives, false negatives, thiếu context |
-| **SIEM correlation** | Ghép nhiều nguồn để hiểu chuỗi hành động | Phụ thuộc thời gian/sự kiện và data quality |
-| **PEP/command controls** | Ngăn hành động không được phép | Chỉ bảo vệ các đường thực thi được phủ |
-| **Post-use certification** | Xác minh lý do, thao tác, kết quả và quyền tồn dư | Phát hiện sau hành động không ngăn được mọi thiệt hại |
+| **Session start/end metadata** | Shows who connected where, when, and how long | Does not reveal every in-session action |
+| **Command/audit logs** | Shows commands/APIs/actions and outcomes | May lack context or payload details |
+| **Screen/session recording** | Aids visual post-review for RDP/SSH sessions | Misses background API/service calls; can capture secrets |
+| **Live session observation** | Human/engine watches and responds in real time | Requires staffing, SLOs, and comms channels |
+| **Rule-based alerts** | Quickly flags out-of-profile/out-of-scope behavior | False positives, false negatives, context gaps |
+| **SIEM correlation** | Joins sources to reconstruct action chains | Depends on clocks, events, and data quality |
+| **PEP/command controls** | Blocks unauthorized actions | Covers only enforced execution paths |
+| **Post-use certification** | Verifies rationale, actions, results, and residual rights | Post-hoc detection cannot undo all harm |
 
-**Ghi hình ≠ chặn thao tác.** Một phiên có recording đầy đủ vẫn có thể thực hiện hành động phá hoại. Đối với tác vụ nhạy cảm, cần **policy enforcement và hạn quyền** song song giám sát.
+**Recording ≠ blocking actions.** A fully recorded session can still execute destructive operations. Sensitive tasks need **policy enforcement and privilege limits** alongside monitoring.
 
-### 10.1. SSH, RDP, web console, API và automation
+### 10.1. SSH, RDP, Web Consoles, APIs, and Automation
 
-- **SSH/shell:** Có thể giám sát kết nối, lệnh, host audit và thay đổi file/config; command log không luôn phản ánh tác động của script phức tạp.
-- **RDP/GUI:** Recording giúp thấy thao tác nhưng khó tìm kiếm; native audit bổ sung object/action cụ thể.
-- **Cloud console:** Cần cloud control-plane API audit vì nhiều thay đổi xảy ra qua request nền, không chỉ click.
-- **Database:** Audit truy vấn/DDL/role change phù hợp; screen recording không thay query audit.
-- **Kubernetes:** API audit, RBAC/namespace, workload logs; cần phân biệt actor từ CLI và service account thực thi.
-- **Ứng dụng web:** PEP/action/resource logs, không chỉ login IdP.
-- **Automation/script:** Gắn deployment/job identity, caller, change ID và API events; không nhất thiết có màn hình để ghi hình.
+- **SSH/shell:** monitors connections, commands, host audits, and file/config changes; command logs do not always capture complex script behavior.
+- **RDP/GUI:** recordings show clicks yet are hard to search; native audits supply specific objects/actions.
+- **Cloud console:** requires cloud control-plane API audits because many modifications run via background API calls, not clicks.
+- **Database:** query/DDL/role-change auditing is essential; screen video cannot replace query logs.
+- **Kubernetes:** API audit, RBAC/namespace, workload logs; separate CLI actor from executing service accounts.
+- **Web applications:** PEP/action/resource logs, not merely IdP logins.
+- **Automation/scripts:** bind deployment/job identity, caller, change ID, and API events; often lacks any screen to record.
 
-**Không áp một công cụ recording chung rồi tuyên bố bao phủ toàn bộ đường truy cập.**
+**Never deploy one recording tool and claim full coverage of all access paths.**
 
-## 11. Correlation: nối người với account, phiên và thay đổi
+## 11. Correlation: Linking People to Accounts, Sessions, and Changes
 
-Emergency access có thể trải qua nhiều chặng:
+Emergency access spans multiple hops:
 
 ~~~text
-Actor người: P-2048
+Human actor: P-2048
   -> Emergency activation EMG-101
   -> PAM session SES-8801
   -> Target login: emergency-admin-02
@@ -254,28 +254,28 @@ Actor người: P-2048
   -> Post-use review: REV-330
 ~~~
 
-Nếu chỉ giữ từng log độc lập, người điều tra khó trả lời **ai đã sửa policy nào vì incident nào**.
+Keeping disconnected logs makes it hard for investigators to answer **who altered which policy for which incident**.
 
-### 11.1. Các ID nên thống nhất
+### 11.1. Identifiers to Standardize
 
-- `actorId`: Identity của người thực hiện đã được xác minh.
-- `subjectId`/`targetAccountId`: Account target sử dụng.
-- `emergencyGrantId` hoặc `activationId`.
-- `sessionId` và nếu có `parentSessionId`.
+- `actorId`: verified identity of the executing person.
+- `subjectId`/`targetAccountId`: target account used.
+- `emergencyGrantId` or `activationId`.
+- `sessionId` and, if applicable, `parentSessionId`.
 - `incidentId`/`changeId`.
 - `targetId`, `resourceId`, `tenantId`.
-- `requestId`/`traceId` cho API.
-- `policyVersion` và trạng thái approval/review.
+- `requestId`/`traceId` for APIs.
+- `policyVersion` and approval/review states.
 
-**Không dùng tên hiển thị/email đơn thuần làm khóa correlation** nếu có thể thay đổi hoặc tái sử dụng. Dùng ID ổn định và kiểm mapping theo nguồn danh tính.
+**Never rely solely on display names or emails as correlation keys** if they can change or be reused. Use immutable IDs and verify mappings against identity sources.
 
-### 11.2. Đồng bộ thời gian
+### 11.2. Time Synchronization
 
-Cần log **timestamp kèm offset/UTC** và biết mức sai lệch đồng hồ giữa các hệ thống. Nếu IdP log theo UTC nhưng server ghi giờ địa phương sai 12 phút, một chuỗi hành động có thể bị sắp xếp sai. Nên giám sát **time synchronization health** và ghi nhận clock skew khi phân tích.
+Log **timestamps with offset/UTC** and track clock drift across systems. If the IdP logs UTC while a server runs 12 minutes off local time, an action timeline can sort incorrectly. Monitor **time synchronization health** and factor clock skew into analysis.
 
-## 12. Mô hình sự kiện tối thiểu có thể kiểm toán
+## 12. Minimal Auditable Event Model
 
-Một bản ghi JSON ví dụ về bắt đầu phiên:
+Example JSON record for session start:
 
 ~~~json
 {
@@ -313,463 +313,463 @@ Một bản ghi JSON ví dụ về bắt đầu phiên:
 }
 ~~~
 
-Đây là **dữ liệu minh họa**, không phải nhật ký đã xảy ra hoặc schema chuẩn. Giá trị `verificationMethodRef` là tham chiếu phương pháp, **không được chứa câu trả lời bí mật** hoặc dữ liệu xác thực nhạy cảm.
+This is **illustrative data**, not an actual log or standard schema. `verificationMethodRef` references the verification method and **must never store secret answers** or sensitive authentication data.
 
-### 12.1. Bản ghi kết thúc khác bản ghi bắt đầu
+### 12.1. End Records Differ from Start Records
 
-Session start event chỉ chứng minh **phiên đã bắt đầu**. Session end/closeout event cần xác định:
+A session-start event only proves **a session began**. Session-end/closeout events must capture:
 
-- `endedAt` và lý do kết thúc.
-- Session bị logout bình thường, timeout, force termination hay mất kết nối.
-- Target còn chấp nhận credential/token hay không.
-- Quyền emergency còn ở role/group/direct ACL/PIM không.
-- Các alert còn mở, log gaps và post-use review status.
-- Readback hoặc ngoại lệ có owner/expiry.
+- `endedAt` and termination reason.
+- Whether the session ended by normal logout, timeout, forced termination, or disconnect.
+- Whether the target still accepts credentials/tokens.
+- Whether emergency rights remain in roles/groups/direct ACLs/PIM.
+- Open alerts, log gaps, and post-use review status.
+- Readback or exceptions with owner/expiry.
 
-**Không suy “mất kết nối với PAM” = “session ở target đã chấm dứt”**. Một số giao thức/phiên có thể tiếp tục tồn tại tùy kiến trúc.
+**Never equate "lost connection to PAM" with "session terminated at target."** Some protocols/sessions survive broker disconnection depending on architecture.
 
-## 13. Nhóm cảnh báo ưu tiên trong phiên khẩn cấp
+## 13. Priority Alert Categories in Emergency Sessions
 
-Không cần cảnh báo mọi click chuột; nên ưu tiên những dấu hiệu **vượt căn cứ khẩn cấp hoặc gây tác động lớn**.
+Do not alert on every mouse click; prioritize signals indicating **breached emergency rationale or high impact**.
 
-### 13.1. Cảnh báo về căn cứ và identity
+### 13.1. Basis and Identity Alerts
 
-- Emergency access được dùng khi **không có incident hợp lệ** hoặc lý do không khớp.
-- Account khẩn cấp được dùng **ngoài danh sách actor đủ điều kiện**.
-- Một emergency account đồng thời được sử dụng từ **hai nguồn độc lập** trái quy trình.
-- Người trực đã **Mover/Leaver** nhưng credential còn được dùng.
-- Có dấu hiệu credential bị chia sẻ, session bị chiếm hoặc authenticator bất thường.
+- Emergency access used **without a valid incident** or mismatched justification.
+- Emergency account used **outside the eligible actor roster**.
+- Same emergency account used simultaneously from **two independent sources** against procedure.
+- Responder underwent **Mover/Leaver** yet credentials were used.
+- Indicators of credential sharing, session hijacking, or anomalous authenticators.
 
-### 13.2. Cảnh báo về privilege/scope
+### 13.2. Privilege/Scope Alerts
 
-- Thay đổi policy IAM, federation trust, token signing config không nằm trong mục tiêu.
-- Tạo admin mới hoặc cấp role rộng cho chính mình.
-- Truy cập resource **khác tenant/project/environment** so với incident.
-- Tải/export dữ liệu nhạy cảm với quy mô vượt nhu cầu khôi phục.
-- Thao tác xóa backup/log hoặc thay retention không có căn cứ.
-- Tạo credential dài hạn để duy trì truy cập sau khi phiên kết thúc.
+- Modifications to IAM policies, federation trusts, or token-signing config outside objectives.
+- Creating new admins or granting broad roles to oneself.
+- Accessing resources in a **different tenant/project/environment** than the incident.
+- Downloading/exporting sensitive data beyond recovery needs.
+- Deleting backups/logs or altering retention without justification.
+- Creating long-lived credentials to persist access post-session.
 
-### 13.3. Cảnh báo về giám sát và vòng đời
+### 13.3. Monitoring and Lifecycle Alerts
 
-- Tắt/gián đoạn audit agent ngay khi phiên admin bắt đầu.
-- Log pipeline bị mất hoặc lệch thời gian bất thường.
-- Phiên tiếp tục hoạt động **sau mốc hết hạn** hoặc sau khi incident được đóng.
-- Token/credential emergency vẫn cho truy cập sau quyết định thu hồi.
-- Session recording báo hoàn thành nhưng target audit không có dữ liệu tương ứng.
+- Disabling/interrupting audit agents right as an admin session starts.
+- Log pipeline loss or anomalous clock skew.
+- Session continuing **past expiry** or after incident closure.
+- Emergency tokens/credentials still granting access after revocation decisions.
+- Session recording shows activity while target audits contain no matching events.
 
-**Cảnh báo phải có đường tới người chịu trách nhiệm**, thay vì tạo hàng nghìn thông báo không ai xác nhận.
+**Alerts must route to accountable responders**, rather than generating thousands of unacknowledged notifications.
 
-## 14. Quy tắc giám sát phải đánh giá đúng ngữ cảnh
+## 14. Monitoring Rules Must Evaluate Context Accurately
 
-Một rule “mọi thay đổi IAM policy đều đáng ngờ” có thể tạo false positive trong chính sự cố IdP. Ngược lại, một rule “mọi thay đổi trong emergency đều hợp lệ” là quá rộng.
+A rule flagging "all IAM policy edits are suspicious" floods false positives during an IdP outage. Conversely, "everything done during an emergency is valid" is dangerously broad.
 
-Ví dụ:
+Example:
 
 ~~~text
 Incident INC-204:
-  Mục tiêu: khôi phục dịch vụ xác thực IdP.
+  Objective: restore IdP authentication service.
   Target: idp-prod-01.
   Allowed actions: read config, restart identity service.
   Planned window: 21:00–22:00.
 
-Action A: restart service trên idp-prod-01
-  -> Có thể thuộc phạm vi, vẫn cần ghi audit.
+Action A: restart service on idp-prod-01
+  -> Likely in scope; still record audit.
 
-Action B: cấp global admin cho một external account
-  -> Vượt phạm vi, cần cảnh báo nghiêm trọng.
+Action B: grant global admin to an external account
+  -> Out of scope; critical alert required.
 
-Action C: xóa SIEM logs của tháng trước
-  -> Không liên quan mục tiêu, cần chặn/điều tra theo policy.
+Action C: delete last month's SIEM logs
+  -> Unrelated to objective; block/investigate per policy.
 
-Action D: tiếp tục sửa config lúc 23:00
-  -> Vượt cửa sổ; kiểm approval/extension hợp lệ hay không.
+Action D: continue editing config at 23:00
+  -> Beyond window; check whether valid approval/extension exists.
 ~~~
 
-**Không biến mẫu thành engine tự phán quyết:** Trong thực tế cần xác minh semantics của action, owner, target, policy và trạng thái incident. Một số hoạt động bất thường có thể là **biện pháp khôi phục hợp lệ đã được chỉ huy sự cố cho phép**; phải có quy trình cập nhật scope/authorization, không bỏ log.
+**Do not turn examples into rigid auto-judging engines:** real triage verifies action semantics, owner, target, policy, and incident state. Unusual actions may be **legitimate recovery steps authorized mid-incident by the incident commander**; update scope/authorization rather than suppressing logs.
 
-## 15. Mức độ cảnh báo và tuyến phản ứng
+## 15. Alert Severities and Response Routing
 
-| Mức minh họa | Ví dụ | Tuyến hành động |
+| Illustrative Level | Example | Response Route |
 |---|---|---|
-| **Thông tin** | Session bắt đầu/kết thúc đúng policy | Ghi nhận, correlation |
-| **Cần chú ý** | Reconnect, session kéo dài, log chậm | Incident lead/PAM operator xác minh |
-| **Cao** | Target ngoài scope, role vượt nhu cầu | SOC/security + emergency approver xem xét can thiệp |
-| **Nghiêm trọng** | Tạo admin trái phép, tắt audit, nghi chiếm session | Security incident response theo policy |
-| **Mất khả năng giám sát** | Cả log và recording không còn, phiên vẫn privileged | Kích hoạt fallback/kiểm soát bù trừ hoặc hạn chế theo mức rủi ro |
+| **Informational** | Session starts/ends per policy | Record, correlate |
+| **Attention** | Reconnects, prolonged session, log delay | Incident lead/PAM operator verifies |
+| **High** | Out-of-scope target, excessive role | SOC/security + emergency approver evaluate intervention |
+| **Critical** | Unauthorized admin creation, audit disabled, suspected hijacking | Security incident response per policy |
+| **Loss of visibility** | Both logs and recordings lost while session stays privileged | Trigger fallback/compensating controls or restrict per risk |
 
-**Không có ngưỡng thời gian/số lượng chung** áp dụng mọi hệ thống. Việc chỉ định severity, SLA phản hồi và quyền chấm dứt phiên cần được thống nhất trước với nhóm ứng cứu.
+**No universal time/count thresholds** apply across all systems. Severity definitions, response SLAs, and session-kill authority must be agreed upon beforehand with response teams.
 
-### 15.1. Can thiệp khác quan sát
+### 15.1. Intervention Differs from Observation
 
-Một người trực SOC có thể **nhận alert** nhưng không có quyền **kill session**. Quy trình phải xác định:
+A SOC analyst may **receive alerts** without having permission to **kill sessions**. Procedures must clarify:
 
-- Ai được gọi người vận hành để tạm dừng?
-- Ai có quyền chấm dứt phiên/khóa credential?
-- Khi nào ưu tiên ngăn hành vi độc hại, khi nào cần cân nhắc nguy cơ gây outage?
-- Ai lưu bằng chứng và hậu kiểm quyết định can thiệp?
-- Nếu target đang trong quá trình phục hồi, làm sao tránh phá hỏng bước khôi phục quan trọng?
+- Who can call the operator to pause actions?
+- Who holds authority to terminate sessions/lock credentials?
+- When does stopping malicious activity outweigh the risk of causing an outage?
+- Who preserves evidence and reviews intervention decisions afterward?
+- If the target is mid-recovery, how do we avoid ruining critical restoration steps?
 
-**Không để quyền can thiệp được cấp tùy tiện cho bất kỳ ai xem dashboard.**
+**Never hand out session-termination powers indiscriminately to everyone viewing a dashboard.**
 
-## 16. Separation of Duties trong giám sát emergency access
+## 16. Separation of Duties in Emergency Access Monitoring
 
-Các vai trò nên phân biệt theo rủi ro:
+Separate roles based on risk:
 
-| Vai trò | Nhiệm vụ | Điều cần kiểm soát |
+| Role | Duty | What to Control |
 |---|---|---|
-| **Incident lead** | Xác định mục tiêu và ưu tiên khôi phục | Không mặc định có quyền sửa mọi evidence |
-| **Emergency operator** | Thực hiện thao tác trên target | Không tự kiểm chứng mọi hành động của chính mình |
-| **Emergency approver/risk owner** | Xác nhận hoặc hậu kiểm cơ sở sử dụng | Cần độc lập khi policy yêu cầu |
-| **PAM/credential custodian** | Quản lý đường cấp và secret | Không đồng thời tùy ý xóa audit |
-| **SOC/monitoring operator** | Theo dõi, triage và cảnh báo | Cần hiểu giới hạn quyền truy cập recording |
-| **Application/target owner** | Kiểm tính đúng đắn của thay đổi | Không tự sửa chứng cứ không để lại dấu |
-| **Audit/security reviewer** | Hậu kiểm, bằng chứng và phát hiện | Có quyền đọc phù hợp, độc lập với người thao tác |
+| **Incident lead** | Defines recovery goals and priorities | Not granted default power to alter all evidence |
+| **Emergency operator** | Executes operations on target | Does not unilaterally certify all their own actions |
+| **Emergency approver/risk owner** | Confirms or post-reviews usage rationale | Independent where policy requires |
+| **PAM/credential custodian** | Manages issuance paths and secrets | Cannot arbitrarily purge audits |
+| **SOC/monitoring operator** | Watches, triages, alerts | Understands recording viewing boundaries |
+| **Application/target owner** | Validates correctness of changes | Cannot alter evidence invisibly |
+| **Audit/security reviewer** | Conducts post-review, verifies evidence and findings | Read access appropriate, independent of operator |
 
-### 16.1. Dual control và four-eyes
+### 16.1. Dual Control and Four-Eyes
 
-Trong một số môi trường, activation hoặc thao tác nhạy cảm cần **hai người**: người thực hiện và người xác nhận độc lập. Khi hệ thống bị lỗi, quy trình có thể sử dụng **người trực giám sát/biên bản out-of-band** nếu đã được phê duyệt. Điều này không có nghĩa mọi phiên đều phải có hai người theo cùng một hình thức; lựa chọn tùy **rủi ro và khả năng phục hồi**.
+In some environments, activation or sensitive operations require **two people**: an executor and an independent confirmer. When systems fail, workflows may use **an assigned observer/out-of-band record** if pre-approved. Not every session needs two people in identical form; calibrate to **risk and recoverability**.
 
-### 16.2. Không tự hậu kiểm phiên của chính mình
+### 16.2. Never Self-Review Your Own Session
 
-Nếu một người vừa dùng break-glass, vừa tự đánh dấu mọi hành động là hợp lệ và tự xóa recording, SoD đã bị phá. Hậu kiểm cần **reviewer đủ thẩm quyền, tham chiếu sự cố và bằng chứng từ nguồn không hoàn toàn do operator kiểm soát**.
+If one person uses break-glass, marks all their own actions valid, and deletes recordings, SoD is broken. Post-review requires **an authorized reviewer, incident references, and evidence from sources not wholly controlled by the operator**.
 
-## 17. Hạ tầng giám sát suy giảm: không phải lý do dừng ghi nhận hoàn toàn
+## 17. Degraded Monitoring Infrastructure: No Excuse to Stop Recording
 
-Emergency access có thể xảy ra đúng lúc:
+Emergency access can strike precisely when:
 
-- Central SIEM mất kết nối.
-- PAM broker không hoạt động.
-- IdP/SSO/MFA platform chưa phục hồi.
-- Network segmentation hoặc DNS gặp lỗi.
-- Time sync bị ảnh hưởng.
-- Cloud logging chuyển chậm hoặc tạm lỗi.
+- Central SIEM loses connectivity.
+- PAM broker goes down.
+- IdP/SSO/MFA platforms have not recovered.
+- Network segmentation or DNS breaks.
+- Time synchronization drifts.
+- Cloud logging lags or temporarily drops.
 
-Một thiết kế có khả năng chống chịu nên xác định **điều kiện tối thiểu được phép vận hành** và **phương án fallback**.
+A resilient design defines **minimum permissible operating conditions** and **fallbacks**.
 
-| Thành phần hỏng | Rủi ro | Phương án cân nhắc |
+| Failing Component | Risk | Options to Consider |
 |---|---|---|
-| **SIEM collector** | Không nhận alert thời gian thực | Local audit buffer được bảo vệ, out-of-band notification, forward sau phục hồi |
-| **PAM** | Mất session broker/recording | Đường emergency được phê duyệt riêng với native audit và giám sát bổ sung |
-| **IdP** | Không xác thực qua SSO | Emergency identity độc lập đã được kiểm soát, out-of-band actor verification |
-| **Time sync** | Khó xác định thứ tự thao tác | Ghi offset và clock health/skew, đối soát sau |
-| **Target audit agent** | Thiếu command/action telemetry | Dùng cloud control-plane API log, broker hoặc kênh thay thế nếu có |
-| **Log storage** | Nguy cơ mất bằng chứng | Spool/buffer có giới hạn và bảo vệ, kiểm integrity sau khi đẩy lên |
-| **Alert delivery** | SOC không thấy nguy cơ | Kênh paging/phone riêng, danh sách người nhận cập nhật |
+| **SIEM collector** | No real-time alerts | Protected local audit buffer, out-of-band alerts, forward post-recovery |
+| **PAM** | Loses session broker/recording | Separately approved emergency path with native audit and extra oversight |
+| **IdP** | Cannot auth via SSO | Controlled independent emergency identity, out-of-band actor proofing |
+| **Time sync** | Hard to reconstruct action order | Record offset and clock health/skew; reconcile afterward |
+| **Target audit agent** | Missing command/action telemetry | Cloud control-plane API logs, broker, or alternate channels if present |
+| **Log storage** | Evidence loss risk | Bounded, protected spool/buffer; verify integrity on upload |
+| **Alert delivery** | SOC misses risks | Dedicated paging/phone channel, current recipient roster |
 
-### 17.1. Không giả định fallback luôn hoạt động
+### 17.1. Never Assume Fallbacks Always Work
 
-Một kênh “dự phòng” phụ thuộc cùng network, IdP, vault hoặc cùng service account có thể hỏng đồng thời. Cần **diễn tập tình huống mất đồng thời các dependency** và công bố những điểm giám sát không thể bảo đảm.
+A "backup" channel sharing the same network, IdP, vault, or service account may fail simultaneously. **Rehearse simultaneous dependency outages** and disclose monitoring points that cannot be guaranteed.
 
-### 17.2. Fail-open và fail-closed phải được quyết định trước
+### 17.2. Decide Fail-Open vs. Fail-Closed Upfront
 
-- **Fail-open tùy tiện** khi PAM/SIEM mất kết nối có thể biến emergency path thành cửa hậu.
-- **Fail-closed cứng nhắc** có thể ngăn khôi phục hạ tầng trọng yếu, kéo dài ảnh hưởng sự cố.
+- **Arbitrary fail-open** whenever PAM/SIEM disconnects turns emergency paths into backdoors.
+- **Rigid fail-closed** can block critical infrastructure recovery, prolonging outages.
 
-Tổ chức cần **risk-based degraded mode được phê duyệt trước**, bao gồm actor, target, action, thời gian, cơ chế xác minh, ghi nhận thay thế và hậu kiểm. **Không viết rule `if monitoringDown then PERMIT_ALL`.**
+Organizations need **pre-approved risk-based degraded modes** specifying actor, target, action, duration, verification method, alternate recording, and post-review. **Never write `if monitoringDown then PERMIT_ALL`.**
 
-## 18. Bảo toàn tính toàn vẹn của log và recording
+## 18. Preserving Integrity of Logs and Recordings
 
-Người dùng emergency access có thể có quyền `root` hoặc cloud admin; nếu log chỉ ở host mà chính họ quản trị, họ có thể tác động tới bằng chứng.
+Emergency users may hold `root` or cloud admin rights; if logs sit solely on the target host they administer, they can tamper with evidence.
 
-Các biện pháp cần cân nhắc:
+Measures to consider:
 
-1. **Đẩy log ra ngoài target** tới hệ thống có phân quyền độc lập khi khả dụng.
-2. Dùng **append-only/WORM** hoặc biện pháp chống sửa/xóa thích hợp theo nền tảng.
-3. **Mã hóa khi truyền/lưu**, kiểm soát khóa và quyền xem riêng.
-4. **Dấu thời gian/correlation** từ nguồn đáng tin, giám sát clock skew.
-5. **Integrity verification** bằng digest/signature hoặc cơ chế sản phẩm hỗ trợ khi cần.
-6. Phân tách người quản trị target với người có quyền **xóa audit/retention**.
-7. Ghi nhận **gaps, drop rate, pipeline health** và việc thiếu bằng chứng.
-8. Khi khôi phục, **replay/forward buffer** có kiểm soát trùng lặp và kiểm nguồn.
-9. Có chính sách **retention, legal hold và chain of custody** cho điều tra.
-10. Không tuyên bố “tamper-proof” tuyệt đối nếu phụ thuộc bảo vệ vẫn thuộc cùng quyền admin.
+1. **Ship logs off-target** to an independently permissioned system wherever feasible.
+2. Use **append-only/WORM** or platform-appropriate tamper protections.
+3. **Encrypt in transit/at rest** with separate key and viewer controls.
+4. **Timestamps/correlation** from trusted sources; monitor clock skew.
+5. **Integrity verification** via digests/signatures or supported product mechanisms.
+6. Separate target administrators from permissions to **delete audits/alter retention**.
+7. Record **gaps, drop rates, pipeline health**, and missing evidence.
+8. Upon recovery, **replay/forward buffers** with deduplication and source checks.
+9. Enforce **retention, legal hold, and chain-of-custody** policies for investigations.
+10. Never claim absolute "tamper-proof" guarantees if protections depend on the same admin permissions.
 
-### 18.1. Integrity không đồng nghĩa bí mật
+### 18.1. Integrity Is Not Confidentiality
 
-Một hash có thể hỗ trợ phát hiện recording thay đổi, nhưng không che nội dung mật khẩu đang hiện trên màn hình. Cần **masking, encryption, access review** với recording và log, đồng thời bảo vệ integrity riêng.
+Hashes help detect altered recordings, yet do not hide passwords shown on screen. Pair **masking, encryption, and access reviews** for recordings/logs alongside integrity protection.
 
-### 18.2. Chứng cứ có giới hạn phải được nói rõ
+### 18.2. Explicitly Disclose Evidence Limitations
 
-Nếu một phiên dùng đường local console trong lúc máy chủ tách mạng và chỉ có nhật ký host, báo cáo cần nêu:
+If a session used a local console on an isolated host with only host logs, reports must state:
 
-- Bằng chứng nào có thật.
-- Nguồn nào không thu thập được.
-- Ai đã kiểm trực tiếp hoặc biên bản out-of-band nào tồn tại.
-- Giới hạn khả năng suy ra **mọi hành động**.
-- Biện pháp khắc phục/điều tra bổ sung.
+- Which evidence genuinely exists.
+- Which sources could not be collected.
+- Who directly observed or what out-of-band records exist.
+- Limits on reconstructing **all actions**.
+- Supplemental remediation/investigative steps.
 
-**Không tự điền “recorded=true” chỉ để vượt gate kiểm toán.**
+**Never set `recorded=true` solely to pass an audit gate.**
 
-## 19. Quyền riêng tư và bảo vệ dữ liệu trong giám sát phiên
+## 19. Privacy and Data Protection in Session Monitoring
 
-Emergency recording có thể vô tình chứa:
+Emergency recordings can inadvertently capture:
 
-- Mật khẩu, OTP, token, API key hoặc private key.
-- Thông tin khách hàng/nhân sự trên màn hình.
-- Dữ liệu nghiệp vụ nhạy cảm.
-- Thông tin từ chat, ticket hoặc nội dung clipboard.
-- Dấu vết cá nhân không liên quan sự cố.
+- Passwords, OTPs, tokens, API keys, or private keys.
+- Customer/employee data visible on screen.
+- Sensitive business records.
+- Chat, ticket, or clipboard contents.
+- Unrelated personal traces.
 
-Vì vậy cần:
+Therefore:
 
-- **Mục đích rõ:** Thu thập để bảo mật, điều tra và kiểm toán theo chính sách, không giám sát vô hạn.
-- **Giảm thiểu dữ liệu:** Chỉ ghi những trường cần để truy vết; ưu tiên event metadata khi đủ.
-- **Masking/redaction:** Bảo vệ vùng/input nhạy cảm nếu nền tảng hỗ trợ; tránh tạo một bản ghi chứa secret.
-- **Giới hạn truy cập:** Chỉ SOC, security reviewer, audit hoặc owner có thẩm quyền được xem.
-- **Lịch sử truy cập recording:** Ghi ai mở, xuất và chia sẻ chứng cứ.
-- **Retention/deletion:** Theo chính sách, yêu cầu pháp lý và điều tra.
-- **Xuất chứng cứ:** Dùng bản sao có kiểm soát, hạn chế phát tán.
-- **Secret exposure handling:** Nếu recording vô tình chứa credential, xử lý theo quy trình lộ secret.
+- **Clear purpose:** collect for security, investigation, and policy-backed audit, not boundless surveillance.
+- **Data minimization:** capture only fields needed for traceability; prefer event metadata when sufficient.
+- **Masking/redaction:** protect sensitive fields/inputs where supported; avoid creating recordings packed with secrets.
+- **Access restriction:** limit viewing to authorized SOC, security reviewers, auditors, or owners.
+- **Recording access history:** log who opened, exported, and shared evidence.
+- **Retention/deletion:** align with policy, legal, and investigative requirements.
+- **Evidence export:** use controlled copies; restrict distribution.
+- **Secret exposure handling:** if recordings accidentally capture credentials, follow secret-leak procedures.
 
-**Không vì lý do “emergency” mà đăng nhập/đính kèm credential nguyên văn vào ticket hoặc log**.
+**Never paste or attach plaintext credentials into tickets or logs** under the pretext of "emergency."
 
-## 20. Ghi hình có thể bị bỏ qua bởi đường truy cập khác
+## 20. Recordings Can Be Bypassed by Alternate Access Paths
 
-Một tổ chức có PAM recording cho SSH, nhưng người dùng khẩn cấp có thể:
+An organization may record PAM SSH sessions, yet an emergency user might:
 
-- Truy cập API trực tiếp bằng access token.
-- Dùng cloud console khác với target nằm sau bastion.
-- Kết nối local console ngoài PAM khi PAM gặp sự cố.
-- Chạy script/CI job tạo hoạt động nền.
-- Dùng database tool với account local.
-- Dùng key/certificate đã biết từ trước.
+- Call APIs directly using an access token.
+- Use a cloud console outside the bastion-protected target.
+- Connect to a local console bypassing PAM during a PAM outage.
+- Run scripts/CI jobs executing background activity.
+- Use database tools with local accounts.
+- Use pre-known keys/certificates.
 
-Những đường truy cập này có thể **không xuất hiện trong recording của một phiên SSH**. Cần **kiểm kê và hạn chế các đường bypass** theo risk, đồng thời thu native audit trên từng hệ thống.
+These paths may **never appear in an SSH session recording**. **Inventory and restrict bypass paths** by risk while collecting native audits per system.
 
-### 20.1. “Không có recording” không đồng nghĩa “không có hành động”
+### 20.1. "No Recording" Does Not Mean "No Activity"
 
-Nếu emergency actor không đi qua PAM, số phút recording bằng 0 không chứng minh không sử dụng quyền. Cần đối soát **IdP/direct login logs, cloud API events, local audit, session/token issuance và resource state changes**.
+If an emergency actor bypassed PAM, zero recorded minutes does not prove zero privilege usage. Reconcile **IdP/direct sign-in logs, cloud API events, local audits, session/token issuances, and resource state changes**.
 
-## 21. Phát hiện thao tác ngoài mục đích incident
+## 21. Detecting Out-of-Scope Actions Beyond Incident Purpose
 
-Một phiên emergency có thể hợp lệ ở đầu phiên nhưng hành động về sau vượt phạm vi.
+An emergency session may begin legitimately yet drift out of scope later.
 
-Cần đối chiếu ba tập:
+Cross-check three sets:
 
 ~~~text
 ApprovedPurpose / AuthorizedScope:
-  Mục tiêu và hành động được phép của incident
+  Incident objectives and permitted actions
 
 ObservedActions:
-  Hành động thực tế từ PAM/target/API logs
+  Actual operations from PAM/target/API logs
 
 CurrentPolicy / JML State:
-  Trạng thái actor, quyền còn hiệu lực,
-  tenant/resource, thời gian, SoD
+  Actor status, remaining valid privileges,
+  tenant/resource, time, SoD
 
 Review:
-  ObservedActions trong phạm vi hợp lệ?
-  Có thay đổi quyền, secret hoặc dữ liệu ngoài mục đích?
-  Có hành động không thể quan sát hoặc thiếu log?
+  Are ObservedActions within valid scope?
+  Were privileges, secrets, or data altered beyond purpose?
+  Are there unobservable actions or missing logs?
 ~~~
 
-### 21.1. Không chỉ dựa vào danh sách tên lệnh
+### 21.1. Never Rely Solely on Command Name Lists
 
-Một command `cat` hoặc `curl` có thể vô hại hoặc liên quan dữ liệu nhạy cảm tùy target/path/endpoint. Một API `POST` có thể tạo account hoặc chạy task được duyệt. Cần **ngữ cảnh của action/resource và dữ liệu app**, không chỉ match chuỗi ký tự thô.
+`cat` or `curl` may be harmless or touch sensitive data depending on target/path/endpoint. A `POST` API call might create a backdoor account or execute an approved task. Evaluate **action/resource context and app data**, not raw string matching alone.
 
-### 21.2. Tín hiệu cần xác minh
+### 21.2. Signals Requiring Verification
 
-- Truy cập khác tenant/region/cluster.
-- Tạo thêm account/credential không nằm trong kế hoạch phục hồi.
-- Tắt/đổi logging, alert hoặc backup.
-- Export dữ liệu lớn không cần cho khôi phục.
-- Kéo dài phiên/activation sau khi incident kết thúc.
-- Đổi owner hoặc quyền review để tránh kiểm soát.
+- Accessing another tenant/region/cluster.
+- Creating accounts/credentials outside recovery plans.
+- Disabling/editing logging, alerting, or backups.
+- Bulk exporting data unnecessary for recovery.
+- Extending sessions/activations after incident closure.
+- Altering owners or review permissions to evade oversight.
 
-**Cảnh báo không tự chứng minh vi phạm.** Người triage cần đối chiếu thực tế sự cố và authority, rồi phân loại benign, authorized exception, policy violation hoặc incident.
+**Alerts do not automatically prove violations.** Triagers must check actual incident facts and authority, classifying findings as benign, authorized exception, policy violation, or security incident.
 
-## 22. Điều kiện kết thúc phiên và chấm dứt quyền
+## 22. Session Termination Conditions and Ending Privileges
 
-Một phiên khẩn cấp không nên tồn tại chỉ vì người vận hành chưa bấm logout.
+An emergency session must not stay open simply because the operator forgot to log out.
 
-### 22.1. Những mốc cần theo dõi
+### 22.1. Triggers to Monitor
 
-- Incident đã được phục hồi/đóng.
-- Hoạt động được duyệt đã hoàn tất.
-- `plannedExpiresAt` của emergency activation.
-- Actor mất eligibility vì Mover/Leaver, account bị suspend hoặc security hold.
-- Risk owner/security yêu cầu dừng.
-- Session idle/concurrent-use vượt chính sách.
-- Credential có dấu hiệu lộ hoặc dùng ngoài phạm vi.
+- Incident restored/closed.
+- Approved task completed.
+- Emergency activation `plannedExpiresAt` reached.
+- Actor loses eligibility due to Mover/Leaver, account suspension, or security hold.
+- Risk owner/security orders termination.
+- Session idle/concurrent-use policy exceeded.
+- Credential suspected leaked or misused outside scope.
 
-### 22.2. Đóng kết nối không đủ
+### 22.2. Closing the Connection Is Insufficient
 
-Cần phân biệt:
+Distinguish clearly:
 
-| Hành động | Có thể làm gì | Còn phải kiểm |
+| Action | What It May Do | What Still Requires Checking |
 |---|---|---|
-| **PAM session terminated** | Kết thúc phiên qua broker | Có phiên target trực tiếp khác không? |
-| **IdP logout / account disabled** | Ngăn xác thực mới theo thiết kế | Access token/local session còn hạn? |
-| **PIM activation expired** | Hết quyền nâng theo PIM | Target có cache/phiên admin còn hoạt động? |
-| **SCIM role removed** | Gỡ group/role ở target hỗ trợ | Direct ACL và local account khác? |
-| **Password rotated** | Vô hiệu hóa mật khẩu cũ khi target áp đúng | SSH key/cert/token khác còn? |
-| **SSH/API key revoked** | Khóa một credential | Session đã mở hoặc grant khác còn? |
-| **Incident closed** | Kết thúc quản lý sự cố | Emergency account và grants có còn quyền? |
+| **PAM session terminated** | Closes brokered connection | Do direct target sessions remain? |
+| **IdP logout / account disabled** | Blocks new authentications per design | Are access tokens/local sessions still valid? |
+| **PIM activation expired** | Ends PIM elevation | Does target retain cached permissions/admin sessions? |
+| **SCIM role removed** | Removes group/role on supported target | Direct ACLs and other local accounts? |
+| **Password rotated** | Invalidates old password if target enforces | Do SSH keys/certs/other tokens remain? |
+| **SSH/API key revoked** | Disables one credential | Do open sessions or other grants persist? |
+| **Incident closed** | Ends incident tracking | Do emergency accounts and grants still hold privileges? |
 
-**Điều kiện đóng về bảo mật** cần là **desired access và effective access đã phù hợp trong phạm vi bắt buộc**, có audit của những ngoại lệ còn mở.
+**Security closure criteria** require **desired access and effective access to align within mandatory scope**, with open exceptions audited.
 
-## 23. Thu hồi token và session cũ sau emergency access
+## 23. Revoking Stale Tokens and Sessions After Emergency Access
 
-Một phiên khẩn cấp có thể sinh ra nhiều **đường truy cập tiếp tục**:
+An emergency session can spawn multiple **continuing access paths**:
 
-- Access token JWT còn hạn.
-- Refresh token có thể xin access token mới.
-- Local cookie/session của ứng dụng.
-- Cloud console/CLI session credential.
-- SSH key, certificate, API key hoặc PAT.
-- Database connection hoặc tunnel.
-- Role/group/ACL được thay đổi trong phiên.
-- Credential backup hoặc secret đã được checkout.
+- Unexpired JWT access tokens.
+- Refresh tokens capable of minting new access tokens.
+- Local application cookies/sessions.
+- Cloud console/CLI session credentials.
+- SSH keys, certificates, API keys, or PATs.
+- Database connections or tunnels.
+- Roles/groups/ACLs modified mid-session.
+- Backup credentials or checked-out secrets.
 
-Khi đóng, cần xác định:
+Upon closure, determine:
 
-1. **Credential nào đã dùng, cấp mới hoặc từng lộ?**
-2. **Session nào còn active tại target, kể cả ngoài PAM?**
-3. **Role/entitlement nào còn và qua nguồn grant nào?**
-4. **Resource Server kiểm trạng thái hiện hành hay tin token tự chứa đến expiry?**
-5. **Có thể chấm dứt/rotate/revoke an toàn mà không phá hoạt động phục hồi khác không?**
+1. **Which credentials were used, newly issued, or exposed?**
+2. **Which sessions remain active at targets, including outside PAM?**
+3. **Which roles/entitlements remain and via which grant sources?**
+4. **Do Resource Servers check current state or trust self-contained tokens until expiry?**
+5. **Can we terminate/rotate/revoke safely without breaking other recovery operations?**
 
-Không khẳng định “logout ngay = mọi JWT đã mất hiệu lực”. Thiết kế xác minh phải phù hợp **cơ chế token validation/revocation và cache** của hệ thống.
+Never assert "immediate logout = all JWTs invalidated." Design verification around the system's actual **token validation/revocation and caching mechanisms**.
 
-## 24. Post-use review: hậu kiểm bắt buộc, không chỉ đóng ticket
+## 24. Post-Use Review: Mandatory Review, Not Just Ticket Closure
 
-Sau sự cố, hoạt động hậu kiểm nên được thực hiện bởi **người có thẩm quyền độc lập theo policy**.
+Post-incident, reviews must be performed by **an independent authorized reviewer per policy**.
 
-### 24.1. Các câu hỏi cần trả lời
+### 24.1. Questions to Answer
 
-1. Tại sao đường emergency được kích hoạt? Có điều kiện đúng policy?
-2. Ai thực hiện và actor–account mapping có đủ chứng cứ?
-3. Session bắt đầu/kết thúc lúc nào; có trùng hoạt động khác không?
-4. Mọi target/action có khớp incident và giới hạn được phê duyệt?
-5. Có bước mở rộng scope hoặc privilege không; đã được cập nhật approval?
-6. Có cảnh báo nào chưa được triage hoặc thiếu log?
-7. Có đọc/đổi secret, tạo key/role/account mới không?
-8. Có thay đổi chính sách hoặc hạ tầng cần review/change management?
-9. Session/token/grant/credential đã được đóng hay rotate theo policy?
-10. Có **bằng chứng readback**, anomaly findings, owner và deadline ngoại lệ?
-11. Có thể cải thiện đường phục hồi hoặc giảm nhu cầu dùng break-glass lần sau?
-12. Review có phát hiện gian lận, lỗi quy trình hoặc vấn đề dữ liệu audit không?
+1. Why was the emergency path activated? Did conditions comply with policy?
+2. Who executed, and is actor–account mapping backed by evidence?
+3. When did sessions start/end; did they overlap other activity?
+4. Did all targets/actions match the incident and approved boundaries?
+5. Were scope or privileges expanded; was approval updated?
+6. Were any alerts untriaged or logs missing?
+7. Were secrets read/changed, or new keys/roles/accounts created?
+8. Do policy or infrastructure edits require change management review?
+9. Were sessions/tokens/grants/credentials closed or rotated per policy?
+10. Is there **readback evidence**, anomaly findings, owners, and exception deadlines?
+11. Can recovery paths be improved to reduce future break-glass needs?
+12. Did the review uncover fraud, process errors, or audit data gaps?
 
-### 24.2. Tách khôi phục dịch vụ với đóng bảo mật
+### 24.2. Separate Service Restoration from Security Closure
 
-**Service restored** là mốc khôi phục hoạt động. **Emergency access closed and verified** là mốc khác. Có thể dịch vụ hoạt động lúc 22:00 nhưng một direct grant/credential còn phải xử lý đến 22:30 theo kế hoạch đã phê duyệt. Tình trạng pending cần được công bố, không ép hai mốc thành một.
+**Service restored** is an operational milestone. **Emergency access closed and verified** is a separate milestone. Services may return at 22:00 while a direct grant/credential takes until 22:30 under an approved plan. Disclose pending status openly rather than merging both milestones.
 
-## 25. Vòng đời JML và quyền sử dụng emergency access
+## 25. JML Lifecycle and Emergency Access Eligibility
 
-Khả năng dùng tài khoản khẩn cấp phải có **danh sách actor đủ điều kiện**, được kiểm tra và cập nhật từ IAM/HR/VMS và governance của đội ứng cứu.
+Ability to use emergency accounts requires an **eligible actor roster**, verified and updated from IAM/HR/VMS and response team governance.
 
 ### 25.1. Joiner
 
-Người mới vào đội vận hành:
+New operations hires:
 
-- Được identity proofing và đăng ký MFA/credential theo chính sách.
-- **Không tự có quyền break-glass** chỉ vì thuộc bộ phận IT.
-- Chỉ được thêm vào danh sách người ứng cứu khi training, approval và role eligibility hợp lệ.
-- Có thể cần kiểm tra diễn tập, giới hạn target và phân tách account thường/admin.
-- Truy cập trước mốc `effectiveAt` không tự được phép vì account đã tạo sẵn.
+- Complete identity proofing and MFA/credential enrollment per policy.
+- **Do not automatically receive break-glass rights** simply for joining IT.
+- Added to responder rosters only after training, approval, and role eligibility checks.
+- May require drill verification, target scoping, and separation of normal/admin accounts.
+- Access before `effectiveAt` is never implicitly allowed just because an account exists early.
 
 ### 25.2. Mover
 
-Khi SRE chuyển sang bộ phận khác:
+When an SRE transfers to another department:
 
-- Gỡ quyền có thể **kích hoạt emergency account/role** không còn nhiệm vụ.
-- Thu hồi credential/checkout eligibility, PAM/PIM role, nhóm IdP hoặc local emergency mapping liên quan.
-- Kiểm các phiên/token hiện hành hoặc quyền đặc biệt từng có.
-- Có thể cần bàn giao on-call theo ngoại lệ **time-bound** có owner.
-- Review ai thay thế làm operator/approver/monitoring reviewer.
-- Đối soát quyền hiệu dụng và khả năng mở lại phiên sau Mover.
+- Remove privileges enabling **activation of emergency accounts/roles** no longer part of duties.
+- Revoke credential/checkout eligibility, PAM/PIM roles, IdP groups, or local emergency mappings.
+- Inspect active sessions/tokens or special privileges previously held.
+- Hand over on-call duties via **time-bound** exceptions with owners if needed.
+- Update designated operators, approvers, and monitoring reviewers.
+- Reconcile effective access and ability to re-open sessions post-Mover.
 
 ### 25.3. Leaver
 
-Khi người ứng cứu rời tổ chức:
+When a responder leaves the organization:
 
-- Thu hồi account/persona/eligible role và phiên đang mở theo chính sách.
-- Đánh giá credential emergency từng được biết/checkout; rotate hoặc revoke ở target khi cần.
-- Kiểm local account, PAT, SSH keys, cloud sessions, direct role và secret access.
-- Thay người chịu trách nhiệm phân phát/giám sát credential khẩn cấp.
-- Đảm bảo vẫn còn **đủ nhân sự và phương án emergency access hợp lệ** sau thu hồi.
-- Lưu readback và bằng chứng mọi đường truy cập bắt buộc đã bị chặn.
+- Revoke accounts/personas/eligible roles and active sessions per policy.
+- Assess emergency credentials previously known/checked out; rotate or revoke at targets as needed.
+- Inspect local accounts, PATs, SSH keys, cloud sessions, direct roles, and secret access.
+- Reassign emergency credential custody/monitoring responsibilities.
+- Verify **sufficient qualified staff and valid emergency coverage remain** after revocation.
+- Preserve readback and evidence that all mandatory paths were blocked.
 
-**Không chờ access review định kỳ** mới xử lý Leaver. Sự kiện HR/VMS có thẩm quyền phải kích hoạt JML theo thời điểm quy định.
+**Never wait for periodic access reviews** to process Leavers. Authoritative HR/VMS events must trigger JML updates on schedule.
 
-## 26. Session monitoring cho service account và workload
+## 26. Session Monitoring for Service Accounts and Workloads
 
-**Emergency access không phải lúc nào cũng do con người thao tác trực tiếp**. Một automation/workload có thể chạy job khôi phục, rotate key, rollback deployment hoặc restart service.
+**Emergency access is not always interactive human work.** Automation/workloads may execute recovery jobs, key rotations, deployment rollbacks, or service restarts.
 
-| Đặc tính | Phiên con người | Hoạt động workload khẩn cấp |
+| Attribute | Human Session | Emergency Workload Activity |
 |---|---|---|
 | **Subject** | Human identity/emergency persona | Workload/service principal |
-| **Actor thực tế** | Người vận hành | Job, deployment và người kích hoạt nếu có |
-| **Authenticator** | MFA/passkey/credential đặc quyền theo policy | Managed identity, certificate, client credential |
-| **Session** | SSH/RDP/browser/PAM | API calls/job run/token context |
-| **Recording** | Có thể có ghi màn hình/terminal | Thường dùng audit API, job logs, trace |
+| **Actual actor** | Human operator | Job, deployment, and initiating human if any |
+| **Authenticator** | MFA/passkey/privileged credential per policy | Managed identity, certificate, client credential |
+| **Session** | SSH/RDP/browser/PAM | API calls/job runs/token context |
+| **Recording** | May include screen/terminal capture | Typically API audits, job logs, traces |
 | **Scope** | Action/target/time | API audience, resource, environment, TTL |
-| **Owner** | Incident lead và operator | Service owner/technical approver |
-| **Closure** | Logout, revoke grant và kiểm session | Kết thúc job, revoke token/secret/role khi cần |
+| **Owner** | Incident lead and operator | Service owner/technical approver |
+| **Closure** | Logout, revoke grants, verify sessions | End job, revoke tokens/secrets/roles as needed |
 
-### 26.1. Cần nối job với người yêu cầu
+### 26.1. Link Jobs to Requesters
 
-Một job `restore-identity-service` có thể dùng service principal với quyền cao. Log chỉ ghi `client_id=svc-recovery` không trả lời **ai ra lệnh chạy job, theo incident nào và có approval không**.
+A `restore-identity-service` job may use a high-privilege service principal. Logs showing only `client_id=svc-recovery` do not answer **who ordered the job, for which incident, and whether it was approved**.
 
-Nên gắn:
+Bind:
 
 ~~~text
 Incident ID
-  -> Người yêu cầu / người phê duyệt
+  -> Requester / approver
   -> Job run ID + deployment version
   -> Workload identity / client ID
   -> API/target action + resource
-  -> Log và kết quả khôi phục
+  -> Logs and recovery outcome
   -> Credential/grant cleanup
 ~~~
 
-Nếu job tự kích hoạt theo trigger đã được duyệt, cần ghi **policy/trigger version**, không tự bịa actor là một cá nhân không thực hiện hành động.
+If a job auto-triggers from an approved rule, record the **policy/trigger version**, never fabricating a human actor who did not execute the action.
 
-### 26.2. Owner workload Leaver
+### 26.2. Workload Owner Becomes a Leaver
 
-Người tạo job đã Leaver không có nghĩa xóa ngay workload recovery production. Cần **chuyển owner, kiểm dependency và bảo vệ/rotate credential có rủi ro**, đồng thời không để **ownerless privileged service principal** tồn tại không kiểm soát.
+The job creator leaving does not mean immediately deleting a production recovery workload. **Transfer ownership, inspect dependencies, and secure/rotate at-risk credentials**, preventing **ownerless privileged service principals** from persisting unchecked.
 
-## 27. Direct local emergency account và shared credential
+## 27. Direct Local Emergency Accounts and Shared Credentials
 
-Một số hệ thống cần **local emergency account** vì đường SSO có thể mất. Đây là lựa chọn kiến trúc phụ thuộc **khả năng phục hồi**, nhưng tăng khó khăn quy trách nhiệm.
+Some systems need **local emergency accounts** because SSO paths can fail. This architectural choice serves **recoverability** while complicating individual attribution.
 
-### 27.1. Giảm rủi ro khi dùng account local
+### 27.1. Reducing Risk When Using Local Accounts
 
-- Có inventory, owner, mục đích và target rõ.
-- Đặt phương án bảo vệ credential và kiểm tra định kỳ.
-- Giới hạn người được tiếp cận credential theo quy trình.
-- Nếu cần checkout, lưu actor/incident/timestamp và cơ chế trả/rotate.
-- Ghi native target audit và lưu log ngoài target khi khả dụng.
-- Hạn chế network/console/host path theo điều kiện khẩn cấp.
-- Theo dõi login trực tiếp **ngoài phiên khẩn cấp** và báo động.
-- Hậu kiểm, thay credential và session cleanup theo policy.
-- Cân nhắc thay shared identity bằng khả năng gắn cá nhân khi hệ thống cho phép.
+- Maintain clear inventory, owner, purpose, and targets.
+- Secure credentials and test periodically.
+- Restrict who can access credentials per workflow.
+- For checkouts, log actor/incident/timestamp and check-in/rotation workflows.
+- Record native target audits and ship logs off-target where available.
+- Restrict network/console/host paths to emergency conditions.
+- Monitor and alert on direct logins **outside emergency sessions**.
+- Perform post-review, credential replacement, and session cleanup per policy.
+- Consider migrating shared identities to individual attribution where systems allow.
 
-**Một shared password được nhiều người biết không thể cho attribution hoàn hảo** chỉ bằng host log. Cần bằng chứng bổ trợ và thừa nhận giới hạn chứng cứ.
+**A shared password known by multiple people cannot yield perfect attribution** from host logs alone. Capture corroborating evidence and disclose evidentiary limits.
 
-### 27.2. Không “xóa emergency account” chỉ vì không dùng
+### 27.2. Never "Delete Emergency Accounts" Simply for Low Usage
 
-Đường khẩn cấp có thể được thiết kế để sử dụng rất hiếm. Review cần đánh giá **khả năng sử dụng đúng lúc, người có quyền, bảo vệ credential, scope và giám sát**, không dựa đơn thuần vào last-login.
+Emergency paths are designed to be used rarely. Reviews must evaluate **timely usability, authorized holders, credential protection, scope, and monitoring**—not raw `last-login` timestamps.
 
-## 28. Chính sách giám sát phiên khẩn cấp có cấu trúc
+## 28. Structured Emergency Session Monitoring Policy
 
-Một tổ chức nên văn bản hóa:
+Organizations should document:
 
-- Các tình huống được phép kích hoạt.
-- Cách xác minh actor/incident khi IdP hoặc approval service lỗi.
-- Danh mục emergency accounts/roles/targets.
-- Yêu cầu monitoring cho từng loại session/giao thức.
-- Mức log tối thiểu, masking, lưu trữ và retention.
-- Tín hiệu alert và người nhận, SLA triage.
-- Cơ chế degraded/fallback và cách ghi gaps.
-- Quyền kết thúc phiên, revoke và phối hợp incident lead.
-- Post-use review deadline, reviewer, SoD và closeout evidence.
-- Quy trình diễn tập và thay ownership khi JML.
+- Scenarios permitting activation.
+- How to verify actors/incidents when IdP or approval services fail.
+- Inventory of emergency accounts/roles/targets.
+- Monitoring requirements per session type/protocol.
+- Minimum log levels, masking, storage, and retention.
+- Alert signals, recipients, and triage SLAs.
+- Degraded/fallback mechanisms and gap recording.
+- Authority to end sessions, revoke access, and coordinate with incident leads.
+- Post-use review deadlines, reviewers, SoD, and closeout evidence.
+- Drill schedules and JML ownership updates.
 
-### 28.1. Ví dụ policy YAML (minh họa)
+### 28.1. Illustrative Policy YAML
 
 ~~~yaml
-# Ví dụ học tập, không phải schema cấu hình của sản phẩm.
+# Educational example, not a product configuration schema.
 policyId: emergency-session-monitoring-v1
 owner: security-iam-governance
 scope:
@@ -808,14 +808,14 @@ postUse:
   noAutoCloseOnMissingReadback: true
 ~~~
 
-Đây là **mẫu định nghĩa ý định kiểm soát**. Cần kiểm khả năng thực tế của các sản phẩm IAM/PAM/cloud/host, xác định ngưỡng rủi ro, trách nhiệm và thời hạn theo chính sách của tổ chức.
+This is a **sample statement of control intent**. Verify real capabilities across IAM/PAM/cloud/host products, and set risk thresholds, owners, and deadlines per organizational policy.
 
-## 29. Mã giả đánh giá cảnh báo phiên khẩn cấp
+## 29. Pseudocode for Evaluating Emergency Session Alerts
 
-Ví dụ Python chỉ minh họa cách **đối chiếu tín hiệu với căn cứ đã xác minh**; không tự cấp quyền hoặc chấm dứt phiên production.
+This Python example illustrates **reconciling signals against verified context**; it does not auto-grant access or terminate production sessions.
 
 ~~~python
-# Pseudocode học tập, không phải SOC/PAM production engine.
+# Educational pseudocode, not a production SOC/PAM engine.
 def evaluate_emergency_event(event, authoritative):
     issues = []
 
@@ -847,8 +847,8 @@ def evaluate_emergency_event(event, authoritative):
     if event.get("monitoringState") == "UNAVAILABLE":
         issues.append("MONITORING_GAP")
 
-    # Đây là tín hiệu để người có thẩm quyền triage,
-    # KHÔNG kết luận vi phạm chỉ từ các mã cảnh báo.
+    # These are signals for authorized human triage,
+    # NOT an automatic finding of violation from alert codes alone.
     return {
         "alert": bool(issues),
         "reasonCodes": issues,
@@ -856,251 +856,251 @@ def evaluate_emergency_event(event, authoritative):
     }
 
 
-# Thiết kế thực tế cần chuẩn hóa timestamp/clock skew,
+# Real designs must normalize timestamps/clock skew,
 # concurrency/idempotency, trusted source validation,
-# logging integrity, policy version và escalation workflow.
-# Không đưa dữ liệu tự khai của client thành evidence đáng tin.
+# logging integrity, policy versioning, and escalation workflows.
+# Never treat client-supplied claims as trusted evidence.
 ~~~
 
-### 29.1. Hạn chế của mô hình
+### 29.1. Limitations of This Model
 
-- `activation` và `incident` phải lấy từ nguồn có thẩm quyền, không tin JSON client.
-- Event có thể đến trễ hoặc thiếu; không suy ra vắng sự kiện là vắng hành động.
-- Timestamp phải được parse đúng offset và kiểm độ lệch đồng hồ.
-- Triage cần kiểm sự thay đổi scope được chấp thuận giữa sự cố.
-- Cần nhận diện **subject vs actor** trong delegated/shared-account context.
-- Các biện pháp **block/terminate** phải qua policy và người/automation được ủy quyền.
+- `activation` and `incident` must come from authoritative sources, never client JSON.
+- Events can arrive late or drop; missing events do not prove missing actions.
+- Timestamps require proper offset parsing and clock skew checks.
+- Triage must check mid-incident approved scope updates.
+- Distinguish **subject vs. actor** in delegated/shared-account contexts.
+- **Block/terminate** actions must pass through policy and authorized humans/automation.
 
-## 30. Giám sát trực tiếp và phản ứng theo rủi ro
+## 30. Live Monitoring and Risk-Based Response
 
-Một quy trình live monitoring có thể gồm:
+A live monitoring workflow may include:
 
-1. Bắt đầu phiên, gửi event cho SOC/on-call.
-2. Xác nhận incident và actor tương ứng.
-3. Thiết lập những target/action đã được phép.
-4. Theo dõi alert và monitoring health liên tục.
-5. Triage các hành động lạ với incident lead và app owner.
-6. Nếu phát hiện dấu hiệu compromise hoặc lạm dụng nghiêm trọng, **chuyển security incident response**.
-7. Khi cần, người có thẩm quyền **hạn chế phiên, revoke grant hoặc chặn target** bằng phương án giảm tác động đã định nghĩa.
-8. Lưu timeline, bằng chứng và các quyết định can thiệp.
-9. Sau session, đối soát kết quả và thiếu hụt telemetry.
+1. Session begins; emit event to SOC/on-call.
+2. Confirm matching incident and actor.
+3. Establish permitted targets/actions.
+4. Continuously monitor alerts and monitoring health.
+5. Triage unusual actions with incident lead and app owner.
+6. Upon compromise indicators or severe abuse, **escalate to security incident response**.
+7. Where necessary, authorized personnel **restrict sessions, revoke grants, or isolate targets** via predefined low-impact methods.
+8. Save timeline, evidence, and intervention decisions.
+9. Post-session, reconcile outcomes and telemetry gaps.
 
-### 30.1. Tránh hai lỗi vận hành
+### 30.1. Avoid Two Operational Errors
 
-**Chỉ ghi hình rồi xem lại sau:** Có thể bỏ lỡ hành vi gây tổn hại tức thời. Với quyền rất cao, nên có **alert và đường phản ứng** phù hợp.
+**Record now, review only later:** risks missing immediate destructive acts. Very high privileges require live **alerts and response paths**.
 
-**Tự kết thúc mọi phiên khi có bất kỳ alert:** Dễ làm gián đoạn thao tác phục hồi hợp lệ, nhất là khi hệ thống đang mất availability. Cần **severity/risk policy, khả năng xác minh và quyền can thiệp** được định nghĩa.
+**Kill every session upon any alert:** risks interrupting valid recovery operations, especially during availability outages. Define **severity/risk policies, verification steps, and intervention authority** clearly.
 
-## 31. Đọc lại bằng chứng sau phiên (readback)
+## 31. Post-Session Evidence Readback
 
-Sau khi người vận hành nói “đã xong”, hệ thống nên đối soát:
+Once the operator says "done," the system should reconcile:
 
-| Cần xác minh | Nguồn tham khảo | Vì sao cần |
+| What to Verify | Reference Source | Why Necessary |
 |---|---|---|
-| Phiên PAM đã kết thúc | Session controller/PAM | Session qua broker không còn |
-| Phiên target đã kết thúc | Host/DB/cloud/app session state | Không còn kết nối sống ngoài broker |
-| Role/grant emergency bị rút | PIM/IAM/directory/target | Quyền đặc biệt không còn |
-| Account local có được bảo vệ lại | Target owner/credential system | Tránh đường truy cập thường trực |
-| Credential/key có cần rotate | Secret/vault/target audit | Xử lý secret từng bị biết/cấp mới |
-| Token/refresh token còn hiệu lực? | Authorization Server/Resource Server | Giảm cửa sổ quyền tồn dư |
-| Config/policy đã được phê duyệt | Change/audit/diff | Không giữ cấu hình tạm rủi ro |
-| Hành động trong phiên có khớp nhiệm vụ | API/host/cloud audit + incident | Hậu kiểm đúng mục đích |
-| Cảnh báo đã được triage | SIEM/SOC case | Không đóng khi còn nghi vấn quan trọng |
-| Log gaps có biện pháp điều tra | Monitoring pipeline | Không che thiếu bằng chứng |
-| Tài khoản ứng cứu vẫn được quản trị đúng | IAM/IGA/JML | Không để owner/eligible role mồ côi |
+| PAM session ended | Session controller/PAM | Brokered session gone |
+| Target session ended | Host/DB/cloud/app session state | No live connections bypassing broker |
+| Emergency role/grant removed | PIM/IAM/directory/target | Special privileges removed |
+| Local account re-secured | Target owner/credential system | Prevents standing access path |
+| Credential/key rotation needed? | Secret/vault/target audit | Handles exposed/newly created secrets |
+| Tokens/refresh tokens still valid? | Authorization Server/Resource Server | Shrinks residual privilege window |
+| Config/policy changes approved? | Change/audit/diff | Avoids leaving risky temporary configs |
+| In-session actions matched task? | API/host/cloud audit + incident | Verifies alignment with purpose |
+| Alerts triaged? | SIEM/SOC case | Prevents closing with open suspicions |
+| Log gaps investigated? | Monitoring pipeline | Never masks missing evidence |
+| Emergency account remains governed? | IAM/IGA/JML | Avoids orphaned owners/eligible roles |
 
-### 31.1. Readback không cần gây hại
+### 31.1. Readback Does Not Need to Be Destructive
 
-Không chạy hành động phá hoại để kiểm quyền đã mất. Có thể dùng **permission check, denied authorization attempt trong môi trường kiểm thử phù hợp, read-only state query hoặc mô phỏng được phê duyệt** để chứng minh quyền không còn. Với tài nguyên production nhạy cảm, cần thiết kế **negative test an toàn**.
+Do not run destructive commands to prove privileges are gone. Use **permission checks, denied authorization attempts in safe test environments, read-only state queries, or approved simulations** to verify revocation. For sensitive production resources, design **safe negative tests**.
 
-### 31.2. Nếu readback không thực hiện được
+### 31.2. When Readback Is Unreachable
 
-Giữ trạng thái **PENDING_VERIFICATION/EXCEPTION_OPEN**, có owner, risk, next action và biện pháp bù trừ. Không điền `verified=true` chỉ vì incident ticket cần đóng.
+Hold **`PENDING_VERIFICATION`/`EXCEPTION_OPEN`** with an owner, risk, next action, and compensating controls. Never mark `verified=true` just to close an incident ticket.
 
-## 32. Từ “đã ghi log” đến “bằng chứng kiểm toán đủ chất lượng”
+## 32. From "Logged" to "Audit-Grade Evidence"
 
-Một hồ sơ hậu kiểm nên chứa:
+A post-review case file should include:
 
-- Incident/activation/session references, subject và actor.
-- Danh sách target, time window, policy/approval.
-- Session start/end, nguồn log, dữ liệu thiếu và data confidence.
-- Các hành động quan trọng, config diffs và outcomes.
-- Alert/triage decisions, người xử lý và thời điểm.
-- Credential/role/token/session cleanup và target readback.
-- Người hậu kiểm độc lập, decision, SoD status.
-- Ngoại lệ, owner, deadline và risk acceptance nếu có.
-- Retention, integrity evidence và audit trail ai truy cập hồ sơ.
-- Bài học cải tiến emergency access workflow.
+- Incident/activation/session references, subject, and actor.
+- Target list, time window, policy/approval.
+- Session start/end, log sources, missing data, and data confidence.
+- Key actions, config diffs, and outcomes.
+- Alert/triage decisions, handlers, and timestamps.
+- Credential/role/token/session cleanup and target readbacks.
+- Independent reviewer, decision, SoD status.
+- Exceptions, owners, deadlines, and risk acceptances if any.
+- Retention, integrity evidence, and audit trail of who accessed the case file.
+- Lessons learned to improve emergency access workflows.
 
-**Không yêu cầu in mọi command hoặc nội dung recording ra ticket**. Dùng tham chiếu tới chứng cứ được bảo vệ, tránh lộ secret hoặc dữ liệu khách hàng.
+**Never dump every command or raw recording transcript into a ticket.** Reference protected evidence stores instead to prevent leaking secrets or customer data.
 
-## 33. Các tình huống thực hành
+## 33. Practice Scenarios
 
-### 33.1. Tình huống A — SIEM không hoạt động khi cần break-glass
+### 33.1. Scenario A — SIEM Down When Break-Glass Is Needed
 
-**Bối cảnh:** Hệ thống IdP lỗi; SIEM cũng mất kết nối với mạng production. Đội trực được phép sử dụng emergency account để phục hồi IdP. Central alerts không đến SOC.
+**Context:** IdP fails; SIEM also loses connectivity to the production network. On-call is authorized to use an emergency account to restore IdP. Central alerts fail to reach SOC.
 
-**Sai lầm thường gặp:** Cho toàn quyền không thời hạn và ghi nhận “không có log vì hệ thống lỗi”.
+**Common mistake:** Grant unlimited privileges without expiry and write "no logs because systems were down."
 
-**Cách xử lý:**
+**Correct approach:**
 
-1. Kích hoạt quy trình emergency đã được thiết kế cho outage của hạ tầng giám sát.
-2. Xác minh actor/incident qua kênh còn khả dụng, ghi timestamp và target.
-3. Duy trì native host/cloud audit và buffer/log kênh độc lập khi có thể.
-4. Chỉ định người trực quan sát bổ sung, lưu biên bản/correlation có kiểm soát.
-5. Giới hạn tác vụ khôi phục, theo dõi thời hạn và không nới quyền vô hạn.
-6. Khi SIEM phục hồi, đẩy logs có integrity checking và ghi rõ gaps.
-7. Hậu kiểm các thao tác, quyền, session và credential; mở exception nếu thiếu bằng chứng.
+1. Trigger the pre-designed emergency workflow for monitoring outages.
+2. Verify actor/incident via still-working channels; record timestamps and targets.
+3. Preserve native host/cloud audits and independent local buffers/logs where possible.
+4. Assign an extra observer and maintain controlled logs/correlations.
+5. Restrict recovery tasks, track deadlines, and never expand privileges indefinitely.
+6. Once SIEM recovers, ship logs with integrity checks and document gaps explicitly.
+7. Post-review actions, privileges, sessions, and credentials; open exceptions for missing evidence.
 
-**Bài học:** **Fallback monitoring phải được chuẩn bị trước**, không thể sáng tạo tùy ý trong sự cố rồi coi mọi bằng chứng hoàn chỉnh.
+**Lesson:** **Fallback monitoring must be prepared upfront**, never improvised mid-incident while pretending evidence is complete.
 
-### 33.2. Tình huống B — PAM ghi hình, nhưng actor gọi API trực tiếp
+### 33.2. Scenario B — PAM Records Screen While Actor Calls API Directly
 
-**Bối cảnh:** Người ứng cứu vào bastion có recording và được phép restart một service. Sau đó họ sử dụng một API key đã có sẵn để thay đổi firewall rule; thao tác API không nằm trong recording.
+**Context:** Responder enters a recorded bastion and is authorized to restart one service. Later they use an existing API key to modify a firewall rule; the API call bypasses the recording.
 
-**Sai lầm:** Báo cáo “100% thao tác đã ghi hình” dựa vào file video PAM.
+**Mistake:** Reporting "100% of operations recorded" based solely on the PAM video file.
 
-**Cách xử lý:**
+**Correct approach:**
 
-- Kiểm cloud/API audit và định danh key.
-- Xác định action thay firewall có trong incident scope không.
-- Truy người có quyền dùng key và nguồn credential.
-- Ghi rõ PAM recording chỉ bao phủ kết nối qua broker.
-- Rà soát API key, IAM policy, token lifetime và direct access path.
-- Sửa kiến trúc monitoring để ghép **session + API actions**, đồng thời bảo vệ quyền trực tiếp.
+- Inspect cloud/API audits and identify the key.
+- Determine whether firewall edits fell within incident scope.
+- Trace who held permission to use the key and the credential source.
+- Explicitly note PAM recording covered only brokered connections.
+- Review API keys, IAM policies, token lifetimes, and direct access paths.
+- Upgrade monitoring to join **sessions + API actions** while tightening direct permissions.
 
-**Bài học:** Giám sát phiên phải xét **mọi đường tác động đến target**, không chỉ giao thức đầu tiên.
+**Lesson:** Session monitoring must cover **every path affecting the target**, not just the initial protocol.
 
-### 33.3. Tình huống C — Hai người dùng chung account emergency
+### 33.3. Scenario C — Two People Share an Emergency Account
 
-**Bối cảnh:** Account `emergency-root` được dùng bởi hai kỹ sư trong ca trực. Native host log chỉ biết `root`, không biết ai đã thay policy quan trọng.
+**Context:** `emergency-root` was used by two engineers during a shift. Native host logs show only `root`, hiding who modified a critical policy.
 
-**Cách xử lý:**
+**Correct approach:**
 
-- Đối chiếu thời điểm checkout, incident, bastion/network và biên bản ca trực.
-- Không tự khẳng định actor cụ thể nếu chứng cứ không đủ.
-- Xác định mức thiếu attribution và mở finding kiểm toán.
-- Cải tiến workflow dùng identity riêng, actor binding, secret checkout, session tracking khi khả dụng.
-- Xem lại phương án shared account có còn cần cho khả năng phục hồi không.
+- Reconcile checkout timestamps, incident logs, bastion/network logs, and shift records.
+- Do not fabricate attribution to a specific person if evidence is insufficient.
+- Document the attribution gap and open an audit finding.
+- Improve workflows with individual identities, actor binding, secret checkouts, and session tracking where feasible.
+- Re-evaluate whether the shared account remains necessary for recoverability.
 
-**Bài học:** **Accountability không thể chỉ dựa trên tên shared account**.
+**Lesson:** **Accountability cannot rely solely on a shared account name.**
 
-### 33.4. Tình huống D — Phiên emergency không kết thúc khi incident đã đóng
+### 33.4. Scenario D — Emergency Session Persists After Incident Closure
 
-**Bối cảnh:** IdP được khôi phục lúc 22:00, nhưng một phiên database admin emergency còn hoạt động tới 23:15; PIM cho biết grant đã hết hạn lúc 22:05.
+**Context:** IdP recovered at 22:00, yet an emergency DB admin session stays active until 23:15; PIM shows the grant expired at 22:05.
 
-**Rủi ro:** TTL của grant không chặn được quyền ở target/session đã mở.
+**Risk:** Grant TTL failed to stop already-open target sessions.
 
-**Cách xử lý:**
+**Correct approach:**
 
-1. Kiểm current target session/connection và người chịu trách nhiệm.
-2. Đánh giá có thao tác hợp lệ hậu phục hồi không; nếu có, cần approval/scope mới.
-3. Theo chính sách, terminate hoặc hạn chế session, gỡ ACL/role liên quan.
-4. Kiểm token, key, local credential được phiên dùng.
-5. Readback quyền thực tế và timestamp hết quyền.
-6. Điều chỉnh runbook PIM/PAM/target để tránh tái diễn.
+1. Inspect current target sessions/connections and accountable owner.
+2. Assess whether post-recovery work was legitimate; if so, require new approval/scope.
+3. Per policy, terminate or restrict sessions and remove related ACLs/roles.
+4. Check tokens, keys, and local credentials used by the session.
+5. Read back effective privileges and actual denial timestamp.
+6. Fix PIM/PAM/target runbooks to prevent recurrence.
 
-**Bài học:** **Grant expired không tự chứng minh emergency access đã hết hiệu lực**.
+**Lesson:** **Grant expiry alone does not prove emergency access stopped working.**
 
-### 33.5. Tình huống E — Operator vô hiệu hóa audit trong lúc khôi phục
+### 33.5. Scenario E — Operator Disables Audit During Recovery
 
-**Bối cảnh:** Để cải thiện hiệu năng máy chủ khi phục hồi, operator tắt một audit agent rồi quên bật lại. SIEM báo mất event và phiên kết thúc bình thường.
+**Context:** To improve server performance during recovery, an operator turns off an audit agent and forgets to turn it back on. SIEM flags missing events while the session ends normally.
 
-**Câu hỏi cần giải quyết:**
+**Questions to resolve:**
 
-- Tắt agent có thật sự cần cho recovery, có được approver chấp thuận?
-- Native logs hoặc kênh giám sát khác còn không?
-- Có khoảng thời gian nào thiếu hoàn toàn bằng chứng?
-- Agent đã bật lại và hoạt động đúng chưa?
-- Có thay đổi nào khác trong khoảng thiếu log cần đối soát?
-- Quy trình bảo vệ audit cần thay thế bằng gì nếu agent gây lỗi vận hành?
+- Was disabling the agent truly necessary for recovery and approved?
+- Did native logs or other monitoring channels continue?
+- Is there a complete evidentiary blackout window?
+- Was the agent re-enabled and verified working?
+- Were any other changes made during the log gap requiring reconciliation?
+- What safer audit design prevents operational disruption without disabling telemetry?
 
-**Bài học:** Không nên mặc định mọi audit-disable là malicious, nhưng **phải điều tra và bảo đảm monitoring được phục hồi**, không bỏ qua vì có giải thích kỹ thuật.
+**Lesson:** Never assume every audit-disable is malicious, yet **always investigate and verify monitoring restoration**, never brushing it off with technical excuses.
 
-### 33.6. Tình huống F — Mover vẫn có thể kích hoạt break-glass
+### 33.6. Scenario F — Mover Can Still Activate Break-Glass
 
-**Bối cảnh:** An chuyển khỏi đội Platform; nhóm emergency responder chưa được gỡ. Trong một cuộc diễn tập, An dùng account khẩn cấp mở phiên Cloud Admin.
+**Context:** An transferred out of Platform; the emergency responder group was never updated. During a drill, An opens a Cloud Admin session using the emergency account.
 
-**Cách xử lý:**
+**Correct approach:**
 
-- Đối chiếu HR/VMS Mover và hiện trạng eligible role.
-- Thu hồi quyền kích hoạt không còn căn cứ.
-- Kiểm credential, PIM/PAM, local account, token/session.
-- Xem lại người quản lý danh sách responder và event-driven sync.
-- Ghi finding và test An không thể sử dụng emergency access trái chính sách.
+- Reconcile HR/VMS Mover events against eligible roles.
+- Revoke obsolete activation privileges.
+- Check credentials, PIM/PAM, local accounts, and tokens/sessions.
+- Review responder list owners and event-driven sync.
+- Record finding and verify An cannot trigger emergency access against policy.
 
-**Bài học:** **Emergency eligibility cũng phải theo vòng đời JML**, không phải quyền vĩnh viễn.
+**Lesson:** **Emergency eligibility must follow the JML lifecycle**, never standing permanent access.
 
-### 33.7. Tình huống G — Leaver từng biết mật khẩu emergency
+### 33.7. Scenario G — Leaver Previously Knew Emergency Password
 
-**Bối cảnh:** Một người ứng cứu nghỉ việc. IdP account bị disable, nhưng mật khẩu local emergency account tại một hệ thống legacy chưa được rotate; người đó đã từng checkout credential.
+**Context:** A responder resigns. Their IdP account is disabled, yet a legacy system's local emergency password was never rotated; they had checked it out previously.
 
-**Cách xử lý:**
+**Correct approach:**
 
-1. Xác định target và những người từng biết credential.
-2. Đánh giá rủi ro theo khả năng truy cập bên ngoài, network và phạm vi admin.
-3. Có kế hoạch rotate tại target, cập nhật vault và hệ thống phụ thuộc.
-4. Đánh giá session/SSH key/token và local login khác.
-5. Readback credential cũ không còn được chấp nhận.
-6. Kiểm emergency path vẫn hoạt động cho responder hiện tại.
-7. Ghi audit và cải tiến trigger Leaver.
+1. Identify the target and everyone who ever knew the credential.
+2. Assess risk across external reachability, networks, and admin scope.
+3. Plan rotation at target, updating vaults and dependent systems.
+4. Inspect other sessions/SSH keys/tokens and local logins.
+5. Read back that the old credential fails authentication.
+6. Verify the emergency path still works for current responders.
+7. Log audit and fix Leaver triggers.
 
-**Bài học:** **Disable IdP không thể thu hồi mật khẩu đã được người nghỉ biết nếu target vẫn tin mật khẩu đó**.
+**Lesson:** **Disabling IdP cannot revoke a password known by a departed user if the target still trusts it.**
 
-### 33.8. Tình huống H — Automation khôi phục tạo quyền lâu dài
+### 33.8. Scenario H — Recovery Automation Creates Persistent Privileges
 
-**Bối cảnh:** Job emergency khôi phục database tạo role `recovery_admin` để thao tác nhanh, rồi không xóa role sau khi job kết thúc. Recording con người không có vì hành động đến từ workload.
+**Context:** An emergency DB recovery job creates role `recovery_admin` for speed and fails to delete it post-job. No human video exists because a workload ran it.
 
-**Cách xử lý:**
+**Correct approach:**
 
-- Truy job run ID, workload identity, người kích hoạt và incident.
-- Kiểm target audit/role history để biết quyền được tạo khi nào.
-- Đối soát lý do, owner và thời hạn của role.
-- Gỡ role/credential khi hết nhu cầu và bảo đảm không phá dependency hợp lệ.
-- Bổ sung cleanup/TTL và verification bắt buộc vào runbook job.
-- Theo dõi account/role xuất hiện lại khi chạy workflow tương tự.
+- Trace job run ID, workload identity, initiator, and incident.
+- Inspect target audit/role history to confirm when the role appeared.
+- Verify rationale, owner, and duration of the role.
+- Remove the role/credential once unneeded without breaking valid dependencies.
+- Add mandatory cleanup/TTL and verification into the job runbook.
+- Watch for accounts/roles reappearing when similar workflows execute.
 
-**Bài học:** **Session monitoring cho emergency automation phải dựa API/workload audit và grant lifecycle**, không chỉ video PAM.
+**Lesson:** **Emergency automation session monitoring relies on API/workload audits and grant lifecycles**, not PAM screen video.
 
-### 33.9. Tình huống I — Recording chứa secret
+### 33.9. Scenario I — Recording Captures a Secret
 
-**Bối cảnh:** Trong quá trình thay cấu hình, màn hình RDP hiển thị một private key; video được lưu ở hệ thống recording và nhiều reviewer có thể tải về.
+**Context:** During configuration changes, an RDP screen displayed a private key; video was saved in the recording system downloadable by multiple reviewers.
 
-**Cách xử lý:**
+**Correct approach:**
 
-- Hạn chế quyền xem/tải recording liên quan.
-- Đánh giá secret có cần rotate/revoke ngay không.
-- Không gửi video nguyên bản qua email/ticket không được bảo vệ.
-- Thực hiện redaction/copy phục vụ audit khi có khả năng và chính sách cho phép.
-- Ghi người đã truy cập và phạm vi lộ.
-- Cải tiến masking, quy trình thao tác và retention.
+- Restrict view/download permissions on the affected recording.
+- Evaluate whether the secret requires immediate rotation/revocation.
+- Never send raw video over unprotected email/tickets.
+- Redact/copy for audit as feasible and permitted by policy.
+- Log everyone who accessed it and exposure scope.
+- Improve masking, operational procedures, and retention.
 
-**Bài học:** **Chứng cứ bảo mật có thể trở thành nguồn rò rỉ credential nếu không được bảo vệ**.
+**Lesson:** **Security evidence can itself leak credentials if unprotected.**
 
-## 34. Chỉ số đánh giá chất lượng giám sát phiên
+## 34. Session Monitoring Quality Metrics
 
-| Chỉ số | Ý nghĩa | Bẫy cần tránh |
+| Metric | Meaning | Pitfalls to Avoid |
 |---|---|---|
-| **Emergency activation coverage** | Tỷ lệ activation có actor, incident, scope, TTL | Có ticket không bảo đảm đúng người |
-| **Session attribution coverage** | Tỷ lệ phiên map được actor–account–target | Shared account có thể không quy người đầy đủ |
-| **Monitoring-path coverage** | Các giao thức/target/API có telemetry phù hợp | PAM recording không bao phủ đường trực tiếp |
-| **Session start/end completeness** | Phiên có event đầu/cuối đáng tin | Mất kết nối không luôn là kết thúc ở target |
-| **Target audit coverage** | Hành động đặc quyền có log từ target | Log cục bộ có thể bị admin sửa |
-| **Log delivery delay** | Thời gian từ event đến nơi giám sát | Log đến chậm không có nghĩa không xảy ra |
-| **Monitoring gap duration** | Khoảng thiếu telemetry khi phiên active | Không tính thiếu log là an toàn |
-| **Alert triage latency** | Thời gian từ alert đến người chịu trách nhiệm | ACK không đồng nghĩa xử lý |
-| **Out-of-scope action findings** | Hành động ngoài phạm vi incident | Cần review ngữ cảnh, tránh kết luận vội |
-| **Policy/privilege change after session** | Role/key/policy được tạo/đổi còn tồn tại | Không chỉ xét session logout |
-| **Emergency access closure time** | Từ kết thúc tác vụ đến verified revoke | Đóng ticket không bằng quyền mất |
-| **Post-use review coverage** | Tỷ lệ phiên có review đúng thẩm quyền | Reviewer tự kiểm chính mình không đủ |
-| **Credential rotation findings** | Credential cần rotate sau phiên và đã xử lý | Không rotate vô tội vạ gây outage |
-| **Residual access findings** | Token/session/grant còn sau mốc phải thu hồi | Phân biệt verified active vs unknown |
-| **Exception aging** | Ngoại lệ thiếu bằng chứng hoặc chưa thu hồi | Không coi exception được duyệt là fixed |
-| **Recording privacy incidents** | Recording làm lộ secret/dữ liệu | Ghi nhiều không tự bằng an toàn |
+| **Emergency activation coverage** | % of activations with actor, incident, scope, TTL | Having a ticket doesn't prove the right actor |
+| **Session attribution coverage** | % of sessions mapped actor–account–target | Shared accounts may lack full attribution |
+| **Monitoring-path coverage** | Protocols/targets/APIs with proper telemetry | PAM recording misses direct API paths |
+| **Session start/end completeness** | Sessions with reliable start/end events | Disconnect doesn't always end target sessions |
+| **Target audit coverage** | Privileged actions logged by target | Local logs may be alterable by target admins |
+| **Log delivery delay** | Time from event to monitoring ingestion | Delayed logs don't mean nothing happened |
+| **Monitoring gap duration** | Telemetry blackout window while session active | Never treat missing logs as safe |
+| **Alert triage latency** | Time from alert to accountable responder | ACK does not mean resolved |
+| **Out-of-scope action findings** | Actions outside incident scope | Check context; avoid hasty conclusions |
+| **Policy/privilege changes post-session** | Roles/keys/policies created/edited persisting | Don't check only session logout |
+| **Emergency access closure time** | From task completion to verified revocation | Closing ticket ≠ losing privileges |
+| **Post-use review coverage** | % of sessions reviewed by authorized independent party | Self-review does not qualify |
+| **Credential rotation findings** | Credentials needing post-session rotation and handled | Don't rotate blindly causing outages |
+| **Residual access findings** | Tokens/sessions/grants remaining past revocation deadline | Separate verified active vs. unknown |
+| **Exception aging** | Exceptions missing evidence or unrevoked | Approved exceptions are not "fixed" |
+| **Recording privacy incidents** | Recordings leaking secrets/sensitive data | Capturing more doesn't automatically mean safer |
 
-### 34.1. Coverage phải nói rõ mẫu số
+### 34.1. Coverage Must State Exact Denominators
 
-Ví dụ: 100% phiên **đi qua PAM** có recording, nhưng 30% hoạt động emergency đi qua cloud API trực tiếp. Không nên quảng bá “100% emergency access được ghi hình”. Hãy báo:
+For example: 100% of sessions **going through PAM** are recorded, while 30% of emergency activity hits cloud APIs directly. Never advertise "100% of emergency access is recorded." Report:
 
 ~~~text
 PAM sessions recorded:        100% of brokered sessions
@@ -1110,99 +1110,99 @@ Unattributed shared sessions: Z items under investigation
 Verified emergency closure:   W% of completed activations
 ~~~
 
-Các ký hiệu X/Y/Z/W cần được lấy từ số liệu thật, không suy đoán. **Khi inventory chưa đầy đủ, báo đúng phạm vi đã kiểm kê**.
+X/Y/Z/W must come from real measurements, never guesses. **When inventory is incomplete, state exact inventoried scope.**
 
-## 35. Checklist triển khai và hậu kiểm giám sát phiên khẩn cấp
+## 35. Emergency Session Monitoring Implementation and Post-Review Checklist
 
-- [ ] **Định nghĩa emergency:** Sự cố nào được phép dùng break-glass, không dùng cho việc thường ngày?
-- [ ] **Actor:** Có xác minh người/workload thực hiện và mapping tới target account?
-- [ ] **Eligibility:** Người ứng cứu còn active đúng nhiệm vụ, Mover/Leaver đã cập nhật?
-- [ ] **Approval/SoD:** Có điều kiện kích hoạt hoặc hậu kiểm độc lập theo mức rủi ro?
-- [ ] **Purpose:** Có incident ID, mục tiêu và phạm vi target/action rõ?
-- [ ] **Time:** Có activation/session TTL và điều kiện kết thúc sớm?
-- [ ] **Least privilege:** Không cấp global admin nếu tác vụ hẹp hơn đáp ứng được?
-- [ ] **Dependencies:** Đường emergency không hoàn toàn phụ thuộc hệ thống đang cần khôi phục?
-- [ ] **PAM/session:** Nếu broker khả dụng, có start/end và recording phù hợp?
-- [ ] **Direct path:** Có native audit cho console/API/local login ngoài PAM?
-- [ ] **Cloud/DB/K8s:** Có audit thao tác đặc quyền, policy/role/secret changes?
-- [ ] **Workload:** Automation có job ID, service principal, actor/trigger, resource và owner?
-- [ ] **Correlation:** Nối actor, incident, activation, session, target, API request và policy version?
-- [ ] **Timestamp:** UTC/offset, clock skew và thời gian đến log pipeline được giám sát?
-- [ ] **Alert:** Có rule cho vượt scope, cấp admin, tắt audit, dữ liệu nhạy cảm, TTL và JML?
-- [ ] **Response:** Alert có owner, mức độ ưu tiên và quyền can thiệp cụ thể?
-- [ ] **SOC:** Có khả năng theo dõi trực tiếp hoặc kênh phản ứng phù hợp rủi ro?
-- [ ] **Monitoring failure:** Có degraded mode và kênh fallback đã diễn tập?
-- [ ] **Data gaps:** Có ghi chính xác phần bằng chứng không thu thập được?
-- [ ] **Integrity:** Log/recording được bảo vệ khỏi sửa/xóa bởi operator target?
-- [ ] **Privacy:** Không log token/secret/password; recording có quyền xem và retention?
-- [ ] **SoD:** Người thao tác không tự hậu kiểm/xóa bằng chứng theo policy?
-- [ ] **Change tracking:** Mọi policy, credential, role/account thay trong phiên có record?
-- [ ] **Session end:** Đã chấm dứt target sessions, không chỉ PAM connection?
-- [ ] **Token/credential:** Có đánh giá refresh/access token, key/cert/secret và rotation?
-- [ ] **RBAC/ABAC:** Quyền còn lại có đúng target/tenant/resource và policy hiện hành?
-- [ ] **IdP/SSO/SCIM:** Disable/gỡ group không bị nhầm với hiệu lực ở target?
-- [ ] **JML:** Joiner được training, Mover gỡ eligibility, Leaver thu hồi credential biết trước?
-- [ ] **Post-use review:** Có reviewer độc lập, evidence và finding với deadline?
-- [ ] **Readback:** Có bằng chứng quyền hiệu dụng đã về desired state?
-- [ ] **Exceptions:** Mọi phần chưa xác minh có owner, rủi ro, bù trừ và expiry?
-- [ ] **Metrics:** Đo attribution, monitoring coverage, alert latency, residual access và closure?
-- [ ] **Practice:** Đã diễn tập IdP/PAM/SIEM outage mà vẫn có phương án giám sát có căn cứ?
-- [ ] **No shortcut:** Không dùng `monitoringDown => PERMIT_ALL` hoặc auto-close thiếu readback?
+- [ ] **Emergency definition:** Defined which incidents permit break-glass, barring routine work?
+- [ ] **Actor:** Verified human/workload identity and mapped to target account?
+- [ ] **Eligibility:** Responders active in duties, Mover/Leaver updated?
+- [ ] **Approval/SoD:** Risk-appropriate activation conditions or independent post-review?
+- [ ] **Purpose:** Clear incident ID, objective, and target/action scope?
+- [ ] **Time:** Activation/session TTL and early termination triggers?
+- [ ] **Least privilege:** Avoided global admin when narrower rights suffice?
+- [ ] **Dependencies:** Emergency path independent of the system needing rescue?
+- [ ] **PAM/session:** Where broker available, start/end and appropriate recording captured?
+- [ ] **Direct paths:** Native auditing for console/API/local logins bypassing PAM?
+- [ ] **Cloud/DB/K8s:** Audits for privileged actions, policy/role/secret edits?
+- [ ] **Workloads:** Automation carries job ID, service principal, actor/trigger, resource, and owner?
+- [ ] **Correlation:** Links actor, incident, activation, session, target, API request, and policy version?
+- [ ] **Timestamps:** UTC/offset, clock skew, and log pipeline lag monitored?
+- [ ] **Alerts:** Rules for out-of-scope, admin grants, audit disable, sensitive data, TTL, and JML?
+- [ ] **Response:** Alerts have owners, priorities, and clear intervention authority?
+- [ ] **SOC:** Live observation or risk-aligned response channels available?
+- [ ] **Monitoring failure:** Rehearsed degraded modes and fallback channels?
+- [ ] **Data gaps:** Missing evidence explicitly recorded?
+- [ ] **Integrity:** Logs/recordings protected from modification/deletion by target operators?
+- [ ] **Privacy:** No tokens/secrets/passwords logged; viewer permissions and retention enforced?
+- [ ] **SoD:** Operators barred from self-reviewing or deleting evidence per policy?
+- [ ] **Change tracking:** Every policy, credential, role/account edit in-session recorded?
+- [ ] **Session end:** Target sessions terminated, not solely PAM connections?
+- [ ] **Tokens/credentials:** Evaluated refresh/access tokens, keys/certs/secrets, and rotation?
+- [ ] **RBAC/ABAC:** Remaining permissions match target/tenant/resource and current policy?
+- [ ] **IdP/SSO/SCIM:** Disabling/group removal not confused with effective target blocking?
+- [ ] **JML:** Joiners trained, Movers stripped of eligibility, Leavers lose known credentials?
+- [ ] **Post-use review:** Independent reviewer, evidence, and findings with deadlines?
+- [ ] **Readback:** Evidence showing effective access returned to desired state?
+- [ ] **Exceptions:** Unverified items carry owners, risks, mitigations, and expiries?
+- [ ] **Metrics:** Measures attribution, monitoring coverage, alert latency, residual access, and closure?
+- [ ] **Practice:** Rehearsed IdP/PAM/SIEM outages while maintaining justified monitoring?
+- [ ] **No shortcuts:** Never `monitoringDown => PERMIT_ALL` or auto-closing without readback?
 
-## 36. Câu hỏi tự kiểm tra
+## 36. Self-Check Questions
 
-**Câu 1.** PAM ghi hình một phiên SSH. Có đủ chứng minh mọi hành động emergency đã được ghi nhận không?
+**Question 1.** PAM records an SSH session. Does that prove every emergency action was captured?
 
-**Gợi ý:** Không. Có thể có cloud API, local console, token, database hoặc automation ngoài phiên PAM; cần native audit và correlation.
+**Hint:** No. Cloud APIs, local consoles, tokens, databases, or automation may run outside the PAM session; native audits and correlation are needed.
 
-**Câu 2.** Khác biệt giữa emergency activation và emergency session là gì?
+**Question 2.** What distinguishes emergency activation from an emergency session?
 
-**Gợi ý:** Activation cho phép/kích hoạt quyền theo căn cứ; session là kết nối thực tế dùng quyền đó; hai vòng đời có thể khác thời gian.
+**Hint:** Activation authorizes/enables privileges on a valid basis; a session is the live connection exercising them; their lifecycles and durations may differ.
 
-**Câu 3.** Khi SIEM không khả dụng, có nên cho mọi hành động admin đi qua mà không có log?
+**Question 3.** When SIEM is unavailable, may all admin actions proceed without logs?
 
-**Gợi ý:** Không. Cần degraded/fallback monitoring được phê duyệt trước, bảo vệ native/local evidence và hậu kiểm gaps.
+**Hint:** No. Pre-approved degraded/fallback monitoring, protected native/local evidence, and gap post-reviews are needed.
 
-**Câu 4.** Vì sao session recording có thể là nguồn rủi ro bảo mật?
+**Question 4.** Why can session recordings become a security risk?
 
-**Gợi ý:** Có thể chứa password, token, secret hoặc dữ liệu nhạy cảm; cần giới hạn quyền xem, masking và retention.
+**Hint:** They may capture passwords, tokens, secrets, or sensitive data; strict viewer permissions, masking, and retention are required.
 
-**Câu 5.** Actor là P-2048 nhưng target log ghi `root`. Cần dữ liệu nào để quy trách nhiệm?
+**Question 5.** The actor is P-2048 yet target logs show `root`. What data establishes accountability?
 
-**Gợi ý:** Activation, credential checkout, broker/session mapping, incident và nguồn xác minh actor đủ tin cậy.
+**Hint:** Activation, credential checkout, broker/session mapping, incident record, and trusted actor verification sources.
 
-**Câu 6.** Incident đã đóng, PIM role hết hạn, nhưng target session admin vẫn chạy. Đã kết thúc quyền khẩn cấp chưa?
+**Question 6.** Incident closed and PIM role expired, yet an admin target session stays live. Has emergency access ended?
 
-**Gợi ý:** Chưa nếu session còn thực hiện quyền trái policy; cần target readback, session termination và token/credential review.
+**Hint:** Not if the session still exercises unauthorized privileges; perform target readback, terminate sessions, and review tokens/credentials.
 
-**Câu 7.** Người điều hành đang khôi phục IdP, còn người giám sát phát hiện họ tạo một global admin mới. Có nên kết luận tấn công ngay?
+**Question 7.** An operator recovering IdP is seen creating a new global admin. Should you immediately conclude an attack?
 
-**Gợi ý:** Đây là alert rủi ro cao cần triage; kiểm mục đích, approval, target và policy. Không bỏ qua, cũng không kết luận chỉ từ một rule.
+**Hint:** It is a high-risk alert requiring triage; check purpose, approval, target, and policy. Neither ignore it nor convict from one rule alone.
 
-**Câu 8.** Chủ emergency account đã Leaver nhưng account vẫn truy cập local console. Vì sao disable SSO không đủ?
+**Question 8.** An emergency account owner becomes a Leaver, yet the account still reaches local consoles. Why wasn't disabling SSO enough?
 
-**Gợi ý:** Local credential và account có thể độc lập IdP; cần revoke/rotate và kiểm target.
+**Hint:** Local credentials and accounts can be independent of the IdP; revoke/rotate and verify at the target.
 
-**Câu 9.** Vì sao không tự xóa một recovery workload khi người tạo job nghỉ việc?
+**Question 9.** Why avoid deleting a recovery workload automatically when its creator leaves?
 
-**Gợi ý:** Workload có lifecycle/owner riêng, có thể cần cho production; phải kiểm dependency, chuyển owner và xử lý secret/quyền theo rủi ro.
+**Hint:** Workloads have separate lifecycles/owners and may remain critical for production; check dependencies, transfer ownership, and secure secrets/rights by risk.
 
-**Câu 10.** Khi reviewer hậu kiểm đồng thời là người dùng break-glass, vấn đề gì xuất hiện?
+**Question 10.** What issue arises if the post-use reviewer is the same person who used break-glass?
 
-**Gợi ý:** Xung đột lợi ích/SoD; cần reviewer đủ thẩm quyền, độc lập theo chính sách.
+**Hint:** Conflict of interest/SoD violation; assign an independent authorized reviewer per policy.
 
-**Câu 11.** Target audit không ghi event trong 20 phút. Có thể kết luận không có thao tác đáng ngờ?
+**Question 11.** Target auditing recorded zero events for 20 minutes. Can you conclude nothing suspicious occurred?
 
-**Gợi ý:** Không. Đó có thể là monitoring gap; kiểm health, nguồn khác, timeline và ghi limitation.
+**Hint:** No. That could be a monitoring gap; inspect health, alternate sources, timelines, and document the limitation.
 
-**Câu 12.** Vì sao cần giám sát cả credential/role được tạo mới trong phiên?
+**Question 12.** Why monitor newly created credentials/roles during a session?
 
-**Gợi ý:** Chúng có thể duy trì quyền sau session end, tạo persistence/quyền tồn dư.
+**Hint:** They can preserve privileges after session end, creating persistence/residual access.
 
-## 37. Kết luận
+## 37. Conclusion
 
-**Giám sát phiên khẩn cấp** là lớp kiểm soát trọng yếu giúp tổ chức vừa **khôi phục hệ thống khi cơ chế bình thường bị gián đoạn**, vừa duy trì khả năng **quy trách nhiệm, phát hiện hành động ngoài mục đích, bảo vệ chứng cứ và kết thúc đặc quyền an toàn**. Nó bao gồm **định danh actor, xác minh incident, giám sát session và hành động tại target, cảnh báo theo rủi ro, bảo vệ log/recording, phản ứng, hậu kiểm và readback**, chứ không chỉ bật chức năng ghi hình.
+**Emergency session monitoring** is an essential control enabling organizations to **recover systems when normal paths fail** while sustaining **accountability, detection of out-of-scope actions, evidence protection, and safe privilege closure**. It spans **actor identification, incident verification, session and target-action monitoring, risk-based alerting, log/recording protection, response intervention, post-incident review, and readback**—far beyond turning on screen recording.
 
-Một thiết kế vững phải phân biệt **PAM/SSO với native audit, recording với enforcement, activation với session, incident closure với verified revocation**. Khi hệ thống giám sát suy giảm, cần **fallback đã diễn tập và ghi rõ giới hạn bằng chứng**, không dùng đó làm lý do cho quyền truy cập không kiểm soát. **IAM/IGA, IdP/SSO, SCIM, RBAC/ABAC, PAM/PIM và quản lý workload/service account** phải phối hợp để biết quyền nào còn ở target.
+Sound designs distinguish **PAM/SSO from native audits, recording from enforcement, activation from sessions, and incident closure from verified revocation**. When monitoring degrades, rely on **rehearsed fallbacks and disclose evidence limits**, never allowing uncontrolled access. **IAM/IGA, IdP/SSO, SCIM, RBAC/ABAC, PAM/PIM, and workload/service account governance** must coordinate to track what privileges persist at targets.
 
-Trong vòng đời **Joiner–Mover–Leaver**, **người mới** chỉ được dùng emergency access khi đủ điều kiện, **người đổi vai trò** bị gỡ eligibility không còn căn cứ, **người rời tổ chức** bị thu hồi account, token, credential và session cần thiết. **Một phiên chỉ thực sự được đóng về mặt bảo mật khi những quyền còn tồn tại đã được xác minh phù hợp chính sách và các ngoại lệ còn mở có người chịu trách nhiệm**. Đó là cách giám sát emergency access vừa hỗ trợ khả năng phục hồi vừa **giảm lạm dụng đặc quyền và quyền truy cập tồn dư**.
+Within the **Joiner–Mover–Leaver** lifecycle, **new hires** gain emergency rights only when qualified, **Movers** lose obsolete eligibility, and **Leavers** lose necessary accounts, tokens, credentials, and sessions. **A session is security-closed only once remaining privileges are verified policy-compliant and open exceptions have accountable owners.** That is how emergency access monitoring supports resilience while **curbing privilege abuse and residual access**.

@@ -1,51 +1,51 @@
 # Screen reader recovery flow
 
-## 1. Mục tiêu của luồng khôi phục với trình đọc màn hình
+## 1. Purpose of a screen reader recovery flow
 
-Người dùng trình đọc màn hình cần biết mình đang ở bước nào, điều khiển nào đang được chọn, yêu cầu trước đó đã có kết quả chưa và cách tiếp tục khi mất phương thức xác thực. Những thông tin này phải xuất hiện qua cấu trúc trang, nhãn điều khiển, focus và thông báo trạng thái; chỉ đổi màu hoặc hiện một biểu tượng là chưa đủ.
+Screen reader users need to know which step they are on, which control is currently selected, whether the previous request has returned a result, and how to proceed when an authentication method is lost. This information must come through page structure, control labels, focus, and status announcements; changing color or showing an icon alone is not enough.
 
-Trong khôi phục tài khoản, một bước không thể tiếp cận có thể khiến người dùng tưởng mã sai, bấm gửi lại nhiều lần hoặc tìm đến kênh hỗ trợ không đáng tin cậy. Thiết kế cần đồng thời đạt hai mục tiêu:
+In account recovery, an inaccessible step can cause users to think a code is wrong, press resend repeatedly, or turn to untrusted support channels. The design must simultaneously achieve two goals:
 
-- Người dùng tự thực hiện được các thao tác được phép bằng bàn phím và công nghệ hỗ trợ.
-- Máy chủ vẫn xác minh bằng chứng, giới hạn thử, kiểm tra token và quyết định quyền khôi phục.
+- Users can independently perform permitted actions using a keyboard and assistive technology.
+- The server still verifies evidence, enforces attempt limits, validates tokens, and decides recovery authorization.
 
-Trình đọc màn hình là cách tương tác với giao diện, không phải bằng chứng danh tính. Không được miễn MFA, bỏ xác minh hoặc cấp phiên đăng nhập chỉ vì người dùng chọn chế độ hỗ trợ.
+A screen reader is a way of interacting with the UI, not proof of identity. MFA must not be waived, verification skipped, or a login session granted simply because a user uses assistive mode.
 
-Ví dụ xuyên suốt: Lan mất thiết bị chứa passkey, đang dùng trình đọc màn hình trên máy tính khác và còn một phương thức dự phòng đã đăng ký. Luồng phải giúp Lan tìm được phương thức đó, hoàn thành xác minh và hiểu điều gì xảy ra với phiên cùng thiết bị cũ.
+Running example: Lan lost the device containing her passkey, is using a screen reader on another computer, and still has a registered backup method. The flow must help Lan find that method, complete verification, and understand what happens to old sessions and devices.
 
-## 2. Biểu diễn hành trình thành các bước rõ ràng
+## 2. Representing the journey as clear steps
 
-Mỗi trang hoặc màn hình cần một tiêu đề chính mô tả hành động hiện tại. Với luồng có nhiều nhánh, tránh công bố tổng số bước cố định khi hệ thống chưa biết có cần xác minh bổ sung hay không.
+Each page or screen needs a primary heading describing the current action. For flows with multiple branches, avoid announcing a fixed total step count when the system does not yet know whether additional verification will be needed.
 
-| Trạng thái | Nội dung người dùng cần nhận được | Hành động tiếp theo |
+| State | Content the user needs to receive | Next action |
 | --- | --- | --- |
-| Bắt đầu | “Khôi phục tài khoản”, thông tin định danh cần nhập | Gửi yêu cầu |
-| Chờ hướng dẫn | Phản hồi trung tính và cách kiểm tra kênh đã đăng ký | Mở hướng dẫn hoặc chọn trợ giúp |
-| Chọn phương thức | Các lựa chọn hợp lệ tại giai đoạn hiện tại | Chọn một phương thức |
-| Nhập bằng chứng | Nhãn mã, định dạng và điều kiện hiệu lực | Xác minh |
-| Chưa thể xác minh | Lỗi có thể xử lý, trạng thái hết hạn hoặc giới hạn thử | Sửa mã, yêu cầu mã mới hoặc chuyển nhánh |
-| Thiết lập lại | Thông tin chính xác về mật khẩu hay phương thức sắp thay | Xác nhận thay đổi |
-| Hoàn tất | Thay đổi đã áp dụng và chính sách phiên thực tế | Đăng nhập lại hoặc tiếp tục theo chính sách |
+| Start | "Account recovery", identifier information to enter | Submit request |
+| Waiting for instructions | Neutral response and how to check the registered channel | Open instructions or choose help |
+| Choose method | Valid options at the current stage | Select a method |
+| Enter evidence | Code label, format, and validity conditions | Verify |
+| Unable to verify yet | Actionable error, expiration status, or attempt limit | Fix code, request new code, or switch branch |
+| Reset | Exact information about the password or method about to be replaced | Confirm change |
+| Complete | Applied changes and actual session policy | Sign in again or continue per policy |
 
-Phản hồi trước xác minh có thể là: “Nếu thông tin phù hợp với tài khoản, hướng dẫn sẽ được gửi qua kênh đã đăng ký.” Không đọc ra tên chủ tài khoản, email đầy đủ hoặc danh sách thiết bị chưa được phép tiết lộ. Nội dung ẩn bằng CSS hay nhãn ARIA cũng phải tuân theo giới hạn tiết lộ tương tự phần nhìn thấy.
+A pre-verification response can be: "If the information matches an account, instructions will be sent through the registered channel." Do not read out the account holder's name, full email, or list of devices not yet authorized for disclosure. Content hidden with CSS or ARIA labels must follow the same disclosure boundaries as visible content.
 
-## 3. Cấu trúc biểu mẫu để người dùng tìm và hiểu được
+## 3. Structuring forms so users can find and understand them
 
-Ưu tiên phần tử HTML có ngữ nghĩa: heading cho tiêu đề, `main` cho nội dung chính, `form` cho biểu mẫu, `label` cho trường nhập và `button` cho hành động. Liên kết nhãn bằng `for` và `id`; placeholder chỉ là gợi ý phụ. Đây là nền tảng mà [W3C WAI hướng dẫn về nhãn điều khiển](https://www.w3.org/WAI/tutorials/forms/labels/) mô tả.
+Prefer semantic HTML elements: headings for titles, `main` for main content, `form` for forms, `label` for input fields, and `button` for actions. Associate labels with `for` and `id`; placeholders are only secondary hints. This is the foundation described in the [W3C WAI tutorial on form labels](https://www.w3.org/WAI/tutorials/forms/labels/).
 
-Đối với lựa chọn phương thức, dùng nhóm radio có `fieldset` và `legend`, chẳng hạn “Chọn cách xác minh”. Nhãn mỗi lựa chọn nói rõ ý nghĩa: “Dùng mã dự phòng đã lưu” dễ hiểu hơn “Cách 2”. Chỉ hiển thị lựa chọn được chính sách cho phép ở thời điểm đó.
+For method selection, use a radio group with `fieldset` and `legend`, such as "Choose a verification method." Each option's label should state its meaning clearly: "Use a saved backup code" is easier to understand than "Method 2." Only display options permitted by policy at that point.
 
-Ví dụ sau minh họa phần nhập một mã gồm sáu chữ số. Đường dẫn và giá trị CSRF là hợp đồng giả định; máy chủ phải cung cấp giá trị thật và xử lý bảo mật tương ứng.
+The following example illustrates entering a six-digit code. The paths and CSRF value are a hypothetical contract; the server must supply real values and handle corresponding security checks.
 
 ```html
-<main lang="vi">
-  <h1 id="step-title" tabindex="-1">Nhập mã khôi phục</h1>
-  <p>Mã gồm 6 chữ số. Bạn có thể dán toàn bộ mã vào một ô.</p>
+<main lang="en">
+  <h1 id="step-title" tabindex="-1">Enter recovery code</h1>
+  <p>The code is 6 digits. You can paste the entire code into one field.</p>
 
   <section id="error-summary" hidden
            aria-labelledby="error-title" tabindex="-1">
-    <h2 id="error-title">Chưa thể xác minh mã</h2>
-    <p><a href="#recovery-code">Kiểm tra mã khôi phục.</a></p>
+    <h2 id="error-title">Unable to verify code yet</h2>
+    <p><a href="#recovery-code">Check the recovery code.</a></p>
   </section>
 
   <form id="recovery-form" method="post"
@@ -53,46 +53,46 @@ Ví dụ sau minh họa phần nhập một mã gồm sáu chữ số. Đường
     <input type="hidden" name="csrfToken"
            value="{{ serverRenderedCsrfToken }}">
 
-    <label for="recovery-code">Mã khôi phục</label>
-    <p id="code-help">Nhập đủ 6 chữ số, bao gồm số 0 ở đầu nếu có.</p>
+    <label for="recovery-code">Recovery code</label>
+    <p id="code-help">Enter all 6 digits, including any leading zeros.</p>
     <input id="recovery-code" name="code" type="text"
            inputmode="numeric" autocomplete="one-time-code"
            pattern="[0-9]{6}" maxlength="6" required
            aria-describedby="code-help code-error">
     <p id="code-error" hidden></p>
 
-    <button type="submit">Xác minh mã</button>
-    <button type="button" id="resend">Yêu cầu mã mới</button>
+    <button type="submit">Verify code</button>
+    <button type="button" id="resend">Request new code</button>
   </form>
 
   <p id="recovery-status" role="status" aria-atomic="true"></p>
-  <a href="/recovery/other-method">Tôi không dùng được phương thức này</a>
+  <a href="/recovery/other-method">I cannot use this method</a>
 </main>
 ```
 
-Dùng `type="text"` để giữ nguyên số 0 ở đầu; `inputmode` chỉ gợi ý bàn phím, không thay kiểm tra dữ liệu phía máy chủ. Một ô nhập giúp thao tác dán dễ hơn so với việc buộc di chuyển qua sáu ô riêng. Không tự gửi ngay khi đủ ký tự; nút “Xác minh mã” cho người dùng quyền quyết định thời điểm gửi.
+Use `type="text"` to preserve leading zeros; `inputmode` only hints at the keypad and does not replace server-side validation. A single input field makes pasting easier than forcing navigation across six separate fields. Do not auto-submit as soon as enough characters are entered; the "Verify code" button gives the user control over when to submit.
 
-## 4. Quản lý focus khi chuyển bước và khi có lỗi
+## 4. Managing focus on step transitions and errors
 
-Focus là vị trí tương tác bằng bàn phím. Vị trí đọc của trình đọc màn hình có thể khác focus; vì vậy gọi `focus()` liên tục không bảo đảm người dùng hiểu giao diện.
+Focus is the keyboard interaction point. A screen reader's reading cursor may differ from focus; therefore, calling `focus()` constantly does not guarantee the user understands the UI.
 
-Áp dụng một quy tắc nhất quán cho từng loại thay đổi:
+Apply a consistent rule for each type of change:
 
-- Khi SPA thay toàn bộ bước sau hành động của người dùng, cập nhật tiêu đề trang rồi chuyển focus đến heading của bước mới sau khi heading đã có trong DOM.
-- Khi gửi biểu mẫu có lỗi, đưa focus đến phần tổng hợp lỗi hoặc trường lỗi theo thiết kế đã chọn. Thông báo phải chỉ ra cách sửa và liên kết đến trường liên quan.
-- Khi có thay đổi nền như gửi lại mã thành công, giữ focus tại điều khiển hiện tại và dùng vùng trạng thái để thông báo.
-- Khi mở hộp thoại, đặt focus trong hộp thoại; khi đóng, trả về điều khiển mở nếu nó vẫn tồn tại.
-- Khi người dùng quay lại một bước, giữ thông tin không nhạy cảm phù hợp để họ không phải nhập lại toàn bộ.
+- When an SPA replaces the entire step after a user action, update the page title and then move focus to the new step's heading once the heading is in the DOM.
+- When a submitted form has errors, move focus to the error summary or the invalid field according to the chosen design. The message must indicate how to fix the issue and link to the relevant field.
+- When a background change occurs, such as a successful code resend, keep focus on the current control and use a status region to announce it.
+- When opening a dialog, place focus inside the dialog; when closing, return focus to the opening control if it still exists.
+- When the user goes back a step, preserve appropriate non-sensitive information so they do not have to re-enter everything.
 
-Không dùng `tabindex` dương để ép thứ tự điều hướng. `tabindex="-1"` trên heading hoặc phần tổng hợp lỗi phục vụ focus theo chương trình mà không thêm một điểm dừng Tab thường trực.
+Do not use positive `tabindex` values to force navigation order. `tabindex="-1"` on a heading or error summary allows programmatic focus without adding a permanent Tab stop.
 
-[Hướng dẫn W3C WAI về phản hồi biểu mẫu](https://www.w3.org/WAI/tutorials/forms/notifications/) giải thích việc thông báo kết quả, liên kết lỗi với điều khiển và cung cấp cách sửa. Trong luồng này, cần chọn chiến lược thông báo phù hợp để tránh cùng một lỗi vừa bị đọc bởi vùng cảnh báo vừa bị đọc lại do focus chuyển ngay lập tức.
+The [W3C WAI guide on form notifications](https://www.w3.org/WAI/tutorials/forms/notifications/) explains announcing results, linking errors to controls, and providing ways to fix them. In this flow, choose an announcement strategy carefully so the same error is not read once by an alert region and then read again due to an immediate focus shift.
 
-## 5. Thông báo trạng thái mà không làm gián đoạn thao tác
+## 5. Announcing status without interrupting interaction
 
-Đặt sẵn vùng `role="status"` trong trang rồi cập nhật nội dung khi có kết quả. Thông báo nên ngắn và mô tả sự kiện: “Đã xử lý yêu cầu gửi mã mới. Hãy kiểm tra kênh nhận mã.” Ở giai đoạn cần chống dò tài khoản, giữ câu chữ trung tính theo hợp đồng phản hồi của máy chủ.
+Place a `role="status"` region in the page ahead of time and update its content when a result arrives. Announcements should be short and describe the event: "Processed request for a new code. Please check your delivery channel." At stages requiring anti-enumeration protection, keep wording neutral in accordance with the server response contract.
 
-Ví dụ xử lý lỗi định dạng và thông báo nền:
+Example handling format errors and background announcements:
 
 ```javascript
 const form = document.getElementById("recovery-form");
@@ -103,7 +103,7 @@ const status = document.getElementById("recovery-status");
 
 function showCodeFormatError() {
   status.textContent = "";
-  error.textContent = "Nhập đủ 6 chữ số của mã khôi phục.";
+  error.textContent = "Enter all 6 digits of the recovery code.";
   error.hidden = false;
   code.setAttribute("aria-invalid", "true");
   summary.hidden = false;
@@ -119,53 +119,53 @@ function clearCodeError() {
 
 function announceRequestProcessed() {
   status.textContent =
-    "Đã xử lý yêu cầu gửi mã mới. Hãy kiểm tra kênh nhận mã.";
+    "Processed request for a new code. Please check your delivery channel.";
 }
 
 form.addEventListener("input", () => clearCodeError());
 ```
 
-Các hàm trên chỉ minh họa cập nhật giao diện; chúng không gọi API, xác minh mã hay thay đổi quyền khôi phục. Khi tích hợp, chỉ gọi thông báo kết quả sau khi nhận phản hồi tương ứng. Lỗi mạng phải có câu riêng, chẳng hạn “Chưa nhận được kết quả. Hãy thử lại”; không biến lỗi mạng thành thông báo đã gửi mã.
+These functions only illustrate UI updates; they do not call APIs, verify codes, or alter recovery authorization. When integrating, only announce results after receiving the corresponding response. Network errors must have their own message, such as "Result not yet received. Please try again"; do not turn a network error into an announcement that a code was sent.
 
-Không đọc toàn bộ mã, mật khẩu mới hoặc token qua live region. Không đặt `aria-live` lên toàn trang. Nếu có đồng hồ đếm ngược, tránh thông báo mỗi giây; thông báo ở các thời điểm có ý nghĩa như khi được phép gửi lại hoặc khi mã hết hạn.
+Do not read full codes, new passwords, or tokens through a live region. Do not put `aria-live` on the entire page. If there is a countdown timer, avoid announcing every second; announce at meaningful moments such as when resending becomes available or when the code expires.
 
-Trong khi gửi, cho biết “Đang xác minh” và chặn yêu cầu trùng. Nếu dùng `aria-disabled` để giữ focus trên nút, mã xử lý vẫn phải chặn kích hoạt vì thuộc tính này không tự vô hiệu hóa hành vi. Máy chủ phải tự kiểm soát yêu cầu trùng và giới hạn thử, kể cả khi JavaScript không hoạt động.
+While submitting, indicate "Verifying" and block duplicate requests. If using `aria-disabled` to keep focus on the button, the handler must still block activation because this attribute does not disable behavior by itself. The server must independently enforce duplicate-request control and attempt limits, even when JavaScript does not run.
 
-## 6. Hết hạn, gửi lại mã và chuyển sang phương thức khác
+## 6. Expiration, resending codes, and switching methods
 
-Đọc nội dung và di chuyển bằng công nghệ hỗ trợ có thể mất thời gian. Giao diện cần giải thích thời hạn bằng văn bản dễ tìm và cung cấp lối thoát khi người dùng không kịp hoàn thành.
+Reading content and navigating with assistive technology can take time. The UI needs to explain time limits in easy-to-find text and provide an exit path if the user cannot finish in time.
 
-Khi mã hết hạn, thông báo “Mã không còn hiệu lực. Bạn có thể yêu cầu mã mới.” Giữ đường đến phương thức khác và trợ giúp; không chỉ khóa biểu mẫu rồi để người dùng tự đoán. Trường hợp bị giới hạn thử cần phân biệt với lỗi định dạng, đồng thời không công bố thông tin tài khoản chưa được phép.
+When a code expires, announce "The code is no longer valid. You can request a new code." Keep paths to other methods and help available; do not simply lock the form and leave users guessing. Rate-limit cases must be distinguished from format errors, while still avoiding disclosure of unauthorized account information.
 
-Thời hạn và hiệu lực do máy chủ quyết định. Đồng hồ phía trình duyệt chỉ hỗ trợ hiển thị. Nếu chính sách quy định mã mới làm mã cũ mất hiệu lực, phải giải thích điều đó sau phản hồi gửi lại. Không tự gia hạn token hoặc bỏ giới hạn thử dựa trên việc phát hiện trình đọc màn hình.
+Expiration and validity are decided by the server. Browser timers only assist display. If policy dictates that a new code invalidates the previous one, explain that after the resend response. Do not automatically extend tokens or waive attempt limits based on detecting a screen reader.
 
-Nút phương thức khác cần xuất hiện trước khi người dùng bị mắc kẹt. Với Lan đã mất passkey, yêu cầu xác nhận bằng chính passkey đó tạo vòng lặp không thể hoàn thành. Nhánh thay thế phải dùng bằng chứng được chính sách cho phép; hỗ trợ thủ công cũng cần quy trình xác minh và kiểm soát lạm dụng riêng.
+The alternative method button must appear before the user gets stuck. For Lan, who lost her passkey, requiring verification with that same passkey creates an uncompletable loop. The fallback branch must use policy-approved evidence; manual support also needs its own verification process and abuse controls.
 
-[Giải thích WCAG 2.2 về xác thực có thể tiếp cận](https://www.w3.org/WAI/WCAG22/Understanding/accessible-authentication-minimum.html) đề cập cơ chế hỗ trợ nhập như sao chép, dán và việc khôi phục tài khoản trong quá trình xác thực. Đừng cấm dán mã hay chặn trình quản lý mật khẩu. Chỉ thay CAPTCHA hình ảnh bằng một đoạn âm thanh vẫn có thể để lại rào cản ghi nhớ và chép lại thông tin.
+The [WCAG 2.2 explanation on accessible authentication](https://www.w3.org/WAI/WCAG22/Understanding/accessible-authentication-minimum.html) discusses input support mechanisms such as copy, paste, and account recovery during authentication. Do not forbid pasting codes or block password managers. Simply replacing an image CAPTCHA with an audio clip can still leave memorization and transcription barriers.
 
-## 7. Khôi phục thành công và kiểm soát session
+## 7. Successful recovery and session control
 
-Thông báo hoàn tất phải xuất phát từ kết quả đã xác nhận của máy chủ. Phân biệt “đã xác minh phương thức dự phòng” với “đã thay mật khẩu” và “đã hoàn tất khôi phục”; ba sự kiện có thể nằm ở các bước khác nhau.
+Completion announcements must come from confirmed server results. Distinguish "backup method verified" from "password changed" and "recovery completed"; these three events may occur at different steps.
 
-Màn hình cuối cần cho biết cụ thể:
+The final screen needs to state specifically:
 
-- Mật khẩu, passkey hoặc phương thức MFA nào đã được thay đổi.
-- Phiên hiện tại có được tiếp tục sử dụng hay phải đăng nhập lại.
-- Các phiên và thiết bị cũ đã bị thu hồi theo chính sách nào.
-- Người dùng có cần đăng ký phương thức dự phòng mới hay không.
+- Which password, passkey, or MFA method was changed.
+- Whether the current session can continue to be used or requires signing in again.
+- Which old sessions and devices were revoked under policy.
+- Whether the user needs to register new backup methods.
 
-Nếu thu hồi phiên đang được xử lý, đừng thông báo “mọi thiết bị đã đăng xuất”. Nếu thay mật khẩu không làm mất hiệu lực passkey cũ trong thiết kế hiện tại, đừng mô tả như đã loại bỏ mọi cách truy cập cũ.
+If session revocation is still in progress, do not announce "all devices have been signed out." If changing a password does not invalidate old passkeys in the current design, do not describe it as having removed all previous access methods.
 
-Token khôi phục dùng một lần phải được kiểm tra và tiêu thụ ở máy chủ theo thao tác nguyên tử thích hợp. Sau khi hoàn tất, quay lại bằng nút Back không được tạo cơ hội sử dụng lại token. Về giao diện, trang cũ cần hướng đến kết quả hiện tại hoặc lối khởi động lại phù hợp.
+Single-use recovery tokens must be checked and consumed on the server using appropriate atomic operations. After completion, going back with the browser Back button must not create an opportunity to reuse the token. On the UI side, the old page should direct the user to the current result or an appropriate restart path.
 
-## 8. Tình huống minh họa
+## 8. Illustrative scenario
 
-Lan mở “Khôi phục tài khoản”. Tiêu đề trang giúp cô nhận biết đúng nơi, trường định danh có nhãn rõ ràng và nút gửi có tên mô tả hành động.
+Lan opens "Account recovery." The page title helps her confirm she is in the right place, the identifier field has a clear label, and the submit button has a descriptive name.
 
-Sau yêu cầu ban đầu, hệ thống trả thông báo trung tính. Ở giai đoạn được phép chọn phương thức, Lan chọn “Dùng mã dự phòng đã lưu”. Bước mới có heading được focus, hướng dẫn ngay trước trường nhập và một ô cho phép dán toàn bộ mã.
+After the initial request, the system returns a neutral message. At the stage where choosing a method is permitted, Lan chooses "Use a saved backup code." The new step has a focused heading, instructions immediately before the input field, and a single field that allows pasting the entire code.
 
-Nếu mã có định dạng sai, phần tổng hợp lỗi được focus và liên kết đưa Lan về đúng trường. Nếu máy chủ báo mã không còn hiệu lực, hệ thống giải thích cách tiếp tục mà không đọc lại mã. Thông báo gửi lại xuất hiện qua vùng trạng thái và không kéo focus khỏi nơi Lan đang thao tác.
+If the code has an invalid format, the error summary receives focus and its link returns Lan to the exact field. If the server reports the code is no longer valid, the system explains how to continue without reading the code back. Resend notifications appear via the status region without pulling focus away from where Lan is working.
 
-Sau khi bằng chứng được chấp nhận, Lan thực hiện thay đổi được phép. Máy chủ xác nhận hoàn tất, xử lý token và session theo chính sách; màn hình cuối mô tả đúng kết quả cùng đường đăng nhập tiếp theo.
+After the evidence is accepted, Lan performs the permitted change. The server confirms completion and handles tokens and sessions per policy; the final screen accurately describes the result along with the next sign-in path.
 
-Điểm quyết định là hành trình có thể hoàn thành mà người dùng luôn hiểu trạng thái hiện tại. Ngữ nghĩa HTML, focus và thông báo hỗ trợ việc tương tác; bằng chứng, token và kiểm soát session quyết định quyền truy cập.
+The decisive factor is a journey that can be completed while the user always understands the current state. HTML semantics, focus, and announcements support interaction; evidence, tokens, and session controls determine access.

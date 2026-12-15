@@ -1,35 +1,35 @@
-# Xóa backup hết hạn: bảo vệ password verifier trong toàn bộ vòng đời sao lưu
+# Deleting expired backups: protecting password verifiers across the entire backup lifecycle
 
-**Chương:** Backup và khôi phục  
-**Chủ đề:** Xóa backup hết hạn  
-**Phạm vi module:** SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING — lưu và xác minh mật khẩu an toàn trước nguy cơ dò đoán ngoại tuyến; phân biệt password hashing với mã hóa thông thường; so sánh Argon2id, bcrypt, scrypt và PBKDF2; dùng salt, điều chỉnh work factor, nâng cấp hash và bảo vệ luồng đăng nhập.
+**Chapter:** Backup and Recovery  
+**Topic:** Deleting expired backups  
+**Module scope:** SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING — storing and verifying passwords securely against offline guessing threats; distinguishing password hashing from general encryption; comparing Argon2id, bcrypt, scrypt, and PBKDF2; applying salts, tuning work factors, upgrading hashes, and securing login flows.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, người học có thể:
+After completing this lesson, learners can:
 
-1. Giải thích vì sao backup database chứa password verifier vẫn là **tài sản xác thực nhạy cảm**, dù không lưu plaintext password.
-2. Phân biệt **hết hạn theo retention policy**, đủ điều kiện xóa, bị giữ bởi legal/security hold và thực sự đã xóa khỏi các lớp lưu trữ.
-3. Lập bản đồ phụ thuộc giữa full backup, incremental backup, snapshot, replica, archive, object version, backup catalog và bản sao disaster recovery trước khi xóa.
-4. Thiết kế quy trình xóa backup có kiểm soát, tránh xóa nhầm **restore point duy nhất** hoặc phá vỡ RPO/RTO.
-5. Hiểu giới hạn của deletion API, object lifecycle, immutable/WORM storage, crypto-erasure và secure deletion trên SSD/cloud storage.
-6. Bảo vệ password verifier, salt, pepper, KDF metadata, audit logs và key material trong backup, trong lúc retention và sau khi xóa.
-7. Tạo bằng chứng kiểm toán về quyết định xóa mà **không đưa password hash, pepper hoặc dữ liệu credential vào audit log**.
-8. Kiểm thử retention, legal hold, dependency chain, restore, deletion và incident response bằng dữ liệu giả.
+1. Explain why database backups holding password verifiers remain **sensitive authentication assets**, even without plaintext passwords.
+2. Distinguish **expired per retention policy**, eligible for deletion, held by legal/security holds, and actually deleted across storage layers.
+3. Map dependencies among full backups, incremental backups, snapshots, replicas, archives, object versions, backup catalogs, and disaster recovery copies prior to deletion.
+4. Design controlled backup deletion workflows avoiding accidental removal of the **sole restore point** or violating RPO/RTO.
+5. Understand the limits of deletion APIs, object lifecycles, immutable/WORM storage, crypto-erasure, and secure deletion on SSD/cloud storage.
+6. Protect password verifiers, salts, peppers, KDF metadata, audit logs, and key material during backups, retention, and post-deletion.
+7. Generate audit evidence of deletion decisions without **placing password hashes, peppers, or credential data into audit logs**.
+8. Test retention, legal holds, dependency chains, restores, deletions, and incident response using synthetic data.
 
-## 1. Vì sao backup hết hạn là vấn đề bảo mật của password hashing?
+## 1. Why are expired backups a password hashing security concern?
 
-Một database xác thực có thể lưu:
+An authentication database may store:
 
-- Encoded verifier của Argon2id.
-- Bcrypt string và cost.
-- Salt, KDF parameters và derived digest.
-- Metadata scheme/version, input profile và credential revision.
-- Account state, MFA enrollment metadata và session/security versions.
+- Argon2id encoded verifiers.
+- bcrypt strings and costs.
+- Salts, KDF parameters, and derived digests.
+- Scheme/version metadata, input profiles, and credential revisions.
+- Account state, MFA enrollment metadata, and session/security versions.
 
-Một password verifier không phải ciphertext để giải mã, nhưng người có bản sao verifier có thể thực hiện **offline password guessing**. Họ không cần gọi login API, nên rate limit và lockout ở server không giới hạn được các phép thử trên máy riêng.
+A password verifier is not decryptable ciphertext, yet anyone holding a copy can perform **offline password guessing**. Because they bypass the login API, server-side rate limits and account lockouts cannot restrict attempts on private hardware.
 
-Backup thường sao chép chính dữ liệu đó:
+Backups routinely multiply copies of that exact data:
 
 ~~~text
 Primary credential database
@@ -42,90 +42,90 @@ Primary credential database
   └─ Restore test copy
 ~~~
 
-Nếu chỉ xóa account hoặc password verifier khỏi primary, những bản sao trước đó có thể vẫn chứa verifier cũ. Ngược lại, xóa backup không đúng cách có thể làm mất khả năng phục hồi dữ liệu sau ransomware, corruption hoặc lỗi triển khai.
+Deleting an account or password verifier from the primary database leaves older copies holding previous verifiers intact. Conversely, careless backup deletion can destroy recoverability after ransomware, corruption, or faulty deployments.
 
-Vì vậy cần cân bằng hai yêu cầu:
+Two competing goals must be balanced:
 
-- **Giữ backup đủ lâu và đủ độc lập** để phục hồi theo chính sách vận hành.
-- **Xóa backup khi hết mục đích lưu giữ**, giảm lượng credential material còn tồn tại và bề mặt bị lộ.
+- **Retain backups long enough and independently enough** to recover per operational policy.
+- **Delete backups once retention purpose ends**, shrinking surviving credential material and exposure surface.
 
-> Backup hết hạn cần được xử lý theo một quy trình có thể kiểm chứng: xác định retention, kiểm tra hold và dependency, xác nhận restore coverage, xóa đúng bản sao, rồi lưu bằng chứng không chứa secrets.
+> Expired backups require a verifiable workflow: evaluate retention, check holds and dependencies, confirm restore coverage, delete exact copies, and archive secret-free evidence.
 
-### Hash trong backup vẫn hỗ trợ offline guessing
+### Hashes in backups still support offline guessing
 
-Giả sử database hiện tại dùng Argon2id với salt riêng và work factor phù hợp. Backup của tuần trước có thể chứa:
+Suppose the live database uses Argon2id with unique salts and strong work factors. Last week's backup may still hold:
 
 ~~~text
 account_id
 password_scheme = bcrypt
-password_verifier = [encoded verifier cũ]
+password_verifier = [old encoded verifier]
 credential_revision = 17
-updated_at = [thời điểm]
+updated_at = [timestamp]
 ~~~
 
-Người dùng có thể đã đổi password sau thời điểm backup. Nếu backup bị lộ, attacker vẫn có thể thử đoán password cũ. Nếu password được tái sử dụng ở dịch vụ khác, tác động có thể vượt ra ngoài hệ thống ban đầu.
+The user may have changed their password after the backup ran. If the backup leaks, attackers can still guess the old password. If that password was reused elsewhere, impact extends beyond the original system.
 
-**Không nên coi backup cũ vô hại chỉ vì password đã được đổi trên primary.** Một verifier lịch sử vẫn có giá trị tấn công cho tới khi bản sao được bảo vệ hoặc hết vòng đời.
+**Never consider old backups harmless merely because passwords changed on the primary.** Historical verifiers retain attack value until copies are properly secured or reach end-of-life.
 
-## 2. Phân biệt hết hạn, đủ điều kiện xóa và đã xóa
+## 2. Distinguishing expired, eligible for deletion, and deleted
 
-Ba trạng thái này không giống nhau:
+These three states are not equivalent:
 
-| Trạng thái | Ý nghĩa | Hành động |
+| State | Meaning | Action |
 | --- | --- | --- |
-| **Active retention** | Vẫn nằm trong thời hạn lưu giữ | Giữ và bảo vệ |
-| **Expired by policy** | Đã qua thời điểm retention thông thường | Đưa vào kiểm tra eligibility |
-| **On hold** | Có legal hold, security incident hold hoặc yêu cầu bảo toàn | Không xóa theo lifecycle thông thường |
-| **Dependency protected** | Là thành phần cần thiết cho restore chain hoặc DR point còn hiệu lực | Giữ cho tới khi dependency được thay thế |
-| **Eligible for deletion** | Hết retention, không hold và không còn dependency bắt buộc | Có thể đưa vào quy trình xóa |
-| **Deletion requested** | Đã có quyết định và yêu cầu xóa | Chờ provider/worker xử lý |
-| **Deletion in progress** | Đang xóa object/version/replica/index theo phạm vi | Theo dõi tiến độ |
-| **Deletion confirmed at configured layer** | Hệ thống lưu trữ xác nhận trạng thái đã xóa theo semantics của nó | Lưu bằng chứng và giới hạn tuyên bố |
-| **Residual copy under separate retention** | Còn bản sao trong backup khác, archive hoặc legal hold | Tiếp tục quản lý theo retention tương ứng |
+| **Active retention** | Still within the retention window | Retain and protect |
+| **Expired by policy** | Passed normal retention timestamp | Submit for eligibility evaluation |
+| **On hold** | Subject to legal hold, security incident hold, or preservation order | Do not delete under normal lifecycle |
+| **Dependency protected** | Required by an active restore chain or DR recovery point | Retain until dependency is superseded |
+| **Eligible for deletion** | Past retention, no holds, and no active dependencies | Eligible to enter deletion workflow |
+| **Deletion requested** | Deletion decision approved and submitted | Await provider/worker execution |
+| **Deletion in progress** | Deleting objects/versions/replicas/indexes across scope | Monitor progress |
+| **Deletion confirmed at configured layer** | Storage layer confirms deletion per its semantics | Record evidence and state exact claim scope |
+| **Residual copy under separate retention** | Copy persists in another backup, archive, or legal hold | Continue managing under respective retention |
 
-Một object có trường ngày hết hạn **không tự động có nghĩa có thể xóa ngay**. Nó có thể đang được giữ bởi legal hold, là full backup cha của một incremental chain, hoặc là bản sao DR duy nhất đáp ứng RPO.
+Passing an expiration timestamp **does not automatically allow immediate deletion**. An object may be frozen under a legal hold, anchor an active incremental chain, or serve as the sole DR copy meeting RPO.
 
-Tương tự, API trả thành công khi yêu cầu xóa một object không nhất thiết chứng minh mọi bản sao vật lý, replica, cache, archive và backup của provider đã bị xóa tức thì.
+Likewise, a successful deletion API call does not prove every physical copy, replica, cache, archive, and provider backup vanished instantaneously.
 
-### Nguyên tắc quan trọng
+### Key principles
 
-- **Expired** là kết quả tính toán theo policy.
-- **Eligible** là kết quả kiểm tra hold/dependency/restore coverage.
-- **Deleted** phải được xác định theo semantics và bằng chứng của từng storage layer.
+- **Expired** is a calculation against policy.
+- **Eligible** is the outcome of checking holds, dependencies, and restore coverage.
+- **Deleted** must be qualified by the exact semantics and evidence of each storage layer.
 
-Không gộp ba trạng thái thành một cờ Boolean kiểu expired=true rồi xóa ngay.
+Never collapse all three into a single boolean like `expired=true` and delete blindly.
 
-## 3. Backup chứa những gì trong hệ password hashing?
+## 3. What do backups contain in a password hashing system?
 
-Một bản backup database có thể chứa nhiều loại dữ liệu khác nhau:
+Database backups hold diverse data types:
 
-| Thành phần | Có thể xuất hiện trong backup? | Mối quan tâm |
+| Component | Could appear in backup? | Concern |
 | --- | --- | --- |
-| Password verifier | Có | Offline guessing nếu bị lộ |
-| Salt | Có | Không bí mật, nhưng đi cùng verifier |
-| Argon2id m/t/p và version | Có | Hỗ trợ verify và phân tích cost |
-| bcrypt prefix/cost | Có | Cho biết scheme/chi phí legacy |
-| scrypt N/r/p hoặc PBKDF2 PRF/iterations | Có | Metadata cần để verify |
-| Unicode input profile | Có | Cần để xác minh password cũ nhất quán |
-| Pepper secret | Không nên nằm trong credential DB backup | Là secret ngoài DB, cần quản lý riêng |
-| Pepper key ID | Có thể | Chỉ là metadata tham chiếu key |
-| MFA recovery code verifier | Có thể | Có thể là authenticator material nhạy cảm |
-| Reset token verifier/state | Có thể | Cần bảo vệ chống replay |
-| Session/revocation state | Có thể | Khôi phục cũ có thể làm phiên đã thu hồi sống lại |
-| Account PII | Có | Privacy, retention và quyền truy cập |
-| Audit events | Có thể | Cần giữ theo retention riêng, không mang secrets |
+| Password verifier | Yes | Offline guessing if leaked |
+| Salt | Yes | Non-secret, yet travels with verifier |
+| Argon2id `m/t/p` and version | Yes | Aids verification and cost analysis |
+| bcrypt prefix/cost | Yes | Reveals legacy scheme/cost |
+| scrypt `N/r/p` or PBKDF2 PRF/iterations | Yes | Metadata required for verification |
+| Unicode input profile | Yes | Needed for consistent legacy verification |
+| Pepper secret | Should not reside inside credential DB backup | Out-of-DB secret requiring separate management |
+| Pepper key ID | Possibly | Key-reference metadata only |
+| MFA recovery code verifier | Possibly | Sensitive authenticator material |
+| Reset token verifier/state | Possibly | Needs replay protection |
+| Session/revocation state | Possibly | Old restores may resurrect revoked sessions |
+| Account PII | Yes | Privacy, retention, and access control |
+| Audit events | Possibly | Separate retention, must exclude secrets |
 
-### Tách pepper khỏi backup database
+### Keep peppers separate from database backups
 
-Pepper là secret được quản lý ngoài database, ví dụ qua secret manager, KMS hoặc HSM. Không đưa raw pepper vào cùng backup chứa password verifiers. Nếu pepper được lưu trong một backup hệ thống secrets riêng, backup đó có **retention, ACL, encryption và deletion workflow riêng**.
+Peppers are secrets managed outside the database via secret managers, KMS, or HSMs. Never include raw peppers in backups holding password verifiers. If peppers are backed up in a dedicated secrets backup system, that backup maintains **separate retention, ACLs, encryption, and deletion workflows**.
 
-Nếu backup DB bị lộ nhưng pepper vẫn an toàn, một số sơ đồ pepper được thiết kế tốt có thể giảm khả năng offline guessing. Nhưng không được coi pepper là lý do giảm work factor hoặc log password hash. Nếu cả DB backup và pepper backup cùng bị lộ, lớp bảo vệ bổ sung đó có thể mất tác dụng.
+If a DB backup leaks while the pepper stays safe, well-designed pepper schemes can limit offline guessing. Yet never treat peppers as an excuse to lower work factors or log hashes. If both DB backups and pepper backups leak together, that extra protection collapses.
 
-## 4. Lập inventory trước khi xóa
+## 4. Inventory before deleting
 
-Không thể xóa an toàn nếu không biết backup nào đang tồn tại và chúng phụ thuộc vào nhau ra sao.
+Safe deletion is impossible without knowing which backups exist and how they depend on one another.
 
-Một inventory hữu ích có thể có:
+A useful inventory tracks:
 
 ~~~text
 backup_id
@@ -148,56 +148,56 @@ restore_validation_state
 deletion_state
 ~~~
 
-Các trường trên là mô hình minh họa, không phải schema chuẩn bắt buộc.
+These fields illustrate the model, not a mandatory schema.
 
-### Inventory cần bao phủ
+### Inventory must cover
 
 - Full backups.
 - Incremental/differential backups.
-- Database snapshots và volume snapshots.
+- Database snapshots and volume snapshots.
 - Cross-region/cross-account copies.
-- Object versions và delete markers.
+- Object versions and delete markers.
 - Archive/cold storage.
-- Backup catalogs và indexes.
-- DR copies và recovery vaults.
-- Export files do support/admin tạo.
-- Restore-test copies và temporary staging environments.
-- Backup của logs, queues và secret-management systems nếu có.
+- Backup catalogs and indexes.
+- DR copies and recovery vaults.
+- Exports created by support/admins.
+- Restore-test copies and temporary staging environments.
+- Backups of logs, queues, and secret-management systems where present.
 
-### Không chỉ tìm tên file
+### Look beyond filenames
 
-Một backup có thể nằm dưới object key, snapshot ID, database recovery point, vault recovery point hoặc version ID. Tên file và ngày tạo không đủ để xác định toàn bộ bản sao.
+Backups exist as object keys, snapshot IDs, database recovery points, vault recovery points, or version IDs. Filenames and creation dates alone cannot identify every copy.
 
-Inventory phải được đồng bộ từ **backup catalog và storage provider metadata**, có timestamp cập nhật, owner và nguồn dữ liệu rõ. Nếu catalog không đáng tin hoặc thiếu vùng, không tự kết luận đã tìm đủ.
+Inventories must synchronize from **backup catalogs and storage provider metadata** with clear update timestamps, owners, and authoritative sources. If catalogs are stale or miss regions, never assume discovery is complete.
 
-### Phân loại dữ liệu trước khi xóa
+### Classify data before deleting
 
-Có thể gắn nhãn theo dataset:
+Datasets can be labeled by category:
 
-- **AUTH_CREDENTIALS:** password verifiers và account security state.
-- **AUTH_AUDIT:** sự kiện xác thực đã giảm dữ liệu nhạy cảm.
-- **SECRETS:** pepper/key material và secret metadata.
-- **APPLICATION_DATA:** dữ liệu ứng dụng khác.
-- **ANALYTICS:** dữ liệu tổng hợp/đã giảm định danh.
+- **AUTH_CREDENTIALS:** password verifiers and account security state.
+- **AUTH_AUDIT:** authentication events stripped of sensitive payloads.
+- **SECRETS:** pepper/key material and secret metadata.
+- **APPLICATION_DATA:** other application data.
+- **ANALYTICS:** aggregated/de-identified data.
 
-Việc phân loại giúp áp dụng retention và quyền truy cập khác nhau. Không đưa password hash vào analytics chỉ để giữ lịch sử; nếu cần audit migration, lưu **scheme/policy/revision/outcome**, không cần verifier.
+Classification drives differentiated retention and access rules. Never pipe password hashes into analytics merely to retain history; to audit migrations, store **scheme/policy/revision/outcome** without verifiers.
 
-## 5. Xác định retention policy
+## 5. Defining a retention policy
 
-Retention policy nên xác định rõ:
+Retention policies should clearly state:
 
-- **Dataset nào** được sao lưu.
-- Backup được tạo theo lịch nào.
-- Giữ bao nhiêu recovery points.
-- Retention thông thường và archive retention.
-- Legal/security hold có thể tạm dừng xóa ra sao.
-- Bản sao cross-region/cross-account có thời hạn riêng không.
-- Khi nào backup trở thành eligible for deletion.
-- Ai phê duyệt ngoại lệ.
-- Bằng chứng xóa được giữ bao lâu.
-- Khi nào cần restore test trước khi loại bỏ một recovery point.
+- **Which datasets** are backed up.
+- Which schedule creates backups.
+- How many recovery points are kept.
+- Standard operational retention vs. archive retention.
+- How legal/security holds pause deletion.
+- Whether cross-region/cross-account copies carry distinct windows.
+- When backups become eligible for deletion.
+- Who approves exceptions.
+- How long deletion evidence is retained.
+- When restore testing is required before retiring a recovery point.
 
-### Ví dụ policy minh họa
+### Illustrative policy example
 
 ~~~yaml
 dataset: auth-credential-db
@@ -220,110 +220,110 @@ deletion:
   require_approval_for_manual_delete: true
 ~~~
 
-Các thời hạn chỉ là **giá trị ví dụ**, không phải khuyến nghị pháp lý hay thời hạn chuẩn cho mọi tổ chức. Retention phải được xác định theo RPO/RTO, nghĩa vụ hợp đồng, quy định áp dụng, threat model và chi phí vận hành.
+Durations here are **example values**, not legal advice or universal standards. Retention must derive from RPO/RTO, contracts, regulations, threat models, and operational cost.
 
-### Retention không nên chỉ dựa trên ngày tạo
+### Retention should not rely solely on creation date
 
-Một backup được tạo ngày X có thể được giữ tới ngày Y. Nhưng nếu có legal hold hoặc security incident hold phát sinh trong thời gian đó, policy có thể cần **đóng băng việc xóa**. Một backup cũ cũng có thể là dependency của recovery point mới hơn.
+A backup created on day X may be scheduled to expire on day Y. Yet if a legal hold or security incident hold begins in the interim, policy may demand **freezing deletion**. An older backup can also anchor a newer recovery point.
 
-Do đó eligibility cần được tính tại thời điểm xóa, không chỉ tại thời điểm lập lịch.
+Eligibility must therefore be computed at deletion time, not solely at backup scheduling time.
 
-## 6. Full, incremental và differential: dependency chain quyết định thứ tự xóa
+## 6. Full, incremental, and differential: dependency chains dictate deletion order
 
-Một số hệ thống backup không tạo mỗi recovery point thành một object độc lập.
+Many backup engines do not store every recovery point as an independent object.
 
 ~~~text
 Full backup F1
   ├─ Incremental I1
   │    └─ Incremental I2
   │         └─ Incremental I3
-  └─ Recovery point cần F1 + I1 + I2 + I3
+  └─ Recovery point requires F1 + I1 + I2 + I3
 ~~~
 
-Nếu xóa F1 hoặc I2 khi recovery point còn phụ thuộc vào chúng, restore có thể không thực hiện được.
+Deleting F1 or I2 while a recovery point still depends on them renders restores impossible.
 
-### Phân biệt loại backup
+### Distinguishing backup types
 
-| Loại | Nội dung | Hệ quả khi xóa |
+| Type | Contents | Deletion consequence |
 | --- | --- | --- |
-| **Full** | Một bản đầy đủ tại thời điểm backup | Có thể là gốc của nhiều incremental chains |
-| **Incremental** | Chỉ phần thay đổi từ một điểm trước | Có thể cần tất cả parent trong chain |
-| **Differential** | Thay đổi kể từ full backup gần nhất | Cần full backup gốc |
-| **Snapshot** | Trạng thái tại một thời điểm, có thể dùng copy-on-write | Có thể chia sẻ block với snapshot khác |
-| **Continuous log/WAL archive** | Log để phục hồi tới thời điểm cụ thể | Cần giữ đoạn log phủ recovery window |
-| **Export/archive** | Một bản độc lập hoặc gói dữ liệu | Cần biết định dạng, key và metadata đi kèm |
+| **Full** | Complete dataset at backup time | Often anchors multiple incremental chains |
+| **Incremental** | Changes since prior backup point | May require all parent segments in chain |
+| **Differential** | Changes since latest full backup | Requires root full backup |
+| **Snapshot** | Point-in-time state, often copy-on-write | May share blocks with other snapshots |
+| **Continuous log/WAL archive** | Logs enabling point-in-time recovery | Segments spanning the recovery window must remain |
+| **Export/archive** | Standalone copy or data bundle | Requires tracking format, keys, and companion metadata |
 
-### Xóa theo dependency, không theo thứ tự thời gian đơn giản
+### Delete by dependency, not simple chronological order
 
-Một cách tiếp cận:
+Recommended approach:
 
-1. Xác định tất cả recovery points còn trong retention.
-2. Dựng dependency graph giữa full, incremental, WAL/log và snapshot.
-3. Đánh dấu các node được recovery point còn hiệu lực tham chiếu.
-4. Đánh dấu node bị hold.
-5. Chỉ chọn các node không còn được tham chiếu và đủ điều kiện xóa.
-6. Xác minh sau xóa rằng các recovery points còn lại vẫn có thể restore.
+1. Identify all recovery points still within retention.
+2. Build the dependency graph across fulls, incrementals, WALs/logs, and snapshots.
+3. Mark all nodes referenced by valid recovery points.
+4. Mark all nodes under holds.
+5. Select only unreferenced, eligible nodes for deletion.
+6. Confirm post-deletion that remaining recovery points stay restorable.
 
-Không xóa parent chỉ vì parent đã qua thời hạn riêng nếu child còn phụ thuộc và policy không có cơ chế materialize/compact chain an toàn.
+Never delete a parent merely because its individual age passed if children still depend on it and the engine lacks safe chain materialization/compaction.
 
-### Ví dụ
+### Example
 
 ~~~text
-F1: hết retention thông thường
-I1: còn retention 5 ngày và phụ thuộc F1
-I2: còn retention 2 ngày và phụ thuộc I1
+F1: past normal retention
+I1: 5 days retention remaining, depends on F1
+I2: 2 days retention remaining, depends on I1
 
-Không thể xóa F1 ngay nếu I1/I2 chưa được thay thế
-bằng recovery point độc lập hoặc chain mới.
+Cannot delete F1 yet unless I1/I2 are superseded
+by a standalone recovery point or new chain.
 ~~~
 
-Nếu hệ thống hỗ trợ synthetic full hoặc consolidation, cần xác nhận operation đã hoàn tất và restore test thành công trước khi xóa các thành phần nguồn.
+If your engine supports synthetic fulls or chain consolidation, verify the operation completed and passed restore tests before deleting source segments.
 
-## 7. Kiểm tra restore coverage và RPO/RTO trước deletion
+## 7. Verifying restore coverage and RPO/RTO before deletion
 
-**Xóa backup quá sớm** có thể khiến hệ thống không đáp ứng mục tiêu khôi phục.
+**Deleting backups prematurely** can leave systems unable to meet recovery objectives.
 
-- **RPO (Recovery Point Objective):** mức dữ liệu mất tối đa tổ chức chấp nhận.
-- **RTO (Recovery Time Objective):** thời gian mục tiêu để khôi phục dịch vụ.
+- **RPO (Recovery Point Objective):** maximum data loss tolerated.
+- **RTO (Recovery Time Objective):** target duration to restore operations.
 
-Backup hết hạn về mặt retention nhưng nếu xóa nó làm mất recovery coverage cho khoảng thời gian cần thiết, việc xóa chưa chắc đủ điều kiện.
+Even when a backup passed its retention timestamp, if deleting it breaks recovery coverage over a required window, it is not safe to delete.
 
-### Các câu hỏi cần trả lời
+### Questions to answer
 
-1. Sau khi xóa, còn ít nhất một recovery point hợp lệ trong từng khoảng policy yêu cầu không?
-2. Có full backup độc lập hoặc chain incremental đầy đủ không?
-3. WAL/transaction logs có đủ để replay đến thời điểm cần không?
-4. Các encryption keys cần để restore có còn khả dụng?
-5. Backup catalog và metadata restore có còn tồn tại?
-6. Restore đã được test gần đây chưa?
-7. Bản sao DR ở region/account độc lập có đáp ứng mục tiêu?
-8. Việc xóa có ảnh hưởng legal hold hoặc incident investigation?
-9. Có bản sao nào bị quên trong archive, object version hoặc temporary restore environment?
+1. After deletion, does at least one valid recovery point remain for every policy-required window?
+2. Is there a standalone full backup or complete incremental chain?
+3. Are WAL/transaction logs sufficient to replay to required points?
+4. Are encryption keys needed for restore still available?
+5. Are backup catalogs and restore metadata intact?
+6. Has restore capability been tested recently?
+7. Do DR copies in separate regions/accounts satisfy targets?
+8. Does deletion affect any legal holds or incident investigations?
+9. Are stray copies lingering in archives, object versions, or temporary restore environments?
 
-### Không dùng “backup mới hơn” làm bằng chứng duy nhất
+### Never rely on "newer backup exists" as sole proof
 
-Một backup mới hơn có thể bị corruption, thiếu WAL, không tương thích schema hoặc không giải mã được do key đã bị xóa. Trước khi xóa recovery point cũ, cần **bằng chứng restore coverage** theo chính sách của hệ thống.
+A newer backup might be corrupted, missing WALs, schema-incompatible, or undecryptable due to deleted keys. Before removing older recovery points, confirm **verified restore coverage** per policy.
 
-Không nhất thiết restore từng backup trước khi xóa. Nhưng cần có quy trình test đại diện, kiểm tra integrity và xác minh các dependency quan trọng.
+You don't necessarily restore every single backup immediately before deleting an old one, but you do need representative testing, integrity verification, and checks across critical dependencies.
 
-## 8. Legal hold và security incident hold
+## 8. Legal holds and security incident holds
 
-Có thể có những trường hợp dữ liệu đã hết retention thông thường nhưng không được xóa vì:
+Data past normal retention may still be barred from deletion due to:
 
-- Yêu cầu bảo toàn chứng cứ trong litigation.
-- Điều tra sự cố bảo mật.
-- Yêu cầu kiểm toán hoặc hợp đồng.
-- Quy trình điều tra gian lận.
-- Nghĩa vụ lưu giữ được xác định bởi tổ chức/pháp chế.
+- Litigation evidence preservation mandates.
+- Security incident investigations.
+- Audit or contractual obligations.
+- Fraud investigations.
+- Preservation mandates set by legal/compliance.
 
-### Hold phải là trạng thái rõ ràng
+### Holds must be explicit states
 
-Một hold record có thể gồm:
+A hold record may include:
 
 ~~~text
 hold_id
 dataset_id
-backup_id hoặc scope
+backup_id or scope
 hold_type
 created_at
 created_by
@@ -334,90 +334,90 @@ released_at
 release_authority
 ~~~
 
-Không lưu password hash hoặc dữ liệu credential nguyên dạng trong metadata của hold. Chỉ lưu reference tới backup và lý do/authority theo chính sách.
+Never store password hashes or raw credentials in hold metadata. Store only backup references and policy-compliant reason/authority metadata.
 
-### Kiểm tra hold tại hai thời điểm
+### Check holds at two points
 
-- Khi lập kế hoạch xóa.
-- Ngay trước khi thực hiện thao tác xóa.
+- When planning deletion.
+- Immediately before executing deletion.
 
-Vì hold có thể được thêm sau khi job đã được lên lịch. Một job có thể tính eligibility lúc 02:00 nhưng tới 02:10 mới xóa; nếu legal hold xuất hiện lúc 02:05, worker phải **kiểm tra lại** trước khi commit.
+Holds can be placed after a batch job is queued. A job might calculate eligibility at 02:00 and delete at 02:10; if a legal hold lands at 02:05, the worker must **re-check** before committing deletion.
 
-### Không tự gỡ hold
+### Never override holds automatically
 
-Chỉ người/quy trình có thẩm quyền mới được release hold. Lifecycle rule tự động không được bỏ qua hold state chỉ vì object đã quá ngày retention.
+Only authorized roles/processes may release a hold. Automated lifecycle rules must never ignore hold flags simply because retention expired.
 
-## 9. Object storage: xóa object có thể chưa xóa mọi version
+## 9. Object storage: deleting an object may leave versions intact
 
-Một số object stores hỗ trợ versioning. Khi bật versioning, thao tác delete thông thường có thể chỉ tạo **delete marker** hoặc làm version hiện hành không còn hiển thị; các phiên bản trước vẫn tồn tại.
+Many object stores support versioning. With versioning enabled, a standard delete often inserts a **delete marker** hiding the current object while older versions remain intact.
 
 ~~~text
 Object key: auth-backup-2026-01-01
 
-Version v1: full backup chứa credential verifier
+Version v1: full backup holding credential verifiers
 Version v2: metadata update
-Delete marker: object không còn hiện ở list mặc định
+Delete marker: object disappears from default listings
 
-Nhưng v1/v2 vẫn có thể tồn tại và khôi phục được
-cho tới khi các version đó được xóa theo semantics của provider.
+Yet v1/v2 remain stored and recoverable
+until explicitly deleted per provider semantics.
 ~~~
 
-### Những thành phần phải kiểm tra
+### Components to inspect
 
 - Current object version.
 - Noncurrent object versions.
 - Delete markers.
-- Replicated objects ở region/account khác.
-- Lifecycle transition tới archive tier.
-- Object lock/retention lock.
-- Legal hold của từng object/version.
-- Multipart upload chưa hoàn tất.
-- Inventory reports và backup catalog.
-- Temporary restore copies hoặc export.
+- Replicated objects in other regions/accounts.
+- Lifecycle transitions to archive tiers.
+- Object Lock / retention locks.
+- Per-object/version legal holds.
+- Incomplete multipart uploads.
+- Inventory reports and backup catalogs.
+- Temporary restore copies or exports.
 
-### Lifecycle rule không tự hiểu mọi dependency nghiệp vụ
+### Lifecycle rules don't automatically understand business dependencies
 
-Lifecycle rule thường áp dụng theo prefix, tag, age hoặc storage class. Nếu chỉ cấu hình “xóa sau N ngày” mà không kiểm tra dependency, hold và restore coverage, có thể xóa recovery point cần thiết.
+Storage lifecycle rules act on prefixes, tags, age, or storage classes. A naive "delete after N days" rule unaware of chains, holds, and restore coverage can destroy critical recovery points.
 
-Dùng lifecycle automation cho các dataset có **retention đơn giản và dependency đã được quản lý**, còn các backup chain/security-sensitive cần eligibility engine hoặc approval flow phù hợp.
+Use automated storage lifecycles for datasets with **simple retention and managed dependencies**, while relying on eligibility engines or approval gates for chained/security-sensitive backups.
 
-### Không khẳng định object đã biến mất vật lý ngay lập tức
+### Never claim physical erasure occurred instantaneously
 
-Provider có thể dùng replication, erasure coding, cache hoặc storage layers nội bộ. API delete thường xác nhận trạng thái logic theo hợp đồng dịch vụ; nó không nhất thiết cung cấp bằng chứng mọi physical block đã bị ghi đè ngay lập tức.
+Providers use internal replication, erasure coding, caching, and storage layers. A delete API call confirms logical state per the service contract; it does not prove every underlying physical block was overwritten instantly.
 
-Tài liệu deletion evidence cần nói rõ **provider xác nhận điều gì**, không tuyên bố secure erase vật lý nếu không có guarantee tương ứng.
+Deletion evidence should state precisely **what the provider confirmed**, never claiming physical secure erasure without corresponding attestations.
 
-## 10. Immutable backup, WORM và ransomware protection
+## 10. Immutable backups, WORM, and ransomware protection
 
-Backup immutable hoặc WORM (Write Once Read Many) giúp ngăn sửa/xóa trong một khoảng thời gian đã cấu hình. Điều này có ích khi ransomware hoặc attacker có quyền quản trị hệ thống chính tìm cách xóa backup.
+Immutable or WORM (Write Once Read Many) backups prevent edits/deletions for a configured lock window, defending against ransomware or compromised admin credentials attempting to wipe backups.
 
-Nhưng immutable retention có một hệ quả: **backup không thể bị xóa sớm theo yêu cầu thông thường** trong thời gian lock.
+Immutability carries an explicit trade-off: **locked backups cannot be deleted early on routine request** until the lock expires.
 
-### Tách mục đích
+### Separate objectives
 
-- **Ransomware protection:** giữ bản sao không bị sửa/xóa bởi attacker trong thời gian bảo vệ.
-- **Retention compliance:** giữ dữ liệu trong khoảng thời gian policy yêu cầu.
-- **Data minimization/deletion:** loại bỏ khi mục đích lưu giữ kết thúc và không còn hold.
+- **Ransomware protection:** keep copies safe from attacker tampering/deletion during protection windows.
+- **Retention compliance:** preserve data for policy-required durations.
+- **Data minimization/deletion:** purge data once retention purpose ends and no holds remain.
 
-Các mục tiêu có thể xung đột. Thiết kế phải chọn thời hạn và cơ chế lock phù hợp, không đặt lock vô hạn một cách tùy tiện.
+These objectives can conflict. Designs must select realistic lock periods and modes—never apply infinite locks arbitrarily.
 
-### Trước khi bật immutable retention
+### Before enabling immutable retention
 
-- Chọn thời gian lock theo RPO, threat model và nghĩa vụ lưu trữ.
-- Kiểm tra ai có quyền tạo, gia hạn, rút ngắn hoặc gỡ lock.
-- Hiểu chế độ compliance/governance của provider và khả năng override.
-- Đảm bảo legal hold không bị nhầm với retention lock.
-- Test lifecycle sau khi lock hết hạn.
-- Có kế hoạch xóa object/version sau thời hạn bảo vệ.
-- Không lưu pepper trong cùng backup chỉ vì backup immutable.
+- Pick lock durations aligned with RPO, threat model, and retention duties.
+- Audit who can create, extend, shorten, or lift locks.
+- Understand provider compliance vs. governance modes and override rules.
+- Ensure legal holds aren't conflated with retention locks.
+- Test post-lock-expiry lifecycle transitions.
+- Plan object/version cleanup once protection windows end.
+- Never place peppers inside backups merely because storage is immutable.
 
-### Không cố bypass lock
+### Never try to bypass locks
 
-Nếu backup đang immutable hoặc có legal hold, không tìm cách lách để xóa. Xác minh chính sách, người phê duyệt và điều kiện release. Trong môi trường thực tế, thao tác xóa trái lock có thể làm mất bằng chứng, vi phạm nghĩa vụ hoặc phá vỡ khả năng khôi phục.
+When a backup is immutable or under legal hold, never seek workarounds to force deletion. Verify policies, approvers, and release rules. Bypassing locks can destroy evidence, breach obligations, or wreck recoverability.
 
-## 11. Crypto-erasure: xóa khóa có thể làm dữ liệu không thể giải mã
+## 11. Crypto-erasure: key destruction can render data undecryptable
 
-Một số hệ thống mã hóa backup bằng **data encryption key (DEK)** riêng cho dataset hoặc backup, rồi bảo vệ DEK bằng key encryption key (KEK) ở KMS/HSM.
+Systems often encrypt backups with dataset- or backup-scoped **data encryption keys (DEKs)** protected by KMS/HSM key encryption keys (KEKs).
 
 ~~~text
 Backup ciphertext
@@ -425,58 +425,58 @@ Backup ciphertext
        └─ DEK wrapped by KEK in KMS/HSM
 ~~~
 
-**Crypto-erasure** là cách làm dữ liệu đã mã hóa không còn khả năng giải mã bằng cách hủy tất cả bản sao khóa cần thiết, theo một thiết kế đã được đánh giá.
+**Crypto-erasure** makes encrypted data unrecoverable by destroying every copy of the required decryption keys under an evaluated design.
 
-Đây không phải phép màu và không áp dụng được nếu backup không được mã hóa đúng hoặc khóa còn bản sao ở nơi khác.
+It is not magic and fails if backups aren't properly encrypted or key copies remain elsewhere.
 
-### Điều kiện cần xác minh
+### Conditions to verify
 
-1. Backup được mã hóa bằng **key đủ riêng biệt** cho dataset hoặc phạm vi cần xóa.
-2. Tất cả bản sao ciphertext đều phụ thuộc vào key đó.
-3. Không còn raw DEK trong logs, memory dumps, config, local files hoặc export.
-4. Không còn bản sao DEK được backup riêng hoặc wrapped ở một key hierarchy khác mà vẫn có thể phục hồi.
-5. KEK/key material có thể được hủy theo quy trình KMS/HSM và semantics thực tế.
-6. Có kiểm soát dual approval, audit và recovery impact.
-7. Key deletion không làm mất khả năng restore các dataset khác còn hiệu lực.
+1. Backups are encrypted with **keys scoped specifically enough** to the dataset/scope slated for erasure.
+2. All ciphertext copies depend exclusively on those keys.
+3. Zero raw DEKs exist in logs, memory dumps, configs, local files, or exports.
+4. Zero DEK backups or copies wrapped under alternate key hierarchies remain recoverable.
+5. KEKs/key material can actually be destroyed under KMS/HSM semantics.
+6. Dual approvals, audits, and recovery impact assessments are enforced.
+7. Key deletion does not break restoration of other active datasets.
 
-### Shared key khiến crypto-erasure phức tạp
+### Shared keys complicate crypto-erasure
 
-Nếu một KEK dùng chung cho hàng nghìn backup, hủy KEK có thể làm mất quyền giải mã tất cả chúng. Nếu chỉ xóa một wrapped DEK nhưng DEK có bản sao khác, dữ liệu vẫn có thể giải mã.
+If one KEK wraps thousands of backups, destroying it destroys access to all of them. Deleting one wrapped DEK while a copy of that DEK exists elsewhere leaves data decryptable.
 
-Thiết kế thuận lợi cho crypto-erasure thường dùng **key scope rõ và key riêng theo backup/dataset**, với wrapping hierarchy có thể quản lý. Nhưng tăng số lượng key cũng làm tăng chi phí quản trị, rotation và recovery.
+Crypto-erasure-friendly designs use **clear key scoping and per-backup/per-dataset keys** inside manageable wrapping hierarchies—though more keys increase management, rotation, and recovery overhead.
 
-### Key deletion cũng cần retention riêng
+### Key deletion needs its own retention tracking
 
-Nếu key backup/escrow được giữ lâu hơn ciphertext, xóa ciphertext không nhất thiết là crypto-erasure. Nếu key bị hủy quá sớm, backup còn retention hợp lệ có thể không restore được.
+If key backups/escrows outlive ciphertext, deleting ciphertext isn't crypto-erasure. If keys are destroyed prematurely, retained backups become unrestorable.
 
-**Không xóa KEK/DEK chỉ vì một backup đã hết hạn** nếu key đó còn cần cho backup khác hoặc recovery point đang giữ. Hãy kiểm tra key-to-object dependency trước.
+**Never delete a KEK/DEK merely because one backup expired** if other backups or recovery points still rely on it. Map key-to-object dependencies first.
 
-## 12. Giới hạn của secure delete trên SSD, cloud và distributed storage
+## 12. Limits of secure delete on SSDs, cloud, and distributed storage
 
-Một lệnh delete thông thường có thể chỉ đánh dấu object hoặc block không còn được tham chiếu. Với SSD, wear leveling, garbage collection và remapped blocks khiến việc ghi đè cùng vị trí vật lý không đơn giản như ổ đĩa cũ.
+Standard delete commands typically unmark objects or dereference blocks. On SSDs, wear leveling, garbage collection, and remapped blocks mean overwriting exact physical locations is non-trivial compared to spinning disks.
 
-Cloud storage có thể sử dụng replication và erasure coding nội bộ; khách hàng thường không trực tiếp kiểm soát physical media.
+Cloud storage uses internal replication and erasure coding; customers generally do not control physical media directly.
 
-### Nên diễn đạt bằng chứng chính xác
+### State deletion claims accurately
 
-| Cách xóa | Có thể khẳng định gì? | Không nên khẳng định gì nếu thiếu guarantee |
+| Deletion method | What you can claim | What you must not claim without guarantees |
 | --- | --- | --- |
-| Delete API thành công | Provider chấp nhận xóa object theo API contract | Mọi physical block đã bị ghi đè ngay |
-| Xóa mọi object versions | Các version được liệt kê và xử lý đã bị xóa theo semantics | Không còn replica/archive nội bộ ngoài phạm vi hợp đồng |
-| Lifecycle expiration | Object đủ điều kiện và lifecycle worker đã xử lý theo policy | Xóa tức thì ở tất cả storage tiers |
-| Hủy unique encryption key | Dữ liệu phụ thuộc key đó không thể giải mã bằng các bản key còn lại, nếu thiết kế đúng | Mọi dữ liệu plaintext/cache/dump khác cũng đã biến mất |
-| Media sanitization do provider xác nhận | Mức xử lý theo chứng nhận/hợp đồng provider | Tự suy ra mức độ từ tên nút Delete |
-| Xóa file trên filesystem | File path không còn được truy cập theo filesystem | Các block cũ chắc chắn bị ghi đè |
+| Delete API succeeded | Provider accepted object deletion per API contract | All physical blocks overwritten immediately |
+| Deleted all object versions | Enumerated versions removed per storage semantics | Zero internal provider replicas/archives outside contract scope |
+| Lifecycle expiration | Eligible objects processed by lifecycle worker per policy | Instant erasure across all storage tiers |
+| Destroyed unique encryption key | Data bound exclusively to that key cannot be decrypted with remaining keys, if designed soundly | Plaintext caches/dumps/exports elsewhere also vanished |
+| Provider-attested media sanitization | Sanitization level stated in provider certifications/contracts | Inferring physical guarantees from a UI "Delete" button |
+| Filesystem file unlink | Path no longer accessible via filesystem | Old blocks guaranteed overwritten |
 
-### SSD và media vật lý
+### SSDs and physical media
 
-Nếu tổ chức tự quản lý ổ lưu trữ, cần dùng quy trình sanitization được phê duyệt cho loại media, firmware và thiết bị cụ thể. Không mặc định ghi đè file một lần hay nhiều lần là đủ trên SSD.
+When self-managing storage drives, use sanitization procedures approved for the specific media, firmware, and hardware. Never assume single- or multi-pass file overwrites suffice on SSDs.
 
-Với cloud-managed media, dựa trên **provider documentation/attestation và hợp đồng**. Không tự đưa ra tuyên bố vật lý vượt quá những gì provider xác nhận.
+For cloud-managed media, rely on **provider documentation/attestations and contracts**. Never make physical erasure claims exceeding what providers attest.
 
-## 13. Xóa bản sao theo phạm vi đầy đủ
+## 13. Deleting copies across the entire footprint
 
-Một yêu cầu xóa backup có thể cần xử lý nhiều bản sao logic:
+A single backup deletion request can span numerous logical copies:
 
 ~~~text
 Backup ID B-2026-001
@@ -490,38 +490,38 @@ Backup ID B-2026-001
   └─ Search/index metadata
 ~~~
 
-Không phải mọi hệ thống có đủ tất cả các lớp trên, nhưng inventory cần trả lời bản sao nào tồn tại và bản nào nằm ngoài phạm vi.
+Not every stack has all of these layers, yet your inventory must show which copies exist and whether any sit outside scope.
 
-### Xóa metadata và xóa dữ liệu khác nhau
+### Metadata deletion differs from data deletion
 
-- Xóa catalog entry có thể chỉ làm mất khả năng tìm thấy backup; object vẫn còn.
-- Xóa object có thể để lại catalog entry stale.
-- Xóa current version có thể để lại noncurrent version.
-- Xóa bản primary có thể không xóa cross-region copy.
-- Xóa snapshot có thể không xóa backup export độc lập.
-- Xóa index không đồng nghĩa xóa source data.
+- Deleting a catalog entry hides the backup without removing underlying objects.
+- Deleting an object leaves stale catalog entries behind.
+- Deleting the current version leaves noncurrent versions intact.
+- Deleting the primary copy may leave cross-region replicas untouched.
+- Deleting a snapshot may leave standalone exports behind.
+- Deleting an index does not delete source data.
 
-Quy trình nên dùng **backup_id và copy/version IDs** làm định danh, không chỉ dựa trên tên hoặc prefix.
+Workflows should key off **backup_id and copy/version IDs**, never fuzzy names or prefixes alone.
 
-### Kiểm tra mọi nơi có thể giữ bản sao
+### Check every place holding copies
 
-- Backup vault.
+- Backup vaults.
 - Object storage buckets.
-- Snapshot service.
+- Snapshot services.
 - Replication destinations.
 - Archive/cold storage.
-- DR account/project.
-- Restore/test account.
-- CI/CD artifacts nếu từng xuất backup test.
+- DR accounts/projects.
+- Restore/test accounts.
+- CI/CD artifacts if test backups were ever exported.
 - Local admin exports.
-- Vendor-managed backup service.
-- Data warehouse hoặc analytics nếu đã copy nhầm credential records.
+- Vendor-managed backup services.
+- Data warehouses or analytics if credential records were accidentally copied.
 
-Nếu không có quyền truy cập một lớp lưu trữ hoặc vendor không cung cấp bằng chứng, ghi rõ **phạm vi chưa xác minh**, không tuyên bố xóa hoàn toàn.
+Where a storage layer is inaccessible or a vendor lacks deletion evidence, record **unverified scope** rather than claiming full erasure.
 
-## 14. Backup deletion workflow: kiểm tra trước, xóa, xác minh sau
+## 14. Backup deletion workflow: check first, delete, verify after
 
-Một quy trình an toàn nên có các trạng thái:
+A safe workflow tracks explicit states:
 
 ~~~text
 DISCOVERED
@@ -547,47 +547,47 @@ REPLICA_AND_VERSION_CHECKED
 DELETION_RECONCILED
 ~~~
 
-Nếu bất kỳ điều kiện bắt buộc nào thất bại, chuyển sang **BLOCKED / REVIEW_REQUIRED**, không cố tiếp tục.
+If any mandatory check fails, transition to **BLOCKED / REVIEW_REQUIRED** rather than forging ahead.
 
-### Bước 1 — Discover
+### Step 1 — Discover
 
-Lấy inventory từ backup catalog, provider APIs và bản sao được quản lý. Ghi thời điểm inventory và nguồn.
+Pull inventories from backup catalogs, provider APIs, and managed copies. Record inventory timestamp and sources.
 
-### Bước 2 — Evaluate retention
+### Step 2 — Evaluate retention
 
-Tính expiry theo UTC, policy version, dataset class và hold. Tránh dùng đồng hồ client hoặc timezone địa phương không thống nhất.
+Compute expiration in UTC based on policy version, dataset class, and holds. Avoid inconsistent local clocks or timezones.
 
-### Bước 3 — Check holds
+### Step 3 — Check holds
 
-Kiểm tra legal hold/security hold ngay trước khi xóa. Nếu trạng thái hold không truy cập được hoặc không chắc chắn, **không xóa**.
+Verify legal/security holds immediately before deleting. If hold status is unreachable or uncertain, **do not delete**.
 
-### Bước 4 — Check dependency
+### Step 4 — Check dependencies
 
-Xác định full/incremental/WAL/snapshot chains và mọi recovery point còn hiệu lực. Nếu dependency graph thiếu, dừng.
+Inspect full/incremental/WAL/snapshot chains and active recovery points. If dependency graphs are incomplete, halt.
 
-### Bước 5 — Confirm restore coverage
+### Step 5 — Confirm restore coverage
 
-Xác minh còn recovery point thay thế đáp ứng RPO/RTO và encryption keys/metadata vẫn có thể phục hồi.
+Confirm alternate recovery points satisfy RPO/RTO and required encryption keys/metadata remain recoverable.
 
-### Bước 6 — Approve
+### Step 6 — Approve
 
-Với credential backups hoặc thao tác xóa thủ công, yêu cầu người/phê duyệt theo policy. Tách người tạo retention policy, người yêu cầu và người thực hiện khi rủi ro cần dual control.
+For credential backups or manual deletions, enforce policy approvals. Separate retention-policy authors, requesters, and executors when risk warrants dual control.
 
-### Bước 7 — Delete
+### Step 7 — Delete
 
-Xóa đúng object/version/copy IDs theo provider API và quyền tối thiểu. Không dùng prefix wildcard rộng nếu chưa có manifest xác nhận.
+Delete exact object/version/copy IDs via least-privilege provider APIs. Avoid broad wildcard prefixes without verified manifests.
 
-### Bước 8 — Verify
+### Step 8 — Verify
 
-Kiểm tra object versions, replicas, archive states, catalog references và các bản sao ngoài vùng. Xác nhận theo semantics từng provider.
+Check object versions, replicas, archive states, catalog entries, and cross-region copies per provider semantics.
 
-### Bước 9 — Reconcile
+### Step 9 — Reconcile
 
-Cập nhật deletion state và lưu bằng chứng. Nếu một copy thất bại, giữ trạng thái **PARTIAL**, retry có kiểm soát hoặc chuyển incident; không đánh dấu toàn bộ backup đã xóa.
+Update deletion states and archive evidence. If one copy fails, mark **PARTIAL**, retry safely, or escalate—never mark the whole backup deleted.
 
-## 15. Pseudocode: eligibility check và dry-run
+## 15. Pseudocode: eligibility checks and dry-run
 
-Đoạn dưới là **pseudocode minh họa**, không gọi API cloud và không xóa file. Mục tiêu là thể hiện các điều kiện phải qua trước khi một backup trở thành eligible.
+The snippet below is **illustrative pseudocode**—it calls no cloud APIs and deletes no files. It demonstrates gates every backup must pass before eligibility.
 
 ~~~python
 from dataclasses import dataclass
@@ -633,7 +633,7 @@ def assess_deletion(record: BackupRecord, now: datetime):
 
     return DeletionDecision.ELIGIBLE
 
-# Chỉ đánh giá record giả; không thực hiện thao tác xóa.
+# Evaluates a synthetic record only; performs no deletion.
 fixture = BackupRecord(
     backup_id="fixture-auth-backup-001",
     retention_until=datetime(2025, 1, 1, tzinfo=timezone.utc),
@@ -651,23 +651,23 @@ decision = assess_deletion(
 assert decision is DeletionDecision.ELIGIBLE
 ~~~
 
-### Vì sao pseudocode chưa có lệnh delete?
+### Why does the pseudocode exclude delete commands?
 
-Eligibility là **quyết định nghiệp vụ**, còn xóa thực tế phụ thuộc provider, object versions, replication và legal hold. Không nên nhét toàn bộ quyền xóa cloud vào hàm đánh giá đơn giản.
+Eligibility is a **business/policy decision**, whereas execution depends on provider semantics, object versions, replication, and holds. Never bundle broad cloud delete permissions directly into a simple policy evaluator.
 
-Một implementation thực tế cần tách:
+Production implementations should separate:
 
-- **Inventory provider adapter:** liệt kê tất cả copies/versions.
-- **Retention policy evaluator:** tính expiry/holds.
-- **Dependency graph:** kiểm tra chain.
-- **Approval service:** ghi nhận quyền phê duyệt.
-- **Deletion executor:** xóa đúng identifiers.
-- **Verifier/reconciler:** xác nhận trạng thái sau xóa.
-- **Audit sink:** ghi metadata không chứa credential.
+- **Inventory provider adapter:** lists all copies/versions.
+- **Retention policy evaluator:** computes expirations/holds.
+- **Dependency graph:** validates chains.
+- **Approval service:** records authorization.
+- **Deletion executor:** deletes exact identifiers.
+- **Verifier/reconciler:** confirms post-delete state.
+- **Audit sink:** records credential-free metadata.
 
-## 16. Dry-run và manifest trước khi thực hiện
+## 16. Dry-run and manifest prior to execution
 
-Trước khi xóa hàng loạt, tạo manifest bất biến hoặc được kiểm soát:
+Before bulk deletion, produce an immutable or controlled manifest:
 
 ~~~json
 {
@@ -693,75 +693,75 @@ Trước khi xóa hàng loạt, tạo manifest bất biến hoặc được ki�
 }
 ~~~
 
-Các ID và thời gian trong ví dụ là giả. Manifest **không cần liệt kê password hash, salt, pepper, raw account rows hoặc dữ liệu backup**.
+IDs and timestamps above are synthetic. Manifests **must never list password hashes, salts, peppers, raw account rows, or backup payloads**.
 
-### Review manifest
+### Reviewing manifests
 
-- Candidate count có hợp lý với inventory?
-- Mọi copy/version có được nhận diện?
-- Có legal/security hold mới phát sinh?
-- Dependency graph có đầy đủ?
-- Restore coverage có chứng cứ?
-- Storage location/account/region có đúng?
-- Có wildcard hoặc prefix match quá rộng?
-- Job có đang dùng policy version hiện hành?
-- Có ai đã thay đổi retention/hold sau khi manifest được tạo?
-- Manifest có hết hạn và cần tính lại eligibility không?
+- Does candidate count align with inventory?
+- Are all copies/versions accounted for?
+- Have any new legal/security holds appeared?
+- Is the dependency graph complete?
+- Is restore coverage backed by evidence?
+- Are storage locations/accounts/regions accurate?
+- Are there overly broad wildcards or prefix matches?
+- Is the job running the current policy version?
+- Did anyone alter retention/holds after manifest generation?
+- Did the manifest go stale and require recalculation?
 
-### Revalidation ngay trước delete
+### Revalidation immediately before delete
 
-Dry-run lúc 02:00 không đủ để xóa lúc 10:00 nếu state đã thay đổi. Trước mỗi batch hoặc từng item theo rủi ro:
+A dry-run at 02:00 does not authorize blind deletion at 10:00 if state changed. Before each batch or high-risk item:
 
-1. Đọc lại hold state.
-2. Đọc lại dependency state.
-3. Kiểm tra object/version IDs.
-4. Xác minh quyền và approval còn hiệu lực.
-5. Xác nhận provider target đúng.
-6. Chỉ sau đó mới gọi deletion executor.
+1. Re-read hold state.
+2. Re-read dependency state.
+3. Verify object/version IDs.
+4. Confirm active permissions and approvals.
+5. Verify target provider endpoints.
+6. Only then invoke the deletion executor.
 
-Nếu inventory thay đổi, manifest cũ cần được **reconcile hoặc regenerate**.
+If inventory changed, **reconcile or regenerate** the manifest.
 
-## 17. Xóa backup và các bản sao incremental/archive
+## 17. Deleting backups and incremental/archive copies
 
-Một số tình huống đặc biệt:
+Special cases:
 
-### Backup chain được compact
+### Compacted backup chains
 
-Nếu full/incremental chain được compact thành full backup mới, cần xác nhận:
+When full/incremental chains consolidate into a new full backup, verify:
 
-- Full backup mới hoàn tất và integrity check thành công.
-- Restore test theo quy trình được yêu cầu.
-- Metadata/catalog tham chiếu đúng chain mới.
-- RPO/RTO vẫn đáp ứng.
-- Không có recovery point nào còn cần chain cũ.
-- Hold không cấm xóa bản nguồn.
+- The new full backup completed and passed integrity checks.
+- Required restore tests passed.
+- Metadata/catalogs point cleanly to the new chain.
+- RPO/RTO remains satisfied.
+- Zero recovery points still depend on the old chain.
+- Holds do not bar deleting source segments.
 
-Chỉ sau đó mới đánh dấu các thành phần cũ eligible.
+Only then mark old segments eligible.
 
-### Archive tier có thời gian phục hồi dài
+### Archive tiers with long retrieval delays
 
-Archive/cold storage có thể có thời gian retrieval hoặc chi phí khác. Đừng coi một archive object là recovery point có thể dùng ngay nếu RTO yêu cầu khôi phục nhanh hơn.
+Archive/cold storage often carries slow retrieval times and distinct fees. Never treat an archive object as a fast recovery point if RTO requires quicker restores.
 
-Nếu archive đã hết retention, xóa theo provider semantics; nếu vẫn được giữ, bảo vệ key, ACL và inventory giống backup nóng.
+Once archives expire, delete per provider semantics; while retained, enforce the same key, ACL, and inventory protections as hot backups.
 
-### Object versioning và replication
+### Object versioning and replication
 
-Cần xác định delete operation có áp dụng cho:
+Confirm whether delete calls apply to:
 
 - Current version.
 - Noncurrent versions.
-- Delete marker.
-- Replication destination.
-- Version ở account/region khác.
-- Archive copy và lifecycle pending state.
+- Delete markers.
+- Replication destinations.
+- Cross-account/cross-region versions.
+- Archive copies and pending lifecycle transitions.
 
-Một lần delete ở bucket nguồn có thể không tự xóa tất cả các phiên bản và replicas tùy provider/config. Đọc semantics cụ thể và xác minh.
+A delete on a source bucket may not propagate to every version or replica depending on provider config. Read exact semantics and verify.
 
-## 18. Encryption at rest và key lifecycle
+## 18. Encryption at rest and key lifecycles
 
-Backup nên được mã hóa khi lưu và truyền, nhưng encryption không thay thế password KDF. Nếu attacker lấy được cả ciphertext và key, password verifiers vẫn có thể bị trích xuất và đoán offline.
+Encrypt backups at rest and in transit, yet remember encryption does not replace password KDFs. If attackers obtain both ciphertext and keys, password verifiers remain extractable for offline guessing.
 
-### Key hierarchy minh họa
+### Illustrative key hierarchy
 
 ~~~text
 KMS/HSM KEK
@@ -770,39 +770,39 @@ KMS/HSM KEK
             └─ contains password verifier records
 ~~~
 
-### Tách các loại key
+### Separate key purposes
 
-- **DEK:** mã hóa dữ liệu backup.
-- **KEK:** bảo vệ DEK.
-- **Pepper/HMAC key:** tham gia sơ đồ bảo vệ password verifier nếu hệ thống dùng.
-- **TLS key/certificate:** bảo vệ đường truyền.
-- **Signing key:** xác minh manifest/integrity nếu được dùng.
+- **DEK:** encrypts backup payload.
+- **KEK:** protects DEKs.
+- **Pepper/HMAC key:** participates in password verifier protection if used.
+- **TLS keys/certificates:** protect network transport.
+- **Signing keys:** authenticate manifests/integrity if used.
 
-Không dùng một key chung cho mọi mục đích chỉ để đơn giản hóa. Cần domain separation và key purpose rõ.
+Never share one key across purposes for convenience. Enforce domain separation and explicit key purposes.
 
-### Xóa key không thay cho xóa mọi secret khác
+### Key deletion does not erase other secret copies
 
-Crypto-erasure chỉ có thể áp dụng nếu backup thực sự phụ thuộc vào key bị hủy và không còn bản sao key khác. Nó không xóa plaintext trong:
+Crypto-erasure applies only when backups depend exclusively on the destroyed key and zero alternate key copies exist. It never erases plaintext inside:
 
 - Temporary restore directories.
 - Application memory/core dumps.
 - Export files.
 - Unencrypted logs.
 - Support attachments.
-- Other backups encrypted under a different key.
+- Other backups encrypted under different keys.
 
-Nếu backup có password verifier mà một bản plaintext export khác còn tồn tại, hủy key của backup không giải quyết bản export đó.
+If a plaintext export sits outside the backup, destroying the backup key leaves that export exposed.
 
-## 19. Pepper backup và recovery cần chính sách riêng
+## 19. Pepper backups and recovery need separate policies
 
-Nếu dùng pepper, ứng dụng có thể cần pepper key để verify password. Khóa đó thường được quản lý trong KMS/HSM/secret manager, có backup/recovery policy riêng.
+When using peppers, applications need pepper keys to verify passwords. Peppers are usually managed in KMS/HSM/secret managers under separate backup/recovery rules.
 
-### Cân bằng giữa availability và secrecy
+### Balancing availability and secrecy
 
-- Nếu pepper bị mất, login có thể không xác minh được các verifier phụ thuộc key.
-- Nếu pepper được backup không kiểm soát, một DB dump và key backup cùng bị lộ có thể làm mất lớp bảo vệ bổ sung.
-- Nếu xóa pepper key trước khi migration hoàn tất, các account còn dùng key đó có thể không đăng nhập được.
-- Nếu giữ key quá lâu sau khi không còn verifier phụ thuộc, phạm vi secret exposure kéo dài không cần thiết.
+- If a pepper is lost, logins may fail to verify dependent verifiers.
+- If peppers are backed up loosely, leaking both a DB dump and key backup strips the extra defense layer.
+- Deleting a pepper key before migration finishes locks out accounts still referencing it.
+- Keeping retired keys unnecessarily long after zero verifiers depend on them extends secret exposure.
 
 ### Key inventory
 
@@ -819,80 +819,80 @@ retirement_eligibility
 hold_state
 ~~~
 
-Đây là metadata quản lý, không chứa raw key. Việc xóa/retire key phải kiểm tra **credential dependencies** và backup/restore obligations.
+This is administrative metadata holding zero raw keys. Key retirement/deletion must verify **credential dependencies** and backup/restore obligations.
 
-### Không đưa pepper vào credential backup
+### Keep peppers out of credential backups
 
-Nếu một backup database chứa raw pepper, tách key khỏi DB không còn tác dụng. Nếu cần backup key cho disaster recovery, lưu trong hệ thống key-management riêng, với access approvals, encryption, dual control và retention khác.
+If DB backups include raw peppers, key separation collapses. When key backups are needed for DR, isolate them in dedicated key-management storage with separate approvals, encryption, dual control, and retention.
 
-## 20. Khôi phục từ backup: kiểm tra security state trước khi mở traffic
+## 20. Restoring from backup: inspect security state before opening traffic
 
-Một backup có thể phục hồi dữ liệu ứng dụng nhưng chứa:
+Backups can restore application data while holding:
 
-- Password verifier trước lần đổi password gần nhất.
-- MFA factors đã bị thu hồi.
-- Session epoch cũ.
-- Reset tokens chưa đánh dấu used.
-- Account chưa disabled.
-- KDF scheme cũ hoặc policy version đã sunset.
+- Password verifiers predating recent password changes.
+- Revoked MFA factors.
+- Stale session epochs.
+- Reset tokens not marked used.
+- Accounts not yet disabled.
+- Retired KDF schemes or sunset policy versions.
 
-Vì thế **restore thành công về mặt database không tự động có nghĩa có thể mở authentication traffic**.
+Therefore, **database restore success does not authorize opening authentication traffic**.
 
 ### Restore checklist
 
-1. Restore vào môi trường cô lập, chưa nhận login production.
-2. Xác minh backup integrity và chain completeness.
-3. Xác minh encryption keys/KMS access và không lấy pepper từ DB backup.
-4. Kiểm tra schema/library compatibility cho Argon2id/bcrypt/scrypt/PBKDF2 verifiers.
-5. Reconcile password secret versions, MFA factor versions và session revocation state với security events đáng tin cậy sau backup.
-6. Xử lý reset/recovery tokens có thể đã được tiêu thụ sau thời điểm backup.
-7. Xác định tài khoản bị ảnh hưởng bởi lost credential changes.
-8. Kiểm tra account disabled/suspended state và security holds.
-9. Chạy test login/password change/MFA/session revocation bằng fixtures giả.
-10. Chỉ mở traffic sau approval theo DR runbook.
+1. Restore into an isolated environment closed to production logins.
+2. Verify backup integrity and chain completeness.
+3. Verify encryption keys/KMS access; never pull peppers from DB backups.
+4. Check schema/library compatibility for Argon2id/bcrypt/scrypt/PBKDF2 verifiers.
+5. Reconcile password secret versions, MFA factor versions, and session revocations against trusted post-backup security events.
+6. Handle reset/recovery tokens potentially redeemed after backup time.
+7. Identify accounts affected by lost credential changes.
+8. Verify disabled/suspended account state and security holds.
+9. Test login/password change/MFA/session revocation with synthetic fixtures.
+10. Open traffic only after DR runbook sign-off.
 
-### Vì sao backup cũ có thể làm sống lại password cũ?
+### Why can old backups resurrect old passwords?
 
-Nếu backup chụp trước password change, verifier cũ vẫn nằm trong bản phục hồi. Nếu hệ thống mở login mà không reconcile security versions, password cũ có thể xác minh thành công.
+If a backup predates a password change, the old verifier remains inside the restored table. Opening login without reconciling security versions lets the old password verify again.
 
-Đây là lý do **security event log/outbox và revocation state** cần có retention/recovery design phù hợp, không chỉ lưu credential table.
+That is why **security event logs/outboxes and revocation states** require dedicated retention and recovery designs alongside credential tables.
 
-Không dùng log chứa password hash làm nguồn tái tạo credential. Event chỉ nên chứa version/outcome/metadata cần thiết.
+Never use logs holding password hashes to reconstruct credentials. Events should carry only versions, outcomes, and safe metadata.
 
-## 21. Xóa backup hết hạn có thể ảnh hưởng điều tra sự cố
+## 21. Deleting expired backups can affect incident investigations
 
-Nếu một backup đang được sử dụng làm bằng chứng trong incident response, xóa theo lifecycle thông thường có thể phá hủy evidence.
+If a backup serves as incident response evidence, normal lifecycle deletion can destroy evidence.
 
-Một **security incident hold** nên có:
+A **security incident hold** should define:
 
-- Scope account/dataset/backup IDs rõ.
-- Người yêu cầu và người phê duyệt.
-- Lý do và mã sự cố, không chứa verifier.
-- Thời điểm review.
-- Quy trình release hold.
-- Audit về mọi thay đổi.
+- Exact account/dataset/backup IDs in scope.
+- Requester and approver.
+- Reason and incident ID, free of verifiers.
+- Review date.
+- Hold release procedure.
+- Auditing on all edits.
 
-Không tự giữ mọi backup vô thời hạn chỉ vì “có thể hữu ích điều tra”. Việc giữ lâu cũng tăng lượng credential material, privacy exposure và chi phí. Hold cần **phạm vi và thời hạn review** rõ ràng.
+Never hold all backups indefinitely just because "they might help an investigation someday." Long retention inflates credential exposure, privacy risk, and cost. Holds require explicit **scope and review deadlines**.
 
-### Nếu backup có password hash lộ
+### If a backup containing password hashes leaks
 
-Nếu một backup bị truy cập trái phép, cần đánh giá:
+Upon unauthorized access to a backup, evaluate:
 
-- Scheme và work factor trong backup.
-- Password quality/reuse risk.
-- Pepper có bị lộ cùng không.
-- Backup có account/security state nhạy cảm khác không.
-- Bản sao có ở region/archive/vendor nào.
-- Credential changes sau thời điểm backup.
-- Có cần password reset/session revocation theo incident policy.
+- Schemes and work factors present.
+- Password quality/reuse risks.
+- Whether peppers leaked too.
+- Other sensitive account/security state inside the backup.
+- Which regions, archives, or vendors hold copies.
+- Post-backup credential changes.
+- Whether password resets/session revocations are required by incident policy.
 
-Không chỉ xóa backup bị lộ rồi giả định attacker không có bản sao. Deletion không thể thu hồi dữ liệu đã exfiltrate; **incident response và giảm tác động** vẫn cần thiết.
+Never delete the leaked backup and assume the attacker has no copy. Deletion cannot recall exfiltrated data; **incident response and impact reduction** remain mandatory.
 
-## 22. Audit deletion: bằng chứng không được chứa password hash
+## 22. Auditing deletions: evidence must exclude password hashes
 
-Quy trình xóa cần có audit để chứng minh quyết định và trạng thái. Nhưng audit không được tạo thêm một kho verifier.
+Deletion workflows require audits proving decisions and states without creating secondary verifier stores.
 
-Một deletion event có thể gồm:
+A deletion event may record:
 
 ~~~json
 {
@@ -910,125 +910,125 @@ Một deletion event có thể gồm:
 }
 ~~~
 
-Các trường là ví dụ. Không cần log:
+Fields are illustrative. Never log:
 
-- Password verifier.
-- Salt hoặc derived digest.
-- Pepper/DEK/KEK raw values.
-- Backup content.
+- Password verifiers.
+- Salts or derived digests.
+- Raw pepper/DEK/KEK values.
+- Backup payloads.
 - Account password records.
 - Reset/session tokens.
 
-### Bằng chứng cần liên kết được với thao tác
+### Traceable operational evidence
 
-Có thể giữ:
+Retain:
 
-- Backup ID/object version IDs.
-- Retention policy version.
-- Hold/dependency eligibility result.
-- Approval reference.
-- Deletion request/operation ID.
-- Provider response/status.
+- Backup IDs / object version IDs.
+- Retention policy versions.
+- Hold/dependency eligibility outcomes.
+- Approval references.
+- Deletion request/operation IDs.
+- Provider responses/statuses.
 - Replica/archive reconciliation status.
-- Timestamp và worker identity.
-- Exception/retry state.
+- Timestamps and worker identities.
+- Exception/retry states.
 
-Nếu cần checksum để xác nhận object identity, chỉ dùng **object integrity metadata** được policy phê duyệt; không tự tạo checksum của password verifier hay nội dung nhạy cảm rồi ghi log.
+If checksums are needed to confirm object identity, record only policy-approved **object integrity metadata**; never hash password verifiers or sensitive contents into logs.
 
-### Không tuyên bố quá mức
+### Do not overstate claims
 
-Nếu provider chỉ xác nhận object version không còn truy cập được qua API, event nên ghi đúng trạng thái đó. Nếu còn archive copy hoặc provider không cung cấp physical sanitization evidence, audit phải nêu phạm vi chưa xác minh.
+If a provider confirms only that an object version is unreachable via API, log that exact status. If archive copies remain or the provider gives no physical sanitization attestation, document the unverified scope explicitly.
 
-## 23. Phân quyền cho retention/deletion worker
+## 23. Access control for retention/deletion workers
 
-Một retention worker không nên có quyền đọc toàn bộ password rows nếu chỉ cần xóa backup objects.
+A retention worker needs no access to read password rows merely to delete backup objects.
 
 ### Least privilege
 
-- Worker đọc metadata catalog và policy.
-- Worker kiểm tra hold/dependency qua API phù hợp.
-- Worker chỉ được xóa đúng backup/version IDs đã được phê duyệt.
-- Worker không được query hoặc export password verifier.
-- KMS quyền xóa key tách biệt với quyền xóa object.
-- Manual override cần approval và audit.
-- Các role tạo backup, phê duyệt deletion và thực thi deletion nên được tách theo mức rủi ro.
+- Workers read metadata catalogs and policies.
+- Workers check holds/dependencies via scoped APIs.
+- Workers delete only approved backup/version IDs.
+- Workers cannot query or export password verifiers.
+- KMS key-deletion permissions are separated from object-deletion permissions.
+- Manual overrides require approvals and audits.
+- Separate backup creation, deletion approval, and deletion execution roles based on risk.
 
-### Tách quyền key deletion và object deletion
+### Separating key deletion from object deletion
 
-Xóa object và hủy key có tác động khác nhau. Nếu một worker có thể xóa mọi backup và mọi KEK, compromise worker có thể phá hủy khả năng phục hồi toàn bộ tổ chức.
+Deleting objects and destroying keys carry different failure modes. If one worker can wipe both all backups and all KEKs, compromising that worker can permanently destroy organizational recoverability.
 
-Cân nhắc:
+Consider:
 
-- Dual control cho key retirement.
-- Separate role/approval cho crypto-erasure.
-- Immutable backup lock.
-- Rate limit và batch-size cap.
-- Deletion allowlist theo dataset/account/region.
-- Alert khi số lượng xóa vượt baseline.
+- Dual control for key retirement.
+- Separate roles/approvals for crypto-erasure.
+- Immutable backup locks.
+- Rate limits and batch-size caps.
+- Deletion allowlists per dataset/account/region.
+- Alerts whenever deletion counts spike above baseline.
 
-Không cấp quyền quản trị storage rộng chỉ để một script retention chạy thuận tiện.
+Never grant broad storage admin rights simply for convenience in running a retention script.
 
-## 24. Xử lý lỗi và retry idempotent
+## 24. Error handling and idempotent retries
 
-Một batch deletion có thể gặp:
+Batch deletions can encounter:
 
-- Provider timeout sau khi đã nhận yêu cầu.
-- Một replica đã xóa, một replica còn pending.
-- Object lock chưa hết hạn.
-- Legal hold vừa được thêm.
-- Catalog stale.
-- Dependency graph không truy cập được.
-- KMS key chưa tới thời điểm có thể hủy.
+- Provider timeouts after accepting a request.
+- One replica deleted while another stays pending.
+- Object Locks still active.
+- Newly added legal holds.
+- Stale catalogs.
+- Unreachable dependency graphs.
+- KMS keys not yet past waiting periods.
 - API throttling.
-- Network partition.
+- Network partitions.
 
-### Trạng thái nên phân biệt
+### Statuses to distinguish
 
-| Kết quả | Hành vi |
+| Outcome | Action |
 | --- | --- |
-| **ELIGIBLE** | Có thể chuyển sang approval/deletion |
-| **BLOCKED_HOLD** | Dừng và giữ object |
-| **BLOCKED_DEPENDENCY** | Không xóa, kiểm tra chain |
-| **BLOCKED_RESTORE_COVERAGE** | Không xóa |
-| **PROVIDER_PENDING** | Theo dõi operation, không giả định hoàn tất |
-| **PARTIAL_COPIES_REMAIN** | Reconcile các copies còn lại |
-| **RETRYABLE_ERROR** | Retry có backoff, dùng cùng operation identity nếu API hỗ trợ |
-| **PERMANENT_ERROR** | Chuyển manual review/incident |
-| **CONFIRMED_WITHIN_SCOPE** | Provider xác nhận theo phạm vi đã định nghĩa |
+| **ELIGIBLE** | Proceed to approval/deletion |
+| **BLOCKED_HOLD** | Stop and retain object |
+| **BLOCKED_DEPENDENCY** | Do not delete; inspect chain |
+| **BLOCKED_RESTORE_COVERAGE** | Do not delete |
+| **PROVIDER_PENDING** | Track operation; do not assume completion |
+| **PARTIAL_COPIES_REMAIN** | Reconcile remaining copies |
+| **RETRYABLE_ERROR** | Backoff retry using the same operation ID if supported |
+| **PERMANENT_ERROR** | Escalate to manual review/incident |
+| **CONFIRMED_WITHIN_SCOPE** | Provider confirmed within defined scope |
 
 ### Idempotency
 
-- Mỗi job/item có ID ổn định.
-- Ghi nhận operation ID từ provider.
-- Retry không được vô tình chọn một backup khác do wildcard/prefix thay đổi.
-- Trước retry, kiểm tra lại hold và eligibility.
-- Nếu object đã bị xóa, xác minh ID và state trước khi đánh dấu success.
-- Nếu một phần copies còn tồn tại, không đánh dấu backup hoàn tất.
-- Không xóa lại key chỉ vì retry object delete.
+- Assign stable IDs to every job/item.
+- Record provider operation IDs.
+- Retries must never accidentally select another backup due to shifted wildcards/prefixes.
+- Re-check holds and eligibility before retrying.
+- If an object is already gone, verify its ID and state before marking success.
+- If partial copies remain, never mark the backup completely deleted.
+- Never re-trigger key deletion solely because an object delete retried.
 
-Một timeout không chứng minh provider đã rollback. Có thể provider đã thực hiện xóa nhưng response bị mất; phải reconcile bằng operation status hoặc inventory, không chạy một lệnh xóa rộng khác.
+A timeout does not prove the provider rolled back. The provider may have completed deletion while the response dropped; reconcile via operation status or inventory instead of firing a broader delete command.
 
-## 25. Bài thực hành: lập deletion manifest cho backup giả
+## 25. Practical exercise: building a deletion manifest for synthetic backups
 
-Giả sử inventory chứa:
+Suppose inventory holds:
 
-| Backup ID | Loại | Retention | Hold | Dependency | Restore coverage |
+| Backup ID | Type | Retention | Hold | Dependency | Restore coverage |
 | --- | --- | --- | --- | --- | --- |
-| B-A | Full | Hết hạn | Không | I-A1 còn phụ thuộc | Có |
-| B-B | Full | Hết hạn | Legal hold | Không | Có |
-| B-C | Snapshot độc lập | Hết hạn | Không | Không | Có |
-| B-D | Incremental | Hết hạn | Không | Không rõ | Chưa xác nhận |
-| B-E | Full | Chưa hết hạn | Không | Không | Có |
+| B-A | Full | Expired | None | I-A1 depends on it | Yes |
+| B-B | Full | Expired | Legal hold | None | Yes |
+| B-C | Independent snapshot | Expired | None | None | Yes |
+| B-D | Incremental | Expired | None | Unknown | Unconfirmed |
+| B-E | Full | Unexpired | None | None | Yes |
 
-### Phân loại
+### Classification
 
-- **B-A:** chưa eligible vì incremental I-A1 còn phụ thuộc.
-- **B-B:** blocked bởi legal hold.
-- **B-C:** có thể eligible nếu inventory, approval và provider versions đã xác minh.
-- **B-D:** review required; dependency và restore coverage không rõ.
-- **B-E:** giữ theo retention.
+- **B-A:** not yet eligible because incremental I-A1 still depends on it.
+- **B-B:** blocked by legal hold.
+- **B-C:** eligible once inventory, approvals, and provider versions are verified.
+- **B-D:** review required; dependency and restore coverage are unknown.
+- **B-E:** retain under active retention.
 
-### Manifest kết quả minh họa
+### Illustrative result manifest
 
 ~~~json
 {
@@ -1043,238 +1043,238 @@ Giả sử inventory chứa:
 }
 ~~~
 
-**Không xóa cả batch chỉ vì đa số item eligible.** Mỗi backup phải có quyết định riêng, và eligibility cần được revalidate ngay trước deletion.
+**Never delete an entire batch merely because most items are eligible.** Evaluate each backup individually and revalidate eligibility immediately before deletion.
 
-## 26. Kiểm thử retention, deletion và restore
+## 26. Testing retention, deletion, and restores
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected outcome |
 | --- | --- |
-| Backup còn trong retention | Không xóa |
-| Backup hết retention, không hold/dependency, coverage đủ | Được đánh giá eligible |
-| Legal hold đang active | Chặn xóa |
-| Security incident hold mới thêm sau dry-run | Revalidate và chặn xóa |
-| Hold service không khả dụng | Review/block, không fail open |
-| Full backup có incremental child còn hiệu lực | Không xóa parent |
-| Incremental chain thiếu metadata | Review required |
-| Synthetic full chưa hoàn tất | Giữ source chain |
-| Restore coverage không được xác nhận | Không xóa recovery point |
-| Object versioning bật | Xử lý current và noncurrent versions theo policy |
-| Delete marker còn tồn tại | Không nhầm với xóa mọi version |
-| Cross-region replica chưa xử lý | Trạng thái partial |
-| Archive copy còn tồn tại | Không tuyên bố xóa toàn bộ |
-| Object lock chưa hết hạn | Không bypass lock |
-| KMS key dùng chung với backup khác | Không hủy key |
-| DEK có wrapped copy khác | Không tuyên bố crypto-erasure |
-| Backup không mã hóa | Không áp dụng crypto-erasure |
-| Provider delete API timeout | Reconcile operation trước retry |
-| Provider trả pending | Không đánh dấu confirmed |
-| Một trong ba copies xóa thất bại | PARTIAL_COPIES_REMAIN |
-| Job retry cùng backup ID | Idempotent, không xóa nhầm |
-| Wildcard/prefix match nhiều hơn manifest | Dừng và review |
-| Catalog stale | Rebuild/reconcile inventory |
-| Backup catalog entry xóa nhưng object còn | Phát hiện mismatch |
-| Object xóa nhưng catalog còn stale | Reconcile metadata |
-| Pepper backup còn tồn tại | Giữ key theo dependencies, không tuyên bố secret đã xóa |
-| Credential DB restore từ backup cũ | Reconcile password/MFA/session versions |
-| Restore thiếu WAL/log chain | Không mở production traffic |
-| Password reset sau backup time | Password cũ không được chấp nhận sau restore |
-| MFA factor bị thu hồi sau backup | Không hồi sinh factor cũ |
-| Session epoch cũ được restore | Reconcile/revoke trước khi mở traffic |
-| Audit deletion event | Không chứa password hash/pepper |
-| Retention worker không có quyền đọc DB rows | Vẫn xóa được bằng metadata/API tối thiểu |
-| Unauthorized deletion attempt | Bị chặn và audit |
-| Batch size vượt cap | Throttle/approval |
-| Restore test trong môi trường cô lập | Không lộ verifier vào log/trace |
-| Backup export vào support ticket | Phát hiện và ngăn chặn theo policy |
+| Backup within active retention | Not deleted |
+| Expired backup, no holds/dependencies, sufficient coverage | Evaluated as eligible |
+| Active legal hold | Deletion blocked |
+| Security incident hold added post-dry-run | Revalidated and deletion blocked |
+| Hold service unreachable | Review/block; never fail open |
+| Full backup with active incremental child | Parent not deleted |
+| Incremental chain missing metadata | Review required |
+| Incomplete synthetic full | Source chain retained |
+| Unconfirmed restore coverage | Recovery point not deleted |
+| Object versioning enabled | Current and noncurrent versions handled per policy |
+| Lingering delete marker | Not mistaken for deleting all versions |
+| Unprocessed cross-region replica | Partial status recorded |
+| Remaining archive copy | Full deletion not claimed |
+| Active Object Lock | Lock not bypassed |
+| KMS key shared with other backups | Key not destroyed |
+| DEK has alternate wrapped copy | Crypto-erasure not claimed |
+| Unencrypted backup | Crypto-erasure not applied |
+| Provider delete API timeout | Operation reconciled before retry |
+| Provider returns pending | Not marked confirmed |
+| One of three copies fails deletion | `PARTIAL_COPIES_REMAIN` |
+| Retry on same backup ID | Idempotent; zero unintended deletions |
+| Wildcard/prefix matches more than manifest | Halts for review |
+| Stale catalog | Inventory rebuilt/reconciled |
+| Catalog entry deleted while object remains | Mismatch detected |
+| Object deleted while catalog stale | Metadata reconciled |
+| Pepper backup still exists | Key tracked per dependencies; secret not claimed erased |
+| Credential DB restored from old backup | Password/MFA/session versions reconciled |
+| Restore missing WAL/log chain | Production traffic withheld |
+| Password reset after backup time | Old password rejected post-restore |
+| MFA factor revoked post-backup | Old factor not resurrected |
+| Stale session epoch restored | Reconciled/revoked before opening traffic |
+| Deletion audit event | Contains no password hashes or peppers |
+| Retention worker lacks DB row SELECT rights | Still deletes via minimal metadata/APIs |
+| Unauthorized deletion attempt | Blocked and audited |
+| Batch size exceeds cap | Throttled / requires approval |
+| Restore test in isolated environment | Zero verifiers leaked into logs/traces |
+| Backup exported into support ticket | Detected and blocked per policy |
 
-## 27. Runbook khi deletion làm hỏng recovery coverage
+## 27. Runbook when deletion breaks recovery coverage
 
-Nếu phát hiện đã xóa một backup mà recovery chain cần nó:
+If a backup needed by a recovery chain was deleted:
 
-1. **Dừng batch/job** liên quan để tránh xóa thêm dependencies.
-2. Xác định backup IDs, parent/child chain và các bản sao còn lại.
-3. Kiểm tra archive, cross-region copies, object versions, vault và provider recovery options.
-4. Không tạo bản ghi catalog giả để đánh dấu backup còn tồn tại.
-5. Nếu còn một bản copy hợp lệ, phục hồi metadata/chain theo quy trình đã được kiểm thử.
-6. Đánh giá RPO/RTO và thông báo đội vận hành/DR.
-7. Nếu không còn restore point đủ yêu cầu, kích hoạt incident/continuity plan.
-8. Nếu credential database phải restore từ backup cũ, reconcile security state trước khi mở auth.
-9. Điều tra vì sao dependency checker bỏ sót.
-10. Bổ sung test ngăn tái diễn và cập nhật deletion approval criteria.
+1. **Halt related batches/jobs** to prevent deleting more dependencies.
+2. Identify backup IDs, parent/child chains, and surviving copies.
+3. Inspect archives, cross-region copies, object versions, vaults, and provider recovery features.
+4. Never fabricate catalog entries pretending the backup still exists.
+5. If a valid copy survives, restore metadata/chains per tested runbooks.
+6. Assess RPO/RTO impact and notify operations/DR teams.
+7. If no compliant restore point remains, activate incident/continuity plans.
+8. If the credential DB must restore from an older backup, reconcile security state before opening auth.
+9. Investigate why dependency checks missed it.
+10. Add regression tests and tighten deletion approval gates.
 
-Không hứa phục hồi được dữ liệu đã xóa vĩnh viễn. Phải dựa vào copies thực tế và provider recovery capability.
+Never promise recovery of permanently deleted data. Ground actions in surviving copies and real provider recovery capabilities.
 
-## 28. Runbook khi backup chứa password verifier bị lộ
+## 28. Runbook when a backup containing password verifiers leaks
 
-Nếu backup hoặc archive chứa credential database bị truy cập trái phép:
+If a backup or archive holding credential DB data suffers unauthorized access:
 
-- Xác định bản backup, thời điểm chụp và vùng dữ liệu.
-- Xác định scheme distribution: Argon2id, bcrypt, scrypt, PBKDF2.
-- Đánh giá work factor, password quality/reuse risk và pepper status.
-- Xác định attacker có thể lấy key hoặc export khác không.
-- Xác định account password changes sau thời điểm backup; hash cũ vẫn có thể hỗ trợ guessing.
-- Kiểm tra dấu hiệu offline cracking không thể trực tiếp quan sát, và online credential stuffing sau đó.
-- Cân nhắc reset password/step-up/session revocation theo mức độ phơi nhiễm và policy.
-- Xử lý bản sao backup/replicas/archives theo incident hold, không xóa evidence trước khi được phép.
-- Không paste verifier vào SIEM/chat/email để chứng minh sự cố.
-- Không tuyên bố xóa backup sẽ thu hồi bản đã exfiltrate.
-- Ghi incident evidence bằng backup ID, scheme/cost bucket và scope, không raw credential.
+- Identify the backup, capture time, and data scope.
+- Map scheme distribution: Argon2id, bcrypt, scrypt, PBKDF2.
+- Assess work factors, password quality/reuse risks, and pepper status.
+- Determine whether attackers could obtain keys or other exports.
+- Identify post-backup account password changes; old hashes still aid guessing.
+- Watch for unobservable offline cracking risk followed by online credential stuffing.
+- Consider password resets, step-up auth, and session revocation per exposure and policy.
+- Place remaining backups/replicas/archives under incident hold; never destroy evidence prematurely.
+- Never paste verifiers into SIEM, chat, or emails as proof.
+- Never claim deleting backups recalls exfiltrated copies.
+- Log incident evidence by backup ID, scheme/cost bucket, and scope—never raw credentials.
 
-**Xóa backup là quản lý bản sao trong quyền kiểm soát của tổ chức; nó không thu hồi dữ liệu attacker đã lấy.**
+**Backup deletion manages copies under your control; it never recalls data already stolen by an attacker.**
 
-## 29. Các sai lầm thường gặp
+## 29. Common mistakes
 
-| Sai lầm | Hậu quả | Cách làm đúng |
+| Mistake | Consequence | Correct approach |
 | --- | --- | --- |
-| Xóa ngay khi ngày retention qua | Có thể phá dependency/hold | Eligibility check đầy đủ |
-| Xóa full backup khi incremental còn phụ thuộc | Restore chain hỏng | Dependency graph và consolidation |
-| Xóa object hiện hành rồi coi mọi version mất | Noncurrent versions còn | Xóa/verify mọi version trong scope |
-| Xóa bucket source nhưng quên replica | Bản sao còn tồn tại | Inventory cross-region/account |
-| Xóa catalog entry thay vì object | Dữ liệu vẫn còn nhưng khó tìm | Phân biệt metadata và source data |
-| Lifecycle rule chỉ dựa age | Bỏ qua hold/dependency | Policy engine/hold checks |
-| Xóa legal hold vì hết retention | Mất evidence hoặc vi phạm | Chỉ authority được release |
-| Xóa immutable object bằng cách bypass | Phá kiểm soát WORM | Chờ lock hết hạn/theo governance |
-| Crypto-erase với shared KEK | Làm mất backup khác | Key dependency mapping |
-| Xóa wrapped DEK nhưng còn raw copy | Dữ liệu vẫn giải mã được | Key inventory và all-copy check |
-| Gọi delete API là secure physical erase | Tuyên bố quá mức | Mô tả đúng provider semantics |
-| Ghi đè file SSD rồi coi sạch | Wear leveling/remapped blocks | Sanitization policy theo media/provider |
-| Xóa backup mới nhất mà chưa restore test | Không phát hiện backup lỗi | Restore coverage evidence |
-| Restore backup cũ rồi mở auth ngay | Password/MFA/session state cũ sống lại | Reconcile security state |
-| Xóa pepper key trước migration | User không thể verify | Key dependency/retirement check |
-| Backup chung raw pepper với DB | Một dump lộ cả hai lớp | Tách secret manager/KMS |
-| Log backup content/checksum password hash | Tạo thêm bản sao nhạy cảm | Audit metadata tối thiểu |
-| Job timeout rồi retry wildcard | Xóa nhầm hoặc lặp side effect | Stable IDs/idempotent reconcile |
-| Dựa trên inventory cũ | Miss hold/copy mới | Revalidate trước deletion |
-| Retention vô hạn “để phòng” | Tăng exposure và chi phí | Retention có mục đích/review |
-| Xóa mọi backup khi có incident | Phá bằng chứng và DR | Security hold + controlled cleanup |
-| Xem password hash cũ vô hại sau password change | Offline guessing vẫn có thể | Bảo vệ backup đến hết vòng đời |
-| Coi replica là backup | Có thể bị xóa/sửa cùng production | Backup độc lập và recovery tests |
-| Không lưu deletion evidence | Không chứng minh được thao tác | Audit IDs/status/provider response |
+| Deleting immediately when retention date passes | Can break dependencies/holds | Full eligibility checks |
+| Deleting full backup while incrementals depend on it | Breaks restore chain | Dependency graphs and consolidation |
+| Deleting current object and assuming all versions vanished | Noncurrent versions linger | Delete/verify all versions in scope |
+| Deleting source bucket while forgetting replicas | Copies survive elsewhere | Cross-region/cross-account inventories |
+| Deleting catalog entries instead of objects | Data remains stored yet orphaned | Separate metadata from source data |
+| Age-only lifecycle rules | Ignores holds/dependencies | Policy engines and hold checks |
+| Deleting legal holds when retention ends | Destroys evidence or breaches mandates | Only authorized roles may release |
+| Bypassing immutable object locks | Breaks WORM controls | Wait for lock expiry per governance |
+| Crypto-erasing with a shared KEK | Breaks unrelated backups | Key dependency mapping |
+| Deleting wrapped DEK while raw copies remain | Data stays decryptable | Key inventory and all-copy checks |
+| Treating delete API success as physical secure erase | Overstated claims | State exact provider semantics |
+| Overwriting SSD files and assuming erasure | Wear leveling / remapped blocks remain | Media/provider-specific sanitization |
+| Deleting newest backup before restore-testing | Corrupt new backup goes unnoticed | Restore coverage evidence |
+| Restoring old backup and immediately opening auth | Old passwords/MFA/sessions resurrect | Reconcile security state |
+| Deleting pepper keys before migration ends | Users fail verification | Key dependency/retirement checks |
+| Bundling raw peppers inside DB backups | One dump exposes both layers | Separate secret managers/KMS |
+| Logging backup contents or password hash checksums | Multiplies sensitive copies | Minimal audit metadata |
+| Retrying wildcard deletes after job timeouts | Accidental or duplicate deletions | Stable IDs and idempotent reconciliation |
+| Acting on stale inventories | Misses new holds/copies | Revalidate right before deletion |
+| Infinite retention "just in case" | Expands exposure and cost | Purposeful retention and reviews |
+| Wiping all backups during an incident | Destroys evidence and DR | Security holds + controlled cleanup |
+| Viewing old password hashes as harmless post-reset | Offline guessing still applies | Protect backups until end-of-life |
+| Treating replicas as backups | Replicate production wipes/edits | Independent backups and recovery drills |
+| Omitting deletion evidence | Cannot prove actions taken | Audit IDs, statuses, provider responses |
 
-## 30. Bài tập tình huống
+## 30. Case study exercise
 
-Một nền tảng có credential database dùng Argon2id cho account mới, bcrypt/PBKDF2 cho legacy. Backup được tạo hàng ngày, có full backup tuần, incremental hằng ngày, cross-region copies và object versioning. Một số backup được khóa immutable. Pepper nằm trong KMS riêng.
+A platform runs a credential database using Argon2id for new accounts and bcrypt/PBKDF2 for legacy accounts. Backups run daily with weekly full backups, daily incrementals, cross-region copies, and object versioning. Several backups carry immutable locks. Peppers live in a separate KMS.
 
-Nhóm vận hành muốn xóa một backup full đã quá retention thông thường.
+Operations wants to delete a full backup past standard retention.
 
-### Dữ liệu giả
+### Synthetic dataset
 
-- **F-01:** full backup, đã hết retention.
-- **I-01:** incremental còn 3 ngày retention, phụ thuộc F-01.
-- **I-02:** incremental đã hết retention, phụ thuộc I-01.
-- **F-02:** full backup mới, restore test chưa hoàn tất.
-- **F-03:** full backup hết retention, đang có security incident hold.
-- **F-04:** full backup độc lập, không hold, dependency rỗng, restore coverage đã xác nhận.
-- **F-05:** full backup có object lock chưa hết hạn.
+- **F-01:** full backup, past retention.
+- **I-01:** incremental with 3 days retention left, depends on F-01.
+- **I-02:** incremental past retention, depends on I-01.
+- **F-02:** newer full backup, restore test incomplete.
+- **F-03:** full backup past retention, active security incident hold.
+- **F-04:** standalone full backup, zero holds, empty dependency set, confirmed restore coverage.
+- **F-05:** full backup with unexpired Object Lock.
 
-### Câu hỏi 1. Có thể xóa F-01 không?
+### Question 1. Can F-01 be deleted?
 
-**Gợi ý:** Chưa. I-01 còn retention và phụ thuộc F-01; I-02 cũng thuộc chain. Cần consolidation/materialize hoặc đợi dependencies hết hiệu lực.
+**Hint:** Not yet. I-01 still has retention and depends on F-01; I-02 sits in the chain too. Consolidate/materialize or wait for dependencies to expire.
 
-### Câu hỏi 2. Có thể xóa F-02 vì nó mới hơn không?
+### Question 2. Can F-02 be deleted because it is newer?
 
-**Gợi ý:** Không nên dựa vào ngày tạo. Restore test chưa hoàn tất, nên restore coverage chưa được xác nhận.
+**Hint:** Do not rely on creation dates. Restore testing is incomplete, so restore coverage is unconfirmed.
 
-### Câu hỏi 3. F-03 đã hết retention nhưng sao không xóa?
+### Question 3. F-03 passed retention; why can't it be deleted?
 
-**Gợi ý:** Security incident hold đang active; chỉ authority phù hợp mới được release.
+**Hint:** A security incident hold is active; only the designated authority may release it.
 
-### Câu hỏi 4. F-04 có thể trở thành eligible không?
+### Question 4. Can F-04 become eligible?
 
-**Gợi ý:** Có, nếu inventory đủ, hold/dependency revalidate, object versions/copies được xác định, approval và provider semantics được đáp ứng.
+**Hint:** Yes, once inventory completeness, hold/dependency revalidation, object versions/copies, approvals, and provider semantics are satisfied.
 
-### Câu hỏi 5. F-05 có thể bypass object lock không?
+### Question 5. Can F-05's Object Lock be bypassed?
 
-**Gợi ý:** Không. Giữ theo immutable retention và quy trình governance.
+**Hint:** No. Honor immutable retention and governance workflows.
 
-### Câu hỏi 6. Nếu xóa current object version của F-04, có đủ chưa?
+### Question 6. Is deleting the current object version of F-04 sufficient?
 
-**Gợi ý:** Chưa chắc. Cần kiểm tra noncurrent versions, delete markers, cross-region replicas, archive copies và restore staging copies.
+**Hint:** Not necessarily. Inspect noncurrent versions, delete markers, cross-region replicas, archive copies, and restore staging copies.
 
-### Câu hỏi 7. Có thể hủy KMS KEK dùng chung cho F-04 và các backup còn hiệu lực để crypto-erase F-04 không?
+### Question 7. Can you destroy a shared KMS KEK covering F-04 and active backups to crypto-erase F-04?
 
-**Gợi ý:** Không. Hủy shared KEK có thể làm mất khả năng giải mã các backup khác. Phải có key scope riêng và dependency mapping.
+**Hint:** No. Destroying a shared KEK breaks decryption for other active backups. Use dedicated key scoping and dependency mapping.
 
-### Câu hỏi 8. Nếu backup DB bị lộ, xóa object có ngăn attacker offline guess không?
+### Question 8. If the DB backup leaked, does deleting the object stop offline guessing?
 
-**Gợi ý:** Không thu hồi bản đã exfiltrate. Cần incident assessment, password reset/session action nếu phù hợp và bảo vệ các bản còn trong quyền kiểm soát.
+**Hint:** It cannot recall exfiltrated copies. Run incident assessment, execute password resets/session actions as warranted, and protect remaining controlled copies.
 
-### Câu hỏi 9. Nếu restore từ F-04 nhưng nó được tạo trước lần đổi password gần nhất, có mở login ngay không?
+### Question 9. If restoring from F-04 predating recent password changes, should login open immediately?
 
-**Gợi ý:** Không. Reconcile password secret version, MFA factor version, session revocation và reset-token state trước khi nhận traffic.
+**Hint:** No. Reconcile password secret versions, MFA factor versions, session revocations, and reset-token state before accepting traffic.
 
-### Câu hỏi 10. Audit xóa F-04 nên chứa gì?
+### Question 10. What should the deletion audit for F-04 contain?
 
-**Gợi ý:** Backup ID, policy version, eligibility decision, approval, copy/version counts, provider operation/status và timestamp. Không chứa password hash, salt, pepper hay nội dung backup.
+**Hint:** Backup ID, policy version, eligibility decision, approval, copy/version counts, provider operation/status, and timestamp. Exclude password hashes, salts, peppers, and backup contents.
 
-## 31. Câu hỏi tự kiểm tra
+## 31. Self-check questions
 
-**1. Vì sao backup chứa password verifier vẫn nhạy cảm?**  
-Vì verifier cùng salt/parameters có thể hỗ trợ offline password guessing.
+**1. Why are backups containing password verifiers still sensitive?**  
+Because verifiers alongside salts/parameters support offline password guessing.
 
-**2. Hết retention có đồng nghĩa được xóa ngay không?**  
-Không. Cần kiểm tra hold, dependency, restore coverage và approval.
+**2. Does passing retention mean a backup can be deleted immediately?**  
+No. Check holds, dependencies, restore coverage, and approvals first.
 
-**3. Vì sao không xóa full backup khi incremental child còn phụ thuộc?**  
-Vì recovery chain có thể không còn restore được.
+**3. Why not delete a full backup while incremental children still depend on it?**  
+Because the recovery chain can become unrestorable.
 
-**4. Delete marker có nghĩa mọi object version đã bị xóa không?**  
-Không. Noncurrent versions có thể còn.
+**4. Does a delete marker mean every object version is gone?**  
+No. Noncurrent versions may remain.
 
-**5. Immutable/WORM backup có thể bị xóa sớm theo lifecycle thông thường không?**  
-Không nên bypass lock; phải tuân theo semantics và governance.
+**5. Can immutable/WORM backups be deleted early under normal lifecycles?**  
+Never bypass locks; follow platform semantics and governance rules.
 
-**6. Crypto-erasure cần điều kiện gì?**  
-Dữ liệu phải phụ thuộc vào key được hủy, mọi bản sao key cần thiết phải bị xử lý và không còn bản plaintext/copy ngoài phạm vi.
+**6. What conditions does crypto-erasure require?**  
+Data must rely exclusively on the destroyed keys, every copy of those keys must be destroyed, and zero out-of-scope plaintext/copies may remain.
 
-**7. Có thể hủy một KEK dùng chung cho nhiều backup để xóa một backup không?**  
-Không, nếu sẽ phá giải mã các backup còn cần.
+**7. Can you destroy a KEK shared across multiple backups to erase one backup?**  
+No, if doing so breaks decryption for other active backups.
 
-**8. Delete API thành công có chứng minh physical blocks bị ghi đè tức thì không?**  
-Không. Chỉ khẳng định trạng thái theo provider contract.
+**8. Does a successful delete API call prove physical blocks were overwritten immediately?**  
+No. It confirms state solely per the provider contract.
 
-**9. Vì sao cần revalidate legal hold trước khi xóa?**  
-Hold có thể phát sinh sau khi dry-run hoặc khi job đang chờ.
+**9. Why must legal holds be revalidated right before deletion?**  
+Holds can be added after a dry-run or while a job sits queued.
 
-**10. Vì sao deletion manifest không nên chứa password hash?**  
-Manifest chỉ cần IDs và metadata để điều phối, không cần credential material.
+**10. Why should deletion manifests exclude password hashes?**  
+Manifests only need IDs and metadata to orchestrate deletion, never credential material.
 
-**11. Backup mới hơn có chắc chắn restore được không?**  
-Không. Có thể corrupt, thiếu log chain hoặc không giải mã được.
+**11. Is a newer backup guaranteed to restore?**  
+No. It might be corrupted, missing log chains, or undecryptable.
 
-**12. Restore backup cũ có thể làm password cũ hoạt động lại không?**  
-Có, nếu security state sau thời điểm backup chưa được reconcile.
+**12. Can restoring an old backup re-enable old passwords?**  
+Yes, unless post-backup security state is reconciled.
 
-**13. Xóa backup đã bị exfiltrate có thu hồi bản attacker đang giữ không?**  
-Không. Cần incident response và giảm tác động.
+**13. Does deleting an exfiltrated backup remove the attacker's copy?**  
+No. Incident response and impact mitigation are still required.
 
-**14. Pepper nên được backup chung với credential database không?**  
-Không. Quản lý key riêng trong KMS/HSM/secret manager và policy riêng.
+**14. Should peppers be backed up inside credential databases?**  
+No. Manage keys separately in KMS/HSM/secret managers under separate policies.
 
-**15. Audit deletion cần ghi gì?**  
-Backup ID, policy/approval, provider status, copy scope và timestamp; không ghi verifier hoặc secrets.
+**15. What should deletion audits record?**  
+Backup ID, policy/approvals, provider status, copy scope, and timestamps; never verifiers or secrets.
 
-**16. Vì sao retention worker không cần quyền SELECT password hash?**  
-Nó chỉ cần inventory/metadata và quyền xóa backup objects được duyệt; least privilege giảm blast radius.
+**16. Why shouldn't retention workers hold `SELECT` rights on password hashes?**  
+They only need inventory/metadata and rights to delete approved backup objects; least privilege bounds blast radius.
 
-## Ghi nhớ cốt lõi
+## Core takeaways
 
-**Xóa backup hết hạn là một quyết định về retention, dependency, recovery và bảo vệ credential material — không chỉ là gọi một lệnh delete.** Backup có thể chứa password verifier Argon2id/bcrypt/scrypt/PBKDF2 vẫn hỗ trợ offline guessing, kể cả sau khi password trên primary đã đổi. Trước khi xóa, phải kiểm tra **retention, legal/security hold, dependency chain, object versions, replicas, archive và restore coverage**; sau đó xóa đúng bản sao, xác minh theo semantics của provider và ghi audit không chứa hash/pepper. **Crypto-erasure** chỉ có ý nghĩa khi mọi bản sao key phụ thuộc đã được xử lý và không còn plaintext/copy ngoài phạm vi. Khi restore, phải reconcile password, MFA, reset-token và session versions trước khi mở authentication traffic. Giữ backup đủ để đáp ứng RPO/RTO, nhưng không lưu vô hạn: **retention có mục đích, deletion có kiểm chứng và key management tách biệt** giúp giảm cả nguy cơ mất dữ liệu lẫn bề mặt lộ password verifier.
+**Deleting expired backups is a decision about retention, dependencies, recovery, and protecting credential material—not just running a delete command.** Backups hold Argon2id/bcrypt/scrypt/PBKDF2 password verifiers supporting offline guessing even after primary passwords change. Before deleting, verify **retention, legal/security holds, dependency chains, object versions, replicas, archives, and restore coverage**; delete exact copies, verify per provider semantics, and record audits free of hashes/peppers. **Crypto-erasure** works only when all dependent key copies are destroyed and zero out-of-scope plaintext/copies remain. On restore, reconcile password, MFA, reset-token, and session versions before opening authentication traffic. Keep backups sufficient for RPO/RTO without retaining indefinitely: **purposeful retention, verified deletion, and separated key management** curb both data loss and verifier exposure.
 
-## Tài liệu tham khảo
+## References
 
-- [OWASP Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html) — Argon2id, bcrypt, scrypt, PBKDF2, salt, pepper và work factor.
-- [OWASP Cryptographic Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cryptographic_Storage_Cheat_Sheet.html) — bảo vệ dữ liệu lưu trữ, key management và lựa chọn mã hóa.
-- [OWASP Secrets Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html) — vòng đời secret, rotation, phân quyền và lưu trữ key.
-- [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html) — không log password, token và dữ liệu nhạy cảm.
-- [NIST SP 800-88 Rev. 2 — Guidelines for Media Sanitization](https://csrc.nist.gov/pubs/sp/800/88/r2/final) — khái niệm và phương pháp sanitization media; áp dụng theo loại thiết bị và phạm vi kiểm soát.
-- [NIST SP 800-57 Part 1 — Recommendation for Key Management](https://csrc.nist.gov/pubs/sp/800/57/pt1/r5/final) — quản lý vòng đời và bảo vệ khóa mật mã.
-- [NIST SP 800-34 Rev. 1 — Contingency Planning Guide](https://csrc.nist.gov/pubs/sp/800/34/r1/final) — lập kế hoạch dự phòng, backup và phục hồi.
-- [CISA — StopRansomware Guide](https://www.cisa.gov/stopransomware/ransomware-guide) — bảo vệ backup, khả năng phục hồi và phòng chống ransomware.
-- [AWS S3 — Deleting object versions](https://docs.aws.amazon.com/AmazonS3/latest/userguide/DeletingObjectVersions.html) — semantics xóa object version trong bucket versioned.
-- [AWS S3 — Object Lock](https://docs.aws.amazon.com/AmazonS3/latest/userguide/object-lock.html) — retention mode và legal hold cho object.
-- [Google Cloud Storage — Object Versioning](https://cloud.google.com/storage/docs/object-versioning) — quản lý noncurrent object versions.
-- [Azure Blob Storage — Immutable storage](https://learn.microsoft.com/azure/storage/blobs/immutable-storage-overview) — immutable storage và retention policy.
-- [RFC 9106 — Argon2 Memory-Hard Function](https://www.rfc-editor.org/rfc/rfc9106) — password KDF Argon2id và parameters.
-- [RFC 7914 — scrypt Password-Based Key Derivation Function](https://www.rfc-editor.org/rfc/rfc7914) — scrypt và tham số N/r/p.
-- [RFC 8018 — PKCS #5 Password-Based Cryptography](https://www.rfc-editor.org/rfc/rfc8018) — PBKDF2-HMAC và metadata.
+- [OWASP Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html) — Argon2id, bcrypt, scrypt, PBKDF2, salts, peppers, and work factors.
+- [OWASP Cryptographic Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cryptographic_Storage_Cheat_Sheet.html) — protecting stored data, key management, and encryption choices.
+- [OWASP Secrets Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html) — secret lifecycles, rotation, permissions, and key storage.
+- [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html) — keeping passwords, tokens, and sensitive data out of logs.
+- [NIST SP 800-88 Rev. 2 — Guidelines for Media Sanitization](https://csrc.nist.gov/pubs/sp/800/88/r2/final) — media sanitization concepts and methods; apply per device type and control boundary.
+- [NIST SP 800-57 Part 1 — Recommendation for Key Management](https://csrc.nist.gov/pubs/sp/800/57/pt1/r5/final) — managing lifecycles and protecting cryptographic keys.
+- [NIST SP 800-34 Rev. 1 — Contingency Planning Guide](https://csrc.nist.gov/pubs/sp/800/34/r1/final) — contingency planning, backups, and recovery.
+- [CISA — StopRansomware Guide](https://www.cisa.gov/stopransomware/ransomware-guide) — protecting backups, resilience, and ransomware defense.
+- [AWS S3 — Deleting object versions](https://docs.aws.amazon.com/AmazonS3/latest/userguide/DeletingObjectVersions.html) — object version deletion semantics in versioned buckets.
+- [AWS S3 — Object Lock](https://docs.aws.amazon.com/AmazonS3/latest/userguide/object-lock.html) — object retention modes and legal holds.
+- [Google Cloud Storage — Object Versioning](https://cloud.google.com/storage/docs/object-versioning) — managing noncurrent object versions.
+- [Azure Blob Storage — Immutable storage](https://learn.microsoft.com/azure/storage/blobs/immutable-storage-overview) — immutable storage and retention policies.
+- [RFC 9106 — Argon2 Memory-Hard Function](https://www.rfc-editor.org/rfc/rfc9106) — Argon2id password KDF and parameters.
+- [RFC 7914 — scrypt Password-Based Key Derivation Function](https://www.rfc-editor.org/rfc/rfc7914) — scrypt and N/r/p parameters.
+- [RFC 8018 — PKCS #5 Password-Based Cryptography](https://www.rfc-editor.org/rfc/rfc8018) — PBKDF2-HMAC and metadata.

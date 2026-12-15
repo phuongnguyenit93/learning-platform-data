@@ -1,104 +1,104 @@
-# Administrator trong IAM: Vai trò quản trị, đặc quyền và vòng đời truy cập
+# Administrator in IAM: Administrative Roles, Privileges, and Access Lifecycle
 
-Một nhân viên hỗ trợ có thể xem hồ sơ người dùng để giải quyết yêu cầu. Người **Administrator** có thể tạo tài khoản mới, thay đổi nhóm, cấp quyền, cấu hình chính sách đăng nhập hoặc quản lý hệ thống. Vì các thao tác quản trị có thể ảnh hưởng đến nhiều chủ thể cùng lúc, việc cấp quyền Administrator sai hoặc không thu hồi kịp thời có thể tạo ra rủi ro lớn hơn một quyền truy cập thông thường.
+A support agent can view user profiles to resolve requests. An **Administrator** can create new accounts, modify groups, grant permissions, configure sign-in policies, or manage systems. Because administrative operations can affect many subjects simultaneously, misassigning Administrator permissions or failing to revoke them on time can create far greater risk than ordinary user access.
 
-Trong **Identity and Access Management (IAM)**, **Administrator** không đơn thuần là tên một tài khoản hoặc nhãn “được toàn quyền”. Đây là một **vai trò hoặc tập đặc quyền quản trị** được cấp cho chủ thể xác định, trong **phạm vi tài nguyên**, **hành động**, **thời gian** và **điều kiện** được chính sách cho phép. Một tổ chức có thể có nhiều loại Administrator: quản trị danh tính, quản trị ứng dụng, quản trị hạ tầng, quản trị bảo mật và quản trị khẩn cấp.
+In **Identity and Access Management (IAM)**, **Administrator** is not simply the name of an account or a "full access" label. It is an **administrative role or set of privileges** granted to a specific subject within policy-permitted **resource scope**, **actions**, **duration**, and **conditions**. An organization may have several types of Administrators: identity admin, application admin, infrastructure admin, security admin, and emergency admin.
 
-Quản lý vai trò này phải gắn với **vòng đời danh tính Joiner–Mover–Leaver (JML)**: xác minh ai cần quyền, cấp đúng mức, rà soát sau khi đổi nhiệm vụ và thu hồi hoàn toàn khi không còn nhu cầu. Các công nghệ như **IdP, SSO, SCIM, RBAC/ABAC, Privileged Access Management (PAM)** và nhật ký kiểm toán giúp thực thi quá trình đó.
+Managing this role must tie into the **Joiner–Mover–Leaver (JML) identity lifecycle**: verifying who needs permissions, granting the right level, reviewing after duty changes, and fully revoking when no longer needed. Technologies such as **IdP, SSO, SCIM, RBAC/ABAC, Privileged Access Management (PAM)**, and audit logs help enforce that process.
 
-## 1. Administrator là gì?
+## 1. What Is an Administrator?
 
-**Administrator** là chủ thể hoặc vai trò được trao khả năng quản lý tài nguyên, cấu hình hệ thống, danh tính, quyền truy cập hoặc cơ chế vận hành vượt quá quyền của người sử dụng thông thường.
+An **Administrator** is a subject or role granted the capability to manage resources, system configurations, identities, access permissions, or operational mechanisms beyond the rights of ordinary users.
 
-Các thao tác điển hình gồm:
+Typical operations include:
 
-- Tạo, khóa, kích hoạt hoặc phục hồi tài khoản.
-- Cấp, sửa, thu hồi vai trò hoặc tư cách thành viên nhóm.
-- Thiết lập chính sách đăng nhập, MFA, phiên truy cập và điều kiện truy cập.
-- Quản lý ứng dụng, tài nguyên đám mây, cấu hình mạng, kho bí mật hoặc cơ sở dữ liệu.
-- Xem nhật ký vận hành, xử lý sự cố và thực hiện thay đổi có ảnh hưởng tới nhiều người dùng.
+- Creating, locking, activating, or recovering accounts.
+- Granting, modifying, or revoking roles or group memberships.
+- Configuring sign-in, MFA, session, and conditional access policies.
+- Managing applications, cloud resources, network configurations, secret vaults, or databases.
+- Viewing operational logs, handling incidents, and making changes affecting multiple users.
 
-Không phải mọi Administrator đều được làm tất cả các việc trên. **Tên vai trò chỉ có ý nghĩa khi biết rõ các quyền và phạm vi mà hệ thống gán cho nó.** Chẳng hạn Administrator của một dự án có thể quản lý thành viên dự án đó nhưng không được sửa cấu hình IAM toàn tổ chức.
+Not every Administrator is allowed to do all of the above. **A role name only has meaning when you know the exact permissions and scope the system assigns to it.** For instance, a project Administrator may manage members of that project without being allowed to modify organization-wide IAM configuration.
 
-### 1.1. Phân biệt chủ thể, tài khoản, vai trò và đặc quyền
+### 1.1. Distinguishing Subject, Account, Role, and Privilege
 
-| Khái niệm | Định nghĩa | Ví dụ |
+| Concept | Definition | Example |
 |---|---|---|
-| **Subject (chủ thể)** | Người hoặc workload đang yêu cầu thực hiện hành động. | Nhân viên vận hành đang đăng nhập. |
-| **Identity (danh tính)** | Bản ghi nhận diện chủ thể và liên kết các thuộc tính, quan hệ, lịch sử. | Hồ sơ nhân viên với mã định danh ổn định. |
-| **Account (tài khoản)** | Đối tượng đăng nhập hoặc được hệ thống đích nhận biết. | Tài khoản trên IdP và tài khoản trong bảng điều khiển ứng dụng. |
-| **Role (vai trò)** | Tập quyền được thiết kế để hỗ trợ một trách nhiệm. | `IAM-Helpdesk-Admin`. |
-| **Privilege / entitlement** | Quyền thực hiện hành động cụ thể đối với tài nguyên. | `users.disable`, `roles.assign`. |
-| **Administrator** | Vai trò hoặc chủ thể được cấp một hay nhiều đặc quyền quản trị. | Người thuộc nhóm quản trị một ứng dụng. |
-| **Authorization** | Quyết định cho phép hay từ chối một hành động ở ngữ cảnh hiện tại. | Cho phép khóa người dùng trong đúng phòng ban được giao. |
+| **Subject** | Person or workload requesting to perform an action. | Signed-in operations staff member. |
+| **Identity** | Record identifying the subject and linking attributes, relationships, and history. | Employee profile with a stable identifier. |
+| **Account** | Sign-in object or entity recognized by a target system. | IdP account and account in an application console. |
+| **Role** | Set of permissions designed to support a responsibility. | `IAM-Helpdesk-Admin`. |
+| **Privilege / entitlement** | Right to perform a specific action on a resource. | `users.disable`, `roles.assign`. |
+| **Administrator** | Role or subject granted one or more administrative privileges. | Member of an application's administrative group. |
+| **Authorization** | Decision to allow or deny an action in the current context. | Allow locking users within the assigned department. |
 
-Một nhân viên có thể đăng nhập bằng **tài khoản thường** để làm việc hằng ngày và chỉ dùng **phiên/quyền quản trị tạm thời** khi xử lý tác vụ có phê duyệt. Một số hệ thống dùng tài khoản quản trị riêng; hệ thống khác dùng cùng danh tính với quy trình nâng quyền có thời hạn. Cách triển khai khác nhau nhưng cần truy vết được **chủ thể thật, quyền sử dụng và lý do thực hiện**.
+An employee may sign in with a **standard account** for daily work and only use a **temporary administrative session/privilege** when handling approved tasks. Some systems use separate administrative accounts; others use the same identity with a time-bound privilege elevation workflow. Implementations differ, but it must be possible to trace the **real subject, permissions used, and business reason**.
 
-### 1.2. Administrator không đồng nghĩa với Super Administrator
+### 1.2. Administrator Does Not Mean Super Administrator
 
-Vai trò Administrator phải được đọc cùng với **ranh giới quản trị (administrative boundary)**:
+An Administrator role must be read alongside its **administrative boundary**:
 
-- **Phạm vi tài nguyên:** toàn tổ chức, một tenant, đơn vị, dự án, ứng dụng, cluster hoặc một cơ sở dữ liệu.
-- **Loại thao tác:** đọc cấu hình, xem nhật ký, tạo người dùng, cấp quyền, thay đổi chính sách hoặc xóa tài nguyên.
-- **Môi trường:** development, staging hay production.
-- **Đối tượng được quản lý:** nhóm tài khoản nội bộ, khách hàng, nhà thầu hoặc workload.
-- **Thời hạn/điều kiện:** quyền thường trực, quyền được kích hoạt theo phiên, quyền chỉ có hiệu lực khi MFA và phê duyệt đạt yêu cầu.
+- **Resource scope:** entire organization, one tenant, unit, project, application, cluster, or database.
+- **Operation type:** read configuration, view logs, create users, grant permissions, modify policies, or delete resources.
+- **Environment:** development, staging, or production.
+- **Managed targets:** internal accounts, customers, contractors, or workloads.
+- **Duration/conditions:** standing rights, session-activated rights, or rights valid only when MFA and approvals meet requirements.
 
-**Super Administrator / Global Administrator / Root** trong nhiều sản phẩm là vai trò có phạm vi rất rộng, nhưng quyền cụ thể và cơ chế khôi phục phụ thuộc sản phẩm. Không nên cho rằng mọi vai trò mang tên “admin” đều tương đương nhau, hoặc tên “root” ở một hệ thống là đối tượng duy nhất quản lý toàn bộ tổ chức.
+**Super Administrator / Global Administrator / Root** in many products is a very broad role, yet exact permissions and recovery mechanisms depend on the product. Do not assume all roles named "admin" are equivalent, or that a role named "root" in one system is the sole object managing the entire organization.
 
-## 2. Các loại Administrator phổ biến
+## 2. Common Types of Administrators
 
-| Vai trò quản trị | Trách nhiệm thường gặp | Ranh giới nên xác định |
+| Administrative Role | Common Responsibilities | Boundaries to Define |
 |---|---|---|
-| **Identity Administrator** | Quản lý danh tính, tài khoản, nhóm và một phần quy trình cấp/thu hồi. | Loại đối tượng được phép sửa; có được gán vai trò đặc quyền không? |
-| **Helpdesk Administrator** | Hỗ trợ đặt lại yếu tố xác thực, mở khóa tài khoản, xử lý yêu cầu hỗ trợ. | Chỉ người dùng trong phạm vi hỗ trợ; hạn chế thao tác đối với admin cấp cao. |
-| **Application Administrator** | Cấu hình một ứng dụng, quản lý người dùng và vai trò nội bộ ứng dụng. | Chỉ ứng dụng/tenant được giao; phân biệt dữ liệu nghiệp vụ và cấu hình. |
-| **Infrastructure / Cloud Administrator** | Quản lý máy chủ, mạng, workload, cluster hoặc tài nguyên cloud. | Subscription/project/account, region, môi trường và loại tài nguyên. |
-| **Database Administrator (DBA)** | Quản lý cơ sở dữ liệu, sao lưu, hiệu năng và cấp quyền dữ liệu. | Phân biệt quản trị hạ tầng dữ liệu với đọc toàn bộ dữ liệu nhạy cảm. |
-| **Security Administrator** | Quản trị công cụ bảo mật, chính sách, cảnh báo hoặc một phần kiểm soát truy cập. | Không đồng thời được xóa dấu vết kiểm toán của chính mình. |
-| **Privileged / Emergency Administrator** | Xử lý sự cố nghiêm trọng hoặc phục hồi khi luồng truy cập bình thường không khả dụng. | Kích hoạt có điều kiện, giám sát đặc biệt và xử lý sau sự cố. |
-| **Delegated Administrator** | Quản trị một tập con người dùng hoặc tài nguyên thay mặt người sở hữu cấp cao. | Chặn vượt phạm vi, ví dụ admin phòng ban không được sửa người ngoài phòng ban. |
+| **Identity Administrator** | Manage identities, accounts, groups, and parts of provisioning/revocation. | Which object types can be edited; allowed to assign privileged roles? |
+| **Helpdesk Administrator** | Reset authenticators, unlock accounts, handle support tickets. | Only users in support scope; restrict operations on higher-tier admins. |
+| **Application Administrator** | Configure an application, manage internal users and roles. | Only assigned application/tenant; separate business data from configuration. |
+| **Infrastructure / Cloud Administrator** | Manage servers, networks, workloads, clusters, or cloud resources. | Subscription/project/account, region, environment, and resource type. |
+| **Database Administrator (DBA)** | Manage databases, backups, performance, and data access grants. | Distinguish data infrastructure admin from reading all sensitive data. |
+| **Security Administrator** | Administer security tools, policies, alerts, or parts of access control. | Cannot simultaneously delete their own audit trails. |
+| **Privileged / Emergency Administrator** | Handle critical incidents or recover when normal access flows fail. | Conditional activation, heightened monitoring, and post-incident review. |
+| **Delegated Administrator** | Administer a subset of users or resources on behalf of higher-level owners. | Prevent scope bypass, e.g., department admin cannot edit external users. |
 
-Những tên trên là **nhóm khái niệm**, không phải danh sách vai trò chuẩn có thể cấu hình giống hệt ở mọi IdP hoặc ứng dụng. Vai trò thực tế phải được thiết kế từ yêu cầu nghiệp vụ, khả năng của hệ thống và chính sách phân tách trách nhiệm.
+These names are **conceptual categories**, not a standard role list configurable identically across every IdP or application. Actual roles must be designed from business requirements, system capabilities, and separation of responsibilities policies.
 
-### 2.1. Quản trị tập trung và quản trị được ủy quyền
+### 2.1. Centralized Administration and Delegated Administration
 
-**Quản trị tập trung** thường dành cho cấu hình có ảnh hưởng toàn hệ thống, như thiết lập nguồn danh tính hoặc chính sách MFA cấp tổ chức. **Quản trị được ủy quyền (delegated administration)** cho phép người phụ trách một đơn vị tự thực hiện các thao tác trong phạm vi đơn vị đó.
+**Centralized administration** is typically reserved for configurations with system-wide impact, such as setting up identity sources or organization-level MFA policies. **Delegated administration** allows a unit lead to perform operations within that unit's boundaries.
 
-Ví dụ, trưởng nhóm Helpdesk của khu vực A có thể khóa tài khoản nhân viên khu vực A nhưng không được cấp chính mình quyền Global Administrator. Nếu chỉ kiểm tra có vai trò `helpdesk-admin` mà bỏ qua **phạm vi người dùng mục tiêu**, chính sách đã thiếu một điều kiện quan trọng.
+For example, a Helpdesk lead in Region A can lock employee accounts in Region A, but must not grant themselves Global Administrator. Checking only the `helpdesk-admin` role while ignoring **target user scope** leaves out a critical policy condition.
 
-Ủy quyền cần đi cùng:
+Delegation must be paired with:
 
-1. Phạm vi tài nguyên minh bạch.
-2. Danh sách thao tác được phép thực hiện.
-3. Giới hạn những đối tượng có thể được tạo, chỉnh sửa hoặc gán role.
-4. Khả năng ghi lại chủ thể thực thi và người/cấp có thẩm quyền ủy quyền.
-5. Thời điểm hết hạn hoặc sự kiện thu hồi ủy quyền.
+1. Transparent resource scope.
+2. List of permitted operations.
+3. Limits on which targets can be created, edited, or assigned roles.
+4. Ability to log the acting subject and the delegating person/authority.
+5. Expiration time or delegation revocation events.
 
-## 3. Vì sao quyền Administrator có rủi ro cao?
+## 3. Why Do Administrator Permissions Carry High Risk?
 
-Quyền quản trị tác động đến **mặt phẳng điều khiển (control plane)** của hệ thống. Một tài khoản đọc báo cáo bị xâm nhập có thể làm lộ tập dữ liệu mà tài khoản ấy được phép xem. Một tài khoản quản trị bị xâm nhập có thể thay đổi chính sách, cấp quyền cho nhiều tài khoản khác, tạo khóa truy cập mới hoặc làm gián đoạn dịch vụ.
+Administrative privileges act upon the **control plane** of a system. A compromised report-reading account can expose the dataset that account may view. A compromised administrative account can alter policies, grant permissions to many other accounts, create new access keys, or disrupt services.
 
-Những rủi ro điển hình:
+Typical risks:
 
-- **Privilege escalation:** chủ thể tìm cách được cấp quyền cao hơn thông qua lỗ hổng hoặc cấu hình phân quyền sai.
-- **Privilege accumulation / privilege creep:** quyền đã cấp khi làm nhiệm vụ cũ vẫn còn sau khi thay vai trò.
-- **Excessive privilege:** cấp quyền toàn tổ chức cho nhiệm vụ chỉ cần phạm vi một ứng dụng.
-- **Shared administrator account:** nhiều người dùng chung tài khoản, khó truy trách nhiệm cá nhân.
-- **Persistent privileged access:** quyền admin thường trực dù công việc chỉ diễn ra vài giờ mỗi tháng.
-- **Orphaned privileged identity:** nhân viên nghỉ hoặc workload bị hủy nhưng tài khoản/credential đặc quyền còn hiệu lực.
-- **Toxic combinations:** một người vừa có quyền tạo yêu cầu vừa phê duyệt, hoặc vừa quản trị vừa có khả năng xóa lịch sử của chính mình.
-- **Indirect privilege:** tài khoản không mang tên Administrator nhưng có thể sửa group, role policy, trust relationship hoặc secret để tự có quyền admin.
+- **Privilege escalation:** a subject obtains higher privileges through a vulnerability or authorization misconfiguration.
+- **Privilege accumulation / privilege creep:** permissions granted for an old assignment remain after changing roles.
+- **Excessive privilege:** granting organization-wide privileges for a task needing only single-application scope.
+- **Shared administrator account:** multiple people share one account, making individual accountability difficult.
+- **Persistent privileged access:** standing admin privileges even when the task occurs only a few hours per month.
+- **Orphaned privileged identity:** an employee leaves or a workload is decommissioned, yet privileged accounts/credentials remain valid.
+- **Toxic combinations:** one person can both create a request and approve it, or both administer and delete their own history.
+- **Indirect privilege:** an account not named Administrator can edit groups, role policies, trust relationships, or secrets to gain admin rights.
 
-Do đó, kiểm tra một tài khoản có vai trò tên `Administrator` là **chưa đủ**. Cần tính toàn bộ quyền hiệu lực từ vai trò trực tiếp, nhóm kế thừa, policy theo thuộc tính, token, ủy quyền và những khả năng gián tiếp.
+Therefore, checking whether an account holds a role named `Administrator` is **not enough**. Effective permissions must be computed across direct roles, inherited groups, attribute policies, tokens, delegations, and indirect capabilities.
 
-## 4. Thiết kế quyền Administrator với RBAC và ABAC
+## 4. Designing Administrator Permissions with RBAC and ABAC
 
-### 4.1. RBAC: cấp quyền theo vai trò có mục đích rõ ràng
+### 4.1. RBAC: Granting Purpose-Built Role Permissions
 
-Trong **Role-Based Access Control (RBAC)**, các quyền được nhóm thành role. Người dùng hoặc service principal nhận role dựa trên nhu cầu đã xác minh.
+In **Role-Based Access Control (RBAC)**, permissions are grouped into roles. Users or service principals receive roles based on verified need.
 
-Ví dụ một tổ chức có thể thiết kế:
+For example, an organization might design:
 
 ```text
 role: helpdesk-user-operator
@@ -120,304 +120,304 @@ role: platform-deployer
   deployments.rollback
 ```
 
-Đây là **mô hình quyền minh họa**, không phải tên permission hợp lệ dùng chung cho mọi sản phẩm. Quyền `roles.assign-approved` còn cần chính sách xác định **role nào được gán cho ai**, thay vì coi mọi lệnh gán role là như nhau.
+This is an **illustrative permission model**, not valid permission names shared across all products. The `roles.assign-approved` permission also requires a policy specifying **which roles can be assigned to whom**, rather than treating all role assignments equally.
 
-Cách thiết kế tốt là tạo role theo **tập nhiệm vụ thực**, rồi kiểm tra xem mỗi permission có cần thiết hay không. Nếu một Helpdesk Administrator chỉ cần mở khóa tài khoản, việc cấp thêm quyền sửa chính sách MFA toàn tenant là vượt nhu cầu.
+Good design builds roles around **actual task sets**, then checks whether every permission is necessary. If a Helpdesk Administrator only needs to unlock accounts, adding permission to modify tenant-wide MFA policy exceeds need.
 
-### 4.2. ABAC: quyết định theo thuộc tính và ngữ cảnh
+### 4.2. ABAC: Decisions Based on Attributes and Context
 
-Trong **Attribute-Based Access Control (ABAC)**, quyết định có thể dựa trên thuộc tính của:
+In **Attribute-Based Access Control (ABAC)**, decisions can depend on attributes of:
 
-- **Chủ thể:** nhóm quản trị, vị trí, đơn vị, trạng thái nhân sự, mức xác thực, thuộc tính rủi ro.
-- **Tài nguyên:** tenant, owner, môi trường, độ nhạy dữ liệu, nhóm ứng dụng.
-- **Hành động:** xem, cập nhật, vô hiệu hóa, cấp role, xóa, xuất dữ liệu.
-- **Ngữ cảnh:** thời gian, nguồn truy cập, tình trạng thiết bị, mức đảm bảo MFA hoặc phiếu phê duyệt.
+- **Subject:** admin group, position, unit, HR status, authentication level, risk attributes.
+- **Resource:** tenant, owner, environment, data sensitivity, application group.
+- **Action:** view, update, disable, assign role, delete, export data.
+- **Context:** time, access origin, device state, MFA assurance level, or approval ticket.
 
-Ví dụ chính sách có thể diễn đạt bằng ngôn ngữ tự nhiên:
+Example policy expressed in natural language:
 
-> Cho phép Administrator của bộ phận hỗ trợ khóa tài khoản người dùng **cùng đơn vị** khi phiên đã xác thực bằng MFA phù hợp, nhưng không cho phép khóa tài khoản quản trị đặc quyền hoặc tự cấp role quản trị cấp cao.
+> Allow a support department Administrator to lock accounts of users **in the same unit** when the session has authenticated with appropriate MFA, but disallow locking privileged admin accounts or self-assigning higher-tier admin roles.
 
-RBAC xác định **nhóm thao tác chung**; ABAC giới hạn **trường hợp cụ thể**. Hai mô hình có thể kết hợp để tránh tạo quá nhiều role, đồng thời vẫn kiểm soát được phạm vi.
+RBAC defines **general operation groups**; ABAC constrains **specific cases**. Both models can be combined to avoid role explosion while still enforcing scope.
 
-### 4.3. Ma trận quyết định phân quyền ví dụ
+### 4.3. Example Authorization Decision Matrix
 
-| Chủ thể | Hành động | Mục tiêu | Quyết định | Lý do |
+| Subject | Action | Target | Decision | Reason |
 |---|---|---|---|---|
-| Helpdesk Admin khu vực A | Mở khóa tài khoản | Người dùng khu vực A, không đặc quyền | Cho phép nếu thỏa chính sách | Đúng nhiệm vụ và phạm vi. |
-| Helpdesk Admin khu vực A | Mở khóa tài khoản | Người dùng khu vực B | Từ chối | Vượt phạm vi ủy quyền. |
-| Helpdesk Admin khu vực A | Gán Global Admin | Chính mình | Từ chối | Không có quyền nâng cấp đặc quyền. |
-| Security Auditor | Đọc bản ghi truy cập | Nhật ký được phân quyền | Cho phép | Chỉ đọc, phục vụ kiểm tra. |
-| Security Auditor | Xóa nhật ký kiểm toán | Nhật ký hệ thống | Từ chối | Bảo vệ tính toàn vẹn của bằng chứng. |
-| Cloud Admin staging | Sửa cấu hình production | Cluster production | Từ chối | Sai môi trường. |
-| Privileged Operator | Sửa cấu hình production | Tài nguyên được phê duyệt | Cho phép trong phiên JIT hợp lệ | Có phê duyệt, MFA và giới hạn thời gian. |
+| Region A Helpdesk Admin | Unlock account | Region A non-privileged user | Allow if policy met | Within duties and scope. |
+| Region A Helpdesk Admin | Unlock account | Region B user | Deny | Exceeds delegated scope. |
+| Region A Helpdesk Admin | Assign Global Admin | Self | Deny | No privilege escalation rights. |
+| Security Auditor | Read access records | Authorized logs | Allow | Read-only, for inspection. |
+| Security Auditor | Delete audit logs | System logs | Deny | Protect evidence integrity. |
+| Staging Cloud Admin | Modify production config | Production cluster | Deny | Wrong environment. |
+| Privileged Operator | Modify production config | Approved resource | Allow within valid JIT session | Approved, MFA, and time-bound. |
 
-Quyết định thực tế còn phụ thuộc thứ tự ưu tiên của policy, quyền kế thừa, deny rule và khả năng thực thi của ứng dụng. Một chính sách “allow” ở nơi này không bảo đảm có thể vượt qua một chính sách “deny” ở lớp khác.
+Actual decisions also depend on policy precedence, inherited permissions, deny rules, and application enforcement. An "allow" policy in one place does not guarantee bypassing a "deny" policy at another layer.
 
-### 4.4. Nguyên tắc kiểm soát cấp quyền quản trị
+### 4.4. Principles for Controlling Administrative Grants
 
-Một mô hình tốt thường thỏa mãn các điều kiện sau:
+A sound model typically satisfies these conditions:
 
-- **Least privilege:** quyền chỉ bao phủ thao tác và tài nguyên cần thiết.
-- **Need to know / need to operate:** có lý do nghiệp vụ rõ cho truy cập dữ liệu hoặc thao tác quản trị.
-- **Separation of Duties (SoD):** tách người yêu cầu, người phê duyệt và người kiểm tra ở những tình huống nhạy cảm.
-- **Explicit approval:** quyền cao được cấp theo người có thẩm quyền và quy trình đã định.
-- **Time bound:** cấp quyền đặc biệt theo thời hạn, tự hết hiệu lực khi hết nhu cầu.
-- **No self-escalation:** người được quản trị không thể tự gán thêm quyền vượt mức được giao.
-- **Traceability:** biết danh tính nào đã thao tác, nhân danh ai, lý do và kết quả.
+- **Least privilege:** permissions cover only required operations and resources.
+- **Need to know / need to operate:** clear business reason for data access or admin operations.
+- **Separation of Duties (SoD):** separate requester, approver, and reviewer in sensitive situations.
+- **Explicit approval:** high privileges are granted by authorized approvers through a defined process.
+- **Time bound:** special privileges are granted with a time limit and expire automatically when need ends.
+- **No self-escalation:** an administrator cannot grant themselves additional rights beyond their assigned level.
+- **Traceability:** know which identity acted, on whose behalf, why, and with what outcome.
 
-## 5. Vòng đời Administrator theo Joiner–Mover–Leaver
+## 5. Administrator Lifecycle under Joiner–Mover–Leaver
 
-Đối với quyền Administrator, **Identity lifecycle** có hai tầng liên quan: vòng đời của **danh tính/tài khoản** và vòng đời của **quyền đặc quyền**. Một người vẫn đang làm việc có thể không còn cần quyền quản trị. Khi đó phải thực hiện **Mover của entitlement** dù tài khoản người dùng vẫn hoạt động.
+For Administrator rights, the **identity lifecycle** has two coupled layers: the lifecycle of the **identity/account** and the lifecycle of **privileged entitlements**. An active employee may no longer need admin rights, requiring an **entitlement Mover** even though the user account remains active.
 
 ```mermaid
 flowchart TD
-    N["Joiner: xác minh nhân sự và nhiệm vụ"] --> B["Cấp tài khoản/quyền cơ sở"]
-    B --> Q{"Có nhu cầu quản trị hợp lệ?"}
-    Q -->|"Có"| A["Phê duyệt, giới hạn scope và cấp role"]
-    Q -->|"Không"| U["Chỉ quyền thông thường"]
-    A --> V["MFA, JIT/PAM, logging và review"]
-    V --> M["Mover: thay đổi vai trò/dự án"]
+    N["Joiner: verify personnel and duties"] --> B["Provision baseline account/permissions"]
+    B --> Q{"Valid administrative need?"}
+    Q -->|"Yes"| A["Approve, bound scope, and assign role"]
+    Q -->|"No"| U["Standard permissions only"]
+    A --> V["MFA, JIT/PAM, logging, and review"]
+    V --> M["Mover: change role/project"]
     U --> M
-    M --> R["Tính lại quyền mục tiêu"]
-    R --> D["Thu hồi quyền cũ, cấp quyền mới theo duyệt"]
-    D --> C["Đối soát quyền hiệu lực ở hệ thống đích"]
-    C --> X{"Leaver hoặc hết nhu cầu?"}
-    X -->|"Chưa"| V
-    X -->|"Có"| L["Chặn truy cập, thu hồi role/phiên/token"]
-    L --> F["Readback, audit, xử lý ngoại lệ"]
+    M --> R["Recompute target permissions"]
+    R --> D["Revoke old permissions, grant approved new ones"]
+    D --> C["Reconcile effective rights in target systems"]
+    C --> X{"Leaver or need ended?"}
+    X -->|"No"| V
+    X -->|"Yes"| L["Block access, revoke roles/sessions/tokens"]
+    L --> F["Readback, audit, handle exceptions"]
 ```
 
-### 5.1. Joiner: cấp quyền quản trị sau xác minh và phê duyệt
+### 5.1. Joiner: Granting Admin Access After Verification and Approval
 
-Giả sử An gia nhập nhóm vận hành với nhiệm vụ quản lý một ứng dụng nội bộ. Quy trình có thể gồm:
+Suppose An joins the operations team tasked with managing an internal application. The workflow may include:
 
-1. **Xác nhận danh tính** từ nguồn có thẩm quyền: hồ sơ nhân sự, hợp đồng hoặc quy trình cộng tác đã xác minh.
-2. **Kiểm tra nhu cầu quản trị**: người quản lý xác định tác vụ thực tế, môi trường và hệ thống cần truy cập.
-3. **Phân loại đặc quyền**: chỉ cần đọc cấu hình, cần hỗ trợ tài khoản hay cần sửa tài nguyên production?
-4. **Phê duyệt theo mức rủi ro**: tài nguyên nhạy cảm cần người sở hữu ứng dụng hoặc nhóm bảo mật xem xét theo chính sách.
-5. **Cấp đúng role và phạm vi**: có thể thông qua nhóm IdP, role trực tiếp ở ứng dụng, hoặc PAM/JIT.
-6. **Đảm bảo xác thực mạnh**: áp dụng MFA, có thể ưu tiên phương thức chống lừa đảo khi hệ thống hỗ trợ, và yêu cầu kiểm tra bổ sung khi nâng quyền.
-7. **Ghi bằng chứng**: danh tính được cấp, ai phê duyệt, lý do, thời điểm, quyền cụ thể và ngày rà soát/hết hạn.
-8. **Readback** tại ứng dụng đích để xác nhận quyền được cấp đúng, không rộng hơn yêu cầu.
+1. **Verify identity** from an authoritative source: HR record, contract, or verified collaboration workflow.
+2. **Validate administrative need**: the manager specifies actual tasks, environments, and systems requiring access.
+3. **Classify privilege:** read-only config, account support, or modifying production resources?
+4. **Risk-based approval:** sensitive resources require review by the application owner or security team per policy.
+5. **Grant exact role and scope:** via IdP groups, direct application roles, or PAM/JIT.
+6. **Enforce strong authentication:** apply MFA, preferring phishing-resistant methods where supported, and require additional verification upon elevation.
+7. **Record evidence:** granted identity, approver, reason, timestamp, specific permissions, and review/expiration date.
+8. **Readback** at the target application to confirm granted permissions match and do not exceed the request.
 
-Không nên suy luận “nhân viên thuộc phòng IT” là đủ để tự động cấp mọi quyền quản trị. Một người phụ trách hỗ trợ tài khoản có thể không cần quyền quản lý máy chủ hay đọc dữ liệu nghiệp vụ.
+Do not infer that "employee belongs to IT" is enough to automatically grant all administrative rights. Someone handling account support may not need server management rights or access to read business data.
 
-**Trạng thái tài khoản không bằng trạng thái quyền:** tài khoản có thể được tạo trước ngày vào làm nhưng chưa cho phép sử dụng; quyền admin có thể được chuẩn bị trong hệ thống PAM nhưng chỉ kích hoạt sau khi thỏa các điều kiện.
+**Account status does not equal permission status:** an account may be pre-created before start date without being permitted for use; admin rights may be staged in PAM yet activated only after conditions are satisfied.
 
-### 5.2. Mover: chuyển vai trò phải thu hồi quyền cũ
+### 5.2. Mover: Changing Roles Must Revoke Old Privileges
 
-Sau sáu tháng, An chuyển từ vận hành sang nhóm kiểm toán. An có thể vẫn là nhân viên hợp lệ nhưng không còn lý do sửa cấu hình production.
+Six months later, An transfers from operations to the audit team. An may remain a valid employee yet no longer has a reason to modify production configurations.
 
-Luồng đúng là:
+The proper flow is:
 
-- Nguồn có thẩm quyền cập nhật bộ phận, vai trò và ngày chuyển đổi.
-- IAM xác định **tập quyền mục tiêu mới**, gồm quyền đọc nhật ký và quyền kiểm tra phù hợp.
-- Hệ thống **thu hồi** nhóm quản trị hạ tầng, role trực tiếp ở cloud/ứng dụng, các quyền JIT đủ điều kiện được kích hoạt và các quyền ngoại lệ không còn phù hợp.
-- Cấp quyền kiểm toán chỉ đọc theo chính sách và phê duyệt.
-- Xác minh rằng An không còn quyền thay đổi tài nguyên, kể cả qua nhóm kế thừa, tài khoản quản trị riêng hoặc API token cũ.
+- Authoritative source updates department, role, and transition date.
+- IAM determines the **new target permission set**, including log reading and appropriate inspection rights.
+- The system **revokes** infrastructure admin groups, direct cloud/application roles, eligible JIT activations, and outdated exception permissions.
+- Grant read-only audit permissions per policy and approval.
+- Verify An no longer holds modification rights, including via inherited groups, separate admin accounts, or old API tokens.
 
-Có thể hình dung:
+Conceptually:
 
 ```text
-Quyền cần cấp     = Quyền mục tiêu mới - Quyền hiện tại
-Quyền cần thu hồi = Quyền hiện tại - Quyền mục tiêu mới
+Permissions to grant  = New target permissions - Current permissions
+Permissions to revoke = Current permissions - New target permissions
 ```
 
-Đây là phép so sánh khái niệm. Trong hệ thống thực tế, quyền kế thừa, chính sách deny, ngoại lệ có thời hạn và khả năng của từng ứng dụng phải được tính đến.
+This is a conceptual comparison. Real systems must account for inherited rights, deny policies, time-bound exceptions, and per-application capabilities.
 
-Nếu cần giữ quyền để bàn giao, ngoại lệ phải có **người phê duyệt, lý do, phạm vi và thời điểm hết hạn**, kèm giám sát trong thời gian chuyển tiếp. Tránh giải pháp chỉ thêm quyền mới mà không gỡ quyền cũ.
+If handover requires retaining access, the exception must have an **approver, reason, scope, and expiration**, with monitoring during the transition window. Avoid merely adding new permissions without removing old ones.
 
-### 5.3. Leaver: ngừng truy cập đặc quyền đúng thời điểm
+### 5.3. Leaver: Stopping Privileged Access on Time
 
-Khi nhân viên nghỉ việc hoặc kết thúc hợp đồng, luồng Leaver cần ưu tiên những quyền có tác động lớn:
+When an employee leaves or a contract ends, the Leaver flow must prioritize high-impact privileges:
 
-1. Nhận sự kiện kết thúc đã xác minh và thời điểm hiệu lực.
-2. Chặn đăng nhập ở IdP/directory phù hợp, vô hiệu hóa tài khoản quản trị riêng nếu có.
-3. Thu hồi membership của nhóm đặc quyền, role trực tiếp, ủy quyền quản trị, phân quyền production và khả năng kích hoạt PAM/JIT.
-4. Chấm dứt hoặc thu hồi phiên và token có thể thu hồi ở các hệ thống hỗ trợ; xử lý các phiên mà IdP không trực tiếp quản lý.
-5. Thu hồi khóa SSH, chứng chỉ, API key, refresh token hoặc credential cá nhân liên quan đến quyền quản trị theo phạm vi kiểm kê.
-6. Xem xét bí mật được chia sẻ mà người rời đi từng có thể đọc; thực hiện rotation khi cần theo đánh giá rủi ro.
-7. Bàn giao owner của tài nguyên, nhóm quyền, tích hợp và tài khoản dịch vụ để tránh làm gián đoạn nghiệp vụ.
-8. Đọc lại trạng thái của từng ứng dụng và lưu bằng chứng thực sự đã chặn quyền.
+1. Receive verified termination event and effective timestamp.
+2. Block login in the appropriate IdP/directory; disable separate admin accounts if present.
+3. Revoke privileged group memberships, direct roles, admin delegations, production privileges, and PAM/JIT activation eligibility.
+4. Terminate or revoke revocable sessions and tokens in supporting systems; handle sessions not directly managed by the IdP.
+5. Revoke SSH keys, certificates, API keys, refresh tokens, or personal credentials tied to administrative privileges within inventory scope.
+6. Review shared secrets the departing user could read; rotate as needed based on risk assessment.
+7. Hand over ownership of resources, permission groups, integrations, and service accounts to prevent business disruption.
+8. Read back state from each application and store evidence that access is genuinely blocked.
 
-**Vô hiệu hóa đăng nhập IdP chưa đủ để kết luận mọi phiên quản trị đã kết thúc.** Một ứng dụng có thể có tài khoản cục bộ, access token còn hạn hoặc đường truy cập độc lập với SSO. Quy trình Leaver phải theo dõi các quyền tồn dư tới khi được xử lý hoặc ghi nhận như ngoại lệ có chủ sở hữu.
+**Disabling IdP sign-in is insufficient to conclude all admin sessions have ended.** An application may have local accounts, unexpired access tokens, or login paths independent of SSO. The Leaver process must track residual privileges until resolved or recorded as owned exceptions.
 
-### 5.4. Quyền quản trị tạm thời cũng có vòng đời riêng
+### 5.4. Temporary Admin Privileges Also Have Their Own Lifecycle
 
-Ngay cả khi An không đổi công việc, một lần nâng quyền để sửa sự cố production cũng cần vòng đời ngắn:
+Even if An does not change jobs, a single privilege elevation to fix a production incident needs a short lifecycle:
 
-1. Nhận yêu cầu nâng quyền và lý do.
-2. Kiểm tra quyền hạn của người yêu cầu, điều kiện thiết bị/MFA và phê duyệt.
-3. Kích hoạt quyền trong giới hạn tài nguyên và thời gian.
-4. Giám sát các thao tác theo mức rủi ro.
-5. Thu hồi khi hết hạn hoặc hoàn thành sớm.
-6. Kiểm tra không còn phiên hay đường truy cập vượt thời hạn được cho phép.
+1. Receive elevation request and justification.
+2. Verify requester eligibility, device/MFA conditions, and approval.
+3. Activate privileges within resource and time boundaries.
+4. Monitor operations according to risk level.
+5. Revoke upon expiration or early completion.
+6. Verify no sessions or access paths persist beyond the permitted window.
 
-Vì vậy, vòng đời quyền quản trị không chỉ phụ thuộc **Joiner–Mover–Leaver nhân sự** mà còn phụ thuộc **sự kiện yêu cầu, kích hoạt, sử dụng, hết hạn và thu hồi từng đặc quyền**.
+Thus, the privileged access lifecycle depends not only on **HR Joiner–Mover–Leaver** but also on **request, activation, usage, expiration, and revocation events for each privilege**.
 
-## 6. Xác thực và truy cập Administrator qua IdP, SSO và PAM
+## 6. Administrator Authentication and Access via IdP, SSO, and PAM
 
-### 6.1. IdP và SSO
+### 6.1. IdP and SSO
 
-**Identity Provider (IdP)** xác minh danh tính; **Single Sign-On (SSO)** giúp đăng nhập liên kết tới nhiều ứng dụng theo cơ chế như SAML hoặc OIDC. Đối với Administrator, việc xác thực tập trung có thể giúp áp dụng MFA và điều kiện truy cập thống nhất.
+The **Identity Provider (IdP)** verifies identity; **Single Sign-On (SSO)** provides federated sign-in across applications via mechanisms such as SAML or OIDC. For Administrators, centralized authentication helps enforce consistent MFA and conditional access.
 
-Tuy nhiên cần phân biệt:
+However, distinguish:
 
-- **Authentication:** có đúng là chủ thể được nhận diện không?
-- **Authorization:** chủ thể đó có được phép thực hiện hành động quản trị cụ thể không?
-- **Provisioning:** account, group hoặc role ở ứng dụng đã được tạo, cập nhật, khóa hoặc xóa đúng chưa?
-- **Session control:** phiên quản trị đang hoạt động có bị kết thúc khi quyền thay đổi hoặc bị thu hồi không?
+- **Authentication:** is this truly the recognized subject?
+- **Authorization:** is that subject permitted to perform the specific administrative action?
+- **Provisioning:** have the account, group, or role in the application been properly created, updated, locked, or deleted?
+- **Session control:** are active administrative sessions terminated when permissions change or are revoked?
 
-SSO không tự quyết định Administrator có quyền xóa một ứng dụng hay gán role khác. Quyết định ấy phải được thực thi bởi chính sách và hệ thống đích.
+SSO does not independently decide whether an Administrator can delete an application or assign another role. That decision must be enforced by policy and the target system.
 
-### 6.2. SCIM và quản trị tài khoản
+### 6.2. SCIM and Account Management
 
-**SCIM** là chuẩn hỗ trợ quản lý đối tượng như User và Group giữa hệ thống cấp phát và ứng dụng đích khi các bên triển khai tính năng tương ứng. Một quy trình Mover có thể thay đổi thành viên nhóm qua SCIM; Leaver có thể gửi yêu cầu vô hiệu hóa tài khoản trong hệ thống hỗ trợ.
+**SCIM** is a standard supporting the management of objects like User and Group between provisioning systems and target applications when both implement corresponding features. A Mover flow may update group membership via SCIM; Leaver may send an account disable request to supporting systems.
 
-Nhưng SCIM không bảo đảm:
+Yet SCIM does not guarantee:
 
-- Mọi role nhạy cảm đều được biểu diễn hoặc quản lý trong nhóm SCIM.
-- Tất cả các ứng dụng đều hỗ trợ SCIM hoặc ngăn đăng nhập cục bộ.
-- Token, khóa API, phiên đang hoạt động hay tài khoản đặc biệt được thu hồi tự động.
-- Một lệnh cập nhật thành công tương đương với quyền hiệu lực đã thay đổi như mong đợi.
+- That all sensitive roles are represented or managed as SCIM groups.
+- That all applications support SCIM or prevent local sign-in.
+- That tokens, API keys, active sessions, or special accounts are automatically revoked.
+- That a successful update command equals expected effective permission changes.
 
-Vì vậy, **đối soát/readback thực tế** ở hệ thống đích vẫn là bước quan trọng.
+Therefore, **actual reconciliation/readback** at the target system remains essential.
 
-### 6.3. PAM, PIM và nâng quyền Just-in-Time
+### 6.3. PAM, PIM, and Just-in-Time Elevation
 
-**Privileged Access Management (PAM)** là nhóm biện pháp và công cụ bảo vệ, giám sát, cấp phát và kiểm soát truy cập đặc quyền. Một số hệ thống còn dùng **Privileged Identity Management (PIM)** để quản lý việc đủ điều kiện/kích hoạt vai trò đặc quyền và quy trình phê duyệt.
+**Privileged Access Management (PAM)** comprises measures and tools to protect, monitor, provision, and control privileged access. Some systems also use **Privileged Identity Management (PIM)** to manage privileged role eligibility/activation and approval workflows.
 
-**Just-in-Time (JIT)** là cách chỉ cấp/kích hoạt quyền trong khoảng cần thiết. Thay vì để một account có quyền admin production 24/7, hệ thống có thể yêu cầu thao tác nâng quyền khi có sự cố.
+**Just-in-Time (JIT)** grants/activates privileges only for the needed duration. Instead of keeping an account with 24/7 production admin rights, the system can require an elevation step during an incident.
 
-Một luồng khái niệm:
+A conceptual flow:
 
 ```mermaid
 sequenceDiagram
-    participant U as Người vận hành
+    participant U as Operator
     participant ID as IdP / MFA
     participant PAM as PAM / Approval
-    participant APP as Hệ thống đích
+    participant APP as Target System
     participant LOG as Audit
 
-    U->>PAM: Yêu cầu quyền quản trị, nêu ticket/lý do
-    PAM->>ID: Xác minh danh tính và xác thực bổ sung
-    ID-->>PAM: Kết quả xác thực
-    PAM->>PAM: Kiểm chính sách, phạm vi, phê duyệt
-    PAM->>APP: Kích hoạt quyền có thời hạn
-    APP-->>PAM: Xác nhận trạng thái
-    PAM-->>U: Cho phép thao tác trong phạm vi
-    U->>APP: Thực hiện hành động quản trị
-    APP->>LOG: Ghi sự kiện và kết quả
-    PAM->>APP: Thu hồi quyền khi hết hạn / kết thúc
-    APP-->>PAM: Readback đã thu hồi
-    PAM->>LOG: Lưu lịch sử yêu cầu, cấp, thu hồi
+    U->>PAM: Request admin access, cite ticket/reason
+    PAM->>ID: Verify identity and step-up authentication
+    ID-->>PAM: Authentication result
+    PAM->>PAM: Check policy, scope, approvals
+    PAM->>APP: Activate time-bound privileges
+    APP-->>PAM: Confirm status
+    PAM-->>U: Permit operations within scope
+    U->>APP: Perform administrative action
+    APP->>LOG: Record event and outcome
+    PAM->>APP: Revoke privilege at expiry / completion
+    APP-->>PAM: Readback revoked
+    PAM->>LOG: Store request, grant, revocation history
 ```
 
-Tùy sản phẩm, PAM có thể quản lý session proxy, kho credential, quyền cloud role hoặc quy trình nâng quyền ở IdP. Điều quan trọng là thiết kế phải khớp **nơi quyền thực sự được thực thi**, và phải phát hiện thất bại khi thu hồi.
+Depending on the product, PAM may manage session proxies, credential vaults, cloud role privileges, or IdP elevation workflows. What matters is aligning the design with **where permissions are actually enforced** and detecting revocation failures.
 
-### 6.4. Step-up authentication và MFA cho quyền nhạy cảm
+### 6.4. Step-Up Authentication and MFA for Sensitive Access
 
-Một phiên đăng nhập thông thường có thể chưa đủ mức bảo đảm cho thao tác rất nhạy cảm. **Step-up authentication** yêu cầu xác thực bổ sung trước khi cấp quyền quản trị hoặc thực hiện hành động đặc biệt.
+A normal login session may not provide enough assurance for highly sensitive operations. **Step-up authentication** requires additional authentication before granting admin privileges or performing special actions.
 
-Với Administrator, tổ chức có thể yêu cầu:
+For Administrators, the organization may require:
 
-- MFA mạnh, ưu tiên phương thức kháng phishing khi khả thi.
-- Thiết bị và điều kiện truy cập đáp ứng chính sách bảo mật.
-- Thời hạn phiên quản trị phù hợp rủi ro.
-- Xác minh bổ sung khi thay đổi cấu hình IAM hoặc yêu cầu tài nguyên nhạy cảm.
-- Kết thúc quyền hoặc phiên quản trị khi hết thời gian được cấp.
+- Strong MFA, preferring phishing-resistant methods when feasible.
+- Devices and access conditions meeting security policy.
+- Risk-appropriate administrative session lifetimes.
+- Additional verification when changing IAM configurations or accessing sensitive resources.
+- Terminating admin privileges or sessions when the granted time expires.
 
-Một lần vượt qua MFA không làm mất nhu cầu kiểm tra quyền ở API, CLI hoặc ứng dụng đích.
+Passing MFA once does not remove the need for authorization checks at the API, CLI, or target application.
 
-## 7. Phân tách trách nhiệm và ngăn tự nâng quyền
+## 7. Separation of Duties and Preventing Self-Escalation
 
-**Separation of Duties (SoD)** là nguyên tắc tránh để một chủ thể duy nhất kiểm soát các bước dễ dẫn đến gian lận hoặc lạm quyền.
+**Separation of Duties (SoD)** prevents a single subject from controlling steps that could lead to fraud or abuse of power.
 
-Ví dụ:
+Examples:
 
-| Tình huống | Rủi ro | Thiết kế kiểm soát |
+| Situation | Risk | Control Design |
 |---|---|---|
-| Admin tự gửi và tự duyệt quyền Global Admin cho chính mình. | Tự nâng quyền không được giám sát. | Yêu cầu người phê duyệt độc lập; ràng buộc role có thể gán. |
-| Admin thay chính sách truy cập và xóa nhật ký của chính thay đổi đó. | Làm mất khả năng phát hiện/truy vết. | Tách quyền ghi chính sách khỏi quyền quản lý lưu trữ audit; bảo vệ log. |
-| Người tạo tài khoản dịch vụ tự cấp quyền production không giới hạn. | Máy có quyền lớn và không có kiểm tra. | Quy trình review scope/owner, hạn chế quyền gán. |
-| Người quản trị danh tính đồng thời xác nhận access review cho chính quyền mình đang sở hữu. | Chứng nhận quyền thiếu độc lập. | Reviewer độc lập với đối tượng được đánh giá. |
+| Admin submits and self-approves Global Admin for themselves. | Unmonitored self-escalation. | Require an independent approver; constrain assignable roles. |
+| Admin changes access policy and deletes the log of that change. | Destroys detection/traceability. | Separate policy-writing rights from audit storage management; protect logs. |
+| Service account creator self-grants unlimited production rights. | Overpowered machine with no review. | Scope/owner review workflow, restrict assignable rights. |
+| Identity admin certifies access reviews for their own held rights. | Non-independent access certification. | Reviewer must be independent of the evaluated subject. |
 
-SoD có thể được triển khai bằng quy tắc **không được giữ đồng thời hai role**, hoặc quy tắc **không được thực hiện hai thao tác xung đột trong cùng quy trình**, tùy nhu cầu. Không phải tổ chức nào cũng có nhân lực để tách hoàn toàn mọi vai trò; nếu áp dụng ngoại lệ, cần phê duyệt, theo dõi và kiểm soát bù trừ rõ ràng.
+SoD can be implemented via rules forbidding **holding two roles simultaneously**, or rules forbidding **performing two conflicting actions within the same workflow**, depending on need. Not every organization has staffing to separate every role completely; where exceptions apply, require clear approval, monitoring, and compensating controls.
 
-### 7.1. Chú ý đặc quyền gián tiếp
+### 7.1. Watch for Indirect Privileges
 
-Một Administrator được phép **sửa định nghĩa role** có thể ảnh hưởng lớn hơn người chỉ có quyền gán role đã được duyệt. Người có quyền sửa chính sách trust hoặc quản lý secret của automation có thể tạo con đường giành quyền ở hệ thống khác.
+An Administrator allowed to **edit role definitions** can have greater impact than someone who can only assign approved roles. Someone able to modify trust policies or manage automation secrets can create pathways to gain privileges in other systems.
 
-Khi rà soát quyền hiệu lực cần kiểm tra các khả năng như:
+When reviewing effective permissions, check capabilities such as:
 
-- Ai được tạo hoặc sửa nhóm đặc quyền?
-- Ai được thay đổi người phê duyệt của một yêu cầu quyền?
-- Ai có thể cấp credential mới cho tài khoản dịch vụ có quyền rộng?
-- Ai có thể sửa policy hoặc trust để cho workload khác truy cập?
-- Ai có thể thay đổi cơ chế ghi nhật ký hoặc kiểm tra an ninh?
+- Who can create or modify privileged groups?
+- Who can change the approver of an access request?
+- Who can issue new credentials for a broadly privileged service account?
+- Who can edit policies or trusts to allow another workload access?
+- Who can alter logging or security inspection mechanisms?
 
-Nếu bỏ qua quyền gián tiếp, một role có tên “Operator” vẫn có thể có khả năng tương đương Administrator.
+Ignoring indirect privileges can allow a role named "Operator" to possess capabilities equivalent to an Administrator.
 
-## 8. Tài khoản quản trị, danh tính người và danh tính dịch vụ
+## 8. Admin Accounts, Human Identities, and Service Identities
 
-### 8.1. Tài khoản thường và tài khoản admin riêng
+### 8.1. Regular Accounts vs. Separate Admin Accounts
 
-Một số tổ chức tách tài khoản thường `user.anh` và tài khoản quản trị `admin.anh`. Cách này giúp giảm việc thực hiện thao tác hằng ngày dưới ngữ cảnh đặc quyền, nhưng tạo thêm yêu cầu quản lý:
+Some organizations separate regular accounts (`user.anh`) from administrative accounts (`admin.anh`). This reduces performing daily work under privileged contexts, yet creates additional management requirements:
 
-- Hai account phải liên kết với **cùng danh tính nhân sự có thẩm quyền**.
-- Quy trình Leaver phải khóa **cả tài khoản thường lẫn tài khoản quản trị**.
-- Quyền admin không được sống mãi sau khi quyền công việc thay đổi.
-- Log phải cho biết **con người nào** đã sử dụng tài khoản quản trị tại thời điểm sự kiện.
+- Both accounts must link to the **same authoritative HR identity**.
+- The Leaver workflow must lock **both the regular account and the admin account**.
+- Admin rights must not outlive changes in job duties.
+- Logs must show **which human** used the admin account at the time of the event.
 
-Một thiết kế khác dùng cùng một account nhưng cấp JIT privilege qua phiên riêng. Việc lựa chọn phụ thuộc khả năng của IdP, hệ thống đích, rủi ro và yêu cầu vận hành; hai cách đều cần kiểm soát quyền theo vòng đời.
+Another design uses the same account but grants JIT privileges via a separate session. The choice depends on IdP capabilities, target systems, risk, and operational requirements; both approaches require lifecycle-based permission control.
 
-### 8.2. Không dùng tài khoản quản trị con người cho automation
+### 8.2. Do Not Use Human Admin Accounts for Automation
 
-Cron job, pipeline, service hoặc bot có thể cần thực hiện hành động quản trị, nhưng không nên dùng mật khẩu của một Administrator cá nhân. Khi người đó nghỉ việc, công việc tự động có thể lỗi hoặc vẫn âm thầm hoạt động với credential chưa thu hồi.
+Cron jobs, pipelines, services, or bots may need to perform administrative actions, yet should not use an individual Administrator's password. When that person leaves, automation can fail or silently continue operating with unrevoked credentials.
 
-Thay vào đó, nên dùng **service principal/workload identity** riêng có owner, mục đích, quyền và vòng đời rõ ràng. Đối với workload, chứng thực có thể sử dụng chứng chỉ, OAuth client, workload federation hoặc bí mật được quản lý; **MFA tương tác của con người thường không phù hợp cho mỗi lần chạy tự động**.
+Instead, use a dedicated **service principal/workload identity** with a clear owner, purpose, permissions, and lifecycle. For workloads, authentication may use certificates, OAuth clients, workload federation, or managed secrets; **interactive human MFA is generally unsuitable for every automated run**.
 
-Ngay cả khi service principal có quyền “admin” ở một ứng dụng, vẫn phải:
+Even when a service principal has "admin" rights in an application, you must still:
 
-1. Xác minh workload nguồn và gắn owner.
-2. Giới hạn scope và môi trường.
-3. Ưu tiên credential ngắn hạn hoặc cơ chế federation khi có thể.
-4. Giám sát việc sử dụng credential bất thường.
-5. Rà soát và thu hồi khi workload đổi nhiệm vụ hoặc ngừng hoạt động.
+1. Verify the source workload and assign an owner.
+2. Restrict scope and environment.
+3. Prefer short-lived credentials or federation where possible.
+4. Monitor abnormal credential usage.
+5. Review and revoke when the workload changes purpose or stops running.
 
-### 8.3. Tài khoản khẩn cấp (break-glass)
+### 8.3. Emergency Accounts (Break-Glass)
 
-Một số hệ thống cần cơ chế truy cập khẩn cấp khi IdP, SSO, MFA thông thường hoặc quy trình PAM bị gián đoạn. Tài khoản **break-glass** có thể giúp khôi phục khả năng quản trị trong điều kiện sự cố.
+Some systems need emergency access mechanisms when normal IdP, SSO, MFA, or PAM workflows are disrupted. **Break-glass** accounts help restore administrative capability during outages.
 
-Đây phải là ngoại lệ được **thiết kế và thử nghiệm trước**, với phạm vi tối thiểu cần cho phục hồi, lưu giữ credential an toàn, điều kiện sử dụng rõ ràng, giám sát và kiểm tra sau sử dụng. Các bước có thể gồm:
+This must be a **pre-designed and pre-tested** exception with minimum permissions needed for recovery, secure credential storage, explicit activation conditions, monitoring, and post-use inspection. Steps may include:
 
-- Quy định rõ tình huống nào được kích hoạt.
-- Bảo đảm credential/cơ chế truy cập khẩn cấp không phụ thuộc hoàn toàn vào chính thành phần đang bị sự cố.
-- Hạn chế người có thể sử dụng và ghi nhận sự kiện sử dụng.
-- Sau sự cố, kiểm tra thay đổi, khôi phục cấu hình bình thường và rotation credential liên quan khi cần.
-- Rà soát định kỳ để chắc chắn phương án vẫn hoạt động nhưng không bị lạm dụng.
+- Clearly defining which situations permit activation.
+- Ensuring emergency credentials/mechanisms do not fully depend on the very component experiencing the outage.
+- Restricting eligible users and logging usage events.
+- After the incident, inspecting changes, restoring normal configuration, and rotating related credentials as needed.
+- Reviewing periodically to ensure the mechanism works without being abused.
 
-Không nên dùng break-glass để né quy trình JIT hằng ngày.
+Never use break-glass to bypass daily JIT workflows.
 
-## 9. Rà soát, kiểm toán và phát hiện quyền Administrator tồn dư
+## 9. Reviewing, Auditing, and Detecting Residual Administrator Access
 
-**Access review / certification** là hoạt động kiểm tra quyền đã cấp có còn phù hợp với công việc, môi trường và mức rủi ro hiện tại không. Với vai trò đặc quyền, chu kỳ và tiêu chí review thường cần chặt hơn quyền phổ thông.
+**Access review / certification** checks whether granted permissions remain appropriate for current duties, environment, and risk level. For privileged roles, review frequency and criteria usually need to be stricter than for ordinary permissions.
 
-Một đợt rà soát hữu ích không chỉ hỏi “role này còn cần không?” mà còn xem xét:
+A useful review does not merely ask "Is this role still needed?" but also examines:
 
-- **Danh tính và trạng thái nguồn:** người đó còn đang làm việc/hợp tác đúng vai trò không?
-- **Phạm vi:** role có đang cấp quyền trên tài nguyên hoặc môi trường quá rộng không?
-- **Quyền trực tiếp/gián tiếp:** có đặc quyền kế thừa từ nhóm, tài khoản riêng, PAM hoặc service principal không?
-- **Hoạt động thực tế:** gần đây có sử dụng quyền đặc biệt không, và có còn nhu cầu được chứng minh không?
-- **SoD:** role này có xung đột với các role khác không?
-- **Ngoại lệ:** ai phê duyệt, hết hạn lúc nào và đã được gỡ chưa?
-- **Bằng chứng:** có ghi nhận người review, quyết định và kết quả thu hồi thực tế không?
+- **Identity and source status:** is the person still working/collaborating in the right role?
+- **Scope:** does the role grant permissions across overly broad resources or environments?
+- **Direct/indirect permissions:** are privileges inherited via groups, separate accounts, PAM, or service principals?
+- **Actual activity:** have the special privileges been used recently, and is there a justified need?
+- **SoD:** does this role conflict with other roles?
+- **Exceptions:** who approved them, when do they expire, and have they been removed?
+- **Evidence:** are reviewer, decision, and actual revocation results recorded?
 
-Một role lâu không sử dụng là tín hiệu để rà soát, **không đủ một mình để kết luận quyền phải bị xóa trong mọi trường hợp**; có thể đó là quyền dự phòng được phê duyệt. Ngược lại, role được dùng thường xuyên cũng không chứng minh rằng phạm vi quyền hiện tại là hợp lệ.
+An unused role is a signal for review, **not sufficient alone to conclude permissions must be deleted in every case**; it may be an approved contingency right. Conversely, frequent use does not prove the current permission scope is justified.
 
-### 9.1. Nhật ký quản trị cần ghi điều gì?
+### 9.1. What Should Administrative Logs Record?
 
-Bản ghi audit có thể gồm:
+An audit record may include:
 
 ```json
 {
@@ -437,165 +437,165 @@ Bản ghi audit có thể gồm:
 }
 ```
 
-Đây là **mẫu log minh họa**, không phải cấu trúc API bắt buộc. Một quy trình kiểm toán đầy đủ còn có thể cần nguồn sự kiện, phương thức xác thực, người phê duyệt, ticket, thời điểm nâng/thu hồi quyền và **kết quả xác minh ở hệ thống đích**.
+This is an **illustrative log sample**, not a mandatory API structure. A full audit process may also need the event source, authentication method, approver, ticket, elevation/revocation timestamps, and **verification outcome at the target system**.
 
-Nhật ký phải được bảo vệ khỏi sửa/xóa trái phép, đồng bộ thời gian phù hợp và giới hạn truy cập. Không ghi password, token hoặc secret có thể sử dụng vào log chỉ để phục vụ điều tra.
+Logs must be protected against unauthorized editing/deletion, properly time-synchronized, and access-restricted. Do not log usable passwords, tokens, or secrets solely for investigation convenience.
 
-### 9.2. Các chỉ số nên theo dõi
+### 9.2. Metrics to Track
 
-| Chỉ số | Điều cần kiểm tra |
+| Metric | What to Check |
 |---|---|
-| **Standing privileged accounts** | Có bao nhiêu tài khoản giữ quyền quản trị thường trực, vì sao cần? |
-| **Dormant admin assignments** | Có bao nhiêu quyền admin ít/không dùng cần rà soát? |
-| **Privileged deprovisioning latency** | Từ thời điểm Leaver/Mover có hiệu lực đến khi quyền admin thực sự bị chặn mất bao lâu? |
-| **JIT elevation compliance** | Bao nhiêu phiên nâng quyền có lý do, phê duyệt, thời hạn và kết quả thu hồi? |
-| **Orphan admin accounts** | Có tài khoản quản trị nào thiếu owner hợp lệ hoặc không liên kết được với identity nguồn? |
-| **Failed revocation tasks** | Có bao nhiêu ứng dụng chưa xác nhận gỡ quyền? |
-| **Access review completion** | Bao nhiêu role/admin scope đã được reviewer có thẩm quyền xác nhận? |
-| **SoD violations** | Có tổ hợp quyền xung đột nào đang hoạt động hoặc được ngoại lệ hóa? |
+| **Standing privileged accounts** | How many accounts hold permanent admin privileges, and why is it needed? |
+| **Dormant admin assignments** | How many rarely/never used admin permissions need review? |
+| **Privileged deprovisioning latency** | How long from effective Leaver/Mover until admin rights are actually blocked? |
+| **JIT elevation compliance** | How many elevation sessions have a justification, approval, time limit, and revocation outcome? |
+| **Orphan admin accounts** | Are there admin accounts missing a valid owner or unlinked to a source identity? |
+| **Failed revocation tasks** | How many applications have not confirmed privilege removal? |
+| **Access review completion** | How many admin roles/scopes have been confirmed by an authorized reviewer? |
+| **SoD violations** | Are conflicting permission combinations active or held under exceptions? |
 
-Nên tách thời điểm **quyền phải hết hiệu lực**, thời điểm hệ thống IAM gửi lệnh và thời điểm ứng dụng xác nhận không còn cho truy cập. Độ trễ giữa các mốc phản ánh nguy cơ quyền tồn dư.
+Separate the time when **permissions should expire**, when the IAM system sends commands, and when the application confirms access is blocked. Gaps between these milestones reflect residual access risk.
 
-## 10. Tình huống xuyên suốt: nhân viên chuyển khỏi nhóm quản trị
+## 10. End-to-End Scenario: Employee Moves Out of an Admin Group
 
-Giả sử một doanh nghiệp vận hành ứng dụng thanh toán và hệ thống phân tích. Bình từng là Application Administrator của ứng dụng thanh toán, có quyền sửa cấu hình, tạo tài khoản và phân vai trò cho nhóm vận hành. Sau khi chuyển sang đội phân tích, Bình chỉ cần đọc báo cáo.
+Suppose an enterprise operates a billing application and an analytics system. Binh used to be an Application Administrator for the billing application, able to edit configuration, create accounts, and assign roles for operations staff. After transferring to the analytics team, Binh only needs to read reports.
 
-### Trước khi Mover
+### Before Mover
 
 ```text
-Danh tính: employee-binh
-Tài khoản thường: binh
-Tài khoản quản trị: admin.binh
-Quyền hiện tại:
+Identity: employee-binh
+Regular account: binh
+Admin account: admin.binh
+Current permissions:
   - billing-app: configuration.write
   - billing-app: users.manage
   - billing-app: roles.assign-limited
   - report-app: reports.read
 ```
 
-### Quyền mục tiêu sau Mover
+### Target Permissions After Mover
 
 ```text
-Danh tính: employee-binh
-Nhiệm vụ mới: data-analyst
-Quyền mục tiêu:
+Identity: employee-binh
+New duties: data-analyst
+Target permissions:
   - report-app: reports.read
   - report-app: dashboards.create
-Không còn được:
+No longer permitted:
   - billing-app: configuration.write
   - billing-app: users.manage
   - billing-app: roles.assign-limited
 ```
 
-### Quy trình xử lý
+### Processing Flow
 
-1. Hệ thống nhân sự xác nhận ngày thay đổi vai trò.
-2. IAM tính quyền theo role mới và các ngoại lệ được phê duyệt còn hiệu lực.
-3. Quy trình thu hồi gỡ nhóm quản trị liên kết với IdP và role trực tiếp ở ứng dụng thanh toán.
-4. Quy trình PAM vô hiệu hóa khả năng kích hoạt quyền quản trị cũ.
-5. Hệ thống ứng dụng xử lý phiên hoặc token đã phát hành theo khả năng, đồng thời kiểm tra truy cập có bị từ chối sau khi thu hồi không.
-6. Chủ ứng dụng hoặc người được ủy quyền xác nhận Bình không còn đặc quyền thanh toán.
-7. IAM lưu bằng chứng hoàn tất và tiếp tục theo dõi các ứng dụng chưa phản hồi.
+1. HR confirms the role-change date.
+2. IAM computes permissions based on the new role and valid approved exceptions.
+3. The revocation workflow removes the IdP-linked admin group and direct roles in the billing application.
+4. PAM disables eligibility to activate old administrative privileges.
+5. The application handles issued sessions or tokens where supported, and verifies access is denied after revocation.
+6. The application owner or delegate confirms Binh no longer holds billing privileges.
+7. IAM stores completion evidence and continues tracking non-responsive applications.
 
-Nếu chỉ chuyển Bình sang nhóm `data-analyst` mà quên gỡ quyền `billing-admin`, tổ chức đã tạo **privilege creep**. Nếu chỉ xóa tài khoản `admin.binh` nhưng còn service credential hoặc ủy quyền riêng dùng danh tính Bình, cần tiếp tục rà soát và xử lý.
+Merely adding Binh to the `data-analyst` group while forgetting to remove `billing-admin` creates **privilege creep**. Deleting `admin.binh` while leaving service credentials or separate delegations tied to Binh's identity requires continued review and remediation.
 
-### Khi Bình nghỉ việc
+### When Binh Leaves the Organization
 
-Leaver phải kiểm tra thêm mọi tài khoản, quyền trực tiếp, tài khoản quản trị riêng, nhóm, phiên và token cá nhân. Các service account mà Bình từng tạo **không nhất thiết phải xóa theo**, nhưng phải có owner hiện hành và bí mật/quyền truy cập liên quan được đánh giá lại.
+Leaver must additionally inspect all accounts, direct permissions, separate admin accounts, groups, sessions, and personal tokens. Service accounts Binh created **do not necessarily get deleted along with him**, yet must have a current owner and have related secrets/access re-evaluated.
 
-## 11. Thiết kế workflow quản trị có thể kiểm chứng
+## 11. Designing a Verifiable Administrative Workflow
 
-Một hệ thống cấp quyền Administrator tốt cần phân biệt rõ ba thứ:
+A good Administrator provisioning system distinguishes three things:
 
-1. **Desired state:** theo chính sách, ai *được phép* có quyền gì và khi nào?
-2. **Requested change:** hệ thống đã yêu cầu ứng dụng cấp hay thu hồi những quyền nào?
-3. **Actual state:** ứng dụng hiện đang công nhận những quyền gì, bao gồm đường truy cập gián tiếp?
+1. **Desired state:** per policy, who *should* have what permissions and when?
+2. **Requested change:** which permissions has the system asked applications to grant or revoke?
+3. **Actual state:** which permissions does the application currently recognize, including indirect paths?
 
-Nếu chỉ lưu trạng thái “request đã đóng”, hệ thống có thể bỏ sót việc connector thất bại hoặc quyền cũ vẫn tồn tại.
+Tracking only "request closed" can miss failed connectors or persistent old permissions.
 
 ```mermaid
 flowchart TD
-    E["Sự kiện Joiner, Mover, Leaver<br/>hoặc yêu cầu JIT"] --> V["Xác minh nguồn, danh tính, nhu cầu"]
-    V --> P["Tính quyền mục tiêu<br/>RBAC/ABAC, scope, SoD"]
-    P --> A{"Cần phê duyệt?"}
-    A -->|"Có"| Q["Phê duyệt đúng thẩm quyền"]
-    A -->|"Không"| D["So sánh với quyền thực tế"]
+    E["Joiner, Mover, Leaver event<br/>or JIT request"] --> V["Verify source, identity, need"]
+    V --> P["Compute target permissions<br/>RBAC/ABAC, scope, SoD"]
+    P --> A{"Approval required?"}
+    A -->|"Yes"| Q["Authorized approval"]
+    A -->|"No"| D["Compare against actual permissions"]
     Q --> D
-    D --> X["Cấp / Thu hồi tại từng hệ thống"]
-    X --> R{"Readback đúng mục tiêu?"}
-    R -->|"Đúng"| L["Ghi audit, hoàn tất hoặc đặt hạn review"]
-    R -->|"Lỗi/sai lệch"| H["Retry có kiểm soát<br/>và xử lý ngoại lệ"]
+    D --> X["Provision / Revoke in each system"]
+    X --> R{"Readback matches target?"}
+    R -->|"Matches"| L["Record audit, complete or set review due"]
+    R -->|"Error/drift"| H["Controlled retry<br/>and exception handling"]
     H --> R
 ```
 
-Để quy trình ổn định, cần xử lý:
+For reliability, handle:
 
-- **Idempotency:** chạy lại cùng một yêu cầu không tạo thêm quyền hay tài khoản trùng.
-- **Độ trễ:** thay đổi từ HRIS, IdP, PAM và ứng dụng đích có thể tới khác thời điểm.
-- **Lỗi từng target:** ứng dụng A thu hồi thành công nhưng ứng dụng B lỗi phải được theo dõi riêng.
-- **Race condition:** sự kiện Mover cũ không được kích hoạt lại quyền sau sự kiện Leaver mới hơn.
-- **Rollback an toàn:** khi cấp quyền thất bại giữa chừng, phải đánh giá trạng thái thực tế và khả năng thu hồi; tránh rollback vô thức dẫn đến mở lại quyền không hợp lệ.
-- **Giám sát:** cảnh báo quyền đặc quyền quá hạn, tài khoản thiếu owner và sự kiện gán role bất thường.
-- **Minh bạch trách nhiệm:** owner của quyền, người duyệt, người thực thi và reviewer được ghi rõ.
+- **Idempotency:** re-running the same request does not create duplicate permissions or accounts.
+- **Latency:** updates from HRIS, IdP, PAM, and target apps may arrive at different times.
+- **Per-target failures:** app A revoking successfully while app B fails must be tracked separately.
+- **Race conditions:** an older Mover event must not re-enable permissions after a newer Leaver event.
+- **Safe rollback:** when provisioning fails mid-way, evaluate actual state and revocation options; avoid blind rollbacks that re-open invalid permissions.
+- **Monitoring:** alert on overdue privileged grants, unowned accounts, and abnormal role assignments.
+- **Clear accountability:** permission owner, approver, executor, and reviewer are explicitly recorded.
 
-## 12. Các lỗi thiết kế Administrator thường gặp
+## 12. Common Administrator Design Mistakes
 
-| Sai lầm | Vì sao nguy hiểm? | Cách điều chỉnh |
+| Mistake | Why Dangerous | Correction |
 |---|---|---|
-| Tất cả nhân viên IT đều là Global Admin. | Một tài khoản bị lộ ảnh hưởng toàn tổ chức. | Chia role theo nhiệm vụ, tài nguyên và môi trường. |
-| Helpdesk có quyền gán bất kỳ role nào. | Có thể tự nâng quyền hoặc tạo admin trái phép. | Chỉ cho phép gán tập role được duyệt, cấm tự nâng quyền. |
-| Quyền admin luôn bật vì thỉnh thoảng cần xử lý sự cố. | Tăng thời gian quyền đặc biệt có thể bị lạm dụng. | JIT/PAM và giới hạn phiên. |
-| Dùng chung tài khoản quản trị. | Không truy được danh tính thực sự của người thao tác. | Danh tính cá nhân riêng, ủy quyền và audit theo actor. |
-| Chỉ tin vào việc khóa IdP để thu hồi. | Ứng dụng, khóa, token và phiên riêng có thể còn hiệu lực. | Thu hồi đa hệ thống và xác minh từng đường truy cập. |
-| Chuyển nhóm chỉ thêm role mới. | Tích lũy quyền quản trị tồn dư. | Tính quyền mục tiêu và gỡ role cũ ngay theo hiệu lực. |
-| Cho admin tự duyệt quyền của mình. | Mất tính độc lập trong kiểm soát SoD. | Reviewer/người phê duyệt khác chủ thể được cấp quyền. |
-| Chỉ kiểm tra tên role “Admin”. | Bỏ sót quyền gián tiếp qua group, policy và secret. | Tính effective permissions và rà soát escalation path. |
-| Không quản lý tài khoản dịch vụ có quyền admin. | Automation có thể duy trì đặc quyền sau khi workload ngừng hoạt động. | Gắn owner, inventory, federation/secret lifecycle và review. |
-| Không đọc lại sau thu hồi. | Lệnh có thể thất bại nhưng báo hoàn tất. | Readback, reconciliation và theo dõi ngoại lệ. |
+| Every IT employee is a Global Admin. | One compromised account impacts the entire organization. | Split roles by duties, resources, and environments. |
+| Helpdesk can assign any role. | Can self-escalate or create unauthorized admins. | Restrict to an approved role set; prohibit self-escalation. |
+| Admin privileges stay on permanently for occasional incidents. | Extends window for privilege abuse. | JIT/PAM and session limits. |
+| Sharing administrative accounts. | Cannot trace the actual acting individual. | Individual identities, delegation, and per-actor auditing. |
+| Relying only on locking IdP to revoke. | Separate apps, keys, tokens, and sessions may remain valid. | Multi-system revocation and per-path verification. |
+| Team transfers only add new roles. | Accumulates residual admin privileges. | Compute target permissions and remove old roles on effective date. |
+| Letting admins self-approve their own permissions. | Breaks SoD independence. | Reviewer/approver must differ from the granted subject. |
+| Checking only role name "Admin". | Misses indirect privileges via groups, policies, and secrets. | Compute effective permissions and review escalation paths. |
+| Leaving admin-level service accounts unmanaged. | Automation can retain privileges after workloads stop. | Assign owners, inventory, federation/secret lifecycle, and reviews. |
+| Skipping readback after revocation. | Commands may fail while reporting complete. | Readback, reconciliation, and exception tracking. |
 
-## 13. Bài tập áp dụng
+## 13. Applied Exercises
 
-### Tình huống A: Yêu cầu cấp quyền gấp
+### Scenario A: Urgent Access Request
 
-Một kỹ sư chỉ cần restart một workload production trong 30 phút để khắc phục sự cố. Người quản lý đề xuất cấp Global Admin trong ba tháng “để lần sau khỏi xin lại”.
+An engineer only needs to restart a production workload for 30 minutes to fix an incident. The manager proposes granting Global Admin for three months "so they won't have to ask next time."
 
-**Câu hỏi:** Vai trò được đề xuất có phù hợp least privilege không? Có giải pháp nào giới hạn thao tác, tài nguyên và thời gian hơn?
+**Question:** Does the proposed role satisfy least privilege? Is there a solution that better bounds operations, resources, and time?
 
-**Gợi ý:** xác định permission tối thiểu để restart đúng workload, sử dụng quy trình JIT/PAM có thời hạn phù hợp, yêu cầu xác thực và phê duyệt theo chính sách, ghi audit và xác minh quyền được thu hồi sau phiên.
+**Hint:** Identify the minimal permission to restart the specific workload, use a time-bound JIT/PAM workflow, enforce authentication and approval per policy, log audit trails, and verify revocation after the session.
 
-### Tình huống B: Nhân viên đã rời đi
+### Scenario B: Departed Employee
 
-Một Administrator đã nghỉ việc. Tài khoản IdP bị khóa nhưng ứng dụng SaaS vẫn lưu tài khoản quản trị cục bộ và một API token do người đó tạo. Bảng theo dõi ghi “Leaver completed”.
+An Administrator has left the company. The IdP account is locked, yet a SaaS application still holds a local admin account and an API token created by that person. The tracker shows "Leaver completed."
 
-**Câu hỏi:** Những bằng chứng nào còn thiếu để kết luận đã thu hồi hết quyền?
+**Question:** What evidence is missing to conclude all permissions were revoked?
 
-**Gợi ý:** kiểm tra trạng thái tài khoản tại SaaS, phiên và token có hiệu lực, role trực tiếp/nhóm, tài khoản admin riêng, thời điểm chặn truy cập và kết quả xác minh. Cập nhật tiến độ riêng cho các đường truy cập chưa được thu hồi.
+**Hint:** Inspect account status in the SaaS app, active sessions and tokens, direct/group roles, separate admin accounts, access-blocking timestamps, and verification results. Track remaining access paths separately until revoked.
 
-### Tình huống C: Administrator được ủy quyền
+### Scenario C: Delegated Administrator
 
-Helpdesk Administrator có thể mở khóa tài khoản thuộc phòng ban A. Khi API nhận yêu cầu mở khóa một Global Administrator của phòng ban B, hệ thống chỉ kiểm tra caller có role `helpdesk-admin` rồi chấp nhận.
+A Helpdesk Administrator may unlock accounts belonging to Department A. When the API receives a request to unlock a Global Administrator in Department B, the system checks only that the caller has the `helpdesk-admin` role and accepts.
 
-**Câu hỏi:** Chính sách thiếu điều kiện nào?
+**Question:** Which conditions is the policy missing?
 
-**Gợi ý:** ngoài role, cần xét **department/scope**, **độ nhạy và loại tài khoản mục tiêu**, **action** và các quy tắc cấm thao tác với tài khoản đặc quyền. Việc xác thực thành công không thay thế bước kiểm tra phân quyền theo ngữ cảnh.
+**Hint:** Beyond role, check **department/scope**, **sensitivity and target account type**, **action**, and rules prohibiting operations on privileged accounts. Successful authentication does not replace contextual authorization checks.
 
-## 14. Danh sách tự kiểm tra trước khi cấp quyền Administrator
+## 14. Self-Check List Before Granting Administrator Access
 
-Có thể dùng các câu hỏi sau cho thiết kế hoặc review:
+Use these questions for design or review:
 
-1. Chủ thể nào được cấp quyền và đã được xác minh từ nguồn đáng tin cậy chưa?
-2. Quyền phục vụ nhiệm vụ cụ thể nào, có owner và người phê duyệt không?
-3. Scope đã giới hạn ứng dụng, tenant, môi trường, loại thao tác và tài nguyên chưa?
-4. Có khả năng tự nâng quyền, cấp role cao hơn hoặc sửa chính sách vượt thẩm quyền không?
-5. Quyền là thường trực hay có thể kích hoạt JIT với thời hạn ngắn?
-6. MFA, điều kiện thiết bị và chính sách phiên có phù hợp độ nhạy không?
-7. Có xung đột SoD với các role khác hoặc quyền kế thừa không?
-8. Có log gắn với actor, quyết định, lý do và kết quả thao tác không?
-9. Hệ thống có biết cách thu hồi role, nhóm, account, session và credential liên quan khi Mover/Leaver không?
-10. Có readback tại ứng dụng và quy trình xử lý phần quyền còn tồn dư không?
+1. Which subject is receiving access, and have they been verified from a trusted source?
+2. Which specific task does the privilege serve, and are an owner and approver assigned?
+3. Is scope bounded by application, tenant, environment, operation type, and resource?
+4. Is there any path to self-escalate, assign higher roles, or edit policies beyond authority?
+5. Is the privilege standing, or can it be activated JIT for a short duration?
+6. Do MFA, device conditions, and session policies match sensitivity?
+7. Are there SoD conflicts with other roles or inherited permissions?
+8. Are logs tied to actor, decision, reason, and operation outcome?
+9. Does the system know how to revoke related roles, groups, accounts, sessions, and credentials upon Mover/Leaver?
+10. Is there application readback and a workflow to handle residual permissions?
 
-## Kết luận
+## Conclusion
 
-Trong mô hình **chủ thể và vai trò** của IAM, **Administrator** là tập khả năng quản trị được cấp cho một danh tính trong phạm vi được xác định. Một Administrator hợp lệ không nhất thiết có mọi quyền; vai trò phải được giới hạn bởi **nhiệm vụ, tài nguyên, môi trường, thời gian và chính sách phê duyệt**.
+In the IAM **subjects and roles** model, an **Administrator** is a set of administrative capabilities granted to an identity within a defined scope. A valid Administrator does not necessarily have all permissions; roles must be bounded by **duties, resources, environment, duration, and approval policies**.
 
-Quản lý Administrator cần đồng thời bảo đảm **xác minh mạnh**, **least privilege**, **phân tách trách nhiệm**, **giám sát truy cập đặc quyền** và **vòng đời Joiner–Mover–Leaver**. **IdP/SSO** hỗ trợ xác thực, **SCIM/connector** có thể đồng bộ trạng thái tài khoản, **RBAC/ABAC** quyết định quyền còn **PAM/JIT** giảm thời gian giữ đặc quyền; cuối cùng phải **đối soát quyền thực tế và lưu bằng chứng kiểm toán**. Khi người dùng đổi nhiệm vụ hoặc rời tổ chức, quyền quản trị cũ phải được thu hồi ở tất cả đường truy cập liên quan để không tạo **quyền tồn dư**.
+Managing Administrators requires simultaneously ensuring **strong verification**, **least privilege**, **separation of duties**, **privileged access monitoring**, and the **Joiner–Mover–Leaver lifecycle**. **IdP/SSO** supports authentication, **SCIM/connectors** can sync account states, **RBAC/ABAC** governs authorization, and **PAM/JIT** reduces standing privilege duration; ultimately, systems must **reconcile actual permissions and retain audit evidence**. When users change duties or leave the organization, old administrative permissions must be revoked across all related access paths to prevent **residual access**.

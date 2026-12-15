@@ -1,92 +1,92 @@
-# Authentication freshness — Thời điểm xác thực còn đủ mới
+# Authentication freshness — Ensuring authentication timing is sufficiently recent
 
-**Authentication freshness** là độ mới của lần xác thực người dùng gần nhất mà hệ thống có thể tin cậy cho một hành động cụ thể. Một phiên đăng nhập đang hoạt động không có nghĩa người dùng vừa xác thực. Session cookie có thể tồn tại nhiều giờ, access token có thể vừa được cấp lại, và người dùng có thể liên tục sử dụng ứng dụng mà không chứng minh lại quyền kiểm soát authenticator. Khi người dùng thực hiện hành động nhạy cảm, hệ thống cần biết lần xác thực gần nhất diễn ra khi nào, bằng phương thức nào và đạt mức bảo đảm nào.
+**Authentication freshness** is how recent the most recent user authentication event is that the system can trust for a specific action. An active login session does not mean the user just authenticated. A session cookie may live for hours, an access token may have just been reissued, and a user may continue using the application without re-proving control of an authenticator. When a user performs a sensitive action, the system needs to know when the last authentication occurred, by which method, and at what assurance level.
 
-**Step-up authentication** yêu cầu người dùng xác thực lại hoặc bổ sung yếu tố khi ngữ cảnh hiện tại chưa đủ mạnh cho hành động sắp thực hiện. Freshness là một phần của quyết định step-up: hệ thống đánh giá tuổi của lần xác thực, loại yếu tố đã dùng, mức assurance, rủi ro của request và policy của tài nguyên. Ví dụ, phiên đăng nhập từ đầu ngày có thể đủ để đọc tài liệu, nhưng đổi email khôi phục, thêm passkey mới hoặc chuyển tiền có thể cần xác thực gần đây bằng phương thức mạnh hơn.
+**Step-up authentication** requires the user to re-authenticate or provide an additional factor when the current context is not strong enough for the impending action. Freshness is part of the step-up decision: the system evaluates authentication age, factor type used, assurance level, request risk, and resource policy. For instance, a session from earlier in the day may suffice to read documentation, whereas changing a recovery email, adding a new passkey, or transferring funds may require recent authentication with a stronger method.
 
-Bài học thuộc module SECURITY_AUTHENTICATION_FUNDAMENTALS, tập trung vào credential, mật khẩu, MFA, passkey, token, session và ranh giới tin cậy. Người học cần phân biệt authentication freshness với session lifetime, token lifetime và activity timeout; biết cách áp policy theo từng hành động, xác minh bằng chứng từ identity provider và tránh làm mới freshness chỉ bằng hoạt động nền.
+This lesson belongs to the SECURITY_AUTHENTICATION_FUNDAMENTALS module, focusing on credentials, passwords, MFA, passkeys, tokens, sessions, and trust boundaries. Learners need to distinguish authentication freshness from session lifetime, token lifetime, and activity timeout; learn how to apply per-action policies, verify evidence from identity providers, and avoid refreshing freshness merely through background activity.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Định nghĩa authentication freshness và giải thích vì sao phiên còn hiệu lực chưa đủ chứng minh người dùng vừa xác thực.
-2. Phân biệt thời điểm tạo session, hoạt động gần nhất, thời điểm cấp token và thời điểm xác thực người dùng.
-3. Xây dựng freshness window theo mức rủi ro của hành động.
-4. Thiết kế step-up flow để yêu cầu xác thực lại bằng yếu tố phù hợp.
-5. Đọc và kiểm tra các tín hiệu như OIDC `auth_time`, `acr`, `amr` và `max_age` theo profile đã thống nhất.
-6. Ràng buộc kết quả step-up với đúng account, session, transaction và hành động.
-7. Xử lý clock skew, token refresh, session renewal, retry, replay và downgrade.
-8. Thiết kế fallback an toàn khi authenticator không khả dụng mà không âm thầm hạ assurance.
-9. Viết kiểm thử cho fresh/stale authentication, yếu tố không đủ mạnh, issuer không tin cậy và hành động nhạy cảm.
+1. Define authentication freshness and explain why a valid session alone does not prove the user recently authenticated.
+2. Distinguish session creation time, last activity, token issuance time, and user authentication time.
+3. Build freshness windows based on the action's risk level.
+4. Design step-up flows to request re-authentication with appropriate factors.
+5. Read and verify signals such as OIDC `auth_time`, `acr`, `amr`, and `max_age` per agreed profiles.
+6. Bind step-up results to the exact account, session, transaction, and action.
+7. Handle clock skew, token refresh, session renewal, retries, replays, and downgrades.
+8. Design safe fallbacks when authenticators are unavailable without silently lowering assurance.
+9. Write tests for fresh/stale authentication, insufficient factors, untrusted issuers, and sensitive actions.
 
-## 2. Freshness có nghĩa gì?
+## 2. What does freshness mean?
 
-Freshness đo khoảng thời gian từ lần xác thực người dùng gần nhất tới thời điểm kiểm tra policy. Một cách biểu diễn đơn giản:
+Freshness measures the elapsed time from the user's most recent authentication to the time of policy evaluation. A simple representation:
 
 \[
 \text{authentication age} = \text{current time} - \text{auth time}
 \]
 
-Nếu policy cho phép tối đa 10 phút, một lần xác thực cách đây 3 phút có thể được xem là fresh; lần xác thực cách đây 45 phút là stale đối với hành động đó. Con số chỉ là ví dụ. Mỗi dịch vụ phải chọn thời hạn theo rủi ro, loại credential, assurance cần thiết và yêu cầu pháp lý/nghiệp vụ.
+If policy permits at most 10 minutes, an authentication from 3 minutes ago may be considered fresh; an authentication from 45 minutes ago is stale for that action. The numbers are illustrative only. Each service must choose timeouts based on risk, credential type, required assurance, and legal/business requirements.
 
-Freshness không phải thuộc tính nhị phân toàn cục của tài khoản. Cùng một lần xác thực có thể đủ mới cho hành động này nhưng quá cũ cho hành động khác.
+Freshness is not a global binary property of an account. The same authentication event can be fresh enough for one action yet too stale for another.
 
-| Hành động | Ví dụ policy freshness | Lý do |
+| Action | Example freshness policy | Rationale |
 | --- | --- | --- |
-| Xem trang cá nhân hoặc tài liệu thông thường | Có thể chấp nhận phiên còn hạn mà không yêu cầu xác thực mới | Rủi ro thấp hơn và cần trải nghiệm liên tục. |
-| Xem dữ liệu cá nhân nhạy cảm | Yêu cầu xác thực trong một khoảng thời gian gần đây theo policy | Giảm nguy cơ người khác dùng phiên mở sẵn. |
-| Đổi email hoặc số điện thoại khôi phục | Yêu cầu xác thực mới và có thể cần MFA/passkey | Thay đổi kênh khôi phục có thể chiếm quyền kiểm soát tài khoản. |
-| Thêm/xóa passkey, security key hoặc TOTP | Yêu cầu step-up và xác minh ceremony | Credential mới có thể tạo đường truy cập lâu dài. |
-| Tắt MFA hoặc tạo recovery code | Yêu cầu assurance cao và có thể cần kiểm tra rủi ro bổ sung | Làm giảm lớp bảo vệ tài khoản. |
-| Phê duyệt thanh toán hoặc thay đổi quyền quản trị | Yêu cầu xác thực gần thời điểm giao dịch, yếu tố phù hợp và transaction binding | Hạn chế session hijacking và phê duyệt nhầm. |
+| Viewing personal profile or normal materials | Can accept valid session without requiring new authentication | Lower risk and need for continuous UX. |
+| Viewing sensitive personal data | Require authentication within a recent window per policy | Reduces risk of someone using an unattended open session. |
+| Changing recovery email or phone number | Require fresh authentication and possibly MFA/passkey | Modifying recovery channels can take over account control. |
+| Adding/removing passkey, security key, or TOTP | Require step-up and ceremony verification | New credentials can establish long-term access paths. |
+| Disabling MFA or generating recovery codes | Require high assurance and potentially extra risk checks | Weakens account protection layers. |
+| Approving payment or changing admin permissions | Require authentication close to transaction time, appropriate factor, and transaction binding | Limits session hijacking and mistaken approvals. |
 
-Không sao chép các thời hạn ví dụ này thành tiêu chuẩn chung. Hãy ghi rõ chủ sở hữu policy, lý do, phạm vi, thời hạn, yếu tố được chấp nhận và cách xử lý khi không thể xác minh freshness.
+Do not copy these example limits as universal standards. Clearly document the policy owner, rationale, scope, duration, accepted factors, and handling when freshness cannot be verified.
 
-## 3. Freshness khác session age, idle timeout và token age
+## 3. Freshness differs from session age, idle timeout, and token age
 
-Các mốc thời gian sau thường bị nhầm lẫn:
+The following timestamps are frequently confused:
 
-| Mốc | Ý nghĩa | Có chứng minh người dùng vừa xác thực không? |
+| Timestamp | Meaning | Does it prove the user just authenticated? |
 | --- | --- | --- |
-| `session_created_at` | Thời điểm server tạo session | Không. Session có thể được tạo sau một lần đăng nhập cũ hoặc được khôi phục từ cơ chế khác. |
-| `last_seen_at` / idle activity | Thời điểm request gần nhất sử dụng phiên | Không. Request nền hoặc thao tác thông thường không phải xác thực. |
-| `token_iat` | Thời điểm token được phát hành | Không nhất thiết. Token có thể được refresh mà không có tương tác xác thực người dùng. |
-| `token_exp` | Thời điểm token hết hạn | Không. Đây là giới hạn sử dụng token. |
-| `auth_time` | Thời điểm identity provider ghi nhận người dùng đã xác thực | Có thể là bằng chứng freshness nếu issuer đáng tin và semantics được hiểu đúng. |
-| `step_up_completed_at` | Thời điểm hệ thống ghi nhận lần step-up hoàn tất | Có thể dùng cho policy nội bộ nếu event được xác minh, ràng buộc và audit đúng. |
+| `session_created_at` | Time the server created the session | No. The session could have been created after an older login or restored via another mechanism. |
+| `last_seen_at` / idle activity | Time of most recent request using the session | No. Background requests or ordinary interactions are not authentication. |
+| `token_iat` | Time the token was issued | Not necessarily. Tokens can be refreshed without user authentication interaction. |
+| `token_exp` | Time the token expires | No. This is a token usage limit. |
+| `auth_time` | Time the identity provider recorded user authentication | Can serve as freshness evidence if the issuer is trusted and semantics are properly understood. |
+| `step_up_completed_at` | Time the system recorded step-up completion | Can be used for internal policy if events are verified, bound, and audited properly. |
 
-Một người dùng có thể hoạt động liên tục, khiến idle timeout được gia hạn, nhưng lần xác thực ban đầu vẫn ngày càng cũ. Tương tự, refresh token có thể cấp access token mới mỗi giờ mà không xác thực lại người dùng. Nếu hệ thống lấy `iat` hoặc `last_seen_at` thay cho `auth_time`, attacker chiếm một phiên lâu dài có thể được xem nhầm là vừa xác thực.
+A user may remain continuously active, extending idle timeout, while initial authentication grows increasingly stale. Similarly, a refresh token may issue new access tokens every hour without re-authenticating the user. If a system substitutes `iat` or `last_seen_at` for `auth_time`, an attacker holding a hijacked long-lived session could falsely appear freshly authenticated.
 
-### 3.1. Ví dụ timeline
+### 3.1. Timeline example
 
 ~~~mermaid
 timeline
-    title Session activity không làm mới authentication freshness
-    09:00 : Người dùng xác thực bằng passkey
+    title Session activity does not refresh authentication freshness
+    09:00 : User authenticates with passkey
           : auth_time = 09:00
-    09:05 : Access token được cấp
+    09:05 : Access token issued
           : token_iat = 09:05
-    10:00 : Access token được refresh
-          : token_iat mới = 10:00
-          : auth_time vẫn = 09:00
-    10:20 : Người dùng mở trang hồ sơ
+    10:00 : Access token refreshed
+          : new token_iat = 10:00
+          : auth_time still = 09:00
+    10:20 : User opens profile page
           : last_seen_at = 10:20
-          : auth_time vẫn = 09:00
-    10:25 : Người dùng yêu cầu đổi email recovery
-          : Policy yêu cầu auth age tối đa 5 phút
-          : Phải step-up
-    10:27 : Người dùng hoàn tất passkey challenge
-          : Ghi nhận authentication event mới
+          : auth_time still = 09:00
+    10:25 : User requests recovery email change
+          : Policy requires max auth age 5 minutes
+          : Must step-up
+    10:27 : User completes passkey challenge
+          : New authentication event recorded
 ~~~
 
-Trong ví dụ, token mới và hoạt động gần đây không làm lần xác thực lúc 09:00 trở nên mới hơn. Chỉ một sự kiện xác thực người dùng mới được xác minh theo policy mới cập nhật freshness.
+In this example, the fresh token and recent activity do not make the 09:00 authentication any newer. Only a newly verified user authentication event per policy updates freshness.
 
-## 4. Mô hình dữ liệu cho authentication event
+## 4. Data model for authentication events
 
-Để đánh giá freshness, hệ thống cần lưu một sự kiện xác thực có nguồn gốc và ngữ cảnh rõ ràng. Không nên chỉ có một trường boolean như `recently_authenticated=true`.
+To evaluate freshness, the system must store an authentication event with clear provenance and context. A single boolean field like `recently_authenticated=true` is insufficient.
 
-Một record khái niệm:
+Conceptual record:
 
 ~~~text
 AuthenticationEvent:
@@ -105,125 +105,125 @@ AuthenticationEvent:
   source
 ~~~
 
-Các trường có ý nghĩa:
-- `authenticated_at`: thời điểm sự kiện xác thực thực sự hoàn tất theo nguồn đáng tin.
-- `recorded_at`: thời điểm ứng dụng ghi nhận event; có thể khác do network delay hoặc queue.
-- `authentication_methods`: phương thức/nhóm yếu tố đã dùng theo semantics được thống nhất.
-- `assurance_context`: mức assurance hoặc context đã được issuer xác nhận.
-- `authenticator_references`: tham chiếu nội bộ tới credential liên quan; không lưu secret.
-- `transaction_id`: liên kết step-up với hành động đang chờ nếu có.
-- `policy_version`: policy đã dùng để đánh giá.
+Meaningful fields:
+- `authenticated_at`: when the authentication event actually completed according to a trusted source.
+- `recorded_at`: when the application recorded the event; may differ due to network delay or queuing.
+- `authentication_methods`: methods/factor classes used under agreed semantics.
+- `assurance_context`: assurance level or context confirmed by the issuer.
+- `authenticator_references`: internal reference to the involved credential; do not store secrets.
+- `transaction_id`: links step-up to a pending action if applicable.
+- `policy_version`: policy used for evaluation.
 
-Freshness nên được suy ra từ event được xác minh, thay vì tin timestamp do browser gửi. Client không được tự gửi `auth_time=now` hoặc tự khai `acr=high`. Timestamp và assurance phải đến từ identity provider đã tin cậy hoặc từ server-side ceremony đã xác minh.
+Freshness should be derived from verified events rather than trusting browser-submitted timestamps. Clients must never self-submit `auth_time=now` or claim `acr=high`. Timestamps and assurance must originate from a trusted identity provider or a verified server-side ceremony.
 
-### 4.1. Nguồn thời gian và clock skew
+### 4.1. Time sources and clock skew
 
-Hệ thống cần đồng bộ thời gian giữa identity provider, backend, database và resource server. Sai lệch đồng hồ có thể khiến token bị coi là tương lai, authentication age âm hoặc session bị đánh giá sai.
+Systems require clock synchronization across identity providers, backends, databases, and resource servers. Clock drift can make tokens appear in the future, yield negative authentication ages, or mis-evaluate sessions.
 
-- Dùng nguồn thời gian hệ thống đáng tin và đồng bộ NTP phù hợp.
-- Lưu timestamp ở dạng UTC; chỉ chuyển múi giờ khi hiển thị.
-- Định nghĩa clock skew tolerance rõ ràng, giới hạn nhỏ và có lý do.
-- Không chấp nhận timestamp tương lai vượt tolerance.
-- Nếu issuer và relying party lệch giờ, ghi nhận sai lệch và xử lý theo policy; không tự kéo dài freshness vô hạn.
-- Dùng monotonic clock cho đo thời lượng nội bộ khi thích hợp; dùng timestamp có nguồn rõ cho audit và trao đổi liên hệ thống.
+- Use reliable system time sources and appropriate NTP synchronization.
+- Store timestamps in UTC; convert time zones only for display.
+- Define explicit, small, justified clock skew tolerance.
+- Reject future timestamps exceeding tolerance.
+- If issuer and relying party clocks drift, log the offset and handle per policy; never extend freshness indefinitely.
+- Use monotonic clocks for internal elapsed measurements where suitable; use well-sourced wall-clock timestamps for audits and inter-system exchange.
 
-## 5. Freshness policy theo hành động và rủi ro
+## 5. Freshness policies by action and risk
 
-Một policy nên mô tả tối thiểu:
+A policy should specify at minimum:
 
-| Thành phần | Câu hỏi |
+| Component | Question |
 | --- | --- |
-| Action/resource | Hành động hoặc dữ liệu nào được bảo vệ? |
-| Maximum authentication age | Lần xác thực gần nhất được phép cũ tối đa bao lâu? |
-| Required assurance | Cần mức assurance hoặc context nào? |
-| Allowed authenticators | Passkey, security key, MFA, password re-entry hay phương thức khác? |
-| Transaction binding | Xác thực phải gắn với giao dịch cụ thể nào? |
-| Risk signals | Có cần tăng cường khi thiết bị, vị trí, IP hoặc hành vi bất thường không? |
-| Fallback | Nếu authenticator không khả dụng thì xử lý ra sao? |
-| Audit | Ghi sự kiện, policy version và kết quả nào? |
+| Action/resource | Which action or data is being protected? |
+| Maximum authentication age | How old can the most recent authentication be? |
+| Required assurance | What assurance level or context is required? |
+| Allowed authenticators | Passkey, security key, MFA, password re-entry, or another method? |
+| Transaction binding | Must authentication bind to a specific transaction? |
+| Risk signals | Is elevation needed on anomalous device, location, IP, or behavior? |
+| Fallback | How to handle when authenticators are unavailable? |
+| Audit | Which events, policy versions, and results are logged? |
 
-### 5.1. Ma trận policy minh họa
+### 5.1. Illustrative policy matrix
 
-| Hành động | Freshness tối đa minh họa | Assurance/điều kiện bổ sung |
+| Action | Illustrative max freshness | Assurance/additional conditions |
 | --- | --- | --- |
-| Đọc nội dung học tập thông thường | 8 giờ hoặc theo session policy | Session hợp lệ và authorization đúng. |
-| Xem hồ sơ cá nhân nhạy cảm | 15 phút | Có thể yêu cầu MFA tùy rủi ro. |
-| Thay email recovery | 5 phút | Step-up bằng passkey/security key hoặc phương thức được policy chấp nhận; xác minh kênh mới. |
-| Thêm authenticator mới | 5 phút | Reauthentication, transaction binding và enrollment verification. |
-| Tắt MFA | 2 phút | Assurance cao hơn, risk review và có thể delay/notification. |
-| Cấp quyền admin | Ngay trong transaction | Phương thức chống phishing, phê duyệt bổ sung và audit. |
+| Reading routine learning content | 8 hours or per session policy | Valid session and proper authorization. |
+| Viewing sensitive personal records | 15 minutes | May require MFA depending on risk. |
+| Changing recovery email | 5 minutes | Step-up with passkey/security key or policy-accepted method; verify new channel. |
+| Adding new authenticator | 5 minutes | Reauthentication, transaction binding, and enrollment verification. |
+| Disabling MFA | 2 minutes | Higher assurance, risk review, and potential delay/notification. |
+| Granting admin permissions | Immediately within transaction | Phishing-resistant method, additional approval, and audit. |
 
-Đây chỉ là ví dụ minh họa cách cấu trúc policy, không phải ngưỡng khuyến nghị áp dụng chung. Tài khoản có quyền cao, dữ liệu nhạy cảm và môi trường có yêu cầu tuân thủ cần đánh giá riêng.
+These are illustrative examples of how to structure policies, not universally recommended thresholds. High-privilege accounts, sensitive data, and regulated environments require separate evaluation.
 
-### 5.2. Freshness và assurance là hai trục
+### 5.2. Freshness and assurance are two axes
 
-Một lần xác thực vừa diễn ra nhưng chỉ bằng yếu tố yếu có thể không đủ cho hành động cần assurance cao. Ngược lại, một lần xác thực bằng passkey mạnh nhưng diễn ra quá lâu có thể không còn đủ fresh.
+A very recent authentication using a weak factor may be insufficient for an action requiring high assurance. Conversely, an authentication with a strong passkey that happened too long ago may no longer be sufficiently fresh.
 
 <math value="\\text{Step-up required} = (\\text{auth age} > \\text{max age}) \\lor (\\text{assurance} < \\text{required assurance})"/>
 
-Ngoài hai điều kiện này, policy có thể yêu cầu ràng buộc thiết bị, transaction, tenant hoặc risk signals. Không cộng điểm các yếu tố theo cách tùy tiện để biến một phương thức yếu thành assurance cao.
+Beyond these two conditions, policy may mandate device, transaction, tenant bindings, or risk signals. Never arbitrarily add points across weak methods to turn a weak factor into high assurance.
 
 ## 6. Step-up authentication flow
 
-Khi người dùng yêu cầu hành động nhạy cảm, backend đánh giá session, authentication event và policy. Nếu lần xác thực cũ hoặc assurance không đủ, hệ thống tạo một step-up transaction có thời hạn và gắn với hành động.
+When a user requests a sensitive action, the backend evaluates the session, authentication event, and policy. If authentication is stale or assurance is insufficient, the system creates a time-limited step-up transaction bound to the action.
 
 ~~~mermaid
 sequenceDiagram
-    actor U as Người dùng
-    participant APP as Ứng dụng
+    actor U as User
+    participant APP as Application
     participant RP as Relying Party / Backend
     participant IDP as Identity Provider
     participant DB as Session + Auth Event Store
-    U->>APP: Yêu cầu đổi email recovery
+    U->>APP: Request recovery email change
     APP->>RP: POST /account/recovery-email
-    RP->>DB: Đọc session và auth event
-    DB-->>RP: auth_time cũ hơn policy
-    RP->>RP: Tạo step-up transaction + challenge
-    RP-->>APP: Yêu cầu xác thực lại
-    APP->>IDP: Authorization request có max_age / assurance request
-    IDP->>U: Xác thực lại bằng phương thức phù hợp
-    U-->>IDP: Hoàn tất authenticator challenge
+    RP->>DB: Read session and auth event
+    DB-->>RP: auth_time older than policy
+    RP->>RP: Create step-up transaction + challenge
+    RP-->>APP: Request re-authentication
+    APP->>IDP: Authorization request with max_age / assurance request
+    IDP->>U: Re-authenticate via appropriate method
+    U-->>IDP: Complete authenticator challenge
     IDP-->>APP: Authorization response / token
-    APP->>RP: Gửi response và transaction binding
-    RP->>IDP: Xác minh issuer, signature, auth_time, acr, nonce
-    IDP-->>RP: Claims đã xác minh
-    RP->>DB: Ghi authentication event mới
-    RP->>RP: Kiểm tra freshness + assurance + transaction
-    RP-->>APP: Cho phép tiếp tục hoặc từ chối
+    APP->>RP: Send response and transaction binding
+    RP->>IDP: Verify issuer, signature, auth_time, acr, nonce
+    IDP-->>RP: Verified claims
+    RP->>DB: Record new authentication event
+    RP->>RP: Check freshness + assurance + transaction
+    RP-->>APP: Allow to continue or deny
 ~~~
 
-Không cho client tự quyết định step-up đã thành công. Backend phải xác minh kết quả từ issuer hoặc tự xác minh ceremony, sau đó kiểm tra đúng account/session và transaction đang chờ.
+Never let the client decide step-up succeeded. The backend must verify results from the issuer or verify the ceremony directly, then verify the exact account/session and pending transaction.
 
-### 6.1. Ràng buộc với đúng hành động
+### 6.1. Binding to the exact action
 
-Step-up cho một hành động không nên tự động trở thành vé thông hành cho mọi hành động nhạy cảm khác. Transaction nên gắn:
-- Account và session đang thực hiện.
-- Action/resource và tham số quan trọng.
-- Nonce/challenge ngẫu nhiên, thời hạn và trạng thái một lần.
-- Authenticator/assurance yêu cầu.
-- Kết quả và thời điểm hoàn tất.
+Step-up for one action must not automatically become a free pass for all other sensitive actions. A transaction should bind:
+- Performing account and session.
+- Action/resource and critical parameters.
+- Random nonce/challenge, expiration, and single-use status.
+- Required authenticator/assurance.
+- Outcome and completion timestamp.
 
-Ví dụ, xác thực để đổi email recovery không nên được tái sử dụng để cấp quyền quản trị. Nếu transaction hết hạn, đã tiêu thụ hoặc tham số hành động thay đổi, phải tạo transaction mới.
+For example, authenticating to change a recovery email must not be reusable to grant administrative privileges. If the transaction expires, is already consumed, or action parameters change, a new transaction must be created.
 
-## 7. OIDC: auth_time, max_age, acr và amr
+## 7. OIDC: auth_time, max_age, acr, and amr
 
-OpenID Connect cung cấp các tín hiệu hữu ích để client đánh giá authentication event. Cần hiểu chính xác ý nghĩa và chỉ tin claim từ issuer đã được xác minh.
+OpenID Connect provides useful signals for clients to evaluate authentication events. Understanding exact meanings and trusting claims only from verified issuers is essential.
 
 ### 7.1. auth_time
 
-`auth_time` là claim trong ID Token biểu thị thời điểm end-user authentication diễn ra theo OIDC. Client có thể dùng nó để tính authentication age. Claim này không giống `iat`:
-- `auth_time` nói về thời điểm xác thực người dùng.
-- `iat` nói về thời điểm ID Token được phát hành.
+`auth_time` is an ID Token claim representing when end-user authentication occurred per OIDC. Clients can use it to calculate authentication age. This claim is distinct from `iat`:
+- `auth_time` refers to when the user authenticated.
+- `iat` refers to when the ID Token was issued.
 
-Khi token được phát hành sau một lần refresh hoặc một quy trình không xác thực lại người dùng, `iat` mới hơn không chứng minh `auth_time` mới hơn. Client phải kiểm tra chữ ký, issuer, audience, thời hạn, nonce và các claim cần thiết trước khi sử dụng `auth_time`.
+When a token is issued after a refresh or a flow that did not re-authenticate the user, a newer `iat` does not prove a newer `auth_time`. Clients must verify signature, issuer, audience, expiration, nonce, and required claims before using `auth_time`.
 
-Nếu ID Token không có `auth_time` trong một luồng/policy cần freshness, không tự suy ra từ `iat`. Yêu cầu issuer cung cấp claim theo profile phù hợp hoặc dùng một nguồn xác minh server-side khác.
+If the ID Token lacks `auth_time` in a flow/policy requiring freshness, do not infer it from `iat`. Require the issuer to provide the claim under the appropriate profile or use another server-side verification source.
 
 ### 7.2. max_age
 
-OIDC Authorization Request có thể dùng `max_age` để yêu cầu authorization server bảo đảm lần xác thực người dùng gần nhất không cũ hơn khoảng thời gian chỉ định. Nếu lần xác thực trước đã quá cũ, OP cần tương tác xác thực lại theo OIDC Core; khi `max_age` được yêu cầu, ID Token cần chứa `auth_time`.
+An OIDC Authorization Request can use `max_age` to ask the authorization server to ensure the user's most recent authentication is no older than the specified interval. If previous authentication is too old, the OP must interact to re-authenticate per OIDC Core; when `max_age` is requested, the ID Token must contain `auth_time`.
 
-Ví dụ request minh họa:
+Illustrative request example:
 
 ~~~http
 GET /authorize?
@@ -236,96 +236,96 @@ GET /authorize?
   nonce=<random-nonce>
 ~~~
 
-`max_age=300` có nghĩa client yêu cầu authentication age tối đa 300 giây theo semantics OIDC. Đây là yêu cầu tới OP; client vẫn phải xác minh ID Token và tự kiểm tra `auth_time` theo policy của mình. Không mặc định mọi OP hỗ trợ giống nhau hoặc mọi cấu hình sẽ ép dùng yếu tố mạnh.
+`max_age=300` means the client requests a maximum authentication age of 300 seconds under OIDC semantics. This is a request to the OP; the client must still verify the ID Token and independently check `auth_time` against its own policy. Do not assume all OPs support it identically or that every configuration enforces strong factors.
 
-### 7.3. prompt=login không đồng nghĩa assurance cao
+### 7.3. prompt=login does not equate to high assurance
 
-`prompt=login` yêu cầu OP hiển thị tương tác đăng nhập theo semantics OIDC. Nó không tự chứng minh người dùng đã dùng MFA, passkey hay yếu tố chống phishing. Người dùng có thể nhập lại cùng mật khẩu yếu.
+`prompt=login` instructs the OP to display login interaction per OIDC semantics. It does not inherently prove the user used MFA, a passkey, or a phishing-resistant factor. The user could simply re-enter the same weak password.
 
-Nếu hành động cần một assurance cụ thể, client phải yêu cầu và kiểm tra authentication context phù hợp, không chỉ thêm `prompt=login`.
+If an action requires a specific assurance, the client must request and verify the appropriate authentication context rather than just adding `prompt=login`.
 
-### 7.4. acr và amr
+### 7.4. acr and amr
 
-- `acr` (Authentication Context Class Reference) biểu thị lớp/context xác thực mà OP khẳng định theo profile đã thống nhất.
-- `amr` (Authentication Methods References) có thể mô tả phương thức xác thực đã sử dụng.
+- `acr` (Authentication Context Class Reference) indicates the authentication class/context asserted by the OP per an agreed profile.
+- `amr` (Authentication Methods References) can describe the authentication methods used.
 
-Không tự giả định một chuỗi như `mfa`, `pwd` hoặc `hwk` có cùng ý nghĩa giữa mọi issuer. Client và OP cần thống nhất profile, giá trị, semantics và cách ánh xạ sang policy nội bộ. Một `acr` cao chỉ có ý nghĩa khi relying party biết issuer đã định nghĩa và bảo đảm điều gì.
+Do not assume strings like `mfa`, `pwd`, or `hwk` mean the same thing across every issuer. Client and OP must agree on profiles, values, semantics, and mapping into internal policies. A high `acr` only carries meaning when the relying party knows what the issuer defined and guaranteed.
 
-Yêu cầu `acr_values` có thể gợi ý context mong muốn cho OP, nhưng request không bảo đảm OP sẽ cấp đúng context. Client phải kiểm tra giá trị trả về và từ chối/step-up tiếp nếu không đạt.
+Requesting `acr_values` can hint the desired context to the OP, yet the request does not guarantee the OP will satisfy it. The client must inspect returned values and deny/continue step-up if unmet.
 
-## 8. SAML và các hệ thống không dùng OIDC
+## 8. SAML and non-OIDC systems
 
-Không phải mọi hệ thống đều dùng OIDC. Trong SAML, assertion có thể chứa thông tin về thời điểm xác thực và context, chẳng hạn `AuthnInstant` và `AuthnContextClassRef`. Relying party cần kiểm tra issuer, chữ ký, audience, recipient, điều kiện thời gian, subject confirmation và semantics của context theo metadata/profile đã tin cậy.
+Not all systems use OIDC. In SAML, assertions can include authentication timing and context, such as `AuthnInstant` and `AuthnContextClassRef`. The relying party must check issuer, signature, audience, recipient, time conditions, subject confirmation, and context semantics per trusted metadata/profiles.
 
-Trong hệ thống nội bộ, backend có thể ghi authentication event khi đã xác minh passkey/password/MFA. Khi đó cần bảo đảm:
-- Event chỉ được tạo sau khi ceremony thành công.
-- Timestamp do server tạo hoặc được lấy từ nguồn đáng tin.
-- Event gắn với account/session đúng.
-- Phương thức và assurance được mô tả theo policy, không do client tự khai.
-- Event không thể sửa bởi service hoặc user không có quyền.
+In internal systems, the backend can record authentication events upon verifying passkey/password/MFA. When doing so, ensure:
+- Events are created only after the ceremony succeeds.
+- Timestamps are generated by the server or taken from a trusted source.
+- Events are bound to the right account/session.
+- Methods and assurance are described per policy, never self-asserted by the client.
+- Events cannot be modified by unauthorized services or users.
 
-Nếu identity provider không cung cấp tín hiệu freshness đáng tin cậy, ứng dụng không nên tự đoán từ thời điểm cấp token. Hãy yêu cầu reauthentication bằng một flow được hỗ trợ hoặc chuyển sang session/authentication service có khả năng ghi nhận sự kiện.
+If an identity provider does not supply reliable freshness signals, the application must not guess from token issuance times. Request reauthentication via a supported flow or transition to a session/authentication service capable of event recording.
 
-## 9. Chọn yếu tố cho step-up
+## 9. Choosing factors for step-up
 
-Freshness trả lời “xác thực gần đây đến mức nào”; assurance trả lời “xác thực mạnh tới mức nào”. Chọn yếu tố theo threat model và hành động.
+Freshness answers "how recent was authentication"; assurance answers "how strong was authentication". Choose factors according to threat model and action.
 
-| Phương thức | Điểm mạnh | Cân nhắc khi step-up |
+| Method | Strengths | Considerations for step-up |
 | --- | --- | --- |
-| Mật khẩu | Dễ triển khai, người dùng quen thuộc | Có thể bị phishing/reuse; nhập lại mật khẩu không tự tạo phishing resistance. |
-| TOTP | Yếu tố possession dựa trên secret chia sẻ | Có thể bị phishing real-time; cần kiểm tra mã, replay window và rate limit. |
-| Push approval | Trải nghiệm thuận tiện | Push fatigue và approval nhầm; cần transaction context, number matching hoặc ràng buộc tương đương. |
-| Passkey/WebAuthn | Chữ ký public-key ràng buộc RP ID/origin, có thể chống phishing | Cần kiểm tra user verification, credential policy và kết quả ceremony; thiết bị mất cần recovery an toàn. |
-| Security key | Possession của authenticator phần cứng; thường có khả năng chống phishing | Quản lý mất khóa, dự phòng và chính sách authenticator. |
-| Client certificate/mTLS | Ràng buộc workload/client với private key | Thường phù hợp machine identity hơn user step-up; cần phân biệt chủ thể. |
+| Password | Easy to deploy, familiar to users | Vulnerable to phishing/reuse; re-entering password does not create phishing resistance. |
+| TOTP | Possession factor based on shared secret | Vulnerable to real-time phishing; verify codes, replay windows, and rate limits. |
+| Push approval | Convenient UX | Push fatigue and accidental approval; requires transaction context, number matching, or equivalent binding. |
+| Passkey/WebAuthn | Public-key signature bound to RP ID/origin, can resist phishing | Verify user verification, credential policy, and ceremony results; lost devices require secure recovery. |
+| Security key | Possession of hardware authenticator; typically phishing-resistant | Key loss management, backups, and authenticator policies. |
+| Client certificate/mTLS | Binds workload/client to private key | Usually better suited to machine identity than user step-up; distinguish principals. |
 
-Không phải tất cả hành động đều cần cùng một yếu tố. Với hành động rủi ro cao, ưu tiên phương thức chống phishing và xác minh user verification theo policy. Không hạ xuống SMS hoặc email chỉ vì phương thức mạnh không tiện nếu policy không cho phép.
+Not all actions need the same factor. For high-risk actions, prefer phishing-resistant methods and verify user verification per policy. Do not downgrade to SMS or email merely because strong methods are inconvenient if policy forbids it.
 
-### 9.1. Step-up không nên tạo MFA fatigue
+### 9.1. Step-up must not induce MFA fatigue
 
-Không gửi liên tục push prompt cho tới khi người dùng chấp nhận. Hãy giới hạn số lần challenge, có rate limit, hiển thị rõ hành động đang được yêu cầu và cho phép từ chối. Với hành động tài chính hoặc quản trị, ràng buộc challenge với chi tiết transaction để tránh phê duyệt một yêu cầu khác với điều người dùng nhìn thấy.
+Never continuously send push prompts until the user accepts. Limit challenge counts, enforce rate limits, clearly display the action being requested, and allow rejection. For financial or administrative actions, bind challenges to transaction details to prevent approving a different request than what the user sees.
 
-## 10. Bảo vệ freshness khỏi replay và downgrade
+## 10. Protecting freshness from replay and downgrade
 
-Freshness có thể bị lạm dụng nếu hệ thống chỉ kiểm tra một timestamp mà không ràng buộc nguồn, transaction và assurance.
+Freshness can be abused if a system only checks a timestamp without binding source, transaction, and assurance.
 
-Các tình huống:
-- Attacker replay một ID Token hoặc assertion cũ có chữ ký hợp lệ.
-- Client thay `auth_time` trong request tự gửi.
-- Backend lấy `iat` mới của access token thay cho thời điểm xác thực.
-- OP không đáp ứng `max_age` nhưng client vẫn tiếp tục.
-- Một phương thức yếu được chấp nhận thay cho yếu tố mạnh đã yêu cầu.
-- Step-up thành công cho transaction A nhưng được tái sử dụng cho transaction B.
-- Một session bị chiếm dùng lại kết quả step-up còn hiệu lực.
-- Clock skew khiến assertion cũ được xem là mới.
+Scenarios:
+- Attacker replays an old ID Token or assertion carrying a valid signature.
+- Client alters `auth_time` in a self-submitted request.
+- Backend uses a new access token's `iat` instead of authentication time.
+- OP fails to satisfy `max_age` yet the client proceeds anyway.
+- A weak method is accepted in place of a required strong factor.
+- Step-up succeeds for transaction A but is reused for transaction B.
+- A hijacked session reuses a still-valid step-up result.
+- Clock skew causes an old assertion to look fresh.
 
-Kiểm soát:
-1. Xác minh chữ ký, issuer, audience, nonce, thời hạn và các điều kiện token/assertion.
-2. Dùng transaction nonce/state một lần, có expiry và server-side binding.
-3. Kiểm tra `auth_time` thay vì `iat` hoặc activity time.
-4. Kiểm tra `acr`/`amr` theo mapping đã thỏa thuận; không chấp nhận downgrade âm thầm.
-5. Gắn step-up event với session/account/action và giới hạn thời gian sử dụng.
-6. Tiêu thụ challenge một lần; phát hiện replay và ghi audit.
-7. Giới hạn clock skew và từ chối timestamp bất hợp lý.
-8. Nếu issuer không đáp ứng yêu cầu, fail closed cho hành động nhạy cảm hoặc chuyển sang fallback đã được phê duyệt.
+Controls:
+1. Verify signature, issuer, audience, nonce, expiration, and token/assertion conditions.
+2. Use single-use transaction nonces/states with expiration and server-side binding.
+3. Check `auth_time` instead of `iat` or activity time.
+4. Check `acr`/`amr` against agreed mappings; reject silent downgrades.
+5. Bind step-up events to session/account/action and restrict usage window.
+6. Consume challenges once; detect replays and audit.
+7. Bound clock skew and reject unreasonable timestamps.
+8. If the issuer fails requirements, fail closed for sensitive actions or route to an approved fallback.
 
-## 11. Fallback và trải nghiệm khi authenticator không khả dụng
+## 11. Fallback and UX when authenticators are unavailable
 
-Người dùng có thể mất security key, đổi điện thoại, không có mạng hoặc không dùng được sinh trắc. Fallback phải được thiết kế trước và có assurance phù hợp.
+Users may lose a security key, switch phones, lack network connectivity, or be unable to use biometrics. Fallbacks must be pre-designed with appropriate assurance.
 
-- Cho phép dùng authenticator dự phòng đã ghi danh và đáp ứng policy.
-- Nếu dùng recovery code, kiểm tra một lần, lưu verifier an toàn và thu hồi code sau khi dùng.
-- Có thể yêu cầu recovery flow với kiểm tra bổ sung và thời gian chờ cho thay đổi có rủi ro cao.
-- Hỗ trợ thủ công phải có quy trình xác minh, phân tách nhiệm vụ và audit.
-- Không tự hạ xuống mật khẩu hoặc SMS nếu policy yêu cầu phishing-resistant MFA.
-- Không để support agent bỏ qua freshness chỉ vì người dùng thúc giục.
-- Thông báo khi có recovery hoặc authenticator mới được thêm; gửi tới kênh đã xác minh trước nếu có.
+- Allow using a pre-enrolled backup authenticator that satisfies policy.
+- If using recovery codes, check single-use, store verifiers securely, and revoke codes upon use.
+- Recovery flows may require extra checks and waiting periods for high-risk changes.
+- Manual support must enforce verification procedures, separation of duties, and auditing.
+- Do not auto-downgrade to password or SMS if policy mandates phishing-resistant MFA.
+- Do not let support agents bypass freshness simply because a user is insistent.
+- Notify when recovery occurs or a new authenticator is added; send to previously verified channels if available.
 
-Nếu không có phương thức đáp ứng policy, có thể từ chối hoặc trì hoãn hành động nhạy cảm. Trải nghiệm tốt cần giải thích cách khôi phục quyền truy cập và thời điểm có thể thử lại, không giả vờ rằng xác thực yếu tương đương xác thực mạnh.
+If no policy-compliant method is available, deny or defer the sensitive action. Good UX explains how to restore access and when to retry, without pretending weak authentication equals strong authentication.
 
-## 12. Pseudocode đánh giá freshness
+## 12. Freshness evaluation pseudocode
 
-Ví dụ logic server-side:
+Example server-side logic:
 
 ~~~text
 evaluateStepUp(account, session, action, now):
@@ -363,9 +363,9 @@ evaluateStepUp(account, session, action, now):
     return ALLOW
 ~~~
 
-Đây là pseudocode minh họa. Triển khai thật cần kiểm tra event đã được xác minh, trạng thái session, account lock, revocation, risk signals và authorization nghiệp vụ. Nếu một authentication event được dùng cho nhiều request, policy phải quy định rõ cửa sổ và phạm vi tái sử dụng.
+This is illustrative pseudocode. Real implementations must verify event authenticity, session state, account lock, revocation, risk signals, and business authorization. If one authentication event applies across multiple requests, policy must explicitly define the reuse window and scope.
 
-### 12.1. Hoàn tất step-up và cập nhật event
+### 12.1. Completing step-up and updating events
 
 ~~~text
 completeStepUp(transaction, verifiedResult):
@@ -385,99 +385,99 @@ completeStepUp(transaction, verifiedResult):
     return success
 ~~~
 
-Không cập nhật event chỉ vì client gọi endpoint “step-up complete”. Kết quả phải được xác minh từ authenticator/issuer và được liên kết với transaction trước khi ghi nhận.
+Never update events simply because a client called a "step-up complete" endpoint. Results must be verified from the authenticator/issuer and linked to the transaction before recording.
 
-## 13. Bài thực hành: Authentication freshness cho StudyHub
+## 13. Lab exercise: Authentication freshness for StudyHub
 
-**Bối cảnh:** StudyHub có web app, mobile app và Course API. Người dùng đăng nhập bằng passkey hoặc mật khẩu + TOTP. Họ có thể đọc tài liệu, xem hồ sơ, đổi email recovery, thêm passkey và sửa điểm nếu là giảng viên. Access token có tuổi thọ ngắn và refresh token được rotation.
+**Context:** StudyHub has a web app, mobile app, and Course API. Users log in with a passkey or password + TOTP. They can read materials, view profiles, change recovery email, add passkeys, and edit grades if they are instructors. Access tokens are short-lived and refresh tokens are rotated.
 
-### 13.1. Thiết kế policy
+### 13.1. Policy design
 
-Hãy lập policy cho từng hành động:
-1. Xác định auth age tối đa.
-2. Xác định assurance/ACR cần thiết.
-3. Liệt kê phương thức được chấp nhận và phương thức không đủ.
-4. Xác định có cần transaction binding hay không.
-5. Chọn cách yêu cầu step-up qua OIDC hoặc WebAuthn trực tiếp.
-6. Xác định fallback nếu mất passkey hoặc TOTP.
-7. Quy định audit, notification và thời gian hết hạn challenge.
+Create a policy for each action:
+1. Define maximum auth age.
+2. Define required assurance/ACR.
+3. List accepted methods and insufficient methods.
+4. Determine whether transaction binding is needed.
+5. Choose how to request step-up via OIDC or direct WebAuthn.
+6. Define fallback if a passkey or TOTP is lost.
+7. Specify auditing, notifications, and challenge expiration.
 
-Phân tích các tình huống:
-- Người dùng đăng nhập bằng passkey lúc 08:00, refresh access token lúc 11:00 và yêu cầu đổi email lúc 11:02.
-- Người dùng đăng nhập bằng mật khẩu + TOTP lúc 10:00, nhưng action yêu cầu passkey chống phishing.
-- ID Token mới có `iat` hiện tại nhưng `auth_time` từ ngày hôm trước.
-- OP trả `acr` thấp hơn context được yêu cầu.
-- Hai tab cùng gửi step-up cho hai giao dịch khác nhau.
-- Response step-up bị replay sau khi transaction đã hoàn tất.
-- Đồng hồ backend nhanh hơn OP vài phút.
-- Người dùng mất thiết bị và chỉ còn recovery code.
+Analyze these scenarios:
+- User logs in with passkey at 08:00, refreshes access token at 11:00, and requests email change at 11:02.
+- User logs in with password + TOTP at 10:00, but the action requires a phishing-resistant passkey.
+- New ID Token has a current `iat` but `auth_time` from the previous day.
+- OP returns an `acr` lower than the requested context.
+- Two tabs simultaneously submit step-up for two different transactions.
+- A step-up response is replayed after the transaction already completed.
+- Backend clock is several minutes ahead of the OP.
+- User loses their device and only has recovery codes.
 
-### 13.2. Bộ ca kiểm thử chấp nhận
+### 13.2. Acceptance test suite
 
-| Trường hợp | Kết quả mong đợi |
+| Case | Expected outcome |
 | --- | --- |
-| Authentication event trong freshness window và đủ assurance | Cho phép tiếp tục nếu authorization và transaction checks cũng đạt. |
-| Event quá cũ | Yêu cầu step-up; session vẫn có thể còn active. |
-| Access token vừa refresh nhưng auth_time cũ | Không coi token mới là xác thực mới. |
-| last_seen_at vừa cập nhật do background request | Không làm mới authentication freshness. |
-| ID Token thiếu auth_time khi policy yêu cầu | Không suy ra từ iat; yêu cầu xác thực lại hoặc từ chối theo policy. |
-| auth_time nằm trong tương lai vượt clock skew | Từ chối và audit. |
-| Issuer không nằm trong trust configuration | Từ chối. |
-| ID Token sai issuer/audience/nonce/chữ ký | Từ chối. |
-| max_age được yêu cầu nhưng auth_time vượt ngưỡng | Step-up tiếp hoặc từ chối; không bỏ qua. |
-| acr thấp hơn assurance yêu cầu | Không cho phép action; yêu cầu phương thức phù hợp. |
-| amr không nằm trong mapping đã thỏa thuận | Không tự suy đoán; xử lý theo policy. |
-| Step-up event gắn với session khác | Từ chối. |
-| Step-up event gắn với transaction khác | Từ chối. |
-| Challenge hết hạn hoặc đã dùng | Từ chối replay. |
-| Hai tab đồng thời step-up | Mỗi transaction có binding riêng; không dùng nhầm kết quả. |
-| User từ chối push hoặc không phản hồi | Không coi im lặng là chấp thuận; rate limit và giữ trạng thái pending/failed. |
-| Passkey không khả dụng | Chỉ dùng fallback được policy cho phép; không downgrade âm thầm. |
-| Clock skew trong tolerance | Xử lý theo quy tắc đã công bố, ghi nhận sai lệch nếu cần. |
-| Session bị revoke sau step-up | Action bị chặn khi backend kiểm tra trạng thái. |
-| Tài khoản bị khóa sau authentication event | Không cho phép action chỉ dựa vào event cũ. |
-| Token/claim bị log | Kiểm thử thất bại; pipeline phải redaction. |
+| Authentication event within freshness window and sufficient assurance | Allow continuation if authorization and transaction checks also pass. |
+| Event too old | Require step-up; session may still remain active. |
+| Access token freshly refreshed but `auth_time` old | Do not treat new token as fresh authentication. |
+| `last_seen_at` just updated by background request | Do not refresh authentication freshness. |
+| ID Token missing `auth_time` when required by policy | Do not infer from `iat`; require re-auth or deny per policy. |
+| `auth_time` in the future beyond clock skew | Deny and audit. |
+| Issuer not in trust configuration | Deny. |
+| ID Token wrong issuer/audience/nonce/signature | Deny. |
+| `max_age` requested but `auth_time` exceeds threshold | Step-up again or deny; never ignore. |
+| `acr` lower than required assurance | Disallow action; require appropriate method. |
+| `amr` not in agreed mapping | Do not guess; handle per policy. |
+| Step-up event bound to another session | Deny. |
+| Step-up event bound to another transaction | Deny. |
+| Expired or already used challenge | Reject replay. |
+| Two tabs performing step-up concurrently | Each transaction maintains separate binding; never mix results. |
+| User denies push or fails to respond | Do not treat silence as approval; rate limit and keep pending/failed state. |
+| Passkey unavailable | Allow only policy-approved fallback; never silently downgrade. |
+| Clock skew within tolerance | Handle per published rule, log drift if needed. |
+| Session revoked after step-up | Action blocked when backend checks state. |
+| Account locked after authentication event | Disallow action based solely on old event. |
+| Token/claim logged | Test fails; pipeline must redact. |
 
-### 13.3. Câu hỏi tự đánh giá
+### 13.3. Self-assessment questions
 
-1. Authentication freshness khác session age như thế nào?
-2. Vì sao token_iat mới không chứng minh người dùng vừa xác thực?
-3. OIDC auth_time và max_age giúp gì cho step-up?
-4. prompt=login có bảo đảm MFA hoặc phishing resistance không?
-5. acr và amr cần được hiểu theo cách nào trước khi map vào policy?
-6. Vì sao freshness và assurance phải được đánh giá riêng?
-7. Làm sao ngăn step-up cho một transaction bị tái sử dụng cho transaction khác?
-8. Clock skew ảnh hưởng ra sao tới freshness check?
-9. Khi authenticator mạnh không khả dụng, fallback cần đáp ứng điều kiện gì?
-10. Vì sao background activity không nên tự làm mới authentication freshness?
+1. How does authentication freshness differ from session age?
+2. Why does a recent `token_iat` not prove the user just authenticated?
+3. How do OIDC `auth_time` and `max_age` assist step-up?
+4. Does `prompt=login` guarantee MFA or phishing resistance?
+5. How should `acr` and `amr` be understood before mapping to policies?
+6. Why must freshness and assurance be evaluated separately?
+7. How do you prevent step-up for one transaction from being reused for another?
+8. How does clock skew affect freshness checks?
+9. When a strong authenticator is unavailable, what conditions must a fallback meet?
+10. Why should background activity not automatically refresh authentication freshness?
 
-**Tiêu chí hoàn thành:** Người học có thể thiết kế freshness policy theo hành động, xác minh auth_time và assurance context từ issuer tin cậy, ràng buộc step-up với session/transaction, xử lý clock skew/replay/downgrade và chứng minh bằng test rằng token refresh hoặc activity không giả lập được một lần xác thực mới.
+**Completion criteria:** Learners can design per-action freshness policies, verify `auth_time` and assurance contexts from trusted issuers, bind step-up to sessions/transactions, handle clock skew/replay/downgrades, and prove via tests that token refreshes or activity cannot simulate a fresh authentication.
 
-## 14. Vận hành và giám sát
+## 14. Operations and monitoring
 
-Các chỉ số nên theo dõi:
-- Tỷ lệ action yêu cầu step-up theo loại hành động và risk band.
-- Tỷ lệ step-up thành công, thất bại, timeout và người dùng hủy.
-- Phân bố authentication age tại thời điểm action.
-- Tỷ lệ issuer không trả auth_time hoặc trả assurance không đáp ứng.
-- Tỷ lệ fallback và recovery.
-- Tỷ lệ replay, nonce/state mismatch và transaction binding failure.
-- Clock skew giữa issuer và relying party.
-- Tỷ lệ step-up bị từ chối do session/account đã revoke hoặc lock.
-- Chênh lệch trải nghiệm theo nền tảng và loại authenticator.
+Metrics to monitor:
+- Rate of actions requiring step-up by action type and risk band.
+- Step-up success, failure, timeout, and user cancellation rates.
+- Distribution of authentication age at action time.
+- Rate of issuers omitting `auth_time` or returning insufficient assurance.
+- Fallback and recovery rates.
+- Rates of replay, nonce/state mismatch, and transaction binding failures.
+- Clock skew between issuers and relying parties.
+- Rate of step-ups rejected due to revoked/locked sessions or accounts.
+- Experience discrepancies across platforms and authenticator types.
 
-Audit cần lưu account/session reference, issuer, auth_time đã xác minh, assurance context, action, transaction ID, policy version, kết quả và lý do. Không ghi password, OTP, private key, cookie, refresh token hoặc toàn bộ token response. Giới hạn quyền truy cập log và thiết lập retention phù hợp.
+Audits should record account/session reference, issuer, verified `auth_time`, assurance context, action, transaction ID, policy version, outcome, and rationale. Never log passwords, OTPs, private keys, cookies, refresh tokens, or full token responses. Restrict log access and establish appropriate retention.
 
-Khi thay đổi freshness window, ACR mapping hoặc fallback, cần review tác động bảo mật và khả năng tiếp cận. Theo dõi cả false acceptance lẫn step-up quá mức. Nếu tỷ lệ step-up tăng đột ngột, điều tra issuer clock, token refresh behavior, session policy và thay đổi ứng dụng trước khi nới ngưỡng.
+When changing freshness windows, ACR mappings, or fallbacks, review security and accessibility impacts. Track both false acceptance and excessive step-up. If step-up rates spike suddenly, investigate issuer clocks, token refresh behavior, session policies, and application changes before loosening thresholds.
 
-## 15. Tài liệu nên đọc tiếp
+## 15. Further reading
 
-- **OpenID Connect Core 1.0**: ID Token, auth_time, max_age, prompt và authentication context.
-- **RFC 9470 — OAuth 2.0 Step-Up Authentication Challenge Protocol**: cách resource server yêu cầu client thực hiện step-up trong một số kiến trúc OAuth.
-- **NIST SP 800-63B — Authentication and Authenticator Management**: reauthentication, session management và authenticator assurance; dùng phiên bản hiện hành phù hợp.
-- **W3C WebAuthn**: xác minh assertion khi dùng passkey/security key cho step-up.
-- **SAML 2.0 Core / Profiles**: AuthnInstant và AuthnContext trong assertion.
-- **OWASP Authentication Cheat Sheet**: reauthentication cho hành động nhạy cảm, session và credential lifecycle.
-- **OWASP ASVS**: tiêu chí kiểm thử session, authentication và authorization.
+- **OpenID Connect Core 1.0**: ID Token, `auth_time`, `max_age`, `prompt`, and authentication context.
+- **RFC 9470 — OAuth 2.0 Step-Up Authentication Challenge Protocol**: how resource servers ask clients to perform step-up in certain OAuth architectures.
+- **NIST SP 800-63B — Authentication and Authenticator Management**: reauthentication, session management, and authenticator assurance; consult the appropriate current edition.
+- **W3C WebAuthn**: assertion verification when using passkeys/security keys for step-up.
+- **SAML 2.0 Core / Profiles**: `AuthnInstant` and `AuthnContext` in assertions.
+- **OWASP Authentication Cheat Sheet**: reauthentication for sensitive actions, sessions, and credential lifecycles.
+- **OWASP ASVS**: verification criteria for sessions, authentication, and authorization.
 
-Khi triển khai thật, hãy xác định issuer nào có thể cung cấp bằng chứng xác thực, semantics của claim, freshness window cho từng hành động và phương thức step-up được chấp nhận. **Một session còn hiệu lực chỉ chứng minh phiên chưa bị hệ thống chấm dứt; authentication freshness chỉ được làm mới khi một sự kiện xác thực mới đã được xác minh và đáp ứng đúng assurance cùng transaction policy.**
+In real deployments, identify which issuers can provide authentication evidence, claim semantics, freshness windows per action, and accepted step-up methods. **A valid session only proves the session has not been terminated by the system; authentication freshness is refreshed only when a new authentication event has been verified and satisfies both assurance and transaction policies.**

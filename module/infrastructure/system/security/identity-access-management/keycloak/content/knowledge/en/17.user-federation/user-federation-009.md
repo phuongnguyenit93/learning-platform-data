@@ -1,153 +1,153 @@
-# Cache dữ liệu người dùng và độ trễ phản ánh thay đổi
+# User Data Caching and Change Propagation Latency
 
-Trong hệ thống dùng Keycloak kết nối LDAP hoặc Active Directory, một thay đổi ở thư mục không nhất thiết xuất hiện ngay trong trang tài khoản, lần đăng nhập tiếp theo hoặc token của ứng dụng. Dữ liệu có thể đi qua nhiều lớp lưu trữ và bộ nhớ đệm trước khi trở thành quyết định cấp quyền.
+In systems using Keycloak connected to LDAP or Active Directory, a directory change does not necessarily appear immediately on account pages, subsequent logins, or application tokens. Data may pass through multiple storage and caching layers before becoming an authorization decision.
 
-Hiểu đúng cache giúp giảm tải cho nguồn danh tính mà vẫn kiểm soát được độ trễ. Mục tiêu không phải xóa mọi cache, mà là biết dữ liệu nào đang cũ, lớp nào giữ dữ liệu đó và hệ thống chấp nhận độ trễ bao lâu đối với từng loại thay đổi.
+Understanding caching properly reduces load on identity sources while controlling latency. The goal is not to delete every cache, but to know which data is stale, which layer holds it, and how much latency the system accepts for each type of change.
 
-Bài học tập trung vào user federation trong Keycloak, áp dụng cho các ứng dụng dùng đăng nhập tập trung mà không phụ thuộc ngôn ngữ hoặc framework của ứng dụng.
+This lesson focuses on user federation in Keycloak, applicable to applications using centralized login independently of application language or framework.
 
-## 1. Những lớp thường bị gọi chung là cache
+## 1. Layers Commonly Lumped Together as "Cache"
 
-Không phải mọi dữ liệu cũ đều do user cache của Keycloak. Cần phân biệt ít nhất sáu lớp:
+Not all stale data originates from Keycloak's user cache. Distinguish at least six layers:
 
 ```mermaid
 flowchart LR
-    D[LDAP / Active Directory] -->|Sao chép thư mục nếu có| R[Endpoint thư mục mà Keycloak đọc]
-    R -->|Import hoặc đồng bộ| I[Hồ sơ người dùng cục bộ]
-    R -->|Đọc trực tiếp theo provider và mapper| C[User cache của Keycloak]
+    D[LDAP / Active Directory] -->|Directory replication if present| R[Directory Endpoint Read by Keycloak]
+    R -->|Import or sync| I[Local User Profile]
+    R -->|Direct read per provider and mappers| C[Keycloak User Cache]
     I --> C
-    C -->|Dữ liệu dùng khi phát hành| T[Token và thông tin phiên]
-    T --> A[Session hoặc cache của ứng dụng]
+    C -->|Data used at issuance| T[Tokens and Session Info]
+    T --> A[Application Session or Cache]
 ```
 
-Sơ đồ thể hiện các đường dữ liệu có thể tồn tại, không khẳng định mọi lần đọc đều đi qua toàn bộ các bước. Đường đi thực tế phụ thuộc import, mapper, loại thuộc tính và luồng xử lý.
+The diagram shows potential data paths; it does not assert every read passes through all steps. Actual paths depend on import, mappers, attribute types, and processing flows.
 
-| Lớp | Dữ liệu có thể được giữ | Vì sao có thể chậm |
+| Layer | Data Potentially Held | Why It Can Lag |
 |---|---|---|
-| Thư mục và bản sao của thư mục | Tài khoản, nhóm, thuộc tính | Sao chép giữa các directory server có độ trễ |
-| Hồ sơ đã import | Bản ghi liên kết và một số thuộc tính cục bộ | Chưa đồng bộ hoặc mapper không đọc lại nguồn |
-| User cache của Keycloak | Biểu diễn người dùng và dữ liệu liên quan theo cơ chế cache | Chưa hết hạn hoặc chưa bị vô hiệu hóa |
-| Phiên Keycloak | Trạng thái đăng nhập và dữ liệu phiên theo luồng | Phiên hiện hữu có vòng đời khác với hồ sơ nguồn |
-| Token đã phát hành | Các claim tại thời điểm phát hành | Nội dung token không tự thay đổi sau khi ký |
-| Ứng dụng | Session, hồ sơ hiển thị, kết quả đánh giá quyền | TTL và cơ chế cập nhật do ứng dụng quản lý |
+| Directory and directory replicas | Accounts, groups, attributes | Replication between directory servers has latency |
+| Imported profile | Linked record and some local attributes | Not yet synced or mappers do not re-read source |
+| Keycloak user cache | User representation and related data per cache mechanism | Not yet expired or not yet invalidated |
+| Keycloak session | Login state and flow session data | Existing sessions have a lifecycle distinct from source profiles |
+| Issued tokens | Claims at issuance time | Token contents do not mutate after signing |
+| Application | Sessions, displayed profiles, authorization evaluation results | TTL and refresh mechanisms managed by the application |
 
-Hồ sơ import là dữ liệu được lưu bền vững, không đơn thuần là một cache có TTL ngắn. Xóa user cache không có nghĩa bản ghi import được xóa hoặc tự đồng bộ lại đầy đủ từ LDAP.
+An imported profile is durable stored data, not simply a short-TTL cache. Clearing the user cache does not mean the imported record is deleted or automatically re-synced in full from LDAP.
 
-## 2. User cache của Keycloak giải quyết bài toán nào?
+## 2. What Problem Does Keycloak's User Cache Solve?
 
-Nếu mỗi lần xử lý yêu cầu đều truy vấn thư mục cho mọi thuộc tính, LDAP có thể trở thành điểm nghẽn về độ trễ và tải. User cache giúp giảm số lần đọc lặp lại và giảm chi phí lấy biểu diễn người dùng.
+If every request queried the directory for all attributes, LDAP could become a latency and load bottleneck. User caching reduces repeated reads and lowers the cost of fetching user representations.
 
-Ví dụ, trong khoảng thời gian ngắn, cùng một người dùng có thể được truy cập qua:
+For example, within a short window, the same user may be accessed via:
 
-- Tra cứu trong luồng đăng nhập.
-- Kiểm tra trạng thái tài khoản theo luồng.
-- Đọc dữ liệu để phát hành token.
-- Hiển thị hoặc quản trị hồ sơ.
+- Lookup during a login flow.
+- Flow-based account status checks.
+- Reading data to issue tokens.
+- Viewing or administering profiles.
 
-Cache có thể giúp các thao tác đó không phải lặp lại toàn bộ công việc truy cập nguồn. Tuy nhiên, không nên suy diễn rằng cache hồ sơ đồng nghĩa Keycloak lưu mật khẩu LDAP hoặc có thể xác thực ngoại tuyến khi LDAP mất kết nối.
+Caching keeps those operations from repeating all source-access work. However, do not deduce that profile caching means Keycloak stores LDAP passwords or can authenticate offline when LDAP loses connectivity.
 
-Việc kiểm tra mật khẩu, sử dụng credential cục bộ, thực hiện MFA và tái sử dụng SSO là các vấn đề khác nhau. Phải kiểm tra từng luồng xác thực thực tế thay vì kết luận từ việc người dùng còn xuất hiện trong cache.
+Password verification, local credentials, MFA execution, and SSO reuse are separate concerns. Test each real authentication flow rather than drawing conclusions from whether a user still appears in cache.
 
-### 2.1. Cache hit không chứng minh dữ liệu mới
+### 2.1. A Cache Hit Does Not Prove Fresh Data
 
-Một lần đọc cache nhanh chỉ chứng minh Keycloak có dữ liệu đáp ứng tra cứu. Nó không cho biết LDAP vừa được truy vấn hay thuộc tính đã phản ánh thay đổi mới nhất ở nguồn.
+A fast cache read only proves Keycloak has data satisfying the lookup. It does not indicate LDAP was just queried or that attributes reflect the latest source changes.
 
-Ngược lại, cache miss cũng không tự chứng minh đã đọc LDAP. Nếu thuộc tính được lấy từ hồ sơ import, lần đọc sau khi mất cache có thể chỉ lấy lại giá trị cũ từ cơ sở dữ liệu Keycloak.
+Conversely, a cache miss does not prove LDAP was read. If an attribute comes from the imported profile, a read after cache eviction may simply pull the old value back from Keycloak's database.
 
-## 3. Chính sách cache và giới hạn của chúng
+## 3. Cache Policies and Their Limits
 
-Keycloak có các chính sách cache cho user storage provider tùy phiên bản và loại provider. Khi cấu hình, cần đối chiếu đúng phiên bản triển khai để xác định các tùy chọn sẵn có và ý nghĩa chính xác.
+Keycloak offers cache policies for user storage providers depending on version and provider type. When configuring, check the exact deployed version to verify available options and precise semantics.
 
-Những nhóm chính sách thường gặp gồm:
+Common policy categories include:
 
-| Chính sách | Ý nghĩa định hướng | Điểm cần lưu ý |
+| Policy | Directional Meaning | Key Considerations |
 |---|---|---|
-| Mặc định, thường hiển thị là `DEFAULT` | Dùng hành vi cache mặc định của môi trường | Không hiểu là dữ liệu luôn mới hoặc không bao giờ hết hạn |
-| Giới hạn tuổi cache, thường là `MAX_LIFESPAN` | Giới hạn thời gian một mục cache được giữ theo cấu hình | Hết tuổi user cache chưa đảm bảo bản ghi import được cập nhật |
-| Loại bỏ theo lịch ngày hoặc tuần | Buộc làm mới cache theo mốc lịch được cấu hình | Độ trễ tối đa có thể lớn ngay sau mốc làm mới |
-| Không dùng cache của provider, thường là `NO_CACHE` | Tránh lớp cache người dùng tương ứng theo cơ chế provider | Không tắt cache thư mục, session, token hoặc cache ứng dụng |
+| Default, often shown as `DEFAULT` | Uses the environment's default cache behavior | Do not assume data is always fresh or never expires |
+| Maximum cache lifespan, often `MAX_LIFESPAN` | Caps how long a cache entry is retained per config | Cache expiry does not guarantee imported records are updated |
+| Daily or weekly scheduled eviction | Forces cache refresh at configured schedule points | Maximum staleness can be high right after an eviction point |
+| Disable provider cache, often `NO_CACHE` | Avoids the provider's user cache layer per mechanism | Does not disable directory, session, token, or application caches |
 
-Không chọn chính sách bằng tên gọi rồi bỏ qua đường đọc dữ liệu. Với cùng một TTL user cache, hai thuộc tính có thể có độ mới khác nhau nếu một thuộc tính được đọc từ LDAP còn thuộc tính kia chỉ cập nhật khi đồng bộ.
+Do not pick a policy by name while ignoring data read paths. Under the exact same user cache TTL, two attributes can differ in freshness if one reads from LDAP while the other updates only during sync.
 
-### 3.1. Vì sao `NO_CACHE` vẫn có thể thấy dữ liệu cũ?
+### 3.1. Why `NO_CACHE` Can Still See Stale Data
 
-Một số nguyên nhân có thể là:
+Several causes may apply:
 
-1. LDAP endpoint được truy vấn là bản sao chưa nhận thay đổi.
-2. Keycloak đọc giá trị từ hồ sơ import đã cũ.
-3. Mapper không được cấu hình để cập nhật thuộc tính trong tình huống đang kiểm tra.
-4. Người dùng đang dùng phiên SSO hiện hữu, không chạy lại bước xác thực mong đợi.
-5. Ứng dụng tiếp tục dùng access token cũ.
-6. Ứng dụng đã chép claim vào session riêng.
+1. The queried LDAP endpoint is a replica that has not yet received the change.
+2. Keycloak reads the value from an outdated imported profile.
+3. Mappers are not configured to update that attribute in the scenario under test.
+4. The user is using an existing SSO session, skipping the expected authentication step.
+5. The application continues using an old access token.
+6. The application copied claims into its own session.
 
-Chuyển sang `NO_CACHE` có thể làm tăng tải mà không giải quyết nguyên nhân thực tế.
+Switching to `NO_CACHE` can increase load without resolving the actual cause.
 
-### 3.2. Lịch loại bỏ không phải cam kết làm mới ngay lúc thay đổi
+### 3.2. Scheduled Eviction Is Not Immediate Refresh Upon Change
 
-Nếu cache được loại bỏ mỗi ngày vào một mốc cố định, thay đổi xảy ra ngay sau mốc đó có thể phải đợi gần một ngày nếu không có cơ chế vô hiệu hóa khác. Đó có thể là lựa chọn chấp nhận được cho một số dữ liệu ít nhạy cảm, nhưng không phù hợp làm cơ chế duy nhất để thu hồi đặc quyền khẩn cấp.
+If cache is evicted daily at a fixed time, a change occurring right after that time might wait nearly a full day unless another invalidation mechanism applies. That may be acceptable for low-sensitivity data, but unsuitable as the sole mechanism for urgent privilege revocation.
 
-Với chính sách theo lịch, cần kiểm tra múi giờ, mốc chạy và hành vi sau khi khởi động lại hoặc mở rộng cụm. Không dùng một quan sát trên một node để suy ra toàn bộ cụm có cùng trạng thái.
+With scheduled policies, verify time zones, execution schedules, and behavior after restarts or cluster scaling. Do not use an observation on one node to assume the entire cluster holds the same state.
 
-## 4. Import, mapper và đồng bộ quyết định dữ liệu gốc được đọc
+## 4. Import, Mappers, and Sync Determine Which Authoritative Data Is Read
 
-Khi bật import, Keycloak có thể lưu một phần hồ sơ người dùng cục bộ. Các LDAP mapper xác định cách đọc và cập nhật từng thuộc tính.
+When import is enabled, Keycloak can store part of the user profile locally. LDAP mappers define how each attribute is read and updated.
 
-Cần biết một thuộc tính thuộc trường hợp nào:
+Identify which case each attribute falls into:
 
 ```text
-A. Chủ yếu dùng dữ liệu cục bộ đã import
-B. Được cập nhật khi chạy đồng bộ
-C. Được đọc lại từ LDAP khi truy cập theo cấu hình mapper
-D. Là dữ liệu cục bộ do Keycloak quản lý
+A. Primarily uses imported local data
+B. Updated when synchronization runs
+C. Re-read from LDAP on access per mapper configuration
+D. Local data managed by Keycloak
 ```
 
-Một cấu hình thực tế có thể kết hợp nhiều trường hợp, ví dụ:
+A real configuration may combine multiple cases, for example:
 
-| Dữ liệu | Nơi quản lý gốc | Cách phản ánh thay đổi được chọn |
+| Data | Authoritative Place | Chosen Change Propagation Method |
 |---|---|---|
-| Họ tên | LDAP | Đồng bộ định kỳ |
-| Phòng ban | LDAP | Đọc hoặc đồng bộ theo mapper đã kiểm chứng |
-| Group dùng cấp quyền | LDAP | Chính sách riêng cho group mapper và vòng đời token |
-| Credential MFA | Keycloak | Quản lý cục bộ theo luồng đăng ký và thu hồi |
+| Full name | LDAP | Periodic sync |
+| Department | LDAP | Read or sync via verified mapper |
+| Authorization groups | LDAP | Dedicated policy for group mappers and token lifecycles |
+| MFA credentials | Keycloak | Managed locally per enrollment and revocation flows |
 
-Không gọi một lần xóa user cache là “đồng bộ LDAP”. Hai thao tác có mục đích khác nhau:
+Do not call clearing the user cache an "LDAP sync." The two operations serve different purposes:
 
-- **Đồng bộ** đưa thay đổi từ nguồn vào dữ liệu được quản lý theo cấu hình.
-- **Vô hiệu hóa cache** buộc các lần đọc sau không dùng một số bản sao trong cache hiện tại.
+- **Sync** pulls changes from the source into managed data per configuration.
+- **Cache invalidation** forces subsequent reads not to reuse certain current cached copies.
 
-Tùy đường xử lý, đồng bộ có thể kích hoạt cơ chế vô hiệu hóa liên quan. Vì vậy, khi tính độ trễ, phải đo hành vi thực tế; không mặc định hai thời gian luôn cộng độc lập hoặc luôn triệt tiêu nhau.
+Depending on the code path, sync may trigger related invalidation mechanisms. Therefore, when calculating latency, measure real behavior; never assume the two durations always add independently or cancel out.
 
-### 4.1. Đồng bộ người dùng thay đổi có phạm vi riêng
+### 4.1. Changed Users Sync Has Its Own Scope
 
-Đồng bộ thay đổi phụ thuộc cách provider nhận biết dữ liệu đã sửa. Một tài khoản bị xóa, chuyển ra ngoài base DN hoặc không còn nhìn thấy do ACL có thể không được xử lý giống một thuộc tính vừa được cập nhật.
+Changed sync depends on how the provider detects modified data. An account deleted, moved outside base DN, or hidden by ACLs may not be processed like a recently updated attribute.
 
-Với nhóm và trạng thái tài khoản, cần kiểm thử riêng các biến cố:
+For groups and account status, separately test events:
 
-- Thêm hoặc xóa một membership.
-- Xóa một group hoặc thay DN của group.
-- Khóa hoặc vô hiệu hóa tài khoản nguồn.
-- Xóa đối tượng hoặc chuyển ra ngoài phạm vi tìm kiếm.
+- Adding or removing a membership.
+- Deleting a group or changing a group's DN.
+- Locking or disabling the source account.
+- Deleting an object or moving it outside search scope.
 
-Không giả định một lịch đồng bộ người dùng đã tự bao phủ đầy đủ mọi thay đổi đó.
+Do not assume a user sync schedule covers all such changes automatically.
 
-## 5. Phiên SSO và token tạo thêm một ranh giới về độ mới
+## 5. SSO Sessions and Tokens Introduce Another Freshness Boundary
 
-### 5.1. Phiên SSO có thể tránh việc nhập mật khẩu lại
+### 5.1. SSO Sessions Can Avoid Re-Entering Passwords
 
-Người dùng đã có phiên Keycloak hợp lệ có thể truy cập một client khác mà không cần nhập lại mật khẩu thư mục. Vì thế, “đăng nhập vào ứng dụng lần nữa” chưa chắc là một lần LDAP xác thực mật khẩu mới.
+A user with a valid Keycloak session can access another client without re-entering their directory password. Thus, "logging in to an application again" is not necessarily a fresh LDAP password verification.
 
-Khi kiểm thử ảnh hưởng của thay đổi mật khẩu hoặc khóa tài khoản ở LDAP, phân biệt:
+When testing the effect of password changes or account lockouts in LDAP, distinguish:
 
-- Đăng nhập khi không còn phiên SSO.
-- Truy cập client mới bằng phiên SSO hiện hữu.
-- Refresh token.
-- Yêu cầu phải xác thực lại theo flow và chính sách đã cấu hình.
+- Logging in with no existing SSO session.
+- Accessing a new client using an existing SSO session.
+- Refreshing a token.
+- Re-authentication forced by flow and configured policy.
 
-Mỗi tình huống có thể đi qua các bước kiểm tra khác nhau. Một cấu hình cache hồ sơ không tự quyết định hành vi của tất cả các tình huống này.
+Each scenario can traverse different validation steps. A profile cache setting alone does not govern behavior across all these scenarios.
 
-### 5.2. Token là ảnh chụp đã phát hành
+### 5.2. Tokens Are Issued Snapshots
 
-Giả sử access token được cấp lúc 10:00 chứa:
+Suppose an access token issued at 10:00 contains:
 
 ```json
 {
@@ -161,260 +161,260 @@ Giả sử access token được cấp lúc 10:00 chứa:
 }
 ```
 
-Đây chỉ là ví dụ claim rút gọn; token thực tế còn có issuer, audience, thời hạn cùng các thông tin khác cần được kiểm tra.
+This is only an abbreviated claim example; real tokens also include issuer, audience, expiration, and other fields requiring verification.
 
-Nếu quyền phê duyệt bị gỡ ở LDAP lúc 10:01, token trên không tự mất claim `payment-approver`. Cần phân biệt:
+If approval rights are removed in LDAP at 10:01, that token does not lose the `payment-approver` claim automatically. Distinguish:
 
-1. Khi nào Keycloak nhận được thay đổi ở nguồn?
-2. Khi nào token mới phản ánh thay đổi đó?
-3. Ứng dụng có còn chấp nhận token hoặc session cũ không?
+1. When does Keycloak receive the source change?
+2. When do new tokens reflect that change?
+3. Do applications still accept old tokens or sessions?
 
-Xóa user cache không sửa được chữ ký và nội dung của token đã phát hành. Đăng xuất hoặc thu hồi phiên cũng không tự làm mọi API đang xác minh JWT cục bộ biết ngay rằng một access token còn hạn phải bị từ chối.
+Clearing the user cache cannot alter signatures or contents of already-issued tokens. Logging out or revoking sessions also does not automatically notify every API verifying JWTs locally that an unexpired access token must be rejected.
 
-### 5.3. Refresh token không phải lời hứa về dữ liệu mới nhất
+### 5.3. Refresh Tokens Are Not a Promise of Latest Data
 
-Refresh tạo cơ hội phát hành token mới, nhưng dữ liệu dùng để tạo claim vẫn phụ thuộc provider, mapper, cache và phiên. Cần kiểm thử claim thực tế sau refresh thay vì giả định refresh luôn truy vấn trực tiếp mọi thuộc tính LDAP.
+Refreshing creates an opportunity to issue new tokens, yet data used to build claims still depends on provider, mappers, caches, and sessions. Test actual claims after refresh rather than assuming refresh always queries all LDAP attributes live.
 
-Nếu ứng dụng có session riêng, việc nhận token mới còn phải được nối với cách cập nhật quyền trong session đó. Một ứng dụng có thể giữ quyền từ lần đăng nhập đầu tiên dù token mới đã thay đổi.
+If an application keeps its own session, receiving a new token must also connect to how permissions are refreshed in that session. An application might preserve permissions from the initial login even though new tokens changed.
 
-## 6. Đặt mục tiêu độ mới theo mức ảnh hưởng
+## 6. Setting Freshness Targets by Impact Level
 
-Không phải dữ liệu nào cũng cần cập nhật trong cùng một khoảng thời gian.
+Not all data needs updating within the same timeframe.
 
-| Thay đổi | Mục tiêu minh họa | Hệ quả thiết kế |
+| Change | Illustrative Target | Design Consequence |
 |---|---|---|
-| Sửa tên hiển thị | Trong vài giờ | Có thể dùng đồng bộ định kỳ và cache dài hơn |
-| Chuyển phòng ban dùng cho báo cáo | Trong vài chục phút | Kiểm tra lịch đồng bộ và dữ liệu ứng dụng |
-| Gỡ quyền quản trị hoặc phê duyệt | Trong thời gian ngắn đã cam kết | Cần xét cả nguồn, token và kiểm tra quyền tại API |
-| Nhân viên nghỉ việc hoặc tài khoản bị xâm phạm | Theo quy trình thu hồi khẩn cấp | Cần phối hợp tài khoản, phiên, token và nơi thực thi quyền |
+| Edit display name | Within hours | Can use periodic sync and longer caching |
+| Department transfer for reporting | Within tens of minutes | Check sync schedule and application data |
+| Remove admin or approval permissions | Within a short committed window | Must account for source, tokens, and API permission checks |
+| Employee offboarding or account compromise | Per emergency revocation workflow | Must coordinate accounts, sessions, tokens, and enforcement points |
 
-Các con số phải do nhu cầu hệ thống quyết định. Bảng chỉ minh họa cách phân loại, không phải giá trị mặc định hoặc khuyến nghị cố định cho Keycloak.
+Numbers must be driven by system requirements. This table only illustrates classification, not fixed defaults or recommendations for Keycloak.
 
-Một yêu cầu tốt có dạng:
+A well-formed requirement reads:
 
-> Sau khi hệ thống nguồn ghi nhận gỡ quyền phê duyệt, mọi yêu cầu phê duyệt mới phải bị từ chối trong tối đa 60 giây trên toàn bộ API liên quan.
+> After the source system records removal of approval permissions, all new approval requests must be rejected within at most 60 seconds across all relevant APIs.
 
-Yêu cầu này đo ở hành vi thực thi quyền. “Cache hết hạn sau 60 giây” chỉ mô tả một tham số, chưa chứng minh yêu cầu đã đạt.
+This requirement measures enforcement behavior. "Cache expires after 60 seconds" only describes a parameter; it does not prove the requirement is met.
 
-## 7. Mô hình hóa độ trễ từ nguồn đến quyết định truy cập
+## 7. Modeling End-to-End Latency from Source to Access Decision
 
-Có thể xem tổng độ trễ theo các chặng:
-
-```text
-W_nguon      : thay đổi xuất hiện tại directory endpoint được đọc
-W_nhan       : provider hoặc đồng bộ nhận được thay đổi
-W_noi_bo     : cache và dữ liệu nội bộ liên quan phản ánh thay đổi
-W_token      : token hoặc phiên cũ không còn được dùng theo chính sách
-W_ung_dung   : ứng dụng bỏ kết quả hoặc session cũ
-```
-
-Trong một mô hình tuần tự mà mỗi chặng đều có giới hạn được xác nhận, một cận trên bảo thủ là:
+Total latency can be viewed across stages:
 
 ```text
-W_hieu_luc ≤ W_nguon + W_nhan + W_noi_bo + W_token + W_ung_dung
+W_source : change appears on the directory endpoint being read
+W_ingest : provider or sync receives the change
+W_local  : relevant caches and internal data reflect the change
+W_token  : old tokens or sessions are no longer accepted per policy
+W_app    : application discards old results or sessions
 ```
 
-Đây là mô hình thiết kế, không phải công thức nội bộ của Keycloak. Các bước có thể chồng lấp hoặc được vô hiệu hóa cùng lúc; một chặng không có giới hạn rõ ràng sẽ khiến toàn bộ cam kết thiếu cơ sở. Lỗi đồng bộ và retry cũng có thể làm độ trễ vượt dự kiến nếu chưa được tính vào mô hình.
-
-### 7.1. Ví dụ tính cận trên
-
-Giả sử một hệ thống đã đo và xác nhận các giới hạn trong điều kiện hoạt động bình thường:
+In a sequential model where every stage has a verified bound, a conservative upper bound is:
 
 ```text
-Sao chép nguồn:                  30 giây
-Nhận thay đổi qua đồng bộ:       5 phút
-Dữ liệu nội bộ còn cũ tối đa:    1 phút
-Token cũ được chấp nhận tối đa:  4 phút
-Cache quyền tại ứng dụng:        30 giây
+W_effective ≤ W_source + W_ingest + W_local + W_token + W_app
 ```
 
-Cận trên bảo thủ là 11 phút. Nếu đồng bộ chủ động làm mất hiệu lực user cache liên quan, thực tế có thể ngắn hơn. Muốn cam kết ngắn hơn cần bằng chứng về cơ chế đó và độ trễ quan sát được trên toàn cụm.
+This is a design model, not Keycloak's internal formula. Stages may overlap or invalidate together; any stage lacking a clear bound undermines the entire commitment. Sync failures and retries can also push latency past expectations if omitted from the model.
 
-Nếu yêu cầu gỡ quyền là 60 giây thì cấu hình này chưa đáp ứng. Chỉ giảm TTL user cache xuống 10 giây vẫn không khắc phục chặng đồng bộ 5 phút và token cũ 4 phút.
+### 7.1. Upper Bound Calculation Example
 
-### 7.2. Tính cả lúc hệ thống suy giảm
-
-Nếu đồng bộ thất bại hai lần liên tiếp, “chạy mỗi 5 phút” không còn có nghĩa dữ liệu mới trong 5 phút. Cần theo dõi thời điểm đồng bộ thành công gần nhất và có chính sách khi độ cũ vượt ngưỡng.
-
-Đối với thao tác nhạy cảm, tổ chức có thể yêu cầu từ chối khi không xác định được quyền đủ mới, hoặc dùng một nguồn kiểm tra quyền bổ sung có SLA phù hợp. Quyết định đó phải được thiết kế ở nơi thực thi quyền; không tự tạo một đường đăng nhập dự phòng bỏ qua nguồn danh tính khi LDAP lỗi.
-
-## 8. Chọn chính sách cache theo tải và độ mới
-
-### 8.1. Bắt đầu từ đường đọc dữ liệu
-
-Với mỗi thuộc tính quan trọng, ghi lại:
+Suppose a system measured and confirmed these bounds under normal operating conditions:
 
 ```text
-Nguồn chuẩn
-→ Cơ chế provider hoặc mapper đọc nguồn
-→ Dữ liệu cục bộ nếu có
-→ Cache liên quan
-→ Claim hoặc quyết định sử dụng dữ liệu
-→ Cơ chế làm mới tại ứng dụng
+Source replication:                30 seconds
+Change ingestion via sync:         5 minutes
+Internal data max staleness:       1 minute
+Old token max acceptance:          4 minutes
+Application permission cache:      30 seconds
 ```
 
-Nếu chưa biết thuộc tính được đọc ở đâu, việc thử nhiều TTL thường chỉ tạo thêm nhiễu.
+The conservative upper bound is 11 minutes. If sync actively invalidates relevant user cache entries, real latency may be shorter. Claiming a shorter bound requires evidence of that mechanism and observed latency cluster-wide.
 
-### 8.2. Đo tải trước khi giảm mạnh TTL
+If the permission-removal requirement is 60 seconds, this configuration fails to meet it. Lowering the user cache TTL to 10 seconds alone will not fix the 5-minute sync stage and 4-minute old token window.
 
-TTL ngắn hoặc `NO_CACHE` có thể làm tăng truy vấn LDAP, tăng độ trễ đăng nhập và tăng mức phụ thuộc vào sự sẵn sàng của nguồn. Trong giờ cao điểm, tác động có thể lớn hơn nhiều so với thử nghiệm bằng một tài khoản.
+### 7.2. Accounting for Degraded Conditions
 
-Ước lượng sơ bộ có thể dựa vào:
+If sync fails twice in a row, "runs every 5 minutes" no longer means data is fresh within 5 minutes. Track the latest successful sync timestamp and enforce policy when staleness exceeds thresholds.
+
+For sensitive operations, organizations may require failing closed when permission freshness cannot be confirmed, or using a supplemental permission check service with an appropriate SLA. That decision must be designed at authorization enforcement points; never invent a fallback login path bypassing the identity source when LDAP fails.
+
+## 8. Choosing Cache Policies by Load and Freshness
+
+### 8.1. Start from the Data Read Path
+
+For each critical attribute, trace:
 
 ```text
-Truy vấn nguồn ≈ số thao tác cần dữ liệu
-                 × tỷ lệ phải đọc nguồn
-                 × số truy vấn trung bình mỗi thao tác
+Canonical source
+→ Provider or mapper mechanism reading source
+→ Local data if any
+→ Relevant caches
+→ Claims or decisions consuming data
+→ Application refresh mechanism
 ```
 
-Đây chỉ là cách lập mô hình. Cần đo thực tế vì một luồng có thể phát sinh nhiều truy vấn người dùng, nhóm và thuộc tính; cache hit của một phần không đảm bảo toàn bộ luồng không truy vấn LDAP.
+Without knowing where an attribute is read, tweaking various TTLs usually just adds noise.
 
-### 8.3. Tránh làm mới đồng loạt không cần thiết
+### 8.2. Measure Load Before Slashing TTLs
 
-Xóa cache toàn realm có thể tạo đợt tăng truy vấn khi nhiều người dùng cùng hoạt động trở lại. Trong cụm, đây có thể trở thành vấn đề tải nguồn và độ trễ, nhất là khi LDAP cũng đang gặp sự cố.
+Short TTLs or `NO_CACHE` can increase LDAP queries, increase login latency, and heighten dependency on source availability. During peak hours, impact can be far greater than single-account testing suggests.
 
-Nếu chỉ một nhóm dữ liệu có vấn đề, xác định cơ chế cập nhật hoặc vô hiệu hóa có phạm vi phù hợp mà phiên bản và API hỗ trợ. Nếu cần xóa toàn bộ user cache, lập kế hoạch thời điểm, theo dõi tải và kiểm chứng kết quả thay vì lặp lại thao tác mỗi khi có phản ánh dữ liệu cũ.
+A rough estimate can be based on:
 
-## 9. Cache trong cụm Keycloak
+```text
+Source queries ≈ operations needing data
+                 × source-read ratio
+                 × average queries per operation
+```
 
-Cơ chế cache và vô hiệu hóa trong cụm phụ thuộc cấu hình triển khai. Không mặc định mọi mục cache người dùng đều được sao chép nguyên vẹn tới mọi node hoặc mọi thay đổi đều có hiệu lực đồng thời tuyệt đối.
+This is only a modeling aid. Measure in practice because one flow can trigger multiple queries for users, groups, and attributes; a partial cache hit does not guarantee the entire flow skips LDAP.
 
-Những điểm cần xác minh gồm:
+### 8.3. Avoid Unnecessary Thundering-Herd Refreshes
 
-- Các node có tham gia đúng cụm và trao đổi thông tin vô hiệu hóa như thiết kế hay không.
-- Mỗi node có cùng cấu hình provider và mapper hay không.
-- Mỗi node truy cập cùng directory endpoint hay những bản sao khác nhau.
-- Có một node giữ dữ liệu cũ lâu hơn hoặc không nhận cập nhật hay không.
-- Load balancer và session affinity có làm phép thử chỉ đi qua một node hay không.
+Clearing realm-wide caches can trigger query spikes as many users resume activity simultaneously. In a cluster, this can become a source load and latency incident, especially if LDAP is already degraded.
 
-Ví dụ, mọi lần thử của quản trị viên đều vào node A nên thấy thay đổi. Người dùng khác vào node B vẫn thấy giá trị cũ. Nếu chỉ nhìn kết quả của node A, nhóm vận hành có thể kết luận sai rằng thay đổi đã có hiệu lực trên toàn hệ thống.
+If only a subset of data has issues, identify targeted update or invalidation mechanisms supported by your version and APIs. If clearing the entire user cache is needed, schedule timing, monitor load, and verify outcomes rather than repeating the operation whenever stale data is reported.
 
-Khi đo độ mới, cần phủ các đường đi thực tế và ghi nhận node xử lý qua công cụ quan sát nội bộ phù hợp. Không cần đưa thông tin topology chi tiết ra giao diện người dùng cuối.
+## 9. Caching in a Keycloak Cluster
 
-## 10. Kiểm thử độ trễ có thể lặp lại
+Cluster caching and invalidation depend on deployment configuration. Do not assume every user cache entry is replicated identically to every node or that every change takes effect across all nodes instantaneously.
 
-### Bước 1: Chọn dữ liệu thử nghiệm
+Verify the following:
 
-Dùng tài khoản kiểm thử và một thuộc tính không nhạy cảm trước, ví dụ phòng ban thử nghiệm. Với phép thử quyền, sử dụng role hoặc group không cấp quyền thực trên hệ thống sản xuất.
+- Whether nodes properly join the cluster and exchange invalidation messages as designed.
+- Whether every node shares identical provider and mapper configurations.
+- Whether every node hits the same directory endpoint or different replicas.
+- Whether any node retains stale data longer or fails to receive updates.
+- Whether load balancers and session affinity route all test attempts through a single node.
 
-Ghi lại:
+For instance, all admin test requests hit node A and show the update. Other users land on node B and still see old values. Inspecting only node A can mislead operations into thinking changes are live system-wide.
 
-- UUID nguồn hoặc khóa nhận diện ổn định của đối tượng.
-- ID người dùng trong Keycloak.
-- Provider và mapper liên quan.
-- Chính sách cache, lịch đồng bộ và thời hạn token đang dùng.
-- Ứng dụng hoặc API dùng để quan sát.
+When measuring freshness, cover real routing paths and record which node processed requests via proper internal observability tools. No need to expose detailed topology info in end-user UIs.
 
-### Bước 2: Ghi mốc thời gian ở từng lớp
+## 10. Repeatable Latency Testing
 
-Ví dụ nhật ký đo:
+### Step 1: Pick Test Data
 
-| Mốc | Sự kiện |
+Use a test account and a non-sensitive attribute first, such as a test department. For permission tests, use a test role or group that grants no real production privileges.
+
+Record:
+
+- Source UUID or stable object key.
+- Keycloak user ID.
+- Relevant provider and mappers.
+- Active cache policy, sync schedule, and token lifespans.
+- Observation application or API.
+
+### Step 2: Log Timestamps at Each Layer
+
+Example measurement log:
+
+| Timestamp | Event |
 |---|---|
-| `t0` | Thay đổi được ghi nhận ở nguồn chuẩn |
-| `t1` | Endpoint LDAP mà Keycloak sử dụng trả giá trị mới |
-| `t2` | Keycloak quan sát được giá trị mới theo đường đọc đang kiểm tra |
-| `t3` | Token mới có claim mới |
-| `t4` | API hoặc ứng dụng thực hiện hành vi mới |
+| `t0` | Change recorded in canonical source |
+| `t1` | LDAP endpoint used by Keycloak returns new value |
+| `t2` | Keycloak observes new value along tested read path |
+| `t3` | New token contains new claim |
+| `t4` | API or application exhibits new behavior |
 
-Đồng bộ đồng hồ của các thành phần. Khi đọc token để kiểm tra claim, dùng công cụ kiểm tra nội bộ và không đưa token thật lên dịch vụ bên ngoài.
+Synchronize clocks across components. When inspecting tokens for claims, use internal inspection tools and never paste real tokens into external web services.
 
-### Bước 3: Chạy các biến thể độc lập
+### Step 3: Run Independent Variants
 
-1. Phiên SSO mới và access token mới.
-2. Phiên SSO cũ nhưng phát hành token mới theo luồng được hỗ trợ.
-3. Refresh token còn hợp lệ.
-4. Access token cũ vẫn còn hạn.
-5. Ứng dụng đã có session riêng.
-6. Các node Keycloak và directory backend khác nhau.
+1. Fresh SSO session and fresh access token.
+2. Existing SSO session issuing a new token via supported flows.
+3. Valid refresh token.
+4. Old unexpired access token.
+5. Application holding its own session.
+6. Different Keycloak nodes and directory backends.
 
-Không đổi đồng thời nhiều tham số trong một phép thử. Giữ được mối liên hệ giữa thay đổi cấu hình và kết quả quan sát sẽ giúp xác định đúng lớp gây trễ.
+Do not alter multiple parameters at once within a single test. Keeping a clear link between config changes and observed results isolates which layer causes delay.
 
-### Bước 4: Kiểm thử khi lỗi xảy ra
+### Step 4: Test Under Failure Conditions
 
-Trong môi trường kiểm soát, thử LDAP timeout, đồng bộ thất bại, một node mất kết nối và cache vừa bị làm rỗng. Quan sát:
+In a controlled environment, simulate LDAP timeouts, sync failures, node disconnects, and freshly emptied caches. Observe:
 
-- Đăng nhập nào thành công hoặc thất bại và vì sao.
-- Thuộc tính nào còn đọc được từ dữ liệu cục bộ.
-- Có dùng giá trị cũ vượt ngưỡng hay không.
-- Có cảnh báo về lần cập nhật thành công cuối cùng hay không.
-- Thao tác nhạy cảm có tuân thủ chính sách khi quyền không đủ mới hay không.
+- Which logins succeed or fail, and why.
+- Which attributes remain readable from local data.
+- Whether stale values are used beyond thresholds.
+- Whether alerts fire on the last successful update time.
+- Whether sensitive operations obey policy when permission freshness is insufficient.
 
-Không dùng kết quả của một tài khoản đã có phiên để kết luận hệ thống vẫn xác thực mới được khi LDAP không sẵn sàng.
+Do not use results from an already-signed-in account to conclude the system can still perform new authentications when LDAP is unavailable.
 
-## 11. Xử lý khi cần phản ánh thay đổi khẩn cấp
+## 11. Handling Urgent Change Propagation
 
-Một thay đổi như gỡ quyền quản trị cần quy trình nhiều lớp, phù hợp với kiến trúc:
+A change such as removing administrative permissions requires a multi-layer workflow matching the architecture:
 
-1. Ghi nhận thay đổi ở nguồn quản lý quyền chuẩn và xác minh endpoint đọc đã thấy nó.
-2. Kích hoạt hoặc kiểm tra cơ chế để Keycloak nhận thay đổi đối với đúng user, group hoặc mapper.
-3. Vô hiệu hóa cache liên quan nếu cần và bằng cơ chế được hỗ trợ.
-4. Đánh giá phiên Keycloak, refresh token, phiên offline và phiên ứng dụng theo phạm vi cần thu hồi.
-5. Bảo đảm API thực thi chính sách đối với access token cũ theo yêu cầu của hệ thống.
-6. Kiểm tra hành vi từ chối thực tế và ghi lại mốc có hiệu lực.
+1. Record the change in the authoritative authorization source and verify reading endpoints reflect it.
+2. Trigger or verify the mechanism for Keycloak to ingest the change for the exact user, group, or mapper.
+3. Invalidate related caches if needed using supported mechanisms.
+4. Evaluate Keycloak sessions, refresh tokens, offline sessions, and application sessions per revocation scope.
+5. Ensure APIs enforce policy on old access tokens per system requirements.
+6. Verify actual rejection behavior and record effective timestamps.
 
-Bước 4 không tự giải quyết mọi access token đã phát hành. API xác minh JWT cục bộ có thể tiếp tục chấp nhận token còn hạn nếu không có một cơ chế kiểm tra trạng thái hoặc quyền mới đáp ứng yêu cầu thu hồi.
+Step 4 alone does not address all issued access tokens. APIs validating JWTs locally may keep accepting unexpired tokens unless supplemental status checks or fresh permission checks meet revocation requirements.
 
-Với SLA ngắn hơn thời gian còn sống của token, cần cơ chế phù hợp ở nơi thực thi, chẳng hạn kiểm tra quyền hiện hành từ dịch vụ có thẩm quyền cho thao tác nhạy cảm, hoặc một cơ chế kiểm tra trạng thái token được hệ thống hỗ trợ và đã kiểm chứng. Phải tính cả TTL của kết quả kiểm tra đó.
+When SLAs are shorter than token lifespans, enforce appropriate controls at enforcement points—such as querying current permissions from an authoritative service for sensitive actions, or a system-supported, verified token status check. Account for the TTL of that check's result as well.
 
-Không coi một tùy chọn thu hồi hoặc một lời gọi introspection bất kỳ là bảo đảm tổng quát. Hành vi đối với loại token, trạng thái phiên và các cache liên quan cần được xác nhận trong cấu hình triển khai.
+Do not treat any arbitrary revocation option or introspection call as a universal guarantee. Behavior across token types, session states, and related caches must be verified in your deployment configuration.
 
-## 12. Chẩn đoán theo biểu hiện
+## 12. Diagnosis by Symptom
 
-| Biểu hiện | Khả năng cần kiểm tra |
+| Symptom | Possibilities to Check |
 |---|---|
-| LDAP trả giá trị mới nhưng hồ sơ Keycloak còn cũ | Import, mapper, lịch đồng bộ hoặc user cache |
-| Hồ sơ Keycloak mới nhưng access token cũ | Token được phát hành trước thay đổi |
-| Token mới vẫn có claim cũ | Đường dữ liệu của protocol mapper, phiên hoặc cache liên quan |
-| Token mới đúng nhưng giao diện còn dữ liệu cũ | Session, cache hồ sơ hoặc dữ liệu lưu riêng của ứng dụng |
-| Chỉ một số người dùng bị trễ | Mapper, phạm vi nguồn, tài khoản chưa import hoặc đường truy cập khác |
-| Chỉ một số node thấy dữ liệu mới | Cụm, vô hiệu hóa cache, cấu hình hoặc directory endpoint khác nhau |
-| Xóa cache nhiều lần vẫn không cập nhật | Dữ liệu cũ ở lớp import, nguồn hoặc mapper; không chỉ user cache |
-| Tắt cache làm đăng nhập chậm nhưng không mới hơn | Đường đọc khác vẫn dùng dữ liệu cũ; LDAP trở thành điểm nghẽn |
+| LDAP returns new value, Keycloak profile stays stale | Import, mappers, sync schedule, or user cache |
+| Keycloak profile is fresh, access token is stale | Token was issued prior to the change |
+| Fresh token still carries old claims | Protocol mapper data path, session, or related caches |
+| Fresh token is right, UI shows stale data | Application session, profile cache, or app-local storage |
+| Only some users see delay | Mappers, source scope, unimported accounts, or alternate access paths |
+| Only some nodes see fresh data | Clustering, cache invalidation, config drift, or differing directory endpoints |
+| Clearing cache repeatedly still does not update | Staleness lives in import layer, source, or mappers; not just user cache |
+| Disabling cache slows logins without fresher data | Another read path still serves stale data; LDAP becomes a bottleneck |
 
-Bắt đầu từ nguồn chuẩn rồi đi dần đến quyết định ở ứng dụng. Cách này tránh việc sửa TTL của Keycloak trong khi vấn đề nằm ở token hoặc cache của API.
+Start at the canonical source and trace forward to the application decision. This prevents tweaking Keycloak TTLs when the root cause sits in tokens or API caches.
 
-## 13. Giám sát những gì?
+## 13. What to Monitor?
 
-Một hệ thống federation cần quan sát cả hiệu năng và độ mới:
+A federation system needs visibility into both performance and freshness:
 
-- Thời gian kết nối, bind và truy vấn LDAP theo khả năng đo của hạ tầng.
-- Tỷ lệ lỗi truy vấn và số lần đồng bộ thất bại.
-- Thời điểm đồng bộ thành công gần nhất cùng số lượng bản ghi lỗi.
-- Chỉ số cache có sẵn trong phiên bản triển khai và độ trễ theo từng node.
-- Thời gian từ một thay đổi thử nghiệm đến khi API phản ánh thay đổi.
-- Mức tăng truy vấn sau triển khai, khởi động node hoặc xóa cache.
+- LDAP connection, bind, and query durations per infrastructure measurement capabilities.
+- Query error rates and failed sync counts.
+- Latest successful sync timestamp alongside failed record counts.
+- Cache metrics available in the deployed version and per-node latency.
+- Time from a test change until APIs reflect the change.
+- Query spikes after deployments, node restarts, or cache clears.
 
-Không khẳng định hệ thống đạt độ mới chỉ dựa vào tỷ lệ cache hit cao hoặc độ trễ đăng nhập thấp. Hai chỉ số đó có thể tốt trong khi dữ liệu quyền vẫn cũ.
+Do not claim the system achieves freshness solely based on high cache hit rates or low login latency. Both metrics can look great while permission data remains stale.
 
-Đặt cảnh báo theo ngưỡng dữ liệu cũ có ảnh hưởng nghiệp vụ. Ví dụ, cảnh báo khi thời điểm đồng bộ thành công cuối cùng vượt quá cửa sổ đã được phép, thay vì chỉ báo lỗi một lần rồi im lặng khi tiến trình vẫn đang retry.
+Set alerts on business-impacting staleness thresholds. For instance, alert when the last successful sync exceeds its permitted window, rather than firing a single error alert and going silent while background retries keep failing.
 
-## 14. Tình huống thực tế
+## 14. Real-World Scenario
 
-Một tổ chức yêu cầu quyền phê duyệt thanh toán bị gỡ trong tối đa một phút sau quyết định nghỉ việc. Họ cấu hình user cache tối đa 30 giây và cho rằng đã đáp ứng yêu cầu.
+An organization required payment approval rights to be revoked within at most one minute of an offboarding decision. They set user cache max lifespan to 30 seconds and assumed the requirement was met.
 
-Kiểm thử cho thấy:
+Testing revealed:
 
-- Group ở LDAP chỉ được phản ánh qua lịch đồng bộ 10 phút.
-- Access token có thể được API chấp nhận trong 5 phút sau khi phát hành.
-- Ứng dụng giữ quyền phê duyệt trong session đến khi người dùng đăng xuất.
+- LDAP groups only propagated through a 10-minute sync schedule.
+- Access tokens remained accepted by APIs for 5 minutes after issuance.
+- The application cached approval rights in its session until user logout.
 
-Trong thiết kế này, TTL user cache 30 giây không phải giới hạn hiệu lực của quyền. Session ứng dụng thậm chí còn khiến độ trễ không có cận trên phù hợp với yêu cầu một phút.
+In this design, a 30-second user cache TTL was not the effective bound on permissions. Application sessions even meant latency had no upper bound aligned with the one-minute requirement.
 
-Nhóm thiết kế lại đường thu hồi: xác minh nguồn đã cập nhật, dùng cơ chế nhận thay đổi phù hợp, phối hợp thu hồi phiên và bổ sung kiểm tra quyền hiện hành tại thao tác phê duyệt. Họ đo từ thời điểm quyết định được ghi nhận đến lúc API từ chối, trên các node khác nhau và cả khi hệ thống suy giảm.
+The team redesigned the revocation path: verified source updates, adopted appropriate change ingestion, coordinated session revocation, and added live permission checks on approval actions. They measured from decision recording until API rejection across different nodes and under degraded conditions.
 
-Họ vẫn dùng cache cho dữ liệu hồ sơ ít nhạy cảm, vì việc giảm tải LDAP vẫn có giá trị. Chính sách độ mới được gắn với loại dữ liệu và nơi thực thi quyền thay vì áp một TTL cho mọi vấn đề.
+They kept caching for low-sensitivity profile data because reducing LDAP load remained valuable. Freshness policies were tied to data categories and enforcement points instead of applying a single TTL to every problem.
 
-## 15. Tiêu chí hoàn thành
+## 15. Completion Criteria
 
-Một thiết kế cache và độ mới rõ ràng cần trả lời được:
+A clear caching and freshness design must answer:
 
-- Mỗi thuộc tính quan trọng được đọc từ LDAP, hồ sơ import hay dữ liệu cục bộ nào?
-- Cache nào có thể giữ giá trị đó và điều gì làm nó hết hiệu lực?
-- Đồng bộ, mapper, phiên và token tác động đến thời điểm phản ánh thay đổi ra sao?
-- Hành vi có nhất quán trên mọi node và endpoint thư mục không?
-- Độ trễ tối đa được cam kết ở hồ sơ, token hay hành vi cấp quyền tại API?
-- Khi nguồn hoặc đồng bộ lỗi, hệ thống chấp nhận dữ liệu cũ trong bao lâu?
-- Quy trình khẩn cấp đã được kiểm thử với token và session hiện hữu chưa?
+- Is each critical attribute read from LDAP, imported profiles, or local data?
+- Which caches can hold that value, and what invalidates them?
+- How do syncs, mappers, sessions, and tokens impact when changes appear?
+- Is behavior consistent across every node and directory endpoint?
+- Is maximum latency committed at profiles, tokens, or API authorization enforcement?
+- When the source or sync fails, how long does the system tolerate stale data?
+- Has the emergency workflow been tested against existing tokens and sessions?
 
-Khi các câu hỏi này có bằng chứng đo lường, cache trở thành một lựa chọn hiệu năng có thể quản lý. Khi chỉ biết một TTL mà chưa biết đường dữ liệu, hệ thống chưa có cơ sở để cam kết thay đổi danh tính hoặc quyền sẽ có hiệu lực đúng hạn.
+Once these questions have measured evidence, caching becomes a manageable performance choice. When only a single TTL is known without tracing the data path, the system lacks a sound basis to promise identity or permission changes take effect on time.

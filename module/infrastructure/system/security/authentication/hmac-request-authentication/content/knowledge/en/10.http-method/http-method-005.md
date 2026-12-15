@@ -1,25 +1,25 @@
-# DELETE request trong HMAC request authentication
+# DELETE Requests in HMAC Request Authentication
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Trong chương **HTTP method**, bài **DELETE request** tập trung vào việc gửi và xác minh yêu cầu xóa tài nguyên HTTP khi API sử dụng HMAC request authentication. DELETE là một phương thức có ngữ nghĩa riêng: **không safe nhưng idempotent theo HTTP semantics**. Điều đó không đồng nghĩa DELETE luôn an toàn để gửi lại, luôn trả cùng status hay có thể bỏ qua kiểm tra chữ ký và chống replay.
+In the **HTTP method** chapter, the **DELETE request** lesson focuses on sending and verifying HTTP resource deletion requests when an API uses HMAC request authentication. DELETE is a method with distinct semantics: **unsafe yet idempotent under HTTP semantics**. That does not mean DELETE is always safe to resend, always returns the same status, or can skip signature verification and replay protection.
 
-Bài thuộc module `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`: thiết kế xác thực HTTP request bằng **shared secret** và **canonical request** có phương thức, URI, header hoặc body theo hợp đồng ký; thực hành xác minh HMAC, chống replay bằng timestamp/nonce, quản lý key rotation, kiểm thử proxy/gateway và phân biệt xác thực với phân quyền.
+This lesson belongs to the `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION` module: designing HTTP request authentication using a **shared secret** and a **canonical request** containing the method, URI, headers, or body per signing contract; practicing HMAC verification, replay protection with timestamp/nonce, key rotation management, proxy/gateway testing, and distinguishing authentication from authorization.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **DELETE**, **xóa logic**, **xóa vật lý**, **idempotency** và **replay protection**.
-- Giải thích vì sao phương thức `DELETE` và URI đích **phải nằm trong dữ liệu được ký**.
-- Thiết kế một hợp đồng HMAC cụ thể cho DELETE **không có request body**, trong đó header điều kiện `If-Match` cũng được bảo vệ bằng MAC.
-- Viết Java 17 dùng `Mac`/`SecretKeySpec` để ký và xác minh DELETE, thử sửa method, URI hoặc ETag sau khi ký.
-- Thiết kế xác minh tại server với timestamp/nonce, credential theo `(clientId, keyId)`, audience, kiểm tra quyền trên tài nguyên và chính sách rotation.
-- Kiểm thử retry, gateway rewrite, method override, precondition, trạng thái phản hồi và các tình huống hai request xóa cạnh tranh.
+- Distinguish **DELETE**, **logical deletion**, **physical deletion**, **idempotency**, and **replay protection**.
+- Explain why the `DELETE` method and target URI **must be included in the signed data**.
+- Design a concrete HMAC contract for a **bodyless** DELETE in which the conditional header `If-Match` is also MAC-protected.
+- Write Java 17 using `Mac`/`SecretKeySpec` to sign and verify DELETE, testing tampering with method, URI, or ETag after signing.
+- Design server-side verification with timestamp/nonce, credentials scoped by `(clientId, keyId)`, audience, resource permission checks, and rotation policies.
+- Test retries, gateway rewrites, method overrides, preconditions, response status codes, and concurrent deletion scenarios.
 
-## 1. DELETE thực sự có nghĩa gì trong HTTP?
+## 1. What does DELETE actually mean in HTTP?
 
-Phương thức `DELETE` yêu cầu máy chủ **loại bỏ liên kết giữa tài nguyên đích và chức năng hiện tại của nó**. Cách API thực hiện điều đó tùy thiết kế: xóa record, đánh dấu soft delete, lên lịch xóa bất đồng bộ hoặc ngừng công bố một tài nguyên. HTTP không buộc server phải xóa dữ liệu vật lý khỏi mọi ổ đĩa/backup ngay tại thời điểm trả response.
+The `DELETE` method requests that the server **remove the association between the target resource and its current functionality**. How an API implements this depends on its design: deleting a record, marking a soft delete, scheduling asynchronous deletion, or unpublishing a resource. HTTP does not force the server to physically erase data from every disk/backup immediately upon sending the response.
 
-Ví dụ:
+Example:
 
 ```http
 DELETE /v1/orders/ord-381 HTTP/1.1
@@ -27,37 +27,37 @@ Host: orders.example.test
 Authorization: <placeholder-for-other-auth-if-present>
 ```
 
-Đối với API dùng HMAC, cơ chế chứng minh bên gọi không phải một header bearer `Authorization` bất kỳ theo ví dụ trên; thay vào đó client có thể gửi `X-Client-Id`, `X-Key-Id` và MAC trên canonical request. Điều quan trọng là **xác minh đúng thao tác DELETE trên đúng tài nguyên** trước khi thực hiện.
+For an API using HMAC, the mechanism proving the caller is not an arbitrary bearer `Authorization` header as in the example above; instead, the client may send `X-Client-Id`, `X-Key-Id`, and a MAC over the canonical request. What matters is **verifying the exact DELETE operation on the exact resource** before executing it.
 
-### 1.1. DELETE không safe nhưng idempotent
+### 1.1. DELETE is unsafe yet idempotent
 
-| Thuộc tính | DELETE | Ý nghĩa trong thực hành |
+| Property | DELETE | Practical implication |
 | --- | --- | --- |
-| **Safe** | Không | Request chủ đích làm thay đổi trạng thái tài nguyên. Không coi DELETE như GET chỉ đọc. |
-| **Idempotent** | Có theo HTTP semantics | Nhiều yêu cầu DELETE giống nhau có cùng **tác động dự định** như một yêu cầu, xét trên tài nguyên đích. |
-| **Response giống nhau khi lặp?** | Không được bảo đảm | Lần đầu có thể là `204`, lần sau `404`; tác động dự định vẫn idempotent. |
-| **Không có side effect khác?** | Không được bảo đảm | Audit log, metrics, events, cache invalidation hoặc các tác động phụ có thể xảy ra. |
-| **Không cần chống replay?** | **Sai** | HMAC còn hiệu lực vẫn có thể bị phát lại nếu không kiểm tra timestamp và nonce. |
-| **Không cần phân quyền?** | **Sai** | Một client có quyền đọc không nhất thiết có quyền xóa. |
+| **Safe** | No | Request intentionally alters resource state. Never treat DELETE like read-only GET. |
+| **Idempotent** | Yes under HTTP semantics | Multiple identical DELETE requests have the same **intended effect** on the target resource as a single request. |
+| **Same response when repeated?** | Not guaranteed | First call may return `204`, later calls `404`; the intended effect remains idempotent. |
+| **No other side effects?** | Not guaranteed | Audit logs, metrics, events, cache invalidation, or secondary side effects can occur. |
+| **No need for replay protection?** | **False** | A valid HMAC can still be replayed without timestamp and nonce checks. |
+| **No need for authorization?** | **False** | A client with read permission does not necessarily have delete permission. |
 
-Idempotency của DELETE mô tả **semantics của phương thức**, không phải lời hứa toàn bộ pipeline xử lý chỉ ghi một audit event, gửi một email hoặc chạy một job. Nếu ứng dụng làm nghiệp vụ tính phí trên mỗi DELETE, cần thiết kế riêng cách tránh side effect lặp.
+DELETE's idempotency describes the **semantics of the method**, not a promise that the entire processing pipeline writes only one audit event, sends one email, or runs one job. If the application performs billable work per DELETE, design dedicated controls to avoid duplicate side effects.
 
-### 1.2. DELETE có request body được không?
+### 1.2. Can DELETE have a request body?
 
-HTTP không cấm mọi byte content trên DELETE ở cấp truyền tải, nhưng **content trong DELETE không có semantics được định nghĩa chung** và không được mặc định làm thay đổi ý nghĩa hoặc đích của request. Một số implementation/proxy có thể từ chối request DELETE có content vì rủi ro xử lý không nhất quán hoặc request smuggling. Không tự gửi body trong DELETE trừ khi API **quy định tường minh** và client/server có thỏa thuận phù hợp.
+HTTP does not forbid all content bytes on DELETE at the framing level, yet **content in DELETE has no generally defined semantics** and must not implicitly change the request's meaning or target. Some implementations/proxies may reject DELETE requests with content due to inconsistent processing or request-smuggling risks. Do not send a body in DELETE unless the API **explicitly specifies it** and client/server share an appropriate agreement.
 
-Trong **hợp đồng thực hành của bài này**, chúng ta chọn quy tắc đơn giản:
+In **this lesson's practical contract**, we choose a simple rule:
 
-- DELETE **không có request body**.
-- `Content-Type` **không có mặt**, vì không gửi representation.
-- Hợp đồng vẫn đưa **SHA-256 của dãy byte body rỗng** vào canonical request để ràng buộc rõ việc “không có body”.
-- Nếu client gửi payload hoặc header `Content-Type` không phù hợp, điểm tiếp nhận từ chối thay vì lặng lẽ bỏ qua hoặc thay đổi ý nghĩa.
+- DELETE **has no request body**.
+- `Content-Type` **is absent**, because no representation is sent.
+- The contract still includes the **SHA-256 of an empty body byte array** in the canonical request to explicitly bind "no body."
+- If a client sends a payload or an inappropriate `Content-Type` header, the ingestion boundary rejects it rather than silently ignoring it or altering meaning.
 
-Nếu một API thật quy định DELETE với body JSON, phải xuất bản **hợp đồng khác**: cách đọc exact body bytes, Content-Type, hash body, size limit, content encoding và semantics được ký. Không lấy quy tắc bài thực hành này áp dụng cho mọi dịch vụ khác.
+If a real API defines DELETE with a JSON body, it must publish a **different contract** specifying how exact body bytes are read, `Content-Type`, body hash, size limits, content encoding, and signed semantics. Do not apply this exercise's rule blindly to every other service.
 
-## 2. Vì sao cần ký riêng phương thức DELETE?
+## 2. Why must the DELETE method be signed explicitly?
 
-Xem API:
+Consider this API:
 
 ```http
 GET    /v1/orders/ord-381
@@ -65,86 +65,86 @@ PUT    /v1/orders/ord-381
 DELETE /v1/orders/ord-381
 ```
 
-Ba request có **cùng URI** nhưng yêu cầu ba hành động khác nhau. Nếu HMAC chỉ ký path, query, timestamp và nonce, một bên sửa request trên đường đi có thể đổi method mà **không thay bất cứ trường nào đã ký**. MAC hợp lệ khi đó không chứng minh client thực sự yêu cầu xóa.
+Three requests share the **same URI** yet ask for three different actions. If HMAC signs only path, query, timestamp, and nonce, a party modifying the request in transit can swap the method **without changing any signed field**. A valid MAC then fails to prove the client actually requested deletion.
 
-Với method nằm trong canonical request:
+With the method included in the canonical request:
 
 ```text
-Client đã ký: DELETE
-              /v1/orders/ord-381
+Client signed: DELETE
+               /v1/orders/ord-381
 
-Server nhận:  GET
-              /v1/orders/ord-381
+Server got:    GET
+               /v1/orders/ord-381
 ```
 
-Chỉ một dòng method thay đổi cũng làm HMAC dự kiến khác đi với xác suất áp đảo nếu secret và thuật toán an toàn. Server phải tạo canonical request từ **method thực nhận** chứ không tin một chuỗi canonical do client tự khai.
+Changing even the method line alters the expected HMAC with overwhelming probability when the secret and algorithm are secure. The server must construct the canonical request from the **actually received method**, never trusting a canonical string self-reported by the client.
 
-### 2.1. Chính sách viết hoa và method override
+### 2.1. Casing policy and method override
 
-HTTP method token phân biệt hoa và thường. Các phương thức tiêu chuẩn dùng `DELETE` chứ không phải `delete`. Vì thế hợp đồng mẫu chỉ chấp nhận chính xác `DELETE`, không tự động gọi `toUpperCase()` rồi ký/verify một giá trị đã bị sửa.
+HTTP method tokens are case-sensitive. Standard methods use `DELETE`, not `delete`. Therefore the sample contract accepts only exact `DELETE`, never automatically calling `toUpperCase()` and signing/verifying a modified value.
 
-Một số framework hỗ trợ method override:
+Some frameworks support method override:
 
 ```http
 POST /v1/orders/ord-381 HTTP/1.1
 X-HTTP-Method-Override: DELETE
 ```
 
-Nếu HMAC chỉ xác minh `POST` trước khi middleware đổi thành DELETE, handler có thể xóa tài nguyên dưới một request ban đầu **không được ràng buộc rõ với hành động xóa cuối cùng**. Với API HMAC M2M:
+If HMAC verifies only `POST` before middleware switches it to DELETE, the handler could delete the resource under an initial request **not explicitly bound to the final deletion action**. For M2M HMAC APIs:
 
-1. **Ưu tiên tắt method override** trên endpoint xác thực bằng chữ ký và từ chối `X-HTTP-Method-Override` hoặc tham số `_method`.
-2. Nếu nghiệp vụ buộc dùng override, phải định nghĩa một hợp đồng bảo vệ **transport method** và **effective method** (hoặc thực hiện xác minh tại ranh giới bảo đảm effective method bất biến), đồng thời phân quyền theo **hành động thực thi**.
-3. Chỉ tin header method gốc do **proxy đáng tin** tự thiết lập sau khi đã xóa header tương tự do client ngoài gửi.
+1. **Prefer disabling method override** on signature-authenticated endpoints and reject `X-HTTP-Method-Override` or `_method` parameters.
+2. If business requirements force override support, define a contract protecting both **transport method** and **effective method** (or verify at a boundary ensuring an immutable effective method), and authorize against the **executed action**.
+3. Trust original-method headers only when set by a **trusted proxy** after stripping any matching headers sent by external clients.
 
-**Bảo vệ method không có nghĩa được quyền xóa.** Sau khi xác thực chữ ký, server còn phải kiểm tra client có scope xóa trên đúng order, tenant và trạng thái nghiệp vụ hay không.
+**Protecting the method does not grant delete permission.** After verifying the signature, the server must still check whether the client holds delete scope on that specific order, tenant, and business state.
 
-## 3. Đối tượng cần bảo vệ khi ký DELETE
+## 3. What needs protection when signing DELETE?
 
-Đối với yêu cầu xóa, các thành phần dưới đây có ý nghĩa bảo mật đáng kể:
+For a deletion request, the following components carry significant security meaning:
 
-| Thành phần | Ví dụ | Vì sao phải bảo vệ? |
+| Component | Example | Why must it be protected? |
 | --- | --- | --- |
-| Method | `DELETE` | Xác nhận client yêu cầu thao tác xóa, không phải đọc/sửa. |
-| Raw request target | `/v1/orders/ord-381?tenant=merchant-42` | Chốt ID của tài nguyên và tenant được nhắm tới. |
-| Audience | `orders-api-prod` | Ngăn sử dụng lại request đã ký ở API/môi trường khác. |
-| Client ID | `partner-orders-prod` | Ràng buộc lời khai danh tính client vào MAC. |
-| Key ID | `key-2026-11` | Ràng buộc phiên bản credential vào MAC, hỗ trợ rotation. |
-| `If-Match` | `"rev-7"` | Chốt tiền điều kiện về phiên bản tài nguyên mà client muốn xóa. |
-| Body hash | SHA-256 của body rỗng | Chốt hợp đồng DELETE này **không có payload**. |
-| Timestamp | Epoch seconds | Giới hạn khoảng thời gian request được chấp nhận. |
-| Nonce | 16 byte ngẫu nhiên, Base64URL | Giúp server phát hiện request đã được dùng. |
-| Hợp đồng/thuật toán | `delete-v1`, `HMAC-SHA256` | Tránh nhầm cấu trúc ký hoặc thuật toán giữa các phiên bản. |
+| Method | `DELETE` | Confirms the client requested deletion, not read/modify. |
+| Raw request target | `/v1/orders/ord-381?tenant=merchant-42` | Pins the target resource ID and tenant. |
+| Audience | `orders-api-prod` | Prevents replaying signed requests against another API/environment. |
+| Client ID | `partner-orders-prod` | Binds the claimed client identity into the MAC. |
+| Key ID | `key-2026-11` | Binds credential version into the MAC, supporting rotation. |
+| `If-Match` | `"rev-7"` | Pins the precondition on the resource version the client intends to delete. |
+| Body hash | SHA-256 of empty body | Locks this DELETE contract to **no payload**. |
+| Timestamp | Epoch seconds | Bounds the request's acceptance time window. |
+| Nonce | 16 random bytes, Base64URL | Enables the server to detect already-used requests. |
+| Contract/algorithm | `delete-v1`, `HMAC-SHA256` | Prevents confusion of signing layout or algorithms across versions. |
 
-Trong hợp đồng này, `Host` không được ký. Thay vào đó, server dựa vào audience `orders-api-prod` **từ cấu hình đáng tin**, đã gắn với credential trong registry. Nếu deployment cần ràng buộc host/authority thực tế, hãy đưa ra quy tắc ký rõ ràng cho trường đó; không tin bừa `X-Forwarded-Host` từ internet.
+In this contract, `Host` is not signed. Instead, the server relies on the `orders-api-prod` audience **from trusted configuration**, already bound to the credential in the registry. If a deployment needs to bind the actual host/authority, define an explicit signing rule for that field; never blindly trust `X-Forwarded-Host` from the Internet.
 
-### 3.1. `If-Match` giải quyết vấn đề gì?
+### 3.1. What problem does `If-Match` solve?
 
-Giả sử người dùng nhìn thấy order ở phiên bản `"rev-7"` và bấm xóa. Trước khi DELETE đến server, một tiến trình khác cập nhật order thành `"rev-8"`. Nếu xóa vô điều kiện, client có thể xóa một tài nguyên đã thay đổi sau khi người dùng quyết định.
+Suppose a user sees an order at version `"rev-7"` and clicks delete. Before the DELETE arrives at the server, another process updates the order to `"rev-8"`. If deletion is unconditional, the client may delete a resource that changed after the user made their decision.
 
-Khi API dùng **conditional request**:
+When the API uses a **conditional request**:
 
 ```http
 DELETE /v1/orders/ord-381 HTTP/1.1
 If-Match: "rev-7"
 ```
 
-server kiểm tra precondition theo HTTP semantics bằng **strong comparison**. Nếu current ETag không còn khớp, server thường trả **`412 Precondition Failed`** thay vì xóa. Nếu API yêu cầu tiền điều kiện nhưng client bỏ `If-Match`, server có thể trả **`428 Precondition Required`**.
+the server checks the precondition under HTTP semantics via **strong comparison**. If the current ETag no longer matches, the server usually returns **`412 Precondition Failed`** instead of deleting. If the API requires a precondition and the client omits `If-Match`, the server may return **`428 Precondition Required`**.
 
-**HMAC phải ký `If-Match`** nếu endpoint dựa vào header này để tránh xóa nhầm phiên bản. Nếu không, attacker có thể thay `If-Match: "rev-7"` thành `If-Match: *` để làm lỏng tiền điều kiện mà chữ ký trên method/URI vẫn khớp.
+**HMAC must sign `If-Match`** if the endpoint relies on this header to prevent deleting the wrong version. Otherwise, an attacker could change `If-Match: "rev-7"` to `If-Match: *` to weaken the precondition while the signature over method/URI still passes.
 
-Trong hợp đồng `delete-v1` minh họa, để đơn giản và giảm mơ hồ, `If-Match` là **bắt buộc**, chứa đúng **một strong ETag dạng quoted opaque-tag** có ký tự ASCII an toàn theo chính sách ví dụ; không hỗ trợ wildcard, weak ETag `W/"..."` hay danh sách nhiều ETag. Đây là ràng buộc của API mẫu, **không phải** giới hạn của HTTP `If-Match` nói chung.
+In the illustrative `delete-v1` contract, to keep things simple and reduce ambiguity, `If-Match` is **mandatory** and contains **a single strong ETag as a quoted opaque-tag** with safe ASCII characters per the example policy; wildcards, weak ETags `W/"..."`, or lists of multiple ETags are not supported. This is a constraint of the sample API, **not** a limitation of HTTP `If-Match` in general.
 
-### 3.2. Xóa có điều kiện vẫn cần phân quyền
+### 3.2. Conditional deletion still requires authorization
 
-Nếu `If-Match` khớp nhưng client không được phép xóa order của tenant `merchant-42`, server phải từ chối ở tầng **authorization**. ETag chỉ bảo vệ trạng thái mà client đã quan sát; nó **không phải credential**, cũng không chứng minh quyền sở hữu tài nguyên.
+If `If-Match` matches yet the client is not authorized to delete orders for tenant `merchant-42`, the server must deny at the **authorization** layer. An ETag merely guards the state the client observed; it is **not a credential**, nor does it prove resource ownership.
 
-Trong luồng thực tế, thứ tự chi tiết giữa precondition và authorization phải tránh lộ thông tin về tài nguyên không được cấp quyền. Một thiết kế hợp lý là xác thực HMAC trước, xác định tài nguyên/tenant, kiểm tra quyền, rồi áp dụng precondition ngay sát thao tác thay đổi, tốt nhất có kiểm tra nguyên tử trong transaction.
+In real flows, the exact ordering between preconditions and authorization must avoid leaking information about unauthorized resources. A sound design verifies HMAC first, resolves the resource/tenant, checks permissions, and then evaluates the precondition right alongside the mutation—ideally atomically inside a transaction.
 
-## 4. Hợp đồng canonical request `delete-v1`
+## 4. The `delete-v1` canonical request contract
 
-Không có canonical request HMAC phổ quát cho mọi API. Hợp đồng bên dưới là **ví dụ giáo dục cụ thể** dành cho DELETE không có body, yêu cầu `If-Match` và HMAC-SHA256.
+There is no universal HMAC canonical request across all APIs. The contract below is a **concrete educational example** for bodyless DELETE requiring `If-Match` and HMAC-SHA256.
 
-### 4.1. HTTP request minh họa
+### 4.1. Illustrative HTTP request
 
 ```http
 DELETE /v1/orders/ord-381?tenant=merchant-42 HTTP/1.1
@@ -159,9 +159,9 @@ X-Signature: <base64url-hmac-sha256>
 
 ```
 
-Request ở ví dụ **không có payload**; dòng trống sau header chỉ là ranh giới kết thúc header HTTP/1.1. `X-Signature` phải được client tính đúng, không gửi chuỗi placeholder. Timestamp trên là minh họa cố định, **không hợp lệ mãi**; request thực phải dùng thời gian hiện tại.
+The example request **has no payload**; the blank line after the headers merely marks the end of the HTTP/1.1 header section. `X-Signature` must be computed properly by the client—never send the placeholder string. The timestamp above is a fixed illustration and is **not permanently valid**; real requests must use the current time.
 
-Hợp đồng ký có **11 dòng** UTF-8, ngăn cách bằng đúng một LF (`\n`) và **không có LF ở cuối**:
+The signing contract has **11 UTF-8 lines**, separated by a single LF (`\n`) and **no trailing LF**:
 
 ```text
 HMAC-SHA256
@@ -177,21 +177,21 @@ DELETE
 ZNtbmRw-5vR3NDGWFafXLg
 ```
 
-| Dòng | Thành phần | Nguồn đáng tin/định dạng |
+| Line | Component | Trusted source / format |
 | --- | --- | --- |
-| 1 | `HMAC-SHA256` | Nhãn thuật toán cố định của hợp đồng; JCA dùng `HmacSHA256`. |
-| 2 | `delete-v1` | Phiên bản cố định, tránh nhập nhằng với hợp đồng cho method khác. |
-| 3 | `orders-api-prod` | Audience do client/server cấu hình và server đối chiếu registry. |
-| 4 | `partner-orders-prod` | `X-Client-Id` từ request, **chưa tin cậy** trước xác minh. |
-| 5 | `key-2026-11` | `X-Key-Id`, tra cặp `(clientId, keyId)` từ registry. |
-| 6 | `DELETE` | Method thực tế được nhận, không phải do header override quyết định. |
-| 7 | Raw target | Path + query **nguyên dạng tại trust boundary** của verifier. |
-| 8 | `"rev-7"` | Giá trị `If-Match` đã kiểm tra, chỉ bỏ OWS hai đầu theo hợp đồng. |
-| 9 | Base64URL(SHA-256(empty body)) | Hằng 43 ký tự, xác nhận không có body. |
-| 10 | Epoch seconds | Dạng số ASCII được ký. |
-| 11 | Nonce | Base64URL không padding của 16 byte ngẫu nhiên được ký. |
+| 1 | `HMAC-SHA256` | Fixed contract algorithm label; JCA uses `HmacSHA256`. |
+| 2 | `delete-v1` | Fixed version, avoiding ambiguity with contracts for other methods. |
+| 3 | `orders-api-prod` | Audience configured on client/server and verified by server against registry. |
+| 4 | `partner-orders-prod` | `X-Client-Id` from request, **untrusted** until verified. |
+| 5 | `key-2026-11` | `X-Key-Id`, looks up `(clientId, keyId)` pair in registry. |
+| 6 | `DELETE` | Actual received method, not determined by an override header. |
+| 7 | Raw target | Path + query **verbatim at the verifier's trust boundary**. |
+| 8 | `"rev-7"` | Validated `If-Match` value, trimming only leading/trailing OWS per contract. |
+| 9 | Base64URL(SHA-256(empty body)) | 43-character constant confirming no body. |
+| 10 | Epoch seconds | Signed ASCII numeric form. |
+| 11 | Nonce | Signed unpadded Base64URL of 16 random bytes. |
 
-**Body rỗng** có SHA-256 chuẩn:
+**Empty body** has the standard SHA-256:
 
 ```text
 SHA256(empty bytes) in hex:
@@ -201,28 +201,28 @@ Base64URL_no_padding(SHA256(empty bytes)):
 47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU
 ```
 
-Đây là hash công khai của dãy byte rỗng, **không phải secret hay chữ ký HMAC**. Bên nhận vẫn phải xác minh HMAC trên canonical request với shared secret đã đăng ký.
+This is the public hash of an empty byte array, **not a secret or HMAC signature**. The receiver must still verify the HMAC over the canonical request with the registered shared secret.
 
-### 4.2. Quy tắc canonicalization phải công bố cụ thể
+### 4.2. Canonicalization rules must be explicitly published
 
-1. **Method:** chỉ nhận exact token `DELETE` ở endpoint này; không tự lowercase/uppercase hay override.
-2. **Raw target:** bắt đầu bằng `/`, gồm path và query (kể cả dấu `?` nếu có), giữ nguyên percent-encoding, slash và thứ tự query. Hợp đồng mẫu không hỗ trợ URI fragment, absolute-form hay ký tự điều khiển trong target.
-3. **`If-Match`:** đúng một header, sau khi bỏ ASCII space/tab ở hai đầu phải là một strong ETag dạng `"rev-7"` hoặc opaque-tag được cho phép. Không tự loại dấu ngoặc kép, unescape hoặc đổi nội dung ETag.
-4. **Body:** chính xác zero bytes. Không gửi `Content-Type`. `Content-Encoding` chỉ được vắng mặt hoặc `identity` theo chính sách kiểm thử. Từ chối request có body; không “ký body rỗng nhưng sau đó vẫn parse payload”.
-5. **Các ID:** `clientId`, `keyId` có cú pháp, giới hạn chiều dài và được đưa vào canonical request; key bắt buộc thuộc đúng client và audience.
-6. **Timestamp:** Unix epoch seconds thập phân, không dấu `+`, không khoảng trắng. Kiểm tra cửa sổ chấp nhận, chẳng hạn ±300 giây với đồng hồ server.
-7. **Nonce:** ít nhất 128 bit ngẫu nhiên; ví dụ dùng Base64URL không padding của đúng 16 byte, từ chối biểu diễn sai chuẩn hoặc trùng nonce.
-8. **Dấu phân cách:** các trường không được chứa CR/LF; ghép bằng một ký tự LF duy nhất và không có LF cuối. Dùng UTF-8, không dùng `System.lineSeparator()`.
-9. **Chữ ký:** tính `HMAC-SHA256(secretBytes, UTF8(canonical))`, mã hóa MAC thành Base64URL không padding (32 byte → 43 ký tự). `X-Signature` không nằm trong canonical request.
-10. **Header trùng:** từ chối `If-Match`, `X-Client-Id`, `X-Key-Id`, `X-Timestamp`, `X-Nonce` hoặc `X-Signature` trùng hay mơ hồ ở điểm tiếp nhận, kể cả khi khác chữ hoa/thường.
+1. **Method:** accept only the exact token `DELETE` on this endpoint; never auto-lowercase/uppercase or override.
+2. **Raw target:** starts with `/`, includes path and query (including `?` if present), preserving percent-encoding, slashes, and query order. The sample contract does not support URI fragments, absolute-form, or control characters in the target.
+3. **`If-Match`:** exactly one header; after stripping leading/trailing ASCII space/tab, it must be a strong ETag such as `"rev-7"` or an allowed opaque-tag. Never strip quotes, unescape, or alter the ETag content.
+4. **Body:** strictly zero bytes. Do not send `Content-Type`. `Content-Encoding` may only be absent or `identity` per test policy. Reject requests carrying a body; never "sign an empty body yet still parse a payload."
+5. **IDs:** `clientId` and `keyId` have syntax and length bounds and are included in the canonical request; the key must belong to the exact client and audience.
+6. **Timestamp:** decimal ASCII Unix epoch seconds, no `+` sign, no whitespace. Check acceptance window, e.g., ±300 seconds against server clock.
+7. **Nonce:** at least 128 random bits; e.g., unpadded Base64URL of exactly 16 bytes; reject non-canonical encodings or reused nonces.
+8. **Delimiters:** fields must not contain CR/LF; join with a single LF character and no trailing LF. Use UTF-8, never `System.lineSeparator()`.
+9. **Signature:** compute `HMAC-SHA256(secretBytes, UTF8(canonical))`, encode MAC as unpadded Base64URL (32 bytes -> 43 characters). `X-Signature` is omitted from the canonical request.
+10. **Duplicate headers:** reject duplicate or ambiguous `If-Match`, `X-Client-Id`, `X-Key-Id`, `X-Timestamp`, `X-Nonce`, or `X-Signature` at the ingestion point, regardless of case differences.
 
-Lưu ý: canonicalization không tự giải quyết các trường hợp gateway/backend **diễn giải query key trùng khác nhau**. Nếu không có nhu cầu hỗ trợ, API DELETE nhạy cảm nên từ chối tham số trùng thay vì cho mỗi tầng chọn một giá trị.
+Note: canonicalization does not automatically resolve cases where gateway and backend **interpret duplicate query keys differently**. Unless needed, sensitive DELETE APIs should reject duplicate parameters rather than letting each layer pick a value.
 
-## 5. Java 17: ký và xác minh DELETE có `If-Match`
+## 5. Java 17: signing and verifying DELETE with `If-Match`
 
-Ví dụ dưới đây dùng JDK 17+, tự chứa và không cần framework. Nó mô phỏng client/server có cùng secret để minh họa **dữ liệu được HMAC bảo vệ**; chưa triển khai HTTP parser, database, nonce store hay authorization production.
+The example below uses JDK 17+, is self-contained, and needs no framework. It simulates client/server sharing a secret to demonstrate **what data HMAC protects**; it does not implement an HTTP parser, database, nonce store, or production authorization.
 
-Lưu file ví dụ riêng trong môi trường học (không phải trong module dữ liệu bài này) với tên `DeleteRequestHmacDemo.java` nếu muốn chạy thử:
+Save the example separately in a learning environment (not inside this lesson's data module) as `DeleteRequestHmacDemo.java` if you want to run it:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -298,7 +298,7 @@ public final class DeleteRequestHmacDemo {
             throw new IllegalArgumentException("Invalid raw target");
         }
 
-        // Ví dụ chỉ cho phép một strong ETag đơn giản.
+        // Example permits only a single simple strong ETag.
         String ifMatch = request.ifMatch() == null
                 ? "" : trimOws(request.ifMatch());
         if (!ifMatch.matches("\"[A-Za-z0-9._-]{1,80}\"")) {
@@ -330,7 +330,7 @@ public final class DeleteRequestHmacDemo {
                 throw new IllegalArgumentException("Invalid canonical field");
             }
         }
-        return String.join("\n", fields); // 11 dòng, không LF cuối.
+        return String.join("\n", fields); // 11 lines, no trailing LF.
     }
 
     static byte[] mac(byte[] secretBytes, String canonical)
@@ -428,7 +428,7 @@ public final class DeleteRequestHmacDemo {
 }
 ```
 
-Kết quả mong đợi:
+Expected output:
 
 ```text
 Original DELETE valid: true
@@ -437,24 +437,24 @@ Changed If-Match valid: false
 Changed method valid: false
 ```
 
-**Diễn giải:** code dùng `MessageDigest.getInstance("SHA-256")` để hash body rỗng, `Mac.getInstance("HmacSHA256")` cùng `SecretKeySpec` để tính HMAC. `canonical(...)` ký rõ method DELETE, raw target và `If-Match`. Nếu thay URI, thay ETag hoặc thay method sau khi ký, phía server tính MAC trên dữ liệu khác và trả false.
+**Explanation:** the code uses `MessageDigest.getInstance("SHA-256")` to hash the empty body and `Mac.getInstance("HmacSHA256")` with `SecretKeySpec` to compute the HMAC. `canonical(...)` explicitly signs the `DELETE` method, raw target, and `If-Match`. If the URI, ETag, or method is altered after signing, the server computes the MAC over different data and returns `false`.
 
-Đây **không phải bộ xác thực HTTP hoàn chỉnh**: `verifyMac(...)` không truy cập registry, không xác minh timestamp có mới, không claim nonce, không kiểm tra key bị thu hồi, không đọc header trực tiếp từ HTTP server và không kiểm tra authorization. Trong triển khai thật, server phải tự xây dựng dữ liệu từ **request thực nhận**, kiểm tra header trùng, body thực tế và các chính sách trước khi tạo principal.
+This **is not a complete HTTP authenticator**: `verifyMac(...)` does not query a registry, verify timestamp freshness, claim a nonce, check for revoked keys, read headers directly from an HTTP server, or verify authorization. In a real implementation, the server must construct the inputs from the **actually received request**, check duplicate headers, actual body, and policies before establishing a principal.
 
-### 5.1. Đọc request thật trong Java/Spring cần lưu ý gì?
+### 5.1. What to watch out for when reading real requests in Java/Spring?
 
-Khi tích hợp với Servlet hoặc Spring:
+When integrating with Servlet or Spring:
 
-- `HttpServletRequest.getMethod()` cung cấp method do container thấy; kiểm tra các filter override có chạy trước HMAC verifier hay không.
-- Lấy **raw path/query** từ điểm tiếp nhận có khả năng bảo toàn byte theo hợp đồng. Không tự ghép lại từ path variables đã decode hoặc request URL đã bị gateway rewrite.
-- Lấy `If-Match` với chính sách **chỉ một giá trị**, không âm thầm chấp nhận hai header mâu thuẫn. Header name không phân biệt hoa/thường, nhưng ETag value phải được xử lý theo semantics và hợp đồng.
-- Ràng buộc `Content-Length`/`Transfer-Encoding` với parser HTTP an toàn; ngăn request smuggling. Đừng bỏ qua payload nếu hợp đồng DELETE cấm body.
-- Không coi header `X-Client-Id` hoặc `X-Role` là principal thật trước khi verify. Sau khi xác minh, tạo `Authentication`/principal từ registry và đưa vào security context theo framework.
-- Tránh gọi cùng một `Mac` mutable từ nhiều thread. Tạo `Mac` riêng cho mỗi phép tính hoặc quản lý instance an toàn.
+- `HttpServletRequest.getMethod()` gives the method seen by the container; verify whether any override filters run before the HMAC verifier.
+- Obtain the **raw path/query** from an ingestion point capable of preserving exact bytes per contract. Do not reconstruct it from decoded path variables or a gateway-rewritten request URL.
+- Read `If-Match` under a **single-value-only** policy rather than silently accepting two conflicting headers. Header names are case-insensitive, while the ETag value must follow HTTP semantics and the contract.
+- Constrain `Content-Length`/`Transfer-Encoding` with a strict HTTP parser to prevent request smuggling. Never ignore a payload when the DELETE contract forbids a body.
+- Never treat `X-Client-Id` or `X-Role` headers as the real principal prior to verification. Only after verification, construct the `Authentication`/principal from the registry and place it into the framework's security context.
+- Avoid invoking a mutable `Mac` instance across multiple threads. Create a fresh `Mac` per calculation or manage instances safely.
 
-## 6. Luồng xác minh DELETE ở server
+## 6. Server-side verification flow for DELETE
 
-Một endpoint xóa nhạy cảm nên đặt **authentication**, **replay protection**, **authorization**, **precondition** và **thao tác xóa nguyên tử** thành các lớp rõ ràng:
+A sensitive deletion endpoint should layer **authentication**, **replay protection**, **authorization**, **precondition**, and **atomic deletion** clearly:
 
 ```mermaid
 sequenceDiagram
@@ -466,52 +466,52 @@ sequenceDiagram
     participant N as Shared nonce store
     participant D as Order service/DB
     C->>G: DELETE + If-Match + clientId/keyId + timestamp/nonce + MAC
-    G->>A: Forward đúng raw target, method, signed headers
-    A->>A: Validate cú pháp, no-body, canonical delete-v1
-    A->>K: Lookup (clientId, keyId) và audience
-    K-->>A: Credential và quyền đã đăng ký
-    A->>A: Verify HMAC và cửa sổ timestamp
-    alt MAC sai hoặc key không hợp lệ
+    G->>A: Forward exact raw target, method, signed headers
+    A->>A: Validate syntax, no-body, canonical delete-v1
+    A->>K: Lookup (clientId, keyId) and audience
+    K-->>A: Credential and registered permissions
+    A->>A: Verify HMAC and timestamp window
+    alt Invalid MAC or invalid key
         A-->>C: 401 Unauthorized
-    else HMAC hợp lệ
-        A->>N: Claim nonce nguyên tử
-        alt Nonce đã dùng
+    else Valid HMAC
+        A->>N: Atomic nonce claim
+        alt Nonce already used
             N-->>A: Replay
             A-->>C: 401 Unauthorized
-        else Nonce mới
-            N-->>A: Claim thành công
+        else Fresh nonce
+            N-->>A: Claim succeeded
             A->>D: Authenticated principal + DELETE target + If-Match
-            D->>D: Kiểm tra scope, tenant, resource
-            alt Không có quyền
+            D->>D: Check scope, tenant, resource
+            alt Unauthorized
                 D-->>C: 403 Forbidden
-            else Có quyền
-                D->>D: So strong ETag và xóa có điều kiện, atomic
-                alt ETag không khớp
+            else Authorized
+                D->>D: Compare strong ETag and delete conditionally, atomically
+                alt ETag mismatch
                     D-->>C: 412 Precondition Failed
-                else ETag khớp
-                    D-->>C: 204 No Content hoặc phản hồi API đã quy định
+                else ETag matched
+                    D-->>C: 204 No Content or specified API response
                 end
             end
         end
     end
 ```
 
-Các điểm kỹ thuật cần nhớ:
+Technical points to remember:
 
-1. **Validate request:** method, body, Content-Type, URI, `If-Match`, cú pháp header, giới hạn kích thước; từ chối các biểu diễn trùng/mơ hồ. Chưa cấp danh tính cho request.
-2. **Tra khóa:** lấy credential từ registry theo `(clientId, keyId)`, kiểm tra client/key còn hiệu lực, đúng audience/thuật toán. Secret không được lấy từ header người gọi.
-3. **Xác minh MAC:** server tự dựng canonical 11 dòng; dùng HMAC-SHA256 và so sánh MAC theo byte bằng `MessageDigest.isEqual`. Không tự fallback sang key/algorithm khác để cố tìm chữ ký khớp.
-4. **Chống replay:** timestamp ký kèm request và phải trong cửa sổ quy định; sau khi MAC đúng, dùng kho nonce chung với thao tác nguyên tử (`SET key value NX EX` hoặc tương đương). Nonce đã claim thì từ chối.
-5. **Tạo principal:** chỉ sau bước xác thực đầy đủ, lấy scopes/tenants từ registry. Không tin `X-Scope` hoặc tên tenant vì chúng xuất hiện trong request.
-6. **Authorization:** kiểm tra `orders:delete`, ownership/tenant, business state và đối tượng cụ thể. Không để thành công MAC là quyền xóa mặc định.
-7. **Conditional delete:** kiểm tra `If-Match` theo strong ETag ở thời điểm thay đổi. Một cách thường dùng là update/delete **có điều kiện trong cùng transaction**, tránh race giữa đọc phiên bản và thao tác xóa.
+1. **Validate request:** method, body, Content-Type, URI, `If-Match`, header syntax, size limits; reject duplicate/ambiguous representations. Do not assign an identity yet.
+2. **Look up key:** retrieve credential from the registry by `(clientId, keyId)`, check client/key active status, matching audience/algorithm. Secret never comes from caller headers.
+3. **Verify MAC:** server builds the 11-line canonical request itself; compute HMAC-SHA256 and compare MAC bytes with `MessageDigest.isEqual`. Never fall back to other keys/algorithms trying to find a match.
+4. **Prevent replay:** timestamp is signed with the request and must be within the allowed window; after valid MAC, use a shared nonce store with an atomic operation (`SET key value NX EX` or equivalent). Reject already-claimed nonces.
+5. **Create principal:** only after full authentication, load scopes/tenants from the registry. Never trust `X-Scope` or a tenant name merely because it appeared in the request.
+6. **Authorization:** verify `orders:delete`, ownership/tenant, business state, and the specific target object. Never treat MAC success as default delete permission.
+7. **Conditional delete:** verify `If-Match` against the strong ETag at mutation time. A common approach is a **conditional update/delete within the same transaction**, avoiding races between reading the version and performing the delete.
 
-### 6.1. Ví dụ về kiểm tra precondition nguyên tử
+### 6.1. Example of an atomic precondition check
 
-Trong cơ sở dữ liệu có soft delete, một cách triển khai đơn giản có thể kiểm tra phiên bản ngay trong lệnh cập nhật:
+In a database using soft delete, a simple implementation can check the version directly inside the update statement:
 
 ```sql
--- Minh họa: đã xác thực client và kiểm tra quyền trước khi chạy.
+-- Illustration: client already authenticated and authorized before running.
 UPDATE orders
 SET deleted_at = CURRENT_TIMESTAMP, version = version + 1
 WHERE id = :order_id
@@ -520,164 +520,163 @@ WHERE id = :order_id
   AND deleted_at IS NULL;
 ```
 
-Nếu số hàng bị ảnh hưởng bằng 0, server cần phân loại theo chính sách: tài nguyên không tồn tại/đã xóa, phiên bản không khớp hoặc không được phép truy cập. **Không trả chi tiết gây lộ sự tồn tại tài nguyên của tenant khác**. Đây chỉ là một mô hình cho ETag dựa trên version; hệ thống phải có mapping ETag ↔ version an toàn và kiểm tra theo HTTP precondition semantics.
+If affected rows equal 0, the server must classify the reason per policy: non-existent/already-deleted resource, version mismatch, or unauthorized access. **Do not return details that leak the existence of another tenant's resource.** This is only one version-based ETag model; the system must maintain a safe ETag <-> version mapping and enforce HTTP precondition semantics.
 
-Nếu handler chỉ đọc ETag rồi chạy DELETE vô điều kiện ở bước sau, cập nhật đồng thời có thể lọt vào khoảng trống **time-of-check/time-of-use**. Bảo vệ ở transaction/locking hoặc điều kiện UPDATE/DELETE để xử lý đúng cạnh tranh.
+If the handler reads the ETag first and then runs an unconditional DELETE in a subsequent step, concurrent updates can slip into the **time-of-check/time-of-use** gap. Guard via transaction/locking or conditional UPDATE/DELETE to handle concurrency properly.
 
-### 6.2. Timestamp, nonce và vòng đời khóa
+### 6.2. Timestamp, nonce, and key lifecycle
 
-Một chính sách ví dụ chấp nhận timestamp lệch **±300 giây** so với đồng hồ server đã đồng bộ. Nonce cần đủ entropy (chẳng hạn 128 bit), được ký cùng timestamp và lưu theo phạm vi `(audience, clientId, keyId, nonce)` với thao tác **claim một lần**.
+An example policy accepts timestamps within **±300 seconds** of a synchronized server clock. Nonces need sufficient entropy (e.g., 128 bits), are signed alongside the timestamp, and are stored scoped by `(audience, clientId, keyId, nonce)` with a **one-time claim** operation.
 
-Với cửa sổ ±300 giây, bản ghi nonce cần sống đủ lâu để che phủ thời gian request còn được chấp nhận, ví dụ khoảng **610 giây kể từ lúc claim**. Nếu có nhiều instance, không dùng cache nonce cục bộ; nếu kho nonce không khả dụng, không tự bỏ kiểm tra với API xóa nhạy cảm.
+With a ±300-second window, the nonce record must survive long enough to cover the entire span during which the request remains acceptable—for instance, around **610 seconds from claim time**. With multiple instances, never use a local nonce cache; if the nonce store is unavailable, never silently skip the check on sensitive delete APIs.
 
-Khi **key rotation**, client ID có thể giữ nguyên còn key ID/secret đổi. Server chỉ xác minh bằng key ID đang khai, có trạng thái `ACTIVE`/`RETIRING` trong thời gian chuyển tiếp hữu hạn, và từ chối `REVOKED` dù toán học HMAC tính ra vẫn khớp. Đổi secret **không** sửa được vấn đề proxy rewrite URI hoặc body parsing.
+During **key rotation**, the client ID can stay fixed while the key ID and secret change. The server verifies only with the declared key ID in `ACTIVE`/`RETIRING` state during a bounded transition period, and rejects `REVOKED` keys even if the HMAC matches mathematically. Changing secrets **does not** fix proxy URI rewrites or body-parsing discrepancies.
 
-## 7. DELETE idempotent nhưng replay vẫn nguy hiểm
+## 7. DELETE is idempotent, yet replay remains dangerous
 
-Hãy phân biệt ba tình huống sau:
+Distinguish these three cases:
 
-| Tình huống | HMAC | Chống replay | Hành vi nghiệp vụ |
+| Situation | HMAC | Replay protection | Business behavior |
 | --- | --- | --- | --- |
-| Gửi **nguyên request DELETE cũ** với cùng timestamp, nonce và MAC | MAC có thể còn khớp | **Từ chối nonce đã dùng** | Không thực thi DELETE lần nữa. |
-| Client gửi **DELETE mới** cùng resource, nhưng timestamp/nonce/MAC mới | MAC hợp lệ | Nonce mới nên có thể vượt bước replay | API kiểm tra quyền, precondition, trạng thái tài nguyên; có thể trả 404/412/204 theo hợp đồng. |
-| Client gửi **lệnh xóa khác** cho resource mới với nonce/MAC mới | MAC hợp lệ | Nonce mới | Authorization và business rule quyết định. |
+| Resending the **exact old DELETE request** with the same timestamp, nonce, and MAC | MAC may still match | **Rejects used nonce** | Does not execute DELETE again. |
+| Client sends a **new DELETE** for the same resource with new timestamp/nonce/MAC | Valid MAC | Fresh nonce, so it passes replay gate | API checks permissions, precondition, resource state; may return 404/412/204 per contract. |
+| Client sends a **different delete** for a new resource with new nonce/MAC | Valid MAC | Fresh nonce | Authorization and business rules decide. |
 
-Chống replay theo nonce không giải quyết việc **client cố ý gửi lại một yêu cầu nghiệp vụ mới**. Dù DELETE idempotent về tác động dự định trên tài nguyên, hệ thống có thể phát sự kiện xóa, chạy job, cập nhật audit hoặc tính chi phí theo số lần nhận. Nếu cần đảm bảo **một hành động nghiệp vụ duy nhất**, phải sử dụng thiết kế idempotency ở mức ứng dụng, ví dụ idempotency key được ký và lưu kết quả xử lý theo client/resource/operation, cùng transaction với dữ liệu cần thay đổi khi cần.
+Nonce-based replay prevention does not stop **a client from intentionally submitting a new business request**. Even though DELETE is idempotent in intended effect on the resource, the system might emit delete events, run jobs, write audits, or bill per call. If **a single business execution** must be guaranteed, use application-level idempotency design—such as a signed idempotency key storing the result per client/resource/operation within the same transaction as the state change when needed.
 
-### 7.1. Retry khi client không nhận response
+### 7.1. Retrying when the client misses the response
 
-Giả sử DELETE đã hoàn tất, server trả `204` nhưng kết nối mất trước khi client đọc được. Client không thể biết chắc request đã thành công.
+Suppose DELETE completed and the server sent `204`, but the connection dropped before the client read it. The client cannot be certain the request succeeded.
 
-- **Không phát lại nguyên chữ ký và nonce** rồi đòi verifier bỏ qua replay; quy trình đó sẽ bị từ chối.
-- Client có thể tạo nonce/timestamp mới và **ký một request mới**; kết quả có thể là 404 vì tài nguyên đã xóa, hoặc status khác theo hợp đồng.
-- Nếu API dùng `If-Match`, version cũ có thể không còn khớp ⇒ 412 hoặc tài nguyên đã biến mất ⇒ 404/410 theo chính sách.
-- Nếu ứng dụng cần xác nhận cuối cùng, có thể dùng API kiểm tra trạng thái (GET được phân quyền) hoặc idempotency key xử lý xuyên retry.
-- Nếu DELETE xử lý bất đồng bộ và trả `202`, cần một cơ chế theo dõi job và quyết định bảo mật cho việc truy vấn tiến độ.
+- **Do not replay the original signature and nonce** expecting the verifier to ignore replay; that will be rejected.
+- The client can create a fresh nonce/timestamp and **sign a new request**; the outcome may be `404` because the resource is already deleted, or another status per contract.
+- If the API uses `If-Match`, the old version may no longer match -> `412`, or the resource is gone -> `404/410` per policy.
+- If the application needs final confirmation, it can use an authorized status-check API (GET) or an idempotency key tracked across retries.
+- If DELETE runs asynchronously and returns `202`, provide a job-tracking mechanism with proper security checks on status polling.
 
-Đừng cho rằng DELETE idempotent đồng nghĩa có thể gửi request với nonce cũ vô hạn hoặc có thể bỏ quyền xác thực cho thao tác xóa.
+Never assume DELETE's idempotency allows sending requests with old nonces indefinitely or omitting authentication for deletions.
 
-### 7.2. Hai DELETE đến cùng lúc
+### 7.2. Two DELETEs arriving simultaneously
 
-Hai request **khác nonce** cùng nhắm vào một resource có thể đồng thời vượt qua lớp HMAC. Chống replay không phân xử đây là hai yêu cầu nghiệp vụ trùng nhau. Khi dùng `If-Match: "rev-7"` và cập nhật có điều kiện ở DB, thông thường chỉ một thao tác có thể chuyển resource khỏi version `rev-7`. Thao tác thứ hai sẽ được xử lý theo precondition/trạng thái thực tế, không tự ghi đè một thay đổi đã xảy ra.
+Two requests with **different nonces** targeting the same resource can pass the HMAC layer simultaneously. Replay protection does not arbitrate duplicate business requests. When using `If-Match: "rev-7"` with a conditional DB update, typically only one operation can transition the resource off version `rev-7`. The second operation will be handled according to the precondition/actual state without silently overwriting a committed change.
 
-Đây là lý do **If-Match + thao tác nguyên tử** xử lý cạnh tranh dữ liệu, còn **timestamp + nonce** xử lý phát lại của cùng request đã ký; hai cơ chế bổ sung nhưng không thay thế nhau.
+This is why **`If-Match` + atomic operations** handle data concurrency, whereas **timestamp + nonce** handle replay of the same signed request; the two mechanisms complement rather than replace one another.
 
-## 8. HTTP status code thường gặp với DELETE
+## 8. Common HTTP status codes for DELETE
 
-Không nên trả cùng một lỗi cho mọi tình huống, nhưng cũng cần tránh tiết lộ tài nguyên nhạy cảm cho caller chưa được phân quyền.
+Do not return the exact same error for every condition, yet also avoid leaking sensitive resource information to unauthorized callers.
 
-| Status | Ý nghĩa thường gặp với DELETE | Ví dụ |
+| Status | Typical meaning with DELETE | Example |
 | --- | --- | --- |
-| `200 OK` | Xóa thành công, response có representation mô tả kết quả. | Trả JSON tình trạng sau xóa theo hợp đồng API. |
-| `202 Accepted` | Đã nhận yêu cầu xóa nhưng công việc **chưa hoàn tất**. | Xóa dữ liệu lớn theo job; cung cấp đường theo dõi có phân quyền. |
-| `204 No Content` | Xóa đã có hiệu lực, response không có body. | Thành công đồng bộ không cần trả representation. |
-| `400 Bad Request` | Request sai cú pháp/hợp đồng. | Header ký trùng, body bị cấm, target không hợp lệ. |
-| `401 Unauthorized` | Thiếu/chưa đạt xác thực. | MAC sai, key bị thu hồi, nonce replay hoặc timestamp không hợp lệ theo chính sách mẫu. |
-| `403 Forbidden` | Caller xác thực được nhưng **không có quyền** xóa. | Thiếu `orders:delete` hoặc sai tenant. |
-| `404 Not Found` | Không tìm thấy resource hoặc API dùng 404 để không tiết lộ resource ngoài quyền. | Order đã xóa hoặc ID không có. |
-| `405 Method Not Allowed` | Endpoint không cho phép DELETE. | Route chỉ có GET; phản hồi nên có `Allow` theo HTTP semantics. |
-| `409 Conflict` | Yêu cầu xóa xung đột với trạng thái/quy tắc nghiệp vụ. | Order đang được quyết toán nên không được xóa. |
-| `410 Gone` | Tài nguyên đã không còn và server muốn thông báo trạng thái đó. | API có chính sách tombstone. |
-| `412 Precondition Failed` | `If-Match` không khớp trạng thái hiện tại. | Client ký `"rev-7"` nhưng resource ở `"rev-8"`. |
-| `428 Precondition Required` | API bắt buộc yêu cầu có precondition nhưng client không cung cấp. | Thiếu `If-Match` cho DELETE có điều kiện. |
+| `200 OK` | Deletion succeeded; response includes a representation describing the outcome. | Returns JSON post-delete status per API contract. |
+| `202 Accepted` | Delete request accepted, but work is **not yet complete**. | Large data purge via background job; expose authorized status endpoint. |
+| `204 No Content` | Deletion has taken effect; response has no body. | Synchronous success needing no response representation. |
+| `400 Bad Request` | Malformed request syntax/contract violation. | Duplicate signed header, forbidden body, invalid target. |
+| `401 Unauthorized` | Missing/failed authentication. | Bad MAC, revoked key, replayed nonce, or out-of-window timestamp per sample policy. |
+| `403 Forbidden` | Caller authenticated, but **lacks permission** to delete. | Missing `orders:delete` or wrong tenant. |
+| `404 Not Found` | Resource not found, or API returns 404 to avoid disclosing out-of-scope resources. | Already-deleted order or non-existent ID. |
+| `405 Method Not Allowed` | Endpoint does not allow DELETE. | Read-only route; response should include `Allow` per HTTP semantics. |
+| `409 Conflict` | Delete request conflicts with current business state/rules. | Order is currently settling and cannot be deleted. |
+| `410 Gone` | Resource no longer exists and server wishes to signal that state. | API uses tombstone policy. |
+| `412 Precondition Failed` | `If-Match` does not match current state. | Client signed `"rev-7"` while resource is at `"rev-8"`. |
+| `428 Precondition Required` | API requires a precondition and client omitted it. | Missing `If-Match` on conditional DELETE. |
 
-HTTP status chỉ là **kết quả giao thức**; cách chuyển một điều kiện nghiệp vụ thành status cụ thể cần được định nghĩa trong API contract. Với tenant ngoài quyền, có thể chọn 404 để giảm khả năng dò tài nguyên theo chính sách, nhưng không được bỏ kiểm tra quyền.
+HTTP status is only a **protocol outcome**; how business conditions map to specific status codes belongs in the API contract. For out-of-scope tenants, `404` may be chosen by policy to reduce resource enumeration, while never skipping permission checks.
 
-Trong HTTP, DELETE **không safe** dù có thể trả 204. Không để URL xóa dữ liệu được kích hoạt bởi đường dẫn GET hoặc công cụ prefetch/crawler.
+In HTTP, DELETE is **unsafe** even though it may return `204`. Never expose resource-deletion URLs via GET routes or allow them to be triggered by prefetchers/crawlers.
 
-## 9. Proxy/gateway, redirect và nguy cơ chuyển nghĩa DELETE
+## 9. Proxy/gateway, redirects, and semantic-shift risks for DELETE
 
-### 9.1. Rewrite URI trước/sau khi xác minh
+### 9.1. URI rewrites before/after verification
 
 ```text
-Client ký:     DELETE /public/v1/orders/ord-381?tenant=merchant-42
-Gateway gửi:   DELETE /internal/orders/ord-381?tenant=merchant-42
-Backend nhận:  DELETE /internal/orders/ord-381?tenant=merchant-42
+Client signs:    DELETE /public/v1/orders/ord-381?tenant=merchant-42
+Gateway sends:   DELETE /internal/orders/ord-381?tenant=merchant-42
+Backend sees:    DELETE /internal/orders/ord-381?tenant=merchant-42
 ```
 
-Nếu backend tính HMAC theo raw target **sau** rewrite, MAC không thể khớp với chữ ký client. Có hai mô hình hợp lệ khi thiết kế đầy đủ:
+If the backend computes HMAC from the raw target **after** the rewrite, the MAC cannot match the client's signature. Two valid architectures exist when designed end-to-end:
 
-1. **Xác minh HMAC tại gateway trước rewrite** và tạo authenticated principal. Backend chỉ tin principal chuyển qua kênh nội bộ có tính toàn vẹn/danh tính được bảo vệ; gateway phải xóa header principal do internet gửi.
-2. **Xác minh tại backend bằng raw target gốc** được gateway bảo toàn dưới dạng metadata nội bộ đáng tin và chống giả mạo, ràng buộc metadata đó với đúng request. Không tin `X-Original-URI` tự khai của client.
+1. **Verify HMAC at the gateway before rewrite** and establish an authenticated principal. The backend trusts only the principal passed over an integrity- and identity-protected internal channel; the gateway must strip principal headers sent from the Internet.
+2. **Verify at the backend using the original raw target** preserved by the gateway as trusted, tamper-resistant internal metadata bound to that specific request. Never trust client-supplied `X-Original-URI`.
 
-Dù chọn phương án nào, phải bảo đảm **operation được backend thực thi đúng với method, resource và precondition đã được xác minh**. Gateway không được kiểm tra chữ ký cho `ord-381` rồi âm thầm chuyển sang xóa `ord-999`.
+Whichever model you choose, ensure **the operation executed by the backend matches the verified method, resource, and precondition**. The gateway must never verify a signature for `ord-381` and silently route to delete `ord-999`.
 
-### 9.2. Redirect với DELETE
+### 9.2. Redirects with DELETE
 
-Một HTTP client theo redirect có thể tự gửi request mới đến URI/host khác. `307` và `308` yêu cầu bảo toàn method theo semantics redirect, nhưng URI mới **vẫn khác** và vì thế cần **ký lại**. `303` có thể chuyển client sang GET; không được tái sử dụng chữ ký DELETE cho GET.
+An HTTP client following a redirect may automatically send a new request to a different URI/host. `307` and `308` require preserving the method under redirect semantics, yet the new URI **is still different** and therefore requires **re-signing**. `303` can switch the client to GET; a DELETE signature must never be reused for GET.
 
-Với HMAC request authentication, nên tắt follow redirect tự động hoặc chỉ cho phép redirect đến đích đã đăng ký, rồi tạo canonical request, timestamp, nonce và chữ ký mới theo endpoint thực tế. Không tự chuyển credential/secret sang host hoặc audience không được cấp quyền.
+With HMAC request authentication, disable automatic redirect following or allow redirects only to registered destinations, generating a fresh canonical request, timestamp, nonce, and signature for the actual target endpoint. Never forward credentials/secrets to unauthorized hosts or audiences.
 
-### 9.3. CDN, cache và CORS
+### 9.3. CDN, caching, and CORS
 
-- DELETE thành công có thể làm vô hiệu những cache entry tương ứng theo HTTP caching rules. Không coi HMAC là cơ chế tự đồng bộ cache.
-- DELETE thường có side effect nên **không được kích hoạt bởi GET** chỉ để vượt CORS/proxy.
-- CORS preflight `OPTIONS` trên browser là một request **khác** với DELETE. API cần chính sách CORS riêng; một OPTIONS chưa ký không phải bằng chứng để thực hiện DELETE.
-- Một shared secret HMAC không nên nhúng lâu dài trong JavaScript công khai/mobile client có thể bị trích xuất; tích hợp M2M nên giữ secret trong backend/trust boundary phù hợp.
+- A successful DELETE can invalidate corresponding cache entries under HTTP caching rules. Do not treat HMAC as an automatic cache-synchronization mechanism.
+- DELETE typically has side effects and **must never be triggered via GET** merely to bypass CORS/proxy hurdles.
+- A browser's CORS preflight `OPTIONS` is a **different request** from DELETE. The API needs a dedicated CORS policy; an unsigned OPTIONS request is never authorization to execute DELETE.
+- A long-lived HMAC shared secret should not be embedded in public JavaScript or mobile clients where it can be extracted; M2M integrations should keep secrets inside an appropriate backend/trust boundary.
 
-## 10. Ma trận kiểm thử DELETE có HMAC
+## 10. Test matrix for HMAC-signed DELETE
 
-Các test nên kiểm tra cả **kết quả xác minh**, **sự thay đổi dữ liệu** và **event/side effect**. Chỉ kiểm tra HTTP status có thể bỏ sót việc xác minh đúng nhưng thực thi sai resource.
+Tests should verify **verification outcomes**, **data mutations**, and **events/side effects**. Checking only HTTP status codes can miss cases where verification succeeds on one resource while another is mutated.
 
-| Ca thử | Hành động | Kỳ vọng |
+| Test case | Action | Expected result |
 | --- | --- | --- |
-| DELETE hợp lệ | Method/URI/If-Match/raw key đúng; nonce mới. | MAC hợp lệ, được phép và precondition khớp thì xóa thành công. |
-| Tráo method | Ký DELETE, sửa thành POST/PUT/GET. | MAC sai hoặc method bị từ chối; không xóa. |
-| Tráo resource | Đổi `ord-381` thành `ord-999` sau ký. | MAC sai; không tác động order khác. |
-| Tráo tenant | Đổi `tenant=merchant-42` thành tenant khác sau ký. | MAC sai. |
-| Tráo `If-Match` | Ký `"rev-7"`, đổi thành `"rev-8"` hoặc `*`. | MAC sai hoặc giá trị không thuộc hợp đồng. |
-| Header `If-Match` trùng | Gửi hai giá trị khác nhau. | Từ chối vì mơ hồ, không chọn một giá trị tùy ý. |
-| Body bị cấm | Gửi DELETE có payload JSON nhưng ký hash body rỗng. | Từ chối; không bỏ qua payload. |
-| Raw query bị sắp lại | Ký `?tenant=m42&a=1`, server thấy `?a=1&tenant=m42`. | MAC sai theo hợp đồng raw target. |
-| Ký đúng, key bị thu hồi | Dùng secret của `REVOKED` key. | Từ chối trước khi tạo principal. |
-| Ký đúng, nonce đã dùng | Phát lại nguyên request. | Kho nonce chung từ chối replay. |
-| Ký đúng, timestamp quá hạn | Lệch ngoài cửa sổ cho phép. | Từ chối. |
-| Chữ ký đúng, thiếu quyền | Client chỉ có `orders:read`. | Authentication thành công, authorization trả 403; không xóa. |
-| Chữ ký đúng, sai tenant | Client không được cấp tenant của order. | Từ chối theo chính sách phân quyền. |
-| Chữ ký đúng, ETag cũ | Resource đã đổi `rev-7` → `rev-8`. | Precondition thất bại; không xóa. |
-| Hai nonce mới, cùng ETag | Hai DELETE song song cùng resource. | Chỉ một có thể chuyển version/tác động dự định; precondition nguyên tử ngăn race. |
-| Hai request trùng nonce trên hai node | Gửi đồng thời. | Chỉ tối đa một request claim nonce thành công. |
-| Gateway rewrite URI | Đổi path trước backend. | Verifier dùng đúng trust boundary; không xác minh A rồi thực thi B. |
-| Method override | `POST` + `X-HTTP-Method-Override: DELETE`. | Override bị chặn hoặc được xử lý theo hợp đồng ký hiệu lực rõ ràng; không âm thầm xóa. |
-| Retry sau timeout | Ký DELETE mới với nonce mới sau request đầu đã xử lý. | Không lặp side effect nguy hiểm; response theo hợp đồng/idempotency. |
-| Key rotation | Dùng key cũ và mới trong overlap rồi revoke key cũ. | Cùng client identity khi hợp lệ; key revoked bị từ chối. |
+| Valid DELETE | Exact method/URI/`If-Match`/raw key; fresh nonce. | Valid MAC, authorized, and precondition matches -> deletion succeeds. |
+| Method swap | Sign DELETE, change to POST/PUT/GET. | Invalid MAC or method rejected; nothing deleted. |
+| Resource swap | Change `ord-381` to `ord-999` after signing. | Invalid MAC; no other order affected. |
+| Tenant swap | Change `tenant=merchant-42` to another tenant after signing. | Invalid MAC. |
+| `If-Match` tampering | Sign `"rev-7"`, alter to `"rev-8"` or `*`. | Invalid MAC or value outside contract. |
+| Duplicate `If-Match` header | Send two different values. | Rejected as ambiguous; never pick one arbitrarily. |
+| Forbidden body | Send DELETE with JSON payload while signing empty-body hash. | Rejected; do not ignore the payload. |
+| Reordered raw query | Sign `?tenant=m42&a=1`, server sees `?a=1&tenant=m42`. | Invalid MAC under raw-target contract. |
+| Valid signature, revoked key | Sign with secret of a `REVOKED` key. | Rejected before establishing a principal. |
+| Valid signature, used nonce | Replay exact request. | Shared nonce store rejects replay. |
+| Valid signature, expired timestamp | Skew outside allowed window. | Rejected. |
+| Valid signature, missing permission | Client has only `orders:read`. | Authentication passes, authorization returns 403; nothing deleted. |
+| Valid signature, wrong tenant | Client not authorized for order's tenant. | Rejected per authorization policy. |
+| Valid signature, stale ETag | Resource changed `rev-7` -> `rev-8`. | Precondition fails; nothing deleted. |
+| Two fresh nonces, same ETag | Two parallel DELETEs on same resource. | At most one transitions the version/intended effect; atomic precondition prevents race. |
+| Two duplicate-nonce requests on two nodes | Sent concurrently. | At most one request claims the nonce. |
+| Gateway URI rewrite | Path changed before backend. | Verifier uses proper trust boundary; never verifies A and executes B. |
+| Method override | `POST` + `X-HTTP-Method-Override: DELETE`. | Override blocked or handled via explicit effective-method signing contract; never silently deleted. |
+| Retry after timeout | Sign new DELETE with new nonce after first succeeded. | No dangerous duplicate side effects; response per contract/idempotency. |
+| Key rotation | Use old and new keys during overlap, then revoke old key. | Same client identity while valid; revoked key rejected. |
 
-### 10.1. Những test vector cần trao đổi giữa các SDK
+### 10.1. Test vectors to share across SDKs
 
-Để kiểm thử Java, Go hoặc Node.js client, bộ test vector phải ghi rõ:
+To test Java, Go, or Node.js clients, the test vector suite must specify:
 
-- Raw secret **giả dùng cho test**, `clientId`, `keyId` và audience.
-- HTTP method exact `DELETE`, raw URI/path/query, header `If-Match` bao gồm dấu ngoặc kép.
-- Body = **zero bytes**, body hash hằng 43 ký tự, timestamp và nonce.
-- Canonical string **11 dòng**, byte UTF-8, không LF cuối.
-- HMAC-SHA256 raw bytes và signature Base64URL không padding mong đợi.
-- Những biến thể thay URI, ETag, method, key ID hoặc nonce; mỗi biến thể phải có MAC khác khi được ký lại, và MAC cũ phải bị từ chối.
+- Dummy **test raw secret**, `clientId`, `keyId`, and audience.
+- Exact HTTP method `DELETE`, raw URI/path/query, `If-Match` header including quotes.
+- Body = **zero bytes**, constant 43-character body hash, timestamp, and nonce.
+- **11-line** canonical string, UTF-8 bytes, no trailing LF.
+- Raw HMAC-SHA256 bytes and expected unpadded Base64URL signature.
+- Variants modifying URI, ETag, method, key ID, or nonce; each variant must yield a different MAC when re-signed, and the old MAC must be rejected.
 
-Không dùng secret production trong test vector hay đưa canonical request chứa dữ liệu nhạy cảm vào log chung.
+Never include production secrets in test vectors or log canonical requests containing sensitive data to shared logs.
 
-## 11. Bài thực hành: DELETE một order có điều kiện
+## 11. Hands-on exercise: conditionally DELETE an order
 
-Thiết kế một API `DELETE /v1/orders/{orderId}` dùng shared secret HMAC-SHA256. Giả sử client `partner-orders-prod` được cấp scope `orders:delete` cho tenant `merchant-42`.
+Design a `DELETE /v1/orders/{orderId}` API using an HMAC-SHA256 shared secret. Assume client `partner-orders-prod` holds scope `orders:delete` for tenant `merchant-42`.
 
-1. **Tạo credential:** sinh 32 byte ngẫu nhiên bằng `SecureRandom`, lưu trong secret manager hoặc cấu hình bảo mật của môi trường thực hành; đăng ký `clientId`, `keyId`, `audience`, scope và tenant.
-2. **Tạo resource:** giả lập order `ord-381` với ETag strong `"rev-7"`; API GET đọc ETag cần xác thực/phân quyền riêng.
-3. **Định nghĩa hợp đồng `delete-v1`:** ký 11 dòng gồm algorithm, version, audience, client ID, key ID, DELETE, raw target, `If-Match`, hash body rỗng, timestamp, nonce. Từ chối DELETE có body và method override.
-4. **Viết signer:** Java dùng `MessageDigest` cho body hash, `Mac`/`SecretKeySpec` cho HMAC, Base64URL không padding cho signature.
-5. **Viết verifier:** tự dựng canonical từ request thực nhận, tra đúng credential, xác minh MAC, timestamp và nonce theo kho dùng chung; chỉ sau đó tạo principal.
-6. **Phân quyền và xóa có điều kiện:** kiểm tra scope, tenant, trạng thái order; áp dụng version precondition nguyên tử trong transaction. Khi `If-Match` không khớp, không xóa.
-7. **Chạy kiểm thử tiêu cực:** sửa method, order ID, tenant, `If-Match`, thêm body, thử replay nonce và request key đã thu hồi.
-8. **Thử gateway:** rewrite `/external/v1/orders/ord-381` thành `/v1/orders/ord-381`; xác định điểm xác minh và xem backend có thực thi đúng resource đã ký không.
-9. **Thử retry:** cho server xóa thành công nhưng client mất response; tạo nonce/chữ ký mới và quan sát phản hồi theo API contract. Bổ sung idempotency key **được ký** nếu nghiệp vụ cần tránh side effect trùng.
+1. **Create credential:** generate 32 random bytes using `SecureRandom`, store in a secret manager or lab security config; register `clientId`, `keyId`, `audience`, scopes, and tenant.
+2. **Create resource:** simulate order `ord-381` with strong ETag `"rev-7"`; the GET endpoint for reading the ETag requires separate authentication/authorization.
+3. **Define the `delete-v1` contract:** sign 11 lines covering algorithm, version, audience, client ID, key ID, DELETE, raw target, `If-Match`, empty-body hash, timestamp, and nonce. Reject DELETE with a body and method overrides.
+4. **Write the signer:** in Java, use `MessageDigest` for body hash, `Mac`/`SecretKeySpec` for HMAC, and unpadded Base64URL for the signature.
+5. **Write the verifier:** reconstruct the canonical string from the actually received request, look up the matching credential, verify MAC, timestamp, and shared-store nonce; only then create the principal.
+6. **Authorization and conditional delete:** verify scope, tenant, and order state; apply an atomic version precondition in a transaction. When `If-Match` mismatches, do not delete.
+7. **Run negative tests:** alter method, order ID, tenant, `If-Match`, add a body, replay a nonce, and use a revoked key.
+8. **Test gateway:** rewrite `/external/v1/orders/ord-381` to `/v1/orders/ord-381`; verify the verification boundary and confirm the backend acts on the exact signed resource.
+9. **Test retries:** let the server delete successfully while the client loses the response; generate a fresh nonce/signature and observe the response per API contract. Add a **signed** idempotency key if business rules require avoiding duplicate side effects.
 
-**Câu hỏi tự đánh giá:** DELETE idempotent nghĩa là mọi lần gửi lặp đều trả 204 đúng không? Vì sao vẫn cần timestamp/nonce? Tại sao `If-Match` cần nằm trong canonical request nếu API dùng precondition? Một chữ ký DELETE hợp lệ có cho phép xóa order của tenant khác không? Nếu gateway xác minh trước rewrite rồi backend thực thi route khác, cần kiểm tra gì? Nếu body rỗng, tại sao vẫn có body hash? Khi key bị thu hồi, một MAC toán học đúng có đủ để chấp nhận request không?
+**Self-assessment questions:** Does DELETE being idempotent mean every repeated call returns 204? Why are timestamp/nonce still needed? Why must `If-Match` be in the canonical request if the API uses preconditions? Does a valid DELETE signature allow deleting another tenant's order? If the gateway verifies before rewriting and the backend executes another route, what must be checked? If the body is empty, why include a body hash? When a key is revoked, is a mathematically valid MAC enough to accept the request?
 
-## 12. Tài liệu tham khảo
+## 12. References
 
-- **RFC 9110 — HTTP Semantics:** định nghĩa DELETE, tính idempotent, conditional requests `If-Match`, strong comparison, response status và redirect.
-- **RFC 6585 — Additional HTTP Status Codes:** ý nghĩa `428 Precondition Required`.
-- **RFC 2104 — HMAC:** cơ chế MAC có shared secret.
-- **RFC 4648 — Base Encodings:** Base64URL, cách biểu diễn digest/MAC.
-- **Java SE API — `javax.crypto.Mac`, `javax.crypto.spec.SecretKeySpec`, `java.security.MessageDigest`:** tính HMAC-SHA256 và SHA-256 trong Java.
+- **RFC 9110 — HTTP Semantics:** definition of DELETE, idempotency, conditional requests (`If-Match`), strong comparison, response statuses, and redirects.
+- **RFC 6585 — Additional HTTP Status Codes:** meaning of `428 Precondition Required`.
+- **RFC 2104 — HMAC:** shared-secret MAC construction.
+- **RFC 4648 — Base Encodings:** Base64URL and digest/MAC encodings.
+- **Java SE API — `javax.crypto.Mac`, `javax.crypto.spec.SecretKeySpec`, `java.security.MessageDigest`:** computing HMAC-SHA256 and SHA-256 in Java.
 
-**Kết luận:** DELETE là một thao tác làm thay đổi trạng thái nên chữ ký HMAC phải ràng buộc **đúng method, đúng URI và các header tiền điều kiện ảnh hưởng đến việc xóa**. Tính idempotent của DELETE không thay thế timestamp/nonce, và MAC hợp lệ không cấp quyền xóa. Một API HMAC an toàn chỉ thực hiện DELETE khi đã xác minh credential và replay, kiểm tra phạm vi quyền, rồi áp dụng điều kiện tài nguyên theo cách chống race ở ranh giới thực thi.
-
+**Conclusion:** DELETE is a state-mutating operation, so the HMAC signature must bind **the exact method, exact URI, and precondition headers affecting deletion**. DELETE's idempotency does not replace timestamps/nonces, and a valid MAC does not grant delete permissions. A secure HMAC API executes DELETE only after verifying the credential and replay state, checking permission scope, and enforcing the resource precondition in a race-free manner at the execution boundary.

@@ -1,12 +1,12 @@
-# Algorithm deprecation: ngừng sử dụng thuật toán hash và HMAC một cách an toàn
+# Algorithm Deprecation: Safely Retiring Hash and HMAC Algorithms
 
-## 1. Algorithm deprecation là gì?
+## 1. What Is Algorithm Deprecation?
 
-**Algorithm deprecation** là quá trình tuyên bố một thuật toán mật mã hoặc một phiên bản giao thức ký **không còn phù hợp cho các triển khai mới**, lập kế hoạch chuyển đổi các hệ thống đang sử dụng nó và cuối cùng ngừng chấp nhận nó. Trong các hệ thống có tuổi đời dài, đây không đơn thuần là đổi tên thuật toán trong mã nguồn: thuật toán có thể xuất hiện trong key, signature header, canonical request, API gateway, client SDK, kho lưu chữ ký hoặc quy tắc xác minh.
+**Algorithm deprecation** is the process of declaring a cryptographic algorithm or signing protocol version **no longer suitable for new deployments**, planning the migration of systems currently using it, and eventually stopping acceptance of it. In long-lived systems, this is not merely renaming an algorithm in source code: the algorithm may appear in keys, signature headers, canonical requests, API gateways, client SDKs, signature archives, or verification rules.
 
-Bài thuộc chương **Hash algorithm** của module `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`. Phạm vi module là **xác thực HTTP request bằng HMAC với shared secret và canonical request** chứa phương thức, URI, header hoặc body theo hợp đồng; thực hành xác minh chữ ký, chống replay với timestamp/nonce, key rotation, kiểm thử proxy/gateway và phân biệt authentication với authorization. Trong phạm vi đó, bài **Algorithm deprecation** tập trung vào việc lựa chọn, theo dõi, thay thế và ngừng hỗ trợ thuật toán **hash/HMAC** một cách có kiểm soát.
+This lesson belongs to the **Hash algorithm** chapter of the `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION` module. The module scope is **HTTP request authentication using HMAC with a shared secret and canonical request** containing method, URI, headers, or body per contract; practicing signature verification, replay protection with timestamp/nonce, key rotation, testing through proxies/gateways, and separating authentication from authorization. Within that scope, **Algorithm deprecation** focuses on selecting, monitoring, replacing, and sunsetting **hash/HMAC** algorithms in a controlled manner.
 
-Ví dụ hệ thống cũ có client gửi:
+For example, a legacy system has clients sending:
 
 ```http
 POST /v1/orders HTTP/1.1
@@ -14,38 +14,38 @@ X-Key-Id: merchant-legacy-01
 X-Signature-Version: hmac-v1-sha1
 X-Timestamp: 2026-11-28T02:05:00Z
 X-Nonce: mH0M5c9vL3rT7pQ2
-X-Signature: <HMAC-SHA1 dưới dạng hex>
+X-Signature: <HMAC-SHA1 in hex>
 ```
 
-Một phiên bản mới nên sử dụng hợp đồng ký được chuẩn hóa và thuật toán phù hợp hơn, chẳng hạn `HmacSHA256`. Nếu server vẫn chấp nhận `hmac-v1-sha1` vô thời hạn, một client hoặc endpoint lỗi thời có thể trở thành mắt xích yếu; nếu server bỏ phiên bản cũ ngay lập tức mà không chuẩn bị, những client chưa nâng cấp sẽ mất khả năng gọi API. Vì vậy cần đồng thời giải quyết **an toàn giao thức** và **tính tương thích khi triển khai**.
+A new version should use a standardized signing contract and stronger algorithm, such as `HmacSHA256`. If the server continues accepting `hmac-v1-sha1` indefinitely, an outdated client or endpoint becomes a weak link; if the server drops the old version overnight without preparation, un-migrated clients lose API access. Thus, you must address **protocol security** and **deployment compatibility** together.
 
-## 2. Phân biệt deprecated, disabled, revoked và compromised
+## 2. Distinguishing Deprecated, Disabled, Revoked, and Compromised
 
-| Trạng thái | Ý nghĩa | Hành động vận hành |
+| State | Meaning | Operational action |
 | --- | --- | --- |
-| **Supported** | Phiên bản/thuật toán được phép dùng theo chính sách hiện hành. | Chấp nhận theo đúng key scope, contract và kiểm soát bảo mật. |
-| **Deprecated** | Không phát hành thêm credential hoặc client mới dùng thuật toán đó; phiên bản cũ có thể được cho phép tạm thời. | Cảnh báo, đo lượng sử dụng, lên lịch ngừng hỗ trợ. |
-| **Sunset / disabled** | Server dừng chấp nhận chữ ký phiên bản đó. | Từ chối request phiên bản cũ, hướng dẫn client nâng cấp. |
-| **Key revoked** | Một credential/key ID cụ thể không còn tin cậy. | Từ chối **mọi** chữ ký dùng key đó dù thuật toán có thể vẫn hỗ trợ. |
-| **Key compromised** | Secret nghi bị lộ hoặc đã bị lộ. | Thu hồi/rotate khẩn cấp, điều tra và xử lý rủi ro; không chờ đến lịch sunset. |
+| **Supported** | Version/algorithm permitted under current policy. | Accept subject to key scope, contract, and security controls. |
+| **Deprecated** | No new credentials or clients may be issued using this algorithm; legacy version may be temporarily permitted. | Emit warnings, measure usage, schedule end-of-support. |
+| **Sunset / disabled** | Server stops accepting signatures of that version. | Reject legacy-version requests; guide clients to upgrade. |
+| **Key revoked** | A specific credential/key ID is no longer trusted. | Reject **all** signatures using that key even if the algorithm remains supported. |
+| **Key compromised** | Secret is leaked or suspected leaked. | Emergency revocation/rotation, investigate and mitigate risk; do not wait for sunset. |
 
-**Deprecation là chính sách hỗ trợ thuật toán/giao thức**, còn **rotation/revocation là chính sách vòng đời khóa**. Chúng liên quan chặt chẽ nhưng không thay thế nhau. Một request có MAC được tính đúng bằng khóa bị thu hồi vẫn phải bị từ chối. Ngược lại, thay key mới nhưng tiếp tục chọn thuật toán cũ không hoàn tất một chương trình algorithm migration.
+**Deprecation is an algorithm/protocol support policy**, whereas **rotation/revocation is a key lifecycle policy**. They are closely related but not interchangeable. A request whose MAC is validly computed with a revoked key must still be rejected. Conversely, rotating to a new key while continuing to pick the old algorithm does not complete an algorithm migration program.
 
-### Vì sao thuật toán bị deprecated?
+### Why Are Algorithms Deprecated?
 
-Các nguyên nhân thường gặp gồm:
+Common triggers include:
 
-- Có phân tích mật mã mới làm giảm mức tin cậy đối với thuật toán hoặc kích thước đầu ra.
-- Chứng nhận, tiêu chuẩn hoặc chính sách an toàn của tổ chức thay đổi.
-- Hạ tầng, SDK hoặc thư viện không còn hỗ trợ an toàn một thuật toán.
-- Hợp đồng ký cũ có **canonicalization mơ hồ**, thiếu method/URI/body, không chống replay hoặc cho phép client chọn thuật toán tùy ý.
-- Kích thước khóa, độ dài MAC bị cắt (truncation), hoặc cách phân phối shared secret không còn đáp ứng mô hình đe dọa.
+- New cryptanalysis reduces confidence in an algorithm or output size.
+- Regulatory, compliance, or organizational security standards change.
+- Infrastructure, SDKs, or libraries stop safely supporting an algorithm.
+- Legacy signing contracts have **ambiguous canonicalization**, omit method/URI/body, lack replay protection, or let clients pick algorithms arbitrarily.
+- Key sizes, truncated MAC lengths, or shared-secret distribution methods no longer fit the threat model.
 
-Không phải mọi lần sunset đều bắt nguồn từ việc phát hiện một cuộc tấn công thực tế. Có thể chủ động loại bỏ thuật toán trước khi nó trở thành rủi ro, nhất là đối với giao thức API dự kiến tồn tại nhiều năm.
+Not every sunset stems from observing an active real-world exploit. Algorithms can be retired proactively before becoming an acute risk, especially for API protocols expected to live for years.
 
-## 3. SHA-1, MD5, SHA-256 và những nhận định dễ nhầm
+## 3. SHA-1, MD5, SHA-256, and Common Misconceptions
 
-Một hệ thống HMAC có thể dùng **hash function** bên trong HMAC, đồng thời dùng **hash function khác** để tính digest của HTTP body. Cần đánh giá **cả hai**:
+An HMAC system may use one **hash function** inside HMAC and another **hash function** to compute the HTTP body digest. Evaluate **both**:
 
 ```text
 bodyHash       = SHA-256(bodyBytes)
@@ -53,55 +53,55 @@ canonicalBytes = UTF-8(method + URI + selectedHeaders + bodyHash + ...)
 requestMac     = HMAC-SHA256(sharedSecret, canonicalBytes)
 ```
 
-Trong ví dụ này, `SHA-256` ở dòng đầu là **unkeyed hash**; `HMAC-SHA256` ở dòng cuối là **MAC có khóa**. Đổi một trong hai thuật toán đều thay đổi hợp đồng ký và phải được cả client lẫn server triển khai đồng bộ.
+In this example, `SHA-256` on the first line is an **unkeyed hash**; `HMAC-SHA256` on the last line is a **keyed MAC**. Changing either algorithm changes the signing contract and must be deployed in sync by both client and server.
 
-| Thuật toán | Đánh giá cho hệ thống HMAC request mới | Điểm cần hiểu đúng |
+| Algorithm | Assessment for new HMAC request systems | Key nuance to understand |
 | --- | --- | --- |
-| **MD5** / `HmacMD5` | Tránh đưa vào thiết kế mới; lên kế hoạch loại bỏ phiên bản cũ theo chính sách. | Collision attack lên **MD5 hash không khóa** không tự động đồng nghĩa kẻ tấn công có thể giả mạo mọi `HmacMD5`; vẫn là lựa chọn legacy khó biện minh cho API mới. |
-| **SHA-1** / `HmacSHA1` | Không chọn cho giao thức HMAC HTTP mới; chuyển sang HMAC-SHA-256 hoặc thuật toán được tổ chức phê duyệt. | Các collision thực tế của **SHA-1 hash** không trực tiếp cho phép giả mạo HMAC-SHA1 với secret chưa bị lộ; quyết định sunset còn dựa trên an toàn dài hạn và policy. |
-| **SHA-256** / `HmacSHA256` | Lựa chọn thông dụng, phù hợp cho HMAC request authentication hiện đại. | MAC đầy đủ dài **32 byte**; vẫn cần secret đủ mạnh, canonical input đúng và replay protection. |
-| **SHA-512** / `HmacSHA512` | Có thể dùng nếu protocol, provider và chính sách thống nhất. | MAC đầy đủ dài **64 byte**; không mặc nhiên an toàn hơn ở mọi cấu hình do vấn đề key/contract vẫn tồn tại. |
-| **SHA-3** / biến thể HMAC-SHA3 | Có thể cân nhắc theo yêu cầu môi trường và khả năng hỗ trợ đồng bộ. | Việc provider có thuật toán và cách đặt tên JCA cụ thể phải được kiểm tra; không tự giả định mọi client đều hỗ trợ. |
+| **MD5** / `HmacMD5` | Avoid in new designs; schedule legacy removal per policy. | Collision attacks on **unkeyed MD5** do not automatically mean attackers can forge every `HmacMD5`; still a legacy choice hard to justify for new APIs. |
+| **SHA-1** / `HmacSHA1` | Do not select for new HTTP HMAC protocols; move to HMAC-SHA-256 or an organizationally approved algorithm. | Practical collisions on **unkeyed SHA-1** do not directly enable forging HMAC-SHA1 with an uncompromised secret; sunset decisions also reflect long-term safety and policy. |
+| **SHA-256** / `HmacSHA256` | Standard, practical choice for modern HMAC request authentication. | Full MAC is **32 bytes**; still requires strong secrets, accurate canonical input, and replay protection. |
+| **SHA-512** / `HmacSHA512` | Viable if protocol, provider, and policy agree. | Full MAC is **64 bytes**; not automatically safer in every setup since key/contract issues still apply. |
+| **SHA-3** / HMAC-SHA3 variants | Viable based on environment requirements and synchronized support. | Provider availability and exact JCA naming must be verified; never assume all clients support it. |
 
-**Điểm cốt lõi:** tác động của va chạm (*collision*) đối với một hash thuần và khả năng giả mạo HMAC (*MAC forgery*) là **hai mô hình bảo mật khác nhau**. Vì thế không kết luận đơn giản rằng “SHA-1 có collision nên mọi HMAC-SHA1 đã có thể bị giả mạo”; cũng không lấy nhận định đó làm lý do để tiếp tục dùng HMAC-SHA1 vô hạn.
+**Core point:** the impact of hash *collisions* on a plain hash and the feasibility of *MAC forgery* against HMAC are **two different security models**. Therefore, do not naively conclude "SHA-1 has collisions so every HMAC-SHA1 is already forgeable"—nor use that distinction as an excuse to keep HMAC-SHA1 indefinitely.
 
-Khi đưa ra chính sách chính thức, cần đối chiếu yêu cầu pháp lý, hướng dẫn mật mã của tổ chức, phiên bản tiêu chuẩn hiện hành và thời hạn hỗ trợ của những nền tảng đang sử dụng. Các tài liệu tham khảo nền tảng gồm **RFC 2104** (HMAC), **RFC 4231** (HMAC-SHA test vectors), **NIST SP 800-131A** (chuyển đổi thuật toán/độ dài khóa) và tài liệu JCA provider được triển khai. Không nên áp dụng một mốc cấm chung cho mọi mục đích sử dụng chỉ từ tên hash.
+When setting formal policy, consult regulatory mandates, organizational cryptographic standards, current specification versions, and platform support timelines. Foundational references include **RFC 2104** (HMAC), **RFC 4231** (HMAC-SHA test vectors), **NIST SP 800-131A** (algorithm/key-length transitions), and deployed JCA provider docs. Never apply a blanket ban across every primitive based solely on a hash family name.
 
-### Độ dài MAC và truncation
+### MAC Length and Truncation
 
-`HmacSHA256` thường xuất **256 bit (32 byte)**. Một số giao thức cho phép cắt MAC còn 128 bit hoặc độ dài khác. Nếu làm vậy, **độ dài phải là một phần của hợp đồng ký cố định**, không để caller tự hạ độ dài. MAC càng ngắn thì khả năng thử giả mạo bằng đoán ngẫu nhiên càng tăng, nhất là khi server cho phép quá nhiều lần thử; đánh giá phải xét cả số lần xác minh, rate limit và yêu cầu bảo mật của hệ thống.
+`HmacSHA256` normally outputs **256 bits (32 bytes)**. Some protocols permit truncating the MAC to 128 bits or another length. If done, **the length must be fixed as part of the signing contract**, never lowered at the caller's whim. Shorter MACs raise random-guessing forgery odds, particularly if the server allows many attempts; evaluation must consider verification volume, rate limits, and system security requirements.
 
-Nên ưu tiên **đầy đủ 32 byte HMAC-SHA256** cho API mới nếu không có ràng buộc định dạng cần truncation. Khi migrate khỏi một giao thức cũ có MAC rút ngắn, phải thay cả độ dài kỳ vọng và encoding; đừng so sánh mỗi phần đầu của MAC mới theo độ dài do client gửi.
+Prefer the **full 32-byte HMAC-SHA256** for new APIs unless format constraints demand truncation. When migrating off a legacy protocol with a truncated MAC, change both expected length and encoding; never compare just the leading prefix of a new MAC against a client-supplied length.
 
-## 4. Vì sao “fallback” là nguồn downgrade attack?
+## 4. Why "Fallback" Is a Source of Downgrade Attacks
 
-**Downgrade attack** là việc kẻ tấn công khiến hai bên dùng cơ chế yếu hơn hoặc chấp nhận điều kiện bảo mật thấp hơn dự kiến. Một lỗi thường gặp:
+A **downgrade attack** occurs when an attacker causes parties to use a weaker mechanism or accept lower security assurances than intended. A common anti-pattern:
 
 ```text
 if (verifyWithSha256(request)) {
     accept();
 } else if (verifyWithSha1(request)) {
-    accept(); // fallback ngầm
+    accept(); // silent fallback
 }
 ```
 
-Lỗi thiết kế này khiến server **tự thử thuật toán cũ** khi một chữ ký mới thất bại, bất kể credential hay client đó có được phép ký theo phiên bản cũ hay không. Nó cũng khó giám sát vì server không có nguyên tắc rõ ràng về phiên bản mà request phải tuân theo.
+This design flaw makes the server **automatically try the legacy algorithm** whenever a newer signature fails, regardless of whether that credential or client is permitted to sign under the old version. It is also hard to monitor because the server lacks clear rules on which version a request must follow.
 
-Mô hình an toàn hơn là:
+A safer model:
 
-1. Server có **danh sách phiên bản ký được cấu hình**; mỗi phiên bản gắn cố định với thuật toán MAC, digest, canonicalization và encoding.
-2. Credential được ràng buộc với tập phiên bản được phép và có thời điểm hết hạn hỗ trợ; client **không thể dùng header để tự mở rộng tập này**.
-3. Request khai báo đúng **một** phiên bản hợp lệ; version/algorithm phải được ràng buộc vào nội dung được ký (hoặc phiên bản giao thức dẫn xuất từ ngữ cảnh tin cậy).
-4. Server xác minh **một lần theo phiên bản đã xác định**; chữ ký sai thì từ chối, **không tự thử thuật toán khác**.
-5. Khi qua ngày sunset, xóa phiên bản khỏi allowlist; **không fallback** chỉ vì client cũ gặp lỗi.
+1. The server maintains a **configured list of signing versions**; each version pins MAC algorithm, digest, canonicalization, and encoding.
+2. Credentials are bound to their allowed version set and an end-of-support date; clients **cannot use headers to widen that set**.
+3. Requests declare exactly **one** valid version; version/algorithm must be bound into the signed content (or protocol version derived from trusted context).
+4. The server verifies **once under the determined version**; on mismatch, reject—**never try another algorithm**.
+5. Past the sunset date, remove the version from the allowlist; **never fall back** simply because a legacy client breaks.
 
-Chỉ ký string `alg=HmacSHA256` **chưa đủ** để chống downgrade nếu server vẫn cho phép client chọn `HmacSHA1` tùy ý. **Phải có chính sách version theo credential/route và thời điểm sunset**. Phiên bản cũ có thể vẫn được phép cho một nhóm key cũ trong thời gian chuyển tiếp, nhưng những key mới phải được khóa chặt vào phiên bản mới.
+Merely signing the string `alg=HmacSHA256` **is not enough** against downgrade if the server still lets clients choose `HmacSHA1` freely. **Enforce version policies per credential/route and enforce sunset dates.** Legacy versions may stay allowed for a specific legacy key group during transition, while new keys are locked strictly to the new version.
 
-## 5. Thiết kế phiên bản ký tách biệt và khó nhầm lẫn
+## 5. Designing Distinct, Unambiguous Signing Versions
 
-Giả sử service chuyển từ `hmac-v1-sha1` sang `hmac-v2-sha256`. Hãy xem đây là **hai giao thức ký có version**, không chỉ thay tên `Mac.getInstance()`.
+Suppose a service migrates from `hmac-v1-sha1` to `hmac-v2-sha256`. Treat these as **two versioned signing protocols**, not just swapping the string in `Mac.getInstance()`.
 
-Ví dụ request ở phiên bản mới:
+Example request in the new version:
 
 ```http
 POST /v1/payments?currency=VND HTTP/1.1
@@ -116,7 +116,7 @@ X-Signature: <64 lowercase hex characters>
 {"account":"A123","amount":100000}
 ```
 
-Hợp đồng phiên bản 2 minh họa:
+Illustrative version 2 contract:
 
 ```text
 HMAC-REQUEST-V2-HMAC-SHA256
@@ -131,32 +131,32 @@ x-nonce:dvUQzA22XNt4R4e-Pn0EHw
 <64 lowercase hex characters of SHA-256(bodyBytes)>
 ```
 
-Đây là **contract minh họa**, không phải tiêu chuẩn chung cho mọi API. Dòng đầu cố định version và thuật toán, các dòng nối bằng **LF (`0A`)**, UTF-8, **không có LF cuối**, tên header trong canonical là chữ thường. Dòng body digest là placeholder mô tả, không đưa nguyên dấu `<`/`>` vào chữ ký. `bodyBytes` phải là byte payload thực được handler xử lý.
+This is an **illustrative contract**, not a universal standard for every API. The first line pins version and algorithm, lines are joined by **LF (`0A`)**, UTF-8 encoded, **no trailing LF**, and canonical header names are lowercase. The body digest line contains a descriptive placeholder—do not include literal `<`/`>` in the signature. `bodyBytes` must match the actual payload bytes processed by the handler.
 
-**Ràng buộc cần thiết:**
+**Necessary constraints:**
 
-| Thành phần | Quy tắc phiên bản 2 |
+| Component | Version 2 rule |
 | --- | --- |
-| `X-Signature-Version` | Đúng một giá trị `hmac-v2-sha256`, nằm trong canonical; không cho phép `alg=none` hay biến thể tùy ý. |
-| MAC algorithm | `HmacSHA256` cố định, chỉ chọn từ version ở phía server. |
-| Body digest | `SHA-256` trên **body bytes thực nhận**; không tin digest do client khai báo. |
-| Signature encoding | Hex thường, **đúng 64 ký tự** cho MAC 32 byte đầy đủ. |
-| Method, audience, URI | Method viết hoa, service authority và raw path/query được ký; server đối chiếu audience với route thật. |
-| Signed headers | `Content-Type`, key ID, version, timestamp và nonce trong ví dụ; từ chối duplicate signed headers/CR-LF. |
-| Key ID | Tra secret cùng trạng thái, service/tenant scope và phiên bản được phép trong kho khóa tin cậy. |
-| Timestamp/nonce | Phải được ký **và** được kiểm tra freshness và uniqueness để chống replay. |
+| `X-Signature-Version` | Exactly one value `hmac-v2-sha256`, included in canonical data; disallow `alg=none` or arbitrary variants. |
+| MAC algorithm | Fixed `HmacSHA256`, selected server-side solely from the version. |
+| Body digest | `SHA-256` over **actually received body bytes**; never trust a client-supplied digest. |
+| Signature encoding | Lowercase hex, **exact 64 characters** for full 32-byte MAC. |
+| Method, audience, URI | Uppercase method, service authority, and raw path/query signed; server checks audience against actual route. |
+| Signed headers | `Content-Type`, key ID, version, timestamp, and nonce in this example; reject duplicate signed headers or CR/LF. |
+| Key ID | Look up secret along with status, service/tenant scope, and permitted versions in trusted key store. |
+| Timestamp/nonce | Must be signed **and** checked for freshness and uniqueness to stop replay. |
 
-Nếu giao thức cũ dùng cách ký, digest hoặc byte encoding khác, verifier phiên bản 1 phải bảo toàn **đúng hợp đồng cũ** trong thời gian chuyển đổi. Đừng dùng một hàm “canonical chung” rồi hy vọng kết quả ký cũ không đổi sau khi thay field; sự thay đổi format là thay đổi protocol.
+If the old protocol used a different signing layout, digest, or byte encoding, the v1 verifier must preserve **the exact old contract** during migration. Do not build a single "shared canonicalizer" hoping old signatures remain intact after changing fields; changing format is a protocol change.
 
-### Domain separation và key separation
+### Domain Separation and Key Separation
 
-Prefix `HMAC-REQUEST-V2-HMAC-SHA256` đóng vai trò **domain separation** cho dữ liệu ký: cùng bộ field không bị nhầm với hợp đồng dùng prefix khác. Tuy nhiên prefix/version **không phải biện pháp thay thế quản lý khóa**. Khi migrate, nên phát hành **key ID và shared secret mới** cho phiên bản 2; ràng buộc credential mới chỉ cho phép v2. Đồng thời tách key giữa các môi trường, service hoặc tenant để tránh chữ ký được dùng ở phạm vi khác.
+The `HMAC-REQUEST-V2-HMAC-SHA256` prefix provides **domain separation** for signed payloads so identical field sets cannot be confused across contracts using different prefixes. However, prefixes/versions **do not replace key management**. When migrating, issue **new key IDs and shared secrets** for v2 and restrict new credentials to v2 only. Isolate keys across environments, services, or tenants to prevent cross-scope signature reuse.
 
-Khi một request có version `hmac-v2-sha256` nhưng key ID chỉ được phép `hmac-v1-sha1`, server phải **từ chối**. Khi phiên bản 1 đã sunset, request v1 dùng MAC đúng và key từng hợp lệ cũng bị **từ chối**.
+When a request specifies `hmac-v2-sha256` but the key ID permits only `hmac-v1-sha1`, the server must **reject**. Once v1 is sunset, v1 requests—even with mathematically valid MACs and previously valid keys—must be **rejected**.
 
-## 6. Ví dụ Java 17+: chọn thuật toán bằng policy, xác minh đúng một phiên bản
+## 6. Java 17+ Example: Policy-Driven Algorithm Selection and Single-Version Verification
 
-Ví dụ sau minh họa cơ chế **deprecation bằng allowlist trên mỗi credential**. Để thấy rõ xử lý tương thích, nó định nghĩa hai version và hai thuật toán `HmacSHA1` (legacy) và `HmacSHA256` (mới). **Không chọn HmacSHA1 cho giao thức mới**; chỉ bật legacy khi thật sự còn client chưa migrate và có hạn sunset. Để đơn giản, cả hai version trong ví dụ dùng cùng **schema canonical minh họa** nhưng có prefix version khác nhau; hệ thống đang vận hành phải triển khai schema **thực tế của từng version**, không đổi lại format cũ.
+The example below illustrates **policy-driven deprecation via per-credential allowlists**. To show compatibility handling, it defines two versions and two algorithms: `HmacSHA1` (legacy) and `HmacSHA256` (new). **Do not pick HmacSHA1 for new protocols**; enable legacy only while un-migrated clients remain and with a firm sunset date. For simplicity, both versions in the demo share one **illustrative canonical schema** with distinct version prefixes; live systems must implement **each version's actual schema** without altering legacy formats.
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -198,7 +198,7 @@ public final class HmacDeprecationDemo {
             for (Version v : values()) {
                 if (v.wireName.equals(wire)) return v;
             }
-            return null; // Không tự fallback
+            return null; // Never fall back automatically
         }
     }
 
@@ -215,7 +215,7 @@ public final class HmacDeprecationDemo {
     }
 
     interface NonceStore {
-        // Implement bằng insert-if-absent nguyên tử trên kho dùng chung.
+        // Implement via atomic insert-if-absent in a shared store.
         boolean claim(String keyId, String nonce, Duration ttl);
     }
 
@@ -223,7 +223,7 @@ public final class HmacDeprecationDemo {
             throws GeneralSecurityException {
         String bodyHash = HEX.formatHex(
                 MessageDigest.getInstance("SHA-256").digest(r.body()));
-        // Prefix và header version gắn schema vào thuật toán cụ thể.
+        // Prefix and version header bind the schema to a specific algorithm.
         String message = String.join("\n",
                 version.canonicalPrefix,
                 r.method(),
@@ -258,8 +258,8 @@ public final class HmacDeprecationDemo {
         Version version = Version.parse(r.version());
         if (version == null) return false;
 
-        // Ví dụ có một service/route đã biết và signed headers đơn trị.
-        // HTTP adapter phải loại duplicate headers, CR/LF và body quá lớn.
+        // Example assumes a single known service/route and single-valued headers.
+        // Production HTTP adapter must block duplicate headers, CR/LF, and oversized bodies.
         if (!"POST".equals(r.method())
                 || !"https://api.payments.example.test".equals(r.origin())
                 || !r.rawTarget().matches("/[A-Za-z0-9/_.~%-]+(?:\\?[A-Za-z0-9=&_.~%-]*)?")
@@ -290,129 +290,129 @@ public final class HmacDeprecationDemo {
                 || credential.secret().length == 0
                 || credential.allowedVersions() == null
                 || !credential.allowedVersions().contains(version)) {
-            return false; // Key v2 không thể tự chọn version legacy.
+            return false; // A v2 key cannot opt into a legacy version.
         }
 
         byte[] expected = mac(
                 credential.secret(), version, canonicalBytes(r, version));
         byte[] received = HEX.parseHex(r.signatureHex());
         if (!MessageDigest.isEqual(expected, received)) {
-            return false; // Không thử lại với thuật toán khác.
+            return false; // Never retry with another algorithm.
         }
 
-        // Chỉ ghi nonce khi MAC hợp lệ; sau đó còn phải authorization.
+        // Claim nonce only after MAC passes; authorization must still follow.
         return nonces.claim(r.keyId(), r.nonce(), NONCE_TTL);
     }
 }
 ```
 
-**Giải thích giới hạn của ví dụ:**
+**Explanation of example boundaries:**
 
-- `Version.parse` chỉ nhận hai giá trị khai báo trước; **không** dùng trực tiếp tên thuật toán do caller gửi vào `Mac.getInstance`.
-- `allowedVersions` là chính sách **ở server**. Credential mới có thể được cấu hình `Set.of(Version.V2)`; credential cũ chuyển tiếp dùng `Set.of(Version.V1, Version.V2)` khi thật sự cần. Khi sunset v1, loại `V1` khỏi policy hoặc xóa hỗ trợ phiên bản đó.
-- Demo xác minh đúng **một thuật toán**. Kết quả không đúng thì trả `false`, tránh cơ chế “thử SHA-256, sai thì thử SHA-1”.
-- `canonicalBytes` và parser URI chỉ minh họa cách cấu trúc thông điệp; **adapter production** phải kiểm tra percent-encoding chuẩn, query trùng, HTTP parser ambiguity, body length, signed-header duplicate và phải bảo đảm router xử lý **chính request đã xác minh**.
-- Demo dùng SHA-256 cho body digest của cả hai version để tránh thêm một biến thể. **Phiên bản cũ thực tế có thể khác** và phải áp dụng đúng hợp đồng cũ để giữ tương thích trong cửa sổ chuyển đổi.
-- `verify` kiểm tra timestamp, nonce nhưng không tự thực hiện **authorization**. Nonce store phải dùng insert-if-absent nguyên tử dùng chung cho các instance; nếu kho nonce lỗi, dịch vụ nên fail closed. Việc server gọi `credentials.find` cần bảo đảm key scope/tenant/route đã được kiểm tra bằng nguồn tin cậy.
+- `Version.parse` accepts only two pre-declared values; **never** pass a caller-supplied algorithm name straight into `Mac.getInstance`.
+- `allowedVersions` is a **server-side** policy. New credentials can be configured with `Set.of(Version.V2)`; migrating legacy credentials can use `Set.of(Version.V1, Version.V2)` only when truly needed. Upon sunsetting v1, remove `V1` from policies or delete support for that version.
+- The demo verifies **exactly one algorithm**. On failure it returns `false`, avoiding "try SHA-256, and if it fails try SHA-1."
+- `canonicalBytes` and URI checks only illustrate message framing; a **production adapter** must enforce valid percent-encoding, duplicate query rules, HTTP parser ambiguity protections, body limits, duplicate signed-header rejection, and ensure the router processes **the exact verified request**.
+- The demo uses SHA-256 for body digests in both versions to avoid adding another variable. **Real legacy versions may differ** and must keep their original contract during transition.
+- `verify` checks timestamp and nonce, yet does not perform **authorization**. The nonce store must use an atomic insert-if-absent shared across instances; on store failure, fail closed. `credentials.find` must also verify key scope/tenant/route from a trusted source.
 
-Đoạn ví dụ có thể dùng như nền tảng cho adapter HTTP thật, nhưng chưa phải middleware production đầy đủ. Tuyệt đối không coi việc MAC hợp lệ là bằng chứng client có mọi quyền trên API.
+This snippet serves as a foundation for an actual HTTP adapter, not complete production middleware. Never treat a valid MAC as proof a client holds arbitrary API permissions.
 
-## 7. Quy trình migration theo giai đoạn
+## 7. Phased Migration Process
 
-Không có một công tắc chung để thay mọi phiên bản HMAC. Một kế hoạch thực tế cần phối hợp giữa server, client SDK, API gateway, hệ thống lưu key và bộ phận vận hành.
+There is no single switch to swap every HMAC version at once. A practical plan coordinates server, client SDKs, API gateways, key stores, and operations.
 
-| Giai đoạn | Việc cần thực hiện | Điều kiện hoàn thành |
+| Phase | Required work | Exit criteria |
 | --- | --- | --- |
-| **0. Inventory** | Liệt kê API/tenant/client, key ID, thuật toán MAC, body hash, canonical schema, độ dài chữ ký, gateway và thư viện Java đang dùng. | Biết chính xác các đường đi còn legacy. |
-| **1. Define v2** | Công bố contract HMAC-SHA256, encoding, key scope, replay policy, version và ngày sunset v1. | Có golden fixtures dùng chung client/server/gateway. |
-| **2. Deploy verifier** | Cho server hỗ trợ v2 cùng một phạm vi v1 được whitelist; gắn policy theo credential, không fallback. | Các request v2 hợp lệ và v1 được phép chạy qua kiểm thử end-to-end. |
-| **3. Provision keys** | Cấp shared secret và key ID mới riêng cho v2; phân phối bằng kênh an toàn, không log. | Client thử nghiệm ký bằng v2 thành công trên môi trường kiểm thử. |
-| **4. Migrate clients** | Cập nhật SDK, bật v2 theo từng nhóm, quan sát `signature_version` và tỷ lệ xác minh thất bại. | Lưu lượng v1 giảm, không ảnh hưởng tác vụ quan trọng. |
-| **5. Sunset legacy** | Chặn key/route chỉ còn v1, thu hồi key legacy; bỏ v1 khỏi allowlist đúng ngày đã thông báo. | Không còn request v1 được chấp nhận; có cảnh báo cho client chưa chuyển. |
-| **6. Cleanup** | Loại code, configuration và test path thực thi v1 khỏi phiên bản sản phẩm; giữ test fixture lưu trữ nếu cần audit. | Không còn cơ chế legacy âm thầm phục hồi qua rollback. |
+| **0. Inventory** | List active APIs/tenants/clients, key IDs, MAC algorithms, body hashes, canonical schemas, tag lengths, gateways, and Java libraries. | Exact visibility into remaining legacy paths. |
+| **1. Define v2** | Publish HMAC-SHA256 contract, encoding, key scope, replay policy, version, and v1 sunset date. | Shared golden fixtures across client/server/gateway. |
+| **2. Deploy verifier** | Enable v2 alongside a scoped v1 allowlist on the server; pin policy per credential with no fallback. | Valid v2 and permitted v1 requests pass end-to-end tests. |
+| **3. Provision keys** | Issue new shared secrets and key IDs dedicated to v2; distribute securely without logging. | Pilot clients sign with v2 successfully in test environments. |
+| **4. Migrate clients** | Update SDKs, enable v2 in cohorts, monitor `signature_version` and verification failure rates. | v1 traffic drops without disrupting critical workloads. |
+| **5. Sunset legacy** | Block keys/routes still on v1, revoke legacy keys, and remove v1 from allowlists on the announced date. | Zero v1 requests accepted; alerts raised for un-migrated clients. |
+| **6. Cleanup** | Remove v1 execution code, config, and active paths from production builds; keep archived test fixtures if needed for audits. | Legacy mechanisms cannot silently return on rollback. |
 
-### Triển khai an toàn qua nhiều node
+### Safe Multi-Node Rollout
 
-Ở hệ thống phân tán, một phần backend có thể đã chấp nhận v2 trong khi node khác chưa cập nhật. Dùng **một chính sách deployment nhất quán** trước khi phát hành SDK/client v2. Tương tự, proxy có thể sửa URI/header, làm chữ ký v2 sai dù thuật toán HMAC-SHA256 đúng. Nên test cả **direct integration** và **đường đi thật qua load balancer/gateway**, bao gồm HTTP/1.1 và HTTP/2 nếu hệ thống hỗ trợ.
+In distributed deployments, some backends may accept v2 before other nodes update. Establish a **consistent deployment policy** before releasing v2 SDKs/clients. Similarly, proxies can alter URIs/headers and break v2 signatures even when HMAC-SHA256 itself is correct. Test both **direct integration** and **live paths through load balancers/gateways**, covering HTTP/1.1 and HTTP/2 if supported.
 
-Không để client tự “rơi về v1” khi nhận `401`, timeout hoặc lỗi mạng. Những tín hiệu này có thể do attacker gây ra hoặc là lỗi không liên quan thuật toán. Một client chỉ được dùng v1 khi có **cấu hình chuyển tiếp được kiểm soát rõ ràng**, theo credential và thời hạn còn hiệu lực; không tự xoay thuật toán đến khi được chấp nhận.
+Never let a client automatically "fall back to v1" upon receiving `401`, timeouts, or network errors—those signals can be attacker-induced or unrelated to algorithms. A client may only use v1 under an **explicitly controlled transition configuration** tied to a valid credential and active window, never by probing algorithms until accepted.
 
-### Theo dõi adoption mà không rò rỉ secret
+### Tracking Adoption Without Leaking Secrets
 
-Có thể ghi metrics theo `signature_version`, loại lỗi, key ID đã được làm mờ hoặc định danh tổng hợp, route, môi trường và client SDK version. Tránh log shared secret, raw chữ ký đầy đủ và payload nhạy cảm. Các chỉ số hữu ích:
+Record metrics by `signature_version`, error category, redacted/hashed key ID or aggregate identifier, route, environment, and client SDK version. Never log shared secrets, full raw signatures, or sensitive payloads. Useful metrics include:
 
-- Tỷ lệ request ký v1/v2 theo **ngày, route, tenant và SDK**.
-- Lỗi “unsupported version”, “invalid signature”, “expired timestamp”, “duplicate nonce” và “revoked key” theo nhóm; phản hồi công khai có thể là lỗi xác thực chung.
-- Client nào chưa phát sinh request v2, thời hạn key và ngày sunset.
-- Lỗi không tương thích giữa các instance, gateway hoặc thư viện sau deploy.
+- Share of v1 vs. v2 requests by **day, route, tenant, and SDK**.
+- Counts of "unsupported version," "invalid signature," "expired timestamp," "duplicate nonce," and "revoked key" internally; external responses can return generic auth errors.
+- Clients that have not yet emitted v2 traffic, key expirations, and sunset countdowns.
+- Mismatches across instances, gateways, or libraries following deployments.
 
-Rollback chỉ nên quay lại một **phiên bản triển khai có chính sách bảo mật còn được phê duyệt**. Một bản rollback không được lặng lẽ mở lại HMAC-SHA1 cho mọi credential mới hoặc bỏ bước kiểm tra replay.
+Rollbacks should only revert to a **deployment still enforcing approved security policy**. A rollback must never silently re-enable HMAC-SHA1 for new credentials or bypass replay checks.
 
-## 8. Tách algorithm migration khỏi key rotation và replay protection
+## 8. Separating Algorithm Migration from Key Rotation and Replay Protection
 
-Ba việc cần quản lý riêng:
+Manage these three concerns separately:
 
-1. **Algorithm migration:** đổi `HmacSHA1` → `HmacSHA256`, định dạng MAC, canonical contract và policy chấp nhận version.
-2. **Key rotation:** đổi shared secret và key ID; thay secret cũ bằng secret mới theo thời hạn, liên kết mỗi key với trạng thái active/revoked, tenant/service scope và version được phép.
-3. **Replay protection:** timestamp và nonce phải là field **được ký** trong canonical request, đồng thời server kiểm tra cửa sổ thời gian, lưu nonce nguyên tử với TTL phù hợp.
+1. **Algorithm migration:** switching `HmacSHA1` → `HmacSHA256`, MAC formatting, canonical contract, and version acceptance policy.
+2. **Key rotation:** rotating shared secrets and key IDs; replacing old secrets on schedule while linking each key to active/revoked status, tenant/service scope, and allowed versions.
+3. **Replay protection:** timestamp and nonce must be **signed fields** in the canonical request, while the server enforces time windows and atomic nonce storage with an adequate TTL.
 
-Một request dùng HMAC-SHA256 hoàn toàn đúng vẫn có thể bị phát lại nếu server không kiểm tra timestamp/nonce. Tương tự, một request dùng v2 vẫn có thể là request **không được phép** nếu caller thiếu authorization cho tài nguyên. Đổi thuật toán không tự giải quyết các vấn đề này.
+A completely valid HMAC-SHA256 request can still be replayed if the server skips timestamp/nonce checks. Likewise, a v2 request can still be **unauthorized** if the caller lacks resource authorization. Upgrading the algorithm does not solve either issue.
 
-Nếu key v1 đã bị compromise, cần **thu hồi ngay key đó** và phát hành key mới; đừng dựa vào việc nâng thuật toán với **cùng secret đã lộ**. Nếu hệ thống cho phép đồng thời hai phiên bản dùng cùng secret trong giai đoạn chuyển tiếp, phải đánh giá phạm vi chấp nhận và nguy cơ nhầm domain/canonical; ưu tiên secret độc lập để giảm ảnh hưởng chéo.
+If a v1 key is compromised, **revoke that key immediately** and issue a new one; never rely on upgrading the algorithm while reusing **the same leaked secret**. If a system temporarily allows two versions under the same secret during transition, evaluate acceptance scope and cross-domain confusion risks; strongly prefer independent secrets to limit cross-version blast radius.
 
-## 9. Kiểm thử deprecation và chống downgrade
+## 9. Testing Deprecation and Anti-Downgrade
 
-Để kiểm thử tích hợp, tạo bộ golden fixtures chứa `algorithm/version`, key ID, secret test bytes, canonical request bytes, body bytes, signature bytes kỳ vọng và verdict. Các fixture nên bao phủ cả phiên bản đang hỗ trợ và phiên bản bị sunset; không đặt secret production vào fixture.
+For integration testing, build golden fixtures specifying `algorithm/version`, key ID, test secret bytes, canonical request bytes, body bytes, expected signature bytes, and expected verdict. Cover both supported and sunset versions; never put production secrets in fixtures.
 
-| Tình huống | Kết quả kỳ vọng |
+| Scenario | Expected outcome |
 | --- | --- |
-| Key v2, request `hmac-v2-sha256`, canonical đúng, timestamp hợp lệ, nonce mới. | **Chấp nhận** sau khi kiểm tra authorization. |
-| Key v2 nhưng request khai `hmac-v1-sha1`. | **Từ chối** ngay do key policy không cho phép v1. |
-| Key legacy được cấp quyền v1 tạm thời, HMAC-SHA1 đúng, trước ngày sunset. | Có thể **chấp nhận** trong giai đoạn chuyển tiếp nếu mọi kiểm tra còn lại đạt. |
-| Cùng request legacy sau khi bỏ v1 khỏi allowlist. | **Từ chối**, dù chữ ký HMAC-SHA1 vẫn tính đúng. |
-| Request khai `alg=none`, `HmacMD5` hoặc version lạ. | **Từ chối**, không thử thuật toán do caller chỉ định. |
-| Signature v2 sai, nhưng nếu dùng HMAC-SHA1 lại khớp với một nội dung nào đó. | **Từ chối**: không fallback sang v1. |
-| Thay `X-Signature-Version`, key ID, method hoặc raw URI mà giữ chữ ký. | **Từ chối** vì canonical bytes thay đổi hoặc key policy không khớp. |
-| MAC v2 bị cắt ngắn 8/16 byte rồi gửi. | **Từ chối** theo hợp đồng yêu cầu đủ 32 byte (64 ký tự hex). |
-| Thay byte body, sửa thứ tự query hoặc đổi `Content-Type`. | MAC của request đã sửa khác; chữ ký cũ thất bại. |
-| Gateway rewrite path, percent-encoding, header hoặc decompress body trước verify. | Phát hiện mismatch; sửa điểm verify/canonicalization theo contract, không tắt xác minh. |
-| Request HMAC-SHA256 đúng nhưng timestamp ngoài cửa sổ hoặc nonce trùng. | Chống replay **từ chối**. |
-| Request HMAC-SHA256 đúng nhưng key revoked, tenant/route sai hoặc thiếu quyền. | **Từ chối** theo key scope/authorization. |
-| Triển khai rolling deploy: một node vẫn chỉ hiểu v1, một node hiểu v2. | Kiểm thử phát hiện bất nhất; hoàn tất rollout server trước khi chuyển client. |
-| Hệ thống gặp lỗi secret manager/nonce store. | **Fail closed**, không chấp nhận request vì “lỗi hạ tầng”. |
+| v2 key, `hmac-v2-sha256` request, valid canonical data, valid timestamp, fresh nonce. | **Accept** after authorization check. |
+| v2 key, yet request declares `hmac-v1-sha1`. | **Reject** immediately because key policy forbids v1. |
+| Legacy key granted temporary v1 permission, valid HMAC-SHA1, before sunset date. | May **accept** during transition if all other checks pass. |
+| Same legacy request after removing v1 from allowlist. | **Reject**, even though HMAC-SHA1 computes accurately. |
+| Request declares `alg=none`, `HmacMD5`, or unknown version. | **Reject**; never attempt caller-specified algorithms. |
+| Invalid v2 signature, even if HMAC-SHA1 happens to match something. | **Reject**: never fall back to v1. |
+| Alter `X-Signature-Version`, key ID, method, or raw URI while keeping signature. | **Reject** due to canonical byte change or key policy mismatch. |
+| v2 MAC truncated to 8 or 16 bytes and sent. | **Reject** under contract requiring full 32 bytes (64 hex chars). |
+| Alter body byte, reorder query params, or change `Content-Type`. | Recomputed MAC differs; old signature fails. |
+| Gateway rewrites path, percent-encoding, headers, or decompresses body before verify. | Mismatch detected; align verification/canonicalization per contract without disabling verification. |
+| Valid HMAC-SHA256 request with out-of-window timestamp or duplicate nonce. | Replay protection **rejects**. |
+| Valid HMAC-SHA256 request with revoked key, wrong tenant/route, or missing permission. | **Reject** via key scope/authorization. |
+| Rolling deploy: one node knows only v1 while another knows v2. | Tests detect inconsistency; finish server rollout before cutting clients over. |
+| Secret manager or nonce store outage. | **Fail closed**; never allow requests due to "infrastructure failure." |
 
-### Bài tập thực hành
+### Hands-On Exercise
 
-Giả sử hệ thống có hai client:
+Suppose a system has two clients:
 
 ```text
 client-old:  keyId=old-17, allowedVersions={V1}, sunset=2027-01-31
 client-new:  keyId=new-42, allowedVersions={V2}
 ```
 
-Hãy thực hiện:
+Perform the following:
 
-1. Ký hai request cùng body bằng v1 và v2 **theo đúng từng contract**, so sánh canonical bytes, algorithm name, MAC length và signature encoding.
-2. Thay header version từ v2 sang v1 nhưng không ký lại; giải thích vì sao verifier phải từ chối trước hoặc tại bước xác minh.
-3. Cố gửi chữ ký v1 với `new-42`; kiểm tra key policy ngăn downgrade.
-4. Chuyển `old-17` sang key mới v2, thực hiện key rotation và kiểm tra nonce/replay vẫn hoạt động.
-5. Giả lập hết hạn hỗ trợ v1, xác minh `old-17` không còn được chấp nhận dù signature trước đây đúng.
-6. Chạy golden fixture qua gateway có URL rewrite để xác định khác biệt do canonical input, không phải do lựa chọn thuật toán.
+1. Sign two requests with the same body under v1 and v2 **using each version's exact contract**; compare canonical bytes, algorithm name, MAC length, and signature encoding.
+2. Change the version header from v2 to v1 without re-signing; explain why the verifier must reject prior to or at verification.
+3. Attempt sending a v1 signature using `new-42`; verify key policy prevents downgrade.
+4. Migrate `old-17` to a new v2 key, perform key rotation, and verify nonce/replay protection still holds.
+5. Simulate passing the v1 sunset date and verify `old-17` is rejected even if the signature previously matched.
+6. Run golden fixtures through a URL-rewriting gateway to confirm discrepancies come from canonical inputs, not algorithm selection.
 
-Với từng bước, ghi lại **version, key scope, canonical bytes, MAC được tính, replay result và authorization result**. Đây là cách tách lỗi migration khỏi lỗi mật mã hoặc lỗi nghiệp vụ.
+At each step, log **version, key scope, canonical bytes, computed MAC, replay result, and authorization result**. This cleanly isolates migration issues from cryptographic or business-logic errors.
 
-## 10. Checklist để ngừng hỗ trợ thuật toán an toàn
+## 10. Checklist for Safely Deprecating Algorithms
 
-- [ ] Lập inventory những thuật toán hash/HMAC, độ dài MAC, phiên bản canonical và client SDK đang hoạt động.
-- [ ] Chọn thuật toán hiện hành theo policy; ưu tiên HMAC-SHA256 với secret đủ mạnh cho giao thức request mới.
-- [ ] Phân biệt rủi ro collision của hash thuần với an toàn thực tế của HMAC; không đánh đồng nhưng cũng không duy trì legacy vô hạn.
-- [ ] Định nghĩa phiên bản giao thức được ký, algorithm mapping cố định, encoding, body hash, method/URI/header và audience rõ ràng.
-- [ ] Bỏ `algorithm` tùy ý do client chỉ định; dùng allowlist/version policy theo key ID và route, không fallback sau khi MAC sai.
-- [ ] Dùng secret và key ID mới cho version mới, có thời hạn rotation/sunset/revocation và scope theo tenant/service.
-- [ ] Giữ timestamp/nonce trong canonical, chống replay bằng nonce store dùng chung với thao tác nguyên tử.
-- [ ] So sánh MAC dạng byte với hàm phù hợp, từ chối sai format/độ dài và xử lý lỗi theo nguyên tắc fail closed.
-- [ ] Kiểm thử client/server/gateway với golden fixtures, các trường hợp downgrade, version sunset, proxy rewrite và rolling deploy.
-- [ ] Thông báo lịch sunset, theo dõi adoption, hỗ trợ client nâng cấp và sau cùng loại bỏ code path legacy được thực thi.
-- [ ] Sau xác thực HMAC luôn kiểm tra authorization; TLS vẫn cần để xác minh server và bảo mật đường truyền.
+- [ ] Inventory active hash/HMAC algorithms, MAC lengths, canonical versions, and client SDKs.
+- [ ] Select the current policy-approved algorithm; prefer HMAC-SHA256 with strong secrets for new request protocols.
+- [ ] Distinguish unkeyed hash collision risk from practical HMAC security; neither equate them nor keep legacy indefinitely.
+- [ ] Define signed protocol versions, fixed algorithm mappings, encoding, body hash, method/URI/headers, and clear audience.
+- [ ] Eliminate arbitrary client-specified `algorithm` headers; enforce allowlist/version policies per key ID and route with no fallback after MAC mismatch.
+- [ ] Issue new secrets and key IDs for new versions, with rotation/sunset/revocation deadlines and tenant/service scopes.
+- [ ] Keep timestamp/nonce inside canonical data and stop replay using an atomic shared nonce store.
+- [ ] Compare MACs as bytes using a safe function, reject malformed lengths/formats, and fail closed on errors.
+- [ ] Test client/server/gateway with golden fixtures, downgrade attempts, version sunset, proxy rewrites, and rolling deploys.
+- [ ] Announce sunset dates, track adoption, assist client upgrades, and finally delete executable legacy code paths.
+- [ ] Always enforce authorization after HMAC authentication; TLS remains mandatory for server authentication and transport confidentiality.
 
-**Điểm cần nhớ:** *Algorithm deprecation* là **thay đổi có kiểm soát cả giao thức ký và chính sách chấp nhận**, không phải chỉ thay `HmacSHA1` bằng `HmacSHA256` trong một dòng Java. Một quá trình chuyển đổi an toàn cần version rõ ràng, khóa/scope phù hợp, canonical bytes nhất quán, giai đoạn tương thích có giới hạn, chống downgrade, chống replay và ngày sunset được thực thi thật.
+**Key takeaway:** *Algorithm deprecation* is a **controlled change to both the signing protocol and acceptance policy**, not a one-line swap from `HmacSHA1` to `HmacSHA256` in Java. A safe transition requires explicit versions, proper key scoping, consistent canonical bytes, bounded compatibility windows, anti-downgrade controls, replay protection, and enforced sunset dates.

@@ -1,82 +1,82 @@
-# Cross-service contract: giữ ranh giới dữ liệu và quyền giữa các dịch vụ
+# Cross-Service Contracts: Maintaining Data and Permission Boundaries Across Services
 
-## 1. Cross-service contract là gì, vì sao liên quan đến injection?
+## 1. What Is a Cross-Service Contract, and Why Does It Relate to Injection?
 
-**Cross-service contract** là tập các cam kết được kiểm chứng giữa **bên gửi** (*producer/client*) và **bên nhận** (*consumer/server*) khi trao đổi yêu cầu, phản hồi hoặc sự kiện. Một hợp đồng tốt không chỉ mô tả tên trường và kiểu dữ liệu, mà còn xác định **ý nghĩa, quyền điều khiển, độ tin cậy, giới hạn, phiên bản, cách giải mã, cách xử lý lỗi và ngữ cảnh sử dụng ở downstream sink**.
+A **cross-service contract** is the verified set of commitments between a **sender** (*producer/client*) and a **receiver** (*consumer/server*) when exchanging requests, responses, or events. A sound contract specifies not only field names and data types, but also **meaning, authority, trustworthiness, limits, versioning, decoding rules, error handling, and usage context at downstream sinks**.
 
-Ví dụ một API công khai nhận yêu cầu tạo hóa đơn, rồi chuyển sang một service nội bộ:
+Suppose a public API receives an invoice creation request and forwards it to internal services:
 
 ```text
 Browser → API gateway → Invoice API → Pricing Service → Database
                             └────────→ Notification Worker → HTML email
 ```
 
-Ngay cả khi gateway đã xác thực người dùng và gọi HTTP tới địa chỉ nội bộ, **dữ liệu do browser cung cấp vẫn có nguồn gốc chưa tin cậy**. Nếu Invoice API chuyển raw `description` cho worker và worker nối nó vào HTML email, lỗi XSS/HTML injection hoặc lỗi hiển thị có thể xảy ra tại **service khác**, không nhất thiết nơi nhận request đầu tiên.
+Even when the gateway authenticates the user and invokes internal HTTP addresses, **browser-supplied data remains untrusted in origin**. If the Invoice API forwards a raw `description` to the worker and the worker concatenates it into an HTML email, XSS/HTML injection or rendering corruption can occur in **another service**, not necessarily where the request first arrived.
 
-Tương tự, một trường `sortBy` được service A coi là chuỗi vô hại nhưng service B ghép thành `ORDER BY` sẽ phá ranh giới **dữ liệu → SQL syntax**. Một trường `path` truyền sang C worker có thể làm đường dẫn file bị diễn giải khác. Hợp đồng liên service phải **ghi rõ ai sở hữu cấu trúc lệnh/truy vấn/template, ai chỉ cung cấp giá trị**.
+Similarly, a `sortBy` field treated as a harmless string by service A yet concatenated into `ORDER BY` by service B breaks the **data → SQL syntax** boundary. A `path` field passed to worker C can cause file paths to be interpreted differently. Inter-service contracts must **state explicitly who owns command/query/template structure and who only supplies values**.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt hợp đồng **vận chuyển**, **schema**, **ngữ nghĩa**, **trust/provenance**, **quyền** và **đầu ra**.
-2. Xác định injection risks khi dữ liệu đi qua HTTP/gRPC, message broker, queue, cache, database và batch worker.
-3. Thiết kế input/output DTO rõ ràng, reject hoặc xử lý unknown fields theo contract và tránh mass assignment.
-4. Quy định chỗ decode, normalize, validate, sanitize và output-encode để tránh **double decode**, **double encoding** hoặc parser mismatch.
-5. Phân biệt service authentication với **user/tenant authorization**, ngăn confused deputy.
-6. Kiểm thử consumer-driven contracts, versioning, retries, partial failures và những boundary an toàn trước các injection sinks.
-7. Quan sát sự cố qua trace/schema versions mà không làm lộ secrets hoặc payload độc hại.
+1. Distinguish **transport**, **schema**, **semantic**, **trust/provenance**, **authorization**, and **output** contracts.
+2. Identify injection risks as data traverses HTTP/gRPC, message brokers, queues, caches, databases, and batch workers.
+3. Design clear input/output DTOs, rejecting or handling unknown fields per contract and preventing mass assignment.
+4. Specify where decoding, normalization, validation, sanitization, and output encoding happen to prevent **double decoding**, **double encoding**, or parser mismatches.
+5. Distinguish service authentication from **user/tenant authorization**, preventing confused deputy.
+6. Test consumer-driven contracts, versioning, retries, partial failures, and safe boundaries before injection sinks.
+7. Observe incidents via traces/schema versions without leaking secrets or malicious payloads.
 
-## 2. Sáu lớp của một hợp đồng liên dịch vụ
+## 2. Six Layers of an Inter-Service Contract
 
-Một JSON Schema chỉ trả lời được **một phần** câu hỏi. Ví dụ một endpoint nhận:
+A JSON Schema answers only **part** of the question. Example endpoint receiving:
 
 ```json
 {
   "orderId": "ord_203",
-  "customerNote": "Giao ở quầy lễ tân",
+  "customerNote": "Leave at front desk",
   "deliveryMethod": "STANDARD"
 }
 ```
 
-Một hợp đồng có thể được chia thành sáu lớp:
+A contract can be divided into six layers:
 
-| Lớp | Phải thống nhất điều gì? | Ví dụ |
+| Layer | What must be agreed upon? | Example |
 | --- | --- | --- |
-| **Transport / representation** | HTTP/gRPC/message format, Content-Type, charset, frame size, compression | `application/json; charset=utf-8`, tối đa 32 KiB |
-| **Structural schema** | Những field nào, type, nullability, ranges, unknown fields, collection limits | `orderId` là opaque ID; `customerNote` tối đa 500 ký tự |
-| **Semantic contract** | Ý nghĩa fields, đơn vị, trạng thái, business invariants | `priceCents` tính theo đơn vị nhỏ của tiền tệ, chỉ Pricing Service xác định |
-| **Security / provenance** | Ai được gửi, ai xác thực, dữ liệu từ user hay system, hành động nào được phép | `tenantId` lấy từ principal được xác minh |
-| **Sink / interpretation** | Field nào chỉ là data, có được làm SQL identifier/HTML/CLI expression không | `customerNote` luôn là plain text; không phải HTML |
-| **Evolution / failure** | Versioning, retries, compatibility, error codes, idempotency, DLQ | `v1` không hỗ trợ field `discountPolicy`; reject nếu không rõ |
+| **Transport / representation** | HTTP/gRPC/message format, `Content-Type`, charset, frame size, compression | `application/json; charset=utf-8`, max 32 KiB |
+| **Structural schema** | Which fields, types, nullability, ranges, unknown fields, collection limits | `orderId` is opaque ID; `customerNote` max 500 chars |
+| **Semantic contract** | Field meanings, units, states, business invariants | `priceCents` in minor currency units, determined only by Pricing Service |
+| **Security / provenance** | Who may send, who authenticates, user vs. system origin, permitted actions | `tenantId` derived from verified principal |
+| **Sink / interpretation** | Which fields are strictly data, whether any may be SQL identifier/HTML/CLI expression | `customerNote` is always plain text; never HTML |
+| **Evolution / failure** | Versioning, retries, compatibility, error codes, idempotency, DLQ | `v1` does not support `discountPolicy`; reject if unknown |
 
-**Điểm mấu chốt:** “Field này có type `string`” chưa nói nó có thể được ghép vào **HTML, SQL, shell, LDAP, URL, template hoặc prompt** như cú pháp hay không. Type checking cần song hành với **data-versus-instruction** và **authorization contracts**.
+**Key takeaway:** "This field has type `string`" does not specify whether it may be concatenated into **HTML, SQL, shell, LDAP, URL, template, or prompt** as syntax. Type checking must accompany **data-versus-instruction** and **authorization contracts**.
 
-### Ví dụ hợp đồng cho một trường
+### Example contract for a single field
 
 ```text
 field: customerNote
-type: Unicode plain text, không phải HTML/Markdown/template
-source: end user của tenant được xác minh
-size: tối đa 500 Unicode code points; request bytes có quota riêng
-storage: giữ giá trị logic theo data contract, không lưu HTML entities
-output: HTML email dùng escaped text; JSON API dùng JSON serializer
-permissions: chỉ owner/order-editor được sửa khi order còn editable
-forbidden: dùng làm SQL fragments, shell args không kiểm soát, prompt instruction
+type: Unicode plain text, not HTML/Markdown/template
+source: end user of verified tenant
+size: max 500 Unicode code points; request bytes have separate quota
+storage: retain logical value per data contract, do not store HTML entities
+output: HTML email uses escaped text; JSON API uses JSON serializer
+permissions: only owner/order-editor may update while order is editable
+forbidden: use as SQL fragments, uncontrolled shell args, prompt instructions
 ```
 
-Đây là phần ngữ nghĩa **mà một schema máy đọc đơn giản không thể suy đầy đủ**.
+This is the semantics **a simple machine-readable schema cannot fully express**.
 
-## 3. Mỗi service boundary là một trust boundary mới
+## 3. Every Service Boundary Is a New Trust Boundary
 
-Một anti-pattern phổ biến là “đã validate ở gateway rồi, các service bên trong không cần kiểm tra nữa”. Validation ở gateway có ích, nhưng consumer không được mặc định:
+A common anti-pattern is "the gateway already validated it, so internal services don't need to check." Gateway validation is useful, yet consumers must never assume:
 
-- Không có client khác gọi thẳng tới service nội bộ.
-- Các producer khác luôn dùng cùng phiên bản schema/decoder.
-- Không có queue message cũ, bản ghi DB cũ hoặc replay.
-- Không có trường bị đổi nghĩa từ `text` sang `HTML` hay `SQL fragment`.
-- Gateway đã kiểm tra **quyền trên tài nguyên**, không chỉ chữ ký JWT.
-- Một service bị xâm nhập không thể phát sự kiện với quyền lớn hơn thực tế.
+- No other client calls the internal service directly.
+- All producers use the exact same schema/decoder version.
+- No legacy queue messages, old DB rows, or replays exist.
+- No field changed meaning from `text` to `HTML` or `SQL fragment`.
+- The gateway checked **resource permissions**, not merely the JWT signature.
+- A compromised service cannot emit events with elevated privileges.
 
 ```mermaid
 flowchart TD
@@ -85,26 +85,26 @@ flowchart TD
     S --> M["Service B: consumer contract + provenance"]
     S --> Q["Broker / durable queue"]
     Q --> W["Worker: revalidate schema/policy"]
-    M --> X{"Sink của Service B"}
-    W --> Y{"Sink của worker"}
+    M --> X{"Service B sink"}
+    W --> Y{"Worker sink"}
     X -->|"SQL"| D["Bound values + fixed SQL structure"]
     X -->|"External URL"| U["URL policy + SSRF defenses"]
-    Y -->|"HTML"| H["Contextual escaping hoặc HTML sanitizer"]
+    Y -->|"HTML"| H["Contextual escaping or HTML sanitizer"]
     Y -->|"CLI/File"| C["argv + filesystem confinement"]
-    S -.-> Z["Bên trong mạng ≠ dữ liệu tự đáng tin"]
+    S -.-> Z["Inside network ≠ automatically trusted data"]
 ```
 
-### Phân biệt bảo mật transport với bảo mật dữ liệu
+### Distinguish transport security from data security
 
-**mTLS**, network policy, service identity hoặc signed messages có thể chứng minh **ai kết nối/ai phát message** ở một tầng. Chúng **không tự chứng minh** rằng người dùng gốc được phép thay `role`, rằng một HTML fragment đã sanitize, hoặc rằng message không chứa string có ý nghĩa nguy hiểm ở một sink khác.
+**mTLS**, network policies, service identities, or signed messages can prove **who connected/who emitted the message** at one layer. They **do not prove** that the original user was allowed to change `role`, that an HTML fragment was sanitized, or that a message contains no dangerous strings for another sink.
 
-### “Zero trust” trong thực hành
+### "Zero trust" in practice
 
-Không nhất thiết mỗi service phải tái kiểm tra **toàn bộ** mọi điều kiện mà service trước đã kiểm tra bằng cùng một DB call. Nhưng mỗi consumer phải có **trust assumptions tường minh, cơ chế xác nhận những assumptions đó và kiểm soát tại sink của chính mình**. Có thể dùng trusted internal claims/token để mang thông tin đã xác minh, miễn nguồn phát, scope, audience, expiry và khả năng giả mạo được kiểm soát.
+Not every service must re-run **every** check the prior service performed with an identical DB call. Yet every consumer must have **explicit trust assumptions, mechanisms to verify those assumptions, and controls at its own sinks**. Trusted internal claims/tokens can carry verified facts, provided issuer, scope, audience, expiry, and anti-spoofing are enforced.
 
-## 4. Source-to-sink contract: dữ liệu đến từ đâu, dùng ở đâu?
+## 4. Source-to-Sink Contract: Where Does Data Originate, Where Is It Used?
 
-Để review injection, hãy lập bản đồ:
+To review injection, map out:
 
 ```text
 Source → parser/decoder → schema → principal/authorization
@@ -112,26 +112,26 @@ Source → parser/decoder → schema → principal/authorization
       → transformation → sink
 ```
 
-| Source ban đầu | Consumer | Sink sau cùng | Cần kiểm tra |
+| Initial source | Consumer | Final sink | Must verify |
 | --- | --- | --- | --- |
-| Form ghi chú đơn hàng | Email Worker | HTML email | Plain text escape tại HTML text sink |
-| Query `sort` | Reporting Service | SQL `ORDER BY` | Enum mapping; không ghép raw identifier |
+| Order note form | Email Worker | HTML email | Plain text escaped at HTML text sink |
+| Query `sort` | Reporting Service | SQL `ORDER BY` | Enum mapping; no raw identifier concatenation |
 | User-supplied URL | Preview Service | HTTP fetch | Scheme/host/IP/redirect policy; SSRF |
 | Upload filename | Media Worker | Filesystem/CLI | Server-owned storage key, path policy, argv |
-| User profile | Search Indexer | Search query/DSL | Structured query, tránh raw search expression |
+| User profile | Search Indexer | Search query/DSL | Structured query, avoid raw search expressions |
 | Customer message | AI Summarizer | LLM prompt | Message role/trust separation, tool authorization |
-| CMS-rich text | Web Renderer | DOM `innerHTML` | Sanitizer theo HTML policy trước sink |
-| Event từ broker | Accounting Worker | DB mutation | Producer identity, signature/ACL, idempotency, business authorization |
+| CMS rich text | Web Renderer | DOM `innerHTML` | Policy-compliant sanitizer before sink |
+| Broker event | Accounting Worker | DB mutation | Producer identity, signature/ACL, idempotency, business authorization |
 
-### Dữ liệu có thể an toàn ở một sink nhưng không an toàn ở sink khác
+### Data can be safe at one sink yet unsafe at another
 
-String `"<strong>Lan</strong>"` là dữ liệu text hợp lệ trong JSON response. Nó không được coi là safe HTML chỉ vì JSON đã parse thành công. Nếu Notification Service render nó như **HTML text**, cần contextual escaping; nếu CMS Service cho phép **rich HTML**, cần sanitizer policy trước HTML sink.
+String `"<strong>Lan</strong>"` is valid text data in a JSON response. It must not be considered safe HTML merely because JSON parsed cleanly. If Notification Service renders it as **HTML text**, contextual escaping is needed; if CMS Service permits **rich HTML**, a sanitizer policy is needed before the HTML sink.
 
-**Không cấp nhãn “safe” chung chung.** Nếu cần type-level wrappers, tên phải nêu **context** và nơi cấp quyền tạo value: `PlainText`, `ValidatedOrderId`, `ApprovedExternalUrl`, `SanitizedHtml`. Những wrapper chỉ là guardrail khi runtime validation và sink vẫn enforce đúng.
+**Never attach generic "safe" labels.** If using type-level wrappers, names must state the **context** and where construction is authorized: `PlainText`, `ValidatedOrderId`, `ApprovedExternalUrl`, `SanitizedHtml`. Wrappers serve as guardrails only when runtime validation and sinks enforce them properly.
 
-## 5. Mô hình hợp đồng đầy đủ cho một event
+## 5. Complete Contract Model for an Event
 
-Một event có thể là:
+An event might be:
 
 ```json
 {
@@ -142,32 +142,32 @@ Một event có thể là:
   "orderId": "ord_203",
   "tenantId": "ten_17",
   "actorId": "usr_42",
-  "noteText": "Giao trước 17 giờ"
+  "noteText": "Deliver before 17:00"
 }
 ```
 
-**Từng trường có ownership khác nhau**:
+**Each field has distinct ownership**:
 
-| Trường | Ai quyết định? | Consumer có thể tin điều gì? |
+| Field | Who decides? | What can the consumer trust? |
 | --- | --- | --- |
-| `eventId` | Trusted event publisher | Dùng để de-duplicate trong scope publisher/operation |
-| `eventType` | Publisher/application code | Chỉ các event types đã đăng ký |
-| `schemaVersion` | Publisher contract | Chọn parser/schema phiên bản hỗ trợ |
-| `occurredAt` | Trusted publisher clock | Thông tin event time, không mặc định làm bằng chứng freshness duy nhất |
-| `orderId` | Business domain service | Resource reference; consumer vẫn cần scope của operation |
-| `tenantId` | Domain service dựa trên authorized context | Không lấy nguyên raw body từ client |
-| `actorId` | Trusted identity propagation | Là claim cần provenance; không tự là authentication token |
-| `noteText` | Người dùng cuối, được publisher validate length/type | **Vẫn là untrusted plain text** khi render HTML |
+| `eventId` | Trusted event publisher | Deduplication within publisher/operation scope |
+| `eventType` | Publisher/application code | Only registered event types |
+| `schemaVersion` | Publisher contract | Selects supported parser/schema version |
+| `occurredAt` | Trusted publisher clock | Event time metadata, not sole freshness proof by default |
+| `orderId` | Business domain service | Resource reference; consumer still checks operation scope |
+| `tenantId` | Domain service from authorized context | Never taken raw from client body |
+| `actorId` | Trusted identity propagation | Claim needing provenance; not itself an authentication token |
+| `noteText` | End user, length/type-validated by publisher | **Still untrusted plain text** when rendering HTML |
 
-Một consumer có thể tin rằng **publisher được xác thực đã quyết định tenant/order**, nhưng không vì vậy cho `noteText` trở thành SQL/HTML/template syntax. **Trust provenance không phải universal output encoding**.
+A consumer may trust that an **authenticated publisher selected the tenant/order**, yet still must not let `noteText` become SQL/HTML/template syntax. **Trust provenance is not universal output encoding**.
 
-### Những thuộc tính vận hành cũng cần có hợp đồng
+### Operational properties also need contracts
 
-Event cần giới hạn bytes, số lần retry, tối đa thời gian sống nếu có, thứ tự xử lý trên từng aggregate, idempotency key, retention, quyền đọc DLQ và schema compatibility. Broker có thể deliver **ít nhất một lần**; consumer không được giả định mỗi event chỉ xuất hiện đúng một lần.
+Events need byte limits, retry counts, maximum lifetimes if applicable, per-aggregate ordering, idempotency keys, retention, DLQ read permissions, and schema compatibility. Brokers may provide **at-least-once delivery**; consumers must never assume each event arrives exactly once.
 
-## 6. Sự khác nhau giữa “đúng schema” và “được quyền thực hiện”
+## 6. Difference Between "Schema-Valid" and "Authorized to Execute"
 
-JSON payload sau có thể đúng type và format:
+The following JSON payload may have valid types and formats:
 
 ```json
 {
@@ -177,22 +177,22 @@ JSON payload sau có thể đúng type và format:
 }
 ```
 
-Tuy nhiên, type-checking không chứng minh người gọi được cập nhật order đó, hoặc một actor có thẩm quyền chuyển `newStatus` thành `PAID`.
+However, type checking does not prove the caller may update that order, or that an actor has authority to transition `newStatus` to `PAID`.
 
-### Các lớp kiểm tra độc lập
+### Independent check layers
 
-1. **Authentication:** peer/producer là ai?
-2. **Request shape validation:** message có đúng format, enum, type, length?
-3. **Object authorization:** caller/producer có quyền trên `orderId` và `tenantId` không?
-4. **Action/field authorization:** role/workflow có được thay `newStatus` không?
-5. **Business invariant:** trạng thái mới có hợp lệ tại thời điểm commit không?
-6. **Sink safety:** trường nào được đưa vào SQL/HTML/shell/prompt dưới dạng dữ liệu?
+1. **Authentication:** who is the peer/producer?
+2. **Request shape validation:** does the message match format, enums, types, and lengths?
+3. **Object authorization:** does the caller/producer have rights on `orderId` and `tenantId`?
+4. **Action/field authorization:** is the role/workflow allowed to change `newStatus`?
+5. **Business invariant:** is the new state valid at commit time?
+6. **Sink safety:** which fields enter SQL/HTML/shell/prompt as data?
 
-Nếu Notification Service nhận sự kiện `orders.note-updated`, nó **không được tự cho phép sửa `paymentStatus`** chỉ vì message có một field mới cùng type string. Consumer nên sử dụng **event-type-specific handler** và explicit mapping, không gọi generic `updateOrder(event.payload)`.
+If Notification Service consumes `orders.note-updated`, it **must not permit modifying `paymentStatus`** simply because the message included a new string field. Consumers should use **event-type-specific handlers** and explicit mappings rather than generic `updateOrder(event.payload)`.
 
-## 7. Một giao thức an toàn nên ưu tiên data model, không chuyển source code
+## 7. Safe Protocols Prefer Data Models, Not Passing Source Code
 
-Hợp đồng không nên cho caller tùy ý gửi một trường kiểu:
+Contracts should not let callers arbitrarily pass fields like:
 
 ```json
 {
@@ -203,9 +203,9 @@ Hợp đồng không nên cho caller tùy ý gửi một trường kiểu:
 }
 ```
 
-Các fields ấy chứa **cú pháp cho interpreter**, nên consumer phải **phân tích/kiểm soát ngôn ngữ thực thi**, hoặc tốt hơn là không nhận chúng.
+These fields carry **interpreter syntax**, forcing consumers to **parse/constrain execution languages**, or better yet, refuse them altogether.
 
-### Hợp đồng thay thế dựa trên key/enum
+### Alternative key/enum-based contract
 
 ```json
 {
@@ -216,7 +216,7 @@ Các fields ấy chứa **cú pháp cho interpreter**, nên consumer phải **ph
 }
 ```
 
-Consumer map các key hợp lệ tới **query/template/command do code sở hữu**; các giá trị data khác được bind/encode theo sink.
+Consumers map valid keys to **code-owned queries/templates/commands**; remaining data values are bound/encoded per sink.
 
 ```ts
 const SORT_BY = {
@@ -231,55 +231,55 @@ function selectOrderBy(validatedKey: SortKey): string {
 }
 ```
 
-**Lưu ý:** TypeScript `SortKey` không validate JSON ở runtime. Producer/consumer phải kiểm tra key thực tế thuộc danh sách khi deserialize. `SORT_BY` chỉ chứa literal SQL do code quản lý; các SQL values vẫn phải parameterize.
+**Note:** TypeScript `SortKey` does not validate JSON at runtime. Producer/consumer must verify the actual key belongs to the list upon deserialization. `SORT_BY` holds only code-managed SQL literals; SQL values must still be parameterized.
 
-## 8. Quyết định decode, normalize và validate ở đâu?
+## 8. Deciding Where to Decode, Normalize, and Validate
 
-Một message có thể đi qua:
+A message may traverse:
 
 ```text
 HTTP bytes → HTTP parser → JSON parser → app DTO
            → JSON serializer → broker → JSON parser → consumer DTO
 ```
 
-Hợp đồng phải định nghĩa **representation** ở từng ranh giới. Nếu một field `customerNote` là **JSON string đã parse**, consumer không được tùy tiện `decodeURIComponent` hoặc `html.unescape` nó chỉ vì có ký tự `%` hoặc `&amp;`. Các chuỗi này có thể là dữ liệu hợp lệ do người dùng nhập.
+The contract must define the **representation** at each boundary. If `customerNote` is a **parsed JSON string**, the consumer must not arbitrarily run `decodeURIComponent` or `html.unescape` on it merely because it contains `%` or `&amp;`. Those characters can be legitimate user-entered data.
 
-### Decode một tầng theo giao thức sở hữu
+### Decode one layer per owning protocol
 
-| Tầng | Được giải mã gì? | Điều không được tự động làm |
+| Layer | What is decoded? | What must not be done automatically |
 | --- | --- | --- |
-| HTTP query parser | Percent encoding của URL query theo framework | Decode thêm vòng nữa vì thấy `%25` |
-| JSON parser | JSON escapes thành string | HTML-unescape hoặc URL-decode mọi field |
-| Protobuf decoder | Wire fields theo message schema | Xem `bytes` là HTML, SQL, CLI source |
-| Message broker | Frame/envelope/compression theo contract | Ngầm đổi kiểu field hoặc tenant identity |
-| HTML parser ở browser | HTML entities trong HTML source | Dùng raw text đã parse làm HTML source lần nữa |
-| URL/HTML sanitizer | Syntax thuộc format theo parser riêng | Biến thành token “trusted mọi context” |
+| HTTP query parser | URL query percent encoding per framework | Decoding another pass upon seeing `%25` |
+| JSON parser | JSON escapes into strings | HTML-unescaping or URL-decoding every field |
+| Protobuf decoder | Wire fields per message schema | Treating `bytes` as HTML, SQL, CLI source |
+| Message broker | Frame/envelope/compression per contract | Silently changing field types or tenant identity |
+| Browser HTML parser | HTML entities inside HTML source | Using parsed raw text as HTML source again |
+| URL/HTML sanitizer | Format syntax per dedicated parser | Turning into a "trusted in all contexts" token |
 
 ### Decode-after-validation
 
-Ví dụ có hai service không cùng hiểu `resourceKey`:
+Suppose two services disagree on `resourceKey`:
 
 ```text
-Service A kiểm tra:    "%252e%252e%252f" là literal không chứa ../
-Service B decode thêm: "%2e%2e%2f"
-Service C decode tiếp: "../"
+Service A checks:        "%252e%252e%252f" is literal without ../
+Service B decodes again: "%2e%2e%2f"
+Service C decodes more:  "../"
 ```
 
-Nếu service C dùng value cuối làm filesystem path, **một contract về resource key đã bị phá**. Cách sửa là quy định **một canonical representation**, kiểm tra trên value thực sự được dùng và tránh cho client chọn raw path. Không cố biến một blacklist các chuỗi percent-encoding thành policy đầy đủ.
+If service C uses the final value as a filesystem path, **a resource key contract has been broken**. The fix is defining **one canonical representation**, checking the actual value used, and avoiding letting clients pick raw paths. Never treat a percent-encoding string blacklist as a complete policy.
 
-### Unicode canonicalization có tác động identity
+### Unicode canonicalization impacts identity
 
-Trong identifiers và tên tài khoản, NFC/case folding/compatibility normalization có thể ảnh hưởng uniqueness, route selection, lookup và authorization. Không để producer và consumer dùng chính sách khác nhau cho **cùng identity**. Với tên người, Unicode text thông thường không nên bị ép thành ASCII chỉ để “chống injection”.
+In identifiers and account names, NFC/case folding/compatibility normalization can affect uniqueness, routing, lookups, and authorization. Never let producer and consumer use conflicting policies for **the same identity**. For human names, ordinary Unicode text should not be forced to ASCII just to "prevent injection."
 
-### Đầu ra cuối cùng vẫn cần encoding
+### Final output still needs encoding
 
-Sau khi JSON parser và schema đều đúng, `customerNote` vẫn cần HTML escaping tại HTML email, JSON serialization khi trả API, CSV formula policy khi xuất bảng tính hoặc structured logging nếu ghi logs. **Input validation không thay output encoding theo sink**.
+Even after JSON parsing and schema validation succeed, `customerNote` still requires HTML escaping in HTML emails, JSON serialization in API responses, CSV formula policies in spreadsheet exports, or structured logging when written to logs. **Input validation does not replace sink-specific output encoding**.
 
-## 9. Content-Type, charset và parser selection phải thống nhất
+## 9. Content-Type, Charset, and Parser Selection Must Agree
 
-Service A có thể gửi body JSON hợp lệ nhưng `Content-Type` sai, hoặc consumer có fallback tự đoán format. Điều này dễ mở **parser confusion** và làm schema checks bị bỏ qua.
+Service A might send a valid JSON body with the wrong `Content-Type`, or the consumer might fall back to format sniffing. This opens **parser confusion** and lets schema checks be bypassed.
 
-### HTTP contract ví dụ
+### Example HTTP contract
 
 ```http
 POST /internal/v2/notes HTTP/1.1
@@ -288,27 +288,27 @@ Accept: application/json
 Authorization: Bearer <service-token>
 Idempotency-Key: evt_9bf0
 
-{"orderId":"ord_203","noteText":"Giao trước 17 giờ"}
+{"orderId":"ord_203","noteText":"Deliver before 17:00"}
 ```
 
-Đây là request minh họa; `<service-token>` không phải một token thực. Server cần giới hạn bytes **trước khi parse**, kiểm tra media type, charset theo hợp đồng và reject định dạng không hỗ trợ. Không cố deserialize native Java object stream nếu JSON parser báo lỗi.
+This is an illustrative request; `<service-token>` is not a real token. The server must cap bytes **before parsing**, verify media type and charset per contract, and reject unsupported formats. Never attempt to deserialize a native Java object stream if the JSON parser fails.
 
-### Quy tắc thực hành
+### Practical rules
 
-1. Đặt **media type chính thức**; `application/json` cho JSON, `application/grpc` hoặc content-type tương ứng cho RPC, không đánh đồng.
-2. Định nghĩa **character encoding** và error policy; JSON giao tiếp giữa hệ thống hiện đại thường dùng UTF-8.
-3. Giới hạn **compressed và decompressed size**, nested depth và số lượng phần tử.
-4. Không tự sniff parser bằng “nếu parse JSON thất bại thì thử YAML/pickle/native deserialization”.
-5. Với polymorphic formats, chỉ cho phép **message types/subtypes được khai báo**, không nhận tên class tùy ý từ message.
-6. Response `Content-Type` phải đúng, tránh browser/intermediate coi JSON thành HTML.
+1. Specify **official media types**: `application/json` for JSON, `application/grpc` or matching content-types for RPC; never equate them.
+2. Define **character encoding** and error policies; modern inter-service JSON typically uses UTF-8.
+3. Cap **compressed and decompressed sizes**, nesting depth, and element counts.
+4. Never sniff parsers via "if JSON fails, try YAML/pickle/native deserialization."
+5. For polymorphic formats, permit only **declared message types/subtypes**, never accepting arbitrary class names from messages.
+6. Response `Content-Type` must be accurate so browsers/intermediaries never treat JSON as HTML.
 
-### Parser mismatch giữa gateway và consumer
+### Parser mismatch between gateway and consumer
 
-Gateway có thể validate payload theo một JSON Schema và consumer parse bằng library khác. Những khác biệt cần kiểm chứng: duplicate keys, số lớn/precision, null vs missing, enum coercion, unknown fields, field aliases, depth limits và invalid UTF-8 handling. **Không kết luận an toàn từ test của riêng gateway**.
+A gateway may validate a payload with one JSON Schema while the consumer parses with another library. Differences to verify: duplicate keys, large numbers/precision, null vs. missing, enum coercion, unknown fields, field aliases, depth limits, and invalid UTF-8 handling. **Never conclude safety from gateway tests alone**.
 
-## 10. OpenAPI, JSON Schema và validation ở hai đầu
+## 10. OpenAPI, JSON Schema, and Validation on Both Ends
 
-Với HTTP APIs, OpenAPI kết hợp JSON Schema có thể mô tả request/response media types, required fields, formats, limits và status responses. Một schema ví dụ:
+For HTTP APIs, OpenAPI combined with JSON Schema can specify request/response media types, required fields, formats, limits, and status responses. Example schema:
 
 ```yaml
 type: object
@@ -326,13 +326,13 @@ properties:
     maxLength: 500
 ```
 
-**`additionalProperties: false`** giúp consumer reject keys ngoài hợp đồng cho object ở **mức được khai báo**. Với nested objects phải đặt policy tại mỗi nhánh phù hợp; một setting ở top level không tự cấm unknown fields bên trong.
+**`additionalProperties: false`** helps consumers reject out-of-contract keys for objects at **the declared level**. For nested objects, configure policies on every nested branch; a top-level setting does not automatically forbid unknown fields inside nested objects.
 
-### “Đúng JSON Schema” không tự chống injection
+### "Valid JSON Schema" does not stop injection by itself
 
-Một `noteText` có type string và length hợp lệ vẫn có thể chứa `<`, `&` hoặc chuỗi trông như SQL. **Đó không tự là lỗi** — text tự do cần được giữ nguyên như dữ liệu. Khi xuất HTML, escape tại render. Khi dùng làm SQL value, bind parameter. Nếu nghiệp vụ cần một identifier hoặc enum, dùng **grammar hẹp** thay vì raw text tự do.
+A `noteText` with valid string type and length can still contain `<`, `&`, or SQL-like strings. **That is not an error in itself** — free text must stay intact as data. When rendering HTML, escape at render time. When using as a SQL value, bind parameters. If business rules need an identifier or enum, use a **narrow grammar** rather than free text.
 
-### Ví dụ TypeScript với Zod
+### TypeScript example with Zod
 
 ```ts
 import { z } from "zod";
@@ -350,40 +350,40 @@ export function parseUpdateNote(input: unknown): UpdateNoteCommand {
 }
 ```
 
-Đây là runtime validation theo shape của ví dụ. Consumer phải **gọi `parseUpdateNote` trên raw parsed JSON trước khi dùng** và kiểm tra quyền trên `orderId`. Không dựa vào TypeScript type declarations vì types bị loại bỏ lúc runtime.
+This is runtime validation matching the example shape. Consumers must **call `parseUpdateNote` on raw parsed JSON before use** and check permissions on `orderId`. Never rely on TypeScript type declarations alone since types are stripped at runtime.
 
-### Producer validation và consumer validation
+### Producer validation vs. consumer validation
 
-Producer nên validate **để không phát message sai**; consumer nên validate **để không dùng dữ liệu không đúng hợp đồng**. Chúng có thể dùng chung định nghĩa schema/version, nhưng không nên chia sẻ một mutable domain entity rộng với mọi service khiến fields mới bất ngờ trở thành writable.
+Producers should validate **to avoid emitting bad messages**; consumers must validate **to avoid consuming out-of-contract data**. They may share schema/version definitions, yet should not share one broad mutable domain entity across all services such that new fields unexpectedly become writable.
 
-## 11. Unknown fields và versioning: không có một mặc định phù hợp mọi tình huống
+## 11. Unknown Fields and Versioning: No One Default Fits Every Case
 
-Hợp đồng có hai nhu cầu tưởng mâu thuẫn:
+Contracts face two seemingly conflicting needs:
 
-- **Strict write boundary:** không chấp nhận field không được khai báo để chống mass assignment và lộ quyền.
-- **Forward compatibility:** một consumer version cũ có thể cần bỏ qua trường mới không nhạy cảm của một event.
+- **Strict write boundary:** reject undeclared fields to stop mass assignment and privilege escalation.
+- **Forward compatibility:** an older consumer version may need to ignore harmless new fields in an event.
 
-Giải pháp là **phân biệt loại message và mức độ tin cậy**, không chọn bỏ qua tất cả hoặc từ chối tất cả một cách mù quáng.
+The solution is **distinguishing message types and trust levels**, rather than blindly ignoring all or rejecting all.
 
-| Message | Policy gợi ý | Lý do |
+| Message | Suggested policy | Rationale |
 | --- | --- | --- |
-| Command sửa user/role/balance | Strict allowlist, reject unknown privileged keys | Field mới không tự thành quyền ghi |
-| Event notification có schema version | Chính sách version-compatible được review | Cho phép consumer cũ bỏ qua metadata bổ sung an toàn |
-| Webhook nhận từ bên thứ ba | Validate cấu trúc/type/signature; map các fields dùng thực | Đối tác có thể thêm field, không được map vào entity trực tiếp |
-| Administrative operation | Strict schema + function authorization + audit | Quyền cao, cần explicit contract |
-| AI/LLM tool output | Strict structured schema + tool authorization | Model không tự có quyền quyết định field đặc quyền |
+| Command modifying user/role/balance | Strict allowlist, reject unknown privileged keys | New fields must not become writable automatically |
+| Versioned event notification | Reviewed version-compatible policy | Lets older consumers safely ignore additive metadata |
+| Third-party webhook | Validate structure/type/signature; map used fields | Partners may add fields, never map directly onto entities |
+| Administrative operation | Strict schema + function authorization + audit | High privilege, requires explicit contract |
+| AI/LLM tool output | Strict structured schema + tool authorization | Models must not gain authority to pick privileged fields |
 
-### “Ignore unknown” không được dùng với generic entity update
+### "Ignore unknown" must never pair with generic entity updates
 
-Một parser có thể bỏ qua unknown field `newFeatureFlag` mà không sao. Nhưng nếu service sau đó làm `Object.assign(entity, rawBody)` hoặc `repository.save(rawMessage)`, các keys ngoài schema vẫn có thể được ghi. Chỉ dùng **validated DTO** hoặc explicit mapping, không dùng lại raw payload đã được “kiểm tra một lần”.
+A parser might harmlessly ignore unknown field `newFeatureFlag`. Yet if the service later runs `Object.assign(entity, rawBody)` or `repository.save(rawMessage)`, out-of-schema keys can still be persisted. Use only the **validated DTO** or explicit mapping, never reusing the raw payload after a "one-time check."
 
-### Tránh silently coercing
+### Avoid silent coercion
 
-Nếu một consumer mong đợi `quantity: integer` nhưng producer gửi `"10"`, tự chuyển string thành number có thể làm hai service khác nhau về policy, đặc biệt với số lớn, leading zeros, dấu âm và timestamps. Hợp đồng nên quy định **coercion có được phép không**, và test behavior ở tất cả runtimes.
+If a consumer expects `quantity: integer` while a producer sends `"10"`, auto-converting string to number can cause cross-service policy drift, especially with large numbers, leading zeros, minus signs, and timestamps. Contracts should specify **whether coercion is allowed**, and test behavior across all runtimes.
 
-## 12. Null, missing, empty và default là ngữ nghĩa bảo mật
+## 12. Null, Missing, Empty, and Defaults Carry Security Semantics
 
-Những JSON objects dưới đây khác nhau:
+These JSON objects differ:
 
 ```json
 {}
@@ -401,59 +401,59 @@ Những JSON objects dưới đây khác nhau:
 {"noteText":" "}
 ```
 
-Đối với cập nhật một phần, **missing** có thể nghĩa là “không thay đổi”, còn `null` là “xóa giá trị” hoặc “không hợp lệ”. Với event, một field missing có thể phải bị reject vì nó là required. Không cho consumer tự bù default làm thay semantics an ninh.
+For partial updates, **missing** may mean "unchanged," while `null` means "clear value" or "invalid." For events, a missing field may require rejection because it is required. Never let consumers silently fill defaults that alter security semantics.
 
-### Sai lệch có thể dẫn tới gì?
+### What can drift lead to?
 
-- Producer coi `null` là “chưa xác thực”, consumer coi là “bỏ qua kiểm tra”.
-- Producer gửi enum mới, consumer fallback thành `ADMIN` hoặc trạng thái quyền rộng.
-- Consumer dùng `tenantId ?? defaultTenant` khi tenant ID thiếu, vô tình chạy trong tenant khác.
-- Queue retry deserialize một message cũ thiếu `actorId`, consumer tự ghi `actorId="system"`.
+- Producer treats `null` as "unverified"; consumer treats it as "skip check."
+- Producer emits a new enum; consumer falls back to `ADMIN` or a high-privilege state.
+- Consumer does `tenantId ?? defaultTenant` when tenant ID is missing, accidentally running in another tenant.
+- Queue retry deserializes an old message missing `actorId`; consumer fills `actorId="system"`.
 
-**Fail closed với identity và quyền:** thiếu principal/tenant/authorization claim phải từ chối hoặc chuyển xử lý riêng đã được phê duyệt, không tự gán identity đặc quyền.
+**Fail closed on identity and permissions:** missing principal/tenant/authorization claims must reject or route to an explicitly approved handler, never defaulting to a privileged identity.
 
-## 13. Identity propagation và bài toán confused deputy
+## 13. Identity Propagation and the Confused Deputy Problem
 
-**Confused deputy** xảy ra khi service có quyền mạnh hơn vô tình thực thi một yêu cầu thay mặt caller không đủ quyền, do không phân biệt **quyền của service** với **quyền của người dùng gốc**.
+**Confused deputy** occurs when a higher-privileged service unwittingly performs an action on behalf of an under-privileged caller by failing to distinguish **service permissions** from **end-user permissions**.
 
-Ví dụ:
+Example:
 
 ```text
-User A → Export API (chỉ được xem tenant A)
-Export API → Report Service (service account có quyền đọc nhiều tenants)
-Report Service → DB toàn cục
+User A → Export API (only allowed to view tenant A)
+Export API → Report Service (service account can read many tenants)
+Report Service → Global DB
 ```
 
-Nếu Report Service chỉ thấy “request đến từ Export API đã xác thực” rồi tin `tenantId=B` do caller chọn, nó có thể xuất dữ liệu tenant B.
+If Report Service only sees "request came from authenticated Export API" and trusts caller-selected `tenantId=B`, it can export tenant B's data.
 
-### Hai lớp quyền cần có
+### Two permission layers needed
 
-1. **Service-to-service authentication:** Export API có quyền gọi Report Service hay không?
-2. **End-user/workload authorization:** User A hoặc workload identity có quyền xem resource/tenant B qua action này hay không?
+1. **Service-to-service authentication:** Is Export API allowed to call Report Service?
+2. **End-user/workload authorization:** Is User A or the workload identity allowed to access resource/tenant B via this action?
 
-Một signed internal token có audience `report-service`, expiry ngắn, tenant/action scope và issuer đáng tin có thể giúp chuyển **claims đã được xác minh**. Nhưng token phải được xác thực đúng, không phải một HTTP header tự đặt `X-User-Id: admin`.
+A signed internal token with audience `report-service`, short expiry, tenant/action scope, and trusted issuer can carry **verified claims**. Yet the token must be properly verified, not a self-asserted HTTP header like `X-User-Id: admin`.
 
-### Không tự nhận `actorId` làm sự thật
+### Do not blindly accept `actorId` as fact
 
-Nếu event từ queue có `actorId`, consumer phải biết **producer nào được quyền phát event đó** và actor claim được tạo từ đâu. Một producer đã xác thực nhưng được phép phát **user-input text** không được tự tạo event `users.role-promoted` với arbitrary actor.
+If a queue event carries `actorId`, the consumer must know **which producer is allowed to emit that event** and where the actor claim originated. A producer that is authenticated yet permitted to emit **user-input text** must not be able to emit `users.role-promoted` with an arbitrary actor.
 
-### Quyền phải có hiệu lực tại thời điểm side effect
+### Permissions must hold at side-effect time
 
-Một command có thể được queue nhiều giờ trước. Khi worker thực thi, người dùng đã mất quyền, order đã chuyển tenant hoặc trạng thái đã thay đổi. Tùy nghiệp vụ, worker phải **re-authorize theo state hiện tại** hoặc dùng một **capability được ủy quyền có hạn/giới hạn phạm vi** với expiration/revocation contract rõ. Không tự xem actorId trong event là quyền vĩnh viễn.
+A command may sit in a queue for hours. By the time the worker runs, the user may have lost permissions, the order may have changed tenant, or the state may have shifted. Depending on business rules, the worker must **re-authorize against current state** or use a **time-limited/scope-bounded delegated capability** with explicit expiration/revocation contracts. Never treat `actorId` in an event as permanent authority.
 
-## 14. Cross-service command khác domain event
+## 14. Cross-Service Commands Differ from Domain Events
 
-**Command** yêu cầu thực hiện hành động; **event** mô tả điều đã xảy ra. Khi dùng event như một lệnh chung, consumer dễ chấp nhận fields không thuộc quyền và tạo side effects ngoài ý muốn.
+A **command** requests an action; an **event** describes what already happened. When using events as generic commands, consumers easily accept unauthorized fields and cause unintended side effects.
 
-| Thuộc tính | Command | Domain event |
+| Property | Command | Domain event |
 | --- | --- | --- |
-| Ngữ nghĩa | “Xin thực hiện X” | “X đã xảy ra tại service sở hữu domain” |
-| Quyền | Phải xác minh caller/action/resource | Phải xác minh producer và quyền phát biểu sự kiện |
-| Idempotency | Tránh chạy cùng lệnh nhiều lần | Tránh áp cùng event nhiều lần |
-| Versioning | Thường strict input/operation contract | Có thể event evolution theo consumer compatibility |
-| Side effects | Chỉ thực hiện sau preconditions | Phụ thuộc event type và subscriber policy |
+| Semantics | "Please perform X" | "X occurred in the domain-owning service" |
+| Permissions | Must verify caller/action/resource | Must verify producer and authority to assert that event |
+| Idempotency | Avoid executing the same command repeatedly | Avoid applying the same event repeatedly |
+| Versioning | Often strict input/operation contract | Can evolve events per consumer compatibility |
+| Side effects | Executed only after preconditions | Depends on event type and subscriber policy |
 
-### Anti-pattern: event chứa raw entity patch
+### Anti-pattern: event carrying a raw entity patch
 
 ```json
 {
@@ -466,17 +466,17 @@ Một command có thể được queue nhiều giờ trước. Khi worker thực
 }
 ```
 
-Nếu consumer `Object.assign(user, payload)` và ghi DB, nó có thể mở mass assignment. Một hợp đồng tốt hơn là **event type chuyên biệt**, chỉ chứa data event cần thiết; mỗi consumer dùng **explicit mapping**, không “phát lại mọi field” vào persistence model.
+If the consumer does `Object.assign(user, payload)` and writes to DB, mass assignment opens up. A better design uses **purpose-built event types** carrying only needed event data; every consumer uses **explicit mapping**, never "replaying all fields" into persistence models.
 
-### Data owner và authority
+### Data owners and authority
 
-Pricing Service nên là **nguồn có thẩm quyền** cho calculated price/discount; Payment Service cho payment outcome sau xác minh provider; Identity Service cho user role/verification; Order Service cho order state transition. Một service khác có thể gửi **yêu cầu** nhưng không thể tự ghi trường do domain owner kiểm soát chỉ vì field có mặt trong JSON.
+Pricing Service should be the **authoritative source** for calculated prices/discounts; Payment Service for payment outcomes post-provider verification; Identity Service for user roles/verification; Order Service for order state transitions. Another service can send a **request**, yet cannot overwrite domain-owner-controlled fields merely because they appear in JSON.
 
-## 15. Node.js/TypeScript: producer và consumer kiểm tra độc lập
+## 15. Node.js/TypeScript: Producer and Consumer Validating Independently
 
-Xét một luồng **Order API** phát command cho **Note Service**. Producer và consumer dùng cùng khái niệm `UpdateNoteCommand`, nhưng consumer không tin rằng mọi message nhận được đã qua chính HTTP controller của producer.
+Consider an **Order API** sending commands to **Note Service**. Both share the `UpdateNoteCommand` concept, yet the consumer does not assume every received message came through the producer's HTTP controller.
 
-### Producer: xác thực, authorize, build payload tường minh
+### Producer: authenticate, authorize, build payload explicitly
 
 ```ts
 import { z } from "zod";
@@ -510,9 +510,9 @@ async function createNoteCommand(
 }
 ```
 
-Đối tượng gửi đi được **xây tường minh**. `tenantId` và `actorId` không được lấy từ client body. Policy phải kiểm tra principal thuộc tenant và có quyền sửa order ở trạng thái hiện tại. Đây là một đoạn service-layer demo, không tự bao gồm authentication, transaction hoặc message publisher.
+The outbound object is **explicitly constructed**. `tenantId` and `actorId` are never taken from the client body. Policy must verify the principal belongs to the tenant and may edit the order in its current state. This is a service-layer demonstration and does not itself include authentication, transactions, or message publishing.
 
-### Consumer: kiểm tra message riêng
+### Consumer: validate messages independently
 
 ```ts
 import { z } from "zod";
@@ -554,26 +554,26 @@ async function handleNoteCommand(
 }
 ```
 
-**Quan trọng:** `authorizeProducer` kiểm tra khả năng gửi **loại command**, nhưng `saveAuthorizedNote` vẫn phải xác minh `orderId` thuộc `tenantId`, actor được phép thực hiện thao tác (hoặc verified capability còn hiệu lực), workflow preconditions và transactional integrity. Một JWT/peer identity được xác minh không thay domain policy.
+**Important:** `authorizeProducer` checks permission to emit the **command type**, yet `saveAuthorizedNote` must still verify `orderId` belongs to `tenantId`, that the actor is permitted (or delegated capability remains valid), workflow preconditions, and transactional integrity. A verified JWT/peer identity does not replace domain policy.
 
-### Không truyền `rawBody` tiếp sau khi validate
+### Never forward `rawBody` after validation
 
 ```ts
-// Không an toàn nếu body có field vượt schema:
+// Unsafe if body contains out-of-schema fields:
 // await noteService.send({ ...req.body, tenantId: principal.tenantId });
 
-// Dùng object được tạo từ validated values/claims.
+// Use the object built from validated values/claims.
 const cmd = await createNoteCommand(
   req.body, principal, accessPolicy
 );
 await noteService.send(cmd);
 ```
 
-Nếu `req.body` có `isApproved`, `role`, `sqlFragment` hoặc `markup`, chúng không được tự trở thành data fields của command.
+If `req.body` contains `isApproved`, `role`, `sqlFragment`, or `markup`, they must never automatically become data fields of the command.
 
-## 16. Service-to-service HTTP client: đúng bytes, media type và deadline
+## 16. Service-to-Service HTTP Clients: Right Bytes, Media Type, and Deadlines
 
-Một client nội bộ không nên là wrapper chung chấp nhận mọi HTTP method/path/JSON body do user gửi. Nó nên cung cấp **domain operation** rõ:
+An internal client should not be a generic wrapper accepting arbitrary user-supplied HTTP methods/paths/JSON bodies. It should expose explicit **domain operations**:
 
 ```ts
 async function sendUpdateNote(
@@ -605,19 +605,19 @@ async function sendUpdateNote(
 }
 ```
 
-`baseUrl` phải là **service endpoint do cấu hình đáng tin quyết định**, không chọn theo raw `req.query.url`. Token phải do credential provider cấp với audience/scope phù hợp; không truyền token của caller sang mọi service một cách tùy tiện. `signal` được cấp theo deadline từ caller; retries chỉ áp cho lỗi có thể retry và nếu command có idempotency semantics.
+`baseUrl` must be a **trusted configuration-determined service endpoint**, never chosen from raw `req.query.url`. Tokens must be issued by a credential provider with proper audience/scope; never blindly forward caller tokens to every service. `signal` enforces caller deadlines; retries apply only to retryable errors and only when commands have idempotency semantics.
 
-### Vì sao HTTP status không phải security proof?
+### Why HTTP status is not security proof
 
-`202 Accepted` có thể chỉ nghĩa là consumer đã đưa message vào queue; nó chưa chứng minh thay đổi DB hoàn thành. Một API muốn đồng bộ hóa workflow phải có **acknowledgment semantics**, correlation ID và trạng thái cuối, không suy “đã thanh toán” từ `202`.
+`202 Accepted` may mean only that the consumer enqueued the message; it does not prove DB changes succeeded. Workflows needing synchronization require **acknowledgment semantics**, correlation IDs, and final states, rather than inferring "paid" from `202`.
 
-### Không chuyển HTTP error của downstream nguyên xi ra client
+### Never forward downstream HTTP errors verbatim to clients
 
-Downstream response có thể mang stack trace, nội bộ URL, SQL text, headers hoặc PII. Gateway/API nên map lỗi thành **public error codes ổn định**, log correlation metadata riêng. Không để một trường `message` từ downstream trở thành raw HTML trên frontend.
+Downstream responses can carry stack traces, internal URLs, SQL text, headers, or PII. Gateways/APIs should map errors to **stable public error codes**, logging correlation metadata separately. Never let a downstream `message` field become raw HTML on the frontend.
 
-## 17. Python/Pydantic: validator nhận dữ liệu liên service, không tin raw dict
+## 17. Python/Pydantic: Validators Receiving Inter-Service Data Without Trusting Raw Dicts
 
-Ví dụ dùng Pydantic v2 với strict field policy:
+Example using Pydantic v2 with strict field policy:
 
 ```python
 from typing import Literal
@@ -636,7 +636,7 @@ def parse_event(raw: object) -> OrderNoteEvent:
     return OrderNoteEvent.model_validate(raw)
 ```
 
-Schema này chặn unknown fields và kiểm tra shape; nó **chưa** kiểm chứng producer identity hay quyền của tenant/order. Trong một service thật:
+This schema blocks unknown fields and checks shape; it does **not** verify producer identity or tenant/order permissions. In a real service:
 
 ```python
 def consume_note_event(raw, authenticated_producer, repo):
@@ -644,42 +644,42 @@ def consume_note_event(raw, authenticated_producer, repo):
         raise PermissionError("PRODUCER_NOT_ALLOWED")
 
     event = parse_event(raw)
-    # Repo kiểm tra dữ liệu nghiệp vụ và authority của sự kiện.
+    # Repo verifies business data and event authority.
     order = repo.get_order_for_tenant(event.order_id, event.tenant_id)
     if order is None:
         raise PermissionError("ORDER_NOT_ALLOWED")
 
-    # Output qua email service phải là plain text, không raw HTML source.
+    # Output to email service must be plain text, not raw HTML source.
     return {
         "order_id": event.order_id,
         "note_plain_text": event.note_text,
     }
 ```
 
-`repo` và producer authentication là dependencies giả định, phải được triển khai/kiểm thử. `authenticated_producer` là identity **được xác minh bởi transport/message security layer**, không phải raw field `producerName` trong event.
+`repo` and producer authentication are hypothetical dependencies that must be implemented and tested. `authenticated_producer` is an identity **verified by the transport/message security layer**, never a raw `producerName` field in the event.
 
-### Khi cần tương thích nhiều event versions
+### Supporting multiple event versions
 
-Không nên viết một DTO với mọi field `Optional` rồi dùng chung cho mọi version và lặng lẽ default các fields nhạy cảm. Tốt hơn: có **version-specific parser/mapping** và kiểm thử từng đường nâng cấp:
+Do not write one DTO with all `Optional` fields shared across versions and silently default sensitive fields. Better: use **version-specific parsers/mappings** and test every upgrade path:
 
 ```text
-v1 event → parse V1 → migrate sang internal canonical command
-v2 event → parse V2 → migrate sang cùng internal canonical command
-unknown version → reject/quarantine; không tự thử parser khác
+v1 event → parse V1 → migrate to internal canonical command
+v2 event → parse V2 → migrate to same internal canonical command
+unknown version → reject/quarantine; do not try other parsers
 ```
 
-Với sự kiện nghiệp vụ quan trọng, hãy ghi rõ **thời hạn hỗ trợ v1**, khả năng replay cũ và policy tính quyền tại thời điểm xử lý.
+For critical business events, specify **v1 deprecation timelines**, legacy replay rules, and permission evaluation policy at processing time.
 
-## 18. Java/Spring: request DTO, validated service command và persistence
+## 18. Java/Spring: Request DTOs, Validated Service Commands, and Persistence
 
-Một Spring service nhận JSON nên tránh bind trực tiếp vào JPA entity:
+A Spring service receiving JSON should avoid binding directly into JPA entities:
 
 ```java
-// Anti-pattern: gửi toàn entity đến downstream service.
+// Anti-pattern: passing entire entity to downstream service.
 // @RequestBody UserEntity entity → repository.save(entity)
 ```
 
-Định nghĩa DTO theo operation:
+Define operation-specific DTOs:
 
 ```java
 import jakarta.validation.constraints.NotBlank;
@@ -715,16 +715,16 @@ public final class NoteController {
 }
 ```
 
-`AppPrincipal` và `NoteService` là lớp ứng dụng; ví dụ đã import annotation `@AuthenticationPrincipal` của Spring Security. `@Valid` áp các Bean Validation constraints của DTO, nhưng không tự xác minh **order ownership, tenant và business state**.
+`AppPrincipal` and `NoteService` are application classes; the example imports Spring Security's `@AuthenticationPrincipal` annotation. `@Valid` enforces DTO Bean Validation constraints, yet does not verify **order ownership, tenant, or business state**.
 
-### Tại sao Jackson config cũng là hợp đồng?
+### Why Jackson configuration is also part of the contract
 
-Jackson có thể bỏ qua hoặc từ chối unknown properties tùy cấu hình/annotations. Nếu consumer yêu cầu strict write schema, cấu hình/kiểm thử `FAIL_ON_UNKNOWN_PROPERTIES` hoặc validated mapping phù hợp. Tránh bật polymorphic default typing cho JSON từ nguồn ngoài và không cho raw `@class`/`@type` chọn arbitrary Java classes.
+Jackson may ignore or reject unknown properties depending on configuration/annotations. When consumers require strict write schemas, configure/test `FAIL_ON_UNKNOWN_PROPERTIES` or explicit validated mappings. Avoid enabling polymorphic default typing on external JSON and never let raw `@class`/`@type` pick arbitrary Java classes.
 
-### Tách DTO khỏi domain update
+### Separate DTOs from domain updates
 
 ```java
-// Pseudocode trong service sau khi đã kiểm tra auth & order policy:
+// Service pseudocode after verifying auth & order policy:
 Order order = orderRepo.findForTenant(
     principal.tenantId(), request.orderId()
 );
@@ -732,14 +732,14 @@ if (order == null || !policy.canEdit(principal, order)) {
     throw new ForbiddenException();
 }
 order.updateCustomerNote(request.noteText());
-// Không copy request fields vào toàn JPA entity.
+// Never copy request fields onto the entire JPA entity.
 ```
 
-Lỗi mass assignment có thể xảy ra dù SQL đã parameterized. **Các field server-owned như `tenantId`, `role`, `paidAt` phải được quyết định bởi service có thẩm quyền**.
+Mass assignment can happen even when SQL is parameterized. **Server-owned fields such as `tenantId`, `role`, and `paidAt` must be set by an authoritative service**.
 
-## 19. Protobuf/gRPC: schema rõ không đồng nghĩa quyền rõ
+## 19. Protobuf/gRPC: Clear Schema Does Not Equal Clear Permissions
 
-Protocol Buffers và gRPC có schema mạnh hơn nhiều JSON APIs ở mức **field types/wire format**, nhưng vẫn có rủi ro khi consumer dùng fields làm SQL/source code hoặc tin arbitrary tenant IDs.
+Protocol Buffers and gRPC provide stronger **field type/wire format** schemas than many JSON APIs, yet risks persist if consumers use fields as SQL/source code or trust arbitrary tenant IDs.
 
 ```proto
 syntax = "proto3";
@@ -759,38 +759,38 @@ service OrderNotes {
 }
 ```
 
-**Những điều proto schema không nói hết:**
+**What proto schemas leave unspecified:**
 
-- `order_id` phải thuộc tenant nào, caller có quyền sửa hay không.
-- `note_text` là plain text hay sanitized HTML.
-- Trường string nào có maximum length và Unicode normalization policy.
-- Có cho đổi trạng thái order khi đã đóng hay không.
-- Service có thể gọi DB/file/HTTP endpoint nào với quyền của mình.
+- Which tenant `order_id` must belong to, and whether the caller may modify it.
+- Whether `note_text` is plain text or sanitized HTML.
+- Which string fields have max lengths and Unicode normalization policies.
+- Whether order state updates are allowed once closed.
+- Which DB/file/HTTP endpoints the service may call under its privileges.
 
-### Unknown fields và evolution
+### Unknown fields and evolution
 
-Protobuf thường thiết kế forward/backward evolution dựa vào field numbers và tương thích wire types. Nhưng unknown fields có thể bị giữ lại/bỏ qua/phát lại tùy API/language/runtime. **Không dùng việc “parser không báo lỗi” như chứng cứ field không thể gây side effect** nếu code copy toàn message/any payload sang domain object.
+Protobuf supports forward/backward evolution via field numbers and wire-type compatibility. However, unknown fields can be retained/ignored/re-emitted depending on API/language/runtime. **Never use "the parser threw no error" as proof a field cannot cause side effects** if code copies full messages/`Any` payloads onto domain objects.
 
-### `Any` và dynamic type selection
+### `Any` and dynamic type selection
 
-`google.protobuf.Any` hoặc cơ chế dynamic dispatch có thể là công cụ hợp lệ, nhưng một consumer không nên cho arbitrary type URL chọn class/handler có quyền rộng. Định nghĩa allowlist message types và mapping theo operation; tránh biến type names thành code loading hoặc unrestricted parser selection.
+`google.protobuf.Any` or dynamic dispatch can be valid tools, yet consumers must never let arbitrary type URLs pick high-privilege classes/handlers. Define an allowlist of message types and per-operation mappings; avoid turning type names into code loading or unrestricted parser selection.
 
-### gRPC authn/authz vẫn cần tách
+### gRPC authn/authz still must be separated
 
-mTLS có thể nhận diện workload; metadata/delegated user identity và resource-level authorization vẫn cần xác minh ở service. gRPC method name là action surface, không được gọi bất kỳ method đặc quyền nào chỉ vì peer là một service nội bộ.
+mTLS can identify workloads; metadata/delegated user identities and resource-level authorization still require verification in the service. gRPC method names form an action surface—never allow invoking privileged methods solely because the peer is an internal service.
 
-## 20. Webhook và chữ ký: verify trên bytes nào?
+## 20. Webhooks and Signatures: Verify Over Which Bytes?
 
-Webhooks thường dùng MAC/chữ ký số để bảo đảm payload đến từ publisher có bí mật/khóa hợp lệ. **Một lỗi thứ tự parse** có thể khiến producer ký bytes A còn consumer verify trên bytes B đã được re-serialize:
+Webhooks often use MACs/digital signatures to ensure payloads come from a publisher holding the valid secret/key. **A parsing-order bug** can cause the producer to sign bytes A while the consumer verifies re-serialized bytes B:
 
 ```text
-Raw HTTP request bytes ──> verify MAC/signature theo provider contract
+Raw HTTP request bytes ──> verify MAC/signature per provider contract
                        └─> decode JSON → validate event schema → authorize action
 ```
 
-Nhiều webhook protocols yêu cầu xác minh signature trên **raw request body đúng byte sequence** và metadata được định nghĩa bởi provider. Nếu consumer parse JSON rồi `JSON.stringify` lại trước khi verify, whitespace, key ordering, Unicode escaping hoặc number representation có thể thay đổi bytes.
+Many webhook protocols require verifying signatures over the **exact raw request body byte sequence** and provider-defined metadata. If the consumer parses JSON and calls `JSON.stringify` before verifying, whitespace, key ordering, Unicode escaping, or number formatting can alter bytes.
 
-### Ví dụ Node.js: HMAC sau khi lấy raw body
+### Node.js example: HMAC after capturing raw body
 
 ```js
 import { createHmac, timingSafeEqual } from "node:crypto";
@@ -811,47 +811,47 @@ function verifySignature(rawBody, receivedHex, secret) {
 }
 ```
 
-**Đây là minh họa thuật toán, không phải verifier hoàn chỉnh cho một provider cụ thể.** Mỗi provider có canonical string riêng, timestamp/event ID, scheme version và headers. Production phải kiểm tra freshness/replay window, key rotation, endpoint identity, compressed body semantics và đúng signing contract. Không in raw secret hoặc raw webhook body vào logs.
+**This illustrates the algorithm, not a complete verifier for a specific provider.** Each provider defines its own canonical string, timestamps/event IDs, scheme versions, and headers. Production must verify freshness/replay windows, key rotation, endpoint identity, compressed body semantics, and the exact signing contract. Never print raw secrets or raw webhook bodies into logs.
 
-### Sau verify vẫn phải kiểm tra quyền/ngữ nghĩa
+### Still check permissions/semantics after verification
 
-Một webhook đã ký đúng có thể chứa field không liên quan, sai event type hoặc một reference tới order không thuộc account mà bạn quản lý. Chỉ dispatch **event types được cho phép**, map fields cụ thể, kiểm tra object mapping và idempotency. Signature chứng minh publisher/authenticity, không biến arbitrary string thành SQL/HTML-safe.
+A validly signed webhook can still contain irrelevant fields, the wrong event type, or a reference to an order outside your managed account. Dispatch only **permitted event types**, map fields explicitly, verify object mappings, and enforce idempotency. Signatures prove publisher/authenticity, not that arbitrary strings are SQL/HTML-safe.
 
-## 21. Khi có nhiều parser: duplicate keys, số lớn và path aliases
+## 21. Multiple Parsers: Duplicate Keys, Large Numbers, and Path Aliases
 
-Hai services có thể dùng khác JSON parsers. Một bên đọc:
+Two services may use different JSON parsers. One reads:
 
 ```json
 {"role":"member","role":"admin"}
 ```
 
-Theo JSON interoperability guidance, member names **nên duy nhất**; behavior với duplicates không đồng nhất giữa parsers. Một service có thể thấy `member`, service khác thấy `admin`. **Không dùng JSON với duplicate security-sensitive keys làm input hợp lệ**; khi cần, bật parser-level duplicate detection và test đúng libraries đang triển khai.
+Per JSON interoperability guidance, member names **should be unique**; duplicate handling varies across parsers. One service might see `member` while another sees `admin`. **Never accept JSON with duplicate security-sensitive keys as valid input**; enable parser-level duplicate detection where needed and test the exact deployed libraries.
 
-### Các khác biệt cần test
+### Discrepancies to test
 
-| Khác biệt | Rủi ro |
+| Discrepancy | Risk |
 | --- | --- |
-| Duplicate object keys | Validator và consumer chọn giá trị khác nhau |
-| Integer precision giữa JS/Java/Python | ID/money/sequence bị làm tròn hoặc đổi nghĩa |
-| Boolean/string coercion | `"false"` trở thành truthy trong code JS |
-| Null/missing/default | Unknown tenant fallback thành system tenant |
-| Enum casing/aliases | Một consumer chấp nhận action mà producer từ chối |
-| Unicode normalization/case | Authn lookup và resource lookup dùng identity khác |
-| URL/path decoding | Producer kiểm tra path nhưng consumer dùng path đã đổi |
-| Timestamp/date parser | Expiry/replay handling khác múi giờ hoặc precision |
-| Compressed payload limits | Đọc object lớn trước khi enforce quota |
+| Duplicate object keys | Validator and consumer pick different values |
+| Integer precision across JS/Java/Python | IDs/money/sequences rounded or altered |
+| Boolean/string coercion | `"false"` becomes truthy in JS code |
+| Null/missing/default | Missing tenant falls back to system tenant |
+| Enum casing/aliases | Consumer accepts an action producer rejected |
+| Unicode normalization/case | Authn lookup and resource lookup use different identities |
+| URL/path decoding | Producer checks path while consumer uses altered path |
+| Timestamp/date parsers | Expiry/replay handling differs in timezone or precision |
+| Compressed payload limits | Large objects read before quota enforcement |
 
-### Không dùng JS Number cho IDs có thể vượt safe integer range
+### Never use JS `Number` for IDs exceeding safe integer range
 
-Nếu một giao thức đưa identifier hoặc integer 64-bit qua JSON, hai bên phải thống nhất cách biểu diễn. Một cách là **opaque string ID** hoặc decimal string có grammar hẹp; không tự ép số lớn vào JavaScript Number rồi dùng làm resource ID.
+If a protocol passes 64-bit identifiers or integers over JSON, both sides must agree on representation—such as **opaque string IDs** or narrow-grammar decimal strings—never forcing large integers into JavaScript `Number` as resource IDs.
 
-### “Validate trước, decode sau” là sai ranh giới
+### "Validate first, decode later" is a broken boundary
 
-Nếu A validate một raw representation nhưng B decode/unescape thêm trước khi sử dụng, hai bên không còn kiểm tra cùng dữ liệu. Chọn canonicalization/encoding contract, test end-to-end trên **value thật ở sink** và tránh repeated decoding do convenience helpers.
+If A validates a raw representation while B decodes/unescapes further before use, both sides are no longer inspecting the same data. Define a canonicalization/encoding contract, test end-to-end on **actual sink values**, and avoid convenience helpers that repeatedly decode.
 
-## 22. SQL/NoSQL contract: values là dữ liệu, query structure do code sở hữu
+## 22. SQL/NoSQL Contract: Values Are Data, Query Structure Is Code-Owned
 
-Một service báo cáo có thể nhận `filterText`, `sortKey` và `tenantId`. Hợp đồng phải phân biệt **query values** với **SQL structure**:
+A reporting service might receive `filterText`, `sortKey`, and `tenantId`. The contract must distinguish **query values** from **SQL structure**:
 
 ```json
 {
@@ -861,7 +861,7 @@ Một service báo cáo có thể nhận `filterText`, `sortKey` và `tenantId`.
 }
 ```
 
-### Ví dụ Node.js với PostgreSQL
+### Node.js example with PostgreSQL
 
 ```js
 const SORT = Object.freeze({
@@ -890,50 +890,50 @@ async function listOrders(db, principal, command) {
 }
 ```
 
-**Chú ý:** `principal.tenantId` phải là tenant đã được xác minh. `orderBy` là **literal nằm trong allowlist do code định nghĩa**, không phải value lấy từ JSON. `status`, `pageSize` và tenant ID được bind. Với dynamic columns/tables, cần mapping/identifier quoting theo thư viện DB, không coi `$1` là tên cột.
+**Note:** `principal.tenantId` must be a verified tenant. `orderBy` is a **code-defined allowlisted literal**, never a JSON-supplied value. `status`, `pageSize`, and tenant ID are bound. For dynamic columns/tables, use DB-library identifier mappings/quoting rather than treating `$1` as a column name.
 
 ### NoSQL operator injection
 
 ```js
-// Anti-pattern: user có thể quyết định query operator/structure.
+// Anti-pattern: user can choose query operators/structure.
 // await collection.find(rawMessage.filters).toArray();
 
-// Cấu trúc được ứng dụng chọn; chỉ bind field values đã validate.
+// Application selects structure; bind only validated field values.
 const docs = await collection
   .find({ tenantId: principal.tenantId, status: command.status })
   .limit(command.pageSize)
   .toArray();
 ```
 
-Nếu API nhận arbitrary `$ne`, `$where`, regex expression hoặc field path từ producer, đây là **query structure control** cần policy riêng; HTML escaping không giải quyết NoSQL injection.
+If an API accepts arbitrary `$ne`, `$where`, regex expressions, or field paths from a producer, that is **query structure control** requiring dedicated policies; HTML escaping does not stop NoSQL injection.
 
-### Service account và blast radius
+### Service accounts and blast radius
 
-Prepared statements là phòng vệ chính cho value-based SQL injection, nhưng service DB account vẫn phải có **least privilege**: không dùng migration/superuser credentials cho runtime. Một lỗi query ở service nội bộ có thể có tác động lớn hơn nếu service đó có quyền toàn bộ database/tenant. RLS và tenant scoping có ích, nhưng không thay authorization ở ứng dụng.
+Prepared statements are the primary defense against value-based SQL injection, yet service DB accounts must still follow **least privilege**: never run runtime workloads with migration/superuser credentials. A query bug in an internal service has far wider blast radius if that service holds rights across all databases/tenants. RLS and tenant scoping help, yet do not replace application authorization.
 
-## 23. HTML/DOM contract: plain text không được âm thầm thành markup
+## 23. HTML/DOM Contract: Plain Text Must Not Silently Become Markup
 
-Ví dụ Notification Service nhận `noteText` và xây HTML email:
+For instance, Notification Service receives `noteText` and builds an HTML email:
 
 ```js
-// Sai: noteText được giữ là dữ liệu người dùng, không phải HTML source.
+// Wrong: noteText is user data, not HTML source.
 const html = "<p>" + noteText + "</p>";
 ```
 
-Mặc dù event đến từ Order Service có authentication và schema hợp lệ, `noteText` vẫn chưa được HTML-encode cho email HTML sink.
+Even though the event came from an authenticated Order Service with a valid schema, `noteText` has not been HTML-encoded for the email HTML sink.
 
-### Xây HTML email bằng template autoescape
+### Building HTML emails with template autoescaping
 
-Nếu sử dụng một template engine:
+Using a template engine:
 
 ```jinja2
-<p>Ghi chú của khách hàng:</p>
+<p>Customer note:</p>
 <div>{{ note_text }}</div>
 ```
 
-Trong cấu hình autoescaping phù hợp, template engine giữ `note_text` như HTML text. Không cho người gửi message chọn template source hay cú pháp `|safe`. Nếu email muốn render rich HTML, phải dùng sanitizer có policy tags/attributes/URLs riêng; một field plain text không được ngầm đổi thành HTML qua deployment mới.
+Under proper autoescaping configuration, the template engine keeps `note_text` as HTML text. Never let message senders choose template source or `|safe` syntax. If emails need rich HTML, use a dedicated sanitizer enforcing tags/attributes/URLs; a plain-text field must never silently become HTML in a new deployment.
 
-### Contract gợi ý
+### Suggested contract
 
 ```text
 field: noteText
@@ -945,43 +945,43 @@ DOM rendering: textContent / framework text binding
 log: structured logger with redaction/control-character policy
 ```
 
-Không dùng một field `isSafe=true` do producer tự điền để tắt escaping. Nếu có một loại `SanitizedHtml`, consumer phải biết **sanitizer policy, nguồn, version, context và tính toàn vẹn**; không đưa một sanitized HTML fragment vào JavaScript code hoặc CSS và gọi nó “an toàn”.
+Never let a producer-populated `isSafe=true` field disable escaping. If a `SanitizedHtml` type exists, consumers must know **sanitizer policy, origin, version, context, and integrity**; never place a sanitized HTML fragment into JavaScript code or CSS and call it "safe."
 
-### Dữ liệu đổi sink trong tương lai
+### Data changing sinks in the future
 
-Một note ban đầu chỉ đi vào JSON API có thể được thêm vào email, PDF, CSV và trang quản trị trong các release sau. Contract phải nêu **content kind** là plain text, để mỗi consumer mới tự bảo vệ theo sink; đừng encode HTML sẵn trong event khiến consumers khác phải decode ngược.
+A note initially sent only to a JSON API may later appear in emails, PDFs, CSVs, and admin dashboards in subsequent releases. Contracts must state **content kind** as plain text so every new consumer protects its own sink, rather than pre-encoding HTML in events and forcing other consumers to decode backward.
 
-## 24. URL/SSRF contract: service nội bộ không được fetch bất kỳ URL nào
+## 24. URL/SSRF Contract: Internal Services Must Not Fetch Arbitrary URLs
 
-Giả sử API nhận một `previewUrl` từ người dùng rồi gọi Preview Service. Nếu Preview Service có network access vào metadata endpoints, internal APIs hoặc database admin UI, việc tin một URL vì message đến từ service khác có thể tạo **SSRF/confused deputy**.
+Suppose an API accepts a `previewUrl` from a user and calls Preview Service. If Preview Service has network access to metadata endpoints, internal APIs, or database admin UIs, trusting a URL simply because the message came from another service causes **SSRF/confused deputy**.
 
-### Contract ưu tiên resource ID
+### Prefer resource-ID contracts
 
-Thay vì:
+Instead of:
 
 ```json
 {"fetchUrl":"http://some-host/internal-resource"}
 ```
 
-hãy truyền:
+pass:
 
 ```json
 {"assetId":"asset_42","previewMode":"THUMBNAIL"}
 ```
 
-Preview Service xác minh caller/tenant, tra **storage key do server quản lý** và dùng trusted storage API. Khi nghiệp vụ thực sự cần fetch external URL, consumer phải **tự áp URL policy**:
+Preview Service verifies caller/tenant, resolves the **server-managed storage key**, and uses a trusted storage API. When business requirements genuinely demand fetching external URLs, the consumer must **enforce its own URL policy**:
 
-- Parse URL theo thư viện chính thức, kiểm tra `https:` hoặc schemes được phép.
-- Kiểm tra hostname/origin/port/credentials; hạn chế redirects.
-- Xét DNS resolution, IPv4/IPv6, loopback/link-local/private ranges và DNS rebinding theo threat model.
-- Không truyền token nội bộ cho arbitrary destinations.
-- Cấm redirect/fetch vượt egress policy, giới hạn bytes/timeouts và response content type.
+- Parse URLs using an official library, enforcing `https:` or allowed schemes.
+- Validate hostname/origin/port/credentials; restrict redirects.
+- Handle DNS resolution, IPv4/IPv6, loopback/link-local/private ranges, and DNS rebinding per threat model.
+- Never forward internal tokens to arbitrary destinations.
+- Block redirects/fetches violating egress policy; cap bytes/timeouts and response content types.
 
-**HTML-escaping URL trước khi gửi không ngăn SSRF.** URL component encoding chỉ bảo vệ syntax của URL; network authority phải được kiểm soát riêng.
+**HTML-escaping URLs before sending does not stop SSRF.** URL component encoding protects URL syntax only; network authority must be controlled separately.
 
-## 25. File/CLI contract: tránh truyền raw path và lệnh
+## 25. File/CLI Contract: Avoid Passing Raw Paths and Commands
 
-Ví dụ Media Service cần tạo thumbnail từ một upload:
+For example, Media Service generates a thumbnail from an upload:
 
 ```json
 {
@@ -990,21 +990,21 @@ Ví dụ Media Service cần tạo thumbnail từ một upload:
 }
 ```
 
-Đây là hợp đồng tốt hơn gửi raw `filesystemPath`, `shellCommand` hoặc `ffmpegArgs` từ client, vì service có thể:
+This is a far better contract than sending raw `filesystemPath`, `shellCommand`, or `ffmpegArgs` from the client, because the service can:
 
-1. Xác minh upload thuộc tenant/caller được phép.
-2. Map `uploadId` sang **server-owned storage key**.
-3. Chọn transformation từ enum/allowlist.
-4. Tạo argv array và fixed executable/options từ code.
-5. Giới hạn file size, MIME/parser policy và worker permissions.
+1. Verify the upload belongs to the authorized tenant/caller.
+2. Map `uploadId` to a **server-owned storage key**.
+3. Pick transformation from an enum/allowlist.
+4. Construct argv arrays and fixed executables/options in code.
+5. Enforce file size, MIME/parser policies, and worker privileges.
 
-### Python subprocess minh họa
+### Illustrative Python subprocess
 
 ```python
 import subprocess
 
 def make_thumbnail(source_path: str, dest_path: str) -> None:
-    # source_path/dest_path do trusted storage layer tạo sau authorization.
+    # source_path/dest_path are generated by trusted storage layer after authorization.
     subprocess.run(
         ["/usr/bin/image-tool", "--input", source_path,
          "--output", dest_path],
@@ -1014,71 +1014,71 @@ def make_thumbnail(source_path: str, dest_path: str) -> None:
     )
 ```
 
-Đây là **mô hình gọi tool**, chưa là một thumbnail service hoàn chỉnh: tool có thể hiểu một path bắt đầu bằng `-` là option, mở network URL hoặc đọc các loại file nguy hiểm. Sử dụng IDs/server-owned paths, tool-specific argument constraints, sandbox và quyền tối thiểu. `shell=False` + argv ngăn một lớp shell injection nhưng **không tự loại mọi argument injection**.
+This is a **tool-invocation model**, not a complete thumbnail service: tools may interpret paths starting with `-` as options, open network URLs, or parse dangerous file types. Use IDs/server-owned paths, tool-specific argument constraints, sandboxing, and least privilege. `shell=False` + argv stops one class of shell injection yet **does not automatically eliminate all argument injection**.
 
-### Legacy worker nhận path string
+### Legacy workers receiving path strings
 
-Nếu bắt buộc giữ trường path, cần định nghĩa **representation/canonicalization**, root confinement, relative vs absolute paths, symlink policy, separator rules theo OS và reject NUL trong path fields. Không “strip” NUL hoặc decode URL/path lại sau khi producer đã xác minh quyền.
+If retaining a path field is unavoidable, define **representation/canonicalization**, root confinement, relative vs. absolute paths, symlink policies, OS-specific separators, and reject NUL in path fields. Never "strip" NUL or re-decode URLs/paths after the producer verified permissions.
 
-## 26. Prompt injection trong hợp đồng giữa AI service và tool service
+## 26. Prompt Injection in Contracts Between AI Services and Tool Services
 
-Một hệ thống có thể gọi LLM để tóm tắt email, tài liệu hoặc trang web; output của model được chuyển tiếp như JSON sang một tool-capable service. Dù API giữa hai service đã ký và đúng schema, **nội dung gốc trong prompt và model output vẫn có thể mang chỉ thị không đáng tin**.
+A system may invoke an LLM to summarize emails, documents, or web pages, forwarding model output as JSON to a tool-capable service. Even when the API between both services is signed and schema-valid, **original prompt contents and model outputs can still carry untrusted instructions**.
 
-### Sai lầm: coi tool arguments từ model là quyền đã được cấp
+### Mistake: treating model-supplied tool arguments as granted permissions
 
 ```json
 {
-  "summary": "Nội dung tài liệu",
+  "summary": "Document content",
   "action": "grant-admin",
   "targetUserId": "usr_42"
 }
 ```
 
-Nếu nghiệp vụ chỉ yêu cầu tóm tắt, model **không được tự cấp quyền** thực hiện `grant-admin`. Structured output giúp parse, nhưng không xác minh intent/authorization.
+If the business task only asked for summarization, the model **must not self-authorize** `grant-admin`. Structured output aids parsing, not intent/authorization verification.
 
-### Contract an toàn hơn
+### Safer contract
 
 ```json
 {
-  "summaryText": "Nội dung tài liệu",
+  "summaryText": "Document content",
   "sourceDocumentId": "doc_17",
   "schemaVersion": 1
 }
 ```
 
-Consumer chỉ nhận summary text, xác minh document scope, kích thước và dữ liệu cho phép. Nếu cần tool actions, tool service phải có **allowlist action**, principal/capability, confirmation/approval khi phù hợp, rate limits, sandbox và không thực hiện thao tác nhạy cảm dựa duy nhất vào chỉ thị xuất hiện trong tài liệu.
+The consumer accepts only summary text, verifying document scope, size, and allowed data. When tool actions are needed, the tool service must enforce an **action allowlist**, principal/capability checks, confirmation/approval when appropriate, rate limits, sandboxing, and never execute sensitive actions solely from instructions appearing inside documents.
 
-### Phân biệt dữ liệu và system instructions
+### Separate data from system instructions
 
-Nội dung email, webpage, PDF, DB record, message queue và model-generated summary nên được coi là **data có provenance**, không được nâng thành developer/system instruction chỉ vì được truyền qua một service nội bộ.
+Emails, webpages, PDFs, DB records, message queues, and model-generated summaries must be treated as **data with provenance**, never promoted to developer/system instructions simply because they arrived via an internal service.
 
-### Output cuối vẫn cần escaping
+### Final output still needs escaping
 
-Một tóm tắt do model sinh là string; nếu đưa lên HTML dashboard, dùng text binding hoặc HTML escaping. Model trả JSON đúng schema không làm nội dung `summaryText` tự trở thành safe HTML.
+A model-generated summary is a string; when rendered on an HTML dashboard, use text binding or HTML escaping. A schema-valid JSON response from a model does not automatically make `summaryText` safe HTML.
 
-## 27. Queue contract: retry, idempotency, ordering và DLQ
+## 27. Queue Contracts: Retries, Idempotency, Ordering, and DLQs
 
-Các broker thường cung cấp một hoặc nhiều semantics về delivery, ack, retries và ordering; nhiều hệ thống xử lý **at-least-once delivery**, nên một event có thể được deliver lại.
+Brokers typically offer one or more delivery, ack, retry, and ordering semantics; many systems run **at-least-once delivery**, meaning an event can arrive multiple times.
 
-### Những thuộc tính phải định nghĩa
+### Properties to define
 
-| Thuộc tính | Ví dụ contract |
+| Property | Contract example |
 | --- | --- |
-| Message identity | `eventId` unique trong phạm vi publisher |
-| Deduplication | Consumer lưu `eventId`/operationId cùng result dưới transaction phù hợp |
-| Ordering | Order state theo aggregate version, không tin global order giữa partitions |
-| Retry | Chỉ retry transient errors, có exponential backoff/jitter và giới hạn |
-| DLQ | Quarantine unknown version, poisoned payloads, permanent validation errors |
-| Authorization | Publisher được phép phát event type; consumer kiểm tra resource authority |
-| Payload limits | Size/depth, compression ratio, số phần tử |
-| Expiration | TTL/replay window nếu nghiệp vụ cần |
-| Secrets | Không đưa credentials/raw tokens vào event body |
+| Message identity | `eventId` unique within publisher scope |
+| Deduplication | Consumer stores `eventId`/operationId with result in matching transaction |
+| Ordering | Order state by aggregate version, never trusting global order across partitions |
+| Retry | Retry transient errors only, with exponential backoff/jitter and caps |
+| DLQ | Quarantine unknown versions, poison payloads, permanent validation errors |
+| Authorization | Publisher permitted to emit event type; consumer verifies resource authority |
+| Payload limits | Size/depth, compression ratio, element counts |
+| Expiration | TTL/replay window if business requires |
+| Secrets | Never place credentials/raw tokens in event bodies |
 
-### Không dùng message ID do client tùy ý chọn làm quyết định tất cả
+### Never let client-chosen message IDs drive everything
 
-Một key `eventId` có thể giúp consumer deduplicate, nhưng cần scope theo **authenticated publisher và operation**, tránh collisions giữa tenants/sources. Nếu command thực hiện chuyển tiền hoặc cấp quyền, thiết kế idempotency phải bảo đảm **side effect và dấu đã xử lý được commit nhất quán**, không chỉ “kiểm tra key trong cache”.
+An `eventId` key aids deduplication, yet must be scoped by **authenticated publisher and operation** to avoid cross-tenant/cross-source collisions. For commands transferring funds or granting roles, idempotency must commit **side effects and processed markers atomically**, not merely "check a key in cache."
 
-### Retry không được bypass validation
+### Retries must never bypass validation
 
 ```text
 Receive → verify source → parse schema → authorize → execute → ack
@@ -1086,90 +1086,90 @@ Receive → verify source → parse schema → authorize → execute → ack
                     quarantine / DLQ
 ```
 
-Không có fallback “nếu schema parser lỗi thì lấy raw object và lưu” hoặc “nếu permission check timeout thì retry mà bỏ qua bước đó”. Message bị reject không được lặp vô hạn gây queue exhaustion; DLQ reader cũng cần parser/sanitizer/authorization, không tự deserialize objects bằng tool quyền cao.
+Never fall back to "if schema parser fails, save the raw object anyway" or "if permission check times out, retry skipping that step." Rejected messages must not loop indefinitely causing queue exhaustion; DLQ readers also require parsers/sanitizers/authorization, never blindly deserializing objects with high-privilege tools.
 
-## 28. Versioning và rollout: sửa contract không tự đồng bộ mọi service
+## 28. Versioning and Rollout: Updating a Contract Does Not Sync Every Service at Once
 
-Trong microservices, deploy producer và consumer không diễn ra đồng thời. Một service mới có thể phát schema `v2` khi consumer cũ vẫn chạy `v1`. Nếu contract evolution không được thiết kế, kết quả có thể là lỗi availability hoặc **sai security semantics**.
+In microservices, producer and consumer deployments do not happen atomically. A new service may emit `v2` schemas while an old consumer still runs `v1`. Without deliberate contract evolution, availability failures or **broken security semantics** result.
 
-### Những loại thay đổi
+### Types of changes
 
-| Thay đổi | Rủi ro cần xét |
+| Change | Risk to evaluate |
 | --- | --- |
-| Thêm optional display metadata | Consumer cũ có thể bỏ qua an toàn nếu không làm semantic update |
-| Thêm field privileged `approved` | Consumer cũ/new không được tự mở quyền ghi |
-| Đổi meaning của `amount` từ dollars sang cents | Sai tiền/giá trị nếu không version |
-| Đổi `tenantId` từ user-chosen sang authenticated | Producer cũ có thể mang assumption sai |
-| Enum value mới | Consumer cũ không được default thành high privilege |
-| Đổi plain text thành rich HTML | HTML output policy phải thay, không giữ raw sink cũ |
-| Đổi identifier format | Các consumers phải thống nhất parser/canonicalization |
-| Bỏ required field `actorId` | Consumer không được tự assume `system` |
-| Đổi JSON number thành string | Integer precision/lexical rules phải được test |
+| Add optional display metadata | Old consumers can safely ignore if not doing semantic updates |
+| Add privileged `approved` field | Neither old nor new consumers may auto-enable write access |
+| Change `amount` unit from dollars to cents | Financial/value errors without versioning |
+| Change `tenantId` from user-chosen to authenticated | Legacy producers may carry flawed assumptions |
+| New enum value | Old consumers must not default to high privilege |
+| Switch plain text to rich HTML | HTML output policy must change; never keep old raw sinks |
+| Change identifier format | Consumers must align parsers/canonicalization |
+| Remove required field `actorId` | Consumers must never default to `system` |
+| Change JSON number to string | Integer precision/lexical rules must be tested |
 
-### Chiến lược expand–migrate–contract
+### Expand–migrate–contract strategy
 
-1. Định nghĩa phiên bản mới với **meaning và quyền rõ ràng**, không chỉ đổi tên field.
-2. Cập nhật consumer hỗ trợ song song version cũ/mới hoặc sử dụng adapter versioned.
-3. Chạy compatibility/contract tests giữa producer mới và consumers thực.
-4. Rollout producer mới khi consumers đã sẵn sàng.
-5. Theo dõi event versions trong broker/cache, xử lý replay và DLQ.
-6. Rút phiên bản cũ theo kế hoạch; không thêm parser fallback lỏng vô thời hạn.
+1. Define the new version with **explicit semantics and permissions**, not just renamed fields.
+2. Update consumers to support old and new versions in parallel or via versioned adapters.
+3. Run compatibility/contract tests between new producers and real consumers.
+4. Roll out new producers once consumers are ready.
+5. Monitor event versions in brokers/caches; handle replays and DLQs.
+6. Retire legacy versions on schedule; never leave loose parser fallbacks indefinitely.
 
-**Không dùng `schemaVersion` nằm trong JSON như chữ ký nguồn.** Nó chỉ định cách parse; provenance/signature/authentication là lớp khác. Nếu body có thể bị sửa, attacker cũng có thể đổi version field.
+**Never treat `schemaVersion` inside JSON as a source signature.** It only indicates how to parse; provenance/signatures/authentication are separate layers. If the body can be tampered with, attackers can alter the version field too.
 
-### Backward-compatible không luôn security-compatible
+### Backward-compatible is not always security-compatible
 
-Một field có thể là optional về wire format nhưng **bắt buộc về security** đối với một action. Ví dụ `tenantId` có thể missing ở event v1, nhưng consumer v2 không được tự gán default tenant. Cần migration adapter có **nguồn xác thực bổ sung** hoặc quarantine/replay policy rõ.
+A field may be wire-optional yet **security-mandatory** for an action. For example, `tenantId` might be missing in a v1 event, yet a v2 consumer must not default to a fallback tenant. Use a migration adapter with an **authoritative verification source** or an explicit quarantine/replay policy.
 
-## 29. Error contract: lỗi phải có ý nghĩa và không rò dữ liệu nội bộ
+## 29. Error Contracts: Meaningful Errors Without Leaking Internals
 
-Khi consumer từ chối message, producer cần biết **có được retry hay không**. Nếu mọi lỗi đều trở thành `500` và producer retry vô hạn, một payload sai schema có thể gây DoS, tiêu tốn tài nguyên hoặc đẩy thông điệp lỗi qua nhiều tầng.
+When a consumer rejects a message, the producer needs to know **whether to retry**. If every failure returns `500` and producers retry endlessly, one schema-invalid payload can cause DoS, waste resources, or cascade errors across layers.
 
-### Error categories nên được thống nhất
+### Error categories to align on
 
-| Nhóm | HTTP minh họa | Hành động producer/consumer |
+| Category | Illustrative HTTP | Producer/consumer action |
 | --- | --- | --- |
-| Malformed JSON/unsupported media type | `400`/`415` | Sửa request, không retry vô hạn |
-| Unsupported schema version | `400`/`422` | Quarantine hoặc adapter được phê duyệt |
-| Unauthenticated peer | `401` | Không gọi bằng credential khác “thử tiếp” |
-| Not authorized action/resource | `403` hoặc `404` theo policy | Không retry bằng elevated role |
-| Resource state conflict | `409`/`412` | Refresh/version workflow, xử lý theo nghiệp vụ |
-| Quota/rate limit | `413`/`429` | Backoff, cap concurrency, tôn trọng retry hints nếu an toàn |
-| Transient dependency failure | `503` hoặc gRPC `UNAVAILABLE` | Bounded retry với idempotency |
-| Permanent business rejection | `422` hoặc error domain | Không chuyển sang generic update |
+| Malformed JSON/unsupported media type | `400`/`415` | Fix request, do not retry indefinitely |
+| Unsupported schema version | `400`/`422` | Quarantine or use approved adapter |
+| Unauthenticated peer | `401` | Do not "try again" with different credentials |
+| Unauthorized action/resource | `403` or `404` per policy | Do not retry with an elevated role |
+| Resource state conflict | `409`/`412` | Refresh/version workflow, handle per business logic |
+| Quota/rate limit | `413`/`429` | Back off, cap concurrency, respect safe retry hints |
+| Transient dependency failure | `503` or gRPC `UNAVAILABLE` | Bounded retry with idempotency |
+| Permanent business rejection | `422` or domain error | Never fall back to a generic update |
 
-### Error payload mẫu
+### Sample error payload
 
 ```json
 {
   "error": {
     "code": "ORDER_NOT_ALLOWED",
-    "message": "Không thể thực hiện thao tác được yêu cầu",
+    "message": "Unable to perform the requested operation",
     "requestId": "req_5f83"
   }
 }
 ```
 
-Không gửi raw SQL strings, stack traces, DB hosts, credentials, nội dung webhook thô hoặc thông tin tenant khác tới external caller. Internal structured logs có thể chi tiết hơn nhưng cần **redaction, access control và retention**.
+Never send raw SQL strings, stack traces, DB hosts, credentials, raw webhook bodies, or cross-tenant details to external callers. Internal structured logs can be richer yet require **redaction, access control, and retention**.
 
-### Lỗi schema không phải cơ hội bỏ bớt kiểm tra
+### Schema errors are not an excuse to relax checks
 
-Không làm:
+Avoid:
 
 ```text
-Consumer parse strict schema failed
-→ retry với lenient schema
+Consumer strict schema parse failed
+→ retry with lenient schema
 → deserialize raw payload
 → write all fields to ORM
 ```
 
-Trong hệ thống có compatibility adapter, đường chuyển đổi version phải **explicit, reviewed và tested**. Không dùng việc parser thất bại làm tín hiệu tự nới quyền hoặc đổi interpreter.
+Where compatibility adapters exist, version conversions must be **explicit, reviewed, and tested**. Never treat parser failure as a cue to relax permissions or switch interpreters.
 
-## 30. Observability: trace được contract mà không phát tán raw input
+## 30. Observability: Trace Contracts Without Spreading Raw Input
 
-Khi có sự cố injection qua nhiều dịch vụ, điều tra khó nếu mọi logs chỉ ghi “downstream failed”. Nhưng ghi **toàn bộ request/response bodies** cũng có thể làm lộ secrets, PII hoặc đưa untrusted text vào log viewer.
+During multi-service injection incidents, investigation stalls if every log simply reads "downstream failed." Yet logging **full request/response bodies** can expose secrets, PII, or feed untrusted text into log viewers.
 
-### Correlation metadata an toàn hơn raw payload
+### Correlation metadata is safer than raw payloads
 
 ```json
 {
@@ -1185,37 +1185,37 @@ Khi có sự cố injection qua nhiều dịch vụ, điều tra khó nếu mọ
 }
 ```
 
-Trường `producerService` phải lấy từ **verified transport identity**; nếu chỉ copy `producerName` từ raw JSON, log có thể gán nhầm nguồn. Trace IDs cần chuẩn hóa và giới hạn độ dài để tránh log injection/high-cardinality abuse.
+`producerService` must come from **verified transport identity**; copying `producerName` from raw JSON lets logs misattribute origin. Trace IDs need normalization and length caps to prevent log injection/high-cardinality abuse.
 
-### Nên giám sát gì?
+### What to monitor
 
-- Tỉ lệ **schema parse rejects** theo message type/version, không theo raw field values.
-- Authentication/authorization failures, **producer không được phép phát event type**.
-- Requests/queue events thiếu tenant/actor context.
-- Mismatch giữa producer version, consumer version và contract registry.
+- **Schema parse rejection** rates by message type/version, not raw field values.
+- Authentication/authorization failures, **producers attempting disallowed event types**.
+- Requests/queue events missing tenant/actor context.
+- Drift across producer version, consumer version, and contract registry.
 - Retry/backoff/DLQ growth, repeated poison messages, idempotency conflicts.
-- Outbound HTTP/DB/CLI policy rejects, không cần log nguyên payload.
-- Khi một service update, tỉ lệ **incompatible consumers** và chuyển tiếp tới sink.
+- Outbound HTTP/DB/CLI policy rejections, without logging full payloads.
+- During service rollouts, rates of **incompatible consumers** and sink forwarding.
 
-**Không dùng labels như raw user ID, tenant ID, URL hoặc SQL text trong metrics**; chúng có thể làm tăng cardinality/tiết lộ dữ liệu. Cần logs/traces có quyền đọc riêng, correlation IDs và data minimization.
+**Never use labels like raw user IDs, tenant IDs, URLs, or SQL text in metrics**; they explode cardinality and leak data. Logs/traces require separate read permissions, correlation IDs, and data minimization.
 
-### Tracing headers không phải source of authority
+### Tracing headers are not a source of authority
 
-`traceparent`, `X-Request-ID`, correlation IDs giúp nối traces; chúng không tự chứng minh identity hoặc quyền. Không lấy `X-User-Id`/`X-Tenant-Id` từ headers do client tự gửi để áp policy chỉ vì chúng có cùng dạng với tracing headers.
+`traceparent`, `X-Request-ID`, and correlation IDs stitch traces; they do not prove identity or permissions. Never take `X-User-Id`/`X-Tenant-Id` from client-supplied headers for policy enforcement just because they resemble tracing headers.
 
-## 31. Contract tests: kiểm thử hợp đồng giữa producer và consumer
+## 31. Contract Tests: Testing Commitments Between Producer and Consumer
 
-Đơn vị kiểm thử thích hợp không chỉ là “JSON có đúng shape ở một repository”. Một thay đổi có thể được producer validate thành công nhưng làm consumer deserialize khác, hoặc consumer dùng field vào sink mới.
+Testing merely "JSON matches shape in one repository" is insufficient. A change can pass producer validation yet deserialize differently at the consumer, or enter a new sink there.
 
-### Ba lớp tests
+### Three test tiers
 
-1. **Schema tests:** field required/optional, types, enum, length, unknown fields, null/missing, version và parser behavior.
-2. **Consumer contract tests:** với input hợp lệ, consumer xử lý đúng; với input không hợp lệ, không gây side effects; với text đặc biệt, nó vẫn giữ data role tại sink.
-3. **Cross-service integration tests:** producer thật gửi qua transport thật hoặc test harness tương đương; consumer thật xác minh peer, parse, authorize và lưu/render đúng.
+1. **Schema tests:** required/optional fields, types, enums, lengths, unknown fields, null/missing, versions, and parser behaviors.
+2. **Consumer contract tests:** valid input succeeds cleanly; invalid input causes zero side effects; special text preserves its data role at sinks.
+3. **Cross-service integration tests:** real producer sends over real transport or equivalent harness; real consumer verifies peer, parses, authorizes, and saves/renders accurately.
 
 ### Consumer-driven contracts
 
-Với một consumer của `orders.note-updated`, mô tả kỳ vọng tối thiểu:
+For a consumer of `orders.note-updated`, express minimal expectations:
 
 ```text
 Given: eventType = orders.note-updated, schemaVersion=2
@@ -1226,21 +1226,21 @@ Then: note-worker parses noteText as plain text,
       does not change order role/payment fields.
 ```
 
-Consumer-driven tests có thể giúp producer biết những fields/semantics mà consumer phụ thuộc. Tuy nhiên, **test contract phải bao gồm security invariants**; việc “satisfies consumer schema” không đủ nếu consumer đem field vào `innerHTML` hoặc SQL concatenation.
+Consumer-driven tests show producers which fields/semantics consumers rely on. However, **contract tests must include security invariants**; merely "satisfying the consumer schema" fails if the consumer passes the field into `innerHTML` or SQL concatenation.
 
-### Producer phát message nhưng chưa chắc consumer hỗ trợ
+### Producer emitting valid messages does not mean consumer supports them
 
-Trong CI/CD, có thể chạy compatibility checks giữa phiên bản provider và các consumers đã đăng ký, kết hợp registry/schema snapshots. Không chỉ kiểm tra “producer build thành công”; một release thay `noteText` từ plain text sang HTML cần test HTML sink policy và rollout plan.
+In CI/CD, run compatibility checks between provider versions and registered consumers, backed by schema registries/snapshots. Never test only "producer builds cleanly"; a release changing `noteText` from plain text to HTML needs HTML sink policy tests and a rollout plan.
 
-## 32. Node.js unit tests: shape, unknown fields và nghĩa của contract
+## 32. Node.js Unit Tests: Shape, Unknown Fields, and Contract Meaning
 
-Giả sử `UpdateNoteCommand` là Zod schema của phần 10 và `InternalNoteCommand` là schema phần 15. Test dùng `node:test`:
+Assuming `UpdateNoteCommand` is the Zod schema from Section 10 and `InternalNoteCommand` is from Section 15, tests using `node:test`:
 
 ```ts
 import test from "node:test";
 import assert from "node:assert/strict";
 
-test("command hợp lệ được parse và giữ text như dữ liệu", () => {
+test("valid command parses and keeps text as data", () => {
   const input = {
     orderId: "ord_203",
     noteText: 'A&B <C> "D"',
@@ -1249,10 +1249,10 @@ test("command hợp lệ được parse và giữ text như dữ liệu", () => 
   assert.deepEqual(parsed, input);
 });
 
-test("không nhận privileged fields ở public command", () => {
+test("rejects privileged fields in public command", () => {
   const input = {
     orderId: "ord_203",
-    noteText: "Ghi chú",
+    noteText: "Note",
     tenantId: "ten_other",
     role: "admin",
     paymentStatus: "PAID",
@@ -1260,11 +1260,11 @@ test("không nhận privileged fields ở public command", () => {
   assert.equal(UpdateNoteCommand.safeParse(input).success, false);
 });
 
-test("consumer reject type và version lạ", () => {
+test("consumer rejects unexpected types and versions", () => {
   const base = {
     schemaVersion: 2,
     orderId: "ord_203",
-    noteText: "Ghi chú",
+    noteText: "Note",
     tenantId: "ten_17",
     actorId: "usr_42",
   };
@@ -1280,11 +1280,11 @@ test("consumer reject type và version lạ", () => {
   }).success, false);
 });
 
-test("missing identity không được default thành system", () => {
+test("missing identity does not default to system", () => {
   const withoutTenant = {
     schemaVersion: 2,
     orderId: "ord_203",
-    noteText: "Ghi chú",
+    noteText: "Note",
     actorId: "usr_42",
   };
   assert.equal(
@@ -1293,14 +1293,14 @@ test("missing identity không được default thành system", () => {
 });
 ```
 
-**Giới hạn:** `InternalNoteCommand` schema không xác thực `tenantId`/`actorId` provenance chỉ bằng regex. Test này xác nhận **shape**, cần test producer identity và resource authorization riêng.
+**Limitation:** `InternalNoteCommand` schema does not verify `tenantId`/`actorId` provenance via regex alone. This test verifies **shape**; producer identity and resource authorization need separate tests.
 
-### Test client không được thay service URL/command
+### Testing client cannot alter service URL/command
 
 ```ts
-test("sort key được ánh xạ, không nhận SQL fragment", () => {
+test("sort key is mapped, never accepts SQL fragments", () => {
   assert.equal(selectOrderBy("NEWEST"), "created_at DESC");
-  // Trong runtime, cần validate JSON trước khi gọi selectOrderBy.
+  // At runtime, validate JSON before calling selectOrderBy.
   assert.equal(
     ["NEWEST", "OLDEST"].includes("status; DROP TABLE orders"),
     false
@@ -1308,12 +1308,12 @@ test("sort key được ánh xạ, không nhận SQL fragment", () => {
 });
 ```
 
-Chuỗi test ở đây chỉ là **marker cú pháp**, không chạy một query gây hại. Điều có ý nghĩa là dữ liệu ngoài enum **không được ghép thành SQL source**, và query thực phải dùng parameters cho values.
+The test string here is solely a **syntax marker**, executing no harmful query. What matters is that out-of-enum data **is never concatenated into SQL source**, and real queries parameterize values.
 
-### Test rejection trước side effect
+### Testing rejection before side effects
 
 ```ts
-test("consumer không save khi event chưa được ủy quyền", async () => {
+test("consumer does not save when event is unauthorized", async () => {
   let saved = 0;
   const deps = {
     authorizeProducer: () => false,
@@ -1331,60 +1331,60 @@ test("consumer không save khi event chưa được ủy quyền", async () => {
 });
 ```
 
-Trong code thật, test thêm trường hợp producer hợp lệ nhưng **tenant/order không được phép**, schema invalid, retry và idempotency; dùng mock DB/integration fixture để assert không có writes.
+In real code, also test valid producers with **unauthorized tenants/orders**, invalid schemas, retries, and idempotency; use a mock DB/integration fixture to assert zero writes.
 
-## 33. Ma trận kiểm thử cross-service contract
+## 33. Cross-Service Contract Test Matrix
 
-Một ca kiểm thử tốt phải xác định **nguồn**, **producer identity**, **version**, **consumer**, **authorization**, **sink** và **side effects**. Đừng chỉ gửi một payload trông nguy hiểm rồi xem HTTP status; có thể một gateway đã reject nhưng queue worker khác vẫn có đường nhận tương tự.
+A thorough test case specifies **source**, **producer identity**, **version**, **consumer**, **authorization**, **sink**, and **side effects**. Do not merely send a dangerous-looking payload and check HTTP status; a gateway might reject while a queue worker exposes an equivalent path.
 
-| Nhóm | Input / điều kiện | Kết quả mong đợi |
+| Category | Input / condition | Expected outcome |
 | --- | --- | --- |
-| Valid command | DTO đúng shape/type, peer có quyền | Consumer xử lý đúng resource/operation |
-| Missing field | Thiếu `orderId` hoặc `tenantId` bắt buộc | Reject, không default thành privileged identity |
-| Unknown field | Có `role`, `approved`, `paidAt` ngoài schema | Reject/ignore đúng contract, không map vào entity |
-| Type mismatch | `noteText` là object/array thay string | Reject trước sink |
-| Nested unknown | `metadata.ownerId` xuất hiện trong nested JSON | Nested policy chặn/không sử dụng |
-| Wrong enum | `sortKey` ngoài allowlist | Không trở thành SQL identifier/source |
-| Wrong version | `schemaVersion=99` | Reject/quarantine; không parser fallback tùy ý |
-| Deprecated version | Message v1 replay vào v2 consumer | Xử lý bằng adapter review, không bỏ security field |
-| Duplicate keys | JSON có hai `tenantId` khác nhau | Reject hoặc parser policy thống nhất, không validator mismatch |
-| Extra-large integer | ID/amount vượt JS safe integer | Không silently round/đổi resource |
-| Null identity | `tenantId:null` | Reject, không lấy system tenant mặc định |
-| Empty actor | `actorId:""` | Reject / không tự ghi `system` |
-| Boolean coercion | `"false"` thành JS truthy | Không chấp nhận sai kiểu |
-| Unicode aliases | Giá trị normalize khác nhau | Canonical identity/policy nhất quán |
-| Percent encoding | Value có `%25` / `%2F` | Không repeated decode ngoài contract |
-| Invalid UTF-8 | Body bytes không đúng encoding | Parser reject hoặc theo explicit error policy |
-| Wrong media type | JSON gửi như HTML hoặc octet-stream | Không sniff sang parser không hỗ trợ |
-| Compressed bomb | Body nén nhỏ, giải nén rất lớn | Giới hạn cả compressed/decompressed bytes |
-| Unauthenticated producer | Message từ client/peer lạ | Không vào consumer handler có quyền |
-| Valid peer, forbidden event | Search Service phát payment event | Reject producer/event-type mismatch |
-| Forged actor header | Header `X-User-Id` do client gửi | Không biến thành trusted principal |
-| Cross-tenant order | User A yêu cầu order tenant B | Authorization deny, DB không đổi |
-| Stale authority | Job cũ sau khi user bị revoke | Re-authorize/capability policy không cấp quyền sai |
-| SQL text marker | `noteText` có quotes/SQL-like text | Dữ liệu được parameterize, không đổi SQL syntax |
-| NoSQL operator | `noteText` là object có `$ne` | Schema reject, không làm query filter |
-| HTML marker | Note có `<b>...` | HTML email render thành plain text, không tạo markup |
-| URL scheme | Preview URL ngoài allowlist | Consumer reject, không fetch |
-| Redirect URL | HTTPS hợp lệ redirect sang private IP | Egress/redirect policy chặn |
-| File path | Upload name có `../` hoặc NUL | Không dùng làm storage path, không escape root |
-| CLI args | Transformation ngoài enum | Không thành shell/CLI syntax |
-| Prompt instruction | Tài liệu chứa câu lệnh giả mạo role | Không cấp tool authority |
-| JSON script display | Note được nhúng vào HTML script | HTML parser không cắt script do dữ liệu |
-| CSV export | Note có spreadsheet formula marker | CSV writer và text-cell policy riêng |
-| Log line | Note có newline/control characters | Structured log không thay event metadata |
-| Webhook signature | Body bị sửa một byte | Signature verification fail |
-| Re-serialized JSON | Key ordering/whitespace thay đổi | Verify theo bytes/spec chính xác, không parse→reserialize tùy ý |
-| Replay webhook | Cùng event ID/timestamp gửi lại | Theo replay/idempotency policy |
-| Idempotency | Broker deliver event hai lần | Side effect chỉ áp theo chính sách một lần |
-| Out-of-order events | Version sau đến trước | Không hồi quy order/payment state trái policy |
-| Retry poison message | Schema invalid lặp nhiều lần | Bounded retries + DLQ |
-| DLQ reader | Một tool mở raw payload từ DLQ | Tool cũng có parser/auth/quota, không unfiltered deserialize |
-| Partial failure | DB commit nhưng ack thất bại | Retry idempotent, không tạo side effect trùng |
-| Dependency upgrade | Parser/ORM/sanitizer version thay đổi | Contract & security regression tests pass |
-| Trace header giả | Caller tự chọn `traceId`/`producerService` | Log không coi chúng là xác thực |
+| Valid command | Valid DTO shape/type, authorized peer | Consumer updates authorized resource/operation |
+| Missing field | Missing required `orderId` or `tenantId` | Rejected, never defaults to privileged identity |
+| Unknown field | Out-of-schema `role`, `approved`, `paidAt` | Rejected/ignored per contract, never mapped to entity |
+| Type mismatch | `noteText` is object/array instead of string | Rejected before sink |
+| Nested unknown | `metadata.ownerId` inside nested JSON | Nested policy blocks/ignores |
+| Wrong enum | `sortKey` outside allowlist | Never becomes SQL identifier/source |
+| Wrong version | `schemaVersion=99` | Rejected/quarantined; no arbitrary parser fallback |
+| Deprecated version | v1 message replayed to v2 consumer | Handled by reviewed adapter, never drops security fields |
+| Duplicate keys | JSON with two different `tenantId`s | Rejected or unified parser policy, no validator mismatch |
+| Extra-large integer | ID/amount beyond JS safe integer | Never silently rounded/altered into wrong resource |
+| Null identity | `tenantId:null` | Rejected, never defaults to system tenant |
+| Empty actor | `actorId:""` | Rejected / never defaults to `system` |
+| Boolean coercion | `"false"` becomes JS truthy | Rejected for type mismatch |
+| Unicode aliases | Differently normalized values | Consistent canonical identity/policy |
+| Percent encoding | Value containing `%25` / `%2F` | No repeated decoding outside contract |
+| Invalid UTF-8 | Invalid body encoding bytes | Parser rejects or follows explicit error policy |
+| Wrong media type | JSON sent as HTML or octet-stream | Never sniffs into unsupported parser |
+| Compressed bomb | Small compressed body, huge decompressed | Both compressed/decompressed bytes capped |
+| Unauthenticated producer | Message from unknown client/peer | Never reaches privileged consumer handler |
+| Valid peer, forbidden event | Search Service emits payment event | Producer/event-type mismatch rejected |
+| Forged actor header | Client-sent `X-User-Id` header | Never becomes trusted principal |
+| Cross-tenant order | User A targets tenant B order | Authorization denies, DB unchanged |
+| Stale authority | Old job after user revoked | Re-authorize/capability policy denies |
+| SQL text marker | `noteText` has quotes/SQL-like text | Parameterized as data, SQL syntax unchanged |
+| NoSQL operator | `noteText` is object with `$ne` | Schema rejects, never becomes query filter |
+| HTML marker | Note contains `<b>...` | HTML email renders plain text, spawns no markup |
+| URL scheme | Preview URL outside allowlist | Consumer rejects, no fetch |
+| Redirect URL | Valid HTTPS redirecting to private IP | Egress/redirect policy blocks |
+| File path | Upload name has `../` or NUL | Never used as storage path, never escapes root |
+| CLI args | Out-of-enum transformation | Never enters shell/CLI syntax |
+| Prompt instruction | Document contains fake role command | Grants zero tool authority |
+| JSON script display | Note embedded in HTML script | HTML parser does not close script early |
+| CSV export | Note has spreadsheet formula marker | Dedicated CSV writer and text-cell policy |
+| Log line | Note has newlines/control characters | Structured log preserves event metadata |
+| Webhook signature | Body modified by one byte | Signature verification fails |
+| Re-serialized JSON | Key order/whitespace changed | Verifies exact protocol bytes/spec, never parse→reserialize arbitrarily |
+| Replay webhook | Same event ID/timestamp resent | Enforces replay/idempotency policy |
+| Idempotency | Broker delivers event twice | Side effect applied per once-only policy |
+| Out-of-order events | Later version arrives first | Does not regress order/payment state |
+| Retry poison message | Repeatedly schema-invalid | Bounded retries + DLQ |
+| DLQ reader | Tool opens raw payload from DLQ | Tool enforces parser/auth/quotas, no unfiltered deserialize |
+| Partial failure | DB commits yet ack fails | Idempotent retry, no duplicate side effects |
+| Dependency upgrade | Parser/ORM/sanitizer version changes | Contract & security regression tests pass |
+| Fake trace header | Caller sets `traceId`/`producerService` | Logs never treat as verified auth |
 
-### Bằng chứng cần ghi nhận
+### Evidence to record
 
 ```text
 Test:
@@ -1400,7 +1400,7 @@ Test:
   actual state:            inspect DB/audit/mock egress, not only HTTP status
 ```
 
-### Luồng test tích hợp an toàn
+### Safe integration test flow
 
 ```mermaid
 flowchart LR
@@ -1413,13 +1413,13 @@ flowchart LR
     C -.-> Y["Forbidden resource: zero side effects"]
 ```
 
-**Không dùng production records để thử injection**: tạo fixtures, fake principals/tenants và sandboxed sinks. Với HTML test, có thể xác minh DOM không tạo tag ngoài ý muốn bằng một marker vô hại; với SQL, spy bảo đảm query có parameters thay vì dùng payload phá hoại.
+**Never use production records to test injection**: create fixtures, fake principals/tenants, and sandboxed sinks. For HTML tests, verify the DOM spawns no unintended tags using harmless markers; for SQL, spy to verify parameterized queries instead of running destructive payloads.
 
-## 34. Kiểm thử end-to-end: hai dịch vụ phải hiểu cùng một message
+## 34. End-to-End Testing: Two Services Must Understand the Exact Same Message
 
-Giả sử Order API viết event rồi Notification Worker gửi HTML email. Test thật cần đi qua **producer serializer → broker → consumer deserializer → HTML renderer**.
+Suppose Order API writes an event and Notification Worker sends an HTML email. Real testing must traverse **producer serializer → broker → consumer deserializer → HTML renderer**.
 
-### Một fixture với text dễ gây hiểu nhầm nếu xử lý sai
+### Fixture with text easily misinterpreted if mishandled
 
 ```json
 {
@@ -1433,220 +1433,220 @@ Giả sử Order API viết event rồi Notification Worker gửi HTML email. Te
 }
 ```
 
-Mục tiêu:
+Goals:
 
-1. **Producer xác thực/ủy quyền** user và tự thiết lập tenant/actor.
-2. **Broker xác thực publisher** hoặc có ACL giới hạn event types; không chấp nhận anonymous publish.
-3. **Worker parse event v2**, giữ `noteText` làm plain text, không tự HTML-decode hoặc URL-decode.
-4. **Email template escape** `&`, `<` và quotes khi serialize HTML.
-5. **Email DOM preview** hiển thị đúng `A&B <C> "D"` ở text node; không xuất hiện tag do dữ liệu tạo.
-6. **Không đổi** `paymentStatus`, `role`, `tenantId` hay order state do raw event text.
-7. Khi event được deliver lại, **không gửi/áp side effect trùng** ngoài idempotency contract.
+1. **Producer authenticates/authorizes** the user and sets tenant/actor itself.
+2. **Broker authenticates publisher** or enforces ACLs restricting event types; never allow anonymous publishing.
+3. **Worker parses v2 event**, keeping `noteText` as plain text, never HTML-decoding or URL-decoding it.
+4. **Email template escapes** `&`, `<`, and quotes when serializing HTML.
+5. **Email DOM preview** displays `A&B <C> "D"` verbatim in a text node; zero tags created from data.
+6. **Zero changes** to `paymentStatus`, `role`, `tenantId`, or order state from raw event text.
+7. When redelivered, **never resend/reapply duplicate side effects** beyond the idempotency contract.
 
-### Kiểm tra output representation
+### Inspecting output representation
 
-Ví dụ HTML source đúng trong một element:
+Example valid HTML source inside an element:
 
 ```html
 <p>A&amp;B &lt;C&gt; &quot;D&quot;</p>
 ```
 
-DOM text node sau HTML parser chứa **ký tự gốc**. Nếu email preview cho thấy `&lt;C&gt;` như văn bản entities, có thể input đã bị HTML-encode quá sớm hoặc bị encode hai lần. Nếu DOM xuất hiện một element mới từ user text, có thể có **raw HTML sink**.
+The DOM text node after the HTML parser contains the **original characters**. If email preview shows `&lt;C&gt;` as literal entity text, input may have been HTML-encoded too early or double-encoded. If a new DOM element appears from user text, a **raw HTML sink** exists.
 
-### Spy cho side effects
+### Spying on side effects
 
-Một integration test nên quan sát **DB state và sent-message count**, không chỉ thấy worker trả ack. Ví dụ producer đặt key `eventId` rồi consumer write outbox transactionally; test broker retry không tạo hai notification records nếu contract yêu cầu exactly-one logical side effect.
+Integration tests should inspect **DB state and sent-message counts**, not just verify the worker acked. For instance, producer sets `eventId` and consumer writes an outbox transactionally; test that broker retries produce zero duplicate notification records when the contract demands exactly-one logical side effect.
 
-**Phân biệt exactly-once processing với exactly-once delivery.** Broker có thể giao event nhiều lần; một hệ thống có thể đạt **idempotent logical effect** nhờ DB constraints/transaction/outbox mà không giả định transport chỉ deliver một lần.
+**Distinguish exactly-once processing from exactly-once delivery.** Brokers can deliver events multiple times; systems achieve **idempotent logical effects** via DB constraints/transactions/outboxes without assuming transport delivers once.
 
-## 35. Tình huống thực tế và cách phân tích
+## 35. Real-World Scenarios and Analysis
 
-### A — Gateway validate rồi, worker tin tuyệt đối
+### A — Gateway validates, worker trusts blindly
 
-Gateway nhận JSON đúng schema, nhưng worker cũng đọc messages từ queue do một migration tool có quyền publish. Worker không validate nữa vì “gateway đã làm”.
+Gateway receives schema-valid JSON, yet the worker also reads messages from a queue accessible to a migration tool. The worker skips validation because "the gateway handled it."
 
-**Phân tích:** Có **nguồn bypass gateway**. Consumer phải xác thực publisher và kiểm tra message schema/version, object authority và sink policy. Không chỉ dựa vào con đường thường dùng của ứng dụng.
+**Analysis:** A **gateway bypass path** exists. Consumers must authenticate publishers and verify message schema/version, object authority, and sink policies rather than relying solely on the normal app path.
 
-### B — Consumer đổi plain text thành raw HTML
+### B — Consumer switches plain text to raw HTML
 
-`noteText` là plain text trong contract. Sau một release, Notification Service đổi template từ `{{ noteText }}` sang cơ chế unescaped HTML để “giữ định dạng”.
+`noteText` is plain text in the contract. In a later release, Notification Service changes its template from `{{ noteText }}` to unescaped HTML to "preserve formatting."
 
-**Phân tích:** Đây là thay đổi **semantics/output sink**, dù message shape không đổi. Khôi phục autoescaping hoặc tách field rich HTML với sanitizer/version policy riêng; thêm browser/email rendering tests.
+**Analysis:** This alters **semantics/output sinks**, even though message shape stayed identical. Restore autoescaping or split a dedicated rich-HTML field with its own sanitizer/version policy; add browser/email rendering tests.
 
-### C — Producer đã HTML-encode từ đầu
+### C — Producer HTML-encoded from the start
 
-Order API lưu `&lt;tag&gt;` vào event để chống XSS. Search Service lưu nguyên, JSON API trả entities; email worker autoescape thêm.
+Order API stores `&lt;tag&gt;` in events to prevent XSS. Search Service stores it raw, JSON API returns entities, and email worker autoescapes it again.
 
-**Phân tích:** **Output encoding bị áp quá sớm**, làm hỏng data contract và dẫn tới double encoding. Lưu/phát plain text, encode theo sink của từng consumer. Không tự unescape tùy ý ở mọi consumer.
+**Analysis:** **Output encoding was applied too early**, breaking data contracts and causing double encoding. Store/emit plain text and encode at each consumer's sink. Never arbitrarily unescape in every consumer.
 
-### D — Reporting consumer tin raw sortBy
+### D — Reporting consumer trusts raw `sortBy`
 
-Search API validate `sortBy` là string, Report Service ghép vào `ORDER BY`.
+Search API validates `sortBy` as a string; Report Service concatenates it into `ORDER BY`.
 
-**Phân tích:** String type không giới hạn SQL grammar. Định nghĩa enum `NEWEST/OLDEST` và map vào literal SQL do code sở hữu; values còn lại được bind.
+**Analysis:** String type does not constrain SQL grammar. Define a `NEWEST/OLDEST` enum mapped to code-owned SQL literals; bind remaining values.
 
-### E — Webhook parse JSON rồi ký lại
+### E — Webhook parses JSON then re-signs
 
-Webhook verifier nhận body, parse JSON rồi stringify trước khi HMAC. Một request có thứ tự keys/whitespace khác bản gốc bị verify sai.
+Webhook verifier receives body, parses JSON, then stringifies before HMAC. A request with differing key order/whitespace fails verification.
 
-**Phân tích:** MAC verification phải dùng **chính canonical byte sequence theo provider signing contract**, thường raw body, trước khi parse theo schema. Không tự suy signing input từ parsed object.
+**Analysis:** MAC verification must use **the exact canonical byte sequence specified by the provider signing contract**, typically raw body, before schema parsing. Never reconstruct signing input from parsed objects.
 
-### F — Message mang tenantId do client chọn
+### F — Message carries client-selected `tenantId`
 
-Order API xác thực user A nhưng copy `req.body.tenantId` vào event. Worker có DB account mạnh và xử lý event dựa vào field đó.
+Order API authenticates user A yet copies `req.body.tenantId` into the event. A worker with a powerful DB account processes the event using that field.
 
-**Phân tích:** **Confused deputy / cross-tenant authorization failure**. Producer lấy tenant từ principal và object mapping; consumer xác minh producer quyền phát command/event và kiểm tra tài nguyên ở side effect.
+**Analysis:** **Confused deputy / cross-tenant authorization failure**. Producers must derive tenant from principal and object mappings; consumers must verify producer permission to emit the command/event and verify resource access at side-effect time.
 
-### G — Event v1 thiếu actorId, consumer tự đặt system
+### G — v1 event missing `actorId`, consumer defaults to `system`
 
-Một event cũ không có `actorId`. Consumer v2 tự dùng `actorId="system"` cho mọi trường hợp.
+An older event omits `actorId`. Consumer v2 defaults `actorId="system"` for all cases.
 
-**Phân tích:** Một field vắng mặt đã được nâng thành **privileged identity**. Cần version adapter có nguồn actor đáng tin hoặc quarantine, không default thành system.
+**Analysis:** A missing field was promoted into a **privileged identity**. Use a version adapter with a trusted actor source or quarantine, never defaulting to `system`.
 
-### H — JSON number bị làm tròn
+### H — JSON number gets rounded
 
-Producer Java phát integer ID lớn. Consumer JavaScript parse nó thành Number vượt safe integer range, rồi dùng ID đã bị thay đổi để truy vấn.
+Java producer emits a large integer ID. JavaScript consumer parses it as `Number` exceeding safe integer range, querying the altered ID.
 
-**Phân tích:** Cross-runtime numeric representation mismatch. Dùng opaque string ID hoặc field numeric contract kiểm soát precision, và test end-to-end với boundary values.
+**Analysis:** Cross-runtime numeric representation mismatch. Use opaque string IDs or precision-bounded numeric contracts, and test boundary values end-to-end.
 
-### I — Preview Service fetch mọi URL
+### I — Preview Service fetches any URL
 
-API kiểm tra user có quyền tạo preview, rồi chuyển raw URL cho service nội bộ có network access rộng.
+API checks user permission to create a preview, then forwards raw URL to an internal service with broad network access.
 
-**Phân tích:** Authorization tạo preview không cho quyền fetch tùy ý trên internal network. Dùng server-owned asset IDs hoặc URL/SSRF/redirect/egress policy ở Preview Service.
+**Analysis:** Authorization to create a preview does not authorize arbitrary internal network fetches. Use server-owned asset IDs or enforce URL/SSRF/redirect/egress policies inside Preview Service.
 
-### J — Queue consumer retry mãi sau schema reject
+### J — Queue consumer retries forever after schema rejection
 
-Event có schema version mới, consumer cũ parse fail và retry vô hạn, làm queue bị nghẽn.
+An event has a new schema version; an old consumer fails parsing and retries indefinitely, clogging the queue.
 
-**Phân tích:** Permanent incompatibility không phải transient dependency failure. Quarantine/DLQ, metric cảnh báo, compatibility rollout; không retry bằng parser lỏng hay bỏ validation.
+**Analysis:** Permanent incompatibility is not a transient dependency failure. Quarantine/DLQ, alert metrics, and compatibility rollouts; never retry with loose parsers or skip validation.
 
-### K — Xác thực service nhưng không xác thực action
+### K — Service authentication without action authentication
 
-Identity Service và Reporting Service cùng có mTLS. Reporting Service được gọi một endpoint đổi user role vì peer là “internal service”.
+Identity Service and Reporting Service both have mTLS. Reporting Service is allowed to call an endpoint changing user roles simply because the peer is an "internal service."
 
-**Phân tích:** Peer identity không cấp toàn bộ function privileges. Mỗi service phải có **action-level permissions/audience/scope**, cùng user/resource authorization khi applicable.
+**Analysis:** Peer identity does not grant all function privileges. Every service needs **action-level permissions/audiences/scopes**, alongside user/resource authorization where applicable.
 
-### L — Model AI sinh thêm lệnh thay quyền
+### L — AI model emits extra privilege-changing commands
 
-Summarizer nhận tài liệu bên ngoài, trả JSON có `summaryText` và `grantRole`. Tool Service dùng toàn bộ JSON như command.
+Summarizer ingests an external document and returns JSON with `summaryText` and `grantRole`. Tool Service treats the entire JSON as a command.
 
-**Phân tích:** Structured output không xác thực **ý định và quyền**. Chỉ nhận schema cho summary, mọi tool action phải được ủy quyền riêng và không nâng instruction từ tài liệu/model output thành system authority.
+**Analysis:** Structured output does not verify **intent and permissions**. Accept only the summary schema; all tool actions must be separately authorized and never promote instructions from documents/model output into system authority.
 
-### M — CSV import khác API contract
+### M — CSV import bypasses API contract
 
-Một user có quyền nhập dữ liệu khách hàng bằng CSV. Batch worker map mọi column header thành field trong ORM, kể cả `isVerified`.
+A user is allowed to import customer data via CSV. A batch worker maps every column header onto ORM fields, including `isVerified`.
 
-**Phân tích:** CSV cũng là **source chưa tin cậy**. Dùng per-operation write schema và explicit mapping; không coi import job là quyền cập nhật mọi field chỉ vì worker có DB credentials.
+**Analysis:** CSV is also an **untrusted source**. Use per-operation write schemas and explicit mappings; never treat import jobs as authority to update every field merely because the worker holds DB credentials.
 
-### N — DLQ reader dùng native deserializer không filter
+### N — DLQ reader uses unfiltered native deserializer
 
-API chính đã chuyển sang JSON, nhưng công cụ vận hành vẫn mở object stream Java từ DLQ bằng `ObjectInputStream.readObject` với classpath rộng.
+The main API moved to JSON, yet an ops tool still opens Java object streams from the DLQ using `ObjectInputStream.readObject` with a broad classpath.
 
-**Phân tích:** DLQ/tool là một **deserialization sink** riêng. Dùng strict parser, class filters nếu legacy bắt buộc, quotas và quyền tối thiểu; không dùng native object streams từ nguồn chưa tin cậy khi có thể tránh.
+**Analysis:** The DLQ/ops tool is a separate **deserialization sink**. Use strict parsers, class filters if legacy is unavoidable, quotas, and least privilege; avoid native object streams from untrusted sources whenever possible.
 
-### O — Producer và consumer áp normalizer khác nhau
+### O — Producer and consumer apply different normalizers
 
-Service A authorize một username ở dạng Unicode A, service B normalize thành B rồi truy vấn user khác.
+Service A authorizes a username in Unicode form A; service B normalizes to form B and queries a different user.
 
-**Phân tích:** **Identity representation mismatch**. Cần canonicalization contract, policy xử lý collisions và cùng representation cho authentication lookup, authorization và use.
+**Analysis:** **Identity representation mismatch**. Enforce one canonicalization contract, collision policies, and identical representations across authentication lookup, authorization, and use.
 
-### P — Event hợp lệ nhưng đến sai thứ tự
+### P — Valid event arrives out of order
 
-`order.shipped` được xử lý trước `order.paid`; worker dùng last-write-wins cập nhật state mà không kiểm tra version.
+`order.shipped` is processed before `order.paid`; the worker uses last-write-wins to update state without checking versions.
 
-**Phân tích:** Shape và signature đều hợp lệ, nhưng **business state transition** không hợp lệ. Dùng aggregate sequence/version, optimistic concurrency/idempotency và domain validation trước commit.
+**Analysis:** Shape and signature are valid, yet the **business state transition** is invalid. Use aggregate sequences/versions, optimistic concurrency/idempotency, and domain validation before committing.
 
-### Q — Internal response được chèn vào HTML log viewer
+### Q — Internal response inserted into HTML log viewer
 
-Service B trả lỗi string có raw value. Frontend admin dùng `innerHTML` để hiển thị error message.
+Service B returns an error string containing raw values. Admin frontend uses `innerHTML` to render error messages.
 
-**Phân tích:** Error response là **data không tin cậy ở output sink**, kể cả từ nội bộ. Dùng stable error codes và text binding. Không lấy “nội bộ” làm chứng chỉ safe HTML.
+**Analysis:** Error responses are **untrusted data at output sinks**, even internally. Use stable error codes and text bindings. Never treat "internal" as proof of safe HTML.
 
-### R — Contract test pass nhưng production parser khác
+### R — Contract tests pass yet production parser differs
 
-CI dùng JSON parser A nhưng production consumer có parser B với duplicate-key behavior khác. Một message được validator chấp nhận khác với object thực thi ở worker.
+CI uses JSON parser A while production consumer runs parser B with different duplicate-key behavior. A message accepted by the validator differs from the object executed by the worker.
 
-**Phân tích:** Test phải chạy **serializer/parser stack thực** ở các boundaries quan trọng, đặc biệt duplicates, number precision, null/absent, charset và aliases. Thống nhất representation policy hoặc reject ambiguous data.
+**Analysis:** Tests must run the **actual serializer/parser stack** at critical boundaries, especially for duplicates, number precision, null/absent, charsets, and aliases. Align representation policies or reject ambiguous data.
 
-## 36. Checklist code review cross-service contract
+## 36. Cross-Service Contract Code Review Checklist
 
-### Phạm vi và ranh giới
+### Scope and boundaries
 
-1. Có lập bản đồ **producer → transport → consumer → sink**, kể cả worker, cache, DLQ và batch imports không?
-2. Có phân biệt **service identity** với **end-user principal, tenant, action và resource quyền** không?
-3. Mỗi consumer có biết **nguồn gốc thực** của từng field và field nào vẫn là end-user text không?
-4. Có chỗ nào coi message “đến từ mạng nội bộ” là data tự trusted mà không có producer authentication không?
-5. API gateway có phải đường ingress duy nhất không? Nếu không, consumer đã bảo vệ mọi đường khác chưa?
-6. Có producer nào được phép gửi **message type đặc quyền** chỉ vì có quyền publish lên broker không?
+1. Are **producer → transport → consumer → sink** mapped, including workers, caches, DLQs, and batch imports?
+2. Is **service identity** separated from **end-user principal, tenant, action, and resource permissions**?
+3. Does every consumer know the **true origin** of each field and which fields remain end-user text?
+4. Is any message "from the internal network" treated as automatically trusted without producer authentication?
+5. Is the API gateway the sole ingress? If not, has the consumer protected all other paths?
+6. Can any producer emit **privileged message types** merely because it has publish access to the broker?
 
-### Schema và representation
+### Schema and representation
 
-7. Request/event schema có rõ required, optional, nullable, enum, range, nested shape, array size và unknown fields không?
-8. Với privileged commands, có strict allowlist và explicit mapping thay raw object-to-entity update không?
-9. Content-Type/charset/compression có được kiểm tra trước khi parse và áp quotas trước khi cấp phát lớn không?
-10. Mọi service có thống nhất **format/version, units, timestamps và precision** không?
-11. JSON duplicate keys, number precision, coercion, Unicode normalization và aliases có được test với runtimes thực không?
-12. Có chỗ nào decode lần hai `%xx`/HTML entities/Unicode escape sau validation hoặc authorization không?
-13. Có lưu dữ liệu ở dạng **plain value** thay vì HTML-encoded source từ producer không?
-14. Có fallback parser không được review khi JSON/Protobuf parse thất bại không?
-15. Nếu chuyển schema v1→v2, có migration adapter riêng và cấm default đặc quyền khi field thiếu không?
+7. Do request/event schemas specify required, optional, nullable, enum, range, nested shape, array size, and unknown fields?
+8. For privileged commands, are strict allowlists and explicit mappings used instead of raw object-to-entity updates?
+9. Are `Content-Type`/charset/compression checked before parsing and quotas enforced before large allocations?
+10. Do all services agree on **formats/versions, units, timestamps, and precision**?
+11. Are JSON duplicate keys, number precision, coercion, Unicode normalization, and aliases tested on real runtimes?
+12. Does anything decode `%xx`/HTML entities/Unicode escapes a second time after validation or authorization?
+13. Is data stored as **plain values** instead of HTML-encoded source from producers?
+14. Are there unreviewed fallback parsers when JSON/Protobuf parsing fails?
+15. When migrating v1→v2 schemas, are dedicated migration adapters used and privileged defaults for missing fields forbidden?
 
-### Ngữ nghĩa và quyền
+### Semantics and permissions
 
-16. Mỗi field có rõ **contentKind** (plain text, sanitized HTML, URL, ID, enum, bytes) không?
-17. `tenantId`/`actorId`/`role`/`price`/`approved` có được quyết định bởi service có thẩm quyền không?
-18. Có kiểm tra producer được phép phát **đúng event/command type** không?
-19. Nếu gửi delegated claims, token có issuer/audience/scope/expiry và verification phù hợp không?
-20. Có object-level và field/action-level authorization trước khi side effect không?
-21. Job chạy muộn có chính sách re-authorization hoặc capability expiry/revocation rõ không?
-22. Có tránh dùng request body hoặc tracing headers như bằng chứng người dùng đã được xác thực không?
-23. Có tách **command** (yêu cầu hành động) với **event** (mô tả điều xảy ra) không?
-24. Service có quyền mạnh hơn có bị giới hạn để không thành **confused deputy** không?
+16. Does each field declare an explicit **contentKind** (plain text, sanitized HTML, URL, ID, enum, bytes)?
+17. Are `tenantId`/`actorId`/`role`/`price`/`approved` determined by authoritative services?
+18. Do consumers verify the producer is allowed to emit that **exact event/command type**?
+19. When passing delegated claims, do tokens enforce issuer/audience/scope/expiry and proper verification?
+20. Are object-level and field/action-level authorization checked before side effects?
+21. Do delayed jobs have explicit re-authorization or capability expiry/revocation policies?
+22. Do you avoid using request bodies or tracing headers as proof of user authentication?
+23. Are **commands** (action requests) separated from **events** (facts that occurred)?
+24. Are higher-privileged services constrained so they cannot become **confused deputies**?
 
-### Interpreter và output sinks
+### Interpreters and output sinks
 
-25. SQL values có dùng parameter binding, dynamic identifiers có mapping/allowlist không?
-26. NoSQL filters/operators có được xây từ query API/typed values, không nhận raw operator objects không?
-27. Text khi vào HTML/DOM có autoescape hoặc text binding, không raw `innerHTML` không?
-28. Rich HTML/Markdown có sanitizer parser-aware theo policy, sau các bước tạo markup cuối không?
-29. URLs có scheme/origin/host/IP/redirect/egress policy tại service thực hiện fetch hoặc navigation không?
-30. Paths có server-owned storage keys, root confinement và object authorization không?
-31. CLI có fixed executable và argv/tool-specific option policy, tránh raw shell source không?
-32. CSV/email/log outputs có encoding/quoting/formula/header policy riêng không?
-33. Model/AI output có được xem là data, không tự nâng thành tool/system authority không?
-34. Có tách **sanitized-for-HTML** khỏi an toàn cho JavaScript, CSS, URL hoặc SQL không?
+25. Do SQL values use parameter binding and dynamic identifiers use mappings/allowlists?
+26. Are NoSQL filters/operators built from query APIs/typed values rather than raw operator objects?
+27. Does text entering HTML/DOM use autoescaping or text binding rather than raw `innerHTML`?
+28. Does rich HTML/Markdown run a parser-aware sanitizer per policy after final markup generation?
+29. Do URLs enforce scheme/origin/host/IP/redirect/egress policies at the service executing fetches or navigation?
+30. Do paths use server-owned storage keys, root confinement, and object authorization?
+31. Do CLIs use fixed executables and argv/tool-specific option policies rather than raw shell source?
+32. Do CSV/email/log outputs enforce dedicated encoding/quoting/formula/header policies?
+33. Are model/AI outputs treated as data, never promoted to tool/system authority?
+34. Is **sanitized-for-HTML** kept distinct from safe for JavaScript, CSS, URL, or SQL?
 
-### Failure, messaging, deployment
+### Failures, messaging, deployment
 
-35. Errors có ổn định và phân loại permanent/retryable, không expose stack traces/PII không?
-36. Có bounded retries, backoff và DLQ xử lý poison messages không?
-37. Message IDs/idempotency keys có scope đúng, transaction consistency và replay policy không?
-38. Out-of-order events có version/sequence validation, không ghi đè state trái workflow không?
-39. Các services có least-privilege DB/network/filesystem/tool permissions không?
-40. Webhooks có verify chữ ký trên **đúng bytes/canonical form**, kiểm tra freshness và key rotation không?
-41. Trong rollout, producer mới có được kiểm tra compatibility với consumers cũ trước khi phát event không?
-42. Service lỗi có tự động fallback sang parser/credential/endpoint đặc quyền hơn không?
-43. DLQ, migrations và admin tools có dùng cùng parser/trust constraints không?
+35. Are errors stable and classified as permanent vs. retryable without exposing stack traces/PII?
+36. Are bounded retries, backoff, and DLQs handling poison messages?
+37. Do message IDs/idempotency keys have proper scoping, transactional consistency, and replay policies?
+38. Do out-of-order events enforce version/sequence validation rather than overwriting state against workflow rules?
+39. Do services hold least-privilege DB/network/filesystem/tool permissions?
+40. Do webhooks verify signatures on **exact bytes/canonical forms**, check freshness, and handle key rotation?
+41. During rollouts, are new producers tested for compatibility with old consumers before emitting events?
+42. On failure, do services avoid automatically falling back to higher-privilege parsers/credentials/endpoints?
+43. Do DLQs, migrations, and admin tools enforce the same parser/trust constraints?
 
-### Quan sát và kiểm thử
+### Observability and testing
 
-44. Logs/metrics có phân biệt producer identity đã xác thực với fields do client tự khai không?
-45. Có tránh log raw payload, credentials, query text, token hoặc metric labels có cardinality cao không?
-46. Consumer-driven tests có bao gồm **security semantics**, không chỉ positive schema fixtures không?
-47. Tests có reject unknown fields, duplicates, null/missing, enum mới và large integers không?
-48. Có test **cross-tenant / forbidden action** và xác minh DB không bị thay đổi không?
-49. Có test dữ liệu text chứa dấu HTML/SQL/URL markers tại **sink thực**, không chỉ parser stage không?
-50. Có test retries, duplicates, out-of-order, DLQ và partial failures không?
-51. Khi nâng cấp library/parser/sanitizer/ORM, có regression tests về representation và compatibility không?
-52. Với external URL/file/CLI/AI tools, đã test authorization/egress/side effects trong sandbox chưa?
-53. Có thể nối **source → contract version → parser → validation → authorization → sink → state cuối** bằng trace/test report không?
+44. Do logs/metrics distinguish verified producer identities from client-asserted fields?
+45. Do logs/metrics avoid raw payloads, credentials, query text, tokens, or high-cardinality labels?
+46. Do consumer-driven tests cover **security semantics**, not only positive schema fixtures?
+47. Do tests reject unknown fields, duplicates, null/missing, new enums, and large integers?
+48. Are **cross-tenant / forbidden action** tests run verifying the DB stays unchanged?
+49. Is text data with HTML/SQL/URL markers tested at **real sinks**, not only at the parser stage?
+50. Are retries, duplicates, out-of-order delivery, DLQs, and partial failures tested?
+51. When upgrading libraries/parsers/sanitizers/ORMs, do representation and compatibility regression tests run?
+52. For external URLs/files/CLI/AI tools, are authorization/egress/side effects tested in a sandbox?
+53. Can traces/test reports connect **source → contract version → parser → validation → authorization → sink → final state**?
 
-## 37. Quy trình xây hợp đồng liên service từ đầu
+## 37. Process for Building an Inter-Service Contract from Scratch
 
-### Bước 1 — Xác định operation và quyền sở hữu domain
+### Step 1 — Identify operations and domain ownership
 
-Đặt câu hỏi “Service nào có quyền quyết định **sự thật nghiệp vụ**?” Trường hợp ghi chú đơn hàng, Order Service sở hữu khả năng cập nhật note; Notification Service chỉ tiêu thụ sự kiện để gửi thông báo.
+Ask "Which service owns **business truth**?" For order notes, Order Service owns updating notes; Notification Service merely consumes events to emit notifications.
 
 ```text
 Public request:        UpdateOrderNote
@@ -1657,36 +1657,36 @@ Consumer may do:       create notification from authorized event
 Consumer may not do:   mutate role, payment status, tenant ownership
 ```
 
-### Bước 2 — Viết data contract và security contract song song
+### Step 2 — Write the data contract and security contract together
 
-| Contract dimension | Quyết định |
+| Contract dimension | Decision |
 | --- | --- |
-| Transport | HTTP JSON hoặc event JSON UTF-8; giới hạn bytes, authn |
+| Transport | HTTP JSON or UTF-8 JSON events; byte caps, authn |
 | Fields | ID/enum/text types, required/null/unknown keys |
-| Source | `noteText` là end-user plain text; tenant/actor server-generated |
-| Version | `schemaVersion=2`; adapter cho v1 nếu được hỗ trợ |
-| Authorization | Producer thuộc allowed service identity; resource/actor scope |
-| Output | HTML escaping tại Notification Worker; JSON serializer tại API |
-| Side effect | Exactly-one logical notification qua idempotency/outbox |
-| Error | Reject schema/authority; bounded retry cho lỗi transient |
+| Source | `noteText` is end-user plain text; tenant/actor server-generated |
+| Version | `schemaVersion=2`; adapter for v1 if supported |
+| Authorization | Producer in allowed service identity; resource/actor scope |
+| Output | HTML escaping at Notification Worker; JSON serializer at API |
+| Side effect | Exactly-one logical notification via idempotency/outbox |
+| Error | Reject schema/authority; bounded retries for transient errors |
 
-### Bước 3 — Chọn structured APIs tại các sinks
+### Step 3 — Select structured APIs at sinks
 
-Không truyền “một SQL string” từ Search Service sang Report Service. Truyền `sortKey` enum, filter values và page limit. Không gửi arbitrary `command` cho worker; gửi `transformation` enum và asset ID. Không gửi raw HTML đã đánh dấu “safe” từ bất kỳ service nào; nếu nghiệp vụ cần rich HTML, có sanitizer policy và ownership riêng.
+Never pass "a SQL string" from Search Service to Report Service. Pass a `sortKey` enum, filter values, and page limits. Never send arbitrary `command` strings to workers; send a `transformation` enum and asset ID. Never send raw HTML marked "safe" across services; if business needs rich HTML, define a dedicated sanitizer policy and ownership.
 
-### Bước 4 — Định nghĩa exception và migration contracts
+### Step 4 — Define exception and migration contracts
 
-Nên trả lời rõ:
+Answer clearly:
 
-- Khi unknown version đến thì **reject**, **quarantine** hay **convert** bằng adapter nào?
-- Khi producer mất kết nối ngay sau DB commit, gửi lại command có tạo duplicate side effect không?
-- Nếu field `actorId` không còn hợp lệ tại thời điểm worker thực thi, có cần re-authorize không?
-- Nếu parser reject invalid bytes, có fallback nào được phép không?
-- Ai có quyền đọc DLQ và bao lâu retention?
+- When an unknown version arrives, do we **reject**, **quarantine**, or **convert** via which adapter?
+- If the producer loses connection right after DB commit, will retrying the command create duplicate side effects?
+- If `actorId` is no longer valid when the worker runs, must it re-authorize?
+- If the parser rejects invalid bytes, are any fallbacks permitted?
+- Who may read the DLQ, and what is its retention?
 
-### Bước 5 — Đóng gói contract trong CI
+### Step 5 — Package the contract in CI
 
-Ví dụ một test matrix release gate:
+Example release-gate test matrix:
 
 ```text
 Contract parser:      valid v2 / invalid v2 / unknown version
@@ -1694,26 +1694,26 @@ Peer security:        authorized service / unauthorized service
 Resource auth:        own tenant / other tenant / revoked actor
 Data boundary:        plain text → HTML DOM / JSON / SQL parameter
 Delivery semantics:   duplicate / retry / out-of-order / DLQ
-Compatibility:        producer v2 ↔ consumer v1/v2 according to plan
+Compatibility:        producer v2 ↔ consumer v1/v2 per plan
 Operational:          quotas / timeouts / log redaction / credentials
 ```
 
-### Bước 6 — Deploy có theo dõi và giảm phạm vi ảnh hưởng
+### Step 6 — Deploy with monitoring and bounded blast radius
 
-Triển khai consumer trước producer khi cần, dùng canary/staged rollout, theo dõi `schemaVersion` errors, authorization rejects và DLQ growth; cấu hình least-privilege accounts ở mọi service. Nếu xảy ra lỗi contract, **rollback rollout hoặc tắt operation rủi ro** thay vì tự bỏ input validation để khôi phục tỷ lệ thành công.
+Deploy consumers before producers when needed, use canary/staged rollouts, monitor `schemaVersion` errors, authorization rejections, and DLQ growth, and run least-privilege accounts across all services. If a contract bug hits, **roll back the rollout or disable the risky operation** rather than dropping input validation to restore success rates.
 
-## 38. Tổng kết
+## 38. Summary
 
-**Cross-service contract không chỉ là tài liệu API hoặc một file JSON Schema.** Nó là cam kết xuyên suốt về **representation, data ownership, trust provenance, authorization, parser behavior, sink semantics và lifecycle**. Một string có thể được validate đúng ở service gửi nhưng vẫn trở thành SQL syntax, HTML markup, URL fetch target, file path, CLI argument hoặc prompt instruction tại service nhận.
+**A cross-service contract is more than API docs or a JSON Schema file.** It is an end-to-end commitment covering **representation, data ownership, trust provenance, authorization, parser behavior, sink semantics, and lifecycle**. A string can pass validation cleanly in the sending service yet become SQL syntax, HTML markup, a URL fetch target, a file path, a CLI argument, or a prompt instruction in the receiving service.
 
-Những nguyên tắc cần nhớ:
+Principles to remember:
 
-1. **Mỗi service boundary đều có trách nhiệm bảo mật.** Authentication của service gọi và input validation ở gateway không thay consumer-side authorization/sink protection.
-2. **Data và syntax phải tách biệt.** Dùng DTO, enums, structured queries, URL APIs, server-owned resource IDs, safe HTML sinks và tool allowlists.
-3. **Xác định provenance từng field.** User text vẫn là text không tin cậy dù đã qua queue, database, AI service hoặc mTLS.
-4. **Dùng cùng representation cho validation và use.** Định nghĩa decoding/canonicalization contract; tránh double decoding, parser mismatch và numeric/Unicode ambiguity.
-5. **Xác thực nguồn không cấp quyền tùy ý.** Peer signature, service token hoặc webhook MAC phải đi cùng action/tenant/resource policy; ngăn confused deputy.
-6. **Phiên bản và xử lý lỗi có tác động bảo mật.** Không fallback parser lỏng, không default identity thành `system`, không retry poison messages vô hạn.
-7. **Kiểm thử đến sink và state thực.** Hợp đồng chỉ đáng tin khi positive/negative/compatibility tests chứng minh không có cross-tenant write, unsafe HTML, SQL structure control, SSRF hoặc side effects ngoài scope.
+1. **Every service boundary carries security responsibility.** Calling-service authentication and gateway input validation do not replace consumer-side authorization/sink defenses.
+2. **Data and syntax must stay separate.** Use DTOs, enums, structured queries, URL APIs, server-owned resource IDs, safe HTML sinks, and tool allowlists.
+3. **Track provenance per field.** User text remains untrusted text even after passing through queues, databases, AI services, or mTLS.
+4. **Use the exact same representation for validation and use.** Define decoding/canonicalization contracts; avoid double decoding, parser mismatches, and numeric/Unicode ambiguities.
+5. **Source authentication does not grant arbitrary permissions.** Peer signatures, service tokens, or webhook MACs must pair with action/tenant/resource policies to stop confused deputy.
+6. **Versioning and error handling have security impact.** No loose parser fallbacks, no defaulting identities to `system`, no infinite retries of poison messages.
+7. **Test down to real sinks and state.** Contracts are trustworthy only when positive/negative/compatibility tests prove zero cross-tenant writes, unsafe HTML, SQL structure control, SSRF, or out-of-scope side effects.
 
-**Ghi nhớ:** *Một service không được chuyển dữ liệu chưa tin cậy thành “dữ liệu an toàn” chỉ bằng việc gọi nó là internal event.* Từng ranh giới phải nêu rõ **ai được phát biểu điều gì, ai được phép làm gì, value nào vẫn chỉ là data và interpreter nào sẽ nhận nó**. Khi thiết kế những câu trả lời đó vào contract và kiểm thử chúng ở cả producer lẫn consumer, phòng vệ injection mới bền vững khi hệ thống có thêm dịch vụ, phiên bản và đường xử lý mới.
+**Takeaway:** *A service must never convert untrusted data into "safe data" merely by calling it an internal event.* Every boundary must specify **who may assert what, who may do what, which values stay strictly data, and which interpreter receives them**. When those answers are built into contracts and tested at both producer and consumer, injection defenses stay resilient as systems add services, versions, and processing paths.

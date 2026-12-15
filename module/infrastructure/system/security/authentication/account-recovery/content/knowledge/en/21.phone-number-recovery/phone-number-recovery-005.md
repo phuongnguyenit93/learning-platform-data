@@ -1,280 +1,280 @@
-# Hoàn tác thay đổi số điện thoại trong luồng khôi phục tài khoản
+# Phone number change reversal in account recovery flows
 
-## 1. Mục tiêu và phạm vi
+## 1. Goal and scope
 
-Bài **Phone number change reversal**, thuộc chương **Phone Number Recovery**, giải thích cách xử lý khi người dùng muốn thu hồi một thay đổi số điện thoại, đặc biệt khi thay đổi đó có thể do kẻ tấn công thực hiện. Đây là một phần của module `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`: thiết kế khôi phục an toàn khi mất mật khẩu, MFA, passkey hoặc thiết bị xác thực, thông qua đánh giá rủi ro, token dùng một lần, xác minh danh tính, chống lạm dụng và kiểm soát session.
+The **Phone number change reversal** lesson, part of the **Phone Number Recovery** chapter, explains how to handle cases where a user wants to undo a phone number change, especially when the change may have been performed by an attacker. This is part of the `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY` module: designing secure recovery when losing a password, MFA, passkey, or authentication device, through risk assessment, one-time tokens, identity verification, abuse prevention, and session control.
 
-Số điện thoại thường là tên đăng nhập, kênh nhận OTP, kênh khôi phục và địa chỉ nhận cảnh báo. Chuyển từ số A sang số B có thể chuyển quyền nhận mã xác thực cho người khác. Nếu hoàn tác bằng cách chép lại A vào cơ sở dữ liệu, hệ thống có thể trao quyền cho người hiện đang giữ A, dù họ không còn là chủ tài khoản.
+A phone number often serves as a username, OTP channel, recovery channel, and alert address. Switching from number A to number B can transfer authentication-code privileges to someone else. If reversal simply copies A back into the database, the system might hand privileges to whoever currently holds A, even if they are no longer the account owner.
 
-Mục tiêu của bài là thiết kế một quá trình **đưa tài khoản về trạng thái an toàn có thể kiểm chứng**. Kết quả có thể là khôi phục số cũ sau xác minh, vô hiệu hóa số bị thêm trái phép rồi dùng phương thức khác, hoặc chuyển hồ sơ sang khôi phục có hỗ trợ. Không phải trường hợp nào cũng nên trở về đúng chuỗi số trước đó.
+The goal of this lesson is to design a process that **brings the account back to a verifiable safe state**. Outcomes may include restoring the old number after verification, disabling an unauthorizedly added number and using another method, or routing the case to assisted recovery. Not every case should revert to the exact prior number string.
 
-Sau bài này, người học cần giải thích được:
+After this lesson, learners should be able to explain:
 
-- Sự khác nhau giữa hủy yêu cầu đang chờ, đình chỉ một phương thức và hoàn tác thay đổi đã có hiệu lực.
-- Vì sao nhận được thông báo hoặc OTP ở số cũ chưa tự đủ để lấy lại tài khoản.
-- Cách gắn yêu cầu hoàn tác với đúng sự kiện thay đổi, tài khoản và phiên bản bảo mật.
-- Cách vô hiệu hóa phiên, OTP và quyền khôi phục đã phát sinh trong thời gian bị chiếm đoạt.
-- Cách xử lý gửi lặp, thay đổi đồng thời, tranh chấp và bằng chứng không đủ.
+- The difference between cancelling a pending request, suspending a method, and reversing an already-effective change.
+- Why receiving a notification or OTP at the old number is not by itself sufficient to take back the account.
+- How to bind a reversal request to the exact change event, account, and security version.
+- How to invalidate sessions, OTPs, and recovery grants issued during the compromise window.
+- How to handle duplicate submissions, concurrent changes, disputes, and insufficient evidence.
 
-Các tên trạng thái, API, thời hạn và mô hình dữ liệu dưới đây là **thiết kế minh họa**. Chúng cần được điều chỉnh theo tác động của tài khoản và kiến trúc triển khai, không phải một tuyên bố đáp ứng sẵn các mức bảo đảm của NIST.
+The state names, APIs, deadlines, and data models below are **illustrative designs**. They must be adapted to the account's impact and deployment architecture, rather than serving as a pre-certified claim of meeting NIST assurance levels.
 
-## 2. Hiểu đúng “hoàn tác”
+## 2. Understanding "reversal" properly
 
-### 2.1. Bốn hành động có mục đích khác nhau
+### 2.1. Four actions with different purposes
 
-| Hành động | Khi nào áp dụng? | Kết quả |
+| Action | When to apply? | Outcome |
 | --- | --- | --- |
-| Hủy yêu cầu đổi số | Yêu cầu chưa được áp dụng | Kết thúc yêu cầu chờ, thu hồi thử thách của yêu cầu đó |
-| Đình chỉ sử dụng một số | Có căn cứ nghi số hoặc quan hệ liên kết không an toàn | Tạm ngừng nhận xác thực hoặc khôi phục qua số đó theo phạm vi được duyệt |
-| Hoàn tác thay đổi đã áp dụng | Đã chuyển từ số A sang B và cần xử lý hậu quả | Tạo một giao dịch bảo mật mới để loại liên kết sai và thiết lập trạng thái an toàn |
-| Khôi phục toàn bộ tài khoản | Chủ tài khoản mất cả các phương thức cần để chứng minh quyền sở hữu | Thực hiện quy trình bằng chứng tương ứng, có thể bao gồm nhiều thay đổi riêng |
+| Cancel number-change request | Request has not yet been applied | Closes the pending request and revokes its challenges |
+| Suspend use of a number | Grounds exist to suspect the number or binding is unsafe | Temporarily halts authentication or recovery via that number within approved scope |
+| Reverse an applied change | Transitioned from number A to B and consequences must be addressed | Creates a new security transaction to remove the wrong binding and establish a safe state |
+| Full account recovery | Account owner lost even the methods needed to prove ownership | Runs an appropriate evidence workflow, potentially involving multiple separate changes |
 
-Hủy một yêu cầu chờ không được bật lại credential đã bị đình chỉ vì một sự cố khác. Hoàn tác số điện thoại cũng không tự hoàn tác mật khẩu, email, passkey hoặc API key đã bị thay đổi.
+Cancelling a pending request must not re-enable a credential that was suspended due to a separate incident. Reversing a phone number also does not automatically undo passwords, emails, passkeys, or API keys that were modified.
 
-### 2.2. Hoàn tác sau commit là giao dịch bù
+### 2.2. Reversing post-commit is a compensating transaction
 
-Giả sử sự kiện E1 đã chuyển số A sang B. Người dùng phát hiện E1 không phải do mình thực hiện. Lúc này, transaction của E1 đã kết thúc; thư đã được gửi và một số phiên có thể đã được tạo.
+Suppose event E1 changed number A to B. The user discovers E1 was not performed by them. At this point, E1's transaction has already finished; messages were sent and some sessions may have been created.
 
-Không thể dùng `ROLLBACK` của cơ sở dữ liệu để xóa những tác động đã xảy ra ngoài transaction đó. Hệ thống cần một **giao dịch bù** mới, ví dụ E2, tham chiếu E1 và thực hiện các thay đổi được chính sách cho phép. E1 vẫn được giữ trong lịch sử để điều tra.
+You cannot use a database `ROLLBACK` to erase effects that occurred outside that transaction. The system needs a new **compensating transaction**, say E2, referencing E1 and executing changes permitted by policy. E1 remains in history for investigation.
 
 ```text
-E1: A -> B, đã áp dụng lúc t1
-E2: xử lý E1, đã áp dụng lúc t2
-    - loại hoặc đình chỉ liên kết B bị xác định trái phép
-    - gắn lại A nếu A vẫn phù hợp và đã được xác minh
-    - hoặc giữ tài khoản không dùng số điện thoại trong khi khôi phục
-    - vô hiệu hóa các quyền truy cập liên quan theo quyết định sự cố
+E1: A -> B, applied at t1
+E2: handles E1, applied at t2
+    - removes or suspends binding B identified as unauthorized
+    - rebinds A if A remains suitable and verified
+    - or keeps the account without a phone number during recovery
+    - invalidates related access privileges per incident decision
 ```
 
-Nếu một thông báo đến muộn và lúc đó tài khoản đã chuyển hợp lệ từ B sang C, hoàn tác E1 không được tự ghi đè C thành A. Ý định xử lý một sự kiện phải được đánh giá trên trạng thái hiện tại.
+If an alert arrives late and the account has meanwhile legitimately transitioned from B to C, reversing E1 must not overwrite C back to A. Intent to handle an event must be evaluated against the current state.
 
-### 2.3. Số cũ không đồng nghĩa với số an toàn
+### 2.3. Old number does not equal safe number
 
-Số A có thể đã bị mất SIM, bị chiếm bằng SIM swap, chuyển sang thuê bao khác hoặc được chủ tài khoản chủ động bỏ vì không an toàn. Việc A xuất hiện trong lịch sử chỉ chứng minh nó từng được liên kết với tài khoản.
+Number A may have suffered a lost SIM, been hijacked via SIM swap, transferred to another subscriber, or been intentionally abandoned by the account owner as unsafe. A's appearance in history only proves it was once bound to the account.
 
-Nghiên cứu của Kevin Lee và Arvind Narayanan về tái cấp số tại hai nhà mạng Hoa Kỳ cho thấy số được cấp lại có thể vẫn nhận thông tin và mã liên quan đến chủ trước. Kết quả này minh họa rủi ro vòng đời số; không nên suy rộng các tỷ lệ của nghiên cứu thành số liệu hiện tại cho Việt Nam. Xem [Security and Privacy Risks of Number Recycling](https://recyclednumbers.cs.princeton.edu/assets/recycled-numbers-latest.pdf?pubDate=20250713).
+Research by Kevin Lee and Arvind Narayanan on number recycling at two US carriers showed that recycled numbers can still receive information and codes intended for previous owners. These findings illustrate number-lifecycle risk; study rates should not be extrapolated as current statistics for Vietnam. See [Security and Privacy Risks of Number Recycling](https://recyclednumbers.cs.princeton.edu/assets/recycled-numbers-latest.pdf?pubDate=20250713).
 
-Một hệ thống an toàn cần phân biệt **người đang nhận được SMS ở A** với **chủ của tài khoản từng sử dụng A**.
+A secure system must distinguish **the person currently receiving SMS at A** from **the owner of the account that previously used A**.
 
-## 3. Phạm vi rủi ro và các bất biến
+## 3. Risk scope and invariants
 
-### 3.1. Tài sản cần bảo vệ
+### 3.1. Assets to protect
 
-Ngoài giá trị `phone_number`, cần xem xét:
+Beyond the `phone_number` value, consider:
 
-- Quyền dùng SMS hoặc cuộc gọi làm yếu tố đăng nhập.
-- Quyền nhận mã đặt lại mật khẩu hoặc mã khôi phục.
-- Phiên và refresh token được tạo sau thay đổi số.
-- Phương thức dự phòng, passkey và email được thêm trong cùng khoảng thời gian.
-- Quyền truy cập dữ liệu, thao tác thanh toán và quyền quản trị tổ chức.
-- Khả năng người dùng hợp lệ tiếp tục truy cập bằng phương thức an toàn khác.
+- Privileges to use SMS or voice calls as a sign-in factor.
+- Privileges to receive password reset codes or recovery codes.
+- Sessions and refresh tokens created after the number change.
+- Fallback methods, passkeys, and emails added during the same timeframe.
+- Data access privileges, payment operations, and organization admin permissions.
+- The legitimate user's ability to continue accessing via another safe method.
 
-NIST SP 800-63B-4 coi xác thực qua mạng điện thoại công cộng là phương thức bị hạn chế và coi thiết lập hoặc thay số xác thực đã đăng ký là gắn một authenticator mới. Các tín hiệu như đổi SIM, đổi thiết bị và chuyển mạng cần được xét trước khi dùng kênh này. Điều đó không có nghĩa mọi thay đổi SIM đều là gian lận. Xem [NIST — Authentication Using the Public Switched Telephone Network](https://pages.nist.gov/800-63-4/sp800-63b.html).
+NIST SP 800-63B-4 considers authentication over the public switched telephone network a restricted method and treats setting or changing a registered authentication number as binding a new authenticator. Signals such as SIM changes, device changes, and number porting must be considered before using this channel. That does not mean every SIM change is fraudulent. See [NIST — Authentication Using the Public Switched Telephone Network](https://pages.nist.gov/800-63-4/sp800-63b.html).
 
-### 3.2. Các điều kiện thiết kế phải giữ
+### 3.2. Design conditions to uphold
 
-1. **Báo cáo, bảo vệ tạm thời và hoàn tác có quyền hạn riêng.** Một token báo cáo không tự trở thành token đăng nhập hoặc đổi số.
-2. **Hoàn tác phải gắn với một sự kiện cụ thể.** Không nhận một lệnh chung như “đặt tài khoản về số trong URL”.
-3. **Đích khôi phục phải được xác định và xác minh độc lập với việc xác nhận sự cố.** Chứng minh E1 đáng ngờ chưa chứng minh A vẫn an toàn.
-4. **Không dùng riêng phương thức đang bị tranh chấp để quyết định chủ tài khoản.** B có thể do kẻ tấn công giữ; A cũng có thể đã chuyển chủ.
-5. **Quyết định được thực thi ở máy chủ trên trạng thái mới nhất.** Client không tự khai đã xác minh, được bỏ MFA hoặc đủ điều kiện hoàn tác.
-6. **Mọi quyền hoàn tác có mục đích, hạn và điều kiện dùng một lần.** Hết hạn liên kết tự phục vụ không có nghĩa hết quyền báo cáo sự cố qua kênh khác.
-7. **Thay đổi số và xử lý quyền truy cập phải được phối hợp.** Đổi số về A nhưng để phiên của kẻ tấn công hoạt động chưa khôi phục quyền kiểm soát.
-8. **Hoàn tác không xóa lịch sử và không tự phục hồi bí mật cũ.** Token, phiên và OTP đã bị thu hồi không được sống lại.
+1. **Reporting, temporary protection, and reversal have separate authorities.** A reporting token does not automatically become a sign-in or number-change token.
+2. **Reversal must bind to a specific event.** Never accept a generic command like "set the account back to the number in the URL."
+3. **The recovery target must be identified and verified independently of confirming the incident.** Proving E1 suspicious does not prove A is still safe.
+4. **Do not rely solely on the disputed method to decide account ownership.** B may be held by an attacker; A may also have changed owners.
+5. **Decisions are enforced server-side against the latest state.** Clients cannot self-assert verified status, MFA bypass, or reversal eligibility.
+6. **Every reversal grant has a purpose, expiration, and single-use condition.** Expiration of a self-service link does not mean losing the right to report an incident through other channels.
+7. **Number changes and access privilege handling must be coordinated.** Switching back to A while leaving the attacker's sessions active has not restored control.
+8. **Reversal does not erase history or automatically resurrect old secrets.** Revoked tokens, sessions, and OTPs must never come back to life.
 
-### 3.3. Những đường tấn công cần tính đến
+### 3.3. Attack paths to account for
 
-| Kịch bản | Nguy cơ nếu hoàn tác quá đơn giản | Cách xử lý trong thiết kế minh họa |
+| Scenario | Risk if reversal is too naive | Handling in illustrative design |
 | --- | --- | --- |
-| Kẻ tấn công có cookie rồi đổi A sang B | Giữ phiên ngay cả sau khi số trở lại A | Xác thực lại và thu hồi quyền truy cập theo quyết định sự cố |
-| Người mới được cấp số A nhận thông báo | Dùng liên kết hoàn tác để lấy tài khoản chủ trước | Token chỉ cho báo cáo; khôi phục cần bằng chứng tài khoản phù hợp |
-| A vừa bị SIM swap | Gửi OTP về A lại trao quyền cho người chiếm SIM | Dùng phương thức đã thiết lập khác, xét tín hiệu viễn thông nếu có |
-| Thư cảnh báo E1 được mở sau thay đổi hợp lệ E3 | Đưa tài khoản về một cấu hình bảo mật đã cũ | Kiểm tra phiên bản và quan hệ sự kiện trước commit |
-| Kẻ tấn công sửa email, thêm passkey rồi mới đổi số | Hoàn tác số bỏ sót các đường quay lại | Rà soát các thay đổi và phiên liên quan trong hồ sơ sự cố |
-| Người ngoài gửi báo cáo liên tục | Biến quy trình thành công cụ khóa tài khoản | Giới hạn báo cáo, đánh giá độ tin cậy và giới hạn tác động của hold |
-| Hai yêu cầu hoàn tác chạy song song | Tiêu thụ cùng quyền nhiều lần hoặc ghi đè | Chuyển trạng thái và tiêu thụ quyền nguyên tử |
+| Attacker holds cookie then changes A to B | Keeps session even after number reverts to A | Re-authenticate and revoke access per incident decision |
+| New holder of recycled number A gets alert | Uses reversal link to seize previous owner's account | Token is for reporting only; recovery requires appropriate account evidence |
+| A recently suffered a SIM swap | Sending OTP to A hands privileges to SIM hijacker | Use another established method; consider telecom signals if available |
+| E1 alert email opened after valid change E3 | Reverts account to an outdated security configuration | Check versions and event relationships before commit |
+| Attacker edits email, adds passkey, then changes number | Phone reversal misses other backdoors | Review related changes and sessions in the incident case |
+| Outsider submits continuous reports | Turns the process into an account-locking tool | Rate-limit reports, evaluate credibility, and bound hold impact |
+| Two reversal requests run concurrently | Consumes the same grant multiple times or overwrites | Atomic state transition and grant consumption |
 
-## 4. Phân loại yêu cầu trước khi chọn luồng
+## 4. Classifying the request before selecting a flow
 
-### 4.1. Người dùng đổi nhầm số của chính mình
+### 4.1. User mistyped their own number change
 
-Người dùng vẫn đăng nhập được bằng passkey hoặc bộ yếu tố đã có, vừa đổi sang một số sai và muốn quay lại. Đây có thể là yêu cầu sửa thông tin hợp lệ, nhưng vẫn cần xác thực lại cho thao tác nhạy cảm và xác minh đích.
+The user can still sign in using a passkey or existing factors, just switched to a wrong number, and wants to go back. This may be a legitimate correction request, yet still requires re-authentication for a sensitive operation and target verification.
 
-Nếu A vẫn thuộc quyền kiểm soát và không có dấu hiệu bất thường, có thể dùng nhánh tự phục vụ theo chính sách. Nếu người dùng muốn chuyển sang một số D khác, đó là đích mới; không tái sử dụng bằng chứng đã cấp cho A.
+If A remains under control with no anomalous indicators, a self-service branch can be used per policy. If the user wants to move to a different number D, that is a new target; never reuse evidence issued for A.
 
-### 4.2. Người dùng phủ nhận thay đổi
+### 4.2. User repudiates the change
 
-Một cảnh báo cho biết số đã bị đổi từ A sang B mà người dùng không nhận ra. Tiếp nhận này cần mở hồ sơ nghi vấn, đánh giá nguy cơ đang diễn ra và có thể đình chỉ phương thức bị nghi xâm phạm khi đã có căn cứ thích hợp.
+An alert reports the number was changed from A to B without the user recognizing it. Intake must open an investigation case, assess ongoing risk, and potentially suspend the suspected compromised method once appropriate grounds exist.
 
-Không bắt người dùng xác nhận qua B để phản đối việc B bị thêm trái phép. Cũng không tự tin rằng người giữ A chắc chắn là nạn nhân. Cần bằng chứng còn tin cậy đã được thiết lập với tài khoản.
+Never force the user to confirm via B to dispute B being added without authorization. Nor should you automatically assume the holder of A is definitely the victim. Still-trusted evidence previously established with the account is required.
 
-### 4.3. Số cũ không còn dùng được
+### 4.3. Old number is no longer usable
 
-Nếu A bị mất, bị chiếm đoạt hoặc đã chuyển chủ, mục tiêu phù hợp có thể là loại B trái phép rồi gắn D sau xác minh. Nếu sản phẩm không bắt buộc dùng số, có thể tạm dựa trên passkey hoặc phương thức an toàn khác theo chính sách.
+If A is lost, hijacked, or reassigned, the appropriate goal may be removing unauthorized B and then binding D after verification. If the product does not require a phone number, the account may temporarily rely on a passkey or another safe method per policy.
 
-Không yêu cầu khôi phục A chỉ để có thể “hoàn tác đúng nghĩa”. Khôi phục tài khoản và khôi phục quyền sử dụng số tại nhà mạng là hai công việc khác nhau.
+Never require restoring A solely so an "exact reversal" can happen. Recovering an account and reclaiming number usage rights at a carrier are two separate tasks.
 
-### 4.4. Chủ tài khoản và người yêu cầu đang tranh chấp
+### 4.4. Account owner and requester are in dispute
 
-Cả người giữ A lẫn người giữ B có thể trình bày một câu chuyện hợp lý. Một người có thể giữ SIM, người kia giữ cookie; những dữ kiện đó chưa tự giải quyết quyền sở hữu tài khoản.
+Both the holder of A and the holder of B may present plausible stories. One might hold the SIM while the other holds a cookie; those facts do not by themselves settle account ownership.
 
-Hệ thống cần bảo vệ các thao tác nhạy cảm, lưu bằng chứng và chuyển xử lý có kiểm soát khi nhánh tự động không đủ căn cứ. Việc nhân viên thấy người yêu cầu đang rất gấp không làm tăng mức bảo đảm của bằng chứng.
+The system must protect sensitive operations, preserve evidence, and escalate to controlled handling when automated branches lack sufficient grounds. Staff perceiving urgency from a requester does not raise the assurance level of evidence.
 
-## 5. Chọn bằng chứng và phân tách quyền hạn
+## 5. Selecting evidence and separating privileges
 
-### 5.1. Ưu tiên quan hệ đã được thiết lập trước sự cố
+### 5.1. Prioritize relationships established before the incident
 
-| Bằng chứng hoặc tín hiệu | Có thể giúp gì? | Giới hạn |
+| Evidence or signal | What can it help with? | Limitations |
 | --- | --- | --- |
-| Passkey hoặc khóa bảo mật đã liên kết trước sự kiện đáng ngờ | Chứng minh kiểm soát credential của tài khoản | Vẫn cần xác minh đầy đủ và xét credential có bị mất hoặc bị thêm trái phép không |
-| Mật khẩu cùng yếu tố độc lập còn an toàn | Xác thực lại theo chính sách | Mật khẩu đơn lẻ không tự thay phần MFA đã mất |
-| Mã khôi phục đã cấp | Tham gia quy trình khôi phục theo phạm vi được duyệt | Tiêu thụ một lần; tổ hợp bằng chứng phụ thuộc loại tài khoản |
-| Kênh dự phòng đã xác minh trước đó | Nhận thử thách khôi phục theo chính sách | Kiểm tra kênh có vừa đổi hoặc phụ thuộc vào SIM đang tranh chấp không |
-| Token cảnh báo về sự kiện E1 | Chứng minh người gọi đang giữ một khả năng báo cáo cụ thể | Có thể bị chuyển tiếp, bị lộ hoặc tới người nhận mới; chưa tự đủ để đổi số |
-| OTP gửi tới A | Chứng minh nhận mã ở A tại thời điểm đó | Chưa chứng minh quan hệ lịch sử của người nhận với tài khoản |
-| Phiên đang mở, IP hoặc thiết bị quen | Cung cấp context và tín hiệu rủi ro | Có thể bị đánh cắp, thay đổi hoặc giả mạo |
-| Thông tin cá nhân, ảnh giấy tờ, hóa đơn | Có thể hỗ trợ đối chiếu trong quy trình phù hợp | Phải chứng minh mối liên hệ với tài khoản; không tự là quyền khôi phục |
+| Passkey or security key bound before suspicious event | Proves control of an account credential | Still needs full verification and checking whether the credential was lost or added unauthorizedly |
+| Password plus still-safe independent factor | Re-authenticates per policy | Password alone does not replace lost MFA |
+| Issued recovery code | Participates in recovery workflow within approved scope | Consumed once; evidence combinations depend on account type |
+| Previously verified fallback channel | Receives recovery challenges per policy | Check whether the channel recently changed or depends on the disputed SIM |
+| Alert token for event E1 | Proves caller holds a specific reporting capability | Could be forwarded, leaked, or delivered to a new holder; insufficient alone to change numbers |
+| OTP sent to A | Proves code reception at A at that time | Does not prove recipient's historical relationship to the account |
+| Active session, familiar IP, or device | Provides context and risk signals | Can be stolen, altered, or spoofed |
+| Personal info, document photos, bills | May assist matching in an appropriate workflow | Must prove linkage to the account; not inherently recovery authority |
 
-OWASP khuyến nghị xác thực lại bằng yếu tố đã liên kết khi thay MFA, không dựa riêng vào session hiện tại, đồng thời coi thay yếu tố là hành động rủi ro cao cần thông báo. Đây cũng là lý do thao tác “hoàn tác” không được trở thành đường bỏ qua những yêu cầu của thao tác đổi số. Tham chiếu [OWASP Multifactor Authentication](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html).
+OWASP recommends re-authenticating with a bound factor when changing MFA rather than relying solely on the current session, while treating factor changes as high-risk actions requiring notification. This is also why a "reversal" operation must not become a bypass around the requirements of a number-change operation. Reference [OWASP Multifactor Authentication](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html).
 
-Không cộng các dữ kiện cùng nguồn thành nhiều bằng chứng độc lập. Ví dụ, OTP tới A và cuộc gọi tới A đều có thể do cùng một SIM nhận; chúng không trở thành hai yếu tố độc lập chỉ vì dùng hai hình thức giao nhận.
+Do not add facts from the same source as multiple independent pieces of evidence. For example, an OTP to A and a voice call to A can both be received by the same SIM; they do not become two independent factors simply because two delivery formats were used.
 
-### 5.2. Ma trận quyền hạn minh họa
+### 5.2. Illustrative authorization matrix
 
-| Quyền | Chủ thể có thể được cấp | Phạm vi |
+| Privilege | Subject eligible to receive it | Scope |
 | --- | --- | --- |
-| `REPORT_PHONE_CHANGE` | Người giữ token báo cáo hợp lệ hoặc người gửi hồ sơ | Ghi nhận sự kiện bị phủ nhận; không thay số |
-| `CANCEL_PENDING_CHANGE` | Chủ thể được chính sách cho phép với yêu cầu đang chờ | Hủy đúng yêu cầu, thu hồi thử thách của yêu cầu đó |
-| `REQUEST_PROTECTIVE_HOLD` | Người có bằng chứng được chính sách chấp nhận | Yêu cầu biện pháp hạn chế được đánh giá riêng |
-| `AUTHORIZE_PHONE_REVERSAL` | Chủ tài khoản đã xác minh hoặc quy trình hỗ trợ được phê duyệt | Cho phép lập kế hoạch hoàn tác E1 với phạm vi cụ thể |
-| `VERIFY_REBIND_TARGET` | Grant phù hợp cùng thử thách đúng đích | Xác minh việc nhận mã tại A hoặc đích thay thế |
-| `COMMIT_PHONE_REVERSAL` | Grant còn hiệu lực và kế hoạch đã đủ điều kiện | Áp dụng đúng kế hoạch trên đúng phiên bản tài khoản |
+| `REPORT_PHONE_CHANGE` | Holder of valid reporting token or case submitter | Records repudiated event; does not change number |
+| `CANCEL_PENDING_CHANGE` | Policy-permitted subject for a pending request | Cancels the exact request, revokes its challenges |
+| `REQUEST_PROTECTIVE_HOLD` | Person with policy-accepted evidence | Requests a separately evaluated restriction measure |
+| `AUTHORIZE_PHONE_REVERSAL` | Verified account owner or approved support workflow | Permits planning reversal of E1 within a specific scope |
+| `VERIFY_REBIND_TARGET` | Appropriate grant plus challenge for exact target | Verifies code reception at A or an alternative target |
+| `COMMIT_PHONE_REVERSAL` | Valid grant and eligible plan | Applies the exact plan on the exact account version |
 
-Các quyền này có thể được biểu diễn bằng session hạn chế hoặc bản ghi grant phía máy chủ. Chúng không bắt buộc phải là sáu token riêng, nhưng không được gộp thành một quyền quản trị chung.
+These privileges can be represented via scoped sessions or server-side grant records. They do not have to be six separate tokens, yet must never be collapsed into a single blanket admin privilege.
 
-Một người có quyền báo cáo chưa chắc có quyền giữ tài khoản ở trạng thái đóng băng vô hạn. Một người được xác minh chủ tài khoản cũng không được dùng grant của E1 để hoàn tác mọi sự kiện khác.
+Someone holding reporting authority does not necessarily hold authority to freeze the account indefinitely. Someone verified as the account owner also cannot use E1's grant to reverse every other event.
 
-## 6. Luồng xử lý từ cảnh báo đến quyết định hoàn tác
+## 6. Processing flow from alert to reversal decision
 
-### Bước 1 — Ghi nhận đúng sự kiện bị phủ nhận
+### Step 1 — Record the exact repudiated event
 
-Thông báo nên dẫn người dùng tới trang chính thức, mô tả rằng một thay đổi số đã xảy ra và cho phép báo cáo nếu họ không nhận ra. Một lượt `GET` chỉ hiển thị trang; không đổi số, không khóa tài khoản và không tiêu thụ quyền hoàn tác.
+The notification should direct the user to an official page describing that a number change occurred and letting them report if they do not recognize it. A `GET` request only renders the page; it never changes the number, locks the account, or consumes reversal authority.
 
-Máy chủ tra sự kiện qua tham chiếu có kiểm soát. Không dùng bộ tham số do client tự ghép như `accountId`, `oldPhone`, `newPhone` để xác định trạng thái cần phục hồi. Nếu không có token, người dùng vẫn có thể báo cáo qua một điểm vào có chống lạm dụng và phản hồi trung tính.
+The server looks up the event via a controlled reference. Never use client-assembled parameters like `accountId`, `oldPhone`, `newPhone` to determine the state to restore. Without a token, the user can still report through an abuse-protected entry point with neutral responses.
 
-Phản hồi công khai không tiết lộ tài khoản tồn tại, số hiện tại, email liên hệ hoặc loại MFA. Thông tin chi tiết chỉ được hiển thị theo mức xác minh và quyền của người gọi. Các nguyên tắc phản hồi thống nhất và tránh rò rỉ qua lỗi hoặc thời gian được trình bày trong [OWASP Authentication](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html).
+Public responses must not disclose whether an account exists, the current number, contact email, or MFA type. Detailed information is shown strictly according to the caller's verification level and privileges. Principles for uniform responses and avoiding error or timing leaks are presented in [OWASP Authentication](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html).
 
-### Bước 2 — Đánh giá biện pháp bảo vệ trước mắt
+### Step 2 — Evaluate immediate protective measures
 
-Hệ thống cần xử lý hai câu hỏi riêng:
+The system must address two separate questions:
 
-1. Có đủ căn cứ để hạn chế một phương thức hoặc quyền truy cập đang có nguy cơ không?
-2. Có đủ căn cứ để trao quyền thay đổi cấu hình tài khoản cho người yêu cầu không?
+1. Are there sufficient grounds to restrict a method or access privilege currently at risk?
+2. Are there sufficient grounds to grant the requester authority to modify account configuration?
 
-Câu hỏi thứ hai có thể cần bằng chứng cao hơn. Vì vậy, một hồ sơ chưa đủ để gắn A vẫn có thể đủ để đình chỉ B bị xác định đáng ngờ, theo chính sách và phạm vi thích hợp.
+The second question may require stronger evidence. Therefore, a case not yet sufficient to rebind A may still be sufficient to suspend suspicious B, under appropriate policy and scope.
 
-Không chờ hết quy trình hoàn tác mới xử lý credential đã xác định bị xâm phạm. Đồng thời, không để bất kỳ báo cáo ẩn danh nào tự khóa toàn bộ tài khoản. Quyết định hold cần xét bằng chứng, tác động, phương thức an toàn còn lại và nguy cơ bị lạm dụng.
+Do not wait until the entire reversal process finishes to address a credential identified as compromised. At the same time, never let any anonymous report automatically lock the entire account. Hold decisions must weigh evidence, impact, remaining safe methods, and abuse risk.
 
-Nếu hold thay đổi `security_epoch`, các quyền cũ phụ thuộc epoch đó hết hiệu lực. Quyền tiếp tục phải được cấp lại sau khi kiểm tra trạng thái mới; không chỉ sửa con số trong grant cũ cho khớp.
+If a hold alters `security_epoch`, old grants depending on that epoch lose validity. Continuation authority must be reissued after checking the new state; never just edit the number inside an old grant to make it match.
 
-### Bước 3 — Xác minh chủ tài khoản
+### Step 3 — Verify the account owner
 
-Chọn bằng chứng từ những phương thức còn đáng tin cậy đã liên kết trước sự kiện hoặc từ quy trình khôi phục phù hợp. Nếu passkey được sử dụng, cần xác minh assertion đầy đủ bằng thư viện phù hợp, với credential đúng tài khoản và user verification khi chính sách yêu cầu.
+Select evidence from still-trusted methods bound before the event or from an appropriate recovery process. If a passkey is used, verify the full assertion with a proper library, matching the exact account's credential and user verification when policy requires.
 
-Không bắt buộc người dùng dùng số B đang bị tố là trái phép. Không nhận việc trả lời đúng tên, ngày sinh hoặc bốn số cuối của A làm bằng chứng độc lập đủ mạnh. Nếu chỉ còn thông tin như vậy, hồ sơ phải chuyển sang xử lý có hỗ trợ hoặc kết thúc với kết quả chưa đủ căn cứ.
+Never force the user to use number B, which is being accused as unauthorized. Never accept correctly answering name, date of birth, or the last four digits of A as sufficiently strong independent proof. If only such details remain, the case must route to assisted handling or close with insufficient grounds.
 
-Việc dùng một mã khôi phục hoặc một kênh dự phòng phải theo tổ hợp bằng chứng của loại tài khoản. Bài này không giả định rằng một mã duy nhất đủ cho mọi mức bảo đảm.
+Using a recovery code or fallback channel must follow the evidence combination for the account type. This lesson does not assume a single code suffices for every assurance level.
 
-### Bước 4 — Xác định trạng thái an toàn cần đạt
+### Step 4 — Determine the target safe state to achieve
 
-Máy chủ lập một kế hoạch có phạm vi cụ thể, ví dụ:
+The server builds a specifically scoped plan, for example:
 
-| Kế hoạch | Điều kiện chính | Kết quả |
+| Plan | Key conditions | Outcome |
 | --- | --- | --- |
-| `REBIND_PREVIOUS_NUMBER` | Đủ bằng chứng tài khoản; A vẫn phù hợp và được xác minh | Thu hồi liên kết sai của B, tạo liên kết mới tới A |
-| `REMOVE_UNAUTHORIZED_BINDING` | Đủ căn cứ loại B; A không còn an toàn hoặc chưa xác minh được | Thu hồi B; tiếp tục bằng phương thức còn an toàn hoặc hồ sơ khôi phục |
-| `BIND_VERIFIED_REPLACEMENT` | Chính sách cho phép kế hoạch kết hợp; đích D được xác minh riêng | Thu hồi B và gắn D trong phạm vi đã duyệt |
-| `REVIEW_REQUIRED` | Sự kiện đã bị thay thế, có tranh chấp hoặc bằng chứng thiếu | Không ghi đè cấu hình hiện tại; chuyển xem xét |
+| `REBIND_PREVIOUS_NUMBER` | Sufficient account evidence; A remains suitable and verified | Revokes wrong binding B, creates new binding to A |
+| `REMOVE_UNAUTHORIZED_BINDING` | Sufficient grounds to remove B; A no longer safe or unverified | Revokes B; continues via still-safe method or recovery case |
+| `BIND_VERIFIED_REPLACEMENT` | Policy permits combined plan; target D verified separately | Revokes B and binds D within approved scope |
+| `REVIEW_REQUIRED` | Event superseded, disputed, or evidence missing | Does not overwrite current config; routes for review |
 
-Kế hoạch chỉ loại B không có nghĩa toàn bộ tài khoản đã phục hồi. Nếu chủ tài khoản chưa có phương thức đăng nhập đạt yêu cầu, hồ sơ khôi phục tổng thể vẫn còn mở.
+A plan that only removes B does not mean the entire account is recovered. If the account owner lacks a sign-in method meeting requirements, the overall recovery case remains open.
 
-### Bước 5 — Xác minh đích được gắn lại
+### Step 5 — Verify the target to be rebound
 
-Với A hoặc D, gửi thử thách tới đúng số đã chuẩn hóa trong kế hoạch. Bằng chứng nhận mã phải gắn với `case_id`, `plan_version`, số đích và mục đích xác minh đích. Đổi bất kỳ dữ liệu quan trọng nào của kế hoạch làm bằng chứng liên quan mất hiệu lực.
+For A or D, send a challenge to the exact normalized number in the plan. Proof of receiving the code must bind to `case_id`, `plan_version`, target number, and target-verification purpose. Changing any critical plan data invalidates the associated proof.
 
-Một OTP đúng chứng minh khả năng nhận mã tại thời điểm kiểm tra; quyết định gắn số còn cần bằng chứng tài khoản và đánh giá rủi ro. Nếu số cũ đã bị SIM swap, không thể khắc phục chỉ bằng gửi thêm OTP đến cùng số đó.
+A correct OTP proves code-reception capability at check time; binding the number still requires account evidence and risk evaluation. If the old number suffered a SIM swap, it cannot be fixed merely by sending more OTPs to that same number.
 
-Đối với tình huống nghi SIM swap, người dùng cũng cần làm việc với nhà mạng qua kênh chính thức để lấy lại quyền kiểm soát số và kiểm tra các tài khoản liên quan. Tham chiếu [FTC — SIM Swap Scams: How to Protect Yourself](https://consumer.ftc.gov/consumer-alerts/2019/10/sim-swap-scams-how-protect-yourself). Hệ thống ứng dụng không coi việc mở hồ sơ với nhà mạng là bằng chứng tự động đủ để hoàn tác.
+For suspected SIM swap situations, users must also work with their carrier through official channels to regain control of the number and check related accounts. Reference [FTC — SIM Swap Scams: How to Protect Yourself](https://consumer.ftc.gov/consumer-alerts/2019/10/sim-swap-scams-how-protect-yourself). The application system does not treat opening a carrier ticket as automatic sufficient proof for reversal.
 
-### Bước 6 — Xác nhận kế hoạch cụ thể
+### Step 6 — Confirm the specific plan
 
-Người đã được xác minh cần thấy rõ hành động sắp thực hiện: loại số nào, gắn lại số nào nếu có, các phiên sẽ bị xử lý ra sao và việc nào còn cần làm tiếp. Hiển thị số theo chính sách riêng tư, đủ để tránh người dùng xác nhận nhầm đích.
+The verified person must clearly see the impending action: which number is removed, which number is bound if any, how sessions will be handled, and what follow-up steps remain. Display numbers according to privacy policy—clearly enough to keep the user from confirming the wrong target.
 
-Quyền commit được ràng buộc với nội dung và phiên bản kế hoạch. Sau khi cấp quyền, không cho client thay số đích trong request cuối hoặc bật cờ bỏ qua bước xác minh.
+Commit authority is bound to the plan's contents and version. Once granted, never allow the client to swap the target number in the final request or toggle a flag skipping verification steps.
 
-OWASP Transaction Authorization nhấn mạnh việc để người dùng nhận biết dữ liệu quan trọng của thao tác, thực thi quyền ở máy chủ và bảo vệ dữ liệu giao dịch khỏi sửa đổi. Những nguyên tắc này áp dụng trực tiếp khi người dùng cho phép một kế hoạch hoàn tác. Xem [OWASP Transaction Authorization](https://cheatsheetseries.owasp.org/cheatsheets/Transaction_Authorization_Cheat_Sheet.html).
+OWASP Transaction Authorization emphasizes making users aware of critical operation data, enforcing authority server-side, and protecting transaction data from tampering. These principles apply directly when a user authorizes a reversal plan. See [OWASP Transaction Authorization](https://cheatsheetseries.owasp.org/cheatsheets/Transaction_Authorization_Cheat_Sheet.html).
 
-### Bước 7 — Áp dụng và dọn quyền truy cập
+### Step 7 — Apply and clean up access privileges
 
-Kiểm tra lại trạng thái mới nhất ngay khi commit. Nếu cấu hình đã thay đổi, bằng chứng hết hạn hoặc xuất hiện tranh chấp, không tự động dùng quyết định cũ.
+Re-check the latest state right at commit. If configuration changed, evidence expired, or a dispute appeared, never automatically rely on an old decision.
 
-Sau khi áp dụng, thu hồi quyền hoàn tác và các quyền liên quan theo quyết định sự cố, ghi lịch sử bù, gửi thông báo và hướng người dùng đăng nhập lại bằng phương thức an toàn. Không cấp phiên đầy đủ chỉ vì họ đã bấm liên kết cảnh báo hoặc xác nhận OTP đích.
+After applying, revoke reversal grants and related privileges per incident decision, record compensating history, send notifications, and guide the user to sign in again with a safe method. Never issue a full session merely because they clicked an alert link or confirmed a target OTP.
 
-## 7. Mô hình trạng thái
+## 7. State model
 
-Cần phân biệt trạng thái của **yêu cầu đổi số ban đầu**, **hồ sơ hoàn tác** và **authenticator**. Không dùng chung một trường `status` cho ba đối tượng.
+Distinguish the state of the **initial number-change request**, the **reversal case**, and the **authenticator**. Never share a single `status` field across all three entities.
 
-### 7.1. Yêu cầu chưa áp dụng
+### 7.1. Unapplied request
 
 ```mermaid
 stateDiagram-v2
     [*] --> PENDING_CHANGE
-    PENDING_CHANGE --> CANCELLED: Hủy được cho phép
-    PENDING_CHANGE --> APPLIED: Đủ điều kiện áp dụng
-    PENDING_CHANGE --> EXPIRED: Hết hạn
+    PENDING_CHANGE --> CANCELLED: Authorized cancellation
+    PENDING_CHANGE --> APPLIED: Application conditions met
+    PENDING_CHANGE --> EXPIRED: Expired
     APPLIED --> [*]
     CANCELLED --> [*]
     EXPIRED --> [*]
 ```
 
-Hủy và áp dụng phải cạnh tranh trên cùng trạng thái dùng chung. Nếu áp dụng đã thắng, endpoint hủy không được báo “đã hủy” trong khi B thực tế đang hoạt động. Nó phải phản ánh rằng yêu cầu đã có hiệu lực và hướng sang nhánh xử lý sau thay đổi theo quyền của người gọi.
+Cancellation and application must race on the same shared state. If application won, the cancel endpoint must not report "cancelled" while B is actually active. It must reflect that the request already took effect and route to the post-change handling branch per the caller's privileges.
 
-### 7.2. Hồ sơ hoàn tác sau khi áp dụng
+### 7.2. Post-application reversal case
 
 ```mermaid
 stateDiagram-v2
     [*] --> REPORTED
-    REPORTED --> OWNER_VERIFIED: Bằng chứng đạt chính sách
-    REPORTED --> MANUAL_REVIEW: Cần xem xét
-    MANUAL_REVIEW --> OWNER_VERIFIED: Đủ căn cứ
-    MANUAL_REVIEW --> REJECTED: Chưa đủ căn cứ
-    OWNER_VERIFIED --> PLAN_PENDING: Lập kế hoạch
-    PLAN_PENDING --> TARGET_VERIFIED: Cần gắn số và đã xác minh
-    PLAN_PENDING --> READY: Chỉ loại liên kết và đủ điều kiện
-    TARGET_VERIFIED --> READY: Đạt điều kiện cuối
-    READY --> COMPENSATED: Giao dịch bù thành công
-    READY --> STALE: Trạng thái tài khoản đã thay đổi
-    STALE --> MANUAL_REVIEW: Đánh giá lại trạng thái hiện tại
-    PLAN_PENDING --> PLAN_PENDING: Sửa kế hoạch, hủy bằng chứng cũ
-    TARGET_VERIFIED --> PLAN_PENDING: Sửa đích, xác minh lại
-    READY --> PLAN_PENDING: Sửa kế hoạch, thu hồi quyền commit
+    REPORTED --> OWNER_VERIFIED: Evidence meets policy
+    REPORTED --> MANUAL_REVIEW: Review needed
+    MANUAL_REVIEW --> OWNER_VERIFIED: Sufficient grounds
+    MANUAL_REVIEW --> REJECTED: Insufficient grounds
+    OWNER_VERIFIED --> PLAN_PENDING: Plan created
+    PLAN_PENDING --> TARGET_VERIFIED: Binding needed and verified
+    PLAN_PENDING --> READY: Removal-only and conditions met
+    TARGET_VERIFIED --> READY: Final conditions met
+    READY --> COMPENSATED: Compensating transaction succeeded
+    READY --> STALE: Account state changed
+    STALE --> MANUAL_REVIEW: Re-evaluate current state
+    PLAN_PENDING --> PLAN_PENDING: Plan edited, old proofs invalidated
+    TARGET_VERIFIED --> PLAN_PENDING: Target edited, re-verify
+    READY --> PLAN_PENDING: Plan edited, commit grant revoked
     COMPENSATED --> [*]
     REJECTED --> [*]
 ```
 
-Mọi trạng thái chưa kết thúc đều có thể hết hạn hoặc bị hủy theo chính sách; các nhánh này được lược khỏi sơ đồ để dễ đọc. Việc hết hạn hồ sơ không tự kích hoạt lại một số đã bị đình chỉ vì có căn cứ xâm phạm.
+Any non-terminal state may expire or be cancelled per policy; those edges are omitted from the diagram for readability. Case expiration must not automatically re-enable a number suspended due to compromise grounds.
 
-Biện pháp hold là thuộc tính hoặc quy trình riêng gắn với hồ sơ. Nó có thể được áp dụng sớm và được xem xét lại; không nên coi hold là bằng chứng chủ tài khoản đã được xác minh.
+A hold measure is a separate attribute or workflow attached to the case. It may be applied early and reviewed again; a hold must never be treated as proof that the account owner was verified.
 
-### 7.3. Trạng thái của liên kết số
+### 7.3. Number binding states
 
-Ví dụ dùng `ACTIVE`, `SUSPENDED`, `REVOKED`. Một liên kết đã `REVOKED` không được bật lại bằng cách xóa `revoked_at`. Nếu cần dùng lại A, tạo một lần gắn mới có thời điểm, bằng chứng và phiên bản mới.
+For example, use `ACTIVE`, `SUSPENDED`, `REVOKED`. A `REVOKED` binding must never be re-enabled by clearing `revoked_at`. If A needs to be used again, create a new binding with a new timestamp, evidence, and version.
 
-Một liên kết tạm đình chỉ cũng chỉ được tái kích hoạt theo quyết định được cho phép sau xác minh. Hết thời gian chờ không tự chứng minh phương thức đã an toàn trở lại.
+A temporarily suspended binding may also only be reactivated by an authorized decision after verification. Expiration of a waiting window does not by itself prove the method became safe again.
 
-## 8. Dữ liệu cần lưu để hoàn tác có căn cứ
+## 8. Data to persist for grounded reversal
 
-### 8.1. Sự kiện thay đổi bất biến
+### 8.1. Immutable change event
 
 ```text
 PhoneChangeEvent
@@ -287,14 +287,14 @@ PhoneChangeEvent
   initiated_at / applied_at
   authorization_evidence_ref
   actor_ref / session_ref
-  cause_case_id                 nếu sự kiện thuộc hồ sơ sự cố
+  cause_case_id                 if event belongs to an incident case
 ```
 
-Dùng `account_id` ổn định, không dùng số điện thoại làm khóa chính của tài khoản. `previous_binding_id` tham chiếu quan hệ cũ, không phải lời khẳng định rằng số cũ vẫn thuộc cùng một người.
+Use a stable `account_id`, never a phone number as the account's primary key. `previous_binding_id` references the old relationship, not an assertion that the old number still belongs to the same person.
 
-Audit bất biến lưu các tham chiếu và dữ liệu tối thiểu cần thiết. Số đầy đủ, nếu cần giữ cho mục đích khôi phục hoặc điều tra, nằm trong kho được bảo vệ với thời hạn lưu phù hợp; không rải vào log ứng dụng. Không lưu OTP, token thô hoặc mật khẩu trong sự kiện.
+Immutable audit records store references and the minimum necessary data. Full numbers, if needed for recovery or investigation, reside in a protected store with an appropriate retention period; never scatter them across application logs. Never store OTPs, raw tokens, or passwords in events.
 
-### 8.2. Hồ sơ và kế hoạch hoàn tác
+### 8.2. Reversal case and plan
 
 ```text
 PhoneReversalCase
@@ -305,8 +305,8 @@ PhoneReversalCase
   owner_evidence_ref / owner_verified_at
   approved_scope
   plan_type / plan_version
-  target_phone_key               rỗng nếu chỉ loại liên kết
-  target_proof_ref               rỗng khi không cần gắn số
+  target_phone_key               null if removal-only
+  target_proof_ref               null when no binding needed
   expected_phone_binding_id
   expected_phone_binding_version
   expected_security_epoch
@@ -315,11 +315,11 @@ PhoneReversalCase
   compensation_event_id
 ```
 
-`phone_binding_version` tăng khi quan hệ gắn số thay đổi. `security_epoch` tăng khi có thay đổi bảo mật cần làm cũ quyền truy cập hoặc bằng chứng, bao gồm đình chỉ phương thức trong thiết kế này. Hai giá trị bảo vệ những phạm vi khác nhau.
+`phone_binding_version` increments when phone bindings change. `security_epoch` increments on security changes that must stale access privileges or evidence, including method suspension in this design. The two values protect distinct scopes.
 
-Kế hoạch chụp trạng thái **sau các biện pháp bảo vệ đã được cho phép**. Nếu một hold làm thay đổi epoch, phải đánh giá lại rồi mới cấp kế hoạch và quyền phù hợp. Không cho client tự chọn epoch mới để vượt kiểm tra.
+The plan snapshots state **after authorized protective measures**. If a hold alters the epoch, re-evaluate before issuing the appropriate plan and grants. Never allow the client to pick a new epoch to bypass checks.
 
-### 8.3. Quyền xác nhận và lịch sử bù
+### 8.3. Confirmation grants and compensation history
 
 ```text
 ReversalGrant
@@ -335,57 +335,57 @@ PhoneCompensationEvent
   reverses_event_id
   case_id
   removed_binding_id
-  resulting_binding_id           có thể rỗng
+  resulting_binding_id           nullable
   resulting_phone_binding_version
   resulting_security_epoch
-  outcome                       REBOUND hoặc REMOVED_ONLY
+  outcome                       REBOUND or REMOVED_ONLY
   applied_at / actor_ref / evidence_ref
 ```
 
-Một ràng buộc duy nhất trên `reverses_event_id` trong tập sự kiện bù thành công có thể ngăn cùng E1 bị hoàn tác trực tiếp nhiều lần. Nếu hoàn tất bằng `REMOVED_ONLY`, việc gắn số sau đó là một thao tác mới được cho phép, không chạy lại quyền hoàn tác E1.
+A unique constraint on `reverses_event_id` across successful compensation events can prevent the same E1 from being directly reversed multiple times. If completed with `REMOVED_ONLY`, binding a number afterward is a newly authorized operation, not re-running E1's reversal authority.
 
-Không xóa E1 sau khi thêm sự kiện bù. Lịch sử cần thể hiện cả thay đổi đáng ngờ và cách hệ thống đã xử lý nó.
+Never delete E1 after adding a compensation event. History must reflect both the suspicious change and how the system handled it.
 
-## 9. Ngăn hoàn tác cũ ghi đè thay đổi mới
+## 9. Preventing old reversals from overwriting newer changes
 
-### 9.1. Ví dụ về thứ tự sự kiện
+### 9.1. Event ordering example
 
 ```text
 09:00  E1: A -> B, phone_binding_version = 31
-09:05  Cảnh báo E1 được gửi
-09:10  E2: B -> C, phone_binding_version = 32, thay đổi hợp lệ
-09:20  Một người mở cảnh báo E1 và yêu cầu hoàn tác về A
+09:05  E1 alert sent
+09:10  E2: B -> C, phone_binding_version = 32, legitimate change
+09:20  Someone opens E1 alert and requests reversal to A
 ```
 
-Một token E1 còn hạn không có nghĩa người gọi được ghi đè E2. Tại thời điểm 09:20, E1 đã không còn là thay đổi đang quyết định liên kết hiện tại.
+An unexpired E1 token does not mean the caller may overwrite E2. By 09:20, E1 is no longer the change governing the current binding.
 
-Thiết kế minh họa từ chối áp dụng tự động kế hoạch E1 khi phiên bản hoặc quan hệ liên kết không còn khớp. Báo cáo về E1 vẫn được lưu vì có thể phục vụ điều tra, nhưng việc quyết định trạng thái tiếp theo phải dựa trên E2 và tình trạng bảo mật hiện tại.
+The illustrative design rejects automatically applying E1's plan when versions or bindings no longer match. The report about E1 is still recorded because it may aid investigation, yet deciding the next state must rely on E2 and the current security posture.
 
-### 9.2. Các ràng buộc cần kiểm tra cùng nhau
+### 9.2. Constraints to verify together
 
-Trước commit, máy chủ cần kiểm tra ít nhất:
+Before commit, the server must verify at least:
 
-- Tài khoản và tenant của grant, hồ sơ và sự kiện khớp nhau.
-- Hồ sơ vẫn có quyền xử lý `original_event_id` được chỉ định.
-- Liên kết đang có hiệu lực hoặc đang đình chỉ chính là liên kết kế hoạch dự kiến xử lý.
-- Phiên bản gắn số và epoch hiện tại khớp ảnh chụp đã được phê duyệt.
-- Không có một thay đổi liên quan mới hơn khiến kế hoạch không còn phù hợp.
-- Bằng chứng chủ tài khoản, bằng chứng đích nếu cần, phạm vi và hạn vẫn đạt chính sách.
-- Quyền commit chưa dùng, chưa thu hồi và khớp `plan_version`.
+- Account and tenant of grant, case, and event match.
+- The case still has authority to handle the specified `original_event_id`.
+- The active or suspended binding is the exact binding the plan intends to act upon.
+- Current phone binding version and epoch match the approved snapshot.
+- No newer related change has rendered the plan unsuitable.
+- Account owner evidence, target evidence if needed, scope, and expirations still satisfy policy.
+- Commit grant is unused, unrevoked, and matches `plan_version`.
 
-Chỉ kiểm tra số hiện tại có bằng B là chưa đủ. Tài khoản có thể đi từ B sang C rồi quay lại B qua một sự kiện khác. Chuỗi số giống nhau không có nghĩa phiên bản và bằng chứng giống nhau.
+Checking only whether the current number equals B is insufficient. An account might go from B to C and back to B through another event. Identical number strings do not mean identical versions and evidence.
 
-### 9.3. Mọi đường sửa số phải tham gia cùng cơ chế
+### 9.3. Every number-editing path must participate in the same mechanism
 
-Endpoint đổi số thông thường, worker khôi phục, công cụ hỗ trợ và tác vụ quản trị cần dùng cùng quy tắc phiên bản và kiểm soát quyền. Nếu hỗ trợ được ghi thẳng vào cột số mà không tăng phiên bản hoặc epoch, kế hoạch cũ có thể vẫn được chấp nhận.
+Regular number-change endpoints, recovery workers, support tools, and admin jobs must use the same versioning rules and authorization controls. If support can write straight to the phone column without incrementing the version or epoch, an old plan might still be accepted.
 
-Khi một sự kiện mới làm kế hoạch cũ hết phù hợp, phải lập lại kế hoạch và lấy quyền mới theo chính sách. Không triển khai “tự retry” bằng cách đọc phiên bản mới rồi tiếp tục dùng quyền cũ.
+When a new event renders an old plan unsuitable, re-plan and obtain new grants per policy. Never implement "auto-retry" by reading the new version and continuing to use the old grant.
 
-## 10. Áp dụng giao dịch bù nguyên tử
+## 10. Applying the compensating transaction atomically
 
-### 10.1. Giả mã commit
+### 10.1. Commit pseudocode
 
-Đây là giả mã về ràng buộc, không phải một service có thể sao chép chạy ngay:
+This is constraint pseudocode, not a copy-pasteable runnable service:
 
 ```text
 commitPhoneReversal(grantToken, caseId):
@@ -394,7 +394,7 @@ commitPhoneReversal(grantToken, caseId):
     require grantRef exists
 
     begin transaction
-        # Cùng thứ tự khóa với các luồng sửa bảo mật khác.
+        # Same lock order as other security modification flows.
         account := lockAccount(grantRef.accountId)
         reversalCase := lockCase(caseId)
         grant := lockGrant(grantRef.id)
@@ -437,13 +437,13 @@ commitPhoneReversal(grantToken, caseId):
     return receiptWithoutFullLoginSession()
 ```
 
-Không giữ khóa DB trong lúc gọi nhà mạng hoặc gửi SMS. Các bằng chứng từ dịch vụ ngoài được thu thập trước, có thời điểm và chính sách về độ mới; khi commit kiểm tra lại tính phù hợp của chúng.
+Never hold DB locks while calling carriers or sending SMS. Evidence from external services is gathered beforehand with timestamps and freshness policies; at commit time, re-verify their suitability.
 
-Ràng buộc duy nhất của số đích được kiểm tra trong cùng đơn vị ghi, nếu mô hình sản phẩm yêu cầu số là duy nhất. Xung đột không cho phép chiếm số từ tài khoản khác hoặc hợp nhất dữ liệu tự động.
+Target number uniqueness constraints are checked within the same unit of write, if the product model requires unique numbers. Collisions never allow seizing a number from another account or auto-merging data.
 
-### 10.2. Tiêu thụ quyền bằng cập nhật có điều kiện
+### 10.2. Consuming grants via conditional update
 
-Ví dụ SQL dưới đây chỉ minh họa phần tiêu thụ quyền. Các phép kiểm tra phân quyền, trạng thái và nội dung kế hoạch vẫn cần được thực hiện trong cùng transaction phù hợp:
+The SQL example below illustrates only grant consumption. Authorization, state, and plan-content checks must still execute within the same appropriate transaction:
 
 ```sql
 UPDATE reversal_grant
@@ -458,33 +458,33 @@ WHERE grant_id = :grant_id
   AND expires_at > :now;
 ```
 
-Phải kiểm tra số dòng cập nhật bằng một. Nếu transaction đổi liên kết số thất bại, tiêu thụ quyền trong transaction đó cũng rollback. Tuy nhiên, kết quả từ chối vì bằng chứng không còn phù hợp không được biến thành lý do tiếp tục thử vô hạn; hạn mức và quyết định thu hồi được quản lý riêng.
+Verify that updated row count equals one. If the phone-binding transaction fails, grant consumption in that transaction rolls back as well. However, rejections due to stale evidence must not become an excuse to keep retrying forever; rate limits and revocation decisions are managed separately.
 
-### 10.3. Hủy và áp dụng chạy đồng thời
+### 10.3. Concurrent cancellation and application
 
-Với yêu cầu đổi số đang chờ, `cancel` và `apply` cùng cần chuyển khỏi `PENDING_CHANGE`. Chỉ một bên được thắng bằng khóa hoặc cập nhật có điều kiện.
+For a pending number-change request, `cancel` and `apply` both need to transition out of `PENDING_CHANGE`. Only one side may win via locking or conditional updates.
 
-Với yêu cầu đã áp dụng, hai hồ sơ hoàn tác cùng trỏ E1 phải được điều phối bởi phiên bản tài khoản và ràng buộc sự kiện bù. Hồ sơ thua nhận kết quả trạng thái đã thay đổi hoặc đã xử lý; không được tiếp tục ghi lên kết quả của hồ sơ thắng.
+For an applied request, two reversal cases targeting E1 must be coordinated by account versioning and the compensation-event constraint. The losing case receives a state-changed or already-handled outcome; it must never overwrite the winning case's result.
 
-### 10.4. Retry sau khi mất phản hồi
+### 10.4. Retrying after lost response
 
-Nếu DB đã commit nhưng phản hồi bị mất, request lặp có thể nhận lại biên nhận đã ghi khi người gọi còn có quyền xem biên nhận. Không cấp lại quyền commit hoặc chạy tác động lần hai.
+If the DB committed yet the response was lost, a repeated request can return the recorded receipt if the caller still has authority to view receipts. Never reissue commit grants or run the side effect a second time.
 
-Idempotency key cần gắn với chủ thể, hồ sơ, `plan_version` và loại thao tác. Cùng key nhưng nội dung khác bị từ chối. Việc cấp lại quyền xem biên nhận sau khi grant đã tiêu thụ phải có cơ chế riêng phù hợp; không mặc định grant đã dùng vẫn có mọi quyền trước đó.
+Idempotency keys must bind to subject, case, `plan_version`, and operation type. Same key with different payload is rejected. Re-granting receipt viewing after a grant is consumed must use an appropriate separate mechanism; never assume a spent grant retains all prior privileges.
 
-## 11. Token cảnh báo, quyền commit và OTP
+## 11. Alert tokens, commit grants, and OTPs
 
-### 11.1. Liên kết “Không phải tôi” nên cấp quyền gì?
+### 11.1. What authority should an "It wasn't me" link grant?
 
-Trong thiết kế minh họa, liên kết cảnh báo chứa token có mục đích `REPORT_PHONE_CHANGE`, gắn với sự kiện E1 và kênh nhận thông báo. Token cho phép gửi báo cáo qua thao tác xác nhận, không tự đổi số hoặc tạo phiên đăng nhập.
+In the illustrative design, the alert link contains a token with purpose `REPORT_PHONE_CHANGE`, bound to event E1 and the notification channel. The token allows submitting a report via a confirmation action, without changing numbers or creating a login session.
 
-Máy chủ có thể dùng token này làm một tín hiệu để đánh giá hold, nhưng quyết định hold được kiểm soát riêng. Cách này giảm nguy cơ một liên kết bị chuyển tiếp hoặc một người mới nhận số cũ có thể trực tiếp lấy tài khoản.
+The server can use this token as a signal to evaluate a hold, while the hold decision is controlled separately. This reduces the risk of a forwarded link or a new holder of an old number directly taking over the account.
 
-Một sản phẩm có thể chọn cho bearer token quyền hủy một yêu cầu chưa áp dụng hoặc đình chỉ tạm một phương thức. Khi đó phải xác định rõ phạm vi, giới hạn tác động, cách khôi phục khi báo nhầm và nguy cơ gây từ chối dịch vụ. Không gọi một token có quyền mạnh như vậy là “chỉ thông báo”.
+A product may choose to give a bearer token authority to cancel an unapplied request or temporarily suspend a method. In that case, explicitly define scope, blast limits, recovery from false reports, and denial-of-service risks. Never call such a high-privilege token "informational only."
 
-### 11.2. Token ngẫu nhiên dài và trạng thái phía máy chủ
+### 11.2. High-entropy random tokens and server-side state
 
-Ví dụ Java 21 sau chỉ minh họa sinh token và dấu vân tay để lưu, chưa bao gồm kiểm tra grant hay transaction:
+The Java 21 example below illustrates only generating tokens and fingerprints for storage, omitting grant checks or transactions:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -516,17 +516,17 @@ public final class ReversalTokenFactory {
 }
 ```
 
-`SecureRandom` là bộ sinh ngẫu nhiên mạnh về mật mã theo [tài liệu Java SE 21](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/security/SecureRandom.html). Không dùng timestamp hoặc `Random` để tạo bí mật. Không tự seed bằng dữ liệu dễ đoán.
+`SecureRandom` is a cryptographically strong random generator per [Java SE 21 documentation](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/security/SecureRandom.html). Never use timestamps or `Random` to generate secrets. Never self-seed with predictable data.
 
-Bản ghi phía máy chủ lưu fingerprint cùng tài khoản, tenant, hồ sơ, mục đích, sự kiện, phiên bản kế hoạch và hạn. Tìm thấy fingerprint chỉ là bước tra cứu; vẫn phải kiểm tra toàn bộ ràng buộc trước khi cấp quyền.
+Server-side records store the fingerprint along with account, tenant, case, purpose, event, plan version, and expiration. Finding a fingerprint is merely a lookup step; all constraints must still be checked before granting authority.
 
-Cách dùng SHA-256 trên token ngẫu nhiên dài này không phải hướng dẫn lưu mật khẩu hoặc OTP ngắn. Không in token vào `toString()`, access log, thông báo lỗi, telemetry hoặc hồ sơ hỗ trợ. Nếu pipeline giao nhận cần giữ token thô để retry, payload đó vẫn là bí mật, cần bảo vệ quyền truy cập, mã hóa và vòng đời lưu trữ.
+Using SHA-256 on this long random token is not guidance for storing passwords or short OTPs. Never print tokens in `toString()`, access logs, error messages, telemetry, or support tickets. If a delivery pipeline needs to hold raw tokens for retries, that payload remains a secret requiring access controls, encryption, and storage lifecycle limits.
 
-Token tự chứa có chữ ký cũng cần cơ chế dùng một lần, thu hồi và kiểm tra phiên bản. Chữ ký hợp lệ chưa chứng minh sự kiện vẫn có thể hoàn tác.
+Self-contained signed tokens also need single-use, revocation, and version-checking mechanisms. A valid signature does not prove the event can still be reversed.
 
-### 11.3. OTP xác minh đích không phải quyền hoàn tác
+### 11.3. Target verification OTPs are not reversal authority
 
-Thử thách OTP tới A hoặc D cần có:
+An OTP challenge to A or D needs:
 
 ```text
 purpose = VERIFY_REVERSAL_TARGET
@@ -534,11 +534,11 @@ account_id + case_id + plan_version + target_phone_key + challenge_id
 expires_at + failed_attempts + consumed_at + revoked_at
 ```
 
-OTP ngắn có không gian đoán nhỏ. Trong một mô hình minh họa dùng sáu chữ số ngẫu nhiên phân bố đều, một lượt đoán có xác suất đúng là 1/1.000.000. Cho phép thử nhiều lần, tạo nhiều hồ sơ hoặc gửi lại mã không kiểm soát sẽ làm tăng khả năng đoán.
+Short OTPs have a small guessing space. In an illustrative model using six uniformly distributed random digits, one guess has a 1/1,000,000 chance of succeeding. Allowing many attempts, creating many cases, or resending unchecked increases guessing odds.
 
-Cần hạn mức dùng chung thích hợp ở cấp tài khoản, hồ sơ, đích và nguồn gửi. Gửi lại mã không đặt lại ngân sách đoán thất bại của tài khoản. Chỉ challenge hiện hành còn hiệu lực được xét; challenge bị thay thế phải bị thu hồi. Tiêu thụ challenge và ghi bằng chứng đích trong cùng transaction phù hợp.
+Shared rate limits are needed at account, case, target, and send-source levels. Resending codes must not reset the account's failed-guess budget. Only the current valid challenge is accepted; superseded challenges must be revoked. Consume the challenge and record target proof inside the same appropriate transaction.
 
-Nếu lưu verifier dạng HMAC với khóa giữ ngoài DB, có thể ràng buộc dữ liệu như sau:
+If storing an HMAC verifier with a key kept outside the DB, data can be bound as follows:
 
 ```text
 verifier = HMAC(server_key,
@@ -546,182 +546,182 @@ verifier = HMAC(server_key,
            target_phone_key, challenge_id, otp))
 ```
 
-`encode` phải không nhập nhằng, chẳng hạn dùng các trường có độ dài được mã hóa rõ ràng. Khóa và quyền tính HMAC phải được bảo vệ; HMAC không làm OTP dài hơn và không thay thế giới hạn thử trực tuyến. Nếu cả verifier lẫn khóa hoặc dịch vụ tính verifier bị lộ, không gian mã ngắn vẫn là một giới hạn. Tài liệu [Java SE 21 — Mac](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/javax/crypto/Mac.html) mô tả cơ chế MAC có khóa.
+`encode` must be unambiguous, such as using explicitly length-prefixed fields. Keys and HMAC computation privileges must be protected; HMAC does not make OTPs longer and does not replace online attempt limits. If both the verifier and the key or verifier service are compromised, a short code space remains a limit. [Java SE 21 — Mac](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/javax/crypto/Mac.html) documents keyed MAC mechanisms.
 
-Không rollback số lần thử sai chỉ vì hàm xác minh trả lỗi. Hệ thống cần ghi nhận lần thử thất bại bằng cơ chế không bị việc từ chối request xóa mất. Đồng thời, tránh để một người ngoài tùy ý tiêu hết ngân sách của chủ tài khoản mà không có kiểm soát chống lạm dụng.
+Never roll back failed attempt counts merely because the verification function returns an error. The system must record failed attempts via a mechanism not erased by request rejection. Meanwhile, prevent outsiders from arbitrarily exhausting an account owner's budget without anti-abuse controls.
 
-### 11.4. Giao diện và kênh vận chuyển
+### 11.4. UI and transport channels
 
-Mọi endpoint dùng HTTPS. Trang chứa token tránh tài nguyên bên thứ ba, dùng chính sách cache và referrer phù hợp để giảm rò rỉ. URL được tạo từ origin tin cậy, không ghép từ `Host` tùy ý; đích chuyển hướng sau xử lý nằm trong phạm vi cho phép.
+All endpoints must use HTTPS. Pages containing tokens should avoid third-party resources and use appropriate cache and referrer policies to curb leaks. URLs are built from a trusted origin, never assembled from arbitrary `Host` headers; post-action redirect targets stay within an allowlist.
 
-Các request làm thay đổi trạng thái dùng `POST` hoặc phương thức phù hợp và có bảo vệ CSRF khi dựa trên cookie. `SameSite` là một lớp hỗ trợ, không tự thay mọi kiểm tra. Xem [OWASP CSRF Prevention](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html).
+State-changing requests use `POST` or an appropriate method with CSRF protection when cookie-based. `SameSite` is a supporting layer, not a replacement for all checks. See [OWASP CSRF Prevention](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html).
 
-Bộ quét email có thể mở liên kết trước người dùng; một trang được tải không được gây hoàn tác, khóa tài khoản hoặc tiêu thụ quyền commit. Nếu người dùng mở cảnh báo trên thiết bị khác, cần quy trình xác minh tiếp phù hợp, không bỏ ràng buộc chỉ để thao tác dễ hơn.
+Email scanners may open links before the user does; loading a page must never trigger reversal, account lock, or commit-grant consumption. If the user opens an alert on another device, an appropriate follow-up verification flow is needed rather than dropping bindings just for convenience.
 
-## 12. Thu hồi session và các đường quay lại của kẻ tấn công
+## 12. Session revocation and attacker backdoors
 
-### 12.1. Đổi số trở lại chưa đủ
+### 12.1. Changing the number back is not enough
 
-Trong mô hình dùng `security_epoch` toàn tài khoản ở trên, sau commit các session cũ phải không còn được chấp nhận theo cơ chế kiểm tra epoch. Người dùng hợp lệ cũng đăng nhập lại bằng phương thức được cho phép. Không chỉ xóa cookie trên trình duyệt đang thực hiện hoàn tác.
+In the account-wide `security_epoch` model above, old sessions must no longer be accepted post-commit via epoch checks. Legitimate users also sign in again using a permitted method. Never merely clear cookies on the browser performing the reversal.
 
-Nếu phát access token JWT, việc xóa refresh token chưa làm access token đã phát hành tự mất hiệu lực. Cần thực thi thu hồi tại nơi chấp nhận token, chẳng hạn kiểm tra trạng thái hoặc epoch, introspection hay cơ chế thu hồi phù hợp. Xác định rõ độ trễ nếu có, đặc biệt với API nhạy cảm.
+If issuing JWT access tokens, deleting refresh tokens does not immediately invalidate already-issued access tokens. Revocation must be enforced where tokens are accepted, such as state or epoch checks, introspection, or an appropriate revocation mechanism. Clearly define any propagation lag, especially for sensitive APIs.
 
-Không dựa riêng vào sự kiện bất đồng bộ để khẳng định quyền cũ đã bị chặn ngay trên mọi dịch vụ. Cache và các dịch vụ phụ cần có mô hình nhất quán, thời gian hiệu lực và hành vi khi không kiểm tra được trạng thái.
+Do not rely solely on asynchronous events to claim old privileges were immediately blocked across all services. Caches and auxiliary services need consistency models, TTLs, and behavior when status cannot be checked.
 
-OWASP yêu cầu tái sinh session ID khi thay đổi mức đặc quyền và hủy ID cũ theo các điều kiện liên quan. Đây là cơ sở để không nâng cookie báo cáo hoặc grant khôi phục thành session đầy đủ. Tham chiếu [OWASP Session Management](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html).
+OWASP requires regenerating session IDs upon privilege-level changes and destroying old IDs under relevant conditions. This is the basis for never upgrading a reporting cookie or recovery grant into a full session. Reference [OWASP Session Management](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html).
 
-### 12.2. Rà soát những quyền đã phát sinh trong khoảng sự cố
+### 12.2. Reviewing privileges created during the incident window
 
-Kẻ tấn công có thể đã thực hiện nhiều việc trước khi E1 bị phát hiện:
+An attacker may have done several things before E1 was detected:
 
-| Đối tượng cần xem xét | Cách xử lý có thể cần |
+| Item to review | Potential handling needed |
 | --- | --- |
-| OTP và challenge còn hiệu lực gửi tới B | Thu hồi và kiểm tra phiên bản ngay khi xác minh |
-| Liên kết đặt lại mật khẩu hoặc grant khôi phục dựa trên B | Thu hồi để không dùng lại sau hoàn tác |
-| Session hoặc refresh token | Vô hiệu hóa theo phạm vi sự cố và mô hình epoch |
-| Passkey, TOTP hoặc thiết bị tin cậy mới được thêm | Xem xét nguồn gốc và thu hồi những mục xác định trái phép |
-| Email hoặc phương thức dự phòng vừa sửa | Đối chiếu bằng chứng; không coi là kênh độc lập mặc định |
-| API key, quyền ứng dụng và ủy quyền dài hạn | Kiểm tra cơ chế thu hồi riêng, vì có thể không dùng session thông thường |
+| Active OTPs and challenges sent to B | Revoke and check version right at verification |
+| Password reset links or recovery grants based on B | Revoke so they cannot be used after reversal |
+| Sessions or refresh tokens | Invalidate per incident scope and epoch model |
+| Newly added passkeys, TOTP, or trusted devices | Inspect provenance and revoke those found unauthorized |
+| Recently edited email or fallback methods | Reconcile evidence; do not treat as independent channels by default |
+| API keys, app permissions, and long-lived grants | Check separate revocation mechanisms, as they may not use regular sessions |
 
-Không chỉ lọc các phiên tạo sau `applied_at` của E1: một cookie bị lấy cắp trước đó vẫn có thể là nguyên nhân của sự cố. Thời điểm là một tín hiệu điều tra, chưa đủ làm quy tắc duy nhất.
+Do not filter only sessions created after E1's `applied_at`: a cookie stolen earlier could still be the root cause of the incident. Timestamps are an investigative signal, insufficient as a sole rule.
 
-### 12.3. Không phục hồi bí mật đã thu hồi
+### 12.3. Never resurrect revoked secrets
 
-Hoàn tác số không tạo lại session cũ, không hồi sinh bộ mã khôi phục đã tiêu thụ và không bật lại seed TOTP đã bị xác định lộ. Nếu cần thay yếu tố, tạo credential mới theo quy trình được duyệt.
+Phone reversal does not recreate old sessions, revive consumed recovery code sets, or re-enable TOTP seeds determined to be leaked. If a factor needs replacement, create a new credential via an approved process.
 
-Không tự đình chỉ mọi passkey chỉ vì số điện thoại đổi trái phép, nhưng cần xử lý kịp thời những authenticator được xác định đã xâm phạm. NIST yêu cầu xử lý các authenticator bị xâm phạm và có hướng dẫn riêng cho đình chỉ, tái kích hoạt và vô hiệu hóa; xem [NIST — Loss, Theft, Damage, and Compromise](https://pages.nist.gov/800-63-4/sp800-63b.html).
+Do not automatically suspend every passkey merely because the phone number changed unauthorizedly, yet promptly handle authenticators identified as compromised. NIST requires addressing compromised authenticators and gives separate guidance for suspension, reactivation, and invalidation; see [NIST — Loss, Theft, Damage, and Compromise](https://pages.nist.gov/800-63-4/sp800-63b.html).
 
-Một liên kết mới tới cùng A là một quan hệ mới có bằng chứng mới. Cờ “A từng được xác minh” trong lịch sử không thay cho việc xem xét điều kiện hiện tại.
+A new binding to the same A is a new relationship with fresh evidence. A historical "A was once verified" flag does not substitute for examining current conditions.
 
-## 13. Thời hạn, thông báo và tác động bên ngoài
+## 13. Expirations, notifications, and external side effects
 
-### 13.1. Phân biệt các loại thời hạn
+### 13.1. Distinguishing expiration types
 
-Một cấu hình minh họa có thể có:
+An illustrative configuration might include:
 
-| Thành phần | Ví dụ | Điều cần hiểu |
+| Component | Example | What to understand |
 | --- | --- | --- |
-| Token báo cáo từ cảnh báo | 72 giờ | Hết hạn token không đóng kênh tiếp nhận báo cáo khác |
-| Cửa sổ hoàn tác tự phục vụ tính từ sự kiện | 24 giờ | Quá cửa sổ thì chuyển xem xét; không mặc định bỏ qua sự cố |
-| OTP xác minh số đích | 5 phút | Chỉ chứng minh nhận mã trong khoảng ngắn |
-| Quyền commit kế hoạch đã duyệt | 5 phút | Hết hạn thì phải cấp lại sau đánh giá thích hợp |
-| Thời gian tồn tại hồ sơ | Theo chính sách vận hành riêng | Không được dùng thay thời hạn token hoặc bằng chứng |
+| Reporting token from alert | 72 hours | Token expiration does not close other incident reporting channels |
+| Self-service reversal window from event | 24 hours | Past the window, route to review; do not ignore the incident by default |
+| Target number verification OTP | 5 minutes | Proves code reception only within a short span |
+| Approved plan commit grant | 5 minutes | Upon expiration, must reissue after appropriate evaluation |
+| Case lifetime | Per separate operational policy | Must not be used in place of token or evidence expirations |
 
-Các con số trên là ví dụ, không phải yêu cầu chung. Khoảng chờ hoặc thời gian xem xét kéo dài có thể làm bằng chứng trước đó không còn đủ mới; cần xác minh lại trước commit.
+These numbers are examples, not universal requirements. Extended waiting or review periods may make earlier evidence no longer fresh enough; re-verify before commit.
 
-Không dùng thời gian chờ như biện pháp thay bằng chứng. Không có phản hồi từ A không chứng minh E1 hợp lệ. Một phản đối tới từ A cũng chưa tự chứng minh A thuộc chủ tài khoản.
+Never use waiting time as a substitute for evidence. No response from A does not prove E1 was valid. A dispute arriving from A also does not by itself prove A belongs to the account owner.
 
-Đối với phương thức đã xác định bị xâm phạm, lịch xử lý bảo vệ cần độc lập với thời gian xem xét gắn số mới. Hết hạn hold phải dẫn tới quyết định an toàn có kiểm soát, không tự bật lại B chỉ vì không có ai xử lý hồ sơ đúng hạn.
+For a method identified as compromised, its protective handling schedule must be independent of the review timeline for binding a new number. Hold expiration must lead to a controlled safe decision, never auto-re-enabling B simply because nobody handled the case on time.
 
-### 13.2. Chọn kênh nhận thông báo
+### 13.2. Selecting notification recipients
 
-Khi áp dụng E1, cần lưu tham chiếu các kênh đã thiết lập tại thời điểm thích hợp để việc thay cấu hình không xóa mất khả năng cảnh báo. Thông báo không chỉ gửi tới B vừa được thêm. Các kênh hiện tại và lịch sử được lựa chọn theo chính sách, độ tin cậy và yêu cầu bảo đảm áp dụng.
+When E1 is applied, store references to established channels at the right time so configuration changes do not erase alertability. Notifications are not sent only to the newly added B. Current and historical channels are chosen based on policy, trustworthiness, and applicable assurance requirements.
 
-Một cảnh báo hữu ích có thời điểm, mô tả thay đổi, phần nhận diện đủ để người dùng hiểu và cách phản đối qua kênh chính thức. Không gửi đầy đủ số đích mới, dữ liệu tài khoản hoặc token quyền mạnh tới A nếu A đã bị khai báo mất hoặc có thể được cấp lại.
+A helpful alert includes timestamp, change description, enough identifying info for the user to understand, and how to dispute via official channels. Never send the full new target number, account data, or high-privilege tokens to A if A was reported lost or may be reassigned.
 
-Thông báo hoàn tất cũng phải nói rõ kết quả: đã gắn lại A, đã gắn D hay mới chỉ loại liên kết trái phép. Không dùng câu “tài khoản đã an toàn” khi vẫn còn các bước rà soát và khôi phục chưa hoàn thành.
+Completion notices must also state the exact result: whether A was rebound, D was bound, or only the unauthorized binding was removed. Never say "your account is now safe" while review and recovery steps remain unfinished.
 
-### 13.3. Gửi thư hoặc SMS không nằm trong transaction DB
+### 13.3. Email or SMS sending stays outside the DB transaction
 
-Dùng transactional outbox hoặc cơ chế tương đương để ghi sự kiện cần giao nhận cùng với thay đổi dữ liệu. Consumer có retry có giới hạn và xử lý gửi trùng. Nếu payload chứa bí mật, nó cần lớp bảo vệ riêng, không chỉ đổi tên trường để tránh bị nhận ra.
+Use a transactional outbox or equivalent mechanism to write events needing delivery alongside data changes. Consumers have bounded retries and handle duplicates. If a payload contains secrets, it needs a dedicated protection layer rather than just renaming fields to avoid recognition.
 
-Khi thông báo gửi lỗi sau commit, không tự bù ngược lần nữa về B. Trạng thái giao nhận không phải bằng chứng B an toàn. Ghi lỗi, thử lại và chuyển vận hành xử lý theo mức độ ảnh hưởng.
+When post-commit notification delivery fails, never automatically compensate back to B. Delivery status is not proof that B is safe. Log failures, retry, and escalate operationally based on severity.
 
-Webhook báo đã giao SMS chỉ phản ánh một trạng thái giao nhận từ nhà cung cấp, không chứng minh chủ tài khoản đã đọc hoặc xác nhận hành động. Xác minh tính xác thực webhook và chống xử lý lặp, nhưng không dùng webhook để tự commit hoàn tác.
+SMS delivery webhooks only reflect a provider delivery status, not proof that the account owner read or confirmed an action. Verify webhook authenticity and deduplicate, yet never use webhooks to auto-commit reversals.
 
-## 14. Chống lạm dụng và xử lý thủ công
+## 14. Anti-abuse and manual handling
 
-### 14.1. Ngăn vòng lặp đổi số rồi hoàn tác
+### 14.1. Preventing a change-then-reverse loop
 
-Một người đang giữ credential bị lộ có thể đổi sang B ngay sau khi A được gắn lại. Vì vậy, hoàn tác cần phối hợp thu hồi phiên, yêu cầu xác thực lại và rà soát nguồn gốc credential. Chỉ sửa số sẽ tạo một cuộc đua mà nạn nhân liên tục phải phản đối.
+Someone holding a leaked credential can switch back to B right after A is rebound. Therefore, reversal must coordinate session revocation, require re-authentication, and review credential provenance. Changing only the number creates a race where the victim must constantly dispute.
 
-Hạn chế việc gửi báo cáo, cấp token, thử OTP, gửi SMS và tạo hồ sơ theo nhiều chiều: tài khoản, sự kiện, đích nhận, nguồn yêu cầu và tổng lưu lượng. Ngân sách gửi SMS cần tách khỏi ngân sách đoán mã để chống cả SMS pumping và thử mã.
+Rate-limit reporting, token issuance, OTP attempts, SMS sends, and case creation across multiple dimensions: account, event, destination, request source, and total traffic. SMS send budgets must be separate from code-guessing budgets to counter both SMS pumping and brute-forcing.
 
-Tạo hồ sơ mới không xóa hạn mức hoặc tranh chấp đang mở. Báo cáo trùng được gộp hoặc liên kết, nhưng vẫn giữ đủ dấu vết để phát hiện một chiến dịch lạm dụng.
+Creating a new case does not erase active limits or open disputes. Duplicate reports are merged or linked while preserving enough trace to detect an abuse campaign.
 
-Một token báo cáo đã bị dùng không được tiếp tục gia hạn hold vô hạn bằng cách gửi lại. Mức độ ảnh hưởng của hold, điều kiện gia hạn và lối thoát cho chủ tài khoản hợp lệ phải được xác định rõ.
+An already-used reporting token must not keep extending a hold indefinitely via resubmission. Hold severity, extension conditions, and an exit path for legitimate account owners must be explicitly defined.
 
-### 14.2. Phân quyền cho nhân viên hỗ trợ
+### 14.2. Authorizing support staff
 
-Nhân viên xử lý theo trạng thái hồ sơ và loại bằng chứng được cho phép. Họ không nhận một quyền “đặt lại số cũ” bỏ qua sự kiện, phiên bản và xác minh đích.
+Agents operate according to case state and permitted evidence types. They do not receive a "reset old number" privilege that bypasses events, versions, and target verification.
 
-Hồ sơ nên ghi nhận:
+The case record should document:
 
-1. Sự kiện bị phủ nhận và các sự kiện liên quan sau đó.
-2. Bằng chứng đã kiểm tra, nguồn kiểm tra và mối liên hệ với tài khoản.
-3. Căn cứ chọn hoặc từ chối khôi phục A.
-4. Phương thức cần đình chỉ, thu hồi hoặc giữ lại.
-5. Kế hoạch được phê duyệt, người thực hiện và người phê duyệt bổ sung nếu chính sách yêu cầu.
-6. Những việc còn phải làm sau khi giao dịch bù thành công.
+1. The repudiated event and subsequent related events.
+2. Evidence checked, verification source, and linkage to the account.
+3. Grounds for choosing or declining to restore A.
+4. Methods to suspend, revoke, or retain.
+5. Approved plan, executor, and secondary approver if policy requires.
+6. Remaining follow-up actions after the compensating transaction succeeds.
 
-Với tài khoản tác động cao, có thể cần hai người phê duyệt độc lập. Đây là kiểm soát nội bộ bổ sung; hai chữ ký nhân viên không tự bù được bằng chứng quyền sở hữu còn thiếu.
+For high-impact accounts, two independent approvers may be required. This is an added internal control; two staff signatures do not compensate for missing ownership proof.
 
-Không yêu cầu người dùng gửi mật khẩu, private key, seed TOTP hoặc toàn bộ mã dự phòng qua cuộc gọi và email hỗ trợ. Thử thách có bí mật cần được xử lý trong giao diện chuyên biệt có kiểm soát.
+Never ask users to send passwords, private keys, TOTP seeds, or entire backup code lists over support calls and emails. Secret challenges must occur inside a dedicated controlled interface.
 
-### 14.3. Đụng số của một tài khoản khác
+### 14.3. Colliding with another account's number
 
-A có thể đã được gắn hợp lệ với tài khoản khác sau khi chuyển chủ. Không xóa liên kết ở tài khoản đó chỉ vì hồ sơ cũ của người yêu cầu từng có A.
+A may already be validly bound to another account after changing owners. Never delete that account's binding simply because the requester's old case used to have A.
 
-Việc giải quyết quyền sử dụng số và việc chứng minh sở hữu tài khoản là hai quyết định riêng. Nếu sản phẩm yêu cầu một số chỉ gắn một tài khoản, cần quy trình xử lý xung đột và một lối khôi phục khác cho người dùng. Không hợp nhất tài khoản hoặc chuyển dữ liệu dựa trên việc nhận OTP tại số đang tranh chấp.
+Resolving number usage rights and proving account ownership are two separate decisions. If the product requires one number per account, a collision handling process and an alternative recovery path for the user are needed. Never merge accounts or transfer data based on receiving an OTP at the disputed number.
 
-## 15. Ví dụ xuyên suốt
+## 15. End-to-end examples
 
-### 15.1. Phát hiện đổi số trái phép, vẫn còn passkey
+### 15.1. Unauthorized number change detected while passkey remains
 
-Lan có số A và một passkey đã thiết lập từ trước. Một người lấy được phiên của Lan rồi đổi số sang B.
+Lan has number A and a previously established passkey. Someone steals Lan's session and changes the number to B.
 
-1. Lan nhận cảnh báo ở một kênh đã thiết lập và gửi báo cáo về E1.
-2. Máy chủ ghi hồ sơ, đánh giá nguy cơ và áp dụng biện pháp bảo vệ phù hợp. Báo cáo chưa tự gắn lại A.
-3. Lan xác thực lại bằng passkey còn đáng tin cậy; hệ thống xác định quyền sở hữu theo chính sách.
-4. Lan xác nhận vẫn kiểm soát A và hoàn tất thử thách đích gắn với kế hoạch.
-5. Máy chủ cấp quyền commit cho đúng E1, kế hoạch và trạng thái hiện tại.
-6. Giao dịch bù thu hồi B, tạo liên kết mới tới A, tăng phiên bản và epoch, thu hồi quyền truy cập liên quan rồi ghi thông báo.
-7. Lan đăng nhập lại, rà soát các phương thức mới được thêm và hoàn thành các bước xử lý sự cố còn lại.
+1. Lan receives an alert on an established channel and submits a report about E1.
+2. The server records the case, assesses risk, and applies appropriate protective measures. Reporting does not automatically rebind A.
+3. Lan re-authenticates with her still-trusted passkey; the system establishes ownership per policy.
+4. Lan confirms continued control of A and completes the target challenge bound to the plan.
+5. The server issues a commit grant for exact E1, plan, and current state.
+6. The compensating transaction revokes B, creates a new binding to A, increments versions and epoch, revokes related access privileges, and records notifications.
+7. Lan signs in again, reviews newly added methods, and completes remaining incident response steps.
 
-Nếu A không còn an toàn ở bước 4, hệ thống không cố gắn lại A. Nó chuyển sang kế hoạch khác được duyệt hoặc tiếp tục khôi phục.
+If A is no longer safe at step 4, the system does not force rebinding A. It transitions to another approved plan or continues recovery.
 
-### 15.2. Người mới được cấp A nhận cảnh báo
+### 15.2. New holder of recycled A receives an alert
 
-Minh được nhà mạng cấp số A vốn từng thuộc người khác. Một thông báo thay số của tài khoản cũ được gửi tới A.
+Minh is assigned number A by a carrier, which previously belonged to someone else. A number-change notification for the old account arrives at A.
 
-Minh có thể giữ token báo cáo và nhận được OTP tại A, nhưng hai dữ kiện này cùng dựa trên việc đang giữ A. Chúng không chứng minh Minh là chủ tài khoản trước đây.
+Minh may hold the reporting token and receive OTPs at A, yet both facts rest on currently holding A. They do not prove Minh is the previous account owner.
 
-Thiết kế không cho Minh dùng liên kết để trở thành chủ tài khoản. Báo cáo được tiếp nhận, thông tin tiết lộ bị giới hạn và quyết định thay cấu hình cần bằng chứng độc lập phù hợp.
+The design does not let Minh use the link to become the account owner. The report is accepted, disclosed info is restricted, and configuration-change decisions require appropriate independent evidence.
 
-### 15.3. Cảnh báo cũ đến sau một lần sửa hợp lệ
+### 15.3. Old alert arrives after a legitimate correction
 
-Mai từng bị đổi từ A sang B trong E1. Sau đó Mai đã khôi phục bằng quy trình hợp lệ và chuyển tới C trong E2. Một liên kết E1 cũ được mở lại.
+Mai previously had her number changed from A to B in E1. Afterward, Mai recovered via a valid process and moved to C in E2. An old E1 link is reopened.
 
-Dù token E1 còn hạn, phiên bản không khớp nên không được áp dụng tự động. Hệ thống không đưa Mai từ C về A. Hồ sơ cũ có thể được nối vào lịch sử điều tra; một thay đổi mới cần quyền mới trên trạng thái hiện tại.
+Even if the E1 token is unexpired, the version mismatch prevents automatic application. The system does not move Mai from C back to A. The old case can be linked into investigation history; a new change requires fresh authority against the current state.
 
-### 15.4. Không còn số cũ và không đủ bằng chứng khác
+### 15.4. No old number left and insufficient other evidence
 
-Huy phủ nhận E1 nhưng chỉ biết A, ngày sinh và tên hiển thị. A đã không dùng được, các credential còn lại cũng mất.
+Huy repudiates E1 yet knows only A, date of birth, and display name. A is unusable, and remaining credentials are lost.
 
-Hệ thống mở kênh hỗ trợ phù hợp và có thể áp dụng biện pháp bảo vệ nếu đạt điều kiện riêng, nhưng chưa trao cho Huy quyền gắn một số mới. Nếu không có cơ sở liên kết bằng chứng với tài khoản, kết quả là chưa thể khôi phục. Độ khẩn cấp không được thay cho căn cứ quyền sở hữu.
+The system opens an appropriate support channel and may apply protective measures if separate conditions are met, yet does not grant Huy authority to bind a new number. Without grounds linking evidence to the account, the outcome is unrecoverable. Urgency must not substitute for ownership grounds.
 
-## 16. Những tình huống triển khai phải xử lý rõ
+## 16. Implementation scenarios to handle explicitly
 
-| Tình huống | Hành vi cần có trong thiết kế minh họa |
+| Scenario | Required behavior in illustrative design |
 | --- | --- |
-| Bộ quét mở liên kết cảnh báo | GET không thay số, không khóa tài khoản, không tiêu thụ quyền commit |
-| Chỉ có token báo cáo | Không cấp quyền đăng nhập hoặc hoàn tác |
-| Có OTP đúng ở A nhưng thiếu bằng chứng tài khoản | Chưa được gắn A vào tài khoản cũ |
-| A đã bị khai báo mất hoặc nghi SIM swap | Không mặc định an toàn vì từng được xác minh |
-| Yêu cầu đổi số vẫn đang chờ | Hủy có điều kiện, không tạo giao dịch bù giả cho thay đổi chưa áp dụng |
-| Hủy và áp dụng chạy đồng thời | Chỉ một chuyển tiếp thắng; phản hồi dựa trên kết quả thật |
-| Có sự kiện thay số mới hơn E1 | Kế hoạch E1 cũ không ghi đè trạng thái mới |
-| Số hiện tại lại bằng B sau nhiều lần đổi | Kiểm tra phiên bản và binding ID, không chỉ so chuỗi số |
-| Đích hoặc phạm vi kế hoạch bị sửa | Thu hồi quyền và bằng chứng liên quan; xác minh lại |
-| Hai lần commit cùng chạy | Một kết quả bù có hiệu lực; không tiêu thụ quyền nhiều lần |
-| DB đã commit nhưng client mất phản hồi | Retry trả biên nhận có kiểm soát, không áp dụng lại |
-| Session hoặc JWT cũ gọi API | Bị xử lý đúng cơ chế thu hồi và độ trễ đã thiết kế |
-| Thư hoặc SMS hoàn tất gửi lỗi | Retry và ghi nhận; không tự gắn lại số bị loại |
-| Hold hết hạn nhưng B vẫn bị xác định xâm phạm | Không tự kích hoạt B; chuyển quyết định tiếp theo có kiểm soát |
-| Chỉ loại B, chưa có phương thức đăng nhập đạt yêu cầu | Ghi rõ mới hoàn tất phạm vi bù; khôi phục tổng thể vẫn chưa kết thúc |
+| Link scanner opens alert link | GET does not change numbers, lock accounts, or consume commit grants |
+| Only reporting token present | Grants no sign-in or reversal authority |
+| Valid OTP at A yet missing account evidence | Does not bind A back to old account |
+| A reported lost or suspected SIM swap | Not assumed safe just because it was once verified |
+| Number-change request still pending | Conditional cancellation; no fake compensating transaction for unapplied change |
+| Cancel and apply race concurrently | Only one transition wins; response reflects true outcome |
+| Newer number-change event exists after E1 | Old E1 plan does not overwrite new state |
+| Current number equals B again after multiple changes | Checks version and binding ID, not just comparing number strings |
+| Plan target or scope edited | Revokes related grants and proofs; re-verify |
+| Two commits run concurrently | One compensation outcome takes effect; never consumes grant twice |
+| DB committed yet client lost response | Retry returns controlled receipt, never re-applies |
+| Old session or JWT calls API | Handled per designed revocation mechanism and lag |
+| Completion email or SMS fails to send | Retries and logs; never auto-rebinds excluded number |
+| Hold expires while B remains identified as compromised | Never auto-activates B; routes next decision under control |
+| Only B removed, no satisfactory sign-in method yet | Clearly records only compensation scope completed; overall recovery remains open |
 
-Vận hành cần theo dõi thời gian từ báo cáo tới biện pháp bảo vệ, thời gian xác minh, số hồ sơ phải xem xét, xung đột phiên bản, gửi thông báo lỗi, hold bị áp dụng nhầm và sự cố chiếm đoạt sau hoàn tác. Không tối ưu riêng tốc độ hoặc tỷ lệ hoàn tất bằng cách giảm yêu cầu bằng chứng.
+Operations should monitor time from report to protective action, verification duration, cases needing review, version conflicts, notification delivery failures, false-positive holds, and post-reversal takeover incidents. Never optimize speed or completion rate by weakening evidence requirements.
 
-Audit ghi tham chiếu tài khoản, sự kiện gốc, kế hoạch, loại bằng chứng, quyết định chính sách, chuyển trạng thái và người thực hiện. Tránh ghi token, OTP, mật khẩu hoặc số đầy đủ vào log khi không cần. Phân quyền đọc audit và thời hạn lưu cũng cần được thiết kế.
+Audit logs record account reference, original event, plan, evidence types, policy decision, state transitions, and actor. Avoid writing tokens, OTPs, passwords, or full numbers to logs unnecessarily. Audit read access and retention periods must also be designed.
 
-Một lần hoàn tác đạt mục tiêu khi thay đổi trái phép đã được xử lý đúng phạm vi, số được gắn lại có căn cứ hiện tại, các quyền truy cập liên quan không còn dùng được và người dùng biết những bước cần làm tiếp. Khôi phục đúng một giá trị cũ trong cơ sở dữ liệu chưa đủ để đạt các điều kiện đó.
+A reversal succeeds in its goal when the unauthorized change has been handled within exact scope, any rebound number has current grounds, related access privileges are no longer usable, and the user knows the next steps to take. Restoring a single old value in the database is insufficient to meet those conditions.

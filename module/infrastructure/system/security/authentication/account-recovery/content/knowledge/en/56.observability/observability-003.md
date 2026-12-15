@@ -1,12 +1,12 @@
 # Recovery structured logging
 
-## 1. Structured logging giúp hiểu luồng khôi phục như thế nào?
+## 1. How does structured logging help explain the recovery flow?
 
-Một luồng khôi phục tài khoản có thể đi qua API, kiểm tra rủi ro, xác minh bằng chứng, cập nhật credential, thu hồi session và gửi thông báo. Khi xảy ra lỗi, một câu như “recovery failed” không cho biết bước nào thất bại, kết quả có được commit hay không hoặc dịch vụ phụ thuộc nào gặp sự cố.
+An account recovery flow may pass through APIs, risk checks, evidence verification, credential updates, session revocation, and notification delivery. When an error occurs, a message like "recovery failed" does not tell which step failed, whether the result was committed, or which dependency encountered an issue.
 
-Structured logging ghi sự kiện thành các trường có tên, kiểu dữ liệu và ý nghĩa ổn định. Người vận hành có thể lọc theo bước, kết quả, mã nguyên nhân và định danh tương quan mà không phải phân tích hàng loạt câu mô tả tùy ý.
+Structured logging records events as fields with stable names, data types, and meanings. Operators can filter by step, outcome, reason code, and correlation identifier without having to parse arbitrary descriptive strings.
 
-So sánh hai bản ghi minh họa:
+Compare two illustrative records:
 
 ```text
 Recovery failed for user alice, token=..., error=...
@@ -22,81 +22,81 @@ Recovery failed for user alice, token=..., error=...
 }
 ```
 
-Bản ghi thứ hai diễn đạt kết quả kiểm tra mà không cần ghi token hoặc tên người dùng. Tuy nhiên, chỉ đổi định dạng sang JSON không bảo đảm log an toàn hoặc đủ thông tin. Cần thiết kế cả schema, nguồn dữ liệu, thời điểm phát và cách quản lý dữ liệu nhạy cảm.
+The second record expresses the verification result without recording the token or username. However, merely switching to JSON format does not guarantee logs are safe or informative enough. You must also design the schema, data sources, emission points, and sensitive-data handling.
 
-[OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html#event-attributes) hướng dẫn ghi đủ thông tin về thời điểm, nơi xảy ra, chủ thể và hành động. Với account recovery, những nhóm đó phải phản ánh đúng giới hạn xác minh và trạng thái thực tế của quy trình.
+The [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html#event-attributes) guides recording sufficient information about when, where, who, and what happened. For account recovery, those categories must accurately reflect verification boundaries and the actual state of the workflow.
 
-## 2. Phân biệt log quan sát với audit và dữ liệu nghiệp vụ
+## 2. Distinguish observability logs from audit and business data
 
-Ba nguồn sau có thể liên kết nhưng không thay thế nhau:
+The following three sources can be linked, but do not replace one another:
 
-| Nguồn | Câu hỏi chính | Giới hạn cần nhớ |
+| Source | Primary question | Limitations to remember |
 | --- | --- | --- |
-| Dữ liệu nghiệp vụ | Request, token và credential hiện đang ở trạng thái nào? | Là nguồn quyết định hành động theo thiết kế, không phải chỉ một dòng thông báo |
-| Audit bảo mật | Ai thực hiện thay đổi nhạy cảm nào, trên đối tượng nào, với kết quả gì? | Cần hợp đồng lưu giữ và bảo vệ phù hợp |
-| Log quan sát | Bước nào chậm, lỗi ở đâu, các thành phần phối hợp ra sao? | Có thể bị trễ, mất, lặp hoặc giảm mức chi tiết theo cấu hình |
+| Business data | What state are the request, token, and credential currently in? | The authoritative source driving actions by design, not merely a log line |
+| Security audit | Who performed which sensitive change, on which object, with what result? | Requires an appropriate retention and protection contract |
+| Observability logs | Which step is slow, where did an error occur, how are components interacting? | May be delayed, dropped, duplicated, or reduced in detail by configuration |
 
-Một dòng log “token consumed” không phải cơ chế ngăn token dùng lại. Tính dùng một lần phải được bảo vệ tại nơi xử lý trạng thái có thẩm quyền.
+A log line saying "token consumed" is not the mechanism preventing token reuse. Single-use enforcement must be protected at the authoritative state handler.
 
-Tương tự, log JSON gửi lên nền tảng quan sát không tự trở thành audit bền vững. Nếu log quan sát bị sampling hoặc hết thời hạn sớm, không thể dùng sự vắng mặt của một dòng để kết luận một thay đổi chưa từng xảy ra.
+Similarly, JSON logs sent to an observability platform do not automatically become durable audit records. If observability logs are sampled or expire early, the absence of a log line cannot be used to conclude a change never happened.
 
-Có thể dùng cùng một schema nền tảng hoặc cùng định danh sự kiện ở các nguồn, nhưng phải xác định rõ luồng nào chịu trách nhiệm cho bằng chứng bảo mật bắt buộc và luồng nào phục vụ chẩn đoán.
+The same underlying schema or event identifiers may be shared across sources, but you must explicitly define which stream is responsible for mandatory security evidence and which serves diagnostics.
 
-## 3. Xây dựng hợp đồng schema
+## 3. Build a schema contract
 
-Một schema minh họa có thể chia thành các nhóm sau:
+An illustrative schema can be organized into the following groups:
 
-| Nhóm | Trường ví dụ | Ý nghĩa |
+| Group | Example fields | Meaning |
 | --- | --- | --- |
-| Phiên bản | `schema_version` | Giúp bên nhận diễn giải đúng cấu trúc |
-| Thời gian | `timestamp`, `observed_timestamp` | Thời điểm xảy ra và thời điểm được hệ thống thu thập quan sát |
-| Nguồn phát | `service.name`, `service.version`, `environment` | Thành phần và phiên bản phát log |
-| Loại sự kiện | `event_name`, `step` | Công việc hoặc ranh giới xử lý đang được mô tả |
-| Kết quả | `outcome`, `reason_code` | Phân biệt kết quả nghiệp vụ và nguyên nhân |
-| Mức độ | `severity` | Mức ưu tiên vận hành theo chính sách |
-| Tương quan | `interaction_ref`, `recovery_request_ref`, `event_id` | Nối các tương tác, workflow và sự kiện |
-| Trace | `trace_id`, `span_id` | Liên kết tới ngữ cảnh trace khi có |
-| Chủ thể | `actor.kind`, `actor.principal_ref` | Loại chủ thể và danh tính đã được biết |
-| Đo lường tại bước | `duration_ms`, `attempt_number` | Thời lượng xử lý và lần thực thi của thao tác |
-| Phụ thuộc | `dependency.name`, `dependency.result` | Kết quả gọi thành phần bên ngoài nếu có |
+| Version | `schema_version` | Helps consumers interpret the structure accurately |
+| Time | `timestamp`, `observed_timestamp` | Event occurrence time and observability collection time |
+| Emitter | `service.name`, `service.version`, `environment` | Component and version emitting the log |
+| Event type | `event_name`, `step` | Work or processing boundary being described |
+| Result | `outcome`, `reason_code` | Distinguishes business outcome and reason |
+| Severity | `severity` | Operational priority level per policy |
+| Correlation | `interaction_ref`, `recovery_request_ref`, `event_id` | Links interactions, workflows, and events |
+| Trace | `trace_id`, `span_id` | Links to trace context when available |
+| Actor | `actor.kind`, `actor.principal_ref` | Actor type and known identity |
+| Step measurement | `duration_ms`, `attempt_number` | Processing duration and execution attempt of the operation |
+| Dependency | `dependency.name`, `dependency.result` | Result of calling an external component, if any |
 
-Đây là schema đề xuất trong bài, không phải bộ tên trường chuẩn cho mọi nền tảng.
+This is a proposed schema for this article, not a standard field set across all platforms.
 
-[OpenTelemetry Logs Data Model](https://opentelemetry.io/docs/specs/otel/logs/data-model/) phân biệt Timestamp với ObservedTimestamp và có các trường trace context, severity, body cùng attributes. Khi ánh xạ schema ứng dụng sang OpenTelemetry, cần giữ đúng ý nghĩa trường; không giả định tên JSON trong ví dụ chính là tên hoặc cách mã hóa trên giao thức OTLP.
+The [OpenTelemetry Logs Data Model](https://opentelemetry.io/docs/specs/otel/logs/data-model/) distinguishes `Timestamp` from `ObservedTimestamp` and includes trace context, severity, body, and attributes. When mapping an application schema to OpenTelemetry, preserve field semantics; do not assume the JSON names in examples are the exact OTLP wire names or encodings.
 
-Chọn kiểu dữ liệu rõ ràng: `duration_ms` là số, `attempt_number` là số nguyên, không lúc là số lúc là chuỗi “18 ms”. Dùng đơn vị cố định và định nghĩa cách biểu diễn trường chưa biết.
+Choose explicit data types: `duration_ms` is numeric, `attempt_number` is an integer—not a number in one place and a string `"18 ms"` in another. Use fixed units and define how unknown fields are represented.
 
-Tên sự kiện và mã nguyên nhân nên có tập giá trị được quản lý. Không tạo một tên sự kiện mới cho từng tài khoản, URL hoặc nội dung exception.
+Event names and reason codes should have managed value sets. Do not generate a new event name per account, URL, or exception message.
 
-## 4. Ghi tại ranh giới nghiệp vụ có ý nghĩa
+## 4. Log at meaningful business boundaries
 
-Không cần ghi mọi biến cục bộ hoặc mọi lần đọc cơ sở dữ liệu. Cần chọn các ranh giới giúp giải thích quy trình:
+There is no need to log every local variable or every database read. Pick boundaries that explain the workflow:
 
-- Tiếp nhận một tương tác khôi phục.
-- Hoàn tất đánh giá rủi ro tại bước liên quan.
-- Chấp nhận hoặc từ chối một lần xác minh bằng chứng.
-- Cấp quyền khôi phục giới hạn.
-- Commit thay đổi mật khẩu, MFA hoặc ràng buộc passkey.
-- Ghi nhận hoặc hoàn tất tác động thu hồi session theo thiết kế.
-- Tiếp nhận, thử lại hoặc thất bại khi chuyển thông báo.
-- Phát hiện lỗi hạ tầng khiến kết quả xử lý chưa rõ.
+- Receiving a recovery interaction.
+- Completing risk evaluation at the relevant step.
+- Accepting or denying an evidence verification attempt.
+- Granting bounded recovery authority.
+- Committing a password, MFA, or passkey binding change.
+- Recording or completing session revocation effects per design.
+- Accepting, retrying, or failing notification delivery.
+- Detecting infrastructure failures that leave the processing outcome unknown.
 
-Tên và kết quả phải khớp với ranh giới đã đạt. Ví dụ:
+Event names and outcomes must match the boundary actually reached. For example:
 
-| Điều thực sự xảy ra | Cách ghi phù hợp | Cách ghi dễ gây hiểu sai |
+| What actually happened | Appropriate logging | Misleading logging |
 | --- | --- | --- |
-| Request đã được đưa vào hàng đợi | `outcome=ACCEPTED` cho bước tiếp nhận | `recovery.completed` |
-| Bằng chứng không được chấp nhận | `outcome=DENIED` với mã nguyên nhân nội bộ | Mọi trường hợp đều là lỗi hệ thống |
-| Credential đã commit | Sự kiện về thay đổi đã commit | Thành công trước khi transaction kết thúc |
-| Lệnh thu hồi session đang chờ | Kết quả tiếp nhận hoặc chờ xử lý | “Mọi session đã bị thu hồi” |
-| Mất kết nối trong lúc nhận xác nhận commit | Kết quả chưa xác định nếu đúng trạng thái đã biết | Khẳng định chắc chắn rollback |
-| Nhà cung cấp email nhận yêu cầu | Kết quả nhà cung cấp chấp nhận | “Chủ tài khoản đã đọc thông báo” |
+| Request was enqueued | `outcome=ACCEPTED` for the intake step | `recovery.completed` |
+| Evidence was not accepted | `outcome=DENIED` with internal reason code | Marking every case as a system error |
+| Credential committed | Event for the committed change | Success logged before transaction finishes |
+| Session revocation command pending | Accepted or pending outcome | "All sessions have been revoked" |
+| Connection lost while awaiting commit ack | Unknown outcome matching known state | Asserting guaranteed rollback |
+| Email provider accepted request | Provider-accepted outcome | "Account owner read notification" |
 
-Không coi HTTP 200 là thành công nghiệp vụ. Endpoint công khai có thể trả thông điệp thống nhất để hạn chế dò tài khoản, trong khi kết quả xử lý nội bộ khác nhau và cần được bảo vệ riêng.
+Do not treat HTTP 200 as business success. A public endpoint may return a uniform message to limit account enumeration, while internal outcomes differ and require separate protection.
 
-## 5. Ví dụ bản ghi có cấu trúc
+## 5. Structured log record example
 
-Bản ghi sau minh họa một lần xác minh bằng chứng bị từ chối. Nó đã được bổ sung thời điểm quan sát tại lớp thu thập:
+The following record illustrates a rejected evidence verification attempt, enriched with observation timestamp at the collection layer:
 
 ```json
 {
@@ -128,63 +128,63 @@ Bản ghi sau minh họa một lần xác minh bằng chứng bị từ chối. 
 }
 ```
 
-Các định danh và giá trị là dữ liệu giả. `message` là câu do ứng dụng kiểm soát để hỗ trợ con người đọc; truy vấn không nên phụ thuộc vào việc tách chuỗi từ câu này.
+Identifiers and values are synthetic. `message` is an application-controlled sentence for human readability; queries should not depend on parsing text from this sentence.
 
-`actor.principal_ref=null` diễn đạt rằng sự kiện này chưa gắn với một principal đã xác thực. Không điền ID tài khoản mục tiêu vào actor chỉ vì người gọi nhập email tương ứng.
+`actor.principal_ref=null` expresses that this event is not yet tied to an authenticated principal. Do not populate the target account ID into `actor` merely because the caller entered the corresponding email.
 
-`attempt_number` trong ví dụ là số lần thực thi của thao tác được định nghĩa, không mặc nhiên là tổng số lần một người đã thử khôi phục. Nếu cần theo dõi hai đại lượng khác nhau, dùng hai trường với ý nghĩa riêng.
+`attempt_number` in the example is the execution count of the defined operation, not automatically the total number of times a person has tried recovery. If two distinct quantities need tracking, use two fields with distinct meanings.
 
-Mức INFO chỉ minh họa một kết quả từ chối dự kiến. Chính sách có thể nâng mức khi xuất hiện dấu hiệu lạm dụng; không mặc định mọi mã sai đều là sự cố nghiêm trọng.
+The `INFO` level only illustrates an expected denial outcome. Policy may elevate severity when signs of abuse appear; do not treat every wrong code as a critical incident by default.
 
-## 6. Tương quan request, workflow và trace
+## 6. Correlate requests, workflows, and traces
 
-Một workflow có thể kéo dài nhiều phút hoặc nhiều giờ, qua nhiều lần người dùng quay lại. Không nên đồng nhất tất cả định danh thành một chuỗi.
+A workflow can span minutes or hours across multiple user return visits. Do not collapse all identifiers into a single string.
 
-| Định danh | Phạm vi minh họa |
+| Identifier | Illustrative scope |
 | --- | --- |
-| `interaction_ref` | Một lần gọi API hoặc tương tác được máy chủ nhận |
-| `recovery_request_ref` | Hồ sơ workflow khôi phục |
-| `event_id` | Một sự kiện logic để đối chiếu và xử lý bản sao |
-| `trace_id` | Ngữ cảnh trace của một chuỗi xử lý kỹ thuật |
-| `span_id` | Một phần xử lý trong trace |
-| `command_ref` | Ý định xử lý bất đồng bộ hoặc thao tác được retry |
+| `interaction_ref` | A single API call or server-received interaction |
+| `recovery_request_ref` | Recovery workflow record |
+| `event_id` | A logical event for reconciliation and deduplication |
+| `trace_id` | Trace context of a technical execution chain |
+| `span_id` | A unit of processing within a trace |
+| `command_ref` | Asynchronous processing intent or retried operation |
 
-Một workflow có thể liên quan nhiều trace. Giữ tham chiếu workflow giúp nối các trace mà không cần mở một span dài chỉ để chờ người dùng nhập OTP.
+A workflow may involve multiple traces. Keeping a workflow reference connects traces without holding a single span open just while waiting for the user to enter an OTP.
 
-Định danh tương quan là tham chiếu, không phải bằng chứng cấp quyền. Biết `recovery_request_ref` không được phép đọc hồ sơ hoặc hoàn tất khôi phục.
+Correlation identifiers are references, not authorization evidence. Knowing `recovery_request_ref` must not permit reading the record or completing recovery.
 
-Header trace hoặc correlation do bên ngoài gửi cần được xử lý theo ranh giới tin cậy của hệ thống. Không coi chuỗi do người gọi cung cấp là bằng chứng rằng hai hành động thuộc cùng chủ thể hoặc cùng tenant.
+Externally supplied trace or correlation headers must be handled according to the system's trust boundaries. Never treat a caller-supplied string as proof that two actions belong to the same principal or tenant.
 
-Khi chuyển công việc qua hàng đợi, truyền ngữ cảnh cần thiết theo hợp đồng được kiểm soát. Worker phải gắn đúng ngữ cảnh cho lần xử lý và dọn ngữ cảnh khi kết thúc; tránh để principal hoặc request reference của công việc trước xuất hiện ở công việc sau.
+When passing work through a queue, propagate required context under a controlled contract. Workers must bind the proper context for the current run and clear it upon completion; avoid letting the previous job's principal or request reference appear in the next job.
 
-Nếu trace không được lưu do sampling, log vẫn cần đủ thông tin cơ bản để diễn giải. Một trace ID trong log không bảo đảm luôn có trace đầy đủ để mở.
+If a trace is not persisted due to sampling, logs still need enough baseline information to be interpreted. A `trace_id` in a log does not guarantee a complete trace is available to open.
 
-## 7. Loại bí mật trước khi serialize
+## 7. Strip secrets before serialization
 
-[OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html#data-to-exclude) cảnh báo việc ghi trực tiếp mật khẩu, access token, định danh session và dữ liệu nhạy cảm. Với khôi phục tài khoản, áp dụng nguyên tắc chọn trường được phép ngay tại nơi tạo log.
+The [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html#data-to-exclude) warns against directly logging passwords, access tokens, session identifiers, and sensitive data. For account recovery, apply an allowlist of permitted fields right where logs are constructed.
 
-Những dữ liệu không nên có trong log quan sát:
+Data that should not appear in observability logs:
 
-- Mật khẩu cũ hoặc mới.
-- OTP, mã khôi phục dự phòng hoặc mã dùng một lần.
-- Token khôi phục, cookie, authorization header và URL chứa token.
-- Seed TOTP, QR cài đặt, private key của phương thức xác thực.
-- Toàn bộ ảnh giấy tờ hoặc payload xác minh danh tính.
-- Toàn bộ request, response hoặc đối tượng security context.
+- Old or new passwords.
+- OTPs, backup recovery codes, or one-time codes.
+- Recovery tokens, cookies, authorization headers, and URLs containing tokens.
+- TOTP seeds, setup QR payloads, or authentication method private keys.
+- Full identity document images or identity verification payloads.
+- Raw requests, responses, or security context objects.
 
-Không ghi token sai với lý do “nó không dùng được”. Máy chủ có thể chưa biết token thuộc ngữ cảnh khác hay vẫn còn giá trị ở đâu đó.
+Do not log an invalid token on the grounds that "it cannot be used." The server may not yet know whether the token belongs to another context or remains valid elsewhere.
 
-Không mặc định hash một OTP là đủ an toàn để lưu. Không gian giá trị nhỏ có thể bị dò. Tham chiếu challenge và kết quả kiểm tra thường đủ cho mục đích quan sát mà không cần giữ mã hoặc bản biến đổi của mã.
+Do not assume hashing an OTP makes it safe to store. Small value spaces can be brute-forced. A challenge reference and verification result usually suffice for observability without storing the code or a transform of it.
 
-Redaction cần diễn ra cả ở nhánh thành công lẫn nhánh lỗi. Exception, URL của nhà cung cấp hoặc chuỗi mô tả lỗi có thể mang thông tin nhạy cảm; không đưa nguyên `exception.message` vào một trường “an toàn” chỉ vì trường đó có tên `error`.
+Redaction must occur on both success and error paths. Exceptions, provider URLs, or error description strings can carry sensitive information; never pass raw `exception.message` into a "safe" field simply because that field is named `error`.
 
-Bật DEBUG không nên tắt các ràng buộc loại bí mật. Cấu hình tại collector có thể là lớp bảo vệ bổ sung, nhưng không thay thế việc tránh phát bí mật từ ứng dụng.
+Enabling `DEBUG` should not disable secret-stripping constraints. Collector configuration can serve as an additional safeguard, but does not replace avoiding emitting secrets from the application.
 
-## 8. Chống log injection và giữ schema nhất quán
+## 8. Prevent log injection and keep the schema consistent
 
-Một nhãn thiết bị, user agent hoặc trường do người gọi nhập có thể chứa dấu xuống dòng, dấu phân cách hoặc chuỗi giống một bản ghi JSON khác. Không nối chuỗi thủ công để tạo log.
+A device label, user agent, or caller-entered field may contain newlines, delimiters, or sequences resembling another JSON record. Do not build logs via manual string concatenation.
 
-Mã giả:
+Pseudocode:
 
 ```text
 safeEvent = RecoveryLogEvent(
@@ -198,98 +198,98 @@ safeEvent = RecoveryLogEvent(
 structuredLogger.emit(safeEvent)
 ```
 
-`decision.safeReasonCode` là giá trị đã được ánh xạ từ tập mã nội bộ, không phải chuỗi exception tùy ý. `serverContext` phải là ngữ cảnh có thẩm quyền, không phải bản sao nguyên payload người gọi.
+`decision.safeReasonCode` is a value mapped from an internal code set, not an arbitrary exception string. `serverContext` must be authoritative context, not a raw copy of the caller's payload.
 
-Dùng serializer hoặc encoder có xử lý escape đúng với định dạng đích. Chỉ sử dụng placeholder của logger không tự bảo đảm đầu ra là JSON hoặc mọi ký tự điều khiển đều được xử lý an toàn.
+Use a serializer or encoder that performs proper escaping for the target format. Using logger placeholders alone does not guarantee valid JSON output or safe handling of all control characters.
 
-Giới hạn độ dài từng trường và kích thước tổng của sự kiện. Khi một thuộc tính bổ sung không hợp lệ, có thể loại thuộc tính đó, ghi dấu hiệu lỗi schema an toàn và giữ phần sự kiện cần thiết. Không để một user agent quá dài làm mất hoàn toàn sự kiện bảo mật.
+Bound individual field lengths and total event size. When an auxiliary attribute is invalid, drop that attribute, record a safe schema-error marker, and preserve the required event fields. Do not let an oversized user agent cause a security event to be lost completely.
 
-Thay đổi schema cần có chiến lược tương thích. Thêm trường thường dễ hơn đổi nghĩa trường cũ hoặc đổi kiểu dữ liệu khi dashboard vẫn đang sử dụng nó. Nếu đổi `outcome` hoặc `reason_code`, phải xét tác động đến các bên đọc và cảnh báo.
+Schema evolution needs a compatibility strategy. Adding fields is usually easier than changing the meaning or data type of existing fields while dashboards still read them. If changing `outcome` or `reason_code`, evaluate the impact on consumers and alerts.
 
-## 9. Kết quả nghiệp vụ, severity và lỗi kỹ thuật
+## 9. Business outcomes, severity, and technical errors
 
-Severity cho biết mức ưu tiên vận hành; outcome cho biết thao tác đạt kết quả gì. Chúng không phải cùng một đại lượng.
+Severity indicates operational priority; outcome indicates what result the operation achieved. They are not the same quantity.
 
-Một chính sách minh họa:
+An illustrative policy:
 
-| Tình huống | Outcome | Severity có thể dùng |
+| Scenario | Outcome | Usable severity |
 | --- | --- | --- |
-| Một mã không hợp lệ trong điều kiện bình thường | DENIED | INFO |
-| Một điều kiện chính sách chưa đạt | DENIED hoặc PENDING tùy nghiệp vụ | INFO |
-| Dấu hiệu thử hàng loạt đáng chú ý | DENIED hoặc kết quả thực tế | WARN theo chính sách phát hiện |
-| Nhà cung cấp xác minh timeout | ERROR cho lần gọi phụ thuộc | WARN hoặc ERROR theo ảnh hưởng |
-| Thay đổi credential đã commit | COMMITTED | INFO |
-| Không xác định được kết quả commit từ góc nhìn hiện tại | UNKNOWN | ERROR hoặc mức cần xử lý theo chính sách |
+| An invalid code under normal conditions | DENIED | INFO |
+| A policy condition not yet satisfied | DENIED or PENDING depending on logic | INFO |
+| Notable signs of bulk guessing | DENIED or actual outcome | WARN per detection policy |
+| Verification provider times out | ERROR for the dependency call | WARN or ERROR by impact |
+| Credential change committed | COMMITTED | INFO |
+| Commit result indeterminate from current view | UNKNOWN | ERROR or policy-required level |
 
-Timeout không phải bằng chứng người dùng cung cấp thông tin sai. Mã sai cũng không tự chứng minh hệ thống hỏng.
+A timeout is not proof that the user supplied wrong information. Nor does a wrong code prove the system is broken.
 
-Trong luồng retry, phân biệt lỗi một lần gọi với kết quả cuối của thao tác. Ví dụ, lần gửi thông báo đầu timeout nhưng lần sau được nhà cung cấp chấp nhận. Không xóa dòng lỗi ban đầu, nhưng cũng không để truy vấn coi mọi timeout là một workflow khôi phục thất bại.
+In retry flows, distinguish a single call failure from the final operation outcome. For instance, the first notification send times out, but the next is accepted by the provider. Do not delete the initial error log, yet do not let queries treat every timeout as a failed recovery workflow.
 
-Thời lượng của bước xử lý nên đo bằng cơ chế thời gian trôi qua phù hợp. Dấu thời gian dùng cho sắp xếp và đối chiếu không thay thế phép đo duration đáng tin cậy; chênh lệch đồng hồ giữa hai máy có thể làm phép trừ timestamp sai.
+Step duration should be measured with an appropriate elapsed-time mechanism. Timestamps used for ordering and correlation do not replace reliable duration measurement; clock skew between two hosts can make timestamp subtraction inaccurate.
 
-Định nghĩa rõ duration có bao gồm thời gian chờ hàng đợi, thời gian gọi phụ thuộc hoặc thời gian người dùng suy nghĩ hay không.
+Explicitly define whether duration includes queue wait time, dependency call time, or user think time.
 
-## 10. Truy vấn hữu ích và giới hạn của phép đếm
+## 10. Useful queries and counting limitations
 
-Khi schema ổn định, truy vấn có thể tập trung vào câu hỏi nghiệp vụ. Ví dụ dưới đây chỉ là cách diễn đạt truy vấn, không phải cú pháp của một sản phẩm cụ thể:
+When the schema is stable, queries can focus on business questions. The example below expresses query logic, not the syntax of a specific product:
 
 ```text
-phạm vi dữ liệu: tenant và hồ sơ mà người truy vấn được phép đọc
-lọc:
-  service.name = dịch vụ account recovery
+data scope: tenants and records the querier is authorized to read
+filter:
+  service.name = account recovery service
   event_name = recovery.evidence_verification
-  timestamp nằm trong cửa sổ cần xem
-nhóm:
+  timestamp within target window
+group by:
   outcome, reason_code
-tính:
-  số sự kiện logic sau khi đối chiếu bản sao theo event_id
+compute:
+  logical event count after deduplicating by event_id
 ```
 
-Một truy vấn khác có thể tìm các request đã commit thay credential nhưng chưa có kết quả xử lý thông báo, rồi đối chiếu với dữ liệu workflow có thẩm quyền. Vắng log chưa đủ để khẳng định tác vụ chưa chạy; có thể collector đang chậm hoặc sự kiện bị mất.
+Another query can look for requests that committed a credential change without a notification processing outcome, then reconcile against authoritative workflow data. Missing logs alone are not enough to assert a task never ran; the collector may be lagging or events may have been dropped.
 
-Đếm dòng log khác với đếm sự kiện logic. Bộ chuyển tiếp có thể gửi lại cùng sự kiện; thao tác có thể có nhiều lần thử; sampling có thể làm thiếu dữ liệu.
+Counting log lines differs from counting logical events. Forwarders may resend the same event; operations may have multiple attempts; sampling may omit data.
 
-Nếu cần tỷ lệ thành công hoặc SLO chính xác, phải định nghĩa nguồn, mẫu số, cách xử lý retry và các giới hạn thu thập. Không dùng một tập log đã giảm mẫu rồi diễn giải như toàn bộ lưu lượng mà không nêu phương pháp.
+If accurate success rates or SLOs are required, define the source, denominator, retry handling, and collection limits. Do not take a sampled log set and interpret it as total traffic without stating the methodology.
 
-Không biến account reference, email hoặc request reference thành tập nhãn metric không giới hạn. Những định danh đó có thể cần cho tra cứu log có kiểm soát, nhưng tạo chi phí và rủi ro khác khi dùng làm chiều tổng hợp diện rộng.
+Do not turn account references, emails, or request references into unbounded metric label sets. Those identifiers may be needed for controlled log lookups, but carry different costs and risks when used as broad aggregation dimensions.
 
-## 11. Bảo vệ và quan sát chính đường thu log
+## 11. Protect and observe the log collection pipeline itself
 
-Structured logging vẫn có thể thất bại ở encoder, bộ đệm, mạng, collector hoặc kho tìm kiếm. Cần nhìn thấy trạng thái của đường thu thập, không chỉ trạng thái luồng recovery.
+Structured logging can still fail in encoders, buffers, networks, collectors, or search stores. You need visibility into the collection pipeline's state, not just the recovery flow's state.
 
-Một thiết kế vận hành có thể theo dõi:
+An operational design can monitor:
 
-- Số sự kiện bị từ chối vì schema hoặc vượt giới hạn kích thước.
-- Độ trễ từ lúc xảy ra đến lúc được quan sát hoặc lập chỉ mục.
-- Số lượng bị loại, bộ đệm đầy và lần gửi lại.
-- Lỗi phân quyền hoặc mất kết nối tới nơi thu nhận.
-- Sự thay đổi cấu hình logging và mức độ ghi.
-- Sai lệch trường nguồn phát hoặc phiên bản schema.
+- Events rejected for schema violations or size limit breaches.
+- Latency from occurrence to observation or indexing.
+- Drop counts, full buffers, and resend attempts.
+- Authorization errors or lost connectivity to ingestion endpoints.
+- Changes to logging configuration and log levels.
+- Drift in emitter fields or schema versions.
 
-Sampling, nếu dùng cho chẩn đoán, cần có chính sách tách khỏi bằng chứng bảo mật phải giữ. Không để lượng lớn log DEBUG làm mất các sự kiện quan trọng mà không có dấu hiệu cảnh báo.
+Sampling, if used for diagnostics, needs a policy separate from security evidence that must be retained. Do not let a flood of `DEBUG` logs crowd out critical events without an alert signal.
 
-Quyền đọc log cần giới hạn theo dữ liệu và mục đích, kể cả trên dashboard, alert và file xuất. Mã lý do nội bộ có thể giúp kẻ tấn công nếu bị lộ qua một endpoint công khai.
+Log read permissions must be scoped by data and purpose, including on dashboards, alerts, and exported files. Internal reason codes can assist attackers if exposed through a public endpoint.
 
-Khi log pipeline lỗi, không tự đổi kết quả nghiệp vụ đã commit hoặc làm token đã tiêu thụ dùng lại được. Nếu một bước nhạy cảm yêu cầu audit bền vững trước khi hoàn tất, điều kiện đó phải được thiết kế trong luồng audit tương ứng, không dựa vào việc một logger đã trả về.
+When the log pipeline fails, do not retroactively alter committed business outcomes or allow a consumed token to be reused. If a sensitive step requires durable audit persistence before completion, that condition must be designed in the corresponding audit flow, not assumed from a logger call returning.
 
-Giới hạn tài nguyên logging cũng là một phần thiết kế: người gọi không nên có thể làm cạn đĩa hoặc bộ nhớ chỉ bằng cách gửi payload quá lớn hoặc tạo vô số lỗi lặp.
+Logging resource limits are also part of design: callers must not be able to exhaust disk or memory merely by sending oversized payloads or triggering endless repeated errors.
 
-## 12. Tình huống minh họa
+## 12. Illustrative scenarios
 
-### Token đã hết hạn
+### Expired token
 
-Ứng dụng ghi kết quả từ chối với mã nguyên nhân nội bộ được phép, bước xử lý và tham chiếu request khi có. Không ghi token hoặc URL chứa nó. Phản hồi công khai vẫn tuân theo chính sách chống tiết lộ thông tin.
+The application logs a denied outcome with an allowed internal reason code, processing step, and request reference when available. It does not log the token or a URL containing it. The public response still follows anti-enumeration disclosure policy.
 
-### Nhà cung cấp xác minh danh tính timeout
+### Identity verification provider timeout
 
-Log mô tả lỗi phụ thuộc, thời lượng, lần thử và ngữ cảnh tương quan. Nó không ghi người yêu cầu “xác minh thất bại” nếu hệ thống chỉ biết chưa nhận được kết quả.
+The log describes the dependency error, duration, attempt number, and correlation context. It does not record that the requester "failed verification" when the system only knows no response was received.
 
-### Thay mật khẩu đã commit nhưng mất phản hồi HTTP
+### Password change committed, HTTP response lost
 
-Log sau điểm commit, dữ liệu workflow và định danh thao tác giúp đối chiếu kết quả. Không phát một sự kiện hoàn tất mới cho mỗi lần client gửi lại cùng ý định.
+Post-commit logs, workflow data, and operation identifiers enable reconciling the outcome. Do not emit a new completion event each time the client resends the same intent.
 
-### Tác vụ gửi thông báo xử lý ở instance khác
+### Notification task processed on a different instance
 
-Tham chiếu request và command nối các bước dù trace khác nhau. Worker dùng đúng ngữ cảnh của tác vụ hiện tại, ghi kết quả chuyển phát thực tế và không ghi token khôi phục trong payload lỗi.
+Request and command references connect the steps even across different traces. The worker uses the current task's context, records the actual delivery outcome, and omits recovery tokens from error payloads.
 
-Recovery structured logging giúp hệ thống giải thích diễn biến bằng dữ liệu có cấu trúc. Giá trị của nó đến từ ý nghĩa trường nhất quán, kết quả được ghi đúng thời điểm và giới hạn rõ ràng đối với dữ liệu nhạy cảm, tương quan và phép suy luận từ log.
+Recovery structured logging helps a system explain what happened using structured data. Its value comes from consistent field semantics, logging at accurate points in time, and clear boundaries on sensitive data, correlation, and inferences drawn from logs.

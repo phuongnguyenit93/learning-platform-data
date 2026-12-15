@@ -1,217 +1,217 @@
-# Chi phí xác minh HMAC, RSA, ECDSA và EdDSA theo tải thực tế
+# Verification Cost of HMAC, RSA, ECDSA, and EdDSA Under Real-World Load
 
-## 1. Vì sao cần đo chi phí xác minh JWT?
+## 1. Why Measure JWT Verification Cost?
 
-Trong một hệ thống dùng JSON Web Token (JWT), issuer thường ký token khi phát hành, còn resource server có thể xác minh token ở gần như mọi request được bảo vệ. Nếu một access token được dùng cho hàng nghìn request, chi phí xác minh có thể lặp lại nhiều lần trong khi chi phí ký chỉ xảy ra một lần khi cấp token.
+In a system using JSON Web Tokens (JWT), the issuer typically signs a token upon issuance, whereas a resource server may verify the token on nearly every protected request. If an access token is used for thousands of requests, the verification cost may be repeated many times while the signing cost occurs only once when the token is issued.
 
-Vì vậy, lựa chọn thuật toán chữ ký không nên chỉ dựa trên tốc độ tạo token hoặc một bảng benchmark tổng quát. Cần xem:
+Therefore, choosing a signature algorithm should not rely solely on token generation speed or a generic benchmark table. You need to examine:
 
-- Chi phí ký tại Authorization Server (AS).
-- Chi phí xác minh tại Resource Server (RS).
-- Số lượng request cần xác minh mỗi giây.
-- Số lượng issuer, resource server và key rotation.
-- Kích thước chữ ký và tổng kích thước token.
-- Chi phí parse token, chọn khóa, cache JWKS và kiểm tra claims.
-- Hỗ trợ của thư viện, hệ điều hành, CPU, HSM hoặc cryptographic provider.
-- Mức độ bảo mật, khả năng phân phối khóa và phạm vi ảnh hưởng khi khóa bị lộ.
+- Signing cost at the Authorization Server (AS).
+- Verification cost at the Resource Server (RS).
+- The number of requests requiring verification per second.
+- The number of issuers, resource servers, and key rotations.
+- Signature size and total token size.
+- Cost of token parsing, key selection, JWKS caching, and claims validation.
+- Support from libraries, operating systems, CPUs, HSMs, or cryptographic providers.
+- Security strength, key distribution capability, and blast radius if a key is compromised.
 
-Một thuật toán có phép xác minh nhanh nhưng chữ ký lớn có thể tăng băng thông và chi phí gateway. Một thuật toán có chữ ký nhỏ nhưng thư viện ở nền tảng triển khai không tối ưu có thể cho kết quả thực tế kém hơn dự kiến.
+An algorithm with fast verification but a large signature can increase bandwidth and gateway overhead. An algorithm with a small signature whose library on the target deployment platform is not optimized can perform worse in practice than expected.
 
-**Chi phí cần tối ưu là chi phí của toàn bộ đường xử lý request trong môi trường thật, không chỉ thời gian gọi một hàm verify.**
+**The cost to optimize is the cost of the entire request processing path in a real environment, not just the execution time of a verify function.**
 
-Bài viết thuộc phạm vi **Security - JSON Web Token (JWT)** tổng quát, tập trung vào so sánh HMAC, RSA, ECDSA và EdDSA theo tải thực tế, không phụ thuộc ngôn ngữ lập trình hay framework.
+This article belongs to the general **Security - JSON Web Token (JWT)** scope, focusing on comparing HMAC, RSA, ECDSA, and EdDSA under real-world load, independent of programming language or framework.
 
-## 2. Đường xử lý JWT có những khoản chi phí nào?
+## 2. What Costs Exist in the JWT Processing Path?
 
-### 2.1. Tách chi phí mật mã khỏi chi phí xung quanh
+### 2.1. Separating Cryptographic Cost from Surrounding Costs
 
-Khi resource server nhận một JWT, đường xử lý thường gồm:
+When a resource server receives a JWT, the processing path typically includes:
 
-1. Nhận HTTP request và lấy Bearer token.
-2. Kiểm tra kích thước, cú pháp và parse compact serialization.
-3. Đọc protected header để lấy thuật toán và key identifier.
-4. Chọn khóa xác minh từ key cache/JWKS đã cấu hình.
-5. Tính toán và xác minh chữ ký hoặc MAC.
-6. Kiểm tra issuer, audience, thời gian, token type và claims bắt buộc.
-7. Tạo principal/security context.
-8. Đánh giá quyền và thực hiện nghiệp vụ.
+1. Receiving the HTTP request and extracting the Bearer token.
+2. Checking size, syntax, and parsing compact serialization.
+3. Reading the protected header to obtain the algorithm and key identifier.
+4. Selecting the verification key from the configured key cache/JWKS.
+5. Computing and verifying the signature or MAC.
+6. Validating issuer, audience, time, token type, and required claims.
+7. Constructing the principal/security context.
+8. Evaluating authorization policies and executing business logic.
 
-Chỉ bước 5 là phép xác minh mật mã. Các bước khác cũng có chi phí CPU, bộ nhớ, mạng và độ trễ. Nếu mỗi request đều tải JWKS, parse PEM hoặc khởi tạo lại crypto provider, benchmark sẽ đo cả lỗi thiết kế vận hành thay vì chỉ đo thuật toán.
+Only step 5 is cryptographic verification. The other steps also incur CPU, memory, network, and latency costs. If every request fetches JWKS, parses PEM, or reinitializes the crypto provider, the benchmark will measure operational design flaws rather than the algorithm alone.
 
 ~~~mermaid
 flowchart TD
-    A["HTTP request"] --> B["Extract và parse JWT"]
-    B --> C["Chọn issuer / kid / key"]
-    C --> D["Verify HMAC hoặc chữ ký"]
+    A["HTTP request"] --> B["Extract and parse JWT"]
+    B --> C["Select issuer / kid / key"]
+    C --> D["Verify HMAC or signature"]
     D --> E["Validate issuer, audience, time, profile"]
-    E --> F["Tạo verified principal"]
+    E --> F["Create verified principal"]
     F --> G["Authorization policy"]
     G --> H["Business operation"]
-    C -. "Cache miss / rotation" .-> K["JWKS hoặc Key Provider"]
+    C -. "Cache miss / rotation" .-> K["JWKS or Key Provider"]
     K --> C
 ~~~
 
-### 2.2. Chi phí phát hành và xác minh khác nhau
+### 2.2. Issuance Cost and Verification Cost Differ
 
-| Vị trí | Công việc | Tần suất điển hình |
+| Location | Work | Typical Frequency |
 | --- | --- | --- |
-| Authorization Server | Xác minh grant, tạo claims, ký token | Khi phát hành hoặc refresh token |
-| Resource Server | Parse, chọn khóa, xác minh chữ ký/MAC và claims | Mỗi request mang access token, trừ khi có cache phù hợp |
-| JWKS/key provider | Phân phối khóa xác minh | Khi khởi động, hết cache hoặc phát hiện key ID mới |
-| Policy/data provider | Kiểm tra quyền và trạng thái nghiệp vụ | Theo request hoặc theo cache/policy |
+| Authorization Server | Validate grant, build claims, sign token | On token issuance or refresh |
+| Resource Server | Parse, select key, verify signature/MAC and claims | On each request carrying an access token, unless appropriately cached |
+| JWKS/key provider | Distribute verification keys | On startup, cache expiration, or encountering a new key ID |
+| Policy/data provider | Check permissions and business state | Per request or per cache/policy |
 
-Với hệ thống phát hành token ít nhưng xác minh rất nhiều, hiệu năng verify thường quan trọng hơn hiệu năng sign. Với hệ thống phát hành assertion liên tục hoặc có nhiều client, chi phí sign cũng có thể trở thành nút thắt.
+In systems that issue few tokens but verify very frequently, verification performance is typically more critical than signing performance. In systems that continuously issue assertions or serve many clients, signing cost can also become a bottleneck.
 
-### 2.3. Không phải request nào cũng cần xác minh lại theo cùng một cách
+### 2.3. Not Every Request Needs Re-verification in the Same Way
 
-Mặc định an toàn phổ biến là xác minh chữ ký trên mỗi request. Có thể cache kết quả xác minh hoặc principal trong một số kiến trúc, nhưng cache phải được giới hạn bởi:
+A common secure default is verifying the signature on every request. Verification results or principals can be cached in certain architectures, but the cache must be bounded by:
 
-- Thời hạn token.
-- Khả năng thu hồi token hoặc khóa.
-- Thay đổi trạng thái tài khoản/quyền.
-- Audience, issuer và token profile.
-- Rủi ro replay hoặc sender constraint.
+- Token lifetime.
+- Token or key revocation capability.
+- Changes in account/permission state.
+- Audience, issuer, and token profile.
+- Replay risk or sender constraint.
 
-Không bỏ xác minh chỉ để tăng throughput. Nếu dùng cache verified token, phải đánh giá chính xác thời gian cửa sổ mà token bị thu hồi hoặc khóa bị thay đổi vẫn có thể được chấp nhận.
+Do not skip verification solely to increase throughput. If caching verified tokens, you must accurately evaluate the window during which a revoked token or rotated key could still be accepted.
 
-## 3. HMAC, RSA, ECDSA và EdDSA khác nhau ở đâu?
+## 3. How Do HMAC, RSA, ECDSA, and EdDSA Differ?
 
 ### 3.1. HMAC (HS256, HS384, HS512)
 
-HMAC là cơ chế MAC đối xứng. Issuer và mọi verifier đều giữ cùng một secret:
+HMAC is a symmetric MAC mechanism. The issuer and every verifier hold the same secret:
 
 ~~~text
 signature = HMAC(hash_function, secret_key, signing_input)
 ~~~
 
-Đặc điểm:
+Characteristics:
 
-- Phép tính thường rất nhanh, đặc biệt với HMAC-SHA-256 trên CPU và thư viện được tối ưu.
-- Kích thước MAC cố định theo hàm băm: HS256 là 32 byte, HS384 là 48 byte, HS512 là 64 byte.
-- Xác minh và ký đều cần cùng secret.
-- Mọi verifier giữ secret cũng có khả năng phát hành token giả nếu bị xâm nhập.
-- Secret phải có entropy và kích thước tối thiểu theo JWA.
+- Computation is typically very fast, especially with HMAC-SHA-256 on optimized CPUs and libraries.
+- MAC size is fixed by the hash function: HS256 is 32 bytes, HS384 is 48 bytes, HS512 is 64 bytes.
+- Both verification and signing require the same secret.
+- Any verifier holding the secret can also forge tokens if compromised.
+- The secret must have sufficient entropy and minimum length per JWA.
 
-HMAC thường có chi phí mật mã thấp, nhưng chi phí phân phối secret và phạm vi ảnh hưởng có thể cao trong hệ thống nhiều resource server hoặc nhiều tổ chức.
+HMAC typically has low cryptographic cost, but secret distribution cost and blast radius can be high in systems with many resource servers or multiple organizations.
 
-### 3.2. RSA (RS256, PS256 và các biến thể)
+### 3.2. RSA (RS256, PS256, and Variants)
 
-RSA dùng cặp khóa private/public. Issuer ký bằng private key; resource server xác minh bằng public key.
+RSA uses a private/public key pair. The issuer signs with the private key; the resource server verifies with the public key.
 
-Đặc điểm:
+Characteristics:
 
-- RS256 dùng RSASSA-PKCS1-v1_5 với SHA-256.
-- PS256 dùng RSASSA-PSS với SHA-256 theo tham số JOSE quy định.
-- Chữ ký có độ dài bằng kích thước modulus RSA.
-- RSA-2048 tạo chữ ký 256 byte; RSA-3072 tạo chữ ký 384 byte; RSA-4096 tạo chữ ký 512 byte.
-- Xác minh RSA với public exponent phổ biến 65537 thường có thể rất hiệu quả; ký bằng private key thường đắt hơn verify.
-- RSA có độ tương thích rộng, nhưng chữ ký lớn hơn đáng kể so với HMAC, ECDSA P-256 và Ed25519.
+- RS256 uses RSASSA-PKCS1-v1_5 with SHA-256.
+- PS256 uses RSASSA-PSS with SHA-256 per JOSE-specified parameters.
+- Signature length equals the RSA modulus size.
+- RSA-2048 produces a 256-byte signature; RSA-3072 produces a 384-byte signature; RSA-4096 produces a 512-byte signature.
+- RSA verification with the common public exponent 65537 can often be very efficient; signing with the private key is typically more expensive than verifying.
+- RSA has broad compatibility, but its signatures are significantly larger than HMAC, ECDSA P-256, and Ed25519.
 
-RS256 và PS256 không phải cùng một thuật toán chỉ vì đều dùng RSA và SHA-256. Verifier phải allowlist đúng thuật toán đã thỏa thuận. Hỗ trợ PS256 có thể khác nhau giữa thư viện và hệ thống cũ.
+RS256 and PS256 are not the same algorithm simply because both use RSA and SHA-256. The verifier must allowlist the exact agreed-upon algorithm. PS256 support may vary across libraries and legacy systems.
 
 ### 3.3. ECDSA (ES256, ES384, ES512)
 
-ECDSA dùng đường cong elliptic. Trong JOSE:
+ECDSA uses elliptic curves. In JOSE:
 
-- ES256 dùng P-256 và SHA-256.
-- ES384 dùng P-384 và SHA-384.
-- ES512 dùng P-521 và SHA-512.
+- ES256 uses P-256 and SHA-256.
+- ES384 uses P-384 and SHA-384.
+- ES512 uses P-521 and SHA-512.
 
-Đặc điểm:
+Characteristics:
 
-- Kích thước chữ ký nhỏ hơn RSA ở mức bảo mật tương đương thường được so sánh.
-- ES256 có chữ ký JOSE dài đúng 64 byte: 32 byte R nối với 32 byte S.
-- ES384 có chữ ký 96 byte; ES512 có chữ ký 132 byte.
-- Một số API mật mã cấp thấp biểu diễn chữ ký ECDSA theo ASN.1 DER; JWS yêu cầu biểu diễn cố định R || S. Thư viện JOSE phải chuyển đổi đúng định dạng.
-- Tốc độ sign/verify phụ thuộc đường cong, thư viện, phần cứng và provider.
-- Việc tạo chữ ký cần nonce ECDSA an toàn; tái sử dụng hoặc sinh nonce sai có thể làm lộ private key.
+- Signature size is smaller than RSA at commonly compared equivalent security levels.
+- ES256 has a JOSE signature length of exactly 64 bytes: 32 bytes of R concatenated with 32 bytes of S.
+- ES384 has a 96-byte signature; ES512 has a 132-byte signature.
+- Some low-level cryptographic APIs represent ECDSA signatures in ASN.1 DER; JWS requires the fixed R || S representation. The JOSE library must convert the format correctly.
+- Sign/verify speed depends on the curve, library, hardware, and provider.
+- Signature generation requires a secure ECDSA nonce; reusing or improperly generating a nonce can leak the private key.
 
-ECDSA hấp dẫn khi cần chữ ký gọn, nhưng phải kiểm tra chất lượng triển khai, hỗ trợ curve và xử lý định dạng chữ ký trong thư viện.
+ECDSA is attractive when compact signatures are needed, but you must verify implementation quality, curve support, and signature format handling in the library.
 
-### 3.4. EdDSA (Ed25519 và Ed448)
+### 3.4. EdDSA (Ed25519 and Ed448)
 
-JOSE định nghĩa thuật toán EdDSA qua RFC 8037. Các lựa chọn thường gặp là Ed25519 và Ed448.
+JOSE defines the EdDSA algorithm via RFC 8037. Common choices are Ed25519 and Ed448.
 
-Đặc điểm:
+Characteristics:
 
-- Ed25519 dùng public key 32 byte và chữ ký 64 byte.
-- Ed448 dùng public key 57 byte và chữ ký 114 byte.
-- EdDSA có chữ ký kích thước cố định, không cần biểu diễn R/S theo định dạng DER.
-- Ed25519 có quy trình ký xác định, tránh yêu cầu sinh nonce ngẫu nhiên theo cách ECDSA truyền thống.
-- EdDSA thường có hiệu năng phần mềm tốt và chữ ký gọn, nhưng hiệu năng cụ thể vẫn phụ thuộc thư viện/provider và nền tảng.
-- Hỗ trợ EdDSA trên hệ sinh thái cũ hoặc HSM/provider nhất định có thể chưa đồng đều như RSA.
+- Ed25519 uses a 32-byte public key and a 64-byte signature.
+- Ed448 uses a 57-byte public key and a 114-byte signature.
+- EdDSA has fixed-size signatures and does not require DER-formatted R/S representation.
+- Ed25519 has a deterministic signing procedure, avoiding the random nonce generation requirement of traditional ECDSA.
+- EdDSA typically offers strong software performance and compact signatures, though actual performance still depends on the library/provider and platform.
+- EdDSA support on legacy ecosystems or certain HSMs/providers may not be as uniform as RSA.
 
-Trong JOSE, tên thuật toán là `EdDSA`; loại curve được xác định qua khóa. Không tự giả định mọi thư viện hỗ trợ mọi biến thể EdDSA.
+In JOSE, the algorithm name is `EdDSA`; the curve type is determined by the key. Do not assume every library supports every EdDSA variant.
 
-## 4. So sánh chi phí xác minh và ký
+## 4. Comparing Verification and Signing Costs
 
-### 4.1. Xu hướng tổng quát
+### 4.1. General Trends
 
-Bảng dưới đây mô tả xu hướng thường gặp, không phải thứ hạng hiệu năng cố định:
+The table below describes common trends, not a fixed performance ranking:
 
-| Thuật toán | Chi phí verify thường gặp | Chi phí sign thường gặp | Kích thước chữ ký |
+| Algorithm | Typical Verify Cost | Typical Sign Cost | Signature Size |
 | --- | --- | --- | --- |
-| HS256 | Rất thấp | Rất thấp | 32 byte |
-| HS384 | Thấp | Thấp | 48 byte |
-| HS512 | Thấp; xử lý nhiều byte hơn HS256 | Thấp; xử lý nhiều byte hơn HS256 | 64 byte |
-| RS256 | Thường khá hiệu quả với public exponent phổ biến | Cao hơn verify đáng kể trong nhiều triển khai | Theo modulus: 256 byte ở RSA-2048 |
-| PS256 | Cùng họ chi phí RSA; tùy triển khai PSS | Thường đắt hơn verify | Theo modulus: 256 byte ở RSA-2048 |
-| ES256 | Phụ thuộc tối ưu P-256; thường ở mức vừa | Phụ thuộc thư viện và nonce generation | 64 byte |
-| ES384 | Thường đắt hơn ES256 do curve lớn hơn | Thường đắt hơn ES256 | 96 byte |
-| ES512 | Curve P-521 có thể tốn CPU hơn đáng kể | Có thể tốn CPU hơn ES256/ES384 | 132 byte |
-| EdDSA / Ed25519 | Thường hiệu quả trong phần mềm hiện đại | Thường hiệu quả trong phần mềm hiện đại | 64 byte |
-| EdDSA / Ed448 | Thường nặng hơn Ed25519 | Thường nặng hơn Ed25519 | 114 byte |
+| HS256 | Very low | Very low | 32 bytes |
+| HS384 | Low | Low | 48 bytes |
+| HS512 | Low; processes more bytes than HS256 | Low; processes more bytes than HS256 | 64 bytes |
+| RS256 | Often quite efficient with common public exponent | Significantly higher than verify in many implementations | Equal to modulus: 256 bytes for RSA-2048 |
+| PS256 | Same RSA cost family; depends on PSS implementation | Typically more expensive than verify | Equal to modulus: 256 bytes for RSA-2048 |
+| ES256 | Depends on P-256 optimization; typically moderate | Depends on library and nonce generation | 64 bytes |
+| ES384 | Typically more expensive than ES256 due to larger curve | Typically more expensive than ES256 | 96 bytes |
+| ES512 | Curve P-521 can consume noticeably more CPU | Can consume more CPU than ES256/ES384 | 132 bytes |
+| EdDSA / Ed25519 | Typically efficient in modern software | Typically efficient in modern software | 64 bytes |
+| EdDSA / Ed448 | Typically heavier than Ed25519 | Typically heavier than Ed25519 | 114 bytes |
 
-Không thể kết luận “HMAC luôn nhanh nhất” hoặc “Ed25519 luôn nhanh hơn RSA” cho mọi môi trường. Một RSA verifier được tối ưu bằng phần cứng có thể vượt một triển khai ECDSA/EdDSA thiếu tối ưu. Một HSM có thể làm thay đổi hoàn toàn tương quan giữa sign và verify.
+You cannot conclude "HMAC is always fastest" or "Ed25519 is always faster than RSA" for every environment. A hardware-accelerated RSA verifier can outperform an unoptimized ECDSA/EdDSA implementation. An HSM can completely alter the relationship between sign and verify.
 
-### 4.2. Vì sao RSA verify có thể nhanh?
+### 4.2. Why Can RSA Verify Be Fast?
 
-RSA public-key operation thường dùng public exponent nhỏ, phổ biến là 65537. Điều này giúp phép xác minh có thể ít tốn CPU hơn phép ký dùng private exponent. Tuy nhiên:
+RSA public-key operations typically use a small public exponent, commonly 65537. This makes verification less CPU-intensive than signing, which uses the private exponent. However:
 
-- Modulus lớn làm chữ ký dài hơn.
-- Private-key operation có chi phí cao hơn và cần bảo vệ khóa.
-- RSA-3072/4096 tăng kích thước token và chi phí tính toán so với RSA-2048.
-- Hiệu năng phụ thuộc provider, CPU acceleration, HSM và thư viện.
+- Larger moduli result in longer signatures.
+- Private-key operations have higher cost and require key protection.
+- RSA-3072/4096 increases token size and computational cost compared to RSA-2048.
+- Performance depends on the provider, CPU acceleration, HSM, and library.
 
-Nếu RS xác minh nhiều hơn AS ký, RSA có thể là lựa chọn vận hành hợp lý dù chi phí ký cao hơn.
+If the RS verifies far more often than the AS signs, RSA can be a sensible operational choice despite higher signing cost.
 
-### 4.3. Vì sao ECDSA và EdDSA thường có chữ ký nhỏ?
+### 4.3. Why Do ECDSA and EdDSA Typically Have Small Signatures?
 
-ECDSA và EdDSA dựa trên elliptic-curve cryptography. Chúng đạt mức bảo mật thực tế tương đương với khóa ngắn hơn RSA, nên chữ ký và public key thường nhỏ hơn. Điều này có thể giảm:
+ECDSA and EdDSA are based on elliptic-curve cryptography. They achieve comparable practical security with shorter keys than RSA, so signatures and public keys are typically smaller. This can reduce:
 
-- Số byte truyền qua mạng.
-- Kích thước header Authorization.
-- Dung lượng log/trace nếu metadata token được lưu có kiểm soát.
-- Chi phí xử lý tại gateway/proxy có giới hạn header.
+- Bytes transmitted over the network.
+- Authorization header size.
+- Log/trace volume if token metadata is recorded under control.
+- Processing overhead at gateways/proxies with header limits.
 
-Kích thước nhỏ không đồng nghĩa phép verify chắc chắn nhanh hơn. Cần đo cả thời gian CPU và tổng request latency.
+Smaller size does not automatically guarantee faster verification. You need to measure both CPU time and total request latency.
 
-### 4.4. HMAC-SHA-256 so với HS384/HS512
+### 4.4. HMAC-SHA-256 vs. HS384/HS512
 
-HMAC có cấu trúc hiệu quả; thay SHA-256 bằng SHA-384/SHA-512 không nhất thiết làm chi phí tăng theo tỷ lệ kích thước digest. Trên một số CPU, SHA-512 có thể đạt throughput tốt; trên nền tảng khác, SHA-256 có acceleration tốt hơn. HMAC-SHA-256 cũng tạo MAC ngắn hơn.
+HMAC has an efficient construction; replacing SHA-256 with SHA-384/SHA-512 does not necessarily scale cost proportionally to digest size. On some CPUs, SHA-512 can achieve higher throughput; on other platforms, SHA-256 has better acceleration. HMAC-SHA-256 also produces a shorter MAC.
 
-Chọn HS256/384/512 theo profile, yêu cầu an toàn và khả năng tương tác. Không tăng digest chỉ vì nghĩ số bit lớn hơn luôn đem lại lợi ích tổng thể.
+Choose HS256/384/512 based on profile, security requirements, and interoperability. Do not increase digest size merely assuming more bits always yield overall benefits.
 
-### 4.5. So sánh ở cùng chính sách mức an toàn
+### 4.5. Comparing at the Same Security Policy Level
 
-Benchmark chỉ có ý nghĩa khi các lựa chọn đều đáp ứng chính sách mật mã của hệ thống. Không so một khóa RSA quá ngắn hoặc curve không còn được chấp nhận với một cấu hình hiện đại rồi kết luận thuật toán đó nhanh hơn.
+Benchmarks are only meaningful when all candidates satisfy the system's cryptographic policy. Do not compare an undersized RSA key or a deprecated curve against a modern configuration and conclude that algorithm is faster.
 
-Một số ràng buộc JOSE cần nhớ:
+Key JOSE constraints to remember:
 
-- HS256, HS384 và HS512 yêu cầu khóa HMAC tối thiểu lần lượt 256, 384 và 512 bit theo RFC 7518.
-- RSA trong JWA yêu cầu modulus tối thiểu 2048 bit.
-- ES256, ES384 và ES512 gắn với P-256, P-384 và P-521 tương ứng.
-- EdDSA trong JOSE dùng khóa OKP tương ứng với Ed25519 hoặc Ed448.
+- HS256, HS384, and HS512 require minimum HMAC key sizes of 256, 384, and 512 bits respectively per RFC 7518.
+- RSA in JWA requires a minimum modulus of 2048 bits.
+- ES256, ES384, and ES512 are bound to P-256, P-384, and P-521 respectively.
+- EdDSA in JOSE uses OKP keys corresponding to Ed25519 or Ed448.
 
-Độ dài digest, kích thước khóa, kích thước chữ ký và mức an toàn mật mã là những đại lượng khác nhau. Hãy xác định trước thuật toán/parameter set được chính sách chấp nhận, sau đó benchmark các lựa chọn hợp lệ. Không giảm kích thước khóa hoặc chọn curve yếu hơn chỉ để tăng số verify mỗi giây.
+Digest length, key size, signature size, and cryptographic security level are distinct quantities. Define the policy-approved algorithms/parameter sets first, then benchmark valid options. Never shrink key sizes or pick weaker curves solely to increase verifications per second.
 
-## 5. Kích thước chữ ký ảnh hưởng đến token và mạng
+## 5. Signature Size Affects Tokens and Networks
 
-### 5.1. Kích thước sau Base64url
+### 5.1. Size After Base64url
 
-Chữ ký trong JWT compact được Base64url-encode. Base64url làm tăng kích thước khoảng một phần ba so với byte gốc, trừ các chi tiết padding được lược bỏ.
+The signature in a compact JWT is Base64url-encoded. Base64url increases size by roughly one-third over the raw bytes, aside from omitted padding details.
 
-| Chữ ký | Byte gốc | Ký tự Base64url gần đúng |
+| Signature | Raw Bytes | Approximate Base64url Characters |
 | --- | ---: | ---: |
 | HS256 | 32 | 43 |
 | HS384 | 48 | 64 |
@@ -221,375 +221,375 @@ Chữ ký trong JWT compact được Base64url-encode. Base64url làm tăng kíc
 | ES384 | 96 | 128 |
 | Ed448 | 114 | 152 |
 | ES512 | 132 | 176 |
-| RS256 với RSA-2048 | 256 | 342 |
-| RS256 với RSA-3072 | 384 | 512 |
-| RS256 với RSA-4096 | 512 | 683 |
+| RS256 with RSA-2048 | 256 | 342 |
+| RS256 with RSA-3072 | 384 | 512 |
+| RS256 with RSA-4096 | 512 | 683 |
 
-Đây chỉ là độ dài phần chữ ký, chưa bao gồm protected header, payload và hai dấu chấm phân cách. Kích thước thực tế còn phụ thuộc claims và header.
+This is only the signature portion, excluding the protected header, payload, and two dot separators. Actual size also depends on claims and header.
 
-### 5.2. Chi phí lặp lại trên mỗi request
+### 5.2. Repeated Cost Per Request
 
-Nếu mỗi request gửi token trong Authorization header, kích thước token được truyền lặp lại:
+If every request sends the token in the Authorization header, the token size is transmitted repeatedly:
 
 ~~~text
 extra_bytes_per_second =
     extra_token_bytes * authenticated_requests_per_second
 ~~~
 
-Ví dụ, nếu một chữ ký RSA-2048 làm token lớn hơn khoảng 250 byte so với một chữ ký 64 byte, ở mức 10.000 request/giây, lượng dữ liệu tăng thêm có thể xấp xỉ 2,5 MB/giây trước overhead của HTTP/TLS. Đây là phép tính minh họa; chênh lệch token thực tế phụ thuộc header, payload và thuật toán so sánh.
+For example, if an RSA-2048 signature makes the token roughly 250 bytes larger than a 64-byte signature, at 10,000 requests/second, the extra data can be approximately 2.5 MB/second before HTTP/TLS overhead. This is an illustrative calculation; actual token difference depends on header, payload, and the compared algorithms.
 
-Kích thước token lớn còn có thể:
+Large token sizes can also:
 
-- Tăng băng thông và chi phí truyền qua gateway.
-- Tăng số packet hoặc ảnh hưởng compression/record framing.
-- Chạm giới hạn header của reverse proxy, CDN hoặc API gateway.
-- Tăng bộ nhớ tạm khi parse request.
-- Làm request log dài hơn nếu hệ thống cấu hình sai và ghi token.
+- Increase bandwidth and gateway transfer costs.
+- Increase packet counts or affect compression/record framing.
+- Hit header limits on reverse proxies, CDNs, or API gateways.
+- Increase temporary memory usage during request parsing.
+- Lengthen request logs if the system is misconfigured and logs tokens.
 
-Không đánh giá thuật toán chỉ theo CPU nếu hệ thống bị giới hạn bởi mạng hoặc kích thước header.
+Do not evaluate algorithms solely on CPU if the system is constrained by network or header size.
 
-## 6. Phân phối khóa và kiến trúc nhiều resource server
+## 6. Key Distribution and Multi-Resource-Server Architectures
 
-### 6.1. HMAC: verify nhanh nhưng chia sẻ quyền ký
+### 6.1. HMAC: Fast Verification, Shared Signing Authority
 
-Với HS256/384/512, mọi verifier cần cùng secret với issuer. Nếu có 30 resource server, secret phải được phân phối và bảo vệ ở nhiều nơi.
+With HS256/384/512, every verifier needs the same secret as the issuer. If there are 30 resource servers, the secret must be distributed and protected in many places.
 
-Hệ quả:
+Consequences:
 
-- Mỗi verifier bị xâm nhập có thể làm lộ khả năng ký token.
-- Rotation cần cập nhật secret ở mọi nơi.
-- Khó giới hạn phạm vi ảnh hưởng theo từng API.
-- Việc cấp secret cho bên thứ ba có nghĩa cấp khả năng phát hành token.
+- Any compromised verifier exposes the ability to sign tokens.
+- Rotation requires updating the secret everywhere.
+- Hard to limit blast radius per API.
+- Giving the secret to a third party means granting token issuance capability.
 
-Vì vậy, HMAC có thể phù hợp cho hệ thống nhỏ, miền tin cậy khép kín hoặc một số trường hợp service nội bộ, nhưng cần cân nhắc kỹ khi có nhiều verifier độc lập.
+Therefore, HMAC can fit small systems, closed trust domains, or certain internal service cases, but requires careful consideration when there are many independent verifiers.
 
-### 6.2. RSA, ECDSA và EdDSA: private key tập trung
+### 6.2. RSA, ECDSA, and EdDSA: Centralized Private Key
 
-Với chữ ký bất đối xứng:
+With asymmetric signatures:
 
-- AS giữ private key để ký.
-- RS giữ public key để xác minh.
-- Public key có thể phân phối qua JWKS.
-- Một RS bị xâm nhập không tự có quyền ký token mới nếu chỉ giữ public key.
-- Có thể tách quyền phát hành và quyền xác minh.
+- The AS holds the private key for signing.
+- The RS holds the public key for verification.
+- Public keys can be distributed via JWKS.
+- A compromised RS does not automatically gain the ability to sign new tokens if it only holds public keys.
+- Issuance authority and verification authority can be separated.
 
-Đổi lại, cần vận hành JWKS, cache, key ID, rotation, metadata và xử lý khi khóa mới chưa được phân phối.
+In return, you must operate JWKS, caching, key IDs, rotation, metadata, and handling when a new key has not yet propagated.
 
-### 6.3. Chi phí JWKS không phải chi phí verify chữ ký
+### 6.3. JWKS Cost Is Not Signature Verification Cost
 
-Nếu mỗi request tải JWKS, độ trễ mạng sẽ lấn át chi phí mật mã. Thực tế nên:
+If every request fetches JWKS, network latency will dwarf cryptographic cost. In practice, you should:
 
-- Cache JWKS theo issuer.
-- Chọn public key bằng `kid` sau khi xác định issuer tin cậy.
-- Chỉ refresh khi cache hết hạn hoặc gặp key ID chưa biết, có cooldown.
-- Giới hạn timeout, kích thước response và tần suất refresh.
-- Không lấy JWKS URI từ token header không tin cậy.
-- Không bỏ qua verify khi JWKS endpoint tạm thời lỗi và không có khóa cache tin cậy.
+- Cache JWKS per issuer.
+- Select the public key by `kid` after identifying a trusted issuer.
+- Refresh only when the cache expires or an unknown key ID is encountered, with a cooldown.
+- Bound timeouts, response sizes, and refresh frequency.
+- Never fetch a JWKS URI from an untrusted token header.
+- Never skip verification when the JWKS endpoint temporarily fails and no trusted cached key exists.
 
-Benchmark phải ghi rõ JWKS cache hit hay miss. Trộn cả hai vào một con số sẽ làm sai kết luận về hiệu năng thuật toán.
+Benchmarks must state whether they measure JWKS cache hits or misses. Mixing both into one number will skew conclusions about algorithm performance.
 
-## 7. So sánh theo từng tiêu chí vận hành
+## 7. Comparison by Operational Criteria
 
-| Tiêu chí | HMAC | RSA | ECDSA | EdDSA |
+| Criterion | HMAC | RSA | ECDSA | EdDSA |
 | --- | --- | --- | --- | --- |
-| Loại khóa | Secret đối xứng | Private/public | Private/public | Private/public |
-| Quyền ký ở verifier | Có | Không nếu chỉ giữ public key | Không nếu chỉ giữ public key | Không nếu chỉ giữ public key |
-| Chi phí verify | Thường rất thấp | Thường hiệu quả với public exponent phổ biến | Phụ thuộc curve/provider | Thường hiệu quả trong phần mềm hiện đại |
-| Kích thước chữ ký | 32/48/64 byte | Bằng modulus | 64/96/132 byte | 64 byte Ed25519; 114 byte Ed448 |
-| Phân phối khóa | Phải phân phối secret | Phân phối public key | Phân phối public key | Phân phối public key |
-| Hỗ trợ hệ sinh thái | Rất rộng | Rất rộng | Rộng nhưng cần kiểm tra curve/format | Tốt ở nền tảng hiện đại, cần kiểm tra hệ cũ |
-| Vấn đề đặc thù | Secret compromise và shared signing authority | Token/signature lớn, private operation tốn hơn | Nonce an toàn, DER vs JOSE raw format | Hỗ trợ provider/HSM và curve |
-| Phù hợp thường gặp | Miền tin cậy nhỏ, secret distribution kiểm soát được | Tương tác rộng, hệ thống cần độ tương thích cao | Muốn chữ ký nhỏ và có hỗ trợ P-curve tốt | Nền tảng hiện đại hỗ trợ Ed25519/Ed448 tốt |
+| Key type | Symmetric secret | Private/public | Private/public | Private/public |
+| Signing capability at verifier | Yes | No if holding public key only | No if holding public key only | No if holding public key only |
+| Verification cost | Typically very low | Often efficient with common public exponent | Depends on curve/provider | Typically efficient in modern software |
+| Signature size | 32/48/64 bytes | Equal to modulus | 64/96/132 bytes | 64 bytes Ed25519; 114 bytes Ed448 |
+| Key distribution | Must distribute secret | Distribute public key | Distribute public key | Distribute public key |
+| Ecosystem support | Very broad | Very broad | Broad, but verify curve/format | Good on modern platforms, check legacy systems |
+| Specific concerns | Secret compromise and shared signing authority | Large token/signature, private operation more costly | Secure nonce, DER vs. JOSE raw format | Provider/HSM and curve support |
+| Typical fit | Small trust domain, controlled secret distribution | Broad interoperability, high compatibility needs | Desire small signatures with good P-curve support | Modern platforms with strong Ed25519/Ed448 support |
 
-## 8. Các yếu tố làm benchmark sai lệch
+## 8. Factors That Distort Benchmarks
 
-### 8.1. So sánh thư viện khác nhau
+### 8.1. Comparing Different Libraries
 
-Nếu HMAC được đo bằng thư viện tối ưu còn ECDSA được đo qua một wrapper nhiều tầng, kết quả không phản ánh riêng thuật toán. Nên:
+If HMAC is measured with an optimized library while ECDSA is measured through a multi-layered wrapper, the result does not reflect the algorithm alone. You should:
 
-- Dùng cùng một thư viện JOSE nếu thư viện hỗ trợ các thuật toán cần so sánh.
-- Nếu buộc dùng thư viện khác, ghi rõ phiên bản và cấu hình.
-- Kiểm tra thư viện có dùng native crypto provider hay implementation thuần phần mềm.
-- Không so sánh API sign ở một thư viện với API verify ở thư viện khác mà không kiểm soát khác biệt.
+- Use the same JOSE library if it supports all algorithms under comparison.
+- If forced to use different libraries, document exact versions and configurations.
+- Check whether the library uses a native crypto provider or a pure software implementation.
+- Do not compare the sign API of one library with the verify API of another without controlling for differences.
 
-### 8.2. Đo cả parse và crypto
+### 8.2. Measure Both Parsing and Crypto
 
-Benchmark chỉ đo verify trên signing input có sẵn sẽ bỏ qua parse Base64url, JSON và key selection. Benchmark end-to-end cần bao gồm các bước tương tự request thật. Đồng thời, nên có benchmark riêng cho crypto để phân tích nguyên nhân.
+Benchmarks that only measure verify on a pre-built signing input ignore Base64url parsing, JSON parsing, and key selection. End-to-end benchmarks should include steps matching a real request. At the same time, run separate crypto-only benchmarks for root-cause analysis.
 
-### 8.3. Không parse hoặc nạp khóa trong vòng lặp nếu production không làm vậy
+### 8.3. Do Not Parse or Load Keys Inside the Loop If Production Does Not
 
-Parse PEM, decode JWK, tạo RSA key object hoặc khởi tạo provider trên mỗi request làm tăng chi phí giả tạo. Trong production, khóa thường được parse một lần rồi tái sử dụng; JWKS được cache.
+Parsing PEM, decoding JWK, instantiating RSA key objects, or initializing providers on every request adds artificial overhead. In production, keys are typically parsed once and reused; JWKS is cached.
 
-Ngược lại, không loại bỏ hoàn toàn chi phí key rotation/JWKS refresh nếu production có nhiều issuer và thường xuyên thay khóa. Hãy đo riêng cold-start và cache miss.
+Conversely, do not completely omit key rotation/JWKS refresh costs if production has many issuers and frequent rotations. Measure cold-start and cache misses separately.
 
-### 8.4. Token và payload phải đại diện cho dữ liệu thật
+### 8.4. Tokens and Payloads Must Represent Real Data
 
-Payload 100 byte và payload 8 KB có chi phí parse, Base64url và truyền tải khác nhau. Benchmark cần dùng:
+A 100-byte payload and an 8 KB payload have different parsing, Base64url, and transport costs. Benchmarks need to use:
 
-- Kích thước header gần thực tế.
-- Số lượng claims tương đương.
-- Kích thước payload trung bình và phân vị lớn.
-- Số issuer/kid tương tự production.
-- Token có đủ claims và profile validation thực tế.
+- Realistic header sizes.
+- Equivalent numbers of claims.
+- Median and high-percentile payload sizes.
+- Production-like numbers of issuers/kids.
+- Tokens with full realistic claims and profile validation.
 
-### 8.5. Bỏ qua authorization và network có thể che nút thắt thật
+### 8.5. Ignoring Authorization and Network Can Hide the Real Bottleneck
 
-Một API có thể tốn nhiều thời gian hơn ở database, policy service, TLS handshake, JSON serialization hoặc downstream call. Nếu verify chỉ chiếm 2% request latency, cải thiện verify 50% chỉ giảm tổng latency khoảng 1% theo định luật Amdahl.
+An API may spend far more time in the database, policy service, TLS handshake, JSON serialization, or downstream calls. If verification accounts for only 2% of request latency, improving verification by 50% reduces total latency by only about 1% per Amdahl's law.
 
-Hãy đo cả riêng từng stage lẫn toàn request trước khi tối ưu.
+Measure both individual stages and full requests before optimizing.
 
-## 9. Phương pháp benchmark phù hợp
+## 9. Proper Benchmarking Methodology
 
-### 9.1. Xây dựng ma trận thử nghiệm
+### 9.1. Building a Test Matrix
 
-Một ma trận cơ bản:
+A baseline matrix:
 
-| Chiều đo | Giá trị nên thử |
+| Dimension | Values to Test |
 | --- | --- |
-| Thuật toán | HS256, RS256, PS256, ES256, ES384, EdDSA/Ed25519 nếu được hỗ trợ |
-| Token size | Nhỏ, trung bình, lớn theo production |
+| Algorithm | HS256, RS256, PS256, ES256, ES384, EdDSA/Ed25519 if supported |
+| Token size | Small, medium, large per production |
 | Key state | Warm key cache, cold start, JWKS refresh |
-| Load | Thấp, tải dự kiến, peak và burst |
-| Concurrency | Một worker, nhiều worker, giới hạn CPU |
-| Runtime | Phiên bản production, provider và cấu hình production |
-| Key source | Key object đã parse, JWKS cache, HSM/KMS nếu dùng |
-| Kết quả | Valid token, invalid signature, wrong issuer/audience, expired |
+| Load | Low, expected load, peak, and burst |
+| Concurrency | Single worker, multi-worker, CPU limits |
+| Runtime | Production version, provider, and production configuration |
+| Key source | Pre-parsed key object, JWKS cache, HSM/KMS if used |
+| Outcome | Valid token, invalid signature, wrong issuer/audience, expired |
 
-Không dùng token sai chữ ký cho toàn bộ benchmark rồi suy ra chi phí xác minh token hợp lệ. Đường xử lý lỗi có thể kết thúc sớm hoặc có hành vi khác.
+Do not use invalid-signature tokens for the entire benchmark and extrapolate the cost of verifying valid tokens. Error paths may short-circuit early or behave differently.
 
-### 9.2. Warm-up và thời gian đo
+### 9.2. Warm-up and Measurement Duration
 
-Đối với runtime có JIT hoặc provider cần khởi tạo:
+For runtimes with JIT or providers requiring initialization:
 
-1. Khởi động tiến trình với cấu hình production.
-2. Nạp khóa và JWKS cache.
-3. Chạy warm-up đủ lâu để ổn định runtime.
-4. Chạy workload trong khoảng thời gian cố định.
-5. Lặp lại nhiều vòng và ghi nhận độ biến thiên.
-6. Đo cold-start riêng, không trộn với warm steady-state.
+1. Start the process with production configuration.
+2. Load keys and populate the JWKS cache.
+3. Run warm-up long enough for the runtime to stabilize.
+4. Run the workload for a fixed duration.
+5. Repeat multiple rounds and record variance.
+6. Measure cold-start separately; do not mix with warm steady-state.
 
-Không dùng một mẫu vài chục lần gọi để kết luận throughput ở tải cao.
+Do not use a sample of a few dozen calls to draw conclusions about high-load throughput.
 
-### 9.3. Chỉ số cần thu thập
+### 9.3. Metrics to Collect
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| Verify latency p50 | Độ trễ điển hình |
-| Verify latency p95/p99 | Đuôi độ trễ dưới tải |
-| Throughput (verify/s) | Số lần xác minh hoàn tất mỗi giây |
-| CPU time/request | Chi phí CPU trung bình cho một lần xác minh |
-| CPU utilization | Mức sử dụng CPU khi tải ổn định |
-| Allocation/GC hoặc memory pressure | Chi phí bộ nhớ và runtime |
-| Token bytes | Kích thước token và header |
-| JWKS cache hit ratio | Mức độ hiệu quả của key cache |
-| Error rate | Tỷ lệ timeout, invalid token và lỗi dependency |
-| Saturation | Điểm mà throughput không tăng nhưng latency tăng |
+| Verify latency p50 | Typical latency |
+| Verify latency p95/p99 | Tail latency under load |
+| Throughput (verify/s) | Completed verifications per second |
+| CPU time/request | Average CPU cost per verification |
+| CPU utilization | CPU usage under steady load |
+| Allocation/GC or memory pressure | Memory and runtime overhead |
+| Token bytes | Token and header size |
+| JWKS cache hit ratio | Effectiveness of key cache |
+| Error rate | Timeout, invalid token, and dependency error rates |
+| Saturation | Point where throughput stops increasing while latency rises |
 
-Phải phân biệt wall-clock latency và CPU time. Một request có thể chờ key provider hoặc scheduler mà không tiêu thụ CPU tương ứng.
+Distinguish wall-clock latency from CPU time. A request may wait on a key provider or scheduler without consuming proportional CPU.
 
-### 9.4. Kiểm soát điều kiện
+### 9.4. Controlling Conditions
 
-- Chạy trên cùng loại CPU, số core, memory và operating system.
-- Ghi lại phiên bản thư viện, crypto provider và cấu hình acceleration.
-- Giữ cùng payload/header và số lượng claims.
-- Tắt debug logging hoặc ghi nhận rõ chi phí logging.
-- Tránh benchmark đồng thời các thuật toán trên cùng CPU nếu chúng tranh chấp tài nguyên.
-- Dùng tải phát sinh ổn định và đo cả khi có burst.
-- Lặp lại nhiều lần và báo khoảng dao động.
-- Kiểm tra kết quả bằng workload end-to-end.
+- Run on identical CPU types, core counts, memory, and operating system.
+- Record library versions, crypto providers, and acceleration configurations.
+- Keep payload/header and claim counts constant.
+- Disable debug logging or explicitly account for logging cost.
+- Avoid benchmarking algorithms concurrently on the same CPU if they contend for resources.
+- Use steady load generation and also test bursts.
+- Repeat multiple times and report variance ranges.
+- Validate findings with an end-to-end workload.
 
-## 10. Ví dụ tính tải và năng lực xác minh
+## 10. Example Load and Verification Capacity Calculation
 
-Giả sử hệ thống có:
+Suppose a system has:
 
-- 8.000 request được bảo vệ mỗi giây ở mức tải thông thường.
-- 20.000 request/giây ở peak.
-- Mỗi request cần xác minh một access token.
-- Mục tiêu sử dụng CPU cho verify không vượt quá 20% tổng CPU capacity.
+- 8,000 protected requests per second under normal load.
+- 20,000 requests/second at peak.
+- Each request requires verifying one access token.
+- Target CPU utilization for verification does not exceed 20% of total CPU capacity.
 
-Nếu benchmark trên đúng phần cứng cho biết một core xử lý được V lần verify/giây trong điều kiện tải đại diện, số core lý thuyết tối thiểu cho verify ở peak là:
+If a benchmark on the exact hardware shows one core handles V verifications/second under representative load, the theoretical minimum cores for verification at peak is:
 
 ~~~text
 required_cores = peak_verify_rate / (V * target_utilization)
 ~~~
 
-Ví dụ giả định, nếu benchmark cho V = 5.000 verify/s/core:
+For an illustrative example, if the benchmark gives V = 5,000 verify/s/core:
 
 ~~~text
-required_cores = 20.000 / (5.000 * 0.20)
+required_cores = 20,000 / (5,000 * 0.20)
                = 20 cores
 ~~~
 
-Đây chỉ là phép tính năng lực cho phần verify, chưa bao gồm parse, HTTP, authorization, database, GC, hệ điều hành và headroom. Trong thực tế cần dự phòng burst, p99 latency, rolling deployment và node failure.
+This is only the capacity calculation for the verification step, excluding parsing, HTTP, authorization, database, GC, OS overhead, and headroom. In practice, you must provision for bursts, p99 latency, rolling deployments, and node failures.
 
-### 10.1. Không lấy một con số benchmark làm cam kết production
+### 10.1. Do Not Treat a Single Benchmark Number as a Production Guarantee
 
-Throughput thực tế giảm khi:
+Actual throughput drops when:
 
-- Payload lớn hơn.
-- Nhiều issuer/kid làm cache kém hiệu quả.
-- Có JWKS refresh hoặc HSM call.
-- CPU bị tranh chấp bởi request nghiệp vụ.
-- Token invalid tạo đường xử lý khác.
-- TLS, network và authorization dependency tăng độ trễ.
+- Payloads are larger.
+- Many issuers/kids reduce cache efficiency.
+- JWKS refreshes or HSM calls occur.
+- CPU is contended by business requests.
+- Invalid tokens trigger different code paths.
+- TLS, network, and authorization dependencies add latency.
 
-Benchmark chỉ là dữ liệu để sizing và so sánh trong cùng điều kiện. Cần load test trên staging gần production và theo dõi sau triển khai.
+Benchmarks are solely data for sizing and relative comparison under controlled conditions. You must load-test in production-like staging and monitor after deployment.
 
-## 11. Tối ưu đường xác minh mà không giảm bảo mật
+## 11. Optimizing the Verification Path Without Reducing Security
 
-### 11.1. Nạp và tái sử dụng khóa
+### 11.1. Loading and Reusing Keys
 
-- Parse public key/JWK một lần khi nạp JWKS.
-- Cache key object theo issuer và kid.
-- Dùng cấu trúc cache thread-safe phù hợp.
-- Không parse lại PEM/JWK trên mỗi request.
-- Có giới hạn bộ nhớ và quy tắc eviction không xóa khóa đang cần xác minh.
-- Hỗ trợ rotation và invalidation rõ ràng.
+- Parse public keys/JWKs once when loading JWKS.
+- Cache key objects by issuer and kid.
+- Use an appropriate thread-safe cache structure.
+- Do not re-parse PEM/JWK on every request.
+- Enforce memory bounds and eviction rules that do not evict keys currently needed for verification.
+- Support explicit rotation and invalidation.
 
-### 11.2. Tránh network call trên mỗi request
+### 11.2. Avoiding Per-Request Network Calls
 
-JWKS, introspection và revocation lookup đều có thể tạo network latency. Cần lựa chọn mô hình theo yêu cầu thu hồi:
+JWKS, introspection, and revocation lookups can all introduce network latency. Choose a model matching revocation requirements:
 
-- JWT tự xác minh với public key cache có độ trễ thấp.
-- Introspection khi cần trạng thái tập trung và chấp nhận network dependency.
-- Denylist/event propagation cho các trường hợp thu hồi chọn lọc.
-- Cache trạng thái có TTL được giới hạn theo threat model.
+- Self-verified JWTs with public key caching provide low latency.
+- Introspection when centralized state is required and the network dependency is acceptable.
+- Denylist/event propagation for selective revocation cases.
+- State caching with a TTL bounded by the threat model.
 
-Không đánh đổi khả năng thu hồi tức thì mà nghiệp vụ yêu cầu chỉ để loại bỏ một network call.
+Do not trade away immediate revocation required by the business just to eliminate a network call.
 
-### 11.3. Giữ validation đầy đủ
+### 11.3. Keeping Full Validation Intact
 
-Không bỏ qua các kiểm tra issuer, audience, expiration, not-before, token type hoặc scope để tăng tốc. Hãy tối ưu implementation:
+Do not skip issuer, audience, expiration, not-before, token type, or scope checks to gain speed. Optimize the implementation instead:
 
-- Dùng allowlist thuật toán cố định.
-- Chọn issuer từ cấu hình/tenant mapping tin cậy.
-- Giới hạn kích thước token.
-- Dùng thư viện JOSE đã được đánh giá.
-- Tránh parse payload nhiều lần.
-- Chỉ tạo principal với claims cần thiết.
-- Tách crypto verification metrics khỏi authorization metrics.
+- Use a fixed algorithm allowlist.
+- Select the issuer from trusted configuration/tenant mapping.
+- Bound token size.
+- Use an evaluated JOSE library.
+- Avoid parsing the payload multiple times.
+- Build the principal with only needed claims.
+- Separate crypto verification metrics from authorization metrics.
 
-### 11.4. Xử lý invalid token hiệu quả
+### 11.4. Handling Invalid Tokens Efficiently
 
-Token sai định dạng hoặc chữ ký sai có thể bị gửi hàng loạt để tiêu thụ CPU. Cần:
+Malformed tokens or invalid signatures can be sent in bulk to consume CPU. You should:
 
-- Giới hạn kích thước header/token.
-- Giới hạn số request và áp dụng rate limit theo client/IP ở tầng phù hợp.
-- Không thực hiện JWKS refresh vô hạn khi kid lạ.
-- Có timeout và circuit breaker cho dependency.
-- Trả lỗi tổng quát, không tiết lộ chi tiết khóa.
-- Theo dõi tỷ lệ invalid signature và bất thường.
+- Bound header/token sizes.
+- Limit request rates and apply per-client/IP rate limiting at the appropriate layer.
+- Avoid unbounded JWKS refreshes on unknown kids.
+- Apply timeouts and circuit breakers for dependencies.
+- Return generic errors without leaking key details.
+- Monitor invalid signature rates and anomalies.
 
-Rate limit không thay thế khóa mạnh, nhưng có thể giảm DoS trực tuyến và lạm dụng API.
+Rate limiting does not replace strong keys, but it can mitigate online DoS and API abuse.
 
-## 12. Chọn thuật toán theo kiểu workload
+## 12. Choosing an Algorithm by Workload Type
 
-### 12.1. Hệ thống nhỏ, một miền tin cậy
+### 12.1. Small Systems, Single Trust Domain
 
-HMAC có thể hấp dẫn vì verify/sign nhanh và triển khai đơn giản. Tuy nhiên, mọi service giữ secret đều có quyền ký. Nếu có nhiều API độc lập hoặc ranh giới tổ chức, chi phí quản lý secret có thể lớn hơn lợi ích CPU.
+HMAC can be attractive for fast verify/sign and simple implementation. However, every service holding the secret has signing authority. If there are multiple independent APIs or organizational boundaries, secret management cost may outweigh CPU savings.
 
-### 12.2. Nhiều resource server, AS ký ít
+### 12.2. Many Resource Servers, Infrequent AS Signing
 
-RSA, ECDSA hoặc EdDSA thường phù hợp hơn về phân tách quyền: AS giữ private key, resource server chỉ giữ public key. Nếu ưu tiên tương thích rộng, RSA có thể dễ tích hợp. Nếu ưu tiên chữ ký nhỏ và nền tảng hỗ trợ tốt, ECDSA hoặc EdDSA đáng benchmark.
+RSA, ECDSA, or EdDSA is usually better suited for separation of authority: the AS holds the private key, and resource servers hold only the public key. If broad compatibility is prioritized, RSA may be easier to integrate. If small signatures are prioritized and the platform supports them well, ECDSA or EdDSA is worth benchmarking.
 
-### 12.3. API có throughput rất cao
+### 12.3. Very High-Throughput APIs
 
-Ở tải cao, cần benchmark verify/s trên đúng CPU/provider và token size. HMAC thường có chi phí CPU thấp, RSA verify có thể rất hiệu quả, Ed25519 có thể cho hiệu năng phần mềm tốt. ECDSA phụ thuộc đường cong và implementation. Không chọn theo lý thuyết mà không đo.
+At high load, benchmark verify/s on the exact CPU/provider and token size. HMAC typically has low CPU cost, RSA verify can be very efficient, and Ed25519 can provide strong software performance. ECDSA depends on curve and implementation. Do not choose based on theory without measuring.
 
-### 12.4. Token đi qua gateway hoặc header có giới hạn
+### 12.4. Tokens Traversing Gateways or Constrained Headers
 
-Chữ ký RSA dài có thể làm token vượt giới hạn header hoặc tăng băng thông. ECDSA P-256 và Ed25519 có chữ ký 64 byte, trong khi RSA-2048 là 256 byte. Nếu token size là nút thắt, đây là khác biệt đáng kể.
+Long RSA signatures can push tokens past header limits or increase bandwidth. ECDSA P-256 and Ed25519 have 64-byte signatures, whereas RSA-2048 is 256 bytes. If token size is a bottleneck, this is a significant difference.
 
-### 12.5. HSM hoặc KMS bắt buộc
+### 12.5. Mandatory HSM or KMS
 
-Nếu private key nằm trong HSM/KMS, chi phí ký có thể bị chi phối bởi:
+If the private key resides in an HSM/KMS, signing cost can be dominated by:
 
-- Network round trip đến dịch vụ khóa.
-- Queueing và giới hạn request/giây.
-- Chính sách kiểm soát truy cập.
-- Hỗ trợ thuật toán/curve của HSM.
-- Kích thước batch và khả năng ký song song.
+- Network round trips to the key service.
+- Queueing and requests-per-second limits.
+- Access control policies.
+- HSM algorithm/curve support.
+- Batch size and parallel signing capability.
 
-Hãy đo thời gian end-to-end của thao tác ký qua HSM, không chỉ benchmark thuật toán trong bộ nhớ. Với RS, ES và EdDSA, khả năng hỗ trợ của thiết bị có thể khác nhau đáng kể.
+Measure end-to-end latency of signing via the HSM, not just in-memory algorithm benchmarks. Device support for RS, ES, and EdDSA can vary considerably.
 
-## 13. Ma trận quyết định thực tế
+## 13. Practical Decision Matrix
 
-| Nhu cầu ưu tiên | Lựa chọn nên benchmark trước | Điều cần xác minh |
+| Priority Need | Candidates to Benchmark First | What to Verify |
 | --- | --- | --- |
-| Verify CPU thấp, hệ thống nhỏ và secret distribution kiểm soát được | HS256 | Entropy, phạm vi chia sẻ secret, khả năng rotation |
-| Tương thích rộng với nhiều hệ thống | RS256 | Kích thước token, RSA key size, chi phí verify/sign |
-| Muốn chữ ký ngắn, hỗ trợ P-256 tốt | ES256 | JOSE raw signature format, nonce, provider |
-| Nền tảng hiện đại, Ed25519 được hỗ trợ đầy đủ | EdDSA/Ed25519 | Tương thích JOSE, HSM/provider, interoperability |
-| Policy yêu cầu RSA-PSS | PS256 | Hỗ trợ PSS đồng nhất giữa issuer và verifier |
-| Hệ thống nhiều verifier không được phép ký | Chữ ký bất đối xứng | Private key chỉ ở issuer, public key phân phối an toàn |
-| Token size/header là nút thắt | ES256 hoặc Ed25519 | Mức bảo mật, support, throughput và tổng latency |
+| Low verify CPU, small system, controlled secret distribution | HS256 | Entropy, secret sharing scope, rotation capability |
+| Broad compatibility across diverse systems | RS256 | Token size, RSA key size, verify/sign cost |
+| Short signatures, good P-256 support | ES256 | JOSE raw signature format, nonce, provider |
+| Modern platform, full Ed25519 support | EdDSA/Ed25519 | JOSE compatibility, HSM/provider, interoperability |
+| Policy requires RSA-PSS | PS256 | Uniform PSS support between issuer and verifier |
+| Multi-verifier system where verifiers must not sign | Asymmetric signatures | Private key only at issuer, secure public key distribution |
+| Token size/header is the bottleneck | ES256 or Ed25519 | Security level, support, throughput, and total latency |
 
-Ma trận chỉ gợi ý điểm bắt đầu. Quyết định cuối cùng phải thỏa token profile, thuật toán được các bên hỗ trợ, mức bảo mật, yêu cầu compliance và kết quả đo trong workload thực tế.
+The matrix only suggests starting points. The final decision must satisfy the token profile, algorithms supported by all parties, security level, compliance requirements, and measurement results in real workloads.
 
-## 14. Những sai lầm thường gặp khi tối ưu
+## 14. Common Mistakes When Optimizing
 
-1. **Chỉ benchmark signing:** bỏ qua việc RS xác minh token ở mỗi request.
-2. **Chỉ đo hàm crypto:** không đo parse, key selection, claims validation và network.
-3. **Dùng một token/payload quá nhỏ:** kết quả không đại diện production.
-4. **Nạp khóa trong mỗi vòng lặp:** tạo overhead không có trong đường xử lý tối ưu.
-5. **Bỏ cache JWKS trong benchmark:** trộn chi phí mạng với chi phí verify.
-6. **Bỏ qua cold start và rotation:** bỏ sót spike latency khi deploy hoặc đổi khóa.
-7. **So sánh thư viện không tương đương:** quy kết chênh lệch implementation thành chênh lệch thuật toán.
-8. **Chỉ xem throughput trung bình:** bỏ qua p95/p99 và saturation.
-9. **Chọn HMAC chỉ vì nhanh:** không tính chi phí chia sẻ secret và quyền ký tại mọi verifier.
-10. **Chọn chữ ký nhỏ mà không kiểm tra provider:** thư viện/HSM có thể không hỗ trợ tốt thuật toán.
-11. **Bỏ validation để giảm CPU:** làm thay đổi mô hình bảo mật.
-12. **Cache authorization quá lâu:** token hoặc quyền đã bị thu hồi vẫn được chấp nhận.
-13. **Không đo kích thước header:** token lớn có thể bị gateway từ chối dù crypto nhanh.
-14. **Coi benchmark lab là cam kết capacity:** production còn có downstream, noisy neighbor và burst.
+1. **Benchmarking only signing:** ignoring that the RS verifies tokens on every request.
+2. **Measuring only the crypto function:** omitting parsing, key selection, claims validation, and network.
+3. **Using an overly tiny token/payload:** results do not represent production.
+4. **Loading keys inside every loop:** adds overhead absent from an optimized path.
+5. **Skipping JWKS caching in benchmarks:** mixes network cost with verification cost.
+6. **Ignoring cold start and rotation:** misses latency spikes during deploys or key changes.
+7. **Comparing non-equivalent libraries:** attributing implementation differences to the algorithm.
+8. **Looking only at average throughput:** ignoring p95/p99 and saturation.
+9. **Choosing HMAC solely for speed:** neglecting secret sharing cost and signing authority across all verifiers.
+10. **Choosing small signatures without checking providers:** libraries/HSMs may lack solid support for the algorithm.
+11. **Removing validation to reduce CPU:** alters the security model.
+12. **Caching authorization too long:** revoked tokens or permissions remain accepted.
+13. **Not measuring header size:** large tokens may be rejected by gateways despite fast crypto.
+14. **Treating lab benchmarks as capacity guarantees:** production also has downstream calls, noisy neighbors, and bursts.
 
-## 15. Checklist benchmark và vận hành
+## 15. Benchmark and Operations Checklist
 
-### Chuẩn bị
+### Preparation
 
-- [ ] Xác định tỷ lệ phát hành so với xác minh.
-- [ ] Xác định request/s trung bình, peak và burst.
-- [ ] Chọn thuật toán/profile hợp lệ mà các bên cùng hỗ trợ.
-- [ ] Chuẩn bị token với payload/header gần production.
-- [ ] Dùng đúng CPU, runtime, thư viện và crypto provider.
-- [ ] Parse/nạp khóa theo mô hình production.
+- [ ] Determine the issuance-to-verification ratio.
+- [ ] Determine average, peak, and burst requests/s.
+- [ ] Choose policy-compliant algorithms/profiles supported by all parties.
+- [ ] Prepare tokens with production-like payload/header.
+- [ ] Use exact production CPU, runtime, library, and crypto provider.
+- [ ] Parse/load keys following the production model.
 
-### Đo lường
+### Measurement
 
-- [ ] Đo sign và verify riêng.
-- [ ] Đo crypto-only và end-to-end request.
-- [ ] Đo p50, p95, p99 và throughput.
-- [ ] Đo CPU time/request, CPU utilization và memory.
-- [ ] Đo kích thước token/header và bytes truyền.
-- [ ] Đo warm cache, cold start, JWKS refresh và key rotation.
-- [ ] Đo valid token và invalid token.
-- [ ] Đo tại tải dự kiến, peak, burst và khi dependency lỗi.
+- [ ] Measure sign and verify separately.
+- [ ] Measure crypto-only and end-to-end requests.
+- [ ] Measure p50, p95, p99, and throughput.
+- [ ] Measure CPU time/request, CPU utilization, and memory.
+- [ ] Measure token/header size and bytes transferred.
+- [ ] Measure warm cache, cold start, JWKS refresh, and key rotation.
+- [ ] Measure valid tokens and invalid tokens.
+- [ ] Measure at expected load, peak, burst, and during dependency failures.
 
-### Bảo mật và vận hành
+### Security and Operations
 
-- [ ] Không giảm validation để đạt benchmark tốt hơn.
-- [ ] HMAC secret có entropy đủ mạnh và chỉ phân phối nơi cần.
-- [ ] Với asymmetric, private key được bảo vệ và public key cache an toàn.
-- [ ] Có rotation và xử lý key compromise.
-- [ ] JWKS refresh có timeout, cooldown và giới hạn.
-- [ ] Cache verified result không vượt exp hoặc chính sách thu hồi.
-- [ ] Theo dõi invalid signature, dependency errors và latency tail.
-- [ ] Load test staging trước khi quyết định capacity production.
+- [ ] Do not weaken validation to achieve better benchmark numbers.
+- [ ] HMAC secrets have strong entropy and are distributed only where needed.
+- [ ] For asymmetric keys, private keys are protected and public keys are safely cached.
+- [ ] Key rotation and key compromise handling are in place.
+- [ ] JWKS refresh has timeouts, cooldowns, and bounds.
+- [ ] Cached verified results do not exceed exp or revocation policy.
+- [ ] Monitor invalid signatures, dependency errors, and tail latency.
+- [ ] Load-test staging before finalizing production capacity.
 
-## 16. Kết luận
+## 16. Conclusion
 
-HMAC thường có chi phí xác minh thấp và chữ ký gọn, nhưng mọi verifier giữ secret đều có khả năng ký token. RSA có độ tương thích rộng và verify có thể hiệu quả nhờ public exponent, đổi lại chữ ký lớn và private-key signing tốn kém hơn. ECDSA tạo chữ ký ngắn, nhưng cần triển khai đúng định dạng JOSE và nonce an toàn. EdDSA/Ed25519 thường có hiệu năng phần mềm tốt cùng chữ ký nhỏ, nhưng phải xác minh hỗ trợ của thư viện, provider và HSM.
+HMAC typically offers low verification cost and compact signatures, yet every verifier holding the secret can sign tokens. RSA has broad compatibility and verification can be efficient thanks to the public exponent, at the cost of larger signatures and more expensive private-key signing. ECDSA yields short signatures, but requires proper JOSE format handling and secure nonce generation. EdDSA/Ed25519 often delivers strong software performance alongside small signatures, though library, provider, and HSM support must be verified.
 
-Trong hệ thống có nhiều resource server, xác minh thường lặp lại nhiều hơn phát hành. Vì vậy cần đo verify trên workload thật, tính cả kích thước token, cache JWKS, key rotation, CPU, p99 latency và network. Không có thuật toán nhanh nhất cho mọi môi trường.
+In systems with many resource servers, verification is repeated far more often than issuance. Therefore, measure verification under real-world workloads, accounting for token size, JWKS caching, key rotation, CPU, p99 latency, and network. There is no single fastest algorithm for every environment.
 
-**Hãy chọn thuật toán đáp ứng profile và ranh giới tin cậy trước, sau đó benchmark đường xử lý thực tế để sizing và tối ưu.** Giữ nguyên các kiểm tra bảo mật trong mọi phép đo và không đánh đổi khả năng xác minh đúng để lấy throughput.
+**First select algorithms that satisfy your profile and trust boundaries, then benchmark the realistic processing path to size and optimize.** Keep all security checks intact in every measurement and never trade verification correctness for throughput.
 
-## Tài liệu chuẩn để đọc tiếp
+## Standards for Further Reading
 
-- [RFC 7515 — JSON Web Signature (JWS)](https://www.rfc-editor.org/rfc/rfc7515): signing input và JWS compact.
-- [RFC 7517 — JSON Web Key (JWK)](https://www.rfc-editor.org/rfc/rfc7517): biểu diễn và phân phối khóa.
-- [RFC 7518 — JSON Web Algorithms (JWA)](https://www.rfc-editor.org/rfc/rfc7518): HS*, RS*, PS* và ES* trong JOSE.
-- [RFC 8037 — CFRG Elliptic Curve Diffie-Hellman (ECDH) and Signatures in JOSE](https://www.rfc-editor.org/rfc/rfc8037): EdDSA và OKP key types trong JOSE.
-- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): thuật toán, khóa và xác minh JWT an toàn.
-- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): profile JWT access token.
-- [NIST SP 800-57 Part 1](https://csrc.nist.gov/pubs/sp/800/57/pt1/r5/final): quản lý khóa và mức an toàn mật mã.
+- [RFC 7515 — JSON Web Signature (JWS)](https://www.rfc-editor.org/rfc/rfc7515): signing input and JWS compact serialization.
+- [RFC 7517 — JSON Web Key (JWK)](https://www.rfc-editor.org/rfc/rfc7517): key representation and distribution.
+- [RFC 7518 — JSON Web Algorithms (JWA)](https://www.rfc-editor.org/rfc/rfc7518): HS*, RS*, PS*, and ES* in JOSE.
+- [RFC 8037 — CFRG Elliptic Curve Diffie-Hellman (ECDH) and Signatures in JOSE](https://www.rfc-editor.org/rfc/rfc8037): EdDSA and OKP key types in JOSE.
+- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): algorithms, keys, and secure JWT verification.
+- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): JWT access token profile.
+- [NIST SP 800-57 Part 1](https://csrc.nist.gov/pubs/sp/800/57/pt1/r5/final): key management and cryptographic security strengths.

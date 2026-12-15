@@ -1,303 +1,306 @@
-# Validate access sau migration
+# Validate Access After Migration
 
-## 1. Mục tiêu của việc xác thực truy cập
+## 1. Objectives of Access Validation
 
-Một đợt migration Privileged Access Management (PAM) chưa hoàn tất chỉ vì vault mới đã nhận đủ tài khoản, connector báo healthy hoặc quản trị viên đăng nhập được. Điều cần chứng minh là người và workload hợp lệ vẫn thực hiện được đúng nhiệm vụ được phê duyệt, trong khi quyền dư, đường truy cập cũ và quyền đã hết hạn không còn sử dụng được.
+A Privileged Access Management (PAM) migration wave is not complete just because the new vault holds all accounts, connectors report healthy, or administrators can log in. What must be proven is that valid people and workloads can still perform their exact approved tasks, while excess privileges, legacy access paths, and expired entitlements are no longer usable.
 
-Trong chương Migration, **validate access** là đối chiếu hành vi truy cập quan sát được sau chuyển đổi với thiết kế quyền đích đã được phê duyệt. Đối tượng cần kiểm tra không chỉ là tên role hoặc danh sách group, mà còn gồm quyền hiệu lực tại tài nguyên, điều kiện kích hoạt, credential được sử dụng, phiên đang tồn tại và bằng chứng để truy vết.
+In the Migration chapter, **validate access** means reconciling observed post-transition access behavior against the approved target authorization design. Verification targets not only role names or group lists, but also effective privileges on resources, activation conditions, credentials used, existing sessions, and traceability evidence.
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Xây dựng ma trận kiểm thử từ inventory và chính sách quyền đích.
-- Kiểm tra cả hành vi được phép và hành vi phải bị từ chối.
-- Xác thực luồng quản trị viên, tài khoản dịch vụ, JIT/JEA và break-glass.
-- Phân biệt quyền đã thu hồi trên control plane với quyền thực tế còn dùng được.
-- Lập bộ bằng chứng và tiêu chí go/no-go cho từng đợt migration.
+- Build a test matrix from inventory and target authorization policies.
+- Test both permitted behaviors and behaviors that must be denied.
+- Validate administrator, service account, JIT/JEA, and break-glass flows.
+- Distinguish control-plane revoked privileges from privileges still practically usable.
+- Compile an evidence package and go/no-go criteria for each migration wave.
 
-Tình huống xuyên suốt: doanh nghiệp chuyển từ hệ thống PAM cũ sang PAM mới cho nhóm máy chủ production và một ứng dụng thanh toán. Nhóm vận hành cần SSH qua session broker, workload cần lấy credential qua cơ chế được quản lý, còn nhà cung cấp chỉ được truy cập staging trong cửa sổ bảo trì. Toàn bộ tên người, máy và mã test trong bài là ví dụ giả định.
+Running scenario: an enterprise migrates from a legacy PAM system to a new PAM for production server groups and a payment application. Operations needs SSH via a session broker, workloads need credentials via a managed mechanism, and vendors may access staging only during maintenance windows. All person, machine, and test IDs in this lesson are hypothetical examples.
 
-## 2. Đừng đồng nhất cấu hình đã migrate với quyền đã đúng
+## 2. Do Not Equate Migrated Configuration with Correct Privileges
 
-### 2.1. Bốn lớp cần đối chiếu
+### 2.1. Four Layers to Reconcile
 
-| Lớp | Câu hỏi cần trả lời | Ví dụ bằng chứng |
+| Layer | Question to Answer | Evidence Example |
 |---|---|---|
-| Ý định đã phê duyệt | Ai được làm gì, trên tài nguyên nào, trong điều kiện nào? | Ma trận quyền đích, change request, exception còn hiệu lực |
-| Cấu hình triển khai | Mapping identity, role, group, policy và target có đúng không? | Export cấu hình đã lọc dữ liệu nhạy cảm, phiên bản policy |
-| Quyền hiệu lực | Khi thực hiện hành vi, tài nguyên thực sự cho phép hay từ chối? | Kết quả probe, log xác thực và phân quyền tại target |
-| Kiểm soát và bằng chứng | Truy cập có qua đúng đường, hết hạn đúng lúc và truy vết được không? | Approval, session ID, sự kiện vault, audit tại target |
+| Approved intent | Who may do what, on which resource, under what conditions? | Target entitlement matrix, change request, active exceptions |
+| Deployed configuration | Are identity, role, group, policy, and target mappings accurate? | Sanitized config export, policy revision |
+| Effective privileges | When acting, does the resource actually allow or deny? | Probe results, target auth and authorization logs |
+| Controls and evidence | Does access use the right path, expire on time, and remain traceable? | Approval, session ID, vault events, target audits |
 
-Kiểm tra cấu hình là cần thiết nhưng không thay thế kiểm tra hành vi. Một role trên PAM mới có thể được giới hạn đúng, trong khi tài khoản tại target vẫn nằm trong nhóm quản trị toàn cục. Ngược lại, PAM đã phê duyệt nhưng target chưa nhận mapping mới thì người dùng vẫn không làm được việc.
+Checking configuration is necessary but does not replace behavioral testing. A role on the new PAM may be tightly scoped while the target account still sits in a global admin group. Conversely, PAM approves access yet the target lacks the new mapping, leaving users unable to work.
 
-### 2.2. Quyền đích không nhất thiết bằng quyền cũ
+### 2.2. Target Privileges Do Not Have to Equal Legacy Privileges
 
-Baseline trước migration mô tả hiện trạng; thiết kế quyền đích mô tả trạng thái cần đạt. Nếu hiện trạng có quyền dư và migration đồng thời áp dụng least privilege, việc loại bỏ quyền dư là kết quả mong muốn, không phải lỗi tương thích cần phục hồi.
+The pre-migration baseline describes current state; target authorization design describes desired state. If the current state had excess privileges and migration simultaneously applies least privilege, eliminating excess privilege is a desired outcome, not a compatibility bug to revert.
 
-Vì vậy, mỗi quyền quan trọng cần có phân loại rõ:
+Therefore, each significant privilege needs a clear classification:
 
-- **Giữ tương đương:** tác vụ nghiệp vụ tiếp tục hoạt động với mức quyền tương đương đã phê duyệt.
-- **Thu hẹp:** chỉ còn nhóm tài nguyên, tập lệnh hoặc khoảng thời gian cần thiết.
-- **Thay thế cơ chế:** ví dụ thay mật khẩu tĩnh bằng credential có thời hạn hoặc thay đăng nhập trực tiếp bằng phiên được môi giới.
-- **Loại bỏ:** tài khoản không còn owner, quyền không còn nhu cầu hoặc exception đã hết hạn.
+- **Retain equivalent:** business task continues operating at approved equivalent privilege level.
+- **Narrow:** limited strictly to required resource groups, command sets, or time windows.
+- **Replace mechanism:** e.g., replacing static passwords with time-bounded credentials or direct login with brokered sessions.
+- **Remove:** unowned accounts, unneeded privileges, or expired exceptions.
 
-Nếu một khác biệt chưa có quyết định, kết quả là chưa đủ điều kiện nghiệm thu. Không mặc định coi cấu hình cũ là chuẩn chỉ vì nó từng hoạt động.
+If a discrepancy lacks a decision, it is ineligible for acceptance. Do not treat old config as the standard merely because it used to work.
 
-### 2.3. Quyền hiệu lực phụ thuộc toàn bộ đường đi
+### 2.3. Effective Privileges Depend on the Entire Path
 
-Có thể dùng mô hình tư duy sau:
+Use the following mental model:
 
 ```text
-Identity thực tế + nhóm/role + điều kiện truy cập
-                   ↓
-Quyết định của các điểm kiểm soát trên đường được chọn
-                   ↓
-Quyền mà target gán cho principal hoặc credential được sử dụng
-                   ↓
-Hành vi thực tế: ALLOW / DENY / ERROR
+Actual identity + groups/roles + access conditions
+                   |
+                   v
+Decisions of control points along the selected path
+                   |
+                   v
+Privileges the target assigns to the used principal or credential
+                   |
+                   v
+Actual behavior: ALLOW / DENY / ERROR
 ```
 
-Đây không phải công thức tính quyền chung cho mọi sản phẩm. Các hệ thống có quy tắc kế thừa, explicit deny, session policy và cache khác nhau. Bài học quan trọng là phải kiểm tra đường truy cập thực tế; một policy đúng tại broker không tự bảo vệ được đường kết nối trực tiếp đang bỏ qua broker.
+This is not a universal privilege formula for every product. Systems differ in inheritance rules, explicit denies, session policies, and caching. The key lesson is testing the actual access path; a sound policy at the broker does not protect a direct connection path bypassing the broker.
 
-## 3. Chuẩn bị hợp đồng nghiệm thu trước khi chạy test
+## 3. Prepare the Acceptance Contract Before Running Tests
 
-### 3.1. Chốt phạm vi của từng wave
+### 3.1. Lock Scope for Each Wave
 
-Một wave nên có danh sách identity, workload, target, môi trường và luồng truy cập cụ thể. Ghi cả những tài nguyên chưa được migrate để người kiểm thử không kết luận nhầm rằng toàn bộ hệ thống đã đạt.
+A wave should list specific identities, workloads, targets, environments, and access flows. Record unmigrated resources too so testers do not mistakenly conclude the entire system passed.
 
-Thông tin tối thiểu cho mỗi nhóm kiểm thử:
+Minimum information for each test group:
 
-| Thành phần | Nội dung cần có |
+| Component | Required Content |
 |---|---|
-| Identity | Định danh ổn định, loại human/machine/vendor, owner |
-| Target | Mã tài nguyên, môi trường, tenant hoặc miền quản trị |
-| Hành vi | Đăng nhập, lấy credential, mở phiên, thực hiện tác vụ giới hạn |
-| Điều kiện | MFA, approval, thiết bị, mạng, thời gian, ticket nếu áp dụng |
-| Đường truy cập | Broker, API, connector, luồng trực tiếp được phép hoặc bị cấm |
-| Kết quả mong đợi | ALLOW hoặc DENY, kèm điểm kiểm soát và lý do dự kiến |
-| Hậu điều kiện | Không để lại quyền, token, phiên hoặc dữ liệu test ngoài dự kiến |
-| Bằng chứng | Mã test, correlation ID, log nguồn, mốc thời gian |
+| Identity | Stable identifier, type human/machine/vendor, owner |
+| Target | Resource ID, environment, tenant, or administrative domain |
+| Action | Login, credential fetch, session open, restricted task execution |
+| Conditions | MFA, approval, device, network, time, ticket if applicable |
+| Access path | Broker, API, connector, permitted or forbidden direct flows |
+| Expected result | ALLOW or DENY, with expected control point and reason |
+| Post-conditions | Leave no unexpected privileges, tokens, sessions, or test data |
+| Evidence | Test ID, correlation ID, source logs, timestamps |
 
-Không ghi mật khẩu, private key, recovery code hay access token vào bảng kiểm thử. Dùng mã tham chiếu credential hoặc phiên bản secret do hệ thống cấp; nội dung bí mật không phải bằng chứng nghiệm thu cần lưu.
+Do not record passwords, private keys, recovery codes, or access tokens in test tables. Use credential reference IDs or system-issued secret versions; raw secret content is not acceptance evidence to store.
 
-### 3.2. Chốt các ngưỡng thời gian
+### 3.2. Lock Time Thresholds
 
-Quyền tạm thời và thu hồi thường có độ trễ lan truyền. Trước test cần thống nhất rõ:
+Temporary privileges and revocations often have propagation latency. Agree beforehand on:
 
-- Thời hạn grant JIT và điểm bắt đầu tính thời hạn.
-- Thời gian tối đa cho đồng bộ group, vô hiệu hóa identity hoặc thu hồi grant.
-- Cách xử lý phiên đang mở và token đã phát hành.
-- Độ trễ tối đa để log hoặc bản ghi phiên xuất hiện trong kho bằng chứng.
-- Khoảng quan sát workload sau rotation, restart và chạy lại lịch xử lý.
+- JIT grant duration and when the timer starts.
+- Maximum latency for group sync, identity disabling, or grant revocation.
+- Handling of open sessions and already-issued tokens.
+- Maximum delay for logs or session recordings to appear in the evidence store.
+- Workload observation interval after rotation, restart, and scheduled reruns.
 
-Không lấy thời gian phản hồi của API thu hồi làm thời điểm quyền chắc chắn hết hiệu lực. Cũng không hợp thức hóa mọi độ trễ bằng lý do eventual consistency. Kết quả phải được so với ngưỡng đã chấp thuận cho đúng loại quyền và luồng truy cập.
+Do not take revocation API response time as the moment privileges are guaranteed invalid. Also do not excuse every delay as eventual consistency. Results must be measured against approved thresholds for the exact privilege type and access flow.
 
-### 3.3. Dùng test identity và canary có kiểm soát
+### 3.3. Use Test Identities and Controlled Canaries
 
-Ưu tiên tài khoản kiểm thử đại diện, môi trường thử nghiệm hoặc tài nguyên canary có quyền tương đương. Trên production, chỉ thực hiện probe nằm trong phạm vi đã được phê duyệt và không gây thay đổi nghiệp vụ.
+Prioritize representative test accounts, test environments, or canary resources with equivalent privileges. In production, execute only probes within approved scope that cause no business state changes.
 
-Probe cần chứng minh được hành vi đang kiểm tra. Đọc một trang dashboard không chứng minh người dùng có quyền restart dịch vụ; ngược lại, không cần restart dịch vụ production chỉ để thử quyền nếu có cơ chế kiểm tra quyền được hỗ trợ hoặc target canary tương đương.
+Probes must prove the behavior under test. Reading a dashboard page does not prove a user has service-restart permission; conversely, do not restart a production service just to test permission if supported privilege-inspection mechanisms or equivalent canary targets exist.
 
-Nếu chỉ dùng policy simulation hoặc kiểm tra cấu hình, ghi đó là bằng chứng gián tiếp. Với hành vi rủi ro cao, cần có phương án xác thực tương đương được owner chấp thuận; không gắn nhãn đã kiểm thử thực tế khi chưa thực hiện.
+If using only policy simulation or config checks, label it indirect evidence. For high-risk actions, an owner-approved equivalent verification is needed; do not label something practically tested when it was not executed.
 
-## 4. Xây ma trận từ principal, action, resource và context
+## 4. Build the Matrix from Principal, Action, Resource, and Context
 
-Một test có thể mô tả bằng bộ giá trị:
+A test can be described by the tuple:
 
 ```text
 (principal, action, resource, context, access_path, expected_result)
 ```
 
-Trong đó context chứa các điều kiện như tenant, môi trường, thiết bị, MFA, approval và thời điểm. Chỉ thay một chiều trong từng negative test giúp xác định vì sao truy cập bị từ chối.
+Context holds conditions like tenant, environment, device, MFA, approval, and time. Changing only one dimension per negative test helps isolate why access was denied.
 
-### 4.1. Ma trận minh họa
+### 4.1. Illustrative Matrix
 
-| Test | Principal và điều kiện | Hành vi, tài nguyên | Kỳ vọng |
+| Test | Principal and Context | Action, Resource | Expectation |
 |---|---|---|---|
-| MIG-ACC-001 | Operator A, MFA hợp lệ, JIT đã duyệt | Mở phiên qua broker đến canary production thuộc wave | ALLOW |
-| MIG-ACC-002 | Operator A, chưa có JIT | Mở phiên đến cùng canary | DENY do thiếu grant hợp lệ |
-| MIG-ACC-003 | Operator A, JIT chỉ cấp cho ứng dụng A | Truy cập canary thuộc ứng dụng B | DENY do ngoài scope |
-| MIG-ACC-004 | Vendor V, quyền staging còn hạn | Truy cập canary production | DENY do sai môi trường |
-| MIG-ACC-005 | Workload W, identity và policy hợp lệ | Lấy đúng credential tham chiếu của mình | ALLOW |
-| MIG-ACC-006 | Workload W, identity hợp lệ | Lấy credential của workload khác | DENY do sai scope |
-| MIG-ACC-007 | Identity đã offboard | Thiết lập truy cập mới sau thời gian thu hồi cho phép | DENY |
-| MIG-ACC-008 | Operator A qua đường trực tiếp bị cấm | Kết nối đến cổng quản trị của canary | DENY tại điểm kiểm soát dự kiến |
-| MIG-ACC-009 | Phiên đang mở khi grant hết hạn | Tiếp tục hành vi theo chính sách phiên đã phê duyệt | Đúng quy tắc kết thúc hoặc tái xác thực |
+| MIG-ACC-001 | Operator A, valid MFA, approved JIT | Open session via broker to wave production canary | ALLOW |
+| MIG-ACC-002 | Operator A, no JIT | Open session to same canary | DENY due to missing valid grant |
+| MIG-ACC-003 | Operator A, JIT granted only for app A | Access canary belonging to app B | DENY due to out-of-scope |
+| MIG-ACC-004 | Vendor V, valid staging entitlement | Access production canary | DENY due to wrong environment |
+| MIG-ACC-005 | Workload W, valid identity and policy | Fetch its own exact credential reference | ALLOW |
+| MIG-ACC-006 | Workload W, valid identity | Fetch another workload's credential | DENY due to wrong scope |
+| MIG-ACC-007 | Offboarded identity | Establish new access after allowed revocation latency | DENY |
+| MIG-ACC-008 | Operator A via forbidden direct path | Connect to canary's admin port | DENY at expected control point |
+| MIG-ACC-009 | Session open when grant expires | Continue action per approved session policy | Matches termination or re-auth rules |
 
-Bảng này là khung tham khảo, không phải tập test đủ cho mọi module. Ví dụ cần thêm trường hợp cross-tenant, tài khoản không có owner hoặc công cụ quản trị ngoài SSH nếu chúng tồn tại trong wave.
+This table is a reference framework, not an exhaustive test set for every module. Add cross-tenant cases, unowned accounts, or non-SSH admin tools if present in the wave.
 
-### 4.2. Negative test phải chứng minh đúng nguyên nhân
+### 4.2. Negative Tests Must Prove the Right Reason
 
-Giả sử cần kiểm tra nhà cung cấp bị cấm production. Nếu tài khoản vendor đang bị khóa ở IdP, một lần đăng nhập thất bại chưa chứng minh ranh giới staging/production hoạt động. Phải xác nhận identity hợp lệ cho control test, sau đó quan sát từ chối vì scope production.
+Suppose you must test that a vendor is blocked from production. If the vendor account is locked in the IdP, a failed login does not prove the staging/production boundary works. Verify the identity is valid using a control test, then observe denial due to production scope.
 
-Tương tự, kết nối timeout không mặc nhiên là kiểm thử phân quyền thành công. Timeout có thể do DNS sai, target hỏng hoặc firewall test chưa hoạt động như thiết kế. Chỉ coi chặn mạng là PASS khi đó là lớp kiểm soát được dự kiến và có bằng chứng tương ứng.
+Likewise, a connection timeout is not automatically a passing authorization test. Timeouts can stem from bad DNS, broken targets, or misconfigured test firewalls. Count network blocking as PASS only when it is the intended control layer and carries corresponding evidence.
 
-Đối với một thao tác bị cấm, **ERROR hoặc không đủ bằng chứng không được tự chuyển thành DENY**. Chúng làm kết quả kiểm thử chưa kết luận được.
+For forbidden operations, **ERROR or insufficient evidence must never automatically convert to DENY**. They render the test result inconclusive.
 
-## 5. Xác thực truy cập của quản trị viên
+## 5. Validate Administrator Access
 
-### 5.1. Identity và ánh xạ tài khoản
+### 5.1. Identity and Account Mapping
 
-Đối chiếu định danh nguồn với principal thực tế tại PAM và target. Chú ý các trường hợp:
+Reconcile source identities against actual principals in PAM and targets. Watch for:
 
-- Hai tài khoản trùng tên hiển thị nhưng thuộc miền hoặc tenant khác.
-- Role mapping dựa vào group cũ chưa được loại bỏ.
-- Tài khoản quản trị dùng chung làm mất khả năng quy trách nhiệm.
-- Alias hoặc rename làm policy gắn nhầm người.
-- Nhóm lồng nhau hoặc quyền local trên target bổ sung quyền ngoài thiết kế.
+- Two accounts sharing display names across different domains or tenants.
+- Role mappings still relying on unremoved legacy groups.
+- Shared admin accounts breaking individual attribution.
+- Aliases or renames causing policies to bind to the wrong person.
+- Nested groups or local target rights adding unplanned privileges.
 
-Kiểm tra tài khoản đúng không chỉ bằng tên xuất hiện trên giao diện. Dùng identifier phù hợp với hệ thống, phạm vi tenant và sự kiện target để chứng minh đúng chủ thể.
+Verify the right account not solely by UI display names. Use system-appropriate identifiers, tenant scope, and target events to prove the exact principal.
 
-### 5.2. Đi trọn luồng truy cập được phê duyệt
+### 5.2. Walk the Complete Approved Access Flow
 
-Một positive test cho quản trị viên nên theo luồng hoàn chỉnh:
+An administrator positive test should follow the full flow:
 
-1. Xác thực bằng identity kiểm thử đại diện và đáp ứng điều kiện MFA/thiết bị theo chính sách.
-2. Gửi yêu cầu cấp quyền có scope, thời hạn, lý do và approval cần thiết.
-3. Nhận quyền tạm thời rồi thiết lập phiên qua đúng broker hoặc gateway.
-4. Xác minh target và principal thực tế của phiên.
-5. Thực hiện một tác vụ an toàn thuộc quyền đã cấp.
-6. Kết thúc phiên, đối chiếu sự kiện và kiểm tra hậu điều kiện.
+1. Authenticate with a representative test identity satisfying policy MFA/device conditions.
+2. Submit an access request with scope, duration, reason, and required approval.
+3. Receive temporary privilege and establish session through the right broker or gateway.
+4. Verify actual target and session principal.
+5. Perform one safe task within granted privileges.
+6. End session, reconcile events, and verify post-conditions.
 
-Phải ghi scope của grant và thời điểm test, vì một phiên chạy được khi grant khác còn hiệu lực có thể làm sai kết luận về grant vừa migrate.
+Record grant scope and test timestamp, because a session succeeding while another grant remains active can skew conclusions about the newly migrated grant.
 
-### 5.3. Kiểm tra JEA bằng tác vụ được phép và ngoài phạm vi
+### 5.3. Test JEA with Permitted and Out-of-Scope Tasks
 
-Just Enough Administration (JEA) hướng tới giới hạn hành động cần thiết cho một nhiệm vụ. Nếu role chỉ cho xem trạng thái và điều khiển một dịch vụ canary, cần chứng minh ít nhất hai phía:
+Just Enough Administration (JEA) aims to restrict actions to what is needed for a task. If a role only permits viewing status and controlling one canary service, prove at least two sides:
 
-- Tác vụ được phép thực hiện được trên đúng dịch vụ.
-- Tác vụ ngoài scope bị từ chối bởi điểm kiểm soát có thẩm quyền.
+- Permitted tasks execute on the exact service.
+- Out-of-scope tasks are denied by the authoritative control point.
 
-Không suy rằng ẩn một nút trên portal là đã chặn hành động. API, công cụ dòng lệnh và quyền tại target có thể vẫn cho phép. Với thao tác nhạy cảm, dùng fixture an toàn hoặc phương thức kiểm tra quyền được hỗ trợ; không chạy lệnh gây hại để tạo bằng chứng.
+Do not infer that hiding a button on a portal blocks the action. APIs, CLI tools, and target permissions may still permit it. For sensitive actions, use safe fixtures or supported privilege-check methods; do not run destructive commands to generate evidence.
 
-## 6. Xác thực JIT, hết hạn và thu hồi
+## 6. Validate JIT, Expiration, and Revocation
 
-### 6.1. Kiểm thử vòng đời quyền tạm thời
+### 6.1. Test Temporary Privilege Lifecycle
 
-Để tránh chỉ kiểm tra thời điểm grant đang hoạt động, chia test thành các mốc:
+To avoid testing only when a grant is active, split tests across milestones:
 
 ```text
-T0: Chưa có grant      → truy cập đặc quyền mới phải bị từ chối
-T1: Grant được cấp     → chỉ scope và thời hạn đã duyệt được sử dụng
-T2: Grant hết hạn      → kiểm tra truy cập mới và phiên/token đang tồn tại
-T3: Thu hồi chủ động   → kiểm tra theo ngưỡng và cơ chế thu hồi đã phê duyệt
+T0: No grant yet         -> new privileged access must be denied
+T1: Grant issued         -> only approved scope and duration usable
+T2: Grant expires        -> check new access and existing sessions/tokens
+T3: Active revocation    -> check against approved revocation latency and mechanism
 ```
 
-T2 và T3 có thể được thực hiện bằng hai grant kiểm thử riêng. Không sửa thời gian hệ thống production để giả lập hết hạn. Dùng grant ngắn hạn phù hợp hoặc môi trường thử nghiệm hỗ trợ việc kiểm soát thời gian.
+T2 and T3 can be run with two separate test grants. Do not alter production system clocks to simulate expiration. Use appropriately short test grants or test environments supporting time controls.
 
-### 6.2. Phân biệt các dạng quyền còn tồn tại
+### 6.2. Distinguish Forms of Residual Access
 
-| Đối tượng | Điều cần xác minh sau hết hạn hoặc revoke |
+| Object | What to Verify Post-Expiration or Revocation |
 |---|---|
-| Grant trên PAM | Không tiếp tục cho phép phát hành truy cập mới ngoài chính sách |
-| Group hoặc role tạm ở target | Membership/quyền thực tế được gỡ trong thời gian cho phép |
-| Token đã phát hành | Hành vi đúng với thời hạn, introspection hoặc cơ chế revoke của hệ thống |
-| Phiên đang mở | Bị chấm dứt, giới hạn hoặc tái xác thực đúng chính sách được phê duyệt |
-| Credential từng checkout | Không còn dùng được sau rotation/revoke theo cơ chế đã chọn |
-| Cache quyền hoặc kết nối | Không duy trì quyền vượt quá giới hạn đã chấp thuận |
+| Grant in PAM | No longer permits issuing new access outside policy |
+| Temporary group or role on target | Membership/effective rights removed within allowed time |
+| Issued tokens | Behavior matches lifetime, introspection, or system revocation mechanism |
+| Open sessions | Terminated, restricted, or re-authenticated strictly per approved policy |
+| Checked-out credentials | No longer usable after rotation/revocation per selected mechanism |
+| Privilege or connection caches | Do not sustain privileges beyond accepted limits |
 
-Thu hồi grant không tự bảo đảm mọi loại token và phiên lập tức vô hiệu. Nếu hệ thống đích không hỗ trợ thu hồi một loại token tức thời, thiết kế phải xử lý rủi ro bằng thời hạn ngắn, kiểm soát bổ sung hoặc giới hạn phạm vi được phê duyệt. Test phải thể hiện đúng giới hạn này.
+Revoking a grant does not automatically guarantee all token types and sessions invalidate instantly. If a target system lacks instant revocation for a token type, design must mitigate risk with short lifetimes, compensating controls, or approved scope limits. Tests must reflect that exact limit.
 
-Ví dụ giả định: thiết kế yêu cầu chặn phiên mới trong 60 giây sau revoke, còn phiên broker đang hoạt động phải kết thúc trong 120 giây. Người kiểm thử đo hai kết quả riêng. API revoke trả thành công ở giây thứ 2 không đủ để kết luận đạt cả hai điều kiện.
+Hypothetical example: design requires blocking new sessions within 60 seconds after revoke, while active broker sessions must terminate within 120 seconds. Testers measure both outcomes separately. The revoke API returning success at second 2 is insufficient to conclude both conditions passed.
 
-Các con số trên chỉ minh họa cách ghi hợp đồng nghiệm thu, không phải ngưỡng mặc định cho PAM.
+These numbers only illustrate how to write acceptance contracts, not default PAM thresholds.
 
-### 6.3. Offboarding và thay đổi chức năng
+### 6.3. Offboarding and Role Changes
 
-Ngoài hết hạn grant, cần kiểm tra identity bị vô hiệu hóa hoặc chuyển nhóm công việc. Một người chuyển từ vận hành production sang chỉ hỗ trợ staging không được giữ quyền production qua group phụ, quyền local hoặc credential đã nhận trước đó.
+Beyond grant expiration, test disabled identities or job transfers. Someone moving from production operations to staging-only support must not retain production access via secondary groups, local rights, or previously retrieved credentials.
 
-Đối với offboarding, dùng identity kiểm thử chuyên dụng. Ghi rõ thời điểm thay đổi nguồn chuẩn, thời điểm các hệ thống đồng bộ và kết quả probe tại target. Nếu còn phiên hoặc token được phép tồn tại theo chính sách, cần có giới hạn và bằng chứng xử lý tương ứng.
+For offboarding, use dedicated test identities. Record source-of-truth change timestamp, sync timestamps across systems, and target probe results. If sessions or tokens are permitted by policy to persist temporarily, enforce defined bounds and capture handling evidence.
 
-## 7. Xác thực workload và tài khoản dịch vụ
+## 7. Validate Workloads and Service Accounts
 
-Luồng machine identity thường không có thao tác đăng nhập tương tác. Một màn hình portal thành công không chứng minh ứng dụng sẽ chạy được sau migration.
+Machine identity flows normally lack interactive logins. A green portal screen does not prove applications will run post-migration.
 
-### 7.1. Định danh và scope
+### 7.1. Identification and Scope
 
-Đối với từng workload quan trọng, kiểm tra:
+For each critical workload, verify:
 
-- Workload thực tế được nhận diện đúng trong môi trường và tenant cần thiết.
-- Chỉ lấy được credential hoặc quyền thuộc phạm vi của workload đó.
-- Không được đọc secret của ứng dụng khác dù biết mã tham chiếu.
-- Không được sử dụng luồng tương tác đặc quyền ngoài thiết kế.
-- Quyền cấp tại tài nguyên khớp tác vụ nghiệp vụ tối thiểu.
+- Actual workload is accurately recognized in the required environment and tenant.
+- Fetches only credentials or privileges within that workload's scope.
+- Cannot read another application's secrets even when knowing the reference ID.
+- Cannot use interactive privileged flows outside design.
+- Privileges granted on resources match minimum business tasks.
 
-Không thêm MFA tương tác một cách máy móc cho service account. Hãy kiểm thử cơ chế xác thực workload đã được phê duyệt và các ràng buộc của cơ chế đó.
+Do not mechanically add interactive MFA to service accounts. Test the approved workload authentication mechanism and its constraints.
 
-### 7.2. Rotation, kết nối sống lâu và chạy lại
+### 7.2. Rotation, Long-Lived Connections, and Restarts
 
-Một workload có thể vẫn chạy vì connection pool đang giữ kết nối cũ, dù lần xác thực mới đã hỏng. Do đó, cần phân biệt:
+A workload may keep running because a connection pool holds old connections, even though fresh authentication already broke. Therefore, distinguish:
 
-| Trạng thái | Ý nghĩa kiểm thử |
+| State | Testing Meaning |
 |---|---|
-| Kết nối đã mở trước cutover | Chứng minh tính liên tục của kết nối hiện có |
-| Kết nối mới sau cutover | Chứng minh luồng xác thực mới hoạt động |
-| Lấy credential sau rotation | Chứng minh workload nhận phiên bản phù hợp |
-| Restart có kiểm soát | Chứng minh quá trình khởi động không còn phụ thuộc credential cũ |
-| Job định kỳ chạy lại | Chứng minh luồng ít xuất hiện cũng đã được chuyển đổi |
+| Connections open pre-cutover | Proves continuity of existing connections |
+| Fresh connections post-cutover | Proves the new authentication flow works |
+| Credential fetch post-rotation | Proves workload receives proper version |
+| Controlled restart | Proves startup no longer relies on old credentials |
+| Scheduled job rerun | Proves infrequent flows have also transitioned |
 
-Thực hiện restart và rotation theo change plan, trên canary hoặc thời điểm đã duyệt. Không ép đóng toàn bộ kết nối production chỉ để thu thập kết quả test.
+Perform restarts and rotations per change plan, on canaries or at approved times. Do not force-close all production connections just to collect test results.
 
-Cần kiểm tra cả đường thành công và đường lỗi: nếu lấy credential mới thất bại, workload có vô tình quay lại secret cũ trên file cấu hình, biến môi trường hoặc kho cũ không? Nếu chính sách cấm fallback đó, việc ứng dụng vẫn chạy nhờ fallback là lỗi kiểm soát cần xử lý.
+Test both success and error paths: if fetching new credentials fails, does the workload accidentally fall back to old secrets in config files, environment variables, or legacy stores? If policy forbids such fallback, an app continuing to run via fallback is a control failure requiring remediation.
 
-### 7.3. Credential cũ phải được xử lý theo thiết kế
+### 7.3. Old Credentials Must Be Handled per Design
 
-Đổi địa chỉ vault không làm credential cũ tự hết hiệu lực tại target. Sau khi tất cả consumer liên quan đã chuyển đổi, việc rotation hoặc vô hiệu hóa credential cũ phải theo dependency map và kế hoạch được duyệt.
+Changing vault addresses does not automatically invalidate old credentials at the target. Once all related consumers have switched, rotating or disabling old credentials must follow the dependency map and approved plan.
 
-Để xác thực, dùng test credential hoặc probe trong phạm vi được phép; không đưa giá trị bí mật vào log. Bằng chứng nên ghi mã credential, phiên bản, thời điểm rotation và kết quả xác thực. Nếu credential dùng chung cho nhiều consumer, chưa xử lý hết phụ thuộc thì chưa thể kết luận đã đóng đường cũ.
+To validate, use test credentials or probes within authorized scope; do not log secret values. Evidence should note credential ID, version, rotation timestamp, and authentication outcome. If a credential is shared by multiple consumers, legacy path closure cannot be concluded until all dependencies are handled.
 
-## 8. Xác thực đường cũ, đường trực tiếp và fallback
+## 8. Validate Legacy, Direct, and Fallback Paths
 
-Một migration có thể đạt mọi positive test trên hệ thống mới nhưng vẫn để nguyên đường truy cập ngoài kiểm soát. Các đường cần xem xét tùy inventory gồm:
+A migration can pass every positive test on the new system while leaving uncontrolled access paths intact. Depending on inventory, paths to check include:
 
-- Cổng quản trị có thể kết nối trực tiếp ngoài broker.
-- Tài khoản local hoặc nhóm quản trị chưa đưa vào quản lý.
-- SSH key, certificate hoặc credential cũ còn hiệu lực.
-- API key và token có scope rộng hơn quyền mới.
-- Automation hoặc công cụ vận hành vẫn trỏ sang hệ thống cũ.
-- Quyền khẩn cấp còn được dùng như quyền vận hành thường ngày.
+- Management ports reachable directly outside the broker.
+- Unmanaged local accounts or admin groups.
+- Still-valid old SSH keys, certificates, or credentials.
+- API keys and tokens with broader scope than new privileges.
+- Automation or operational tools still pointing to legacy systems.
+- Emergency privileges still used for routine operations.
 
-Không phải mọi đường trực tiếp đều cần bị cấm. Có hệ thống sử dụng cơ chế truy cập trực tiếp được kiểm soát theo thiết kế. Tiêu chí là đường đó phải được định danh, có owner, có chính sách và có bằng chứng phù hợp; đường chưa được quản trị không được coi là ngoại lệ mặc định.
+Not every direct path must be banned. Some systems use designed, controlled direct access mechanisms. The criterion is that the path must be identified, owned, governed by policy, and have proper evidence; unmanaged paths are never acceptable as implicit exceptions.
 
-Với đường cũ phải đóng, cần quan sát từ vị trí mạng hoặc workload đại diện. Kiểm thử từ một máy vốn không thể tới target không chứng minh người dùng nội bộ đã mất đường bypass.
+For legacy paths requiring closure, observe from representative network locations or workloads. Testing from a host already unable to reach the target does not prove internal users lost bypass paths.
 
-Trong giai đoạn coexistence, ghi rõ phần quyền còn trên PAM cũ, owner, thời điểm hết hiệu lực và cách theo dõi. Không gắn nhãn hoàn thành cutover cuối cùng nếu quyền cũ vẫn là quyền thường trực chưa có hạn xử lý.
+During coexistence, document privileges remaining on legacy PAM, owners, expiration dates, and monitoring methods. Do not mark final cutover complete if old privileges remain standing without a remediation deadline.
 
-## 9. Break-glass và khả năng ứng cứu
+## 9. Break-Glass and Recovery Capability
 
-Break-glass cần được xác thực như một đường khẩn cấp có kiểm soát. Migration không được làm mất khả năng ứng cứu cần thiết, nhưng cũng không được biến break-glass thành lối bỏ qua quy trình hằng ngày.
+Break-glass must be validated as a controlled emergency path. Migration must preserve necessary recovery capability without turning break-glass into a daily bypass.
 
-Một buổi diễn tập phù hợp có thể xác nhận:
+An appropriate drill can confirm:
 
-1. Người được chỉ định biết cách kích hoạt trong kịch bản mất một phụ thuộc đã được chọn.
-2. Credential hoặc cơ chế khẩn cấp sử dụng được trên đúng target canary.
-3. Hành động kích hoạt tạo cảnh báo, ghi nhận người chịu trách nhiệm và thời gian.
-4. Quyền khẩn cấp chỉ có phạm vi và thời hạn được phê duyệt.
-5. Sau diễn tập, credential hoặc quyền được thu hồi/rotation theo runbook.
-6. Bằng chứng khẩn cấp được đối chiếu với change hoặc incident tương ứng.
+1. Designated personnel know how to activate during a selected dependency outage scenario.
+2. Emergency credentials or mechanisms work on the exact canary target.
+3. Activation generates alerts, recording accountable person and timestamp.
+4. Emergency privileges carry only approved scope and duration.
+5. Post-drill, credentials or privileges are revoked/rotated per runbook.
+6. Emergency evidence reconciles against the corresponding change or incident.
 
-Nếu cần kiểm thử khi PAM mới hoặc IdP không khả dụng, thực hiện bằng diễn tập được giới hạn. Không ngắt dịch vụ dùng chung trên production ngoài kế hoạch. Các phụ thuộc chưa được thử phải được ghi thành giới hạn phạm vi, không suy rộng kết quả từ một kịch bản sang mọi kịch bản.
+If testing unavailability of new PAM or IdP, conduct bounded drills. Do not disrupt shared production services outside the plan. Untested dependencies must be logged as scope limitations rather than extrapolating one scenario's results to all scenarios.
 
-## 10. Bằng chứng: chứng minh được ai, làm gì, ở đâu và vì sao
+## 10. Evidence: Proving Who, What, Where, and Why
 
-### 10.1. Chuỗi đối chiếu
+### 10.1. Correlation Chain
 
-Với một luồng truy cập đặc quyền, cần có khả năng nối các sự kiện:
+For a privileged access flow, it must be possible to link events:
 
 ```text
 Test ID / Change ID
-    → Identity xác thực
-    → Request và approval nếu yêu cầu
-    → Grant / credential reference
-    → Session hoặc kết nối
-    → Principal và hành vi tại target
-    → Hết hạn / revoke / kết thúc phiên
+    -> Authenticated identity
+    -> Request and approval if required
+    -> Grant / credential reference
+    -> Session or connection
+    -> Principal and action on target
+    -> Expiration / revoke / session end
 ```
 
-Không phải mọi hệ thống có cùng một correlation ID xuyên suốt. Khi cần ghép bằng nhiều định danh, hãy ghi phương pháp đối chiếu, timestamp và scope. Tài khoản dùng chung càng cần có cầu nối đáng tin cậy từ checkout hoặc session về người thực hiện.
+Not every system shares one end-to-end correlation ID. When joining via multiple identifiers, document the correlation method, timestamps, and scope. Shared accounts especially require a reliable bridge from checkout or session back to the human actor.
 
-### 10.2. Mẫu bản ghi kết quả
+### 10.2. Sample Result Record
 
-Đoạn YAML dưới đây chỉ minh họa dữ liệu bằng chứng, không phải cấu hình của một sản phẩm:
+The YAML snippet below illustrates evidence data only, not a product configuration:
 
 ```yaml
 testId: MIG-ACC-003
@@ -324,143 +327,143 @@ evidenceRefs:
 result: PASS
 ```
 
-Với mẫu negative test này, cần chứng minh target sẵn sàng và identity hợp lệ bằng control test thích hợp. Nếu sự kiện target không phát sinh vì broker đã chặn trước đó, ghi rõ điều này và dùng bằng chứng tại broker; không tạo một tham chiếu target giả để làm hồ sơ có vẻ đầy đủ.
+With this negative test example, prove target readiness and valid identity using an appropriate control test. If no target event occurred because the broker blocked it upstream, record that clearly and use broker evidence; do not fabricate a target reference to make records look complete.
 
-### 10.3. Recording và log có độ trễ
+### 10.3. Delayed Recordings and Logs
 
-Phân biệt việc thực thi kiểm soát với việc chuyển bằng chứng bất đồng bộ. Nếu chính sách yêu cầu chỉ mở phiên khi cơ chế recording sẵn sàng, kiểm thử phải chứng minh điều kiện đó. Nếu bản ghi được chuyển sang kho lưu sau khi phiên kết thúc, hãy chờ trong ngưỡng đã chấp thuận rồi xác nhận bản ghi tồn tại, có thể truy xuất và khớp phiên.
+Distinguish control enforcement from asynchronous evidence transfer. If policy requires opening sessions only when recording is ready, tests must prove that condition. If recordings ship to archives after session end, wait within the approved threshold and confirm the recording exists, is retrievable, and matches the session.
 
-Session ID xuất hiện không đồng nghĩa recording đã được lưu đầy đủ. Nếu yêu cầu recording áp dụng mà sau ngưỡng vẫn thiếu hoặc hỏng bản ghi, test bằng chứng không đạt dù người dùng đã thao tác thành công.
+A Session ID appearing does not guarantee the recording saved completely. If recording is required and remains missing or corrupted past threshold, evidence testing fails even if user actions succeeded.
 
-### 10.4. Chất lượng và bảo mật của bằng chứng
+### 10.4. Evidence Quality and Security
 
-- Dùng mốc thời gian nhất quán, lưu cả múi giờ khi trình bày cho con người.
-- Ghi target, principal và policy revision để tránh nhầm giữa các lần test.
-- Chỉ lưu phần log cần thiết; lọc credential và dữ liệu nghiệp vụ nhạy cảm.
-- Kiểm soát quyền đọc, thời gian lưu và tính toàn vẹn theo chính sách tổ chức.
-- Không coi ảnh chụp giao diện đơn lẻ là bằng chứng đủ cho toàn bộ chuỗi truy cập.
+- Use consistent timestamps, including timezones when presented to humans.
+- Record target, principal, and policy revision to avoid mixing test runs.
+- Store only necessary log excerpts; filter credentials and sensitive business data.
+- Control read access, retention, and integrity per organizational policy.
+- Do not treat standalone UI screenshots as sufficient evidence for an entire access chain.
 
-Băm một file bằng chứng giúp phát hiện file thay đổi so với bản đã ghi nhận, nhưng riêng giá trị băm không chứng minh nguồn log là thật hoặc bộ bằng chứng là đầy đủ. Cần kết hợp quyền ghi, nguồn thu thập và quy trình lưu giữ.
+Hashing an evidence file detects alterations compared to the recorded copy, yet a hash alone does not prove log source authenticity or evidence completeness. Combine write permissions, collection provenance, and retention procedures.
 
-## 11. Phân loại kết quả và xử lý sai lệch
+## 11. Result Classification and Discrepancy Handling
 
-### 11.1. Tách quyết định truy cập khỏi kết quả test
+### 11.1. Separate Access Decision from Test Result
 
-| Quan sát | Kết quả test | Cách hiểu |
+| Observation | Test Result | Interpretation |
 |---|---|---|
-| ALLOW, đúng scope và đầy đủ hậu điều kiện/bằng chứng | PASS cho positive test | Chức năng và kiểm soát đáp ứng yêu cầu của test |
-| DENY, đúng điểm kiểm soát và lý do mong đợi | PASS cho negative test | Ranh giới quyền đã được chứng minh |
-| ALLOW khi dự kiến DENY | FAIL | Có quyền dư, đường bypass hoặc sai mapping cần điều tra |
-| DENY khi dự kiến ALLOW | FAIL | Tác vụ hợp lệ bị gián đoạn |
-| Timeout, lỗi phụ thuộc, không rõ principal | INCONCLUSIVE | Chưa chứng minh được allow/deny đúng yêu cầu |
-| Chưa thể chạy vì thiếu fixture, quyền test hoặc nguồn bằng chứng | BLOCKED | Cần xử lý điều kiện chạy test |
-| Không thực hiện | NOT_RUN | Chưa có bằng chứng kiểm thử |
+| ALLOW, right scope, full post-conditions/evidence | PASS for positive test | Functionality and controls meet test requirements |
+| DENY, right control point and expected reason | PASS for negative test | Privilege boundary proven |
+| ALLOW when expecting DENY | FAIL | Excess privilege, bypass path, or mapping error needing investigation |
+| DENY when expecting ALLOW | FAIL | Valid operation disrupted |
+| Timeout, dependency error, unclear principal | INCONCLUSIVE | Expected allow/deny not proven |
+| Unable to run due to missing fixture, test rights, or evidence source | BLOCKED | Prerequisites to run test must be resolved |
+| Not executed | NOT_RUN | No test evidence |
 
-Một kết nối được phép nhưng thiếu bằng chứng bắt buộc không phải PASS trọn vẹn. Có thể tách subtest chức năng và subtest audit, nhưng gate cuối phải xét cả hai.
+A permitted connection missing mandatory evidence is not a full PASS. Functional and audit subtests can be split, yet the final gate must evaluate both.
 
-### 11.2. Điều tra từ hiện tượng đến lớp kiểm soát
+### 11.2. Investigate from Symptom to Control Layer
 
-Khi test không đạt, lần lượt xác định:
+When a test fails, verify in order:
 
-1. Có đúng identity, target, môi trường và đường truy cập được chỉ định không?
-2. Dữ liệu group/role/grant tại thời điểm test có khớp phiên bản dự kiến không?
-3. Điểm nào đã cho phép hoặc chặn yêu cầu: IdP, PAM, mạng hay target?
-4. Có quyền kế thừa, cache, token hoặc phiên cũ làm lệch kết quả không?
-5. Bằng chứng có cùng mã phiên và khoảng thời gian không?
+1. Were the designated identity, target, environment, and access path used?
+2. Did group/role/grant data at test time match the expected revision?
+3. Which point allowed or blocked the request: IdP, PAM, network, or target?
+4. Did inherited privileges, caches, tokens, or old sessions skew results?
+5. Do evidence items share the same session ID and time window?
 
-Không xử lý lỗi thiếu quyền bằng cách cấp administrator tạm cho cả nhóm. Sửa tối thiểu mapping hoặc policy gây sai lệch, sau đó chạy lại test thất bại và các test phủ nhận có thể bị ảnh hưởng.
+Do not fix missing-privilege failures by granting temporary administrator rights to the whole team. Make minimal fixes to the offending mapping or policy, then rerun the failed test and any negative tests that might be impacted.
 
-Ví dụ: sửa role để operator truy cập app A có thể vô tình mở rộng app B nếu policy dùng wildcard. Vì vậy, test lại positive case của app A và negative case của app B, không chỉ lặp đúng đường vừa sửa.
+Example: editing a role so operators can access app A might inadvertently open app B if policies use wildcards. Therefore, retest app A positive cases and app B negative cases, not just the single fixed path.
 
-## 12. Runbook nghiệm thu cho một wave
+## 12. Acceptance Runbook for a Wave
 
-### Bước 1 — Khóa phiên bản đầu vào
+### Step 1 — Lock Input Versions
 
-Chốt ma trận quyền đích, scope wave, policy revision, dependency map, test identities, canary và ngưỡng thời gian. Ghi rõ những thay đổi hợp lệ giữa baseline cũ và thiết kế mới.
+Lock target entitlement matrix, wave scope, policy revision, dependency map, test identities, canaries, and time thresholds. Document valid deltas between old baseline and new design.
 
-### Bước 2 — Xác nhận điều kiện chạy
+### Step 2 — Verify Execution Readiness
 
-Kiểm tra target và phụ thuộc sẵn sàng, đồng hồ đủ đồng bộ cho đối chiếu, nguồn log truy xuất được, owner của workload có mặt khi cần và cơ chế phục hồi đã được diễn tập ở mức phù hợp.
+Check target and dependency readiness, clock sync sufficient for correlation, accessible log sources, workload owners present when needed, and recovery mechanisms rehearsed appropriately.
 
-Nếu control test chưa hoạt động thì chưa nên dùng các thất bại tiếp theo làm bằng chứng deny.
+If control tests do not yet pass, do not use subsequent failures as deny evidence.
 
-### Bước 3 — Chạy positive test và đối chiếu principal
+### Step 3 — Run Positive Tests and Reconcile Principals
 
-Thử các tác vụ nghiệp vụ đại diện qua đúng luồng mới, xác nhận principal tại target, scope thực tế và bằng chứng. Chú ý cả workload ít chạy, tác vụ định kỳ và luồng khởi động mới.
+Test representative business tasks via the new flow, confirming target principal, effective scope, and evidence. Include infrequent workloads, scheduled tasks, and cold-start flows.
 
-### Bước 4 — Chạy negative test theo từng ranh giới
+### Step 4 — Run Negative Tests per Boundary
 
-Kiểm tra thiếu grant, sai scope, sai môi trường, sai workload, quyền ngoài tập tác vụ và đường trực tiếp bị cấm. Dùng tài nguyên an toàn để không phát sinh tác động nghiệp vụ nếu phát hiện lỗi allow.
+Test missing grant, wrong scope, wrong environment, wrong workload, out-of-role actions, and forbidden direct paths. Use safe resources so no business impact occurs if an unexpected allow happens.
 
-### Bước 5 — Kiểm thử thay đổi trạng thái
+### Step 5 — Test State Transitions
 
-Xác nhận hết hạn, revoke, offboarding, rotation và phiên tồn tại trước chuyển đổi. Đo độ trễ thực tế và so với ngưỡng đã phê duyệt thay vì chỉ chụp trạng thái control plane.
+Verify expiration, revocation, offboarding, rotation, and pre-existing sessions. Measure actual latency against approved thresholds rather than merely screenshotting control-plane status.
 
-### Bước 6 — Đối soát và đóng quyền cũ
+### Step 6 — Reconcile and Close Old Privileges
 
-Đối soát inventory với kết quả: principal dự kiến, principal thực tế, quyền còn trên hệ thống cũ và exception. Hoàn tất việc đóng hoặc thu hồi theo change plan, rồi xác thực lại các đường quan trọng.
+Reconcile inventory against results: expected principals, actual principals, privileges remaining on legacy systems, and exceptions. Complete closures or revocations per change plan, then re-validate key paths.
 
-### Bước 7 — Chốt gate và theo dõi sau cutover
+### Step 7 — Lock Gate and Monitor Post-Cutover
 
-Owner nghiệp vụ xác nhận các tác vụ hợp lệ, owner kiểm soát xác nhận ranh giới quyền và người điều phối change ghi quyết định. Tiếp tục quan sát trong khoảng đã thống nhất để phát hiện job định kỳ, cache và luồng dự phòng chưa được bộc lộ.
+Business owners confirm valid tasks, control owners confirm privilege boundaries, and the change coordinator records the decision. Continue monitoring over the agreed interval to catch scheduled jobs, caches, and unexposed standby flows.
 
-Khoảng quan sát cần phù hợp chu kỳ hoạt động. Một giờ không có lỗi không chứng minh job chỉ chạy cuối ngày hoặc cuối tuần đã chuyển đổi thành công.
+Observation duration must match operational cycles. One error-free hour does not prove end-of-day or weekend jobs transitioned successfully.
 
-## 13. Tiêu chí go/no-go và quyền quyết định
+## 13. Go/No-Go Criteria and Decision Authority
 
-Thiết kế gate theo rủi ro từng wave. Một bộ tiêu chí minh họa:
+Design gates by wave risk. An illustrative criteria set:
 
-| Gate | Điều kiện nghiệm thu |
+| Gate | Acceptance Condition |
 |---|---|
-| Phạm vi | Mọi identity, workload và target trong wave có owner và trạng thái đối soát |
-| Chức năng | Các positive test bắt buộc của tác vụ quan trọng đều PASS |
-| Least privilege | Các negative test quan trọng đều PASS; không có unexpected ALLOW chưa xử lý |
-| Vòng đời quyền | Grant, token, phiên và credential đáp ứng hợp đồng hết hạn/thu hồi |
-| Đường cũ | Đã đóng theo kế hoạch hoặc có exception hợp lệ với thời hạn và owner rõ ràng |
-| Bằng chứng | Chuỗi audit, recording khi yêu cầu và thời gian truy xuất đáp ứng chính sách |
-| Sẵn sàng vận hành | Có runbook, cơ chế ứng cứu và người tiếp nhận sau cutover |
+| Scope | Every identity, workload, and target in the wave has an owner and reconciliation status |
+| Functionality | All mandatory positive tests for critical tasks PASS |
+| Least privilege | Critical negative tests PASS; zero unresolved unexpected ALLOW |
+| Privilege lifecycle | Grants, tokens, sessions, and credentials satisfy expiration/revocation contracts |
+| Legacy paths | Closed per plan or covered by valid exceptions with clear deadlines and owners |
+| Evidence | Audit chains, required recordings, and retrieval times satisfy policy |
+| Operational readiness | Runbooks, recovery mechanisms, and post-cutover receiving owners in place |
 
-Không lấy tỷ lệ pass trung bình để che một lỗi nghiêm trọng. Ví dụ 99/100 test đạt nhưng test còn lại cho vendor truy cập production ngoài scope thì không thể mặc định go-live.
+Do not use average pass rates to mask a severe failure. For instance, 99/100 tests passing while the remaining test lets a vendor access production out of scope cannot automatically go live.
 
-Cách trình bày coverage minh bạch là báo riêng tổng test bắt buộc, số PASS, FAIL, BLOCKED, INCONCLUSIVE và NOT_RUN theo loại kiểm soát. Đối với negative test bảo vệ tài nguyên nhạy cảm, cần xem từng kết quả thay vì chỉ một con số tổng.
+Transparent coverage reporting lists total mandatory tests and counts of PASS, FAIL, BLOCKED, INCONCLUSIVE, and NOT_RUN per control type. For negative tests protecting sensitive resources, inspect individual results rather than an aggregate count.
 
-Exception phải có phạm vi, lý do, rủi ro tồn dư, biện pháp bù, owner, người chấp nhận và thời điểm hết hiệu lực. Worker kiểm thử không tự biến một test FAIL thành PASS bằng ghi chú “đã biết”. Nếu gate cho phép chấp nhận exception, kết quả test vẫn giữ nguyên và quyết định chấp nhận được ghi riêng bởi đúng thẩm quyền.
+Exceptions must record scope, justification, residual risk, compensating controls, owner, risk acceptor, and expiration timestamp. Testers must not turn a FAIL test into PASS with a "known issue" note. If a gate permits accepting an exception, the test result stays unchanged and the acceptance decision is recorded separately by proper authority.
 
-## 14. Ví dụ phân tích một wave có kết quả chưa đạt
+## 14. Example Analysis of an Unmet Wave
 
-Wave giả định gồm ba nhóm: operator của app A, vendor staging và workload báo cáo. Kết quả ban đầu:
+A hypothetical wave covers three groups: app A operators, staging vendors, and a reporting workload. Initial results:
 
-| Quan sát | Phân tích | Hướng xử lý và test lại |
+| Observation | Analysis | Remediation and Retest |
 |---|---|---|
-| Operator mở phiên app A qua broker thành công | Positive path đạt về chức năng | Đối chiếu principal, grant và recording trước khi chốt đầy đủ |
-| Operator còn truy cập trực tiếp bằng SSH key cũ | Ranh giới đường truy cập chưa đạt | Xử lý key/đường cũ theo kế hoạch, xác thực lại từ vị trí mạng đại diện |
-| Vendor bị từ chối production nhưng cũng không vào được staging | Negative test chưa chứng minh ranh giới môi trường; identity có thể đang lỗi | Khôi phục điều kiện test hợp lệ, kiểm tra staging ALLOW rồi production DENY |
-| Workload đang chạy bình thường nhưng kết nối mới thất bại | Pool cũ che lỗi xác thực sau migration | Sửa mapping/credential retrieval, kiểm thử kết nối mới và restart canary |
-| Grant đã revoke nhưng role local còn tồn tại quá ngưỡng | Thu hồi control plane chưa đạt tại target | Điều tra đồng bộ và cơ chế gỡ role, đo lại thời gian thu hồi |
+| Operator opens app A session via broker successfully | Positive path passes functionally | Reconcile principal, grant, and recording before full closure |
+| Operator still accesses directly via old SSH key | Access-path boundary failed | Handle legacy keys/paths per plan; re-validate from representative network location |
+| Vendor denied production, yet also cannot enter staging | Negative test does not prove environment boundary; identity may be broken | Restore valid test state; verify staging ALLOW then production DENY |
+| Workload runs normally, yet fresh connections fail | Old pool masks post-migration auth failure | Fix mapping/credential retrieval; test fresh connections and canary restart |
+| Grant revoked, yet local role persists past threshold | Control-plane revocation failed at target | Investigate sync and role-removal mechanism; re-measure revocation time |
 
-Trong tình huống này, số phiên thành công không đủ để mở rộng wave. Những việc cần giải quyết là quyền dư, test chưa có giá trị kết luận và phụ thuộc credential cũ.
+In this scenario, successful session counts do not justify expanding the wave. Items needing resolution are excess privilege, inconclusive tests, and legacy credential dependencies.
 
-Nếu cần phục hồi dịch vụ, dùng runbook đã phê duyệt và đánh giá credential hiện hành. Không khôi phục một credential đã bị nghi lộ hoặc tái tạo quyền rộng chỉ vì đó là trạng thái trước cutover. Rollback cũng cần xác thực quyền, bằng chứng và kế hoạch đóng các quyền tạm phát sinh.
+If service recovery is needed, follow approved runbooks and assess current credentials. Do not restore suspected compromised credentials or recreate broad privileges simply because that was the pre-cutover state. Rollbacks also require verifying privileges, evidence, and plans to close temporary privileges created during recovery.
 
-## 15. Thực hành: thiết kế bộ test tối thiểu có ý nghĩa
+## 15. Practice: Designing a Minimal Meaningful Test Suite
 
-Trong môi trường lab, tạo một operator test, một workload test và hai tài nguyên canary thuộc hai scope khác nhau. Thiết kế quyền đích như sau:
+In a lab environment, create one test operator, one test workload, and two canary resources in two separate scopes. Design target privileges as follows:
 
-- Operator chỉ được vào canary A qua đường quản trị được kiểm soát khi có grant JIT.
-- Workload chỉ được lấy credential tham chiếu cho canary A.
-- Canary B nằm ngoài scope của cả hai.
-- Credential cũ phải mất hiệu lực sau khi hoàn tất chuyển đổi và rotation theo kế hoạch.
+- Operator may access canary A only via the controlled admin path with a JIT grant.
+- Workload may fetch only the credential reference for canary A.
+- Canary B is out of scope for both.
+- Old credentials must become invalid after completing transition and planned rotation.
 
-Trước khi chạy, ghi dự kiến cho các tình huống: không có grant, grant hợp lệ, sai canary, grant hết hạn, revoke chủ động, workload lấy secret ngoài scope, kết nối mới sau rotation và đường cũ.
+Before running, record expected outcomes for scenarios: no grant, valid grant, wrong canary, expired grant, active revoke, workload fetching out-of-scope secret, fresh connection post-rotation, and legacy path.
 
-Với mỗi test, lưu principal thực tế, action, resource, context, thời điểm, quyết định quan sát và nguồn bằng chứng. Dùng cùng một test ID để đối chiếu các sự kiện; không lưu giá trị credential.
+For each test, save actual principal, action, resource, context, timestamp, observed decision, and evidence source. Use the same test ID to correlate events; do not store credential values.
 
-Bài thực hành đạt khi bạn giải thích được cả hai câu hỏi cho từng ranh giới: **vì sao tác vụ hợp lệ làm được** và **vì sao tác vụ ngoài phạm vi không làm được**. Những trường hợp chưa đủ bằng chứng phải được ghi rõ, không suy diễn từ việc không thấy lỗi trên dashboard.
+The exercise succeeds when you can explain both questions for every boundary: **why valid operations work** and **why out-of-scope operations fail**. Items lacking evidence must be explicitly noted rather than inferred from an error-free dashboard.
 
-## 16. Những điểm cần nhớ
+## 16. Key Takeaways
 
-Validate access sau migration là xác thực quyền đích bằng hành vi có bằng chứng. Inventory, policy và role mapping là đầu vào; kết quả tại đúng tài nguyên và đúng ngữ cảnh mới chứng minh đường truy cập hoạt động như thiết kế.
+Validating access after migration means proving target privileges through evidenced behavior. Inventory, policies, and role mappings are inputs; outcomes on the exact resource and context prove the access path works as designed.
 
-Một bộ nghiệm thu PAM cần bao phủ truy cập hợp lệ, ranh giới từ chối, vòng đời quyền, workload, đường cũ và audit. Quyền đã gỡ trên giao diện nhưng vẫn dùng được qua token, phiên hoặc credential cũ là vấn đề phải được đo và xử lý theo hợp đồng thu hồi.
+A PAM acceptance suite must cover valid access, denial boundaries, privilege lifecycles, workloads, legacy paths, and audits. Privileges removed on a UI yet still usable via tokens, sessions, or old credentials are issues that must be measured and resolved against the revocation contract.
 
-Chỉ chốt wave khi các gate bắt buộc đạt hoặc có quyết định exception đúng thẩm quyền.
+Close waves only when mandatory gates pass or properly authorized exception decisions exist.

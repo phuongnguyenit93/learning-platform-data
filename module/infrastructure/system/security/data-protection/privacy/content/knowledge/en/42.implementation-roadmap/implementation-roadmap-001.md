@@ -1,150 +1,150 @@
-# Từ inventory đến kiểm soát kỹ thuật
+# From Inventory to Technical Controls
 
-## 1. Từ danh sách dữ liệu đến biện pháp bảo vệ thực tế
+## 1. From a Data List to Practical Safeguards
 
-Một tổ chức có danh sách hệ thống chứa dữ liệu cá nhân: Account Service, CRM, nền tảng học tập, analytics, email provider, data warehouse và backup. Danh sách ghi tên hệ thống, nhóm dữ liệu và owner. Tuy nhiên, khi hỏi “email của người dùng đi từ đâu đến đâu?”, “ai có thể tải nội dung ticket?”, “khi người dùng yêu cầu xóa thì bản sao ở analytics và nhà cung cấp được xử lý thế nào?”, nhóm vẫn chưa trả lời được.
+An organization has a list of systems containing personal data: Account Service, CRM, learning platform, analytics, email provider, data warehouse, and backups. The list records system names, data categories, and owners. However, when asked "where does a user's email travel from and to?", "who can download ticket contents?", or "when a user requests deletion, how are copies in analytics and vendors handled?", the team still cannot answer.
 
-**Inventory** cho biết tổ chức có những tài sản và dữ liệu nào. **Data mapping** cho biết dữ liệu di chuyển, được tạo ra và được sử dụng như thế nào. **Risk assessment** xác định hoạt động nào có thể gây tác động tới cá nhân. **Technical controls** là các biện pháp cụ thể trong kiến trúc, code, cấu hình và vận hành nhằm giảm những rủi ro đó. Một lộ trình triển khai tốt nối được bốn phần này bằng owner và bằng chứng.
+**Inventory** tells you what assets and data the organization has. **Data mapping** shows how data moves, is generated, and is used. **Risk assessment** identifies which activities may cause impact to individuals. **Technical controls** are concrete measures in architecture, code, configuration, and operations designed to reduce those risks. A good implementation roadmap connects these four parts through owners and evidence.
 
-Trong module **SECURITY_DATA_PROTECTION_PRIVACY**, chương **Tổng kết và lộ trình áp dụng** chuyển các nguyên tắc bảo vệ quyền riêng tư thành công việc thực thi xuyên suốt vòng đời dữ liệu cá nhân: xác định mục đích, giảm thu thập, minh bạch, Privacy by Design, chia sẻ có kiểm soát, lưu giữ/xóa, thực hiện quyền của cá nhân và đánh giá tác động quyền riêng tư.
+In the **SECURITY_DATA_PROTECTION_PRIVACY** module, the **Summary and Implementation Roadmap** chapter translates privacy protection principles into executable work across the personal data lifecycle: purpose specification, collection minimization, transparency, Privacy by Design, controlled sharing, retention/deletion, exercising individual rights, and privacy impact assessment.
 
-### Kết quả học tập
+### Learning Outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Xây dựng inventory và data map đủ tin cậy để ra quyết định.
-- Gắn dữ liệu và luồng xử lý với mục đích, căn cứ, chủ thể dữ liệu, bên nhận và retention.
-- Chuyển phát hiện inventory thành kịch bản rủi ro và ưu tiên xử lý.
-- Thiết kế control kỹ thuật có vị trí thực thi, owner, test và bằng chứng.
-- Lập roadmap theo giai đoạn, phụ thuộc, điều kiện phát hành và chỉ số đo.
-- Kiểm tra hiệu lực kiểm soát sau triển khai và cập nhật khi dữ liệu/hệ thống thay đổi.
+- Build an inventory and data map reliable enough for decision-making.
+- Link data and processing flows with purposes, bases, data subjects, recipients, and retention.
+- Turn inventory findings into risk scenarios and remediation priorities.
+- Design technical controls with enforcement locations, owners, tests, and evidence.
+- Build a phased roadmap with dependencies, release criteria, and measurement metrics.
+- Verify post-deployment control effectiveness and update when data/systems change.
 
-## 2. Chuỗi công việc tổng thể
+## 2. End-to-End Workflow
 
 ~~~mermaid
 flowchart TD
-    A[Business context và mục đích] --> B[System/data inventory]
-    B --> C[Data flow mapping và lineage]
+    A[Business context and purposes] --> B[System/data inventory]
+    B --> C[Data flow mapping and lineage]
     C --> D[Purpose, owner, recipient, retention]
     D --> E[Privacy risk assessment / DPIA screening]
-    E --> F[Control objectives và design]
+    E --> F[Control objectives and design]
     F --> G[Implementation: code, config, process]
-    G --> H[Testing và evidence]
-    H --> I[Release decision và operational handover]
+    G --> H[Testing and evidence]
+    H --> I[Release decision and operational handover]
     I --> J[Monitoring, review, improvement]
-    J -->|Thay đổi hoặc phát hiện mới| B
+    J -->|Changes or new findings| B
 ~~~
 
-Đây là vòng lặp, không phải một dự án làm xong một lần. Thêm SDK, mở API mới, đổi mục đích, chuyển cloud, tích hợp AI hoặc mở rộng nhóm người dùng đều có thể làm inventory và risk assessment cần cập nhật.
+This is an iterative loop, not a one-off project. Adding an SDK, opening a new API, changing purposes, migrating clouds, integrating AI, or expanding user groups can all require updating the inventory and risk assessment.
 
-| Đầu ra | Trả lời điều gì? | Ví dụ |
+| Deliverable | What does it answer? | Example |
 | --- | --- | --- |
-| Inventory | Có tài sản, dữ liệu và thành phần nào? | Database, API, bucket, queue, SDK, model artifact |
-| Data map | Dữ liệu đi đâu và biến đổi ra sao? | Form → API → DB → analytics → vendor |
-| Processing register | Vì sao và theo điều kiện nào dữ liệu được xử lý? | Purpose, data category, subject, recipient, retention |
-| Risk register | Tác hại nào có thể xảy ra với cá nhân? | Lộ hồ sơ, theo dõi ngoài mong đợi, lưu quá hạn |
-| Control design | Cần đạt kết quả kiểm soát nào, ở đâu? | Field authorization, event minimization, deletion orchestration |
-| Implementation evidence | Control đã được triển khai và kiểm thử chưa? | Code/config version, test report, audit result |
-| Operational ownership | Ai vận hành và xử lý ngoại lệ? | Service owner, privacy owner, runbook, escalation |
+| Inventory | What assets, data, and components exist? | Database, API, bucket, queue, SDK, model artifact |
+| Data map | Where does data go and how is it transformed? | Form → API → DB → analytics → vendor |
+| Processing register | Why and under what conditions is data processed? | Purpose, data category, subject, recipient, retention |
+| Risk register | What harm could happen to individuals? | Profile exposure, unexpected tracking, over-retention |
+| Control design | What control outcomes must be achieved, and where? | Field authorization, event minimization, deletion orchestration |
+| Implementation evidence | Have controls been implemented and tested? | Code/config version, test report, audit result |
+| Operational ownership | Who operates and handles exceptions? | Service owner, privacy owner, runbook, escalation |
 
-Một bảng inventory không thay thế data map; một control checklist không chứng minh kiểm soát đang có hiệu lực. Các đầu ra cần liên kết bằng ID hoặc đường dẫn tham chiếu có quản lý phiên bản.
+An inventory spreadsheet does not replace a data map; a control checklist does not prove controls are effective. Deliverables need to be linked by version-controlled IDs or reference paths.
 
-## 3. Bước 1 — Xác định phạm vi, mục đích và owner
+## 3. Step 1 — Define Scope, Purposes, and Owners
 
-Trước khi kiểm kê, chọn một phạm vi đủ rõ để có thể hoàn thành và xác minh. Phạm vi có thể là một sản phẩm, một luồng dữ liệu, một tính năng, một nền tảng dùng chung hoặc một thay đổi lớn.
+Before inventorying, choose a scope clear enough to complete and verify. Scope may be a product, a data flow, a feature, a shared platform, or a major change.
 
-Ghi tối thiểu:
+Record at minimum:
 
-- Sản phẩm/dịch vụ và nhóm người sử dụng;
-- Kết quả nghiệp vụ mong muốn;
-- Các tổ chức, đơn vị nội bộ và nhà cung cấp tham gia;
-- Hệ thống và môi trường nằm trong phạm vi;
-- Những dữ liệu cá nhân có khả năng được thu thập, tạo ra hoặc suy luận;
-- Các luồng vào/ra, báo cáo, export, backup và xử lý thứ cấp;
-- Phần loại trừ và lý do, cùng nơi lưu hồ sơ liên quan nếu có.
+- Product/service and user groups;
+- Intended business outcome;
+- Participating organizations, internal units, and vendors;
+- In-scope systems and environments;
+- Personal data likely to be collected, generated, or inferred;
+- Inbound/outbound flows, reports, exports, backups, and secondary processing;
+- Exclusions and rationale, along with where related records are kept if applicable.
 
-Đừng chọn phạm vi chỉ theo sơ đồ service. Ví dụ, “Customer API” còn có thể bao gồm mobile SDK, CRM, hệ thống gửi email, công cụ hỗ trợ và export cho đối tác.
+Do not scope solely by a service diagram. For example, "Customer API" may also include mobile SDKs, CRM, email delivery systems, support tools, and partner exports.
 
-| Vai trò | Trách nhiệm trong lộ trình |
+| Role | Responsibility in the roadmap |
 | --- | --- |
-| Business/Product Owner | Xác nhận mục đích, tính cần thiết, nhóm người dùng và quyết định sản phẩm |
-| Data Owner | Xác nhận loại dữ liệu, quyền sử dụng, retention và chất lượng inventory |
-| System/Service Owner | Xác định thành phần kỹ thuật, luồng, quyền truy cập và vận hành |
-| Privacy/DPO hoặc đầu mối privacy | Hướng dẫn đánh giá tác động, quyền cá nhân, minh bạch và quản trị rủi ro |
-| Security/Platform | Thiết kế và kiểm tra control bảo vệ, logging, identity, encryption, incident response |
-| Data/ML Owner | Theo dõi dataset, feature, model, lineage và các bản sao phân tích |
-| Vendor/Procurement Owner | Quản lý bên nhận, hợp đồng, subprocessor và việc xóa dữ liệu |
-| QA/Control Tester | Xác minh control theo tiêu chí và lưu evidence |
-| Risk/Executive Approver | Quyết định rủi ro tồn dư và nguồn lực theo thẩm quyền |
+| Business/Product Owner | Confirm purposes, necessity, user groups, and product decisions |
+| Data Owner | Confirm data categories, usage permissions, retention, and inventory quality |
+| System/Service Owner | Identify technical components, flows, access permissions, and operations |
+| Privacy/DPO or privacy lead | Guide impact assessments, individual rights, transparency, and risk governance |
+| Security/Platform | Design and test protective controls, logging, identity, encryption, incident response |
+| Data/ML Owner | Track datasets, features, models, lineage, and analytical copies |
+| Vendor/Procurement Owner | Manage recipients, contracts, sub-processors, and data deletion |
+| QA/Control Tester | Verify controls against criteria and store evidence |
+| Risk/Executive Approver | Decide on residual risk and resources within authority |
 
-Một người có thể kiêm nhiều vai trò trong tổ chức nhỏ, nhưng phải xác định rõ ai chịu trách nhiệm cuối cùng và ai có quyền phê duyệt hoặc chuyển cấp.
+One person may wear multiple hats in a small organization, but who bears ultimate accountability and who holds approval or escalation authority must be clearly defined.
 
-## 4. Bước 2 — Lập system inventory và data inventory
+## 4. Step 2 — Build System Inventory and Data Inventory
 
-### 4.1. Kiểm kê hệ thống trước, rồi đi sâu vào dữ liệu
+### 4.1. Inventory Systems First, Then Drill into Data
 
-Nên bắt đầu từ nhiều nguồn:
+Start from multiple sources:
 
-- Danh mục ứng dụng, repository và service catalog;
-- Cloud account, storage bucket, database, queue, API gateway và network;
-- CMDB, sơ đồ kiến trúc, deployment manifest và IaC;
-- Danh sách SDK, integration, webhook, scheduled job;
-- Data warehouse, BI, experiment tracker và model registry;
-- Backup, archive, disaster recovery và các môi trường test;
-- Hợp đồng, vendor register, quy trình hỗ trợ và ticket vận hành.
+- Application catalogs, repositories, and service catalogs;
+- Cloud accounts, storage buckets, databases, queues, API gateways, and networks;
+- CMDB, architecture diagrams, deployment manifests, and IaC;
+- Lists of SDKs, integrations, webhooks, scheduled jobs;
+- Data warehouses, BI, experiment trackers, and model registries;
+- Backups, archives, disaster recovery, and test environments;
+- Contracts, vendor registers, support processes, and operational tickets.
 
-Không chỉ hỏi nhóm phát triển. Dữ liệu cá nhân thường xuất hiện ở công cụ mà product team không sở hữu, như analytics, APM, CRM, support platform hoặc dịch vụ gửi email.
+Do not ask only the engineering team. Personal data often shows up in tools the product team does not own, such as analytics, APM, CRM, support platforms, or email delivery services.
 
-### 4.2. Trường metadata của inventory
+### 4.2. Inventory Metadata Fields
 
-| Trường | Nội dung cần ghi |
+| Field | Content to record |
 | --- | --- |
-| Asset ID | Mã duy nhất cho hệ thống, kho hoặc thành phần |
-| Asset name/type | Tên và loại tài sản: API, DB, file store, queue, SDK, report |
+| Asset ID | Unique identifier for the system, store, or component |
+| Asset name/type | Name and asset type: API, DB, file store, queue, SDK, report |
 | Environment | Development, test, staging, production, analytics, backup |
-| Business purpose | Hoạt động nghiệp vụ sử dụng tài sản |
-| Data categories | Nhóm dữ liệu cá nhân và dữ liệu dẫn xuất |
-| Data subjects | Người dùng, trẻ em, phụ huynh, nhân viên, khách hàng hoặc nhóm khác |
-| Source/owner | Nguồn phát sinh và Data Owner |
-| System owner | Nhóm chịu trách nhiệm kỹ thuật |
-| Location | Vùng/lãnh thổ lưu trữ và xử lý khi biết |
-| Recipients | Service, bên nhận, vendor và subprocessor |
-| Access model | Vai trò, service account, quyền theo object/field |
-| Retention/deletion | Thời hạn, trigger, ngoại lệ và đường xóa |
-| Evidence/version | Nguồn xác nhận, ngày rà soát và phiên bản tài liệu |
+| Business purpose | Business activity using the asset |
+| Data categories | Personal data categories and derived data |
+| Data subjects | Users, children, parents, employees, customers, or other groups |
+| Source/owner | Originating source and Data Owner |
+| System owner | Technically accountable team |
+| Location | Storage and processing region/territory where known |
+| Recipients | Services, recipients, vendors, and sub-processors |
+| Access model | Roles, service accounts, object/field-level permissions |
+| Retention/deletion | Retention period, trigger, exceptions, and deletion path |
+| Evidence/version | Verification source, review date, and document version |
 
-**Không cần đưa giá trị dữ liệu cá nhân thật vào inventory.** Thông thường chỉ cần loại trường và nơi lưu. Việc sao chép một email hoặc số định danh vào spreadsheet inventory có thể tạo ra một kho nhạy cảm mới và mở rộng số người truy cập.
+**Do not put real personal data values into the inventory.** Usually only field types and storage locations are needed. Copying an email address or ID number into an inventory spreadsheet can create a new sensitive store and broaden who has access.
 
-### 4.3. Mẫu inventory rút gọn
+### 4.3. Compact Inventory Example
 
-| Asset ID | Thành phần | Dữ liệu | Purpose | Owner | Bên nhận |
+| Asset ID | Component | Data | Purpose | Owner | Recipients |
 | --- | --- | --- | --- | --- | --- |
-| AST-01 | Account API | Login identifier, credential verifier | Tạo và xác thực tài khoản | Identity Owner | Account DB, security audit |
-| AST-02 | Customer DB | Hồ sơ, trạng thái tài khoản | Cung cấp dịch vụ | Customer Data Owner | API, backup |
-| AST-03 | Analytics SDK | Event và metadata thiết bị cần thiết | Đo chất lượng tính năng | Product Analytics Owner | Analytics vendor |
-| AST-04 | Support Platform | Nội dung yêu cầu hỗ trợ | Giải quyết yêu cầu | Support Owner | Support vendor |
-| AST-05 | APM/Log | Event kỹ thuật, trace và lỗi | Vận hành/an ninh | Platform Owner | Observability provider |
+| AST-01 | Account API | Login identifier, credential verifier | Account creation and authentication | Identity Owner | Account DB, security audit |
+| AST-02 | Customer DB | Profile, account status | Service delivery | Customer Data Owner | API, backup |
+| AST-03 | Analytics SDK | Necessary events and device metadata | Feature quality measurement | Product Analytics Owner | Analytics vendor |
+| AST-04 | Support Platform | Support request content | Issue resolution | Support Owner | Support vendor |
+| AST-05 | APM/Log | Technical events, traces, and errors | Operations/security | Platform Owner | Observability provider |
 
-Đây là ví dụ giả định. Trong thực tế, mỗi asset cần được đối chiếu với cấu hình, traffic và hợp đồng, thay vì chỉ dựa trên tên trong tài liệu.
+This is a hypothetical example. In practice, each asset must be cross-checked against configurations, traffic, and contracts rather than relying solely on names in documentation.
 
-## 5. Bước 3 — Vẽ data flow và lineage
+## 5. Step 3 — Map Data Flows and Lineage
 
-Inventory cho biết những thành phần tồn tại. Data flow cho biết một dữ liệu hoặc nhóm dữ liệu **đi qua các thành phần đó như thế nào**.
+Inventory tells you which components exist. Data flow tells you **how a piece or category of data moves through those components**.
 
-### 5.1. Cách vẽ
+### 5.1. How to Map
 
-1. Chọn một hoạt động xử lý cụ thể, ví dụ tạo tài khoản hoặc gửi yêu cầu xóa.
-2. Xác định nguồn dữ liệu và mục đích tại nguồn.
-3. Vẽ các hệ thống nhận, biến đổi, lưu, truy vấn, xuất hoặc xóa.
-4. Ghi trường dữ liệu theo từng cạnh, không chỉ ghi “PII”.
-5. Đánh dấu trust boundary, vùng xử lý, vendor và môi trường.
-6. Ghi quyền truy cập, cơ chế bảo vệ, retention và bản sao.
-7. Xác định luồng phụ: retry, dead-letter queue, cache, log, backup, report và export.
-8. Xác nhận sơ đồ với owner của từng thành phần.
+1. Pick a specific processing activity, such as account creation or submitting a deletion request.
+2. Identify the data source and the purpose at the source.
+3. Map systems that receive, transform, store, query, export, or delete.
+4. Label data fields along each edge, not just "PII."
+5. Mark trust boundaries, processing regions, vendors, and environments.
+6. Record access controls, safeguards, retention, and copies.
+7. Identify secondary flows: retries, dead-letter queues, caches, logs, backups, reports, and exports.
+8. Confirm the diagram with each component's owner.
 
 ~~~mermaid
 flowchart LR
-    U[Người dùng] --> WEB[Web / Mobile]
+    U[User] --> WEB[Web / Mobile]
     WEB --> API[API Gateway]
     API --> S[Business Service]
     S --> DB[(Operational DB)]
@@ -158,116 +158,116 @@ flowchart LR
     V --> VP[Provider Systems]
 ~~~
 
-Trên sơ đồ thực tế, nên ghi tên trường hoặc nhóm trường trên từng mũi tên, ví dụ accountRef, eventCode, contactEmail, messageBody. Tên một mũi tên là “customer data” thường quá chung để xác định có thể bỏ trường nào hoặc cần hạn chế ở đâu.
+On an actual diagram, label field names or field groups on each arrow, such as `accountRef`, `eventCode`, `contactEmail`, `messageBody`. Labeling an arrow "customer data" is usually too generic to determine which fields can be dropped or where restrictions are needed.
 
-### 5.2. Lập data lineage
+### 5.2. Build Data Lineage
 
-Lineage trả lời dữ liệu gốc được sao chép, biến đổi hoặc suy luận thành dữ liệu nào:
+Lineage answers what source data is copied, transformed, or inferred into:
 
-| Dữ liệu nguồn | Biến đổi | Dữ liệu dẫn xuất | Nơi sử dụng |
+| Source data | Transformation | Derived data | Where used |
 | --- | --- | --- | --- |
-| Ngày đăng nhập | Đếm theo tuần | Login frequency | Analytics |
-| Lịch sử khóa học | Tính tiến độ | Completion score | Learning dashboard |
-| Nội dung ticket | Trích category | Support topic label | Báo cáo vận hành |
-| Giao dịch | Tổng hợp theo tháng | Spending band | Fraud/risk analytics |
+| Login dates | Weekly count | Login frequency | Analytics |
+| Course history | Progress calculation | Completion score | Learning dashboard |
+| Ticket content | Category extraction | Support topic label | Operations report |
+| Transactions | Monthly aggregation | Spending band | Fraud/risk analytics |
 
-Dữ liệu dẫn xuất vẫn có thể liên quan đến cá nhân hoặc cho phép suy luận về họ. Không loại nó khỏi inventory chỉ vì không còn nguyên giá trị nguồn.
+Derived data can still relate to an individual or allow inferences about them. Do not exclude it from the inventory simply because it no longer holds raw source values.
 
-### 5.3. Kiểm tra các bản sao ít được chú ý
+### 5.3. Check Overlooked Copies
 
-- Cache và CDN;
-- Queue retry/dead-letter;
-- Search index và vector database;
-- Export CSV/PDF và file tạm;
-- APM, crash report, debug log;
-- Notebook, local workspace và experiment tracker;
-- Backup, snapshot và disaster recovery;
-- Nhà cung cấp và nhà thầu phụ.
+- Caches and CDNs;
+- Queue retries/dead-letter queues;
+- Search indexes and vector databases;
+- CSV/PDF exports and temporary files;
+- APM, crash reports, debug logs;
+- Notebooks, local workspaces, and experiment trackers;
+- Backups, snapshots, and disaster recovery;
+- Vendors and sub-contractors.
 
-Nếu không thể xác nhận một đường dữ liệu, ghi trạng thái **unknown**, owner và thời hạn điều tra. Không giả định “không thấy trong sơ đồ” có nghĩa “không tồn tại”.
+If a data path cannot be confirmed, record status **unknown**, an owner, and an investigation deadline. Do not assume "not shown on the diagram" means "does not exist."
 
-## 6. Bước 4 — Gắn mục đích, chủ thể và điều kiện xử lý
+## 6. Step 4 — Link Purposes, Subjects, and Processing Conditions
 
-Một inventory kỹ thuật không tự trả lời tổ chức có được xử lý dữ liệu theo cách đó hay không. Cần kết hợp với processing register để liên kết mục đích cụ thể, căn cứ hoặc điều kiện xử lý được xác định theo quy định áp dụng, nhóm cá nhân liên quan, loại dữ liệu cần thiết, bên quyết định, bên xử lý, bên nhận, thông báo, lựa chọn, retention, xóa và quyền được hỗ trợ.
+A technical inventory does not by itself answer whether the organization is permitted to process data in that manner. It must be combined with a processing register to link specific purposes, bases or processing conditions identified under applicable regulations, relevant individual groups, necessary data categories, decision-makers, processors, recipients, notices, choices, retention, deletion, and supported rights.
 
-### Mẫu purpose-to-data mapping
+### Purpose-to-Data Mapping Example
 
-| Purpose ID | Mục đích | Dữ liệu cần | Cá nhân | Thành phần | Bên nhận | Retention |
+| Purpose ID | Purpose | Data needed | Individuals | Component | Recipients | Retention |
 | --- | --- | --- | --- | --- | --- | --- |
-| P-01 | Đăng nhập | Định danh đăng nhập, credential verifier | Người dùng | Identity service | DB, security tooling | Theo chính sách tài khoản |
-| P-02 | Cung cấp khóa học | Account reference, tiến độ | Học viên | Learning service | Backup, báo cáo cần thiết | Theo vòng đời dịch vụ |
-| P-03 | Gửi thông báo | Contact endpoint, loại thông báo | Người dùng | Notification service | Email provider | Theo mục đích và hợp đồng |
-| P-04 | Đo chất lượng tính năng | Event code, timestamp cần thiết | Người dùng | Analytics pipeline | Analytics vendor | Theo chính sách analytics |
+| P-01 | Login | Login identifier, credential verifier | Users | Identity service | DB, security tooling | Per account policy |
+| P-02 | Course delivery | Account reference, progress | Learners | Learning service | Backup, necessary reports | Per service lifecycle |
+| P-03 | Send notifications | Contact endpoint, notification type | Users | Notification service | Email provider | Per purpose and contract |
+| P-04 | Measure feature quality | Event code, necessary timestamp | Users | Analytics pipeline | Analytics vendor | Per analytics policy |
 
-Ví dụ không xác định thay căn cứ pháp lý. Mỗi mục đích cần được đánh giá theo khu vực, vai trò các bên, loại dữ liệu và hoạt động thực tế. Một trường có thể được dùng cho nhiều mục đích, nhưng phải ghi rõ từng mục đích và điều kiện riêng thay vì gộp chung.
+Examples do not determine legal bases. Each purpose must be assessed by jurisdiction, party roles, data types, and actual activities. One field may serve multiple purposes, but each purpose and its distinct conditions must be recorded explicitly rather than lumped together.
 
-### Kiểm tra data minimization
+### Data Minimization Check
 
-Với từng trường:
+For each field:
 
-1. Có thực sự cần để đạt mục đích?
-2. Có thể dùng mã tham chiếu hoặc dữ liệu tổng hợp?
-3. Có thể hỏi muộn hơn, khi tính năng cần?
-4. Có thể giảm độ chính xác, thời gian hoặc độ chi tiết?
-5. Có thể chỉ xử lý tại nguồn, không gửi sang dịch vụ khác?
-6. Có thể bỏ khỏi log, export hoặc report?
+1. Is it genuinely needed to achieve the purpose?
+2. Can a reference code or aggregated data be used instead?
+3. Can it be asked later, when the feature actually needs it?
+4. Can precision, duration, or granularity be reduced?
+5. Can it be processed only at the source without sending it to another service?
+6. Can it be omitted from logs, exports, or reports?
 
-Nếu câu trả lời cho “vì sao cần” không rõ, tạo action để Product/Data Owner quyết định trước khi triển khai hoặc mở rộng xử lý.
+If the answer to "why is this needed?" is unclear, create an action for the Product/Data Owner to decide before deploying or expanding processing.
 
-## 7. Bước 5 — Đánh giá rủi ro và ưu tiên
+## 7. Step 5 — Assess Risks and Prioritize
 
-Rủi ro quyền riêng tư nên mô tả tác động có thể xảy ra **đối với cá nhân**, không chỉ đối với tài sản kỹ thuật hoặc khả năng bị phạt.
+Privacy risk should describe potential impacts **on individuals**, not solely on technical assets or potential fines.
 
-Một kịch bản tốt gồm: **nguyên nhân/điều kiện → sự kiện xử lý → dữ liệu/người liên quan → tác hại có thể → biện pháp hiện tại → điểm chưa được kiểm soát**.
+A good scenario includes: **cause/condition → processing event → data/individuals involved → potential harm → existing measures → uncontrolled gaps**.
 
-Ví dụ: một analytics SDK được cấu hình gửi email và nội dung màn hình cùng event. Nhân viên vendor có quyền truy cập workspace rộng hơn nhu cầu. Nếu dữ liệu được xem hoặc tái sử dụng ngoài mục đích, người dùng có thể mất kiểm soát thông tin liên hệ và nội dung riêng tư.
+Example: an analytics SDK is configured to send email and screen content alongside events. Vendor staff have broader workspace access than needed. If data is viewed or reused outside its purpose, users may lose control over their contact details and private content.
 
-| Mức ưu tiên minh họa | Dấu hiệu | Cách xử lý |
+| Illustrative priority | Indicator | Handling approach |
 | --- | --- | --- |
-| Critical | Đang lộ dữ liệu nhạy cảm/quy mô lớn hoặc ảnh hưởng nghiêm trọng | Khoanh vùng ngay, chuyển cấp, quyết định khẩn |
-| High | Có đường truy cập sai quyền hoặc thiếu control quan trọng | Ưu tiên trong đợt triển khai gần nhất, có biện pháp tạm |
-| Medium | Control tồn tại nhưng thiếu coverage, bằng chứng hoặc review | Lập kế hoạch và theo dõi thời hạn |
-| Low | Rủi ro hạn chế, có control phù hợp và bằng chứng | Duy trì kiểm tra định kỳ |
+| Critical | Ongoing exposure of sensitive/large-scale data or severe impact | Immediate containment, escalate, urgent decision |
+| High | Misconfigured access path or missing critical control | Prioritize in nearest release cycle, apply interim measures |
+| Medium | Control exists but lacks coverage, evidence, or review | Schedule and track deadline |
+| Low | Limited risk, appropriate controls and evidence in place | Maintain periodic checks |
 
-Đây chỉ là thang minh họa; áp dụng thang và ngưỡng đã được tổ chức phê duyệt. Không dùng điểm số đơn giản để hạ thấp tác động nghiêm trọng đến trẻ em hoặc trường hợp dữ liệu khó thu hồi.
+This is an illustrative scale only; apply the organization's approved scales and thresholds. Do not use a simple numeric score to downplay severe impacts on children or cases where data is hard to retract.
 
-### Liên kết với DPIA/PIA
+### Link to DPIA/PIA
 
-Inventory và mapping là đầu vào quan trọng cho DPIA/PIA: mô tả hoạt động, mục đích, luồng, nhóm dữ liệu, bên nhận và bối cảnh. Kết quả risk assessment chỉ ra control nào cần thực hiện, ai chịu trách nhiệm và điều kiện nào phải đạt trước khi phát hành. Khi dữ liệu, công nghệ, mục đích, quy mô hoặc bên nhận thay đổi đáng kể, phải xem xét lại sàng lọc DPIA và hồ sơ hiện có theo quy định/chính sách áp dụng.
+Inventory and mapping are key inputs to a DPIA/PIA: describing the activity, purposes, flows, data categories, recipients, and context. Risk assessment results indicate which controls must be implemented, who is accountable, and what conditions must be met before release. When data, technology, purposes, scale, or recipients change significantly, DPIA screening and existing records must be revisited per applicable regulations/policies.
 
-## 8. Bước 6 — Chuyển rủi ro thành mục tiêu kiểm soát
+## 8. Step 6 — Convert Risks into Control Objectives
 
-Không bắt đầu bằng việc chọn công cụ. Bắt đầu bằng **kết quả kiểm soát cần đạt**.
+Do not start by picking tools. Start with the **control outcome to be achieved**.
 
-| Rủi ro | Control objective | Control kỹ thuật có thể dùng |
+| Risk | Control objective | Possible technical controls |
 | --- | --- | --- |
-| API trả dữ liệu của tenant khác | Người gọi chỉ đọc được đối tượng và trường được phép | Tenant isolation, object/field authorization, DTO allowlist |
-| SDK gửi trường thừa | Chỉ event và trường được phê duyệt rời khỏi ứng dụng | Event schema, egress filter, consent/purpose gate khi áp dụng |
-| Log ghi nội dung ticket | Log không chứa raw personal payload không cần thiết | Structured logging allowlist, redaction, marker scan |
-| Export công khai | File xuất riêng tư theo mặc định và chỉ người được phép tải | Private storage, short-lived access, policy-as-code |
-| Dữ liệu hết hạn còn trong cache/index | Bản sao hết hạn được xử lý trong mọi kho liên quan | TTL, deletion workflow, downstream reconciliation |
-| Vendor giữ dữ liệu quá hạn | Bên nhận tuân thủ retention và yêu cầu xóa theo thỏa thuận | Vendor API/process, contractual control, deletion evidence |
+| API returns another tenant's data | Caller can read only authorized objects and fields | Tenant isolation, object/field authorization, DTO allowlist |
+| SDK sends excessive fields | Only approved events and fields leave the application | Event schema, egress filter, consent/purpose gate where applicable |
+| Logs capture ticket content | Logs do not contain unnecessary raw personal payloads | Structured logging allowlist, redaction, marker scan |
+| Public exports | Exported files are private by default and downloadable only by authorized users | Private storage, short-lived access, policy-as-code |
+| Expired data remains in cache/index | Expired copies are handled across all relevant stores | TTL, deletion workflow, downstream reconciliation |
+| Vendor retains data past retention | Recipients comply with retention and deletion requests per agreement | Vendor API/process, contractual controls, deletion evidence |
 
-### Chọn đúng lớp thực thi
+### Choosing the Right Enforcement Layer
 
-| Lớp | Ví dụ control | Khi nào hữu ích |
+| Layer | Control examples | When useful |
 | --- | --- | --- |
-| Product/UX | Form tối thiểu, lựa chọn riêng, thông báo theo ngữ cảnh | Ngăn thu thập và sử dụng ngoài kỳ vọng |
-| API/application | Authorization, DTO allowlist, purpose gate | Kiểm soát request/response và hành động |
-| Database/storage | RBAC, row/column policy, encryption, private bucket | Bảo vệ dữ liệu lưu và bản xuất |
-| Pipeline/analytics | Schema contract, field filtering, retention | Ngăn dữ liệu thừa lan sang kho phụ |
-| Identity/keys | Least privilege, short-lived credentials, key rotation | Hạn chế truy cập và tác động khi bí mật bị lộ |
-| Observability | Log allowlist, masking, restricted traces | Không biến log thành kho dữ liệu thứ hai |
-| Vendor | Data contract, access boundary, retention/deletion | Quản lý rủi ro ở bên nhận |
-| Governance/operations | Approval, runbook, review, escalation | Duy trì kiểm soát khi hệ thống thay đổi |
+| Product/UX | Minimal forms, separate choices, contextual notices | Prevents unexpected collection and use |
+| API/application | Authorization, DTO allowlist, purpose gate | Controls requests/responses and actions |
+| Database/storage | RBAC, row/column policies, encryption, private buckets | Protects stored data and exports |
+| Pipeline/analytics | Schema contracts, field filtering, retention | Prevents excess data from spreading to secondary stores |
+| Identity/keys | Least privilege, short-lived credentials, key rotation | Limits access and blast radius if secrets leak |
+| Observability | Log allowlists, masking, restricted traces | Avoids turning logs into a second data store |
+| Vendor | Data contracts, access boundaries, retention/deletion | Manages risk at recipients |
+| Governance/operations | Approvals, runbooks, reviews, escalation | Sustains controls as systems evolve |
 
-Một control có thể cần nhiều lớp. Ví dụ, không đưa email vào analytics nên được thực hiện ngay ở event producer và kiểm tra lại ở egress/schema validation; chỉ dựa vào vendor cam kết xóa trường không xử lý được việc gửi thừa ngay từ đầu.
+A control may require multiple layers. For example, keeping email out of analytics should be enforced right at the event producer and re-checked at egress/schema validation; relying solely on a vendor's promise to drop the field fails to address over-transmission at the source.
 
-## 9. Bước 7 — Thiết kế control kỹ thuật có thể kiểm thử
+## 9. Step 7 — Design Testable Technical Controls
 
-### 9.1. Tối thiểu hóa response và phân quyền API
+### 9.1. Response Minimization and API Authorization
 
-Ví dụ Java/Spring:
+Java/Spring example:
 
 ~~~java
 public record CustomerSummary(
@@ -310,11 +310,11 @@ public class CustomerQueryService {
 }
 ~~~
 
-Đoạn code minh họa ý tưởng **kiểm tra tại server và trả DTO chỉ gồm trường cần thiết**. Repository, principal và policy phải được triển khai phù hợp. Trong hệ thống thực, nên dùng projection để không tải các cột nhạy cảm nếu không cần; kiểm thử thêm export, search, nested object và các endpoint khác. Không tin vào việc giao diện chỉ ẩn trường.
+This snippet illustrates the idea of **server-side checking and returning a DTO containing only necessary fields**. Repositories, principals, and policies must be properly implemented. In a real system, use projections to avoid loading sensitive columns unnecessarily; also test exports, search, nested objects, and other endpoints. Do not trust the UI merely hiding fields.
 
-### 9.2. Event schema allowlist
+### 9.2. Event Schema Allowlist
 
-Ví dụ event analytics tối thiểu:
+Example minimal analytics event:
 
 ~~~json
 {
@@ -325,13 +325,13 @@ Ví dụ event analytics tối thiểu:
 }
 ~~~
 
-Không gửi email, tên, nội dung học viên, token hoặc ID nội bộ có thể truy cập trực tiếp nếu không cần. Mã tham chiếu vẫn có thể liên kết tới cá nhân; cần kiểm soát khả năng liên kết và retention.
+Do not send emails, names, learner content, tokens, or directly accessible internal IDs unless needed. Reference codes can still link to an individual; linkability and retention must be controlled.
 
-Schema cần danh sách event/field được duyệt, mục đích và owner, validation ở producer/consumer hoặc egress, versioning, quy trình review khi thêm trường, test từ chối event ngoài allowlist và theo dõi SDK, server-side event cùng retry queue.
+Schemas require a list of approved events/fields, purposes and owners, validation at producer/consumer or egress, versioning, a review process when adding fields, tests rejecting events outside the allowlist, and tracking across SDKs, server-side events, and retry queues.
 
-### 9.3. Logging an toàn
+### 9.3. Secure Logging
 
-Sự kiện audit có thể chỉ cần:
+An audit event may only need:
 
 ~~~json
 {
@@ -344,21 +344,21 @@ Sự kiện audit có thể chỉ cần:
 }
 ~~~
 
-Không ghi password, access token, giấy tờ, nội dung ticket hoặc nguyên request/response chỉ để thuận tiện debug. Dùng fixture giả có marker để kiểm tra application log, reverse proxy, APM, crash reporting và dead-letter queue; lưu kết quả scan đã lọc.
+Do not log passwords, access tokens, ID documents, ticket contents, or full requests/responses merely for debugging convenience. Use synthetic fixtures with markers to test application logs, reverse proxies, APM, crash reporting, and dead-letter queues; store filtered scan results.
 
-### 9.4. Storage mặc định private
+### 9.4. Private-by-Default Storage
 
-Đối với file export hoặc tài liệu chứa dữ liệu cá nhân:
+For exports or documents containing personal data:
 
 - Private by default;
-- Cấp quyền theo identity và phạm vi;
-- Link truy cập ngắn hạn khi thực sự cần;
-- Tách quyền tạo, đọc, chia sẻ và xóa;
-- Policy-as-code chặn cấu hình public không được phê duyệt;
-- Quét cấu hình runtime và drift;
-- Kiểm thử truy cập ẩn danh, khác tenant, hết hạn và cache/CDN.
+- Grant access by identity and scope;
+- Short-lived access links when truly needed;
+- Separate permissions for create, read, share, and delete;
+- Policy-as-code blocking unapproved public configurations;
+- Runtime configuration and drift scanning;
+- Test anonymous, cross-tenant, expired, and cache/CDN access.
 
-### 9.5. Retention và deletion orchestration
+### 9.5. Retention and Deletion Orchestration
 
 ~~~mermaid
 flowchart TD
@@ -374,113 +374,113 @@ flowchart TD
     J --> H
 ~~~
 
-Không phải mọi nền tảng backup đều hỗ trợ xóa một bản ghi riêng lẻ ngay lập tức. Chính sách phải mô tả vòng đời backup, giới hạn truy cập, hạn tồn tại và cách bảo đảm dữ liệu đã xóa không được phục vụ lại sau restore. Ngoại lệ giữ dữ liệu phải có căn cứ, phạm vi và người phê duyệt.
+Not every backup platform supports immediate single-record deletion. Policies must describe backup lifecycles, access restrictions, retention limits, and how to ensure deleted data is not served again after a restore. Retention exceptions must have a basis, scope, and approver.
 
-## 10. Bước 8 — Chọn thứ tự triển khai theo rủi ro và phụ thuộc
+## 10. Step 8 — Sequence Implementation by Risk and Dependencies
 
-Roadmap không nên chỉ xếp theo mức dễ làm. Hãy xét tác động tới cá nhân nếu không xử lý, khả năng khai thác hoặc mức phơi lộ, số hệ thống và luồng bị ảnh hưởng, phụ thuộc giữa control, khả năng giảm rủi ro nhanh bằng biện pháp tạm, effort/nguồn lực và điều kiện pháp lý/hợp đồng.
+A roadmap should not be ordered solely by ease of implementation. Consider impact on individuals if unaddressed, exploitability or exposure level, number of affected systems and flows, dependencies between controls, ability to reduce risk quickly with interim measures, effort/resources, and legal/contractual conditions.
 
-Một control nền tảng như định danh, data contract hoặc logging chuẩn có thể mở đường cho nhiều kiểm soát khác. Tuy nhiên, nếu một đường dữ liệu đang công khai, phải khoanh vùng ngay thay vì chờ hoàn thành chương trình inventory toàn tổ chức.
+A foundational control such as identity, data contracts, or standardized logging can pave the way for many other controls. However, if a data path is publicly exposed, contain it immediately instead of waiting to complete an organization-wide inventory program.
 
-| Ưu tiên | Ví dụ công việc | Lý do |
+| Priority | Work examples | Rationale |
 | --- | --- | --- |
-| P0 — Contain now | Tắt public link, thu hồi token, dừng SDK gửi dữ liệu sai | Ngăn tác hại đang diễn ra |
-| P1 — Foundation | Owner, inventory, data map, mục đích, luồng vendor | Tạo nguồn sự thật để thiết kế control |
-| P1 — High-risk controls | API authorization, private storage, log redaction, consent/purpose gate | Giảm các đường lộ và dùng sai phổ biến |
-| P2 — Lifecycle | Retention, deletion orchestration, DSR workflow, backup restore | Bảo vệ toàn bộ vòng đời |
-| P2 — Evidence/automation | CI tests, policy-as-code, monitoring và control report | Phát hiện regression và chứng minh hiệu lực |
-| P3 — Optimization | Coverage, automation mở rộng, metrics nâng cao | Duy trì và cải tiến theo quy mô |
+| P0 — Contain now | Disable public links, revoke tokens, stop SDK sending improper data | Stop ongoing harm |
+| P1 — Foundation | Owners, inventory, data map, purposes, vendor flows | Create a source of truth for control design |
+| P1 — High-risk controls | API authorization, private storage, log redaction, consent/purpose gate | Reduce common exposure and misuse paths |
+| P2 — Lifecycle | Retention, deletion orchestration, DSR workflow, backup restore | Protect the entire lifecycle |
+| P2 — Evidence/automation | CI tests, policy-as-code, monitoring, and control reports | Detect regressions and prove effectiveness |
+| P3 — Optimization | Coverage, broader automation, advanced metrics | Sustain and improve at scale |
 
-Đây là thứ tự tham khảo. Mức ưu tiên thực tế phải dựa trên đánh giá rủi ro và nghĩa vụ của tổ chức, không phải một bảng xếp hạng cố định.
+This is a reference ordering. Actual priorities must be based on the organization's risk assessment and obligations, not a fixed ranking table.
 
-## 11. Lộ trình triển khai theo giai đoạn
+## 11. Phased Implementation Roadmap
 
-### Giai đoạn 0 — Khởi động và xử lý điểm nóng
+### Phase 0 — Kickoff and Hotspot Remediation
 
-**Mục tiêu:** thống nhất phạm vi và ngăn những nguy cơ rõ ràng đang diễn ra.
+**Goal:** align on scope and stop obvious ongoing exposures.
 
-Hoạt động: chỉ định sponsor, Product Owner, Data Owner và privacy/security leads; chọn sản phẩm/luồng ưu tiên; xác định đường public, quyền quá rộng, secret hoặc log đang lộ dữ liệu; containment có kiểm soát khi cần; ghi giả định và phần chưa biết.
+Activities: designate sponsor, Product Owner, Data Owner, and privacy/security leads; select priority products/flows; identify public paths, overly broad permissions, exposed secrets, or logs leaking data; apply controlled containment when needed; document assumptions and unknowns.
 
-Đầu ra: project charter, owner map, danh sách điểm nóng, quyết định xử lý khẩn và phạm vi inventory.
+Outputs: project charter, owner map, hotspot list, urgent remediation decisions, and inventory scope.
 
-### Giai đoạn 1 — Inventory và mapping
+### Phase 1 — Inventory and Mapping
 
-**Mục tiêu:** hiểu dữ liệu, mục đích, hệ thống, bên nhận và bản sao.
+**Goal:** understand data, purposes, systems, recipients, and copies.
 
-Hoạt động: thu thập system inventory từ repository, cloud và vendor; lập data inventory và processing register; vẽ luồng, lineage, trust boundary; xác nhận owner, mục đích, data subjects, recipient và retention; ghi điểm chưa xác minh với owner và hạn điều tra.
+Activities: gather system inventory from repositories, cloud, and vendors; build data inventory and processing register; map flows, lineage, and trust boundaries; confirm owners, purposes, data subjects, recipients, and retention; log unverified items with owners and investigation deadlines.
 
-Đầu ra: inventory có xác nhận, data-flow map, processing register, vendor register và coverage report.
+Outputs: confirmed inventory, data-flow map, processing register, vendor register, and coverage report.
 
-### Giai đoạn 2 — Risk assessment và control design
+### Phase 2 — Risk Assessment and Control Design
 
-**Mục tiêu:** chuyển phát hiện thành tiêu chí kỹ thuật có thể nghiệm thu.
+**Goal:** translate findings into testable engineering criteria.
 
-Hoạt động: sàng lọc DPIA/PIA và đánh giá rủi ro; mô tả scenario, tác động cá nhân và control hiện tại; chọn control objective; xác định vị trí thực thi, owner, phụ thuộc và acceptance criteria; phê duyệt thiết kế và rủi ro tồn dư dự kiến.
+Activities: DPIA/PIA screening and risk assessment; describe scenarios, individual impacts, and existing controls; select control objectives; define enforcement points, owners, dependencies, and acceptance criteria; approve designs and expected residual risks.
 
-Đầu ra: risk register, control matrix, kiến trúc mục tiêu, backlog và decision log.
+Outputs: risk register, control matrix, target architecture, backlog, and decision log.
 
-### Giai đoạn 3 — Xây dựng và triển khai
+### Phase 3 — Build and Deploy
 
-**Mục tiêu:** đưa control vào ứng dụng, nền tảng và quy trình.
+**Goal:** embed controls into applications, platforms, and processes.
 
-Hoạt động: API/field authorization, schema allowlist và minimization; log/telemetry redaction và storage private; consent/purpose state và DSR workflow; retention/deletion jobs, downstream reconciliation; vendor configuration, hợp đồng và egress control; runbook, đào tạo, quyền vận hành và xử lý ngoại lệ.
+Activities: API/field authorization, schema allowlists, and minimization; log/telemetry redaction and private storage; consent/purpose state and DSR workflows; retention/deletion jobs and downstream reconciliation; vendor configuration, contracts, and egress controls; runbooks, training, operational permissions, and exception handling.
 
-Đầu ra: code/config đã triển khai, runbook, policy, test và evidence.
+Outputs: deployed code/config, runbooks, policies, tests, and evidence.
 
-### Giai đoạn 4 — Xác minh và phát hành
+### Phase 4 — Verification and Release
 
-**Mục tiêu:** chứng minh control hoạt động trên phiên bản định phát hành.
+**Goal:** prove controls work on the release candidate build.
 
-Hoạt động: positive/negative tests; kiểm tra API, UI, storage, log, queue, vendor và backup theo phạm vi; kiểm tra retention, quyền cá nhân và phục hồi; rà rủi ro tồn dư, exception và action còn mở; phê duyệt điều kiện phát hành và bàn giao vận hành.
+Activities: positive/negative tests; check APIs, UI, storage, logs, queues, vendors, and backups in scope; test retention, individual rights, and restore; review residual risks, exceptions, and open actions; approve release conditions and operational handover.
 
-Đầu ra: test/evidence report, sign-off, release decision và danh sách theo dõi.
+Outputs: test/evidence report, sign-off, release decision, and tracking list.
 
-### Giai đoạn 5 — Theo dõi và cải tiến
+### Phase 5 — Monitoring and Improvement
 
-**Mục tiêu:** duy trì control khi sản phẩm và hệ sinh thái thay đổi.
+**Goal:** maintain controls as products and ecosystems evolve.
 
-Hoạt động: monitor truy cập, export, cấu hình public, log và luồng vendor; đo KPI về inventory coverage, control test, deletion và DSR; rà soát định kỳ và khi có trigger thay đổi; RCA/CAPA sau phát hiện hoặc sự cố; cập nhật Profile/roadmap, ngân sách và owner.
+Activities: monitor access, exports, public configurations, logs, and vendor flows; measure KPIs for inventory coverage, control tests, deletion, and DSRs; conduct periodic reviews and change-triggered reviews; run RCA/CAPA after findings or incidents; update Profile/roadmap, budget, and owners.
 
-Đầu ra: monitoring report, audit, CAPA, revised inventory và roadmap kỳ tiếp theo.
+Outputs: monitoring report, audits, CAPA, revised inventory, and next-cycle roadmap.
 
-## 12. Control matrix — nối rủi ro với kỹ thuật
+## 12. Control Matrix — Connecting Risks to Engineering
 
-| Risk ID | Control objective | Control | Vị trí | Owner | Test/evidence |
+| Risk ID | Control objective | Control | Location | Owner | Test/evidence |
 | --- | --- | --- | --- | --- | --- |
-| R-01: API trả dữ liệu vượt quyền | Actor chỉ đọc object/field được phép | Tenant + object + field authorization | Service/DB | API Owner | Negative integration tests |
-| R-02: Analytics nhận field thừa | Chỉ event allowlist được gửi | Schema validation và egress filter | Client/server event producer | Analytics Owner | Payload scan |
-| R-03: Log chứa payload | Không lưu raw PII không cần thiết | Structured logging/redaction | App/APM/proxy | Platform Owner | Synthetic marker scan |
-| R-04: Export public | Không truy cập ẩn danh | Private storage và policy enforcement | Object storage/API | Storage Owner | Anonymous/cross-tenant tests |
-| R-05: Data retention sai | Dữ liệu hết hạn không tiếp tục phục vụ | Retention + deletion orchestration | DB/cache/index/vendor | Data Owner | Delete/restore reconciliation |
-| R-06: DSR bị bỏ sót | Yêu cầu được xử lý đúng quy trình và hạn | Case workflow/deadline/escalation | Privacy Operations | Privacy Ops Owner | Scenario test và case audit |
-| R-07: Vendor giữ dữ liệu ngoài phạm vi | Dữ liệu chỉ xử lý trong điều kiện đã duyệt | Contract, access, retention, deletion | Vendor boundary | Vendor Owner | Review và deletion evidence |
+| R-01: API returns unauthorized data | Actor reads only permitted objects/fields | Tenant + object + field authorization | Service/DB | API Owner | Negative integration tests |
+| R-02: Analytics receives extra fields | Only allowlisted events are sent | Schema validation and egress filter | Client/server event producer | Analytics Owner | Payload scan |
+| R-03: Logs contain payloads | Do not store unnecessary raw PII | Structured logging/redaction | App/APM/proxy | Platform Owner | Synthetic marker scan |
+| R-04: Public exports | No anonymous access | Private storage and policy enforcement | Object storage/API | Storage Owner | Anonymous/cross-tenant tests |
+| R-05: Improper data retention | Expired data is no longer served | Retention + deletion orchestration | DB/cache/index/vendor | Data Owner | Delete/restore reconciliation |
+| R-06: DSRs missed | Requests handled per process and deadline | Case workflow/deadline/escalation | Privacy Operations | Privacy Ops Owner | Scenario tests and case audit |
+| R-07: Vendor retains data out of scope | Data processed only under approved conditions | Contract, access, retention, deletion | Vendor boundary | Vendor Owner | Review and deletion evidence |
 
-Mỗi control nên có Control ID và version, risk/requirement liên quan, kết quả mong đợi, owner và system boundary, cấu hình/code triển khai, test procedure và acceptance criteria, evidence location/classification, frequency/monitoring và xử lý khi fail.
+Every control should have a Control ID and version, linked risks/requirements, expected outcome, owner and system boundary, implementation config/code, test procedure and acceptance criteria, evidence location/classification, frequency/monitoring, and failure handling.
 
-## 13. Bằng chứng và tiêu chí nghiệm thu
+## 13. Evidence and Acceptance Criteria
 
-Một control chỉ nên được ghi là đã triển khai khi có evidence phù hợp với tuyên bố.
+A control should only be marked implemented when evidence matches the claim.
 
-| Tuyên bố | Bằng chứng yếu | Bằng chứng mạnh hơn |
+| Claim | Weak evidence | Stronger evidence |
 | --- | --- | --- |
-| API bảo vệ dữ liệu theo tenant | “Đã thêm annotation bảo mật” | Test với principal khác tenant và object trong fixture; không trả dữ liệu |
-| Analytics không thu email | “Đã tắt field trên dashboard” | Payload capture từ client/server và test schema ở egress |
-| Log đã được mask | Ảnh cấu hình filter | Synthetic marker scan trên app log, APM và error tracker |
-| File export private | “Bucket được tạo private” | Runtime check, anonymous URL, expiry, CDN và quyền khác tenant |
-| Xóa dữ liệu thành công | Ticket có trạng thái Done | Đối soát DB/cache/index/queue/vendor trong phạm vi, cùng kiểm thử restore |
-| Vendor tuân thủ xóa | Email cam kết chung | Bằng chứng theo phạm vi, thời hạn và nghĩa vụ hợp đồng có thể kiểm tra |
+| API protects data by tenant | "Added security annotation" | Tests with cross-tenant principals and fixture objects; no data returned |
+| Analytics does not collect email | "Disabled field in dashboard" | Payload captures from client/server and egress schema tests |
+| Logs are masked | Screenshot of filter config | Synthetic marker scan across app logs, APM, and error tracker |
+| Export files are private | "Bucket created as private" | Runtime checks, anonymous URLs, expiry, CDN, and cross-tenant access |
+| Data deletion succeeded | Ticket marked Done | Reconciliation across in-scope DB/cache/index/queue/vendor, plus restore test |
+| Vendor complies with deletion | Generic promise email | Verifiable evidence covering scope, timelines, and contractual duties |
 
-### Điều kiện nghiệm thu mẫu cho API
+### Sample Acceptance Criteria for an API
 
-1. Người được phép xem đúng tập trường đã định nghĩa.
-2. Người khác tenant không đọc được object.
-3. Người cùng tenant nhưng thiếu quyền không đọc trường hạn chế.
-4. Thêm trường vào entity không tự đưa trường đó vào response.
-5. Export/search/nested endpoints tuân theo cùng policy.
-6. Log không chứa raw response hoặc dữ liệu nhạy cảm không cần thiết.
-7. Test chạy trên build và policy version đã ghi.
+1. Authorized users see the exact defined field set.
+2. Cross-tenant users cannot read objects.
+3. Same-tenant users lacking permissions cannot read restricted fields.
+4. Adding a field to an entity does not automatically expose it in responses.
+5. Export/search/nested endpoints enforce the same policy.
+6. Logs contain no raw responses or unnecessary sensitive data.
+7. Tests run against the recorded build and policy version.
 
-### Metadata evidence
+### Evidence Metadata
 
 ~~~yaml
 evidenceId: "PRIV-EVD-API-014"
@@ -499,152 +499,152 @@ limitations:
   - "Production monitoring verified separately"
 ~~~
 
-Các giá trị chỉ minh họa. Evidence không nên chứa thông tin cá nhân thật, token hoặc raw payload. Dùng fixture tổng hợp và lưu hiện vật ở nơi có phân quyền, retention và tính toàn vẹn phù hợp.
+Values are illustrative only. Evidence should not contain real personal information, tokens, or raw payloads. Use synthetic fixtures and store artifacts in a location with appropriate access control, retention, and integrity.
 
-## 14. Quản lý phụ thuộc, thay đổi và exception
+## 14. Managing Dependencies, Changes, and Exceptions
 
-### 14.1. Phụ thuộc giữa control
+### 14.1. Dependencies Between Controls
 
-- Không thể kiểm soát retention nếu chưa xác định dữ liệu và bản sao ở đâu.
-- Không thể thực hiện deletion end-to-end nếu chưa có lineage và owner của hệ thống downstream.
-- Không thể đo analytics minimization nếu chưa có event schema và mục đích.
-- Không thể nghiệm thu API authorization nếu chưa có ma trận vai trò/object/field.
-- Không thể xác định nghĩa vụ vendor nếu chưa biết dữ liệu thực tế được gửi và bên nhận.
+- Retention cannot be controlled until you know where data and copies reside.
+- End-to-end deletion cannot be executed without lineage and downstream system owners.
+- Analytics minimization cannot be measured without event schemas and purposes.
+- API authorization cannot be accepted without a role/object/field matrix.
+- Vendor obligations cannot be defined without knowing what data is actually sent and who receives it.
 
-Roadmap cần ghi rõ dependency và tránh đánh dấu một control hoàn thành chỉ vì một phần đã triển khai.
+The roadmap must state dependencies clearly and avoid marking a control complete just because one piece is deployed.
 
-### 14.2. Trigger cập nhật
+### 14.2. Update Triggers
 
-Kích hoạt cập nhật inventory/risk/control khi thêm trường hoặc nhóm người dùng; thay mục đích xử lý; thêm API, SDK, event, model, analytics hoặc nhà cung cấp; chuyển vùng xử lý; kéo dài retention; có sự cố, khiếu nại hoặc phát hiện mới; hoặc có thay đổi pháp luật, hợp đồng và policy nội bộ.
+Trigger inventory/risk/control updates when adding fields or user groups; changing processing purposes; adding APIs, SDKs, events, models, analytics, or vendors; changing processing regions; extending retention; experiencing incidents, complaints, or new findings; or facing changes in law, contracts, and internal policies.
 
-Đưa privacy review vào change management và design review. Không đợi đến đợt audit thường niên mới phát hiện một SDK đã được triển khai từ nhiều tháng trước.
+Embed privacy reviews into change management and design reviews. Do not wait for an annual audit to discover an SDK deployed months earlier.
 
-### 14.3. Quản lý ngoại lệ
+### 14.3. Exception Management
 
-Nếu chưa thể triển khai control:
+When a control cannot yet be implemented:
 
-1. Ghi control/risk ID và phạm vi ảnh hưởng.
-2. Mô tả lý do, thời hạn và lựa chọn thay thế.
-3. Đánh giá rủi ro tồn dư đối với cá nhân.
-4. Chỉ định owner, người duyệt và mốc hết hạn.
-5. Thiết lập biện pháp tạm và monitoring tăng cường nếu phù hợp.
-6. Rà soát lại trước ngày hết hạn.
+1. Record the control/risk ID and affected scope.
+2. Describe the reason, duration, and alternatives.
+3. Assess residual risk to individuals.
+4. Assign an owner, approver, and expiration milestone.
+5. Establish interim measures and enhanced monitoring if appropriate.
+6. Re-review before expiration.
 
-Exception không được tự động gia hạn. Nếu rủi ro nghiêm trọng hoặc quy định không cho phép tiếp tục xử lý trong tình trạng đó, phải hoãn/tắt hoạt động liên quan và chuyển cấp đúng thẩm quyền.
+Exceptions must not auto-renew. If risk is severe or regulations do not allow processing to continue under those conditions, defer/disable the related activity and escalate to the proper authority.
 
-## 15. KPI theo dõi lộ trình và hiệu lực
+## 15. KPIs for Tracking the Roadmap and Effectiveness
 
-| Nhóm | KPI gợi ý | Điều cần cẩn trọng |
+| Category | Suggested KPI | Caution |
 | --- | --- | --- |
-| Inventory | Tỷ lệ asset/flow có owner, purpose và ngày xác nhận | Một file cũ không được tính là inventory đã xác minh |
-| Mapping | Tỷ lệ luồng có source, destination, fields và retention | Cần phân biệt confirmed với unknown |
-| Vendor | Tỷ lệ bên nhận có review hiện hành | Không chỉ đếm hợp đồng đã ký |
-| Risk | Tỷ lệ action ưu tiên cao được hoàn tất và kiểm chứng | Không dùng ticket closed thay evidence |
-| Technical control | Tỷ lệ control pass trong lần test gần nhất | Ghi rõ phạm vi, phiên bản và skipped tests |
-| Deletion | Tỷ lệ deletion case có đối soát mọi kho trong phạm vi | Không tuyên bố mọi backup đã xóa nếu chưa xác minh |
-| DSR | Tỷ lệ yêu cầu hoàn tất đúng hạn theo định nghĩa đã duyệt | Bao gồm yêu cầu quá hạn còn mở trong cohort phù hợp |
-| Exceptions | Số exception quá hạn hoặc không owner | Không để ngoại lệ tạm thành vĩnh viễn |
-| Training | Tỷ lệ đạt đánh giá tình huống theo vai trò | Completion rate không đo khả năng áp dụng |
-| Incidents | Thời gian khoanh vùng, số lỗi tái diễn và CAPA hiệu lực | Không dùng số sự cố thấp như bằng chứng duy nhất |
+| Inventory | % of assets/flows with owner, purpose, and verification date | A stale file does not count as verified inventory |
+| Mapping | % of flows with source, destination, fields, and retention | Distinguish `confirmed` from `unknown` |
+| Vendor | % of recipients with current reviews | Do not count signed contracts alone |
+| Risk | % of high-priority actions completed and verified | Do not use closed tickets in place of evidence |
+| Technical controls | % of controls passing in the latest test run | State scope, version, and skipped tests |
+| Deletion | % of deletion cases reconciled across all in-scope stores | Do not claim all backups are deleted without verification |
+| DSR | % of requests completed on time per approved definition | Include open overdue requests in the appropriate cohort |
+| Exceptions | Number of overdue or ownerless exceptions | Do not let temporary exceptions become permanent |
+| Training | Pass rate on role-based scenario assessments | Completion rate does not measure ability to apply |
+| Incidents | Time to containment, repeat defect count, and CAPA effectiveness | Do not use low incident counts as sole proof |
 
-Mỗi KPI cần định nghĩa tử số, mẫu số, cohort, kỳ, owner, nguồn dữ liệu và quy tắc ngoại lệ. Dashboard chỉ nên hiển thị metadata tối thiểu; tránh công khai tên hoặc nội dung yêu cầu quyền riêng tư tới người không cần biết.
+Each KPI needs a numerator, denominator, cohort, period, owner, data source, and exception rule. Dashboards should show minimal metadata only; avoid exposing names or contents of privacy requests to people who do not need to know.
 
-## 16. Ví dụ roadmap 90 ngày
+## 16. Example 90-Day Roadmap
 
-Bảng dưới đây là lịch tham khảo cho một sản phẩm có quy mô vừa; không phải cam kết thời gian hoặc yêu cầu chung.
+The table below is an illustrative schedule for a medium-sized product; it is not a universal timeline commitment or requirement.
 
-| Thời gian | Trọng tâm | Hoạt động | Đầu ra |
+| Timeframe | Focus | Activities | Deliverables |
 | --- | --- | --- | --- |
-| Tuần 1–2 | Scope và điểm nóng | Chọn hệ thống, owner, rà public exposure, quyền rộng và log | Charter, owner map, urgent actions |
-| Tuần 3–4 | Inventory và mapping | Thu asset, data categories, purpose, flow và vendor | Inventory, DFD, processing register |
-| Tuần 5–6 | Risk và thiết kế | DPIA screening, risk register, control objectives | Risk/control matrix, design decisions |
-| Tuần 7–9 | Control nền tảng | API authorization, event allowlist, log redaction, storage private | Code/config và automated tests |
-| Tuần 10–11 | Lifecycle | DSR workflow, retention/deletion và vendor reconciliation | Runbook, deletion evidence |
-| Tuần 12–13 | Xác minh và vận hành | Test, reviewer, release decision, dashboard và handover | Evidence pack, KPI baseline, next roadmap |
+| Weeks 1–2 | Scope and hotspots | Select systems, owners; check public exposure, broad permissions, and logs | Charter, owner map, urgent actions |
+| Weeks 3–4 | Inventory and mapping | Collect assets, data categories, purposes, flows, and vendors | Inventory, DFD, processing register |
+| Weeks 5–6 | Risk and design | DPIA screening, risk register, control objectives | Risk/control matrix, design decisions |
+| Weeks 7–9 | Foundational controls | API authorization, event allowlists, log redaction, private storage | Code/config and automated tests |
+| Weeks 10–11 | Lifecycle | DSR workflow, retention/deletion, and vendor reconciliation | Runbooks, deletion evidence |
+| Weeks 12–13 | Verification and operations | Testing, reviewers, release decisions, dashboards, and handover | Evidence pack, KPI baseline, next roadmap |
 
-Nếu phát hiện rủi ro cấp bách ở bất kỳ tuần nào, cần xử lý ngay theo quy trình ứng phó; không chờ đến tuần dự kiến của bảng.
+If an urgent risk is discovered in any week, address it immediately under incident/response procedures; do not wait for the scheduled week in the table.
 
-### Mẫu kế hoạch hành động
+### Sample Action Plan
 
-| Action ID | Control/Risk | Công việc | Owner | Dependency | Due date | Acceptance criteria | Status |
+| Action ID | Control/Risk | Task | Owner | Dependency | Due date | Acceptance criteria | Status |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| ACT-01 | INV-01 | Xác nhận inventory Account/Support | Data Owner | System list | [Ngày] | Owner và fields được xác nhận | Planned |
-| ACT-02 | R-01/CTRL-01 | Thêm tenant/object authorization | API Owner | Role matrix | [Ngày] | Negative tests pass | Planned |
-| ACT-03 | R-02/CTRL-02 | Egress schema allowlist | Analytics Owner | Purpose map | [Ngày] | Event ngoài schema bị chặn | Planned |
-| ACT-04 | R-03/CTRL-03 | Redact logs | Platform Owner | Log sink inventory | [Ngày] | Marker không xuất hiện ở sink | Planned |
-| ACT-05 | R-05/CTRL-05 | Deletion reconciliation | Data Owner | Data lineage | [Ngày] | DB/cache/index/vendor được đối soát | Planned |
+| ACT-01 | INV-01 | Confirm Account/Support inventory | Data Owner | System list | [Date] | Owners and fields confirmed | Planned |
+| ACT-02 | R-01/CTRL-01 | Add tenant/object authorization | API Owner | Role matrix | [Date] | Negative tests pass | Planned |
+| ACT-03 | R-02/CTRL-02 | Egress schema allowlist | Analytics Owner | Purpose map | [Date] | Out-of-schema events blocked | Planned |
+| ACT-04 | R-03/CTRL-03 | Redact logs | Platform Owner | Log sink inventory | [Date] | Markers do not appear in sinks | Planned |
+| ACT-05 | R-05/CTRL-05 | Deletion reconciliation | Data Owner | Data lineage | [Date] | DB/cache/index/vendor reconciled | Planned |
 
-Các ngày và trạng thái cần thay bằng cam kết của dự án. Không để một action không có owner hoặc acceptance criteria đo được.
+Dates and statuses must be replaced with project commitments. Never leave an action without an owner or measurable acceptance criteria.
 
-## 17. Tình huống thực hành: đưa inventory vào control cho nền tảng học tập
+## 17. Practical Case: Turning Inventory into Controls for a Learning Platform
 
-**Bối cảnh:** một nền tảng học trực tuyến xử lý tài khoản học viên, tiến độ học, ticket hỗ trợ và analytics. Hệ thống dùng Java/Spring Boot, PostgreSQL, Redis, queue, email provider và analytics SDK. Một số người dùng là trẻ em.
+**Context:** An online learning platform processes learner accounts, learning progress, support tickets, and analytics. The system uses Java/Spring Boot, PostgreSQL, Redis, queues, an email provider, and an analytics SDK. Some users are children.
 
-### 17.1. Inventory phát hiện
+### 17.1. Inventory Findings
 
-- contactEmail nằm trong Account DB và email provider;
-- messageBody nằm trong Support DB nhưng cũng đi vào APM do request logging;
-- courseProgress được phát trong event queue và warehouse;
-- Redis cache giữ dữ liệu hồ sơ lâu hơn vòng đời tài khoản;
-- SDK analytics nhận thêm identifier do cấu hình mặc định;
-- Vendor support có quyền tải toàn bộ ticket thay vì ticket được phân công.
+- `contactEmail` resides in Account DB and the email provider;
+- `messageBody` resides in Support DB but also enters APM via request logging;
+- `courseProgress` is emitted to the event queue and warehouse;
+- Redis cache retains profile data longer than the account lifecycle;
+- The analytics SDK receives extra identifiers due to default configuration;
+- The support vendor has permission to download all tickets instead of assigned tickets.
 
-### 17.2. Phân tích rủi ro
+### 17.2. Risk Analysis
 
-| Finding | Tác động cá nhân có thể có | Ưu tiên |
+| Finding | Potential impact on individuals | Priority |
 | --- | --- | --- |
-| Nội dung ticket vào APM | Nhân viên/vendor observability tiếp cận nội dung riêng tư không cần thiết | High |
-| Event analytics có identifier và tiến độ chi tiết | Liên kết lịch sử học tập ngoài mục đích dự kiến | High |
-| Cache không được xóa cùng tài khoản | Dữ liệu còn truy cập sau yêu cầu xóa | High |
-| Support vendor có quyền quá rộng | Người không cần thiết đọc nội dung ticket | High |
+| Ticket content enters APM | Observability staff/vendors access private content unnecessarily | High |
+| Analytics events include identifiers and detailed progress | Linking learning history outside intended purposes | High |
+| Cache not cleared alongside account | Data remains accessible after a deletion request | High |
+| Support vendor has overly broad access | Unauthorized people can read ticket content | High |
 
-### 17.3. Control và thứ tự thực hiện
+### 17.3. Controls and Execution Order
 
-1. **Khoanh vùng log:** ngừng ghi request body, hạn chế quyền APM, rà bản sao đã tồn tại và xác định yêu cầu xử lý.
-2. **Event allowlist:** chỉ phát event và thuộc tính cần, đánh giá identifier/consent theo mục đích và quy định áp dụng.
-3. **Cache lifecycle:** bổ sung TTL, invalidation và deletion reconciliation có kiểm thử.
-4. **Vendor access:** chuyển từ quyền tải rộng sang phân quyền theo ticket/assignment, review subprocessor và retention.
-5. **Evidence:** test marker log, payload contract, cache purge, cross-tenant/assignment và vendor review.
-6. **Governance:** cập nhật inventory, DPIA nếu cần, policy, owner, runbook và KPI.
+1. **Contain logs:** stop logging request bodies, restrict APM access, check existing copies, and determine handling requirements.
+2. **Event allowlist:** emit only required events and properties; evaluate identifiers/consent per purpose and applicable regulations.
+3. **Cache lifecycle:** add TTLs, invalidation, and tested deletion reconciliation.
+4. **Vendor access:** shift from bulk download rights to per-ticket/assignment authorization; review sub-processors and retention.
+5. **Evidence:** run log marker tests, payload contract checks, cache purge, cross-tenant/assignment tests, and vendor reviews.
+6. **Governance:** update inventory, DPIA if needed, policies, owners, runbooks, and KPIs.
 
-### 17.4. Điều kiện đóng
+### 17.4. Closure Criteria
 
-Không đóng action chỉ vì code đã merge. Cần xác nhận control trên build và cấu hình triển khai, có kết quả test, biết rõ phần chưa thể xác minh ở vendor/backup, và có người chịu trách nhiệm với rủi ro tồn dư. Nếu dữ liệu đã rò rỉ trước đó, việc khắc phục kỹ thuật không thay thế đánh giá sự cố và nghĩa vụ thông báo/hỗ trợ cá nhân.
+Do not close an action just because code was merged. Verify controls on the deployed build and configuration, obtain test results, clearly document any portions unverifiable at vendors/backups, and assign someone accountable for residual risk. If data leaked previously, technical remediation does not replace incident evaluation and individual notification/assistance obligations.
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-1. Vì sao một danh sách system inventory chưa đủ để viết deletion workflow?
-2. Nếu data map không biết một queue có dead-letter queue, rủi ro nào có thể bị bỏ sót?
-3. Khi nào cần control ở producer và khi nào cần thêm kiểm tra ở egress?
-4. Tại sao policy “log không được chứa PII” cần owner, test và bằng chứng?
-5. Nếu vendor chưa xác nhận đã xóa, action có thể đóng không? Cần ghi giới hạn nào?
-6. Một control high-risk chưa kiểm thử có thể được coi là hoàn tất vì đã merge code không?
+1. Why is a system inventory list alone insufficient to write a deletion workflow?
+2. If the data map misses a queue's dead-letter queue, what risks could be overlooked?
+3. When is a control needed at the producer, and when is an additional check needed at egress?
+4. Why does a "logs must not contain PII" policy need an owner, tests, and evidence?
+5. If a vendor has not confirmed deletion, can the action be closed? What limitations must be recorded?
+6. Can an untested high-risk control be considered complete because the code was merged?
 
-## 18. Checklist từ inventory đến control
+## 18. Checklist: From Inventory to Controls
 
-| Hạng mục | Tiêu chí đạt |
+| Item | Acceptance criterion |
 | --- | --- |
-| Scope | Có sản phẩm, mục đích, nhóm người dùng và phần ngoài phạm vi |
-| Owner | Data owner, system owner, privacy/security và người phê duyệt được xác định |
-| Inventory | Có asset, data category, subject, purpose, location và version |
-| Mapping | Có nguồn/đích/field, biến đổi, trust boundary, vendor và bản sao |
-| Processing | Có mục đích, căn cứ được đánh giá, recipient, retention và quyền |
-| Risk | Có scenario mô tả tác hại tới cá nhân, priority và owner |
-| Control objective | Mỗi risk ưu tiên có kết quả kiểm soát đo được |
-| Design | Có vị trí thực thi, dependency, exception và acceptance criteria |
-| Implementation | Code/config/process có version, owner và change record |
-| Testing | Positive/negative test, scope, fixture và build được ghi |
-| Evidence | Metadata, artifact, reviewer, access và retention an toàn |
-| Release | Có quyết định, rủi ro tồn dư và điều kiện còn mở |
-| Operation | Có runbook, alert, monitoring và escalation |
-| Lifecycle | Retention, DSR, deletion, vendor và backup được bao phủ |
-| Improvement | KPI, review trigger, RCA/CAPA và roadmap kỳ tiếp theo |
+| Scope | Product, purposes, user groups, and out-of-scope parts defined |
+| Owner | Data owner, system owner, privacy/security, and approvers identified |
+| Inventory | Assets, data categories, subjects, purposes, locations, and versions recorded |
+| Mapping | Sources/destinations/fields, transformations, trust boundaries, vendors, and copies mapped |
+| Processing | Purposes, assessed bases, recipients, retention, and rights linked |
+| Risk | Scenarios describing harm to individuals, priority, and owners documented |
+| Control objective | Every priority risk has a measurable control outcome |
+| Design | Enforcement points, dependencies, exceptions, and acceptance criteria defined |
+| Implementation | Code/config/processes have versions, owners, and change records |
+| Testing | Positive/negative tests, scope, fixtures, and builds recorded |
+| Evidence | Metadata, artifacts, reviewers, secure access, and retention established |
+| Release | Release decision, residual risks, and open conditions recorded |
+| Operation | Runbooks, alerts, monitoring, and escalation in place |
+| Lifecycle | Retention, DSRs, deletion, vendors, and backups covered |
+| Improvement | KPIs, review triggers, RCA/CAPA, and next-cycle roadmap established |
 
-## 19. Ghi nhớ
+## 19. Key Takeaways
 
-- **Inventory là điểm bắt đầu, không phải đích đến.** Cần nối tài sản với dữ liệu, mục đích, người liên quan, luồng, bên nhận và retention.
-- **Data mapping tìm ra bản sao và điểm mù.** Đừng bỏ qua log, queue, cache, export, backup, feature store và nhà cung cấp.
-- **Risk phải mô tả tác động đến cá nhân.** Từ đó mới xác định control objective phù hợp và thứ tự ưu tiên.
-- **Control kỹ thuật phải có chỗ thực thi và tiêu chí kiểm thử.** Policy cần thành code, cấu hình, quy trình, owner và bằng chứng.
-- **Roadmap phải đi kèm phụ thuộc và quyết định.** Một control chưa có test hoặc bằng chứng chưa nên được tuyên bố hoàn tất.
-- **Duy trì bằng monitoring và change trigger.** Khi dữ liệu, mục đích, hệ thống, vendor hoặc quy định thay đổi, inventory và control cần được rà soát lại.
+- **Inventory is the starting point, not the finish line.** Connect assets with data, purposes, individuals involved, flows, recipients, and retention.
+- **Data mapping uncovers copies and blind spots.** Do not overlook logs, queues, caches, exports, backups, feature stores, and vendors.
+- **Risks must describe impact on individuals.** Only from there can appropriate control objectives and priorities be set.
+- **Technical controls must have enforcement points and test criteria.** Policies must turn into code, configurations, processes, owners, and evidence.
+- **Roadmaps must carry dependencies and decisions.** A control without tests or evidence should not be declared complete.
+- **Sustain through monitoring and change triggers.** Whenever data, purposes, systems, vendors, or regulations change, inventory and controls must be re-reviewed.

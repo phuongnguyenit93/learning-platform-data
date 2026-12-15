@@ -1,208 +1,208 @@
-# Đã lập inventory privilege
+# Privilege Inventory Completed
 
-## 1. Mục tiêu của checklist
+## 1. Checklist Objective
 
-Trước khi đưa một hệ thống hoặc một đợt mở rộng PAM vào production, đội vận hành cần trả lời được: **ai hoặc workload nào có thể thực hiện hành động đặc quyền, trên tài nguyên nào, qua đường truy cập nào, ai chịu trách nhiệm và bằng chứng này còn mới đến đâu?**
+Before moving a system or a PAM rollout into production, the operations team must be able to answer: **which person or workload can perform privileged actions, on which resources, via which access paths, who is accountable, and how fresh is this evidence?**
 
-Inventory privilege là bản kiểm kê các quan hệ quyền truy cập đặc biệt. Nó bao gồm tài khoản, nhóm, role, quyền được gán, khả năng nâng quyền và đường truy cập tới hệ thống nhạy cảm. Danh sách tài khoản trong vault chỉ là một phần của inventory: một tài khoản có thể đã vào vault nhưng vẫn có quyền ngoài phạm vi dự kiến; một workload có thể không giữ mật khẩu lâu dài nhưng vẫn có thể nhận role quản trị.
+A privilege inventory is an inventory of special access relationships. It covers accounts, groups, roles, assigned permissions, privilege escalation capabilities, and access paths to sensitive systems. A list of accounts in the vault is only part of the inventory: an account may already be in the vault yet still hold permissions outside the intended scope; a workload may not hold a long-lived password yet still be able to assume an administrative role.
 
-Mục “Đã lập inventory privilege” được đánh dấu hoàn thành khi có dữ liệu đủ dùng để đưa ra quyết định, có đối soát và có người xác nhận. Một tệp được xuất thành công hoặc một màn hình discovery hiển thị nhiều tài khoản chưa đủ để kết luận đã hoàn tất.
+The "Privilege inventory completed" item is marked complete when there is sufficient data to support decision-making, reconciliation has been performed, and an owner has verified it. A successfully exported file or a discovery screen showing many accounts is not enough to conclude completion.
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-- Xác định phạm vi kiểm kê và đơn vị dữ liệu cần theo dõi.
-- Phân biệt danh tính, credential, quyền được gán và quyền có thể sử dụng trong thực tế.
-- Lập inventory cho tài khoản con người, tài khoản dịch vụ và workload.
-- Phát hiện khoảng trống bằng cách đối soát nhiều nguồn.
-- Chuẩn bị bằng chứng và quyết định đạt, chưa đạt hoặc chấp nhận ngoại lệ có giới hạn cho gate production.
+- Define the inventory scope and the unit of data to track.
+- Distinguish between identity, credential, assigned permission, and effective usable permission.
+- Build an inventory for human accounts, service accounts, and workloads.
+- Detect gaps by reconciling multiple sources.
+- Prepare evidence and a decision of pass, fail, or bounded exception acceptance for the production gate.
 
-Trong bài, các tên hệ thống, ID, mốc thời gian và ngưỡng kiểm tra đều là ví dụ thiết kế. Tổ chức cần định nghĩa phạm vi, độ mới dữ liệu và tiêu chí phê duyệt phù hợp với hệ thống của mình.
+In this lesson, system names, IDs, timestamps, and verification thresholds are design examples. Organizations must define scope, data freshness, and approval criteria suited to their own systems.
 
-## 2. Kiểm kê cái gì: quan hệ quyền, không chỉ tên tài khoản
+## 2. What to Inventory: Permission Relationships, Not Just Account Names
 
-### 2.1. Định nghĩa thực dụng về privilege
+### 2.1. A Practical Definition of Privilege
 
-Một quyền cần được xem xét trong inventory PAM nếu nó cho phép kiểm soát hệ thống, đọc hoặc thay đổi dữ liệu nhạy cảm, thay đổi cơ chế bảo vệ, hoặc cấp quyền tương đương cho danh tính khác. Ví dụ:
+A permission should be considered in the PAM inventory if it enables controlling systems, reading or modifying sensitive data, altering protection mechanisms, or granting equivalent permissions to another identity. Examples:
 
-- Quản trị hệ điều hành, cơ sở dữ liệu, thiết bị mạng hoặc control plane.
-- Đọc, cấp phát, thay đổi hay khôi phục secret và khóa quan trọng.
-- Tạo role, thay đổi policy hoặc thêm thành viên vào nhóm quản trị.
-- Thay đổi pipeline, artifact hoặc cấu hình triển khai có thể tác động production.
-- Tắt logging, sửa retention, thay đổi cảnh báo hoặc xóa bằng chứng.
-- Khôi phục backup, truy cập snapshot hoặc điều khiển hạ tầng phục hồi.
-- Mạo danh, nhận role hoặc sửa một workload vốn đã có quyền cao hơn.
+- Administering operating systems, databases, network devices, or control planes.
+- Reading, issuing, modifying, or recovering critical secrets and keys.
+- Creating roles, modifying policies, or adding members to administrative groups.
+- Modifying pipelines, artifacts, or deployment configurations that can impact production.
+- Disabling logging, modifying retention, altering alerts, or deleting evidence.
+- Restoring backups, accessing snapshots, or controlling recovery infrastructure.
+- Impersonating, assuming a role, or modifying a workload that already holds higher privileges.
 
-Không phải tài khoản có chữ `admin` nào cũng có quyền cao, và không phải quyền cao nào cũng nằm trong tài khoản có tên dễ nhận biết. Phân loại phải dựa trên khả năng và phạm vi tác động.
+Not every account with `admin` in its name has high privilege, and not every high privilege resides in an account with an obvious name. Classification must be based on capability and blast radius.
 
-### 2.2. Tách các đối tượng dễ nhầm lẫn
+### 2.2. Separating Commonly Confused Concepts
 
-| Đối tượng | Câu hỏi cần trả lời | Ví dụ |
+| Concept | Question to Answer | Example |
 | --- | --- | --- |
-| Danh tính, principal | Ai hoặc thành phần nào được hệ thống nhận diện? | Nhân viên trực ca, service principal của ứng dụng |
-| Tài khoản trên đích | Danh tính đăng nhập hoặc thực thi ở đâu? | Tài khoản local trên một máy chủ |
-| Credential | Bằng chứng xác thực nào được sử dụng? | Tham chiếu SSH key hoặc secret trong vault |
-| Grant, membership | Quan hệ cấp quyền nào đang tồn tại? | Thành viên nhóm được gán role vận hành |
-| Quyền hiệu lực | Sau kế thừa và điều kiện, có thể làm gì? | Khởi động lại một nhóm dịch vụ production |
-| Đường truy cập | Đi tới đích bằng cách nào? | Qua bastion, broker PAM hoặc API trực tiếp |
-| Quyền nhận được theo yêu cầu | Có thể kích hoạt hoặc nhận quyền nào? | Role eligible chỉ có hiệu lực sau phê duyệt JIT |
+| Identity, principal | Who or what component does the system recognize? | On-call engineer, application service principal |
+| Target account | Where does the identity log in or execute? | Local account on a server |
+| Credential | What authentication material is used? | SSH key or secret reference in the vault |
+| Grant, membership | What permission-granting relationship exists? | Group member assigned an operations role |
+| Effective permission | After inheritance and conditions, what can it do? | Restart a group of production services |
+| Access path | How is the target reached? | Via bastion, PAM broker, or direct API |
+| On-demand / eligible permission | What permissions can be activated or assumed? | Eligible role that becomes active only after JIT approval |
 
-Một principal có nhiều credential; một credential có thể được sao chép hoặc sử dụng sai phạm vi; một principal có thể có nhiều grant trên nhiều đích. Vì vậy, số credential không thể dùng thay cho số danh tính hay số quan hệ quyền.
+One principal can have many credentials; one credential can be copied or used outside its intended scope; one principal can have multiple grants across many targets. Therefore, credential counts cannot substitute for identity counts or permission relationship counts.
 
-### 2.3. Đơn vị kiểm kê đề xuất
+### 2.3. Recommended Inventory Unit
 
-Đơn vị nền tảng là một **quan hệ quyền có thể giải thích được**:
+The foundational unit is an **explainable permission relationship**:
 
 ```text
-Principal có ID ổn định
-  -> grant trực tiếp / nhóm / role / trust
-  -> tập hành động và phạm vi tài nguyên
-  -> điều kiện, thời hạn và trạng thái quyền
-  -> đường truy cập
-  -> owner, bằng chứng và lần xác minh
+Principal with stable ID
+  -> direct grant / group / role / trust
+  -> set of actions and resource scope
+  -> conditions, duration, and permission state
+  -> access paths
+  -> owner, evidence, and verification timestamp
 ```
 
-Trong hệ thống dữ liệu thực tế, có thể tách danh tính, tài nguyên, grant và evidence thành các bảng riêng rồi liên kết bằng ID. Không bắt buộc dồn tất cả vào một dòng rất dài. Điều bắt buộc là truy ngược được quan hệ mà không làm mất nguồn gốc hay điều kiện.
+In an actual data system, identities, resources, grants, and evidence can be stored in separate tables and linked by ID. Everything does not have to be flattened into one very long row. What is mandatory is tracing the relationship back without losing its origin or conditions.
 
-Nếu một nhóm cấp quyền trên 20 máy chủ, có thể lưu một grant với phạm vi tài nguyên đã định nghĩa và lưu danh sách thành viên riêng. Tuy nhiên, báo cáo phải phân biệt rõ “một grant trên một tập tài nguyên” với “20 tài nguyên được bao phủ”, tránh cộng lẫn hai mẫu số.
+If a group grants permissions across 20 servers, you can store a single grant with a defined resource scope and store the membership list separately. However, reporting must clearly distinguish "one grant across a resource set" from "20 covered resources," avoiding mixing the two denominators.
 
-## 3. Chốt phạm vi trước khi discovery
+## 3. Lock Down Scope Before Discovery
 
-### 3.1. Lập sổ phạm vi độc lập với kết quả quét
+### 3.1. Build a Scope Register Independent of Scan Results
 
-Đầu tiên, lập danh sách hệ thống được kỳ vọng có mặt trong đợt đánh giá. Nguồn có thể là danh mục tài sản, danh mục dịch vụ, danh sách tài khoản cloud, thiết kế triển khai và xác nhận của owner. Sau đó mới đối chiếu với dữ liệu discovery.
+First, compile the list of systems expected to be included in the assessment. Sources may include the asset inventory, service catalog, cloud account list, deployment architecture, and owner confirmations. Only then should you reconcile against discovery data.
 
-Nếu chỉ lấy các hệ thống quét được làm mẫu số, một hệ thống chưa kết nối sẽ biến mất khỏi báo cáo và tỷ lệ coverage có thể trông như 100%. Tài nguyên chưa truy vấn được phải tiếp tục xuất hiện với trạng thái chưa xác minh.
+If you only use scanned systems as the denominator, an unconnected system disappears from the report and coverage may look like 100%. Unqueried resources must remain visible with an unverified status.
 
-| Nhóm phạm vi | Nội dung quyền cần tìm | Điểm dễ bỏ sót |
+| Scope Category | Permissions to Look For | Common Blind Spots |
 | --- | --- | --- |
-| Directory và IdP | Nhóm quản trị, role, membership lồng nhau | Principal bên ngoài hoặc quyền khôi phục tài khoản |
-| Máy chủ Windows/Linux | Local admin, sudo, role vận hành, SSH trust | Tài khoản local không đi qua directory |
-| Cơ sở dữ liệu | Role quản trị, owner, quyền đọc dữ liệu nhạy cảm | Quyền cấp lại role hoặc phục hồi dữ liệu |
-| Cloud và nền tảng container | Role, policy, trust, workload identity | Eligible role, scope kế thừa, nhận role xuyên miền |
-| Vault và nền tảng PAM | Quyền quản trị, đọc secret, thay đổi policy | Người có thể tự sửa cơ chế kiểm soát |
-| CI/CD và kho artifact | Quyền đổi pipeline, runner, release, deploy | Người sửa pipeline để sử dụng quyền của workload |
-| Thiết bị mạng và hạ tầng quản lý | Tài khoản quản trị, đường quản trị tập trung | Tài khoản cục bộ hoặc đường truy cập dự phòng |
-| Backup và phục hồi | Quyền restore, đọc snapshot, quản lý khóa | Đường lấy dữ liệu ngoài hệ thống đang chạy |
-| Nhà cung cấp | Tài khoản liên kết, nhóm vendor, truy cập từ xa | Quyền hết hợp đồng nhưng còn membership |
-| Break-glass | Danh tính khẩn cấp, cách kích hoạt và người giữ | Quyền luôn tồn tại dù không có phiên sử dụng gần đây |
+| Directory and IdP | Administrative groups, roles, nested memberships | External principals or account recovery permissions |
+| Windows/Linux servers | Local admin, sudo, operations roles, SSH trust | Local accounts not managed through directory |
+| Databases | Admin roles, owners, sensitive data read access | Role reassignment or data restore permissions |
+| Cloud and container platforms | Roles, policies, trusts, workload identities | Eligible roles, inherited scopes, cross-domain role assumption |
+| Vault and PAM platform | Admin permissions, secret read, policy modification | Users who can modify their own controls |
+| CI/CD and artifact repositories | Permissions to edit pipelines, runners, releases, deployments | Users modifying pipelines to leverage workload privileges |
+| Network devices and management infrastructure | Admin accounts, centralized management paths | Local accounts or fallback access paths |
+| Backup and recovery | Restore permissions, snapshot read, key management | Paths to extract data outside running systems |
+| Vendors | Federated accounts, vendor groups, remote access | Expired contracts with lingering membership |
+| Break-glass | Emergency identities, activation process, custodians | Permissions always present despite no recent sessions |
 
-Không phải mọi dòng đều áp dụng cho mọi đợt triển khai. Một mục ngoài phạm vi phải có lý do, owner và ranh giới rõ ràng; không dùng `N/A` để che một mục chưa kiểm tra.
+Not every row applies to every rollout. Any out-of-scope item must have a clear rationale, owner, and boundary; never use `N/A` to mask an unchecked item.
 
-### 3.2. Định nghĩa ranh giới đủ cụ thể
+### 3.2. Define Sufficiently Specific Boundaries
 
-Phạm vi nên ghi được:
+The scope should record:
 
-- Môi trường: production, disaster recovery, hoặc staging có đường tác động production.
-- Tenant, account, subscription, cluster, site và vùng mạng liên quan.
-- Loại tài nguyên, danh sách hoặc quy tắc lựa chọn tài nguyên.
-- Tài khoản con người, tài khoản máy, service account, workload và vendor.
-- Quyền trực tiếp, quyền kế thừa, quyền có thể kích hoạt, quyền khẩn cấp.
-- Thời điểm snapshot, khoảng thời gian quan sát và nguồn dữ liệu được dùng.
-- Các loại trừ được phê duyệt cùng ngày hết hạn rà soát.
+- Environment: production, disaster recovery, or staging with a path impacting production.
+- Relevant tenants, accounts, subscriptions, clusters, sites, and network zones.
+- Resource types, explicit lists, or resource selection rules.
+- Human accounts, machine accounts, service accounts, workloads, and vendors.
+- Direct, inherited, activatable (eligible), and emergency permissions.
+- Snapshot timestamp, observation window, and data sources used.
+- Approved exclusions along with review expiration dates.
 
-Một pipeline nằm trong môi trường phát triển nhưng có thể triển khai production vẫn tạo đường đặc quyền vào production. Ranh giới bảo mật cần đi theo khả năng tác động, không chỉ theo nhãn môi trường.
+A pipeline located in a development environment that can deploy to production still creates a privileged path into production. Security boundaries must follow impact capability, not just environment labels.
 
-## 4. Bộ thông tin tối thiểu cho inventory
+## 4. Minimum Information Set for the Inventory
 
-### 4.1. Các nhóm field cần có
+### 4.1. Required Field Groups
 
-| Nhóm | Field minh họa | Ý nghĩa khi xét gate |
+| Group | Illustrative Fields | Relevance at Gate Review |
 | --- | --- | --- |
-| Định danh | `record_id`, `principal_id`, `target_id`, `grant_id` | Liên kết ổn định và chống trùng do đổi tên |
-| Nguồn danh tính | `identity_source`, `principal_type`, `display_name` | Phân biệt local, directory, workload và vendor |
-| Phạm vi | `environment`, `resource_scope`, `target_type` | Biết quyền ảnh hưởng tới đâu |
-| Quyền | `role_ref`, `grant_path`, `capabilities`, `conditions` | Giải thích quyền trực tiếp, kế thừa và điều kiện |
-| Trạng thái | `assignment_state`, `valid_from`, `valid_until` | Phân biệt standing, eligible và active theo thời gian |
-| Đường truy cập | `access_paths`, `pam_coverage` | Thấy cả đường đã kiểm soát và đường còn lại |
-| Credential | `credential_type`, `credential_ref`, `rotation_owner` | Liên kết quản lý credential mà không sao chép secret |
-| Trách nhiệm | `business_owner`, `technical_owner`, `reviewer` | Có người giải thích nhu cầu và người kiểm tra |
-| Nhu cầu, rủi ro | `purpose`, `criticality`, `risk_disposition` | Đặt mức ưu tiên và quyết định xử lý |
-| Bằng chứng | `evidence_refs`, `observed_at`, `verified_at` | Chứng minh kết luận dựa trên trạng thái nào |
-| Vòng đời | `review_due_at`, `change_ref`, `exception_ref` | Duy trì inventory sau thời điểm nghiệm thu |
+| Identification | `record_id`, `principal_id`, `target_id`, `grant_id` | Stable linking and preventing duplicates from renames |
+| Identity source | `identity_source`, `principal_type`, `display_name` | Distinguishes local, directory, workload, and vendor |
+| Scope | `environment`, `resource_scope`, `target_type` | Clarifies what the permission affects |
+| Permission | `role_ref`, `grant_path`, `capabilities`, `conditions` | Explains direct, inherited, and conditional access |
+| State | `assignment_state`, `valid_from`, `valid_until` | Distinguishes standing, eligible, and time-bound active |
+| Access path | `access_paths`, `pam_coverage` | Shows both controlled paths and remaining paths |
+| Credential | `credential_type`, `credential_ref`, `rotation_owner` | Links credential management without copying secrets |
+| Accountability | `business_owner`, `technical_owner`, `reviewer` | Identifies who justifies need and who reviews |
+| Need, risk | `purpose`, `criticality`, `risk_disposition` | Sets priority and remediation decisions |
+| Evidence | `evidence_refs`, `observed_at`, `verified_at` | Proves which state the conclusion relies on |
+| Lifecycle | `review_due_at`, `change_ref`, `exception_ref` | Keeps the inventory accurate after acceptance |
 
-Đây là một schema minh họa để thiết kế inventory, không phải yêu cầu thay đổi schema metadata bài học.
+This is an illustrative schema for designing an inventory, not a requirement to change lesson metadata schemas.
 
-### 4.2. Dùng ID ổn định và giữ ngữ cảnh tên
+### 4.2. Use Stable IDs and Preserve Name Context
 
-Không dùng riêng `username` làm khóa duy nhất. Hai máy chủ có thể đều có tài khoản tên `root`; một người có tài khoản thường và tài khoản quản trị; tên role có thể giống nhau giữa hai tenant.
+Do not rely solely on `username` as a unique key. Two servers may both have an account named `root`; one person may have a standard account and an admin account; role names may collide across two tenants.
 
-Ví dụ khóa nhận diện tài khoản local nên gắn với hệ thống nguồn và định danh tài nguyên. Nếu nền tảng có immutable ID hoặc object ID phù hợp, lưu ID đó và giữ `display_name` để con người đọc. Khi tài nguyên được tái tạo, cần xác định đó là cùng một thực thể logic hay một instance mới trước khi gộp lịch sử.
+For example, a local account identifier key should be bound to the source system and resource identifier. If the platform provides a suitable immutable ID or object ID, store that ID while keeping `display_name` for human readability. When a resource is recreated, determine whether it is the same logical entity or a new instance before merging history.
 
-Khử trùng lặp không đồng nghĩa xóa bản ghi khác nhau vì chúng có cùng tên hiển thị. Ngược lại, cùng một grant được nhìn thấy qua hai nguồn phải được liên kết bằng chứng, tránh đếm thành hai quyền độc lập.
+Deduplication does not mean deleting distinct records simply because they share a display name. Conversely, the same grant observed through two sources must be linked via evidence to avoid counting it as two independent permissions.
 
-### 4.3. Không đưa giá trị secret vào inventory
+### 4.3. Do Not Store Secret Values in the Inventory
 
-Inventory được lưu tham chiếu credential, loại xác thực, nơi quản lý và tình trạng luân chuyển. Không lưu mật khẩu, private key, token còn dùng được, recovery code hoặc nội dung kết nối chứa secret.
+The inventory may store credential references, authentication types, management locations, and rotation status. Do not store passwords, private keys, live tokens, recovery codes, or connection strings containing secrets.
 
-Thông tin inventory vẫn nhạy cảm vì mô tả đường quản trị và điểm còn thiếu kiểm soát. Cần phân quyền đọc, ghi, xuất dữ liệu và bảo vệ evidence tương ứng. Một liên kết evidence chỉ có giá trị nếu người kiểm tra được cấp quyền phù hợp để đọc nó.
+Inventory data itself remains sensitive because it maps administrative paths and control gaps. Read, write, and export permissions and evidence protection must be enforced accordingly. An evidence link is only valuable if reviewers are granted appropriate access to read it.
 
-## 5. Thu thập và đối soát theo một quy trình có thể lặp lại
+## 5. Collect and Reconcile Using a Repeatable Process
 
-### Bước 1 — Xác nhận nguồn và quyền thu thập
+### Step 1 — Confirm Sources and Collection Permissions
 
-Với từng nguồn, ghi owner, phạm vi truy vấn, thời điểm, bộ lọc và tình trạng kết nối. Dùng cơ chế truy vấn được phê duyệt, ưu tiên quyền đọc phù hợp. Không coi việc công cụ không trả dữ liệu là bằng chứng không có quyền.
+For each source, record the owner, query scope, timestamp, filters, and connection status. Use approved query mechanisms, preferring appropriate read-only permissions. Never treat a tool returning no data as proof that no permissions exist.
 
-Cần phân biệt ít nhất bốn kết quả: truy vấn thành công có dữ liệu; truy vấn thành công và xác nhận không có đối tượng phù hợp; truy vấn thiếu quyền hoặc thất bại; nguồn chưa được kết nối. Hai kết quả cuối là khoảng trống cần xử lý.
+At least four outcomes must be distinguished: query succeeded with data; query succeeded and confirmed no matching objects; query failed or lacked permissions; source not connected. The last two outcomes are gaps requiring remediation.
 
-### Bước 2 — Lấy các tập dữ liệu bổ sung cho nhau
+### Step 2 — Collect Complementary Datasets
 
-Nguồn danh tính cho biết principal tồn tại và thuộc nhóm nào. Cấu hình tại đích cho biết role hay quyền nào được áp dụng. Dữ liệu PAM cho biết tài khoản và đường truy cập nào đang được quản lý. Log cho biết các hành động đã quan sát được trong khoảng thời gian nhất định.
+Identity sources show which principals exist and which groups they belong to. Target configurations show which roles or permissions are applied. PAM data shows which accounts and access paths are managed. Logs show observed actions over a given time window.
 
-Không nguồn nào tự trả lời toàn bộ câu hỏi. Một phiên PAM hợp lệ không chứng minh đích đã chặn mọi đường trực tiếp. Không có log sử dụng cũng không chứng minh một grant đã bị thu hồi.
+No single source answers every question on its own. A valid PAM session does not prove the target has blocked all direct paths. Absence of usage logs does not prove a grant has been revoked.
 
-### Bước 3 — Chuẩn hóa và mở rộng quan hệ quyền
+### Step 3 — Normalize and Expand Permission Relationships
 
-Chuẩn hóa môi trường, ID, loại principal và thời gian; giữ nguyên giá trị gốc ở evidence hoặc field nguồn khi cần đối chiếu. Mở rộng membership lồng nhau, role kế thừa và các trust đã xác định trong phạm vi.
+Normalize environments, IDs, principal types, and timestamps; keep raw values in evidence or source fields for reconciliation. Expand nested memberships, inherited roles, and trusts identified within scope.
 
-Tách **quyền tiềm năng** khỏi **quyền đang có hiệu lực ở snapshot**. Với JIT, phải có cả người đủ điều kiện nhận quyền, chính sách kích hoạt và các lần kích hoạt liên quan. Nếu chỉ quét membership đang active, inventory sẽ bỏ sót quyền có thể nhận ngay sau khi kiểm kê.
+Separate **potential permissions** from **active permissions at snapshot time**. For JIT, capture eligible principals, activation policies, and relevant activations. Scanning only active memberships causes the inventory to miss permissions that can be assumed immediately after the inventory check.
 
-Quyền hiệu lực có thể phụ thuộc deny, điều kiện truy cập, phạm vi tài nguyên, policy tại nhiều tầng và thời hạn. Nếu chưa tính được đầy đủ, đánh dấu `effective_access_unverified` hoặc mô tả giới hạn xác minh; không biến một phép hợp đơn giản các role thành khẳng định chắc chắn.
+Effective access may depend on deny rules, access conditions, resource scope, multi-layer policies, and time limits. If it cannot yet be fully computed, mark `effective_access_unverified` or document verification limits; do not turn a simple union of roles into a definitive assertion.
 
-### Bước 4 — Đối soát các chênh lệch
+### Step 4 — Reconcile Discrepancies
 
 ```text
-Tập tài nguyên thuộc phạm vi
-    so với tài nguyên truy vấn thành công
-        -> khoảng trống discovery
+In-scope resources
+    vs. successfully queried resources
+        -> discovery gap
 
-Grant quản trị tại đích
-    so với inventory quan hệ quyền
-        -> grant chưa được ghi nhận
+Administrative grants at target
+    vs. permission relationship inventory
+        -> unrecorded grant
 
-Inventory quyền thuộc diện phải qua PAM
-    so với tài khoản / đường truy cập do PAM quản lý
-        -> khoảng trống onboarding hoặc coverage
+Permission inventory requiring PAM control
+    vs. accounts / access paths managed by PAM
+        -> onboarding or coverage gap
 
-Principal có quyền
-    so với danh mục owner và vòng đời nhân sự / workload
-        -> quyền không có owner hoặc không còn nhu cầu
+Principals with permissions
+    vs. owner directory and HR / workload lifecycle
+        -> unowned or no-longer-needed permission
 
-Hoạt động đặc quyền quan sát trong log
-    so với inventory tại thời điểm hoạt động
-        -> hoạt động chưa giải thích được
+Privileged activity observed in logs
+    vs. inventory at the time of activity
+        -> unexplained activity
 ```
 
-Đối soát cần dùng định danh và thời gian phù hợp. Grant vừa được tạo sau snapshot không chứng minh snapshot cũ sai; nó chứng minh cần cơ chế cập nhật. Tuy nhiên, nếu quyền đã tồn tại trước snapshot nhưng nguồn kiểm kê bỏ sót, đó là lỗi bao phủ.
+Reconciliation must use matching identifiers and timestamps. A grant created right after a snapshot does not prove the old snapshot wrong; it proves an update mechanism is needed. However, if a permission existed prior to the snapshot and the inventory source missed it, that is a coverage failure.
 
-### Bước 5 — Yêu cầu owner xác nhận
+### Step 5 — Require Owner Confirmation
 
-Business owner xác nhận nhu cầu nghiệp vụ và mức ảnh hưởng; technical owner xác nhận cách cấp quyền, đường truy cập và phụ thuộc; reviewer kiểm tra bằng chứng theo cơ chế của tổ chức.
+The business owner confirms business need and impact level; the technical owner confirms provisioning method, access paths, and dependencies; the reviewer inspects evidence per organizational process.
 
-Với service account, tên một phòng ban hoặc người đã nghỉ việc không phải owner vận hành hữu ích. Nên có nhóm chịu trách nhiệm có kênh liên lạc, người trực thay thế và quy trình bàn giao. Tài khoản dùng chung vẫn phải có owner của tài khoản, đồng thời có cách truy nguyên người dùng ở từng phiên khi áp dụng.
+For service accounts, a department name or a departed employee is not a useful operational owner. There should be an accountable team with contact channels, backup personnel, and a handover process. Shared accounts must still have an account owner as well as a way to attribute individual users per session where applicable.
 
-### Bước 6 — Phân loại từng chênh lệch và đóng bằng chứng
+### Step 6 — Triage Each Discrepancy and Close Evidence
 
-Mỗi chênh lệch phải có trạng thái, người xử lý và hạn xử lý. Các kết luận hữu ích gồm: quyền hợp lệ đã xác minh; quyền cần điều chỉnh; đối tượng chưa xác minh; quyền cần thu hồi; ngoại lệ đang có hiệu lực.
+Each discrepancy must have a status, assignee, and due date. Useful dispositions include: verified valid permission; permission requiring adjustment; unverified object; permission to revoke; active exception.
 
-Việc inventory ghi nhận “cần thu hồi” không đồng nghĩa quyền đã bị thu hồi. Khi thay đổi được thực hiện qua quy trình riêng, phải đọc lại nguồn tại đích và cập nhật bằng chứng để đóng mục. Không vô hiệu hóa tài khoản dịch vụ chỉ để làm đẹp báo cáo mà chưa đánh giá phụ thuộc và kế hoạch phục hồi.
+Recording "to revoke" in the inventory does not mean the permission has already been revoked. Once changes are executed via the proper change process, re-read the target source and update evidence to close the item. Do not disable service accounts merely to make reports look clean without assessing dependencies and recovery plans.
 
-### Bước 7 — Chốt baseline cho đợt xét production
+### Step 7 — Lock the Baseline for Production Gate Review
 
-Gắn phiên bản snapshot, phạm vi, thời điểm, báo cáo đối soát và xác nhận owner vào hồ sơ go-live. Sau đó duy trì dữ liệu sống bằng thay đổi và discovery định kỳ. Một baseline chỉ mô tả thời điểm xét duyệt, không thay thế inventory đang vận hành.
+Attach the snapshot version, scope, timestamp, reconciliation report, and owner confirmations to the go-live package. Afterward, maintain live data via change events and scheduled discovery. A baseline describes a point in time for review; it does not replace an operational inventory.
 
-## 6. Ví dụ một bản ghi quyền đã được giải thích
+## 6. Example of an Explained Permission Record
 
-Ví dụ sau mô tả một workload triển khai ứng dụng. Các trường credential chỉ là tham chiếu giả lập, không chứa secret.
+The following example describes an application deployment workload. Credential fields are illustrative references only and contain no secrets.
 
 ```yaml
 record_id: inv-rel-0042
@@ -257,200 +257,200 @@ lifecycle:
   exception_ref: null
 ```
 
-Đọc bản ghi này cần rút ra được ba điều:
+Three takeaways from reading this record:
 
-1. Đây là một danh tính máy có thể nhận quyền theo điều kiện; không giữ token đang hoạt động vẫn phải được kiểm kê.
-2. Quyền giới hạn theo namespace và công việc release; tên role không đủ chứng minh giới hạn, cần evidence của policy, binding và trust.
-3. Workload đi theo cơ chế kiểm soát dành cho máy thay vì phiên tương tác con người. Giá trị `alternative_workload_control` chỉ là phân loại; tính đầy đủ của kiểm soát phải được kiểm chứng ở gate tương ứng.
+1. This is a machine identity that can assume permissions conditionally; even without holding an active token, it must be inventoried.
+2. Permissions are scoped to a namespace and release job; role name alone does not prove scoping—evidence of policy, binding, and trust is required.
+3. The workload follows machine-oriented controls rather than human interactive sessions. The `alternative_workload_control` value is only a classification; control sufficiency must be verified at the corresponding gate.
 
-Thời hạn session tối đa không đồng nghĩa quyền bị thu hồi tức thì ở mọi lớp. Inventory phải mô tả thời gian và cơ chế thực tế của nền tảng, kể cả các credential hoặc phiên đã được cấp trước khi policy thay đổi.
+Maximum session duration does not imply immediate revocation across all layers. The inventory must reflect actual platform timing and mechanisms, including credentials or sessions issued prior to a policy change.
 
-## 7. Ví dụ đối soát trước go-live
+## 7. Pre-Go-Live Reconciliation Example
 
-Một dịch vụ giả lập có sáu hệ thống thuộc phạm vi xét duyệt: directory, hai máy chủ, một cơ sở dữ liệu, một pipeline và một vault. Cả sáu được truy vấn thành công. Sau chuẩn hóa, nhóm tìm được tám quan hệ quyền cần đánh giá.
+A hypothetical service has six systems in review scope: a directory, two servers, one database, one pipeline, and one vault. All six are queried successfully. After normalization, the team identifies eight permission relationships to evaluate.
 
-| ID | Quan hệ quyền | Kết quả kiểm tra ban đầu | Quyết định xử lý |
+| ID | Permission Relationship | Initial Inspection Result | Disposition |
 | --- | --- | --- | --- |
-| R1 | Nhóm SRE nhận quyền vận hành máy chủ A | Có owner, scope và bằng chứng JIT | Đã xác minh |
-| R2 | Admin local trên máy chủ A | Có owner, đã liên kết PAM | Đã xác minh inventory; gate PAM xét riêng |
-| R3 | Service account ứng dụng trên DB | Có quyền rộng hơn mô tả nhu cầu | Ghi nhận đầy đủ, chuyển xử lý quyền thừa |
-| R4 | Workload release nhận role triển khai | Trust và scope đã giải thích được | Đã xác minh |
-| R5 | Tài khoản break-glass trên vault | Có owner và hồ sơ quản lý | Đã xác minh; gate diễn tập xét riêng |
-| R6 | Nhóm vendor quản trị máy chủ B | Membership tồn tại, chưa có owner xác nhận | Chưa đạt yêu cầu owner |
-| R7 | Role đọc backup DB | Có owner, thiếu bằng chứng scope thực tế | Chưa xác minh |
-| R8 | Nhóm sửa pipeline release | Ban đầu không có trong file inventory | Bổ sung và xác minh đường tác động production |
+| R1 | SRE group assumes operations role on Server A | Has owner, scope, and JIT evidence | Verified |
+| R2 | Local admin on Server A | Has owner, linked to PAM | Inventory verified; PAM gate evaluated separately |
+| R3 | Application service account on DB | Holds broader permissions than stated need | Fully recorded, routed for over-privilege remediation |
+| R4 | Release workload assumes deploy role | Trust and scope explained | Verified |
+| R5 | Break-glass account on vault | Has owner and management record | Verified; drill gate evaluated separately |
+| R6 | Vendor group administering Server B | Membership exists, no confirmed owner | Failed owner requirement |
+| R7 | DB backup read role | Has owner, missing actual scope evidence | Unverified |
+| R8 | Group editing release pipeline | Initially missing from inventory file | Added and production-impact path verified |
 
-Nhóm đã thu thập được 6/6 hệ thống và đã ghi nhận 8/8 quan hệ quyền đã phát hiện. Nhưng hai con số đó không làm R6 và R7 biến mất. Đội xét duyệt phải thấy rõ owner còn thiếu và khả năng chưa được giải thích.
+The team collected 6/6 systems and recorded all 8/8 discovered relationships. Yet those two numbers do not make R6 and R7 disappear. Reviewers must clearly see the missing owner and unexplained capabilities.
 
-R3 minh họa ranh giới giữa các gate: inventory có thể ghi nhận đúng một quyền không an toàn. Gate “đã kiểm kê” không tự chứng minh least privilege đạt. Tuy vậy, phát hiện rủi ro từ inventory vẫn phải đi vào quyết định go-live chung thay vì bị bỏ qua vì không thuộc tên checklist này.
+R3 illustrates the boundary between gates: an inventory can accurately document an unsafe permission. Passing "inventoried" does not by itself prove least privilege is met. Still, risk findings from the inventory must feed into the overall go-live decision rather than being ignored because they belong to another checklist item name.
 
-Nếu chính sách của đợt triển khai yêu cầu mọi quyền production rủi ro cao có owner và được xác minh, R6 hoặc R7 có thể chặn gate cho đến khi khắc phục hoặc được xử lý bằng cơ chế ngoại lệ được phép. Không tự gắn `PASS` chỉ vì bản ghi đã tồn tại.
+If rollout policy requires all high-risk production permissions to have a confirmed owner and verification, R6 or R7 can block the gate until remediated or handled via an approved exception mechanism. Never mark `PASS` simply because a record exists.
 
-## 8. Bộ tiêu chí nghiệm thu inventory
+## 8. Inventory Acceptance Criteria
 
-Checklist nên được điền cùng liên kết evidence, người xác nhận và thời điểm, thay vì chỉ có dấu tích.
+The checklist should be completed with evidence links, verifiers, and timestamps rather than simple checkmarks.
 
-| Tiêu chí | Bằng chứng tối thiểu có thể kiểm tra | Dấu hiệu chưa đạt |
+| Criterion | Minimum Inspectable Evidence | Failure Indicators |
 | --- | --- | --- |
-| Phạm vi đã được chốt | Danh sách hệ thống và loại quyền, owner ký xác nhận | Chỉ có danh sách những gì công cụ quét thấy |
-| Nguồn discovery có trạng thái rõ | Kết quả thu thập, thời điểm, bộ lọc và lỗi | Nguồn lỗi được ghi là không có tài khoản |
-| Danh tính được định danh ổn định | ID nguồn và liên kết tài khoản trên đích | Gộp mọi tài khoản cùng tên vào một người |
-| Quyền được giải thích | Role, grant path, scope và điều kiện | Chỉ có cột `admin=yes` |
-| Có quyền trực tiếp và kế thừa | Snapshot membership, binding, policy liên quan | Bỏ qua nhóm lồng nhau hoặc trust |
-| Có quyền eligible và khẩn cấp | Danh sách quyền có thể kích hoạt và break-glass | Chỉ thống kê phiên đang active |
-| Có non-human và vendor | Danh sách workload, service account, external principal | Chỉ kiểm kê nhân viên |
-| Có owner và nhu cầu | Xác nhận của nhóm chịu trách nhiệm | Owner trống hoặc đã mất hiệu lực |
-| Đường truy cập được ghi nhận | Sơ đồ hoặc danh sách đường quản trị và trạng thái kiểm soát | Mặc định vào vault là không còn đường khác |
-| Các nguồn đã được đối soát | Báo cáo chênh lệch với tài sản, đích, PAM và log thích hợp | Mỗi nguồn có một file riêng, không khớp ID |
-| Khoảng trống có quyết định | Issue hoặc ngoại lệ với owner và hạn xử lý | Dòng đỏ không ai nhận hoặc ngoại lệ vô thời hạn |
-| Có baseline và cơ chế duy trì | Snapshot nghiệm thu, lịch rà soát, trigger cập nhật | Chỉ lập file một lần trước go-live |
+| Scope locked | System list and permission types, signed off by owner | Only a list of whatever the scan tool found |
+| Discovery sources have clear status | Collection results, timestamps, filters, and errors | Failed source recorded as zero accounts |
+| Identities have stable IDs | Source IDs and target account mappings | Merging all same-named accounts into one person |
+| Permissions explained | Roles, grant paths, scope, and conditions | Only an `admin=yes` column |
+| Direct and inherited access included | Snapshots of memberships, bindings, relevant policies | Ignoring nested groups or trusts |
+| Eligible and emergency access included | List of activatable roles and break-glass accounts | Counting only currently active sessions |
+| Non-human and vendor included | Workloads, service accounts, external principals | Inventorying employees only |
+| Owner and need confirmed | Confirmation from accountable teams | Empty or stale owner |
+| Access paths recorded | Diagrams or lists of admin paths and control status | Assuming vault onboarding eliminates all other paths |
+| Sources reconciled | Discrepancy reports across assets, targets, PAM, and logs | Separate files per source with unmatched IDs |
+| Gaps have decisions | Issues or exceptions with owner and due date | Unassigned red rows or indefinite exceptions |
+| Baseline and maintenance exist | Acceptance snapshot, review schedule, update triggers | One-time file created before go-live |
 
-### 8.1. Phân biệt đạt, chưa đạt và ngoại lệ
+### 8.1. Distinguishing Pass, Fail, and Exception
 
-- **Đạt:** dữ liệu và bằng chứng đáp ứng tiêu chí đã được định nghĩa cho phạm vi xét duyệt.
-- **Chưa đạt:** còn khoảng trống vượt điều kiện cho phép, ví dụ không truy vấn được một hệ thống trọng yếu hoặc không xác định được owner của quyền quản trị.
-- **Ngoại lệ được chấp nhận:** đúng cơ chế mà tổ chức cho phép, có phạm vi hẹp, lý do, người có thẩm quyền chấp thuận, kiểm soát bù, owner, hạn hết hiệu lực và kế hoạch xử lý.
+- **Pass:** data and evidence meet the defined criteria for the review scope.
+- **Fail:** gaps exceed allowable thresholds, e.g., failing to query a critical system or lacking an owner for an administrative permission.
+- **Approved exception:** follows the organization's authorized mechanism, with narrow scope, rationale, authorized approver, compensating controls, owner, expiration date, and remediation plan.
 
-Ngoại lệ không làm một quyền chưa xác minh trở thành đã xác minh. Báo cáo phải giữ cả sự thật kỹ thuật và quyết định chấp nhận rủi ro. Nếu tiêu chí là bắt buộc và không cho ngoại lệ, người vận hành không được tự mở cơ chế ngoại lệ bằng cách đổi nhãn.
+An exception does not turn an unverified permission into a verified one. Reporting must preserve both technical fact and risk acceptance decisions. If a criterion is mandatory with no exceptions allowed, operators must not invent an exception by relabeling.
 
-## 9. Đo coverage mà không tạo cảm giác an toàn giả
+## 9. Measuring Coverage Without Creating a False Sense of Security
 
-### 9.1. Tách các chỉ số có mẫu số khác nhau
-
-```text
-Coverage thu thập
-  = số hệ thống trong phạm vi được truy vấn thành công
-    / tổng số hệ thống trong phạm vi
-
-Coverage owner
-  = số quan hệ quyền đã có owner xác nhận hợp lệ
-    / tổng số quan hệ quyền đang xét
-
-Coverage xác minh
-  = số quan hệ quyền đã giải thích và xác minh theo tiêu chí
-    / tổng số quan hệ quyền đang xét
-
-Coverage dữ liệu còn mới
-  = số quan hệ quyền có bằng chứng còn trong cửa sổ độ mới
-    / tổng số quan hệ quyền đang xét
-```
-
-“Tổng số quan hệ quyền đang xét” là tập được biết sau discovery và đối soát, không phải bằng chứng đã biết mọi quyền có thể tồn tại. Báo cáo luôn cần đi kèm coverage nguồn và các giới hạn đã biết.
-
-Với tám quan hệ trong ví dụ, nếu bảy quan hệ có owner xác nhận thì coverage owner là 7/8 = 87,5%. Nếu R7 chưa có bằng chứng xác minh phù hợp thì phải ghi riêng tỷ lệ xác minh; không thay bằng tỷ lệ owner.
-
-Không gộp các tỷ lệ bằng phép trung bình để tạo một điểm duy nhất rồi che mất hệ thống trọng yếu. Mười hệ thống ít rủi ro đã kiểm kê không bù cho một control plane production chưa truy vấn được.
-
-### 9.2. Độ mới phụ thuộc loại quyền và sự kiện thay đổi
-
-Cửa sổ độ mới nên xét tốc độ thay đổi và mức tác động. Một membership thay đổi nhiều lần mỗi ngày cần cơ chế cập nhật khác với danh mục thiết bị ít thay đổi.
-
-Một snapshot vừa tạo cũng có thể lỗi thời ngay sau thay đổi quan trọng. Các sự kiện như tạo quyền quản trị mới, đổi trust, chuyển owner, tiếp nhận vendor hoặc mở đường truy cập mới cần kích hoạt kiểm tra lại. Mốc rà soát định kỳ bổ sung cho trigger thay đổi, không thay thế nó.
-
-### 9.3. Trường hợp không có dữ liệu
-
-Nếu mẫu số bằng 0, không tự báo 100%. Ghi “không áp dụng” khi đã xác minh loại quyền không tồn tại trong phạm vi; ghi “chưa xác minh” nếu nguồn chưa có dữ liệu. Hai trạng thái này mang ý nghĩa quản trị khác nhau.
-
-## 10. Giữ inventory đúng sau khi production hoạt động
-
-### 10.1. Gắn với vòng đời cấp quyền
-
-Quy trình cấp hoặc thay đổi quyền nên tạo hoặc cập nhật quan hệ inventory cùng ticket, owner, scope và thời hạn. Quy trình thu hồi phải cập nhật trạng thái sau khi xác minh tại đích.
-
-Các trigger cần chú ý:
-
-- Nhân viên vào, chuyển vị trí, nghỉ việc hoặc đổi nhóm trực.
-- Tạo, đổi chủ sở hữu hoặc ngừng một service/workload.
-- Tạo role, sửa policy, mở rộng scope hoặc đổi trust.
-- Cấp, kích hoạt, gia hạn hoặc thu hồi quyền JIT.
-- Thêm vendor, đổi hợp đồng hoặc kết thúc hỗ trợ.
-- Thay credential, chuyển cơ chế xác thực hoặc đổi vault.
-- Tạo, phục hồi, tái tạo hoặc ngừng một tài nguyên.
-
-Tài nguyên tạm thời có thể được quản lý theo template và snapshot sự kiện phù hợp, nhưng vẫn cần biết danh tính nào có thể tác động loại tài nguyên đó và cách truy ngược instance khi có sự cố.
-
-### 10.2. Phát hiện drift
-
-Drift là chênh lệch giữa trạng thái quyền thực tế và trạng thái được kỳ vọng hoặc đã phê duyệt. Discovery theo lịch và sự kiện giúp phát hiện grant ngoài quy trình, owner không còn hợp lệ hoặc đường truy cập mới.
+### 9.1. Separate Metrics with Different Denominators
 
 ```text
-Khi có thay đổi quyền hoặc đến lịch đối soát:
-  lấy snapshot các nguồn trong phạm vi
-  chuẩn hóa ID và thời gian
-  so với baseline / thay đổi đã phê duyệt
-  nếu có grant chưa giải thích được:
-    tạo mục điều tra với owner và độ ưu tiên
-    lưu bằng chứng, thời điểm phát hiện và phạm vi tác động
-  chỉ đóng mục sau khi có xác minh và quyết định hợp lệ
+Collection coverage
+  = number of in-scope systems successfully queried
+    / total number of in-scope systems
+
+Owner coverage
+  = number of permission relationships with valid confirmed owner
+    / total number of permission relationships under review
+
+Verification coverage
+  = number of permission relationships explained and verified per criteria
+    / total number of permission relationships under review
+
+Freshness coverage
+  = number of permission relationships with evidence within freshness window
+    / total number of permission relationships under review
 ```
 
-Đây là logic minh họa cho quản trị inventory. Tự động thu hồi hoặc thay đổi quyền là một hành động khác, cần thiết kế riêng theo phụ thuộc và quy trình vận hành.
+"Total number of permission relationships under review" is the set known after discovery and reconciliation, not proof that every possible permission is known. Reports must always state source coverage and known limitations.
 
-### 10.3. Lưu lịch sử đủ để điều tra
+In the eight-relationship example, if seven relationships have confirmed owners, owner coverage is 7/8 = 87.5%. If R7 lacks sufficient verification evidence, report verification coverage separately rather than substituting owner coverage.
 
-Không chỉ giữ trạng thái hiện tại. Khi điều tra một phiên xảy ra trong quá khứ, cần tái dựng principal, membership, scope và owner tại thời điểm đó. Lưu lịch sử thay đổi hoặc snapshot theo chính sách của tổ chức, cùng nguồn, mốc hiệu lực và mốc quan sát.
+Do not average percentages into a single score that masks critical systems. Ten inventoried low-risk systems do not offset one unqueried production control plane.
 
-Mốc `observed_at` cho biết lúc hệ thống nhìn thấy dữ liệu; mốc hiệu lực cho biết quyền có giá trị khi nào. Hai mốc có thể khác nhau do độ trễ đồng bộ. Giữ sự khác biệt này để tránh quy trách nhiệm dựa trên membership hiện tại cho một hoạt động trong quá khứ.
+### 9.2. Freshness Depends on Permission Type and Change Events
 
-## 11. Những lỗi thường làm checklist mất giá trị
+Freshness windows should reflect rate of change and blast radius. A membership changing multiple times daily requires a different update mechanism than a largely static device inventory.
 
-| Cách làm dễ gặp | Vì sao gây sai lệch | Cách sửa trong inventory |
+Even a freshly taken snapshot can become stale immediately after a major change. Events such as creating new admin permissions, altering trusts, transferring owners, onboarding vendors, or opening new access paths should trigger re-verification. Periodic review schedules supplement change triggers; they do not replace them.
+
+### 9.3. Handling Zero-Data Cases
+
+If the denominator is 0, do not automatically report 100%. Record "not applicable" when it is verified that the permission type does not exist in scope; record "unverified" if the source has not yet produced data. These two states carry different governance meanings.
+
+## 10. Keeping the Inventory Accurate in Production
+
+### 10.1. Tie Into the Provisioning Lifecycle
+
+Permission provisioning or modification workflows should create or update inventory relationships alongside ticket, owner, scope, and duration. Revocation workflows must update status only after verification at the target.
+
+Triggers to watch:
+
+- Employee onboarding, role transfer, offboarding, or on-call rotation changes.
+- Creation, ownership transfer, or decommissioning of a service/workload.
+- Role creation, policy edits, scope expansion, or trust changes.
+- Granting, activating, extending, or revoking JIT access.
+- Vendor onboarding, contract changes, or end of support.
+- Credential changes, authentication method shifts, or vault changes.
+- Resource creation, restoration, recreation, or decommissioning.
+
+Ephemeral resources can be governed via templates and event snapshots, while still requiring clarity on which identities can affect that resource class and how to trace back to a specific instance during an incident.
+
+### 10.2. Drift Detection
+
+Drift is divergence between actual permission state and expected or approved state. Scheduled and event-driven discovery detects out-of-band grants, invalid owners, or new access paths.
+
+```text
+On permission change or scheduled reconciliation:
+  capture snapshots of in-scope sources
+  normalize IDs and timestamps
+  compare against baseline / approved changes
+  if unexplained grant exists:
+    create investigation item with owner and priority
+    store evidence, detection time, and blast radius
+  close item only after verification and valid disposition
+```
+
+This is illustrative logic for inventory governance. Automated revocation or permission alteration is a separate action that must be designed independently based on dependencies and operational workflows.
+
+### 10.3. Retain Enough History for Investigations
+
+Do not keep only current state. Investigating a past session requires reconstructing the principal, membership, scope, and owner at that point in time. Retain change history or snapshots per organizational policy along with source, effective timestamps, and observation timestamps.
+
+`observed_at` indicates when the system saw the data; effective timestamps indicate when the permission was valid. These two timestamps can differ due to synchronization lag. Preserve this distinction to avoid attributing past activity based on current membership.
+
+## 11. Common Mistakes That Undermine the Checklist
+
+| Common Practice | Why It Causes Distortion | How to Fix in the Inventory |
 | --- | --- | --- |
-| Xuất danh sách tài khoản vault rồi đóng checklist | Bỏ sót quyền ngoài vault và đường trực tiếp | Đối soát cấu hình tại đích và danh mục tài nguyên |
-| Chỉ tìm tên chứa `admin` | Tên không phản ánh khả năng thực tế | Phân loại theo capability, grant và scope |
-| Xem role được gán là toàn bộ quyền hiệu lực | Thiếu kế thừa, trust, deny và điều kiện | Ghi đường cấp quyền và mức xác minh |
-| Chỉ kiểm kê tài khoản con người | Bỏ qua đường đặc quyền của workload | Có loại principal và owner riêng cho non-human |
-| Bỏ eligible role vì chưa active | Bỏ sót khả năng nhận quyền trong tương lai gần | Lưu eligibility và activation tách biệt |
-| Đánh dấu owner bằng người yêu cầu đầu tiên | Người yêu cầu có thể không chịu trách nhiệm vận hành | Lấy xác nhận từ nhóm sở hữu hiện tại |
-| Xóa bản ghi tài nguyên truy vấn lỗi | Làm coverage tăng giả tạo | Giữ tài nguyên trong mẫu số và ghi lỗi |
-| Không có log nên kết luận không có privilege | Nhầm quyền có thể dùng với hành vi đã quan sát | Xác minh grant; dùng log làm bằng chứng bổ sung |
-| Copy secret vào bảng để tiện xử lý | Tạo thêm nơi lộ credential | Dùng tham chiếu và phân quyền evidence |
-| Có record thì coi là kiểm soát đã đạt | Trộn việc biết quyền với việc giảm rủi ro | Ghi riêng inventory, coverage PAM và xử lý rủi ro |
+| Exporting vault account list and closing checklist | Misses non-vaulted permissions and direct paths | Reconcile target configurations and asset catalogs |
+| Searching only for names containing `admin` | Names do not reflect actual capabilities | Classify by capability, grant, and scope |
+| Treating assigned role as full effective access | Misses inheritance, trusts, denies, and conditions | Record grant path and verification level |
+| Inventorying only human accounts | Misses workload privileged paths | Maintain distinct principal types and owners for non-human |
+| Skipping eligible roles because they are inactive | Misses permissions assumable in the near future | Store eligibility and activation separately |
+| Marking the initial requester as owner | Requesters may not hold operational accountability | Obtain confirmation from the current owning team |
+| Deleting records for resources that failed queries | Artificially inflates coverage | Keep resources in denominator and log error |
+| Concluding no privilege exists due to empty logs | Confuses usable capability with observed activity | Verify grants; use logs as supporting evidence |
+| Copying secrets into spreadsheets for convenience | Creates additional credential exposure points | Use references and enforce evidence access controls |
+| Treating record existence as passing controls | Conflates knowing permissions with reducing risk | Track inventory, PAM coverage, and risk remediation separately |
 
-## 12. Bài thực hành: chuẩn bị hồ sơ nghiệm thu
+## 12. Practice Exercise: Preparing the Acceptance Package
 
-### 12.1. Tình huống
+### 12.1. Scenario
 
-Đội của bạn chuẩn bị mở PAM cho một dịch vụ production. Danh mục phạm vi có mười hệ thống. Công cụ discovery truy vấn thành công chín hệ thống; một máy chủ dự phòng chưa kết nối được.
+Your team is preparing to launch PAM for a production service. The scope register contains ten systems. The discovery tool successfully queries nine systems; one standby server is unreachable.
 
-Dữ liệu chín hệ thống cho thấy 24 quan hệ quyền. Trong đó, 21 quan hệ đã có owner xác nhận, hai tài khoản vendor chưa xác định owner hiện tại, một service account có owner nhưng chưa xác minh scope. Vault chứa credential hoặc tham chiếu cho 18 quan hệ. Có một workload dùng federation và một nhóm có quyền JIT eligible.
+Data from the nine systems reveals 24 permission relationships. Of these, 21 have confirmed owners, two vendor accounts lack an identified current owner, and one service account has an owner but unverified scope. The vault holds credentials or references for 18 relationships. There is one workload using federation and one group with JIT eligible access.
 
-Các số liệu về vault, workload và JIT không được mặc định là các tập không giao nhau; cần kiểm tra ID để biết quan hệ nào thuộc tập nào.
+Counts for vault, workload, and JIT must not be assumed disjoint; IDs must be checked to see which relationships belong to which sets.
 
-### 12.2. Đầu ra cần lập
+### 12.2. Required Outputs
 
-1. Bảng phạm vi mười hệ thống, trong đó máy chủ dự phòng vẫn được giữ với trạng thái thu thập thất bại.
-2. Inventory 24 quan hệ đã phát hiện, ghi rõ các mục thiếu owner và thiếu xác minh scope.
-3. Báo cáo chênh lệch giữa quyền tại đích, inventory và tập quản lý PAM; giải thích riêng workload và JIT.
-4. Danh sách bằng chứng còn thiếu, người xử lý, thời hạn và điều kiện để xét lại.
-5. Một quyết định gate dựa trên tiêu chí của tình huống, không dựa duy nhất vào số tài khoản trong vault.
+1. A ten-system scope table where the standby server remains listed with a collection-failed status.
+2. An inventory of the 24 discovered relationships, explicitly flagging missing owners and unverified scope items.
+3. A discrepancy report across target permissions, inventory, and PAM-managed sets, explaining workload and JIT separately.
+4. A list of missing evidence, assignees, due dates, and re-evaluation criteria.
+5. A gate decision based on scenario criteria rather than vault account count alone.
 
-### 12.3. Gợi ý đánh giá
+### 12.3. Evaluation Hints
 
-Coverage thu thập là 9/10 = 90%. Coverage owner trên tập đã phát hiện là 21/24 = 87,5%. Chưa thể kết luận tập 24 quan hệ là đầy đủ vì một hệ thống chưa được kiểm kê.
+Collection coverage is 9/10 = 90%. Owner coverage across discovered relationships is 21/24 = 87.5%. You cannot conclude the 24 relationships are complete because one system remains uninventoried.
 
-Không thể suy ra ngay “PAM coverage = 18/24” là tỷ lệ kiểm soát đạt: cần biết quan hệ nào thuộc diện phải qua PAM, credential có thực sự gắn với grant đó không, và các đường truy cập liên quan đã được kiểm chứng chưa. Federation có thể phù hợp với workload nhưng vẫn phải được ghi nhận và kiểm tra điều kiện nhận quyền.
+You cannot immediately deduce "PAM coverage = 18/24" as a control pass rate: you must know which relationships require PAM, whether the credential actually binds to that grant, and whether associated access paths have been verified. Federation may fit the workload, yet it still requires documentation and verification of assumption conditions.
 
-Nếu máy chủ dự phòng hoặc các quyền chưa có owner thuộc nhóm rủi ro bắt buộc phải xác minh trước go-live, quyết định hiện tại là chưa đạt. Một hồ sơ tốt chỉ rõ phần việc còn thiếu để chuyển sang đạt, thay vì xóa các dòng khó hoặc đổi mẫu số.
+If the standby server or unowned permissions fall into high-risk categories mandatory for pre-go-live verification, the current decision is fail. A strong package pinpoints exactly what remains to reach pass rather than deleting hard rows or changing the denominator.
 
-## 13. Mẫu xác nhận ngắn cho gate production
+## 13. Concise Sign-Off Template for Production Gate
 
 ```text
-CHECKLIST: Đã lập inventory privilege
-Phạm vi / phiên bản baseline:
-Thời điểm snapshot và cửa sổ độ mới:
-Danh sách nguồn và tình trạng thu thập:
-Số hệ thống trong phạm vi / đã thu thập:
-Số quan hệ quyền đã phát hiện / đã xác minh:
-Số quan hệ có owner xác nhận:
-Các grant, đường truy cập hoặc nguồn chưa giải thích được:
-Evidence và báo cáo đối soát:
-Ngoại lệ được phép, người phê duyệt, kiểm soát bù và hạn:
-Các mục chuyển sang gate khác:
-Owner chịu trách nhiệm duy trì inventory:
-Reviewer / thời điểm xác nhận:
-Kết quả: ĐẠT / CHƯA ĐẠT / THEO CƠ CHẾ NGOẠI LỆ ĐƯỢC PHÉP
-Điều kiện cần đáp ứng để xét lại:
+CHECKLIST: Privilege inventory completed
+Scope / baseline version:
+Snapshot timestamp and freshness window:
+Source list and collection status:
+In-scope systems / collected systems:
+Discovered permission relationships / verified relationships:
+Relationships with confirmed owners:
+Unexplained grants, access paths, or sources:
+Evidence and reconciliation reports:
+Approved exceptions, approver, compensating controls, and expiration:
+Items routed to other gates:
+Owner accountable for maintaining inventory:
+Reviewer / sign-off timestamp:
+Result: PASS / FAIL / UNDER APPROVED EXCEPTION
+Conditions required for re-evaluation:
 ```
 
-Mẫu này giúp đội vận hành trình bày một kết luận có thể kiểm tra lại. Giá trị của inventory nằm ở việc giải thích được từng quan hệ quyền quan trọng và phơi bày được khoảng trống; số lượng dòng chỉ có ý nghĩa khi đi cùng phạm vi, thời gian và bằng chứng.
+This template helps operations present an auditable conclusion. The value of an inventory lies in explaining every critical permission relationship and exposing gaps; row counts are meaningful only alongside scope, timestamps, and evidence.

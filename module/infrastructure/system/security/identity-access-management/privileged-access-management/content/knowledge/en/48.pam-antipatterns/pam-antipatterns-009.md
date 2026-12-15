@@ -1,229 +1,229 @@
-# PAM admin tự audit chính mình
+# PAM admins auditing themselves
 
-## 1. Vấn đề: người vận hành kiểm soát luôn kết luận kiểm tra
+## 1. The problem: the operator in control also signs off the check
 
-PAM admin quản trị hệ thống kiểm soát truy cập đặc quyền: cấu hình vault, chính sách phê duyệt, connector, cơ chế ghi phiên và các quyền quản trị liên quan. Vì vậy, PAM admin cũng là một chủ thể có đặc quyền cần được kiểm soát.
+PAM admins administer the privileged access control system: vault configs, approval policies, connectors, session recording mechanisms, and related administrative permissions. Consequently, PAM admins are themselves privileged subjects requiring oversight.
 
-Anti-pattern xuất hiện khi cùng một người vừa có khả năng thay đổi hoạt động của PAM, vừa tự chọn bằng chứng, tự đánh giá thay đổi đó và tự kết luận rằng kiểm soát vẫn hiệu quả. Khi ấy, báo cáo có thể đầy đủ về hình thức nhưng thiếu một bên đủ độc lập để phát hiện sai lệch.
+The anti-pattern occurs when the same person can alter how PAM operates, select the evidence, evaluate that change, and conclude that controls remain effective. When that happens, reports may look formally complete yet lack a sufficiently independent party to spot discrepancies.
 
-Ví dụ: một quản trị viên tạm tắt ghi phiên để xử lý lỗi, sau đó tự xuất báo cáo những phiên còn được ghi và ký xác nhận “mọi phiên quản trị đều được giám sát”. Báo cáo đúng với dữ liệu đã chọn nhưng không chứng minh được tính đầy đủ của hoạt động thực tế.
+For example, an administrator temporarily disables session recording while troubleshooting, then exports a report of recorded sessions and signs off that "all administrative sessions are monitored." The report matches the selected data, yet fails to prove completeness of actual activity.
 
-Vấn đề cốt lõi không phải là mặc định PAM admin thiếu trung thực. Con người có thể bỏ sót lỗi của chính mình, chịu áp lực khôi phục dịch vụ hoặc hiểu khác nhau về điều kiện chấp nhận rủi ro. Một cơ chế kiểm tra tốt phải còn giá trị ngay cả khi người vận hành mắc lỗi, có xung đột lợi ích hoặc cố tình che giấu hành vi.
+The core issue is not assuming PAM admins are dishonest. People overlook their own mistakes, face pressure to restore services, or interpret risk-acceptance conditions differently. A sound verification mechanism must retain value even when operators err, face conflicts of interest, or deliberately conceal actions.
 
-Trong bài này, “audit độc lập” được dùng theo nghĩa kiểm tra và kết luận bởi chủ thể không tự đánh giá công việc do mình sở hữu, có quyền tiếp cận bằng chứng phù hợp và có tuyến báo cáo đủ độc lập. Đây là nguyên tắc thiết kế kiểm soát; không đồng nghĩa mọi hoạt động review hằng ngày đều phải do kiểm toán nội bộ thực hiện.
+In this lesson, "independent audit" means inspection and conclusion by a subject who does not evaluate work they own, has appropriate access to evidence, and maintains a sufficiently independent reporting line. This is a control design principle; it does not imply internal audit must execute every daily review.
 
-Sau bài học, người học cần có thể:
+After this lesson, learners should be able to:
 
-- Nhận diện những quyền khiến PAM admin có thể kiểm soát cả hành vi và bằng chứng.
-- Phân biệt tự kiểm tra vận hành, giám sát an ninh, review của chủ tài nguyên và audit độc lập.
-- Thiết kế sự phân tách nhiệm vụ phù hợp với quy mô tổ chức.
-- Xây dựng chuỗi bằng chứng đủ để kiểm tra tính đầy đủ, thay đổi cấu hình và cách đóng phát hiện.
-- Xử lý ngoại lệ khẩn cấp mà vẫn giữ được khả năng truy cứu.
+- Identify privileges allowing PAM admins to control both behavior and evidence.
+- Distinguish operational self-checks, security monitoring, resource-owner reviews, and independent audits.
+- Design separation of duties suited to organizational scale.
+- Build an evidence chain sufficient to inspect completeness, config changes, and finding closure.
+- Handle emergency exceptions while preserving accountability.
 
-## 2. Những hoạt động nào vẫn cần PAM admin tham gia?
+## 2. Which activities still require PAM admin participation?
 
-Một cuộc kiểm tra PAM khó có chất lượng nếu loại bỏ hoàn toàn đội vận hành. PAM admin thường hiểu rõ luồng cấp quyền, cơ chế luân chuyển credential, lỗi connector, giới hạn ghi phiên và những thay đổi gần đây.
+A PAM review struggles for quality if operations teams are excluded entirely. PAM admins generally understand permission flows, credential rotation mechanics, connector errors, recording limits, and recent changes.
 
-Việc PAM admin cung cấp thông tin hoặc chạy self-check không tự động tạo ra anti-pattern. Xung đột xuất hiện khi họ đồng thời sở hữu quyền quyết định cuối cùng đối với phạm vi kiểm tra, bằng chứng được chấp nhận và kết quả về chính phần việc của mình.
+PAM admins providing information or running self-checks does not automatically create the anti-pattern. Conflict arises when they simultaneously hold final authority over inspection scope, accepted evidence, and conclusions regarding their own work.
 
-| Hoạt động | PAM admin có thể thực hiện | Điểm cần bảo đảm độc lập |
-| --- | --- | --- |
-| Kiểm tra sức khỏe connector | Chạy kiểm tra, thu thập lỗi, đề xuất xử lý | Các lỗi làm mất kiểm soát phải được bên liên quan nhìn thấy |
-| Giải thích cấu hình vault | Cung cấp cấu hình, giải thích mục đích và tác động | Người review được đối chiếu với nguồn có thể xác minh |
-| Xuất dữ liệu theo yêu cầu | Hỗ trợ thao tác kỹ thuật theo phạm vi đã thống nhất | Không tự ý bỏ bản ghi hoặc chỉ cung cấp dữ liệu đã chọn |
-| Điều tra phiên đặc quyền | Làm rõ ngữ cảnh vận hành, liên hệ chủ hệ thống | Không tự kết luận hành vi của chính mình là hợp lệ |
-| Khắc phục phát hiện | Sửa cấu hình, thu hồi quyền, bổ sung cơ chế giám sát | Người kiểm tra lại và người đóng phát hiện khác người sửa |
-| Đánh giá hiệu quả kiểm soát | Cung cấp đầu vào, phản biện sai sót kỹ thuật | Không tự ký kết luận cuối cùng cho kiểm soát mình quản trị |
+| Activity | What PAM admins can perform | Independence requirement to ensure |
+|---|---|---|
+| Connector health checks | Run checks, gather errors, propose fixes | Failures causing control loss must be visible to stakeholders |
+| Explaining vault configs | Supply configs, explain intent and impact | Reviewers can verify against authoritative sources |
+| Exporting requested data | Assist technical extraction per agreed scope | Must not omit records or supply cherry-picked slices |
+| Investigating privileged sessions | Clarify operational context, contact system owners | Must not self-certify their own behavior as valid |
+| Remediating findings | Fix configs, revoke rights, add monitoring | Re-tester and finding closer differ from the fixer |
+| Evaluating control effectiveness | Provide input, challenge technical inaccuracies | Must not sign final conclusions on controls they manage |
 
-Cần phân biệt bốn tầng công việc:
+Distinguish four tiers of work:
 
-1. **Tự kiểm tra vận hành:** đội PAM xác nhận dịch vụ hoạt động, job rotation chạy, phiên có thể mở và lỗi được xử lý. Đây là nguồn tín hiệu hữu ích.
-2. **Giám sát an ninh:** đội giám sát theo dõi sự kiện bất thường, thay đổi quyền, mất log hoặc phiên có hành vi cần điều tra.
-3. **Review của chủ tài nguyên hoặc chủ kiểm soát:** xác nhận quyền truy cập còn cần thiết, phê duyệt đúng người và ngoại lệ còn phù hợp.
-4. **Audit độc lập:** đánh giá thiết kế, việc thực hiện và bằng chứng của kiểm soát trong phạm vi đã xác định.
+1. **Operational self-checks:** the PAM team confirms services run, rotation jobs execute, sessions open, and errors get handled. This provides useful signals.
+2. **Security monitoring:** monitoring teams watch for anomalous events, permission changes, missing logs, or sessions needing investigation.
+3. **Resource-owner or control-owner reviews:** confirm access remains necessary, approvers were right, and exceptions stay justified.
+4. **Independent audit:** assesses design, execution, and control evidence within a defined scope.
 
-Một tài khoản chỉ đọc chưa làm cho người sử dụng trở nên độc lập nếu người đó vẫn tự đánh giá công việc của mình. Ngược lại, một người độc lập về vai trò nhưng chỉ nhận ảnh chụp do đối tượng được kiểm tra chọn sẵn cũng chưa có đủ điều kiện để đưa ra kết luận đáng tin.
+A read-only account does not make its user independent if they still evaluate their own work. Conversely, someone independent by job title who receives only screenshots handpicked by the auditee still lacks conditions for a trustworthy conclusion.
 
-## 3. Vì sao đặc quyền của PAM admin tạo ra xung đột lớn?
+## 3. Why do PAM admin privileges create major conflicts?
 
-Hệ thống PAM có thể tập trung nhiều điểm kiểm soát trong cùng một mặt phẳng quản trị. Tùy sản phẩm và kiến trúc, một PAM admin hoặc một nhóm admin có thể tác động đến:
+A PAM system can centralize many control points inside one management plane. Depending on product and architecture, one PAM admin or admin group can affect:
 
-- Ai được yêu cầu truy cập và ai được phê duyệt.
-- Quyền nào được cấp thường trực, quyền nào được cấp theo JIT.
-- Credential nào được đưa vào vault và được luân chuyển.
-- Phiên nào đi qua proxy, phiên nào được ghi và dữ liệu nào được lưu.
-- Ai có thể đọc, xóa hoặc thay đổi thời hạn lưu bằng chứng.
-- Connector nào được kết nối, tạm dừng hoặc loại khỏi phạm vi quản lý.
-- Tài khoản khẩn cấp nào tồn tại và ai được sử dụng chúng.
-- Quyền truy cập vào chính báo cáo và công cụ quản trị PAM.
+- Who can request access and who approves.
+- Which rights are standing versus JIT.
+- Which credentials enter the vault and get rotated.
+- Which sessions pass through proxies, get recorded, and what data is saved.
+- Who can read, delete, or change retention of evidence.
+- Which connectors are active, paused, or excluded from scope.
+- Which emergency accounts exist and who may use them.
+- Access to PAM's own reports and administration tools.
 
-Không nên mặc định một sản phẩm luôn cho phép một tài khoản làm tất cả những việc trên. Phải kiểm kê quyền thực tế. Tuy nhiên, mỗi tổ hợp quyền dưới đây đều cần được xem xét vì có thể làm suy yếu tính độc lập:
+Never assume a product lets one account do all of these automatically; inventory actual rights. However, each combination below warrants scrutiny because it can erode independence:
 
-| Tổ hợp quyền | Rủi ro phát sinh | Cách tách hợp lý |
-| --- | --- | --- |
-| Sửa chính sách và tự phê duyệt thay đổi | Tự hợp thức hóa việc nới kiểm soát | Chủ kiểm soát phê duyệt; người vận hành triển khai |
-| Sử dụng đặc quyền và tự review phiên của mình | Tự quyết định hành vi nào được chấp nhận | Reviewer khác chủ phiên |
-| Quản trị nguồn log và độc quyền cung cấp log | Có thể chọn bỏ phần bất lợi hoặc che khoảng trống | Bên review tiếp cận nguồn độc lập, có kiểm tra độ đầy đủ |
-| Sửa retention và quản trị kho bằng chứng | Có thể rút ngắn thời gian điều tra | Quyền lưu trữ, khóa giữ và phê duyệt thay đổi được tách |
-| Khắc phục và tự đóng phát hiện | Sửa chưa đủ nhưng vẫn được ghi là hoàn tất | Người kiểm tra lại xác nhận trước khi đóng |
-| Tạo tài khoản reviewer và tự dùng tài khoản đó | Hai tài khoản nhưng vẫn một người quyết định | Ràng buộc danh tính con người và người thực hiện |
+| Privilege combination | Resulting risk | Reasonable separation |
+|---|---|---|
+| Edit policies and self-approve changes | Self-legitimizing control relaxation | Control owner approves; operator implements |
+| Exercise privileges and self-review own sessions | Deciding which of one's own behaviors are acceptable | Reviewer differs from session actor |
+| Administer log sources and monopolize log delivery | Can omit unfavorable parts or hide gaps | Reviewers access independent sources with completeness checks |
+| Modify retention and manage evidence store | Can shorten investigation windows | Storage permissions, retention locks, and change approvals segregated |
+| Remediate and self-close findings | Incomplete fixes marked as done | Re-tester verifies prior to closure |
+| Create reviewer accounts and use them personally | Two accounts, one human deciding | Bind human identity to actor |
 
-Những mối liên hệ này phải được kiểm tra cả ở ngoài PAM. Ví dụ, quyền quản trị hệ điều hành của máy ghi phiên, quyền quản trị cloud chứa log hoặc quyền quản trị IdP có thể cho phép một người vượt qua sự phân tách đã cấu hình trong giao diện PAM.
+These relationships must also be checked outside PAM. For instance, OS admin rights on recording servers, cloud admin rights hosting logs, or IdP admin rights can let someone bypass separation configured inside the PAM UI.
 
-Tách hai role trong PAM nhưng giao cả hai role cho cùng một người không giải quyết xung đột. Tách hai người nhưng cho một người quyền reset hoặc chiếm quyền đăng nhập của người còn lại mà không có kiểm soát bổ sung cũng có thể làm mất ý nghĩa của sự phân tách.
+Splitting two roles inside PAM while assigning both roles to the same person does not solve the conflict. Separating two people while giving one permission to reset or hijack the other's login without extra controls can also defeat separation.
 
-## 4. Một tình huống điển hình
+## 4. A typical scenario
 
-Một doanh nghiệp dùng PAM để quản lý tài khoản quản trị máy chủ sản xuất. Nhóm PAM vừa vận hành vault vừa tạo báo cáo kiểm tra hằng tháng. Người phụ trách báo cáo cũng là người có quyền cấu hình ghi phiên.
+An enterprise uses PAM to manage production server admin accounts. The PAM team both operates the vault and builds monthly audit reports. The person preparing reports also holds permissions to configure session recording.
 
-Trong một đợt xử lý sự cố, người này cho phép một số kết nối đi theo đường truy cập dự phòng. Chính sách ghi phiên không được áp dụng trên đường đó. Thay đổi được mô tả là “tạm thời”, nhưng không có thời điểm hết hạn rõ ràng.
+During an incident, this person lets some connections take a fallback access path. Session recording policies were not applied to that path. The change was described as "temporary," yet lacked an explicit end time.
 
-Cuối tháng, báo cáo được xuất từ danh sách recording thành công. Những phiên không có recording không xuất hiện trong tập dữ liệu này. Người phụ trách thấy tất cả recording đều mở được và kết luận rằng kiểm soát giám sát phiên đạt yêu cầu.
+At month-end, the report is exported from successful recordings. Sessions lacking recordings do not appear in that dataset. The report owner sees every recording plays back cleanly and concludes session monitoring passes requirements.
 
-Chuỗi sai lệch gồm nhiều mắt xích:
+The failure chain contains multiple links:
 
-1. Một người có quyền thay đổi kiểm soát.
-2. Thay đổi không được một bên khác xác nhận tác động và thời hạn.
-3. Dữ liệu đầu vào của báo cáo chỉ chứa những phiên đã ghi thành công.
-4. Không có đối chiếu với sự kiện mở phiên hoặc log đăng nhập ở hệ thống đích.
-5. Người triển khai cũng là người kết luận kiểm soát hiệu quả.
-6. Không có ai chịu trách nhiệm theo dõi đường truy cập dự phòng còn tồn tại hay không.
+1. One person holds rights to alter controls.
+2. Another party did not verify the change's impact and deadline.
+3. Report input included only successfully recorded sessions.
+4. No reconciliation occurred against session-open events or target login logs.
+5. The implementer also concluded the control was effective.
+6. Nobody was assigned to track whether the fallback path remained open.
 
-Sai sót dễ bị bỏ qua là bước 3. Dù các recording được lưu bất biến, tập recording đó vẫn không chứng minh được rằng mọi phiên thuộc phạm vi đều đã được ghi.
+The easily missed flaw is step 3. Even if recordings sit in immutable storage, that recording set fails to prove every in-scope session was recorded.
 
-Thiết kế tốt hơn cần lưu riêng sự kiện tạo yêu cầu, phê duyệt, cấp quyền, bắt đầu phiên và kết thúc phiên; đồng thời ghi nhận kết quả recording. Reviewer đối chiếu các nguồn theo định danh và thời gian, điều tra chênh lệch trước khi kết luận.
+Better design stores access requests, approvals, grants, session starts, and session ends separately, while tracking recording status. Reviewers reconcile across sources by ID and time, investigating discrepancies before drawing conclusions.
 
-Không phải mọi kết nối đều có recording cùng dạng. Một phiên giao diện, một kết nối API và một lần sử dụng credential bởi dịch vụ có thể cần bằng chứng khác nhau. Phạm vi kiểm soát phải nêu rõ đối tượng nào bắt buộc ghi phiên, đối tượng nào được kiểm tra bằng sự kiện hoặc log của hệ thống đích.
+Not every connection produces the same recording format. An interactive UI session, API call, and service credential retrieval require different evidence. Control scope must specify which subjects require video/terminal recording and which are checked via events or target system logs.
 
-## 5. Thiết kế phân tách nhiệm vụ từ quyền thực tế
+## 5. Designing separation of duties from actual permissions
 
-### 5.1. Xác định những quyết định phải được tách
+### 5.1. Identify which decisions must be separated
 
-Không cần bắt đầu bằng một danh sách chức danh phức tạp. Hãy xác định các quyết định nhạy cảm:
+Do not start with a complex org chart of job titles. Identify sensitive decisions:
 
-- Ai đề xuất thay đổi chính sách truy cập đặc quyền?
-- Ai chấp nhận tác động đến rủi ro và hoạt động kinh doanh?
-- Ai thực hiện thay đổi?
-- Ai xác minh thay đổi đã triển khai đúng?
-- Ai kiểm tra bằng chứng định kỳ?
-- Ai được chấp nhận ngoại lệ hoặc rủi ro còn lại?
-- Ai được đóng phát hiện sau khắc phục?
+- Who proposes privileged access policy changes?
+- Who accepts risk and business operational impacts?
+- Who executes changes?
+- Who verifies changes were deployed properly?
+- Who inspects evidence periodically?
+- Who may accept exceptions or residual risk?
+- Who may close findings post-remediation?
 
-Một người có thể thực hiện nhiều công việc vận hành phù hợp, nhưng không nên tự phê duyệt hoặc tự kết luận độc lập về chính hành động nhạy cảm của mình.
+One person can perform multiple fitting operational tasks, yet should not self-approve or independently sign off on their own sensitive actions.
 
-Cần kiểm tra cả người thay thế, tài khoản dịch vụ và quyền kế thừa từ nhóm. Nếu nhân sự được gán làm reviewer nhưng vẫn có role PAM admin thông qua một nhóm khác, ma trận vai trò trên giấy chưa phản ánh đúng thực tế.
+Also inspect backups/delegates, service accounts, and inherited group permissions. If an employee assigned as reviewer still inherits a PAM admin role via another group, the paper role matrix fails to reflect reality.
 
-### 5.2. Ma trận trách nhiệm tham khảo
+### 5.2. Reference responsibility matrix
 
-Bảng dưới đây mô tả một cách phân công; tên đội và số người có thể thay đổi theo tổ chức.
+The table below illustrates one division of duties; team names and headcounts can vary by organization.
 
-| Công việc | PAM operator | Chủ tài nguyên/chủ kiểm soát | Giám sát an ninh | Reviewer/auditor được giao |
-| --- | --- | --- | --- | --- |
-| Đề xuất cấu hình kỹ thuật | Thực hiện | Cung cấp yêu cầu | Góp ý yêu cầu giám sát | Có thể đánh giá thiết kế |
-| Phê duyệt nới quyền truy cập | Không tự phê duyệt | Quyết định theo thẩm quyền | Cung cấp đánh giá rủi ro khi cần | Kiểm tra sau theo phạm vi |
-| Triển khai cấu hình | Thực hiện | Theo dõi kết quả | Theo dõi thay đổi nhạy cảm | Đọc bằng chứng khi kiểm tra |
-| Review phiên của PAM operator | Giải thích ngữ cảnh | Xác nhận lý do nghiệp vụ | Điều tra tín hiệu bất thường | Người khác thực hiện review được giao |
-| Khắc phục phát hiện | Thực hiện phần kỹ thuật | Chịu trách nhiệm xử lý rủi ro | Theo dõi dấu hiệu tái diễn | Kiểm tra lại theo phạm vi |
-| Đóng phát hiện | Cung cấp bằng chứng | Xác nhận hành động thuộc trách nhiệm | Xác nhận phần giám sát nếu liên quan | Xác minh và đóng theo quy trình đã định |
+| Task | PAM operator | Resource/control owner | Security monitoring | Assigned reviewer/auditor |
+|---|---|---|---|---|
+| Propose technical config | Executes | Supplies requirements | Inputs monitoring needs | May evaluate design |
+| Approve relaxing access controls | Never self-approves | Decides within authority | Provides risk input as needed | Inspects afterward per scope |
+| Deploy configuration | Executes | Monitors outcomes | Monitors sensitive changes | Reads evidence during audit |
+| Review PAM operator sessions | Explains context | Confirms business need | Investigates anomalous signals | Another person performs assigned review |
+| Remediate findings | Executes technical fixes | Owns risk resolution | Watches for recurrence | Re-tests per scope |
+| Close findings | Supplies evidence | Confirms actions within scope | Confirms monitoring aspects if relevant | Verifies and closes per defined workflow |
 
-Đội giám sát an ninh không tự động là kiểm toán độc lập. Nếu họ cũng quản trị pipeline log đang được đánh giá, phần việc đó vẫn cần một người kiểm tra khác hoặc cơ chế bù trừ phù hợp.
+Security monitoring is not automatically an independent auditor. If they also administer the log pipeline under assessment, that piece still requires another checker or suitable compensating control.
 
-Cũng không nên biến kiểm toán thành người phê duyệt mọi thay đổi vận hành hằng ngày. Nếu người đánh giá độc lập trực tiếp quyết định và vận hành kiểm soát, họ có thể phải kiểm tra chính thiết kế do mình sở hữu trong kỳ sau. Vai trò tư vấn, vận hành và đưa ra kết luận cần được phân biệt rõ.
+Likewise, do not turn auditors into daily operational approvers. If independent assessors directly decide and operate controls, they may end up auditing designs they own next cycle. Advisory, operational, and attestation roles must stay clearly separated.
 
-### 5.3. Cấp quyền reviewer theo least privilege
+### 5.3. Grant reviewer permissions under least privilege
 
-Reviewer cần xem được bằng chứng thuộc phạm vi, không cần quyền quản trị toàn bộ PAM.
+Reviewers need to see in-scope evidence, not full PAM administration rights.
 
-Quyền có thể gồm đọc cấu hình liên quan, lịch sử thay đổi, sự kiện yêu cầu/phê duyệt, log cấp và thu hồi quyền, cùng recording đã được phép truy cập. Không cấp quyền lấy plaintext credential chỉ vì người đó làm audit.
+Permissions may cover reading relevant configs, change history, request/approval events, grant/revocation logs, and authorized recordings. Never grant rights to read plaintext credentials just because someone is an auditor.
 
-Recording và log có thể chứa dữ liệu nhạy cảm. Quyền xem cần giới hạn theo đối tượng, thời gian và mục đích; thao tác xem, tải xuống hoặc xuất dữ liệu cũng phải được ghi nhận.
+Recordings and logs can contain sensitive data. Viewing rights should be scoped by subject, timeframe, and purpose; viewing, downloading, or exporting data must itself be logged.
 
-Khi một đợt kiểm tra cần quyền nâng cao, có thể cấp JIT với thời hạn và phê duyệt phù hợp. JEA hoặc cơ chế giới hạn chức năng giúp người review chỉ chạy thao tác kiểm tra cần thiết. Cấp quyền kiểm tra không nên trở thành đường tạo đặc quyền thường trực mới.
+When an inspection requires elevated access, grant JIT with fitting duration and approval. JEA or feature restrictions help reviewers run only needed inspection actions. Granting audit rights must not open a new path to standing privilege.
 
-## 6. Bằng chứng phải độc lập đến mức nào?
+## 6. How independent must evidence be?
 
-### 6.1. Tách người tạo hoạt động khỏi quyền sửa bằng chứng
+### 6.1. Separate activity generators from evidence modifiers
 
-Một kiến trúc thường dùng là chuyển sự kiện PAM sang nền tảng thu thập và kho bằng chứng do nhóm khác quản trị. Quyền quản trị PAM không mặc nhiên kéo theo quyền sửa hoặc xóa bản lưu ở đích.
+A common architecture ships PAM events to a collection pipeline and evidence store managed by another team. PAM admin rights do not automatically entail modifying or deleting archived logs at the destination.
 
 ```mermaid
 flowchart LR
-    A["PAM operator thực hiện thay đổi"] --> B["PAM phát sinh sự kiện"]
-    B --> C["Pipeline thu thập"]
-    C --> D["Kho bằng chứng được bảo vệ"]
-    E["IdP và hệ thống đích"] --> C
-    D --> F["Reviewer được phân quyền"]
-    F --> G["Phát hiện và yêu cầu khắc phục"]
+    A["PAM operator makes change"] --> B["PAM emits events"]
+    B --> C["Collection pipeline"]
+    C --> D["Protected evidence store"]
+    E["IdP and target systems"] --> C
+    D --> F["Authorized reviewer"]
+    F --> G["Findings and remediation requests"]
     G --> A
-    H["Chủ kiểm soát phê duyệt"] --> A
+    H["Control owner approves"] --> A
 ```
 
-Sơ đồ thể hiện các trách nhiệm logic. Để đánh giá tính độc lập, vẫn phải xác minh ai có quyền trên từng thành phần, kể cả tài khoản cloud, hệ điều hành, CI/CD triển khai pipeline và khóa mã hóa.
+The diagram shows logical responsibilities. To evaluate independence, still verify who holds rights on every component, including cloud accounts, OS hosts, CI/CD pipelines deploying collectors, and encryption keys.
 
-“Gửi log sang SIEM” chưa đủ nếu PAM admin vẫn có quyền quản trị SIEM, sửa rule thu thập hoặc xóa index chứa dữ liệu của mình. Cần xem toàn bộ chuỗi quyền và khả năng làm gián đoạn luồng bằng chứng.
+"Sending logs to SIEM" is insufficient if PAM admins still administer the SIEM, edit ingestion rules, or delete indices holding their own data. Examine the full permission chain and ability to disrupt evidence flows.
 
-### 6.2. Phân biệt tính nguyên vẹn với tính đầy đủ
+### 6.2. Distinguish integrity from completeness
 
-**Tính nguyên vẹn** trả lời: bản ghi đã được lưu có bị thay đổi hay không?
+**Integrity** answers: have stored records been altered?
 
-**Tính đầy đủ** trả lời: những sự kiện thuộc phạm vi cần có đã được thu thập đầy đủ hay chưa?
+**Completeness** answers: were all required in-scope events actually collected?
 
-Một file có checksum hợp lệ có thể vẫn là file đã bỏ thiếu bản ghi trước khi tính checksum. Một kho lưu có cơ chế khóa giữ dữ liệu vẫn có thể thiếu sự kiện nếu agent bị dừng hoặc nguồn log bị tắt.
+A file with a valid checksum can still have dropped records before checksum calculation. A storage bucket with retention locks can still miss events if an agent was stopped or log sources disabled.
 
-Vì vậy, cần kết hợp các biện pháp phù hợp:
+Therefore, combine appropriate controls:
 
-- Bảo vệ bản lưu khỏi sửa hoặc xóa trái phép, theo tính năng và mô hình lưu trữ được chọn.
-- Theo dõi sức khỏe collector, backlog, lỗi chuyển tiếp và thời điểm nhận sự kiện gần nhất.
-- Phát hiện thay đổi cấu hình audit, filter, retention và quyền truy cập kho.
-- Đối chiếu giữa yêu cầu truy cập, phiên PAM và đăng nhập của hệ thống đích.
-- Đồng bộ thời gian và lưu cả thời điểm sự kiện lẫn thời điểm ingest khi có thể.
-- Ghi nhận nguồn, phiên bản truy vấn và phạm vi thời gian khi xuất báo cáo.
+- Protect archives against unauthorized modification or deletion per chosen storage model and features.
+- Monitor collector health, backlogs, forwarding errors, and latest event timestamps.
+- Detect changes to audit configs, filters, retention, and store permissions.
+- Reconcile access requests, PAM sessions, and target system logins.
+- Synchronize clocks and store both event time and ingest time where possible.
+- Record data source, query version, and time range when exporting reports.
 
-Không thể kết luận “đã có hành vi che giấu” chỉ từ một khoảng trống log. Khoảng trống là một vấn đề cần điều tra; nguyên nhân có thể là lỗi kỹ thuật, bảo trì hợp lệ, sai múi giờ hoặc hành vi cố ý. Cần bằng chứng bổ sung để phân biệt.
+Never conclude "concealment occurred" solely from a single log gap. A gap is an issue requiring investigation; causes may be technical bugs, valid maintenance, timezone errors, or deliberate actions. Additional evidence is needed to tell them apart.
 
-### 6.3. Tập bằng chứng tối thiểu cho một thay đổi nhạy cảm
+### 6.3. Minimum evidence set for a sensitive change
 
-Với thay đổi chính sách PAM, một hồ sơ có thể gồm:
+For a PAM policy change, a record may comprise:
 
-| Nhóm bằng chứng | Nội dung cần có | Câu hỏi reviewer trả lời |
-| --- | --- | --- |
-| Yêu cầu | Mục đích, phạm vi, tài nguyên, người yêu cầu | Vì sao thay đổi này cần thiết? |
-| Phê duyệt | Người phê duyệt, thời điểm, điều kiện, thời hạn | Có người đủ thẩm quyền chấp nhận trước khi thực hiện không? |
-| Cấu hình trước/sau | Giá trị cũ và mới hoặc diff có thể xác minh | Chính xác điều gì đã đổi? |
-| Sự kiện triển khai | Danh tính người thực hiện, tài khoản, thời gian, kết quả | Ai thực sự đã triển khai? |
-| Kiểm tra hiệu lực | Thử nghiệm cho phép/từ chối, cấp và thu hồi quyền, tình trạng ghi nhận | Kiểm soát có hoạt động như dự kiến không? |
-| Kết thúc ngoại lệ | Hết hạn, rollback hoặc quyết định gia hạn có thẩm quyền | Thay đổi tạm thời đã được xử lý đến đâu? |
+| Evidence group | Required contents | Question reviewer answers |
+|---|---|---|
+| Request | Purpose, scope, resources, requester | Why was this change necessary? |
+| Approval | Approver, timestamp, conditions, duration | Did an authorized person approve before execution? |
+| Before/after config | Old and new values or verifiable diff | What exactly changed? |
+| Deployment event | Actor identity, account, timestamp, outcome | Who actually deployed it? |
+| Effectiveness check | Allow/deny tests, grant/revocation tests, logging status | Does the control work as intended? |
+| Exception closure | Expiration, rollback, or authorized renewal decision | How was the temporary change concluded? |
 
-Nếu công cụ không tạo đủ các loại bằng chứng, cần ghi rõ giới hạn và thiết kế cách thu thập bổ sung. Không điền một kết luận “PASS” thay cho bằng chứng chưa có.
+If a tool cannot generate all evidence types, clearly document the limit and design supplemental collection. Never stamp "PASS" in place of missing evidence.
 
-## 7. Quy trình review giúp tránh tự audit
+## 7. Review process to avoid self-auditing
 
-### 7.1. Xác định phạm vi và nguồn dữ liệu
+### 7.1. Define scope and data sources
 
-Trước khi lấy mẫu, người review phải biết tập hoạt động cần kiểm tra là gì. Ví dụ:
+Before sampling, reviewers must know the activity population to inspect, such as:
 
-- Mọi lần thay đổi chính sách phê duyệt trong kỳ.
-- Mọi lần cấp role quản trị PAM.
-- Mọi lần dùng tài khoản break-glass.
-- Những phiên quản trị thuộc phạm vi bắt buộc ghi.
-- Những lần đọc hoặc xuất credential được đánh dấu nhạy cảm.
-- Những thay đổi đối với nguồn log và kho bằng chứng.
+- Every approval policy change during the period.
+- Every PAM admin role assignment.
+- Every break-glass account usage.
+- Privileged sessions within mandatory recording scope.
+- Reads or exports of credentials flagged sensitive.
+- Changes to log sources and evidence stores.
 
-Phạm vi cần có thời gian, hệ thống, nhóm danh tính và những loại trừ được chấp nhận. Khi chỉ kiểm tra mẫu, kết luận phải thể hiện giới hạn của mẫu; không biến kết quả vài phiên thành khẳng định mọi hoạt động đều tuân thủ.
+Scope needs timeframes, systems, identity groups, and accepted exclusions. When testing only a sample, conclusions must state sample limits; never turn a handful of sessions into a blanket claim that all activity is compliant.
 
-### 7.2. Kiểm tra xung đột trước khi giao reviewer
+### 7.2. Check conflicts before assigning reviewers
 
-Đối chiếu danh tính con người, không chỉ tên tài khoản.
+Match human identities, not just account names.
 
-Một người có thể có tài khoản thường, tài khoản quản trị và tài khoản truy cập khẩn cấp. Nếu chỉ so sánh chuỗi username, hệ thống có thể coi ba tài khoản này là ba người khác nhau.
+One person may own a standard account, an admin account, and an emergency account. Comparing username strings alone can treat three accounts as three distinct people.
 
-Với tài khoản dịch vụ, cần xác định chủ sở hữu, người có thể sửa pipeline và người có thể truy xuất credential. Chủ sở hữu dịch vụ không nhất thiết là người đã trực tiếp thực hiện từng hành động, nhưng đó là đầu mối trách nhiệm cần ghi nhận.
+For service accounts, identify owners, pipeline editors, and secret retrievers. The service owner may not have personally executed every call, yet remains the accountable point to record.
 
-Khi phát hiện xung đột, đổi người review hoặc áp dụng cơ chế bù trừ đã được xác định. Không cho người đó tự chọn lại mẫu để tránh phần việc có xung đột rồi vẫn gọi kết quả là review độc lập toàn phạm vi.
+When conflicts emerge, reassign the reviewer or apply defined compensating controls. Never let someone re-pick samples to dodge conflicted work and still label the result an independent full-scope review.
 
-### 7.3. Đối chiếu dữ liệu thay vì chỉ đọc báo cáo tổng hợp
+### 7.3. Reconcile data rather than reading summary reports alone
 
-Giả sử một phiên thuộc diện bắt buộc ghi có các trường:
+Suppose a session under mandatory recording shows these fields:
 
 ```yaml
 sessionId: session-demo-204
@@ -238,19 +238,19 @@ recordingState: missing
 changeId: change-demo-087
 ```
 
-Đây là dữ liệu minh họa, không phải schema bắt buộc của một sản phẩm. Reviewer cần đối chiếu ít nhất:
+This is illustrative data, not a mandatory product schema. Reviewers must reconcile at least:
 
-1. Yêu cầu có tồn tại, đúng tài nguyên và đúng khoảng thời gian không?
-2. Người phê duyệt có phù hợp với thẩm quyền và có xung đột không?
-3. Quyền đã cấp có khớp yêu cầu, thời hạn và chính sách không?
-4. Phiên có thực sự bắt đầu ở PAM và ở hệ thống đích không?
-5. Tại sao recording thiếu? Có ngoại lệ đã được chấp nhận không?
-6. Quyền đã được thu hồi sau phiên hoặc khi hết hạn chưa?
-7. Thay đổi liên quan có làm mất kiểm soát trên các phiên khác không?
+1. Does the request exist for the right asset and timeframe?
+2. Did the approver hold proper authority without conflict?
+3. Did granted rights match the request, duration, and policy?
+4. Did the session actually start in PAM and on the target system?
+5. Why is the recording missing? Was there an approved exception?
+6. Were privileges revoked after the session or upon expiration?
+7. Did related changes weaken controls on other sessions?
 
-Không phải mọi nguồn đều có chung sessionId. Khi phải tương quan theo danh tính, tài nguyên và thời gian, cần ghi nhận độ tin cậy, sai lệch thời gian và các trường hợp không thể ghép chắc chắn.
+Not every source shares a common sessionId. When correlating by identity, asset, and timestamp, record confidence levels, clock skew, and cases that cannot be matched with certainty.
 
-### 7.4. Quy tắc phát hiện xung đột bằng mã giả
+### 7.4. Conflict-detection rules in pseudocode
 
 ```text
 for each review_item in review_scope:
@@ -274,122 +274,122 @@ for each review_item in review_scope:
         investigate_exception_or_collection_failure()
 ```
 
-Quy tắc này phát hiện một số dấu hiệu cần xử lý, không tự quyết định có gian lận hay không. So sánh danh tính không phát hiện được mọi trường hợp thông đồng, sử dụng tài khoản người khác hoặc thao tác qua tài khoản dịch vụ. Cần kết hợp kiểm soát đăng nhập, quyền tài khoản và ngữ cảnh điều tra.
+These rules detect signals needing handling; they do not automatically adjudicate fraud. Comparing identities does not catch all collusion, account sharing, or service-account misuse. Combine with login controls, account permissions, and investigative context.
 
-### 7.5. Đóng phát hiện bằng kiểm tra lại
+### 7.5. Close findings via re-testing
 
-PAM admin thực hiện khắc phục và cung cấp bằng chứng. Reviewer kiểm tra lại theo tiêu chí đã thống nhất, chẳng hạn:
+PAM admins implement fixes and supply evidence. Reviewers re-test against agreed criteria, such as:
 
-- Chính sách đã được khôi phục và có lịch sử thay đổi.
-- Các phiên mới thuộc phạm vi đều phát sinh bằng chứng cần thiết.
-- Luồng thu thập log hoạt động và cảnh báo mất log đã được thử.
-- Quyền reviewer/admin xung đột đã được tách.
-- Ngoại lệ tạm thời đã hết hạn hoặc được gia hạn đúng thẩm quyền.
+- Policy restored with change history.
+- New in-scope sessions generate required evidence.
+- Log collection flows and log-loss alerts tested.
+- Conflicting reviewer/admin permissions separated.
+- Temporary exceptions expired or properly renewed under authority.
 
-Nếu khoảng trống lịch sử không thể khôi phục, phải ghi rõ đó là phần bằng chứng còn thiếu. Việc sửa cấu hình hôm nay không tạo lại được recording của phiên hôm qua.
+If historical gaps cannot be recovered, explicitly record the missing evidence. Fixing configuration today does not recreate yesterday's unrecorded session.
 
-Đóng phát hiện là xác nhận hành động khắc phục đáp ứng tiêu chí hoặc rủi ro còn lại đã được người có thẩm quyền chấp nhận. Đây không phải việc xóa dấu vết của phát hiện cũ.
+Closing a finding confirms remediation meets criteria or residual risk was accepted by authorized decision-makers. It does not erase history of the old finding.
 
-## 8. Các trường hợp khó trong thực tế
+## 8. Difficult real-world cases
 
-### 8.1. Nhóm nhỏ chỉ có một PAM admin
+### 8.1. Small team with only one PAM admin
 
-Một người vận hành không có nghĩa người đó phải là reviewer duy nhất. Có thể phân công chủ hệ thống, quản lý an ninh, một nhân sự kỹ thuật của nhóm khác hoặc bên đánh giá được thuê để thực hiện phần kiểm tra phù hợp với năng lực và thẩm quyền.
+Having one operator does not mean that person must be the sole reviewer. System owners, security managers, a technical peer from another team, or an external assessor can execute checks aligned with competence and authority.
 
-Biện pháp bù trừ có thể gồm log chuyển đến kho do người khác quản trị, phê duyệt thay đổi nhạy cảm bởi chủ kiểm soát, cảnh báo gửi trực tiếp đến người nhận độc lập và review định kỳ theo rủi ro.
+Compensating controls can include shipping logs to a store managed by someone else, control-owner approval for sensitive changes, alerts routed directly to independent recipients, and risk-based periodic reviews.
 
-Nếu tổ chức chưa thể có mức độc lập mong muốn, cần mô tả giới hạn, phạm vi bù trừ, người chấp nhận rủi ro và thời điểm xem lại. Không ghi “đã tách nhiệm vụ” chỉ vì admin dùng hai tài khoản khác nhau.
+If the organization cannot yet achieve desired independence, document limitations, compensating scope, risk acceptor, and review date. Never mark "duties separated" merely because one admin uses two different accounts.
 
-### 8.2. Xử lý sự cố khẩn cấp
+### 8.2. Emergency incident handling
 
-Trong sự cố, tổ chức có thể cần cấp quyền break-glass hoặc thay đổi cấu hình nhanh. Quy trình nên xác định sẵn người được kích hoạt, phạm vi, thời hạn, cách thông báo và yêu cầu review sau sự kiện.
+During incidents, organizations may need break-glass privileges or rapid config changes. Procedures should pre-define who activates, scope, duration, notifications, and post-event review requirements.
 
-Người trực tiếp dùng quyền khẩn cấp cung cấp diễn biến và giải thích hành động, nhưng người khác kiểm tra tính phù hợp. Nếu không thể phê duyệt trước do điều kiện khẩn cấp đã xác định, bằng chứng phải thể hiện điều đó; không sửa thời gian phê duyệt để làm hồ sơ trông như đã được duyệt trước.
+The person who used emergency rights supplies narrative and rationale, yet someone else inspects appropriateness. If pre-approval was impossible under defined emergency conditions, evidence must reflect that; never backdate approval timestamps to make records look pre-approved.
 
-Ngay cả khi cơ chế ghi phiên bị lỗi, có thể còn log ở IdP, hệ điều hành đích, nền tảng cloud hoặc công cụ quản lý thay đổi. Những nguồn đó giúp điều tra nhưng không mặc nhiên tương đương với recording bị thiếu.
+Even if session recording failed, logs may survive at the IdP, target OS, cloud platform, or change-management tool. Those sources assist investigation yet do not automatically equal missing recordings.
 
-### 8.3. PAM do nhà cung cấp vận hành
+### 8.3. Vendor-operated PAM
 
-Thuê ngoài vận hành không loại bỏ trách nhiệm kiểm soát. Cần biết nhà cung cấp có những quyền nào, ai của bên mình phê duyệt quyền truy cập, bằng chứng nằm ở đâu và ai được tiếp cận khi điều tra.
+Outsourcing operations does not eliminate control accountability. Know what rights the vendor holds, who internally approves access, where evidence resides, and who can access it during investigations.
 
-Báo cáo của nhà cung cấp là đầu vào có giá trị, nhưng không thay thế việc kiểm tra phạm vi dịch vụ, ngoại lệ và hoạt động đặc quyền liên quan đến môi trường của tổ chức. Cần tránh tình huống nhà cung cấp vừa vận hành, tự chọn log và tự ký xác nhận mọi hoạt động của họ đều hợp lệ.
+Vendor reports provide useful input, yet do not replace verifying service scope, exceptions, and privileged activities touching organizational environments. Avoid scenarios where a vendor operates PAM, selects logs, and self-certifies all their own activity as compliant.
 
-### 8.4. Reviewer cần hỗ trợ kỹ thuật từ PAM admin
+### 8.4. Reviewer needing technical help from PAM admins
 
-Hỗ trợ là bình thường, đặc biệt khi truy vấn dữ liệu phức tạp. Cách làm phù hợp là thống nhất phạm vi truy vấn, lưu điều kiện lọc và thời gian xuất, ghi nguồn dữ liệu và để reviewer có khả năng đối chiếu.
+Assistance is normal, especially for complex data queries. Sound practice agrees on query scope, saves filters and export timestamps, notes data sources, and enables reviewer cross-checks.
 
-Nếu PAM admin phải chạy truy vấn do hạn chế quyền công cụ, reviewer có thể chứng kiến, kiểm tra kết quả qua nguồn khác và ghi rõ giới hạn tiếp cận. Không nên che giấu sự phụ thuộc này trong kết luận.
+If PAM admins must run queries due to tool permission constraints, reviewers can witness execution, cross-check results against independent sources, and document access limits. Never conceal this dependency in conclusions.
 
-### 8.5. Review chính đội lưu trữ hoặc đội giám sát
+### 8.5. Reviewing the storage or monitoring team itself
 
-Khi phạm vi kiểm tra chuyển sang pipeline log, SIEM hoặc quyền quản trị kho bằng chứng, các đội này trở thành đối tượng được kiểm tra. Một cơ chế độc lập không thể chỉ dựa vào tên đội.
+When inspection shifts to the log pipeline, SIEM, or evidence store permissions, those teams become the auditees. Independence cannot rely solely on team names.
 
-Hãy áp dụng lại nguyên tắc: người thực hiện hoặc sở hữu kiểm soát cung cấp thông tin; người khác đủ thẩm quyền và năng lực đánh giá, kiểm tra lại và kết luận. Tính độc lập cần được đánh giá theo từng kiểm soát và từng nhiệm vụ.
+Re-apply the principle: control executors or owners supply information; someone else with proper authority and skill evaluates, re-tests, and concludes. Independence must be assessed per control and per assignment.
 
-## 9. Những cách sửa tưởng đúng nhưng vẫn giữ anti-pattern
+## 9. Fixes that sound right yet keep the anti-pattern alive
 
-| Cách làm | Vì sao chưa đủ | Điều chỉnh cần thiết |
-| --- | --- | --- |
-| Cho admin thêm tài khoản auditor | Danh tính con người và xung đột vẫn giữ nguyên | Giao reviewer khác và kiểm tra các role thực tế |
-| Chỉ yêu cầu admin ký cam kết | Không tạo thêm khả năng phát hiện hoặc ngăn sửa bằng chứng | Tách quyền và bổ sung đối chiếu độc lập |
-| Xuất báo cáo PDF mỗi tháng | Báo cáo có thể thiếu hoạt động hoặc thiếu nguồn kiểm chứng | Lưu nguồn, tiêu chí lọc và kiểm tra tính đầy đủ |
-| Lưu log bất biến rồi coi như đủ | Log đã lưu có thể nguyên vẹn nhưng sự kiện vẫn bị bỏ sót trước khi lưu | Giám sát luồng thu thập và đối chiếu nguồn |
-| Để người quản lý ký mà không xem bằng chứng | Chữ ký không chứng minh việc review đã xảy ra | Xác định câu hỏi kiểm tra và lưu kết quả đối chiếu |
-| Đổi reviewer nhưng admin vẫn sửa được kết quả | Người vận hành vẫn kiểm soát đầu ra review | Tách quyền sửa, đóng và phê duyệt kết quả |
-| Chỉ audit tài khoản quản trị ở hệ thống đích | Bỏ qua quyền trên PAM và hạ tầng bằng chứng | Bao gồm mặt phẳng quản trị PAM, IdP và log |
-| Tự động gắn PASS khi không có cảnh báo | Không có cảnh báo có thể do thiếu dữ liệu hoặc lỗi rule | Xác minh dữ liệu và sức khỏe cơ chế phát hiện |
+| Practice | Why it falls short | Necessary adjustment |
+|---|---|---|
+| Give admin an extra auditor account | Human identity and conflict remain unchanged | Assign a different reviewer and verify actual roles |
+| Just require admins to sign attestations | Adds no detection or prevention against tampering | Separate rights and add independent reconciliation |
+| Export monthly PDF reports | Reports may omit activities or verification sources | Save sources, filter criteria, and run completeness checks |
+| Store immutable logs and stop there | Stored logs may be unaltered yet events dropped before storage | Monitor ingestion pipelines and cross-check sources |
+| Have managers sign without inspecting evidence | Signature does not prove review occurred | Define inspection questions and save reconciliation outcomes |
+| Change reviewers yet admins can edit results | Operators still control review outputs | Separate permissions to edit, close, and approve outcomes |
+| Audit only target-host admin accounts | Misses rights on PAM and evidence infrastructure | Include PAM management plane, IdP, and log stores |
+| Auto-mark PASS when zero alerts fire | Zero alerts may mean missing data or broken rules | Verify data flow and detection rule health |
 
-Tự động hóa có thể giúp phát hiện self-review, chọn mẫu và đối chiếu sự kiện. Tuy nhiên, cần biết ai được sửa rule, ai phê duyệt thay đổi và ai kiểm tra các trường hợp bị loại. Nếu PAM admin quản trị cả bộ quy tắc kiểm tra chính mình, xung đột có thể chỉ chuyển từ báo cáo thủ công sang mã nguồn.
+Automation can help catch self-reviews, pick samples, and correlate events. However, know who edits rules, approves changes, and inspects excluded cases. If PAM admins govern the very code checking themselves, conflicts merely migrate from manual reports into source code.
 
-## 10. Chỉ số theo dõi và cách diễn giải
+## 10. Tracking metrics and how to interpret them
 
-Không có một tỷ lệ duy nhất chứng minh audit đã độc lập. Nên kết hợp chỉ số về phân quyền, bằng chứng và xử lý phát hiện.
+No single ratio proves audit independence. Combine metrics across permissions, evidence, and finding remediation.
 
-| Chỉ số | Cách xác định | Điều cần tránh khi đọc kết quả |
-| --- | --- | --- |
-| Tỷ lệ review có xung đột danh tính | Số review mà actor và reviewer là cùng người / số review đã xác định danh tính | Bỏ qua các danh tính chưa ánh xạ |
-| Review chưa xác định được danh tính | Số mục không liên kết được actor hoặc reviewer với chủ thể chịu trách nhiệm | Loại khỏi báo cáo để làm tỷ lệ xung đột đẹp hơn |
-| Phiên thiếu bằng chứng bắt buộc | Số phiên thiếu loại bằng chứng được yêu cầu / số phiên thuộc phạm vi đó | Dùng tổng recording thành công làm mẫu số |
-| Thay đổi nhạy cảm chưa được xác minh độc lập | Số thay đổi còn thiếu bước kiểm tra theo quy trình | Chỉ đếm ticket đã đóng |
-| Độ trễ phát hiện mất log | Thời gian từ khi luồng log gián đoạn đến lúc được phát hiện | Coi “không có sự kiện” luôn là trạng thái bình thường |
-| Phát hiện đóng rồi tái diễn | Các phát hiện cùng nguyên nhân quay lại sau khi đóng | Coi số ticket đóng là bằng chứng khắc phục hiệu quả |
+| Metric | Definition | Pitfalls when reading results |
+|---|---|---|
+| Identity-conflicted review rate | Reviews where actor and reviewer are the same person / identity-resolved reviews | Ignoring unmapped identities |
+| Unresolved-identity reviews | Items failing to link actor or reviewer to an accountable subject | Dropping them from reports to beautify conflict rates |
+| Sessions missing required evidence | Sessions lacking mandated evidence type / total in-scope sessions | Using total successful recordings as denominator |
+| Unverified sensitive changes | Changes missing mandated review step | Counting only closed tickets |
+| Log-loss detection latency | Time from log pipeline interruption to detection | Assuming "zero events" always means normal |
+| Reopened or recurring findings | Findings with the same root cause returning post-closure | Treating ticket closures as proof of effective remediation |
 
-Ví dụ, nếu 100 review có 8 trường hợp cùng người thực hiện và review, nhưng còn 30 review chưa xác định được danh tính, không nên báo “tỷ lệ self-review chỉ 8%” mà bỏ qua phần chưa biết. Cần công bố cả hai nhóm và làm rõ mẫu số.
+For instance, if 100 reviews show 8 cases of same actor and reviewer while 30 reviews have unresolved identities, never report "self-review rate is only 8%" while ignoring the unknowns. Publish both numbers and state denominators clearly.
 
-Nhịp review nên dựa vào rủi ro, tần suất thay đổi và khả năng phát hiện. Các sự kiện như cấp quyền quản trị PAM, tắt ghi nhận, thay đổi retention hoặc dùng break-glass thường cần được xem xét sớm hơn báo cáo định kỳ. Bài học này không đặt một thời hạn cố định áp dụng cho mọi tổ chức.
+Review cadence should track risk, rate of change, and detection capabilities. Events like granting PAM admin rights, disabling recording, altering retention, or invoking break-glass usually warrant inspection sooner than periodic summaries. This lesson sets no single fixed cadence for every organization.
 
-## 11. Bài tập thiết kế
+## 11. Design exercise
 
-### Tình huống
+### Scenario
 
-Một nhóm có hai PAM admin là An và Bình. Cả hai có quyền sửa chính sách, quản trị recording và xuất báo cáo. An review hoạt động của Bình, Bình review hoạt động của An. Log được chuyển sang kho cloud nhưng cả hai vẫn thuộc nhóm quản trị subscription chứa kho đó.
+A team has two PAM admins, An and Binh. Both hold rights to modify policies, manage recording, and export reports. An reviews Binh's activity, and Binh reviews An's. Logs ship to a cloud store, yet both remain members of the subscription admin group hosting that store.
 
-Quản lý chỉ nhìn số phiên đã recording thành công. Một lần tắt recording trong cửa sổ bảo trì không được ghi thành ngoại lệ; sau bảo trì, cấu hình chưa được bật lại.
+Management looks solely at the count of successfully recorded sessions. One recording disablement during a maintenance window went unlogged as an exception; after maintenance, recording was never re-enabled.
 
-### Câu hỏi
+### Questions
 
-1. Việc An và Bình review chéo đã giải quyết được những xung đột nào và còn thiếu gì?
-2. Quyền cloud nào cần kiểm tra trước khi tuyên bố kho log độc lập?
-3. Làm sao phát hiện các phiên bị thiếu recording nếu báo cáo hiện tại chỉ liệt kê recording thành công?
-4. Ai nên kiểm tra lại việc bật recording và ai có thẩm quyền chấp nhận phần bằng chứng đã mất?
-5. Những bằng chứng nào cần giữ để một người ngoài nhóm PAM hiểu được diễn biến?
+1. Which conflicts did An and Binh's peer review resolve, and what remains missing?
+2. Which cloud permissions must be inspected before declaring the log store independent?
+3. How can sessions missing recordings be detected if current reports list only successful recordings?
+4. Who should re-test re-enabling recording, and who holds authority to accept the lost evidence gap?
+5. What evidence must be retained so someone outside the PAM team understands what happened?
 
-### Hướng phân tích
+### Analysis hints
 
-Review chéo loại bỏ trường hợp một người trực tiếp ký review phiên của mình nếu việc gán danh tính và phạm vi là đúng. Tuy nhiên, hai admin vẫn cùng nắm quyền sửa dữ liệu, cấu hình và hạ tầng bằng chứng. Cần xem khả năng thông đồng, tác động chéo và quyền làm thay đổi kết quả review.
+Peer review eliminates one person signing off on their own session if identity mapping and scoping are accurate. However, both admins still jointly hold rights to edit data, configs, and evidence infrastructure. Consider collusion potential, cross-impact, and power to alter review outcomes.
 
-Đối với kho cloud, phải kiểm tra quyền dữ liệu lẫn quyền quản trị: ai có thể cấp lại quyền, sửa retention, thay đổi tuyến thu thập, tác động đến khóa mã hóa hoặc xóa tài nguyên. Tên role “read-only” ở ứng dụng chưa mô tả hết các đường tác động này.
+For the cloud store, inspect both data-plane and control-plane rights: who can re-grant permissions, alter retention, reroute collection, touch encryption keys, or delete resources. An app-level "read-only" label does not capture these impact paths.
 
-Để phát hiện recording thiếu, xây dựng tập phiên thuộc phạm vi từ sự kiện khởi tạo/kết nối và nguồn của hệ thống đích, sau đó đối chiếu recording tương ứng. Những trường hợp không ghép được cần được điều tra, không tự bỏ khỏi tập dữ liệu.
+To spot missing recordings, construct the in-scope session population from initiation/connection events and target system sources, then match against recordings. Unmatched cases require investigation, never silent omission from datasets.
 
-Một reviewer phù hợp ngoài phần việc đã triển khai cần xác nhận cấu hình được khôi phục và kiểm thử phiên mới. Chủ rủi ro có thẩm quyền quyết định cách xử lý phần bằng chứng không thể phục hồi. Hai việc này liên quan nhưng không phải cùng một kết luận.
+An appropriate reviewer outside the implementation work needs to confirm configuration restoration and test a fresh session. The risk owner holds authority to decide how to handle unrecoverable evidence gaps. Those two actions relate yet are not the same conclusion.
 
-Hồ sơ nên giữ thay đổi trước/sau, danh tính thực hiện, thời điểm, phạm vi ảnh hưởng, sự kiện mất và khôi phục luồng bằng chứng, kết quả đối chiếu, phát hiện và quyết định về rủi ro còn lại.
+Records should retain before/after configs, actor identities, timestamps, impact scope, evidence-stream loss and restoration events, reconciliation results, findings, and residual risk decisions.
 
-## 12. Kết luận
+## 12. Conclusion
 
-PAM admin có thể tự kiểm tra hoạt động vận hành và cung cấp bằng chứng, nhưng không nên là người duy nhất đánh giá và kết luận về chính kiểm soát mình quản trị.
+PAM admins can perform operational self-checks and supply evidence, yet should not serve as the sole evaluator and final arbiter on the controls they administer.
 
-Một thiết kế có giá trị cần tách các quyết định nhạy cảm, kiểm tra quyền thực tế trên cả PAM lẫn hạ tầng liên quan, bảo vệ bằng chứng và kiểm tra tính đầy đủ của dữ liệu. Người khắc phục cung cấp kết quả; một người phù hợp khác kiểm tra lại trước khi đóng phát hiện.
+A sound design separates sensitive decisions, verifies effective rights across both PAM and supporting infrastructure, protects evidence, and checks data completeness. Implementers supply outcomes; another qualified party re-tests before closing findings.
 
-Câu hỏi đánh giá thiết kế là: nếu PAM admin thực hiện một thay đổi sai hoặc bỏ sót thông tin, ai có khả năng phát hiện, dựa trên nguồn nào và ai có thẩm quyền yêu cầu xử lý?
+The design test question is: if a PAM admin makes an erroneous change or omits information, who can detect it, using which sources, and who holds authority to require remediation?

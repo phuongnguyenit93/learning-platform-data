@@ -1,158 +1,158 @@
-# Quản lý phiên bản security standard
+# Security Standard Version Management
 
-## 1. Quản lý phiên bản standard là gì?
+## 1. What is standard version management?
 
-**Quản lý phiên bản security standard** (*security standard version management*) là quy trình định danh, đánh giá thay đổi, phê duyệt, công bố, chuyển tiếp, giám sát áp dụng và lưu lịch sử những **bản phát hành khác nhau của một tiêu chuẩn bảo mật**. Mục tiêu không chỉ là biết tài liệu nào mới nhất, mà còn chứng minh được:
+**Security standard version management** is the process of identifying, evaluating changes, approving, publishing, transitioning, monitoring adoption, and preserving history across **different releases of a security standard**. The goal is not merely knowing which document is newest, but proving:
 
-- **Yêu cầu cụ thể nào** có hiệu lực đối với từng hệ thống, đối tượng, môi trường và khoảng thời gian.
-- **Ai có thẩm quyền** phê duyệt phiên bản và ngoại lệ.
-- **Điều gì đã thay đổi** so với bản trước, vì sao thay đổi và rủi ro nào được giải quyết.
-- **Những control, tiêu chuẩn phụ thuộc, cấu hình, kiểm thử và quy trình nào** phải điều chỉnh.
-- **Hệ thống đã áp dụng phiên bản nào** và bằng chứng nào hỗ trợ kết luận.
-- **Phiên bản cũ được xử lý ra sao**, kể cả hồ sơ phục vụ audit và điều tra trong quá khứ.
+- **Which exact requirements** were in effect for each system, subject, environment, and time window.
+- **Who held authority** to approve versions and exceptions.
+- **What changed** from the previous version, why it changed, and which risks were addressed.
+- **Which controls, dependent standards, configurations, tests, and processes** must adjust.
+- **Which version each system adopted** and what evidence supports the conclusion.
+- **How old versions are handled**, including records supporting historical audits and investigations.
 
-Một *security standard* thường cụ thể hóa yêu cầu của security policy thành các **quy tắc hoặc tiêu chí tối thiểu có tính bắt buộc trong phạm vi áp dụng**. Ví dụ, policy quy định mọi truy cập dữ liệu khách hàng phải được phân quyền; *API Authorization Standard* quy định phải kiểm tra quyền trên từng tài nguyên tại những đường đọc, sửa và xuất dữ liệu, kèm các tiêu chí kiểm chứng. Tiêu chuẩn có thể được sửa đổi theo rủi ro, mô hình kiến trúc hoặc khả năng triển khai mới.
+A *security standard* typically translates security policy requirements into **minimum rules or criteria mandatory within an applicability scope**. For instance, policy mandates all customer data access be authorized; the *API Authorization Standard* mandates resource-level permission checks on read, edit, and export paths alongside verification criteria. Standards evolve with new risks, architectural patterns, or implementation capabilities.
 
-Trong module **SECURITY_SECURITY_ASSURANCE**, phiên bản standard đóng vai trò **điểm neo yêu cầu** trong chuỗi:
+In the **SECURITY_SECURITY_ASSURANCE** module, the standard version acts as the **requirement anchor** in the chain:
 
-**Risk/threat → Policy → Standard phiên bản cụ thể → Requirement → Control → Test/audit → Evidence → Kết luận assurance → Khắc phục, tái đánh giá.**
+**Risk/threat → Policy → Specific standard version → Requirement → Control → Test/audit → Evidence → Assurance conclusion → Remediation, reassessment.**
 
-Nếu bỏ mất thông tin phiên bản, một kết quả test “PASS” có thể bị hiểu sai là đáp ứng yêu cầu hiện hành, trong khi nó chỉ kiểm chứng các tiêu chí của bản cũ.
+Dropping version information lets a "PASS" test result be misread as meeting current requirements when it actually verified only an older edition's criteria.
 
-> **Nguyên tắc cốt lõi:** “Mới nhất” không tự đồng nghĩa “đang có hiệu lực ở mọi nơi”, và “đã phát hành” không tự đồng nghĩa “đã triển khai”. Mọi kết luận tuân thủ hoặc security assurance phải ghi đúng **standard ID, phiên bản, phạm vi, thời điểm và bằng chứng áp dụng**.
+> **Core principle:** "Latest" does not automatically mean "effective everywhere," and "published" does not automatically mean "deployed." Every compliance or security assurance conclusion must specify exact **standard ID, version, scope, timestamp, and applicability evidence**.
 
-## 2. Vì sao standard cần được quản lý theo phiên bản?
+## 2. Why do standards require version management?
 
-Trong phát triển và vận hành, tiêu chuẩn có thể thay đổi trước khi mọi ứng dụng kịp thích ứng. Nếu chỉ lưu một bản tài liệu và ghi đè nội dung, rất dễ xuất hiện các vấn đề:
+During development and operations, standards often change faster than applications adapt. Keeping a single document and overwriting its text easily causes problems:
 
-1. **Không biết tiêu chí từng có hiệu lực:** audit hỏi một dịch vụ vào tháng trước phải đáp ứng quy tắc nào, nhưng bản cũ đã bị thay thế không còn hồ sơ.
-2. **Đánh giá sai mức tuân thủ:** pipeline kiểm thử theo v1 trong khi đợt phát hành chịu yêu cầu v2.
-3. **Thay đổi âm thầm:** người chỉnh sửa tài liệu làm chặt hơn quy tắc MFA hoặc quyền truy cập nhưng không có phê duyệt.
-4. **Triển khai lệch pha:** đội A đã dùng v2, đội B vẫn dùng v1, đội C không biết có thời hạn chuyển tiếp.
-5. **Bằng chứng không phù hợp:** log và kết quả kiểm thử ở staging được dùng để tuyên bố production đã đạt bản mới.
-6. **Ngoại lệ thiếu kiểm soát:** một ứng dụng chưa đạt v2 và xin hoãn, nhưng không có risk owner hoặc thời hạn.
-7. **Phụ thuộc chồng chéo:** phiên bản mới của tiêu chuẩn API mâu thuẫn với baseline xác thực hoặc quy trình kiểm thử cũ.
+1. **Unknown historical criteria:** an audit asks which rules applied to a service last month, yet the old edition was overwritten without records.
+2. **Mismatched compliance assessment:** pipelines run v1 tests while the release falls under v2 rules.
+3. **Silent edits:** someone tightens MFA or access rules in a doc without formal approval.
+4. **Phased rollout drift:** team A adopted v2, team B stays on v1, and team C is unaware of transition deadlines.
+5. **Misapplied evidence:** staging logs and test outputs are cited to claim production complies with a new version.
+6. **Uncontrolled exceptions:** an app not yet meeting v2 asks for a delay with no risk owner or deadline.
+7. **Overlapping dependencies:** a new API standard conflicts with legacy authentication baselines or test procedures.
 
-Quản lý phiên bản tốt tạo ra **truy vết lịch sử, thay đổi có kiểm soát và khả năng so sánh các kết luận assurance theo thời gian**.
+Good version management provides **historical traceability, controlled change, and comparability of assurance conclusions over time**.
 
-| Câu hỏi cần trả lời | Nếu không quản lý phiên bản | Khi có hệ thống quản lý phù hợp |
+| Question to answer | Without version management | With proper version management |
 | --- | --- | --- |
-| Quy tắc nào áp dụng vào ngày phát hành? | Dễ suy từ bản mới nhất, có thể sai | Tra được phiên bản, hiệu lực, phạm vi |
-| Vì sao yêu cầu thay đổi? | Thiếu lý do và người phê duyệt | Có change record liên kết rủi ro/phát hiện |
-| Ai phải cập nhật control? | Trách nhiệm phân tán | Có impact assessment và action owner |
-| Có thể dùng test cũ không? | Dễ tái sử dụng máy móc | Đối chiếu yêu cầu thay đổi và độ bao phủ test |
-| Bản cũ đã được thay thế hoàn toàn? | Không nhìn thấy ứng dụng còn nợ | Có adoption register và ngoại lệ |
-| Có thể kiểm toán một kỳ trước? | Thiếu artifact gốc và mốc thời gian | Giữ bản bất biến, biên bản và bằng chứng lịch sử |
+| Which rules applied on release day? | Often guessed from latest doc, risking errors | Look up exact version, effective date, scope |
+| Why did the requirement change? | Missing rationale and approver | Change record linked to risks/findings |
+| Who must update controls? | Diffused accountability | Impact assessment and assigned action owners |
+| Can old tests still be reused? | Easily reused mechanically | Compare requirement diffs and test coverage |
+| Is the old version fully retired? | Blind to lagging apps | Adoption register and tracked exceptions |
+| Can a past period be audited? | Missing original artifacts and timelines | Immutable editions, minutes, and historical evidence |
 
-## 3. Những khái niệm phải phân biệt
+## 3. Concepts that must be distinguished
 
-### 3.1. Policy, standard, baseline và phiên bản
+### 3.1. Policy, standard, baseline, and version
 
-| Đối tượng | Vai trò | Ví dụ về thay đổi |
+| Subject | Role | Example of change |
 | --- | --- | --- |
-| **Security policy** | Quy định cấp quản trị: mục tiêu, nguyên tắc, thẩm quyền và nghĩa vụ | Yêu cầu kiểm tra quyền với dữ liệu khách hàng |
-| **Security standard** | Tiêu chí bắt buộc cụ thể hóa policy, có phạm vi và điều kiện kiểm chứng | Quy định kiểm tra authorization theo đối tượng cho từng đường truy cập |
-| **Security baseline** | Bộ cấu hình tối thiểu cho loại thành phần cụ thể | Profile cấu hình gateway, API, container hoặc database |
-| **Procedure / runbook** | Trình tự, vai trò, bước thực hiện | Các bước cấp quyền, triển khai cấu hình, thu hồi token |
-| **Control implementation** | Biện pháp được áp dụng trong hệ thống thực | Logic phân quyền trong Orders API |
-| **Assurance evidence** | Bằng chứng hỗ trợ kết luận về thiết kế và hoạt động control | Test run, review, config snapshot, audit trail |
+| **Security policy** | Governance rules: objectives, principles, authority, and obligations | Requirement to enforce access control on customer data |
+| **Security standard** | Mandatory criteria concretizing policy, with scope and verification conditions | Mandate object-level authorization across each access path |
+| **Security baseline** | Minimum configuration set for specific component types | Configuration profiles for gateways, APIs, containers, or databases |
+| **Procedure / runbook** | Sequence, roles, execution steps | Steps to grant access, deploy configs, revoke tokens |
+| **Control implementation** | Safeguards applied inside real systems | Authorization logic inside Orders API |
+| **Assurance evidence** | Proof supporting design and operating effectiveness conclusions | Test runs, reviews, config snapshots, audit trails |
 
-**Không phải mọi thay đổi kỹ thuật đều đòi hỏi đổi chính sách.** Cập nhật baseline của một framework có thể đáp ứng cùng standard đang hiệu lực. Ngược lại, nếu standard đổi tiêu chí bắt buộc, nhiều baseline và test phải thay đổi dù policy không sửa.
+**Not every technical change requires changing policy.** Updating a framework baseline may still satisfy the same active standard. Conversely, if a standard tightens mandatory criteria, many baselines and tests must update even when policy stays unchanged.
 
-### 3.2. Bản nháp, bản đã phê duyệt và bản có hiệu lực
+### 3.2. Draft, approved, and effective editions
 
-Một bản standard thường đi qua các trạng thái:
+A standard edition typically moves through these states:
 
-| Trạng thái | Ý nghĩa | Có dùng để kết luận tuân thủ hiện hành không? |
+| Status | Meaning | Used to conclude current compliance? |
 | --- | --- | --- |
-| **Draft** | Đang soạn hoặc lấy ý kiến, chưa được cấp có quyền phê duyệt | Không, trừ khi chỉ dùng để đánh giá thử có ghi rõ |
-| **Approved** | Nội dung được chấp thuận theo quy chế; có thể chưa tới ngày hiệu lực | Chưa mặc định áp dụng cho mọi hệ thống |
-| **Effective / Active** | Đã có hiệu lực cho phạm vi và thời điểm xác định | Có, trong phạm vi tương ứng |
-| **Transition / Grace period** | Có quy tắc chuyển đổi giữa bản cũ và bản mới | Phải xem điều khoản chuyển tiếp riêng |
-| **Superseded** | Đã bị bản mới thay thế theo quan hệ được ghi rõ | Dùng để tra lịch sử, không mặc định áp dụng cho triển khai mới |
-| **Retired / Withdrawn** | Không còn hiệu lực theo quyết định của cấp có quyền | Cần giữ hồ sơ quá khứ và đánh giá các hệ thống phụ thuộc |
+| **Draft** | Being authored or reviewed; lacks authorized approval | No, unless explicitly noted for trial assessments |
+| **Approved** | Content accepted per governance; effective date may still be upcoming | Not automatically enforced on all systems yet |
+| **Effective / Active** | In force for defined scope and timeframe | Yes, within corresponding scope |
+| **Transition / Grace period** | Transition rules govern overlap between old and new editions | Must check dedicated transition clauses |
+| **Superseded** | Replaced by a newer edition via a documented link | Used for historical lookup; not default for new deploys |
+| **Retired / Withdrawn** | No longer in force by decision of authorized body | Retain historical records and assess dependent systems |
 
-**Ngày phê duyệt**, **ngày công bố**, **ngày bắt đầu hiệu lực** và **hạn hoàn tất chuyển tiếp** là những mốc khác nhau. Một tài liệu được ký ngày 01/06 nhưng quy định áp dụng cho hệ thống mới từ 01/07, hệ thống cũ chuyển đổi trước 30/09. Không thể chỉ dựa vào ngày trên đầu tài liệu để kết luận mọi hệ thống phải đáp ứng cùng lúc.
+**Approval date**, **publication date**, **effective date**, and **transition completion deadline** are distinct milestones. A document signed 01/06 may specify applicability to new systems on 01/07 and migration for legacy systems by 30/09. Never rely solely on a header date to conclude every system must comply simultaneously.
 
-### 3.3. Phiên bản tài liệu và trạng thái áp dụng của hệ thống
+### 3.3. Document version vs. system adoption state
 
-Hãy tách hai loại dữ liệu:
+Separate two datasets:
 
-- **Standard version:** tập yêu cầu đã được phê duyệt ở thời điểm/phạm vi cụ thể, ví dụ STD-API-AUTHZ v2.0.
-- **Adoption/compliance state:** service X đã áp dụng đến đâu, có bằng chứng nào và ngoại lệ nào, ví dụ Orders API đang kiểm chứng v2.0.
+- **Standard version:** approved requirement set at a given time/scope, e.g., STD-API-AUTHZ v2.0.
+- **Adoption/compliance state:** how far service X has implemented, with what evidence and exceptions, e.g., Orders API currently verifying v2.0.
 
-Không nên biến “v2.0 đã phát hành” thành “Orders API v2.0 compliant”. Bằng chứng của việc triển khai là một công việc độc lập, cần người thực hiện và kiểm tra.
+Never equate "v2.0 published" with "Orders API v2.0 compliant." Proving implementation is independent work requiring execution and verification.
 
-## 4. Thiết kế quy tắc định danh và đánh số phiên bản
+## 4. Designing identification and versioning rules
 
-### 4.1. Định danh bền vững
+### 4.1. Persistent identifiers
 
-Mỗi standard nên có một **ID ổn định** xuyên suốt các lần sửa, chẳng hạn:
+Each standard needs a **stable ID** across revisions, such as:
 
-- STD-API-AUTHZ: tiêu chuẩn phân quyền API.
-- STD-SECRET-MGMT: tiêu chuẩn quản lý bí mật ứng dụng.
-- STD-LOGGING: tiêu chuẩn nhật ký và truy vết bảo mật.
+- STD-API-AUTHZ: API authorization standard.
+- STD-SECRET-MGMT: application secrets management standard.
+- STD-LOGGING: security logging and auditability standard.
 
-ID giúp phân biệt **danh tính tài liệu** với **phiên bản tài liệu**. Cách ghi tham chiếu đầy đủ nên gồm cả hai: **STD-API-AUTHZ, revision 2.0**.
+IDs separate **document identity** from **document version**. Full references should include both: **STD-API-AUTHZ, revision 2.0**.
 
-Khi chuẩn được chia tách hoặc gộp, cần ghi quan hệ **supersedes/replaced-by**, các ID mới và những yêu cầu được chuyển sang tài liệu nào. Không nên âm thầm tái sử dụng một ID cho mục đích khác.
+When standards split or merge, record **supersedes/replaced-by** links, new IDs, and where each requirement moved. Never silently reuse an ID for an unrelated topic.
 
-### 4.2. Chọn chiến lược versioning
+### 4.2. Choosing a versioning strategy
 
-| Cách đánh số | Ví dụ | Ưu điểm và lưu ý |
+| Numbering scheme | Example | Pros and cautions |
 | --- | --- | --- |
-| **Revision tuần tự** | Rev 1, Rev 2, Rev 3 | Đơn giản; cần change log để biết loại thay đổi |
-| **Major.Minor** | 1.0, 1.1, 2.0 | Phân biệt thay đổi lớn và nhỏ nếu quy tắc được định nghĩa |
-| **Major.Minor.Patch** | 2.0.0, 2.1.0, 2.1.1 | Phù hợp quy trình quản lý chặt; không tự suy theo SemVer của phần mềm |
-| **Mã edition/năm** | Edition 2026, Edition 2027 | Dễ gắn chu kỳ ban hành; năm không thay thế ngày hiệu lực |
-| **Phiên bản do bên ngoài quy định** | Mã tiêu chuẩn và năm/edition của nhà phát hành | Phải dùng đúng danh tính, phạm vi và tình trạng áp dụng |
+| **Sequential revisions** | Rev 1, Rev 2, Rev 3 | Simple; requires change logs to understand change scale |
+| **Major.Minor** | 1.0, 1.1, 2.0 | Separates major and minor edits if rules are defined |
+| **Major.Minor.Patch** | 2.0.0, 2.1.0, 2.1.1 | Fits strict governance; do not blindly assume software SemVer semantics |
+| **Edition/year code** | Edition 2026, Edition 2027 | Ties cleanly to annual cycles; year does not replace effective dates |
+| **External issuer versions** | Issuer's standard ID and year/edition | Must use exact identity, scope, and adoption state |
 
-Nếu áp dụng dạng **Major.Minor.Patch** cho tài liệu nội bộ, có thể định nghĩa:
+If applying **Major.Minor.Patch** to internal docs, you might define:
 
-- **Major:** thay đổi nghĩa vụ quan trọng, phạm vi hoặc tiêu chí bắt buộc có thể ảnh hưởng đáng kể tới control và test.
-- **Minor:** bổ sung hoặc làm rõ yêu cầu trong phạm vi hiện có, có thể cần thay đổi hoạt động nhưng không đổi nguyên tắc lớn.
-- **Patch:** sửa chính tả, liên kết, ví dụ hoặc diễn đạt **không làm thay đổi nghĩa vụ**.
+- **Major:** significant changes to obligations, scope, or mandatory criteria substantially impacting controls and tests.
+- **Minor:** adding or clarifying requirements within current scope, potentially needing operational tweaks without major principle shifts.
+- **Patch:** fixing typos, links, examples, or phrasing **without altering obligations**.
 
-Đây là **quy ước nội bộ minh họa**, không phải quy tắc bắt buộc của Semantic Versioning đối với security standards. Một thay đổi “minor” về đánh số vẫn có thể gây tác động lớn cho một hệ thống cụ thể. **Impact assessment** quyết định việc phải làm, không phải chỉ nhìn chữ số.
+This is an **illustrative internal convention**, not a mandatory Semantic Versioning rule for security standards. A "minor" number bump can still carry major impact for a particular system. **Impact assessment** dictates required work, not digit positions alone.
 
-### 4.3. Khi nào bắt buộc tạo phiên bản mới?
+### 4.3. When is a new version mandatory?
 
-Những thay đổi sau cần được kiểm soát theo quy trình đã định:
+These changes require formal version control:
 
-- Thêm, xóa, thay điều khoản bắt buộc hoặc thay đổi đối tượng/phạm vi áp dụng.
-- Thay mức tối thiểu của control, thời hạn xử lý, ngưỡng chấp nhận hoặc tiêu chí đánh giá.
-- Bổ sung chuẩn mới được viện dẫn có tác động đến nghĩa vụ.
-- Thay điều kiện ngoại lệ, quyền phê duyệt hoặc trách nhiệm giữa các nhóm.
-- Sửa ví dụ/baseline dẫn đến cách hiểu khác về yêu cầu.
-- Sửa lỗi văn bản không ảnh hưởng nghĩa vụ nhưng cần lưu vết để đảm bảo tính toàn vẹn lịch sử.
+- Adding, removing, or modifying mandatory clauses or changing target subjects/scope.
+- Changing minimum control levels, remediation SLAs, acceptance thresholds, or evaluation criteria.
+- Adding referenced standards that alter obligations.
+- Altering exception conditions, approval authorities, or cross-team accountability.
+- Editing examples/baselines in ways that alter interpretation of requirements.
+- Fixing textual errors that leave obligations unchanged yet need audit trails for historical integrity.
 
-Với bản đã ban hành, **không sửa nội dung âm thầm** dưới cùng một mã phiên bản nếu điều đó khiến không thể tái dựng điều khoản từng có hiệu lực. Ngay cả sửa nhỏ nên có change record hoặc một revision phù hợp.
+For published versions, **never silently edit content** under the same version ID if doing so prevents reconstructing prior effective clauses. Even minor fixes merit a change record or appropriate revision.
 
-## 5. Metadata tối thiểu của một standard version
+## 5. Minimum metadata of a standard version
 
-Một hồ sơ phiên bản nên có:
+A version record should include:
 
-| Trường | Mục đích |
+| Field | Purpose |
 | --- | --- |
-| **standard_id, title, version** | Định danh tài liệu và revision |
+| **standard_id, title, version** | Document identity and revision |
 | **document_status** | Draft, Approved, Effective, Superseded, Retired... |
-| **policy_refs** | Chính sách cấp trên được cụ thể hóa |
-| **standard_owner / approval_authority** | Người soạn/duy trì và cấp có quyền phê duyệt |
-| **approved_at, published_at, effective_from** | Mốc phê duyệt, công bố và bắt đầu áp dụng |
-| **transition_deadline** | Hạn chuyển đổi khi có quy tắc chuyển tiếp |
-| **scope** | Đơn vị, tài sản, loại hệ thống, môi trường, thay đổi mới hay hệ thống hiện hữu |
-| **supersedes / superseded_by** | Quan hệ với phiên bản trước/sau |
-| **change_log / change_request** | Nội dung, lý do, phân loại và phê duyệt thay đổi |
-| **requirement_ids** | Các điều khoản ổn định để ánh xạ control và test |
-| **referenced_external_editions** | Định danh/edition chuẩn bên ngoài nếu có |
-| **review_due / review_triggers** | Kỳ và sự kiện cần đánh giá lại |
-| **canonical_location / integrity** | Nơi lưu bản chính thức và cách kiểm tra tính nguyên vẹn |
+| **policy_refs** | Higher-level policies concretized |
+| **standard_owner / approval_authority** | Author/maintainer and authorized approver |
+| **approved_at, published_at, effective_from** | Approval, publication, and effective dates |
+| **transition_deadline** | Migration cutoff when transition rules apply |
+| **scope** | Units, assets, system classes, environments, new changes vs. existing systems |
+| **supersedes / superseded_by** | Links to prior/next editions |
+| **change_log / change_request** | Summary, rationale, classification, and change approval |
+| **requirement_ids** | Stable clauses for mapping controls and tests |
+| **referenced_external_editions** | Exact external standard IDs/editions if referenced |
+| **review_due / review_triggers** | Periodic cadence and events forcing reassessment |
+| **canonical_location / integrity** | Official storage location and integrity checks |
 
-Không nhất thiết đưa mọi trường trực tiếp vào văn bản người đọc; chúng có thể nằm trong một **standard register** hoặc hệ thống quản lý tài liệu liên kết tới bản chính thức. Điều cần đảm bảo là thông tin chính xác, có quyền sửa/phê duyệt và có lịch sử kiểm toán.
+Not every field must appear inline in human-readable prose; they can live in a **standard register** or document management system linked to the authoritative text. What matters is accuracy, controlled edit/approval permissions, and audit history.
 
-### 5.1. Ví dụ hồ sơ YAML có phân biệt các mốc
+### 5.1. Example YAML record distinguishing milestones
 
-Mẫu sau là **dữ liệu giả định để học**, không phải tiêu chuẩn có hiệu lực tại một tổ chức thực:
+The template below is **hypothetical learning data**, not an active standard in any real organization:
 
 ~~~yaml
 standard_id: "STD-API-AUTHZ"
@@ -177,248 +177,248 @@ policy_refs:
   - "POL-ACCESS-CONTROL"
 requirements:
   - id: "AUTHZ-REQ-01"
-    summary: "Kiem tra quyen tren doi tuong tai moi duong truy cap"
+    summary: "Enforce object-level authorization on every access path"
   - id: "AUTHZ-REQ-02"
-    summary: "Export va batch phai ap dung kiem tra quyen tuong duong"
+    summary: "Exports and batch flows must enforce equivalent permission checks"
   - id: "AUTHZ-REQ-03"
-    summary: "Yeu cau khong duoc cap quyen khong tra du lieu nhay cam"
+    summary: "Denied requests must not return sensitive data"
 change_request: "STD-CHANGE-DEMO-029"
 review_triggers:
-  - "Thay doi co che identity hoac delegation"
-  - "Phat hien loi object authorization"
+  - "Changes to identity or delegation mechanisms"
+  - "Discovery of object authorization flaws"
 evidence_plan:
   - "Trace requirements to controls and tests"
   - "Integration tests per role and object"
   - "Production deployment/configuration review"
 ~~~
 
-Vì trạng thái mẫu là **APPROVED_NOT_YET_EFFECTIVE**, không được dùng hồ sơ này làm căn cứ tuyên bố toàn bộ dịch vụ đã phải hoặc đã đáp ứng v2.0.0 trước ngày hiệu lực. Đối với hệ thống hiện hữu, phạm vi **giai đoạn chuyển tiếp** cần được giải thích trong quy định chính thức; không suy rằng mọi bản cũ được chấp thuận vô điều kiện đến hết hạn.
+Because the sample status is **APPROVED_NOT_YET_EFFECTIVE**, never cite this record to claim services already must satisfy or have met v2.0.0 prior to its effective date. For existing systems, **transition-period** scope must be clarified in formal rules; never assume old editions remain unconditionally accepted until the final deadline.
 
-## 6. Quy trình quản lý thay đổi phiên bản từ đầu đến cuối
+## 6. End-to-end version change management workflow
 
-### Bước 1. Khởi tạo yêu cầu thay đổi (*change request*)
+### Step 1. Initiate a change request
 
-Nguồn có thể là risk assessment, threat modeling, kết quả pentest, audit, sự cố, thay đổi công nghệ, nghĩa vụ mới hoặc phản hồi từ người vận hành. Hồ sơ yêu cầu nên trả lời:
+Triggers include risk assessments, threat modeling, pentests, audits, incidents, technology shifts, new obligations, or operator feedback. Requests should answer:
 
-- Điều khoản nào chưa rõ hoặc không còn phù hợp?
-- Thực tế nào cho thấy cần thay đổi?
-- Rủi ro nếu giữ nguyên là gì; rủi ro mới do thay đổi có thể tạo ra?
-- Những tài sản và nhóm vận hành nào chịu ảnh hưởng?
-- Có cần hành động khẩn cấp trước khi ban hành revision không?
+- Which clauses are unclear or no longer fit?
+- What facts demonstrate a need to change?
+- What risks remain if unchanged; what new risks might the change introduce?
+- Which assets and operational teams are affected?
+- Is urgent action needed before issuing a formal revision?
 
-**Không dùng câu “cần nâng cấp version” thay cho mục đích an ninh cụ thể.** Cần nêu điều thay đổi nhằm giảm rủi ro hoặc làm rõ cách kiểm chứng nào.
+**Never use "need to bump version" in place of a concrete security purpose.** State which risk the change mitigates or which verification criterion it clarifies.
 
-### Bước 2. So sánh bản cũ và bản đề xuất theo từng requirement
+### Step 2. Compare old and proposed versions per requirement
 
-Thực hiện **diff theo nghĩa vụ**, không chỉ diff theo ký tự. Một đoạn văn trông giống nhau vẫn có thể thay đổi lớn nếu thêm từ “mọi”, đổi “khuyến nghị” thành “phải” hoặc mở rộng phạm vi áp dụng.
+Perform an **obligation-level diff**, not just a character diff. Similar-looking paragraphs can shift drastically by adding "all", changing "recommended" to "must", or widening scope.
 
-Ví dụ:
+Example:
 
-| Requirement | Standard v1.3 | Đề xuất v2.0 | Tác động |
+| Requirement | Standard v1.3 | Proposed v2.0 | Impact |
 | --- | --- | --- | --- |
-| AUTHZ-REQ-01 | Kiểm tra quyền với truy cập đơn hàng qua API | Làm rõ kiểm tra quyền theo đối tượng ở **từng đường truy cập** | Review các endpoint, job và service nội bộ |
-| AUTHZ-REQ-02 | Chưa mô tả rõ batch/export | Yêu cầu batch/export áp dụng cùng chính sách quyền trên tập dữ liệu | Bổ sung control cho export, test dữ liệu hỗn hợp |
-| AUTHZ-REQ-03 | Từ chối truy cập không được phép | Làm rõ không trả dữ liệu nhạy cảm khi bị từ chối | Review response và logging |
-| AUDIT-REQ-01 | Chưa thay đổi | Giữ nguyên ở standard có liên quan | Không chuyển nội dung trái phạm vi nếu không có lý do |
+| AUTHZ-REQ-01 | Check permissions on API order access | Clarify object-level checks on **each access path** | Review endpoints, jobs, and internal services |
+| AUTHZ-REQ-02 | Batch/exports not clearly specified | Mandate batch/exports enforce identical dataset permissions | Add export controls, mixed-data tests |
+| AUTHZ-REQ-03 | Deny unauthorized access | Clarify no sensitive data returned on denial | Review responses and logging |
+| AUDIT-REQ-01 | Unchanged | Keep in related standard | Do not move out-of-scope content without cause |
 
-**Requirement ID** nên duy trì bền vững khi ý nghĩa không đổi. Khi thay đổi nghĩa vụ căn bản, cần đánh dấu phiên bản/ngữ nghĩa của điều khoản hoặc phát hành ID mới với quan hệ thay thế, để bằng chứng cũ không bị ghép sai.
+**Requirement IDs** should remain stable when meaning is unchanged. When fundamental obligations shift, tag clause semantics/versions or issue a new ID with replacement links so old evidence is never mismatched.
 
-### Bước 3. Đánh giá tác động và kế hoạch chuyển đổi
+### Step 3. Impact assessment and transition plan
 
-Đánh giá ít nhất:
+Assess at minimum:
 
-1. **Risk/asset:** threat scenario, hậu quả và mức rủi ro mà yêu cầu mới hướng tới.
-2. **Kiến trúc:** control dùng chung và control riêng ở từng ứng dụng, trust boundary, luồng dữ liệu.
-3. **Độ bao phủ:** có bao nhiêu hệ thống hiện tại đang sử dụng bản cũ; tài sản nào trọng yếu?
-4. **Triển khai:** code, cấu hình, IAM, pipeline, baseline, quy trình vận hành và năng lực nhà cung cấp.
-5. **Kiểm thử:** test nào cần thêm, sửa hoặc chạy lại; các kịch bản bị từ chối có đủ?
-6. **Bằng chứng:** kết quả test/audit cũ còn phù hợp phần nào, phần nào phải xác minh lại?
-7. **Đào tạo và truyền thông:** ai cần hiểu yêu cầu mới, tài liệu nào cần cập nhật?
-8. **Nguồn lực, mốc và rủi ro chuyển tiếp:** phải có người chịu trách nhiệm và phương án giảm thiểu.
+1. **Risk/asset:** threat scenarios, consequences, and risk levels targeted by new clauses.
+2. **Architecture:** shared controls vs. per-app controls, trust boundaries, data flows.
+3. **Coverage:** how many active systems run the old edition; which assets are critical?
+4. **Implementation:** code, configs, IAM, pipelines, baselines, operational processes, vendor capabilities.
+5. **Testing:** which tests must be added, updated, or re-run; are negative scenarios adequate?
+6. **Evidence:** which prior test/audit results remain valid versus require re-verification?
+7. **Training and communication:** who needs to understand new clauses, which docs need updates?
+8. **Resources, milestones, and transition risks:** assign owners and interim mitigations.
 
-Không nên yêu cầu mọi nhóm cam kết “đạt v2” trước khi xác định rõ **các khoảng trống và chi phí thực thi**.
+Never demand teams commit to "v2 compliance" before **gaps and implementation costs** are clear.
 
-### Bước 4. Review liên chức năng, giải quyết xung đột
+### Step 4. Cross-functional review and conflict resolution
 
-Policy/standard owner điều phối ý kiến của security architect, engineering, SRE, risk owner, data owner, pháp chế/compliance và assurance/audit khi phù hợp.
+The policy/standard owner coordinates input from security architects, engineering, SRE, risk owners, data owners, legal/compliance, and assurance/audit where appropriate.
 
-Những câu hỏi cần trả lời:
+Questions to answer:
 
-- Standard mới có phù hợp policy cấp trên không?
-- Có trái với standard/baseline khác hay nghĩa vụ bắt buộc đang áp dụng không?
-- Yêu cầu có kiểm chứng được bằng test hoặc bằng chứng vận hành?
-- Có rủi ro do lùi/sửa quy định hoặc do thời gian chuyển tiếp?
-- Ai có quyền quyết định ngoại lệ và phê duyệt bản chính thức?
+- Does the new standard align with higher-level policies?
+- Does it conflict with other standards/baselines or active mandatory obligations?
+- Are requirements verifiable through tests or operational evidence?
+- Are there risks from delaying/softening rules or during transition windows?
+- Who holds authority to approve exceptions and the official edition?
 
-Review kỹ thuật không thay thế **quyền phê duyệt**. Nếu bất đồng về chấp nhận rủi ro, phải chuyển đúng cấp có thẩm quyền.
+Technical review does not replace **approval authority**. Disagreements over risk acceptance must escalate to proper authorities.
 
-### Bước 5. Phê duyệt và cố định bản phát hành
+### Step 5. Approve and lock the release
 
-Sau khi phê duyệt, cần lưu:
+Once approved, retain:
 
-- Standard ID + revision; bản nội dung chính thức bất biến hoặc có cơ chế lưu lịch sử đáng tin.
-- Người/cấp phê duyệt, ngày phê duyệt, biên bản/đường dẫn quyết định.
-- Ngày công bố, hiệu lực, thời hạn chuyển tiếp và phạm vi áp dụng.
-- Change log, bản diff và lý do.
-- Tham chiếu tới yêu cầu, các tài liệu cấp trên và liên quan.
+- Standard ID + revision; immutable official text or reliable revision history.
+- Approver/authority, approval date, decision minutes/link.
+- Publication, effective, transition deadline, and applicability scope dates.
+- Change log, diff, and rationale.
+- References to requirements, parent docs, and related standards.
 
-Một **draft trong repository** hoặc pull request được merge **chưa mặc định** là standard đã được phê duyệt nếu điều lệ yêu cầu phê duyệt riêng. Cần có một **nguồn chính thức duy nhất** cho trạng thái có hiệu lực.
+A **draft in a repository** or a merged pull request is **not automatically** an approved standard if governance requires separate sign-off. Maintain a **single authoritative source** for effective status.
 
-### Bước 6. Công bố và phân phối có kiểm soát
+### Step 6. Controlled publication and distribution
 
-Truyền đạt phiên bản mới đến đúng đối tượng: nhóm sản phẩm, security, SRE, risk owner, nhà cung cấp hoặc đơn vị audit liên quan. Thông tin công bố nên trả lời:
+Communicate new editions to exact target groups: product teams, security, SRE, risk owners, vendors, or relevant audit teams. Announcements should state:
 
-- Ai cần chuyển sang bản mới; bản nào đang có hiệu lực cho họ?
-- Những điều khoản nào thay đổi và do vì sao?
-- Hạn áp dụng và điều kiện chuyển tiếp?
-- Những hành động kỹ thuật, test, bằng chứng và đào tạo nào phải hoàn tất?
-- Hỏi ai khi yêu cầu khó hiểu và chuyển cấp thế nào?
+- Who must migrate to the new edition; which edition applies to them now?
+- Which clauses changed and why?
+- Applicability deadlines and transition conditions?
+- Which engineering actions, tests, evidence, and training must complete?
+- Whom to contact for interpretation and how to escalate?
 
-Tránh chỉ gửi liên kết “document updated” mà không có change summary. Người thực hiện cần hiểu **nghĩa vụ mới**, không chỉ biết có một file mới.
+Avoid sending a bare "document updated" link with no change summary. Implementers need to grasp **new obligations**, not merely notice a new file.
 
-### Bước 7. Triển khai theo hệ thống và theo dõi áp dụng
+### Step 7. Per-system rollout and adoption tracking
 
-Một **adoption register** nên ghi từng service và trạng thái, thay vì báo một con số tổng không có ngữ cảnh:
+An **adoption register** should track each service and status rather than reporting an uncontextualized aggregate number:
 
-| Trường | Câu hỏi |
+| Field | Question |
 | --- | --- |
-| Service, owner, environment | Tài sản và người chịu trách nhiệm nào? |
-| Target standard ID/version | Phải đạt phiên bản nào theo phạm vi/hiệu lực? |
-| Current evaluated version | Hiện có bằng chứng đánh giá theo phiên bản nào? |
-| Gap và action owner | Thiếu yêu cầu nào, ai thực hiện thay đổi? |
-| Due date/transition rule | Mốc nào áp dụng và có ngoại lệ nào hợp lệ? |
-| Evidence references | Test run, config, review và môi trường/phiên bản nào? |
+| Service, owner, environment | Which asset and accountable person? |
+| Target standard ID/version | Which version must be met per scope/effective date? |
+| Current evaluated version | For which version does valid assessment evidence currently exist? |
+| Gaps and action owner | Which requirements are missing and who implements fixes? |
+| Due date/transition rule | Which milestone applies and are valid exceptions active? |
+| Evidence references | Which test runs, configs, reviews, and environments/versions? |
 | Verification status | Unassessed, In progress, Failed, Verified, Exception approved...? |
-| Risk owner và decision | Ai chịu trách nhiệm residual risk và quyết định gì? |
-| Last verified/next trigger | Kết quả còn hợp lệ khi hệ thống đổi không? |
+| Risk owner and decision | Who owns residual risk and what did they decide? |
+| Last verified/next trigger | Are results still valid when the system changes? |
 
-Trạng thái **“đã áp dụng v2”** nên có bằng chứng đáp ứng các điều khoản v2 trong phạm vi, không chỉ vì đội đã nhận email hoặc đổi một trường cấu hình thành “2.0”.
+**"Adopted v2"** requires evidence satisfying v2 clauses within scope—not merely receiving an email or flipping a config label to "2.0."
 
-### Bước 8. Xác minh và đánh giá rủi ro còn lại
+### Step 8. Verify and assess residual risk
 
-Control owner cung cấp bằng chứng; security/assurance reviewer đánh giá tính phù hợp và mức tin cậy:
+Control owners supply evidence; security/assurance reviewers evaluate suitability and confidence:
 
-- **Design effectiveness:** thiết kế control có giải quyết threat/risk của yêu cầu standard mới?
-- **Implementation:** biện pháp đã đến đúng hệ thống và bản phát hành?
-- **Operating effectiveness:** control có thực thi như mong đợi theo test, monitoring hoặc audit?
-- **Coverage:** có tất cả những luồng liên quan, role, endpoint, tenant, môi trường và trường hợp thất bại?
-- **Freshness:** test/audit có phù hợp với phiên bản hiện hành và những thay đổi gần nhất?
+- **Design effectiveness:** does the control design address the threats/risks of the new standard clause?
+- **Implementation:** did the measure reach the exact target system and release?
+- **Operating effectiveness:** does the control execute as expected per tests, monitoring, or audits?
+- **Coverage:** are all relevant flows, roles, endpoints, tenants, environments, and failure cases covered?
+- **Freshness:** do tests/audits match the current edition and recent changes?
 
-**Không hạ residual risk chỉ vì standard mới được ban hành.** Bằng chứng cần cho thấy control mới hoạt động hoặc có biện pháp bù trừ đã được kiểm chứng trong phạm vi phù hợp.
+**Never lower residual risk just because a new standard was published.** Evidence must show new controls work or verified compensating controls exist within scope.
 
-### Bước 9. Lưu trữ, thay thế và rút bản cũ
+### Step 9. Archive, supersede, and retire old editions
 
-Khi phiên bản mới có hiệu lực hoặc kết thúc chuyển tiếp:
+When a new edition takes effect or transition closes:
 
-- Cập nhật trạng thái bản cũ theo quyết định: superseded/retired, không xóa lịch sử.
-- Đóng hoặc gia hạn hợp lệ các ngoại lệ đang chuyển đổi theo đúng thẩm quyền.
-- Lưu bản cũ, hồ sơ phê duyệt và bằng chứng thời kỳ trước để phục vụ audit/điều tra.
-- Ngăn các hệ thống mới vô tình tham chiếu bản cũ khi không còn được phép.
-- Theo dõi tài liệu/baseline/test phụ thuộc và cập nhật link.
-- Đặt lịch review phiên bản mới theo rủi ro và các trigger.
+- Update old edition status per decision: superseded/retired; never erase history.
+- Close or validly renew transition exceptions under proper authority.
+- Retain old editions, approval records, and period evidence for audits/investigations.
+- Prevent new systems from accidentally citing retired versions where disallowed.
+- Track dependent docs/baselines/tests and update references.
+- Schedule the new edition's review per risk and triggers.
 
-Nếu cần **rollback** standard do phát hiện lỗi trong bản mới, rollback phải được xem là **một quyết định thay đổi có phê duyệt và lịch sử**. Không âm thầm sửa ngày hiệu lực hoặc xóa phiên bản đã ban hành.
+If a **rollback** of a standard is needed due to flaws in the new edition, treat rollback as a **controlled change decision with approvals and audit trail**. Never silently alter effective dates or delete issued versions.
 
-## 7. Sơ đồ vòng đời và mối liên kết với assurance
+## 7. Lifecycle diagram and assurance linkages
 
 ~~~mermaid
 flowchart TD
-    A["Phát hiện nhu cầu: risk, audit, incident, thay đổi"] --> B["Đề xuất revision và phân tích diff"]
-    B --> C["Đánh giá tác động: control, test, hệ thống, nghĩa vụ"]
-    C --> D{"Được phê duyệt theo đúng thẩm quyền?"}
-    D -- "Chưa" --> E["Điều chỉnh draft hoặc chuyển cấp"]
+    A["Identify need: risk, audit, incident, change"] --> B["Propose revision and analyze diff"]
+    B --> C["Impact assessment: controls, tests, systems, obligations"]
+    C --> D{"Approved under proper authority?"}
+    D -- "No" --> E["Revise draft or escalate"]
     E --> B
-    D -- "Có" --> F["Cố định bản chuẩn và mốc hiệu lực"]
-    F --> G["Công bố, lập kế hoạch chuyển tiếp"]
-    G --> H["Triển khai control, cập nhật baseline và test"]
-    H --> I["Kiểm thử, audit và thu thập bằng chứng"]
-    I --> J{"Đáp ứng yêu cầu revision trong phạm vi?"}
-    J -- "Chưa có đủ bằng chứng" --> K["Bổ sung đánh giá, không tự xác nhận đạt"]
+    D -- "Yes" --> F["Lock standard edition and effective dates"]
+    F --> G["Publish and plan transition"]
+    G --> H["Implement controls, update baselines and tests"]
+    H --> I["Test, audit, and collect evidence"]
+    I --> J{"Meets revision requirements in scope?"}
+    J -- "Insufficient evidence" --> K["Add verification; do not self-confirm pass"]
     K --> I
-    J -- "Không đạt" --> L["Ghi gap, xử lý/ngoại lệ theo thẩm quyền, retest"]
+    J -- "Failed" --> L["Log gap, remediate/authorized exception, retest"]
     L --> H
-    J -- "Đạt" --> M["Ghi kết luận assurance và trạng thái adoption"]
-    M --> N["Giữ lịch sử, theo dõi thay đổi và review tiếp"]
+    J -- "Passed" --> M["Record assurance conclusion and adoption status"]
+    M --> N["Preserve history, monitor changes, next review"]
     N --> A
 ~~~
 
-Sơ đồ thể hiện tiến trình quản trị, **không** có nghĩa mọi sự cố phải đợi chu kỳ phát hành standard. Trong tình huống đang có nguy cơ cấp bách, đội ứng cứu và control owner phải hành động theo quy trình ứng cứu/giảm thiểu được ủy quyền, đồng thời đưa thay đổi dài hạn vào quản trị standard.
+The diagram depicts governance flow; it **does not** mean urgent incidents wait for a standard release cycle. Under imminent threats, responders and control owners act immediately via authorized incident/mitigation workflows while feeding long-term changes back into standard governance.
 
-## 8. Quản lý phụ thuộc và tiêu chuẩn bên ngoài
+## 8. Managing dependencies and external standards
 
-### 8.1. Standard nội bộ tham chiếu edition bên ngoài
+### 8.1. Internal standards referencing external editions
 
-Tổ chức có thể tham khảo chuẩn của **ISO/IEC**, **NIST**, **OWASP** hoặc một tiêu chí ngành trong security standard nội bộ. Khi viện dẫn cần ghi rõ:
+Organizations may reference **ISO/IEC**, **NIST**, **OWASP**, or industry criteria inside internal security standards. When citing, specify:
 
-- **Tên và định danh chính xác**, edition/năm hoặc revision được dùng.
-- **Phạm vi:** điều khoản nào là yêu cầu nội bộ, điều khoản nào chỉ là tài liệu tham khảo.
-- **Loại tham chiếu:** cố định phiên bản (*pinned*) hay theo phiên bản được cập nhật (*floating*).
-- **Người theo dõi thay đổi:** ai đánh giá edition mới và mức ảnh hưởng.
-- **Quyền sử dụng tài liệu** và hình thức lưu trữ/tham chiếu hợp lệ.
+- **Exact name and identifier**, edition/year, or revision used.
+- **Scope:** which clauses are internal mandates vs. purely reference material.
+- **Reference mode:** fixed version (*pinned*) or following updates (*floating*).
+- **Change watcher:** who evaluates new editions and their impact.
+- **Document usage rights** and valid storage/citation formats.
 
-Không nên viết đơn giản “tuân thủ NIST/ISO phiên bản mới nhất” rồi mặc định tự động thay đổi nghĩa vụ đối với các nhóm. Standard mới của bên ngoài có thể đổi cấu trúc, thuật ngữ hoặc tiêu chí; tổ chức phải đánh giá tác động, cập nhật ánh xạ và phê duyệt áp dụng theo quy chế.
+Avoid vaguely writing "comply with latest NIST/ISO" and letting obligations shift automatically across teams. New external editions can restructure clauses, terms, or criteria; organizations must assess impact, update mappings, and formally approve adoption.
 
-**Ví dụ:** nội bộ quản lý STD-LOGGING v3.0, có bảng ánh xạ tới một edition của chuẩn bên ngoài. Khi edition ngoài đổi, bản nội bộ **không tự trở thành v4.0**. Policy owner hoặc standard owner cần xem những yêu cầu nào đổi, có cần cập nhật control và bằng chứng, rồi đề xuất revision phù hợp.
+**Example:** internally maintaining STD-LOGGING v3.0 mapped to an external standard edition. When the external edition updates, the internal doc **does not automatically become v4.0**. Policy or standard owners examine changed clauses, control/evidence impacts, and propose an appropriate revision.
 
-### 8.2. Mối liên hệ giữa nhiều tài liệu nội bộ
+### 8.2. Links across multiple internal documents
 
-Một standard có thể viện dẫn baseline cấu hình, tiêu chuẩn quản lý log và quy trình quản lý thay đổi. Nên duy trì **dependency matrix**:
+A standard may reference configuration baselines, logging standards, and change procedures. Maintain a **dependency matrix**:
 
-| Tài liệu phụ thuộc | Loại liên kết | Khi STD-API-AUTHZ đổi cần làm gì? |
+| Dependent document | Link type | Action when STD-API-AUTHZ changes? |
 | --- | --- | --- |
-| Access Control Policy | Yêu cầu cấp trên | Kiểm tra standard vẫn phù hợp chính sách |
-| API Security Baseline | Cấu hình triển khai | Cập nhật hướng dẫn gateway, token, framework phù hợp |
-| Secure Coding Standard | Quy tắc triển khai | Kiểm tra không mâu thuẫn về authorization |
-| Security Test Standard | Tiêu chí kiểm thử | Bổ sung test xuất dữ liệu và truy cập chéo |
-| Exception Procedure | Quy trình ngoại lệ | Xác định quyền phê duyệt và giai đoạn chuyển tiếp |
-| Evidence Retention Rule | Quản lý bằng chứng | Bảo đảm test run, approval, diff có thể tra cứu |
+| Access Control Policy | Parent requirement | Confirm the standard still aligns with policy |
+| API Security Baseline | Implementation config | Update gateway, token, and framework guidance |
+| Secure Coding Standard | Implementation rules | Check for zero authorization conflicts |
+| Security Test Standard | Test criteria | Add data-export and cross-access tests |
+| Exception Procedure | Exception workflow | Define approval authority and transition windows |
+| Evidence Retention Rule | Evidence management | Ensure test runs, approvals, and diffs stay retrievable |
 
-Tránh vòng tham chiếu mâu thuẫn như Standard A bắt buộc B v2, nhưng B v2 chỉ hoạt động với A v1. Kiểm tra tham chiếu theo **ID + phiên bản hoặc dải tương thích được phê duyệt**, không dựa vào tên file gần giống.
+Prevent circular or conflicting references like Standard A requiring B v2 while B v2 works only with A v1. Track references by **ID + version or approved compatibility range**, never by similar filenames.
 
-### 8.3. Phiên bản kỹ thuật không đồng nghĩa phiên bản standard
+### 8.3. Technical versions do not equal standard versions
 
-Ứng dụng Spring Boot 3.x, thư viện bảo mật mới hoặc phiên bản container **không tự động** chứng minh đáp ứng một standard bảo mật. Một thay đổi library có thể ảnh hưởng cơ chế token/authorization, nhưng **yêu cầu chuẩn** là điều cần được kiểm tra riêng bằng thiết kế, cấu hình và hành vi.
+Upgrading to Spring Boot 3.x, newer security libraries, or container versions **does not automatically** prove compliance with a security standard. A library upgrade may affect token/authorization mechanics, yet **standard requirements** must still be verified independently via design, configuration, and behavior.
 
-Ngược lại, standard có thể được cập nhật để làm rõ test bắt buộc **mà không yêu cầu nâng framework** nếu triển khai hiện hành đã đáp ứng.
+Conversely, a standard can update to clarify required tests **without mandating framework upgrades** if current implementations already satisfy the behavior.
 
-## 9. Tình huống thực hành: nâng phiên bản API Authorization Standard cho Java/Spring Boot
+## 9. Practical scenario: upgrading API Authorization Standard for Java/Spring Boot
 
-### 9.1. Bối cảnh
+### 9.1. Context
 
-Một tổ chức đang sử dụng **STD-API-AUTHZ v1.3**. Standard yêu cầu xác thực và phân quyền khi truy cập tài nguyên khách hàng. Trong quá trình rà soát threat model, nhóm phát hiện các endpoint **đọc từng bản ghi** đã có test phân quyền, nhưng một số endpoint **xuất dữ liệu hàng loạt** chưa có tiêu chí test rõ ràng.
+An organization uses **STD-API-AUTHZ v1.3**, requiring authentication and authorization on customer resources. During threat modeling, the team finds **single-record read** endpoints have authorization tests, yet **bulk data export** endpoints lack clear test criteria.
 
-Tổ chức đề xuất **v2.0** để làm rõ:
+The organization proposes **v2.0** to clarify:
 
-1. Mọi đường đọc/sửa/xuất dữ liệu phải kiểm tra quyền của chủ thể trên đối tượng hoặc tập kết quả tương ứng.
-2. Các trường hợp **truy cập chéo tài khoản** phải có test âm.
-3. Bằng chứng được liên kết với build và môi trường đánh giá.
-4. Phát hiện phải được kiểm thử lại sau khắc phục; không coi thay đổi mã là kết quả assurance.
+1. All read/edit/export paths must verify subject permissions on the corresponding object or result set.
+2. **Cross-account access** scenarios require negative tests.
+3. Evidence links to the evaluated build and environment.
+4. Findings must be retested post-fix; code commits alone are not assurance results.
 
-Đây là tình huống **giả định**, không phải một tiêu chuẩn đang áp dụng trong thực tế.
+This is a **hypothetical** scenario, not a live real-world standard.
 
-### 9.2. Bảng tác động theo phiên bản
+### 9.2. Per-version impact table
 
-| Nhóm | Theo v1.3 | Thay đổi ở v2.0 | Hành động |
+| Area | Under v1.3 | Changed in v2.0 | Action |
 | --- | --- | --- | --- |
-| Requirements | Quy định chung phân quyền tài nguyên | Làm rõ cả export/batch và quyền theo từng bản ghi | Cập nhật test plan và control mapping |
-| Orders API | Có kiểm tra đơn hàng theo ID | Xem các đường list, export và batch | Review code và test âm A/B |
-| Test | Chủ yếu test endpoint đọc một đơn | Thêm dữ liệu hỗn hợp và các role | Integration tests mới, chạy trên build mục tiêu |
-| Evidence | Báo cáo build trước | Yêu cầu liên kết standard revision với test run | Cập nhật bằng chứng và reviewer |
-| Risk | Tồn tại nguy cơ lộ dữ liệu nếu export không lọc quyền | Đánh giá lại phơi nhiễm và residual risk | Risk owner nhận kết luận có căn cứ |
-| Transition | Các service đang dùng v1.3 | Cần lộ trình và hạn chuyển đổi | Giao action owner, mốc và ngoại lệ nếu cần |
+| Requirements | Generic resource authorization rules | Clarifies export/batch and per-record checks | Update test plans and control mappings |
+| Orders API | Checked orders by ID | Review list, export, and batch paths | Code reviews and A/B negative tests |
+| Tests | Mostly single-order read tests | Add mixed-owner datasets and roles | New integration tests run on target build |
+| Evidence | Previous build reports | Require linking standard revision to test runs | Update evidence records and reviewers |
+| Risk | Leakage risk if exports skip permission filters | Reassess exposure and residual risk | Risk owner receives grounded conclusions |
+| Transition | Services currently on v1.3 | Need roadmap and migration deadline | Assign action owners, milestones, and exceptions if needed |
 
-Không kết luận “v1.3 yếu hơn” trong mọi hệ thống: một service đã bảo vệ export đúng có thể chỉ cần **bổ sung kiểm thử/bằng chứng**, trong khi service khác cần **sửa control**. Đây là lý do phải phân loại gap trên từng hệ thống.
+Never conclude "v1.3 was weaker" across every system: a service that already protected exports properly may only need **added tests/evidence**, while another service needs **control fixes**. That is why per-system gap triage matters.
 
-### 9.3. Control minh họa ở Orders API
+### 9.3. Illustrative control in Orders API
 
-Giả sử endpoint:
+Suppose an endpoint:
 
 ~~~http
 GET /api/orders/841
-Authorization: Bearer <token-cua-khach-A>
+Authorization: Bearer <customer-A-token>
 ~~~
 
-Nếu đơn hàng 841 thuộc khách B, một yêu cầu đọc từ khách A phải bị từ chối theo chính sách phân quyền. Một triển khai minh họa có thể truy vấn theo orderId **và** customerId được ánh xạ từ **identity đã xác thực**:
+If order 841 belongs to customer B, a read request from customer A must be denied per authorization policy. One illustrative implementation queries by orderId **and** customerId resolved from the **authenticated identity**:
 
 ~~~java
 @Service
@@ -444,28 +444,28 @@ public class OrderReadService {
 }
 ~~~
 
-Đây là mã **minh họa**, không phải ứng dụng biên dịch/chạy độc lập. Các kiểu **OrderRepository, CurrentCustomer, OrderView** cần được triển khai thực tế; CurrentCustomer phải lấy danh tính từ context đã được xác thực, không tin customerId do client tự khai. Trường hợp admin hoặc quyền được ủy quyền cần chính sách và test riêng; mã **403/404** khi thiếu quyền phải phù hợp yêu cầu API và không tiết lộ dữ liệu nhạy cảm.
+This is **illustrative** code, not a standalone compilable/runnable app. `OrderRepository`, `CurrentCustomer`, and `OrderView` require full real implementations; `CurrentCustomer` must derive identity from the verified auth context, never trusting client-supplied `customerId`. Admin or delegated roles need dedicated policies and tests; **403/404** responses on unauthorized requests must fit API requirements and never disclose sensitive data.
 
-**Điểm quan trọng:** bảo vệ endpoint GET đọc một đơn **không tự bảo vệ** endpoint export. v2.0 cần có control kiểm tra quyền trên **toàn bộ tập bản ghi trả về**, kể cả lọc, phân trang, export nền và worker liên quan.
+**Key point:** securing the single-order GET endpoint **does not automatically secure** the export endpoint. v2.0 requires controls checking permissions across the **entire returned dataset**, including filters, pagination, background exports, and related workers.
 
-### 9.4. Ma trận test phiên bản v2.0
+### 9.4. v2.0 test matrix
 
-| Kịch bản | Kết quả cần chứng minh | Evidence |
+| Scenario | Outcome to prove | Evidence |
 | --- | --- | --- |
-| A đọc đơn của A | Trả đúng dữ liệu theo quyền | Test dương |
-| A đọc đơn của B | Không trả thông tin B | Test âm |
-| A export dữ liệu có cả A và B | Chỉ có những bản ghi A được phép xem | Test tập dữ liệu hỗn hợp, kiểm tra nội dung xuất |
-| A thay ID/điều kiện lọc | Không vòng qua authorization | Test âm theo biến thể đầu vào |
-| Vai trò được ủy quyền hợp lệ | Quyền chỉ trong phạm vi cho phép | Test role và chính sách đặc biệt |
-| Token không hợp lệ hoặc đã bị thu hồi theo cơ chế | Yêu cầu bị từ chối phù hợp chính sách | Test xác thực |
-| Bản build được triển khai | Test gắn đúng commit, cấu hình, môi trường | Build ID, test run ID, thời gian, reviewer |
-| Đã có lỗi và đã sửa | Lỗi không còn trên bản sửa; có hồi quy liên quan | Ticket, thay đổi mã, retest đạt |
+| A reads A's order | Returns authorized data | Positive test |
+| A reads B's order | Returns no info about B | Negative test |
+| A exports dataset containing A and B | Contains only records A may view | Mixed-dataset test, inspect exported content |
+| A alters ID/filter parameters | Cannot bypass authorization | Input-variant negative tests |
+| Valid delegated role | Access stays within allowed bounds | Role and special-policy tests |
+| Invalid or mechanism-revoked token | Request denied per policy | Authentication tests |
+| Deployed build | Tests bind to exact commit, config, environment | Build ID, test run ID, timestamp, reviewer |
+| Bug found and fixed | Flaw gone in fixed build; regressions covered | Ticket, code change, passing retest |
 
-Không dùng “CI xanh” làm kết luận compliance nếu suite không có test tương ứng các nghĩa vụ v2.0 hoặc chạy trên build không phải bản triển khai.
+Never use "green CI" as compliance proof if the suite lacks tests for v2.0 obligations or ran on a build other than the deployed one.
 
-### 9.5. Ví dụ adoption record
+### 9.5. Sample adoption record
 
-Hồ sơ giả định sau cho thấy **chưa được xác minh**, dù standard v2 đã được phê duyệt:
+The hypothetical record below shows **unverified status**, even though standard v2 is approved:
 
 ~~~yaml
 service: "orders-api"
@@ -474,14 +474,14 @@ environment: "production"
 standard:
   id: "STD-API-AUTHZ"
   required_version: "2.0.0"
-  applicability_basis: "Chuyen tiep theo quy dinh ban hanh"
+  applicability_basis: "Transition per issued governance policy"
 current_evaluated_version: "1.3.0"
 adoption_status: "IN_PROGRESS"
 controls:
   - id: "CTRL-OBJECT-AUTHZ"
-    action: "Rao soat authorization tren batch va export"
+    action: "Review authorization across batch and export paths"
   - id: "CTRL-AUTHZ-TEST"
-    action: "Them integration test du lieu hon hop"
+    action: "Add mixed-dataset integration tests"
 evidence:
   - requirement: "AUTHZ-REQ-02"
     test_run_ref: null
@@ -493,185 +493,185 @@ exception:
   approved: false
   approval_ref: null
 closure_criteria:
-  - "Test am A/B va export dat tren build muc tieu"
-  - "Review cac duong truy cap tuong tu"
-  - "Reviewer xac nhan evidence dung pham vi"
+  - "Negative A/B and export tests pass on target build"
+  - "Similar access paths reviewed"
+  - "Reviewer confirms evidence matches scope"
 ~~~
 
-Dữ liệu này chỉ minh họa mối quan hệ giữa **revision được yêu cầu, revision đã được đánh giá và trạng thái áp dụng**. Trước khi dùng trong audit thật, phải có mốc thời gian, cơ sở áp dụng, ngày chuyển tiếp, phê duyệt, liên kết test run thực và người đánh giá cụ thể.
+This data merely illustrates the relationship among **required revision, evaluated revision, and adoption status**. Before real audit use, populate timestamps, applicability basis, transition dates, approvals, real test-run links, and specific assessors.
 
-## 10. Ngoại lệ, giai đoạn chuyển tiếp và trường hợp khẩn cấp
+## 10. Exceptions, transition periods, and emergency cases
 
-### 10.1. Chuyển tiếp có điều kiện
+### 10.1. Conditional transitions
 
-Khi tiêu chuẩn mới có phạm vi lớn, có thể cần giai đoạn chuyển tiếp. Điều khoản chuyển tiếp nên xác định:
+When a new standard has broad scope, a transition window may be needed. Transition clauses should specify:
 
-- Đối tượng nào phải đáp ứng **ngay** (ví dụ hệ thống mới sau ngày hiệu lực).
-- Đối tượng nào có **hạn chuyển đổi**; phần nào của bản cũ còn được công nhận đến mốc nào.
-- Những trường hợp rủi ro cao phải khắc phục sớm hoặc áp dụng control tạm thời.
-- Cách đo tiến độ, yêu cầu bằng chứng và thời điểm chuyển cấp.
-- Quy trình khi không kịp hạn hoặc một yêu cầu không thể đáp ứng.
+- Which subjects must comply **immediately** (e.g., new systems post-effective date).
+- Which subjects get a **migration deadline**; which parts of the old edition remain recognized until what milestone.
+- Which high-risk cases require early fixes or temporary controls.
+- Progress measurement, evidence requirements, and escalation points.
+- Workflow when deadlines are missed or a requirement cannot be met.
 
-Không nên sử dụng “grace period” như sự cho phép bỏ qua mọi kiểm soát. Trong thời gian chuyển tiếp vẫn phải quản lý rủi ro và tuân thủ các nghĩa vụ hiện hành.
+Never treat a "grace period" as permission to drop all controls. During transition, risks must still be managed and active obligations satisfied.
 
-### 10.2. Ngoại lệ khi chưa đáp ứng bản mới
+### 10.2. Exceptions when failing to meet a new version
 
-Một ngoại lệ hợp lệ cần:
+A valid exception needs:
 
-1. Standard ID, phiên bản, điều khoản cụ thể và phạm vi dịch vụ.
-2. Lý do không đáp ứng và risk scenario liên quan.
-3. Bằng chứng trạng thái control hiện có, khoảng trống và hạn chế.
-4. Control bù trừ và kết quả kiểm tra tính hiệu quả nếu có.
-5. Risk owner và **người có quyền phê duyệt ngoại lệ**.
-6. Thời hạn hết hiệu lực, mốc khắc phục và hành động chuyển cấp.
-7. Điều kiện thu hồi ngoại lệ hoặc đánh giá lại khi có thay đổi.
+1. Standard ID, version, specific clause, and service scope.
+2. Reason for non-compliance and related risk scenario.
+3. Evidence of current control state, gaps, and limitations.
+4. Compensating controls and effectiveness test results if available.
+5. Risk owner and **authorized exception approver**.
+6. Expiration date, remediation milestones, and escalation triggers.
+7. Exception revocation or change-driven reassessment conditions.
 
-Một ticket “đã nhận rủi ro” không phải phê duyệt hợp lệ nếu thiếu đúng quyền. **Ngoại lệ nội bộ không thể tự miễn trừ nghĩa vụ pháp lý bắt buộc.**
+A ticket saying "risk accepted" is not valid approval without proper authority. **Internal exceptions cannot waive mandatory legal obligations.**
 
-### 10.3. Bản sửa khẩn cấp của standard
+### 10.3. Emergency standard revisions
 
-Khi có threat hoặc phát hiện nghiêm trọng, tổ chức có thể cần phát hành bổ sung/đính chính khẩn cấp:
+When severe threats or findings emerge, organizations may need emergency addenda/errata:
 
-- Xác định phạm vi rủi ro và biện pháp giảm thiểu tức thời.
-- Sử dụng cơ chế phê duyệt khẩn cấp đã được quy định, không tự bỏ qua quyền hạn.
-- Phát hành một revision/erratum có truy vết, mốc hiệu lực và đối tượng áp dụng.
-- Thông báo rõ điều kiện chuyển tiếp hoặc yêu cầu xử lý ngay.
-- Sau khi ổn định, rà soát hậu kiểm nguyên nhân và cập nhật standard chính thức.
+- Define risk scope and immediate mitigations.
+- Use established emergency approval workflows; never bypass authority.
+- Issue a traceable revision/erratum with effective timestamp and target subjects.
+- Clearly announce transition terms or immediate action mandates.
+- Once stabilized, conduct root-cause post-mortem and update the formal standard.
 
-Việc dùng một hotfix kỹ thuật để bảo vệ hệ thống **có thể diễn ra trước** khi văn bản standard được cập nhật, theo quy trình ứng cứu/thay đổi khẩn cấp có thẩm quyền; không chờ tài liệu hoàn chỉnh mới xử lý nguy cơ đang tồn tại.
+Applying a technical hotfix to protect systems **can precede** updating the standard text under authorized emergency/incident workflows; never stall mitigating active danger waiting for perfect documentation.
 
-## 11. Quản trị trách nhiệm bằng RACI
+## 11. Governing accountability with RACI
 
-Các vai trò cần phân biệt:
+Distinguish roles clearly:
 
-- **Standard owner:** soạn, duy trì, đề xuất sửa, quản lý phiên bản và chất lượng tài liệu.
-- **Approval authority:** quyết định phê duyệt revision, hiệu lực và những ngoại lệ thuộc quyền.
-- **Risk owner:** chịu trách nhiệm quyết định xử lý/chấp nhận residual risk của tài sản/nghiệp vụ trong quyền được giao.
-- **Control owner:** bảo đảm control đáp ứng yêu cầu, có bằng chứng và xử lý sai lệch.
-- **Developer/SRE:** triển khai, vận hành, viết/chạy test, cung cấp thông tin thực tế.
-- **Assurance/audit reviewer:** đánh giá bằng chứng và nêu kết luận trong phạm vi, bảo vệ tính độc lập khi cần.
+- **Standard owner:** authors, maintains, proposes edits, manages versioning and document quality.
+- **Approval authority:** approves revisions, effective dates, and delegated exceptions.
+- **Risk owner:** decides treatment/acceptance of residual risk for assets/business functions within delegated authority.
+- **Control owner:** ensures controls meet requirements, provide evidence, and fix deviations.
+- **Developer/SRE:** implements, operates, writes/runs tests, supplies factual info.
+- **Assurance/audit reviewer:** evaluates evidence and states scoped conclusions, preserving independence where needed.
 
-Ma trận **RACI** minh họa (R = thực hiện, A = chịu trách nhiệm cuối cùng, C = tham vấn, I = thông báo):
+Illustrative **RACI** matrix (R = executes, A = ultimately accountable, C = consulted, I = informed):
 
-| Hoạt động | Standard owner | Cấp phê duyệt | Control owner/kỹ thuật | Risk owner | Assurance/audit |
+| Activity | Standard owner | Approval authority | Control owner/engineering | Risk owner | Assurance/audit |
 | --- | --- | --- | --- | --- | --- |
-| Đề xuất/soạn revision | **A/R** | I | C | C | C |
-| Đánh giá tác động triển khai | **A** | I | **R** | C | C |
-| Phê duyệt standard version mới | R | **A** | C | C | I |
-| Cập nhật control/test ở từng service | C | I | **A/R** | C | C |
-| Đánh giá độc lập bằng chứng (nếu thực hiện) | I | I | C | I | **A/R** |
-| Chấp nhận residual risk theo quyền risk owner | C | I | C | **A/R** | I |
-| Theo dõi lịch review và bản bị thay thế | **A/R** | I | C | I | I |
+| Propose/draft revision | **A/R** | I | C | C | C |
+| Assess implementation impact | **A** | I | **R** | C | C |
+| Approve new standard version | R | **A** | C | C | I |
+| Update controls/tests per service | C | I | **A/R** | C | C |
+| Independently assess evidence (if performed) | I | I | C | I | **A/R** |
+| Accept residual risk per risk owner authority | C | I | C | **A/R** | I |
+| Track review schedule and superseded editions | **A/R** | I | C | I | I |
 
-Ma trận chỉ là **gợi ý** và phải điều chỉnh theo điều lệ thật. Một hoạt động cần xác định chủ thể chịu trách nhiệm cuối cùng; các vai trò R có thể là nhiều người. Nếu một người vừa triển khai vừa đánh giá control rủi ro cao, nên có cơ chế rà soát chéo phù hợp.
+This matrix is **illustrative** and must adapt to real governance charters. Each activity needs one ultimately accountable party; multiple people may share R. If someone both implements and evaluates a high-risk control, add appropriate cross-review.
 
-## 12. Đo hiệu quả quản lý phiên bản
+## 12. Measuring version management effectiveness
 
-Đừng chỉ đếm số standard đã nâng version. Các chỉ số nên đánh giá **mức độ truy vết, chất lượng chuyển đổi và hiệu quả bảo mật**:
+Do not merely count bumped standard versions. Metrics should evaluate **traceability, transition quality, and security effectiveness**:
 
-| Chỉ số | Cách hiểu | Cảnh báo |
+| Metric | Interpretation | Caution |
 | --- | --- | --- |
-| Tỷ lệ standard đang hiệu lực có đủ owner, approval, effective date | Mức đầy đủ quản trị phiên bản | Có metadata không tự chứng minh control hiệu quả |
-| Tỷ lệ thay đổi quy phạm có diff, impact assessment và phê duyệt | Mức kiểm soát thay đổi | Không chỉ tính số PR đã merge |
-| Tỷ lệ service đã **xác minh** đạt phiên bản bắt buộc | Tiến độ adoption thực, có bằng chứng | Không coi email nhận thông báo hoặc chỉnh nhãn là compliant |
-| Tỷ lệ yêu cầu trọng yếu có mapping tới control/test | Khả năng truy vết | Mapping có thể chưa phản ánh test đủ độ bao phủ |
-| Tỷ lệ bằng chứng đúng revision, build và môi trường | Chất lượng assurance | Bằng chứng lỗi thời không hỗ trợ kết luận bản mới |
-| Số ngoại lệ chuyển tiếp quá hạn | Kỷ luật quản lý rủi ro còn lại | Xem mức phơi nhiễm và điều kiện của từng ngoại lệ |
-| Tuổi của gap trọng yếu chưa xác minh khắc phục | Rủi ro tồn đọng sau thay đổi standard | Không tính chỉ dựa ngày ticket đóng |
-| Thời gian từ approval đến adoption đạt | Hiệu quả phối hợp thực thi | Cần phân nhóm độ phức tạp và mức rủi ro |
+| % active standards with complete owner, approval, effective date | Version governance completeness | Metadata alone does not prove controls work |
+| % normative changes with diffs, impact assessments, and approvals | Change control rigor | Do not count mere merged PRs |
+| % services **verified** compliant with required version | Real, evidence-backed adoption progress | Do not treat reading announcements or editing tags as compliant |
+| % critical requirements mapped to controls/tests | Traceability | Mappings may mask insufficient test coverage |
+| % evidence matching exact revision, build, and environment | Assurance quality | Stale evidence does not support new versions |
+| Overdue transition exceptions | Discipline over remaining risks | Examine exposure and conditions of each exception |
+| Age of unverified critical gaps | Lingering risk after standard changes | Do not measure solely by ticket close dates |
+| Time from approval to verified adoption | Execution coordination efficiency | Segment by complexity and risk tier |
 
-**Ví dụ giả định:** một standard v2 áp dụng cho 20 dịch vụ. Có 11 dịch vụ có bằng chứng hợp lệ đạt v2, 5 dịch vụ đang chuyển đổi, 2 có ngoại lệ còn hiệu lực và 2 chưa được đánh giá. Tỷ lệ **đã xác minh đạt** là **11/20 = 55%**, không phải 90% vì “đã gửi thông báo cho 18 dịch vụ”. Hai ngoại lệ **không tự được tính là đáp ứng**, và cần báo riêng trạng thái rủi ro của chúng.
+**Hypothetical example:** standard v2 applies to 20 services. 11 have valid v2 pass evidence, 5 are migrating, 2 hold active exceptions, and 2 are unassessed. The **verified compliance rate** is **11/20 = 55%**, not 90% because "18 services were notified." The two exceptions **do not count as compliant**, and their risk status must be reported separately.
 
-Mức 55% cũng **không có nghĩa hệ thống an toàn 55%**. Một dịch vụ chưa đánh giá có thể xử lý dữ liệu quan trọng hơn nhiều dịch vụ đã được kiểm chứng.
+55% also **does not mean the system is 55% secure**. One unassessed service might handle far more sensitive data than many verified services.
 
-### 12.1. Chất lượng kết luận assurance theo version
+### 12.1. Quality of version-linked assurance conclusions
 
-Khi báo cáo kết quả, nên trình bày ít nhất:
+When reporting results, include at minimum:
 
-- Standard ID và revision áp dụng, nguồn phê duyệt.
-- Hệ thống, build/version, môi trường và khoảng thời gian đánh giá.
-- Requirement IDs và phạm vi các trường hợp kiểm tra.
-- Bằng chứng, người review, trạng thái và giới hạn.
-- Phát hiện hoặc ngoại lệ còn mở, risk owner và kế hoạch xử lý.
-- Kết luận chính xác: **Đạt trong phạm vi**, **Không đạt**, **Chưa đủ bằng chứng** hoặc **Ngoại lệ có điều kiện**.
+- Applicable standard ID, revision, and approval source.
+- System, build/version, environment, and assessment timeframe.
+- Requirement IDs and scope of tested cases.
+- Evidence, reviewer, statuses, and limitations.
+- Open findings or exceptions, risk owners, and remediation plans.
+- Exact conclusion: **Pass within scope**, **Fail**, **Insufficient evidence**, or **Conditional exception**.
 
-Không sử dụng một trường boolean **compliant=true** đơn lẻ làm thay thế cho toàn bộ thông tin cần truy vết.
+Never replace all traceable information with a lone boolean `compliant=true`.
 
-## 13. Những sai lầm thường gặp
+## 13. Common mistakes
 
-### 13.1. Ghi đè bản cũ rồi mất lịch sử
+### 13.1. Overwriting old versions and losing history
 
-Người đánh giá không thể biết yêu cầu nào áp dụng tại một mốc thời gian. **Khắc phục:** lưu revision bất biến, change log, thời điểm hiệu lực và quan hệ thay thế.
+Assessors cannot tell which requirements applied at a historical point. **Fix:** retain immutable revisions, change logs, effective dates, and superseding links.
 
-### 13.2. Nhầm bản đã phê duyệt với bản đang có hiệu lực
+### 13.2. Confusing approved versions with effective versions
 
-Một revision đã ký nhưng chưa tới ngày áp dụng không đồng nghĩa mọi hệ thống đã phải đạt. **Khắc phục:** tách approved/published/effective, đối tượng áp dụng và lịch chuyển tiếp.
+A signed revision whose effective date hasn't arrived does not mean all systems must comply today. **Fix:** separate approved/published/effective milestones, target subjects, and transition schedules.
 
-### 13.3. Dựa vào số phiên bản để quyết định tác động
+### 13.3. Judging impact solely from version numbers
 
-Một bản 2.1 có thể thêm yêu cầu kiểm thử quan trọng; một bản 3.0 có thể thay chủ yếu cấu trúc. **Khắc phục:** phân tích diff theo requirement và impact cho từng hệ thống.
+A 2.1 bump may add critical testing mandates; a 3.0 bump may only reorganize sections. **Fix:** analyze requirement diffs and per-system impact.
 
-### 13.4. Viện dẫn “phiên bản mới nhất” của chuẩn bên ngoài
+### 13.4. Citing "latest version" of external standards
 
-Không rõ edition thực tế, có thể làm nghĩa vụ thay đổi tự động và không qua phê duyệt. **Khắc phục:** ghi edition chính xác, cơ chế theo dõi cập nhật và quyết định áp dụng.
+Actual edition becomes ambiguous, silently shifting obligations without approval. **Fix:** pin exact editions, watch updates, and formally approve adoption.
 
-### 13.5. Chỉ cập nhật tài liệu, bỏ qua test và control
+### 13.5. Updating documents while skipping tests and controls
 
-Standard mới đã ban hành nhưng pipeline vẫn dùng các ca test cũ, triển khai chưa thay đổi. **Khắc phục:** ánh xạ requirement phiên bản mới tới backlog, kiểm thử và bằng chứng trên build mục tiêu.
+A new standard issues yet pipelines still run old tests and unchanged implementations. **Fix:** map new version requirements to backlogs, tests, and target-build evidence.
 
-### 13.6. Cho rằng test của bản trước chứng minh bản mới
+### 13.6. Assuming prior version tests prove the new version
 
-Một test cũ có thể vẫn hợp lệ **cho những điều khoản không đổi**, nhưng không chứng minh yêu cầu mới. **Khắc phục:** rà lại phạm vi, bổ sung test và ghi kết luận riêng theo requirement.
+Old tests may remain valid **for unchanged clauses**, yet never prove new requirements. **Fix:** review scope, add tests, and record per-requirement conclusions.
 
-### 13.7. Kéo dài chuyển tiếp hoặc ngoại lệ không có quyết định
+### 13.7. Extending transitions or exceptions without formal decisions
 
-Tổ chức tồn tại hai phiên bản với thời hạn không rõ, không có người chịu trách nhiệm. **Khắc phục:** xác định đối tượng, hạn, risk owner, phê duyệt và cảnh báo quá hạn.
+Organizations drift with two versions, unclear deadlines, and no owners. **Fix:** define subjects, deadlines, risk owners, approvals, and overdue alerts.
 
-### 13.8. Thu hồi phiên bản cũ quá sớm
+### 13.8. Retiring old versions prematurely
 
-Dữ liệu kiểm toán và điều tra cần tái dựng tiêu chuẩn áp dụng tại thời điểm trước. **Khắc phục:** lưu trữ bản đã thay, metadata, biên bản và bản ghi bằng chứng theo thời hạn phù hợp.
+Audits and investigations need to reconstruct standards enforced in past periods. **Fix:** archive superseded versions, metadata, minutes, and evidence per retention rules.
 
-### 13.9. Trộn các lớp tài liệu
+### 13.9. Mixing document layers
 
-Tăng version policy, standard, baseline, test artifact và ứng dụng đồng thời mà không rõ thay đổi nào là bắt buộc. **Khắc phục:** mỗi loại có định danh, owner và lifecycle riêng, liên kết bằng dependency matrix.
+Bumping policies, standards, baselines, test artifacts, and apps together without clarifying what is mandatory. **Fix:** maintain distinct IDs, owners, and lifecycles linked via a dependency matrix.
 
-## 14. Checklist quản lý phiên bản standard
+## 14. Standard version management checklist
 
-- [ ] Mỗi standard có **ID bền vững**, tiêu đề, owner và nguồn chính thức.
-- [ ] Quy ước đánh số revision và quy tắc thay đổi đã được phê duyệt.
-- [ ] Phiên bản đang hiệu lực có người phê duyệt, ngày phê duyệt, công bố và hiệu lực rõ.
-- [ ] Quy tắc áp dụng cho hệ thống mới/cũ và thời hạn chuyển tiếp được công bố.
-- [ ] Bản đã phát hành được giữ nguyên hoặc có lịch sử sửa đổi tin cậy.
-- [ ] Bản mới có change request, diff theo requirement và lý do thay đổi.
-- [ ] Có đánh giá tác động lên rủi ro, tài sản, kiến trúc, control, baseline và test.
-- [ ] Đã kiểm tra tham chiếu đến chính sách và edition chuẩn bên ngoài.
-- [ ] Các yêu cầu mới có **ID ổn định**, tiêu chí kiểm chứng và owner.
-- [ ] Có kế hoạch triển khai từng hệ thống với action owner và mốc kiểm tra.
-- [ ] Có bằng chứng về thiết kế, triển khai và vận hành control đúng **revision**.
-- [ ] Test run liên kết build, cấu hình, môi trường, phạm vi và người review.
-- [ ] Ngoại lệ có đánh giá rủi ro, thẩm quyền, điều kiện và hạn.
-- [ ] Bản cũ có trạng thái superseded/retired và có khả năng truy xuất lịch sử.
-- [ ] Có trigger cập nhật khi threat, sự cố, kiến trúc hoặc chuẩn bên ngoài thay đổi.
-- [ ] Báo cáo adoption phân biệt **Verified / In progress / Exception / Unassessed / Failed**.
-- [ ] Không suy luận đã an toàn chỉ từ việc standard được ban hành hoặc hệ thống đổi nhãn version.
+- [ ] Every standard has a **persistent ID**, title, owner, and authoritative source.
+- [ ] Revision numbering conventions and change rules are approved.
+- [ ] Active editions show clear approver, approval, publication, and effective dates.
+- [ ] Applicability rules for new/existing systems and transition deadlines are published.
+- [ ] Issued editions stay immutable or maintain trustworthy edit histories.
+- [ ] New editions include change requests, requirement diffs, and change rationale.
+- [ ] Impact assessments cover risks, assets, architecture, controls, baselines, and tests.
+- [ ] References to parent policies and external standard editions are checked.
+- [ ] New requirements have **stable IDs**, verification criteria, and owners.
+- [ ] Per-system rollout plans have action owners and verification milestones.
+- [ ] Design, implementation, and operational evidence exist for the exact **revision**.
+- [ ] Test runs link to build, config, environment, scope, and reviewer.
+- [ ] Exceptions have risk assessments, authority, conditions, and expirations.
+- [ ] Old editions carry superseded/retired status with historical retrievability.
+- [ ] Update triggers fire when threats, incidents, architectures, or external standards shift.
+- [ ] Adoption reports separate **Verified / In progress / Exception / Unassessed / Failed**.
+- [ ] Never infer security merely from standard publication or bumping a version tag.
 
-Checklist này hỗ trợ quy trình quản trị; **không thay thế kiểm chứng control hoặc audit chuyên môn**.
+This checklist supports governance; **it does not replace control verification or expert auditing**.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-check questions
 
-1. Vì sao cần lưu cả **standard version** lẫn **adoption state** cho từng hệ thống?
-2. Một standard được phê duyệt ngày 01/06, hiệu lực 01/07 và các service cũ có hạn 30/09. Vào ngày 15/06 hoặc 15/08, có thể kết luận tất cả service phải hoặc đã tuân thủ phiên bản mới không? Cần kiểm tra gì?
-3. Khi tiêu chuẩn bên ngoài xuất bản edition mới, standard nội bộ có tự đổi phiên bản và nghĩa vụ không?
-4. Khác nhau giữa sửa chính tả trong standard và sửa quy tắc bắt buộc “phải kiểm tra quyền cho mọi endpoint” là gì? Cần hồ sơ nào?
-5. Nếu test của v1.3 đã PASS nhưng v2.0 thêm yêu cầu cho API export, nhóm cần tạo những bằng chứng nào?
-6. Vì sao việc nâng Spring Boot hoặc cập nhật thư viện bảo mật không tự chứng minh service đạt security standard mới?
-7. Với 20 dịch vụ, 11 đạt có bằng chứng, 5 đang làm, 2 có ngoại lệ và 2 chưa đánh giá, tỷ lệ đạt được xác minh là bao nhiêu? Có nên cộng hai ngoại lệ vào tỷ lệ đạt không?
-8. Một nhóm muốn “rollback” standard để đơn giản hóa triển khai. Cần những quyết định, đánh giá tác động và lưu vết nào?
-9. Ai có quyền chấp nhận residual risk của một ứng dụng không kịp chuyển v2? Vai trò control owner và reviewer là gì?
-10. Vì sao một kết luận “compliant=true” không có revision, build, môi trường và bằng chứng là yếu?
-11. Bản standard cũ đã bị thay thế nên xóa khỏi hệ thống tài liệu hay giữ để kiểm tra quá khứ? Vì sao?
-12. Những sự kiện nào nên kích hoạt rà soát phiên bản trước kỳ hạn định kỳ?
+1. Why track both **standard version** and per-system **adoption state**?
+2. A standard is approved 01/06, effective 01/07, with legacy systems due 30/09. On 15/06 or 15/08, can we conclude all services must or do comply with the new version? What must be checked?
+3. When an external standard publishes a new edition, do internal standards automatically change versions and obligations?
+4. How does fixing a typo in a standard differ from editing a mandatory rule "must check permissions on all endpoints"? What records are needed?
+5. If v1.3 tests PASSED yet v2.0 adds API export rules, what new evidence must the team produce?
+6. Why doesn't upgrading Spring Boot or security libraries automatically prove compliance with a new security standard?
+7. Across 20 services—11 with pass evidence, 5 in progress, 2 with exceptions, 2 unassessed—what is the verified pass rate? Should the two exceptions be added to the pass rate?
+8. A team wants to "roll back" a standard to simplify rollout. Which decisions, impact assessments, and audit trails are required?
+9. Who holds authority to accept residual risk for an app missing the v2 deadline? What are the control owner's and reviewer's roles?
+10. Why is a conclusion `compliant=true` lacking revision, build, environment, and evidence weak?
+11. Should a superseded standard edition be deleted or retained for historical checks? Why?
+12. Which events should trigger a version review ahead of scheduled intervals?
 
-## 16. Tổng kết
+## 16. Summary
 
-**Quản lý phiên bản security standard** là quản lý **sự thay đổi của các yêu cầu bảo mật có tính bắt buộc** theo một quy trình có định danh, phân quyền, ngày hiệu lực, thời hạn chuyển tiếp và lịch sử quyết định rõ ràng. Để phiên bản mới tạo ra giá trị, tổ chức phải nối từng thay đổi với **rủi ro và policy**, xác định **control và test bị ảnh hưởng**, theo dõi **trạng thái áp dụng theo hệ thống** và thu thập **bằng chứng assurance đúng revision, build, môi trường và phạm vi**. Khi phát hiện chưa đạt, phải quản lý khắc phục, ngoại lệ và residual risk theo đúng thẩm quyền. Mục tiêu không phải nâng số phiên bản nhanh, mà là duy trì **một hệ thống tiêu chuẩn có thể truy vết, thực thi và kiểm chứng liên tục trong phát triển và vận hành**.
+**Security standard version management** governs **changes to mandatory security requirements** through a workflow with clear identifiers, authority, effective dates, transition deadlines, and decision history. For a new version to deliver value, organizations must link every change to **risks and policies**, identify **affected controls and tests**, track **per-system adoption**, and gather **assurance evidence matching the exact revision, build, environment, and scope**. When gaps appear, manage remediation, exceptions, and residual risk under proper authority. The objective is not bumping version numbers fast, but maintaining **a standard system that remains traceable, enforceable, and continuously verifiable across development and operations**.

@@ -1,133 +1,133 @@
-# Liên kết mục đích với trường dữ liệu
+# Mapping purposes to data fields
 
-> **Chương:** Giới hạn mục đích  
-> **Phạm vi:** Xác định và duy trì mối liên hệ giữa từng trường dữ liệu cá nhân với mục đích xử lý cụ thể trong toàn bộ vòng đời dữ liệu. Kết hợp nguyên tắc tối thiểu hóa, Privacy by Design, thông báo minh bạch, quản lý chia sẻ, lưu giữ, xóa dữ liệu, quyền của chủ thể và đánh giá tác động quyền riêng tư.
+> **Chapter:** Purpose Limitation  
+> **Scope:** Establishing and maintaining the link between each personal data field and specific processing purposes across the entire data lifecycle. Integrates data minimization, Privacy by Design, transparent notice, sharing management, retention, deletion, subject rights, and privacy impact assessment.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt **mục đích xử lý**, **trường dữ liệu**, **hoạt động xử lý**, **cơ sở xử lý phù hợp** và **nơi lưu trữ**.
-2. Xây dựng bảng ánh xạ **trường dữ liệu ↔ mục đích** có lý do cần thiết, nguồn, người chịu trách nhiệm, bên nhận, hạn lưu và biện pháp kiểm soát.
-3. Đánh giá một trường dùng cho nhiều mục đích mà không suy diễn rằng việc thu thập hợp lệ cho mục đích A cho phép dùng cho mọi mục đích khác.
-4. Thiết kế API và pipeline Java chỉ nhận, truyền, ghi log và xuất dữ liệu cần thiết cho từng thao tác.
-5. Kết nối mapping mục đích–trường với thông báo, lựa chọn của người dùng, quyền của chủ thể, cơ chế lưu giữ/xóa và quản trị thay đổi.
-6. Nhận diện trường hợp thiếu mục đích, mục đích quá mơ hồ, mục đích thay đổi và các dữ liệu suy luận chưa được ghi nhận.
+1. Distinguish **processing purpose**, **data field**, **processing activity**, **appropriate legal basis**, and **storage location**.
+2. Build a **data field ↔ purpose** mapping table containing necessity rationale, source, accountable owner, recipients, retention limit, and controls.
+3. Evaluate a field used for multiple purposes without assuming valid collection for purpose A permits use for every other purpose.
+4. Design Java APIs and pipelines that accept, transmit, log, and output only data necessary for each operation.
+5. Connect purpose–field mappings to notices, user choices, subject rights, retention/deletion mechanisms, and change management.
+6. Recognize missing purposes, overly vague purposes, purpose shifts, and unrecorded inferred data.
 
-## 1. Một trường có thể hợp lý trong luồng này nhưng không hợp lý trong luồng khác
+## 1. A field may be reasonable in one flow yet unreasonable in another
 
-Giả sử người dùng đăng ký nhận vé tham dự hội thảo. Hệ thống cần **email** để gửi vé và **mã sự kiện** để xác định buổi tham dự. Một nhóm khác muốn thu thêm ngày sinh, số điện thoại, địa chỉ nhà và vị trí GPS “để có dữ liệu phân tích sau này”.
+Suppose a user registers to receive a webinar ticket. The system needs **email** to send the ticket and **event ID** to identify the session. Another team wants to collect date of birth, phone number, home address, and GPS location "to have data for later analytics."
 
-Nếu chỉ hỏi “trường này có phải dữ liệu cá nhân không?”, nhóm đã bỏ qua câu hỏi quan trọng hơn: **“Mục đích cụ thể nào đòi hỏi trường này, và vì sao không thể hoàn thành mục đích bằng ít thông tin hơn?”**
+If teams only ask "is this field personal data?", they miss the more critical question: **"Which concrete purpose requires this field, and why can the purpose not be achieved with less information?"**
 
-Cùng một trường `email` còn có thể phục vụ nhiều hoạt động:
+Even the same `email` field can serve multiple activities:
 
-- Gửi vé điện tử và thông tin thay đổi lịch.
-- Xác minh một yêu cầu hỗ trợ liên quan đến đăng ký.
-- Gửi bản tin tiếp thị do người dùng lựa chọn riêng.
-- Liên kết với hồ sơ hành vi quảng cáo của bên thứ ba.
+- Sending e-tickets and schedule updates.
+- Verifying a support request tied to the registration.
+- Sending marketing newsletters specifically opted into by the user.
+- Linking with third-party advertising behavioral profiles.
 
-Bốn hoạt động có mục đích, căn cứ, kỳ vọng của người dùng, thời hạn và bên nhận khác nhau. **Có email để gửi vé không đồng nghĩa được phép dùng email để theo dõi quảng cáo.**
+Four activities differ in purpose, legal basis, user expectations, duration, and recipients. **Having an email to send tickets does not automatically permit using that email for ad tracking.**
 
-Liên kết mục đích với trường dữ liệu (purpose-to-field mapping) là phương pháp ghi rõ **trường nào được xử lý để phục vụ mục đích nào, trong phạm vi nào, bằng cơ chế và điều kiện gì**, để tránh thu thập thừa hoặc dùng dữ liệu vượt mục đích đã xác định.
+Purpose-to-field mapping is the method of explicitly documenting **which field is processed to serve which purpose, within what scope, by what mechanism, and under what conditions**, to avoid over-collection or using data beyond specified purposes.
 
-## 2. Các khái niệm nền tảng
+## 2. Foundational concepts
 
-| Khái niệm | Ý nghĩa thực hành | Ví dụ |
+| Concept | Practical meaning | Example |
 | --- | --- | --- |
-| **Mục đích xử lý (purpose)** | Kết quả nghiệp vụ cụ thể cần hoạt động xử lý dữ liệu | Gửi vé sự kiện đến địa chỉ đăng ký |
-| **Trường dữ liệu (field/attribute)** | Thuộc tính được thu thập, sinh ra hoặc suy luận về một người | `email`, `dateOfBirth`, `customerId`, `riskScore` |
-| **Hoạt động xử lý (processing activity)** | Cách dữ liệu được thu, ghi, sử dụng, chia sẻ, liên kết, lưu và xóa | Thu email ở API rồi gửi tới nhà cung cấp thư |
-| **Cơ sở xử lý phù hợp (lawful basis hoặc căn cứ tương ứng)** | Lý do hoặc điều kiện pháp lý cho phép hoạt động xử lý theo quy định áp dụng | Xử lý cần cho giao dịch, nghĩa vụ pháp lý, sự đồng ý khi áp dụng |
-| **Tính cần thiết (necessity)** | Mức độ không thể hoặc không hợp lý để đạt mục đích bằng ít dữ liệu hơn | Chỉ cần email để gửi vé, không cần ngày sinh |
-| **Giới hạn mục đích (purpose limitation)** | Chỉ xử lý theo mục đích xác định và quản lý chặt việc dùng cho mục đích khác | Dữ liệu giao dịch không tự động chuyển thành danh sách quảng cáo |
-| **Data lineage** | Đường đi và các biến đổi dữ liệu qua hệ thống | `registration.email` → queue → nhà cung cấp gửi thư |
-| **Retention/disposition** | Quy tắc thời hạn và xử lý dữ liệu khi hết cần thiết | Xóa bản ghi sau hạn đã phê duyệt nếu không còn nghĩa vụ khác |
+| **Processing purpose** | Concrete business outcome requiring data processing | Send event ticket to registered address |
+| **Data field (field/attribute)** | Attribute collected, generated, or inferred about a person | `email`, `dateOfBirth`, `customerId`, `riskScore` |
+| **Processing activity** | How data is collected, recorded, used, shared, linked, stored, and deleted | Receive email at API and send to mail provider |
+| **Appropriate legal basis** | Legal reason or condition permitting processing under applicable rules | Processing needed for transaction, legal duty, consent when applicable |
+| **Necessity** | Degree to which achieving the purpose with less data is impossible or unreasonable | Only email needed to send ticket, not birth date |
+| **Purpose limitation** | Processing only per specified purposes and tightly governing reuse for other purposes | Transaction data does not automatically turn into an ad list |
+| **Data lineage** | Data path and transformations across systems | `registration.email` → queue → mail provider |
+| **Retention/disposition** | Expiry rules and data handling once no longer needed | Delete records after approved limit if no other obligation applies |
 
-**Mục đích** và **cơ sở xử lý** phải được ghi nhận riêng. “Có consent” không trả lời đầy đủ “dữ liệu được dùng làm gì”; “phục vụ khách hàng” không tự tạo ra một cơ sở hợp lệ. Tùy loại hoạt động và quy định áp dụng, cơ sở xử lý có thể khác; không mặc định mọi hoạt động đều bắt buộc hoặc đều có thể dựa vào đồng ý.
+**Purpose** and **legal basis** must be documented separately. "Consent obtained" does not fully answer "what is data used for"; "serving customers" does not automatically create a valid basis. Depending on activity type and applicable rules, legal bases vary; do not assume every activity must or can rely on consent.
 
-Một mục đích rõ ràng phải đủ cụ thể để quyết định **dữ liệu nào cần, ai được xử lý, hành động nào được phép, thời hạn và tiêu chí kiểm chứng**. Các nhãn như “cải thiện trải nghiệm”, “vận hành doanh nghiệp”, “AI”, “phân tích tổng thể” thường cần phân rã thêm.
+A clear purpose must be concrete enough to decide **which data is needed, who may process it, which actions are permitted, duration, and verification criteria**. Labels like "improve experience," "business operations," "AI," or "overall analytics" usually require further decomposition.
 
-## 3. Ánh xạ mục đích–trường là một quan hệ nhiều–nhiều có điều kiện
+## 3. Purpose–field mapping is a conditional many-to-many relationship
 
-Một mục đích thường cần nhiều trường; một trường cũng có thể cần cho nhiều mục đích. Tuy nhiên, mỗi liên kết phải có **lý do và phạm vi riêng**.
+One purpose often needs multiple fields; one field may also be needed for multiple purposes. However, each link must have its **own rationale and scope**.
 
 ```mermaid
 flowchart LR
-    P1[Mục đích A: Gửi vé] --> E[Email]
-    P1 --> ID[Mã sự kiện]
-    P2[Mục đích B: Gửi bản tin] --> E
-    P3[Mục đích C: Thống kê số vé] --> ID
-    P3 --> COUNT[Số lượng tổng hợp]
-    P4[Mục đích D: Gửi SMS theo lựa chọn] --> PHONE[Số điện thoại]
-    SRC[Người đăng ký] --> FORM[Biểu mẫu]
+    P1[Purpose A: Send ticket] --> E[Email]
+    P1 --> ID[Event ID]
+    P2[Purpose B: Send newsletter] --> E
+    P3[Purpose C: Ticket statistics] --> ID
+    P3 --> COUNT[Aggregate count]
+    P4[Purpose D: Optional SMS] --> PHONE[Phone number]
+    SRC[Registrant] --> FORM[Form]
     FORM --> E
     FORM --> ID
-    FORM -.->|Chỉ khi chọn SMS| PHONE
+    FORM -.->|Only when SMS chosen| PHONE
 ```
 
-Sơ đồ trên cho thấy:
+The diagram shows:
 
-- `email` xuất hiện ở hai mục đích nhưng quyền sử dụng **không tự động đồng nhất**.
-- `phone` chỉ có lý do khi người dùng chọn thông báo SMS (và đáp ứng những điều kiện xử lý liên quan).
-- Thống kê có thể dùng **số lượng tổng hợp**, không cần kéo toàn bộ email sang kho phân tích.
-- Mỗi đường nối nên đi kèm thông tin về **cơ sở xử lý, bên nhận, hạn lưu và người chịu trách nhiệm**, thay vì chỉ đánh dấu “có/không”.
+- `email` appears in two purposes, yet usage permissions **are not automatically identical**.
+- `phone` is justified only when the user opts for SMS alerts (and related processing conditions are met).
+- Statistics can use **aggregate counts**, without pulling all emails into the analytics warehouse.
+- Each edge should carry info on **legal basis, recipients, retention limits, and accountable owners**, rather than merely marking "yes/no."
 
-### 3.1. Đừng nhầm khả năng dùng dữ liệu với nhu cầu cần dữ liệu
+### 3.1. Do not confuse data usefulness with data necessity
 
-Một trường có thể *hữu ích* cho bộ phận kinh doanh nhưng không *cần thiết* cho mục đích đã công bố.
+A field may be *useful* to the business yet not *necessary* for the disclosed purpose.
 
-Ví dụ: số điện thoại có thể giúp liên hệ người đăng ký nhanh hơn, nhưng nếu sản phẩm cam kết gửi vé qua email và có kênh email hỗ trợ, số điện thoại có thể chỉ là thông tin tùy chọn hoặc hoàn toàn không cần thiết. Phải đánh giá phương án ít xâm lấn hơn trước khi đánh dấu “required”.
+For example, a phone number might help reach registrants faster, yet if the product promises email ticket delivery and has an email support channel, phone number may be optional or completely unnecessary. Evaluate less intrusive alternatives before marking "required."
 
-### 3.2. Xem xét cả dữ liệu do hệ thống tự sinh
+### 3.2. Account for system-generated data as well
 
-Nhiều nhóm chỉ ánh xạ các trường trong biểu mẫu, bỏ quên:
+Many teams map only form fields while overlooking:
 
-- `userId`, `deviceId`, cookie ID, địa chỉ IP và mã session.
-- Nhật ký truy cập và dấu thời gian gắn với người dùng.
-- Điểm số rủi ro, phân khúc người dùng, mức thu nhập dự đoán, vị trí suy luận.
-- Kết quả ghép dữ liệu từ nhiều dịch vụ hoặc bên thứ ba.
-- Metadata của hồ sơ hỗ trợ và dữ liệu chứa trong thông điệp queue.
+- `userId`, `deviceId`, cookie ID, IP address, and session IDs.
+- Access logs and timestamps tied to users.
+- Risk scores, user segments, predicted income brackets, inferred locations.
+- Results joined across multiple services or third parties.
+- Support record metadata and data inside queue messages.
 
-Dữ liệu không có họ tên vẫn có thể là dữ liệu cá nhân nếu liên kết được với chủ thể. **Băm email** hoặc thay tên bằng UUID không tự động tạo dữ liệu ẩn danh.
+Data without full names can still be personal data if linkable to a subject. **Hashing emails** or replacing names with UUIDs does not automatically create anonymous data.
 
-## 4. Thiết kế bảng mapping đủ để ra quyết định
+## 4. Designing a mapping table sufficient for decision-making
 
-Để mapping có giá trị vận hành, không chỉ lập bảng hai cột `field` và `purpose`. Mỗi hàng nên đại diện một quan hệ **trường–mục đích–hoạt động xử lý**, hoặc một nhóm trường có đặc tính và kiểm soát giống nhau.
+For a mapping to have operational value, do not build a mere two-column `field` and `purpose` table. Each row should represent a **field–purpose–processing activity** relationship, or a field group sharing identical characteristics and controls.
 
-### 4.1. Các thuộc tính cần xem xét
+### 4.1. Attributes to consider
 
-| Nhóm thông tin | Trường metadata gợi ý | Câu hỏi kiểm chứng |
+| Information group | Suggested metadata fields | Verification questions |
 | --- | --- | --- |
-| Định danh | `field_id`, `dataset_id`, `source` | Trường chính xác nằm ở đâu và có tên/biến thể nào? |
-| Mục đích | `purpose_id`, `purpose_description` | Vì sao xử lý trường này? |
-| Vai trò trong mục đích | `necessity`, `justification`, `alternative` | Bắt buộc, tùy chọn hay chỉ là tiện ích? Có cách ít dữ liệu hơn không? |
-| Căn cứ và thông báo | `processing_basis`, `notice_reference` | Điều kiện xử lý và thông báo nào liên quan? |
-| Hành động | `permitted_operations` | Có thể thu, đọc, liên kết, xuất, chuyển giao, lưu hay xóa? |
-| Người/bên nhận | `authorized_roles`, `recipients` | Ai thực sự cần trường này trong từng hoạt động? |
-| Vòng đời | `retention_trigger`, `retention_rule`, `deletion_path` | Khi nào bắt đầu tính hạn? Xóa/giảm dữ liệu ở đâu? |
-| Trách nhiệm | `accountable_owner`, `custodian` | Ai phê duyệt mục đích và ai triển khai kiểm soát? |
-| Rủi ro | `sensitivity`, `pia_reference`, `review_status` | Trường có thể gây hại hoặc liên kết nhạy cảm không? |
-| Thay đổi | `version`, `reviewed_at`, `change_ticket` | Mapping còn đúng với code và hệ thống thực tế không? |
+| Identification | `field_id`, `dataset_id`, `source` | Exactly where is the field located and what aliases/variants exist? |
+| Purpose | `purpose_id`, `purpose_description` | Why is this field processed? |
+| Role in purpose | `necessity`, `justification`, `alternative` | Mandatory, conditional, or mere convenience? Is a lower-data way possible? |
+| Basis and notice | `processing_basis`, `notice_reference` | Which processing conditions and notices apply? |
+| Operations | `permitted_operations` | Can it be collected, read, linked, exported, transferred, stored, or deleted? |
+| Accessors/recipients | `authorized_roles`, `recipients` | Who truly needs this field in each activity? |
+| Lifecycle | `retention_trigger`, `retention_rule`, `deletion_path` | When does retention start? Where is data deleted/minimized? |
+| Accountability | `accountable_owner`, `custodian` | Who approves the purpose and who implements controls? |
+| Risk | `sensitivity`, `pia_reference`, `review_status` | Can the field cause harm or sensitive linkage? |
+| Change | `version`, `reviewed_at`, `change_ticket` | Does the mapping still match live code and actual systems? |
 
-Cần có các giá trị trạng thái như `DRAFT`, `UNDER_REVIEW`, `APPROVED`, `RETIRED`. Một bản ghi mapping chưa xác định được mục đích hoặc chưa có người chịu trách nhiệm **không nên được xem là phê duyệt chỉ vì đã có hàng trong catalog**.
+Include status values such as `DRAFT`, `UNDER_REVIEW`, `APPROVED`, `RETIRED`. A mapping record lacking a defined purpose or accountable owner **should not be treated as approved merely because a catalog row exists**.
 
-### 4.2. Ma trận áp dụng cho dịch vụ đăng ký sự kiện
+### 4.2. Matrix applied to an event registration service
 
-| Trường | Gửi vé | SMS tùy chọn | Bản tin tùy chọn | Thống kê đăng ký | Nhận xét |
+| Field | Ticket delivery | Optional SMS | Optional newsletter | Registration stats | Notes |
 | --- | --- | --- | --- | --- | --- |
-| `eventId` | Cần | Cần khi thông báo về sự kiện | Không nhất thiết | Có thể dùng để đếm | Trường nghiệp vụ, có thể liên kết cá nhân với mã đăng ký |
-| `email` | Cần | Không cần nếu kênh chỉ SMS | Cần nếu gửi bản tin qua email | Không cần cho số đếm | Mỗi mục đích có điều kiện sử dụng riêng |
-| `phone` | Không cần | Chỉ khi chọn SMS và hợp lệ theo cơ sở áp dụng | Không cần cho bản tin email | Không cần | Không hỏi bắt buộc với người chỉ nhận vé email |
-| `registrationId` | Cần để đối chiếu | Có thể cần cho nội bộ | Không cần | Không cần nếu chỉ đếm | Mã có thể liên kết về người đăng ký |
-| `dateOfBirth` | Không có lý do trong ví dụ | Không cần | Không cần | Không cần | Loại khỏi schema đăng ký |
-| `gpsLocation` | Không cần | Không cần | Không cần | Không cần | Không thu thập hoặc gửi vào analytics |
-| `newsletterChoice` | Không cần cho vé | Không cần | Có thể cần để quản lý lựa chọn | Không cần | Tách luồng preference, thông báo và bằng chứng |
-| `ticketCount` tổng hợp | Không cần cho từng vé | Không cần | Không cần | Đủ để tính báo cáo | Ưu tiên dữ liệu tổng hợp khi có thể |
+| `eventId` | Needed | Needed when notifying about event | Not necessarily | Usable for counting | Business field; can link individual with registration ID |
+| `email` | Needed | Not needed if SMS-only channel | Needed if sending email newsletter | Not needed for counts | Each purpose has distinct usage conditions |
+| `phone` | Not needed | Only when SMS chosen and valid under applicable basis | Not needed for email newsletter | Not needed | Do not require from people only getting email tickets |
+| `registrationId` | Needed for reconciliation | May be needed internally | Not needed | Not needed if counting only | ID can link back to registrant |
+| `dateOfBirth` | No rationale in example | Not needed | Not needed | Not needed | Drop from registration schema |
+| `gpsLocation` | Not needed | Not needed | Not needed | Not needed | Do not collect or send to analytics |
+| `newsletterChoice` | Not needed for tickets | Not needed | May be needed to manage choice | Not needed | Separate preference, notice, and evidence flows |
+| Aggregate `ticketCount` | Not needed per ticket | Not needed | Not needed | Sufficient for reporting | Prefer aggregate data whenever possible |
 
-Các kết luận “cần” ở bảng chỉ đúng với **phạm vi tính năng giả định**; trong hệ thống thực tế, nhóm phải xác định thêm quy định áp dụng, nhu cầu nghiệp vụ thật và ngoại lệ.
+"Needed" conclusions in the table apply only to the **assumed feature scope**; in a real system, teams must also determine applicable rules, true business needs, and exceptions.
 
-### 4.3. Ví dụ một hàng mapping đầy đủ
+### 4.3. Example of a complete mapping row
 
 ```yaml
 mapping_id: event-email-to-ticket-delivery-v1
@@ -156,101 +156,101 @@ review_status: APPROVED
 policy_version: 1
 ```
 
-Tất cả mã và tên chính sách chỉ là ví dụ. **`processing_basis` là placeholder** phải được thay bằng kết luận thực tế từ bộ phận có thẩm quyền; không thể coi bản ghi này đã xác nhận sự phù hợp pháp lý.
+All IDs and policy names are examples only. **`processing_basis` is a placeholder** that must be replaced by an actual conclusion from the authorized department; this record cannot be treated as confirming legal compliance.
 
-## 5. Quy trình bảy bước để gắn mục đích với trường dữ liệu
+## 5. Seven-step process to map purposes to data fields
 
-### Bước 1 — Liệt kê các hoạt động xử lý và mục đích cụ thể
+### Step 1 — List concrete processing activities and purposes
 
-Hãy bắt đầu bằng các việc hệ thống thực hiện, ví dụ:
+Start with what the system performs, for example:
 
-- `deliver_event_ticket`: gửi vé và các thay đổi liên quan tới đăng ký.
-- `send_optional_sms`: gửi SMS khi người dùng chọn tính năng thông báo qua điện thoại.
-- `send_newsletter`: gửi bản tin nếu có căn cứ/lựa chọn phù hợp.
-- `count_event_registrations`: thống kê số lượt đăng ký theo sự kiện.
+- `deliver_event_ticket`: send tickets and changes related to registration.
+- `send_optional_sms`: send SMS when the user selects phone notifications.
+- `send_newsletter`: send newsletters if appropriate basis/choices exist.
+- `count_event_registrations`: tally registration counts by event.
 
-Đối với mỗi mục đích, mô tả **đầu ra**, nhóm người bị ảnh hưởng, căn cứ dự kiến, điều kiện và giới hạn. Không gộp ba mục đích khác nhau thành `improve_user_experience`.
+For each purpose, describe **outputs**, affected groups, intended basis, conditions, and boundaries. Do not lump three distinct purposes into `improve_user_experience`.
 
-### Bước 2 — Khám phá các trường đang tồn tại
+### Step 2 — Discover existing fields
 
-Đối chiếu **thiết kế và vận hành thực tế**:
+Cross-check **design and live operations**:
 
-- API request và response, các biểu mẫu trên web/mobile.
-- Entity và migration của database, cache, search index, analytics warehouse.
-- Event schema, queue, retry, dead-letter queue và file xuất.
-- Access log, tracing, exception reporting, monitoring/telemetry.
-- Dữ liệu tại nhà cung cấp, đối tác và bản backup.
-- Thuộc tính suy luận được sinh bởi job hoặc mô hình phân tích.
+- API requests and responses, web/mobile forms.
+- Database entities and migrations, caches, search indexes, analytics warehouses.
+- Event schemas, queues, retries, dead-letter queues, and exported files.
+- Access logs, tracing, exception reporting, monitoring/telemetry.
+- Data at vendors, partners, and backups.
+- Inferred attributes generated by jobs or analytics models.
 
-Lưu ý: `String userId` cũng có thể là dữ liệu cá nhân; loại trường không đủ để kết luận. Cần xem khả năng kết hợp và bối cảnh.
+Note: `String userId` can also be personal data; field type alone is insufficient to conclude otherwise. Examine linkability and context.
 
-### Bước 3 — Đặt mỗi trường cạnh mục đích thực tế
+### Step 3 — Place each field next to actual purposes
 
-Với từng liên kết, yêu cầu owner trả lời:
+For each link, require the owner to answer:
 
-1. Không có trường này, mục đích còn thực hiện được không?
-2. Có thể dùng thông tin ít chính xác, ít chi tiết hoặc tổng hợp không?
-3. Có nên để người dùng chủ động cung cấp chỉ khi sử dụng chức năng tùy chọn?
-4. Ai được phép nhận trường này và ở thời điểm nào?
-5. Sử dụng cho mục đích nào đã được giải thích cho chủ thể?
-6. Dữ liệu cần tồn tại bao lâu và trong những hệ thống nào?
+1. Without this field, can the purpose still be fulfilled?
+2. Can less precise, less detailed, or aggregate information be used?
+3. Should the user actively provide it only when using an optional feature?
+4. Who is permitted to receive this field and when?
+5. Which purpose-scoped use has been explained to the subject?
+6. How long does the data need to exist and in which systems?
 
-Nếu không chứng minh được nhu cầu, đánh dấu **`UNJUSTIFIED` hoặc `REMOVE_CANDIDATE`** để loại bỏ hoặc xem xét, không tự điền mục đích “chung”.
+If necessity cannot be proven, mark **`UNJUSTIFIED` or `REMOVE_CANDIDATE`** for removal or review, rather than filling in a "generic" purpose.
 
-### Bước 4 — Phân loại mối liên hệ và quyết định
+### Step 4 — Classify relationships and decisions
 
-Có thể dùng các loại sau:
+Categories such as these can be used:
 
-| Phân loại | Ý nghĩa | Hành động |
+| Classification | Meaning | Action |
 | --- | --- | --- |
-| **Required** | Cần cho mục đích được xác định | Chỉ thu đủ trường, giới hạn người nhận và hạn lưu |
-| **Conditionally required** | Chỉ cần nếu người dùng chọn một nhánh cụ thể | Thu theo thời điểm, không yêu cầu với mọi người |
-| **Optional with reviewed purpose** | Mục đích phụ được xem xét, người dùng có lựa chọn phù hợp khi áp dụng | Tách thông báo/căn cứ và trạng thái lựa chọn |
-| **Derived/aggregated alternative** | Có thể thay dữ liệu gốc bằng dữ liệu giảm chi tiết | Ưu tiên số liệu tổng hợp hoặc biến đổi phù hợp |
-| **Not necessary** | Không cần để đạt mục đích | Không thu, không sao chép hoặc lên kế hoạch xóa |
-| **Pending review** | Chưa có đủ căn cứ đánh giá | Chưa mở thêm thu thập/chia sẻ cho mục đích mới |
+| **Required** | Needed for specified purpose | Collect only sufficient fields; restrict recipients and retention |
+| **Conditionally required** | Needed only if user picks a specific branch | Collect on demand; do not require from everyone |
+| **Optional with reviewed purpose** | Secondary purpose reviewed; user has appropriate choice where applicable | Separate notice/basis and choice state |
+| **Derived/aggregated alternative** | Raw data can be replaced with reduced-granularity data | Prefer aggregate metrics or appropriate transformation |
+| **Not necessary** | Unneeded to achieve purpose | Do not collect, do not copy, or plan deletion |
+| **Pending review** | Insufficient basis for evaluation | Do not open additional collection/sharing for new purpose |
 
-Tên nhãn có thể thay đổi theo tổ chức. Điều quan trọng là **quyết định cụ thể và người chịu trách nhiệm**, thay vì chỉ lưu checkbox.
+Label names may vary by organization. What matters is **concrete decisions and accountable owners**, rather than merely saving checkboxes.
 
-### Bước 5 — Gắn điều kiện xử lý, thông báo và quyền
+### Step 5 — Attach processing conditions, notices, and rights
 
-Mapping phải tham chiếu đúng **cơ sở xử lý, nội dung thông báo và cơ chế kiểm soát** theo từng mục đích. Ví dụ, khi việc gửi bản tin dựa vào đồng ý, phải quản lý sự đồng ý và rút lại theo phạm vi phù hợp; còn gửi vé giao dịch có thể có căn cứ khác tùy bối cảnh.
+Mappings must reference exact **legal bases, notice copy, and control mechanisms** per purpose. For instance, when sending newsletters relies on consent, consent and withdrawal must be managed within appropriate scope; transactional ticket delivery may have another basis depending on context.
 
-Không được:
+Do not:
 
-- Dùng một checkbox “Tôi đồng ý tất cả” để hợp nhất các mục đích độc lập nếu không đáp ứng yêu cầu áp dụng.
-- Coi người dùng nhập email trong một giao dịch là chấp thuận mọi hoạt động phân tích, tiếp thị hoặc chia sẻ tiếp.
-- Suy diễn rằng việc một cơ sở dữ liệu đã có trường đó thì mọi dịch vụ nội bộ đều có quyền sử dụng.
+- Use a single "I agree to everything" checkbox to merge independent purposes if it fails applicable requirements.
+- Treat entering an email in a transaction as agreeing to all analytics, marketing, or onward sharing.
+- Infer that because a database already holds a field, every internal service has the right to use it.
 
-### Bước 6 — Liên kết các luồng xuống và lịch xóa
+### Step 6 — Link downstream flows and deletion schedules
 
-Xác định `field` đi qua những **data flow** nào: API → database → queue → bên gửi thư → backup. Mỗi bên nhận chỉ được xử lý trong phạm vi cần thiết; các bản sao trong log, cache và analytics vẫn cần được kiểm kê.
+Identify which **data flows** a `field` traverses: API → database → queue → mail sender → backup. Each recipient may process only within necessary bounds; copies in logs, caches, and analytics still require inventorying.
 
-Quy tắc lưu giữ nên được mô tả theo **mục đích và tập trường**. Nếu email cần giữ lâu hơn cho mục đích có nghĩa vụ độc lập, không vì thế giữ nguyên toàn bộ lịch sử GPS, token, thuộc tính quảng cáo và nội dung hỗ trợ cùng thời hạn.
+Retention rules should be described per **purpose and field set**. If email needs longer retention for a purpose with an independent obligation, do not automatically retain full GPS history, tokens, ad attributes, and support transcripts for that same duration.
 
-### Bước 7 — Xác nhận owner, rà soát và cập nhật khi thay đổi
+### Step 7 — Confirm owners, review, and update upon change
 
-Owner nghiệp vụ xác nhận nhu cầu; Privacy/Legal tư vấn căn cứ và quyền; kỹ thuật xác minh API, kho và luồng dữ liệu; Security đánh giá kiểm soát liên quan. Mapping chỉ đáng tin khi phản ánh **code đang chạy và dữ liệu thực sự đang chuyển**, không chỉ sơ đồ lúc thiết kế.
+Business owners confirm necessity; Privacy/Legal advises on basis and rights; engineering verifies APIs, stores, and data flows; Security evaluates related controls. Mappings are trustworthy only when reflecting **running code and actual transmitted data**, not merely initial design diagrams.
 
-Các sự kiện cần rà soát lại gồm: thêm field, đổi purpose, thêm consumer, thêm SDK, thay retention, thêm chức năng suy luận, thêm đối tác, thay địa điểm lưu hoặc mở rộng nhóm chủ thể.
+Events requiring re-review include: adding fields, changing purposes, adding consumers, adding SDKs, changing retention, adding inference features, adding partners, changing storage regions, or expanding subject groups.
 
-## 6. Cùng một trường dùng cho nhiều mục đích: kiểm soát theo từng hoạt động
+## 6. Same field used for multiple purposes: per-activity controls
 
-Một email có thể xuất hiện trong cả giao dịch và tiếp thị. Đây không nhất thiết là vấn đề nếu mỗi hoạt động được đánh giá và kiểm soát phù hợp; vấn đề xảy ra khi hệ thống **không biết ranh giới** giữa các mục đích.
+One email can appear in both transactions and marketing. This is not necessarily an issue if each activity is appropriately evaluated and controlled; problems happen when the system **does not know the boundary** between purposes.
 
-| Khía cạnh | Gửi vé giao dịch | Bản tin tiếp thị tùy chọn |
+| Aspect | Transactional ticket delivery | Optional marketing newsletter |
 | --- | --- | --- |
-| Mục đích | Cung cấp vé đã đăng ký | Gửi nội dung tiếp thị theo phạm vi phù hợp |
-| Trigger | Người dùng thực hiện đăng ký | Đáp ứng điều kiện xử lý bản tin riêng |
-| Trường cần | Email + mã vé/sự kiện thích hợp | Email + metadata lựa chọn hoặc căn cứ cần thiết |
-| Bên nhận | Nhà cung cấp gửi vé trong phạm vi hợp đồng | Đơn vị gửi bản tin được phê duyệt |
-| Dữ liệu không cần | Ngày sinh, GPS | Lịch sử đơn hàng chi tiết nếu chỉ gửi bản tin chung |
-| Lưu giữ | Theo mục đích giao dịch và nghĩa vụ áp dụng | Theo mục đích và trạng thái lựa chọn/căn cứ áp dụng |
-| Ngừng xử lý | Hết mục đích và căn cứ lưu giữ | Rút đồng ý hoặc điều kiện chấm dứt khác khi áp dụng |
+| Purpose | Deliver registered ticket | Send marketing content within appropriate scope |
+| Trigger | User completes registration | Separate newsletter processing conditions met |
+| Needed fields | Email + appropriate ticket/event ID | Email + choice metadata or necessary basis |
+| Recipients | Ticket-sending vendor under contract | Approved newsletter sender |
+| Unneeded data | Date of birth, GPS | Detailed order history if only sending general newsletters |
+| Retention | Per transaction purpose and applicable duties | Per purpose and applicable choice/basis status |
+| Stopping processing | End of purpose and retention basis | Consent withdrawal or other termination condition when applicable |
 
-### 6.1. Không dùng `consent=true` như giấy phép chung
+### 6.1. Do not use `consent=true` as a blanket license
 
-Ví dụ cấu trúc dữ liệu chỉ lưu:
+Example data structure storing only:
 
 ```json
 {
@@ -259,9 +259,9 @@ Ví dụ cấu trúc dữ liệu chỉ lưu:
 }
 ```
 
-Giá trị này không cho biết người dùng đã đồng ý **mục đích nào, phiên bản thông báo nào, thời điểm và phạm vi nào**. Nếu hoạt động dựa vào đồng ý, cần quản lý các thuộc tính phù hợp và có cơ chế thay đổi/rút lại.
+This value does not indicate **which purpose, which notice version, when, or what scope** the user agreed to. If an activity relies on consent, appropriate attributes and a change/withdrawal mechanism must be managed.
 
-Một mô hình rõ mục đích hơn:
+A more purpose-explicit model:
 
 ```json
 {
@@ -277,30 +277,30 @@ Một mô hình rõ mục đích hơn:
 }
 ```
 
-Ví dụ chỉ mô tả dữ liệu cần cân nhắc, **chưa phải triển khai đầy đủ bằng chứng đồng ý**, và không khẳng định mọi cơ sở xử lý đều cần mẫu này. `recordedAt` có định dạng thời gian UTC; giá trị ngày giờ mang tính minh họa.
+This example only illustrates data to consider, **not a complete consent-evidence implementation**, nor does it assert every legal basis requires this pattern. `recordedAt` uses UTC format; date/time values are illustrative.
 
-### 6.2. Dữ liệu dùng lại cho mục đích mới
+### 6.2. Data reused for a new purpose
 
-Giả sử dữ liệu email gửi vé được đưa vào công cụ “tìm khách hàng tương tự” của nền tảng quảng cáo. Ngay cả khi nền tảng chỉ nhận email đã băm, hoạt động này có thể vẫn xử lý dữ liệu cá nhân, vì email băm có thể được đối chiếu/liên kết.
+Suppose ticket-delivery emails are fed into an ad platform's "lookalike audience" tool. Even if the platform only receives hashed emails, this activity may still process personal data because hashed emails can be matched/linked.
 
-Trước khi triển khai, cần:
+Before deployment:
 
-1. Xác định **mục đích mới** và hiệu quả mong đợi.
-2. Xem căn cứ xử lý, tính phù hợp của việc dùng tiếp, thông báo và quyền có liên quan.
-3. Kiểm tra khả năng dùng thống kê tổng hợp thay cho định danh cá nhân.
-4. Đánh giá nhà cung cấp, dòng dữ liệu, nguy cơ ghép hồ sơ và tác động đến chủ thể.
-5. Cập nhật mapping trường–mục đích, hợp đồng, hạn lưu, danh sách bên nhận và PIA/DPIA khi cần.
-6. Chỉ cho phép pipeline chuyển dữ liệu khi đã hoàn tất phê duyệt cần thiết.
+1. Identify the **new purpose** and expected effectiveness.
+2. Check legal basis, suitability of further use, notices, and related rights.
+3. Check whether aggregate statistics can replace individual identification.
+4. Evaluate vendor, data flows, profile-joining risks, and impact on subjects.
+5. Update field–purpose mapping, contracts, retention limits, recipient lists, and PIA/DPIA when needed.
+6. Allow pipelines to transfer data only once required approvals are completed.
 
-**Thay đổi mục đích cần đánh giá trước khi dữ liệu bắt đầu được dùng theo cách mới.** Chỉnh một dòng notice sau khi job đã chạy không thay thế được các điều kiện xử lý phải đáp ứng từ trước.
+**Purpose changes require assessment before data begins being used in the new way.** Editing a line in a notice after a job has run does not substitute for processing conditions that had to be met beforehand.
 
-## 7. Minh họa bằng Spring Boot/Java: chỉ nhận và dùng trường đúng mục đích
+## 7. Spring Boot/Java illustration: accepting and using only purpose-scoped fields
 
-**Bối cảnh:** API đăng ký hội thảo nhận `eventId` và `email` để gửi vé. Người dùng có thể chọn SMS, khi đó cần `phone`; bản tin tiếp thị là một luồng riêng.
+**Context:** A webinar registration API accepts `eventId` and `email` to deliver tickets. Users can opt into SMS, in which case `phone` is needed; marketing newsletters are a separate flow.
 
-### 7.1. DTO gắn với hoạt động đăng ký
+### 7.1. DTO bound to the registration activity
 
-Ví dụ Java 17, Spring Boot và Jakarta Bean Validation:
+Java 17, Spring Boot, and Jakarta Bean Validation example:
 
 ```java
 import jakarta.validation.constraints.Email;
@@ -314,9 +314,9 @@ public record TicketRegistrationRequest(
 ) {}
 ```
 
-DTO không có trường `dateOfBirth`, `homeAddress` hay `gpsLocation`. Tuy nhiên, `phone` chỉ hợp lý **khi SMS được lựa chọn**, nên cần validation theo điều kiện và cấu hình xử lý trường JSON không khai báo.
+The DTO omits `dateOfBirth`, `homeAddress`, and `gpsLocation`. However, `phone` is justified **only when SMS is selected**, so conditional validation and configuration for undeclared JSON fields are required.
 
-Ví dụ validator mức service, giản lược để minh họa logic:
+Service-level validator example, simplified to illustrate logic:
 
 ```java
 public final class RegistrationFieldsValidator {
@@ -327,20 +327,20 @@ public final class RegistrationFieldsValidator {
 
         if (input.smsRequested() && !hasPhone) {
             throw new IllegalArgumentException(
-                    "Số điện thoại cần thiết khi chọn SMS");
+                    "Phone number is required when SMS is selected");
         }
 
         if (!input.smsRequested() && hasPhone) {
             throw new IllegalArgumentException(
-                    "Không gửi số điện thoại khi không chọn SMS");
+                    "Do not send phone number when SMS is not selected");
         }
     }
 }
 ```
 
-Ở môi trường thật, phải bổ sung chuẩn hóa và kiểm tra định dạng số, giới hạn độ dài, cơ chế bảo vệ lỗi đầu ra và kiểm thử; tránh ghi `input` nguyên vẹn vào log. Trường không khai báo trong JSON có được từ chối hay bị bỏ qua còn tùy cấu hình Jackson: nếu cần hợp đồng chặt, bật `FAIL_ON_UNKNOWN_PROPERTIES` ở ngữ cảnh phù hợp.
+In production, add phone normalization and format validation, length limits, output error protections, and tests; avoid logging full `input`. Whether undeclared JSON fields are rejected or ignored depends on Jackson configuration: for strict contracts, enable `FAIL_ON_UNKNOWN_PROPERTIES` in appropriate contexts.
 
-### 7.2. Service gọi đúng consumer của từng mục đích
+### 7.2. Service calling only the consumer for each purpose
 
 ```java
 import java.util.UUID;
@@ -351,7 +351,7 @@ public final class TicketRegistrationService {
     private final TicketEmailSender emailSender;
     private final OptionalSmsSender smsSender;
 
-    // Constructor/transaction coordination được lược bớt.
+    // Constructor/transaction coordination omitted.
     public UUID register(TicketRegistrationRequest input) {
         RegistrationFieldsValidator.validate(input);
 
@@ -370,26 +370,26 @@ public final class TicketRegistrationService {
 }
 ```
 
-`TicketRepository`, `TicketEmailSender` và `OptionalSmsSender` là các giao diện nghiệp vụ minh họa, không phải API có sẵn của Spring.
+`TicketRepository`, `TicketEmailSender`, and `OptionalSmsSender` are illustrative business interfaces, not built-in Spring APIs.
 
-Các nguyên tắc thể hiện trong ví dụ:
+Principles demonstrated in the example:
 
-- **Mapping theo đường đi:** `email` chỉ đi tới kho vé và sender email; `phone` chỉ tới sender SMS nếu người dùng chọn.
-- **Không phát tán nguyên request:** không truyền `TicketRegistrationRequest` cho nhà cung cấp hoặc hệ thống phân tích.
-- **Không gộp bản tin tiếp thị:** chức năng tiếp thị cần mục đích, điều kiện xử lý, thông báo và dịch vụ preference riêng.
-- **Giới hạn lưu dữ liệu phụ:** nếu SMS chỉ cần gửi một lần và không cần lưu phone lâu dài, cần thiết kế xóa/giảm thông tin theo nhu cầu và nghĩa vụ thực tế.
-- **Bảo vệ kỹ thuật:** kiểm soát quyền, xác thực khi cần, chống lạm dụng, quản lý retry/outbox, mã hóa thích hợp và tránh log PII là các yêu cầu bổ sung cho triển khai sản xuất.
+- **Path-scoped mapping:** `email` goes only to the ticket store and email sender; `phone` goes only to the SMS sender if selected by the user.
+- **No full-request broadcasting:** do not pass `TicketRegistrationRequest` to vendors or analytics systems.
+- **No bundling marketing newsletters:** marketing requires a separate purpose, processing conditions, notice, and preference service.
+- **Limit secondary data retention:** if SMS is one-time and storing `phone` long-term is unneeded, design deletion/reduction per actual needs and obligations.
+- **Technical protections:** authorization, authentication when needed, abuse prevention, retry/outbox management, appropriate encryption, and avoiding PII logging are additional production requirements.
 
-### 7.3. Tạo event phân tích bằng allowlist
+### 7.3. Creating analytics events via an allowlist
 
-Sai lầm:
+Mistake:
 
 ```java
-// Phản ví dụ: đẩy toàn bộ hồ sơ sang analytics.
+// Anti-pattern: pushing entire record to analytics.
 analytics.send("registration_completed", registrationEntity);
 ```
 
-Khi mục đích chỉ là đếm số đăng ký theo sự kiện, dùng dữ liệu phù hợp:
+When the purpose is solely counting registrations by event, use appropriate data:
 
 ```java
 import java.time.LocalDate;
@@ -405,11 +405,11 @@ public RegistrationMetric toMetric(
 }
 ```
 
-Kết quả không chứa email, số điện thoại hay UUID người tham dự. Cần tiếp tục xem xét khả năng suy ra cá nhân qua nhóm sự kiện rất nhỏ, thời gian chính xác hoặc việc ghép với dữ liệu khác trước khi công bố/thống kê.
+The output contains no email, phone number, or attendee UUID. One must still examine the ability to infer individuals via very small event groups, exact timestamps, or joining with other data prior to publishing/reporting.
 
-### 7.4. Đầu ra API cũng cần mapping mục đích–trường
+### 7.4. API outputs also need purpose–field mapping
 
-Không nên trả toàn bộ JPA entity cho mọi màn hình. Ví dụ trang kết quả đăng ký chỉ cần một định danh giao dịch:
+Do not return full JPA entities for every screen. For example, a registration confirmation page needs only a transaction identifier:
 
 ```java
 import java.util.UUID;
@@ -417,13 +417,13 @@ import java.util.UUID;
 public record RegistrationResponse(UUID registrationId) {}
 ```
 
-Khi có API cho nhân viên hỗ trợ, mục đích và quyền khác có thể cho phép xem thêm email trong một số trường hợp. DTO cho hỗ trợ cần danh sách trường riêng và **kiểm tra quyền theo đối tượng/trường**. Không chỉ dựa vào `@JsonIgnore` vì trường vẫn có thể bị xuất qua log, query thủ công, event bus hoặc kênh khác.
+When an API serves support staff, different purposes and permissions may allow viewing email in certain cases. Support DTOs need a separate field list and **record/field-level permission checks**. Do not rely solely on `@JsonIgnore`, as fields can still leak via logs, manual queries, event buses, or other channels.
 
-## 8. Mô hình hóa mapping trong data catalog hoặc database
+## 8. Modeling mappings in a data catalog or database
 
-Một tổ chức có thể quản lý quan hệ này trong data catalog; với hệ thống nhỏ, có thể bắt đầu bằng bảng có kiểm soát phiên bản. Điều quan trọng là **mô tả hoạt động xử lý**, không chỉ định danh cột.
+An organization can manage these relationships in a data catalog; smaller systems can start with version-controlled tables. What matters is **describing processing activities**, not merely column identifiers.
 
-Ví dụ schema PostgreSQL minh họa:
+Illustrative PostgreSQL schema example:
 
 ```sql
 CREATE TABLE data_field_catalog (
@@ -454,9 +454,9 @@ CREATE TABLE purpose_field_mapping (
 );
 ```
 
-Schema tối giản này giả định **một mapping cho mỗi cặp mục đích–trường**. Khi cùng cặp có nhiều hoạt động xử lý, bên nhận hoặc điều kiện khác nhau, cần thêm `processing_activity_id` và mô hình quan hệ rõ hơn. Trong sản xuất cũng cần bảng recipients/operations, phiên bản thay đổi, ràng buộc trạng thái, phân quyền cập nhật và audit metadata.
+This minimalist schema assumes **one mapping per purpose–field pair**. When the same pair involves multiple processing activities, recipients, or conditions, add `processing_activity_id` and a richer relational model. Production also needs recipients/operations tables, change versioning, status constraints, update authorization, and audit metadata.
 
-### 8.1. Phát hiện trường có dữ liệu nhưng không có mục đích được duyệt
+### 8.1. Detecting fields holding data without an approved purpose
 
 ```sql
 SELECT f.field_id, f.system_name, f.field_path
@@ -467,9 +467,9 @@ LEFT JOIN purpose_field_mapping AS m
 WHERE m.field_id IS NULL;
 ```
 
-Truy vấn chỉ cho biết **catalog không có quan hệ đã duyệt**; chưa đủ để khẳng định trường đang được xử lý sai. Cần đối chiếu với schema và luồng vận hành thực tế, kiểm tra metadata thiếu, mục đích ngừng hoạt động và dữ liệu không còn sử dụng.
+The query only shows **the catalog lacks an approved relationship**; it is insufficient to assert a field is being processed improperly. Cross-check against live schemas and flows, checking missing metadata, retired purposes, and unused data.
 
-### 8.2. Tìm trường được gắn nhiều mục đích để rà soát
+### 8.2. Finding fields attached to multiple purposes for review
 
 ```sql
 SELECT
@@ -481,255 +481,255 @@ GROUP BY m.field_id
 HAVING COUNT(DISTINCT m.purpose_id) > 1;
 ```
 
-**Nhiều mục đích không tự động là sai.** Danh sách giúp tập trung rà soát cách phân tách quyền, lựa chọn, lưu giữ, bên nhận và việc thay đổi mục đích. Nếu hai mục đích có retention khác nhau, cần hiểu **cùng trường đang tồn tại ở những bản sao nào** thay vì chỉ chọn thời hạn dài nhất cho tất cả dữ liệu.
+**Multiple purposes are not automatically wrong.** The list helps focus reviews on separating permissions, choices, retention, recipients, and purpose changes. If two purposes have different retention limits, understand **which copies of the same field exist** rather than picking the longest duration for all data.
 
-## 9. Gắn thời hạn lưu với mục đích, tránh lưu quá mức
+## 9. Tying retention limits to purposes, avoiding over-retention
 
-Khi một trường xuất hiện trong nhiều luồng, không thể suy ra “email phải được giữ đến ngày xa nhất cho mọi nơi”. Cần xem dữ liệu **tại từng nơi và từng mục đích**.
+When a field appears in multiple flows, do not conclude "email must be kept until the farthest date everywhere." Examine data **per location and per purpose**.
 
-Ví dụ:
+Example:
 
-| Nơi lưu | Mục đích | Điều kiện kết thúc dự kiến |
+| Storage location | Purpose | Expected termination condition |
 | --- | --- | --- |
-| Database đăng ký | Gửi vé, hỗ trợ đăng ký | Hết mục đích và thời hạn chính sách đã xác định |
-| Dịch vụ bản tin | Quản lý nhận bản tin theo cơ sở áp dụng | Khi lựa chọn/căn cứ không còn và không có nghĩa vụ giữ phù hợp |
-| Queue gửi thư | Chuyển thông điệp và retry | Khi gửi hoàn tất hoặc quá thời hạn retry được phê duyệt |
-| Log ứng dụng | Giám sát và điều tra theo mục đích cụ thể | Theo hạn lưu log riêng; tránh ghi email nếu không cần |
-| Archive chứng từ | Nghĩa vụ lưu hồ sơ được xác định | Khi nghĩa vụ và ngoại lệ hợp lệ hết hiệu lực |
-| Backup | Khôi phục sự cố | Hết vòng đời backup; xử lý dữ liệu đã xóa khi phục hồi |
+| Registration database | Ticket delivery, registration support | End of purpose and policy-defined period |
+| Newsletter service | Manage newsletter receipt under applicable basis | When choice/basis ends and no appropriate retention duty exists |
+| Mail queue | Message delivery and retries | Upon delivery completion or approved retry timeout |
+| Application logs | Monitoring and investigation per specific purpose | Per separate log retention; avoid logging email if unneeded |
+| Document archive | Defined record-keeping obligation | When obligation and valid exceptions expire |
+| Backups | Disaster recovery | End of backup lifecycle; handle deleted data upon restore |
 
-**Không ấn định số ngày lưu theo ví dụ nếu chưa có căn cứ thực tế.** Thời hạn cần gắn với loại dữ liệu, sự kiện mốc, mục đích và nghĩa vụ cụ thể theo quy định áp dụng.
+**Do not hardcode example day counts without real grounds.** Retention limits must tie to data category, trigger events, purposes, and concrete obligations under applicable rules.
 
-Một lệnh xóa trong DB chính chưa hoàn thành vòng đời dữ liệu nếu cache, queue, kho phân tích, bản sao lưu và bên nhận còn dữ liệu ngoài phạm vi cần thiết. Mapping mục đích–trường hỗ trợ xác định **nơi nào phải xóa, nơi nào cần giữ một phần vì căn cứ độc lập**.
+A `DELETE` in the primary DB does not complete the data lifecycle if caches, queues, analytics warehouses, backups, and recipients still hold data beyond necessary scope. Purpose–field mapping helps determine **where deletion is required and where partial retention rests on an independent basis**.
 
-### 9.1. Ngoại lệ legal retention hoặc legal hold
+### 9.1. Legal retention or legal hold exceptions
 
-Nếu một tập chứng từ phải được giữ theo nghĩa vụ áp dụng hoặc thuộc phạm vi legal hold hợp lệ, cần xác định **trường nào thực sự phải bảo toàn**, mục đích và quyền truy cập trong thời gian giữ. Không dùng lý do “pháp lý” để giữ toàn bộ dữ liệu hành vi, GPS, log hoặc danh sách tiếp thị.
+If a set of records must be kept under applicable obligations or a valid legal hold, identify **exactly which fields must be preserved**, the purpose, and access permissions during retention. Do not use a "legal" rationale to retain all behavioral data, GPS, logs, or marketing lists.
 
-Sau khi nghĩa vụ/hold kết thúc, hệ thống phải đánh giá lại trạng thái dữ liệu và thực hiện quy trình disposition nếu không còn mục đích/căn cứ độc lập. Quyết định pháp lý cần do người có thẩm quyền xác nhận, không tự suy từ một cờ boolean.
+Once the obligation/hold ends, the system must re-evaluate data status and execute disposition workflows if no independent purpose/basis remains. Legal decisions require confirmation by authorized personnel, not inference from a single boolean flag.
 
-## 10. Liên kết mapping với thông báo và quyền của chủ thể
+## 10. Linking mappings to notices and subject rights
 
-Một thông báo minh bạch phải cho chủ thể hiểu **những dữ liệu nào được xử lý cho những mục đích nào**, cùng các thông tin liên quan đến bên nhận, hạn lưu, quyền và liên hệ theo quy định áp dụng.
+A transparent notice must help data subjects understand **which data is processed for which purposes**, along with recipient, retention, rights, and contact information under applicable rules.
 
-Mapping kỹ thuật không nhất thiết được công khai nguyên dạng. Nó là nguồn để tạo ra **mô tả dễ hiểu** tại điểm thu thập và trong chính sách chi tiết.
+Technical mappings need not be published verbatim. They are the source for creating **understandable descriptions** at collection points and in detailed policies.
 
-Ví dụ ở form đăng ký:
+Example on a registration form:
 
-> Chúng tôi sử dụng email để gửi vé và thông tin cập nhật về sự kiện bạn đăng ký. Nếu bạn chọn nhận bản tin, chúng tôi cũng sử dụng email cho mục đích đó theo thông tin và lựa chọn được cung cấp riêng. Chúng tôi không yêu cầu số điện thoại khi bạn chỉ chọn nhận vé qua email.
+> We use your email to send your ticket and updates about the event you registered for. If you choose to receive newsletters, we also use your email for that purpose per the separately provided information and choice. We do not request a phone number when you only choose email ticket delivery.
 
-Nội dung trên chỉ minh họa cách viết; một thông báo hoàn chỉnh có thể cần thông tin khác tùy khung pháp lý và bối cảnh.
+The text above only illustrates writing style; a complete notice may require additional information depending on legal framework and context.
 
-### 10.1. Khi nhận yêu cầu xóa
+### 10.1. Upon receiving a deletion request
 
-Giả sử người dùng yêu cầu xóa tài khoản và ngừng nhận tiếp thị. Mapping giúp phân loại:
+Suppose a user requests account deletion and stopping marketing. Mappings help classify:
 
-1. `email` trong hệ thống tiếp thị: kiểm tra trạng thái lựa chọn/căn cứ; dừng xử lý hoặc xóa theo phạm vi áp dụng.
-2. `email` trong hồ sơ vé đã hoàn tất: xác định mục đích, hạn lưu và nghĩa vụ còn hiệu lực trước khi xóa.
-3. `email` tại nhà cung cấp gửi thư: gửi yêu cầu thích hợp theo hợp đồng và trách nhiệm.
-4. `email` trong log, cache, queue: đối soát bản sao và hạn lưu.
-5. Mã đăng ký hoặc dữ liệu suy luận vẫn liên kết tới người: xem xét phạm vi thay vì chỉ tìm trường có tên `email`.
+1. `email` in the marketing system: check choice/basis status; halt processing or delete within applicable scope.
+2. `email` in completed ticket records: identify active purposes, retention limits, and obligations before deleting.
+3. `email` at the mail provider: send appropriate requests per contract and responsibilities.
+4. `email` in logs, caches, queues: reconcile copies and retention limits.
+5. Registration codes or derived data still linkable to the person: check scope instead of only searching fields named `email`.
 
-Không trả trạng thái “hoàn tất” chỉ vì một service xóa một bản ghi. **Bằng chứng thực thi** nên ghi trạng thái theo từng kho, ngoại lệ hợp lệ và thời điểm xác minh.
+Do not return "completed" simply because one service deleted one row. **Execution evidence** should record status per store, valid exceptions, and verification timestamps.
 
-### 10.2. Khi chủ thể sửa hoặc rút lựa chọn
+### 10.2. When subjects rectify or withdraw choices
 
-Nếu email được chỉnh sửa, cần biết những bản sao liên quan đến cùng mục đích phải đồng bộ hoặc xóa giá trị cũ. Nếu người dùng rút lại sự đồng ý bản tin, phải cập nhật các luồng tiếp thị tương ứng; điều đó không tự động làm vô hiệu hóa hoạt động giao dịch còn căn cứ xử lý độc lập.
+If an email is updated, identify which copies linked to the same purpose must sync or delete old values. If a user withdraws newsletter consent, update corresponding marketing flows; that does not automatically invalidate transactional activities resting on an independent legal basis.
 
-Quy trình phải phản ánh đúng quyền và ngoại lệ theo luật áp dụng; không phải mọi yêu cầu đều có cùng kết quả ở mọi mục đích.
+Workflows must accurately reflect rights and exceptions under applicable law; not every request yields the same outcome across every purpose.
 
-## 11. Gắn trách nhiệm: ai sở hữu liên kết trường–mục đích?
+## 11. Assigning accountability: who owns the field–purpose link?
 
-Không có một kỹ sư đơn lẻ có thể tự bảo đảm toàn bộ mapping. Thông thường:
+No single engineer can guarantee an entire mapping alone. Typically:
 
-| Vai trò | Trách nhiệm trong mapping |
+| Role | Responsibility in mapping |
 | --- | --- |
-| **Accountable owner của mục đích** | Xác nhận vì sao cần dữ liệu, phạm vi sử dụng, kết quả mong đợi và quyết định nghiệp vụ |
-| **Data steward/data governance** | Duy trì danh mục, định nghĩa, phiên bản, trạng thái và đối soát metadata |
-| **Kỹ thuật/custodian** | Xác định field trong schema/API, data flow, các consumer, enforce allowlist, TTL và xóa |
-| **Privacy/DPO hoặc đầu mối tương ứng** | Rà soát tính tương xứng, thông báo, quyền chủ thể và rủi ro |
-| **Legal/Compliance** | Xác minh căn cứ, nghĩa vụ xử lý và lưu giữ khi cần theo khung áp dụng |
-| **Security** | Đánh giá truy cập, mã hóa, log, dữ liệu chia sẻ và đường rò rỉ |
-| **Vendor management** | Xác định và kiểm chứng phạm vi xử lý với nhà cung cấp |
-| **Kiểm toán/đánh giá độc lập khi phù hợp** | Kiểm tra mapping có phản ánh hệ thống thực tế và có bằng chứng thực thi không |
+| **Accountable purpose owner** | Confirms why data is needed, usage scope, expected outcomes, and business decisions |
+| **Data steward / data governance** | Maintains catalog, definitions, versions, statuses, and metadata reconciliation |
+| **Engineering / custodian** | Identifies fields in schemas/APIs, data flows, consumers, enforces allowlists, TTL, and deletion |
+| **Privacy / DPO or equivalent contact** | Reviews proportionality, notices, subject rights, and risks |
+| **Legal / Compliance** | Verifies basis, processing and retention duties when needed under applicable framework |
+| **Security** | Evaluates access, encryption, logs, shared data, and leakage paths |
+| **Vendor management** | Defines and verifies processing scope with providers |
+| **Audit / independent review when appropriate** | Checks whether mapping matches real systems and has execution evidence |
 
-**Owner của một field không mặc nhiên sở hữu mọi mục đích sử dụng field đó.** Cùng `email`, hệ thống đơn hàng và bản tin có thể có owner mục đích riêng, phối hợp qua steward hoặc domain owner để tránh xung đột.
+**A field owner does not automatically own every purpose using that field.** For the same `email`, ordering and newsletter systems may have separate purpose owners coordinating via stewards or domain owners to avoid conflicts.
 
-## 12. Kiểm soát thay đổi để không sinh “purpose creep”
+## 12. Change control to prevent "purpose creep"
 
-**Purpose creep** là tình trạng dữ liệu dần được dùng cho nhiều mục đích hơn phạm vi ban đầu mà thiếu đánh giá/phê duyệt phù hợp. Nó thường xuất hiện qua các thay đổi tưởng chừng nhỏ:
+**Purpose creep** is when data gradually becomes used for more purposes than its original scope without proper assessment/approval. It often enters through seemingly minor changes:
 
-- Thêm một trường vào event Kafka vì “downstream sẽ cần”.
-- Sao chép nguyên entity sang data warehouse cho “phân tích linh hoạt”.
-- Bật SDK quảng cáo tự thu ID thiết bị và hành vi sử dụng.
-- Giữ thêm một bản copy hồ sơ để tiện debug.
-- Mở quyền truy cập cùng dataset cho một team không tham gia mục đích ban đầu.
+- Adding a field to a Kafka event because "downstream will need it."
+- Copying full entities to a data warehouse for "flexible analytics."
+- Enabling an ad SDK that auto-collects device IDs and usage behavior.
+- Keeping an extra copy of records for easy debugging.
+- Opening access to the same dataset for a team outside the original purpose.
 
-### 12.1. Quy trình thay đổi mẫu
+### 12.1. Sample change workflow
 
 ```mermaid
 flowchart TD
-    A[Đề xuất thêm trường / consumer / mục đích] --> B[Tra cứu mapping đã phê duyệt]
-    B --> C{Khớp mục đích, nhu cầu và bên nhận?}
-    C -->|Có| D[Xác minh trường tối thiểu và quyền]
-    C -->|Không / chưa rõ| E[Owner mô tả mục đích mới]
-    E --> F[Privacy/Legal đánh giá điều kiện, thông báo, tác động]
-    F --> G{Được phê duyệt?}
-    G -->|Không| X[Không mở luồng mới]
-    G -->|Có| H[Cập nhật mapping, contract, hạn lưu, kiểm soát]
+    A[Proposal to add field / consumer / purpose] --> B[Look up approved mapping]
+    B --> C{Matches purpose, need, and recipients?}
+    C -->|Yes| D[Verify minimal fields and permissions]
+    C -->|No / unclear| E[Owner describes new purpose]
+    E --> F[Privacy/Legal assesses conditions, notice, impact]
+    F --> G{Approved?}
+    G -->|No| X[Do not open new flow]
+    G -->|Yes| H[Update mapping, contracts, retention, controls]
     H --> D
-    D --> I[Triển khai + kiểm thử luồng thực tế]
-    I --> J[Theo dõi và rà soát sau thay đổi]
+    D --> I[Implement + test live flow]
+    I --> J[Monitor and review post-change]
 ```
 
-Mapping cần được duyệt **trước khi thêm luồng xử lý**, nhưng quy trình phải có đường đi rõ cho thay đổi cần thiết thay vì trở thành một danh sách biểu mẫu không được sử dụng.
+Mappings should be approved **before adding processing flows**, while keeping a clear path for necessary changes rather than becoming an unused stack of forms.
 
-### 12.2. Tiêu chí chấp nhận trong PR hoặc thiết kế tính năng
+### 12.2. Acceptance criteria in PRs or feature designs
 
-Một thay đổi đưa thêm `customerDateOfBirth` vào event nên trả lời:
+A change adding `customerDateOfBirth` to an event should answer:
 
-- Mục đích nào, ID nào trong catalog, ai là owner?
-- Có thật sự cần ngày sinh đầy đủ thay vì nhóm tuổi không?
-- Consumer mới là ai, họ thực hiện hoạt động gì?
-- Điều kiện xử lý, thông báo và quyền chủ thể đã được xem xét?
-- Ngày hết hạn, vị trí lưu và đường xóa đã rõ?
-- Có thay đổi đáng kể về rủi ro cần PIA/DPIA hoặc đánh giá lại?
-- Kiểm thử nào xác nhận dữ liệu **không** đi vào luồng ngoài mapping?
+- Which purpose, which catalog ID, and who is the owner?
+- Is full birth date truly needed instead of an age bracket?
+- Who are the new consumers and what activities do they perform?
+- Have processing conditions, notices, and subject rights been reviewed?
+- Are expiry dates, storage locations, and deletion paths clear?
+- Is there a significant risk change requiring a PIA/DPIA or re-assessment?
+- Which tests confirm data does **not** enter flows outside the mapping?
 
-Nếu chưa trả lời được, không nên xem việc “schema vẫn tương thích” là đủ để cho triển khai thu thập mới.
+If unanswered, "schema backward compatibility" alone should not suffice to deploy new collection.
 
-## 13. Phương pháp kiểm chứng bằng dữ liệu và kỹ thuật
+## 13. Data-driven and technical verification methods
 
 ### 13.1. Static checks
 
-Các kiểm tra có thể tự động hóa:
+Automatable checks:
 
-- So sánh trường JSON request/response với danh sách trường được phê duyệt theo endpoint.
-- Phát hiện cột mới hoặc event field mới trong schema chưa có `purpose_id`.
-- Đảm bảo các producer chỉ gửi trường thuộc data contract được duyệt.
-- Cảnh báo khi bản ghi thiếu accountable owner, thông báo, hạn lưu hoặc trạng thái phê duyệt.
-- Phát hiện mục đích đã `RETIRED` nhưng pipeline vẫn xử lý.
+- Compare JSON request/response fields against approved field lists per endpoint.
+- Detect new columns or new event fields in schemas lacking a `purpose_id`.
+- Ensure producers emit only fields belonging to approved data contracts.
+- Alert when records lack an accountable owner, notice, retention limit, or approval status.
+- Detect `RETIRED` purposes still processed by pipelines.
 
-Dù vậy, static checks không tự xác định được tính hợp pháp hoặc cần thiết. Ví dụ, một trường có `purpose_id = analytics` vẫn chưa chứng minh được vì sao cần dữ liệu cá nhân chi tiết.
+Even so, static checks do not determine lawfulness or necessity. For instance, a field tagged `purpose_id = analytics` still does not prove why detailed personal data is needed.
 
 ### 13.2. Runtime checks
 
-- Kiểm tra payload thực tế của HTTP request, queue, telemetry và call tới bên thứ ba; tránh tạo bản ghi kiểm thử chứa dữ liệu thật không cần thiết.
-- Dùng test account/dữ liệu giả lập để xác nhận `phone` không bị thu/lưu khi SMS không được chọn.
-- Kiểm tra log, tracing, exception và access log không ghi nguyên request hay dữ liệu ngoài mục đích.
-- Kiểm tra phân quyền theo vai trò và theo đối tượng khi consumer muốn đọc thêm trường.
-- Thử rút lựa chọn, xóa/chỉnh sửa và theo dõi dữ liệu ở queue/cache/đối tác.
-- Thử restore từ backup xem có hồi sinh bản ghi đã được xử lý xóa hay không.
+- Inspect actual payloads of HTTP requests, queues, telemetry, and third-party calls; avoid creating test records containing unnecessary real data.
+- Use test accounts/mock data to confirm `phone` is not collected/stored when SMS is unselected.
+- Check that logs, tracing, exceptions, and access logs do not record full requests or out-of-purpose data.
+- Test role- and object-level permissions when consumers try reading extra fields.
+- Test choice withdrawal, deletion/rectification, and trace data across queues/caches/partners.
+- Test backup restores to verify whether deleted records resurrect.
 
-Một kiểm thử phù hợp cần đối chiếu **mapping đã duyệt với luồng thực tế**, không chỉ xác nhận endpoint trả HTTP 200.
+Proper testing reconciles **approved mappings against actual flows**, rather than merely confirming endpoints return HTTP 200.
 
-### 13.3. Các chỉ số vận hành
+### 13.3. Operational metrics
 
-| Chỉ số | Cách sử dụng | Cần tránh hiểu nhầm |
+| Metric | How to use | Misunderstanding to avoid |
 | --- | --- | --- |
-| Tỷ lệ field có purpose được duyệt | Tìm trường chưa giải trình | Có nhãn không bảo đảm mục đích đủ cụ thể |
-| Tỷ lệ liên kết có owner và hạn lưu | Đánh giá khả năng vận hành vòng đời | Hạn lưu trên giấy chưa chứng minh job xóa hoạt động |
-| Số field bị từ chối vì không cần thiết | Theo dõi hiệu quả tối thiểu hóa | Không phải càng nhiều từ chối càng tốt; quan trọng là chất lượng quyết định |
-| Số consumer mới chưa rà soát | Cảnh báo mục đích có thể thay đổi | Cần phân loại chính xác consumer và hoạt động |
-| Số bản sao dữ liệu không có mapping | Đo độ đầy đủ của data lineage | Cần xét dữ liệu tại nhà cung cấp và backup |
-| Số yêu cầu xóa/chỉnh sửa không thể truy vết | Chỉ ra lỗ hổng metadata | Tốc độ xử lý không thay thế tính đúng đắn |
-| Tỷ lệ thay đổi schema có kiểm tra quyền riêng tư | Đánh giá vận hành Privacy by Design | Checklist ký xong chưa chắc đã kiểm thử |
+| % of fields with approved purpose | Find unjustified fields | Having a label does not guarantee a concrete purpose |
+| % of links with owner and retention | Assess lifecycle operability | Retention on paper does not prove deletion jobs work |
+| Number of fields rejected as unnecessary | Track minimization effectiveness | More rejections is not inherently better; decision quality matters |
+| Number of unreviewed new consumers | Warn of potential purpose shifts | Must accurately classify consumers and activities |
+| Number of unmapped data copies | Measure data lineage completeness | Must include data at vendors and backups |
+| Number of untraceable deletion/edit requests | Reveal metadata gaps | Processing speed does not replace correctness |
+| % of schema changes with privacy review | Evaluate Privacy by Design ops | Signed checklists do not mean tested code |
 
-## 14. Tác động quyền riêng tư và PIA/DPIA
+## 14. Privacy impact and PIA/DPIA
 
-Liên kết mục đích với trường là đầu vào quan trọng khi thực hiện **Privacy Impact Assessment (PIA)** hoặc **Data Protection Impact Assessment (DPIA)** theo yêu cầu áp dụng. Các trường hợp như theo dõi vị trí liên tục, hồ sơ suy luận, xử lý dữ liệu nhạy cảm, nhóm người dễ bị tổn thương hoặc chia sẻ quy mô lớn thường cần đánh giá kỹ.
+Purpose-to-field mapping is a critical input when conducting a **Privacy Impact Assessment (PIA)** or **Data Protection Impact Assessment (DPIA)** where required. Cases such as continuous location tracking, inferred profiles, sensitive data processing, vulnerable groups, or large-scale sharing typically need thorough evaluation.
 
-Một đánh giá nên xem xét:
+An assessment should examine:
 
-1. **Bản đồ:** ai bị ảnh hưởng, dữ liệu nào, từ nguồn nào, vào hệ thống/bên nhận nào?
-2. **Mục đích và căn cứ:** từng hoạt động có mục đích đủ cụ thể và điều kiện xử lý phù hợp không?
-3. **Tính cần thiết và tương xứng:** trường nào có thể bỏ, giảm chi tiết, thu theo điều kiện hoặc thay bằng tổng hợp?
-4. **Tác hại tiềm năng:** theo dõi ngoài kỳ vọng, suy luận nhạy cảm, phân biệt đối xử, mất quyền kiểm soát, tiết lộ và lạm dụng?
-5. **Biện pháp:** purpose–field mapping, phân quyền, hạn lưu, thông báo, quyền, kiểm tra đối tác, hạn chế kết hợp dữ liệu.
-6. **Rủi ro còn lại:** người chịu trách nhiệm, thời điểm rà soát, bằng chứng và các thủ tục cần thiết theo quy định.
+1. **Map:** who is affected, which data, from which sources, to which systems/recipients?
+2. **Purpose and basis:** does each activity have a sufficiently specific purpose and appropriate processing conditions?
+3. **Necessity and proportionality:** which fields can be dropped, coarsened, collected conditionally, or replaced by aggregates?
+4. **Potential harms:** unexpected surveillance, sensitive inference, discrimination, loss of control, exposure, and misuse?
+5. **Safeguards:** purpose–field mapping, authorization, retention limits, notices, rights, partner checks, restrictions on combining data.
+6. **Residual risks:** accountable owner, review schedule, evidence, and procedures required under regulations.
 
-Một mục đích nghe hợp lý vẫn có thể có rủi ro cao nếu yêu cầu **trường dữ liệu quá chi tiết**, giữ quá lâu hoặc được kết hợp để suy ra thông tin nhạy cảm. Ngược lại, giảm dữ liệu đầu vào có thể loại bỏ cả rủi ro bảo mật lẫn rủi ro quyền riêng tư trước khi hệ thống cần biện pháp bảo vệ phức tạp.
+A reasonable-sounding purpose can still carry high risk if it demands **overly granular data fields**, retains data too long, or combines data to infer sensitive traits. Conversely, reducing input data can eliminate both security and privacy risks before complex safeguards are even needed.
 
-## 15. Các sai lầm thường gặp
+## 15. Common mistakes
 
-| Sai lầm | Vì sao nguy hiểm? | Cách sửa |
+| Mistake | Why is it dangerous? | How to fix |
 | --- | --- | --- |
-| “Một bảng chỉ cần một mục đích chung” | Che giấu nhiều hoạt động độc lập và thời hạn khác nhau | Mapping theo trường + hoạt động/mục đích |
-| “Email cần cho vé nên cũng được dùng quảng cáo” | Dùng lại ngoài phạm vi đã xác định | Rà soát mục đích mới, căn cứ, thông báo và các quyền |
-| “Gắn nhãn `analytics` là đủ” | Không giải thích dữ liệu chi tiết được dùng để đo gì | Nêu đầu ra/chỉ số cụ thể và trường tối thiểu |
-| “Có mã userId thì không còn dữ liệu cá nhân” | ID vẫn liên kết được với một người | Đánh giá khả năng liên kết/tái nhận diện |
-| “Tất cả trường cần lưu theo hạn xa nhất” | Dữ liệu không cần bị kéo dài vòng đời | Tách mục đích, tập trường, kho và thời hạn |
-| “Mã hóa đồng nghĩa không cần giới hạn mục đích” | Xử lý sai vẫn gây hại dù không có rò rỉ | Kết hợp bảo mật với kiểm soát thu/sử dụng |
-| “Consent=true hợp lệ cho mọi purpose” | Không chứng minh phạm vi hoặc điều kiện đồng ý | Quản lý lựa chọn theo mục đích khi áp dụng |
-| “Chỉ kiểm tra trường ở database chính” | Log, queue, SDK và đối tác vẫn có thể nhận bản sao | Data lineage và kiểm thử outbound |
-| “Cập nhật mapping khi audit” | Pipeline đã thay đổi từ lâu mà metadata lỗi thời | Rà soát trong yêu cầu tính năng và PR |
-| “Xóa một trường trong DB là xong” | Bản sao và mục đích độc lập chưa được đối soát | Workflow xóa theo mục đích, nơi lưu và điều kiện |
+| "One table only needs one generic purpose" | Hides multiple independent activities and different retention limits | Map by field + activity/purpose |
+| "Email is needed for tickets, so it can be used for ads too" | Reuse outside specified scope | Review new purpose, basis, notice, and rights |
+| "Tagging `analytics` is enough" | Fails to explain what detailed data is used to measure | Specify concrete outputs/metrics and minimal fields |
+| "Having `userId` means no longer personal data" | ID still links back to a person | Assess linkability and re-identification potential |
+| "All fields keep the longest retention limit" | Unneeded data has its lifecycle stretched | Separate purposes, field sets, stores, and retention limits |
+| "Encryption means purpose limitation isn't needed" | Misuse still causes harm without a leak | Combine security with collection/usage controls |
+| "`Consent=true` is valid for every purpose" | Fails to prove scope or consent conditions | Manage per-purpose choices when applicable |
+| "Only check fields in the primary database" | Logs, queues, SDKs, and partners can still get copies | Data lineage and outbound testing |
+| "Update mappings during audits" | Pipelines changed long ago while metadata is stale | Review inside feature specs and PRs |
+| "Deleting a field in the DB finishes it" | Copies and independent purposes go unreconciled | Purpose-, location-, and condition-aware deletion workflows |
 
-## 16. Bài tập vận dụng
+## 16. Applied exercises
 
-### Bài tập 1 — Đánh giá form đăng ký
+### Exercise 1 — Evaluating a registration form
 
-**Bối cảnh:** Màn hình đăng ký nhận vé có các trường `email`, `phone`, `birthDate`, `homeAddress`, `eventId`, `smsRequested`. Người dùng chỉ yêu cầu nhận vé qua email, không đăng ký SMS.
+**Context:** A ticket registration screen has `email`, `phone`, `birthDate`, `homeAddress`, `eventId`, and `smsRequested`. Users only request email tickets and do not opt into SMS.
 
-**Yêu cầu:** Lập bảng ánh xạ từng trường tới mục đích. Phân loại Required/Conditional/Not necessary. Giải thích trường nào nên loại khỏi request.
+**Task:** Map each field to purposes. Classify Required/Conditional/Not necessary. Explain which fields should be dropped from the request.
 
-**Gợi ý:** `email` và `eventId` có lý do trong luồng gửi vé. `phone` chỉ có thể cần nếu người dùng chọn SMS. `birthDate` và `homeAddress` không cần cho tình huống đã cho. `smsRequested` là thông tin lựa chọn cho chức năng tùy chọn. Nếu không hỗ trợ SMS trong tính năng này, bỏ cả `phone` lẫn `smsRequested`.
+**Hint:** `email` and `eventId` are justified in the ticket-delivery flow. `phone` may only be needed if the user opts into SMS. `birthDate` and `homeAddress` are unneeded for the given scenario. `smsRequested` is choice data for an optional feature. If SMS is unsupported in this feature, drop both `phone` and `smsRequested`.
 
-### Bài tập 2 — Một email, ba mục đích
+### Exercise 2 — One email, three purposes
 
-**Bối cảnh:** Email xuất hiện trong hệ thống thanh toán, bản tin và hồ sơ hỗ trợ. Chủ thể yêu cầu rút đồng ý bản tin và xóa dữ liệu không còn cần thiết.
+**Context:** Email appears in billing, newsletter, and support systems. The subject requests newsletter consent withdrawal and deletion of data no longer needed.
 
-**Yêu cầu:** Mô tả cách mapping giúp xác định phần phải ngừng xử lý, phần có thể cần lưu theo căn cứ độc lập, ai xác nhận, và cách kiểm tra bản sao.
+**Task:** Describe how mappings identify what must stop processing, what may need keeping on an independent basis, who confirms, and how copies are checked.
 
-**Gợi ý:** Không xóa hoặc giữ đồng loạt chỉ vì cùng giá trị email. Phân tích từng mục đích, hệ thống, hạn lưu và quyền áp dụng; cập nhật gửi bản tin theo lựa chọn; kiểm tra nghĩa vụ thanh toán/hồ sơ hỗ trợ riêng; đối soát đối tác, cache, queue, log.
+**Hint:** Do not blanket-delete or blanket-keep simply because it is the same email value. Analyze each purpose, system, retention limit, and applicable right; update newsletter delivery per choice; check separate billing/support record obligations; reconcile partners, caches, queues, and logs.
 
-### Bài tập 3 — Data pipeline mới
+### Exercise 3 — New data pipeline
 
-**Bối cảnh:** Team phân tích muốn lấy từ sự kiện `order_completed` các trường `orderId`, `email`, `fullDeliveryAddress`, `latitude`, `longitude`, `totalAmount`, `completedDay` để báo cáo **số đơn và tổng doanh thu theo ngày và thành phố**.
+**Context:** Analytics wants to extract `orderId`, `email`, `fullDeliveryAddress`, `latitude`, `longitude`, `totalAmount`, and `completedDay` from `order_completed` events to report **order counts and total revenue by day and city**.
 
-**Yêu cầu:** Đề xuất event schema tối thiểu và giải thích vì sao có thể bỏ một số trường.
+**Task:** Propose a minimal event schema and explain why several fields can be omitted.
 
-**Gợi ý:** Cân nhắc xử lý/tổng hợp gần nguồn để chỉ chuyển `cityCode`, `completedDay`, `orderCount`, `totalAmountSum` hoặc các trường tối thiểu phù hợp. Không cần email, địa chỉ chi tiết hay GPS chính xác cho mục đích tổng hợp đã nêu. Cần tiếp tục xem nguy cơ nhận diện khi nhóm báo cáo quá nhỏ.
+**Hint:** Consider source-side processing/aggregation to pass only `cityCode`, `completedDay`, `orderCount`, `totalAmountSum`, or minimal suitable fields. Email, detailed address, and exact GPS are unneeded for the stated aggregate purpose. Still evaluate identification risks if reporting groups are very small.
 
-### Bài tập 4 — Mục đích thay đổi sau phát hành
+### Exercise 4 — Purpose changes after release
 
-**Bối cảnh:** Ban đầu ứng dụng thu `deviceId` để chống gian lận phiên đăng nhập. Sau đó nhóm tiếp thị muốn ghép `deviceId` với lịch sử mua để phân nhóm quảng cáo.
+**Context:** Initially the app collected `deviceId` for login session anti-fraud. Later, marketing wants to join `deviceId` with purchase history for ad segmentation.
 
-**Yêu cầu:** Liệt kê những điều phải đánh giá trước khi đưa dữ liệu sang hệ thống tiếp thị.
+**Task:** List what must be evaluated before sending data to the marketing system.
 
-**Gợi ý:** Xác định mục đích mới và phương án ít xâm lấn hơn; xem căn cứ, thông báo và quyền; đánh giá tác hại do theo dõi/ghép hồ sơ; cập nhật mapping, đối tác, hạn lưu và kiểm soát; PIA/DPIA khi cần; kiểm thử rằng dữ liệu không được đẩy sang pipeline mới trước khi được phép.
+**Hint:** Specify the new purpose and less intrusive options; check legal basis, notices, and rights; evaluate tracking/profile-joining harm; update mappings, partners, retention, and controls; run PIA/DPIA if needed; test that data is not pushed to the new pipeline prior to authorization.
 
-### Bài tập 5 — Viết tiêu chí chấp nhận
+### Exercise 5 — Writing acceptance criteria
 
-**Bối cảnh:** Một PR thêm `customerDateOfBirth` vào DTO và schema để “sau này dùng”.
+**Context:** A PR adds `customerDateOfBirth` to a DTO and schema "to use later."
 
-**Yêu cầu:** Viết ba đến năm điều kiện chấp nhận trước khi merge.
+**Task:** Write three to five acceptance criteria prior to merging.
 
-**Gợi ý:** Có `purpose_id` cụ thể, owner được chỉ định, giải trình vì sao không dùng nhóm tuổi, căn cứ xử lý và thông báo phù hợp, hạn lưu/xóa, các consumer được phép, kiểm thử không phát tán vào log/analytics và đánh giá tác động khi cần. Nếu không có mục đích cần thiết, loại bỏ trường khỏi PR.
+**Hint:** Concrete `purpose_id`, assigned owner, rationale why age group won't work, appropriate legal basis and notice, retention/deletion limits, permitted consumers, tests preventing leakage into logs/analytics, and impact assessment when needed. If no necessary purpose exists, remove the field from the PR.
 
-## 17. Checklist trước khi triển khai
+## 17. Pre-deployment checklist
 
-- [ ] Mỗi trường cá nhân được liên kết với **mục đích cụ thể**, không dùng nhãn chung mơ hồ.
-- [ ] Mỗi liên kết ghi rõ **vì sao cần**, khả năng giảm dữ liệu và trạng thái bắt buộc/tùy chọn/có điều kiện.
-- [ ] Có đầu mối owner, người triển khai và người phê duyệt theo cơ chế tổ chức.
-- [ ] Cơ sở xử lý và thông báo được xem xét riêng, đúng cho từng mục đích.
-- [ ] Các lựa chọn và việc rút đồng ý được gắn phạm vi rõ khi cơ sở xử lý dựa vào đồng ý.
-- [ ] Các trường suy luận, định danh kỹ thuật và bản sao đều được kiểm kê, không chỉ field người dùng nhập.
-- [ ] API request/response, event schema, log và outbound integration có allowlist trường theo mục đích.
-- [ ] Mỗi bên nhận và consumer có mục đích, quyền truy cập và phạm vi dữ liệu phù hợp.
-- [ ] Hạn lưu, sự kiện mốc và luồng xóa được xác định theo từng mục đích/tập trường.
-- [ ] Yêu cầu truy cập, sửa, xóa hoặc rút lựa chọn có thể truy vết qua các hệ thống liên quan.
-- [ ] Có quy trình đánh giá **mục đích mới hoặc thay đổi mục đích** trước khi dùng lại dữ liệu.
-- [ ] Mapping được gắn version và đối chiếu với schema, code, SDK, nhà cung cấp và luồng thực tế.
-- [ ] Các thay đổi rủi ro cao được xem xét PIA/DPIA và biện pháp giảm tác động với chủ thể.
-- [ ] Các ngoại lệ lưu giữ pháp lý được xác minh đúng phạm vi, không trở thành lý do giữ vô hạn.
+- [ ] Every personal field links to a **specific purpose**, without vague generic labels.
+- [ ] Every link states **why it is needed**, reduction options, and required/optional/conditional status.
+- [ ] Accountable owner, implementer, and approver exist per organizational governance.
+- [ ] Legal basis and notices are reviewed separately and accurately per purpose.
+- [ ] Choices and consent withdrawal have clear scope when legal basis relies on consent.
+- [ ] Inferred fields, technical identifiers, and copies are inventoried, not just user-entered fields.
+- [ ] API requests/responses, event schemas, logs, and outbound integrations enforce purpose-scoped field allowlists.
+- [ ] Every recipient and consumer has appropriate purpose, access permissions, and data scope.
+- [ ] Retention limits, trigger events, and deletion flows are set per purpose/field set.
+- [ ] Access, correction, deletion, or opt-out requests are traceable across relevant systems.
+- [ ] A process exists to evaluate **new purposes or purpose changes** before reusing data.
+- [ ] Mappings are versioned and reconciled against schemas, code, SDKs, vendors, and live flows.
+- [ ] High-risk changes undergo PIA/DPIA and impact-reduction reviews for subjects.
+- [ ] Legal retention holds are verified for exact scope rather than becoming excuses for indefinite keeping.
 
-## 18. Ghi nhớ
+## 18. Key takeaways
 
-1. **Liên kết mục đích với trường dữ liệu** là cách biến “chỉ xử lý cho mục đích xác định” thành yêu cầu có thể kiểm tra trong code, dữ liệu và vận hành.
-2. **Một trường có thể phục vụ nhiều mục đích**, nhưng mỗi liên kết cần được đánh giá về mức cần thiết, căn cứ, thông báo, bên nhận và vòng đời.
-3. **Mục đích phải đủ cụ thể** để trả lời được vì sao trường tồn tại; “có thể hữu ích sau này” không phải lý do để thu dữ liệu hàng loạt.
-4. **Mapping phải bao gồm dữ liệu phát sinh và bản sao**: API, entity, log, queue, cache, analytics, đối tác, archive và backup.
-5. **Privacy by Design bắt đầu trước khi thêm trường**, tiếp tục khi dùng lại dữ liệu và kết thúc khi mọi hệ thống hoàn tất xử lý cuối vòng đời.
+1. **Mapping purposes to data fields** turns "process only for specified purposes" into testable requirements across code, data, and operations.
+2. **One field can serve multiple purposes**, yet each link must be assessed for necessity, basis, transparency, recipients, and lifecycle.
+3. **Purposes must be concrete enough** to explain why a field exists; "might be useful later" is no reason for bulk data collection.
+4. **Mappings must include derived data and copies:** APIs, entities, logs, queues, caches, analytics, partners, archives, and backups.
+5. **Privacy by Design begins before adding fields**, continues during data reuse, and finishes when every system completes end-of-lifecycle handling.
 
-> **Câu hỏi kiểm tra quan trọng nhất:** “Nếu xóa trường này khỏi luồng xử lý, chức năng cụ thể nào sẽ không thể thực hiện; nếu vẫn cần trường, ai được dùng, dùng đến khi nào và làm sao kiểm chứng rằng dữ liệu không đi sang mục đích khác?”
+> **Most important check question:** "If we remove this field from the processing flow, which specific function becomes impossible; if the field remains needed, who may use it, until when, and how do we verify data does not drift into another purpose?"

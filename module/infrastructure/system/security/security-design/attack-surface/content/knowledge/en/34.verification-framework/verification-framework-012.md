@@ -1,394 +1,394 @@
-# Mapping finding sang control
+# Mapping findings to controls
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học này, bạn có thể:
+After completing this lesson, you can:
 
-- Giải thích mục đích của việc ánh xạ security finding sang security control.
-- Phân biệt finding, nguyên nhân gốc, control objective, control implementation và bằng chứng hiệu lực.
-- Xác định các control phù hợp theo tài sản, điểm vào, dữ liệu, identity, trust boundary và attack path.
-- Ánh xạ một finding tới nhiều control và nhiều finding tới một control dùng chung.
-- Phân biệt preventive, detective, corrective và compensating control.
-- Đánh giá control coverage, design gap, implementation gap, operating effectiveness và residual risk.
-- Xây dựng mapping matrix có owner, evidence, trạng thái, tiêu chí kiểm thử và kế hoạch khắc phục.
-- Dùng kết quả mapping để ưu tiên remediation và theo dõi hiệu quả giảm bề mặt tấn công.
+- Explain the purpose of mapping security findings to security controls.
+- Distinguish finding, root cause, control objective, control implementation, and effectiveness evidence.
+- Identify appropriate controls by asset, entry point, data, identity, trust boundary, and attack path.
+- Map one finding to multiple controls and multiple findings to a shared control.
+- Distinguish preventive, detective, corrective, and compensating controls.
+- Assess control coverage, design gaps, implementation gaps, operating effectiveness, and residual risk.
+- Build a mapping matrix with owner, evidence, status, testing criteria, and remediation plan.
+- Use mapping results to prioritize remediation and track attack surface reduction effectiveness.
 
-## 1. Vì sao cần mapping finding sang control?
+## 1. Why map findings to controls?
 
-Security finding mô tả một điểm yếu, cấu hình sai, thiếu kiểm soát hoặc hành vi không an toàn được phát hiện trong quá trình review, scan, audit, penetration test hay vận hành. Finding thường chỉ ra một triệu chứng cụ thể: API cho phép truy cập object ngoài quyền, cổng quản trị bị công khai, secret xuất hiện trong repository, log không ghi nhận thay đổi quan trọng hoặc subdomain vẫn trỏ tới tài nguyên không còn được kiểm soát.
+A security finding describes a weakness, misconfiguration, missing control, or unsafe behavior discovered during a review, scan, audit, penetration test, or operations. Findings typically point to concrete symptoms: an API allows unauthorized object access, an administrative port is exposed publicly, secrets appear in a repository, logs fail to capture critical changes, or a subdomain still points to an uncontrolled resource.
 
-Security control là biện pháp quản lý, kỹ thuật hoặc vật lý được thiết kế để ngăn ngừa, phát hiện, hạn chế hoặc khắc phục rủi ro. Một control có thể là policy, quy trình phê duyệt, network segmentation, MFA, authorization check, secret management, logging, backup hoặc quy trình incident response.
+A security control is an administrative, technical, or physical safeguard designed to prevent, detect, limit, or remediate risk. A control may be a policy, approval workflow, network segmentation, MFA, authorization check, secret management, logging, backup, or incident response procedure.
 
-**Mapping finding sang control** là quá trình nối từng finding với mục tiêu kiểm soát và các control cụ thể có khả năng xử lý nguyên nhân, điều kiện khai thác hoặc tác động của finding. Việc ánh xạ giúp:
+**Mapping findings to controls** is the process of linking each finding to control objectives and specific controls capable of addressing its root cause, exploitation conditions, or impact. Mapping helps:
 
-- Chuyển phát hiện kỹ thuật thành hành động có owner và tiêu chí hoàn tất.
-- Xác định control hiện có đã được thiết kế và triển khai đúng chưa.
-- Phát hiện khoảng trống trong kiến trúc, cấu hình, quy trình hoặc vận hành.
-- Tránh khắc phục triệu chứng mà bỏ sót nguyên nhân gốc.
-- Tìm control dùng chung có thể giảm nhiều finding hoặc nhiều attack path.
-- Đo mức bao phủ và hiệu lực kiểm soát bằng bằng chứng.
-- Liên kết remediation với yêu cầu nội bộ hoặc framework phù hợp.
+- Turn technical findings into actionable tasks with owners and completion criteria.
+- Determine whether existing controls are properly designed and implemented.
+- Uncover gaps in architecture, configuration, processes, or operations.
+- Avoid patching symptoms while overlooking root causes.
+- Identify shared controls capable of mitigating multiple findings or attack paths.
+- Measure control coverage and effectiveness with evidence.
+- Tie remediation to internal requirements or appropriate frameworks.
 
-Trong module SECURITY_SECURITY_DESIGN_ATTACK_SURFACE, mapping cần dựa trên asset inventory, điểm vào, luồng dữ liệu, trust boundary và attack path. Một finding chỉ được coi là xử lý tốt khi control được chọn thực sự tác động tới đường khai thác hoặc hậu quả đã xác định.
+Within the SECURITY_SECURITY_DESIGN_ATTACK_SURFACE module, mapping must rely on the asset inventory, entry points, data flows, trust boundaries, and attack paths. A finding is considered well addressed only when selected controls genuinely disrupt the identified exploitation path or consequence.
 
-## 2. Phân biệt finding, weakness, control và evidence
+## 2. Distinguishing finding, weakness, control, and evidence
 
-Các khái niệm liên quan nhưng không đồng nhất:
+Related concepts that are not identical:
 
-- **Finding:** kết quả quan sát được, ví dụ endpoint trả dữ liệu của tenant khác.
-- **Weakness/root cause:** nguyên nhân tạo ra finding, ví dụ server không kiểm tra object ownership.
-- **Risk scenario:** tình huống có thể xảy ra, ví dụ user đã đăng nhập đọc hồ sơ khách hàng khác.
-- **Control objective:** kết quả bảo vệ cần đạt, ví dụ mỗi request chỉ được truy cập object mà principal có quyền.
-- **Control:** biện pháp cụ thể, ví dụ authorization middleware kiểm tra tenant và object ownership ở server.
-- **Implementation:** cách control được cấu hình hoặc vận hành trong hệ thống cụ thể.
-- **Evidence:** dữ liệu chứng minh control được thiết kế, triển khai và vận hành.
-- **Residual risk:** rủi ro còn lại sau khi control hoạt động.
+- **Finding:** observed outcome, e.g., endpoint returns another tenant's data.
+- **Weakness/root cause:** underlying cause creating the finding, e.g., server fails to check object ownership.
+- **Risk scenario:** potential event, e.g., authenticated user reads another customer's profile.
+- **Control objective:** desired protective outcome, e.g., each request may access only objects the principal is authorized for.
+- **Control:** concrete safeguard, e.g., authorization middleware verifying tenant and object ownership server-side.
+- **Implementation:** how the control is configured or operated in the specific system.
+- **Evidence:** data proving the control is designed, implemented, and operating.
+- **Residual risk:** risk remaining after controls operate.
 
-Ví dụ, finding “database port có thể truy cập từ user subnet” là quan sát. Nguyên nhân có thể là security group cho phép subnet quá rộng, host firewall không có rule tương ứng hoặc kiến trúc đặt database trong zone sai. Control objective là chỉ workload được ủy quyền mới kết nối database. Các control có thể gồm segmentation, security group, host firewall, workload identity, database authentication và monitoring.
+For example, the finding "database port reachable from user subnet" is an observation. Root causes may include an overly broad security group subnet, missing host firewall rules, or placing the database in the wrong network zone. The control objective is ensuring only authorized workloads connect to the database. Controls may include segmentation, security groups, host firewalls, workload identities, database authentication, and monitoring.
 
-Không ánh xạ trực tiếp chỉ dựa trên từ khóa trong tên finding. Cần xác minh nguyên nhân và attack path để chọn control có tác dụng.
+Do not map directly based merely on keywords in the finding title. Verify root cause and attack path to select effective controls.
 
-## 3. Xác định phạm vi và bối cảnh finding
+## 3. Defining finding scope and context
 
-Trước khi mapping, chuẩn hóa thông tin của finding:
+Before mapping, normalize finding details:
 
-| Trường | Nội dung cần có |
+| Field | Required content |
 |---|---|
-| Finding ID | Mã định danh duy nhất và trạng thái. |
-| Title/category | Mô tả ngắn và loại weakness. |
-| Asset | Asset ID, host, application, API, cloud resource hoặc identity. |
-| Environment | Production, staging, development hoặc môi trường khác. |
-| Entry point | Internet, partner, user zone, management, CI/CD hoặc internal workload. |
-| Evidence | Request/response, config, log, scan result hoặc test record. |
-| Preconditions | Quyền, trạng thái, phiên bản và điều kiện khai thác. |
-| Impact | Confidentiality, integrity, availability và business impact. |
-| Attack path | Các bước và trust boundary dẫn tới tài sản hoặc dữ liệu đích. |
-| Owner | Technical owner, business owner và risk owner. |
-| Confidence | Confirmed, likely, potential hoặc chưa xác minh. |
+| Finding ID | Unique identifier and status. |
+| Title/category | Brief description and weakness category. |
+| Asset | Asset ID, host, application, API, cloud resource, or identity. |
+| Environment | Production, staging, development, or other environment. |
+| Entry point | Internet, partner, user zone, management, CI/CD, or internal workload. |
+| Evidence | Request/response, config, log, scan result, or test record. |
+| Preconditions | Privileges, state, version, and exploitation conditions. |
+| Impact | Confidentiality, integrity, availability, and business impact. |
+| Attack path | Steps and trust boundaries leading to target asset or data. |
+| Owner | Technical owner, business owner, and risk owner. |
+| Confidence | Confirmed, likely, potential, or unverified. |
 
-Một finding thiếu asset hoặc evidence có thể chưa đủ cơ sở để ánh xạ chính xác. Đánh dấu phần chưa biết và yêu cầu owner cung cấp thông tin; không tự suy diễn control đang tồn tại.
+A finding lacking an asset or evidence may lack sufficient basis for accurate mapping. Flag unknown parts and request info from the owner; never assume a control exists without verification.
 
-## 4. Phân tích nguyên nhân gốc trước khi chọn control
+## 4. Root cause analysis before selecting controls
 
-Một finding có thể xuất phát từ nhiều lớp nguyên nhân:
+A finding can stem from multiple layers of causes:
 
-- **Design gap:** kiến trúc hoặc yêu cầu không đặt ra control cần thiết.
-- **Implementation gap:** control có trong thiết kế nhưng code hoặc cấu hình triển khai sai.
-- **Configuration drift:** cấu hình runtime khác baseline hoặc IaC.
-- **Operational gap:** quy trình không được thực hiện đúng hoặc không có owner.
-- **Coverage gap:** control không bao phủ một số account, host, route, tenant hoặc environment.
-- **Monitoring gap:** control có thể ngăn chặn nhưng không có telemetry để phát hiện lỗi.
-- **Lifecycle gap:** tài sản, quyền, certificate, DNS record hoặc exception không được thu hồi đúng lúc.
-- **Dependency gap:** control ở một thành phần nhưng không bảo vệ đường đi qua service hoặc vendor khác.
+- **Design gap:** architecture or requirements omit a needed control.
+- **Implementation gap:** control exists in design, but code or configuration implements it incorrectly.
+- **Configuration drift:** runtime configuration diverges from baseline or IaC.
+- **Operational gap:** process is not executed properly or lacks an owner.
+- **Coverage gap:** control omits certain accounts, hosts, routes, tenants, or environments.
+- **Monitoring gap:** control may block actions, yet telemetry cannot detect failures.
+- **Lifecycle gap:** assets, permissions, certificates, DNS records, or exceptions are not revoked on time.
+- **Dependency gap:** control protects one component but leaves paths through another service or vendor unprotected.
 
-### Câu hỏi phân tích nguyên nhân
+### Root cause analysis questions
 
-1. Điều gì quan sát được và bằng chứng nào xác nhận?
-2. Điều kiện nào cho phép hành vi đó xảy ra?
-3. Thành phần nào chịu trách nhiệm kiểm tra hoặc ngăn hành vi?
-4. Control có thiếu trong thiết kế, chưa triển khai, cấu hình sai hay không vận hành?
-5. Control có bao phủ toàn bộ asset, endpoint, identity và environment không?
-6. Có bypass hoặc đường thay thế nào trong attack path không?
-7. Nếu sửa finding này, nguyên nhân có thể tái xuất hiện ở nơi khác không?
+1. What was observed and what evidence confirms it?
+2. Which conditions allowed that behavior to occur?
+3. Which component is responsible for checking or preventing the behavior?
+4. Is the control missing from design, unimplemented, misconfigured, or not operating?
+5. Does the control cover all assets, endpoints, identities, and environments?
+6. Are there bypasses or alternative paths in the attack path?
+7. If this finding is fixed, could the root cause recur elsewhere?
 
-Ví dụ, một API bị BOLA không chỉ là “thiếu kiểm tra ID”. Nguyên nhân có thể gồm authorization chỉ thực hiện ở frontend, backend tin tenant ID do client gửi, service identity có quyền đọc mọi tenant hoặc test suite không có negative authorization case. Mapping phải xử lý đúng các lớp này.
+For instance, an API exhibiting BOLA is not merely "missing an ID check". Causes may include authorization enforced only on the frontend, the backend trusting client-sent tenant IDs, a service identity permitted to read all tenants, or test suites lacking negative authorization cases. Mapping must address these exact layers.
 
-## 5. Control objective và loại control
+## 5. Control objectives and control types
 
-### 5.1 Control objective
+### 5.1 Control objectives
 
-Control objective mô tả kết quả cần đạt, không phụ thuộc một sản phẩm cụ thể. Ví dụ:
+Control objectives state desired outcomes independent of any specific product. Examples:
 
-- Chỉ principal được xác thực và được cấp quyền mới truy cập resource.
-- Chỉ nguồn mạng và workload cần thiết mới kết nối tới service.
-- Secret được lưu, cấp, sử dụng, luân chuyển và thu hồi an toàn.
-- Thay đổi domain, DNS và cloud exposure được phê duyệt, ghi log và phát hiện.
-- Tài sản và endpoint mới được inventory trước hoặc ngay khi công bố.
-- Finding được gán owner, xử lý theo mức rủi ro và retest.
+- Only authenticated and authorized principals access resources.
+- Only required network sources and workloads connect to services.
+- Secrets are stored, issued, used, rotated, and revoked securely.
+- Changes to domains, DNS, and cloud exposure are approved, logged, and detected.
+- New assets and endpoints are inventoried prior to or immediately upon exposure.
+- Findings have assigned owners, are remediated by risk level, and are retested.
 
-Một objective có thể được hỗ trợ bởi nhiều control ở các lớp khác nhau. Nhiều objective cũng có thể được một control nền tảng hỗ trợ.
+One objective can be supported by multiple controls across different layers. Multiple objectives can also be supported by a single foundational control.
 
-### 5.2 Phân loại theo chức năng
+### 5.2 Classification by function
 
-| Loại | Mục đích | Ví dụ |
+| Type | Purpose | Example |
 |---|---|---|
-| Preventive | Ngăn hành vi hoặc điều kiện rủi ro xảy ra. | MFA, authorization check, firewall deny, branch protection. |
-| Detective | Phát hiện hành vi hoặc trạng thái bất thường. | Audit log, alert, drift detection, EDR. |
-| Corrective | Khôi phục trạng thái an toàn hoặc xử lý sau khi xảy ra. | Revoke token, rollback DNS, patch, restore backup. |
-| Deterrent | Làm giảm khả năng hoặc ý định vi phạm. | Warning banner, policy enforcement, disciplinary process. |
-| Compensating | Giảm rủi ro khi control chính chưa thể triển khai. | Segmentation tạm thời, WAF rule, allowlist có thời hạn. |
-| Recovery | Khôi phục dịch vụ và dữ liệu sau sự cố. | Backup, disaster recovery, failover và restore exercise. |
+| Preventive | Stops risky behavior or conditions from occurring. | MFA, authorization checks, firewall deny rules, branch protection. |
+| Detective | Identifies anomalous behavior or states. | Audit logs, alerts, drift detection, EDR. |
+| Corrective | Restores safe state or remediates after occurrence. | Revoking tokens, rolling back DNS, patching, restoring backups. |
+| Deterrent | Reduces likelihood or intent of violations. | Warning banners, policy enforcement, disciplinary processes. |
+| Compensating | Reduces risk when primary controls cannot yet be deployed. | Temporary segmentation, WAF rules, time-bound allowlists. |
+| Recovery | Restores services and data following incidents. | Backups, disaster recovery, failover, and restore exercises. |
 
-Một control có thể đảm nhiệm nhiều vai trò. Ví dụ, WAF có thể chặn một số request (preventive) và ghi nhận request bất thường (detective), nhưng không thay thế authorization đúng trong ứng dụng.
+A single control can serve multiple roles. For instance, a WAF may block some requests (preventive) and log anomalous requests (detective), yet it does not replace proper authorization inside the application.
 
-### 5.3 Phân loại theo lớp quản lý
+### 5.3 Classification by management layer
 
-- **Governance/administrative:** policy, standard, approval, training, ownership và review.
-- **Technical:** IAM, network, application code, encryption, endpoint protection, logging và automation.
-- **Physical:** kiểm soát truy cập phòng máy, thiết bị và phương tiện lưu trữ.
+- **Governance/administrative:** policies, standards, approvals, training, ownership, and reviews.
+- **Technical:** IAM, networking, application code, encryption, endpoint protection, logging, and automation.
+- **Physical:** access controls for server rooms, hardware, and storage media.
 
-Mapping nên xem xét cả ba lớp khi phù hợp. Một control kỹ thuật có thể thất bại nếu thiếu owner, quy trình thay đổi hoặc quyền quản trị được bảo vệ.
+Mapping should examine all three layers where applicable. A technical control can fail if it lacks an owner, change workflow, or protected administrative privileges.
 
-## 6. Chọn framework và control catalog
+## 6. Selecting frameworks and control catalogs
 
-Tổ chức có thể sử dụng control catalog nội bộ hoặc đối chiếu framework như NIST Cybersecurity Framework, NIST SP 800-53, ISO/IEC 27001 Annex A, CIS Controls, OWASP ASVS hoặc yêu cầu ngành. Các framework có mục đích, cấu trúc và phiên bản khác nhau.
+Organizations may use internal control catalogs or reference frameworks such as NIST Cybersecurity Framework, NIST SP 800-53, ISO/IEC 27001 Annex A, CIS Controls, OWASP ASVS, or industry mandates. Frameworks differ in purpose, structure, and versions.
 
-Nguyên tắc khi mapping:
+Mapping principles:
 
-- Dùng framework được tổ chức chọn làm baseline hoặc nguồn tham chiếu.
-- Ghi phiên bản, tên control và phạm vi áp dụng.
-- Không coi tên control tương tự là bằng chứng hai control tương đương hoàn toàn.
-- Phân biệt control requirement với cách triển khai thực tế.
-- Giữ mapping nội bộ ổn định để theo dõi thay đổi khi framework cập nhật.
-- Nếu một finding không khớp control catalog hiện tại, ghi gap hoặc đề xuất control mới.
+- Use the framework adopted by the organization as its baseline or reference source.
+- Record version, control name, and applicability scope.
+- Do not treat similar control names as proof that two controls are fully equivalent.
+- Distinguish control requirements from actual implementations.
+- Keep internal mappings stable to track changes across framework updates.
+- If a finding matches no existing catalog control, record a gap or propose a new control.
 
-Framework giúp chuẩn hóa ngôn ngữ và phạm vi; nó không tự chứng minh control đang hoạt động. Một dòng mapping trong spreadsheet không thay thế evidence hoặc kiểm thử hiệu lực.
+Frameworks standardize terminology and scope; they do not by themselves prove controls are operating. A mapping row in a spreadsheet does not replace evidence or effectiveness testing.
 
-## 7. Nguyên tắc mapping finding sang control
+## 7. Principles for mapping findings to controls
 
-### 7.1 Mapping nhiều-nhiều
+### 7.1 Many-to-many mapping
 
-Một finding có thể cần nhiều control để xử lý các điều kiện khác nhau. Ngược lại, một control nền tảng có thể giảm nhiều finding.
+A single finding may require multiple controls to address different conditions. Conversely, a foundational control can mitigate multiple findings.
 
-Ví dụ:
+Examples:
 
-- Finding BOLA có thể cần object-level authorization, tenant isolation, negative test, logging và review service identity.
-- Finding exposed admin port có thể cần network segmentation, identity-aware access, MFA, host firewall và monitoring.
-- Một control inventory/drift detection có thể hỗ trợ phát hiện domain mới, API mới, listener mới và cloud resource ngoài baseline.
+- A BOLA finding may require object-level authorization, tenant isolation, negative tests, logging, and service identity review.
+- An exposed admin port finding may require network segmentation, identity-aware access, MFA, host firewalls, and monitoring.
+- An inventory/drift detection control can help spot new domains, new APIs, new listeners, and out-of-baseline cloud resources.
 
-Không ép mỗi finding vào đúng một control nếu rủi ro có nhiều nguyên nhân hoặc nhiều lớp bảo vệ.
+Do not force each finding onto exactly one control if risk stems from multiple causes or spans multiple defense layers.
 
-### 7.2 Mapping theo nguyên nhân và attack path
+### 7.2 Mapping by root cause and attack path
 
-Với mỗi finding:
+For each finding:
 
-1. Xác định điểm vào và điều kiện khai thác.
-2. Xác định asset, identity, data flow và trust boundary.
-3. Xác định control cần ngăn từng bước hoặc giới hạn tác động.
-4. Xác định control phát hiện khi preventive control thất bại.
-5. Xác định control corrective/recovery nếu sự cố xảy ra.
-6. Xác minh control có bao phủ toàn bộ đường đi không.
+1. Identify entry points and exploitation conditions.
+2. Identify assets, identities, data flows, and trust boundaries.
+3. Identify controls needed to block each step or bound impact.
+4. Identify detective controls for when preventive controls fail.
+5. Identify corrective/recovery controls if an incident occurs.
+6. Verify controls cover the entire path.
 
-### 7.3 Ưu tiên control xử lý nguyên nhân gốc
+### 7.3 Prioritizing controls that address root causes
 
-Ưu tiên sửa control ở nơi tạo ra weakness. Ví dụ, lỗi authorization nên được sửa ở server-side policy hoặc service layer. WAF rule có thể là mitigation tạm thời nhưng không giải quyết đầy đủ việc server không kiểm tra quyền.
+Prioritize fixing controls where the weakness originates. For example, authorization bugs should be fixed in server-side policies or the service layer. A WAF rule may serve as temporary mitigation, but does not fully resolve missing server permission checks.
 
-### 7.4 Đánh giá control theo evidence
+### 7.4 Evaluating controls by evidence
 
-Mỗi control được map phải có:
+Each mapped control must have:
 
-- Control objective và mô tả cụ thể.
-- Owner và phạm vi tài sản.
-- Cách triển khai và vị trí thực thi.
-- Evidence về cấu hình hoặc quy trình.
-- Cách kiểm tra design và operating effectiveness.
-- Kết quả, ngày kiểm tra và ngoại lệ.
+- Control objective and concrete description.
+- Owner and asset scope.
+- Implementation approach and enforcement location.
+- Configuration or process evidence.
+- Verification methods for design and operating effectiveness.
+- Results, test dates, and exceptions.
 
-Không đánh dấu “implemented” chỉ vì có policy hoặc sản phẩm được mua. Cần bằng chứng cấu hình và hành vi thực tế.
+Do not mark a control "implemented" merely because a policy exists or a product was purchased. Evidence of configuration and actual behavior is required.
 
-## 8. Mapping matrix và cấu trúc dữ liệu
+## 8. Mapping matrix and data structure
 
-Một mapping matrix có thể gồm các trường:
+A mapping matrix may include these fields:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| Finding ID | Mã finding gốc. |
-| Root cause | Nguyên nhân đã xác minh hoặc giả thuyết. |
-| Asset/attack path | Tài sản, entry point, data flow và trust boundary. |
-| Risk scenario | Kịch bản rủi ro nếu không xử lý. |
-| Control objective | Kết quả bảo vệ cần đạt. |
-| Control ID/name | Mã và tên control trong catalog. |
-| Control type | Preventive, detective, corrective, compensating hoặc recovery. |
-| Control owner | Người/nhóm chịu trách nhiệm. |
-| Implementation | Cách control được triển khai. |
-| Coverage | Asset, environment, endpoint, identity và dependency được bảo vệ. |
-| Evidence | Config, log, test, approval hoặc tài liệu. |
-| Effectiveness | Design adequacy và operating effectiveness. |
-| Gap | Thiếu, sai, không bao phủ hoặc chưa được kiểm chứng. |
-| Residual risk | Rủi ro còn lại sau control. |
-| Action/owner/due date | Hành động, người phụ trách và thời hạn. |
-| Retest criteria | Điều kiện cụ thể để xác minh hoàn tất. |
+| Finding ID | Original finding identifier. |
+| Root cause | Verified cause or hypothesis. |
+| Asset/attack path | Asset, entry point, data flow, and trust boundary. |
+| Risk scenario | Risk scenario if left unaddressed. |
+| Control objective | Protective outcome to achieve. |
+| Control ID/name | Identifier and name in the control catalog. |
+| Control type | Preventive, detective, corrective, compensating, or recovery. |
+| Control owner | Accountable person or team. |
+| Implementation | How the control is deployed. |
+| Coverage | Protected assets, environments, endpoints, identities, and dependencies. |
+| Evidence | Configs, logs, tests, approvals, or documentation. |
+| Effectiveness | Design adequacy and operating effectiveness. |
+| Gap | Missing, flawed, partial coverage, or unverified. |
+| Residual risk | Remaining risk after controls. |
+| Action/owner/due date | Remediation action, owner, and deadline. |
+| Retest criteria | Specific conditions to verify completion. |
 
-### Mức độ mapping
+### Mapping relationships
 
-- **Direct:** control xử lý trực tiếp nguyên nhân hoặc điều kiện khai thác.
-- **Supporting:** control hỗ trợ giảm khả năng, phát hiện hoặc giới hạn tác động.
-- **Compensating:** control tạm thời giảm rủi ro khi control chính chưa thể triển khai.
-- **Not applicable:** control không liên quan trong bối cảnh đã xác minh; cần ghi lý do.
-- **Candidate:** control có vẻ phù hợp nhưng cần owner xác nhận hoặc evidence.
+- **Direct:** control directly addresses root cause or exploitation condition.
+- **Supporting:** control helps reduce likelihood, detect, or limit impact.
+- **Compensating:** temporary control reducing risk until primary control can be deployed.
+- **Not applicable:** control is irrelevant in the verified context; rationale required.
+- **Candidate:** control appears suitable, pending owner confirmation or evidence.
 
-Trạng thái này giúp phân biệt control thực sự xử lý finding với control chỉ có liên quan chung.
+These statuses separate controls that genuinely resolve a finding from generally related controls.
 
-## 9. Đánh giá design adequacy và operating effectiveness
+## 9. Evaluating design adequacy and operating effectiveness
 
-Hai câu hỏi phải được trả lời riêng:
+Two questions must be answered separately:
 
-- **Design adequacy:** nếu control được triển khai và vận hành đúng, nó có đủ để xử lý risk scenario không?
-- **Operating effectiveness:** control có thực sự được triển khai đúng và hoạt động ổn định trong phạm vi cần bảo vệ không?
+- **Design adequacy:** if the control is implemented and operated properly, is it sufficient to address the risk scenario?
+- **Operating effectiveness:** is the control actually implemented properly and working consistently across the scope needing protection?
 
-Ví dụ, policy yêu cầu chỉ API service identity được kết nối database có thể có design phù hợp. Nhưng nếu security group vẫn cho phép toàn bộ subnet hoặc có credential dùng chung, operating effectiveness không đạt.
+For example, a policy stating only the API service identity may connect to the database may have sound design. However, if the security group still allows the entire subnet or shared credentials exist, operating effectiveness fails.
 
-### Các trạng thái control
+### Control statuses
 
-| Trạng thái | Ý nghĩa |
+| Status | Meaning |
 |---|---|
-| Designed | Có control design hoặc policy được phê duyệt. |
-| Implemented | Control đã được triển khai trong phạm vi xác định. |
-| Operating | Có bằng chứng control đang hoạt động trong thời gian review. |
-| Partially effective | Chỉ bao phủ một phần asset, flow hoặc điều kiện. |
-| Ineffective | Control không đạt objective hoặc có bypass đã xác minh. |
-| Not tested | Chưa có đủ evidence để kết luận. |
-| Exception | Có ngoại lệ được phê duyệt, scope và expiry rõ ràng. |
+| Designed | Approved control design or policy exists. |
+| Implemented | Control is deployed within defined scope. |
+| Operating | Evidence confirms the control operated during the review period. |
+| Partially effective | Covers only a subset of assets, flows, or conditions. |
+| Ineffective | Control fails objective or has verified bypasses. |
+| Not tested | Insufficient evidence to draw a conclusion. |
+| Exception | Approved exception with clear scope and expiry. |
 
-Không gộp “designed”, “implemented” và “operating” thành một trạng thái chung. Một control có thể được thiết kế tốt nhưng chưa triển khai; hoặc đã triển khai nhưng không hoạt động đúng.
+Do not collapse "designed", "implemented", and "operating" into one generic status. A control may be well-designed yet undeployed, or deployed yet malfunctioning.
 
-## 10. Mapping theo các nhóm finding thường gặp
+## 10. Mapping across common finding categories
 
-| Finding | Control objective | Control có thể áp dụng | Evidence/validation |
+| Finding | Control objective | Applicable controls | Evidence/validation |
 |---|---|---|---|
-| API BOLA/IDOR | Chỉ truy cập object được phép. | Server-side object authorization, tenant isolation, negative test. | Policy, code review, test A/B trên fixture. |
-| Admin endpoint public | Chỉ principal và network zone được phép truy cập. | Private ingress, segmentation, MFA, identity-aware proxy. | Gateway/firewall config, test từ nguồn hợp lệ/không hợp lệ. |
-| Secret trong repository | Secret không bị công bố và có thể thu hồi. | Secret manager, secret scanning, short-lived credential, rotation. | Scan result, secret inventory, revoke/rotation evidence. |
-| TLS yếu | Kết nối bảo vệ tính bí mật và toàn vẹn. | TLS baseline, certificate lifecycle, secure cipher policy. | Config scan và handshake test. |
-| Thiếu audit log | Hoạt động quan trọng có thể truy vết. | Centralized logging, audit policy, alert và retention. | Log event, pipeline health, alert test. |
-| Dangling CNAME | Hostname chỉ trỏ tới target được kiểm soát. | DNS lifecycle review, ownership validation, decommission checklist. | Zone snapshot, provider/account evidence, retest resolution. |
-| Dependency dễ bị khai thác | Component được inventory và cập nhật. | Dependency scanning, SBOM, patch process, signed artifact. | SBOM, scan, release record và version verification. |
-| Cloud storage public ngoài ý muốn | Chỉ principal được phép truy cập dữ liệu. | Block public access, IAM policy, encryption, access logging. | Cloud config, policy evaluation, access test. |
-| Listener không rõ owner | Chỉ dịch vụ cần thiết được công bố. | Asset/service inventory, host firewall, network policy, drift alert. | Socket inventory, firewall config, reachability test. |
-| MFA thiếu trên quản trị | Quyền cao được bảo vệ bằng xác thực mạnh. | Phishing-resistant MFA, conditional access, privileged access management. | IAM policy và test sign-in. |
+| API BOLA/IDOR | Access only authorized objects. | Server-side object authorization, tenant isolation, negative tests. | Policy, code review, A/B tests on fixtures. |
+| Public admin endpoint | Only authorized principals and network zones can access. | Private ingress, segmentation, MFA, identity-aware proxy. | Gateway/firewall config, tests from allowed/disallowed sources. |
+| Secret in repository | Secrets remain undisclosed and revocable. | Secret manager, secret scanning, short-lived credentials, rotation. | Scan results, secret inventory, revoke/rotation evidence. |
+| Weak TLS | Connections protect confidentiality and integrity. | TLS baseline, certificate lifecycle, secure cipher policy. | Config scans and handshake tests. |
+| Missing audit logs | Critical actions are traceable. | Centralized logging, audit policy, alerts, and retention. | Log events, pipeline health, alert tests. |
+| Dangling CNAME | Hostnames point only to controlled targets. | DNS lifecycle review, ownership validation, decommission checklist. | Zone snapshots, provider/account evidence, resolution retests. |
+| Vulnerable dependency | Components are inventoried and updated. | Dependency scanning, SBOM, patch process, signed artifacts. | SBOM, scans, release records, and version verification. |
+| Unintended public cloud storage | Only authorized principals access data. | Block public access, IAM policy, encryption, access logging. | Cloud config, policy evaluation, access tests. |
+| Ownerless listener | Only needed services are exposed. | Asset/service inventory, host firewall, network policy, drift alerts. | Socket inventory, firewall configs, reachability tests. |
+| Missing MFA on admin | High privileges are protected by strong auth. | Phishing-resistant MFA, conditional access, privileged access management. | IAM policies and sign-in tests. |
 
-Các control trên là ví dụ. Chọn control cuối cùng theo kiến trúc, policy, threat model và evidence của hệ thống cụ thể.
+These controls are illustrative. Select final controls according to the specific system's architecture, policies, threat model, and evidence.
 
-## 11. Case study: mapping finding API authorization sang control
+## 11. Case study: mapping an API authorization finding to controls
 
-### 11.1 Bối cảnh
+### 11.1 Context
 
-Một ứng dụng quản lý đơn hàng có API public. Pentest trên staging dùng hai tài khoản customer test phát hiện user A có thể đọc order test của user B bằng cách thay order ID. Finding đã được xác nhận bằng dữ liệu giả.
+An order management application exposes a public API. A staging pentest using two customer test accounts finds that user A can read user B's test order by changing the order ID. The finding is confirmed using synthetic data.
 
-Thông tin ban đầu:
+Initial details:
 
 - Finding: API-SEC-014, object-level authorization missing.
-- Asset: Order API, staging; API production dùng chung code path.
-- Entry point: Internet qua API gateway.
-- Identity: OAuth access token của customer.
-- Data: order detail, địa chỉ giao hàng và trạng thái thanh toán.
-- Root cause: service kiểm tra token hợp lệ nhưng không xác minh ownership của order ở server.
+- Asset: Order API, staging; production API shares the same code path.
+- Entry point: Internet via API gateway.
+- Identity: customer OAuth access token.
+- Data: order details, shipping address, and payment status.
+- Root cause: service validates token signature/validity but fails to verify order ownership server-side.
 - Attack path: customer token → Order API → Order Service → Orders database.
-- Impact: có thể truy cập dữ liệu đơn hàng ngoài quyền nếu điều kiện tương tự tồn tại ở production.
+- Impact: unauthorized order data access if similar conditions exist in production.
 
-### 11.2 Xác định control objective
+### 11.2 Defining the control objective
 
-Control objective là: mỗi request đọc hoặc thay đổi order phải được kiểm tra quyền dựa trên principal, tenant, object ownership và trạng thái nghiệp vụ tại server. Client không được tự quyết định tenant hoặc owner chỉ bằng cách gửi ID.
+The control objective is: every request to read or modify an order must undergo permission checks based on principal, tenant, object ownership, and business state on the server. Clients must not determine tenant or owner merely by supplying an ID.
 
-### 11.3 Mapping control
+### 11.3 Control mapping
 
-| Control ID mẫu | Control | Vai trò | Mapping | Bằng chứng cần có |
+| Sample Control ID | Control | Role | Mapping | Required evidence |
 |---|---|---|---|---|
-| APP-AUTH-01 | Server-side object authorization | Preventive | Direct | Policy và test truy cập object của A/B. |
-| APP-TENANT-02 | Tenant context isolation | Preventive | Direct | Tenant context từ identity đã xác thực; không tin header do client tự đặt. |
-| SDLC-TEST-04 | Negative authorization test suite | Detective/Preventive | Direct | Automated test cho user khác tenant và role khác. |
-| IAM-SVC-03 | Least privilege cho Order Service identity | Preventive | Supporting | Role database và quyền service được review. |
-| LOG-API-02 | Audit access tới dữ liệu nhạy cảm | Detective | Supporting | Log principal, object reference, decision và request ID đã khử nhạy cảm. |
-| IR-APP-01 | Quy trình điều tra truy cập trái phép | Corrective | Supporting | Playbook, owner và kiểm tra khả năng truy vết. |
+| APP-AUTH-01 | Server-side object authorization | Preventive | Direct | Policies and A/B object access tests. |
+| APP-TENANT-02 | Tenant context isolation | Preventive | Direct | Tenant context from authenticated identity; do not trust client-set headers. |
+| SDLC-TEST-04 | Negative authorization test suite | Detective/Preventive | Direct | Automated tests for cross-tenant users and different roles. |
+| IAM-SVC-03 | Least privilege for Order Service identity | Preventive | Supporting | Reviewed database roles and service permissions. |
+| LOG-API-02 | Audit access to sensitive data | Detective | Supporting | Sanitized logs of principal, object reference, decision, and request ID. |
+| IR-APP-01 | Unauthorized access investigation procedure | Corrective | Supporting | Playbook, owner, and traceability checks. |
 
-### 11.4 Đánh giá gap
+### 11.4 Gap assessment
 
-- APP-AUTH-01 chưa được triển khai nhất quán trên mọi route.
-- APP-TENANT-02 có ở gateway nhưng Order Service vẫn nhận một số tenant context từ request.
-- SDLC-TEST-04 chưa có negative test cho object của user khác.
-- IAM-SVC-03 có quyền đọc nhiều bảng hơn mức cần thiết; cần review riêng để giảm blast radius.
-- LOG-API-02 ghi request nhưng chưa ghi quyết định authorization theo cách có thể truy vết.
+- APP-AUTH-01 is not implemented consistently across all routes.
+- APP-TENANT-02 exists at the gateway, yet Order Service still reads some tenant context from requests.
+- SDLC-TEST-04 lacks negative tests for other users' objects.
+- IAM-SVC-03 holds read privileges on more tables than necessary; separate review needed to reduce blast radius.
+- LOG-API-02 logs requests but fails to record authorization decisions traceably.
 
-### 11.5 Kế hoạch remediation
+### 11.5 Remediation plan
 
-1. Sửa authorization trong Order Service và dùng principal/tenant context đã xác thực.
-2. Thêm test positive và negative cho mọi operation đọc/sửa order.
-3. Kiểm tra route khác sử dụng chung repository hoặc service method.
-4. Thu hẹp database role của Order Service theo chức năng.
-5. Bổ sung audit event tối thiểu để điều tra truy cập object bất thường.
-6. Retest trên staging bằng hai tài khoản và tài nguyên giả.
-7. Xác minh production deployment version và theo dõi alert sau release.
+1. Fix authorization in Order Service using authenticated principal/tenant context.
+2. Add positive and negative tests for all order read/edit operations.
+3. Audit other routes sharing the same repository or service methods.
+4. Narrow the Order Service database role to functional requirements.
+5. Add minimal audit events to investigate anomalous object access.
+6. Retest in staging using two test accounts and synthetic resources.
+7. Verify the production deployment version and monitor alerts post-release.
 
-### 11.6 Tiêu chí đóng finding
+### 11.6 Finding closure criteria
 
-- User A đọc được order của A theo policy.
-- User A không đọc hoặc sửa được order của B.
-- Thay đổi tenant ID hoặc object ID từ client không vượt quyền.
-- Support role chỉ truy cập object theo case assignment và policy.
-- Negative test chạy trong pipeline và có kết quả lưu.
-- Database role không còn quyền thừa được xác định.
-- Log đủ thông tin điều tra nhưng không chứa token hoặc dữ liệu nhạy cảm thừa.
-- Owner và reviewer xác nhận bằng chứng retest.
+- User A can read A's orders per policy.
+- User A cannot read or modify B's orders.
+- Modifying client-supplied tenant IDs or object IDs does not bypass permissions.
+- Support roles access objects only per case assignment and policy.
+- Negative tests run in the pipeline with saved results.
+- Database roles no longer carry identified excess permissions.
+- Logs capture sufficient investigative data without storing tokens or excess sensitive data.
+- Owner and reviewer confirm retest evidence.
 
-WAF rule có thể được dùng tạm thời nếu có pattern phù hợp, nhưng không thay thế authorization server-side. Nếu remediation chưa hoàn tất, ghi rõ compensating control, phạm vi, owner, expiry và residual risk.
+A WAF rule may be applied temporarily if suitable patterns exist, but does not replace server-side authorization. While remediation is pending, document compensating controls, scope, owner, expiry, and residual risk.
 
-## 12. Case study: mapping finding exposed management port
+## 12. Case study: mapping an exposed management port finding
 
-Một host chạy giao diện quản trị trên cổng riêng. Review phát hiện cổng có thể truy cập từ user subnet ngoài nhu cầu vận hành.
+A host runs an administrative interface on a dedicated port. Review finds the port is reachable from user subnets beyond operational needs.
 
-### Finding và root cause
+### Finding and root cause
 
-- Asset: management service trên VM.
+- Asset: management service on a VM.
 - Entry point: user network.
-- Root cause: firewall rule cho phép subnet quá rộng; service bind trên interface không cần thiết.
-- Impact: tăng khả năng dò tìm và truy cập giao diện quản trị.
+- Root cause: firewall rule permits an overly broad subnet; service binds on unneeded interfaces.
+- Impact: increased discoverability and reachability of the administrative interface.
 
 ### Control mapping
 
 | Control objective | Control | Evidence |
 |---|---|---|
-| Chỉ management network được kết nối | Network segmentation và firewall allowlist | Rule và test reachability từ hai zone. |
-| Quản trị cần danh tính mạnh | MFA và privileged access management | IAM policy và sign-in test. |
-| Giảm bề mặt listener | Bind address và host firewall baseline | Socket inventory và host config. |
-| Phát hiện thay đổi | Firewall/DNS/configuration audit | Audit event và alert test. |
-| Quản lý ngoại lệ | Change approval và expiry | Ticket, approver và review date. |
+| Only management network connects | Network segmentation and firewall allowlist | Rules and reachability tests from both zones. |
+| Admin requires strong identity | MFA and privileged access management | IAM policy and sign-in tests. |
+| Reduce listener surface | Bind address and host firewall baseline | Socket inventory and host configs. |
+| Detect changes | Firewall/DNS/configuration auditing | Audit events and alert tests. |
+| Manage exceptions | Change approval and expiry | Tickets, approvers, and review dates. |
 
-Sau remediation, kiểm tra đường quản trị hợp lệ vẫn hoạt động qua bastion hoặc proxy được phê duyệt; user subnet không còn truy cập trực tiếp. Ghi bằng chứng trước/sau và cập nhật inventory.
+Post-remediation, verify legitimate admin paths still function via approved bastions or proxies while user subnets lack direct access. Record before/after evidence and update the inventory.
 
-## 13. Compensating control và residual risk
+## 13. Compensating controls and residual risk
 
-Compensating control là biện pháp thay thế hoặc bổ sung được dùng khi control chính chưa thể triển khai đầy đủ. Nó cần có:
+A compensating control is an alternative or supplemental measure used when the primary control cannot yet be fully deployed. It requires:
 
-- Lý do control chính chưa khả thi.
-- Risk scenario và phạm vi cần bù đắp.
-- Cơ chế giảm rủi ro và giới hạn.
-- Asset, endpoint, identity hoặc dữ liệu được bao phủ.
-- Owner, approver và ngày hết hạn.
-- Evidence về cấu hình và kiểm thử.
-- Kế hoạch triển khai control chính hoặc đánh giá lại.
+- Reason the primary control is not yet feasible.
+- Risk scenario and scope needing compensation.
+- Risk-reduction mechanism and limitations.
+- Covered assets, endpoints, identities, or data.
+- Owner, approver, and expiration date.
+- Evidence of configuration and testing.
+- Plan for deploying the primary control or re-evaluating.
 
-Ví dụ, trong lúc chờ sửa code authorization, có thể giới hạn API route qua gateway và giảm quyền truy cập. Tuy nhiên, gateway không luôn có đủ ngữ cảnh object ownership nên không được tuyên bố đã loại bỏ hoàn toàn BOLA nếu chưa kiểm chứng.
+For example, while awaiting authorization code fixes, API routes can be restricted via a gateway to narrow access. However, gateways do not always possess object ownership context, so BOLA cannot be declared fully eliminated without verification.
 
-Residual risk là phần rủi ro còn lại sau khi control hoạt động. Ghi rõ khả năng khai thác, impact, coverage gap, dependency và giới hạn evidence. Risk acceptance cần người có thẩm quyền phê duyệt, scope và expiry; mapping control không tự động đồng nghĩa rủi ro đã được chấp nhận.
+Residual risk is the risk remaining after controls operate. Explicitly document exploitability, impact, coverage gaps, dependencies, and evidence limitations. Risk acceptance requires authorized sign-off, scope, and expiry; mapping a control does not automatically mean risk is accepted.
 
-## 14. Đánh giá coverage và control gap
+## 14. Assessing coverage and control gaps
 
-Các loại gap thường gặp:
+Common gap categories:
 
-- **Missing control:** chưa có control cho objective cần thiết.
-- **Design gap:** control hiện có không đủ để xử lý risk scenario.
-- **Implementation gap:** control chưa được triển khai trên một phần tài sản.
-- **Configuration gap:** cấu hình sai hoặc drift khỏi baseline.
-- **Operating gap:** control không được thực hiện đúng chu kỳ hoặc không có bằng chứng.
-- **Monitoring gap:** không phát hiện được khi control thất bại.
-- **Ownership gap:** không có người chịu trách nhiệm hoặc escalation.
-- **Evidence gap:** chưa đủ bằng chứng để kết luận control hiệu lực.
-- **Exception gap:** ngoại lệ không có expiry, approver hoặc review.
+- **Missing control:** no control exists for a needed objective.
+- **Design gap:** existing control is insufficient to address the risk scenario.
+- **Implementation gap:** control is undeployed across a subset of assets.
+- **Configuration gap:** misconfiguration or drift from baseline.
+- **Operating gap:** control is not executed at required cadence or lacks evidence.
+- **Monitoring gap:** control failures go undetected.
+- **Ownership gap:** lacks an accountable party or escalation path.
+- **Evidence gap:** insufficient evidence to conclude effectiveness.
+- **Exception gap:** exception lacks expiry, approver, or review.
 
-### Đo coverage
+### Measuring coverage
 
-Coverage phải có mẫu số rõ ràng. Ví dụ:
+Coverage requires an explicit denominator. Example:
 
 ~~~text
 Control coverage =
-Số asset/operation được control bảo vệ và xác minh
-------------------------------------------------- x 100%
-Tổng số asset/operation thuộc scope cần bảo vệ
+Number of assets/operations protected and verified by control
+------------------------------------------------------------- x 100%
+Total in-scope assets/operations requiring protection
 ~~~
 
-Giả sử có 80 API operation trong scope, 68 operation có authorization policy được xác minh. Coverage theo tiêu chí này là 85%. Con số không chứng minh policy đúng; cần kiểm tra design và operating effectiveness bằng test case.
+Suppose 80 API operations are in scope and 68 have verified authorization policies. Coverage by this criterion is 85%. The figure does not prove the policies are sound; verify design and operating effectiveness via test cases.
 
-Có thể đo riêng:
+Measure separately:
 
 - Asset coverage.
 - Endpoint/operation coverage.
@@ -397,127 +397,127 @@ Có thể đo riêng:
 - Logging/alert coverage.
 - Evidence freshness.
 
-Không cộng các tỷ lệ khác nhau thành một con số tổng nếu chưa có phương pháp weighting rõ ràng.
+Do not combine disparate ratios into a single aggregate score without a clear weighting methodology.
 
-## 15. Kiểm tra hiệu lực control
+## 15. Testing control effectiveness
 
-Chọn phương pháp kiểm tra phù hợp với control:
+Choose test methods matching the control:
 
-| Control | Cách kiểm tra | Kết quả mong đợi |
+| Control | Test method | Expected outcome |
 |---|---|---|
-| Authorization | Positive/negative test bằng user và object giả. | Chỉ thao tác được object thuộc quyền. |
-| Network segmentation | Test từ source zone hợp lệ và không hợp lệ. | Luồng cần thiết hoạt động; luồng khác bị chặn. |
-| MFA | Review policy và test sign-in theo role. | Quyền cao yêu cầu MFA phù hợp. |
-| Secret management | Review secret inventory, access policy và rotation evidence. | Secret không hardcode và có thể revoke/rotate. |
-| Logging | Tạo event test và truy vết end-to-end. | Event đến đúng nơi, có actor/time và alert khi cần. |
-| DNS lifecycle | Đối chiếu zone, target ownership và decommission record test. | Không còn dangling record trong scope. |
-| Patch management | Đối chiếu asset version, deployment và scan retest. | Phiên bản được sửa đúng trên toàn bộ scope. |
-| Backup/recovery | Restore exercise theo kế hoạch. | RTO/RPO đạt mục tiêu và dữ liệu khôi phục hợp lệ. |
+| Authorization | Positive/negative tests using synthetic users and objects. | Only authorized objects can be acted upon. |
+| Network segmentation | Tests from authorized and unauthorized source zones. | Needed flows work; others are blocked. |
+| MFA | Policy review and sign-in tests by role. | High privileges require appropriate MFA. |
+| Secret management | Review secret inventory, access policy, and rotation evidence. | Secrets are not hardcoded and can be revoked/rotated. |
+| Logging | Trigger test events and trace end-to-end. | Events reach destination with actor/timestamp and trigger alerts as needed. |
+| DNS lifecycle | Reconcile zones, target ownership, and test record decommissioning. | No dangling records remain in scope. |
+| Patch management | Reconcile asset versions, deployments, and scan retests. | Patched versions deployed across the entire scope. |
+| Backup/recovery | Scheduled restore exercises. | RTO/RPO targets met and restored data valid. |
 
-Kiểm thử phải được phê duyệt, dùng dữ liệu giả khi có thể và tuân thủ giới hạn tác động. Một screenshot cấu hình không thay thế kiểm tra hành vi; một lần test thành công cũng không chứng minh mọi asset đều được bao phủ.
+Testing must be approved, use synthetic data where possible, and obey impact limits. A configuration screenshot does not replace behavioral testing; one passing test does not prove all assets are covered.
 
-## 16. Ưu tiên mapping và remediation
+## 16. Prioritizing mapping and remediation
 
-Ưu tiên dựa trên:
+Prioritize based on:
 
-- Mức độ nghiêm trọng và độ tin cậy của finding.
-- Exploitability, exposure và dấu hiệu khai thác thực tế.
-- Business criticality và data classification.
-- Attack path, privilege và blast radius.
-- Control gap và mức độ bao phủ.
-- Khả năng triển khai, dependency và thời gian khắc phục.
-- Residual risk trong thời gian chờ.
+- Finding severity and confidence.
+- Exploitability, exposure, and evidence of active exploitation.
+- Business criticality and data classification.
+- Attack path, privilege level, and blast radius.
+- Control gaps and coverage levels.
+- Implementation feasibility, dependencies, and remediation time.
+- Interim residual risk.
 
-Một control dùng chung có thể giảm nhiều finding. Ví dụ, quản lý service identity và least privilege có thể giảm rủi ro ở API, database, storage và cloud control plane. Tuy nhiên, cần xác định từng đường đi được bảo vệ và kiểm thử riêng, không coi việc triển khai một nền tảng IAM là giải pháp tự động cho mọi lỗi authorization.
+A shared control can mitigate multiple findings. For instance, service identity governance and least privilege reduce risks across APIs, databases, storage, and cloud control planes. However, verify each protected path and test separately rather than treating an IAM rollout as an automatic cure for all authorization bugs.
 
-### Kế hoạch hành động
+### Action plan
 
-Mỗi action nên có:
+Each action should specify:
 
-1. Finding và control gap liên quan.
-2. Hành động xử lý nguyên nhân gốc.
-3. Owner kỹ thuật và approver khi cần.
-4. Asset/environment được bao phủ.
-5. Deadline và milestone.
-6. Dependency hoặc change window.
-7. Compensating control trong thời gian chờ.
-8. Retest criteria và evidence cần lưu.
+1. Related finding and control gap.
+2. Root-cause remediation action.
+3. Technical owner and approver as needed.
+4. Covered assets/environments.
+5. Deadline and milestones.
+6. Dependencies or change windows.
+7. Interim compensating controls.
+8. Retest criteria and required evidence.
 
-## 17. Quản lý mapping theo vòng đời
+## 17. Managing mappings across the lifecycle
 
-Mapping phải được cập nhật khi bối cảnh thay đổi:
+Mappings must be updated when context changes:
 
-- Finding được xác nhận, gộp, phân loại lại hoặc đóng.
-- Asset, endpoint, domain hoặc cloud resource được thêm/xóa.
-- API authorization, IAM role, network policy hoặc DNS target thay đổi.
-- Control được thay thế, nâng cấp hoặc chuyển owner.
-- Framework hoặc control catalog đổi phiên bản.
-- Exception hết hạn hoặc risk acceptance được review.
-- Retest cho thấy control không còn hiệu lực hoặc có bypass mới.
+- Findings are confirmed, merged, reclassified, or closed.
+- Assets, endpoints, domains, or cloud resources are added/removed.
+- API authorization, IAM roles, network policies, or DNS targets change.
+- Controls are replaced, upgraded, or transferred to new owners.
+- Frameworks or control catalogs change versions.
+- Exceptions expire or risk acceptances are reviewed.
+- Retests show controls are no longer effective or have new bypasses.
 
-Giữ lịch sử mapping và evidence. Không ghi đè kết quả kiểm thử cũ vì nó giúp chứng minh control đã thay đổi như thế nào theo thời gian.
+Preserve mapping and evidence history. Do not overwrite past test results, as they demonstrate how control effectiveness changed over time.
 
-### Chỉ số theo dõi
+### Tracking metrics
 
 - Finding-to-control mapping coverage.
-- Tỷ lệ finding có root cause được xác minh.
-- Tỷ lệ control có owner và evidence hiện hành.
-- Tỷ lệ control được test theo chu kỳ.
-- Số design gap và implementation gap còn mở.
-- Số asset/endpoint chưa được control bao phủ.
-- Số compensating control hoặc exception quá hạn.
-- Tỷ lệ remediation retest thành công.
-- Residual risk theo business service và attack path.
+- Percentage of findings with verified root causes.
+- Percentage of controls with current owners and evidence.
+- Percentage of controls tested on schedule.
+- Count of open design gaps and implementation gaps.
+- Count of assets/endpoints lacking control coverage.
+- Count of overdue compensating controls or exceptions.
+- Remediation retest pass rate.
+- Residual risk by business service and attack path.
 
-Chỉ số cần scope, mẫu số, thời điểm và phương pháp tính. Mapping coverage cao không đồng nghĩa rủi ro thấp nếu control được map nhưng chưa hoạt động.
+Metrics require scope, denominator, timestamp, and calculation method. High mapping coverage does not mean low risk if mapped controls are not operating.
 
-## 18. Sai lầm thường gặp
+## 18. Common mistakes
 
-| Sai lầm | Vì sao nguy hiểm | Cách cải thiện |
+| Mistake | Why it is dangerous | How to improve |
 |---|---|---|
-| Chọn control theo từ khóa finding | Có thể không xử lý nguyên nhân gốc. | Phân tích weakness, precondition và attack path trước. |
-| Một finding chỉ map một control | Bỏ sót lớp preventive, detective và corrective. | Dùng mapping nhiều-nhiều theo objective. |
-| Gắn framework ID để chứng minh compliance | Mapping không chứng minh triển khai hoặc hiệu lực. | Thu thập evidence và test operating effectiveness. |
-| Coi sản phẩm đã mua là control đã hoạt động | Có thể chưa cấu hình hoặc không bao phủ tài sản. | Xác minh deployment, scope và hành vi runtime. |
-| Dùng compensating control vĩnh viễn | Rủi ro tạm thời có thể bị quên. | Owner, expiry, approver và kế hoạch control chính. |
-| Bỏ qua residual risk | Người ra quyết định không biết phần rủi ro còn lại. | Ghi impact, likelihood, gap và giới hạn evidence. |
-| Dùng coverage không có mẫu số | Tỷ lệ không thể diễn giải hoặc so sánh. | Công bố scope, population và tiêu chí đạt. |
-| Không retest sau remediation | Control có thể chưa giải quyết root cause hoặc có bypass. | Retest positive/negative và cập nhật evidence. |
-| Không cập nhật mapping khi hệ thống đổi | Mapping trở nên lỗi thời. | Đồng bộ với change, release và asset lifecycle. |
+| Selecting controls by finding keywords | May fail to address root causes. | Analyze weakness, preconditions, and attack path first. |
+| Mapping one finding to only one control | Misses preventive, detective, and corrective layers. | Use many-to-many mapping by objective. |
+| Attaching framework IDs to claim compliance | Mapping proves neither deployment nor effectiveness. | Gather evidence and test operating effectiveness. |
+| Treating a purchased product as an operating control | May be unconfigured or omit assets. | Verify deployment, scope, and runtime behavior. |
+| Using compensating controls permanently | Temporary risks can be forgotten. | Assign owner, expiry, approver, and primary control plan. |
+| Ignoring residual risk | Decision-makers remain unaware of remaining risk. | Document impact, likelihood, gaps, and evidence limits. |
+| Reporting coverage without denominators | Percentages cannot be interpreted or compared. | Publish scope, population, and pass criteria. |
+| Skipping retests after remediation | Controls may miss root causes or allow bypasses. | Retest positive/negative paths and update evidence. |
+| Failing to update mappings when systems change | Mappings grow stale. | Synchronize with change, release, and asset lifecycles. |
 
-## 19. Checklist mapping finding sang control
+## 19. Checklist for mapping findings to controls
 
-- [ ] Finding có ID, asset, owner, evidence, impact và confidence.
-- [ ] Root cause, precondition và attack path đã được phân tích.
-- [ ] Control objective mô tả rõ kết quả bảo vệ cần đạt.
-- [ ] Control được chọn xử lý nguyên nhân hoặc giới hạn tác động có căn cứ.
-- [ ] Preventive, detective, corrective và recovery control được xem xét.
-- [ ] Mapping nhiều-nhiều được dùng khi finding hoặc control có nhiều lớp.
-- [ ] Control ID, framework/version và phạm vi áp dụng được ghi.
-- [ ] Owner, implementation, asset coverage và evidence được xác định.
-- [ ] Design adequacy và operating effectiveness được đánh giá riêng.
-- [ ] Missing/design/implementation/operating/monitoring/evidence gap được phân loại.
-- [ ] Compensating control có scope, approver, expiry và kế hoạch thay thế.
-- [ ] Residual risk được ghi và chấp nhận theo thẩm quyền.
-- [ ] Remediation có owner, due date, dependency và retest criteria.
-- [ ] Mapping được cập nhật theo release, change và retest.
+- [ ] Findings have ID, asset, owner, evidence, impact, and confidence.
+- [ ] Root cause, preconditions, and attack path are analyzed.
+- [ ] Control objectives clearly state protective outcomes to achieve.
+- [ ] Selected controls address root causes or bound impact with rationale.
+- [ ] Preventive, detective, corrective, and recovery controls are considered.
+- [ ] Many-to-many mapping is used when findings or controls span multiple layers.
+- [ ] Control IDs, framework/version, and applicability scope are recorded.
+- [ ] Owner, implementation, asset coverage, and evidence are defined.
+- [ ] Design adequacy and operating effectiveness are evaluated separately.
+- [ ] Missing/design/implementation/operating/monitoring/evidence gaps are classified.
+- [ ] Compensating controls have scope, approver, expiry, and replacement plans.
+- [ ] Residual risk is documented and accepted by proper authority.
+- [ ] Remediation has owner, due date, dependencies, and retest criteria.
+- [ ] Mappings are updated alongside releases, changes, and retests.
 
-## 20. Tự kiểm tra
+## 20. Self-check
 
-**Tình huống 1:** Một API có lỗi BOLA. Nhóm đề xuất thêm WAF rule và đánh dấu finding đã được control bao phủ. Cách đánh giá này đã đủ chưa?
+**Scenario 1:** An API has a BOLA flaw. The team proposes adding a WAF rule and marking the finding covered by a control. Is this assessment sufficient?
 
-**Gợi ý trả lời:** Chưa. WAF có thể giảm một số request nhưng không bảo đảm server kiểm tra object ownership. Cần mapping direct control là server-side authorization, tenant isolation và negative test; WAF chỉ là compensating/supporting control nếu được xác minh.
+**Suggested answer:** No. A WAF may reduce some requests but does not guarantee the server checks object ownership. Map direct controls as server-side authorization, tenant isolation, and negative tests; a WAF is only a compensating/supporting control if verified.
 
-**Tình huống 2:** Tổ chức đã mua SIEM và có dashboard. Có thể đánh dấu control logging/monitoring là operating không?
+**Scenario 2:** The organization purchased a SIEM and has dashboards. Can the logging/monitoring control be marked operating?
 
-**Gợi ý trả lời:** Không chỉ dựa vào việc mua sản phẩm hoặc có dashboard. Cần xác minh nguồn log, coverage, actor/timestamp, pipeline health, retention, alert rule và kiểm thử event end-to-end.
+**Suggested answer:** Not solely from purchasing a product or having dashboards. Verify log sources, coverage, actor/timestamp fields, pipeline health, retention, alert rules, and end-to-end event testing.
 
-**Tình huống 3:** Một control được triển khai trên 90% server trong scope. Có thể kết luận control coverage là 90% không?
+**Scenario 3:** A control is deployed on 90% of in-scope servers. Can you conclude control coverage is 90%?
 
-**Gợi ý trả lời:** Chỉ khi mẫu số là toàn bộ server cần bảo vệ và tiêu chí “được triển khai” đã được xác minh. Cần tách coverage theo asset, environment và service; đồng thời kiểm tra control có hoạt động hiệu quả trên 90% đó hay không.
+**Suggested answer:** Only when the denominator is all servers needing protection and "deployed" criteria are verified. Break down coverage by asset, environment, and service; also verify whether the control operates effectively on that 90%.
 
-**Bài tập áp dụng:** Chọn ba finding đã xác minh trong một ứng dụng hoặc môi trường cloud: một lỗi authorization, một cấu hình exposure và một thiếu sót logging. Với từng finding, ghi asset, root cause, entry point, attack path, impact và evidence. Xác định control objective; map ít nhất một direct control, một supporting/detective control và một corrective action. Lập mapping matrix với owner, coverage, evidence, design/operating status, gap, residual risk và retest criteria. Dùng dữ liệu test và phạm vi được phê duyệt khi kiểm tra hiệu lực.
+**Applied exercise:** Pick three verified findings in an application or cloud environment: one authorization flaw, one exposure misconfiguration, and one logging gap. For each finding, record asset, root cause, entry point, attack path, impact, and evidence. Define the control objective; map at least one direct control, one supporting/detective control, and one corrective action. Build a mapping matrix with owner, coverage, evidence, design/operating status, gaps, residual risk, and retest criteria. Use test data and approved scope when verifying effectiveness.
 
-## Kết luận
+## Conclusion
 
-Mapping finding sang control biến phát hiện bảo mật thành kế hoạch kiểm soát có thể đo lường. Cần hiểu nguyên nhân gốc và attack path, xác định control objective, chọn control theo đúng vai trò, ghi rõ owner và phạm vi, rồi kiểm chứng bằng evidence. Mapping có thể là nhiều-nhiều; một control được khai báo hoặc một framework ID được gắn vào finding chưa chứng minh rủi ro đã giảm. Design adequacy, implementation, operating effectiveness, control gap và residual risk phải được đánh giá riêng và cập nhật theo vòng đời tài sản.
+Mapping findings to controls transforms security discoveries into measurable control plans. Understand root causes and attack paths, define control objectives, select controls by role, specify owners and scope, and verify with evidence. Mappings can be many-to-many; declaring a control or attaching a framework ID to a finding does not prove risk has decreased. Design adequacy, implementation, operating effectiveness, control gaps, and residual risk must be evaluated separately and maintained across the asset lifecycle.

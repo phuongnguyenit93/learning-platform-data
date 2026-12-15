@@ -1,29 +1,29 @@
-# Token exchange trong Gateway
+# Token Exchange in the Gateway
 
-## 1. Vì sao API Gateway cần token exchange?
+## 1. Why does an API Gateway need token exchange?
 
-Trong kiến trúc microservices, client thường gửi một access token đến **API Gateway**. Gateway xác thực request, chọn route rồi gọi service nội bộ. Nhưng access token đầu vào không nhất thiết phù hợp với service đích:
+In a microservices architecture, clients typically send an access token to the **API Gateway**. The Gateway authenticates the request, selects a route, and calls an internal service. However, the incoming access token is not necessarily suitable for the target service:
 
-- Token có thể được cấp cho public API hoặc Gateway, với `aud` không chứa service nội bộ.
-- Token có thể có scope rộng hơn nhu cầu của một route.
-- Service đích cần biết request đang được thực hiện thay mặt người dùng nào và Gateway là actor nào.
-- Tổ chức muốn mỗi resource server chỉ chấp nhận token dành riêng cho nó, thay vì tin một token được chuyển tiếp qua toàn hệ thống.
+- The token may be issued for the public API or Gateway, with an `aud` that does not include the internal service.
+- The token may have broader scopes than a given route requires.
+- The target service needs to know on whose behalf the request is being executed and that the Gateway is the actor.
+- Organizations want each resource server to accept only tokens specifically intended for it, rather than trusting one token forwarded across the entire system.
 
-**Token exchange trong Gateway** là việc Gateway, với tư cách một OAuth client được cấp quyền, gửi token đầu vào tới Authorization Server hoặc Security Token Service (STS) để yêu cầu một token mới dành cho downstream service. Gateway chuyển token mới tới đúng service theo route policy.
+**Token exchange in the Gateway** is the process where the Gateway, acting as an authorized OAuth client, sends an incoming token to an Authorization Server or Security Token Service (STS) to request a new token intended for a downstream service. The Gateway forwards the new token to the right service according to route policy.
 
-Ví dụ: Alice gọi `GET /api/orders/42` bằng token `T_in`. Gateway xác định route tới `orders-api`, xin STS đổi `T_in` thành `T_orders` có `aud=orders-api` và `scope=orders:read`. Gateway gọi Orders Service bằng `T_orders`. Orders Service tiếp tục xác thực token và kiểm tra Alice có quyền xem đơn hàng 42 hay không.
+For example: Alice calls `GET /api/orders/42` with token `T_in`. The Gateway resolves the route to `orders-api` and asks the STS to exchange `T_in` for `T_orders` with `aud=orders-api` and `scope=orders:read`. The Gateway calls the Orders Service using `T_orders`. The Orders Service then validates the token and checks whether Alice is permitted to view order 42.
 
-Cơ chế chuẩn cho luồng này là **OAuth 2.0 Token Exchange — RFC 8693**. Token exchange không phải thao tác đổi chuỗi, decode JWT rồi sửa `aud`, cũng không phải chỉ bật một filter chuyển tiếp Authorization header.
+The standard mechanism for this flow is **OAuth 2.0 Token Exchange — RFC 8693**. Token exchange is not string manipulation, decoding a JWT and editing `aud`, nor merely enabling a filter that forwards the Authorization header.
 
-## 2. Các vai trò trong luồng Gateway → STS → Service
+## 2. Roles in the Gateway → STS → Service flow
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| **Client** | Gửi access token đầu vào tới API công khai |
-| **API Gateway** | Xác thực request, chọn route policy, xác thực với STS và yêu cầu token dành cho service đích |
-| **Authorization Server / STS** | Xác thực OAuth client, kiểm tra subject token, actor và policy; quyết định cấp hay từ chối token |
-| **Downstream Resource Server** | Xác minh token đầu ra và phân quyền endpoint/tài nguyên |
-| **Policy configuration** | Ánh xạ route → audience/resource → scope tối đa và yêu cầu delegation |
+| **Client** | Sends the incoming access token to the public API |
+| **API Gateway** | Authenticates the request, selects route policy, authenticates with the STS, and requests a token for the target service |
+| **Authorization Server / STS** | Authenticates the OAuth client, verifies the subject token, actor, and policy; decides whether to issue or deny the token |
+| **Downstream Resource Server** | Verifies the output token and authorizes endpoint/resource access |
+| **Policy configuration** | Maps route → target audience/resource → maximum scopes and delegation requirements |
 
 ```mermaid
 sequenceDiagram
@@ -33,62 +33,62 @@ sequenceDiagram
     participant S as Authorization Server / STS
     participant R as Orders API
     C->>G: Request + Bearer T_in
-    G->>G: Xác thực ingress, resolve route policy
-    G->>G: Xóa header danh tính client tự khai
+    G->>G: Authenticate ingress, resolve route policy
+    G->>G: Strip self-asserted client identity headers
     G->>S: Token exchange (T_in, aud=orders-api, scope=orders:read)
-    Note over G,S: Gateway xác thực như OAuth client
-    S->>S: Verify T_in, actor, audience và policy
-    S-->>G: T_out dành cho orders-api
+    Note over G,S: Gateway authenticates as an OAuth client
+    S->>S: Verify T_in, actor, audience, and policy
+    S-->>G: T_out intended for orders-api
     G->>R: Request + Bearer T_out
     R->>R: Verify issuer, signature/introspection, aud, exp, scope
     R-->>G: Response
-    G-->>C: Response đã lọc header nội bộ
+    G-->>C: Response with internal headers filtered
 ```
 
-Có hai quyết định bảo mật độc lập:
+There are two independent security decisions:
 
-1. **Gateway có được phép xin token không?** STS xác thực Gateway và đánh giá Gateway có quyền trao đổi token cho chủ thể/đích đó không.
-2. **Service có chấp nhận token không?** Resource Server tự xác minh token đầu ra và kiểm tra quyền của chủ thể trên tài nguyên.
+1. **Is the Gateway permitted to request a token?** The STS authenticates the Gateway and evaluates whether the Gateway has permission to exchange tokens for that subject/target.
+2. **Does the Service accept the token?** The Resource Server independently verifies the output token and checks the subject's permissions on the resource.
 
-Việc request đến từ Gateway hoặc mạng nội bộ không thay thế được hai bước này.
+The fact that a request arrives from the Gateway or internal network does not replace these two checks.
 
-## 3. Phân biệt token relay, client credentials và token exchange
+## 3. Distinguishing token relay, client credentials, and token exchange
 
-| Cơ chế | Gateway làm gì? | Token tới downstream |
+| Mechanism | What does the Gateway do? | Token sent downstream |
 |---|---|---|
-| **Token relay** | Chuyển tiếp token đầu vào | Chính `T_in` |
-| **Client credentials** | Gateway xin token dưới danh tính client của Gateway | Token đại diện cho Gateway/service client, không mặc định đại diện người dùng |
-| **Token exchange** | Gateway gửi subject token (và có thể actor token) tới STS để xin token mới | `T_out` được cấp theo subject, actor, target và policy |
-| **Introspection** | Gateway hỏi trạng thái/thuộc tính của token | Không tự cấp token mới |
-| **Refresh token grant** | OAuth client dùng refresh token để lấy access token mới theo phiên/quyền | Access token mới của client; không đồng nghĩa token exchange |
+| **Token relay** | Forwards the incoming token | `T_in` itself |
+| **Client credentials** | Gateway requests a token under the Gateway's client identity | Token representing the Gateway/service client; does not represent the user by default |
+| **Token exchange** | Gateway sends the subject token (and optionally actor token) to the STS to request a new token | `T_out` issued per subject, actor, target, and policy |
+| **Introspection** | Gateway queries token status/attributes | Does not issue a new token |
+| **Refresh token grant** | OAuth client uses a refresh token to obtain a new access token per session/grant | New access token for the client; not synonymous with token exchange |
 
-Dùng **token relay** khi token đầu vào đã dành cho đúng downstream, có scope phù hợp và service tự xác minh token. Dùng **client credentials** khi service gọi thay mặt chính workload, không cần danh tính người dùng. Dùng **token exchange** khi cần chuyển token/ủy quyền sang resource hoặc trust boundary khác, giới hạn audience/scope hoặc thể hiện delegation.
+Use **token relay** when the incoming token is already intended for the exact downstream, has appropriate scopes, and the service verifies the token itself. Use **client credentials** when the service calls on behalf of the workload itself without needing user identity. Use **token exchange** when transferring a token/delegation across a different resource or trust boundary, bounding audience/scope, or expressing delegation.
 
-Không dùng OIDC ID token làm access token của API. ID token chứng minh sự kiện xác thực cho OIDC client có audience tương ứng. Cũng không gửi refresh token tới downstream business API. STS phải công bố rõ loại subject token được chấp nhận.
+Never use an OIDC ID token as an API access token. An ID token proves an authentication event for an OIDC client with the corresponding audience. Likewise, never send a refresh token to downstream business APIs. The STS must explicitly publish which subject token types it accepts.
 
-## 4. Gateway cần xác thực những gì trước khi exchange?
+## 4. What must the Gateway validate before exchange?
 
-Gateway là điểm nhận request từ client nên phải xác định request có được phép đi vào route đó không. Một pipeline thường gồm:
+Because the Gateway receives requests from clients, it must determine whether a request is allowed to enter that route. A typical pipeline includes:
 
-1. Nhận request qua TLS; kiểm soát proxy hop và host.
-2. Xác thực access token đầu vào. Với JWT, kiểm tra chữ ký, thuật toán cho phép, `iss`, `aud`, `exp` và `nbf` khi có. Với opaque token, dùng introspection hoặc cơ chế đã cấu hình.
-3. Kiểm tra token type và quyền cần thiết để gọi route.
-4. Xác định subject, tenant, client và ngữ cảnh ủy quyền từ dữ liệu đã xác minh.
-5. Resolve route tới policy đích được cấu hình tin cậy.
-6. Xóa các header danh tính/role/tenant do client tự khai.
-7. Gọi STS bằng thông tin xác thực của Gateway và subject token hợp lệ.
+1. Receive the request over TLS; control proxy hops and host headers.
+2. Validate the incoming access token. For JWTs, check signature, allowed algorithms, `iss`, `aud`, `exp`, and `nbf` when present. For opaque tokens, use introspection or a configured mechanism.
+3. Verify token type and permissions required to invoke the route.
+4. Extract subject, tenant, client, and authorization context from verified data.
+5. Resolve the route to a trusted configured target policy.
+6. Strip self-asserted identity/role/tenant headers sent by the client.
+7. Call the STS using the Gateway's credentials and the valid subject token.
 
-**Gateway validation không thay thế STS validation.** STS vẫn phải tự xác minh subject token, issuer, audience, trạng thái và quyền exchange. Client không được ép Gateway xin token cho audience bất kỳ bằng query parameter hoặc header như `X-Target-Audience`.
+**Gateway validation does not replace STS validation.** The STS must still independently verify the subject token, issuer, audience, status, and exchange permissions. Clients must never be allowed to force the Gateway to request a token for an arbitrary audience via query parameters or headers like `X-Target-Audience`.
 
-Gateway cũng không nên lấy `sub` từ JWT mới chỉ decode. Payload có thể đọc được mà không cần chữ ký hợp lệ; mọi thông tin dùng để quyết định quyền phải đến từ token đã được xác minh hoặc nguồn tin cậy.
+The Gateway must also never pull `sub` from a merely decoded JWT. Payloads can be read without a valid signature; all information used to make authorization decisions must come from a verified token or trusted source.
 
-## 5. Cấu hình route policy: target không do client tự chọn
+## 5. Configuring route policy: targets are not client-chosen
 
-Gateway cần một mapping tường minh giữa route và quyền downstream. Ví dụ logic:
+The Gateway needs an explicit mapping between routes and downstream permissions. Logical example:
 
 ```yaml
-# Pseudoconfig minh họa, không phải schema mặc định
-# của Spring Cloud Gateway.
+# Illustrative pseudoconfig, not a default schema
+# of Spring Cloud Gateway.
 tokenExchange:
   routes:
     orders-read:
@@ -110,40 +110,40 @@ tokenExchange:
       enabled: true
 ```
 
-Đây là cấu hình khái niệm để minh họa policy. Ứng dụng thực tế cần định nghĩa schema, validation lúc khởi động và cơ chế gắn policy vào route.
+This is a conceptual configuration to illustrate policy. Real applications need schema definitions, startup validation, and a mechanism to bind policies to routes.
 
-Các nguyên tắc:
+Principles:
 
-- `targetAudience` được lấy từ cấu hình route đã được kiểm soát, không lấy trực tiếp từ request.
-- Scope đầu ra là **tập quyền tối đa** được policy cho phép; không tự động copy mọi scope của token đầu vào.
-- Phân biệt inbound scope và outbound scope. Client có quyền gọi public route chưa chắc đã có mọi quyền nội bộ.
-- Nếu một route có nhiều downstream, xác định rõ token cho từng service và không phát một token đa audience chỉ để tiện.
-- Policy cần hỗ trợ tenant và actor khi có delegation; không để namespace hoặc tenant do client tự khai quyết định quyền.
-- Tắt exchange ở route không cần nó; token relay hoặc service identity có thể phù hợp hơn.
+- `targetAudience` comes from controlled route configuration, never directly from the request.
+- Outbound scopes represent the **maximum set of permissions** allowed by policy; never automatically copy all scopes from the incoming token.
+- Distinguish inbound scope from outbound scope. A client authorized to call a public route does not automatically hold every internal permission.
+- If a route calls multiple downstreams, define explicit per-service tokens and avoid issuing a multi-audience token purely for convenience.
+- Policies need to support tenant and actor when delegation is used; never let a client-asserted namespace or tenant decide authorization.
+- Disable exchange on routes that do not need it; token relay or service identity may be more appropriate.
 
-## 6. Gọi OAuth 2.0 Token Exchange theo RFC 8693
+## 6. Calling OAuth 2.0 Token Exchange per RFC 8693
 
-Gateway gửi HTTP POST tới token endpoint của STS với content type `application/x-www-form-urlencoded`. Grant type là:
+The Gateway sends an HTTP POST to the STS token endpoint with content type `application/x-www-form-urlencoded`. The grant type is:
 
 ```text
 urn:ietf:params:oauth:grant-type:token-exchange
 ```
 
-Các tham số chính:
+Key parameters:
 
-| Tham số | Ý nghĩa |
+| Parameter | Meaning |
 |---|---|
-| `grant_type` | Bắt buộc; định danh grant Token Exchange |
-| `subject_token` | Token mô tả subject mà Gateway muốn hành động thay mặt |
-| `subject_token_type` | Bắt buộc; loại token của `subject_token` |
-| `requested_token_type` | Loại token đầu ra mong muốn; có thể được STS hỗ trợ hoặc giới hạn |
-| `audience` | Audience logic của bên nhận token |
-| `resource` | URI resource được yêu cầu, nếu STS hỗ trợ Resource Indicators |
-| `scope` | Scope yêu cầu cho token đầu ra |
-| `actor_token` | Token mô tả actor trong mô hình delegation, nếu cần |
-| `actor_token_type` | Loại actor token; cần có khi gửi `actor_token` |
+| `grant_type` | Required; identifies the Token Exchange grant |
+| `subject_token` | Token describing the subject on whose behalf the Gateway wants to act |
+| `subject_token_type` | Required; token type of `subject_token` |
+| `requested_token_type` | Desired output token type; may be supported or restricted by the STS |
+| `audience` | Logical audience of the token recipient |
+| `resource` | Requested resource URI, if the STS supports Resource Indicators |
+| `scope` | Requested scope for the output token |
+| `actor_token` | Token describing the actor in a delegation model, if needed |
+| `actor_token_type` | Actor token type; required when sending `actor_token` |
 
-Ví dụ request minh họa:
+Illustrative request example:
 
 ```bash
 curl --request POST "https://auth.example.com/oauth2/token" \
@@ -157,23 +157,23 @@ curl --request POST "https://auth.example.com/oauth2/token" \
   --data-urlencode "scope=orders:read"
 ```
 
-Các URL, client và token trên là ví dụ. Production nên dùng phương thức xác thực client được STS hỗ trợ như mTLS hoặc `private_key_jwt` khi phù hợp. Không ghi secret/token trong shell history, CI output, debug log hay source control. Gateway phải gọi endpoint cố định qua TLS, có egress allowlist và không lấy token endpoint từ dữ liệu client để tránh SSRF.
+The URLs, client, and token above are examples. Production should use STS-supported client authentication such as mTLS or `private_key_jwt` where appropriate. Never record secrets/tokens in shell history, CI output, debug logs, or source control. The Gateway must call a fixed endpoint over TLS, enforce an egress allowlist, and never take the token endpoint from client input to avoid SSRF.
 
-**Xác thực Gateway và actor token là hai việc khác nhau.** OAuth client authentication chứng minh Gateway đang gọi token endpoint bằng client credential. `actor_token` (nếu dùng) mang bằng chứng về actor trong ngữ nghĩa delegation. Một số STS có thể ánh xạ actor từ client identity theo policy; không mặc định mọi triển khai đều cần actor token.
+**Gateway authentication and actor tokens are two different things.** OAuth client authentication proves the Gateway is calling the token endpoint with client credentials. `actor_token` (if used) carries proof of the actor in delegation semantics. Some STS implementations can map the actor from client identity per policy; do not assume every deployment requires an actor token.
 
-### 6.1. Subject token type và requested token type
+### 6.1. Subject token type and requested token type
 
-Nếu subject token là OAuth access token, `subject_token_type` thường dùng URN:
+If the subject token is an OAuth access token, `subject_token_type` typically uses the URN:
 
 ```text
 urn:ietf:params:oauth:token-type:access_token
 ```
 
-URN này mô tả loại token theo giao thức, không khẳng định access token là JWT. Token có thể là opaque. Nếu STS chấp nhận một JWT assertion theo profile khác, phải khai báo đúng loại theo hợp đồng STS; đừng suy luận token type chỉ vì chuỗi có ba phần phân cách dấu chấm.
+This URN describes the protocol-level token type; it does not assert that the access token is a JWT. The token may be opaque. If the STS accepts a JWT assertion under another profile, declare the exact type per the STS contract; do not infer token type merely because a string has three dot-separated segments.
 
-### 6.2. Response từ STS
+### 6.2. Response from the STS
 
-Một response thành công minh họa:
+An illustrative successful response:
 
 ```json
 {
@@ -185,22 +185,22 @@ Một response thành công minh họa:
 }
 ```
 
-Gateway cần kiểm tra cấu trúc response, token type, thời hạn, scope được cấp và các ràng buộc theo hợp đồng. `scope` thực tế có thể bị STS thu hẹp so với yêu cầu. Không giả định STS đã cấp đúng mọi quyền chỉ vì HTTP status là 200.
+The Gateway must check the response structure, token type, lifetime, granted scope, and contract constraints. The actual `scope` may be narrowed by the STS compared to the request. Never assume the STS granted every permission simply because the HTTP status is 200.
 
-RFC 8693 quy định response thành công có `access_token`, `issued_token_type` và `token_type`; `expires_in` và `scope` có thể xuất hiện theo điều kiện/hợp đồng. Gateway phải từ chối response thiếu dữ liệu bắt buộc hoặc token không phù hợp.
+RFC 8693 specifies that a successful response contains `access_token`, `issued_token_type`, and `token_type`; `expires_in` and `scope` may appear conditionally per contract. The Gateway must reject responses missing required fields or returning unsuitable tokens.
 
-## 7. Delegation và impersonation trong Gateway
+## 7. Delegation and impersonation in the Gateway
 
-Gateway thường nhận request có người dùng cuối. Khi gọi service thay mặt người dùng, cần phân biệt:
+The Gateway typically receives requests from end users. When calling a service on a user's behalf, distinguish:
 
-- **Subject:** chủ thể mà token đại diện, ví dụ Alice.
-- **Actor:** thành phần thực hiện hành động thay mặt subject, ví dụ Gateway hoặc một backend service.
-- **OAuth client:** ứng dụng được đăng ký ở Authorization Server, ví dụ `gateway-client`. Client identity dùng để xác thực token endpoint; không nhất thiết đồng nghĩa với actor trong mọi mô hình.
-- **Resource/audience:** API sẽ chấp nhận token, ví dụ `orders-api`.
+- **Subject:** principal represented by the token, e.g., Alice.
+- **Actor:** component performing the action on behalf of the subject, e.g., the Gateway or a backend service.
+- **OAuth client:** application registered at the Authorization Server, e.g., `gateway-client`. Client identity is used to authenticate at the token endpoint; it is not necessarily synonymous with the actor in every model.
+- **Resource/audience:** API that will accept the token, e.g., `orders-api`.
 
-**Impersonation** thường biểu diễn request downstream theo danh tính subject; **delegation** thể hiện actor đang hành động thay mặt subject. Trong JWT theo RFC 8693, claim `act` có thể biểu diễn actor khi STS phát hành token với ngữ nghĩa đó.
+**Impersonation** typically presents the downstream request under the subject's identity; **delegation** expresses that the actor is acting on behalf of the subject. In JWTs per RFC 8693, the `act` claim can represent the actor when the STS issues tokens with those semantics.
 
-Ví dụ claim minh họa:
+Illustrative claim example:
 
 ```json
 {
@@ -215,20 +215,20 @@ Ví dụ claim minh họa:
 }
 ```
 
-Các claim trên chỉ minh họa, không phải token hợp lệ để sử dụng. Service phải hiểu contract của STS và kiểm tra token đầy đủ. Không được tự chèn `act` vào token nguồn hoặc tin `X-Actor` do client gửi.
+These claims are illustrative only, not a valid usable token. Services must understand the STS contract and validate the token thoroughly. Never inject `act` into a source token yourself or trust a client-supplied `X-Actor` header.
 
-Khi request tiếp tục từ Orders sang Payments, token có `aud=orders-api` không mặc nhiên dùng được ở `payments-api`. Orders phải dùng cơ chế được cho phép để xin token mới dành cho Payments, với subject/actor chain và scope phù hợp. Không biến Gateway thành **confused deputy** có thể đổi token của bất kỳ user nào sang mọi service.
+When a request continues from Orders to Payments, a token with `aud=orders-api` is not automatically valid at `payments-api`. Orders must use an authorized mechanism to obtain a new token intended for Payments, with an appropriate subject/actor chain and scope. Never turn the Gateway into a **confused deputy** capable of exchanging any user's token for any service.
 
-## 8. Thay Authorization header đúng cách
+## 8. Replacing the Authorization header properly
 
-Khi Gateway đã nhận `T_out`, request outbound phải dùng đúng token mới. Trình tự logic:
+Once the Gateway receives `T_out`, the outbound request must use the new token accurately. Logical sequence:
 
-1. Giữ token đầu vào trong ngữ cảnh xác thực nội bộ đủ lâu để exchange.
-2. Xóa header danh tính nội bộ do client tự gửi, ví dụ `X-Authenticated-User`, `X-User-Roles`, `X-Tenant-Id`.
-3. Xóa hoặc thay thế `Authorization` trên request outbound theo mô hình route.
-4. Gắn đúng một `Authorization: Bearer T_out` nếu downstream dùng Bearer token.
-5. Không chuyển refresh token, ID token, actor assertion hoặc client secret tới business API.
-6. Không lưu token trong query string, request body không cần thiết, retry queue hoặc trace attributes.
+1. Hold the incoming token in the internal authentication context only long enough to perform exchange.
+2. Strip self-asserted internal identity headers from the client, e.g., `X-Authenticated-User`, `X-User-Roles`, `X-Tenant-Id`.
+3. Remove or replace `Authorization` on the outbound request according to the route model.
+4. Attach a single `Authorization: Bearer T_out` if downstream uses Bearer tokens.
+5. Never forward refresh tokens, ID tokens, actor assertions, or client secrets to business APIs.
+6. Never place tokens in query strings, unnecessary request bodies, retry queues, or trace attributes.
 
 ```http
 GET /orders/42 HTTP/1.1
@@ -236,17 +236,17 @@ Host: orders.internal
 Authorization: Bearer <T_out_for_orders_api>
 ```
 
-Không gửi đồng thời hai Authorization headers hoặc giữ `T_in` trong một header phụ. Nếu upstream cần biết actor, dùng token claim đã được STS phát hành hoặc một assertion được bảo vệ theo hợp đồng; không tin header do client gửi.
+Never send two Authorization headers simultaneously or keep `T_in` in a secondary header. If upstream needs to know the actor, use a token claim issued by the STS or a contract-protected assertion; never trust client-supplied headers.
 
-### 8.1. Response cũng cần được lọc
+### 8.1. Responses also need filtering
 
-Gateway nên loại bỏ header nội bộ hoặc debug từ response trước khi trả client, ví dụ `X-Internal-Debug`, `X-Backend-Token`. Giữ các header giao thức cần thiết như `WWW-Authenticate`, `Cache-Control` hoặc `Set-Cookie` theo contract của API. Không xóa hàng loạt response headers vì có thể phá authentication, cache hoặc bảo mật trình duyệt.
+The Gateway should strip internal or debug headers from responses before returning them to the client, such as `X-Internal-Debug` or `X-Backend-Token`. Preserve required protocol headers such as `WWW-Authenticate`, `Cache-Control`, or `Set-Cookie` per the API contract. Avoid stripping response headers indiscriminately, as doing so can break authentication, caching, or browser security.
 
-## 9. Mẫu tích hợp với Spring Cloud Gateway
+## 9. Integration pattern with Spring Cloud Gateway
 
-Spring Cloud Gateway dựa trên WebFlux. Một triển khai token exchange cần một thành phần chuyên trách, ví dụ `TokenExchangeClient`, thực hiện HTTP call bất đồng bộ tới STS. Gateway filter chịu trách nhiệm lấy route policy, context đã xác thực, gọi exchange và thay Authorization trước khi routing.
+Spring Cloud Gateway is built on WebFlux. A token exchange implementation needs a dedicated component, such as `TokenExchangeClient`, performing asynchronous HTTP calls to the STS. A Gateway filter is responsible for retrieving the route policy and verified context, invoking exchange, and replacing Authorization prior to routing.
 
-Mã dưới đây là **pseudocode minh họa luồng**, không phải class hoàn chỉnh có thể copy chạy nguyên trạng:
+The code below is **illustrative flow pseudocode**, not a complete class to copy and run verbatim:
 
 ```java
 Mono<Void> filter(ServerWebExchange exchange,
@@ -280,28 +280,28 @@ Mono<Void> filter(ServerWebExchange exchange,
 }
 ```
 
-Trong code thật:
+In real code:
 
-- `AuthenticatedPrincipal` phải chứa dữ liệu đã được xác minh; không lấy raw Bearer header rồi coi là principal.
-- `trustedPolicyFor` chỉ tra policy cấu hình theo route đã resolve; không nhận target tùy ý từ client.
-- `TokenExchangeClient` phải dùng TLS, client authentication và form encoding đúng; có timeout, connection pool và xử lý OAuth error.
-- `requireExpectedAudienceContract` chỉ kiểm tra audience nếu Gateway có khả năng xác minh token/metadata theo contract. Với opaque token, cần metadata/introspection hoặc dựa vào bảo đảm STS đã xác thực; đừng decode chuỗi opaque.
-- Header replacement phải xảy ra trước khi request được gửi upstream và không để filter khác gắn lại `T_in` sau đó.
-- Không dùng blocking call như `.block()` trong reactive request path.
+- `AuthenticatedPrincipal` must contain verified data; never take a raw Bearer header and treat it as a principal.
+- `trustedPolicyFor` only looks up configured policy for the resolved route; never accept an arbitrary target from the client.
+- `TokenExchangeClient` must use TLS, client authentication, and proper form encoding; configure timeouts, connection pooling, and OAuth error handling.
+- `requireExpectedAudienceContract` only verifies audience if the Gateway can validate token/metadata per contract. For opaque tokens, use metadata/introspection or rely on verified STS guarantees; never decode an opaque string.
+- Header replacement must occur before the request is dispatched upstream, and no subsequent filter may re-attach `T_in`.
+- Never use blocking calls like `.block()` on the reactive request path.
 
-### 9.1. Không nhầm TokenRelay với RFC 8693
+### 9.1. Do not confuse TokenRelay with RFC 8693
 
-Spring Cloud Gateway có cơ chế **TokenRelay** để chuyển access token của authorized client tới downstream. TokenRelay không mặc định thực hiện OAuth Token Exchange. Nếu cần RFC 8693, cần một custom filter/client hoặc tích hợp hỗ trợ rõ ràng từ Authorization Server và framework.
+Spring Cloud Gateway provides a **TokenRelay** mechanism to forward an authorized client's access token downstream. TokenRelay does not perform OAuth Token Exchange by default. If RFC 8693 is required, you need a custom filter/client or explicit integration supported by your Authorization Server and framework.
 
-### 9.2. Không coi YAML minh họa là cấu hình thực thi
+### 9.2. Do not treat illustrative YAML as executable configuration
 
-Chỉ khai báo `targetAudience` trong route config không tự tạo token mới. Cần filter có logic gọi STS, xử lý response, thay token và có test tích hợp chứng minh upstream thực sự nhận `T_out`. Cần xác định thứ tự giữa Spring Security authentication, global filters, route filters và routing filter trên đúng phiên bản đang triển khai.
+Merely declaring `targetAudience` in route configuration does not mint new tokens. You need a filter with logic to call the STS, process the response, swap tokens, and integration tests proving upstream actually receives `T_out`. Determine the exact ordering among Spring Security authentication, global filters, route filters, and the routing filter for your deployed version.
 
-## 10. Cache token đầu ra an toàn
+## 10. Caching output tokens safely
 
-Token exchange mỗi request có thể làm tăng latency và tải STS. Gateway có thể cache `T_out` nhưng phải phân biệt đúng **chủ thể, actor, tenant, đích và quyền**.
+Performing token exchange on every request can increase latency and STS load. The Gateway can cache `T_out`, but must accurately isolate **subject, actor, tenant, target, and permissions**.
 
-Một cache key có thể dựa trên fingerprint có khóa của subject token cùng các trường policy:
+A cache key can be based on a keyed fingerprint of the subject token combined with policy fields:
 
 ```text
 cacheKey = HMAC(serverKey,
@@ -317,83 +317,83 @@ cacheKey = HMAC(serverKey,
 )
 ```
 
-Đây là hướng thiết kế, không phải thuật toán cache hoàn chỉnh. Không dùng raw token làm key xuất hiện trong log/metrics; fingerprint nên dùng HMAC với khóa server-side để giảm khả năng dò ngược.
+This is a design direction, not a complete caching algorithm. Never use raw tokens as keys appearing in logs/metrics; fingerprints should use HMAC with a server-side key to reduce brute-force/reversal exposure.
 
-Các điều kiện bắt buộc:
+Mandatory conditions:
 
-- Không dùng token của Alice cho Bob chỉ vì cùng audience và scope.
-- Không dùng token của tenant A cho tenant B.
-- Nếu token ràng buộc mTLS/DPoP, cache phải phân biệt đúng certificate/key binding; không đưa token bound-to-key sang một sender khác.
-- TTL cache không vượt thời hạn token đầu ra và nên có khoảng dự phòng cho clock skew/độ trễ.
-- Nếu subject token bị revoke hoặc policy thay đổi, cần chiến lược invalidate hoặc giới hạn TTL theo yêu cầu thu hồi.
-- Có single-flight để các request cùng context không đồng loạt gọi STS.
-- Không cache lỗi xác thực/quyền như thể đó là token hợp lệ.
+- Never serve Alice's token to Bob merely because the audience and scope match.
+- Never serve tenant A's token to tenant B.
+- If a token is mTLS/DPoP-bound, the cache must distinguish exact certificate/key bindings; never pass a key-bound token to a different sender.
+- Cache TTL must not exceed the output token's lifetime and should include a safety margin for clock skew/latency.
+- If the subject token is revoked or policy changes, define an invalidation strategy or cap TTL per revocation requirements.
+- Use single-flight deduplication so concurrent requests with identical context do not stampede the STS.
+- Never cache authentication/authorization errors as if they were valid tokens.
 
-**Không cache DPoP proof.** Proof gắn với từng request và cần tạo mới theo method/URI, thời điểm, `jti` và nonce nếu có. Access token có thể được cache theo contract, còn proof phải được tạo cho lần gọi cụ thể.
+**Never cache DPoP proofs.** Proofs are bound to individual requests and must be generated fresh per method/URI, timestamp, `jti`, and nonce if applicable. Access tokens can be cached per contract, whereas proofs must be generated for each specific call.
 
-## 11. Token lifecycle và lỗi STS
+## 11. Token lifecycle and STS errors
 
-Gateway phải theo dõi lifetime của `T_out`. Token có thể hết hạn trong khi chờ xử lý hoặc khi service downstream xử lý chậm. Với JWT, service kiểm tra `exp`; với opaque token, service dùng introspection hoặc cơ chế đã thỏa thuận.
+The Gateway must track `T_out`'s lifetime. A token may expire while queued or during slow downstream processing. For JWTs, the service checks `exp`; for opaque tokens, the service uses introspection or an agreed mechanism.
 
-| Tình huống | Hành vi Gateway |
+| Scenario | Gateway behavior |
 |---|---|
-| Subject token không hợp lệ/hết hạn | Từ chối; không exchange bằng token khác không liên quan |
-| `invalid_target` | Từ chối route/target theo policy; cảnh báo cấu hình nếu cần |
-| `invalid_grant` | Không retry mù; xem xét token nguồn, trạng thái và policy |
-| `invalid_client` | Lỗi xác thực Gateway với STS; xử lý như lỗi cấu hình/hạ tầng |
-| `invalid_scope` | Không tự mở rộng scope; trả lỗi phù hợp |
-| STS timeout/`5xx` | Fail closed; không relay token nguồn sai audience |
-| Response thiếu access token hoặc sai token type | Không gửi request downstream |
-| `T_out` hết hạn trước request | Xin token mới theo policy nếu subject/actor còn hợp lệ |
-| Downstream `401` | Kiểm tra audience/issuer/lifetime; không refresh vô hạn |
-| Downstream `403` | Dừng; không tự xin scope cao hơn |
+| Invalid/expired subject token | Reject; do not exchange using an unrelated token |
+| `invalid_target` | Reject route/target per policy; alert on configuration if needed |
+| `invalid_grant` | Do not blind-retry; inspect source token, status, and policy |
+| `invalid_client` | Gateway authentication failure with STS; treat as config/infrastructure failure |
+| `invalid_scope` | Do not self-expand scope; return an appropriate error |
+| STS timeout/`5xx` | Fail closed; do not relay wrong-audience source token |
+| Response missing access token or wrong token type | Do not dispatch downstream request |
+| `T_out` expired before request | Request a new token per policy if subject/actor remain valid |
+| Downstream `401` | Check audience/issuer/lifetime; do not refresh infinitely |
+| Downstream `403` | Stop; do not automatically request higher scopes |
 
-Token exchange **không tự thu hồi token nguồn**. `T_in` và `T_out` có vòng đời riêng. JWT tự chứa có thể được xác minh offline tới khi hết hạn nếu không có revocation check; opaque token thường dựa vào introspection. Gateway cần hiểu yêu cầu thu hồi, session và cache của hệ thống.
+Token exchange **does not automatically revoke the source token**. `T_in` and `T_out` have separate lifecycles. Self-contained JWTs can be verified offline until expiration unless revocation checks exist; opaque tokens typically rely on introspection. The Gateway must understand the system's revocation, session, and caching requirements.
 
-Không log token hoặc raw OAuth response khi chẩn đoán lỗi STS. Chỉ log route ID, target audience đã cấu hình, OAuth error code đã làm sạch, status, latency và trace ID. Token endpoint có thể nhận `subject_token`, `actor_token`, client assertion và client credentials nên cần redaction cả request body lẫn exception.
+Never log tokens or raw OAuth responses when diagnosing STS errors. Log only the route ID, configured target audience, sanitized OAuth error code, status, latency, and trace ID. Because the token endpoint can receive `subject_token`, `actor_token`, client assertions, and client credentials, scrub both request bodies and exceptions.
 
-## 12. Chống SSRF, redirect và token leakage ở Gateway
+## 12. Preventing SSRF, redirects, and token leakage at the Gateway
 
-Gateway có quyền gọi nhiều service nên dễ trở thành **confused deputy** nếu target hoặc token endpoint do request điều khiển.
+Because the Gateway is privileged to call multiple services, it can easily become a **confused deputy** if targets or token endpoints are request-controlled.
 
-- Chỉ gọi STS endpoint được cấu hình tin cậy; không lấy URL token endpoint từ header/query/body.
-- Target audience/resource phải thuộc allowlist và gắn với route policy.
-- Chặn hoặc kiểm soát redirect từ STS và downstream; không tự chuyển Bearer token sang origin khác.
-- Xác minh TLS certificate và hostname; dùng mTLS nếu policy yêu cầu.
-- Chặn egress tới địa chỉ/link-local/private metadata không nằm trong danh sách đích được phép để giảm SSRF.
-- Không log `Authorization`, `Cookie`, token endpoint body, client secret, private key hoặc access token.
-- Không đưa token vào URL, metric label, trace baggage, exception message hoặc distributed cache không bảo vệ.
-- Giới hạn timeout, request size, rate và concurrency tới STS.
+- Call only a trusted, statically configured STS endpoint; never take the token endpoint URL from headers/query/body.
+- Target audience/resource must belong to an allowlist and be bound to route policy.
+- Block or control redirects from the STS and downstream; never automatically forward Bearer tokens to a different origin.
+- Verify TLS certificates and hostnames; use mTLS if required by policy.
+- Block egress to link-local/private metadata addresses outside permitted destinations to mitigate SSRF.
+- Never log `Authorization`, `Cookie`, token endpoint bodies, client secrets, private keys, or access tokens.
+- Never place tokens in URLs, metric labels, trace baggage, exception messages, or unprotected distributed caches.
+- Limit timeouts, request sizes, rates, and concurrency to the STS.
 
-Nếu Gateway dùng token exchange để gọi upstream, STS không nên cho phép Gateway xin token tới mọi service chỉ vì Gateway có một client credential mạnh. Quyền của Gateway phải giới hạn theo route, tenant, subject và scope được ủy quyền.
+If the Gateway uses token exchange to call upstream, the STS should not allow the Gateway to request tokens for every service simply because the Gateway holds a powerful client credential. Gateway permissions must be constrained by route, tenant, subject, and delegated scope.
 
-## 13. Kiểm thử end-to-end
+## 13. End-to-end testing
 
-Test cần chứng minh **token nào thực sự đến downstream**, không chỉ kiểm tra Gateway trả HTTP 200.
+Tests must prove **which token actually reaches downstream**, not just verify that the Gateway returns HTTP 200.
 
-| Ca kiểm thử | Kết quả kỳ vọng |
+| Test case | Expected outcome |
 |---|---|
-| Token đầu vào hợp lệ, route Orders cho phép | STS cấp `T_out` đúng audience/scope; Orders xác minh và chấp nhận |
-| Client gửi `X-Target-Audience: admin-api` | Gateway bỏ qua; target lấy từ route policy |
-| Client gửi `X-User-Roles: ADMIN` | Header bị strip; không tăng quyền |
-| Token đầu vào sai `iss`, `aud`, chữ ký hoặc hết hạn | Gateway/STS từ chối; không gọi upstream như principal hợp lệ |
-| Token opaque | Gateway/STS dùng introspection hoặc contract phù hợp; không decode giả định |
-| `T_out` có audience sai | Gateway/STS contract hoặc Resource Server từ chối |
-| STS cấp scope hẹp hơn yêu cầu | Gateway xử lý theo policy; không giả định scope đã được cấp đầy đủ |
-| STS trả `invalid_target`/`invalid_scope` | Không retry vô hạn, không fallback sang `T_in` |
-| STS timeout/5xx | Fail closed; không gửi token đầu vào tới service sai audience |
-| Downstream Orders token được gửi tới Payments | Payments từ chối audience mismatch |
-| Hai user/tenant gọi cùng route đồng thời | Cache không dùng lẫn token |
-| Token endpoint redirect sang host khác | Không chuyển credential/token sang origin lạ |
-| Response upstream có header debug/secret | Gateway loại bỏ theo response policy |
-| Debug logs, traces, metrics và exception | Không chứa token, secret, Authorization header hoặc raw OAuth body |
-| Gọi trực tiếp upstream bỏ qua Gateway | Bị chặn ở mạng hoặc vẫn phải xác thực/phân quyền đầy đủ |
+| Valid incoming token, permitted Orders route | STS issues `T_out` with right audience/scope; Orders verifies and accepts |
+| Client sends `X-Target-Audience: admin-api` | Gateway ignores it; target comes from route policy |
+| Client sends `X-User-Roles: ADMIN` | Header is stripped; no privilege escalation |
+| Incoming token has wrong `iss`, `aud`, signature, or is expired | Gateway/STS rejects; upstream is not called as a valid principal |
+| Opaque token | Gateway/STS uses introspection or matching contract; no assumed decoding |
+| `T_out` has wrong audience | Gateway/STS contract or Resource Server rejects |
+| STS grants narrower scope than requested | Gateway handles per policy; does not assume full scope was granted |
+| STS returns `invalid_target`/`invalid_scope` | No infinite retry, no fallback to `T_in` |
+| STS timeout/5xx | Fail closed; incoming token is not sent to wrong-audience service |
+| Downstream Orders token sent to Payments | Payments rejects audience mismatch |
+| Two users/tenants call the same route concurrently | Cache does not mix tokens |
+| Token endpoint redirects to another host | Credentials/tokens are not forwarded to unfamiliar origin |
+| Upstream response includes debug/secret headers | Gateway strips them per response policy |
+| Debug logs, traces, metrics, and exceptions | Contain no tokens, secrets, Authorization headers, or raw OAuth bodies |
+| Calling upstream directly bypassing Gateway | Blocked at network layer or still requires full authentication/authorization |
 
-Trong môi trường test, có thể dùng fake STS và echo service nội bộ để quan sát header mà upstream nhận. Chỉ dùng token canary không có quyền thật; sau test quét log/traces để tìm token canary và xác nhận không xuất hiện.
+In test environments, a fake STS and an internal echo service can be used to observe the headers upstream receives. Use only canary tokens with no real privileges; after tests, scan logs/traces for the canary token and confirm it never appears.
 
-## 14. Tình huống tổng hợp: Gateway gọi Orders và Inventory
+## 14. Combined scenario: Gateway calling Orders and Inventory
 
-Giả sử Alice gửi request tạo đơn:
+Suppose Alice sends a request to create an order:
 
 ```http
 POST /api/orders HTTP/1.1
@@ -404,40 +404,40 @@ Content-Type: application/json
 {"sku":"A-123","quantity":1}
 ```
 
-Gateway xử lý theo route:
+The Gateway processes according to route:
 
-1. Xác minh `T_in`, xác định Alice và quyền được phép tạo đơn.
-2. Xóa header danh tính do client tự khai.
-3. Tra route policy: Orders API nhận `orders:write`.
-4. Exchange `T_in` lấy `T_orders` có `aud=orders-api`.
-5. Gọi Orders bằng `T_orders`. Orders xác minh token và kiểm tra nghiệp vụ.
-6. Nếu Orders cần giữ hàng, nó dùng workload identity hoặc token exchange tiếp để xin `T_inventory` có `aud=inventory-api` và `scope=stock:reserve`.
-7. Inventory xác minh `T_inventory` và quyền trên SKU/tenant.
-8. Response quay về Gateway; Gateway lọc header nội bộ trước khi trả client.
+1. Verify `T_in`, identifying Alice and her permission to create an order.
+2. Strip self-asserted identity headers from the client.
+3. Look up route policy: Orders API receives `orders:write`.
+4. Exchange `T_in` for `T_orders` with `aud=orders-api`.
+5. Call Orders using `T_orders`. Orders verifies the token and executes business checks.
+6. If Orders needs to reserve stock, it uses workload identity or performs a subsequent token exchange for `T_inventory` with `aud=inventory-api` and `scope=stock:reserve`.
+7. Inventory verifies `T_inventory` and permissions on the SKU/tenant.
+8. Response returns to the Gateway; the Gateway filters internal headers before returning to the client.
 
-Không dùng `T_orders` gọi Inventory chỉ vì cả hai là service nội bộ. Mỗi resource server phải nhận token được cấp cho đúng audience và scope. Nếu service gọi thay mặt Alice, cần giữ ngữ nghĩa subject/actor; nếu chỉ thực hiện tác vụ nền của hệ thống, service identity có thể phù hợp hơn.
+Never use `T_orders` to call Inventory simply because both are internal services. Every resource server must receive a token issued for its exact audience and scope. If a service calls on Alice's behalf, preserve subject/actor semantics; if performing system background work, a service identity may be more appropriate.
 
-## 15. Checklist triển khai production
+## 15. Production rollout checklist
 
-1. **Chọn đúng cơ chế:** token relay nếu token đầu vào phù hợp; client credentials nếu gọi với danh tính service; token exchange nếu cần chuyển subject/actor sang resource khác.
-2. **Xác thực ingress:** JWT/opaque token được kiểm tra đúng issuer, audience, thời hạn và trạng thái.
-3. **Policy theo route:** audience/resource/scope được cấu hình tin cậy, không do client tự chọn.
-4. **STS bảo vệ exchange:** xác thực OAuth client, xác minh subject/actor, tenant và quyền tối đa; giới hạn target.
-5. **Header outbound:** strip header giả mạo, thay đúng một Authorization bằng `T_out`; không chuyển refresh/ID token tới API.
-6. **Resource server tự bảo vệ:** xác minh `T_out` và kiểm tra quyền đối tượng; không tin Gateway hoặc mạng nội bộ một cách mù quáng.
-7. **Cache đúng ngữ cảnh:** subject, actor, tenant, audience, scope, policy version và sender binding; TTL ngắn, single-flight.
-8. **Fail closed:** STS lỗi, token sai hoặc scope không hợp lệ thì dừng; không fallback sang token nguồn.
-9. **Bảo vệ vận hành:** TLS/mTLS, egress allowlist, timeout, rate limit, redaction logs/traces và audit an toàn.
-10. **Kiểm thử end-to-end:** audience mismatch, cross-tenant, spoofed headers, STS outage, token leakage và bypass upstream.
+1. **Choose the right mechanism:** token relay if the incoming token fits; client credentials if calling under service identity; token exchange if shifting subject/actor to another resource.
+2. **Ingress authentication:** JWT/opaque tokens are validated for issuer, audience, lifetime, and status.
+3. **Route-based policy:** audience/resource/scope are configured reliably, never client-chosen.
+4. **STS protects exchange:** authenticate the OAuth client, verify subject/actor, tenant, and max permissions; restrict targets.
+5. **Outbound headers:** strip spoofed headers, swap in a single Authorization with `T_out`; never forward refresh/ID tokens to APIs.
+6. **Self-protecting Resource Servers:** verify `T_out` and check object permissions; never blindly trust the Gateway or internal network.
+7. **Context-aware caching:** subject, actor, tenant, audience, scope, policy version, and sender binding; short TTL, single-flight.
+8. **Fail closed:** on STS failure, bad token, or invalid scope, halt; never fall back to the source token.
+9. **Operational hardening:** TLS/mTLS, egress allowlist, timeouts, rate limits, log/trace redaction, and secure auditing.
+10. **End-to-end testing:** audience mismatch, cross-tenant, spoofed headers, STS outage, token leakage, and upstream bypass.
 
-**Nguyên tắc cốt lõi:** Gateway chỉ nên phát hành request downstream sau khi STS cấp token cho **đúng subject/actor, đúng resource, đúng scope và đúng thời hạn**. Gateway quản lý việc chuyển token; Resource Server vẫn là nơi xác minh token và quyết định quyền trên dữ liệu của mình.
+**Core principle:** The Gateway should only dispatch downstream requests after the STS issues a token for **the right subject/actor, right resource, right scope, and right lifetime**. The Gateway manages token translation; the Resource Server remains the authority that verifies the token and decides permissions on its own data.
 
-### Tài liệu chuẩn tham khảo
+### Reference standards
 
-- [RFC 8693 — OAuth 2.0 Token Exchange](https://www.rfc-editor.org/rfc/rfc8693): grant type, subject/actor token, audience/resource, response và lỗi.
-- [RFC 6749 — The OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749): OAuth client, token endpoint và client authentication.
-- [RFC 6750 — OAuth 2.0 Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750): cách truyền và bảo vệ Bearer access token.
-- [RFC 8707 — Resource Indicators for OAuth 2.0](https://www.rfc-editor.org/rfc/rfc8707): tham số resource và giới hạn token theo resource.
-- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): xác minh JWT, issuer/audience và ngăn token confusion.
-- [RFC 8705 — OAuth 2.0 Mutual-TLS Client Authentication and Certificate-Bound Access Tokens](https://www.rfc-editor.org/rfc/rfc8705): xác thực client bằng mTLS và token ràng buộc certificate.
-- [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700): khuyến nghị bảo mật OAuth 2.0 hiện đại.
+- [RFC 8693 — OAuth 2.0 Token Exchange](https://www.rfc-editor.org/rfc/rfc8693): grant type, subject/actor tokens, audience/resource, responses, and errors.
+- [RFC 6749 — The OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749): OAuth clients, token endpoint, and client authentication.
+- [RFC 6750 — OAuth 2.0 Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750): transmitting and protecting Bearer access tokens.
+- [RFC 8707 — Resource Indicators for OAuth 2.0](https://www.rfc-editor.org/rfc/rfc8707): the resource parameter and scoping tokens per resource.
+- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): verifying JWTs, issuer/audience, and preventing token confusion.
+- [RFC 8705 — OAuth 2.0 Mutual-TLS Client Authentication and Certificate-Bound Access Tokens](https://www.rfc-editor.org/rfc/rfc8705): mTLS client authentication and certificate-bound tokens.
+- [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700): modern OAuth 2.0 security recommendations.

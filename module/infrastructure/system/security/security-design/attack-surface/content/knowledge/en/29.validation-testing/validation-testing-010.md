@@ -1,217 +1,217 @@
-# Container scan: quét và kiểm chứng bảo mật container
+# Container Scan: Scanning and Validating Container Security
 
-> Chương: Validation và testing  
-> Đề bài: Container scan
+> Chapter: Validation and testing  
+> Topic: Container scan
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Giải thích phạm vi và giới hạn của việc quét bảo mật container image, cấu hình build và workload đang chạy.
-- Xác định các lớp rủi ro trong image: hệ điều hành nền, package, thư viện ứng dụng, binary, secret, cấu hình và metadata.
-- Tổ chức quét image trong quy trình build, registry, triển khai và vận hành.
-- Đọc kết quả scanner, đánh giá mức độ ảnh hưởng theo bối cảnh và xác minh false positive hoặc bản vá backport.
-- Thiết lập ngưỡng chặn phát hành, ngoại lệ có thời hạn và quy trình khắc phục.
-- Kiểm chứng rằng image đã quét chính là image được triển khai, đồng thời lưu lại bằng chứng và SBOM.
+- Explain the scope and limitations of scanning container images, build configurations, and running workloads.
+- Identify risk layers inside an image: base OS, packages, application libraries, binaries, secrets, configurations, and metadata.
+- Organize image scanning across build, registry, deployment, and operations workflows.
+- Interpret scanner results, evaluate impact in context, and verify false positives or backported patches.
+- Establish release-blocking thresholds, time-bound exceptions, and remediation workflows.
+- Verify that the scanned image is the exact image deployed while preserving evidence and SBOMs.
 
-## 1. Container scan là gì?
+## 1. What is a container scan?
 
-Container scan là hoạt động phân tích image, các thành phần bên trong image và một số cấu hình liên quan để phát hiện rủi ro bảo mật trước hoặc trong khi workload được triển khai. Tùy công cụ và chế độ quét, kết quả có thể bao gồm lỗ hổng trong package hệ điều hành, thư viện ứng dụng, binary, secret bị lộ, cấu hình image không an toàn, giấy phép phần mềm và thông tin thành phần phục vụ kiểm kê.
+A container scan analyzes an image, its internal components, and related configurations to detect security risks before or during workload deployment. Depending on the tool and scan mode, results may cover OS package vulnerabilities, application library flaws, binaries, exposed secrets, insecure image settings, software licenses, and component inventory data.
 
-Container thường được phân phối dưới dạng image bất biến theo digest. Một image có thể chứa nhiều lớp filesystem, package do nhà cung cấp hệ điều hành quản lý, dependency được cài đặt từ package manager của ngôn ngữ, binary được biên dịch và file do nhóm phát triển thêm. Mỗi thành phần có vòng đời cập nhật và cách nhận diện lỗ hổng khác nhau.
+Containers are typically distributed as immutable images addressed by digest. An image can contain multiple filesystem layers, OS-vendor-managed packages, dependencies installed by language package managers, compiled binaries, and developer-added files. Each component has its own update lifecycle and vulnerability identification method.
 
-Quét container giúp nhóm phát hiện thành phần dễ bị tấn công trước khi image đi vào production. Nó cũng hỗ trợ kiểm kê phần mềm, ưu tiên vá lỗi, chứng minh quy trình kiểm soát và theo dõi thay đổi giữa các lần build.
+Container scanning helps teams catch vulnerable components before images reach production. It also supports software inventorying, patch prioritization, control verification, and tracking changes across builds.
 
-Container scan không chứng minh ứng dụng hoàn toàn an toàn. Scanner có thể không phát hiện lỗi logic, lỗi authorization, cấu hình runtime sai, lỗ hổng chỉ xuất hiện khi một chức năng được kích hoạt hoặc hành vi độc hại chưa có chữ ký. Vì vậy, cần kết hợp quét image với kiểm tra cấu hình, kiểm thử ứng dụng, kiểm soát triển khai và giám sát runtime.
+Container scanning does not prove an application is completely safe. Scanners can miss logic flaws, authorization bugs, bad runtime configurations, vulnerabilities triggered only under specific features, or unsigned malicious behavior. Therefore, image scanning must pair with configuration reviews, application testing, deployment controls, and runtime monitoring.
 
-## 2. Những gì cần quét
+## 2. What to scan
 
-Phạm vi quét nên bao gồm toàn bộ chuỗi tạo và sử dụng container, không chỉ image cuối cùng.
+Scanning scope should span the entire container build and usage chain, not solely the final image.
 
-| Đối tượng | Nội dung cần kiểm tra | Ví dụ rủi ro |
+| Target | Details to Inspect | Example Risks |
 |---|---|---|
-| Base image | Hệ điều hành, package mặc định, tuổi image, nguồn phát hành | Image nền hết hỗ trợ hoặc có CVE nghiêm trọng |
-| OS packages | Package và phiên bản được cài qua apt, apk, dnf hoặc công cụ tương đương | Thư viện hệ thống có lỗ hổng đã công bố |
-| Application dependencies | Package npm, pip, Maven, NuGet, Go modules và dependency khác | Thư viện ứng dụng dễ bị khai thác |
-| Binary và file | Thành phần nhúng, runtime, executable, file không rõ nguồn | Binary cũ, thành phần không được kiểm kê |
-| Secrets | Token, private key, mật khẩu, credential và khóa API | Secret bị lưu trong image hoặc layer |
-| Image configuration | User, entrypoint, command, exposed port, metadata | Container chạy bằng root hoặc cấu hình bất thường |
-| Build definition | Dockerfile, build context, script, manifest | Cài package không cố định phiên bản, tải artifact không xác minh |
-| Orchestration | Pod, Deployment, Job, Helm chart và policy | Privileged container, hostPath hoặc quyền service account quá rộng |
-| Registry và artifact | Tag, digest, chữ ký, provenance và quyền truy cập | Image bị thay thế hoặc không xác minh được nguồn gốc |
-| Runtime workload | Image đang chạy, drift, process, mount và quyền thực tế | Workload chạy image cũ hoặc có cấu hình khác mong đợi |
+| Base image | OS, default packages, image age, publishing source | End-of-life base image or critical CVEs |
+| OS packages | Packages and versions installed via apt, apk, dnf, or equivalents | System libraries with published vulnerabilities |
+| Application dependencies | npm, pip, Maven, NuGet, Go modules, and other dependencies | Exploitable application libraries |
+| Binaries and files | Embedded components, runtimes, executables, unknown files | Outdated binaries, uninventoried components |
+| Secrets | Tokens, private keys, passwords, credentials, API keys | Secrets baked into images or layers |
+| Image configuration | User, entrypoint, command, exposed ports, metadata | Container running as root or unusual settings |
+| Build definition | Dockerfile, build context, scripts, manifests | Installing unpinned packages, fetching unverified artifacts |
+| Orchestration | Pods, Deployments, Jobs, Helm charts, policies | Privileged containers, hostPath, or overly broad service accounts |
+| Registry and artifacts | Tags, digests, signatures, provenance, access controls | Image tampering or unverified origins |
+| Runtime workload | Running image, drift, processes, mounts, effective permissions | Workload running stale images or drifted configs |
 
-Cần phân biệt image scan với runtime security monitoring. Image scan phân tích artifact ở một thời điểm. Runtime monitoring quan sát tiến trình, system call, network, file access và hành vi khi container đang chạy. Hai hoạt động bổ sung cho nhau nhưng không thay thế nhau.
+Distinguish image scanning from runtime security monitoring. Image scanning analyzes an artifact at a point in time. Runtime monitoring observes processes, system calls, networking, file access, and behavior while containers execute. Both complement each other without replacing one another.
 
-## 3. Xây dựng inventory image và chủ sở hữu
+## 3. Building an image inventory and ownership
 
-Trước khi quét, lập danh sách image đang được build, lưu trong registry và triển khai. Một image không có owner hoặc không rõ nguồn gốc rất khó được vá và thu hồi đúng lúc.
+Before scanning, catalog images being built, stored in registries, and deployed. An ownerless image or one with unknown provenance is difficult to patch or revoke promptly.
 
-Mỗi bản ghi inventory nên có:
+Each inventory record should include:
 
-| Trường | Nội dung |
+| Field | Details |
 |---|---|
-| Image name | Registry, repository và tên image |
-| Tag | Tag phục vụ con người tham chiếu |
-| Digest | Định danh bất biến của manifest hoặc image index |
-| Owner | Nhóm chịu trách nhiệm ứng dụng và image |
-| Base image | Image nền, nhà cung cấp và phiên bản |
-| Build pipeline | Workflow hoặc hệ thống tạo artifact |
-| Source revision | Commit hoặc phiên bản mã nguồn |
-| Target environment | Dev, test, staging hoặc production |
-| Platforms | Kiến trúc được build, ví dụ amd64 hoặc arm64 |
-| Scan status | Công cụ, thời điểm quét, database scanner và kết quả |
-| SBOM | Vị trí, định dạng và digest của danh mục thành phần |
-| Exception | Lý do, owner phê duyệt, biện pháp giảm thiểu và ngày hết hạn |
+| Image name | Registry, repository, and image name |
+| Tag | Human-readable reference tag |
+| Digest | Immutable manifest or image index identifier |
+| Owner | Team accountable for the application and image |
+| Base image | Base image, supplier, and version |
+| Build pipeline | Workflow or system producing the artifact |
+| Source revision | Commit or source code version |
+| Target environment | Dev, test, staging, or production |
+| Platforms | Built architectures, e.g., amd64 or arm64 |
+| Scan status | Tool, scan timestamp, scanner database, and results |
+| SBOM | Location, format, and digest of the component catalog |
+| Exception | Rationale, approving owner, mitigations, and expiration |
 
-Không dựa vào tag như `latest` để nhận diện artifact. Tag có thể được di chuyển sang digest khác. Báo cáo scan cần gắn với digest để nhóm chứng minh chính xác image nào đã được kiểm tra.
+Never rely on mutable tags like `latest` to identify artifacts. Tags can be reassigned to different digests. Scan reports must bind to digests so teams can prove which exact image was verified.
 
-Đối chiếu inventory với registry, cấu hình pipeline và workload đang chạy. Những image không còn được sử dụng cần được xác nhận với owner trước khi xóa; những image không rõ owner cần được phân loại và xử lý theo quy trình quản lý tài sản.
+Reconcile the inventory against registries, pipeline configurations, and running workloads. Unused images should be confirmed with owners before deletion; ownerless images should be triaged under asset management procedures.
 
-## 4. Các loại phát hiện trong container scan
+## 4. Types of container scan findings
 
-### Lỗ hổng package và thư viện
+### Package and library vulnerabilities
 
-Scanner đối chiếu tên package, phiên bản và dữ liệu nhận diện thành phần với cơ sở dữ liệu lỗ hổng. Kết quả có thể chỉ ra CVE, mức độ nghiêm trọng, phiên bản bị ảnh hưởng và phiên bản đã sửa nếu có.
+Scanners match package names, versions, and component identifiers against vulnerability databases. Output typically lists CVEs, severity, affected versions, and fixed versions if available.
 
-Một CVE trong image không đồng nghĩa chắc chắn ứng dụng đang khai thác được lỗ hổng đó. Cần xem xét package có được cài đặt, có được gọi trong runtime, chức năng liên quan có được bật, đường truy cập có thể tới được và môi trường có biện pháp giảm thiểu hay không.
+A CVE inside an image does not guarantee the application exposes an exploitable flaw. Evaluate whether the package is installed, invoked at runtime, whether the relevant feature is enabled, whether an attacker can reach it, and whether environmental mitigations apply.
 
-### Secret bị lộ
+### Exposed secrets
 
-Secret scanner tìm chuỗi có hình dạng giống credential như API token, private key, password hoặc access key. Phát hiện cần được xử lý như một sự cố tiềm tàng: xác minh nguồn, đánh giá khả năng đã được sử dụng và xoay vòng hoặc thu hồi secret.
+Secret scanners search for credential-like strings such as API tokens, private keys, passwords, or access keys. Findings must be handled as potential incidents: verify origin, assess possible usage, and rotate or revoke the secret.
 
-Xóa secret khỏi filesystem ở layer cuối không đảm bảo secret biến mất khỏi image. Nếu secret từng được ghi trong một layer trước đó, dữ liệu vẫn có thể tồn tại trong layer lịch sử. Cần loại bỏ nguồn secret khỏi build context, làm mới image từ quy trình sạch và xoay vòng credential đã lộ.
+Deleting a secret from the filesystem in the final layer does not remove it from the image. If a secret was written in an earlier layer, its data persists in layer history. Remove the secret source from the build context, rebuild cleanly from scratch, and rotate exposed credentials.
 
-### Cấu hình image và Dockerfile
+### Image and Dockerfile configuration
 
-Một số công cụ kiểm tra cấu hình image hoặc file build để tìm dấu hiệu như:
+Tools also inspect image metadata or build files for signs such as:
 
-- Chạy tiến trình bằng root khi không cần.
-- Dùng image nền không rõ nguồn hoặc đã hết hỗ trợ.
-- Dùng tag thay cho digest trong môi trường cần tái lập.
-- Cài công cụ build hoặc package không cần thiết vào image runtime.
-- Tải script từ internet và thực thi mà không xác minh nguồn hoặc checksum.
-- Không khai báo user, health check hoặc cấu hình cần thiết.
-- Copy toàn bộ build context khiến file thừa hoặc secret bị đưa vào image.
+- Running processes as root unnecessarily.
+- Using base images from unknown sources or past end-of-life.
+- Using tags instead of digests in reproducible environments.
+- Installing build tools or unnecessary packages into runtime images.
+- Downloading scripts from the Internet and executing them without verifying origin or checksums.
+- Omitting user, health check, or required directives.
+- Copying the entire build context, pulling extraneous files or secrets into the image.
 
-Không phải mọi cảnh báo cấu hình đều có cùng mức rủi ro. Cần đối chiếu với cách container được triển khai và yêu cầu vận hành.
+Not all configuration warnings carry identical risk. Evaluate them against how the container is deployed and operational requirements.
 
-### Malware và thành phần không mong muốn
+### Malware and unwanted components
 
-Một số scanner có khả năng dò file hoặc chữ ký malware. Khả năng này phụ thuộc engine, bộ chữ ký và loại artifact. Kết quả sạch không có nghĩa image không chứa mã độc mới hoặc hành vi bất thường. Cần lấy image từ nguồn tin cậy, xác minh chữ ký và theo dõi hành vi runtime.
+Some scanners check for malware files or signatures. Effectiveness depends on the engine, signature set, and artifact types. A clean result does not prove an image is free of novel malware or anomalous behavior. Pull images from trusted sources, verify signatures, and monitor runtime behavior.
 
-## 5. Quy trình quét image có thể tái lập
+## 5. Reproducible image scanning workflow
 
-Một quy trình tốt cần xác định được input, phiên bản công cụ, dữ liệu nhận diện, cấu hình policy và digest của artifact.
+A strong workflow identifies inputs, tool versions, vulnerability data, policy settings, and artifact digests.
 
-Quy trình tham khảo:
+Reference workflow:
 
-1. Build image từ commit và build context đã xác định.
-2. Ghi lại base image, dependency lockfile, build arguments không nhạy cảm và digest đầu ra.
-3. Quét image ngay sau build.
-4. Sinh SBOM và lưu báo cáo scan gắn với digest.
-5. Đánh giá phát hiện theo policy và bối cảnh triển khai.
-6. Chặn phát hành nếu vi phạm ngưỡng đã thống nhất.
-7. Ký image và các attestation phù hợp sau khi đạt điều kiện phát hành.
-8. Đẩy artifact đã kiểm tra vào registry.
-9. Triển khai đúng digest đã được phê duyệt.
-10. Quét lại khi có CVE mới hoặc khi image thay đổi; theo dõi image đang chạy.
+1. Build the image from an identified commit and build context.
+2. Record base image, dependency lockfiles, non-sensitive build arguments, and output digest.
+3. Scan the image immediately after build.
+4. Generate an SBOM and store scan reports bound to the digest.
+5. Evaluate findings against policy and deployment context.
+6. Block release if agreed thresholds are violated.
+7. Sign the image and appropriate attestations after passing release checks.
+8. Push verified artifacts to the registry.
+9. Deploy the exact approved digest.
+10. Re-scan when new CVEs emerge or images change; monitor running images.
 
-Quét cần diễn ra đủ sớm để nhà phát triển sửa lỗi trong cùng vòng đời build. Đồng thời, registry và production inventory cần được quét lại vì cơ sở dữ liệu CVE thay đổi sau khi image được phát hành.
+Scanning must occur early enough for developers to fix bugs within the same build cycle. Additionally, registries and production inventories must be re-scanned because CVE databases evolve after images ship.
 
-## 6. Ví dụ sử dụng scanner
+## 6. Scanner usage examples
 
-Các ví dụ dưới đây minh họa cách dùng Trivy trong pipeline. Cần kiểm tra phiên bản công cụ, cấu hình tổ chức và cú pháp đúng với bản đang cài trước khi đưa vào pipeline thực tế.
+The examples below illustrate Trivy usage in a pipeline. Verify tool versions, organizational settings, and exact syntax for your installed version before adding to live pipelines.
 
-### Quét image
+### Scanning an image
 
 ```bash
 trivy image --scanners vuln,secret registry.example.com/team/report-api:1.8.2
 ```
 
-Lệnh này yêu cầu quét lỗ hổng và secret trong image được chỉ định. Dùng digest thay cho tag khi cần đảm bảo báo cáo gắn với artifact bất biến:
+This requests vulnerability and secret scanning on the specified image. Use the digest instead of a tag when binding reports to immutable artifacts:
 
 ```bash
 trivy image registry.example.com/team/report-api@sha256:REPLACE_WITH_DIGEST
 ```
 
-Giá trị digest trong ví dụ phải được pipeline lấy từ kết quả build hoặc registry. Không chép nguyên chuỗi placeholder vào lệnh thực tế.
+The digest value in the example must come from the pipeline build output or registry. Never copy the literal placeholder string into real commands.
 
-### Giới hạn mức độ nghiêm trọng
+### Filtering severity levels
 
 ```bash
 trivy image --severity HIGH,CRITICAL registry.example.com/team/report-api:1.8.2
 ```
 
-Lọc kết quả giúp tập trung vào mức độ nghiêm trọng cao, nhưng không nên xóa bỏ báo cáo đầy đủ. Cần giữ toàn bộ kết quả để theo dõi xu hướng, phát hiện mới và đánh giá lại khi bối cảnh thay đổi.
+Filtering highlights high-severity findings, though full reports should not be discarded. Preserve complete results to track trends, newly discovered issues, and re-evaluations when context shifts.
 
-### Quét cấu hình IaC và Kubernetes
+### Scanning IaC and Kubernetes configurations
 
 ```bash
 trivy config --severity HIGH,CRITICAL ./deploy
 ```
 
-Thư mục được quét nên chứa các file cấu hình thực tế như Dockerfile, Kubernetes manifest, Helm chart hoặc Terraform theo loại hỗ trợ của phiên bản scanner. Xác minh các file có được nhận diện và phân tích hay không; một thư mục không được parser hỗ trợ không thể được xem là đã kiểm tra đầy đủ.
+The scanned directory should contain real configuration files such as Dockerfiles, Kubernetes manifests, Helm charts, or Terraform supported by your scanner version. Verify files are actually recognized and parsed; a directory unsupported by parsers cannot be treated as checked.
 
-### Sinh SBOM
+### Generating an SBOM
 
 ```bash
 syft registry.example.com/team/report-api:1.8.2 -o cyclonedx-json=sbom.cdx.json
 ```
 
-SBOM (Software Bill of Materials) liệt kê các thành phần phần mềm được nhận diện trong artifact. Nó hỗ trợ đối chiếu CVE, kiểm kê dependency và phản ứng khi một thư viện mới bị công bố lỗ hổng.
+An SBOM (Software Bill of Materials) catalogs software components recognized in an artifact. It supports CVE matching, dependency inventorying, and rapid response when new library flaws are disclosed.
 
-SBOM không phải chứng nhận image an toàn. Độ đầy đủ phụ thuộc scanner, metadata package, binary và khả năng nhận diện thành phần. Cần lưu định dạng, phiên bản công cụ, thời điểm tạo và digest image tương ứng.
+An SBOM is not a security certification. Completeness depends on scanners, package metadata, binaries, and detection accuracy. Record the format, tool version, generation timestamp, and corresponding image digest.
 
-## 7. Đánh giá kết quả và mức độ rủi ro
+## 7. Evaluating results and risk
 
-Không chỉ sắp xếp theo điểm CVSS. Ưu tiên xử lý cần kết hợp nhiều yếu tố:
+Do not prioritize solely by CVSS score. Triage must weigh multiple factors:
 
-- Mức độ nghiêm trọng và loại lỗ hổng.
-- Có exploit công khai hoặc dấu hiệu khai thác thực tế hay không.
-- Thành phần có nằm trong đường thực thi hoặc có thể truy cập từ bên ngoài không.
-- Service có quyền truy cập dữ liệu nhạy cảm hoặc quyền đặc biệt không.
-- Workload có được expose ra internet hoặc mạng không tin cậy không.
-- Có bản vá, bản cập nhật hoặc biện pháp giảm thiểu khả thi không.
-- Image đang ở môi trường nào và có bao nhiêu workload sử dụng digest đó.
-- Thời gian tồn tại của phát hiện và SLA khắc phục theo chính sách.
+- Severity and vulnerability class.
+- Public exploit availability or active exploitation signs.
+- Whether the component lies on an execution path or is externally reachable.
+- Whether the service holds access to sensitive data or elevated privileges.
+- Whether the workload is exposed to the Internet or untrusted networks.
+- Availability of patches, updates, or practical mitigations.
+- Image environment and how many workloads run that digest.
+- Finding age and policy remediation SLAs.
 
-Ví dụ, một lỗ hổng nghiêm trọng trong thư viện được gọi qua endpoint công khai cần ưu tiên cao hơn một lỗ hổng trong công cụ build không tồn tại trong image runtime. Tuy nhiên, công cụ build vẫn có thể tạo rủi ro cho pipeline nếu bị khai thác trong quá trình build; không được bỏ qua chỉ vì nó không chạy trong production container.
+For example, a critical flaw in a library called by a public endpoint outweighs a flaw in a build tool absent from the runtime image. Still, build tools can endanger the pipeline if exploited during builds; do not ignore them solely because they do not run in production containers.
 
-### Hiểu đúng kết quả scanner
+### Interpreting scanner results accurately
 
-| Trường hợp | Cách đánh giá |
+| Case | Assessment Approach |
 |---|---|
-| CVE có bản vá | Xác định phiên bản sửa, nâng cấp và quét lại |
-| CVE chưa có bản vá | Đánh giá khả năng khai thác, giảm thiểu, owner và thời hạn |
-| Package bị nhận diện sai | Kiểm tra metadata, file và cách scanner nhận diện; gửi bằng chứng để hiệu chỉnh |
-| Distro đã backport bản vá | Đối chiếu advisory chính thức của nhà phân phối, phiên bản release và trạng thái package |
-| Dependency không được dùng | Xác minh đường thực thi và khả năng kích hoạt; cân nhắc loại bỏ nếu không cần |
-| Secret bị phát hiện | Xác minh an toàn, thu hồi/xoay vòng và loại bỏ khỏi nguồn build |
-| Image không có package inventory | Xác định scanner có hỗ trợ hệ điều hành hoặc định dạng đó không; bổ sung SBOM và kiểm tra khác |
+| CVE with available fix | Identify fixed version, upgrade, and re-scan |
+| CVE without fix | Assess exploitability, restrict exposure, mitigate, and set review date |
+| Misidentified package | Inspect metadata, files, and detection logic; submit evidence to adjust |
+| Distro backported patch | Cross-check official vendor advisory, package release, and status |
+| Unused dependency | Verify execution paths and activation conditions; consider removing |
+| Exposed secret | Verify safety, revoke/rotate, strip from build source |
+| Image lacks package inventory | Check whether scanner supports the OS/format; add SBOM and other checks |
 
-Một số nhà phân phối backport bản vá mà không đổi phiên bản upstream theo cách scanner mong đợi. Trong trường hợp này, không tự đánh dấu false positive chỉ dựa trên số phiên bản. Dùng advisory của nhà phân phối, package release, changelog và bằng chứng kỹ thuật. Lưu lý do suppression cùng người phê duyệt.
+Some distributions backport security patches without changing upstream version strings the way scanners expect. In such cases, never mark false positives purely on upstream version numbers. Use official vendor advisories, package releases, changelogs, and technical evidence. Record suppression rationale and approver.
 
-## 8. Chính sách chặn phát hành
+## 8. Release-blocking policies
 
-Policy scan cần xác định điều kiện pass/fail trước khi pipeline chạy. Ví dụ, tổ chức có thể chặn phát hành khi:
+Scan policies must define pass/fail criteria before pipelines run. For example, organizations may block releases when:
 
-- Có secret thật hoặc private key trong image.
-- Có lỗ hổng Critical với bản vá khả dụng vượt quá ngưỡng chấp nhận.
-- Image dùng base image hết hỗ trợ hoặc nguồn không được phê duyệt.
-- Thiếu owner, SBOM hoặc bằng chứng nguồn gốc theo yêu cầu.
-- Image có cấu hình vi phạm baseline bắt buộc.
-- Kết quả scan không gắn được với digest artifact sắp triển khai.
+- Real secrets or private keys appear in the image.
+- Critical vulnerabilities with available fixes exceed acceptable thresholds.
+- The image uses an end-of-life base image or unapproved source.
+- Required owner, SBOM, or provenance evidence is missing.
+- Image configurations violate mandatory baselines.
+- Scan results cannot be linked to the artifact digest being deployed.
 
-Policy cần nêu rõ loại phát hiện, mức độ, điều kiện áp dụng, SLA, người có quyền phê duyệt ngoại lệ và cách hết hạn ngoại lệ. Tránh đặt một ngưỡng chung cho mọi loại workload nếu dữ liệu, mức độ phơi lộ và yêu cầu vận hành khác nhau.
+Policies must specify finding categories, severities, applicability rules, SLAs, exception approvers, and expiration rules. Avoid one-size-fits-all thresholds across workloads with vastly different data, exposure, and operational profiles.
 
-Không nên chặn phát hành chỉ vì mọi cảnh báo Medium đều xuất hiện mà không có quy trình ưu tiên; điều này có thể tạo quá nhiều ngoại lệ và làm giảm hiệu quả kiểm soát. Ngược lại, không được dùng ngưỡng cao để bỏ qua secret hoặc cấu hình có khả năng gây tác động trực tiếp.
+Do not block every release over any Medium warning without triage governance; doing so drives excessive exceptions and erodes control effectiveness. Conversely, never use high thresholds to overlook secrets or directly impactful misconfigurations.
 
-## 9. Tích hợp vào CI/CD
+## 9. CI/CD integration
 
-Pipeline nên quét artifact sau khi build và trước khi phát hành. Báo cáo cần được lưu như artifact của pipeline và liên kết với commit, build ID, image digest, phiên bản scanner và database.
+Pipelines should scan artifacts post-build and pre-release. Reports must be stored as pipeline artifacts and linked to commit, build ID, image digest, scanner version, and database.
 
-Ví dụ quy trình dạng logic:
+Conceptual pipeline workflow example:
 
 ```yaml
 stages:
@@ -236,52 +236,52 @@ create-sbom:
       - sbom.cdx.json
 ```
 
-Đây là YAML minh họa theo phong cách pipeline; tên stage, biến môi trường, cách truyền digest và cú pháp artifacts phải được điều chỉnh cho hệ thống CI/CD thực tế. Một lệnh scanner trả mã thành công không tự động chứng minh policy đạt nếu công cụ được cấu hình chỉ xuất báo cáo mà không đặt exit code theo ngưỡng. Cần kiểm tra rõ cơ chế exit code, báo cáo và bước quyết định phát hành.
+This is illustrative pipeline-style YAML; stage names, environment variables, digest passing, and artifact syntax must be adapted to your real CI/CD system. A scanner returning exit code zero does not automatically prove policy passed if configured only to emit reports without threshold enforcement. Inspect exit codes, reports, and release gate logic explicitly.
 
-Pipeline cần:
+Pipelines must:
 
-- Dùng runner và scanner được cập nhật, có nguồn cài đặt tin cậy.
-- Cập nhật vulnerability database có kiểm soát và lưu phiên bản hoặc thời điểm cập nhật.
-- Tránh in token registry hoặc secret vào log.
-- Dùng quyền registry tối thiểu cho pull/push.
-- Lưu báo cáo và SBOM với thời hạn lưu phù hợp.
-- Không cho phép job scan bị bỏ qua âm thầm.
-- Dùng digest để liên kết kết quả scan với artifact.
-- Giữ kết quả scan đầy đủ kể cả khi policy gate chỉ chặn một số phát hiện.
+- Use up-to-date runners and scanners from trusted installation sources.
+- Update vulnerability databases under control and record database versions or timestamps.
+- Avoid printing registry tokens or secrets into logs.
+- Use least-privilege registry permissions for pull/push.
+- Retain reports and SBOMs according to retention policy.
+- Prevent scan jobs from being silently skipped.
+- Bind scan results to artifacts via digest.
+- Retain full scan results even when policy gates block only specific severities.
 
-## 10. Quét registry và image đã phát hành
+## 10. Registry scanning and released images
 
-Một image sạch tại thời điểm build có thể xuất hiện cảnh báo mới khi CVE được công bố sau đó. Vì vậy, cần quét lại các image còn được lưu hoặc đang được triển khai.
+An image that was clean at build time can accumulate new alerts when CVEs are disclosed later. Re-scan stored and deployed images continuously.
 
-Quy trình registry nên:
+Registry scanning workflows should:
 
-1. Thu thập danh sách repository, tag, digest và thời điểm push.
-2. Xác định digest nào đang được triển khai ở từng môi trường.
-3. Quét lại image khi vulnerability database thay đổi hoặc theo lịch.
-4. Đối chiếu phát hiện mới với SLA và mức độ phơi lộ.
-5. Tạo ticket cho owner và theo dõi đến khi có bản vá hoặc ngoại lệ.
-6. Xóa hoặc cách ly image cũ theo chính sách retention và quy trình ứng phó.
-7. Kiểm tra quyền push, pull, overwrite tag và xóa artifact.
+1. Collect repositories, tags, digests, and push timestamps.
+2. Identify which digests are deployed across environments.
+3. Re-scan images on database updates or schedules.
+4. Match new findings against SLAs and exposure levels.
+5. Ticket owners and track until patched or excepted.
+6. Prune or quarantine old images per retention and incident procedures.
+7. Audit permissions for pushing, pulling, overwriting tags, and deleting artifacts.
 
-Không giả định registry scan tự động bao phủ mọi repository hoặc mọi kiến trúc. Kiểm tra trạng thái scan, lỗi parser, image không được hỗ trợ và các digest bị bỏ sót.
+Never assume registry scanning automatically covers every repository or architecture. Check scan status, parser errors, unsupported images, and missed digests.
 
-## 11. Base image và giảm bề mặt tấn công
+## 11. Base images and reducing attack surface
 
-Base image ảnh hưởng trực tiếp đến số package, công cụ và thư viện tồn tại trong image cuối. Chọn image nhỏ, tối giản và được duy trì có thể giảm số thành phần cần kiểm kê, nhưng image nhỏ không tự động an toàn.
+Base images directly dictate how many packages, tools, and libraries exist inside the final image. Selecting small, minimal, maintained images reduces the component inventory, though small images are not automatically secure.
 
-Thực hành tốt:
+Good practices:
 
-- Chọn base image từ nhà cung cấp được phê duyệt và có chính sách cập nhật rõ.
-- Ưu tiên phiên bản còn hỗ trợ bảo mật.
-- Pin digest khi cần tái lập build và chống thay đổi tag ngoài dự kiến.
-- Cập nhật base image theo lịch và khi có advisory quan trọng.
-- Dùng multi-stage build để tách toolchain khỏi image runtime.
-- Chỉ copy artifact và file runtime cần thiết vào stage cuối.
-- Dọn package cache và file tạm trong cùng layer phù hợp; hiểu rằng xóa ở layer sau không xóa dữ liệu ở layer trước.
-- Không cài compiler, shell, package manager hoặc debug tool trong image runtime nếu không cần.
-- Dùng distroless hoặc image tối giản khi ứng dụng và quy trình vận hành hỗ trợ.
+- Select base images from approved suppliers with clear update policies.
+- Prefer versions under active security support.
+- Pin digests when reproducible builds and protection against tag mutation are needed.
+- Update base images on schedule and on critical advisories.
+- Use multi-stage builds to separate toolchains from runtime images.
+- Copy only required artifacts and runtime files into the final stage.
+- Clean package caches and temp files within the same layer; deleting in a later layer does not erase data from prior layers.
+- Exclude compilers, shells, package managers, or debug tools from runtime images unless needed.
+- Use distroless or minimal images when supported by the application and operations.
 
-Ví dụ Dockerfile multi-stage:
+Multi-stage Dockerfile example:
 
 ```dockerfile
 FROM golang:1.23 AS build
@@ -297,23 +297,23 @@ USER nonroot:nonroot
 ENTRYPOINT ["/report-api"]
 ```
 
-Ví dụ chỉ minh họa mẫu multi-stage; cần xác minh tag và digest base image, tương thích runtime, chứng thư CA, timezone, user và yêu cầu thư viện động. Image distroless có ít công cụ debug, do đó phải chuẩn bị logging, health check và phương thức chẩn đoán bên ngoài container.
+This illustrates only the multi-stage pattern; verify base image tags and digests, runtime compatibility, CA certificates, timezones, users, and dynamic library needs. Distroless images contain few debug utilities, so prepare external logging, health checks, and diagnostics outside the container.
 
-## 12. Quét secret trong build context và image layer
+## 12. Scanning secrets in build contexts and image layers
 
-Secret có thể đi vào image từ nhiều nguồn: file .env, credential trong repository, file cấu hình, build argument, biến môi trường, log build hoặc file được copy nhầm.
+Secrets can enter images from many sources: `.env` files, repo credentials, config files, build arguments, environment variables, build logs, or accidentally copied files.
 
-Biện pháp phòng ngừa:
+Preventive controls:
 
-- Dùng `.dockerignore` để loại trừ file không cần thiết khỏi build context.
-- Không đưa secret vào Dockerfile bằng `ARG` hoặc `ENV` như một phương thức lưu trữ bí mật.
-- Dùng BuildKit secret mount hoặc cơ chế secret của builder để cấp secret tạm thời trong bước build khi thực sự cần.
-- Không copy thư mục home hoặc toàn bộ repository vào image runtime.
-- Kiểm tra mọi layer và build artifact bằng scanner phù hợp.
-- Xoay vòng secret đã từng được commit, ghi vào layer hoặc xuất hiện trong log.
-- Tách secret runtime khỏi image; cấp qua secret manager hoặc orchestrator có kiểm soát.
+- Use `.dockerignore` to exclude unnecessary files from the build context.
+- Never pass secrets via Dockerfile `ARG` or `ENV` as a secret storage mechanism.
+- Use BuildKit secret mounts or builder secret mechanisms for temporary build-time credentials when truly needed.
+- Never copy home directories or entire repositories into runtime images.
+- Scan every layer and build artifact with appropriate scanners.
+- Rotate any secret previously committed, written to a layer, or logged.
+- Decouple runtime secrets from images; inject via controlled secret managers or orchestrators.
 
-Ví dụ `.dockerignore`:
+Example `.dockerignore`:
 
 ```text
 .git
@@ -327,27 +327,27 @@ node_modules/
 tmp/
 ```
 
-Danh sách này cần điều chỉnh theo dự án. Không loại trừ nhầm file cần thiết cho build, và không xem .dockerignore là biện pháp duy nhất: secret có thể được đưa vào image qua script hoặc artifact khác.
+Tailor this list to each project. Avoid accidentally excluding files needed for builds, and never treat `.dockerignore` as the sole defense: secrets can still enter images via scripts or other artifacts.
 
-## 13. Kiểm tra cấu hình khi triển khai
+## 13. Checking deployment configurations
 
-Image scan không thể xác nhận mọi cấu hình Pod hoặc container runtime. Cần quét manifest và kiểm tra admission policy để phát hiện cấu hình làm tăng quyền hoặc mở rộng đường tấn công.
+Image scanning cannot validate every Pod or container runtime setting. Scan manifests and test admission policies to detect settings that escalate privileges or widen attack paths.
 
-Các cấu hình nên rà soát:
+Settings to review:
 
-- Container chạy bằng UID không đặc quyền khi có thể.
+- Containers running under non-privileged UIDs where possible.
 - `allowPrivilegeEscalation: false`.
-- Bỏ Linux capabilities không cần thiết.
-- Dùng seccomp profile phù hợp.
-- Root filesystem chỉ đọc nếu ứng dụng hỗ trợ.
-- Không bật privileged mode nếu không có lý do được phê duyệt.
-- Hạn chế hostPath, hostNetwork, hostPID và hostIPC.
-- Không mount Docker/container runtime socket vào workload thông thường.
-- Giới hạn service account và token tự động mount.
-- Thiết lập resource requests/limits và probe phù hợp.
-- Hạn chế ingress/egress bằng network policy.
+- Dropping unnecessary Linux capabilities.
+- Applying an appropriate seccomp profile.
+- Read-only root filesystems where supported by the application.
+- Privileged mode disabled absent an approved justification.
+- Restricting `hostPath`, `hostNetwork`, `hostPID`, and `hostIPC`.
+- Never mounting Docker/container runtime sockets into ordinary workloads.
+- Restricting service accounts and automatic token mounting.
+- Setting appropriate resource requests/limits and probes.
+- Restricting ingress/egress via network policies.
 
-Ví dụ Pod security context:
+Example Pod security context:
 
 ```yaml
 apiVersion: v1
@@ -372,223 +372,222 @@ spec:
           type: RuntimeDefault
 ```
 
-Đây là ví dụ baseline; thay digest bằng giá trị thực và điều chỉnh volume, user, port cùng quyền theo ứng dụng. Cấu hình cần được kiểm thử trong cluster có policy tương ứng. Scanner manifest không chứng minh admission controller đã áp dụng policy hoặc workload thực tế không bị thay đổi sau triển khai.
+This is a baseline example; replace the digest with a real value and tune volumes, user, ports, and permissions per application. Configurations must be tested in a cluster enforcing matching policies. Manifest scanning does not prove an admission controller enforced the policy or that live workloads were not mutated post-deployment.
 
-## 14. SBOM, chữ ký và provenance
+## 14. SBOMs, signatures, and provenance
 
-SBOM cung cấp danh sách thành phần của artifact. Nó giúp tổ chức trả lời câu hỏi image nào chứa package bị ảnh hưởng khi có lỗ hổng mới. Định dạng phổ biến gồm SPDX và CycloneDX.
+An SBOM provides a component list for an artifact, helping organizations identify which images carry affected packages when new vulnerabilities emerge. Common formats include SPDX and CycloneDX.
 
-Một hồ sơ phát hành container có thể gắn kết:
+A container release record can bind together:
 
 - Image digest.
-- SBOM và digest của SBOM.
-- Báo cáo scan.
-- Commit hoặc source revision.
-- Build pipeline và builder identity.
-- Base image và dependency metadata.
-- Chữ ký artifact.
-- Provenance/attestation về quy trình tạo artifact.
-- Quyết định policy và ngoại lệ đã được phê duyệt.
+- SBOM and SBOM digest.
+- Scan reports.
+- Commit or source revision.
+- Build pipeline and builder identity.
+- Base image and dependency metadata.
+- Artifact signature.
+- Provenance/attestations covering artifact creation.
+- Policy decisions and approved exceptions.
 
-Chữ ký xác minh nguồn gốc và tính toàn vẹn theo trust policy. Nó không chứng minh nội dung không có lỗ hổng. Provenance mô tả cách artifact được tạo; chất lượng bằng chứng phụ thuộc builder, identity và việc xác minh attestation.
+Signatures verify origin and integrity against trust policies; they do not prove contents lack vulnerabilities. Provenance describes how an artifact was built; evidence quality depends on the builder, identity, and attestation verification.
 
-Khi triển khai, admission controller hoặc hệ thống release có thể xác minh chữ ký, provenance và digest được phê duyệt. Không chỉ kiểm tra chữ ký tồn tại; cần xác minh identity người ký, nguồn build, policy và artifact digest khớp với image được chạy.
+At deployment time, admission controllers or release systems can verify signatures, provenance, and approved digests. Never check only that a signature exists; verify the signer identity, build origin, policy, and that the artifact digest matches the running image.
 
-## 15. Kiểm chứng image được triển khai
+## 15. Verifying deployed images
 
-Một rủi ro thường gặp là quét một tag nhưng triển khai tag đó sau khi registry đã trỏ sang digest khác. Khi đó, bằng chứng scan không còn chứng minh artifact đang chạy đã được kiểm tra.
+A common risk is scanning a tag and later deploying that tag after the registry points it to another digest. When that happens, scan evidence no longer proves the running artifact was tested.
 
-Để bảo đảm tính liên tục:
+To preserve continuity:
 
-1. Build image và lấy digest từ kết quả build hoặc registry.
-2. Quét đúng digest.
-3. Lưu report, SBOM và policy decision gắn với digest.
-4. Ký artifact hoặc tạo attestation theo quy trình.
-5. Release chỉ chấp nhận digest đã qua policy.
-6. Manifest triển khai tham chiếu digest, không dựa vào tag có thể thay đổi.
-7. Sau triển khai, đối chiếu imageID/digest từ workload với digest đã được phê duyệt.
-8. Theo dõi drift và thay đổi ngoài pipeline.
+1. Build the image and capture the digest from build output or registry.
+2. Scan that exact digest.
+3. Store reports, SBOM, and policy decisions bound to the digest.
+4. Sign the artifact or generate attestations per workflow.
+5. Allow releases only for policy-approved digests.
+6. Reference digests in deployment manifests rather than mutable tags.
+7. Post-deployment, reconcile live workload `imageID`/digest against approved digests.
+8. Monitor drift and out-of-pipeline changes.
 
-Đối với image multi-architecture, phân biệt image index digest và digest của manifest theo platform. Cần biết scanner đã quét index, từng platform hay chỉ một manifest. Đảm bảo kiến trúc thực tế của node chạy đúng biến thể đã được kiểm tra.
+For multi-architecture images, distinguish the image index digest from platform-specific manifest digests. Know whether the scanner scanned the index, each platform, or only one manifest. Confirm actual node architectures run the exact verified variant.
 
-## 16. Xử lý phát hiện và ngoại lệ
+## 16. Handling findings and exceptions
 
-Khi scanner phát hiện vấn đề, quy trình xử lý cần có owner, mức ưu tiên, hạn khắc phục và bằng chứng đóng.
+When scanners flag issues, remediation workflows need owners, priorities, deadlines, and closure evidence.
 
-| Loại phát hiện | Hành động |
+| Finding Type | Action |
 |---|---|
-| Critical/High có bản vá | Nâng cấp package hoặc base image, build lại, quét lại và xác minh digest |
-| Chưa có bản vá | Đánh giá exploitability, giới hạn exposure, áp dụng mitigation và đặt thời hạn rà soát |
-| Secret bị lộ | Thu hồi/xoay vòng, kiểm tra log sử dụng, loại bỏ khỏi nguồn và build lại |
-| Cấu hình không an toàn | Sửa Dockerfile/manifest, kiểm thử tương thích và quét lại |
-| False positive có bằng chứng | Lưu advisory hoặc bằng chứng package, tạo suppression có owner và hạn rà soát |
-| Image không còn dùng | Xác minh không có workload phụ thuộc, sau đó retire theo quy trình |
-| Image không rõ nguồn | Cách ly, xác minh nguồn và provenance trước khi sử dụng |
+| Critical/High with fix | Upgrade package or base image, rebuild, re-scan, and verify digest |
+| No fix available | Assess exploitability, restrict exposure, apply mitigations, set review date |
+| Exposed secret | Revoke/rotate, inspect usage logs, remove from source, and rebuild |
+| Insecure configuration | Fix Dockerfile/manifest, test compatibility, and re-scan |
+| Evidenced false positive | Store advisory or package evidence, create owner-assigned time-bound suppression |
+| Unused image | Verify no dependent workloads, then retire per procedure |
+| Unknown-origin image | Quarantine, verify origin and provenance before use |
 
-Ngoại lệ cần ghi rõ CVE hoặc rule, digest ảnh hưởng, lý do, đánh giá khả năng khai thác, biện pháp giảm thiểu, người phê duyệt và ngày hết hạn. Không suppression toàn bộ package hoặc repository nếu chỉ một phiên bản hoặc một digest có vấn đề.
+Exceptions must state the CVE or rule, affected digest, rationale, exploitability assessment, compensating mitigations, approver, and expiration date. Never suppress an entire package or repository when only one version or digest is at issue.
 
-Không xóa phát hiện khỏi lịch sử chỉ để làm dashboard xanh. Báo cáo nên phân biệt phát hiện mới, đang xử lý, đã khắc phục, đã xác minh false positive và ngoại lệ còn hiệu lực.
+Do not delete findings from history just to turn dashboards green. Reports should distinguish new, in-progress, remediated, verified false positive, and active exception states.
 
-## 17. Kiểm thử hiệu quả của quy trình scan
+## 17. Testing the effectiveness of the scan pipeline
 
-Cần kiểm thử chính scanner và policy gate để xác nhận chúng phát hiện đúng loại vấn đề, trả trạng thái phù hợp và không cho artifact không đạt đi tiếp.
+Test the scanner and policy gates themselves to confirm they catch the right flaws, return accurate statuses, and block non-compliant artifacts.
 
-Các bài kiểm thử có thể thực hiện trong repository hoặc registry thử nghiệm:
+Tests runnable in a test repository or registry:
 
-- Dùng image kiểm thử có package dễ bị tổn thương đã biết và xác nhận scanner báo đúng CVE.
-- Dùng fixture chứa chuỗi secret giả lập, không phải credential thật, để kiểm tra secret detection.
-- Dùng Dockerfile/manifest cố ý vi phạm baseline để xác nhận misconfiguration scanner nhận diện.
-- Tạo image sạch để xác nhận pipeline không chặn nhầm.
-- Thay digest sau bước scan trong môi trường thử nghiệm để xác nhận release gate phát hiện mismatch.
-- Mô phỏng scanner không truy cập được database hoặc registry để xác nhận pipeline fail closed theo policy.
-- Kiểm tra report có gắn đúng commit, digest, scanner version và thời điểm database.
-- Kiểm tra suppression hết hạn được kích hoạt lại.
+- Use a test image containing a known vulnerable package and confirm the scanner reports the expected CVE.
+- Use fixtures containing mock secret strings (never real credentials) to verify secret detection.
+- Use Dockerfiles/manifests intentionally violating baselines to verify misconfiguration detection.
+- Build a clean image to ensure pipelines do not falsely block.
+- Swap a digest post-scan in a test environment to confirm release gates catch mismatches.
+- Simulate scanner database or registry unavailability to confirm pipelines fail closed per policy.
+- Check that reports bind the exact commit, digest, scanner version, and database timestamp.
+- Confirm expired suppressions reactivate automatically.
 
-Không đưa secret thật hoặc malware thật vào môi trường kiểm thử. Dùng fixture được thiết kế riêng và kiểm soát quyền truy cập.
+Never introduce real secrets or real malware into test environments. Use purpose-built fixtures with controlled access.
 
-### Ma trận kiểm thử
+### Test matrix
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected Result |
 |---|---|
-| Image có CVE vượt ngưỡng policy | Pipeline chặn release |
-| Image có secret giả lập | Phát hiện được, không phát hành |
-| Image đạt policy | Pipeline tiếp tục |
-| Scanner hoặc vulnerability DB không sẵn sàng | Pipeline báo lỗi rõ và xử lý theo fail policy |
-| Tag trỏ sang digest khác sau scan | Release từ chối digest không khớp |
-| Image multi-arch | Báo cáo nêu rõ platform đã quét |
-| CVE có advisory backport | Có quy trình xác minh và bằng chứng |
-| Suppression hết hạn | Phát hiện được đánh giá lại |
-| Image đang chạy khác digest được duyệt | Tạo cảnh báo drift hoặc vi phạm policy |
+| Image has CVEs exceeding policy threshold | Pipeline blocks release |
+| Image contains mock secret | Detected, release blocked |
+| Image meets policy | Pipeline proceeds |
+| Scanner or vulnerability DB unavailable | Pipeline errors clearly and follows fail policy |
+| Tag points to another digest post-scan | Release rejects digest mismatch |
+| Multi-arch image | Report specifies which platforms were scanned |
+| CVE with backported advisory | Verification workflow and evidence exist |
+| Expired suppression | Finding is re-evaluated |
+| Running image differs from approved digest | Drift or policy violation alert fires |
 
-## 18. Chỉ số theo dõi
+## 18. Tracking metrics
 
-Một số chỉ số giúp đánh giá chất lượng chương trình container scanning:
+Metrics for evaluating a container scanning program:
 
-- Tỷ lệ image production có owner và digest được kiểm kê.
-- Tỷ lệ image đang chạy đã được quét trong cửa sổ thời gian quy định.
-- Tỷ lệ image có SBOM gắn với digest.
-- Số phát hiện Critical/High còn mở và tuổi trung bình của phát hiện.
-- Thời gian trung bình từ lúc công bố CVE đến lúc xác định image bị ảnh hưởng.
-- Thời gian từ phát hiện đến khi image đã vá được triển khai.
-- Tỷ lệ ngoại lệ quá hạn hoặc thiếu owner.
-- Tỷ lệ release có report, SBOM, chữ ký và provenance hợp lệ theo policy.
-- Tỷ lệ workload thực tế chạy đúng digest đã được phê duyệt.
-- Tỷ lệ scan lỗi hoặc image không được scanner nhận diện.
+- Percentage of production images inventoried with owners and digests.
+- Percentage of running images scanned within the defined window.
+- Percentage of images with digest-bound SBOMs.
+- Count of open Critical/High findings and mean finding age.
+- Mean time from CVE disclosure to identifying affected images.
+- Time from finding detection to deploying patched images.
+- Percentage of overdue or ownerless exceptions.
+- Percentage of releases with valid reports, SBOMs, signatures, and provenance per policy.
+- Percentage of live workloads running exact approved digests.
+- Scan failure rate or images unrecognized by scanners.
 
-Không dùng tỷ lệ image “sạch” làm chỉ số duy nhất. Một tổ chức có thể có kết quả sạch giả tạo nếu scanner không hỗ trợ image, database không cập nhật, scan bị bỏ qua hoặc policy suppression quá rộng.
+Never use percentage of "clean" images as the sole metric. An organization can appear artificially clean if scanners skip images, databases go stale, scans fail open, or suppressions are overly broad.
 
-## 19. Tình huống minh họa: phát hiện CVE trong image API
+## 19. Illustrative scenario: CVE detected in an API image
 
-Nhóm phát triển phát hành `report-api` phiên bản 1.8.2. Pipeline quét image theo tag và báo một package hệ điều hành có CVE mức High. Image được triển khai trên Kubernetes ở staging và production.
+A development team releases `report-api` version 1.8.2. The pipeline scans the image by tag and reports an OS package with a High CVE. The image is deployed to Kubernetes in staging and production.
 
-**Điều tra**
+**Investigation**
 
-- Xác định digest của image đã build và digest đang chạy.
-- Kiểm tra package, phiên bản, base image và advisory của nhà phân phối.
-- Xác minh scanner database và thời điểm quét.
-- Xem package có bản vá hoặc bản cập nhật base image không.
-- Kiểm tra endpoint và quyền của workload để đánh giá mức phơi lộ.
+- Identify the built image digest and the running digests.
+- Inspect the package, version, base image, and vendor advisories.
+- Verify the scanner database and scan timestamp.
+- Check for package patches or base image updates.
+- Inspect workload endpoints and privileges to assess exposure.
 
-**Khắc phục**
+**Remediation**
 
-- Cập nhật base image hoặc package lên phiên bản đã sửa.
-- Build lại image từ nguồn đã xác định.
-- Quét lại đúng digest mới.
-- Sinh SBOM và lưu report.
-- Kiểm tra policy gate đạt.
-- Ký artifact theo quy trình.
-- Triển khai digest mới và xác minh imageID trên Pod.
-- Theo dõi lỗi ứng dụng và trạng thái rollout.
+- Update the base image or package to the fixed version.
+- Rebuild the image from the identified source.
+- Re-scan the new digest.
+- Generate an SBOM and save the report.
+- Verify the policy gate passes.
+- Sign the artifact per procedure.
+- Deploy the new digest and verify `imageID` on the Pods.
+- Monitor application errors and rollout health.
 
-Nếu nhà phân phối xác nhận đã backport bản vá nhưng scanner vẫn cảnh báo theo phiên bản upstream, nhóm lưu advisory và bằng chứng package release, review suppression có thời hạn và tiếp tục theo dõi cập nhật dữ liệu scanner. Không bỏ qua cảnh báo chỉ vì phiên bản hiển thị có vẻ khác.
+If the vendor confirms a backported patch while the scanner still alerts on the upstream version, save the advisory and package release evidence, review a time-bound suppression, and monitor scanner database updates. Never dismiss alerts solely because the displayed version looks different.
 
-## 20. Lỗi thường gặp
+## 20. Common mistakes
 
-| Lỗi | Hệ quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Chỉ quét image khi build | CVE mới xuất hiện sau phát hành không được phát hiện | Quét lại registry và inventory workload |
-| Chỉ quét tag | Kết quả không gắn chắc chắn với artifact | Gắn report với digest |
-| Bỏ qua secret trong layer cũ | Credential có thể vẫn tồn tại trong image | Xóa khỏi nguồn, build lại và xoay vòng |
-| Chỉ dựa vào CVSS | Ưu tiên không phản ánh exposure và exploitability | Kết hợp bối cảnh, exploit, quyền và dữ liệu |
-| Suppress quá rộng | Che khuất phát hiện mới hoặc image khác | Scope suppression theo rule/digest và có hạn |
-| Không kiểm tra scanner lỗi | Pipeline có thể phát hành khi không thực sự quét | Định nghĩa fail policy và quan sát exit code |
-| Quét một platform | Bỏ sót biến thể image đang chạy | Quét từng platform hoặc xác minh coverage |
-| Chỉ scan image, bỏ manifest | Workload có thể chạy privileged hoặc mount host | Quét IaC và kiểm tra admission/runtime |
-| Tin rằng image nhỏ luôn an toàn | Vẫn có thể có package hoặc binary dễ bị tấn công | Quét và kiểm kê như mọi image khác |
-| Không lưu SBOM | Khó tìm image bị ảnh hưởng khi có CVE mới | Sinh, lưu và liên kết SBOM với digest |
-| Không đối chiếu image runtime | Workload có thể chạy artifact khác báo cáo | Kiểm tra imageID và drift |
-| Không có owner | Phát hiện không được xử lý đến hạn | Gắn owner trong inventory và ticket |
+| Scanning only at build time | Post-release CVEs go undetected | Re-scan registries and workload inventories |
+| Scanning only by tag | Results are not reliably bound to the artifact | Bind reports to digests |
+| Ignoring secrets in older layers | Credentials persist inside image layers | Remove from source, rebuild cleanly, and rotate |
+| Relying solely on CVSS | Priorities ignore exposure and exploitability | Combine context, exploits, privileges, and data |
+| Overly broad suppressions | Masks new findings or other images | Scope suppressions by rule/digest with expiration |
+| Ignoring scanner errors | Pipelines release without actual scans | Define fail policies and check exit codes |
+| Scanning one platform | Misses other running image variants | Scan each platform or verify coverage |
+| Scanning images while ignoring manifests | Workloads may run privileged or mount host | Scan IaC and verify admission/runtime |
+| Assuming small images are safe | Vulnerable packages or binaries may remain | Scan and inventory like any image |
+| Not storing SBOMs | Hard to locate affected images on new CVEs | Generate, store, and bind SBOMs to digests |
+| Not checking runtime images | Workloads may run artifacts different from reports | Verify `imageID` and drift |
+| Missing owners | Findings miss remediation deadlines | Assign owners in inventory and tickets |
 
-## 21. Checklist triển khai
+## 21. Deployment checklist
 
-### Inventory và phạm vi
+### Inventory and scope
 
-- [ ] Có inventory image, owner, repository, tag và digest.
-- [ ] Xác định base image, kiến trúc và môi trường triển khai.
-- [ ] Bao gồm OS package, application dependency, binary và secret.
-- [ ] Quét Dockerfile, build context và manifest triển khai.
-- [ ] Phân biệt image scan với runtime monitoring.
+- [ ] Inventory tracks images, owners, repositories, tags, and digests.
+- [ ] Base images, architectures, and deployment environments are defined.
+- [ ] OS packages, application dependencies, binaries, and secrets are covered.
+- [ ] Dockerfiles, build contexts, and deployment manifests are scanned.
+- [ ] Image scanning is distinguished from runtime monitoring.
 
-### Công cụ và pipeline
+### Tools and pipelines
 
-- [ ] Scanner và vulnerability database có nguồn tin cậy và được cập nhật.
-- [ ] Scan gắn với digest bất biến.
-- [ ] Pipeline xử lý rõ exit code và lỗi scanner.
-- [ ] Có policy gate cho secret và phát hiện vượt ngưỡng.
-- [ ] Có SBOM và báo cáo lưu cùng artifact.
-- [ ] Có chữ ký/provenance và xác minh theo trust policy nếu được yêu cầu.
-- [ ] Không để secret xuất hiện trong build log hoặc image layer.
+- [ ] Scanners and vulnerability databases come from trusted sources and stay updated.
+- [ ] Scans bind to immutable digests.
+- [ ] Pipelines handle exit codes and scanner errors explicitly.
+- [ ] Policy gates enforce checks on secrets and threshold violations.
+- [ ] SBOMs and reports are stored alongside artifacts.
+- [ ] Signatures/provenance and trust-policy verification exist where required.
+- [ ] Secrets are kept out of build logs and image layers.
 
-### Xử lý và vận hành
+### Remediation and operations
 
-- [ ] Phát hiện có owner, SLA và bằng chứng khắc phục.
-- [ ] Ngoại lệ có phạm vi, người duyệt và ngày hết hạn.
-- [ ] Registry được quét lại khi có CVE mới.
-- [ ] Workload đang chạy được đối chiếu với digest đã duyệt.
-- [ ] Có kiểm thử scanner, policy gate và mismatch digest.
-- [ ] Có quy trình retire image cũ hoặc không rõ nguồn.
-- [ ] Có theo dõi drift và báo cáo định kỳ.
+- [ ] Findings have owners, SLAs, and remediation evidence.
+- [ ] Exceptions have narrow scope, approvers, and expiration dates.
+- [ ] Registries are re-scanned when new CVEs emerge.
+- [ ] Running workloads are reconciled against approved digests.
+- [ ] Scanner, policy gate, and digest-mismatch tests exist.
+- [ ] Procedures exist to retire old or unknown-origin images.
+- [ ] Drift tracking and periodic reporting are active.
 
-## 22. Bài tập thực hành
+## 22. Hands-on exercises
 
-**Bài tập 1: Quét image thử nghiệm**
+**Exercise 1: Scanning a test image**
 
-Chọn một image ứng dụng trong môi trường học tập. Quét package và secret, lưu báo cáo cùng digest. Ghi lại scanner version, thời điểm cập nhật database và các giới hạn coverage.
+Select an application image in a learning environment. Scan for packages and secrets, saving reports with the digest. Record scanner version, database update timestamp, and coverage limits.
 
-**Bài tập 2: Đọc và ưu tiên phát hiện**
+**Exercise 2: Interpreting and prioritizing findings**
 
-Chọn ba phát hiện khác nhau. Với mỗi phát hiện, ghi CVE hoặc rule, package, phiên bản, mức độ, khả năng khai thác, exposure, bản vá và hành động ưu tiên. Phân biệt phát hiện có bản vá với trường hợp cần mitigation.
+Pick three distinct findings. For each, document CVE or rule, package, version, severity, exploitability, exposure, fix availability, and priority action. Distinguish fixable findings from cases needing mitigation.
 
-**Bài tập 3: Kiểm tra Dockerfile**
+**Exercise 3: Inspecting a Dockerfile**
 
-Rà soát base image, user, package cài đặt, build context, secret và multi-stage build. Đề xuất thay đổi để giảm thành phần runtime và loại bỏ file không cần thiết.
+Review base image, user, installed packages, build context, secrets, and multi-stage builds. Propose changes to minimize runtime components and remove unnecessary files.
 
-**Bài tập 4: Kiểm thử policy gate**
+**Exercise 4: Testing a policy gate**
 
-Dùng fixture hoặc image kiểm thử được phê duyệt để tạo tình huống pass, fail, scanner unavailable và digest mismatch. Xác nhận pipeline trả trạng thái đúng và lưu đủ bằng chứng.
+Using approved test fixtures or test images, simulate pass, fail, scanner unavailable, and digest mismatch scenarios. Confirm the pipeline returns accurate statuses and preserves complete evidence.
 
-**Bài tập 5: Truy vết CVE**
+**Exercise 5: Tracing a CVE**
 
-Giả lập một CVE mới được công bố trong package phổ biến. Dùng SBOM hoặc inventory để tìm image bị ảnh hưởng, xác định workload đang chạy, owner, phương án vá và bằng chứng xác minh sau triển khai.
+Simulate a newly disclosed CVE in a popular package. Use SBOMs or inventories to locate affected images, identify running workloads, owners, patching plans, and post-deployment verification evidence.
 
-**Tiêu chí hoàn thành**
+**Completion criteria**
 
-Người học hoàn thành khi có thể quét một image theo digest, giải thích kết quả, phân biệt giới hạn scanner, tạo SBOM, đánh giá phát hiện theo bối cảnh, thiết kế policy gate và xác minh workload chạy đúng artifact đã được kiểm tra.
+Learners complete the module when they can scan an image by digest, interpret results, explain scanner limitations, generate SBOMs, assess findings in context, design policy gates, and verify running workloads match tested artifacts.
 
-## Thuật ngữ
+## Glossary
 
-- **Container image:** Artifact bất biến được dùng làm mẫu để tạo container.
-- **Layer:** Lớp filesystem trong cấu trúc image.
-- **Digest:** Định danh nội dung dựa trên hash, dùng để tham chiếu artifact bất biến.
-- **CVE:** Mã định danh công khai cho một lỗ hổng đã được ghi nhận.
-- **SBOM:** Danh mục thành phần phần mềm có trong artifact.
-- **Provenance:** Bằng chứng mô tả nguồn và quy trình tạo artifact.
-- **Attestation:** Tuyên bố có cấu trúc kèm bằng chứng về một thuộc tính hoặc bước trong quy trình.
-- **Image registry:** Kho lưu trữ và phân phối container image.
-- **Multi-stage build:** Cách build dùng nhiều stage để tách công cụ build khỏi image runtime.
-- **Backport:** Đưa bản sửa bảo mật vào nhánh phiên bản được nhà phân phối duy trì.
-- **False positive:** Cảnh báo không phản ánh lỗ hổng thực tế trong artifact hoặc bối cảnh đã kiểm tra.
-- **Runtime monitoring:** Quan sát hành vi của workload khi container đang chạy.
+- **Container image:** an immutable artifact used as a template to create containers.
+- **Layer:** a filesystem layer within an image's structure.
+- **Digest:** a hash-based content identifier used to reference immutable artifacts.
+- **CVE:** a public identifier for a documented vulnerability.
+- **SBOM:** a catalog of software components present in an artifact.
+- **Provenance:** evidence describing the origin and build process of an artifact.
+- **Attestation:** a structured statement accompanied by evidence about an attribute or workflow step.
+- **Image registry:** a repository for storing and distributing container images.
+- **Multi-stage build:** a build pattern using multiple stages to separate build tools from runtime images.
+- **Backport:** applying a security fix to a vendor-maintained release branch.
+- **False positive:** an alert that does not reflect an actual vulnerability in the tested artifact or context.
+- **Runtime monitoring:** observing workload behavior while containers execute.
 
-Container scan có giá trị khi kết quả gắn với đúng digest, được đánh giá theo bối cảnh và dẫn tới hành động có owner. Kết hợp inventory, SBOM, policy gate, xác minh nguồn gốc và kiểm tra workload đang chạy giúp nhóm phát hiện sớm thành phần rủi ro và kiểm soát việc đưa image vào môi trường production.
-
+Container scanning is valuable when results bind to exact digests, are evaluated in context, and lead to owner-driven action. Combining inventory, SBOMs, policy gates, origin verification, and live workload checks enables teams to catch risky components early and control what enters production.

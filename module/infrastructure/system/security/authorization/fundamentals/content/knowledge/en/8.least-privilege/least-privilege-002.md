@@ -1,87 +1,87 @@
-# Horizontal least privilege: quyền tối thiểu theo chiều ngang
+# Horizontal least privilege: least privilege across peer boundaries
 
-Hai nhân viên An và Bình cùng có vai trò `editor` trong ứng dụng quản lý dự án. An được sửa tài liệu D-10 của nhóm mình; Bình được sửa tài liệu D-20 của nhóm khác. Nếu backend chỉ kiểm tra “người gọi là editor”, An có thể thay `documentId=D-10` thành `documentId=D-20` và sửa tài liệu của Bình. An **không nâng vai trò**, nhưng đã truy cập vượt phạm vi được cấp quyền.
+Two employees, An and Binh, both have the `editor` role in a project management application. An is allowed to edit document D-10 belonging to their team; Binh is allowed to edit document D-20 belonging to another team. If the backend only checks "is the caller an editor?", An can change `documentId=D-10` to `documentId=D-20` and edit Binh's document. An **did not elevate their role**, yet accessed resources outside their granted scope.
 
-**Horizontal least privilege** là cách áp dụng nguyên tắc **quyền tối thiểu** giữa các chủ thể, nhóm và tài nguyên ở **cùng hoặc tương đương cấp quyền**. Một người có quyền thực hiện action không có nghĩa người ấy được thực hiện action đó trên *mọi* tài nguyên cùng loại. Trong thiết kế authorization, quyền phải được giới hạn theo **đối tượng, chủ sở hữu, dự án, nhóm, tenant và ngữ cảnh** phù hợp.
+**Horizontal least privilege** is the application of the **least privilege** principle across subjects, groups, and resources at the **same or equivalent privilege level**. Being allowed to perform an action does not mean being allowed to perform that action on *every* resource of the same type. In authorization design, permissions must be bounded by the appropriate **object, owner, project, group, tenant, and context**.
 
-Đây là cách gọi mang tính mô tả. Các chuẩn và tài liệu kỹ thuật có thể nhấn mạnh những thuật ngữ như *least privilege*, *object-level authorization*, *resource scoping* hoặc *horizontal privilege escalation*. Điều cốt lõi của bài học là **cấp đúng phạm vi đối tượng cần thiết**, kể cả khi người dùng có cùng role.
+This is a descriptive term. Standards and technical literature may emphasize terms such as *least privilege*, *object-level authorization*, *resource scoping*, or *horizontal privilege escalation*. The core point of this lesson is **granting only the necessary object scope**, even when users share the same role.
 
-## 1. Vì sao chỉ kiểm tra role là chưa đủ?
+## 1. Why checking only the role is not enough
 
-Mô hình phân quyền cơ bản trả lời câu hỏi:
+The basic authorization model answers the question:
 
 ```text
 authorize(subject, action, resource, context) -> ALLOW | DENY
 ```
 
-| Thành phần | Cần xác minh | Ví dụ |
+| Component | What must be verified | Example |
 | --- | --- | --- |
-| **Subject** (chủ thể) | Danh tính đã xác thực và membership hợp lệ | An, editor của tenant A |
-| **Action** | Hành động nghiệp vụ đang yêu cầu | `document.update` |
-| **Resource** | Tài nguyên **cụ thể**, không chỉ loại đối tượng | D-20, thuộc dự án P-2, tenant A |
-| **Context** | Điều kiện theo quan hệ và thời điểm | An có ở P-2 không? Tài liệu đang khóa không? |
+| **Subject** | Authenticated identity and valid membership | An, editor of tenant A |
+| **Action** | Business action being requested | `document.update` |
+| **Resource** | **Specific** resource, not just object type | D-20, belonging to project P-2, tenant A |
+| **Context** | Relationship and point-in-time conditions | Is An in P-2? Is the document locked? |
 
-Authentication (xác thực) chứng minh người gửi request là An. RBAC có thể xác nhận An được sử dụng action `document.update`. Tuy nhiên **authorization cuối cùng** vẫn cần xác minh An được sửa **D-20 cụ thể** hay không.
+Authentication proves the requester is An. RBAC can confirm An is allowed to use the `document.update` action. However, **final authorization** still must verify whether An is permitted to edit **the specific D-20**.
 
-| Trường hợp | Role | Action | Tài nguyên | Kết quả kỳ vọng |
+| Case | Role | Action | Resource | Expected outcome |
 | --- | --- | --- | --- | --- |
-| An sửa D-10 của dự án được phân công | editor | `document.update` | D-10, tenant A | ALLOW nếu điều kiện khác hợp lệ |
-| An sửa D-20 của nhóm khác | editor | `document.update` | D-20, tenant A | **DENY** nếu không có quyền đối tượng |
-| Bình sửa D-20 của mình | editor | `document.update` | D-20, tenant A | ALLOW nếu điều kiện khác hợp lệ |
-| An sửa D-30 thuộc tenant B | editor của A | `document.update` | D-30, tenant B | **DENY** do sai tenant |
-| An đọc D-10 nhưng không được xuất file | editor | `document.export` | D-10, tenant A | **DENY** nếu thiếu quyền export |
+| An edits D-10 in an assigned project | editor | `document.update` | D-10, tenant A | ALLOW if other conditions are valid |
+| An edits D-20 belonging to another team | editor | `document.update` | D-20, tenant A | **DENY** if lacking object-level access |
+| Binh edits their own D-20 | editor | `document.update` | D-20, tenant A | ALLOW if other conditions are valid |
+| An edits D-30 belonging to tenant B | editor in A | `document.update` | D-30, tenant B | **DENY** due to tenant mismatch |
+| An reads D-10 without export permission | editor | `document.export` | D-10, tenant A | **DENY** if missing export permission |
 
-Hai người có cùng role không đương nhiên có cùng quyền đối với từng tài nguyên. **Số lượng tài nguyên được truy cập** cũng là một phần của quyền: được đọc một hồ sơ không có nghĩa được xem toàn bộ hồ sơ cùng loại.
+Two people with the same role do not automatically have the same permissions on individual resources. **The number of accessible resources** is also part of authorization: being allowed to read one record does not mean being allowed to view all records of the same type.
 
-### Horizontal và vertical privilege escalation
+### Horizontal vs. vertical privilege escalation
 
-| Loại vượt quyền | Người tấn công tìm cách làm gì? | Ví dụ |
+| Escalation type | What the attacker tries to do | Example |
 | --- | --- | --- |
-| **Vertical privilege escalation** | Sử dụng action hoặc đặc quyền của cấp vai trò cao hơn | Viewer gọi `user.role.change` dành cho admin |
-| **Horizontal privilege escalation** | Truy cập tài nguyên của chủ thể hoặc phạm vi khác ở cấp quyền tương đương | Editor A sửa tài liệu của editor B |
-| **Cross-tenant access** | Vượt ranh giới tổ chức/tenant | Thành viên tenant A tải hóa đơn tenant B |
+| **Vertical privilege escalation** | Use an action or privilege belonging to a higher role tier | A viewer calls admin-only `user.role.change` |
+| **Horizontal privilege escalation** | Access another subject's or scope's resource at an equivalent privilege level | Editor A modifies editor B's document |
+| **Cross-tenant access** | Cross organization/tenant boundaries | Member of tenant A downloads tenant B's invoice |
 
-Cross-tenant access thường cũng là một dạng truy cập trái phép theo chiều ngang, nhưng **tenant isolation** cần được kiểm tra độc lập vì đây là ranh giới dữ liệu quan trọng. Cả ba dạng lỗi đều có thể xuất hiện trong cùng một API.
+Cross-tenant access is often a form of horizontal unauthorized access as well, yet **tenant isolation** must be tested independently because it is a critical data boundary. All three flaw classes can appear within the same API.
 
-## 2. Phạm vi quyền theo chiều ngang
+## 2. Horizontal permission scopes
 
-Trong một hệ thống nhiều người và nhiều tenant, phạm vi của một quyền có thể được mô tả từ hẹp đến rộng. Thứ tự dưới đây chỉ để minh họa; cấu trúc thực tế phụ thuộc mô hình dữ liệu.
+In a multi-user, multi-tenant system, a permission's scope can be described from narrow to broad. The ordering below is illustrative; actual structure depends on the data model.
 
-| Phạm vi | Ví dụ quyền | Điều cần bảo đảm |
+| Scope | Permission example | What must be guaranteed |
 | --- | --- | --- |
-| **Một đối tượng** | Xem duy nhất tài liệu D-10 | Không suy ra quyền trên D-11 |
-| **Tập đối tượng được chia sẻ** | Xem D-10 và D-15 | Danh sách cấp quyền phải được kiểm chứng và còn hiệu lực |
-| **Một dự án / nhóm** | Sửa tài liệu của dự án P-1 | Kiểm tra membership của P-1 và quan hệ của tài liệu với P-1 |
-| **Một phòng ban** | Xem yêu cầu thuộc phòng Kế toán | Quan hệ phòng ban và dữ liệu không bị client giả mạo |
-| **Một tenant** | Quản trị các dự án trong tenant A theo chính sách | Không được vượt sang tenant B |
-| **Nhiều tenant được ủy quyền** | Dịch vụ hỗ trợ chỉ được truy cập các tenant trong một ca hỗ trợ đã phê duyệt | Cần grant tường minh, thời hạn, audit và ranh giới cụ thể |
+| **Single object** | View only document D-10 | Do not infer access to D-11 |
+| **Set of shared objects** | View D-10 and D-15 | Grant list must be verified and still valid |
+| **Single project / group** | Edit documents in project P-1 | Verify P-1 membership and the document's link to P-1 |
+| **Single department** | View requests in the Accounting department | Department relationships and data cannot be forged by the client |
+| **Single tenant** | Administer projects in tenant A per policy | Must not cross into tenant B |
+| **Multiple authorized tenants** | Support service accesses only tenants in an approved support case | Requires explicit grant, expiration, audit, and concrete boundaries |
 
-**Quyền tối thiểu theo chiều ngang** nghĩa là cấp phạm vi *nhỏ nhất vẫn đủ hoàn thành công việc*, có thể là một đối tượng, một nhóm hoặc một tenant. Không phải lúc nào quyền cấp bản ghi cũng là lựa chọn tốt nhất: một nhân viên trực tổng đài có thể cần truy cập **tất cả ticket được phân công cho hàng chờ của mình**, và đó mới là phạm vi đúng.
+**Horizontal least privilege** means granting the *smallest scope still sufficient to complete the job*, whether that is a single object, a team, or a tenant. Per-record permission is not always the optimal choice: a helpdesk agent may need access to **all tickets assigned to their queue**, and that is the right scope.
 
-Phân biệt **phạm vi resource** với **loại action**: người dùng có thể được đọc toàn bộ tài liệu trong P-1 nhưng chỉ sửa tài liệu mình sở hữu; được sửa một tài liệu không tự sinh quyền xóa, chia sẻ hay export nó.
+Distinguish **resource scope** from **action type**: a user may be allowed to read all documents in P-1 while only editing documents they own; being allowed to edit a document does not implicitly grant permission to delete, share, or export it.
 
-### Ownership, membership và sharing
+### Ownership, membership, and sharing
 
-Ba loại quan hệ thường được sử dụng để xác định phạm vi:
+Three relationship types are commonly used to define scope:
 
-- **Ownership:** `document.ownerId === subject.id`. Chỉ áp dụng nếu chính sách thực sự cấp quyền theo người sở hữu.
-- **Membership:** chủ thể là thành viên hợp lệ của đúng dự án/nhóm/tenant, với quyền theo vai trò **trong nhóm đó**.
-- **Explicit sharing / ACL:** đối tượng có bản cấp quyền cụ thể cho user hoặc nhóm, giới hạn action và có thể có thời hạn.
+- **Ownership:** `document.ownerId === subject.id`. Applies only when policy genuinely grants rights based on ownership.
+- **Membership:** the subject is an active member of the exact project/group/tenant, with role-based permissions **within that group**.
+- **Explicit sharing / ACL:** the object has an explicit grant entry for a user or group, scoped to specific actions and optionally time-bound.
 
-Không được mặc định “người tạo luôn có toàn quyền”. Một biên bản kiểm toán do nhân viên tạo có thể phải được khóa sau khi nộp; chủ sở hữu vẫn không được tự xóa. Tương tự, một bản ghi được chia sẻ chỉ để đọc không được phép cập nhật.
+Never assume "the creator always has full control." An audit report created by an employee may need to be locked after submission; even the owner must not be able to delete it. Likewise, a record shared read-only must not permit updates.
 
-## 3. Xây dựng chính sách từ RBAC, ABAC và object-level authorization
+## 3. Building policies from RBAC, ABAC, and object-level authorization
 
-Giả sử doanh nghiệp sử dụng ứng dụng tài liệu:
+Suppose an enterprise uses a document application:
 
-- `viewer` có quyền action `document.read`.
-- `editor` có quyền `document.read` và `document.update`.
-- `manager` có quyền `document.read`, `document.update`, `document.share` và `document.export`.
-- Mọi người chỉ được thao tác trên tài liệu mình **sở hữu** hoặc được **cấp quyền cụ thể trên đối tượng**.
-- Tài liệu thuộc tenant nào chỉ được truy cập bởi membership hợp lệ của tenant ấy.
-- Tài liệu `locked` không được cập nhật; tài liệu `restricted` không được export bằng đường export thông thường.
+- `viewer` has the `document.read` action.
+- `editor` has `document.read` and `document.update`.
+- `manager` has `document.read`, `document.update`, `document.share`, and `document.export`.
+- Everyone may only operate on documents they **own** or have an **explicit object-level grant** for.
+- Documents in a tenant are only accessible to valid members of that tenant.
+- `locked` documents cannot be updated; `restricted` documents cannot be exported through the standard export path.
 
-Ví dụ yêu cầu:
+Example request:
 
 ```text
 subject:    user-An, editor tenant-A
@@ -91,36 +91,36 @@ context:    accessGrant = read-only, locked=false
 decision:   DENY
 ```
 
-RBAC đã cho phép editor **yêu cầu** action update, nhưng ACL của D-20 chỉ cấp quyền **đọc** cho An. Vì vậy quyết định cuối cùng là Deny. Nếu đổi action sang `document.read`, yêu cầu có thể được Allow.
+RBAC allows an editor to **request** the update action, but D-20's ACL only grants An **read** access. Therefore, the final decision is Deny. If the action were `document.read`, the request could be Allowed.
 
-Biểu thức khái quát:
+General expression:
 
 ```text
-ALLOW khi:
-  subject được xác thực và membership còn hiệu lực
-  AND subject thuộc tenant của resource
-  AND vai trò của subject được phép action
-  AND quan hệ với đúng resource cho phép action
-  AND các điều kiện ABAC bắt buộc đều hợp lệ
-  AND không có quy tắc DENY ưu tiên
+ALLOW when:
+  subject is authenticated and membership is active
+  AND subject belongs to the resource's tenant
+  AND subject's role permits the action
+  AND relationship to the specific resource permits the action
+  AND all mandatory ABAC conditions hold
+  AND no overriding DENY rule applies
 
-Ngược lại => DENY hoặc không thực thi khi thiếu dữ liệu đánh giá.
+Otherwise => DENY or do not execute if evaluation data is missing.
 ```
 
-RBAC kiểm soát **loại hành động**, object-level authorization và quan hệ kiểm soát **tập tài nguyên**, còn ABAC kiểm tra **ngữ cảnh**. Ba phần bổ sung cho nhau.
+RBAC controls **action types**, object-level authorization and relationships control **resource sets**, and ABAC checks **context**. The three complement one another.
 
-### Ví dụ người có nhiều role
+### Example of a user with multiple roles
 
-Minh là editor trong tenant A và viewer trong tenant B. Role `editor` của A không được áp dụng cho tài liệu tenant B. Trong mỗi tenant, Minh lại có thể là thành viên của nhiều dự án với quyền khác nhau.
+Minh is an editor in tenant A and a viewer in tenant B. The `editor` role from A must not apply to tenant B documents. Within each tenant, Minh may also belong to multiple projects with different permissions.
 
-Không nên lưu một role toàn cục như `user.role = "editor"` rồi dùng nó cho mọi dự án và tenant nếu quyền thực tế gắn với membership theo phạm vi. Hãy xác định role từ **quan hệ đang áp dụng cho đúng resource**.
+Do not store a global role like `user.role = "editor"` and apply it across all projects and tenants if actual rights depend on scoped membership. Determine the role from the **relationship applicable to the exact resource**.
 
-## 4. Thực thi kiểm tra tài nguyên tại server
+## 4. Enforcing resource checks on the server
 
-Một lỗi điển hình là backend xác thực người dùng và role, rồi truy vấn bằng ID do client cung cấp:
+A classic bug occurs when the backend authenticates the user and checks their role, then queries using a client-supplied ID:
 
 ```ts
-// KHÔNG AN TOÀN: người có role editor sửa được mọi documentId.
+// INSECURE: anyone with the editor role can modify any documentId.
 async function unsafeUpdate(req: Request) {
   const user = await authenticate(req);
   if (user.role !== "editor") return forbidden();
@@ -132,30 +132,30 @@ async function unsafeUpdate(req: Request) {
 }
 ```
 
-Nếu đổi `documentId` sang tài liệu của người khác, API không có kiểm tra quyền theo đối tượng. Đây là dạng lỗi **Broken Object Level Authorization (BOLA)**, thường được gọi là **Insecure Direct Object Reference (IDOR)** trong các tình huống dùng định danh tài nguyên trực tiếp.
+If `documentId` is changed to someone else's document, the API performs no object-level check. This is **Broken Object Level Authorization (BOLA)**, often referred to as **Insecure Direct Object Reference (IDOR)** when direct resource identifiers are used.
 
-**Không thể chữa bằng ID khó đoán.** UUID ngẫu nhiên giúp giảm khả năng đoán, nhưng người dùng vẫn có thể lấy ID từ email, link, log, lịch sử hoặc một API khác. Tất cả thao tác với ID phải thực thi authorization.
+**Unguessable IDs do not fix this.** Random UUIDs reduce guessability, yet users can still obtain IDs from emails, links, logs, history, or another API. Every operation involving an ID must enforce authorization.
 
-Luồng an toàn:
+Safe flow:
 
 ```mermaid
 flowchart TD
-    A["HTTP request: PATCH /documents/:id"] --> B["Xác thực người gọi"]
-    B --> C["Nạp membership hợp lệ cho tenant được chọn"]
-    C --> D["Nạp resource từ server, ràng buộc tenant"]
-    D --> E["Nạp ownership / ACL / membership dự án"]
-    E --> F{"RBAC + object scope + ABAC hợp lệ?"}
-    F -- "Không" --> X["DENY / không ghi"]
-    F -- "Có" --> G["Validate field và dữ liệu"]
-    G --> H["Ghi nguyên tử với điều kiện tenant, state, version"]
-    H --> I["Audit / trả kết quả"]
+    A["HTTP request: PATCH /documents/:id"] --> B["Authenticate caller"]
+    B --> C["Load valid membership for selected tenant"]
+    C --> D["Load resource from server, scoped to tenant"]
+    D --> E["Load ownership / ACL / project membership"]
+    E --> F{"RBAC + object scope + ABAC valid?"}
+    F -- "No" --> X["DENY / do not write"]
+    F -- "Yes" --> G["Validate fields and data"]
+    G --> H["Atomic write checking tenant, state, and version"]
+    H --> I["Audit / return result"]
 ```
 
-Dù URI có `/tenants/A/documents/D-20`, `A` trong URL vẫn là **đầu vào không đáng tin**. Server phải xác minh subject có membership trong A và tài liệu thực sự thuộc A. Không tin client tự gửi `ownerId`, `projectId`, `isShared` hoặc `role` để quyết định quyền.
+Even if the URI contains `/tenants/A/documents/D-20`, `A` in the URL is still **untrusted input**. The server must verify that the subject holds membership in A and that the document truly belongs to A. Never trust client-sent `ownerId`, `projectId`, `isShared`, or `role` to make authorization decisions.
 
-### Một ví dụ policy TypeScript
+### A TypeScript policy example
 
-Ví dụ sau dùng role theo tenant, ownership và grant có scope action cụ thể. `ObjectAccess` được backend tổng hợp từ ACL/membership đáng tin cậy của **đúng tài liệu**, không lấy từ request body.
+The following example uses tenant-scoped roles, ownership, and action-scoped grants. `ObjectAccess` is assembled by the backend from trusted ACL/membership records for the **exact document**, never taken from the request body.
 
 ```ts
 type Action =
@@ -177,7 +177,7 @@ type DocumentResource = {
   id: string;
   tenantId: string;
   ownerId: string;
-  version: number; // Kiểm soát cập nhật cạnh tranh
+  version: number; // Optimistic concurrency control
   state: "draft" | "locked";
   classification: "internal" | "restricted";
 };
@@ -185,7 +185,7 @@ type DocumentResource = {
 type ObjectAccess = {
   documentId: string;
   userId: string;
-  // Đã xác minh ACL/quan hệ ở server; có thể là tập rỗng.
+  // Server-verified ACL/relationship; may be an empty set.
   grantActions: ReadonlySet<Action>;
 };
 
@@ -222,7 +222,7 @@ function authorizeDocument(
     return deny("ROLE_ACTION_DENIED");
   }
 
-  // Mọi role, kể cả manager, phải có quyền trên đúng đối tượng.
+  // Every role, including manager, must have access to the specific object.
   const ownsDocument = document.ownerId === member.userId;
   const hasExplicitAccess =
     access !== null &&
@@ -246,15 +246,15 @@ function authorizeDocument(
 }
 ```
 
-Ở policy minh họa, owner được tính là có quan hệ hợp lệ với đối tượng, nhưng **vẫn bị giới hạn bởi role, trạng thái và classification**. Trong hệ thống thật, quyền owner cũng có thể phải thu hồi hoặc tách theo action; việc gán ownerId không tự bảo đảm người đó có quyền trong mọi ngữ cảnh.
+In this illustrative policy, the owner is treated as having a valid object relationship, yet **remains constrained by role, state, and classification**. In real systems, owner permissions may also need to be revocable or split by action; setting `ownerId` does not guarantee that person has permission in every context.
 
-Để tránh tình trạng client cung cấp action lạ hoặc role giả, API cần xác minh dữ liệu runtime, sử dụng danh sách action hợp lệ và nạp membership từ nguồn tin cậy.
+To prevent clients from supplying bogus actions or fake roles, the API must validate runtime inputs, use a fixed list of valid actions, and load membership from trusted sources.
 
-### Gọi policy tại endpoint
+### Calling the policy at the endpoint
 
 ```ts
 async function updateDocument(request: Request) {
-  const principal = await authenticate(request); // 401 nếu không hợp lệ
+  const principal = await authenticate(request); // 401 if invalid
 
   const membership = await db.memberships.findActive({
     userId: principal.id,
@@ -284,7 +284,7 @@ async function updateDocument(request: Request) {
 
   const title = validateTitle(request.body.title);
 
-  // Bảo đảm state, tenant và version chưa thay đổi khi ghi.
+  // Ensure state, tenant, and version have not changed at write time.
   const updated = await db.documents.updateOne({
     where: {
       id: document.id,
@@ -299,26 +299,26 @@ async function updateDocument(request: Request) {
 }
 ```
 
-Đây là **pseudocode** cho một hệ thống đã có các hàm hạ tầng. Database phải hỗ trợ cập nhật có điều kiện và tăng trường `version` nhất quán. Nếu membership hoặc ACL có thể bị thu hồi giữa lúc kiểm tra và lúc ghi, cần bảo đảm chúng cũng **còn hiệu lực tại thời điểm commit** bằng giao dịch, khóa/phiên bản thích hợp hoặc đánh giá lại quyền trong ngữ cảnh nhất quán. Chỉ kiểm tra `version` của tài liệu không đủ để giải quyết mọi cuộc đua thay đổi quyền.
+This is **pseudocode** assuming existing infrastructure helpers. The database must support conditional updates and increment `version` consistently. If membership or ACLs could be revoked between check and write, ensure they are **still valid at commit time** via transactions, appropriate locking/versioning, or re-evaluation within a consistent context. Checking only the document's `version` is not enough to solve every permission-change race condition.
 
-Việc kiểm tra ở server phải xuất hiện trong **mọi lối vào** có thể dẫn đến action: REST, GraphQL, RPC, WebSocket, tác vụ nền và cả các đường tải/xuất dữ liệu.
+Server-side enforcement must appear at **every entry point** capable of triggering the action: REST, GraphQL, RPC, WebSocket, background jobs, and download/export routes.
 
-## 5. Truy vấn danh sách và tìm kiếm phải giữ đúng phạm vi
+## 5. List and search queries must enforce the same scope
 
-BOLA không chỉ xảy ra trên `GET /documents/:id`. Ngay cả endpoint danh sách có thể rò rỉ dữ liệu nếu query không lọc theo quyền:
+BOLA does not happen only on `GET /documents/:id`. Even a list endpoint can leak data if the query fails to filter by authorization:
 
 ```sql
--- KHÔNG AN TOÀN: trả hết tài liệu tenant cho mọi editor.
+-- INSECURE: returns every tenant document to every editor.
 SELECT id, title
 FROM documents
 WHERE tenant_id = :tenantId;
 ```
 
-Giả sử chính sách cho phép user đọc tài liệu họ sở hữu hoặc tài liệu được chia sẻ qua ACL. Ví dụ truy vấn an toàn hơn:
+Suppose policy allows users to read documents they own or documents shared with them via ACL. A safer query example:
 
 ```sql
--- Giả định membership đúng tenant và quyền action "document.read"
--- đã được server kiểm tra trước khi thực thi.
+-- Assumes tenant membership and "document.read" action permission
+-- have already been verified by the server before execution.
 SELECT d.id, d.title
 FROM documents AS d
 WHERE d.tenant_id = :verifiedTenantId
@@ -336,132 +336,132 @@ WHERE d.tenant_id = :verifiedTenantId
   );
 ```
 
-Truy vấn minh họa cần được mở rộng nếu có grant theo nhóm/dự án, hạn dùng grant hoặc ABAC. Điểm quan trọng là **phép lọc truy vấn phải thể hiện chính sách đọc đối tượng**, không chỉ điều kiện tenant.
+This illustrative query should be extended if group/project grants, grant expirations, or ABAC rules exist. The key point is that **query filters must express the object read policy**, not just the tenant filter.
 
-Ngoài các dòng được trả về, cần kiểm tra:
+Beyond returned rows, also verify:
 
-- **`COUNT(*)`, phân trang và thứ tự:** số lượng và vị trí dữ liệu phải dựa trên tập đã lọc theo quyền.
-- **Search/autocomplete:** không hiển thị tiêu đề, snippet hoặc gợi ý tên tài liệu ngoài phạm vi.
-- **Metadata và quan hệ:** người dùng không được tự nhìn thấy tên file, owner, tag hay ID chỉ vì không thấy nội dung.
-- **Aggregations:** số lượng theo nhóm có thể tiết lộ thông tin, đặc biệt khi chỉ có một vài đối tượng.
-- **Cache/search index:** phải ràng buộc đúng tenant và phạm vi quyền; không tái sử dụng kết quả đã cache cho người khác.
+- **`COUNT(*)`, pagination, and ordering:** totals and offsets must reflect only the permission-filtered set.
+- **Search/autocomplete:** never expose titles, snippets, or name suggestions for out-of-scope documents.
+- **Metadata and relationships:** users must not see file names, owners, tags, or IDs merely because content is hidden.
+- **Aggregations:** grouped counts can leak information, especially when only a few objects exist.
+- **Cache/search indexes:** must be bound to the proper tenant and permission scope; never reuse cached results across different users.
 
-Nếu nghiệp vụ yêu cầu manager xem toàn bộ dự án được quản lý, hãy thêm **quy tắc phạm vi quản lý rõ ràng**, chẳng hạn `managedProjectIds` được truy xuất từ server. Không biến vai trò manager thành điều kiện `OR true` cho toàn bộ kho tài liệu của mọi tenant.
+If business logic requires managers to view all projects they manage, add an **explicit management scope rule**, such as `managedProjectIds` fetched by the server. Never turn the manager role into an `OR true` across every document repository in every tenant.
 
-## 6. Kiểm soát cùng action ở read, update, export, share và bulk
+## 6. Controlling the same action across read, update, export, share, and bulk
 
-Cùng một tài nguyên nhưng các action có phạm vi cần kiểm tra riêng:
+Even on the same resource, different actions require separate scope checks:
 
-| Đường xử lý | Điều phải bảo đảm | Lỗi phổ biến |
+| Execution path | What must be guaranteed | Common mistake |
 | --- | --- | --- |
-| `GET /documents/:id` | Subject có `document.read` trên ID thật | Biết ID là đọc được |
-| `PATCH /documents/:id` | Có `document.update`; chỉ sửa field cho phép; đúng version | Dùng `editor` toàn cục, bỏ owner/project |
-| `DELETE /documents/:id` | Có action delete trên đối tượng; chính sách trạng thái phù hợp | Lấy quyền update làm quyền delete |
-| `POST /documents/:id/share` | Có quyền share, recipient và scope hợp lệ | Người được chia sẻ read tự cấp quyền cho người khác |
-| `GET /documents/:id/export` | Có quyền export; lọc dữ liệu kèm theo; bảo vệ link tải | Có quyền đọc là được xuất |
-| `POST /documents/bulk-update` | Mỗi phần tử có quyền update và trạng thái hợp lệ | Chỉ kiểm tra phần tử đầu tiên |
-| GraphQL resolver / WebSocket | Áp dụng cùng policy trên resource | Bảo vệ REST nhưng bỏ đường khác |
-| Worker / scheduled job | Gắn subject/actor, tenant, action và grant hợp lệ | Dùng tài khoản dịch vụ toàn quyền để bỏ qua giới hạn |
+| `GET /documents/:id` | Subject has `document.read` on the real ID | Knowing the ID allows reading |
+| `PATCH /documents/:id` | Has `document.update`; only allowed fields edited; matching version | Global `editor`, skipping owner/project checks |
+| `DELETE /documents/:id` | Has delete action on object; valid state policy | Treating update permission as delete permission |
+| `POST /documents/:id/share` | Has share permission; valid recipient and scope | Read-only share recipient grants access to others |
+| `GET /documents/:id/export` | Has export permission; filters accompanying data; protects download link | Read permission treated as export permission |
+| `POST /documents/bulk-update` | Each item has update permission and valid state | Checking only the first item |
+| GraphQL resolver / WebSocket | Applies the same resource policy | Protecting REST while leaving other paths open |
+| Worker / scheduled job | Binds valid subject/actor, tenant, action, and grant | Using a full-privilege service account to bypass limits |
 
-### Bulk và quyền từng đối tượng
+### Bulk operations and per-object permissions
 
-Giả sử An gửi yêu cầu cập nhật danh sách `[D-10, D-20, D-30]`, nhưng chỉ có quyền trên D-10 và D-30.
+Suppose An requests an update for `[D-10, D-20, D-30]`, but only has permission on D-10 and D-30.
 
-Có hai cách xử lý được thiết kế rõ ràng:
+There are two clearly defined handling approaches:
 
-1. **All-or-nothing:** nếu thiếu quyền trên bất kỳ đối tượng nào, từ chối toàn bộ và không ghi gì.
-2. **Partial success:** cập nhật đúng những đối tượng được phép, đồng thời trả kết quả từng phần theo hợp đồng API; không tiết lộ metadata của đối tượng bị cấm.
+1. **All-or-nothing:** if permission is missing on any single object, reject the entire request and write nothing.
+2. **Partial success:** update only the permitted objects and return per-item results per the API contract; do not leak metadata about forbidden objects.
 
-Dù chọn cách nào, không được kiểm tra D-10 rồi cho sửa cả danh sách. Với yêu cầu nguyên tử, cần **đối chiếu tập ID được yêu cầu với tập đối tượng được phép**, xử lý ID trùng, bản ghi không tồn tại và các thay đổi đồng thời. Đối với xóa hoặc chỉnh sửa hàng loạt, nên dùng transaction hoặc cơ chế tương đương đảm bảo không ghi một phần ngoài dự kiến.
+Whichever approach you choose, never check D-10 and then update the whole list. For atomic requests, **reconcile the requested ID set against the permitted object set**, handling duplicate IDs, non-existent records, and concurrent changes. For bulk deletions or edits, use transactions or equivalent mechanisms to prevent unintended partial writes.
 
-### Signed URL và đối tượng lưu trên kho file
+### Signed URLs and object-storage items
 
-Một API có thể chặn người dùng lấy file trực tiếp nhưng lại trả **đường dẫn tải được dùng lại** cho người không có quyền. Khi tạo link tải, server phải xác minh quyền trên file cụ thể và giới hạn thời hạn, phạm vi và khả năng chuyển tiếp theo nhu cầu. Nếu quyền bị thu hồi, cần xác định liệu link cũ còn hiệu lực hay phải được thu hồi/đánh giá lại.
+An API might block direct file retrieval yet return a **reusable download URL** to an unauthorized user. When generating download links, the server must verify permission on the specific file and constrain lifetime, scope, and forwardability as needed. If permissions are revoked, determine whether existing links remain valid or must be revoked/re-evaluated.
 
-Không bao giờ xem một object-storage key hoặc URL khó đoán là sự thay thế cho object-level authorization.
+Never treat an object-storage key or hard-to-guess URL as a substitute for object-level authorization.
 
-## 7. Horizontal least privilege và delegation
+## 7. Horizontal least privilege and delegation
 
-Một người có thể nhờ một dịch vụ xuất báo cáo hoặc cho đồng nghiệp truy cập tài liệu. Đây là tình huống dễ làm **mở rộng phạm vi theo chiều ngang** nếu hệ thống không tách danh tính và quyền được giao.
+A user may ask a service to export a report or grant a colleague access to a document. This scenario easily causes **horizontal scope expansion** if the system fails to separate identities and delegated grants.
 
-Ví dụ An chỉ đọc được báo cáo R-10 trong tenant A. `export-worker` được ủy quyền tạo PDF thay An. Worker có thể có tài khoản service được phép kết nối hệ thống, nhưng không vì thế được đọc toàn bộ R-11, R-12 hoặc tài liệu tenant B.
+For example, An can only read report R-10 in tenant A. `export-worker` is delegated to generate a PDF on An's behalf. The worker may have a service account allowed to connect to the system, but that does not authorize it to read R-11, R-12, or tenant B documents.
 
-Cần kiểm tra đồng thời:
+All of the following must be verified together:
 
-- **Actor:** service hoặc người thực sự đang gọi.
-- **Delegated subject:** An, nếu dịch vụ thực hiện thay mặt An.
-- **Grant:** phạm vi ủy quyền đúng `report.read`, đúng R-10, đúng tenant, còn hiệu lực.
-- **Original authorization:** An vẫn có quyền đọc R-10 tại thời điểm chính sách yêu cầu.
-- **Action và resource thực:** worker không sử dụng grant R-10 để đọc R-11 hoặc xuất dữ liệu tenant khác.
+- **Actor:** the service or person actually making the call.
+- **Delegated subject:** An, if the service is acting on An's behalf.
+- **Grant:** delegation scope matching `report.read`, exact R-10, exact tenant, still valid.
+- **Original authorization:** An still holds read access to R-10 when required by policy.
+- **Actual action and resource:** the worker does not use R-10's grant to read R-11 or export another tenant's data.
 
-Truyền `userId` qua header tự khai không đủ để chứng minh delegation. Với các tác vụ chạy lâu, cần quy định kiểm tra lại membership/grant khi thực thi, nhất là khi quyền vừa bị thu hồi.
+Passing a self-asserted `userId` header is insufficient to prove delegation. For long-running tasks, define re-checks of membership/grants at execution time, especially when permissions may have been revoked.
 
-Phân tách danh tính còn giúp kiểm toán **ai yêu cầu**, **ai thực hiện**, **trên tài nguyên nào** và **do grant nào**. Giới hạn theo chiều ngang cần được bảo toàn qua từng hop của microservice và job nền.
+Separating identities also enables auditing **who requested**, **who executed**, **on which resource**, and **under which grant**. Horizontal boundaries must be preserved across every microservice hop and background job.
 
-## 8. Các sai sót thường gặp
+## 8. Common mistakes
 
-| Sai sót | Vì sao gây vượt quyền ngang? | Cách giảm thiểu |
+| Mistake | Why it causes horizontal escalation | Mitigation |
 | --- | --- | --- |
-| Kiểm tra role rồi đọc theo ID bất kỳ | Người cùng role đọc tài liệu người khác | Kiểm tra quyền trên đúng resource ID |
-| Tin `ownerId` hoặc `tenantId` do client gửi | Client giả mạo quan hệ sở hữu/tenant | Nạp resource và membership từ server |
-| Dùng role toàn cục cho nhiều tenant | Quyền của tenant A bị áp sang B | Role theo membership đúng tenant |
-| Truy vấn danh sách chỉ lọc tenant | Thành viên nhìn toàn bộ dữ liệu của đồng nghiệp | Lọc theo ownership/ACL/project và ABAC |
-| Chỉ bảo vệ endpoint chi tiết | List, export, GraphQL hoặc worker vẫn lộ | Dùng policy nhất quán ở mọi đường xử lý |
-| Có quyền `read` rồi suy ra `share/export` | Dữ liệu được lan ra ngoài phạm vi gốc | Phân quyền theo action |
-| Dùng `PATCH` cho mọi field | Editor tự sửa ACL, owner, classification | Allowlist field và action riêng cho quản trị |
-| Chỉ kiểm tra request đầu tiên trong bulk | Cả lô bị áp quyền dựa trên một object | Kiểm tra từng đối tượng và transaction |
-| Quyền đã thu hồi nhưng cache/grant còn cũ | Chủ thể tiếp tục đọc dữ liệu không còn quyền | Xây chính sách hết hạn/thu hồi và cache key đúng |
-| Dùng UUID khó đoán làm bảo vệ chính | ID lộ qua link, response, log vẫn bị khai thác | Authorization trên từng request |
-| Kiểm tra trước rồi ghi sau không nhất quán | Resource chuyển owner/tenant hoặc ACL đổi sau kiểm tra | Giao dịch, version/đánh giá lại phù hợp |
-| Admin được mặc định toàn quyền | Một admin vượt cả phạm vi được ủy quyền | Quy tắc quản trị tường minh, scope và audit |
+| Checking role then reading by any ID | Users with the same role read each other's documents | Check permission on the exact resource ID |
+| Trusting client-sent `ownerId` or `tenantId` | Client forges ownership/tenant relationships | Load resource and membership from server |
+| Using a global role across multiple tenants | Tenant A permissions bleed into B | Scope roles to tenant membership |
+| Filtering list queries by tenant only | Members see all colleagues' data | Filter by ownership/ACL/project and ABAC |
+| Protecting only the detail endpoint | List, export, GraphQL, or workers still leak | Apply consistent policy across all execution paths |
+| Inferring `share/export` from `read` | Data spreads beyond its original scope | Authorize per action |
+| Allowing `PATCH` on every field | Editor modifies ACL, owner, classification | Field allowlist and separate admin actions |
+| Checking only the first item in bulk | Whole batch is authorized from a single object | Check every object and use transactions |
+| Stale cache/grants after revocation | Subject keeps reading data after losing access | Design proper expiration/revocation and cache keys |
+| Relying on unguessable UUIDs as primary defense | IDs leaked via links, responses, or logs are exploited | Enforce authorization on every request |
+| Check-then-write inconsistency | Resource changes owner/tenant or ACL changes after check | Appropriate transactions, versioning, or re-evaluation |
+| Assuming admins have unrestricted access | An admin exceeds their delegated scope | Explicit admin rules, scopes, and audits |
 
-Khi không tìm được membership, ACL hoặc dữ liệu ngữ cảnh bắt buộc, hệ thống phải **không thực thi** action theo nguyên tắc *fail closed*. Lỗi tải policy có thể cần phản hồi `503`, còn thiếu quyền thực sự thường là `403`; không coi “không đánh giá được” là ALLOW.
+When membership, ACLs, or mandatory context attributes cannot be retrieved, the system must **not execute** the action per *fail closed*. Policy load failures may return `503`, whereas actual lack of permission usually returns `403`; never treat "unable to evaluate" as ALLOW.
 
-Với resource không được phép tiết lộ sự tồn tại, có thể trả `404` thay vì `403` theo hợp đồng API. Việc chọn mã HTTP không thay thế yêu cầu kiểm tra quyền tại server.
+For resources whose existence must not be disclosed, you can return `404` instead of `403` per the API contract. Choice of HTTP status code does not replace server-side authorization checks.
 
-## 9. Kiểm thử và audit theo phạm vi đối tượng
+## 9. Testing and auditing by object scope
 
-Một bộ test horizontal least privilege phải tạo **ít nhất hai người có cùng role nhưng khác phạm vi tài nguyên**, cộng thêm đối tượng thuộc tenant khác. Test chỉ có admin và viewer có thể phát hiện vượt quyền dọc nhưng bỏ sót BOLA.
+A horizontal least-privilege test suite must include **at least two users with the same role but different resource scopes**, plus objects belonging to another tenant. Testing only admin vs. viewer may catch vertical escalation while missing BOLA.
 
-Giả sử:
+Suppose:
 
 ```text
 tenant A:
-  An  = editor, owner D-10, được share D-20 chỉ để read
-  Bình = editor, owner D-20
-  D-30 thuộc dự án riêng P-3, không share cho An
+  An   = editor, owner D-10, shared on D-20 for read-only
+  Binh = editor, owner D-20
+  D-30 belongs to private project P-3, not shared with An
 
 tenant B:
-  Chi = editor, owner D-40
+  Chi  = editor, owner D-40
 
-Action cần kiểm tra: document.read, document.update,
-                     document.share, document.export
+Actions to test: document.read, document.update,
+                 document.share, document.export
 ```
 
-| Ca | Subject và yêu cầu | Kỳ vọng |
+| Case | Subject and request | Expected |
 | --- | --- | --- |
-| 1 | An `read` D-10 | ALLOW nếu điều kiện còn hợp lệ |
-| 2 | An `update` D-10 đang draft | ALLOW nếu điều kiện còn hợp lệ |
-| 3 | An `read` D-20 được share read | ALLOW |
-| 4 | An `update` D-20 được share read-only | **DENY** |
-| 5 | An `read` D-30 không được share | **DENY** |
-| 6 | An `update` D-40 thuộc tenant B | **DENY** |
-| 7 | Bình `update` D-20 của mình | ALLOW nếu trạng thái hợp lệ |
-| 8 | An `share` D-20 do Bình sở hữu | **DENY** nếu grant chỉ là read |
-| 9 | An gọi bulk update [D-10, D-20] | Không cập nhật D-20; kết quả theo hợp đồng batch |
-| 10 | An tìm kiếm “D-30” | Không lộ metadata D-30 ngoài quyền |
-| 11 | An thay `ownerId` trong request thành ID của mình | Không tăng quyền; DENY nếu chưa có quyền |
-| 12 | An được thu hồi share D-20 rồi request lại | **DENY** theo chính sách hiệu lực |
-| 13 | An gọi export hoặc download qua link cũ | Kiểm soát theo chính sách export/download và grant |
-| 14 | An đọc D-20 qua GraphQL/WebSocket/job | Cùng giới hạn object-level như REST |
-| 15 | Membership tenant A bị vô hiệu hóa | **DENY** ngay khi quyền không còn hiệu lực |
-| 16 | Hai request đồng thời đổi owner và sửa tài liệu | Không được commit thay đổi trái policy |
+| 1 | An `read` D-10 | ALLOW if remaining conditions hold |
+| 2 | An `update` draft D-10 | ALLOW if remaining conditions hold |
+| 3 | An `read` D-20 (shared read) | ALLOW |
+| 4 | An `update` D-20 (shared read-only) | **DENY** |
+| 5 | An `read` D-30 (not shared) | **DENY** |
+| 6 | An `update` D-40 in tenant B | **DENY** |
+| 7 | Binh `update` own D-20 | ALLOW if state is valid |
+| 8 | An `share` D-20 owned by Binh | **DENY** if grant is read-only |
+| 9 | An calls bulk update `[D-10, D-20]` | D-20 is not updated; response follows batch contract |
+| 10 | An searches for "D-30" | No out-of-scope D-30 metadata leaked |
+| 11 | An sends `ownerId` set to their own ID | No privilege gain; DENY if unauthorized |
+| 12 | An's share on D-20 is revoked, then retried | **DENY** per validity policy |
+| 13 | An calls export or downloads via old link | Controlled by export/download policy and grants |
+| 14 | An reads D-20 via GraphQL/WebSocket/job | Same object-level boundaries as REST |
+| 15 | Tenant A membership is deactivated | **DENY** as soon as permission is invalidated |
+| 16 | Two concurrent requests change owner and edit doc | Must not commit changes violating policy |
 
-Hãy kiểm thử **API thực** và cơ sở dữ liệu, không chỉ hàm `authorizeDocument`. Khi kỳ vọng DENY, kiểm tra không có bản ghi nào bị sửa, không trả field/metadata bị cấm, không tạo bản export hay phát sự kiện làm việc tiếp.
+Test against the **real API** and database, not only the `authorizeDocument` function. When expecting DENY, verify no records were modified, no forbidden fields/metadata were returned, and no export files or downstream events were created.
 
-### Audit phục vụ điều tra
+### Auditing for investigation
 
-Một audit event có thể gồm:
+An audit event can include:
 
 ```json
 {
@@ -477,39 +477,39 @@ Một audit event có thể gồm:
 }
 ```
 
-Theo dõi những dấu hiệu như một người thử nhiều ID ngoài phạm vi, tăng đột ngột số lần bị DENY hoặc cố lặp request sau khi bị thu hồi quyền. Ghi metadata cần thiết, không ghi token, khóa bí mật hoặc nội dung tài liệu không cần thiết.
+Monitor indicators such as a single user probing many out-of-scope IDs, sudden spikes in DENY decisions, or repeated requests after permission revocation. Log necessary metadata, without logging tokens, secret keys, or unnecessary document content.
 
-**Audit không thay thế enforcement**: ghi lại một request vượt quyền sau khi dữ liệu đã lộ thì đã quá muộn. Điểm thực thi phải chặn action trước khi trả hoặc thay đổi dữ liệu.
+**Auditing does not replace enforcement:** logging an unauthorized request after data has leaked is already too late. The enforcement point must block the action before returning or modifying data.
 
-## 10. Bài tập tình huống
+## 10. Scenario exercise
 
-Một nền tảng quản lý khách hàng có hai tenant A và B:
+A CRM platform has two tenants, A and B:
 
-- Lan là `sales` của tenant A, được `customer.read` và `customer.update` trên **khách hàng mình phụ trách**.
-- Minh cũng là `sales` của A nhưng phụ trách danh sách khác.
-- Hà là `sales` của tenant B.
-- Lan được Minh chia sẻ quyền **đọc** khách hàng C-20, không được sửa hoặc xuất.
-- Khách hàng C-10 do Lan phụ trách, C-20 do Minh phụ trách; C-30 thuộc tenant B.
-- Một quản lý tenant A được phép xem tất cả khách hàng thuộc nhóm mình quản lý, nhưng không tự có quyền đối với tenant B.
+- Lan is `sales` in tenant A, granted `customer.read` and `customer.update` on **customers assigned to her**.
+- Minh is also `sales` in A, assigned a different customer list.
+- Ha is `sales` in tenant B.
+- Lan was shared **read** access by Minh on customer C-20, without edit or export rights.
+- Customer C-10 is assigned to Lan, C-20 to Minh; C-30 belongs to tenant B.
+- A manager in tenant A is allowed to view all customers belonging to teams they manage, but holds no automatic rights in tenant B.
 
-**Hãy xác định quyết định và giải thích:**
+**Determine the decision and explain:**
 
-| Yêu cầu | Kết quả |
+| Request | Result |
 | --- | --- |
-| Lan đọc C-10 | **ALLOW** nếu membership còn hiệu lực |
-| Lan sửa C-10 | **ALLOW** nếu thông tin cần sửa và trạng thái hợp lệ |
-| Lan đọc C-20 | **ALLOW** do có grant đọc |
-| Lan sửa C-20 | **DENY** vì grant chỉ cho đọc |
-| Lan export C-20 | **DENY** nếu chưa được cấp `customer.export` |
-| Lan đọc C-30 thuộc B | **DENY** do tenant isolation |
-| Minh sửa C-10 | **DENY** nếu không có quan hệ phân công/chia sẻ phù hợp |
-| Quản lý A xem khách hàng của nhóm khác không quản lý | **DENY** nếu ngoài phạm vi quản lý |
-| Lan gọi bulk update [C-10, C-20] | C-20 không được cập nhật; cách phản hồi phụ thuộc hợp đồng bulk |
+| Lan reads C-10 | **ALLOW** if membership is active |
+| Lan updates C-10 | **ALLOW** if fields and state are valid |
+| Lan reads C-20 | **ALLOW** due to read grant |
+| Lan updates C-20 | **DENY** because grant is read-only |
+| Lan exports C-20 | **DENY** if not granted `customer.export` |
+| Lan reads C-30 in B | **DENY** due to tenant isolation |
+| Minh updates C-10 | **DENY** if no valid assignment/share relationship exists |
+| Manager A views customers of an unmanaged team | **DENY** as outside management scope |
+| Lan calls bulk update `[C-10, C-20]` | C-20 is not updated; response depends on batch contract |
 
-**Câu hỏi nâng cao:** Nếu quản lý A cần quyền xem C-10 và C-20 trong ba ngày để hỗ trợ Minh, nên cấp gì?
+**Follow-up question:** If Manager A needs read access to C-10 and C-20 for three days to cover for Minh, what should be granted?
 
-**Gợi ý:** Cấp grant đọc đúng tập khách hàng hoặc nhóm liên quan, giới hạn tenant A và thời hạn ba ngày; không tự nâng quản lý thành global admin. Thực thi quyền tại server, ghi audit và thu hồi grant khi kết thúc công việc.
+**Hint:** Grant read access scoped specifically to the relevant customer set or team, restricted to tenant A and a three-day expiration; do not promote the manager to global admin. Enforce permissions on the server, record audit events, and revoke the grant once the work finishes.
 
-## Ghi nhớ
+## Key takeaways
 
-**Horizontal least privilege** yêu cầu giới hạn quyền theo **đúng tài nguyên, nhóm, dự án và tenant** cần thiết, ngay cả khi những người dùng có cùng role. Để ngăn vượt quyền ngang như **BOLA/IDOR**, phải kết hợp RBAC với quyền đối tượng và điều kiện ABAC, kiểm tra trên server ở mọi lối vào, lọc đúng phạm vi truy vấn/list/search, và xác minh quyền từng phần tử trong bulk/export. Đăng nhập thành công, có role phù hợp hoặc biết ID của đối tượng đều không đủ để cấp phép.
+**Horizontal least privilege** requires bounding permissions to the **exact resources, teams, projects, and tenants** needed, even when users share the same role. To prevent horizontal escalation such as **BOLA/IDOR**, combine RBAC with object-level permissions and ABAC conditions, enforce checks on the server across all entry points, scope list/search queries properly, and verify per-item permissions in bulk/export operations. Successful login, holding the right role, or knowing an object's ID are never sufficient to grant access.

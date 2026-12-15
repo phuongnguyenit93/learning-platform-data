@@ -1,20 +1,20 @@
-# Secret rotation — Xoay vòng bí mật trong HMAC request authentication
+# Secret rotation — Rotating secrets in HMAC request authentication
 
-## 1. Secret rotation là gì?
+## 1. What is secret rotation?
 
-**Secret rotation** (xoay vòng bí mật) là quá trình thay một khóa bí mật đang được sử dụng bằng một khóa mới, có kế hoạch chuyển đổi để các bên liên quan tiếp tục xác thực request hợp lệ. Với **HMAC request authentication**, client và server cùng dùng một secret để tạo và kiểm tra chữ ký cho từng request. Khi secret cũ cần thay, cả hai phía phải chuyển sang secret mới theo một quy trình có kiểm soát.
+**Secret rotation** is the process of replacing an actively used secret key with a new key using a planned transition so participating parties can continue authenticating valid requests. In **HMAC request authentication**, the client and server share a secret to generate and verify signatures on each request. When an old secret needs replacement, both sides must migrate to the new secret through a controlled workflow.
 
-Ví dụ: một dịch vụ đối tác gọi API thanh toán bằng HMAC-SHA-256. Mỗi request chứa key ID, timestamp và chữ ký HMAC được tạo từ method, path, body digest và một số header đã quy định. Secret của đối tác được luân chuyển định kỳ hoặc khi có dấu hiệu lộ. Server cần nhận diện đúng phiên bản secret, kiểm tra chữ ký, chống replay và từ chối secret cũ sau thời điểm kết thúc chuyển đổi.
+For example, a partner service calls a payment API using HMAC-SHA-256. Each request carries a key ID, timestamp, and HMAC signature generated from method, path, body digest, and specified headers. The partner's secret is rotated periodically or upon suspected exposure. The server must identify the right secret version, verify the signature, prevent replay, and reject the old secret once the transition deadline passes.
 
-Trong chương **HMAC request authentication** của module **SECURITY_AUTHENTICATION_FUNDAMENTALS**, secret rotation liên quan trực tiếp tới quản lý credential, token, phiên, ranh giới tin cậy và xử lý sự cố. Người học cần biết thiết kế quy trình xoay vòng sao cho khóa mới được phân phối an toàn, client và server chuyển đổi đồng bộ, request được xác minh đúng phiên bản và secret bị lộ có thể bị thu hồi nhanh chóng.
+Within the **HMAC request authentication** chapter of the **SECURITY_AUTHENTICATION_FUNDAMENTALS** module, secret rotation connects directly to credential management, tokens, sessions, trust boundaries, and incident response. Learners need to know how to design rotation workflows so new keys are securely distributed, client and server transition smoothly, requests are verified against the exact version, and exposed secrets can be revoked rapidly.
 
-**Rotation không chỉ là tạo một chuỗi secret mới.** Đó là thay đổi trạng thái tin cậy giữa client, server, kho bí mật, gateway, cache và các môi trường triển khai. Một quy trình thiếu đồng bộ có thể gây gián đoạn dịch vụ; một quy trình chấp nhận secret cũ vô thời hạn sẽ làm mất ý nghĩa của rotation.
+**Rotation is more than generating a new secret string.** It is a state transition of trust across clients, servers, secret vaults, gateways, caches, and deployment environments. An unsynchronized workflow can cause service outages; a workflow that leaves old secrets valid indefinitely defeats the purpose of rotation.
 
-## 2. HMAC request authentication hoạt động thế nào?
+## 2. How does HMAC request authentication work?
 
-HMAC (*Keyed-Hash Message Authentication Code*) là cơ chế tạo mã xác thực thông điệp dựa trên hàm băm mật mã và một khóa bí mật dùng chung. Với HMAC-SHA-256, client và server dùng cùng secret để tính/kiểm tra MAC.
+HMAC (*Keyed-Hash Message Authentication Code*) is a mechanism for creating a message authentication code based on a cryptographic hash function and a shared secret key. With HMAC-SHA-256, client and server use the same secret to compute/verify the MAC.
 
-Một request khái niệm:
+A conceptual request:
 
 ~~~http
 POST /v1/payments HTTP/1.1
@@ -29,7 +29,7 @@ Content-Type: application/json
 {"amount":125000,"currency":"VND"}
 ~~~
 
-Client xây dựng chuỗi canonical theo một đặc tả thống nhất, sau đó tính HMAC:
+The client builds a canonical string per an agreed specification and computes HMAC:
 
 ~~~text
 canonicalRequest =
@@ -43,43 +43,43 @@ canonicalRequest =
 signature = HMAC_SHA256(secret, canonicalRequest)
 ~~~
 
-Server tra secret tương ứng với key ID, tự xây dựng lại canonical request từ dữ liệu nhận được và so sánh chữ ký bằng phép so sánh an toàn. Tên header, thứ tự, cách chuẩn hóa URL, encoding, dấu xuống dòng, cách xử lý query string và body digest phải được quy định rõ; hai bên không được tự diễn giải khác nhau.
+The server looks up the secret matching the key ID, reconstructs the canonical request from received data, and compares signatures using a safe comparison. Header names, ordering, URL normalization, encoding, line endings, query string rules, and body digests must be explicitly defined; neither side may interpret them differently.
 
-### HMAC bảo vệ điều gì?
+### What does HMAC protect?
 
-- **Integrity:** phát hiện nội dung request bị thay đổi sau khi ký, nếu mọi thành phần cần bảo vệ đều nằm trong canonical request.
-- **Message authentication:** chứng minh request được tạo bởi bên biết secret, trong phạm vi hệ thống tin cậy secret đó.
-- **Không cung cấp confidentiality:** HMAC không mã hóa body hoặc header. Vẫn cần HTTPS/TLS để bảo vệ dữ liệu trên đường truyền.
-- **Không tự chống replay:** một chữ ký hợp lệ có thể bị gửi lại nếu server không kiểm tra timestamp, nonce hoặc cơ chế chống phát lại.
-- **Không cung cấp non-repudiation:** cả client và server cùng biết secret nên cả hai đều có thể tạo HMAC hợp lệ. Nếu cần chữ ký có thể quy trách nhiệm một chiều, cần mô hình khóa bất đối xứng và quy trình phù hợp.
+- **Integrity:** detects tampering with request content after signing, provided all components needing protection reside in the canonical request.
+- **Message authentication:** proves the request was created by a party knowing the secret, within the trust scope of that secret.
+- **No confidentiality:** HMAC does not encrypt bodies or headers. HTTPS/TLS is still required to protect data in transit.
+- **No automatic replay protection:** a valid signature can be resent unless the server enforces timestamps, nonces, or anti-replay controls.
+- **No non-repudiation:** both client and server know the secret, so both can produce valid HMACs. If signatures requiring one-way attribution are needed, an asymmetric key model and appropriate processes are required.
 
-**HMAC là cơ chế khóa đối xứng.** Server cần có secret hoặc khả năng truy cập secret để xác minh. Vì thế, ai có quyền đọc secret phía server cũng có khả năng tạo request giả với danh nghĩa client đó. Secret phải được quản lý như credential có quyền truy cập API.
+**HMAC is a symmetric-key mechanism.** The server needs the secret or access to the secret to verify. Therefore, anyone permitted to read the server-side secret can also forge requests on that client's behalf. Secrets must be managed like API-accessing credentials.
 
-## 3. Vì sao phải xoay vòng secret?
+## 3. Why rotate secrets?
 
-Secret không nên tồn tại vô thời hạn. Rotation giúp giới hạn thời gian một khóa được sử dụng và tạo cơ hội thay khóa trước khi xảy ra sự cố nghiêm trọng.
+Secrets must not live indefinitely. Rotation limits how long a key remains in service and provides opportunities to replace keys before a severe incident occurs.
 
-Các lý do thường gặp:
+Common reasons:
 
-1. **Rotation theo lịch:** chính sách tổ chức yêu cầu thay secret sau một chu kỳ xác định.
-2. **Nghi ngờ bị lộ:** secret xuất hiện trong repository, log, ticket, file cấu hình hoặc thiết bị bị xâm nhập.
-3. **Thay đổi nhân sự/đối tác:** người hoặc hệ thống có quyền truy cập secret không còn được phép.
-4. **Thay đổi phạm vi quyền:** tách một secret dùng chung thành nhiều secret theo service, tenant hoặc môi trường.
-5. **Thay đổi thuật toán/chính sách:** chuyển sang key length, thuật toán hoặc định dạng header mới theo lộ trình tương thích.
-6. **Khắc phục sự cố:** thay khóa sau khi phát hiện request bất thường, lộ secret hoặc xâm nhập kho lưu trữ.
+1. **Scheduled rotation:** organizational policy requires replacing secrets on a fixed cadence.
+2. **Suspected exposure:** a secret appears in a repository, log, ticket, config file, or compromised host.
+3. **Personnel/partner changes:** people or systems with secret access are no longer authorized.
+4. **Scope changes:** splitting one shared secret into distinct secrets per service, tenant, or environment.
+5. **Algorithm/policy updates:** migrating to new key lengths, algorithms, or header formats along a compatible path.
+6. **Incident remediation:** replacing keys after detecting anomalous requests, secret leaks, or vault compromises.
 
-### Rotation định kỳ và rotation khẩn cấp
+### Scheduled vs. emergency rotation
 
-| Loại | Mục tiêu | Cách chuyển đổi |
+| Type | Goal | Transition approach |
 | --- | --- | --- |
-| **Định kỳ** | Giảm thời gian sử dụng của secret và duy trì kỷ luật vận hành. | Có kế hoạch, chuẩn bị key mới, giai đoạn overlap ngắn, kiểm tra client rồi thu hồi key cũ. |
-| **Khẩn cấp** | Chặn secret đã lộ hoặc có nguy cơ bị lạm dụng. | Thu hồi nhanh, giới hạn hoặc dừng client bị ảnh hưởng, cấp secret mới qua kênh tin cậy và xác minh propagation. |
+| **Scheduled** | Reduce secret lifetime and maintain operational discipline. | Planned; prepare new key, brief overlap window, verify client migration, then revoke old key. |
+| **Emergency** | Block exposed or potentially abused secrets. | Rapid revocation, throttle or pause affected clients, provision new secret via trusted channel, and verify propagation. |
 
-Không nên áp dụng cùng một overlap window cho hai tình huống. Rotation định kỳ có thể cần khoảng chuyển tiếp đủ để deploy nhiều client; khi secret đã bị lộ, việc tiếp tục chấp nhận key cũ có thể duy trì quyền truy cập của kẻ tấn công. Khi đó ưu tiên containment và thu hồi.
+Never apply the same overlap window to both situations. Scheduled rotation may need a transition period long enough to deploy multiple clients; when a secret is compromised, continuing to accept the old key preserves attacker access. Containment and revocation take priority.
 
-## 4. Mô hình dữ liệu: key ID và các phiên bản secret
+## 4. Data model: key ID and secret versions
 
-Mỗi secret nên có một **key ID** công khai để server xác định bản ghi cần kiểm tra. Key ID không phải bí mật và không được dùng thay cho HMAC secret.
+Each secret should have a public **key ID** so the server identifies which record to verify against. Key IDs are not secrets and must never substitute for HMAC secrets.
 
 ~~~text
 HmacCredential
@@ -100,91 +100,91 @@ HmacCredential
   scopes:         [payments:create]
 ~~~
 
-Đây là cấu trúc khái niệm; secret nên nằm trong secret manager/KMS hoặc kho được bảo vệ, không cần ghi bản rõ trong registry metadata. Bản ghi quản lý cần thể hiện:
+This is a conceptual structure; secrets should live in a secret manager/KMS or protected vault rather than plaintext inside registry metadata. Management records should capture:
 
-- **Key ID:** định danh phiên bản, duy nhất trong phạm vi client/tenant thích hợp.
-- **Secret reference:** vị trí hoặc handle truy cập secret được bảo vệ.
-- **Status:** pending, active, retiring, revoked hoặc expired theo mô hình.
-- **Validity window:** thời điểm bắt đầu và kết thúc chấp nhận nếu có.
-- **Owner/tenant/environment:** chủ thể, tổ chức và môi trường được phép dùng.
-- **Algorithm/policy:** thuật toán được cấu hình ở server, độ dài khóa và định dạng canonical request.
-- **Audit metadata:** thời điểm tạo, kích hoạt, thu hồi, actor và lý do.
+- **Key ID:** version identifier, unique within the appropriate client/tenant scope.
+- **Secret reference:** location or handle to access the protected secret.
+- **Status:** pending, active, retiring, revoked, or expired per model.
+- **Validity window:** acceptance start and end timestamps if applicable.
+- **Owner/tenant/environment:** authorized subject, organization, and environment.
+- **Algorithm/policy:** server-configured algorithm, key length, and canonical request format.
+- **Audit metadata:** creation, activation, and revocation timestamps, actor, and reason.
 
-Secret HMAC nên được sinh ngẫu nhiên bằng CSPRNG, có độ dài phù hợp với thuật toán (ví dụ khóa ngẫu nhiên 256 bit cho HMAC-SHA-256 trong nhiều thiết kế). Không dùng mật khẩu con người làm HMAC key, không sinh secret từ timestamp hoặc tên dịch vụ, và không tái sử dụng một secret giữa staging/production hay giữa nhiều đối tác.
+HMAC secrets should be generated randomly via CSPRNG at a length appropriate to the algorithm (e.g., 256-bit random keys for HMAC-SHA-256 in many designs). Never use human passwords as HMAC keys, never derive secrets from timestamps or service names, and never reuse one secret between staging/production or across multiple partners.
 
-## 5. Quy trình rotation chuẩn với overlap có giới hạn
+## 5. Standard rotation workflow with bounded overlap
 
-Rotation định kỳ thường cần một khoảng chuyển tiếp để client cập nhật mà không làm gián đoạn request. Một trình tự an toàn:
+Scheduled rotation typically needs a transition period so clients update without dropping requests. A safe sequence:
 
-1. **Tạo secret mới:** server hoặc quy trình cấp phát sinh secret ngẫu nhiên mới và key ID mới.
-2. **Phân phối an toàn:** gửi secret mới tới đúng owner/client qua secret manager, kênh bootstrap đã xác thực hoặc quy trình trao đổi bí mật được bảo vệ.
-3. **Đăng ký phía server:** verifier lưu secret mới ở trạng thái pending/active theo lịch kích hoạt; chưa cần thu hồi secret cũ.
-4. **Chuyển client:** client nhận secret mới và bắt đầu ký request bằng key ID mới. Mỗi request chỉ dùng một key ID/signature theo giao thức.
-5. **Theo dõi:** server quan sát request dùng key mới, lỗi chữ ký, client còn dùng key cũ và độ trễ triển khai.
-6. **Kết thúc overlap:** sau deadline, server từ chối key ID cũ và đánh dấu revoked/expired.
-7. **Xác minh:** thử request bằng key mới thành công, key cũ bị từ chối ở mọi verifier/gateway/region.
-8. **Dọn dẹp:** xóa hoặc vô hiệu hóa tham chiếu secret cũ theo retention policy; giữ audit metadata cần thiết.
+1. **Create new secret:** the server or provisioning pipeline generates a fresh random secret and new key ID.
+2. **Distribute securely:** deliver the new secret to the right owner/client through a secret manager, authenticated bootstrap channel, or protected secret exchange workflow.
+3. **Register server-side:** the verifier saves the new secret in pending/active status per activation schedule without revoking the old secret yet.
+4. **Switch client:** the client receives the new secret and begins signing requests with the new key ID. Each request uses only one key ID/signature per protocol.
+5. **Monitor:** the server tracks requests using the new key, signature failures, clients still using the old key, and rollout lag.
+6. **End overlap:** past the deadline, the server rejects the old key ID and marks it revoked/expired.
+7. **Verify:** confirm requests with the new key succeed and the old key is rejected across every verifier/gateway/region.
+8. **Clean up:** delete or disable old secret references per retention policy while preserving necessary audit metadata.
 
 ~~~mermaid
 flowchart TD
-    A["Key k2 đang active"] --> B["Sinh key k3 + key ID mới"]
-    B --> C["Lưu secret k3 an toàn<br/>đăng ký server-side"]
-    C --> D["Phân phối k3 cho client"]
-    D --> E["Client chuyển sang ký bằng k3"]
-    E --> F["Theo dõi request k3 và client còn dùng k2"]
-    F --> G{"Đã qua deadline<br/>và client chuyển đổi?"}
-    G -->|"Chưa"| F
-    G -->|"Rồi"| H["Từ chối k2 / revoke"]
-    H --> I["Kiểm thử tất cả verifier"]
-    I --> J["Rotation hoàn tất"]
+    A["Key k2 is active"] --> B["Generate key k3 + new key ID"]
+    B --> C["Store k3 secret safely<br/>register server-side"]
+    C --> D["Distribute k3 to client"]
+    D --> E["Client switches to signing with k3"]
+    E --> F["Monitor k3 requests and clients still on k2"]
+    F --> G{"Past deadline<br/>and clients migrated?"}
+    G -->|"No"| F
+    G -->|"Yes"| H["Reject k2 / revoke"]
+    H --> I["Test across all verifiers"]
+    I --> J["Rotation complete"]
 ~~~
 
-Overlap là **thời gian server tạm thời chấp nhận cả key cũ và key mới**, không phải thời gian client gửi hai chữ ký để server tự chọn. Mỗi request phải có key ID rõ ràng và server chỉ xác minh bằng secret của đúng key ID đó. Không thử lần lượt mọi secret cho đến khi có chữ ký khớp: cách này làm tăng chi phí, mơ hồ về danh tính và mở rộng bề mặt tấn công.
+Overlap is **the period during which the server temporarily accepts both old and new keys**, not a window where clients send two signatures for the server to pick from. Each request must specify an explicit key ID and the server verifies solely against that key ID's secret. Never loop through all secrets until a signature matches: that increases cost, blurs identity attribution, and widens the attack surface.
 
-### Điều kiện để overlap an toàn
+### Conditions for safe overlap
 
-- Thời gian bắt đầu/kết thúc được ghi rõ, có deadline và owner chịu trách nhiệm.
-- Chỉ key ID đã đăng ký cho đúng client/tenant/environment được chấp nhận.
-- Key cũ không được gia hạn vô thời hạn chỉ vì còn request đến.
-- Server ghi nhận mức sử dụng từng key ID để biết client nào chưa chuyển.
-- Khi overlap kết thúc, verifier từ chối key cũ ngay theo chính sách nhất quán.
-- Nếu key cũ bị nghi lộ, bỏ qua overlap bình thường và áp dụng quy trình khẩn cấp.
+- Start/end times are explicitly documented with a deadline and accountable owner.
+- Only key IDs registered to the matching client/tenant/environment are accepted.
+- Old keys are never extended indefinitely just because traffic still arrives on them.
+- The server tracks usage per key ID to spot clients that have not migrated.
+- Once overlap ends, verifiers reject the old key immediately under a consistent policy.
+- If the old key is suspected exposed, bypass normal overlap and run the emergency procedure.
 
-## 6. Phân phối secret mới mà không làm lộ secret
+## 6. Distributing new secrets without exposing them
 
-Secret mới là credential có khả năng tạo request hợp lệ. Việc phân phối nó cũng quan trọng như việc sinh secret.
+A new secret is a credential capable of producing valid requests. Distributing it is just as critical as generating it.
 
-Các phương thức phù hợp tùy kiến trúc:
+Suitable methods depend on architecture:
 
-- **Secret manager/vault:** client workload được cấp quyền đọc đúng secret reference qua workload identity hoặc quyền truy cập có giới hạn.
-- **Kênh trao đổi đã xác thực:** dùng một kênh bảo vệ, xác minh danh tính hai phía và hạn chế người nhận.
-- **Bootstrap credential ngắn hạn:** dùng cơ chế cấp phát ban đầu để client lấy secret mới, sau đó bootstrap credential hết hiệu lực.
-- **Quy trình đối tác có kiểm soát:** xác minh contact/owner, gửi secret qua phương thức được phê duyệt và yêu cầu xác nhận nhận secret.
+- **Secret manager/vault:** client workloads receive permission to read only the exact secret reference via workload identity or scoped access.
+- **Authenticated exchange channel:** use a protected channel with mutual identity verification and restricted recipients.
+- **Short-lived bootstrap credential:** use an initial provisioning mechanism for the client to fetch the new secret, after which the bootstrap credential expires.
+- **Controlled partner workflow:** verify contact/owner identity, deliver the secret via an approved method, and require receipt confirmation.
 
-Không gửi HMAC secret trong URL, query string, ticket hỗ trợ, email nhóm không mã hóa, chat công khai hoặc commit repository. Không hiển thị secret cũ để người dùng “copy lại”; thông thường chỉ hiển thị secret mới đúng lúc tạo hoặc cung cấp thông qua vault.
+Never transmit HMAC secrets in URLs, query strings, support tickets, unencrypted group emails, public chats, or repository commits. Do not display old secrets for users to "copy again"; typically display new secrets only once at creation or deliver via vault.
 
-### Phân quyền truy cập secret
+### Access control for secrets
 
-- Mỗi workload chỉ đọc secret của chính nó.
-- Nhân viên vận hành không cần xem bản rõ nếu có thể thực hiện rotation qua quy trình tự động.
-- Quyền đọc, tạo, kích hoạt và thu hồi secret nên tách biệt theo vai trò khi mức rủi ro yêu cầu.
-- Secret manager cần audit truy cập và có khả năng phát hiện truy cập bất thường.
-- Pipeline CI/CD không nên in secret ra console, artifact hoặc biến môi trường được dump khi lỗi.
+- Each workload reads only its own secret.
+- Operators should not view plaintext secrets when rotation can execute via automated workflows.
+- Read, create, activate, and revoke permissions should be separated by role when risk warrants.
+- Secret managers must audit access and detect anomalous reads.
+- CI/CD pipelines must never print secrets to consoles, artifacts, or error-dumped environment variables.
 
-**Không ghi secret vào log để debug lỗi HMAC.** Khi xác minh thất bại, log key ID, client ID, mã lỗi và request ID đã làm sạch; không log secret, chữ ký đầy đủ nếu không cần, hoặc canonical request chứa dữ liệu nhạy cảm.
+**Never write secrets to logs to debug HMAC errors.** When verification fails, log sanitized key ID, client ID, error code, and request ID; never log secrets, full signatures if unnecessary, or canonical requests holding sensitive data.
 
-## 7. Xác minh request trong giai đoạn rotation
+## 7. Verifying requests during rotation
 
-Server nhận key ID và tìm đúng phiên bản secret. Việc xác minh phải kiểm tra cả trạng thái key và tính hợp lệ của request:
+The server receives the key ID and locates the matching secret version. Verification must validate both key state and request validity:
 
-1. Đọc key ID từ header được quy định; từ chối nếu thiếu hoặc định dạng sai.
-2. Tra credential trong đúng tenant/client scope.
-3. Kiểm tra key status, not-before, expiry và thời điểm thu hồi.
-4. Kiểm tra thuật toán theo cấu hình server; không để client tự chọn thuật toán yếu.
-5. Kiểm tra timestamp trong cửa sổ cho phép và nonce chưa từng dùng.
-6. Tự xây dựng canonical request từ request thực tế, bao gồm method, path/query, header cần ký và body digest.
-7. Tính HMAC bằng secret đúng key ID; so sánh bằng hàm constant-time của thư viện.
-8. Sau khi xác thực, kiểm tra scope, quota, owner và quyền truy cập resource.
+1. Read the key ID from the defined header; reject if missing or malformed.
+2. Look up the credential within the proper tenant/client scope.
+3. Check key status, not-before, expiry, and revocation timestamp.
+4. Enforce algorithm per server config; never let clients choose weak algorithms.
+5. Check timestamp inside allowed window and verify nonce is unused.
+6. Construct the canonical request from the actual request, including method, path/query, required headers, and body digest.
+7. Compute HMAC using the secret for that key ID; compare with a library constant-time function.
+8. After authentication, check scopes, quotas, ownership, and resource permissions.
 
 ~~~text
 verifySignedRequest(request):
@@ -210,46 +210,46 @@ verifySignedRequest(request):
     return authenticatedPrincipal(record.owner)
 ~~~
 
-Đây là mã giả để minh họa. Trong triển khai thực tế, phải xử lý race condition khi hai request cùng dùng một nonce: kiểm tra và ghi nonce cần nguyên tử. Nếu kiểm tra nonce trước rồi ghi sau bằng hai thao tác không nguyên tử, hai request song song có thể cùng vượt qua. Timestamp và nonce là lớp chống replay của request; **secret rotation không thay thế chúng**.
+This is illustrative pseudocode. Real implementations must handle race conditions when two requests use the same nonce: checking and recording the nonce must be atomic. If you read first and write later in two non-atomic steps, two parallel requests can both slip through. Timestamps and nonces are the request anti-replay layer; **secret rotation does not replace them**.
 
-## 8. Chống replay trong khi chuyển secret
+## 8. Preventing replay during secret transitions
 
-Một request HMAC hợp lệ có thể bị ghi lại và phát lại. Khi secret cũ và mới cùng được chấp nhận trong overlap, việc chống replay càng cần rõ ràng.
+A valid HMAC request can be captured and replayed. When old and new secrets are simultaneously accepted during overlap, replay protection becomes even more critical.
 
-Một request nên ký ít nhất các thành phần phù hợp:
+Requests should sign at least the relevant components:
 
 - HTTP method.
-- Path và query đã canonicalize.
-- Body digest hoặc nội dung body theo quy tắc nhất quán.
-- Timestamp có cửa sổ chấp nhận ngắn.
-- Nonce ngẫu nhiên duy nhất trong phạm vi client.
-- Các header nhạy cảm có ảnh hưởng đến cách xử lý request.
+- Canonicalized path and query.
+- Body digest or body content per consistent rules.
+- Timestamp with a tight acceptance window.
+- Random nonce unique within client scope.
+- Sensitive headers influencing request handling.
 
-Server cần:
+The server must:
 
-- Từ chối timestamp quá cũ hoặc quá xa trong tương lai theo clock-skew policy.
-- Lưu nonce đã dùng trong một khoảng ít nhất bằng cửa sổ chấp nhận replay.
-- Ràng buộc nonce với client/key ID hoặc transaction scope phù hợp.
-- Dùng idempotency key ở tầng nghiệp vụ cho thao tác có thể retry, ví dụ tạo thanh toán.
-- Không chấp nhận cùng chữ ký ở một endpoint khác nếu method/path/body không nằm trong canonical request.
+- Reject timestamps too stale or too far in the future per clock-skew policy.
+- Retain used nonces for at least the replay acceptance window.
+- Bind nonces to client/key ID or appropriate transaction scope.
+- Use business-layer idempotency keys for retryable operations such as payment creation.
+- Reject the same signature on another endpoint when method/path/body are covered in the canonical request.
 
-**Rotation không tự ngăn replay:** nếu một chữ ký cũ vẫn nằm trong cửa sổ timestamp và nonce chưa bị đánh dấu đã dùng, server có thể chấp nhận nó dù client đã bắt đầu dùng key mới. Vì vậy, thiết kế replay protection và key version phải độc lập, cùng được kiểm tra.
+**Rotation does not stop replay by itself:** if an old signature remains inside the timestamp window and its nonce has not been marked used, the server can accept it even after the client switched to a new key. Therefore, replay protection and key versioning must operate independently and both be enforced.
 
-## 9. Rotation trong hệ thống nhiều client và nhiều region
+## 9. Rotation in multi-client and multi-region systems
 
-Một secret có thể được dùng bởi nhiều instance của cùng một workload hoặc nhiều client độc lập. Rotation cần xác định rõ phạm vi:
+A secret may be used by multiple instances of a workload or multiple independent clients. Rotation must explicitly define scope:
 
-| Phạm vi | Cách tổ chức |
+| Scope | Organization approach |
 | --- | --- |
-| Một client/đối tác | Mỗi đối tác có key ID và secret riêng; rotation không ảnh hưởng đối tác khác. |
-| Một workload nhiều instance | Tất cả instance lấy secret mới từ cùng secret reference; deploy có kiểm soát và theo dõi phiên bản đang dùng. |
-| Nhiều môi trường | Dev/staging/production dùng secret riêng; không chia sẻ cùng key ID hoặc secret. |
-| Nhiều region/gateway | Registry hoặc event propagation đưa trạng thái key version tới mọi verifier; có kiểm tra độ trễ. |
-| Nhiều phiên bản ứng dụng | Hỗ trợ cấu hình key ID mới trước khi client phát request bằng key đó; không yêu cầu mọi instance đổi cùng một mili giây. |
+| Single client/partner | Each partner has its own key ID and secret; rotation does not affect other partners. |
+| Multi-instance workload | All instances fetch new secrets from the same secret reference; roll out controlled deployments and track active versions. |
+| Multiple environments | Dev/staging/production use separate secrets; never share key IDs or secrets. |
+| Multiple regions/gateways | Registry or event propagation pushes key version states to all verifiers; monitor propagation latency. |
+| Multiple application versions | Provision new key ID configuration before clients emit requests with it; do not require millisecond-simultaneous swaps across instances. |
 
-### Cập nhật cấu hình nguyên tử
+### Atomic configuration updates
 
-Client có thể đọc secret từ file cấu hình hoặc secret manager. Không nên cập nhật hai biến riêng lẻ theo cách khiến một request lấy key ID mới nhưng secret cũ. Cần quản lý cặp \`key_id + secret_ref\` như một **cấu hình phiên bản nguyên tử**:
+Clients may read secrets from config files or secret managers. Never update two separate variables in a way that lets a request grab the new key ID paired with the old secret. Manage `key_id + secret_ref` pairs as an **atomic versioned configuration**:
 
 ~~~text
 HmacSigningConfig v12:
@@ -261,62 +261,62 @@ HmacSigningConfig v13:
   secret_ref: vault://partner-42/k3
 ~~~
 
-Một instance chỉ chuyển từ v12 sang v13 sau khi đã tải và xác minh secret mới thành công. Mỗi request nên chụp một snapshot cấu hình để key ID và secret luôn thuộc cùng phiên bản. Tránh đọc key ID và secret ở hai thời điểm khác nhau trong lúc rotation.
+An instance switches from v12 to v13 only after successfully loading and verifying the new secret. Each request should capture a configuration snapshot so key ID and secret always belong to the same version. Avoid reading key ID and secret at two separate moments during rotation.
 
-### Theo dõi propagation
+### Monitoring propagation
 
-Server có thể theo dõi:
+The server can track:
 
-- Thời điểm key mới được tạo và kích hoạt.
-- Số request theo key ID ở từng client, region và gateway.
-- Instance nào vẫn dùng key cũ.
-- Thời điểm verifier cuối cùng nhận trạng thái mới.
-- Lỗi signature tăng đột biến sau cutover.
+- Creation and activation timestamps of the new key.
+- Request counts per key ID across clients, regions, and gateways.
+- Which instances are still sending the old key.
+- Timestamp when the last verifier receives the new state.
+- Sudden spikes in signature errors after cutover.
 
-Không nên dựa vào một dashboard tổng hợp duy nhất nếu nó bỏ sót gateway/region. Cần kiểm thử trực tiếp tại từng điểm xác minh hoặc có telemetry đảm bảo độ phủ.
+Do not rely solely on one aggregated dashboard if it obscures individual gateways/regions. Test directly at each verification point or ensure telemetry guarantees full coverage.
 
-## 10. Rotation khẩn cấp khi secret bị lộ
+## 10. Emergency rotation upon secret exposure
 
-Khi secret có khả năng bị lộ, mục tiêu chính là **chặn sử dụng trái phép càng sớm càng tốt**. Quy trình:
+When a secret may have leaked, the top priority is **blocking unauthorized usage as fast as possible**. Procedure:
 
-1. Xác định key ID, owner, tenant, environment, scope và verifier đang chấp nhận key.
-2. Đánh giá secret có thể đã bị sao chép ở đâu: repository, log, pipeline, máy client, backup, ticket hoặc secret manager.
-3. Thu hồi key cũ hoặc vô hiệu hóa ngay theo incident policy; không giữ overlap dài để chờ tất cả client tự cập nhật.
-4. Cấp secret mới qua kênh tin cậy, có thể tạm dừng client hoặc endpoint nếu chưa thể cập nhật an toàn.
-5. Cập nhật client và xác minh chữ ký bằng key mới.
-6. Kiểm tra tất cả gateway/region từ chối key cũ; đo propagation latency.
-7. Rà soát request đã dùng key bị lộ, dữ liệu đã truy cập và hành động đã thực hiện.
-8. Kiểm tra credential hoặc token khác có thể đã được tạo bằng quyền của key.
-9. Gỡ secret khỏi nơi lưu trữ hiện tại, xử lý repository/log/backup theo chính sách và cải thiện secret scanning.
+1. Identify key ID, owner, tenant, environment, scope, and all verifiers accepting the key.
+2. Assess where the secret could have been copied: repositories, logs, pipelines, client hosts, backups, tickets, or secret managers.
+3. Revoke or immediately disable the old key per incident policy; do not hold a long overlap waiting for all clients to update.
+4. Provision a new secret over a trusted channel, pausing clients or endpoints if safe updates cannot proceed immediately.
+5. Update clients and verify signatures with the new key.
+6. Verify every gateway/region rejects the old key; measure propagation latency.
+7. Audit requests that used the exposed key, accessed data, and executed actions.
+8. Check other credentials or tokens that could have been minted using the key's permissions.
+9. Purge the secret from current storage, remediate repositories/logs/backups per policy, and strengthen secret scanning.
 
-Nếu secret đã bị lộ, **không thể coi nó an toàn chỉ vì chưa thấy request đáng ngờ**. Kẻ tấn công có thể giữ bản sao và chờ thời điểm phù hợp. Việc xóa secret khỏi Git history hoặc log không thu hồi bản sao đã tải xuống.
+Once a secret is exposed, **never assume it is safe merely because no suspicious requests have appeared yet**. Attackers may retain a copy and wait for an opportune moment. Scrubbing a secret from Git history or logs does not revoke copies already downloaded.
 
-### Thu hồi và ảnh hưởng tới request đang xử lý
+### Revocation and impact on in-flight requests
 
-Thu hồi key chặn request mới sau thời điểm verifier áp dụng trạng thái. Nó không tự rollback một giao dịch đã được thực hiện trước đó. Nếu request đã được xác thực trước thời điểm thu hồi nhưng đang xử lý, hệ thống cần xác định điểm commit nghiệp vụ và có quy trình xử lý gian lận/điều tra riêng.
+Revoking a key blocks new requests once verifiers apply the new state. It does not automatically roll back previously executed transactions. If a request authenticated prior to revocation and is currently running, the system must define the business commit boundary and maintain separate fraud/investigation procedures.
 
-Đối với API cực kỳ nhạy cảm, có thể kiểm tra trạng thái key trực tuyến ngay tại điểm thực thi hoặc kiểm tra lại trước khi commit thao tác. Đánh đổi là độ trễ và phụ thuộc registry; quyết định phải phù hợp với threat model.
+For ultra-sensitive APIs, online key status checks can run right at execution time or re-check before committing the operation. The tradeoff is latency and registry dependency; the choice must align with the threat model.
 
-## 11. Rollback và xử lý lỗi rotation
+## 11. Rollback and handling rotation failures
 
-Rotation có thể thất bại do secret manager không sẵn sàng, client chưa cập nhật, sai canonicalization, lệch đồng hồ hoặc gateway chưa nhận key mới.
+Rotation can fail due to secret manager unavailability, unupdated clients, canonicalization bugs, clock drift, or gateways missing the new key.
 
-| Lỗi | Hành vi an toàn | Hướng xử lý |
+| Failure | Safe behavior | Remediation |
 | --- | --- | --- |
-| Client chưa nhận secret mới | Tiếp tục dùng key cũ chỉ trong overlap đã định (rotation thường). | Kiểm tra quyền truy cập vault và deploy client; không kéo dài vô hạn. |
-| Client có key ID mới nhưng secret cũ | HMAC không khớp. | Cập nhật cặp config nguyên tử; không thử secret khác ngầm định. |
-| Server chưa có secret mới | Từ chối key ID mới. | Phân phối registry/secret trước khi client cutover. |
-| Cache region chưa cập nhật | Có thể gây từ chối key mới hoặc chấp nhận key cũ quá lâu. | Invalidate/reconcile, kiểm tra mọi region và propagation objective. |
-| Canonical request khác nhau | Chữ ký thất bại dù hai bên có cùng secret. | Chuẩn hóa contract, kiểm thử vector chung, không nới kiểm tra chữ ký. |
-| Đồng hồ lệch | Request bị từ chối do timestamp. | Đồng bộ thời gian; cửa sổ skew phải giới hạn. |
-| Secret cũ bị lộ trong lúc overlap | Attacker vẫn có thể ký request bằng key cũ. | Dừng overlap, revoke khẩn cấp và điều tra. |
-| Rollback deploy ứng dụng | Bản cũ có thể chỉ biết key ID cũ. | Không khôi phục secret bị thu hồi; deploy bản tương thích với key mới hoặc tạm dừng client. |
+| Client lacks new secret | Continue using old key only within defined overlap (scheduled rotation). | Check vault access and deploy client; never extend indefinitely. |
+| Client pairs new key ID with old secret | HMAC mismatch. | Update config pair atomically; never silently try other secrets. |
+| Server lacks new secret | Reject new key ID. | Distribute registry/secrets before client cutover. |
+| Unupdated regional cache | May reject new key or accept old key too long. | Invalidate/reconcile, verify every region and propagation SLA. |
+| Canonical request differs | Signatures fail despite matching secrets. | Align contract, test shared vectors, never relax signature checks. |
+| Clock skew | Requests rejected by timestamp. | Sync clocks; skew window must remain bounded. |
+| Old secret exposed during overlap | Attacker can still sign requests with old key. | Stop overlap, revoke urgently, and investigate. |
+| Application deployment rollback | Older build may know only old key ID. | Never restore revoked secrets; deploy a build compatible with new key or pause client. |
 
-**Rollback phần mềm không đồng nghĩa rollback trạng thái tin cậy.** Nếu key cũ đã bị thu hồi do lộ, không được khôi phục nó chỉ để chạy lại phiên bản ứng dụng cũ. Cần sửa/triển khai client tương thích với key mới, hoặc tạo một key mới khác qua quy trình cấp phát an toàn.
+**Rolling back software never means rolling back trust state.** If an old key was revoked due to compromise, never reinstate it just to run an older application release. Fix/deploy a client compatible with the new key, or mint another fresh key via secure provisioning.
 
-## 12. Canonicalization và thay đổi giao thức trong rotation
+## 12. Canonicalization and protocol changes during rotation
 
-Rotation thường được thực hiện cùng thay đổi thuật toán, header hoặc canonicalization. Gộp nhiều thay đổi vào cùng một lần chuyển đổi làm việc điều tra lỗi khó hơn. Nếu phải thay đổi giao thức, nên có version rõ ràng:
+Rotation is sometimes bundled with algorithm, header, or canonicalization updates. Combining multiple changes into one migration complicates debugging. If protocol changes are necessary, use explicit versioning:
 
 ~~~text
 X-Signature-Version: 1
@@ -326,22 +326,22 @@ X-Request-Nonce: ...
 Authorization: HMAC-SHA256 ...
 ~~~
 
-Server phải cấu hình trước các phiên bản được phép và ràng buộc từng key với thuật toán/phiên bản đã đăng ký. Không để request tự khai \`algorithm=none\` hoặc yêu cầu server thử nhiều thuật toán cho tới khi một chữ ký khớp.
+The server must pre-configure allowed versions and bind each key to its registered algorithm/version. Never let requests declare `algorithm=none` or ask the server to try multiple algorithms until one signature matches.
 
-Canonicalization phải xác định rõ:
+Canonicalization must explicitly define:
 
-- Method viết hoa hay giữ nguyên; path đã percent-decode/encode theo quy tắc nào.
-- Query parameters được sắp xếp hay giữ thứ tự; xử lý tham số trùng ra sao.
-- Header nào được ký; xử lý khoảng trắng, chữ hoa/thường và duplicate header thế nào.
-- Body digest tính trên byte nào; encoding và content transformation được thực hiện ở đâu.
-- Timestamp/nonce được biểu diễn và chuẩn hóa ra sao.
-- Phiên bản giao thức và thuật toán được ràng buộc trong dữ liệu ký thế nào.
+- Whether method is uppercased or preserved; rules for percent-decoding/encoding paths.
+- Whether query parameters are sorted or preserve order; how duplicate parameters are handled.
+- Which headers are signed; how whitespace, casing, and duplicate headers are handled.
+- Which bytes body digest hashes; where encoding and content transformations occur.
+- How timestamps/nonces are formatted and normalized.
+- How protocol version and algorithm are bound into the signed data.
 
-Không thay đổi cách chuẩn hóa một cách âm thầm khi rotation. Client và server cần test vectors giống nhau trước cutover; chữ ký phải khác nếu một trường đã được ký bị thay đổi.
+Never alter normalization silently during rotation. Client and server need identical test vectors before cutover; signatures must fail to match whenever any signed field is altered.
 
-## 13. Mã giả: rotation có giai đoạn overlap
+## 13. Pseudocode: rotation with an overlap window
 
-Mã giả sau minh họa quy trình quản lý phiên bản secret; đây không phải code production:
+The pseudocode below illustrates secret version management; this is not production code:
 
 ~~~text
 prepareRotation(clientId):
@@ -377,140 +377,140 @@ retireOldKey(clientId, oldKeyId):
     verifyEveryVerifierRejects(oldKeyId)
 ~~~
 
-Trong triển khai thực tế, không trả secret từ hàm quản trị hoặc log. \`deliverSecretThroughApprovedChannel\` cần xác thực người nhận và tránh ghi secret vào audit. Việc chuyển active/retiring cần có transaction và xử lý đồng thời; event có thể retry nhưng consumer phải idempotent. Với key đã lộ, gọi quy trình emergency revoke thay vì chờ overlap deadline.
+In real implementations, never return secrets from admin functions or log them. `deliverSecretThroughApprovedChannel` must authenticate the recipient and avoid writing secrets into audits. Active/retiring transitions require transactions and concurrency handling; events may retry, so consumers must be idempotent. For exposed keys, invoke emergency revocation instead of waiting for the overlap deadline.
 
-## 14. Kiểm thử rotation và HMAC verifier
+## 14. Testing rotation and HMAC verifiers
 
-Một bộ kiểm thử nên bao gồm:
+A test suite should include:
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected outcome |
 | --- | --- |
-| Request ký bằng key mới sau activation | Được xác minh nếu canonical request và policy hợp lệ. |
-| Request ký bằng key cũ trong overlap | Chỉ được chấp nhận trong thời hạn và chính sách đã định. |
-| Request ký bằng key cũ sau revoke/deadline | Bị từ chối ở mọi verifier. |
-| Key ID không tồn tại hoặc thuộc client khác | Bị từ chối; không thử secret của client khác. |
-| Key ID mới nhưng secret không khớp | Bị từ chối; không fallback ngầm sang key cũ. |
-| Timestamp quá cũ/quá xa tương lai | Bị từ chối theo clock-skew policy. |
-| Nonce đã dùng | Bị từ chối; xử lý nguyên tử khi request đồng thời. |
-| Method/path/query/body thay đổi sau ký | HMAC không khớp. |
-| Thuật toán không được cấu hình | Bị từ chối; không downgrade. |
-| Gateway mất event invalidation | TTL/reconcile giới hạn thời gian chấp nhận trạng thái cũ. |
-| Secret manager tạm thời không sẵn sàng | Không tự chấp nhận key chưa kiểm chứng; phản hồi lỗi theo policy. |
-| Client rollback về phiên bản chỉ biết key cũ đã revoked | Request bị từ chối; cần deploy client tương thích key mới. |
-| Secret xuất hiện trong log/trace | Kiểm thử phải phát hiện và pipeline phải ngăn việc ghi lộ. |
-| Hai request dùng cùng nonce đồng thời | Chỉ một request có thể tiêu thụ nonce. |
+| Request signed with new key after activation | Verified if canonical request and policy pass. |
+| Request signed with old key during overlap | Accepted only within defined window and policy. |
+| Request signed with old key after revocation/deadline | Rejected across all verifiers. |
+| Nonexistent key ID or belonging to another client | Rejected; never try another client's secret. |
+| New key ID paired with mismatched secret | Rejected; never silently fall back to old key. |
+| Timestamp too stale/too far in future | Rejected per clock-skew policy. |
+| Nonce already used | Rejected; handled atomically under concurrent requests. |
+| Method/path/query/body altered after signing | HMAC mismatch. |
+| Disallowed algorithm | Rejected; no downgrade. |
+| Gateway misses invalidation event | TTL/reconciliation bounds stale-state acceptance time. |
+| Secret manager temporarily unavailable | Never auto-accept unverified keys; fail per policy. |
+| Client rolls back to build knowing only revoked old key | Request rejected; must deploy new-key-compatible client. |
+| Secret appears in logs/traces | Tests detect and pipeline blocks exposure. |
+| Two concurrent requests using same nonce | At most one request consumes the nonce. |
 
-### Test vectors và kiểm thử tương thích
+### Test vectors and compatibility testing
 
-Client và server nên chia sẻ test vectors gồm:
+Client and server should share test vectors containing:
 
-- Input key/secret giả lập chỉ dùng trong test.
-- Method, path, query, header và body bytes.
-- Canonical request kỳ vọng.
-- HMAC signature kỳ vọng.
-- Các trường hợp chỉ thay đổi một byte/field để xác nhận chữ ký không còn khớp.
+- Simulated test key/secret used solely in tests.
+- Method, path, query, headers, and body bytes.
+- Expected canonical request.
+- Expected HMAC signature.
+- Single-byte/single-field mutation cases confirming signatures no longer match.
 
-Không dùng secret production trong test vector, tài liệu, CI log hoặc môi trường staging. Test vector phải kiểm tra chính xác byte encoding, newline, percent-encoding và body digest; nhiều lỗi HMAC xuất phát từ canonicalization không thống nhất hơn là thuật toán HMAC.
+Never put production secrets into test vectors, documentation, CI logs, or staging environments. Test vectors must verify exact byte encoding, line endings, percent-encoding, and body digests; more HMAC failures stem from inconsistent canonicalization than from the HMAC algorithm itself.
 
-## 15. Audit và chỉ số vận hành
+## 15. Auditing and operational metrics
 
-Các sự kiện rotation nên ghi:
+Rotation events should record:
 
-- Client/owner, tenant, environment và key ID.
-- Actor hoặc service identity tạo, kích hoạt, thu hồi key.
-- Thời điểm tạo, thời điểm bắt đầu overlap, deadline và thời điểm revoke commit.
-- Kết quả phân phối secret (chỉ trạng thái, không phải secret).
-- Số request theo key ID, client/instance/region và tỷ lệ signature failure.
-- Thời gian từ commit tới khi verifier cuối cùng áp dụng trạng thái mới.
-- Request dùng key cũ sau deadline và lỗi cache/event propagation.
+- Client/owner, tenant, environment, and key ID.
+- Actor or service identity creating, activating, or revoking the key.
+- Creation time, overlap start, deadline, and revocation commit time.
+- Secret distribution result (status only, never the secret).
+- Request volume by key ID, client/instance/region, and signature failure rate.
+- Latency from commit until the final verifier enforces the new state.
+- Requests using old keys past the deadline and cache/event propagation errors.
 
-Không ghi secret, HMAC key, credential header đầy đủ hoặc payload nhạy cảm. Nếu cần điều tra một request, dùng request ID, key ID và metadata đã giảm thiểu.
+Never log secrets, HMAC keys, full credential headers, or sensitive payloads. When investigating a specific request, use request ID, key ID, and minimized metadata.
 
-Chỉ số hữu ích:
+Useful metrics:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| **Rotation completion rate** | Tỷ lệ client đã chuyển sang key ID mới trước deadline. |
-| **Old-key usage** | Số request còn dùng key cũ trong overlap và sau deadline. |
-| **Revocation propagation latency** | Thời gian từ revoke commit đến khi mọi verifier từ chối key cũ. |
-| **Signature failure rate** | Phát hiện lỗi canonicalization, cấu hình hoặc request giả. |
-| **Unknown key ID rate** | Phát hiện client cấu hình sai hoặc request dò key ID. |
-| **Secret access anomaly** | Phát hiện đọc secret bất thường từ vault/KMS. |
+| **Rotation completion rate** | Proportion of clients migrated to the new key ID before deadline. |
+| **Old-key usage** | Volume of requests still using old keys during overlap and after deadline. |
+| **Revocation propagation latency** | Duration from revocation commit until every verifier rejects the old key. |
+| **Signature failure rate** | Surfaces canonicalization bugs, misconfigurations, or forged requests. |
+| **Unknown key ID rate** | Surfaces misconfigured clients or key ID enumeration attempts. |
+| **Secret access anomaly** | Surfaces unusual secret reads from vault/KMS. |
 
-Không kết luận rotation thành công chỉ vì client chính đã đổi key. Phải kiểm tra mọi instance, gateway, region và batch worker có thể ký hoặc xác minh request.
+Never declare rotation complete simply because the primary client switched keys. Verify every instance, gateway, region, and batch worker capable of signing or verifying requests.
 
-## 16. Tình huống thực tế: đối tác tích hợp HMAC qua nhiều region
+## 16. Real-world scenario: partner integrating HMAC across multiple regions
 
-Một đối tác gọi API đơn hàng bằng HMAC-SHA-256. Client của đối tác chạy ở hai vùng triển khai; API của nhà cung cấp có gateway tại ba region. Secret \`k8\` đang hoạt động và cần thay bằng \`k9\` theo lịch.
+A partner calls an orders API using HMAC-SHA-256. The partner's client runs across two deployment regions; the provider's API runs gateways across three regions. Secret `k8` is active and scheduled to rotate to `k9`.
 
-### Kế hoạch chuyển đổi
+### Transition plan
 
-1. Tạo \`keyId=k9\` và secret mới trong vault; chỉ cấp quyền đọc cho workload của đối tác.
-2. Đăng ký \`k9\` ở cả ba region dưới trạng thái pending/active theo cùng lịch.
-3. Xác minh các gateway có thể tra secret mới và có cùng canonicalization/version policy.
-4. Đối tác triển khai cấu hình \`keyId + secretRef\` mới theo một snapshot nguyên tử ở cả hai vùng.
-5. Theo dõi request \`k9\`, xác nhận chữ ký hợp lệ và phát hiện instance nào còn dùng \`k8\`.
-6. Hết overlap, revoke \`k8\`, phát invalidation event và xác minh ba region từ chối request ký bằng \`k8\`.
-7. Rà soát request cũ và dọn tham chiếu secret sau khi hoàn tất retention.
+1. Create `keyId=k9` and a new secret in the vault; grant read access solely to the partner's workload.
+2. Register `k9` across all three regions in pending/active status on the same schedule.
+3. Verify gateways can retrieve the new secret and enforce the same canonicalization/version policy.
+4. Partner deploys the new `keyId + secretRef` configuration as an atomic snapshot in both regions.
+5. Monitor `k9` requests, verify valid signatures, and spot any instances still using `k8`.
+6. Once overlap ends, revoke `k8`, emit invalidation events, and verify all three regions reject requests signed with `k8`.
+7. Review old requests and clean up secret references once retention finishes.
 
-### Nếu một region chưa nhận event revoke
+### If one region misses the revocation event
 
-Không thể tuyên bố key cũ đã bị thu hồi toàn hệ thống. Cần:
+You cannot declare the old key globally revoked. You must:
 
-- Kiểm tra consumer/event lag và trạng thái cache ở region đó.
-- Chủ động reconcile registry hoặc invalidate cache qua kênh quản trị.
-- Nếu chưa bảo đảm được trạng thái, tạm giới hạn traffic/endpoint liên quan theo incident policy.
-- Đo thời điểm region bắt đầu từ chối key cũ và ghi nhận propagation latency.
-- Điều tra vì sao event bị bỏ lỡ và thêm kiểm thử cho lỗi tương tự.
+- Inspect consumer/event lag and cache state in that region.
+- Proactively reconcile the registry or invalidate the cache via administrative channels.
+- Until state is assured, temporarily throttle/restrict affected traffic/endpoints per incident policy.
+- Measure when the region starts rejecting the old key and record propagation latency.
+- Investigate why the event was missed and add tests for similar failures.
 
-### Nếu secret cũ bị phát hiện trong log trước ngày rotation
+### If the old secret is discovered in logs prior to rotation date
 
-Đây không còn là rotation định kỳ. Phải coi secret đã bị lộ, thu hồi theo quy trình khẩn cấp, cấp key mới và đánh giá request trong khoảng có thể bị khai thác. Không đợi hết overlap chỉ vì lịch rotation đã được phê duyệt.
+This is no longer a scheduled rotation. Treat the secret as compromised, revoke under the emergency procedure, issue a new key, and audit requests within the potential exploitation window. Never wait out the overlap simply because a rotation schedule was already approved.
 
-## 17. Checklist thiết kế secret rotation
+## 17. Secret rotation design checklist
 
-- [ ] Mỗi client/tenant/environment có HMAC secret riêng, ngẫu nhiên và đủ mạnh.
-- [ ] Key ID không bí mật, duy nhất trong phạm vi phù hợp và gắn với owner/tenant.
-- [ ] Secret nằm trong vault/KMS hoặc kho được bảo vệ; không commit hoặc log.
-- [ ] Thuật toán HMAC, key length và canonical request version được cấu hình ở server.
-- [ ] Timestamp, nonce và replay protection được kiểm tra độc lập với rotation.
-- [ ] Rotation có trạng thái pending/active/retiring/revoked và thời hạn rõ.
-- [ ] Secret mới được phân phối qua kênh xác thực, giới hạn đúng client/workload.
-- [ ] Client chuyển key ID và secret reference nguyên tử.
-- [ ] Overlap có deadline, chỉ chấp nhận key ID đã đăng ký và không kéo dài vô hạn.
-- [ ] Rotation khẩn cấp bỏ qua overlap bình thường khi secret có nguy cơ bị lộ.
-- [ ] Mọi gateway/region/cache nhận trạng thái mới; propagation latency được đo.
-- [ ] Rollback phần mềm không làm sống lại secret đã bị thu hồi.
-- [ ] Có test vectors chung và kiểm thử canonicalization, chữ ký, nonce, timestamp.
-- [ ] Audit có actor/time/reason/key ID nhưng không có secret.
-- [ ] Sau rotation, request bằng key cũ bị từ chối ở mọi verifier.
+- [ ] Each client/tenant/environment has a dedicated, random, sufficiently strong HMAC secret.
+- [ ] Key ID is non-secret, unique within scope, and bound to owner/tenant.
+- [ ] Secrets reside in a vault/KMS or protected store; never committed or logged.
+- [ ] HMAC algorithm, key length, and canonical request version are configured server-side.
+- [ ] Timestamps, nonces, and replay protection are enforced independently of rotation.
+- [ ] Rotation tracks pending/active/retiring/revoked states with explicit deadlines.
+- [ ] New secrets are distributed over authenticated channels restricted to the right client/workload.
+- [ ] Clients switch key ID and secret reference atomically.
+- [ ] Overlap has a hard deadline, accepts only registered key IDs, and never extends indefinitely.
+- [ ] Emergency rotation skips normal overlap when secrets face exposure risk.
+- [ ] All gateways/regions/caches receive new state; propagation latency is measured.
+- [ ] Software rollbacks never resurrect revoked secrets.
+- [ ] Shared test vectors and tests cover canonicalization, signatures, nonces, and timestamps.
+- [ ] Audits capture actor/time/reason/key ID without secrets.
+- [ ] Post-rotation, requests using the old key are rejected across every verifier.
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-check questions
 
-**Câu 1.** Vì sao HMAC secret mới cần key ID mới thay vì ghi đè secret cũ dưới cùng một định danh?
+**Question 1.** Why does a new HMAC secret need a new key ID instead of overwriting the old secret under the same identifier?
 
-**Gợi ý:** Key ID cho phép server chọn đúng phiên bản, theo dõi overlap, xác định request đang dùng key nào và thu hồi riêng từng phiên bản.
+**Hint:** Key ID lets the server select the exact version, monitor overlap, identify which key requests are using, and revoke individual versions selectively.
 
-**Câu 2.** Vì sao server có thể tạm chấp nhận key cũ và mới trong rotation định kỳ nhưng không nên làm vậy khi key cũ đã bị lộ?
+**Question 2.** Why can the server temporarily accept old and new keys during scheduled rotation, yet should not do so when the old key is exposed?
 
-**Gợi ý:** Overlap giúp client chuyển đổi không gián đoạn; khi key bị lộ, attacker vẫn có thể tạo chữ ký hợp lệ trong thời gian overlap nên cần thu hồi nhanh.
+**Hint:** Overlap enables zero-downtime client migration; when a key leaks, attackers can still mint valid signatures during overlap, requiring rapid revocation.
 
-**Câu 3.** Secret rotation có tự ngăn replay một request HMAC đã ký không?
+**Question 3.** Does secret rotation automatically prevent replay of a signed HMAC request?
 
-**Gợi ý:** Không. Cần timestamp, nonce, lưu trạng thái chống replay và idempotency ở tầng nghiệp vụ.
+**Hint:** No. Timestamps, nonces, anti-replay state storage, and business-layer idempotency are still needed.
 
-**Câu 4.** Tại sao client phải cập nhật key ID và secret như một cấu hình nguyên tử?
+**Question 4.** Why must clients update key ID and secret as an atomic configuration?
 
-**Gợi ý:** Nếu một request dùng key ID mới với secret cũ (hoặc ngược lại), chữ ký sẽ thất bại; snapshot nguyên tử tránh cấu hình lai trong lúc deploy.
+**Hint:** If a request pairs a new key ID with an old secret (or vice versa), signatures fail; atomic snapshots prevent mixed configs during deploys.
 
-**Câu 5.** Nếu database đã đánh dấu key cũ revoked nhưng một gateway còn cache active, key đã bị vô hiệu hóa hoàn toàn chưa?
+**Question 5.** If the database marks an old key revoked while one gateway still caches it as active, is the key completely disabled?
 
-**Gợi ý:** Chưa. Phải xác minh mọi verifier áp dụng trạng thái hoặc có TTL/invalidation bảo đảm thời gian chấp nhận cũ bị giới hạn.
+**Hint:** Not yet. You must verify all verifiers apply the state or enforce cache TTLs/invalidations bounding stale acceptance.
 
-**Câu 6.** Vì sao rollback ứng dụng không được khôi phục secret đã bị thu hồi?
+**Question 6.** Why must application rollbacks never restore a revoked secret?
 
-**Gợi ý:** Secret đã thu hồi có thể bị lộ; đưa nó trở lại active sẽ mở lại quyền cho kẻ tấn công. Cần cập nhật phần mềm tương thích secret mới.
+**Hint:** Revoked secrets may be compromised; reactivating them reopens access to attackers. Update software to be compatible with the new secret instead.
 
-## 19. Ghi nhớ
+## 19. Takeaway
 
-**Secret rotation trong HMAC request authentication là thay một credential khóa đối xứng bằng phiên bản mới, đồng bộ giữa client và mọi verifier, rồi vô hiệu hóa phiên bản cũ theo thời điểm được kiểm soát.** Một quy trình an toàn cần key ID riêng, secret ngẫu nhiên được bảo vệ, phân phối xác thực, overlap có giới hạn cho rotation định kỳ, thu hồi khẩn cấp khi bị lộ, propagation tới mọi gateway/region và kiểm thử key cũ bị từ chối. HMAC vẫn cần TLS, timestamp/nonce chống replay, canonicalization thống nhất và authorization theo scope. Rotation chỉ hoàn tất khi mọi điểm xác minh đã áp dụng key mới và không còn chấp nhận secret cũ.
+**Secret rotation in HMAC request authentication means replacing a symmetric-key credential with a new version, synchronizing across clients and all verifiers, and disabling the old version on a controlled schedule.** A secure process requires dedicated key IDs, protected random secrets, authenticated distribution, bounded overlap for scheduled rotations, emergency revocation upon compromise, propagation to all gateways/regions, and verification that old keys are rejected. HMAC still requires TLS, timestamps/nonces against replay, consistent canonicalization, and scoped authorization. Rotation is complete only when every verification point enforces the new key and no longer accepts the old secret.

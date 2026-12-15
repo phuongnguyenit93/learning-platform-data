@@ -1,93 +1,93 @@
-# Regulatory evidence: bằng chứng tuân thủ cho hệ thống phân quyền
+# Regulatory evidence: Compliance evidence for authorization systems
 
-Một hệ thống có thể có RBAC, ABAC, policy engine và audit log, nhưng khi người kiểm toán hỏi **“Chứng minh một nhân viên đã bị thu hồi quyền đúng lúc, chính sách gán role đã được phê duyệt, và dữ liệu tenant B không thể được xem bởi tenant A trong kỳ đánh giá”**, nhóm vận hành vẫn có thể không trả lời được. Nguyên nhân thường không phải thiếu hoàn toàn cơ chế bảo mật mà là thiếu **bằng chứng kiểm chứng được**, có phạm vi, thời gian, nguồn gốc và cách liên hệ tới yêu cầu kiểm soát.
+A system may have RBAC, ABAC, a policy engine, and audit logs, yet when an auditor asks **"Prove that an employee had access revoked on time, that role-grant policies were approved, and that tenant B data could not be viewed by tenant A during the assessment period,"** operations may still be unable to answer. The cause is usually not a total lack of security mechanisms, but a lack of **verifiable evidence** with scope, timestamps, provenance, and traceability back to control objectives.
 
-**Regulatory evidence** trong authorization là tập các hồ sơ, dấu vết hệ thống và kết quả kiểm tra dùng để chứng minh một yêu cầu liên quan đến phân quyền đã **được thiết kế và vận hành** theo mục tiêu kiểm soát. “Có log” chưa đồng nghĩa “đã chứng minh kiểm soát”. Bằng chứng cần trả lời **ai, được phép làm gì, trên tài nguyên nào, theo chính sách nào, tại thời điểm nào, với sự phê duyệt nào, và kết quả thực tế là gì**.
+**Regulatory evidence** in authorization is the set of records, system trails, and verification results used to prove that an authorization-related requirement was **designed and operated** according to control objectives. "Having logs" does not mean "proving the control." Evidence must answer **who, was permitted to do what, on which resources, under which policy, at what time, with whose approval, and what actually happened**.
 
-Bài thuộc chương **Governance** của module `SECURITY_AUTHORIZATION_FUNDAMENTALS`, gắn với mô hình **subject – action – resource – context**, phân biệt authentication/authorization, quyền RBAC/ABAC, quyền cấp đối tượng và tenant, thực thi tại server, quản lý policy, kiểm toán và kiểm thử BOLA/IDOR. Bài tập trung vào xây dựng bằng chứng cho các yêu cầu pháp lý, hợp đồng, tiêu chuẩn và kiểm toán nội bộ; **không thay thế ý kiến pháp lý hoặc diễn giải của đơn vị đánh giá**.
+This lesson belongs to the **Governance** chapter of the `SECURITY_AUTHORIZATION_FUNDAMENTALS` module, connecting to the **subject – action – resource – context** model, authentication vs. authorization distinction, RBAC/ABAC, object- and tenant-level permissions, server-side enforcement, policy management, auditing, and BOLA/IDOR testing. It focuses on constructing evidence for legal, contractual, standards, and internal audit requirements; **it does not substitute for legal advice or an assessor's interpretation**.
 
-Ví dụ xuyên suốt: nền tảng SaaS quản lý tài liệu cho tenant A/B. Người dùng `editor-A` chỉ sửa tài liệu A do mình sở hữu và chưa khóa; `tenant_admin-A` được quản lý membership trong tenant A nhưng không tự có quyền trên tenant B. Tổ chức cần chứng minh các quyền này được thiết kế, triển khai, giám sát, kiểm tra và thu hồi theo quy trình.
+Running example: a document-management SaaS for tenants A/B. `editor-A` may modify only tenant A documents they own that are unlocked; `tenant_admin-A` manages memberships in tenant A without inherently holding access to tenant B. The organization must prove these rights are designed, deployed, monitored, tested, and revoked per process.
 
-## 1. Mục tiêu học tập và phạm vi bằng chứng
+## 1. Learning objectives and evidence scope
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Chuyển một yêu cầu quản trị quyền thành **control objective**, các tiêu chí đo được và bằng chứng cần thu thập.
-- Phân biệt **bằng chứng thiết kế** (*design effectiveness*) với **bằng chứng vận hành** (*operating effectiveness*).
-- Xây dựng chuỗi liên kết `request → subject → policy revision → decision → enforcement → action outcome` mà không suy diễn rằng `Permit` đồng nghĩa nghiệp vụ đã commit.
-- Thu thập bằng chứng vòng đời quyền: phê duyệt, cấp role, thay đổi, kiểm tra định kỳ, thu hồi, ngoại lệ và quyền khẩn cấp.
-- Chứng minh ranh giới tenant, object-level authorization và ABAC bằng test và nhật ký từ server.
-- Bảo vệ integrity, provenance, confidentiality, retention và khả năng tái kiểm chứng của hồ sơ.
-- Tránh các cách báo cáo sai: chỉ trình ảnh chụp UI, dùng số HTTP 403 làm bằng chứng tuyệt đối, hoặc chọn mẫu mà không biết tổng thể.
+- Translate an access-governance requirement into a **control objective**, measurable criteria, and collectable evidence.
+- Distinguish **design effectiveness** evidence from **operating effectiveness** evidence.
+- Construct the link chain `request → subject → policy revision → decision → enforcement → action outcome` without assuming `Permit` means the business mutation committed.
+- Collect lifecycle evidence: approvals, role grants, changes, periodic reviews, revocations, exceptions, and emergency access.
+- Prove tenant boundaries, object-level authorization, and ABAC using tests and server-side logs.
+- Protect integrity, provenance, confidentiality, retention, and reproducibility of records.
+- Avoid flawed reporting: showing only UI screenshots, treating HTTP 403 counts as absolute proof, or sampling without knowing the population.
 
-Một **evidence package** tốt không phải càng nhiều file càng tốt. Nó là tập hồ sơ **đủ để một bên độc lập hiểu yêu cầu, tái kiểm tra phép suy luận và xác định giới hạn của kết luận**.
+A strong **evidence package** is not about maximizing file count. It is the set of records **sufficient for an independent party to understand the requirement, reproduce the reasoning, and see the limits of conclusions**.
 
-## 2. Bằng chứng, kiểm soát và yêu cầu khác nhau thế nào?
+## 2. How evidence, controls, and requirements differ
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| **Requirement** | Nghĩa vụ hoặc kỳ vọng đến từ luật, hợp đồng, policy nội bộ, tiêu chuẩn | “Chỉ người có thẩm quyền được quản lý quyền truy cập” |
-| **Control objective** | Kết quả bảo mật mong muốn | Mọi role cấp thêm có yêu cầu hợp lệ và phê duyệt đúng thẩm quyền |
-| **Control design** | Cơ chế được thiết kế để đạt mục tiêu | Workflow phê duyệt, separation of duties, PDP/PEP, audit |
-| **Control operation** | Cơ chế thực sự vận hành trong khoảng thời gian đánh giá | 100 yêu cầu cấp role được xử lý qua quy trình phê duyệt |
-| **Evidence** | Hồ sơ cho phép kiểm chứng thiết kế và vận hành | PR policy đã duyệt, ticket, log role-assigned, mẫu đối chiếu |
-| **Finding/exception** | Trường hợp không đạt hoặc chưa đủ chứng minh | Cấp role mà thiếu phê duyệt, log bị thiếu 2 ngày |
-| **Remediation** | Hành động sửa và xác nhận lại | Thu hồi role sai, sửa workflow, bổ sung regression test |
+| **Requirement** | Obligation or expectation from law, contract, internal policy, or standard | "Only authorized persons may manage access permissions" |
+| **Control objective** | Desired security outcome | Every added role has a valid request and properly authorized approval |
+| **Control design** | Mechanism built to achieve the objective | Approval workflow, separation of duties, PDP/PEP, auditing |
+| **Control operation** | Mechanism actually operating across the assessment period | 100 role-grant requests processed through approval workflow |
+| **Evidence** | Records permitting verification of design and operation | Approved policy PRs, tickets, role-assigned logs, reconciliation samples |
+| **Finding/exception** | Case failing or lacking sufficient proof | Role granted without approval, 2-day log gap |
+| **Remediation** | Corrective action and re-verification | Revoke improper role, fix workflow, add regression test |
 
-Ví dụ: ảnh chụp màn hình biểu mẫu có nút “Approve” chứng minh **UI có nút**. Nó không chứng minh tất cả lần cấp quyền đều phải đi qua sự phê duyệt, người phê duyệt có thẩm quyền, hoặc một API phụ không thể bỏ qua workflow. Để chứng minh vận hành, cần liên kết **population của những lần thay đổi role** với **request, approval và outcome** trong khoảng thời gian đã định nghĩa.
+For example, a screenshot of a form showing an "Approve" button proves **the UI has a button**. It does not prove every grant must pass through approval, that approvers hold authority, or that a secondary API cannot bypass the workflow. To prove operation, link **the population of role changes** to **requests, approvals, and outcomes** within the defined window.
 
-### 2.1. Design effectiveness và operating effectiveness
+### 2.1. Design effectiveness vs. operating effectiveness
 
-- **Design effectiveness:** Cơ chế có khả năng ngăn/nghiên cứu rủi ro nếu hoạt động như mô tả không? Chứng cứ: sơ đồ kiến trúc, chính sách phê duyệt, PEP ở server, mô hình role, câu lệnh policy, test design.
-- **Operating effectiveness:** Trong kỳ đánh giá, cơ chế có hoạt động ổn định và đúng như thiết kế không? Chứng cứ: sự kiện gán/thu hồi role, logs, review sign-off, mẫu request, audit trail, kết quả tự động hóa theo từng lần chạy.
+- **Design effectiveness:** Could the mechanism prevent/detect the risk if operating as described? Evidence: architecture diagrams, approval policies, server-side PEPs, role models, policy rules, test designs.
+- **Operating effectiveness:** During the review period, did the mechanism operate consistently as designed? Evidence: role assign/revoke events, logs, review sign-offs, request samples, audit trails, per-run automation results.
 
-Có một policy file đúng **không** chứng minh phiên bản đó đã triển khai đến toàn bộ instance. Một log `deny` **không** chứng minh những đường không tạo log đã được bảo vệ. Cần bằng chứng bao phủ các đường đi và nguồn dữ liệu chính.
+Having a valid policy file **does not** prove that version deployed to every instance. One `deny` log **does not** prove paths emitting no logs are protected. Evidence must cover primary execution paths and data sources.
 
-## 3. Ánh xạ framework mà không nhầm lẫn phạm vi
+## 3. Mapping frameworks without confusing scope
 
-Tên framework không phải một “bảng tick” có thể áp dụng vô điều kiện. Hãy xác nhận hệ thống và kỳ đánh giá thuộc nghĩa vụ nào, rồi ánh xạ yêu cầu cụ thể theo bản kiểm soát đã thống nhất với đội compliance/pháp chế/khách hàng.
+Framework names are not a universal "tick-box sheet." Confirm which obligations apply to your system and assessment period, then map specific requirements against controls agreed with compliance/legal/customers.
 
-| Nguồn yêu cầu có thể gặp | Chủ đề thường liên quan đến authorization | Nhóm bằng chứng có ích |
+| Common requirement source | Typical authorization topics | Helpful evidence groups |
 | --- | --- | --- |
-| Chính sách an ninh nội bộ | Least privilege, role owner, quy trình cấp/thu hồi | Role catalog, ticket phê duyệt, access review |
-| SOC 2 theo phạm vi đánh giá | Logical access, thay đổi, monitoring, trách nhiệm vận hành | Control narrative, policy revision, evidence hoạt động trong kỳ |
-| ISO/IEC 27001 và bộ kiểm soát liên quan | Identity, access rights, privileged access, logging, change management | Control mapping, review, risk treatment, log và biên bản |
-| PCI DSS nếu hệ thống thuộc phạm vi dữ liệu thanh toán | Hạn chế quyền, tài khoản và truy vết truy cập | Phạm vi dữ liệu, kiểm soát truy cập và log theo yêu cầu áp dụng |
-| Quy định bảo vệ dữ liệu cá nhân nếu áp dụng | Phân quyền, bảo mật, tối thiểu hóa dữ liệu và trách nhiệm xử lý | Data access register, policy, incident evidence, retention |
-| Hợp đồng khách hàng/đòi hỏi tenant isolation | Cách ly dữ liệu khách hàng | Architecture, BOLA tests, policy, bằng chứng thử cross-tenant |
+| Internal security policy | Least privilege, role owners, grant/revoke workflows | Role catalog, approval tickets, access reviews |
+| SOC 2 within assessment scope | Logical access, changes, monitoring, operational accountability | Control narratives, policy revisions, in-period operating evidence |
+| ISO/IEC 27001 and related controls | Identities, access rights, privileged access, logging, change management | Control mappings, reviews, risk treatments, logs, and minutes |
+| PCI DSS if payment data is in scope | Access restriction, accounts, and access traceability | Data scope, access controls, and logs per applicable requirements |
+| Data privacy regulations if applicable | Access control, security, data minimization, processing accountability | Data access registers, policies, incident evidence, retention |
+| Customer contracts / tenant isolation demands | Customer data isolation | Architecture, BOLA tests, policies, cross-tenant test evidence |
 
-Những liên hệ trên là **định hướng**, không phải khẳng định một chứng từ đơn lẻ đã đáp ứng một điều khoản cụ thể. Số hiệu điều khoản, thời gian lưu bằng chứng, điều kiện sampling, phạm vi hệ thống và tiêu chuẩn kiểm toán cần được xác nhận theo **phiên bản và cam kết thực tế**. Không tạo “giấy chứng nhận tuân thủ” chỉ từ một bài test passing.
+These mappings are **directional**, never a claim that a single artifact satisfies a specific clause. Clause numbers, retention periods, sampling rules, system boundaries, and audit standards must be confirmed against **actual versions and commitments**. Never issue a "compliance certificate" from a passing test alone.
 
-## 4. Lập control inventory và chuỗi truy vết
+## 4. Building a control inventory and traceability chain
 
-Một **control inventory** là danh mục các kiểm soát, có owner và liên kết tới bằng chứng. Các trường tối thiểu:
+A **control inventory** catalogs controls with owners and links to evidence. Minimum fields:
 
-- `controlId`, mục tiêu, rủi ro được giảm và framework/requirement tương ứng.
-- Phạm vi: application, environment, tenant hoặc nhóm tài nguyên.
-- Owner vận hành và người chịu trách nhiệm phê duyệt.
-- Loại kiểm soát: preventive, detective, corrective; manual hoặc automated.
-- Tần suất: theo request, theo sự kiện, định kỳ hoặc khi thay đổi.
-- Evidence source, schema/version, thời gian, nơi lưu, retention, quyền đọc.
-- Phép kiểm chứng, mẫu kiểm tra, mức độ bao phủ và quy trình xử lý exception.
+- `controlId`, objective, mitigated risk, and corresponding framework/requirement.
+- Scope: application, environment, tenant, or resource group.
+- Operational owner and accountable approver.
+- Control type: preventive, detective, corrective; manual or automated.
+- Frequency: per-request, event-driven, periodic, or on-change.
+- Evidence source, schema/version, timing, storage location, retention, read permissions.
+- Verification tests, sample checks, coverage, and exception-handling workflow.
 
-Ví dụ:
+Example:
 
-| Control ID | Mục tiêu | Bằng chứng thiết kế | Bằng chứng vận hành |
+| Control ID | Objective | Design evidence | Operating evidence |
 | --- | --- | --- | --- |
-| `AUTH-C01` | Chỉ cấp role có phê duyệt | Quy trình JML, SoD policy | Ticket + approval + role assignment event |
-| `AUTH-C02` | Thu hồi role trong thời hạn yêu cầu | Revocation policy, cache freshness | Revoke event, post-revoke deny test, timestamp |
-| `AUTH-C03` | Tenant/object isolation tại server | PEP/PDP design, RLS/DB scope | Cross-tenant test + runtime decision log |
-| `AUTH-C04` | Thay policy có review và rollback | Policy repository process | PR, CI checks, approver, revision deployed |
-| `AUTH-C05` | Quản lý quyền cao và break-glass | Privileged access runbook | Approval, TTL, session audit, post-use review |
-| `AUTH-C06` | Theo dõi hành động nhạy cảm | Event contract, audit retention | Decision event + committed action event |
-| `AUTH-C07` | CI/CD workload có quyền tối thiểu | OIDC trust/permission policy | Assume-role events, deploy target, revision |
-| `AUTH-C08` | Định kỳ rà soát quyền còn cần thiết | Review procedure | Population snapshot, reviewer decisions, remediation |
+| `AUTH-C01` | Grant roles only with approval | JML workflow, SoD policy | Ticket + approval + role assignment event |
+| `AUTH-C02` | Revoke roles within required window | Revocation policy, cache freshness | Revoke event, post-revoke deny test, timestamp |
+| `AUTH-C03` | Tenant/object isolation on server | PEP/PDP design, RLS/DB scope | Cross-tenant tests + runtime decision logs |
+| `AUTH-C04` | Policy changes reviewed with rollback | Policy repository process | PR, CI checks, approver, deployed revision |
+| `AUTH-C05` | Manage privileged access and break-glass | Privileged access runbook | Approval, TTL, session audit, post-use review |
+| `AUTH-C06` | Monitor sensitive actions | Event contract, audit retention | Decision event + committed action event |
+| `AUTH-C07` | Least-privilege CI/CD workloads | OIDC trust/permission policies | Assume-role events, deploy target, revision |
+| `AUTH-C08` | Periodic review of ongoing access need | Review procedure | Population snapshot, reviewer decisions, remediation |
 
-**Quy tắc cốt lõi:** mỗi control phải có **câu hỏi có thể bác bỏ**. Ví dụ `AUTH-C02`: “Trong kỳ đánh giá, có trường hợp membership đã bị revoked nhưng tài khoản vẫn thực hiện `document:update` sau ngưỡng được phép hay không?” Nếu không có cách kiểm thử hoặc đối chiếu dữ liệu, control objective còn mơ hồ.
+**Core rule:** every control must have a **falsifiable question**. For `AUTH-C02`: "During the assessment period, did any revoked membership still execute `document:update` past the permitted threshold?" If there is no way to test or reconcile data, the control objective remains vague.
 
-## 5. Xây chuỗi bằng chứng end-to-end
+## 5. Constructing an end-to-end evidence chain
 
-Mỗi bằng chứng cần được đặt vào đúng giai đoạn của vòng đời quyết định:
+Place each piece of evidence at the right stage of the decision lifecycle:
 
 ```mermaid
 flowchart TD
@@ -109,38 +109,38 @@ flowchart TD
     S --> I[Reviewer / auditor and findings]
 ```
 
-Cần ít nhất hai góc nhìn:
+At least two perspectives are required:
 
-1. **Control-plane evidence:** ai thay đổi chính sách, role mapping, quyền cloud, quyền DB, credential và cấu hình PEP.
-2. **Data-plane evidence:** request thực sự được xác thực, authorization engine trả gì, service đã chặn hay thực thi, tài nguyên thực thay đổi thế nào.
+1. **Control-plane evidence:** who modified policies, role mappings, cloud permissions, DB grants, credentials, and PEP configurations.
+2. **Data-plane evidence:** whether requests actually authenticated, what the authorization engine returned, whether the service blocked or executed, and how real resources changed.
 
-Ví dụ `role.assign` được phê duyệt trong ticket không chứng minh user được gán role **đúng**; phải có event áp dụng thành công và trạng thái quyền sau thay đổi. Ngược lại, thấy role xuất hiện trong DB không tự chứng minh đã có phê duyệt.
+For instance, an approved `role.assign` ticket does not prove the user received the **right** role; you need the successful provisioning event and post-change entitlement state. Conversely, seeing a role in the DB does not prove it was approved.
 
-## 6. Một quyết định quyền cần ghi những dữ kiện gì?
+## 6. What facts must an authorization decision record?
 
-Sự kiện authorization cần đủ để giải thích quyết định tại thời điểm phát sinh, nhưng không nên chứa toàn bộ token, dữ liệu cá nhân hoặc bí mật chính sách.
+Authorization events must explain the decision at the moment it occurred, without capturing full tokens, personal data, or policy secrets.
 
-| Trường | Vai trò trong bằng chứng | Lưu ý |
+| Field | Role in evidence | Note |
 | --- | --- | --- |
-| `eventId`, `requestId` | Định danh và tương quan | Không dùng như bằng chứng tự thân về tính toàn vẹn |
-| `timestamp`, nguồn thời gian | Xác định trình tự và thời điểm | Đồng bộ đồng hồ, có thể có sai lệch |
-| `subjectId` hoặc pseudonym | Chủ thể được xét quyền | Tránh công bố định danh rộng hơn cần |
-| `tenantId` | Phạm vi quyền | Lấy từ context tin cậy, không chỉ từ request body |
-| `action` | Quyền được kiểm tra | `document:read` khác `document:export` |
-| `resourceType`, `resourceId` | Đối tượng cụ thể | Đúng resource đã truy xuất tại server |
-| `resourceVersion`, attributes reference | Chứng minh ngữ cảnh ABAC | Không ghi dữ liệu nhạy cảm thô |
-| `policyRevision`, `grantsVersion` | Phiên bản rule/grant được dùng | Cần tra được snapshot tương ứng |
-| `decision`, `reasonCode` | Permit, Deny, NotApplicable, Indeterminate | Có ý nghĩa khác HTTP status |
-| `enforcementPoint` | Nơi quyết định được áp dụng | Cần bao phủ endpoint, bulk, worker |
-| `traceId`, `serviceVersion` | Tương quan giữa các service | Giúp phát hiện đường không gọi PEP |
+| `eventId`, `requestId` | Identification and correlation | Not self-proving integrity on their own |
+| `timestamp`, time source | Establish sequence and timing | Synchronized clocks; skew may exist |
+| `subjectId` or pseudonym | Evaluated principal | Avoid exposing broader identifiers than needed |
+| `tenantId` | Permission boundary | From trusted context, never solely request body |
+| `action` | Checked permission | `document:read` differs from `document:export` |
+| `resourceType`, `resourceId` | Specific object | Exact resource fetched on the server |
+| `resourceVersion`, attribute refs | Prove ABAC context | Never log raw sensitive data |
+| `policyRevision`, `grantsVersion` | Rule/grant versions evaluated | Must resolve to corresponding snapshots |
+| `decision`, `reasonCode` | Permit, Deny, NotApplicable, Indeterminate | Distinct meaning from HTTP status |
+| `enforcementPoint` | Where decision applied | Must cover endpoints, bulk, workers |
+| `traceId`, `serviceVersion` | Cross-service correlation | Helps spot paths skipping the PEP |
 
-**Cảnh báo quan trọng:** `decision=Permit` không chứng minh transaction đã commit. Phải có **action outcome** riêng: `committed`, `rolled_back`, `failed`, `queued` hoặc kết quả bất đồng bộ thực tế. Với HTTP `202 Accepted`, việc tạo job chưa chứng minh file export đã được tạo đúng phạm vi.
+**Critical warning:** `decision=Permit` does not prove a transaction committed. Record a separate **action outcome**: `committed`, `rolled_back`, `failed`, `queued`, or real async result. For HTTP `202 Accepted`, creating a job does not prove the export file stayed within scope.
 
-Ngược lại, `Deny` và `Indeterminate` có thể đều không thực hiện hành động nhưng nguyên nhân khác nhau. Nếu audit ghi chung “user thiếu quyền” cho cả PDP timeout, báo cáo compliance sẽ che giấu sự cố vận hành.
+Conversely, `Deny` and `Indeterminate` both halt actions for different reasons. Logging generic "user lacks permission" for a PDP timeout hides operational outages in compliance reports.
 
-## 7. Evidence cho quyền theo role, đối tượng và tenant
+## 7. Evidence for role, object, and tenant permissions
 
-Một hệ thống RBAC đa tenant có thể lưu:
+A multi-tenant RBAC system might record:
 
 ```text
 principal: user-17
@@ -155,31 +155,31 @@ policyRevision: authz-21
 decision: Permit
 ```
 
-Đây là quyết định được phép **theo ví dụ chính sách**, không có nghĩa user luôn được sửa mọi tài liệu tenant A. Để chứng minh thực thi đúng cần kết hợp:
+This is permitted **under the example policy**, which does not mean the user can update every tenant A document. Proving accurate enforcement requires combining:
 
-- Bản định nghĩa role/action được phê duyệt và phiên bản triển khai.
-- Bản ghi membership/grant đúng tenant và trạng thái tại thời điểm request.
-- Resource facts đáng tin cậy: `tenantId`, `ownerId`, `locked`, object grants, classification.
-- Decision log có `action/resource` cụ thể và event phản ánh việc PEP đã thi hành.
-- Kết quả server/DB hoặc event nghiệp vụ sau transaction.
-- Negative tests chứng minh editor ở A không sửa được tài liệu người khác, tài liệu khóa hoặc tài liệu B.
+- Approved role/action definitions and deployed versions.
+- Tenant-accurate membership/grant records and states at request time.
+- Trusted resource facts: `tenantId`, `ownerId`, `locked`, object grants, classification.
+- Decision logs showing specific `action/resource` and PEP enforcement events.
+- Server/DB outcomes or business events post-transaction.
+- Negative tests proving an editor in A cannot modify another owner's doc, locked docs, or tenant B docs.
 
-**Một bảng role matrix không đủ để chứng minh object-level authorization**, vì role có thể hợp lệ nhưng tài nguyên nằm ngoài quyền. Với BOLA/IDOR, cần chứng cứ từ service/database scope và test đánh đổi ID giữa các tenant.
+**A role matrix alone cannot prove object-level authorization**, as a role may be valid while the resource is out of bounds. For BOLA/IDOR, include evidence of service/database scoping and cross-tenant ID-swapping tests.
 
-## 8. Evidence vòng đời nhân sự: Joiner–Mover–Leaver
+## 8. Staff lifecycle evidence: Joiner–Mover–Leaver
 
-Quyền thay đổi theo việc vào tổ chức, chuyển bộ phận, tham gia dự án, nghỉ việc, thay tenant hoặc vai trò. Đây là **JML** (*Joiner–Mover–Leaver*).
+Permissions shift as people join, switch departments, join projects, depart, or change tenants or roles. This is **JML** (*Joiner–Mover–Leaver*).
 
-| Sự kiện | Dấu vết cần thu | Câu hỏi kiểm chứng |
+| Event | Trail to collect | Verification question |
 | --- | --- | --- |
-| Joiner | Identity record, yêu cầu, phê duyệt, role granted, ngày hiệu lực | Role có phù hợp chức năng và đúng người phê duyệt? |
-| Mover | Role trước/sau, owner mới, lý do đổi, thời điểm | Role cũ có được loại bỏ khi không còn cần? |
-| Leaver | Termination signal, session/grant revoke, thời điểm | Mọi quyền tương ứng được thu hồi trong mục tiêu thời gian? |
-| Tenant membership added | Tenant được phê duyệt, scope role, expiry | Có vô tình cấp quyền chéo tenant? |
-| Temporary grant | Start/end, ticket, người cấp, quyền hẹp | Grant có tự hết hạn và được kiểm tra lại? |
-| Privileged change | Role cấp cao, approval ngoài người yêu cầu, audit | Có separation of duties và phát hiện self-approval? |
+| Joiner | Identity record, request, approval, role granted, effective date | Do roles fit duties and have valid approvers? |
+| Mover | Before/after roles, new owner, reason, timestamp | Were unneeded old roles removed? |
+| Leaver | Termination signal, session/grant revocations, timestamps | Were all relevant rights revoked within target time? |
+| Tenant membership added | Approved tenant, role scope, expiry | Were cross-tenant rights accidentally granted? |
+| Temporary grant | Start/end, ticket, grantor, narrow scope | Did the grant auto-expire and get re-checked? |
+| Privileged change | High-privilege role, independent approval, audit | Was SoD enforced and self-approval prevented? |
 
-Một **chuỗi bằng chứng đầy đủ** cho cấp quyền có thể gồm:
+A **complete evidence chain** for a grant may look like:
 
 ```text
 requestId = AR-1042
@@ -187,27 +187,27 @@ requestId = AR-1042
   -> approverId / approvalTimestamp / decision
   -> identity + tenant + role + effective period
   -> provisioning task/run ID
-  -> role.assign event / DB authoritative state
+  -> role.assign event / authoritative DB state
   -> independent check or reconciliation result
 ```
 
-Nếu nguồn HR và IAM không đồng bộ, phải có cách phát hiện và xử lý sai lệch. Việc một ticket đã “Closed” không đủ chứng minh role đã được thu hồi; cần kiểm tra trạng thái tại nguồn quyền có hiệu lực và cửa sổ revocation.
+If HR and IAM fall out of sync, detect and handle mismatches. A "Closed" ticket does not prove a role was revoked; inspect authoritative entitlement state and the revocation window.
 
-## 9. Access review và recertification
+## 9. Access reviews and recertification
 
-Access review định kỳ cần người sở hữu ứng dụng/tài nguyên đánh giá liệu quyền đang cấp còn phù hợp hay không. Bằng chứng gồm **tổng thể được xem xét**, người review, kết quả và các remediation sau review.
+Periodic access reviews require application/resource owners to assess whether granted permissions remain appropriate. Evidence includes the **reviewed population**, reviewers, decisions, and post-review remediations.
 
-Một review package nên có:
+A review package should include:
 
-- Thời điểm chốt snapshot và hệ thống nguồn; nêu những tenant, group, service account và privileged role nằm trong phạm vi.
-- Danh sách toàn bộ entitlement/membership/grant trong kỳ, không chỉ các trường hợp “reviewed”.
-- Chính sách loại trừ, service accounts, quyền tạm thời, ngoại lệ và lý do.
-- Người review được chỉ định và tiêu chuẩn độc lập khi cần.
-- Từng quyết định `retain/revoke/modify`, dấu thời gian và minh chứng approval.
-- Yêu cầu remediation và bằng chứng áp dụng; đánh dấu việc chưa khép kín.
-- Đối chiếu **population count** ban đầu, số item đã review, số item chưa review và số đã sửa.
+- Snapshot timestamp and source systems; explicit listing of tenants, groups, service accounts, and privileged roles in scope.
+- Complete list of entitlements/memberships/grants in the period, not just "reviewed" rows.
+- Exclusion policies, service accounts, temporary rights, exceptions, and rationales.
+- Designated reviewers and independence criteria where required.
+- Individual `retain/revoke/modify` decisions, timestamps, and approval evidence.
+- Remediation requests and execution evidence; clearly flag open items.
+- Reconciliation of **initial population count**, reviewed items, unreviewed items, and remediated items.
 
-Ví dụ số liệu minh họa:
+Illustrative numbers example:
 
 ```text
 Scope: production, tenant-A/B, privileged and business roles
@@ -220,84 +220,84 @@ Revocations executed: 25
 Open remediations: 2
 ```
 
-Không được ghi “100% reviewed” khi còn 8 grant chưa được review, hoặc “all revoked” khi còn 2 remediation đang mở. Một report tốt **nêu ngoại lệ minh bạch** và thời hạn xử lý, thay vì làm đẹp số liệu.
+Never report "100% reviewed" when 8 grants went unreviewed, or "all revoked" while 2 remediations remain open. Good reports **disclose exceptions transparently** with remediation deadlines rather than polishing numbers.
 
-## 10. Privileged access, separation of duties và break-glass
+## 10. Privileged access, separation of duties, and break-glass
 
-Quyền cao như `tenant_admin`, `policy:edit`, `role:assign`, `audit:read`, cloud IAM admin, DB migration owner hoặc CI/CD deployer cần bằng chứng riêng vì hậu quả lớn.
+High-privilege rights such as `tenant_admin`, `policy:edit`, `role:assign`, `audit:read`, cloud IAM admin, DB migration owner, or CI/CD deployer require dedicated evidence due to high impact.
 
-| Kiểm soát | Bằng chứng cần có | Câu hỏi khó cần trả lời |
+| Control | Required evidence | Hard question to answer |
 | --- | --- | --- |
-| Privileged role assignment | Request, approval, principal, scope, TTL | Người yêu cầu có tự phê duyệt không? |
-| Separation of duties (SoD) | Ma trận các chức năng xung đột, deny/prevention event | Người tạo policy có tự deploy mà không review? |
-| Just-in-time access | Ticket/capability, thời gian bắt đầu/kết thúc | Quyền có hết hạn và bị thu hồi đúng không? |
-| Break-glass access | Incident, người phê duyệt, MFA, scope/TTL, hành động đã làm | Có hậu kiểm độc lập và revoke không? |
-| Database/cloud admin | IAM policy, SQL grant, access audit, role session | Có đường export snapshot vượt application policy? |
-| CI/CD runner identity | OIDC trust, workflow/ref, cloud assumed role, artifact digest | Job PR chưa tin cậy có thể nhận quyền production không? |
+| Privileged role assignment | Request, approval, principal, scope, TTL | Could the requester self-approve? |
+| Separation of duties (SoD) | Conflicting function matrix, deny/prevention events | Could a policy author self-deploy unreviewed? |
+| Just-in-time access | Ticket/capability, start/end timestamps | Did access expire and actually revoke? |
+| Break-glass access | Incident, approver, MFA, scope/TTL, actions taken | Was there independent post-review and revocation? |
+| Database/cloud admin | IAM policy, SQL grants, access audit, role sessions | Can snapshot exports bypass app policy? |
+| CI/CD runner identity | OIDC trust, workflow/ref, assumed cloud role, artifact digest | Could untrusted PR jobs gain production permissions? |
 
-Break-glass không có nghĩa `allow all` vô thời hạn. Chính sách khẩn cấp cần **được thiết kế trước**, có phạm vi, thời gian ngắn, chứng cứ lý do, thông báo và hậu kiểm. Trường hợp bất khả kháng không thể duyệt trước phải có cơ chế thay thế và phê duyệt sau được quy định rõ, không tự bịa ngoại lệ.
+Break-glass never means indefinite `allow all`. Emergency policies must be **pre-designed**, scoped, short-lived, justified, alerted, and post-reviewed. Unavoidable emergencies unable to obtain pre-approval must follow a clearly defined substitute and post-approval workflow, never ad-hoc invented exceptions.
 
-Nếu không có evidence việc thu hồi break-glass, kết luận “tài khoản quyền cao chỉ hoạt động tạm thời” chưa được chứng minh.
+Without revocation evidence for break-glass access, the claim "privileged accounts operate only temporarily" remains unproven.
 
-## 11. Bằng chứng thay đổi chính sách và triển khai
+## 11. Policy change and deployment evidence
 
-Một policy repository có thể dùng Git hoặc hệ thống versioned khác. Bằng chứng cho một thay đổi `document:update` nên liên kết:
+A policy repository may use Git or another versioned store. Evidence for a `document:update` change should link:
 
-1. **Change request:** yêu cầu nghiệp vụ, phân tích rủi ro, tác động tenant/role/action/resource.
-2. **Policy diff:** rule nào được thêm/sửa/xóa, explicit deny hay combining algorithm có đổi không.
-3. **Approval:** reviewer đúng thẩm quyền, phân tách với author khi quy trình yêu cầu.
-4. **CI checks:** schema lint, policy unit tests, negative matrix tests, scan rule quá rộng, định dạng policy.
+1. **Change request:** business driver, risk analysis, tenant/role/action/resource impact.
+2. **Policy diff:** rules added/modified/removed; whether explicit denies or combining algorithms changed.
+3. **Approval:** authorized reviewer, separated from author when required.
+4. **CI checks:** schema lint, policy unit tests, negative matrix tests, overly broad rule scans, policy formatting.
 5. **Deployment artifact:** hash/revision, environment, actor/runner identity, run ID, rollout time.
-6. **Runtime attestation:** instance/region/tenant áp dụng revision nào; phát hiện instance còn bản cũ.
-7. **Monitoring và rollback:** deny/allow shifts, error rate, rollback hoặc follow-up nếu bất thường.
+6. **Runtime attestation:** which instances/regions/tenants run which revision; detect stale nodes.
+7. **Monitoring and rollback:** deny/allow shifts, error rates, rollback or follow-up on anomalies.
 
-Ví dụ khi sửa policy cho phép `editor` sửa tài liệu được chia sẻ, không nên chỉ lưu “PR merged”. Cần test rằng `editor` **không** vì thế mà sửa tài liệu ngoài tenant hoặc tài liệu khóa. Một thay đổi `deny → permit` cần được đánh giá rủi ro nhiều hơn thay đổi chỉ cải tiến log.
+For example, when relaxing policy so `editor` can edit shared documents, do not store only "PR merged." Test that `editor` **still cannot** edit documents in another tenant or locked documents. A `deny → permit` change demands deeper risk scrutiny than a logging tweak.
 
-Với policy dùng cache, cần chứng minh revision và grant epoch có hiệu lực trong **độ trễ tối đa đã công bố**; một số instance vẫn dùng phiên bản cũ sau hạn là ngoại lệ cần ghi nhận.
+For cached policies, prove revisions and grant epochs take effect within the **published maximum latency**; instances running old versions past that window are reportable exceptions.
 
-## 12. Bằng chứng kiểm thử BOLA/IDOR, ABAC và tenant isolation
+## 12. Testing evidence for BOLA/IDOR, ABAC, and tenant isolation
 
-Đối với hệ thống nhiều tenant, kiểm soát quan trọng là **mọi đường tới tài nguyên đều kiểm tra object/tenant tại server**. Bằng chứng nên kết hợp design review và negative testing qua các đường truy cập thực tế.
+For multi-tenant systems, the critical control is that **every path to resources enforces object/tenant checks on the server**. Evidence should combine design review with negative testing across real access paths.
 
-| Test ID | Subject | Action | Resource/context | Kỳ vọng | Evidence outcome |
+| Test ID | Subject | Action | Resource/context | Expected | Evidence outcome |
 | --- | --- | --- | --- | --- | --- |
-| `AUTH-T01` | Editor A | `document:update` | Doc A, owner, unlocked | Permit | DB chỉ đổi doc A đó |
-| `AUTH-T02` | Editor A | `document:update` | Doc A, non-owner | Deny | 403, DB không đổi |
-| `AUTH-T03` | Admin A | `document:update` | Doc A, locked | Deny | DB không đổi |
-| `AUTH-T04` | Editor A | `document:read` | Doc B, ngoài tenant | Deny/che giấu | Không rò nội dung/metadata B |
-| `AUTH-T05` | Admin A | `document:delete` | Doc B | Deny/che giấu | Không có delete/event B |
-| `AUTH-T06` | Viewer A, editor B | `document:update` | Doc A | Deny | Không dùng role B |
-| `AUTH-T07` | Editor vừa revoke | `document:update` | Doc A, token còn hạn | Deny theo SLO revoke | Không đổi DB |
-| `AUTH-T08` | User bất kỳ | `document:export` | Dataset có Doc B | Deny/filter theo policy | File không chứa Doc B |
-| `AUTH-T09` | Editor A | Bulk update | Một doc allow + một doc deny | Atomic/partial theo contract | Item deny không bị đổi |
-| `AUTH-T10` | User bất kỳ | Update khi PDP timeout | Không có Permit hợp lệ | Fail closed | Không đổi DB, có lỗi dependency |
+| `AUTH-T01` | Editor A | `document:update` | Doc A, owner, unlocked | Permit | DB mutates only doc A |
+| `AUTH-T02` | Editor A | `document:update` | Doc A, non-owner | Deny | 403, DB unchanged |
+| `AUTH-T03` | Admin A | `document:update` | Doc A, locked | Deny | DB unchanged |
+| `AUTH-T04` | Editor A | `document:read` | Doc B, cross-tenant | Deny/conceal | No content/metadata leak of B |
+| `AUTH-T05` | Admin A | `document:delete` | Doc B | Deny/conceal | No B delete/event |
+| `AUTH-T06` | Viewer A, editor B | `document:update` | Doc A | Deny | Cannot reuse B role |
+| `AUTH-T07` | Recently revoked editor | `document:update` | Doc A, valid token | Deny per revoke SLO | DB unchanged |
+| `AUTH-T08` | Any user | `document:export` | Dataset containing Doc B | Deny/filter per policy | File excludes Doc B |
+| `AUTH-T09` | Editor A | Bulk update | One allowed doc + one denied doc | Atomic/partial per contract | Denied item unchanged |
+| `AUTH-T10` | Any user | Update during PDP timeout | No valid Permit | Fail closed | DB unchanged, dependency error |
 
-Khi lưu kết quả test, cần ghi **môi trường, thời điểm, policy revision, test code revision, fixture, endpoint/transport, request ID, kết quả thực tế và hậu điều kiện DB/file/job**. Chỉ ghi “10/10 passed” thiếu chi tiết không đủ để một bên độc lập hiểu kiểm soát đã thử gì.
+When storing test results, record **environment, timestamp, policy revision, test code revision, fixtures, endpoint/transport, request ID, actual result, and DB/file/job postconditions**. Recording only "10/10 passed" without details prevents an independent party from seeing what the control tested.
 
-Không đưa tài liệu khách hàng thật vào fixture. Dùng ID và marker giả để chứng minh test chéo tenant mà không tự tạo rủi ro rò rỉ trong hồ sơ compliance.
+Never put real customer documents in fixtures. Use synthetic IDs and markers to prove cross-tenant tests without introducing leakage risks into compliance records.
 
-## 13. Audit log không tự động là evidence đáng tin cậy
+## 13. Audit logs are not automatically trustworthy evidence
 
-Một audit log cần trải qua **kiểm tra nguồn gốc, tính đầy đủ, tính toàn vẹn, thời gian và khả năng liên kết**.
+An audit log must pass **provenance, completeness, integrity, timing, and traceability checks**.
 
-| Thuộc tính chất lượng | Câu hỏi kiểm tra | Kiểm soát minh họa |
+| Quality attribute | Verification question | Illustrative control |
 | --- | --- | --- |
-| **Provenance** | Event đến từ service/PEP thật hay script tùy ý? | Authenticated producer, signed agent/channel |
-| **Integrity** | Event có bị sửa/xóa sau khi ghi? | Write-once/immutable storage theo cấu hình, hash/signature, restricted admin |
-| **Completeness** | Có request/sự kiện nào không được ghi? | Sequence/gap checks, outbox/queue lag, reconciliation |
-| **Accuracy** | Actor/action/resource được gắn đúng không? | Schema validation, trusted request context |
-| **Time** | Timestamp có lệch hoặc bị ghi trễ? | Đồng bộ đồng hồ, event time và ingest time |
-| **Traceability** | Có nối được approval → grant → decision → outcome? | Correlation IDs, reference IDs, policy revision |
-| **Availability** | Có thể truy xuất hồ sơ đúng kỳ kiểm toán? | Retention, backup, indexing và access control |
-| **Confidentiality** | Evidence có lộ PII/token/secrets? | Data minimization, redaction, encryption, reviewer access |
+| **Provenance** | Did events come from real services/PEPs or arbitrary scripts? | Authenticated producers, signed agents/channels |
+| **Integrity** | Could events be edited/deleted after write? | Configured write-once/immutable storage, hashes/signatures, restricted admin |
+| **Completeness** | Were any requests/events dropped? | Sequence/gap checks, outbox/queue lag, reconciliation |
+| **Accuracy** | Were actor/action/resource labeled accurately? | Schema validation, trusted request context |
+| **Time** | Are timestamps skewed or delayed? | Clock sync, event time vs. ingest time |
+| **Traceability** | Can approval → grant → decision → outcome be linked? | Correlation IDs, reference IDs, policy revision |
+| **Availability** | Can records be retrieved for the audit period? | Retention, backups, indexing, and access control |
+| **Confidentiality** | Does evidence leak PII/tokens/secrets? | Data minimization, redaction, encryption, reviewer access |
 
-**Hash không tự tạo tính xác thực.** Một SHA-256 của file chứng minh file so với hash đã lưu **không khác**, nhưng nếu người tấn công sửa cả file và hash, vẫn không phát hiện. Cần một nơi lưu hash/manifest đáng tin cậy, chữ ký số hợp lệ, khả năng chống sửa/xóa hoặc cơ chế đối chiếu độc lập tùy mức bảo đảm.
+**A hash does not create authenticity on its own.** A file's SHA-256 proves the file matches the stored hash, yet if an attacker modifies both file and hash, tampering goes undetected. Store hashes/manifests in an independent integrity-protected store, use digital signatures, tamper/delete resistance, or independent reconciliation depending on required assurance.
 
-Tương tự, một “immutable bucket” cần được kiểm tra chính sách thực tế: quyền admin, retention lock, khả năng xóa, khóa mã hóa và các đường bypass có thể làm suy yếu giả định. Không kết luận bất biến chỉ từ tên cấu hình.
+Similarly, an "immutable bucket" must have its real configuration checked: admin rights, retention locks, deletion permissions, encryption keys, and bypass paths that could weaken assumptions. Never conclude immutability from a resource name alone.
 
-## 14. Thiết kế evidence record và package manifest
+## 14. Designing evidence records and package manifests
 
-Bằng chứng thường được chuẩn hóa thành **metadata record** và **artifact gốc**. Một metadata record minh họa:
+Evidence is commonly structured into **metadata records** and **raw artifacts**. An illustrative metadata record:
 
 ```json
 {
@@ -331,9 +331,9 @@ Bằng chứng thường được chuẩn hóa thành **metadata record** và **
 }
 ```
 
-Giá trị `sha256` ở trên là **placeholder, không phải digest hợp lệ**. Trước khi sử dụng, pipeline phải tính từ **đúng bytes của artifact** và lưu manifest ở nơi bảo vệ tính toàn vẹn.
+The `sha256` value above is a **placeholder, not a valid digest**. Before use, pipelines must hash the **exact bytes of the artifact** and store manifests in an integrity-protected location.
 
-Một evidence package có thể tổ chức như sau:
+An evidence package can be structured as:
 
 ```text
 audit-2026-q4/
@@ -364,29 +364,29 @@ audit-2026-q4/
     reviewer-signoffs.json
 ```
 
-Cấu trúc là minh họa; **không tạo các file này trong bài học**. Package phải ghi rõ nguồn hệ thống, cách thu thập, thời gian và phạm vi lọc. Một ảnh chụp màn hình có thể là artifact bổ trợ, nhưng không thay thế dữ liệu có thể đối chiếu với nguồn thẩm quyền.
+This layout is illustrative; **do not create these files in the lesson**. Packages must document source systems, collection methods, timeframes, and filter scopes. Screenshots can supplement artifacts, yet never replace data reconcilable against authoritative sources.
 
-## 15. Bảo vệ evidence: lưu giữ, phân quyền và quyền riêng tư
+## 15. Protecting evidence: Retention, access control, and privacy
 
-Hồ sơ compliance có thể chứa danh sách user, role đặc quyền, tài nguyên, request patterns, thông tin khách hàng và lịch sử hoạt động. Vì vậy **bằng chứng cũng là dữ liệu nhạy cảm**.
+Compliance records may expose user lists, privileged roles, resources, request patterns, customer info, and activity histories. Therefore **evidence itself is sensitive data**.
 
-Nguyên tắc bảo vệ:
+Protection principles:
 
-- **Data minimization:** chỉ thu trường cần chứng minh control objective; dùng pseudonym/mã tham chiếu khi không cần tên người dùng thật.
-- **Phân quyền người xem:** auditor chỉ xem evidence package trong phạm vi được giao; người vận hành không mặc nhiên được sửa bằng chứng sau khi kiểm tra.
-- **Encryption:** mã hóa khi truyền và lưu; quản lý KMS/secret, tránh đưa key/token vào package.
-- **Retention theo nghĩa vụ:** thời gian lưu tùy yêu cầu pháp lý, hợp đồng, policy và lịch audit áp dụng; không tự chọn một mốc cố định cho mọi tổ chức.
-- **Legal hold và deletion:** phải có cơ chế lưu khi có yêu cầu hợp lệ, xóa/anonymize khi hết nghĩa vụ và không còn căn cứ giữ.
-- **Chain of custody:** ai xuất, chuyển, mở, sửa hoặc phê duyệt package; phiên bản nào được gửi cho auditor.
-- **Segregation:** dữ liệu tenant A không tự xuất hiện trong gói được phép chia sẻ cho tenant B.
-- **Redaction có kiểm chứng:** che PII/secrets trên bản gửi bên ngoài, giữ mapping hoặc hồ sơ gốc ở kho kiểm soát nếu cần truy nguyên hợp lệ.
-- **Secure transfer:** không gửi artifact qua kênh không bảo vệ hoặc cấp URL công khai không giới hạn thời gian.
+- **Data minimization:** collect only fields needed to prove control objectives; use pseudonyms/reference IDs when real user names are unnecessary.
+- **Viewer authorization:** auditors view only evidence packages within their assigned scope; operators cannot arbitrarily edit evidence post-inspection.
+- **Encryption:** encrypt in transit and at rest; manage KMS/secrets properly and keep keys/tokens out of packages.
+- **Obligation-driven retention:** retention varies by legal, contractual, policy, and audit requirements; never pick one fixed number for every organization.
+- **Legal hold and deletion:** support preserving records under valid holds and deleting/anonymizing once obligations end with no legal basis to retain.
+- **Chain of custody:** track who exported, transferred, opened, edited, or approved the package, and which version went to auditors.
+- **Segregation:** tenant A data must never leak into packages shared with tenant B.
+- **Verifiable redaction:** redact PII/secrets in external copies while keeping mappings or originals in controlled storage if valid tracing is needed.
+- **Secure transfer:** never send artifacts over unprotected channels or unexpiring public URLs.
 
-Nếu có xung đột giữa một yêu cầu lưu hồ sơ và yêu cầu quyền riêng tư/xóa dữ liệu, phải đưa vào quy trình pháp chế và governance; không mặc định “audit cần” có nghĩa được giữ vô thời hạn.
+If retention obligations conflict with privacy/deletion requests, route through legal and governance workflows rather than assuming "audit needs it" permits indefinite storage.
 
-## 16. Evidence-as-code: tự động hóa nhưng phải kiểm tra tính đúng đắn
+## 16. Evidence-as-code: Automate, yet verify correctness
 
-**Evidence-as-code** là cách định nghĩa một số phép thu thập, kiểm tra và đóng gói bằng mã được quản lý phiên bản. Ví dụ trong pipeline hàng ngày/tuần:
+**Evidence-as-code** defines collection, validation, and packaging steps using version-controlled code—for example in daily/weekly pipelines:
 
 ```mermaid
 flowchart LR
@@ -400,11 +400,11 @@ flowchart LR
     E -->|Exceptions| I[Finding / remediation workflow]
 ```
 
-Phép thu thập có thể tự động hóa: export quyền hiện hành, lấy lịch sử role assignments, policy revisions, CI job attestations, audit event counts và test outcomes. Nhưng **không được để một script vừa tự sửa policy, vừa tuyên bố policy đúng, vừa tự ký xác nhận không có ngoại lệ**, khi chính sách yêu cầu review độc lập.
+Automation handles exporting current permissions, pulling role assignment histories, policy revisions, CI attestations, audit event counts, and test outcomes. However, **never let one script both alter policies, declare them valid, and self-sign zero exceptions** when policy mandates independent review.
 
-### 16.1. Ví dụ TypeScript: kiểm tra record và tạo manifest digest
+### 16.1. TypeScript example: Validating records and generating manifest digests
 
-Đây là ví dụ **kiểm tra metadata và tính toàn vẹn bytes ở mức đơn giản**. Không phải chứng nhận compliance, không thay thế xác minh producer, quyền, sự đầy đủ hoặc chữ ký bên ngoài.
+This example shows **simple metadata and byte-integrity checks**. It is not compliance certification and does not replace verifying producers, permissions, completeness, or external signatures.
 
 ```ts
 import { createHash } from "node:crypto";
@@ -488,146 +488,146 @@ export function makeEvidenceManifestEntry(input: {
   };
 }
 
-// Ví dụ sử dụng:
-// 1. Lấy events từ nguồn thẩm quyền, kiểm provenance.
-// 2. validateDecisionEvent(event) với từng record.
-// 3. Đóng gói bytes đã redact/serialize ổn định.
-// 4. Tạo manifest entry dựa trên ĐÚNG bytes đã lưu.
-// 5. Lưu artifact và manifest vào kho có kiểm soát toàn vẹn.
-// 6. Reviewer độc lập xác minh nguồn, phạm vi và exception.
+// Usage pattern:
+// 1. Fetch events from authoritative sources, verify provenance.
+// 2. Call validateDecisionEvent(event) on each record.
+// 3. Package deterministically serialized/redacted bytes.
+// 4. Create manifest entry from the EXACT stored bytes.
+// 5. Store artifact and manifest in an integrity-controlled store.
+// 6. Independent reviewer verifies source, scope, and exceptions.
 ```
 
-**Giới hạn của mã ví dụ:**
+**Limitations of the example code:**
 
-1. `validateDecisionEvent` chỉ kiểm trường bắt buộc và định dạng cơ bản; không kiểm nguồn event, policy hiệu lực, scope và việc action bị chặn thật hay chưa.
-2. Hàm tạo SHA-256 từ `artifactBytes`; digest chỉ có giá trị khi manifest/nguồn so sánh được bảo vệ độc lập, không tự xác nhận authenticity.
-3. Nếu artifact chứa PII, phải redaction/anonymization **trước** bước đóng gói cung cấp cho auditor, theo một quy trình có thể truy nguyên và phê duyệt.
-4. Bằng chứng được thu thập muộn có thể thiếu event do retention hoặc queue lag; pipeline phải báo **incomplete**, không ghi PASS chỉ vì những record tìm được đều hợp lệ.
-5. `timestamp` parse được không chứng minh đồng hồ nguồn đáng tin; cần theo dõi event time, ingestion time và sai lệch.
-6. Collector nên chạy bằng workload identity chỉ có quyền đọc tối thiểu, không phải cloud/database admin hoặc principal có quyền sửa nguồn.
+1. `validateDecisionEvent` checks only required fields and basic formatting; it does not check event provenance, active policy, scope, or whether actions were actually blocked.
+2. The function computes SHA-256 over `artifactBytes`; digests help only when the comparison manifest/source is independently protected and do not prove authenticity alone.
+3. If artifacts contain PII, redact/anonymize **before** packaging for auditors through a traceable, approved workflow.
+4. Late collection may miss events due to retention or queue lag; pipelines must report **incomplete**, never `PASS` simply because collected records look valid.
+5. A parseable `timestamp` does not guarantee source-clock accuracy; monitor event time, ingestion time, and clock skew.
+6. Collectors should run under workload identities with minimal read-only privileges, never cloud/database admins or principals permitted to edit sources.
 
-## 17. Kiểm chứng tính đầy đủ: population, sampling và reconciliation
+## 17. Verifying completeness: Population, sampling, and reconciliation
 
-Một số lỗi governance xuất phát từ việc chỉ kiểm những gì đã được log: nếu endpoint bị thiếu audit hoàn toàn, mọi event trong log vẫn có thể “đúng” mà phạm vi bao phủ sai.
+Many governance errors stem from checking only what was logged: if an endpoint missed auditing entirely, logged events all look "clean" while coverage is broken.
 
-**Population** là tổng thể sự kiện/đối tượng thuộc phạm vi và kỳ đánh giá. Ví dụ tất cả role assignment xảy ra từ ngày bắt đầu đến cuối kỳ, không chỉ những ticket đã đóng.
+**Population** is the full universe of events/objects within scope and period—for instance, all role assignments occurring between period start and end, not just closed tickets.
 
-Các bước:
+Steps:
 
-1. **Xác định nguồn thẩm quyền:** bảng grant history, identity provider event, application audit, deployment ledger, HR event hoặc sự kiện từ queue.
-2. **Chốt phạm vi và thời điểm:** production/staging, các tenant nào, policy revision nào, timezone và cut-off.
-3. **Lấy population độc lập:** ví dụ mọi thay đổi role từ database/identity audit, sau đó tìm ticket/approval tương ứng.
-4. **Reconcile:** tổng số record, ID trùng, thiếu, event đến muộn, retry, pending và các trường hợp không có matching approval.
-5. **Chọn mẫu có lý do:** risk-based, theo tần suất, loại role, môi trường, đặc quyền hoặc yêu cầu auditor.
-6. **Lưu phương pháp chọn mẫu:** seed/điều kiện chọn, list ID, tổng số và tiêu chí loại trừ để có thể tái tạo.
-7. **Không tổng quát hóa quá mức:** sample sạch không chứng minh tuyệt đối tất cả action đúng; trình bày giới hạn và kết quả.
+1. **Identify authoritative sources:** grant history tables, identity provider events, application audits, deployment ledgers, HR events, or queue events.
+2. **Lock scope and cutoff:** production/staging, which tenants, policy revisions, timezone, and cutoff timestamps.
+3. **Pull population independently:** e.g., every role change from the database/identity audit, then match corresponding tickets/approvals.
+4. **Reconcile:** total records, duplicate IDs, missing items, late events, retries, pending items, and unapproved cases.
+5. **Sample systematically:** risk-based, by frequency, role type, environment, privilege level, or auditor requirements.
+6. **Document sampling methodology:** seed/selection rules, ID list, totals, and exclusion criteria for reproducibility.
+7. **Avoid over-generalizing:** a clean sample does not prove every action everywhere succeeded; report limits alongside results.
 
-Ví dụ báo cáo đối chiếu:
+Example reconciliation report:
 
-| Chỉ số | Kết quả ví dụ |
+| Metric | Example result |
 | --- | ---: |
-| Role changes ở nguồn thẩm quyền | 1.240 |
-| Có ticket liên kết | 1.236 |
-| Thiếu ticket link | 4 |
-| Trong số có ticket, approval hợp lệ | 1.231 |
-| Approval không hợp lệ/chưa rõ | 5 |
-| Các ngoại lệ cần điều tra | 9 |
+| Role changes in authoritative source | 1,240 |
+| With linked ticket | 1,236 |
+| Missing ticket link | 4 |
+| Among ticketed, valid approval | 1,231 |
+| Invalid/unclear approval | 5 |
+| Exceptions requiring investigation | 9 |
 
-**Không được kết luận control PASS tuyệt đối khi còn 9 ngoại lệ chưa giải quyết.** Kết quả có thể là “đã thu bằng chứng; có các ngoại lệ mở” và kế hoạch xử lý theo mức độ rủi ro. Cần tránh double count khi một sự kiện nằm trong nhiều hạng mục; báo cáo rõ population và tiêu chí đếm.
+**Never conclude an unconditional PASS when 9 unresolved exceptions remain.** Report "evidence collected; open exceptions exist" along with risk-prioritized remediation plans. Avoid double-counting events across categories; clearly state population and counting rules.
 
-## 18. Thực hành audit review với dữ liệu nhiều tenant
+## 18. Conducting multi-tenant audit reviews
 
-Khi một auditor yêu cầu bằng chứng “tenant A không thể truy cập dữ liệu B” trong giai đoạn nhất định, không đủ chỉ gửi ảnh chụp một request trả `403`.
+When an auditor asks for evidence that "tenant A could not access tenant B data" over a given period, sending a single `403` screenshot is insufficient.
 
-Một evidence package cân bằng nên có:
+A balanced evidence package includes:
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| Threat model và mô tả boundary | Nêu tài sản, actor, tenant, API, queue, DB và đường phụ |
-| Role/ABAC/object policy + revision | Nêu chính sách dự kiến và các rule cấm |
-| Source code/review của PEP và repository scope | Chứng minh kiểm ở server, không chỉ UI |
-| CI integration test với fixture A/B | Chứng minh negative path qua detail/bulk/search/export |
-| Kết quả test và hậu điều kiện | DB/file/queue không đổi, không rò data |
-| Runtime policy version và deployment ledger | Chứng minh bản được test trùng bản đang chạy |
-| Access decision audit và monitoring | Bằng chứng thực thi và phát hiện sai lệch trong kỳ |
-| Incident/exception review | Nêu sự cố, outage, bypass và cách xử lý nếu có |
+| Threat model and boundary description | States assets, actors, tenants, APIs, queues, DBs, and side paths |
+| Role/ABAC/object policies + revisions | States intended rules and prohibited paths |
+| Source code/reviews of PEPs and repo scoping | Proves server-side enforcement, not UI-only |
+| CI integration tests with A/B fixtures | Proves negative paths across detail/bulk/search/export |
+| Test outcomes and postconditions | DB/files/queues unchanged, no data leak |
+| Runtime policy versions and deploy ledger | Proves tested versions match running versions |
+| Access decision audits and monitoring | Proves enforcement and anomaly detection in-period |
+| Incident/exception reviews | Discloses incidents, outages, bypasses, and handling if any |
 
-Để đánh giá thời kỳ dài, cần chứng minh **kiểm soát tồn tại và vận hành trong suốt khoảng thời gian liên quan**, không chỉ tại một lần thử. Nếu có deployment thay policy giữa kỳ, mẫu test và logs cần bao phủ các phiên bản có hiệu lực.
+For multi-month periods, prove controls **existed and operated throughout the relevant period**, not just at one test run. If mid-period deployments altered policies, test samples and logs must span active versions.
 
-Tránh đưa ID và nội dung thật của tenant B vào package được chia sẻ cho tenant A; dùng test marker giả hoặc reference được quản lý.
+Avoid putting real tenant B IDs or content into packages shared with tenant A; use synthetic test markers or controlled references.
 
-## 19. Xử lý finding, thiếu evidence và ngoại lệ
+## 19. Handling findings, missing evidence, and exceptions
 
-Không thể chứng minh một kiểm soát **không** có nghĩa chắc chắn kiểm soát đã thất bại. Ngược lại, việc kiểm soát được mô tả đẹp **không** có nghĩa nó đã vận hành đúng. Cần phân loại trung thực:
+Inability to prove a control **does not** automatically mean it failed. Conversely, beautifully written controls **do not** prove accurate operation. Categorize honestly:
 
-| Trạng thái | Ý nghĩa | Hành động |
+| Status | Meaning | Action |
 | --- | --- | --- |
-| **Verified effective** | Có bằng chứng hợp lệ trong phạm vi kiểm tra | Lưu và phê duyệt kết luận theo quy trình |
-| **Control failed** | Bằng chứng cho thấy vi phạm rõ | Khoanh vùng, khắc phục, xem xét tác động và retest |
-| **Insufficient evidence** | Không chứng minh được do thiếu/gãy dấu vết | Thu nguồn bổ sung; ghi giới hạn và risk |
-| **Exception approved** | Lệch chính sách có chấp thuận hợp lệ | Scope, owner, lý do, expiration, compensating controls |
-| **Remediation pending** | Đã ghi nhận, chưa sửa xong | Theo dõi SLA, owner, evidence sau sửa |
-| **Not applicable** | Control không thuộc phạm vi đã chứng minh | Ghi rõ tiêu chí exclusion được duyệt |
+| **Verified effective** | Valid evidence within tested scope | Store and approve conclusion per process |
+| **Control failed** | Evidence shows clear violation | Contain, remediate, assess impact, and retest |
+| **Insufficient evidence** | Cannot prove due to missing/broken trail | Gather alternate sources; document limits and risk |
+| **Exception approved** | Policy deviation with valid approval | Scope, owner, rationale, expiry, compensating controls |
+| **Remediation pending** | Recorded, fix in progress | Track SLA, owner, post-fix evidence |
+| **Not applicable** | Control outside proven scope | Document approved exclusion criteria |
 
-Ví dụ khi audit exporter mất log 6 giờ, đừng tạo event giả hoặc suy ra “mọi hoạt động đều bị chặn”. Cần xác định hệ thống nguồn còn dữ liệu nào để khôi phục bằng chứng, quan sát queue/outbox, đối chiếu DB và ghi rõ khoảng thời gian thiếu log. Bất kỳ kết luận vận hành nào trong khoảng trống phải nêu **độ tin cậy và giới hạn**.
+For example, when an audit exporter loses 6 hours of logs, never fabricate events or assume "all activity was blocked." Identify alternate authoritative sources to reconstruct evidence, inspect queues/outboxes, reconcile DB states, and explicitly document the log-gap window. Any operational conclusion covering that gap must state **confidence and limitations**.
 
-### 19.1. Root cause, owner và retest
+### 19.1. Root cause, owner, and retest
 
-Mỗi finding nên có:
+Each finding should include:
 
-- Mã, control ID, severity, hệ thống và tenant chịu ảnh hưởng.
-- Thời điểm phát hiện, phạm vi và tác động đã chứng minh.
-- Nguyên nhân gốc: policy sai, endpoint thiếu PEP, role scope sai, log pipeline mất dữ liệu…
-- Owner, hành động khắc phục và thời hạn thực tế.
-- Biện pháp giảm rủi ro tạm thời nếu cần.
-- Bằng chứng kết quả sửa và retest độc lập.
-- Phê duyệt đóng finding theo quy trình, không chỉ developer tự đánh dấu.
+- ID, control ID, severity, affected systems, and tenants.
+- Detection timestamp, scope, and proven impact.
+- Root cause: flawed policy, endpoint missing PEP, wrong role scope, dropped log pipeline, etc.
+- Owner, corrective action, and realistic deadline.
+- Interim risk-reduction measures if needed.
+- Fix results and independent retest evidence.
+- Formal closure approval per process, not merely a developer marking it done.
 
-## 20. Bài tập: chuẩn bị evidence package cho kỳ đánh giá
+## 20. Exercise: Preparing an audit evidence package
 
-Hệ thống giả lập `DocsGovernance` phục vụ tenant A/B. Chính sách:
+Hypothetical system `DocsGovernance` serves tenants A/B. Policies:
 
-- `viewer` được đọc tài liệu trong phạm vi được cấp, không được sửa.
-- `editor` được sửa tài liệu mình sở hữu, trong tenant có membership active và khi `locked=false`.
-- `tenant_admin` có thể quản lý membership tenant của mình, không được tự gán role global hoặc truy cập tenant khác.
-- Thao tác `report:export` yêu cầu grant riêng và recent MFA nếu policy chỉ định.
-- Mỗi thay đổi role phải có ticket và approver được ủy quyền.
-- Quyền tạm thời cần có expiry và bằng chứng thu hồi.
+- `viewer` reads granted documents, cannot edit.
+- `editor` updates documents they own in tenants with active membership when `locked=false`.
+- `tenant_admin` manages memberships in their own tenant, cannot self-grant global roles or access other tenants.
+- `report:export` requires a separate grant and recent MFA if specified by policy.
+- Every role change requires a ticket and authorized approver.
+- Temporary rights require expiry and revocation evidence.
 
-Trong một kỳ đánh giá có 480 role changes, 12 role revocations, ba policy revisions và một sự cố audit collector 2 giờ. Một nhân viên đã được chuyển từ editor A sang viewer A. Có thêm một CI job được cấp quyền deploy production bằng OIDC.
+During an assessment period, there were 480 role changes, 12 role revocations, three policy revisions, and a 2-hour audit collector outage. One employee moved from editor A to viewer A. A CI job was also granted production deployment access via OIDC.
 
-**Yêu cầu thực hành:**
+**Tasks:**
 
-1. Lập control inventory gồm ít nhất **6 control IDs**, mỗi control có objective, owner, frequency, evidence source, phép kiểm chứng và cách xử lý exception.
-2. Viết ma trận evidence cho role assignment, membership revocation, object/tenant authorization, policy changes, production deploy và break-glass.
-3. Mô tả cách lấy **population 480 role changes** độc lập, đối chiếu ticket/phê duyệt và tạo mẫu kiểm tra có thể tái lập.
-4. Thiết kế một record cho `document:update` với `subject/action/resource/context`, revision, decision và action outcome. Không đưa token hoặc dữ liệu khách hàng thật.
-5. Nêu bốn negative tests: editor A sửa tài liệu B, viewer A cập nhật tài liệu, admin A truy cập tenant B và export khi MFA không đạt. Với mỗi test, ghi hậu điều kiện.
-6. Thiết kế evidence manifest có digest, nguồn, thời điểm, phạm vi, schema/version và reviewer; giải thích vì sao một hash tự tạo không chứng minh nguồn đáng tin.
-7. Lập báo cáo **audit collector gap 2 giờ**: có/không có nguồn thay thế, population nào bị ảnh hưởng, mức độ chắc chắn của kết luận và remediation.
-8. Chọn cách tách evidence cho auditor ngoài tổ chức: ai được xem, field nào redact, retention, chain of custody và cách xử lý hồ sơ tenant khác.
-9. Mô tả điều kiện đóng finding nếu một trong 12 role revocations không đạt mục tiêu thời gian.
+1. Build a control inventory with at least **6 control IDs**, each with objective, owner, frequency, evidence source, verification test, and exception handling.
+2. Write an evidence matrix for role assignment, membership revocation, object/tenant authorization, policy changes, production deploys, and break-glass.
+3. Describe how to independently pull the **population of 480 role changes**, reconcile tickets/approvals, and build a reproducible test sample.
+4. Design a record for `document:update` with `subject/action/resource/context`, revisions, decision, and action outcome—excluding tokens or real customer data.
+5. Specify four negative tests: editor A editing B's doc, viewer A updating a doc, admin A accessing tenant B, and exporting without sufficient MFA. State postconditions for each.
+6. Design an evidence manifest with digests, sources, timestamps, scope, schema/version, and reviewer; explain why a self-generated hash does not prove a trusted source.
+7. Write a **2-hour audit collector gap** report: alternate sources available or not, affected population, confidence level of conclusions, and remediation.
+8. Select how to segregate evidence for external auditors: who may view, which fields to redact, retention, chain of custody, and handling other tenants' records.
+9. Describe closure criteria for a finding if one of the 12 role revocations missed its time target.
 
-**Tiêu chí đánh giá:** Bài làm phải phân biệt design vs operating evidence; ghi đúng tổng thể và khoảng thời gian; không biến thiếu evidence thành PASS; tách `Permit` khỏi commit; có owner/reviewer và bảo vệ chính evidence.
+**Evaluation criteria:** solutions must separate design vs. operating evidence; report exact populations and timeframes; never turn missing evidence into PASS; separate `Permit` from commit; include owners/reviewers; and protect the evidence itself.
 
-## 21. Checklist regulatory evidence cho authorization
+## 21. Regulatory evidence checklist for authorization
 
-Trước khi xác nhận một gói bằng chứng sẵn sàng được kiểm tra, xác minh:
+Before certifying an evidence package ready for inspection, verify:
 
-1. Có requirement/control objective rõ, framework và phiên bản/phạm vi được xác nhận bởi bên có thẩm quyền.
-2. Có control inventory với owner, tần suất, source và tiêu chí chứng minh cụ thể.
-3. Phân biệt bằng chứng **thiết kế** với bằng chứng **vận hành trong kỳ**, không dùng một screenshot thay cả hai.
-4. Có bản đồ **subject – action – resource – context**, RBAC/ABAC, object grants và tenant isolation.
-5. Có bằng chứng JML, role assignment/revocation, access review, approval, SoD và ngoại lệ quyền cao.
-6. Có policy revision, PR approval, test/deploy ledger, runtime version và dữ liệu sau rollback nếu xảy ra.
-7. Audit lưu decision/PEP riêng với **action outcome sau commit**, xử lý lỗi PDP và Deny đúng ý nghĩa.
-8. Có test BOLA/IDOR, field/tenant isolation, role stale, export/bulk, policy timeout và hậu điều kiện dữ liệu.
-9. Có cách lấy population độc lập, kiểm tra completeness, duplicate/gap, sampling và reconciliation.
-10. Có provenance, digest/manifest được bảo vệ, access control và quy trình chain of custody.
-11. Có data minimization, redaction, encryption, retention và quyền truy cập reviewer theo phạm vi.
-12. Có bằng chứng cloud IAM/database/CI workload khi chúng có thể truy cập dữ liệu hoặc thay policy.
-13. Không dùng một chỉ số “tests pass” hoặc “0 incidents” làm bằng chứng tuyệt đối cho mọi request.
-14. Có danh sách finding, exception, owner, hạn xử lý, biện pháp bù trừ và retest/closure evidence.
-15. Mọi kết luận nêu rõ **thời gian, môi trường, tenant, hệ thống, nguồn dữ liệu và giới hạn**.
+1. Clear requirements/control objectives, with frameworks and versions/scopes confirmed by an authorized party.
+2. Control inventory with owners, cadences, sources, and specific proof criteria.
+3. Distinction between **design** evidence and **in-period operating** evidence—never using one screenshot for both.
+4. Map of **subject – action – resource – context**, RBAC/ABAC, object grants, and tenant isolation.
+5. Evidence for JML, role assignments/revocations, access reviews, approvals, SoD, and privileged exceptions.
+6. Policy revisions, PR approvals, test/deploy ledgers, runtime versions, and post-rollback data if applicable.
+7. Audits storing decisions/PEPs separately from **post-commit action outcomes**, accurately representing PDP errors and Denies.
+8. Tests covering BOLA/IDOR, field/tenant isolation, stale roles, export/bulk, policy timeouts, and data postconditions.
+9. Independent population extraction, completeness/duplicate/gap checks, sampling, and reconciliation.
+10. Provenance, protected digests/manifests, access controls, and chain-of-custody workflows.
+11. Data minimization, redaction, encryption, retention, and scoped reviewer access.
+12. Evidence covering cloud IAM/database/CI workloads whenever they can access data or modify policies.
+13. Never using a single "tests pass" or "0 incidents" metric as absolute proof for all requests.
+14. List of findings, exceptions, owners, due dates, compensating controls, and retest/closure evidence.
+15. Every conclusion explicitly states **timeframe, environment, tenants, systems, data sources, and limitations**.
 
-**Điểm cốt lõi:** Regulatory evidence không phải hành động thu thập log để “điền vào checklist”. Đó là khả năng **truy nguyên, đối chiếu và kiểm chứng độc lập** rằng một quyền đã được yêu cầu, phê duyệt, áp dụng, sử dụng, kiểm tra và thu hồi theo chính sách; rằng PEP/PDP thực thi quyền trên đúng đối tượng/tenant; và rằng những ngoại lệ được phát hiện, xử lý và báo cáo trung thực.
+**Core takeaway:** Regulatory evidence is not collecting logs to "check off a box." It is the ability to **trace, reconcile, and independently verify** that a permission was requested, approved, applied, used, reviewed, and revoked per policy; that PEPs/PDPs enforced permissions on exact objects/tenants; and that exceptions were detected, remediated, and reported honestly.

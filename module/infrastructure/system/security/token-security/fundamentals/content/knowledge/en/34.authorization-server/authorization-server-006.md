@@ -1,148 +1,148 @@
-# Consent service trong OAuth 2.0 Authorization Server
+# Consent Service in an OAuth 2.0 Authorization Server
 
-## 1. Consent service giải quyết vấn đề gì?
+## 1. What Problem Does the Consent Service Solve?
 
-Khi người dùng đăng nhập vào một ứng dụng bằng OAuth 2.0/OpenID Connect (OIDC), có thể xuất hiện một màn hình hỏi: **“Bạn có đồng ý cho ứng dụng này xem hồ sơ và đọc danh sách tài liệu của bạn không?”**. Quyết định chấp thuận hoặc từ chối những quyền mà client yêu cầu chính là **authorization consent**.
+When a user logs into an application using OAuth 2.0/OpenID Connect (OIDC), a screen may appear asking: **"Do you allow this application to view your profile and read your document list?"**. The decision to approve or deny the permissions requested by the client is **authorization consent**.
 
-Trong một **Authorization Server**, consent service là thành phần **tra cứu, ghi nhận và xóa sự chấp thuận** của người dùng dành cho một client theo tập quyền/phạm vi đã được cấp. Nó giúp Authorization Server biết người dùng đã đồng ý điều gì ở các lần cấp quyền trước, từ đó quyết định có cần hỏi lại và có thể tiếp tục luồng ủy quyền trong phạm vi nào.
+In an **Authorization Server**, the consent service is the component that **looks up, records, and removes a user's approval** for a client across a set of granted permissions/scopes. It enables the Authorization Server to know what the user previously agreed to during earlier grants, deciding whether to prompt again and within what bounds the authorization flow may proceed.
 
-Bài này thuộc chương **Authorization server** của module **SECURITY_TOKEN_SECURITY_FUNDAMENTALS**. Kiến thức kết nối với mô hình tin cậy và vòng đời token bảo mật: Authorization Server cấp access token/refresh token; Resource Server xác thực JWT hoặc opaque access token, kiểm tra claims, scope và audience; consent service quản lý lựa chọn của người dùng nhưng **không thay thế** xác thực client, kiểm tra quyền, kiểm soát thời hạn token hay cơ chế thu hồi khi credential bị đánh cắp hoặc phát lại.
+This lesson belongs to the **Authorization server** chapter of the **SECURITY_TOKEN_SECURITY_FUNDAMENTALS** module. Its concepts connect to the trust model and secure token lifecycle: the Authorization Server issues access tokens/refresh tokens; the Resource Server validates JWT or opaque access tokens and checks claims, scope, and audience; the consent service manages user choices but **does not replace** client authentication, permission checks, token lifetime controls, or revocation mechanisms when credentials are stolen or replayed.
 
-**Bối cảnh triển khai:** các đoạn mã Java minh họa Spring Authorization Server trên Spring Security 6 và Spring Boot 3, với Authorization Code + PKCE. Một số extension point và chính sách hiển thị consent phụ thuộc phiên bản và tùy chỉnh của Authorization Server; luôn đối chiếu với dependency thực tế khi đưa vào dự án.
+**Implementation context:** the Java snippets illustrate Spring Authorization Server on Spring Security 6 and Spring Boot 3, using Authorization Code + PKCE. Some extension points and consent display policies depend on the specific version and customization of the Authorization Server; always verify against the actual dependencies in your project.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau khi học, bạn có thể:
+After studying this lesson, you will be able to:
 
-1. Phân biệt đăng nhập, client authorization, consent và token issuance.
-2. Mô tả điểm consent service tham gia luồng Authorization Code/OIDC.
-3. Hiểu bản ghi `OAuth2AuthorizationConsent`, khóa nhận dạng và các `GrantedAuthority` được lưu.
-4. Sử dụng `OAuth2AuthorizationConsentService`, `InMemoryOAuth2AuthorizationConsentService` và `JdbcOAuth2AuthorizationConsentService` đúng phạm vi.
-5. Thiết kế màn hình consent và API lưu quyết định có chống CSRF, chống tăng quyền và gắn với yêu cầu ủy quyền thực tế.
-6. Giải thích xóa consent khác với thu hồi access token/refresh token đang tồn tại như thế nào.
-7. Kiểm thử các trường hợp đồng ý một phần, bổ sung scope, từ chối, thu hồi và nhiều client/người dùng.
+1. Distinguish login, client authorization, consent, and token issuance.
+2. Describe where the consent service participates in the Authorization Code/OIDC flow.
+3. Understand the `OAuth2AuthorizationConsent` record, its identifying key, and stored `GrantedAuthority` instances.
+4. Use `OAuth2AuthorizationConsentService`, `InMemoryOAuth2AuthorizationConsentService`, and `JdbcOAuth2AuthorizationConsentService` within their proper scope.
+5. Design a consent screen and decision-saving API with CSRF protection, anti-privilege-escalation checks, and binding to the actual authorization request.
+6. Explain how removing consent differs from revoking existing access tokens/refresh tokens.
+7. Test scenarios covering partial consent, incremental scopes, denial, revocation, and multiple clients/users.
 
-## 2. Phân biệt bốn quyết định thường bị nhầm lẫn
+## 2. Distinguishing Four Easily Confused Decisions
 
-Hãy xét một người dùng muốn cho ứng dụng `photo-editor` được đọc và chỉnh sửa ảnh lưu tại `photos-api`.
+Consider a user who wants to allow the `photo-editor` application to read and edit photos stored at `photos-api`.
 
-| Khái niệm | Câu hỏi cần trả lời | Thành phần chịu trách nhiệm |
+| Concept | Question to Answer | Responsible Component |
 |---|---|---|
-| **Authentication** | Người đang thao tác là ai? Đã đăng nhập hợp lệ chưa? | Cơ chế đăng nhập/IdP của Authorization Server. |
-| **Client validation** | `photo-editor` có được đăng ký, dùng đúng redirect URI, grant type, PKCE và các scope cho phép không? | Registered client repository và chính sách Authorization Server. |
-| **Consent** | Chủ tài khoản có chấp thuận cho client nhận quyền đọc/chỉnh sửa theo yêu cầu này không? | Consent workflow và consent service. |
-| **Authorization tại API** | Access token này có hợp lệ, đúng audience/scope và được phép tác động lên ảnh cụ thể không? | Resource Server và business authorization. |
+| **Authentication** | Who is acting? Have they logged in validly? | Authorization Server's login/IdP mechanism. |
+| **Client validation** | Is `photo-editor` registered, using the right redirect URI, grant type, PKCE, and allowed scopes? | Registered client repository and Authorization Server policy. |
+| **Consent** | Does the account owner approve the client receiving read/edit permissions for this request? | Consent workflow and consent service. |
+| **Authorization at the API** | Is this access token valid, matching audience/scope, and permitted to act on a specific photo? | Resource Server and business authorization. |
 
-Người dùng **đăng nhập thành công** không có nghĩa họ đã đồng ý cho mọi client dùng dữ liệu. Người dùng **đồng ý** cũng không có nghĩa client được phép xin scope ngoài cấu hình, token được phát hành vĩnh viễn, hoặc Resource Server bỏ qua phân quyền theo đối tượng.
+A user **successfully logging in** does not mean they agreed to let every client access their data. A user **granting consent** also does not mean the client may request scopes outside its configuration, that tokens are issued forever, or that the Resource Server can skip object-level authorization.
 
-Consent là một **quyết định ủy quyền giữa người dùng và client**, không phải một dạng access token.
+Consent is an **authorization decision between a user and a client**, not a type of access token.
 
-### Ví dụ dễ hiểu
+### Simple Example
 
-Client được đăng ký với scopes `photos.read` và `photos.write`. Trong một request, client chỉ xin `photos.read`.
+A client is registered with scopes `photos.read` and `photos.write`. In one request, the client asks only for `photos.read`.
 
-- Nếu người dùng đồng ý `photos.read`, consent ghi nhận quyền đó.
-- Consent không tự động cho `photos.write` chỉ vì client được đăng ký hỗ trợ scope này.
-- Khi client xin thêm `photos.write` sau đó, chính sách Authorization Server có thể yêu cầu consent bổ sung.
-- Dù đã đồng ý `photos.read`, `photos-api` vẫn phải kiểm access token và quyền truy cập vào album/ảnh cụ thể.
+- If the user approves `photos.read`, consent records that permission.
+- Consent does not automatically grant `photos.write` simply because the client registration supports that scope.
+- When the client later asks for `photos.write` as well, Authorization Server policy may require additional consent.
+- Even after `photos.read` is approved, `photos-api` must still validate the access token and access permissions for the specific album/photo.
 
-Vì vậy, cần tách rõ **scope được đăng ký**, **scope được yêu cầu**, **scope được consent** và **scope thực sự được cấp trong token**. Bốn tập giá trị này có thể khác nhau.
+Therefore, clearly separate **registered scopes**, **requested scopes**, **consented scopes**, and **effective scopes issued in the token**. These four sets can differ.
 
-## 3. Consent nằm ở đâu trong Authorization Code flow?
+## 3. Where Does Consent Fit in the Authorization Code Flow?
 
-Luồng phổ biến là ứng dụng web hoặc mobile dùng Authorization Code + PKCE. Người dùng tương tác với Authorization Server qua trình duyệt; Authorization Server xác thực và có thể hiển thị màn hình consent trước khi phát authorization code.
+The common flow is a web or mobile application using Authorization Code + PKCE. The user interacts with the Authorization Server via a browser; the Authorization Server authenticates the user and may display a consent screen before issuing an authorization code.
 
 ~~~mermaid
 sequenceDiagram
-    actor U as Người dùng
+    actor U as User
     participant C as Client application
-    participant B as Trình duyệt
+    participant B as Browser
     participant AS as Authorization Server
     participant CS as Consent service
     participant RS as Resource Server
 
-    U->>C: Muốn kết nối tài khoản
-    C-->>B: Điều hướng tới /oauth2/authorize<br/>client_id, redirect_uri, scope, state, PKCE
+    U->>C: Wants to connect account
+    C-->>B: Redirect to /oauth2/authorize<br/>client_id, redirect_uri, scope, state, PKCE
     B->>AS: Authorization request
-    AS->>AS: Kiểm client, redirect_uri, scopes, PKCE
-    alt Người dùng chưa đăng nhập
-        AS-->>B: Yêu cầu đăng nhập
-        U->>B: Đăng nhập
-        B->>AS: Quay lại authorization request
+    AS->>AS: Validate client, redirect_uri, scopes, PKCE
+    alt User not logged in
+        AS-->>B: Prompt login
+        U->>B: Log in
+        B->>AS: Resume authorization request
     end
     AS->>CS: findById(registeredClientId, principalName)
-    CS-->>AS: Các quyền đã consent hoặc null
-    alt Cần consent
-        AS-->>B: Trang hiển thị scopes cần quyết định
-        U->>B: Chấp thuận hoặc từ chối
-        B->>AS: Gửi lựa chọn kèm state và CSRF protection
-        AS->>AS: Xác minh quyết định thuộc request hợp lệ
-        opt Người dùng chấp thuận
-            AS->>CS: save(consent cập nhật)
+    CS-->>AS: Previously consented authorities or null
+    alt Consent required
+        AS-->>B: Page showing scopes to decide
+        U->>B: Approve or deny
+        B->>AS: Submit choice with state and CSRF protection
+        AS->>AS: Verify decision belongs to valid request
+        opt User approves
+            AS->>CS: save(updated consent)
         end
     end
-    alt Yêu cầu được phê duyệt
-        AS-->>B: Redirect tới client với code và state
-        B->>C: Gửi code
+    alt Request approved
+        AS-->>B: Redirect to client with code and state
+        B->>C: Send code
         C->>AS: /oauth2/token + code_verifier
-        AS-->>C: Access token và token khác nếu phù hợp
-        C->>RS: Gọi API bằng access token
-        RS-->>C: Kiểm token, audience, scope, quyền đối tượng
-    else Người dùng từ chối
-        AS-->>B: Authorization error, thường access_denied
+        AS-->>C: Access token and other tokens if eligible
+        C->>RS: Call API with access token
+        RS-->>C: Validate token, audience, scope, object permissions
+    else User denies
+        AS-->>B: Authorization error, usually access_denied
     end
 ~~~
 
-**Các điểm mấu chốt trong luồng:**
+**Key points in the flow:**
 
-- Consent được thực hiện trong **authorization interaction**, thường trước khi authorization code được phát hành. Nó không diễn ra trong Resource Server mỗi lần nhận API request.
-- Consent service **không tự phát authorization code hoặc access token**. Authorization Server sử dụng kết quả consent trong toàn bộ pipeline cấp quyền.
-- Client phải tự kiểm tra `state` ở authorization response để ràng buộc response với phiên yêu cầu của mình. PKCE bảo vệ bước đổi code, còn redirect URI phải khớp cấu hình được phép.
-- Các chi tiết xử lý nếu người dùng đồng ý một phần hoặc từ chối phụ thuộc chính sách Authorization Server và semantics scope của client. Không được tự cấp scope mà người dùng chưa chấp thuận nếu chính sách yêu cầu consent.
+- Consent occurs during the **authorization interaction**, typically before the authorization code is issued. It does not happen inside the Resource Server on each API request.
+- The consent service **does not directly issue authorization codes or access tokens**. The Authorization Server uses the consent outcome within the overall authorization pipeline.
+- The client must verify `state` on the authorization response to bind the response to its request session. PKCE protects the code exchange, and the redirect URI must match allowed configuration.
+- Handling partial approval or denial depends on Authorization Server policy and client scope semantics. Scopes the user has not approved must never be granted automatically if policy requires consent.
 
-## 4. Mô hình dữ liệu: OAuth2AuthorizationConsent
+## 4. Data Model: OAuth2AuthorizationConsent
 
-Trong Spring Authorization Server, abstraction trung tâm là `OAuth2AuthorizationConsent`. Một consent liên kết **một registered client** với **một principal** và tập authorities đã được chấp thuận.
+In Spring Authorization Server, the central abstraction is `OAuth2AuthorizationConsent`. A consent record links **one registered client** to **one principal** and the set of approved authorities.
 
 ~~~text
 OAuth2AuthorizationConsent
-├── registeredClientId : ID nội bộ của RegisteredClient
-├── principalName      : định danh principal tại Authorization Server
-└── authorities        : tập GrantedAuthority được lưu
-                          ví dụ:
+├── registeredClientId : internal ID of RegisteredClient
+├── principalName      : principal identifier at the Authorization Server
+└── authorities        : set of stored GrantedAuthority instances
+                          e.g.:
                           SCOPE_photos.read
                           SCOPE_photos.write
 ~~~
 
-**Khóa định danh** thường là cặp `(registeredClientId, principalName)`.
+**The identifying key** is typically the pair `(registeredClientId, principalName)`.
 
-Cần phân biệt:
+Distinguish carefully:
 
-- `registeredClientId` là ID nội bộ của bản ghi `RegisteredClient`, không nhất thiết bằng chuỗi OAuth `client_id` công khai.
-- `principalName` là tên principal mà Authorization Server đang dùng; khi hệ thống có nhiều issuer, tenant hoặc identity provider, phải thiết kế để tên này phân biệt đúng chủ thể, tránh trùng tài khoản.
-- `authorities` lưu `GrantedAuthority` đã consent. Trong trường hợp scope thông dụng, giá trị thường được biểu diễn dưới dạng `SCOPE_photos.read`. Các dạng authority khác có thể xuất hiện khi ứng dụng tùy biến; phải xác định semantics trước khi đọc/ghi.
+- `registeredClientId` is the internal ID of the `RegisteredClient` record, not necessarily equal to the public OAuth `client_id` string.
+- `principalName` is the principal name used by the Authorization Server; when a system has multiple issuers, tenants, or identity providers, design this name to uniquely identify the subject and avoid account collisions.
+- `authorities` stores consented `GrantedAuthority` instances. For common scopes, values are typically represented as `SCOPE_photos.read`. Other authority forms may appear in custom applications; determine their semantics before reading/writing.
 
-Một bản ghi consent **không phải** thông tin đăng nhập, mật khẩu, khóa ký JWT, access token, refresh token hay trạng thái introspection. Cũng không có nghĩa tất cả các authority đã lưu đều được phát trong mọi token tiếp theo. Authorization Server vẫn phải áp dụng scope request, client registration, chính sách user và token issuance.
+A consent record **is not** login credentials, passwords, JWT signing keys, access tokens, refresh tokens, or introspection state. Nor does it mean all stored authorities are issued in every subsequent token. The Authorization Server must still apply the scope request, client registration, user policy, and token issuance rules.
 
-### Consent đã có không phải là quyền toàn cục
+### Existing Consent Is Not a Global Permission
 
-Giả sử:
+Suppose:
 
 ~~~text
 User: user-123
 Client: photo-editor (registeredClientId = rc-photo-9)
-Đã consent: [SCOPE_photos.read]
+Consented: [SCOPE_photos.read]
 
-Request mới: scope=photos.read photos.write
+New request: scope=photos.read photos.write
 ~~~
 
-`photos.read` có thể đã được chấp thuận trước đó, nhưng `photos.write` là scope mới cần quyết định theo chính sách. Không được suy rằng người dùng đã đồng ý mọi scope của `photo-editor` vì đã từng bấm “Đồng ý” một lần.
+`photos.read` may have been approved previously, but `photos.write` is a new scope requiring a policy decision. Never assume a user agreed to all scopes of `photo-editor` merely because they clicked "Allow" once.
 
-Nếu người dùng A đã đồng ý, quyền đó cũng không được áp dụng cho người dùng B. Nếu client X được chấp thuận, quyền đó không chuyển sang client Y.
+If user A has consented, that permission does not apply to user B. If client X was approved, that permission does not transfer to client Y.
 
-## 5. OAuth2AuthorizationConsentService có giao diện nào?
+## 5. What Interface Does OAuth2AuthorizationConsentService Expose?
 
-Spring Authorization Server cung cấp giao diện `OAuth2AuthorizationConsentService` với ba hoạt động chính:
+Spring Authorization Server provides the `OAuth2AuthorizationConsentService` interface with three core operations:
 
 ~~~java
 public interface OAuth2AuthorizationConsentService {
@@ -155,29 +155,29 @@ public interface OAuth2AuthorizationConsentService {
 }
 ~~~
 
-Đây là **hình thức rút gọn để minh họa contract**; mã nguồn thư viện thực tế có thể kèm chú thích nullability/Javadoc.
+This is a **simplified form to illustrate the contract**; actual library source code may include nullability annotations and Javadoc.
 
-| Method | Vai trò | Điểm cần lưu ý |
+| Method | Role | Key Considerations |
 |---|---|---|
-| `findById` | Tra cứu consent theo ID registered client và principal. | Trả `null` nếu không tồn tại; cần nhất quán cách nhận dạng principal. |
-| `save` | Tạo hoặc cập nhật quyền đã consent. | Chỉ gọi trong luồng/điểm nghiệp vụ đã kiểm chứng lựa chọn của người dùng. |
-| `remove` | Xóa consent đã lưu. | Không mặc nhiên thu hồi mọi token đã phát hành trước đó. |
+| `findById` | Looks up consent by registered client ID and principal. | Returns `null` if absent; requires consistent principal identification. |
+| `save` | Creates or updates consented permissions. | Only invoke in flows/handlers that have verified the user's choice. |
+| `remove` | Deletes saved consent. | Does not automatically revoke previously issued tokens. |
 
-Consent service là **lớp lưu trữ/truy xuất quyết định**, không tự bảo đảm rằng request consent hợp lệ. Kiểm tra request, quyền được yêu cầu, client và người dùng phải được thực hiện bởi Authorization Server và logic xung quanh.
+The consent service is a **storage/retrieval layer for decisions**, and does not by itself guarantee that a consent request is valid. Request validation, requested permissions, client, and user checks must be enforced by the Authorization Server and surrounding logic.
 
-### Không nhầm các service trong Spring Authorization Server
+### Do Not Confuse Services in Spring Authorization Server
 
-| Thành phần | Dữ liệu quản lý |
+| Component | Managed Data |
 |---|---|
-| `RegisteredClientRepository` | Client đã đăng ký: `client_id`, redirect URI, grant type, scope và chính sách client. |
-| `OAuth2AuthorizationConsentService` | Những authorities/scope người dùng đã consent cho client. |
-| `OAuth2AuthorizationService` | Các authorization cùng trạng thái và token thuộc vòng đời cấp quyền. |
-| `OAuth2TokenGenerator` và token customization | Tạo biểu diễn token và một số claims theo chính sách. |
-| Resource Server | Kiểm tra access token trước khi cho gọi API. |
+| `RegisteredClientRepository` | Registered clients: `client_id`, redirect URIs, grant types, scopes, and client policies. |
+| `OAuth2AuthorizationConsentService` | Authorities/scopes a user has consented to for a client. |
+| `OAuth2AuthorizationService` | Authorizations along with their states and tokens across the grant lifecycle. |
+| `OAuth2TokenGenerator` and token customization | Generates token representations and select claims per policy. |
+| Resource Server | Validates access tokens before allowing API calls. |
 
-Ví dụ: xóa một bản ghi consent bằng `remove` không đồng nghĩa record trong `OAuth2AuthorizationService` hay refresh token của client tự biến mất.
+For example: deleting a consent record with `remove` does not mean records in `OAuth2AuthorizationService` or the client's refresh tokens automatically vanish.
 
-## 6. Hai cách triển khai sẵn có: in-memory và JDBC
+## 6. Two Built-In Implementations: In-Memory and JDBC
 
 ### 6.1. InMemoryOAuth2AuthorizationConsentService
 
@@ -188,9 +188,9 @@ OAuth2AuthorizationConsentService authorizationConsentService() {
 }
 ~~~
 
-Mẫu này thuận tiện trong ví dụ, local development hoặc thử nghiệm. Dữ liệu nằm trong bộ nhớ tiến trình: khởi động lại có thể mất consent; nhiều instance Authorization Server cũng không tự chia sẻ trạng thái.
+This pattern is convenient for examples, local development, or testing. Data lives in process memory: restarts lose consent; multiple Authorization Server instances do not share state automatically.
 
-Với hệ thống production cần consent bền vững hoặc nhiều replica, chọn kho dữ liệu được chia sẻ và cơ chế vận hành phù hợp.
+For production systems requiring durable consent or multiple replicas, choose a shared datastore and appropriate operational mechanisms.
 
 ### 6.2. JdbcOAuth2AuthorizationConsentService
 
@@ -204,35 +204,35 @@ OAuth2AuthorizationConsentService authorizationConsentService(
 }
 ~~~
 
-Cách này lưu consent vào database qua JDBC. Cần tạo **schema tương thích với đúng phiên bản Spring Authorization Server đang sử dụng**; việc chỉ khai báo bean không tự tạo bảng hoặc cấu hình migration.
+This stores consent in a database via JDBC. You must create a **schema compatible with the exact Spring Authorization Server version in use**; declaring the bean alone does not create tables or configure migrations.
 
-Một sơ đồ mang tính khái niệm cho dữ liệu:
+A conceptual view of the data:
 
 ~~~text
 oauth2_authorization_consent
 ---------------------------------------------
-registered_client_id  (khóa chính thành phần)
-principal_name        (khóa chính thành phần)
-authorities           (các authorities được serialize)
+registered_client_id  (composite primary key)
+principal_name        (composite primary key)
+authorities           (serialized authorities)
 ---------------------------------------------
 Unique(registered_client_id, principal_name)
 ~~~
 
-Trong triển khai JDBC mặc định, mẫu bảng thường sử dụng những tên cột như trên; kiểu dữ liệu và định dạng authorities phải tuân theo schema/mapping đi kèm thư viện. Nếu dùng SQL/JPA triển khai riêng, đừng giả định có thể lưu JSON tùy ý rồi vẫn dùng JDBC mapper mặc định.
+In the default JDBC implementation, the table schema typically uses column names like those above; data types and authority formatting must follow the schema/mapper shipped with the library. If building a custom SQL/JPA implementation, do not assume you can store arbitrary JSON and still use the default JDBC mapper.
 
-**Yêu cầu vận hành:**
+**Operational requirements:**
 
-- Đảm bảo database migration chạy trước khi Authorization Server phục vụ traffic.
-- Quy định backup, retention, xóa dữ liệu theo yêu cầu quyền riêng tư, và quyền truy cập của tài khoản database.
-- Với nhiều instance, dùng shared database và xử lý cập nhật đồng thời; tránh mất quyền mới cấp do hai request ghi đè.
-- Cân nhắc audit event **ai cấp quyền cho client nào, scope nào, lúc nào**, nhưng giới hạn dữ liệu và thời gian lưu theo chính sách.
-- Không log token, mật khẩu hoặc thông tin nhạy cảm vào audit consent; sử dụng ID/correlation ID có kiểm soát.
+- Ensure database migrations run before the Authorization Server serves traffic.
+- Define backups, retention, data deletion per privacy requirements, and least-privilege database account permissions.
+- With multiple instances, use a shared database and handle concurrent updates; avoid losing newly granted permissions when two requests overwrite each other.
+- Consider audit events for **who granted which client which scopes and when**, while bounding data and retention per policy.
+- Never log tokens, passwords, or sensitive data into consent audits; use controlled IDs/correlation IDs.
 
-## 7. Cấu hình client yêu cầu consent
+## 7. Configuring a Client to Require Consent
 
-Trong Spring Authorization Server, `ClientSettings.requireAuthorizationConsent` thể hiện chính sách client có yêu cầu sự chấp thuận của người dùng khi đi qua authorization flow hay không.
+In Spring Authorization Server, `ClientSettings.requireAuthorizationConsent` expresses whether the client policy requires user approval during the authorization flow.
 
-Ví dụ tạo một confidential client từ cấu hình tin cậy:
+Example creating a confidential client from trusted configuration:
 
 ~~~java
 RegisteredClient photoClient = RegisteredClient
@@ -252,83 +252,83 @@ RegisteredClient photoClient = RegisteredClient
     .build();
 ~~~
 
-`passwordEncoder`, `secretFromSecretManager` là những giá trị được cung cấp từ cấu hình bảo mật của hệ thống; code trên minh họa cấu hình client, chưa bao gồm bean/service lưu client. Confidential client phải bảo vệ secret ở backend, không nhúng secret vào JavaScript/browser.
+`passwordEncoder` and `secretFromSecretManager` are values supplied by the system's security configuration; the code above illustrates client configuration and does not include beans/services storing the client. Confidential clients must protect secrets on the backend and never embed secrets in JavaScript/browsers.
 
-Với **public client** (SPA/native) không giữ được secret, dùng phương thức xác thực client phù hợp (ví dụ `ClientAuthenticationMethod.NONE`), cấu hình **Authorization Code + PKCE** đúng cách và áp dụng chính sách refresh token an toàn. Không dùng giả định rằng consent hoặc client ID là thay thế cho PKCE.
+For a **public client** (SPA/native) unable to hold a secret, use the appropriate client authentication method (e.g., `ClientAuthenticationMethod.NONE`), configure **Authorization Code + PKCE** properly, and enforce a secure refresh token policy. Never assume consent or a client ID substitutes for PKCE.
 
-**`requireAuthorizationConsent(true)` không có nghĩa hiển thị consent screen ở mọi request, bất kể lịch sử**: quyết định hiển thị thực tế còn xét những scope đã consent, scope mới, yêu cầu OIDC liên quan và các chính sách tùy chỉnh. Với ứng dụng nội bộ first-party, có thể có chính sách không hiện màn hình consent; đó là quyết định về trust/user experience cần được phê duyệt rõ, không phải cơ chế tự tăng quyền.
+**`requireAuthorizationConsent(true)` does not mean showing the consent screen on every request regardless of history**: actual display logic also considers previously consented scopes, new scopes, related OIDC parameters, and custom policies. First-party internal apps may have a policy skipping the consent screen; that is a trust/UX decision requiring explicit approval, not a privilege-escalation mechanism.
 
-### Quy tắc tối thiểu trước khi ghi consent
+### Minimum Rules Before Recording Consent
 
-Authorization Server cần xác minh:
+The Authorization Server must verify:
 
-1. Principal đang đăng nhập và đủ điều kiện grant các quyền đang xét.
-2. Client thực sự tồn tại, `client_id` hợp lệ, redirect URI/grant type/PKCE thỏa điều kiện.
-3. Các scope client yêu cầu nằm trong tập scope mà client **được đăng ký**; loại bỏ hoặc từ chối scope không được cấp phép theo policy.
-4. Mỗi scope trên form phải thuộc authorization request hiện tại, và giá trị người dùng chọn là một phần của request đó.
-5. Yêu cầu xác nhận được ràng buộc với authorization interaction hiện tại; có chống CSRF và chống sửa dữ liệu form.
-6. Consent đã lưu chỉ phản ánh những quyền người dùng **thực sự đồng ý**.
+1. The principal is logged in and eligible to grant the permissions under consideration.
+2. The client actually exists, `client_id` is valid, and redirect URI/grant type/PKCE conditions are met.
+3. Requested scopes lie within the client's **registered** scopes; filter out or reject unauthorized scopes per policy.
+4. Every scope on the form belongs to the current authorization request, and the user's selected values are a subset of that request.
+5. The confirmation request is bound to the current authorization interaction; CSRF and form tampering protections are active.
+6. Saved consent reflects only the permissions the user **actually approved**.
 
-Không được quyết định cấp token dựa đơn thuần trên việc trình duyệt gửi `approved=true` hay tự gửi một danh sách scope chưa được kiểm tra.
+Never decide to issue tokens solely because the browser submitted `approved=true` or an unvalidated scope list.
 
-## 8. Thiết kế màn hình consent có thể hiểu và an toàn
+## 8. Designing an Understandable and Secure Consent Screen
 
-Một màn hình consent tốt phải cho người dùng biết **ứng dụng nào đang xin quyền gì**, trong ngữ cảnh tài khoản nào, và hệ quả của việc đồng ý.
+A good consent screen must tell the user **which application is requesting what permissions**, under which account context, and the consequence of agreeing.
 
-Ví dụ thông điệp:
+Example prompt:
 
 ~~~text
-Ứng dụng: Photo Editor
-Đang yêu cầu truy cập tài khoản ảnh của bạn:
+Application: Photo Editor
+Is requesting access to your photo account:
 
-[✓] Đọc danh sách và nội dung ảnh          (photos.read)
-[ ] Tạo, sửa và xóa ảnh                     (photos.write)
+[✓] Read photo list and contents            (photos.read)
+[ ] Create, edit, and delete photos         (photos.write)
 
-[Cho phép những quyền đã chọn]   [Từ chối]
+[Allow selected permissions]   [Deny]
 ~~~
 
-Trên giao diện thật, nên dùng mô tả scope thân thiện, nhưng phạm vi quyền thực tế vẫn phải dựa vào mã scope chuẩn hóa ở Authorization Server, không dựa vào bản dịch UI.
+In real UIs, use user-friendly scope descriptions, while actual permission enforcement must rely on standardized scope identifiers at the Authorization Server rather than UI translations.
 
-### Thông tin nào được tin cậy?
+### What Information Can Be Trusted?
 
-- Tên/logo/client metadata nên lấy từ **registered client** đã kiểm soát và escape/sanitize khi hiển thị; không tin tên ứng dụng lấy trực tiếp từ query string tùy ý.
-- Danh sách scope hiển thị đến từ authorization request đã được server kiểm tra với registered scopes.
-- Identity đang đăng nhập lấy từ server-side authenticated principal; không lấy từ hidden field do client điền.
-- `state` do client tạo giúp client đối chiếu authorization response; nó **không thay thế CSRF protection** cho form consent do Authorization Server xử lý.
-- Form cần chống clickjacking, XSS, CSRF và ràng buộc quyết định với authorization request còn hiệu lực.
-- Nội dung hiển thị chính xác quyền nguy hiểm: `write`, `delete`, `offline_access` hoặc quyền dữ liệu nhạy cảm cần được mô tả minh bạch.
+- Application name/logo/client metadata should come from the controlled **registered client** and be escaped/sanitized when rendered; never trust an application name taken directly from an arbitrary query string.
+- The displayed scope list comes from the authorization request already validated on the server against registered scopes.
+- The logged-in identity comes from the server-side authenticated principal; never take it from a client-populated hidden field.
+- Client-generated `state` helps the client correlate the authorization response; it **does not replace CSRF protection** for the consent form handled by the Authorization Server.
+- The form must defend against clickjacking, XSS, CSRF, and bind decisions to an active authorization request.
+- Clearly display dangerous permissions: `write`, `delete`, `offline_access`, or sensitive data access must be described transparently.
 
-Không nên đưa access token, refresh token, client secret, mã authorization code hoặc khóa ký vào URL của trang consent hay hidden input form.
+Never place access tokens, refresh tokens, client secrets, authorization codes, or signing keys in the consent page URL or hidden form inputs.
 
-### Đồng ý một phần và từ chối
+### Partial Consent and Denial
 
-Nếu hệ thống hỗ trợ **partial consent**, người dùng có thể chỉ đồng ý `photos.read` trong số các scope đang yêu cầu. Authorization Server phải bảo đảm consent và token cuối cùng phản ánh đúng tập đã được phê duyệt theo policy, đồng thời thông báo tập scope thực sự được cấp nếu cần. Một client có thể không sử dụng được chức năng nào đó nếu thiếu scope cần thiết.
+If the system supports **partial consent**, a user might approve only `photos.read` among the requested scopes. The Authorization Server must ensure the final consent and token reflect only the approved subset per policy, and communicate the actually granted scopes if needed. A client may be unable to perform certain features if it lacks required scopes.
 
-Khi người dùng chọn **Từ chối**, Authorization Server thường trả authorization error như `access_denied` cho client qua redirect URI đã được kiểm tra. Không lưu thêm quyền mới vì người dùng đã từ chối, và không cấp code/token cho phạm vi bị từ chối.
+When the user selects **Deny**, the Authorization Server typically returns an authorization error such as `access_denied` to the client via the validated redirect URI. Do not save new permissions after user denial, and do not issue codes/tokens for denied scopes.
 
-Một số scope hoặc giao thức có yêu cầu bổ sung (đặc biệt OIDC); không triển khai việc bỏ chọn tùy tiện nếu chính sách hoặc đặc tả giao thức quy định xử lý khác.
+Some scopes or protocols have additional requirements (especially OIDC); do not implement arbitrary scope deselection if policy or protocol specifications dictate otherwise.
 
-## 9. Đọc và cập nhật consent bằng API Java
+## 9. Reading and Updating Consent via the Java API
 
-Ví dụ sau minh họa cách làm việc với consent service **sau khi** Authorization Server đã chứng thực người dùng, xác minh client/request và ghi nhận quyết định đồng ý hợp lệ:
+The following example illustrates working with the consent service **after** the Authorization Server has authenticated the user, verified the client/request, and captured a valid approval decision:
 
 ~~~java
 String registeredClientId = registeredClient.getId();
 String principalName = authenticatedUser.getName();
 
-// Đọc quyền trước đó, nếu có.
+// Read previous permissions, if any.
 OAuth2AuthorizationConsent existing =
     consentService.findById(registeredClientId, principalName);
 
-// Giữ các quyền cũ khi chính sách cho phép tích lũy consent.
+// Retain existing permissions when policy allows cumulative consent.
 OAuth2AuthorizationConsent.Builder builder =
     existing != null
         ? OAuth2AuthorizationConsent.from(existing)
         : OAuth2AuthorizationConsent.withId(
             registeredClientId, principalName);
 
-// Đây phải là kết quả đã kiểm tra từ chính authorization request
-// và quyết định của người dùng, không phải scope lấy thẳng từ input.
+// This must be the validated result of the actual authorization request
+// and user decision, not raw scopes from user input.
 Set<String> approvedScopes = validatedUserApprovedScopes;
 
 for (String scope : approvedScopes) {
@@ -338,11 +338,11 @@ for (String scope : approvedScopes) {
 consentService.save(builder.build());
 ~~~
 
-Các biến `registeredClient`, `authenticatedUser`, `consentService` và `validatedUserApprovedScopes` đại diện các đối tượng đã có từ pipeline đáng tin cậy. Không sao chép đoạn mã này vào một endpoint công khai cho phép client tự ghi consent; như vậy client có thể tự cấp quyền cho chính mình.
+`registeredClient`, `authenticatedUser`, `consentService`, and `validatedUserApprovedScopes` represent objects obtained from a trusted pipeline. Never copy this snippet into a public endpoint allowing clients to write consent themselves; otherwise a client could grant itself permissions.
 
-**Lưu ý về semantics:** code trên minh họa kiểu **cộng dồn scope được đồng ý**. Nó không phù hợp nếu thao tác người dùng là **gỡ bỏ** một quyền đã có, hoặc nếu consent chỉ có hiệu lực cho một lần sử dụng. Trong trường hợp đổi hoặc rút bớt quyền, phải xây dựng tập authorities mới theo policy, lưu đúng kết quả và đồng bộ xử lý các authorization/token hiện hữu khi cần.
+**Note on semantics:** the code above illustrates **accumulating approved scopes**. It is unsuitable if the user action is **removing** an existing permission, or if consent is single-use. When modifying or revoking permissions, construct the new set of authorities per policy, save the exact result, and coordinate handling of existing authorizations/tokens when needed.
 
-### Ví dụ khi cần xóa bản ghi consent
+### Example When Removing a Consent Record
 
 ~~~java
 OAuth2AuthorizationConsent consent =
@@ -353,99 +353,99 @@ if (consent != null) {
 }
 ~~~
 
-Đây là việc **xóa dấu vết consent đã lưu cho cặp client/principal**. Nó không tự động gọi revoke endpoint, không chủ động hủy refresh token và không bảo đảm access token đã phát hành mất hiệu lực.
+This **deletes the saved consent record for the client/principal pair**. It does not automatically call the revoke endpoint, proactively cancel refresh tokens, or guarantee that already-issued access tokens become invalid.
 
-### Cạnh tranh ghi dữ liệu
+### Concurrent Write Contention
 
-Giả sử hai cửa sổ browser cùng lúc xin thêm các scope khác nhau. Nếu cả hai đọc cùng bản ghi cũ rồi mỗi bên lưu một bản ghi mới, cập nhật đến sau có thể làm mất scope mới được chấp thuận trước đó (**lost update**). Với nhiều instance hoặc traffic cao, cần transaction, optimistic locking hoặc cơ chế merge/serializable phù hợp với schema và policy. Khi loại bỏ quyền, merge thiếu kiểm soát còn có thể vô tình khôi phục quyền vừa bị rút.
+Suppose two browser windows simultaneously request different additional scopes. If both read the same old record and each saves a new record, the later update can overwrite the scope approved earlier (**lost update**). With multiple instances or high traffic, use transactions, optimistic locking, or an appropriate merge/serializable mechanism matching the schema and policy. When removing permissions, uncontrolled merging can also accidentally restore a recently revoked permission.
 
-Đây là lý do nên xem consent là dữ liệu phân quyền có ảnh hưởng bảo mật, cần kiểm soát tính nhất quán thay vì chỉ là cache giao diện.
+This is why consent must be treated as security-relevant authorization data requiring consistency controls rather than a mere UI cache.
 
-## 10. OIDC: consent, scope và offline_access
+## 10. OIDC: Consent, Scopes, and `offline_access`
 
-OpenID Connect bổ sung lớp định danh lên OAuth 2.0. Khi client xin `openid`, authorization flow có thể cấp ID token để client biết kết quả xác thực người dùng; access token vẫn được dùng theo chính sách tài nguyên/API.
+OpenID Connect adds an identity layer on top of OAuth 2.0. When a client requests `openid`, the authorization flow can issue an ID token so the client knows the user authentication outcome; access tokens continue to be used per resource/API policy.
 
-Một số scope thường gặp:
+Common scopes:
 
-| Scope | Ý nghĩa minh họa | Điều cần phân biệt |
+| Scope | Illustrative Meaning | Distinction to Keep in Mind |
 |---|---|---|
-| `openid` | Yêu cầu xử lý theo OIDC. | Không đồng nghĩa cấp toàn bộ thuộc tính người dùng. |
-| `profile` | Xin nhóm thông tin hồ sơ tiêu chuẩn khi được hỗ trợ và policy cho phép. | Không tự cho phép mọi thao tác API. |
-| `email` | Xin thông tin email theo chính sách OP. | Không đồng nghĩa email đã được xác minh nếu thiếu claim/chính sách tương ứng. |
-| `offline_access` | Xin khả năng truy cập khi người dùng không hiện diện, thường gắn với refresh token. | Có yêu cầu consent và điều kiện riêng theo OIDC/provider; không tự phát refresh token chỉ vì có chuỗi scope này. |
-| `photos.read` | Scope API do hệ thống định nghĩa. | Resource Server vẫn phải kiểm audience và quyền từng đối tượng. |
+| `openid` | Requests OIDC processing. | Does not mean granting all user attributes. |
+| `profile` | Requests standard profile claims when supported and allowed by policy. | Does not authorize arbitrary API operations. |
+| `email` | Requests email information per OP policy. | Does not mean the email is verified without the corresponding claim/policy. |
+| `offline_access` | Requests access when the user is not present, typically associated with refresh tokens. | Has specific consent and conditions per OIDC/provider; does not automatically force refresh token issuance merely by being present. |
+| `photos.read` | Application-defined API scope. | The Resource Server must still check audience and per-object permissions. |
 
-OIDC có các tham số như `prompt=consent` để client yêu cầu OP thu thập consent ngay cả khi có consent trước đó, theo những điều kiện của giao thức và triển khai. Không nên khẳng định mọi phiên bản/provider xử lý giống nhau: có thể cần kiểm tra hành vi tùy chỉnh và quy tắc của OP cụ thể.
+OIDC includes parameters such as `prompt=consent` for clients to ask the OP to collect consent even if prior consent exists, subject to protocol and implementation conditions. Do not assume all versions/providers behave identically: inspect custom behavior and specific OP rules.
 
-**Consent và refresh token:** người dùng đồng ý cho quyền truy cập lâu dài không có nghĩa refresh token vô thời hạn hay không thể thu hồi. Authorization Server phải có chính sách TTL, rotation, phát hiện reuse và revocation riêng. Khi client dùng access token ở Resource Server, API xác thực token và scope tại thời điểm request, không đi hỏi lại màn hình consent mỗi lần.
+**Consent and refresh tokens:** a user consenting to long-term access does not mean refresh tokens are perpetual or irrevocable. The Authorization Server must maintain separate TTL, rotation, reuse detection, and revocation policies. When a client uses an access token at the Resource Server, the API validates the token and scope at request time rather than re-prompting the consent screen each time.
 
-## 11. Xóa consent khác thu hồi token ra sao?
+## 11. How Does Removing Consent Differ From Revoking Tokens?
 
-Đây là khác biệt quan trọng nhất để hiểu vòng đời và biên giới tin cậy:
+This is the most critical distinction for understanding lifecycle and trust boundaries:
 
-| Hành động | Tác động trực tiếp | Điều không tự được bảo đảm |
+| Action | Direct Effect | What Is Not Automatically Guaranteed |
 |---|---|---|
-| `consentService.remove(consent)` | Xóa quyền đã đồng ý được lưu cho client/principal. | Không làm JWT access token đang còn hạn tự vô hiệu; không tự xóa refresh token. |
-| Thu hồi authorization/refresh token | Chặn việc dùng credential tương ứng theo chính sách của Authorization Server. | JWT access token đã cấp có thể vẫn được Resource Server nhận nếu chỉ kiểm chữ ký/`exp` offline. |
-| Thu hồi opaque token + introspection | Resource Server có thể thấy `active=false` khi introspect lại. | Cache introspection có thể tạo một khoảng trễ theo cấu hình. |
-| Logout phiên đăng nhập OP | Kết thúc session đăng nhập tại Authorization Server/IdP theo phạm vi được chọn. | Không mặc nhiên hủy mọi token đã cấp cho mọi client. |
-| Hết hạn access token | Token không còn hợp lệ sau `exp`, trừ clock skew/chính sách cho phép. | Refresh token còn hiệu lực có thể xin access token mới nếu chưa bị chặn. |
+| `consentService.remove(consent)` | Deletes stored user approvals for the client/principal. | Does not automatically invalidate unexpired JWT access tokens; does not automatically delete refresh tokens. |
+| Revoking authorization/refresh token | Blocks use of the corresponding credential per Authorization Server policy. | Previously issued JWT access tokens may still be accepted by a Resource Server checking only signatures/`exp` offline. |
+| Revoking opaque token + introspection | Resource Server can observe `active=false` upon re-introspection. | Introspection caching can introduce a configured delay window. |
+| Logging out of OP login session | Ends login session at the Authorization Server/IdP within the chosen scope. | Does not automatically cancel all tokens issued across all clients. |
+| Access token expiration | Token becomes invalid after `exp`, subject to clock skew/policy. | A valid refresh token can still obtain new access tokens if not blocked. |
 
-Ví dụ người dùng vào trang **Ứng dụng đã kết nối**, chọn “Ngắt kết nối Photo Editor”. Nếu mục tiêu sản phẩm là **ngăn ứng dụng truy cập tiếp**, chỉ xóa consent **không đủ**. Một quy trình phù hợp cần:
+For example, a user visits **Connected Applications** and selects "Disconnect Photo Editor". If the product goal is to **stop the application from continuing to access data**, removing consent alone **is not enough**. A proper workflow requires:
 
-1. Xác định chính xác người dùng, client và phạm vi cần thu hồi; yêu cầu xác thực lại nếu thao tác nhạy cảm.
-2. Xóa hoặc cập nhật consent cho phạm vi đã chọn.
-3. Vô hiệu hóa những authorization/refresh token thích hợp; áp dụng chính sách với token family nếu dùng rotation.
-4. Quyết định cách xử lý access token đã cấp: thu hồi tức thì qua kiểm tra trạng thái/introspection/denylist, hoặc chấp nhận khoảng còn hiệu lực ngắn với TTL định trước và thông báo đúng.
-5. Đồng bộ các instance, cache, audit và khả năng cấp lại quyền; xác định hành vi khi client gửi authorization request mới.
+1. Identifying the exact user, client, and scope to revoke; requiring re-authentication if the operation is sensitive.
+2. Deleting or updating consent for the selected scope.
+3. Invalidating the appropriate authorization/refresh tokens; applying token-family policy if rotation is used.
+4. Deciding how to handle already-issued access tokens: immediate cutoff via status checks/introspection/denylist, or accepting a short remaining validity window with a defined TTL and communicating accurately.
+5. Synchronizing instances, caches, audits, and re-authorization behavior; defining behavior when the client sends a new authorization request.
 
-**Không tồn tại một thao tác xóa consent phổ quát bảo đảm JWT đang phát hành sẽ mất hiệu lực ngay** nếu Resource Server chỉ xác minh chữ ký và các claims. Yêu cầu thu hồi phải được thiết kế xuyên suốt Authorization Server và Resource Server.
+**There is no universal "delete consent" operation that guarantees in-flight JWTs immediately stop working** if Resource Servers only verify signatures and claims. Revocation requirements must be designed end-to-end across both Authorization Server and Resource Server.
 
-### Điều gì xảy ra khi người dùng kết nối lại?
+### What Happens When the User Reconnects?
 
-Nếu consent đã xóa, một authorization request mới có thể cần hiển thị consent theo policy. Nhưng nếu refresh token cũ vẫn còn hiệu lực, client có thể tiếp tục gọi token endpoint mà không đưa người dùng qua trang consent. Đó là lý do **disconnect** thường cần thêm thu hồi token và authorization, không chỉ `remove` consent.
+If consent was removed, a new authorization request may display consent per policy. However, if an old refresh token remains valid, the client can continue calling the token endpoint without sending the user through the consent page. That is why **disconnect** typically requires revoking tokens and authorizations as well, not merely calling `remove` on consent.
 
-## 12. Rủi ro và biện pháp bảo vệ Consent service
+## 12. Risks and Protections for the Consent Service
 
-### 12.1. Tự tăng scope qua form bị sửa
+### 12.1. Scope Escalation via Tampered Forms
 
-Attacker sửa hidden input từ `photos.read` thành `photos.write`. Nếu backend ghi ngay chuỗi scope do form gửi thì người dùng có thể bị gán quyền chưa hề xem/đồng ý.
+An attacker modifies a hidden input from `photos.read` to `photos.write`. If the backend directly saves the scope string submitted by the form, the user may be assigned permissions they never saw or approved.
 
-**Biện pháp:** liên kết form với authorization request đã kiểm tra, chỉ nhận lựa chọn thuộc requested scopes và registered scopes, kiểm tra principal/client trên server; từ chối mọi giá trị ngoài phạm vi.
+**Mitigation:** bind the form to the validated authorization request, accept only selections within requested scopes and registered scopes, and verify principal/client server-side; reject any out-of-bounds value.
 
-### 12.2. Consent bị áp dụng cho nhầm client hoặc nhầm người
+### 12.2. Consent Applied to the Wrong Client or Wrong User
 
-Nếu code lưu consent theo tên ứng dụng hiển thị hoặc chuỗi email không ổn định, hai client/người dùng có thể bị lẫn quyền. Trong hệ thống multi-tenant, một `principalName` như `alice` có thể trùng giữa các tenant.
+If code saves consent by display app name or an unstable email string, two clients/users can mix permissions. In multi-tenant systems, a `principalName` like `alice` may collide across tenants.
 
-**Biện pháp:** dùng registered client ID nội bộ và principal ổn định, định nghĩa namespace theo issuer/tenant khi cần. Xây dựng khóa, truy vấn và policy xóa dữ liệu tương ứng; kiểm thử cách ly tenant.
+**Mitigation:** use the internal registered client ID and a stable principal identifier, namespaced by issuer/tenant when necessary. Structure keys, queries, and data deletion policies accordingly; test tenant isolation.
 
-### 12.3. Consent phishing và mạo danh giao diện
+### 12.3. Consent Phishing and UI Impersonation
 
-Trang consent bị nhúng iframe, nhãn client có HTML/script hoặc ứng dụng được hiển thị bằng metadata tự cung cấp chưa kiểm chứng có thể lừa người dùng chấp thuận scope quá rộng.
+A consent page embedded in an iframe, a client label containing HTML/script, or an app displayed using unverified self-supplied metadata can trick users into approving overly broad scopes.
 
-**Biện pháp:** bảo vệ XSS, output encoding, CSP, frame-ancestors/X-Frame-Options theo kiến trúc, xác thực và kiểm duyệt metadata client, mô tả scope rõ ràng và hiển thị domain/nhà phát triển đáng tin khi phù hợp.
+**Mitigation:** XSS protection, output encoding, CSP, `frame-ancestors`/`X-Frame-Options` per architecture, client metadata validation and review, clear scope descriptions, and displaying trusted domain/developer info when appropriate.
 
-### 12.4. Bỏ qua quyết định từ chối
+### 12.4. Ignoring Denial Decisions
 
-Luồng tùy chỉnh ghi nhận `approved=false` nhưng vẫn tiếp tục phát code/token, hoặc giữ nguyên những scope vừa bị từ chối và cấp chúng trong request mới.
+A custom flow records `approved=false` yet still proceeds to issue a code/token, or retains the rejected scopes and grants them in a subsequent request.
 
-**Biện pháp:** từ chối là đường đi riêng: không lưu thêm scope, không phát credential cho phạm vi bị từ chối; kiểm tra tập quyền trước token issuance. Đảm bảo response authorization error trở về redirect URI được đăng ký và client kiểm `state`.
+**Mitigation:** denial is a distinct branch: do not save additional scopes, do not issue credentials for denied scopes, and check the permission set before token issuance. Ensure authorization error responses return to the registered redirect URI and the client validates `state`.
 
-### 12.5. Kết hợp consent sai với token renewal
+### 12.5. Mismatched Consent and Token Renewal
 
-Khi người dùng rút consent, refresh token vẫn xin được access token mới; hoặc resource server vẫn chấp nhận JWT cũ. Consent service không giải quyết các kiểm soát này một mình.
+After a user withdraws consent, refresh tokens can still obtain new access tokens, or resource servers still accept old JWTs. The consent service cannot solve these controls alone.
 
-**Biện pháp:** định nghĩa chính sách token issuance, invalidation, refresh rotation và introspection/denylist nhất quán; xem `scope`, `audience` và token lifetime như ràng buộc riêng.
+**Mitigation:** define consistent token issuance, invalidation, refresh rotation, and introspection/denylist policies; treat `scope`, `audience`, and token lifetime as separate enforcement constraints.
 
-### 12.6. Ghi nhận và giữ dữ liệu quá mức
+### 12.6. Over-Logging and Excessive Data Retention
 
-Lưu toàn bộ authorization request, dữ liệu cá nhân nhạy cảm hoặc token cùng bản ghi consent mà không cần thiết làm tăng nguy cơ lộ thông tin.
+Storing full authorization requests, sensitive personal data, or tokens alongside consent records unnecessarily increases data exposure risk.
 
-**Biện pháp:** lưu tối thiểu client/principal/approved authorities và metadata audit cần thiết; mã hóa/vô hiệu hóa truy cập dữ liệu khi phù hợp; chính sách retention/xóa và log redaction. Consent có thể là dữ liệu liên quan cá nhân nên phải quản lý quyền truy cập và retention nghiêm túc.
+**Mitigation:** store minimally client/principal/approved authorities and necessary audit metadata; encrypt/restrict access where appropriate; enforce retention/deletion policies and log redaction. Consent records may contain personal-related data and require strict access control and retention management.
 
-## 13. Mô hình vận hành thực tế: consent, authorization và audit
+## 13. Practical Operational Model: Consent, Authorization, and Audit
 
-Một thiết kế có thể chia trách nhiệm:
+A design may divide responsibilities as follows:
 
 ~~~mermaid
 flowchart TD
@@ -464,23 +464,23 @@ flowchart TD
     Authorization -.-> Audit
 ~~~
 
-Đối với dữ liệu production, nên có:
+For production data, include:
 
-- **Độ bền và tính nhất quán:** shared storage, transaction khi cập nhật và chiến lược chống ghi đè nếu có nhiều request.
-- **Observability:** số lần yêu cầu consent, đồng ý/từ chối, scope mới, lỗi lưu/đọc, thời gian phản hồi; tránh ghi token hoặc dữ liệu riêng tư vào metrics labels.
-- **Chính sách thay đổi:** khi scope bị bỏ khỏi client registration hoặc đổi ý nghĩa, cần cơ chế đánh giá lại các consent cũ, thay vì tiếp tục tin một authority với semantics mới.
-- **Quản lý danh sách ứng dụng đã kết nối:** cho phép người dùng xem client, scope và lựa chọn ngắt kết nối có ý nghĩa thực tế.
-- **Sao lưu/khôi phục:** phải hiểu tác động nếu consent store được khôi phục tại thời điểm khác với authorization/token store; phối hợp revocation và audit để tránh khôi phục quyền đã rút.
+- **Durability and consistency:** shared storage, transactional updates, and overwrite-prevention strategies under concurrent requests.
+- **Observability:** counts of consent prompts, approvals/denials, new scopes, save/read errors, and response latency; avoid putting tokens or private data into metrics labels.
+- **Policy changes:** when a scope is removed from a client registration or changes meaning, provide a mechanism to re-evaluate old consents rather than continuing to trust an authority with altered semantics.
+- **Connected applications management:** allow users to view clients, scopes, and disconnect with real effect.
+- **Backup/restore:** understand the impact if the consent store is restored from a different point in time than the authorization/token store; coordinate revocation and audits to avoid resurrecting withdrawn permissions.
 
-Đừng để Consent service tự gọi API Resource Server để “kiểm quyền” khi cấp access token. Authorization Server quyết định grant và token theo dữ liệu/quy tắc của mình; Resource Server áp dụng những policy bảo vệ tài nguyên cụ thể ở thời điểm request.
+Never have the Consent service call Resource Server APIs to "check permissions" when issuing access tokens. The Authorization Server decides grants and tokens from its own data/rules; the Resource Server enforces specific resource-protection policies at request time.
 
-## 14. Kiểm thử Consent service và luồng authorization
+## 14. Testing the Consent Service and Authorization Flow
 
-Có thể kiểm thử từng lớp, nhưng test tốt phải làm rõ mình đang kiểm **persistence** hay **end-to-end authorization**.
+Each layer can be tested, but good tests must clarify whether they test **persistence** or **end-to-end authorization**.
 
-### 14.1. Unit test contract lưu trữ
+### 14.1. Storage Contract Unit Test
 
-Ví dụ minh họa đơn giản:
+Simple illustrative example:
 
 ~~~java
 OAuth2AuthorizationConsentService service =
@@ -505,50 +505,50 @@ service.remove(consent);
 assertNull(service.findById("registered-client-42", "user-123"));
 ~~~
 
-Đây là logic minh họa có thể đưa vào test JUnit với imports và test fixture phù hợp. Nó chứng minh store hoạt động, **không chứng minh** form consent được kiểm CSRF hay authorization endpoint đã chặn scope giả mạo.
+This illustrative logic can be placed in a JUnit test with appropriate imports and test fixtures. It proves the store works, **not** that the consent form is CSRF-protected or that the authorization endpoint blocked forged scopes.
 
-### 14.2. Bảng tình huống tích hợp cần có
+### 14.2. Essential Integration Test Matrix
 
-| Trường hợp | Kỳ vọng |
+| Case | Expectation |
 |---|---|
-| Lần đầu user U kết nối client C và xin `photos.read` | Khi policy yêu cầu, hiện consent; đồng ý thì lưu đúng authority. |
-| Cùng U/C xin lại những scope đã được consent | Chính sách có thể cho phép bỏ qua màn hình consent; token chỉ cấp scope hợp lệ. |
-| U/C xin thêm `photos.write` | Có quyết định cho scope mới; không mặc định cấp ngay nếu chưa consent. |
-| User chọn chỉ `photos.read` | Không được cấp `photos.write` nếu hệ thống hỗ trợ partial consent. |
-| User từ chối | Không cấp authorization code/token cho phạm vi bị từ chối; error được xử lý đúng. |
-| Client gửi scope không có trong registration | Authorization Server từ chối hoặc giới hạn theo chính sách; tuyệt đối không thêm scope chỉ nhờ form. |
-| Tấn công sửa `client_id`, `state` hoặc scope trong form | Không dùng quyết định của user cho request/client khác; chặn request không hợp lệ. |
-| User U đã consent, user V cùng client chưa consent | V không kế thừa quyền của U. |
-| Hai client có tên hiển thị giống nhau | Consent không bị dùng chéo giữa registered client ID khác nhau. |
-| Hai request đồng thời thêm hoặc xóa quyền | Không mất update, không khôi phục quyền đã rút trái policy. |
-| Restart Authorization Server dùng JDBC | Consent được khôi phục đúng từ shared DB. |
-| Xóa consent nhưng giữ token cũ | Test chỉ ra token có thể còn hiệu lực; xác minh quy trình revocation bổ sung nếu yêu cầu disconnect. |
-| OIDC `prompt=consent` hoặc `offline_access` | Luồng tuân theo chính sách của OP/phiên bản đang triển khai. |
-| Multi-tenant hoặc multi-issuer | Principal và client được phân vùng, không rò consent qua tenant/issuer. |
+| First time user U connects client C requesting `photos.read` | When policy requires, show consent; on approval, save exact authority. |
+| Same U/C re-requests already consented scopes | Policy may allow skipping consent screen; token grants only valid scopes. |
+| U/C additionally requests `photos.write` | Decision collected for new scope; not granted by default without consent. |
+| User selects only `photos.read` | `photos.write` is not granted if partial consent is supported. |
+| User denies | No authorization code/token issued for denied scope; error handled properly. |
+| Client sends scope outside registration | Authorization Server rejects or limits per policy; never adds scope from form alone. |
+| Attack modifying `client_id`, `state`, or scopes in form | User decision not applied to another request/client; invalid request blocked. |
+| User U consented, user V on same client has not | V does not inherit U's permissions. |
+| Two clients share similar display names | Consent is not shared across different registered client IDs. |
+| Two concurrent requests add or remove permissions | No lost updates, no unintended restoration of withdrawn permissions. |
+| Restart Authorization Server using JDBC | Consent is accurately retrieved from the shared DB. |
+| Delete consent while keeping old tokens | Test demonstrates tokens may remain valid; verify additional revocation workflow if disconnect requires it. |
+| OIDC `prompt=consent` or `offline_access` | Flow follows deployed OP/version policy. |
+| Multi-tenant or multi-issuer | Principals and clients partitioned; no cross-tenant/issuer consent leakage. |
 
-### 14.3. Test hiệu lực bảo mật cuối cùng
+### 14.3. End-to-End Security Effectiveness Test
 
-Kịch bản cụ thể:
+Concrete scenario:
 
-1. Đăng ký client chỉ cho `photos.read` và `photos.write`, yêu cầu consent.
-2. Đăng nhập user-123, thực hiện Authorization Code + PKCE, chỉ chấp thuận `photos.read`.
-3. Kiểm consent record bằng `findById` và kiểm token vừa nhận không có quyền `photos.write`.
-4. Gọi `photos-api` để đọc ảnh hợp lệ; xác nhận Resource Server vẫn kiểm `audience`, `exp` và ownership.
-5. Gửi request trái phép dùng scope `photos.write`; Resource Server phải từ chối.
-6. Ngắt kết nối client: xóa consent và thực hiện revocation theo yêu cầu hệ thống.
-7. Thử refresh token cũ và access token cũ; kết quả phải phù hợp **mức bảo đảm thu hồi** đã công bố.
+1. Register a client allowed only `photos.read` and `photos.write`, requiring consent.
+2. Log in `user-123`, run Authorization Code + PKCE, approve only `photos.read`.
+3. Inspect consent record via `findById` and verify the received token lacks `photos.write`.
+4. Call `photos-api` to read an authorized photo; confirm the Resource Server still checks `audience`, `exp`, and ownership.
+5. Send an unauthorized request requiring `photos.write`; Resource Server must deny.
+6. Disconnect the client: remove consent and execute revocation per system requirements.
+7. Try the old refresh token and old access token; outcomes must match the published **revocation assurance level**.
 
-Test tách rõ rằng **consent quyết định quyền được ủy quyền từ phía người dùng**, còn **token validation, token revocation và resource authorization** quyết định credential có còn sử dụng được khi gọi API hay không.
+Tests clearly separate that **consent governs user-authorized permissions**, while **token validation, token revocation, and resource authorization** determine whether credentials remain usable when calling APIs.
 
-## 15. Câu hỏi tự luyện
+## 15. Self-Check Questions
 
-1. Người dùng đã đăng nhập vào Authorization Server. Điều kiện nào cần có trước khi một client được cấp `photos.write`?
-2. `OAuth2AuthorizationConsentService.findById` nhận hai tham số gì? Tại sao không chỉ lưu consent theo `client_id`?
-3. Vì sao `OAuth2AuthorizationConsentService.remove` không tương đương với thu hồi access token JWT đang còn hạn?
-4. Consent record lưu `SCOPE_photos.read` nhưng client yêu cầu `photos.read photos.write`. Làm sao quyết định quyền nào có thể cấp?
-5. Lỗi gì xuất hiện nếu backend ghi scope do hidden form gửi mà không so sánh với authorization request đã xác minh?
-6. Consent service khác `OAuth2AuthorizationService` và `RegisteredClientRepository` ra sao?
-7. Vì sao `scope=offline_access` cần được xem xét cùng chính sách refresh token/rotation?
-8. Nếu hai tab cùng sửa consent và một tab đang rút quyền, cần kiểm soát tình trạng cạnh tranh ghi như thế nào?
+1. A user has logged into the Authorization Server. What conditions must be met before a client can be granted `photos.write`?
+2. What two parameters does `OAuth2AuthorizationConsentService.findById` accept? Why not store consent by `client_id` alone?
+3. Why is `OAuth2AuthorizationConsentService.remove` not equivalent to revoking an unexpired JWT access token?
+4. The consent record stores `SCOPE_photos.read`, but the client requests `photos.read photos.write`. How is the grantable permission set determined?
+5. What vulnerability arises if the backend saves scopes submitted from a hidden form without comparing against the validated authorization request?
+6. How does the consent service differ from `OAuth2AuthorizationService` and `RegisteredClientRepository`?
+7. Why must `scope=offline_access` be evaluated alongside refresh-token/rotation policy?
+8. If two tabs simultaneously modify consent and one tab is revoking a permission, how must write contention be controlled?
 
-**Ghi nhớ:** Consent service lưu **lựa chọn đã chấp thuận của người dùng đối với một client và tập quyền cụ thể**. Authorization Server vẫn phải kiểm client, yêu cầu ủy quyền, scope được phép và chính sách cấp token. Resource Server vẫn phải kiểm access token cùng quyền truy cập tài nguyên; khi người dùng ngắt kết nối hoặc rút quyền, hệ thống phải xử lý **thu hồi token hiện có** theo chính sách riêng, ngoài việc cập nhật consent.
+**Remember:** The consent service stores **a user's approved choices for a specific client and set of permissions**. The Authorization Server must still verify the client, authorization request, allowed scopes, and token issuance policy. The Resource Server must still validate access tokens and resource access permissions; when a user disconnects or withdraws permission, the system must handle **revocation of existing tokens** under a dedicated policy in addition to updating consent.

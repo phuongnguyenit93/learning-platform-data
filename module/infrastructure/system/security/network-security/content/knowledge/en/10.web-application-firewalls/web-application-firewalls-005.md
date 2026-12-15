@@ -1,274 +1,274 @@
-# Path traversal
+# Path Traversal
 
-> **Học phần:** `SECURITY_NETWORK_SECURITY`  
-> **Chương:** Web application firewall  
-> **Chủ đề:** Nhận diện và phòng vệ lỗi *path traversal* (directory traversal) trong ứng dụng web, API và luồng phân phối tệp; hiểu rõ vai trò của WAF, xác thực kết nối, phân đoạn, ghi log và cơ chế kiểm tra đường dẫn an toàn ở ứng dụng.
+> **Course:** `SECURITY_NETWORK_SECURITY`  
+> **Chapter:** Web application firewall  
+> **Topic:** Detecting and defending against *path traversal* (directory traversal) in web applications, APIs, and file delivery flows; understanding the role of WAFs, connection authentication, segmentation, logging, and safe path checking in applications.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích path traversal, tài sản bị ảnh hưởng và ranh giới thư mục mà request không được phép vượt qua.
-2. Nhận diện đường dẫn nguy hiểm trong URL path, query parameter, form, header, JSON, archive entry và metadata lưu trữ tệp.
-3. Phân biệt path traversal với local file inclusion (LFI), remote file inclusion (RFI), SSRF, truy cập sai quyền và lỗ hổng cấu hình web server.
-4. Mô tả cách URL decoding, path normalization, hệ điều hành, reverse proxy, framework và WAF có thể hiểu **khác nhau** cùng một request.
-5. Thiết kế WAF rule, policy kiểm thử và log để phát hiện/chặn bất thường nhưng hạn chế chặn nhầm.
-6. Áp dụng phòng vệ tại ứng dụng: dùng định danh tài nguyên, allowlist, kiểm soát real path, quyền hệ điều hành và xử lý symlink/race condition.
-7. Liên hệ với các lớp phòng vệ mạng khác: DMZ, firewall, TLS, IDS/IPS, VPN, DNS, giám sát xâm nhập và cloud storage.
+1. Explain path traversal, impacted assets, and the directory boundaries requests must not cross.
+2. Recognize dangerous paths across URL paths, query parameters, forms, headers, JSON, archive entries, and file storage metadata.
+3. Distinguish path traversal from local file inclusion (LFI), remote file inclusion (RFI), SSRF, broken authorization, and web server misconfigurations.
+4. Describe how URL decoding, path normalization, operating systems, reverse proxies, frameworks, and WAFs can interpret the same request **differently**.
+5. Design WAF rules, testing policies, and logs to detect/block anomalies while minimizing false blocks.
+6. Apply application-level defenses: resource identifiers, allowlists, real-path containment, OS permissions, and symlink/race-condition handling.
+7. Relate to other network defense layers: DMZ, firewalls, TLS, IDS/IPS, VPN, DNS, intrusion monitoring, and cloud storage.
 
-## 1. Path traversal là gì?
+## 1. What Is Path Traversal?
 
-**Path traversal** (còn gọi là *directory traversal*) là lỗi khi ứng dụng dùng một giá trị do bên ngoài kiểm soát để tạo đường dẫn đến tệp/thư mục, nhưng không giới hạn kết quả trong **thư mục hoặc nhóm tài nguyên được cấp phép**.
+**Path traversal** (also called *directory traversal*) is a flaw where an application uses an externally controlled value to build a file/directory path without restricting the outcome to an **authorized directory or resource scope**.
 
-Đoạn `..` trong đường dẫn hệ thống tệp thường có nghĩa **đi lên thư mục cha**. Nếu ứng dụng ghép trực tiếp chuỗi đầu vào với đường dẫn gốc, một giá trị như `../` có thể khiến việc truy cập thoát khỏi thư mục dự kiến.
+The `..` segment in filesystem paths typically means **move up to the parent directory**. If an application concatenates input directly onto a base path, a value like `../` can cause access to escape the intended directory.
 
-Ví dụ giả định:
+Hypothetical example:
 
 ```text
-Thư mục ứng dụng được phép đọc:
+Directory the application is permitted to read:
   /srv/app/public/reports/
 
-Tệp hợp lệ:
+Valid file:
   /srv/app/public/reports/summary.pdf
 
-Tham số tên tệp do client gửi:
+Client-supplied filename parameter:
   ../internal/test.txt
 
-Nếu ghép trực tiếp rồi hệ điều hành xử lý đường dẫn:
+If concatenated directly and resolved by the OS:
   /srv/app/public/reports/../internal/test.txt
-           └─ thư mục reports bị vượt qua
+           └─ reports directory is escaped
 ```
 
-Trong tình huống thực, tác động phụ thuộc tệp có tồn tại, quyền đọc/ghi của tiến trình, chính sách filesystem, kiểm tra ứng dụng và đường đến handler. **Chuỗi chứa `..` chưa tự chứng minh đã khai thác thành công**.
+In real situations, impact depends on whether the file exists, process read/write permissions, filesystem policies, application checks, and handler routing. **A string containing `..` does not by itself prove successful exploitation.**
 
-### Các tài sản có thể bị ảnh hưởng
+### Assets Potentially Affected
 
-- **Bí mật cấu hình:** thông tin kết nối dịch vụ, khóa hoặc tham số triển khai nếu có thể đọc từ vùng không dành cho request.
-- **Dữ liệu người dùng:** tài liệu lưu ngoài thư mục public, báo cáo nội bộ, hồ sơ riêng nếu ứng dụng thiếu phân quyền.
-- **Tệp vận hành:** log, cấu hình app, template, artifact build, dữ liệu hỗ trợ sao lưu.
-- **Tính toàn vẹn:** một chức năng ghi tệp có đường dẫn không an toàn có thể ghi đè hoặc tạo tệp ở vị trí không mong muốn.
-- **Tính sẵn sàng:** thao tác xóa/di chuyển tệp không an toàn có thể gây mất dữ liệu hoặc làm ứng dụng gián đoạn.
+- **Configuration secrets:** service connection credentials, keys, or deployment parameters if readable outside request scope.
+- **User data:** documents stored outside public directories, internal reports, or private profiles if authorization is missing.
+- **Operational files:** logs, app configs, templates, build artifacts, backup assets.
+- **Integrity:** unsafe path handling in file-write features can overwrite or create files in unintended locations.
+- **Availability:** unsafe file deletion/move operations can cause data loss or disrupt the application.
 
-Path traversal có thể xuất hiện ở thao tác **đọc, ghi, liệt kê, tạo, giải nén, đổi tên hoặc xóa**. Bởi vậy chỉ bảo vệ endpoint “download file” là chưa đủ khi ứng dụng còn các điểm xử lý tệp khác.
+Path traversal can arise in **read, write, list, create, extract, rename, or delete** operations. Protecting only a “file download” endpoint is therefore insufficient when other file-handling flows exist.
 
-## 2. Ví dụ luồng request và ranh giới tin cậy
+## 2. Example Request Flow and Trust Boundaries
 
-Xét API hợp pháp sau:
+Consider the following legitimate API:
 
 ```http
 GET /download?file=summary.pdf HTTP/1.1
 Host: files.example.test
 ```
 
-Backend dự định chỉ đọc tài liệu trong `/srv/app/public/reports/`. Nếu xử lý `file` không an toàn, một request thử nghiệm có thể chứa `../internal/test.txt`. Giả định đây là **môi trường lab được phép**, với các tệp giả lập không nhạy cảm.
+The backend intends to read documents solely inside `/srv/app/public/reports/`. If `file` is handled unsafely, a test request might contain `../internal/test.txt`. Assume this is an **authorized lab environment** with non-sensitive dummy files.
 
 ```mermaid
 flowchart LR
-    C["Client không tin cậy"] --> E["TLS / Reverse proxy"]
-    E --> W["WAF: kiểm tra HTTP request"]
+    C["Untrusted client"] --> E["TLS / Reverse proxy"]
+    E --> W["WAF: inspect HTTP request"]
     W --> A["Application route /download"]
-    A --> I["Tham số file do client kiểm soát"]
-    I --> P{"Resolve & enforce thư mục gốc?"}
-    P -- "Có" --> S["Tệp được cấp trong vùng public"]
-    P -- "Không" --> X["Đường dẫn có thể vượt vùng được cấp"]
-    X --> F["Filesystem / tệp ngoài phạm vi"]
-    S --> R["Response hợp lệ"]
-    F --> D["Rò rỉ / sửa dữ liệu nếu quyền OS cho phép"]
+    A --> I["Client-controlled file parameter"]
+    I --> P{"Resolve & enforce base directory?"}
+    P -- "Yes" --> S["Authorized file inside public zone"]
+    P -- "No" --> X["Path may escape allowed scope"]
+    X --> F["Filesystem / out-of-scope file"]
+    S --> R["Valid response"]
+    F --> D["Data leak / modification if OS permissions allow"]
 ```
 
-Ở đây có ít nhất ba **trust boundary**:
+At least three **trust boundaries** exist here:
 
-1. **Internet/client → WAF/reverse proxy:** Request có thể chứa dữ liệu bất kỳ. WAF kiểm tra được các thành phần HTTP mà nó nhìn thấy sau xử lý TLS nếu được bố trí phù hợp.
-2. **WAF/proxy → ứng dụng:** Chuẩn hóa URL, percent decoding, định tuyến và việc xử lý header có thể khác nhau giữa hai thành phần.
-3. **Ứng dụng → filesystem:** Giá trị từ client chuyển thành quyền truy cập tệp của **tiến trình server**. Đây là ranh giới phải được kiểm soát chặt nhất.
+1. **Internet/client → WAF/reverse proxy:** Requests may carry arbitrary data. The WAF inspects HTTP components visible after TLS termination if properly positioned.
+2. **WAF/proxy → application:** URL normalization, percent-decoding, routing, and header handling may differ between the two components.
+3. **Application → filesystem:** Client-derived values turn into file access under the **server process's privileges**. This boundary must be enforced most strictly.
 
-WAF ở lớp ngoài có thể **giảm số request đáng ngờ tới backend**, nhưng quyết định tài nguyên nào được đọc và trả cho người dùng vẫn phải do ứng dụng và hệ thống quyền thực thi.
+A perimeter WAF can **reduce suspicious requests reaching the backend**, yet deciding which resource may be read and returned still rests on the application and permission system.
 
-## 3. Nguyên nhân gốc: dùng đầu vào làm đường dẫn có quyền
+## 3. Root Cause: Using Input as a Privileged Path
 
-Một mẫu thiết kế lỗi thường gặp là:
+A common flawed design pattern:
 
 ```java
-// Ví dụ minh họa lỗi thiết kế; không dùng làm code production.
+// Illustrative design flaw; do not use in production code.
 Path base = Path.of("/srv/app/public/reports");
 String fileName = requestParameter;
 Path file = base.resolve(fileName);
 byte[] bytes = Files.readAllBytes(file);
 ```
 
-Giá trị `requestParameter` đến từ client. Nếu client kiểm soát cả thành phần đường dẫn, ứng dụng không đảm bảo `file` nằm trong `base`. Việc `Path.resolve()` tạo đối tượng đường dẫn **không tự** thực thi giới hạn quyền truy cập thư mục.
+`requestParameter` originates from the client. When the client controls path segments, the application has no guarantee `file` stays inside `base`. Calling `Path.resolve()` constructs a path object; it **does not** enforce directory containment.
 
-Ngoài việc ghép chuỗi/tạo `Path`, các lỗi tương tự xảy ra khi:
+Beyond string concatenation/`Path` resolution, similar flaws occur when:
 
-- Ứng dụng xây path từ URL path, form input, tên file trong header, JSON hoặc metadata.
-- Handler tĩnh/web server ánh xạ URL vào filesystem với cấu hình alias/root không nhất quán.
-- Bộ upload dùng trực tiếp tên file do người dùng gửi để đặt vị trí lưu.
-- Tiến trình giải nén sử dụng tên entry trong ZIP/TAR mà không kiểm tra vị trí kết quả (**Zip Slip** là một biến thể liên quan).
-- Worker lưu hoặc phục hồi backup từ path do job configuration, message queue hay user chọn.
-- Ứng dụng tin rằng client chỉ gửi tên file vì frontend đã hạn chế ô nhập; API backend lại không kiểm tra.
+- Applications construct paths from URL paths, form inputs, header filenames, JSON, or metadata.
+- Static handlers/web servers map URLs to the filesystem with inconsistent alias/root configurations.
+- Upload handlers use client-supplied filenames directly as storage locations.
+- Archive extractors use ZIP/TAR entry names without checking the resolved destination (**Zip Slip** is a related variant).
+- Workers save or restore backups from paths selected via job configuration, message queues, or user input.
+- Applications assume clients only send plain filenames because the frontend restricts the input box, leaving the backend API unchecked.
 
-### Đường dẫn “trông có vẻ hợp lệ” vẫn có thể nguy hiểm
+### “Innocent-Looking” Paths Can Still Be Dangerous
 
-Chỉ dò chuỗi `../` chưa đủ do có nhiều biểu diễn cùng ngữ nghĩa hoặc các đặc điểm xử lý ở các tầng:
+Simply scanning for `../` is insufficient due to equivalent representations and multi-layer processing quirks:
 
-| Nhóm đầu vào | Ví dụ lab hoặc bối cảnh | Điều phải xác minh |
+| Input Group | Lab Example or Context | What Must Be Verified |
 |---|---|---|
-| Relative path có thư mục cha | `../internal/test.txt` | Có vượt khỏi base directory sau normalize không? |
-| Percent encoding | `%2e%2e%2finternal%2ftest.txt` | Tầng nào decode, decode mấy lần, WAF/backend có nhất quán không? |
-| Separator khác nhau | `..\internal\test.txt` | Windows hoặc thành phần trung gian có coi `\` là separator không? |
-| Absolute path | `/tmp/example.txt` hoặc đường dẫn kiểu drive trên Windows | Khi dùng `resolve`, đường dẫn tuyệt đối có thay thế base không? |
-| Symlink | Một file/link trong base trỏ ra ngoài | Normalize từ vựng có phát hiện việc symlink trỏ ra ngoài không? |
-| Tên lưu trữ/archive | `../outside.txt` trong tên entry giải nén | Entry được resolve tương đối với thư mục giải nén thế nào? |
-| Path nhiều thành phần | `subdir/../../other.txt` | Kết quả chuẩn hóa và real path sau xử lý |
-| Cloud object key | Key chứa `../` như chuỗi ký tự | Object storage có thực sự diễn giải như thư mục không, hay chỉ ứng dụng trung gian diễn giải? |
+| Relative path with parent segment | `../internal/test.txt` | Does it escape the base directory after normalization? |
+| Percent encoding | `%2e%2e%2finternal%2ftest.txt` | Which layer decodes, how many times, and do WAF/backend agree? |
+| Alternative separators | `..\internal\test.txt` | Does Windows or an intermediary treat `\` as a separator? |
+| Absolute path | `/tmp/example.txt` or Windows drive paths | When using `resolve`, does an absolute path replace the base? |
+| Symlink | A file/link inside base pointing outside | Does lexical normalization catch symlinks pointing outside? |
+| Archive entry name | `../outside.txt` in extracted archive entry | How are entries resolved relative to the extraction root? |
+| Multi-segment path | `subdir/../../other.txt` | Normalized outcome and real path after resolution |
+| Cloud object key | Key containing `../` literally | Does object storage interpret it as directories, or only an intermediate app? |
 
-**Chú ý:** Một object key trong nhiều dịch vụ object storage chỉ là chuỗi khóa, không nhất thiết được hệ thống lưu trữ diễn giải thành đường dẫn thư mục. Rủi ro xuất hiện khi ứng dụng, gateway, bộ đồng bộ hoặc công cụ giải nén **chuyển** key đó thành đường dẫn trên filesystem hoặc dùng key sai phạm vi. Không nên khẳng định mọi tên khóa chứa `..` đều là traversal thực tế.
+**Note:** An object key in many object storage services is merely an opaque key string, not necessarily interpreted as filesystem directories by the storage engine. Risk emerges when an application, gateway, sync agent, or extraction tool **maps** that key onto a filesystem path or uses it out of scope. Do not label every key containing `..` as an active path traversal vulnerability.
 
-## 4. Normalization, canonicalization và decoding
+## 4. Normalization, Canonicalization, and Decoding
 
-Hai tầng có thể nhìn thấy những biểu diễn khác nhau của cùng một request:
+Two layers can observe different representations of the same request:
 
 ```text
-HTTP request gốc
+Original HTTP request
     ↓
 TLS termination / WAF
-    ↓ (một chính sách decode/normalize)
+    ↓ (one decode/normalize policy)
 Reverse proxy / load balancer
-    ↓ (có thể rewrite URL)
+    ↓ (may rewrite URL)
 Framework router / request parser
-    ↓ (decode và parse thành tham số)
+    ↓ (decodes and parses into parameters)
 Application file/path logic
-    ↓ (OS xử lý dấu phân cách, symlink, mount)
+    ↓ (OS handles separators, symlinks, mounts)
 Filesystem
 ```
 
-### 4.1 Percent encoding
+### 4.1 Percent Encoding
 
-Trong URL, ký tự có thể được biểu diễn bằng mã phần trăm. Chẳng hạn:
+In URLs, characters can be represented via percent encoding. For instance:
 
 - `.` → `%2e`
 - `/` → `%2f`
 - `\` → `%5c`
 
-Một số lớp tự decode, số khác không hoặc có chế độ khác nhau giữa URL path và query. **WAF và backend phải thống nhất cách diễn giải request**, hoặc phải thiết kế sao cho backend vẫn an toàn ngay cả khi WAF không nhận diện một biểu diễn đầu vào.
+Some layers automatically decode, others do not, or apply different rules to URL paths versus queries. **The WAF and backend must interpret requests consistently**, or the backend must be designed to stay secure even when the WAF misses an encoded input form.
 
-Tránh chiến lược “cứ decode nhiều lần đến khi không đổi” một cách tùy tiện. Các quy tắc decode ở các tầng và cách xử lý URL phải được định nghĩa rõ; ứng dụng nên nhận dữ liệu đã được framework parse theo hợp đồng nhất quán và kiểm tra loại dữ liệu mà nghiệp vụ thực sự cho phép.
+Avoid arbitrarily “decoding repeatedly until unchanged.” Decoding rules across layers and URL handling must be explicitly defined; applications should consume framework-parsed inputs under a consistent contract and validate what business logic actually permits.
 
-### 4.2 Normalize từ vựng khác real path
+### 4.2 Lexical Normalization vs. Real Path
 
-- **Normalization** theo kiểu từ vựng thường xử lý dấu `.` và `..`, dấu phân cách hoặc các thành phần dư thừa mà **không kiểm tra filesystem**.
-- **Canonical/real path** giải quyết thông tin thực của filesystem, thường bao gồm symlink, để biết tệp cuối cùng được tham chiếu ở đâu.
-- **Authorization** kiểm tra principal có được phép đọc/ghi **tài nguyên cụ thể** hay không; đây là bước khác với kiểm tra path nằm trong directory.
+- **Lexical normalization** typically collapses `.` and `..`, redundant separators, or extra segments **without inspecting the filesystem**.
+- **Canonical/real path** resolves actual filesystem state, usually including symlinks, to identify the final target file.
+- **Authorization** checks whether the principal is allowed to read/write the **specific resource**; this is distinct from checking whether a path lies inside a directory.
 
-Ví dụ, `/srv/app/public/reports/link.pdf` có thể là một symlink trỏ ra ngoài thư mục `reports`. So sánh chuỗi sau `normalize()` vẫn có thể thấy path nằm dưới base, trong khi real target không nằm đó. Do đó, với filesystem có symlink, phải kiểm tra **đích thực** và tính ổn định của hệ thống tệp.
+For example, `/srv/app/public/reports/link.pdf` might be a symlink pointing outside `reports`. String comparison after `normalize()` still shows the path under base, while the real target sits outside. Thus, on filesystems supporting symlinks, validate the **real target** and filesystem stability.
 
-### 4.3 Tại sao `startsWith` theo chuỗi có thể sai?
+### 4.3 Why String `startsWith` Can Fail
 
-Kiểm tra như:
+Checks such as:
 
 ```java
-// Không nên dùng để kiểm soát ranh giới thư mục.
+// Should not be used to enforce directory boundaries.
 if (candidate.toString().startsWith("/srv/app/public")) {
     // ...
 }
 ```
 
-có thể chấp nhận cả đường dẫn bắt đầu bằng chuỗi `/srv/app/public-backup` dù đó là **thư mục khác**. Nên dùng API `Path.startsWith(Path)` kiểm tra theo **thành phần path**, sau khi giải quyết path thực phù hợp và vẫn kiểm soát race/symlink.
+will accept paths starting with `/srv/app/public-backup` even though it is a **different directory**. Use `Path.startsWith(Path)` to compare **path components** after appropriate real-path resolution, while still accounting for races/symlinks.
 
-Đối với Windows, phân biệt drive, đường dẫn UNC, ký tự phân cách và quy tắc case-sensitivity thực tế của filesystem. Một quy tắc chỉ được thử trên Linux không chắc đúng trên Windows.
+On Windows, distinguish drives, UNC paths, separators, and actual filesystem case-sensitivity rules. A check tested only on Linux is not guaranteed to hold on Windows.
 
-## 5. Path traversal khác gì với các lỗi liên quan?
+## 5. How Path Traversal Differs from Related Bugs
 
-| Lỗi | Cơ chế chính | Quan hệ với path traversal |
+| Flaw | Primary Mechanism | Relationship to Path Traversal |
 |---|---|---|
-| **Path/directory traversal** | Đầu vào làm truy cập vượt thư mục hoặc phạm vi đường dẫn được phép | Trọng tâm bài học |
-| **Local File Inclusion (LFI)** | Ứng dụng include/thực thi/nạp nội dung từ tệp cục bộ ngoài dự kiến | Có thể được dẫn tới bởi traversal, nhưng ý nghĩa “include” khác thao tác đọc file |
-| **Remote File Inclusion (RFI)** | Ứng dụng include hoặc nạp tài nguyên từ vị trí từ xa ngoài dự kiến | Phụ thuộc ngôn ngữ/cấu hình; không phải chỉ là đi lên thư mục |
-| **Arbitrary file read/write** | Đọc/ghi tệp ngoài quyền; có thể do nhiều loại lỗi | Traversal là một trong các nguyên nhân |
-| **Zip Slip / archive traversal** | Tên entry sau giải nén thoát khỏi thư mục đích | Biến thể của vấn đề giới hạn đường dẫn |
-| **SSRF** | Server bị lợi dụng gửi yêu cầu mạng tới đích không được phép | Có thể liên quan API tải tài nguyên nhưng không giống truy cập filesystem |
-| **IDOR/BOLA** | User truy cập object không được cấp quyền qua ID/key hợp lệ | Dù path nằm trong base, vẫn có thể bị lộ do thiếu authorization |
-| **Static file misconfiguration** | Alias/root/route khiến server công bố tệp không đúng phạm vi | Có thể tạo biểu hiện tương tự nhưng gốc nằm ở cấu hình |
+| **Path/directory traversal** | Input causes access outside allowed directory or path scope | Focus of this lesson |
+| **Local File Inclusion (LFI)** | App includes/executes/loads content from unintended local file | May be reached via traversal, though “include” differs from raw file read |
+| **Remote File Inclusion (RFI)** | App includes or loads resources from unintended remote location | Language/config dependent; not merely climbing directories |
+| **Arbitrary file read/write** | Reading/writing files outside privileges; multiple possible causes | Traversal is one possible cause |
+| **Zip Slip / archive traversal** | Extracted entry path escapes target extraction directory | Variant of path containment failure |
+| **SSRF** | Server is tricked into issuing network requests to unauthorized targets | May involve resource-fetching APIs rather than filesystem access |
+| **IDOR/BOLA** | User accesses unauthorized object via valid ID/key | Even inside base directory, data leaks due to missing authorization |
+| **Static file misconfiguration** | Alias/root/route causes server to expose unintended files | Produces similar symptoms, but root cause is configuration |
 
-Ví dụ: endpoint `/download?id=invoice-42` có thể chỉ truy xuất trong thư mục hợp lệ nhưng vẫn trả hóa đơn của người khác. Đây là lỗi **authorization** dù không có `..`. Ngược lại, một đường traversal có thể bị chặn bởi quyền filesystem ngay cả khi WAF không phát hiện.
+For example, `/download?id=invoice-42` may fetch solely inside a valid directory yet still return someone else's invoice. That is an **authorization** flaw even without `..`. Conversely, a traversal attempt may be blocked by filesystem permissions even if the WAF fails to detect it.
 
-Cần mô tả **kết quả và điều kiện thực tế**, tránh gắn mọi request chứa ký tự lạ thành một lỗ hổng đã bị khai thác.
+Describe **actual outcomes and preconditions**, avoiding labeling every request with unusual characters as an exploited vulnerability.
 
-## 6. Path traversal trong thực tế ứng dụng web và API
+## 6. Path Traversal in Real Web Apps and APIs
 
-### 6.1 Tải xuống tài liệu
+### 6.1 Document Downloads
 
-Một API nhận `file` hoặc `path` để tải tệp. Nếu backend ghép trực tiếp giá trị này vào thư mục lưu, user có thể yêu cầu vị trí ngoài thư mục được cấp. Thiết kế tốt là client chỉ gửi **mã tài liệu**; server ánh xạ mã đó tới tệp/đối tượng đã được quản lý, kiểm tra quyền user và không cho client điều khiển đường dẫn thực.
+An API accepts `file` or `path` to download a file. If the backend appends this directly to a storage folder, users may request files outside the granted directory. Better design has clients send only a **document identifier**; the server maps that ID to a managed file/object, verifies user permissions, and never lets clients control real paths.
 
-### 6.2 Upload file hoặc tên file trong Content-Disposition
+### 6.2 File Uploads or Filenames in `Content-Disposition`
 
-Tên file gửi từ trình duyệt hoặc client HTTP **không đáng tin**, kể cả khi được cung cấp qua multipart form. Việc ghi trực tiếp theo tên client có thể tạo đường dẫn không mong muốn; có thể phát sinh xung đột tên, ghi đè hoặc lỗi filesystem.
+Filenames sent by browsers or HTTP clients are **untrusted**, even inside multipart forms. Writing directly using client-provided names can create unintended paths, name collisions, overwrites, or filesystem errors.
 
-Nên tạo tên lưu bằng ID ngẫu nhiên/định danh nội bộ, đặt dưới thư mục riêng, kiểm tra content type theo nhu cầu, quota và quyền truy cập. Giữ tên gốc (đã được xử lý an toàn) như metadata hiển thị chứ không dùng làm quyền chọn vị trí lưu.
+Generate storage names using random IDs/internal identifiers in dedicated directories, validating content type per needs, quotas, and access permissions. Keep the original filename (safely handled) as display metadata rather than letting it select the storage location.
 
-### 6.3 Ghi log, xuất báo cáo và hệ thống template
+### 6.3 Logging, Report Exports, and Template Systems
 
-Hàm `export?destination=...`, công cụ tạo báo cáo, server-rendered templates, hệ thống nạp cấu hình hoặc scheduler có thể sử dụng path từ request/message. Đặc biệt thận trọng nếu tác vụ chạy với quyền cao hơn user, ví dụ service ghi lên thư mục cấu hình.
+`export?destination=...`, report generators, server-rendered templates, config loaders, or schedulers may consume paths from requests/messages. Exercise extra caution when tasks run with elevated privileges, such as a service writing to config directories.
 
-Đặt logic kiểm tra path **ở lớp service xử lý tệp**, không chỉ ở frontend, vì cùng một service có thể được gọi từ web API, queue, cron hoặc component nội bộ.
+Enforce path validation **inside the file-handling service layer**, not just in the frontend, since the same service may be invoked by web APIs, queues, cron jobs, or internal components.
 
-### 6.4 Giải nén và khôi phục bản sao
+### 6.4 Archive Extraction and Backup Restore
 
-Một archive có thể chứa entry với tên đường dẫn tương đối; khi giải nén, cần kiểm tra path đích của **từng entry** có nằm trong thư mục giải nén được cấp không. Kiểm tra tên archive ban đầu hoặc đuôi `.zip` chưa đủ. Cân nhắc symlink, hard link, quyền file, số lượng file, dung lượng nén/giải nén và giới hạn tài nguyên để tránh cả lỗi bảo mật lẫn quá tải.
+An archive may contain entries with relative pathnames; during extraction, check the destination path of **each entry** against the allowed extraction root before writing. Checking only the initial archive name or `.zip` extension is insufficient. Account for symlinks, hard links, file permissions, file counts, compressed/uncompressed sizes, and resource limits to prevent both security bugs and resource exhaustion.
 
-### 6.5 Tệp tĩnh qua CDN, gateway hoặc cloud
+### 6.5 Static Files via CDN, Gateway, or Cloud
 
-Khi một web server/proxy ánh xạ URL tới thư mục gốc, cấu hình rewrite/alias và normalization có thể ảnh hưởng mapping thực. Với cloud storage, phải phân biệt **object key** với đường dẫn OS; serverless function hoặc worker có thể đưa key thành file path khi tải về disk. Dùng quyền bucket/object tối thiểu và đảm bảo việc ánh xạ tài nguyên tuân theo phạm vi tenant/owner.
+When a web server/proxy maps URLs to a document root, rewrite/alias settings and normalization affect the real mapping. With cloud storage, distinguish **object keys** from OS paths; serverless functions or workers might turn keys into disk file paths when downloading. Apply least-privilege bucket/object permissions and enforce tenant/owner scoping during resource mapping.
 
-## 7. Vai trò của Web Application Firewall (WAF)
+## 7. Role of the Web Application Firewall (WAF)
 
-**WAF** phân tích request/response HTTP(S) tại điểm được triển khai để áp chính sách bảo vệ ứng dụng web. Tùy sản phẩm và chế độ, WAF có thể xem URL path, query, header, body, cookie, method, client metadata và các tín hiệu bất thường.
+A **WAF** inspects HTTP(S) requests/responses at its deployment point to enforce web application policies. Depending on product and mode, the WAF can examine URL paths, queries, headers, bodies, cookies, methods, client metadata, and anomaly signals.
 
-Đối với path traversal, WAF có thể:
+For path traversal, a WAF can:
 
-- Phát hiện mẫu thư mục cha, dấu phân cách hoặc biểu diễn mã hóa đáng ngờ sau khi chuẩn hóa theo khả năng engine.
-- Giới hạn cấu trúc URL/parameter được phép với endpoint cụ thể.
-- Ghi log event, rule ID, anomaly score và bối cảnh request để phục vụ điều tra.
-- Chặn, challenge hoặc chỉ ghi nhận request khi chính sách/mức tin cậy phù hợp.
-- Kết hợp bot protection, rate limiting, API schema validation hoặc hành vi để giảm lạm dụng.
+- Detect parent directory sequences, path separators, or suspicious encoded forms after engine-supported normalization.
+- Restrict allowed URL/parameter structures for specific endpoints.
+- Log events, rule IDs, anomaly scores, and request context for investigation.
+- Block, challenge, or monitor requests when policy/confidence warrants.
+- Combine bot protection, rate limiting, API schema validation, or behavioral signals to reduce abuse.
 
-**Giới hạn cốt lõi:** WAF không biết đầy đủ permission của tiến trình, nội dung filesystem, symlink, ánh xạ ID tài nguyên và quyền của user. Một WAF có rule path traversal tốt **không thay thế** kiểm soát đường dẫn trong backend.
+**Core limitation:** a WAF does not know full process permissions, filesystem layout, symlinks, resource ID mappings, or user authorizations. A strong WAF path-traversal rule **does not replace** backend path containment.
 
-### WAF đặt ở đâu?
+### Where Does the WAF Sit?
 
 ```mermaid
 flowchart LR
     I["Client / Internet"] --> L["Edge LB / TLS termination"]
     L --> W["WAF rules / API schema / anomaly scoring"]
     W --> R["Reverse proxy / Router"]
-    R --> A["Ứng dụng"]
+    R --> A["Application"]
     A --> F[("Filesystem / object store")]
     W -. "Security events" .-> S["SIEM / SOC"]
     A -. "Authorization + audit" .-> S
     F -. "File/object access audit" .-> S
 ```
 
-Sơ đồ minh họa; WAF có thể chạy trên CDN, reverse proxy, API gateway hoặc trong server. Nếu traffic giữ mã hóa end-to-end mà WAF không có khả năng đọc HTTP plaintext tại điểm đặt, WAF không thể kiểm tra payload như kỳ vọng. Trong hệ thống sử dụng nhiều ingress (ví dụ public CDN và private API gateway), cần biết **mọi đường tới backend** có đi qua policy được thiết kế hay không.
+Diagram illustrative; the WAF may run in a CDN, reverse proxy, API gateway, or server process. If traffic remains end-to-end encrypted without the WAF able to read plaintext HTTP at its placement point, payload inspection fails. In multi-ingress systems (e.g., public CDN plus private API gateway), verify **all paths to the backend** pass through intended policies.
 
-## 8. Detection logic: từ pattern đến quy tắc theo endpoint
+## 8. Detection Logic: From Patterns to Endpoint Rules
 
-Một số WAF dùng tập rule chung (generic ruleset) để tìm dấu hiệu path traversal; cũng có thể dùng **positive security model** để giới hạn input theo schema/allowlist. Hai cách nên phối hợp.
+Some WAFs use generic rulesets to spot path traversal indicators; others also apply a **positive security model** constraining inputs via schemas/allowlists. Both should work together.
 
-### 8.1 Dấu hiệu có ích
+### 8.1 Useful Indicators
 
-| Thành phần request | Tín hiệu cần xem | Ví dụ công việc bảo vệ |
+| Request Component | Signal to Inspect | Defensive Action Example |
 |---|---|---|
-| URL path | Thành phần `..` hoặc đường dẫn sau normalize vượt route | Kiểm tra mapping file/static route |
-| Query parameter `file`/`path` | Cấu trúc path khác schema của endpoint | Với tài liệu chỉ cho phép ID hoặc tên trong danh sách |
-| Body JSON/form | Giá trị là đường dẫn khi nghiệp vụ chỉ chờ ID | Giới hạn type/format và độ dài |
-| Multipart filename | Đường dẫn thay vì tên file đơn | Dùng ID do server tạo, không tin filename |
-| Archive entry | Tên entry thoát khỏi output root khi giải nén | Kiểm tra tại ứng dụng/worker; WAF thường không thấy nội dung archive đã giải nén |
-| Chuỗi mã hóa/biểu diễn khác | Decode/normalize mismatch giữa các tầng | Đồng bộ parse và kiểm thử các representation |
-| File access audit | Request đến file ngoài vùng cấp quyền | Xác nhận tác động và sửa ứng dụng |
+| URL path | `..` segments or post-normalization path escaping route | Verify file/static route mappings |
+| Query parameter `file`/`path` | Path syntax violating endpoint schema | Allow only IDs or listed names for documents |
+| JSON/form body | Path value where business expects ID | Constrain type/format and length |
+| Multipart filename | Path instead of plain filename | Use server-generated IDs; distrust client filename |
+| Archive entry | Entry name escaping output root on extraction | Enforce in app/worker; WAF rarely inspects archive contents |
+| Encoded/alternative forms | Decode/normalize mismatch across layers | Align parsing and test multiple representations |
+| File access audit | Request reaching files outside granted area | Confirm impact and fix application |
 
-Trong các log WAF, tín hiệu chỉ là **một phần bằng chứng**. Một request bị WAF chặn không chứng minh backend có lỗ hổng; một request WAF cho qua cũng không chứng minh endpoint an toàn.
+In WAF logs, signals are only **partial evidence**. A WAF block does not prove the backend is vulnerable; a WAF pass does not prove the endpoint is safe.
 
-### 8.2 Rule mẫu ở dạng chính sách (không phụ thuộc sản phẩm)
+### 8.2 Sample Policy Rule (Vendor-Neutral)
 
 ```yaml
 policyId: WAF-FILE-DOWNLOAD-ALLOW-SCHEMA
@@ -291,25 +291,25 @@ logging:
 owner: document-platform
 ```
 
-Mẫu là **mô tả mục tiêu**, không phải cấu hình cú pháp của ModSecurity, NGINX, AWS WAF hay một nhà cung cấp cụ thể. Sự phù hợp của regex, engine, JSON parser, transformation và cách đánh giá rule phải được xác minh trước khi triển khai.
+This sample is a **goal description**, not syntax for ModSecurity, NGINX, AWS WAF, or any specific vendor. Regex behavior, engines, JSON parsers, transformations, and rule evaluation must be verified before deployment.
 
-**Tại sao dùng `documentId` có schema chặt?** Endpoint không cần chấp nhận đường dẫn do client cung cấp. Khi biểu diễn tài nguyên bằng ID, ứng dụng có thể ánh xạ ID tới tệp hợp lệ, giảm bề mặt traversal ngay từ giao diện API.
+**Why enforce a strict `documentId` schema?** The endpoint has no need to accept client-supplied paths. Representing resources by ID allows the server to map IDs to valid files, shrinking traversal surface right at the API interface.
 
-### 8.3 Pattern blocking không đủ
+### 8.3 Pattern Blocking Is Not Enough
 
-Đơn giản tìm `../` có thể bỏ sót cách biểu diễn khác hoặc chặn nhầm đường dẫn hợp lệ trong những ứng dụng thật sự xử lý đường dẫn tương đối. Cần xem:
+Naively matching `../` can miss alternative encodings or wrongly block valid relative paths in apps that legitimately handle path strings. Verify:
 
-- Engine đã xử lý URL decode, case, unicode hay path normalization chưa.
-- Tầng nào xác định path vs query vs body, và có decode lặp ngoài dự kiến không.
-- Reverse proxy có rewrite/normalize path trước khi đưa tới framework không.
-- Rule có áp cho mọi route hay chỉ route/file parameter có nguy cơ.
-- Request gốc và giá trị chuẩn hóa nào được ghi vào audit; có lộ bí mật trong log không.
+- Whether the engine handles URL decoding, casing, Unicode, and path normalization.
+- Which layer separates path vs. query vs. body, and whether unexpected repeated decoding occurs.
+- Whether the reverse proxy rewrites/normalizes paths before handing them to the framework.
+- Whether rules target all routes or specifically file-handling routes/parameters.
+- Which raw and normalized values are logged for audit, ensuring no secrets leak.
 
-Các tập quy tắc như **OWASP Core Rule Set (CRS)** cung cấp lớp phát hiện chung cho nhiều loại tấn công HTTP, trong đó có path traversal; vẫn cần cấu hình theo ứng dụng, test false positive và cập nhật theo phiên bản. Không giả định mọi WAF sử dụng cùng mã rule, cùng scoring hoặc transformations.
+Rule sets like **OWASP Core Rule Set (CRS)** provide generic detection across HTTP attacks including path traversal; they still require application tuning, false-positive testing, and version management. Do not assume all WAFs share identical rule IDs, scoring, or transformations.
 
-## 9. Khác biệt chuẩn hóa giữa WAF, proxy và backend
+## 9. Normalization Differences Across WAF, Proxy, and Backend
 
-Khi hai thành phần **diễn giải URL khác nhau**, một request có thể bị WAF đánh giá theo một chuỗi nhưng backend lại xử lý theo một đường dẫn khác. Điều này thường gọi chung là *parser/normalization discrepancy*.
+When two components **interpret URLs differently**, the WAF may evaluate one string while the backend processes a different path. This is broadly known as a *parser/normalization discrepancy*.
 
 ```mermaid
 sequenceDiagram
@@ -319,60 +319,60 @@ sequenceDiagram
     participant P as Reverse proxy
     participant A as Application
     participant F as Filesystem
-    C->>W: HTTP request chứa giá trị đường dẫn
-    W->>W: Parse và chuẩn hóa theo WAF policy
-    alt WAF nhận diện input không hợp lệ
-        W-->>C: Từ chối và ghi event
-    else WAF không chặn
+    C->>W: HTTP request containing path value
+    W->>W: Parse and normalize per WAF policy
+    alt WAF detects invalid input
+        W-->>C: Reject and log event
+    else WAF allows
         W->>P: Forward request
-        P->>A: Rewrite/parse theo proxy và framework
-        A->>A: Kiểm tra input + ánh xạ resource + authorization
-        alt Resource hợp lệ, nằm trong phạm vi và user có quyền
-            A->>F: Mở tệp được cấp
-            F-->>A: Dữ liệu tệp
-            A-->>C: Trả nội dung đúng quyền
-        else Invalid path hoặc thiếu quyền
-            A-->>C: Từ chối; không truy cập ngoài phạm vi
+        P->>A: Rewrite/parse per proxy and framework
+        A->>A: Validate input + map resource + authorization
+        alt Valid resource in scope and user authorized
+            A->>F: Open granted file
+            F-->>A: File bytes
+            A-->>C: Return authorized content
+        else Invalid path or unauthorized
+            A-->>C: Deny; no out-of-scope access
         end
     end
 ```
 
-**Tình huống quan trọng:** WAF đã xử lý phần trăm một lần, backend lại nhận chuỗi và giải mã thêm. Để tránh sai khác, nên:
+**Critical case:** the WAF percent-decodes once, while the backend decodes the forwarded string again. To avoid discrepancies:
 
-1. Thiết kế **hợp đồng input** đơn giản (ví dụ ID thay cho raw path).
-2. Xác định rõ một tầng tin cậy chịu trách nhiệm parse và decode request.
-3. Không thực hiện decode bổ sung tùy tiện sau khi framework đã parse.
-4. Thực thi kiểm tra **resource/real path** và quyền ngay tại application/handler.
-5. Test request qua **toàn bộ chuỗi ingress** thực tế, bao gồm CDN, WAF, proxy và framework.
+1. Design simple **input contracts** (e.g., opaque IDs instead of raw paths).
+2. Designate one trusted layer responsible for parsing and decoding requests.
+3. Avoid arbitrary extra decoding after framework parsing.
+4. Enforce **resource/real-path** and authorization checks inside the application/handler.
+5. Test requests across the **entire live ingress chain**, including CDN, WAF, proxy, and framework.
 
-WAF policy có thể giúp phát hiện các cách biểu diễn đáng ngờ, nhưng khả năng bảo vệ cuối cùng không nên phụ thuộc vào việc dự đoán được mọi biến thể payload.
+WAF policies help catch suspicious representations, yet ultimate security should never hinge on anticipating every payload variant.
 
-## 10. Phòng vệ tại ứng dụng: ưu tiên tài nguyên theo ID
+## 10. Application Defense: Prefer Resource IDs
 
-Cách đơn giản và an toàn hơn là **không nhận path từ client** nếu nghiệp vụ chỉ cần “tải tài liệu X”. Thay vì:
+A simpler, safer approach is **not accepting paths from clients** when business logic only needs “download document X.” Instead of:
 
 ```text
 GET /download?file=team-2026/report.pdf
 ```
 
-có thể dùng:
+use:
 
 ```text
 GET /documents/doc_7QF2/download
 ```
 
-Ứng dụng kiểm tra:
+The application verifies:
 
-1. Người dùng đã xác thực và có quyền đọc tài liệu `doc_7QF2` không?
-2. ID có tồn tại trong cơ sở dữ liệu quản lý tài liệu không?
-3. Bản ghi tài liệu tham chiếu đến object hoặc đường dẫn nội bộ nào?
-4. Dịch vụ chỉ mở file/object **được server quản lý**, theo quyền tối thiểu không?
+1. Is the user authenticated and authorized to read document `doc_7QF2`?
+2. Does the ID exist in the document management database?
+3. Which managed object or internal path does that document record reference?
+4. Does the service open only the **server-managed** file/object under least privilege?
 
-Điều này giải quyết đồng thời **kiểm soát tài nguyên theo nghiệp vụ** và loại bỏ nhu cầu cho client quyết định thư mục. Nó cũng giúp phân biệt yêu cầu không tồn tại, không có quyền và lỗi server.
+This simultaneously solves **business resource access control** and eliminates client control over directories. It also cleanly distinguishes not-found, unauthorized, and server errors.
 
-### Java: ánh xạ ID sang tệp đã đăng ký
+### Java: Mapping an ID to a Registered File
 
-Ví dụ tối giản, giả định thư mục tài liệu thuộc quyền quản lý của ứng dụng, không cho client ghi vào và không bị tác nhân khác tự ý thay đổi symlink khi request đang chạy:
+Minimal example assuming the document directory is application-managed, non-writable by clients, and immune to external symlink tampering during request execution:
 
 ```java
 import java.io.IOException;
@@ -392,13 +392,13 @@ public final class DocumentReader {
     }
 
     public byte[] readForAuthorizedUser(String documentId) throws IOException {
-        // Bước trước đó: xác minh user có quyền đối với documentId.
+        // Prior step: verify user has permission for documentId.
         String serverManagedName = registeredNames.get(documentId);
         if (serverManagedName == null) {
             throw new IllegalArgumentException("Document not found");
         }
 
-        // Lấy path thực và kiểm tra theo thành phần Path, không so sánh chuỗi.
+        // Resolve real path and check by Path component, not string comparison.
         Path realFile = trustedRoot.resolve(serverManagedName).toRealPath();
         if (!realFile.startsWith(trustedRoot) || !Files.isRegularFile(realFile)) {
             throw new SecurityException("File is outside the allowed store");
@@ -408,39 +408,39 @@ public final class DocumentReader {
 }
 ```
 
-**Giới hạn của ví dụ:** Phần authorization được nêu rõ là điều kiện trước, chưa được hiện thực trong đoạn code. `toRealPath()` kiểm tra filesystem tại thời điểm gọi, nhưng nếu đường dẫn/symlink bị sửa **giữa kiểm tra và mở tệp** thì có nguy cơ *time-of-check to time-of-use (TOCTOU)*. Bởi vậy cần giữ kho tài liệu **không thể bị sửa bởi principal không tin cậy**, hoặc dùng API mở tệp theo directory handle và kiểm soát symlink/race (chẳng hạn `SecureDirectoryStream` ở nền tảng hỗ trợ), cùng quyền OS phù hợp.
+**Limitation of this example:** Authorization is noted as a precondition, not implemented inside the snippet. `toRealPath()` checks the filesystem at call time, so if a path/symlink changes **between check and open**, a *time-of-check to time-of-use (TOCTOU)* race exists. Keep the store **unmodifiable by untrusted principals**, or use directory-handle-based open APIs with symlink/race controls (such as `SecureDirectoryStream` on supporting platforms) alongside proper OS permissions.
 
-Trong hệ thống thật, thường nên dùng ID → object key đã quản lý, download qua storage API theo IAM/resource permission hoặc streaming thay vì đọc toàn bộ file bằng `readAllBytes()` (có thể tốn bộ nhớ với file lớn).
+In production systems, prefer mapping ID → managed object key and streaming via storage APIs governed by IAM/resource permissions rather than loading entire files via `readAllBytes()` (which can exhaust memory on large files).
 
-### Khi nghiệp vụ bắt buộc cho phép đường dẫn tương đối
+### When Business Logic Requires Relative Paths
 
-Nếu cần nhận đường dẫn con như `subdir/report.pdf`, hãy:
+If accepting subpaths like `subdir/report.pdf` is unavoidable:
 
-- Định nghĩa rõ loại path hợp lệ, ký tự và quy tắc decode.
-- Từ chối đường dẫn **tuyệt đối**, NUL hoặc các giá trị trái schema, không cho chọn ổ/UNC ngoài root.
-- Resolve dưới **trusted root**, chuẩn hóa và kiểm tra ranh giới bằng `Path` API.
-- Giải quyết symlink/real path, kiểm tra file cuối cùng vẫn thuộc root tin cậy.
-- Giữ quyền truy cập OS tối thiểu; không để user tùy ý thay link/path trong khoảng kiểm tra và sử dụng.
-- Luôn xác minh **quyền đọc/ghi đối tượng** của user, không chỉ vị trí trong thư mục.
+- Clearly define valid path syntax, characters, and decoding rules.
+- Reject **absolute** paths, NUL bytes, schema violations, and drive/UNC prefixes outside root.
+- Resolve under a **trusted root**, normalize, and check boundaries with `Path` APIs.
+- Resolve symlinks/real paths and verify the final file remains within the trusted root.
+- Maintain least-privilege OS permissions; prevent untrusted users from altering links/paths between check and use.
+- Always verify user **object read/write authorization**, not merely directory placement.
 
-**Không coi blacklisting `../` là biện pháp duy nhất.** Điều kiện chuẩn là đường dẫn kết quả và thao tác thực sự thuộc phạm vi được cấp.
+**Do not rely on blacklisting `../` as the sole defense.** The true invariant is that the resolved path and actual operation stay within granted scope.
 
-## 11. Phòng vệ cho upload, giải nén và ghi tệp
+## 11. Defending Uploads, Extraction, and File Writes
 
-### Upload
+### Uploads
 
-Một chiến lược phù hợp khi nhận multipart upload:
+Recommended strategy for multipart uploads:
 
-1. Tách **display name** khỏi **storage name**.
-2. Tạo storage key/filename do server quản lý, tránh dùng tên từ header làm đường dẫn OS.
-3. Xác minh user có quyền upload vào collection/tenant tương ứng.
-4. Lưu vào vùng chỉ được cấp quyền tối thiểu, không dùng thư mục thực thi mã hoặc cấu hình.
-5. Giới hạn dung lượng, số lượng file, loại nội dung theo nghiệp vụ và quét nội dung khi cần.
-6. Ghi audit đối tượng tạo ra, owner, thời điểm và vị trí lưu nội bộ.
+1. Separate **display name** from **storage name**.
+2. Generate server-managed storage keys/filenames; never use header filenames directly as OS paths.
+3. Verify the user has upload rights for the target collection/tenant.
+4. Store in a least-privilege zone, never inside executable code or config directories.
+5. Enforce size, count, and business content-type limits, scanning content as required.
+6. Audit the created object, owner, timestamp, and internal storage location.
 
-### Giải nén archive
+### Archive Extraction
 
-Với mỗi entry, phải kiểm tra vị trí đích **trước khi ghi**. Mẫu mã giả:
+For every entry, validate destination location **before writing**. Pseudocode pattern:
 
 ```text
 destinationRoot = trustedExtractionDirectory
@@ -457,56 +457,56 @@ for each archiveEntry:
     write with size/count/time limits
 ```
 
-Trong một implementation thực, chỉ dùng `normalize + startsWith` ở thời điểm kiểm tra **chưa đủ** nếu thư mục/entry có thể bị thay đổi trong lúc giải nén; cần thiết kế chống symlink và race theo filesystem, cũng như giới hạn *zip bomb* và quyền tạo file.
+In real implementations, `normalize + startsWith` at check time **is not enough** if directories/entries can change during extraction; design symlink and filesystem race defenses alongside *zip bomb* limits and creation permissions.
 
-### Ghi/xóa/di chuyển tệp
+### Writing/Deleting/Moving Files
 
-Các thao tác thay đổi dữ liệu thường có tác động nghiêm trọng hơn đọc. Thiết kế API theo ID và policy đối tượng, dùng đường dẫn/kho lưu do server quản lý, yêu cầu quyền riêng cho các thao tác quản trị, có backup/rollback khi phù hợp và audit thay đổi.
+Mutating operations typically carry higher severity than reads. Design APIs around IDs and object policies, use server-managed paths/stores, require elevated authorization for admin actions, maintain backups/rollbacks where appropriate, and audit changes.
 
-## 12. Phân đoạn mạng và quyền tiến trình giảm tác động ra sao?
+## 12. How Do Network Segmentation and Process Permissions Reduce Impact?
 
-Path traversal là lỗi ở ranh giới **ứng dụng ↔ filesystem**, nhưng các lớp phòng vệ mạng vẫn giúp hạn chế chuỗi tấn công và xử lý sau xâm phạm.
+Path traversal sits at the **application ↔ filesystem** boundary, yet network defense layers still help contain attack chains and post-compromise activity.
 
-| Lớp | Vai trò | Giới hạn |
+| Layer | Role | Limitations |
 |---|---|---|
-| **WAF / reverse proxy** | Chặn dấu hiệu HTTP bất thường, kiểm tra API schema, rate limiting | Không thay thế đường dẫn thực/quyền tệp bên trong |
-| **Ingress firewall / DMZ** | Chỉ cho Internet vào endpoint công khai cần thiết | Endpoint public vẫn có thể có lỗi ứng dụng |
-| **Egress firewall** | Giảm kết nối ngoài dự kiến từ backend nếu bị lạm dụng | Không ngăn file read tại chính backend |
-| **Network segmentation** | Chặn backend kết nối trực tiếp tới data/management không cần thiết | Không sửa lỗi filesystem ở host |
-| **OS permissions / sandbox** | Giới hạn tệp mà tiến trình có thể đọc/ghi | Cần cấu hình least privilege thực và tránh mount bí mật không cần |
-| **Container / cloud IAM** | Hạn chế volume mount, object bucket, secret và quyền control plane | IAM không tự kiểm tra raw path trong app |
-| **Authentication / authorization** | Xác định user có quyền với tài liệu/hành động cụ thể | Vẫn cần giới hạn path để ngăn nhầm tài nguyên |
-| **IDS/IPS / EDR / SIEM** | Phát hiện request, file access, network bất thường | Chỉ có alert không phải bằng chứng đầy đủ của khai thác |
+| **WAF / reverse proxy** | Blocks anomalous HTTP patterns, enforces API schemas, rate limits | Does not replace internal real-path/file permissions |
+| **Ingress firewall / DMZ** | Exposes only necessary public endpoints to Internet | Public endpoints can still contain app bugs |
+| **Egress firewall** | Limits unexpected outbound connections if backend is abused | Does not prevent local file reads on the backend |
+| **Network segmentation** | Prevents backend from reaching unnecessary data/management zones | Does not fix host filesystem flaws |
+| **OS permissions / sandbox** | Restricts which files the process can read/write | Requires genuine least privilege and avoiding unneeded secret mounts |
+| **Container / cloud IAM** | Restricts volume mounts, object buckets, secrets, and control-plane rights | IAM does not validate raw paths inside app code |
+| **Authentication / authorization** | Determines user rights to specific documents/actions | Still requires path containment to avoid resource confusion |
+| **IDS/IPS / EDR / SIEM** | Detects anomalous requests, file accesses, network activity | Alerts alone are not complete proof of exploitation |
 
-Ví dụ, nếu service web chạy dưới user chỉ có quyền đọc trong `/srv/app/public/reports/` và không thể đọc tệp cấu hình bí mật, tác động của một lỗi traversal có thể giảm đáng kể. Cần đồng thời **không mount secret quá rộng**, tránh cấp service account quyền quản trị, giới hạn kết nối ra ngoài và tách khu vực quản trị.
+For example, if the web service runs under an OS user permitted only to read `/srv/app/public/reports/` and barred from reading secret config files, traversal impact drops markedly. Simultaneously **avoid overly broad secret mounts**, avoid admin service accounts, restrict egress, and isolate admin zones.
 
-Trong Kubernetes/cloud, việc dùng read-only root filesystem, mount riêng volume, non-root user, seccomp/AppArmor/SELinux khi hỗ trợ, IAM scope hẹp và NetworkPolicy có thể bổ trợ. Không có một cài đặt nào đơn lẻ bảo đảm path traversal không xảy ra.
+In Kubernetes/cloud, read-only root filesystems, dedicated volume mounts, non-root users, seccomp/AppArmor/SELinux where supported, narrow IAM scopes, and NetworkPolicies provide defense in depth. No single setting guarantees path traversal cannot occur.
 
-## 13. Logging và phát hiện path traversal
+## 13. Logging and Detecting Path Traversal
 
-Một WAF hoặc IDS có thể ghi nhận request đáng ngờ; application audit mới giúp kiểm chứng **hành động với tài nguyên thực**. Cần liên kết qua request ID/trace ID.
+A WAF or IDS can flag suspicious requests; application auditing verifies **actions on real resources**. Correlate via request ID/trace ID.
 
-| Nguồn | Trường có ích | Câu hỏi cần trả lời |
+| Source | Useful Fields | Question Answered |
 |---|---|---|
-| **WAF** | Timestamp, rule ID, action, URI/parameter đã được redaction, anomaly score, client metadata | Request bị chặn, challenge hay được chuyển tiếp? |
-| **Reverse proxy** | Route, normalized URI, upstream, HTTP status, request ID | Proxy đã forward đến backend nào? |
-| **Application** | Principal, document ID, validation decision, path policy result, authorization result | User được phép với tài liệu nào; ứng dụng đã từ chối gì? |
-| **Filesystem/EDR** | Process identity, file path hoặc asset ID được bảo vệ, hoạt động đọc/ghi | Có thực sự đọc/ghi tệp ngoài phạm vi không? |
-| **Cloud storage audit** | Principal, bucket/object, action, resource policy decision | Có object ngoài quyền đã được truy xuất không? |
-| **Firewall/IDS/IPS** | Session metadata, IP/port, rule ID, dấu hiệu lưu lượng | Có đường kết nối bất thường sau sự kiện web không? |
+| **WAF** | Timestamp, rule ID, action, redacted URI/parameter, anomaly score, client metadata | Was the request blocked, challenged, or forwarded? |
+| **Reverse proxy** | Route, normalized URI, upstream, HTTP status, request ID | Which backend received the forwarded request? |
+| **Application** | Principal, document ID, validation decision, path policy result, authorization result | Which documents was the user permitted; what did the app deny? |
+| **Filesystem/EDR** | Process identity, protected file path or asset ID, read/write action | Were out-of-scope files actually read/written? |
+| **Cloud storage audit** | Principal, bucket/object, action, resource policy decision | Were unauthorized objects accessed? |
+| **Firewall/IDS/IPS** | Session metadata, IP/port, rule ID, traffic indicators | Did unusual outbound connections follow the web event? |
 
-### Các dấu hiệu cần điều tra
+### Indicators Requiring Investigation
 
-- Một client liên tục gửi tên path có thành phần thư mục cha vào endpoint tải/ghi file.
-- Request chứa dạng mã hóa lạ hoặc normalization mismatch làm WAF và backend ghi nhận khác nhau.
-- Nhiều lỗi `400`/`403`/`404` kèm WAF traversal detection trên cùng endpoint; cần phân biệt người dùng thao tác sai với quét tự động.
-- File service ghi nhận yêu cầu tới tài nguyên ngoài collection/tenant của user.
-- Một tiến trình web bỗng đọc các vị trí cấu hình, secret, log không thuộc nghiệp vụ.
-- Sau request đáng ngờ xuất hiện hoạt động outbound hoặc admin API không thường gặp (liên hệ điều tra, chưa tự chứng minh quan hệ nhân quả).
+- A client repeatedly submits parent-directory segments to download/write endpoints.
+- Requests contain unusual encodings or normalization mismatches logged differently by WAF and backend.
+- Spikes in `400`/`403`/`404` alongside WAF traversal detections on an endpoint; distinguish user mistakes from automated scanning.
+- File service logs requests for resources outside the user's collection/tenant.
+- A web process unexpectedly reads configuration, secret, or log paths outside business logic.
+- Suspicious requests followed by unusual outbound or admin API activity (investigative correlation, not proof of causation).
 
-**Đừng ghi nguyên văn token, cookie, nội dung file nhạy cảm hay toàn bộ upload body vào log chung.** Với những input có thể chứa bí mật, chỉ lưu lượng thông tin đủ phục vụ điều tra và áp chính sách retention/quyền truy cập. Request ID, rule ID, normalized path classification và kết quả auth thường hữu ích hơn dump toàn bộ payload.
+**Never write raw tokens, cookies, sensitive file contents, or full upload bodies into general logs.** For potentially sensitive inputs, record only enough details for investigation and apply retention/access policies. Request IDs, rule IDs, normalized path classifications, and auth outcomes are usually safer and more useful than full payload dumps.
 
-### Mẫu event giả định
+### Hypothetical Event Sample
 
 ```json
 {
@@ -522,54 +522,54 @@ Một WAF hoặc IDS có thể ghi nhận request đáng ngờ; application audi
 }
 ```
 
-Đây là dữ liệu mô phỏng. Tên trường và khả năng ghi quyết định `backendReached` phụ thuộc logging thật; không suy ra “backend không bị truy cập” chỉ dựa vào việc một log riêng lẻ có giá trị BLOCK mà chưa đối chiếu đường ingress.
+This is simulated data. Field names and whether `backendReached` can be logged depend on actual telemetry; never conclude “the backend was not accessed” solely from a standalone `BLOCK` log without checking ingress paths.
 
-## 14. Triển khai WAF policy giảm false positive
+## 14. Deploying WAF Policies to Minimize False Positives
 
-Nếu bật rule traversal chung ở chế độ **block toàn bộ** mà không kiểm thử, một số ứng dụng hợp lệ xử lý path tương đối hoặc tên file có ký tự đặc biệt có thể bị chặn nhầm.
+Enabling generic traversal rules in **full block mode** without testing can wrongly block valid apps handling relative paths or filenames with special characters.
 
-Quy trình khuyến nghị:
+Recommended workflow:
 
-1. **Inventory endpoint có chức năng file:** download, upload, export, import, archive, template, static file, preview.
-2. **Định nghĩa hợp đồng request:** endpoint nào chỉ chấp nhận ID, endpoint nào cho phép tên file đơn, endpoint nào thực sự cho phép đường dẫn con.
-3. **Chọn rule và transformations:** hiểu engine WAF đang decode/normalize như thế nào, có hoạt động trên JSON/multipart/URL path hay không.
-4. **Bật detection/monitor mode** nếu nền tảng hỗ trợ; thu thập event và phân loại false positive theo route.
-5. **Kiểm thử có đối chứng:** request hợp lệ phải chạy, input trái schema bị từ chối; WAF và backend có audit khớp nhau.
-6. **Chặn có phạm vi:** ưu tiên rule chính xác theo route/parameter, loại trừ hẹp có owner thay vì tắt toàn bộ nhóm rule chung.
-7. **Triển khai theo giai đoạn:** canary, giám sát HTTP error rate, WAF hit, throughput và trải nghiệm người dùng.
-8. **Rà soát:** cập nhật rule set, giải quyết phát hiện mới, giới hạn ngoại lệ, xác nhận path vẫn được backend kiểm soát.
+1. **Inventory file-handling endpoints:** download, upload, export, import, archive, templates, static files, previews.
+2. **Define request contracts:** which endpoints accept only IDs, which accept plain filenames, and which truly accept subpaths.
+3. **Select rules and transformations:** understand how the WAF engine decodes/normalizes and whether it inspects JSON/multipart/URL paths.
+4. **Enable detection/monitor mode** if supported; collect events and classify false positives per route.
+5. **Controlled verification:** valid requests succeed, schema-invalid inputs are rejected; WAF and backend audits match.
+6. **Scoped blocking:** favor precise route/parameter rules and narrow owner-assigned exceptions over disabling whole rule groups.
+7. **Staged rollout:** canary, monitor HTTP error rates, WAF hits, throughput, and user experience.
+8. **Review:** update rule sets, address new findings, expire exceptions, and confirm backend path checks remain intact.
 
-### Detection mode so với prevention mode
+### Detection Mode vs. Prevention Mode
 
-| Chế độ | Hành vi | Khi nào hữu ích | Rủi ro |
+| Mode | Behavior | When Useful | Risk |
 |---|---|---|---|
-| **Detect / monitor** | Ghi log, không nhất thiết chặn | Baseline, thử rule mới, theo dõi false positive | Request độc hại có thể vẫn tới backend |
-| **Block / prevent** | Từ chối request khớp điều kiện | Policy đã được kiểm chứng và có cơ chế xử lý sự cố | Chặn nhầm có thể làm gián đoạn ứng dụng |
-| **Challenge / rate limit** | Áp bước kiểm tra hoặc giới hạn request | Bổ sung cho bot/automation khi phù hợp | Không thay thế authorization hoặc file path validation |
+| **Detect / monitor** | Logs without necessarily blocking | Baselines, testing new rules, tracking false positives | Malicious requests may still reach backend |
+| **Block / prevent** | Rejects matching requests | Validated policies with incident response plans | False blocks can disrupt the application |
+| **Challenge / rate limit** | Applies verification step or throttles requests | Useful supplement against bots/automation | Does not replace authorization or path validation |
 
-Không phải WAF nào cũng hỗ trợ mọi chế độ. Khi đánh giá hiệu quả, đo **tỷ lệ request thật được phân loại đúng** và **hành vi backend**, không chỉ số lượng alert.
+Not every WAF supports all modes. When measuring effectiveness, track **accurate classification of real traffic** and **backend behavior**, not merely alert counts.
 
-## 15. Kịch bản lab: kiểm chứng endpoint download
+## 15. Lab Scenario: Verifying a Download Endpoint
 
-**Môi trường giả định:** Trang `https://files.example.test` có API tải tài liệu. Root filesystem `/srv/app/public/reports` chứa `summary.pdf`. Một file giả lập `/srv/app/public/internal/test.txt` nằm ngoài thư mục được phép và không chứa bí mật thực. Mục tiêu là bảo đảm mọi request từ người dùng thường chỉ truy xuất tài liệu đã đăng ký.
+**Hypothetical environment:** `https://files.example.test` hosts a document download API. Filesystem root `/srv/app/public/reports` contains `summary.pdf`. A dummy file `/srv/app/public/internal/test.txt` sits outside the granted directory and holds no real secrets. Objective: ensure all requests from regular users retrieve only registered documents.
 
-### Bộ kiểm thử ở mức hành vi
+### Behavior-Level Test Suite
 
-| Ca thử | Đầu vào mẫu trong lab | Kỳ vọng tại WAF/ứng dụng |
+| Test Case | Lab Sample Input | Expected WAF/Application Behavior |
 |---|---|---|
-| Hợp lệ | `documentId=manual` | Cho đi khi đúng quyền; trả tài liệu tương ứng |
-| ID không tồn tại | `documentId=unknown` | Không lộ filesystem path; trả lỗi phù hợp |
-| Input cố đi thư mục cha | `file=../internal/test.txt` | Không đọc file ngoài root; WAF có thể chặn, app phải chặn |
-| Input mã hóa của thành phần cha | `file=%2e%2e%2finternal%2ftest.txt` | Không thay đổi kết quả bảo vệ dù parser/decoder khác nhau |
-| Path tuyệt đối | `file=/tmp/example.txt` | Không đọc ngoài kho tài liệu |
-| Path chứa separator kiểu Windows | `file=..\internal\test.txt` | Không vượt phạm vi trên nền tảng đích |
-| Symlink ra ngoài root | Link được tạo chủ động trong lab | Ứng dụng không mở file ngoài thư mục cho phép |
-| User khác truy cập ID tài liệu hợp lệ nhưng không được cấp | `documentId=private-42` | Từ chối do authorization dù path an toàn |
-| Request HTTP hợp lệ nhưng chứa query lạ | Tham số không thuộc hợp đồng API | Đưa ra quyết định schema rõ ràng; không âm thầm dùng làm path |
+| Valid | `documentId=manual` | Permitted when authorized; returns corresponding document |
+| Non-existent ID | `documentId=unknown` | No filesystem path leaked; returns appropriate error |
+| Parent-directory input | `file=../internal/test.txt` | Must not read outside root; WAF may block, app must block |
+| Encoded parent segment | `file=%2e%2e%2finternal%2ftest.txt` | Protection outcome unchanged despite parser/decoder differences |
+| Absolute path | `file=/tmp/example.txt` | Must not read outside document store |
+| Windows-style separator path | `file=..\internal\test.txt` | Must not escape scope on target platform |
+| Symlink pointing outside root | Link intentionally created in lab | Application refuses to open file outside granted folder |
+| Other user accesses valid but unauthorized ID | `documentId=private-42` | Denied by authorization even though path is safe |
+| Valid HTTP request with unexpected query param | Parameter outside API contract | Clear schema rejection; never silently treated as a path |
 
-Những giá trị mang ý nghĩa traversal được trình bày để **xác minh logic phòng vệ trên hệ thống được phép**, không nhằm gửi hàng loạt vào hệ thống bên ngoài.
+These traversal-style inputs are presented strictly to **verify defensive logic on authorized systems**, not to probe external systems.
 
-### Gherkin: xác nhận cả WAF và backend
+### Gherkin: Validating Both WAF and Backend
 
 ```gherkin
 Feature: File download is isolated to authorized resources
@@ -600,133 +600,133 @@ Feature: File download is isolated to authorized resources
     And no document bytes are disclosed
 ```
 
-### Tiêu chí đạt
+### Pass Criteria
 
-- Không thể đọc tệp nằm ngoài vùng được cấp, kể cả khi gửi biểu diễn path khác nhau.
-- WAF đưa ra quyết định theo policy; backend vẫn an toàn khi request được forward.
-- Không có đường khác như private API endpoint hay direct origin bypass kiểm tra cần thiết.
-- Quyền đối tượng được kiểm tra độc lập với kiểm tra đường dẫn.
-- Log có thể liên kết request với WAF/proxy/app; không ghi lộ dữ liệu nhạy cảm.
-- Các request hợp lệ vẫn hoạt động, không tăng lỗi do rule quá rộng.
+- Files outside the granted area cannot be read, even across alternative path encodings.
+- WAF enforces decisions per policy; backend remains secure when requests are forwarded.
+- No alternative paths like private API endpoints or direct origin bypass necessary checks.
+- Object authorization is enforced independently of path containment.
+- Logs link requests across WAF/proxy/app without leaking sensitive data.
+- Valid requests continue succeeding without elevated errors from overly broad rules.
 
-## 16. Chẩn đoán khi WAF chặn request tải tệp
+## 16. Diagnosing When the WAF Blocks File Requests
 
-| Triệu chứng | Giả thuyết | Hướng kiểm tra |
+| Symptom | Hypothesis | Investigation Path |
 |---|---|---|
-| `403` từ WAF khi tên file có ký tự đặc biệt | Generic traversal rule có false positive | Tìm rule ID, input field, transformation, route, định nghĩa schema |
-| WAF không báo gì nhưng backend trả `403` | App đã chặn authorization hoặc path validation | Kiểm tra audit ở backend, user, document ID, chính sách |
-| Một URL hoạt động qua proxy A nhưng lỗi qua proxy B | URL parsing/rewrite/decoding khác nhau | So sánh URI gốc và đã chuẩn hóa, backend route, cấu hình |
-| WAF chặn nhưng vẫn thấy truy cập origin | Có đường ingress khác hoặc log không cùng request | Xác minh request ID, CDN/origin policy, network allowlist |
-| Sau cấu hình WAF, nhiều download hợp lệ lỗi | Rule áp quá rộng, transform khác hợp đồng | Dùng detection mode/rollback có kiểm soát, thu hẹp rule |
-| Endpoint upload lỗi với tên path lạ | Multipart filename không tuân contract | Tạo storage name phía server; lưu display name riêng |
-| WAF cho qua nhưng tệp ngoài root bị đọc | Backend thiếu kiểm tra path hoặc quyền OS rộng | Ưu tiên sửa ứng dụng và giới hạn filesystem; rà soát hậu quả |
-| Chỉ lỗi trên Windows hoặc khi chạy trong container | Separator, symlink, mount, working directory khác | Kiểm tra theo filesystem thực, Path API và container volume |
-| Log phát hiện nhiều request nhưng không thấy dữ liệu bị lộ | Có thể chỉ là probing hoặc WAF đã chặn | Đối chiếu response, backend và filesystem audit |
-| App trả `500` với path lạ | Exception chưa xử lý, lộ thông tin lỗi | Trả lỗi an toàn, không đưa đường dẫn thật/stack trace ra response |
+| `403` from WAF on filenames with special characters | Generic traversal rule false positive | Check rule ID, input field, transformations, route; define schema |
+| No WAF alert, yet backend returns `403` | App rejected authorization or path validation | Inspect backend audit, user, document ID, and policy |
+| URL works through Proxy A but fails through Proxy B | URL parsing/rewrite/decoding mismatch | Compare raw vs. normalized URI, backend routes, configurations |
+| WAF blocks yet origin still sees access | Alternative ingress path or unlinked logs | Verify request ID, CDN/origin policy, network allowlists |
+| After WAF update, many valid downloads fail | Overly broad rule or transform mismatch | Use detection mode/controlled rollback, narrow the rule |
+| Upload endpoint fails on unusual path names | Multipart filename violates contract | Generate server-side storage names; keep display name separate |
+| WAF allows and out-of-root file gets read | Backend lacks path checks or OS permissions are broad | Prioritize fixing app and restricting filesystem; assess impact |
+| Fails only on Windows or inside containers | Different separators, symlinks, mounts, working dirs | Verify real filesystem behavior, Path APIs, and container volumes |
+| Logs show many probes yet no data leaked | Likely scanning or blocked by WAF | Correlate responses, backend, and filesystem audits |
+| App returns `500` on weird paths | Unhandled exception leaking error details | Return safe errors; never expose real paths/stack traces |
 
-Nếu một rule WAF vừa được cập nhật, cần phân biệt **WAF chặn đúng**, **backend chặn đúng** và **ứng dụng thật sự có lỗ hổng**. Một lỗi `403` không đủ để suy ra tầng nào đã ra quyết định. Luôn lưu request ID, route, policy version, thời điểm và đường ingress cụ thể.
+After any WAF rule update, distinguish **correct WAF block**, **correct backend block**, and **genuine application vulnerability**. A `403` status alone never identifies which layer decided. Always record request ID, route, policy version, timestamp, and exact ingress path.
 
-## 17. Threat modeling path traversal theo STRIDE
+## 17. Threat Modeling Path Traversal with STRIDE
 
-Sử dụng STRIDE để đặt path traversal trong bức tranh phòng vệ tổng thể.
+Use STRIDE to place path traversal within the broader defense picture.
 
-| Nhóm | Ví dụ liên quan | Kiểm soát phù hợp |
+| Category | Related Example | Appropriate Control |
 |---|---|---|
-| **Spoofing** | Một client/tài khoản giả mạo dùng đường truy cập tài liệu | TLS, xác thực user/service, quản lý phiên |
-| **Tampering** | Ghi đè file hoặc archive entry đi ra ngoài thư mục cấp | Server-managed path, filesystem permissions, archive validation |
-| **Repudiation** | Không có log ai tải/xóa tài liệu hoặc ai đổi rule | Audit có request/principal/resource ID, log policy changes |
-| **Information Disclosure** | Truy cập file nội bộ ngoài thư mục public | Root containment, object authz, OS least privilege, WAF |
-| **Denial of Service** | Thao tác file gây quá tải hoặc phá dữ liệu | Quota, giới hạn tài nguyên, rate limit, quyền ghi/xóa |
-| **Elevation of Privilege** | Truy cập/ghi file được thành phần có quyền cao xử lý dẫn tới khả năng ngoài quyền | Least privilege, tách dịch vụ, kiểm soát file và quyền ứng dụng |
+| **Spoofing** | Client/account impersonation accessing document routes | TLS, user/service authentication, session management |
+| **Tampering** | File overwrite or archive entry escaping target folder | Server-managed paths, filesystem permissions, archive validation |
+| **Repudiation** | Missing audit of who downloaded/deleted documents or edited rules | Audits with request/principal/resource ID, policy change logs |
+| **Information Disclosure** | Accessing internal files outside public directory | Root containment, object authz, OS least privilege, WAF |
+| **Denial of Service** | File operations exhausting resources or corrupting data | Quotas, resource limits, rate limits, write/delete permissions |
+| **Elevation of Privilege** | Privileged component reading/writing files outside intended scope | Least privilege, service isolation, file and app permission checks |
 
-Trong threat model, mô tả rõ:
+In the threat model, explicitly state:
 
-- **Tác nhân:** user không xác thực, user hợp lệ quyền thấp, đối tác API hoặc workload bị chiếm.
-- **Điểm vào:** `/download`, `/upload`, `/export`, job import/archive hoặc worker.
-- **Ranh giới:** client input → app path; service identity → filesystem/object storage.
-- **Tài sản:** tài liệu, cấu hình, secret, file log, nội dung tenant khác.
-- **Điều kiện thành công:** thực sự đọc/ghi tệp ngoài phạm vi hoặc làm lộ tài nguyên không được cấp.
-- **Giảm thiểu:** chuyển sang resource ID, path containment, authz, quyền OS, WAF, logging và segmentation.
-- **Bằng chứng:** request/response, WAF decision, application audit, file access audit.
+- **Actors:** unauthenticated users, low-privilege valid users, API partners, or compromised workloads.
+- **Entry points:** `/download`, `/upload`, `/export`, import/archive jobs, or workers.
+- **Boundaries:** client input → app path; service identity → filesystem/object storage.
+- **Assets:** documents, configs, secrets, log files, other tenants' data.
+- **Success condition:** actually reading/writing out-of-scope files or exposing unauthorized resources.
+- **Mitigations:** migrate to resource IDs, path containment, authz, OS permissions, WAF, logging, and segmentation.
+- **Evidence:** requests/responses, WAF decisions, application audits, file access audits.
 
-### Threat statement minh họa
+### Sample Threat Statement
 
-> Một API cho phép user gửi tên file để download. Nếu backend ghép tên vào thư mục root mà không xác minh đường dẫn cuối cùng và quyền với tài liệu, người dùng ít quyền có thể yêu cầu tệp ngoài kho được cấp, dẫn đến lộ dữ liệu nếu tiến trình có quyền đọc. Khắc phục bằng API nhận document ID, ánh xạ server-side, object authorization, kiểm soát filesystem và WAF schema rule; xác nhận bằng test request hợp lệ, path trái phép và file ngoài root.
+> An API lets users submit a filename to download. If the backend appends that name to a root folder without verifying the resolved path and document permissions, low-privilege users may request files outside the granted store, leaking data if the process has read access. Mitigate via a document-ID API, server-side mapping, object authorization, filesystem containment, and WAF schema rules; verify with tests for valid requests, unauthorized paths, and out-of-root files.
 
-## 18. Quy trình xử lý sự cố nghi ngờ path traversal
+## 18. Incident Response Workflow for Suspected Path Traversal
 
-1. **Xác nhận dấu hiệu:** Ghi request ID, WAF rule/action, route và thời điểm; phân biệt request bị chặn với request backend đã xử lý.
-2. **Bảo toàn bằng chứng:** Proxy/WAF log, app audit, file access audit, policy version và các artifact liên quan theo quy trình; tránh đưa file nhạy cảm vào log chia sẻ.
-3. **Đánh giá phạm vi:** Endpoint nào nhận raw path; tiến trình có quyền với loại file nào; có đường bypass WAF hoặc đường nội bộ không.
-4. **Xác nhận tác động:** Dựa vào bằng chứng file access và dữ liệu trả về/thay đổi, không dựa vào request chứa `..` đơn lẻ.
-5. **Giảm nguy cơ đang tiếp diễn:** Áp rule chặn hẹp ở WAF khi có bằng chứng, thu hồi đường truy cập không cần, hạn chế quyền filesystem và credential nếu có dấu hiệu lộ.
-6. **Sửa nguyên nhân:** Loại bỏ raw path từ API khi có thể; áp kiểm tra path/authorization tại backend và review tất cả thao tác file liên quan.
-7. **Kiểm thử hồi quy:** Test input hợp lệ, path vượt root, symlink, dạng mã hóa, multi-tenant auth và upload/archive; giám sát false positive.
-8. **Rà soát phòng vệ:** Kiểm tra firewall/DMZ, quyền runtime/container, cloud IAM, log retention, rule update và việc phối hợp SOC–developer.
+1. **Confirm indicators:** record request ID, WAF rule/action, route, and timestamp; separate blocked requests from backend-processed requests.
+2. **Preserve evidence:** proxy/WAF logs, app audits, file access audits, policy versions, and related artifacts per procedure; avoid pasting sensitive files into shared logs.
+3. **Assess scope:** which endpoints accept raw paths; which file types the process can access; whether WAF bypass paths or internal paths exist.
+4. **Confirm impact:** rely on file access audits and returned/modified data evidence, not merely requests containing `..`.
+5. **Contain ongoing risk:** apply narrow WAF blocking rules with evidence, revoke unneeded paths, tighten filesystem rights, and rotate credentials if exposure is indicated.
+6. **Fix root cause:** eliminate raw paths from APIs where possible; enforce backend path/authorization checks and audit all related file operations.
+7. **Regression testing:** test valid inputs, root-escaping paths, symlinks, encodings, multi-tenant auth, and upload/archive handling; monitor false positives.
+8. **Review defenses:** inspect firewalls/DMZ, runtime/container privileges, cloud IAM, log retention, rule updates, and SOC–developer coordination.
 
-Trong sự cố thực tế, chính sách của tổ chức quy định trách nhiệm bảo mật, phản ứng và thông báo; nội dung bài này chỉ là khung kỹ thuật để phân tích.
+In real incidents, organizational policies govern security responsibilities, response, and notifications; this material provides a technical analysis framework only.
 
-## 19. Những hiểu nhầm thường gặp
+## 19. Common Misconceptions
 
-**“WAF chặn `../` là đã sửa xong path traversal.”** Không. WAF có thể giảm một số request đáng ngờ, còn backend vẫn phải giới hạn quyền truy cập file. Đường ingress khác, encoding hoặc một handler nội bộ có thể không đi qua cùng WAF.
+**“WAF blocking `../` fixes path traversal.”** No. A WAF reduces suspicious requests, while the backend must still enforce file access boundaries. Other ingresses, encodings, or internal handlers may bypass the same WAF.
 
-**“Chỉ cần `normalize()` là đủ.”** Không luôn đúng. Symlink, mount, quyền filesystem và race condition có thể khiến path cuối cùng khác kiểm tra từ vựng. Nên giảm quyền OS và không để client điều khiển path.
+**“Calling `normalize()` is enough.”** Not always. Symlinks, mounts, filesystem permissions, and race conditions can make the final target differ from lexical checks. Enforce OS least privilege and avoid client-controlled paths.
 
-**“Đường dẫn không đi ra ngoài root là user nào cũng được tải.”** Sai. File nằm trong root có thể thuộc tenant hoặc user khác; authorization cần xét đúng resource và principal.
+**“If the path stays inside root, any user can download it.”** False. Files inside root may belong to other tenants or users; authorization must check the specific resource and principal.
 
-**“WAF nhìn được toàn bộ tệp trong upload/archive.”** Không mặc nhiên. Khả năng parse multipart, giải nén archive, giới hạn body size và inspection phụ thuộc sản phẩm, cấu hình và quyền quan sát.
+**“The WAF inspects every file inside uploads/archives.”** Not automatically. Multipart parsing, archive extraction, body limits, and inspection depend on product, config, and visibility.
 
-**“WAF log bị chặn là bằng chứng đã tấn công thành công.”** Không. Rule match là tín hiệu; cần xác nhận backend, tài nguyên và tác động thực.
+**“A WAF block log proves a successful attack.”** No. A rule match is a signal; verify backend execution, resources, and real impact.
 
-**“Dùng container hoặc private subnet thì lỗi path traversal không nghiêm trọng.”** Không. Tiến trình trong container vẫn có thể đọc volume, token, secret được mount và truy cập storage theo IAM. Phân đoạn mạng không thay thế filesystem permission.
+**“Containers or private subnets make path traversal harmless.”** No. Container processes can still read mounted volumes, tokens, secrets, and IAM-accessible storage. Network segmentation does not replace filesystem permissions.
 
-**“Thay tên file bằng mã định danh chắc chắn giải quyết mọi vấn đề.”** Giảm bề mặt traversal nhưng vẫn cần kiểm tra quyền đối tượng, ánh xạ an toàn, cấp quyền OS/IAM, xử lý lỗi và logging.
+**“Replacing filenames with IDs solves everything automatically.”** It shrinks traversal surface, yet still requires object authorization, safe mapping, OS/IAM least privilege, error handling, and logging.
 
-## 20. Bài tập ứng dụng có lời giải
+## 20. Applied Exercise with Solution
 
-**Bối cảnh:** Một doanh nghiệp có dịch vụ `document-api` nằm sau CDN/WAF và reverse proxy. Ứng dụng cung cấp endpoint `/download?file=...`, lưu tài liệu trong một volume và chạy bằng service account có quyền đọc thêm file cấu hình của ứng dụng. WAF dùng rule traversal chung, nhưng bộ phận phát triển chưa kiểm tra path cuối cùng tại backend. Người dùng đăng nhập chỉ được quyền tải tài liệu thuộc dự án của mình.
+**Context:** An enterprise operates `document-api` behind a CDN/WAF and reverse proxy. The app exposes `/download?file=...`, stores documents on a volume, and runs under a service account that also has read access to app configuration files. The WAF runs generic traversal rules, but developers have not implemented final path validation on the backend. Logged-in users may only download documents belonging to their own project.
 
-### Câu hỏi
+### Questions
 
-1. Xác định ba trust boundary chính và tài sản cần bảo vệ.
-2. Vì sao WAF rule theo `..` không thể là kiểm soát duy nhất?
-3. Đề xuất thiết kế API mới giảm việc user điều khiển path.
-4. Tệp có path hợp lệ trong volume nhưng thuộc project khác có được trả về không?
-5. Nêu ba kiểm soát giảm tác động nếu backend có lỗ hổng.
-6. Đề xuất hai test phủ định và hai loại log cần tương quan.
+1. Identify three primary trust boundaries and the assets to protect.
+2. Why cannot a WAF rule matching `..` serve as the sole control?
+3. Propose a redesigned API removing client control over paths.
+4. Should a file with a valid path inside the volume belonging to another project be returned?
+5. List three controls limiting impact if the backend has a bug.
+6. Propose two negative tests and two log sources to correlate.
 
-### Gợi ý đáp án
+### Suggested Answers
 
-**(1)** Client → WAF/proxy; proxy → backend; backend → filesystem/volume hoặc object storage. Tài sản gồm tài liệu theo project, tệp cấu hình, secret và dữ liệu audit.
+**(1)** Client → WAF/proxy; proxy → backend; backend → filesystem/volume or object storage. Assets include project documents, configuration files, secrets, and audit data.
 
-**(2)** Có thể có sai khác parse/decoding, input từ JSON/upload hoặc một đường ingress không qua WAF. WAF cũng không hiểu symlink và object authorization.
+**(2)** Parse/decoding discrepancies, JSON/upload inputs, or non-WAF ingress paths may exist. The WAF also lacks awareness of symlinks and object authorization.
 
-**(3)** Dùng `GET /documents/{documentId}/download`, server tìm tài liệu từ metadata đáng tin, kiểm tra user/project authorization rồi truy xuất path/object key server quản lý.
+**(3)** Use `GET /documents/{documentId}/download`; the server looks up the document from trusted metadata, checks user/project authorization, then reads the server-managed path/object key.
 
-**(4)** Không. Path nằm trong base mới chỉ là kiểm tra **giới hạn thư mục**, cần authorization theo user/project.
+**(4)** No. Staying inside the base folder is only **directory containment**; user/project authorization is also required.
 
-**(5)** Giảm quyền tiến trình đọc tệp, không mount secret ngoài nhu cầu, cô lập volume, IAM tối thiểu; bổ sung egress restrictions để giảm hậu quả nếu service bị lạm dụng và logging để phát hiện.
+**(5)** Drop process file-read privileges, avoid mounting unneeded secrets, isolate volumes, enforce least-privilege IAM; add egress restrictions to limit abuse impact and logging for detection.
 
-**(6)** Test traversal-like input không đọc được tệp giả ngoài root; test user A không tải được document ID của project B. Liên kết WAF decision với app/file access audit bằng request ID.
+**(6)** Test that traversal-like inputs cannot read dummy out-of-root files; test that User A cannot download Project B's document ID. Correlate WAF decisions with app/file access audits via request ID.
 
-## 21. Checklist triển khai bảo vệ path traversal
+## 21. Path Traversal Defense Implementation Checklist
 
-- [ ] Đã kiểm kê mọi endpoint/worker có thao tác tải, ghi, xóa, liệt kê, giải nén hoặc tạo tệp.
-- [ ] API ưu tiên **opaque resource ID** thay vì path do client truyền khi nghiệp vụ cho phép.
-- [ ] Backend kiểm tra quyền principal đối với từng resource; không chỉ giới hạn folder.
-- [ ] Nếu bắt buộc dùng path, có schema rõ, xử lý absolute path, normalization, real path, symlink và TOCTOU.
-- [ ] Tên file upload/đường dẫn archive không được dùng trực tiếp làm vị trí lưu mà thiếu kiểm soát.
-- [ ] Tiến trình chạy theo least privilege; tệp cấu hình, secret và thư mục quản trị không được mount/cấp quyền không cần thiết.
-- [ ] WAF có rule theo route/parameter, hiểu khả năng transformations và được kiểm thử qua toàn bộ đường ingress.
-- [ ] Đã xem các khác biệt URL decoding/rewrite giữa CDN, WAF, reverse proxy và backend.
-- [ ] WAF policy có chế độ quan sát hoặc kế hoạch canary/rollback để hạn chế false positive.
-- [ ] Có kiểm thử request hợp lệ, path vượt thư mục, URL encoding, symlink, multi-tenant và archive extraction.
-- [ ] WAF/proxy/app/file audit có request ID và quyết định cho phép/chặn; log không làm lộ secret.
-- [ ] DMZ, segmentation, egress firewall, DNS, IDS/IPS, VPN và cloud IAM được dùng như các lớp phòng vệ bổ sung.
-- [ ] Có owner của rule WAF, version, ticket thay đổi, lịch cập nhật rule set và quy trình xử lý sự cố.
+- [ ] Inventoried all endpoints/workers performing download, write, delete, list, extract, or file creation.
+- [ ] APIs prefer **opaque resource IDs** over client-supplied paths where business logic permits.
+- [ ] Backend checks principal permissions on every resource, not merely directory boundaries.
+- [ ] Where paths are unavoidable, enforce strict schemas and handle absolute paths, normalization, real paths, symlinks, and TOCTOU.
+- [ ] Upload filenames and archive entry paths are never used directly as storage destinations without validation.
+- [ ] Processes run under least privilege; configs, secrets, and admin folders are not unnecessarily mounted or readable.
+- [ ] WAF has route/parameter rules, accounts for transformations, and is tested across the full ingress chain.
+- [ ] URL decoding/rewrite differences across CDN, WAF, reverse proxy, and backend have been audited.
+- [ ] WAF policies include observation mode or canary/rollback plans to minimize false positives.
+- [ ] Tested valid requests, root-escaping paths, URL encodings, symlinks, multi-tenancy, and archive extraction.
+- [ ] WAF/proxy/app/file audits capture request IDs and allow/deny decisions without exposing secrets.
+- [ ] DMZ, segmentation, egress firewalls, DNS, IDS/IPS, VPN, and cloud IAM operate as complementary layers.
+- [ ] Assigned WAF rule owners, versioning, change tickets, rule-set update schedules, and incident response playbooks.
 
-## Kết luận
+## Conclusion
 
-**Path traversal** xảy ra khi dữ liệu đầu vào không tin cậy được biến thành đường dẫn hoặc vị trí tệp vượt phạm vi được cấp. WAF giúp quan sát và chặn nhiều biểu hiện HTTP bất thường, nhưng **chốt bảo vệ quan trọng nhất** là ứng dụng ánh xạ tài nguyên an toàn, kiểm tra path cuối cùng và quyền của người dùng, kết hợp quyền tiến trình tối thiểu. Trong kiến trúc mạng an toàn, WAF phối hợp với firewall, phân đoạn, DNS/VPN, IDS/IPS, giám sát và cloud IAM để giới hạn đường tấn công và tác động khi một thành phần bị khai thác.
+**Path traversal** occurs when untrusted input becomes a file path or destination escaping granted bounds. A WAF aids visibility and blocks many anomalous HTTP patterns, yet the **most critical defense** is safe server-side resource mapping, final path containment, user authorization, and least-privilege process rights. Within a secure network architecture, the WAF works alongside firewalls, segmentation, DNS/VPN, IDS/IPS, monitoring, and cloud IAM to limit attack paths and blast radius when a component is compromised.
 
-**Tài liệu tham khảo để học sâu:** OWASP *Path Traversal* và *File Upload Cheat Sheet*; OWASP *Core Rule Set (CRS)*; CWE-22 (*Improper Limitation of a Pathname to a Restricted Directory*), CWE-23 (*Relative Path Traversal*), CWE-36 (*Absolute Path Traversal*), CWE-59 (*Improper Link Resolution Before File Access*); NIST SP 800-41 Rev. 1 (*Guidelines on Firewalls and Firewall Policy*). Cần kiểm tra hành vi normalization, TLS termination, rule language, filesystem và runtime theo các nền tảng thực tế.
+**References for deeper study:** OWASP *Path Traversal* and *File Upload Cheat Sheet*; OWASP *Core Rule Set (CRS)*; CWE-22 (*Improper Limitation of a Pathname to a Restricted Directory*), CWE-23 (*Relative Path Traversal*), CWE-36 (*Absolute Path Traversal*), CWE-59 (*Improper Link Resolution Before File Access*); NIST SP 800-41 Rev. 1 (*Guidelines on Firewalls and Firewall Policy*). Always verify normalization behavior, TLS termination, rule languages, filesystems, and runtimes against your actual platforms.

@@ -1,67 +1,67 @@
-# Link replay attempt — Phát lại liên kết khôi phục tài khoản
+# Link replay attempt — Account recovery link replay
 
-## 1. Link replay attempt là gì?
+## 1. What is a link replay attempt?
 
-Một liên kết khôi phục thường chứa token cho phép người nhận thực hiện một hành động nhạy cảm, chẳng hạn đặt lại mật khẩu. Nếu máy chủ tiếp tục chấp nhận token sau khi hành động đã hoàn tất, người giữ bản sao liên kết có thể phát lại yêu cầu và thay đổi tài khoản thêm lần nữa.
+A recovery link typically contains a token that allows the recipient to perform a sensitive action, such as resetting a password. If the server continues to accept the token after the action is complete, anyone holding a copy of the link can replay the request and modify the account again.
 
-**Link replay attempt** là lần thử sử dụng lại liên kết hoặc bằng chứng khôi phục đã được gửi trước đó. Đối tượng phát lại có thể là kẻ tấn công, nhưng cũng có thể là trình duyệt gửi lại biểu mẫu, người dùng bấm hai lần hoặc một thành phần tự động mở liên kết.
+A **link replay attempt** is an attempt to reuse a previously sent recovery link or proof. The actor replaying it may be an attacker, but it can also be a browser resubmitting a form, a user double-clicking, or an automated component opening the link.
 
-Trong module khôi phục tài khoản, cần quan tâm đến cả liên kết đặt lại mật khẩu, xác minh kênh khôi phục, tiếp tục hồ sơ recovery và cấp quyền gắn lại MFA hoặc passkey. Những liên kết này không nhất thiết có cùng quyền hạn; mỗi loại phải có mục đích và trạng thái riêng.
+In the account recovery module, one must consider password reset links, recovery channel verification links, recovery case continuation links, and links granting permission to re-bind MFA or passkeys. These links do not necessarily carry the same privileges; each type must have its own purpose and state.
 
-Ví dụ:
+Example:
 
-1. Hệ thống cấp liên kết L cho yêu cầu đặt lại mật khẩu.
-2. Chủ tài khoản dùng L và đặt mật khẩu mới thành công.
-3. Một bản sao của L tồn tại trong lịch sử trình duyệt hoặc nhật ký bị lộ.
-4. Người khác gửi lại L cùng một mật khẩu do họ chọn.
-5. Nếu máy chủ chỉ kiểm tra chữ ký và thời hạn, yêu cầu thứ hai vẫn có thể được chấp nhận.
+1. The system issues link L for a password reset request.
+2. The account owner uses L and successfully sets a new password.
+3. A copy of L remains in browser history or exposed logs.
+4. Another person resubmits L with a password of their choosing.
+5. If the server only checks signature and expiration, the second request may still be accepted.
 
-Điều kiện cần bảo vệ là: **một quyền khôi phục chỉ được hoàn tất một lần theo phạm vi đã cấp, kể cả khi có nhiều yêu cầu đến đồng thời**.
+The condition to protect is: **a recovery privilege may only be completed once within its granted scope, even when multiple requests arrive concurrently**.
 
-## 2. Phân biệt phát lại, hết hạn và đánh cắp lần dùng đầu tiên
+## 2. Distinguishing replay, expiration, and first-use theft
 
-| Tình huống | Bản chất | Biện pháp trực tiếp |
+| Scenario | Nature | Direct control |
 | --- | --- | --- |
-| Token được dùng sau khi đã hoàn tất | Phát lại quyền đã tiêu thụ | Trạng thái dùng một lần và kiểm tra nguyên tử |
-| Token chưa dùng nhưng đã hết hạn | Sử dụng bằng chứng quá thời hạn | Kiểm tra thời gian phía máy chủ |
-| Token đã bị thu hồi hoặc thay thế | Sử dụng quyền không còn được cho phép | Kiểm tra trạng thái và chính sách cấp lại |
-| Hai yêu cầu dùng cùng token khi còn hợp lệ | Tranh chấp đồng thời | Chỉ một giao dịch được quyền hoàn tất |
-| Kẻ xấu lấy token và dùng trước chủ tài khoản | Đánh cắp quyền dùng đầu tiên | Chống rò rỉ, xác minh phù hợp và kiểm soát rủi ro |
-| Token đặt lại mật khẩu được gửi sang endpoint thay MFA | Sử dụng sai mục đích | Ràng buộc token với đúng hành động |
+| Token used after completion | Replay of a consumed privilege | Single-use state and atomic check |
+| Unused token past expiration | Use of expired proof | Server-side time validation |
+| Token revoked or superseded | Use of an authorization no longer permitted | State check and re-issuance policy |
+| Two requests using the same still-valid token | Concurrent race condition | Only one transaction is allowed to complete |
+| Attacker obtains token and uses it before the owner | First-use theft | Anti-leakage, appropriate verification, and risk controls |
+| Password reset token sent to MFA change endpoint | Misuse of purpose | Binding the token to the exact action |
 
-Thời hạn ngắn làm giảm khoảng thời gian token có thể bị lợi dụng, nhưng không bảo đảm dùng một lần. Nếu token có hiệu lực mười phút và bị dùng lại sau một phút, kiểm tra thời gian vẫn cho kết quả hợp lệ.
+Short lifetimes reduce the window during which a token can be exploited, but they do not guarantee single-use. If a token is valid for ten minutes and is reused after one minute, a time check will still pass.
 
-Ngược lại, dùng một lần không bảo đảm đúng người sử dụng. Nếu kẻ tấn công là người tiêu thụ token đầu tiên, hệ thống có thể đã thực thi đúng giới hạn một lần nhưng vẫn khôi phục tài khoản cho sai người.
+Conversely, single-use does not guarantee the right person used it. If an attacker consumes the token first, the system may have correctly enforced the single-use limit while still recovering the account for the wrong person.
 
-Không diễn giải “đã chặn replay” thành “luồng khôi phục không thể bị chiếm đoạt”.
+Do not interpret "replay was blocked" as "the recovery flow cannot be hijacked."
 
-## 3. Liên kết cần đại diện cho một quyền hạn cụ thể
+## 3. Links must represent a specific authority
 
-Có thể mô hình hóa liên kết bằng một challenge phía máy chủ:
+A link can be modeled via a server-side challenge:
 
-| Trường minh họa | Vai trò |
+| Illustrative field | Role |
 | --- | --- |
-| challenge_id | Định danh nội bộ để quản lý và ghi sự kiện |
-| token_digest | Giá trị dùng để đối chiếu token, không phải token rõ |
-| account_id | Tài khoản mà quyền khôi phục áp dụng |
-| tenant_id | Phạm vi tổ chức nếu hệ thống có nhiều tenant |
-| purpose | Mục đích như PASSWORD_RESET hoặc RECOVERY_CONTACT_VERIFY |
-| issued_at, expires_at | Thời điểm cấp và hết hiệu lực |
-| state | ISSUED, CONSUMED, REVOKED hoặc SUPERSEDED |
-| consumed_at | Thời điểm quyền được tiêu thụ |
-| issued_epoch | Phiên bản khôi phục tại thời điểm cấp, nếu dùng cơ chế phiên bản |
+| challenge_id | Internal identifier for management and event logging |
+| token_digest | Value used to match the token, not the plaintext token |
+| account_id | Account to which the recovery privilege applies |
+| tenant_id | Organizational scope if the system is multi-tenant |
+| purpose | Purpose such as PASSWORD_RESET or RECOVERY_CONTACT_VERIFY |
+| issued_at, expires_at | Issuance and expiration timestamps |
+| state | ISSUED, CONSUMED, REVOKED, or SUPERSEDED |
+| consumed_at | Timestamp when the privilege was consumed |
+| issued_epoch | Recovery version at issuance time, if versioning is used |
 
-Token nên được sinh bằng nguồn ngẫu nhiên mật mã với độ khó đoán phù hợp, lưu an toàn, gắn với người dùng, có thời hạn và mất hiệu lực sau sử dụng. Đây là các thuộc tính OWASP nêu cho token khôi phục. [Nguồn: OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html#general-security-practices).
+Tokens should be generated using a cryptographic random source with suitable unpredictability, stored securely, bound to the user, time-limited, and invalidated after use. These are the properties OWASP specifies for recovery tokens. [Source: OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html#general-security-practices).
 
-Trong một phương án dùng token ngẫu nhiên có entropy cao, máy chủ có thể lưu digest để đối chiếu thay vì lưu token rõ. Không suy rộng cách lưu này sang mật khẩu hoặc mã ngắn: mã có không gian nhỏ còn cần biện pháp chống dò và bảo vệ lưu trữ phù hợp.
+In an approach using high-entropy random tokens, the server can store a digest for comparison rather than storing the plaintext token. Do not generalize this storage approach to passwords or short codes: small-space codes also require brute-force mitigation and appropriate storage protection.
 
-Token là bí mật dạng bearer: ai có token có thể thử dùng quyền mà nó đại diện. ID challenge, ID ticket hoặc email tài khoản không nên tự trở thành bí mật cấp quyền thay thế.
+The token is a bearer secret: anyone possessing the token can attempt to exercise the privilege it represents. A challenge ID, ticket ID, or account email should never become an alternative privilege-granting secret.
 
-Các ràng buộc account, tenant và purpose phải được kiểm tra bằng dữ liệu đáng tin cậy. Không lấy account_id từ biểu mẫu rồi bỏ qua tài khoản gắn với token; không cho phía gọi tùy ý chọn purpose để vượt sang hành động mạnh hơn.
+Account, tenant, and purpose bindings must be checked against trusted data. Do not take `account_id` from a form and ignore the account bound to the token; do not let the caller arbitrarily choose `purpose` to escalate to a stronger action.
 
-## 4. Vì sao kiểm tra rồi đánh dấu đã dùng vẫn bị vượt qua?
+## 4. Why check-then-mark-used can still be bypassed
 
-Một triển khai dễ gặp:
+A common implementation:
 
 ~~~text
 challenge = findByToken(token)
@@ -71,67 +71,67 @@ if challenge.isUnused() and challenge.isUnexpired():
     challenge.markConsumed()
 ~~~
 
-Từng yêu cầu riêng lẻ có vẻ đúng, nhưng hai yêu cầu có thể cùng đi qua điều kiện:
+Each individual request appears correct, yet two requests can pass the check together:
 
-| Thứ tự | Yêu cầu A | Yêu cầu B |
+| Order | Request A | Request B |
 | --- | --- | --- |
-| 1 | Đọc state = ISSUED | |
-| 2 | | Đọc state = ISSUED |
-| 3 | Đổi sang mật khẩu A | |
-| 4 | | Đổi sang mật khẩu B |
-| 5 | Ghi CONSUMED | |
-| 6 | | Ghi CONSUMED |
+| 1 | Reads state = ISSUED | |
+| 2 | | Reads state = ISSUED |
+| 3 | Changes to password A | |
+| 4 | | Changes to password B |
+| 5 | Writes CONSUMED | |
+| 6 | | Writes CONSUMED |
 
-Sau cùng token chỉ có một trạng thái CONSUMED, nhưng tài khoản đã bị thay đổi hai lần. Cột consumed_at không tự bảo vệ được hành động xảy ra trước đó.
+In the end the token only has one CONSUMED state, yet the account was modified twice. The `consumed_at` column does not protect actions that already happened before it was written.
 
-Vấn đề nằm ở khoảng cách giữa **kiểm tra điều kiện** và **thực thi thay đổi**. Yêu cầu bảo mật phải được cưỡng chế tại điểm ghi có thẩm quyền, không chỉ tại controller hoặc màn hình nhập mật khẩu.
+The flaw lies in the gap between **checking the condition** and **executing the change**. Security requirements must be enforced at the authoritative write point, not merely in the controller or password entry screen.
 
-Khóa trong một tiến trình Java cũng không đủ khi có nhiều instance. Hai instance có hai vùng nhớ và hai khóa riêng. Quyết định sử dụng một lần phải dựa vào trạng thái dùng chung có bảo đảm đồng thời thích hợp.
+A lock inside a single Java process is also insufficient when there are multiple instances. Two instances have two separate memory spaces and two separate locks. Single-use decisions must rely on shared state with appropriate concurrency guarantees.
 
-## 5. Thiết kế tiêu thụ token cùng giao dịch thay đổi tài khoản
+## 5. Designing token consumption alongside the account change transaction
 
-### 5.1. Một phương án: tiêu thụ tại bước hoàn tất
+### 5.1. One option: consume at the completion step
 
-Với luồng đặt lại mật khẩu đơn giản, có thể để liên kết chỉ mở trang nhập liệu, sau đó tiêu thụ token khi người dùng gửi biểu mẫu hợp lệ.
+For a simple password reset flow, the link can merely open the entry page, and the token is then consumed when the user submits a valid form.
 
 ~~~mermaid
 sequenceDiagram
-    participant U as Người dùng
-    participant W as Dịch vụ khôi phục
-    participant D as Kho trạng thái có thẩm quyền
-    U->>W: GET trang khôi phục
-    W-->>U: Biểu mẫu, chưa hoàn tất thay đổi
-    U->>W: POST token và mật khẩu mới
-    W->>D: Bắt đầu giao dịch, khóa tài khoản liên quan
-    W->>D: Chuyển ISSUED sang CONSUMED nếu còn hợp lệ
-    alt Có đúng một challenge được tiêu thụ
-        W->>D: Đổi mật khẩu và cập nhật trạng thái liên quan
-        W->>D: Ghi sự kiện cần phát, commit
-        W-->>U: Hoàn tất, hướng dẫn đăng nhập thông thường
-    else Không tiêu thụ được
+    participant U as User
+    participant W as Recovery Service
+    participant D as Authoritative State Store
+    U->>W: GET recovery page
+    W-->>U: Form, no change completed yet
+    U->>W: POST token and new password
+    W->>D: Begin transaction, lock related account
+    W->>D: Transition ISSUED to CONSUMED if still valid
+    alt Exactly one challenge consumed
+        W->>D: Change password and update related state
+        W->>D: Record events to publish, commit
+        W-->>U: Complete, guide to normal sign-in
+    else Could not consume
         W->>D: Rollback
-        W-->>U: Liên kết không còn khả dụng
+        W-->>U: Link is no longer available
     end
 ~~~
 
-Đây là một lựa chọn kiến trúc minh họa. Nếu hệ thống đổi link thành phiên khôi phục hạn chế ở bước trước, phải áp dụng cơ chế dùng một lần tại bước trao đổi đó và quản lý vòng đời phiên mới riêng, như mục 8.
+This is an illustrative architectural option. If the system exchanges the link for a restricted recovery session in an earlier step, single-use enforcement must be applied at that exchange step and the new session's lifecycle must be managed separately, as discussed in section 8.
 
-### 5.2. SQL minh họa ranh giới nguyên tử
+### 5.2. SQL illustrating the atomic boundary
 
-Đoạn sau mô tả ý tưởng giao dịch, không phải script chạy trực tiếp:
+The following describes the transaction idea, not a directly runnable script:
 
 ~~~sql
 BEGIN;
 
--- :account_id lấy từ challenge đã đối chiếu token,
--- :tenant_id lấy từ ngữ cảnh tenant được xác thực.
+-- :account_id comes from the token-matched challenge,
+-- :tenant_id comes from the authenticated tenant context.
 SELECT id, recovery_epoch
 FROM account
 WHERE id = :account_id
   AND tenant_id = :tenant_id
 FOR UPDATE;
 
--- Đọc :db_now từ nguồn thời gian có thẩm quyền sau khi có khóa.
+-- Read :db_now from the authoritative time source after acquiring the lock.
 UPDATE recovery_challenge
 SET state = 'CONSUMED',
     consumed_at = :db_now
@@ -144,8 +144,8 @@ WHERE id = :challenge_id
   AND expires_at > :db_now
   AND issued_epoch = :current_recovery_epoch;
 
--- Chỉ tiếp tục nếu số hàng cập nhật đúng bằng 1.
--- Nếu là 0 hoặc có bất thường: ROLLBACK, không đổi mật khẩu.
+-- Proceed only if updated row count equals exactly 1.
+-- If 0 or anomalous: ROLLBACK, do not change password.
 
 UPDATE account
 SET password_hash = :new_password_hash,
@@ -154,8 +154,8 @@ SET password_hash = :new_password_hash,
 WHERE id = :account_id
   AND tenant_id = :tenant_id;
 
--- Vô hiệu hóa những challenge khác thuộc phạm vi
--- mà chính sách quy định phải hết hiệu lực sau lần reset này.
+-- Invalidate other challenges within the scope
+-- that policy requires to expire after this reset.
 
 INSERT INTO recovery_outbox (event_id, event_type, account_id)
 VALUES (:event_id, 'PASSWORD_RECOVERY_COMPLETED', :account_id);
@@ -163,98 +163,98 @@ VALUES (:event_id, 'PASSWORD_RECOVERY_COMPLETED', :account_id);
 COMMIT;
 ~~~
 
-Để mô hình này có ý nghĩa, triển khai còn cần bảo đảm:
+For this model to be meaningful, the implementation must also ensure:
 
-- Tra cứu token không làm thay đổi chủ thể; kiểm tra lại các ràng buộc tại điểm ghi.
-- Thứ tự lấy khóa thống nhất giữa các luồng cấp, thu hồi và hoàn tất để giảm deadlock.
-- Số hàng cập nhật được kiểm tra thực sự; không bắt lỗi rồi vẫn trả về thành công.
-- Các thay đổi tài khoản thuộc cùng giao dịch với việc tiêu thụ token.
-- Nếu đổi mật khẩu thất bại, giao dịch rollback cả trạng thái CONSUMED.
-- Bước kiểm tra thời hạn dùng thời gian phía máy chủ và quy tắc rõ tại thời điểm chấp nhận.
-- Mật khẩu đầu vào và chính sách liên quan đã được kiểm tra trước khi thực thi thay đổi.
+- Looking up the token does not change the principal; constraints are re-checked at the write point.
+- Lock acquisition order is consistent across issuance, revocation, and completion flows to reduce deadlocks.
+- The updated row count is genuinely checked; errors are never swallowed to return success.
+- Account changes belong to the same transaction as token consumption.
+- If changing the password fails, the transaction rolls back the CONSUMED state as well.
+- The expiration check uses server-side time with clear rules at acceptance time.
+- Input password and related policies have already been validated before executing the change.
 
-Phép tính hash mật khẩu tốn tài nguyên có thể được chuẩn bị trước để tránh giữ khóa lâu; việc đó không được bỏ qua các kiểm tra trạng thái cần thực hiện lại trong giao dịch.
+Expensive password hashing can be prepared beforehand to avoid holding locks for long; doing so must not skip state checks that must be re-executed inside the transaction.
 
-Nếu cơ sở dữ liệu cung cấp thời gian cố định theo thời điểm bắt đầu giao dịch, không mặc định đó là thời điểm hiện tại sau một lần chờ khóa dài. Chọn cơ chế thời gian phù hợp và quy định rõ token hết hạn được đánh giá ở bước nào.
+If the database provides a time fixed to transaction start, do not assume it represents the current time after a long lock wait. Choose an appropriate time function and specify clearly at which step token expiration is evaluated.
 
-### 5.3. Phần việc ngoài giao dịch
+### 5.3. Work outside the transaction
 
-Gửi email, đồng bộ phiên và gọi dịch vụ bên ngoài thường không nằm trong cùng giao dịch cơ sở dữ liệu. Outbox có thể giúp không mất công việc cần phát sau commit, nhưng không làm các hệ thống đó cập nhật đồng thời.
+Sending emails, synchronizing sessions, and calling external services typically do not live inside the same database transaction. An outbox helps avoid losing post-commit work, but it does not make those external systems update synchronously in lockstep.
 
-Ví dụ, tăng session_epoch chỉ có hiệu lực thu hồi khi đường kiểm tra phiên thực sự đối chiếu giá trị đó. Nếu resource server vẫn chấp nhận token cũ mà không kiểm tra, việc tăng cột dữ liệu chưa đủ ngăn truy cập.
+For example, incrementing `session_epoch` only enforces revocation if the session verification path actually checks that value. If a resource server still accepts old tokens without checking, incrementing a column alone is insufficient to block access.
 
-Cần theo dõi kết quả, retry có kiểm soát và độ trễ áp dụng. Không dùng lý do “chờ gửi email” để cho phép token đã tiêu thụ thực hiện lại thay đổi mật khẩu.
+Outcomes, controlled retries, and application propagation delays must be monitored. Never use "waiting to send email" as a reason to allow a consumed token to execute another password change.
 
-## 6. Link được mở nhiều lần chưa chắc là tấn công
+## 6. A link opened multiple times is not necessarily an attack
 
-### 6.1. Trình quét thư, bản xem trước và trình duyệt
+### 6.1. Mail scanners, link previews, and browsers
 
-Một URL trong email có thể bị mở bởi bộ quét an toàn, thành phần tạo preview hoặc cơ chế tải trước. Người dùng cũng có thể mở nó trên hai tab.
+A URL in an email may be opened by a security scanner, a preview generator, or a prefetcher. A user might also open it in two tabs.
 
-Do đó, không thiết kế GET như một thao tác tự động đổi mật khẩu, gỡ MFA hay hoàn tất khôi phục. RFC 9110 giải thích rằng các phương thức an toàn cho phép việc truy xuất tự động và prefetch diễn ra mà không gây các thay đổi có hại. [Nguồn: RFC 9110, mục 9.2.1](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.2.1).
+Therefore, do not design GET as an operation that automatically changes a password, removes MFA, or completes recovery. RFC 9110 explains that safe methods allow automated retrieval and prefetching without causing harmful changes. [Source: RFC 9110, section 9.2.1](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.2.1).
 
-Một GET có thể được ghi nhận để vận hành, nhưng cần phân biệt:
+A GET can be logged for operations, while distinguishing:
 
-- **Quan sát truy cập:** liên kết đã được yêu cầu.
-- **Tiêu thụ quyền khôi phục:** hệ thống đã chấp nhận một hành động được cấp quyền.
-- **Hoàn tất thay đổi:** giao dịch nghiệp vụ đã commit.
+- **Access observation:** the link was requested.
+- **Privilege consumption:** the system accepted an authorized action.
+- **Change completion:** the business transaction committed.
 
-Không tăng thời hạn token mỗi lần trang được mở. Nếu làm vậy, việc truy cập lặp lại có thể kéo dài thời gian sống của liên kết vô hạn.
+Do not extend the token's lifetime each time the page is opened. Doing so would allow repeated access to extend the link's lifespan indefinitely.
 
-### 6.2. POST chưa tự giải quyết mọi vấn đề
+### 6.2. POST alone does not solve everything
 
-Chuyển từ GET sang POST chỉ thay đổi ngữ nghĩa HTTP, không tạo trạng thái dùng một lần và không tự chống CSRF.
+Switching from GET to POST only changes HTTP semantics; it does not create single-use state and does not inherently prevent CSRF.
 
-Nếu trình duyệt dùng cookie để duy trì ngữ cảnh khôi phục, áp dụng biện pháp CSRF phía máy chủ phù hợp, kiểm tra nguồn yêu cầu theo thiết kế và bảo vệ cookie. SameSite là một thành phần phòng vệ, không thay thế toàn bộ cơ chế. [Nguồn: OWASP CSRF Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html).
+If the browser uses cookies to maintain recovery context, apply appropriate server-side CSRF protections, check request origins per design, and protect cookies. SameSite is a defense-in-depth component, not a replacement for the full mechanism. [Source: OWASP CSRF Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html).
 
-Một lần bấm nút “Tiếp tục” cũng không chứng minh người bấm là chủ tài khoản. Nó giúp tránh tiêu thụ ngoài ý muốn, còn mức xác minh danh tính phải do chính sách recovery quyết định.
+Clicking a "Continue" button also does not prove the person clicking is the account owner. It helps avoid unintended consumption, while identity verification levels must be determined by recovery policy.
 
-## 7. Replay và retry hợp lệ cần được xử lý khác nhau
+## 7. Replay and legitimate retry must be handled differently
 
-Giả sử yêu cầu A đã commit đổi mật khẩu, nhưng phản hồi bị mất trên mạng. Trình duyệt gửi lại cùng yêu cầu.
+Suppose request A already committed a password change, but the response was lost on the network. The browser resends the same request.
 
-Máy chủ không được thực hiện thay đổi lần thứ hai chỉ để làm giao diện bớt khó hiểu. Có hai cách tổ chức phổ biến:
+The server must not perform the change a second time merely to make the UI less confusing. There are two common ways to organize this:
 
-| Lựa chọn | Hành vi | Điểm cần giữ |
+| Option | Behavior | Invariant to preserve |
 | --- | --- | --- |
-| Từ chối dùng lại token | Lần gửi sau nhận thông báo liên kết không còn khả dụng | Hướng dẫn thử đăng nhập hoặc bắt đầu yêu cầu mới |
-| Hỗ trợ idempotency có kiểm soát | Cùng thao tác đã hoàn tất có thể nhận lại xác nhận giới hạn | Không thực thi lại và không cấp thêm quyền |
+| Reject token reuse | Subsequent attempt receives a message that the link is no longer available | Guide user to try signing in or start a new request |
+| Controlled idempotency support | The same completed operation can receive back a limited confirmation | Do not re-execute and do not grant additional privileges |
 
-Nếu hỗ trợ idempotency, không coi một chuỗi Idempotency-Key do người gọi chọn là bằng chứng sở hữu. Cần ràng buộc với đúng thao tác, ngữ cảnh khôi phục được phép và nội dung yêu cầu đã chuẩn hóa hoặc định danh an toàn.
+If supporting idempotency, do not treat a caller-chosen `Idempotency-Key` string as proof of ownership. It must be bound to the exact operation, authorized recovery context, and canonicalized request content or secure identifier.
 
-Các điểm cần xác định:
+Points to define:
 
-- Hai lần gửi có thực sự là cùng thao tác hay đã đổi mật khẩu đầu vào?
-- Ngữ cảnh gọi có còn quyền xem kết quả đó không?
-- Thời hạn lưu kết quả và phạm vi tra cứu là gì?
-- Có thể trả lại một xác nhận tối thiểu mà không lộ dữ liệu tài khoản không?
+- Are the two submissions truly the same operation, or did the input password change?
+- Does the calling context still have permission to view that result?
+- What is the result retention period and lookup scope?
+- Can a minimal confirmation be returned without leaking account data?
 
-Không trả lại token đăng nhập, mật khẩu hoặc quyền recovery mới từ bộ nhớ đệm kết quả. Không lưu mật khẩu rõ để so sánh hai lần gửi; nếu cần ràng buộc nội dung nhạy cảm, dùng cơ chế fingerprint được thiết kế để không tạo thêm kho dữ liệu dễ dò.
+Do not return login tokens, passwords, or new recovery privileges from a result cache. Do not store plaintext passwords to compare two submissions; if sensitive content needs binding, use a fingerprinting mechanism designed not to create an easily brute-forceable store.
 
-**Idempotency** nghĩa là yêu cầu lặp không làm thay đổi nghiệp vụ thêm lần nữa. Nó không có nghĩa là liên kết được cấp quyền sử dụng nhiều lần.
+**Idempotency** means repeated requests do not make the business change again. It does not mean the link is granted permission to be used multiple times.
 
-## 8. Không chuyển replay từ liên kết sang phiên khôi phục
+## 8. Do not shift replay from the link to the recovery session
 
-Một số thiết kế trao đổi token trong link lấy cookie hoặc phiên hạn chế để làm sạch URL trước các bước tiếp theo. Cách này cần phân tích cả hai loại quyền.
+Some designs exchange the link token for a cookie or restricted session to clean the URL before subsequent steps. This approach requires analyzing both types of privileges.
 
-| Chặng | Quyền đang tồn tại | Điều kiện chống phát lại |
+| Stage | Existing privilege | Replay-defense condition |
 | --- | --- | --- |
-| Trước trao đổi | Token trong liên kết | Chỉ một lần trao đổi được chấp nhận |
-| Sau trao đổi | Phiên khôi phục hạn chế | Scope, TTL và trạng thái phiên phải được kiểm tra |
-| Hoàn tất | Quyền thực hiện hành động cuối | Một thay đổi hợp lệ, rồi đóng hoặc vô hiệu hóa phiên |
-| Sau thành công | Phiên đăng nhập thông thường nếu có quy trình riêng | Không tự suy ra từ việc mở lại liên kết |
+| Before exchange | Token in link | Only one exchange is accepted |
+| After exchange | Restricted recovery session | Scope, TTL, and session state must be checked |
+| Completion | Authority to perform final action | One valid change, then close or invalidate session |
+| After success | Normal login session if a separate flow exists | Not inferred solely from reopening the link |
 
-Nếu token cũ có thể tạo không giới hạn phiên hạn chế, dù mỗi phiên chỉ hoàn tất một lần, kẻ tấn công vẫn có nhiều quyền để cạnh tranh. Điểm tiêu thụ token phải gắn nguyên tử với việc tạo phiên hợp lệ; lỗi tạo phiên không được để trạng thái nửa vời.
+If an old token can spawn unlimited restricted sessions, even if each session only completes once, an attacker still gains multiple privileges to race with. The token consumption point must be atomically tied to creating a valid session; a session creation failure must not leave a half-baked state.
 
-Phiên mới không nên có quyền truy cập toàn bộ ứng dụng. Nếu nó chỉ cho phép đặt lại mật khẩu thì không được dùng để đổi email, thêm passkey hoặc bỏ MFA. Sau khi hoàn tất, các bản sao của phiên hạn chế cũng phải hết quyền tương ứng.
+The new session should not have access to the entire application. If it only allows password reset, it must not be usable to change email, add a passkey, or remove MFA. After completion, copies of the restricted session must also lose their corresponding privileges.
 
-Không trộn hai mô hình một cách vô tình: token đã trao đổi không được đồng thời tiếp tục dùng trực tiếp tại endpoint hoàn tất.
+Do not accidentally mix both models: a token that has already been exchanged must not simultaneously remain directly usable at the completion endpoint.
 
-## 9. JWT có chữ ký vẫn có thể bị phát lại
+## 9. Signed JWTs can still be replayed
 
-Một JWT có chữ ký đúng chỉ chứng minh rằng dữ liệu chưa bị thay đổi theo cơ chế ký đã dùng và được bên có khóa phù hợp phát hành. Nó không tự ghi nhớ rằng người khác đã dùng token trước đó.
+A JWT with a valid signature only proves the data has not been altered under the signing mechanism used and was issued by a party holding the appropriate key. It does not remember that someone else used the token earlier.
 
-Các kiểm tra như issuer, audience, mục đích và thời gian vẫn cần thiết. Tuy nhiên:
+Checks such as issuer, audience, purpose, and expiration remain necessary. However:
 
 ~~~text
 verifySignature(token)
@@ -262,60 +262,60 @@ verifyExpiry(token)
 changePassword(token.subject, newPassword)
 ~~~
 
-không bảo đảm dùng một lần.
+does not guarantee single-use.
 
-RFC 7519 định nghĩa jti là định danh của JWT và nêu khả năng dùng nó để ngăn phát lại. Để đạt mục tiêu đó trong một luồng cụ thể, hệ thống vẫn cần cơ chế ghi nhận và cưỡng chế trạng thái sử dụng phù hợp. [Nguồn: RFC 7519, mục 4.1.7](https://www.rfc-editor.org/rfc/rfc7519.html#section-4.1.7).
+RFC 7519 defines `jti` as the JWT identifier and notes its potential use to prevent replay. To achieve that goal in a specific flow, the system still needs a mechanism to record and enforce usage state appropriately. [Source: RFC 7519, section 4.1.7](https://www.rfc-editor.org/rfc/rfc7519.html#section-4.1.7).
 
-Ví dụ, có thể duy trì bản ghi challenge theo jti và tiêu thụ bằng giao dịch. Chỉ thêm một jti ngẫu nhiên vào payload rồi kiểm tra chữ ký ở mọi lần gửi không làm token thành dùng một lần.
+For example, a challenge record can be maintained by `jti` and consumed transactionally. Simply adding a random `jti` to the payload and verifying the signature on every submission does not make the token single-use.
 
-Không xoay khóa ký toàn hệ thống mỗi khi một người đặt lại mật khẩu. Cách đó ảnh hưởng phạm vi quá rộng và không thay thế việc quản lý vòng đời từng quyền recovery.
+Do not rotate system-wide signing keys every time someone resets a password. That has overly broad blast radius and does not replace managing the lifecycle of individual recovery privileges.
 
-## 10. Cấp lại liên kết, nhiều thiết bị và trạng thái phân tán
+## 10. Link re-issuance, multiple devices, and distributed state
 
-### 10.1. Quy định rõ liên kết cũ còn dùng được không
+### 10.1. Clearly specify whether old links remain usable
 
-Khi người dùng bấm “Gửi lại”, hệ thống có thể chọn hủy liên kết trước hoặc cho phép một tập challenge đang mở trong giới hạn. Cần nêu rõ chính sách thay vì để hành vi phụ thuộc ngẫu nhiên vào implementation.
+When a user clicks "Resend," the system may choose to cancel the previous link or allow a bounded set of open challenges. The policy must be explicitly defined rather than leaving behavior accidentally dependent on implementation details.
 
-Nếu chỉ liên kết mới nhất được chấp nhận, việc cấp mới và đánh dấu liên kết cũ SUPERSEDED cần được đồng bộ tại nguồn trạng thái có thẩm quyền. Gửi email mới thành công không tự hủy được email cũ.
+If only the newest link is accepted, issuing a new one and marking the old link `SUPERSEDED` must be synchronized at the authoritative state store. Successfully sending a new email does not automatically void the old email.
 
-Ngược lại, endpoint công khai cho phép gửi lại liên tục có thể bị lợi dụng làm các link của nạn nhân hết hiệu lực. Cần giới hạn tốc độ, kiểm soát lạm dụng và cân nhắc quy tắc cấp lại; không khóa tài khoản chỉ vì có nhiều yêu cầu chưa xác minh.
+Conversely, a public endpoint allowing continuous resends can be abused to invalidate the victim's links. Rate limiting, abuse controls, and careful re-issuance rules are required; do not lock accounts solely due to repeated unauthenticated requests.
 
-Sau một lần đổi mật khẩu thành công, những challenge hoặc phiên recovery khác thuộc phạm vi cần vô hiệu hóa phải được xử lý theo chính sách. Không để một link được cấp trước đó đổi mật khẩu thêm lần nữa chỉ vì nó có token khác.
+After a successful password change, other challenges or recovery sessions within the scope requiring invalidation must be handled according to policy. Do not let an earlier-issued link change the password again merely because it carries a different token.
 
-### 10.2. Không lấy cache cũ làm quyết định cuối cùng
+### 10.2. Do not make final decisions from stale caches
 
-Trong hệ thống nhiều vùng hoặc nhiều instance, một bản sao đọc có thể vẫn thấy ISSUED sau khi vùng khác đã tiêu thụ token.
+In multi-region or multi-instance systems, a read replica may still see `ISSUED` after another region has already consumed the token.
 
-Có thể dùng cache để giảm tải một số phép đọc, nhưng quyết định chấp nhận hành động nhạy cảm cần đi qua cơ chế phối hợp có bảo đảm phù hợp. Kiểm tra ở replica rồi cập nhật độc lập tại mỗi vùng có thể tạo hai lần thành công.
+Caches can be used to offload certain reads, but the decision to accept a sensitive action must go through a coordination mechanism with suitable guarantees. Checking on a replica and then updating independently in each region can produce two successes.
 
-Nếu không truy cập được nguồn trạng thái cần để quyết định dùng một lần, từ chối hoặc yêu cầu thử lại có kiểm soát. Không chuyển sang chế độ “chỉ kiểm chữ ký tạm thời”.
+If the state store needed for the single-use decision is unreachable, reject or request a controlled retry. Do not fall back to a "temporarily verify signature only" mode.
 
-Một lệnh nguyên tử trong Redis và một giao dịch đổi mật khẩu ở cơ sở dữ liệu khác cũng không tự trở thành một giao dịch chung. Nếu chọn kiến trúc đó, phải giải quyết trạng thái dở dang, khôi phục sau lỗi và tranh chấp với các luồng thu hồi; không chỉ nêu tên lệnh nguyên tử rồi coi vấn đề đã xong.
+An atomic command in Redis and a password-change transaction in a different database also do not automatically form a single joint transaction. If that architecture is chosen, partial states, error recovery, and races with revocation flows must be resolved; simply naming an atomic command does not consider the problem solved.
 
-## 11. Giảm cơ hội liên kết bị sao chép
+## 11. Reducing opportunities for links to be copied
 
-Chống replay xử lý quyền đã được dùng hoặc hết hiệu lực. Giảm rò rỉ bảo vệ cả giai đoạn trước lần dùng đầu tiên.
+Replay defense handles privileges that have been used or invalidated. Reducing leakage also protects the period before first use.
 
-Các vị trí cần xem xét gồm access log, tracing, lịch sử trình duyệt, analytics, ảnh chụp màn hình, ticket hỗ trợ, header Referer và tài nguyên bên thứ ba trên trang khôi phục.
+Locations to review include access logs, tracing, browser history, analytics, screenshots, support tickets, the `Referer` header, and third-party resources on the recovery page.
 
-Một cấu hình HTTP minh họa cho phản hồi nhạy cảm:
+An illustrative HTTP configuration for sensitive responses:
 
 ~~~http
 Cache-Control: no-store
 Referrer-Policy: no-referrer
 ~~~
 
-Trang khôi phục nên tránh thành phần theo dõi hoặc tài nguyên không cần thiết có thể nhận thông tin URL. Che token tại tầng proxy, ứng dụng và hệ thống quan sát; chỉ che tại giao diện người dùng là chưa đủ.
+The recovery page should avoid tracking scripts or unnecessary third-party resources that might receive URL information. Mask tokens at the proxy, application, and observability layers; masking only in the UI is insufficient.
 
-Có thể chuyển hướng sang URL sạch hoặc dọn địa chỉ hiển thị theo thiết kế, nhưng việc đó không xóa token đã được ghi ở proxy, trình duyệt hoặc log trước đó. Các header trên cũng không thay thế trạng thái dùng một lần và không bảo vệ trước một thiết bị đã bị xâm nhập.
+Redirecting to a clean URL or scrubbing the displayed address by design may help, but that does not erase tokens already recorded in proxies, browsers, or earlier logs. The headers above also do not replace single-use state and do not protect against an already-compromised device.
 
-Không để nhân viên hỗ trợ yêu cầu khách hàng dán nguyên recovery URL còn hiệu lực vào chat. Khi cần điều tra, dùng ID challenge hoặc mã hồ sơ không tự cấp quyền thực hiện khôi phục.
+Do not let support staff ask customers to paste a live recovery URL into chat. When investigation is needed, use a challenge ID or case reference that does not itself grant recovery authority.
 
-## 12. Phát hiện và phản hồi một lần phát lại
+## 12. Detecting and responding to a replay attempt
 
-### 12.1. Ghi nhận kết quả nội bộ, hạn chế chi tiết công khai
+### 12.1. Record internal outcomes, limit public details
 
-Một sự kiện nội bộ có thể có dạng:
+An internal event might look like:
 
 ~~~json
 {
@@ -329,68 +329,68 @@ Một sự kiện nội bộ có thể có dạng:
 }
 ~~~
 
-Đây là dữ liệu minh họa, không chứa token hoặc mật khẩu. Không ghi raw URL vào trường request metadata rồi vô tình đưa bí mật trở lại log.
+This is illustrative data containing no tokens or passwords. Do not log the raw URL into a request metadata field and accidentally reintroduce the secret into logs.
 
-Các reason nội bộ có thể phân biệt đã dùng, hết hạn, bị thu hồi, sai mục đích hoặc không tồn tại. Phản hồi cho người gọi có thể gộp những trường hợp phù hợp thành:
+Internal reasons can distinguish already used, expired, revoked, wrong purpose, or non-existent. The response to the caller can group appropriate cases into:
 
-> Liên kết này không còn khả dụng. Nếu bạn đã hoàn tất khôi phục, hãy mở trang đăng nhập chính thức. Nếu vẫn cần hỗ trợ, hãy bắt đầu yêu cầu mới từ kênh chính thức.
+> This link is no longer available. If you have completed recovery, please open the official sign-in page. If you still need assistance, please start a new request from an official channel.
 
-Không mặc định phải trả một mã HTTP duy nhất cho mọi hệ thống; cần bảo đảm chính sách lỗi không tiết lộ thông tin tài khoản hoặc cho phép hành động tiếp tục.
+Do not assume a single HTTP status code must be returned across every system; ensure error policies do not leak account information or allow the action to continue.
 
-### 12.2. Đánh giá tín hiệu thay vì tự kết luận
+### 12.2. Evaluate signals rather than jumping to conclusions
 
-Một lần mở lại ngay sau thành công trên cùng trình duyệt có thể do người dùng bấm Back hoặc gửi lại. Nhiều lần thử từ nhiều nguồn sau khi token đã dùng có thể đáng điều tra hơn.
+A reopen immediately after success on the same browser may be caused by the user hitting Back or resubmitting. Multiple attempts from diverse sources after a token was used may warrant deeper investigation.
 
-IP và User-Agent giúp điều tra, nhưng không phải bằng chứng xác định chủ tài khoản. Mạng di động, VPN hoặc trình duyệt có thể thay đổi hợp lệ; kẻ tấn công cũng có thể bắt chước một phần thông tin này.
+IP and User-Agent help investigation, but are not conclusive proof identifying the account owner. Mobile networks, VPNs, or browsers can change legitimately; an attacker can also mimic some of this information.
 
-Cần xem xét mối liên hệ với:
+Correlate with:
 
-- Sự kiện khôi phục đã thành công trước đó.
-- Thay đổi mật khẩu, MFA hoặc passkey không được nhận ra.
-- Dấu hiệu token có mặt trong log hoặc kênh hỗ trợ.
-- Số lượng challenge và tài khoản liên quan.
-- Tình trạng phiên truy cập sau khôi phục.
+- Prior successful recovery events.
+- Unrecognized changes to password, MFA, or passkeys.
+- Indications of the token appearing in logs or support channels.
+- Number of challenges and accounts involved.
+- Post-recovery access session state.
 
-Không tự khóa tài khoản chỉ vì một token đã dùng bị gửi lại. Nếu có dấu hiệu người không được phép đã tiêu thụ token đầu tiên, chuyển sang quy trình tài khoản nghi bị chiếm và xác minh độc lập; chặn lần dùng tiếp theo chưa xử lý được hậu quả của lần dùng đầu tiên.
+Do not automatically lock an account solely because an already-used token is resubmitted. If there are signs an unauthorized party consumed the token first, escalate to the suspected account compromise workflow and perform independent verification; blocking subsequent attempts does not address the consequences of the first use.
 
-## 13. Ví dụ xuyên suốt và các kết quả cần hiểu
+## 13. End-to-end example and outcomes to understand
 
-Mai có một liên kết đặt lại mật khẩu đang hợp lệ. Hai yêu cầu A và B dùng cùng token đến hai instance khác nhau.
+Mai has a valid password reset link. Two requests A and B using the same token arrive at two different instances.
 
-| Diễn biến | Kết quả đúng theo mô hình giao dịch |
+| Sequence | Correct outcome under transaction model |
 | --- | --- |
-| A có quyền hoàn tất trước | A tiêu thụ challenge và đổi mật khẩu trong cùng giao dịch |
-| B đọc thấy token hợp lệ từ cache cũ | Cache không đủ để cho phép B thay đổi tài khoản |
-| A commit, B đi đến điểm kiểm tra nguyên tử | B không cập nhật được challenge ISSUED, nên không đổi mật khẩu |
-| Phản hồi A bị mất, Mai gửi lại | Không thực thi lần nữa; phản hồi theo chính sách retry/idempotency |
-| A lỗi trước commit | Rollback cả đổi mật khẩu và tiêu thụ; một yêu cầu khác chỉ có thể tiếp tục nếu token vẫn còn hợp lệ |
-| Token hết hạn trong khi chờ khóa | Kiểm tra thời gian ở điểm chấp nhận theo quy tắc đã định |
-| Một link khác được cấp trước đó được gửi đến | Kiểm tra trạng thái, phiên bản và chính sách vô hiệu hóa sau khôi phục |
+| A wins completion first | A consumes the challenge and changes the password in the same transaction |
+| B reads valid token from stale cache | Cache is insufficient to let B modify the account |
+| A commits, B reaches atomic check | B fails to update an ISSUED challenge, so it does not change the password |
+| A's response is lost, Mai resends | Not executed again; responds according to retry/idempotency policy |
+| A fails before commit | Rolls back both password change and consumption; another request can proceed only if the token is still valid |
+| Token expires while waiting for lock | Checks time at the acceptance point according to defined rules |
+| Another previously issued link arrives | Checks state, version, and post-recovery invalidation policy |
 
-Trong một biến thể khác, kẻ tấn công lấy được link trước Mai và hoàn tất đầu tiên. Sau đó Mai nhận lỗi “liên kết không còn khả dụng”.
+In another variant, an attacker obtains the link before Mai and completes it first. Afterward Mai receives the error "link is no longer available."
 
-Trạng thái CONSUMED chứng minh đã có lần dùng thành công theo dữ liệu hệ thống, không chứng minh Mai là người dùng nó. Cần có thông báo phù hợp, đường báo cáo sự cố và khả năng điều tra quyền truy cập đã được cấp. Không hướng dẫn Mai tiếp tục gửi lại token đã dùng cho đến khi “may mắn thành công”.
+The CONSUMED state proves a successful use occurred according to system data; it does not prove Mai was the one who used it. Appropriate messaging, an incident reporting path, and the ability to investigate granted access are needed. Do not instruct Mai to keep resubmitting a used token until she "gets lucky."
 
-## 14. Những lỗi thiết kế thường gặp
+## 14. Common design mistakes
 
-| Cách làm | Vì sao không đủ | Điều cần bổ sung |
+| Practice | Why it is insufficient | What to add |
 | --- | --- | --- |
-| Token chỉ có thời hạn ngắn | Có thể bị dùng nhiều lần trước khi hết hạn | Trạng thái dùng một lần tại điểm thực thi |
-| Đánh dấu CONSUMED sau khi đổi mật khẩu ngoài giao dịch | Hai request cùng vượt qua kiểm tra | Ràng buộc nguyên tử giữa tiêu thụ và thay đổi |
-| Khóa bằng synchronized trong một JVM | Instance khác không dùng cùng khóa | Cơ chế phối hợp tại nguồn trạng thái chung |
-| Thêm jti nhưng không lưu trạng thái | Không biết jti đã dùng hay chưa | Cưỡng chế vòng đời theo định danh |
-| GET tự hoàn tất khôi phục | Preview hoặc crawler có thể kích hoạt | Tách xem trang khỏi hành động có chủ đích |
-| POST không có cơ chế CSRF khi dùng cookie | Có thể bị ép gửi yêu cầu từ ngữ cảnh khác | Kiểm tra CSRF phù hợp với luồng trình duyệt |
-| Link tạo nhiều phiên hạn chế | Quyền bị nhân bản trước bước cuối | Trao đổi dùng một lần và quản lý phiên mới |
-| Không kiểm tra purpose, tenant hoặc account | Token có thể được dùng sai phạm vi | Ràng buộc và kiểm tra phía máy chủ |
-| Kho trạng thái lỗi thì bỏ qua kiểm tra replay | Mất bảo đảm ngay lúc không xác minh được | Từ chối có kiểm soát và phục hồi dịch vụ |
-| Coi mọi lần gửi lại là tấn công | Khóa nhầm hoặc gây rối người dùng | Phân biệt kết quả kỹ thuật và đánh giá rủi ro |
+| Token only has a short lifetime | Can be used multiple times before expiration | Single-use state at the execution point |
+| Marking CONSUMED after changing password outside transaction | Two requests can pass the check together | Atomic binding between consumption and change |
+| Locking with `synchronized` in one JVM | Other instances do not share the same lock | Coordination mechanism at a shared state source |
+| Adding `jti` without storing state | Cannot tell whether `jti` has already been used | Lifecycle enforcement by identifier |
+| GET auto-completes recovery | Previews or crawlers can trigger it | Separate page viewing from intentional action |
+| POST without CSRF defense when using cookies | Can be forced to submit from another context | CSRF validation suited to browser flows |
+| Link creates multiple restricted sessions | Privileges are multiplied before the final step | Single-use exchange and new session management |
+| Not checking purpose, tenant, or account | Token can be used outside intended scope | Server-side binding and validation |
+| Skipping replay checks when state store fails | Guarantee is lost at the exact moment verification is unavailable | Controlled rejection and service recovery |
+| Treating every resubmission as an attack | Wrongful lockouts or user disruption | Separate technical outcome from risk assessment |
 
-Chống phát lại liên kết là một thuộc tính của toàn bộ vòng đời quyền khôi phục: cấp đúng phạm vi, giữ bí mật, chấp nhận nguyên tử, hoàn tất một lần và vô hiệu hóa những quyền liên quan theo chính sách. Nó cần được kết hợp với xác minh danh tính và kiểm soát session để giảm nguy cơ chiếm đoạt tài khoản.
+Link replay defense is a property of the entire recovery privilege lifecycle: issue with the right scope, keep secret, accept atomically, complete once, and invalidate related privileges by policy. It must be combined with identity verification and session controls to reduce account takeover risk.
 
-## Tài liệu tham khảo
+## References
 
-- [OWASP — Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html): đặc tính token và luồng đặt lại mật khẩu.
-- [RFC 9110 — Safe Methods](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.2.1): ngữ nghĩa phương thức HTTP an toàn và truy xuất tự động.
-- [RFC 7519 — JWT ID](https://www.rfc-editor.org/rfc/rfc7519.html#section-4.1.7): ý nghĩa định danh jti.
-- [OWASP — CSRF Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html): bảo vệ yêu cầu thay đổi trạng thái trong trình duyệt.
+- [OWASP — Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html): token properties and password reset flows.
+- [RFC 9110 — Safe Methods](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.2.1): safe HTTP method semantics and automated retrieval.
+- [RFC 7519 — JWT ID](https://www.rfc-editor.org/rfc/rfc7519.html#section-4.1.7): meaning of the `jti` identifier.
+- [OWASP — CSRF Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html): protecting state-changing requests in browsers.

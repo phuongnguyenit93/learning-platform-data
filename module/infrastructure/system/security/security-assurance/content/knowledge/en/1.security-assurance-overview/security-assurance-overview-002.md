@@ -1,137 +1,137 @@
-# Bài toán security assurance giải quyết
+# The Problem Security Assurance Solves
 
-## 1. Từ “đã làm bảo mật” đến “có cơ sở để tin tưởng”
+## 1. From "We Did Security" to "We Have Basis to Trust"
 
-Trong một hệ thống phần mềm, nhóm phát triển có thể đã bật TLS, phân quyền người dùng, mã hóa dữ liệu, quét lỗ hổng và triển khai nhiều **security controls** (biện pháp kiểm soát bảo mật). Tuy nhiên, các hoạt động đó chưa tự động trả lời được những câu hỏi quan trọng:
+In a software system, the development team may have enabled TLS, configured user authorization, encrypted data, scanned for vulnerabilities, and deployed various **security controls**. However, those activities do not automatically answer key questions:
 
-- Những biện pháp này có thực sự xử lý các rủi ro đáng kể của **hệ thống cụ thể** hay không?
-- Chúng có được thực thi đúng trên mọi đường truy cập quan trọng, kể cả khi cấu hình và mã nguồn thay đổi?
-- Kết quả kiểm thử nào chứng minh nhận định trên; ai thực hiện; khi nào; trên phiên bản và môi trường nào?
-- Những điểm chưa được kiểm tra, ngoại lệ và rủi ro còn lại có được công khai để người có thẩm quyền quyết định?
+- Do these measures actually address the significant risks of this **specific system**?
+- Are they enforced properly across every critical access path, even as configurations and source code change?
+- Which test results prove the claim above; who ran them; when; and on which version and environment?
+- Are unchecked areas, exceptions, and residual risks disclosed so an authorized person can decide?
 
-**Security assurance** là cách tổ chức việc đưa ra **nhận định bảo mật có phạm vi rõ ràng, lập luận hợp lý và bằng chứng có thể kiểm tra**, qua đó tạo cơ sở cho các quyết định thiết kế, triển khai, vận hành, kiểm toán và chấp nhận rủi ro.
+**Security assurance** is a structured way to produce **security statements with clear scope, sound arguments, and verifiable evidence**, thereby establishing a basis for design, deployment, operations, audit, and risk acceptance decisions.
 
-Trong module **SECURITY_SECURITY_ASSURANCE**, mục tiêu là học cách đánh giá có bằng chứng rằng hệ thống đáp ứng các mục tiêu bảo mật: bắt đầu từ phân tích rủi ro, yêu cầu và security controls, tiếp tục qua kiểm thử, audit, khắc phục phát hiện, rồi duy trì chương trình assurance xuyên suốt phát triển và vận hành. Bài này tập trung vào **bài toán vì sao cần assurance và assurance giải quyết điều gì**, làm nền cho các kỹ thuật ở các bài tiếp theo.
+In the **SECURITY_SECURITY_ASSURANCE** module, the goal is to learn how to assess with evidence that a system meets its security objectives: starting from risk analysis, requirements, and security controls, continuing through testing, audits, and finding remediation, and maintaining an assurance program across development and operations. This lesson focuses on **why assurance is needed and what problem it solves**, laying the groundwork for techniques in subsequent lessons.
 
-> Security assurance không chứng minh hệ thống “an toàn tuyệt đối”. Nó làm rõ **có thể tin vào tuyên bố bảo mật nào, dựa trên bằng chứng nào, trong điều kiện và thời điểm nào, với giới hạn và rủi ro còn lại ra sao**.
+> Security assurance does not prove a system is "absolutely secure." It clarifies **which security statements can be trusted, based on what evidence, under what conditions and at what time, and with what limitations and residual risks**.
 
-### Ba tình huống dễ gây nhầm lẫn
+### Three Situations Prone to Confusion
 
-| Tình huống | Điều đã biết | Điều assurance còn phải xác minh |
+| Situation | What Is Already Known | What Assurance Must Still Verify |
 | --- | --- | --- |
-| “Ứng dụng có cơ chế phân quyền.” | Có code hoặc cấu hình liên quan đến phân quyền. | Tất cả API nhạy cảm có thực thi kiểm tra quyền tại phía máy chủ không? Có trường hợp truy cập chéo tenant không? |
-| “Pipeline bảo mật đang xanh.” | Những bước kiểm tra được cấu hình đã chạy và đạt. | Phạm vi test có bao phủ rủi ro chính? Test có chạy trên phiên bản cần quyết định? Có kiểm tra hành vi ở môi trường vận hành không? |
-| “Đã vượt qua kỳ audit.” | Đã đáp ứng các tiêu chí của một cuộc đánh giá trong phạm vi xác định. | Có rủi ro thực tế nào nằm ngoài tiêu chí, ngoài mẫu bằng chứng hoặc xuất hiện sau thời điểm audit không? |
+| "The application has an authorization mechanism." | Code or configuration related to authorization exists. | Do all sensitive APIs enforce server-side authorization checks? Are there cross-tenant access cases? |
+| "The security pipeline is green." | Configured check steps ran and passed. | Does test scope cover core risks? Did tests run on the version awaiting a decision? Was runtime behavior checked in the operational environment? |
+| "We passed the audit." | Criteria of an assessment within a defined scope were met. | Are there real risks outside the criteria, outside the evidence sample, or introduced after the audit timestamp? |
 
-Điểm mấu chốt là: **việc tồn tại một control, việc control hoạt động và việc có đủ bằng chứng về hiệu quả của control là ba nhận định khác nhau**.
+The key point is: **a control existing, a control operating, and having sufficient evidence of the control's effectiveness are three different claims**.
 
-## 2. Bài toán cốt lõi: thu hẹp khoảng cách giữa rủi ro và bằng chứng
+## 2. The Core Problem: Bridging the Gap Between Risk and Evidence
 
-Một mục tiêu bảo mật thường được diễn đạt khá rộng, ví dụ: “không để lộ dữ liệu khách hàng”. Để đánh giá được mục tiêu đó, tổ chức cần nối nhiều mắt xích:
+A security objective is often stated broadly, for example: "prevent customer data leaks." To evaluate that objective, an organization must connect several links:
 
-1. **Hệ thống và tài sản cần bảo vệ:** dữ liệu nào, ở đâu, qua những thành phần và luồng xử lý nào?
-2. **Nguy cơ và hậu quả:** ai có thể làm gì sai; xác suất, tác động và điều kiện khai thác ra sao?
-3. **Security requirements:** những thuộc tính có thể kiểm tra nào phải đúng?
-4. **Security controls:** cơ chế phòng ngừa, phát hiện hoặc ứng phó nào được triển khai để đáp ứng yêu cầu?
-5. **Evidence:** tài liệu, cấu hình, kết quả thử nghiệm, log, quan sát vận hành và kết quả đánh giá nào cho thấy control đạt mục tiêu?
-6. **Kết luận và quyết định:** đã đủ cơ sở chấp nhận chưa; nếu chưa, cần khắc phục, kiểm tra bổ sung hay chấp nhận rủi ro có thời hạn?
+1. **System and assets to protect:** which data, where it resides, and through which components and processing flows it passes?
+2. **Threats and consequences:** who can do what wrong; what are the likelihood, impact, and exploitation conditions?
+3. **Security requirements:** which testable properties must hold true?
+4. **Security controls:** which preventive, detective, or responsive mechanisms are deployed to satisfy the requirements?
+5. **Evidence:** which documents, configurations, test results, logs, operational observations, and assessment results show the controls achieve the objective?
+6. **Conclusion and decision:** is there sufficient basis for acceptance; if not, do we need remediation, additional verification, or time-bound risk acceptance?
 
 ~~~mermaid
 flowchart TD
-    A["Phạm vi, tài sản và bối cảnh"] --> B["Rủi ro và kịch bản đe dọa"]
-    B --> C["Mục tiêu và yêu cầu bảo mật"]
-    C --> D["Thiết kế, triển khai security controls"]
-    D --> E["Kiểm thử, quan sát, thu thập bằng chứng"]
-    E --> F{"Bằng chứng có đủ và phù hợp?"}
-    F -- "Có" --> G["Kết luận trong phạm vi xác định"]
-    F -- "Chưa" --> H["Khắc phục hoặc kiểm chứng bổ sung"]
+    A["Scope, assets, and context"] --> B["Risks and threat scenarios"]
+    B --> C["Security objectives and requirements"]
+    C --> D["Design and implement security controls"]
+    D --> E["Test, observe, collect evidence"]
+    E --> F{"Is evidence sufficient and appropriate?"}
+    F -- "Yes" --> G["Conclusion within defined scope"]
+    F -- "Not yet" --> H["Remediate or perform additional verification"]
     H --> E
-    G --> I["Giám sát thay đổi, đánh giá lại"]
+    G --> I["Monitor changes, reassess"]
     I --> B
 ~~~
 
-Đây không phải quy trình một lần rồi kết thúc. Khi ra phiên bản mới, thêm endpoint, thay đổi nhà cung cấp danh tính hoặc điều chỉnh hạ tầng, các giả định và bằng chứng cũ có thể mất hiệu lực.
+This is not a one-time process that ends once done. When a new version ships, endpoints are added, identity providers change, or infrastructure is adjusted, old assumptions and evidence can become invalid.
 
-### Assurance phải trả lời được loại câu hỏi nào?
+### What Kinds of Questions Must Assurance Answer?
 
-Một tuyên bố tốt có thể bị kiểm chứng và có giới hạn. Ví dụ:
+A good statement is falsifiable and bounded. For example:
 
-**Tuyên bố mơ hồ:** “Dữ liệu hóa đơn của mọi khách hàng đều an toàn.”
+**Vague statement:** "All customer invoice data is secure."
 
-**Tuyên bố kiểm chứng được:** “Trong bản phát hành 2.8 của dịch vụ hóa đơn, các API đọc hóa đơn yêu cầu xác thực và chỉ trả về dữ liệu thuộc tenant của principal hiện tại; kết quả được kiểm tra ở tầng tích hợp cho các tuyến truy cập đã liệt kê trong phạm vi đánh giá.”
+**Verifiable statement:** "In release 2.8 of the invoice service, invoice-reading APIs require authentication and return only data belonging to the current principal's tenant; results are verified at the integration layer for the access routes listed in the assessment scope."
 
-Tuyên bố thứ hai vẫn có thể sai; nhưng ít nhất người đánh giá biết **đang kiểm tra cái gì, bằng cách nào và những gì chưa được bao phủ**. Security assurance đòi hỏi sự minh bạch đó.
+The second statement can still turn out to be wrong; but at least the assessor knows **what is being checked, how, and what is not yet covered**. Security assurance demands that transparency.
 
-## 3. Sáu vấn đề assurance giúp giải quyết
+## 3. Six Problems Assurance Helps Solve
 
-### 3.1. Yêu cầu chung chung, khó xác nhận hoàn thành
+### 3.1. Vague Requirements That Are Hard to Confirm as Done
 
-Các phát biểu như “mã hóa tốt”, “API an toàn” hay “tuân thủ bảo mật” thiếu đối tượng, tiêu chí và điều kiện. Assurance thúc đẩy chuyển chúng thành yêu cầu có thể quan sát, chẳng hạn: “mỗi yêu cầu truy cập tài nguyên riêng tư đều được máy chủ kiểm tra quyền theo định danh người dùng và tenant”.
+Statements like "good encryption," "secure API," or "security compliant" lack target, criteria, and conditions. Assurance drives turning them into observable requirements, such as: "every request to access a private resource is authorized server-side based on user identity and tenant."
 
-**Giá trị:** sản phẩm, kỹ thuật, bảo mật và kiểm toán dùng chung một tiêu chí thành công, thay vì mỗi bên tự hiểu khác nhau.
+**Value:** product, engineering, security, and audit teams share a single success criterion instead of each interpreting it differently.
 
-### 3.2. Có control nhưng chưa rõ control có hiệu quả
+### 3.2. Controls Exist, but Their Effectiveness Is Unclear
 
-Một thư viện xác thực đã được cài có thể bị bỏ qua trên endpoint mới. Quy tắc tường lửa có thể tồn tại nhưng không áp dụng cho một subnet. Chính sách yêu cầu MFA có thể không bao phủ tài khoản dịch vụ. Assurance yêu cầu kiểm tra **thiết kế, cấu hình, hành vi thực tế và phạm vi bao phủ** của control.
+An authentication library that is installed might be bypassed on a new endpoint. A firewall rule might exist yet not apply to one subnet. An MFA policy might exclude service accounts. Assurance requires checking a control's **design, configuration, actual behavior, and coverage scope**.
 
-**Giá trị:** phát hiện khoảng trống giữa thiết kế dự kiến và hệ thống đang chạy.
+**Value:** uncovers gaps between intended design and the running system.
 
-### 3.3. Kiểm thử rời rạc, không gắn với rủi ro
+### 3.3. Disconnected Testing Not Tied to Risk
 
-Kết quả quét phụ thuộc vào loại scanner, phạm vi và thời điểm chạy. Một bộ unit test đạt 100% không có nghĩa đã kiểm tra logic phân quyền giữa tenant. Assurance truy vết từ rủi ro quan trọng đến yêu cầu, control và phép kiểm chứng phù hợp; ưu tiên bằng chứng về **hành vi cần bảo vệ**, không chỉ số lượng bài kiểm thử.
+Scan results depend on scanner type, scope, and execution time. A 100% passing unit test suite does not mean cross-tenant authorization logic has been tested. Assurance traces from critical risks to requirements, controls, and appropriate verification checks; it prioritizes evidence of **behavior that must be protected**, rather than sheer test count.
 
-**Giá trị:** chi phí đánh giá tập trung vào các trường hợp có hậu quả lớn.
+**Value:** focuses evaluation effort on scenarios with major consequences.
 
-### 3.4. Khó trả lời “chúng ta biết điều đó bằng cách nào?”
+### 3.4. Difficulty Answering "How Do We Know That?"
 
-Khi có sự cố, cuộc audit hoặc yêu cầu phê duyệt triển khai, nhóm có thể phải tìm lại log, ảnh chụp cấu hình, kết quả kiểm thử và biên bản review. Nếu không rõ nguồn, phiên bản, phạm vi và người sở hữu, bằng chứng rất khó xác minh.
+During an incident, audit, or deployment approval request, a team may have to hunt down logs, configuration snapshots, test results, and review records. Without clear provenance, version, scope, and owner, evidence is very difficult to verify.
 
-**Giá trị:** quyết định trở nên có thể giải thích, truy xuất và tái kiểm tra.
+**Value:** decisions become explainable, traceable, and re-verifiable.
 
-### 3.5. Bằng chứng nhanh chóng lỗi thời
+### 3.5. Evidence Quickly Becomes Stale
 
-Một đợt pentest tháng trước không bao phủ API vừa ra mắt. Một manifest đã duyệt khác với cấu hình đang chạy. Assurance liên tục theo dõi **sự thay đổi** và yêu cầu thu thập lại bằng chứng khi có tác động đến giả định bảo mật.
+A pentest from last month does not cover an API launched today. An approved manifest may differ from the running configuration. Assurance continuously monitors **changes** and requires re-collecting evidence when security assumptions are affected.
 
-**Giá trị:** nhận biết khi mức độ tin cậy giảm, thay vì chỉ đánh giá vào kỳ audit định kỳ.
+**Value:** detects when confidence degrades, rather than assessing only at periodic audits.
 
-### 3.6. Phát hiện tồn đọng nhưng không ai quyết định rủi ro
+### 3.6. Backlogged Findings with No One Deciding on Risk
 
-Một lỗ hổng được báo cáo nhưng không có chủ sở hữu, mức độ ưu tiên, hạn khắc phục hay ngoại lệ được phê duyệt sẽ không tạo ra cải thiện có thể kiểm chứng. Assurance gắn phát hiện với phương án xử lý và **bằng chứng kiểm thử lại**, đồng thời làm rõ ai có quyền chấp nhận rủi ro còn lại.
+A reported vulnerability without an owner, priority, remediation deadline, or approved exception produces no verifiable improvement. Assurance links findings to remediation plans and **retest evidence**, while clarifying who has authority to accept residual risk.
 
-**Giá trị:** chuyển từ “đã ghi nhận vấn đề” thành “đã có quyết định và kết quả được kiểm chứng”.
+**Value:** shifts from "issue logged" to "decision made and outcome verified."
 
-## 4. Từ tuyên bố đến lập luận và bằng chứng
+## 4. From Claims to Arguments and Evidence
 
-Một cách tiếp cận hữu ích là mô hình **Claim – Argument – Evidence (CAE)**:
+A useful approach is the **Claim – Argument – Evidence (CAE)** model:
 
-- **Claim (tuyên bố):** thuộc tính bảo mật nào được khẳng định, cho hệ thống, phạm vi và giai đoạn nào.
-- **Argument (lập luận):** vì sao các yêu cầu và security controls, khi vận hành đúng, hỗ trợ cho tuyên bố; những giả định nào đang được dùng.
-- **Evidence (bằng chứng):** dữ liệu có thể kiểm tra hỗ trợ hoặc bác bỏ lập luận, ví dụ test report, cấu hình thực tế, kết quả review, log và phát hiện audit.
+- **Claim:** which security property is asserted, for which system, scope, and stage.
+- **Argument:** why the requirements and security controls, when operating properly, support the claim; which assumptions are relied upon.
+- **Evidence:** verifiable data supporting or refuting the argument, such as test reports, actual configurations, review results, logs, and audit findings.
 
-Một claim lớn thường cần nhiều claim nhỏ. Không nên suy ra “hệ thống an toàn” chỉ vì một control đơn lẻ đã qua kiểm thử.
+A broad claim usually requires several smaller claims. One should not infer "the system is secure" just because a single control passed testing.
 
-| Thành phần | Ví dụ với dịch vụ quản lý hóa đơn đa tenant |
+| Component | Example for a Multi-Tenant Invoice Management Service |
 | --- | --- |
-| Rủi ro | Người dùng tenant A đoán ID hóa đơn của tenant B và truy cập trái phép. |
-| Claim | API đọc/sửa hóa đơn chỉ cho phép principal có quyền trong đúng tenant sở hữu hóa đơn. |
-| Argument | Máy chủ xác thực principal, xác định tenant từ ngữ cảnh tin cậy, kiểm tra quyền với bản ghi đích trước khi trả dữ liệu hoặc ghi thay đổi. |
-| Evidence kiểm thử | Integration test kiểm tra cả trường hợp được phép và truy cập chéo tenant bị từ chối trên các endpoint trong phạm vi. |
-| Evidence thiết kế/vận hành | Code review quy tắc authorization, đối chiếu API inventory, kiểm tra cấu hình phiên bản đã triển khai và log truy cập bất thường. |
-| Giới hạn | Các batch job và endpoint quản trị được đánh giá riêng; test trên staging không tự chứng minh cấu hình production giống hệt. |
-| Quyết định | Chấp nhận claim trong phạm vi đã kiểm chứng, hoặc mở issue cho endpoint chưa có bằng chứng. |
+| Risk | A user in tenant A guesses an invoice ID of tenant B and gains unauthorized access. |
+| Claim | Invoice read/update APIs only allow authorized principals within the exact tenant that owns the invoice. |
+| Argument | The server authenticates the principal, determines the tenant from a trusted context, and checks permissions against the target record before returning data or writing changes. |
+| Testing evidence | Integration tests verifying both authorized cases and denied cross-tenant access across in-scope endpoints. |
+| Design/operational evidence | Code review of authorization rules, API inventory reconciliation, deployed version configuration check, and anomalous access logs. |
+| Limitations | Batch jobs and admin endpoints are evaluated separately; staging tests do not automatically prove production configuration is identical. |
+| Decision | Accept the claim within the verified scope, or open an issue for endpoints lacking evidence. |
 
-Ví dụ một bản ghi liên kết evidence với claim (mang tính minh họa, không phải định dạng chuẩn bắt buộc):
+Example record linking evidence to a claim (illustrative, not a mandatory standard format):
 
 ~~~yaml
 claim_id: AUTHZ-INV-01
-claim: "API hoa don chan truy cap cheo tenant"
+claim: "Invoice API blocks cross-tenant access"
 scope:
   service: invoice-api
   release: "2.8"
   endpoints:
     - "GET /invoices/{id}"
     - "PATCH /invoices/{id}"
-risk: "Tenant A doc hoac sua hoa don cua tenant B"
+risk: "Tenant A reads or modifies tenant B's invoice"
 control: "Server-side object-level authorization"
 evidence:
   - artifact: "ci/2.8/authz-integration-report"
@@ -144,148 +144,148 @@ owner: "Invoice service team"
 decision: "Pending independent review"
 ~~~
 
-Điều quan trọng không phải tên trường trong ví dụ mà là **đường truy vết**: người khác có thể đi từ claim xuống điều kiện kiểm tra, tìm đúng hiện vật, xem nó còn hợp lệ hay không, rồi hiểu vì sao nhóm đưa ra kết luận.
+What matters is not the field names in the example, but the **traceability path**: someone else can follow from the claim down to test conditions, locate the exact artifact, see whether it is still valid, and understand why the team reached its conclusion.
 
-### Chất lượng của một bằng chứng
+### Quality of Evidence
 
-Một bằng chứng hữu ích cần được đánh giá theo nhiều chiều:
+Useful evidence should be evaluated across multiple dimensions:
 
-| Tiêu chí | Câu hỏi cần hỏi |
+| Criterion | Question to Ask |
 | --- | --- |
-| **Liên quan** | Hiện vật có kiểm tra đúng claim và kịch bản rủi ro không? |
-| **Phạm vi** | Đã bao phủ endpoint, vai trò, tenant, môi trường và luồng dữ liệu nào? |
-| **Nguồn gốc** | Ai hoặc công cụ nào tạo ra; có thể truy xuất kết quả gốc không? |
-| **Tính mới** | Nó áp dụng cho commit, phiên bản, cấu hình và thời điểm nào? |
-| **Có thể lặp lại** | Có đầu vào, bước chạy và điều kiện để tái hiện kết quả không? |
-| **Độ tin cậy** | Có kiểm tra độc lập hợp lý; có nguy cơ bỏ sót, giả dương, sai cấu hình test không? |
-| **Toàn vẹn và bảo mật** | Hiện vật có bị sửa đổi ngoài kiểm soát hoặc chứa bí mật/dữ liệu cá nhân không? |
+| **Relevance** | Does the artifact test the exact claim and risk scenario? |
+| **Scope** | Which endpoints, roles, tenants, environments, and data flows were covered? |
+| **Provenance** | Who or which tool produced it; can the original result be traced? |
+| **Freshness** | Which commit, version, configuration, and point in time does it apply to? |
+| **Repeatability** | Are inputs, run steps, and conditions documented so results can be reproduced? |
+| **Reliability** | Is there reasonable independent verification; are there risks of blind spots, false positives, or misconfigured tests? |
+| **Integrity and confidentiality** | Could the artifact be tampered with outside control, or does it contain secrets/personal data? |
 
-Ví dụ, một ảnh chụp màn hình hiển thị “scan passed” có giá trị chứng minh thấp nếu thiếu cấu hình scanner, target, phạm vi và kết quả đầy đủ. Một báo cáo test gắn với commit, có log chi tiết và bước tái hiện mạnh hơn đối với **claim mà test thực sự bao phủ**. Bằng chứng mạnh ở một khía cạnh không thay thế được những khía cạnh còn thiếu.
+For example, a screenshot showing "scan passed" has low evidentiary value without scanner configuration, target, scope, and full results. A test report tied to a commit, with detailed logs and reproduction steps, is stronger for **the claim the tests actually cover**. Strong evidence in one dimension cannot substitute for missing dimensions.
 
-## 5. Assurance khác những hoạt động bảo mật liên quan thế nào?
+## 5. How Does Assurance Differ From Related Security Activities?
 
-| Hoạt động | Câu hỏi chính | Vai trò trong assurance |
+| Activity | Primary Question | Role in Assurance |
 | --- | --- | --- |
-| **Security engineering** | Xây dựng cơ chế bảo vệ như thế nào? | Thiết kế và triển khai controls cần được đánh giá. |
-| **Verification** | Cơ chế có đáp ứng yêu cầu đã đặc tả không? | Cung cấp kiểm tra mã nguồn, test, review, đối chiếu cấu hình. |
-| **Validation** | Yêu cầu/giải pháp có thực sự phù hợp với nhu cầu và rủi ro thực tế không? | Giảm nguy cơ kiểm thử rất tốt một yêu cầu nhưng bỏ sót mối đe dọa quan trọng. |
-| **Security assessment / pentest** | Có điểm yếu nào được phát hiện trong phạm vi đánh giá? | Cung cấp bằng chứng về trạng thái bảo mật và giới hạn kiểm thử tại thời điểm thực hiện. |
-| **Audit** | Hoạt động và bằng chứng có đáp ứng tiêu chí kiểm toán đã xác định không? | Kiểm tra sự tuân thủ, tính nhất quán và khả năng chứng minh theo phạm vi audit. |
-| **Compliance** | Có đáp ứng chính sách, hợp đồng, quy định hoặc chuẩn áp dụng không? | Đặt ra yêu cầu và nghĩa vụ chứng minh; không đồng nghĩa mọi rủi ro đã được xử lý. |
-| **Risk management** | Rủi ro nào phải xử lý, chuyển giao hoặc chấp nhận? | Định hướng ưu tiên và quyết định dựa trên kết luận assurance. |
-| **Security assurance** | Có đủ cơ sở tin vào claim bảo mật, với điều kiện và giới hạn nào? | Tổng hợp yêu cầu, kiểm soát, bằng chứng, lập luận, đánh giá và quyết định. |
+| **Security engineering** | How do we build protective mechanisms? | Designs and implements the controls to be evaluated. |
+| **Verification** | Does the mechanism meet specified requirements? | Provides source checks, tests, reviews, and configuration reconciliation. |
+| **Validation** | Do the requirements/solution truly fit real needs and risks? | Reduces the risk of thoroughly testing a requirement while missing a critical threat. |
+| **Security assessment / pentest** | What weaknesses are discovered within the assessment scope? | Provides evidence on security posture and testing limits at the time performed. |
+| **Audit** | Do activities and evidence meet defined audit criteria? | Checks compliance, consistency, and demonstrability within audit scope. |
+| **Compliance** | Does it satisfy applicable policies, contracts, regulations, or standards? | Sets requirements and evidentiary obligations; does not imply all risks are mitigated. |
+| **Risk management** | Which risks must be treated, transferred, or accepted? | Guides prioritization and decisions based on assurance conclusions. |
+| **Security assurance** | Is there sufficient basis to trust a security claim, under what conditions and limits? | Synthesizes requirements, controls, evidence, arguments, assessments, and decisions. |
 
-Các hoạt động này bổ trợ nhau. Chẳng hạn, pentest phát hiện lỗ hổng IDOR là bằng chứng rất quan trọng **chống lại** một claim về phân quyền; sau khi sửa, kiểm thử lại chỉ xác nhận phạm vi đã retest. Việc đóng issue không tự tạo bằng chứng về mọi tuyến truy cập còn lại.
+These activities complement one another. For instance, a pentest finding an IDOR vulnerability is critical evidence **against** an authorization claim; after fixing, retesting confirms only the retested scope. Closing an issue does not by itself create evidence for all remaining access paths.
 
-## 6. Ví dụ xuyên suốt: ngăn lộ hóa đơn giữa các tenant
+## 6. End-to-End Example: Preventing Cross-Tenant Invoice Exposure
 
-Giả sử một nền tảng SaaS lưu hóa đơn cho nhiều doanh nghiệp. Người dùng đăng nhập và gọi:
+Suppose a SaaS platform stores invoices for multiple businesses. A user logs in and calls:
 
 ~~~http
 GET /invoices/8421
 Authorization: Bearer <access-token>
 ~~~
 
-Việc token hợp lệ chỉ cho biết yêu cầu đã được xác thực theo cơ chế áp dụng. Nó **chưa bảo đảm** người dùng được phép đọc hóa đơn 8421. Nếu service truy vấn theo ID rồi trả kết quả mà không so sánh quyền đối với tài nguyên, người dùng tenant A có thể đọc dữ liệu tenant B. Đây là một dạng **Broken Object Level Authorization (BOLA/IDOR)**.
+A valid token only indicates that the request has been authenticated under the applied mechanism. It **does not guarantee** that the user is allowed to read invoice 8421. If the service queries by ID and returns the result without comparing permissions against the resource, a tenant A user can read tenant B's data. This is a form of **Broken Object Level Authorization (BOLA/IDOR)**.
 
-### Bước 1 — Xác định rủi ro và claim
+### Step 1 — Identify Risk and Claim
 
-Tài sản cần bảo vệ là dữ liệu hóa đơn riêng theo tenant. Hậu quả có thể bao gồm lộ thông tin kinh doanh và vi phạm nghĩa vụ bảo vệ dữ liệu.
+The asset to protect is tenant-specific invoice data. Consequences may include exposure of business information and violation of data protection obligations.
 
-Claim cần đánh giá: **mọi API đọc và cập nhật hóa đơn trong phạm vi phải thực thi kiểm tra quyền trên từng đối tượng, dựa vào tenant của principal do máy chủ xác thực, trước khi trả hoặc thay đổi dữ liệu**.
+Claim to evaluate: **all in-scope invoice read and update APIs must enforce per-object authorization checks, based on the server-authenticated principal's tenant, before returning or modifying data**.
 
-Claim này đặt ra các điều kiện rõ ràng:
+This claim sets clear conditions:
 
-1. Principal phải được xác thực bằng nguồn tin cậy; không lấy tenant tùy ý từ input khách hàng rồi coi là quyền đã được cấp.
-2. Hóa đơn phải thuộc tenant phù hợp và principal phải có thao tác được cho phép, kể cả khi ID hóa đơn tồn tại.
-3. Các đường truy cập khác tới cùng dữ liệu (export, batch, API quản trị, endpoint mới) phải được liệt kê và đánh giá theo quyền tương ứng.
+1. The principal must be authenticated via a trusted source; do not take an arbitrary tenant from client input and treat it as granted permission.
+2. The invoice must belong to the appropriate tenant and the principal must have an allowed action, even when the invoice ID exists.
+3. Other access paths to the same data (exports, batch jobs, admin APIs, new endpoints) must be enumerated and evaluated under corresponding permissions.
 
-### Bước 2 — Xác định controls và cách kiểm chứng
+### Step 2 — Identify Controls and Verification Methods
 
-Control chính có thể là một chính sách authorization tập trung được gọi ở tầng service hoặc data access; API gateway và authentication chỉ là các lớp hỗ trợ. Một bộ bằng chứng hợp lý gồm:
+The primary control can be a centralized authorization policy invoked at the service or data access layer; the API gateway and authentication are only supporting layers. A reasonable evidence bundle includes:
 
-- **Review thiết kế:** mô tả nguồn tenant tin cậy, các vai trò và quy tắc truy cập; kiểm tra việc gọi authorization trên các code path.
-- **Integration tests:** tạo tenant A/B và hóa đơn tương ứng; xác nhận A đọc được hóa đơn của A khi có quyền, bị từ chối khi đọc hoặc sửa hóa đơn của B, và không được mở rộng quyền khi đổi ID hoặc dữ liệu request.
-- **API inventory:** đối chiếu các endpoint thực tế với danh sách endpoint đã test, bao gồm export và đường truy cập gián tiếp.
-- **Bằng chứng triển khai:** liên kết kết quả test với artifact/phần mềm phát hành; xác minh cấu hình và chính sách ủy quyền đang được áp dụng trên môi trường đích.
-- **Giám sát:** log sự kiện bị từ chối và phát hiện truy cập bất thường, có quy định bảo vệ dữ liệu nhạy cảm trong log.
+- **Design review:** describes the trusted tenant source, roles, and access rules; checks authorization invocation across code paths.
+- **Integration tests:** creates tenants A/B and corresponding invoices; confirms A reads A's invoice when authorized, is denied when reading or modifying B's invoice, and cannot escalate permissions by altering IDs or request payloads.
+- **API inventory:** reconciles actual endpoints against tested endpoints, including exports and indirect access paths.
+- **Deployment evidence:** links test results to the released artifact/software; verifies that authorization configuration and policy are enforced in the target environment.
+- **Monitoring:** logs denied events and detects anomalous access, with rules protecting sensitive data inside logs.
 
-Một bộ integration test đạt chỉ chứng minh hành vi cho những trường hợp, môi trường và phiên bản đã chạy. Vì vậy, người đánh giá cần hỏi: **endpoint mới đã được cập nhật vào inventory và test suite chưa? Bản chạy production có cùng cấu hình authorization với môi trường test không?**
+A passing integration test suite proves behavior only for the scenarios, environment, and version executed. Therefore, the assessor must ask: **have new endpoints been added to the inventory and test suite? Does production run the exact same authorization configuration as the test environment?**
 
-### Bước 3 — Đánh giá kết quả không thuận lợi
+### Step 3 — Evaluating Unfavorable Results
 
-Giả sử kết quả phát hiện endpoint export chưa gọi authorization. Đầu ra assurance không thể là “PASS” cho toàn bộ claim. Nhóm cần:
+Suppose results reveal that an export endpoint fails to invoke authorization. The assurance outcome cannot be "PASS" for the entire claim. The team must:
 
-1. Ghi nhận phát hiện, mức ảnh hưởng, owner và phạm vi dữ liệu có thể bị tác động.
-2. Áp dụng biện pháp giảm thiểu thích hợp trong khi sửa (chẳng hạn hạn chế endpoint nếu cần).
-3. Sửa cơ chế và bổ sung regression test thể hiện tình huống truy cập chéo tenant.
-4. Chạy lại test trên bản sửa, kiểm tra các endpoint tương tự và lưu bằng chứng liên kết với phiên bản.
-5. Cập nhật claim, ngoại lệ và rủi ro còn lại; người có thẩm quyền mới đưa ra quyết định chấp nhận.
+1. Record the finding, impact level, owner, and scope of potentially affected data.
+2. Apply appropriate mitigations while fixing (e.g., restricting the endpoint if needed).
+3. Fix the mechanism and add regression tests demonstrating the cross-tenant access scenario.
+4. Rerun tests on the fixed build, check similar endpoints, and save evidence linked to the version.
+5. Update the claim, exceptions, and residual risk; an authorized decision-maker then makes the acceptance decision.
 
-Đây là chỗ assurance nối **phát hiện → khắc phục → kiểm chứng lại → quyết định**. Một issue chuyển trạng thái “closed” mà thiếu kết quả retest không đủ để xác nhận claim đã được phục hồi.
+This is where assurance connects **finding → remediation → re-verification → decision**. Moving an issue to "closed" without retest results is insufficient to confirm the claim has been restored.
 
-## 7. Tổ chức assurance như một vòng lặp liên tục
+## 7. Organizing Assurance as a Continuous Loop
 
-Trong thực tế, chương trình assurance không chỉ là một tài liệu cuối dự án. Nó gắn với các điểm quyết định trong vòng đời sản phẩm:
+In practice, an assurance program is not just a document at the end of a project. It ties into decision points across the product lifecycle:
 
-| Giai đoạn | Câu hỏi assurance | Bằng chứng điển hình |
+| Stage | Assurance Questions | Typical Evidence |
 | --- | --- | --- |
-| **Phân tích nhu cầu/rủi ro** | Tài sản, kịch bản đe dọa và tiêu chí chấp nhận đã được xác định? | Risk register, threat model, mục tiêu bảo mật, phạm vi đánh giá. |
-| **Thiết kế** | Các controls được chọn có xử lý rủi ro; giả định có hợp lý? | Architecture review, mapping risk–requirement–control, ADR. |
-| **Phát triển** | Các controls được hiện thực đúng và không bị bỏ qua? | Code review, unit/integration/security tests, SAST/SCA tùy ngữ cảnh. |
-| **Trước phát hành** | Có bằng chứng phù hợp với đúng artifact và môi trường dự kiến? | Báo cáo test, review cấu hình, pentest theo mức rủi ro, quyết định release. |
-| **Vận hành** | Controls còn hiệu quả sau thay đổi? Phát hiện nào chưa xử lý? | Kiểm tra cấu hình thực tế, giám sát, vulnerability management, incident review. |
-| **Đánh giá lại** | Claim nào không còn được hỗ trợ; cần sửa hay chấp nhận rủi ro? | Retest, exception có thời hạn, đánh giá độc lập, hồ sơ quyết định. |
+| **Requirements/risk analysis** | Have assets, threat scenarios, and acceptance criteria been identified? | Risk register, threat model, security objectives, assessment scope. |
+| **Design** | Do selected controls address the risks; are assumptions reasonable? | Architecture review, risk–requirement–control mapping, ADRs. |
+| **Development** | Are controls implemented properly and not bypassed? | Code reviews, unit/integration/security tests, SAST/SCA depending on context. |
+| **Pre-release** | Is there evidence matching the exact artifact and intended environment? | Test reports, configuration reviews, risk-based pentesting, release decision. |
+| **Operations** | Are controls still effective after changes? Are any findings unresolved? | Live configuration checks, monitoring, vulnerability management, incident reviews. |
+| **Reassessment** | Which claims are no longer supported; must we fix or accept risk? | Retests, time-bound exceptions, independent assessments, decision records. |
 
-Một chương trình tối thiểu nên xác định **owner của từng claim**, người thực hiện kiểm chứng, nơi lưu bằng chứng, tiêu chí đủ/chưa đủ, thời điểm đánh giá và sự kiện bắt buộc đánh giá lại. Với claim rủi ro cao, hoạt động review độc lập giúp giảm khả năng nhóm xây dựng control đồng thời tự bỏ qua các sai sót của chính mình.
+A minimal program should define **each claim's owner**, who performs verification, where evidence is stored, sufficiency/insufficiency criteria, assessment schedule, and events mandating reassessment. For high-risk claims, independent review reduces the likelihood that the team building controls overlooks its own mistakes.
 
-### Kích hoạt đánh giá lại theo thay đổi
+### Change-Driven Reassessment Triggers
 
-Một claim đã đạt ở bản phát hành trước cần được kiểm tra lại khi có thay đổi ảnh hưởng đến lập luận hoặc bằng chứng. Ví dụ: thêm API mới, thay thư viện authorization, đổi vai trò người dùng, đổi cấu hình IAM, mở luồng tích hợp đối tác, thay vùng triển khai, phát hiện lỗ hổng mới hoặc có sự cố thực tế.
+A claim that passed in a previous release must be re-checked when changes affect its argument or evidence. Examples: adding a new API, changing an authorization library, altering user roles, modifying IAM configuration, opening a partner integration flow, changing deployment regions, discovering a new vulnerability, or experiencing a real incident.
 
-Không nhất thiết phải chạy lại mọi phép thử sau mỗi thay đổi nhỏ. Cần **phân tích ảnh hưởng và chọn lại các phép kiểm chứng tương ứng với claim bị tác động**, đồng thời duy trì những kiểm tra nền quan trọng trong CI/CD và vận hành.
+It is not necessary to rerun every check after every small change. **Impact analysis** should be used to select the verification checks corresponding to affected claims, while maintaining critical baseline checks in CI/CD and operations.
 
-## 8. Thế nào là kết luận assurance có trách nhiệm?
+## 8. What Makes a Responsible Assurance Conclusion?
 
-Kết luận không chỉ là một nhãn “pass/fail”. Một báo cáo hữu ích nêu được:
+A conclusion is not merely a "pass/fail" label. A useful report specifies:
 
-- **Phạm vi:** service, dữ liệu, chức năng, phiên bản, môi trường, khoảng thời gian.
-- **Claim và tiêu chí:** yêu cầu bảo mật nào đã được đánh giá, tiêu chí đủ bằng chứng là gì.
-- **Cơ sở:** các controls, kỹ thuật kiểm chứng, hiện vật và kết quả có thể truy xuất.
-- **Giới hạn:** thành phần chưa kiểm tra, giả định, hạn chế của công cụ và phương pháp.
-- **Phát hiện và rủi ro còn lại:** mức ảnh hưởng, owner, hành động, thời hạn và ngoại lệ nếu có.
-- **Quyết định:** ai chấp nhận kết luận hoặc rủi ro; ngày ra quyết định; điều kiện phải đánh giá lại.
+- **Scope:** service, data, functionality, version, environment, time period.
+- **Claims and criteria:** which security requirements were assessed, and what the evidence-sufficiency criteria are.
+- **Basis:** controls, verification techniques, artifacts, and traceable results.
+- **Limitations:** unexamined components, assumptions, and tool/method limitations.
+- **Findings and residual risks:** impact level, owner, actions, deadlines, and exceptions if any.
+- **Decision:** who accepts the conclusion or risk; decision date; conditions requiring reassessment.
 
-Ví dụ kết luận có điều kiện:
+Example of a conditional conclusion:
 
-> “Đối với invoice-api phiên bản 2.8, các API đọc/sửa hóa đơn được liệt kê đã đạt kiểm thử phân quyền chéo tenant trên môi trường staging và đã qua review thiết kế. Kết quả chưa bao phủ luồng export chạy theo lịch và chưa xác nhận cấu hình authorization thực tế trên production. Trước khi phê duyệt claim cho toàn bộ luồng dữ liệu hóa đơn, cần bổ sung hai nhóm bằng chứng đó.”
+> "For invoice-api version 2.8, the enumerated invoice read/update APIs passed cross-tenant authorization testing in staging and passed design review. Results do not yet cover the scheduled export flow and do not yet confirm live authorization configuration in production. Before approving the claim for the entire invoice data flow, those two groups of evidence must be added."
 
-Kết luận như vậy có ích hơn một câu “hệ thống đã an toàn” vì cho phép người chịu trách nhiệm biết **đâu là điều đã được chứng minh, đâu là điều còn phải quyết định**.
+Such a conclusion is far more useful than "the system is secure" because it lets accountable stakeholders know **what has been proven and what still requires a decision**.
 
-## 9. Những ngộ nhận cần tránh
+## 9. Misconceptions to Avoid
 
-| Ngộ nhận | Cách hiểu đúng |
+| Misconception | Accurate Understanding |
 | --- | --- |
-| “Có chứng chỉ/đạt compliance nghĩa là không còn lỗ hổng.” | Compliance và audit có tiêu chí, phạm vi, mẫu bằng chứng và thời điểm riêng; đánh giá rủi ro thực tế vẫn cần tiếp tục. |
-| “Số lượng test nhiều chứng minh bảo mật cao.” | Độ liên quan với rủi ro, phạm vi, tính đúng đắn và khả năng phát hiện lỗi quan trọng hơn số lượng đơn thuần. |
-| “Scanner không tìm thấy lỗi nghĩa là không có lỗi.” | Mỗi công cụ có giới hạn phát hiện; logic nghiệp vụ và kiểm tra quyền thường cần kiểm thử chuyên biệt. |
-| “Đã pentest một lần là đủ cho toàn bộ vòng đời.” | Thay đổi mã, hạ tầng, cấu hình và bối cảnh đe dọa có thể làm bằng chứng cũ hết hiệu lực. |
-| “Đã khắc phục issue tức là assurance hoàn tất.” | Cần chứng minh bản sửa hoạt động, không tạo lỗ hổng liên quan và đã cập nhật rủi ro/claim tương ứng. |
-| “Chỉ nhóm security chịu trách nhiệm assurance.” | Nhóm sản phẩm, kỹ thuật, vận hành, security và người chấp nhận rủi ro có trách nhiệm khác nhau; phải có owner rõ ràng. |
+| "Having a certificate / passing compliance means there are no vulnerabilities." | Compliance and audits have specific criteria, scope, evidence samples, and timestamps; real-world risk assessment must continue. |
+| "Having many tests proves high security." | Relevance to risk, coverage, correctness, and defect-detection capability matter more than sheer quantity. |
+| "The scanner found no bugs, so there are no bugs." | Every tool has detection limits; business logic and authorization checks usually require dedicated testing. |
+| "One pentest is enough for the whole lifecycle." | Changes to code, infrastructure, configuration, and threat landscape can invalidate old evidence. |
+| "Fixing the issue means assurance is complete." | You must prove the fix works, introduces no related vulnerabilities, and update the corresponding risk/claim. |
+| "Only the security team is responsible for assurance." | Product, engineering, operations, security, and risk acceptors have distinct responsibilities; clear owners are required. |
 
-## 10. Áp dụng vào một thay đổi phần mềm nhỏ
+## 10. Applying This to a Small Software Change
 
-Khi triển khai một endpoint mới trả về dữ liệu nhạy cảm, có thể bắt đầu bằng một bộ câu hỏi làm việc:
+When deploying a new endpoint that returns sensitive data, you can start with a working set of questions:
 
-1. **Phạm vi và rủi ro:** endpoint truy cập tài sản nào; có nguy cơ lộ, sửa hoặc vượt quyền gì?
-2. **Claim:** sau khi triển khai, hệ thống phải bảo đảm hành vi nào, với các vai trò và tenant nào?
-3. **Control:** cơ chế nào thực thi hành vi đó, tại thành phần nào, có thể bị bỏ qua theo đường nào?
-4. **Bằng chứng:** test trường hợp được phép và không được phép, review thiết kế, kết quả trên đúng phiên bản, xác nhận cấu hình nào cần có?
-5. **Giới hạn và quyết định:** phần nào chưa được kiểm tra; ai sở hữu phần việc; có đủ cơ sở phát hành hoặc cần hành động bổ sung?
-6. **Duy trì:** thay đổi nào trong tương lai sẽ làm kết luận không còn đáng tin, và cơ chế nào sẽ kích hoạt đánh giá lại?
+1. **Scope and risk:** which assets does the endpoint access; what risks of exposure, tampering, or privilege escalation exist?
+2. **Claim:** once deployed, what behavior must the system guarantee, for which roles and tenants?
+3. **Control:** which mechanism enforces that behavior, in which component, and via which paths could it be bypassed?
+4. **Evidence:** what authorized and unauthorized tests, design reviews, version-specific results, and configuration confirmations are required?
+5. **Limitations and decision:** what remains unchecked; who owns the work; is there sufficient basis to release or are additional actions needed?
+6. **Maintenance:** what future changes would render the conclusion untrustworthy, and what mechanism will trigger reassessment?
 
-Làm được sáu việc này ở quy mô nhỏ là đã đi đúng tư duy security assurance. Khi hệ thống lớn hơn, tổ chức cần tự động hóa việc liên kết bằng chứng, xây dựng mức ưu tiên theo rủi ro và phối hợp kiểm toán; logic cốt lõi vẫn là **rủi ro → yêu cầu → controls → bằng chứng → kết luận → khắc phục và đánh giá lại**.
+Doing these six things at a small scale puts you squarely on the right security assurance mindset. As systems grow, organizations need automated evidence linking, risk-based prioritization, and audit coordination; the core logic remains **risk → requirements → controls → evidence → conclusion → remediation and reassessment**.
 
-### Ghi nhớ
+### Remember
 
-Security assurance giải quyết **bài toán có thể giải trình mức độ tin cậy vào trạng thái bảo mật của hệ thống**. Nó không thay thế việc xây dựng controls hay kiểm thử; nó đảm bảo các hoạt động đó trả lời đúng rủi ro, tạo ra bằng chứng đủ sức thuyết phục cho một phạm vi xác định và dẫn đến quyết định có trách nhiệm. Giá trị lớn nhất xuất hiện khi bằng chứng được cập nhật liên tục theo thay đổi trong phát triển và vận hành, thay vì chỉ tập hợp trước kỳ audit.
+Security assurance solves **the problem of being able to account for the level of trust in a system's security posture**. It does not replace building controls or testing; it ensures those activities address the right risks, produce persuasive evidence for a defined scope, and lead to responsible decisions. Its greatest value emerges when evidence is updated continuously with changes in development and operations, rather than gathered only right before an audit.

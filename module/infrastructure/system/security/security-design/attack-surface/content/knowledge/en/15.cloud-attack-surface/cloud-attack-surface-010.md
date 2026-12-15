@@ -1,630 +1,630 @@
-# Load balancer rule
+# Load Balancer Rule
 
-Load balancer phân phối lưu lượng tới một hoặc nhiều backend theo cấu hình listener, frontend, target group, health check và các rule định tuyến. Trong môi trường cloud, một rule có thể quyết định request nào được chuyển tới ứng dụng, cổng nào được mở, hostname nào được chấp nhận, đường dẫn nào đi tới dịch vụ nào và TLS được kết thúc ở đâu. Một thay đổi nhỏ về thứ tự rule, điều kiện match hoặc backend target có thể làm lộ dịch vụ nội bộ, bỏ qua lớp kiểm soát, định tuyến nhầm tenant hoặc khiến lưu lượng nhạy cảm đi tới một backend không phù hợp.
+A load balancer distributes traffic to one or more backends according to listener, frontend, target group, health check, and routing rule configurations. In cloud environments, a single rule can determine which requests reach an application, which ports are open, which hostnames are accepted, which paths reach which services, and where TLS terminates. A minor change to rule order, match conditions, or backend targets can expose an internal service, bypass a control layer, misroute tenants, or send sensitive traffic to an inappropriate backend.
 
-**Load balancer rule** là cấu hình xác định cách load balancer xử lý kết nối hoặc request dựa trên listener, protocol, port, hostname, path, header, query, source range hoặc các điều kiện khác. Rule có thể chọn backend, thay đổi header, redirect, rewrite, từ chối request hoặc chuyển tiếp tới một dịch vụ khác. Bề mặt tấn công gồm cả data plane xử lý lưu lượng và control plane nơi người dùng hoặc automation tạo, sửa, xóa rule.
+A **load balancer rule** is a configuration specifying how a load balancer handles connections or requests based on listener, protocol, port, hostname, path, header, query, source range, or other conditions. Rules can select backends, modify headers, redirect, rewrite, reject requests, or forward to another service. The attack surface encompasses both the data plane processing traffic and the control plane where users or automation create, modify, or delete rules.
 
-Trong module **SECURITY_SECURITY_DESIGN_ATTACK_SURFACE**, kiểm kê load balancer rule giúp xác định rule nào đang công khai dịch vụ, điều kiện nào kích hoạt rule, backend nào nhận request, ai có quyền thay đổi cấu hình và log nào chứng minh hành vi thực tế. Mục tiêu là giữ routing đúng phạm vi, bảo vệ backend, giới hạn quyền cấu hình, tránh rule shadowing hoặc bypass và phát hiện thay đổi ngoài dự kiến.
+In the **SECURITY_SECURITY_DESIGN_ATTACK_SURFACE** module, inventorying load balancer rules clarifies which rules expose services, which conditions trigger them, which backends receive requests, who holds permission to change configurations, and which logs prove actual behavior. The goal is to keep routing within scope, protect backends, restrict configuration rights, prevent rule shadowing or bypasses, and detect unexpected changes.
 
-## 1. Load balancer và các thành phần cấu hình
+## 1. Load balancers and configuration components
 
-Load balancer có thể hoạt động ở layer 4 hoặc layer 7. Layer 4 thường phân phối kết nối dựa trên địa chỉ IP, protocol và port. Layer 7 hiểu HTTP hoặc giao thức ứng dụng để định tuyến theo hostname, path, header hoặc thuộc tính request.
+Load balancers can operate at layer 4 or layer 7. Layer 4 typically distributes connections based on IP address, protocol, and port. Layer 7 understands HTTP or application protocols to route by hostname, path, header, or request attributes.
 
-Các thành phần thường gặp:
+Common components:
 
-- **Frontend address:** địa chỉ IP hoặc hostname mà client kết nối tới.
-- **Listener:** cổng và protocol mà load balancer nhận kết nối, ví dụ HTTP, HTTPS hoặc TCP.
-- **TLS policy/certificate:** cấu hình mã hóa, cipher, certificate và SNI.
-- **Rule:** điều kiện match và hành động được thực hiện khi request phù hợp.
-- **Default action:** hành động áp dụng khi không rule nào match.
-- **Backend pool/target group:** tập hợp máy chủ, pod, instance hoặc endpoint đích.
-- **Health check:** phép kiểm tra xác định backend có đủ điều kiện nhận traffic hay không.
-- **Routing policy:** thuật toán phân phối, session affinity, failover và vùng triển khai.
-- **Network policy:** security group, firewall, subnet, route và access control quanh load balancer.
-- **Logging/metrics:** access log, connection log, health status, request metric và audit cấu hình.
+- **Frontend address:** IP address or hostname to which clients connect.
+- **Listener:** port and protocol on which the load balancer accepts connections, such as HTTP, HTTPS, or TCP.
+- **TLS policy/certificate:** encryption configuration, ciphers, certificates, and SNI.
+- **Rule:** match conditions and actions executed when a request matches.
+- **Default action:** action applied when no rule matches.
+- **Backend pool/target group:** set of target servers, pods, instances, or endpoints.
+- **Health check:** probe checking whether a backend is eligible to receive traffic.
+- **Routing policy:** distribution algorithm, session affinity, failover, and deployment zones.
+- **Network policy:** security groups, firewalls, subnets, routes, and access controls surrounding the load balancer.
+- **Logging/metrics:** access logs, connection logs, health status, request metrics, and configuration audits.
 
-Tên gọi khác nhau giữa các cloud provider và sản phẩm. Khi kiểm kê, cần ánh xạ khái niệm theo nền tảng đang dùng thay vì giả định mọi load balancer có cùng cấu trúc.
+Terminology differs across cloud providers and products. When inventorying, map concepts accurately to the platform in use rather than assuming all load balancers share identical structures.
 
-## 2. Load balancer rule thuộc attack surface như thế nào?
+## 2. How do load balancer rules belong to the attack surface?
 
-Một rule có thể tạo ra hoặc thay đổi đường truy cập tới backend. Ví dụ, listener HTTPS public có thể route một hostname tới API production; một rule path có thể chuyển đường dẫn quản trị tới service quản trị; một rule mặc định có thể gửi request không khớp tới backend nội bộ; hoặc một rule tạm thời có thể mở một port debug.
+A rule can create or alter access paths to backends. For example, a public HTTPS listener can route a hostname to a production API; a path rule can send admin paths to an administration service; a default rule can forward unmatched requests to an internal backend; or a temporary rule can open a debug port.
 
-Các rủi ro chính:
+Key risks:
 
-- Dịch vụ nội bộ bị expose qua listener hoặc rule mới.
-- Rule có điều kiện quá rộng và chuyển request tới backend nhạy cảm.
-- Rule ưu tiên cao hơn chặn hoặc ghi đè rule bảo vệ.
-- Default action vô tình chuyển tiếp request không mong muốn.
-- Host/path/header condition có thể bị giả mạo hoặc chuẩn hóa không nhất quán.
-- TLS kết thúc ở sai lớp hoặc backend nhận dữ liệu qua kênh không được bảo vệ.
-- Backend pool chứa target cũ, không đúng môi trường hoặc không còn owner.
-- Health check đánh dấu backend chưa sẵn sàng là healthy.
-- Source IP restriction dựa vào header do client có thể điều khiển.
-- Rule redirect tạo URL không tin cậy hoặc làm lộ thông tin.
-- Quyền control plane quá rộng cho phép sửa routing và mở dịch vụ.
-- Cấu hình log không đủ để truy nguyên request hoặc thay đổi rule.
+- Internal services exposed via new listeners or rules.
+- Rules with overly broad conditions routing requests to sensitive backends.
+- Higher-priority rules blocking or overriding protective rules.
+- Default actions unintentionally forwarding unwanted requests.
+- Host/path/header conditions spoofable or inconsistently normalized.
+- TLS terminating at the wrong layer or backends receiving data over unprotected channels.
+- Backend pools containing stale targets, wrong environments, or unowned targets.
+- Health checks marking unready backends as healthy.
+- Source IP restrictions relying on client-controllable headers.
+- Redirect rules producing untrusted URLs or leaking information.
+- Overly broad control plane rights allowing routing changes and service exposure.
+- Inadequate logging to trace requests or rule modifications.
 
-Load balancer thường là điểm hội tụ của nhiều ứng dụng. Một lỗi cấu hình có thể ảnh hưởng nhiều hostname, service hoặc tenant, vì vậy cần đánh giá cả tác động trực tiếp và blast radius.
+Load balancers are often convergence points for multiple applications. A single misconfiguration can impact multiple hostnames, services, or tenants, requiring assessment of both direct impact and blast radius.
 
-## 3. Phân loại load balancer và phạm vi áp dụng
+## 3. Load balancer classifications and scope
 
-| Loại | Đặc điểm | Điểm cần kiểm tra |
+| Type | Characteristics | Points to inspect |
 |---|---|---|
-| Network load balancer | Phân phối TCP/UDP hoặc kết nối ở layer 4 | Listener, port, source range, target và health check |
-| Application load balancer | Hiểu HTTP/HTTPS và định tuyến layer 7 | Host/path/header rule, TLS, redirect và default action |
-| Internal load balancer | Chỉ dành cho mạng hoặc workload nội bộ theo thiết kế | Private subnet, route, identity và segmentation |
-| External/public load balancer | Nhận traffic từ Internet hoặc mạng ngoài | Public IP/DNS, TLS, WAF, exposure và backend isolation |
-| Gateway/API load balancer | Định tuyến API hoặc traffic qua gateway | Authentication, policy, header, quota và route |
-| Global load balancer | Điều phối traffic giữa vùng hoặc site | Failover, geo policy, DNS, health và data residency |
-| Kubernetes ingress/gateway | Ánh xạ host/path tới service trong cluster | IngressClass/Gateway, controller, namespace và RBAC |
-| Service mesh gateway | Điều phối traffic vào/ra mesh | mTLS, service identity, virtual service và egress |
+| Network load balancer | Distributes TCP/UDP or connections at layer 4 | Listeners, ports, source ranges, targets, and health checks |
+| Application load balancer | Understands HTTP/HTTPS and routes at layer 7 | Host/path/header rules, TLS, redirects, and default actions |
+| Internal load balancer | Designed strictly for internal networks or workloads | Private subnets, routes, identities, and segmentation |
+| External/public load balancer | Accepts traffic from the Internet or external networks | Public IP/DNS, TLS, WAF, exposure, and backend isolation |
+| Gateway/API load balancer | Routes APIs or traffic via a gateway | Authentication, policies, headers, quotas, and routes |
+| Global load balancer | Coordinates traffic across regions or sites | Failover, geo policies, DNS, health, and data residency |
+| Kubernetes ingress/gateway | Maps hosts/paths to services in a cluster | IngressClass/Gateway, controllers, namespaces, and RBAC |
+| Service mesh gateway | Coordinates traffic entering/leaving a mesh | mTLS, service identities, virtual services, and egress |
 
-Một hệ thống có thể kết hợp nhiều lớp, ví dụ DNS/global routing, public load balancer, WAF, ingress controller và internal service mesh. Inventory cần ghi toàn bộ chuỗi để xác định nơi TLS kết thúc, nơi policy được thực thi và nơi request có thể bị thay đổi.
+A system may combine multiple layers, such as DNS/global routing, public load balancers, WAFs, ingress controllers, and internal service meshes. Inventories must capture the entire chain to pinpoint where TLS terminates, where policies enforce, and where requests can be altered.
 
-## 4. Listener, frontend và phạm vi tiếp cận
+## 4. Listeners, frontends, and reachability
 
-Listener xác định cổng và protocol mà load balancer nhận. Frontend có thể là public IP, private IP, hostname hoặc endpoint được cung cấp bởi cloud platform.
+Listeners specify the ports and protocols a load balancer accepts. Frontends can be public IPs, private IPs, hostnames, or platform-provisioned endpoints.
 
-Các câu hỏi cần trả lời:
+Questions to answer:
 
-- Listener có public hay internal?
-- Có IPv4, IPv6 hoặc cả hai?
-- Port và protocol có đúng nhu cầu không?
-- Có listener cũ hoặc listener không còn owner không?
-- Có HTTP listener chỉ để redirect sang HTTPS không?
-- Listener có cho phép protocol hoặc cipher không còn được hỗ trợ không?
-- Frontend có gắn vào subnet, zone hoặc network segment phù hợp không?
-- Có firewall/security group kiểm soát nguồn tới listener không?
-- Listener có được chia sẻ giữa nhiều ứng dụng hoặc tenant không?
+- Is the listener public or internal?
+- Does it use IPv4, IPv6, or both?
+- Are ports and protocols limited to need?
+- Are there legacy listeners or listeners without owners?
+- Are HTTP listeners solely redirecting to HTTPS?
+- Does the listener allow unsupported protocols or ciphers?
+- Are frontends placed in appropriate subnets, zones, or network segments?
+- Do firewalls/security groups constrain sources reaching the listener?
+- Is the listener shared across multiple applications or tenants?
 
-### Nguyên tắc
+### Principles
 
-- Chỉ mở listener và port cần thiết.
-- Tách public và internal frontend khi mức tin cậy hoặc mục đích khác nhau.
-- Ưu tiên HTTPS cho traffic HTTP và cấu hình TLS hiện hành.
-- Không dùng listener public để phục vụ backend quản trị chỉ vì tiện vận hành.
-- Xóa listener và frontend không còn sử dụng sau khi xác minh dependency.
-- Kiểm tra cả DNS, IPv6 và endpoint thay thế.
+- Open only necessary listeners and ports.
+- Separate public and internal frontends when trust levels or purposes differ.
+- Prefer HTTPS for HTTP traffic and enforce current TLS configurations.
+- Never serve administrative backends on public listeners merely for operational convenience.
+- Remove unused listeners and frontends after verifying dependencies.
+- Inspect DNS, IPv6, and alternative endpoints alike.
 
-Việc listener được đánh dấu internal không thay thế xác thực ở ứng dụng. Một workload hoặc user trong mạng nội bộ vẫn cần quyền phù hợp để gọi backend.
+Marking a listener as internal does not replace application authentication. Workloads or users inside the internal network still need proper permissions to call backends.
 
-## 5. Hostname, SNI và điều kiện định tuyến
+## 5. Hostname, SNI, and routing conditions
 
-Layer 7 load balancer thường dùng hostname để chọn backend. Hostname có thể đến từ HTTP Host hoặc pseudo-header authority; SNI được dùng trong quá trình TLS handshake để chọn certificate hoặc cấu hình TLS phù hợp.
+Layer 7 load balancers often select backends using hostnames. Hostnames can arrive via the HTTP `Host` header or `:authority` pseudo-header; SNI is used during the TLS handshake to select the appropriate certificate or TLS settings.
 
-Rủi ro thường gặp:
+Common risks:
 
-- Hostname không nằm trong danh sách được phép vẫn được route.
-- Default virtual host trả về ứng dụng hoặc backend không dự kiến.
-- Host header được dùng để tạo URL hoặc quyết định tenant mà không xác minh.
-- SNI và Host không nhất quán nhưng được xử lý thiếu rõ ràng.
-- Wildcard hostname quá rộng bao phủ subdomain không được quản lý.
-- DNS cũ vẫn trỏ tới load balancer hoặc frontend đã thay đổi.
+- Disallowed hostnames still getting routed.
+- Default virtual hosts returning unexpected applications or backends.
+- `Host` headers used to construct URLs or determine tenants without validation.
+- SNI and `Host` mismatches handled ambiguously.
+- Overly broad wildcard hostnames covering unmanaged subdomains.
+- Stale DNS records still pointing to changed load balancers or frontends.
 
-Kiểm soát:
+Controls:
 
-- Duy trì danh sách hostname được phép cho từng listener.
-- Cấu hình default action an toàn cho hostname không hợp lệ hoặc không được quản lý.
-- Xác định rõ cách xử lý khi SNI và Host không khớp.
-- Không dùng Host header làm bằng chứng xác thực hoặc phân quyền tenant.
-- Dùng canonical base URL từ cấu hình đáng tin cậy khi tạo redirect hoặc link.
-- Theo dõi DNS record, certificate và listener theo cùng một owner.
-- Rà soát wildcard và subdomain sau thay đổi tổ chức hoặc ứng dụng.
+- Maintain an allowlist of permitted hostnames per listener.
+- Configure safe default actions for invalid or unmanaged hostnames.
+- Define explicit handling when SNI and `Host` do not match.
+- Never use the `Host` header as authentication evidence or for tenant authorization.
+- Use canonical base URLs from trusted configuration when generating redirects or links.
+- Track DNS records, certificates, and listeners under the same owner.
+- Review wildcards and subdomains after organizational or application changes.
 
-SNI giúp chọn certificate trong TLS handshake; nó không thay thế xác minh Host hoặc authorization ở lớp ứng dụng. Một kết nối TLS hợp lệ vẫn có thể gửi request tới hostname không được phép nếu routing policy không kiểm tra.
+SNI selects certificates during the TLS handshake; it does not replace verifying `Host` or application-layer authorization. A valid TLS connection can still send requests targeting disallowed hostnames if routing policies fail to check.
 
-## 6. Path, method, header và query rule
+## 6. Path, method, header, and query rules
 
-Rule layer 7 có thể match theo path, method, header, query hoặc kết hợp nhiều điều kiện. Cấu hình cần phản ánh đúng hợp đồng API và tránh điều kiện rộng ngoài ý muốn.
+Layer 7 rules can match on paths, methods, headers, queries, or combinations thereof. Configurations must mirror exact API contracts and avoid unintentionally broad conditions.
 
-### Path rule
+### Path rules
 
-- Xác định path prefix hoặc pattern được phép.
-- Chuẩn hóa URL và percent-encoding nhất quán giữa edge và backend.
-- Xem xét trailing slash, repeated separator, case sensitivity và encoded path.
-- Tránh wildcard bao phủ route quản trị hoặc API nhạy cảm.
-- Đảm bảo rule cụ thể hơn được ưu tiên đúng.
-- Không để path traversal hoặc rewrite làm backend nhận route khác với policy đã kiểm tra.
+- Define allowed path prefixes or patterns.
+- Normalize URLs and percent-encoding consistently between edge and backend.
+- Account for trailing slashes, repeated separators, case sensitivity, and encoded paths.
+- Avoid wildcards covering administrative routes or sensitive APIs.
+- Ensure more specific rules take appropriate precedence.
+- Prevent path traversal or rewrites from delivering a different route to the backend than what policy checked.
 
-### Method rule
+### Method rules
 
-- Chỉ cho phép method cần thiết cho từng route.
-- Không để GET/HEAD vô tình kích hoạt hành động thay đổi trạng thái.
-- Giới hạn PUT, PATCH, POST, DELETE hoặc method mở rộng theo API contract.
-- Kiểm tra preflight và OPTIONS nếu có CORS.
-- Đồng bộ method policy giữa load balancer, gateway và backend.
+- Allow only methods required per route.
+- Never let GET/HEAD accidentally trigger state-changing actions.
+- Restrict PUT, PATCH, POST, DELETE, or extended methods per API contract.
+- Check preflight and OPTIONS when CORS is enabled.
+- Synchronize method policies across load balancers, gateways, and backends.
 
-### Header và query rule
+### Header and query rules
 
-- Chỉ dùng header đã được chuẩn hóa và có nguồn đáng tin.
-- Không dùng X-Forwarded-For do client tự gửi làm bằng chứng duy nhất về nguồn.
-- Tránh route theo header tùy ý nếu không có mục đích và allowlist.
-- Xác định cách xử lý header trùng lặp hoặc giá trị nhiều phần.
-- Không để query parameter do client kiểm soát làm bypass authorization.
-- Tránh đưa secret vào query string hoặc log.
+- Use only normalized headers from trusted sources.
+- Never rely on client-supplied `X-Forwarded-For` as sole source evidence.
+- Avoid routing on arbitrary headers without purpose and allowlists.
+- Define handling for duplicate headers or multi-value headers.
+- Prevent client-controlled query parameters from bypassing authorization.
+- Avoid placing secrets in query strings or logs.
 
-Load balancer có thể lọc hoặc định tuyến dựa trên điều kiện, nhưng authorization cho user, tenant và object vẫn cần được thực hiện tại ứng dụng hoặc API gateway có policy phù hợp.
+Load balancers can filter or route based on conditions, yet user, tenant, and object authorization still belongs in applications or policy-enforcing API gateways.
 
-## 7. Rule priority, thứ tự và shadowing
+## 7. Rule priority, ordering, and shadowing
 
-Nhiều load balancer đánh giá rule theo priority hoặc thứ tự cấu hình. Rule cụ thể có thể đứng trước rule tổng quát; nếu thứ tự sai, một rule rộng có thể nhận request trước và làm rule bảo vệ không bao giờ được thực thi.
+Many load balancers evaluate rules by priority or configuration order. Specific rules should precede general rules; if ordered wrongly, a broad rule can intercept requests first and prevent protective rules from ever executing.
 
-Ví dụ khái niệm:
+Conceptual example:
 
-| Thứ tự | Điều kiện | Hành động | Nhận xét |
+| Order | Condition | Action | Notes |
 |---:|---|---|---|
-| 10 | Host = api.example.test và path bắt đầu bằng đường dẫn quản trị | Chuyển tới admin pool | Cần xác thực và nguồn truy cập phù hợp |
-| 20 | Host = api.example.test | Chuyển tới API pool | Route tổng quát hơn |
-| Default | Không khớp | Fixed response hoặc reject | Không nên trỏ tới backend nhạy cảm |
+| 10 | `Host = api.example.test` and path starts with admin path | Forward to admin pool | Requires appropriate authentication and access source |
+| 20 | `Host = api.example.test` | Forward to API pool | More general route |
+| Default | No match | Fixed response or reject | Should never point to sensitive backends |
 
-Nếu rule tổng quát được đặt trước rule quản trị, request có thể đi sai backend. Cách đánh giá priority cần theo semantics của provider cụ thể; không giả định tất cả nền tảng dùng cùng quy tắc.
+If the general rule sits ahead of the admin rule, requests can hit the wrong backend. Priority evaluation must follow exact provider semantics; never assume all platforms use identical rules.
 
-### Kiểm soát
+### Controls
 
-- Review thứ tự rule và điều kiện overlap trước khi triển khai.
-- Phát hiện rule không bao giờ match hoặc bị rule khác che khuất.
-- Kiểm tra rule mới có làm thay đổi request được route bởi rule hiện tại không.
-- Dùng test case cho match, non-match và overlap.
-- Ghi lý do và owner cho rule có điều kiện rộng.
-- Tránh nhiều rule trùng chức năng hoặc ngoại lệ tích lũy.
-- Dùng default action từ chối hoặc fixed response khi phù hợp.
+- Review rule order and overlapping conditions before deployment.
+- Identify rules that never match or are shadowed by others.
+- Check whether new rules alter traffic routed by existing rules.
+- Use test cases covering match, non-match, and overlap.
+- Record rationale and owners for rules with broad conditions.
+- Avoid redundant rules or accumulating exceptions.
+- Use reject or fixed-response default actions where appropriate.
 
-Rule shadowing có thể là lỗi logic chứ không phải lỗ hổng có thể khai thác. Cần chứng minh request nào bị route sai và tác động của backend đích trước khi xếp mức độ rủi ro.
+Rule shadowing may be a logic defect rather than an exploitable vulnerability. Demonstrate which requests route wrongly and the impact of the destination backend before rating severity.
 
-## 8. Default action và xử lý request không khớp
+## 8. Default actions and handling unmatched requests
 
-Default action xử lý mọi request không khớp rule rõ ràng. Đây là một phần quan trọng của attack surface vì hostname lạ, path không dự kiến hoặc request thiếu header có thể rơi vào nhánh mặc định.
+The default action processes all requests matching no explicit rule. It is an important part of the attack surface because unfamiliar hostnames, unexpected paths, or requests missing headers fall into the default branch.
 
-Các lựa chọn có thể gồm:
+Options may include:
 
-- Fixed response hoặc reject.
-- Redirect tới endpoint được cấu hình cố định.
-- Forward tới backend mặc định.
-- Hành động tùy nền tảng.
+- Fixed response or reject.
+- Redirect to a statically configured endpoint.
+- Forward to a default backend.
+- Platform-specific actions.
 
-Nguyên tắc:
+Principles:
 
-- Ưu tiên fixed response hoặc reject khi không có route hợp lệ.
-- Không dùng backend production nhạy cảm làm default target chỉ để tránh lỗi 404.
-- Nếu cần default site, dùng nội dung tối thiểu và không tiết lộ thông tin nội bộ.
-- Không tạo redirect từ Host hoặc scheme không được xác minh.
-- Theo dõi tỷ lệ request rơi vào default action.
-- Kiểm tra hành vi với hostname, path và protocol không hợp lệ.
+- Prefer fixed responses or rejections when no valid route matches.
+- Never use sensitive production backends as default targets merely to avoid 404s.
+- If a default site is required, serve minimal content revealing no internal details.
+- Never construct redirects from unverified `Host` or scheme values.
+- Monitor the rate of requests hitting the default action.
+- Test behavior against invalid hostnames, paths, and protocols.
 
-## 9. Backend pool và target registration
+## 9. Backend pools and target registration
 
-Backend pool xác định nơi request được chuyển tới. Một rule đúng vẫn có thể gây rủi ro nếu target group chứa máy chủ, pod hoặc IP không phù hợp.
+Backend pools define where requests are forwarded. An accurate rule still creates risk if the target group holds inappropriate servers, pods, or IPs.
 
-Kiểm tra:
+Check:
 
-- Backend có đúng service, environment và owner không?
-- Có target cũ, IP tái sử dụng hoặc instance đã decommission không?
-- Có target thuộc subnet hoặc account khác ngoài dự kiến không?
-- Port và protocol backend có đúng không?
-- Backend có yêu cầu authentication hoặc mTLS từ load balancer không?
-- Backend có thể được truy cập trực tiếp từ Internet hoặc mạng người dùng không?
-- Target registration có tự động thêm mọi instance theo tag rộng không?
-- Có cơ chế xác minh artifact/version của workload đích không?
+- Do backends belong to the right service, environment, and owner?
+- Are there stale targets, reused IPs, or decommissioned instances?
+- Are there targets in unexpected subnets or accounts?
+- Are backend ports and protocols correct?
+- Do backends require authentication or mTLS from the load balancer?
+- Can backends be reached directly from the Internet or user networks?
+- Does target registration automatically enroll all instances via overly broad tags?
+- Is there verification for destination workload artifacts/versions?
 
 ### Backend isolation
 
-- Chỉ cho phép traffic từ load balancer hoặc proxy được xác định tới backend port.
-- Dùng security group/firewall hoặc network policy theo source identity/network.
-- Không expose backend public nếu traffic phải đi qua load balancer.
-- Với HTTP, xác minh forwarded header do load balancer tạo và backend chỉ tin proxy đã xác định.
-- Dùng TLS hoặc mTLS tới backend khi yêu cầu bảo mật và kiến trúc phù hợp.
-- Tách target group theo môi trường, ứng dụng và mức nhạy cảm.
+- Allow traffic to backend ports exclusively from identified load balancers or proxies.
+- Enforce security groups/firewalls or network policies by source identity/network.
+- Do not expose backends publicly when traffic must transit the load balancer.
+- For HTTP, validate load-balancer-generated forwarded headers and configure backends to trust only identified proxies.
+- Use TLS or mTLS to backends when security requirements and architecture warrant it.
+- Separate target groups by environment, application, and sensitivity.
 
-Ẩn backend IP không phải biện pháp bảo mật đủ mạnh. Cần network policy và authorization để ngăn truy cập trực tiếp hoặc truy cập từ workload không được phép.
+Hiding backend IPs is not a sufficient security control. Network policies and authorization are required to block direct access or access from unauthorized workloads.
 
-## 10. Health check và trạng thái backend
+## 10. Health checks and backend state
 
-Health check giúp load balancer quyết định target có thể nhận traffic hay không. Cấu hình sai có thể gửi request tới backend chưa sẵn sàng, loại bỏ nhầm backend tốt hoặc tạo endpoint chẩn đoán có thể truy cập từ nguồn không mong muốn.
+Health checks tell the load balancer whether targets can receive traffic. Misconfigurations can route requests to unready backends, wrongly pull healthy backends, or expose diagnostic endpoints to unwanted sources.
 
-Các thuộc tính:
+Attributes:
 
-- Protocol và port.
-- Path hoặc probe operation.
-- Expected status code/response.
-- Interval, timeout và threshold.
-- Host header hoặc SNI được sử dụng.
-- Nguồn mạng của health checker.
-- Quyền truy cập tới endpoint health.
+- Protocol and port.
+- Path or probe operation.
+- Expected status codes/responses.
+- Intervals, timeouts, and thresholds.
+- `Host` header or SNI used.
+- Network source of the health checker.
+- Access permissions to the health endpoint.
 
-### Kiểm soát
+### Controls
 
-- Dùng endpoint health tối thiểu, không trả cấu hình hoặc dữ liệu nhạy cảm.
-- Tách liveness và readiness nếu nền tảng hỗ trợ.
-- Không để health endpoint thực hiện hành động thay đổi trạng thái.
-- Giới hạn nguồn health check tới backend.
-- Đặt timeout và threshold phù hợp với khả năng ứng dụng.
-- Không dùng một endpoint phụ thuộc quá nhiều dịch vụ khiến lỗi lan truyền.
-- Theo dõi target flapping và thay đổi health bất thường.
+- Use minimal health endpoints that reveal no sensitive configurations or data.
+- Separate liveness and readiness if supported by the platform.
+- Never let health endpoints perform state-changing actions.
+- Restrict health check sources reaching backends.
+- Tune timeouts and thresholds to application capacity.
+- Avoid single endpoints depending on too many downstream services, which can cascade failures.
+- Monitor target flapping and abnormal health changes.
 
-Health check thành công chỉ cho biết endpoint trả kết quả mong đợi; nó không chứng minh backend đã được vá, có authorization đúng hoặc chỉ phục vụ đúng dữ liệu.
+A passing health check indicates only that the endpoint returned an expected response; it does not prove the backend is patched, enforces proper authorization, or serves only right data.
 
-## 11. TLS termination, certificate và mã hóa backend
+## 11. TLS termination, certificates, and backend encryption
 
-TLS có thể kết thúc tại load balancer, được chuyển tiếp nguyên trạng hoặc được tái mã hóa tới backend. Mỗi lựa chọn tạo trust boundary khác nhau.
+TLS may terminate at the load balancer, pass through untouched, or re-encrypt toward backends. Each choice establishes a different trust boundary.
 
-### TLS termination tại load balancer
+### TLS termination at the load balancer
 
-Load balancer giải mã kết nối client rồi chuyển traffic tới backend. Cần xác định:
+The load balancer decrypts client connections and forwards traffic to backends. Determine:
 
-- Client-to-load-balancer có TLS hiện hành không?
-- Certificate đúng hostname và có vòng đời quản lý không?
-- Backend có nhận dữ liệu qua mạng riêng được kiểm soát không?
-- Dữ liệu nhạy cảm có cần TLS tiếp tục tới backend không?
-- Header chỉ ra scheme gốc có được load balancer ghi đè không?
+- Does client-to-load-balancer enforce current TLS?
+- Do certificates match hostnames with managed lifecycles?
+- Do backends receive data over controlled private networks?
+- Does sensitive data require continuing TLS to backends?
+- Are headers indicating original scheme overwritten by the load balancer?
 
-### TLS re-encryption hoặc end-to-end TLS
+### TLS re-encryption or end-to-end TLS
 
-Nếu load balancer thiết lập TLS mới tới backend:
+If the load balancer initiates fresh TLS toward backends:
 
-- Xác minh certificate backend và hostname/SAN.
-- Bật kiểm tra certificate chain theo policy.
-- Quản lý rotation và expiry.
-- Dùng mTLS nếu cần xác thực hai chiều.
-- Không bỏ qua certificate validation chỉ để xử lý lỗi kết nối.
+- Verify backend certificates and hostnames/SANs.
+- Enable certificate chain validation per policy.
+- Manage rotation and expiration.
+- Use mTLS if mutual authentication is needed.
+- Never skip certificate validation merely to bypass connection errors.
 
 ### Certificate lifecycle
 
-- Inventory certificate theo listener, hostname và owner.
-- Theo dõi ngày hết hạn và quy trình gia hạn.
-- Thu hồi certificate khi private key có thể bị lộ.
-- Giới hạn quyền đọc và sử dụng private key.
-- Không dùng chung certificate/private key rộng hơn mức cần thiết.
+- Inventory certificates by listener, hostname, and owner.
+- Track expiration dates and renewal workflows.
+- Revoke certificates upon suspected private key exposure.
+- Restrict read and usage permissions on private keys.
+- Never share certificates/private keys more broadly than needed.
 
-## 12. Forwarded header và nguồn client
+## 12. Forwarded headers and client origin
 
-Load balancer thường thêm hoặc cập nhật header như X-Forwarded-For, X-Forwarded-Proto, X-Forwarded-Host hoặc Forwarded để backend biết thông tin request gốc.
+Load balancers commonly inject or update headers such as `X-Forwarded-For`, `X-Forwarded-Proto`, `X-Forwarded-Host`, or `Forwarded` to convey original request details to backends.
 
-Rủi ro xuất hiện nếu backend tin header do client gửi trước khi load balancer làm sạch, hoặc nếu nhiều proxy diễn giải chuỗi header khác nhau.
+Risk arises if backends trust client-supplied headers before the load balancer sanitizes them, or if multiple proxies parse header chains differently.
 
-Biện pháp:
+Controls:
 
-- Tại edge, xóa hoặc ghi đè header forwarded từ client theo policy.
-- Backend chỉ tin proxy/load balancer có danh tính hoặc network source đã xác định.
-- Thống nhất cách xử lý nhiều hop và vị trí địa chỉ client.
-- Không dùng forwarded header chưa xác minh làm yếu tố duy nhất cho authorization hoặc rate limit.
-- Dùng source IP thực tế ở lớp mạng khi phù hợp.
-- Ghi rõ proxy chain trong inventory và sơ đồ luồng.
+- At the edge, strip or overwrite client-supplied forwarded headers per policy.
+- Backends trust only proxies/load balancers with verified identities or network sources.
+- Standardize multi-hop parsing and client address extraction.
+- Never use unverified forwarded headers as the sole factor for authorization or rate limits.
+- Use actual network-layer source IPs where appropriate.
+- Document proxy chains in inventories and flow diagrams.
 
-## 13. Redirect, rewrite và response header
+## 13. Redirects, rewrites, and response headers
 
-Load balancer có thể redirect HTTP sang HTTPS, redirect hostname cũ sang hostname mới hoặc rewrite path trước khi chuyển tới backend.
+Load balancers can redirect HTTP to HTTPS, redirect legacy hostnames to new ones, or rewrite paths before forwarding to backends.
 
-Các rủi ro:
+Risks:
 
-- Redirect target được tạo từ Host header hoặc dữ liệu không tin cậy.
-- Rewrite làm thay đổi path theo cách backend hiểu khác policy.
-- Header response bị thêm, xóa hoặc ghi đè không nhất quán.
-- Header bảo mật bị mất khi response đi qua nhiều lớp.
-- Redirect loop hoặc chain qua host ngoài dự kiến.
-- Rule chuyển hướng có thể làm lộ query hoặc token.
+- Redirect targets built from `Host` headers or untrusted data.
+- Rewrites altering paths so backends interpret them differently from policies.
+- Response headers added, removed, or overwritten inconsistently.
+- Security headers stripped as responses traverse multiple layers.
+- Redirect loops or chains via unintended hosts.
+- Redirect rules leaking queries or tokens.
 
-Kiểm soát:
+Controls:
 
-- Dùng redirect destination cố định hoặc allowlist host/scheme.
-- Không phản chiếu URL tùy ý từ request vào Location.
-- Review rewrite rule cùng API route ở backend.
-- Xác minh path normalization trước và sau rewrite.
-- Xác định lớp chịu trách nhiệm cho HSTS, CSP, nosniff và cache header.
-- Không ghi token hoặc signed URL vào redirect/query nếu không cần.
-- Kiểm tra redirect loop, protocol downgrade và hostname không hợp lệ.
+- Use fixed redirect destinations or host/scheme allowlists.
+- Never reflect arbitrary request URLs into `Location`.
+- Review rewrite rules alongside backend API routes.
+- Verify path normalization before and after rewrites.
+- Assign clear layer responsibility for HSTS, CSP, `nosniff`, and cache headers.
+- Never embed tokens or signed URLs in redirects/queries unnecessarily.
+- Test redirect loops, protocol downgrades, and invalid hostnames.
 
-## 14. WAF, rate limiting và các lớp bảo vệ bổ sung
+## 14. WAF, rate limiting, and supplemental protections
 
-Load balancer có thể tích hợp hoặc đứng cạnh WAF, DDoS protection, bot control và rate limiting. Các lớp này bổ sung kiểm soát nhưng không thay thế authorization và validation tại ứng dụng.
+Load balancers may integrate with or sit beside WAFs, DDoS protections, bot controls, and rate limiting. These layers add defense without replacing application authorization and validation.
 
-Đánh giá:
+Evaluate:
 
-- WAF có gắn với đúng listener và hostname không?
-- Có listener hoặc alternate path nào bypass WAF không?
-- Rule exclusion có owner và expiry không?
-- Rate limit được áp dụng theo IP, identity, route hay tenant?
-- Có xử lý NAT, proxy và IPv6 đúng không?
-- DDoS protection có bao phủ frontend và origin không?
-- Request body/header size có giới hạn không?
-- WAF log và load balancer log có correlation ID chung không?
+- Is the WAF bound to the right listeners and hostnames?
+- Do any listeners or alternate paths bypass the WAF?
+- Do rule exclusions have owners and expirations?
+- Are rate limits enforced by IP, identity, route, or tenant?
+- Are NAT, proxies, and IPv6 handled properly?
+- Does DDoS protection cover both frontends and origins?
+- Are request body/header sizes capped?
+- Do WAF logs and load balancer logs share correlation IDs?
 
-Không nên cho rằng mọi request qua load balancer đều đã được WAF kiểm tra. Kiểm tra cấu hình association, thứ tự xử lý và đường truy cập trực tiếp tới origin.
+Do not assume every request through a load balancer was inspected by the WAF. Verify associations, processing order, and direct-to-origin access paths.
 
-## 15. Session affinity và phân phối traffic
+## 15. Session affinity and traffic distribution
 
-Session affinity (sticky session) giữ một client hoặc session ở cùng backend trong một khoảng thời gian. Nó có thể cần cho ứng dụng stateful cũ nhưng tạo một số điểm cần quản lý:
+Session affinity (sticky sessions) pins a client or session to the same backend for a duration. While sometimes needed for legacy stateful apps, it introduces management points:
 
-- Cookie affinity có thuộc tính Secure, HttpOnly và SameSite phù hợp không?
-- Thời hạn affinity có phù hợp với session application không?
-- Cookie có bị dùng chung giữa ứng dụng hoặc hostname không?
-- Backend bị lỗi thì session được xử lý ra sao?
-- Dữ liệu session có được lưu ở backend chung hay chỉ trong memory?
-- Affinity có làm lệch tải hoặc giữ client ở backend cũ sau deploy không?
+- Do affinity cookies carry appropriate `Secure`, `HttpOnly`, and `SameSite` flags?
+- Does affinity lifetime align with application sessions?
+- Are cookies shared across applications or hostnames?
+- How are sessions handled if a backend fails?
+- Is session state stored in a shared backend store or only in memory?
+- Does affinity skew load or pin clients to stale backends after deployments?
 
-Ưu tiên session store dùng chung hoặc thiết kế stateless khi phù hợp. Nếu sticky session cần thiết, xác định rõ cookie, TTL, failover và cách thu hồi.
+Prefer shared session stores or stateless designs when feasible. If sticky sessions are required, specify cookies, TTLs, failover, and revocation behavior.
 
-## 16. HTTP/2, HTTP/3, WebSocket và gRPC
+## 16. HTTP/2, HTTP/3, WebSocket, and gRPC
 
-Load balancer có thể nhận nhiều giao thức hoặc chuyển đổi protocol giữa client và backend. Cần xác định cách listener, proxy và ứng dụng diễn giải request.
+Load balancers may terminate multiple protocols or translate protocols between clients and backends. Document how listeners, proxies, and applications parse requests.
 
-- **HTTP/2:** kiểm tra TLS/ALPN, pseudo-header, stream limit và behavior khi chuyển tiếp tới HTTP/1.
-- **HTTP/3/QUIC:** kiểm tra UDP listener, certificate, policy và đường fallback.
-- **WebSocket:** giới hạn upgrade route, origin, idle timeout và connection lifetime.
-- **gRPC:** kiểm tra method/service routing, TLS, metadata/header và message size.
-- **TCP pass-through:** hiểu rằng load balancer có thể không kiểm tra ngữ nghĩa ứng dụng; policy cần đặt ở backend hoặc lớp phù hợp.
+- **HTTP/2:** inspect TLS/ALPN, pseudo-headers, stream limits, and behavior when downgraded to HTTP/1.
+- **HTTP/3/QUIC:** inspect UDP listeners, certificates, policies, and fallback paths.
+- **WebSocket:** constrain upgrade routes, origins, idle timeouts, and connection lifetimes.
+- **gRPC:** inspect method/service routing, TLS, metadata/headers, and message sizes.
+- **TCP pass-through:** recognize the load balancer may not inspect application semantics; enforce policies at backends or appropriate layers.
 
-Không giả định rule HTTP layer 7 áp dụng giống nhau cho TCP pass-through hoặc mọi protocol. Inventory cần ghi protocol thực tế ở cả frontend và backend.
+Do not assume HTTP layer 7 rules apply identically to TCP pass-through or all protocols. Inventories must record actual protocols at both frontends and backends.
 
-## 17. Quyền control plane và thay đổi rule
+## 17. Control plane permissions and rule changes
 
-Load balancer rule có thể được tạo hoặc sửa qua cloud console, API, CLI, IaC, Kubernetes controller hoặc deployment pipeline. Người có quyền thay đổi rule có thể mở dịch vụ, đổi backend, bỏ qua WAF hoặc điều hướng traffic tới một target khác.
+Load balancer rules can be created or edited via cloud consoles, APIs, CLIs, IaC, Kubernetes controllers, or deployment pipelines. Anyone able to modify rules can expose services, swap backends, bypass WAFs, or redirect traffic to alternative targets.
 
-### Quyền cần kiểm kê
+### Permissions to inventory
 
-- Ai có thể tạo/xóa listener?
-- Ai có thể thêm, sửa, xóa hoặc đổi priority rule?
-- Ai có thể thay certificate hoặc TLS policy?
-- Ai có thể chỉnh target group và health check?
-- Ai có thể sửa security group, route hoặc frontend exposure?
-- Ai có thể thay đổi WAF association và logging?
-- Service principal hoặc pipeline nào có quyền deploy cấu hình?
-- Có quyền quản trị chéo account/project hoặc subscription không?
+- Who can create/delete listeners?
+- Who can add, edit, delete, or reprioritize rules?
+- Who can change certificates or TLS policies?
+- Who can edit target groups and health checks?
+- Who can alter security groups, routes, or frontend exposure?
+- Who can change WAF associations and logging?
+- Which service principals or pipelines hold permissions to deploy configurations?
+- Are there cross-account/project or cross-subscription administrative permissions?
 
-### Kiểm soát
+### Controls
 
-- Dùng role riêng cho read-only, rule management và network administration.
-- Áp dụng least privilege và JIT cho thay đổi nhạy cảm.
-- Tách người tạo, review và phê duyệt khi tác động lớn.
-- Dùng IaC có review, plan và policy check.
-- Ghi audit cho mọi thay đổi control plane.
-- Bảo vệ pipeline và state file chứa thông tin nhạy cảm.
-- Có rollback và quy trình khôi phục cấu hình đã biết an toàn.
+- Use separate roles for read-only, rule management, and network administration.
+- Apply least privilege and JIT for sensitive changes.
+- Separate creator, reviewer, and approver for high-impact changes.
+- Use IaC with reviews, plans, and policy checks.
+- Audit all control plane changes.
+- Protect pipelines and state files containing sensitive data.
+- Maintain rollbacks and procedures to restore known-good configurations.
 
-Không cấp quyền sửa toàn bộ network chỉ để một nhóm ứng dụng thay đổi path rule. Phân tách quyền theo resource và thao tác nếu nền tảng hỗ trợ.
+Never grant permissions to edit the entire network just so an application team can update a path rule. Scope permissions by resource and operation where supported by the platform.
 
-## 18. Infrastructure as Code và config drift
+## 18. Infrastructure as Code and config drift
 
-Load balancer rule thường được quản lý bằng Terraform, CloudFormation, ARM/Bicep, Pulumi, Kubernetes manifest hoặc công cụ tương đương. IaC giúp review và tái tạo cấu hình nhưng không tự bảo đảm cấu hình runtime luôn khớp source.
+Load balancer rules are frequently managed with Terraform, CloudFormation, ARM/Bicep, Pulumi, Kubernetes manifests, or equivalents. IaC aids reviews and reproducibility, yet does not guarantee runtime configurations always match source.
 
-Các tình huống cần lưu ý:
+Scenarios to watch:
 
-- Thay đổi thủ công trên console không được đưa về repository.
-- Controller ghi đè cấu hình do người vận hành sửa.
-- State file không đồng bộ hoặc có quyền truy cập quá rộng.
-- Module dùng wildcard hoặc default rule quá rộng.
-- Secret/certificate reference bị hardcode.
-- Rule mới được tạo nhưng không có owner hoặc expiry.
-- Rollback không khôi phục đúng priority, target hoặc policy association.
+- Manual console edits not committed back to repositories.
+- Controllers overwriting operator-edited configurations.
+- Out-of-sync state files or overly broad state access permissions.
+- Modules using wildcards or overly broad default rules.
+- Hardcoded secret/certificate references.
+- Newly created rules lacking owners or expirations.
+- Rollbacks failing to restore exact priorities, targets, or policy associations.
 
-Biện pháp:
+Controls:
 
-- Dùng một nguồn quản lý cấu hình có thẩm quyền.
-- Review plan/diff trước khi apply.
-- Kiểm tra policy cho public listener, broad source, default forward và backend exposure.
-- So sánh desired state với actual state định kỳ.
-- Phát hiện drift và yêu cầu owner xử lý.
-- Version hóa rule, certificate reference và backend mapping.
-- Lưu bằng chứng phê duyệt và kết quả deploy.
+- Maintain a single authoritative configuration management source.
+- Review plans/diffs prior to applying.
+- Run policy checks for public listeners, broad sources, default forwards, and backend exposure.
+- Periodically compare desired state against actual state.
+- Detect drift and require owners to remediate.
+- Version rules, certificate references, and backend mappings.
+- Retain approval evidence and deployment outcomes.
 
-## 19. Logging, monitoring và phát hiện thay đổi
+## 19. Logging, monitoring, and change detection
 
-Load balancer cần log cả traffic và thay đổi cấu hình. Access log cho biết request đã được xử lý ra sao; audit log cho biết ai đã thay đổi rule hoặc listener.
+Load balancers must log both traffic and configuration changes. Access logs show how requests were handled; audit logs show who altered rules or listeners.
 
-### Traffic log
+### Traffic logs
 
-Các trường hữu ích:
+Useful fields:
 
-- Timestamp, request/connection ID và listener.
-- Frontend hostname, protocol và port.
-- Method, path đã chuẩn hóa và status code nếu layer 7.
-- Rule ID hoặc action được chọn nếu provider cung cấp.
-- Backend target/pool và trạng thái upstream.
-- Source address và thông tin forwarded đã xác minh.
-- TLS version, cipher hoặc certificate metadata khi cần.
-- Bytes sent/received, latency và cache/WAF result.
-- Health status và retry/failover.
+- Timestamp, request/connection ID, and listener.
+- Frontend hostname, protocol, and port.
+- Method, normalized path, and status code (if layer 7).
+- Matched rule ID or selected action if provided by the platform.
+- Backend target/pool and upstream status.
+- Source address and verified forwarded info.
+- TLS version, cipher, or certificate metadata as needed.
+- Bytes sent/received, latency, and cache/WAF outcomes.
+- Health status and retries/failovers.
 
-### Control-plane audit
+### Control-plane audits
 
-- Principal thực hiện thay đổi.
-- Resource và rule ID bị thay đổi.
-- Giá trị trước/sau hoặc cấu hình diff.
-- Thời gian, source IP/session và change ticket.
-- Kết quả apply, lỗi và rollback.
+- Principal executing the change.
+- Modified resource and rule ID.
+- Before/after values or configuration diffs.
+- Timestamp, source IP/session, and change ticket.
+- Apply outcome, errors, and rollbacks.
 
-Không ghi Authorization, cookie, token hoặc query chứa secret vào access log. Giới hạn quyền đọc log và retention theo mức nhạy cảm.
+Never write `Authorization`, cookies, tokens, or queries holding secrets into access logs. Restrict log read permissions and set retention per sensitivity.
 
-### Cảnh báo
+### Alerts
 
-- Listener public mới hoặc port mới xuất hiện.
-- Rule mới có wildcard hoặc điều kiện rộng hơn baseline.
-- Default action thay đổi sang forward.
-- Backend target mới nằm ngoài account/subnet/service catalog.
-- Rule priority thay đổi hoặc rule bảo vệ bị shadow.
-- WAF association, TLS policy hoặc logging bị tắt.
-- Security group mở nguồn rộng tới listener/backend.
-- Health check flapping hoặc traffic tới target không mong muốn.
-- Số request rơi vào default action tăng đột biến.
-- Cấu hình runtime khác IaC baseline.
+- New public listeners or new ports appearing.
+- New rules with wildcards or broader conditions than baseline.
+- Default action changing to forward.
+- New backend targets outside known accounts/subnets/service catalogs.
+- Rule priority changes or protective rules shadowed.
+- WAF associations, TLS policies, or logging disabled.
+- Security groups opening broad sources to listeners/backends.
+- Health check flapping or traffic hitting unintended targets.
+- Spikes in requests falling into the default action.
+- Runtime configurations diverging from IaC baselines.
 
-## 20. Inventory cho load balancer rule
+## 20. Inventory for load balancer rules
 
-Mỗi rule cần được liên kết với listener, backend, owner và nguồn quản lý.
+Every rule must link to its listener, backend, owner, and management source.
 
-| Trường | Nội dung cần ghi |
+| Field | Content to record |
 |---|---|
-| Rule ID/name | Định danh duy nhất và tên dễ nhận biết |
-| Load balancer | Tên, loại, region/zone và account/project |
-| Frontend/listener | Hostname/IP, protocol, port và exposure |
-| Match conditions | Host, path, method, header, query, source hoặc protocol |
-| Priority/order | Thứ tự đánh giá và rule có thể overlap |
-| Action | Forward, redirect, rewrite, fixed response hoặc reject |
-| Backend pool | Target group, service, port và environment |
-| Health check | Protocol, path, threshold và nguồn probe |
-| TLS/certificate | Policy, certificate ID, expiry và owner |
-| WAF/rate limit | Association, policy và exclusion |
-| Network policy | Security group, firewall, route và source scope |
-| Identity | Principal có quyền thay đổi rule |
-| IaC source | Repository, module, version và deployment pipeline |
-| Logging | Access log, audit log, metrics và alert |
-| Business purpose | Lý do tồn tại và service owner |
-| Lifecycle | Created date, review date, expiry và trạng thái |
-| Evidence | Config snapshot, diff, test và thời điểm xác minh |
+| Rule ID/name | Unique identifier and recognizable name |
+| Load balancer | Name, type, region/zone, and account/project |
+| Frontend/listener | Hostname/IP, protocol, port, and exposure |
+| Match conditions | Host, path, method, header, query, source, or protocol |
+| Priority/order | Evaluation order and potentially overlapping rules |
+| Action | Forward, redirect, rewrite, fixed response, or reject |
+| Backend pool | Target group, service, port, and environment |
+| Health check | Protocol, path, thresholds, and probe source |
+| TLS/certificate | Policy, certificate ID, expiry, and owner |
+| WAF/rate limit | Associations, policies, and exclusions |
+| Network policy | Security groups, firewalls, routes, and source scope |
+| Identity | Principals permitted to modify the rule |
+| IaC source | Repository, module, version, and deployment pipeline |
+| Logging | Access logs, audit logs, metrics, and alerts |
+| Business purpose | Rationale and service owner |
+| Lifecycle | Created date, review date, expiry, and status |
+| Evidence | Config snapshots, diffs, tests, and verification timestamp |
 
-### Nguồn khám phá
+### Discovery sources
 
-- Cloud load balancer inventory và API.
-- Listener, rule, target group và health check configuration.
-- DNS, certificate inventory và TLS policy.
-- Security group, firewall, route và subnet.
-- WAF, DDoS, rate limit và CDN configuration.
-- IaC repository, state và deployment log.
-- Kubernetes Ingress/Gateway và controller.
-- Access log, flow log, health event và cloud audit trail.
-- CMDB/service catalog và owner mapping.
+- Cloud load balancer inventories and APIs.
+- Listener, rule, target group, and health check configurations.
+- DNS, certificate inventories, and TLS policies.
+- Security groups, firewalls, routes, and subnets.
+- WAF, DDoS, rate limit, and CDN configurations.
+- IaC repositories, state, and deployment logs.
+- Kubernetes Ingress/Gateway and controllers.
+- Access logs, flow logs, health events, and cloud audit trails.
+- CMDB/service catalogs and owner mappings.
 
-Đối chiếu desired configuration, actual configuration và runtime traffic. Một rule có thể tồn tại nhưng không nhận traffic; một route có thể nhận traffic qua listener khác; một backend có thể bị truy cập trực tiếp ngoài load balancer.
+Reconcile desired configurations, actual configurations, and runtime traffic. A rule can exist while receiving no traffic; a route can receive traffic through another listener; a backend can be reachable directly outside the load balancer.
 
-## 21. Kiểm thử load balancer rule có kiểm soát
+## 21. Controlled load balancer rule testing
 
-Kiểm thử chỉ thực hiện trên frontend, hostname, backend, account và môi trường đã được phê duyệt. Ưu tiên staging hoặc test listener; không thay đổi production rule hoặc tạo tải lớn nếu chưa có phê duyệt cụ thể.
+Test only frontends, hostnames, backends, accounts, and environments with approval. Prefer staging or test listeners; never alter production rules or generate heavy load without explicit authorization.
 
-Các bước xác minh:
+Verification steps:
 
-1. Đối chiếu listener, frontend và rule với inventory.
-2. Kiểm tra request hợp lệ match đúng rule và backend.
-3. Kiểm tra hostname/path/method không hợp lệ rơi vào default action an toàn.
-4. Xác minh thứ tự rule, overlap và rule shadowing.
-5. Kiểm tra Host/SNI và forwarded header được xử lý nhất quán.
-6. Xác minh HTTP redirect dùng đích cố định và HTTPS policy đúng.
-7. Kiểm tra TLS certificate, protocol và backend encryption theo policy.
-8. Xác minh backend chỉ nhận traffic từ nguồn được phép.
-9. Kiểm tra health check không lộ dữ liệu và target unhealthy không nhận traffic.
-10. Kiểm tra WAF, rate limit và logging association trên mọi listener liên quan.
-11. Đối chiếu actual config với IaC baseline.
-12. Xác minh thay đổi thử nghiệm có thể rollback và audit đầy đủ.
+1. Reconcile listeners, frontends, and rules against the inventory.
+2. Verify valid requests match the expected rule and backend.
+3. Verify invalid hostnames/paths/methods fall into a safe default action.
+4. Inspect rule order, overlaps, and rule shadowing.
+5. Check consistent handling of `Host`/SNI and forwarded headers.
+6. Verify HTTP redirects use fixed destinations and HTTPS policies are accurate.
+7. Inspect TLS certificates, protocols, and backend encryption per policy.
+8. Confirm backends accept traffic solely from authorized sources.
+9. Verify health checks leak no data and unhealthy targets receive no traffic.
+10. Inspect WAF, rate limit, and logging associations across all relevant listeners.
+11. Compare actual configs against IaC baselines.
+12. Verify test changes roll back cleanly and audit thoroughly.
 
-### Tiêu chí hoàn tất
+### Completion criteria
 
-- Mỗi listener và rule có owner, purpose và backend đã xác minh.
-- Rule conditions và priority không tạo route ngoài dự kiến.
-- Default action không forward tới backend nhạy cảm ngoài policy.
-- Backend không thể bị truy cập trực tiếp ngoài thiết kế.
-- TLS, certificate, WAF và network policy được áp dụng đúng.
-- Control-plane permission có scope phù hợp.
-- Log đủ để xác định rule/action/backend và người thay đổi cấu hình.
-- Desired state và actual state được đối chiếu.
+- Every listener and rule has an owner, purpose, and verified backend.
+- Rule conditions and priorities create no unintended routes.
+- Default actions never forward to sensitive backends out of policy.
+- Backends cannot be accessed directly outside design.
+- TLS, certificates, WAF, and network policies are properly applied.
+- Control-plane permissions have appropriate scope.
+- Logs suffice to identify rule/action/backend and who changed configurations.
+- Desired state and actual state are reconciled.
 
-## 22. Lỗi cấu hình thường gặp
+## 22. Common configuration errors
 
-| Lỗi | Rủi ro | Biện pháp |
+| Error | Risk | Control |
 |---|---|---|
-| Public listener mở port không cần thiết | Tăng điểm tiếp cận dịch vụ | Chỉ giữ listener cần thiết và giới hạn nguồn |
-| Default action forward tới backend production | Host/path lạ vẫn tới ứng dụng | Fixed response hoặc reject |
-| Rule rộng đứng trước rule cụ thể | Rule bảo vệ bị shadow | Review priority và test overlap |
-| Host rule dùng wildcard quá rộng | Subdomain chưa quản lý được route | Allowlist hostname và default host an toàn |
-| Forwarded header do client gửi được tin | Giả mạo IP/scheme/host | Edge ghi đè và backend chỉ tin proxy |
-| Backend nhận kết nối trực tiếp | Bypass WAF/load balancer | Network isolation và source restriction |
-| Health endpoint lộ thông tin | Tiết lộ trạng thái hoặc dependency | Response tối thiểu và giới hạn nguồn |
-| TLS backend validation bị bỏ qua | Kết nối tới target không xác minh | Bật certificate validation |
-| WAF chỉ gắn một listener | Listener khác bypass policy | Inventory và kiểm tra association toàn bộ |
-| Control-plane role quá rộng | Có thể thay đổi routing và exposure | Least privilege, JIT và approval |
-| Console change không cập nhật IaC | Config drift và rollback sai | Drift detection và source of truth |
-| Access/audit log bị tắt | Không truy nguyên request hoặc thay đổi | Bật log và cảnh báo khi bị tắt |
+| Public listener opening unneeded ports | Widens service reachability | Keep only needed listeners and restrict sources |
+| Default action forwarding to production backend | Unrecognized hosts/paths hit application | Fixed response or reject |
+| Broad rule placed ahead of specific rule | Protective rule is shadowed | Review priorities and test overlaps |
+| Host rule using overly broad wildcards | Unmanaged subdomains get routed | Hostname allowlists and safe default hosts |
+| Trusting client-supplied forwarded headers | IP/scheme/host spoofing | Edge overwrites and backends trust only proxies |
+| Backends accepting direct connections | Bypasses WAF/load balancer policies | Network isolation and source restrictions |
+| Health endpoints leaking information | Exposes state or dependencies | Minimal responses and source restrictions |
+| Backend TLS validation skipped | Connects to unverified targets | Enable certificate validation |
+| WAF bound to only one listener | Other listeners bypass policy | Inventory and verify all listener associations |
+| Overly broad control-plane roles | Can alter routing and exposure broadly | Least privilege, JIT, and approvals |
+| Console edits not synced back to IaC | Config drift and broken rollbacks | Drift detection and single source of truth |
+| Access/audit logs disabled | Cannot trace requests or changes | Enable logging and alert when disabled |
 
-## 23. Ưu tiên rủi ro
+## 23. Risk prioritization
 
-Đánh giá dựa trên khả năng tiếp cận, điều kiện match, backend, dữ liệu và quyền thay đổi cấu hình.
+Evaluate based on reachability, match conditions, backends, data, and configuration modification rights.
 
-| Tình huống | Tác động tiềm tàng | Ưu tiên |
+| Scenario | Potential impact | Priority |
 |---|---|---|
-| Public listener route tới admin/debug backend | Expose giao diện đặc quyền | Rất cao |
-| Default action forward tới backend nhạy cảm | Request không được phân loại vẫn tới service | Cao |
-| Backend cho phép truy cập trực tiếp từ Internet | Bỏ qua policy ở load balancer/WAF | Cao |
-| Rule priority làm shadow deny/admin rule | Request đi tới backend sai | Cao |
-| Control-plane role có quyền sửa listener và target | Có thể thay đổi đường truy cập diện rộng | Cao |
-| WAF không gắn với listener public | Thiếu lớp kiểm tra dự kiến | Cao tùy dịch vụ |
-| Health check trả thông tin nội bộ | Lộ metadata hoặc topology | Trung bình tùy dữ liệu |
-| Rule cũ không có traffic nhưng còn tồn tại | Tăng cấu hình và nguy cơ thay đổi nhầm | Theo dõi và thu hồi |
+| Public listener routing to admin/debug backend | Exposes privileged interface | Critical |
+| Default action forwarding to sensitive backend | Unclassified requests still hit service | High |
+| Backend allowing direct Internet access | Bypasses load balancer/WAF policies | High |
+| Rule priority shadowing deny/admin rule | Requests hit wrong backend | High |
+| Control-plane role able to alter listeners and targets | Can alter access paths broadly | High |
+| WAF missing from public listener | Lacks expected inspection layer | High depending on service |
+| Health check returning internal info | Exposes metadata or topology | Medium depending on data |
+| Legacy rule with zero traffic still present | Clutters config and risks accidental changes | Monitor and retire |
 
-Không kết luận một rule nguy hiểm chỉ vì nó có wildcard hoặc public listener. Cần xét backend, điều kiện thực tế, authorization, WAF, network policy và mục đích nghiệp vụ.
+Do not conclude a rule is dangerous solely because it uses a wildcard or public listener. Examine the backend, actual conditions, authorization, WAF, network policies, and business purpose.
 
-## 24. Quản lý vòng đời và thay đổi rule
+## 24. Rule lifecycle and change management
 
-Rule nên có vòng đời rõ từ yêu cầu tới thu hồi.
+Rules need a clear lifecycle from request to retirement.
 
-| Giai đoạn | Việc cần làm |
+| Stage | Required actions |
 |---|---|
-| Yêu cầu | Ghi hostname, path, method, backend, owner và lý do |
-| Thiết kế | Xác định listener, condition, priority, TLS, WAF và default action |
-| Review | Kiểm tra overlap, backend exposure, identity và log |
-| Phê duyệt | Owner và người quản trị xác nhận mức tác động |
-| Triển khai | Apply qua pipeline/IaC hoặc quy trình được audit |
-| Xác minh | Test match/non-match, backend, TLS và policy |
-| Giám sát | Theo dõi traffic, health, drift và thay đổi |
-| Thu hồi | Xóa rule/listener/backend binding và cập nhật DNS/certificate nếu cần |
+| Request | Record hostname, path, method, backend, owner, and rationale |
+| Design | Define listener, conditions, priority, TLS, WAF, and default action |
+| Review | Check overlaps, backend exposure, identity, and logging |
+| Approval | Owners and administrators confirm impact level |
+| Deploy | Apply via pipeline/IaC or audited workflow |
+| Verify | Test match/non-match, backends, TLS, and policies |
+| Monitor | Track traffic, health, drift, and changes |
+| Retire | Remove rule/listener/backend bindings and update DNS/certificates if needed |
 
-Rule tạm thời cần expiry và cơ chế tự thu hồi hoặc nhắc owner. Không để ngoại lệ mở port, source range rộng hoặc backend test tồn tại sau khi dự án kết thúc.
+Temporary rules need expirations and automated revocation or owner reminders. Never let port openings, broad source ranges, or test backends linger after projects conclude.
 
-## 25. Ví dụ áp dụng: phân tách API public và admin backend
+## 25. Applied example: separating public API and admin backend
 
-Một hệ thống SaaS có public API và giao diện quản trị nội bộ. Cả hai cùng dùng một application load balancer với listener HTTPS. Ban đầu, một rule wildcard host/path chuyển request tới cùng backend pool; ứng dụng tự quyết định route sau đó.
+A SaaS system has a public API and an internal administration interface. Both share an application load balancer with an HTTPS listener. Initially, a wildcard host/path rule forwards requests to the same backend pool; the application then handles routing internally.
 
-Nhóm rà soát phát hiện rằng admin route có thể được truy cập qua hostname phụ chưa nằm trong danh sách DNS chính thức và default action chuyển request không khớp tới backend API. Nhóm thiết kế lại:
+The review team discovers that the admin route is reachable via a secondary hostname absent from official DNS lists, and the default action forwards unmatched requests to the API backend. The team redesigns the setup:
 
-| Thành phần | Thiết kế | Kiểm soát |
+| Component | Design | Controls |
 |---|---|---|
-| Public listener | Chỉ nhận hostname API đã duyệt | Certificate đúng host, WAF và rate limit |
-| Admin frontend | Internal listener riêng | Private subnet, VPN/ZTNA và identity policy |
-| Host/path rules | Rule cụ thể theo host và route | Priority review, allowlist và test overlap |
-| Default action | Fixed response | Không forward request không khớp |
-| API backend | Target group riêng | Chỉ nhận traffic từ load balancer |
-| Admin backend | Target group và network zone riêng | Chỉ nhận traffic từ internal listener |
-| Control plane | IaC pipeline với approval | Role tách biệt, audit và drift detection |
+| Public listener | Accepts only approved API hostnames | Host-matched certificates, WAF, and rate limits |
+| Admin frontend | Dedicated internal listener | Private subnet, VPN/ZTNA, and identity policy |
+| Host/path rules | Specific rules per host and route | Priority reviews, allowlists, and overlap tests |
+| Default action | Fixed response | Never forward unmatched requests |
+| API backend | Dedicated target group | Accepts traffic solely from load balancer |
+| Admin backend | Dedicated target group and network zone | Accepts traffic solely from internal listener |
+| Control plane | IaC pipeline with approvals | Separated roles, auditing, and drift detection |
 
-Nhóm bổ sung kiểm tra SNI/Host, ghi đè forwarded header ở edge, xác minh TLS tới backend và gắn WAF cho toàn bộ public listener. Các rule cũ được đối chiếu access log trước khi thu hồi; nhóm giữ lại change record và rollback plan.
+The team adds SNI/Host checks, edge overwriting of forwarded headers, TLS validation toward backends, and WAF bindings across all public listeners. Old rules are checked against access logs prior to removal; change records and rollback plans are retained.
 
-Kiểm thử staging xác minh hostname API đi tới đúng pool, hostname lạ nhận fixed response, admin backend không truy cập từ public listener và backend không nhận kết nối trực tiếp từ mạng người dùng. Nhóm cũng kiểm tra thay đổi priority được ghi audit và actual configuration khớp IaC.
+Staging tests confirm API hostnames route to the right pool, unfamiliar hostnames receive fixed responses, admin backends are unreachable from the public listener, and backends refuse direct connections from user networks. The team also confirms priority changes are audited and actual configurations match IaC.
 
-Ví dụ cho thấy phân tách route bằng hostname/path cần đi cùng frontend, backend, network và identity boundary. Một rule riêng lẻ không thể thay thế các lớp kiểm soát còn lại.
+This example illustrates that route separation by hostname/path must pair with frontend, backend, network, and identity boundaries. No single rule can substitute for the remaining control layers.
 
-## 26. Chỉ số theo dõi
+## 26. Tracking metrics
 
-Các chỉ số hữu ích:
+Useful metrics:
 
-- Số load balancer, listener và rule theo environment/account/region.
-- Tỷ lệ rule có owner, purpose và backend được xác minh.
-- Số public listener và port không có ngoại lệ được duyệt.
-- Số rule default forward, wildcard hoặc điều kiện rộng.
-- Số rule overlap/shadowing được phát hiện.
-- Số backend cho phép truy cập trực tiếp ngoài load balancer.
-- Tỷ lệ listener có TLS, WAF và logging theo policy.
-- Số certificate sắp hết hạn hoặc không có owner.
-- Số control-plane change ngoài IaC pipeline.
-- Số rule tạm thời quá hạn.
-- Thời gian từ khi thay đổi tới khi phát hiện drift.
-- Số request rơi vào default action và backend health bất thường.
+- Count of load balancers, listeners, and rules by environment/account/region.
+- Percentage of rules with verified owners, purposes, and backends.
+- Count of public listeners and ports lacking approved exceptions.
+- Count of default-forward, wildcard, or broad-condition rules.
+- Count of detected overlapping/shadowed rules.
+- Count of backends allowing direct access bypassing load balancers.
+- Percentage of listeners compliant with TLS, WAF, and logging policies.
+- Count of expiring or unowned certificates.
+- Count of control-plane changes outside IaC pipelines.
+- Count of overdue temporary rules.
+- Time from change to drift detection.
+- Count of requests hitting default actions and abnormal backend health.
 
-Định nghĩa rõ mẫu số và nguồn dữ liệu. Ví dụ, tỷ lệ rule có owner chỉ có ý nghĩa nếu inventory bao phủ cả rule do console, API, IaC và controller tạo.
+Explicitly define denominators and data sources. For instance, the percentage of rules with owners is meaningful only if the inventory covers rules created by consoles, APIs, IaC, and controllers alike.
 
-## 27. Danh sách tự kiểm tra
+## 27. Self-check list
 
-Trước khi coi load balancer rule đã được quản lý, hãy kiểm tra:
+Before considering load balancer rules governed, verify:
 
-1. Đã kiểm kê load balancer, frontend, listener, protocol và exposure chưa?
-2. Mỗi rule có owner, purpose, condition, priority, action và backend không?
-3. Hostname, SNI và default virtual host có được xác minh không?
-4. Path, method, header và query condition có scope hẹp và chuẩn hóa nhất quán không?
-5. Rule priority và overlap có được kiểm tra để phát hiện shadowing không?
-6. Default action có từ chối hoặc fixed response khi không có route hợp lệ không?
-7. Backend pool có đúng service, environment, port và owner không?
-8. Backend có bị chặn truy cập trực tiếp ngoài thiết kế không?
-9. Health check có tối thiểu, không lộ dữ liệu và chỉ nhận nguồn hợp lệ không?
-10. TLS, certificate lifecycle và mã hóa backend có đúng policy không?
-11. Forwarded header có được load balancer làm sạch và backend chỉ tin proxy đã xác định không?
-12. Redirect, rewrite, WAF và rate limit có bao phủ mọi listener cần thiết không?
-13. HTTP/2, HTTP/3, WebSocket, gRPC và TCP pass-through có được đánh giá theo protocol thực tế không?
-14. Control-plane role, IaC pipeline, approval và drift detection có được quản lý không?
-15. Access log, audit log, alert và rollback có thể truy nguyên không?
+1. Are load balancers, frontends, listeners, protocols, and exposures inventoried?
+2. Does every rule have an owner, purpose, condition, priority, action, and backend?
+3. Are hostnames, SNI, and default virtual hosts verified?
+4. Are path, method, header, and query conditions narrow and consistently normalized?
+5. Are rule priorities and overlaps checked for shadowing?
+6. Does the default action reject or return a fixed response when no valid route matches?
+7. Do backend pools match the right service, environment, port, and owner?
+8. Are backends blocked from unintended direct access?
+9. Are health checks minimal, free of data leaks, and restricted to valid sources?
+10. Do TLS, certificate lifecycles, and backend encryption follow policy?
+11. Are forwarded headers sanitized by the load balancer and do backends trust only identified proxies?
+12. Do redirects, rewrites, WAF, and rate limits cover all necessary listeners?
+13. Are HTTP/2, HTTP/3, WebSocket, gRPC, and TCP pass-through evaluated per actual protocol?
+14. Are control-plane roles, IaC pipelines, approvals, and drift detection managed?
+15. Are access logs, audit logs, alerts, and rollbacks traceable?
 
-Nếu chưa thể trả lời, hãy ghi rõ listener, rule, backend, control-plane identity và người chịu trách nhiệm xác minh. Một load-balancer-rule inventory hữu ích phải cho biết request nào được nhận, điều kiện nào chọn backend, ai có thể thay đổi đường đi và những kiểm soát nào ngăn một rule sai làm lộ hoặc định tuyến nhầm dịch vụ.
+If any answer is missing, record the listener, rule, backend, control-plane identity, and person accountable for verification. A useful load-balancer-rule inventory tells you which requests are accepted, which conditions select backends, who can alter paths, and which controls prevent a single bad rule from exposing or misrouting services.

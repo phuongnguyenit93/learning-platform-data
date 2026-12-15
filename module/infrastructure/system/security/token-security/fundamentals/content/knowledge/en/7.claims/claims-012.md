@@ -1,47 +1,47 @@
-# Claim optional và claim bắt buộc
+# Optional Claims vs. Required Claims
 
-Giả sử Orders API nhận được hai access token. Token A có **iss**, **sub**, **aud**, **exp** và **scope**; token B cũng có chữ ký hợp lệ nhưng không chứa **scope**. Có phải token B luôn sai chuẩn? Câu trả lời phụ thuộc vào **loại token, profile được áp dụng và hợp đồng bảo mật của API**. Một claim có thể là *optional* trong chuẩn JWT nền tảng nhưng là *required* trong profile JWT access token hoặc trong chính sách của một Resource Server.
+Suppose the Orders API receives two access tokens. Token A contains **`iss`**, **`sub`**, **`aud`**, **`exp`**, and **`scope`**; Token B also has a valid signature, yet omits **`scope`**. Is Token B always non-compliant? The answer depends on **the token type, the active profile, and the API's security contract**. A claim can be *optional* in the base JWT specification yet *required* in a JWT access token profile or a Resource Server's policy.
 
-Bài học thuộc chương **Claims** của module **SECURITY_TOKEN_SECURITY_FUNDAMENTALS**. Trong OAuth 2.0/OpenID Connect (OIDC), claims là thông tin về token, chủ thể, audience, quyền được cấp và thời gian hiệu lực. Hiểu đúng claim optional và claim bắt buộc giúp bạn phân biệt JWT, opaque token, access token, refresh token, kiểm tra chữ ký/claims, phân quyền theo scope và tránh chấp nhận một token thiếu điều kiện an toàn.
+This lesson belongs to the **Claims** chapter of the **SECURITY_TOKEN_SECURITY_FUNDAMENTALS** module. In OAuth 2.0/OpenID Connect (OIDC), claims describe the token, subject, audience, granted permissions, and validity window. Understanding optional vs. required claims helps you distinguish JWTs, opaque tokens, access tokens, and refresh tokens, validate signatures/claims, authorize by scope, and avoid accepting a token missing essential security conditions.
 
-Sau bài này, bạn sẽ xác định được **bắt buộc theo chuẩn nào**, hiểu các claim bắt buộc có điều kiện, thiết kế hợp đồng claims cho API, xử lý claim thiếu hoặc sai kiểu và viết các trường hợp kiểm thử xác thực/phân quyền.
+After this lesson, you will be able to identify **required under which standard**, understand conditionally required claims, design claim contracts for APIs, handle missing or wrong-type claims, and write authentication/authorization test cases.
 
-## 1. “Bắt buộc” luôn cần một ngữ cảnh
+## 1. "Required" Always Needs a Context
 
-**Claim** là một cặp tên và giá trị biểu diễn một phát biểu về token hay chủ thể, ví dụ **iss** chỉ issuer, **aud** chỉ đối tượng nhận, **exp** chỉ thời hạn. Với JWT, claims thường nằm trong JSON payload; với opaque token dạng tham chiếu, Resource Server thường nhận metadata tương ứng thông qua introspection.
+A **claim** is a name–value pair representing a statement about a token or subject—for instance, **`iss`** for issuer, **`aud`** for recipient, **`exp`** for expiration. In JWTs, claims live in the JSON payload; for reference-style opaque tokens, Resource Servers typically obtain corresponding metadata via introspection.
 
-Để trả lời một claim có bắt buộc hay không, cần phân biệt bốn tầng:
+To answer whether a claim is required, separate four layers:
 
-| Tầng | Câu hỏi | Ví dụ |
+| Layer | Question | Example |
 |---|---|---|
-| **Định dạng JWT nền tảng** | RFC 7519 yêu cầu các registered claims nào luôn xuất hiện? | Các registered claims như **iss**, **sub**, **aud**, **exp** không mặc nhiên bắt buộc cho *mọi* JWT chỉ theo RFC 7519. |
-| **Token profile/giao thức** | Loại token cụ thể phải có những claims nào? | OIDC ID token yêu cầu **iss**, **sub**, **aud**, **exp**, **iat**; JWT access token theo RFC 9068 có bộ yêu cầu riêng. |
-| **Hợp đồng giữa issuer và Resource Server** | API này chỉ chấp nhận token có thuộc tính nào? | Orders API yêu cầu issuer tin cậy và audience **orders-api**; token phải thuộc loại access token. |
-| **Chính sách phân quyền nghiệp vụ** | Hành động này đòi thông tin gì để cho phép truy cập? | Endpoint GET /orders cần quyền **orders:read** và người dùng có quyền với các đơn hàng được truy vấn. |
+| **Base JWT format** | Which registered claims does RFC 7519 require to always appear? | Registered claims like **`iss`**, **`sub`**, **`aud`**, **`exp`** are not inherently mandatory for *every* JWT under RFC 7519 alone. |
+| **Token profile/protocol** | Which claims must a specific token type carry? | OIDC ID tokens require **`iss`**, **`sub`**, **`aud`**, **`exp`**, **`iat`**; JWT access tokens under RFC 9068 have their own required set. |
+| **Issuer–Resource Server contract** | Which properties must a token have for this API to accept it? | Orders API requires a trusted issuer and audience **`orders-api`**; the token must be an access token. |
+| **Business authorization policy** | What information does this action require to allow access? | `GET /orders` requires **`orders:read`** and user rights on the queried orders. |
 
-Vì vậy, không nên tạo một bộ **required claims** áp dụng đồng loạt cho mọi JWT và mọi flow. Việc xác thực đúng cần bắt đầu bằng **loại token nào được phép xuất hiện tại điểm nhận**, sau đó áp dụng bộ quy tắc của đúng profile và chính sách.
+Therefore, do not create one uniform set of **required claims** applied blindly to all JWTs and all flows. Proper validation starts by checking **which token type is permitted at the receiving endpoint**, then enforcing the rule set of the exact profile and policy.
 
-**Optional không có nghĩa có thể bỏ qua kiểm tra.** Nếu một claim optional **có xuất hiện**, verifier vẫn cần kiểm tra kiểu dữ liệu và ngữ nghĩa theo chuẩn/profile và hợp đồng hệ thống. Ví dụ **nbf** có thể không bắt buộc nhưng khi có mặt phải được kiểm tra để không chấp nhận token trước thời điểm được phép.
+**Optional does not mean skippable.** If an optional claim **is present**, the verifier must still validate its data type and semantics per the standard/profile and system contract. For example, **`nbf`** may be optional, yet when present must be enforced so tokens are not accepted before their start time.
 
-## 2. Registered claims trong JWT nền tảng (RFC 7519)
+## 2. Registered Claims in Base JWT (RFC 7519)
 
-RFC 7519 định nghĩa một số **registered claim names**. Bản thân RFC này **không bắt buộc tất cả JWT phải chứa từng claim đăng ký**; nhu cầu sử dụng do ứng dụng hoặc profile cụ thể quyết định.
+RFC 7519 defines several **registered claim names**. The RFC itself **does not mandate that all JWTs contain every registered claim**; usage requirements are decided by the specific application or profile.
 
-| Claim | Ý nghĩa | Khi có mặt, cần hiểu/kiểm tra thế nào? |
+| Claim | Meaning | When Present, How Should It Be Understood/Checked? |
 |---|---|---|
-| **iss** | Issuer: bên phát hành JWT | So với issuer đã được cấu hình tin cậy, không tự tin chuỗi do token khai báo. |
-| **sub** | Subject: chủ thể mà JWT nói đến | Định danh trong ngữ cảnh issuer; có thể là người dùng hoặc client/service tùy flow. |
-| **aud** | Audience: các bên được phép nhận token | Giá trị có thể là chuỗi hoặc mảng chuỗi; verifier phải thuộc audience hợp lệ. |
-| **exp** | Expiration Time: mốc hết hạn | NumericDate tính bằng giây; tại/sau thời điểm hết hạn phải từ chối, có thể áp dụng sai lệch đồng hồ nhỏ. |
-| **nbf** | Not Before: chưa có hiệu lực trước mốc này | Nếu thời điểm hiện tại còn trước **nbf** (sau khi tính clock skew hợp lý) thì không chấp nhận. |
-| **iat** | Issued At: thời điểm phát hành | NumericDate; hữu ích để đánh giá tuổi token nếu chính sách cần; **iat không thay exp**. |
-| **jti** | JWT ID: định danh riêng của JWT | Dùng cho liên kết log, phát hiện lặp/denylist nếu có cơ chế trạng thái; **không tự chống replay**. |
+| **`iss`** | Issuer: who issued the JWT | Compare against preconfigured trusted issuers; never trust a token's self-declared string. |
+| **`sub`** | Subject: who the JWT is about | Identifier within issuer context; may be a human user or client/service depending on flow. |
+| **`aud`** | Audience: parties permitted to receive the token | Value may be a string or array of strings; the verifier must be a valid audience member. |
+| **`exp`** | Expiration Time: expiration boundary | NumericDate in seconds; reject at or after expiration, optionally allowing small clock skew. |
+| **`nbf`** | Not Before: not valid before this time | If current time is before **`nbf`** (accounting for reasonable clock skew), reject. |
+| **`iat`** | Issued At: issuance timestamp | NumericDate; useful for checking token age if policy requires it; **`iat` does not replace `exp`**. |
+| **`jti`** | JWT ID: unique identifier of the JWT | Used for log correlation or replay detection/denylists if stateful tracking exists; **does not prevent replay by itself**. |
 
-Với những claims thời gian (**exp**, **nbf**, **iat**), giá trị chuẩn là **NumericDate**: số giây tính từ Unix epoch, có thể biểu diễn phần lẻ, **không phải chuỗi ngày ISO**, không mặc nhiên tính bằng mili giây. Nếu ứng dụng chỉ chấp nhận số nguyên giây, đó là quy tắc bổ sung của profile hoặc hợp đồng nội bộ.
+For time claims (**`exp`**, **`nbf`**, **`iat`**), the standard value is **`NumericDate`**: seconds since the Unix epoch, which may include fractional parts, **not an ISO date string**, and not milliseconds by default. If an application only accepts integer seconds, that is an additional rule of the profile or internal contract.
 
-Header JWT thường có **alg**, **kid**, **typ**; **đây là các trường header của JOSE, không phải claims trong payload**. Ví dụ **kid** giúp chọn trong tập khóa tin cậy, nhưng không cho phép token tự chỉ định một nguồn khóa bất kỳ. **alg** phải nằm trong tập thuật toán được verifier cho phép và được áp dụng đúng với khóa tin cậy.
+JWT headers often include **`alg`**, **`kid`**, **`typ`**; **these are JOSE header fields, not payload claims**. For example, **`kid`** selects within a trusted key set, yet does not let the token dictate an arbitrary key source. **`alg`** must be in the verifier's allowed algorithm list and match the trusted key properly.
 
-Một token có payload:
+A token with payload:
 
 ~~~json
 {
@@ -50,17 +50,17 @@ Một token có payload:
 }
 ~~~
 
-có thể là một JWT hợp lệ về **cú pháp/nội dung nền tảng** nếu được tạo đúng định dạng, nhưng **không đủ để Orders API chấp nhận** nếu API yêu cầu issuer, audience, chữ ký và access token profile cụ thể. **Đúng cú pháp không bằng đủ chứng cứ bảo mật**.
+may be a valid JWT in **base syntax/structure** if properly formatted, yet **is insufficient for the Orders API to accept** if the API requires an issuer, audience, signature, and a specific access token profile. **Valid syntax does not equal sufficient security proof.**
 
-## 3. Các yêu cầu khác nhau theo loại token và profile
+## 3. Varying Requirements by Token Type and Profile
 
-### 3.1. JWT access token theo RFC 9068
+### 3.1. JWT Access Tokens Under RFC 9068
 
-OAuth 2.0 **không mặc định yêu cầu access token phải là JWT**. Tuy nhiên, nếu hệ thống tuyên bố dùng **JWT Profile for OAuth 2.0 Access Tokens (RFC 9068)**, profile đó quy định chặt hơn JWT nền tảng.
+OAuth 2.0 **does not require access tokens to be JWTs by default**. However, if a system declares conformance to **JWT Profile for OAuth 2.0 Access Tokens (RFC 9068)**, that profile imposes stricter rules than base JWT.
 
-Trong profile này, bộ claims bắt buộc của JWT access token gồm **iss, exp, aud, sub, client_id, iat, jti**. Profile cũng đặt yêu cầu cho JOSE header, trong đó có kiểu token **at+jwt** theo cách biểu diễn được profile cho phép. **Scope**, **roles**, **groups**, **entitlements** hoặc claims nghiệp vụ khác không mặc nhiên thuộc bộ claims bắt buộc chung của mọi token.
+In this profile, the mandatory claims of a JWT access token include **`iss`, `exp`, `aud`, `sub`, `client_id`, `iat`, `jti`**. The profile also sets JOSE header requirements, including token type **`at+jwt`** as specified by the profile. **`scope`**, **`roles`**, **`groups`**, **`entitlements`**, or other business claims are not universally mandatory across all tokens by default.
 
-Ví dụ payload theo hướng profile này:
+Illustrative payload aligned with this profile:
 
 ~~~json
 {
@@ -75,34 +75,34 @@ Ví dụ payload theo hướng profile này:
 }
 ~~~
 
-Đây là **payload minh họa**, không phải JWT hoàn chỉnh hoặc credential có thể sử dụng. Một JWT đúng profile còn phải được ký đúng, có JOSE header phù hợp, dùng thuật toán được phép và được verifier kiểm tra theo toàn bộ profile.
+This is an **illustrative payload**, not a complete JWT or usable credential. A profile-compliant JWT must also be properly signed, carry the right JOSE header, use an allowed algorithm, and be verified by the verifier against the full profile.
 
-**Điểm dễ nhầm:** **sub** không đồng nghĩa lúc nào cũng là tài khoản người dùng. Trong một số luồng như client credentials, chủ thể có thể đại diện cho chính ứng dụng/dịch vụ. **client_id** mô tả OAuth client; **sub** mô tả subject được token nói đến. Resource Server không được tự giả định tất cả token đều có người dùng cuối.
+**Common pitfall:** **`sub`** does not always mean a human user account. In flows like client credentials, the subject may represent the application/service itself. **`client_id`** describes the OAuth client; **`sub`** describes the subject the token speaks about. Resource Servers must not blindly assume every token has an end user.
 
-### 3.2. OIDC ID token
+### 3.2. OIDC ID Tokens
 
-Với **OpenID Connect ID token**, nhóm claims **bắt buộc** cơ bản gồm:
+For an **OpenID Connect ID token**, the core **required** claims include:
 
-| Claim | Vai trò trong ID token |
+| Claim | Role in ID Token |
 |---|---|
-| **iss** | OpenID Provider/issuer của ID token |
-| **sub** | Định danh subject của người dùng trong phạm vi issuer |
-| **aud** | Phải chứa **client_id** của Relying Party (client) được nhận ID token |
-| **exp** | Thời hạn ID token |
-| **iat** | Thời điểm phát hành ID token |
+| **`iss`** | OpenID Provider/issuer of the ID token |
+| **`sub`** | User subject identifier within the issuer's scope |
+| **`aud`** | Must contain the **`client_id`** of the Relying Party (client) receiving the ID token |
+| **`exp`** | ID token expiration time |
+| **`iat`** | ID token issuance time |
 
-Một số claims là **bắt buộc theo điều kiện**:
+Several claims are **conditionally required**:
 
-- **nonce:** nếu yêu cầu xác thực có gửi nonce, ID token phải chứa nonce tương ứng và client phải xác minh. Yêu cầu nonce cụ thể còn phụ thuộc flow/profile OIDC.
-- **auth_time:** được yêu cầu trong những ngữ cảnh như yêu cầu **max_age** theo OIDC; khi đó client phải kiểm tra theo quy tắc liên quan.
-- **at_hash** và **c_hash:** xuất hiện/được yêu cầu ở những luồng phản hồi OIDC nhất định có liên quan đến access token hoặc authorization code; không ép chúng xuất hiện trong mọi ID token.
-- **azp:** có quy tắc kiểm tra riêng khi có nhiều audience hoặc khi claim này hiện diện; cần tuân theo profile OIDC áp dụng thay vì coi nó là trường luôn bắt buộc cho mọi ID token.
+- **`nonce`:** if the authentication request sent a nonce, the ID token must contain the matching nonce and the client must verify it. Exact nonce requirements also depend on the OIDC flow/profile.
+- **`auth_time`:** required in contexts such as **`max_age`** requests per OIDC; when present/required, the client must validate it per relevant rules.
+- **`at_hash`** and **`c_hash`:** appear/are required in specific OIDC response flows involving an access token or authorization code; never force them onto every ID token.
+- **`azp`:** has specific validation rules when multiple audiences exist or when present; follow the applicable OIDC profile rather than treating it as unconditionally mandatory in every ID token.
 
-**ID token phục vụ client xác minh kết quả đăng nhập**, không phải access token để gọi API. Trong ID token, **aud** thường chứa client ID; trong access token, **aud** hướng tới Resource Server. Nếu một API chấp nhận ID token vì nhìn thấy **sub** hợp lệ, nó có nguy cơ chấp nhận sai loại token (*token substitution*).
+**ID tokens let clients verify login outcomes**, not serve as access tokens to call APIs. In an ID token, **`aud`** typically holds the client ID; in an access token, **`aud`** targets the Resource Server. An API accepting an ID token simply because it sees a valid **`sub`** risks accepting the wrong token type (*token substitution*).
 
-### 3.3. Opaque token và token introspection
+### 3.3. Opaque Tokens and Token Introspection
 
-Opaque token không cung cấp cho Resource Server một JSON payload mà nó được phép tự giải mã theo nghĩa vụ của JWT. Resource Server thường gọi **introspection endpoint** tin cậy (RFC 7662). Trường bắt buộc cốt lõi của **phản hồi introspection** là **active**:
+Opaque tokens do not give Resource Servers a JSON payload they are meant to decode locally like a JWT. Resource Servers typically call a trusted **introspection endpoint** (RFC 7662). The core mandatory field of an **introspection response** is **`active`**:
 
 ~~~json
 {
@@ -115,7 +115,7 @@ Opaque token không cung cấp cho Resource Server một JSON payload mà nó đ
 }
 ~~~
 
-Các trường ngoài **active** trong ví dụ là metadata **có thể được cung cấp tùy tình huống và chính sách issuer**; chúng không trở thành bắt buộc chỉ vì xuất hiện trong ví dụ. Nếu kết quả là:
+Fields other than **`active`** in the example are metadata **that may be provided depending on the scenario and issuer policy**; they do not become mandatory simply by appearing in an example. If the response is:
 
 ~~~json
 {
@@ -123,51 +123,51 @@ Các trường ngoài **active** trong ví dụ là metadata **có thể đượ
 }
 ~~~
 
-Resource Server phải từ chối token bất kể endpoint introspection trả **HTTP 200**. Khi **active=true**, API vẫn phải kiểm tra đúng audience/loại token, scope và quyền tài nguyên theo hợp đồng tin cậy. Nếu issuer không cấp đủ dữ liệu để xác minh một điều kiện cần thiết, API **không được tự suy đoán Permit**.
+the Resource Server must reject the token even though the introspection endpoint returned **HTTP 200**. When **`active=true`**, the API must still check audience/token type, scope, and resource permissions per its trust contract. If the issuer does not supply enough data to verify a required condition, the API **must never assume Permit**.
 
-### 3.4. Refresh token
+### 3.4. Refresh Tokens
 
-**Refresh token** là credential để client xin access token mới tại Authorization Server; có thể là chuỗi opaque và không có hợp đồng claims dành cho Resource Server. Không mặc định áp bộ claims bắt buộc của JWT access token lên refresh token và **không gửi refresh token tới API nghiệp vụ**. Authorization Server phải quản lý hiệu lực, ràng buộc client, thu hồi và cơ chế rotation/sender-constraining khi phù hợp với loại client và chính sách.
+A **refresh token** is a credential for a client to request new access tokens at the Authorization Server; it may be an opaque string with no claim contract meant for Resource Servers. Do not apply JWT access token mandatory claim sets to refresh tokens, and **never send refresh tokens to business APIs**. The Authorization Server must manage validity, client binding, revocation, and rotation/sender-constraining appropriate to client type and policy.
 
-## 4. Bảng so sánh required/optional theo đúng ngữ cảnh
+## 4. Comparison Table of Required vs. Optional by Context
 
-| Claim hoặc thuộc tính | JWT nền tảng RFC 7519 | JWT access token RFC 9068 | OIDC ID token | Introspection RFC 7662 |
+| Claim or Attribute | Base JWT RFC 7519 | JWT Access Token RFC 9068 | OIDC ID Token | Introspection RFC 7662 |
 |---|---|---|---|---|
-| **iss** | Registered, không bắt buộc chỉ theo RFC 7519 | Bắt buộc | Bắt buộc | Metadata tùy chọn |
-| **sub** | Registered, không bắt buộc chỉ theo RFC 7519 | Bắt buộc | Bắt buộc | Metadata tùy chọn |
-| **aud** | Registered, không bắt buộc chỉ theo RFC 7519 | Bắt buộc | Bắt buộc, chứa client ID phù hợp | Metadata tùy chọn; API có thể yêu cầu theo hợp đồng |
-| **exp** | Registered, không bắt buộc chỉ theo RFC 7519 | Bắt buộc | Bắt buộc | Metadata tùy chọn |
-| **iat** | Registered, không bắt buộc chỉ theo RFC 7519 | Bắt buộc | Bắt buộc | Metadata tùy chọn |
-| **jti** | Registered, không bắt buộc chỉ theo RFC 7519 | Bắt buộc | Không phải claim bắt buộc chung | Metadata tùy chọn |
-| **client_id** | Không phải registered claim của RFC 7519 | Bắt buộc | Không phải claim bắt buộc chung | Metadata tùy chọn |
-| **scope** | Không phải registered claim của RFC 7519 | Tùy việc cấp quyền/profile và hợp đồng | Không phải claim bắt buộc chung của ID token | Metadata tùy chọn |
-| **nonce** | Không phải registered claim của RFC 7519 | Không phải claim bắt buộc chung | Bắt buộc khi điều kiện OIDC yêu cầu | Không phải trường bắt buộc |
-| **nbf** | Registered, không bắt buộc chỉ theo RFC 7519 | Không phải claim bắt buộc chung | Không phải claim bắt buộc chung | Metadata tùy chọn |
-| **active** | Không phải registered claim của JWT | Không phải claim bắt buộc chung | Không phải claim bắt buộc chung | **Bắt buộc** trong phản hồi introspection |
+| **`iss`** | Registered, not mandatory under RFC 7519 alone | Required | Required | Optional metadata |
+| **`sub`** | Registered, not mandatory under RFC 7519 alone | Required | Required | Optional metadata |
+| **`aud`** | Registered, not mandatory under RFC 7519 alone | Required | Required, must include right client ID | Optional metadata; API may require per contract |
+| **`exp`** | Registered, not mandatory under RFC 7519 alone | Required | Required | Optional metadata |
+| **`iat`** | Registered, not mandatory under RFC 7519 alone | Required | Required | Optional metadata |
+| **`jti`** | Registered, not mandatory under RFC 7519 alone | Required | Not universally required | Optional metadata |
+| **`client_id`** | Not an RFC 7519 registered claim | Required | Not universally required | Optional metadata |
+| **`scope`** | Not an RFC 7519 registered claim | Depends on grant/profile and contract | Not universally required in ID tokens | Optional metadata |
+| **`nonce`** | Not an RFC 7519 registered claim | Not universally required | Required when OIDC conditions demand | Not a required field |
+| **`nbf`** | Registered, not mandatory under RFC 7519 alone | Not universally required | Not universally required | Optional metadata |
+| **`active`** | Not a JWT registered claim | Not universally required | Not universally required | **Required** in introspection responses |
 
-**Cách đọc bảng:** các cột nói về **hợp đồng khác nhau**, không phải một danh sách tổng quát để trộn lẫn. Đặc biệt, một trường “metadata tùy chọn” của introspection vẫn có thể trở thành **dữ liệu bắt buộc theo chính sách cụ thể của Resource Server**; nếu thiếu thì API phải tìm cơ chế xác minh tương đương hoặc từ chối.
+**How to read this table:** columns represent **different contracts**, not a single master list to mix together. In particular, an "optional metadata" field in introspection can still become **mandatory data under a Resource Server's specific policy**; if missing, the API must find equivalent verified proof or reject.
 
-## 5. Claim bắt buộc có điều kiện: hiện diện không thôi vẫn chưa đủ
+## 5. Conditionally Required Claims: Presence Alone Is Insufficient
 
-Một claim có thể không bắt buộc cho mọi token nhưng **bắt buộc khi một điều kiện phát sinh**. Những trường hợp quan trọng:
+A claim may not be required for every token, yet become **mandatory when a condition triggers**. Important cases:
 
-| Điều kiện | Claim cần xét | Cách verifier xử lý |
+| Condition | Claim to Check | How Verifier Handles It |
 |---|---|---|
-| JWT có **nbf** | **nbf** | Không chấp nhận token trước thời điểm **nbf**, có thể trừ sai lệch đồng hồ nhỏ theo policy. |
-| Access token dành cho nhiều API | **aud** | Verifier chỉ chấp nhận khi chính mình là audience được phép; không “chọn đại” audience đầu tiên. |
-| Endpoint yêu cầu phạm vi quyền cụ thể | **scope** hoặc quyền tương đương có xác minh | Nếu thiếu bằng chứng đủ quyền, từ chối; không suy quyền mặc định rộng hơn. |
-| OIDC request có **nonce** | **nonce** | Kiểm tra nonce trong ID token khớp yêu cầu gốc và quy tắc của flow. |
-| OIDC request dùng **max_age** | **auth_time** | Kiểm tra thời điểm xác thực và tuổi phiên đúng giới hạn. |
-| Policy yêu cầu chặn token theo định danh | **jti** hoặc token handle tương đương | Nếu định danh thiếu, không áp dụng được cơ chế đó; profile/hợp đồng phải quy định rõ. |
-| Cần xử lý thay đổi quyền theo phiên bản | Version/epoch quyền hoặc trạng thái hiện hành | Nếu không có dữ liệu đủ tin cậy để chứng minh quyền còn hiệu lực, từ chối thao tác nhạy cảm. |
+| JWT contains **`nbf`** | **`nbf`** | Reject token before **`nbf`**, accounting for small policy-allowed clock skew. |
+| Access token targets multiple APIs | **`aud`** | Verifier accepts only when it is itself an authorized audience; never "pick the first" arbitrarily. |
+| Endpoint requires specific permission scope | **`scope`** or equivalent verified authority | Without sufficient verified proof of permission, reject; never default to broader access. |
+| OIDC request included **`nonce`** | **`nonce`** | Verify nonce in ID token matches original request and flow rules. |
+| OIDC request used **`max_age`** | **`auth_time`** | Verify authentication timestamp and session age are within bounds. |
+| Policy requires blocking tokens by ID | **`jti`** or equivalent token handle | If identifier is missing, that mechanism cannot apply; profile/contract must specify clearly. |
+| Need to handle versioned permission changes | Permission version/epoch or live state | Without sufficiently trusted evidence that permissions remain valid, deny sensitive operations. |
 
-Nguyên tắc: **bắt buộc theo điều kiện = nếu điều kiện đúng thì giá trị phải hiện diện, đúng kiểu, đúng nguồn và được xác minh**. Không giải quyết bằng cách gán giá trị giả để bypass bước kiểm tra.
+Principle: **conditionally required = if the condition holds, the value must be present, properly typed, from a trusted source, and verified**. Never work around missing checks by substituting dummy values.
 
-Ví dụ **iat** không chứng minh “người dùng vừa đăng nhập” nếu không có ràng buộc rõ về phiên xác thực. Khi cần xác minh **lần xác thực thực tế**, OIDC dùng **auth_time** trong những ngữ cảnh phù hợp; không tùy tiện thay bằng **iat**.
+For example, **`iat`** does not prove "the user just logged in" without explicit session binding. When verifying **actual user authentication time**, OIDC uses **`auth_time`** in appropriate contexts; never arbitrarily substitute **`iat`**.
 
-## 6. Một hợp đồng claims thực tế cho Resource Server
+## 6. A Practical Claim Contract for a Resource Server
 
-Giả sử hệ thống quản lý đơn hàng có hai endpoint:
+Suppose an order management system has two endpoints:
 
 ~~~http
 GET /orders HTTP/1.1
@@ -181,46 +181,46 @@ Host: api.example.org
 Authorization: Bearer <access_token>
 ~~~
 
-Authorization Server phát hành **JWT access token theo RFC 9068** dành cho **orders-api**; Resource Server đã cấu hình issuer là **https://auth.example.org**. Hợp đồng nên phân tầng:
+The Authorization Server issues **JWT access tokens under RFC 9068** for **`orders-api`**; the Resource Server is configured with issuer **`https://auth.example.org`**. The contract should be layered:
 
-### 6.1. Điều kiện nhận token chung
+### 6.1. General Token Acceptance Conditions
 
-- Token phải được ký đúng bởi khóa đã tin cậy gắn với issuer và thuật toán nằm trong allowlist; **không dùng claims chưa xác minh** để quyết định quyền.
-- Header và claims bắt buộc của JWT access token profile phải hợp lệ; **iss** khớp issuer được cấu hình, **aud** chứa **orders-api**, **exp** chưa hết hạn; kiểm tra **nbf** nếu có.
-- **sub**, **client_id**, **iat**, **jti** có đúng kiểu, ngữ nghĩa theo profile và chính sách cục bộ; có cơ chế xử lý revoke/key compromise khi cần.
-- Không chấp nhận ID token, refresh token hoặc access token cấp cho một API khác chỉ vì chúng cũng chứa **sub** hay **scope**.
+- Token must be validly signed by a trusted key bound to the issuer using an allowlisted algorithm; **never use unverified claims** to make permission decisions.
+- Header and mandatory claims of the JWT access token profile must be valid; **`iss`** matches the configured issuer, **`aud`** includes **`orders-api`**, **`exp`** is unexpired; validate **`nbf`** if present.
+- **`sub`**, **`client_id`**, **`iat`**, **`jti`** have valid types and semantics per profile and local policy; mechanisms exist to handle revocation/key compromise when needed.
+- Never accept ID tokens, refresh tokens, or access tokens issued for another API merely because they contain **`sub`** or **`scope`**.
 
-### 6.2. Điều kiện cho từng endpoint
+### 6.2. Per-Endpoint Conditions
 
-| Endpoint | Scope theo chính sách | Policy phía Resource Server |
+| Endpoint | Policy Scope | Resource Server Policy |
 |---|---|---|
-| **GET /orders** | **orders:read** | Subject/client có quyền đọc các đơn hàng được trả về theo tenant và ownership. |
-| **POST /orders/{id}/refund** | **orders:refund** | Subject/client được phép hoàn tiền đơn đó; trạng thái giao dịch và hạn mức/điều kiện nghiệp vụ vẫn hợp lệ. |
+| **`GET /orders`** | **`orders:read`** | Subject/client is permitted to read returned orders per tenant and ownership. |
+| **`POST /orders/{id}/refund`** | **`orders:refund`** | Subject/client is allowed to refund that order; transaction state and limits/business rules remain valid. |
 
-Nếu token không có claim **scope** nhưng flow/profile cho phép điều đó, token có thể vẫn qua bước **xác thực token**; tuy nhiên **hai endpoint trên sẽ từ chối do thiếu quyền cần thiết**, trừ khi có một cơ chế quyền tương đương được policy chấp nhận và xác minh rõ ràng. Không cho phép chỉ vì chữ ký token đúng.
+If a token lacks the **`scope`** claim while the flow/profile allows omitting it, the token might pass **token authentication**; however, **both endpoints above will deny access due to missing required permissions**, unless an equivalent authorization mechanism is explicitly accepted and verified by policy. Never allow access solely because the token signature is valid.
 
-Nếu token chứa **scope=orders:refund** nhưng đơn hàng thuộc tenant khác, API **vẫn phải từ chối**. Scope giới hạn quyền cấp cho token; phân quyền theo **tài nguyên thực tế** luôn là trách nhiệm của Resource Server.
+If a token carries **`scope=orders:refund`**, yet the order belongs to another tenant, the API **must still deny**. Scope bounds permissions granted to the token; authorization against **actual resources** is always the Resource Server's responsibility.
 
-## 7. Quy trình xác minh: thiếu claim và claim sai kiểu xử lý ra sao?
+## 7. Verification Pipeline: How to Handle Missing and Wrong-Type Claims
 
 ~~~mermaid
 flowchart TD
-    A["Nhận token tại Resource Server"] --> B{"Đúng loại token và profile?"}
-    B -->|Không| X["Từ chối token"]
-    B -->|Có| C["Xác minh chữ ký hoặc introspection từ nguồn tin cậy"]
-    C -->|Thất bại| X
-    C -->|Thành công| D{"Đủ required claims theo profile?"}
-    D -->|Thiếu hoặc sai kiểu| X
-    D -->|Đủ| E["Kiểm tra iss, aud, thời gian, key/trust policy"]
-    E -->|Không đạt| X
-    E -->|Đạt| F["Kiểm tra optional claims khi hiện diện"]
-    F -->|Không đạt| X
-    F -->|Đạt| G["Đánh giá scope, chủ thể, tài nguyên, ngữ cảnh"]
-    G -->|Không đủ quyền| Y["Từ chối phân quyền"]
-    G -->|Đủ quyền| H["Cho phép thao tác"]
+    A["Receive token at Resource Server"] --> B{"Right token type and profile?"}
+    B -->|No| X["Reject token"]
+    B -->|Yes| C["Verify signature or introspection from trusted source"]
+    C -->|Failed| X
+    C -->|Succeeded| D{"All profile-required claims present?"}
+    D -->|Missing or wrong type| X
+    D -->|Complete| E["Check iss, aud, timestamps, key/trust policy"]
+    E -->|Failed| X
+    E -->|Passed| F["Validate optional claims when present"]
+    F -->|Failed| X
+    F -->|Passed| G["Evaluate scope, subject, resource, context"]
+    G -->|Insufficient permissions| Y["Deny authorization"]
+    G -->|Authorized| H["Allow operation"]
 ~~~
 
-**Ví dụ pseudocode** cho một Resource Server chỉ nhận JWT access token theo profile đã thống nhất:
+**Pseudocode example** for a Resource Server accepting only JWT access tokens under an agreed profile:
 
 ~~~text
 authorize(request):
@@ -228,7 +228,7 @@ authorize(request):
     if token missing:
         return 401
 
-    # Dùng thư viện bảo mật được duy trì; không tự viết mã mật mã
+    # Use a maintained security library; never roll your own crypto
     verified = verifyJwtAccessToken(
         token,
         trustedIssuer = "https://auth.example.org",
@@ -260,50 +260,50 @@ authorize(request):
     return performAuthorizedOperation()
 ~~~
 
-Ví dụ trên **minh họa trách nhiệm và các bước kiểm tra**, không phải mã chạy trực tiếp hay thay thế cấu hình profile chuẩn của thư viện. Thư viện phải kiểm tra thuật toán, chữ ký, trusted key, issuer, audience, thời gian, kiểu claims và header token một cách nhất quán. Các bước liệt kê sau lời gọi verifier nhằm làm rõ hợp đồng, không phải lời khuyên xác minh bằng các thao tác thủ công riêng lẻ.
+The example above **illustrates responsibilities and check ordering**, not runnable code or a replacement for a library's standard profile configuration. The library must enforce algorithms, signatures, trusted keys, issuer, audience, timestamps, claim types, and token headers consistently. Listing checks after calling the verifier clarifies the contract, not a recommendation to replace library checks with ad-hoc manual code.
 
-### 7.1. Cách phân biệt lỗi xác thực với lỗi phân quyền
+### 7.1. Distinguishing Authentication Errors from Authorization Errors
 
-| Tình huống | Phản hồi thông dụng | Lý do |
+| Scenario | Typical Response | Reason |
 |---|---|---|
-| Không có token, chữ ký sai, thiếu claim bắt buộc theo profile, sai audience/issuer, hết hạn | **401 Unauthorized** | Không có access token hợp lệ cho API |
-| Token hợp lệ nhưng thiếu scope bắt buộc cho hành động | **403 Forbidden** | Token không đủ quyền được cấp |
-| Token đủ scope nhưng không có quyền trên order hoặc tenant cụ thể | **403 Forbidden** hoặc **404 Not Found** theo policy | Phân quyền tài nguyên bị từ chối; có thể che giấu sự tồn tại |
-| Introspection không hoạt động hoặc hệ thống không xác minh được token | **Từ chối/fail closed**, có thể 5xx/503 tùy chính sách | Không được tự cho phép vì dịch vụ xác minh lỗi |
+| Missing token, invalid signature, missing profile-required claim, wrong audience/issuer, expired | **401 Unauthorized** | No valid access token for the API |
+| Valid token lacking action-required scope | **403 Forbidden** | Token lacks sufficient granted privileges |
+| Token has scope, yet lacks permission on the specific order or tenant | **403 Forbidden** or **404 Not Found** per policy | Resource authorization denied; may hide existence |
+| Introspection down or system cannot verify token | **Deny / fail closed**, potentially 5xx/503 per policy | Never fail open because verification service errored |
 
-Với Bearer token, cách biểu diễn lỗi và header **WWW-Authenticate** cần tuân thủ RFC 6750 khi áp dụng. Đừng tiết lộ cấu hình bảo mật, dữ liệu người dùng hay toàn bộ token qua thông báo lỗi.
+For Bearer tokens, error formats and **`WWW-Authenticate`** headers must follow RFC 6750 when applicable. Never leak security configuration, user data, or full tokens in error messages.
 
-### 7.2. Kiểm tra kiểu dữ liệu là yêu cầu thực tế
+### 7.2. Data Type Validation Is a Practical Requirement
 
-Một claim tồn tại nhưng **sai kiểu** không được coi là đã thỏa yêu cầu:
+A claim that is present with the **wrong type** does not satisfy requirements:
 
-- **exp** là chuỗi **"1900000800"** thay vì NumericDate: không tự ép kiểu âm thầm nếu profile đòi đúng kiểu số.
-- **aud** là object bất kỳ thay vì string hoặc mảng string: từ chối.
-- **scope** có kiểu array khi hợp đồng yêu cầu chuỗi các scope cách nhau bằng khoảng trắng: từ chối hoặc áp dụng profile riêng đã khai báo trước; không phỏng đoán.
-- **sub** rỗng hoặc không thỏa quy tắc định danh của issuer: xem là không hợp lệ theo profile/hợp đồng.
-- **roles** có giá trị không thuộc tập được phép: không suy ra vai trò đặc quyền cao; áp dụng kiểm tra dữ liệu hiện hành.
+- **`exp`** as string **`"1900000800"`** instead of NumericDate: never silently coerce if the profile mandates a numeric type.
+- **`aud`** as an arbitrary object instead of a string or array of strings: reject.
+- **`scope`** as an array when the contract mandates a space-delimited string of scopes: reject or apply a pre-declared custom profile; never guess.
+- **`sub`** empty or violating the issuer's identifier rules: treat as invalid per profile/contract.
+- **`roles`** containing values outside the allowed set: never infer elevated privileges; enforce live data checks.
 
-Khi xử lý **scope**, phải tách thành các tên scope chính xác. So khớp chuỗi con là lỗi: **orders:read** không đồng nghĩa với **orders:read:all**.
+When parsing **`scope`**, split into exact scope names. Substring matching is a bug: **`orders:read`** is not equivalent to **`orders:read:all`**.
 
-## 8. Optional claim, giới hạn dữ liệu và quyền hiện hành
+## 8. Optional Claims, Data Minimization, and Current Permissions
 
-Một token có nhiều claims hơn không nhất thiết an toàn hay hữu ích hơn. **JWT ký thông thường được Base64url-encode, không được mã hóa**; client hoặc thành phần giữ token thường có thể đọc claims. Do đó:
+A token with more claims is not necessarily safer or more useful. **Regular signed JWTs are Base64url-encoded, not encrypted**; clients or token holders can usually read claims. Therefore:
 
-- Chỉ cấp claims thực sự cần cho audience và policy đã định.
-- Không đưa mật khẩu, refresh token, client secret, private key, thông tin tài chính/nhân sự hoặc hồ sơ cá nhân không cần thiết vào access token dễ đọc.
-- Phân biệt **scope** với **roles**, **groups**, **entitlements**: cách biểu diễn của từng trường phải được hợp đồng định nghĩa; không dùng một field tự tạo mà chưa xác minh nguồn.
-- Giới hạn tuổi token và chiến lược thu hồi. **Role/membership** được ghi vào JWT tại lúc phát hành có thể trở nên **cũ** khi quyền thay đổi.
-- Để kiểm tra quyền trên đơn hàng/tenant, Resource Server có thể cần dữ liệu hiện hành; không cho phép mọi tài nguyên chỉ vì có **scope=orders:read**.
+- Issue only claims genuinely needed for the intended audience and policy.
+- Never place passwords, refresh tokens, client secrets, private keys, financial/HR records, or unnecessary personal data into readable access tokens.
+- Distinguish **`scope`** from **`roles`**, **`groups`**, **`entitlements`**: each field's representation must be defined by contract; never consume an ad-hoc field without verified provenance.
+- Bound token lifetime and maintain revocation strategies. **Roles/memberships** written into a JWT at issuance can become **stale** when permissions change.
+- To verify permissions on an order/tenant, the Resource Server may need current data; never grant access to every resource merely because **`scope=orders:read`** is present.
 
-Ví dụ một access token có **role=ADMIN** trong payload ký hợp lệ nhưng vai trò đã bị thu hồi tại database. Nếu hệ thống cần chặn quyền tức thời, nó phải kiểm tra trạng thái quyền hiện hành, dùng cơ chế version/revocation thích hợp hoặc chấp nhận rõ độ trễ của token sống ngắn. **Claim đúng lúc phát hành không bảo đảm quyền vẫn đúng hiện tại.**
+For example, an access token has **`role=ADMIN`** inside a validly signed payload, yet the role was revoked in the database. If the system must block privileges immediately, it must check current permission status, use appropriate versioning/revocation mechanisms, or explicitly accept the delay window of short-lived tokens. **A claim true at issuance does not guarantee permissions remain true now.**
 
-**jti** có thể hỗ trợ denylist hoặc nhận diện token; việc claim này có mặt **không tự ngăn việc kẻ tấn công phát lại bearer token**. Nếu cần hạn chế dùng lại token bị đánh cắp, cân nhắc sender-constrained tokens như DPoP hoặc mTLS trong hệ thống hỗ trợ, kết hợp kiểm soát lưu trữ, HTTPS và thu hồi.
+**`jti`** can support denylists or token tracking; its presence **does not by itself stop attackers from replaying bearer tokens**. If restricting reuse of stolen tokens is required, consider sender-constrained tokens such as DPoP or mTLS where supported, combined with storage controls, HTTPS, and revocation.
 
-## 9. Trường hợp đặc biệt: nhiều audience, nhiều issuer và sai loại token
+## 9. Special Cases: Multiple Audiences, Multiple Issuers, and Wrong Token Types
 
-### 9.1. Audience là tập hợp
+### 9.1. Audience as a Set
 
-JWT có thể biểu diễn **aud** bằng string hoặc mảng string. API phải kiểm tra **audience của chính nó có nằm trong giá trị cho phép**; không nhất thiết so sánh cả mảng bằng một chuỗi đơn. Tuy nhiên, nếu hệ thống yêu cầu **một audience duy nhất** để giảm phạm vi token, đó là ràng buộc bổ sung hợp lệ trong profile/hợp đồng.
+A JWT can express **`aud`** as a string or an array of strings. The API must verify **its own audience is inside the allowed values**; never compare the whole array against a single string rigidly unless constrained. However, if the system requires a **single unique audience** to narrow token blast radius, that is a valid additional constraint in the profile/contract.
 
 ~~~json
 {
@@ -314,66 +314,66 @@ JWT có thể biểu diễn **aud** bằng string hoặc mảng string. API ph�
 }
 ~~~
 
-Payload trên chỉ minh họa trường **aud**; nó **chưa đủ** để tạo JWT access token theo RFC 9068. Orders API không vì nhận đúng audience mà mặc nhiên cho dùng mọi scope hoặc tài nguyên.
+The payload above only illustrates the **`aud`** field; it is **insufficient** to form an RFC 9068 JWT access token. Having the right audience does not automatically let the Orders API grant all scopes or resources.
 
-### 9.2. Issuer phải có danh tính được tin cậy
+### 9.2. Issuers Must Have Trusted Identities
 
-Nếu ứng dụng chấp nhận nhiều issuer, phải có **cấu hình tin cậy riêng cho từng issuer**, gồm key set, thuật toán, audience/profile và policy. Không tìm key ở issuer khác chỉ vì **kid** trùng. Không chấp nhận URL **jku/x5u** do token tự đưa vào để tạo niềm tin mới ngoài cấu hình. Khi issuer/key bị xâm phạm, Resource Server phải có cách từ chối nguồn bị ảnh hưởng, kể cả khi JWKS cũ còn trong cache.
+If an application accepts multiple issuers, maintain **separate trust configuration per issuer**, including key set, algorithms, audience/profile, and policy. Never look up a key from another issuer simply because **`kid`** collides. Never accept token-supplied **`jku`/`x5u`** URLs to establish unconfigured trust. When an issuer/key is compromised, the Resource Server must be able to reject affected sources even if old JWKS entries remain cached.
 
-### 9.3. Phân biệt ID token và access token
+### 9.3. Distinguishing ID Tokens and Access Tokens
 
-Giả sử một OIDC ID token có đủ **iss, sub, aud, exp, iat** và chữ ký hợp lệ dành cho client **orders-web**. Nó **không phải** token được thiết kế cho Orders API, ngay cả khi cùng issuer và cùng subject. API phải xác minh **loại token** và audience dành cho Resource Server; không lấy các claims đăng nhập của ID token làm bằng chứng cho quyền gọi API.
+Suppose an OIDC ID token has complete **`iss, sub, aud, exp, iat`** and a valid signature intended for client **`orders-web`**. It is **not** a token designed for the Orders API, even with the same issuer and subject. The API must verify **token type** and Resource Server audience; never treat ID token login claims as proof of API access rights.
 
-Việc một claim bắt buộc trong ID token không cho phép API suy luận nó bắt buộc theo cùng ý nghĩa trong một opaque access token hoặc refresh token.
+A claim being mandatory in an ID token does not let an API assume it is mandatory with the exact same meaning in an opaque access token or refresh token.
 
-## 10. Thiết kế contract và ma trận kiểm thử
+## 10. Designing a Claim Contract and Test Matrix
 
-Thay vì một danh sách claims “bắt buộc chung” không rõ bối cảnh, hãy viết **claim contract** ngắn gọn cho từng loại token:
+Instead of one vague global "required claims" list, write a concise **claim contract** per token type:
 
-| Thuộc tính hợp đồng | Ví dụ cho Orders API |
+| Contract Property | Example for Orders API |
 |---|---|
-| Loại token chấp nhận | OAuth 2.0 JWT access token theo RFC 9068 |
-| Issuer được tin | **https://auth.example.org** |
-| Audience đích | **orders-api** |
-| Header/thuật toán | Token type và thuật toán phù hợp profile, key từ issuer đã tin |
-| Claims bắt buộc theo profile | **iss, exp, aud, sub, client_id, iat, jti** |
-| Claims optional hoặc có điều kiện | **nbf** nếu có; **scope** nếu được cấp và nếu endpoint cần; các entitlement tùy chính sách |
-| Điều kiện phân quyền | Scope chính xác theo action, quyền theo tenant/ownership và trạng thái tài nguyên |
-| Thu hồi và độ mới | Chính sách token hết hạn, key/issuer revocation, kiểm tra entitlement hiện hành khi cần |
-| Dữ liệu không cấp trong claims | Password, refresh token, secrets, thông tin nhạy cảm không liên quan |
+| Accepted token type | OAuth 2.0 JWT access token per RFC 9068 |
+| Trusted issuer | **`https://auth.example.org`** |
+| Target audience | **`orders-api`** |
+| Header / algorithms | Token type and algorithms matching profile; keys from trusted issuer |
+| Profile-required claims | **`iss, exp, aud, sub, client_id, iat, jti`** |
+| Optional or conditional claims | **`nbf`** if present; **`scope`** if issued and required by endpoint; entitlements per policy |
+| Authorization conditions | Exact scope per action, tenant/ownership rights, and resource state |
+| Revocation and freshness | Expiration policy, key/issuer revocation, live entitlement check when needed |
+| Data excluded from claims | Passwords, refresh tokens, secrets, unrelated sensitive data |
 
-**Những kiểm thử nên có**:
+**Recommended test cases**:
 
-| Input | Kết quả mong đợi |
+| Input | Expected Outcome |
 |---|---|
-| Token đúng chữ ký, đủ required claims, đúng iss/aud/exp, đủ scope và quyền tài nguyên | **Permit** |
-| Token chữ ký đúng nhưng thiếu **aud** theo RFC 9068 | **Reject token** |
-| Token thiếu **scope** nhưng endpoint yêu cầu **orders:read** | **Deny authorization** nếu không có cơ chế quyền tương đương |
-| Token có **nbf** trong tương lai | **Reject token** |
-| Token có **exp** sai kiểu hoặc đã hết hạn | **Reject token** |
-| Token sai **iss** hoặc **aud** | **Reject token** |
-| ID token hợp lệ dành cho client đem gọi Orders API | **Reject token** |
-| Scope đủ nhưng đơn hàng thuộc tenant khác | **Deny authorization** |
-| Token còn hạn nhưng membership đã bị thu hồi | **Deny** nếu chính sách yêu cầu quyền hiện hành |
-| Opaque token introspection trả HTTP 200, **active=false** | **Reject token** |
-| Introspection trả **active=true** nhưng thiếu bằng chứng audience theo contract | **Reject** hoặc dùng cơ chế ràng buộc đáng tin được định nghĩa rõ |
+| Valid signature, all required claims, right `iss`/`aud`/`exp`, sufficient scope and resource rights | **Permit** |
+| Valid signature, missing **`aud`** under RFC 9068 | **Reject token** |
+| Missing **`scope`** when endpoint requires **`orders:read`** | **Deny authorization** unless an equivalent permission mechanism exists |
+| Token with **`nbf`** in the future | **Reject token** |
+| Token with wrong-type or expired **`exp`** | **Reject token** |
+| Token with wrong **`iss`** or **`aud`** | **Reject token** |
+| Valid client ID token sent to Orders API | **Reject token** |
+| Sufficient scope, yet order belongs to another tenant | **Deny authorization** |
+| Unexpired token after membership was revoked | **Deny** if policy requires current permissions |
+| Opaque token introspection returns HTTP 200, **`active=false`** | **Reject token** |
+| Introspection returns **`active=true`** without contracted audience proof | **Reject** or apply a clearly defined trusted binding mechanism |
 
-Khi viết test, kiểm tra **kết quả HTTP và sự vắng mặt của side effects**, không chỉ giá trị boolean của một helper. Test cho permission cũ, sai tenant, thay đổi trạng thái nghiệp vụ và token sai loại là cách phát hiện nhiều lỗ hổng hơn việc chỉ kiểm tra chữ ký.
+When writing tests, assert **HTTP outcomes and absence of side effects**, not just boolean helpers. Testing stale permissions, wrong tenants, business state changes, and wrong token types catches far more bugs than testing signatures alone.
 
-## 11. Câu hỏi tự đánh giá
+## 11. Self-Assessment Questions
 
-**1. RFC 7519 có quy định mọi JWT phải chứa iss, sub, aud, exp và iat không?** Không. Đây là các registered claims, nhưng mức bắt buộc phụ thuộc profile hoặc ứng dụng sử dụng JWT.
+**1. Does RFC 7519 require every JWT to contain `iss`, `sub`, `aud`, `exp`, and `iat`?** No. Those are registered claims, yet whether they are required depends on the profile or application using the JWT.
 
-**2. Với JWT access token tuân RFC 9068, có thể bỏ jti vì JWT nền tảng coi nó optional không?** Không. Profile access token đặt ra yêu cầu riêng, trong đó có jti; verifier phải áp dụng profile đã thỏa thuận.
+**2. For an RFC 9068-compliant JWT access token, can `jti` be omitted because base JWT considers it optional?** No. The access token profile imposes its own requirements, including `jti`; the verifier must enforce the agreed profile.
 
-**3. OIDC ID token có nhóm claims cơ bản bắt buộc nào?** iss, sub, aud, exp, iat. Các claim như nonce/auth_time có thể trở thành bắt buộc khi điều kiện tương ứng xuất hiện.
+**3. What is the core required claim group of an OIDC ID token?** `iss`, `sub`, `aud`, `exp`, `iat`. Claims like `nonce`/`auth_time` can become required when corresponding conditions occur.
 
-**4. Introspection trả HTTP 200 và active=false: Resource Server có được cho phép không?** Không. Endpoint trả lời thành công về HTTP không đồng nghĩa token còn hiệu lực.
+**4. Introspection returns HTTP 200 and `active=false`: may the Resource Server allow access?** No. An HTTP success status from the endpoint does not mean the token is active.
 
-**5. Nếu scope không phải claim bắt buộc trong mọi JWT, API có thể cho gọi endpoint khi token thiếu scope không?** Không tự động. Policy của endpoint phải có bằng chứng đủ quyền; nếu yêu cầu orders:read mà thiếu bằng chứng thì từ chối.
+**5. If `scope` is not a mandatory claim in every JWT, can an API allow calling an endpoint when a token lacks `scope`?** Not automatically. Endpoint policy must have sufficient proof of permission; if `orders:read` is required and evidence is missing, deny.
 
-**6. JWT có role=ADMIN và chữ ký hợp lệ có bảo đảm người dùng luôn còn quyền ADMIN không?** Không. Role trong token phản ánh thời điểm phát hành và có thể cũ; quyền hiện hành có thể cần kiểm tra thêm.
+**6. Does a JWT with `role=ADMIN` and a valid signature guarantee the user still has `ADMIN` rights?** No. Roles inside a token reflect issuance time and can go stale; current permissions may require additional checks.
 
-**7. Nếu một claim optional xuất hiện với kiểu dữ liệu sai, nên bỏ qua để tiếp tục không?** Không mặc định. Hãy áp dụng quy tắc của chuẩn/profile và chính sách verifier; dữ liệu sai kiểu hoặc mâu thuẫn có thể khiến token không hợp lệ.
+**7. If an optional claim appears with the wrong data type, should it be ignored and processing continue?** Not by default. Apply standard/profile rules and verifier policy; wrong types or contradictory data can invalidate the token.
 
-**Ghi nhớ:** Không có một danh sách claim bắt buộc duy nhất cho mọi token. **RFC 7519, RFC 9068, OIDC, introspection và Resource Server policy đặt ra những hợp đồng khác nhau.** Trước tiên hãy xác định loại token và profile, sau đó kiểm tra đầy đủ các required claims, kiểm tra optional claims khi xuất hiện, đối chiếu issuer/audience/thời gian và cuối cùng đánh giá scope cùng quyền trên tài nguyên. Một token đúng định dạng nhưng thiếu bằng chứng cho hành động vẫn phải bị từ chối.
+**Key takeaway:** There is no single required-claim list for all tokens. **RFC 7519, RFC 9068, OIDC, introspection, and Resource Server policy establish distinct contracts.** First identify the token type and profile, then verify all required claims, validate optional claims when present, check issuer/audience/timestamps, and finally evaluate scope and resource permissions. A well-formatted token lacking proof for the action must still be rejected.

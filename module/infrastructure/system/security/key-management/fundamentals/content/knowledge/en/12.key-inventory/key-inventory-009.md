@@ -1,28 +1,28 @@
-# Expiration time — Thời điểm hết hạn khóa trong key inventory
+# Expiration Time — Key Expiration Milestones in Key Inventory
 
-Trong chương **Key inventory** của module **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS**, **expiration time** là mốc thời gian được ghi nhận để xác định **khi nào một khóa mật mã không còn được phép sử dụng theo một mục đích hoặc chính sách đã định**. Nó là một trong những trường quan trọng nhất của danh mục khóa (*key inventory*): nếu tổ chức không biết khóa nào sắp hết hạn, ai chịu trách nhiệm, khóa đang bảo vệ dữ liệu nào và có khóa thay thế chưa, việc xoay vòng và thu hồi sẽ trở nên bị động.
+Within the **Key inventory** chapter of the **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS** module, **expiration time** is a recorded milestone defining **when a cryptographic key is no longer permitted for a designated purpose or policy**. It is one of the most critical fields in a *key inventory*: if an organization does not know which keys are nearing expiration, who owns them, what data they protect, and whether replacements exist, rotation and revocation become reactive.
 
-Tuy nhiên, “khóa hết hạn” **không đồng nghĩa với “mọi thao tác dùng khóa đều phải dừng”**, càng không đồng nghĩa với “hủy khóa ngay lập tức”. Một **private signing key** có thể hết hạn để ký mới nhưng public key tương ứng vẫn cần xác minh chữ ký cũ; một **KEK** có thể ngừng bọc DEK mới nhưng vẫn cần mở bọc DEK từ backup; một **AES DEK** có thể ngừng mã hóa dữ liệu mới nhưng còn cần giải mã dữ liệu đã lưu. Ngoài ra, **thời hạn của certificate, JWT, API secret và key material** là những khái niệm riêng, dù chúng có quan hệ với nhau.
+However, "key expired" **does not mean "all operations using the key must stop,"** and certainly does not mean "destroy the key immediately." A **private signing key** may expire for issuing new signatures while its public key remains needed to verify historical signatures; a **KEK** may stop wrapping new DEKs while still needed to unwrap DEKs from backups; an **AES DEK** may stop encrypting new data while still needed to decrypt stored records. Furthermore, **expirations of certificates, JWTs, API secrets, and key material** are distinct concepts even when related.
 
-Bài học kết nối việc theo dõi hạn sử dụng khóa với **vòng đời khóa từ tạo, cấp phát, lưu trữ, sử dụng, xoay vòng, thu hồi đến hủy**, cùng mật mã đối xứng/bất đối xứng, chữ ký số, KMS/HSM, envelope encryption, IAM và kiểm toán.
+This lesson connects key-expiration tracking to the **key lifecycle from creation, provisioning, storage, usage, and rotation to revocation and destruction**, uniting symmetric/asymmetric cryptography, digital signatures, KMS/HSM, envelope encryption, IAM, and auditing.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích `expiration time` trong **key inventory** và phân biệt mốc này với `activationTime`, `rotationDueAt`, `deactivatedAt`, `retentionUntil`, `destroyAfter`.
-- Phân biệt **protection cryptoperiod**, thời gian xử lý/kiểm chứng dữ liệu cũ, thời hạn chứng chỉ và thời hạn token.
-- Định nghĩa chính xác thao tác nào bị chặn khi khóa hết hạn: `Encrypt`, `Sign`, `Wrap`, `GenerateMac` hay thiết lập phiên mới.
-- Thiết kế schema inventory có **key ID/version, purpose, owner, algorithm, state, expiration**, quan hệ tới ciphertext và nguồn dữ liệu thời gian đáng tin cậy.
-- Lập quy trình **cảnh báo trước hạn, xoay khóa và xác minh hậu chuyển đổi** cho DEK/KEK, signing key, HMAC key và recipient key.
-- Dùng Java 17 `Instant`, `Clock` và policy để kiểm tra hạn một cách nhất quán, tránh sai lệch timezone và lỗi so sánh biên.
-- Xử lý sự cố khóa hết hạn khi dữ liệu lịch sử vẫn cần đọc, đồng thời không cho phép sử dụng lại khóa không còn hợp lệ để tạo dữ liệu mới.
+- Explain `expiration time` in **key inventory** and distinguish it from `activationTime`, `rotationDueAt`, `deactivatedAt`, `retentionUntil`, and `destroyAfter`.
+- Distinguish **protection cryptoperiod**, historical processing/verification lifetimes, certificate validity, and token expiration.
+- Define precisely which operations are blocked on expiration: `Encrypt`, `Sign`, `Wrap`, `GenerateMac`, or establishing new sessions.
+- Design an inventory schema incorporating **key ID/version, purpose, owner, algorithm, state, expiration**, ciphertext links, and trusted time sources.
+- Build workflows for **pre-expiration alerting, key rotation, and post-cutover verification** across DEK/KEK, signing keys, HMAC keys, and recipient keys.
+- Use Java 17 `Instant`, `Clock`, and policy rules to check expiration consistently while avoiding timezone skew and boundary bugs.
+- Handle expired-key incidents where historical data must still be read without allowing stale keys to protect new writes.
 
-## 2. Expiration time thực sự mô tả điều gì?
+## 2. What Does Expiration Time Actually Describe?
 
-Ở mức inventory, một trường `expiresAt` thường trả lời: **kể từ mốc nào, một khóa không được phép tiếp tục một nhóm thao tác nhất định?**. Nhưng nhóm thao tác đó phải được xác định rõ trong **key policy**, nếu không `expiresAt` trở thành nhãn mơ hồ, khiến hệ thống này từ chối `Sign` còn hệ thống khác lại từ chối cả `Verify`.
+At the inventory level, an `expiresAt` field typically answers: **starting from when is a key barred from continuing a specific set of operations?** Yet that operation set must be spelled out explicitly in **key policy**; otherwise `expiresAt` becomes ambiguous, causing one system to reject `Sign` while another rejects `Verify` too.
 
-Ví dụ một signing key được tạo ngày 01/01/2026, kích hoạt ngày 02/01/2026 và có hạn ký đến 01/07/2026:
+For example, consider a signing key generated 2026-01-01, activated 2026-01-02, and valid for signing until 2026-07-01:
 
 ```text
 2026-01-01           2026-01-02                2026-07-01
@@ -30,123 +30,123 @@ Ví dụ một signing key được tạo ngày 01/01/2026, kích hoạt ngày 0
     v                     v                         v
  Generated             Activated               Signing expires
     |---------------------|=========================|
-                           Được ký đối tượng mới
+                           Allowed to sign new objects
 
-Sau 2026-07-01:
-  - Cấm tạo chữ ký mới bằng private signing key này.
-  - Chữ ký đã tạo trước đó có thể vẫn cần public key để xác minh.
-  - Thời hạn lưu evidence/certificate không nhất thiết trùng 01/07.
+After 2026-07-01:
+  - Creating new signatures with this private signing key is forbidden.
+  - Previously created signatures may still need the public key to verify.
+  - Retention periods for evidence/certificates need not match 07-01.
 ```
 
-Mốc ngày trong ví dụ chỉ minh họa cách diễn đạt; khi ghi vào hệ thống cần **timestamp đầy đủ, múi giờ rõ và quy tắc biên chính xác**.
+The dates above merely illustrate phrasing; persisted systems need **full timestamps, explicit timezones, and exact boundary operators**.
 
-### 2.1. Ba loại thời gian thường bị trộn lẫn
+### 2.1. Three Commonly Conflated Timeframes
 
-| Khái niệm | Câu hỏi nó trả lời | Ví dụ |
+| Concept | Question Answered | Example |
 | --- | --- | --- |
-| **Protection cryptoperiod** | Khóa còn được tạo **bảo vệ mật mã mới** đến khi nào? | Cho phép `Sign` hoặc `Encrypt` đến `protectionExpiresAt`. |
-| **Processing / verification lifetime** | Dữ liệu cũ được phép hoặc cần **giải mã/kiểm chứng** đến khi nào? | KEK còn được `Unwrap` cho wrapped DEK lịch sử; public key tiếp tục `Verify`. |
-| **Retention / destruction schedule** | Phải **giữ khóa/bằng chứng**, rồi được phép hủy lúc nào? | Giữ KEK đến khi các backup phụ thuộc được xử lý, hết legal hold. |
+| **Protection cryptoperiod** | Until when may the key create **new cryptographic protections**? | Allow `Sign` or `Encrypt` until `protectionExpiresAt`. |
+| **Processing / verification lifetime** | Until when may or must old data be **decrypted/verified**? | KEK remains usable for `Unwrap` on historical wrapped DEKs; public key continues `Verify`. |
+| **Retention / destruction schedule** | How long must **keys/evidence be kept** before destruction is allowed? | Retain KEK until dependent backups clear and legal holds end. |
 
-Đây không phải ba ngày có thể suy ra tự động từ nhau. **Không tính `destroyAt = protectionExpiresAt`** khi chưa kiểm kê dữ liệu phụ thuộc.
+These three dates cannot be auto-derived from one another. **Never set `destroyAt = protectionExpiresAt`** without first inventorying dependent data.
 
-### 2.2. Phân biệt các mốc metadata
+### 2.2. Distinguishing Metadata Milestones
 
-| Trường inventory gợi ý | Ý nghĩa | Có phải “hết hạn” không? |
+| Suggested Inventory Field | Meaning | Is It "Expiration"? |
 | --- | --- | --- |
-| `createdAt` | Lúc tạo vật liệu khóa hoặc đăng ký khóa. | Không. |
-| `activatedAt` | Mốc bắt đầu được sử dụng theo policy. | Không; là đầu khoảng sử dụng. |
-| `notBefore` | Mốc sớm nhất có hiệu lực theo một policy/giao thức. | Không; là hạn dưới. |
-| `rotationDueAt` | Mốc mục tiêu vận hành để **chuẩn bị hoặc chuyển khóa**. | Không nhất thiết; có thể sớm hơn thời hạn thực. |
-| `protectionExpiresAt` | Mốc **kết thúc quyền tạo bảo vệ mới**. | **Có**, nếu đó là định nghĩa nghiệp vụ. |
-| `processingUntil` | Mốc cuối được hỗ trợ xử lý dữ liệu cũ theo chính sách. | Một thời hạn khác, cần điều kiện riêng. |
-| `deactivatedAt` | Thời điểm đã chuyển trạng thái thực tế sang deactivated. | Là sự kiện thực tế, có thể xảy ra trước/sau hạn. |
-| `certificateNotAfter` | Hạn chứng chỉ X.509 theo PKI. | Có, nhưng là **hạn certificate**, không mặc nhiên là hạn raw key. |
-| `tokenExpiresAt` | Hạn JWT/session token cụ thể. | Có, nhưng là **hạn token**, không phải hạn signing key. |
-| `retentionReviewAt` | Mốc cần đánh giá tiếp tục lưu trữ hay tiêu hủy. | Không tự cấp quyền xóa. |
-| `scheduledDeletionAt` | Mốc đã lên lịch xóa trong hệ thống quản lý khóa. | Là lịch tác vụ hủy, có thể có thời gian chờ. |
-| `destroyedAt` | Thời điểm đã hủy vật liệu trong phạm vi kiểm soát. | Ghi nhận sự kiện, không phải hạn dự kiến. |
+| `createdAt` | When key material or key record was created. | No. |
+| `activatedAt` | When usage starts per policy. | No; marks start of usage window. |
+| `notBefore` | Earliest effective boundary per policy/protocol. | No; lower bound. |
+| `rotationDueAt` | Operational target date to **stage or switch keys**. | Not necessarily; often earlier than hard cutoff. |
+| `protectionExpiresAt` | Cutoff **ending creation of new protections**. | **Yes**, when business defines expiration that way. |
+| `processingUntil` | Cutoff for supporting historical data reads per policy. | A separate expiration requiring its own rules. |
+| `deactivatedAt` | Actual timestamp when state transitioned to deactivated. | An observed event; may occur before or after cutoff. |
+| `certificateNotAfter` | PKI X.509 certificate expiration. | Yes, yet it is **certificate expiry**, not raw key expiry. |
+| `tokenExpiresAt` | Expiration of a specific JWT or session token. | Yes, yet it is **token expiry**, not signing-key expiry. |
+| `retentionReviewAt` | Scheduled check on keeping vs. destroying key/records. | Does not authorize deletion on its own. |
+| `scheduledDeletionAt` | Scheduled deletion timestamp in KMS. | Execution schedule for destruction, often with a waiting window. |
+| `destroyedAt` | Timestamp confirming destruction within governed scope. | Historical event, not a future expiration. |
 
-Các tên trường là **schema gợi ý**, không phải danh sách thuộc tính chuẩn giống nhau ở mọi nhà cung cấp KMS/HSM.
+These field names are an **illustrative schema**, not identical attribute names across every KMS/HSM vendor.
 
-## 3. Expiration time không tự động là trạng thái khóa
+## 3. Expiration Time Is Not Automatically Key State
 
-Một **timestamp trong database** không làm khóa ngừng hoạt động. Nếu workload vẫn có quyền `Encrypt` hoặc `Sign` trực tiếp tại KMS, nó có thể tiếp tục gọi API dù registry ghi `expiresAt` đã qua. Vì vậy cần phân biệt:
+A **database timestamp** does not halt key operations on its own. If a workload retains direct `Encrypt` or `Sign` access on the KMS, it can keep calling the API even after `expiresAt` passes in the registry. Distinguish four layers:
 
-- **Thời gian theo policy**: ví dụ `protectionExpiresAt = 2026-12-01T00:00:00Z`.
-- **Trạng thái logic của key inventory**: `ACTIVE`, `DEACTIVATED`, `SUSPENDED`, `COMPROMISED`, `ARCHIVED`, `DESTROYED` theo kiến trúc của tổ chức.
-- **Trạng thái trong KMS/HSM**: cờ enabled/disabled, policy IAM, scheduled deletion, trạng thái pending import và giới hạn thao tác do provider thực thi.
-- **Quyền nghiệp vụ**: actor có được dùng khóa này để ký đúng đối tượng hoặc giải mã đúng tenant hay không.
+- **Policy timestamp**: e.g., `protectionExpiresAt = 2026-12-01T00:00:00Z`.
+- **Logical key inventory state**: `ACTIVE`, `DEACTIVATED`, `SUSPENDED`, `COMPROMISED`, `ARCHIVED`, `DESTROYED` per organizational architecture.
+- **KMS/HSM provider state**: enabled/disabled flags, IAM policies, scheduled deletion, pending-import status, and provider-enforced operation bounds.
+- **Business authorization**: whether an actor may use the key to sign a given object or decrypt a given tenant.
 
 ```mermaid
 flowchart TD
-    A["Key inventory: purpose + protectionExpiresAt"] --> B{"Đã đến hạn?"}
-    B -->|"Chưa"| C["Kiểm tra IAM, tenant, algorithm, key state"]
-    C --> D["Cho thao tác mới nếu mọi điều kiện hợp lệ"]
-    B -->|"Rồi"| E["Từ chối new protection"]
-    E --> F{"Có nhu cầu xử lý dữ liệu cũ?"}
-    F -->|"Có"| G["Chỉ cho Decrypt/Unwrap/Verify theo historical policy"]
-    F -->|"Không"| H["Đánh giá archive/destroy"]
+    A["Key inventory: purpose + protectionExpiresAt"] --> B{"Expired?"}
+    B -->|"No"| C["Check IAM, tenant, algorithm, key state"]
+    C --> D["Allow new operation if all valid"]
+    B -->|"Yes"| E["Deny new protection"]
+    E --> F{"Historical data processing needed?"}
+    F -->|"Yes"| G["Allow Decrypt/Unwrap/Verify only per historical policy"]
+    F -->|"No"| H["Assess archive/destroy"]
     G --> H
     D --> I["Audit + metrics"]
     G --> I
     E --> I
 ```
 
-**Đừng coi expiration là disable toàn diện.** Một thao tác `DisableKey` tại một số KMS có thể chặn **cả decrypt lẫn encrypt**; nếu dùng nó để thực thi hạn tạo dữ liệu mới mà không thiết kế đường đọc lịch sử, hệ thống có thể không giải mã được dữ liệu cũ.
+**Never equate expiration with a blanket disable.** Calling `DisableKey` in many KMSes blocks **both decrypt and encrypt**; using it to halt new writes without preserving a historical-read path can break decryption of legacy data.
 
-### 3.1. Hết hạn, deactivated, suspended, revoked, destroyed
+### 3.1. Expired, Deactivated, Suspended, Revoked, Destroyed
 
-| Sự kiện/trạng thái | Nguyên nhân phổ biến | Hệ quả điển hình |
+| Event / State | Common Cause | Typical Impact |
 | --- | --- | --- |
-| **Expired theo policy** | Đến `protectionExpiresAt`. | Cấm tạo bảo vệ mới; chưa nhất thiết đã thực hiện chuyển trạng thái kỹ thuật. |
-| **Deactivated** | Key được chuyển ra khỏi giai đoạn bảo vệ mới. | Cấm `Encrypt`/`Sign` mới; có thể duy trì read/verify lịch sử. |
-| **Suspended** | Tạm ngừng vì điều tra hoặc vận hành. | Có thể chặn tất cả thao tác tùy rủi ro, không chỉ do hết hạn. |
-| **Compromised** | Private/secret key bị nghi lộ hoặc lạm dụng. | Cần incident response; expiry không khôi phục bí mật đã mất. |
-| **Certificate revoked** | PKI thu hồi độ tin cậy của chứng chỉ. | Verifier cần xét chính sách và bằng chứng thời điểm liên quan. |
-| **Destroyed** | Vật liệu key đã được hủy. | Thường không thể decrypt/unwrap bằng secret bị hủy; public key vẫn có thể verify. |
+| **Expired per policy** | Reached `protectionExpiresAt`. | Bars new protections; technical state transition might not have run yet. |
+| **Deactivated** | Key exited new-protection phase. | Bars new `Encrypt`/`Sign`; historical read/verify may remain open. |
+| **Suspended** | Paused for investigation or ops. | Often blocks all operations depending on risk, beyond simple expiry. |
+| **Compromised** | Private/secret key suspected leaked or abused. | Triggers incident response; expiry does not recover lost secrecy. |
+| **Certificate revoked** | PKI revokes trust in certificate. | Verifiers must apply revocation policy and historical signing-time evidence. |
+| **Destroyed** | Key material eliminated. | Secret-key decrypt/unwrap stops permanently; public key can still verify. |
 
-**Hạn sử dụng và sự cố rò rỉ là hai vấn đề riêng**. Khi một khóa bị lộ trước `expiresAt`, không được chờ tới hạn kế hoạch mới xử lý.
+**Expiration and key compromise are separate issues.** If a key leaks before `expiresAt`, never wait for the scheduled expiration date to respond.
 
-## 4. Expiration time thay đổi theo loại khóa
+## 4. Expiration Time Varies by Key Type
 
-Không thể chọn một trường expiry rồi áp dụng cùng một hành động cho mọi loại khóa.
+You cannot apply one uniform cutoff action across every type of key.
 
-| Loại khóa | Điều nên dừng khi hết protection cryptoperiod | Điều có thể còn cần |
+| Key Type | What Must Stop at End of Protection Cryptoperiod | What May Still Be Required |
 | --- | --- | --- |
-| **AES DEK** | Mã hóa đối tượng/thông điệp mới bằng DEK cũ. | Decrypt ciphertext cũ cho đến khi được xóa hoặc re-encrypt. |
-| **Symmetric KEK** | Wrap DEK mới dưới KEK cũ. | Unwrap DEK lịch sử hoặc rewrap sang KEK mới. |
-| **HMAC key** | Tạo MAC mới dưới secret cũ. | Verify tag cũ trong cửa sổ có giới hạn, kèm chống replay. |
-| **Private signing key** | Ký JWT, tài liệu, manifest mới. | Thường không cần private key để verify chữ ký cũ. |
-| **Public verification key** | Không trực tiếp áp dụng hạn tạo chữ ký. | Verify chữ ký cũ và bằng chứng trust trong thời gian cần thiết. |
-| **Recipient private key RSA/KEM** | Được dùng làm đích cho key establishment/mã hóa lai **mới** theo policy. | Decrypt/decapsulate bản mã đã gửi tới public key cũ. |
-| **Ephemeral ECDH private key** | Dùng cho phiên mới sau kết thúc phiên. | Thông thường không lưu lại sau thiết lập phiên. |
-| **Root/KDF key** | Dẫn xuất khóa con mới cho purpose đã hết hạn. | Có thể còn cần tái dẫn xuất key cũ nếu kiến trúc yêu cầu. |
+| **AES DEK** | Encrypting new objects/messages under the old DEK. | Decrypting old ciphertexts until deleted or re-encrypted. |
+| **Symmetric KEK** | Wrapping new DEKs under the old KEK. | Unwrapping historical DEKs or rewrapping onto a new KEK. |
+| **HMAC key** | Generating new MAC tags under the old secret. | Verifying recent old tags in a bounded window with anti-replay. |
+| **Private signing key** | Signing new JWTs, documents, manifests. | Private key usually unneeded to verify old signatures. |
+| **Public verification key** | Does not directly hold a signing-creation limit. | Verifying old signatures and trust evidence as long as needed. |
+| **RSA/KEM recipient private key** | Acting as target for **new** key establishment/hybrid encryption per policy. | Decrypting/decapsulating ciphertexts previously sent to the old public key. |
+| **Ephemeral ECDH private key** | Reuse across new sessions after session ends. | Typically discarded immediately post-handshake. |
+| **Root/KDF key** | Deriving new child keys for an expired purpose. | Re-deriving old child keys if architecture requires. |
 
-Ví dụ nếu `JWT-sign-v3` hết hạn để ký, issuer chuyển sang `v4` nhưng JWKS có thể tiếp tục công bố **public key v3** trong khoảng thời gian cần xác minh token cũ. Trái lại, nếu **HMAC webhook key** hết hạn, phía kiểm tra tag vẫn cần **chính secret** trong thời gian overlap, làm tăng rủi ro nếu secret lộ.
+For instance, when `JWT-sign-v3` expires for signing, the issuer switches to `v4`, yet JWKS may keep publishing **public key v3** long enough to verify valid unexpired tokens. Conversely, if an **HMAC webhook key** expires, the verifier still needs **the secret itself** during any overlap window—raising risk if that secret leaks.
 
-### 4.1. Hạn certificate khác hạn private key
+### 4.1. Certificate Expiration Differs from Private Key Expiration
 
-Chứng chỉ X.509 có `NotBefore` và `NotAfter`. Hai mốc này giới hạn thời gian hiệu lực của **chứng chỉ theo PKI**, không phải một lệnh tự hủy private key. Cặp khóa có thể vẫn tồn tại, đã ngừng sử dụng hoặc được cấp chứng chỉ khác tùy hệ thống.
+X.509 certificates carry `NotBefore` and `NotAfter`, bounding **PKI certificate validity** rather than commanding private-key self-destruction. Depending on the system, the underlying key pair may persist, retire, or receive a new certificate.
 
-Một chữ ký tài liệu phát hành trước khi chứng chỉ hết hạn có thể cần **bằng chứng thời điểm ký và trạng thái chứng chỉ tại thời điểm liên quan** để xác minh lâu dài. Không dùng duy nhất `certificateNotAfter` để quyết định hủy private key hay đánh dấu tất cả chữ ký lịch sử không hợp lệ. Trường `signedAt` do người ký tự khai cũng **không tự trở thành trusted timestamp**.
+Long-term document signatures issued before certificate expiry may need **signing-time proof and certificate status at that time** for archival verification. Never rely on `certificateNotAfter` alone to destroy a private key or invalidate all historical signatures. Likewise, a signer-claimed `signedAt` field **does not become a trusted timestamp**.
 
-### 4.2. Hạn JWT khác hạn signing key
+### 4.2. JWT Expiration Differs from Signing Key Expiration
 
-Trong JWT/JWS:
+In JWT/JWS:
 
-- Claim `exp` quy định **hạn của token**, phải được verifier kiểm tra.
-- `kid` giúp chọn public key phù hợp **trong tập khóa của issuer đáng tin**, không có nghĩa token được tin chỉ vì tồn tại key ID.
-- `signingKey.protectionExpiresAt` quy định **đến khi nào issuer được ký token mới** bằng private key ấy.
-- JWKS/public key có thể cần duy trì **sau mốc hết hạn ký**, tính cả token TTL tối đa, độ lệch đồng hồ, cache JWKS và chính sách thu hồi.
+- The `exp` claim governs **the token's lifetime**, enforced by verifiers.
+- `kid` selects a candidate public key **from a trusted issuer's key set**, never proving trust by itself.
+- `signingKey.protectionExpiresAt` governs **until when the issuer may sign new tokens** with that private key.
+- JWKS/public keys may stay published **past signing expiry**, factoring in max token TTL, clock skew, JWKS caching, and revocation policy.
 
-**Không dùng `kid` từ token làm URL tự do để tải khóa không tin cậy**. Hệ thống xác minh phải cố định issuer, thuật toán chấp nhận, `aud`, `iss`, `exp`, `nbf` cùng chính sách tin cậy.
+**Never treat token `kid` as an arbitrary URL to fetch untrusted keys.** Verifiers must enforce trusted issuers, algorithm allowlists, `aud`, `iss`, `exp`, `nbf`, and trust policies.
 
-## 5. Thiết kế schema key inventory có thời hạn rõ nghĩa
+## 5. Designing an Inventory Schema with Clear Expiration Semantics
 
-Một bản ghi inventory không nên chỉ gồm `keyName` và `expirationDate`. Cần đủ thông tin để hệ thống trả lời: **khóa nào, ở đâu, của ai, phục vụ mục đích nào, khi nào hết hạn, cần thay bằng gì, ai đang dùng và phụ thuộc nào chưa xử lý?**
+An inventory record must go beyond `keyName` and `expirationDate`. It should answer: **which key, located where, owned by whom, serving what purpose, expiring when, replaced by what, used by whom, and with what open dependencies?**
 
-Ví dụ **schema logic minh họa**, không phải JSON chuẩn của nhà cung cấp:
+Illustrative **logical schema** (not vendor-specific JSON):
 
 ```json
 {
@@ -174,130 +174,130 @@ Ví dụ **schema logic minh họa**, không phải JSON chuẩn của nhà cung
 }
 ```
 
-**Lưu ý:** `processingUntil: null` phải được diễn giải theo policy rõ ràng, chẳng hạn “chưa xác định vì còn phụ thuộc”, **không được tự suy là quyền decrypt vô thời hạn**. Chuỗi `providerKeyRef` là tham chiếu mẫu, không phải địa chỉ KMS thực. Không lưu plaintext key/DEK vào inventory.
+**Note:** `processingUntil: null` must carry explicit policy semantics—such as "undetermined due to active dependencies"—**never automatically interpreted as perpetual decryption permission**. `providerKeyRef` is a dummy reference, not a live KMS address. Never store plaintext keys or DEKs in inventory.
 
-### 5.1. Nhóm trường bắt buộc và nguồn sự thật
+### 5.1. Essential Field Groups and Sources of Truth
 
-| Nhóm metadata | Ví dụ | Nguồn đáng tin nên xét |
+| Metadata Group | Examples | Trusted Sources to Consider |
 | --- | --- | --- |
-| **Định danh** | Actual key ID, version, provider ref, aliases | KMS/HSM cùng registry nội bộ; tránh chỉ dùng alias động. |
-| **Phân loại** | Algorithm, key type, size/curve, purpose, exportability | Provider metadata và chính sách đã phê duyệt. |
-| **Quyền sở hữu** | Owner, service, environment, tenant | CMDB/asset registry và IAM có kiểm soát. |
-| **Vòng đời** | State, created/activated/deactivatedAt | Sự kiện quản trị, audit và key registry. |
-| **Hạn theo policy** | `rotationDueAt`, `protectionExpiresAt`, `processingUntil` | Policy version và phê duyệt; không suy từ tên khóa. |
-| **Phụ thuộc** | DEK/wrapped objects, backup manifest, JWKS/cert consumers | Data inventory, object metadata, service dependencies. |
-| **Vận hành** | Last used, last reconciled, alert owner, incident reference | Audit/telemetry có thời hạn lưu phù hợp. |
-| **Tuân thủ** | Retention, legal hold, deletion approval | Records policy và workflow được phê duyệt. |
+| **Identity** | Actual key ID, version, provider ref, aliases | KMS/HSM plus internal registry; avoid relying solely on mutable aliases. |
+| **Classification** | Algorithm, key type, size/curve, purpose, exportability | Provider metadata and approved policy. |
+| **Ownership** | Owner, service, environment, tenant | Controlled CMDB/asset registry and IAM. |
+| **Lifecycle** | State, created/activated/deactivatedAt | Governance events, audits, and key registry. |
+| **Policy Deadlines** | `rotationDueAt`, `protectionExpiresAt`, `processingUntil` | Policy version and approvals; never guess from key name. |
+| **Dependencies** | DEKs/wrapped objects, backup manifests, JWKS/cert consumers | Data inventory, object metadata, service dependencies. |
+| **Operations** | Last used, last reconciled, alert owner, incident ref | Appropriately retained audits/telemetry. |
+| **Compliance** | Retention, legal hold, deletion approval | Records policy and approved workflows. |
 
-**Không gộp `alias` và `actualKeyId`**. Alias như `current-signing` có thể chuyển đích từ v3 sang v4. Một chữ ký/ciphertext lịch sử cần biết **khóa thực tế** đã tạo bảo vệ, không chỉ alias hiện hành.
+**Never conflate `alias` with `actualKeyId`.** An alias like `current-signing` can switch from v3 to v4. Historical ciphertexts/signatures need the **actual key** that protected them, not just the active alias.
 
-### 5.2. Thời gian nào là authoritative?
+### 5.2. Which Timestamp Is Authoritative?
 
-Một inventory thường thu thập dữ liệu từ nhiều nơi: KMS/HSM, trust registry, PKI, ứng dụng và các hệ thống backup. Các nguồn có thể không cùng định nghĩa expiration.
+Inventories aggregate KMS/HSM, trust registries, PKI, apps, and backup systems—whose expiration meanings can diverge:
 
-- **Provider expiration**: một số nền tảng có ngày hết hạn vật liệu khóa được nhập, chứng chỉ hoặc thời hạn sử dụng do dịch vụ quản lý. Không được mặc định mọi KMS có `expiresAt` hoặc tự chặn đúng mọi thao tác sau ngày đó.
-- **Policy expiration**: tổ chức đặt `protectionExpiresAt` theo cryptoperiod/purpose, có thể độc lập với provider.
-- **Observed effective state**: thực tế IAM, alias và key state hiện cho phép những thao tác nào?
-- **Certificate/JWT expiration**: hạn của credential hoặc đối tượng riêng, không tự động cập nhật hạn key registry.
+- **Provider expiration**: some platforms set expiry on imported key material, certificates, or service-managed lifetimes. Never assume every KMS has `expiresAt` or automatically blocks every operation past that date.
+- **Policy expiration**: organization sets `protectionExpiresAt` per cryptoperiod/purpose independently of provider features.
+- **Observed effective state**: what operations do live IAM, aliases, and key state currently allow?
+- **Certificate/JWT expiration**: expiry of individual credentials or artifacts, not automatically updating the key registry.
 
-Inventory nên giữ **source**, `policyVersion`, `lastReconciledAt`, kết quả reconciliation và cảnh báo **drift**. Nếu policy ghi expired nhưng KMS vẫn cho `Sign`, đó là **lỗi kiểm soát cần xử lý**, không phải “key vẫn còn hợp lệ vì API thành công”.
+Track `source`, `policyVersion`, `lastReconciledAt`, reconciliation status, and **drift** alerts. If policy says expired while KMS still permits `Sign`, treat it as a **control failure to fix**, not "still valid because the API succeeded."
 
-## 6. Định nghĩa phép so sánh thời gian không mơ hồ
+## 6. Defining Unambiguous Time Comparisons
 
-Khi dùng `expiresAt`, hãy quy định khoảng có hiệu lực **nửa mở**:
+When enforcing `expiresAt`, define a **half-open** validity interval:
 
 \[
 [\text{activatedAt}, \text{protectionExpiresAt})
 \]
 
-Tức là được dùng cho thao tác tạo bảo vệ mới khi:
+That is, new protection operations are permitted only when:
 
 \[
 \text{activatedAt} \leq \text{now} < \text{protectionExpiresAt}
 \]
 
-Tại **đúng thời điểm `protectionExpiresAt`**, quyền tạo mới đã **hết hiệu lực**. Cách diễn đạt này tránh lỗi một request đúng mốc nửa đêm vẫn được phép vì mã dùng phép `<=` cho thời điểm hết hạn.
+At the **exact instant `protectionExpiresAt`**, new-creation permission **expires**. This avoids the off-by-one bug where a request arriving right at midnight passes a `<=` expiration check.
 
-### 6.1. UTC, múi giờ và DST
+### 6.1. UTC, Timezones, and DST
 
-- Lưu timestamp theo chuẩn **UTC** (ví dụ `2026-12-01T00:00:00Z`) hoặc kiểu dữ liệu có timezone/offset rõ ràng.
-- Dùng **`Instant`** cho quyết định bảo mật máy-máy; chỉ chuyển sang timezone địa phương để hiển thị.
-- Tránh lưu `2026-12-01` mà không quy định “đầu ngày hay cuối ngày, ở múi giờ nào?”.
-- Nếu policy quy định hết hạn cuối ngày của một khu vực kinh doanh, hãy **chuyển mốc đó sang Instant từ trước**, kiểm tra quy tắc DST/lịch địa phương, không để từng node tự hiểu.
-- Đồng bộ đồng hồ máy chủ và giám sát drift. Với quyết định cấp quyền, không lấy `now` từ client.
-- Quy định độ lệch đồng hồ (*clock skew*) **theo từng giao thức**; không âm thầm cộng grace period vào hạn khóa cho mọi thao tác mới.
+- Persist timestamps in **UTC** (e.g., `2026-12-01T00:00:00Z`) or explicit offset formats.
+- Use **`Instant`** for machine-to-machine security checks; convert to local timezones only for display.
+- Avoid bare dates like `2026-12-01` lacking "start of day or end of day, and in which timezone?"
+- When policy specifies end-of-business-day in a local region, **pre-convert to `Instant`** respecting DST/calendar rules so individual nodes never interpret locally.
+- Synchronize server clocks and monitor drift. Never trust client-supplied `now` for authorization.
+- Specify **protocol-specific clock skew** explicitly; never silently pad expiration windows with global grace periods for new writes.
 
-### 6.2. Cảnh báo trước hạn khác cho phép dùng quá hạn
+### 6.2. Pre-Expiration Warnings vs. Overdue Usage
 
-Có thể cảnh báo trước hạn ở mốc **90/30/7 ngày** hoặc mốc phù hợp tần suất rotation. Đây là **ví dụ vận hành**, không phải chuẩn bắt buộc; khóa phiên vài phút hoặc chứng chỉ vài ngày phải có lịch cảnh báo khác.
+Alerts can trigger at **90/30/7 days** or cadences suited to rotation frequency. These are **operational examples**, not universal rules; short-lived session keys or multi-day certs require tailored schedules.
 
-**Grace period** dùng để hỗ trợ dữ liệu cũ (ví dụ verify token đã phát hành) không nên hiểu là cho phép **ký mới** sau `protectionExpiresAt`. Cần tách quyền:
+A **grace period** for historical data (e.g., verifying recently issued tokens) must never mean allowing **new signing** past `protectionExpiresAt`. Separate permissions:
 
 ```text
 now < protectionExpiresAt:
-  Sign/Encrypt new -> xét IAM/purpose/state
+  Sign/Encrypt new -> check IAM/purpose/state
 
 now >= protectionExpiresAt:
   Sign/Encrypt new -> DENY
 
 Historical Verify/Decrypt:
-  Quyết định độc lập theo processing policy,
-  object metadata đáng tin và quyền nghiệp vụ.
+  Decided independently per processing policy,
+  verified object metadata, and business authorization.
 ```
 
-## 7. Lập lịch cảnh báo và rotation từ inventory
+## 7. Scheduling Alerts and Rotations from Inventory
 
-Một inventory chỉ có giá trị khi được dùng để chủ động thay khóa, không chỉ phục vụ báo cáo.
+An inventory delivers value when it drives proactive rotation, not passive reporting.
 
 ```mermaid
 flowchart TD
-    S["Scheduler kiểm kê các key đang quản lý"] --> R["Reconcile provider + policy + dependencies"]
-    R --> C{"Metadata đầy đủ và mới?"}
-    C -->|"Không"| E["Cảnh báo thiếu owner/expiry/drift"]
-    C -->|"Có"| T["Tính time-to-expiry theo UTC Instant"]
-    T --> U{"Đã hết protection cryptoperiod?"}
-    U -->|"Có"| F["Chặn new protection + incident/workflow"]
-    U -->|"Chưa"| W{"Đến ngưỡng cảnh báo?"}
-    W -->|"Có"| N["Thông báo owner + rotation ticket"]
-    W -->|"Không"| M["Theo dõi và kiểm tra lại"]
-    N --> P["Tạo key mới, chuẩn bị consumers"]
-    P --> Q["Chuyển new writes/signs"]
-    Q --> V["Xác minh read/verify lịch sử + audit"]
-    V --> D["Deactive key cũ + giữ theo dependency"]
+    S["Scheduler scans governed keys"] --> R["Reconcile provider + policy + dependencies"]
+    R --> C{"Metadata complete and fresh?"}
+    C -->|"No"| E["Alert missing owner/expiry/drift"]
+    C -->|"Yes"| T["Compute time-to-expiry via UTC Instant"]
+    T --> U{"Protection cryptoperiod expired?"}
+    U -->|"Yes"| F["Block new protection + incident/workflow"]
+    U -->|"No"| W{"Within alert threshold?"}
+    W -->|"Yes"| N["Notify owner + rotation ticket"]
+    W -->|"No"| M["Monitor and re-check"]
+    N --> P["Provision new key, ready consumers"]
+    P --> Q["Cut over new writes/signs"]
+    Q --> V["Verify historical read/verify + audit"]
+    V --> D["Deactivate old key + retain per dependencies"]
 ```
 
-### 7.1. Trách nhiệm của một job cảnh báo
+### 7.1. Responsibilities of an Alerting Job
 
-1. **Đọc inventory được ủy quyền** có `actualKeyId`, owner, state, expiration, source và thời điểm reconcile.
-2. **Loại trừ hoặc phân nhánh** khóa đã destroyed theo đúng policy; khóa compromised cần incident workflow, không phải chỉ cảnh báo định kỳ.
-3. **Tính remaining duration** bằng đồng hồ server tin cậy, xử lý cả hạn đã qua.
-4. **Tạo thông báo có người chịu trách nhiệm**: key ref, purpose, deadline, mức ảnh hưởng, dependencies, replacement status.
-5. **Chống trùng cảnh báo** bằng key ID/version và từng ngưỡng; không gửi hàng nghìn email giống nhau sau mỗi lần scheduler chạy.
-6. **Escalation** khi gần hết hạn mà chưa có key thay thế/owner phê duyệt.
-7. **Reconcile trạng thái thực tế** ở provider và đường gọi ứng dụng để chứng minh `Sign`/`Encrypt` mới bị chặn đúng hạn.
-8. **Audit** những thay đổi `expiresAt`, thay policy, ngoại lệ gia hạn và tác vụ rotation.
+1. **Read authorized inventory** including `actualKeyId`, owner, state, expiration, source, and reconciliation timestamp.
+2. **Exclude or branch cleanly** on destroyed keys per policy; compromised keys go through incident workflows rather than routine reminders.
+3. **Compute remaining duration** via trusted server clocks, handling already-expired keys.
+4. **Emit actionable notifications**: key ref, purpose, deadline, blast radius, dependencies, replacement readiness.
+5. **Deduplicate alerts** by key ID/version and threshold so scheduler runs do not spam thousands of identical emails.
+6. **Escalate** when expiration nears without a replacement key or owner sign-off.
+7. **Reconcile live state** at providers and app boundaries to verify new `Sign`/`Encrypt` is truly blocked at expiry.
+8. **Audit** all edits to `expiresAt`, policy changes, extension exceptions, and rotation tasks.
 
-Không để một job cảnh báo tự **xóa key** chỉ vì `expiresAt <= now`. Xóa khóa là quyết định riêng, cần chứng minh dữ liệu/backup không còn phụ thuộc và có approval theo chính sách.
+Never let an alerting job automatically **delete keys** because `expiresAt <= now`. Destruction is a separate approved action requiring proof that no data or backups remain dependent.
 
-### 7.2. Ví dụ bảng inventory giám sát
+### 7.2. Sample Monitoring Inventory Table
 
-| Key ID | Purpose | Protection expires | Owner | Trạng thái vận hành |
+| Key ID | Purpose | Protection Expires | Owner | Operational Status |
 | --- | --- | --- | --- | --- |
-| `payments/sign-v4` | Ký lệnh thanh toán mới | `2027-01-15T00:00:00Z` | Identity/security team | Lên lịch sinh v5 và công bố public key sớm. |
-| `billing/kek-v3` | Wrap DEK hóa đơn mới | `2026-12-01T00:00:00Z` | Billing security | Chuẩn bị chuyển sang v4; inventory còn wrapped DEK cũ. |
-| `partners/acme-hmac-v2` | Tạo webhook MAC | `2026-12-10T00:00:00Z` | Partner integration | Phối hợp key ID/overlap với đối tác. |
-| `archive/dek-v1` | Decrypt hồ sơ đã lưu | Đã hết hạn **bảo vệ mới** | Records/security team | Archive; chỉ decrypt lịch sử theo approval. |
+| `payments/sign-v4` | Sign new payment orders | `2027-01-15T00:00:00Z` | Identity/security team | Schedule v5 creation and early public key publication. |
+| `billing/kek-v3` | Wrap new invoice DEKs | `2026-12-01T00:00:00Z` | Billing security | Prepare cutover to v4; inventory tracks legacy wrapped DEKs. |
+| `partners/acme-hmac-v2` | Generate webhook MAC | `2026-12-10T00:00:00Z` | Partner integration | Coordinate key ID and overlap window with partner. |
+| `archive/dek-v1` | Decrypt stored records | **New protection expired** | Records/security team | Archive; historical decrypt only under approval. |
 
-Các ngày và tên khóa ở bảng là **giả định để minh họa**, không phải dữ liệu thực của doanh nghiệp.
+Dates and key names here are **fictitious examples**, not live enterprise data.
 
-## 8. Java 17: kiểm tra expiration và cảnh báo trước hạn
+## 8. Java 17: Checking Expiration and Pre-Expiry Alerts
 
-Java 17 cung cấp `Instant`, `Duration`, `Clock` và `record` để xây chính sách thời gian có thể kiểm thử. Ví dụ dưới đây:
+Java 17 provides `Instant`, `Duration`, `Clock`, and `record` for testable time policies. The snippet below:
 
-- Chỉ cho phép **bảo vệ mới** khi key đang `ACTIVE` và thời điểm hiện tại nằm trong khoảng `[activeFrom, protectionExpiresAt)`.
-- Tính trạng thái cảnh báo theo `rotationDueAt` và thời gian trước hạn.
-- Cho biết việc **xử lý lịch sử là quyết định riêng**, không mặc nhiên được phép sau expiry.
-- Không gọi KMS/crypto API; mục tiêu là minh họa một **policy gate**.
+- Allows **new protection** only while `ACTIVE` within `[activeFrom, protectionExpiresAt)`.
+- Computes alert levels from `rotationDueAt` and lead time.
+- Emphasizes that **historical processing is a separate decision**, not implicitly allowed post-expiry.
+- Skips real KMS/crypto APIs, illustrating a pure **policy gate**.
 
 ```java
 import java.time.Clock;
@@ -330,7 +330,7 @@ public final class KeyExpirationDemo {
     }
 
     static boolean mayCreateNewProtection(KeyMetadata key, Clock clock) {
-        Instant now = clock.instant(); // Quyết định dùng thời gian từ server
+        Instant now = clock.instant(); // Decisions rely on server clock
         return key.state() == State.ACTIVE
                 && !now.isBefore(key.activeFrom()) // now >= activeFrom
                 && now.isBefore(key.protectionExpiresAt()); // now < expiry
@@ -371,13 +371,13 @@ public final class KeyExpirationDemo {
         System.out.println("Alert at expiry: " +
                 alert(key, atExpiry, Duration.ofDays(7))); // EXPIRED
 
-        // Điều kiện Decrypt/Unwrap lịch sử KHÔNG được suy ra từ kết quả trên.
-        // Cần policy và IAM riêng ở đúng điểm thực thi crypto/KMS.
+        // Historical Decrypt/Unwrap eligibility must NOT be inferred above.
+        // Separate policy and IAM belong at the crypto/KMS execution point.
     }
 }
 ```
 
-**Đầu ra dự kiến:**
+**Expected output:**
 
 ```text
 Before expiry: true
@@ -386,57 +386,57 @@ Alert before: EXPIRING_SOON
 Alert at expiry: EXPIRED
 ```
 
-### 8.1. Giới hạn của ví dụ
+### 8.1. Example Limitations
 
-- `State.ACTIVE` và khoảng thời gian **không đủ** để cấp quyền mã hóa/ký trong production. Phải kiểm tra actor, tenant, key purpose, algorithm, capability, approval và quyền thực tế tại KMS/HSM.
-- `Clock.fixed` làm cho test có tính xác định; production dùng một **nguồn thời gian server được quản lý**, chẳng hạn `Clock.systemUTC()`, cùng cơ chế giám sát đồng hồ.
-- Demo không xử lý **clock skew giữa vùng, policy cache, TOCTOU** hay request đã chạy trước mốc hết hạn. Phải xác định rõ thời điểm kiểm tra và điểm thực thi thao tác.
-- `now.plus(leadTime)` ở đây là minh họa với `leadTime` được cấu hình từ chính sách; production cần kiểm tra lead time không âm và giới hạn hợp lệ, cũng như phòng overflow với input không đáng tin.
-- Lệnh `alert` không tự chuyển key sang `DEACTIVATED`, không gọi `DisableKey` và không xóa key. Các hành động đó thuộc **workflow có phê duyệt**.
-- Tính toán cảnh báo chỉ phản ánh metadata vừa đọc. Nếu bản ghi stale hoặc owner trống, job phải **cảnh báo chất lượng inventory**, không coi không có alert là an toàn.
-- Java không tự làm hạn key của nhà cung cấp có hiệu lực. Policy gate phải được kết hợp với IAM, key policy hoặc API kiểm soát tại đúng nơi sử dụng.
+- `State.ACTIVE` and time bounds are **insufficient** alone for production encryption/signing rights. Verify actor, tenant, key purpose, algorithm, capability, approvals, and live KMS/HSM permissions.
+- `Clock.fixed` keeps tests deterministic; production uses a **managed server clock** such as `Clock.systemUTC()` with drift monitoring.
+- The demo omits **cross-region clock skew, policy caching, TOCTOU**, and in-flight requests spanning the cutoff boundary. Define exact check-time and execution-point semantics.
+- `now.plus(leadTime)` assumes policy-configured non-negative `leadTime`; production must guard against negative or overflowing untrusted inputs.
+- `alert` never transitions keys to `DEACTIVATED`, calls `DisableKey`, or deletes keys—those belong in **approved workflows**.
+- Alert calculation reflects only the metadata snapshot read. If records are stale or lack owners, **raise inventory quality alerts** rather than assuming zero alerts means safe.
+- Java alone does not enforce provider key limits. Pair policy gates with IAM, key policies, or execution-point APIs.
 
-## 9. Rotation trước hạn với DEK/KEK và envelope encryption
+## 9. Pre-Expiration Rotation for DEK/KEK and Envelope Encryption
 
-Một hệ thống lưu trữ có:
+A storage architecture uses:
 
 ```text
 Plaintext ---- AES-GCM(DEK-v3) ----> data ciphertext + tag + nonce
                       |
-                      +---- Wrap bằng KEK-v2 ----> wrapped DEK
+                      +---- Wrap with KEK-v2 ----> wrapped DEK
 
 Inventory:
-  DEK-v3: protectionExpiresAt (không dùng mã hóa mới sau mốc)
-  KEK-v2: protectionExpiresAt (không wrap DEK mới sau mốc)
+  DEK-v3: protectionExpiresAt (stop encrypting new records after cutoff)
+  KEK-v2: protectionExpiresAt (stop wrapping new DEKs after cutoff)
 ```
 
-**Hai khóa có thể hết hạn vào thời điểm khác nhau** và dẫn tới hành động khác nhau:
+**The two keys can expire on different schedules** and trigger different workflows:
 
-- **DEK hết protection cryptoperiod**: dừng mã hóa bản ghi mới bằng DEK cũ. Nếu dữ liệu cũ vẫn phải đọc, giữ khả năng decrypt hoặc lên kế hoạch re-encrypt.
-- **KEK hết protection cryptoperiod**: dừng wrap DEK mới bằng KEK cũ. Các wrapped DEK lịch sử có thể vẫn cần unwrap hoặc phải được rewrap trước khi hủy KEK.
-- **KEK rotation**: có thể rewrap cùng DEK dưới KEK mới mà không phải thay ciphertext payload.
-- **DEK rotation**: nếu muốn thay chính DEK bảo vệ dữ liệu cũ, thường cần re-encrypt với DEK mới và nonce/tag phù hợp.
+- **DEK expires for protection:** stop encrypting new records under the old DEK. If legacy data remains needed, keep decryption available or schedule re-encryption.
+- **KEK expires for protection:** stop wrapping new DEKs under the old KEK. Legacy wrapped DEKs may still need unwrapping or rewrapping prior to KEK destruction.
+- **KEK rotation:** can rewrap the same DEK under a new KEK without rewriting payload ciphertexts.
+- **DEK rotation:** replacing the content-protecting DEK typically requires re-encrypting payloads with a new DEK, nonce, and tag.
 
-**Expiry của KEK không tự hủy DEK**, và hết hạn DEK không có nghĩa mọi ciphertext lập tức bị mất quyền giải mã.
+**KEK expiry does not destroy DEKs**, and DEK expiry does not immediately revoke decryption rights over historical ciphertexts.
 
-### 9.1. Runbook trước khi KEK hết hạn
+### 9.1. Pre-Expiration Runbook for a KEK
 
-1. **T-90/T-30 theo policy:** inventory liệt kê KEK sắp hết hạn và tất cả wrapped DEK, bản sao backup, region và owner phụ thuộc.
-2. Sinh **KEK mới** trong KMS/HSM bằng cơ chế thích hợp; đăng ký key ID/version, purpose và quyền.
-3. Chuyển mọi writer/service có chức năng wrap mới sang KEK mới, tính cả queue, batch và region phụ.
-4. Bảo đảm mỗi bản ghi lưu **actual KEK reference** đã dùng wrap, không chỉ alias `current`.
-5. Chặn `Wrap` mới bằng KEK cũ tại điểm enforcement; nếu giữ `Unwrap` lịch sử, thu hẹp quyền theo workload/tenant/object.
-6. Rewrap các DEK lịch sử nếu policy và hạ tầng cho phép; kiểm tra từng batch, có rollback và checkpoint đáng tin.
-7. Kiểm thử khôi phục ciphertext từ backup/cold storage trước khi lập lịch hủy KEK cũ.
-8. Ghi audit: actor, `oldKeyId`, `newKeyId`, số bản ghi đã chuyển, phần còn phụ thuộc, kết quả và approval.
+1. **T-90/T-30 per policy:** inventory enumerates expiring KEKs plus all dependent wrapped DEKs, backups, regions, and owners.
+2. Generate a **new KEK** in KMS/HSM via approved procedures; register key ID/version, purpose, and permissions.
+3. Cut over all wrap writers/services—including queues, batch jobs, and secondary regions—to the new KEK.
+4. Confirm records persist the **actual wrapping KEK reference**, not just a `current` alias.
+5. Block new `Wrap` calls on the old KEK at enforcement points; if keeping historical `Unwrap`, narrow grants by workload/tenant/object.
+6. Rewrap legacy DEKs where supported by policy and infrastructure; process in checkpointed, rollback-safe batches.
+7. Test restoring ciphertexts from backups/cold storage prior to scheduling old KEK deletion.
+8. Log audit trail: actor, `oldKeyId`, `newKeyId`, migrated counts, remaining dependencies, outcome, and approval.
 
-**Không dùng `DisableKey` một cách mù quáng** nếu thao tác đó chặn luôn `Decrypt`/`Unwrap`. Khi nghi **lộ KEK**, routine rotation và rewrap có thể không đủ vì attacker có thể đã mở wrapped DEK cũ; cần đánh giá re-encrypt bằng DEK mới và hậu quả với dữ liệu quá khứ.
+**Never call `DisableKey` blindly** if it breaks `Decrypt`/`Unwrap`. On suspected **KEK compromise**, routine rotation and rewrapping alone may fall short if an attacker already unwrapped old DEKs; assess re-encrypting under new DEKs and historical exposure.
 
-## 10. Rotation trước hạn với signing key và chứng chỉ
+## 10. Pre-Expiration Rotation for Signing Keys and Certificates
 
-### 10.1. JWT signing key
+### 10.1. JWT Signing Keys
 
-Một issuer dùng signing key `auth-sign-v2` với mốc `protectionExpiresAt`. Quy trình:
+An issuer runs `auth-sign-v2` with a `protectionExpiresAt` cutoff:
 
 ```mermaid
 sequenceDiagram
@@ -445,129 +445,129 @@ sequenceDiagram
     participant Issuer as Token issuer
     participant JWKS as Trusted JWKS
     participant Verify as Verifier
-    Admin->>KMS: Tạo key pair v3 và thử ký/verify
+    Admin->>KMS: Create key pair v3 and test sign/verify
     KMS-->>Admin: actual keyId v3 + public key
-    Admin->>JWKS: Công bố public v3 cùng v2
+    Admin->>JWKS: Publish public v3 alongside v2
     Verify->>JWKS: Refresh cache
     JWKS-->>Verify: public v2 + public v3
-    Admin->>Issuer: Chuyển Sign token mới sang v3
-    Issuer-->>Verify: Token mới kid=v3
-    Verify->>Verify: Verify v3 theo issuer/policy
-    Admin->>KMS: Cấm Sign mới bằng v2 trước hoặc tại expiry
-    Note over Verify: Token cũ v2 có thể còn hiệu lực theo TTL
-    Admin->>JWKS: Gỡ v2 sau khi xử lý TTL, cache và policy
+    Admin->>Issuer: Cut over new token signing to v3
+    Issuer-->>Verify: New token kid=v3
+    Verify->>Verify: Verify v3 per issuer/policy
+    Admin->>KMS: Disable new Sign on v2 before or at expiry
+    Note over Verify: Old v2 tokens may stay valid per TTL
+    Admin->>JWKS: Retire v2 after TTL, cache, and policy clear
 ```
 
-Những điểm cần kiểm tra:
+Verification checks:
 
-- Public key mới **được công bố và cache** trước khi issuer bắt đầu ký bằng private key mới.
-- Sau expiry của v2, không được tạo **token mới** với v2; grace period cho token cũ không đồng nghĩa cho ký mới.
-- Verifier kiểm tra signature và các claim `iss`, `aud`, `exp`, `nbf`, issuer trust, thuật toán allowlist; không tin `kid` một mình.
-- Nếu private key v2 **bị lộ**, có thể phải vô hiệu hóa token và thay trust khẩn cấp thay vì chờ TTL bình thường.
+- New public keys are **published and cached** before the issuer signs with the new private key.
+- After v2 expires, no **new tokens** may be signed with v2; an overlap window for legacy tokens never permits new signing.
+- Verifiers validate signatures alongside `iss`, `aud`, `exp`, `nbf`, issuer trust, and algorithm allowlists—never trusting `kid` alone.
+- If v2's private key is **compromised**, invalidate tokens and rotate trust urgently rather than waiting out normal TTLs.
 
-### 10.2. Chứng chỉ TLS và PKI
+### 10.2. TLS Certificates and PKI
 
-Với TLS hoặc hệ thống dùng X.509, inventory nên liên kết:
+For TLS or X.509 systems, link in inventory:
 
 ```text
 certificateId
     -> NotBefore / NotAfter
     -> public key fingerprint
-    -> private key reference (nếu quản lý được)
+    -> private key reference (if managed)
     -> service hostname/SAN, owner, deployment targets
     -> CA/issuer chain, renewal status, revocation status
 ```
 
-Cảnh báo trước `NotAfter` cần đảm bảo chứng chỉ **thực sự được cài đặt và phục vụ** trên tất cả endpoint, không chỉ “đã xin cấp mới”. Một certificate mới có thể dùng **key pair mới** hoặc quy trình khác theo chính sách, nhưng đây là quyết định PKI riêng. Expiry certificate không đồng nghĩa key material được xóa hoặc khóa ký hồ sơ dài hạn tự mất khả năng xác minh.
+Pre-`NotAfter` alerts must verify that renewed certificates are **actually deployed and served** across all endpoints, not merely "issued." A renewed certificate may use a **new key pair** or follow policy-specific procedures as an independent PKI decision. Certificate expiration does not imply key-material deletion or invalidate long-term archival signatures automatically.
 
-## 11. HMAC secret, token và khóa ngắn hạn
+## 11. HMAC Secrets, Tokens, and Short-Lived Keys
 
-### 11.1. HMAC webhook
+### 11.1. HMAC Webhooks
 
-Một secret HMAC chia sẻ với đối tác thường cần lịch đổi:
+An HMAC secret shared with a partner needs a coordinated rotation schedule:
 
 ```text
-Trước cutoff:
-  sender tạo HMAC bằng secret v1
-  receiver verify bằng secret v1
+Before cutoff:
+  sender generates HMAC with secret v1
+  receiver verifies with secret v1
 
-Chuyển đổi có kiểm soát:
-  sender chuyển tạo tag mới bằng secret v2
-  receiver có thể verify v1/v2 trong cửa sổ hữu hạn
-  mỗi request có keyId + timestamp + requestId
-  tất cả trường cần thiết được đưa vào MAC input
+Controlled overlap:
+  sender switches new tags to secret v2
+  receiver accepts v1/v2 within bounded overlap window
+  every request includes keyId + timestamp + requestId
+  all critical fields sit inside MAC input
 
-Sau cutoff:
-  không tạo tag mới bằng v1
-  ngừng verify v1 khi cửa sổ hợp lệ kết thúc
-  thu hồi/hủy v1 sau khi xử lý phụ thuộc
+After cutoff:
+  stop creating new tags with v1
+  stop verifying v1 once overlap window closes
+  revoke/destroy v1 after dependencies clear
 ```
 
-Khi HMAC key hết hạn, **chỉ kiểm tra thời gian của secret không đủ chống replay**. Một tag đúng từ hôm trước có thể bị gửi lại; cần kiểm tra timestamp, nonce/request ID, idempotency và quyền nghiệp vụ. Không tin `keyId` từ request nếu chưa ràng buộc partner/tenant.
+When an HMAC key expires, **checking secret validity alone does not stop replay**. Yesterday's valid tag can still be replayed unless you verify timestamps, nonces/request IDs, idempotency, and business permissions. Never trust a request `keyId` unless bound to an authenticated partner/tenant.
 
-### 11.2. Access token, refresh token và session secret
+### 11.2. Access Tokens, Refresh Tokens, and Session Secrets
 
-Các loại token có thể dùng **TTL rất khác** so với signing key:
+Tokens often carry **very different TTLs** than signing keys:
 
-- **JWT access token** có `exp` của chính token; có thể sống ngắn hơn signing key nhiều lần.
-- **Refresh token** thường có chính sách rotation/thu hồi và storage riêng.
-- **Session secret hoặc bearer token ngẫu nhiên** cần hạn, phạm vi quyền, bảo vệ khi lưu/truyền và cơ chế thu hồi.
-- **KMS data key/ephemeral session key** có thể tồn tại rất ngắn, nhưng mốc runtime và phiên bản key có thể không phù hợp đưa vào cùng job cảnh báo như KEK dài hạn.
+- **JWT access tokens** carry their own `exp`, often orders of magnitude shorter than the signing key's lifetime.
+- **Refresh tokens** maintain dedicated rotation, revocation, and storage policies.
+- **Session secrets / random bearer tokens** require lifetimes, privilege scopes, transport/storage protection, and revocation.
+- **KMS data keys / ephemeral session keys** may live very briefly, making them poor fits for long-term KEK alerting jobs.
 
-Không nên áp dụng một ngưỡng “cảnh báo trước 30 ngày” cho mọi loại key hoặc token. Inventory nên phân loại **key duration class** và độ ưu tiên dựa trên tác động.
+Never apply one blanket "30-day pre-expiry alert" to ephemeral keys and multi-year KEKs alike. Classify **key duration classes** and prioritize alerts by impact.
 
-## 12. Trường hợp dữ liệu cũ sau expiration
+## 12. Handling Legacy Data Post-Expiration
 
-### 12.1. Chứng minh dữ liệu lịch sử hợp lệ
+### 12.1. Proving Historical Data Legitimacy
 
-Giả sử một DEK hết hạn mã hóa mới tại `T`. Nếu client gửi ciphertext kèm `createdAt < T`, không được tự cho rằng đây là dữ liệu cũ. Attacker có thể tự khai timestamp trong quá khứ rồi tạo dữ liệu trái policy.
+Suppose a DEK expired for new encryption at `T`. If a client submits a ciphertext claiming `createdAt < T`, never blindly accept it as legacy data. An attacker could backdate the timestamp to bypass policy.
 
-Cần dựa vào:
+Rely instead on:
 
-- object metadata từ nguồn tin cậy do server ghi nhận;
-- key ID/algorithm/purpose và version được **xác thực** cùng envelope;
-- AEAD tag và AAD ràng buộc tenant, object ID, schema/version khi phù hợp;
-- inventory hoặc event log chống sửa về thời điểm được tạo/nhập;
-- quyền nghiệp vụ và chính sách xử lý lịch sử.
+- Server-recorded object metadata from trusted storage.
+- Key ID/algorithm/purpose and version **authenticated** with the envelope.
+- AEAD tags and AAD binding tenant, object ID, and schema/version where appropriate.
+- Tamper-resistant inventory or event logs recording creation/ingest time.
+- Business authorization and historical-processing policies.
 
-**Decrypt thành công không tự chứng minh đối tượng được tạo trước expiration**. Việc bảo đảm tính lịch sử có thể cần manifest, log đã ký và các mốc thời gian tin cậy độc lập.
+**Successful decryption alone does not prove an object predates expiration.** Historical assurance may require manifests, signed logs, and independent trusted timestamps.
 
-### 12.2. Archive và destruction
+### 12.2. Archiving and Destruction
 
-Khi khóa đã hết hạn protection cryptoperiod:
+Once a key reaches protection cryptoperiod expiration:
 
-1. Đưa key vào trạng thái **deactivated** theo policy, cấm tạo bảo vệ mới.
-2. Nếu còn ciphertext hoặc tài liệu cần xử lý, giữ **đường đọc/verify có kiểm soát** hoặc hoàn thành migration.
-3. Nếu chỉ cần xác minh chữ ký bất đối xứng, thường giữ **public key/chứng cứ** thay vì private key.
-4. Xác định **retention review** và legal hold; kiểm kê backup và cross-region replicas.
-5. Chỉ **destroy** khi phụ thuộc và nghĩa vụ được giải quyết, có phê duyệt và bằng chứng tiêu hủy.
+1. Transition the key to **deactivated** per policy, blocking new protections.
+2. If ciphertexts or records still require reading, maintain a **controlled read/verify path** or complete migration.
+3. For asymmetric signature verification alone, retain **public keys/evidence** rather than private keys.
+4. Check **retention reviews** and legal holds; inventory backups and cross-region replicas.
+5. **Destroy** only after dependencies and obligations clear, backed by approvals and destruction evidence.
 
-Một key ở trạng thái **expired** nhưng vẫn cần giải mã backup **không phải “lỗi inventory”** nếu đã có trạng thái deactivated/archived và policy đọc lịch sử hợp lệ. Lỗi là khi hệ thống **không biết vì sao còn giữ**, hoặc vẫn cho mã hóa/ký mới vượt hạn.
+An **expired** key still kept to decrypt backups is **not an "inventory bug"** when properly marked deactivated/archived under a valid historical-read policy. The bug is when **nobody knows why it remains**, or when it can still encrypt/sign new writes past cutoff.
 
-## 13. Chất lượng dữ liệu inventory và kiểm soát sai lệch
+## 13. Inventory Data Quality and Drift Controls
 
-Việc chọn timestamp chính xác là chưa đủ nếu inventory **không đáng tin hoặc không đầy đủ**.
+Accurate timestamps mean little if the inventory is **unreliable or incomplete**.
 
-### 13.1. Các sai lệch cần phát hiện
+### 13.1. Drift and Anomalies to Detect
 
-| Drift / dữ liệu bất thường | Rủi ro | Cách xử lý |
+| Drift / Anomaly | Risk | Handling |
 | --- | --- | --- |
-| Key `ACTIVE` nhưng `protectionExpiresAt < now`. | Có thể đang tạo dữ liệu mới bằng khóa hết hạn. | Chặn thao tác mới, cảnh báo owner và xác minh KMS/IAM. |
-| Không có owner hoặc policy version. | Không ai chịu trách nhiệm rotation hoặc ngoại lệ. | Đưa vào hàng đợi remediation, yêu cầu gắn owner. |
-| `createdAt` sau `activatedAt` hoặc expiry trước activation. | Metadata lỗi, phép so sánh có thể sai. | Validate và quarantine bản ghi, không tự sửa bằng suy đoán. |
-| Alias `current` trỏ sang key khác registry ghi. | Dịch vụ có thể dùng key sai hoặc audit sai. | Reconcile actual key ID và các deployment target. |
-| Provider key bị disabled nhưng registry ghi `ACTIVE`. | Outage encrypt/decrypt hoặc trạng thái không được kiểm soát. | Điều tra drift và reconcile thực tế. |
-| Certificate đã renew nhưng endpoint vẫn phục vụ cert cũ. | Sắp gián đoạn TLS dù ticket renewal hoàn thành. | Kiểm tra deployment và cert đang được trình bày thực tế. |
-| `lastReconciledAt` quá cũ. | Cảnh báo trước hạn bỏ sót key mới hoặc thay đổi state. | SLA đồng bộ và cảnh báo stale data. |
-| Khóa hết hạn nhưng không có `replacementKeyId`. | Rotation có thể chưa chuẩn bị. | Escalate, ưu tiên theo blast radius. |
-| KEK đã hết hạn mà vẫn có `Wrap` mới. | Vi phạm policy, tạo phụ thuộc mới lên key cũ. | Chặn tại KMS/proxy, kiểm tra đường bypass. |
-| Key sắp destroy nhưng dependency manifest còn objects. | Mất khả năng giải mã dữ liệu. | Hoãn hủy, rewrap/re-encrypt và restore drill. |
+| Key `ACTIVE` yet `protectionExpiresAt < now`. | New data may be created under an expired key. | Block new writes, alert owner, verify KMS/IAM. |
+| Missing owner or policy version. | Nobody accountable for rotation or exceptions. | Route to remediation queue; require owner assignment. |
+| `createdAt` after `activatedAt`, or expiry before activation. | Corrupted metadata; comparisons may fail. | Validate and quarantine record; never guess fixes. |
+| Alias `current` points elsewhere than registry records. | Services may pick wrong key or corrupt audits. | Reconcile actual key IDs and deployment targets. |
+| Provider key disabled while registry says `ACTIVE`. | Encrypt/decrypt outage or unmonitored state change. | Investigate drift and reconcile live state. |
+| Certificate renewed yet endpoint serves old cert. | Imminent TLS outage despite closed ticket. | Inspect live deployments and served certificates. |
+| Stale `lastReconciledAt`. | Expiry alerts miss new keys or state changes. | Enforce sync SLAs and stale-data alerts. |
+| Expiring key lacks `replacementKeyId`. | Unprepared rotation. | Escalate prioritized by blast radius. |
+| Expired KEK still receiving new `Wrap` calls. | Policy breach; new dependencies pile onto stale key. | Block at KMS/proxy; hunt bypass paths. |
+| Key slated for destruction while dependency manifest has objects. | Permanent decryption loss. | Halt destruction, rewrap/re-encrypt, run restore drill. |
 
-### 13.2. Cảnh báo phải phục vụ hành động
+### 13.2. Alerts Must Drive Action
 
-Một cảnh báo hữu ích nên nêu **key ID/version, purpose, owner, expiration, time remaining, service sử dụng, mức ảnh hưởng, trạng thái khóa thay thế và việc cần làm**. Không đưa secret hay DEK/plaintext vào email, ticket hoặc telemetry.
+Actionable alerts include **key ID/version, purpose, owner, expiration, time remaining, consuming services, impact tier, replacement status, and next steps**. Never include secrets, DEKs, or plaintext in emails, tickets, or telemetry.
 
-Chẳng hạn:
+For example:
 
 ```text
 Alert: KEY_EXPIRATION_WITHOUT_REPLACEMENT
@@ -580,132 +580,132 @@ Action: Create/activate replacement KEK, move new wraps,
         validate historical unwrap, plan rewrap.
 ```
 
-Số lượng trong ví dụ là **giả lập**, không phản ánh hệ thống thực.
+Counts above are **fictitious examples**, not live system metrics.
 
-## 14. Quyền, kiểm toán và an ninh vận hành
+## 14. Permissions, Auditing, and Operational Security
 
-### 14.1. Ai có quyền thay expiration time?
+### 14.1. Who Can Change Expiration Time?
 
-Thay đổi thời hạn sử dụng khóa là **thao tác bảo mật có tác động lớn**. Nếu workload có thể tự đẩy `protectionExpiresAt` từ ngày mai sang năm sau, chính sách cryptoperiod coi như bị vô hiệu hóa.
+Altering key expiration is a **high-impact security action**. If a workload can push its own `protectionExpiresAt` from tomorrow to next year, cryptoperiod policy collapses.
 
-Một phân tách vai trò:
+Sample separation of roles:
 
-| Vai trò | Quyền phù hợp | Không cấp mặc định |
+| Role | Appropriate Permissions | Denied by Default |
 | --- | --- | --- |
-| **Key owner** | Đề xuất cryptoperiod/rotation theo use case. | Tự gia hạn không qua phê duyệt. |
-| **Security policy approver** | Duyệt thay đổi hạn, ngoại lệ và risk acceptance. | Đọc plaintext secret nếu không cần. |
-| **Key administrator** | Thực thi state/key policy theo change đã duyệt. | Ký giao dịch nghiệp vụ tùy ý. |
-| **Writer/Signer workload** | Dùng key hiện hành đúng purpose/tenant. | Sửa metadata expiry, policy hay hủy key. |
-| **Reader/Verifier workload** | Xử lý dữ liệu lịch sử trong phạm vi cho phép. | Vượt quyền để tạo bảo vệ mới bằng key expired. |
-| **Auditor** | Xem biến động key inventory, log, rotation status. | Xuất private key hoặc cấp lại quyền. |
+| **Key owner** | Propose cryptoperiod/rotation per use case. | Self-extending expiry without approval. |
+| **Security policy approver** | Approve expiry updates, exceptions, risk acceptance. | Reading plaintext secrets unless required. |
+| **Key administrator** | Apply approved state/key-policy changes. | Arbitrary business-transaction signing. |
+| **Writer/Signer workload** | Use active keys per purpose/tenant. | Editing expiry metadata, policies, or deleting keys. |
+| **Reader/Verifier workload** | Process historical data within authorized scope. | Bypassing blocks to protect new writes with expired keys. |
+| **Auditor** | Inspect inventory changes, logs, rotation status. | Exporting private keys or modifying grants. |
 
-Cần audit những sự kiện:
+Audit events to capture:
 
-- `KEY_EXPIRATION_SET` / `KEY_EXPIRATION_CHANGED`, mốc trước/sau, người yêu cầu và người duyệt;
+- `KEY_EXPIRATION_SET` / `KEY_EXPIRATION_CHANGED` with before/after times, requester, and approver;
 - `KEY_ROTATION_STARTED`, `KEY_ACTIVATED`, `KEY_DEACTIVATED`, `KEY_DESTROY_SCHEDULED`;
-- các request `Sign/Encrypt/Wrap` đến key đã hết hạn (cả bị chặn và trường hợp bypass được phát hiện);
-- `Decrypt/Unwrap/Verify` lịch sử bất thường sau expiry;
-- thay đổi IAM, alias, key policy, certificate/JWKS distribution và nguồn đồng bộ inventory.
+- `Sign/Encrypt/Wrap` attempts against expired keys (both denied calls and detected bypasses);
+- Anomalous historical `Decrypt/Unwrap/Verify` post-expiry;
+- Changes to IAM, aliases, key policies, certificate/JWKS distribution, and inventory sync sources.
 
-Không log **private key, HMAC secret, DEK rõ, seed, plaintext nhạy cảm hoặc bearer token**. Một key ID hoặc metadata có thể không bí mật nhưng vẫn cần được bảo vệ về tính toàn vẹn và phân quyền.
+Never log **private keys, HMAC secrets, plaintext DEKs, seeds, sensitive plaintext, or bearer tokens**. Key IDs and metadata may be non-secret yet still require integrity protection and access control.
 
-### 14.2. Gia hạn ngoại lệ (*expiry extension*)
+### 14.2. Expiry Extensions
 
-Đôi khi hệ thống chưa kịp rotation và muốn kéo dài `protectionExpiresAt`. Đây **không phải thao tác miễn phí**: cần đánh giá lý do, rủi ro thuật toán, số lượng dữ liệu bị ảnh hưởng, hệ thống chưa cập nhật, thời hạn ngắn nhất có thể và người phê duyệt có thẩm quyền.
+Sometimes teams miss a rotation deadline and request extending `protectionExpiresAt`. This is **never a free operation**: evaluate justification, algorithm risk, impacted data volume, unpatched systems, shortest viable window, and authoritative approvers.
 
-Một quy trình phù hợp:
+Proper workflow:
 
-1. Tạo change request ghi lý do và tác động.
-2. Kiểm tra khóa có dấu hiệu compromised không; nếu nghi lộ, **không dùng extension thay incident response**.
-3. Duyệt ngoại lệ có thời hạn cố định, lưu policy version và audit.
-4. Bảo đảm tất cả enforcement points nhận policy mới một cách nhất quán.
-5. Theo dõi hạn mới, escalation và kế hoạch rotation thật.
-6. Không lặp vô hạn ngoại lệ để thay thế chương trình quản lý khóa.
+1. Submit a change request detailing rationale and impact.
+2. Check for compromise indicators; if suspected, **never substitute an extension for incident response**.
+3. Approve a strictly time-bound exception with versioned policy and audit trail.
+4. Ensure all enforcement points receive the updated policy consistently.
+5. Track the new deadline, escalations, and real rotation delivery.
+6. Never chain endless extensions as a substitute for key management.
 
-**Không chỉnh trực tiếp timestamp trong database** chỉ để tắt cảnh báo mà không thay đổi thiết kế/kiểm soát vận hành.
+**Never edit timestamps directly in the database** just to silence alerts without architectural/operational controls.
 
-## 15. Tình huống tích hợp: hệ thống lưu hóa đơn, phát token và webhook
+## 15. Integrated Scenario: Invoicing, Token Issuance, and Webhooks
 
-Một hệ thống Java có ba luồng bảo vệ:
+A Java platform runs three protection flows:
 
-**Luồng A — hóa đơn mã hóa:** tạo DEK AES-GCM, bọc bằng KEK của KMS. Inventory theo dõi hạn KEK cho `Wrap` mới và hạn DEK cho `Encrypt` mới, cùng dependencies ciphertext và backup. Khi KEK gần hết hạn, tạo KEK mới và chuyển writer; dữ liệu lịch sử được rewrap khi phù hợp, rồi mới xét hủy KEK cũ.
+**Flow A — Encrypted invoices:** generates AES-GCM DEKs wrapped under KMS KEKs. Inventory tracks KEK expiry for new `Wrap` and DEK expiry for new `Encrypt`, plus ciphertext and backup dependencies. When a KEK nears expiry, a new KEK is provisioned and writers switch; historical records rewrap appropriately before considering old KEK destruction.
 
-**Luồng B — JWT:** tạo cặp khóa ký trong KMS/HSM. Inventory theo dõi `signing.protectionExpiresAt`, còn `exp` là của từng JWT. Signer chuyển sang key mới sau khi public key đã được phát hành qua JWKS đáng tin. Verifier kiểm tra chữ ký cũ theo TTL, cache và policy, không giữ private signing key lâu chỉ vì còn token lịch sử.
+**Flow B — JWTs:** creates signing key pairs in KMS/HSM. Inventory tracks `signing.protectionExpiresAt`, while `exp` belongs to each JWT. The signer cuts over after public keys publish via trusted JWKS. Verifiers validate older tokens per TTL, caching, and policy without retaining private signing keys long-term merely for historical tokens.
 
-**Luồng C — webhook:** dùng HMAC-SHA256 secret theo partner. Khi key gần hết hạn, phối hợp rollout; sender chỉ MAC mới bằng secret mới, receiver có thể giữ key cũ trong cửa sổ overlap ngắn và thực thi chống replay.
+**Flow C — Webhooks:** uses per-partner HMAC-SHA256 secrets. Approaching expiry, teams coordinate cutover; senders generate new tags solely with the new secret, while receivers honor old keys briefly inside an anti-replay overlap window.
 
 ```text
-Key inventory mỗi ngày:
-  - Reconcile key actual IDs, states, policy timestamps.
-  - Tính cảnh báo theo purpose, SLA và owner.
-  - Xác định những key đã hết hạn nhưng còn tạo protection mới.
-  - Theo dõi migration/rewrap và dependencies.
-  - Chứng minh recovery path trước khi hủy key cũ.
+Daily Key Inventory Tasks:
+  - Reconcile actual key IDs, states, and policy timestamps.
+  - Compute alerts per purpose, SLA, and owner.
+  - Spot expired keys still creating new protections.
+  - Track migration/rewrap progress and dependencies.
+  - Verify recovery paths before destroying old keys.
 
-Không làm:
-  - Tắt KMS key hàng loạt khi thấy expiresAt trong database.
-  - Xóa public verification key ngay khi hết hạn ký.
-  - Tin một token có exp dài hơn để kéo dài signing key cryptoperiod.
-  - Gửi raw key để đội vận hành "gia hạn" thủ công.
+Do NOT:
+  - Bulk-disable KMS keys upon seeing database expiresAt.
+  - Pull public verification keys the instant signing expires.
+  - Let a token's longer exp extend the signing key's cryptoperiod.
+  - Send raw keys around for operators to "extend" manually.
 ```
 
-Nếu KMS đang lỗi vào đúng thời điểm rotation, hệ thống cần biết chính sách **fail closed**, cơ chế dự phòng và đường xử lý dữ liệu cũ. Không tự tạo một KEK không quản lý được, đổi thuật toán yếu hơn hoặc kéo dài hạn một cách ngầm định để vượt qua sự cố.
+If the KMS suffers an outage right at rotation, the system must have clear **fail-closed** policies, resilience plans, and legacy-read handling. Never spin up an unmanaged KEK, downgrade algorithms, or silently extend lifetimes to work around outages.
 
-## 16. Các lỗi thường gặp
+## 16. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách phòng tránh |
+| Mistake | Consequence | Prevention |
 | --- | --- | --- |
-| Một trường `expiresAt` chung cho certificate, token và key material. | Thay nhầm quyền sử dụng, gây outage hoặc mở rộng trust. | Tách các mốc theo đối tượng/purpose. |
-| Coi `expiresAt` = `destroyAt`. | Mất khả năng đọc ciphertext/backup hoặc mất evidence lịch sử. | Kiểm kê phụ thuộc, retention và phê duyệt hủy riêng. |
-| Coi expiry trong registry tự chặn KMS. | Service có quyền vẫn ký/mã hóa mới bằng key cũ. | Enforce tại KMS/IAM/proxy và kiểm tra telemetry. |
-| Dùng `DisableKey` để chặn encryption mới mà quên decrypt cũ. | Outage đọc dữ liệu lịch sử. | Xác định provider behavior, tách read/write policy. |
-| Lưu ngày không timezone, ví dụ `2026-12-01` rồi mỗi node tự hiểu. | Hết hạn sớm/muộn không nhất quán. | UTC `Instant`, quy tắc biên và chuyển đổi timezone rõ ràng. |
-| Cho phép `now == expiresAt` vẫn ký mới. | Vi phạm cryptoperiod tại đúng cutoff. | Dùng `now < expiresAt` với khoảng nửa mở. |
-| Gia hạn để tắt cảnh báo mà không approval/audit. | Mất kiểm soát vòng đời khóa. | Change approval, policy version, expiry mới và deadline rotation. |
-| Lấy `createdAt` do client khai để cho decrypt lịch sử. | Backdating, bypass policy. | Metadata được xác thực và nguồn thời gian đáng tin. |
-| Chỉ theo dõi alias `current`, không lưu actual key ID. | Không tìm được khóa phù hợp cho ciphertext/chữ ký cũ. | Lưu version, key ID thực và reference trong envelope. |
-| Xóa public key/JWKS ngay khi private key hết hạn ký. | Token còn hợp lệ không xác minh được. | Publish-before-use, verification overlap có giới hạn. |
-| HMAC cũ còn verify nhưng không chống replay. | Kẻ tấn công phát lại tag hợp lệ. | Timestamp, nonce/request ID được MAC bảo vệ và idempotency. |
-| Đổi KEK bằng rewrap rồi cho rằng DEK đã lộ trở lại an toàn. | Attacker vẫn có thể đọc dữ liệu với DEK đã biết. | Incident response và re-encrypt bằng DEK mới khi cần. |
-| Không theo dõi backup/cold storage khi xác định thời điểm hủy. | Mất khả năng khôi phục trong DR. | Dependency manifest và restore drill. |
-| Cảnh báo gần hạn không có owner, escalation hoặc replacement. | Ticket tồn đọng đến lúc hệ thống lỗi. | Owner, SLA, runbook và escalation rõ. |
-| Inventory stale nhưng job báo “không có key sắp hết hạn”. | Bỏ sót key mới hoặc policy thay đổi. | Reconciliation SLA, cảnh báo stale metadata. |
-| Coi HSM/KMS tự giải quyết mọi lỗi vòng đời. | Workload có quyền vẫn có thể lạm dụng khóa. | IAM tối thiểu, policy nghiệp vụ, audit và giám sát. |
+| Sharing one `expiresAt` field for certs, tokens, and key material. | Wrong access cutoffs causing outages or over-broad trust. | Separate milestones per object and purpose. |
+| Treating `expiresAt` = `destroyAt`. | Loss of ciphertext/backup readability or historical evidence. | Dependency inventory, retention checks, separate destruction approval. |
+| Assuming registry expiry blocks KMS automatically. | Authorized services keep signing/encrypting with expired keys. | Enforce at KMS/IAM/proxy and monitor telemetry. |
+| Calling `DisableKey` to block new encryption without handling legacy reads. | Historical data outage. | Verify provider behavior; separate read/write policies. |
+| Saving timezone-less dates like `2026-12-01` for nodes to interpret. | Inconsistent early/late expirations. | UTC `Instant`, clear boundary rules, explicit timezone conversions. |
+| Allowing `now == expiresAt` for new signatures. | Violates cryptoperiod on boundary. | Enforce `now < expiresAt` half-open intervals. |
+| Extending expiry without approval/audit just to silence alerts. | Loss of lifecycle governance. | Change approvals, versioned policy, new expiry, rotation SLA. |
+| Trusting client-supplied `createdAt` to allow historical decryption. | Backdating and policy bypass. | Server-authenticated metadata and trusted clocks. |
+| Tracking only `current` alias without actual key IDs. | Cannot locate keys for old ciphertexts/signatures. | Persist versions, actual key IDs, and references in envelopes. |
+| Deleting JWKS public keys right when signing expires. | Valid unexpired tokens fail verification. | Publish-before-use and bounded verification overlap. |
+| Letting old HMAC keys verify without replay checks. | Attackers replay valid captured tags. | MAC-protected timestamps, nonces/request IDs, idempotency. |
+| Rotating KEK via rewrap and assuming leaked DEKs are safe. | Attacker still decrypts data with captured DEK. | Incident response and DEK replacement/re-encryption as needed. |
+| Ignoring backups/cold storage when scheduling destruction. | DR restore failures. | Dependency manifests and restore drills. |
+| Expiring-key alerts lacking owner, escalation, or replacement. | Tickets stagnate until production breaks. | Clear owners, SLAs, runbooks, and escalations. |
+| Stale inventory reporting "no expiring keys." | Misses new keys or policy changes. | Reconciliation SLAs and stale-metadata alerts. |
+| Assuming HSM/KMS solves all lifecycle flaws automatically. | Over-privileged workloads still abuse keys. | Least-privilege IAM, business policies, audits, and monitoring. |
 
-## 17. Checklist khi thiết kế expiration time trong key inventory
+## 17. Checklist for Designing Expiration Time in Key Inventory
 
-1. **Định nghĩa:** `expiresAt` áp dụng cho protection cryptoperiod nào, có tách `processingUntil` và `destroyAt` không?
-2. **Loại khóa:** chính sách expiry đã phù hợp AES DEK, KEK, HMAC, signing, recipient/KEM và session keys?
-3. **Thời gian:** UTC `Instant`, khoảng `[activeFrom, expiresAt)`, nguồn đồng hồ và drift đã được quy định?
-4. **Inventory:** có key ID/version thực, owner, purpose, provider ref, algorithm, tenant, state và metadata source?
-5. **Nguồn sự thật:** policy expiry và provider state có được reconcile, phát hiện drift và stale data?
-6. **Cảnh báo:** có lead time theo key class, người chịu trách nhiệm, escalation, chống duplicate và tình trạng replacement?
-7. **Rotation:** khóa thay thế được tạo, public key/certificate được công bố trước khi dùng, writers đã chuyển?
-8. **Enforcement:** tất cả đường tạo protection mới đều kiểm tra expiry tại đúng điểm thực thi, không còn bypass/cache stale?
-9. **Lịch sử:** có thể decrypt/unwrap/verify dữ liệu cũ trong phạm vi đúng quyền và chống replay/backdating?
-10. **DEK/KEK:** có phân biệt rewrap với re-encrypt và kiểm kê ciphertext/backup trước khi hủy?
-11. **IAM:** ai được sửa expiry, approve extension, rotate/disable/destroy key? Có separation of duties?
-12. **Audit:** ghi actor, old/new expiry, policy version, decision, result và request ID mà không lộ secret?
-13. **Sự cố:** khi key compromised, có runbook riêng thay vì chỉ chờ expiry?
-14. **Khôi phục:** đã thử restore từ backup và verify chữ ký/token trong giai đoạn overlap?
-15. **Tiêu hủy:** chỉ hủy sau retention/legal hold và dependency review có phê duyệt?
+1. **Definition:** Does `expiresAt` clearly target protection cryptoperiod, separate from `processingUntil` and `destroyAt`?
+2. **Key types:** Are expiry rules tailored for AES DEKs, KEKs, HMAC, signing, recipient/KEM, and session keys?
+3. **Time handling:** Are UTC `Instant`, `[activeFrom, expiresAt)` bounds, trusted clocks, and drift rules specified?
+4. **Inventory:** Are actual key IDs/versions, owners, purposes, provider refs, algorithms, tenants, states, and metadata sources present?
+5. **Source of truth:** Are policy expiry and provider state reconciled, catching drift and stale records?
+6. **Alerting:** Do alerts include key-class lead times, owners, escalation, deduplication, and replacement readiness?
+7. **Rotation:** Are replacements staged, public keys/certs published before use, and writers cut over cleanly?
+8. **Enforcement:** Do all new-protection paths check expiry at execution without stale-cache bypasses?
+9. **Historical access:** Can legacy data decrypt/unwrap/verify properly while blocking replay and backdating?
+10. **DEK/KEK:** Are rewrap vs. re-encrypt separated, and ciphertexts/backups inventoried before destruction?
+11. **IAM:** Who can edit expiry, approve extensions, or rotate/disable/destroy keys? Is separation of duties enforced?
+12. **Audit:** Are actor, old/new expiry, policy version, decision, outcome, and request ID logged without secrets?
+13. **Incidents:** Do compromised keys trigger incident runbooks instead of waiting for expiry?
+14. **Recovery:** Are backup restores and overlap-period signature/token verifications tested?
+15. **Destruction:** Does deletion wait for retention/legal hold clearance and approved dependency reviews?
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-Check Questions
 
-1. `protectionExpiresAt` trong key inventory là gì? Vì sao nó không đồng nghĩa với `destroyedAt`?
-2. Phân biệt `rotationDueAt`, `deactivatedAt`, `processingUntil` và `certificateNotAfter`.
-3. Nếu `expiresAt = 2026-12-01T00:00:00Z`, một request `Sign` đúng mốc đó có còn được phép không, khi dùng khoảng nửa mở?
-4. Vì sao một private signing key đã hết hạn ký có thể bị hủy trong khi public verification key cần giữ lại?
-5. Một JWT có `exp` năm sau nhưng signing key hết hạn hôm nay. Hai thời hạn đó tương tác thế nào, và ai chịu trách nhiệm chặn việc ký token mới?
-6. Khi KEK hết hạn bọc khóa mới, vì sao không nên tự động `DisableKey` nếu backup vẫn chứa wrapped DEK dưới KEK đó?
-7. Nếu inventory báo `ACTIVE` và `protectionExpiresAt` đã qua, nhưng KMS còn trả kết quả `Sign` thành công, đây là vấn đề gì?
-8. Khi client tự khai `createdAt` trước expiry, có đủ để cấp phép decrypt dữ liệu lịch sử không? Cần bằng chứng nào?
-9. Vì sao không nên áp dụng một cảnh báo “30 ngày trước hạn” cho ephemeral session key và KEK dài hạn giống nhau?
-10. Trong Java 17, vì sao `Instant.now().isBefore(expiresAt)` khác với phép so sánh ngày dạng chuỗi và timezone cục bộ?
-11. Cách xử lý khi rotation gần hạn nhưng `replacementKeyId` chưa tồn tại là gì? Ai phải nhận cảnh báo/escalation?
-12. Khi HMAC secret cũ chỉ còn dùng để verify, những cơ chế nào cần thêm để tránh request cũ bị replay?
-13. Sau khi KEK bị lộ, chỉ rewrap các DEK sang KEK mới đã đủ khôi phục bảo mật dữ liệu không?
-14. Những thông tin nào inventory cần lưu để chứng minh một key đã hết hạn tạo bảo vệ mới nhưng vẫn có quyền xử lý dữ liệu lịch sử?
-15. Vì sao nên audit cả việc **gia hạn expiry** chứ không chỉ audit thao tác `Sign`/`Encrypt`?
+1. What is `protectionExpiresAt` in a key inventory, and why isn't it equivalent to `destroyedAt`?
+2. Distinguish `rotationDueAt`, `deactivatedAt`, `processingUntil`, and `certificateNotAfter`.
+3. If `expiresAt = 2026-12-01T00:00:00Z`, is a `Sign` request at that exact instant permitted under a half-open interval?
+4. Why might an expired private signing key be destroyed while its public verification key is kept?
+5. A JWT has `exp` next year while the signing key expires today. How do those limits interact, and who must block signing new tokens?
+6. When a KEK expires for wrapping new keys, why shouldn't you automatically call `DisableKey` if backups still contain DEKs wrapped under it?
+7. If inventory shows `ACTIVE` and `protectionExpiresAt` in the past, yet KMS still returns `Sign` success, what kind of issue is this?
+8. If a client claims `createdAt` predates expiry, is that enough to allow historical decryption? What evidence is needed?
+9. Why shouldn't an identical "30 days before expiry" alert apply to both ephemeral session keys and long-term KEKs?
+10. In Java 17, why does `Instant.now().isBefore(expiresAt)` beat string date comparisons or local timezones?
+11. What should happen when rotation nears cutoff yet `replacementKeyId` does not exist? Who gets alerted/escalated?
+12. When an old HMAC secret remains open for verification only, what controls prevent replaying old requests?
+13. After a KEK compromise, is rewrapping DEKs under a new KEK enough to restore data confidentiality?
+14. What inventory metadata proves a key expired for new protections yet remains authorized to process legacy data?
+15. Why audit **expiry extensions** in addition to auditing `Sign`/`Encrypt` calls?
 
-**Ghi nhớ:** **expiration time trong key inventory là một mốc điều khiển quyền sử dụng khóa, không phải lệnh tự động xóa khóa**. Hệ thống an toàn phải định nghĩa rõ hạn cho **tạo bảo vệ mới**, tách biệt với hạn xử lý dữ liệu cũ và thời điểm tiêu hủy; lưu key ID, purpose, owner, nguồn thời gian và metadata đáng tin, cảnh báo trước hạn, thực thi IAM/KMS đúng chỗ, kiểm toán mọi ngoại lệ và đảm bảo dữ liệu/chữ ký lịch sử vẫn được xử lý hợp lệ theo vòng đời khóa.
+**Takeaway:** **Expiration time in a key inventory is a control boundary on key usage permissions, not an automated deletion command.** Secure systems separate cutoffs for **creating new protections** from legacy-data processing windows and destruction schedules; record trusted key IDs, purposes, owners, time sources, and metadata; alert ahead of expiry; enforce limits at IAM/KMS; audit exceptions; and keep historical data and signatures cleanly processable across the key lifecycle.

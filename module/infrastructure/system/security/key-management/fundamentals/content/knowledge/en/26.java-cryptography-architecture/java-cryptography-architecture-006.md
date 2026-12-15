@@ -1,73 +1,73 @@
-# Cipher trong Java Cryptography Architecture
+# Cipher in the Java Cryptography Architecture
 
-**Cipher** là lớp engine trong Java Cryptography Architecture (JCA) dùng để mã hóa và giải mã dữ liệu. Ứng dụng yêu cầu một transformation, cung cấp khóa cùng tham số cần thiết, rồi đưa dữ liệu qua các phương thức của Cipher. Việc thực thi thuật toán được giao cho provider phù hợp. Nhờ cơ chế này, mã ứng dụng có thể làm việc với AES, RSA hoặc thuật toán được provider hỗ trợ thông qua một API thống nhất.
+**Cipher** is the engine class in the Java Cryptography Architecture (JCA) used to encrypt and decrypt data. An application requests a transformation, supplies a key along with any required parameters, and passes data through the Cipher methods. Algorithm execution is delegated to a suitable provider. Through this mechanism, application code can work with AES, RSA, or provider-supported algorithms through a unified API.
 
-Cipher là thành phần trực tiếp biến khóa mật mã thành thao tác bảo vệ dữ liệu. Vì vậy, sử dụng đúng API vẫn chưa đủ: ứng dụng phải chọn transformation an toàn, quản lý nonce/IV chính xác, xác thực dữ liệu khi cần, bảo vệ khóa và xử lý lỗi mà không làm lộ thông tin. Một lỗi nhỏ như tái sử dụng nonce của GCM với cùng khóa có thể làm suy yếu nghiêm trọng tính bảo mật.
+Cipher is the component that directly turns cryptographic keys into data protection operations. Consequently, using the API correctly is not enough: the application must select a secure transformation, manage nonces/IVs accurately, authenticate data when required, protect keys, and handle errors without leaking information. A small mistake—such as reusing a GCM nonce with the same key—can severely compromise security.
 
-## 1. Cipher nằm ở đâu trong JCA?
+## 1. Where Does Cipher Fit in JCA?
 
-JCA cung cấp các API mật mã ở mức cao và cơ chế provider để triển khai thuật toán. Các lớp engine như **Cipher**, **MessageDigest**, **Signature**, **Mac**, **KeyFactory** và **KeyAgreement** đại diện cho những loại thao tác khác nhau. Cipher tập trung vào mã hóa và giải mã; nó không thay thế chữ ký số, hàm băm hay mã xác thực thông điệp.
+JCA provides high-level cryptographic APIs and a provider mechanism for algorithm implementations. Engine classes such as **Cipher**, **MessageDigest**, **Signature**, **Mac**, **KeyFactory**, and **KeyAgreement** represent distinct categories of operations. Cipher focuses on encryption and decryption; it does not replace digital signatures, hash functions, or message authentication codes.
 
-Khi ứng dụng gọi **Cipher.getInstance(...)**, JCA tìm một provider có thể đáp ứng transformation được yêu cầu. Provider có thể là provider mặc định của JDK hoặc provider bổ sung từ bên thứ ba, thiết bị phần cứng hay HSM. Provider quyết định phần triển khai thuật toán và một số khả năng cụ thể như định dạng khóa, tham số, chế độ mã hóa và giới hạn kích thước.
+When an application calls **Cipher.getInstance(...)**, JCA searches for a provider capable of fulfilling the requested transformation. The provider may be a built-in JDK provider or an additional third-party, hardware device, or HSM provider. The provider determines the algorithm implementation and specific capabilities such as key formats, parameters, modes, and size limits.
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| Cipher | API engine để mã hóa và giải mã dữ liệu. |
-| Transformation | Mô tả thuật toán, chế độ hoạt động và padding được yêu cầu. |
-| Key | Bí mật hoặc khóa riêng/công khai được thuật toán sử dụng. |
-| AlgorithmParameterSpec | Mang tham số như IV, nonce, độ dài thẻ xác thực hoặc tham số OAEP. |
-| Provider | Cung cấp phần triển khai mật mã cho API JCA. |
-| SecureRandom | Sinh dữ liệu ngẫu nhiên mật mã, ví dụ khóa và IV/nonce ngẫu nhiên. |
+| Cipher | Engine API for encrypting and decrypting data. |
+| Transformation | Describes the requested algorithm, mode of operation, and padding. |
+| Key | Secret or private/public key used by the algorithm. |
+| AlgorithmParameterSpec | Carries parameters such as IV, nonce, authentication tag length, or OAEP parameters. |
+| Provider | Supplies the cryptographic implementation for the JCA API. |
+| SecureRandom | Generates cryptographic random data, such as keys and random IVs/nonces. |
 
-Ứng dụng nên chọn transformation rõ ràng và kiểm thử trên đúng JDK/provider của môi trường triển khai. Không nên dựa vào một transformation mơ hồ hoặc mặc định không được tài liệu hóa.
+Applications should specify an explicit transformation and test on the exact JDK/provider of the deployment environment. Do not rely on ambiguous transformations or undocumented defaults.
 
-## 2. Transformation: thuật toán, mode và padding
+## 2. Transformation: Algorithm, Mode, and Padding
 
-Transformation thường có dạng:
+A transformation typically has the form:
 
 ~~~text
 algorithm/mode/padding
 ~~~
 
-Ba thành phần mô tả cách Cipher xử lý dữ liệu:
+These three components describe how Cipher processes data:
 
-- **Algorithm** là thuật toán mật mã, ví dụ AES hoặc RSA.
-- **Mode** là chế độ vận hành của thuật toán khối, ví dụ GCM, CBC hoặc CTR. Một số thuật toán như RSA có cách biểu diễn transformation riêng.
-- **Padding** xác định cách xử lý dữ liệu khi độ dài đầu vào không khớp yêu cầu của thuật toán/chế độ. Với GCM và CTR, transformation thường dùng NoPadding; CBC thường dùng một cơ chế padding như PKCS5Padding.
+- **Algorithm** is the cryptographic algorithm, such as AES or RSA.
+- **Mode** is the block cipher mode of operation, such as GCM, CBC, or CTR. Some algorithms like RSA have distinct transformation conventions.
+- **Padding** specifies how data is handled when input length does not match algorithm/mode requirements. For GCM and CTR, transformations typically use NoPadding; CBC typically uses a padding scheme such as PKCS5Padding.
 
-Ví dụ:
+Examples:
 
-| Transformation | Ý nghĩa và lưu ý |
+| Transformation | Meaning and Notes |
 |---|---|
-| AES/GCM/NoPadding | Mã hóa đối xứng có xác thực (AEAD); cung cấp bí mật và kiểm tra toàn vẹn/xác thực. |
-| AES/CBC/PKCS5Padding | Mã hóa khối theo CBC; tự nó không xác thực dữ liệu, cần thiết kế MAC đúng cách nếu phải bảo vệ tính toàn vẹn. |
-| AES/CTR/NoPadding | Chế độ dòng dựa trên bộ đếm; không tự xác thực dữ liệu và không được tái sử dụng tổ hợp khóa/nonce. |
-| RSA/ECB/OAEPWithSHA-256AndMGF1Padding | Mã hóa bất đối xứng theo RSA-OAEP; tên ECB trong transformation RSA không có nghĩa là dùng chế độ ECB của AES. RSA chỉ phù hợp với dữ liệu nhỏ như khóa phiên. |
+| AES/GCM/NoPadding | Authenticated symmetric encryption (AEAD); provides confidentiality and integrity/authentication checks. |
+| AES/CBC/PKCS5Padding | Block encryption using CBC; does not inherently authenticate data, requiring properly designed MAC protection if integrity is needed. |
+| AES/CTR/NoPadding | Counter-based stream mode; does not inherently authenticate data and must never reuse a key/nonce pair. |
+| RSA/ECB/OAEPWithSHA-256AndMGF1Padding | Asymmetric encryption using RSA-OAEP; "ECB" in RSA transformations does not mean AES ECB mode. RSA is suitable only for small data such as session keys. |
 
-Không sử dụng **AES/ECB** để bảo vệ dữ liệu ứng dụng. ECB mã hóa từng khối độc lập nên các khối bản rõ giống nhau tạo ra khối mã giống nhau, làm lộ cấu trúc dữ liệu. Với ứng dụng mới, lựa chọn phổ biến là AES-GCM khi cần mã hóa đối xứng có xác thực.
+Do not use **AES/ECB** to protect application data. ECB encrypts each block independently, causing identical plaintext blocks to yield identical ciphertext blocks and leaking data patterns. For new applications, AES-GCM is a common choice when authenticated symmetric encryption is needed.
 
-Transformation chỉ mô tả thuật toán và cách vận hành. Nó không tự quy định nguồn gốc khóa, cách phân phối khóa, cách lưu nonce, định dạng dữ liệu đầu ra hay chính sách xoay vòng. Những phần đó phải được thiết kế trong giao thức và hệ thống quản lý khóa.
+A transformation only describes the algorithm and how it operates. It does not dictate key provenance, key distribution, nonce storage, output formatting, or rotation policy. Those parts must be designed within the protocol and key management system.
 
-## 3. Vòng đời một đối tượng Cipher
+## 3. Lifecycle of a Cipher Object
 
-Cipher là đối tượng có trạng thái. Một quy trình thông thường gồm:
+Cipher is a stateful object. A typical workflow includes:
 
-1. Lấy instance bằng transformation cụ thể.
-2. Khởi tạo bằng chế độ thao tác, khóa và tham số.
-3. Đưa dữ liệu vào bằng một hoặc nhiều lần gọi update.
-4. Gọi doFinal để hoàn tất thao tác và lấy dữ liệu còn lại.
-5. Nếu cần xử lý dữ liệu khác, khởi tạo lại Cipher bằng init.
+1. Obtain an instance with a specific transformation.
+2. Initialize with the operation mode, key, and parameters.
+3. Feed data using one or more update calls.
+4. Call doFinal to complete the operation and retrieve remaining output.
+5. Reinitialize Cipher with init before processing separate data.
 
-Các hằng số chế độ thường dùng:
+Common mode constants:
 
-| Hằng số | Mục đích |
+| Constant | Purpose |
 |---|---|
-| ENCRYPT_MODE | Mã hóa dữ liệu. |
-| DECRYPT_MODE | Giải mã dữ liệu. |
-| WRAP_MODE | Đóng gói một khóa để truyền hoặc lưu theo cơ chế wrapping. |
-| UNWRAP_MODE | Mở gói khóa đã được wrapping. |
+| ENCRYPT_MODE | Encrypt data. |
+| DECRYPT_MODE | Decrypt data. |
+| WRAP_MODE | Wrap a key for transmission or storage under a wrapping mechanism. |
+| UNWRAP_MODE | Unwrap a previously wrapped key. |
 
-Ví dụ khởi tạo và sử dụng:
+Initialization and usage example:
 
 ~~~java
 Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
@@ -75,23 +75,23 @@ cipher.init(Cipher.ENCRYPT_MODE, key, gcmParameterSpec);
 byte[] ciphertext = cipher.doFinal(plaintext);
 ~~~
 
-Với chế độ AEAD như GCM, dữ liệu chỉ được xem là hợp lệ sau khi xác thực thành công tại doFinal khi giải mã. Nếu thẻ xác thực sai, provider ném ngoại lệ, thường là **AEADBadTagException**. Ứng dụng phải loại bỏ bản rõ chưa được xác thực và không được tiếp tục xử lý nó.
+With AEAD modes like GCM, data is considered valid only after authentication succeeds during doFinal on decryption. If the authentication tag fails, the provider throws an exception, typically **AEADBadTagException**. The application must discard unverified plaintext and never process it further.
 
-Không chia sẻ một đối tượng Cipher đang hoạt động giữa nhiều luồng. Cipher giữ trạng thái nội bộ và các lần gọi update/doFinal thuộc về một phiên thao tác. Hãy tạo hoặc khởi tạo đối tượng riêng cho mỗi thao tác, hoặc quản lý vòng đời đối tượng theo cách bảo đảm không có truy cập đồng thời.
+Do not share an active Cipher instance across multiple threads. Cipher holds internal state, and update/doFinal calls belong to a single operational session. Instantiate or initialize a dedicated object per operation, or manage object lifecycle to guarantee no concurrent access.
 
-## 4. Mã hóa đối xứng với AES-GCM
+## 4. Symmetric Encryption with AES-GCM
 
-AES là thuật toán mã hóa đối xứng: cùng một khóa bí mật được dùng cho mã hóa và giải mã. GCM (Galois/Counter Mode) là chế độ AEAD, cung cấp:
+AES is a symmetric encryption algorithm: the same secret key is used for encryption and decryption. GCM (Galois/Counter Mode) is an AEAD mode providing:
 
-- **Confidentiality**: che giấu nội dung bản rõ.
-- **Integrity**: phát hiện dữ liệu bị sửa đổi.
-- **Authentication**: xác minh dữ liệu mã hóa và dữ liệu phụ trợ được xác thực.
+- **Confidentiality:** conceals plaintext contents.
+- **Integrity:** detects modified data.
+- **Authentication:** verifies encrypted data and authenticated associated data.
 
-GCM sử dụng nonce (còn thường được gọi là IV) và thẻ xác thực. Với AES-GCM, cấu hình thường dùng nonce 96 bit (12 byte) và thẻ xác thực 128 bit. Nonce không cần bí mật, nhưng phải duy nhất đối với mỗi lần mã hóa dưới cùng một khóa. Tái sử dụng nonce với cùng khóa có thể làm lộ thông tin và phá vỡ bảo đảm xác thực của GCM.
+GCM uses a nonce (also commonly called an IV) and an authentication tag. With AES-GCM, common parameters use a 96-bit (12-byte) nonce and a 128-bit authentication tag. The nonce does not need to be secret, but it must be unique for every encryption under the same key. Reusing a nonce with the same key can leak information and break GCM's authentication guarantees.
 
-### Ví dụ mã hóa và giải mã
+### Encryption and Decryption Example
 
-Ví dụ sau tạo khóa AES cho mục đích minh họa, sinh nonce mới cho mỗi lần mã hóa, rồi đóng gói nonce cùng ciphertext. Trong hệ thống thực tế, khóa nên được cấp từ KMS/HSM hoặc kho khóa được kiểm soát thay vì tạo lại tùy tiện mỗi lần chạy ứng dụng.
+The following example generates an AES key for illustration, generates a fresh nonce per encryption, and packages the nonce with the ciphertext. In real systems, keys should be provisioned from KMS/HSM or a controlled key store rather than regenerated arbitrarily on each run.
 
 ~~~java
 import java.nio.ByteBuffer;
@@ -136,7 +136,7 @@ public class AesGcmExample {
             throws GeneralSecurityException {
         if (envelope == null
                 || envelope.length < NONCE_BYTES + TAG_BITS / 8) {
-            throw new IllegalArgumentException("Dữ liệu mã hóa không hợp lệ");
+            throw new IllegalArgumentException("Invalid encrypted data");
         }
 
         ByteBuffer buffer = ByteBuffer.wrap(envelope);
@@ -154,30 +154,30 @@ public class AesGcmExample {
         try {
             return cipher.doFinal(ciphertext);
         } catch (AEADBadTagException e) {
-            // Không sử dụng bản rõ khi thẻ xác thực không hợp lệ.
+            // Do not use plaintext when the authentication tag is invalid.
             throw e;
         }
     }
 }
 ~~~
 
-Đầu ra của GCM từ doFinal bao gồm ciphertext và thẻ xác thực. Ví dụ đặt nonce ở đầu mảng để bên giải mã có thể tách ra; hệ thống thực tế nên định nghĩa định dạng có phiên bản, mã định danh khóa và trường độ dài rõ ràng. Không được lưu nonce cố định trong mã nguồn hoặc dùng lại nonce đã dùng trước đó với cùng khóa.
+GCM output from doFinal includes both ciphertext and the authentication tag. The example prepends the nonce so the decryptor can extract it; production systems should define a versioned format with key identifiers and explicit length fields. Never hardcode a fixed nonce in source code or reuse a nonce previously used with the same key.
 
-Khóa AES 256 bit trong ví dụ minh họa việc tạo khóa. Khả năng dùng AES-256 còn phụ thuộc phiên bản JDK, chính sách mật mã và provider. Hãy kiểm tra môi trường đích và chọn độ dài khóa theo chính sách của hệ thống.
+The 256-bit AES key in the example illustrates key creation. Support for AES-256 also depends on JDK version, cryptographic policy, and provider. Check the target environment and choose key length per system policy.
 
-### Nonce phải duy nhất
+### Nonces Must Be Unique
 
-Nonce GCM không phải khóa bí mật, nhưng tính duy nhất là điều kiện an toàn quan trọng. Nếu tạo nonce ngẫu nhiên 96 bit, xác suất trùng tăng theo số lần mã hóa dưới cùng một khóa. Hệ thống mã hóa khối lượng lớn hoặc chạy phân tán nên có chiến lược quản lý nonce có thể chứng minh không trùng, chẳng hạn bộ đếm duy nhất theo khóa kết hợp phân vùng/định danh tiến trình và cơ chế cấp phát không lặp.
+A GCM nonce is not a secret key, but uniqueness is a critical security condition. If generating 96-bit random nonces, collision probability grows with the number of encryptions under a single key. High-volume or distributed systems should adopt a provably non-repeating nonce strategy, such as a per-key unique counter combined with workload partitioning/process identifiers and non-repeating allocation.
 
-Nếu dùng nonce ngẫu nhiên, cần giới hạn số lần mã hóa trên một khóa theo hướng dẫn chuẩn và chính sách mật mã được áp dụng. Khi không thể bảo đảm nonce duy nhất, phải thay đổi thiết kế quản lý nonce hoặc khóa. Xoay vòng khóa định kỳ cũng giới hạn số lượng bản mã được tạo dưới một khóa.
+When using random nonces, limit the number of encryptions per key according to applicable standards and cryptographic policy. If uniqueness cannot be guaranteed, change the nonce or key management design. Periodic key rotation also bounds the number of ciphertexts produced under one key.
 
-## 5. Dữ liệu bổ sung được xác thực (AAD)
+## 5. Additional Authenticated Data (AAD)
 
-AEAD cho phép xác thực dữ liệu phụ trợ mà không mã hóa dữ liệu đó. Trong GCM, dữ liệu này được gọi là Additional Authenticated Data (AAD). Ví dụ AAD có thể chứa mã bản ghi, tenant ID, phiên bản định dạng hoặc metadata định tuyến cần được bảo vệ khỏi sửa đổi nhưng vẫn cần đọc được.
+AEAD allows authenticating auxiliary data without encrypting it. In GCM, this data is called Additional Authenticated Data (AAD). For example, AAD may contain a record ID, tenant ID, format version, or routing metadata that must be protected from tampering while remaining readable.
 
-Ứng dụng phải cung cấp cùng AAD, theo cùng thứ tự và cùng byte, ở cả hai phía:
+The application must supply identical AAD, in the exact same order and byte sequence, on both sides:
 
-Đoạn dưới giả sử biến **nonce** đã được tách từ envelope lưu trữ. Khi giải mã, phải dùng đúng nonce đã đi cùng ciphertext; không tạo nonce mới cho lượt giải mã.
+The snippet below assumes **nonce** has already been extracted from the storage envelope. During decryption, use the exact nonce accompanying the ciphertext; never generate a new nonce for decryption.
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -185,7 +185,7 @@ import javax.crypto.Cipher;
 import javax.crypto.spec.GCMParameterSpec;
 
 byte[] aad = "record-id=8472".getBytes(StandardCharsets.UTF_8);
-// nonce được tạo khi mã hóa và lưu cùng ciphertext để giải mã.
+// The nonce is generated during encryption and stored with the ciphertext for decryption.
 GCMParameterSpec gcmParameters = new GCMParameterSpec(128, nonce);
 
 Cipher encryptCipher = Cipher.getInstance("AES/GCM/NoPadding");
@@ -199,11 +199,11 @@ decryptCipher.updateAAD(aad);
 byte[] recoveredPlaintext = decryptCipher.doFinal(ciphertext);
 ~~~
 
-Nếu AAD thay đổi, thẻ xác thực sẽ không hợp lệ và giải mã phải thất bại. AAD không được mã hóa, do đó không đưa bí mật vào đó. Cần chuẩn hóa cách tuần tự hóa metadata để hai phía tạo ra đúng cùng chuỗi byte; không dựa vào biểu diễn chuỗi không ổn định hoặc thứ tự trường tùy ý.
+If AAD changes, the authentication tag becomes invalid and decryption must fail. AAD is not encrypted, so never place secrets inside it. Standardize metadata serialization so both sides produce the exact same byte sequence; do not rely on unstable string representations or arbitrary field ordering.
 
-## 6. Mã hóa bất đối xứng và RSA-OAEP
+## 6. Asymmetric Encryption and RSA-OAEP
 
-Trong mã hóa bất đối xứng, khóa công khai được dùng để mã hóa và khóa riêng tương ứng được dùng để giải mã. RSA-OAEP là một padding an toàn hơn các kiểu padding RSA cũ cho mục đích mã hóa. Transformation trong Java có thể được chỉ định như sau:
+In asymmetric encryption, a public key is used to encrypt and the corresponding private key is used to decrypt. RSA-OAEP is a more secure padding scheme than legacy RSA encryption paddings. The transformation in Java can be specified as follows:
 
 ~~~java
 import java.security.spec.MGF1ParameterSpec;
@@ -222,21 +222,21 @@ rsa.init(Cipher.ENCRYPT_MODE, recipientPublicKey, oaep);
 byte[] wrappedDataKey = rsa.doFinal(dataEncryptionKeyBytes);
 ~~~
 
-Tên transformation cần được đối chiếu với provider và tham số OAEP thực tế, bao gồm digest, MGF1 digest và label. Ví dụ chỉ định SHA-256 cho cả OAEP digest và MGF1 digest; hai phía phải dùng cùng tham số khi giải mã. Cách chỉ định tường minh giúp tránh khác biệt mặc định giữa provider.
+The transformation name must be checked against the provider and actual OAEP parameters, including digest, MGF1 digest, and label. The example specifies SHA-256 for both the OAEP digest and MGF1 digest; both parties must use the exact same parameters during decryption. Explicit specification avoids provider default differences.
 
-RSA có giới hạn kích thước bản rõ phụ thuộc độ dài khóa và hash/padding được chọn. Vì vậy, không nên dùng RSA để mã hóa trực tiếp tệp lớn hoặc thông điệp dài. Một mô hình phổ biến là **hybrid encryption**:
+RSA imposes plaintext size limits depending on key length and chosen hash/padding. Consequently, do not use RSA to encrypt large files or long messages directly. A common pattern is **hybrid encryption**:
 
-1. Sinh một khóa dữ liệu đối xứng ngẫu nhiên (DEK).
-2. Dùng AES-GCM mã hóa dữ liệu bằng DEK.
-3. Dùng khóa công khai của bên nhận với RSA-OAEP hoặc cơ chế wrapping phù hợp để bảo vệ DEK.
-4. Lưu ciphertext, nonce, thẻ xác thực, DEK đã được bảo vệ và metadata cần thiết.
-5. Bên nhận dùng khóa riêng để mở DEK, sau đó dùng DEK giải mã và xác thực dữ liệu.
+1. Generate a random symmetric data key (DEK).
+2. Encrypt the data with the DEK using AES-GCM.
+3. Protect the DEK using the recipient's public key with RSA-OAEP or an appropriate wrapping mechanism.
+4. Store the ciphertext, nonce, authentication tag, protected DEK, and required metadata.
+5. The recipient uses their private key to unwrap the DEK, then uses the DEK to decrypt and authenticate the data.
 
-Trong hệ thống có KMS/HSM, thao tác bảo vệ DEK thường được thực hiện bằng API quản lý khóa thay vì xuất khóa gốc ra ứng dụng. Thiết kế cụ thể phải xác định rõ phiên bản khóa, thuật toán wrapping, metadata xác thực và cách xoay vòng.
+In systems with KMS/HSM, protecting the DEK is usually performed through key management APIs rather than exporting raw keys to the application. The concrete design must specify key version, wrapping algorithm, authenticated metadata, and rotation procedures.
 
-## 7. WRAP_MODE và UNWRAP_MODE
+## 7. WRAP_MODE and UNWRAP_MODE
 
-Cipher hỗ trợ **WRAP_MODE** và **UNWRAP_MODE** để đóng gói và mở gói đối tượng khóa. Cách này hữu ích khi cần chuyển khóa qua một kênh hoặc lưu trữ dưới dạng đã được bảo vệ.
+Cipher supports **WRAP_MODE** and **UNWRAP_MODE** to wrap and unwrap key objects. This is useful when transmitting keys over a channel or storing them in protected form.
 
 ~~~java
 Cipher wrapper = Cipher.getInstance("AESWrap");
@@ -251,86 +251,86 @@ Key restoredKey = unwrapper.unwrap(
         Cipher.SECRET_KEY);
 ~~~
 
-Transformation **AESWrap** triển khai thuật toán AES Key Wrap theo khả năng của provider. Khi dùng một cơ chế wrapping khác, cần kiểm tra chuẩn, tham số và khả năng tương thích của hai phía. Không nhầm wrapping khóa với mã hóa dữ liệu thông thường: wrapping có định dạng và quy tắc riêng cho key material.
+The **AESWrap** transformation implements the AES Key Wrap algorithm according to provider capabilities. When using another wrapping mechanism, verify standards, parameters, and compatibility across both sides. Do not confuse key wrapping with general data encryption: key wrapping has dedicated formatting and rules for key material.
 
-Trong KMS, khóa wrapping thường được gọi là KEK (Key Encryption Key), còn khóa dùng mã hóa dữ liệu là DEK (Data Encryption Key). KEK có thể nằm trong HSM hoặc dịch vụ KMS và không được xuất ra ứng dụng. Ứng dụng chỉ nhận DEK ở dạng đã mở gói trong phạm vi quyền hạn cho phép, hoặc yêu cầu KMS thực hiện thao tác mã hóa/giải mã trực tiếp.
+In KMS terminology, the wrapping key is typically called a KEK (Key Encryption Key), while the key encrypting data is a DEK (Data Encryption Key). The KEK may reside inside an HSM or KMS and never be exported to the application. The application receives an unwrapped DEK only within authorized scope, or asks the KMS to perform encryption/decryption directly.
 
-## 8. Xử lý dữ liệu lớn và các phương thức update/doFinal
+## 8. Handling Large Data and update/doFinal Methods
 
-Với dữ liệu nhỏ, có thể truyền toàn bộ mảng byte cho **doFinal**. Với dữ liệu lớn, **update** cho phép xử lý theo từng phần để giảm nhu cầu giữ toàn bộ dữ liệu trong bộ nhớ. Cipher có thể giữ lại một phần dữ liệu nội bộ cho đến khi nhận đủ khối hoặc đến doFinal.
+For small data, the entire byte array can be passed to **doFinal**. For large data, **update** allows incremental processing to reduce the need to hold everything in memory. Cipher may buffer partial blocks internally until full blocks arrive or until doFinal.
 
-Một số điểm quan trọng:
+Key considerations:
 
-- Dùng cùng một instance Cipher cho các phần dữ liệu thuộc một thao tác đã khởi tạo.
-- Gọi doFinal đúng một lần để kết thúc thao tác và lấy phần đầu ra còn lại.
-- Khởi tạo lại Cipher trước khi bắt đầu thao tác mới.
-- Với AEAD, không sử dụng dữ liệu giải mã như bản rõ hợp lệ trước khi xác thực thẻ thành công.
-- Khi giải mã luồng lớn bằng AEAD, cần thiết kế buffering hoặc định dạng chunk có xác thực để ứng dụng không phát dữ liệu chưa xác thực cho thành phần phía sau.
+- Use the same Cipher instance across all chunks of one initialized operation.
+- Call doFinal exactly once to finish the operation and obtain remaining output.
+- Reinitialize Cipher before starting a new operation.
+- With AEAD, never treat decrypted bytes as valid plaintext before tag verification succeeds.
+- When streaming large AEAD decryption, design buffering or authenticated chunking so the application does not emit unverified data to downstream consumers.
 
-Không phải mọi provider đều có cùng giới hạn bộ đệm hoặc hiệu năng. Nếu dùng phương thức nhận buffer đầu ra do ứng dụng cấp, cần xử lý **ShortBufferException** và kích thước đầu ra theo tài liệu API/provider.
+Not every provider has the same buffering limits or performance characteristics. When using overloads that accept caller-provided output buffers, handle **ShortBufferException** and output sizing per API/provider documentation.
 
-## 9. Lỗi thường gặp và cách xử lý
+## 9. Common Errors and Handling
 
-| Lỗi hoặc triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Error or Symptom | Possible Cause | Remediation |
 |---|---|---|
-| NoSuchAlgorithmException | Provider không hỗ trợ transformation được yêu cầu hoặc tên transformation sai. | Kiểm tra tên thuật toán, mode, padding, JDK và provider được cài đặt. |
-| NoSuchPaddingException | Padding được yêu cầu không được provider hỗ trợ. | Chọn transformation chuẩn mà provider hỗ trợ; không thay padding tùy tiện mà chưa đánh giá bảo mật. |
-| InvalidKeyException | Sai loại khóa, độ dài khóa không được phép hoặc khóa không tương thích với thuật toán. | Kiểm tra thuật toán/độ dài khóa, chính sách JDK và provider. |
-| InvalidAlgorithmParameterException | Thiếu hoặc sai tham số như IV, nonce hay OAEPParameterSpec. | Cung cấp đúng loại tham số và độ dài theo transformation. |
-| AEADBadTagException | Ciphertext, nonce, AAD hoặc thẻ xác thực bị sai; dữ liệu có thể đã bị sửa. | Từ chối bản rõ, kiểm tra định dạng và khóa; không thử bỏ qua xác thực. |
-| BadPaddingException | Sai khóa, dữ liệu hỏng hoặc padding không hợp lệ ở chế độ có padding. | Xác minh khóa, transformation và dữ liệu đầu vào; tránh trả lỗi chi tiết có thể tạo oracle. |
-| IllegalBlockSizeException | Đầu vào không phù hợp với kích thước khối hoặc dữ liệu không đầy đủ theo chế độ. | Kiểm tra transformation, cách chia chunk và việc gọi doFinal. |
-| Kết quả giải mã khác bản rõ | Sai khóa, sai IV/nonce, sai AAD, sai thứ tự ghép dữ liệu hoặc sai định dạng. | Kiểm tra metadata đi kèm ciphertext và phiên bản định dạng. |
+| NoSuchAlgorithmException | Provider does not support the requested transformation or transformation name is wrong. | Check algorithm, mode, padding, JDK, and installed providers. |
+| NoSuchPaddingException | Requested padding is not supported by the provider. | Choose a standard provider-supported transformation; never change padding arbitrarily without security review. |
+| InvalidKeyException | Wrong key type, disallowed key length, or key incompatible with algorithm. | Check key algorithm/length, JDK policies, and provider. |
+| InvalidAlgorithmParameterException | Missing or invalid parameters such as IV, nonce, or OAEPParameterSpec. | Supply the exact parameter type and length required by the transformation. |
+| AEADBadTagException | Ciphertext, nonce, AAD, or authentication tag mismatch; data may have been modified. | Reject plaintext, verify format and key; never bypass authentication. |
+| BadPaddingException | Wrong key, corrupted data, or invalid padding in padded modes. | Verify key, transformation, and input; avoid returning granular errors that create an oracle. |
+| IllegalBlockSizeException | Input misaligned with block size or incomplete data for the mode. | Check transformation, chunking logic, and doFinal invocation. |
+| Decrypted output differs from plaintext | Wrong key, wrong IV/nonce, wrong AAD, wrong assembly order, or wrong format. | Inspect metadata accompanying ciphertext and format version. |
 
-Thông báo lỗi từ giải mã có thể tiết lộ thông tin hữu ích cho kẻ tấn công nếu phân biệt quá chi tiết giữa sai padding, sai khóa hoặc dữ liệu xác thực. Với giao thức bên ngoài, trả lỗi chung phù hợp và ghi log nội bộ ở mức không chứa khóa, bản rõ hoặc bí mật.
+Decryption error messages can leak helpful information to an attacker if they distinguish too finely between invalid padding, wrong keys, or authentication data. For external protocols, return an appropriate generic error and log internal diagnostics without keys, plaintext, or secrets.
 
-## 10. Những sai lầm bảo mật cần tránh
+## 10. Security Mistakes to Avoid
 
-**Dùng ECB.** ECB để lộ mẫu lặp trong bản rõ. Không sử dụng cho dữ liệu ứng dụng mới.
+**Using ECB.** ECB leaks repeating patterns in plaintext. Do not use it for new application data.
 
-**Dùng CBC hoặc CTR mà không xác thực.** Hai chế độ này không tự cung cấp kiểm tra toàn vẹn. Nếu buộc phải dùng vì tương thích, cần thiết kế mã hóa và xác thực theo cấu trúc an toàn đã được đánh giá, ví dụ Encrypt-then-MAC với khóa độc lập và so sánh MAC an toàn. Ưu tiên AEAD như GCM khi phù hợp.
+**Using CBC or CTR without authentication.** Neither mode inherently provides integrity checks. If required for compatibility, design encryption and authentication using an evaluated construction such as Encrypt-then-MAC with independent keys and constant-time MAC verification. Prefer AEAD such as GCM when suitable.
 
-**Tái sử dụng nonce/IV.** Với GCM, nonce phải duy nhất dưới cùng khóa. Với CTR, tái sử dụng counter/nonce cũng có thể làm lộ quan hệ giữa bản rõ. Cần có cơ chế cấp phát nonce rõ ràng và giám sát số lần sử dụng khóa.
+**Reusing nonces/IVs.** With GCM, nonces must be unique under the same key. With CTR, reusing a counter/nonce can likewise expose relationships between plaintexts. Implement clear nonce allocation and monitor key usage counts.
 
-**Dùng khóa hoặc IV cố định.** Không đặt khóa, nonce hoặc IV cố định trong mã nguồn. Khóa phải được sinh/cấp phát từ nguồn phù hợp và quản lý qua vòng đời; IV/nonce phải được tạo hoặc cấp phát theo yêu cầu của chế độ.
+**Using hardcoded keys or IVs.** Never hardcode keys, nonces, or IVs in source code. Keys must be generated/provisioned from proper sources and managed through their lifecycle; IVs/nonces must be generated or allocated as required by the mode.
 
-**Dùng mật khẩu trực tiếp làm khóa.** Mật khẩu của con người không phải khóa AES có entropy phù hợp. Nếu phải mã hóa từ mật khẩu, dùng KDF chuyên dụng như PBKDF2 với salt ngẫu nhiên và số vòng lặp phù hợp; cân nhắc KDF chống dò ngoại tuyến như scrypt hoặc Argon2 khi hệ sinh thái hỗ trợ. Không tự băm mật khẩu một lần rồi dùng làm khóa.
+**Using passwords directly as keys.** Human passwords are not AES keys with suitable entropy. If encrypting with a password, use a dedicated KDF such as PBKDF2 with a random salt and appropriate iteration count; consider offline-resistant KDFs such as scrypt or Argon2 when supported by the ecosystem. Never hash a password once and use the digest as a key.
 
-**Dùng RSA để mã hóa dữ liệu lớn.** RSA có giới hạn kích thước đầu vào. Hãy dùng mã hóa lai, trong đó thuật toán đối xứng xử lý dữ liệu và thuật toán bất đối xứng bảo vệ khóa dữ liệu.
+**Using RSA to encrypt large data.** RSA has input size limits. Use hybrid encryption, where a symmetric algorithm handles data and an asymmetric algorithm protects the data key.
 
-**Bỏ qua lỗi xác thực.** Khi GCM báo thẻ không hợp lệ, bản rõ không được chấp nhận. Không trả về dữ liệu một phần hoặc chuyển tiếp dữ liệu đó cho tầng nghiệp vụ.
+**Ignoring authentication failures.** When GCM reports an invalid tag, plaintext must not be accepted. Never return partial data or forward unverified data to business layers.
 
-**Tự chọn provider mà không kiểm thử.** Các provider có thể khác nhau về thuật toán, tham số, chính sách và hiệu năng. Nếu triển khai cần HSM hoặc provider cụ thể, kiểm tra cấu hình, tính tương thích và hành vi lỗi trên môi trường đích.
+**Selecting providers without testing.** Providers can differ in algorithms, parameters, policies, and performance. If deployment requires an HSM or specific provider, test configuration, compatibility, and failure behavior in the target environment.
 
-## 11. Tích hợp Cipher với vòng đời quản lý khóa
+## 11. Integrating Cipher with the Key Management Lifecycle
 
-Cipher chỉ thực hiện thao tác mật mã. Hệ thống quản lý khóa quyết định khóa được tạo, cấp phát, lưu, sử dụng, xoay vòng và hủy như thế nào.
+Cipher only executes cryptographic operations. The key management system governs how keys are generated, provisioned, stored, used, rotated, and destroyed.
 
-| Giai đoạn khóa | Vai trò của Cipher và hệ thống liên quan |
+| Key Stage | Role of Cipher and Related Systems |
 |---|---|
-| Tạo | KeyGenerator hoặc KMS tạo khóa; SecureRandom hỗ trợ sinh nonce/IV theo yêu cầu thuật toán. |
-| Cấp phát | Ứng dụng nhận khóa hoặc quyền gọi KMS theo danh tính dịch vụ và chính sách. |
-| Lưu trữ | Khóa được bảo vệ trong KMS/HSM hoặc kho bí mật; ciphertext đi kèm metadata phiên bản khóa. |
-| Sử dụng | Cipher thực hiện mã hóa/giải mã; ứng dụng kiểm soát quyền, mục đích và số lần sử dụng khóa. |
-| Xoay vòng | Tạo khóa mới, ghi mã định danh phiên bản vào bản mã và duy trì khả năng giải mã dữ liệu cũ theo chính sách. |
-| Thu hồi | Ngăn thao tác mới bằng khóa bị thu hồi; đánh giá dữ liệu còn phụ thuộc và xử lý sự cố nếu khóa lộ. |
-| Hủy | Hủy key material hoặc vô hiệu hóa khóa trong KMS/HSM; đánh giá bản sao, cache, DEK đã xuất và bản sao lưu. |
+| Creation | KeyGenerator or KMS creates keys; SecureRandom assists in generating nonces/IVs per algorithm requirements. |
+| Provisioning | Application receives keys or KMS invocation permissions based on service identity and policy. |
+| Storage | Keys are protected in KMS/HSM or secret storage; ciphertexts carry key version metadata. |
+| Usage | Cipher executes encryption/decryption; application enforces permissions, purpose, and key usage limits. |
+| Rotation | Generate a new key, write version identifier into ciphertexts, and retain decryption capability for old data per policy. |
+| Revocation | Block new operations with revoked keys; assess dependent data and respond to incidents if keys are exposed. |
+| Destruction | Destroy key material or disable keys in KMS/HSM; account for copies, caches, exported DEKs, and backups. |
 
-Một định dạng bản mã dùng trong hệ thống thực tế nên có tối thiểu: phiên bản định dạng, thuật toán, mã định danh khóa, nonce/IV, ciphertext, thẻ xác thực (nếu được tách riêng) và AAD hoặc thông tin đủ để tái tạo AAD. Metadata phải được xác thực để kẻ tấn công không thể đổi thuật toán hoặc mã định danh khóa một cách âm thầm. Không đưa khóa bí mật vào metadata.
+A practical ciphertext format should contain at minimum: format version, algorithm, key identifier, nonce/IV, ciphertext, authentication tag (if stored separately), and AAD or sufficient data to reconstruct AAD. Metadata must be authenticated so an attacker cannot silently downgrade the algorithm or swap the key identifier. Never include secret keys in metadata.
 
-Với envelope encryption, dữ liệu lớn được mã hóa bằng DEK và DEK được bảo vệ bằng KEK trong KMS/HSM. Khi xoay vòng KEK, có thể rewrap DEK theo khả năng của KMS thay vì giải mã và mã hóa lại toàn bộ dữ liệu, nhưng cần tuân theo chính sách và giới hạn của dịch vụ. Khi xoay vòng DEK, dữ liệu tương ứng thường cần được mã hóa lại hoặc duy trì cơ chế đọc các phiên bản cũ cho đến khi chuyển đổi hoàn tất.
+With envelope encryption, bulk data is encrypted with a DEK and the DEK is protected by a KEK in KMS/HSM. When rotating the KEK, DEKs can be rewrapped per KMS capabilities instead of decrypting and re-encrypting all data, while observing service policies and limits. When rotating a DEK, corresponding data typically must be re-encrypted or retain read support for older versions until migration completes.
 
-## 12. Checklist trước khi đưa Cipher vào sản xuất
+## 12. Checklist Before Taking Cipher to Production
 
-- [ ] Transformation được chỉ định đầy đủ và đã được đánh giá an toàn.
-- [ ] Provider và phiên bản JDK đích hỗ trợ thuật toán, mode, padding và độ dài khóa.
-- [ ] Khóa được cấp phát và bảo vệ theo chính sách quản lý khóa.
-- [ ] Với GCM, nonce duy nhất dưới cùng khóa và thẻ xác thực đủ mạnh.
-- [ ] AAD được chuẩn hóa và cung cấp giống nhau ở cả hai phía.
-- [ ] Bản rõ chỉ được sử dụng sau khi giải mã và xác thực thành công.
-- [ ] Định dạng ciphertext có phiên bản và lưu metadata cần thiết để giải mã.
-- [ ] Có kế hoạch xoay vòng, thu hồi và xử lý dữ liệu được mã hóa bằng khóa cũ.
-- [ ] Log và thông báo lỗi không làm lộ khóa, mật khẩu, bản rõ hoặc chi tiết xác thực nhạy cảm.
-- [ ] Có kiểm thử tương thích, khôi phục và xử lý dữ liệu bị sửa đổi.
+- [ ] Transformation is fully specified and reviewed as secure.
+- [ ] Target provider and JDK version support the algorithm, mode, padding, and key length.
+- [ ] Keys are provisioned and protected according to key management policy.
+- [ ] For GCM, nonces are unique per key and authentication tags are sufficiently strong.
+- [ ] AAD is canonicalized and supplied identically on both sides.
+- [ ] Plaintext is used only after decryption and authentication succeed.
+- [ ] Ciphertext format is versioned and stores necessary metadata for decryption.
+- [ ] Plans exist for rotation, revocation, and handling data encrypted under old keys.
+- [ ] Logs and error messages do not leak keys, passwords, plaintext, or sensitive validation details.
+- [ ] Tests cover interoperability, recovery, and tampered data handling.
 
-Cipher là điểm thực thi mã hóa và giải mã trong JCA. Chất lượng bảo vệ phụ thuộc vào transformation, tham số, cách dùng API và toàn bộ quy trình quản lý khóa phía sau. Khi kết hợp AEAD, nonce được quản lý đúng, xác thực dữ liệu và KMS/HSM, ứng dụng Java có thể bảo vệ dữ liệu trong suốt vòng đời mà vẫn duy trì khả năng vận hành và xoay vòng khóa có kiểm soát.
+Cipher is the execution point for encryption and decryption in JCA. Protection quality depends on the transformation, parameters, API usage, and the underlying key management lifecycle. By combining AEAD, properly managed nonces, data authentication, and KMS/HSM, Java applications can protect data throughout its lifecycle while preserving operational agility and controlled key rotation.

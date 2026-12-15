@@ -1,61 +1,61 @@
-# Identifier alias policy — Chính sách bí danh định danh trong khôi phục tài khoản
+# Identifier Alias Policy — Identifier Alias Policy in Account Recovery
 
-## 1. Vì sao bí danh ảnh hưởng đến an toàn khôi phục?
+## 1. Why Do Aliases Affect Recovery Safety?
 
-Một người có thể đăng nhập bằng tên người dùng, email chính, email phụ hoặc định danh do tổ chức cấp. Những giá trị cùng dẫn đến một tài khoản được gọi là **bí danh định danh** — identifier alias. Bí danh giúp người dùng tìm lại tài khoản khi họ nhớ một địa chỉ cũ hoặc tên đăng nhập khác, nhưng cũng tạo thêm đường dẫn tới luồng khôi phục.
+A person may sign in using a username, primary email, secondary email, or an organization-issued identifier. Values that resolve to the same account are called **identifier aliases**. Aliases help users locate their accounts when they remember an old address or alternate login name, yet they also create additional paths into the recovery flow.
 
-Trong khôi phục tài khoản, ánh xạ sai bí danh có thể nghiêm trọng hơn lỗi tìm kiếm. Hệ thống có thể gửi liên kết đặt lại mật khẩu tới người mới sở hữu địa chỉ cũ, cho phép thêm MFA vào sai tài khoản hoặc hợp nhất nhầm hai danh tính. Vì vậy, chính sách bí danh phải quy định rõ giá trị nào được nhận diện, thuộc tài khoản nào, được dùng vào mục đích gì và còn hiệu lực đến khi nào.
+In account recovery, mis-mapping an alias can be far more severe than a search bug. The system might send a password reset link to the new owner of an old address, allow adding MFA to the wrong account, or mistakenly merge two identities. Therefore, an alias policy must explicitly define which values are recognized, which account they belong to, what purposes they serve, and how long they remain valid.
 
-Bài học này thuộc phần xử lý định danh của module khôi phục tài khoản an toàn. Trọng tâm là bảo vệ bước chọn tài khoản và kênh khôi phục khi người dùng mất mật khẩu, MFA, passkey hoặc thiết bị xác thực. Bí danh giúp xác định đối tượng cần xử lý; bản thân việc biết hoặc nhập một bí danh không phải bằng chứng sở hữu tài khoản.
+This lesson belongs to the identifier handling section of the secure account recovery module. The focus is protecting account and recovery-channel selection when users lose their password, MFA, passkey, or authentication device. Aliases help identify the target; simply knowing or entering an alias is not proof of account ownership.
 
-Sau bài học, người học có thể thiết kế một chính sách bí danh có phạm vi rõ ràng, phân biệt chuẩn hóa với tạo bí danh, quản lý vòng đời liên kết và tránh phát quyền khôi phục qua ánh xạ cũ hoặc mơ hồ.
+After this lesson, learners can design a clearly scoped alias policy, distinguish normalization from alias recognition, manage binding lifecycles, and prevent granting recovery privileges through stale or ambiguous mappings.
 
-## 2. Tách tài khoản, bí danh và kênh nhận bằng chứng
+## 2. Separating Account, Alias, and Proof-Delivery Channel
 
-Cần phân biệt ít nhất bốn khái niệm:
+At least four concepts must be distinguished:
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| Định danh tài khoản nội bộ | Khóa ổn định đại diện cho một tài khoản | `principalId = p-781` |
-| Bí danh dùng để tra cứu | Giá trị được chính sách cho phép ánh xạ về tài khoản | Tên đăng nhập `lan.nguyen` |
-| Địa chỉ liên hệ | Nơi nhận thông báo hoặc giao tiếp | Email nhận hóa đơn |
-| Kênh khôi phục đủ điều kiện | Kênh đã được đăng ký, xác minh và cho phép trong chính sách khôi phục | Email dự phòng có quyền nhận challenge |
+| Internal account identifier | Stable key representing one account | `principalId = p-781` |
+| Lookup alias | Value permitted by policy to map to the account | Username `lan.nguyen` |
+| Contact address | Place receiving notifications or communications | Billing email |
+| Eligible recovery channel | Channel registered, verified, and permitted in recovery policy | Backup email authorized to receive challenges |
 
-Một địa chỉ email có thể giữ nhiều vai trò, nhưng các vai trò phải được cấp rõ ràng. Email nhận hóa đơn không tự trở thành tên đăng nhập. Email đăng nhập không tự có quyền nhận liên kết bỏ MFA. Việc xác minh một địa chỉ mới chỉ chứng minh quyền kiểm soát địa chỉ đó tại thời điểm xác minh, không chứng minh người kiểm soát nó là chủ của một tài khoản cũ.
+An email address may hold multiple roles, yet each role must be granted explicitly. A billing email does not automatically become a login name. A login email does not automatically gain permission to receive MFA-removal links. Verifying a new address only proves control of that address at verification time; it does not prove the controller owns a prior account.
 
-Tên người dùng thường không có khả năng nhận thư. Khi người dùng nhập tên đó, hệ thống tìm `principalId` rồi chọn kênh đã đăng ký và đủ điều kiện của tài khoản. Hệ thống không được diễn giải chuỗi nhập vào thành đích gửi tùy ý.
+Usernames typically cannot receive mail. When a user enters a username, the system resolves `principalId` and selects a registered, eligible channel belonging to that account. The system must never interpret arbitrary input strings as delivery destinations.
 
-Một nguyên tắc xuyên suốt là:
+An overarching principle is:
 
 ```text
-Bí danh hợp lệ -> xác định tài khoản ứng viên
-Bằng chứng được kiểm tra + chính sách -> quyết định quyền khôi phục
+Valid alias -> identify candidate account
+Verified proof + policy -> determine recovery privilege
 ```
 
-Hai bước này độc lập. Tìm được tài khoản không cấp quyền đổi mật khẩu, tắt MFA, thêm passkey, thay email hay thu hồi session.
+These two steps are independent. Finding an account does not grant permission to change passwords, disable MFA, add passkeys, change emails, or revoke sessions.
 
-## 3. Chuẩn hóa không đồng nghĩa với công nhận bí danh
+## 3. Normalization Is Not Alias Recognition
 
-**Chuẩn hóa** tạo khóa so sánh theo quy tắc đã được hệ thống chấp nhận. **Công nhận bí danh** là quyết định rằng một định danh được liên kết với một tài khoản cụ thể. Không nên biến mọi chuỗi trông giống nhau thành các bí danh tương đương.
+**Normalization** produces a comparison key per system-accepted rules. **Alias recognition** is the decision that an identifier is bound to a specific account. Never turn every visually similar string into equivalent aliases.
 
-Ví dụ, một sản phẩm có thể coi `Lan.Nguyen` và `lan.nguyen` là cùng tên đăng nhập nếu chính sách từ lúc đăng ký đã không phân biệt hoa thường. Điều đó không cho phép suy ra rằng mọi địa chỉ email có dấu chấm, dấu cộng hoặc ký tự giống nhau đều thuộc một người.
+For example, a product may treat `Lan.Nguyen` and `lan.nguyen` as the same username if policy from registration onward is case-insensitive. That does not justify inferring that every email address with dots, plus signs, or similar characters belongs to one person.
 
-| Loại định danh | Quy tắc cần xác định | Suy diễn nguy hiểm |
+| Identifier Type | Rules to Define | Dangerous Inference |
 | --- | --- | --- |
-| Tên người dùng | Hoa thường, Unicode, tập ký tự, độ dài, namespace | Tự thay ký tự trông giống nhau rồi trỏ sang tài khoản khác |
-| Email | Phân tích địa chỉ, xử lý miền và phần trước `@` theo chính sách hỗ trợ | Xóa mọi dấu chấm hoặc hậu tố sau dấu `+` với mọi nhà cung cấp |
-| Số điện thoại | Quốc gia, định dạng lưu, phân biệt phần mở rộng nếu có | Coi chuỗi thiếu mã quốc gia là duy nhất trên toàn hệ thống |
-| Danh tính liên kết | Cặp nhà phát hành và chủ thể ổn định được hệ thống tin cậy | Tự liên kết hai danh tính chỉ vì có cùng email hiển thị |
+| Username | Casing, Unicode, character set, length, namespace | Auto-swapping lookalike chars and pointing to another account |
+| Email | Address parsing, domain and local-part handling per supported policy | Stripping all dots or `+` suffixes across all providers |
+| Phone number | Country, storage format, extension handling if any | Treating a string without a country code as globally unique |
+| Federated identity | Trusted issuer and stable subject pair | Auto-linking two identities simply because display emails match |
 
-Phần miền email và phần trước `@` có quy tắc khác nhau. Không nên áp dụng một phép chuyển toàn bộ email sang chữ thường hoặc quy tắc riêng của một nhà cung cấp nếu hệ thống chưa xác định và kiểm soát ý nghĩa của phép biến đổi đó. Nếu sản phẩm đã có chính sách địa chỉ không phân biệt hoa thường, luồng khôi phục phải dùng cùng chính sách với đăng ký và đăng nhập, đồng thời xử lý các xung đột dữ liệu đã có.
+An email's domain and local-part follow different rules. Never apply a whole-email lowercasing transform or a single provider's quirk unless the system has defined and controlled the semantics of that transform. If a product already enforces a case-insensitive address policy, the recovery flow must use the exact same policy as registration and login while resolving existing collisions.
 
-Với Unicode, chuẩn hóa và phát hiện ký tự gây nhầm lẫn phục vụ những mục tiêu khác nhau. Hai tên nhìn giống nhau không có nghĩa là cùng một chủ thể. Có thể cảnh báo hoặc từ chối một tên mới theo chính sách chống giả mạo; không nên dùng độ giống về hình thức để chuyển hướng yêu cầu khôi phục.
+With Unicode, normalization and confusable detection serve different goals. Two names looking alike does not mean the same principal owns them. A new name may trigger warnings or rejection under anti-spoofing policy; visual similarity should never be used to redirect recovery requests.
 
-Một thay đổi quy tắc chuẩn hóa là thay đổi ý nghĩa của khóa tra cứu. Trước khi áp dụng, cần đánh giá các bí danh đang tồn tại có bị gom thành cùng một khóa hay không. Khi có xung đột, không chọn ngẫu nhiên bản ghi đầu tiên và không tự hợp nhất tài khoản.
+A normalization rule change alters the meaning of lookup keys. Before rollout, evaluate whether existing aliases collapse into the same key. When collisions occur, never randomly pick the first record and never auto-merge accounts.
 
-## 4. Mô hình dữ liệu và các bất biến của chính sách
+## 4. Data Model and Policy Invariants
 
-Ví dụ sau mô tả một bản ghi bí danh. Các giá trị là dữ liệu minh họa, không phải cấu hình bắt buộc cho mọi sản phẩm.
+The following example describes an alias record. Values are illustrative data, not a mandatory configuration for every product.
 
 ```yaml
 aliasId: a-204
@@ -71,61 +71,61 @@ verifiedAt: 2026-10-01T08:00:00Z
 bindingVersion: 4
 ```
 
-`realmId` biểu diễn phạm vi danh tính, chẳng hạn một tenant hoặc không gian tài khoản độc lập. `roles` cho biết mục đích được cấp; `state` cho biết hiệu lực; `verifiedAt` là thông tin xác minh, không phải cam kết rằng kênh chưa bao giờ bị chiếm quyền.
+`realmId` represents the identity scope, such as a tenant or independent account space. `roles` specifies granted purposes; `state` denotes validity; `verifiedAt` is a verification record, not a guarantee that the channel has never been compromised.
 
-Một mô hình thực tế có thể tách bảng bí danh, bảng liên hệ và bảng phương thức khôi phục. Điều quan trọng là giữ những bất biến sau:
+A production model may separate alias, contact, and recovery-method tables. What matters is maintaining these invariants:
 
-1. **Tra cứu phải xác định duy nhất trong đúng phạm vi.** Với vai trò dùng để tìm một tài khoản, khóa gồm namespace hoặc realm, loại định danh và giá trị chuẩn hóa phải dẫn tới tối đa một tài khoản đang có hiệu lực.
-2. **Không mơ hồ về loại định danh.** Nếu chuỗi có thể là cả username lẫn email, giao diện hoặc chính sách tra cứu phải xác định ý nghĩa; không thử nhiều cách rồi chọn tài khoản đầu tiên tìm được.
-3. **Bí danh không phải khóa gốc của giao dịch.** Sau khi giải quyết ánh xạ, giao dịch giữ `principalId` ổn định; không liên tục tra lại email để xác định tài khoản cần sửa.
-4. **Quyền tra cứu và quyền nhận challenge là hai quyết định riêng.** Có vai trò `LOGIN` không mặc nhiên có `RECOVERY_DELIVERY`.
-5. **Liên kết có phiên bản và vòng đời.** Thay chủ sở hữu, đổi trạng thái hoặc đổi quyền sử dụng phải làm thay đổi dữ liệu dùng để đánh giá hiệu lực.
+1. **Lookup must resolve uniquely within the proper scope.** For roles used to locate an account, a key comprising namespace or realm, identifier type, and normalized value must resolve to at most one active account.
+2. **No ambiguity over identifier type.** If a string could be both a username and an email, the UI or lookup policy must specify the meaning; never try multiple types and pick the first account found.
+3. **Aliases are not the transaction's root key.** Once the mapping is resolved, the transaction pins the stable `principalId`; do not repeatedly re-lookup the email to identify which account to modify.
+4. **Lookup privilege and challenge-delivery privilege are separate decisions.** Holding the `LOGIN` role does not imply holding `RECOVERY_DELIVERY`.
+5. **Bindings have versions and lifecycles.** Changing owners, changing state, or changing usage rights must update the data used to evaluate validity.
 
-Nếu sản phẩm cho phép nhiều thành viên gia đình dùng chung email liên hệ, email đó không thể đồng thời là khóa discovery duy nhất cho từng thành viên nếu không có thêm thông tin phân biệt được chính sách cho phép. Lựa chọn là không cấp vai trò tra cứu cho email dùng chung, yêu cầu một định danh khác hoặc thiết kế luồng chọn tài khoản sau bước xác minh phù hợp. Không trả danh sách tài khoản gia đình cho người chỉ nhập email.
+If a product allows multiple family members to share a contact email, that email cannot simultaneously act as a unique discovery key for each member without additional policy-approved disambiguating information. Options include withholding the lookup role from shared emails, requiring another identifier, or designing an account-selection step after appropriate verification. Never return the family account list to anyone who merely enters an email.
 
-Tương tự, nếu cùng username được phép ở nhiều tenant, cần có ngữ cảnh tenant đáng tin cậy trong luồng xử lý. Không cho người dùng sửa tenant ở bước cuối để chuyển một challenge sang tài khoản cùng tên trong tổ chức khác.
+Similarly, if the same username is permitted across multiple tenants, a trusted tenant context is required throughout the flow. Never let a user change the tenant at the final step to redirect a challenge to a same-named account in another organization.
 
-## 5. Vòng đời bí danh: thêm, sử dụng, thu hồi và chuyển giao
+## 5. Alias Lifecycle: Adding, Using, Revoking, and Transferring
 
-### 5.1. Thêm bí danh vào tài khoản đã có
+### 5.1. Adding an Alias to an Existing Account
 
-Một luồng thêm email làm bí danh khôi phục có thể gồm:
+A flow to add an email as a recovery alias may include:
 
-1. Người dùng xác thực vào đúng tài khoản; hành động nhạy cảm yêu cầu xác thực lại hoặc bằng chứng bổ sung theo rủi ro.
-2. Máy chủ tạo yêu cầu thêm bí danh, gắn với `principalId`, loại, phạm vi và mục đích cụ thể.
-3. Hệ thống gửi bằng chứng xác minh tới địa chỉ đề xuất. Bản ghi đang chờ chưa được dùng để khôi phục tài khoản.
-4. Khi nhận bằng chứng hợp lệ, máy chủ kiểm tra thời hạn, tính dùng một lần, quyền của giao dịch và tình trạng tranh chấp khóa bí danh.
-5. Trong một giao dịch nguyên tử, hệ thống kích hoạt liên kết đủ điều kiện, cập nhật phiên bản và ghi nhận sự kiện bảo mật.
-6. Thông báo thay đổi được gửi qua các kênh an toàn phù hợp; trường hợp rủi ro cao có thể cần thời gian chờ hoặc quy trình xem xét.
+1. The user authenticates to the exact account; sensitive actions require re-authentication or supplemental proof based on risk.
+2. The server creates an alias-addition request bound to `principalId`, type, scope, and specific purpose.
+3. The system sends verification proof to the proposed address. The pending record is not yet usable for account recovery.
+4. Upon receiving valid proof, the server verifies expiration, single-use status, transaction authorization, and lookup-key contention.
+5. In an atomic transaction, the system activates the eligible binding, increments the version, and records a security event.
+6. Change notifications are sent over appropriate secure channels; high-risk cases may require a waiting period or review workflow.
 
-Việc xác minh địa chỉ đề xuất không thay cho bước xác thực chủ tài khoản ở bước đầu. Nếu ai cũng có thể nhập `principalId` của nạn nhân rồi xác minh email của chính mình để thêm bí danh, hệ thống đã cho phép chiếm quyền tài khoản.
+Verifying the proposed address does not replace authenticating the account owner in step one. If anyone could supply a victim's `principalId` and then verify their own email to add an alias, the system would permit account takeover.
 
-Cũng không được tự thêm bí danh chỉ vì người dùng đang khôi phục và nói rằng “địa chỉ cũ không dùng được nữa”. Mất tất cả kênh cần một quy trình xác minh riêng; địa chỉ mới có thể dùng để liên lạc trong hồ sơ hỗ trợ nhưng chưa đủ để cấp quyền trên tài khoản cũ.
+Likewise, never auto-add an alias just because a user is in recovery claiming “my old address no longer works”. Losing all channels requires a dedicated verification workflow; a new address may be used for communication on a support ticket, yet is insufficient to grant privileges on the old account.
 
-### 5.2. Trạng thái phải có ý nghĩa rõ
+### 5.2. States Must Have Clear Meanings
 
-| Trạng thái minh họa | Được dùng để tìm tài khoản? | Được dùng để gửi challenge? |
+| Illustrative State | Used to Locate Account? | Used to Send Challenges? |
 | --- | --- | --- |
-| `PENDING` | Không | Chỉ nhận bằng chứng xác minh việc thêm bí danh, không nhận quyền khôi phục |
-| `ACTIVE` | Theo vai trò đã cấp | Chỉ khi có vai trò khôi phục và còn đáp ứng chính sách |
-| `SUSPENDED` | Không dùng để phát quyền; xử lý theo chính sách riêng | Không |
-| `REVOKED` hoặc `RETIRED` | Không dùng như bí danh hoạt động | Không |
+| `PENDING` | No | Receives only verification proof for adding the alias, never recovery privileges |
+| `ACTIVE` | Per granted roles | Only when holding a recovery role and meeting current policy |
+| `SUSPENDED` | Not used to issue privileges; handled per dedicated policy | No |
+| `REVOKED` or `RETIRED` | Not used as an active alias | No |
 
-Đây là ví dụ phân loại. Sản phẩm phải xác định chính xác các trạng thái của mình và áp dụng đồng nhất ở API, tác vụ nền, bộ nhớ đệm và công cụ hỗ trợ.
+This is an example taxonomy. A product must define its exact states and apply them consistently across APIs, background jobs, caches, and support tools.
 
-Một alias bị đình chỉ do nghi ngờ xâm nhập không nên tiếp tục nhận reset link chỉ vì nó vẫn còn trong bảng liên hệ. Truy vấn phải kiểm tra cả vai trò, trạng thái, phạm vi và điều kiện rủi ro, thay vì chỉ tìm một email bất kỳ của tài khoản.
+An alias suspended due to suspected compromise must not continue receiving reset links merely because it still sits in a contact table. Queries must check role, state, scope, and risk conditions rather than merely grabbing any email belonging to the account.
 
-### 5.3. Thu hồi và tái sử dụng
+### 5.3. Revocation and Reuse
 
-Khi người dùng bỏ email cũ hoặc số điện thoại cũ, hệ thống cần ngừng sử dụng liên kết đó theo chính sách. Địa chỉ hoặc số điện thoại có thể được cấp lại cho người khác; việc người mới nhận được OTP hôm nay không chứng minh họ sở hữu lịch sử của tài khoản trước đây.
+When a user drops an old email or phone number, the system must stop using that binding per policy. An address or phone number can be reassigned to someone else; the new holder receiving an OTP today does not prove they own the prior account's history.
 
-Có thể dùng thời gian cách ly, lưu dấu bí danh đã nghỉ hoặc cấm tái cấp một số loại định danh. Những lựa chọn này phụ thuộc sản phẩm, quyền riêng tư và chính sách lưu giữ; không có một khoảng thời gian cố định phù hợp cho mọi trường hợp. Dữ liệu lịch sử cần quyền truy cập và thời hạn lưu rõ ràng.
+Quarantine periods, retaining markers of retired aliases, or prohibiting reassignment of certain identifier types may be used. These choices depend on product, privacy, and retention policies; no single fixed duration fits every case. Historical data needs explicit access controls and retention limits.
 
-Nếu cho phép tái sử dụng bí danh cho tài khoản khác, cần xử lý đó như một liên kết mới. Không giữ quyền khôi phục của chủ cũ, không chuyển dữ liệu tài khoản và không cho giao dịch cũ tự chạy trên chủ mới.
+If alias reuse for another account is permitted, treat it as a brand-new binding. Never retain the previous owner's recovery privileges, transfer account data, or allow old transactions to execute against the new owner.
 
-## 6. Tra cứu và cấp quyền khôi phục qua bí danh
+## 6. Alias Lookup and Granting Recovery Privileges
 
-Một quy trình an toàn cần tách ba quyết định: phân tích định danh, giải quyết ánh xạ, rồi đánh giá chính sách khôi phục.
+A secure flow separates three decisions: parsing the identifier, resolving the mapping, and evaluating recovery policy.
 
 ```text
 discover(input, trustedRealm):
@@ -146,13 +146,13 @@ discover(input, trustedRealm):
     return genericDiscoveryResponse()
 ```
 
-Đây là mã giả mô tả các quyết định, không phải mã triển khai đầy đủ. Phần phản hồi công khai còn cần xử lý bất đồng bộ, giới hạn tần suất và giảm khác biệt thời gian. Không nên để từng nhánh mã giả trở thành một phản hồi HTTP khác nhau.
+This pseudocode depicts decisions, not full production code. Public responses also require asynchronous handling, rate limiting, and timing-difference mitigation. Never let individual branches in pseudocode turn into distinct HTTP responses.
 
-Các trường hợp không tồn tại, chưa xác minh, đã thu hồi, không đủ điều kiện hoặc mơ hồ đều không được tạo quyền khôi phục. Màn hình có thể dùng thông điệp có điều kiện: “Nếu thông tin khớp với tài khoản đủ điều kiện, hướng dẫn khôi phục sẽ được gửi qua kênh đã đăng ký.” Không tiết lộ bí danh nào là email chính hoặc tài khoản có bao nhiêu phương thức xác thực.
+Missing, unverified, revoked, ineligible, or ambiguous cases must never grant recovery privileges. Screens may display a conditional message: “If the information matches an eligible account, recovery instructions will be sent via the registered channel.” Never disclose which alias is the primary email or how many authentication factors the account has.
 
-Đích nhận challenge phải lấy từ bản ghi đã đăng ký và được phép. Ví dụ, người dùng nhập username rồi thêm trường `sendTo = new-address@example.net` không thể khiến liên kết reset được gửi tới địa chỉ mới đó. Nếu cho chọn giữa nhiều kênh, việc hiển thị lựa chọn và kiểm tra quyền chọn kênh cần tuân theo mức bằng chứng đã đạt được.
+The challenge destination must come from registered, permitted records. For instance, a user entering a username and adding `sendTo = new-address@example.net` cannot cause a reset link to be sent to that new address. If offering a choice among multiple channels, displaying options and authorizing channel selection must align with the assurance level already reached.
 
-Một token khôi phục nên được gắn với tài khoản nội bộ và mục đích cụ thể, cùng các ràng buộc hiệu lực cần thiết:
+A recovery token should bind to the internal account and a specific purpose, along with necessary validity constraints:
 
 ```text
 challenge:
@@ -166,78 +166,78 @@ challenge:
     relevantSecurityVersion
 ```
 
-Cấu trúc này minh họa trạng thái phía máy chủ; không yêu cầu đưa các trường vào token công khai. Nếu token là chuỗi ngẫu nhiên, máy chủ có thể dùng giá trị băm của token để tìm bản ghi tương ứng. Token phải có tính khó đoán, thời hạn và cơ chế tiêu thụ một lần; alias không thay thế các yêu cầu đó.
+This structure illustrates server-side state; these fields do not need to appear inside public tokens. If tokens are random strings, the server can hash the token to look up the corresponding record. Tokens must be unpredictable, time-limited, and single-use; aliases do not substitute for those requirements.
 
-Khi hoàn tất, hệ thống dùng `principalId` đã gắn trong giao dịch. Không lấy trường email do client gửi ở bước cuối để quyết định tài khoản được đổi mật khẩu. Những thay đổi liên quan đến liên kết hoặc trạng thái bảo mật phải được đánh giá lại theo chính sách trước khi thực hiện hành động được cấp quyền.
+Upon completion, the system uses the `principalId` bound in the transaction. Never read a client-sent email field at the final step to decide which account receives a password change. Changes to bindings or security state must be re-evaluated per policy before executing the authorized action.
 
-## 7. Xử lý tranh chấp, bộ nhớ đệm và thay đổi đồng thời
+## 7. Handling Contention, Caching, and Concurrent Changes
 
-### Hai yêu cầu cùng nhận một bí danh
+### Two Requests Claiming the Same Alias
 
-Hai giao dịch có thể cùng kiểm tra “bí danh chưa tồn tại”, cùng xác minh và cùng cố kích hoạt. Chỉ kiểm tra trong mã ứng dụng là chưa đủ. Cần ràng buộc duy nhất phù hợp tại nơi lưu trữ cho khóa tra cứu đang được cấp, kết hợp giao dịch nguyên tử ở bước xác nhận.
+Two transactions can both check “alias does not exist yet”, both verify, and both attempt activation. Checking only in application code is insufficient. Enforce a proper uniqueness constraint in storage for active lookup keys, paired with atomic transactions at confirmation.
 
-Nếu cho nhiều yêu cầu chờ cùng một giá trị, phải quy định rõ cách giải quyết lúc kích hoạt. Một yêu cầu đang chờ không nên giữ chỗ vô hạn để người ngoài ngăn người khác sử dụng địa chỉ của họ. Khi tranh chấp, không âm thầm chuyển bí danh khỏi tài khoản hiện hữu chỉ vì một yêu cầu mới cũng xác minh được địa chỉ.
+If allowing multiple pending claims on one value, explicitly define how activation contention is resolved. One pending claim must not hold a reservation indefinitely, blocking another person from using their own address. On contention, never silently strip an alias from an existing account merely because a new request also verified the address.
 
-### Token còn sống sau khi bí danh đã thay đổi
+### Tokens Still Alive After Alias Changes
 
-Giả sử challenge được tạo khi `a-204` thuộc `p-781`, sau đó bí danh bị thu hồi. Nếu token chỉ lưu email và cuối cùng tra email lại, nó có thể trỏ tới một chủ sở hữu khác. Việc gắn token với `principalId` loại bỏ chuyển hướng này, nhưng chưa đủ nếu kênh cũ đã bị đánh dấu không an toàn.
+Suppose a challenge is created while `a-204` belongs to `p-781`, and the alias is later revoked. If the token stored only the email and re-looked it up at the end, it could point to a different owner. Binding the token to `principalId` prevents that redirection, yet is insufficient if the old channel was flagged unsafe.
 
-Cần kiểm tra trạng thái và các phiên bản liên quan. Chính sách có thể vô hiệu hóa challenge gắn với kênh bị thu hồi, hoặc vô hiệu hóa rộng hơn khi phát hiện sự cố tài khoản. Một thay đổi chỉ về tên hiển thị có thể không cần hủy mọi challenge; thay đổi vai trò khôi phục hoặc chủ sở hữu liên kết là thay đổi có ý nghĩa bảo mật.
+Check state and relevant versions. Policy may invalidate challenges tied to a revoked channel, or invalidate more broadly upon account incident detection. A display-name-only change might not require canceling all challenges; changing recovery roles or binding ownership is a security-relevant change.
 
-Kiểm tra cuối cùng, tiêu thụ token và thay đổi thông tin xác thực cần được phối hợp nguyên tử ở phạm vi dữ liệu liên quan. Nếu kiểm tra phiên bản rồi cho phép một thao tác đồng thời thay đổi liên kết trước khi ghi kết quả, hệ thống vẫn có thể thực hiện quyết định dựa trên dữ liệu cũ.
+Final checks, token consumption, and credential changes must be coordinated atomically over the relevant data scope. If version checks allow a concurrent operation to alter the binding before committing results, the system can still act on stale data.
 
-### Cache và công việc gửi chậm
+### Caching and Delayed Delivery Jobs
 
-Cache cần được vô hiệu hóa hoặc kiểm tra phiên bản khi bí danh đổi trạng thái. Thời gian sống ngắn giúp giảm cửa sổ dữ liệu cũ nhưng không bảo đảm tính đúng của thao tác nhạy cảm. Đường cấp quyền phải kiểm tra nguồn trạng thái đủ mới hoặc một cơ chế nhất quán tương đương.
+Caches must be invalidated or version-checked when an alias changes state. Short TTLs shrink the stale-data window without guaranteeing correctness for sensitive operations. Authorization paths must query a sufficiently fresh source of truth or an equivalent consistency guarantee.
 
-Tác vụ gửi chạy chậm cũng cần xem xét liên kết đã thay đổi hay chưa trước khi gửi. Payload cũ không nên tiếp tục gửi bí mật tới địa chỉ đã bị thu hồi. Nếu thư đã rời hệ thống và không thể thu hồi, việc hủy hiệu lực challenge phía máy chủ vẫn phải ngăn thư cũ cấp quyền ngoài chính sách.
+Delayed delivery jobs must also check whether the binding changed before sending. Stale payloads must not keep delivering secrets to a revoked address. If a message has already left the system and cannot be recalled, server-side challenge invalidation must still prevent the old message from granting privileges outside policy.
 
-## 8. Ví dụ: email cũ được chuyển cho người khác
+## 8. Example: An Old Email Transferred to Someone Else
 
-Lan có tài khoản `p-781`, username `lan.nguyen`, email cũ `lan.old@example.com` và email khôi phục mới đã được xác minh. Lan thu hồi email cũ khỏi vai trò khôi phục. Sau một thời gian, địa chỉ cũ được nhà cung cấp hoặc tổ chức cấp cho Minh.
+Lan owns account `p-781`, username `lan.nguyen`, old email `lan.old@example.com`, and a newly verified recovery email. Lan revokes the old email from its recovery role. Later, the provider or organization assigns the old address to Minh.
 
-Minh có thể chứng minh mình nhận được thư tại địa chỉ cũ. Bằng chứng đó liên quan đến quyền kiểm soát hiện tại của địa chỉ, không cho Minh quyền đặt lại mật khẩu tài khoản `p-781`.
+Minh can prove receipt of mail at the old address. That proof pertains to current control of the address; it does not grant Minh permission to reset the password of account `p-781`.
 
-| Tình huống | Hành vi mong đợi |
+| Scenario | Expected Behavior |
 | --- | --- |
-| Minh nhập email cũ khi liên kết đã thu hồi | Không phát challenge cho tài khoản Lan qua liên kết đó; phản hồi công khai vẫn chung |
-| Lan nhập username đang hoạt động | Hệ thống tìm đúng `p-781`, rồi chọn kênh đủ điều kiện theo chính sách hiện tại |
-| Minh đăng ký tài khoản mới bằng email cũ, nếu chính sách cho phép | Tạo liên kết mới cho tài khoản mới; không kế thừa MFA, passkey, dữ liệu hoặc phiên của Lan |
-| Một token cũ được dùng sau khi kênh của Lan bị thu hồi | Kiểm tra phạm vi, phiên bản và hiệu lực; không giải quyết lại email sang tài khoản Minh |
-| Lan mất cả MFA lẫn email mới | Chuyển sang quy trình xác minh được phép; không tự chấp nhận email cũ chỉ vì nó xuất hiện trong lịch sử |
+| Minh enters the old email when the binding is revoked | Do not issue a challenge for Lan's account via that binding; public response stays generic |
+| Lan enters the active username | System locates `p-781` accurately, then picks an eligible channel under current policy |
+| Minh registers a new account with the old email, if policy permits | Creates a new binding for the new account; does not inherit Lan's MFA, passkeys, data, or sessions |
+| An old token is used after Lan's channel was revoked | Check scope, version, and validity; never re-resolve the email to Minh's account |
+| Lan loses both MFA and the new email | Transition to a permitted verification workflow; never auto-accept the old email simply because it appears in history |
 
-Giả sử Minh gửi yêu cầu “gộp tài khoản vì tôi sở hữu email này”. Bộ phận hỗ trợ không được coi trùng địa chỉ là đủ bằng chứng cho cả hai tài khoản. Gộp tài khoản hoặc chuyển bí danh là một nghiệp vụ riêng cần quyền, bằng chứng và kiểm soát xung đột rõ ràng.
+Suppose Minh submits a request to “merge accounts because I own this email”. Support staff must never treat a matching address as sufficient proof for both accounts. Merging accounts or transferring aliases is a distinct workflow requiring clear authorization, proof, and conflict checks.
 
-Nếu hệ thống không nhận biết được việc địa chỉ bên ngoài đã đổi người sở hữu trong khi liên kết cũ vẫn còn hoạt động, nó không thể chỉ dựa vào một OTP để phân biệt Lan với Minh. Đây là rủi ro của kênh tái cấp, cần được cân nhắc khi cho phép email hoặc số điện thoại làm bằng chứng duy nhất, nhất là với hành động có hậu quả lớn như thay MFA.
+If the system is unaware that an external address changed hands while an old binding remains active, an OTP alone cannot distinguish Lan from Minh. This is the risk of recycled channels, which must be weighed before letting email or phone serve as sole proof—especially for high-impact actions like replacing MFA.
 
-Với đăng nhập liên kết, một nhà cung cấp đổi email của người dùng cũng không tự tạo danh tính mới. Ánh xạ nên dựa trên định danh chủ thể ổn định trong phạm vi nhà phát hành được tin cậy. Ngược lại, hai nhà phát hành trả cùng email không có nghĩa là hai tài khoản được tự động gộp.
+For federated login, an identity provider changing a user's email does not automatically create a new identity. Mapping should rely on a stable subject identifier within a trusted issuer scope. Conversely, two issuers returning the same email does not mean the two accounts should automatically merge.
 
-## 9. Chống lạm dụng và bảo vệ thông tin bí danh
+## 9. Anti-Abuse and Protecting Alias Information
 
-Một tài khoản có nhiều bí danh không nên được hưởng nhiều lần ngân sách gửi hoặc nhiều lượt đoán mã chỉ vì người tấn công đổi đầu vào. Cần phối hợp hạn mức theo nguồn truy cập, khóa định danh đã chuẩn hóa, tài khoản nội bộ sau tra cứu và giao dịch khôi phục.
+An account with multiple aliases must not receive multiplied sending budgets or extra code-guessing attempts just because an attacker varies the input. Combine limits across request source, normalized identifier key, internal account post-lookup, and recovery transaction.
 
-Hạn mức theo tài khoản được dùng nội bộ để gộp các bí danh về cùng chủ thể. Không trả bộ đếm hoặc thời gian chờ riêng làm lộ rằng hai email thuộc cùng một tài khoản. Ở cửa tiếp nhận, quy tắc công khai phải áp dụng nhất quán cho định danh tồn tại và không tồn tại; quyết định có gửi thêm hay không có thể được giữ trong xử lý nội bộ.
+Per-account limits are applied internally to aggregate aliases belonging to the same principal. Never return distinct counters or cooldowns that leak whether two emails belong to the same account. At the ingestion boundary, public rules must apply uniformly to existing and non-existing identifiers; decisions on whether to send another message can remain internal.
 
-Hai bí danh email cùng chuyển thư về một hộp thư cũng không phải hai bằng chứng độc lập. Không coi việc nhập hai OTP từ cùng một kênh kiểm soát là tương đương hai yếu tố khác nhau. Đánh giá rủi ro phải dựa vào nguồn bằng chứng và khả năng bị xâm nhập chung, không dựa vào số chuỗi alias.
+Two email aliases forwarding into the same mailbox are likewise not two independent proofs. Never treat entering two OTPs from the same underlying controlled channel as equivalent to two distinct factors. Risk evaluation must examine the source of proof and shared compromise exposure, not the count of alias strings.
 
-Nhật ký nên ghi mã tài khoản, mã liên kết, phiên bản và loại sự kiện theo nhu cầu điều tra. Hạn chế email hoặc số điện thoại đầy đủ, không ghi OTP hay liên kết chứa token. Nếu dùng HMAC của định danh để liên kết sự kiện hoặc làm khóa hạn mức, vẫn cần bảo vệ khóa và phân quyền truy cập; dữ liệu đó không tự trở thành vô danh.
+Logs should record account ID, binding ID, version, and event type as needed for investigation. Restrict full emails or phone numbers, and never log OTPs or links containing tokens. If using an identifier HMAC to correlate events or key rate limits, still protect the key and restrict access; that data does not automatically become anonymous.
 
-Công cụ hỗ trợ cần cho phép xem và thay đổi bí danh theo quyền cụ thể, có lịch sử thao tác. Không nên cung cấp chức năng tìm toàn bộ tài khoản theo một địa chỉ cho mọi nhân viên hoặc phản chiếu lịch sử bí danh qua API công khai.
+Support tools should allow viewing and modifying aliases per specific permissions, with an audit log of actions. Do not let every agent search all accounts by an address or reflect alias history via public APIs.
 
-## 10. Các tình huống cần kiểm chứng khi triển khai
+## 10. Scenarios to Verify During Implementation
 
-| Nhóm tình huống | Điều cần xác nhận |
+| Scenario Group | What Must Be Confirmed |
 | --- | --- |
-| Username, email và số điện thoại hợp lệ | Mọi đường tra cứu dùng đúng loại, phạm vi và quy tắc chuẩn hóa |
-| Hoa thường, Unicode, dấu chấm, dấu cộng | Không tự tạo tương đương ngoài chính sách; xung đột không chọn tùy tiện |
-| Bí danh đang chờ, bị đình chỉ hoặc đã thu hồi | Không được dùng như liên kết khôi phục đang hoạt động |
-| Email liên hệ dùng chung | Không bị dùng thành khóa duy nhất nếu không đủ điều kiện phân biệt |
-| Cùng username ở hai tenant | Challenge và hành động cuối không thể vượt phạm vi tenant |
-| Hai giao dịch cùng kích hoạt một bí danh | Ràng buộc lưu trữ giữ được tính duy nhất theo chính sách |
-| Đổi liên kết trong khi token còn hiệu lực | Token không chuyển sang chủ mới; thay đổi bảo mật có hiệu lực đúng chính sách |
-| Gửi thư chậm hoặc cache còn dữ liệu cũ | Không phát quyền dựa trên liên kết đã bị thu hồi |
-| Client thay email, aliasId hoặc principalId ở bước cuối | Tài khoản đích vẫn lấy từ giao dịch đã được máy chủ ràng buộc |
-| Nhiều bí danh trỏ cùng tài khoản | Không nhân số lượt gửi, số lượt đoán mã hay mức tin cậy của bằng chứng |
-| Nhân viên hỗ trợ gộp hoặc chuyển bí danh | Có bằng chứng, quyền thao tác và lịch sử; không tự suy từ trùng email |
+| Valid username, email, and phone | Every lookup path uses the exact type, scope, and normalization rules |
+| Case, Unicode, dots, plus signs | No unauthorized equivalence created; collisions never picked arbitrarily |
+| Pending, suspended, or revoked aliases | Never used as active recovery bindings |
+| Shared contact email | Never used as a unique key without sufficient disambiguation |
+| Same username across two tenants | Challenges and final actions cannot cross tenant boundaries |
+| Two transactions activating the same alias | Storage constraints preserve uniqueness per policy |
+| Binding changed while token is valid | Token does not transfer to a new owner; security changes take effect per policy |
+| Delayed mail delivery or stale cache | No privileges granted based on revoked bindings |
+| Client swaps email, aliasId, or principalId at final step | Target account still comes from the server-bound transaction |
+| Multiple aliases pointing to one account | Does not multiply sends, code guesses, or proof trust level |
+| Support agent merges or transfers aliases | Proper proof, authorization, and audit trail; never inferred solely from email match |
 
-Các kiểm chứng này cần bao gồm cả đường lỗi và thay đổi đồng thời, thay vì chỉ xác nhận rằng nhập email chính có thể nhận thư. Chính sách bí danh an toàn phải giữ nguyên tài khoản đích, phạm vi và yêu cầu bằng chứng trong toàn bộ giao dịch, kể cả khi liên kết bên ngoài đã thay đổi.
+Verification must cover failure paths and concurrent changes rather than only confirming that entering a primary email delivers mail. A secure alias policy keeps the target account, scope, and proof requirements intact throughout the entire transaction, even when external bindings change.

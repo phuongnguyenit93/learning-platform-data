@@ -1,603 +1,603 @@
-# Kịch bản chiếm tài khoản
+# Account takeover scenarios
 
-> **Chương:** Threat model  
-> **Module:** SECURITY_AUTHENTICATION_FUNDAMENTALS — tìm hiểu nguyên lý xác thực danh tính từ credential, mật khẩu, MFA, passkey và chứng chỉ đến token, phiên, liên kết danh tính và khôi phục tài khoản. Người học biết mô hình hóa ranh giới tin cậy, phòng chống phishing, replay, lạm dụng đăng nhập và thiết kế luồng xác thực an toàn.
+> **Chapter:** Threat model  
+> **Module:** SECURITY_AUTHENTICATION_FUNDAMENTALS — understanding identity authentication principles from credentials, passwords, MFA, passkeys, and certificates to tokens, sessions, identity linking, and account recovery. Learners learn to model trust boundaries, prevent phishing, replay, and login abuse, and design secure authentication flows.
 >
-> **Mục tiêu của bài:** Mô hình hóa một kịch bản **chiếm tài khoản (Account Takeover — ATO)** từ góc nhìn phòng thủ: xác định tài sản, chủ thể, điểm vào, ranh giới tin cậy, chuỗi tấn công, biện pháp giảm thiểu, tín hiệu phát hiện và cách ứng phó.
+> **Lesson objective:** Model an **Account Takeover (ATO)** scenario from a defensive perspective: identifying assets, actors, entry points, trust boundaries, attack chains, mitigations, detection signals, and response procedures.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích chiếm tài khoản là gì và phân biệt chiếm tài khoản với việc chỉ thử đăng nhập thất bại hoặc truy cập một tài nguyên trái phép.
-2. Xác định tài sản cần bảo vệ, tác nhân, bề mặt tấn công và ranh giới tin cậy của một hệ thống xác thực.
-3. Mô tả chuỗi tấn công điển hình từ lộ credential đến vượt qua hoặc lợi dụng MFA, chiếm phiên, duy trì truy cập và lạm dụng quyền.
-4. Phân tích các con đường như credential stuffing, phishing, MFA fatigue, SIM swap, đánh cắp cookie/token, lạm dụng khôi phục và liên kết danh tính.
-5. Chuyển kịch bản thành yêu cầu bảo mật có thể kiểm thử ở các giai đoạn đăng ký, đăng nhập, quản lý phiên, khôi phục và phân quyền.
-6. Xây dựng tín hiệu phát hiện và quy trình ứng phó nhằm hạn chế thiệt hại mà vẫn giảm khóa nhầm người dùng hợp lệ.
+1. Explain what account takeover is and distinguish it from merely failed login attempts or unauthorized access to a single resource.
+2. Identify assets to protect, actors, attack surfaces, and trust boundaries of an authentication system.
+3. Describe a typical attack chain from credential exposure to bypassing or abusing MFA, hijacking sessions, maintaining persistence, and abusing privileges.
+4. Analyze paths such as credential stuffing, phishing, MFA fatigue, SIM swap, cookie/token theft, recovery abuse, and identity linking abuse.
+5. Translate scenarios into testable security requirements across registration, login, session management, recovery, and authorization.
+6. Build detection signals and response workflows that limit damage while minimizing false lockouts for legitimate users.
 
-## 1. Chiếm tài khoản là gì?
+## 1. What is account takeover?
 
-**Chiếm tài khoản (Account Takeover — ATO)** xảy ra khi một người hoặc hệ thống không được phép giành được khả năng sử dụng tài khoản của chủ thể hợp lệ, thường bằng cách lấy credential, vượt qua quy trình xác thực, chiếm phiên đã đăng nhập hoặc lợi dụng quy trình khôi phục/liên kết danh tính.
+**Account Takeover (ATO)** occurs when an unauthorized person or system gains the ability to use a legitimate subject's account, typically by obtaining credentials, bypassing authentication flows, hijacking a logged-in session, or exploiting recovery/identity-linking workflows.
 
-Khi chiếm được tài khoản, kẻ tấn công có thể:
+Once an account is taken over, an attacker can:
 
-- Đọc thông tin cá nhân, hồ sơ, lịch sử giao dịch hoặc dữ liệu riêng tư.
-- Gửi tin nhắn, thay đổi thông tin hồ sơ, lừa người khác bằng danh tính của nạn nhân.
-- Thay email/số điện thoại khôi phục, thêm authenticator mới hoặc đổi mật khẩu để khóa chủ tài khoản.
-- Sử dụng quyền đã có để truy cập tài nguyên, thực hiện giao dịch hoặc tạo thêm tài khoản/credential.
-- Dùng phiên bị chiếm làm điểm tựa để tấn công tài khoản khác hoặc hệ thống liên kết.
+- Read personal information, profiles, transaction histories, or private data.
+- Send messages, alter profile info, or defraud others using the victim's identity.
+- Change recovery email/phone, add new authenticators, or change passwords to lock out the account owner.
+- Use existing privileges to access resources, execute transactions, or create additional accounts/credentials.
+- Use the compromised session as a pivot to attack other accounts or linked systems.
 
-ATO là **kết quả về quyền kiểm soát tài khoản**, không phải tên của một kỹ thuật duy nhất. Có nhiều đường dẫn dẫn tới cùng kết quả: mật khẩu bị tái sử dụng, phishing, SIM swap, lạm dụng MFA, malware đánh cắp phiên, khôi phục yếu hoặc hỗ trợ khách hàng bị social engineering.
+ATO is an **outcome regarding account control**, not the name of a single technique. Many paths lead to the same result: reused passwords, phishing, SIM swaps, MFA abuse, session-stealing malware, weak recovery, or social-engineered customer support.
 
-Cần phân biệt ba tình huống:
+Distinguish three situations:
 
-| Tình huống | Điều đã xảy ra | Đã phải ATO chưa? |
+| Situation | What happened | Is it ATO yet? |
 | --- | --- | --- |
-| Bot thử nhiều mật khẩu nhưng tất cả đều bị từ chối | Có hành vi dò hoặc lạm dụng đăng nhập. | Chưa có bằng chứng tài khoản đã bị chiếm. |
-| Kẻ tấn công xem được một tài nguyên do lỗi phân quyền nhưng không kiểm soát tài khoản | Có thể là truy cập trái phép/IDOR/BOLA. | Không nhất thiết là ATO; cần phân loại sự cố theo quyền thực tế bị chiếm. |
-| Kẻ tấn công đăng nhập được bằng credential bị lộ, dùng phiên và thay phương thức khôi phục | Đã giành quyền sử dụng tài khoản. | Đây là ATO. |
+| Bots try many passwords, all rejected | Guessing or login abuse activity occurred. | No evidence yet that the account was taken over. |
+| Attacker views a resource via an authorization bug without controlling the account | Potentially unauthorized access / IDOR / BOLA. | Not necessarily ATO; classify the incident by the actual privileges compromised. |
+| Attacker logs in with leaked credentials, uses the session, and alters recovery methods | Gained control over using the account. | This is ATO. |
 
-Trong thực tế, một sự cố có thể vừa là ATO vừa bao gồm lộ dữ liệu hoặc gian lận. Mô hình đe dọa cần ghi rõ **tài khoản nào, quyền nào, dữ liệu nào và hậu quả nào** bị ảnh hưởng.
+In practice, an incident can be both ATO and involve data exposure or fraud. Threat models must document **which accounts, privileges, data, and consequences** are impacted.
 
-## 2. Xác định phạm vi và tài sản cần bảo vệ
+## 2. Defining scope and assets to protect
 
-Xét một nền tảng học tập có người học, giảng viên và quản trị viên. Người dùng đăng nhập bằng mật khẩu, TOTP hoặc passkey; một số trường dùng SSO; ứng dụng cấp cookie phiên và có chức năng khôi phục tài khoản.
+Consider a learning platform with learners, instructors, and administrators. Users log in with passwords, TOTP, or passkeys; some schools use SSO; the app issues session cookies and offers account recovery.
 
-### 2.1 Tài sản
+### 2.1 Assets
 
-| Tài sản | Giá trị đối với người dùng/hệ thống | Hậu quả nếu bị chiếm hoặc lộ |
+| Asset | Value to users/system | Consequences if hijacked or exposed |
 | --- | --- | --- |
-| **Danh tính và hồ sơ tài khoản** | Liên kết người dùng với hồ sơ và hoạt động. | Mạo danh, thay đổi thông tin, mất quyền kiểm soát. |
-| **Mật khẩu và bí mật xác thực** | Chứng minh quyền sử dụng tài khoản. | Đăng nhập trái phép, credential stuffing, chiếm nhiều dịch vụ nếu tái sử dụng. |
-| **Authenticator và khóa** | Tạo bằng chứng xác thực như TOTP/passkey/chứng chỉ. | Đăng nhập bền vững, vượt qua chính sách MFA hoặc giả mạo dịch vụ. |
-| **Cookie phiên và token** | Duy trì quyền truy cập sau đăng nhập. | Kẻ giữ bearer token có thể sử dụng quyền trong phạm vi còn hiệu lực. |
-| **Email/số điện thoại khôi phục** | Hỗ trợ đặt lại credential và nhận cảnh báo. | Đường vòng qua MFA, thay đổi credential hoặc chặn chủ tài khoản. |
-| **Liên kết IdP/SSO** | Kết nối danh tính bên ngoài với tài khoản nội bộ. | Gộp sai tài khoản, đăng nhập nhầm chủ thể hoặc lạm dụng trust relationship. |
-| **Dữ liệu và nghiệp vụ** | Hồ sơ, điểm số, thanh toán, thông tin riêng tư. | Lộ dữ liệu, gian lận, sửa/xóa dữ liệu hoặc gây gián đoạn. |
-| **Vai trò và quyền đặc biệt** | Quyền giảng viên, quản trị viên, hỗ trợ khách hàng. | Leo thang đặc quyền và mở rộng phạm vi thiệt hại. |
-| **Nhật ký và bằng chứng điều tra** | Phát hiện, phân loại và truy vết sự cố. | Không phát hiện được, mất khả năng xác định phạm vi hoặc đối soát. |
+| **Account identity and profile** | Links user to records and activities. | Impersonation, data modification, loss of control. |
+| **Passwords and auth secrets** | Proves right to use the account. | Unauthorized login, credential stuffing, multi-service compromise if reused. |
+| **Authenticators and keys** | Produces auth proofs like TOTP/passkeys/certificates. | Persistent login, bypassing MFA policy, or service impersonation. |
+| **Session cookies and tokens** | Maintains access post-login. | Bearer token holder can exercise privileges while valid. |
+| **Recovery email/phone** | Assists resetting credentials and receiving alerts. | Bypass around MFA, changing credentials, or locking out the owner. |
+| **IdP/SSO links** | Connects external identities to internal accounts. | Wrong account merging, logging into the wrong subject, or trust abuse. |
+| **Data and business operations** | Profiles, grades, payments, private info. | Data leak, fraud, tampering/deletion, or disruption. |
+| **Special roles and privileges** | Instructor, admin, customer support privileges. | Privilege escalation and expanded blast radius. |
+| **Logs and forensic evidence** | Detecting, triaging, and tracing incidents. | Undetected incidents, inability to scope or reconcile events. |
 
-Không chỉ mật khẩu mới là tài sản nhạy cảm. **Session cookie, refresh token, mã khôi phục, khóa riêng và quyền thay authenticator** đều có thể trao quyền truy cập. Khi lập mô hình, cần tính cả những dữ liệu mà kẻ tấn công có thể sử dụng để duy trì quyền sau lần đăng nhập đầu tiên.
+Passwords are not the only sensitive assets. **Session cookies, refresh tokens, recovery codes, private keys, and authenticator-modification privileges** all grant access. When modeling, include data attackers can use to maintain access after the initial login.
 
-### 2.2 Chủ thể và vai trò
+### 2.2 Actors and roles
 
-- **Chủ tài khoản:** người học, giảng viên hoặc quản trị viên hợp lệ.
-- **Kẻ tấn công:** cá nhân hoặc nhóm muốn chiếm quyền sử dụng tài khoản.
-- **Client:** trình duyệt/ứng dụng di động, có thể bị sửa, giả lập hoặc nhiễm mã độc.
-- **Dịch vụ xác thực/IdP:** kiểm chứng credential và phát hành kết quả xác thực.
-- **Ứng dụng/API:** sử dụng kết quả xác thực và thực thi phân quyền.
-- **Bên thứ ba:** nhà cung cấp email, SMS, SSO, thiết bị hoặc dịch vụ hỗ trợ.
-- **Nhân viên hỗ trợ/vận hành:** có thể giúp khôi phục tài khoản nhưng cũng là mục tiêu của social engineering.
+- **Account owner:** legitimate learner, instructor, or administrator.
+- **Attacker:** individual or group seeking to take over account usage.
+- **Client:** browser/mobile app, which may be modified, emulated, or malware-infected.
+- **Authentication service/IdP:** verifies credentials and issues authentication results.
+- **Application/API:** consumes authentication results and enforces authorization.
+- **Third parties:** email, SMS, SSO, device, or support providers.
+- **Support/operations staff:** assist account recovery yet are also targets of social engineering.
 
-### 2.3 Phạm vi và giả định
+### 2.3 Scope and assumptions
 
-Mô hình cần ghi các giả định thay vì mặc định hệ thống luôn đúng. Ví dụ:
+Models must state assumptions explicitly rather than assuming systems are always right. For example:
 
-- TLS được cấu hình cho endpoint đăng nhập và API.
-- Mật khẩu được lưu bằng thuật toán băm chuyên dụng, có salt.
-- Credential được gắn với mã tài khoản nội bộ.
-- TOTP/passkey chỉ được đăng ký sau một quy trình đủ tin cậy.
-- API có kiểm tra quyền theo đối tượng.
-- Nhật ký đăng nhập được lưu nhưng không chứa bí mật xác thực.
-- Email/SMS và IdP là phụ thuộc bên ngoài với mức tin cậy, khả năng sẵn sàng và cơ chế thu hồi riêng.
+- TLS is configured for login endpoints and APIs.
+- Passwords are stored using a dedicated salted hashing algorithm.
+- Credentials bind to internal account IDs.
+- TOTP/passkeys are only enrolled after a sufficiently trustworthy flow.
+- APIs enforce object-level authorization checks.
+- Login logs are retained without containing authentication secrets.
+- Email/SMS and IdPs are external dependencies with their own trust levels, availability, and revocation mechanisms.
 
-Nếu một giả định không đúng, nó trở thành một điểm cần kiểm tra hoặc một rủi ro trong mô hình.
+If any assumption fails, it becomes an audit item or a risk inside the model.
 
-## 3. Bề mặt tấn công và ranh giới tin cậy
+## 3. Attack surface and trust boundaries
 
-**Bề mặt tấn công** là tập hợp điểm mà dữ liệu, credential, yêu cầu hoặc quyền có thể đi vào hệ thống. Trong ATO, các điểm đáng chú ý gồm:
+The **attack surface** is the set of points where data, credentials, requests, or privileges can enter the system. In ATO, notable points include:
 
-- Đăng ký tài khoản và xác minh email/số điện thoại.
-- Đăng nhập mật khẩu, TOTP, passkey và SSO.
-- API gửi lại mã, phê duyệt push, khóa/mở khóa tài khoản.
-- Thêm/xóa authenticator, đổi mật khẩu và cập nhật thông tin liên hệ.
-- Quên mật khẩu, khôi phục tài khoản và hỗ trợ thủ công.
-- Cookie, access token, refresh token, redirect/callback và ứng dụng tích hợp.
-- API quản lý hồ sơ, quyền, thanh toán hoặc dữ liệu nhạy cảm.
-- Thiết bị đầu cuối, trình duyệt, extension, log, hệ thống phân tích và nhân viên hỗ trợ.
+- Account registration and email/phone verification.
+- Password, TOTP, passkey, and SSO login.
+- APIs for resending codes, push approvals, and account lock/unlock.
+- Adding/removing authenticators, changing passwords, and updating contact info.
+- Forgot password, account recovery, and manual support.
+- Cookies, access tokens, refresh tokens, redirects/callbacks, and integrated apps.
+- APIs managing profiles, permissions, payments, or sensitive data.
+- Endpoints, browsers, extensions, logs, analytics systems, and support staff.
 
-### 3.1 Sơ đồ luồng dữ liệu khái quát
+### 3.1 High-level data flow diagram
 
 ~~~mermaid
 flowchart LR
-    U["Người dùng"] --> C["Browser / Mobile"]
-    C -->|"Đăng nhập / thay đổi credential"| AUTH["Dịch vụ xác thực"]
-    C -->|"Cookie / token"| APP["Ứng dụng và API"]
-    AUTH <--> DB[("Tài khoản, credential,\ntrạng thái MFA")]
+    U["User"] --> C["Browser / Mobile"]
+    C -->|"Login / credential changes"| AUTH["Authentication service"]
+    C -->|"Cookie / token"| APP["Application and APIs"]
+    AUTH <--> DB[("Accounts, credentials,\nMFA state")]
     AUTH <--> IDP["IdP / SSO"]
-    AUTH <--> REC["Email / SMS / khôi phục"]
-    APP <--> SESS[("Phiên, token,\nngữ cảnh xác thực")]
-    APP <--> DATA[("Dữ liệu và nghiệp vụ")]
-    SUP["Hỗ trợ khách hàng"] --> REC
+    AUTH <--> REC["Email / SMS / recovery"]
+    APP <--> SESS[("Sessions, tokens,\nauth context")]
+    APP <--> DATA[("Data and business logic")]
+    SUP["Customer support"] --> REC
     SUP --> AUTH
-    LOG["Giám sát và audit"] <-- AUTH
+    LOG["Monitoring and audit"] <-- AUTH
     LOG <-- APP
 ~~~
 
-Sơ đồ là mô hình khái niệm. Khi triển khai thực tế, cần vẽ rõ giao thức, hướng truyền, nơi lưu secret và thành phần nào được quyền thay đổi trạng thái tài khoản.
+The diagram is a conceptual model. In real implementations, map exact protocols, transmission directions, secret storage locations, and which components have authority to mutate account state.
 
-### 3.2 Ranh giới tin cậy
+### 3.2 Trust boundaries
 
-| Ranh giới | Dữ liệu đi qua | Câu hỏi cần đặt ra |
+| Boundary | Data crossing | Questions to ask |
 | --- | --- | --- |
-| Thiết bị ↔ dịch vụ xác thực | Password, assertion, OTP, challenge | Client có thể bị phishing hoặc sửa không? Server xác minh nguồn và ngữ cảnh thế nào? |
-| Dịch vụ xác thực ↔ kho credential | Bản băm, khóa công khai, bí mật TOTP, trạng thái | Secret được bảo vệ, phân quyền truy cập và xoay/thu hồi ra sao? |
-| Ứng dụng ↔ IdP | Authorization code, ID token, assertion | Có kiểm tra issuer, audience, chữ ký, state, nonce, redirect URI và PKCE đúng luồng không? |
-| Trình duyệt ↔ ứng dụng/API | Cookie, bearer token, request | Token có thể bị đánh cắp, phát lại hoặc dùng sai audience không? |
-| Ứng dụng ↔ hệ thống khôi phục | Email, SMS, mã reset, yêu cầu hỗ trợ | Kênh khôi phục có yếu hơn luồng đăng nhập không? |
-| Nhân viên hỗ trợ ↔ tài khoản | Thông tin nhận diện, yêu cầu mở khóa/thay đổi | Có quy trình xác minh, phân quyền, phê duyệt và audit không? |
-| Ứng dụng ↔ tài nguyên | Subject, role, object ID, action | API có kiểm tra quyền trên tài nguyên cụ thể không? |
+| Device ↔ auth service | Password, assertion, OTP, challenge | Can the client be phished or tampered with? How does the server verify origin and context? |
+| Auth service ↔ credential store | Hashes, public keys, TOTP secrets, state | How are secrets protected, access-controlled, and rotated/revoked? |
+| Application ↔ IdP | Authorization code, ID token, assertion | Are issuer, audience, signature, state, nonce, redirect URI, and PKCE verified per flow? |
+| Browser ↔ app/API | Cookies, bearer tokens, requests | Can tokens be stolen, replayed, or used for the wrong audience? |
+| App ↔ recovery system | Email, SMS, reset codes, support requests | Is the recovery channel weaker than the login flow? |
+| Support staff ↔ accounts | Identity info, unlock/change requests | Are verification workflows, authorization, approvals, and audits in place? |
+| App ↔ resources | Subject, role, object ID, action | Do APIs check permissions on the specific target resource? |
 
-**Ranh giới tin cậy là nơi phải xác minh lại.** Không coi userId, role, trạng thái MFA hoặc tên dịch vụ do client gửi là sự thật. Không tin một token chỉ vì nó có cấu trúc JWT hoặc được nhận từ một URL có vẻ quen thuộc.
+**Trust boundaries are where re-verification must happen.** Never treat client-sent userId, role, MFA status, or service name as truth. Never trust a token merely because it is JWT-structured or came from a familiar-looking URL.
 
-## 4. Tác nhân đe dọa và mục tiêu
+## 4. Threat actors and goals
 
-Kẻ tấn công có thể có năng lực khác nhau; không phải mọi ATO đều bắt đầu bằng kỹ thuật tinh vi.
+Attackers vary in capability; not every ATO starts with sophisticated techniques.
 
-| Tác nhân | Năng lực thường gặp | Mục tiêu điển hình |
+| Actor | Typical capabilities | Typical goals |
 | --- | --- | --- |
-| Bot tự động | Thử credential rò rỉ, dò mật khẩu, gửi nhiều request. | Chiếm số lượng lớn tài khoản có bảo vệ yếu. |
-| Kẻ phishing | Dụ người dùng nhập mật khẩu/OTP hoặc phê duyệt yêu cầu. | Chiếm một số tài khoản có giá trị. |
-| Kẻ đánh cắp phiên | Lấy cookie/token từ thiết bị, trình duyệt, log hoặc mã độc. | Dùng quyền của phiên đã xác thực mà không cần đăng nhập lại. |
-| Kẻ social engineering | Mạo danh chủ tài khoản với nhân viên hỗ trợ hoặc nhà cung cấp. | Đổi email, reset mật khẩu hoặc gỡ MFA. |
-| Nội gián/lạm dụng quyền | Có quyền hợp lệ nhưng sử dụng sai mục đích. | Truy cập hoặc thay đổi tài khoản ngoài phạm vi được phép. |
-| Nhóm có nguồn lực cao | Kết hợp phishing, malware, khai thác thiết bị và tài khoản liên kết. | Duy trì quyền lâu dài hoặc mở rộng sang hệ thống khác. |
+| Automated bots | Trying leaked credentials, guessing passwords, high request volume. | Mass takeover of weakly protected accounts. |
+| Phishers | Tricking users into entering passwords/OTPs or approving prompts. | Compromising select high-value accounts. |
+| Session thieves | Extracting cookies/tokens from devices, browsers, logs, or malware. | Using authenticated session privileges without re-logging in. |
+| Social engineers | Impersonating account owners to support staff or providers. | Changing emails, resetting passwords, or stripping MFA. |
+| Malicious/abusing insiders | Legitimate access used improperly. | Accessing or modifying accounts outside authorized scope. |
+| High-resource groups | Combining phishing, malware, device exploits, and linked accounts. | Long-term persistence or pivoting to other systems. |
 
-### Mục tiêu của kẻ tấn công
+### Attacker objectives
 
-Một mục tiêu tổng quát có thể biểu diễn:
+A general objective can be expressed as:
 
 ~~~text
-Chiếm tài khoản =
-    đạt quyền sử dụng danh tính nạn nhân
-    AND có thể thực hiện ít nhất một hành động trái phép
-    OR duy trì khả năng truy cập sau khi chủ tài khoản lấy lại quyền
+Account Takeover =
+    gaining ability to use the victim's identity
+    AND able to perform at least one unauthorized action
+    OR maintaining access after the owner regains control
 ~~~
 
-Các mục tiêu con có thể là lấy dữ liệu, thay đổi credential, chiếm kênh khôi phục, tạo authenticator mới, sử dụng quyền đặc biệt hoặc đánh cắp token để duy trì truy cập. Khi mô hình hóa, hãy ưu tiên **quyền và tác động** thay vì chỉ liệt kê công cụ tấn công.
+Sub-goals may include exfiltrating data, changing credentials, hijacking recovery channels, enrolling new authenticators, abusing special privileges, or stealing tokens for persistence. When modeling, prioritize **privileges and impact** rather than merely listing attack tools.
 
-## 5. Kịch bản ATO tổng quát: từ credential bị lộ đến tài khoản bị kiểm soát
+## 5. General ATO scenario: from leaked credential to controlled account
 
-Xét tình huống giả định: một học viên dùng cùng mật khẩu trên nhiều dịch vụ. Một dịch vụ khác bị rò rỉ dữ liệu credential. Nền tảng học tập có đăng nhập mật khẩu và TOTP, nhưng quy trình khôi phục email yếu và API quản lý thiết bị chưa yêu cầu xác thực lại đủ mạnh.
+Consider a hypothetical scenario: a learner reuses the same password across services. Another service suffers a credential breach. The learning platform supports password + TOTP login, yet its email recovery workflow is weak and the device-management API lacks strong re-authentication.
 
-### 5.1 Chuỗi sự kiện
+### 5.1 Event sequence
 
-1. **Lộ credential ở nơi khác:** mật khẩu của học viên xuất hiện trong dữ liệu bị lộ từ một dịch vụ không liên quan.
-2. **Thử đăng nhập tự động:** kẻ tấn công dùng thông tin bị lộ để thử truy cập nền tảng học tập. Một số tài khoản có thể bị thử với tốc độ thấp để tránh giới hạn yếu.
-3. **Gặp MFA:** nếu TOTP được cấu hình đúng và kẻ tấn công chỉ có mật khẩu, đăng nhập bị chặn ở bước MFA.
-4. **Tìm đường khác:** kẻ tấn công có thể nhắm vào người dùng qua phishing, tìm cách chiếm email khôi phục hoặc lạm dụng hỗ trợ khách hàng.
-5. **Khôi phục yếu bị lợi dụng:** kẻ tấn công chiếm kênh email hoặc thuyết phục hỗ trợ thay email/đặt lại mật khẩu mà không có bằng chứng đủ mạnh.
-6. **Thay authenticator:** sau khi vào được tài khoản, kẻ tấn công thêm authenticator do mình kiểm soát hoặc gỡ yếu tố cũ.
-7. **Duy trì phiên:** kẻ tấn công giữ session/token, kể cả khi chủ tài khoản đổi mật khẩu nếu hệ thống không thu hồi phiên cũ.
-8. **Lạm dụng tài khoản:** đọc dữ liệu, gửi tin nhắn, thay đổi hồ sơ hoặc thực hiện thao tác có quyền.
-9. **Phát hiện muộn:** nếu hệ thống không thông báo thay đổi credential hoặc giám sát đăng nhập bất thường, chủ tài khoản có thể không biết đã bị chiếm.
+1. **External credential leak:** the learner's password appears in a breach from an unrelated service.
+2. **Automated login attempts:** the attacker uses leaked pairs to probe the learning platform. Some accounts may be tried slowly to evade weak thresholds.
+3. **Hitting MFA:** if TOTP is properly configured and the attacker only has the password, login stops at the MFA step.
+4. **Seeking alternative paths:** the attacker may phish the user, attempt to compromise the recovery email, or abuse customer support.
+5. **Weak recovery exploited:** the attacker compromises the email channel or convinces support to change the email/reset the password without strong proof.
+6. **Swapping authenticators:** once inside, the attacker adds an authenticator they control or removes the old factor.
+7. **Maintaining sessions:** the attacker retains sessions/tokens, even if the owner changes the password, if old sessions are not revoked.
+8. **Account abuse:** reading data, sending messages, altering profiles, or executing privileged actions.
+9. **Late detection:** if the system fails to notify on credential changes or monitor anomalous logins, the owner may remain unaware of the takeover.
 
-### 5.2 Sơ đồ chuỗi tấn công
+### 5.2 Attack chain diagram
 
 ~~~mermaid
 flowchart TD
-    A["Credential bị lộ ở dịch vụ khác"] --> B["Thử đăng nhập tự động"]
-    B --> C{"Mật khẩu được chấp nhận?"}
-    C -->|"Không"| X["Từ chối và giám sát"]
-    C -->|"Có"| D{"MFA hoàn tất?"}
-    D -->|"Không"| E["Tìm đường phishing / khôi phục / hỗ trợ"]
-    E --> F{"Chiếm được kênh hoặc quy trình reset?"}
-    F -->|"Không"| Y["Chưa chiếm được tài khoản"]
-    F -->|"Có"| G["Đặt lại hoặc thay credential"]
-    D -->|"Có / MFA bị vượt qua"| H["Thiết lập phiên"]
+    A["Credential leaked at another service"] --> B["Automated login attempts"]
+    B --> C{"Password accepted?"}
+    C -->|"No"| X["Deny and monitor"]
+    C -->|"Yes"| D{"MFA completed?"}
+    D -->|"No"| E["Seek phishing / recovery / support path"]
+    E --> F{"Channel or reset flow compromised?"}
+    F -->|"No"| Y["Account not yet taken over"]
+    F -->|"Yes"| G["Reset or swap credentials"]
+    D -->|"Yes / MFA bypassed"| H["Establish session"]
     G --> H
-    H --> I["Duy trì truy cập / thêm authenticator"]
-    I --> J["Đọc dữ liệu hoặc lạm dụng quyền"]
-    J --> K["Phát hiện, thu hồi và ứng phó"]
+    H --> I["Maintain access / add authenticator"]
+    I --> J["Read data or abuse privileges"]
+    J --> K["Detect, revoke, and respond"]
 ~~~
 
-Đây là kịch bản phòng thủ, không phải hướng dẫn thực hiện tấn công. Các bước cho thấy vì sao MFA tại màn hình đăng nhập có thể không đủ nếu **khôi phục, thay authenticator và thu hồi phiên** yếu hơn.
+This is a defensive scenario, not an attack guide. The steps show why login-screen MFA alone can fail if **recovery, authenticator changes, and session revocation** are weaker.
 
-### 5.3 Tác động
+### 5.3 Impact
 
-- **Bảo mật (confidentiality):** lộ hồ sơ, điểm số, thông tin liên hệ, lịch sử giao dịch.
-- **Toàn vẹn (integrity):** sửa dữ liệu, thay thông tin khôi phục, gửi nội dung giả mạo.
-- **Sẵn sàng (availability):** đổi mật khẩu/credential khiến chủ tài khoản không đăng nhập được.
-- **Tin cậy và uy tín:** người dùng bị mạo danh, thông tin giả được gửi tới người khác.
-- **Tài chính/nghiệp vụ:** gian lận thanh toán, chiếm ưu đãi, sử dụng dịch vụ trái phép hoặc chi phí hỗ trợ khôi phục.
+- **Confidentiality:** exposure of profiles, grades, contact details, transaction histories.
+- **Integrity:** tampering with data, altering recovery info, sending spoofed content.
+- **Availability:** changing passwords/credentials locks out the legitimate owner.
+- **Trust and reputation:** users are impersonated and deceptive info is sent to others.
+- **Financial/business:** payment fraud, promo abuse, unauthorized service usage, or recovery support costs.
 
-## 6. Những đường dẫn phổ biến dẫn tới ATO
+## 6. Common pathways leading to ATO
 
-### 6.1 Credential stuffing và password spraying
+### 6.1 Credential stuffing and password spraying
 
-**Credential stuffing** dùng cặp tên tài khoản/mật khẩu đã lộ ở dịch vụ khác để thử đăng nhập. **Password spraying** thử một số mật khẩu phổ biến trên nhiều tài khoản thay vì thử thật nhiều mật khẩu cho một tài khoản.
+**Credential stuffing** tests username/password pairs leaked elsewhere. **Password spraying** tries a few common passwords across many accounts rather than many passwords on one account.
 
-Rủi ro tăng khi người dùng tái sử dụng mật khẩu, endpoint đăng nhập không giới hạn thử và hệ thống không nhận diện được hành vi phân tán.
+Risk rises when users reuse passwords, login endpoints lack attempt limits, and systems fail to recognize distributed patterns.
 
-**Phòng thủ:**
+**Defenses:**
 
-- Khuyến khích mật khẩu duy nhất và hỗ trợ password manager.
-- Kiểm tra mật khẩu mới có nằm trong danh sách mật khẩu phổ biến/bị lộ khi phù hợp, không tiết lộ chi tiết kiểm tra.
-- Giới hạn thử theo nhiều chiều: tài khoản, nguồn, thiết bị, thời gian và hành vi; tránh chỉ khóa cứng theo IP.
-- Dùng MFA, ưu tiên phương thức chống phishing theo mức rủi ro.
-- Giảm khả năng dò tài khoản qua khác biệt thông báo, thời gian hoặc response.
-- Giám sát tỷ lệ thất bại và mẫu đăng nhập bất thường, không lưu password trong log.
+- Encourage unique passwords and support password managers.
+- Check new passwords against common/breached lists where appropriate without leaking check details.
+- Limit attempts across multiple dimensions: account, source, device, time, and behavior; avoid hard IP-only blocks.
+- Enforce MFA, prioritizing phishing-resistant methods by risk level.
+- Minimize account enumeration via response messages, timing, or status differences.
+- Monitor failure rates and anomalous login patterns; never log passwords.
 
-### 6.2 Phishing mật khẩu và OTP
+### 6.2 Password and OTP phishing
 
-Kẻ gian giả mạo trang đăng nhập, email hoặc nhân viên hỗ trợ để người dùng cung cấp bí mật. Mã TOTP/SMS có thể bị chuyển tiếp trong thời gian còn hiệu lực.
+Attackers spoof login pages, emails, or support staff to obtain secrets from users. TOTP/SMS codes can be relayed while still valid.
 
-**Phòng thủ:**
+**Defenses:**
 
-- Ưu tiên passkey/WebAuthn cho tài khoản và thao tác có rủi ro cao; ràng buộc origin/RP ID giúp chống website giả.
-- Dùng domain và luồng đăng nhập rõ ràng; tránh redirect không được kiểm soát.
-- Thông báo cho người dùng khi credential, email khôi phục hoặc authenticator thay đổi.
-- Đào tạo người dùng không phê duyệt đăng nhập mà họ không khởi tạo; quy trình hỗ trợ không yêu cầu đọc OTP hoặc mật khẩu.
-- Theo dõi thay đổi bất thường ngay sau đăng nhập và yêu cầu step-up khi cần.
+- Prefer passkeys/WebAuthn for high-risk accounts and actions; origin/RP ID binding resists fake sites.
+- Use clear domains and login flows; avoid uncontrolled redirects.
+- Notify users when credentials, recovery emails, or authenticators change.
+- Train users never to approve logins they did not initiate; support workflows must never ask for OTPs or passwords.
+- Watch for unusual changes right after login and require step-up when needed.
 
-### 6.3 MFA fatigue và push bombing
+### 6.3 MFA fatigue and push bombing
 
-Kẻ tấn công gửi nhiều yêu cầu push để người dùng mệt mỏi rồi vô tình bấm chấp nhận.
+Attackers send repeated push prompts until fatigued users accidentally tap approve.
 
-**Phòng thủ:**
+**Defenses:**
 
-- Number matching hoặc hiển thị rõ ngữ cảnh, thiết bị và thời điểm.
-- Giới hạn số push, có thời gian chờ và từ chối yêu cầu dồn dập.
-- Cảnh báo khi có phê duyệt không do người dùng khởi tạo.
-- Ưu tiên phương thức chống phishing cho tài khoản quan trọng.
-- Ghi nhận việc người dùng từ chối nhiều yêu cầu liên tiếp như một tín hiệu cần đánh giá.
+- Number matching or clear display of context, device, and timestamp.
+- Rate-limit pushes, enforce cooldowns, and reject rapid bursts.
+- Alert on approvals not initiated by the user.
+- Prefer phishing-resistant methods for critical accounts.
+- Treat users rejecting consecutive prompts as a signal worth evaluating.
 
-### 6.4 SIM swap và chiếm kênh SMS
+### 6.4 SIM swap and SMS channel compromise
 
-Kẻ gian chiếm quyền số điện thoại hoặc lợi dụng quy trình cấp lại SIM/chuyển số để nhận OTP hoặc liên kết khôi phục.
+Attackers hijack phone numbers or abuse SIM reissue/porting workflows to intercept OTPs or recovery links.
 
-**Phòng thủ:**
+**Defenses:**
 
-- Không dựa duy nhất vào SMS cho tài khoản rủi ro cao.
-- Cung cấp passkey, khóa bảo mật hoặc phương thức thay thế phù hợp.
-- Coi thay số điện thoại là thao tác nhạy cảm: xác thực lại, thông báo qua kênh cũ khi có thể và kiểm soát thời gian chờ theo rủi ro.
-- Phát hiện việc đổi số rồi đăng nhập/giao dịch nhạy cảm ngay sau đó.
+- Do not rely solely on SMS for high-risk accounts.
+- Offer passkeys, security keys, or suitable alternatives.
+- Treat phone number changes as sensitive actions: re-authenticate, notify via old channels when possible, and enforce risk-based waiting periods.
+- Detect number changes followed immediately by sensitive logins/transactions.
 
-### 6.5 Đánh cắp cookie, access token hoặc refresh token
+### 6.5 Cookie, access token, or refresh token theft
 
-Kẻ tấn công có thể lấy phiên từ malware, XSS, extension độc hại, log, kho lưu trữ không an toàn hoặc thiết bị dùng chung. Nếu token là bearer token còn hiệu lực, người nắm giữ có thể sử dụng quyền trong phạm vi được cấp.
+Attackers can steal sessions from malware, XSS, malicious extensions, logs, insecure storage, or shared devices. If a token is a valid bearer token, the holder exercises its granted scope.
 
-**Phòng thủ:**
+**Defenses:**
 
-- Cookie phiên web dùng Secure, HttpOnly, SameSite và phạm vi phù hợp; kết hợp biện pháp chống CSRF và XSS.
-- Tránh lưu token dài hạn ở vùng JavaScript có thể đọc nếu kiến trúc có lựa chọn an toàn hơn, chẳng hạn BFF.
-- Giới hạn TTL, audience và scope; refresh token cần được bảo vệ, xoay vòng hoặc ràng buộc và thu hồi theo thiết kế.
-- Có cơ chế thu hồi phiên sau sự kiện rủi ro, đổi mật khẩu, thay authenticator hoặc khóa tài khoản.
-- Không đưa cookie/token nguyên vẹn vào log, analytics, URL hoặc thông báo lỗi.
+- Web session cookies use Secure, HttpOnly, SameSite, and tight scoping; combine with CSRF and XSS defenses.
+- Avoid storing long-lived tokens where JavaScript can read them when safer architectures like BFF exist.
+- Limit TTLs, audiences, and scopes; protect, rotate, or bind refresh tokens and revoke as designed.
+- Support session revocation on risk events, password changes, authenticator changes, or account locks.
+- Keep intact cookies/tokens out of logs, analytics, URLs, or error messages.
 
-### 6.6 Lạm dụng khôi phục tài khoản
+### 6.6 Account recovery abuse
 
-Nếu quy trình quên mật khẩu dễ hơn đăng nhập, nó trở thành đường vòng qua MFA. Kẻ tấn công có thể lợi dụng email bị chiếm, thông tin cá nhân công khai hoặc social engineering nhân viên hỗ trợ.
+If forgot-password flows are easier than login, they become an MFA bypass. Attackers exploit compromised emails, public personal info, or social engineering against support.
 
-**Phòng thủ:**
+**Defenses:**
 
-- Token reset ngẫu nhiên, dùng một lần, thời hạn ngắn và ràng buộc đúng tài khoản/transaction.
-- Không tiết lộ tài khoản có tồn tại qua response khác biệt rõ ràng.
-- Thêm kiểm tra phù hợp khi thay email, số điện thoại hoặc authenticator.
-- Thông báo thay đổi qua kênh liên hệ đã đăng ký trước, nếu còn đáng tin.
-- Thu hồi hoặc đánh giá lại phiên/refresh token cũ sau reset theo chính sách.
-- Hỗ trợ thủ công cần quy trình xác minh, phân quyền, phê duyệt và audit; không dùng câu hỏi dễ tìm thấy trên mạng làm bằng chứng mạnh.
+- Random, single-use, short-lived reset tokens bound to the exact account/transaction.
+- Do not reveal account existence via noticeably distinct responses.
+- Add appropriate checks when changing email, phone, or authenticators.
+- Notify changes via previously registered channels if still trustworthy.
+- Revoke or re-evaluate old sessions/refresh tokens after resets per policy.
+- Manual support needs verification workflows, authorization, approvals, and audits; never treat easily researched online trivia as strong proof.
 
-### 6.7 Liên kết danh tính và SSO bị lạm dụng
+### 6.7 Identity linking and SSO abuse
 
-Tự động gộp tài khoản chỉ vì hai hệ thống trả về cùng email có thể gắn nhầm danh tính. Nếu IdP bị cấu hình sai hoặc ứng dụng không kiểm tra issuer/audience/nonce/state, attacker có thể lợi dụng kết quả xác thực sai ngữ cảnh.
+Auto-merging accounts solely because two systems return the same email can bind the wrong identity. If an IdP is misconfigured or an app skips issuer/audience/nonce/state checks, attackers can exploit out-of-context auth results.
 
-**Phòng thủ:**
+**Defenses:**
 
-- Ánh xạ danh tính liên kết bằng cặp **issuer + subject** theo cấu hình tin cậy.
-- Kiểm chứng chữ ký, issuer, audience, thời hạn, nonce/state và redirect URI theo giao thức.
-- Không dùng email làm khóa định danh duy nhất giữa các IdP.
-- Liên kết tài khoản cần chứng minh quyền kiểm soát cả tài khoản hiện tại và danh tính ngoài được thêm.
-- Có khả năng hủy liên kết, audit và xử lý xung đột rõ ràng.
+- Map federated identities by **issuer + subject** under trusted configuration.
+- Verify signature, issuer, audience, expiration, nonce/state, and redirect URI per protocol.
+- Never use email as the sole unique identifier across IdPs.
+- Account linking must prove control over both the existing account and the added external identity.
+- Provide unlinking, audits, and clear conflict handling.
 
-### 6.8 Lạm dụng hỗ trợ khách hàng và nội bộ
+### 6.8 Customer support and insider abuse
 
-Kẻ tấn công có thể giả danh người dùng để yêu cầu reset, đổi email hoặc gỡ MFA. Nhân viên có quyền hỗ trợ quá rộng cũng có thể bị lạm dụng hoặc thao tác nhầm.
+Attackers impersonate users to request resets, email changes, or MFA removal. Over-privileged support staff can also be abused or make mistakes.
 
-**Phòng thủ:**
+**Defenses:**
 
-- Quy trình xác minh danh tính của người yêu cầu có nhiều căn cứ độc lập, không yêu cầu họ đọc mật khẩu/OTP.
-- Tách vai trò hỗ trợ, phê duyệt và thực hiện thay đổi đặc biệt.
-- Ghi audit ai yêu cầu, ai phê duyệt, ai thực hiện, thay đổi gì và lúc nào.
-- Thông báo cho chủ tài khoản và có cơ chế đảo ngược/khóa khẩn cấp phù hợp.
-- Hạn chế quyền hỗ trợ theo nguyên tắc tối thiểu; truy cập dữ liệu hỗ trợ phải có lý do và thời hạn.
+- Requester verification workflows using multiple independent proofs, never asking for passwords/OTPs.
+- Separate support intake, approval, and execution roles for special changes.
+- Audit who requested, who approved, who executed, what changed, and when.
+- Notify the account owner and provide rapid undo/emergency lock capabilities.
+- Restrict support permissions via least privilege; sensitive data access must have justification and time bounds.
 
-## 7. Attack tree: những con đường để chiếm tài khoản
+## 7. Attack tree: pathways to take over an account
 
-Một **attack tree** bắt đầu từ mục tiêu cuối cùng rồi phân rã thành các điều kiện hoặc nhánh cần đạt. Nó giúp nhóm phát triển nhìn thấy rằng chỉ vá màn hình đăng nhập có thể bỏ sót đường khôi phục hoặc chiếm phiên.
+An **attack tree** starts from the final goal and decomposes into required conditions or branches. It helps engineering teams see that patching only the login screen can miss recovery or session hijacking paths.
 
 ~~~mermaid
 flowchart TD
-    G["Mục tiêu: Chiếm quyền sử dụng tài khoản"]
-    G --> O1["Lấy hoặc vượt credential"]
-    G --> O2["Chiếm phiên/token"]
-    G --> O3["Lạm dụng khôi phục / hỗ trợ"]
-    G --> O4["Lạm dụng liên kết danh tính"]
+    G["Goal: Take over account usage"]
+    G --> O1["Obtain or bypass credentials"]
+    G --> O2["Hijack session/token"]
+    G --> O3["Abuse recovery / support"]
+    G --> O4["Abuse identity linking"]
     O1 --> A1["Credential stuffing / spraying"]
     O1 --> A2["Phishing / malware"]
     O1 --> A3["MFA fatigue / SIM swap"]
-    O2 --> B1["Cookie/token bị lộ"]
-    O2 --> B2["Thiết bị hoặc trình duyệt bị kiểm soát"]
-    O3 --> C1["Email/số khôi phục bị chiếm"]
-    O3 --> C2["Social engineering hỗ trợ"]
-    O4 --> D1["Gộp tài khoản sai"]
-    O4 --> D2["Kiểm chứng assertion/token sai"]
+    O2 --> B1["Cookie/token exposure"]
+    O2 --> B2["Compromised device or browser"]
+    O3 --> C1["Recovery email/phone compromised"]
+    O3 --> C2["Support social engineering"]
+    O4 --> D1["Improper account merging"]
+    O4 --> D2["Flawed assertion/token verification"]
 ~~~
 
-Các nhánh có thể độc lập hoặc kết hợp. Ví dụ attacker có thể lấy password bằng credential stuffing nhưng không vượt được MFA; sau đó chuyển sang lạm dụng email khôi phục. Mô hình tốt cần xem **AND/OR** giữa các điều kiện, năng lực cần có, chi phí và điểm phát hiện.
+Branches may be independent or combined. For example, an attacker gets a password via credential stuffing, fails MFA, then pivots to compromising the recovery email. Good models examine **AND/OR** relationships among conditions, required capabilities, cost, and detection points.
 
-### Ưu tiên theo đường dẫn rủi ro
+### Prioritizing by risk path
 
-Một cách sắp xếp thực dụng:
+A practical ranking approach:
 
-1. Đường nào dễ thực hiện và có thể mở rộng tự động?
-2. Đường nào không cần vượt qua MFA?
-3. Đường nào giúp duy trì quyền sau khi người dùng đổi mật khẩu?
-4. Đường nào có thể chiếm tài khoản đặc quyền hoặc tài khoản có dữ liệu nhạy cảm?
-5. Đường nào khó phát hiện vì log thiếu hoặc phụ thuộc bên ngoài?
+1. Which paths are easiest to execute and automate at scale?
+2. Which paths bypass MFA altogether?
+3. Which paths preserve access even after the user changes their password?
+4. Which paths can compromise privileged accounts or sensitive data?
+5. Which paths are hardest to detect due to missing logs or external dependencies?
 
-Ưu tiên sửa các đường có **xác suất khai thác và tác động cao**, đặc biệt các đường vòng qua khôi phục, thay authenticator và phiên.
+Prioritize fixing paths with **high exploitability and impact**, especially bypasses through recovery, authenticator changes, and sessions.
 
-## 8. Phân tích STRIDE cho kịch bản ATO
+## 8. STRIDE analysis for ATO scenarios
 
-STRIDE là một cách phân loại mối đe dọa theo sáu nhóm. Dùng nó để kiểm tra hệ thống có bỏ sót loại rủi ro nào không; không cần ép mọi vấn đề vào một nhóm duy nhất.
+STRIDE categorizes threats into six groups. Use it to check whether any risk class was missed; do not force every issue into a single bucket.
 
-| Nhóm | Câu hỏi trong ATO | Ví dụ | Biện pháp tiêu biểu |
+| Category | Questions in ATO | Examples | Representative controls |
 | --- | --- | --- | --- |
-| **Spoofing — Giả mạo** | Có thể giả danh chủ tài khoản hoặc dịch vụ không? | Dùng password bị lộ, giả callback/IdP, mạo danh hỗ trợ. | MFA phù hợp, passkey, xác minh issuer/subject, quy trình hỗ trợ an toàn. |
-| **Tampering — Sửa đổi** | Có thể thay credential, email, role, session hoặc dữ liệu không? | Thay email khôi phục, thêm passkey của attacker, sửa request. | Xác thực lại, kiểm soát quyền, kiểm tra toàn vẹn và audit. |
-| **Repudiation — Chối bỏ** | Có thể phủ nhận hành động do thiếu bằng chứng không? | Không biết ai gỡ MFA hoặc đổi email. | Nhật ký chống sửa đổi, liên kết actor/transaction, thời gian và phê duyệt. |
-| **Information Disclosure — Lộ thông tin** | Có thể lấy dữ liệu cá nhân hoặc bí mật xác thực không? | Cookie/token trong log, hồ sơ học viên bị truy cập. | Giảm dữ liệu, mã hóa/bảo vệ secret, phân quyền và kiểm soát log. |
-| **Denial of Service — Từ chối dịch vụ** | Có thể khóa người dùng hoặc làm hệ thống không sẵn sàng không? | Lạm dụng lockout, push bombing, gửi reset liên tục. | Rate limit, kiểm soát khóa tài khoản, bảo vệ queue và phục hồi. |
-| **Elevation of Privilege — Leo thang quyền** | Có thể biến tài khoản thường thành đặc quyền không? | Lợi dụng API role, tài khoản hỗ trợ hoặc liên kết IdP sai. | Authorization server-side, tách vai trò, least privilege, phê duyệt. |
+| **Spoofing** | Can someone impersonate an owner or service? | Using leaked passwords, spoofed callbacks/IdPs, impersonating support. | Proper MFA, passkeys, issuer/subject verification, secure support flows. |
+| **Tampering** | Can credentials, emails, roles, sessions, or data be altered? | Changing recovery email, adding attacker passkey, tampering requests. | Re-authentication, access control, integrity checks, and auditing. |
+| **Repudiation** | Can actions be denied due to missing evidence? | Unknown who removed MFA or changed email. | Tamper-resistant logs linking actor/transaction, time, and approvals. |
+| **Information Disclosure** | Can personal data or auth secrets be extracted? | Cookies/tokens in logs, learner records accessed. | Data minimization, secret encryption/protection, authorization, log controls. |
+| **Denial of Service** | Can users be locked out or systems made unavailable? | Lockout abuse, push bombing, continuous reset floods. | Rate limits, lockout controls, queue protection, and recovery. |
+| **Elevation of Privilege** | Can normal accounts become privileged? | Abusing role APIs, support accounts, or wrong IdP linking. | Server-side authorization, role separation, least privilege, approvals. |
 
-STRIDE giúp phân loại; để ưu tiên, hãy bổ sung **tài sản, tác động, khả năng khai thác, phạm vi người dùng, khả năng phát hiện và chi phí khắc phục**.
+STRIDE aids classification; to prioritize, layer in **assets, impact, exploitability, user scope, detectability, and remediation cost**.
 
-## 9. Biện pháp phòng thủ theo vòng đời tài khoản
+## 9. Defenses across the account lifecycle
 
-ATO cần được phòng thủ xuyên suốt, không chỉ ở endpoint đăng nhập.
+ATO must be defended end-to-end, not only at the login endpoint.
 
-### 9.1 Đăng ký và gắn authenticator
+### 9.1 Registration and authenticator enrollment
 
-- Xác định tài khoản được tạo cho chủ thể nào và mức kiểm chứng ban đầu phù hợp.
-- Xác minh kênh liên hệ với ngữ nghĩa rõ ràng: email verified chỉ chứng minh quyền truy cập kênh theo quy trình đó, không tự chứng minh danh tính pháp lý.
-- Khi thêm passkey/TOTP/khóa bảo mật, yêu cầu phiên đủ tin cậy hoặc quy trình enrollment riêng.
-- Gắn credential với mã tài khoản nội bộ và trạng thái; không để client tự gắn credential vào subject tùy ý.
-- Thông báo khi có authenticator mới, thay đổi kênh khôi phục hoặc thay đổi bảo mật quan trọng.
+- Determine who the account is created for and apply appropriate initial proofing.
+- Verify contact channels with clear semantics: a verified email proves channel access under that workflow, not legal identity.
+- When adding passkeys/TOTP/security keys, require a sufficiently trusted session or dedicated enrollment flow.
+- Bind credentials to internal account IDs and status; never let clients attach credentials to arbitrary subjects.
+- Notify when new authenticators, recovery channel changes, or major security changes occur.
 
-### 9.2 Đăng nhập
+### 9.2 Login
 
-- Mật khẩu được băm bằng thuật toán chuyên dụng như Argon2id với salt riêng; không lưu plaintext hoặc log.
-- Giới hạn thử sai theo nhiều chiều, phát hiện credential stuffing và password spraying.
-- Ưu tiên passkey/WebAuthn chống phishing khi phù hợp; TOTP/SMS có giới hạn cần được hiểu rõ.
-- Chỉ cấp full session sau khi tất cả yếu tố bắt buộc đã đạt; pending MFA chỉ có quyền tối thiểu.
-- Tránh thông báo lỗi làm lộ tài khoản tồn tại, credential đúng một phần hoặc chi tiết nội bộ.
+- Hash passwords with dedicated algorithms like Argon2id and unique salts; never store plaintext or log them.
+- Multi-dimensional attempt limits; detect credential stuffing and password spraying.
+- Prefer phishing-resistant passkeys/WebAuthn where suitable; understand limitations of TOTP/SMS.
+- Only issue a full session after all required factors succeed; pending-MFA state holds minimal privileges.
+- Avoid error messages revealing account existence, partially correct credentials, or internal details.
 
-### 9.3 Phiên và token
+### 9.3 Sessions and tokens
 
-- Xoay session ID sau đăng nhập và các mốc nhạy cảm để giảm session fixation.
-- Cookie web dùng Secure, HttpOnly, SameSite và phạm vi phù hợp; xử lý CSRF/XSS.
-- Giới hạn TTL, scope và audience; refresh token được bảo vệ và quản lý vòng đời.
-- Có khả năng thu hồi phiên sau reset, thay authenticator, cảnh báo chiếm tài khoản hoặc yêu cầu của người dùng.
-- Cân nhắc xác thực lại khi thay email, thay MFA, thay thông tin thanh toán hoặc thực hiện giao dịch rủi ro cao.
+- Rotate session IDs after login and sensitive milestones to mitigate session fixation.
+- Web cookies use Secure, HttpOnly, SameSite, and tight scopes; address CSRF/XSS.
+- Restrict TTL, scope, and audience; protect and lifecycle-manage refresh tokens.
+- Support session revocation upon resets, authenticator changes, takeover alerts, or user requests.
+- Consider re-authentication when changing emails, MFA, payment info, or executing high-risk transactions.
 
-### 9.4 Khôi phục và hỗ trợ
+### 9.4 Recovery and support
 
-- Khôi phục không được yếu hơn đáng kể so với đăng nhập và enrollment.
-- Mã reset dùng một lần, thời hạn ngắn, ràng buộc đúng tài khoản và transaction.
-- Cảnh báo thay đổi qua kênh đã đăng ký trước nếu còn đáng tin cậy.
-- Tách vai trò nhân viên hỗ trợ; ghi nhận và phê duyệt các thao tác đặc quyền.
-- Có quy trình khẩn cấp để khóa phiên, thu hồi credential và khôi phục quyền kiểm soát.
+- Recovery must not be significantly weaker than login and enrollment.
+- Reset codes are single-use, short-lived, and bound to the right account and transaction.
+- Alert changes via previously registered channels if still trustworthy.
+- Separate support staff roles; log and approve privileged actions.
+- Maintain emergency workflows to lock sessions, revoke credentials, and restore control.
 
-### 9.5 Phân quyền và dữ liệu
+### 9.5 Authorization and data
 
-- API lấy subject từ phiên/token đã kiểm chứng, không tin ID hoặc role do client gửi.
-- Kiểm tra quyền theo **subject + resource + action + context**.
-- Áp least privilege cho người dùng, dịch vụ, nhân viên hỗ trợ và tài khoản quản trị.
-- Hạn chế truy cập dữ liệu nhạy cảm; kiểm tra export, download và hành động hàng loạt.
-- Tách quyền đọc, sửa, phê duyệt và quản trị; yêu cầu phê duyệt độc lập cho thao tác có tác động lớn.
+- APIs derive subjects from verified sessions/tokens, never trusting client-sent IDs or roles.
+- Enforce permissions by **subject + resource + action + context**.
+- Apply least privilege for users, services, support staff, and admins.
+- Restrict access to sensitive data; monitor exports, downloads, and bulk operations.
+- Separate read, write, approval, and admin permissions; require independent approval for high-impact actions.
 
-## 10. Phát hiện ATO: cần quan sát những tín hiệu nào?
+## 10. Detecting ATO: which signals should be observed?
 
-Không có một tín hiệu đơn lẻ đủ để kết luận ATO. Đăng nhập từ IP mới có thể là người dùng đi du lịch; thất bại liên tiếp có thể là gõ nhầm; một thay đổi email có thể là hợp lệ. Cần **kết hợp tín hiệu, bối cảnh, mức rủi ro và hành vi tiếp theo**.
+No single signal suffices to declare ATO. A new IP login may be travel; consecutive failures may be typos; an email change may be legitimate. Combine **signals, context, risk level, and follow-on behavior**.
 
-### 10.1 Nhóm tín hiệu
+### 10.1 Signal groups
 
-| Giai đoạn | Tín hiệu có thể quan sát | Ý nghĩa cần đánh giá |
+| Stage | Observable signals | What to evaluate |
 | --- | --- | --- |
-| Trước đăng nhập | Nhiều tài khoản được thử từ một nguồn hoặc nhiều nguồn; mẫu user-agent bất thường. | Credential stuffing, spraying hoặc bot. |
-| Đăng nhập | Nhiều lần thất bại rồi một lần thành công bất thường; đăng nhập từ thiết bị/địa điểm mới. | Có thể là credential compromise; cần đối chiếu lịch sử và tín hiệu khác. |
-| MFA | Push liên tiếp, nhiều OTP sai, phê duyệt sau chuỗi từ chối. | MFA fatigue hoặc thử chiếm yếu tố. |
-| Sau đăng nhập | Tạo phiên mới từ môi trường khác; đổi mật khẩu/email/MFA ngay sau login. | Có thể là attacker đang củng cố quyền. |
-| Duy trì phiên | Hai vị trí/thiết bị dùng cùng phiên bất thường; token dùng ngoài pattern. | Cookie/token bị chia sẻ hoặc đánh cắp. |
-| Hành động | Tải dữ liệu hàng loạt, gửi tin nhắn hàng loạt, thay thông tin thanh toán. | Lạm dụng tài khoản sau khi chiếm. |
-| Khôi phục | Nhiều yêu cầu reset, đổi kênh liên hệ rồi login mới. | Khai thác recovery hoặc social engineering. |
-| Hỗ trợ | Nhiều yêu cầu gỡ MFA, thay email hoặc mở khóa từ một nhóm dấu hiệu giống nhau. | Lạm dụng quy trình hỗ trợ hoặc nội bộ. |
+| Pre-login | Many accounts tried from one or many sources; unusual user-agent patterns. | Credential stuffing, spraying, or bots. |
+| Login | Bursts of failures followed by an unusual success; login from new device/location. | Possible credential compromise; cross-check history and other signals. |
+| MFA | Rapid pushes, repeated bad OTPs, approval following a string of denials. | MFA fatigue or factor probing. |
+| Post-login | New session created from a different environment; immediate password/email/MFA change. | Attacker potentially consolidating control. |
+| Session maintenance | Two locations/devices using the same session implausibly; out-of-pattern token use. | Shared or stolen cookie/token. |
+| Actions | Bulk data downloads, mass messaging, payment detail changes. | Post-takeover account abuse. |
+| Recovery | Repeated reset requests, changing contact channels then fresh login. | Recovery exploitation or social engineering. |
+| Support | Spikes in MFA removal, email changes, or unlocks sharing common indicators. | Support workflow or insider abuse. |
 
-### 10.2 Kết hợp tín hiệu theo chuỗi
+### 10.2 Correlating signals in sequence
 
-Ví dụ, tổ hợp sau đáng quan tâm hơn từng sự kiện riêng lẻ:
+For example, the sequence below warrants higher attention than any isolated event:
 
-1. Đăng nhập từ thiết bị mới sau nhiều lần thử thất bại.
-2. Hoàn tất MFA theo cách khác thường.
-3. Ngay sau đó đổi email khôi phục.
-4. Thêm authenticator mới.
-5. Tải dữ liệu hoặc gửi thông điệp với tần suất cao.
+1. Login from a new device after multiple failed attempts.
+2. MFA completed in an unusual manner.
+3. Immediately changing the recovery email.
+4. Enrolling a new authenticator.
+5. Downloading data or sending messages at high frequency.
 
-Một chính sách rủi ro có thể yêu cầu step-up, tạm hoãn hành động nhạy cảm, thông báo người dùng hoặc chuyển sang quy trình xác minh. **Không nên khóa tài khoản tự động chỉ dựa trên một tín hiệu yếu**; cần cân nhắc false positive và tác động tới người dùng hợp lệ.
+A risk policy can require step-up, pause sensitive actions, notify the user, or escalate to verification workflows. **Never lock accounts automatically based solely on a single weak signal**; weigh false positives and legitimate user impact.
 
-### 10.3 Dữ liệu log hữu ích và dữ liệu không được ghi
+### 10.3 Useful log data and forbidden log data
 
-Nên ghi sự kiện có cấu trúc như:
+Log structured events such as:
 
-- Mã tài khoản nội bộ hoặc định danh được bảo vệ.
-- Mã transaction/session audit không thể dùng thay credential.
-- Thời điểm, loại sự kiện, kết quả, phương thức và mã lý do.
-- Tín hiệu thiết bị/mạng ở mức cần thiết, theo chính sách quyền riêng tư.
-- Hành động nhạy cảm: thêm/xóa authenticator, reset, đổi email, thu hồi phiên, phê duyệt hỗ trợ.
-- Actor thực hiện và người phê duyệt nếu có.
+- Internal account ID or protected identifier.
+- Audit transaction/session IDs unusable as credentials.
+- Timestamp, event type, outcome, method, and reason code.
+- Network/device signals at necessary granularity per privacy policy.
+- Sensitive actions: adding/removing authenticators, resets, email changes, session revocations, support approvals.
+- Executing actor and approver if applicable.
 
-Không ghi mật khẩu, OTP, secret TOTP, khóa riêng, raw cookie/session ID, access/refresh token hoặc mã khôi phục có thể sử dụng. Nếu cần tương quan sự kiện, dùng ID audit hoặc giá trị dẫn xuất an toàn, không dùng bí mật đang trao quyền.
+Never log passwords, OTPs, TOTP secrets, private keys, raw cookies/session IDs, access/refresh tokens, or usable recovery codes. To correlate events, use audit IDs or safe derived values, never secrets granting access.
 
-## 11. Ứng phó khi nghi ngờ tài khoản bị chiếm
+## 11. Responding when account takeover is suspected
 
-Mục tiêu ứng phó là **ngăn truy cập trái phép, bảo toàn bằng chứng, khôi phục quyền kiểm soát và hạn chế tái diễn**. Cần quy định người có thẩm quyền, phạm vi hành động và cách liên hệ chủ tài khoản.
+Response aims to **stop unauthorized access, preserve evidence, restore control, and prevent recurrence**. Define authorized responders, action scopes, and how to contact account owners.
 
-### 11.1 Quy trình tham khảo
+### 11.1 Reference workflow
 
-1. **Tiếp nhận và phân loại:** xác định tài khoản, thời điểm, hành động bất thường, mức nhạy cảm và bằng chứng ban đầu.
-2. **Hạn chế thiệt hại:** tùy mức tin cậy, tạm dừng thao tác rủi ro, khóa phiên hoặc chặn credential nghi bị lộ; tránh xóa log hay làm mất bằng chứng.
-3. **Thu hồi đường truy cập:** vô hiệu hóa session/token/refresh token, credential hoặc authenticator bị nghi chiếm; kiểm tra liên kết IdP và kênh khôi phục.
-4. **Xác minh chủ tài khoản:** dùng quy trình hỗ trợ an toàn, không yêu cầu người dùng cung cấp mật khẩu/OTP; không dựa vào thông tin công khai dễ đoán.
-5. **Khôi phục:** đặt lại credential, đăng ký authenticator mới qua luồng đủ tin cậy, kiểm tra thông tin liên hệ và thiết bị.
-6. **Kiểm tra hoạt động:** xem các thay đổi hồ sơ, dữ liệu đã đọc/xuất, giao dịch, tin nhắn và tài khoản liên quan.
-7. **Thông báo phù hợp:** thông báo cho người bị ảnh hưởng và các bên liên quan theo quy trình tổ chức/quy định áp dụng.
-8. **Đóng sự cố và cải thiện:** xác định đường tấn công ban đầu, điểm kiểm soát bị thiếu, phạm vi ảnh hưởng và hành động phòng ngừa.
+1. **Intake and triage:** identify affected accounts, timeframe, anomalous actions, sensitivity level, and initial evidence.
+2. **Contain damage:** depending on confidence, pause risky operations, lock sessions, or block suspect credentials; avoid deleting logs or destroying evidence.
+3. **Revoke access paths:** invalidate suspect sessions/tokens/refresh tokens, credentials, or authenticators; inspect IdP links and recovery channels.
+4. **Verify account owner:** use safe support workflows without asking for passwords/OTPs; do not rely on guessable public data.
+5. **Recover:** reset credentials, enroll new authenticators via trustworthy flows, check contact info and devices.
+6. **Audit activity:** review profile changes, read/exported data, transactions, messages, and related accounts.
+7. **Notify appropriately:** notify affected individuals and stakeholders per organizational policies/applicable regulations.
+8. **Close and improve:** pinpoint initial attack vector, missing controls, blast radius, and preventive actions.
 
-### 11.2 Không chỉ đổi mật khẩu
+### 11.2 Beyond changing the password
 
-Nếu attacker đã thêm passkey của mình hoặc giữ refresh token, **đổi mật khẩu có thể không đủ**. Quy trình containment cần xem:
+If an attacker added their passkey or holds a refresh token, **changing the password may not suffice**. Containment must inspect:
 
-- Các phiên đang hoạt động và token đã phát hành.
-- Authenticator đã đăng ký, gồm passkey/TOTP/khóa bảo mật.
-- Email/số điện thoại khôi phục và liên kết IdP.
-- Ứng dụng OAuth đã được cấp quyền hoặc credential bên thứ ba.
-- Quyền đặc biệt hoặc thay đổi vai trò.
-- Thiết bị đầu cuối nếu có dấu hiệu malware/session theft.
+- Active sessions and issued tokens.
+- Registered authenticators, including passkeys/TOTP/security keys.
+- Recovery emails/phones and IdP links.
+- Authorized OAuth apps or third-party credentials.
+- Special privileges or role changes.
+- Endpoint devices if malware/session theft is indicated.
 
-Việc thu hồi phải hiểu giới hạn kiến trúc: JWT tự chứa có thể còn được chấp nhận đến khi hết hạn nếu resource server không có kiểm tra trạng thái/denylist hoặc cơ chế thu hồi tương ứng. Vì vậy cần thiết kế TTL, audience, introspection hoặc cơ chế kiểm tra trạng thái phù hợp với mức rủi ro.
+Revocation must account for architectural limits: self-contained JWTs may remain accepted until expiry unless resource servers check state/denylists or similar revocation mechanisms. Design TTL, audience, introspection, or status checks matching risk levels.
 
-### 11.3 Phục hồi và thông báo
+### 11.3 Recovery and notifications
 
-Thông báo nên giúp chủ tài khoản biết sự kiện nào xảy ra, thời điểm và cách liên hệ qua kênh chính thức. Không đưa token reset hoặc dữ liệu nhạy cảm vào nội dung dễ bị chuyển tiếp. Cung cấp một đường báo cáo khẩn cấp và hướng dẫn bảo vệ tài khoản email/thiết bị nếu đó là điểm xâm nhập.
+Notifications should tell the account owner what happened, when, and how to reach official channels. Keep reset tokens or sensitive data out of forwardable messages. Provide an emergency reporting path and guidance on securing email/devices if those were the entry points.
 
-## 12. Chuyển threat model thành yêu cầu bảo mật
+## 12. Turning threat models into security requirements
 
-Mỗi rủi ro cần được chuyển thành **yêu cầu có thể kiểm chứng**, gắn với thành phần chịu trách nhiệm và bằng chứng kiểm thử.
+Each risk must translate into a **verifiable requirement**, tied to an owning component and test evidence.
 
-| ID | Yêu cầu bảo mật | Thành phần thực thi | Bằng chứng kiểm tra |
+| ID | Security requirement | Enforcing component | Verification evidence |
 | --- | --- | --- | --- |
-| TM-01 | Không tạo full session khi MFA bắt buộc chưa hoàn tất. | Dịch vụ xác thực | Test dừng sau yếu tố thứ nhất; API từ chối pending transaction. |
-| TM-02 | Challenge phải mới, có thời hạn và chỉ dùng trong đúng transaction. | Verifier | Test challenge hết hạn, sai transaction và phát lại. |
-| TM-03 | Thêm/xóa authenticator phải yêu cầu mức xác thực phù hợp. | Account security service | Test session cũ/đã hạ mức không thể thay MFA. |
-| TM-04 | Reset credential không được tiết lộ tài khoản tồn tại và token reset phải dùng một lần. | Recovery service | Test response, hết hạn, tái sử dụng token và rate limit. |
-| TM-05 | Đổi email/số khôi phục phải có thông báo và kiểm soát theo rủi ro. | Account service | Test đổi kênh, thông báo và thời gian chờ nếu có. |
-| TM-06 | Session ID phải được xoay khi đăng nhập hoặc nâng trạng thái xác thực. | Session service | Test session fixation trước/sau login. |
-| TM-07 | API không tin subject, role, mfaPassed do client tự gửi. | API/resource server | Test sửa payload/URL; quyền phải lấy từ nguồn server-side. |
-| TM-08 | Token phải được kiểm tra đúng issuer, audience, thời hạn, chữ ký và scope. | API/gateway | Test token sai audience, issuer, chữ ký và hết hạn. |
-| TM-09 | Có thể thu hồi hoặc hạn chế phiên khi tài khoản bị báo chiếm. | Session/token service | Test sự kiện incident làm phiên không còn được chấp nhận theo SLA. |
-| TM-10 | Nhật ký không chứa credential/token bí mật nhưng đủ tương quan sự kiện. | Logging pipeline | Kiểm tra log sau login, reset, thay MFA và revoke. |
-| TM-11 | Liên kết IdP phải dựa trên issuer+subject và quy trình chứng minh quyền kiểm soát. | Federation/account linking | Test email trùng nhưng subject/issuer khác không tự gộp. |
-| TM-12 | Hỗ trợ khách hàng không thể tự ý bỏ MFA nếu thiếu phê duyệt và audit phù hợp. | Support tooling | Test phân quyền, approval và nhật ký người thực hiện. |
+| TM-01 | Do not issue full sessions when required MFA is incomplete. | Authentication service | Test stopping after factor 1; API rejects pending transactions. |
+| TM-02 | Challenges must be fresh, time-limited, and bound to exact transaction. | Verifier | Test expired, mismatched-transaction, and replayed challenges. |
+| TM-03 | Adding/removing authenticators must require suitable auth assurance. | Account security service | Test stale/downgraded sessions cannot alter MFA. |
+| TM-04 | Credential resets must not leak account existence and reset tokens are single-use. | Recovery service | Test responses, expiry, token reuse, and rate limits. |
+| TM-05 | Changing recovery email/phone must notify and enforce risk controls. | Account service | Test channel changes, alerts, and waiting periods if configured. |
+| TM-06 | Session IDs must rotate on login or auth state elevation. | Session service | Test session fixation pre/post-login. |
+| TM-07 | APIs never trust client-sent subject, role, or mfaPassed. | API/resource server | Test tampered payloads/URLs; privileges resolved server-side. |
+| TM-08 | Tokens must be verified for issuer, audience, lifetime, signature, and scope. | API/gateway | Test wrong audience, issuer, signature, and expired tokens. |
+| TM-09 | Sessions can be revoked or restricted when takeover is reported. | Session/token service | Test incident action invalidates sessions within SLA. |
+| TM-10 | Logs omit secret credentials/tokens while preserving event correlation. | Logging pipeline | Inspect logs after login, reset, MFA change, and revocation. |
+| TM-11 | IdP linking must rely on issuer+subject and proof-of-control flows. | Federation/account linking | Test matching email with differing subject/issuer does not auto-merge. |
+| TM-12 | Customer support cannot arbitrarily strip MFA without proper approval and audit. | Support tooling | Test permissions, approvals, and actor audit trails. |
 
-Yêu cầu tốt có thể được kiểm tra bằng test tự động, kiểm thử tích hợp, review cấu hình hoặc diễn tập vận hành. Tránh viết yêu cầu mơ hồ như “hệ thống phải rất an toàn”; hãy nêu **điều kiện, hành vi mong đợi và bằng chứng**.
+Good requirements can be verified via automated tests, integration tests, configuration reviews, or operational drills. Avoid vague statements like "the system must be very secure"; specify **conditions, expected behavior, and evidence**.
 
-## 13. Kịch bản kiểm thử và diễn tập
+## 13. Test scenarios and exercises
 
-Bảng sau có thể dùng để lập kế hoạch kiểm thử phòng thủ. Các tình huống giả lập nên thực hiện trong môi trường được phép, với tài khoản và dữ liệu thử.
+The table below helps plan defensive testing. Simulations should run in authorized environments with test accounts and data.
 
-| Kịch bản | Hành vi thử nghiệm | Kết quả mong đợi |
+| Scenario | Test action | Expected result |
 | --- | --- | --- |
-| Credential stuffing | Gửi chuỗi đăng nhập thất bại có kiểm soát trên tài khoản thử. | Giới hạn/đánh giá rủi ro, log sự kiện, không lộ tài khoản qua response. |
-| Password đúng, MFA thiếu | Hoàn tất yếu tố thứ nhất nhưng dừng trước MFA. | Không có full session; endpoint dữ liệu riêng tư từ chối. |
-| TOTP phát lại | Trình lại mã đã được chấp nhận trong cửa sổ áp dụng. | Server từ chối tái sử dụng theo chính sách và ghi nhận sự kiện. |
-| WebAuthn sai origin/challenge | Dùng assertion không khớp giao dịch thử. | Verifier từ chối; không tạo session. |
-| Push fatigue | Tạo nhiều yêu cầu push thử nghiệm trong giới hạn cho phép. | Có giới hạn, number matching/hiển thị ngữ cảnh và cảnh báo phù hợp. |
-| Session fixation | Giữ ID trước login rồi thử dùng sau login. | ID phiên được xoay; ID cũ không trở thành phiên xác thực. |
-| Token sai audience | Gửi token dành cho API khác. | Resource server từ chối. |
-| Reset token tái sử dụng | Dùng lại token reset đã thành công. | Từ chối, không thay credential lần nữa. |
-| Thêm authenticator bằng phiên cũ | Dùng phiên quá cũ hoặc không đủ assurance để thêm passkey. | Yêu cầu xác thực lại/step-up; không gắn credential. |
-| Liên kết tài khoản sai | Hai IdP trả cùng email nhưng issuer/subject khác. | Không tự động gộp; cần quy trình liên kết được bảo vệ. |
-| Thu hồi sau báo chiếm | Khóa tài khoản/thu hồi phiên theo quy trình. | Session/token/credential được xử lý theo chính sách; audit đầy đủ. |
-| Role giả từ client | Sửa payload gửi role=admin hoặc userId khác. | API bỏ qua dữ liệu tự khai và kiểm tra quyền server-side. |
+| Credential stuffing | Send controlled burst of failed logins on test accounts. | Rate limiting/risk evaluation triggers, events logged, no account leakage in responses. |
+| Right password, missing MFA | Complete factor 1 and stop before MFA. | No full session; private data endpoints reject. |
+| TOTP replay | Resubmit an already-accepted code within the active window. | Server rejects reuse per policy and logs event. |
+| WebAuthn wrong origin/challenge | Submit assertion mismatched to test transaction. | Verifier rejects; no session created. |
+| Push fatigue | Trigger multiple test push requests within allowed limits. | Limits, number matching/context display, and alerts operate properly. |
+| Session fixation | Hold pre-login ID and try using it post-login. | Session ID rotates; old ID does not become an authenticated session. |
+| Token wrong audience | Send token minted for a different API. | Resource server rejects. |
+| Reset token reuse | Reuse an already-succeeded reset token. | Rejected; credential not changed again. |
+| Adding authenticator via stale session | Use an overly old or low-assurance session to add a passkey. | Re-auth/step-up required; credential not attached. |
+| Improper account linking | Two IdPs return same email but different issuer/subject. | No auto-merge; protected linking flow required. |
+| Post-takeover revocation | Lock account/revoke sessions per workflow. | Sessions/tokens/credentials handled per policy; full audit logged. |
+| Spoofed client role | Tamper payload sending role=admin or another userId. | API ignores self-declared fields and enforces server-side authorization. |
 
-### Diễn tập tabletop
+### Tabletop exercises
 
-Một nhóm có thể diễn tập theo vai trò:
+A team can rehearse by role:
 
-- **SOC/đội giám sát:** phát hiện chuỗi đăng nhập bất thường và thay đổi MFA.
-- **Đội xác thực:** xác định session, credential, refresh token và IdP liên quan.
-- **Hỗ trợ khách hàng:** xác minh người báo mất tài khoản qua quy trình an toàn.
-- **Đội sản phẩm/API:** xác định dữ liệu và hành động mà tài khoản đã truy cập.
-- **Quản lý sự cố:** quyết định khóa/thu hồi, thông báo và mở lại tài khoản.
+- **SOC/monitoring team:** detects anomalous login sequences and MFA changes.
+- **Authentication team:** identifies affected sessions, credentials, refresh tokens, and IdPs.
+- **Customer support:** verifies the reporter of a lost account using safe workflows.
+- **Product/API team:** determines data and actions the account accessed.
+- **Incident commander:** decides locks/revocations, notifications, and account reopening.
 
-Sau diễn tập, ghi lại thời gian phát hiện, thời gian containment, số tài khoản ảnh hưởng, dữ liệu có thể bị truy cập, điểm mù log và các thay đổi ưu tiên.
+After the drill, record time to detect, time to contain, affected account count, potentially accessed data, log blind spots, and priority remediations.
 
-## 14. Cân bằng bảo mật, khả dụng và quyền riêng tư
+## 14. Balancing security, usability, and privacy
 
-Biện pháp chống ATO có thể gây tác động phụ nếu thiết kế không cẩn thận:
+Anti-ATO controls can cause side effects if designed carelessly:
 
-- **Khóa tài khoản quá sớm:** attacker có thể cố ý làm nạn nhân bị khóa bằng cách gửi nhiều lần đăng nhập sai. Dùng kiểm soát theo rủi ro và cơ chế khôi phục an toàn thay vì khóa cứng thiếu giới hạn.
-- **Thu thập quá nhiều dữ liệu thiết bị/vị trí:** có thể tạo rủi ro quyền riêng tư và vẫn không chứng minh danh tính. Chỉ thu thập tín hiệu cần thiết, giới hạn thời gian lưu và quyền truy cập.
-- **MFA gây ma sát:** người dùng có thể tìm cách né quy trình hoặc dùng phương thức yếu hơn. Hỗ trợ passkey và nhiều authenticator an toàn, có hướng dẫn khôi phục.
-- **Thông báo quá nhiều:** cảnh báo liên tục khiến người dùng bỏ qua. Ưu tiên sự kiện nhạy cảm và cho phép người dùng hiểu hành động cần làm.
-- **Chặn nhầm thiết bị hợp lệ:** người dùng đổi điện thoại, đi du lịch hoặc dùng mạng chia sẻ. Kết hợp tín hiệu thay vì coi IP/thiết bị là bằng chứng duy nhất.
-- **Quy trình hỗ trợ quá quyền lực:** tiện cho khôi phục nhưng trở thành mục tiêu social engineering. Dùng least privilege, phê duyệt và audit.
+- **Overly eager lockouts:** attackers intentionally lock victims out via failed logins. Use risk-based controls and safe recovery rather than brittle hard lockouts.
+- **Over-collecting device/location data:** creates privacy risks while still not proving identity. Collect only necessary signals, limiting retention and access.
+- **MFA friction:** users may circumvent workflows or pick weaker factors. Support passkeys and multiple secure authenticators with clear recovery guidance.
+- **Alert fatigue:** constant warnings cause users to ignore them. Prioritize sensitive events and make required actions clear.
+- **Blocking legitimate devices:** users replace phones, travel, or use shared networks. Combine signals instead of treating IP/device as sole proof.
+- **Over-powered support workflows:** convenient for recovery yet prime social engineering targets. Enforce least privilege, approvals, and audits.
 
-Một chính sách tốt bảo vệ chủ tài khoản nhưng cũng cho phép người hợp lệ lấy lại quyền kiểm soát. **Khôi phục an toàn là một phần của thiết kế xác thực**, không phải chức năng phụ thêm sau khi đăng nhập đã xong.
+A good policy protects the account owner while still letting legitimate users regain control. **Secure recovery is part of authentication design**, not an afterthought tacked on after login.
 
-## 15. Checklist lập threat model cho ATO
+## 15. Checklist for ATO threat modeling
 
-Khi bắt đầu một sản phẩm hoặc review một luồng hiện có, có thể dùng checklist sau:
+When starting a product or reviewing an existing flow, use this checklist:
 
-- [ ] Đã xác định tài khoản, dữ liệu, credential, phiên/token và quyền đặc biệt cần bảo vệ.
-- [ ] Đã liệt kê chủ thể, attacker, phụ thuộc bên ngoài và giả định của hệ thống.
-- [ ] Đã vẽ luồng dữ liệu từ đăng ký, đăng nhập, MFA, phiên, API tới khôi phục.
-- [ ] Đã đánh dấu ranh giới tin cậy và nơi kiểm chứng bằng chứng.
-- [ ] Đã xét credential stuffing, phishing, MFA fatigue, SIM swap, session theft, recovery abuse và federation/linking abuse.
-- [ ] Đã kiểm tra việc thêm/xóa authenticator và thay kênh khôi phục.
-- [ ] Đã kiểm tra full session chỉ được cấp sau khi đủ chính sách.
-- [ ] Đã xác minh API không tin userId/role/cờ MFA do client tự gửi.
-- [ ] Đã có TTL, scope, audience và cách thu hồi phiên/token.
-- [ ] Đã xác định tín hiệu phát hiện, log an toàn và người chịu trách nhiệm ứng phó.
-- [ ] Đã chuyển rủi ro thành yêu cầu và test có kết quả mong đợi.
-- [ ] Đã xem xét false positive, khả năng tiếp cận và quyền riêng tư.
+- [ ] Identified accounts, data, credentials, sessions/tokens, and special privileges to protect.
+- [ ] Listed actors, attackers, external dependencies, and system assumptions.
+- [ ] Mapped data flows across registration, login, MFA, sessions, APIs, and recovery.
+- [ ] Marked trust boundaries and where proof verification occurs.
+- [ ] Assessed credential stuffing, phishing, MFA fatigue, SIM swap, session theft, recovery abuse, and federation/linking abuse.
+- [ ] Reviewed adding/removing authenticators and changing recovery channels.
+- [ ] Verified full sessions are issued only when all policies pass.
+- [ ] Verified APIs never trust client-supplied userId/role/MFA flags.
+- [ ] Defined TTLs, scopes, audiences, and session/token revocation mechanisms.
+- [ ] Defined detection signals, safe logs, and incident response owners.
+- [ ] Translated risks into requirements and tests with expected outcomes.
+- [ ] Considered false positives, accessibility, and privacy.
 
-## 16. Tự kiểm tra
+## 16. Self-check
 
-**Câu 1.** Một hệ thống có 10.000 lần đăng nhập thất bại nhưng không có lần nào thành công. Có thể kết luận đã xảy ra ATO không?
+**Question 1.** A system observes 10,000 failed logins with zero successes. Can we conclude ATO occurred?
 
-**Đáp án:** Chưa. Đây là dấu hiệu dò hoặc lạm dụng đăng nhập; ATO cần bằng chứng rằng kẻ tấn công đã giành được quyền sử dụng tài khoản hoặc phiên. Vẫn cần điều tra và giảm thiểu.
+**Answer:** Not yet. This indicates probing or login abuse; ATO requires evidence that an attacker gained ability to use an account or session. Investigation and mitigation are still needed.
 
-**Câu 2.** Vì sao bật TOTP nhưng giữ quy trình reset mật khẩu qua email yếu vẫn có rủi ro ATO?
+**Question 2.** Why does enabling TOTP while keeping a weak email password-reset flow still leave ATO risk?
 
-**Đáp án:** Attacker có thể bỏ qua luồng đăng nhập bằng cách chiếm email hoặc lạm dụng quy trình reset, thay credential hoặc MFA. Khôi phục phải có mức bảo vệ tương xứng.
+**Answer:** Attackers can bypass the login flow by compromising the email or abusing the reset flow, swapping credentials or MFA. Recovery must have commensurate protection.
 
-**Câu 3.** Người dùng đã đăng nhập bằng passkey. Tại sao cần tiếp tục bảo vệ cookie phiên?
+**Question 3.** A user logged in with a passkey. Why must session cookies still be protected?
 
-**Đáp án:** Passkey bảo vệ bằng chứng đăng nhập, còn cookie phiên duy trì quyền truy cập sau đó. Nếu cookie bị đánh cắp, kẻ giữ nó có thể sử dụng phiên mà không cần trình passkey lại.
+**Answer:** Passkeys protect login proof, while session cookies sustain access afterward. If stolen, whoever holds the cookie can use the session without re-presenting the passkey.
 
-**Câu 4.** Hai tài khoản ở hai IdP có cùng email. Có thể tự động liên kết không?
+**Question 4.** Two accounts at two IdPs share the same email. Can they be linked automatically?
 
-**Đáp án:** Không. Cần xác minh issuer và subject, kiểm chứng quyền kiểm soát các tài khoản và xử lý xung đột qua quy trình liên kết an toàn.
+**Answer:** No. Verify issuer and subject, confirm control over the accounts, and resolve conflicts via a secure linking workflow.
 
-**Câu 5.** Một client gửi userId của quản trị viên và mfaPassed=true. API nên xử lý thế nào?
+**Question 5.** A client sends an admin's userId and mfaPassed=true. How should the API handle this?
 
-**Đáp án:** Không tin hai trường tự khai. API xác minh session/token ở server, lấy subject và ngữ cảnh xác thực đáng tin cậy, rồi kiểm tra quyền trên hành động/tài nguyên.
+**Answer:** Never trust those two self-declared fields. The API verifies the session/token server-side, extracts the trusted subject and auth context, then checks permissions on the action/resource.
 
-**Câu 6.** Vì sao thay mật khẩu chưa chắc đã chấm dứt ATO?
+**Question 6.** Why might changing the password fail to end an ATO?
 
-**Đáp án:** Attacker có thể giữ cookie, refresh token, passkey đã thêm, ứng dụng OAuth được cấp quyền hoặc kênh khôi phục. Ứng phó phải rà soát và thu hồi tất cả đường truy cập liên quan.
+**Answer:** Attackers may still hold cookies, refresh tokens, added passkeys, authorized OAuth apps, or recovery channels. Response must review and revoke all related access paths.
 
-**Câu 7.** IP mới có đủ để khóa tài khoản ngay không?
+**Question 7.** Is a new IP enough to lock an account immediately?
 
-**Đáp án:** Không. IP là tín hiệu rủi ro, có thể thay đổi hoặc dùng chung. Nên kết hợp với hành vi, trạng thái thiết bị, thay đổi credential và thao tác tiếp theo; tránh khóa nhầm.
+**Answer:** No. IP is a risk signal that can change or be shared. Combine it with behavior, device state, credential changes, and subsequent actions to avoid false lockouts.
 
-**Câu 8.** Trong attack tree, tại sao phải xét cả khôi phục và phiên sau khi đã có MFA?
+**Question 8.** In an attack tree, why examine recovery and sessions even when MFA is present?
 
-**Đáp án:** Vì attacker có thể đi đường vòng qua recovery hoặc đánh cắp session/token. MFA ở lần đăng nhập không bảo vệ tự động các con đường này.
+**Answer:** Because attackers can bypass via recovery or steal sessions/tokens. Login-time MFA does not automatically protect those paths.
 
-**Câu 9.** Một giảng viên bị chiếm tài khoản và attacker tải danh sách học viên. Ba nhóm tác động CIA nào có thể bị ảnh hưởng?
+**Question 9.** An instructor's account is taken over and the attacker downloads student rosters. Which three CIA impact categories could be affected?
 
-**Đáp án:** Confidentiality bị ảnh hưởng do lộ dữ liệu; integrity có thể bị ảnh hưởng nếu dữ liệu bị sửa; availability có thể bị ảnh hưởng nếu attacker đổi credential hoặc khóa chủ tài khoản.
+**Answer:** Confidentiality is impacted by data exposure; integrity can be impacted if data is altered; availability can be impacted if the attacker changes credentials or locks out the owner.
 
-**Câu 10.** Một yêu cầu bảo mật tốt để giảm ATO qua thêm passkey trái phép cần mô tả gì?
+**Question 10.** What should a strong security requirement to prevent ATO via unauthorized passkey enrollment specify?
 
-**Đáp án:** Nêu rõ điều kiện xác thực lại/step-up trước khi thêm, credential được gắn với subject nào, kiểm tra trạng thái và transaction, thông báo/audit thay đổi, cùng test chứng minh phiên cũ hoặc phiên chưa đủ bảo đảm không thể tự thêm authenticator.
+**Answer:** Specify re-authentication/step-up conditions before enrollment, which subject credentials bind to, state and transaction checks, change notifications/audits, and tests proving stale or low-assurance sessions cannot add authenticators.
 
-## Ghi nhớ
+## Takeaway
 
-**Kịch bản chiếm tài khoản không chỉ là kẻ tấn công biết mật khẩu.** ATO có thể bắt đầu từ credential stuffing, phishing, MFA fatigue, SIM swap, malware đánh cắp phiên, khôi phục yếu, hỗ trợ bị social engineering hoặc liên kết danh tính sai. Sau khi có quyền, attacker có thể thêm authenticator, giữ token, thay kênh khôi phục và lạm dụng quyền của tài khoản.
+**Account takeover scenarios go far beyond attackers knowing a password.** ATO can start from credential stuffing, phishing, MFA fatigue, SIM swaps, session-stealing malware, weak recovery, social-engineered support, or improper identity linking. Once inside, attackers can add authenticators, retain tokens, alter recovery channels, and abuse account privileges.
 
-Threat model tốt xác định **tài sản, chủ thể, bề mặt tấn công, ranh giới tin cậy, chuỗi tấn công và hậu quả**; sau đó chuyển từng rủi ro thành kiểm soát và test có thể kiểm chứng. Phòng thủ cần bao phủ toàn vòng đời: enrollment, xác thực, MFA chống phishing, phiên/token, khôi phục, liên kết danh tính, phân quyền, giám sát và ứng phó. Mục tiêu cuối cùng là phát hiện và chặn việc chuyển từ một dấu hiệu bất thường thành **quyền kiểm soát tài khoản trái phép**, đồng thời giúp chủ tài khoản hợp lệ khôi phục an toàn.
+A strong threat model identifies **assets, actors, attack surfaces, trust boundaries, attack chains, and consequences**; then translates each risk into verifiable controls and tests. Defenses must span the full lifecycle: enrollment, authentication, phishing-resistant MFA, sessions/tokens, recovery, identity linking, authorization, monitoring, and response. The ultimate goal is detecting and blocking the transition from an anomalous signal to **unauthorized account control**, while letting legitimate owners recover safely.

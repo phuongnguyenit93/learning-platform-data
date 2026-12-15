@@ -1,96 +1,96 @@
 # SAML assertion
 
-## 1. Assertion là lời khẳng định về một chủ thể
+## 1. An assertion is a claim about a subject
 
-**SAML assertion** là một cấu trúc XML chứa các lời khẳng định của bên phát hành về một chủ thể. Nội dung có thể liên quan đến việc xác thực, thuộc tính của chủ thể hoặc một quyết định cấp quyền. SAML 2.0 chuẩn hóa cấu trúc và ý nghĩa của các thông tin này. [OASIS SAML Core 2.0](https://docs.oasis-open.org/security/saml/v2.0/saml-core-2.0-os.pdf).
+A **SAML assertion** is an XML structure containing claims made by an issuer about a subject. Its contents can relate to authentication, attributes of the subject, or an authorization decision. SAML 2.0 standardizes the structure and semantics of this information. [OASIS SAML Core 2.0](https://docs.oasis-open.org/security/saml/v2.0/saml-core-2.0-os.pdf).
 
-Trong đăng nhập liên kết doanh nghiệp, **Identity Provider — IdP** thường phát assertion và **Service Provider — SP** sử dụng nó. Ví dụ, IdP công ty xác thực nhân viên rồi gửi assertion cho ứng dụng quản lý công tác. SP kiểm chứng kết quả, liên kết với tài khoản nội bộ và quyết định có cho phép truy cập hay không.
+In enterprise federated sign-in, an **Identity Provider — IdP** typically issues assertions and a **Service Provider — SP** consumes them. For example, a corporate IdP authenticates an employee and sends an assertion to a travel management application. The SP verifies the result, links it to an internal account, and decides whether to allow access.
 
-Một assertion không tự đáng tin chỉ vì đọc được XML hoặc vì có tên người dùng bên trong. SP phải xác định đúng bên phát hành, kiểm tra bảo vệ mật mã, đối tượng nhận, thời gian, giao dịch và các điều kiện của profile đang dùng.
+An assertion is not automatically trustworthy simply because the XML is readable or because a username is inside. The SP must identify the proper issuer, verify cryptographic protection, intended recipient, timing, transaction, and conditions of the profile in use.
 
-Bài này tập trung vào assertion trong **SAML 2.0 Web Browser SSO**. Những profile SAML khác có thể đặt yêu cầu xử lý khác; không nên biến một ví dụ đăng nhập trình duyệt thành quy tắc cho mọi cách dùng SAML.
+This article focuses on assertions in **SAML 2.0 Web Browser SSO**. Other SAML profiles may impose different processing requirements; one should not turn a browser sign-in example into a rule for all uses of SAML.
 
-## 2. Assertion khác Response và phiên ứng dụng
+## 2. Assertion differs from Response and application session
 
-Trong một luồng SP khởi tạo đăng nhập, có thể hình dung:
+In an SP-initiated sign-in flow, one can visualize:
 
 ```mermaid
 sequenceDiagram
-    actor U as Người dùng
-    participant B as Trình duyệt
+    actor U as User
+    participant B as Browser
     participant S as Service Provider
     participant I as Identity Provider
 
-    U->>B: Mở ứng dụng công tác
-    B->>S: Yêu cầu truy cập
-    S->>S: Lưu giao dịch AuthnRequest
-    S-->>B: Chuyển đến IdP
+    U->>B: Open travel application
+    B->>S: Request access
+    S->>S: Store AuthnRequest transaction
+    S-->>B: Redirect to IdP
     B->>I: AuthnRequest
-    I->>U: Xác thực theo chính sách
-    I-->>B: SAML Response chứa assertion
-    B->>S: Gửi Response đến ACS
-    S->>S: Kiểm chứng giao thức và assertion
-    S->>S: Liên kết tài khoản, kiểm tra quyền
-    S-->>B: Tạo phiên ứng dụng nếu được phép
+    I->>U: Authenticate per policy
+    I-->>B: SAML Response containing assertion
+    B->>S: Send Response to ACS
+    S->>S: Verify protocol and assertion
+    S->>S: Link account, check permissions
+    S-->>B: Create application session if permitted
 ```
 
-**Assertion Consumer Service — ACS** là endpoint SP tiếp nhận và xử lý phản hồi theo cấu hình.
+**Assertion Consumer Service — ACS** is the SP endpoint that receives and processes responses according to configuration.
 
-Ba đối tượng sau có trách nhiệm khác nhau:
+The following three objects have distinct responsibilities:
 
-| Đối tượng | Vai trò |
+| Object | Role |
 |---|---|
-| `samlp:Response` | Thông điệp giao thức trả lời, có trạng thái và thông tin liên quan đến phản hồi |
-| `saml:Assertion` | Lời khẳng định về chủ thể, kèm điều kiện và các statement |
-| Phiên ứng dụng tại SP | Trạng thái truy cập do ứng dụng duy trì sau khi chấp nhận kết quả và kiểm tra chính sách |
+| `samlp:Response` | Protocol reply message, carrying status and response-related information |
+| `saml:Assertion` | Claim about a subject, accompanied by conditions and statements |
+| Application session at SP | Access state maintained by the application after accepting the result and checking policy |
 
-Response có thể chứa nhiều assertion, hoặc assertion được mã hóa theo cấu hình. Không chọn tùy ý assertion đầu tiên tìm được rồi đọc thuộc tính.
+A Response can contain multiple assertions, or assertions may be encrypted per configuration. Do not arbitrarily select the first assertion found and read attributes from it.
 
-Một Response báo thành công chưa đủ để tạo phiên. Tương tự, assertion còn trong thời hạn không có nghĩa người dùng được phép thực hiện mọi hành động tại SP.
+A Response reporting success is not sufficient to create a session. Similarly, an assertion still within its validity window does not mean the user is allowed to perform every action at the SP.
 
-## 3. Bản đồ cấu trúc assertion
+## 3. Assertion structure map
 
 ```text
 Assertion
 ├── ID, Version, IssueInstant
 ├── Issuer
-├── Signature nếu có theo cấu trúc/chính sách sử dụng
+├── Signature if present per structure/usage policy
 ├── Subject
-│   ├── NameID hoặc dạng định danh được hỗ trợ
+│   ├── NameID or supported identifier form
 │   └── SubjectConfirmation
 │       └── SubjectConfirmationData
 ├── Conditions
 │   ├── NotBefore, NotOnOrAfter
 │   └── AudienceRestriction
-└── Các statement
+└── Statements
     ├── AuthnStatement
     ├── AttributeStatement
-    └── AuthzDecisionStatement nếu dùng
+    └── AuthzDecisionStatement if used
 ```
 
-Đây là bản đồ khái niệm, không phải toàn bộ XML schema. Schema tổng quát cho phép một số phần là tùy chọn, trong khi profile cụ thể có thể yêu cầu chúng. Vì vậy, “XML hợp lệ theo schema” và “assertion hợp lệ cho luồng đăng nhập này” là hai phép kiểm tra khác nhau.
+This is a conceptual map, not the complete XML schema. The general schema allows some parts to be optional, whereas a specific profile may require them. Therefore, "XML valid against schema" and "assertion valid for this sign-in flow" are two distinct checks.
 
-### ID, Version và IssueInstant
+### ID, Version, and IssueInstant
 
-- `ID` định danh assertion, hỗ trợ tham chiếu chữ ký và phát hiện sử dụng lại.
-- `Version="2.0"` thể hiện phiên bản assertion.
-- `IssueInstant` là thời điểm phát assertion.
+- `ID` identifies the assertion, supporting signature references and reuse detection.
+- `Version="2.0"` indicates the assertion version.
+- `IssueInstant` is the timestamp when the assertion was issued.
 
-`IssueInstant` không đồng nghĩa thời điểm người dùng vừa nhập mật khẩu. IdP có thể phát assertion mới dựa trên một phiên xác thực đã có.
+`IssueInstant` is not synonymous with the time the user just entered a password. The IdP may issue a new assertion based on an existing authentication session.
 
 ### Issuer
 
-`Issuer` xác định bên đưa ra lời khẳng định. Trong ví dụ, đó là entity ID của IdP công ty.
+`Issuer` identifies the party making the claim. In the example, this is the entity ID of the corporate IdP.
 
-Entity ID là định danh của thực thể SAML. Nếu có dạng URL, nó không tự trở thành một chỉ thị để SP tải khóa hoặc metadata từ URL ấy.
+An Entity ID is the identifier of a SAML entity. If it takes the form of a URL, it does not automatically become a directive for the SP to download keys or metadata from that URL.
 
-SP cần có quan hệ tin cậy đã thiết lập với IdP được phép. Không chấp nhận một assertion từ IdP tùy ý chỉ vì bên phát hành sở hữu một khóa ký của riêng họ.
+The SP needs an established trust relationship with the permitted IdP. Do not accept an assertion from an arbitrary IdP simply because the issuer possesses a signing key of its own.
 
-## 4. Ví dụ XML để đọc cấu trúc
+## 4. XML example for reading structure
 
-Ví dụ dưới đây mô tả một nhân viên được nhận diện tại IdP và một SP quản lý công tác. ID, thời điểm và giá trị thuộc tính đều là dữ liệu minh họa.
+The example below illustrates an employee identified at an IdP and a travel management SP. IDs, timestamps, and attribute values are illustrative data.
 
-**Phần chữ ký và thông điệp Response bao ngoài được lược bỏ để dễ đọc. Đây không phải bằng chứng đăng nhập hoàn chỉnh và không được chấp nhận trực tiếp trong production.**
+**The digital signature and enclosing Response message are omitted for readability. This is not complete sign-in evidence and must not be accepted directly in production.**
 
 ```xml
 <saml:Assertion
@@ -101,7 +101,7 @@ Ví dụ dưới đây mô tả một nhân viên được nhận diện tại I
 
     <saml:Issuer>urn:company:idp</saml:Issuer>
 
-    <!-- Chu ky so hop le duoc luoc bo trong vi du. -->
+    <!-- Valid digital signature omitted in example. -->
 
     <saml:Subject>
         <saml:NameID
@@ -144,249 +144,249 @@ Ví dụ dưới đây mô tả một nhân viên được nhận diện tại I
 </saml:Assertion>
 ```
 
-Khi cấu hình thực tế, các giá trị định danh phải được phát và xử lý nguyên vẹn theo hợp đồng; không thêm khoảng trắng, đổi chữ hoa/thường hoặc chuẩn hóa tùy tiện theo cách trình bày XML.
+In real configurations, identifier values must be issued and processed verbatim according to the contract; do not add whitespace, change case, or normalize arbitrarily based on XML formatting.
 
-Ví dụ diễn đạt các ý khác nhau: IdP nào phát, chủ thể nào được nói đến, SP nào được dùng, ACS nào nhận, yêu cầu nào được trả lời, thời gian nào chấp nhận và những thuộc tính nào được công bố. Mỗi ý cần phép kiểm tra tương ứng.
+The example expresses different facts: which IdP issued it, which subject is referenced, which SP may use it, which ACS receives it, which request is answered, what time window is accepted, and which attributes are declared. Each fact requires a corresponding check.
 
-## 5. Subject và NameID: assertion nói về ai?
+## 5. Subject and NameID: who is the assertion about?
 
-`Subject` mô tả chủ thể của các statement. Trong ví dụ, `NameID` mang giá trị định danh nhân viên trong ngữ cảnh liên kết giữa IdP và SP.
+`Subject` describes the subject of the statements. In the example, `NameID` carries the employee identifier value within the federation context between IdP and SP.
 
-Một số định dạng NameID thường gặp:
+Common NameID formats:
 
-| Định dạng | Cách hiểu cần giữ |
+| Format | Understanding to maintain |
 |---|---|
-| Persistent | Định danh được dùng ổn định trong phạm vi liên kết đã thỏa thuận |
-| Transient | Định danh tạm thời, không tự phù hợp làm khóa tài khoản lâu dài |
-| Email address | Giá trị theo định dạng email; vẫn cần quy tắc về độ tin cậy và vòng đời |
-| Unspecified | Không thể suy ra ngữ nghĩa cụ thể chỉ từ nhãn định dạng |
+| Persistent | Identifier used stably within the agreed federation scope |
+| Transient | Temporary identifier, unsuitable on its own as a long-term account key |
+| Email address | Email-formatted value; still requires rules on trustworthiness and lifecycle |
+| Unspecified | Specific semantics cannot be inferred solely from the format label |
 
-Không coi chuỗi `employee-opaque-4821` là một định danh toàn cầu. Một IdP khác có thể dùng cùng chuỗi cho một người khác.
+Do not treat the string `employee-opaque-4821` as a global identifier. Another IdP could use the same string for a different person.
 
-Khóa liên kết tài khoản cần bao gồm ngữ cảnh bên phát hành và định danh theo cấu hình, chẳng hạn:
+An account linking key needs to include the issuer context and configured identifier, such as:
 
 ```text
-IdP được tin cậy
-  + định dạng và phạm vi NameID liên quan
-  + giá trị NameID đã kiểm chứng
-  → tài khoản nội bộ của SP
+Trusted IdP
+  + relevant NameID format and scope
+  + verified NameID value
+  → internal SP account
 ```
 
-Các qualifier nếu được sử dụng cũng thuộc ngữ cảnh phải xử lý, không tùy ý bỏ đi.
+Qualifiers, if used, also belong to the context that must be processed, not arbitrarily discarded.
 
-Email, tên hiển thị hoặc phòng ban là dữ liệu có thể thay đổi. Tự gộp tài khoản chỉ vì hai assertion có cùng email có thể nối nhầm một danh tính ngoài tổ chức vào tài khoản đã có quyền.
+Email, display name, or department are mutable data. Automatically merging accounts just because two assertions share an email can mistakenly link an external identity to a privileged account.
 
-Việc thêm hoặc đổi liên kết danh tính cần quy trình chứng minh quyền kiểm soát hoặc phê duyệt có thẩm quyền. Một assertion hợp lệ chưa thay thế quy trình account linking.
+Adding or changing identity links requires a process proving control or authoritative approval. A valid assertion does not replace an account linking process.
 
-## 6. SubjectConfirmation: vì sao SP chấp nhận bên trình assertion?
+## 6. SubjectConfirmation: why does the SP accept the presenter?
 
-`SubjectConfirmation` mô tả cơ chế xác nhận chủ thể trong ngữ cảnh sử dụng. Ví dụ dùng phương thức **bearer**, phổ biến trong Web Browser SSO.
+`SubjectConfirmation` describes the mechanism for confirming the subject in the usage context. The example uses the **bearer** method, common in Web Browser SSO.
 
-Bearer không yêu cầu bên trình assertion chứng minh sở hữu một khóa riêng gắn với chủ thể như cơ chế holder-of-key. Điều này làm việc bảo vệ assertion, kiểm tra ngữ cảnh và ngăn replay trở nên quan trọng.
+Bearer does not require the presenter of the assertion to prove possession of a private key bound to the subject, unlike the holder-of-key mechanism. This makes protecting the assertion, checking context, and preventing replay critical.
 
-Các giá trị trong `SubjectConfirmationData` của ví dụ:
+Values in `SubjectConfirmationData` in the example:
 
-| Giá trị | Ý nghĩa trong giao dịch |
+| Value | Meaning in the transaction |
 |---|---|
-| `Recipient` | ACS được chỉ định để tiếp nhận |
-| `InResponseTo` | ID AuthnRequest mà phản hồi đang đáp lại |
-| `NotOnOrAfter` | Giới hạn thời gian cho việc trình xác nhận bearer này |
+| `Recipient` | Designated ACS to receive it |
+| `InResponseTo` | AuthnRequest ID that the response is answering |
+| `NotOnOrAfter` | Time limit for presenting this bearer confirmation |
 
-SP phải đối chiếu Recipient với ACS đúng của mình, không chỉ kiểm tra nó thuộc một tên miền quen thuộc. Với luồng SP khởi tạo, InResponseTo cần gắn với yêu cầu đang chờ trong đúng ngữ cảnh đăng nhập.
+The SP must match Recipient against its exact ACS, not just check that it belongs to a familiar domain. In an SP-initiated flow, InResponseTo must correspond to a pending request in the proper sign-in context.
 
-Không suy diễn rằng bất cứ SubjectConfirmation nào có chữ `bearer` cũng đủ. Phải có dữ liệu bắt buộc và đáp ứng điều kiện của profile được hỗ trợ.
+Do not infer that any SubjectConfirmation containing the word `bearer` is sufficient. Required data must be present and conditions of the supported profile must be met.
 
-Trong luồng IdP khởi tạo không có AuthnRequest tương ứng, quy tắc InResponseTo khác. Việc chấp nhận kiểu phản hồi đó phải được cấu hình và đánh giá riêng; không bật nó chỉ để bỏ qua lỗi “không tìm thấy request”. [OASIS SAML Profiles, mục 4.1.4–4.1.5](https://docs.oasis-open.org/security/saml/v2.0/saml-profiles-2.0-os.pdf).
+In an IdP-initiated flow without a corresponding AuthnRequest, the InResponseTo rules differ. Accepting that kind of response must be configured and evaluated separately; do not enable it just to bypass "request not found" errors. [OASIS SAML Profiles, Sections 4.1.4–4.1.5](https://docs.oasis-open.org/security/saml/v2.0/saml-profiles-2.0-os.pdf).
 
-## 7. Conditions: được dùng ở đâu và khi nào?
+## 7. Conditions: where and when can it be used?
 
-### 7.1. Khoảng thời gian
+### 7.1. Time window
 
-Với hai thuộc tính trong `Conditions`, mô hình không tính sai lệch đồng hồ là:
+For the two attributes in `Conditions`, the model without clock skew is:
 
 ```text
-NotBefore <= thời điểm kiểm tra < NotOnOrAfter
+NotBefore <= evaluation time < NotOnOrAfter
 ```
 
-`NotOnOrAfter` là cận kết thúc không bao gồm chính thời điểm đó. Không hiểu nó là “vẫn được chấp nhận đúng tại giây hết hạn”.
+`NotOnOrAfter` is an exclusive upper bound that does not include the exact instant itself. Do not interpret it as "still accepted at the exact second of expiration".
 
-Một assertion có thể có nhiều mốc thời gian phục vụ những mục đích khác nhau:
+An assertion can have multiple timestamps serving different purposes:
 
-| Vị trí | Câu hỏi được trả lời |
+| Location | Question answered |
 |---|---|
-| `Assertion.IssueInstant` | Assertion được phát lúc nào? |
-| `AuthnStatement.AuthnInstant` | Sự kiện xác thực được IdP khẳng định xảy ra lúc nào? |
-| `Conditions.NotBefore/NotOnOrAfter` | Assertion được sử dụng trong cửa sổ điều kiện nào? |
-| `SubjectConfirmationData.NotOnOrAfter` | Xác nhận bearer được trình đến khi nào? |
-| `AuthnStatement.SessionNotOnOrAfter` | Phiên được statement đề cập phải được coi là kết thúc khi nào? |
+| `Assertion.IssueInstant` | When was the assertion issued? |
+| `AuthnStatement.AuthnInstant` | When does the IdP assert the authentication event occurred? |
+| `Conditions.NotBefore/NotOnOrAfter` | Within what conditional window may the assertion be used? |
+| `SubjectConfirmationData.NotOnOrAfter` | Until when may the bearer confirmation be presented? |
+| `AuthnStatement.SessionNotOnOrAfter` | When must the session referenced by the statement be considered ended? |
 
-Các giá trị không thay thế nhau. SP cần kiểm tra tất cả giới hạn có liên quan; còn hạn ở `Conditions` không cứu được một SubjectConfirmation đã hết hạn.
+These values do not substitute for each other. The SP needs to check all relevant limits; still being valid in `Conditions` does not rescue an expired SubjectConfirmation.
 
-Clock skew là dung sai được cấu hình có giới hạn để xử lý sai lệch đồng hồ giữa các hệ thống. Nó không phải thời gian gia hạn tùy ý. Khi lỗi xuất phát từ đồng hồ, cần sửa đồng bộ thời gian thay vì nới cửa sổ chấp nhận vô hạn.
+Clock skew is a bounded configured tolerance to handle clock drift between systems. It is not an arbitrary grace period. When errors stem from clocks, fix time synchronization rather than widening the acceptance window indefinitely.
 
-Assertion mới phát có thể mô tả một sự kiện xác thực cũ. Nếu thao tác nhạy cảm đòi hỏi xác thực mới, SP phải yêu cầu và đánh giá điều kiện phù hợp, không chỉ nhìn IssueInstant.
+A newly issued assertion may describe an older authentication event. If a sensitive operation requires fresh authentication, the SP must request and evaluate appropriate conditions, not merely look at IssueInstant.
 
 ### 7.2. AudienceRestriction
 
-Trong ví dụ, `Audience=urn:company:travel-sp` nhắm đến thực thể SP quản lý công tác. SP nhân sự có thể tin cùng IdP nhưng vẫn không phải bên được dùng assertion này.
+In the example, `Audience=urn:company:travel-sp` targets the travel management SP entity. An HR SP may trust the same IdP yet still is not an entity permitted to use this assertion.
 
-Audience là định danh bên dựa vào assertion; Recipient là endpoint nhận xác nhận bearer. Chúng có thể là những chuỗi hoàn toàn khác nhau và không được dùng thay cho nhau.
+Audience is the identifier of the relying party; Recipient is the endpoint receiving bearer confirmation. They can be completely different strings and must not be used interchangeably.
 
-Nếu một assertion có nhiều AudienceRestriction, SP phải thỏa mọi nhóm điều kiện. Bên trong một nhóm, các Audience là các lựa chọn:
+If an assertion has multiple AudienceRestriction elements, the SP must satisfy every condition group. Within a single group, Audiences are alternatives:
 
 ```text
-Nhóm 1: SP thuộc A hoặc B
-Nhóm 2: SP thuộc B hoặc C
+Group 1: SP is A or B
+Group 2: SP is B or C
 
-Kết quả: phải thỏa Nhóm 1 và Nhóm 2
+Result: must satisfy Group 1 and Group 2
 ```
 
-Không gom tất cả Audience thành một danh sách OR duy nhất. Quy tắc kết hợp này được mô tả trong SAML Core. [OASIS SAML Core, mục 2.5.1.4](https://docs.oasis-open.org/security/saml/v2.0/saml-core-2.0-os.pdf).
+Do not lump all Audiences into a single OR list. This combination rule is described in SAML Core. [OASIS SAML Core, Section 2.5.1.4](https://docs.oasis-open.org/security/saml/v2.0/saml-core-2.0-os.pdf).
 
-Nếu một điều kiện bắt buộc không được hiểu hoặc không thể đánh giá hợp lệ, SP không được âm thầm bỏ qua rồi chấp nhận.
+If a mandatory condition is not understood or cannot be validly evaluated, the SP must not silently ignore it and accept.
 
-## 8. Các statement nói điều gì?
+## 8. What do the statements say?
 
 ### AuthnStatement
 
-`AuthnStatement` mô tả việc xác thực chủ thể, gồm thời điểm và ngữ cảnh tương ứng. `SessionIndex`, khi được dùng, giúp tham chiếu phiên giữa chủ thể và bên xác thực, chẳng hạn phục vụ các xử lý logout được hỗ trợ.
+`AuthnStatement` describes the subject's authentication, including the timestamp and corresponding context. `SessionIndex`, when used, helps reference the session between the subject and the authenticating party, for example to support enabled logout processing.
 
-Trong ví dụ, AuthnContextClassRef mang giá trị PasswordProtectedTransport. Không được đổi cách hiểu thành “người dùng đã qua MFA”. SP cần có thỏa thuận rõ về ngữ nghĩa ngữ cảnh xác thực và cách IdP thực thi.
+In the example, AuthnContextClassRef carries the value PasswordProtectedTransport. It must not be reinterpreted as "the user passed MFA". The SP needs a clear agreement on authentication context semantics and how the IdP enforces them.
 
-Một statement xác thực hợp lệ cũng không khẳng định tài khoản nội bộ tại SP đang hoạt động. Trạng thái tài khoản và điều kiện gia nhập vẫn phải được kiểm tra.
+A valid authentication statement also does not assert that the internal account at the SP is active. Account status and admission conditions must still be checked.
 
 ### AttributeStatement
 
-`AttributeStatement` truyền thuộc tính. Ví dụ có phòng ban và vai trò liên quan đến công tác.
+`AttributeStatement` conveys attributes. The example includes department and a travel-related role.
 
-SP cần quy định rõ:
+The SP must explicitly specify:
 
-- Tên và định dạng thuộc tính nào được chấp nhận.
-- Nguồn IdP hoặc tenant nào có quyền khẳng định thuộc tính đó.
-- Kiểu dữ liệu và cách xử lý nhiều giá trị.
-- Cách ánh xạ giá trị sang quyền nội bộ.
-- Cách xử lý thiếu, không hợp lệ hoặc không biết giá trị.
+- Which attribute names and formats are accepted.
+- Which IdP source or tenant has authority to assert those attributes.
+- Data types and how multi-valued attributes are handled.
+- How values map to internal permissions.
+- How missing, invalid, or unknown values are handled.
 
-Không suy ra quyền từ tên hiển thị thân thiện, không lấy một thuộc tính bất kỳ tên `role` làm quyền quản trị, và không dùng “admin” làm mặc định khi thuộc tính thiếu.
+Do not infer permissions from friendly display names, do not treat any arbitrary attribute named `role` as administrative privilege, and do not use "admin" as a default when an attribute is missing.
 
-Một ánh xạ minh họa có thể là:
+An illustrative mapping might be:
 
 ```text
-IdP công ty được phê duyệt
+Approved corporate IdP
   + travelRole = traveler
-  + tài khoản thuộc tenant được phép
-  → nhóm quyền nộp đề nghị công tác
+  + account belongs to permitted tenant
+  → travel request submission role
 
-travelRole không biết hoặc không có
-  → không tự cấp thêm quyền
+travelRole unknown or absent
+  → do not automatically grant extra permissions
 ```
 
-Đây là chính sách ứng dụng minh họa, không phải quy tắc mặc định của SAML.
+This is an illustrative application policy, not a default SAML rule.
 
 ### AuthzDecisionStatement
 
-SAML còn có dạng statement mô tả quyết định cấp quyền đối với tài nguyên và hành động. Tuy nhiên, một luồng SSO thông thường không mặc nhiên chứa quyết định cho mọi API nghiệp vụ.
+SAML also has a statement type describing an authorization decision for a resource and action. However, a typical SSO flow does not automatically contain decisions for every business API.
 
-SP phải biết mình đang hỗ trợ và tin cậy loại statement nào. Dùng SAML để đăng nhập không chuyển toàn bộ trách nhiệm phân quyền của ứng dụng sang IdP.
+The SP must know which statement types it supports and trusts. Using SAML for sign-in does not transfer all application authorization responsibilities to the IdP.
 
-## 9. Chữ ký, mã hóa và quan hệ tin cậy
+## 9. Signatures, encryption, and trust relationships
 
-### 9.1. Chữ ký phải gắn với dữ liệu được sử dụng
+### 9.1. Signatures must be bound to the data being used
 
-XML Signature giúp kiểm tra tính toàn vẹn và xác định bên ký thông qua khóa được tin cậy. Chữ ký không tự làm dữ liệu bí mật.
+XML Signature helps check integrity and identify the signer via a trusted key. Signatures do not make data confidential on their own.
 
-Cấu hình minh họa trong bài yêu cầu assertion được ký bằng khóa IdP đã được SP tin cậy; chữ ký Response nếu có cũng phải được kiểm tra. Tích hợp thực tế phải thực thi đúng yêu cầu của profile, binding và chính sách đã chọn, không hạ yêu cầu chỉ vì một phản hồi báo thành công.
+The illustrative configuration in this article requires the assertion to be signed with an IdP key trusted by the SP; the Response signature, if present, must also be checked. Real integrations must enforce the exact requirements of the selected profile, binding, and policy, rather than lowering requirements simply because a response reports success.
 
-SP cần dùng đúng đối tượng đã được xác minh để lấy Subject và Attribute. Một lỗi nguy hiểm là kiểm tra chữ ký của phần tử A nhưng sau đó lấy dữ liệu từ một phần tử B chưa được bảo vệ. Đây là vấn đề cốt lõi trong các dạng **XML Signature Wrapping**.
+The SP must use the exact verified object to extract Subject and Attributes. A dangerous flaw is checking the signature of element A while subsequently extracting data from an unprotected element B. This is the core issue in **XML Signature Wrapping** variants.
 
-Không tự viết một quy trình “tìm mọi thẻ Assertion, kiểm tra thấy một chữ ký hợp lệ, rồi lấy thẻ đầu tiên”. Nên dùng thư viện SAML có xử lý cấu trúc, ID, tham chiếu chữ ký và kết quả kiểm chứng rõ ràng. [OWASP SAML Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/SAML_Security_Cheat_Sheet.html#validate-signatures).
+Do not hand-write a routine that "finds all Assertion tags, checks that one signature is valid, and takes the first tag". Use a SAML library with clear handling of structure, IDs, signature references, and verification outputs. [OWASP SAML Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/SAML_Security_Cheat_Sheet.html#validate-signatures).
 
-### 9.2. Không để thông điệp tự quyết định khóa tin cậy
+### 9.2. Do not let the message decide its own trusted key
 
-Certificate hoặc thông tin khóa trong `KeyInfo` không tự thiết lập quan hệ tin cậy. SP cần kiểm tra theo cấu hình IdP và metadata được tiếp nhận qua quy trình tin cậy.
+A certificate or key info in `KeyInfo` does not establish trust on its own. The SP needs to verify against IdP configuration and metadata received through a trusted process.
 
-Một kẻ tấn công có thể tự tạo khóa và tự ký dữ liệu của họ. Chữ ký khớp với khóa do chính thông điệp đưa vào chưa chứng minh đó là IdP công ty.
+An attacker can generate a key and self-sign their data. A signature matching a key supplied by the message itself does not prove it is the corporate IdP.
 
-Vận hành cần quản lý vòng đời khóa ký, cập nhật metadata và luân chuyển khóa theo kế hoạch. Không xử lý sự cố luân chuyển bằng cách chấp nhận mọi certificate hoặc tắt xác minh.
+Operations must manage signing key lifecycles, update metadata, and rotate keys on schedule. Do not resolve rotation incidents by accepting all certificates or disabling verification.
 
-### 9.3. Ba lớp bảo vệ có mục đích khác nhau
+### 9.3. Three protection layers serve different purposes
 
-| Cơ chế | Vai trò | Điều không tự cung cấp |
+| Mechanism | Role | What it does not provide on its own |
 |---|---|---|
-| Base64 trong cách truyền thông điệp | Biểu diễn dữ liệu theo binding | Bí mật hoặc tính toàn vẹn |
-| Chữ ký số | Bảo vệ tính toàn vẹn và xác thực bên ký theo quan hệ tin cậy | Che nội dung khỏi người đọc |
-| Mã hóa assertion | Bảo vệ tính bí mật cho bên có khóa giải mã phù hợp | Quyền tin mọi nội dung sau khi giải mã |
-| TLS | Bảo vệ kênh truyền giữa các đầu nối liên quan | Thay thế mọi kiểm tra giao thức và assertion |
+| Base64 in message transport | Data representation per binding | Confidentiality or integrity |
+| Digital signature | Protects integrity and authenticates signer per trust relationship | Hiding content from readers |
+| Assertion encryption | Protects confidentiality for the party holding the proper decryption key | Right to trust all content after decryption |
+| TLS | Protects the transport channel between involved endpoints | Replacing protocol and assertion checks |
 
-Giải mã được một assertion không đồng nghĩa có thể bỏ kiểm tra issuer, chữ ký theo chính sách, audience, thời gian hoặc replay.
+Being able to decrypt an assertion does not mean you can skip checking issuer, policy-required signature, audience, timing, or replay.
 
-## 10. Quy trình tiếp nhận an toàn tại SP
+## 10. Safe ingestion workflow at the SP
 
-Các bước dưới đây là mô hình trách nhiệm để hiểu luồng xử lý, không phải mã thay thế cho thư viện SAML.
+The steps below are a responsibility model for understanding the processing flow, not replacement code for a SAML library.
 
-1. **Xác định ngữ cảnh tin cậy.** Biết SP, tenant, IdP, ACS và giao dịch nào được kỳ vọng.
-2. **Tiếp nhận và parse an toàn.** Giới hạn kích thước và tài nguyên; cấu hình XML parser tránh DTD/external entity nguy hiểm; dùng schema tin cậy theo cơ chế thư viện.
-3. **Kiểm tra cấu trúc và bảo vệ mật mã.** Xác minh đúng phần tử, chữ ký, khóa và thuật toán được chính sách chấp nhận; xử lý mã hóa theo cấu hình.
-4. **Kiểm tra thông điệp giao thức.** Kiểm tra trạng thái, bên phát hành, đích nhận, liên kết yêu cầu và binding theo profile.
-5. **Kiểm tra assertion.** Kiểm tra SubjectConfirmation, Recipient, thời gian, audience, statement và các điều kiện liên quan.
-6. **Ngăn replay và hoàn tất giao dịch một lần.** Chỉ nhận assertion/giao dịch chưa được sử dụng theo quy tắc áp dụng.
-7. **Liên kết tài khoản và đánh giá quyền.** Chỉ dùng dữ liệu đã được kiểm chứng để tìm tài khoản và thực hiện chính sách gia nhập.
-8. **Tạo phiên ứng dụng.** Áp dụng giới hạn phiên và ghi sự kiện cần thiết.
+1. **Identify trust context.** Know which SP, tenant, IdP, ACS, and transaction are expected.
+2. **Receive and parse safely.** Limit size and resources; configure the XML parser to avoid dangerous DTDs/external entities; use trusted schemas per library mechanisms.
+3. **Check structure and cryptographic protection.** Verify the proper elements, signatures, keys, and policy-accepted algorithms; handle encryption per configuration.
+4. **Check protocol message.** Check status, issuer, destination, request correlation, and binding per profile.
+5. **Check assertion.** Check SubjectConfirmation, Recipient, timing, audience, statements, and related conditions.
+6. **Prevent replay and complete transaction once.** Accept only assertions/transactions not yet used per applicable rules.
+7. **Link account and evaluate permissions.** Use only verified data to look up the account and enforce admission policy.
+8. **Create application session.** Apply session limits and log required events.
 
-Mọi bước bắt buộc phải đạt trước khi tạo ngữ cảnh đăng nhập có quyền. Không tạo phiên tạm với role lấy từ XML rồi đợi kiểm tra chữ ký ở một tác vụ sau.
+All mandatory steps must pass before creating a privileged sign-in context. Do not create a temporary session with roles taken from XML while deferring signature checks to a later task.
 
-### Replay cần trạng thái phía SP
+### Replay requires SP-side state
 
-Một assertion có chữ ký đúng vẫn có thể bị gửi lại. SP cần lưu dấu ID đã sử dụng trong phạm vi tin cậy phù hợp, chẳng hạn theo cặp issuer/assertion ID, cho tới khi cửa sổ chấp nhận đã kết thúc, có tính dung sai được cấu hình.
+An assertion with a valid signature can still be resent. The SP must record used IDs within an appropriate trust scope, such as by issuer/assertion ID pair, until the acceptance window has ended, accounting for configured skew.
 
-Trong hệ thống nhiều node, cơ chế đánh dấu phải ngăn được hai node đồng thời chấp nhận cùng một assertion. Chỉ lưu ID trong bộ nhớ riêng của từng node có thể để lọt việc sử dụng lại qua node khác.
+In a multi-node system, the marking mechanism must prevent two nodes from simultaneously accepting the same assertion. Storing IDs only in each node's local memory can allow reuse through another node.
 
-Quy tắc xử lý Web Browser SSO yêu cầu kiểm tra xác nhận bearer và có quy tắc chống replay khi dùng POST. [OASIS SAML Profiles, mục 4.1.4.3–4.1.4.5](https://docs.oasis-open.org/security/saml/v2.0/saml-profiles-2.0-os.pdf).
+Web Browser SSO processing rules require checking bearer confirmation and have anti-replay rules when using POST. [OASIS SAML Profiles, Sections 4.1.4.3–4.1.4.5](https://docs.oasis-open.org/security/saml/v2.0/saml-profiles-2.0-os.pdf).
 
-### RelayState cần được xử lý riêng
+### RelayState must be handled separately
 
-RelayState có thể giúp giữ ngữ cảnh điều hướng theo binding và thỏa thuận giữa các bên. Nó không phải bằng chứng danh tính và không tự được bảo vệ chỉ vì assertion có chữ ký.
+RelayState can help preserve navigation context per binding and bilateral agreement. It is not proof of identity and is not automatically protected just because the assertion has a signature.
 
-Nếu dùng RelayState để xác định trang quay lại, SP cần kiểm tra đích theo chính sách, chẳng hạn chỉ cho phép đường dẫn nội bộ đã định nghĩa. Không để nó trở thành open redirect hoặc tự chọn một tenant có quyền cao hơn.
+If using RelayState to determine a return page, the SP must validate the target against policy, such as allowing only defined internal paths. Do not let it become an open redirect or allow selecting a higher-privileged tenant.
 
-## 11. Assertion hết hạn và phiên ứng dụng
+## 11. Expired assertions and application sessions
 
-Cửa sổ dùng assertion để thiết lập ngữ cảnh không giống thời gian sống của cookie phiên ứng dụng. Assertion hết hạn không tự phát một sự kiện đăng xuất đến mọi SP đã nhận nó.
+The window for using an assertion to establish context is not the same as the lifetime of an application session cookie. An expired assertion does not automatically emit a logout event to every SP that received it.
 
-Tuy nhiên, SP không được bỏ qua giới hạn phiên có liên quan. Nếu AuthnStatement có SessionNotOnOrAfter, quy tắc profile và chính sách phiên phải xử lý giới hạn đó; không tự kéo dài ngữ cảnh đã thiết lập chỉ vì cookie nội bộ còn hạn.
+However, the SP must not ignore relevant session limits. If AuthnStatement has SessionNotOnOrAfter, profile rules and session policies must handle that limit; do not extend an established context simply because an internal cookie has not expired.
 
-Một hệ thống cần phối hợp các việc khác nhau:
+A system needs to coordinate different tasks:
 
-- Hạn chế thời gian và việc dùng lại assertion.
-- Quản lý phiên SP và phiên IdP.
-- Thực hiện logout liên kết nếu cấu hình và giao thức hỗ trợ.
-- Thu hồi quyền, khóa tài khoản và xử lý nhân viên nghỉ việc.
-- Kiểm toán việc đăng nhập, ánh xạ danh tính và thay đổi quyền.
+- Restrict time windows and reuse of assertions.
+- Manage SP sessions and IdP sessions.
+- Perform federated logout if supported by configuration and protocol.
+- Revoke permissions, lock accounts, and handle employee offboarding.
+- Audit sign-ins, identity mappings, and permission changes.
 
-Một lần đăng nhập SAML thành công không thay thế provisioning hoặc deprovisioning. Nếu ứng dụng không tiếp nhận thay đổi vòng đời tài khoản, người dùng có thể còn một đường truy cập dù thông tin tại IdP đã thay đổi.
+A single successful SAML sign-in does not replace provisioning or deprovisioning. If an application does not ingest account lifecycle changes, a user may retain an access path even when information at the IdP has changed.
 
-## 12. Dữ liệu cá nhân và quan sát vận hành
+## 12. Personal data and operational observability
 
-Assertion có thể chứa định danh, email, nhóm và thuộc tính tổ chức. Trong bearer SSO, bản thân assertion cũng có giá trị bảo mật trong cửa sổ sử dụng.
+An assertion can contain identifiers, emails, groups, and organizational attributes. In bearer SSO, the assertion itself also has security value within its usage window.
 
-Không gửi assertion thật đến công cụ giải mã trực tuyến không được phê duyệt. Base64 có thể được đọc lại; không dùng việc “trông như chuỗi khó đọc” để coi dữ liệu đã được bảo mật.
+Do not send real assertions to unapproved online decoding tools. Base64 can be decoded back; do not rely on "looking like an unreadable string" to treat data as secured.
 
-IdP nên chỉ phát thuộc tính cần thiết cho SP và mục đích đã thỏa thuận. SP chỉ lưu những gì cần cho liên kết tài khoản, chính sách và kiểm toán, với thời hạn lưu phù hợp. Chữ ký không giải quyết việc chia sẻ quá mức dữ liệu. [OASIS SAML Security and Privacy Considerations](https://docs.oasis-open.org/security/saml/v2.0/saml-sec-consider-2.0-os.pdf).
+The IdP should only release attributes needed for the SP and agreed purpose. The SP should only store what is needed for account linking, policy, and auditing, with appropriate retention limits. Signatures do not solve over-sharing of data. [OASIS SAML Security and Privacy Considerations](https://docs.oasis-open.org/security/saml/v2.0/saml-sec-consider-2.0-os.pdf).
 
-Log nên ghi mã giao dịch, IdP đã cấu hình, SP/tenant và loại lỗi cần thiết. Tránh ghi toàn bộ SAMLResponse, assertion, cookie hoặc mọi thuộc tính của nhân viên.
+Logs should record transaction ID, configured IdP, SP/tenant, and necessary error categories. Avoid logging full SAMLResponse, assertions, cookies, or all employee attributes.
 
-## 13. Những tình huống cần phân biệt
+## 13. Scenarios to distinguish
 
-| Tình huống | Cách đánh giá |
+| Scenario | Assessment |
 |---|---|
-| Chữ ký hợp lệ, audience thuộc ứng dụng nhân sự | SP công tác không được dùng assertion chỉ vì cùng tin IdP |
-| Conditions còn hạn, SubjectConfirmation đã hết hạn | Xác nhận không đáp ứng cửa sổ chấp nhận |
-| Assertion đã được dùng thành công | Không tạo thêm phiên từ việc phát lại cùng bằng chứng |
-| Hai IdP có cùng chuỗi NameID | Phải giữ ngữ cảnh issuer và phạm vi định danh khi liên kết |
-| Thuộc tính có giá trị `admin` từ nguồn không được phép ánh xạ | Không tự cấp quyền quản trị |
-| Response không có request tương ứng | Xử lý theo chính sách luồng được hỗ trợ; không bỏ qua kiểm tra SP-initiated |
-| Assertion giải mã được nhưng bên phát hành không được tin | Không sử dụng nội dung để tạo phiên |
+| Valid signature, audience belongs to HR app | Travel SP must not use assertion just because it trusts the same IdP |
+| Conditions valid, SubjectConfirmation expired | Confirmation does not meet acceptance window |
+| Assertion already used successfully | Do not create additional sessions by replaying the same evidence |
+| Two IdPs share the same NameID string | Must preserve issuer context and identifier scope when linking |
+| Attribute with value `admin` from a source not permitted to map | Do not automatically grant administrative privileges |
+| Response has no corresponding request | Handle per supported flow policy; do not bypass SP-initiated checks |
+| Assertion decrypts successfully but issuer is untrusted | Do not use contents to create a session |
 
-Trong ví dụ công tác, assertion được chấp nhận có thể giúp SP liên kết nhân viên với tài khoản của mình và cấp phiên cho chức năng được phép. Khi người đó mở một đề nghị công tác của đồng nghiệp, ứng dụng vẫn phải kiểm tra quyền trên đối tượng cụ thể.
+In the business travel example, an accepted assertion helps the SP link the employee to their account and grant a session for permitted functions. When that person opens a colleague's travel request, the application must still check permissions on the specific object.
 
-Giữ rõ chuỗi tin cậy giúp tránh nhầm lẫn: IdP đưa ra lời khẳng định; SP kiểm chứng lời khẳng định trong đúng ngữ cảnh; ứng dụng quyết định quyền và duy trì phiên theo chính sách.
+Keeping the chain of trust clear prevents confusion: the IdP makes claims; the SP verifies claims in the proper context; the application decides permissions and maintains sessions per policy.

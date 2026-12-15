@@ -1,197 +1,197 @@
-# Authentication threat review — Đánh giá mối đe dọa cho hệ thống xác thực
+# Authentication threat review — Threat assessment for authentication systems
 
-> **Chương:** Security review  
-> **Chủ đề:** Authentication threat review  
-> **Phạm vi:** Security Authentication Fundamentals — phương pháp đánh giá có hệ thống các mối đe dọa đối với credential, password, MFA, passkey, certificate, token, session, federation, account recovery và service identity; xác định trust boundary, abuse case, rủi ro, kiểm soát và bằng chứng kiểm thử.
+> **Chapter:** Security review  
+> **Topic:** Authentication threat review  
+> **Scope:** Security Authentication Fundamentals — a systematic methodology for assessing threats to credentials, passwords, MFA, passkeys, certificates, tokens, sessions, federation, account recovery, and service identities; identifying trust boundaries, abuse cases, risks, controls, and test evidence.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Xác định phạm vi, tài sản, chủ thể, entry point và trust boundary của authentication system.
-2. Mô hình hóa luồng đăng nhập, token issuance, session, federation và recovery.
-3. Phân tích threat bằng STRIDE, abuse case và attacker goal mà không phụ thuộc máy móc vào một framework.
-4. Đánh giá rủi ro theo likelihood, impact, exposure, privilege và confidence.
-5. Nhận diện rủi ro trong password, MFA, passkey, certificate, API key, token và session.
-6. Đánh giá trust relationship giữa browser, mobile app, identity provider, resource server và workload.
-7. Chọn preventive, detective và recovery control phù hợp với threat scenario.
-8. Chuyển threat thành security requirement, test case và evidence có thể kiểm tra.
-9. Ghi nhận residual risk, exception, owner và điều kiện chấp nhận rủi ro.
-10. Thực hiện threat review trước release và sau thay đổi quan trọng của authentication architecture.
+1. Define the scope, assets, principals, entry points, and trust boundaries of an authentication system.
+2. Model login, token issuance, session, federation, and recovery flows.
+3. Analyze threats using STRIDE, abuse cases, and attacker goals without mechanically relying on a single framework.
+4. Assess risk based on likelihood, impact, exposure, privilege, and confidence.
+5. Identify risks across passwords, MFA, passkeys, certificates, API keys, tokens, and sessions.
+6. Evaluate trust relationships between browsers, mobile apps, identity providers, resource servers, and workloads.
+7. Select preventive, detective, and recovery controls suited to each threat scenario.
+8. Translate threats into security requirements, test cases, and verifiable evidence.
+9. Record residual risk, exceptions, owners, and risk acceptance conditions.
+10. Conduct threat reviews before release and after significant changes to authentication architecture.
 
-## 1. Authentication threat review là gì?
+## 1. What is an authentication threat review?
 
-**Authentication threat review** là hoạt động phân tích có cấu trúc nhằm xác định cách một attacker, người dùng nội bộ hoặc thành phần bị compromise có thể làm sai lệch quá trình xác thực danh tính, chiếm credential, giả mạo principal, chiếm session hoặc lợi dụng trust relationship.
+An **authentication threat review** is a structured analysis to identify how an attacker, insider, or compromised component can subvert identity verification, steal credentials, impersonate a principal, hijack a session, or abuse a trust relationship.
 
-Review không chỉ hỏi “có MFA không?” hoặc “token có ký không?”. Nó cần xác định:
+A review does not merely ask “is MFA enabled?” or “are tokens signed?”. It must determine:
 
-- Hệ thống đang bảo vệ tài sản nào?
-- Ai có thể tương tác với từng thành phần?
-- Dữ liệu hoặc quyết định nào đi qua trust boundary?
-- Attacker có thể giả mạo, sửa, replay, đánh cắp hoặc làm gián đoạn điều gì?
-- Kiểm soát nào ngăn, phát hiện hoặc giới hạn từng kịch bản?
-- Có bằng chứng nào cho thấy kiểm soát hoạt động?
-- Rủi ro còn lại có được owner có thẩm quyền chấp nhận không?
+- Which assets is the system protecting?
+- Who can interact with each component?
+- Which data or decisions cross a trust boundary?
+- What can an attacker spoof, tamper with, replay, steal, or disrupt?
+- Which controls prevent, detect, or limit each scenario?
+- What evidence shows that the controls work?
+- Is the remaining risk accepted by an authorized owner?
 
-### Mục tiêu của review
+### Review Objectives
 
-- Phát hiện thiết kế yếu trước khi triển khai;
-- Đánh giá thay đổi kiến trúc hoặc tích hợp identity provider;
-- Xác định các đường bypass authentication và recovery;
-- Kiểm tra credential lifecycle và session lifecycle;
-- Đánh giá blast radius khi key, token hoặc IdP bị compromise;
-- Tạo backlog remediation có mức ưu tiên;
-- Cung cấp evidence cho security approval và release decision.
+- Detect weak designs before implementation;
+- Evaluate architectural changes or identity provider integrations;
+- Identify authentication and recovery bypass paths;
+- Verify credential lifecycle and session lifecycle;
+- Assess the blast radius when a key, token, or IdP is compromised;
+- Produce a prioritized remediation backlog;
+- Provide evidence for security approval and release decisions.
 
-Threat review không thay thế penetration test, code review, privacy review, compliance assessment hoặc operational readiness. Nó định hướng các hoạt động đó bằng cách chỉ ra tài sản, trust boundary và attack path cần kiểm chứng.
+A threat review does not replace penetration testing, code review, privacy review, compliance assessment, or operational readiness. It guides those activities by pinpointing the assets, trust boundaries, and attack paths that must be verified.
 
-## 2. Khi nào cần thực hiện threat review?
+## 2. When should a threat review be performed?
 
-Review nên được thực hiện khi thiết kế mới, khi có thay đổi ảnh hưởng trust hoặc khi xuất hiện threat/evidence mới.
+Reviews should be conducted during new design, when changes affect trust, or when new threats or evidence emerge.
 
-### Trước khi xây dựng
+### Before Building
 
-- Tạo login hoặc registration flow mới;
-- Thêm passwordless, passkey hoặc MFA;
-- Tích hợp OIDC, SAML hoặc external identity provider;
-- Thiết kế token format, signing key hoặc session architecture;
-- Thêm service-to-service authentication;
-- Xây dựng account recovery hoặc account linking.
+- Creating a new login or registration flow;
+- Adding passwordless authentication, passkeys, or MFA;
+- Integrating OIDC, SAML, or an external identity provider;
+- Designing a token format, signing key, or session architecture;
+- Adding service-to-service authentication;
+- Building account recovery or account linking.
 
-### Trước khi thay đổi production
+### Before Production Changes
 
-- Thay issuer, audience, redirect URI hoặc signing algorithm;
-- Thay đổi token lifetime, refresh rotation hoặc session policy;
-- Thêm claim, scope, role hoặc tenant mapping;
-- Chuyển từ JWT sang opaque token hoặc ngược lại;
-- Thay KMS/HSM, certificate authority hoặc secret manager;
-- Thay MFA provider, passkey enrollment hoặc recovery channel;
-- Thêm browser/mobile deep link hoặc embedded login;
-- Thay đổi fail-open/degraded mode hoặc cache policy.
+- Changing issuer, audience, redirect URI, or signing algorithm;
+- Changing token lifetime, refresh rotation, or session policy;
+- Adding claims, scopes, roles, or tenant mappings;
+- Migrating from JWTs to opaque tokens or vice versa;
+- Changing KMS/HSM, certificate authority, or secret manager;
+- Changing an MFA provider, passkey enrollment, or recovery channel;
+- Adding browser/mobile deep links or embedded login;
+- Changing fail-open/degraded modes or cache policies.
 
-### Sau sự kiện
+### After Incidents or Events
 
-- Credential compromise hoặc account takeover;
-- Authentication bypass hoặc authorization confusion;
+- Credential compromise or account takeover;
+- Authentication bypass or authorization confusion;
 - Token/session replay;
 - Federation misconfiguration;
-- Identity provider outage có ảnh hưởng đến trust decision;
-- Thay đổi threat landscape hoặc xuất hiện kỹ thuật tấn công mới.
+- Identity provider outage affecting trust decisions;
+- Changes in the threat landscape or emergence of new attack techniques.
 
-Mức review có thể khác nhau theo quy mô thay đổi. Thay text trên trang login có thể cần kiểm tra hẹp; thay signing key hoặc trust federation cần review sâu và xác minh toàn bộ verifier.
+The depth of the review can vary with the scale of the change. Updating text on a login page may require a narrow check; changing signing keys or federation trust requires a deep review and verification across all verifiers.
 
-## 3. Xác định scope và context
+## 3. Defining Scope and Context
 
-Review phải có ranh giới rõ ràng để tránh bỏ sót thành phần hoặc mở rộng không cần thiết.
+A review must have clear boundaries to avoid missing components or expanding unnecessarily.
 
-### Thông tin scope
+### Scope Information
 
-- Ứng dụng, service và environment;
-- User population, tenant và client type;
-- Authentication methods được hỗ trợ;
-- Identity provider và external federation;
+- Applications, services, and environments;
+- User population, tenants, and client types;
+- Supported authentication methods;
+- Identity providers and external federation;
 - Token/session model;
-- Credential enrollment, rotation, revoke và recovery;
-- Resource server và protected action;
-- Browser, mobile, API và workload entry point;
-- Region, cloud account và dependency;
-- Các hệ thống logging, monitoring và incident response.
+- Credential enrollment, rotation, revocation, and recovery;
+- Resource servers and protected actions;
+- Browser, mobile, API, and workload entry points;
+- Regions, cloud accounts, and dependencies;
+- Logging, monitoring, and incident response systems.
 
-### In-scope và out-of-scope
+### In-Scope and Out-of-Scope
 
-Ghi rõ:
+Explicitly document:
 
-- Thành phần được review trực tiếp;
-- Dependency được xem như external trust;
-- Thành phần chỉ được đánh giá qua interface;
-- Threat được loại khỏi scope và lý do;
-- Giả định cần owner xác nhận;
-- Phiên bản kiến trúc hoặc deployment đang được đánh giá.
+- Components reviewed directly;
+- Dependencies treated as external trust;
+- Components evaluated only through their interfaces;
+- Threats excluded from scope and the rationale;
+- Assumptions requiring owner confirmation;
+- The architecture version or deployment being evaluated.
 
-Không được coi một dependency là an toàn chỉ vì nó nằm ngoài scope. Nếu identity provider, email service hoặc KMS nằm ngoài quyền kiểm soát, vẫn phải đánh giá trust assumption, failure mode và contract của dependency đó.
+Do not assume a dependency is secure just because it is out of scope. If an identity provider, email service, or KMS is outside your control, you must still evaluate trust assumptions, failure modes, and the dependency's contract.
 
-### Context của module
+### Module Context
 
-Authentication system cần bảo vệ danh tính từ credential ban đầu tới session và khôi phục tài khoản. Vì vậy, scope không dừng ở màn hình login: enrollment, MFA reset, token refresh, federation, service identity và recovery đều có thể là đường chiếm quyền.
+An authentication system must protect identity from the initial credential through sessions and account recovery. Therefore, scope does not stop at the login screen: enrollment, MFA reset, token refresh, federation, service identity, and recovery can all be takeover paths.
 
-## 4. Inventory tài sản cần bảo vệ
+## 4. Inventory of Assets to Protect
 
-Tài sản là thứ attacker muốn lấy, sửa, giả mạo hoặc làm gián đoạn. Nếu không có inventory, threat review dễ tập trung vào component mà bỏ sót dữ liệu hoặc quyền có giá trị.
+Assets are what an attacker wants to steal, modify, spoof, or disrupt. Without an inventory, a threat review easily focuses on components while overlooking valuable data or privileges.
 
-| Nhóm tài sản | Ví dụ | Hậu quả khi bị compromise |
+| Asset Group | Examples | Impact of Compromise |
 | --- | --- | --- |
-| Identity record | Subject ID, tenant membership, verified attributes | Mạo danh hoặc liên kết sai danh tính |
+| Identity record | Subject ID, tenant membership, verified attributes | Impersonation or incorrect identity linking |
 | Password credential | Password verifier/hash, reset state | Account takeover, offline cracking |
-| MFA factor | TOTP seed, push binding, recovery code | Bypass yếu tố bổ sung |
-| Passkey credential | Public key, credential ID, authenticator binding | Đăng nhập giả hoặc mất khả năng xác minh |
-| Private key | Signing key, mTLS key, client key | Giả mạo token/certificate |
-| API/client secret | API key, OAuth client secret | Truy cập service trái phép |
+| MFA factor | TOTP seed, push binding, recovery code | Bypass of additional factor |
+| Passkey credential | Public key, credential ID, authenticator binding | Spoofed login or loss of verification capability |
+| Private key | Signing key, mTLS key, client key | Token/certificate forgery |
+| API/client secret | API key, OAuth client secret | Unauthorized service access |
 | Token | Authorization code, access/refresh/ID token | Delegated access, replay |
-| Session | Session identifier, server-side session state | Chiếm phiên người dùng |
-| Trust metadata | Issuer, JWKS, redirect URI, federation metadata | Chấp nhận sai identity provider hoặc token |
-| Policy | MFA requirement, scope mapping, recovery policy | Bypass kiểm soát hoặc cấp quyền sai |
-| Audit evidence | Login event, admin event, revoke record | Mất khả năng phát hiện/điều tra |
-| Availability | IdP, token endpoint, session store, KMS | Người dùng/service không thể xác thực |
+| Session | Session identifier, server-side session state | User session hijacking |
+| Trust metadata | Issuer, JWKS, redirect URI, federation metadata | Accepting a wrong identity provider or token |
+| Policy | MFA requirement, scope mapping, recovery policy | Control bypass or incorrect privilege assignment |
+| Audit evidence | Login event, admin event, revoke record | Loss of detection/investigation capability |
+| Availability | IdP, token endpoint, session store, KMS | Users/services unable to authenticate |
 
-### Phân loại tài sản
+### Asset Classification
 
-Với mỗi tài sản, ghi:
+For each asset, record:
 
-- Owner và authoritative source;
-- Confidentiality, integrity và availability requirement;
+- Owner and authoritative source;
+- Confidentiality, integrity, and availability requirements;
 - Sensitivity/classification;
-- Retention và backup;
-- Principal/service có quyền truy cập;
-- Cách revoke, rotate hoặc restore;
-- Hậu quả nếu bị mất, lộ hoặc sửa.
+- Retention and backup;
+- Principals/services authorized to access it;
+- How to revoke, rotate, or restore it;
+- Impact if lost, exposed, or modified.
 
-### Không chỉ bảo vệ bí mật
+### Protecting More Than Just Secrets
 
-Authentication phụ thuộc mạnh vào integrity và availability. Một public key không cần giữ bí mật nhưng nếu attacker thay JWKS hoặc trust metadata, verifier có thể chấp nhận token giả. Một session store không chứa private key nhưng nếu mất availability, người dùng có thể không thể logout hoặc revoke session.
+Authentication depends heavily on integrity and availability. A public key does not need to remain secret, but if an attacker replaces the JWKS or trust metadata, verifiers may accept forged tokens. A session store does not hold private keys, but if it loses availability, users may be unable to log out or revoke sessions.
 
-## 5. Actors và attacker capability
+## 5. Actors and Attacker Capabilities
 
-Không phải attacker nào cũng có cùng quyền hoặc cùng khả năng.
+Not every attacker has the same privileges or capabilities.
 
 ### Actors
 
-- Người dùng hợp lệ;
-- Người dùng nội bộ có quyền thấp;
+- Legitimate user;
+- Low-privilege internal user;
 - Tenant administrator;
 - Identity platform operator;
 - Application/service owner;
-- External attacker chưa xác thực;
-- Attacker đã có một credential hợp lệ;
-- Attacker kiểm soát thiết bị hoặc browser;
-- Attacker kiểm soát một workload/service;
-- External identity provider hoặc vendor;
-- Malware, malicious browser extension hoặc compromised dependency.
+- Unauthenticated external attacker;
+- Attacker who already holds a valid credential;
+- Attacker who controls a device or browser;
+- Attacker who controls a workload/service;
+- External identity provider or vendor;
+- Malware, malicious browser extension, or compromised dependency.
 
-### Attacker capability
+### Attacker Capabilities
 
-Xác định attacker có thể:
+Determine whether an attacker can:
 
-- Gửi request tùy ý tới public endpoint;
-- Đăng ký account hoặc client;
-- Kiểm soát email/phone hoặc thiết bị của nạn nhân;
-- Có password bị lộ từ breach khác;
-- Đọc log, browser history hoặc mobile backup;
-- Đăng ký custom URL scheme hoặc app giả;
-- Có quyền trong một tenant nhưng không có quyền toàn hệ thống;
-- Đọc secret từ CI/CD hoặc workload;
-- Truy cập một service nội bộ;
-- Chiếm admin account hoặc KMS permission;
-- Gây network partition, outage hoặc retry storm.
+- Send arbitrary requests to public endpoints;
+- Register accounts or clients;
+- Control the victim's email/phone or device;
+- Possess passwords leaked from another breach;
+- Read logs, browser history, or mobile backups;
+- Register a custom URL scheme or fake app;
+- Hold privileges in one tenant without system-wide privileges;
+- Read secrets from CI/CD or workloads;
+- Access an internal service;
+- Compromise an admin account or KMS permission;
+- Cause a network partition, outage, or retry storm.
 
-### Phân biệt giả định và bằng chứng
+### Distinguishing Assumptions from Evidence
 
-Không ghi “attacker không thể truy cập network nội bộ” nếu chưa có network control chứng minh. Không giả định mobile app giữ client secret an toàn chỉ vì binary được obfuscate. Mỗi giả định cần owner, bằng chứng hoặc risk nếu giả định sai.
+Do not write “an attacker cannot access the internal network” unless network controls prove it. Do not assume a mobile app keeps a client secret safe merely because the binary is obfuscated. Every assumption needs an owner, supporting evidence, or an acknowledged risk if the assumption fails.
 
-## 6. Trust boundary và data-flow diagram
+## 6. Trust Boundaries and Data-Flow Diagrams
 
-Trust boundary là ranh giới nơi dữ liệu hoặc quyết định đi qua một miền có mức tin cậy, quyền kiểm soát hoặc chủ sở hữu khác.
+A trust boundary is a boundary where data or decisions cross between domains with different trust levels, control, or ownership.
 
-### Các boundary thường gặp
+### Common Boundaries
 
 - Browser/mobile app ↔ backend;
 - Internet ↔ API gateway;
@@ -202,9 +202,9 @@ Trust boundary là ranh giới nơi dữ liệu hoặc quyết định đi qua m
 - Workload ↔ KMS/secret manager;
 - User ↔ recovery channel;
 - Application ↔ logging/analytics provider;
-- Region ↔ region hoặc tenant ↔ tenant.
+- Region ↔ region or tenant ↔ tenant.
 
-### Sơ đồ khái niệm
+### Conceptual Diagram
 
 `````````mermaid
 flowchart LR
@@ -220,64 +220,64 @@ flowchart LR
     F["External IdP"] -->|Federation assertion| I
 `````````
 
-Sơ đồ phải được thay bằng kiến trúc thực tế trong review chính thức. Với mỗi data flow, ghi:
+This diagram must be replaced with the actual architecture in a formal review. For each data flow, document:
 
-- Sender và receiver;
-- Protocol và endpoint;
-- Data/credential đi qua;
-- Authentication của channel;
+- Sender and receiver;
+- Protocol and endpoint;
+- Data/credential in transit;
+- Channel authentication;
 - Integrity/confidentiality protection;
-- Validation ở receiver;
+- Validation at the receiver;
 - Replay/expiry semantics;
 - Logging/cache behavior;
-- Failure mode và fallback.
+- Failure modes and fallbacks.
 
-### Trust boundary không chỉ là network
+### Trust Boundaries Are Not Just Network Boundaries
 
-Hai service cùng VPC vẫn có thể có owner, privilege và dữ liệu khác nhau. Một browser cùng origin với app vẫn có thể bị ảnh hưởng bởi XSS hoặc third-party script. Một token do IdP tin cậy phát hành vẫn không hợp lệ cho mọi API nếu audience không khớp.
+Two services in the same VPC can still have different owners, privileges, and data. A browser on the same origin as the app can still be affected by XSS or third-party scripts. A token issued by a trusted IdP is still invalid for every API if the audience does not match.
 
-## 7. Phương pháp threat identification
+## 7. Threat Identification Methods
 
-Không có một framework duy nhất bao phủ mọi vấn đề. Kết hợp threat category, abuse case và attacker journey để giảm blind spot.
+No single framework covers every issue. Combine threat categories, abuse cases, and attacker journeys to reduce blind spots.
 
 ### STRIDE
 
-| Category | Câu hỏi | Authentication example |
+| Category | Question | Authentication Example |
 | --- | --- | --- |
-| Spoofing | Attacker giả mạo ai hoặc thành phần nào? | Giả IdP, user, workload hoặc certificate |
-| Tampering | Dữ liệu/quyết định nào có thể bị sửa? | Sửa claim, redirect URI, MFA policy |
-| Repudiation | Có thể phủ nhận hành động không? | Audit thiếu actor, timestamp hoặc integrity |
-| Information disclosure | Bí mật/dữ liệu nào có thể bị lộ? | Token, password, TOTP seed, PII |
-| Denial of service | Thành phần nào có thể bị làm gián đoạn? | Login endpoint, MFA provider, KMS |
-| Elevation of privilege | Có thể tăng quyền bằng cách nào? | Bypass MFA, scope confusion, session fixation |
+| Spoofing | Who or what component does the attacker impersonate? | Spoofing an IdP, user, workload, or certificate |
+| Tampering | Which data or decision can be modified? | Modifying claims, redirect URI, or MFA policy |
+| Repudiation | Can an action be denied? | Audit logs missing actor, timestamp, or integrity |
+| Information disclosure | Which secrets or data can be leaked? | Tokens, passwords, TOTP seeds, PII |
+| Denial of service | Which component can be disrupted? | Login endpoint, MFA provider, KMS |
+| Elevation of privilege | How can privileges be escalated? | Bypassing MFA, scope confusion, session fixation |
 
-### Abuse case
+### Abuse Cases
 
-Viết threat dưới dạng:
+Write threats in this form:
 
-> Khi [điều kiện/điểm vào], attacker có thể [hành động], khiến [tài sản hoặc security property] bị ảnh hưởng, vì [điểm yếu/giả định]. Kiểm soát hiện tại là [control], bằng chứng là [evidence].
+> Under [condition/entry point], an attacker can [action], causing [asset or security property] to be affected, because of [weakness/assumption]. Current control is [control], with evidence [evidence].
 
-Ví dụ:
+Example:
 
-> Khi một mobile app nhận OAuth callback qua custom scheme, app giả có thể đăng ký cùng scheme và nhận authorization code, khiến transaction có nguy cơ bị chiếm nếu client không dùng PKCE hoặc không kiểm tra state.
+> When a mobile app receives an OAuth callback via a custom scheme, a malicious app can register the same scheme and intercept the authorization code, putting the transaction at risk of hijacking if the client does not use PKCE or validate state.
 
-### Attacker journey
+### Attacker Journey
 
-Xem toàn bộ chuỗi:
+Examine the entire chain:
 
-1. Initial access: phishing, password breach, malware hoặc secret exposure;
-2. Credential acquisition: lấy password, token, session hoặc key;
-3. Authentication: vượt login/MFA/recovery;
-4. Persistence: thêm factor, OAuth grant, API key hoặc session;
-5. Privilege: tăng scope/role hoặc chuyển tenant;
-6. Action: đọc dữ liệu, thay đổi account hoặc gọi service;
-7. Evasion: xóa log, dùng IP phân tán hoặc lạm dụng degraded mode.
+1. Initial access: phishing, password breach, malware, or secret exposure;
+2. Credential acquisition: obtaining a password, token, session, or key;
+3. Authentication: bypassing login/MFA/recovery;
+4. Persistence: adding a factor, OAuth grant, API key, or session;
+5. Privilege: escalating scopes/roles or switching tenants;
+6. Action: reading data, modifying the account, or calling services;
+7. Evasion: deleting logs, using distributed IPs, or abusing degraded mode.
 
-Một kiểm soát có thể bảo vệ một bước nhưng attacker chuyển sang recovery hoặc service credential. Review phải tìm đường thay thế.
+A control may protect one step while the attacker pivots to recovery or a service credential. The review must look for alternative paths.
 
-## 8. Threat matrix cho authentication lifecycle
+## 8. Threat Matrix for the Authentication Lifecycle
 
-| Giai đoạn | Threat tiêu biểu | Security property bị ảnh hưởng |
+| Stage | Typical Threats | Affected Security Property |
 | --- | --- | --- |
 | Registration/enrollment | Account pre-hijacking, factor enrollment fraud | Identity binding |
 | Password login | Brute force, spraying, stuffing, phishing | Authentication assurance |
@@ -292,311 +292,311 @@ Một kiểm soát có thể bảo vệ một bước nhưng attacker chuyển s
 | Service auth | Secret reuse, workload spoofing, certificate abuse | Workload identity |
 | Administration | MFA disable, policy downgrade, key replacement | Control-plane integrity |
 
-Với mỗi hàng, ghi threat scenario cụ thể theo kiến trúc. Không dùng bảng này như checklist đánh dấu “có/không” mà không có evidence.
+For each row, document specific threat scenarios tailored to the architecture. Do not use this table as a yes/no checklist without evidence.
 
-## 9. Password và credential threat review
+## 9. Password and Credential Threat Review
 
-### Threat cần xem xét
+### Threats to Consider
 
-- Password guessing và brute force;
+- Password guessing and brute force;
 - Password spraying;
 - Credential stuffing;
-- Phishing và adversary-in-the-middle;
+- Phishing and adversary-in-the-middle;
 - Password reset abuse;
-- Offline cracking sau database exfiltration;
-- Password reuse trong môi trường nội bộ;
-- Credential bị lộ qua log, URL, crash report hoặc support;
+- Offline cracking after database exfiltration;
+- Password reuse in internal environments;
+- Credentials exposed via logs, URLs, crash reports, or support;
 - Account enumeration;
-- Password change/session invalidation sai.
+- Improper password change/session invalidation.
 
-### Câu hỏi review
+### Review Questions
 
-- Password có được gửi qua TLS không?
-- Password được hash bằng password hashing function phù hợp, salt riêng và cost được benchmark?
-- Có giới hạn request theo account/source/client và bảo vệ phân tán?
-- Error response có làm lộ account existence?
-- Password reset token có entropy, expiry, purpose binding và single-use?
-- Password change có xác minh reauthentication phù hợp?
-- Session/token cũ có bị xử lý theo policy sau reset?
-- Có kiểm tra password phổ biến/breached khi enrollment?
-- Log/APM có loại bỏ request body và password field?
+- Are passwords transmitted over TLS?
+- Are passwords hashed using an appropriate password hashing function with unique salts and benchmarked cost parameters?
+- Are requests rate-limited by account/source/client with distributed protection?
+- Do error responses disclose account existence?
+- Do password reset tokens have sufficient entropy, expiry, purpose binding, and single-use semantics?
+- Does password change verify appropriate reauthentication?
+- Are existing sessions/tokens handled according to policy after reset?
+- Are common/breached passwords checked during enrollment?
+- Do logs/APM scrub request bodies and password fields?
 
 ### Evidence
 
-- Cấu hình password hashing và test benchmark;
-- Rate-limit rule và test fixture;
+- Password hashing configuration and benchmark tests;
+- Rate-limit rules and test fixtures;
 - Recovery flow diagram;
-- Log redaction test;
-- Account enumeration test;
-- Session revoke test sau password reset.
+- Log redaction tests;
+- Account enumeration tests;
+- Session revocation tests after password reset.
 
-## 10. MFA và factor threat review
+## 10. MFA and Factor Threat Review
 
-MFA tăng assurance khi các yếu tố độc lập và được xác minh đúng. Việc hiển thị màn hình OTP không tự chứng minh MFA được triển khai an toàn.
+MFA increases assurance when factors are independent and properly verified. Merely displaying an OTP screen does not prove MFA is securely implemented.
 
-### Threat
+### Threats
 
-- OTP phishing hoặc relay;
+- OTP phishing or relay;
 - SIM swap/number porting;
 - Push bombing/MFA fatigue;
 - TOTP seed theft;
 - Recovery code leakage;
-- Factor replacement sau account takeover;
-- MFA enrollment không yêu cầu reauthentication;
-- Step-up chỉ được kiểm tra ở UI;
-- Backup factor yếu hơn factor chính.
+- Factor replacement after account takeover;
+- MFA enrollment without requiring reauthentication;
+- Step-up enforced only in the UI;
+- Backup factor weaker than the primary factor.
 
-### Câu hỏi review
+### Review Questions
 
-- Factor được binding với đúng subject và transaction?
-- Challenge có expiry, attempt limit và replay protection?
-- Push approval có context/number matching khi cần?
-- Enrollment/recovery factor có yêu cầu assurance phù hợp?
-- Factor removal có thông báo và audit?
-- Có giới hạn resend và chống abuse?
-- Step-up được enforce ở server/resource?
-- Recovery không tạo đường bypass MFA?
+- Is the factor bound to the correct subject and transaction?
+- Do challenges have expiry, attempt limits, and replay protection?
+- Does push approval include context/number matching when needed?
+- Do enrollment/recovery factors require appropriate assurance?
+- Does factor removal trigger notifications and audit events?
+- Are resend limits and anti-abuse controls enforced?
+- Is step-up enforced at the server/resource?
+- Does recovery avoid creating an MFA bypass path?
 
 ### Evidence
 
 - MFA enrollment/removal sequence;
-- Challenge lifecycle và replay tests;
+- Challenge lifecycle and replay tests;
 - Step-up authorization tests;
 - Recovery factor policy;
-- Push fatigue detection rule;
-- Audit event cho factor changes.
+- Push fatigue detection rules;
+- Audit events for factor changes.
 
-## 11. Passkey và WebAuthn threat review
+## 11. Passkey and WebAuthn Threat Review
 
-Passkey/WebAuthn có khả năng chống phishing tốt nhờ ràng buộc origin/RP ID và chữ ký public-key, nhưng triển khai sai vẫn tạo rủi ro.
+Passkeys/WebAuthn provide strong phishing resistance through origin/RP ID binding and public-key signatures, but faulty implementation still introduces risk.
 
-### Threat
+### Threats
 
-- Challenge reuse hoặc challenge không gắn transaction;
-- Origin/RP ID validation yếu;
-- Credential ID không được binding với đúng account;
-- User verification requirement bị bỏ qua;
-- Attestation được tin quá mức hoặc xử lý sai;
-- Registration ceremony không yêu cầu reauthentication;
-- Account recovery/fallback yếu hơn passkey;
-- Credential bị xóa hoặc thay đổi mà không có audit.
+- Challenge reuse or challenges not bound to a transaction;
+- Weak origin/RP ID validation;
+- Credential ID not bound to the correct account;
+- User verification requirement bypassed;
+- Attestation overly trusted or mishandled;
+- Registration ceremony not requiring reauthentication;
+- Account recovery/fallback weaker than passkeys;
+- Credentials deleted or modified without audit logging.
 
-### Câu hỏi review
+### Review Questions
 
-- Challenge có ngẫu nhiên, TTL ngắn và consume một lần?
-- Server xác minh origin, RP ID hash, signature, credential và user presence/verification đúng policy?
-- Credential được gắn với subject qua transaction đã xác thực?
-- User verification có bắt buộc cho thao tác nhạy cảm?
-- Attestation có được yêu cầu thực sự và policy có phù hợp?
-- Có rate limit cho assertion failure và registration?
-- Có cách revoke credential và phục hồi khi mất thiết bị?
-- Fallback không làm suy yếu phishing resistance?
+- Is the challenge random, short-lived, and consumed once?
+- Does the server verify origin, RP ID hash, signature, credential, and user presence/verification per policy?
+- Is the credential bound to the subject via an authenticated transaction?
+- Is user verification required for sensitive operations?
+- Is attestation actually needed, and is the policy appropriate?
+- Are assertion failures and registrations rate-limited?
+- Is there a way to revoke credentials and recover upon device loss?
+- Do fallbacks avoid weakening phishing resistance?
 
 ### Evidence
 
 - WebAuthn registration/authentication flow;
-- Test invalid origin/RP ID/challenge;
-- Replay test;
+- Invalid origin/RP ID/challenge tests;
+- Replay tests;
 - Credential enrollment audit;
 - Recovery and fallback review.
 
-## 12. Certificate, API key và workload credential
+## 12. Certificates, API Keys, and Workload Credentials
 
-Service identity có thể dùng mTLS, certificate, API key, OAuth client secret hoặc workload identity. Mỗi loại có lifecycle và failure mode riêng.
+Service identity may use mTLS, certificates, API keys, OAuth client secrets, or workload identities. Each type has its own lifecycle and failure modes.
 
-### Threat
+### Threats
 
-- Private key bị export hoặc lộ trong image/repository;
-- API key dùng chung giữa môi trường;
-- Certificate issuance không xác minh workload;
-- Revocation không được verifier kiểm tra;
-- Credential cũ tiếp tục hoạt động sau rotation;
-- Service account có scope quá rộng;
-- Workload identity token bị replay từ node khác;
-- Secret manager permission quá rộng.
+- Private key exported or leaked in an image/repository;
+- API keys shared across environments;
+- Certificate issuance without verifying the workload;
+- Revocation not checked by verifiers;
+- Old credentials continuing to work after rotation;
+- Service accounts holding overly broad scopes;
+- Workload identity tokens replayed from another node;
+- Overly permissive secret manager permissions.
 
-### Câu hỏi review
+### Review Questions
 
-- Credential có owner, inventory, expiry và rotation policy?
-- Private key có được tạo/lưu trong HSM/Keystore khi phù hợp?
-- mTLS kiểm tra chain, SAN, EKU, validity và revocation theo policy?
-- API key có scope, rate limit, monitoring và revoke?
-- Workload identity có ràng buộc namespace/service account/audience?
-- Credential được tách theo environment và consumer?
-- Rotation có overlap, cutover, rollback và revoke?
-- Secret manager access được audit?
+- Does the credential have an owner, inventory record, expiry, and rotation policy?
+- Are private keys generated/stored in an HSM/Keystore where appropriate?
+- Does mTLS verify chain, SAN, EKU, validity, and revocation per policy?
+- Do API keys have scopes, rate limits, monitoring, and revocation?
+- Is workload identity bound to namespace/service account/audience?
+- Are credentials separated by environment and consumer?
+- Does rotation include overlap, cutover, rollback, and revocation?
+- Is secret manager access audited?
 
-## 13. Federation và OIDC/SAML threat review
+## 13. Federation and OIDC/SAML Threat Review
 
-Federation chuyển một phần quyết định danh tính sang issuer khác. Trust phải được xác định rõ theo issuer, key, audience, recipient, client và protocol.
+Federation delegates part of the identity decision to another issuer. Trust must be explicitly defined by issuer, key, audience, recipient, client, and protocol.
 
-### Threat
+### Threats
 
-- Issuer confusion hoặc mix-up attack;
-- Redirect URI open redirect;
-- State/nonce thiếu hoặc không kiểm tra;
+- Issuer confusion or mix-up attacks;
+- Redirect URI open redirects;
+- Missing or unverified state/nonce;
 - Authorization code interception/replay;
-- PKCE không dùng hoặc verifier bị lộ;
-- ID token bị dùng như access token;
-- SAML signature wrapping hoặc assertion replay;
-- Audience/recipient/destination không được kiểm tra;
-- Federation metadata/key bị thay trái phép;
-- Account linking dựa vào email không đủ tin cậy.
+- PKCE omitted or verifier leaked;
+- ID token used as an access token;
+- SAML signature wrapping or assertion replay;
+- Unchecked audience/recipient/destination;
+- Unauthorized modification of federation metadata/keys;
+- Account linking based on untrusted email addresses.
 
-### Câu hỏi review
+### Review Questions
 
-- Native app dùng external user-agent và Authorization Code + PKCE?
-- Redirect URI khớp chính xác?
-- State và nonce được binding với transaction và consume một lần?
-- Issuer, audience, signature, exp/nbf và algorithm được xác minh?
-- SAML parser chống XXE và signature wrapping?
-- Assertion ID replay được ngăn?
-- Federation key rotation có overlap và revoke plan?
-- Account linking yêu cầu xác minh danh tính hai phía?
+- Do native apps use an external user-agent and Authorization Code + PKCE?
+- Are redirect URIs exact-matched?
+- Are state and nonce bound to the transaction and consumed once?
+- Are issuer, audience, signature, exp/nbf, and algorithm verified?
+- Does the SAML parser protect against XXE and signature wrapping?
+- Is assertion ID replay prevented?
+- Does federation key rotation include an overlap and revocation plan?
+- Does account linking require mutual identity verification?
 
-## 14. Token và authorization threat review
+## 14. Token and Authorization Threat Review
 
-Token là bằng chứng hoặc quyền truy cập được truyền giữa thành phần. Cần đánh giá cả nội dung, issuer, recipient, lifetime, storage và replay.
+Tokens are proofs or access grants passed between components. Content, issuer, recipient, lifetime, storage, and replay must all be evaluated.
 
-### Threat
+### Threats
 
-- Token theft qua browser storage, mobile backup hoặc log;
+- Token theft via browser storage, mobile backups, or logs;
 - Wrong issuer/audience;
-- Algorithm confusion hoặc none acceptance;
-- Unknown kid và key lookup tùy ý;
+- Algorithm confusion or `none` acceptance;
+- Unknown `kid` and arbitrary key lookup;
 - Scope/claim over-provisioning;
 - Token replay;
 - Refresh token reuse;
 - ID/access token confusion;
-- Token lifetime quá dài;
-- Revocation không lan truyền;
-- DPoP/mTLS sender constraint bị bỏ qua.
+- Overly long token lifetimes;
+- Revocation not propagating;
+- DPoP/mTLS sender constraints ignored.
 
-### Câu hỏi review
+### Review Questions
 
-- Verifier có allowlist algorithm và issuer?
-- Signature, audience, expiry, not-before và token type được kiểm tra?
-- JWKS được lấy từ issuer tin cậy, không theo URL tùy ý trong token?
-- Scope/audience theo resource và least privilege?
-- Access/refresh token được lưu và gửi đúng nơi?
-- Refresh rotation có reuse detection?
-- Token có lifetime và revocation policy theo risk?
-- Sensitive claim có được tối thiểu hóa?
-- Error/log không echo token?
+- Does the verifier maintain an allowlist of algorithms and issuers?
+- Are signature, audience, expiry, not-before, and token type checked?
+- Is the JWKS fetched from a trusted issuer rather than an arbitrary URL in the token?
+- Are scopes/audiences scoped per resource with least privilege?
+- Are access/refresh tokens stored and transmitted in appropriate locations?
+- Does refresh rotation include reuse detection?
+- Do tokens have risk-appropriate lifetimes and revocation policies?
+- Are sensitive claims minimized?
+- Do errors/logs avoid echoing tokens?
 
-## 15. Session và browser/mobile threat review
+## 15. Session and Browser/Mobile Threat Review
 
-Session thường là credential có thời hạn dài hơn request. Nếu session bị chiếm, attacker có thể bỏ qua login và MFA cho tới khi session hết hiệu lực hoặc bị revoke.
+A session is typically a longer-lived credential than an individual request. If a session is hijacked, an attacker can bypass login and MFA until the session expires or is revoked.
 
-### Threat
+### Threats
 
 - Session fixation;
 - Cookie theft/XSS;
-- CSRF và login CSRF;
+- CSRF and login CSRF;
 - Weak cookie attributes;
-- Session ID trong URL;
-- Session không rotate sau login/step-up;
-- Logout chỉ xóa client cookie nhưng không revoke server state;
-- Idle/absolute timeout không phù hợp;
-- Cross-device session không có visibility/revoke;
-- Mobile token lưu plain storage;
-- Deep link callback bị app khác chiếm;
-- Notification hoặc clipboard làm lộ token.
+- Session ID in URL;
+- Session not rotated after login/step-up;
+- Logout only clearing the client cookie without revoking server state;
+- Inappropriate idle/absolute timeouts;
+- Lack of visibility/revocation for cross-device sessions;
+- Mobile tokens stored in plaintext storage;
+- Deep link callbacks hijacked by another app;
+- Notifications or clipboard leaking tokens.
 
-### Câu hỏi review
+### Review Questions
 
-- Session ID có entropy cao và được rotate sau authentication/privilege change?
-- Cookie có Secure, HttpOnly, SameSite phù hợp?
-- CSRF protection được áp dụng cho state-changing action?
-- XSS và third-party script được kiểm soát?
-- Logout/password reset/recovery có revoke session theo policy?
-- Session có idle/absolute timeout và device visibility?
-- Mobile token có platform-protected storage?
-- Deep link/OAuth callback có PKCE/state và exact URI?
+- Does the session ID have high entropy and rotate after authentication/privilege changes?
+- Do cookies have appropriate `Secure`, `HttpOnly`, and `SameSite` flags?
+- Is CSRF protection applied to state-changing actions?
+- Are XSS and third-party scripts controlled?
+- Do logout/password reset/recovery revoke sessions per policy?
+- Do sessions enforce idle/absolute timeouts and provide device visibility?
+- Are mobile tokens stored in platform-protected storage?
+- Do deep links/OAuth callbacks enforce PKCE/state and exact URIs?
 
-## 16. Account recovery và account linking threat review
+## 16. Account Recovery and Account Linking Threat Review
 
-Recovery thường là đường thay thế khi người dùng mất credential. Nếu recovery yếu hơn login, attacker sẽ nhắm vào recovery.
+Recovery is typically the fallback path when users lose credentials. If recovery is weaker than login, attackers will target recovery.
 
-### Threat
+### Threats
 
 - Email mailbox compromise;
-- SIM swap hoặc phone number recycling;
+- SIM swap or phone number recycling;
 - Recovery code theft/replay;
 - Helpdesk social engineering;
 - Support agent privilege abuse;
 - Account enumeration;
-- Recovery token leakage qua logs/referrer;
-- Factor reset không yêu cầu assurance;
-- Account linking nhầm subject/tenant;
-- Recovery sau compromise không revoke session cũ.
+- Recovery token leakage via logs/referrer;
+- Factor reset without assurance;
+- Account linking to the wrong subject/tenant;
+- Recovery after compromise failing to revoke old sessions.
 
-### Câu hỏi review
+### Review Questions
 
-- Recovery proof có độc lập với credential đang bị nghi compromise?
-- Token có entropy, purpose binding, TTL và single-use?
-- GET/prefetch không thực hiện side effect nhạy cảm?
-- Support workflow có dual control và audit?
-- Người dùng nhận notification qua kênh tin cậy?
-- Recovery có delay/step-up cho thay đổi rủi ro cao?
-- Session/token/factor attacker được revoke?
-- Account linking xác minh issuer/subject, không chỉ email?
+- Is recovery proof independent of the credential suspected of compromise?
+- Do tokens have sufficient entropy, purpose binding, TTL, and single-use semantics?
+- Do GET/prefetch requests avoid triggering sensitive side effects?
+- Do support workflows enforce dual control and audit logging?
+- Do users receive notifications via a trusted channel?
+- Does recovery enforce delays/step-up for high-risk changes?
+- Are attacker sessions/tokens/factors revoked?
+- Does account linking verify issuer/subject rather than email alone?
 
-## 17. Threat review cho administrative và control plane
+## 17. Threat Review for the Administrative and Control Plane
 
-Control plane có thể thay đổi cách toàn bộ hệ thống tin cậy danh tính.
+The control plane can alter how the entire system trusts identities.
 
-### Thành phần quan trọng
+### Critical Components
 
 - Identity provider admin console;
 - OAuth client registration;
 - Redirect URI allowlist;
 - Issuer and federation metadata;
 - Signing key/JWKS configuration;
-- MFA policy và recovery policy;
-- Role/group mapping;
-- KMS/HSM access policy;
-- Secret manager permission;
-- Audit, detection và suppression rule.
+- MFA policies and recovery policies;
+- Role/group mappings;
+- KMS/HSM access policies;
+- Secret manager permissions;
+- Audit, detection, and suppression rules.
 
-### Threat
+### Threats
 
 - Admin account takeover;
 - Unauthorized client registration;
-- Redirect URI bị thêm host attacker;
-- Signing key bị thay hoặc export;
-- MFA policy bị downgrade;
-- Logging/alert bị tắt;
-- Break-glass account bị lạm dụng;
-- Tenant boundary bị thay đổi.
+- Attacker host added to redirect URIs;
+- Signing key replaced or exported;
+- MFA policy downgraded;
+- Logging/alerts disabled;
+- Break-glass account abused;
+- Tenant boundaries altered.
 
-### Kiểm soát
+### Controls
 
-- Phishing-resistant MFA cho admin;
-- Privileged access management và just-in-time access;
-- Dual approval cho thay đổi trust root/key;
-- Immutable/audited change log;
+- Phishing-resistant MFA for admins;
+- Privileged access management and just-in-time access;
+- Dual approval for changes to trust roots/keys;
+- Immutable/audited change logs;
 - Separation of duties;
-- Break-glass credential được bảo vệ, kiểm tra và rotate sau sử dụng;
-- Alert cho thay đổi ngoài change window;
-- Rollback plan và test trước khi áp dụng rộng.
+- Break-glass credentials protected, monitored, and rotated after use;
+- Alerts for changes outside change windows;
+- Rollback plans and testing before broad rollout.
 
-## 18. Risk assessment và ưu tiên remediation
+## 18. Risk Assessment and Remediation Prioritization
 
-Không phải threat nào cũng có cùng xác suất hoặc hậu quả. Risk assessment cần minh bạch cách xếp hạng và tránh tạo cảm giác chính xác giả bằng một con số duy nhất.
+Not every threat has the same probability or impact. Risk assessment must make ranking criteria transparent and avoid creating a false sense of precision with a single number.
 
-### Các yếu tố
+### Factors
 
-- **Likelihood:** khả năng attacker thực hiện được;
-- **Impact:** hậu quả với confidentiality, integrity, availability, safety và business;
-- **Exposure:** endpoint public, internal, partner-only hay privileged;
-- **Privilege:** quyền của principal/credential bị ảnh hưởng;
-- **Exploitability:** kỹ năng, chi phí và điều kiện cần;
-- **Detectability:** khả năng phát hiện trước khi thiệt hại;
-- **Blast radius:** số account, tenant, API hoặc service có thể bị ảnh hưởng;
-- **Confidence:** chất lượng evidence và giả định.
+- **Likelihood:** probability that an attacker can execute the attack;
+- **Impact:** consequences to confidentiality, integrity, availability, safety, and business;
+- **Exposure:** whether the endpoint is public, internal, partner-only, or privileged;
+- **Privilege:** privileges of the affected principal/credential;
+- **Exploitability:** required skill, cost, and preconditions;
+- **Detectability:** ability to detect before damage occurs;
+- **Blast radius:** number of accounts, tenants, APIs, or services potentially affected;
+- **Confidence:** quality of evidence and assumptions.
 
-### Ma trận tham khảo
+### Reference Matrix
 
 | Likelihood / Impact | Low | Medium | High | Critical |
 | --- | --- | --- | --- | --- |
@@ -606,55 +606,55 @@ Không phải threat nào cũng có cùng xác suất hoặc hậu quả. Risk a
 | Likely | Medium | High | Critical | Critical |
 | Almost certain | High | High | Critical | Critical |
 
-Đây là ma trận định hướng. Tổ chức cần định nghĩa tiêu chí cụ thể, risk appetite và cách xử lý uncertainty.
+This is a guiding matrix. Organizations must define specific criteria, risk appetite, and how to handle uncertainty.
 
-### Ưu tiên remediation
+### Remediation Prioritization
 
-- Fix trước các trust-root compromise và authentication bypass;
-- Ưu tiên privileged/service identity có blast radius lớn;
-- Xử lý đường recovery yếu có thể bypass MFA;
-- Giảm token/session lifetime hoặc scope khi phù hợp;
-- Tăng detection cho threat chưa thể loại bỏ ngay;
-- Ghi rõ compensating control và expiry cho exception.
+- Fix trust-root compromises and authentication bypasses first;
+- Prioritize privileged/service identities with a large blast radius;
+- Address weak recovery paths that can bypass MFA;
+- Reduce token/session lifetimes or scopes where appropriate;
+- Increase detection for threats that cannot be eliminated immediately;
+- Document compensating controls and expiry dates for exceptions.
 
-### Không chỉ dựa vào điểm số
+### Do Not Rely Solely on Scores
 
-Một threat có likelihood thấp nhưng cho phép attacker ký token giả cho mọi API có thể vẫn cần ưu tiên cao. Một issue có điểm trung bình nhưng đã có evidence exploitation phải được escalation.
+A low-likelihood threat that allows an attacker to sign forged tokens for every API may still require high priority. A medium-scoring issue with active exploitation evidence must be escalated.
 
-## 19. Control mapping: prevent, detect, respond
+## 19. Control Mapping: Prevent, Detect, Respond
 
-Mỗi threat scenario nên có nhiều lớp kiểm soát.
+Each threat scenario should have multiple layers of controls.
 
 | Threat | Prevent | Detect | Respond |
 | --- | --- | --- | --- |
 | Password stuffing | Rate limit, breached password screening, MFA/passkey | Failure campaign, success after failures | Revoke session, reset credential, notify |
 | MFA fatigue | Number matching/context, prompt limit | Deny/timeout burst | Revoke sessions, verify factor, re-enroll |
 | Passkey callback abuse | Origin/RP ID, challenge binding | Assertion failure/replay alert | Revoke credential, investigate device |
-| Token replay | Short lifetime, sender constraint, one-time semantics | jti/nonce reuse | Revoke token family/session |
+| Token replay | Short lifetime, sender constraint, one-time semantics | `jti`/nonce reuse | Revoke token family/session |
 | Session theft | Secure cookie, XSS/CSRF controls, rotation | Concurrent/context anomaly | Revoke session and reauthenticate |
 | Signing key compromise | HSM, least privilege, key isolation | KMS audit and signing anomaly | Stop signing, rotate, block old key |
 | Federation confusion | Exact issuer/audience/redirect checks | State/nonce/assertion mismatch | Disable trust/client, rotate metadata/key |
 | Recovery abuse | Independent proof, single-use token, delay | Recovery anomaly and factor change | Freeze risky change, verify owner, revoke |
 | Service secret leak | Secret manager, workload identity, rotation | Secret access and source anomaly | Revoke/rotate, contain workload |
-| IdP outage | HA, cache, DR and dependency isolation | SLI/SLO and dependency alert | Degraded mode under explicit policy |
+| IdP outage | HA, cache, DR, and dependency isolation | SLI/SLO and dependency alert | Degraded mode under explicit policy |
 
-Không coi việc có control trên giấy là bằng chứng. Cần test hoặc artifact chứng minh control được thực thi ở đúng boundary.
+Do not treat having a control on paper as evidence. Tests or artifacts must prove the control is enforced at the proper boundary.
 
-## 20. Security requirement và verification evidence
+## 20. Security Requirements and Verification Evidence
 
-Threat review có giá trị khi kết quả được chuyển thành yêu cầu kiểm chứng được.
+A threat review delivers value when findings are converted into verifiable requirements.
 
-### Viết requirement tốt
+### Writing Good Requirements
 
-Requirement nên mô tả:
+Requirements should describe:
 
-- Hành vi bắt buộc;
-- Thành phần chịu trách nhiệm;
-- Điều kiện áp dụng;
+- Mandatory behavior;
+- Responsible component;
+- Applicable conditions;
 - Failure behavior;
-- Evidence hoặc test để xác minh.
+- Evidence or tests for verification.
 
-Ví dụ:
+Example:
 
 `````````text
 REQ-AUTH-014:
@@ -666,212 +666,212 @@ Submit a correctly signed token with a different audience.
 Expected: request is rejected and no protected action occurs.
 `````````
 
-### Evidence gợi ý
+### Suggested Evidence
 
-- Data-flow/trust-boundary diagram;
-- Protocol configuration và issuer/client registration;
+- Data-flow/trust-boundary diagrams;
+- Protocol configurations and issuer/client registrations;
 - Threat scenario/risk register;
-- Unit/integration/security test;
-- Penetration test finding;
-- Log redaction proof;
+- Unit/integration/security tests;
+- Penetration test findings;
+- Log redaction proofs;
 - Key lifecycle/rotation evidence;
-- Recovery tabletop result;
-- Access review và approval record;
-- Monitoring alert và incident runbook;
-- Deployment/change record.
+- Recovery tabletop exercise results;
+- Access reviews and approval records;
+- Monitoring alerts and incident runbooks;
+- Deployment/change records.
 
-### Requirement traceability
+### Requirement Traceability
 
-Mỗi threat cần liên kết:
+Each threat should link:
 
 Threat ID → Risk → Security requirement → Control → Test → Evidence → Owner
 
-Nếu một threat không có control, ghi rõ treatment decision. Nếu có control nhưng không có test/evidence, trạng thái là chưa được xác minh.
+If a threat has no control, record the explicit treatment decision. If a control exists without tests/evidence, its status is unverified.
 
-## 21. Quy trình thực hiện review
+## 21. Review Execution Process
 
-Một review có thể theo các bước sau:
+A review can follow these steps:
 
-1. **Kickoff:** xác định owner, mục tiêu, scope, environment và deadline;
-2. **Collect:** thu thập architecture, protocol flow, asset inventory và dependency;
-3. **Model:** vẽ data flow, trust boundary và principal;
-4. **Identify:** viết threat/abuse case theo lifecycle và attacker journey;
-5. **Assess:** đánh giá likelihood, impact, exposure, confidence và blast radius;
-6. **Map:** liên kết preventive, detective và response control;
-7. **Verify:** kiểm tra test/evidence, ghi gap và assumption;
-8. **Decide:** remediation, compensating control hoặc risk acceptance;
-9. **Track:** gán owner, priority, due date và verification;
-10. **Revisit:** review lại sau thay đổi hoặc khi threat intelligence/incident mới xuất hiện.
+1. **Kickoff:** define owners, objectives, scope, environments, and deadlines;
+2. **Collect:** gather architecture, protocol flows, asset inventory, and dependencies;
+3. **Model:** diagram data flows, trust boundaries, and principals;
+4. **Identify:** write threat/abuse cases across the lifecycle and attacker journey;
+5. **Assess:** evaluate likelihood, impact, exposure, confidence, and blast radius;
+6. **Map:** link preventive, detective, and response controls;
+7. **Verify:** inspect tests/evidence and record gaps and assumptions;
+8. **Decide:** choose remediation, compensating controls, or risk acceptance;
+9. **Track:** assign owner, priority, due date, and verification;
+10. **Revisit:** re-review after changes or when new threat intelligence/incidents emerge.
 
-### Người tham gia
+### Participants
 
-- Security architect hoặc reviewer;
+- Security architect or reviewer;
 - Identity/IAM engineer;
 - Application/resource owner;
 - Platform/SRE;
-- Privacy/data owner khi có sensitive claim;
+- Privacy/data owner when sensitive claims are involved;
 - Operations/incident response;
 - Product/business risk owner.
 
-Review không nên chỉ do người thiết kế hệ thống tự đánh giá. Cần một reviewer có thể chất vấn assumption và kiểm tra evidence độc lập.
+A review should not be self-assessed solely by the system designer. An independent reviewer is needed to challenge assumptions and verify evidence.
 
-## 22. Risk acceptance và exception
+## 22. Risk Acceptance and Exceptions
 
-Không phải mọi risk đều có thể được loại bỏ ngay. Tuy nhiên, exception cần minh bạch, có người chịu trách nhiệm và có thời hạn.
+Not every risk can be eliminated immediately. However, exceptions must be transparent, have an accountable owner, and be time-bound.
 
-### Nội dung exception
+### Exception Contents
 
-- Threat ID và mô tả;
-- Risk rating và rationale;
-- Tài sản/tenant/flow bị ảnh hưởng;
-- Lý do chưa remediation;
-- Compensating control;
+- Threat ID and description;
+- Risk rating and rationale;
+- Affected assets/tenants/flows;
+- Reason remediation has not been completed;
+- Compensating controls;
 - Residual risk;
-- Owner có thẩm quyền;
-- Ngày chấp nhận và expiry;
-- Điều kiện đóng exception;
-- Trigger review sớm khi có incident hoặc thay đổi.
+- Authorized owner;
+- Acceptance date and expiry;
+- Conditions for closing the exception;
+- Triggers for early review upon incidents or changes.
 
-### Không chấp nhận rủi ro mơ hồ
+### Reject Vague Risk Acceptance
 
-Các ghi chú như “chấp nhận tạm”, “sẽ sửa sau” hoặc “không có khả năng bị khai thác” không đủ. Cần xác định người chấp nhận, phạm vi, thời hạn và evidence hỗ trợ.
+Notes like “temporarily accepted”, “will fix later”, or “unlikely to be exploited” are insufficient. You must specify the approver, scope, expiry, and supporting evidence.
 
-### Trigger hết hiệu lực
+### Expiration and Review Triggers
 
-Exception cần review lại khi:
+An exception must be re-reviewed when:
 
-- Hết expiry;
-- Thêm tenant/client/resource;
-- Thay đổi token lifetime hoặc privilege;
-- Xuất hiện exploit/incident mới;
-- Compensating control không còn hoạt động;
-- Owner hoặc business purpose thay đổi.
+- It reaches expiry;
+- A tenant/client/resource is added;
+- Token lifetime or privileges change;
+- A new exploit/incident emerges;
+- Compensating controls stop functioning;
+- The owner or business purpose changes.
 
-## 23. Tình huống review: thêm passkey và federation cho ứng dụng doanh nghiệp
+## 23. Review Scenario: Adding Passkeys and Federation to an Enterprise Application
 
-Một ứng dụng web/mobile bổ sung passkey và đăng nhập qua enterprise OIDC. Hệ thống vẫn giữ password fallback, hỗ trợ magic link recovery và phát hành JWT access token cho nhiều API.
+A web/mobile application adds passkeys and login via enterprise OIDC. The system retains password fallback, supports magic link recovery, and issues JWT access tokens for multiple APIs.
 
-### Architecture cần làm rõ
+### Architecture to Clarify
 
 - Browser/mobile external user-agent;
 - Passkey registration/authentication endpoints;
 - OIDC authorization server;
-- Redirect URI và app links;
+- Redirect URIs and app links;
 - Password fallback;
 - Recovery service/email provider;
 - Token issuer/JWKS/KMS;
-- Resource server và API gateway;
-- Session store và mobile secure storage;
+- Resource servers and API gateway;
+- Session store and mobile secure storage;
 - Audit/monitoring pipeline.
 
-### Threat scenarios
+### Threat Scenarios
 
-1. Attacker dùng password bị lộ để đi qua fallback yếu;
-2. Magic link bị email scanner consume hoặc bị lộ qua log;
-3. OAuth callback bị custom scheme hijack;
-4. State/nonce không binding với login transaction;
-5. Passkey challenge không consume một lần;
-6. App nhận assertion có origin/RP ID sai;
-7. JWT audience rộng khiến token dùng ở API khác;
-8. Recovery factor mới được thêm sau account takeover;
-9. Refresh token bị replay sau rotation;
-10. Admin thay redirect URI hoặc signing key không có approval.
+1. Attacker uses a leaked password to traverse a weak fallback;
+2. Magic link is consumed by an email scanner or leaked via logs;
+3. OAuth callback is hijacked via a custom scheme;
+4. State/nonce is not bound to the login transaction;
+5. Passkey challenge is not consumed once;
+6. App accepts an assertion with the wrong origin/RP ID;
+7. Broad JWT audience allows the token to be used on other APIs;
+8. A new recovery factor is added after account takeover;
+9. A refresh token is replayed after rotation;
+10. An admin modifies redirect URIs or signing keys without approval.
 
-### Controls và evidence
+### Controls and Evidence
 
-| Threat | Control | Evidence cần có |
+| Threat | Control | Required Evidence |
 | --- | --- | --- |
-| Password fallback abuse | Rate limit, breached password screening, MFA/step-up | Attack simulation và rate-limit test |
-| Magic link replay | Opaque single-use token, atomic consume, no GET side effect | Parallel replay test và email scanner test |
-| Callback hijack | Verified HTTPS link, PKCE S256, state | Wrong scheme/state/verifier test |
+| Password fallback abuse | Rate limit, breached password screening, MFA/step-up | Attack simulation and rate-limit tests |
+| Magic link replay | Opaque single-use token, atomic consume, no GET side effect | Parallel replay test and email scanner test |
+| Callback hijack | Verified HTTPS link, PKCE S256, state | Wrong scheme/state/verifier tests |
 | Passkey replay | Challenge TTL, origin/RP ID validation, consume once | Replayed assertion test |
-| Token audience confusion | Audience-specific token và strict validation | Wrong audience integration test |
-| Recovery takeover | Independent proof, factor-change notification | Recovery tabletop và audit |
-| Refresh reuse | Rotation family và reuse detection | Reuse test và revoke evidence |
-| Admin trust change | Dual approval, privileged MFA, immutable audit | Change audit và alert test |
+| Token audience confusion | Audience-specific tokens and strict validation | Wrong audience integration test |
+| Recovery takeover | Independent proof, factor-change notifications | Recovery tabletop and audit |
+| Refresh reuse | Rotation family and reuse detection | Reuse test and revocation evidence |
+| Admin trust change | Dual approval, privileged MFA, immutable audit | Change audit and alert test |
 
-### Kết quả review
+### Review Outcome
 
-Review kết thúc khi mỗi threat có risk rating, control owner, test/evidence và treatment decision. Các issue chưa xử lý được ghi exception có expiry và compensating control; không đánh dấu pass chỉ vì flow chạy thành công.
+The review concludes when each threat has a risk rating, control owner, test/evidence, and treatment decision. Unresolved issues are recorded as exceptions with expiry dates and compensating controls; do not mark a review as passed merely because the happy-path flow works.
 
-## 24. Bộ kiểm thử chấp nhận cho Authentication threat review
+## 24. Acceptance Test Suite for Authentication Threat Review
 
-| Trường hợp | Cách kiểm tra | Kết quả kỳ vọng |
+| Case | How to Test | Expected Result |
 | --- | --- | --- |
-| Scope completeness | Đối chiếu user/client/service/flow | Không bỏ sót enrollment, recovery và admin |
-| Asset inventory | Kiểm tra credential/token/key/session inventory | Có owner, classification và lifecycle |
-| Trust boundary | Review data-flow diagram | Mọi cross-boundary flow có sender, receiver và validation |
-| Attacker capability | Thử các giả định về public/internal access | Giả định có evidence hoặc risk |
-| Password attack | Mô phỏng brute force/spraying/stuffing | Detection/prevention được xác minh |
-| Password storage | Kiểm tra verifier configuration | Password không plaintext/fast hash đơn lẻ |
-| Account enumeration | So sánh response/timing | Không lộ account state không cần thiết |
-| MFA enrollment | Thử thêm factor khi session yếu | Yêu cầu assurance phù hợp |
-| MFA replay | Dùng lại challenge/OTP theo protocol | Bị từ chối |
-| MFA fatigue | Tạo nhiều push challenge | Rate limit/detection hoạt động |
-| Passkey origin | Gửi assertion từ origin sai | Server từ chối |
-| Passkey RP ID | Gửi RP ID hash sai | Server từ chối |
-| Passkey challenge | Reuse challenge | Server từ chối |
-| Passkey fallback | Bỏ qua passkey qua password/recovery | Fallback giữ assurance policy |
-| Certificate trust | Dùng cert sai SAN/EKU/issuer | Service identity bị từ chối |
-| API key rotation | Dùng key cũ sau revoke | Provider từ chối |
-| OAuth redirect | Dùng redirect URI không đăng ký | Authorization server từ chối |
-| OIDC state | Callback state không khớp | Client từ chối |
-| OIDC nonce | ID token nonce sai | Client từ chối |
-| PKCE | Dùng verifier không khớp | Token endpoint từ chối |
-| SAML replay | Gửi assertion ID đã dùng | SP từ chối |
-| SAML signature | Sửa attribute sau ký | Signature validation thất bại |
-| JWT signature | Sửa payload hoặc dùng algorithm không allowlist | Resource server từ chối |
-| JWT audience | Dùng token cho resource khác | Resource server từ chối |
-| JWT issuer | Dùng token từ issuer ngoài trust | Resource server từ chối |
-| JWKS lookup | Token trỏ key URL không tin cậy | Verifier không fetch URL tùy ý |
-| Token replay | Dùng lại proof/token theo replay policy | Bị phát hiện hoặc giới hạn |
-| Refresh reuse | Dùng refresh token đã rotate | Token family bị xử lý theo policy |
-| Session fixation | Giữ session ID trước login | Session ID được rotate |
-| Logout/revoke | Dùng lại session sau logout | Server từ chối |
-| Recovery abuse | Dùng recovery token cũ/đã consume | Bị từ chối |
-| Account linking | Link subject/issuer khác không có proof | Không tự động liên kết |
-| Tenant isolation | Thay tenant claim/reference | Cross-tenant access bị từ chối |
-| Admin control plane | Thay redirect URI/signing key | Approval/audit/alert hoạt động |
-| Logging | Gửi marker secret qua request | Marker không xuất hiện trong log/trace |
-| Risk register | Kiểm tra threat record | Có owner, rating, control và treatment |
-| Exception expiry | Đến ngày hết hạn exception | Review/escalation được kích hoạt |
-| Evidence traceability | Chọn một threat và truy tới test | Có link threat → control → test → evidence |
+| Scope completeness | Cross-check users/clients/services/flows | Enrollment, recovery, and admin flows are not missed |
+| Asset inventory | Check credential/token/key/session inventory | Owners, classification, and lifecycle are defined |
+| Trust boundary | Review data-flow diagrams | Every cross-boundary flow has sender, receiver, and validation |
+| Attacker capability | Challenge assumptions about public/internal access | Assumptions have evidence or documented risk |
+| Password attack | Simulate brute force/spraying/stuffing | Detection/prevention verified |
+| Password storage | Inspect verifier configuration | Passwords are not plaintext or single fast hashes |
+| Account enumeration | Compare responses/timing | Account state is not unnecessarily exposed |
+| MFA enrollment | Attempt to add a factor on a weak session | Appropriate assurance is required |
+| MFA replay | Reuse challenge/OTP per protocol | Rejected |
+| MFA fatigue | Generate multiple push challenges | Rate limit/detection triggers |
+| Passkey origin | Submit assertion from wrong origin | Server rejects |
+| Passkey RP ID | Submit wrong RP ID hash | Server rejects |
+| Passkey challenge | Reuse challenge | Server rejects |
+| Passkey fallback | Bypass passkey via password/recovery | Fallback enforces assurance policy |
+| Certificate trust | Use cert with wrong SAN/EKU/issuer | Service identity is rejected |
+| API key rotation | Use old key after revocation | Provider rejects |
+| OAuth redirect | Use unregistered redirect URI | Authorization server rejects |
+| OIDC state | Mismatched callback state | Client rejects |
+| OIDC nonce | Wrong ID token nonce | Client rejects |
+| PKCE | Mismatched verifier | Token endpoint rejects |
+| SAML replay | Submit already-used assertion ID | SP rejects |
+| SAML signature | Modify attribute after signing | Signature validation fails |
+| JWT signature | Modify payload or use non-allowlisted algorithm | Resource server rejects |
+| JWT audience | Use token for another resource | Resource server rejects |
+| JWT issuer | Use token from untrusted issuer | Resource server rejects |
+| JWKS lookup | Token points to untrusted key URL | Verifier does not fetch arbitrary URL |
+| Token replay | Reuse proof/token per replay policy | Detected or blocked |
+| Refresh reuse | Use rotated refresh token | Token family handled per policy |
+| Session fixation | Retain pre-login session ID | Session ID is rotated |
+| Logout/revoke | Reuse session after logout | Server rejects |
+| Recovery abuse | Use old/consumed recovery token | Rejected |
+| Account linking | Link different subject/issuer without proof | Not automatically linked |
+| Tenant isolation | Modify tenant claim/reference | Cross-tenant access rejected |
+| Admin control plane | Modify redirect URI/signing key | Approval/audit/alert triggers |
+| Logging | Send marker secret in request | Marker does not appear in logs/traces |
+| Risk register | Inspect threat records | Owner, rating, control, and treatment exist |
+| Exception expiry | Reach exception expiration date | Review/escalation triggers |
+| Evidence traceability | Pick a threat and trace to test | Link exists: threat → control → test → evidence |
 
-Kiểm thử phải dựa trên threat scenario cụ thể của kiến trúc. Kết quả “HTTP 401” hoặc “unit test pass” không đủ nếu chưa chứng minh request không tạo session, token, side effect hoặc privilege ngoài ý muốn.
+Testing must be based on architecture-specific threat scenarios. An “HTTP 401” or “unit test pass” result is insufficient unless it proves the request creates no unintended sessions, tokens, side effects, or privileges.
 
-## 25. Checklist Authentication threat review
+## 25. Authentication Threat Review Checklist
 
-- **Scope:** Đã xác định application, user, tenant, client, environment và dependency?
-- **Assets:** Credential, factor, key, token, session, policy, trust metadata và audit evidence có owner?
-- **Actors:** Attacker capability, insider, compromised device/workload và external IdP đã được mô hình hóa?
-- **Trust boundary:** Browser, mobile, gateway, IdP, resource server, KMS, recovery và logging flow đã được vẽ?
-- **Lifecycle:** Registration, login, MFA, token, session, recovery, service identity và admin path đều được review?
-- **Threat identification:** Có STRIDE, abuse case và attacker journey?
-- **Risk:** Likelihood, impact, exposure, privilege, confidence và blast radius được ghi?
-- **Controls:** Có preventive, detective và response control cho từng threat?
-- **Protocol:** Issuer, audience, redirect, state, nonce, PKCE, signature, expiry và replay được kiểm tra?
-- **Credential:** Enrollment, storage, rotation, revoke và recovery có policy?
-- **Session:** Fixation, theft, CSRF, timeout, logout và revocation được đánh giá?
-- **Privacy:** Sensitive claim, token, log, cache và retention được tối thiểu hóa?
-- **Availability:** Dependency outage và degraded mode không bypass authentication?
-- **Evidence:** Mỗi control có test, config hoặc artifact xác minh?
-- **Ownership:** Threat/control/remediation có owner và due date?
-- **Exception:** Residual risk có approver, rationale, compensating control và expiry?
-- **Re-review:** Có trigger khi architecture, threat hoặc incident thay đổi?
+- **Scope:** Have applications, users, tenants, clients, environments, and dependencies been defined?
+- **Assets:** Do credentials, factors, keys, tokens, sessions, policies, trust metadata, and audit evidence have owners?
+- **Actors:** Have attacker capabilities, insiders, compromised devices/workloads, and external IdPs been modeled?
+- **Trust boundary:** Have browser, mobile, gateway, IdP, resource server, KMS, recovery, and logging flows been diagrammed?
+- **Lifecycle:** Have registration, login, MFA, token, session, recovery, service identity, and admin paths all been reviewed?
+- **Threat identification:** Are STRIDE, abuse cases, and attacker journeys included?
+- **Risk:** Are likelihood, impact, exposure, privilege, confidence, and blast radius recorded?
+- **Controls:** Are preventive, detective, and response controls mapped for each threat?
+- **Protocol:** Are issuer, audience, redirect, state, nonce, PKCE, signature, expiry, and replay checked?
+- **Credential:** Do enrollment, storage, rotation, revocation, and recovery have policies?
+- **Session:** Have fixation, theft, CSRF, timeouts, logout, and revocation been evaluated?
+- **Privacy:** Are sensitive claims, tokens, logs, caches, and retention minimized?
+- **Availability:** Do dependency outages and degraded modes avoid bypassing authentication?
+- **Evidence:** Does each control have a verifying test, config, or artifact?
+- **Ownership:** Do threats, controls, and remediations have owners and due dates?
+- **Exception:** Do residual risks have an approver, rationale, compensating controls, and expiry?
+- **Re-review:** Are triggers defined for architecture, threat, or incident changes?
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao authentication threat review phải bao gồm recovery và enrollment?
-2. Trust boundary khác network boundary như thế nào?
-3. STRIDE giúp phát hiện những nhóm threat nào trong identity system?
-4. Vì sao cần mô hình hóa attacker đã có một credential hợp lệ?
-5. Làm thế nào phân biệt control trên tài liệu với control đã được xác minh?
-6. Vì sao signing-key compromise có blast radius lớn hơn một password bị lộ?
-7. Tại sao passkey fallback và recovery cần được review cùng flow chính?
-8. Một risk score thấp có thể bị override trong trường hợp nào?
-9. Evidence nào chứng minh resource server kiểm tra audience?
-10. Risk acceptance cần những trường nào và khi nào phải hết hiệu lực?
+1. Why must an authentication threat review include recovery and enrollment?
+2. How does a trust boundary differ from a network boundary?
+3. Which threat categories does STRIDE help uncover in an identity system?
+4. Why must you model an attacker who already possesses a valid credential?
+5. How do you distinguish a control on paper from a verified control?
+6. Why does a signing-key compromise have a larger blast radius than a single leaked password?
+7. Why must passkey fallbacks and recovery be reviewed alongside the primary flow?
+8. Under what circumstances can a low risk score be overridden?
+9. What evidence proves a resource server validates the audience?
+10. Which fields are required for risk acceptance, and when must it expire?
 
-## Kết luận
+## Conclusion
 
-**Authentication threat review là cách kiểm tra có hệ thống xem attacker có thể giả mạo danh tính, chiếm credential, lạm dụng token/session hoặc thay đổi trust bằng con đường nào.** Review bắt đầu từ scope, asset, actor và trust boundary; tiếp tục bằng threat scenario theo toàn bộ lifecycle; rồi đánh giá likelihood, impact, exposure, privilege và blast radius. Mỗi threat cần được nối với preventive, detective và response control, cùng security requirement và test evidence. Password, MFA, passkey, certificate, federation, token, session, recovery và administrative control plane đều phải được xem xét như các đường có thể cấp hoặc duy trì quyền truy cập. Kết quả review chỉ có giá trị khi risk owner, remediation, exception và expiry được ghi rõ, và các kiểm soát quan trọng được xác minh bằng test hoặc evidence thực tế.
+**An authentication threat review is the systematic examination of how an attacker can spoof identities, compromise credentials, abuse tokens/sessions, or alter trust.** Reviews start with scope, assets, actors, and trust boundaries; continue with threat scenarios across the entire lifecycle; and then assess likelihood, impact, exposure, privilege, and blast radius. Each threat must be linked to preventive, detective, and response controls, along with security requirements and test evidence. Passwords, MFA, passkeys, certificates, federation, tokens, sessions, recovery, and the administrative control plane must all be examined as potential paths to grant or maintain access. Review results only deliver value when risk owners, remediations, exceptions, and expiries are clearly documented, and critical controls are verified through actual tests or evidence.

@@ -1,187 +1,187 @@
-# Kết thúc hợp tác và hoàn trả dữ liệu
+# Terminating Cooperation and Returning Data
 
-Một nền tảng học tập thuê nhà cung cấp SaaS để gửi email và chăm sóc học viên. Sau hai năm, tổ chức chuyển sang nhà cung cấp mới. Hợp đồng cũ đã hết hiệu lực; tài khoản quản trị bị đóng; nhà cung cấp gửi email “Đã hoàn tất hủy dịch vụ”. Nhưng dữ liệu học viên vẫn có thể nằm trong hệ thống CRM, bản sao lưu, tệp export, log, bộ nhớ đệm, hàng đợi, subprocessor và dữ liệu huấn luyện hoặc sản phẩm phân tích nếu trước đó từng được sử dụng ngoài phạm vi. Nếu tài khoản đã đóng trước khi tải lại dữ liệu, tổ chức còn có thể **mất khả năng thực hiện quyền của chủ thể hoặc phục hồi thông tin học tập hợp lệ**.
+A learning platform engages a SaaS vendor for email delivery and learner support. After two years, the organization switches to a new vendor. The old contract expires; admin accounts are closed; the vendor emails “Service cancellation completed.” Yet learner data can still remain in CRM tables, backups, export files, logs, caches, queues, subprocessors, and training or analytics datasets if previously used out of scope. If accounts close before data are retrieved, the organization may even **lose the ability to fulfill data subject rights or recover legitimate learning records**.
 
-**Kết thúc hợp tác và hoàn trả dữ liệu** (*vendor/processor offboarding, data return and deletion*) là quy trình có kiểm soát để chấm dứt quyền xử lý, chuyển lại dữ liệu được phép cho bên có thẩm quyền, ngăn sử dụng tiếp ngoài phạm vi, xử lý bản sao còn tồn tại và có bằng chứng đối soát. Đó không phải một thao tác “Cancel Subscription”, không phải một lệnh `DELETE` duy nhất và cũng không phải giấy phép giữ bản sao vô thời hạn chỉ vì cần phòng trường hợp sau này.
+**Terminating cooperation and returning data** (*vendor/processor offboarding, data return and deletion*) is the controlled process of terminating processing authority, returning permitted data to authorized parties, preventing unauthorized onward use, handling remaining copies, and obtaining reconciliation evidence. It is not a “Cancel Subscription” click, not a single `DELETE` statement, and not a license to keep copies indefinitely just in case they are needed later.
 
-Bài thuộc chương **Bên xử lý và bên thứ ba** của module **SECURITY_DATA_PROTECTION_PRIVACY**. Toàn bộ quá trình phải gắn với quyền riêng tư trong vòng đời dữ liệu cá nhân: xác định mục đích và vai trò, giảm thu thập, thông báo minh bạch, Privacy by Design, giới hạn sử dụng/chia sẻ, quyền của chủ thể, lưu giữ và xóa, cũng như đánh giá tác động khi có thay đổi lớn.
+This lesson belongs to the **Processors and Third Parties** chapter of the **SECURITY_DATA_PROTECTION_PRIVACY** module. The entire workflow must align with personal data lifecycle privacy: purpose and role specification, collection minimization, transparent notice, Privacy by Design, use/sharing limits, subject rights, retention and deletion, and impact assessment on major changes.
 
-> **Nguyên tắc:** **Hết hợp đồng ≠ hết dữ liệu; hoàn trả ≠ đã xóa mọi bản sao; xác nhận nhận yêu cầu ≠ đã thực hiện xong.** Phải biết **dữ liệu nào, của ai, do ai quyết định, nằm ở đâu, được trả về đâu, còn được giữ vì lý do gì, khi nào ngừng sử dụng, ai xác nhận và bằng chứng nào đủ để đóng việc**.
+> **Principle:** **Contract ended ≠ data gone; returned ≠ all copies deleted; request acknowledged ≠ completed.** You must know **which data, whose data, who decides, where they sit, where they return, why anything remains kept, when usage stops, who confirms, and what evidence suffices to close the work**.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After completing this lesson, you will be able to:
 
-1. Phân biệt việc chấm dứt dịch vụ, ngừng xử lý, hoàn trả dữ liệu, xóa/hủy, hạn chế xử lý và giữ lại theo nghĩa vụ hợp lệ.
-2. Xác định vai trò thực của **bên kiểm soát dữ liệu, bên kiểm soát và xử lý, bên xử lý, bên kiểm soát độc lập và subprocessor**; biết khi nào chỉ dẫn hoàn trả/xóa áp dụng.
-3. Giải thích trách nhiệm cơ bản của các bên theo **Luật Bảo vệ dữ liệu cá nhân Việt Nam** và các yêu cầu hợp đồng xử lý theo **GDPR Điều 28(3)(g)** khi có phạm vi áp dụng.
-4. Lập **exit plan** và data inventory xuyên database, SaaS, object store, log, queue, cache, export, analytics, AI, subprocessor và backup.
-5. Quyết định theo từng tập dữ liệu: **trả lại, xóa, trả rồi xóa bản sao, giữ hạn chế vì nghĩa vụ, hoặc xử lý dạng tổng hợp/khử nhận dạng theo điều kiện**.
-6. Thiết kế hợp đồng và điều khoản chấm dứt có lựa chọn của bên kiểm soát, định dạng, SLA, quyền truy cập giai đoạn chuyển tiếp, phương pháp xóa, xác nhận và quyền kiểm tra.
-7. Thực hiện export/migration an toàn, bảo đảm tính đầy đủ, toàn vẹn, độ chính xác, provenance và khả năng nhập vào nhà cung cấp mới.
-8. Ngắt quyền IAM/API, token, webhook, service account, network route, subprocessor và dòng dữ liệu chưa được phép tiếp diễn.
-9. Xử lý quyền chủ thể, thay đổi/rút đồng ý, yêu cầu sửa/xóa và sự cố chưa hoàn tất trong giai đoạn chuyển tiếp.
-10. Kiểm thử, thu thập bằng chứng độc lập, theo dõi ngoại lệ retention và báo cáo tình trạng **partial/verified/blocked** thay vì khẳng định đã xóa xong khi chưa kiểm chứng.
+1. Distinguish service termination, halting processing, data return, deletion/destruction, restriction of processing, and retention under valid obligations.
+2. Identify actual roles of **data controller, controller-and-processor, data processor, independent controller, and subprocessor**; know when return/delete instructions apply.
+3. Explain core responsibilities of parties under **Vietnam's Personal Data Protection Law** and processing contract requirements under **GDPR Article 28(3)(g)** where applicable.
+4. Build an **exit plan** and data inventory spanning databases, SaaS, object stores, logs, queues, caches, exports, analytics, AI, subprocessors, and backups.
+5. Decide per dataset: **return, delete, return then delete copies, retain under restriction for legal duty, or process as aggregated/de-identified under conditions**.
+6. Design contracts and termination clauses specifying controller choice, formats, SLAs, transition-window access, deletion methods, confirmations, and audit rights.
+7. Execute secure exports/migrations ensuring completeness, integrity, accuracy, provenance, and importability into a new vendor.
+8. Cut off IAM/API access, tokens, webhooks, service accounts, network routes, subprocessors, and unpermitted ongoing data flows.
+9. Handle open subject rights, consent changes/withdrawals, rectification/deletion requests, and unresolved incidents during transition.
+10. Test, collect independent evidence, track retention exceptions, and report **partial/verified/blocked** statuses rather than claiming deletion succeeded unverified.
 
-## 2. Các khái niệm không được đánh đồng
+## 2. Concepts That Must Not Be Equated
 
-| Khái niệm | Điều xảy ra thực tế | Điều **không** tự xảy ra |
+| Concept | What Actually Happens | What Does **Not** Automatically Happen |
 | --- | --- | --- |
-| Chấm dứt hợp đồng | Quan hệ cung cấp dịch vụ thay đổi/kết thúc theo thỏa thuận | Dữ liệu không tự biến mất |
-| Đóng tài khoản SaaS | Người dùng không còn đăng nhập được | Backup/log/subprocessor không tự bị xóa |
-| Ngừng gửi dữ liệu mới | Connector bị tắt hoặc endpoint chặn | Dữ liệu cũ ở đích chưa bị xử lý |
-| Hoàn trả dữ liệu | Bên có thẩm quyền nhận bản dữ liệu đúng phạm vi | Bản sao phía nhà cung cấp chưa chắc đã xóa |
-| Xóa/hủy | Xử lý bản ghi/bản sao theo phương pháp được đánh giá | Không tự có nghĩa đã tác động mọi nơi |
-| Hạn chế xử lý | Dữ liệu có thể vẫn còn nhưng không dùng cho mục đích bị hạn chế | Không đồng nghĩa xóa toàn bộ |
-| Giữ vì nghĩa vụ pháp luật | Giữ phần cần thiết theo căn cứ thực sự áp dụng | Không được dùng tiếp mọi mục đích khác |
-| Khử nhận dạng | Áp kỹ thuật giảm/loại khả năng nhận diện theo điều kiện | Đổi tên hoặc hash ID chưa chắc ẩn danh |
-| Hoàn tất yêu cầu | Có kết quả kiểm chứng trên các đích thuộc scope | Không thể suy chỉ từ HTTP 200 |
-| Chứng nhận xóa | Bên thực hiện cung cấp lời xác nhận/căn cứ kỹ thuật | Không chứng minh tuyệt đối nếu scope không rõ |
+| Contract termination | Service relationship changes/ends per agreement | Data do not vanish automatically |
+| Closing SaaS account | Users can no longer log in | Backups/logs/subprocessors are not auto-deleted |
+| Halting new data sends | Connectors disabled or endpoints blocked | Legacy data at destination remain unhandled |
+| Returning data | Authorized party receives scoped dataset | Vendor-side copies are not necessarily deleted |
+| Deletion/destruction | Records/copies handled by assessed method | Does not automatically affect all locations |
+| Restriction of processing | Data may remain yet cannot be used for restricted purposes | Not identical to total deletion |
+| Retaining for legal duty | Strictly needed subset held on valid applicable basis | Cannot be reused for arbitrary other purposes |
+| De-identification | Techniques applied to reduce/remove identifiability under conditions | Renaming or hashing IDs is not necessarily anonymous |
+| Request completion | Verified results across scoped destinations | Cannot be inferred solely from HTTP 200 |
+| Deletion certificate | Executing party supplies confirmation/technical statement | Proves little if scope is vague |
 
-### 2.1. Hai câu hỏi mở đầu
+### 2.1. Two Opening Questions
 
-**Ai có thẩm quyền quyết định số phận dữ liệu?** Quyền lựa chọn không thể suy từ việc ai đang giữ server hoặc ai trả tiền. Vai trò và điều kiện pháp lý quyết định ai được hướng dẫn, ai phải thực hiện và dữ liệu nào thuộc phạm vi.
+**Who holds authority to decide the fate of the data?** Decision authority cannot be deduced from who owns the servers or who pays invoices. Roles and legal conditions govern who issues instructions, who must execute, and which data fall in scope.
 
-**Dữ liệu đang tồn tại ở đâu?** Một bảng `contacts` không đại diện cho toàn bộ bản sao đã xuất. Nếu chưa có data map, không nên ra tuyên bố “đã xóa hết” hoặc ký xác nhận hoàn tất.
+**Where do the data actually live?** A `contacts` table does not represent all exported copies. Without a data map, never issue “all deleted” announcements or sign off on closure.
 
-## 3. Trước hết phân định đúng vai trò các bên
+## 3. First Establish the Correct Party Roles
 
-| Quan hệ | Ví dụ học tập | Khi kết thúc cần xét |
+| Relationship | Learning Example | What to Check on Termination |
 | --- | --- | --- |
-| **Bên kiểm soát → bên xử lý** | Trường thuê nền tảng xử lý tài khoản theo chỉ dẫn | Yêu cầu/điều kiện hợp đồng để trả/xóa, kiểm tra các bản sao |
-| **Bên kiểm soát và xử lý** | Nền tảng tự quyết định mục đích và trực tiếp vận hành | Tự chịu trách nhiệm với từng hoạt động và dữ liệu liên quan |
-| **Controller độc lập ↔ controller độc lập** | Trường và đơn vị chứng chỉ dùng kết quả cho các mục đích riêng | Không áp máy móc điều khoản processor; xét nghĩa vụ riêng và thỏa thuận |
-| **Joint controllers (khi có)** | Hai đơn vị cùng quyết định mục đích/phương tiện thiết yếu | Phân chia trách nhiệm, quyền chủ thể và dữ liệu sau chấm dứt |
-| **Processor → subprocessor** | Nền tảng thuê email API và cloud storage | Nghĩa vụ/biện pháp truyền xuống chuỗi, chứng cứ hoàn thành |
-| **Nhân viên/contractor** | Nhân sự thuê ngoài truy cập ticket | Thu hồi quyền, bản sao trên thiết bị và bảo mật sau hợp tác |
-| **Bên bán dữ liệu/đối tác chia sẻ** | Đối tác chuyển hồ sơ để xử lý độc lập | Chứng minh quyền tiếp tục giữ/sử dụng, kênh điều phối theo luật |
+| **Controller → processor** | School hires platform to process accounts on instructions | Contractual/statutory return/delete terms and copy checks |
+| **Controller and processor** | Platform determines purposes and operates directly | Remains directly accountable for each activity and dataset |
+| **Independent controller ↔ independent controller** | School and credentialing body use outcomes for separate purposes | Never apply processor clauses mechanically; check separate duties and agreements |
+| **Joint controllers (where present)** | Two entities jointly decide essential purposes/means | Allocate duties, subject rights, and post-termination data handling |
+| **Processor → subprocessor** | Platform engages email API and cloud storage | Flow-down obligations/measures and completion evidence |
+| **Employees/contractors** | Outsourced staff accessing tickets | Revoke access, wipe device copies, enforce post-contract confidentiality |
+| **Data seller/sharing partner** | Partner transferred profiles for independent processing | Prove grounds to keep/use; statutory coordination channels |
 
-**Tên trong hợp đồng không quyết định tất cả.** Một vendor ghi mình là “processor” nhưng tự dùng thông tin học viên để huấn luyện sản phẩm theo mục đích riêng có thể phát sinh vai trò và trách nhiệm khác đối với hoạt động đó. Cần phân loại theo **hoạt động cụ thể**, không một nhãn chung cho toàn bộ vendor.
+**Contract titles do not decide everything.** A vendor labeled “processor” that trains proprietary products on learner info for its own purpose may carry different roles and liabilities for that activity. Classify **per specific activity**, not one blanket vendor label.
 
-### 3.1. Ai được đưa ra chỉ dẫn hoàn trả/xóa?
+### 3.1. Who May Issue Return/Delete Instructions?
 
-Đối với processor xử lý thay controller theo GDPR, **Điều 28(3)(g)** đặt yêu cầu hợp đồng về việc processor, **theo lựa chọn của controller**, xóa hoặc hoàn trả dữ liệu cá nhân sau khi chấm dứt cung cấp dịch vụ xử lý và xóa các bản sao hiện có, trừ khi pháp luật Liên minh hoặc quốc gia thành viên yêu cầu lưu giữ. Quy định này **không phải quyền tự động ra lệnh xóa dữ liệu của một controller độc lập**.
+For a processor acting on a controller's behalf under GDPR, **Article 28(3)(g)** requires contractual terms obligating the processor, **at the choice of the controller**, to delete or return all personal data after processing services end and delete existing copies, unless Union or Member State law requires storage. This provision **is not an automatic right to order an independent controller to delete its own data**.
 
-Đối với Việt Nam, cần xác định thỏa thuận xử lý, mục đích, nghĩa vụ của bên kiểm soát và bên xử lý cùng các quy định hiện hành liên quan đến xóa, hủy, lưu trữ. **Không nên suy rằng điều khoản GDPR áp dụng nguyên xi cho mọi hợp đồng tại Việt Nam**.
+In Vietnam, inspect the processing agreement, purposes, controller and processor obligations, and current statutes governing deletion, destruction, and retention. **Never assume GDPR clauses apply verbatim to every contract in Vietnam.**
 
-## 4. Căn cứ pháp lý Việt Nam và GDPR cần đối chiếu
+## 4. Vietnamese and GDPR Legal References to Compare
 
-### 4.1. Luật Bảo vệ dữ liệu cá nhân Việt Nam
+### 4.1. Vietnam Personal Data Protection Law
 
-**Luật số 91/2025/QH15** có hiệu lực từ **01/01/2026**. Những điểm nên tra cứu cho một kế hoạch offboarding:
+**Law No. 91/2025/QH15** takes effect from **January 1, 2026**. Provisions worth checking for an offboarding plan:
 
-- **Điều 4:** quyền của chủ thể dữ liệu cá nhân và các giới hạn/điều kiện liên quan; kết thúc vendor không chấm dứt quyền của chủ thể.
-- **Điều 14:** quy định về **xóa, hủy, khử nhận dạng dữ liệu cá nhân**, gồm những trường hợp như hoàn thành mục đích xử lý, hết thời hạn lưu trữ, theo yêu cầu/quyết định/thỏa thuận khi đáp ứng điều kiện pháp luật. Cần đọc đầy đủ các khoản và ngoại lệ trước khi áp dụng từng trường hợp.
-- **Điều 15:** các quy định về cung cấp dữ liệu cá nhân; việc chuyển giao trong migration vẫn là hoạt động cần xem điều kiện, mục đích và bên nhận.
-- **Điều 19:** những trường hợp xử lý không cần sự đồng ý theo điều kiện; không được tự suy “hết hợp đồng thì được giữ dữ liệu để nghiên cứu” thuộc ngoại lệ.
-- **Điều 37:** trách nhiệm của bên kiểm soát, bên xử lý và bên kiểm soát–xử lý; trong đó nhấn mạnh thỏa thuận về xử lý, tuân thủ hợp đồng, biện pháp bảo vệ, phối hợp và bảo đảm quyền chủ thể.
+- **Article 4:** personal data subject rights and related limits/conditions; ending a vendor never terminates subject rights.
+- **Article 14:** rules on **deleting, destroying, and de-identifying personal data**, covering cases such as fulfilled processing purpose, expired retention, or valid requests/decisions/agreements meeting legal conditions. Read full clauses and exceptions before applying each ground.
+- **Article 15:** provisions on providing personal data; transferring during migration remains an activity requiring check of conditions, purposes, and recipients.
+- **Article 19:** conditions for processing without consent; never assume “contract ended, so keep data for research” qualifies as an exception.
+- **Article 37:** duties of data controllers, processors, and controller–processors, emphasizing processing agreements, contractual compliance, safeguards, coordination, and protecting subject rights.
 
-**Nghị định 356/2025/NĐ-CP** hướng dẫn thi hành Luật. Khi triển khai phải đối chiếu điều khoản hiện hành liên quan mục đích, hồ sơ đánh giá tác động, vai trò xử lý, quyền của chủ thể, dữ liệu nhạy cảm, chuyển dữ liệu và biện pháp bảo vệ nếu tình huống thuộc phạm vi áp dụng.
+**Decree 356/2025/ND-CP** details implementation of the Law. When operationalizing, check current articles covering purposes, impact assessment filings, processing roles, subject rights, sensitive data, transfers, and safeguards if applicable.
 
-**Điểm học thuật quan trọng:** một số quy định chuyên ngành có thể yêu cầu giữ chứng từ, tài liệu kế toán, giao dịch, chứng nhận hoặc dữ liệu cần thiết cho nghĩa vụ khác. Phải chứng minh **căn cứ và phạm vi giữ từng loại**, không tự mặc định mọi log/vendor backup cần giữ vô thời hạn.
+**Key academic point:** sector regulations may mandate keeping vouchers, accounting files, transactions, certificates, or records for other duties. Substantiate **legal basis and retention scope per category**, never assuming every log or vendor backup stays forever.
 
-### 4.2. GDPR khi thực sự áp dụng
+### 4.2. GDPR Where Actually Applicable
 
-- **Điều 5:** mục đích, tối thiểu hóa, giới hạn lưu giữ, bảo mật và trách nhiệm giải trình.
-- **Điều 6/9:** cơ sở/điều kiện xử lý liên quan nếu hoạt động tiếp diễn hoặc thay đổi.
-- **Điều 12–22:** quyền của chủ thể, cần tiếp tục điều phối trong thời gian chuyển tiếp.
-- **Điều 17:** quyền xóa theo các điều kiện và ngoại lệ cụ thể; không đồng nhất với xóa dữ liệu do chấm dứt hợp đồng xử lý.
-- **Điều 28(3)(a), (e), (g), (h)**: chỉ dẫn có ghi nhận, hỗ trợ quyền, hoàn trả/xóa và cung cấp thông tin để chứng minh tuân thủ, audit.
-- **Điều 28(4)**: xử lý qua subprocessor và chuyển nghĩa vụ hợp đồng phù hợp.
-- **Điều 32**: an toàn xử lý theo rủi ro, gồm quá trình hoàn trả, xóa và giữ lại có giới hạn.
-- **Chương V**: nếu migration/chuyển dữ liệu tới nước thứ ba thuộc phạm vi quy định, cần đánh giá điều kiện chuyển tương ứng.
+- **Article 5:** purpose limitation, minimization, storage limitation, integrity/confidentiality, and accountability.
+- **Articles 6/9:** legal bases/conditions if processing continues or shifts.
+- **Articles 12–22:** subject rights requiring continued coordination during transition.
+- **Article 17:** right to erasure under specific conditions and exceptions; distinct from end-of-processing contract deletion.
+- **Article 28(3)(a), (e), (g), (h):** documented instructions, rights assistance, return/delete, and providing compliance/audit information.
+- **Article 28(4):** subprocessing and flowing down corresponding contractual obligations.
+- **Article 32:** risk-appropriate security across return, deletion, and restricted retention.
+- **Chapter V:** if migration/transfers to third countries fall in scope, evaluate corresponding transfer conditions.
 
-**Phân biệt hai căn cứ xóa:** xóa dữ liệu ở cuối hợp đồng processor theo Điều 28(3)(g) và đáp ứng yêu cầu xóa từ chủ thể theo Điều 17 là những nghĩa vụ có thể giao nhau nhưng **không thay thế nhau**.
+**Distinguish two deletion grounds:** deleting at processor contract end under Article 28(3)(g) and fulfilling an individual erasure request under Article 17 can overlap yet **do not replace each other**.
 
-### 4.3. Hướng dẫn cơ quan bảo vệ dữ liệu
+### 4.3. Data Protection Authority Guidance
 
-**EDPB Guidelines 07/2020 on the concepts of controller and processor** giải thích rằng controller nên xác định lựa chọn trả lại hay xóa trong hợp đồng hoặc chỉ dẫn có ghi nhận; điều khoản nên cho phép thay đổi lựa chọn trước thời điểm kết thúc theo quy trình; nếu xóa, phải thực hiện an toàn và xác nhận trong khoảng thời gian/phương thức đã thỏa thuận. Bản sao còn tồn tại cần được xem xét theo quy định và ngoại lệ lưu giữ bắt buộc. Đó là cơ sở tốt để thiết kế **exit clause có thể kiểm chứng**, không chỉ một dòng “vendor shall delete data on termination”.
+**EDPB Guidelines 07/2020 on the concepts of controller and processor** explain that the controller should specify the choice between return or deletion in the contract or documented instructions; terms should allow changing that choice pre-termination via defined process; upon deletion, it must happen securely and be confirmed within an agreed timeframe and manner. Remaining copies must respect statutory retention exceptions. This provides a solid blueprint for **verifiable exit clauses**, far beyond a single line saying “vendor shall delete data on termination.”
 
-## 5. Những nguyên nhân kích hoạt offboarding
+## 5. Triggers for Offboarding
 
-Không chỉ hợp đồng hết hạn mới cần kết thúc xử lý. Một số trigger:
+Offboarding is not triggered solely by contract expiration. Triggers include:
 
-1. Hợp đồng hết kỳ hoặc không gia hạn.
-2. Một bên chấm dứt trước hạn theo điều khoản.
-3. Thay đổi hoặc đóng một mục đích xử lý.
-4. Hủy một tính năng, chuyển khỏi vendor do chi phí/chất lượng.
-5. Phát hiện vendor không đáp ứng an ninh hoặc quyền riêng tư.
-6. Vendor ngừng kinh doanh, sáp nhập hoặc thay chủ sở hữu.
-7. Đổi provider cloud, AI API, email, CRM, LMS hoặc nhà khảo thí.
-8. Người dùng rút một lựa chọn, hết mục đích của một dataset cụ thể.
-9. Chủ thể hoặc cơ quan có thẩm quyền đưa ra yêu cầu/quyết định liên quan.
-10. Một subprocessor bị thay thế dù processor chính vẫn hoạt động.
-11. Một tenant/trường kết thúc sử dụng trong khi tenant khác tiếp tục.
-12. Một hợp đồng vẫn tồn tại nhưng một hạng mục xử lý cần dừng riêng.
-13. Có sự cố khiến buộc phải ngừng dùng connector hoặc thu hồi quyền.
-14. Một đội ngừng dự án thử nghiệm AI nhưng model/vendor giữ dữ liệu đã gửi.
+1. Contract expiration or non-renewal.
+2. Early termination per contract terms.
+3. Changing or closing a processing purpose.
+4. Retiring a feature or leaving a vendor over cost/quality.
+5. Discovering vendor security or privacy non-compliance.
+6. Vendor insolvency, merger, or ownership change.
+7. Switching cloud, AI API, email, CRM, LMS, or testing providers.
+8. User withdrawing a choice or a dataset's purpose ending.
+9. Request or order from a data subject or competent authority.
+10. Replacing a subprocessor while the primary processor remains.
+11. One tenant/school leaving while other tenants continue.
+12. Contract stays active yet one processing workstream must halt.
+13. Incident forcing connector shutdown or credential revocation.
+14. Team ending an AI pilot while the model/vendor retains sent data.
 
-**Một trigger có thể chỉ ảnh hưởng một purpose/tenant/dataset**, không phải toàn bộ khách hàng hoặc cơ sở dữ liệu. Không xóa nhầm dữ liệu thuộc tổ chức khác khi chỉ một trường ngừng hợp tác.
+**A trigger may affect only one purpose, tenant, or dataset**, not every customer or database. Never accidentally delete other organizations' data when only one school exits.
 
-## 6. Toàn bộ vòng đời: bắt đầu thiết kế exit từ ngày ký hợp đồng
+## 6. Full Lifecycle: Design Exit from Contract Signing Day
 
 ```mermaid
 flowchart LR
-    A["Đánh giá vendor và mục đích"] --> B["Hợp đồng/DPA + exit clause"]
-    B --> C["Go-live và cập nhật inventory"]
-    C --> D["Vận hành + quyền chủ thể"]
-    D --> E["Thông báo kết thúc/đổi mục đích"]
-    E --> F["Chọn trả/xóa/giữ có giới hạn"]
-    F --> G["Ngừng luồng mới + khóa scope"]
-    G --> H["Export và kiểm tra toàn vẹn"]
-    H --> I["Import/cutover ở đích phù hợp"]
-    I --> J["Xóa/giới hạn bản cũ, cả subprocessor"]
-    J --> K["Đối soát bằng chứng và ngoại lệ"]
-    K --> L["Đóng truy cập, theo dõi retention bắt buộc"]
+    A["Assess vendor and purpose"] --> B["Contract/DPA + exit clause"]
+    B --> C["Go-live and update inventory"]
+    C --> D["Operations + subject rights"]
+    D --> E["Termination / purpose-change notice"]
+    E --> F["Choose return / delete / bounded retain"]
+    F --> G["Halt new flows + lock scope"]
+    G --> H["Export and verify integrity"]
+    H --> I["Import/cutover at valid target"]
+    I --> J["Delete/restrict old copies, incl. subprocessors"]
+    J --> K["Reconcile evidence and exceptions"]
+    K --> L["Close access; track statutory retention"]
 ```
 
-**Lỗi thường gặp:** đến ngày hết hợp đồng mới hỏi vendor có chức năng export không; tài khoản đã bị khóa nên không lấy được điểm, lịch sử consent hoặc log cần thiết. Quy trình thoát phụ thuộc nhiều vào **điều khoản/kiến trúc được thiết kế từ đầu**.
+**Common mistake:** waiting until expiration day to ask whether the vendor supports exports; accounts lock out, losing grades, consent histories, or needed logs. Clean exits depend heavily on **clauses and architecture designed upfront**.
 
-### 6.1. Phân biệt mốc
+### 6.1. Distinguish Milestones
 
-- **Notice date:** thông báo ý định kết thúc.
-- **Freeze date:** ngừng phạm vi gửi dữ liệu mới hoặc khóa thay đổi ngoài kế hoạch.
-- **Export window:** có quyền lấy dữ liệu theo scope và định dạng.
-- **Validation window:** đối chiếu dataset và xác minh có thể khôi phục.
-- **Cutover date:** hệ thống mới được chuyển sang nguồn/đích chính.
-- **Deletion/return deadline:** kết thúc xử lý bản cũ theo thỏa thuận và luật.
-- **Evidence closure:** đã có xác minh, ngoại lệ và owner.
-- **Legal retention expiry:** những phần được giữ theo nghĩa vụ riêng hết điều kiện và được xử lý tiếp.
+- **Notice date:** formal intent to terminate.
+- **Freeze date:** halt new data scope or unscheduled changes.
+- **Export window:** right to pull data in defined scope and format.
+- **Validation window:** reconcile datasets and verify recoverability.
+- **Cutover date:** new system becomes primary source/target.
+- **Deletion/return deadline:** old-copy handling complete per agreement and law.
+- **Evidence closure:** verifications, exceptions, and owners recorded.
+- **Legal retention expiry:** separately retained items expire and undergo final disposal.
 
-Các mốc phải có **owner, điều kiện thay đổi và SLA có nguồn**, không tự gán một hạn pháp luật cố định cho mọi nhà cung cấp.
+Milestones need **owners, amendment rules, and sourced SLAs**, avoiding inventing one statutory deadline for all vendors.
 
-## 7. Data inventory trước khi yêu cầu “trả tất cả”
+## 7. Data Inventory Before Demanding “Return Everything”
 
-Một danh sách bảng không đủ. Phải biết dữ liệu phát sinh ở mọi đích và dạng dẫn xuất.
+A list of DB tables is insufficient. Know every destination and derived form where data live.
 
-| Nhóm dữ liệu | Ví dụ | Đích có thể còn | Cách xử lý cần đánh giá |
+| Data Category | Examples | Possible Residual Targets | Handling to Evaluate |
 | --- | --- | --- | --- |
-| Hồ sơ người học | ID, tên, email, lớp | CRM, identity DB, SaaS profile | Trả đúng trường, xóa bản sao khi cần |
-| Điểm và chứng chỉ | Điểm, mã chứng nhận, sửa điểm | LMS, exports, data lake | Provenance, version, tính chính xác |
-| Consent/preferences | Mục đích, status, timestamp | Preference service, email vendor | Giữ bằng chứng cần thiết, đồng bộ trạng thái |
-| Ticket hỗ trợ | Nội dung tự do, attachment | Helpdesk SaaS, search index | Có thể chứa dữ liệu nhiều người/nhạy cảm |
-| Giao dịch và chứng từ | Thanh toán, hóa đơn | Payment partner, finance | Nghĩa vụ lưu giữ riêng theo luật |
-| Dữ liệu nhạy cảm/trẻ em | Ghi chú sức khỏe hoặc thông tin tuổi | Support, file storage | Giới hạn người nhận và bảo vệ bổ sung |
-| Analytics raw/aggregate | Event, tiến độ, phân khúc | Warehouse/BI, caches | Xem linkability, purpose, retention |
-| AI features/embeddings | Vectors, scores, training examples | Feature store, model logs | Rà dataflow, deletion/retirement theo khả năng |
-| Logs/metrics | IP, email trong lỗi, payload | APM, SIEM, vendor observability | Redaction/TTL và lawful exceptions |
-| Bản sao tạm | CSV, ZIP, staging, DLQ | Object buckets, notebook, queue | TTL, rights, kiểm soát quyền |
-| Backup/snapshot | Recovery copy và archive | Khu vực cloud, secondary region | Backup lifecycle + restore controls |
-| Subprocessor data | Email dispatch, CDN, hosting | Chuỗi vendor phía dưới | Flow-down và xác nhận theo mức có thể |
-| Derived output | Báo cáo dự báo, hồ sơ tính toán | Product/marketing/AI | Có thể vẫn là dữ liệu cá nhân |
-| Audit/contract evidence | Job IDs, approvals, hash, biên bản | Compliance systems | Minimization và hạn lưu riêng |
+| Learner profiles | IDs, names, emails, classes | CRM, identity DB, SaaS profiles | Return exact fields; delete copies as required |
+| Grades & certificates | Scores, cert IDs, grade edits | LMS, exports, data lakes | Provenance, versions, accuracy |
+| Consent/preferences | Purposes, statuses, timestamps | Preference services, email vendors | Keep needed proof; sync states |
+| Support tickets | Free text, attachments | Helpdesk SaaS, search indexes | May hold multi-person/sensitive data |
+| Transactions & records | Payments, invoices | Payment partners, finance | Separate statutory retention obligations |
+| Sensitive/children's data | Health notes or age info | Support, file storage | Restrict recipients and apply extra safeguards |
+| Analytics raw/aggregate | Events, progress, segments | Warehouse/BI, caches | Check linkability, purpose, retention |
+| AI features/embeddings | Vectors, scores, training samples | Feature stores, model logs | Check dataflows, deletion/retirement feasibility |
+| Logs/metrics | IPs, emails in errors, payloads | APM, SIEM, vendor observability | Redaction/TTL and lawful exceptions |
+| Temporary copies | CSVs, ZIPs, staging, DLQs | Object buckets, notebooks, queues | TTLs, rights, access controls |
+| Backups/snapshots | Recovery copies and archives | Cloud regions, secondary regions | Backup lifecycle + restore controls |
+| Subprocessor data | Email dispatch, CDN, hosting | Downstream vendor chains | Flow-down and proportionate confirmation |
+| Derived outputs | Predictive reports, computed profiles | Product/marketing/AI | May still be personal data |
+| Audit/contract evidence | Job IDs, approvals, hashes, records | Compliance systems | Minimization and separate retention |
 
-### 7.1. Data map phải chứa cả đường về
+### 7.1. Data Maps Must Show the Return Path Too
 
 ```mermaid
 flowchart TD
-    C["Bên kiểm soát / tổ chức sử dụng"] --> P["Processor chính: CRM/LMS"]
+    C["Controller / customer organization"] --> P["Primary processor: CRM/LMS"]
     P --> DB[("SaaS operational DB")]
-    P --> LOG[("Log, queue, cache")]
-    P --> BAK[("Backup / snapshot")]
-    P --> S1["Subprocessor email"]
-    P --> S2["Subprocessor cloud"]
-    P --> S3["Vendor analytics/AI nếu đã tham gia"]
+    P --> LOG[("Logs, queues, caches")]
+    P --> BAK[("Backups / snapshots")]
+    P --> S1["Email subprocessor"]
+    P --> S2["Cloud subprocessor"]
+    P --> S3["Analytics/AI vendor if involved"]
     DB --> EX["Secure scoped export"]
     LOG --> LIFE["Retention/rights controls"]
     BAK --> LIFE
@@ -194,142 +194,142 @@ flowchart TD
     ACK --> REC
 ```
 
-Nếu vendor không biết subprocessor đã dùng hoặc không biết khu vực backup, đó là **lỗ hổng inventory/contract** cần giải quyết, không thể đánh dấu “deleted in all locations” bằng sự khẳng định không có bằng chứng.
+If a vendor doesn't know which subprocessors or backup regions it uses, that is an **inventory/contract gap** to resolve—never mark “deleted in all locations” on unsupported assertions.
 
-## 8. RACI: ai quyết định, ai thực thi, ai xác nhận?
+## 8. RACI: Who Decides, Who Executes, Who Confirms?
 
-| Công việc | Người chịu trách nhiệm điều phối | Người hỗ trợ thực hiện | Bằng chứng cần |
+| Task | Coordinating Lead | Execution Support | Required Evidence |
 | --- | --- | --- | --- |
-| Quyết định chấm dứt | Business/vendor owner | Procurement, legal | Termination notice |
-| Phân loại mục đích/vai trò | Privacy/legal + data owner | Vendor owner | Role/purpose assessment |
-| Chọn hoàn trả hoặc xóa | Bên có thẩm quyền theo hợp đồng/luật | Legal, data owner | Documented instruction |
-| Lập inventory/copy map | Data owner + engineering | Vendor, subprocessor | Datasets, locations |
+| Termination decision | Business/vendor owner | Procurement, legal | Termination notice |
+| Purpose/role classification | Privacy/legal + data owner | Vendor owner | Role/purpose assessment |
+| Choose return or deletion | Authorized party per contract/law | Legal, data owner | Documented instruction |
+| Build inventory/copy map | Data owner + engineering | Vendor, subprocessors | Datasets, locations |
 | Freeze/revoke | Security/IAM | Integration owner, vendor | Token/access closure |
 | Export & manifest | Data engineering/vendor | Security | Inventory, schema, digest |
-| Import/đối soát | New platform owner | Data quality, business users | Reconciliation/UAT |
-| Xử lý DSAR đang mở | Privacy/DSAR | Vendor, support | Case mapping/ack |
-| Xóa bản cũ | Vendor/lifecycle owner theo vai trò | Subprocessors | Scope-specific completion |
-| Ngoại lệ giữ lại | Legal/records/privacy | Vendor, data owner | Specific ground, access, expiry |
-| Xác nhận đóng việc | Exit accountable owner | Privacy/security/QA | Evidence bundle and exceptions |
+| Import/reconciliation | New platform owner | Data quality, business users | Reconciliation/UAT |
+| Handle open DSARs | Privacy/DSAR | Vendor, support | Case mapping/ack |
+| Delete old copies | Vendor/lifecycle owner per role | Subprocessors | Scope-specific completion |
+| Retention exceptions | Legal/records/privacy | Vendor, data owner | Specific ground, access, expiry |
+| Confirm closure | Exit accountable owner | Privacy/security/QA | Evidence bundle and exceptions |
 
-**RACI là công cụ quản trị, không tự quyết định nghĩa vụ pháp lý.** Không để người có quyền chạy lệnh xóa tự thay người xác định ngoại lệ lưu trữ khi phân tách nhiệm vụ cần thiết.
+**RACI is a governance tool, not a determinant of statutory duties.** Separate the person executing deletion commands from the person approving retention exceptions where segregation of duties is needed.
 
-## 9. Ma trận quyết định: trả lại, xóa hay giữ lại có giới hạn
+## 9. Decision Matrix: Return, Delete, or Retain Under Restriction
 
-Một bộ dữ liệu có thể cần kết hợp hành động:
+One dataset may require combined actions:
 
-| Phạm vi | Quyết định ví dụ | Lý do cần kiểm tra |
+| Scope | Example Decision | Verification Rationale |
 | --- | --- | --- |
-| Hồ sơ học viên dùng cho khóa hiện tại | **Trả lại** để chuyển nền tảng, sau đó xử lý bản vendor | Continuity, quyền nhận và mục đích |
-| Liên hệ phục vụ email của vendor cũ | **Ngừng dùng + xóa** ở processor sau khi xử lý nhiệm vụ còn mở | Không còn mục đích cung cấp dịch vụ |
-| Chứng từ phải lưu theo luật áp dụng | **Giữ phần bắt buộc** với quyền hạn chế | Điều khoản/phạm vi/thời hạn cụ thể |
-| Dữ liệu dự báo tiếp thị không còn mục đích | **Ngừng và xử lý xóa/hạn chế** theo điều kiện | Không mặc định giữ vì “nghiên cứu” |
-| Bản sao quyền chủ thể đã xuất | **Trả đúng người nhận đã xác minh**, file tạm có hạn | DSAR và bảo vệ người thứ ba |
-| Log phục vụ sự cố chưa kết thúc | **Giữ giới hạn nếu có căn cứ**, không sử dụng cho quảng cáo | Điều tra/bảo mật, expiry |
-| Backup vendor | **Xử lý theo cơ chế backup hợp lệ**, ngăn restore hồi sinh xử lý sai | Khả năng xóa vật lý và retention |
-| Tập đã ẩn danh thực sự sau đánh giá | Có thể áp chế độ khác phù hợp luật | Đã kiểm tra khả năng nhận diện chưa? |
-| Dữ liệu thuộc controller độc lập | **Không tự áp lệnh processor**; đánh giá nghĩa vụ riêng | Mỗi bên có căn cứ và trách nhiệm |
+| Learner profiles for active courses | **Return** for platform migration, then handle vendor copies | Continuity, receiving authority, purpose |
+| Old email vendor contacts | **Stop using + delete** at processor once open tasks clear | Service purpose ended |
+| Records mandated by applicable law | **Keep strictly required subset** under restricted access | Specific clause/scope/duration |
+| Marketing prediction data lacking purpose | **Halt and delete/restrict** per conditions | Never retain citing “research” blindly |
+| Exported subject-rights copies | **Deliver to verified recipient**; temp files expire | DSAR and third-party protection |
+| Logs for open incident | **Retain bounded subset if justified**; block ad use | Investigation/security, expiry |
+| Vendor backups | **Handle per valid backup policy**; block restore resurrection | Physical deletion limits and retention |
+| Genuinely anonymized dataset post-review | Apply regimes appropriate to law | Verify re-identification resistance first |
+| Independent controller data | **Never force processor commands**; assess separate duties | Each side has its own bases and accountability |
 
-### 9.1. Lựa chọn của controller phải rõ ràng
+### 9.1. Controller Choice Must Be Explicit
 
-Nếu GDPR Điều 28(3)(g) áp dụng cho quan hệ processor, controller lựa chọn **xóa hoặc trả lại dữ liệu cá nhân**, và processor phải xử lý các bản sao còn tồn tại theo yêu cầu đó, ngoại trừ nghĩa vụ lưu theo luật EU hoặc quốc gia thành viên. Trong thực tế, khi chọn hoàn trả, cần yêu cầu **xóa bản sao tại processor sau trả** theo thỏa thuận/quy định, trừ ngoại lệ hợp lệ. Chỉ một email “data exported” không tự hoàn tất trách nhiệm.
+Where GDPR Article 28(3)(g) governs a processor relationship, the controller chooses **deletion or return of personal data**, and the processor handles existing copies accordingly unless EU or Member State law mandates retention. Practically, when choosing return, instruct **post-return copy deletion at the processor** per agreement/law, barring valid exceptions. A “data exported” email alone does not finish accountability.
 
-### 9.2. Không thể quyết định bằng tên thư mục
+### 9.2. Never Decide by Folder Name
 
-Một bucket `archive_2025` có thể chứa học viên ba tenant, consent và attachment. Không được xóa toàn bucket khi chỉ trường X ngừng dịch vụ; cũng không được coi toàn bucket phải giữ chỉ vì một hồ sơ có legal hold. Cần phân vùng và kiểm tra **theo record/tenant/purpose/retention class**.
+An `archive_2025` bucket may hold learners from three tenants, consent records, and attachments. Never wipe the whole bucket when only School X leaves, nor preserve the whole bucket because one file sits under a legal hold. Partition and inspect **by record/tenant/purpose/retention class**.
 
-## 10. Ngoại lệ lưu giữ: giới hạn thật, không phải “để phòng khi cần”
+## 10. Retention Exceptions: Real Boundaries, Not “Just in Case”
 
-Đôi lúc cần giữ một phần dữ liệu sau chấm dứt để đáp ứng nghĩa vụ pháp luật hoặc yêu cầu có căn cứ khác. Với GDPR Điều 28(3)(g), ngoại lệ được nêu là khi **luật Liên minh hoặc quốc gia thành viên yêu cầu lưu trữ**; không nên biến mong muốn thương mại “hữu ích sau này” thành ngoại lệ của điều khoản này. Với các quan hệ pháp luật khác, phải đối chiếu luật và hợp đồng thực tế.
+Sometimes portions of data must stay post-termination for statutory obligations or other valid grounds. Under GDPR Article 28(3)(g), the stated exception is when **Union or Member State law requires storage**; commercial wishes like “useful later” never qualify as an exception there. In other legal regimes, check actual statutes and contracts.
 
-**Hồ sơ ngoại lệ** nên ghi:
+An **exception record** should state:
 
-- Loại dữ liệu/bản ghi cụ thể, không “all customer data” mơ hồ;
-- Chủ thể/người chịu trách nhiệm, đơn vị pháp lý và tenant;
-- Căn cứ quy định hoặc nghĩa vụ, tham chiếu pháp lý đã được kiểm tra;
-- Mục đích giới hạn của bản giữ lại;
-- Hạn lưu hoặc tiêu chí kết thúc;
-- Nơi lưu, người được truy cập và khả năng sử dụng;
-- Hạn chế sao chép, onward transfer và hiển thị;
-- Cách xử lý quyền chủ thể khi còn nghĩa vụ lưu;
-- Lịch rà soát, phương thức xử lý khi ngoại lệ hết hiệu lực;
-- Bằng chứng đã cô lập khỏi luồng sử dụng thương mại thông thường.
+- Specific data categories/records, never vague “all customer data”;
+- Affected subjects, accountable owners, legal entity, and tenant;
+- Statutory or obligation basis, with verified legal citations;
+- Bounded purpose of the retained copy;
+- Retention deadline or termination criteria;
+- Storage location, authorized viewers, and permitted operations;
+- Bans on copying, onward transfers, and general visibility;
+- How subject rights are handled during mandatory retention;
+- Review schedule and disposal method once the exception expires;
+- Evidence of isolation from routine commercial pipelines.
 
-### 10.1. “Không thể xóa backup ngay” không tự là ngoại lệ pháp lý
+### 10.1. “Cannot Delete Backups Instantly” Is Not a Legal Exception by Itself
 
-Một kiến trúc backup có thể khiến xóa chọn lọc ngay từng file khó thực hiện; đây là **hạn chế kỹ thuật phải có phương án quản lý**, không tự tạo quyền tiếp tục sử dụng bản backup. Cần thiết kế thời hạn rotation phù hợp, biện pháp cô lập, ngăn phục hồi trái phép, và thực hiện lại quyết định quyền/lifecycle sau restore trước khi phục vụ dữ liệu.
+Backup architectures may make instant per-file deletion impractical; that is a **technical constraint requiring governance**, not automatic permission to keep using backup data. Enforce appropriate rotation periods, isolation, unauthorized-restore prevention, and post-restore rights/lifecycle re-application before serving data.
 
-## 11. Điều khoản exit trong hợp đồng/DPA cần viết ngay từ đầu
+## 11. Exit Clauses in Contracts/DPAs Must Be Drafted Upfront
 
-Một điều khoản “Xóa dữ liệu khi kết thúc” quá chung. Thỏa thuận cần đủ để vận hành và kiểm tra.
+A clause saying “Delete data on termination” is too vague. Agreements must support operations and verification.
 
-| Nội dung | Điều khoản/tiêu chí cần xác định | Bằng chứng |
+| Item | Clause/Criteria to Define | Evidence |
 | --- | --- | --- |
-| Kích hoạt | Termination, expiry, purpose closure, vendor change | Notice/case ID |
-| Vai trò | Processor, controller khác, subprocessor | Role/dataflow appendix |
-| Quyền lựa chọn | Ai yêu cầu trả/xóa và cách đổi lựa chọn | Signed documented instruction |
-| Phạm vi | Loại dữ liệu, chủ thể, tenant, hệ thống, bản sao | Data inventory/version |
-| Định dạng hoàn trả | JSON/CSV/Parquet, schema, attachments, metadata | Data contract và mẫu export |
-| Chuyển tiếp | Kênh, mã hóa, xác thực, điểm nhận, ACK | Transfer manifest |
-| Tính đầy đủ | Row count, referential integrity, date/version | Reconciliation/UAT |
-| Đóng băng | Cửa sổ ngừng ghi hoặc delta sync | Cutover plan |
-| Backup/log | Retention, hạn chế, restore, deletion methods | Backup plan, residual register |
-| Subprocessor | Flow-down, contact và xác nhận | Offboarding attestations |
-| Bảo mật | IAM revoke, key rotation, zero trust access | Access revocation evidence |
-| DSAR | Hỗ trợ yêu cầu quyền còn mở | Case ledger, handoff |
-| Sự cố | Thông báo, hợp tác điều tra và xử lý sau hết hợp đồng | Contact + incident process |
-| Xóa/chứng nhận | Phương thức, scope, thời hạn, người ký, audit | Deletion evidence |
-| Kiểm tra | Quyền audit hoặc xác nhận phù hợp hợp đồng/luật | Audit records |
-| Ngoại lệ | Trường hợp phải lưu theo luật, cách cô lập và hết hạn | Legal retention schedule |
-| Chi phí | Phí export, hỗ trợ migration, quyền truy cập cuối kỳ | Thỏa thuận rõ, không cản quyền bất hợp lý |
-| Tranh chấp/không hợp tác | Escalation và continuity fallback | Governance/exit playbook |
+| Triggers | Termination, expiry, purpose closure, vendor switch | Notice/case ID |
+| Roles | Processor, other controllers, subprocessors | Role/dataflow appendix |
+| Right to choose | Who chooses return/delete and how to update choice | Signed documented instruction |
+| Scope | Data types, subjects, tenants, systems, copies | Data inventory/version |
+| Return format | JSON/CSV/Parquet, schemas, attachments, metadata | Data contract and sample export |
+| Secure transfer | Channel, encryption, auth, destination, ACK | Transfer manifest |
+| Completeness | Row counts, referential integrity, dates/versions | Reconciliation/UAT |
+| Freeze | Write-freeze window or delta sync | Cutover plan |
+| Backups/logs | Retention, restrictions, restores, deletion methods | Backup plan, residual register |
+| Subprocessors | Flow-down, contacts, and confirmations | Offboarding attestations |
+| Security | IAM revocation, key rotation, zero-trust access | Access revocation evidence |
+| DSARs | Assistance for open rights requests | Case ledger, handoff |
+| Incidents | Notice, investigation help, post-termination handling | Contacts + incident process |
+| Deletion/certification | Methods, scope, deadlines, signers, audits | Deletion evidence |
+| Verification | Audit rights or confirmations per contract/law | Audit records |
+| Exceptions | Statutory retention cases, isolation, expiry | Legal retention schedule |
+| Costs | Export fees, migration help, final access window | Clear terms avoiding unreasonable obstruction |
+| Disputes/non-cooperation | Escalation and continuity fallbacks | Governance/exit playbook |
 
-**Không nên khóa dữ liệu trong định dạng độc quyền mà chỉ vendor đọc được** nếu có cách bảo đảm chuyển đổi hợp lệ, khả thi và giảm rủi ro. Ngay từ procurement, cần chứng minh có thể xuất mẫu, kiểm tra tính đầy đủ và kiểm thử nhập lại.
+**Avoid locking data into proprietary vendor-only formats** wherever feasible, portable, risk-reducing options exist. During procurement, prove sample exports work, check completeness, and test re-import.
 
-## 12. Kế hoạch thoát (Exit Plan) và mốc thực hiện
+## 12. Exit Plan and Execution Milestones
 
-Ví dụ timeline **minh họa nội bộ**, không phải thời hạn luật:
+Illustrative **internal timeline** (not statutory deadlines):
 
-| Giai đoạn | Đầu ra | Điều kiện trước khi chuyển |
+| Phase | Deliverable | Gate Before Advancing |
 | --- | --- | --- |
-| T−60 ngày | Thông báo, owner, scope, data map, contract review | Vai trò và quyền quyết định rõ |
-| T−45 ngày | Thử export trên dữ liệu giả hoặc subset hợp lệ | Schema/manifest/import kiểm tra được |
-| T−30 ngày | Kế hoạch cutover, subprocessor và retention | Dữ liệu ở mọi đích có owner |
-| T−14 ngày | Đồng bộ dữ liệu, chứng cứ cập nhật quyền | Delta sync và DSAR mapping rõ |
-| T−7 ngày | Freeze thay đổi không thiết yếu, giảm tích hợp | Không mất cập nhật quan trọng |
-| T0 | Chuyển luồng dịch vụ, xác nhận người nhận | Không gián đoạn nghiệp vụ trái yêu cầu |
-| T+7 ngày | Reconcile, xử lý phần thiếu, hạn chế luồng cũ | Không cấp quyền mới trên vendor cũ |
-| T+30 ngày | Xử lý xóa/giới hạn theo hợp đồng và luật | Evidence đầy đủ/ngoại lệ ghi rõ |
-| Sau T | Theo dõi ngoại lệ backup/legal retention tới hạn | Không tuyên bố closed trước khi phù hợp |
+| T−60 days | Notice, owners, scope, data map, contract review | Roles and decision authority clear |
+| T−45 days | Test export on synthetic data or valid subset | Schema/manifest/import verifiable |
+| T−30 days | Cutover, subprocessor, and retention plans | Every destination has an owner |
+| T−14 days | Data sync, rights-update evidence | Delta sync and DSAR mapping clear |
+| T−7 days | Freeze non-essential edits; narrow integrations | No critical updates lost |
+| T0 | Switch service flows; confirm recipients | Business continuity preserved |
+| T+7 days | Reconcile gaps; restrict legacy paths | No new permissions issued at old vendor |
+| T+30 days | Execute deletion/restriction per contract and law | Evidence complete / exceptions logged |
+| Post-T | Track backup/legal retention exceptions to expiry | Never close prematurely |
 
-Các mốc cần thay theo khả năng hệ thống, hợp đồng, luật, quy mô và rủi ro. **Đừng đợi hết hợp đồng mới bắt đầu export**, nhưng cũng không tạo bản sao sớm hơn nhu cầu chỉ để “phòng ngừa”, làm tăng bề mặt dữ liệu.
+Adjust milestones to system scale, contracts, law, and risk. **Never wait until contract expiry to start exporting**, yet avoid creating premature backup copies earlier than needed, which widens data exposure.
 
-## 13. Hợp đồng dữ liệu hoàn trả: schema và metadata phải đủ dùng
+## 13. Return Data Contracts: Schemas and Metadata Must Be Usable
 
-Khi vendor hoàn trả điểm, consent và ticket, một file CSV duy nhất có thể làm mất **quan hệ, phiên bản, lịch sử và ngữ nghĩa**.
+When returning grades, consent records, and tickets, a single flat CSV can strip **relationships, versions, histories, and semantics**.
 
-Một export contract nên định nghĩa:
+An export contract should specify:
 
-1. **Dữ liệu nào**: danh sách dataset, table/object, nhóm chủ thể và data class.
-2. **Định danh**: tenant, source ID, user ID theo scope, mapping và quy tắc trùng/merge.
-3. **Nguồn có thẩm quyền**: record này do ai tạo/sửa, phiên bản nào.
-4. **Schema**: kiểu, trường bắt buộc, enum, encoding và timezone.
-5. **Quan hệ**: học viên ↔ khóa ↔ bài nộp ↔ điểm ↔ chứng chỉ.
-6. **Lịch sử**: thay đổi điểm, consent, trạng thái quyền khi cần cho mục đích hợp lệ.
-7. **Attachment**: tên an toàn, MIME thực, checksum, association, kích thước.
-8. **Data minimization**: không thêm trường không thuộc dữ liệu cần hoàn trả.
-9. **Batch/delta**: full snapshot, thay đổi sau snapshot, watermark và idempotency.
-10. **Quyền/vòng đời**: restriction, deletion marker và retention metadata thích hợp.
-11. **Đối tượng nhận**: bên có thẩm quyền và endpoint/khóa.
-12. **Hạn hoàn trả**: mốc/cách đối soát, hạn xóa file tạm và access.
-13. **Lỗi/exception**: missing rows, orphan files, null values, duplicated IDs.
-14. **Chứng thực**: manifest, chữ ký/hash, nguồn và thời gian export.
+1. **Which data:** datasets, tables/objects, subject groups, data classes.
+2. **Identifiers:** tenant, source ID, scoped user ID, mappings, dedup/merge rules.
+3. **Authoritative provenance:** who created/edited records and which version.
+4. **Schemas:** types, required fields, enums, encodings, timezones.
+5. **Relationships:** learner ↔ course ↔ submission ↔ grade ↔ certificate.
+6. **Histories:** grade changes, consent states, rights logs needed for valid purposes.
+7. **Attachments:** safe filenames, true MIME types, checksums, associations, sizes.
+8. **Data minimization:** exclude fields outside required return scope.
+9. **Batch/delta:** full snapshot, post-snapshot deltas, watermarks, idempotency.
+10. **Rights/lifecycle:** restrictions, deletion markers, relevant retention metadata.
+11. **Recipient:** authorized party and endpoint/keys.
+12. **Return deadlines:** reconciliation checkpoints, temp-file and access expiry.
+13. **Errors/exceptions:** missing rows, orphan files, nulls, duplicate IDs.
+14. **Attestation:** manifest, signature/hashes, source, and export timestamps.
 
-### 13.1. Không xuất thêm dữ liệu khác để “chứng minh đầy đủ”
+### 13.1. Never Export Extra Data Just to “Prove Completeness”
 
-Nếu bên nhận chỉ cần **kết quả học vụ đang hợp lệ**, không tự xuất toàn bộ `healthNote`, ghi chú support, API token hoặc hàng triệu sự kiện debug. Đầy đủ phải đo so với **scope đúng**, không phải copy mọi bytes trong SaaS.
+If the recipient needs only **valid academic records**, do not export `healthNote`, support notes, API tokens, or millions of debug events. Completeness is measured against the **right scope**, not copying every byte in the SaaS.
 
-## 14. Mô hình dữ liệu cho một gói hoàn trả
+## 14. Data Model for a Return Package
 
 ```yaml
 returnPackageId: VENDOR-EXIT-DEMO-2026-001
@@ -384,430 +384,430 @@ governance:
   exceptionRegisterRef: EXIT-EXCEPTIONS
 ```
 
-**Chỉ là mẫu học tập.** Một YAML có `decision: return_then_delete_existing_copies` không tự xác minh việc controller đã chỉ dẫn hoặc bên nhận có thẩm quyền; thông tin này phải được xác thực từ quy trình quản trị. Trong production, không lưu chứng cứ/khóa bí mật dưới dạng plaintext trong một file cấu hình dễ chia sẻ.
+**Educational template only.** A YAML entry `decision: return_then_delete_existing_copies` does not prove controller authorization or recipient authority; verify those from governance workflows. Never store live evidence/secrets as plaintext inside easily shared config files in production.
 
-## 15. Chọn định dạng: đọc được, nhập được và không lộ thừa
+## 15. Choosing Formats: Readable, Importable, and Free of Excess Exposure
 
-| Dạng dữ liệu | Định dạng có thể cân nhắc | Rủi ro cần xử lý |
+| Data Kind | Formats to Consider | Risks to Mitigate |
 | --- | --- | --- |
-| Hồ sơ cơ bản | JSON Lines hoặc CSV schema rõ | Encoding, field thừa, formula injection |
-| Quan hệ nhiều bảng | CSV/JSONL + manifest + keys | Orphan rows, mapping, thiếu phiên bản |
-| File bài nộp | Object export + metadata có cấu trúc | Tệp nhiều người, malware, MIME, đường dẫn |
-| Dữ liệu phân tích | Parquet/Avro theo scope | Row groups, metadata, liên kết định danh |
-| Consent và lịch sử thay đổi | Event/JSON với version và purpose | Ngữ nghĩa rút/chỉnh, thứ tự, bằng chứng |
-| Chứng chỉ đã ký | PDF/bản chứng thực phù hợp | Chữ ký, attachment, redaction và metadata |
-| Dữ liệu hành chính | Record chuẩn có version và nguồn | Sai đơn vị, timezone, ngày, enum |
-| Bảng số lượng/đối soát | Manifest có count/hash, không chứa PII | Hash của dữ liệu nhỏ có thể suy luận |
+| Basic profiles | JSON Lines or strictly schema'd CSV | Encoding, excess columns, CSV formula injection |
+| Multi-table relations | CSV/JSONL + manifest + keys | Orphan rows, mappings, missing versions |
+| Submission files | Object exports + structured metadata | Multi-person files, malware, MIME spoofing, path traversal |
+| Analytics data | Scoped Parquet/Avro | Row groups, metadata, identity linking |
+| Consent & change history | Versioned events/JSON with purpose | Withdrawal/edit semantics, ordering, proof |
+| Signed certificates | PDF / verifiable credentials | Signatures, attachments, redaction, metadata |
+| Administrative records | Normalized records with version/source | Unit/timezone/date/enum mismatches |
+| Reconciliation counts | Manifest with counts/hashes, zero PII | Hashing small domains can allow guessing |
 
-**Không có định dạng “tự an toàn”.** JSON vẫn có thể chứa toàn bộ PII; Parquet không mặc định được mã hóa; CSV có nguy cơ công thức khi mở bằng spreadsheet; PDF có thể lộ metadata hoặc text sau lớp che. Cần **schema allowlist và kiểm tra bytes/file thực**.
+**No format is “inherently safe.”** JSON can hold full PII; Parquet is not encrypted by default; CSV risks formula execution in spreadsheets; PDFs can expose metadata or unredacted layers. Enforce **schema allowlists and live byte/file inspection**.
 
-### 15.1. Tính di động không đồng nghĩa quyền cung cấp vô hạn
+### 15.1. Portability Differs from Unlimited Return Rights
 
-Việc trả bản sao cho controller trong quan hệ xử lý và yêu cầu cung cấp dữ liệu cho chủ thể là **những quy trình khác nhau**. Không dùng một tệp export toàn tenant cho học viên chỉ vì học viên có quyền truy cập dữ liệu của mình; không đưa dữ liệu người khác vào bản sao cá nhân.
+Returning data to a controller under a processing agreement differs from fulfilling an individual's portability/access request. Never hand a whole-tenant export file to one learner merely because the learner has access rights; never leak other people's data inside personal copies.
 
-## 16. Truyền dữ liệu hoàn trả: bí mật, toàn vẹn, xác thực
+## 16. Transmitting Return Data: Confidentiality, Integrity, Authentication
 
-Một kênh có thể dùng **HTTPS/TLS, SFTP hoặc cổng tải riêng**, tùy năng lực bên nhận và rủi ro. Bảo đảm:
+Channels include **HTTPS/TLS, SFTP, or dedicated download portals**, depending on recipient capability and risk. Ensure:
 
-- Người nhận được xác minh từ **recipient registry**, không tự đổi endpoint qua một email chưa kiểm chứng.
-- Token/mTLS/SSH host key và hostname verification được áp dụng phù hợp.
-- Mã hóa và quản lý khóa phù hợp dữ liệu cá nhân/nhạy cảm và đường đi.
-- File tạm/private bucket có TTL, không đưa link vào log/chat công khai.
-- Manifest gắn batch, schema, source/destination và checksum/signature khi cần.
-- Có cơ chế xác minh **thực thể nhận** khác chỉ biết URL; signed URL đơn thuần có thể là bearer link.
-- Không giữ password file trong cùng email gửi file nếu không có bảo vệ độc lập.
-- Dữ liệu không được gửi nhầm tenant/recipient khi batch có nhiều tổ chức.
-- Không đưa email, danh tính hoặc token trong path/filename khi không cần.
-- Sender/receiver có quy trình lỗi/retry an toàn và idempotency.
+- Recipient verified via **recipient registry**—never swap endpoints from an unverified email.
+- Tokens/mTLS/SSH host keys and hostname checks properly enforced.
+- Encryption and key management calibrated to personal/sensitive data and transit paths.
+- Temp files/private buckets carry TTLs; never log links in public chats/logs.
+- Manifest binds batches, schemas, source/destination, and checksums/signatures where needed.
+- Verify **receiving entity** beyond bare URL knowledge; signed URLs alone act like bearer tokens.
+- Never put archive passwords in the same email as the file without separate protection.
+- Multi-org batches never misroute to the wrong tenant/recipient.
+- Omit emails, names, or tokens from paths/filenames when unneeded.
+- Sender/receiver enforce safe error/retry handling and idempotency.
 
-### 16.1. Phân biệt các mức xác nhận
+### 16.1. Distinguish Confirmation Levels
 
-| Trạng thái | Được chứng minh | Chưa chứng minh |
+| Status | What Is Proven | What Remains Unproven |
 | --- | --- | --- |
-| `transport_received` | Endpoint đã nhận bytes | Dữ liệu có đúng/đủ không |
-| `integrity_verified` | Bytes và manifest khớp theo mô hình tin cậy | Đủ mọi bản ghi hợp lệ chưa |
-| `schema_validated` | Cấu trúc, field, tenant được kiểm | Tất cả quan hệ/phiên bản đúng chưa |
-| `import_reconciled` | Đích phục hồi được dataset đúng phạm vi | Bản sao vendor đã xóa chưa |
-| `source_deletion_verified` | Phần nguồn thuộc scope đã xử lý theo bằng chứng | Bản sao subprocessor/backup đã xử lý chưa |
-| `offboarding_closed` | Tất cả điều kiện đóng việc đạt hoặc ngoại lệ được duyệt, có kế hoạch theo dõi | Không có nghĩa chứng minh tuyệt đối không một byte nào tồn tại trên thế giới |
+| `transport_received` | Endpoint received bytes | Whether data are accurate or complete |
+| `integrity_verified` | Bytes match manifest under trust model | Whether all valid records exist |
+| `schema_validated` | Structure, fields, tenant checked | Whether all relations/versions match |
+| `import_reconciled` | Destination recovered scoped dataset | Whether vendor deleted its copies |
+| `source_deletion_verified` | Scoped source handled per evidence | Whether subprocessors/backups cleared |
+| `offboarding_closed` | All closure criteria met or approved exceptions tracked | Absolute proof zero bytes exist anywhere on Earth |
 
-**HTTP 200 không phải biên bản bàn giao**. File xuất thành công nhưng không import được có thể làm tổ chức mất dữ liệu hợp lệ nếu vendor xóa quá sớm.
+**HTTP 200 is not a handover sign-off.** An exported file that fails import can cause permanent loss of valid records if the vendor deletes prematurely.
 
-## 17. Kiểm tra tính đầy đủ, độ chính xác và quan hệ
+## 17. Checking Completeness, Accuracy, and Relationships
 
-Một bộ dữ liệu trả về có thể hợp lệ về cú pháp nhưng thiếu **một tháng kết quả thi** hoặc sai gán tenant.
+Returned datasets can be syntactically valid yet missing **an entire month of exam scores** or assigned to the wrong tenant.
 
-Các kiểm tra quan trọng:
+Key checks:
 
-1. **Snapshot version:** nguồn và thời điểm chốt rõ.
-2. **Row/object count:** thống kê từng dataset/tenant/kỳ trong scope.
-3. **Hash/manifest:** phát hiện bytes sai hoặc file thiếu, theo mô hình nguồn tin cậy.
-4. **Key uniqueness:** không mất hoặc tạo trùng mã trong quá trình chuyển.
-5. **Referential integrity:** điểm thuộc bài thi, chứng chỉ thuộc học viên đúng khóa.
-6. **Field-level validation:** kiểu, enum, timezone, decimal/precision, Unicode.
-7. **Attachment integrity:** file đủ, không symlink/path traversal, MIME hợp lệ.
-8. **Consent/right state:** hiện trạng và lịch sử cần thiết được khôi phục có đúng mốc.
-9. **Correction state:** điểm đã đính chính không bị thay bằng bản cũ.
-10. **Cross-tenant isolation:** không có bản ghi của trường khác.
-11. **Small data edge cases:** lớp không có người học, một người có nhiều khóa/ID.
-12. **Performance:** import đủ khả năng phục vụ trong hạn chuyển.
-13. **Reconciliation exceptions:** thiếu/trùng/sai có owner, mốc và phương án giải quyết.
-14. **Sampled business UAT:** kiểm chứng hành vi thật trên dữ liệu test hoặc phạm vi được phép.
-15. **No over-collection:** không nhận thêm cột/đối tượng ngoài scope chỉ vì vendor có.
+1. **Snapshot version:** clear source and cutoff timestamp.
+2. **Row/object counts:** per dataset/tenant/period in scope.
+3. **Hashes/manifests:** detect corrupted bytes or missing files under trusted models.
+4. **Key uniqueness:** no dropped or duplicated IDs during transfer.
+5. **Referential integrity:** grades link to exams; certificates link to learners in right courses.
+6. **Field-level validation:** types, enums, timezones, decimal precision, Unicode.
+7. **Attachment integrity:** complete files, no symlinks/path traversal, valid MIME types.
+8. **Consent/rights states:** current states and required histories restored at accurate timestamps.
+9. **Rectification state:** corrected grades not overwritten by stale snapshots.
+10. **Cross-tenant isolation:** zero records from other schools.
+11. **Edge cases:** empty classes, learners with multiple courses/IDs.
+12. **Performance:** import finishes within migration window.
+13. **Reconciliation exceptions:** missing/duplicate/bad rows have owners, deadlines, and resolution paths.
+14. **Sampled business UAT:** verify real behavior using test or permitted scoped data.
+15. **No over-collection:** refuse extra columns/objects outside scope merely because the vendor had them.
 
-### 17.1. Hai dạng đối soát
+### 17.1. Two Types of Reconciliation
 
-**Đối soát kỹ thuật:** count, digest, schema, dữ liệu tham chiếu. **Đối soát nghiệp vụ:** đăng nhập, tiến độ, cấp chứng chỉ, DSAR, điểm đã sửa, hạn lưu và chức năng khách hàng có hoạt động đúng không. Cả hai cần trong migration quan trọng.
+**Technical reconciliation:** counts, digests, schemas, referential keys. **Business reconciliation:** login, progress, certificate issuance, DSARs, corrected scores, retention limits, and customer features working properly. Both are required in major migrations.
 
-## 18. Cutover: chuyển từ nguồn cũ sang nguồn mới mà không mất quyền
+## 18. Cutover: Switching Sources Without Losing Rights
 
 ```mermaid
 sequenceDiagram
-    participant O as Vendor cũ
+    participant O as Old vendor
     participant C as Controller/Data Owner
-    participant N as Vendor mới / Destination
+    participant N as New vendor / Destination
     participant P as Privacy/Rights Service
-    C->>O: Hướng dẫn được xác minh: scope và lựa chọn
-    O->>N: Snapshot qua kênh an toàn
+    C->>O: Verified instruction: scope and choice
+    O->>N: Snapshot over secure channel
     N->>C: Count/digest/schema check
-    O->>N: Delta sync theo watermark
+    O->>N: Delta sync by watermark
     P->>N: Consent/rights/correction states
-    C->>N: UAT và nghiệm thu theo mục đích
-    alt Chưa đạt
-        N-->>C: Danh sách exception, rollback plan
-        C-->>O: Giữ xử lý cần thiết trong phạm vi chuyển tiếp
-    else Đạt
-        C->>O: Xác nhận chuyển, yêu cầu xử lý bản cũ
+    C->>N: UAT and purpose acceptance
+    alt Failed
+        N-->>C: Exception list, rollback plan
+        C-->>O: Retain essential processing during transition
+    else Passed
+        C->>O: Confirm switch; instruct handling of old copies
         O-->>P: Deletion/retention evidence
         P-->>C: Reconciliation + residual exceptions
     end
 ```
 
-### 18.1. Freeze và delta đồng bộ
+### 18.1. Freeze and Delta Sync
 
-- Chốt snapshot tại watermark, sau đó đồng bộ thay đổi tới cutover để không mất bài nộp/điểm được sửa.
-- Hạn chế đồng bộ **hai chiều không có source of truth**: cùng một bản ghi bị ghi đồng thời tại hai vendor dễ lệch.
-- Tránh phản hồi yêu cầu xóa khi một vendor còn nhận sự kiện cũ và có thể hồi sinh dữ liệu.
-- Thử **rollback** theo phạm vi hợp lệ và tác động với quyền chủ thể.
-- Không cắt credential của vendor cũ trước khi dữ liệu và nghĩa vụ hỗ trợ còn cần thiết đã bàn giao.
-- Nhưng cũng không giữ quyền truy cập rộng không hạn “chờ hết tranh chấp”; quyền chuyển tiếp phải **just-in-time, có hạn, có giám sát**.
+- Lock snapshot at watermark, then sync deltas to cutover so late submissions/grade edits aren't lost.
+- Avoid **uncoordinated two-way syncs without a source of truth**; concurrent writes at two vendors diverge easily.
+- Avoid executing erasure mid-cutover while an old pipeline still replays stale events that resurrect data.
+- Test **rollbacks** within valid scope and individual-rights impact.
+- Do not sever old vendor credentials before needed data and support handoffs complete.
+- Equally, never leave broad access open indefinitely “waiting for disputes”; transition access must be **just-in-time, time-bound, and monitored**.
 
-## 19. Subprocessor: chuỗi xử lý không dừng ở nhà cung cấp chính
+## 19. Subprocessors: Chains Do Not Stop at the Primary Vendor
 
-Nếu processor cũ dùng hosting, email delivery, analytics hoặc helpdesk subprocessor, việc chấm dứt có thể cần xử lý ở **mọi nhánh liên quan**.
+If the old processor relied on hosting, email delivery, analytics, or helpdesk subprocessors, termination must address **every relevant branch**.
 
-| Quan hệ | Dữ liệu có thể còn | Việc cần hỏi |
+| Relationship | Potential Residual Data | What to Ask |
 | --- | --- | --- |
-| Processor chính | Database, export, log, backup | Có toàn bộ scope và exit instruction chưa |
-| Email subprocessor | Contact, template, delivery log | Lưu contact đến khi nào, có kênh xóa/cấm dùng lại? |
-| Cloud hosting | Snapshot, volume, object, debug | Rotation/retention, restore guard và key management |
-| Support subprocessor | Ticket, attachment, chat transcripts | Có dữ liệu nhiều người hoặc nhạy cảm không |
-| Analytics provider | Pseudonymous event, profiles | Có linkability, purpose riêng hoặc onward sharing? |
-| AI subprocessor | Prompt, logs, embeddings, training data | Xem contract, nguồn và giới hạn xóa/retraining thật |
-| Backup provider | Immutable archive và replica | Hạn lưu, cô lập, xóa khi hết hạn, chứng cứ |
-| Incident responder | Tệp phục vụ điều tra | Lý do/phạm vi giữ và mốc kết thúc |
+| Primary processor | Databases, exports, logs, backups | Covered by full exit scope and instructions? |
+| Email subprocessor | Contacts, templates, delivery logs | Kept how long; deletion/suppression channels? |
+| Cloud hosting | Snapshots, volumes, objects, debug logs | Rotation/retention, restore guards, key management |
+| Support subprocessor | Tickets, attachments, chat transcripts | Multi-person or sensitive contents? |
+| Analytics provider | Pseudonymous events, profiles | Linkability, proprietary purposes, onward sharing? |
+| AI subprocessor | Prompts, logs, embeddings, training data | Check contracts, provenance, real deletion/retraining limits |
+| Backup provider | Immutable archives and replicas | Retention limits, isolation, scheduled purge, evidence |
+| Incident responder | Investigation artifacts | Retention grounds/scope and end milestone |
 
-Theo GDPR **Điều 28(4)**, khi processor sử dụng một processor khác cho hoạt động xử lý cụ thể, phải chuyển các nghĩa vụ bảo vệ dữ liệu liên quan theo các điều kiện quy định; processor chính vẫn có trách nhiệm đối với hoạt động của subprocessor theo điều khoản đó. **Không để processor chính khẳng định “đã xóa” chỉ dựa trên DB của mình** khi còn luồng subprocessor cần xử lý.
+Under GDPR **Article 28(4)**, when a processor engages another processor for specific activities, relevant data protection obligations must flow down under prescribed conditions, and the initial processor remains liable to the controller for subprocessor performance. **Never let a primary processor claim “deleted” based solely on its own DB** while subprocessor flows remain unaddressed.
 
-### 19.1. Không cần yêu cầu mọi subprocessor gửi toàn bộ log chứa PII
+### 19.1. Do Not Demand All PII Logs from Every Subprocessor
 
-Bằng chứng nên gồm dataset/purpose/recipient, trạng thái xóa hay thời hạn giữ, cơ chế và người có thẩm quyền xác nhận; không cần tạo thêm bản sao toàn bộ hồ sơ học viên chỉ để “minh chứng”.
+Evidence should specify datasets/purposes/recipients, deletion status or retention period, method, and authorized signer—never creating another full copy of learner profiles just for “proof.”
 
-## 20. Bên kiểm soát độc lập: không áp dụng máy móc chỉ dẫn processor
+## 20. Independent Controllers: Do Not Apply Processor Instructions Mechanically
 
-Giả sử nền tảng A gửi dữ liệu xác nhận chứng chỉ tới tổ chức B, và B dùng chúng để xác nhận giá trị chứng chỉ theo mục đích độc lập, có nghĩa vụ riêng. Khi hợp tác chấm dứt, A **không được tự tuyên bố** B phải xóa mọi hồ sơ như một processor nếu quan hệ pháp lý thực không phải như vậy. Cần xem:
+Suppose Platform A sends credential verification data to Organization B, and B uses them to validate certificates for independent purposes under its own obligations. On termination, A **cannot unilaterally order** B to erase all records like a processor if the actual legal relationship differs. Examine:
 
-- Dữ liệu B đã nhận theo điều kiện nào và vì mục đích cụ thể gì;
-- B có phải controller độc lập, đồng kiểm soát hay processor cho hoạt động đó;
-- Thỏa thuận chia sẻ, thông báo tới chủ thể, quyền và nghĩa vụ của B;
-- Phần nào không còn mục đích/điều kiện xử lý và cần xóa, hạn chế hoặc chấm dứt;
-- Phần nào B có nghĩa vụ độc lập phải giữ trong phạm vi hợp lệ;
-- Ai xử lý yêu cầu truy cập, sửa, phản đối hoặc xóa tại mỗi bên;
-- Cách bảo đảm không chuyển tiếp hoặc tiếp thị lại ngoài mục đích;
-- Các bản sao/cross-reference nào phải xử lý theo quyền của chủ thể.
+- Under which conditions and exact purposes B received the data;
+- Whether B is an independent controller, joint controller, or processor for that activity;
+- Sharing agreements, individual notices, rights, and B's statutory duties;
+- Which portions lack remaining purpose/basis and require deletion, restriction, or cessation;
+- Which portions B must retain under independent valid duties;
+- Who handles access, rectification, objection, or erasure at each party;
+- Guarantees against out-of-purpose onward transfers or remarketing;
+- Which copies/cross-references must be updated on subject-rights requests.
 
-### 20.1. Phân định trong cùng một vendor
+### 20.1. Segregate Flows Inside One Vendor
 
-Một SaaS vừa có thể **xử lý email theo chỉ dẫn của tổ chức** vừa là **controller cho dữ liệu thanh toán hoặc nghĩa vụ pháp lý riêng**. Offboarding phải tách các dòng xử lý:
+One SaaS may **send emails under your instructions** while acting as **controller for billing or its own statutory duties**. Offboarding must separate flows:
 
-| Dòng xử lý | Ví dụ | Nguyên tắc kết thúc |
+| Processing Stream | Example | Termination Principle |
 | --- | --- | --- |
-| Dữ liệu dịch vụ theo chỉ dẫn | Nội dung email học tập, danh sách người nhận | Theo DPA/luật; trả/xóa và bản sao |
-| Dữ liệu billing riêng của vendor | Người liên hệ thanh toán, hóa đơn của vendor | Xác định vai trò, điều kiện và thời hạn riêng |
-| Dữ liệu bảo mật phục vụ nghĩa vụ thật | Một số audit event cần điều tra | Giới hạn scope/expiry và quyền theo luật |
-| Dữ liệu huấn luyện/model nếu phát sinh | Prompt, ticket, embedding | Xác minh thỏa thuận/mục đích; không tự cho giữ |
-| Dữ liệu của tenant khác | Khách hàng khác vẫn dùng SaaS | Không đụng tới khi offboard tenant đang xét |
+| Instructed service data | Learning email contents, recipient lists | Per DPA/law; return/delete and copies |
+| Vendor's own billing data | Billing contacts, vendor invoices | Determine separate roles, conditions, retention |
+| Security records for genuine legal duties | Certain investigation audit events | Bound scope/expiry and access per law |
+| Training/model data if generated | Prompts, tickets, embeddings | Check terms/purpose; never retain by default |
+| Other tenants' data | Other customers still using SaaS | Untouched when offboarding this tenant |
 
-**Không gán cùng một mệnh lệnh xóa cho mọi dòng** chỉ vì cùng nhà cung cấp. Đồng thời, không cho phép vendor viện cớ “một phần dữ liệu controller riêng” để tiếp tục giữ mọi dữ liệu dịch vụ nếu không có điều kiện.
+**Never issue identical deletion commands to every stream** merely because they share one vendor. Equally, never let a vendor cite “partial independent controllership” to hoard all service data without valid grounds.
 
-## 21. Exit với SaaS/cloud khi tài khoản sẽ bị khóa
+## 21. Exiting SaaS/Cloud Before Accounts Lock Out
 
-Các nền tảng SaaS có thể tự xóa tài khoản sau thời hạn ngừng dịch vụ hoặc giới hạn cửa sổ export. Một kế hoạch phải bảo đảm **business continuity và quyền riêng tư cùng lúc**.
+SaaS platforms may purge accounts post-cancellation or restrict export windows. Plans must protect **business continuity and privacy simultaneously**.
 
-### 21.1. Checklist cửa sổ truy cập
+### 21.1. Access Window Checklist
 
-1. Tìm hiểu **chính sách export**, format, API, giới hạn rate và chi phí theo hợp đồng.
-2. Kiểm thử export bằng dataset nhỏ, chưa phụ thuộc dữ liệu thật.
-3. Xác minh có thể xuất **attachments, lịch sử chỉnh sửa, consent, ticket, metadata** chứ không chỉ CSV contacts.
-4. Xác định lúc tài khoản bị chuyển sang read-only và lúc thực sự mất quyền truy cập.
-5. Kiểm soát người có quyền export và lưu file, không mở rộng role “superadmin”.
-6. Thiết kế destination đã được duyệt trước khi chuyển.
-7. Đối soát row, schema, bản ghi thiếu, attachment và trạng thái quyền.
-8. Có plan rollback/retry theo hợp đồng nếu export lỗi; không tự kéo dài sử dụng trái phạm vi.
-9. Thu hồi API key, webhook secret, OAuth grants và service account sau giai đoạn cần thiết.
-10. Có bằng chứng vendor đã xử lý bản sao còn lại/ngoại lệ theo quy định.
+1. Learn **export policies**, formats, APIs, rate limits, and contractual fees.
+2. Test exports on small datasets before relying on live data.
+3. Verify exports include **attachments, edit histories, consents, tickets, and metadata**—not just a contacts CSV.
+4. Know exact timestamps when accounts turn read-only versus completely inaccessible.
+5. Restrict who can export and store files—never broaden “superadmin” roles.
+6. Prepare approved destinations before transferring.
+7. Reconcile rows, schemas, missing records, attachments, and rights states.
+8. Have contractual rollback/retry plans if exports fail; never extend usage illegally.
+9. Revoke API keys, webhook secrets, OAuth grants, and service accounts after transition completes.
+10. Collect vendor evidence on residual copies and statutory exceptions.
 
-### 21.2. Đặc điểm cloud IaaS/PaaS
+### 21.2. Cloud IaaS/PaaS Specifics
 
-Khi xóa một cloud VM hoặc bucket, cần xét:
+When deleting a cloud VM or bucket, inspect:
 
-- Object versions, replication, lifecycle rules và snapshot riêng;
-- KMS keys, service principals, cross-account grants và presigned URLs;
-- Managed database backups, point-in-time recovery và read replicas;
-- Search indexes, caches, logs, monitoring, traces và container layers;
-- Data region, disaster recovery, remote support và subprocessor;
-- Các môi trường staging/test từng copy production data;
-- Cloud provider shared-responsibility model: thao tác của khách hàng và nghĩa vụ provider **không giống nhau**.
+- Object versions, replication, lifecycle rules, and separate snapshots;
+- KMS keys, service principals, cross-account grants, and presigned URLs;
+- Managed DB backups, point-in-time recovery, and read replicas;
+- Search indexes, caches, logs, monitoring, traces, and container layers;
+- Data regions, disaster recovery, remote support, and subprocessors;
+- Staging/test environments that ever copied production data;
+- Cloud shared-responsibility model: customer actions and provider obligations **are not identical**.
 
-**Xóa resource trên console không chứng minh mọi bản sao ở phía provider đã xóa ngay**, cũng không chứng minh dữ liệu đã được khôi phục ở đích mới.
+**Deleting a resource in the cloud console does not prove provider-side copies vanished immediately**, nor that data safely landed in the new destination.
 
-## 22. Bản sao backup và giới hạn xóa tức thì
+## 22. Backup Copies and Instant-Deletion Constraints
 
-Trong hệ thống sao lưu, các bản immutable hoặc đã lưu bằng cơ chế chỉ thêm có thể không hỗ trợ xóa chọn lọc một bản ghi ngay lập tức. Giải pháp phải đáp ứng **nghĩa vụ pháp lý áp dụng, chính sách retention và bảo vệ việc xử lý tiếp**; không tự mặc định khả năng kỹ thuật thay nghĩa vụ.
+In backup systems, immutable or append-only archives may prevent instant selective deletion of a single record. Solutions must satisfy **applicable legal obligations, retention policies, and restrictions against further processing**—never letting technical limits override legal duties.
 
-### 22.1. Một phương án cần đánh giá
+### 22.1. Approach to Evaluate
 
-- Phân tách **active data** với **offline/inaccessible backup** theo kiến trúc thực.
-- Không truy vấn hoặc dùng backup cho phân tích/marketing.
-- Có giới hạn truy cập, mã hóa, giám sát, thời hạn và lịch xóa/rotation.
-- Không mở backup cho vendor/subprocessor không cần.
-- Ghi rõ không thể xóa chọn lọc tại đâu, lý do và biện pháp giảm tác động.
-- Khi restore, áp dụng lại **rights decisions, corrections, restrictions và deletion markers** có hiệu lực sau snapshot **trước khi dữ liệu được dùng/đưa ra ngoài**.
-- Có diễn tập restore thật bằng dữ liệu giả hoặc môi trường được phê duyệt.
-- Kiểm tra thời gian tồn tại thực tế của replica/snapshot; không nhầm nhãn TTL với xóa thành công.
-- Có owner và deadline cho phần dư, không kết thúc ticket bằng chữ “backup tồn tại theo tiêu chuẩn công ty” không rõ luật.
+- Segregate **active data** from **offline/inaccessible backups** architecturally.
+- Never query or use backups for analytics or marketing.
+- Enforce strict access limits, encryption, monitoring, TTLs, and rotation/purge schedules.
+- Keep backups closed to unneeded vendors/subprocessors.
+- Document exactly where selective deletion is infeasible, why, and harm-mitigation measures.
+- On restore, re-apply **rights decisions, corrections, restrictions, and deletion markers** effective post-snapshot **before serving or exposing data**.
+- Rehearse restores using synthetic data or approved environments.
+- Check actual replica/snapshot lifespans; never confuse a TTL label with completed purge.
+- Assign owners and deadlines for residual items—never close tickets saying “backups follow company standard” vaguely.
 
-### 22.2. Bảng theo dõi bản sao
+### 22.2. Copy Tracking Table
 
-| Bản sao | Xóa chọn lọc? | Thời hạn | Biện pháp ngăn dùng | Kiểm chứng |
+| Copy Type | Selective Deletion? | Retention | Reuse Prevention | Verification |
 | --- | --- | --- | --- | --- |
-| SaaS active table | Có thể qua API/workflow | Theo điều kiện | Tenant/purpose deny | Query/ack |
-| Search index | Có thể purge/reindex | Theo policy | Chặn serving | Search probe |
-| Cache | Invalidate/TTL | Ngắn theo thiết kế | Scope key/purge | Cache probes |
-| Object version | Theo lifecycle/object API | Theo version/retention | Private ACL, deny download | Version inventory |
-| Immutable backup | Có thể bị hạn chế tùy hệ thống | Chu kỳ đã duyệt | Không phục vụ thường, restore controls | Rotation/restore drills |
-| DLQ/event log | TTL/purge theo nền tảng | Theo nhu cầu | Consumer ACL/replay policy | Queue retention metrics |
-| Subprocessor backup | Phụ thuộc hợp đồng/kiến trúc | Hạn có thể đối soát | Flow-down/rights controls | Attestation/audit |
+| SaaS active tables | Usually via API/workflow | Per conditions | Tenant/purpose deny | Query/ack |
+| Search indexes | Purge/reindex | Per policy | Disable serving | Search probes |
+| Caches | Invalidate/TTL | Short by design | Scoped keys/purge | Cache probes |
+| Object versions | Lifecycle/object API | Per version/TTL | Private ACL, deny downloads | Version inventory |
+| Immutable backups | Often restricted | Approved cycle | No routine serving; restore guards | Rotation/restore drills |
+| DLQs/event logs | Platform TTL/purge | Per need | Consumer ACL/replay policy | Queue retention metrics |
+| Subprocessor backups | Contract/architecture dependent | Reconcilable TTL | Flow-down/rights controls | Attestations/audits |
 
-**Không khẳng định “đã xóa mọi nơi” nếu một nhóm bản sao chưa được kiểm chứng**. Báo cáo có thể phân biệt “active copies removed; backups isolated pending scheduled expiry” khi điều đó phù hợp điều kiện thực tế, kèm hạn và quyền kiểm tra.
+**Never claim “deleted everywhere” if any copy group remains unverified.** Reports may state “active copies removed; backups isolated pending scheduled expiry” where factually and legally accurate, with deadlines and inspection rights.
 
-## 23. Cryptographic erasure và giới hạn của việc hủy khóa
+## 23. Cryptographic Erasure and Key-Destruction Limits
 
-**Cryptographic erasure** dùng việc hủy/không còn truy cập khóa để khiến dữ liệu đã mã hóa không thể giải mã trong một mô hình kỹ thuật phù hợp. Đó là một **biện pháp có điều kiện**, không phải cách “đổi trạng thái key=deleted” để mặc nhiên chứng minh đã xóa mọi dữ liệu.
+**Cryptographic erasure** destroys or revokes access to encryption keys so ciphertext cannot be decrypted under a sound technical model. It is a **conditional measure**, never a shortcut where flipping `key=deleted` automatically proves total data erasure.
 
-Cần kiểm tra:
+Check:
 
-- Data encryption keys có thật sự riêng theo tenant/dataset/batch hay dùng chung nhiều dữ liệu?
-- Có bản plaintext hoặc bản đã giải mã ở cache/log/export không?
-- Có bản sao DEK/KEK trong backup, HSM, escrow hoặc snapshot không?
-- Thuật toán, chế độ mã hóa và việc hủy khóa có đáp ứng mô hình bảo mật không?
-- Có tác động tới dữ liệu của tenant khác hoặc dữ liệu cần giữ hợp lệ không?
-- Chứng cứ hủy khóa và quyền quản lý khóa có đáng tin không?
-- Nếu key bị mất trước khi hoàn trả, tổ chức có mất khả năng phục hồi hồ sơ hợp lệ không?
+- Are data encryption keys genuinely unique per tenant/dataset/batch, or shared broadly?
+- Do plaintext or decrypted copies remain in caches, logs, or exports?
+- Do DEK/KEK copies sit in backups, HSMs, escrows, or snapshots?
+- Do algorithms, cipher modes, and key-destruction methods meet security models?
+- Could destruction harm other tenants or data under valid retention duties?
+- Is key-destruction proof and custody integrity trustworthy?
+- Could premature key loss destroy valid records before return finishes?
 
-**Xóa khóa có thể làm dữ liệu không thể đọc được**, nhưng không tự chứng minh dữ liệu đã được xử lý đúng pháp luật, đúng phạm vi hoặc mọi nơi đều không còn bản plaintext.
+**Deleting keys can render ciphertext unreadable**, yet does not prove lawful processing, scope accuracy, or absence of plaintext elsewhere.
 
-## 24. IAM, secret và tuyến dữ liệu: offboarding không dừng ở dataset
+## 24. IAM, Secrets, and Data Pipelines: Offboarding Goes Beyond Datasets
 
-Ngay cả khi dữ liệu đã trả, các credential cũ có thể vẫn cho phép vendor gọi API và thu thập dữ liệu mới.
+Even after data return, old credentials may still let a vendor call APIs and pull fresh data.
 
-| Kiểu truy cập | Phải xét | Bằng chứng |
+| Access Type | What to Address | Evidence |
 | --- | --- | --- |
-| Vendor SSO/member | Deprovision account, group, session | IAM audit |
-| OAuth grant/refresh token | Revoke grants, refresh tokens và app registration | Auth audit |
-| API key/webhook secret | Rotate/revoke và update destination | Secret registry/version |
-| mTLS certificate/SSH key | Xóa trust mapping/rotate khi cần | Trust store updates |
-| IAM role/service account | Least privilege, revoke service tokens | Cloud audit |
-| Bucket share/signed URL | ACL, object, expiry, recipient | Storage access test |
-| Network allowlist/VPN/private link | Gỡ route, tunnel, firewall rule | Network config diff |
-| BI/warehouse share | Thu hồi query/export quyền | Access review |
-| Event consumer/topic ACL | Disable subscription/replay | Broker ACL |
-| Backup/remote support | Thu hồi quyền console/support sessions | Provider logs |
-| Application integration | Tắt connector/SDK và scheduled job | Runtime dataflow verification |
+| Vendor SSO/members | Deprovision accounts, groups, sessions | IAM audit |
+| OAuth grants/refresh tokens | Revoke grants, refresh tokens, app registrations | Auth audit |
+| API keys/webhook secrets | Rotate/revoke and update destinations | Secret registry/version |
+| mTLS certs/SSH keys | Remove trust mappings / rotate as needed | Trust store updates |
+| IAM roles/service accounts | Least privilege; revoke service tokens | Cloud audit |
+| Bucket shares/signed URLs | ACLs, objects, expiry, recipients | Storage access test |
+| Network allowlists/VPN/PrivateLink | Remove routes, tunnels, firewall rules | Network config diff |
+| BI/warehouse shares | Revoke query/export permissions | Access review |
+| Event consumers/topic ACLs | Disable subscriptions/replays | Broker ACLs |
+| Backup/remote support | Revoke console/support sessions | Provider logs |
+| Application integrations | Disable connectors/SDKs and scheduled jobs | Runtime dataflow check |
 
-### 24.1. Thứ tự thao tác quan trọng
+### 24.1. Sequence of Operations Matters
 
-Nếu thu hồi mọi khóa **trước khi hoàn trả và đối soát**, có thể không còn cách lấy dữ liệu hoặc xử lý yêu cầu đang mở. Nếu giữ khóa **sau khi chuyển thành công quá lâu**, vendor cũ có thể tiếp tục đọc dữ liệu mới. Hãy dùng cửa sổ **transition privilege có hạn**, scoped readonly/export khi phù hợp, giám sát và **revoke final** khi điều kiện hoàn trả/đối soát đã đạt.
+Revoking all keys **before return and reconciliation** can block retrieving data or handling open requests. Leaving keys alive **long after migration** lets the old vendor keep reading new data. Use a **time-bound transition privilege window** (scoped read-only/export where fit) with monitoring, followed by **final revocation** once return and reconciliation pass.
 
-Một lệnh “disable vendor” cần tính cả **scheduler, retry queue, webhook callback và app registration**. Kẻ tấn công có token còn sống hoặc pipeline tự retry có thể tạo luồng dữ liệu mới sau ngày hợp đồng.
+“Disable vendor” must cover **schedulers, retry queues, webhook callbacks, and app registrations**. An active token or retrying pipeline can spawn fresh transfers past contract end.
 
-## 25. Yêu cầu quyền của chủ thể đang mở khi kết thúc vendor
+## 25. Open Data Subject Rights Requests During Vendor Termination
 
-Một chủ thể có thể yêu cầu truy cập, chỉnh sửa, rút đồng ý hoặc xóa ngay trong tuần chuyển đổi. Nếu tổ chức đổi hệ thống nhưng mất mapping giữa ID cũ và ID mới, khả năng thực thi quyền có thể bị suy giảm.
+An individual may request access, rectification, consent withdrawal, or erasure right in transition week. Switching systems while dropping old-to-new ID mappings can cripple rights execution.
 
-### 25.1. Handoff ledger nên chứa
+### 25.1. Handoff Ledger Contents
 
-- Reference của yêu cầu đã xác minh, **không** chứa bản scan ID tùy tiện;
-- Chủ thể/tenant theo khóa có bảo vệ;
-- Loại quyền, mục đích, data classes và phạm vi;
-- Controller/processor chịu trách nhiệm ở từng giai đoạn;
-- Mốc nhận yêu cầu và hạn theo pháp luật thực sự áp dụng;
-- Trạng thái `received/verified/in_progress/partial/completed` và ngoại lệ;
-- Đích xử lý source/vendor cũ/vendor mới/processor phụ;
-- Bằng chứng và thời gian thực thi từng nhánh;
-- Kênh phản hồi hợp lệ cho chủ thể;
-- Owner và escalation khi vendor cũ không đáp ứng;
-- Quyết định giữ lại có căn cứ, nếu có, được tách riêng.
+- Verified request reference, **excluding** arbitrary ID scans;
+- Protected subject/tenant keys;
+- Right type, purpose, data classes, and scope;
+- Accountable controller/processor at each stage;
+- Receipt timestamp and deadline under actually applicable law;
+- Statuses (`received/verified/in_progress/partial/completed`) and exceptions;
+- Execution targets (source, old vendor, new vendor, subprocessors);
+- Evidence and completion timestamps per branch;
+- Valid response channel to the individual;
+- Owners and escalation when the old vendor stalls;
+- Separate documentation of any valid retention decision.
 
-### 25.2. Khi nhận yêu cầu xóa giữa cutover
+### 25.2. Deletion Request Mid-Cutover
 
 ```mermaid
 sequenceDiagram
-    participant U as Chủ thể
+    participant U as Data Subject
     participant C as Controller / Privacy
-    participant O as Vendor cũ
-    participant N as Vendor mới
+    participant O as Old Vendor
+    participant N as New Vendor
     participant R as Rights Ledger
-    U->>C: Yêu cầu quyền được xác minh
-    C->>R: Ghi scope, loại quyền, trạng thái
-    R->>O: Điều phối phần thuộc vendor cũ
-    R->>N: Điều phối phần đã chuyển tới vendor mới
-    O-->>R: Trạng thái và bằng chứng theo scope
-    N-->>R: Trạng thái và bằng chứng theo scope
-    alt Một đích chưa xử lý
-        R-->>C: PARTIAL, owner và mốc khắc phục
-    else Các đích cần xử lý đã xác minh
+    U->>C: Verified rights request
+    C->>R: Record scope, right type, status
+    R->>O: Coordinate portion at old vendor
+    R->>N: Coordinate portion migrated to new vendor
+    O-->>R: Scoped status and evidence
+    N-->>R: Scoped status and evidence
+    alt One target incomplete
+        R-->>C: PARTIAL, owner, and remediation deadline
+    else All required targets verified
         R-->>C: Scope verified
     end
-    C-->>U: Phản hồi trung thực theo điều kiện
+    C-->>U: Honest response per conditions
 ```
 
-Không để quyền xử lý tự động bị **reset** khi chuyển vendor. Trường hợp có nghĩa vụ giữ độc lập, việc dừng xử lý một mục đích không đồng nghĩa xóa mọi dữ liệu hoặc vô hiệu toàn bộ chứng từ học tập.
+Never let active rights **reset** during migration. Where independent retention duties apply, halting one purpose does not erase all records or invalidate legitimate academic credentials.
 
-## 26. Consent, provenance và lựa chọn tiếp tục xử lý
+## 26. Consent, Provenance, and Processing Choices
 
-Một nhà cung cấp email có thể giữ cột `subscribed=true` nhưng không lưu phiên bản thông báo hoặc trạng thái rút gần nhất. Nếu chuyển `subscribed=true` sang vendor mới mà không đối soát, tổ chức có thể **khôi phục việc gửi** cho người đã từ chối.
+An email vendor may keep `subscribed=true` without storing notice versions or the latest withdrawal timestamp. Migrating `subscribed=true` blindly to a new vendor can **resume sending emails to opted-out users**.
 
-- **Nguồn tin cậy của consent:** hệ thống nào có trạng thái có hiệu lực và bằng chứng theo mục đích?
-- **Scope:** đồng ý cho thông báo dịch vụ, tiếp thị hay một chiến dịch riêng?
-- **Thời điểm/version:** bản mới hơn có ghi đè dữ liệu lịch sử đã import không?
-- **Withdrawal events:** queue cũ có thể chạy sau khi rút không?
-- **Suppression lists:** danh sách không gửi cần được xử lý có bảo vệ, không dùng cho mục đích mới.
-- **Legality of migration:** bên nhận mới có được xử lý các trường đó không?
-- **Identity mapping:** người có hai email/ID có bị nhận thông báo nhầm không?
-- **Bản sao cũ:** khi ngừng dịch vụ, processor có tiếp tục dùng contact cho quảng cáo riêng không?
+- **Consent source of truth:** which system holds authoritative status and purpose-scoped proof?
+- **Scope:** consent for service updates, marketing, or a single campaign?
+- **Timestamps/versions:** could an import overwrite newer records with stale states?
+- **Withdrawal events:** could old queues fire post-withdrawal?
+- **Suppression lists:** protect do-not-contact lists; never repurpose them.
+- **Legality of migration:** is the new recipient permitted to process those fields?
+- **Identity mapping:** avoid mis-messaging users holding two emails/IDs.
+- **Old copies:** after termination, will the processor reuse contacts for its own ads?
 
-**Không suy từ việc đổi nhà cung cấp rằng consent cũ hợp lệ cho mọi mục đích hoặc bên nhận mới**; cần đánh giá đúng thông tin, vai trò và điều kiện xử lý theo luật áp dụng. Đồng thời không tự yêu cầu xin lại consent cho tất cả hoạt động nếu có điều kiện khác được pháp luật công nhận.
+**Never assume switching vendors keeps old consent valid for every new purpose or recipient**; evaluate notices, roles, and legal conditions under applicable law. Conversely, never demand re-collecting consent for activities resting on other valid statutory grounds.
 
-## 27. Sự cố dữ liệu, tranh chấp và điều tra chưa hoàn tất
+## 27. Unresolved Data Incidents, Disputes, and Investigations
 
-Kết thúc hợp tác không làm biến mất nghĩa vụ phối hợp khi có vụ việc đang mở.
+Ending cooperation never erases coordination duties for open cases.
 
-| Loại sự việc | Rủi ro khi offboard | Biện pháp |
+| Issue Type | Offboarding Risk | Safeguard |
 | --- | --- | --- |
-| Đang điều tra rò rỉ dữ liệu | Mất audit/forensic evidence | Bảo toàn phần có căn cứ, quyền hạn chế, chain of custody |
-| Yêu cầu xóa chưa hoàn thành | Vendor cũ mất quyền trước khi xử lý | Case handoff, exception và escalation |
-| Tranh chấp điểm/chứng chỉ | Mất lịch sử hiệu chỉnh | Export version/source provenance |
-| Phát hiện vendor dùng dữ liệu sai mục đích | Bản sao đã lan sang nơi khác | Inventory, containment và audit |
-| Xử lý lệnh của cơ quan có thẩm quyền | Xóa chứng cứ hoặc giữ quá rộng | Legal review theo thẩm quyền/phạm vi |
-| Khiếu nại về consent | Mất version/notice evidence | Chuyển bằng chứng cần thiết có bảo vệ |
-| Nhà cung cấp mất khả năng thanh toán | Dữ liệu khó truy cập, risk từ administrator | Continuity, escrow/exit rights, risk review |
-| Chuyển dịch vụ vì sự cố an ninh | Token/vendor cũ nguy hiểm | Quy trình revoke khẩn cấp, giảm quyền, phục hồi có kiểm soát |
+| Ongoing breach investigation | Loss of audit/forensic evidence | Preserve justified subset under strict access and chain of custody |
+| Incomplete deletion request | Old vendor closes before acting | Case handoff, exceptions, escalation |
+| Grade/certificate dispute | Loss of edit history | Export version and source provenance |
+| Discovered vendor misuse | Copies spread elsewhere | Inventory, containment, and audits |
+| Competent authority order | Wrongly destroying or over-keeping evidence | Legal review of exact authority/scope |
+| Consent complaint | Missing notice/version proof | Transfer needed evidence securely |
+| Vendor insolvency | Inaccessible data; administrator risks | Continuity, escrow/exit rights, risk review |
+| Security-driven exit | Compromised vendor/tokens unsafe | Urgent revocation, privilege cuts, controlled recovery |
 
-### 27.1. Legal hold phải có phạm vi
+### 27.1. Legal Holds Must Be Scoped
 
-**Legal hold** không có nghĩa một tổ chức được giữ mọi dữ liệu ở mọi hệ thống vô hạn. Cần xác định chủ thể, tập dữ liệu, lý do, quyền/nghĩa vụ pháp lý, thời hạn/điều kiện kết thúc, người có quyền xem và trạng thái đối với hoạt động khác. Khi legal hold được giải tỏa, phải rà lại retention và lệnh xử lý phù hợp.
+A **legal hold** never grants infinite retention of all data across all systems. Specify subjects, datasets, rationale, statutory/legal basis, expiry/release triggers, authorized viewers, and restriction from routine uses. Once lifted, re-apply normal retention and disposal instructions.
 
-**Không tự xóa chứng cứ của sự cố hoặc tranh chấp** để đạt chỉ số “100% deletion”, cũng không sao chép toàn bộ dữ liệu nhạy cảm vào ticket điều tra.
+**Never destroy incident or dispute evidence** just to hit a “100% deletion” KPI, nor dump sensitive files into open investigation tickets.
 
-## 28. Vendor AI: training data, embedding và mô hình không phải file CSV
+## 28. AI Vendors: Training Data, Embeddings, and Models Are Not CSV Files
 
-Nếu vendor AI đã nhận prompt, tài liệu học, transcript hỗ trợ hoặc dữ liệu học viên, các bản sao có thể nằm trong:
+If an AI vendor received prompts, course files, support transcripts, or learner records, copies may sit in:
 
-- Request/response logs, caches và backup;
-- Vector database, embeddings và search index;
+- Request/response logs, caches, and backups;
+- Vector databases, embeddings, and search indexes;
 - Training/fine-tuning datasets;
-- Tập kiểm thử chất lượng, đánh giá mô hình hoặc bộ dữ liệu con;
-- Artifacts/model checkpoints;
-- Các subprocessor cung cấp compute, giám sát, lưu trữ;
-- Bản trích xuất trong notebook, experiment tracking và object storage.
+- Quality-evaluation or subset datasets;
+- Model artifacts/checkpoints;
+- Compute, monitoring, and storage subprocessors;
+- Notebooks, experiment trackers, and object storage extracts.
 
-### 28.1. Những câu hỏi buộc phải làm rõ
+### 28.1. Questions That Must Be Clarified
 
-1. Vendor **có được phép dùng dữ liệu cho huấn luyện** hay chỉ xử lý inference theo chỉ dẫn?
-2. Data classes nào đã chuyển, ở region/subprocessor nào?
-3. Có record-level provenance và khả năng tìm/xóa dữ liệu trong dataset không?
-4. Có thể xóa prompt, vector, feature, fine-tuning input và logs theo phạm vi nào?
-5. **Model artifact** có còn biểu hiện/tiết lộ thông tin cá nhân không, và biện pháp nào khả thi để xử lý?
-6. Vendor có cung cấp chứng cứ kiểm tra được thay vì tuyên bố “AI tự quên” không?
-7. Nếu không thể hoàn nguyên tác động của training, các giới hạn kỹ thuật, rủi ro và nghĩa vụ pháp lý đã được xác định chưa?
-8. Có ngừng pipeline ingestion và API key trước khi được gửi thêm dữ liệu không?
+1. Was the vendor **permitted to train** or strictly instructed for inference?
+2. Which data classes moved, to which regions/subprocessors?
+3. Do record-level provenance and dataset deletion exist?
+4. To what extent can prompts, vectors, features, fine-tuning inputs, and logs be deleted?
+5. Can **model artifacts** expose/regurgitate personal info, and what mitigations are feasible?
+6. Does the vendor supply verifiable evidence instead of claiming “AI forgets automatically”?
+7. If training effects cannot be fully reversed, are technical limits, risks, and statutory duties documented?
+8. Were ingestion pipelines and API keys halted before additional data leaked?
 
-**Không hứa có thể xóa ảnh hưởng của một bản ghi khỏi mọi mô hình chỉ bằng xóa tệp đầu vào.** Cần thẩm định phương pháp, phạm vi, model version, tính tái nhận diện và biện pháp phù hợp theo luật/quan hệ thực.
+**Never promise deleting an input file erases all influence from every trained model.** Assess methods, scope, model versions, re-identifiability, and proportionate measures per law and real relationships.
 
-## 29. Bằng chứng hoàn trả và xóa: đo theo phạm vi, không theo lời khẳng định
+## 29. Return and Deletion Evidence: Measure by Scope, Not Assertions
 
-Một “certificate of deletion” có thể hữu ích, nhưng giá trị tùy **scope, người ký, phương pháp, thời gian và tính xác minh**.
+A “certificate of deletion” can help, yet its value hinges on **scope, signer, method, timestamp, and verifiability**.
 
-| Bằng chứng | Cho biết điều gì | Không thay thế |
+| Evidence | What It Shows | What It Does Not Replace |
 | --- | --- | --- |
-| Documented controller instruction | Ai quyết định trả/xóa và phạm vi | Bằng chứng đã thực thi |
-| Return manifest | Dataset/file/schema/count/digest | Dữ liệu được import đúng |
-| Recipient ACK | Đích nhận và xác minh từng giai đoạn | Bản sao vendor đã xóa |
-| Import/reconciliation report | Đúng số lượng/quan hệ và version | Phần giữ lại tại vendor |
-| Revocation evidence | Key/account/connector đã bị vô hiệu | Sao chép cũ hoặc backup |
-| Deletion job evidence | Thực thi từng store và kết quả | Chứng minh toàn bộ subprocessor đã xử lý |
-| Subprocessor attestations | Trạng thái xử lý ở nhà cung cấp phụ | Độc lập toàn bộ nếu scope thiếu |
-| Backup lifecycle evidence | Snapshot/expiry/restore controls | Thực hiện xóa dữ liệu active |
-| Exception register | Phần còn giữ, lý do, hạn, owner | Quyền giữ tự động hợp pháp |
-| Audit/inspection result | Đánh giá độc lập/phù hợp hợp đồng | Cam kết không còn rủi ro |
-| Closure report | Tổng hợp đầy đủ trạng thái | Quyền chủ thể tiếp tục phát sinh sau đó |
+| Documented controller instruction | Who chose return/delete and scope | Execution proof |
+| Return manifest | Datasets/files/schemas/counts/digests | Successful destination import |
+| Recipient ACK | Destination intake and stage checks | Vendor copy deletion |
+| Import/reconciliation report | Accurate counts, relations, versions | Vendor-retained residuals |
+| Revocation evidence | Keys/accounts/connectors disabled | Old exports or backups |
+| Deletion job evidence | Per-store execution and results | Proof all subprocessors acted |
+| Subprocessor attestations | Downstream processing status | Full independence if scope missing |
+| Backup lifecycle evidence | Snapshots/expiry/restore controls | Active-store deletion |
+| Exception register | Retained items, reasons, expiry, owners | Automatic lawful right to keep |
+| Audit/inspection result | Independent/contractual review | Zero residual risk guarantee |
+| Closure report | Consolidated status | Future post-exit subject rights |
 
-### 29.1. Cấu trúc một xác nhận xóa cần thiết
+### 29.1. Anatomy of an Adequate Deletion Confirmation
 
-- Legal entity và vai trò thực hiện;
+- Executing legal entity and role;
 - Contract/processing activity/purpose IDs;
-- Tenant và nhóm chủ thể, dataset/field/đích;
-- Phương thức và thời điểm xử lý;
-- Phạm vi bản sao (active, search, cache, vendor, backup);
-- Kết quả đã xác minh và phương pháp kiểm tra;
-- Ngoại lệ retention hợp lệ theo luật hoặc tình trạng chưa hoàn tất;
-- Thời hạn/biện pháp cô lập đối với ngoại lệ;
-- Người có thẩm quyền xác nhận, kênh liên hệ và điều kiện audit;
-- Không để dữ liệu cá nhân chi tiết ngoài cần thiết trong bản xác nhận.
+- Tenants, subject groups, datasets/fields/targets;
+- Disposal method and execution timestamp;
+- Copy scope (active, search, caches, vendor stores, backups);
+- Verified outcomes and testing/verification method;
+- Valid statutory retention exceptions or incomplete items;
+- Expiry/isolation controls on exceptions;
+- Authorized confirmer, contact channel, and audit conditions;
+- Exclusion of unneeded granular personal records inside the certificate itself.
 
-**Một văn bản “mọi dữ liệu đã bị xóa” nhưng thực tế còn snapshot không được nêu là chưa đủ trung thực**. Ngược lại, không yêu cầu vendor gửi các bản ghi đã xóa làm “bằng chứng” nếu gây tạo bản sao trái mục đích.
+**Saying “all data deleted” while undisclosed snapshots remain is untruthful.** Conversely, never demand deleted personal records back as “proof” if that recreates out-of-purpose copies.
 
-## 30. State machine cho một kế hoạch offboarding
+## 30. State Machine for an Offboarding Plan
 
 ```mermaid
 stateDiagram-v2
     [*] --> Proposed
-    Proposed --> Reviewed: Vai trò / purpose / data map được kiểm
-    Proposed --> Blocked: Thiếu quyền / không hợp lệ
-    Reviewed --> InstructionIssued: Chỉ dẫn được phê duyệt
-    InstructionIssued --> TransferRunning: Kênh và scope đã xác minh
-    InstructionIssued --> DeletionRunning: Chọn xóa, không cần trả
+    Proposed --> Reviewed: Roles / purpose / data map checked
+    Proposed --> Blocked: Missing authority / invalid
+    Reviewed --> InstructionIssued: Instruction approved
+    InstructionIssued --> TransferRunning: Channel and scope verified
+    InstructionIssued --> DeletionRunning: Delete chosen, no return needed
     TransferRunning --> TransferValidated: Import/reconciliation PASS
-    TransferRunning --> Partial: Thiếu hoặc lỗi
-    TransferValidated --> DeletionRunning: Xử lý bản sao cũ
-    DeletionRunning --> Partial: Có đích chưa hoàn tất
-    Partial --> TransferRunning: Bổ sung dữ liệu đúng scope
-    Partial --> DeletionRunning: Khắc phục nhánh xóa
-    DeletionRunning --> EvidenceReview: Kết quả đã đối soát
-    EvidenceReview --> Closed: Không còn nghĩa vụ chưa xử lý hoặc phần dư đã được quản trị đúng
-    EvidenceReview --> Partial: Bằng chứng chưa đạt
-    Blocked --> Reviewed: Khắc phục điều kiện
+    TransferRunning --> Partial: Missing data or error
+    TransferValidated --> DeletionRunning: Handle legacy copies
+    DeletionRunning --> Partial: Unfinished destinations remain
+    Partial --> TransferRunning: Supplement scoped data
+    Partial --> DeletionRunning: Remediate deletion branch
+    DeletionRunning --> EvidenceReview: Outcomes reconciled
+    EvidenceReview --> Closed: No open duties or residuals properly governed
+    EvidenceReview --> Partial: Insufficient evidence
+    Blocked --> Reviewed: Conditions fixed
     Closed --> [*]
 ```
 
-**Không nên có một trạng thái DONE ngay sau `ExportComplete`.** Hệ thống cần phản ánh riêng việc nhận dữ liệu ở đích, tính đầy đủ, phần xóa, subprocessor, ngoại lệ backup và trạng thái quyền chủ thể.
+**Never put a `DONE` state immediately after `ExportComplete`.** Workflows must track destination intake, completeness, copy erasure, subprocessors, backup exceptions, and subject-rights status independently.
 
-### 30.1. Trạng thái kỹ thuật không thay thế thẩm quyền
+### 30.1. Technical States Do Not Replace Governance Authority
 
-Một workflow có thể tự động chuyển từ `TransferValidated` sang `DeletionRunning` nếu controller đã có **chỉ dẫn hợp lệ được ghi trước và điều kiện nghiệm thu cụ thể**. Không cho kỹ sư tự đổi `approvalStatus=true` trong payload rồi chạy xóa khi chưa được phép.
+A workflow may auto-advance from `TransferValidated` to `DeletionRunning` if the controller pre-issued a **valid documented instruction with concrete acceptance gates**. Never allow engineers to set `approvalStatus=true` in a payload to delete without authority.
 
-## 31. Bản ghi audit và bằng chứng tối thiểu
+## 31. Minimal Audit and Evidence Record
 
 ```yaml
 exitCaseId: EXIT-LEARNING-CRM-2026-DEMO
@@ -851,11 +851,11 @@ governance:
   outcome: proposed_only
 ```
 
-**Đây là record giả lập.** Trường `controllerAuthorizationRef` phải trỏ tới quyết định có thẩm quyền từ hệ thống quản trị, không phải giá trị do vendor/client tự điền. Các ID có thể là dữ liệu cá nhân khi có thể liên kết và cần có quyền/hạn lưu riêng.
+**This is a simulated record.** `controllerAuthorizationRef` must resolve to an authorized governance decision—never self-asserted by vendor/client inputs. IDs may constitute personal data if linkable and require separate access/retention limits.
 
-## 32. TypeScript: cổng quyết định chuyển trạng thái offboarding
+## 32. TypeScript: Offboarding State-Transition Policy Gate
 
-Đoạn mã sau minh họa **phần policy kỹ thuật** cho một lệnh đã được phê duyệt và cập nhật từ nguồn tin cậy. Nó không tự xác lập nghĩa vụ pháp lý, không phải mã production, và không thực hiện xóa thật.
+This snippet illustrates the **technical policy portion** for an instruction approved and sourced from trusted state. It does not establish statutory duties, is not production code, and performs no real deletion.
 
 ```ts
 type ExitChoice = "return_then_delete" | "delete_without_return";
@@ -941,34 +941,34 @@ function canExecuteExitStep(
 }
 ```
 
-### 32.1. Các giới hạn bảo mật cần bổ sung
+### 32.1. Security Limits to Add in Production
 
-- `approvedScopeDigestRef` được đặt trong **chỉ dẫn tin cậy** và phải lấy từ registry phía server hoặc chữ ký đã xác minh; không được đọc lại từ payload bên gọi. `scopeDigestRef` của request chỉ là giá trị cần đối chiếu, không tự mang quyền.
-- `TrustedImportReceipt` phải lấy từ **nguồn kiểm chứng độc lập phía server**, không từ JSON do caller tự gửi. Đảm bảo trạng thái `verified` có nghĩa import/UAT đủ phạm vi thật, thay vì chỉ nhận đủ bytes.
-- `approved`, `controllerId`, `tenantId`, `expiresAtMs` phải là thông tin tin cậy có version, không từ payload tự khai.
-- `canExecuteExitStep` chỉ kiểm tra quyết định mẫu cho một scope; **không xác nhận** trường hợp pháp lý phải lưu, các dòng dịch vụ còn mở hoặc DSAR chưa hoàn tất.
-- Một lệnh xóa cần giới hạn **đúng dataset, tenant, row IDs, destinations và phiên bản**, chống replay và bảo vệ idempotency.
-- Việc đáp ứng `return_then_delete` **không tự xóa dữ liệu**: còn phải kiểm tra thực thi và bản sao/subprocessor.
-- Nếu vendor độc lập quyết định mục đích cho một dữ liệu riêng, cần workflow và căn cứ khác; không dùng hàm này để cưỡng chế mọi dataset của vendor.
-- Không lấy hash của tập dễ đoán làm bằng chứng độc lập nếu không bảo vệ manifest/scope registry.
-- Worker phải re-check policy và trạng thái quyền ở **điểm thực hiện**, không dùng mã approval cũ từ queue như giấy phép vĩnh viễn.
+- `approvedScopeDigestRef` belongs in **trusted instructions** sourced from server-side registries or verified signatures—never read from caller payloads. Request `scopeDigestRef` is only matched against it, carrying zero self-authority.
+- `TrustedImportReceipt` must come from an **independent server-side verification source**, never JSON sent by the caller. Ensure `verified` means actual scoped import/UAT passed, not merely bytes arriving.
+- `approved`, `controllerId`, `tenantId`, and `expiresAtMs` must be versioned trusted values, never self-asserted.
+- `canExecuteExitStep` checks only sample gate logic for one scope; it **does not verify** statutory retention duties, other active services, or open DSARs.
+- Deletion jobs must bind **exact datasets, tenants, row IDs, destinations, and versions** with replay protection and idempotency.
+- Passing `return_then_delete` **does not execute deletion**: execution, copies, and subprocessors still need verification.
+- Where a vendor independently decides purposes for separate data, use a distinct workflow and basis—never coerce all vendor datasets through this gate.
+- Avoid predictable dataset hashes as independent proof without protecting manifest/scope registries.
+- Workers must recheck policies and rights at **execution time**, never treating stale queue approvals as permanent permits.
 
-### 32.2. Những trường hợp cần chặn
+### 32.2. Cases That Must Be Blocked
 
-1. Một tenant khác được gắn vào export.
-2. Người gửi giả danh vendor đã được duyệt.
-3. Chọn xóa nhưng đối tác yêu cầu export thêm vì mục đích mới.
-4. Vendor yêu cầu xóa ngay khi import chưa xác minh đối với lựa chọn trả rồi xóa.
-5. Job hết hạn hoặc controller thu hồi chỉ dẫn.
-6. Scope/batch thay đổi sau khi được duyệt.
-7. Chưa phân loại dữ liệu thuộc nghĩa vụ lưu riêng.
-8. Subprocessor chưa nhận chỉ dẫn phù hợp nhưng workflow muốn đóng.
-9. Vendor còn connector phát dữ liệu sau ngày ngừng.
-10. Có DSAR đang xử lý mà chuyển trạng thái không điều phối.
+1. Another tenant injected into the export.
+2. Caller impersonating an approved vendor.
+3. Deletion was chosen, yet partner asks to export extra data for a new purpose.
+4. Vendor demands immediate deletion before import verifies under return-then-delete.
+5. Job expired or controller revoked instruction.
+6. Scope/batch changed post-approval.
+7. Statutory retention data unclassified.
+8. Subprocessor uninstructed yet workflow attempts closure.
+9. Vendor connector continues emitting data post-cutoff.
+10. Open DSARs unmanaged across state transitions.
 
-## 33. Vitest minh họa: kiểm tra điều kiện trước hoàn trả/xóa
+## 33. Illustrative Vitest Suite: Pre-Return/Delete Condition Checks
 
-Ví dụ kiểm thử cùng các kiểu trong mục trước. Các tình huống dùng **dữ liệu giả**, không có thao tác lên nhà cung cấp hay database thật.
+Test examples matching the types above. Scenarios use **synthetic data** with zero operations on real vendors or databases.
 
 ```ts
 import { describe, expect, it } from "vitest";
@@ -1099,17 +1099,17 @@ describe("vendor exit execution gate", () => {
 });
 ```
 
-**Lưu ý:** Các ví dụ chưa được chạy trong repository. Trong production, phải có **server-side authorization**, chứng cứ quyết định từ controller, token thực thi có hạn và scope, bảo vệ job queue khỏi giả mạo/replay, kiểm tra từng record, xác thực trạng thái import từ nguồn tin cậy và thực thi xóa tại đích đúng quyền. Test logic trên không thay thế test API, database, cloud, subprocessor và restore.
+**Note:** These examples were not executed in this repository. Production requires **server-side authorization**, controller-sourced decision records, scoped/expiring execution tokens, tamper/replay-resistant job queues, per-record enforcement, trusted import verification, and proper deletion authorization. Logic tests do not replace API, database, cloud, subprocessor, and restore testing.
 
-## 34. SQL và quy trình đối soát dữ liệu hoàn trả
+## 34. SQL and Procedures for Reconciling Returned Data
 
-**Không dùng một truy vấn tổng số hàng** làm chứng cứ hoàn trả đủ. Cần phân vùng theo tenant/dataset và phiên bản, đồng thời kiểm tra các liên kết học viên–khóa–điểm.
+**Never rely on one total row-count query** as sufficient return proof. Partition by tenant/dataset and version, and verify learner–course–grade links.
 
-### 34.1. Ví dụ truy vấn đối soát theo scope
+### 34.1. Scoped Reconciliation Query Example
 
 ```sql
--- Query minh họa trên kho được phép, dùng biến backend tin cậy.
--- Không trả về hồ sơ cá nhân cho người chỉ có quyền xem thống kê.
+-- Illustrative query on an authorized store using trusted backend bindings.
+-- Do not return personal profiles to users authorized only for statistics.
 SELECT
     e.tenant_id,
     e.course_id,
@@ -1123,374 +1123,372 @@ WHERE e.tenant_id = :authorized_tenant_id
 GROUP BY e.tenant_id, e.course_id;
 ```
 
-So sánh với thống kê nguồn tạo **trong cùng snapshot/version và tiêu chí đếm**. Số enrollment không bằng số người học duy nhất nếu một người đăng ký nhiều khóa. Kết quả 100% row count có thể vẫn sai khi dữ liệu bị hoán đổi người, thiếu attachment hoặc cập nhật consent mới nhất chưa được áp dụng.
+Compare against source counts **for the exact same snapshot/version and counting rules**. Enrollment rows do not equal distinct learners if one learner takes multiple courses. Even a 100% row-count match can still fail if records swapped owners, attachments dropped, or recent consent updates were missed.
 
-### 34.2. Đối soát không tạo thêm kho PII
+### 34.2. Reconcile Without Creating Another PII Store
 
-Ưu tiên checksum/manifest về dữ liệu thực đã được bảo vệ, các metric theo scope, ID record giả/được mã hóa tham chiếu có kiểm soát và **sample UAT được phép**. Không gửi CSV đầy đủ đến Slack/ticket để “đối chiếu thủ công”. Những bản tạm hoặc hash của tập dễ đoán cũng cần retention và quyền.
+Prefer protected data checksums/manifests, scoped metrics, controlled synthetic/encrypted record IDs, and **permitted UAT samples**. Never paste full CSVs into Slack/tickets for “manual checking.” Temporary files and hashes over predictable inputs also require retention and access controls.
 
-### 34.3. Tránh xóa trước khi đối soát đạt
+### 34.3. Never Delete Prior to Passing Reconciliation
 
-Nếu chọn `return_then_delete`, chỉ dẫn thực thi có thể chờ **acceptance gate**: dataset có thể nhập, row/relationship phù hợp, trạng thái quyền được chuyển, người nhận được xác minh và các lỗi còn mở được phân loại. Gate này **không tự kéo dài vô hạn việc xử lý tại vendor cũ**; phải có mốc/escalation khi import lỗi và tuân thủ nghĩa vụ hợp đồng/pháp luật.
+When `return_then_delete` is chosen, execution waits on an **acceptance gate**: importable dataset, matching rows/relations, transferred rights states, verified recipients, and triaged errors. This gate **must not extend processing at the old vendor indefinitely**; enforce escalation deadlines on import failures alongside contractual/statutory duties.
 
-## 35. Kế hoạch khẩn cấp khi vendor mất khả năng hợp tác
+## 35. Contingency Plan When Vendors Lose Cooperation Capability
 
-Offboarding bình thường giả định vendor còn hoạt động. Thực tế có thể xảy ra:
+Normal offboarding assumes an active, cooperative vendor. Realities include:
 
-- Vendor bị phá sản, sáp nhập hoặc dừng hạ tầng;
-- Tài khoản bị khóa do tranh chấp hóa đơn;
-- Sự cố ransomware khiến export không an toàn;
-- Người phụ trách vendor rời công ty, mất quyền vào dữ liệu;
-- Dữ liệu đã được giao cho subprocessor mà không thể liên lạc trực tiếp;
-- Nhà cung cấp ngừng hỗ trợ định dạng dữ liệu cũ;
-- Dữ liệu bị mã hóa bằng khóa chỉ vendor quản lý;
-- Vendor từ chối cung cấp chứng cứ xóa.
+- Vendor bankruptcy, merger, or infrastructure shutdown;
+- Account lockout due to billing disputes;
+- Ransomware rendering exports unsafe;
+- Vendor contacts departing, losing data access;
+- Data delegated to unreachable subprocessors;
+- Vendor dropping legacy export format support;
+- Data encrypted under vendor-exclusive keys;
+- Vendor refusing deletion evidence.
 
-### 35.1. Tính sẵn sàng từ trước
+### 35.1. Prepare Readiness Upfront
 
-Tại giai đoạn ký/gia hạn nên xác định:
+At contract signing/renewal, establish:
 
-1. **Periodic scoped export** hoặc cơ chế backup có quyền và điều kiện phù hợp để không bị khóa dữ liệu.
-2. Định dạng có tài liệu, manifest, khả năng import độc lập và khóa giải mã.
-3. Người liên hệ escalation, bên thay thế, access rights và time window.
-4. Nếu có escrow, phân loại rõ **nguồn, khóa, phần mềm và quyền được phép giải ngân**, tránh escrow tự tạo rủi ro privacy.
-5. Phương án duy trì dịch vụ cốt lõi khi kết nối vendor bị cắt.
-6. Kịch bản ứng phó sự cố/vi phạm dữ liệu, preservation có căn cứ và revocation.
-7. Biện pháp đối soát subprocessor khi primary vendor không còn đáp ứng.
-8. Kế hoạch xử lý dữ liệu còn thiếu, không tự bịa trạng thái “đã xóa” khi không xác minh được.
+1. **Periodic scoped exports** or authorized backup mechanisms preventing data lock-in.
+2. Documented formats, manifests, independent importability, and decryption keys.
+3. Escalation contacts, backups, access rights, and exit windows.
+4. Where escrow exists, define **sources, keys, software, and release triggers** without letting escrow itself introduce privacy risks.
+5. Core continuity plans when vendor links break.
+6. Incident/breach response, justified preservation, and revocation playbooks.
+7. Subprocessor reconciliation paths if the primary vendor becomes unresponsive.
+8. Procedures for missing data—never fabricate “deleted” status if unverifiable.
 
-### 35.2. Trạng thái “không thể kiểm chứng”
+### 35.2. “Unverifiable” Status
 
-Nếu không còn khả năng xác minh xóa bản sao phía vendor, cần ghi **UNVERIFIED/PARTIAL**, dữ liệu và đích bị ảnh hưởng, nỗ lực/biện pháp đã thực hiện, đánh giá rủi ro, nghĩa vụ thông báo theo luật và owner tiếp tục xử lý. **Không xóa trạng thái chưa chắc chắn bằng cách đổi ticket thành CLOSED**.
+If verifying vendor copy deletion becomes impossible, record **UNVERIFIED/PARTIAL**, affected data and targets, efforts/measures taken, risk assessment, statutory notification duties, and follow-up owner. **Never erase uncertainty by flipping a ticket to `CLOSED`.**
 
-## 36. Ma trận kiểm thử toàn bộ vòng đời kết thúc hợp tác
+## 36. Full Offboarding Lifecycle Test Matrix
 
-Bộ kiểm thử nên dùng **dữ liệu tổng hợp/giả lập**, ít nhất hai tenant và nhiều mục đích. Các ca **EXIT-01 đến EXIT-80** nhằm phát hiện cả việc thiếu hoàn trả lẫn dữ liệu/bản sao tiếp tục tồn tại ngoài phạm vi.
+Test suites should use **synthetic/mock data**, at least two tenants, and multiple purposes. Cases **EXIT-01 through EXIT-80** detect both incomplete returns and lingering out-of-scope copies.
 
-| ID | Kịch bản | Kết quả kỳ vọng |
+| ID | Scenario | Expected Result |
 | --- | --- | --- |
-| EXIT-01 | Hết hợp đồng nhưng CRM vẫn nhận contact mới | Connector bị ngừng theo phạm vi và mốc |
-| EXIT-02 | Vendor báo tài khoản đóng, DB vẫn còn bản sao | Chưa công nhận deletion completed |
-| EXIT-03 | Processor được yêu cầu trả dữ liệu nhưng tự chọn chỉ xóa | Chặn sai chỉ dẫn, xử lý theo lựa chọn hợp lệ |
-| EXIT-04 | Controller muốn xóa nhưng vendor cứ giữ “để phân tích” | Không lấy lợi ích thương mại làm ngoại lệ |
-| EXIT-05 | Hai controller độc lập bị xử lý như controller–processor | Phân vai lại, không áp lệnh sai mô hình |
-| EXIT-06 | SaaS vừa có dữ liệu processor vừa có billing data riêng | Tách mục đích/vai trò/retention mỗi dataset |
-| EXIT-07 | Một trường rời nền tảng, trường khác vẫn hoạt động | Không trả/xóa chéo tenant |
-| EXIT-08 | Exit instruction không có chủ thể phê duyệt | Không thực thi thao tác quan trọng |
-| EXIT-09 | Vendor tự gửi `approved=true` | Không công nhận quyền từ payload không tin cậy |
-| EXIT-10 | Scope đổi sau khi controller đã duyệt | Digest/version guard từ chối |
-| EXIT-11 | Export được chuyển đến endpoint bên thứ ba mới | Recipient review và kênh xác thực chặn |
-| EXIT-12 | File export qua plaintext HTTP | Bảo mật đường truyền theo policy fail |
-| EXIT-13 | TLS certificate sai hostname | Client không bỏ qua xác minh certificate |
-| EXIT-14 | SFTP host key đổi bất thường | Kiểm tra lại identity ngoài băng |
-| EXIT-15 | Signed URL hết hạn nhưng bucket vẫn giữ file | Object retention/cleanup tiếp tục |
-| EXIT-16 | Link bearer được forward cho người khác | Portal auth/recipient scoping khi cần |
-| EXIT-17 | JSON export tự thêm trường sức khỏe mới | Field allowlist chặn |
-| EXIT-18 | Một batch chứa ID học viên của tenant khác | Query/validator từng record fail |
-| EXIT-19 | File CSV có công thức khi mở bằng spreadsheet | Format-specific sanitization/test fail |
-| EXIT-20 | XLSX có hidden sheet còn dữ liệu người khác | Không phát hành file chưa làm sạch |
-| EXIT-21 | PDF báo cáo chỉ che ID bằng hình chữ nhật | Redaction validation fail |
-| EXIT-22 | ZIP giải nén có path traversal hoặc bomb | Sandbox/quota từ chối |
-| EXIT-23 | Export chỉ có contacts, thiếu attachments đã duyệt | Reconciliation nêu dataset thiếu |
-| EXIT-24 | Điểm đã sửa bị ghi thành điểm cũ | Version/source-of-truth check fail |
-| EXIT-25 | Học viên có hai enrollment nhưng count distinct không đúng | Phân biệt row và người duy nhất |
-| EXIT-26 | Ngày tháng bị đảo vùng giờ | Schema/precision/timezone validation fail |
-| EXIT-27 | Mã học viên mất số 0 đầu | Bảo toàn khóa dạng text |
-| EXIT-28 | Chứng chỉ không còn tham chiếu người học sau import | Referential-integrity check fail |
-| EXIT-29 | Dữ liệu của trẻ em bị export sang recipient không được duyệt | Data class/recipient gate chặn |
-| EXIT-30 | Snapshot trả đủ, delta cập nhật cuối kỳ bị thiếu | Không nghiệm thu trước delta reconciliation |
-| EXIT-31 | Import được HTTP 200 nhưng schema chưa kiểm | Không đánh dấu returned verified |
-| EXIT-32 | Vendor báo đã gửi file nhưng destination chưa nhận | Chưa xác minh transfer |
-| EXIT-33 | Digest của file và manifest không khớp | Từ chối/điều tra toàn vẹn |
-| EXIT-34 | Chữ ký số đúng nhưng không phủ file phụ | Kiểm tra phạm vi chữ ký/manifest |
-| EXIT-35 | Job export chạy lại với version/recipient mới | Recheck và idempotency chặn |
-| EXIT-36 | Vendor tự xóa nguồn trước khi controller nghiệm thu return | Guard và xử lý breach/exception |
-| EXIT-37 | Bộ lọc export thiếu trường consent đã phê duyệt | Data contract/rights validation fail |
-| EXIT-38 | Consent vừa bị rút nhưng vendor mới dùng snapshot cũ | Rights/version check tại điểm sử dụng |
-| EXIT-39 | Chỉnh sửa điểm ở vendor cũ không chuyển sang mới | Correction sync/reconciliation |
-| EXIT-40 | Yêu cầu truy cập đang mở khi hợp đồng chấm dứt | Handoff có owner, scope, deadline |
-| EXIT-41 | Học viên yêu cầu xóa, processor chỉ xác nhận đã nhận | Không tuyên bố xóa xong |
-| EXIT-42 | Một bài nhóm chứa nội dung nhiều người | Không xóa/xuất trái phạm vi người khác |
-| EXIT-43 | Legal hold hợp lệ cho tập nhỏ nhưng vendor giữ cả tenant | Thu hẹp exception theo đối tượng |
-| EXIT-44 | Hết hạn retention, data exception không được rà lại | Trigger xử lý đúng hạn |
-| EXIT-45 | DB active đã xóa nhưng search index còn | Reconciliation chưa hoàn tất |
-| EXIT-46 | File tạm vẫn nằm trong laptop nhân viên vendor | Device/offboarding controls xử lý |
-| EXIT-47 | DLQ giữ payload trong nhiều tháng không có lý do | TTL/ACL audit fail |
-| EXIT-48 | Analytics/feature store còn profile cá nhân | Xử lý tiếp theo provenance và scope |
-| EXIT-49 | Vector index còn dữ liệu được yêu cầu xử lý | Rights/technical limitation review |
-| EXIT-50 | AI vendor nói “đã untrain” không có mô tả phương pháp | Yêu cầu bằng chứng/giới hạn kỹ thuật |
-| EXIT-51 | Subprocessor email còn danh bạ sau vendor chính chấm dứt | Flow-down/attestation và đối soát |
-| EXIT-52 | Vendor dùng thêm subprocessor chưa kê khai | Inventory/contract review và xử lý |
-| EXIT-53 | Backup immutable chưa tới kỳ rotation | Có plan retention/isolation/restore guard phù hợp |
-| EXIT-54 | Backup restore làm hồi sinh dữ liệu đã xóa | Reapply rights trước serving |
-| EXIT-55 | Cryptographic erase xóa khóa chung nhiều tenant | Không cho hủy ảnh hưởng dữ liệu ngoài scope |
-| EXIT-56 | Khóa đã bị xóa nhưng plaintext log vẫn còn | Không coi cryptographic erase là đủ |
-| EXIT-57 | API key vendor vẫn truy cập được sau cutover | Final credential revoke test fail |
-| EXIT-58 | Refresh token còn hiệu lực sau xóa user | Revoke OAuth grant/session |
-| EXIT-59 | Webhook cũ vẫn gửi data sau ngày dừng | Subscription/endpoints bị tắt |
-| EXIT-60 | Topic ACL vẫn cho vendor cũ subscribe | Broker permissions phải thu hồi |
-| EXIT-61 | Vendor bị ngừng tài khoản trước khi lấy export | Exit windows/fallback được kích hoạt |
-| EXIT-62 | Nhà cung cấp mới không đọc được định dạng độc quyền | Import test/UAT fail trước cutover |
-| EXIT-63 | Một người có hai ID ở nguồn khác nhau | Identity mapping theo scope, không merge ẩu |
-| EXIT-64 | Học viên bị nhập nhầm sang trường khác | Cross-tenant correction và audit |
-| EXIT-65 | File export/manifest chứa API token hoặc bí mật | Secret minimization/security scan fail |
-| EXIT-66 | Log audit lưu toàn bộ CSV “làm chứng cứ” | Audit minimization fail |
-| EXIT-67 | Ticket vendor xóa không có dataset/tenant cụ thể | Chưa đủ chứng cứ cho phạm vi |
-| EXIT-68 | Signed deletion certificate do người không có thẩm quyền | Xác minh người ký và scope |
-| EXIT-69 | Deletion job hoàn thành một store, subprocessor chưa trả lời | Workflow PARTIAL, không CLOSED |
-| EXIT-70 | Vendor giữ dữ liệu vì “có thể dùng bán hàng sau” | Không chấp nhận mục đích mới mặc định |
-| EXIT-71 | Backup đủ hạn nhưng không chạy rotation | Alert/cleanup/owner và evidence |
-| EXIT-72 | Rights request đến sau ngày chấm dứt nhưng dữ liệu còn giữ hợp lệ | Vẫn có kênh phối hợp/thực hiện quyền khi áp dụng |
-| EXIT-73 | Vendor mới nhận cả dữ liệu ngoài mục đích | Recipient minimization kiểm tra lại |
-| EXIT-74 | Một loại dữ liệu có nghĩa vụ lưu, loại khác phải xóa | Phân loại theo purpose/retention riêng |
-| EXIT-75 | Phí export cao gây trì hoãn không có phương án | Escalation theo hợp đồng/luật và continuity |
-| EXIT-76 | Hợp đồng hết nhưng có sự cố dữ liệu đang điều tra | Preservation có căn cứ, không xóa chứng cứ trái quy trình |
-| EXIT-77 | Vendor không hợp tác hoặc mất khả năng thanh toán | Trạng thái UNVERIFIED, contingency và risk response |
-| EXIT-78 | Bộ kiểm thử đơn vị PASS nhưng storage share public | Runtime/object ACL test fail |
-| EXIT-79 | DSAR đã đánh dấu completed trước khi hết pending branch | Case reconciliation chặn |
-| EXIT-80 | Chứng cứ return/xóa đầy đủ nhưng quyền tạm vẫn còn | Không close trước khi revoked/exception documented |
+| EXIT-01 | Contract ends yet CRM still receives new contacts | Connector halted per scope and milestone |
+| EXIT-02 | Vendor says account closed while DB retains copies | Deletion not marked completed |
+| EXIT-03 | Processor instructed to return data chooses delete-only | Invalid deviation blocked; valid choice enforced |
+| EXIT-04 | Controller requests deletion; vendor keeps “for analytics” | Commercial wishes rejected as exception |
+| EXIT-05 | Two independent controllers treated like controller–processor | Roles reclassified; wrong-model commands blocked |
+| EXIT-06 | SaaS holds both processor data and its own billing data | Purpose/role/retention segregated per dataset |
+| EXIT-07 | One school exits platform while others remain active | Zero cross-tenant return or deletion |
+| EXIT-08 | Exit instruction lacks authorized approver | Critical operations blocked |
+| EXIT-09 | Vendor self-sends `approved=true` | Untrusted payload authority ignored |
+| EXIT-10 | Scope altered after controller approval | Digest/version guard rejects |
+| EXIT-11 | Export routed to new third-party endpoint | Blocked by recipient review and channel auth |
+| EXIT-12 | Export sent over plaintext HTTP | Transport security policy fails |
+| EXIT-13 | TLS certificate mismatches hostname | Client refuses to bypass certificate check |
+| EXIT-14 | SFTP host key changes unexpectedly | Out-of-band identity re-verification triggered |
+| EXIT-15 | Signed URL expires while bucket still holds file | Object retention/cleanup continues |
+| EXIT-16 | Bearer link forwarded to another person | Portal auth/recipient scoping blocks where needed |
+| EXIT-17 | JSON export auto-adds new health field | Field allowlist blocks |
+| EXIT-18 | Batch includes learner ID from another tenant | Per-record query/validator fails |
+| EXIT-19 | CSV export triggers spreadsheet formula execution | Format sanitization/test fails |
+| EXIT-20 | XLSX holds hidden sheet with others' data | Unsanitized file blocked from release |
+| EXIT-21 | PDF report masks ID only with visual rectangle | Redaction validation fails |
+| EXIT-22 | ZIP extraction triggers path traversal or zip bomb | Sandbox/quota rejects |
+| EXIT-23 | Export holds contacts yet misses approved attachments | Reconciliation flags missing dataset |
+| EXIT-24 | Corrected grade overwritten by stale score | Version/source-of-truth check fails |
+| EXIT-25 | Learner holds two enrollments; distinct count wrong | Rows separated from unique subjects |
+| EXIT-26 | Dates shifted across timezones | Schema/precision/timezone validation fails |
+| EXIT-27 | Learner ID drops leading zeros | Text key preservation enforced |
+| EXIT-28 | Certificates lose learner references post-import | Referential-integrity check fails |
+| EXIT-29 | Children's data exported to unapproved recipient | Data-class/recipient gate blocks |
+| EXIT-30 | Snapshot complete yet late delta updates missing | Acceptance withheld pending delta reconciliation |
+| EXIT-31 | Import returns HTTP 200 without schema check | Not marked returned/verified |
+| EXIT-32 | Vendor claims file sent yet destination missed it | Transfer stays unverified |
+| EXIT-33 | File digest mismatches manifest | Rejected; integrity investigated |
+| EXIT-34 | Digital signature valid yet excludes sidecar files | Signature/manifest coverage checked |
+| EXIT-35 | Export job retries with altered version/recipient | Recheck and idempotency block |
+| EXIT-36 | Vendor deletes source before controller accepts return | Guard blocks; breach/exception handled |
+| EXIT-37 | Export filter drops approved consent fields | Data contract/rights validation fails |
+| EXIT-38 | Consent just withdrawn yet new vendor uses old snapshot | Rights/version check at point of use |
+| EXIT-39 | Grade edits at old vendor fail to reach new vendor | Correction sync/reconciliation catches |
+| EXIT-40 | Open access request when contract terminates | Handoff assigns owner, scope, deadline |
+| EXIT-41 | Learner requests deletion; processor only ACKs receipt | Erasure not declared complete |
+| EXIT-42 | Group assignment contains multiple learners' content | No out-of-scope deletion/export of others |
+| EXIT-43 | Valid legal hold covers small subset yet vendor holds whole tenant | Exception narrowed to exact subjects |
+| EXIT-44 | Retention expires; data exception unreviewed | Timely disposal trigger fires |
+| EXIT-45 | Active DB cleared yet search index remains | Reconciliation remains incomplete |
+| EXIT-46 | Temp file lingers on vendor employee laptop | Device/offboarding controls remediate |
+| EXIT-47 | DLQ keeps payloads for months without justification | TTL/ACL audit fails |
+| EXIT-48 | Analytics/feature store holds personal profiles | Handled per provenance and scope |
+| EXIT-49 | Vector index retains data subject to rights request | Rights/technical limitation review triggered |
+| EXIT-50 | AI vendor says “untrained” without describing method | Evidence/technical limits demanded |
+| EXIT-51 | Email subprocessor keeps lists after primary exits | Flow-down/attestation and reconciliation |
+| EXIT-52 | Vendor used undisclosed subprocessor | Inventory/contract review and remediation |
+| EXIT-53 | Immutable backup not yet at rotation cycle | Appropriate retention/isolation/restore guard plan |
+| EXIT-54 | Backup restore resurrects deleted data | Rights re-applied before serving |
+| EXIT-55 | Cryptographic erase wipes multi-tenant shared key | Deletion blocked from harming out-of-scope data |
+| EXIT-56 | Key deleted while plaintext logs persist | Cryptographic erase rejected as sufficient |
+| EXIT-57 | Vendor API key still works post-cutover | Final credential revocation test fails |
+| EXIT-58 | Refresh token stays valid post-user deletion | OAuth grants/sessions revoked |
+| EXIT-59 | Legacy webhook keeps emitting data post-cutoff | Subscriptions/endpoints disabled |
+| EXIT-60 | Topic ACL still permits old vendor subscriptions | Broker permissions revoked |
+| EXIT-61 | Vendor locks account prior to export retrieval | Exit windows/fallbacks invoked |
+| EXIT-62 | New vendor cannot parse proprietary format | Import/UAT test fails pre-cutover |
+| EXIT-63 | One person holds two IDs across sources | Scoped identity mapping without reckless merging |
+| EXIT-64 | Learner imported into wrong school | Cross-tenant correction and audit |
+| EXIT-65 | Export file/manifest leaks API token or secret | Secret minimization/security scan fails |
+| EXIT-66 | Audit log stores full CSV “as evidence” | Audit minimization fails |
+| EXIT-67 | Vendor deletion ticket omits dataset/tenant | Insufficient scoped evidence |
+| EXIT-68 | Deletion certificate signed by unauthorized person | Signer and scope verified |
+| EXIT-69 | Deletion job clears one store; subprocessor silent | Workflow stays PARTIAL, not CLOSED |
+| EXIT-70 | Vendor keeps data “for potential future sales” | Unapproved new purpose rejected |
+| EXIT-71 | Backups pass TTL without running rotation | Alerts/cleanup/owner and evidence triggered |
+| EXIT-72 | Rights request arrives post-termination for legally kept data | Coordination/execution channel stays open where applicable |
+| EXIT-73 | New vendor receives data outside purpose | Recipient minimization rechecked |
+| EXIT-74 | One dataset legally retained while another must delete | Segregated by purpose/retention class |
+| EXIT-75 | High export fees stall exit without fallback | Contractual/legal escalation and continuity |
+| EXIT-76 | Contract expires during active data incident investigation | Justified preservation prevents unlawful evidence loss |
+| EXIT-77 | Vendor uncooperative or insolvent | Marked UNVERIFIED; contingency/risk response |
+| EXIT-78 | Unit tests pass while storage share stays public | Runtime/object ACL test fails |
+| EXIT-79 | DSAR marked completed with pending branches | Case reconciliation blocks |
+| EXIT-80 | Return/delete proof full yet temp access lingers | Cannot close until revoked/exception documented |
 
-### 36.1. Khung test case chuẩn
+### 36.1. Standard Test Case Anatomy
 
-Mỗi test có: **initial role/purpose/tenant/data class, trạng thái hợp đồng, controller instruction, scope version, kỳ vọng, điều kiện retention, tác vụ, các sink, bằng chứng thực tế và người xử lý lỗi**. Dùng dữ liệu giả; khi kiểm thử hệ thống production phải có phê duyệt/scope phù hợp. **Một test `delete=success` của một bảng không thay thế test subprocessor, object versions, backup và DSAR**.
+Each test specifies: **initial role/purpose/tenant/data class, contract state, controller instruction, scope version, expectation, retention conditions, operations, all sinks, runtime evidence, and error handler**. Use synthetic data; testing production requires proper approval/scope. **A single table's `delete=success` never replaces subprocessor, object-version, backup, and DSAR tests.**
 
-## 37. Case study: chuyển hệ thống hỗ trợ và CRM của trường học
+## 37. Case Study: Migrating a School's Support and CRM System
 
-### 37.1. Bối cảnh
+### 37.1. Context
 
-Nền tảng A hỗ trợ ba trường X, Y, Z qua nhà cung cấp CRM cũ V. V được thuê để vận hành ticket và gửi email dịch vụ; email marketing có quy trình lựa chọn riêng. Dữ liệu từng được lưu:
+Platform A supports three schools—X, Y, and Z—via legacy CRM Vendor V. V runs support tickets and service emails; marketing emails follow separate opt-in workflows. Stored data include:
 
-- `contacts`: ID, email, số điện thoại;
-- `enrollments`: mã khóa, tiến độ;
-- `support_tickets`: nội dung và attachment;
-- `email_events`: delivery và trạng thái chọn nhận;
-- `customer_properties`: segment, ghi chú và một số dữ liệu dẫn xuất;
-- `crm_exports`: báo cáo CSV do Support tải;
-- `provider_logs`: request/response, account audit;
-- `subprocessor_mail`: dispatch log/danh sách liên hệ;
-- `backup_snapshots`: phiên bản định kỳ tại vendor.
+- `contacts`: ID, email, phone;
+- `enrollments`: course codes, progress;
+- `support_tickets`: contents and attachments;
+- `email_events`: deliveries and opt-in statuses;
+- `customer_properties`: segments, notes, and derived attributes;
+- `crm_exports`: CSV reports downloaded by Support;
+- `provider_logs`: requests/responses, account audits;
+- `subprocessor_mail`: dispatch logs/contact lists;
+- `backup_snapshots`: periodic vendor snapshots.
 
-Trường X ngừng dùng dịch vụ V, Y và Z vẫn dùng. A muốn chuyển hoạt động của X sang nhà cung cấp N mà không gián đoạn hỗ trợ và không tạo bản sao dữ liệu trái mục đích.
+School X terminates Vendor V while Y and Z stay. A wants to move X's operations to Vendor N without disrupting support or creating out-of-purpose data copies.
 
-### 37.2. Yêu cầu phân loại
+### 37.2. Classification Requirements
 
-| Luồng/dữ liệu | Hành động gợi ý để đánh giá | Cảnh báo |
+| Flow/Data | Suggested Action to Assess | Warning |
 | --- | --- | --- |
-| Contact của X | Trả cho bên có thẩm quyền, xác minh trạng thái mới | Không gửi kèm Y/Z |
-| Ticket X | Trả đúng scope, kiểm tra tệp nhiều người và nhạy cảm | Không gửi log debug thừa |
-| Email service preference | Chuyển lựa chọn có version, không reset | Không bật tiếp thị mặc định |
-| Email marketing riêng | Review mục đích/điều kiện cho vendor mới | Không tự dùng consent cũ ngoài phạm vi |
-| CRM feature derived | Phân loại có còn liên kết người không | Không mặc định ẩn danh |
-| Contact Y/Z | Không đổi/sửa/xóa | Tránh shared account/backup hủy chéo |
-| Backup chung V | Rà cách tách scope và retention có kiểm soát | Không hứa xóa ngay mọi snapshot |
-| Vendor billing độc lập | Đánh giá vai trò và nghĩa vụ riêng | Không áp nhãn processor cho mọi dòng |
-| DSAR của học viên X đang mở | Điều phối V và N cho đúng dữ liệu | Không để lạc ticket khi chuyển |
-| Subprocessor email | Chấm dứt luồng X theo hợp đồng và vai trò | Phối hợp evidence |
+| X's contacts | Return to authorized party; verify latest state | Exclude Y/Z |
+| X's tickets | Return in scope; check multi-person/sensitive files | Exclude excess debug logs |
+| Service email prefs | Transfer versioned choices without reset | Never default marketing on |
+| Separate marketing emails | Review purpose/conditions for new vendor | Do not reuse old consent out of scope |
+| Derived CRM features | Check if still individual-linked | Never assume anonymous |
+| Y/Z contacts | Do not alter/edit/delete | Prevent shared-account/backup collateral damage |
+| V's shared backups | Assess scope separation and controlled TTL | Never promise instant deletion of shared snapshots |
+| Vendor independent billing | Assess separate role and duties | Do not apply processor label everywhere |
+| Open DSARs for X learners | Coordinate V and N for exact data | Do not drop tickets mid-move |
+| Email subprocessor | Halt X flows per contract and role | Coordinate evidence |
 
-### 37.3. Quy trình cải tiến
+### 37.3. Remediation Workflow
 
-**Bước A — thiết lập phạm vi.** Business Owner lập `EXIT-X-2026`, Privacy/Legal xác định vai trò V cho từng hoạt động, Data Owner phê duyệt danh mục dữ liệu và ngoại lệ có căn cứ. Không tự lấy quyền toàn bộ DB vì account của V được share giữa ba trường.
+**Step A — Set scope.** Business Owner opens `EXIT-X-2026`, Privacy/Legal establishes V's roles per activity, and Data Owner approves datasets and justified exceptions. Never pull full-DB rights just because V's account spans all three schools.
 
-**Bước B — chọn dữ liệu và kênh.** Nhóm kỹ thuật thiết kế export theo `tenant=X` và field whitelist, kèm các relation keys, schema version, attachment digests, watermark. Recipient của N được xác thực, contract xử lý và location/region được đánh giá khi liên quan.
+**Step B — Select data and channels.** Engineering builds `tenant=X` field-allowlisted exports with relation keys, schema versions, attachment digests, and watermarks. N's recipient identity, processing contract, and region/location are verified where relevant.
 
-**Bước C — thử chuyển và đối soát.** Trên dữ liệu giả, kiểm thử import ticket, tình trạng consent, email suppression, sửa/đính chính, bài nhóm và mapping ID. Trong lần chạy được phép, xuất snapshot, sau đó delta; không xóa V trước khi nghiệm thu dữ liệu N nếu chỉ dẫn yêu cầu trả rồi xóa.
+**Step C — Trial transfer and reconciliation.** Using synthetic data, test importing tickets, consent states, email suppressions, grade edits, group assignments, and ID maps. During permitted execution, export snapshot then delta—never delete V before N accepts data if return-then-delete was instructed.
 
-**Bước D — cutover và ngăn dòng mới.** Tắt luồng `X → V`, bật `X → N` sau khi đủ điều kiện; không đụng Y/Z. Revoke key/consumer/role của X tại V theo thẩm quyền; giữ support quyền tạm đúng hạn nếu còn công việc chuyển tiếp hợp lệ.
+**Step D — Cutover and block new flows.** Stop `X → V`, enable `X → N` once eligible; leave Y/Z untouched. Revoke X's keys/consumers/roles at V per authority; keep time-bound transition support only while valid handover tasks remain.
 
-**Bước E — xử lý bản cũ.** V thực hiện các bước trong chỉ dẫn trả/xóa, phối hợp subprocessor, cache, log, export và backup. Nếu snapshot chung Y/Z không thể xóa chọn lọc, cần đánh giá biện pháp giữ hạn chế, retention và restore guards chứ không xóa sạch snapshot gây mất Y/Z.
+**Step E — Handle legacy copies.** V executes return/deletion steps across subprocessors, caches, logs, exports, and backups. If shared Y/Z snapshots prevent selective deletion, apply restricted retention and restore guards rather than wiping Y/Z's backups.
 
-**Bước F — đóng việc dựa trên bằng chứng.** Có manifest, import report, trạng thái DSAR, IAM revoke, deletion/exception register và xác nhận từ V/subprocessor. Ticket có thể ở trạng thái **PARTIAL/EXCEPTION_MANAGED** nếu phần dư chưa được xử lý theo điều kiện; không nói “đã xóa mọi dữ liệu” khi không xác minh được.
+**Step F — Evidence-backed closure.** Archive manifests, import reports, DSAR statuses, IAM revocations, deletion/exception registers, and V/subprocessor confirmations. Tickets may stay `PARTIAL/EXCEPTION_MANAGED` while managed residuals remain; never claim “all data erased” if unverifiable.
 
-### 37.4. Điều kiện chấp nhận
+### 37.4. Acceptance Criteria
 
-1. Không có bản ghi Y/Z trong gói X hoặc ở đích N.
-2. Những tài liệu, ticket, chứng cứ quyền cần thiết có thể dùng đúng nghĩa.
-3. Không khôi phục đồng ý nhận marketing đã rút.
-4. File export không chứa thêm ghi chú sức khỏe hoặc dữ liệu ngoài scope.
-5. Kết quả import và quyền chủ thể được đối soát theo snapshot + delta.
-6. Subprocessor và backups có kế hoạch xử lý, người chịu trách nhiệm và hạn theo điều kiện.
-7. Không còn connector đang gửi dữ liệu X sang V sau cutover.
-8. Những ngoại lệ giữ lại có căn cứ và bị hạn chế quyền/mục đích.
-9. Báo cáo kết quả nói rõ đã hoàn thành và những hạng mục chưa được kiểm chứng.
-10. Những mô hình/hệ thống AI/analytics đã từng dùng dữ liệu được kiểm tra riêng.
+1. Zero Y/Z records inside X's packages or at destination N.
+2. Needed documents, tickets, and rights proof remain usable legitimately.
+3. Withdrawn marketing consents are never resurrected.
+4. Exports exclude excess health notes or out-of-scope fields.
+5. Import outcomes and subject rights reconciled across snapshot + delta.
+6. Subprocessors and backups have handling plans, owners, and conditional deadlines.
+7. Zero connectors continue sending X data to V post-cutover.
+8. Retained exceptions carry valid grounds and restricted permissions/purposes.
+9. Closure reports clearly separate completed items from unverified items.
+10. AI/analytics models/systems that used the data are inspected separately.
 
-## 38. KPI và bằng chứng vận hành
+## 38. KPIs and Operational Evidence
 
-| KPI/đầu ra | Cách hiểu phù hợp | Điều cần tránh |
+| KPI/Output | Accurate Interpretation | What to Avoid |
 | --- | --- | --- |
-| % datasets inventoried | Những nhóm dữ liệu đã có nguồn/đích/owner | Nhầm catalog chỉ gồm DB chính |
-| % exports schema-validated | File đáp ứng data contract | Không bảo đảm hợp lệ pháp lý |
-| % return packages reconciled | Dữ liệu được nhận/nhập đúng scope | Không tự bằng % đã xóa vendor |
-| % downstream destinations accounted | Có tình trạng ở mọi đích đã biết | Không tự tuyên bố không còn đích lạ |
-| % privileged access revoked | IAM/keys/tokens đã thu hồi | Token/session stale cần test runtime |
-| % DSAR handoffs resolved | Quyền chủ thể không bị bỏ quên | Ticket đóng không có evidence |
-| % deletion scopes verified | Tập dữ liệu đã có bằng chứng xử lý | Không gộp pending backup vào verified |
-| Open retention exceptions | Phần giữ lại có lý do/expiry/owner | Không để “permanent until further notice” |
-| Data age in staging | Bản tạm có TTL/cleanup | Không sao chép bản để lưu KPI |
-| Number of unresolved mismatches | Số row/relationship/attachment sai | Không chữa bằng sửa tay thiếu audit |
-| Vendor response/ack quality | Nguồn cung cấp chứng cứ và thẩm quyền | Đếm HTTP 200 thành completion |
-| Restore drill effectiveness | Rights state không bị đảo sau restore | Chỉ test restore file có tồn tại |
+| % datasets inventoried | Data groups with sources/destinations/owners | Confusing catalog with main DB only |
+| % exports schema-validated | Files meeting data contracts | Does not guarantee statutory lawfulness |
+| % return packages reconciled | Data received/imported in right scope | Not equal to % deleted at vendor |
+| % downstream destinations accounted | Status tracked across known targets | Never claim zero unknown targets exist |
+| % privileged access revoked | IAM/keys/tokens revoked | Stale tokens/sessions need runtime tests |
+| % DSAR handoffs resolved | Subject rights not forgotten | Tickets closed without evidence |
+| % deletion scopes verified | Datasets with execution evidence | Folding pending backups into verified |
+| Open retention exceptions | Retained subsets with reason/expiry/owner | Never write “permanent until further notice” |
+| Data age in staging | Temp files enforce TTL/cleanup | Copying records just to compute KPIs |
+| Unresolved mismatches | Bad rows/relations/attachments | Manual silent fixes lacking audits |
+| Vendor response/ack quality | Credible evidence source and authority | Counting HTTP 200 as completion |
+| Restore drill effectiveness | Rights states stay intact post-restore | Testing only that backup files exist |
 
-**Một KPI 100% “data deleted” không đáng tin nếu denominator bỏ qua subprocessor, export, backup và log.** Cần định nghĩa rõ phạm vi tính, bằng chứng và điều chưa biết.
+**A “100% data deleted” KPI is untrustworthy if the denominator omits subprocessors, exports, backups, and logs.** Define calculation boundaries, evidence, and unknowns explicitly.
 
-## 39. Phản mẫu và cách thay thế
+## 39. Anti-Patterns and Replacements
 
-| Phản mẫu | Hậu quả | Thay bằng |
+| Anti-Pattern | Consequence | Replace With |
 | --- | --- | --- |
-| “Cancel subscription là xóa xong” | Dữ liệu còn ở backend/bản sao | End-to-end exit workflow |
-| “Vendor là processor trong mọi hoạt động” | Xóa nhầm/giữ sai theo vai trò | Phân vai theo mục đích |
-| “Không cần exit clause, để đến ngày cuối” | Vendor lock-in, mất dữ liệu | Định dạng và rehearsal từ lúc ký |
-| “Trả CSV tức hoàn trả đầy đủ” | Thiếu quan hệ/attachment/version | Data contract + reconciliation |
-| “Đếm row bằng nhau là đủ” | Hoán đổi người/trạng thái cũ | Referential/quality/rights checks |
-| “Controller không nhận thì cứ xóa” | Mất dữ liệu hợp lệ | Theo đúng lựa chọn và workflow |
-| “Trả rồi giữ bản sao phục vụ quảng cáo” | Vượt mục đích/điều kiện | Xóa/giới hạn theo DPA/luật |
-| “Legal hold cho cả database” | Giữ quá nhiều và quá lâu | Exception theo data class/scope |
-| “Backup không xóa được nên giữ mãi” | Kéo dài dữ liệu vô điều kiện | Rotation, isolation, restore rights |
-| “Xóa KMS key là đã xóa mọi nơi” | Plaintext/cache còn tồn tại | Sanitation scope và verification |
-| “Vendor chính nói đã xóa, không hỏi subprocessor” | Bản sao phụ còn dùng | Flow-down và audit |
-| “Xóa database trước khi import nghiệm thu” | Mất dịch vụ và chứng từ | Cutover acceptance gate |
-| “Chỉ cần export contacts, bỏ consent evidence” | Reset trạng thái, gửi nhầm | Rights/preferences handoff |
-| “Bật lại pipeline cũ để kiểm tra” | Tái phát dữ liệu đã hạn chế | Dataflow guard và test synthetic |
-| “Chấm dứt thì DSAR không còn ai trả lời” | Bỏ quyền chủ thể | Case ledger và trách nhiệm rõ |
-| “Đã xóa thì không cần audit” | Không giải trình được | Metadata tối thiểu có hạn |
-| “Cứ copy full vendor dump vào Slack” | Phát sinh rò rỉ | Portal có xác thực và data minimization |
-| “Không thấy trong UI là không còn dữ liệu” | Ẩn, cache và backup tồn tại | Data map và store-level verification |
-| “Role admin cũ vẫn để dự phòng” | Tài khoản dư quyền | Scoped temporary privilege + revoke |
-| “Vendor không trả lời thì đóng ticket” | Báo cáo sai, rủi ro âm thầm | UNVERIFIED, escalation và risk owner |
-| “AI vendor nói đã untrain là xong” | Hiểu sai giới hạn kỹ thuật | Đánh giá artifacts, logs, scope |
-| “Tài liệu chứng nhận xóa không nêu ngoại lệ” | Gây hiểu nhầm về bảo đảm | Attestation có scope và residual register |
+| “Cancel subscription finishes deletion” | Data linger in backends/copies | End-to-end exit workflow |
+| “Vendor is processor for everything” | Wrongly deletes or keeps by role | Per-purpose role classification |
+| “Skip exit clauses until the last day” | Vendor lock-in, data loss | Format/rehearsal from signing day |
+| “Returning CSV means full return” | Drops relations/attachments/versions | Data contracts + reconciliation |
+| “Matching row counts suffices” | Swapped people/stale states | Referential/quality/rights checks |
+| “Controller didn't pull, so just delete” | Destroys valid records | Follow explicit choices and workflows |
+| “Returned data, keep a copy for ads” | Exceeds purpose/conditions | Delete/restrict per DPA/law |
+| “Legal hold on whole database” | Over-retains data too long | Scoped exceptions by data class |
+| “Can't wipe backups, keep forever” | Unbounded retention | Rotation, isolation, restore rights |
+| “Delete KMS key means erased everywhere” | Plaintext/caches survive | Sanitization scope and verification |
+| “Main vendor said deleted, skip subprocessors” | Downstream copies stay active | Flow-down and audits |
+| “Wipe DB before import UAT passes” | Service and record loss | Cutover acceptance gate |
+| “Export contacts only, drop consent history” | Resets preferences, mis-sends | Rights/preferences handoff |
+| “Turn old pipeline back on to check” | Replays restricted data | Dataflow guards and synthetic tests |
+| “Termination leaves DSARs unowned” | Violates subject rights | Case ledger and clear owners |
+| “Deleted means skip audit trail” | Lacks accountability | Minimal time-bound metadata |
+| “Drop full vendor dump in Slack” | Causes breach | Authenticated portal + minimization |
+| “Not in UI means zero data left” | Hidden caches and backups exist | Data maps and store-level checks |
+| “Keep old admin role as backup” | Lingering privileged accounts | Time-bound scoped access + revoke |
+| “Vendor silent, so close ticket” | False reporting, silent risk | `UNVERIFIED`, escalation, risk owner |
+| “AI vendor said untrained, done” | Misunderstands technical limits | Inspect artifacts, logs, scopes |
+| “Deletion cert omits exceptions” | Creates false assurance | Scoped attestation + residual register |
 
-## 40. Checklist kết thúc hợp tác và hoàn trả dữ liệu
+## 40. Offboarding and Data Return Checklist
 
-- [ ] Xác định trigger chấm dứt và phạm vi: vendor, tenant, dataset, mục đích, dịch vụ.
-- [ ] Xác minh vai trò controller/processor/subprocessor/controller độc lập cho từng hoạt động.
-- [ ] Đối chiếu pháp luật và thỏa thuận, không áp một điều khoản GDPR cho mọi quan hệ.
-- [ ] Có documented instruction đúng thẩm quyền để trả, xóa hoặc phối hợp.
-- [ ] Kiểm tra điều khoản xuất dữ liệu, định dạng, chi phí, hạn truy cập và tranh chấp.
-- [ ] Lập inventory gồm dữ liệu active, derived, log, export, cache, queue, backup, subprocessor, AI.
-- [ ] Có lineage/recipient map và owner cho từng dữ liệu và nơi xử lý.
-- [ ] Tách dữ liệu của tenant/đối tượng khác, không xóa hoặc gửi nhầm.
-- [ ] Không dùng file dump quá rộng khi nhiệm vụ chỉ cần dataset nhỏ.
-- [ ] Có contract schema/version, khóa định danh theo scope, quan hệ và attachments.
-- [ ] Có nguồn/phiên bản chính xác cho consent, rút đồng ý, DSAR, hạn chế và sửa điểm.
-- [ ] Có kế hoạch snapshot và delta để không mất cập nhật cuối kỳ.
-- [ ] Có recipient registry, xác thực/mã hóa transfer, manifest và integrity checks phù hợp.
-- [ ] Export file tạm được lưu riêng, private ACL, có TTL và chỉ đúng người tải.
-- [ ] Có nghiệm thu kỹ thuật và nghiệp vụ tại đích, không dựa trên HTTP 200.
-- [ ] Không xóa trước khi nghiệm thu nếu lựa chọn/điều kiện yêu cầu trả rồi xóa.
-- [ ] Có quy trình xử lý dữ liệu có nghĩa vụ giữ, phạm vi hạn chế và expiry rõ.
-- [ ] Có danh sách subprocessor, nghĩa vụ truyền xuống và attestation theo scope.
-- [ ] Có kế hoạch xử lý backup/immutable, key và restore rights.
-- [ ] Không nhầm mã hóa/xóa khóa với xóa tất cả plaintext và bản sao.
-- [ ] Có chuỗi điều phối DSAR/consent/rectification giữa vendor cũ và mới.
-- [ ] Có xử lý đúng dữ liệu trẻ em/nhạy cảm/người thứ ba khi liên quan.
-- [ ] Có kiểm tra đặc biệt đối với AI prompt/vector/training/model logs khi từng gửi.
-- [ ] Có runbook về sự cố và điều tra đang mở, không hủy chứng cứ trái điều kiện.
-- [ ] Có IAM/SSO/OAuth/API key/certificate/webhook/service account revocation plan.
-- [ ] Có thử phát hiện dataflow cũ vẫn phát dữ liệu sau mốc cutover.
-- [ ] Có giới hạn quyền chuyển tiếp theo thời gian và đủ theo nhiệm vụ.
-- [ ] Có quyền audit/đối soát chứng nhận xóa và ngoại lệ tồn tại.
-- [ ] Không chứa payload nhạy cảm trong ticket, log, manifest công khai.
-- [ ] Có ma trận negative tests cross-tenant, source, role, purpose, export, delete và restore.
-- [ ] Có trạng thái PARTIAL/BLOCKED/UNVERIFIED, owner và hạn khắc phục.
-- [ ] Báo cáo hoàn tất nêu rõ những dataset/đích đã kiểm và các phần còn dư.
-- [ ] Khi kết thúc hợp đồng, quyền của chủ thể vẫn có đầu mối đáp ứng đúng luật áp dụng.
+- [ ] Termination trigger and scope set: vendor, tenants, datasets, purposes, services.
+- [ ] Controller/processor/subprocessor/independent controller roles verified per activity.
+- [ ] Laws and agreements checked rather than forcing one GDPR rule onto every relationship.
+- [ ] Authorized documented instruction issued to return, delete, or coordinate.
+- [ ] Export terms, formats, costs, access windows, and disputes reviewed.
+- [ ] Inventory spans active, derived, logs, exports, caches, queues, backups, subprocessors, AI.
+- [ ] Lineage/recipient map and owners assigned per dataset and location.
+- [ ] Other tenants' data isolated from accidental deletion or return.
+- [ ] Narrow datasets used rather than oversized dumps when tasks require subsets.
+- [ ] Export schema/version contracts preserve scoped keys, relations, and attachments.
+- [ ] Authoritative versioned states captured for consent, withdrawals, DSARs, restrictions, grade edits.
+- [ ] Snapshot + delta plan prevents dropping late-period updates.
+- [ ] Recipient registry, transfer auth/encryption, manifests, and integrity checks enforced.
+- [ ] Temporary export files isolated with private ACLs, TTLs, and strict downloaders.
+- [ ] Technical and business import acceptance completed—never relying on HTTP 200.
+- [ ] Source deletion held until import acceptance when return-then-delete applies.
+- [ ] Valid statutory retention items segregated with restricted scope and clear expiry.
+- [ ] Subprocessor lists, flow-down duties, and scoped attestations tracked.
+- [ ] Plans govern backups/immutables, keys, and post-restore rights re-application.
+- [ ] Encryption/key destruction never confused with erasing all plaintext and copies.
+- [ ] DSAR/consent/rectification coordination bridged across old and new vendors.
+- [ ] Children's, sensitive, and third-party data handled properly where present.
+- [ ] Dedicated checks run for AI prompts/vectors/training/model logs if ever sent.
+- [ ] Runbooks protect open incident/investigation evidence from improper destruction.
+- [ ] Revocation plans cover IAM/SSO/OAuth/API keys/certs/webhooks/service accounts.
+- [ ] Post-cutover checks confirm old dataflows stopped emitting.
+- [ ] Transition permissions tightly time-bound and task-scoped.
+- [ ] Audit/reconciliation rights cover deletion certificates and remaining exceptions.
+- [ ] Sensitive payloads excluded from tickets, logs, and public manifests.
+- [ ] Negative tests cover cross-tenant, source, role, purpose, export, delete, and restore.
+- [ ] `PARTIAL/BLOCKED/UNVERIFIED` statuses carry owners and remediation deadlines.
+- [ ] Closure reports state exactly which datasets/targets passed and what residuals remain.
+- [ ] Post-termination, subject-rights requests still retain a responsive accountable contact per law.
 
-## 41. Câu hỏi tự kiểm tra và bài tập
+## 41. Self-Check Questions and Exercises
 
-### 41.1. Câu hỏi
+### 41.1. Questions
 
-1. Vì sao đóng tài khoản SaaS không chứng minh dữ liệu đã bị xóa?
-2. Phân biệt hoàn trả, xóa, xóa bản sao sau hoàn trả và giữ hạn chế theo nghĩa vụ.
-3. GDPR Điều 28(3)(g) áp dụng tới mối quan hệ nào và ai chọn trả/xóa?
-4. Khi vendor là controller độc lập cho một hoạt động, điều gì khác đi?
-5. Tại sao cần lập data map bao gồm backup và subprocessor trước khi ban hành lệnh xóa?
-6. Những dữ liệu nào dễ bị bỏ sót khi chỉ export danh sách contacts?
-7. Khi nào nên dùng snapshot + delta thay vì một file export tĩnh?
-8. Vì sao row count bằng nhau chưa đủ xác nhận hoàn trả?
-9. Tại sao consent preferences phải chuyển kèm phiên bản và mục đích?
-10. Làm sao không kích hoạt lại marketing khi chuyển vendor email?
-11. Vai trò của manifest, checksum, chữ ký và ACK trong bàn giao?
-12. Khi nào một backup không thể xóa chọn lọc cần giới hạn sử dụng và restore guard?
-13. Cryptographic erasure cần kiểm tra điều kiện nào trước khi coi là hiệu quả?
-14. Vì sao một legal hold không nên bao trùm tất cả dữ liệu?
-15. Tại sao quyền truy cập tạm cần còn tới khi nghiệm thu nhưng phải được thu hồi sau?
-16. Những quyền nào phải thu hồi ngoài tài khoản người dùng?
-17. Nếu một subprocessor chưa gửi xác nhận xóa, trạng thái ticket nên thế nào?
-18. Vì sao model embedding hoặc AI artifact có thể cần rà soát sau chấm dứt?
-19. Điều gì phân biệt “vendor nhận lệnh xóa” với “đã xóa theo scope”?
-20. Khi vendor không trả lời và không thể kiểm chứng bản sao, có được báo hoàn tất không?
-21. Vì sao không nên lưu toàn bộ dữ liệu cũ trong hồ sơ audit tuân thủ?
-22. Những dữ liệu nào được giữ để đáp ứng nghĩa vụ hợp lệ và quyền truy cập bị hạn chế ra sao?
-23. Ai có trách nhiệm trả lời chủ thể khi vendor đang được chuyển đổi?
-24. Khác biệt giữa cutover date và deletion deadline là gì?
-25. Làm sao chứng minh một tenant rời đi mà không ảnh hưởng tenant còn lại?
+1. Why does closing a SaaS account not prove data were deleted?
+2. Distinguish return, deletion, post-return copy deletion, and restricted statutory retention.
+3. Which relationships does GDPR Article 28(3)(g) cover, and who chooses return vs. deletion?
+4. When a vendor acts as independent controller for an activity, what changes?
+5. Why map backups and subprocessors before issuing deletion commands?
+6. Which data easily get missed when exporting only a contacts list?
+7. When should snapshot + delta replace a single static export?
+8. Why are matching row counts insufficient to verify return completeness?
+9. Why must consent preferences migrate with versions and purposes?
+10. How do you avoid reactivating marketing when switching email vendors?
+11. What roles do manifests, checksums, signatures, and ACKs play in handovers?
+12. When a backup cannot support selective deletion, what reuse limits and restore guards are required?
+13. Which preconditions must cryptographic erasure meet before being considered effective?
+14. Why should a legal hold never blanket an entire database?
+15. Why must transition access persist until acceptance yet revoke promptly afterward?
+16. Which credentials beyond user accounts must be revoked?
+17. If a subprocessor has not confirmed deletion, what should the ticket status be?
+18. Why might model embeddings or AI artifacts require post-termination review?
+19. What separates “vendor received deletion order” from “deleted within scope”?
+20. If a vendor is unresponsive and copies are unverifiable, can closure be reported complete?
+21. Why avoid storing full legacy records inside compliance audit archives?
+22. Which data stay for valid legal duties, and how must access be bounded?
+23. Who answers data subjects while vendors are mid-transition?
+24. What distinguishes cutover date from deletion deadline?
+25. How do you prove one tenant exited without touching remaining tenants?
 
-### 41.2. Bài tập tổng hợp
+### 41.2. Comprehensive Exercise
 
-Một nền tảng học tập A dùng CRM cũ V (processor) cho trường X và Y. Dữ liệu của X gồm email, điểm, ticket, consent status, chứng chỉ, marketing segments và lịch sử sửa điểm. V dùng subprocessor E gửi email và subprocessor C lưu backup; một SDK AI bên ngoài từng nhận một số ticket. A chuẩn bị chuyển dịch vụ của X sang N, còn Y tiếp tục dùng V.
+Learning platform A uses legacy CRM V (processor) for Schools X and Y. X's data include emails, grades, tickets, consent statuses, certificates, marketing segments, and grade-edit logs. V uses subprocessor E for emails and C for backups; an external AI SDK also received some tickets. A is migrating X's services to N while Y stays on V.
 
-V tuyên bố:
+V claims:
 
-- “Khi đóng tenant X, toàn bộ dữ liệu sẽ tự biến mất.”
-- “Có thể xuất danh sách contacts CSV; lịch sử consent nằm trong bản export khác không hỗ trợ.”
-- “Backup giữ theo chính sách nội bộ, không rõ hạn.”
-- “Subprocessor tự chịu trách nhiệm; chúng tôi không kiểm chứng.”
-- “Tài khoản admin sẽ ngừng ở T0, nhưng API key cũ có thể tiếp tục dùng tới hết quý.”
-- “AI model đã học thì không thể làm gì thêm.”
+- “When Tenant X closes, all data disappear automatically.”
+- “We can export a contacts CSV; consent histories live in another unsupported export.”
+- “Backups follow internal policy—duration unspecified.”
+- “Subprocessors bear their own liability; we do not verify them.”
+- “Admin accounts close at T0, though old API keys can keep working through quarter-end.”
+- “Once the AI model learned, nothing more can be done.”
 
-**Yêu cầu người học:**
+**Tasks:**
 
-1. Phân tích **vai trò thực và nghĩa vụ** của A, V, E, C và AI vendor theo từng hoạt động.
-2. Vẽ dữ liệu từ nguồn tới tất cả đích (SaaS, export, cache, log, E, C, AI).
-3. Chỉ ra điểm thiếu trong DPA/exit clause và đề xuất điều khoản cụ thể.
-4. Lập **ma trận return/delete/restrict/legal retention** cho các tập dữ liệu.
-5. Xây timeline T−30/T−7/T0/T+7/T+30 chỉ để minh họa, có owner và gate.
-6. Thiết kế schema export có `tenantRef`, `learnerRef`, quan hệ, version, consent purpose.
-7. Phân biệt những trường cần thực sự hoàn trả với trường thừa/ngoài mục đích.
-8. Lập manifest với dataset count, digest, schema version và recipient được duyệt.
-9. Thiết kế cách kiểm tra không có bản ghi Y trong dữ liệu của X.
-10. Mô tả hai giai đoạn kiểm tra import: kỹ thuật và nghiệp vụ.
-11. Đề xuất phương án **không mất consent history và trạng thái rút mới nhất** khi N không hỗ trợ file cũ.
-12. Thiết kế DSAR handoff và correction event khi học viên gửi yêu cầu giữa cutover.
-13. Lập kế hoạch xóa bản V và xác nhận xử lý của E/C; nêu ngoại lệ backup phải đánh giá.
-14. Đề xuất cơ chế ngăn restore hoặc replay tái khởi động xử lý đã bị hạn chế.
-15. Thiết kế IAM revoke cho token, OAuth, webhook, cloud storage và BI share.
-16. Phân tích giới hạn xử lý đối với ticket đã dùng cho AI, không hứa xóa mọi ảnh hưởng bằng một lệnh.
-17. Viết tối thiểu **15 negative test cases** có initial state, action, expected deny/partial, evidence.
-18. Viết báo cáo closure trung thực nếu backup C còn chưa kiểm chứng.
-19. Đề xuất chỉ số theo dõi tiến độ mà không thu thêm hồ sơ cá nhân vào audit.
-20. Nêu kế hoạch nếu V mất khả năng thanh toán hoặc khóa tài khoản trước khi export.
+1. Analyze **actual roles and duties** of A, V, E, C, and the AI vendor per activity.
+2. Trace data from source to every target (SaaS, exports, caches, logs, E, C, AI).
+3. Identify gaps in the DPA/exit clause and draft concrete provisions.
+4. Build a **return/delete/restrict/legal-retention matrix** per dataset.
+5. Draft an illustrative T−30/T−7/T0/T+7/T+30 timeline with owners and gates.
+6. Design an export schema carrying `tenantRef`, `learnerRef`, relations, versions, and consent purposes.
+7. Separate fields truly needing return from excess/out-of-purpose fields.
+8. Build a manifest with dataset counts, digests, schema versions, and approved recipient.
+9. Design checks proving zero Y records sit inside X's export.
+10. Describe two import checks: technical and business.
+11. Propose how to **preserve consent history and latest withdrawals** when N rejects legacy export files.
+12. Design DSAR handoffs and correction events arriving mid-cutover.
+13. Plan deleting V's copies and confirming E/C actions; address backup exceptions.
+14. Design mechanisms blocking restores or replays from restarting restricted processing.
+15. Plan IAM revocation across tokens, OAuth, webhooks, cloud storage, and BI shares.
+16. Analyze handling limits for tickets fed to AI without promising total erasure from one command.
+17. Write at least **15 negative test cases** with initial state, action, expected deny/partial, and evidence.
+18. Draft an honest closure report while Backup C remains unverified.
+19. Propose progress metrics avoiding collecting extra personal profiles in audits.
+20. Outline contingency actions if V becomes insolvent or locks accounts pre-export.
 
-**Tiêu chí:** Lời giải phải chứng minh **dữ liệu nào được trả đủ, ai được phép nhận, điều kiện nào cho phép chuyển, các bản sao nào còn tồn tại, dữ liệu nào được phép giữ, những quyền nào đã thu hồi, các DSAR nào đã đối soát và bằng chứng nào đủ để kết luận**. Không chấp nhận “vendor hứa đã xóa” thay cho bằng chứng có phạm vi.
+**Criteria:** Solutions must demonstrate **which data returned completely, who may receive them, transfer conditions, remaining copies, legitimately retained subsets, revoked accesses, reconciled DSARs, and sufficient conclusion evidence**. Never accept “vendor promised deleted” in place of scoped evidence.
 
-## 42. Ghi nhớ và nguồn đối chiếu
+## 42. Key Takeaways and References
 
-- **Kết thúc hợp tác là chuyển trạng thái xử lý và quyền**, không chỉ ngừng trả tiền hoặc khóa đăng nhập.
-- **Phải phân đúng vai trò:** processor theo chỉ dẫn khác với bên kiểm soát độc lập hoặc nhiều bên cùng quyết định mục đích.
-- **GDPR Điều 28(3)(g)** quy định lựa chọn xóa hoặc hoàn trả của controller khi kết thúc dịch vụ xử lý và xử lý bản sao hiện có theo các ngoại lệ luật được nêu.
-- **Việt Nam có các quy định về xóa/hủy/khử nhận dạng, cung cấp dữ liệu và trách nhiệm của bên kiểm soát/xử lý**; phải xem từng hoạt động và nghĩa vụ theo Luật 91/2025/QH15 và Nghị định 356/2025/NĐ-CP.
-- **Hoàn trả phải kiểm tra được:** schema, danh tính người nhận, tính toàn vẹn, quan hệ, nguồn/version và trạng thái quyền.
-- **Không xóa quá sớm hoặc giữ vô hạn:** cutover cần nghiệm thu, retention exceptions cần căn cứ và giới hạn.
-- **Không quên chuỗi subprocessor, backup, log, AI và bản sao đã xuất.** Tài khoản SaaS đóng không tự xóa chúng.
-- **Rights/consent đi qua cửa sổ chuyển dịch vụ:** không reset tùy chọn, không bỏ yêu cầu chưa hoàn thành.
-- **Chứng nhận xóa cần scope, phương pháp, người chịu trách nhiệm, thời điểm và ngoại lệ**, không phải câu khẳng định chung chung.
-- **Kiểm thử âm tính và diễn tập restore** giúp thấy các đường dữ liệu có thể hồi sinh sau chấm dứt.
+- **Terminating cooperation transfers processing states and access rights**, not merely stopping payments or logins.
+- **Assign roles accurately:** instructed processors differ from independent controllers or joint purpose-makers.
+- **GDPR Article 28(3)(g)** governs controller choice of deletion or return at end of processing services and handling existing copies under stated statutory exceptions.
+- **Vietnam regulates deletion/destruction/de-identification, data provision, and controller/processor duties**; examine each activity and duty under Law 91/2025/QH15 and Decree 356/2025/ND-CP.
+- **Returns must be verifiable:** schemas, recipient identities, integrity, relations, provenance/versions, and rights states.
+- **Neither delete too early nor hold forever:** cutovers need acceptance; retention exceptions need legal bases and strict bounds.
+- **Never forget subprocessors, backups, logs, AI, and exported copies.** Closing SaaS accounts leaves them behind.
+- **Rights/consents cross the migration window:** never reset preferences or drop open requests.
+- **Deletion confirmations need scope, methods, accountable signers, timestamps, and exceptions**, not generic slogans.
+- **Negative tests and restore drills** catch data-resurrection paths after termination.
 
-**Nguồn pháp lý và tài liệu kỹ thuật tham khảo:**
+**Legal and Technical References:**
 
-1. [Luật Bảo vệ dữ liệu cá nhân số 91/2025/QH15](https://vanban.chinhphu.vn/?docid=214590&pageid=27160) — xem đặc biệt Điều 4, 14, 15, 19, 37 và các quy định chuyên biệt liên quan.
-2. [Nghị định 356/2025/NĐ-CP](https://vanban.chinhphu.vn/?docid=216387&pageid=27160) — hướng dẫn thi hành Luật Bảo vệ dữ liệu cá nhân, đối chiếu điều khoản khi lập hồ sơ và quy trình.
-3. [GDPR — Regulation (EU) 2016/679](https://eur-lex.europa.eu/eli/reg/2016/679/oj/eng/) — Điều 5, 6, 17, 28(3)(g), 28(3)(h), 28(4), 32 và Chương V.
-4. [EDPB Guidelines 07/2020 on the concepts of controller and processor in the GDPR](https://www.edpb.europa.eu/public-consultations/guidelines-072020-on-the-concepts-of-controller-and-processor-in-the-gdpr_en) — bản cuối, phần kết thúc hoạt động xử lý và hợp đồng giữa các bên.
-5. [NIST SP 800-88 Rev. 2 — Guidelines for Media Sanitization](https://csrc.nist.gov/pubs/sp/800/88/r2/final) — bản chính thức 09/2025, hướng dẫn chương trình và biện pháp làm sạch môi trường lưu trữ.
-6. [NIST Privacy Framework](https://www.nist.gov/privacy-framework) — tham chiếu tự nguyện quản trị rủi ro quyền riêng tư theo vòng đời.
-7. [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html) — kiểm tra quyền theo tài nguyên/hành động và deny by default.
-8. [OWASP File Upload Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/File_Upload_Cheat_Sheet.html) — kiểm tra tập tin, định dạng, độ lớn và cách ly trong nhận/trả dữ liệu.
-9. [RFC 8446 — TLS 1.3](https://www.rfc-editor.org/rfc/rfc8446) — chuẩn bảo vệ kết nối truyền dữ liệu.
+1. [Personal Data Protection Law No. 91/2025/QH15](https://vanban.chinhphu.vn/?docid=214590&pageid=27160) — see especially Articles 4, 14, 15, 19, 37, and related dedicated provisions.
+2. [Decree 356/2025/ND-CP](https://vanban.chinhphu.vn/?docid=216387&pageid=27160) — implementing the Personal Data Protection Law; cross-check clauses when establishing records and workflows.
+3. [GDPR — Regulation (EU) 2016/679](https://eur-lex.europa.eu/eli/reg/2016/679/oj/eng/) — Articles 5, 6, 17, 28(3)(g), 28(3)(h), 28(4), 32, and Chapter V.
+4. [EDPB Guidelines 07/2020 on the concepts of controller and processor in the GDPR](https://www.edpb.europa.eu/public-consultations/guidelines-072020-on-the-concepts-of-controller-and-processor-in-the-gdpr_en) — final version, sections on termination of processing and inter-party contracts.
+5. [NIST SP 800-88 Rev. 2 — Guidelines for Media Sanitization](https://csrc.nist.gov/pubs/sp/800/88/r2/final) — official September 2025 release, guidance on programmatic and technical media sanitization.
+6. [NIST Privacy Framework](https://www.nist.gov/privacy-framework) — voluntary lifecycle privacy risk management reference.
+7. [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html) — resource/action authorization and deny-by-default.
+8. [OWASP File Upload Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/File_Upload_Cheat_Sheet.html) — file validation, format checks, and isolation during return/intake.
+9. [RFC 8446 — TLS 1.3](https://www.rfc-editor.org/rfc/rfc8446) — standard for securing data-in-transit connections.
 
-Đây là **bài học thiết kế và quản trị thực hành**, không phải ý kiến pháp lý cho hợp đồng/vendor cụ thể. Khi áp dụng phải xác minh **luật, tư cách các bên, chỉ dẫn có thẩm quyền, dữ liệu liên quan, ngoại lệ giữ, bên nhận, quy trình thực tế và bằng chứng kỹ thuật** trước khi đưa ra xác nhận.
+This is a **practical design and governance lesson**, not legal advice for specific contracts or vendors. Before confirming completion, always verify **applicable law, party status, authorized instructions, covered data, retention exceptions, recipients, live processes, and technical evidence**.
 
-**Câu hỏi cuối cùng khi đóng một hợp đồng xử lý:** “Nếu ngày mai một học viên hỏi *dữ liệu của tôi đã được trả cho ai, còn bản sao nào ở vendor cũ/subprocessor, vì sao được giữ, tới khi nào, ai có thể truy cập và ai chịu trách nhiệm thực hiện quyền*, tổ chức có thể **trả lời dựa trên bằng chứng**, hay chỉ dựa trên dòng email ‘dịch vụ đã hủy thành công’?”
-
-
+**Final question when closing a processing contract:** “If tomorrow a learner asks *who received my returned data, which copies remain at the old vendor or subprocessors, why are they held, until when, who can access them, and who handles my rights*—can the organization answer **backed by evidence**, or only point to an email saying ‘service cancelled successfully’?”

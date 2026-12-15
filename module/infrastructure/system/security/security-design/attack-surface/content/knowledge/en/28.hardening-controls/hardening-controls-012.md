@@ -1,182 +1,182 @@
-# Resource quotas: giới hạn tài nguyên để giảm bề mặt tấn công
+# Resource Quotas: Limiting Resources to Reduce the Attack Surface
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sau bài học này, người học có thể:
+After this lesson, learners can:
 
-- Giải thích cách giới hạn tài nguyên giúp giảm nguy cơ từ chối dịch vụ, lạm dụng và cạn kiệt chi phí.
-- Phân biệt quota, rate limit, concurrency limit, request limit và giới hạn tài nguyên ở container/runtime.
-- Xác định tài nguyên cần giới hạn theo người dùng, tenant, API, workload, namespace và tài khoản cloud.
-- Thiết kế ngưỡng, burst, cửa sổ tính quota, phản hồi khi vượt giới hạn và cơ chế ngoại lệ.
-- Cấu hình ResourceQuota, LimitRange và requests/limits trong Kubernetes.
-- Kiểm thử, giám sát và điều chỉnh quota dựa trên tải hợp lệ, mức headroom và dấu hiệu lạm dụng.
+- Explain how resource limits reduce risks of denial of service, abuse, and cost exhaustion.
+- Distinguish quotas, rate limits, concurrency limits, request limits, and container/runtime resource limits.
+- Identify resources requiring limits per user, tenant, API, workload, namespace, and cloud account.
+- Design thresholds, bursts, quota calculation windows, responses when limits are exceeded, and exception mechanisms.
+- Configure `ResourceQuota`, `LimitRange`, and requests/limits in Kubernetes.
+- Test, monitor, and tune quotas based on legitimate load, headroom levels, and abuse indicators.
 
-## 1. Resource quota là gì?
+## 1. What Is a Resource Quota?
 
-Resource quota là chính sách đặt giới hạn cho lượng tài nguyên hoặc mức sử dụng mà một đối tượng được phép tiêu thụ trong một phạm vi và khoảng thời gian xác định. Đối tượng có thể là người dùng, API key, tenant, ứng dụng, namespace, workload, tài khoản cloud hoặc nhóm dịch vụ.
+A resource quota is a policy setting limits on the amount of resources or usage an entity is permitted to consume within a defined scope and timeframe. The entity can be a user, API key, tenant, application, namespace, workload, cloud account, or service group.
 
-Quota giúp hệ thống giữ tài nguyên cho hoạt động hợp lệ, hạn chế một khách hàng hoặc tiến trình chiếm hết năng lực dùng chung và kiểm soát chi phí. Nếu không có giới hạn, một lỗi phần mềm, client bị chiếm quyền hoặc người dùng cố ý lạm dụng có thể tạo quá nhiều request, job, kết nối, file, bản ghi hoặc tài nguyên cloud.
+Quotas help systems reserve resources for legitimate operations, prevent one customer or process from exhausting shared capacity, and control costs. Without limits, a software bug, compromised client, or intentional abuser can generate excessive requests, jobs, connections, files, records, or cloud resources.
 
-Các loại tài nguyên thường cần kiểm soát:
+Resources commonly requiring control:
 
-- CPU, bộ nhớ, số tiến trình, số luồng và dung lượng đĩa.
-- Số Pod, container, namespace, volume, load balancer, IP public và tài nguyên cloud.
-- Số request, số thao tác tốn kém, số bản ghi trả về và kích thước payload.
-- Số kết nối đồng thời, job đang chạy, message trong queue và worker đang hoạt động.
-- Dung lượng upload, object storage, backup, log, dữ liệu xuất và thời gian lưu.
-- Băng thông, egress, số lần gọi API bên thứ ba và ngân sách chi phí.
+- CPU, memory, process count, thread count, and disk space.
+- Number of Pods, containers, namespaces, volumes, load balancers, public IPs, and cloud resources.
+- Request counts, expensive operation counts, returned record counts, and payload sizes.
+- Concurrent connections, running jobs, queued messages, and active workers.
+- Upload sizes, object storage, backups, logs, exported data, and retention durations.
+- Bandwidth, egress, third-party API call counts, and cost budgets.
 
-Quota là một kiểm soát hardening. Nó giảm khả năng một đường vào hoặc một workload sử dụng tài nguyên vượt quá mức đã dự kiến, từ đó thu hẹp tác động của lỗi, hành vi tự động quá mức và tấn công từ chối dịch vụ.
+Quotas are a hardening control. They reduce the ability of an entry point or workload to consume resources beyond intended bounds, thereby narrowing the impact of bugs, excessive automation, and denial-of-service attacks.
 
-## 2. Phân biệt quota với các giới hạn khác
+## 2. Distinguishing Quotas from Other Limits
 
-Các cơ chế có thể được kết hợp nhưng giải quyết các vấn đề khác nhau:
+Mechanisms can be combined yet solve distinct problems:
 
-| Cơ chế | Đo lường | Mục tiêu | Ví dụ |
+| Mechanism | Measurement | Goal | Example |
 |---|---|---|---|
-| Resource quota | Tổng mức tiêu thụ trong một phạm vi hoặc kỳ | Giới hạn lượng tài nguyên được cấp hoặc sử dụng | Tenant có tối đa 100 GB lưu trữ |
-| Rate limit | Số request hoặc thao tác trong một đơn vị thời gian | Ngăn request đến quá nhanh | Tối đa 60 request/phút cho một API key |
-| Concurrency limit | Số tác vụ đang chạy cùng lúc | Ngăn quá nhiều công việc đồng thời chiếm worker hoặc kết nối | Tối đa 5 tác vụ export đồng thời mỗi tenant |
-| Request/payload limit | Kích thước hoặc độ phức tạp của một yêu cầu | Ngăn một request đơn lẻ tiêu thụ quá nhiều tài nguyên | Upload tối đa 20 MB hoặc query tối đa 100 phần tử |
-| Timeout | Thời gian xử lý tối đa | Giải phóng tài nguyên bị giữ quá lâu | Query phải kết thúc trong 3 giây |
-| CPU/memory limit | Tài nguyên tối đa của tiến trình/container | Ngăn workload vượt giới hạn được cấp | Container tối đa 1 CPU và 1 GiB RAM |
+| Resource quota | Total consumption in a scope or period | Limit resources allocated or used | Tenant has max 100 GB storage |
+| Rate limit | Requests or operations per unit of time | Prevent requests arriving too quickly | Max 60 requests/minute per API key |
+| Concurrency limit | Tasks running simultaneously | Prevent concurrent jobs from exhausting workers or connections | Max 5 concurrent exports per tenant |
+| Request/payload limit | Size or complexity of a single request | Prevent one request from consuming excessive resources | Max 20 MB upload or max 100 query items |
+| Timeout | Maximum processing duration | Release resources held too long | Query must finish within 3 seconds |
+| CPU/memory limit | Maximum process/container resources | Prevent workloads from exceeding allocated resources | Container max 1 CPU and 1 GiB RAM |
 
-Rate limit không thay thế quota. Một client có thể gửi request chậm nhưng liên tục để tích lũy hàng triệu bản ghi hoặc chiếm dung lượng lưu trữ. Ngược lại, quota dung lượng không ngăn một client gửi hàng nghìn request trong vài giây. Hệ thống cần chọn giới hạn theo cách tài nguyên bị tiêu thụ.
+Rate limits do not replace quotas. A client can send requests slowly yet continuously to accumulate millions of records or exhaust storage. Conversely, a storage quota does not stop a client from sending thousands of requests within seconds. Systems must pick limits matching how resources are consumed.
 
-## 3. Rủi ro khi thiếu quota
+## 3. Risks When Quotas Are Missing
 
-| Rủi ro | Cách xảy ra | Tác động |
+| Risk | How It Happens | Impact |
 |---|---|---|
-| DoS qua request | Client tạo nhiều request hoặc gọi chức năng tính toán nặng | CPU, worker, thread hoặc kết nối bị chiếm dụng |
-| Cạn bộ nhớ | Payload lớn, truy vấn không giới hạn hoặc tạo nhiều object | OOM, restart tiến trình và gián đoạn dịch vụ |
-| Cạn lưu trữ | Upload, log, export, backup hoặc dữ liệu tạm tăng không giới hạn | Hết dung lượng, lỗi ghi dữ liệu và chi phí tăng |
-| Queue backlog | Job được tạo nhanh hơn khả năng xử lý | Tăng độ trễ, hết storage queue và ảnh hưởng dịch vụ phụ thuộc |
-| Cạn kết nối | Mở nhiều kết nối DB, HTTP hoặc socket không được kiểm soát | Pool cạn, dịch vụ không nhận được request hợp lệ |
-| Cloud cost exhaustion | Tạo tài nguyên, gọi API tính phí hoặc egress quá mức | Chi phí bất thường hoặc chạm giới hạn tài khoản |
-| Noisy neighbor | Một tenant dùng phần lớn tài nguyên dùng chung | Tenant khác bị chậm hoặc không thể sử dụng dịch vụ |
-| Lạm dụng chức năng | Export, search, report hoặc AI inference được gọi quá mức | Chiếm tài nguyên, tăng chi phí và có thể làm lộ dữ liệu qua kết quả lớn |
-| Vòng lặp retry | Dịch vụ retry nhanh khi lỗi, tạo thêm tải và message | Sự cố ban đầu bị khuếch đại thành sự cố diện rộng |
+| Request-based DoS | Client sends many requests or invokes heavy computations | CPU, workers, threads, or connections exhausted |
+| Memory exhaustion | Large payloads, unbounded queries, or excessive object creation | OOM, process restarts, and service disruption |
+| Storage exhaustion | Unbounded uploads, logs, exports, backups, or temp data | Out of disk space, write failures, and rising costs |
+| Queue backlog | Jobs created faster than processing capacity | Increased latency, queue storage exhaustion, downstream impact |
+| Connection exhaustion | Uncontrolled DB, HTTP, or socket connections | Pool depleted, legitimate requests rejected |
+| Cloud cost exhaustion | Excessive provisioning, paid API calls, or egress | Unexpected bills or hitting account limits |
+| Noisy neighbor | One tenant consumes most shared resources | Other tenants suffer slowdowns or outages |
+| Feature abuse | Exports, search, reports, or AI inference called excessively | Resource hogging, higher costs, and potential data exposure via large outputs |
+| Retry loop | Services retry rapidly on error, multiplying load and messages | Localized issue amplified into widespread outage |
 
-Tấn công không nhất thiết cần lượng request rất lớn. Một số chức năng như truy vấn nhiều join, tạo báo cáo, giải nén file, xử lý ảnh hoặc gọi API tính phí có thể tiêu tốn nhiều tài nguyên chỉ từ một yêu cầu.
+Attacks do not necessarily require massive request volume. Certain operations—like multi-join queries, report generation, file decompression, image processing, or paid API calls—can consume substantial resources from a single request.
 
-## 4. Xác định phạm vi và chủ thể áp dụng quota
+## 4. Defining Scope and Quota Subjects
 
-Quota cần gắn với một danh tính hoặc phạm vi có thể nhận diện ổn định. Các khóa thường dùng:
+Quotas must bind to a stable, identifiable identity or scope. Common keys include:
 
-- Người dùng đã xác thực hoặc user ID.
-- Tenant, tổ chức, workspace hoặc project.
-- API key, OAuth client hoặc service account.
-- Địa chỉ IP hoặc nhóm mạng trong các trường hợp phù hợp.
-- Endpoint, chức năng, loại tác vụ hoặc nhóm tài nguyên.
-- Namespace, workload, node pool, cluster hoặc cloud account.
-- Nhà cung cấp bên thứ ba hoặc tài khoản dịch vụ tích hợp.
+- Authenticated user or user ID.
+- Tenant, organization, workspace, or project.
+- API key, OAuth client, or service account.
+- IP address or network group where appropriate.
+- Endpoint, feature, task type, or resource group.
+- Namespace, workload, node pool, cluster, or cloud account.
+- Third-party provider or integration service account.
 
-Không nên chỉ dựa vào IP khi nhiều người dùng hợp lệ cùng đi qua NAT hoặc proxy. Cũng không nên tin một header định danh do client tự gửi nếu gateway chưa xác thực và ghi đè header đó. Với người dùng đã đăng nhập, tenant và actor cần được lấy từ context đã xác minh ở server.
+Do not rely solely on IP when many legitimate users share a NAT or proxy. Likewise, never trust client-supplied identity headers unless a gateway authenticates and overwrites them. For logged-in users, derive tenant and actor from server-verified context.
 
-Một quota có thể có nhiều tầng. Ví dụ:
+A quota can span multiple tiers. For example:
 
-1. Quota toàn hệ thống bảo vệ năng lực tổng.
-2. Quota theo tenant bảo đảm công bằng giữa khách hàng.
-3. Quota theo user hoặc API key ngăn một danh tính chiếm quota của cả tenant.
-4. Quota theo chức năng kiểm soát tác vụ tốn kém như export hoặc tìm kiếm nâng cao.
-5. Giới hạn concurrency bảo vệ worker và database khi nhiều request được chấp nhận cùng lúc.
+1. System-wide quota protecting overall capacity.
+2. Per-tenant quota ensuring fairness across customers.
+3. Per-user or per-API-key quota preventing one identity from exhausting the tenant's entire quota.
+4. Per-feature quota controlling expensive operations like exports or advanced search.
+5. Concurrency limits protecting workers and databases when multiple requests are accepted simultaneously.
 
-Khi một request chạm nhiều giới hạn, cần xác định thứ tự kiểm tra và phản hồi nhất quán. Không để một tầng quota bị bỏ qua vì tầng khác đã cho phép.
+When a request hits multiple limits, define a consistent evaluation order and response. Never let one quota tier be bypassed simply because another tier allowed it.
 
-## 5. Thiết kế quota có thể vận hành
+## 5. Designing Operable Quotas
 
-### 5.1. Đo đúng tài nguyên
+### 5.1. Measuring the right resource
 
-Chọn đại lượng phản ánh chi phí hoặc năng lực thực tế. Đếm request có thể chưa đủ nếu request có độ phức tạp khác nhau. Với API tìm kiếm, có thể cần giới hạn số kết quả, thời gian truy vấn, số trường hoặc độ sâu phân trang. Với xử lý media, cần giới hạn kích thước file, số pixel, thời gian xử lý và số tác vụ đồng thời.
+Choose metrics reflecting actual cost or capacity. Counting requests alone may fail when requests vary in complexity. For search APIs, limit result count, query duration, field count, or pagination depth. For media processing, limit file size, pixel count, processing time, and concurrent tasks.
 
-Ghi rõ đơn vị đo: request, byte, GiB, CPU core, CPU-second, worker slot, message, transaction, object, số lần gọi hoặc đơn vị chi phí. Tránh một quota mơ hồ như “mức sử dụng hợp lý” mà không có phép đo và ngưỡng.
+Specify exact units: requests, bytes, GiB, CPU cores, CPU-seconds, worker slots, messages, transactions, objects, call counts, or cost units. Avoid vague quotas like "reasonable usage" without measurements and thresholds.
 
-### 5.2. Chọn phạm vi và cửa sổ tính
+### 5.2. Choosing scope and calculation windows
 
-Quota có thể được tính theo phút, giờ, ngày, tháng, vòng đời tài nguyên hoặc tổng số đồng thời. Chọn cửa sổ theo cách tiêu thụ tài nguyên:
+Quotas can be calculated per minute, hour, day, month, resource lifetime, or total concurrency. Match windows to consumption patterns:
 
-- Request burst thường cần cửa sổ ngắn và cơ chế burst.
-- Dung lượng lưu trữ thường cần tổng dung lượng đang sử dụng và giới hạn upload.
-- Ngân sách thường cần theo tháng hoặc chu kỳ thanh toán, kèm cảnh báo trước ngưỡng.
-- Job đồng thời cần đếm số tác vụ đang chạy, không chỉ số job đã tạo.
-- Tài nguyên cloud cần đối chiếu quota của nhà cung cấp và mức sử dụng thực tế.
+- Request bursts typically need short windows and burst mechanisms.
+- Storage capacity typically needs total active storage used plus upload limits.
+- Budgets typically need monthly or billing-cycle tracking with pre-threshold alerts.
+- Concurrent jobs must count actively running tasks, not just created jobs.
+- Cloud resources must reconcile provider quotas against actual usage.
 
-Nếu quota reset theo kỳ, xác định múi giờ, thời điểm reset và cách xử lý request đang chạy qua ranh giới kỳ. Không để client tự thay đổi đồng hồ hoặc gửi timestamp tùy ý để né quota.
+If quotas reset periodically, define timezone, reset timing, and handling of in-flight requests crossing window boundaries. Never let clients shift clocks or send arbitrary timestamps to evade quotas.
 
-### 5.3. Thiết kế burst và headroom
+### 5.3. Designing burst and headroom
 
-Một quota quá chặt có thể làm gián đoạn hoạt động hợp lệ khi có đợt cao điểm. Một quota quá rộng không bảo vệ được hệ thống. Dùng dữ liệu tải thực tế, phân vị sử dụng, mùa vụ, tăng trưởng và năng lực dự phòng để chọn ngưỡng.
+Too tight a quota disrupts legitimate peak activity; too loose a quota fails to protect the system. Use real load data, usage percentiles, seasonality, growth, and reserve capacity to select thresholds.
 
-Xem xét:
+Consider:
 
-- Mức sử dụng bình thường và đỉnh hợp lệ.
-- Burst ngắn có thể chấp nhận mà không làm cạn tài nguyên.
-- Headroom cho lỗi, retry, tác vụ vận hành và tăng trưởng.
-- Năng lực dự phòng cho dịch vụ quan trọng.
-- Quota riêng cho môi trường production, staging và development.
-- Ngưỡng cảnh báo trước khi chặn cứng.
+- Normal usage and legitimate peaks.
+- Acceptable short bursts without exhausting resources.
+- Headroom for errors, retries, operational tasks, and growth.
+- Reserve capacity for critical services.
+- Separate quotas for production, staging, and development.
+- Warning thresholds before hard blocks.
 
-Không đặt quota bằng đúng năng lực tối đa của hạ tầng. Cần giữ phần dự phòng cho hệ thống, tác vụ quản trị và các thành phần dùng chung.
+Do not set quotas equal to maximum infrastructure capacity. Keep headroom for system overhead, administrative tasks, and shared components.
 
-### 5.4. Công bằng và ưu tiên
+### 5.4. Fairness and priority
 
-Quota theo tenant giúp tránh noisy neighbor, nhưng tenant có nhu cầu khác nhau có thể cần tier hoặc hạn mức được phê duyệt. Mọi ngoại lệ phải có owner, lý do, thời hạn và cơ chế review. Không dùng tài khoản quản trị dùng chung để bỏ qua quota cho một khách hàng.
+Per-tenant quotas prevent noisy neighbors, yet tenants with different needs may require tiers or approved limits. Every exception needs an owner, justification, expiration, and review process. Never use shared admin accounts to bypass quotas for a customer.
 
-Với dịch vụ quan trọng, có thể dành capacity riêng hoặc mức ưu tiên cho health check, thao tác khôi phục và tác vụ điều phối. Việc ưu tiên phải rõ ràng để không tạo một đường vòng vô hạn cho request không đáng tin cậy.
+For critical services, reserve capacity or priority for health checks, recovery operations, and control-plane tasks. Prioritization must be explicit so it does not create an unbounded bypass for untrusted requests.
 
-### 5.5. Phản hồi khi vượt quota
+### 5.5. Responses when quotas are exceeded
 
-Phản hồi phải giúp client hiểu giới hạn và thời điểm có thể thử lại, nhưng không tiết lộ thông tin nội bộ. Với HTTP API, `429 Too Many Requests` thường phù hợp cho rate limit hoặc quota theo client; có thể trả `Retry-After` khi có thể xác định thời điểm thử lại. `413 Payload Too Large` phù hợp khi payload vượt kích thước cho phép. Lỗi thiếu capacity phía server có thể cần `503 Service Unavailable` kèm chính sách retry có kiểm soát.
+Responses should help clients understand the limit and when to retry without disclosing internal details. For HTTP APIs, `429 Too Many Requests` generally suits client rate limits or quotas; include `Retry-After` when a retry time is known. `413 Payload Too Large` suits oversized payloads. Server-side capacity shortages may require `503 Service Unavailable` with controlled retry policies.
 
-Không để client retry ngay lập tức theo vòng lặp. Dùng exponential backoff, jitter, giới hạn số lần retry và idempotency cho thao tác có side effect. Thông báo không nên chứa ngưỡng nội bộ chi tiết nếu điều đó tạo điều kiện cho việc dò tìm.
+Prevent clients from retrying immediately in tight loops. Use exponential backoff, jitter, retry limits, and idempotency for operations with side effects. Error messages must not expose detailed internal thresholds if doing so aids probing.
 
-## 6. Áp dụng quota ở API và ứng dụng
+## 6. Applying Quotas in APIs and Applications
 
-### 6.1. Quota theo tenant và chức năng
+### 6.1. Per-tenant and per-feature quotas
 
-Ví dụ một dịch vụ có các giới hạn:
+Example limits for a service:
 
-| Chức năng | Phạm vi | Ví dụ giới hạn minh họa | Kiểm soát bổ sung |
+| Feature | Scope | Illustrative Limit Example | Supplementary Controls |
 |---|---|---|---|
-| Đọc hồ sơ | User | 120 request/phút | Cache hợp lệ, giới hạn trường trả về |
-| Tìm kiếm nâng cao | Tenant | 30 request/phút | Giới hạn thời gian, độ sâu và số kết quả |
-| Xuất báo cáo | Tenant | 5 job đang chạy, 50 job/ngày | Hàng đợi riêng, kiểm tra quyền và audit |
-| Upload | User và tenant | 20 MB/file, 2 GB/ngày | Kiểm tra loại file, số lượng và lưu trữ |
-| Gửi email | Tenant | 1.000 email/giờ | Xác minh người nhận, chống spam và theo dõi bounce |
-| Gọi API bên thứ ba | Service account | Theo hạn mức nhà cung cấp | Circuit breaker, timeout và ngân sách |
+| Profile read | User | 120 requests/minute | Valid caching, restrict returned fields |
+| Advanced search | Tenant | 30 requests/minute | Limit duration, depth, and result count |
+| Report export | Tenant | 5 running jobs, 50 jobs/day | Dedicated queue, permission checks, and audit |
+| Upload | User and tenant | 20 MB/file, 2 GB/day | Validate file types, counts, and storage |
+| Send email | Tenant | 1,000 emails/hour | Verify recipients, anti-spam, and bounce tracking |
+| Third-party API calls | Service account | Per vendor quota | Circuit breaker, timeout, and budget |
 
-Các con số chỉ để minh họa. Ngưỡng thực tế phải dựa trên năng lực, hợp đồng dịch vụ, nhu cầu nghiệp vụ và dữ liệu sử dụng. Với upload, cần giới hạn cả kích thước mỗi file lẫn tổng dung lượng đang lưu; chỉ giới hạn số lần upload không ngăn được một file rất lớn.
+Numbers are illustrative only. Actual thresholds must reflect capacity, service agreements, business needs, and usage data. For uploads, limit both per-file size and total stored volume; limiting upload count alone will not stop a massive file.
 
-### 6.2. Thuật toán rate limit
+### 6.2. Rate limit algorithms
 
-Các thuật toán thường gặp:
+Common algorithms:
 
-- **Fixed window:** đếm số request trong một cửa sổ cố định. Dễ triển khai nhưng có thể cho phép burst lớn ở ranh giới hai cửa sổ.
-- **Sliding window:** tính request trong khoảng thời gian trượt. Kết quả mượt hơn nhưng cần lưu trạng thái chi tiết hơn.
-- **Token bucket:** token được bổ sung theo tốc độ cố định; request tiêu thụ token. Cho phép burst có giới hạn.
-- **Leaky bucket:** xử lý hoặc phát request theo tốc độ ổn định, làm phẳng burst.
+- **Fixed window:** counts requests within a fixed window. Simple to implement yet allows large bursts across two window boundaries.
+- **Sliding window:** calculates requests over a rolling interval. Smoother results yet requires finer state tracking.
+- **Token bucket:** tokens replenish at a steady rate; requests consume tokens. Allows bounded bursts.
+- **Leaky bucket:** processes or emits requests at a steady rate, smoothing bursts.
 
-Chọn thuật toán theo mục tiêu và năng lực lưu trạng thái. Với hệ thống nhiều instance, quota cần được chia sẻ hoặc đồng bộ để client không nhân hạn mức bằng cách luân phiên giữa các node. Nếu dùng cache phân tán, cần xử lý tính nguyên tử, lỗi mạng và thời gian hết hạn.
+Choose algorithms based on goals and state storage capabilities. In multi-instance systems, quotas must be shared or synchronized so clients cannot multiply limits by round-robining across nodes. When using distributed caches, handle atomicity, network failures, and expiration properly.
 
-### 6.3. Concurrency và hàng đợi
+### 6.3. Concurrency and queues
 
-Với tác vụ tốn tài nguyên, giới hạn số job đồng thời theo tenant và toàn hệ thống. Hàng đợi cần có giới hạn độ sâu, thời gian sống, số lần retry, dead-letter policy và backpressure. Khi hàng đợi đầy, hệ thống nên từ chối hoặc trì hoãn có kiểm soát thay vì nhận vô hạn rồi để bộ nhớ hoặc storage cạn.
+For resource-heavy operations, cap concurrent jobs per tenant and system-wide. Queues need max depth, TTL, retry counts, dead-letter policies, and backpressure. When full, reject or defer safely rather than accepting unboundedly until memory or storage runs out.
 
-Worker cần giới hạn số tác vụ đang chạy, kích thước batch và thời gian xử lý. Một job bị timeout cần giải phóng lock và tài nguyên; retry cần idempotency để không lặp side effect.
+Workers must limit concurrent tasks, batch sizes, and processing times. Timed-out jobs must release locks and resources; retries need idempotency to avoid duplicated side effects.
 
-### 6.4. Database và kho dữ liệu
+### 6.4. Databases and data stores
 
-Áp dụng giới hạn connection pool, statement timeout, query timeout, số hàng trả về, pagination, transaction duration và dung lượng lưu trữ. Cấm hoặc hạn chế truy vấn không có điều kiện trên bảng lớn khi phù hợp. Tách connection pool cho tác vụ quản trị hoặc workload quan trọng để một nhóm request không chiếm hết kết nối.
+Apply connection pool limits, statement timeouts, query timeouts, row return limits, pagination, transaction duration limits, and storage caps. Forbid or restrict unbounded queries on large tables where appropriate. Separate connection pools for admin tasks or critical workloads so one request group cannot exhaust all connections.
 
-Đối với dữ liệu, theo dõi tổng dung lượng theo tenant, số object, kích thước file, số bản export, log và backup. Có chính sách retention và xóa dữ liệu tạm để quota không chỉ chặn đầu vào mà còn kiểm soát tích lũy lâu dài.
+For data, track total storage per tenant, object counts, file sizes, export counts, logs, and backups. Enforce retention and temporary data cleanup so quotas control long-term accumulation rather than only ingestion.
 
-## 7. Resource quota trong Kubernetes
+## 7. Resource Quotas in Kubernetes
 
-Kubernetes cung cấp `ResourceQuota` để giới hạn tổng tài nguyên hoặc số lượng object trong namespace; `LimitRange` đặt mặc định và min/max cho container hoặc Pod. Hai cơ chế bổ trợ nhau. `ResourceQuota` không tự động đặt CPU/memory request và limit cho từng container; `LimitRange` không thay thế tổng quota của namespace.
+Kubernetes provides `ResourceQuota` to limit total resources or object counts in a namespace; `LimitRange` sets defaults and min/max bounds for containers or Pods. Both complement each other. `ResourceQuota` does not automatically assign CPU/memory requests and limits to individual containers; `LimitRange` does not replace namespace-wide total quotas.
 
-### 7.1. Giới hạn tổng tài nguyên namespace
+### 7.1. Limiting total namespace resources
 
-Ví dụ ResourceQuota minh họa:
+Illustrative `ResourceQuota` example:
 
 ```yaml
 apiVersion: v1
@@ -197,11 +197,11 @@ spec:
     requests.storage: 500Gi
 ```
 
-Quota này giới hạn tổng request/limit CPU và bộ nhớ, số Pod, Service, LoadBalancer, PVC và dung lượng lưu trữ được yêu cầu trong namespace. Các trường tài nguyên cần được điều chỉnh theo phiên bản Kubernetes, loại resource và năng lực storage/network của cluster.
+This quota caps total requested/limited CPU and memory, Pods, Services, LoadBalancers, PVCs, and requested storage in the namespace. Resource fields must align with Kubernetes version, resource types, and cluster storage/network capacity.
 
-### 7.2. Đặt mặc định và min/max cho container
+### 7.2. Setting container defaults and min/max
 
-Ví dụ LimitRange:
+`LimitRange` example:
 
 ```yaml
 apiVersion: v1
@@ -226,11 +226,11 @@ spec:
         memory: 4Gi
 ```
 
-LimitRange có thể điền giá trị mặc định cho container không khai báo request/limit và từ chối cấu hình vượt min/max. Hãy kiểm tra thứ tự áp dụng admission, giá trị mặc định và ResourceQuota để tránh Pod bị từ chối ngoài dự kiến.
+`LimitRange` injects default values for containers omitting requests/limits and rejects configs exceeding min/max bounds. Check admission ordering, defaults, and `ResourceQuota` interactions to avoid unexpected Pod rejections.
 
-### 7.3. Khai báo request và limit cho workload
+### 7.3. Declaring workload requests and limits
 
-Ví dụ container khai báo tài nguyên:
+Example container resource declaration:
 
 ```yaml
 apiVersion: apps/v1
@@ -260,11 +260,11 @@ spec:
               memory: 1Gi
 ```
 
-`requests` giúp scheduler đặt Pod lên node có đủ tài nguyên theo yêu cầu; `limits` giới hạn mức sử dụng container cho các tài nguyên được hỗ trợ. CPU có thể bị throttling khi chạm limit; container có thể bị OOM kill khi vượt memory limit. Đặt request quá thấp gây tranh chấp và độ trễ; đặt quá cao làm giảm khả năng scheduling và lãng phí capacity.
+`requests` help the scheduler place Pods onto nodes with sufficient resources; `limits` cap container consumption for supported resources. CPU may be throttled when hitting limits; containers may be OOM-killed when exceeding memory limits. Setting requests too low causes contention and latency; setting them too high reduces schedulability and wastes capacity.
 
-### 7.4. Kiểm tra quota trong cluster
+### 7.4. Inspecting quotas in the cluster
 
-Các lệnh đọc trạng thái:
+Status-reading commands:
 
 ```bash
 kubectl get resourcequota -A
@@ -274,160 +274,160 @@ kubectl describe limitrange container-defaults -n team-a
 kubectl get pods -n team-a -o wide
 ```
 
-Khi tạo hoặc cập nhật workload, Kubernetes có thể từ chối yêu cầu nếu quota không còn đủ. Kiểm tra event và thông báo admission để xác định tài nguyên nào vượt giới hạn. Không tăng quota ngay chỉ để làm request qua; cần xác minh owner, nhu cầu, mức sử dụng và ảnh hưởng tới các namespace khác.
+When creating or updating workloads, Kubernetes may reject requests if quota is exhausted. Inspect events and admission messages to identify which resource exceeded limits. Do not immediately raise quotas just to make a request pass; verify owner, need, actual usage, and impact on other namespaces.
 
-### 7.5. Những điểm cần bổ sung ngoài ResourceQuota
+### 7.5. Additional controls beyond ResourceQuota
 
-ResourceQuota và LimitRange không kiểm soát mọi loại tài nguyên hoặc hành vi. Cần kết hợp:
+`ResourceQuota` and `LimitRange` do not govern every resource or behavior. Pair with:
 
-- Pod requests/limits, node capacity, autoscaler và priority class.
-- NetworkPolicy, ingress rate limit và giới hạn egress.
-- Giới hạn số kết nối, timeout và concurrency ở ứng dụng.
-- Giới hạn storage, snapshot, backup và object count ở hệ thống lưu trữ.
-- Quota cloud account/project cho IP, load balancer, disk, VM, API và dịch vụ managed.
-- Admission policy để yêu cầu request/limit hoặc cấm cấu hình nguy hiểm.
-- Giám sát OOM, CPU throttling, pending Pod, eviction và quota rejection.
+- Pod requests/limits, node capacity, autoscalers, and priority classes.
+- NetworkPolicy, ingress rate limits, and egress limits.
+- Application connection, timeout, and concurrency limits.
+- Storage, snapshot, backup, and object count limits in storage systems.
+- Cloud account/project quotas for IPs, load balancers, disks, VMs, APIs, and managed services.
+- Admission policies requiring requests/limits or banning dangerous configurations.
+- Monitoring for OOMs, CPU throttling, pending Pods, evictions, and quota rejections.
 
-## 8. Quota ở cloud và dịch vụ bên ngoài
+## 8. Quotas in Cloud and External Services
 
-Cloud provider thường áp dụng quota theo account, project, region hoặc loại tài nguyên. Một số quota có thể tăng theo yêu cầu, một số là giới hạn cứng. Inventory cần ghi quota hiện tại, mức dùng, headroom, quy trình xin tăng và owner.
+Cloud providers enforce quotas by account, project, region, or resource type. Some quotas are adjustable upon request, while others are hard limits. Inventories must record current quotas, usage, headroom, increase processes, and owners.
 
-Những loại quota nên xem xét:
+Quotas to review:
 
-- VM, instance, vCPU, GPU, node pool và disk.
-- Public IP, load balancer, network interface, route và firewall rule.
-- Database instance, storage, connection, IOPS và backup.
-- Object storage, request, retrieval, egress và lifecycle operation.
-- Serverless concurrency, invocation, execution duration và memory.
-- Message queue, topic, subscription, throughput và retention.
-- KMS operation, secret version, API call và dịch vụ tính phí theo request.
+- VMs, instances, vCPUs, GPUs, node pools, and disks.
+- Public IPs, load balancers, network interfaces, routes, and firewall rules.
+- Database instances, storage, connections, IOPS, and backups.
+- Object storage, requests, retrievals, egress, and lifecycle operations.
+- Serverless concurrency, invocations, execution duration, and memory.
+- Message queues, topics, subscriptions, throughput, and retention.
+- KMS operations, secret versions, API calls, and request-metered services.
 
-Không dựa vào quota của nhà cung cấp như biện pháp duy nhất. Một quota tài khoản có thể rất cao so với ngân sách hoặc mức sử dụng dự kiến của một ứng dụng. Cần có quota nội bộ theo tenant/workload, cảnh báo chi phí và policy tạo tài nguyên.
+Do not rely on provider quotas as the sole control. An account quota may vastly exceed an application's budget or expected usage. Maintain internal per-tenant/workload quotas, cost alerts, and resource-creation policies.
 
-Với tích hợp bên thứ ba, theo dõi quota theo API key hoặc merchant account, giới hạn retry, circuit breaker và fallback. Khi nhà cung cấp trả lỗi quota, tránh retry liên tục; xếp hàng hoặc thông báo trạng thái phù hợp.
+For third-party integrations, track quotas per API key or merchant account, limit retries, use circuit breakers, and configure fallbacks. When providers return quota errors, avoid tight retries; queue or report status appropriately.
 
-## 9. Giám sát và cảnh báo quota
+## 9. Quota Monitoring and Alerting
 
-Theo dõi cả mức tiêu thụ, tốc độ tăng và tỷ lệ từ chối. Một quota mới chạm 100% có thể là nhu cầu hợp lệ, tấn công hoặc lỗi vòng lặp. Cần kết hợp dữ liệu định danh, endpoint, tenant, workload và thời điểm.
+Track consumption, growth rates, and rejection rates. A quota newly hitting 100% can indicate legitimate demand, an attack, or a retry loop bug. Correlate identity, endpoint, tenant, workload, and timestamp data.
 
-Các chỉ số nên có:
+Metrics to collect:
 
-- Mức sử dụng hiện tại so với quota và headroom còn lại.
-- Tốc độ tăng tài nguyên theo phút/giờ/ngày.
-- Số request bị rate limit hoặc quota reject theo actor, tenant và endpoint.
-- Số job đang chạy, queue depth, thời gian chờ và tỷ lệ retry.
-- CPU/memory request so với usage, throttling, OOM và eviction.
-- Dung lượng lưu trữ, tốc độ upload, log growth và số object.
-- Database connection, query duration, timeout và số truy vấn bị hủy.
-- Chi phí theo account, project, tenant, service và loại tài nguyên.
-- Tỷ lệ lỗi do quota và ảnh hưởng tới người dùng hợp lệ.
+- Current usage versus quota and remaining headroom.
+- Resource growth rate per minute/hour/day.
+- Rate-limited or quota-rejected requests by actor, tenant, and endpoint.
+- Running job counts, queue depth, wait time, and retry rates.
+- CPU/memory requests versus actual usage, throttling, OOMs, and evictions.
+- Storage size, upload rate, log growth, and object counts.
+- Database connections, query durations, timeouts, and canceled queries.
+- Costs by account, project, tenant, service, and resource type.
+- Error rates from quotas and impact on legitimate users.
 
-Đặt cảnh báo theo ngưỡng có ý nghĩa, ví dụ 70%, 85% và 95%, nhưng điều chỉnh theo tốc độ tăng và thời gian cần để mở rộng capacity. Với tài nguyên tăng rất nhanh, cảnh báo cần dựa trên tốc độ tiêu thụ chứ không chỉ phần trăm hiện tại.
+Set meaningful alert thresholds such as 70%, 85%, and 95%, tuned by growth velocity and lead time to expand capacity. For rapidly growing resources, alert on burn rate rather than percentage alone.
 
-Không gửi cảnh báo quá nhiều tới một kênh mà không có phân loại. Cảnh báo cần chỉ rõ tài nguyên, phạm vi, owner, mức sử dụng, xu hướng, quota liên quan và hành động tiếp theo.
+Do not flood a single channel with unclassified alerts. Alerts should identify resource, scope, owner, current usage, trend, related quota, and next actions.
 
-## 10. Quy trình xử lý khi quota bị chạm
+## 10. Handling Triggered Quotas
 
-1. Xác định quota nào bị chạm, phạm vi áp dụng và thời điểm bắt đầu.
-2. Xác định actor, tenant, workload hoặc dịch vụ tạo ra mức tiêu thụ.
-3. Đối chiếu log, request, job, deployment, storage và thay đổi gần đây.
-4. Phân biệt nhu cầu hợp lệ, tăng trưởng đột biến, lỗi retry, misconfiguration và hành vi lạm dụng.
-5. Nếu có dấu hiệu tấn công, áp dụng giới hạn tạm thời hoặc cô lập nguồn tạo tải theo playbook.
-6. Nếu là nhu cầu hợp lệ, đánh giá capacity, chi phí, headroom và phê duyệt tăng quota.
-7. Nếu do lỗi phần mềm, sửa vòng lặp, truy vấn hoặc job; thêm timeout, idempotency và backpressure.
-8. Xác minh hệ thống phục hồi và quota vẫn bảo vệ được các tenant khác.
-9. Ghi nhận quyết định, ngoại lệ, thời hạn và owner chịu trách nhiệm.
+1. Identify which quota was hit, its scope, and when it started.
+2. Identify the actor, tenant, workload, or service driving consumption.
+3. Correlate logs, requests, jobs, deployments, storage, and recent changes.
+4. Distinguish legitimate demand, sudden spikes, retry bugs, misconfigurations, and abuse.
+5. If attack indicators appear, apply temporary limits or isolate the load source per playbook.
+6. If legitimate demand, evaluate capacity, cost, headroom, and approve quota increases.
+7. If caused by a software bug, fix the loop, query, or job; add timeouts, idempotency, and backpressure.
+8. Verify system recovery and ensure quotas still protect other tenants.
+9. Record decisions, exceptions, expirations, and accountable owners.
 
-Không tăng quota một cách tự động chỉ vì request bị từ chối. Điều đó có thể biến một cơ chế bảo vệ thành đường khuếch đại tấn công hoặc chi phí.
+Never automatically raise quotas merely because requests were rejected. Doing so can turn a protective control into an attack or cost amplifier.
 
-## 11. Kiểm thử quota an toàn
+## 11. Safe Quota Testing
 
-Kiểm thử cần được thực hiện trong môi trường được phép, với tải tăng dần và giới hạn dừng rõ ràng. Không tạo tải lớn trên production chỉ để chứng minh quota hoạt động.
+Testing must occur in authorized environments with gradual load increases and clear stop limits. Never generate massive load on production solely to prove quotas work.
 
-Các ca kiểm thử nên bao gồm:
+Test cases should include:
 
-- Request trong hạn mức được xử lý bình thường.
-- Request vượt quota nhận phản hồi nhất quán và không tạo side effect ngoài dự kiến.
-- Burst hợp lệ nằm trong mức cho phép; burst vượt mức bị điều tiết.
-- Hai request đồng thời không cùng vượt quota do race condition.
-- Nhiều instance không nhân đôi hạn mức vì bộ đếm không đồng bộ.
-- Tenant A chạm quota không làm tenant B bị từ chối ngoài chính sách.
-- Retry và timeout không đếm lặp hoặc tạo job trùng.
-- Quota reset đúng thời điểm và không thể bị lách bằng thay đổi timestamp.
-- Khi cache hoặc quota service lỗi, hành vi theo đúng chính sách fail-safe đã thiết kế.
-- Hệ thống có thể phục hồi sau khi quota hết kỳ hoặc tài nguyên được giải phóng.
+- Requests within limits succeed normally.
+- Requests exceeding quotas receive consistent responses without unintended side effects.
+- Legitimate bursts stay within bounds; excess bursts are throttled.
+- Concurrent requests cannot jointly exceed quotas via race conditions.
+- Multiple instances do not multiply quotas due to unsynchronized counters.
+- Tenant A hitting its quota does not cause Tenant B to be denied out of policy.
+- Retries and timeouts do not double-count or spawn duplicate jobs.
+- Quotas reset on schedule and cannot be bypassed via timestamp tampering.
+- Cache or quota service failures follow the designed fail-safe policy.
+- Systems recover cleanly once the quota window resets or resources are freed.
 
-Đối với Kubernetes, thử tạo workload trong namespace thử nghiệm tới ngưỡng quota và xác minh admission từ chối đúng tài nguyên. Theo dõi event, scheduler, node pressure và khả năng chạy của workload hiện có. Không thay đổi quota production khi chưa có review và kế hoạch rollback.
+For Kubernetes, test deploying workloads in a test namespace up to quota thresholds and verify admission rejects the right resources. Monitor events, scheduler behavior, node pressure, and existing workloads. Never change production quotas without review and a rollback plan.
 
-## 12. Ví dụ tình huống
+## 12. Scenario Example
 
-Một nền tảng SaaS cung cấp chức năng xuất báo cáo cho nhiều tenant. Ban đầu, mỗi tenant có thể gửi số lượng yêu cầu export không giới hạn. Một khách hàng tự động hóa sai tạo hàng nghìn job trong thời gian ngắn. Queue tăng nhanh, worker giữ nhiều kết nối database và các tenant khác không thể xuất báo cáo. Chi phí database và storage tạm tăng đột biến.
+A SaaS platform offers report exports for multiple tenants. Initially, each tenant could submit unlimited export requests. A misconfigured customer automation spawned thousands of jobs in a short span. Queues backed up, workers exhausted database connections, and other tenants could not export reports. Database and temporary storage costs spiked.
 
-Nhóm vận hành phát hiện:
+Operations discovered:
 
-- API chỉ giới hạn request theo IP, trong khi nhiều tenant dùng chung NAT.
-- Không có giới hạn số job đang chạy theo tenant.
-- Job retry khi timeout nhưng không dùng idempotency key.
-- Queue không có giới hạn độ sâu và không có chính sách hết hạn.
-- File export tạm không được xóa sau thời hạn.
+- The API rate-limited only by IP, while multiple tenants shared NATs.
+- No per-tenant limit existed on concurrent running jobs.
+- Timed-out jobs retried without idempotency keys.
+- Queues lacked depth limits and expiration policies.
+- Temporary export files were not deleted after expiration.
 
-Nhóm khắc phục theo thứ tự:
+The team remediated in order:
 
-1. Giới hạn tạm thời chức năng export theo tenant và giảm concurrency toàn hệ thống để bảo vệ database.
-2. Dừng job trùng, bảo toàn log và xác định tenant tạo tải.
-3. Thêm quota số job/ngày, concurrency theo tenant và giới hạn thời gian xử lý.
-4. Bổ sung idempotency key, retry có backoff và dead-letter queue.
-5. Giới hạn kích thước báo cáo, số dòng, thời gian truy vấn và dung lượng file.
-6. Thiết lập retention cho file tạm và theo dõi queue depth, DB connection, storage growth.
-7. Kiểm thử với nhiều tenant để xác nhận một tenant không chiếm hết worker.
+1. Temporarily throttled exports per tenant and lowered global concurrency to protect the database.
+2. Stopped duplicate jobs, preserved logs, and identified the load-generating tenant.
+3. Added daily job quotas, per-tenant concurrency limits, and processing timeouts.
+4. Added idempotency keys, backoff retries, and dead-letter queues.
+5. Bounded report sizes, row counts, query durations, and file sizes.
+6. Configured retention cleanup for temporary files and monitored queue depth, DB connections, and storage growth.
+7. Tested with multiple tenants to confirm one tenant cannot monopolize workers.
 
-Sau thay đổi, tenant có nhu cầu lớn có thể được cấp quota cao hơn theo quy trình phê duyệt, có thời hạn và giám sát. Hạn mức mặc định vẫn bảo vệ capacity dùng chung.
+After the changes, high-volume tenants can receive higher quotas through an approval workflow with expiration and monitoring. Default limits continue protecting shared capacity.
 
-## 13. Những sai lầm cần tránh
+## 13. Mistakes to Avoid
 
-**Chỉ giới hạn số request.** Một request có thể rất tốn tài nguyên hoặc tạo lượng dữ liệu lớn. Cần đo cả chi phí, payload, thời gian và side effect.
+**Limiting request counts only.** A single request can be resource-intensive or generate huge volumes of data. Measure cost, payload, duration, and side effects as well.
 
-**Chỉ áp dụng quota toàn hệ thống.** Một tenant có thể chiếm hết quota chung. Cần giới hạn theo tenant, actor và chức năng, đồng thời giữ capacity cho dịch vụ thiết yếu.
+**Applying only global quotas.** One tenant can consume the entire shared pool. Enforce per-tenant, per-actor, and per-feature limits while reserving capacity for essential services.
 
-**Dựa vào IP làm định danh duy nhất.** NAT, proxy và mạng di động có thể gom nhiều người dùng; IP cũng có thể thay đổi. Ưu tiên danh tính đã xác minh và dùng IP như tín hiệu bổ sung.
+**Relying on IP as sole identity.** NATs, proxies, and mobile carriers aggregate many users; IPs also change. Prefer verified identities and treat IPs as supplementary signals.
 
-**Không tính concurrency và queue backlog.** Request có thể được chấp nhận nhanh nhưng tạo nhiều công việc chờ, làm cạn bộ nhớ hoặc storage sau đó.
+**Ignoring concurrency and queue backlogs.** Requests may be accepted quickly yet spawn queued work that later exhausts memory or storage.
 
-**Đặt quota sát mức capacity tối đa.** Hệ thống cần headroom cho tác vụ nội bộ, retry hợp lệ, vận hành và tăng trưởng.
+**Setting quotas right at maximum capacity.** Systems need headroom for internal tasks, legitimate retries, operations, and growth.
 
-**Tự động tăng quota khi chạm ngưỡng.** Điều này có thể mở rộng tác động của tấn công hoặc lỗi. Tăng quota cần dựa trên owner, nhu cầu và năng lực.
+**Auto-increasing quotas on breach.** This can amplify attacks or costs. Quota increases require owner review, justification, and capacity checks.
 
-**Bỏ qua race condition và nhiều instance.** Hai request đồng thời có thể cùng đọc bộ đếm cũ rồi đều được chấp nhận. Bộ đếm và thao tác tiêu thụ quota cần có tính nguyên tử phù hợp.
+**Ignoring race conditions and multi-instance setups.** Concurrent requests can read stale counters and all be allowed. Counters and quota consumption must be appropriately atomic.
 
-**Không dọn dữ liệu tích lũy.** Quota đầu vào không ngăn storage tăng lâu dài nếu file tạm, log, backup và dữ liệu hết hạn không được xử lý.
+**Failing to clean up accumulated data.** Ingestion quotas do not stop long-term storage growth if temporary files, logs, backups, and expired data are left uncleaned.
 
-## 14. Checklist thiết kế và review quota
+## 14. Quota Design and Review Checklist
 
-- [ ] Tài nguyên và đại lượng cần giới hạn đã được xác định.
-- [ ] Phạm vi quota gắn với tenant, actor, workload hoặc account đã xác minh.
-- [ ] Quota tổng, rate limit, concurrency và payload limit được phân biệt rõ.
-- [ ] Cửa sổ tính, reset, burst và hành vi retry được định nghĩa.
-- [ ] Ngưỡng dựa trên tải hợp lệ, headroom, mùa vụ và năng lực hạ tầng.
-- [ ] Chức năng tốn tài nguyên có giới hạn riêng.
-- [ ] Queue, worker, database, storage, egress và API bên thứ ba có kiểm soát.
-- [ ] Kubernetes ResourceQuota, LimitRange, requests và limits được áp dụng phù hợp.
-- [ ] Cloud quota và ngân sách chi phí có owner và cảnh báo.
-- [ ] Phản hồi vượt giới hạn không làm lộ thông tin và không kích hoạt retry storm.
-- [ ] Bộ đếm dùng chung xử lý nguyên tử và nhất quán giữa nhiều instance.
-- [ ] Có giám sát mức sử dụng, tốc độ tăng, tỷ lệ từ chối và tác động tenant.
-- [ ] Có quy trình ngoại lệ, tăng quota, hết hạn và rollback.
-- [ ] Kiểm thử xác nhận tenant khác vẫn hoạt động và hệ thống phục hồi sau khi hết quota.
+- [ ] Resources and units requiring limits are defined.
+- [ ] Quota scope binds to verified tenant, actor, workload, or account.
+- [ ] Total quotas, rate limits, concurrency limits, and payload limits are clearly distinguished.
+- [ ] Calculation windows, resets, bursts, and retry behaviors are defined.
+- [ ] Thresholds reflect legitimate load, headroom, seasonality, and infrastructure capacity.
+- [ ] Resource-heavy operations have dedicated limits.
+- [ ] Queues, workers, databases, storage, egress, and third-party APIs have controls.
+- [ ] Kubernetes `ResourceQuota`, `LimitRange`, requests, and limits are appropriately applied.
+- [ ] Cloud quotas and cost budgets have owners and alerts.
+- [ ] Over-quota responses do not leak information or trigger retry storms.
+- [ ] Shared counters handle atomicity and multi-instance consistency.
+- [ ] Usage, growth rate, rejection rates, and tenant impacts are monitored.
+- [ ] Processes exist for exceptions, quota increases, expirations, and rollback.
+- [ ] Tests verify other tenants continue operating and the system recovers after quota resets.
 
-## 15. Tự kiểm tra
+## 15. Self-Check
 
-1. Quota khác rate limit và concurrency limit như thế nào?
-2. Vì sao chỉ giới hạn request/phút không đủ để bảo vệ chức năng export?
-3. Một tenant sử dụng gần hết quota chung có thể ảnh hưởng tenant khác ra sao?
-4. ResourceQuota và LimitRange trong Kubernetes giải quyết hai vấn đề khác nhau nào?
-5. Vì sao cần giữ headroom thay vì đặt quota bằng capacity tối đa?
-6. Những vấn đề nào có thể xảy ra nếu bộ đếm quota không nguyên tử giữa nhiều instance?
-7. Khi quota bị chạm, cần xác minh điều gì trước khi tăng giới hạn?
+1. How does a quota differ from a rate limit and a concurrency limit?
+2. Why is limiting requests/minute insufficient to protect an export feature?
+3. How can one tenant consuming nearly all of a shared quota impact other tenants?
+4. Which two distinct problems do `ResourceQuota` and `LimitRange` solve in Kubernetes?
+5. Why keep headroom instead of setting quotas equal to maximum capacity?
+6. What issues arise when quota counters are non-atomic across multiple instances?
+7. When a quota is hit, what must be verified before raising the limit?
 
-## Kết luận
+## Conclusion
 
-Resource quota giới hạn mức tài nguyên mà một danh tính, tenant, workload hoặc hệ thống có thể tiêu thụ. Thiết kế tốt phải đo đúng loại tài nguyên, áp dụng ở nhiều tầng, có burst và headroom hợp lý, xử lý đồng thời và retry an toàn, đồng thời giám sát mức sử dụng cùng tác động tới người dùng hợp lệ. Kết hợp quota với rate limit, concurrency, timeout, backpressure và giới hạn lưu trữ giúp giảm nguy cơ DoS, noisy neighbor và cạn kiệt chi phí.
+Resource quotas cap the resources an identity, tenant, workload, or system can consume. Sound design measures the right resource types, enforces across multiple tiers, sets reasonable burst and headroom, handles concurrency and retries safely, and monitors usage alongside legitimate-user impact. Combining quotas with rate limits, concurrency controls, timeouts, backpressure, and storage caps reduces risks of DoS, noisy neighbors, and cost exhaustion.

@@ -1,159 +1,159 @@
-# Owner của account trong Non-human account và quản lý vòng đời IAM
+# Account Owner in Non-human Accounts and IAM Lifecycle Management
 
-**Owner của non-human account** là cá nhân hoặc nhóm có thẩm quyền và trách nhiệm giải trình đối với **mục đích tồn tại, quyền truy cập, credential, thay đổi và thời điểm chấm dứt** một tài khoản phi con người. Account này có thể phục vụ ứng dụng, bot, dịch vụ nền, thiết bị, pipeline CI/CD, tích hợp đối tác hoặc quy trình tự động. Dù không có nhân viên trực tiếp đăng nhập như tài khoản cá nhân, nó vẫn cần **người chịu trách nhiệm rõ ràng và có thể liên hệ**.
+The **owner of a non-human account** is the individual or group with authority and accountability for the **purpose of existence, access rights, credentials, changes, and termination timing** of a non-human account. This account may serve an application, bot, background service, device, CI/CD pipeline, partner integration, or automated workflow. Although no employee logs in directly as with a personal account, it still requires **a clearly designated and reachable responsible party**.
 
-Ví dụ, account `svc-invoice-export` dùng để đọc dữ liệu hóa đơn rồi gửi báo cáo tới kho lưu trữ. Người đã tạo account có thể nghỉ việc, nhưng job vẫn tiếp tục chạy. Nếu không có owner hiện hành, không ai có thẩm quyền xác nhận quyền `invoice.read` còn cần, xử lý key hết hạn hay quyết định lúc nào thu hồi account. **Tài khoản kỹ thuật có thể hoạt động nhiều năm nhưng không được phép trở thành tài khoản vô chủ.**
+For example, the account `svc-invoice-export` is used to read invoice data and send reports to a storage repository. The person who created the account may leave the company, yet the job continues to run. Without a current owner, no one has the authority to confirm whether the `invoice.read` permission is still needed, handle expiring keys, or decide when to revoke the account. **A technical account may operate for many years, but it must never be allowed to become an ownerless account.**
 
-Trong **Identity and Access Management (IAM)** theo vòng đời **Joiner–Mover–Leaver (JML)**, ownership cần được quản trị xuyên suốt từ lúc tạo account, cấp role, đổi ứng dụng hoặc nhóm phụ trách đến lúc ngừng workload. Việc này liên kết **IdP, SSO, SCIM, RBAC/ABAC, service identity, machine identity, access review, kiểm toán và account reconciliation** để ngăn quyền truy cập tồn dư.
+In **Identity and Access Management (IAM)** following the **Joiner–Mover–Leaver (JML)** lifecycle, ownership must be governed end to end—from account creation, role assignment, and changes to the application or owning team, through workload retirement. This ties together **IdP, SSO, SCIM, RBAC/ABAC, service identity, machine identity, access review, auditing, and account reconciliation** to prevent residual access.
 
-## 1. Non-human account và owner là gì?
+## 1. What are a non-human account and an owner?
 
-**Non-human account (NHA)** là tài khoản dùng bởi thực thể phi con người hoặc cơ chế tự động hóa. Nó có thể hiện diện dưới dạng service account, service principal, API client, database account, bot account hoặc device identity, tùy hệ thống.
+A **non-human account (NHA)** is an account used by a non-human entity or automation mechanism. It may appear as a service account, service principal, API client, database account, bot account, or device identity, depending on the system.
 
-**Owner** là đầu mối được chỉ định có trách nhiệm bảo đảm account phục vụ một mục đích hợp lệ, đáp ứng chính sách và được quản lý đến khi thu hồi. Chủ sở hữu **không nhất thiết là người tạo account, người nắm mật khẩu hoặc người có quyền tự cấp mọi đặc quyền**.
+An **owner** is a designated point of contact responsible for ensuring that the account serves a valid purpose, complies with policy, and is managed until revocation. The owner is **not necessarily the account creator, the password holder, or someone authorized to self-grant arbitrary privileges**.
 
-| Khái niệm | Ví dụ | Cần phân biệt |
+| Concept | Example | Key Distinction |
 | --- | --- | --- |
-| **Account** | `svc-orders-sync` | Đối tượng xác thực/quyền trong hệ thống |
-| **Workload** | Job đồng bộ đơn hàng | Tiến trình hoặc dịch vụ sử dụng account |
-| **Business owner** | Trưởng bộ phận sở hữu tích hợp đơn hàng | Chịu trách nhiệm nhu cầu nghiệp vụ |
-| **Technical owner** | Nhóm Platform Engineering | Chịu trách nhiệm vận hành và cấu hình |
-| **Credential custodian** | Nhóm hoặc dịch vụ quản lý vault | Quản trị bí mật, không tự quyết quyền nghiệp vụ |
-| **Resource owner** | Data owner của database đơn hàng | Quyết định quyền truy cập tài nguyên |
-| **Approver** | Người được chính sách giao xét quyền | Có thẩm quyền cho yêu cầu cụ thể |
-| **Requester/creator** | Kỹ sư gửi ticket tạo account | Không mặc nhiên là owner lâu dài |
+| **Account** | `svc-orders-sync` | Authentication/authorization object in a system |
+| **Workload** | Order synchronization job | Process or service using the account |
+| **Business owner** | Department head owning order integration | Accountable for the business need |
+| **Technical owner** | Platform Engineering team | Accountable for operations and configuration |
+| **Credential custodian** | Vault management team or service | Manages secrets; does not unilaterally decide business permissions |
+| **Resource owner** | Data owner of the orders database | Decides access rights to the resource |
+| **Approver** | Person designated by policy to review access | Has authority for a specific request |
+| **Requester/creator** | Engineer submitting the account creation ticket | Not automatically the long-term owner |
 
-Có thể một người đồng thời đảm nhận một số vai trò, nhưng với quyền nhạy cảm cần đánh giá **Separation of Duties (SoD)** và tránh tự tạo, tự duyệt, tự nâng quyền không có kiểm soát.
+One person may hold several roles concurrently, but for sensitive permissions, **Separation of Duties (SoD)** must be evaluated to prevent uncontrolled self-creation, self-approval, and self-escalation.
 
-## 2. Vì sao owner là thuộc tính an ninh bắt buộc?
+## 2. Why is the owner a mandatory security attribute?
 
-Một NHA thiếu owner làm gián đoạn chuỗi quyết định:
+An NHA without an owner breaks the decision chain:
 
-1. **Không biết lý do tồn tại:** account có thể thuộc hệ thống đã ngừng.
-2. **Không ai xác nhận quyền tối thiểu:** role ban đầu có thể bị giữ dù chức năng thay đổi.
-3. **Credential không được quản trị:** không ai lên kế hoạch rotation hoặc xử lý lộ key.
-4. **Access review hình thức:** reviewer không hiểu workload nên có thể bấm Keep tùy tiện.
-5. **Leaver bị bỏ sót:** kỹ sư rời tổ chức nhưng secret vẫn nằm ở hệ thống cũ.
-6. **Không biết tác động khi revoke:** xóa nhầm account có thể gây gián đoạn production.
-7. **Tích hợp đối tác tồn dư:** hợp đồng hết hạn nhưng OAuth client/API key còn hoạt động.
-8. **Kiểm toán không có người giải trình:** khó truy nguồn tạo quyền và khắc phục sai lệch.
+1. **Unknown reason for existence:** the account may belong to a decommissioned system.
+2. **No one validates least privilege:** initial roles may be retained even after functionality changes.
+3. **Ungoverned credentials:** no one plans rotation or handles key exposure.
+4. **Rubber-stamp access reviews:** reviewers do not understand the workload and may arbitrarily click Keep.
+5. **Missed Leaver actions:** an engineer leaves the organization while secrets remain in legacy systems.
+6. **Unknown revocation impact:** deleting the wrong account can cause production outages.
+7. **Residual partner integrations:** contracts expire while OAuth clients/API keys remain active.
+8. **No audit accountability:** it is difficult to trace permission origins and remediate discrepancies.
 
-**Account vẫn đăng nhập hoặc gọi API thành công không chứng minh nó còn hợp lệ.** Tính hợp lệ phải dựa vào workload hiện tại, phạm vi nhiệm vụ, owner và quyết định chính sách.
+**The fact that an account can still log in or call an API does not prove it is still valid.** Validity must be based on the active workload, task scope, owner, and policy decisions.
 
-## 3. Mô hình trách nhiệm: ai làm gì?
+## 3. Responsibility model: who does what?
 
-Một tổ chức có thể sử dụng mô hình **accountable owner** và các nhóm **responsible operators**.
+An organization may use a model of an **accountable owner** and **responsible operators** groups.
 
-| Hoạt động | Business owner | Technical owner | IAM/Security | Resource owner |
+| Activity | Business owner | Technical owner | IAM/Security | Resource owner |
 | --- | --- | --- | --- | --- |
-| Xác định lý do tạo NHA | Chịu trách nhiệm | Tư vấn | Đặt chính sách | Xác nhận phạm vi dữ liệu |
-| Đăng ký account và metadata | Xác nhận | Thực hiện | Kiểm tra hợp lệ | — |
-| Chọn cơ chế credential | Nắm yêu cầu nghiệp vụ | Thiết kế/vận hành | Đặt tiêu chuẩn | — |
-| Xin role/permission | Giải thích nhu cầu | Lập yêu cầu kỹ thuật | SoD, policy check | Phê duyệt quyền tài nguyên |
-| Xoay credential | Theo dõi tác động | Triển khai | Giám sát kiểm soát | — |
-| Review định kỳ | Xác nhận tiếp tục cần | Cung cấp bằng chứng | Điều phối audit | Xác nhận quyền còn hợp lệ |
-| Xử lý sự cố/lộ key | Quyết định ưu tiên nghiệp vụ | Khoanh vùng và khôi phục | Incident response | Thu hẹp quyền tài nguyên |
-| Ngừng account | Xác nhận hết nhu cầu | Cutover/decommission | Revoke và reconciliation | Xác nhận mất quyền |
+| Define reason for creating NHA | Accountable | Consulted | Sets policy | Confirms data scope |
+| Register account and metadata | Confirms | Executes | Validates compliance | — |
+| Select credential mechanism | Understands business requirements | Designs/operates | Sets standards | — |
+| Request roles/permissions | Explains need | Prepares technical request | SoD, policy check | Approves resource access |
+| Rotate credentials | Monitors impact | Implements | Monitors controls | — |
+| Periodic review | Confirms continued need | Provides evidence | Coordinates audit | Confirms permissions remain valid |
+| Handle incident/key exposure | Decides business priority | Contains and recovers | Incident response | Narrows resource access |
+| Retire account | Confirms need has ended | Cutover/decommission | Revocation and reconciliation | Confirms access removal |
 
-Dấu **—** biểu thị không phải vai trò chính ở ví dụ này, không có nghĩa hoàn toàn không tham gia. Cách phân công cụ thể là chính sách của tổ chức.
+A dash **—** indicates it is not the primary role in this example, not complete non-involvement. Specific assignments depend on organizational policy.
 
-**Trách nhiệm giải trình phải có điểm cuối rõ ràng**: nếu owner chính vắng mặt, phải có tuyến ủy quyền hoặc người thay thế; nếu không, ticket thu hồi có thể bị treo vô thời hạn.
+**Accountability must have a clear endpoint**: if the primary owner is absent, there must be a delegation path or backup; otherwise, revocation tickets can stall indefinitely.
 
-## 4. Metadata tối thiểu để xác định owner
+## 4. Minimum metadata to identify an owner
 
-Bản ghi ownership cần dùng **ID ổn định**, tránh phụ thuộc mỗi tên hiển thị:
+Ownership records should use **stable IDs** rather than relying solely on display names:
 
-| Trường | Công dụng | Ví dụ minh họa |
+| Field | Purpose | Illustrative Example |
 | --- | --- | --- |
-| `accountId` | Định danh kỹ thuật tại hệ thống cấp | `svc-erp-042` |
+| `accountId` | Technical identifier in the issuing system | `svc-erp-042` |
 | `identityType` | Service, workload, bot, device | `service-account` |
-| `workloadId` | Liên kết với ứng dụng/job | `invoice-exporter` |
-| `businessOwnerId` | Người chịu trách nhiệm nhu cầu | `EMP-182` |
-| `technicalOwnerGroupId` | Nhóm vận hành hiện hành | `platform-data` |
-| `backupOwnerId` | Người thay thế khi owner vắng | `EMP-196` |
-| `purpose` | Mô tả tác vụ | Xuất báo cáo cuối ngày |
-| `environment` | Ranh giới vận hành | `production` |
-| `tenantId` | Ranh giới khách hàng/tổ chức | `tenant-a` |
-| `resourceScope` | Dữ liệu/API được truy cập | `invoices.read` |
-| `credentialReference` | Tham chiếu vault, không phải mật khẩu | `vault://invoice-exporter` |
-| `lifecycleStatus` | Trạng thái account | `active` |
-| `lastOwnershipVerifiedAt` | Lần xác nhận owner gần nhất | Timestamp |
-| `nextReviewAt` | Lần review dự kiến | Timestamp |
-| `contractOrProjectRef` | Căn cứ đối tác/dự án nếu có | `PROJECT-72` |
+| `workloadId` | Link to application/job | `invoice-exporter` |
+| `businessOwnerId` | Person accountable for the business need | `EMP-182` |
+| `technicalOwnerGroupId` | Current operations team | `platform-data` |
+| `backupOwnerId` | Delegate when the owner is unavailable | `EMP-196` |
+| `purpose` | Task description | End-of-day report export |
+| `environment` | Operating boundary | `production` |
+| `tenantId` | Customer/organization boundary | `tenant-a` |
+| `resourceScope` | Data/APIs accessed | `invoices.read` |
+| `credentialReference` | Vault reference, not the password | `vault://invoice-exporter` |
+| `lifecycleStatus` | Account state | `active` |
+| `lastOwnershipVerifiedAt` | Most recent owner confirmation | Timestamp |
+| `nextReviewAt` | Scheduled next review | Timestamp |
+| `contractOrProjectRef` | Partner/project basis if applicable | `PROJECT-72` |
 
-Schema trên là **ví dụ minh họa**, không phải schema bắt buộc của SCIM. Không ghi secret, private key, access token hoặc mật khẩu thô vào inventory.
+The schema above is an **illustrative example**, not a mandatory SCIM schema. Do not store raw secrets, private keys, access tokens, or passwords in the inventory.
 
-Một `ownerId` có thể liên kết tài khoản nhân viên trong HRIS, nhưng **owner nhóm** cần có cả mã nhóm và cơ chế tìm người đủ thẩm quyền tại thời điểm phê duyệt. Một mailbox chung không đủ nếu không xác định được trách nhiệm.
+An `ownerId` may link to an employee account in HRIS, whereas a **group owner** needs both a group ID and a mechanism to locate an authorized person at approval time. A shared mailbox is insufficient if accountability cannot be established.
 
-## 5. Nguyên tắc chọn owner đúng
+## 5. Principles for choosing the right owner
 
-Owner tốt cần đáp ứng:
+A good owner must meet these criteria:
 
-- **Hiểu mục đích:** biết account hỗ trợ dịch vụ/giao dịch nào.
-- **Có thẩm quyền:** có thể xác nhận tiếp tục dùng hoặc ngừng account.
-- **Được liên hệ được:** tổ chức biết cách tìm khi xảy ra sự cố.
-- **Có tính liên tục:** có nhóm hoặc người thay thế khi nhân sự đổi.
-- **Không xung đột SoD:** không tự duyệt đặc quyền nhạy cảm ngoài chính sách.
-- **Có quyền xem bằng chứng phù hợp:** owner có thể đánh giá role, log sử dụng và tác động.
-- **Chịu trách nhiệm đến khi đóng vòng:** không chỉ nhận email tạo account rồi bỏ mặc.
+- **Understands the purpose:** knows which service or transaction the account supports.
+- **Has authority:** can confirm continued use or account retirement.
+- **Is reachable:** the organization knows how to contact them during an incident.
+- **Has continuity:** has a team or backup when personnel change.
+- **Has no SoD conflict:** does not self-approve sensitive privileges outside policy.
+- **Can view appropriate evidence:** the owner can evaluate roles, usage logs, and impact.
+- **Remains accountable through closure:** does not merely acknowledge the creation email and abandon it.
 
-**Không mặc định gán người tạo account làm owner mãi mãi.** Người tạo có thể là consultant, administrator triển khai hoặc nhân viên đã Mover/Leaver, trong khi quyền quyết định thuộc nhóm vận hành nghiệp vụ.
+**Do not default to making the account creator the permanent owner.** The creator may be a consultant, deployment administrator, or employee who later becomes a Mover/Leaver, whereas decision authority belongs to the business operations group.
 
-## 6. Luồng xác lập owner khi tạo account
+## 6. Flow for establishing an owner at account creation
 
 ```mermaid
 flowchart TD
-    A[Đề nghị tạo non-human account] --> B[Xác định workload và business purpose]
-    B --> C[Chọn accountable owner và technical owner]
-    C --> D[Kiểm tra owner còn active, có thẩm quyền]
-    D --> E[Đăng ký principal, credential reference, scope]
-    E --> F[Policy / SoD / approval tài nguyên]
-    F --> G[Provision account và entitlement]
-    G --> H[Readback tại hệ thống đích]
-    H --> I[Ghi owner, expiry, review schedule]
-    I --> J[Theo dõi JML, activity và drift]
-    J --> K{Owner hoặc workload thay đổi?}
-    K -->|Có| L[Transfer ownership / reduce / revoke]
+    A[Request to create non-human account] --> B[Identify workload and business purpose]
+    B --> C[Select accountable owner and technical owner]
+    C --> D[Verify owner is active and authorized]
+    D --> E[Register principal, credential reference, scope]
+    E --> F[Policy / SoD / resource approval]
+    F --> G[Provision account and entitlements]
+    G --> H[Readback at target system]
+    H --> I[Record owner, expiry, review schedule]
+    I --> J[Monitor JML, activity, and drift]
+    J --> K{Owner or workload changed?}
+    K -->|Yes| L[Transfer ownership / reduce / revoke]
     L --> H
-    K -->|Không| J
+    K -->|No| J
 ```
 
-Nếu chưa xác định được owner, **không nên cấp quyền sản xuất nhạy cảm một cách tự động**. Cần chuyển xử lý hoặc quyết định ngoại lệ có thời hạn. Tuy nhiên, với account phát hiện tồn tại sẵn, không tự xóa mù khi chưa biết phụ thuộc; phải phân loại rủi ro và kiểm soát tạm.
+If an owner cannot be identified, **sensitive production permissions should not be granted automatically**. It should be routed for resolution or a time-bound exception decision. However, for pre-existing discovered accounts, do not delete blindly before understanding dependencies; classify risk and apply interim controls.
 
-## 7. Phân biệt account owner với resource owner
+## 7. Distinguishing the account owner from the resource owner
 
-Ví dụ job đồng bộ đơn hàng dùng NHA để đọc bảng dữ liệu của nhóm Finance. **Account owner** xác nhận job còn cần chạy, còn **data/resource owner** quyết định có cho phép đọc bảng nhạy cảm không.
+For example, an order sync job uses an NHA to read a Finance team data table. The **account owner** confirms the job still needs to run, while the **data/resource owner** decides whether reading the sensitive table is permitted.
 
-Một owner có thể yêu cầu `database-owner` vì “tiện bảo trì”, nhưng resource owner và IAM cần kiểm tra **least privilege** rồi chỉ cấp `orders.read` trên tài nguyên phù hợp.
+An owner may request `database-owner` for "maintenance convenience," but the resource owner and IAM must verify **least privilege** and grant only `orders.read` on the appropriate resource.
 
-**Approval không đồng nghĩa provisioning thành công.** Sau khi quyền được duyệt, connector/cloud IAM/API phải cấp đúng scope rồi readback; account owner cần được thông báo nếu quyền thiếu hoặc lệch. IdP/SSO xác thực chủ thể không thay thế quyết định authorization ở database hoặc resource server.
+**Approval does not equal successful provisioning.** Once permissions are approved, the connector/cloud IAM/API must apply the exact scope and read back the state; the account owner must be notified if permissions are missing or drifted. IdP/SSO authenticating the subject does not replace authorization decisions at the database or resource server.
 
-## 8. Owner của service account có cần biết credential không?
+## 8. Does a service account owner need to know the credential?
 
-**Không nhất thiết.** Người chịu trách nhiệm account cần bảo đảm credential được quản trị, nhưng **không nên biết hoặc giữ plaintext secret** nếu nền tảng có cơ chế vault, managed identity hoặc workload federation phù hợp.
+**Not necessarily.** The person responsible for the account must ensure credentials are governed, but **should not know or hold plaintext secrets** when the platform provides an appropriate vault, managed identity, or workload federation mechanism.
 
-| Vai trò | Cần biết gì? | Không mặc nhiên cần |
+| Role | What they need to know | Not required by default |
 | --- | --- | --- |
-| Business owner | Mục đích, rủi ro, SLA, scope | Giá trị private key |
-| Technical owner | Cấu hình workload, secret reference, rotation plan | Quyền đọc mọi bí mật tổ chức |
-| Vault custodian | Trạng thái secret và chính sách truy xuất | Quyền tự duyệt role tài nguyên |
-| Security/IAM | Credential policy, sự kiện, metadata | Plaintext token trong audit |
-| Workload runtime | Credential hoặc assertion đúng phương thức | Quyền người dùng tương tác khác |
+| Business owner | Purpose, risk, SLA, scope | Private key value |
+| Technical owner | Workload configuration, secret reference, rotation plan | Read access to all organizational secrets |
+| Vault custodian | Secret status and retrieval policy | Authority to self-approve resource roles |
+| Security/IAM | Credential policy, events, metadata | Plaintext tokens in audit logs |
+| Workload runtime | Credential or assertion via the proper method | Interactive user permissions |
 
-**Managed identity/workload federation** có thể giảm nhu cầu phân phối secret lâu dài. Tuy nhiên account owner vẫn chịu trách nhiệm về trust policy, subject/audience, quyền đích và ngừng sử dụng khi workload retired.
+**Managed identity/workload federation** can reduce the need to distribute long-lived secrets. However, the account owner remains accountable for trust policy, subject/audience, target permissions, and retirement when the workload is decommissioned.
 
-## 9. Owner và mô hình quyền RBAC/ABAC
+## 9. Owner and RBAC/ABAC permission models
 
-Owner cần hiểu quyền trên account dưới dạng **business intent**, không chỉ danh sách role kỹ thuật.
+Owners need to understand account permissions in terms of **business intent**, not just a list of technical roles.
 
-Ví dụ service `invoice-reader` có:
-- Role `report-reader` trực tiếp.
-- Group `finance-integration` ở IdP.
-- Policy kế thừa `storage.writer` ở project.
+For example, service `invoice-reader` has:
+- Direct role `report-reader`.
+- Group `finance-integration` in the IdP.
+- Inherited policy `storage.writer` on the project.
 - OAuth scope `invoice.read`.
-- Điều kiện ABAC giới hạn tenant A.
+- ABAC condition restricting to tenant A.
 
-Nếu chỉ xem role trực tiếp, owner có thể chứng nhận sai vì bỏ sót quyền `storage.writer` kế thừa. Access review nên cung cấp **effective entitlement và đường cấp quyền**.
+If only direct roles are shown, the owner may certify incorrectly by missing the inherited `storage.writer` permission. Access reviews should present **effective entitlements and grant paths**.
 
 ```text
 ALLOW service_request IF
@@ -165,226 +165,226 @@ ALLOW service_request IF
 ELSE DENY
 ```
 
-Đây là **giả mã**. Trạng thái owner không phải lúc nào cũng được API kiểm tra runtime; tổ chức cần thiết kế nguồn thuộc tính tin cậy và phương án fail-safe phù hợp để tránh tự gây outage. Các kiểm soát ownership không thay thế cơ chế xác thực và authorization từng request.
+This is **pseudocode**. Owner status is not always checked at runtime by APIs; organizations must design trusted attribute sources and appropriate fail-safe mechanisms to avoid self-inflicted outages. Ownership controls do not replace per-request authentication and authorization.
 
-## 10. Human Joiner ảnh hưởng ownership thế nào?
+## 10. How does a Human Joiner affect ownership?
 
-Khi người mới gia nhập đội vận hành:
+When a new person joins the operations team:
 
-1. HRIS xác nhận identity, quan hệ và ngày hiệu lực.
-2. Manager giao trách nhiệm kỹ thuật nếu có căn cứ.
-3. IAM cấp quyền truy cập inventory, vault hoặc hệ thống quản lý workload theo scope.
-4. Người mới được đào tạo runbook, rotation và incident response.
-5. Ownership được cập nhật khi họ thực sự nhận bàn giao.
-6. Các quyền nhạy cảm phải qua approval và SoD thích hợp.
-7. Đọc lại việc cấp quyền và ghi bằng chứng.
+1. HRIS confirms identity, relationship, and effective date.
+2. Manager assigns technical responsibilities when justified.
+3. IAM grants scoped access to the inventory, vault, or workload management system.
+4. The new joiner is trained on runbooks, rotation, and incident response.
+5. Ownership is updated once they actually take over handover.
+6. Sensitive permissions go through appropriate approval and SoD checks.
+7. Read back the grants and record evidence.
 
-**Nhân viên mới được cấp quyền sửa pipeline không tự động là business owner của tất cả service account mà pipeline sử dụng.** Ownership là quyết định quản trị có thẩm quyền, không suy ra đơn giản từ quyền truy cập công cụ.
+**A new employee granted permission to edit a pipeline does not automatically become the business owner of all service accounts that pipeline uses.** Ownership is an authoritative governance decision, not merely inferred from tool access.
 
-## 11. Human Mover: chuyển owner đúng cách
+## 11. Human Mover: transferring ownership properly
 
-**Mover** của nhân viên thường xảy ra trước khi NHA kết thúc vòng đời. Nếu owner chuyển từ team Platform sang team Data, các bước gồm:
+Employee **Mover** events often occur before an NHA reaches end-of-life. If an owner transfers from the Platform team to the Data team, steps include:
 
-| Bước | Hành động | Bằng chứng |
+| Step | Action | Evidence |
 | --- | --- | --- |
-| 1 | Xác định tất cả NHA do người đó phụ trách | Inventory theo owner ID |
-| 2 | Xác nhận workload còn hoạt động và nhóm tiếp nhận | Owner acceptance |
-| 3 | Bổ nhiệm business/technical owner mới theo chính sách | Approval hoặc handover record |
-| 4 | Chuyển quyền quản trị vault, CI/CD, cloud principal | Readback ACL/role |
-| 5 | Thu hồi quyền quản trị không còn cần của owner cũ | Negative access test |
-| 6 | Đánh giá secret người cũ có thể đã biết | Rotation plan |
-| 7 | Cập nhật liên hệ sự cố, runbook và review schedule | Metadata/version |
-| 8 | Kiểm tra job không gián đoạn ngoài dự kiến | Operational verification |
+| 1 | Identify all NHAs under that person's responsibility | Inventory by owner ID |
+| 2 | Confirm workloads remain active and identify the receiving team | Owner acceptance |
+| 3 | Appoint new business/technical owner per policy | Approval or handover record |
+| 4 | Transfer management rights for vault, CI/CD, cloud principals | ACL/role readback |
+| 5 | Revoke no-longer-needed admin rights of the former owner | Negative access test |
+| 6 | Assess secrets the former owner may have known | Rotation plan |
+| 7 | Update incident contacts, runbooks, and review schedule | Metadata/version |
+| 8 | Verify jobs suffer no unintended disruption | Operational verification |
 
-**Chỉ sửa ô `ownerName` không hoàn thành bàn giao.** Nếu người cũ vẫn có SSH key, vault access hoặc quyền sửa cloud policy, họ có thể điều khiển workload dù bản ghi owner đã đổi.
+**Simply editing the `ownerName` field does not complete a handover.** If the former owner still has SSH keys, vault access, or permissions to edit cloud policies, they can still control the workload even after the owner record changes.
 
-## 12. Human Leaver: thu hồi người quản lý, không xóa mù service
+## 12. Human Leaver: revoking the manager's access without blindly deleting the service
 
-Khi nhân viên chủ sở hữu rời tổ chức, IAM cần phân biệt hai vấn đề:
+When an owning employee leaves the organization, IAM must separate two concerns:
 
-**A. Quyền cá nhân của Leaver**
+**A. Personal permissions of the Leaver**
 
-- Disable account IdP/SSO và các account đặc quyền liên quan.
-- Thu hồi quyền vào secret vault, repository, CI/CD, cloud IAM.
-- Gỡ quyền approval/delegation và channel phục hồi.
-- Đánh giá credential từng được xem, sao chép hoặc lưu cục bộ.
-- Thu hồi session/token theo khả năng nền tảng.
+- Disable the IdP/SSO account and related privileged accounts.
+- Revoke access to secret vaults, repositories, CI/CD, and cloud IAM.
+- Remove approval/delegation rights and recovery channels.
+- Assess credentials previously viewed, copied, or stored locally.
+- Revoke sessions/tokens according to platform capabilities.
 
-**B. Trách nhiệm và tính liên tục của NHA**
+**B. Continuity and accountability of the NHA**
 
-- Chuyển owner theo nhóm tiếp quản được phê duyệt.
-- Rà soát mục đích, quyền và phụ thuộc của workload.
-- Kiểm tra rotation hoặc thay credential theo rủi ro.
-- Lên lịch recertification cho NHA đã chuyển giao.
-- Nếu không còn nhu cầu, lập kế hoạch retire có kiểm soát.
-- Nếu thiếu người tiếp nhận, tạo **ownership exception** có thời hạn, owner xử lý và escalation.
+- Transfer ownership to an approved successor team.
+- Review workload purpose, permissions, and dependencies.
+- Check rotation or replace credentials based on risk.
+- Schedule recertification for the transferred NHA.
+- If no longer needed, plan a controlled retirement.
+- If no successor is available, create a time-bound **ownership exception** with a remediation owner and escalation.
 
-**Leaver của người tạo service account không đồng nghĩa Leaver của workload**. Xóa principal đang chạy có thể gây downtime; ngược lại, giữ nguyên credential người cũ biết có thể khiến account trở thành backdoor.
+**A service account creator's Leaver event does not equal the workload's Leaver event.** Deleting an active principal can cause downtime; conversely, keeping credentials known to a former employee can turn the account into a backdoor.
 
-## 13. Machine Mover và Machine Leaver
+## 13. Machine Mover and Machine Leaver
 
-Một NHA cũng có vòng đời riêng.
+An NHA also has its own lifecycle.
 
-### Khi workload thay đổi (Machine Mover)
+### When the workload changes (Machine Mover)
 
-- Chuyển từ staging sang production.
-- Chuyển dự án hoặc tenant.
-- Chuyển API endpoint hoặc scope dữ liệu.
-- Thay static credential bằng workload identity federation.
-- Chia một service thành nhiều component.
-- Đổi nhà cung cấp dịch vụ hoặc nhóm sở hữu.
+- Moving from staging to production.
+- Changing project or tenant.
+- Changing API endpoints or data scope.
+- Replacing static credentials with workload identity federation.
+- Splitting one service into multiple components.
+- Changing service provider or owning team.
 
-Owner cần xác nhận **quyền mới đúng, quyền cũ được gỡ và cả hai đường credential trong quá trình cutover được kiểm soát**. Việc thay workload owner phải được ghi lại trong inventory và liên kết với quyền tại hệ thống đích.
+The owner must confirm that **new permissions are accurate, old permissions are removed, and both credential paths during cutover are controlled**. Workload owner changes must be recorded in the inventory and linked to permissions at the target system.
 
-### Khi workload ngừng hoạt động (Machine Leaver)
+### When the workload stops operating (Machine Leaver)
 
-- Owner xác nhận job/service không còn nhu cầu hợp lệ.
-- Technical owner xác định consumer, phụ thuộc và kế hoạch cutover.
-- IAM/Security thu hồi principal, role, group, ACL, trust và credential.
-- Resource server/API được kiểm tra không còn chấp nhận quyền cũ.
-- Account được đánh dấu retired/revoked kèm bằng chứng.
-- Event retry hoặc IaC/GitOps không được tái cấp quyền đã thu hồi.
+- Owner confirms the job/service no longer has a valid need.
+- Technical owner identifies consumers, dependencies, and cutover plan.
+- IAM/Security revokes principals, roles, groups, ACLs, trusts, and credentials.
+- Resource servers/APIs are verified to no longer accept old permissions.
+- Account is marked retired/revoked with evidence.
+- Event retries or IaC/GitOps must not re-provision revoked permissions.
 
-**Xóa secret khỏi vault không đồng nghĩa API key đã bị vô hiệu tại issuer**; **SCIM `active=false` không mặc nhiên chấm dứt mọi token và tài khoản kỹ thuật cục bộ**.
+**Deleting a secret from the vault does not mean the API key is invalidated at the issuer**; **SCIM `active=false` does not by default terminate all tokens and local technical accounts**.
 
-## 14. Orphan account: khi không tìm được owner
+## 14. Orphan accounts: when no owner can be found
 
-Một **orphan non-human account** là tài khoản không xác định được owner hoặc không chứng minh được mục đích và mối liên hệ workload hiện hành. Không đồng nghĩa tài khoản ít hoạt động.
+An **orphan non-human account** is an account without an identifiable owner or without provable purpose and linkage to an active workload. It does not simply mean an infrequently used account.
 
-Dấu hiệu:
+Indicators:
 
-- Owner ID trỏ đến nhân viên đã Leaver hoặc nhóm đã giải thể.
-- Account tồn tại nhưng không còn bản ghi ứng dụng/contract tương ứng.
-- API key có hiệu lực không tìm thấy consumer hợp lệ.
-- Service principal còn role production sau khi project đóng.
-- Certificate hoặc SSH key được cài trên hệ thống không có maintainer.
-- Account dùng chung bởi nhiều nhóm mà không ai nhận trách nhiệm.
-- Đã quá hạn review và không có người đủ thẩm quyền xác nhận.
+- Owner ID points to a Leaver employee or disbanded team.
+- Account exists without a corresponding application/contract record.
+- Active API key has no identifiable valid consumer.
+- Service principal still holds production roles after project closure.
+- Certificate or SSH key is installed on systems with no maintainer.
+- Account is shared across teams with no one claiming accountability.
+- Past review due date with no authorized person to attest.
 
-Quy trình xử lý:
+Handling procedure:
 
-1. Đánh dấu `ownership_unverified` và phân loại rủi ro.
-2. Tìm owner qua CMDB, source repo, deployment, secret metadata và log **theo quyền truy cập hợp lệ**.
-3. Kiểm tra nguồn cấp quyền và effective permissions.
-4. Xác định workload hoặc phụ thuộc có thể bị ảnh hưởng.
-5. Chuyển đến manager/resource owner/security có thẩm quyền.
-6. Nếu có owner hợp lệ, ghi nhận và đặt lịch review.
-7. Nếu không còn nhu cầu, revoke theo kế hoạch hoặc khẩn cấp tùy rủi ro.
-8. Readback và lưu bằng chứng remediation.
+1. Flag `ownership_unverified` and classify risk.
+2. Search for the owner via CMDB, source repos, deployments, secret metadata, and logs **under authorized access**.
+3. Inspect grant sources and effective permissions.
+4. Identify potentially impacted workloads or dependencies.
+5. Escalate to the authorized manager, resource owner, or security.
+6. If a valid owner is found, record them and schedule review.
+7. If no longer needed, revoke on a planned or emergency basis depending on risk.
+8. Read back and store remediation evidence.
 
-**Không tự đánh dấu Keep chỉ vì account vẫn gọi API**. Nhưng với hệ thống trọng yếu, cũng không xóa tức thì chỉ vì thiếu người trả lời mà chưa có đánh giá tác động và kế hoạch ứng cứu.
+**Do not automatically mark Keep just because the account still calls APIs.** Yet for critical systems, do not delete immediately solely because no one replied, without impact assessment and a recovery plan.
 
-## 15. Ownership đối với tài khoản dùng chung
+## 15. Ownership for shared accounts
 
-Tài khoản phi con người đôi khi bị dùng bởi nhiều workload hoặc đội. Mô hình **shared account** làm khó attribution và quản trị vòng đời.
+Non-human accounts are sometimes used by multiple workloads or teams. A **shared account** model complicates attribution and lifecycle management.
 
-Ví dụ một account database `integration-user` được dùng bởi ba ứng dụng. Nhóm A muốn retire nhưng B và C còn phụ thuộc. Nếu một owner đơn lẻ quyết định xóa, hệ thống khác có thể hỏng.
+For example, a database account `integration-user` is used by three applications. Team A wants to retire it, while B and C still depend on it. If a single owner decides to delete it, other systems may break.
 
-Cách xử lý ưu tiên:
+Preferred handling:
 
-- Tìm mọi consumer và mục đích.
-- Gán **một accountable owner rõ ràng**, cộng các consumer owner được liệt kê.
-- Tách identity riêng cho từng workload khi khả thi.
-- Giới hạn scope và credential theo môi trường.
-- Quản lý rotation theo kế hoạch phối hợp.
-- Thu hồi quyền từng consumer thay vì phá hỏng toàn bộ tích hợp.
-- Tăng cường audit khi không thể tách ngay.
+- Identify all consumers and purposes.
+- Assign **one clear accountable owner**, plus a list of consumer owners.
+- Split into separate identities per workload where feasible.
+- Scope credentials and permissions by environment.
+- Manage rotation on a coordinated schedule.
+- Revoke per-consumer permissions rather than breaking the entire integration.
+- Increase auditing when immediate separation is not possible.
 
-**Một shared password không cung cấp attribution tốt**. Cần cân nhắc chuyển sang managed identity, workload federation, credential riêng hoặc cơ chế ghi nhận tại proxy/gateway để biết workload nào thực sự hành động.
+**A shared password does not provide good attribution.** Consider migrating to managed identities, workload federation, per-consumer credentials, or gateway/proxy logging to identify which workload actually acted.
 
-## 16. Owner của partner/bot account
+## 16. Owner of partner/bot accounts
 
-Tài khoản bot hoặc machine-to-machine do đối tác sử dụng cần **hai góc nhìn trách nhiệm**:
+Bot or machine-to-machine accounts used by partners require **two perspectives of accountability**:
 
-- **External technical contact:** đầu mối vận hành phía đối tác.
-- **Internal accountable sponsor/owner:** người của tổ chức sở hữu dữ liệu hoặc quan hệ hợp đồng, chịu trách nhiệm quyết định quyền.
+- **External technical contact:** operational point of contact on the partner side.
+- **Internal accountable sponsor/owner:** internal owner of the data or contractual relationship, accountable for permission decisions.
 
-Inventory nên gắn **partner ID, contract ID, tenant, scope, sponsor, ngày hết hạn và quyền đích**. Không coi email hỗ trợ của đối tác là sự thay thế hoàn toàn cho owner nội bộ.
+The inventory should attach **partner ID, contract ID, tenant, scope, sponsor, expiration date, and target permissions**. Do not treat a partner support email as a complete substitute for an internal owner.
 
-Khi hợp đồng kết thúc, nội bộ phải chủ động thu hồi API key, OAuth client, trust federation hoặc quyền ứng dụng theo phạm vi thỏa thuận, kể cả khi partner IdP vẫn xác thực nhân viên của họ. **SSO chỉ chứng minh phiên xác thực; authorization cần căn cứ hiện hành ở bên sở hữu resource**.
+When a contract ends, the internal organization must proactively revoke API keys, OAuth clients, federation trusts, or application permissions per the agreed scope, even if the partner IdP still authenticates their employees. **SSO only proves an authentication session; authorization requires current justification on the resource owner's side.**
 
-## 17. Approval và SoD đối với owner
+## 17. Approval and SoD for owners
 
-Một owner có thể quyết định mục đích tài khoản, nhưng **không có quyền tự phê duyệt mọi entitlement**.
+An owner can decide the account's business purpose, but **does not have authority to self-approve every entitlement**.
 
-| Tình huống | Kiểm soát cần có |
+| Situation | Required Control |
 | --- | --- |
-| Owner xin role đọc dữ liệu thường | Resource owner xác nhận theo policy |
-| Owner xin quyền admin production cho chính workload mình quản lý | IAM/Security và owner tài nguyên xét rủi ro |
-| Owner tự mở rộng trust từ một repo sang toàn tổ chức | Policy kiểm soát federation subject/audience |
-| Owner muốn bỏ cảnh báo vì job gây nhiều log | Security/monitoring owner phê duyệt nếu hợp lệ |
-| Owner yêu cầu emergency break-glass | Quy trình khẩn cấp riêng, có audit/hậu kiểm |
-| Owner đề nghị xóa account | Kiểm tra phụ thuộc và owner ứng dụng liên quan |
+| Owner requests a standard data-read role | Resource owner confirms per policy |
+| Owner requests production admin for their own managed workload | IAM/Security and resource owner review risk |
+| Owner expands trust from one repo to the entire organization | Policy restricting federation subject/audience |
+| Owner wants to suppress alerts because a job is noisy | Security/monitoring owner approves if valid |
+| Owner requests emergency break-glass | Separate emergency process with audit/post-review |
+| Owner proposes account deletion | Verify dependencies and affected app owners |
 
-**Separation of Duties (SoD)** không chỉ dành cho con người: workload có khả năng tự tạo và tự phê duyệt giao dịch cũng có thể gây xung đột nghiệp vụ.
+**Separation of Duties (SoD)** is not only for humans: a workload capable of both creating and approving transactions can also create business conflicts.
 
-## 18. Owner trong Access review và recertification
+## 18. Owners in Access Review and recertification
 
-Một đợt **access review** của NHA cần đủ dữ liệu để người review có thể trả lời:
+An NHA **access review** must provide enough data for reviewers to answer:
 
-1. Account đang phục vụ service nào và có còn active không?
-2. Ai là accountable owner và technical owner hiện hành?
-3. Quyền nào đến từ role trực tiếp, group, inherited policy hoặc API scope?
-4. Account đang truy cập tenant/environment nào?
-5. Credential có phù hợp quy chuẩn và còn cần không?
-6. Có event Mover/Leaver của owner hoặc workload chưa xử lý?
-7. Có cần giảm quyền, rotation, chuyển owner hoặc retire?
-8. Lần dùng gần nhất có đáng tin và phản ánh đúng kỳ vận hành?
-9. Có ngoại lệ thời hạn hoặc quyền đặc biệt nào cần phê duyệt lại?
-10. Remediation đã thực hiện và **đọc lại trạng thái đích** chưa?
+1. Which service does the account serve, and is it still active?
+2. Who are the current accountable owner and technical owner?
+3. Which permissions come from direct roles, groups, inherited policies, or API scopes?
+4. Which tenants/environments does the account access?
+5. Do credentials comply with standards and remain necessary?
+6. Are there pending Mover/Leaver events for the owner or workload?
+7. Should permissions be reduced, credentials rotated, ownership transferred, or the account retired?
+8. Is the last-used timestamp reliable and representative of the operating cycle?
+9. Are there time-bound exceptions or special privileges needing re-approval?
+10. Has remediation been executed and **read back at the target**?
 
-Các quyết định có thể là **Keep**, **Reduce**, **Transfer ownership**, **Rotate**, **Revoke** hoặc **Investigate**. Một quyết định Keep cần căn cứ về mục đích và quyền, không chỉ cái tên account quen thuộc.
+Decisions may be **Keep**, **Reduce**, **Transfer ownership**, **Rotate**, **Revoke**, or **Investigate**. A Keep decision requires justification of purpose and permissions, not just familiarity with the account name.
 
-## 19. IdP, SSO, SCIM và giới hạn của đồng bộ owner
+## 19. IdP, SSO, SCIM, and limits of owner synchronization
 
-| Thành phần | Liên quan đến owner NHA | Giới hạn |
+| Component | Relation to NHA Owner | Limitations |
 | --- | --- | --- |
-| **HRIS** | Trạng thái human owner, manager, phòng ban | Không tự biết workload nào do nhân viên phụ trách |
-| **Workload/CMDB registry** | Service, team, phụ thuộc và purpose | Có thể thiếu credential/role thực tế |
-| **IdP/AD** | Principal, group, account kỹ thuật nếu hỗ trợ | Không chứa mọi bot/cloud identity |
-| **SSO/OIDC/SAML** | Xác thực một số account/tích hợp | Không quyết định ownership nghiệp vụ |
-| **SCIM/connector** | Provision/deprovision User/Group theo hỗ trợ | Không phải chuẩn chung quản lý mọi API key/client |
-| **RBAC/ABAC/PBAC** | Role, resource scope và policy | Owner metadata không thay thế enforcement |
-| **Secrets manager/PAM** | Custody, rotation và người truy xuất | Vault owner có thể khác business owner |
-| **Audit/reconciliation** | Bằng chứng quyền và thay đổi thực tế | Không thay thế xác minh workload còn cần |
+| **HRIS** | Status of human owner, manager, department | Does not automatically know which workloads an employee owns |
+| **Workload/CMDB registry** | Service, team, dependencies, and purpose | May lack actual credentials/roles |
+| **IdP/AD** | Principals, groups, technical accounts if supported | Does not contain all bot/cloud identities |
+| **SSO/OIDC/SAML** | Authenticates certain accounts/integrations | Does not determine business ownership |
+| **SCIM/connector** | Provisions/deprovisions Users/Groups as supported | Not a universal standard for managing all API keys/clients |
+| **RBAC/ABAC/PBAC** | Roles, resource scopes, and policies | Owner metadata does not replace enforcement |
+| **Secrets manager/PAM** | Custody, rotation, and retrievers | Vault owner may differ from business owner |
+| **Audit/reconciliation** | Evidence of actual permissions and changes | Does not replace verifying whether the workload is still needed |
 
-Đặc biệt, **ID token OIDC không phải access token để gọi API**. Việc đổi owner trong inventory không tự thay token hoặc revoke credential; đó là các hoạt động kỹ thuật riêng cần xác minh.
+In particular, **an OIDC ID token is not an access token for calling APIs**. Changing the owner in an inventory does not automatically replace tokens or revoke credentials; those are separate technical operations requiring verification.
 
-## 20. Owner và credential exposure incident
+## 20. Owner and credential exposure incidents
 
-Giả sử một private key của NHA bị lộ trong CI log. Quy trình không nên đợi đến kỳ review tiếp theo:
+Suppose an NHA private key is leaked in CI logs. The process must not wait for the next review cycle:
 
-1. Phát hiện incident, xác định account, issuer, resource, owner và các consumer.
-2. Security/incident commander quyết định mức ưu tiên chặn truy cập.
-3. Technical owner xác định cơ chế cutover hoặc cô lập workload.
-4. Thu hồi credential tại **issuer/resource**, không chỉ xóa dòng log.
-5. Kiểm tra access token còn hiệu lực và role/ACL bị lạm dụng.
-6. Cấp credential/identity thay thế có scope phù hợp nếu cần hoạt động liên tục.
-7. Tìm các bản sao key ở secret store, runner, image và artifact.
-8. Xác minh API từ chối credential cũ và workload hợp lệ hoạt động.
-9. Ghi audit, thời điểm, owner và bằng chứng.
-10. Review lại quá trình bảo quản secret và trách nhiệm phòng ngừa.
+1. Detect the incident; identify account, issuer, resource, owner, and consumers.
+2. Security/incident commander prioritizes blocking access.
+3. Technical owner determines cutover or workload isolation mechanisms.
+4. Revoke credentials at the **issuer/resource**, not just by deleting the log line.
+5. Check still-valid access tokens and abused roles/ACLs.
+6. Issue a replacement credential/identity with appropriate scope if continuity is needed.
+7. Search for key copies in secret stores, runners, images, and artifacts.
+8. Verify APIs reject the old credential and the legitimate workload operates.
+9. Record audit, timestamps, owner, and evidence.
+10. Review secret protection practices and preventive responsibilities.
 
-**Không nhầm rotation với revoke tức thì của mọi token.** JWT tự chứa có thể được resource server chấp nhận tới khi hết hạn nếu nền tảng không hỗ trợ cơ chế kiểm tra trạng thái hoặc thu hồi bổ sung.
+**Do not confuse rotation with immediate revocation of all tokens.** Self-contained JWTs may still be accepted by resource servers until expiration unless the platform supports status checks or additional revocation mechanisms.
 
-## 21. Chuyển ownership an toàn: một ví dụ
+## 21. Safe ownership transfer: an example
 
-Service `orders-batch` được bàn giao từ nhóm Data A sang Platform B. Một quy trình tốt:
+Service `orders-batch` is handed over from Data team A to Platform team B. A sound workflow:
 
-| Mốc | Điều kiện xác nhận |
+| Milestone | Verification Condition |
 | --- | --- |
-| **Initiate** | A khai báo workload, principal, credential và dependencies |
-| **Review** | B xác nhận tiếp nhận, purpose và rủi ro |
-| **Approve** | Manager/service owner hợp lệ ghi nhận thay đổi |
-| **Transfer** | Cập nhật inventory, vault access, repository/CI-CD grants |
-| **Revoke old custody** | A mất quyền không còn cần, xử lý bản sao secret |
-| **Verify** | B thao tác được; A không còn sửa/lấy credential ngoài scope |
-| **Recertify** | Role/ACL theo team mới được đánh giá |
-| **Close** | Audit có owner, thời gian, readback và ngoại lệ |
+| **Initiate** | A declares workload, principal, credentials, and dependencies |
+| **Review** | B confirms acceptance, purpose, and risk |
+| **Approve** | Authorized manager/service owner records the change |
+| **Transfer** | Update inventory, vault access, repository/CI-CD grants |
+| **Revoke old custody** | A loses no-longer-needed rights; address secret copies |
+| **Verify** | B can operate; A can no longer modify/retrieve credentials out of scope |
+| **Recertify** | Roles/ACLs are evaluated for the new team |
+| **Close** | Audit includes owner, timestamp, readback, and exceptions |
 
-Nếu chỉ thay địa chỉ email thông báo mà quyền ở vault và cloud IAM không đổi, **bàn giao chưa hoàn tất**.
+If only the notification email address is changed while vault and cloud IAM permissions remain untouched, **the handover is incomplete**.
 
-## 22. Reconciliation owner và quyền truy cập
+## 22. Reconciling owner and access rights
 
 ```text
 desired_owner = owner_from_approved_workload_registry(account_id)
@@ -397,72 +397,72 @@ owner_drift = desired_owner != observed_owner
 access_drift = observed_access differs_from desired_access
 ```
 
-Đây là giả mã để giải thích, không phải phép so sánh đủ cho mọi hệ thống. Với account có nhiều owner vai trò khác nhau, cần đối chiếu theo **loại ownership**; với ABAC cần xét ngữ cảnh.
+This is pseudocode for explanation, not a complete comparison for every system. For accounts with multiple owner roles, reconcile by **ownership type**; for ABAC, evaluate context.
 
-Khi phát hiện drift:
+When drift is detected:
 
-- **Ownership drift:** account trỏ tới người đã Mover/Leaver hoặc team không tồn tại.
-- **Permission drift:** quyền thực tế cao hơn quyền đã được duyệt.
-- **Credential drift:** secret không có owner/expiry hoặc bản sao ngoài vault.
-- **Workload drift:** principal không còn gắn với deployment hiện hành.
-- **Provisioning drift:** IaC/connector tái tạo quyền đã thu hồi.
+- **Ownership drift:** account points to a Mover/Leaver employee or non-existent team.
+- **Permission drift:** actual rights exceed approved rights.
+- **Credential drift:** secrets lack an owner/expiry or exist outside the vault.
+- **Workload drift:** principal is no longer tied to a current deployment.
+- **Provisioning drift:** IaC/connectors recreate revoked permissions.
 
-Mỗi sai lệch cần owner xử lý, mức rủi ro, deadline và kết quả readback. **Không chỉ sửa trường owner ở catalog rồi tuyên bố đã loại bỏ quyền truy cập tồn dư**.
+Every discrepancy needs a remediation owner, risk level, deadline, and readback result. **Do not merely edit the owner field in the catalog and claim residual access has been eliminated.**
 
-## 23. Chỉ số về chất lượng ownership
+## 23. Metrics for ownership quality
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| **Owner coverage** | Tỷ lệ non-human account có accountable owner hợp lệ |
-| **Technical owner coverage** | Tỷ lệ account có nhóm vận hành được xác định |
-| **Orphan account count** | Số NHA không tìm ra owner/purpose |
-| **Owner transfer lead time** | Thời gian từ event Mover/Leaver đến bàn giao hoàn tất |
-| **Stale owner references** | Tham chiếu owner đã nghỉ, chuyển nhóm hoặc giải thể |
-| **Unreviewed privileged NHA** | Account đặc quyền chưa được chứng nhận |
-| **Credential custody drift** | Người không còn nhiệm vụ vẫn có quyền lấy bí mật |
-| **Retired workload residual accounts** | Account còn quyền dù workload đã ngừng |
-| **Verified revoke rate** | Quyền được yêu cầu thu hồi đã thực sự mất hiệu lực |
-| **Cross-team shared accounts** | Account dùng chung nhiều nhóm cần tách hoặc kiểm soát |
-| **Unowned partner integrations** | Tích hợp B2B không có sponsor nội bộ |
-| **Ownership exception overdue** | Ngoại lệ không có owner chính thức quá hạn |
+| **Owner coverage** | Percentage of non-human accounts with a valid accountable owner |
+| **Technical owner coverage** | Percentage of accounts with an identified operations team |
+| **Orphan account count** | Number of NHAs with no identifiable owner/purpose |
+| **Owner transfer lead time** | Time from Mover/Leaver event to completed handover |
+| **Stale owner references** | Owner references pointing to departed, transferred, or disbanded entities |
+| **Unreviewed privileged NHA** | Privileged accounts not yet certified |
+| **Credential custody drift** | People no longer in role still able to retrieve secrets |
+| **Retired workload residual accounts** | Accounts retaining permissions despite workload retirement |
+| **Verified revoke rate** | Requested revocations that actually took effect |
+| **Cross-team shared accounts** | Accounts shared across teams needing separation or controls |
+| **Unowned partner integrations** | B2B integrations lacking an internal sponsor |
+| **Ownership exception overdue** | Accounts without a formal owner past their exception deadline |
 
-**Tỷ lệ owner coverage cao không có nghĩa quản trị tốt nếu owner chỉ được điền theo hình thức.** Cần chứng minh họ hiểu purpose, có quyền quyết định và tiếp nhận thông báo/rủi ro thực tế.
+**A high owner coverage rate does not mean good governance if owners are populated pro forma.** You must prove they understand the purpose, hold decision authority, and actually receive notifications/risk escalations.
 
-## 24. Checklist quản trị Owner của account
+## 24. NHA Owner Governance Checklist
 
-- [ ] Mỗi non-human account có ID ổn định và liên kết workload.
-- [ ] Có business/accountable owner hiện hành.
-- [ ] Có technical owner hoặc nhóm vận hành rõ ràng.
-- [ ] Có người thay thế hoặc escalation khi owner vắng mặt.
-- [ ] Owner xác nhận mục đích và phạm vi quyền của account.
-- [ ] Resource owner phê duyệt entitlement nhạy cảm theo policy.
-- [ ] Credential được lưu an toàn, chỉ giữ tham chiếu trong inventory.
-- [ ] Có kế hoạch rotation/revoke và người chịu trách nhiệm.
-- [ ] Joiner/Mover/Leaver của người quản lý kích hoạt cập nhật ownership.
-- [ ] Mover của workload làm thay đổi desired permissions và owner nếu cần.
-- [ ] Leaver của workload dẫn đến deprovision và readback.
-- [ ] Partner integration có sponsor nội bộ và ngày hợp đồng.
-- [ ] Account dùng chung có danh sách consumers và lộ trình tách khi thích hợp.
-- [ ] Orphan accounts có owner xử lý, mức rủi ro và deadline.
-- [ ] Quyền kế thừa, API scope và credential path được rà soát.
-- [ ] Có audit, review định kỳ và negative authorization test cho revoke rủi ro cao.
+- [ ] Every non-human account has a stable ID and workload linkage.
+- [ ] A current business/accountable owner is assigned.
+- [ ] A clear technical owner or operations group is designated.
+- [ ] A backup or escalation path exists when the owner is absent.
+- [ ] The owner confirms the account's purpose and permission scope.
+- [ ] The resource owner approves sensitive entitlements per policy.
+- [ ] Credentials are stored securely, with only references kept in inventory.
+- [ ] A rotation/revocation plan and responsible party are defined.
+- [ ] Manager/operator Joiner/Mover/Leaver triggers ownership updates.
+- [ ] Workload Mover updates desired permissions and owner if needed.
+- [ ] Workload Leaver leads to deprovisioning and readback.
+- [ ] Partner integrations have an internal sponsor and contract end date.
+- [ ] Shared accounts maintain a consumer list and a separation roadmap where appropriate.
+- [ ] Orphan accounts have a remediation owner, risk level, and deadline.
+- [ ] Inherited permissions, API scopes, and credential paths are reviewed.
+- [ ] Auditing, periodic reviews, and negative authorization tests exist for high-risk revocations.
 
-## 25. Câu hỏi tự kiểm tra
+## 25. Self-Check Questions
 
-**Tình huống A:** Người tạo service account đã nghỉ việc, nhưng workload vẫn chạy. Có nên xóa account ngay không? **Không mặc nhiên.** Phải thu hồi quyền cá nhân của Leaver, chỉ định owner mới và đánh giá phụ thuộc workload.
+**Scenario A:** The creator of a service account has left the company, but the workload is still running. Should the account be deleted immediately? **Not automatically.** Revoke the Leaver's personal rights, assign a new owner, and evaluate workload dependencies.
 
-**Tình huống B:** Một account có `ownerEmail` là hộp thư chung nhưng không có nhóm chịu trách nhiệm hay người đại diện. Có đủ chưa? **Chưa.** Cần accountability và tuyến liên hệ/ủy quyền rõ.
+**Scenario B:** An account's `ownerEmail` is a shared mailbox with no accountable group or named representative. Is that sufficient? **No.** Clear accountability and a contact/delegation path are required.
 
-**Tình huống C:** Technical owner biết mật khẩu và tự phê duyệt quyền admin cho account của mình. Kiểm soát còn thiếu? **SoD, approval độc lập và least privilege**.
+**Scenario C:** The technical owner knows the password and self-approves admin rights for their account. What controls are missing? **SoD, independent approval, and least privilege**.
 
-**Tình huống D:** Chuyển owner trong CMDB nhưng quyền vault của owner cũ vẫn active. Bàn giao đã hoàn tất chưa? **Chưa.** Phải thu hồi credential custody và readback.
+**Scenario D:** The owner was updated in the CMDB, but the former owner's vault access remains active. Is the handover complete? **No.** Credential custody must be revoked and read back.
 
-**Tình huống E:** Một bot của partner có external contact nhưng không có internal sponsor. Ai chịu trách nhiệm quyền dữ liệu? **Cần owner/sponsor nội bộ** theo quan hệ hợp đồng và chính sách tài nguyên.
+**Scenario E:** A partner bot has an external contact but no internal sponsor. Who is accountable for data access? **An internal owner/sponsor is required** under the contract relationship and resource policy.
 
-**Tình huống F:** NHA không có hoạt động suốt quý. Có tự động đánh dấu orphan và xóa không? **Không.** Last-used là tín hiệu, phải xác minh purpose và phụ thuộc.
+**Scenario F:** An NHA shows no activity for a quarter. Should it automatically be flagged orphan and deleted? **No.** Last-used is a signal; purpose and dependencies must be verified.
 
-**Tình huống G:** Owner chứng nhận Keep nhưng account vẫn có role admin kế thừa không được khai báo. Kết quả review có đáng tin chưa? **Chưa.** Cần effective entitlement và reconciliation.
+**Scenario G:** The owner attests Keep, yet the account holds an undisclosed inherited admin role. Is the review result trustworthy? **No.** Effective entitlements and reconciliation are needed.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Owner của non-human account** là người hoặc nhóm **chịu trách nhiệm giải trình** về **mục đích, phạm vi quyền, credential, vận hành, review và thu hồi** của danh tính kỹ thuật. Owner khác requester, người tạo, người giữ secret và resource approver; cần phân công rõ ràng và kiểm soát SoD. Trong **Joiner–Mover–Leaver**, phải chuyển owner khi nhân sự đổi vai trò, thu hồi quyền cá nhân của người cũ và xử lý vòng đời workload riêng. Phối hợp **IdP/SSO, SCIM, RBAC/ABAC, service/machine identity, kiểm toán và reconciliation** để account không vô chủ, không bị cấp quyền vượt nhu cầu và **không để lại quyền truy cập tồn dư khi chức năng kết thúc**.
+The **owner of a non-human account** is the person or group **accountable** for the **purpose, permission scope, credentials, operations, review, and revocation** of a technical identity. The owner differs from the requester, creator, secret custodian, and resource approver; clear assignment and SoD controls are essential. In **Joiner–Mover–Leaver**, ownership must be transferred when personnel change roles, the former owner's personal access must be revoked, and the workload lifecycle must be handled separately. Coordinate **IdP/SSO, SCIM, RBAC/ABAC, service/machine identity, auditing, and reconciliation** so accounts do not become ownerless, are not granted excessive permissions, and **do not leave residual access once their function ends**.

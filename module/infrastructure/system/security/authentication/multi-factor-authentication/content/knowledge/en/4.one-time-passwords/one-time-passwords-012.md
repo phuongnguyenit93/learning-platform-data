@@ -1,580 +1,580 @@
-# Giới hạn chống lừa đảo của OTP do người dùng nhập
+# Phishing Resistance Limitations of User-Entered OTPs
 
-**Mã dùng một lần (One-Time Password – OTP)** giúp giảm nguy cơ kẻ tấn công đăng nhập chỉ bằng một mật khẩu đã lộ. Tuy nhiên, nếu người dùng phải **đọc mã rồi gõ vào một ô nhập**, mã đó có thể bị đánh cắp qua trang giả, tin nhắn hoặc cuộc gọi và **được chuyển tiếp ngay đến dịch vụ thật** trước khi hết hạn. Vì vậy, OTP do người dùng nhập thường **không được coi là xác thực chống phishing (phishing-resistant authentication)**, dù mã ngắn hạn, khó đoán và chỉ được chấp nhận một lần.
+**One-Time Passwords (OTPs)** reduce the risk of attackers logging in with only a leaked password. However, if a user must **read a code and type it into an input box**, that code can be captured via a fake page, text message, or phone call and **relayed immediately to the real service** before it expires. Thus, user-entered OTPs are generally **not considered phishing-resistant authentication**, even when codes are short-lived, unpredictable, and accepted only once.
 
-Bài thuộc chương **Mã dùng một lần** của module **SECURITY_AUTHENTICATION_MULTI_FACTOR_AUTHENTICATION**, với mục tiêu **hiểu bản chất xác thực đa yếu tố và các yếu tố liên quan**. Đây là kiến thức **an toàn thông tin tổng quát**, không phụ thuộc ngôn ngữ lập trình hay công nghệ ứng dụng cụ thể.
+This lesson belongs to the **One-Time Passwords** chapter of module `SECURITY_AUTHENTICATION_MULTI_FACTOR_AUTHENTICATION`, aiming to **understand the nature of multi-factor authentication and related factors**. It covers **general information security**, independent of any programming language or specific application technology.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích OTP bảo vệ được điều gì và **không bảo vệ được điều gì** trước phishing.
-2. Phân biệt **TOTP, HOTP, SMS OTP và mã gửi qua email**, đặc biệt về nguồn bí mật và tính độc lập của yếu tố.
-3. Phân tích **lừa nhập mã, chuyển tiếp thời gian thực, giả danh hỗ trợ và chiếm phiên** mà không nhầm chúng với đoán mã hoặc phát lại.
-4. Hiểu khác biệt giữa **mã chỉ dùng một lần, mã gắn với phiên/hành động, và xác thực gắn với nguồn gốc website**.
-5. Đánh giá biện pháp giảm rủi ro cho người dùng, nhà cung cấp dịch vụ và đội vận hành, đồng thời nhận biết lúc cần **FIDO2/WebAuthn/passkey**.
-6. Thiết kế tiêu chí kiểm thử, giám sát và ứng phó sự cố khi OTP bị tiết lộ.
+1. Explain what OTP protects against and **what it fails to protect against** regarding phishing.
+2. Distinguish **TOTP, HOTP, SMS OTP, and email codes**, particularly secret source and factor independence.
+3. Analyze **code harvesting, real-time relay, support impersonation, and session hijacking** without confusing them with code guessing or replay.
+4. Understand differences between **single-use codes, session/action-bound codes, and origin-bound authentication**.
+5. Evaluate risk mitigations for users, service providers, and operations teams while recognizing when **FIDO2/WebAuthn/passkeys** are required.
+6. Define testing, monitoring, and incident response criteria when an OTP is disclosed.
 
-## 1. OTP là gì và vì sao được sử dụng?
+## 1. What Is OTP and Why Is It Used?
 
-OTP là một mã có thời gian sử dụng hoặc điều kiện sử dụng giới hạn. Dịch vụ kiểm tra mã để xác nhận một bằng chứng bổ sung trong quá trình đăng nhập, đặt lại tài khoản hoặc phê duyệt hành động.
+An OTP is a code with a limited validity period or usage condition. A service verifies the code to confirm an additional proof during login, account recovery, or action approval.
 
-Ví dụ thông thường:
+Common example:
 
-- Người dùng nhập mật khẩu.
-- Dịch vụ yêu cầu mã gồm một số chữ số.
-- Người dùng lấy mã từ ứng dụng xác thực hoặc tin nhắn trên thiết bị đã đăng ký.
-- Dịch vụ kiểm tra mã, giới hạn lần thử và hoàn tất bước xác minh.
+- User enters password.
+- Service prompts for a multi-digit code.
+- User retrieves code from an authenticator app or text message on a registered device.
+- Service verifies the code, enforces attempt limits, and completes verification.
 
-Nếu kẻ tấn công chỉ lấy được mật khẩu, họ có thể **chưa có mã OTP hiện tại**, nên khó đăng nhập hơn. Đây là giá trị thực tế của OTP trong mô hình xác thực nhiều yếu tố.
+If an attacker obtains only the password, they likely **lack the current OTP code**, making login harder. That is the practical value of OTP in multi-factor authentication.
 
-Tuy nhiên, phải trả lời hai câu hỏi khác nhau:
+Yet two different questions must be answered:
 
-| Câu hỏi | OTP thường giúp được không? |
+| Question | Does OTP usually help? |
 | --- | --- |
-| Mật khẩu cũ bị lộ có đủ để đăng nhập không? | **Không**, nếu OTP là yếu tố độc lập được triển khai đúng |
-| Mã OTP đã dùng có thể dùng lại vô hạn không? | **Không nên**, nếu verifier chặn dùng lại và giới hạn thời hạn |
-| Mã hiện tại bị lừa nhập vào trang giả có còn giá trị không? | **Có thể còn**, nếu chưa được sử dụng/hết hạn |
-| Người dùng gõ mã vào đúng website thật hay trang giả? | **Bản thân OTP không chứng minh được** |
-| Sau đăng nhập, cookie phiên có an toàn tuyệt đối không? | **Không**; quản lý phiên là lớp riêng |
+| Is a leaked old password enough to log in? | **No**, if OTP is a properly implemented independent factor |
+| Can an already-used OTP be reused endlessly? | **Should not**, if verifier blocks reuse and limits expiry |
+| Is a current code phished on a fake site still usable? | **Possibly yes**, if not yet consumed or expired |
+| Did the user type the code into the real site or a fake one? | **OTP itself cannot prove this** |
+| Post-login, are session cookies completely safe? | **No**; session management is a separate layer |
 
-**Một lần sử dụng** là tính chất của mã đối với verifier, không phải bằng chứng rằng người dùng đã nhập nó đúng nơi.
+**Single-use** is a property of the code toward the verifier, not proof that the user entered it in the right place.
 
-## 2. Những phương thức OTP dễ gặp
+## 2. Common OTP Methods
 
-| Phương thức | Mã hình thành hoặc được gửi thế nào? | Rủi ro đặc trưng |
+| Method | How Is the Code Formed or Sent? | Characteristic Risks |
 | --- | --- | --- |
-| **TOTP** (*Time-based OTP*) | Ứng dụng/token tính mã từ bí mật chung và thời gian | Lộ seed, đồng hồ lệch, mã bị lừa nhập/chuyển tiếp |
-| **HOTP** (*HMAC-based OTP*) | Ứng dụng/token tính mã từ bí mật chung và bộ đếm | Đồng bộ bộ đếm, lộ seed, mã bị lừa nhập/chuyển tiếp |
-| **SMS OTP** | Dịch vụ gửi mã qua mạng viễn thông đến số đăng ký | SIM swap, chuyển số, đọc SMS trái phép, phishing |
-| **Email OTP** | Dịch vụ gửi mã đến hộp thư | Phụ thuộc bảo mật email và phiên mailbox, phishing |
-| **Token phần cứng hiển thị mã** | Thiết bị tạo mã để người dùng đọc rồi nhập | Mã vẫn có thể bị chuyển tiếp, dù khóa/seed có thể được bảo vệ tốt hơn |
+| **TOTP** (*Time-based OTP*) | App/token computes code from shared secret and time | Seed exposure, clock skew, phished/relayed codes |
+| **HOTP** (*HMAC-based OTP*) | App/token computes code from shared secret and counter | Counter sync, seed exposure, phished/relayed codes |
+| **SMS OTP** | Service sends code over telecom network to registered number | SIM swap, number porting, unauthorized SMS reading, phishing |
+| **Email OTP** | Service sends code to mailbox | Reliance on email/mailbox session security, phishing |
+| **Display hardware token** | Device generates code for user to read and type | Code can still be relayed, even if key/seed is better protected |
 
-Phương thức **tạo mã** và **kênh người dùng nhập mã** là hai khía cạnh khác nhau. Một token phần cứng có thể giữ bí mật rất tốt nhưng nếu **mã hiển thị được gõ vào trang giả**, kẻ tấn công vẫn có cơ hội chuyển tiếp mã.
+How a code is **generated** and the **channel where the user enters it** are separate dimensions. A hardware token may guard its secret extremely well, yet if **the displayed code is typed into a fake page**, an attacker still gets an opportunity to relay it.
 
-### TOTP và HOTP khác nhau thế nào?
+### How Do TOTP and HOTP Differ?
 
-- **HOTP** sử dụng bí mật chung và một bộ đếm; bên xác minh cần xử lý đồng bộ bộ đếm.
-- **TOTP** dựa trên HOTP nhưng dùng bộ đếm suy ra từ thời gian; hai phía cần đồng hồ tương đối đồng bộ.
-- Nhiều hệ thống TOTP dùng bước thời gian khoảng **30 giây**, nhưng không phải mọi triển khai đều dùng cùng thời lượng, số chữ số hoặc cửa sổ kiểm tra.
-- Dù là HOTP hay TOTP, mã ngắn không nên được xác minh bằng cách so khớp không giới hạn số lần thử.
+- **HOTP** uses a shared secret and a counter; the verifier must manage counter synchronization.
+- **TOTP** builds on HOTP using a counter derived from time; both sides need reasonably synced clocks.
+- Many TOTP systems use roughly a **30-second** step, though not every implementation uses the same duration, digit count, or validation window.
+- Whether HOTP or TOTP, short codes must never be verified with unlimited guesses.
 
-Không cần ghi nhớ công thức mật mã để hiểu rủi ro phishing: **người nhìn thấy mã hợp lệ vẫn có thể nhập nó vào một nơi không đáng tin**.
+You do not need to memorize cryptographic formulas to grasp phishing risk: **a person seeing a valid code can still type it into an untrusted place**.
 
-### Email OTP có tự là một yếu tố thứ hai?
+### Is Email OTP Automatically a Second Factor?
 
-**Không thể kết luận chỉ từ việc có một email thứ hai.** Nếu hộp thư đã mở trong cùng phiên bị chiếm, được bảo vệ bằng chính mật khẩu đã lộ hoặc có thể truy cập bằng cùng một sự cố, tính độc lập suy giảm. Đánh giá MFA phải dựa trên **bằng chứng, authenticator và đường khôi phục thực tế**, không chỉ số bước nhận mã.
+**You cannot conclude that solely from having a second email step.** If the mailbox is open in the same compromised session, guarded by the same leaked password, or reachable via the same breach, independence collapses. MFA assessment must rest on **actual evidence, authenticators, and recovery paths**, not step count.
 
-## 3. Mô hình đe dọa: mục tiêu, tác nhân và điều kiện
+## 3. Threat Model: Assets, Actors, and Conditions
 
-Để đánh giá giới hạn của OTP, xác định rõ tài sản cần bảo vệ và những gì kẻ tấn công đã có.
+To evaluate OTP limitations, identify protected assets and what the attacker already holds.
 
-**Tài sản:**
+**Assets:**
 
-- Tài khoản và danh tính người dùng.
-- Mật khẩu, bí mật OTP đã đăng ký, mã OTP đang còn hiệu lực.
-- Phiên đăng nhập, cookie và token.
-- Quyền truy cập dữ liệu và thao tác nhạy cảm.
-- Kênh đăng ký/thay đổi yếu tố MFA và quy trình khôi phục.
+- User accounts and identities.
+- Passwords, registered OTP secrets, and live OTP codes.
+- Login sessions, cookies, and tokens.
+- Access to sensitive data and privileged actions.
+- MFA enrollment/change channels and recovery flows.
 
-**Các tình huống tấn công cần phân biệt:**
+**Attack Scenarios to Distinguish:**
 
-| Tình huống | Kẻ tấn công có gì? | Vấn đề chính |
+| Scenario | What the Attacker Holds | Core Issue |
 | --- | --- | --- |
-| Lộ mật khẩu, không có OTP | Mật khẩu đúng | OTP độc lập có thể chặn đăng nhập |
-| Đoán OTP trực tiếp | Khả năng gửi nhiều mã thử | Rate limiting và chống thử mã |
-| Phát lại OTP đã dùng | Mã từng hợp lệ | Verifier phải không chấp nhận mã đã sử dụng |
-| **Lừa lấy OTP hiện tại** | Người dùng tự tiết lộ mã | Mã có thể còn hiệu lực |
-| **Chuyển tiếp đăng nhập theo thời gian thực** | Khả năng lừa người dùng tương tác với bề mặt giả | OTP hợp lệ có thể được gửi ngay đến dịch vụ thật |
-| Chiếm thiết bị/seed OTP | Truy cập authenticator hoặc bí mật dùng tạo mã | Có thể tạo mã mới, không chỉ lấy một mã |
-| Chiếm phiên sau MFA | Cookie/token phiên | Có thể không cần yêu cầu OTP mới cho đến khi có bảo vệ phiên bổ sung |
+| Password leaked, no OTP | Valid password | Independent OTP can block login |
+| Direct OTP guessing | Ability to submit many guesses | Rate limiting and anti-guessing |
+| Replaying spent OTP | Formerly valid code | Verifier must reject already-used codes |
+| **Phishing current OTP** | User voluntarily discloses code | Code may still be valid |
+| **Real-time login relay** | Ability to trick user into interacting with spoofed surface | Valid OTP can be forwarded immediately to real service |
+| Compromised OTP device/seed | Access to authenticator or generation secret | Can mint new codes, not just one code |
+| Post-MFA session hijack | Session cookie/token | May not need fresh OTPs absent extra session protections |
 
-**Giả định quan trọng:** trong kịch bản chuyển tiếp thời gian thực, kẻ tấn công cần một cách để dẫn người dùng cung cấp mã hoặc tương tác với trang giả, cùng một luồng xác thực có thể sử dụng mã đó. Không phải mọi yêu cầu OTP bị lộ đều dẫn đến đăng nhập thành công; còn phụ thuộc thời hạn, ràng buộc phiên, trạng thái mã và chính sách dịch vụ.
+**Key assumption:** in real-time relay scenarios, the attacker needs a way to trick the user into providing the code or interacting with a fake page, plus an auth flow able to accept that code. Not every exposed OTP leads to a successful login; it still depends on expiration, session binding, code state, and service policy.
 
-## 4. Vì sao mã đúng vẫn có thể bị phishing?
+## 4. Why Can a Correct Code Still Be Phished?
 
-Khi người dùng gõ OTP, họ thường nhập một **giá trị có thể sao chép**. Dịch vụ thật kiểm tra xem mã đó khớp với mã kỳ vọng; trong những thiết kế OTP thông thường, việc kiểm tra **không tự xác minh trình duyệt mà người dùng đang nhìn có đúng origin của dịch vụ thật hay không**.
+When users type an OTP, they enter a **copyable value**. The real service verifies the code matches what it expects; in typical OTP designs, that check **does not automatically verify whether the browser the user is looking at matches the real service's origin**.
 
-Một mô hình tấn công ở mức khái niệm:
+Conceptual attack model:
 
 ~~~mermaid
 sequenceDiagram
-    participant U as Người dùng
-    participant P as Trang giả hoặc kênh lừa đảo
-    participant S as Dịch vụ thật
-    U->>P: Tin đây là nơi đăng nhập hợp lệ
-    P->>S: Khởi tạo một luồng đăng nhập
-    S-->>P: Yêu cầu OTP cho luồng đó
-    P-->>U: Hiển thị lời nhắc nhập OTP
-    U->>P: Nhập mã OTP còn hiệu lực
-    P->>S: Chuyển tiếp mã trong thời gian cho phép
-    S->>S: Kiểm tra mã và chính sách
-    S-->>P: Có thể hoàn tất luồng do P khởi tạo
+    participant U as User
+    participant P as Fake Page or Phishing Channel
+    participant S as Real Service
+    U->>P: Believes this is the legitimate login site
+    P->>S: Initiates a login flow
+    S-->>P: Prompts for OTP for that flow
+    P-->>U: Displays OTP prompt
+    U->>P: Enters still-valid OTP
+    P->>S: Relays code within validity window
+    S->>S: Verifies code and policy
+    S-->>P: May complete the flow P initiated
 ~~~
 
-Sơ đồ minh họa **rủi ro**, không phải một quy trình thử nghiệm tấn công. Những hệ thống có ràng buộc challenge, phiên và các lớp chống gian lận mạnh có thể chặn một số biến thể; điều đó vẫn không biến **mã người dùng gõ** thành cơ chế chống phishing về mặt giao thức.
+The diagram illustrates **risk**, not a penetration-testing procedure. Systems with strong challenge/session binding and anti-fraud layers may block certain variants; that still does not make **user-typed codes** protocol-level phishing-resistant.
 
-### Cùng một mã, hai ý định khác nhau
+### Same Code, Two Different Intents
 
-- **Ý định của người dùng:** đăng nhập vào trang mà họ tưởng là dịch vụ hợp pháp.
-- **Điều verifier nhìn thấy:** mã hợp lệ được nộp trong một luồng có liên quan đến tài khoản.
-- **Điều có thể thiếu:** bằng chứng mật mã ràng buộc **lượt xác thực của người dùng với đúng website/origin mà họ chủ định**.
+- **User's intent:** sign in to the site they think is legitimate.
+- **What the verifier sees:** a valid code submitted inside an account-related flow.
+- **What may be missing:** cryptographic proof binding **the user's verification to the exact website/origin they intended**.
 
-Lỗ hổng chính là sự khác biệt giữa **mã hợp lệ** và **ngữ cảnh sử dụng mã hợp lệ**.
+The core gap lies between a **valid code** and the **context in which the valid code is used**.
 
-## 5. Phát lại mã khác với chuyển tiếp thời gian thực
+## 5. Replay Differs from Real-Time Relay
 
-Dễ nhầm hai thuật ngữ:
+Two terms are easily confused:
 
-**Replay (phát lại):** dùng lại một bằng chứng xác thực sau khi bằng chứng đã được verifier chấp nhận hoặc đã hết hiệu lực theo chính sách. Một hệ thống OTP đúng phải có cơ chế chống tái sử dụng.
+**Replay:** reusing an authentication proof after it has already been accepted by the verifier or expired under policy. A sound OTP system must block reuse.
 
-**Real-time relay (chuyển tiếp thời gian thực):** mã vừa được người dùng tạo/nhận và **chưa được sử dụng** bị chuyển đến dịch vụ thật trong lúc còn hợp lệ. Verifier có thể coi đó là **lần sử dụng đầu tiên**.
+**Real-time relay:** a freshly generated/received **unused** code is forwarded to the real service while still valid. The verifier may see it as the **first use**.
 
-Ví dụ thời gian giả định, với cửa sổ hiệu lực tùy hệ thống:
+Hypothetical timeline, with system-dependent validity windows:
 
-| Thời điểm | Sự kiện | Ý nghĩa |
+| Timestamp | Event | Meaning |
 | --- | --- | --- |
-| 10:00:00 | OTP được tạo hoặc gửi | Mã bắt đầu có hiệu lực |
-| 10:00:08 | Người dùng nhập mã vào bề mặt giả | Mã bị lộ |
-| 10:00:10 | Mã được trình tới verifier thật | Có thể vẫn là lần dùng đầu tiên |
-| 10:00:12 | Verifier chấp nhận và đánh dấu mã đã dùng | Mã không nên dùng lại được |
-| 10:00:20 | Ai đó gửi lại chính mã | Phải bị từ chối nếu đã dùng |
+| 10:00:00 | OTP generated or sent | Code validity begins |
+| 10:00:08 | User enters code on spoofed surface | Code exposed |
+| 10:00:10 | Code presented to real verifier | May still be first use |
+| 10:00:12 | Verifier accepts and marks code used | Code should no longer be reusable |
+| 10:00:20 | Someone resubmits same code | Must be rejected as already used |
 
-Thời gian chỉ để **minh họa nguyên lý**, không phải hướng dẫn thao tác hoặc thông số chuẩn cho mọi OTP.
+Timestamps **illustrate principles only**, not operational rules or standard durations for all OTPs.
 
-**Bài học:** rút ngắn thời hạn mã, chặn mã đã sử dụng và giới hạn thử **rất quan trọng**, nhưng **không giải quyết hoàn toàn** vấn đề mã được chuyển tiếp ngay khi còn hiệu lực.
+**Takeaway:** shortening lifetimes, blocking spent codes, and limiting guesses are **critical**, yet **do not completely solve** codes being relayed immediately while live.
 
-## 6. Lợi ích và giới hạn của ràng buộc OTP với phiên
+## 6. Benefits and Limits of Binding OTPs to Sessions
 
-Có những thiết kế OTP tạo một mã theo **challenge đăng nhập hoặc hành động cụ thể**, thay vì một mã TOTP dùng chung theo khung thời gian. Đây là cải thiện đáng kể:
+Some OTP designs tie a code to a **specific login challenge or action**, rather than a time-windowed shared TOTP. This brings notable improvements:
 
-- Mã của yêu cầu A không thể tự dùng cho yêu cầu B không liên quan.
-- Mã hết hạn khi yêu cầu bị hủy hoặc phiên không còn hợp lệ.
-- Chấp nhận mã phải chuyển trạng thái challenge thành đã dùng.
-- Không thể dùng một phản hồi để hoàn tất đồng thời nhiều phiên.
+- Request A's code cannot work for unrelated request B.
+- The code expires when the request cancels or the session becomes invalid.
+- Accepting the code transitions that challenge to used.
+- One response cannot simultaneously satisfy multiple sessions.
 
-Tuy nhiên cần phân biệt **hai kiểu ràng buộc**:
+Still, distinguish **two binding types**:
 
-| Kiểu ràng buộc | Chống được vấn đề gì? | Có tự chống phishing không? |
+| Binding Type | What Problem Does It Stop? | Inherently Phishing-Resistant? |
 | --- | --- | --- |
-| **OTP gắn với request/session ID** | Dùng mã ngoài request hoặc áp nhầm luồng | **Không mặc nhiên**; kẻ tấn công có thể lừa người dùng cung cấp mã cho luồng do họ khởi tạo |
-| **OTP gắn với một hành động/giao dịch** | Dùng mã để xác nhận hành động khác với nội dung đã định | **Không mặc nhiên**; phải đảm bảo người dùng thực sự hiểu và xác minh nội dung |
-| **Xác thực mật mã ràng buộc với origin/dịch vụ** | Chuyển tiếp phản hồi sang trang giả khác origin/RP ID | Có thể đáp ứng yêu cầu **phishing-resistant**, tùy giao thức và triển khai |
+| **OTP bound to request/session ID** | Using code outside request or across flows | **Not by default**; attacker can trick user into supplying code for attacker-initiated flow |
+| **OTP bound to an action/transaction** | Using code to approve a different action than intended | **Not by default**; user must genuinely see and verify details |
+| **Cryptographic auth bound to origin/service** | Relaying responses across fake sites with different origin/RP ID | Can meet **phishing-resistant** requirements depending on protocol and deployment |
 
-Một số hệ thống yêu cầu người dùng nhập OTP **cho chính challenge đang hiển thị**. Điều này giúp giảm tái sử dụng sai luồng, nhưng nếu người dùng nhìn một **trang giả đang hiển thị thông tin từ luồng của kẻ tấn công**, việc nhập đúng mã vẫn có thể là một quyết định bị lừa.
+Some systems prompt users to enter an OTP **for the exact challenge displayed**. This curbs cross-flow reuse, yet if the user views a **fake page displaying data from the attacker's flow**, typing the right code can still be a tricked decision.
 
-### Không quy kết mọi kiểu OTP là yếu như nhau
+### Do Not Dismiss All OTP Types as Equally Weak
 
-Một mã được sử dụng với **bối cảnh giao dịch được xác minh độc lập**, phương án bảo vệ đường truyền và quy trình xác thực phù hợp có thể giảm nhiều rủi ro so với mã chung. Nhưng **không được quảng cáo phương pháp đó là chống phishing ở cấp giao thức** nếu bằng chứng vẫn có thể được người dùng đọc, sao chép và chuyển cho một verifier trong phiên khác.
+A code used with **independently verified transaction context**, transport protections, and sound authentication workflows reduces far more risk than a generic code. Still, **never advertise that method as protocol-level phishing-resistant** if a user can read, copy, and hand the proof to another verifier's session.
 
-## 7. Lừa đảo không chỉ xảy ra trên website giả
+## 7. Phishing Does Not Happen Only on Fake Websites
 
-Người dùng có thể bị yêu cầu nhập hoặc tiết lộ OTP qua nhiều kênh:
+Users can be tricked into typing or disclosing OTPs across multiple channels:
 
-| Bối cảnh | Lời nhắc hoặc tình huống dễ nhầm | Hành vi an toàn |
+| Context | Confusing Prompt or Situation | Safe Behavior |
 | --- | --- | --- |
-| Trang đăng nhập giả | Giao diện giống dịch vụ thật | Tự mở đúng ứng dụng/trang đã biết; không nhập mã qua link không xác minh |
-| Cuộc gọi giả danh hỗ trợ | “Đọc mã để xác minh/hủy giao dịch” | Không chia sẻ OTP; gọi lại kênh chính thức do tự tìm |
-| Tin nhắn giả mạo | “Tài khoản sắp khóa, nhập mã tại link” | Không dùng đường dẫn trong thông điệp đáng ngờ |
-| Chat công việc | Người liên hệ đòi mã để khắc phục lỗi truy cập | Không gửi OTP qua chat, kể cả với người tự xưng quản trị |
-| Mã gửi qua SMS | Nội dung tin nhắn có thể bị chuyển tiếp hoặc chụp ảnh | Đọc cảnh báo, không chia sẻ mã; nghi ngờ nếu mình không khởi tạo |
-| Yêu cầu khôi phục | Người dùng bị thúc ép “xác nhận sở hữu” bằng mã đang nhận | Tự thực hiện recovery qua giao diện chính thức |
-| Yêu cầu phê duyệt giao dịch | Người dùng tưởng mã chỉ để đăng nhập | Kiểm tra **đúng hành động, giá trị và người nhận** |
+| Fake login page | Looks identical to real service | Open known app/bookmark directly; never enter codes via unverified links |
+| Impersonated support call | “Read the code to verify/cancel transaction” | Never share OTPs; call back on independently verified official numbers |
+| Phishing text message | “Account locking soon, enter code at link” | Never follow links in suspicious messages |
+| Workplace chat | Contact asks for code to fix an access issue | Never send OTPs in chat, even to self-proclaimed admins |
+| SMS-delivered code | Texts can be forwarded or screenshotted | Read warnings, never share; suspect foul play if uninitiated |
+| Recovery prompt | User pressured to “confirm ownership” via incoming code | Perform recovery strictly inside official UI |
+| Transaction approval prompt | User thinks code is merely for login | Verify **exact action, amount, and recipient** |
 
-### Không có lần đăng nhập do mình khởi tạo?
+### Received a Login Prompt You Didn't Start?
 
-Nếu nhận OTP bất ngờ, không kết luận ngay tài khoản đã bị chiếm nhưng nên:
+Upon receiving an unexpected OTP, do not immediately assume the account is breached, yet do:
 
-1. **Không nhập và không tiết lộ mã**.
-2. Tự mở ứng dụng/trang chính thức để kiểm tra hoạt động bảo mật.
-3. Nếu mã xuất hiện lặp lại, nghi ngờ có người biết mật khẩu hoặc đang kích hoạt các yêu cầu.
-4. Báo cáo cho bộ phận hỗ trợ/bảo mật qua **kênh được xác minh độc lập**.
-5. Thực hiện bước bảo vệ tài khoản theo hướng dẫn an toàn, không theo yêu cầu từ người gọi lạ.
+1. **Never enter and never disclose the code.**
+2. Independently open the official app/site to inspect security activity.
+3. If codes keep arriving repeatedly, suspect someone knows the password or is triggering requests.
+4. Report to support/security through an **independently verified channel**.
+5. Follow official account-protection steps rather than instructions from unexpected callers.
 
-**Không bao giờ chia sẻ OTP hoặc recovery code chỉ vì người yêu cầu xưng là nhân viên hỗ trợ.**
+**Never share an OTP or recovery code just because the requester claims to be support staff.**
 
-## 8. SMS OTP, email OTP và ứng dụng TOTP khác nhau về rủi ro bổ sung
+## 8. How SMS OTP, Email OTP, and TOTP Apps Differ in Additional Risks
 
-Giới hạn **chống phishing của mã nhập tay** là điểm chung. Mỗi kênh còn có những điểm yếu riêng:
+The **phishing-resistance limit of manually entered codes** is shared across all three. Each channel adds distinct weaknesses:
 
 ### SMS OTP
 
-- Mã đi qua hệ thống viễn thông và **số điện thoại**, có thể gặp rủi ro **SIM swap/port-out**, chuyển hướng hoặc người khác đọc được SMS.
-- Thiết bị có thể đồng bộ/hiển thị thông báo trên màn hình khóa.
-- Người dùng có thể ở vùng không có sóng hoặc bị ảnh hưởng bởi roaming.
-- Một mã SMS có thể bị lừa nhập vào website giả y hệt mã TOTP.
+- Travels through telecom infrastructure and **phone numbers**, exposing **SIM swap/port-out**, redirection, or unauthorized SMS access risks.
+- Devices may sync/show notifications on lock screens.
+- Users may lack coverage or face roaming disruptions.
+- An SMS code can be phished into a fake site just like TOTP.
 
-**SMS OTP không vô dụng**: nó có thể giảm rủi ro so với chỉ mật khẩu trong nhiều bối cảnh, nhưng **không đáp ứng cùng mức chống phishing** như giao thức FIDO/WebAuthn được triển khai đúng.
+**SMS OTP is not useless**: it reduces risk compared to passwords alone in many contexts, yet **does not deliver the phishing resistance** of properly deployed FIDO/WebAuthn.
 
 ### Email OTP
 
-- Phụ thuộc vào **mức bảo vệ của hộp thư**, cơ chế đăng nhập email, phiên email còn tồn tại và quy trình khôi phục mailbox.
-- Nếu attacker đã truy cập hộp thư hoặc người dùng luôn mở email trên thiết bị bị xâm nhập, OTP có thể bị đọc mà không cần yếu tố độc lập.
-- Kẻ tấn công có thể lừa người dùng **chuyển tiếp email chứa mã**.
+- Depends on **mailbox protection**, email login methods, persistent mailbox sessions, and mailbox recovery workflows.
+- If attackers already access the mailbox or email stays logged in on a compromised device, OTPs can be read without an independent factor.
+- Attackers can trick users into **forwarding emails containing codes**.
 
-Do đó, mã qua email **không mặc nhiên làm phát sinh yếu tố MFA độc lập**. Cần đánh giá cụ thể quy trình, môi trường và mức bảo đảm mong muốn.
+Hence, emailed codes **do not automatically establish an independent MFA factor**. Specific flows, environments, and target assurance levels must be evaluated.
 
-### TOTP từ ứng dụng xác thực
+### TOTP from Authenticator Apps
 
-- Mã có thể được sinh **offline** sau khi thiết lập bí mật ban đầu.
-- Không phụ thuộc vào việc nhận SMS đúng thời điểm.
-- Tuy nhiên **secret seed** có thể bị trích xuất, sao lưu hoặc đồng bộ tùy thiết kế và cấu hình.
-- Mã đang hiển thị **vẫn có thể bị lừa nhập**, dù secret seed chưa từng bị lộ.
+- Codes generate **offline** after initial secret setup.
+- Does not rely on timely SMS delivery.
+- Yet **secret seeds** may be extracted, backed up, or synced depending on design and settings.
+- Displayed codes **can still be phished**, even if the secret seed never leaked.
 
-**Chất lượng bảo vệ bí mật tạo mã** và **khả năng chống lừa người dùng nhập mã** là hai thuộc tính riêng. Một hệ thống có thể làm rất tốt phần đầu nhưng vẫn gặp rủi ro phần sau.
+**Quality of code-generator secret protection** and **resistance to tricking users into typing codes** are separate properties. A system can excel at the first while remaining vulnerable to the second.
 
-## 9. Tự động điền OTP có giúp chống phishing không?
+## 9. Does OTP Autofill Make It Phishing-Resistant?
 
-Một số thiết bị/trình duyệt hỗ trợ tự động nhận diện và điền OTP từ SMS hoặc nguồn khác. Tùy cơ chế, hệ thống có thể hiển thị **tên dịch vụ** hoặc giới hạn gợi ý mã theo **tên miền** để giảm khả năng nhập nhầm.
+Some devices/browsers automatically detect and autofill OTPs from SMS or other sources. Depending on the mechanism, they may display the **service name** or scope code suggestions by **domain** to cut down wrong-site entry.
 
-Lợi ích có thể có:
+Potential benefits:
 
-- Giảm thao tác sao chép mã thủ công.
-- Giúp người dùng chú ý nếu tên miền không khớp với dịch vụ.
-- Giảm khả năng mã bị nhìn trộm hoặc dán nhầm trong một số trường hợp.
-- Cho phép thiết kế giao diện chính xác hơn về nơi nhận mã.
+- Reduces manual copying effort.
+- Alerts users when the domain mismatches the service.
+- Lowers shoulder-surfing or mis-pasting in certain scenarios.
+- Enables cleaner UI binding around code reception.
 
-Nhưng **không nên suy luận** rằng mọi autofill OTP đều tự động là phishing-resistant. Khả năng chống phishing đòi hỏi **giao thức xác thực gắn với đúng verifier/origin**; việc giao diện ít thao tác hơn chưa chắc đáp ứng thuộc tính đó.
+Still, **never infer** that every OTP autofill automatically delivers phishing resistance. Phishing resistance requires **protocol-level authentication bound to the exact verifier/origin**; smoother UI typing does not guarantee that property.
 
-### Khi đánh giá autofill, cần hỏi
+### Questions When Evaluating Autofill
 
-- Cơ chế có ràng buộc mã với đúng tên miền hay chỉ gợi ý bất kể nguồn?
-- Tên miền được lấy từ nguồn nào, có thể bị giả mạo hoặc hiểu sai qua subdomain không?
-- Người dùng có thể vẫn sao chép và nhập tay vào trang khác không?
-- Có nguy cơ mã hiện trên màn hình khóa, thông báo hoặc thiết bị đồng bộ không?
-- Nếu website thật bị nhúng trong luồng tấn công, các lớp bảo vệ phiên/nguồn gốc có còn hiệu quả không?
+- Does the mechanism bind codes to the exact domain or suggest broadly?
+- Where is the domain sourced from—could subdomains spoof or mislead?
+- Can users still copy and manually type the code into another page?
+- Could codes appear on lock screens, notifications, or synced devices?
+- If the real website is framed inside an attack flow, do origin/session defenses hold?
 
-**Không dùng tính năng giao diện để thay thế đánh giá bảo đảm xác thực ở lớp giao thức.**
+**Never use UI conveniences as a substitute for protocol-level authentication assurance evaluation.**
 
-## 10. Vì sao khóa FIDO/WebAuthn và passkey có đặc tính khác?
+## 10. Why Do FIDO/WebAuthn Keys and Passkeys Behave Differently?
 
-**FIDO2/WebAuthn** sử dụng xác thực mật mã khóa công khai. Dịch vụ đăng ký khóa công khai; authenticator kiểm soát khóa riêng. Khi đăng nhập, dịch vụ gửi challenge và authenticator ký phản hồi gắn với **Relying Party ID (RP ID)** cùng cơ chế kiểm tra **origin** của website.
+**FIDO2/WebAuthn** uses public-key cryptography. The service registers a public key; the authenticator guards the private key. At login, the service sends a challenge and the authenticator signs a response bound to the **Relying Party ID (RP ID)** alongside website **origin** checks.
 
-Khác biệt nền tảng:
+Fundamental differences:
 
-| Thuộc tính | OTP do người dùng nhập | FIDO2/WebAuthn triển khai đúng |
+| Property | User-Entered OTP | Properly Deployed FIDO2/WebAuthn |
 | --- | --- | --- |
-| Bằng chứng | Một mã có thể đọc và gõ lại | Chữ ký mật mã bằng khóa riêng |
-| Có thể sao chép giá trị người dùng nhìn thấy? | Có thể | Không có mã đăng nhập chung để người dùng đọc rồi đưa cho trang giả |
-| Ràng buộc với website/origin | Không tự có | Giao thức kiểm tra RP ID/origin |
-| Chống chuyển tiếp mã từ trang giả | Hạn chế | Thiết kế để chống nhiều kiểu phishing/relay khác origin |
-| Bí mật lưu ở máy chủ | TOTP cần server biết shared secret theo mô hình thông thường | Dịch vụ lưu khóa công khai, không cần khóa riêng |
-| Xác minh người dùng cục bộ | Không phải đặc tính tất yếu của mã OTP | Có thể yêu cầu PIN/sinh trắc học (user verification) |
-| Rủi ro còn lại | Phishing, lộ seed/kênh nhận, chiếm phiên | Endpoint bị xâm nhập, recovery yếu, chiếm phiên, lừa phê duyệt hành động sau đăng nhập |
+| Proof | Readable and re-typeable code | Cryptographic signature using private key |
+| Can user read and copy a shared secret output? | Yes | No generic login code for users to read and hand to fake sites |
+| Website/origin binding | Not inherent | Protocol verifies RP ID/origin |
+| Resisting code relay from fake sites | Limited | Designed to defeat cross-origin phishing/relay |
+| Server-stored secret | TOTP typically requires server knowing shared secret | Service stores public key, never needing private key |
+| Local user verification | Not an inherent OTP property | Can require PIN/biometric (user verification) |
+| Residual risks | Phishing, seed/channel leak, session hijack | Compromised endpoint, weak recovery, session hijack, post-login action spoofing |
 
 ~~~mermaid
 flowchart TD
-    A[Người dùng truy cập website] --> B{Phương pháp xác thực}
-    B --> C[OTP nhập tay]
+    A[User visits website] --> B{Auth method}
+    B --> C[Manual OTP]
     B --> D[FIDO/WebAuthn]
-    C --> E[Người dùng nhìn và chuyển một mã]
-    E --> F[Trang giả có thể thu và chuyển tiếp nếu còn hiệu lực]
-    D --> G[Authenticator ký challenge cho RP ID phù hợp]
-    G --> H[Verifier kiểm tra chữ ký, origin và chính sách]
+    C --> E[User reads and transfers a code]
+    E --> F[Fake site can harvest and relay while valid]
+    D --> G[Authenticator signs challenge for matching RP ID]
+    G --> H[Verifier checks signature, origin & policy]
 ~~~
 
-**Passkey không đồng nghĩa mặc nhiên với mọi chính sách MFA.** Cần phân biệt user presence và user verification, cũng như mô hình lưu/sync khóa, enrollment và recovery. Một phương án passkey có user verification phù hợp có thể hỗ trợ xác thực đa yếu tố trong một authenticator; một số chính sách yêu cầu thêm điều kiện.
+**Passkeys do not automatically satisfy every MFA policy.** Distinguish user presence from user verification, as well as key storage/sync models, enrollment, and recovery. A passkey with proper user verification can support multi-factor authentication in a single authenticator; some policies impose further requirements.
 
-### Điều FIDO/WebAuthn không tự giải quyết
+### What FIDO/WebAuthn Does Not Automatically Solve
 
-- Malware có khả năng tác động lên **hành động sau khi người dùng xác thực**.
-- Kẻ tấn công chiếm **phiên/token** đã cấp, nếu phiên không có biện pháp bảo vệ phù hợp.
-- Lừa người dùng **cấp OAuth consent** cho ứng dụng không đáng tin.
-- Lừa phê duyệt **giao dịch thật nhưng sai ý định**.
-- Quy trình **đặt lại hoặc đăng ký authenticator mới** yếu hơn đăng nhập.
+- Malware able to tamper with **actions after the user authenticates**.
+- Attackers stealing issued **sessions/tokens** lacking adequate session protections.
+- Tricking users into **granting OAuth consent** to untrusted apps.
+- Tricking users into approving **real transactions with unintended details**.
+- **Resetting or enrolling new authenticators** more weakly than login itself.
 
-Chống phishing cho bước đăng nhập là một thuộc tính quan trọng, **không phải bảo đảm toàn bộ vòng đời tài khoản luôn an toàn**.
+Phishing-resistant login is a vital property, **not a guarantee that the entire account lifecycle is invulnerable**.
 
-## 11. Khi nào OTP vẫn là lựa chọn hợp lý?
+## 11. When Is OTP Still a Reasonable Choice?
 
-Trong thực tế, không phải mọi người dùng đều có thể ngay lập tức sử dụng khóa bảo mật hoặc passkey. OTP có thể tiếp tục đóng vai trò **giảm rủi ro** khi được đặt đúng vị trí:
+In practice, not every user can adopt hardware security keys or passkeys overnight. OTP can continue serving a **risk-reduction role** when placed properly:
 
-- Một phương án bổ sung so với chỉ mật khẩu.
-- Phương thức chuyển tiếp trong lộ trình áp dụng xác thực chống phishing.
-- Cách hỗ trợ người dùng không có thiết bị/phần cứng tương thích với giải pháp ưu tiên.
-- Một bước xác nhận giới hạn rủi ro trong trường hợp giao thức/tiêu chuẩn áp dụng cho phép.
-- Một yếu tố dự phòng có kiểm soát, không biến thành **đường vòng dễ khai thác** cho tài khoản đặc quyền.
+- An added defense over passwords alone.
+- A transitional method on a roadmap toward phishing-resistant authentication.
+- Support for users lacking hardware/devices compatible with the preferred solution.
+- A risk-bounded verification step where applicable protocols/standards permit.
+- A controlled backup factor that does not turn into an **easily exploited bypass** for privileged accounts.
 
-### Đánh giá theo độ nhạy của tài khoản
+### Assessment by Account Sensitivity
 
-| Phạm vi | Hướng tiếp cận |
+| Scope | Approach |
 | --- | --- |
-| Tài khoản thông thường, rủi ro thấp | OTP có thể cải thiện so với chỉ mật khẩu; hướng người dùng dần tới phương thức mạnh hơn |
-| Tài khoản chứa dữ liệu cá nhân/nhạy cảm | Xem xét MFA chống phishing, bảo vệ phiên và thông báo bất thường |
-| Tài khoản quản trị đặc quyền | Ưu tiên **phishing-resistant MFA**, hạn chế fallback sang OTP dễ bị lừa |
-| Giao dịch tài chính/đổi quyền quan trọng | Cần xác minh nội dung giao dịch/hành động, kiểm soát gian lận và step-up phù hợp |
-| Người dùng thiếu smartphone hoặc có nhu cầu tiếp cận đặc biệt | Cung cấp phương án an toàn tương đương trong phạm vi chính sách, không buộc dùng kênh không phù hợp |
+| Regular low-risk accounts | OTP improves upon passwords alone; guide users gradually toward stronger methods |
+| Accounts with personal/sensitive data | Consider phishing-resistant MFA, session protections, and anomaly alerts |
+| Privileged admin accounts | Prioritize **phishing-resistant MFA**; restrict fallbacks to phishable OTPs |
+| Financial / high-impact privilege changes | Require verifying transaction/action details, fraud controls, and suitable step-up |
+| Users without smartphones or needing accessibility | Provide policy-compliant equivalent alternatives without forcing unsuitable channels |
 
-**Không nên hạ yêu cầu MFA bắt buộc chỉ vì vị trí/IP hoặc thiết bị có vẻ quen thuộc**. Chúng là tín hiệu rủi ro, không làm mã OTP trở nên chống phishing.
+**Never downgrade mandatory MFA requirements just because an IP/location or device looks familiar.** Those are risk signals, not attributes that make OTP codes phishing-resistant.
 
-## 12. Kiểm soát tối thiểu ở phía dịch vụ khi dùng OTP
+## 12. Minimum Service-Side Controls When Using OTP
 
-Dù OTP không tự chống được phishing, hệ thống vẫn phải triển khai đúng những thuộc tính bảo vệ cơ bản.
+Even though OTP does not inherently stop phishing, systems must still implement foundational safeguards.
 
-| Kiểm soát | Mục đích | Điều cần lưu ý |
+| Control | Purpose | Key Detail |
 | --- | --- | --- |
-| **Thời hạn rõ ràng** | Giới hạn cửa sổ sử dụng mã | Không kéo dài thời gian vô hạn để tăng tiện lợi |
-| **Chống dùng lại** | Không chấp nhận mã/challenge đã tiêu thụ | Với TOTP phải xử lý mã lặp trong cùng cửa sổ |
-| **Giới hạn thử** | Giảm đoán/brute force mã ngắn | Theo tài khoản, challenge và hành vi, tránh bị lạm dụng gây DoS |
-| **Ràng buộc đúng tài khoản/challenge/phiên** | Ngăn mã dùng nhầm yêu cầu hoặc kết quả áp nhầm phiên | Không coi đây là bảo đảm chống phishing tuyệt đối |
-| **Bảo vệ seed OTP** | Ngăn attacker tạo mã lâu dài | Quản lý vòng đời, mã hóa, quyền truy cập và thu hồi |
-| **Bảo mật đường truyền** | Tránh lộ mã khi chuyển đến dịch vụ | HTTPS/TLS và cấu hình endpoint đúng |
-| **Không ghi mã vào log** | Hạn chế lộ mã qua vận hành | Không log OTP, seed, recovery code hoặc token |
-| **Theo dõi bất thường** | Phát hiện nhiều mã gửi, thử sai và đăng nhập lạ | Không mặc định mỗi IP mới là gian lận |
-| **Quản lý phiên** | Giảm thiệt hại nếu đăng nhập bị chiếm | Token lifetime, thu hồi phiên, step-up hành động nhạy cảm |
-| **Đăng ký/thay OTP an toàn** | Chặn thay thế yếu tố để duy trì quyền truy cập | Reauthentication, thông báo, audit, kiểm soát recovery |
+| **Clear expiration** | Shrink code usability window | Never extend indefinitely for convenience |
+| **Reuse prevention** | Reject spent codes/challenges | For TOTP, block repeated codes inside the same window |
+| **Attempt limits** | Curb short-code brute force | Key by account, challenge, and behavior; guard against DoS lockouts |
+| **Bind to account/challenge/session** | Stop misapplied codes or sessions | Do not mistake this for absolute phishing defense |
+| **Protect OTP seeds** | Stop attackers minting long-term codes | Lifecycle management, encryption, access controls, revocation |
+| **Transport security** | Prevent intercepting codes in transit | HTTPS/TLS and sound endpoint hygiene |
+| **No code logging** | Prevent operational exposure | Never log OTPs, seeds, recovery codes, or tokens |
+| **Anomaly monitoring** | Spot bursts of sends, failures, odd logins | Do not assume every new IP is fraud |
+| **Session management** | Limit post-login hijack damage | Token lifetimes, session revocation, step-up for sensitive actions |
+| **Secure enrollment/swaps** | Stop attackers swapping factors to persist | Reauthentication, alerts, auditing, recovery governance |
 
-### Đặc biệt với TOTP
+### Specifically for TOTP
 
-- Giới hạn độ lệch thời gian được chấp nhận ở mức phục vụ đồng hồ thực tế nhưng không mở cửa sổ quá rộng.
-- Không chấp nhận **dùng lại cùng mã sau một lần xác thực thành công** trong cùng bước thời gian khi chính sách yêu cầu chống replay.
-- Kiểm soát đồng thời hai yêu cầu đến cùng lúc để tránh cùng một mã được chấp nhận hai lần do race condition.
-- Khi người dùng đăng ký lại authenticator, xem xét thu hồi seed cũ và thông báo thay đổi.
-- Không để secret khởi tạo/QR đăng ký lộ trong log, ảnh chia sẻ, bản sao không kiểm soát.
+- Bound accepted clock skew to reflect real clocks without opening wide windows.
+- Block **reusing the same code after one successful verification** inside the same time step when replay protection is required.
+- Synchronize concurrent requests arriving together so race conditions never accept one code twice.
+- When users re-enroll authenticators, evaluate revoking old seeds and sending change alerts.
+- Keep provisioning secrets/QRs out of logs, shared screenshots, and uncontrolled backups.
 
-**Cách xử lý chính xác khác nhau theo OTP verifier và chuẩn áp dụng**. Không chấp nhận dùng lại chỉ bằng so sánh mã cuối cùng một cách sơ sài nếu có nhiều người dùng, nhiều phiên hoặc thời gian cập nhật; cần theo dõi trạng thái theo đúng định danh và ngữ cảnh xác minh.
+**Exact handling depends on the OTP verifier and applicable standard.** Never guard against reuse merely by naively comparing the last code across multiple users, sessions, or rolling updates; track state per identifier and verification context.
 
-### Đặc biệt với SMS và email
+### Specifically for SMS and Email
 
-Bảo vệ việc **thêm hoặc đổi số điện thoại/hộp thư**, giới hạn gửi mã và xem xét các dấu hiệu SIM swap hoặc khôi phục mailbox. Đường đổi yếu tố không được yếu đến mức attacker có thể chuyển mã tới chính số/email của họ sau khi chỉ nhập được mật khẩu.
+Protect **adding or changing phone numbers/mailboxes**, cap code sends, and watch for SIM swap or mailbox-recovery signals. Factor-change flows must never be weak enough for an attacker with only a password to redirect codes to their own number/email.
 
-## 13. Ràng buộc OTP với nội dung giao dịch: cải thiện nhưng không phải phép màu
+## 13. Binding OTP to Transaction Details: Helpful, Not Magic
 
-Một mã xác thực cho đăng nhập không đồng nghĩa đã xác nhận **đúng người nhận tiền, số tiền hoặc quyền truy cập**.
+A login verification code does not mean the user confirmed the **exact payee, amount, or permission change**.
 
-Ví dụ một dịch vụ gửi OTP cho một giao dịch. Nếu thông báo chỉ ghi “Mã xác minh của bạn là …”, người dùng có thể cung cấp mã mà không biết kẻ khác đã bắt đầu **giao dịch khác**.
+For example, a service texts an OTP for a transfer. If the message simply says “Your verification code is …”, the user might hand over the code unaware someone initiated a **different transaction**.
 
-Một thiết kế có ngữ cảnh mạnh hơn có thể:
+A stronger context-aware design can:
 
-1. Hiển thị **loại hành động** (đăng nhập, thêm thiết bị, chuyển tiền, cấp quyền).
-2. Hiển thị **dữ liệu giao dịch cốt lõi** từ nguồn đã được bảo vệ (ví dụ người nhận và số tiền), không chỉ text do attacker đặt.
-3. Ràng buộc xác nhận với **đúng giao dịch/challenge**.
-4. Không để một mã dùng để phê duyệt một giao dịch khác hoặc ở phiên khác.
-5. Đòi hỏi xác minh lại khi thông tin giao dịch thay đổi.
+1. Show the **action type** (login, add device, transfer funds, grant role).
+2. Show **core transaction data** from a protected source (e.g., payee and amount), not attacker-injected text.
+3. Bind confirmation to the **exact transaction/challenge**.
+4. Prevent one code from approving a different transaction or session.
+5. Demand fresh verification if transaction details change.
 
-**Giới hạn còn lại:** nếu kẻ tấn công lừa người dùng đọc sai thông tin, hoặc chính kênh hiển thị bị thao túng, họ vẫn có thể phê duyệt một hành động không mong muốn. **Transaction binding** giúp thu hẹp phạm vi bằng chứng và giảm nguy cơ xác nhận nhầm, nhưng không tự chứng minh mọi OTP nhập tay chống phishing.
+**Residual limit:** if attackers deceive the user into misreading details, or compromise the display channel, unwanted actions can still be approved. **Transaction binding** narrows proof scope and curbs accidental approvals, yet does not make manual OTPs phishing-resistant.
 
-### Phân biệt ba mục tiêu
+### Separating Three Goals
 
-- **Authentication:** chứng minh quyền kiểm soát danh tính/authenticator.
-- **Authorization:** quyết định danh tính được phép làm gì.
-- **Transaction authorization:** xác minh sự đồng ý với **một hành động có nội dung cụ thể**.
+- **Authentication:** proving control of an identity/authenticator.
+- **Authorization:** deciding what an identity is allowed to do.
+- **Transaction authorization:** confirming consent to **one action with specific details**.
 
-Một mã có thể tham gia nhiều luồng, nhưng **không nên sử dụng lẫn lộn các mục tiêu này** trong thiết kế hoặc đánh giá rủi ro.
+A code may participate in multiple flows, yet **never conflate these three goals** in design or risk assessments.
 
-## 14. Thiết kế trải nghiệm người dùng giảm việc tiết lộ OTP
+## 14. UX Design to Reduce OTP Disclosure
 
-Thông điệp bảo vệ phải ngắn, rõ và đúng thời điểm; không chỉ đặt một đoạn điều khoản dài mà người dùng không đọc.
+Security warnings must be brief, clear, and timely—never buried in long terms users ignore.
 
-### Nội dung nên có khi phát OTP
+### What to Include When Sending OTPs
 
-- **Mục đích:** mã dùng để đăng nhập, đổi yếu tố hay xác nhận hành động gì.
-- **Cảnh báo:** không chia sẻ mã với bất kỳ ai, kể cả người tự xưng là hỗ trợ.
-- **Nếu không chủ động khởi tạo:** không nhập mã và biết cách báo cáo an toàn.
-- **Thời hạn/điều kiện:** không hứa mã có hiệu lực vô hạn.
-- **Kênh hỗ trợ:** chỉ dẫn cách tự tìm trang/app chính thức, không ép truy cập link đáng ngờ.
+- **Purpose:** whether the code is for login, factor change, or a specific action.
+- **Warning:** never share the code with anyone, including someone claiming to be support.
+- **If uninitiated:** do not enter the code and provide safe reporting instructions.
+- **Expiry/conditions:** never imply unlimited validity.
+- **Support path:** tell users to navigate to the official app/site themselves rather than clicking suspicious links.
 
-### Nội dung nên tránh
+### What to Avoid
 
-- Một nút **“Gửi OTP cho IT”** hoặc yêu cầu đọc mã qua cuộc gọi.
-- Tin nhắn mô tả mơ hồ khiến người dùng nghĩ mã “chỉ để hủy lỗi”.
-- Đưa mã vào URL hoặc dữ liệu có thể bị ghi trong browser history/log.
-- Hiển thị nguyên seed/QR khởi tạo sau khi quá trình đăng ký đã kết thúc.
-- Dùng cùng giao diện OTP cho nhiều hành động khác nhau mà không nói rõ mục đích.
-- Tự động chấp nhận mã mà người dùng không có cơ hội đối chiếu ngữ cảnh trong thao tác rủi ro cao.
+- A **“Send OTP to IT”** button or asking users to read codes on phone calls.
+- Vague texts making users think a code is “just to cancel an error”.
+- Putting codes in URLs or fields saved to browser history/logs.
+- Re-displaying raw seeds/QRs after enrollment finishes.
+- Reusing identical OTP UIs for disparate actions without stating the purpose.
+- Auto-accepting codes without giving users a chance to inspect context on high-risk operations.
 
-### Quy tắc đơn giản cho người dùng
+### Simple Rule for Users
 
-> **Chỉ nhập mã OTP vào luồng bạn tự khởi tạo trên dịch vụ đã xác minh. Không đọc, gửi hoặc chuyển tiếp mã cho người khác. Nếu mã đến bất ngờ, không sử dụng và kiểm tra hoạt động tài khoản qua kênh chính thức.**
+> **Enter OTP codes only into flows you initiated on a verified service. Never read, send, or forward codes to anyone. If a code arrives unexpectedly, do not use it and check account activity through official channels.**
 
-Đào tạo người dùng giúp giảm rủi ro, nhưng **không thay thế kiểm soát ở verifier hoặc phương thức xác thực chống phishing**.
+User education lowers risk, yet **never replaces verifier controls or phishing-resistant authentication**.
 
-## 15. Khi mã OTP bị lộ: ứng phó thế nào?
+## 15. When an OTP Is Exposed: How to Respond
 
-Phản ứng phải dựa trên **nguy cơ**, không giả định rằng mã bị lộ chắc chắn đã được dùng thành công.
+Responses must match **risk**, rather than assuming an exposed code was definitely used successfully.
 
-### Người dùng
+### Users
 
-1. Không tiếp tục tương tác với trang/người yêu cầu khả nghi.
-2. Từ thiết bị đáng tin, **tự truy cập ứng dụng hoặc website thật** bằng địa chỉ đã biết.
-3. Kiểm tra lịch sử đăng nhập, phiên và cảnh báo bảo mật nếu dịch vụ hỗ trợ.
-4. Nếu nghi đã cấp quyền đăng nhập, **đăng xuất/thu hồi các phiên lạ** và thay mật khẩu bị lộ.
-5. Kiểm tra các phương thức MFA, số/email khôi phục hoặc thiết bị mới được thêm.
-6. Báo cáo qua bộ phận hỗ trợ chính thức, không gửi lại OTP hoặc recovery code vào ticket/chat.
+1. Stop interacting with the suspicious page or caller.
+2. From a trusted device, **navigate directly to the real app or website** using a known address.
+3. Inspect login history, active sessions, and security alerts if supported.
+4. If login access may have been granted, **sign out/revoke unknown sessions** and change the compromised password.
+5. Check MFA factors, recovery phones/emails, or newly added devices.
+6. Report via official support without pasting OTPs or recovery codes into tickets/chats.
 
-### Đội vận hành
+### Operations Teams
 
-- Đối chiếu **thời điểm phát mã, kết quả xác minh, request/session ID và tín hiệu đăng nhập**.
-- Kiểm tra mã có được chấp nhận không; nếu có, phiên/token nào đã được cấp và quyền gì đã được sử dụng.
-- Nếu cần, **thu hồi phiên, refresh token, OAuth grant và authenticator trái phép**, không dừng ở đổi mật khẩu.
-- Rà soát thay đổi gần đây: đổi MFA, đổi số/email, thêm thiết bị, tạo API token, cấp quyền, thao tác dữ liệu.
-- Giới hạn yêu cầu OTP và điều tra đợt tấn công cùng mẫu.
-- Giữ log với thời hạn/quyền phù hợp; **không ghi OTP, seed, mật khẩu hoặc mã khôi phục**.
-- Khôi phục quyền truy cập bằng quy trình xác minh đủ mạnh và có kiểm toán.
+- Correlate **code issuance time, verification outcomes, request/session IDs, and login signals**.
+- Check whether the code was accepted; if so, identify minted sessions/tokens and exercised permissions.
+- Where needed, **revoke sessions, refresh tokens, OAuth grants, and rogue authenticators**—do not stop at password resets.
+- Audit recent changes: MFA swaps, phone/email edits, new devices, API keys, role grants, data access.
+- Throttle OTP requests and investigate campaigns sharing attack patterns.
+- Retain logs under proper retention/access policies; **never log OTPs, seeds, passwords, or recovery codes**.
+- Restore access via strongly verified, audited workflows.
 
-**Nếu attacker lấy được secret seed TOTP**, việc đợi mã hiện tại hết hạn không đủ: phải **thu hồi/đăng ký lại authenticator hoặc secret bị lộ** theo quy trình an toàn.
+**If an attacker captures a TOTP secret seed**, waiting for the current code to expire is useless: **revoke/re-enroll the exposed authenticator or secret** securely.
 
-## 16. Kiểm thử bảo mật OTP: cần chứng minh điều gì?
+## 16. OTP Security Testing: What Needs Proof?
 
-Kiểm thử phải diễn ra trên **tài khoản và môi trường thử được phép**, không gửi mã thật hoặc tổ chức một chiến dịch phishing không được phê duyệt.
+Tests must run on **authorized test accounts and environments**, never sending live codes or staging unapproved phishing campaigns.
 
-| Test case | Kết quả kỳ vọng |
+| Test Case | Expected Outcome |
 | --- | --- |
-| Mã đúng và còn hiệu lực, đúng challenge | Có thể chấp nhận khi các điều kiện khác đạt |
-| Mã sai | Từ chối, tính vào giới hạn thử |
-| Mã hết hạn | Từ chối |
-| Mã đã chấp nhận một lần | Từ chối khi dùng lại |
-| Hai yêu cầu đồng thời dùng cùng mã đã được chấp nhận | Không cho dùng lại do race condition |
-| Mã thuộc tài khoản A | Không xác thực tài khoản B |
-| Mã thuộc request A | Không tự xác thực request B nếu thiết kế là mã gắn request |
-| Challenge đã bị hủy | Không chấp nhận mã cho challenge đó |
-| Yêu cầu gửi mã lặp nhanh | Giới hạn và phát hiện bất thường, không bị spam vô hạn |
-| Một người dùng mới đổi yếu tố nhận mã | Yêu cầu xác minh mạnh, thông báo và audit |
-| Verifier hoặc nguồn OTP gặp lỗi | Không tự bỏ yêu cầu xác thực tối thiểu |
-| Mã xuất hiện trong log/URL | Test bảo mật FAIL; loại bỏ việc lộ |
-| Người dùng nhận mã khi không yêu cầu | Có cơ chế báo cáo, điều tra và kiểm soát |
-| OTP được nhập trong bối cảnh trang giả ở mô hình mô phỏng | Xác nhận đây là giới hạn/phạm vi rủi ro của OTP nhập tay, không quảng cáo là phishing-resistant |
-| Phương thức WebAuthn với origin không phù hợp | Không xác thực cho RP/origin không đúng |
-| Xác thực xong nhưng phiên bị thu hồi | Không tiếp tục dùng phiên đã bị thu hồi |
+| Valid, unexpired code for right challenge | Accepted when other checks pass |
+| Wrong code | Rejected, counts toward attempt limit |
+| Expired code | Rejected |
+| Already-accepted code | Rejected on reuse |
+| Two concurrent requests with same valid code | No duplicate use via race condition |
+| Account A's code | Does not authenticate account B |
+| Request A's code | Does not authenticate request B when request-bound |
+| Canceled challenge | Rejects codes for that challenge |
+| Rapid repeated send requests | Throttled and anomaly-detected, no endless spam |
+| User just changed delivery factor | Demands strong verification, alerts, and audits |
+| Verifier or delivery source fails | Never bypasses minimum authentication checks |
+| Code appears in logs/URLs | Security test FAIL; eliminate leakage |
+| User receives unsolicited code | Reporting, investigation, and controls exist |
+| OTP entered on simulated fake page | Confirms scope/limitation of manual OTP; never claim phishing-resistant |
+| WebAuthn with mismatched origin | Does not authenticate wrong RP/origin |
+| Authenticated then session revoked | Revoked session stops working immediately |
 
-Kết quả test về **thời hạn, giới hạn thử và chống dùng lại** chứng minh bảo vệ OTP cơ bản. Chúng **không đủ** để khẳng định OTP nhập tay đạt phishing resistance.
+Passing tests on **expiration, attempt limits, and reuse prevention** proves baseline OTP hygiene. They are **insufficient** to claim manual OTP achieves phishing resistance.
 
-### Những số liệu vận hành nên theo dõi
+### Operational Metrics to Monitor
 
-- Tỷ lệ nhập OTP thành công/thất bại và các cụm thất bại bất thường.
-- Số mã được phát nhưng không dùng, số mã hết hạn và số yêu cầu lặp.
-- Đăng nhập từ phiên/thiết bị mới ngay sau xác minh OTP.
-- Số lần thay số điện thoại, thêm authenticator hoặc dùng recovery.
-- Sự cố bị lừa tiết lộ OTP và thời gian thu hồi phiên.
-- Tỷ lệ người dùng chuyển sang phương thức chống phishing.
-- Tỷ lệ khóa nhầm, khó nhận SMS và các trường hợp cần hỗ trợ khả năng tiếp cận.
+- OTP success/failure rates and abnormal failure clusters.
+- Codes issued yet unused, expired codes, and repeated requests.
+- Logins from new sessions/devices immediately following OTP verification.
+- Phone number changes, added authenticators, and recovery usage counts.
+- Reported OTP-disclosure incidents and session revocation turnaround time.
+- Adoption rate of users migrating to phishing-resistant methods.
+- False lockout rates, SMS delivery issues, and accessibility support cases.
 
-Số OTP bị nhập sai tăng không nhất thiết chứng minh tấn công tăng: có thể do đồng hồ lệch, giao diện khó dùng hoặc vấn đề vận chuyển SMS. Cần đánh giá thêm ngữ cảnh.
+Rising wrong OTP entries do not automatically prove more attacks: they can signal clock skew, confusing UI, or SMS delivery problems. Evaluate full context.
 
-## 17. Tình huống áp dụng và cách phân tích
+## 17. Applied Scenarios and Analysis
 
-### Tình huống A — Mật khẩu đúng nhưng không có OTP
+### Scenario A — Right Password, No OTP
 
-Kẻ tấn công chỉ biết mật khẩu. Dịch vụ yêu cầu TOTP từ authenticator đã đăng ký.
+An attacker knows only the password. The service requires TOTP from a registered authenticator.
 
-**Nhận định:** OTP độc lập có thể ngăn việc đăng nhập từ mật khẩu bị lộ. Đây là lý do MFA bằng OTP vẫn có giá trị.
+**Assessment:** An independent OTP can stop login from a leaked password. That is why OTP-based MFA remains valuable.
 
-### Tình huống B — Mã TOTP nhập vào trang giả
+### Scenario B — TOTP Entered on a Fake Page
 
-Người dùng nhìn trang có giao diện giống dịch vụ và nhập mã từ ứng dụng xác thực. Kẻ tấn công có thể chuyển mã còn hiệu lực cho dịch vụ thật.
+A user sees a lookalike page and types the code from their authenticator app. An attacker can relay the live code to the real service.
 
-**Nhận định:** mã dùng một lần **không tự chứng minh origin**. Giới hạn thời gian và chống dùng lại giảm một số nguy cơ nhưng không loại bỏ chuyển tiếp ngay.
+**Assessment:** single-use codes **do not prove origin**. Short lifetimes and reuse checks mitigate some threats yet cannot eliminate real-time relay.
 
-### Tình huống C — Mã SMS đến bất ngờ
+### Scenario C — Unexpected SMS Code
 
-Người dùng nhận SMS OTP dù không đăng nhập. Một người gọi tự nhận là hỗ trợ yêu cầu đọc mã để “khóa tài khoản”.
+A user receives an SMS OTP without logging in. Someone calling as support asks for the code to “lock the account”.
 
-**Nhận định:** không đọc mã; tự truy cập kênh chính thức và kiểm tra tài khoản. Đây có thể là một nỗ lực đăng nhập/khôi phục gian lận.
+**Assessment:** never read the code; visit official channels directly to inspect the account. This is likely a fraudulent login or recovery attempt.
 
-### Tình huống D — Ứng dụng TOTP không bị xâm nhập nhưng OTP vẫn bị lừa
+### Scenario D — TOTP App Uncompromised Yet OTP Phished
 
-Seed vẫn an toàn; chỉ một mã hiện tại bị người dùng tiết lộ.
+The seed remains safe; only one live code was disclosed by the user.
 
-**Nhận định:** không cần giả định secret seed bị lộ. Nhưng vẫn phải kiểm tra **phiên được tạo từ mã đó** và các thay đổi sau đăng nhập. Rủi ro là **chuyển tiếp mã**, không nhất thiết là **sao chép authenticator**.
+**Assessment:** no need to assume the secret seed leaked. Still inspect **any session minted from that code** and post-login changes. The risk was **code relay**, not necessarily **authenticator cloning**.
 
-### Tình huống E — Mã chỉ dùng một lần đã bị chấp nhận
+### Scenario E — Already-Used One-Time Code Accepted
 
-Sau một lần OTP thành công, có một yêu cầu khác nộp lại đúng mã.
+After one successful OTP, another request resubmits the exact code.
 
-**Nhận định:** phải bị từ chối nếu mã đã được tiêu thụ theo chính sách. Nếu được chấp nhận hai lần do xử lý đồng thời, đây là lỗi **chống replay/race condition**, khác với phishing.
+**Assessment:** must be rejected once consumed per policy. If accepted twice concurrently, it is a **replay/race condition bug**, distinct from phishing.
 
-### Tình huống F — Phê duyệt thay đổi người nhận tiền
+### Scenario F — Approving a Payee Change
 
-Một người nhận OTP để “xác minh giao dịch”, nhưng mã không được gắn rõ với người nhận và số tiền.
+Someone gets an OTP to “verify transaction”, yet the code is not clearly bound to payee and amount.
 
-**Nhận định:** cần xác thực nội dung giao dịch, không coi “nhập đúng mã” đồng nghĩa đã đồng ý với mọi thay đổi. Kiểm soát giao dịch là lớp riêng.
+**Assessment:** transaction details require explicit verification; never treat “valid code entered” as consent to arbitrary modifications. Transaction authorization is its own layer.
 
-### Tình huống G — Email OTP trong hộp thư đã đăng nhập sẵn
+### Scenario G — Email OTP in an Already Open Mailbox
 
-Người dùng nhận mã email trong cùng trình duyệt có phiên mailbox bị chiếm.
+A user gets an email code inside the same browser containing a compromised mailbox session.
 
-**Nhận định:** cần phân tích tính độc lập giữa email và tài khoản đích. Có thêm mã không đảm bảo có thêm một **yếu tố sở hữu độc lập**.
+**Assessment:** evaluate independence between email and target account. Having an extra code does not guarantee an **independent possession factor**.
 
-### Tình huống H — Tài khoản quản trị có fallback TOTP
+### Scenario H — Admin Account with TOTP Fallback
 
-Hệ thống đã triển khai khóa FIDO nhưng vẫn cho phép đăng nhập chỉ bằng mật khẩu + TOTP như một cách thay thế ngang cấp, không kiểm soát.
+A system deploys FIDO keys yet still permits password + TOTP login as an unrestricted equal fallback.
 
-**Nhận định:** kẻ tấn công có thể nhắm vào **phương thức yếu hơn**. Chính sách cho quyền cao cần đánh giá fallback, enrollment và recovery theo cùng mục tiêu bảo đảm, không chỉ trang bị phương thức mạnh trên danh nghĩa.
+**Assessment:** attackers will target the **weaker path**. High-privilege policies must govern fallbacks, enrollment, and recovery to the same assurance target rather than deploying strong factors in name only.
 
-## 18. Checklist đánh giá một giải pháp OTP
+## 18. Checklist for Reviewing an OTP Solution
 
-- [ ] Đã phân biệt **giảm rủi ro lộ mật khẩu** với **phishing resistance**?
-- [ ] Không quảng cáo OTP nhập tay là chống phishing tuyệt đối?
-- [ ] Verifier có kiểm tra mã đúng, còn hiệu lực và đúng tài khoản/challenge?
-- [ ] Mã hoặc challenge đã được chấp nhận có bị chặn khi dùng lại?
-- [ ] Có rate limiting, chống đoán và kiểm soát nhiều yêu cầu đồng thời?
-- [ ] Shared secret, QR đăng ký, SMS/email và log được bảo vệ theo vai trò?
-- [ ] Có cơ chế phát hiện và báo cáo OTP bất ngờ hoặc nhiều yêu cầu lặp?
-- [ ] Việc đổi số điện thoại/email hoặc thêm authenticator có yêu cầu xác minh đủ mạnh?
-- [ ] Fallback/recovery không làm giảm mục tiêu bảo đảm của tài khoản rủi ro cao?
-- [ ] Mã không được đưa vào URL, log, chat hỗ trợ hoặc dữ liệu phân tích?
-- [ ] Phân biệt **mã xác thực đăng nhập** với **xác nhận giao dịch/đổi quyền**?
-- [ ] Có bảo vệ phiên, token và quyền sau khi xác thực?
-- [ ] Có phương thức chống phishing phù hợp cho nhóm quyền cao hoặc dữ liệu nhạy cảm?
-- [ ] Giao diện nhắc không chia sẻ mã, nêu rõ hành động và hỗ trợ báo cáo an toàn?
-- [ ] Đã kiểm thử cả mã sai, hết hạn, đã dùng, đồng thời, sai phiên và lỗi nguồn gửi?
-- [ ] Có phương án tiếp cận và khôi phục an toàn cho người không dùng được SMS/smartphone?
-- [ ] Các yêu cầu pháp lý, tiêu chuẩn ngành và phạm vi người dùng đã được đánh giá?
+- [ ] Distinguished **password-leak mitigation** from **phishing resistance**?
+- [ ] Avoided marketing manually entered OTPs as completely phishing-proof?
+- [ ] Does the verifier check code accuracy, validity window, and exact account/challenge?
+- [ ] Are accepted codes or challenges blocked against reuse?
+- [ ] Are rate limiting, anti-guessing, and concurrency controls enforced?
+- [ ] Are shared secrets, enrollment QRs, SMS/email paths, and logs role-protected?
+- [ ] Do detection and reporting mechanisms exist for unexpected OTPs or repeated requests?
+- [ ] Do phone/email swaps or adding authenticators demand strong verification?
+- [ ] Do fallbacks/recovery avoid lowering assurance targets for high-risk accounts?
+- [ ] Are codes excluded from URLs, logs, support chats, and analytics?
+- [ ] Are **login authentication codes** separated from **transaction/privilege approvals**?
+- [ ] Are sessions, tokens, and permissions protected post-authentication?
+- [ ] Are phishing-resistant options available for high-privilege roles or sensitive data?
+- [ ] Does UI warn against sharing codes, state exact actions, and enable safe reporting?
+- [ ] Were wrong, expired, used, concurrent, wrong-session, and delivery-failure cases tested?
+- [ ] Do accessible and secure recovery paths exist for users unable to use SMS/smartphones?
+- [ ] Have regulatory, industry standard, and user-scope requirements been evaluated?
 
-## 19. Bài tập tự đánh giá
+## 19. Self-Assessment Exercises
 
-**Bài 1 — Bản chất OTP.** Giải thích vì sao OTP độc lập có thể chặn người chỉ biết mật khẩu nhưng không tự ngăn được lừa nhập mã vào trang giả.
+**Exercise 1 — Nature of OTP.** Explain why an independent OTP stops someone holding only a password yet fails to stop tricking a user into typing the code on a fake page.
 
-**Bài 2 — Replay và relay.** Một mã được nộp lần đầu ở giây thứ 10 sau khi tạo, còn lần thứ hai ở giây thứ 15. Khi nào là chuyển tiếp thời gian thực và khi nào là phát lại? Verifier cần xử lý thế nào?
+**Exercise 2 — Replay vs. Relay.** A code is submitted first at 10 seconds after creation and second at 15 seconds. When is this real-time relay and when is it replay? How must the verifier respond?
 
-**Bài 3 — TOTP và SMS.** Chỉ ra rủi ro riêng của mỗi phương thức và rủi ro phishing chung khi cả hai đều yêu cầu người dùng nhập mã.
+**Exercise 3 — TOTP and SMS.** Identify method-specific risks for each alongside the shared phishing risk when both require typing a code.
 
-**Bài 4 — Email OTP.** Người dùng mở email trên cùng thiết bị/phiên bị attacker kiểm soát. Vì sao chưa thể khẳng định đây là yếu tố độc lập?
+**Exercise 4 — Email OTP.** A user opens email on the same device/session controlled by an attacker. Why can't this be affirmed as an independent factor?
 
-**Bài 5 — Phiên/challenge.** Một dịch vụ có OTP theo request. Đề xuất các điều kiện để mã của request A không được dùng cho request B, và giải thích vì sao vẫn cần chống phishing.
+**Exercise 5 — Session/Challenge.** A service uses per-request OTPs. Propose conditions keeping request A's code unusable for request B, and explain why phishing defense is still needed.
 
-**Bài 6 — Tự động điền.** Một trình duyệt chỉ gợi ý SMS OTP nếu tên miền khớp. Đây có phải bằng chứng phương thức OTP đạt chuẩn phishing-resistant không? Điều kiện nào còn thiếu?
+**Exercise 6 — Autofill.** A browser suggests SMS OTP only when the domain matches. Is that proof the OTP method meets phishing-resistant standards? What condition is missing?
 
-**Bài 7 — Transaction binding.** Thiết kế một yêu cầu xác nhận chuyển tiền nêu rõ loại giao dịch, người nhận và số tiền. Làm sao tránh phê duyệt nhầm một giao dịch khác?
+**Exercise 7 — Transaction Binding.** Design a transfer-confirmation prompt specifying transaction type, recipient, and amount. How do you prevent accidentally approving a different transaction?
 
-**Bài 8 — Chính sách tài khoản cao quyền.** Tài khoản quản trị dùng FIDO nhưng có nút “Dùng SMS thay thế” không hạn chế. Hãy đánh giá đường tấn công qua fallback và đề xuất kiểm soát.
+**Exercise 8 — High-Privilege Account Policy.** Admin accounts use FIDO yet have an unrestricted “Use SMS instead” button. Evaluate the fallback attack path and propose controls.
 
-**Bài 9 — Seed bị lộ.** Nếu bí mật TOTP gốc bị sao chép, việc chờ 30 giây có giải quyết được không? Cần thu hồi/thay đổi điều gì?
+**Exercise 9 — Exposed Seed.** If a root TOTP secret is copied, does waiting 30 seconds fix it? What must be revoked/changed?
 
-**Bài 10 — Incident response.** Một người nhập mã vào trang giả rồi ngay lập tức đóng trang. Đội bảo mật cần kiểm tra những phiên, token và thay đổi tài khoản nào trước khi tuyên bố an toàn?
+**Exercise 10 — Incident Response.** Someone enters a code on a fake site and immediately closes the tab. Which sessions, tokens, and account changes must security check before declaring the account safe?
 
-**Bài 11 — Kiểm thử.** Lập ma trận 6 trường hợp: mã đúng, mã sai, mã hết hạn, mã đã sử dụng, hai yêu cầu cùng mã và mã thuộc tài khoản khác. Nêu kết quả mong đợi.
+**Exercise 11 — Testing.** Build a 6-case matrix: valid code, wrong code, expired code, used code, two concurrent requests with same code, and another account's code. State expected outcomes.
 
-**Bài 12 — So sánh giao thức.** Nêu khác biệt nền tảng giữa TOTP nhập tay và WebAuthn theo hai trục: **bằng chứng mà verifier nhận** và **ràng buộc với origin/RP ID**.
+**Exercise 12 — Protocol Comparison.** Contrast manual TOTP and WebAuthn along two axes: **proof received by the verifier** and **origin/RP ID binding**.
 
-### Gợi ý kết luận đúng
+### Correct Conclusion Hints
 
-- **OTP dùng một lần** không đồng nghĩa **OTP chống phishing**.
-- **Chống replay** và **chống chuyển tiếp thời gian thực** là hai vấn đề khác nhau.
-- **TOTP từ ứng dụng** có thể an toàn hơn SMS trước một số đe dọa, nhưng **cả hai vẫn có thể bị lừa nhập**.
-- **Khóa riêng FIDO/WebAuthn** không được người dùng đọc như một mã chung để gõ vào trang giả.
-- **Một lần đăng nhập thành công** không bảo vệ tuyệt đối phiên và các hành động sau đăng nhập.
-- **Khôi phục và fallback** yếu có thể vô hiệu hóa lợi ích của phương thức xác thực mạnh.
+- **Single-use OTP** does not mean **phishing-resistant OTP**.
+- **Replay protection** and **real-time relay resistance** are two separate problems.
+- **App TOTP** can be safer than SMS against certain threats, yet **both can still be phished**.
+- **FIDO/WebAuthn private keys** are never read by users as a generic code to type into fake sites.
+- **One successful login** does not unconditionally protect post-login sessions and actions.
+- **Weak recovery and fallbacks** can negate strong authentication methods.
 
-## 20. Tổng kết
+## 20. Summary
 
-OTP do người dùng nhập **rất hữu ích để bổ sung một bước xác thực** khi mật khẩu bị lộ; mã hết hạn, giới hạn thử và chỉ chấp nhận một lần giúp giảm nhiều kiểu tấn công. Nhưng OTP vẫn là **một giá trị có thể sao chép**, và người dùng có thể bị lừa đưa mã hiện tại cho một bề mặt không đáng tin.
+User-entered OTPs are **very useful for adding an authentication step** when passwords leak; code expiration, attempt limits, and single-use acceptance curb many attacks. Yet an OTP remains **a copyable value**, and users can be deceived into handing the current code to an untrusted surface.
 
-Vì thế, cần tách bạch:
+Therefore, separate cleanly:
 
-- **Mã đúng:** verifier có thể kiểm tra OTP hợp lệ.
-- **Mã chưa dùng:** verifier có thể chặn việc phát lại.
-- **Đúng phiên hoặc hành động:** verifier có thể ràng buộc challenge phù hợp.
-- **Đúng website người dùng chủ định:** cần cơ chế chống phishing gắn với nguồn gốc dịch vụ, không thể suy ra từ một OTP nhập tay thông thường.
+- **Valid code:** verifier can verify a correct OTP.
+- **Unused code:** verifier can block replay.
+- **Right session or action:** verifier can bind challenges appropriately.
+- **Intended website:** requires phishing-resistant mechanisms tied to service origin, never inferred from ordinary manually entered OTPs.
 
-Khi cần mức bảo đảm cao, đặc biệt với **tài khoản quản trị và dữ liệu nhạy cảm**, nên ưu tiên **xác thực mật mã chống phishing** như FIDO2/WebAuthn/passkey được triển khai và quản lý đúng. Trong mọi trường hợp, cần bảo vệ **đăng ký yếu tố, quy trình khôi phục, phiên, quyền và hành động nhạy cảm**.
+When high assurance is required—especially for **admin accounts and sensitive data**—prioritize **phishing-resistant cryptographic authentication** such as properly deployed and governed FIDO2/WebAuthn/passkeys. In all cases, protect **factor enrollment, recovery workflows, sessions, privileges, and sensitive actions**.
 
-**Thông điệp chính:** *OTP làm cho mật khẩu bị lộ khó bị lạm dụng hơn, nhưng không tự bảo đảm người dùng đang nhập mã vào đúng nơi. Giới hạn ấy phải được nhìn nhận thẳng thắn khi thiết kế và đánh giá MFA.*
+**Key message:** *OTP makes leaked passwords harder to abuse, yet does not by itself prove the user is typing the code in the right place. That boundary must be confronted honestly when designing and evaluating MFA.*
 
-### Tài liệu định hướng
+### Guiding References
 
-- **RFC 4226 — HOTP: An HMAC-Based One-Time Password Algorithm.** Cơ chế OTP dựa trên bộ đếm.
-- **RFC 6238 — TOTP: Time-Based One-Time Password Algorithm.** OTP dựa trên thời gian.
-- **NIST Digital Identity Guidelines, SP 800-63B.** Authenticator, OTP, chống phát lại và phishing resistance.
-- **OWASP Multifactor Authentication Cheat Sheet.** Lựa chọn yếu tố, giới hạn, khôi phục và phòng vệ MFA.
-- **FIDO Alliance và W3C WebAuthn.** Xác thực mật mã khóa công khai, origin/RP ID và user verification.
+- **RFC 4226 — HOTP: An HMAC-Based One-Time Password Algorithm.** Counter-based OTP mechanism.
+- **RFC 6238 — TOTP: Time-Based One-Time Password Algorithm.** Time-based OTP.
+- **NIST Digital Identity Guidelines, SP 800-63B.** Authenticators, OTP, replay resistance, and phishing resistance.
+- **OWASP Multifactor Authentication Cheat Sheet.** Factor choice, limits, recovery, and MFA defenses.
+- **FIDO Alliance and W3C WebAuthn.** Public-key cryptography, origin/RP ID binding, and user verification.
 
-Khi triển khai thực tế, hãy đối chiếu **phiên bản hiện hành** của các chuẩn và chính sách ngành liên quan; bài học giải thích nguyên tắc bảo mật, không thay thế thẩm định một hệ thống cụ thể.
+In real deployments, check against **current versions** of relevant standards and industry policies; this lesson explains security principles and does not replace assessing a specific system.

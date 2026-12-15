@@ -1,20 +1,20 @@
-# Discovery và xác định issuer đáng tin cậy
+# Discovery and Establishing a Trusted Issuer
 
-OIDC Discovery cho phép ứng dụng lấy metadata của nhà cung cấp danh tính: nơi bắt đầu đăng nhập, nơi đổi code lấy token, nơi lấy public key và những khả năng giao thức được công bố. Nó giúp ứng dụng tránh ghi cứng từng endpoint riêng lẻ.
+OIDC Discovery allows an application to retrieve the metadata of an identity provider: where to start login, where to exchange a code for tokens, where to fetch public keys, and which protocol capabilities are advertised. It helps the application avoid hardcoding individual endpoints.
 
-Nhưng discovery không tự quyết định một nhà cung cấp có đáng tin hay không. **Ứng dụng phải có cơ sở tin cậy issuer trước khi dùng metadata của issuer đó.** Một máy chủ do kẻ tấn công vận hành cũng có thể có HTTPS hợp lệ, trả metadata đúng cấu trúc và ký token hoàn toàn hợp lệ bằng khóa của chính nó.
+However, discovery does not decide on its own whether a provider is trustworthy. **The application must have a trust basis for an issuer before using that issuer's metadata.** A server operated by an attacker can also have valid HTTPS, return well-formed metadata, and sign tokens that are completely valid under its own keys.
 
-Bài này xây dựng chuỗi tin cậy từ cấu hình issuer đến discovery, JWKS và token trong Keycloak, đồng thời giải thích ảnh hưởng của reverse proxy, nhiều realm và nhiều tenant.
+This lesson builds the trust chain from issuer configuration to discovery, JWKS, and tokens in Keycloak, and explains the impact of reverse proxies, multiple realms, and multiple tenants.
 
-## 1. Issuer là danh tính của bên phát hành
+## 1. An Issuer Is the Identity of the Issuing Party
 
-Issuer là định danh của bên phát hành token trong ngữ cảnh giao thức. Với một realm Keycloak, issuer thường có dạng:
+An issuer is the identifier of the token-issuing party in a protocol context. For a Keycloak realm, the issuer typically has the form:
 
 ```text
 https://identity.example.test/realms/workforce
 ```
 
-Nó khác với:
+It is different from:
 
 ```text
 https://identity.example.test
@@ -22,46 +22,46 @@ https://identity.example.test/realms/workforce/protocol/openid-connect/token
 https://identity.example.test/realms/master
 ```
 
-Dòng đầu là gốc hostname, dòng thứ hai là token endpoint, dòng thứ ba là realm khác. Không xem chúng là các cách viết thay thế cho cùng issuer.
+The first line is the hostname root, the second is the token endpoint, and the third is a different realm. Do not treat them as alternative representations of the same issuer.
 
-Một deployment có thể có context path hoặc cấu hình hostname khác. Không mặc định mọi Keycloak đều có hoặc đều không có tiền tố `/auth`; lấy issuer công khai đúng của deployment và đối chiếu với metadata/token thực tế.
+A deployment may have a different context path or hostname configuration. Do not assume every Keycloak deployment does or does not have an `/auth` prefix; obtain the deployment's true public issuer and compare it against actual metadata and tokens.
 
-### So khớp issuer cần chính xác
+### Issuer matching must be exact
 
-Issuer trong cấu hình tin cậy, field `issuer` của metadata và claim `iss` của token phải đáp ứng phép so khớp chính xác theo giao thức.
+The issuer in the trust configuration, the `issuer` field of the metadata, and the `iss` claim of the token must satisfy an exact protocol match.
 
-Không tự bỏ path, bỏ dấu gạch chéo cuối, chuyển sang một realm gần giống hoặc chỉ so sánh hostname để làm token được chấp nhận. Những cách chuẩn hóa tiện lợi có thể xóa ranh giới giữa các bên phát hành.
+Do not strip paths, drop trailing slashes, switch to a similar-looking realm, or compare only the hostname to get a token accepted. Convenient normalizations like these can erase the boundary between issuers.
 
-OIDC issuer là URL có những ràng buộc giao thức, trong triển khai thông thường dùng HTTPS và không mang query/fragment. Cần cấu hình dạng chuẩn đã được thống nhất thay vì sửa chuỗi ở runtime theo token nhận được.
+An OIDC issuer is a URL with protocol constraints; in typical deployments it uses HTTPS and carries no query or fragment. Configure the agreed canonical form rather than rewriting strings at runtime based on received tokens.
 
-## 2. Discovery endpoint của một realm
+## 2. The Discovery Endpoint of a Realm
 
-Với issuer ví dụ:
+For the example issuer:
 
 ```text
 https://identity.example.test/realms/workforce
 ```
 
-OIDC discovery endpoint tương ứng thường là:
+the corresponding OIDC discovery endpoint is typically:
 
 ```text
 https://identity.example.test/realms/workforce/.well-known/openid-configuration
 ```
 
-Ví dụ truy vấn để quan sát metadata:
+Example query to inspect the metadata:
 
 ```bash
 curl --fail --silent --show-error \
   'https://identity.example.test/realms/workforce/.well-known/openid-configuration'
 ```
 
-Đây là ví dụ với domain minh họa. Công cụ phải kiểm tra TLS bình thường; bỏ xác minh chứng thư không phải cách khắc phục cấu hình tin cậy.
+This is an example with an illustrative domain. Tooling must verify TLS normally; disabling certificate verification is not a fix for trust configuration.
 
-Đối với issuer có path, sử dụng quy tắc OIDC Discovery và thư viện phù hợp. Không lấy cách xây dựng URL của một chuẩn metadata OAuth khác rồi áp dụng tùy ý cho OpenID configuration.
+For an issuer with a path, follow OIDC Discovery rules and use an appropriate library. Do not take the URL construction rules of a different OAuth metadata standard and apply them arbitrarily to OpenID configuration.
 
-Discovery thường là metadata công khai. Không cần gửi mật khẩu người dùng, client secret hoặc admin token chỉ để đọc metadata công bố.
+Discovery is typically public metadata. Do not send user passwords, client secrets, or admin tokens just to read published metadata.
 
-### Một response minh họa
+### An illustrative response
 
 ```json
 {
@@ -77,214 +77,214 @@ Discovery thường là metadata công khai. Không cần gửi mật khẩu ng�
 }
 ```
 
-Response đã rút gọn để minh họa, không phải danh sách đầy đủ hoặc cam kết mọi realm đều chỉ hỗ trợ những giá trị này.
+This response is shortened for illustration; it is not an exhaustive list or a guarantee that every realm only supports these values.
 
-## 3. Đọc metadata theo đúng ý nghĩa
+## 3. Reading Metadata with the Right Meaning
 
-| Field | Mục đích |
+| Field | Purpose |
 |---|---|
-| `issuer` | Xác nhận định danh bên phát hành theo cấu hình mong đợi |
-| `authorization_endpoint` | Bắt đầu luồng cấp phép/đăng nhập phù hợp |
-| `token_endpoint` | Đổi code hoặc sử dụng grant được phép |
-| `userinfo_endpoint` | Lấy thông tin user theo token, scope và mapper |
-| `jwks_uri` | Nguồn public key được công bố để xác minh dữ liệu ký phù hợp |
-| `response_types_supported` | Khả năng response type của server |
-| `grant_types_supported` | Khả năng grant được công bố |
-| `code_challenge_methods_supported` | Khả năng PKCE được công bố |
-| `token_endpoint_auth_methods_supported` khi có | Những phương thức xác thực client server công bố |
-| Endpoint logout/revocation/introspection khi có | Chức năng bổ sung theo metadata và giao thức tương ứng |
+| `issuer` | Confirms the issuing party identity against expected configuration |
+| `authorization_endpoint` | Starts the appropriate authorization/login flow |
+| `token_endpoint` | Exchanges a code or uses an allowed grant |
+| `userinfo_endpoint` | Retrieves user information according to token, scope, and mappers |
+| `jwks_uri` | Published public key source for verifying appropriately signed data |
+| `response_types_supported` | Server response type capabilities |
+| `grant_types_supported` | Advertised grant capabilities |
+| `code_challenge_methods_supported` | Advertised PKCE capabilities |
+| `token_endpoint_auth_methods_supported` when present | Client authentication methods advertised by the server |
+| Logout/revocation/introspection endpoints when present | Additional functions per metadata and corresponding protocol |
 
-Các trường khả năng của server không tự cấp quyền cho một client cụ thể. Server công bố client credentials không có nghĩa mọi public client được dùng grant đó. Một thuật toán được công bố cũng không có nghĩa consumer nên chấp nhận mọi thuật toán server có khả năng xử lý.
+Server capability fields do not on their own grant permission to a specific client. The server advertising client credentials does not mean every public client is allowed to use that grant. An advertised algorithm also does not mean a consumer should accept every algorithm the server is capable of handling.
 
-Trường thuật toán ID token mô tả phạm vi của loại token đó. Không mặc định nó là toàn bộ hợp đồng xác minh mọi access token hoặc token tùy biến trong hệ thống.
+The ID token algorithm field describes the scope of that token type. Do not assume it is the complete verification contract for every access token or custom token in the system.
 
-Metadata cần được dùng cùng cấu hình client, Client Policies và hồ sơ bảo mật của tổ chức.
+Metadata must be used alongside client configuration, Client Policies, and the organization's security profile.
 
-## 4. Chuỗi tin cậy phải bắt đầu ngoài token chưa xác minh
+## 4. The Trust Chain Must Start Outside Unverified Tokens
 
-Một chuỗi tin cậy phù hợp:
+A proper trust chain:
 
 ```mermaid
 flowchart LR
-    R[Cấu hình hoặc registry issuer đã được quản trị] --> I[Chọn expected issuer]
-    I --> D[Lấy discovery qua kênh tin cậy]
-    D --> M[Kiểm tra metadata issuer và endpoint]
-    M --> J[Lấy JWKS từ nguồn đã xác nhận]
-    J --> S[Xác minh chữ ký và thuật toán]
-    S --> C[Kiểm tra iss, aud, thời hạn và điều kiện giao thức]
-    C --> A[Áp dụng quyền và phạm vi dữ liệu]
+    R[Governed issuer configuration or registry] --> I[Select expected issuer]
+    I --> D[Fetch discovery over trusted channel]
+    D --> M[Verify metadata issuer and endpoints]
+    M --> J[Fetch JWKS from confirmed source]
+    J --> S[Verify signature and algorithm]
+    S --> C[Check iss, aud, expiration, and protocol conditions]
+    C --> A[Enforce permissions and data scope]
 ```
 
-Điểm bắt đầu không phải là “đọc `iss` từ một JWT bất kỳ rồi tải URL đó”. Payload chưa xác minh là dữ liệu do bên gửi cung cấp, chưa phải chỉ dẫn đáng tin cho server thực hiện request mạng.
+The starting point is not "read `iss` from an arbitrary JWT and download that URL." An unverified payload is sender-supplied data, not a trusted instruction for the server to make network requests.
 
-### Một thiết kế nguy hiểm
+### A dangerous design
 
 ```text
-nhận JWT từ request
-đọc iss mà chưa xác minh
-fetch iss + đường discovery
-lấy khóa từ metadata đó
-nếu chữ ký đúng thì chấp nhận
+receive JWT from request
+read iss without verification
+fetch iss + discovery path
+take keys from that metadata
+if signature is valid then accept
 ```
 
-Kẻ tấn công có thể tự phát hành token với issuer của họ. Chữ ký sẽ xác minh thành công bằng khóa mà họ công bố, nhưng ứng dụng chưa từng có lý do tin danh tính đó.
+An attacker can self-issue a token with their own issuer. The signature will verify successfully using the key they publish, yet the application never had any reason to trust that identity.
 
-Cách làm này còn có thể tạo SSRF khi server bị hướng tới địa chỉ nội bộ hoặc đích mạng không được phép.
+This approach can also create SSRF when the server is directed toward internal addresses or disallowed network destinations.
 
-### Cách chọn issuer có kiểm soát
+### Controlled issuer selection
 
-Với nhiều issuer, có thể đọc một giá trị chưa xác minh để tìm trong registry đã được quản trị, nhưng chỉ chấp nhận nếu nó khớp chính xác một mục được phép. Không fetch URL tùy ý từ token.
+With multiple issuers, an unverified value may be read to look up a governed registry, but only accepted if it matches an allowed entry exactly. Do not fetch arbitrary URLs from a token.
 
 ```text
-issuer_hint = đọc để phân loại, chưa tin
+issuer_hint = read for classification, not trusted yet
 entry = trusted_registry.lookup_exact(issuer_hint)
-if entry không tồn tại:
+if entry does not exist:
     reject
 
-xác minh token bằng chính sách và nguồn khóa của entry
-kiểm tra iss đã được xác minh vẫn khớp expected issuer
+verify token using the entry's policy and key source
+check that verified iss still matches expected issuer
 ```
 
-Việc đọc để phân loại khác với việc tin claim. Quyết định cuối chỉ được đưa ra sau xác minh đầy đủ.
+Reading to classify is different from trusting a claim. The final decision is only made after full verification.
 
-## 5. HTTPS là cần thiết nhưng không đủ để quyết định tin cậy
+## 5. HTTPS Is Necessary but Not Sufficient to Establish Trust
 
-TLS giúp xác minh máy chủ theo chứng thư và bảo vệ đường truyền theo cấu hình tin cậy. Nó không chứng minh domain đó được tổ chức cho phép làm nhà cung cấp danh tính của ứng dụng.
+TLS verifies the server by certificate and protects transport according to trust configuration. It does not prove that the domain is authorized by the organization to act as the application's identity provider.
 
-Ví dụ `https://login.attacker.example` có thể có chứng thư hợp lệ. Điều đó không làm token của nó trở thành hợp lệ cho `billing-api`.
+For example, `https://login.attacker.example` can have a valid certificate. That does not make its tokens valid for `billing-api`.
 
-Cần đồng thời có:
+You need all of the following at the same time:
 
-- Issuer được phê duyệt trong cấu hình/registry.
-- TLS được xác minh bình thường.
-- Metadata có `issuer` khớp mong đợi.
-- Endpoint và nguồn khóa phù hợp chính sách.
-- Token có chữ ký và claim đáp ứng hợp đồng.
+- An approved issuer in configuration/registry.
+- Normally verified TLS.
+- Metadata whose `issuer` matches expectations.
+- Policy-compliant endpoints and key sources.
+- A token whose signature and claims satisfy the contract.
 
-Nếu có bước onboard một issuer mới, đó là thao tác quản trị tin cậy: xác nhận chủ sở hữu, tenant, client, audience, nguồn khóa và yêu cầu vận hành. Không coi một form nhập URL discovery là đủ để mở quyền truy cập dữ liệu.
+If there is a step to onboard a new issuer, that is a trust governance operation: confirming the owner, tenant, client, audience, key source, and operational requirements. Do not treat a form that takes a discovery URL as sufficient to open up data access.
 
-## 6. Kiểm tra endpoint trong metadata
+## 6. Checking Endpoints in Metadata
 
-Sau khi tin issuer, vẫn phải xử lý metadata đúng và bảo vệ việc sử dụng các URL trong đó.
+Even after trusting an issuer, metadata must still be handled properly and the use of URLs within it must be protected.
 
-Cần kiểm tra:
+Check:
 
 ```text
-issuer trả về có khớp chính xác không?
-URL endpoint có hợp lệ và dùng scheme được phép không?
-đích mạng có nằm trong thiết kế triển khai không?
-redirect khi tải metadata/JWKS được xử lý thế nào?
-response có đúng cấu trúc và đủ field bắt buộc không?
+does the returned issuer match exactly?
+are endpoint URLs valid and using allowed schemes?
+are network destinations within the deployment design?
+how are redirects handled when fetching metadata/JWKS?
+is the response well-formed with required fields present?
 ```
 
-Không bắt buộc mọi endpoint phải cùng một hostname trong mọi kiến trúc. Một deployment có thể dùng đường backchannel hoặc endpoint được thiết kế khác. Nhưng những khác biệt đó phải được cấu hình và quản trị rõ ràng, không được chấp nhận tùy ý từ đầu vào chưa tin cậy.
+Not all endpoints have to share the same hostname in every architecture. A deployment may use backchannel paths or differently designed endpoints. However, those differences must be explicitly configured and governed, not accepted arbitrarily from untrusted input.
 
-Nếu cho phép endpoint nội bộ, đó phải là đích được phép theo chính sách mạng. Nếu không cho phép, cần kiểm soát các request tải metadata/JWKS để tránh đi vào vùng mạng ngoài phạm vi.
+If internal endpoints are allowed, they must be permitted destinations under network policy. If not allowed, requests that fetch metadata/JWKS must be controlled to avoid reaching out-of-scope network zones.
 
-Không tin một `jku`, `x5u` hoặc URL khóa tùy ý trong header JWT chỉ vì token đề nghị dùng nó. Nguồn khóa cần gắn với issuer đã được xác nhận và cơ chế thư viện được cấu hình an toàn.
+Do not trust a `jku`, `x5u`, or arbitrary key URL in a JWT header just because the token suggests using it. The key source must be bound to the confirmed issuer and securely configured library mechanisms.
 
-## 7. JWKS: tin nguồn khóa, không chỉ tin `kid`
+## 7. JWKS: Trust the Key Source, Not Just `kid`
 
-JWKS là tập public key ở dạng JSON theo hợp đồng tương ứng. Trong Keycloak, discovery thường trỏ `jwks_uri` tới endpoint certs của realm.
+A JWKS is a set of public keys in JSON format per the corresponding contract. In Keycloak, discovery typically points `jwks_uri` to the realm's certs endpoint.
 
-Một JWT có thể mang `kid` để giúp chọn khóa. `kid` chỉ là định danh khóa trong một ngữ cảnh, không phải bằng chứng khóa đáng tin và không phải định danh duy nhất toàn hệ thống.
+A JWT may carry a `kid` to help select a key. `kid` is only a key identifier within a context—not proof that a key is trustworthy and not a system-wide unique identifier.
 
-Cần:
+You must:
 
-- Lấy khóa từ JWKS của issuer được tin cậy.
-- Chọn đúng loại khóa và mục đích sử dụng theo hồ sơ.
-- Kiểm tra thuật toán được phép ở cả cấu hình và dữ liệu.
-- Gắn cache khóa với issuer/nguồn JWKS phù hợp, không chỉ với `kid`.
-- Không chấp nhận thuật toán ngoài chính sách hoặc bỏ chữ ký khi không tìm được khóa.
+- Fetch keys from the JWKS of a trusted issuer.
+- Select the right key type and usage per the profile.
+- Enforce allowed algorithms in both configuration and data.
+- Scope key caches to the appropriate issuer/JWKS source, not solely to `kid`.
+- Never accept out-of-policy algorithms or skip signatures when a key is not found.
 
-Hai issuer có thể có cùng một `kid`. Nếu cache chỉ dùng `kid` làm khóa toàn cục, consumer có thể lấy nhầm public key hoặc xử lý sai ranh giới tin cậy.
+Two issuers can have the same `kid`. If the cache uses only `kid` as a global key, a consumer may retrieve the wrong public key or mishandle trust boundaries.
 
-Không dùng public key RSA như một shared secret HMAC vì JWT tự chọn thuật toán khác. Thư viện cần được cấu hình theo loại khóa và thuật toán được phép.
+Do not use an RSA public key as an HMAC shared secret simply because a JWT chooses a different algorithm. The library must be configured for the allowed key types and algorithms.
 
-### JWKS không được chứa private key để consumer sử dụng
+### JWKS must not contain private keys for consumers
 
-Bên xác minh cần public key, không cần private key ký của Keycloak. Nếu một hệ thống yêu cầu tải private key realm về từng API để kiểm JWT, đó là mô hình cần xem lại.
+Verifiers need public keys, not Keycloak's signing private keys. If a system requires downloading a realm private key to every API to check JWTs, that is a model that needs to be revisited.
 
-Private key của client dùng cho private_key_jwt cũng là một đối tượng khác với private key realm dùng ký token phát hành.
+A client's private key used for `private_key_jwt` is also a different object from the realm private key used to sign issued tokens.
 
-## 8. Xác minh token sau discovery
+## 8. Token Verification After Discovery
 
-Discovery cung cấp thông tin để cấu hình việc xác minh; nó không tự thực hiện xác minh mọi token.
+Discovery provides information to configure verification; it does not perform verification of every token itself.
 
-### Với ID token
+### For ID tokens
 
-Client phải kiểm tra các yêu cầu OIDC tương ứng, bao gồm chữ ký theo phương thức/luồng, issuer, audience của client, thời hạn, nonce khi được dùng và điều kiện authorized party khi áp dụng.
+The client must check the relevant OIDC requirements, including signature per method/flow, issuer, client audience, expiration, nonce when used, and authorized party conditions where applicable.
 
-Không chỉ kiểm `sub` tồn tại hoặc token giải mã được. Một ID token từ issuer tin cậy nhưng cấp cho client khác không tự là kết quả đăng nhập hợp lệ cho ứng dụng hiện tại.
+Do not merely check that `sub` exists or that the token can be decoded. An ID token from a trusted issuer that was issued for a different client is not on its own a valid login result for the current application.
 
-### Với access token tại API
+### For access tokens at an API
 
-API kiểm tra theo hợp đồng access token:
+The API checks according to the access token contract:
 
 ```text
-issuer được phép
-chữ ký và thuật toán đúng nếu token là JWT được xác minh cục bộ
-audience dành cho API
-thời hạn và những điều kiện hồ sơ liên quan
-role/scope đúng namespace
-phạm vi tenant và tài nguyên
+allowed issuer
+valid signature and algorithm if the token is a locally verified JWT
+audience intended for the API
+expiration and relevant profile conditions
+correctly namespaced roles/scopes
+tenant and resource scope
 ```
 
-Không dùng riêng `azp` thay cho audience. Client đã yêu cầu token và API được phép nhận token là hai khái niệm khác nhau.
+Do not use `azp` alone in place of audience. The client that requested the token and the API permitted to receive the token are two different concepts.
 
-Không dùng ID token thay access token chỉ vì cả hai có `iss` giống nhau. Nếu hệ thống dùng token opaque hoặc một cơ chế introspection, phải theo đúng hợp đồng đó thay vì cố giải mã như JWT.
+Do not use an ID token in place of an access token just because both have the same `iss`. If the system uses opaque tokens or an introspection mechanism, follow that contract rather than trying to decode them as JWTs.
 
-### Danh tính cần gắn với issuer
+### Identity must be bound to the issuer
 
-Một subject nên được hiểu trong ngữ cảnh issuer:
+A subject should be understood within the context of its issuer:
 
 ```text
 (issuer, subject)
 ```
 
-Hai realm có cùng chuỗi `sub` không có nghĩa đó là cùng một người. Tự gộp tài khoản theo email hoặc tên hiển thị có thể nối nhầm danh tính giữa các nguồn.
+Two realms having the same `sub` string does not mean it is the same person. Automatically merging accounts by email or display name can mislink identities across sources.
 
-## 9. Keycloak sau reverse proxy
+## 9. Keycloak Behind a Reverse Proxy
 
-Sai cấu hình hostname/proxy thường gây metadata trả endpoint hoặc issuer không giống URL mà ứng dụng sử dụng.
+Hostname/proxy misconfiguration often causes metadata to return endpoints or an issuer that does not match the URL the application uses.
 
-Ví dụ ứng dụng mong:
+For example, the application expects:
 
 ```text
 https://identity.example.test/realms/workforce
 ```
 
-nhưng metadata hoặc token lại liên quan tới:
+but metadata or tokens instead refer to:
 
 ```text
 http://keycloak-node:8080/realms/workforce
 ```
 
-Không chữa bằng cách bỏ kiểm issuer hoặc chấp nhận mọi chuỗi có đuôi `/realms/workforce`.
+Do not fix this by disabling issuer checks or accepting any string ending with `/realms/workforce`.
 
-Cần kiểm tra:
+Check:
 
-- URL công khai mà người dùng/client được thiết kế sử dụng.
-- Cấu hình hostname và context path của Keycloak.
-- Scheme/host/port được reverse proxy chuyển tiếp.
-- Những proxy header nào được tin và chỉ được tin từ đâu.
-- TLS termination và đường backchannel nếu có.
+- The public URL users/clients are designed to use.
+- Keycloak hostname and context path configuration.
+- Scheme/host/port forwarded by the reverse proxy.
+- Which proxy headers are trusted and from where they are trusted.
+- TLS termination and backchannel paths, if any.
 
-Không để request ngoài tùy ý ảnh hưởng hostname thông qua header mà backend tin mù quáng. URL phát hành metadata và token phải có nền tảng cấu hình tin cậy.
+Do not let arbitrary external requests influence the hostname via headers that the backend blindly trusts. URLs emitted in metadata and tokens must have a trusted configuration foundation.
 
-### Issuer công khai và kết nối nội bộ
+### Public issuer and internal connectivity
 
-Backend có thể cần kết nối một endpoint nội bộ vì yêu cầu mạng. Điều này không tự làm issuer của token đổi thành hostname nội bộ.
+A backend may need to connect to an internal endpoint due to network requirements. This does not automatically change the token's issuer to the internal hostname.
 
-Nếu kiến trúc hỗ trợ endpoint backchannel riêng, cấu hình theo cơ chế được hỗ trợ và vẫn giữ xác minh issuer đúng. Đừng sửa claim `iss` hoặc tạo danh sách chấp nhận rộng chỉ để né vấn đề định tuyến.
+If the architecture supports separate backchannel endpoints, configure them via supported mechanisms while keeping issuer verification intact. Do not rewrite the `iss` claim or create an overly broad allowlist just to work around routing issues.
 
-## 10. Nhiều realm, nhiều tenant và liên kết IdP
+## 10. Multiple Realms, Multiple Tenants, and IdP Brokering
 
-### Nhiều realm
+### Multiple realms
 
-Mỗi realm có issuer riêng trong mô hình thông thường. Tin realm `workforce` không có nghĩa tự động tin `master`, `tenant-a` hay realm vừa được tạo trên cùng Keycloak.
+Each realm has its own issuer in the standard model. Trusting the `workforce` realm does not mean automatically trusting `master`, `tenant-a`, or a newly created realm on the same Keycloak instance.
 
-Registry có thể có dạng đặc tả nội bộ:
+A registry might take an internal specification form such as:
 
 ```yaml
 trusted_identity_sources:
@@ -300,118 +300,118 @@ trusted_identity_sources:
       - billing-api
 ```
 
-Đây là cấu hình minh họa của ứng dụng, không phải schema bắt buộc của Keycloak. Mỗi entry cần được onboard và quản trị rõ ràng.
+This is an illustrative application configuration, not a required Keycloak schema. Each entry must be explicitly onboarded and governed.
 
-### Một realm phục vụ nhiều tenant
+### One realm serving multiple tenants
 
-Tin issuer của realm không tự cho mọi user trong realm truy cập mọi tenant. API vẫn cần kiểm tra membership/phạm vi dữ liệu và tài nguyên.
+Trusting the realm's issuer does not automatically grant every user in the realm access to every tenant. The API still needs to check membership and data/resource scope.
 
-Discovery không trả một quyết định rằng user được phép vào tenant nào. Thông tin tenant phải đến từ nguồn được thiết kế và xác minh riêng.
+Discovery does not return a decision about which tenant a user is allowed to enter. Tenant information must come from a separately designed and verified source.
 
-### Keycloak liên kết nhà cung cấp danh tính bên ngoài
+### Keycloak brokering external identity providers
 
-Nếu Keycloak làm broker đến một IdP khác, token mà ứng dụng nhận từ Keycloak thường được phát hành theo issuer của realm Keycloak trong luồng đó. Issuer của upstream IdP là một ngữ cảnh tin cậy khác do Keycloak quản lý.
+If Keycloak acts as a broker to another IdP, the tokens the application receives from Keycloak are typically issued under the Keycloak realm's issuer in that flow. The upstream IdP's issuer is a separate trust context managed by Keycloak.
 
-Không thay expected issuer của ứng dụng bằng alias IdP hoặc giá trị gợi ý đăng nhập. Một tham số chọn nhà cung cấp không tự trở thành bằng chứng về nguồn phát hành token đã được xác minh.
+Do not replace the application's expected issuer with the IdP alias or a login hint value. A provider selection parameter does not on its own become proof of the verified token-issuing source.
 
-## 11. Gắn issuer với giao dịch đăng nhập
+## 11. Binding the Issuer to the Login Transaction
 
-Ứng dụng hỗ trợ nhiều issuer cần giữ sự liên kết giữa giao dịch đăng nhập và issuer được chọn lúc bắt đầu.
+Applications supporting multiple issuers need to maintain the link between the login transaction and the issuer chosen at the start.
 
-Một transaction có thể lưu:
+A transaction may store:
 
 ```text
 expected issuer
 client ID
 redirect URI
 state
-nonce nếu luồng dùng
-PKCE verifier nếu luồng dùng
-thời hạn của transaction
+nonce if the flow uses it
+PKCE verifier if the flow uses it
+transaction expiration
 ```
 
-Khi callback trở lại, ứng dụng kiểm tra giao dịch và tiếp tục dùng issuer/endpoint thuộc ngữ cảnh đã lưu. Không để một tham số chưa xác minh trong callback tự đổi token endpoint sang nhà cung cấp khác.
+When the callback returns, the application checks the transaction and continues using the issuer/endpoints belonging to the stored context. Do not let an unverified parameter in the callback switch the token endpoint to another provider.
 
-Điều này giúp tránh nhầm lẫn giữa nhiều nhà cung cấp và các dạng tấn công trộn ngữ cảnh. Nếu thư viện/hồ sơ hỗ trợ thông tin issuer trong authorization response, phải kiểm tra nó theo giao thức và expected issuer, không dùng nó để tự mở rộng registry.
+This helps avoid confusion across multiple providers and context-mixing attacks. If the library/profile supports issuer information in the authorization response, verify it against the protocol and expected issuer; do not use it to dynamically expand the registry.
 
-State, nonce và PKCE có vai trò khác nhau. Discovery không thay thế chúng; chúng cũng không thay việc xác minh chữ ký, issuer và audience cuối cùng.
+State, nonce, and PKCE have distinct roles. Discovery does not replace them; nor do they replace final signature, issuer, and audience verification.
 
-## 12. Cache metadata và rotation khóa
+## 12. Metadata Caching and Key Rotation
 
-Không cần tải discovery và JWKS lại cho mọi request. Cache giúp giảm độ trễ và phụ thuộc vào hệ thống danh tính, nhưng phải có chính sách cập nhật và xử lý lỗi rõ ràng.
+You do not need to re-fetch discovery and JWKS on every request. Caching reduces latency and dependency on the identity system, but there must be a clear refresh and error-handling policy.
 
-### Nguyên tắc cache
+### Caching principles
 
-- Gắn metadata và key set với issuer đúng.
-- Có thời hạn, cơ chế làm mới và giám sát phù hợp.
-- Xử lý thay đổi metadata theo chính sách, không âm thầm chấp nhận một issuer khác.
-- Khi gặp unknown `kid`, có thể cần làm mới JWKS có kiểm soát.
-- Giới hạn tần suất làm mới để header tùy ý không gây bão request đến Keycloak.
+- Bind metadata and key sets to the right issuer.
+- Have appropriate lifetimes, refresh mechanisms, and monitoring.
+- Handle metadata changes per policy rather than silently accepting a different issuer.
+- When encountering an unknown `kid`, a controlled JWKS refresh may be needed.
+- Rate-limit refreshes so arbitrary headers cannot trigger a request storm against Keycloak.
 
-Không bỏ xác minh nếu tải khóa thất bại. Không coi việc không tìm được `kid` là lý do thử một khóa ngoài nguồn tin cậy.
+Do not skip verification if key loading fails. Do not treat an unfound `kid` as a reason to try a key outside the trusted source.
 
-### Rotation bình thường
+### Normal rotation
 
-Một quá trình rotation cần tính đến token đã phát hành còn hạn, khoảng chuyển tiếp khóa và cache của consumer. Việc loại public key cũ quá sớm có thể khiến token hợp lệ đang lưu hành không được xác minh.
+A rotation process must account for already-issued tokens still within their validity period, key transition windows, and consumer caches. Removing an old public key too early can prevent valid tokens in circulation from being verified.
 
-Ở phía consumer, không pin một khóa duy nhất rồi bỏ qua vòng đời JWKS nếu hồ sơ yêu cầu hỗ trợ rotation. Ngược lại, không giữ khóa cũ vô hạn khi chính sách yêu cầu ngừng chấp nhận.
+On the consumer side, do not pin a single key and ignore the JWKS lifecycle if the profile requires rotation support. Conversely, do not retain old keys indefinitely when policy requires retiring them.
 
-### Khi discovery/JWKS tạm không sẵn sàng
+### When discovery/JWKS is temporarily unavailable
 
-Hệ thống có thể tiếp tục dùng metadata/khóa đã tin cậy trong giới hạn cache và chính sách của mình. Điều đó phải được thiết kế, quan sát và có thời hạn, không là cơ chế tin vô hạn.
+The system can continue using already-trusted metadata/keys within its cache limits and policy. That must be designed, observable, and time-bounded—not an indefinite trust mechanism.
 
-Nếu không có khóa tin cậy để xác minh token mới hoặc điều kiện không đáp ứng, phải xử lý thất bại phù hợp. Không chuyển sang chỉ đọc payload hoặc chấp nhận unsigned token để giữ dịch vụ hoạt động.
+If no trusted key is available to verify a new token or conditions are not met, fail appropriately. Do not fall back to only reading the payload or accepting unsigned tokens to keep the service running.
 
-## 13. Chẩn đoán lỗi thường gặp
+## 13. Diagnosing Common Errors
 
-| Triệu chứng | Hướng kiểm tra |
+| Symptom | Investigation direction |
 |---|---|
-| Discovery trả 404 | Sai realm, context path, hostname hoặc đường well-known |
-| Field `issuer` không khớp cấu hình | Expected issuer, hostname/proxy và cấu hình deployment |
-| Trình duyệt truy cập được nhưng backend không tải được | DNS, TLS trust, proxy mạng và đường endpoint |
-| Chữ ký đúng nhưng bị từ chối issuer | Sai realm/URL hoặc token thuộc nguồn khác; không tắt kiểm tra |
-| Token từ cùng realm nhưng API từ chối audience | Hợp đồng audience/mapper và token dùng đúng mục đích chưa |
-| Unknown `kid` sau rotation | JWKS/cache và phạm vi issuer của cache |
-| Có lúc xác minh được, có lúc không | Token/khóa/cache/node khác nhau; cần đối chiếu có dữ liệu |
-| Metadata có endpoint HTTP/nội bộ ngoài dự kiến | Hostname, proxy headers và backchannel configuration |
-| Token của issuer lạ có chữ ký xác minh được bằng khóa của nó | Bootstrap tin cậy đang sai; không phải bằng chứng issuer được phép |
+| Discovery returns 404 | Wrong realm, context path, hostname, or well-known path |
+| `issuer` field does not match configuration | Expected issuer, hostname/proxy, and deployment configuration |
+| Browser can reach it but backend cannot fetch it | DNS, TLS trust, network proxy, and endpoint path |
+| Valid signature but rejected by issuer check | Wrong realm/URL or token from another source; do not disable check |
+| Token from same realm but API rejects audience | Audience/mapper contract and whether token is used for the right purpose |
+| Unknown `kid` after rotation | JWKS/cache and issuer scoping of the cache |
+| Sometimes verifies, sometimes fails | Differing tokens/keys/caches/nodes; correlate with data |
+| Metadata has unexpected HTTP/internal endpoints | Hostname, proxy headers, and backchannel configuration |
+| Token from unknown issuer verifies with its own key | Trust bootstrap is wrong; not proof the issuer is allowed |
 
-Không thêm một issuer mới chỉ để thông báo lỗi biến mất. Trước hết xác định token đó có thuộc nguồn mà ứng dụng thực sự được phép tin hay không.
+Do not add a new issuer just to make an error message disappear. First determine whether that token belongs to a source the application is actually permitted to trust.
 
-Khi ghi log, dùng issuer, realm, `kid`, mã lỗi và tham chiếu request ở mức cần thiết. Không ghi token, authorization code, client assertion hoặc secret đầy đủ vào log chẩn đoán.
+When logging, include issuer, realm, `kid`, error code, and request reference at the necessary level. Do not write full tokens, authorization codes, client assertions, or secrets into diagnostic logs.
 
-## 14. Quy trình đưa một issuer vào sử dụng
+## 14. Process for Onboarding an Issuer
 
-1. Xác nhận chủ sở hữu và mục đích của realm/issuer.
-2. Cấu hình expected issuer từ nguồn quản trị tin cậy.
-3. Tải discovery bằng TLS được xác minh.
-4. Kiểm tra field `issuer`, những endpoint cần dùng và chính sách đích mạng.
-5. Cấu hình phương thức client, thuật toán và nguồn khóa phù hợp hồ sơ.
-6. Thực hiện một luồng đăng nhập/token request thật.
-7. Xác minh token với issuer, audience, thời hạn và điều kiện giao thức.
-8. Kiểm tra một token từ realm khác, audience khác và issuer không nằm trong registry đều bị từ chối đúng phạm vi.
-9. Kiểm tra làm mới JWKS/rotation và hành vi khi nguồn metadata gặp lỗi.
-10. Ghi nhận chủ sở hữu, cấu hình, yêu cầu vận hành và kế hoạch thay đổi.
+1. Confirm the owner and purpose of the realm/issuer.
+2. Configure the expected issuer from a trusted governance source.
+3. Fetch discovery using verified TLS.
+4. Check the `issuer` field, required endpoints, and network destination policy.
+5. Configure client method, algorithms, and key source matching the profile.
+6. Run a real login/token request flow.
+7. Verify the token for issuer, audience, expiration, and protocol conditions.
+8. Verify that a token from a different realm, different audience, and an issuer outside the registry are all rejected within proper bounds.
+9. Test JWKS refresh/rotation and behavior when the metadata source fails.
+10. Document the owner, configuration, operational requirements, and change plan.
 
-Discovery thành công chỉ là bước kết nối và đọc metadata. Bằng chứng hoàn tất cần bao gồm xác minh token và hành vi từ chối những nguồn ngoài ranh giới được phép.
+Successful discovery is only the connectivity and metadata-reading step. Evidence of completion must include token verification and rejection behavior for sources outside allowed boundaries.
 
-## 15. Ma trận kiểm chứng ranh giới tin cậy
+## 15. Trust Boundary Verification Matrix
 
-| Tình huống | Kết quả cần xác nhận |
+| Scenario | Outcome to confirm |
 |---|---|
-| Issuer đã duyệt, metadata khớp, token đúng audience | Luồng hợp lệ hoạt động |
-| Metadata trả issuer khác dù cùng hostname | Không âm thầm đổi expected issuer |
-| Token của realm khác trên cùng Keycloak | Không được tin nếu chưa được phép riêng |
-| Token có issuer ngoài registry | Bị từ chối trước khi tải URL tùy ý |
-| JWT tự đưa URL khóa không được đăng ký | Không được dùng như nguồn khóa tin cậy |
-| Hai issuer có cùng `kid` | Cache và lựa chọn khóa không bị trộn |
-| Chữ ký đúng nhưng sai audience | Bị bên nhận từ chối |
-| Token hết hạn hoặc không đúng mục đích | Không được chấp nhận chỉ vì issuer đúng |
-| Proxy tạo URL công khai sai | Phát hiện và sửa cấu hình, không bỏ xác minh |
-| JWKS rotation | Khóa mới được nhận theo chính sách; khóa cũ có vòng đời rõ |
-| Unknown `kid` liên tục | Làm mới có giới hạn, không gây bão tải hoặc bỏ xác minh |
-| Metadata/JWKS lỗi tạm thời | Hành vi cache và thất bại đúng chính sách |
-| Callback nhiều issuer | Transaction vẫn gắn với expected issuer ban đầu |
-| Nhiều tenant cùng issuer | API tiếp tục kiểm tra phạm vi tenant của tài nguyên |
+| Approved issuer, matching metadata, token with right audience | Valid flow works |
+| Metadata returns a different issuer despite same hostname | Expected issuer is not silently changed |
+| Token from another realm on the same Keycloak | Not trusted unless separately permitted |
+| Token with issuer outside registry | Rejected before fetching arbitrary URLs |
+| JWT brings its own unregistered key URL | Not used as a trusted key source |
+| Two issuers share the same `kid` | Cache and key selection are not mixed |
+| Valid signature but wrong audience | Rejected by the recipient |
+| Expired token or wrong purpose | Not accepted solely because issuer is right |
+| Proxy produces wrong public URL | Detected and fixed in configuration, verification not disabled |
+| JWKS rotation | New keys accepted per policy; old keys have clear lifecycle |
+| Repeated unknown `kid` | Rate-limited refresh, no load storm or skipped verification |
+| Temporary metadata/JWKS outage | Cache and failure behavior comply with policy |
+| Multi-issuer callback | Transaction remains bound to original expected issuer |
+| Multiple tenants in same issuer | API continues checking resource tenant scope |
 
-Một hệ thống tin cậy không chỉ biết tìm endpoint của Keycloak. Nó biết issuer nào được phép đại diện cho danh tính nào, lấy khóa từ đâu và từ chối mọi sự thay đổi ranh giới chưa được quản trị. Discovery phục vụ chuỗi tin cậy đó, chứ không phải tự tạo ra nó.
+A trustworthy system does not merely know how to find Keycloak endpoints. It knows which issuer is allowed to represent which identities, where to obtain keys, and rejects any ungoverned boundary changes. Discovery serves that trust chain; it does not create it.

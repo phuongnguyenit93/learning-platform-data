@@ -1,116 +1,116 @@
-# Delegate identity: định danh bên được ủy quyền trong hệ thống phân quyền
+# Delegate Identity: Identifying the Delegated Party in an Authorization System
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Trong một hệ thống đào tạo, giảng viên An phụ trách khóa học `course-42` nhưng có thể cần trợ giảng Bình thay mình **rà soát bài nộp** trong một tuần. Bình không cần và không nên đăng nhập bằng tài khoản của An. Thay vào đó, hệ thống ghi nhận **Bình là người thực hiện thực tế** (*delegatee/acting principal*), **An là người trao một phần thẩm quyền** (*delegator*) và **quyền được ủy quyền chỉ áp dụng cho một action, tài nguyên, tenant và khoảng thời gian xác định**.
+In an educational platform, instructor An teaches `course-42` and may need teaching assistant Binh to **review submissions** on her behalf for one week. Binh does not need and should not log in using An's account. Instead, the system records **Binh as the actual actor** (*delegatee/acting principal*), **An as the party transferring partial authority** (*delegator*), and **the delegated authority as applying strictly to a defined action, resource, tenant, and time window**.
 
-**Delegate identity** là cách nhận diện và xác minh **ai đang hành động với tư cách bên nhận ủy quyền**, hành động đó **thay mặt ai** và nguồn thẩm quyền nào chứng minh phép ủy quyền. Đây không phải một cờ `isDelegate=true`, không phải việc mượn mật khẩu và cũng không phải phép biến user Bình thành An trong mọi phần của ứng dụng.
+**Delegate identity** is how the system identifies and verifies **who is acting in the capacity of the delegated recipient**, **on whose behalf** that action occurs, and which authority source proves the delegation. It is not a flag `isDelegate=true`, not borrowing a password, and not turning user Binh into An across every part of the application.
 
-Bài thuộc chương **Delegation** của module `SECURITY_AUTHORIZATION_FUNDAMENTALS`. Nội dung kết hợp mô hình **subject–action–resource–context**, phân biệt xác thực với quyết định cấp quyền, RBAC, ABAC, quyền cấp đối tượng và tenant, thực thi ở server, quản trị policy, kiểm toán và kiểm thử lỗ hổng truy cập.
+This lesson belongs to the **Delegation** chapter of the `SECURITY_AUTHORIZATION_FUNDAMENTALS` module. It combines the **subject–action–resource–context** model, distinguishing authentication from authorization decisions, RBAC, ABAC, object-level and tenant-level permissions, server-side enforcement, policy administration, auditing, and access vulnerability testing.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **delegator**, **delegatee**, **actual actor**, **on-behalf-of subject**, **issuer** và **workload identity**.
-2. Giải thích vì sao **xác thực delegatee** và **xác minh quan hệ ủy quyền** là hai yêu cầu khác nhau.
-3. Mô hình hóa định danh nhận ủy quyền bằng **grant** có action/resource/tenant/time scope, trạng thái và nguồn gốc đáng tin.
-4. Phân biệt **delegation**, **impersonation**, **role assignment**, **service account** và **capability**.
-5. Thiết kế chính sách kiểm tra cả **người trao quyền, người được ủy quyền và quyền có thể ủy quyền**, kết hợp RBAC/ABAC/ReBAC.
-6. Giữ nguyên actor thật trong REST, GraphQL, worker và audit, chống giả mạo header/token và **confused deputy**.
-7. Viết ví dụ TypeScript/SQL và ma trận kiểm thử identity spoofing, cross-tenant, privilege escalation, revocation và TOCTOU.
+1. Distinguish **delegator**, **delegatee**, **actual actor**, **on-behalf-of subject**, **issuer**, and **workload identity**.
+2. Explain why **authenticating the delegatee** and **verifying the delegation relationship** are two distinct requirements.
+3. Model the delegated recipient's identity via a **grant** carrying action/resource/tenant/time scope, status, and trusted provenance.
+4. Distinguish **delegation**, **impersonation**, **role assignment**, **service account**, and **capability**.
+5. Design policies checking **grantor, grantee, and delegable authority**, combining RBAC/ABAC/ReBAC.
+6. Preserve the true actor across REST, GraphQL, workers, and audits, preventing header/token spoofing and **confused deputy**.
+7. Write TypeScript/SQL examples and a test matrix for identity spoofing, cross-tenant access, privilege escalation, revocation, and TOCTOU.
 
-## 1. Ai là ai trong một giao dịch ủy quyền?
+## 1. Who Is Who in a Delegated Transaction?
 
-Xét tình huống:
+Consider the scenario:
 
 ```text
-Giảng viên An:    người phụ trách course-42, có course:review_submission
-Trợ giảng Bình:   thành viên active của tenant-A, chưa có quyền tự review
-Ủy quyền G-77:    An cho Bình review submission của course-42
-                  từ 01/12 đến 08/12, không được chốt điểm
-Request thực tế:  Bình đăng nhập và yêu cầu review submission-19
+Instructor An:    in charge of course-42, holds course:review_submission
+TA Binh:          active member of tenant-A, lacks direct review permission
+Delegation G-77:  An lets Binh review submissions of course-42
+                  from 01/12 to 08/12, cannot finalize grades
+Actual request:   Binh logs in and requests reviewing submission-19
 ```
 
-Những danh tính cần phân biệt:
+Identities to distinguish:
 
-| Khái niệm | Trong ví dụ | Vai trò bảo mật |
+| Concept | In Example | Security Role |
 | --- | --- | --- |
-| **Delegator** — người ủy quyền | An | Chủ thể có thẩm quyền gốc và được phép trao quyền phù hợp |
-| **Delegatee** — bên nhận ủy quyền | Bình | Chủ thể được trao **một tập hành động giới hạn** |
-| **Actual actor / authenticated caller** | Bình | Người thực sự gửi request, phải được authentication xác minh |
-| **Authority source / on-behalf-of** | An thông qua G-77 | Nguồn quyền mà Bình đang sử dụng cho action cụ thể |
-| **Grant issuer** | An hoặc service ủy quyền có kiểm soát | Ai tạo/chứng nhận grant hợp lệ |
-| **Target resource** | Submission-19 thuộc course-42, tenant-A | Phạm vi bắt buộc kiểm tra |
-| **Workload identity** | Có thể là worker khi xử lý async | Dịch vụ thực thi kỹ thuật, không mặc nhiên là An/Bình |
+| **Delegator** | An | Principal holding source authority and permitted to delegate appropriately |
+| **Delegatee** | Binh | Principal granted **a bounded set of actions** |
+| **Actual actor / authenticated caller** | Binh | Party actually sending the request; must be verified by authentication |
+| **Authority source / on-behalf-of** | An via G-77 | Authority source Binh is using for the specific action |
+| **Grant issuer** | An or controlled delegation service | Who creates/attests the valid grant |
+| **Target resource** | Submission-19 of course-42, tenant-A | Mandatory scope to verify |
+| **Workload identity** | Potentially a worker for async processing | Technical execution service, never implicitly An or Binh |
 
-Một request delegated có thể cần ghi nhận **hai hoặc ba identity**:
+A delegated request may need to record **two or three identities**:
 
 ```text
 actualActor = user:Binh
 delegatedAuthorityFrom = user:An
 grantId = G-77
-workload = none  // Nếu Bình gọi trực tiếp API
+workload = none  // If Binh calls the API directly
 
 effective permission:
-  phần quyền của An còn hợp lệ,
-  được cấp qua G-77 cho Bình,
-  trong giới hạn chính sách nền tảng.
+  the portion of An's authority still valid,
+  granted via G-77 to Binh,
+  within platform policy limits.
 ```
 
-Không được ghi `actorId=An` rồi che mất Bình. Nếu chính sách phân biệt quyền **thay mặt** và quyền **tự thân**, cần biết cả hai để đưa ra quyết định, phát hiện lạm dụng và kiểm toán.
+Never log `actorId=An` and obscure Binh. When policy distinguishes **acting on behalf** from **acting directly**, both must be known to evaluate decisions, detect abuse, and audit accurately.
 
-### Delegate identity không phải username mới của delegator
+### Delegate Identity Is Not a New Username for the Delegator
 
-Khi Bình thao tác, danh tính xác thực **vẫn là Bình**. Authority có thể bắt nguồn từ An nhưng không biến Bình thành chủ tài khoản An. Hệ thống không nên:
+When Binh operates, the authenticated identity **remains Binh**. Authority may originate from An, yet it does not turn Binh into the owner of An's account. The system must never:
 
-- Ghi log hành động của Bình như thể An tự thao tác.
-- Cho Bình đọc hồ sơ cá nhân, token, mailbox hay các tài nguyên khác của An ngoài scope.
-- Dùng mọi role của An để mở những chức năng không có trong grant.
-- Cho Bình tự ghi `actingAs=An` vào body để thay chứng cứ ủy quyền.
+- Log Binh's actions as though An acted personally.
+- Allow Binh to read An's personal profile, tokens, mailbox, or other out-of-scope resources.
+- Use all of An's roles to unlock features absent from the grant.
+- Let Binh submit `actingAs=An` in the request body as a substitute for delegation evidence.
 
-## 2. Phân biệt authentication và delegation authorization
+## 2. Distinguishing Authentication from Delegation Authorization
 
-Hai câu hỏi phải được trả lời độc lập:
+Two questions must be answered independently:
 
-1. **Authentication:** Người đang gọi có thực sự là Bình không?
-2. **Authorization:** Bình có quyền `course:review_submission` trên submission-19 thông qua G-77 tại thời điểm này không?
+1. **Authentication:** Is the caller truly Binh?
+2. **Authorization:** Is Binh permitted to execute `course:review_submission` on submission-19 via G-77 right now?
 
-Authentication thành công mới xác nhận caller; nó **không** tự xác nhận grant, action, resource hay thời hạn. Ngược lại, một bản ghi G-77 có trong database không chứng minh người đang gửi request là Bình.
+Successful authentication confirms only the caller; it **does not** automatically validate the grant, action, resource, or duration. Conversely, a G-77 record existing in the database does not prove the request sender is Binh.
 
 ```mermaid
 flowchart TD
-    R[Request của Bình] --> A[Authentication: xác minh caller Bình]
-    A --> B[PIP: tìm grant G-77 và khóa học]
-    B --> C[PIP: membership và quyền hiện hành của An/Bình]
-    C --> D[PDP: action, scope, thời hạn, nguồn quyền]
-    D -->|Permit| E[PEP: domain action có guards]
-    D -->|Deny / lỗi| F[Không thực thi]
-    E --> G[DB commit, audit cả Bình và An]
+    R[Binh's Request] --> A[Authentication: verify caller Binh]
+    A --> B[PIP: find grant G-77 and course]
+    B --> C[PIP: An/Binh memberships and current authority]
+    C --> D[PDP: action, scope, duration, authority source]
+    D -->|Permit| E[PEP: domain action with guards]
+    D -->|Deny / error| F[Do not execute]
+    E --> G[DB commit, audit both Binh and An]
 ```
 
-Đừng nhầm **“token hợp lệ”** với **“được phép thực hiện mọi action chứa trong request”**. Một token có thể hợp lệ về chữ ký nhưng có `aud` sai, scope thiếu, tenant khác, grant đã revoked hoặc intended actor khác.
+Never confuse **"valid token"** with **"allowed to perform every action in the request."** A token may have a valid signature yet carry the wrong `aud`, insufficient scope, another tenant, a revoked grant, or a different intended actor.
 
-## 3. Delegation, impersonation, role assignment, service account và capability
+## 3. Delegation, Impersonation, Role Assignment, Service Accounts, and Capabilities
 
-| Cơ chế | Điều được thay đổi | Actor thật phải hiển thị? | Ví dụ |
+| Mechanism | What Changes | Must Real Actor Remain Visible? | Example |
 | --- | --- | --- | --- |
-| **Delegation** | Cho B sử dụng **một phần thẩm quyền** của A trong scope | Có | An ủy quyền review course 42 cho Bình |
-| **Impersonation** | Một chủ thể thao tác trong phiên đại diện cho user khác theo quy trình đặc quyền | Có, thường cả operator và effective user | Nhân viên support giả lập phiên để hỗ trợ |
-| **Role assignment** | Gán role/permission cho B trực tiếp hoặc theo tenant | Có | Bình được cấp role reviewer trong tenant A |
-| **Service account/workload** | Danh tính tiến trình tự động | Có, tách user và workload | Worker xử lý export |
-| **Capability/delegated token** | Chứng cứ possession/ủy nhiệm cho action/scope | Cần log chủ thể hoặc nguồn phát hành theo thiết kế | Token giới hạn download một file |
-| **Account sharing** | Nhiều người dùng chung credential | Khó bảo toàn danh tính thật | Bình dùng mật khẩu của An — không nên |
+| **Delegation** | Lets B exercise **part of A's authority** within scope | Yes | An delegates course 42 review to Binh |
+| **Impersonation** | One principal operates in a session representing another user under a privileged workflow | Yes, usually both operator and effective user | Support staff mimics session to troubleshoot |
+| **Role assignment** | Assigns role/permission directly or per tenant to B | Yes | Binh granted reviewer role in tenant A |
+| **Service account/workload** | Identity of an automated process | Yes, separate user and workload | Worker processing exports |
+| **Capability/delegated token** | Possession/delegation proof for action/scope | Log principal or issuer per design | Token scoped to downloading a single file |
+| **Account sharing** | Multiple people sharing one credential | Hard to preserve real identity | Binh using An's password — avoid |
 
-**Delegation không phải share credential.** An không gửi password, API key hoặc refresh token của mình cho Bình. Nếu hệ thống phát hành delegated token, token phải mang/được ánh xạ đến **nguồn gốc ủy quyền, actor và giới hạn**, không trở thành bản sao toàn quyền của An.
+**Delegation is not credential sharing.** An does not send her password, API key, or refresh token to Binh. If the system issues a delegated token, the token must carry/map to **delegation provenance, actor, and bounds**, never becoming a full-privilege clone of An.
 
-**Role assignment khác delegation:** role có thể tạo quyền độc lập và tồn tại dài hạn, còn grant ủy quyền thường liên kết tới delegator, phạm vi, thời hạn, revocation và điều kiện người trao quyền vẫn đủ thẩm quyền.
+**Role assignment differs from delegation:** a role can confer independent, long-lived permissions, whereas a delegation grant typically remains tied to the delegator, narrow scope, duration, revocation, and the condition that the delegator still holds authority.
 
-### “On behalf of” khác “login as”
+### "On Behalf Of" Differs from "Login As"
 
-Mẫu *on-behalf-of* (OBO) cho phép một service hành động theo nguồn quyền của user trong phạm vi được ủy nhiệm, nhưng không nên tự hiểu nó là quyền đăng nhập bằng user đó. Từng hệ thống có cách biểu diễn claim khác nhau; hãy kiểm tra semantics của provider và policy chứ không tự suy từ tên trường.
+The *on-behalf-of* (OBO) pattern allows a service to act using a user's authority within a delegated scope, and should never be treated as permission to log in as that user. Different systems represent claims differently; check the provider's and policy's exact semantics rather than guessing from field names.
 
-## 4. Grant định danh delegatee cần chứa gì?
+## 4. What Must a Grant Identifying the Delegatee Contain?
 
-Một bản ghi ủy quyền có thể có:
+A delegation record may contain:
 
 ```json
 {
@@ -131,26 +131,26 @@ Một bản ghi ủy quyền có thể có:
 }
 ```
 
-Đây là **schema minh họa**, không phải format chuẩn của mọi delegated token hoặc policy engine.
+This is an **illustrative schema**, not the universal format of every delegated token or policy engine.
 
-| Thuộc tính | Vì sao cần? |
+| Attribute | Why Needed? |
 | --- | --- |
-| `delegatorId` | Biết quyền có nguồn từ ai và kiểm tra quyền trao quyền |
-| `delegateeId` | Bind grant với principal **đang được authentication xác minh** |
-| `tenantId` | Tránh dùng quyền tenant A cho tài nguyên tenant B |
-| `resourceId/resourceType` | Giới hạn vào đúng object/tập đối tượng |
-| `actions` | Không trao cả quyền publish/delete/admin nếu chỉ cần review |
-| `validFrom/expiresAt` | Giới hạn theo thời gian server đáng tin |
-| `status/revision` | Thu hồi, tạm dừng, cập nhật và chống stale cache |
-| `allowRedelegation` | Định nghĩa có cho chuỗi ủy quyền không |
-| `issuedBy/policyVersion` | Truy vết issuer và ngữ nghĩa policy khi cấp |
-| `purpose/conditions` (nếu có) | Ràng buộc mục đích, loại dữ liệu, MFA, giờ làm, trạng thái |
+| `delegatorId` | Identifies authority source and checks delegation permission |
+| `delegateeId` | Binds the grant to the principal **verified by authentication** |
+| `tenantId` | Prevents using tenant A permissions on tenant B resources |
+| `resourceId/resourceType` | Restricts access to the exact object/object set |
+| `actions` | Avoids granting publish/delete/admin when only review is needed |
+| `validFrom/expiresAt` | Bounds validity per trusted server clock |
+| `status/revision` | Revocation, suspension, updates, and stale-cache protection |
+| `allowRedelegation` | Defines whether delegation chains are permitted |
+| `issuedBy/policyVersion` | Traces issuer and policy semantics at issuance |
+| `purpose/conditions` (if any) | Enforces purpose, data sensitivity, MFA, working hours, state |
 
-Một grant được gửi trong body vẫn chỉ là **dữ liệu do client khai**. Để quyết định quyền, PIP phải đọc grant từ nguồn có thẩm quyền hoặc xác thực chứng cứ mật mã do issuer đáng tin phát hành, kèm audience/scope/time/revocation.
+A grant sent in a request body remains merely **client-declared data**. To decide access, the PIP must read the grant from an authoritative source or verify cryptographic proof issued by a trusted issuer, including audience/scope/time/revocation.
 
-### Grant status và invitation
+### Grant Status and Invitations
 
-Một invitation tới Bình đang `pending` không tự tạo quyền. Nếu policy yêu cầu **acceptance của delegatee**, trạng thái nên là:
+A `pending` invitation to Binh does not confer permission by itself. If policy requires **delegatee acceptance**, the states should be:
 
 ```text
 proposed -> pending_acceptance -> active
@@ -158,48 +158,48 @@ proposed -> pending_acceptance -> active
 active -> suspended / revoked / expired
 ```
 
-Chỉ `active`, đúng thời hạn và đầy đủ điều kiện mới được xét Permit. Trạng thái `expired` có thể được suy từ thời gian dù chưa cập nhật DB.
+Only `active`, within the validity window, and satisfying all conditions should be evaluated for Permit. The `expired` state can be inferred from time even before the DB row is updated.
 
-## 5. Canonical identity: không dùng tên hoặc email làm principal ID bảo mật
+## 5. Canonical Identity: Never Use Names or Emails as Security Principal IDs
 
-Có nhiều bẫy với delegate identity:
+Delegate identity has several pitfalls:
 
-- User có thể đổi display name; tên `Bình` không phải khóa định danh ổn định.
-- Email có thể đổi, tái sử dụng, khác hoa/thường hoặc là alias.
-- Hai tenant có thể có user cùng username nhưng không cùng danh tính.
-- Identity federation có thể cấp subject khác nhau cho cùng email ở những issuer khác nhau.
-- Một người có nhiều tài khoản; hai account ID không tự chứng minh hai **con người độc lập**.
+- Users can change display names; the name `Binh` is not a stable identifier.
+- Emails can change, be recycled, differ in casing, or be aliases.
+- Two tenants can have users with identical usernames yet distinct identities.
+- Identity federation can assign different subjects for the same email across issuers.
+- One person can hold multiple accounts; two account IDs do not automatically prove two **independent human beings**.
 
-### Khuyến nghị mô hình identity
+### Recommended Identity Model
 
 ```text
 Canonical principal:
   principalType = user | workload
   issuerId / identityProviderId
   immutableSubjectId
-  tenantMembershipContext (không phải primary key toàn cục)
+  tenantMembershipContext (not a global primary key)
 ```
 
-Trong hệ thống liên kết danh tính, kết hợp `issuer` và subject ID theo quy tắc provider; không nối hai account chỉ vì email giống nhau. Nếu có bảng mapping external identity, mapping phải có chứng cứ xác minh và chính sách về việc hợp nhất/tách.
+In federated identity systems, combine `issuer` and subject ID per provider rules; never merge two accounts solely because they share an email. If an external identity mapping table exists, mappings must have verified proof and explicit policies for merging/splitting.
 
-**Grant phải trỏ đến principal ID canonical**, còn tên và email chỉ là metadata hiển thị. Khi identity bị vô hiệu hóa, chuyển tổ chức hoặc hợp nhất, các grant phụ thuộc phải được xem xét/thu hồi chứ không tự mang quyền sang account mới.
+**Grants must point to canonical principal IDs**, with names and emails kept solely as display metadata. When an identity is disabled, transferred across organizations, or merged, dependent grants must be reviewed/revoked rather than silently carried over to a new account.
 
-## 6. Mô hình hai principal và một quyền có nguồn gốc
+## 6. Two-Principal Model and Sourced Authority
 
-Delegation có thể được hiểu dưới dạng:
+Delegation can be expressed as:
 
 ```text
 Request:
-  actualActor = Bình
+  actualActor = Binh
   authoritySource = An
   action = course:review_submission
   resource = submission-19
   grant = G-77
 
-Permit nếu:
-  Authenticated(Bình)
-  AND ActiveMember(Bình, tenant-A)
-  AND grant G-77 issued validly for An -> Bình
+Permit if:
+  Authenticated(Binh)
+  AND ActiveMember(Binh, tenant-A)
+  AND grant G-77 issued validly for An -> Binh
   AND An still has delegable authority on course-42
   AND action ∈ grant.actions
   AND submission-19 belongs to course-42 and tenant-A
@@ -207,7 +207,7 @@ Permit nếu:
   AND policy/context obligations satisfied
 ```
 
-**Quyền hiệu lực bị giới hạn bởi các điều kiện giao nhau**:
+**Effective authority is constrained by intersecting conditions**:
 
 ```text
 effectiveDelegatedPermission =
@@ -217,17 +217,17 @@ effectiveDelegatedPermission =
   ∩ delegateeEligibilityAndSessionConstraints
 ```
 
-Đây là mô hình logic, không phải phép giao tập theo cú pháp engine cụ thể. Delegator có quyền `course:delete` không có nghĩa grant cho `course:review_submission` kéo cả `course:delete` sang delegatee.
+This is a logical model, not a set intersection in any specific engine syntax. The delegator holding `course:delete` does not mean a `course:review_submission` grant drags `course:delete` over to the delegatee.
 
-### Delegatee không nhất thiết có action gốc trực tiếp
+### Delegatee Does Not Need the Direct Source Action
 
-Nếu Bình **đã tự có** `course:review_submission` theo role cá nhân, không cần dựa vào grant của An. Nếu Bình chưa có quyền đó nhưng đủ điều kiện nhận ủy quyền, grant có thể cấp khả năng thực hiện **trong phạm vi hạn chế**. Tránh viết policy bắt Bình phải có đúng permission gốc thì delegation mới hợp lệ — khi đó cơ chế ủy quyền mất ý nghĩa. Thay vào đó, kiểm tra điều kiện **đủ tư cách được nhận quyền** và giới hạn action/resource.
+If Binh **already holds** `course:review_submission` directly via a personal role, An's grant is unnecessary. If Binh lacks that permission yet qualifies to receive delegations, the grant can confer ability to act **within a restricted scope**. Avoid writing policies requiring Binh to already possess the exact source permission for the delegation to be valid—that would defeat the purpose of delegation. Instead, verify **eligibility to receive authority** and bound the action/resource.
 
-## 7. Ai được phép tạo delegation grant?
+## 7. Who Is Permitted to Create a Delegation Grant?
 
-Một người được xem course không có nghĩa được trao quyền xem course cho người khác.
+Being allowed to view a course does not mean being allowed to grant course access to others.
 
-Ví dụ action:
+Example actions:
 
 ```text
 course:review_submission
@@ -237,48 +237,48 @@ delegation:read_own_grants
 delegation:accept
 ```
 
-Trong policy:
+In policy:
 
-- **An có quyền trực tiếp** review các bài nộp course 42.
-- An còn có **permission để delegate** action review cho trợ giảng của course 42.
-- Bình được xác thực và là member active tenant A, đủ điều kiện nhận grant.
-- Grant không chứa action `grade:finalize`, `membership:assign_role` hoặc `course:publish`.
-- An không thể delegate quyền mà bản thân không có hoặc không được phép delegate.
+- **An holds direct permission** to review submissions in course 42.
+- An also holds **permission to delegate** review actions to teaching assistants of course 42.
+- Binh is authenticated, an active member of tenant A, and eligible to receive grants.
+- The grant contains no `grade:finalize`, `membership:assign_role`, or `course:publish` actions.
+- An cannot delegate permissions she lacks or is not permitted to delegate.
 
-### Quyền làm một việc khác quyền trao quyền làm việc đó
+### Permission to Perform Action Differs from Permission to Delegate It
 
-Một owner có `course:read` không mặc định có `course:share_all`. Một teacher có `grade:finalize` cũng không mặc nhiên được ủy quyền finalize cho trợ giảng. Cần **delegability policy** riêng:
+An owner with `course:read` does not by default have `course:share_all`. A teacher with `grade:finalize` is likewise not implicitly allowed to delegate finalization to a TA. A separate **delegability policy** is needed:
 
-| Action | Có thể delegate theo ví dụ? | Giới hạn |
+| Action | Delegable in Example? | Limits |
 | --- | --- | --- |
-| `course:review_submission` | Có | Trong course được phân công, tối đa 7 ngày |
-| `course:read_draft` | Có thể | Chỉ những tài liệu phù hợp classification |
-| `course:update_content` | Có thể nếu policy cho phép | Draft, field allowlist |
-| `grade:finalize` | Không trong policy này | Cần người chịu trách nhiệm trực tiếp |
-| `course:delete` | Không | Thao tác phá hủy cần quyền riêng |
-| `membership:assign_role` | Không | Tránh leo thang quyền gián tiếp |
-| `policy:publish` | Không | Quản trị policy phải theo SoD riêng |
+| `course:review_submission` | Yes | Within assigned course, max 7 days |
+| `course:read_draft` | Possible | Only documents matching classification |
+| `course:update_content` | Possible if policy permits | Drafts, field allowlist |
+| `grade:finalize` | No in this policy | Requires directly accountable party |
+| `course:delete` | No | Destructive operation requires dedicated permission |
+| `membership:assign_role` | No | Prevents indirect privilege escalation |
+| `policy:publish` | No | Policy administration follows separate SoD |
 
-Không mặc định tất cả permissions đều delegable. Một tổ chức có thể lựa chọn rule khác, nhưng phải ghi vào PAP và test tác động.
+Never assume all permissions are delegable by default. An organization may choose different rules, provided they are recorded in the PAP and tested for impact.
 
-## 8. Ranh giới tenant và quan hệ tài nguyên
+## 8. Tenant Boundaries and Resource Relationships
 
-Giả sử An là giảng viên course 42 thuộc tenant A, Bình là member tenant A. Course 99 thuộc tenant B. Grant G-77 không được dùng cho B dù hai tenant có course ID hoặc role name giống nhau.
+Suppose An teaches course 42 in tenant A, and Binh is a member of tenant A. Course 99 belongs to tenant B. Grant G-77 must never be used in B even if both tenants share identical course IDs or role names.
 
-| Thành phần | Giá trị authoritative |
+| Component | Authoritative Value |
 | --- | --- |
-| `course-42.tenantId` | tenant-A, từ course repository |
-| `submission-19.courseId` | course-42, từ submission repository |
-| `delegator An membership` | active tại tenant-A |
-| `delegatee Bình membership` | active tại tenant-A |
-| `G-77.tenantId` | tenant-A, từ grant store |
+| `course-42.tenantId` | tenant-A, from course repository |
+| `submission-19.courseId` | course-42, from submission repository |
+| `delegator An membership` | active in tenant-A |
+| `delegatee Binh membership` | active in tenant-A |
+| `G-77.tenantId` | tenant-A, from grant store |
 | `G-77.resourceId` | course-42 |
-| `requestedTenantId` | do client chọn, **không tự chứng minh quyền** |
+| `requestedTenantId` | selected by client, **does not prove authority** |
 
-Phải nối tất cả:
+All must link cleanly:
 
 ```text
-request.tenantId == course.tenantId (nếu API dùng tenant path)
+request.tenantId == course.tenantId (if API uses tenant path)
 submission.courseId == course.id
 submission.tenantId == course.tenantId
 grant.tenantId == course.tenantId
@@ -287,45 +287,45 @@ delegator.membershipTenantId == course.tenantId
 delegatee.membershipTenantId == course.tenantId
 ```
 
-### Delegate identity xuyên tenant
+### Cross-Tenant Delegate Identity
 
-Hệ thống có thể hỗ trợ cộng tác viên từ tenant B vào course của tenant A. Nhưng đó là **ngoại lệ tường minh**: guest identity được xác minh, owner tenant của tài nguyên, lời mời/chấp thuận, action scope, expiry, kiểm soát dữ liệu và revocation. Không xóa tenant check toàn cục để cho mọi delegatee nhận quyền từ mọi tenant.
+A system may support collaborators from tenant B entering a course in tenant A. Yet that is an **explicit exception**: verified guest identity, resource tenant ownership, invitation/acceptance, action scope, expiry, data controls, and revocation. Never remove tenant checks globally so any delegatee can receive authority from any tenant.
 
-Trong ví dụ chính, grant chỉ hợp lệ khi **cả An và Bình có membership active ở cùng tenant của course**.
+In the main example, a grant is valid only when **both An and Binh hold active memberships in the course's tenant**.
 
-## 9. Delegation grant không đồng nghĩa RBAC role mới
+## 9. A Delegation Grant Does Not Equal a New RBAC Role
 
-Một grant:
-
-```text
-An -> Bình: course:review_submission trên course-42 trong 7 ngày
-```
-
-khác việc cấp:
+A grant:
 
 ```text
-Bình -> role:teacher tại toàn tenant-A trong 7 ngày
+An -> Binh: course:review_submission on course-42 for 7 days
 ```
 
-Cách thứ hai có thể mang theo nhiều quyền khác: sửa điểm, xuất báo cáo, xem dữ liệu nhạy cảm hoặc quản trị. **Role-based delegation** cần tính **effective permissions** của role theo đúng phiên bản hierarchy/permission mapping và delegation ceiling, không chỉ lưu tên role.
+differs from assigning:
 
-### Phối hợp RBAC, ABAC và ReBAC
+```text
+Binh -> role:teacher across all of tenant-A for 7 days
+```
 
-| Cơ chế | Vai trò trong delegation |
+The second approach can bring along many extra privileges: editing grades, exporting reports, viewing sensitive data, or administration. **Role-based delegation** must compute the **effective permissions** of the role under the exact hierarchy/permission mapping version and delegation ceiling, rather than storing only a role name.
+
+### Coordinating RBAC, ABAC, and ReBAC
+
+| Mechanism | Role in Delegation |
 | --- | --- |
-| RBAC | An có permission gốc và permission delegate; Bình đủ eligibility nhận |
-| ABAC | Thời hạn, trạng thái course, giờ làm, mức xác thực, dữ liệu classification |
-| ReBAC | An được phân công course 42; grant liên kết An–Bình–course 42 |
-| Object-level | Submission-19 thực sự thuộc course 42 |
-| Field-level | Bình có thể đọc nội dung review, không tự đọc điểm đã chốt hoặc thông tin riêng tư |
-| Tenant-aware | Các vai trò/quan hệ được kiểm tra trong tenant của course |
-| Function-level | Bình chỉ được gọi `course:review_submission`, không phải `grade:finalize` |
+| RBAC | An holds source permission and delegate permission; Binh meets recipient eligibility |
+| ABAC | Time bounds, course status, working hours, assurance level, data classification |
+| ReBAC | An is assigned to course 42; grant links An–Binh–course 42 |
+| Object-level | Submission-19 actually belongs to course 42 |
+| Field-level | Binh may read review content, not automatically finalized grades or private info |
+| Tenant-aware | Roles/relations are verified within the course's tenant |
+| Function-level | Binh may invoke only `course:review_submission`, not `grade:finalize` |
 
-Đừng viết `if (isDelegated) return Permit`. Đó là một shortcut vượt qua toàn bộ điều kiện tài nguyên và action.
+Never write `if (isDelegated) return Permit`. That shortcut bypasses every resource and action check.
 
-## 10. Ủy quyền trực tiếp, qua nhóm và qua workload
+## 10. Direct, Group, and Workload Delegation
 
-### 10.1. Trực tiếp giữa hai user
+### 10.1. Direct Between Two Users
 
 ```text
 delegator = user:An
@@ -333,38 +333,38 @@ delegatee = user:Binh
 scope = course-42 / review_submission
 ```
 
-Dễ audit và thu hồi, phù hợp nhu cầu hỗ trợ ngắn hạn.
+Easy to audit and revoke, suited for short-term assistance.
 
-### 10.2. Nhóm được ủy quyền
+### 10.2. Delegated Group
 
 ```text
 delegatee = group:teaching-assistants-A#member
 ```
 
-Đây là grant cho một **userset**. Hệ thống phải xác định actual actor trong nhóm, kiểm tra membership hiện hành, tenant và đường quan hệ. Khi thêm thành viên vào group, họ có thể nhận quyền trên **mọi resource được grant cho group**; quản lý group cũng trở thành thao tác thay đổi permission có ảnh hưởng rộng.
+This is a grant to a **userset**. The system must resolve the actual actor in the group, verify current membership, tenant, and relation paths. Adding a member to the group can grant them access to **every resource delegated to the group**; group management thus becomes a broad permission-altering operation.
 
-Không được ghi log `actorId=group:teaching-assistants-A` thay cho user thật.
+Never log `actorId=group:teaching-assistants-A` in place of the real user.
 
-### 10.3. Service được ủy quyền làm thay user
+### 10.3. Service Delegated to Act for a User
 
 ```text
-human actor = Bình
+human actor = Binh
 authority source = An
 workload actor = review-worker-1
 scope = review submission-19
 ```
 
-Một worker dùng identity riêng để xác thực service-to-service. Nhưng nghiệp vụ vẫn phải biết **Bình là người đã yêu cầu** và **An là nguồn thẩm quyền ủy quyền**. Service role có quyền DB rộng không được dùng để bỏ qua policy người dùng.
+A worker uses its own identity for service-to-service authentication. Yet business logic must still know **Binh was the requester** and **An was the delegating authority source**. A service role with broad DB permissions must never be used to bypass user policy.
 
-### 10.4. Robot được phép hoạt động như principal
+### 10.4. Robot Authorized as Principal
 
-Đôi khi chính workload là delegatee, ví dụ service lập báo cáo được An ủy quyền xuất một dataset. Khi đó `delegateePrincipalType=workload`, danh tính được xác thực bằng credential dịch vụ đáng tin, audience và scope theo service; không gán giả ID con người cho robot. Audit ghi workload và người phê duyệt/ủy quyền nghiệp vụ theo chính sách.
+Sometimes the workload itself is the delegatee, for example a reporting service authorized by An to export a dataset. In that case `delegateePrincipalType=workload`, identity is verified by trusted service credentials, and audience and scope follow the service; never fabricate a human ID for a robot. Audits record both the workload and the business approver/delegator per policy.
 
-## 11. Token OBO và bằng chứng danh tính có thể tin cậy
+## 11. OBO Tokens and Reliable Identity Evidence
 
-Một hệ thống có thể dùng session + grant store, delegated access token hoặc token exchange do dịch vụ định danh phát hành. Mục tiêu là không trao cho delegatee credential gốc của delegator.
+A system may use session + grant store, delegated access tokens, or token exchange issued by an identity service. The goal is never handing the delegator's original credentials to the delegatee.
 
-### Ví dụ claim mang tính khái niệm
+### Conceptual Claim Example
 
 ```json
 {
@@ -380,52 +380,52 @@ Một hệ thống có thể dùng session + grant store, delegated access token
 }
 ```
 
-Đây là **ví dụ claim nội bộ**, không phải khẳng định chuẩn OAuth/OIDC định nghĩa các claim `act_as_authority_from`, `grant_id` hay `resource_id` như vậy. Trong những giao thức có actor claim như token exchange, **ngữ nghĩa `sub` và `act` phụ thuộc thiết kế flow/provider**; đừng tự giả định mọi token luôn để Bình ở `sub`.
+This is an **internal conceptual claim example**, not a claim that OAuth/OIDC standards define `act_as_authority_from`, `grant_id`, or `resource_id` this way. In protocols with actor claims such as token exchange, **the semantics of `sub` and `act` depend on flow/provider design**; never assume every token puts Binh in `sub`.
 
-### Các kiểm tra bắt buộc với token
+### Mandatory Token Checks
 
-- Chữ ký/MAC hoặc cơ chế chứng thực phù hợp, khóa issuer đáng tin, chống chấp nhận thuật toán sai.
-- `iss`, `aud`, `exp`, `nbf`, token type và điều kiện sender/PoP nếu được yêu cầu.
-- Token được phát hành cho **đúng delegatee hoặc đúng workload đã xác thực**, không chỉ chứa một tên người nhận.
-- Grant/capability còn hiệu lực, action/resource/tenant đúng và chưa revoke.
-- Không chấp nhận một access token cho API A đem dùng tại API B nếu audience khác.
-- Hạn chế thời gian sống và phạm vi, không tạo delegated token có quyền bao trùm tài khoản An.
-- Không tin token do chính client tự ký hoặc payload JSON có claim giống token.
+- Signature/MAC or appropriate verification mechanism, trusted issuer keys, preventing weak/wrong algorithm acceptance.
+- `iss`, `aud`, `exp`, `nbf`, token type, and sender/PoP constraints if required.
+- Token issued for the **exact authenticated delegatee or workload**, not merely containing a recipient name.
+- Grant/capability remains valid, matching action/resource/tenant, and unrevoked.
+- Never accept an access token meant for API A at API B if audience differs.
+- Bound lifetime and scope; never mint delegated tokens carrying An's full account authority.
+- Never trust client self-signed tokens or JSON payloads mimicking token claims.
 
-### Không tin forwarded identity header từ client
+### Never Trust Client-Forwarded Identity Headers
 
 ```http
 POST /courses/course-42/submissions/submission-19/review
-Authorization: Bearer <token-cua-Binh>
+Authorization: Bearer <Binh-token>
 X-Act-As: user:An
 X-Delegation-Grant: G-77
 ```
 
-Header `X-Act-As` và grant ID **chỉ là yêu cầu chọn nguồn quyền**, không phải chứng cứ. Server phải tải/verify grant từ nguồn đáng tin. Nếu gateway chuyển tiếp identity qua header, backend chỉ tin khi gateway xóa mọi header spoof từ client, đường nội bộ được xác thực và không có route bỏ qua gateway.
+The `X-Act-As` header and grant ID **are only selectors requesting an authority source**, never proof. The server must load/verify the grant from a trusted source. If a gateway forwards identity via headers, the backend trusts them only when the gateway strips all spoofed client headers, internal channels are authenticated, and no route bypasses the gateway.
 
-## 12. Chống impersonation trái phép và identity spoofing
+## 12. Preventing Unauthorized Impersonation and Identity Spoofing
 
-Một số dấu hiệu nguy hiểm:
+Dangerous patterns:
 
 ```ts
-// SAI: lấy người ủy quyền từ request rồi đổi actor.
+// WRONG: takes delegator from request and swaps the actor.
 const actor = await users.findById(req.headers["x-act-as"]);
 await reviewSubmissionAs(actor, submissionId);
 
-// SAI: người nhận tự khai quyền.
+// WRONG: recipient self-declares permission.
 if (req.body.delegated === true) {
   await finalizeGrade(submissionId);
 }
 
-// SAI: log chỉ người trao quyền, làm mất người thao tác thật.
+// WRONG: logs only the delegator, erasing the real actor.
 audit({ actorId: grant.delegatorId, action: "review" });
 ```
 
-Thiết kế đúng:
+Proper design:
 
 ```text
 authenticatedActor = authn(req) -> user:Binh
-requestedGrant = req.grantId -> chỉ là ID tham chiếu
+requestedGrant = req.grantId -> reference ID only
 verifiedGrant = delegationStore.loadAndVerify(requestedGrant)
 PDP = decide(authenticatedActor, verifiedGrant, resource, context)
 audit = {
@@ -437,63 +437,63 @@ audit = {
 }
 ```
 
-Trường hợp support **impersonation** để hỗ trợ người dùng là luồng nghiệp vụ riêng, thường cần mục đích, ticket, thời hạn, bảo đảm người vận hành không bị ẩn và log đáng tin. Không trộn impersonation vào logic grant thông thường.
+Support **impersonation** for troubleshooting users is a separate business workflow, usually requiring justification, ticket, duration, ensuring the operator is never hidden, and reliable logging. Never mix impersonation into regular grant logic.
 
-## 13. Vòng đời và thu hồi delegate identity
+## 13. Lifecycle and Revocation of Delegate Identity
 
-Một grant có thể đi qua:
+A grant may transition through:
 
 ```mermaid
 flowchart TD
-    P[Proposed] -->|Delegator có quyền + policy| I[Issued]
-    I -->|Delegatee chấp nhận nếu bắt buộc| A[Active]
+    P[Proposed] -->|Delegator authorized + policy| I[Issued]
+    I -->|Delegatee accepts if required| A[Active]
     I -->|Reject / expire| X[Rejected or Expired]
     A -->|Suspend| S[Suspended]
-    S -->|Reactivate được duyệt| A
+    S -->|Approved reactivation| A
     A -->|Revoke| R[Revoked]
     A -->|Time expires| E[Expired]
     R -->|New authorized grant only| P
 ```
 
-Khi thu hồi:
+Revocation triggers:
 
-- Grant bị revoked hoặc expires.
-- Quyền gốc của delegator bị thu hồi hoặc không còn delegable.
-- Membership/eligibility của delegatee hoặc delegator hết hiệu lực.
-- Resource đổi owner/tenant/status, action không còn được phép.
-- Group membership là nguồn quyền bị remove.
-- Delegation policy thay đổi, khiến grant cũ không còn phù hợp.
-- Account bị disable, token key bị rotate hoặc trust bị thu hồi.
+- Grant is revoked or expires.
+- Delegator's source authority is revoked or ceases to be delegable.
+- Delegatee's or delegator's membership/eligibility expires.
+- Resource changes owner/tenant/status; action is no longer permitted.
+- Group membership serving as authority source is removed.
+- Delegation policy changes, rendering old grants incompatible.
+- Account is disabled, token keys rotate, or trust is revoked.
 
-Một bản ghi grant còn `status="active"` nhưng An **không còn permission gốc** thì request delegated có thể phải Deny theo policy **không tăng quyền**. Quyền grant không nên tự biến thành một quyền vĩnh viễn độc lập trừ khi sản phẩm cố ý định nghĩa một quyền khác và kiểm soát rõ sự chuyển giao.
+If a grant record still reads `status="active"` while An **no longer holds source permission**, delegated requests should be Denied under the **no privilege amplification** policy. A grant should not quietly become a permanent standalone permission unless the product explicitly defines a different permission model and strictly governs that handoff.
 
-### Hai khái niệm revocation
+### Two Concepts of Revocation
 
-**Thu hồi grant** (Bình không còn được làm thay An) khác **thu hồi tài khoản Bình** (Bình không còn đăng nhập) và **thu hồi quyền gốc của An** (An không còn được review course). Các sự kiện này tác động khác nhau nhưng đều có thể làm delegated permission mất hiệu lực.
+**Revoking a grant** (Binh can no longer act for An) differs from **revoking Binh's account** (Binh can no longer log in) and **revoking An's source permission** (An can no longer review the course). These events act differently yet can all invalidate delegated authority.
 
-Nếu token đã được phát hành, hệ thống phải chọn cơ chế **introspection/recheck grant, TTL ngắn, revision hoặc revocation list**. Không hứa thu hồi ngay nếu token offline còn hiệu lực đến khi hết hạn mà không có cơ chế chặn.
+If tokens were issued, the system must choose **introspection/grant recheck, short TTL, revision, or revocation list**. Never promise instant revocation if offline tokens remain valid until expiry without a blocking mechanism.
 
-## 14. Chuỗi ủy quyền và chống mở rộng quyền (delegation chain)
+## 14. Delegation Chains and Preventing Scope Expansion
 
-Nếu An ủy quyền cho Bình, Bình có được ủy quyền tiếp cho Chi?
+If An delegates to Binh, can Binh delegate onward to Chi?
 
-**Mặc định trong ví dụ: không.** G-77 có `allowRedelegation=false`. Việc Bình có quyền review từ An **không** tạo `course:delegate_review` cho Bình.
+**Default in this example: no.** G-77 has `allowRedelegation=false`. Binh receiving review authority from An **does not** grant `course:delegate_review` to Binh.
 
-Nếu chính sách cho phép redelegation:
+If policy allows redelegation:
 
 ```text
-An --G1--> Bình --G2--> Chi
+An --G1--> Binh --G2--> Chi
 scope(G2) ⊆ scope(G1)
 expiresAt(G2) <= expiresAt(G1)
 resources(G2) ⊆ resources(G1)
 tenant(G2) = tenant(G1)
 ```
 
-Ngoài tập scope, mọi mắt xích phải còn hợp lệ, phù hợp action/policy và được phát hành bởi người có quyền re-delegate rõ ràng.
+In addition to scope, every link must remain valid, comply with action/policy, and be issued by someone explicitly holding re-delegate authority.
 
-### Chain provenance
+### Chain Provenance
 
-Một log có thể ghi:
+A log may record:
 
 ```json
 {
@@ -507,18 +507,18 @@ Một log có thể ghi:
 }
 ```
 
-**Không kiểm tra chỉ grant cuối:** nếu G1 đã bị revoke hoặc action G2 rộng hơn G1, cả chuỗi phải Deny. Cần giới hạn độ dài, chống chu trình/cycle và xử lý an toàn khi không xác minh được một mắt xích.
+**Never inspect only the leaf grant:** if G1 was revoked or G2's action is broader than G1, the entire chain must Deny. Enforce depth limits, cycle detection, and fail-safe handling when any link cannot be verified.
 
-### Không phải mọi dạng role delegation có tính bắc cầu
+### Not Every Role Delegation Is Transitive
 
-Role hierarchy, group membership và delegation chain là **các cơ chế khác nhau**. Không được suy từ “Bình thuộc group của An” rằng Bình có quyền re-delegate cho Chi.
+Role hierarchies, group memberships, and delegation chains are **distinct mechanisms**. Never infer from "Binh belongs to An's group" that Binh can re-delegate to Chi.
 
-## 15. SQL: bảng delegation grant có ranh giới tenant
+## 15. SQL: Tenant-Bounded Delegation Grant Table
 
-Schema tham khảo cho direct user-to-user delegation:
+Reference schema for direct user-to-user delegation:
 
 ```sql
--- PostgreSQL-style example, chỉ minh họa.
+-- PostgreSQL-style example, illustrative only.
 CREATE TABLE tenant_memberships (
   tenant_id TEXT NOT NULL,
   user_id TEXT NOT NULL,
@@ -549,9 +549,9 @@ CREATE TABLE course_delegations (
 );
 ```
 
-Schema này chưa bao gồm bảng `courses`, composite FK course–tenant, các status enum, giới hạn action, actor type/workload, policy version, acceptance workflow, audit và constraint thời gian. **FK chỉ bảo đảm bản ghi membership tồn tại**, không chứng minh membership còn active hoặc delegator có quyền delegate; cần PIP/PDP và transaction guards.
+This schema does not yet include the `courses` table, composite course–tenant FKs, status enums, action restrictions, actor types/workloads, policy versions, acceptance workflows, audits, or duration constraints. **FKs only guarantee membership records exist**, not that memberships are active or that the delegator holds delegate permission; PIP/PDP and transaction guards are required.
 
-### Query grant đã cấp cho đúng delegatee
+### Querying a Grant Issued to the Exact Delegatee
 
 ```sql
 SELECT d.tenant_id, d.grant_id, d.delegator_id,
@@ -571,20 +571,20 @@ WHERE d.tenant_id = :verified_resource_tenant_id
   AND delegatee_membership.status = 'active';
 ```
 
-Query **chưa đủ để Permit**: vẫn cần kiểm tra delegator membership/authority đang hiệu lực, resource course thực tế và nested submission, policy cho phép delegate action, điều kiện ABAC và request binding. Các tham số phải được bind an toàn, không nối chuỗi SQL.
+The query **is insufficient to Permit**: you must still check live delegator membership/authority, the real course and nested submission, policy allowing delegation of the action, ABAC conditions, and request binding. Parameters must be safely bound, never via SQL string concatenation.
 
-## 16. TypeScript: mô hình delegate identity và trust boundary
+## 16. TypeScript: Modeling Delegate Identity and Trust Boundaries
 
-Ví dụ chọn action `course:review_submission` cho delegatee Bình trong tenant A; không cho redelegate hoặc finalize grade.
+The example selects action `course:review_submission` for delegatee Binh in tenant A; disallows redelegation or finalizing grades.
 
-### 16.1. Principal, membership, grant và resource
+### 16.1. Principal, Membership, Grant, and Resource
 
 ```ts
 type DelegatedAction = "course:review_submission";
 
 type AuthenticatedSession = {
-  principalId: string; // Từ authentication đã xác minh.
-  principalType: "user"; // Ví dụ này chỉ xét human delegatee.
+  principalId: string; // From verified authentication.
+  principalType: "user"; // This example considers only human delegatees.
 };
 
 type TenantMembership = {
@@ -645,9 +645,9 @@ type Decision =
   | { effect: "Deny"; reason: string };
 ```
 
-**Quan trọng:** TypeScript chỉ mô tả **shape**; không tự xác nhận `DelegationContext` có nguồn đáng tin. Resolver phải tải actor, delegator, grant, course và submission từ authentication/PIP/backend, kiểm tra các định danh và phiên bản. Không được cho client gửi nguyên `delegatorHasCurrentDirectRight=true`.
+**Important:** TypeScript describes only **shape**; it does not automatically certify that `DelegationContext` comes from trusted sources. The resolver must load actor, delegator, grant, course, and submission from authentication/PIP/backend, validating identifiers and revisions. Never let the client send `delegatorHasCurrentDirectRight=true`.
 
-### 16.2. PDP: kiểm tra đúng người, scope, action và hiệu lực
+### 16.2. PDP: Verifying Exact Principal, Scope, Action, and Validity
 
 ```ts
 function decideDelegatedReview(
@@ -710,9 +710,9 @@ function decideDelegatedReview(
 }
 ```
 
-Bình có thể không có permission review **trực tiếp**; grant mở quyền trong scope nếu tất cả điều kiện đúng. Nhưng quyền nguồn của An phải còn hợp lệ và **được phép ủy quyền**. Không đưa `grade:finalize` vào `DelegatedAction` để tránh vô tình cho phép action không delegable theo policy ví dụ.
+Binh may have no **direct** review permission; the grant opens access within scope if all conditions hold. However, An's source authority must remain valid and **delegable**. Exclude `grade:finalize` from `DelegatedAction` to avoid accidentally permitting a non-delegable action under the sample policy.
 
-### 16.3. PIP/resolver: xác minh authenticated actor và delegator
+### 16.3. PIP/Resolver: Verifying Authenticated Actor and Delegator
 
 ```ts
 async function resolveDelegatedReview(
@@ -729,7 +729,7 @@ async function resolveDelegatedReview(
 
   if (!course || !submission || !grant) return null;
 
-  // Resource authoritative và grant scope phải khớp.
+  // Authoritative resources and grant scope must align.
   if (
     submission.courseId !== course.id ||
     submission.tenantId !== course.tenantId ||
@@ -761,8 +761,8 @@ async function resolveDelegatedReview(
     return null;
   }
 
-  // Quyền gốc và quyền delegate của An được lấy từ source tin cậy;
-  // policy có thể yêu cầu assignment và attribute hiện hành.
+  // An's source permission and delegate right come from trusted source;
+  // policy may require current assignment and attributes.
   const sourceRights = await coursePolicyPip.loadDirectRights(
     grant.delegatorId,
     course.id,
@@ -791,11 +791,11 @@ async function resolveDelegatedReview(
 }
 ```
 
-Trong code này, `course!` và dấu `!` trên membership chỉ phục vụ kiểu TypeScript trong nhánh đã kiểm tra; **không được hiểu là bypass runtime validation**. Nếu PIP trả lỗi, handler cần xử lý bằng lỗi dịch vụ/fail closed thay vì coi actor là member hoặc delegator có quyền.
+In this code, `course!` and the `!` on membership serve TypeScript type narrowing inside checked branches only; **never interpret them as bypassing runtime validation**. If the PIP throws an error, the handler must fail closed with a service error rather than treating the actor as a member or the delegator as authorized.
 
-**Lưu ý về độ nhất quán:** tải nhiều nguồn song song có thể tạo snapshot lệch phiên bản. Hệ thống thật cần version/revision và transaction guard phù hợp, đặc biệt khi có thu hồi role/grant xảy ra đồng thời.
+**Consistency note:** loading multiple sources in parallel can yield snapshots with mismatched revisions. Real systems need appropriate version/revision checks and transaction guards, especially when role/grant revocations happen concurrently.
 
-### 16.4. PEP tại API: chỉ nhận ID tham chiếu
+### 16.4. API PEP: Accepts Only Reference IDs
 
 ```ts
 async function reviewSubmissionAsDelegate(
@@ -805,7 +805,7 @@ async function reviewSubmissionAsDelegate(
   const session = await authn.requireVerifiedUser(req);
   if (!session) return res.sendStatus(401);
 
-  // Request chỉ chọn grant ID; không được đặt delegatorId/role tùy ý.
+  // Request selects grant ID only; cannot set arbitrary delegatorId/role.
   const grantId = parseIdentifier(req.params.grantId);
   const submissionId = parseIdentifier(req.params.submissionId);
   const courseId = parseIdentifier(req.params.courseId);
@@ -831,9 +831,9 @@ async function reviewSubmissionAsDelegate(
     return res.sendStatus(403);
   }
 
-  // Domain service bắt buộc tái kiểm tra grant, actor/delegator
-  // membership, delegator authority, tenant, action, course,
-  // submission và version tại lúc commit.
+  // Domain service must recheck grant, actor/delegator
+  // memberships, delegator authority, tenant, action, course,
+  // submission, and revisions at commit time.
   const result = await reviewService.applyWithDelegationGuards({
     actualActorId: ctx.actualActor.userId,
     delegatorId: ctx.delegator.userId,
@@ -867,72 +867,72 @@ async function reviewSubmissionAsDelegate(
 }
 ```
 
-Hàm service là **hợp đồng minh họa**: việc đặt tên `applyWithDelegationGuards` hoặc truyền `expectedRevision` **không tự làm thao tác an toàn**. Implementation phải thật sự tái xác minh điều kiện hiện hành ở điểm ghi hoặc bằng mô hình nhất quán tương đương.
+The service method is an **illustrative contract**: naming it `applyWithDelegationGuards` or passing `expectedRevision` **does not make the operation secure by itself**. The implementation must genuinely re-verify live conditions at write time or via an equivalent consistency model.
 
-## 17. Khác nhau giữa identity proof và authority proof
+## 17. Difference Between Identity Proof and Authority Proof
 
-Một hệ thống thường có hai loại chứng cứ:
+A system typically has two kinds of proof:
 
-| Chứng cứ | Câu hỏi nó trả lời | Điều nó **không** tự chứng minh |
+| Proof | Question It Answers | What It **Does Not** Prove by Itself |
 | --- | --- | --- |
-| Credential/session của Bình | Caller có phải Bình không? | Bình được phép review course 42 |
-| Membership Bình tại tenant A | Bình là thành viên active A? | Bình có quyền gốc của An |
-| Grant G-77 | Có quan hệ ủy quyền An → Bình? | An vẫn có quyền gốc hôm nay |
-| Quyền trực tiếp của An | An được review course 42? | Bình là delegatee hợp lệ |
-| Delegability policy | An được ủy quyền loại action đó? | Grant chưa hết hạn/revoked |
-| Resource authoritative | Submission thuộc course/tenant nào? | Caller được đọc/sửa resource |
-| Signed delegated token | Issuer phát hành chứng cứ với claim/scope nào? | Quyền chưa bị thu hồi nếu policy cần introspection |
+| Binh's credential/session | Is the caller Binh? | That Binh may review course 42 |
+| Binh's membership in tenant A | Is Binh an active member of A? | That Binh holds An's source authority |
+| Grant G-77 | Does an An → Binh delegation exist? | That An still holds source authority today |
+| An's direct permission | May An review course 42? | That Binh is a valid delegatee |
+| Delegability policy | May An delegate that action type? | That the grant is unexpired/unrevoked |
+| Authoritative resource | Which course/tenant does submission belong to? | That the caller may read/edit the resource |
+| Signed delegated token | With what claims/scope did issuer mint proof? | That authority is unrevoked if policy needs introspection |
 
-**Authentication của actor** và **authority lineage của grant** là hai đường xác minh bổ sung, không được thay thế nhau. Khi chỉ một trong hai đường thất bại, phải từ chối.
+**Actor authentication** and **grant authority lineage** are complementary verification paths, never substitutes for each other. Whenever either path fails, deny.
 
-### “Delegator có quyền” vẫn chưa đủ
+### "Delegator Holds Authority" Is Still Insufficient
 
-Nếu An có `grade:finalize` nhưng policy đánh dấu action này **non-delegable**, An không thể trao quyền đó cho Bình. Cần kiểm tra **cả right và canDelegate**, không chỉ một trong hai.
+If An holds `grade:finalize` yet policy marks this action **non-delegable**, An cannot pass that permission to Binh. Check **both the right and `canDelegate`**, not just one of them.
 
-## 18. Loại dữ liệu và phạm vi field của delegatee
+## 18. Data Types and Field Scope of the Delegatee
 
-Một grant review submission không nên tự mở quyền đọc tất cả thông tin học viên.
+A grant to review submissions must not automatically unlock reading all student details.
 
-| Dữ liệu/hành động | Grant `course:review_submission` có cho phép? |
+| Data / Action | Does `course:review_submission` Grant Allow It? |
 | --- | --- |
-| Đọc phần nội dung bài nộp cần review | Có thể, trong submission/course được cấp |
-| Ghi nhận nhận xét review | Có thể, nếu action và field policy cho phép |
-| Đọc email/điện thoại riêng tư học viên | Không mặc định |
-| Đọc ghi chú nội bộ khác course | Không |
-| Chốt điểm học viên | Không; `grade:finalize` là action riêng |
-| Xuất mọi bài nộp của tenant | Không; `report:export` riêng |
-| Gán role cho người khác | Không |
-| Tạo grant mới cho Chi | Không, vì `allowRedelegation=false` |
-| Chuyển khóa học sang tenant khác | Không |
+| Reading submission content needing review | Possibly, within the granted submission/course |
+| Recording review comments | Possibly, if action and field policy allow |
+| Reading student's private email/phone | Not by default |
+| Reading internal notes from another course | No |
+| Finalizing student grades | No; `grade:finalize` is a separate action |
+| Exporting all submissions in the tenant | No; `report:export` is separate |
+| Assigning roles to others | No |
+| Creating a new grant for Chi | No, because `allowRedelegation=false` |
+| Moving the course to another tenant | No |
 
-Nếu endpoint cho Bình gửi toàn bộ JSON:
+If an endpoint lets Binh submit arbitrary JSON:
 
 ```json
 {
-  "comment": "Bài làm cần bổ sung dẫn chứng",
+  "comment": "Submission needs supporting citations",
   "finalGrade": 10,
   "ownerId": "user:Binh",
   "tenantId": "tenant-B"
 }
 ```
 
-backend phải dùng **input allowlist** tương ứng review. Một `Permit` đối với review không làm mọi field trở nên được phép ghi.
+the backend must apply an **input allowlist** suited to review. A `Permit` for reviewing does not make every field writable.
 
-## 19. Worker và confused deputy: phân biệt human actor, delegator, workload
+## 19. Workers and Confused Deputy: Separating Human Actor, Delegator, and Workload
 
-Khi review được xử lý bất đồng bộ:
+When review is processed asynchronously:
 
 ```text
-Bình (actual human actor)
-  └─ request review qua G-77
-     └─ API enqueue job
+Binh (actual human actor)
+  └─ requests review via G-77
+     └─ API enqueues job
         └─ review-worker-1 (workload actor)
-           └─ apply review trong scope của G-77
+           └─ applies review within scope of G-77
 ```
 
-Worker có thể dùng service credential để ghi DB, nhưng không vì vậy được thay Bình hoặc An trong audit.
+The worker may use a service credential to write to the DB, yet must never replace Binh or An in audits.
 
-### Job payload minh họa
+### Illustrative Job Payload
 
 ```json
 {
@@ -948,9 +948,9 @@ Worker có thể dùng service credential để ghi DB, nhưng không vì vậy 
 }
 ```
 
-Đây chỉ là **yêu cầu công việc**. Không tin `authorityFrom` hoặc `action` như bằng chứng cuối nếu message có thể bị sửa/gửi từ nguồn không được phép. Worker phải xác thực nguồn message và workload, tải/verify grant hoặc capability đã được phát hành tin cậy và kiểm tra scope.
+This is only a **work request**. Never trust `authorityFrom` or `action` as final proof if messages can be tampered with or sent from unauthorized sources. The worker must authenticate the message source and workload, load/verify the grant or reliably issued capability, and check scope.
 
-### Ba danh tính trong audit async
+### Three Identities in Asynchronous Audits
 
 ```text
 workloadId = review-worker-1
@@ -959,34 +959,34 @@ delegatedAuthorityFrom = user:An
 grantId = G-77
 ```
 
-Nếu API bị từ chối nhưng vẫn enqueue job rồi worker apply, đó là **enforcement bypass**. Negative test phải kiểm tra queue, DB và outbox, không chỉ HTTP `403`.
+If the API denied the request yet still enqueued a job that the worker applied, that is an **enforcement bypass**. Negative tests must inspect the queue, DB, and outbox, not only HTTP `403`.
 
-### Quyền hết hạn trong thời gian chờ queue
+### Permission Expiring While Queued
 
-Nếu G-77 hết hạn hoặc bị revoke trước khi worker chạy, chọn rõ cơ chế: re-evaluate khi chạy, giới hạn TTL/capability có chính sách thu hồi hoặc hủy job. Không dùng `isAuthorized=true` từ lúc enqueue làm vé thực thi vô thời hạn.
+If G-77 expires or is revoked before the worker runs, explicitly choose the mechanism: re-evaluate at run time, bounded TTL/revocable capability, or cancel the job. Never use `isAuthorized=true` from enqueue time as an eternal execution ticket.
 
-## 20. TOCTOU: grant hợp lệ ở thời điểm kiểm tra nhưng hết quyền trước khi ghi
+## 20. TOCTOU: Grant Valid at Check Time Yet Invalid Before Write
 
-Ví dụ:
+Example:
 
 ```text
-t0: An có thể review và delegate; Bình có grant G-77 active.
-t1: PDP trả Permit cho Bình.
-t2: Admin thu hồi G-77 hoặc gỡ assignment của An.
-t3: Request đang chạy cố commit review.
+t0: An can review and delegate; Binh has active grant G-77.
+t1: PDP returns Permit for Binh.
+t2: Admin revokes G-77 or removes An's assignment.
+t3: In-flight request attempts to commit the review.
 ```
 
-Đây là **time-of-check/time-of-use (TOCTOU)** nếu hệ thống yêu cầu thu hồi có hiệu lực ở t3 nhưng transaction vẫn dùng Permit cũ.
+This is **time-of-check/time-of-use (TOCTOU)** if the system requires revocation to be effective at t3 yet the transaction still acts on the stale Permit.
 
-### Transaction guard phải bảo vệ gì?
+### What Must the Transaction Guard Protect?
 
-- Authenticated actor vẫn là delegatee của grant.
-- Grant active, đúng action/resource/tenant và chưa expiry tại thời điểm yêu cầu theo policy.
-- Membership delegatee còn hiệu lực.
-- Delegator còn membership và **quyền gốc được ủy quyền** cùng quyền delegate.
-- Submission còn thuộc đúng course/tenant và trạng thái review hợp lệ.
-- Phiên bản grant, course, submission và policy còn đúng theo hợp đồng.
-- Side effects/event chỉ xảy ra sau commit hợp lệ.
+- Authenticated actor is still the grant's delegatee.
+- Grant is active, matches action/resource/tenant, and is unexpired at the required time per policy.
+- Delegatee membership remains valid.
+- Delegator retains membership, **the delegated source permission**, and delegate permission.
+- Submission still belongs to the right course/tenant and valid review state.
+- Grant, course, submission, and policy versions match the contract.
+- Side effects/events occur only after a valid commit.
 
 ```text
 BEGIN TRANSACTION / guarded operation
@@ -998,44 +998,44 @@ BEGIN TRANSACTION / guarded operation
 END
 ```
 
-Nếu membership/grant nằm ở dịch vụ khác, một transaction database đơn lẻ **không** khóa được nguồn ngoài. Cần kiến trúc consistency/revision/lease hoặc token/capability TTL phù hợp với cam kết thu hồi. Không chỉ truyền `expectedGrantRevision` rồi giả định service thực sự đã kiểm tra.
+If memberships/grants reside in another service, a single database transaction **cannot** lock external sources. You need an appropriate consistency/revision/lease architecture or token/capability TTL matching the revocation commitment. Never pass `expectedGrantRevision` and assume the service actually checked it.
 
-### Cẩn thận với cache
+### Beware of Caches
 
-Cache key thiếu `delegateeId` hoặc `grantId` có thể tái sử dụng Permit giữa hai người. Một cache tốt phải bind **subject/actor, authority source, grant/version, tenant, action, resource, policy version và context ảnh hưởng quyết định**, đồng thời hỗ trợ invalidation khi grant hoặc quyền nguồn thay đổi.
+A cache key missing `delegateeId` or `grantId` can reuse a Permit between two users. A sound cache binds **subject/actor, authority source, grant/version, tenant, action, resource, policy version, and decision-affecting context**, while supporting invalidation when the grant or source authority changes.
 
-## 21. Revocation, identity lifecycle và cache invalidation
+## 21. Revocation, Identity Lifecycle, and Cache Invalidation
 
-Một grant có thể bị vô hiệu bởi nhiều sự kiện:
+A grant can be invalidated by many events:
 
-| Sự kiện | Điều phải kiểm tra |
+| Event | What Must Be Checked |
 | --- | --- |
-| An revoke G-77 | Grant không còn Permit |
-| Bình rời tenant A | Delegatee không còn đủ tư cách |
-| An rời tenant A | Quyền nguồn mất hiệu lực |
-| Course chuyển owner/assignment | An có còn quyền trực tiếp và delegable? |
-| Bình bị disable account | Authentication hoặc membership từ chối |
-| G-77 expired | Không cho request mới dùng grant theo chính sách |
-| Resource course đổi tenant | Grant cũ không tự theo sang tenant mới |
-| Policy không còn cho delegate review | Grant bị chặn/thu hồi theo rule migration |
-| Group delegatee bị remove | Quyền suy từ userset hết hiệu lực |
-| Token đang lưu offline | TTL/introspection/revocation đáp ứng cam kết |
+| An revokes G-77 | Grant no longer yields Permit |
+| Binh leaves tenant A | Delegatee no longer eligible |
+| An leaves tenant A | Source authority invalidated |
+| Course changes owner/assignment | Does An still hold direct and delegable authority? |
+| Binh's account is disabled | Authentication or membership denies |
+| G-77 expires | Disallow new requests from using grant per policy |
+| Course resource moves tenant | Old grant does not follow to the new tenant |
+| Policy forbids delegating review | Grant blocked/revoked per migration rule |
+| Delegated group member removed | Userset-derived permission invalidated |
+| Offline-stored tokens | TTL/introspection/revocation meets commitment |
 
-Không thể đơn giản xóa một row rồi giả định **mọi service, worker, API instance, cache và token** nhận được thay đổi ngay. Hãy xác định:
+You cannot simply delete a row and assume **every service, worker, API instance, cache, and token** sees the change immediately. Define:
 
-1. Sự kiện nào invalidates grant.
-2. Tác động đến quyết định nào.
-3. Độ trễ thu hồi tối đa cho từng loại action.
-4. Hệ thống xử lý request đang chạy tại lúc thu hồi như thế nào.
-5. Log/alert khi một nguồn dùng grant cũ quá cam kết.
+1. Which events invalidate the grant.
+2. Which decisions are affected.
+3. Maximum revocation latency per action category.
+4. How in-flight requests at revocation time are handled.
+5. Logs/alerts when a source uses a stale grant past the commitment.
 
-**Đặc biệt:** giữ lại audit lịch sử của grant bị thu hồi để điều tra, nhưng không giữ quyền sử dụng grant đó.
+**Specifically:** retain historical audit records of revoked grants for investigation, without retaining permission to use those grants.
 
-## 22. Quản trị delegation và separation of duties
+## 22. Delegation Administration and Separation of Duties
 
-Ủy quyền là thay đổi **ai có thể làm gì**, nên tạo/sửa/xóa grant là chức năng đặc quyền.
+Delegation changes **who can do what**, so creating/modifying/deleting grants are privileged functions.
 
-### Action catalog cho delegation
+### Action Catalog for Delegation
 
 ```text
 delegation:propose
@@ -1044,30 +1044,30 @@ delegation:accept
 delegation:revoke
 delegation:list_own
 delegation:inspect_audit
-delegation:redelegate   // nếu sản phẩm cho phép
+delegation:redelegate   // if supported by product
 ```
 
-Một giảng viên có thể tự cấp một số grant ít rủi ro, nhưng việc cấp quyền nhạy cảm có thể cần **checker độc lập**, hạn mức hoặc review của tenant admin. Quyền cấp grant và quyền sử dụng action được delegate là **hai phép kiểm tra**.
+An instructor may self-issue low-risk grants, while sensitive permissions may require an **independent checker**, quotas, or tenant-admin review. Permission to issue a grant and permission to use the delegated action are **two separate checks**.
 
-Với những grant rủi ro cao mà nền tảng vẫn cho phép ủy quyền, quy trình có thể yêu cầu **quorum phê duyệt**, chẳng hạn hai approver có danh tính đã xác thực và đủ quyền, độc lập với delegator và delegatee theo chính sách. Quorum phải đếm **distinct principals**, bind từng approval vào đúng grant/action/resource/tenant/phiên bản và không được dùng hai session của một người làm hai phiếu. Những action được policy đánh dấu **non-delegable** vẫn phải bị từ chối dù có đủ số người phê duyệt.
+For high-risk grants the platform still allows delegating, workflows may require **approval quorum**, such as two approvers with verified identities and sufficient authority, independent of both delegator and delegatee per policy. Quorum must count **distinct principals**, bind each approval to the exact grant/action/resource/tenant/version, and never allow two sessions of one person to count as two votes. Actions marked **non-delegable** by policy must still be denied even with enough approvers.
 
-### Dynamic SoD khi dùng delegated identity
+### Dynamic SoD When Using Delegated Identity
 
-Ví dụ Bình là checker phải phê duyệt đề nghị sửa điểm do An tạo. Nếu Bình dùng delegated authority từ An để approve đề nghị **của chính An**, hệ thống phải kiểm tra quy tắc SoD trên danh tính **thực tế, nguồn quyền và beneficiary** chứ không chỉ thấy role manager nằm trong token.
+Suppose Binh is the checker who must approve a grade-change proposal created by An. If Binh uses delegated authority from An to approve **An's own proposal**, the system must check SoD rules across **actual, source, and beneficiary** identities rather than merely seeing a manager role in a token.
 
-Các câu hỏi:
+Questions:
 
-- Ai là actual actor?
-- Ai là delegator/authority source?
-- Ai tạo proposal và ai hưởng lợi?
-- Policy có cấm approver là maker/beneficiary/delegator không?
-- Hành động đó có phải loại **được phép delegate** không?
+- Who is the actual actor?
+- Who is the delegator/authority source?
+- Who created the proposal and who benefits?
+- Does policy forbid the approver from being the maker/beneficiary/delegator?
+- Is that action of a **delegable** type?
 
-**Delegation không được dùng làm đường vòng qua SoD**. Với các action không delegable như duyệt chính đề nghị của mình, hệ thống nên cấm grant hoặc kiểm tra quan hệ xung đột tại thời điểm sử dụng.
+**Delegation must never be used to bypass SoD.** For non-delegable actions like approving one's own proposal, forbid issuing grants or enforce conflict checks at usage time.
 
-## 23. Audit: ai làm, làm thay ai, dựa vào grant nào?
+## 23. Auditing: Who Acted, on Whose Behalf, Based on Which Grant?
 
-Audit một delegated action cần bảo toàn provenance:
+Auditing a delegated action must preserve provenance:
 
 ```json
 {
@@ -1090,98 +1090,98 @@ Audit một delegated action cần bảo toàn provenance:
 }
 ```
 
-Với worker, thêm identity của workload và giữ actual business actor. **Không thay actor bằng delegator** vì sẽ làm mất trách nhiệm của người dùng thật.
+For workers, include the workload identity while preserving the actual business actor. **Never replace the actor with the delegator**, as that erases real user accountability.
 
-### Audit các bước cấp grant
+### Auditing Grant Lifecycle Steps
 
-Nên ghi:
+Record:
 
-- Ai tạo/propose grant, người được cấp, nguồn quyền, action/resource/tenant.
-- Ai approve/accept nếu workflow cần.
-- Validity window, policy version, revision và điều kiện đặc biệt.
-- Khi nào grant active, revoked, suspended, expired.
-- Grant nào được dùng cho request/action nào và kết quả.
-- Re-delegation chain nếu cho phép.
-- Thay đổi quyền nguồn/role/membership dẫn đến grant không còn hiệu lực.
+- Who created/proposed the grant, recipient, authority source, action/resource/tenant.
+- Who approved/accepted if workflow required it.
+- Validity window, policy version, revision, and special conditions.
+- When the grant became active, revoked, suspended, expired.
+- Which grant was used for which request/action and its outcome.
+- Re-delegation chain if permitted.
+- Source permission/role/membership changes invalidating the grant.
 
-Hạn chế log token raw, signed URLs, dữ liệu học viên và bí mật. Audit có thể chứa quan hệ người–người nhạy cảm; cần phân quyền đọc log và retention thích hợp.
+Avoid logging raw tokens, signed URLs, student data, and secrets. Audits can contain sensitive person-to-person relationships; restrict log access and set appropriate retention.
 
-### Permit không đồng nghĩa Applied
+### Permit Does Not Equal Applied
 
-PDP có thể Permit lúc `t1` nhưng transaction bị Conflict vì grant hết hiệu lực. Log nên thể hiện `authorizationDecision=Permit`, `executionOutcome=Conflict`, không ghi “An đã review” hay “Bình đã review” khi không có thao tác commit.
+The PDP may Permit at `t1`, yet the transaction hits Conflict because the grant lost validity. Logs should record `authorizationDecision=Permit`, `executionOutcome=Conflict`, never logging "An reviewed" or "Binh reviewed" when no commit occurred.
 
-## 24. Threat matrix: lỗi thiết kế Delegate identity
+## 24. Threat Matrix: Delegate Identity Design Flaws
 
-| Lỗi | Kịch bản | Cách khắc phục |
+| Flaw | Scenario | Remediation |
 | --- | --- | --- |
-| **Identity spoofing** | Client gửi `actingAs=An`, server tin ngay | Authn actor thật, verify grant binding |
-| **Account sharing** | Bình dùng password của An | Không chia credential, delegated session/grant |
-| **Privilege amplification** | Grant review mở cả finalize/publish | Action allowlist và delegation ceiling |
-| **Cross-tenant** | Grant tenant A dùng cho course tenant B | Resource authoritative + tenant membership |
-| **BOLA/IDOR** | Grant course 42 dùng cho course 99 | Object scope và nested resource binding |
-| **BFLA** | Delegatee gọi admin action vì có cờ delegated | Canonical action và PEP mọi entry point |
-| **Self-delegation** | An tự cấp grant không có nghiệp vụ hoặc bypass policy | Quy tắc riêng cho self-grant, default deny |
-| **Forged approval** | Client tự đặt `issuedBy=An`, `status=active` | Grant store/issuer đáng tin |
-| **Stale delegator rights** | An mất permission nhưng grant vẫn cho Bình review | Re-evaluate/consistency theo policy |
-| **Stale delegatee membership** | Bình bị disable nhưng API còn Permit | Authn/membership/revocation |
-| **Replay** | Dùng grant đã revoked hoặc hết hạn | Status/TTL/revision, capability protection |
-| **Redelegation abuse** | Bình cấp tiếp cho Chi dù G-77 cấm | Chính sách chain và tất cả hops |
-| **Confused deputy** | Worker có quyền DB rộng đọc tenant khác | Actor delegation + workload scope |
-| **Lost attribution** | Audit ghi An là người làm | Ghi actor Bình, authority An, workload |
-| **Cache collision** | Permit của Bình/G-77 dùng cho user khác | Cache binding actor/grant/resource/tenant |
-| **Mass assignment** | Body sửa `delegateeId` hoặc `actions` | DTO allowlist, grant edit action riêng |
+| **Identity spoofing** | Client sends `actingAs=An`, server trusts blindly | Authenticate real actor, verify grant binding |
+| **Account sharing** | Binh uses An's password | Never share credentials; use delegated session/grant |
+| **Privilege amplification** | Review grant also unlocks finalize/publish | Action allowlist and delegation ceiling |
+| **Cross-tenant** | Tenant A grant used on tenant B course | Authoritative resource + tenant membership |
+| **BOLA/IDOR** | Course 42 grant used on course 99 | Object scope and nested resource binding |
+| **BFLA** | Delegatee invokes admin action due to delegated flag | Canonical action and PEP at every entry point |
+| **Self-delegation** | An self-issues grant lacking business basis or bypassing policy | Dedicated rules for self-grant, default deny |
+| **Forged approval** | Client sets `issuedBy=An`, `status=active` | Trusted grant store/issuer |
+| **Stale delegator rights** | An loses permission yet grant still lets Binh review | Re-evaluate/consistency per policy |
+| **Stale delegatee membership** | Binh is disabled yet API still Permits | Authn/membership/revocation |
+| **Replay** | Reusing a revoked or expired grant | Status/TTL/revision, capability protection |
+| **Redelegation abuse** | Binh grants onward to Chi despite G-77 forbidding it | Chain policy and check every hop |
+| **Confused deputy** | Worker with broad DB rights reads another tenant | Actor delegation + workload scope |
+| **Lost attribution** | Audit logs An as the doer | Log actor Binh, authority An, workload |
+| **Cache collision** | Binh/G-77 Permit served to another user | Cache binding actor/grant/resource/tenant |
+| **Mass assignment** | Body modifies `delegateeId` or `actions` | DTO allowlist, separate grant edit action |
 
-Để biết sai ở đâu, kiểm thử cả **PDP decision** và **PEP/side effects**. Một API trả `403` nhưng vẫn enqueue job hoặc ghi DB trước khi từ chối vẫn là lỗi bảo mật.
+To pinpoint where things fail, test both the **PDP decision** and **PEP/side effects**. An API returning `403` yet still enqueueing a job or writing to DB before rejecting remains a security flaw.
 
-## 25. Ma trận kiểm thử định danh bên được ủy quyền
+## 25. Delegate Identity Test Matrix
 
 Fixture:
 
 ```text
 tenant-A:
-  An: teacher, active, assigned course-42, can delegate review
-  Bình: teaching assistant, active
+  An: teacher, active, assigned course-42, may delegate review
+  Binh: teaching assistant, active
   Chi: viewer, active
   course-42: review_open
   submission-19: submitted, belongs to course-42
-  course-43: review_open, NOT delegated to Bình
+  course-43: review_open, NOT delegated to Binh
 
 tenant-B:
   course-99: review_open
-  Bình: no active membership B
+  Binh: no active membership B
 
 grant G-77:
-  An -> Bình
+  An -> Binh
   action=course:review_submission
   course=course-42, tenant=A
   status=active, within validity window
   allowRedelegation=false
 ```
 
-### 25.1. Quyết định quyền
+### 25.1. Authorization Decisions
 
-| Actor/thao tác | Grant/context | Kỳ vọng |
+| Actor / Operation | Grant / Context | Expected |
 | --- | --- | --- |
-| Bình review submission-19 | G-77 hợp lệ, An còn quyền | Permit |
-| Chi review submission-19 | Cố dùng G-77 của Bình | Deny do delegatee identity |
-| Anonymous review | G-77 tồn tại | Không xác thực, không execute |
-| Bình review course-43 | G-77 chỉ course-42 | Deny |
-| Bình review course-99 tenant B | G-77 thuộc A | Deny |
-| Bình gọi `grade:finalize` | G-77 chỉ review | Deny |
-| Bình gửi `X-Act-As: An` không có G-77 | Header tự khai | Deny |
-| Bình review khi G-77 pending | Chưa active | Deny |
-| Bình review sau expiresAt | Expired | Deny |
-| Bình review sau revoked | Revoke | Deny |
-| Bình review sau khi An mất quyền nguồn | Stale authority | Deny theo policy |
-| Bình bị removed khỏi tenant A | Membership invalid | Deny |
-| Bình muốn delegate tiếp Chi | `allowRedelegation=false` | Deny |
-| Worker thiếu valid actor delegation | Chỉ có `isAuthorized=true` | Không execute |
-| API PIP timeout | Không xác minh được grant/actor | Không execute |
-| Resource status review_closed | Action không hợp lệ theo ABAC | Deny |
-| Bình review hợp lệ và sau đó retry | Idempotent action theo contract | Không tạo side effect trái quyền lặp |
-| Bình có role trực tiếp reviewer | Không cần G-77 | Xét theo direct access policy, không giả delegation |
+| Binh reviews submission-19 | Valid G-77, An still holds authority | Permit |
+| Chi reviews submission-19 | Attempts to use Binh's G-77 | Deny due to delegatee identity |
+| Anonymous review | G-77 exists | Unauthenticated, do not execute |
+| Binh reviews course-43 | G-77 covers only course-42 | Deny |
+| Binh reviews course-99 tenant B | G-77 belongs to A | Deny |
+| Binh invokes `grade:finalize` | G-77 allows only review | Deny |
+| Binh sends `X-Act-As: An` without G-77 | Self-declared header | Deny |
+| Binh reviews while G-77 is pending | Not yet active | Deny |
+| Binh reviews past expiresAt | Expired | Deny |
+| Binh reviews after revocation | Revoked | Deny |
+| Binh reviews after An loses source authority | Stale authority | Deny per policy |
+| Binh removed from tenant A | Membership invalid | Deny |
+| Binh attempts to delegate onward to Chi | `allowRedelegation=false` | Deny |
+| Worker lacks valid actor delegation | Only `isAuthorized=true` present | Do not execute |
+| API PIP timeout | Cannot verify grant/actor | Do not execute |
+| Resource status review_closed | Action invalid per ABAC | Deny |
+| Binh validly reviews and then retries | Idempotent action per contract | No repeated unauthorized side effects |
+| Binh holds direct reviewer role | No need for G-77 | Evaluate via direct access policy, never fake delegation |
 
-### 25.2. Unit test PDP minh họa
+### 25.2. Illustrative PDP Unit Tests
 
 ```ts
 import { expect, it } from "vitest";
@@ -1263,7 +1263,7 @@ it("blocks delegation when delegator loses direct authority", () => {
 });
 
 it("blocks unexpected re-delegation capability", () => {
-  // Cast trong test mô phỏng input runtime trái policy/type.
+  // Cast in test simulates runtime input violating policy/type.
   const invalidGrant = {
     ...baseContext.grant,
     allowRedelegation: true,
@@ -1275,43 +1275,43 @@ it("blocks unexpected re-delegation capability", () => {
 });
 ```
 
-Lưu ý: unit test chỉ đánh giá pure policy trên fixture. **Không chứng minh** backend đã xác thực token của Bình hoặc PIP tải grant G-77 từ nguồn đáng tin. Cần integration tests và test trust boundary.
+Note: unit tests evaluate only pure policy over fixtures. **They do not prove** that the backend authenticated Binh's token or that the PIP loaded grant G-77 from a trusted source. Integration tests and trust-boundary tests are required.
 
-### 25.3. Integration test API và no-side-effect
+### 25.3. API Integration and No-Side-Effect Tests
 
 ```text
-Given: Chi đăng nhập với token thật của Chi.
-When:  Chi dùng URL grant G-77 của Bình để review submission-19.
-Then:  API từ chối.
-And:   submission state/version không đổi.
-And:   không có SubmissionReviewed event/job.
+Given: Chi logs in with Chi's real token.
+When:  Chi uses URL with Binh's grant G-77 to review submission-19.
+Then:  API denies.
+And:   submission state/version remain unchanged.
+And:   no SubmissionReviewed event/job is emitted.
 
-Given: Bình đăng nhập, G-77 active, An còn quyền trên course-42.
-When:  Bình review submission-19.
-Then:  API kiểm tra grant binding và resource.
-And:   chỉ field được phép được cập nhật.
-And:   audit ghi actualActor=Bình, authorityFrom=An.
+Given: Binh logs in, G-77 active, An still holds permission on course-42.
+When:  Binh reviews submission-19.
+Then:  API verifies grant binding and resource.
+And:   only permitted fields are updated.
+And:   audit records actualActor=Binh, authorityFrom=An.
 
-Given: Bình được Permit ở controller.
-When:  Admin revoke G-77 trước DB commit.
-Then:  transaction guard từ chối/conflict theo policy.
-And:   không cập nhật submission hoặc phát event thành công.
+Given: Binh receives Permit in controller.
+When:  Admin revokes G-77 before DB commit.
+Then:  transaction guard denies/conflicts per policy.
+And:   no submission update or success event occurs.
 
-Given: Grant G-77 đã expired, queue vẫn còn job cũ.
-When:  Worker bắt đầu chạy.
-Then:  Worker không dùng service account để bypass grant.
-And:   không xuất/ghi dữ liệu ngoài scope.
+Given: Grant G-77 expired while an old job remains in queue.
+When:  Worker starts running.
+Then:  Worker does not use service account to bypass grant.
+And:   no out-of-scope data is exported/written.
 
-Given: Bình ở tenant-A, client thay submissionId sang tenant-B.
-When:  API tải resource authoritative.
-Then:  Deny/404 đúng contract; tài nguyên B không đổi.
+Given: Binh is in tenant-A, client changes submissionId to tenant-B.
+When:  API loads authoritative resource.
+Then:  Deny/404 per contract; tenant B resource untouched.
 ```
 
-## 26. Concurrency, policy rollout và coverage
+## 26. Concurrency, Policy Rollout, and Coverage
 
-### Test TOCTOU bằng barrier
+### Testing TOCTOU with Barriers
 
-Dùng test hook hoặc barrier để dừng request sau PDP Permit:
+Use a test hook or barrier to pause a request right after PDP Permit:
 
 ```text
 Request A: Resolve -> PDP Permit -> [barrier] -> Guarded write
@@ -1319,48 +1319,48 @@ Request B:                         revoke grant / remove An role
 Expected:                                             no commit
 ```
 
-Không phụ thuộc `sleep(100)`; yêu cầu transaction guard phải thực sự kiểm tra nguồn quyền tại thời điểm commit theo consistency contract. Nếu không thể bảo đảm thu hồi tức thì, báo cáo phải nêu rõ độ trễ hiệu lực và các action chịu ảnh hưởng.
+Do not rely on `sleep(100)`; require the transaction guard to genuinely check source authority at commit time per the consistency contract. If immediate revocation cannot be guaranteed, document the effective latency and affected actions.
 
-### Khi policy thay đổi
+### When Policy Changes
 
-Một policy version mới có thể cấm delegate `course:review_submission` cho nhóm chưa có khóa đào tạo. Grant cũ được xử lý ra sao? Cần rule migration hoặc tái kiểm tra policy, không âm thầm giữ mọi grant cũ được phép nếu nền tảng vừa thu hồi delegation do rủi ro.
+A new policy version may prohibit delegating `course:review_submission` to groups lacking training. How are existing grants handled? Migration rules or policy re-evaluation are needed—never silently leave all old grants active when the platform just revoked delegation due to risk.
 
-### Coverage không chỉ theo URL
+### Coverage Beyond URLs Alone
 
-Nên kiểm tra:
+Verify:
 
-- REST v1/v2, GraphQL, RPC, WebSocket, worker, batch và admin CLI có cùng action semantics.
-- Direct actor và delegated actor được phân biệt trong policy và audit.
-- Positive control (Bình hợp lệ có thể review).
-- Negative identity spoof (Chi dùng grant của Bình).
+- REST v1/v2, GraphQL, RPC, WebSocket, workers, batches, and admin CLI share identical action semantics.
+- Direct actors and delegated actors are distinguished in policy and audits.
+- Positive control (valid Binh can review).
+- Negative identity spoofing (Chi uses Binh's grant).
 - Wrong tenant/resource/action.
 - Delegator/delegatee revocation, policy/role changes.
-- Token audience/issuer/expiry/scope và gateway header trust.
-- Multiple grants cùng user, chọn đúng grant và không hợp nhất bừa quyền.
-- Chain redelegation bị cấm hoặc có kiểm soát.
-- Không có side effects DB/outbox/job/file/email sau Deny.
-- Cache không tái dùng Permit sai actor/tenant/resource/grant.
-- Đường cấp/sửa grant có authorization riêng, không mass assignment.
+- Token audience/issuer/expiry/scope and gateway header trust.
+- Multiple grants for the same user: select exact grant and never blindly merge permissions.
+- Chain redelegation blocked or controlled.
+- Zero DB/outbox/job/file/email side effects after Deny.
+- Cache never reuses Permit across wrong actor/tenant/resource/grant.
+- Grant creation/editing paths have dedicated authorization, no mass assignment.
 
-## 27. Bài tập thực hành
+## 27. Practice Exercise
 
-Một nền tảng giáo dục dùng nhiều tenant có:
+A multi-tenant educational platform has:
 
 ```text
 Tenant A:
-  Giảng viên An: teacher, assigned course-42, được quyền delegate review
-  Trợ giảng Bình: active member, chưa có review permission trực tiếp
-  Trợ giảng Chi: active member, không được nhận grant
+  Instructor An: teacher, assigned course-42, allowed to delegate review
+  TA Binh: active member, lacks direct review permission
+  TA Chi: active member, not granted delegation
   course-42: review_open
   submission-19: submitted
 
 Tenant B:
   course-99: review_open
-  Bình: không có membership active
+  Binh: no active membership
 
 Grant G-77:
   delegator=An
-  delegatee=Bình
+  delegatee=Binh
   tenant=A
   resource=course-42
   action=course:review_submission
@@ -1369,27 +1369,27 @@ Grant G-77:
   allowRedelegation=false
 ```
 
-Thực hành:
+Exercises:
 
-1. **Vẽ sơ đồ identity:** nêu authenticated actor, delegator, delegatee, authority source, resource và workload khi có worker.
-2. **Mô hình grant:** xây schema có canonical principal IDs, tenant, action/resource, validity, status/revision, issuer và policy version.
-3. **Thiết kế PIP:** nguồn nào chứng minh actor, membership Bình, quyền gốc An, quyền delegate, resource và grant?
-4. **Viết PDP:** chỉ Permit khi đúng identity binding, action, tenant, course/submission, hiệu lực và ABAC.
-5. **Thiết kế PEP:** REST handler và domain service phải kiểm tra gì? Có thể cho client gửi `X-Act-As` hoặc `isDelegated=true` như bằng chứng không?
-6. **Thiết kế token:** nêu cách verify issuer, audience, expiry, subject/actor semantics, scope và chống sao chép quyền An ngoài grant.
-7. **Thiết kế worker:** ghi riêng workload identity, người thật thực hiện và nguồn quyền. Quyết định ra sao nếu grant revoked trước lúc job chạy?
-8. **Viết ít nhất 12 ca test:** Bình hợp lệ, Chi giả mạo, thiếu authn, sai course, sai tenant, finalize grade, expired/revoked, An mất quyền, Bình rời tenant, gateway header giả, PIP lỗi và TOCTOU.
-9. **Thiết kế audit:** actor Bình, authority An, grant G-77, policy version, action, resource, PDP decision, execution outcome.
-10. **Mở rộng:** nếu cho Bình ủy quyền tiếp Chi, làm sao giới hạn depth, action scope, expiry và kiểm tra từng hop trong chain?
+1. **Draw an identity diagram:** identify authenticated actor, delegator, delegatee, authority source, resource, and workload when a worker is involved.
+2. **Model the grant:** design a schema with canonical principal IDs, tenant, action/resource, validity, status/revision, issuer, and policy version.
+3. **Design the PIP:** which sources verify the actor, Binh's membership, An's source permission, delegate permission, resource, and grant?
+4. **Write the PDP:** Permit only when identity binding, action, tenant, course/submission, validity, and ABAC all hold.
+5. **Design the PEP:** what must the REST handler and domain service verify? Can the client send `X-Act-As` or `isDelegated=true` as proof?
+6. **Design tokens:** explain how to verify issuer, audience, expiry, subject/actor semantics, scope, and prevent copying An's authority outside the grant.
+7. **Design the worker:** separately record workload identity, actual acting human, and authority source. How to decide if the grant was revoked before the job ran?
+8. **Write at least 12 test cases:** valid Binh, spoofed Chi, missing authn, wrong course, wrong tenant, finalize grade, expired/revoked, An losing authority, Binh leaving tenant, spoofed gateway header, PIP failure, and TOCTOU.
+9. **Design auditing:** actor Binh, authority An, grant G-77, policy version, action, resource, PDP decision, execution outcome.
+10. **Extension:** if Binh were allowed to delegate onward to Chi, how would you cap depth, action scope, expiry, and verify every hop in the chain?
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Question
 
-**Tình huống:** Bình đăng nhập bằng tài khoản của mình và gửi `X-Act-As: user:An` tới endpoint `grade:finalize`. API kiểm tra An có quyền chốt điểm rồi ghi lại thao tác với `actorId=An`, không kiểm tra grant nào được phát hành cho Bình.
+**Scenario:** Binh logs in with his own account and sends `X-Act-As: user:An` to the `grade:finalize` endpoint. The API checks that An holds permission to finalize grades and records the operation with `actorId=An`, without checking whether any grant was issued to Binh.
 
-**Đáp án:** Đây là lỗi **giả mạo danh tính được ủy quyền và leo thang quyền**. Header không chứng minh Bình được An ủy quyền; endpoint cũng dùng quyền gốc của An cho action không được cấp. Hệ thống phải giữ `actualActor=Bình`, xác thực Bình, kiểm chứng grant gắn Bình–An–action–resource–tenant–time và kiểm tra action có delegable không. Vì không có grant `grade:finalize` hợp lệ, phải Deny, không cập nhật điểm và audit ghi request bị từ chối đúng actor.
+**Answer:** This is a **delegated identity spoofing and privilege escalation** flaw. The header does not prove An delegated to Binh; the endpoint also uses An's source authority for an ungranted action. The system must preserve `actualActor=Binh`, authenticate Binh, verify a grant binding Binh–An–action–resource–tenant–time, and verify whether the action is delegable. Since no valid `grade:finalize` grant exists, it must Deny, make no grade update, and audit the denied request under the true actor.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Delegate identity là danh tính bên thực sự nhận và sử dụng quyền được ủy quyền**, không phải một tài khoản giả danh delegator. Trong mọi request, cần biết **ai thực sự thao tác, thay mặt ai, dựa trên grant nào**. Authentication chứng minh actor; delegation authorization chứng minh nguồn thẩm quyền, action, resource, tenant và điều kiện hiện hành.
+**Delegate identity is the identity of the party actually receiving and exercising delegated authority**, not an alias impersonating the delegator. In every request, we must know **who actually acted, on whose behalf, and based on which grant**. Authentication proves the actor; delegation authorization proves the authority source, action, resource, tenant, and current conditions.
 
-Thiết kế an toàn phải giữ **canonical actor identity, delegator authority, delegatee binding, grant scope/expiry/revocation, quyền delegable, tenant/object/field constraints, PIP–PDP–PEP, transaction guard, audit cả human và workload**, cùng kiểm thử chống spoofing, re-delegation, TOCTOU và confused deputy. **Không có grant và Permit hợp lệ thì không được thực thi action dù actor đã đăng nhập hoặc service có credential mạnh.**
+A secure design must uphold **canonical actor identity, delegator authority, delegatee binding, grant scope/expiry/revocation, delegable permissions, tenant/object/field constraints, PIP–PDP–PEP, transaction guards, auditing of both humans and workloads**, along with testing against spoofing, re-delegation, TOCTOU, and confused deputy. **Without a valid grant and Permit, the action must never execute even if the actor is logged in or the service holds strong credentials.**

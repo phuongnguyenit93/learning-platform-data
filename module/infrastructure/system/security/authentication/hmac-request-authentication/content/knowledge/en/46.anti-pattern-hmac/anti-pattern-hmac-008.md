@@ -1,46 +1,46 @@
-# Hard-code secret: anti-pattern nguy hiểm trong xác thực HTTP request bằng HMAC
+# Hard-Coding Secrets: A Dangerous Anti-Pattern in HMAC HTTP Request Authentication
 
-## 1. Bối cảnh và mục tiêu
+## 1. Context and Objectives
 
-Trong module `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`, HTTP client và server dùng một **shared secret** để tạo và kiểm tra HMAC của **canonical request**. Hợp đồng ký có thể bảo vệ HTTP method, URI/query, một số header và body hoặc digest của body. Server còn kiểm tra timestamp/nonce để chống replay, key ID và vòng đời secret để hỗ trợ rotation, xử lý biến đổi qua gateway/proxy, rồi mới dùng danh tính đã xác minh để quyết định **authorization**.
+In the `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION` module, an HTTP client and server use a **shared secret** to create and verify the HMAC of a **canonical request**. The signing contract can protect the HTTP method, URI/query, selected headers, and body or body digest. The server also checks timestamp/nonce for replay protection, key ID and secret lifecycle for rotation, handles gateway/proxy transformations, and only then uses the verified identity for **authorization**.
 
-Một lỗi dễ mắc là **hard-code secret**: đặt shared secret trực tiếp trong source Java, file cấu hình commit lên Git, Dockerfile, script build hoặc ứng dụng client phát hành cho người dùng. Hệ thống có thể vượt qua mọi unit test HMAC nhưng vẫn mất khả năng bảo vệ khi người khác đọc được secret. Với shared secret, người có secret có thể tạo một **chữ ký mới** cho request do họ lựa chọn; họ không cần tìm va chạm SHA-256 hoặc sửa một chữ ký có sẵn.
+A common mistake is **hard-coding the secret**: placing the shared secret directly in Java source code, config files committed to Git, Dockerfiles, build scripts, or client apps shipped to users. The system can pass every HMAC unit test yet lose all protection once someone reads the secret. With a shared secret, anyone holding the secret can generate a **fresh signature** for any request of their choosing; they do not need to find SHA-256 collisions or modify an existing signature.
 
-Bài **Hard-code secret** thuộc chương **Anti-pattern HMAC** tập trung vào nguyên nhân, rủi ro, cách phát hiện và cách sửa anti-pattern này trong hệ thống Java/Spring. Người học cần phân biệt việc **không để secret trong mã nguồn** với việc **thực sự quản lý vòng đời secret một cách an toàn**.
+The **Hard-Coding Secrets** lesson in the **HMAC Anti-patterns** chapter examines causes, risks, detection, and remediation in Java/Spring systems. Learners must distinguish **keeping secrets out of source code** from **truly managing the secret lifecycle securely**.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Nhận diện hard-code secret trong Java, Spring configuration, test fixture, build/CI, container image, log và SDK phân phối ra ngoài.
-- Giải thích đường tấn công khi attacker đọc JAR, Git history hoặc mobile/web client và lấy được HMAC secret.
-- Chọn cách cấp/đọc secret từ nguồn quản lý được bảo vệ, gắn đúng key ID, client/tenant và trạng thái khóa.
-- Viết verifier dùng JCA `Mac`, registry và secret provider mà **không đặt secret production trong source**.
-- Thực hiện **revoke/rotate** khi secret đã lộ; không nhầm việc xóa dòng code với xử lý xong sự cố.
-- Thiết kế unit/integration/CI security tests, observability và runbook để ngăn secret hard-code quay lại.
+- Identify hard-coded secrets in Java, Spring configs, test fixtures, build/CI, container images, logs, and distributed SDKs.
+- Explain the attack path when an attacker reads JARs, Git history, or mobile/web clients and extracts the HMAC secret.
+- Choose how to provision/load secrets from a protected managed source bound to the right key ID, client/tenant, and key state.
+- Write a verifier using JCA `Mac`, a registry, and a secret provider **without putting production secrets in source**.
+- Execute **revoke/rotate** when a secret leaks; never mistake deleting a line of code for resolving an incident.
+- Design unit/integration/CI security tests, observability, and runbooks to prevent hard-coded secrets from returning.
 
-## 2. Hard-code secret là gì, và có khác hard-code key ID?
+## 2. What Is a Hard-Coded Secret, and How Does It Differ from a Hard-Coded Key ID?
 
-Một secret bị **hard-code** khi giá trị có khả năng xác thực thực tế bị nhúng cố định vào artifact hoặc cấu hình không được quản lý như bí mật. Điều này không chỉ giới hạn ở `static final String`.
+A secret is **hard-coded** when a value capable of real authentication is statically embedded in an artifact or configuration not managed as a secret. This is not limited to `static final String`.
 
-| Giá trị | Ví dụ | Có nên nằm trong source? | Vì sao |
+| Value | Example | Should it be in source? | Why |
 | --- | --- | --- | --- |
-| HMAC shared secret **production** | 32 byte ngẫu nhiên dùng để ký request thật | **Không** | Ai biết secret có thể ký request mới |
-| HMAC shared secret **sandbox thật** có quyền với dữ liệu nhạy cảm | Credential của môi trường thử nghiệm kết nối dịch vụ thật | **Không** | Quyền sandbox vẫn có thể bị lạm dụng |
-| Key ID | `partner-orders-2026b` | Có thể có trong config/metadata theo policy, **không phải bằng chứng danh tính** | Key ID là khóa tra cứu, không chứa bí mật |
-| Algorithm allowlist | `HmacSHA256` | Có | Đây là lựa chọn thuật toán, không phải key material |
-| Canonical contract version | `HMAC-REQ-V2` | Có | Quy định cách dựng bytes được ký |
-| Secret reference | `vault://integrations/partner-a/key-v2` | Có thể, nếu chỉ là định danh không tiết lộ access token | Không nên nhét credential để truy cập vault vào URL |
-| Test-only secret rõ ràng là giả | Vector thuật toán hoặc `new byte[32]` trong test thuần | Có, với phạm vi **chỉ test**, được review | Không được cấp quyền vào hệ thống thật |
-| Public API key không dùng để xác thực HMAC | Tên ứng dụng, public client ID | Tùy hợp đồng | Không được gán quyền chỉ bằng giá trị công khai |
+| **Production** HMAC shared secret | 32 random bytes used to sign live requests | **No** | Anyone knowing the secret can sign new requests |
+| **Real sandbox** HMAC shared secret with access to sensitive data | Test-env credential connected to real services | **No** | Sandbox permissions can still be abused |
+| Key ID | `partner-orders-2026b` | Can live in config/metadata per policy, **not proof of identity** | Key ID is a lookup key, not a secret |
+| Algorithm allowlist | `HmacSHA256` | Yes | Algorithm selection, not key material |
+| Canonical contract version | `HMAC-REQ-V2` | Yes | Defines how signed bytes are constructed |
+| Secret reference | `vault://integrations/partner-a/key-v2` | Possible, if merely an identifier exposing no access token | Never put vault access credentials inside the URL |
+| Explicitly dummy test-only secret | Algorithm vector or `new byte[32]` in pure tests | Yes, **test-only** scope, reviewed | Must never be granted access in real systems |
+| Public API key not used for HMAC authentication | App name, public client ID | Depends on contract | Never grant permissions solely from a public value |
 
-Điểm cốt lõi: **key ID không phải shared secret**. Client có thể công khai key ID trong `X-Key-Id`, nhưng server vẫn phải dùng registry đáng tin tìm đúng secret, xác minh MAC, kiểm tra freshness và mới tạo principal.
+Core point: **a key ID is not a shared secret**. Clients may send the key ID publicly in `X-Key-Id`, while the server still uses a trusted registry to find the right secret, verify the MAC, check freshness, and only then build the principal.
 
-Một giá trị được “mã hóa Base64”, băm hoặc ghép chuỗi trong code **vẫn là secret hard-code** nếu ứng dụng có thể khôi phục nó để tính HMAC. Obfuscation không biến credential tĩnh thành bí mật.
+A value that is "Base64-encoded," hashed, or concatenated in code **is still a hard-coded secret** if the application can reconstruct it to compute HMAC. Obfuscation does not turn a static credential into a secret.
 
-## 3. Các biểu hiện thường gặp trong Java/Spring
+## 3. Common Manifestations in Java/Spring
 
-### 3.1. Hằng `static final` trong code
+### 3.1. `static final` Constants in Code
 
-**Không an toàn:**
+**Insecure:**
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -48,7 +48,7 @@ import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 
 public final class BadHmacSigner {
-    // Chỉ là chuỗi giả minh họa anti-pattern, không phải secret thật.
+    // Dummy placeholder string illustrating the anti-pattern, not a real secret.
     private static final String SHARED_SECRET =
             "DO_NOT_USE_STATIC_DEMO_SECRET_IN_REAL_SYSTEMS";
 
@@ -62,157 +62,157 @@ public final class BadHmacSigner {
 }
 ```
 
-Vấn đề không nằm ở cách gọi `Mac.getInstance`, mà ở `SHARED_SECRET` bị nhúng vào class file/JAR. Biến `private`, `final` hay việc dùng Java module không ngăn người đã có artifact đọc hằng số qua disassembler, decompiler hoặc công cụ xem strings.
+The issue is not how `Mac.getInstance` is called, but that `SHARED_SECRET` is embedded inside the class file/JAR. `private`, `final`, or Java modules do not stop anyone holding the artifact from reading the constant via disassembler, decompiler, or `strings`.
 
-### 3.2. Cấu hình Spring có default secret
+### 3.2. Spring Configuration with Default Secrets
 
-**Không an toàn:**
+**Insecure:**
 
 ```java
-// Đừng đưa credential thực vào defaultValue của @Value.
+// Never place a real credential as the defaultValue of @Value.
 @Value("${integration.hmac.secret:my-production-secret}")
 private String sharedSecret;
 ```
 
-Trong ví dụ trên, `my-production-secret` chỉ là placeholder mô phỏng một cấu hình sai. Nếu secret thật được đưa vào default value thì môi trường quên cấu hình vẫn có thể khởi động bằng cùng một credential cố định.
+Above, `my-production-secret` is just a placeholder simulating a misconfiguration. If a real secret is put into the default value, any environment missing configuration can boot using that same fixed credential.
 
-Một lỗi tương tự:
+A similar mistake:
 
 ```yaml
-# application-prod.yml bị commit vào repository: KHÔNG ĐƯỢC LÀM.
+# application-prod.yml committed to repository: DO NOT DO THIS.
 integration:
   hmac:
     keyId: partner-orders-v2
     secret: "DO_NOT_USE_EXAMPLE_AS_CREDENTIAL"
 ```
 
-Đặt tên file là `application-prod.yml`, sử dụng một repository riêng hay chỉ ẩn UI không làm nội dung trở thành nơi lưu secret an toàn.
+Naming the file `application-prod.yml`, using a private repo, or hiding it in a UI does not make it safe secret storage.
 
-### 3.3. Hard-code trong test và tài liệu rồi bị dùng ở production
+### 3.3. Hard-Coded in Tests and Docs, Then Reused in Production
 
-Test-only vectors là hợp lệ khi secret hoàn toàn giả và không được registry thật chấp nhận. Rủi ro xuất hiện khi:
+Test-only vectors are valid when the secret is completely fake and rejected by real registries. Risk arises when:
 
-- Mã production import lại fixture có `TEST_SECRET` để làm default.
-- Một test secret được cấp quyền vào sandbox kết nối dữ liệu thật.
-- Ví dụ trong README được copy thẳng vào service mới.
-- Test pipeline dùng một secret chung cho tất cả môi trường.
-- Snapshot logs hoặc tài liệu chứa giá trị secret thật dù source code không chứa.
+- Production code imports a test fixture containing `TEST_SECRET` as a fallback default.
+- A test secret is granted permissions in a sandbox connected to real data.
+- Examples in a README are copied verbatim into a new service.
+- Test pipelines share one secret across all environments.
+- Snapshot logs or docs contain real secrets even if source code does not.
 
-**Phân biệt:** một golden vector HMAC với key giả không phải anti-pattern. Anti-pattern là để key có quyền thực tế trở thành tài liệu, fixture hoặc artifact có thể đọc rộng rãi.
+**Distinction:** a golden HMAC vector with a dummy key is not an anti-pattern. The anti-pattern is letting a key with real permissions live inside docs, fixtures, or broadly readable artifacts.
 
-## 4. Secret rò rỉ qua nhiều artifact, không chỉ file `.java`
+## 4. Secrets Leak Through Many Artifacts, Not Just `.java` Files
 
 ```mermaid
 flowchart TD
-    S["Secret được viết trong source/config"] --> G["Git commit + history"]
+    S["Secret written in source/config"] --> G["Git commits + history"]
     S --> B["Build pipeline / unit test logs"]
     S --> J["JAR / class files / fat JAR"]
     S --> I["Container image layers"]
     S --> D["Docs, tickets, screenshots"]
-    G --> A["Người đọc repo, bản clone, backup"]
+    G --> A["Anyone reading repo, clones, backups"]
     J --> A
     I --> A
     B --> A
     D --> A
-    A --> F["Có shared secret"]
-    F --> H["Tạo MAC mới cho request tùy ý"]
-    H --> V["Verifier sẽ chấp nhận nếu key còn hiệu lực\nvà freshness/authorization cho phép"]
+    A --> F["Obtains shared secret"]
+    F --> H["Generates fresh MACs for arbitrary requests"]
+    H --> V["Verifier accepts while key is valid\nand freshness/authz permit"]
 ```
 
-Các nơi phải rà soát:
+Places to audit:
 
-| Nơi có thể rò | Anti-pattern | Kiểm soát cần có |
+| Potential leak location | Anti-pattern | Required control |
 | --- | --- | --- |
-| Git repository/history | Commit secret rồi xóa ở commit sau | Secret scanning + rotate/revoke + quản lý history/clone |
-| JAR/WAR/class file | `static final` hoặc resource properties chứa key | Inject secret ngoài artifact, kiểm tra artifact trước phát hành |
-| Dockerfile | `ARG HMAC_SECRET=...` hoặc `ENV HMAC_SECRET=...` | Không đưa secret vào Dockerfile/build arguments/image layers |
-| CI/CD | In secret qua `echo`, verbose CLI, exception logs | Secret masking, quyền tối thiểu, không in env/command lines |
-| Helm/Terraform | Secret thật trong values, plan, state, user data | Kho secret chuyên dụng; bảo vệ state/plan và RBAC |
-| Kubernetes manifest | Commit `Secret.data` Base64 hoặc secret literal | Base64 không mã hóa bảo mật; kiểm soát nguồn và RBAC |
-| Logs/APM/traces | Log `X-Signature`, key material, full canonical request | Redaction + audit schema có kiểm soát |
-| Client SDK/mobile/web | Nhúng cùng secret trong artifact phát hành cho mọi người | Không thiết kế shared secret cố định trong public client |
-| Backup/cache | Secret bản cũ còn trong image, snapshot, cache | Retention, encryption, access review và revocation |
+| Git repository/history | Commit secret then delete in a later commit | Secret scanning + rotate/revoke + history/clone management |
+| JAR/WAR/class files | `static final` or resource properties holding keys | Inject secrets outside artifacts; scan artifacts before release |
+| Dockerfile | `ARG HMAC_SECRET=...` or `ENV HMAC_SECRET=...` | Never put secrets in Dockerfiles/build arguments/image layers |
+| CI/CD | Printing secrets via `echo`, verbose CLI, exception logs | Secret masking, least privilege, never print env/command lines |
+| Helm/Terraform | Real secrets in values, plans, state, user data | Dedicated secret store; protect state/plans and RBAC |
+| Kubernetes manifests | Committing Base64 `Secret.data` or literal secrets | Base64 is not encryption; control source and RBAC |
+| Logs/APM/traces | Logging `X-Signature`, key material, full canonical requests | Redaction + controlled audit schemas |
+| Client SDK/mobile/web | Embedding shared secret inside publicly shipped artifacts | Never design fixed shared secrets inside public clients |
+| Backups/caches | Old secrets lingering in images, snapshots, caches | Retention, encryption, access reviews, and revocation |
 
-**Docker build argument không phải kho secret.** Các chuỗi truyền qua `ARG`/`ENV` có thể xuất hiện trong metadata, logs, build history hoặc image layers tùy cách build. Khi cần secret lúc build, phải sử dụng cơ chế **build-time secret mount** phù hợp và xác nhận secret không đi vào artifact cuối. Tuy nhiên, hệ thống HMAC ký request thường cần secret **lúc chạy**, không nên nhúng credential thật ở bước build.
+**Docker build arguments are not a secret store.** Values passed via `ARG`/`ENV` can appear in metadata, logs, build history, or image layers depending on build mechanics. When secrets are needed at build time, use proper **build-time secret mounts** and verify they never enter the final artifact. However, HMAC request-signing systems generally need secrets **at runtime**, so real credentials should never be embedded at build time.
 
-## 5. Vì sao secret HMAC bị lộ nguy hiểm hơn lộ key ID?
+## 5. Why Leaking an HMAC Secret Is Far Worse Than Leaking a Key ID
 
-HMAC dựa trên giả định chỉ những bên được phép biết secret mới có thể tính MAC hợp lệ. Nếu attacker đọc được secret của `partner-a`:
+HMAC relies on the assumption that only authorized parties know the secret to compute valid MACs. If an attacker reads `partner-a`'s secret:
 
-1. Họ có thể tự tạo canonical request mới với method, URI/query và body họ lựa chọn.
-2. Họ có thể tự sinh timestamp/nonce mới, tạo HMAC tương ứng.
-3. Nếu key chưa bị revoked và request phù hợp contract, verifier có thể xác thực request thành **client A**.
-4. Sau đó, authorization chỉ giới hạn attacker ở **quyền client A đã có**; nếu A có `PAYMENT_CREATE`, tác động có thể đáng kể.
-5. Rotation/thu hồi và điều tra lịch sử sử dụng key trở nên cần thiết.
+1. They can craft new canonical requests with method, URI/query, and body of their choice.
+2. They can generate fresh timestamps/nonces and compute valid HMACs.
+3. While the key is unrevoked and requests match the contract, the verifier may authenticate requests as **client A**.
+4. Authorization then restricts the attacker only to **permissions client A already holds**; if A has `PAYMENT_CREATE`, impact can be severe.
+5. Rotation/revocation and historical key-usage investigation become mandatory.
 
-Đối với việc **phát lại request đã ký sẵn**, kẻ tấn công không nhất thiết cần secret: họ cần thông điệp, chữ ký và khả năng gửi trong freshness window; timestamp và atomic nonce store là tuyến phòng thủ chống replay. Nhưng khi **secret bị lộ**, attacker có thể tạo request mới với nonce mới. Vì vậy anti-replay **không thay thế** secret management.
+To **replay an already-signed request**, an attacker does not necessarily need the secret: they need the message, signature, and ability to submit within the freshness window; timestamps and atomic nonce stores defend against replay. Yet when **the secret leaks**, an attacker can sign new requests with fresh nonces. Thus, anti-replay **never replaces** secret management.
 
-HMAC cũng **không tự cấp quyền**. Nếu client đã xác thực không có `ORDER_CREATE` hoặc không có quyền trên tenant khác, `403`/`404` theo policy vẫn phải xảy ra. Hard-code secret không làm biến mất lớp authorization, nhưng có thể làm attacker giả mạo được một client có quyền đã cấp.
+HMAC also **does not grant permissions itself**. If an authenticated client lacks `ORDER_CREATE` or lacks access to another tenant, `403`/`404` per policy must still happen. Hard-coded secrets do not erase the authorization layer, but let attackers impersonate an already-authorized client.
 
-## 6. Anti-pattern “đổi tên, encode hoặc chia secret thành nhiều mảnh”
+## 6. Anti-Pattern: "Renaming, Encoding, or Splitting the Secret into Pieces"
 
-Những kỹ thuật sau **không giải quyết** secret hard-code:
+The following techniques **do not fix** hard-coded secrets:
 
 ```java
-// SAI VỀ MÔ HÌNH QUẢN LÝ SECRET, dù biểu diễn khác:
+// WRONG SECRET MANAGEMENT MODEL, despite different representation:
 String keyA = "first-" + "half-" + "second-half";
 byte[] keyB = java.util.Base64.getDecoder()
-        .decode("RE9fTk9UX1VTRV9BU19TRUFMS0VZ"); // chuỗi demo
+        .decode("RE9fTk9UX1VTRV9BU19TRUFMS0VZ"); // demo string
 String keyC = System.getProperty(
         "hmac.secret", "shared-default-for-all-clients");
 ```
 
-Với tất cả ví dụ, người đọc code/artifact vẫn có thể tìm hoặc suy ra credential; default chung còn khiến một cấu hình production thiếu secret trở thành một deployment có key yếu và không ai biết.
+In all three cases, anyone reading the code/artifact can recover or infer the credential; a shared default also turns a misconfigured production deployment missing its secret into one running silently on a weak, unknown key.
 
-**“Hash secret rồi lưu hash” không đơn giản áp dụng cho HMAC verification**: server cần vật liệu phù hợp để tính lại HMAC hoặc dùng cryptographic provider giữ key. Không thể thay bằng password-hash theo kiểu xác minh mật khẩu mà không thiết kế lại giao thức.
+**"Hash the secret and store the hash" cannot simply be applied to HMAC verification**: the server needs usable material to recompute the HMAC or a cryptographic provider holding the key. You cannot drop in password hashing without redesigning the protocol.
 
-**Encryption at rest** là kiểm soát bổ sung, không đủ nếu cùng một artifact chứa cả ciphertext lẫn khóa giải mã. Bí mật có thể được lưu dạng ciphertext và giải mã tại runtime bằng KMS/secret manager có quyền riêng; khi đó phải quản lý khóa giải mã, chính sách truy cập và audit độc lập.
+**Encryption at rest** is a supplementary control, insufficient if the same artifact holds both ciphertext and decryption key. Secrets may be stored encrypted and decrypted at runtime via a KMS/secret manager with separate permissions; that requires independent management of the decryption key, access policies, and auditing.
 
-## 7. Cách tiếp cận đúng: inject credential theo môi trường và danh tính
+## 7. The Right Approach: Inject Credentials by Environment and Identity
 
 ```mermaid
 flowchart LR
-    C["Client tin cậy / partner SDK"] -->|"Signed HTTP request"| G["Gateway / API"]
+    C["Trusted client / partner SDK"] -->|"Signed HTTP request"| G["Gateway / API"]
     G --> H["Spring HMAC verifier"]
     H --> R["Trusted key registry\nkeyId → client, tenant, status, secretRef"]
-    H --> P["Secret manager / HSM adapter\nload key theo quyền"]
+    H --> P["Secret manager / HSM adapter\nload key per permissions"]
     H --> N["Atomic nonce store"]
     H --> A["Authorization + business handler"]
     O["Credential administrator\napproval + audit"] --> R
     O --> P
 ```
 
-**Kiến trúc tách trách nhiệm:**
+**Separation of responsibilities:**
 
-1. **Key registry** lưu key ID, verified client/tenant mapping, algorithm suite, hiệu lực, trạng thái và **secret reference**, không trả metadata do client tự khai như là sự thật.
-2. **Secret manager/KMS/HSM adapter** lấy hoặc sử dụng secret bằng danh tính workload có quyền tối thiểu. Không để application config chứa credential truy cập vault được hard-code.
-3. **HMAC verifier** tra **đúng một key ID**, kiểm tra status, dựng canonical request từ request thật, tính MAC và so sánh an toàn.
-4. **Freshness guard** xác minh timestamp được ký và claim nonce **atomically** theo verified client scope.
-5. **Authorization** lấy principal/authorities từ server policy, không tin `X-Client-Id`/`X-Tenant-Id` tự khai.
-6. **Audit/metrics** ghi kết quả, lý do lỗi và request correlation có kiểm soát, không log secret hoặc raw signature.
+1. **Key registry** stores key ID, verified client/tenant mapping, algorithm suite, validity, status, and **secret reference**, never treating client-supplied metadata as truth.
+2. **Secret manager/KMS/HSM adapter** fetches or uses secrets under a least-privilege workload identity. Never store hard-coded vault access credentials in application config.
+3. **HMAC verifier** looks up **exactly one key ID**, validates status, builds canonical request from the real request, computes MAC, and compares safely.
+4. **Freshness guard** verifies the signed timestamp and **atomically** claims the nonce under the verified client scope.
+5. **Authorization** derives principal/authorities from server policy, never trusting self-asserted `X-Client-Id`/`X-Tenant-Id`.
+6. **Audit/metrics** record outcomes, failure reasons, and controlled request correlation—never logging secrets or raw signatures.
 
-Một secret có thể nằm trong bộ nhớ tạm thời của process để thực hiện HMAC; điều này **không** giống nhúng secret vào source, nhưng vẫn đòi quyền truy cập, lifecycle và giới hạn retention. Khi provider hỗ trợ key không export, ứng dụng có thể dùng `SecretKey`/crypto provider mà không cần nhận raw bytes; việc có hỗ trợ thực tế tùy dịch vụ và JCA provider.
+A secret may reside transiently in process memory to compute HMAC; this is **not** equivalent to embedding the secret in source, yet still demands access controls, lifecycles, and bounded retention. When providers support non-exportable keys, the app can use a `SecretKey`/crypto provider without ever receiving raw bytes; actual support depends on the service and JCA provider.
 
-## 8. Chọn nơi quản lý secret: môi trường, file mount hay secret manager?
+## 8. Choosing Secret Management: Environment, File Mount, or Secret Manager?
 
-| Cách cung cấp | Lợi ích | Hạn chế/rủi ro cần xử lý | Phù hợp khi |
+| Delivery method | Benefits | Limitations/risks to manage | Best suited when |
 | --- | --- | --- | --- |
-| Environment variable tại runtime | Dễ tích hợp, không commit literal trong code | Có thể lộ qua process env, diagnostics, crash reports hoặc quyền host; rotation khó | Môi trường kiểm soát chặt, giải pháp chuyển tiếp có ràng buộc |
-| File secret được mount runtime | Phân quyền filesystem, có thể đổi độc lập image | Quyền file, thời điểm refresh, không log/file copy, một số pod cần restart | Orchestrator hỗ trợ secret injection |
-| Secret manager qua workload identity | RBAC, audit, rotation version, quản lý tập trung | Dependency availability, network, cache, quyền và chi phí | Dịch vụ production nhiều clients/keys |
-| KMS/HSM hoặc crypto provider không export key | Hạn chế key material rời khỏi ranh giới bảo vệ | Tích hợp provider, throughput, latency, thuật toán hỗ trợ, key provisioning | Yêu cầu bảo vệ key cao |
-| Secret được commit trong `application.yml` | Đơn giản nhất lúc đầu | **Credential lộ qua repo/artifact** | **Không dùng cho production** |
-| Secret hard-code trong `static final String` | Không cần dependency ngoài | **Không có lifecycle/rotation và dễ trích xuất** | **Không dùng cho credential thật** |
+| Runtime environment variables | Easy integration, no literal committed in code | Exposed via process env, diagnostics, crash reports, or host access; hard to rotate | Tightly controlled envs, constrained transitional setup |
+| Runtime-mounted secret files | Filesystem permissions, independent of image | File permissions, refresh timing, avoid logs/copies, some pods need restart | Orchestrators supporting secret injection |
+| Secret manager via workload identity | RBAC, audit, versioned rotation, centralized management | Dependency availability, network, caching, permissions, and cost | Production services with many clients/keys |
+| KMS/HSM or non-exportable crypto provider | Restricts key material from leaving protective boundary | Provider integration, throughput, latency, supported algorithms, provisioning | High key-protection requirements |
+| Secret committed in `application.yml` | Simplest initially | **Credential leaked via repo/artifacts** | **Never use in production** |
+| Hard-coded in `static final String` | Zero external dependencies | **No lifecycle/rotation and easily extracted** | **Never use for real credentials** |
 
-**Environment variable không phải phép màu bảo mật.** Nó thường an toàn hơn hard-code vì tách credential khỏi artifact, nhưng vẫn có thể lộ nếu process có quyền bị xâm nhập hoặc logs/diagnostics ghi biến môi trường. Không in `System.getenv()`, không đưa secret vào JVM system properties/command-line flags một cách tùy tiện, và giới hạn ai được xem container/pod/env.
+**Environment variables are not a security silver bullet.** They are generally safer than hard-coding because they decouple credentials from artifacts, yet can still leak if the host process is compromised or logs/diagnostics dump the environment. Never print `System.getenv()`, avoid putting secrets into JVM system properties/CLI flags indiscriminately, and restrict who can inspect containers/pods/env.
 
-Với orchestrator, tài nguyên có tên “Secret” không tự đảm bảo mã hóa/điều khiển truy cập phù hợp; phải cấu hình encryption at rest khi cần, RBAC, audit, service account scope, namespace isolation và cơ chế refresh thực tế.
+In orchestrators, a resource named "Secret" does not automatically guarantee encryption or proper access control; configure encryption at rest where needed, RBAC, auditing, service account scopes, namespace isolation, and actual refresh mechanics.
 
-## 9. Sinh shared secret bằng entropy đủ mạnh
+## 9. Generating Shared Secrets with Sufficient Entropy
 
-Đối với `HmacSHA256`, một shared secret gồm **32 byte ngẫu nhiên do CSPRNG tạo** là lựa chọn thông dụng. Secret của mỗi client/key version nên là vật liệu độc lập; không tạo key từ tên tenant, ngày tháng, UUID đoán được hoặc ghép `clientId + "secret"`.
+For `HmacSHA256`, a shared secret of **32 CSPRNG-generated random bytes** is a standard choice. Each client/key version's secret must be independent material; never derive keys from tenant names, dates, predictable UUIDs, or concatenations like `clientId + "secret"`.
 
-Ví dụ minh họa Java:
+Illustrative Java example:
 
 ```java
 import java.security.SecureRandom;
@@ -222,22 +222,22 @@ byte[] candidate = new byte[32];
 new SecureRandom().nextBytes(candidate);
 
 try {
-    // Abstraction của hệ thống cấp secret, không phải JDK API.
+    // Secret provisioning system abstraction, not a JDK API.
     provisioningWorkflow.storeNewSecretVersion(
             "partner-orders-2026b", candidate);
 } finally {
-    // Xóa bản sao tạm; không hứa xóa mọi bản sao trong JVM/provider.
+    // Wipe temporary copy; does not guarantee wiping all copies in JVM/provider.
     Arrays.fill(candidate, (byte) 0);
 }
 ```
 
-Trong thực tế ưu tiên tạo secret tại **hệ thống quản lý bí mật** nếu hỗ trợ, cấp quyền và audit đầy đủ. `provisioningWorkflow` trong ví dụ là interface giả định. Đừng chạy đoạn code sinh secret mới mỗi lần service khởi động: client và server phải chia sẻ **một key version ổn định** trong thời gian hiệu lực; mỗi pod tự tạo key ngẫu nhiên riêng sẽ gây lỗi `MAC_MISMATCH` không kiểm soát.
+In practice, prefer generating secrets directly inside the **secret management system** if supported, with full authorization and auditing. `provisioningWorkflow` above is a hypothetical interface. Never run code that generates a fresh secret on every service startup: client and server must share **one stable key version** during its validity window; having each pod generate its own random key causes chaotic `MAC_MISMATCH` errors.
 
-Một secret nên được phân phối cho **đúng các bên tin cậy thực sự cần ký/verify**, qua kênh được xác thực và bảo vệ. Không gửi secret bằng link công khai, email/ticket không có kiểm soát hoặc một URL query.
+A secret should be distributed to **only the trusted parties that genuinely need to sign/verify**, via an authenticated, protected channel. Never send secrets via public links, uncontrolled emails/tickets, or URL query parameters.
 
-## 10. Java/Spring: verifier không hard-code secret
+## 10. Java/Spring: Verifier Without Hard-Coded Secrets
 
-Ví dụ dưới đây là khung kiến trúc cho Java 17 + Spring Security. Các interface `KeyRegistry`, `ManagedKeyProvider`, `CanonicalEncoder` và `NonceGuard` là thành phần do ứng dụng triển khai; **đây không phải toàn bộ ứng dụng có thể copy trực tiếp lên production**.
+The example below is an architectural skeleton for Java 17 + Spring Security. Interfaces `KeyRegistry`, `ManagedKeyProvider`, `CanonicalEncoder`, and `NonceGuard` are application-implemented components; **this is not a full production-ready drop-in application**.
 
 ```java
 import java.security.GeneralSecurityException;
@@ -296,19 +296,19 @@ public final class ManagedHmacAuthentication {
     }
 
     public interface ManagedKeyProvider {
-        // Có thể trả key từ vault/secret mount hoặc provider không export.
+        // May return key from vault/secret mount or non-exportable provider.
         SecretKey loadMacKey(String secretRef)
                 throws GeneralSecurityException;
     }
 
     public interface CanonicalEncoder {
-        // Hợp đồng phải ký keyId, timestamp, nonce, method,
-        // raw URI/query, signed headers và digest của body bytes.
+        // Contract must sign keyId, timestamp, nonce, method,
+        // raw URI/query, signed headers, and digest of body bytes.
         byte[] encode(SignedRequest request);
     }
 
     public interface NonceGuard {
-        // Chỉ gọi sau MAC hợp lệ. Claim phải atomic và fail closed.
+        // Call only after valid MAC. Claim must be atomic and fail closed.
         void validateAndClaim(
                 String verifiedClientId,
                 Instant signedTimestamp,
@@ -347,8 +347,8 @@ public final class ManagedHmacAuthentication {
     }
 
     public VerifiedClient verify(SignedRequest request) {
-        // HTTP parser đã kiểm tra duplicate/malformed headers,
-        // body size, request-target, timestamp và nonce syntax.
+        // HTTP parser has already checked duplicate/malformed headers,
+        // body size, request-target, timestamp, and nonce syntax.
         if (request.keyId() == null
                 || !KEY_ID.matcher(request.keyId()).matches()
                 || request.signatureBase64() == null
@@ -377,8 +377,8 @@ public final class ManagedHmacAuthentication {
             throw new BadCredentialsException("Invalid HMAC credentials");
         }
 
-        // Encoder phải lấy dữ liệu đã parse từ request thực tế,
-        // không nhận canonical input do client tự khai.
+        // Encoder must take data parsed from the actual request,
+        // never accepting client-asserted canonical input.
         byte[] canonicalBytes = canonical.encode(request);
         byte[] expected;
         try {
@@ -388,7 +388,7 @@ public final class ManagedHmacAuthentication {
             mac.init(secretKey);
             expected = mac.doFinal(canonicalBytes);
         } catch (GeneralSecurityException ex) {
-            // Lỗi provider/key access khác với MAC không khớp.
+            // Provider/key-access error differs from MAC mismatch.
             throw new HmacDependencyException(
                     "HMAC key/provider unavailable", ex);
         }
@@ -396,8 +396,8 @@ public final class ManagedHmacAuthentication {
             throw new BadCredentialsException("Invalid HMAC credentials");
         }
 
-        // Freshness phải được thực hiện trước handler/side effect;
-        // hạ tầng nonce store lỗi thì không tạo principal.
+        // Freshness must run before handlers/side effects;
+        // if nonce store infra fails, do not create principal.
         nonces.validateAndClaim(
                 key.verifiedClientId(),
                 request.timestamp(),
@@ -410,32 +410,32 @@ public final class ManagedHmacAuthentication {
 }
 ```
 
-### 10.1. Điều gì làm ví dụ này khác hard-code?
+### 10.1. What Distinguishes This Example from Hard-Coding?
 
-**Không có secret production trong source**. `key.secretRef()` tham chiếu một version bí mật đã đăng ký, còn `ManagedKeyProvider` lấy hoặc sử dụng `SecretKey` tại runtime theo workload identity/policy. Registry chứa mapping tin cậy từ key ID sang client/tenant và lifecycle, **không** lấy client ID từ header rồi tin nó.
+**Zero production secrets in source**. `key.secretRef()` references a registered secret version, while `ManagedKeyProvider` loads or uses the `SecretKey` at runtime per workload identity/policy. The registry stores trusted key-ID-to-client/tenant mappings and lifecycle state, **never** blindly reading and trusting client ID from headers.
 
-**Không có fallback**: nếu request khai key ID B nhưng MAC ký bằng key A, verifier phải `401`; không thử A chỉ để “sửa lỗi”. Nếu key bị `REVOKED`, MAC toán học đúng với secret cũ vẫn bị từ chối.
+**No fallback**: if a request claims key ID B yet signs with key A, the verifier must return `401`; never try A to "make it work." If a key is `REVOKED`, a mathematically valid MAC under the old secret is still rejected.
 
-**Không có mutable `Mac` singleton dùng chung**: mỗi phép verify tạo instance `Mac` cục bộ. `Mac` có trạng thái, không thread-safe khi chia sẻ bừa bãi; cache keyed `Mac` lâu dài còn có nguy cơ giữ secret cũ sau rotation.
+**No shared mutable `Mac` singleton**: every verification creates a local `Mac` instance. `Mac` is stateful and unsafe to share arbitrarily; long-lived keyed `Mac` caches also risk retaining stale secrets past rotation.
 
-**Không bỏ freshness**: các trường timestamp/nonce phải được ký và atomic claim. `NonceGuard` cần sử dụng kho có tính nguyên tử, TTL bao phủ cửa sổ cho phép và xử lý dependency error theo chính sách **fail closed**.
+**Never omit freshness**: timestamp/nonce fields must be signed and atomically claimed. `NonceGuard` must use an atomic store with a TTL covering the permitted window and handle dependency errors **fail-closed**.
 
-**Không coi `BadCredentialsException` giống lỗi hạ tầng**: MAC sai, key không tồn tại/revoked thường trả `401`; vault/KMS/nonce store unavailable phải trả lỗi server phù hợp, thường `503`, chứ không tự động cho qua hoặc cố dùng fallback secret đã hard-code.
+**Never conflate `BadCredentialsException` with infrastructure outages**: bad MACs or nonexistent/revoked keys normally return `401`; vault/KMS/nonce-store unavailability must return an appropriate server error, typically `503`, never silently letting requests pass or falling back to a hard-coded secret.
 
-### 10.2. Các ràng buộc production còn phải bổ sung
+### 10.2. Production Constraints Still Required
 
-Ví dụ chưa tự triển khai HTTP parsing, duplicate header detection, nonce storage, request body replay, proxy-aware URI trust, secret cache invalidation, audit redaction hay risk-based rate limiting. Production cần kiểm soát những phần này và test với **bằng chứng thực**; một helper verifier đơn giản không thay thế thiết kế security chain.
+This example does not yet implement HTTP parsing, duplicate header detection, nonce storage, request body replay, proxy-aware URI trust, secret cache invalidation, audit redaction, or risk-based rate limiting. Production must enforce these and test with **real evidence**; a simple verifier helper does not replace security-chain design.
 
-`ManagedKeyProvider.loadMacKey` cần phân biệt “key không có hiệu lực” do registry quyết định với “provider không trả lời”; key access lỗi không được biến thành “dùng key test tạm”. Nếu provider trả về `null` hoặc dữ liệu bất thường, implementation phải coi là lỗi hạ tầng/fail closed, không gọi `Mac.init` với một khóa mặc định.
+`ManagedKeyProvider.loadMacKey` must distinguish "key unusable" decided by the registry from "provider unresponsive"; key-access failures must never turn into "use a temporary test key." If the provider returns `null` or abnormal data, treat it as an infrastructure failure/fail-closed—never call `Mac.init` with a default key.
 
-Key cache có thể giảm độ trễ nhưng phải có version, TTL, invalidate và consistency phù hợp để không verify bằng key đã revoke. Khi nghi compromise, cache stale có thể nguy hiểm hơn lỗi availability.
+Key caches can cut latency yet require explicit versioning, TTL, invalidation, and consistency so revoked keys are never accepted. When compromise is suspected, stale caches can be far worse than an availability blip.
 
-## 11. Spring Boot: inject secret theo runtime, không dùng secret default
+## 11. Spring Boot: Runtime Secret Injection, Zero Default Secrets
 
-Trong Spring Boot, nên cấu hình **reference** hoặc thông tin kết nối tới secret provider, còn workload identity cung cấp quyền truy cập runtime.
+In Spring Boot, configure **references** or connection info to the secret provider, letting workload identity grant runtime read access.
 
 ```yaml
-# application.yml: metadata không nhạy cảm; KHÔNG chứa shared secret.
+# application.yml: non-sensitive metadata; CONTAINS NO shared secrets.
 integration:
   hmac:
     algorithm: HmacSHA256
@@ -446,63 +446,63 @@ integration:
     failClosedOnDependencyError: true
 ```
 
-Đây là ví dụ cấu hình ứng dụng tự định nghĩa, **không phải auto-configuration có sẵn** của Spring Security. Cần validation khi startup: thiếu registry, secret provider hoặc policy không được lặng lẽ chuyển sang secret mặc định, anonymous authentication hay chế độ “test”. Một process có thể không khởi động, hoặc endpoint bảo vệ có thể trả lỗi rõ ràng, thay vì chấp nhận request không xác thực.
+This is an illustrative custom application config, **not a built-in Spring Security auto-configuration**. Enforce startup validation: a missing registry, secret provider, or policy must never silently switch to a default secret, anonymous authentication, or "test" mode. A process should fail to start, or protected endpoints should fail explicitly, rather than accepting unauthenticated requests.
 
-Ví dụ **không nên dùng**:
+Pattern **never to use**:
 
 ```java
-// Không có fallback secret; pattern này nguy hiểm khi dùng key thật.
+// No fallback secrets; this pattern is dangerous when used with real keys.
 @Value("${hmac.secret:default-key-shared-with-all-partners}")
 String secret;
 
-// Không ghi mọi environment variables để debug:
+// Never dump all environment variables for debugging:
 // log.info("Environment: {}", System.getenv());
 ```
 
-Với runtime injection:
+For runtime injection:
 
-- Dùng service identity riêng cho từng environment/namespace và cấp quyền `read` tối thiểu cho đúng secret references.
-- Đảm bảo secrets không xuất hiện trong `/actuator/env`, `/actuator/configprops`, error pages, diagnostic dumps, log, tracing spans hoặc crash snapshots với quyền truy cập rộng.
-- Khi secret mount thay đổi, kiểm tra **cách ứng dụng refresh**; không giả định Spring singleton hoặc client library tự reload file.
-- Với HSM/KMS provider, benchmark latency/availability và định nghĩa cache/retry có kiểm soát; lỗi provider phải được phản ánh đúng.
-- Tránh biến `@RefreshScope` hoặc restart thành thay đổi policy không được phê duyệt; registry state và key version mới là nguồn sự thật.
+- Use distinct service identities per environment/namespace and grant least-privilege `read` access strictly to required secret references.
+- Ensure secrets never surface in `/actuator/env`, `/actuator/configprops`, error pages, diagnostic dumps, logs, tracing spans, or broadly accessible crash snapshots.
+- When mounted secrets change, verify **how the application refreshes**; never assume Spring singletons or client libraries automatically reload files.
+- With HSM/KMS providers, benchmark latency/availability and define controlled caching/retries; provider errors must surface accurately.
+- Avoid letting `@RefreshScope` or restarts cause unapproved policy changes; registry state and key versions remain the source of truth.
 
-**Không hard-code secret cũng chưa đủ nếu mọi service sử dụng cùng một secret.** Mỗi client/key version nên có secret riêng; nếu một client bị lộ, khả năng ảnh hưởng không tự mở rộng tới tất cả đối tác.
+**Avoiding hard-coded secrets is still insufficient if all services share one secret.** Every client/key version should have its own secret so one client's leak does not automatically compromise all partners.
 
-## 12. Java web client và SDK: không đóng gói shared secret vào ứng dụng công khai
+## 12. Java Web Clients and SDKs: Never Package Shared Secrets in Public Apps
 
-Một HMAC client **được tin cậy** có thể là service-to-service backend hoặc một agent chạy trên hạ tầng do đối tác kiểm soát. Dù vậy, secret vẫn cần provisioning, lưu trữ và rotation an toàn, không đưa literal vào mã nguồn.
+A **trusted** HMAC client may be a backend service-to-service caller or an agent running on partner-controlled infrastructure. Even there, secrets still require secure provisioning, storage, and rotation—never source literals.
 
-Ngược lại, một ứng dụng **mobile, desktop phân phối công khai hoặc JavaScript trong browser** không thể bảo đảm giữ bí mật chung được nhúng trong package: người dùng có thể đọc file, decompile ứng dụng, debug bộ nhớ hoặc quan sát request. Obfuscation có thể làm khó việc phân tích thông thường nhưng **không tạo ranh giới bảo mật** cho một shared secret được phân phối đến mọi thiết bị.
+Conversely, **publicly distributed mobile/desktop apps or browser JavaScript** cannot keep an embedded shared secret confidential: users can inspect files, decompile binaries, debug memory, or observe requests. Obfuscation slows casual inspection yet **creates no security boundary** for a shared secret distributed to every device.
 
-| Loại client | Cách tiếp cận |
+| Client type | Approach |
 | --- | --- |
-| Backend-to-backend do đối tác quản lý | HMAC với key riêng, secret manager và credential provisioning |
-| Public web frontend | Không nhúng server HMAC secret; dùng backend tin cậy làm điểm ký hoặc protocol dành cho public clients |
-| Mobile app công khai | Không dùng một HMAC secret dùng chung nhúng trong app làm bằng chứng tin cậy; cân nhắc token/user-bound auth, OAuth 2.0/PKCE hoặc mô hình khác phù hợp |
-| Agent đặt tại môi trường đối tác | Provision credential riêng, quyền hạn hẹp, rotation/revocation và đánh giá host compromise |
-| Máy chủ nội bộ chỉ gọi một dịch vụ | Có thể dùng workload identity/mTLS hoặc HMAC key quản lý ngoài source tùy threat model |
+| Partner-managed backend-to-backend | HMAC with per-client key, secret manager, and credential provisioning |
+| Public web frontend | Never embed server HMAC secrets; use a trusted backend as the signer or protocols built for public clients |
+| Public mobile app | Never use a shared HMAC secret embedded in the app as proof of trust; consider user-bound tokens, OAuth 2.0/PKCE, or another suitable model |
+| Agent deployed in partner environment | Provision isolated credentials, narrow permissions, rotation/revocation, and host-compromise assessment |
+| Internal server calling a single service | May use workload identity/mTLS or externally managed HMAC keys per threat model |
 
-**Nếu một secret đã phát hành tới hàng triệu bản mobile app**, “ẩn chuỗi bằng Base64” không giải quyết vấn đề. Cần xem lại giao thức xác thực và phạm vi tin cậy. Không nên dùng cùng secret global cho mọi installation rồi dựa vào key ID công khai để nhận diện người dùng.
+**If a secret has been shipped to millions of mobile app installs**, "hiding the string in Base64" solves nothing. Revisit the authentication protocol and trust boundary. Never embed one global secret across all installations and rely on public key IDs to identify users.
 
-## 13. Secret rotation: phải thay đúng credential, không đổi tên biến
+## 13. Secret Rotation: Replace the Actual Credential, Not Just Variable Names
 
-Một key version nên có lifecycle:
+A key version should follow a lifecycle:
 
 ```mermaid
 flowchart LR
-    A["PREPARED\ncấp secret mới"] --> B["ACTIVE\ncho phép ký/verify"]
-    B --> C["RETIRING\noverlap có hạn"]
-    C --> D["REVOKED\nkhông verify nữa"]
-    A -. "Hủy" .-> D
+    A["PREPARED\nissue new secret"] --> B["ACTIVE\npermitted to sign/verify"]
+    B --> C["RETIRING\nbounded overlap"]
+    C --> D["REVOKED\nno longer verifies"]
+    A -. "Cancel" .-> D
     B -. "Compromise" .-> D
 ```
 
-Ví dụ:
+Example:
 
 ```text
 partner-orders:
-  partner-orders-2026a → secret_A → RETIRING đến cutoff T
+  partner-orders-2026a → secret_A → RETIRING until cutoff T
   partner-orders-2026b → secret_B → ACTIVE
 
 secret_A != secret_B
@@ -510,67 +510,67 @@ keyId_A  != keyId_B
 verifiedClientId_A == verifiedClientId_B
 ```
 
-Trong overlap:
+During overlap:
 
-1. Server chỉ chấp nhận A khi policy cho phép và trước cutoff; B đã được kích hoạt cho client.
-2. Mỗi request nêu **một key ID**, verifier chỉ thử đúng secret/version đó.
-3. Client đổi primary signer sang B, tạo timestamp/nonce/MAC mới.
-4. Không xóa lịch sử nonce trước khi hết freshness window và không chia scope nonce sai giữa key versions.
-5. Tại cutoff, A thành `REVOKED`; request có MAC A **đúng** vẫn phải `401`.
-6. Kiểm tra mọi gateway/backend/region đã áp dụng policy; cache stale không được làm A tiếp tục hợp lệ.
+1. Server accepts A only when policy permits and before cutoff; B is already active for the client.
+2. Each request states **one key ID**, and the verifier tries only that secret/version.
+3. Client switches primary signer to B, generating fresh timestamps/nonces/MACs.
+4. Never wipe nonce history before the freshness window ends, and never mis-scope nonces across key versions.
+5. At cutoff, A becomes `REVOKED`; requests with a **valid** MAC under A must still return `401`.
+6. Verify every gateway/backend/region applies the policy; stale caches must not keep A valid.
 
-**Rotation dự kiến** có thể có thời gian overlap để giảm gián đoạn. **Emergency rotation** do nghi secret bị lộ có thể cần revoke ngay, không cho attacker tiếp tục ký trong grace period. Quyết định phải dựa trên threat model, phê duyệt và yêu cầu incident response.
+**Planned rotation** can have an overlap period to minimize disruption. **Emergency rotation** due to suspected secret exposure may require immediate revocation, denying attackers continued signing during a grace period. Decisions must follow the threat model, approvals, and incident response requirements.
 
-Không tái sử dụng một secret cho key ID mới rồi tuyên bố đã rotation. Không tái sử dụng key ID cũ với secret mới theo cách khiến audit và caches không phân biệt được version.
+Never reuse the same secret under a new key ID and claim rotation happened. Never reuse an old key ID with a new secret in a way that leaves audits and caches unable to distinguish versions.
 
-## 14. Khi đã commit/lộ secret: phản ứng như sự cố credential
+## 14. When a Secret Was Committed or Leaked: Respond as a Credential Incident
 
-Một git commit chứa secret production là **sự cố cần đánh giá và xử lý**, kể cả khi commit được xóa vài phút sau. Secret có thể đã được clone, cache, mirror, lưu trong CI artifacts, image layers, logs hoặc backup.
+A Git commit containing a production secret is an **incident requiring assessment and response**, even if the commit is deleted minutes later. The secret may have been cloned, cached, mirrored, or stored in CI artifacts, image layers, logs, or backups.
 
-### 14.1. Trình tự ứng phó
+### 14.1. Response Sequence
 
-| Bước | Hành động | Kết quả cần có |
+| Step | Action | Required outcome |
 | --- | --- | --- |
-| 1. Triage | Xác định secret nào, thuộc client/tenant nào, quyền nào, repository/artifacts nào chứa nó | Phạm vi credential và blast radius |
-| 2. Containment | Hạn chế quyền truy cập artifacts, chặn endpoint nhạy cảm khi cần | Giảm khả năng tiếp tục lạm dụng |
-| 3. Revoke/rotate | **Vô hiệu hóa key lộ** theo policy và cấp secret **mới thực sự khác** | Key cũ không còn dùng để ký hợp lệ |
-| 4. Propagate | Làm mới registry/cache/gateway trên mọi region | Không còn điểm verify dùng key revoked |
-| 5. Remediate sources | Xóa literal khỏi source/config/CI/image và xử lý history theo quy trình | Hạn chế tiếp tục lộ trong artifacts |
-| 6. Investigate | Rà auth audit, request hợp lệ bất thường, client quyền nhạy cảm, downstream side effects | Đánh giá lạm dụng có xảy ra hay không |
-| 7. Verify | Test với MAC **đúng bằng key cũ** phải `401`; key mới hoạt động đúng | Bằng chứng khắc phục, không chỉ báo cáo miệng |
-| 8. Prevent | Bổ sung scanning, policy review, owner và runbook | Giảm khả năng tái diễn |
+| 1. Triage | Identify which secret, client/tenant, permissions, and repositories/artifacts hold it | Credential scope and blast radius |
+| 2. Containment | Restrict access to artifacts, block sensitive endpoints as needed | Reduce further abuse window |
+| 3. Revoke/rotate | **Invalidate the exposed key** per policy and issue a **genuinely different new** secret | Old key can no longer sign validly |
+| 4. Propagate | Refresh registries/caches/gateways across all regions | No verifier still accepts the revoked key |
+| 5. Remediate sources | Remove literals from source/configs/CI/images and handle history per process | Prevent continued exposure in artifacts |
+| 6. Investigate | Audit auth logs, anomalous valid requests, high-privilege clients, downstream side effects | Assess whether abuse occurred |
+| 7. Verify | Test with a **valid** MAC using old key → must `401`; new key works properly | Evidence of remediation, not just verbal confirmation |
+| 8. Prevent | Add scanning, policy reviews, owners, and runbooks | Reduce recurrence risk |
 
-**Điều cần nhấn mạnh:** xóa secret khỏi commit hiện tại, force-push xóa Git history hoặc xóa một image **không làm key đã lộ trở lại bí mật**. Key đã được cung cấp cho người có thể đọc nó cần được coi là có thể bị sao chép. Phải **revoke/rotate** trước khi tuyên bố xử lý xong, theo mức độ rủi ro và kế hoạch phục hồi.
+**Critical point:** deleting the secret from the latest commit, force-pushing Git history, or deleting an image **does not make an exposed key secret again**. Any key accessible to unauthorized readers must be treated as potentially copied. You must **revoke/rotate** before declaring closure, aligned with risk severity and recovery plans.
 
-### 14.2. Incident timeline và privacy
+### 14.2. Incident Timeline and Privacy
 
-Trong điều tra, ghi lại thời điểm secret xuất hiện, phạm vi truy cập, thời điểm revoke có hiệu lực, client/route/region chịu ảnh hưởng, kết quả E2E và tác động nghiệp vụ. Không paste secret thật vào incident ticket để “mọi người cùng kiểm tra”. Có thể dùng **secret reference/key version** và một dấu vết chứng minh bằng metadata, trong khi credential được xử lý qua công cụ chuyên dụng và có audit.
+During investigation, record when the secret appeared, access scope, when revocation took effect, affected clients/routes/regions, E2E verification, and business impact. Never paste real secrets into incident tickets so "everyone can check." Use **secret references/key versions** and metadata trails while handling credentials through dedicated audited tools.
 
-Việc key bị lộ **không tự chứng minh** đã có request giả mạo. Ngược lại, không thấy request bất thường trong logs **không chứng minh** key an toàn. Cần đánh giá window, data retention, độ phủ audit, quyền của client và downstream side effects.
+Key exposure **does not automatically prove** forged requests happened. Conversely, seeing no anomalous requests in logs **does not prove** the key is safe. Assess windows, data retention, audit coverage, client permissions, and downstream side effects.
 
-### 14.3. Sau rotate vẫn phải giữ chống replay
+### 14.3. Keep Replay Protection Intact After Rotation
 
-Key cũ có thể đã ký các request nằm trong timestamp window; key mới có thể được dùng để retry cùng một nghiệp vụ. Nonce scope theo **verified client** nên không bị “reset” chỉ vì key ID đổi nếu contract yêu cầu uniqueness xuyên versions. Dùng atomic nonce store và idempotency ledger theo hai mục đích khác nhau.
+The old key may have signed requests still within the timestamp window; the new key may be used to retry the same business intent. Nonce scoping by **verified client** should not "reset" merely because the key ID changed if the contract mandates cross-version uniqueness. Keep atomic nonce stores and idempotency ledgers serving their distinct roles.
 
-Nếu nonce store lỗi, không bỏ replay defense để giải quyết sự cố lộ secret. Đó có thể làm gia tăng cơ hội phát lại những message đã bị attacker quan sát.
+If the nonce store fails, never disable replay defense to troubleshoot a secret leak. That can expand replay opportunities for messages already observed by attackers.
 
-## 15. CI/CD: kiểm tra secret trước khi nó đi vào artifact
+## 15. CI/CD: Catching Secrets Before They Enter Artifacts
 
-Một defense-in-depth pipeline có thể gồm:
+A defense-in-depth pipeline can include:
 
-1. **Pre-commit scan** các mẫu credential và nội dung entropy cao trong code/config, kèm allowlist cho golden test vectors giả.
-2. **Server-side repository scan** mọi commit/pull request và cả Git history khi tiếp nhận repository mới.
-3. **Build artifact scan** JAR/WAR, resources, container image/layers và configuration bundles.
-4. **IaC/config scan** Helm/Kubernetes/Terraform để tránh literal secret và state artifacts bị lộ.
-5. **CI log redaction test** kiểm tra verbose build, crash dumps, failure traces không in credential.
-6. **Policy gate** yêu cầu secret reference/provisioning thông qua kênh được phê duyệt và reviewer xác nhận không chứa credential thật.
-7. **Incident procedure** khi scanner phát hiện secret có thể thật: không đưa lại literal vào issue, chuyển tới xử lý/rotate.
+1. **Pre-commit scans** for credential patterns and high-entropy content in code/configs, with reviewed allowlists for dummy golden test vectors.
+2. **Server-side repository scans** on every commit/pull request, plus full Git history upon onboarding repositories.
+3. **Build artifact scans** across JAR/WARs, resources, container images/layers, and configuration bundles.
+4. **IaC/config scans** for Helm/Kubernetes/Terraform to catch literal secrets and exposed state artifacts.
+5. **CI log redaction tests** checking that verbose builds, crash dumps, and failure traces never print credentials.
+6. **Policy gates** mandating secret references/provisioning via approved channels and reviewer sign-off that no real credentials exist.
+7. **Incident procedures** when scanners flag potentially real secrets: never copy literals into issues; route directly to triage/rotation.
 
-Regex và entropy scanner có false positives và false negatives. Một chuỗi Base64 bất thường có thể chỉ là test vector; một secret tĩnh có định dạng “từ bình thường” có thể lọt qua scanner. Vì vậy scanning cần kết hợp review, artifact inspection và kiểm soát quyền truy cập.
+Regex and entropy scanners have false positives and false negatives. An odd Base64 string might just be a test vector; a static secret shaped like "normal words" can slip past scanners. Scanning must therefore pair with code review, artifact inspection, and access controls.
 
-### 15.1. Ví dụ policy scan cho Java/Spring
+### 15.1. Example Scan Policy for Java/Spring
 
-Một rule heuristic có thể đánh dấu:
+Heuristic rules might flag:
 
 ```text
 private static final String ...SECRET... = "..."
@@ -582,15 +582,15 @@ System.out.println(System.getenv(...))
 log.info("secret={}", ...)
 ```
 
-Những rule này **không đủ** để kết luận mọi trường hợp là secret thật; scanner phải hỗ trợ context, allowlist có review và xử lý phát hiện mà không sao chép key ra dashboard. Không dựa duy nhất vào tên biến: một literal key có thể tên là `payloadSalt` hoặc `clientConfig`.
+These rules are **insufficient** alone to judge whether every match is a real secret; scanners need context awareness, reviewed allowlists, and alert handling that never copies keys onto dashboards. Never rely solely on variable names: a literal key might be named `payloadSalt` or `clientConfig`.
 
-**Không chạy job CI lấy secret thật ra in hex/Base64 chỉ để test khả năng phát hiện.** Dùng dữ liệu giả được cấu hình rõ, kiểm tra policy với fixture không có quyền thực tế.
+**Never run a CI job that fetches real secrets and prints hex/Base64 just to test detection.** Use clearly marked dummy data and verify policies against unprivileged fixtures.
 
-## 16. Kiểm thử Java/JUnit cho secret lifecycle và verifier
+## 16. Java/JUnit Testing for Secret Lifecycle and Verifier
 
-Để tránh test “xanh giả”, phải dùng **test secrets riêng**, fixed `Clock` và một test registry chứa key version còn hiệu lực. Không dùng key production hoặc bỏ security filter vì test khó chạy.
+To avoid "false green" tests, use **dedicated test secrets**, a fixed `Clock`, and a test registry containing valid key versions. Never use production keys or disable security filters because tests are inconvenient to set up.
 
-### 16.1. Test state đơn giản, độc lập vault
+### 16.1. Simple State Test Independent of Vault
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -635,11 +635,11 @@ class KeyLifecyclePolicyTest {
 }
 ```
 
-Test này kiểm tra **policy thời gian/trạng thái**, chưa chứng minh secret provider không bị hard-code và MAC được verify đúng. Tên `vault://test/...` chỉ là reference giả, không phải kết nối tới một vault thật.
+This test validates **time/state policy**; it does not yet prove the secret provider is non-hard-coded and MAC verification passes properly. `vault://test/...` is purely a dummy reference, not a connection to an actual vault.
 
-### 16.2. Test revoked key không được đưa đến provider
+### 16.2. Testing That Revoked Keys Never Reach the Provider
 
-Với Mockito:
+With Mockito:
 
 ```java
 @Test
@@ -682,183 +682,183 @@ void revokedKeyRejectedBeforeSecretProviderCall() {
 }
 ```
 
-Test dùng literal signature **giả** vì nhánh `REVOKED` phải chặn **trước khi nạp secret và so MAC**. Khi muốn chứng minh cutoff thực sự reject một MAC hợp lệ, phải tạo chữ ký đúng bằng secret test nhưng đặt key state `REVOKED`, rồi assert `401` và không có side effect trong integration test.
+The test uses a **dummy** literal signature because the `REVOKED` branch must reject **before loading the secret and comparing MACs**. To prove cutoff genuinely rejects a valid MAC, generate a valid signature with a test secret, set key state to `REVOKED`, and assert `401` with zero side effects in an integration test.
 
-### 16.3. Test provider unavailable phải fail closed
+### 16.3. Provider-Unavailable Tests Must Fail Closed
 
-Với mock `ManagedKeyProvider` ném `GeneralSecurityException`, key ACTIVE và signature đúng định dạng, xác nhận verifier không trả `VerifiedClient`; exception hạ tầng được map thành `503` theo HTTP contract. Không dùng `catch (Exception) { return true; }`, không thử `DEFAULT_SECRET` và không đặt `SecurityContext` thành authenticated.
+With a mock `ManagedKeyProvider` throwing `GeneralSecurityException`, an ACTIVE key, and a syntactically valid signature, verify the verifier never returns `VerifiedClient`; the infrastructure exception maps to `503` per HTTP contract. Never use `catch (Exception) { return true; }`, never try `DEFAULT_SECRET`, and never populate `SecurityContext` as authenticated.
 
-**Giới hạn của ví dụ:** một mock verifier unit test không đảm bảo header parsing thật, canonical bytes, HTTP status mapping, nonce atomicity và gateway behavior. Những phần này cần integration và E2E.
+**Limitations of these examples:** mocked verifier unit tests do not verify real header parsing, canonical bytes, HTTP status mapping, nonce atomicity, or gateway behavior. Those require integration and E2E tests.
 
-## 17. Spring MVC/WebFlux và kiểm thử end-to-end
+## 17. Spring MVC/WebFlux and End-to-End Testing
 
 ### 17.1. Spring MVC
 
-Với `OncePerRequestFilter`/`AuthenticationProvider`, pipeline cần:
+With `OncePerRequestFilter`/`AuthenticationProvider`, the pipeline must:
 
-1. Parse đúng một `X-Key-Id`, `X-Timestamp`, `X-Nonce`, `X-Signature` và signed headers theo contract; reject duplicate.
-2. Tra registry và chỉ nhận key state còn hiệu lực.
-3. Nạp/sử dụng secret từ provider qua workload identity, không đọc một hằng production.
-4. Dựng canonical bytes từ request thật, tính HMAC-SHA-256, so đầy đủ MAC bằng `MessageDigest.isEqual`.
-5. Kiểm tra timestamp/nonce, claim nguyên tử trước khi gọi controller.
-6. Tạo `Authentication` từ verified client/tenant và authorities của server policy.
+1. Parse strictly one `X-Key-Id`, `X-Timestamp`, `X-Nonce`, `X-Signature`, and signed headers per contract; reject duplicates.
+2. Look up the registry and accept only active key states.
+3. Load/use the secret from the provider via workload identity, never reading a production constant.
+4. Build canonical bytes from the real request, compute HMAC-SHA-256, and compare the full MAC using `MessageDigest.isEqual`.
+5. Validate timestamp/nonce and claim atomically before invoking the controller.
+6. Build `Authentication` from verified client/tenant and server-policy authorities.
 
-Test với `@SpringBootTest` + `@AutoConfigureMockMvc(addFilters = true)`, không dùng `@WithMockUser` cho endpoint cần HMAC. Assert **positive control** có key test ACTIVE đúng MAC/nonce, rồi negative tests với wrong key ID, revoked key, missing secret provider, replay, body tamper và cross-tenant access.
+Test with `@SpringBootTest` + `@AutoConfigureMockMvc(addFilters = true)`, never using `@WithMockUser` on HMAC endpoints. Assert a **positive control** with an ACTIVE test key and valid MAC/nonce, then negative tests for wrong key ID, revoked key, missing secret provider, replay, body tampering, and cross-tenant access.
 
 ### 17.2. Spring WebFlux
 
-Với `AuthenticationWebFilter`/`ReactiveAuthenticationManager`, secret provider và nonce store nên có API non-blocking hoặc offload blocking có kiểm soát. Không `block()` hoặc `subscribe()` thủ công trong `WebFilter`; chỉ cho downstream xử lý sau khi verify MAC + nonce claim hoàn tất.
+With `AuthenticationWebFilter`/`ReactiveAuthenticationManager`, secret providers and nonce stores should expose non-blocking APIs or offload blocking calls safely. Never call `block()` or manually `subscribe()` inside `WebFilter`; only allow downstream execution after MAC verification + nonce claim complete.
 
-Test với `WebTestClient` và `SecurityWebFilterChain` thật, bao gồm concurrent requests, lỗi vault/nonce store, body `DataBuffer`, release/replay và chính sách authorization. Hệ thống không được bỏ qua HMAC khi provider trả timeout trong reactive pipeline.
+Test with `WebTestClient` and the real `SecurityWebFilterChain`, including concurrent requests, vault/nonce-store errors, `DataBuffer` body release/replay, and authorization policies. The system must never skip HMAC when the provider times out in a reactive pipeline.
 
-### 17.3. Gateway/proxy là điểm cần kiểm chứng riêng
+### 17.3. Gateways/Proxies Require Dedicated Verification
 
-Nếu gateway rewrite `/public-api/orders` thành `/integrations/orders`, client và verifier phải đồng ý canonical request bảo vệ **external hay internal request-target** theo trust boundary. Không bỏ URI khỏi MAC để “khắc phục” mismatch. Không tin `X-Verified-Client` bên ngoài và không để một đường backend trực tiếp dùng secret hard-code legacy.
+If a gateway rewrites `/public-api/orders` to `/integrations/orders`, client and verifier must agree whether the canonical request protects the **external or internal request-target** per trust boundary. Never drop URI from MAC to "fix" a mismatch. Never trust external `X-Verified-Client` headers, and never leave a direct backend path using a legacy hard-coded secret.
 
-Khi gateway đã xác minh HMAC, identity assertion tới backend phải được bảo vệ bằng mTLS/signed internal assertion hoặc cơ chế tương đương. Nếu backend verify, các signed header/body bytes phải được bảo toàn theo contract qua HTTP/1.1, HTTP/2/HTTP/3 khi được hỗ trợ.
+When the gateway verifies HMAC, identity assertions to the backend must be protected via mTLS/signed internal assertions or equivalent. If the backend verifies, signed headers/body bytes must be preserved per contract across HTTP/1.1, HTTP/2, and HTTP/3 where supported.
 
-## 18. Error semantics và quan sát hệ thống
+## 18. Error Semantics and System Observability
 
-| Trường hợp | HTTP thường dùng | Hành vi đúng |
+| Case | Typical HTTP | Correct behavior |
 | --- | --- | --- |
-| Key ID không tồn tại, key revoked, MAC sai | `401 Unauthorized` | Không tạo principal, không dùng fallback secret |
-| Thiếu/duplicate HMAC credentials | `401` hoặc `400` theo parser/contract | Reject, không chọn tùy ý first/last |
-| Timestamp sai, nonce replay | `401` | Không bỏ freshness |
-| Vault/KMS/secret provider unavailable | Lỗi server phù hợp, thường `503` | Fail closed, không dùng secret hard-code |
-| Nonce store unavailable | `503` hoặc lỗi hạ tầng phù hợp | Không gọi controller |
-| MAC đúng nhưng thiếu authority | `403 Forbidden` | Authentication không thay authorization |
-| Client có MAC đúng nhưng truy cập tenant khác | `403` hoặc `404` theo policy | Không lộ tài nguyên tenant khác |
-| Rate limit khi dò key ID | `429 Too Many Requests` | Không tiết lộ trạng thái key |
+| Unknown key ID, revoked key, wrong MAC | `401 Unauthorized` | No principal created, no fallback secret used |
+| Missing/duplicate HMAC credentials | `401` or `400` per parser/contract | Reject, never arbitrarily pick first/last |
+| Bad timestamp, nonce replay | `401` | Never drop freshness |
+| Vault/KMS/secret provider unavailable | Appropriate server error, typically `503` | Fail closed, never fall back to hard-coded secret |
+| Nonce store unavailable | `503` or appropriate infra error | Controller not invoked |
+| Valid MAC yet missing authority | `403 Forbidden` | Authentication does not replace authorization |
+| Client with valid MAC accessing another tenant | `403` or `404` per policy | Never expose another tenant's resources |
+| Rate limit when probing key IDs | `429 Too Many Requests` | Never reveal key state |
 
-Đối với `401`, HTTP authentication challenge `WWW-Authenticate` phải phù hợp với scheme đã công bố; nếu hệ thống có HMAC scheme tự định nghĩa, hãy đặc tả nó thay vì trả `Bearer` cho endpoint không hỗ trợ Bearer.
+For `401`, the HTTP `WWW-Authenticate` challenge must match the published scheme; if the system defines a custom HMAC scheme, specify it instead of returning `Bearer` on endpoints that do not support Bearer tokens.
 
-Các metric gợi ý:
+Recommended metrics:
 
-- `hmac_auth_attempts_total` phân theo outcome và route template.
-- `hmac_auth_failures_total` với reason `mac_mismatch`, `key_unusable`, `timestamp_invalid`, `nonce_replay`.
-- `hmac_auth_dependency_errors_total` phân loại key store và nonce store.
-- `hmac_auth_verification_seconds` để phát hiện độ trễ provider khi chuyển khỏi hard-code.
-- Audit `hmac.auth.success` gắn **verified client reference**, key version và policy version có kiểm soát.
+- `hmac_auth_attempts_total` broken down by outcome and route template.
+- `hmac_auth_failures_total` with reason `mac_mismatch`, `key_unusable`, `timestamp_invalid`, `nonce_replay`.
+- `hmac_auth_dependency_errors_total` separating key store and nonce store.
+- `hmac_auth_verification_seconds` to detect provider latency after moving off hard-coded keys.
+- Audit `hmac.auth.success` attached to a controlled **verified client reference**, key version, and policy version.
 
-Không đưa raw secret, signature, nonce, request ID, raw URI/query hoặc client ID cardinality cao vào Prometheus labels. Log lỗi “key not found” không nên trả danh sách các key đang tồn tại cho bên gọi. Một attempt thất bại không tự xác minh danh tính client chỉ vì có header key ID.
+Never put raw secrets, signatures, nonces, request IDs, raw URIs/queries, or high-cardinality client IDs into Prometheus labels. "Key not found" logs must never reveal a list of existing keys to callers. A failed attempt does not verify client identity solely because a key ID header was present.
 
-### 18.1. Khi chuyển sang secret manager, nhìn thêm availability
+### 18.1. Watching Availability After Moving to a Secret Manager
 
-Secret provider là một dependency mới (hoặc nay được quản lý chính thức). Cần:
+The secret provider becomes a managed runtime dependency. You need:
 
-- Alert cho key store unavailable, permission denied, quota/timeout và cache stale.
-- Đo p95/p99 verification latency và cân nhắc caching có giới hạn với revocation semantics.
-- Không để một API provider lỗi làm verifier lấy key default/bỏ MAC.
-- Bảo đảm secret rotation được propagate tới tất cả vùng và các ứng dụng dùng đúng key version.
-- Alert nếu có pod vẫn xác thực bằng key đã revoked sau cutoff.
+- Alerts for key store unavailability, permission denied, quota/timeouts, and stale caches.
+- p95/p99 verification latency tracking and bounded caching aligned with revocation semantics.
+- Assurance that a failing provider API never causes the verifier to use a default key or skip MAC checks.
+- Confirmed propagation of secret rotations across all regions and apps using the right key version.
+- Alerts if any pod still authenticates with a revoked key past cutoff.
 
-Quản lý bí mật tốt không đòi gọi vault qua mạng cho **mỗi request** khi tải lớn; có thể dùng cache hoặc crypto provider thích hợp, nhưng phải giữ ràng buộc quyền truy cập, thời hạn, refresh và thu hồi.
+Good secret management does not require calling vault over the network on **every request** under heavy load; controlled caching or suitable crypto providers can be used while preserving access bounds, expirations, refreshes, and revocation.
 
-## 19. Ma trận kiểm thử anti-pattern “Hard-code secret”
+## 19. Anti-Pattern Test Matrix for "Hard-Coding Secrets"
 
-| # | Test | Kỳ vọng |
+| # | Test | Expected |
 | --- | --- | --- |
-| 1 | Scan source Java/config/CI/image | Không có production shared secret trong artifact |
-| 2 | Xóa/mất secret configuration bắt buộc | Startup fail hoặc endpoint fail closed; không dùng default |
-| 3 | Key ID hợp lệ, provider trả đúng test secret | HMAC positive control thành công |
-| 4 | Key ID không có trong registry | `401`, không load secret khác |
-| 5 | Key A có thật nhưng MAC ký bằng key B | `401`, không fallback |
-| 6 | Key `REVOKED`, MAC toán học đúng | `401`, không gọi nghiệp vụ |
-| 7 | Secret provider timeout | `503` hoặc error server phù hợp, fail closed |
-| 8 | Secret provider trả null/invalid key | Fail closed, không lấy test/default key |
-| 9 | Key mới `ACTIVE`, key cũ `RETIRING` | Chỉ đúng version được khai và còn trong window |
-| 10 | Key cũ sau cutoff | `401` ở mọi ingress, kể cả cache nóng |
-| 11 | Timestamp ngoài allowed skew | `401` dù MAC đúng |
-| 12 | Gửi lại cùng signed request/nonce | `401` lần sau, không duplicate side effect |
-| 13 | Nonce store unavailable | Fail closed, không chuyển thành success |
-| 14 | Ký v2 rồi sửa method/URI | `401` nếu protected fields thay đổi |
-| 15 | Ký body rồi đổi body byte | `401`, digest/MAC mismatch |
-| 16 | Hai `X-Key-Id` hoặc signature headers | Reject ambiguity |
-| 17 | Signed request qua gateway rewrite | HMAC theo đúng contract hoặc reject, không bỏ signed fields |
-| 18 | MAC đúng nhưng client thiếu `ORDER_CREATE` | `403`, không side effect |
-| 19 | MAC đúng, client truy cập tài nguyên tenant khác | `403`/`404` theo policy |
-| 20 | CI log hoặc failure stack | Không lộ raw shared secret/expected MAC |
-| 21 | Public client/mobile được phân phối | Không chứa shared server secret dùng chung |
-| 22 | Deploy region mới sau rotate | Không tự khôi phục hard-coded default secret |
-| 23 | Redis/key-store failover | Không nhận key revoked hoặc nonce replay ngoài policy |
-| 24 | Secret hard-code phát hiện trong Git history | Incident/rotation được kích hoạt; không chỉ xóa commit |
+| 1 | Scan Java source/config/CI/images | No production shared secrets in artifacts |
+| 2 | Remove/omit mandatory secret config | Startup fails or endpoint fails closed; no default used |
+| 3 | Valid key ID, provider returns right test secret | Positive HMAC control succeeds |
+| 4 | Key ID missing from registry | `401`, no other secret loaded |
+| 5 | Key A exists yet MAC signed with key B | `401`, no fallback |
+| 6 | Key `REVOKED`, mathematically valid MAC | `401`, business logic not called |
+| 7 | Secret provider timeout | `503` or appropriate server error, fail closed |
+| 8 | Secret provider returns null/invalid key | Fail closed, never falls back to test/default key |
+| 9 | New key `ACTIVE`, old key `RETIRING` | Accepts only declared version within window |
+| 10 | Old key past cutoff | `401` across all ingresses, even with warm caches |
+| 11 | Timestamp outside allowed skew | `401` despite valid MAC |
+| 12 | Replay identical signed request/nonce | `401` on subsequent attempt, no duplicate side effects |
+| 13 | Nonce store unavailable | Fail closed, never succeeds |
+| 14 | Sign v2 then alter method/URI | `401` if protected fields changed |
+| 15 | Sign body then flip a body byte | `401`, digest/MAC mismatch |
+| 16 | Two `X-Key-Id` or signature headers | Ambiguity rejected |
+| 17 | Signed request through gateway rewrite | HMAC matches contract or rejects, no dropped signed fields |
+| 18 | Valid MAC yet client lacks `ORDER_CREATE` | `403`, zero side effects |
+| 19 | Valid MAC, client accesses another tenant's resource | `403`/`404` per policy |
+| 20 | CI logs or failure stack traces | No raw shared secret/expected MAC leaked |
+| 21 | Distributed public/mobile client | Contains no shared server secret |
+| 22 | Deploy new region after rotation | Does not revert to hard-coded default secret |
+| 23 | Redis/key-store failover | Accepts neither revoked keys nor off-policy nonce replays |
+| 24 | Hard-coded secret found in Git history | Incident/rotation triggered; not just commit deletion |
 
-**Test pass không chỉ là “scanner không tìm ra chuỗi SECRET”.** Phải có positive HMAC test qua security chain thật, test revoked key và provider outage, kiểm tra build artifacts cùng runtime config, và chứng minh không còn đường xác thực bằng key lộ.
+**Passing tests mean more than "the scanner found no SECRET string."** Require positive HMAC tests through the real security chain, revoked-key and provider-outage tests, build-artifact plus runtime-config inspections, and proof that no authentication path remains for the leaked key.
 
-## 20. Runbook thay thế secret hard-code trong hệ thống đang chạy
+## 20. Runbook to Replace Hard-Coded Secrets in Live Systems
 
-Một quy trình migration an toàn:
+A safe migration sequence:
 
-| Pha | Việc cần làm | Bằng chứng hoàn thành |
+| Phase | Tasks | Completion evidence |
 | --- | --- | --- |
-| 1. Inventory | Xác định secret hard-code, artifact/repository, owners, clients, scopes | Danh sách key/client/route bị ảnh hưởng |
-| 2. Risk triage | Xác định secret đã lộ hay chỉ ở kho kiểm soát, quyền và dữ liệu | Quyết định rotation hay emergency revoke |
-| 3. Prepare provider | Thiết lập secret manager/workload identity, RBAC/audit | Ứng dụng có thể đọc key đúng mà không hard-code |
-| 4. New key version | Tạo secret **mới** khác secret cũ, key ID mới | Provisioning và registry metadata đúng |
-| 5. Deploy verifier | Chọn đúng keyRef/key ID, MAC/freshness/authorization | Unit/integration/gateway tests PASS |
-| 6. Migrate clients | Chuyển signer theo cohort hoặc khẩn cấp theo risk | Verified new-key traffic được đo |
-| 7. Cutoff old key | Revoke key cũ; invalidate caches, gateway, regions | Valid old MAC bị `401` mọi nơi |
-| 8. Remove exposure | Gỡ hard-code khỏi source/config/image/CI, xem xét Git history/backup | Scanner và artifact review PASS |
-| 9. Verify recovery | Không còn abuse, business side effects đã đối soát | Incident/change record có evidence |
-| 10. Prevent regression | Policy gate, owners, alerts, secure onboarding | Không tái phát cùng anti-pattern |
+| 1. Inventory | Locate hard-coded secrets, artifacts/repos, owners, clients, scopes | Affected key/client/route list |
+| 2. Risk triage | Assess whether secret leaked vs. stayed in controlled store, permissions, and data | Rotation vs. emergency revocation decision |
+| 3. Prepare provider | Set up secret manager/workload identity, RBAC/audit | App reads proper keys without hard-coding |
+| 4. New key version | Generate **new** secret distinct from old one, new key ID | Valid provisioning and registry metadata |
+| 5. Deploy verifier | Select right keyRef/key ID, MAC/freshness/authorization | Unit/integration/gateway tests PASS |
+| 6. Migrate clients | Switch signers by cohort or urgently per risk | Verified new-key traffic measured |
+| 7. Cutoff old key | Revoke old key; invalidate caches, gateways, regions | Valid old MAC returns `401` everywhere |
+| 8. Remove exposure | Strip hard-coding from source/config/images/CI, handle Git history/backups | Scanner and artifact reviews PASS |
+| 9. Verify recovery | Zero ongoing abuse, business side effects reconciled | Incident/change record with evidence |
+| 10. Prevent regression | Policy gates, owners, alerts, secure onboarding | Anti-pattern cannot recur |
 
-### 20.1. Rollback không đồng nghĩa bật lại secret lộ
+### 20.1. Rollback Does Not Mean Re-Enabling a Leaked Secret
 
-Trong planned migration khi chưa nghi compromised, key cũ có thể được dùng đến cutoff được duyệt. Nhưng nếu secret cũ đã lộ, rollback bằng cách tái bật nó làm **mất tác dụng containment**. Có thể rollback code triển khai provider nếu vẫn áp dụng policy cấm key cũ; khi không có signing profile an toàn, endpoint nhạy cảm phải fail closed hoặc tạm ngừng theo incident plan.
+In a planned non-compromise migration, old keys can remain active until the approved cutoff. However, if the old secret leaked, rolling back by re-enabling it **undoes containment**. You may roll back provider deployment code only if the policy banning the old key remains enforced; if no safe signing profile exists, sensitive endpoints must fail closed or pause per incident plan.
 
-Đừng thay một secret hard-code bằng **một secret mới hard-code**. Cách đó chỉ đặt lịch cho sự cố tiếp theo.
+Never replace one hard-coded secret with **a new hard-coded secret**. That merely schedules the next incident.
 
-## 21. Bài thực hành: tìm và sửa hard-code secret trong Spring HMAC
+## 21. Hands-on Exercise: Finding and Fixing Hard-Coded Secrets in Spring HMAC
 
-Giả lập hai API:
+Simulate two APIs:
 
-- `GET /integrations/orders/{id}` yêu cầu `ORDER_READ`.
-- `POST /integrations/orders` yêu cầu `ORDER_CREATE`.
+- `GET /integrations/orders/{id}` requiring `ORDER_READ`.
+- `POST /integrations/orders` requiring `ORDER_CREATE`.
 
-Hai clients:
+Two clients:
 
-- `partner-reporting` thuộc `tenant-a`, có `ORDER_READ`.
-- `partner-fulfillment` thuộc `tenant-b`, có `ORDER_READ` và `ORDER_CREATE`.
+- `partner-reporting` in `tenant-a`, granted `ORDER_READ`.
+- `partner-fulfillment` in `tenant-b`, granted `ORDER_READ` and `ORDER_CREATE`.
 
-Phạm vi thực hành:
+Exercise scope:
 
-1. **Tạo project test cô lập** với một class `BadHmacSigner` hard-code secret giả, một `application-test.yml` có literal giả và một scanner cấu hình để phát hiện.
-2. **Giải thích exploit path**: ai đọc được JAR/Git có thể dùng key giả tạo MAC cho request mới trong môi trường test; không dùng production secret.
-3. **Thay literal** bằng key registry trả `secretRef` và `ManagedKeyProvider` sử dụng test secret manager hoặc stub có giới hạn.
-4. **Viết HMAC verifier** chọn đúng key ID, lifecycle, thuật toán allowlisted; canonical ký method, URI/query, key ID, timestamp, nonce, signed headers và body hash.
-5. **Tạo golden HMAC vector** với key test độc lập; kiểm tra `HmacSHA256` trả MAC đúng với canonical bytes.
-6. **Test thiếu cấu hình/provider outage**: không được khởi động bằng secret default; không cấp principal khi provider unavailable.
-7. **Thử đổi key ID sau ký** và sai secret: `401`, không fallback sang version khác.
-8. **Mô phỏng rotation**: key A RETIRING, key B ACTIVE; sau cutoff A REVOKED; request MAC A đúng vẫn bị `401`.
-9. **Dùng `MockMvc` hoặc `WebTestClient`** để kiểm tra security chain thật, MAC đúng, nonce replay, `403` nếu thiếu authority và cross-tenant denial.
-10. **Chạy E2E qua gateway**: kiểm tra path rewrite, header forwarding, body bytes và không có route legacy dùng secret hard-code.
-11. **Scan build artifacts**: class/JAR, container image, config và CI logs không chứa literal test bí mật ngoài test fixtures có chủ đích.
-12. **Lập runbook giả lập secret leak**: inventory, containment, revoke/rotate, propagation, audit và hậu kiểm.
+1. **Create an isolated test project** with a `BadHmacSigner` class hard-coding a dummy secret, an `application-test.yml` with a dummy literal, and a config scanner to detect them.
+2. **Explain the exploit path**: anyone reading the JAR/Git can use the dummy key to forge MACs for new requests in the test environment; never use production secrets.
+3. **Replace literals** with a key registry returning `secretRef` and a `ManagedKeyProvider` backed by a test secret manager or bounded stub.
+4. **Write an HMAC verifier** selecting exact key ID, lifecycle, allowlisted algorithm; canonical signs method, URI/query, key ID, timestamp, nonce, signed headers, and body hash.
+5. **Create golden HMAC vectors** with independent test keys; verify `HmacSHA256` yields the right MAC for canonical bytes.
+6. **Test missing config/provider outage**: must not start with a default secret; must not grant principal when provider is unavailable.
+7. **Test post-signing key ID swap** and wrong secret: `401`, zero fallback to other versions.
+8. **Simulate rotation**: key A `RETIRING`, key B `ACTIVE`; post-cutoff A `REVOKED`; valid-MAC request under A still returns `401`.
+9. **Use `MockMvc` or `WebTestClient`** to test the real security chain, valid MAC, nonce replay, `403` on missing authority, and cross-tenant denial.
+10. **Run E2E through gateway**: verify path rewrite, header forwarding, body bytes, and ensure no legacy route still uses hard-coded secrets.
+11. **Scan build artifacts**: class/JAR, container images, configs, and CI logs contain no secret test literals outside intentional test fixtures.
+12. **Draft a simulated secret-leak runbook**: inventory, containment, revoke/rotate, propagation, audit, and post-verification.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-**1. Vì sao `private static final String SECRET` vẫn là hard-code?** Vì `private` chỉ giới hạn truy cập ở mức mã Java, không che được literal khỏi người đọc class/JAR hoặc source.
+**1. Why is `private static final String SECRET` still hard-coding?** Because `private` restricts access only at the Java source level; it does not hide the literal from anyone inspecting class files, JARs, or source.
 
-**2. Đưa secret vào Base64 trong code có an toàn hơn không?** Không. Base64 là encoding, không phải quản lý bí mật. Bất kỳ ai đọc artifact đều có thể decode.
+**2. Is storing the secret in Base64 in code safer?** No. Base64 is encoding, not secret management. Anyone reading the artifact can decode it.
 
-**3. Environment variable có tự động an toàn tuyệt đối không?** Không. Nó tách credential khỏi artifact nhưng vẫn có thể lộ qua quyền host/process, logs, crash dumps hoặc sai cấu hình; cần RBAC và redaction.
+**3. Are environment variables automatically completely safe?** No. They separate credentials from artifacts, yet can still leak via host/process access, logs, crash dumps, or misconfiguration; RBAC and redaction are still needed.
 
-**4. Lộ key ID có đồng nghĩa lộ secret không?** Không. Key ID là lookup hint. Nhưng đừng để client tự khai key ID rồi tạo principal trước khi xác minh HMAC.
+**4. Does leaking a key ID mean the secret leaked?** No. Key ID is a lookup hint. Just never let client-asserted key IDs build a principal before HMAC verification.
 
-**5. Xóa commit chứa secret có làm secret an toàn trở lại không?** Không. Secret có thể đã được clone/lưu trong artifacts; cần đánh giá rủi ro, revoke/rotate và đối soát.
+**5. Does deleting a commit containing a secret make the secret safe again?** No. The secret may already have been cloned/cached in artifacts; assess risk, revoke/rotate, and reconcile.
 
-**6. Nếu key manager lỗi, có thể dùng DEFAULT_SECRET cho tất cả clients không?** Không. Đó là đường bypass và credential chung; phải fail closed và xử lý dependency.
+**6. If the key manager fails, can we use `DEFAULT_SECRET` for all clients?** No. That introduces a bypass and shared credential; fail closed and handle the dependency outage.
 
-**7. Khi key bị revoke, MAC cũ đúng có được xác thực không?** Không. Lifecycle policy phải từ chối trước business side effect.
+**7. When a key is revoked, may valid old MACs still authenticate?** No. Lifecycle policy must reject before any business side effects.
 
-**8. Có thể nhúng một shared HMAC secret duy nhất vào mobile app công khai không?** Không nếu kỳ vọng nó luôn bí mật. Cần thiết kế lại ranh giới tin cậy và cơ chế xác thực phù hợp public client.
+**8. Can a single shared HMAC secret be embedded in a public mobile app?** Not if confidentiality is expected. Redesign trust boundaries and use an authentication mechanism suited for public clients.
 
-**9. Nonce store có thay thế quản lý secret không?** Không. Nonce chống replay của thông điệp cũ; người có secret có thể ký message mới với nonce mới.
+**9. Does a nonce store replace secret management?** No. Nonces stop replay of old messages; anyone holding the secret can sign new messages with fresh nonces.
 
-**10. HMAC đúng có đồng nghĩa được phép truy cập mọi tenant không?** Không. Sau authentication phải kiểm tra authorities/tenant ownership theo server policy.
+**10. Does a valid HMAC grant access to all tenants?** No. Post-authentication, check authorities/tenant ownership per server policy.
 
-## 22. Ghi nhớ
+## 22. Key Takeaways
 
-**Hard-code secret làm suy yếu chính giả định bảo mật của HMAC: shared secret chỉ được biết bởi các bên được ủy quyền.** Đừng giấu credential thật trong `static final`, Spring default values, Git, Dockerfile, CI logs, mobile/web client hoặc mã hóa Base64. Hãy tạo secret ngẫu nhiên có entropy đủ mạnh, lưu tại nơi quản lý bí mật, inject theo workload identity và tra qua registry gắn key ID/client/tenant/lifecycle.
+**Hard-coding secrets undermines HMAC's foundational security assumption: the shared secret is known only to authorized parties.** Never hide real credentials in `static final` constants, Spring default values, Git, Dockerfiles, CI logs, mobile/web clients, or Base64 strings. Generate high-entropy random secrets, store them in a secret manager, inject them via workload identity, and look them up through a registry binding key ID/client/tenant/lifecycle.
 
-Khi phát hiện secret bị lộ, **xóa dòng code là chưa đủ**: cần đánh giá tác động, cấp credential mới, revoke key cũ, cập nhật mọi ingress/cache và chủ động chứng minh **MAC của key cũ bị từ chối**. Trong mọi giai đoạn vẫn phải bảo vệ canonical method/URI/signed headers/body, timestamp/nonce chống replay, key rotation và **authorization** độc lập. Một thiết kế đúng sẽ **fail closed** khi không thể kiểm chứng credential, thay vì giữ một secret hard-code dự phòng để request luôn “thành công”.
+When a secret leaks, **deleting a line of code is never enough**: assess impact, issue new credentials, revoke the old key, update all ingresses/caches, and actively prove **MACs under the old key are rejected**. Throughout every stage, continue protecting canonical method/URI/signed headers/body, timestamp/nonce replay defense, key rotation, and independent **authorization**. A sound design **fails closed** when credentials cannot be verified, rather than keeping a fallback hard-coded secret so requests always "succeed."

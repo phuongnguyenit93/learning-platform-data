@@ -1,400 +1,400 @@
-# Mô hình đe dọa trước khi chọn loại JWT
+# Threat Modeling Before Choosing a JWT Type
 
-JWT không tự động là lựa chọn an toàn nhất cho mọi hệ thống. Trước khi quyết định dùng JWT có chữ ký, JWT được mã hóa, access token dạng opaque hay một cơ chế phiên khác, cần hiểu **tài sản nào cần bảo vệ, ai có thể tấn công, dữ liệu đi qua những ranh giới nào và hệ thống phải đáp ứng yêu cầu bảo mật/vận hành gì**. Quá trình xác định những yếu tố đó được gọi là **mô hình hóa mối đe dọa (threat modeling)**.
+JWT is not automatically the safest choice for every system. Before deciding whether to use signed JWTs, encrypted JWTs, opaque access tokens, or another session mechanism, you must understand **which assets need protection, who might attack, which boundaries data crosses, and which security and operational requirements the system must meet**. The process of identifying these factors is called **threat modeling**.
 
-Bài học thuộc chương **Nền tảng tin cậy** của module **Security – JSON Web Token (JWT)**. Phạm vi là bảo mật ứng dụng, API và hệ thống phân tán nói chung, không phụ thuộc ngôn ngữ lập trình hoặc framework. Mục tiêu là chọn cơ chế token theo mô hình đe dọa và yêu cầu thực tế, thay vì chọn JWT chỉ vì định dạng này phổ biến.
+This lesson belongs to the **Trust Fundamentals** chapter of the **Security – JSON Web Token (JWT)** module. Its scope covers application, API, and distributed system security in general, independent of programming language or framework. The goal is to select a token mechanism driven by the threat model and practical requirements rather than choosing JWT simply because the format is popular.
 
-## 1. Mô hình hóa mối đe dọa là gì?
+## 1. What Is Threat Modeling?
 
-Threat modeling là cách phân tích có cấu trúc để nhận diện:
+Threat modeling is a structured analysis method to identify:
 
-- **Tài sản (assets):** dữ liệu, danh tính, quyền, khóa, phiên và chức năng mà hệ thống cần bảo vệ.
-- **Tác nhân (actors):** người dùng, ứng dụng, dịch vụ, quản trị viên và đối thủ tiềm năng.
-- **Ranh giới tin cậy (trust boundaries):** nơi dữ liệu hoặc quyền đi qua một miền kiểm soát khác.
-- **Luồng dữ liệu (data flows):** token được phát hành, lưu, truyền, xác minh, sử dụng, làm mới và thu hồi như thế nào.
-- **Mối đe dọa (threats):** cách đối thủ có thể lấy, giả mạo, sửa, phát lại hoặc lạm dụng token.
-- **Biện pháp kiểm soát (controls):** xác minh mật mã, phân quyền, giới hạn thời hạn, ràng buộc người gửi, giám sát và ứng phó.
-- **Rủi ro còn lại (residual risk):** phần rủi ro vẫn tồn tại sau khi đã áp dụng biện pháp kiểm soát.
+- **Assets:** data, identities, permissions, keys, sessions, and functions the system must protect.
+- **Actors:** users, applications, services, administrators, and potential adversaries.
+- **Trust boundaries:** points where data or privileges cross into another control domain.
+- **Data flows:** how tokens are issued, stored, transmitted, verified, used, refreshed, and revoked.
+- **Threats:** how adversaries could obtain, forge, tamper with, replay, or abuse tokens.
+- **Controls:** cryptographic verification, authorization, lifetime limits, sender constraints, monitoring, and incident response.
+- **Residual risk:** the risk that remains after controls are applied.
 
-Threat modeling không phải là danh sách kiểm tra để chứng minh hệ thống tuyệt đối an toàn. Nó giúp nhóm phát triển và vận hành đưa ra quyết định có căn cứ, ghi nhận giả định và biết những rủi ro nào đang được chấp nhận.
+Threat modeling is not a checklist proving a system is absolutely secure. It helps development and operations teams make informed decisions, document assumptions, and recognize which risks are being accepted.
 
-### 1.1. Vì sao phải làm trước khi chọn JWT?
+### 1.1. Why Do It Before Choosing JWT?
 
-JWT có thể giải quyết một số vấn đề như mang claims giữa các dịch vụ và xác minh dữ liệu đã ký mà không cần truy vấn trạng thái ở mỗi request. Nhưng nó cũng có thể tạo thêm vấn đề:
+JWT can solve problems like carrying claims across services and verifying signed data without querying state on every request. Yet it can also introduce problems:
 
-- Payload JWS thường đọc được; thông tin nhạy cảm có thể bị lộ nếu đưa vào claims.
-- JWT tự chứa có thể tiếp tục được chấp nhận đến khi hết hạn nếu resource server xác minh offline và không kiểm tra trạng thái thu hồi.
-- Nhiều API cùng tin một issuer có thể vô tình chấp nhận token không dành cho mình nếu bỏ qua audience.
-- Khóa ký, khóa HMAC, JWKS cache và quy trình rotation trở thành phần phải vận hành.
-- Bearer JWT bị đánh cắp vẫn có thể bị sử dụng lại trong thời gian còn hiệu lực.
-- Claims là ảnh chụp tại thời điểm phát hành; quyền và trạng thái tài khoản có thể thay đổi sau đó.
+- JWS payloads are generally readable; sensitive info can leak if placed in claims.
+- Self-contained JWTs can continue to be accepted until expiration if resource servers verify offline without checking revocation state.
+- Multiple APIs trusting the same issuer may accidentally accept tokens not meant for them if audience checks are omitted.
+- Signing keys, HMAC keys, JWKS caching, and rotation workflows become operational responsibilities.
+- Stolen bearer JWTs can still be reused during their validity window.
+- Claims are a snapshot at issuance time; permissions and account status can change afterward.
 
-Nếu hệ thống cần thu hồi ngay, quyền thay đổi liên tục hoặc kiểm soát tập trung từng phiên, opaque token có introspection có thể phù hợp hơn. Nếu chỉ cần session cho một ứng dụng web, cookie phiên có thể đơn giản và dễ thu hồi hơn. Không cần chọn JWT nếu yêu cầu không đòi hỏi những đặc tính mà JWT mang lại.
+If the system needs immediate revocation, constantly changing permissions, or centralized per-session control, opaque tokens with introspection may be a better fit. If only sessions for a single web application are needed, session cookies may be simpler and easier to revoke. There is no need to pick JWT if requirements do not call for the properties JWT provides.
 
-## 2. Bắt đầu bằng việc xác định phạm vi và tài sản
+## 2. Start by Defining Scope and Assets
 
-Một mô hình đe dọa có phạm vi quá rộng thường khó sử dụng; phạm vi quá hẹp có thể bỏ sót ranh giới quan trọng. Hãy chọn một luồng cụ thể, ví dụ: người dùng đăng nhập, nhận access token và gọi API đọc dữ liệu.
+An overly broad threat model is hard to apply; an overly narrow scope can miss critical boundaries. Pick a concrete flow, for example: a user logs in, receives an access token, and calls an API to read data.
 
-### 2.1. Xác định tài sản cần bảo vệ
+### 2.1. Identify Assets Needing Protection
 
-| Tài sản | Giá trị đối với hệ thống | Hậu quả khi bị xâm phạm |
+| Asset | Value to the System | Consequence if Compromised |
 | --- | --- | --- |
-| Danh tính người dùng và workload | Xác định ai đang yêu cầu hành động | Giả mạo người dùng hoặc dịch vụ |
-| Access token | Mang quyền truy cập API | Đọc/sửa dữ liệu hoặc thực hiện giao dịch trái phép |
-| Refresh token và phiên đăng nhập | Duy trì khả năng cấp access token mới | Chiếm phiên lâu dài, kể cả sau khi access token cũ hết hạn |
-| Khóa riêng ký JWT | Cho phép tạo chữ ký được resource server tin | Kẻ tấn công có thể giả mạo token của issuer |
-| Khóa HMAC | Cho phép tạo và xác minh MAC | Mọi bên dùng chung khóa có thể bị ảnh hưởng |
-| Khóa mã hóa JWE | Cho phép giải mã nội dung được bảo vệ | Lộ claims hoặc dữ liệu nhạy cảm |
-| Claims và chính sách phân quyền | Quyết định quyền trên hành động/tài nguyên | Leo thang đặc quyền hoặc truy cập chéo tenant |
-| Dữ liệu cá nhân và nghiệp vụ | Thông tin mà token cho phép truy cập | Rò rỉ, sửa đổi hoặc mất dữ liệu |
-| Audit log và sự kiện bảo mật | Hỗ trợ phát hiện và điều tra | Không phát hiện được lạm dụng hoặc không thể xác định phạm vi sự cố |
+| User and workload identities | Determines who is requesting an action | Impersonating users or services |
+| Access tokens | Carry API access privileges | Unauthorized data reading/modification or transactions |
+| Refresh tokens and login sessions | Maintain ability to obtain new access tokens | Prolonged session hijack, even after old access tokens expire |
+| JWT signing private key | Allows generating signatures trusted by resource servers | Attackers can forge tokens for the issuer |
+| HMAC keys | Allow creating and verifying MACs | All parties sharing the key may be affected |
+| JWE encryption keys | Allow decrypting protected content | Exposure of claims or sensitive data |
+| Claims and authorization policies | Determine privileges on actions/resources | Privilege escalation or cross-tenant access |
+| Personal and business data | Information reachable via tokens | Data leakage, alteration, or loss |
+| Audit logs and security events | Support detection and investigation | Failure to detect abuse or determine incident scope |
 
-Không chỉ token mới là tài sản. Khóa, metadata issuer, cấu hình audience, dữ liệu phân quyền và log cũng cần được bảo vệ.
+Tokens are not the only assets. Keys, issuer metadata, audience configurations, authorization data, and logs also need protection.
 
-### 2.2. Phân loại mức độ nhạy cảm
+### 2.2. Classify Sensitivity Levels
 
-Hãy ghi nhận mức độ nhạy cảm của dữ liệu mà token có thể truy cập:
+Document the sensitivity level of the data a token can access:
 
-- **Công khai:** dữ liệu ai cũng có thể đọc; rủi ro bí mật thấp nhưng toàn vẹn vẫn quan trọng.
-- **Nội bộ:** dữ liệu chỉ dành cho thành viên hoặc dịch vụ được phép.
-- **Bảo mật:** dữ liệu cá nhân, thông tin khách hàng, tài chính hoặc thông tin kinh doanh.
-- **Rất nhạy cảm:** thao tác chuyển tiền, quản trị, thay đổi quyền, khóa ký, thông tin xác thực hoặc dữ liệu có tác động lớn.
+- **Public:** data anyone can read; low confidentiality risk, though integrity remains important.
+- **Internal:** data intended only for authorized members or services.
+- **Confidential:** personal data, customer records, financial, or business data.
+- **Highly sensitive:** fund transfers, administrative actions, privilege changes, signing keys, credentials, or high-impact data.
 
-Mức độ nhạy cảm ảnh hưởng đến TTL, phạm vi scope, cách lưu token, yêu cầu thu hồi, giám sát và việc có cần sender-constrained token hay không.
+Sensitivity levels influence TTL, scope breadth, token storage, revocation requirements, monitoring, and whether sender-constrained tokens are needed.
 
-## 3. Xác định tác nhân và năng lực của đối thủ
+## 3. Identify Actors and Adversary Capabilities
 
-Không nên giả định mọi request độc hại đều đến từ Internet. Đối thủ có thể là người dùng bình thường cố vượt quyền, tài khoản bị chiếm, mã độc trên thiết bị, một workload bị xâm nhập hoặc người có quyền truy cập vào log.
+Do not assume all malicious requests arrive from the Internet. Adversaries can be ordinary users trying to bypass privileges, compromised accounts, malware on a device, a compromised workload, or someone with access to logs.
 
-| Tác nhân | Năng lực có thể có | Mối đe dọa liên quan |
+| Actor | Possible Capabilities | Related Threats |
 | --- | --- | --- |
-| Người dùng độc hại đã đăng nhập | Sửa request, thay ID tài nguyên, thử scope khác | IDOR/BOLA, leo thang quyền, truy cập chéo tenant |
-| Kẻ tấn công ngoài hệ thống | Gửi request tùy ý, giả mạo token, dò endpoint | Token forgery, issuer confusion, khai thác parser |
-| Mã độc/XSS trong browser | Đọc storage, thao tác trang, gửi request thay người dùng | Token theft, session hijacking |
-| Người có quyền đọc log hoặc telemetry | Tìm token, cookie hoặc secret bị ghi nhầm | Credential theft và replay |
-| Workload nội bộ bị xâm nhập | Gọi API nội bộ, đọc secret, giả mạo header | Lateral movement, confused deputy |
-| Nhà cung cấp/issuer bên ngoài bị xâm nhập | Phát hành token hoặc thay đổi khóa/metadata | Token giả mạo trên phạm vi các bên tin issuer |
-| Quản trị viên hoặc tài khoản vận hành bị chiếm | Thay cấu hình issuer, JWKS, quyền và secret | Thay nguồn tin cậy, đánh cắp khóa, cấp quyền trái phép |
+| Malicious logged-in user | Modify requests, swap resource IDs, probe other scopes | IDOR/BOLA, privilege escalation, cross-tenant access |
+| External attacker | Send arbitrary requests, forge tokens, probe endpoints | Token forgery, issuer confusion, parser exploits |
+| Malware/XSS in browser | Read storage, manipulate page, send requests as user | Token theft, session hijacking |
+| Personnel with log or telemetry access | Find accidentally logged tokens, cookies, or secrets | Credential theft and replay |
+| Compromised internal workload | Call internal APIs, read secrets, spoof headers | Lateral movement, confused deputy |
+| Compromised external provider/issuer | Mint tokens or alter keys/metadata | Token forgery across all parties trusting that issuer |
+| Compromised admin or operations account | Alter issuer config, JWKS, permissions, and secrets | Trust-source tampering, key theft, unauthorized privilege grants |
 
-Mô hình đe dọa cần nêu rõ giả định. Ví dụ: “Kẻ tấn công có thể lấy bản sao access token từ browser nhưng không kiểm soát khóa riêng DPoP” là giả định khác với “Kẻ tấn công kiểm soát hoàn toàn thiết bị và có thể yêu cầu client ký proof”.
+Threat models must state assumptions explicitly. For instance, "An attacker can steal a copy of an access token from the browser yet does not control the DPoP private key" is a different assumption from "An attacker has full control over the device and can make the client sign proofs."
 
-### 3.1. Không đánh đồng các mức kiểm soát thiết bị
+### 3.1. Do Not Equate Different Levels of Device Control
 
-- **Chỉ lấy được token:** sender constraint có thể làm bản sao token đơn lẻ khó sử dụng.
-- **Đọc được JavaScript storage:** token có thể bị gửi ra ngoài; BFF có thể giảm việc token xuất hiện ở browser.
-- **Thực thi XSS trong origin:** mã độc có thể thao tác phiên và gửi request thay người dùng, kể cả khi cookie là HttpOnly.
-- **Kiểm soát thiết bị:** có thể lấy dữ liệu trong bộ nhớ, thao tác ứng dụng hoặc sử dụng khóa mà thiết bị được phép truy cập.
-- **Chiếm backend hoặc issuer:** có thể ảnh hưởng đến token, khóa và dữ liệu ở phạm vi lớn hơn; biện pháp phía client không đủ.
+- **Token copy only:** sender constraints can make a standalone token copy hard to use.
+- **JavaScript storage readable:** tokens can be exfiltrated; a BFF can reduce token exposure in the browser.
+- **XSS execution within origin:** malicious script can manipulate the session and send requests on the user's behalf, even with HttpOnly cookies.
+- **Device compromise:** can extract in-memory data, manipulate the app, or use keys accessible to the device.
+- **Backend or issuer compromise:** can affect tokens, keys, and data at broader scale; client-side defenses are insufficient.
 
-Biện pháp bảo vệ phải phù hợp với năng lực đối thủ được đưa vào mô hình, không chỉ với kịch bản dễ nhất.
+Controls must match the adversary capabilities modeled, not only the easiest scenario.
 
-## 4. Vẽ luồng dữ liệu và ranh giới tin cậy
+## 4. Map Data Flows and Trust Boundaries
 
-Trước khi chọn token, hãy vẽ luồng từ lúc xác thực đến lúc API ra quyết định. Ví dụ:
+Before choosing a token type, map the flow from authentication to API decision. Example:
 
 ~~~mermaid
 flowchart LR
-    U["Người dùng"] --> B["Browser / Mobile client"]
-    B -->|"Đăng nhập"| I["Identity / Authorization Server"]
+    U["User"] --> B["Browser / Mobile client"]
+    B -->|"Login"| I["Identity / Authorization Server"]
     I -->|"Access token"| B
     B -->|"Bearer token"| G["API Gateway"]
     G --> A["Resource API"]
-    A --> D["Database / tài nguyên"]
+    A --> D["Database / resources"]
     I -->|"JWKS / metadata"| A
     A --> L["Audit / telemetry"]
 ~~~
 
-Các ranh giới đáng chú ý:
+Notable boundaries:
 
-1. Thiết bị người dùng → ứng dụng client.
+1. User device → client application.
 2. Client → authorization server.
-3. Authorization server → client khi trả token.
-4. Client → gateway hoặc resource server khi gửi token.
-5. Gateway → service nội bộ.
-6. Resource server → kho dữ liệu và dịch vụ phụ trợ.
-7. Issuer → resource server khi phân phối metadata/JWKS.
-8. Ứng dụng → hệ thống log, tracing và giám sát.
+3. Authorization server → client when returning tokens.
+4. Client → gateway or resource server when sending tokens.
+5. Gateway → internal services.
+6. Resource server → data stores and downstream services.
+7. Issuer → resource server when distributing metadata/JWKS.
+8. Application → logging, tracing, and monitoring systems.
 
-Ở mỗi ranh giới, hãy hỏi: dữ liệu nào đi qua, bên nhận có xác minh nguồn không, token có bị lộ không, quyền có được giới hạn không, và nếu bên gửi bị xâm nhập thì hậu quả lan tới đâu?
+At each boundary, ask: what data crosses, does the recipient verify the source, could the token leak, are privileges constrained, and if the sender is compromised, how far does the impact spread?
 
-### 4.1. Luồng vòng đời token
+### 4.1. Token Lifecycle Flow
 
 ~~~mermaid
 flowchart TD
-    A["Xác thực / cấp quyền"] --> B["Phát hành token"]
-    B --> C["Lưu token ở client hoặc BFF"]
-    C --> D["Gửi token tới API"]
-    D --> E["Xác minh token và audience"]
-    E --> F["Đánh giá scope và quyền tài nguyên"]
-    F --> G["Thực thi request"]
-    C --> H["Refresh / đổi token"]
+    A["Authentication / authorization"] --> B["Issue token"]
+    B --> C["Store token at client or BFF"]
+    C --> D["Send token to API"]
+    D --> E["Verify token and audience"]
+    E --> F["Evaluate scope and resource permissions"]
+    F --> G["Execute request"]
+    C --> H["Refresh / exchange token"]
     H --> B
-    B --> I["Hết hạn / thu hồi / rotation"]
-    I --> J["Từ chối token cũ"]
+    B --> I["Expiration / revocation / rotation"]
+    I --> J["Reject old token"]
 ~~~
 
-Threat modeling phải xem toàn bộ vòng đời, không chỉ thời điểm API kiểm tra chữ ký. Token có thể bị lộ lúc phát hành, lưu trữ, refresh, truyền, ghi log, cache hoặc thu hồi.
+Threat modeling must cover the entire lifecycle, not solely the moment the API checks the signature. Tokens can be exposed during issuance, storage, refresh, transit, logging, caching, or revocation.
 
-## 5. Nhận diện mối đe dọa bằng STRIDE
+## 5. Identify Threats Using STRIDE
 
-STRIDE là một cách phân loại mối đe dọa thường dùng trong threat modeling. Sáu nhóm giúp nhóm phát triển đặt câu hỏi có hệ thống; với hệ thống token, cần bổ sung phân tích replay và chiếm đoạt credential vì chúng thường xuất hiện xuyên nhiều nhóm.
+STRIDE is a common threat categorization framework in threat modeling. Its six categories help teams ask systematic questions; for token systems, add replay and credential theft analyses since they frequently cut across multiple categories.
 
-| Nhóm | Ý nghĩa | Ví dụ trong hệ thống JWT | Biện pháp có thể cân nhắc |
+| Category | Meaning | Examples in JWT Systems | Controls to Consider |
 | --- | --- | --- | --- |
-| **S — Spoofing** | Giả mạo danh tính | Token tự tạo, issuer giả, giả mạo workload hoặc header user | Xác minh chữ ký, issuer, workload identity, nguồn khóa và ranh giới header |
-| **T — Tampering** | Sửa đổi dữ liệu | Sửa role, scope, audience hoặc claims | Chữ ký/MAC được xác minh đúng, kiểm soát dữ liệu sau xác minh |
-| **R — Repudiation** | Chối bỏ hành động hoặc thiếu bằng chứng | Không biết token/subject nào thực hiện thao tác nhạy cảm | Audit log có correlation ID, subject/issuer đã xác minh, thời điểm và quyết định |
-| **I — Information Disclosure** | Lộ thông tin | Payload JWS chứa dữ liệu cá nhân; token bị ghi vào log | Claims tối thiểu, JWE khi cần, redaction, kiểm soát log và TLS |
-| **D — Denial of Service** | Từ chối dịch vụ | Request làm parser/JWKS fetch tốn tài nguyên; refresh storm | Giới hạn kích thước, timeout, rate limit, cache có kiểm soát, thuật toán được allowlist |
-| **E — Elevation of Privilege** | Leo thang đặc quyền | Chấp nhận sai audience, scope rộng, nhầm tenant hoặc token loại khác | Kiểm tra audience, scope, tenant, loại token và quyền trên tài nguyên |
+| **S — Spoofing** | Identity impersonation | Forged tokens, fake issuers, spoofed workloads or user headers | Verify signatures, issuers, workload identities, key sources, and header boundaries |
+| **T — Tampering** | Data modification | Altering roles, scopes, audiences, or claims | Properly verified signatures/MACs, post-verification data checks |
+| **R — Repudiation** | Denying actions or lacking evidence | Unknown which token/subject performed a sensitive action | Audit logs with correlation IDs, verified subject/issuer, timestamps, and decisions |
+| **I — Information Disclosure** | Data leakage | JWS payload contains personal data; tokens written to logs | Minimal claims, JWE when needed, redaction, log controls, and TLS |
+| **D — Denial of Service** | Service disruption | Requests causing heavy parser/JWKS fetches; refresh storms | Size limits, timeouts, rate limits, controlled caching, algorithm allowlists |
+| **E — Elevation of Privilege** | Privilege escalation | Accepting wrong audience, overly broad scopes, tenant mix-ups, or wrong token types | Validate audience, scope, tenant, token type, and resource permissions |
 
-### 5.1. Các mối đe dọa xuyên suốt
+### 5.1. Cross-Cutting Threats
 
-**Token theft:** lấy bản sao token từ storage, memory, log, clipboard, extension hoặc thiết bị bị xâm nhập.
+**Token theft:** obtaining a copy of a token from storage, memory, logs, clipboard, extensions, or compromised devices.
 
-**Replay:** dùng lại token hoặc proof hợp lệ. Claim jti tự nó không chặn replay nếu không có trạng thái hoặc giao thức kiểm tra việc sử dụng.
+**Replay:** reusing a valid token or proof. The `jti` claim by itself does not block replay without state or a protocol checking usage.
 
-**Token substitution:** thay token loại này bằng token loại khác, ví dụ dùng ID token thay access token hoặc token dành cho API A ở API B.
+**Token substitution:** substituting one token type for another, such as using an ID token instead of an access token or using an API A token at API B.
 
-**Issuer/key confusion:** khiến resource server xác minh bằng khóa của issuer khác, khóa do token chỉ định hoặc thuật toán không phù hợp.
+**Issuer/key confusion:** causing a resource server to verify using another issuer's key, a token-specified key, or an inappropriate algorithm.
 
-**Confused deputy:** một service có quyền rộng bị lừa dùng quyền của chính nó để thực hiện hành động mà caller không được phép.
+**Confused deputy:** a broadly privileged service tricked into using its own privileges to perform an action the caller is not authorized to perform.
 
-**Stale authorization:** token chứa quyền hợp lệ lúc phát hành nhưng quyền/tài khoản/tenant đã thay đổi trước khi token hết hạn.
+**Stale authorization:** a token holding privileges valid at issuance when permissions, account status, or tenant changed before expiration.
 
-**Privacy correlation:** subject hoặc claims ổn định bị dùng để liên kết hoạt động người dùng qua nhiều ứng dụng, dù việc liên kết đó không cần thiết.
+**Privacy correlation:** stable subjects or claims used to correlate user activity across multiple applications when such correlation is unnecessary.
 
-## 6. Đánh giá rủi ro và ưu tiên xử lý
+## 6. Assess Risk and Prioritize Remediation
 
-Không phải mọi mối đe dọa đều có cùng mức nghiêm trọng. Một cách đánh giá thực dụng là xem xét:
+Not all threats carry equal severity. A pragmatic assessment examines:
 
-- **Khả năng xảy ra (likelihood):** đối thủ có thể khai thác dễ đến đâu, cần quyền gì, có cần xâm nhập trước không?
-- **Tác động (impact):** dữ liệu nào bị lộ, hành động nào bị thực hiện, số người dùng/tenant/service bị ảnh hưởng?
-- **Khả năng phát hiện:** hệ thống có log và tín hiệu để nhận biết sớm không?
-- **Khả năng khôi phục:** có thể thu hồi token, vô hiệu hóa client, đổi khóa hoặc phục hồi dữ liệu trong thời gian chấp nhận được không?
+- **Likelihood:** how easily can an adversary exploit it, what access is needed, is prior compromise required?
+- **Impact:** what data is exposed, what actions are executed, how many users/tenants/services are affected?
+- **Detectability:** do logs and signals enable early detection?
+- **Recoverability:** can tokens be revoked, clients disabled, keys rotated, or data restored within an acceptable timeframe?
 
-Ví dụ ma trận đơn giản:
+Example simple matrix:
 
-| Khả năng | Tác động | Ưu tiên gợi ý |
+| Likelihood | Impact | Suggested Priority |
 | --- | --- | --- |
-| Cao | Cao | Xử lý trước khi triển khai hoặc trước khi mở rộng phạm vi |
-| Cao | Thấp | Giảm bề mặt tấn công và giám sát |
-| Thấp | Cao | Thiết kế biện pháp giảm thiểu và quy trình ứng phó rõ ràng |
-| Thấp | Thấp | Ghi nhận, theo dõi và xem xét lại khi bối cảnh thay đổi |
+| High | High | Address before deployment or before expanding scope |
+| High | Low | Reduce attack surface and monitor |
+| Low | High | Design mitigations and explicit incident response workflows |
+| Low | Low | Document, monitor, and revisit when context changes |
 
-Không dùng ma trận này như công thức định lượng tuyệt đối. Hãy ghi lại lý do xếp hạng, giả định và người chịu trách nhiệm chấp nhận rủi ro còn lại.
+Do not treat this matrix as an absolute quantitative formula. Document the rationale behind rankings, assumptions, and who owns acceptance of residual risks.
 
-### 6.1. Ví dụ risk register cho access token
+### 6.1. Example Risk Register for Access Tokens
 
-| Mối đe dọa | Tài sản | Khả năng | Tác động | Kiểm soát | Rủi ro còn lại |
+| Threat | Asset | Likelihood | Impact | Controls | Residual Risk |
 | --- | --- | --- | --- | --- | --- |
-| XSS lấy token từ browser | Access token, dữ liệu người dùng | Trung bình | Cao | BFF, CSP, output encoding, TTL ngắn | XSS vẫn có thể thao tác phiên |
-| Token bị ghi vào log | Access/refresh token | Trung bình | Cao | Redact header/cookie, giới hạn quyền log, thu hồi | Bản sao log cũ có thể còn tồn tại |
-| API nhận token sai audience | Dữ liệu của API | Thấp nếu kiểm tra đầy đủ | Cao | Audience riêng, validation tại resource server | Lỗi cấu hình hoặc profile không đồng nhất |
-| Khóa ký bị lộ | Niềm tin vào issuer | Thấp | Rất cao | HSM/KMS, phân quyền, audit, rotation | Kẻ tấn công có thể giả mạo token trước khi khóa bị vô hiệu |
-| Quyền bị thu hồi nhưng JWT vẫn còn hạn | Tài nguyên nhạy cảm | Tùy TTL và chính sách | Cao | TTL, introspection, denylist, trạng thái trung tâm | Độ trễ đồng bộ hoặc cache |
-| Replay bearer token | Phiên và tài nguyên | Trung bình | Cao | TTL, DPoP/mTLS, phát hiện bất thường | Endpoint bị chiếm quyền vẫn có thể dùng token/proof |
+| XSS extracts token from browser | Access token, user data | Medium | High | BFF, CSP, output encoding, short TTL | XSS can still interact with active session |
+| Token written to logs | Access/refresh tokens | Medium | High | Redact headers/cookies, restrict log access, revoke | Old log copies may persist |
+| API accepts wrong-audience token | API data | Low if fully checked | High | Dedicated audiences, resource-server validation | Misconfiguration or inconsistent profiles |
+| Signing key leaked | Trust in issuer | Low | Very High | HSM/KMS, access controls, auditing, rotation | Attackers can forge tokens before key invalidation |
+| Permissions revoked while JWT remains unexpired | Sensitive resources | Depends on TTL and policy | High | TTL, introspection, denylist, central state | Synchronization or cache delay |
+| Bearer token replay | Sessions and resources | Medium | High | TTL, DPoP/mTLS, anomaly detection | Compromised endpoints can still use tokens/proofs |
 
-## 7. Chuyển yêu cầu bảo mật thành tiêu chí chọn token
+## 7. Turn Security Requirements Into Token Selection Criteria
 
-Sau khi xác định tài sản, đối thủ và rủi ro, hãy viết các yêu cầu có thể kiểm chứng. Tránh yêu cầu mơ hồ như “token phải an toàn” hoặc “phải dùng JWT”.
+After identifying assets, adversaries, and risks, write testable requirements. Avoid vague statements like "tokens must be secure" or "must use JWT".
 
-Ví dụ yêu cầu tốt:
+Examples of good requirements:
 
-- API phải xác minh token được phát hành bởi một trong các issuer đã đăng ký.
-- Token chỉ được chấp nhận ở resource server có audience phù hợp.
-- Access token có quyền tối thiểu và thời hạn không vượt quá giới hạn đã chọn.
-- Quyền bị thu hồi phải có hiệu lực trong một khoảng thời gian xác định.
-- Payload không được để lộ thông tin cá nhân cho bên cầm token không có quyền giải mã.
-- Token bị sao chép đơn lẻ không đủ để gọi API đối với một nhóm endpoint có rủi ro cao.
-- Mọi thao tác nhạy cảm phải có audit event liên kết với subject, issuer, client và request ID.
-- Không có access token, refresh token hoặc khóa riêng trong log, URL, frontend bundle hay repository.
+- The API must verify tokens were issued by one of the registered issuers.
+- Tokens may only be accepted by resource servers matching the audience.
+- Access tokens have minimal privileges and lifetimes not exceeding the chosen limit.
+- Revoked permissions must take effect within a defined timeframe.
+- Payloads must not expose personal information to token holders lacking decryption rights.
+- A standalone copied token must not suffice to call a group of high-risk endpoints.
+- Every sensitive operation must emit an audit event linked to subject, issuer, client, and request ID.
+- No access tokens, refresh tokens, or private keys may appear in logs, URLs, frontend bundles, or repositories.
 
-### 7.1. Các yêu cầu quyết định kiến trúc
+### 7.1. Architecture-Driving Questions
 
-| Câu hỏi | Nếu câu trả lời là “có” | Hướng thiết kế cần xem xét |
+| Question | If the Answer Is "Yes" | Design Direction to Consider |
 | --- | --- | --- |
-| Nhiều resource server cần xác minh độc lập mà không gọi issuer mỗi request? | Cần xác minh phân tán/offline | JWT/JWS có thể phù hợp; quản lý khóa và rotation là bắt buộc |
-| Cần thu hồi token hoặc cập nhật quyền gần thời gian thực? | Trạng thái hiện tại rất quan trọng | Opaque token + introspection, hoặc JWT kết hợp denylist/introspection/trạng thái trung tâm |
-| Payload chứa dữ liệu cần giữ bí mật khỏi người cầm token? | Cần confidentiality ở tầng token | JWE hoặc không đưa dữ liệu đó vào token; JWE vẫn cần kiểm tra issuer riêng khi cần |
-| API chỉ cần xác minh chữ ký và không được phép phát hành token? | Cần tách quyền ký/xác minh | Chữ ký bất đối xứng thường phù hợp hơn HMAC dùng chung |
-| Chỉ có một miền tin cậy nhỏ và mọi bên giữ khóa đều được phép tạo MAC? | Chấp nhận shared-secret trust | HS256 có thể phù hợp nếu khóa được bảo vệ và phân phối đúng |
-| Token bị sao chép đơn lẻ không được đủ để gọi endpoint? | Cần proof of possession | DPoP hoặc mTLS-bound access token theo môi trường |
-| Quyền thay đổi theo từng tài nguyên hoặc quan hệ? | Claims không đủ để quyết định | Kiểm tra chính sách và quyền tài nguyên tại API |
-| Ứng dụng chỉ cần duy trì phiên đăng nhập nội bộ? | Không cần claims tự chứa giữa nhiều service | Cookie phiên và session store có thể đơn giản hơn JWT |
+| Do multiple resource servers need independent verification without calling the issuer per request? | Distributed/offline verification needed | JWT/JWS may fit; key management and rotation are mandatory |
+| Is near-real-time token revocation or permission updates needed? | Current state is critical | Opaque tokens + introspection, or JWT paired with denylist/introspection/central state |
+| Does the payload carry data that must stay secret from the token holder? | Token-layer confidentiality needed | JWE or omit such data from the token; JWE still needs separate issuer verification when required |
+| Do APIs only verify signatures and must not issue tokens? | Signing/verification privilege separation needed | Asymmetric signatures usually fit better than shared HMAC |
+| Is there only one small trust domain where all key holders may create MACs? | Shared-secret trust accepted | HS256 may fit if keys are properly protected and distributed |
+| Must a standalone copied token be insufficient to call endpoints? | Proof of possession needed | DPoP or mTLS-bound access tokens depending on environment |
+| Do permissions vary per resource or relationship? | Claims alone are insufficient to decide | Enforce policies and resource permissions at the API |
+| Does the app only need internal login sessions? | Self-contained cross-service claims not needed | Session cookies and a session store may be simpler than JWT |
 
-## 8. Chọn giữa opaque token, JWS, JWE và các mô hình khác
+## 8. Choosing Between Opaque Tokens, JWS, JWE, and Other Models
 
-“Loại JWT” thực tế bao gồm nhiều quyết định: token có cấu trúc hay opaque, được ký hay mã hóa, dùng khóa đối xứng hay bất đối xứng, bearer hay sender-constrained, và kiểm tra trạng thái offline hay online.
+"JWT type" practically encompasses several decisions: structured or opaque tokens, signed or encrypted, symmetric or asymmetric keys, bearer or sender-constrained, and offline or online state verification.
 
-### 8.1. Opaque token và JWT tự chứa
+### 8.1. Opaque Tokens vs. Self-Contained JWTs
 
-| Tiêu chí | Opaque/reference token | JWT tự chứa |
+| Criterion | Opaque/Reference Token | Self-Contained JWT |
 | --- | --- | --- |
-| Nội dung phía client | Chuỗi không cần hiểu cấu trúc | Thường có header/payload có thể đọc nếu là JWS |
-| Xác minh tại API | Introspection hoặc tra cứu trạng thái theo thiết kế | Có thể xác minh chữ ký và claims offline |
-| Thu hồi | Có thể cập nhật trạng thái tập trung và phản ánh ở lần introspection tiếp theo | Cần denylist, introspection hoặc chờ hết hạn nếu xác minh offline |
-| Phụ thuộc mạng khi xác minh | Thường cần kết nối tới dịch vụ trạng thái hoặc cache | Có thể giảm phụ thuộc issuer khi xác minh offline |
-| Quyền và claims mới nhất | Có thể lấy từ trạng thái hiện hành | Claims phản ánh thời điểm phát hành, có thể cũ |
-| Vận hành | Cần tính sẵn sàng, tải và cache của introspection | Cần quản lý khóa, JWKS, rotation, TTL và chính sách claims |
-| Riêng tư | Không lộ claims trực tiếp qua chuỗi token | JWS thường để lộ payload; JWE mới mã hóa nội dung |
+| Client-side content | String requiring no structural parsing | Typically has readable header/payload if JWS |
+| Verification at API | Introspection or state lookup per design | Can verify signatures and claims offline |
+| Revocation | Central state can be updated and reflected on the next introspection | Needs denylist, introspection, or waiting until expiration if verified offline |
+| Network dependency during verification | Usually requires connecting to state service or cache | Can reduce issuer dependency when verifying offline |
+| Latest permissions and claims | Can be fetched from current state | Claims reflect issuance time and can become stale |
+| Operations | Requires introspection availability, load handling, and caching | Requires key management, JWKS, rotation, TTL, and claims policies |
+| Privacy | Does not expose claims directly via token string | JWS generally exposes payload; JWE is required to encrypt content |
 
-Opaque token không tự động an toàn hơn JWT và JWT không tự động mở rộng quy mô tốt hơn. Lựa chọn phụ thuộc vào yêu cầu trạng thái, độ trễ, sẵn sàng, quyền riêng tư và năng lực vận hành.
+Opaque tokens are not automatically safer than JWTs, and JWTs do not automatically scale better. The choice depends on state requirements, latency, availability, privacy, and operational capacity.
 
-### 8.2. JWS hay JWE?
+### 8.2. JWS or JWE?
 
-| Nhu cầu | Cơ chế cần xem xét | Điều cần nhớ |
+| Need | Mechanism to Consider | Things to Remember |
 | --- | --- | --- |
-| Chống sửa claims và xác minh issuer | JWS chữ ký số hoặc MAC | Payload JWS thường đọc được |
-| Chỉ cần toàn vẹn/xác thực trong nhóm dùng chung bí mật | JWS với HMAC | Mọi bên có secret đều có thể tạo MAC |
-| Giữ claims bí mật với người không có khóa giải mã | JWE | Giải mã thành công không tự chứng minh issuer |
-| Vừa xác thực issuer vừa giữ payload bí mật | JWS lồng trong JWE theo hồ sơ phù hợp | Phải xác minh đầy đủ từng lớp theo đúng thứ tự |
-| Không cần mang claims tự chứa hoặc chia sẻ giữa nhiều bên | Cân nhắc opaque token/session | Có thể giảm việc công bố claims và đơn giản hóa thu hồi |
+| Resist claims tampering and verify issuer | Digital signature or MAC JWS | JWS payloads are generally readable |
+| Only need integrity/authenticity within a secret-sharing group | JWS with HMAC | Any party with the secret can create MACs |
+| Keep claims confidential from parties lacking the decryption key | JWE | Successful decryption does not automatically prove the issuer |
+| Both authenticate issuer and keep payload confidential | JWS nested in JWE per suitable profile | Must fully verify every layer in the right order |
+| Do not need self-contained claims or cross-party sharing | Consider opaque tokens/sessions | Can reduce claim exposure and simplify revocation |
 
-### 8.3. Bearer hay sender-constrained?
+### 8.3. Bearer or Sender-Constrained?
 
-Bearer token phù hợp khi mô hình đe dọa chấp nhận rủi ro token bị sao chép trong một cửa sổ ngắn và các kiểm soát lưu trữ/thu hồi đủ đáp ứng. Với dữ liệu hoặc thao tác có tác động lớn, có thể cân nhắc:
+Bearer tokens are suitable when the threat model accepts the risk of a copied token during a short window and storage/revocation controls suffice. For high-impact data or operations, consider:
 
-- **DPoP:** ràng buộc token với khóa của client và proof theo request.
-- **mTLS-bound token:** ràng buộc token với chứng chỉ client trong kết nối TLS.
+- **DPoP:** binds the token to a client key and per-request proofs.
+- **mTLS-bound tokens:** binds the token to a client certificate in the TLS connection.
 
-Sender constraint không thay thế bảo vệ endpoint. Nếu mã độc có thể sử dụng khóa tại thiết bị, nó có thể tạo proof hợp lệ thay client.
+Sender constraints do not replace endpoint protection. If malware can use keys on the device, it can generate valid proofs on behalf of the client.
 
-## 9. Các ví dụ kiến trúc theo mô hình đe dọa
+## 9. Architectural Examples Driven by Threat Models
 
-### Tình huống A — Một backend và một API, quyền cần thu hồi nhanh
+### Scenario A — One Backend and One API, Rapid Revocation Required
 
-Một ứng dụng nội bộ có backend và một API. Quyền nhân viên thay đổi thường xuyên, phiên cần bị vô hiệu hóa ngay khi tài khoản bị khóa. Backend có thể sử dụng cookie session hoặc opaque access token với introspection/trạng thái tập trung.
+An internal application has a backend and one API. Employee permissions change frequently, and sessions must be invalidated immediately upon account lockout. The backend can use session cookies or opaque access tokens with introspection/central state.
 
-**Lý do:** trạng thái hiện hành và thu hồi nhanh quan trọng hơn khả năng xác minh offline. JWT vẫn có thể dùng, nhưng phải bổ sung cơ chế kiểm tra trạng thái nếu yêu cầu không cho phép cửa sổ hiệu lực đến khi token hết hạn.
+**Rationale:** current state and rapid revocation matter more than offline verification. JWTs could still be used, yet must add state checks if requirements do not permit a validity window until expiration.
 
-### Tình huống B — Một issuer, nhiều API độc lập
+### Scenario B — One Issuer, Multiple Independent APIs
 
-Một Identity Provider phát hành token cho nhiều resource server do các nhóm khác nhau vận hành. Các API cần xác minh token cục bộ để giảm độ trễ và phụ thuộc mạng.
+An Identity Provider issues tokens for multiple resource servers operated by different teams. APIs need to verify tokens locally to reduce latency and network dependencies.
 
-**Lý do:** JWT/JWS dùng chữ ký bất đối xứng có thể phù hợp. Issuer giữ private key; API giữ public key qua JWKS tin cậy. Mỗi API phải kiểm tra issuer, audience, loại token, thời hạn và quyền.
+**Rationale:** JWT/JWS with asymmetric signatures can fit well. The issuer keeps the private key; APIs hold public keys via a trusted JWKS. Each API must check issuer, audience, token type, expiration, and permissions.
 
-### Tình huống C — Token chứa dữ liệu nhạy cảm
+### Scenario C — Token Carrying Sensitive Data
 
-Một hệ thống muốn gửi claims nhạy cảm qua nhiều thành phần, trong đó một số thành phần không được phép đọc nội dung.
+A system wants to pass sensitive claims across multiple components, some of which must not be permitted to read the content.
 
-**Lý do:** trước tiên xem có thể bỏ claims nhạy cảm khỏi token và tra cứu qua API hay không. Nếu cần mã hóa ở tầng token, cân nhắc JWE cho đúng người nhận; nếu cần xác thực độc lập issuer, dùng chữ ký phù hợp bên trong và kiểm tra đầy đủ.
+**Rationale:** first examine whether sensitive claims can be omitted from the token and looked up via API. If token-layer encryption is required, consider JWE for the intended recipient; if independent issuer verification is also required, use an appropriate inner signature and verify completely.
 
-### Tình huống D — API tài chính có nguy cơ token bị sao chép
+### Scenario D — Financial API With Token-Copying Risk
 
-Một API cho phép tạo lệnh thanh toán. Thiệt hại khi bearer token bị đánh cắp là cao; thiết bị client có khả năng giữ khóa an toàn theo mô hình triển khai.
+An API allows initiating payment orders. Damage from a stolen bearer token is high; client devices can securely hold keys under the deployment model.
 
-**Lý do:** cân nhắc DPoP hoặc mTLS-bound token, access token TTL ngắn, scope hẹp, xác nhận giao dịch theo ngữ cảnh, kiểm tra quyền và giám sát bất thường. Không xem sender constraint là biện pháp duy nhất.
+**Rationale:** consider DPoP or mTLS-bound tokens, short access token TTLs, narrow scopes, contextual transaction confirmation, permission checks, and anomaly monitoring. Never treat sender constraints as the sole control.
 
-### Tình huống E — Hệ thống nhiều tenant với nhiều IdP
+### Scenario E — Multi-Tenant System With Multiple IdPs
 
-Một SaaS chấp nhận token từ các issuer khác nhau. Mỗi tenant có chính sách và khóa riêng.
+A SaaS platform accepts tokens from different issuers. Each tenant has its own policies and keys.
 
-**Lý do:** cần registry issuer được quản trị, ánh xạ danh tính theo cặp issuer/subject, JWKS cache tách biệt và kiểm tra audience. Không tải metadata từ URL issuer tùy ý trong token.
+**Rationale:** requires a governed issuer registry, identity mapping by issuer/subject pair, isolated JWKS caches, and audience validation. Never fetch metadata from arbitrary issuer URLs inside tokens.
 
-## 10. Quy trình threat modeling thực hành
+## 10. Practical Threat Modeling Workflow
 
-Có thể áp dụng quy trình sau cho một tính năng mới hoặc khi thay đổi cách xác thực:
+Apply this workflow for a new feature or authentication changes:
 
-1. **Chốt phạm vi:** chọn endpoint, người dùng, service, dữ liệu và môi trường cần phân tích.
-2. **Liệt kê tài sản:** token, refresh token, khóa, claims, dữ liệu, phiên và log.
-3. **Vẽ sơ đồ luồng dữ liệu:** đánh dấu browser, IdP, BFF, gateway, resource server, kho dữ liệu và bên thứ ba.
-4. **Đánh dấu ranh giới tin cậy:** nơi credential, dữ liệu hoặc quyền đi qua.
-5. **Xác định đối thủ và giả định:** năng lực truy cập, quyền, thiết bị, mạng và hệ thống mà đối thủ có thể kiểm soát.
-6. **Liệt kê threat:** dùng STRIDE và các mối đe dọa token như theft, replay, substitution, issuer confusion và stale authorization.
-7. **Đánh giá rủi ro:** xem khả năng, tác động, khả năng phát hiện và khôi phục.
-8. **Đặt yêu cầu bảo mật:** issuer, audience, scope, TTL, privacy, revocation, sender constraint, audit.
-9. **So sánh phương án:** opaque, JWS, JWE, nested JWT, cookie session và introspection.
-10. **Chọn biện pháp và ghi trade-off:** ai vận hành khóa, JWKS, introspection, denylist, cache, rotation và incident response?
-11. **Xác định kiểm thử:** mỗi threat quan trọng phải có tình huống kiểm thử hoặc bằng chứng kiểm soát.
-12. **Rà soát lại khi bối cảnh thay đổi:** thêm API, tenant, issuer, dữ liệu nhạy cảm hoặc luồng refresh mới có thể làm mô hình cũ không còn đúng.
+1. **Lock the scope:** choose the endpoints, users, services, data, and environments to analyze.
+2. **Enumerate assets:** tokens, refresh tokens, keys, claims, data, sessions, and logs.
+3. **Draw data-flow diagrams:** mark browser, IdP, BFF, gateway, resource servers, data stores, and third parties.
+4. **Mark trust boundaries:** wherever credentials, data, or privileges cross.
+5. **Identify adversaries and assumptions:** access capabilities, privileges, devices, networks, and systems an adversary might control.
+6. **Enumerate threats:** use STRIDE plus token threats like theft, replay, substitution, issuer confusion, and stale authorization.
+7. **Assess risk:** examine likelihood, impact, detectability, and recoverability.
+8. **Define security requirements:** issuer, audience, scope, TTL, privacy, revocation, sender constraint, audit.
+9. **Compare options:** opaque, JWS, JWE, nested JWT, session cookies, and introspection.
+10. **Select controls and record trade-offs:** who operates keys, JWKS, introspection, denylists, caches, rotation, and incident response?
+11. **Define tests:** every major threat must have a test case or control verification.
+12. **Review when context changes:** adding APIs, tenants, issuers, sensitive data, or new refresh flows can invalidate old models.
 
-### 10.1. Mẫu ghi nhận threat model
+### 10.1. Threat Model Documentation Template
 
-| Trường | Nội dung cần điền |
+| Field | Content to Fill In |
 | --- | --- |
-| Tính năng / luồng | Ví dụ: browser gọi Billing API để đọc hóa đơn |
-| Tài sản | Access token, dữ liệu hóa đơn, khóa xác minh, audit log |
-| Tác nhân | Người dùng độc hại, XSS, kẻ lấy token từ log |
-| Ranh giới | Browser–API, issuer–API, API–database |
-| Giả định | TLS hoạt động; issuer đã đăng ký; browser có thể bị XSS |
-| Threat | Token theft, replay, sai audience, truy cập chéo tenant |
-| Tác động | Lộ hóa đơn, sửa dữ liệu, giả mạo request |
-| Kiểm soát | BFF, audience riêng, scope tối thiểu, resource authorization, TTL |
-| Rủi ro còn lại | XSS vẫn có thể gửi request qua phiên đang hoạt động |
-| Kiểm thử | Token sai audience, token hết hạn, token bị thu hồi, user truy cập tenant khác |
-| Chủ sở hữu / quyết định | Nhóm chịu trách nhiệm và người chấp nhận rủi ro |
+| Feature / flow | Example: browser calls Billing API to read invoices |
+| Assets | Access token, invoice data, verification keys, audit logs |
+| Actors | Malicious user, XSS, attacker harvesting tokens from logs |
+| Boundaries | Browser–API, issuer–API, API–database |
+| Assumptions | TLS active; issuer registered; browser may face XSS |
+| Threats | Token theft, replay, wrong audience, cross-tenant access |
+| Impact | Invoice exposure, data tampering, forged requests |
+| Controls | BFF, dedicated audience, minimal scope, resource authorization, TTL |
+| Residual risk | XSS can still send requests through an active session |
+| Testing | Wrong-audience token, expired token, revoked token, user accessing another tenant |
+| Owner / decision | Responsible team and risk-acceptance owner |
 
-Mẫu này có thể được lưu cùng tài liệu thiết kế để quyết định về token có thể được xem lại khi hệ thống thay đổi.
+This template can be stored alongside design documentation so token decisions can be revisited as the system evolves.
 
-## 11. Kiểm thử dựa trên mối đe dọa
+## 11. Threat-Driven Testing
 
-Threat model chỉ hữu ích khi các biện pháp kiểm soát có thể được kiểm tra. Các bài kiểm thử nên mô phỏng cả token hợp lệ và token sai ngữ cảnh.
+A threat model is useful only when controls can be tested. Test suites should simulate both valid tokens and out-of-context tokens.
 
-| Kịch bản kiểm thử | Kết quả mong đợi |
+| Test Scenario | Expected Outcome |
 | --- | --- |
-| Token có chữ ký sai hoặc bị sửa claims | Bị từ chối |
-| Token từ issuer không nằm trong allowlist | Bị từ chối |
-| Token đúng issuer nhưng sai audience | Bị từ chối |
-| ID token được gửi tới resource server yêu cầu access token | Bị từ chối |
-| Token hết hạn hoặc chưa tới thời điểm hiệu lực | Bị từ chối |
-| Token thiếu scope cần thiết | Bị từ chối |
-| Token đủ scope nhưng subject không sở hữu tài nguyên | Bị từ chối |
-| Token có issuer/URL khóa do đối thủ kiểm soát | Không thực hiện fetch tùy ý; bị từ chối |
-| JWKS không truy cập được hoặc kid không tồn tại | Xử lý theo fail-closed policy, không bỏ qua xác minh |
-| Token bị đưa vào log | Log phải che/loại bỏ giá trị token |
-| Refresh token cũ được dùng lại sau rotation | Phát hiện và xử lý theo chính sách |
-| Bearer token bị sao chép | Cửa sổ khai thác được giới hạn; sender constraint được kiểm tra nếu áp dụng |
-| Quyền bị thu hồi khi JWT chưa hết hạn | Hiệu lực thu hồi đáp ứng SLA đã định nghĩa |
+| Token with invalid signature or tampered claims | Rejected |
+| Token from an issuer not in the allowlist | Rejected |
+| Token with valid issuer but wrong audience | Rejected |
+| ID token sent to a resource server requiring an access token | Rejected |
+| Expired or not-yet-valid token | Rejected |
+| Token missing required scope | Rejected |
+| Token with right scope yet subject does not own the resource | Rejected |
+| Token with adversary-controlled issuer/key URL | No arbitrary fetch performed; rejected |
+| Unreachable JWKS or nonexistent kid | Handled per fail-closed policy, never skip verification |
+| Token passed into logs | Logs must mask/strip token value |
+| Old refresh token reused after rotation | Detected and handled per policy |
+| Copied bearer token | Exploitation window bounded; sender constraint verified if applied |
+| Permissions revoked while JWT is unexpired | Revocation takes effect within defined SLA |
 
-Với mỗi kịch bản, hãy kiểm tra cả kết quả HTTP, audit event và việc hệ thống không làm lộ thêm dữ liệu nhạy cảm trong thông báo lỗi.
+For every scenario, verify HTTP status, audit events, and that the system does not leak extra sensitive information in error messages.
 
-## 12. Những sai lầm khi chọn JWT mà không threat model
+## 12. Mistakes When Choosing JWT Without Threat Modeling
 
-### Sai lầm A — Dùng JWT vì nghĩ stateless luôn tốt hơn
+### Mistake A — Using JWT Thinking Stateless Is Always Better
 
-JWT có thể xác minh offline, nhưng hệ thống vẫn cần quản lý khóa, rotation, JWKS, TTL, thu hồi và claims cũ. Nếu yêu cầu thu hồi tức thời, opaque token với introspection có thể giảm độ phức tạp ở phía resource server.
+JWTs can be verified offline, yet the system must still manage keys, rotation, JWKS, TTL, revocation, and stale claims. If immediate revocation is required, opaque tokens with introspection can lower resource-server complexity.
 
-### Sai lầm B — Đưa mọi thông tin người dùng vào payload
+### Mistake B — Putting All User Info in the Payload
 
-JWS không che giấu payload. Claims có thể bị đọc bởi người cầm token, proxy, log hoặc hệ thống trung gian. Chỉ đưa thông tin cần thiết và không dùng token như kho dữ liệu cá nhân.
+JWS does not hide the payload. Claims can be read by token holders, proxies, logs, or intermediate systems. Include only necessary info and do not use tokens as personal data stores.
 
-### Sai lầm C — Chỉ kiểm tra chữ ký
+### Mistake C — Verifying Only the Signature
 
-Chữ ký đúng không xác minh audience, loại token, thời hạn, scope, tenant hoặc quyền trên tài nguyên. Phải kiểm tra toàn bộ profile và chính sách cần thiết.
+A valid signature does not verify audience, token type, expiration, scope, tenant, or resource permissions. The entire required profile and policies must be checked.
 
-### Sai lầm D — Dùng một token cho mọi API
+### Mistake D — Using One Token for Every API
 
-Audience và scope quá rộng làm tăng phạm vi thiệt hại nếu token bị lộ. Cấp token theo resource server và tác vụ.
+Overly broad audiences and scopes enlarge the blast radius if a token leaks. Issue tokens scoped to individual resource servers and tasks.
 
-### Sai lầm E — Tin rằng JWT không cần trạng thái
+### Mistake E — Believing JWT Needs No State
 
-Nếu cần thu hồi token, phát hiện replay, giới hạn phiên đồng thời hoặc phản ánh quyền mới ngay, hệ thống vẫn cần trạng thái tập trung hoặc cơ chế tương đương.
+If token revocation, replay detection, concurrent session limits, or immediate permission updates are needed, the system still requires central state or equivalent mechanisms.
 
-### Sai lầm F — Nghĩ mã hóa giải quyết mọi vấn đề
+### Mistake F — Thinking Encryption Solves Everything
 
-JWE bảo vệ bí mật payload và cơ chế xác thực mật mã theo cấu hình, nhưng không tự chứng minh issuer, không quyết định quyền và không ngăn bearer token bị phát lại.
+JWE protects payload confidentiality and configured cryptographic authentication, yet does not automatically prove issuer identity, decide permissions, or prevent bearer token replay.
 
-### Sai lầm G — Bỏ qua vận hành khóa
+### Mistake G — Neglecting Key Operations
 
-Chọn RS256 nhưng không có kế hoạch bảo vệ private key, công bố JWKS, cache, rotation và xử lý key compromise sẽ tạo ra rủi ro vận hành nghiêm trọng.
+Picking RS256 without plans for private key protection, JWKS publishing, caching, rotation, and key-compromise response creates severe operational risk.
 
-### Sai lầm H — Chỉ threat model ở thời điểm đăng nhập
+### Mistake H — Threat Modeling Only at Login Time
 
-Token còn đi qua refresh, API gateway, service-to-service, log, queue và các hệ thống quan sát. Mô hình phải bao phủ toàn bộ vòng đời.
+Tokens also travel through refresh, API gateways, service-to-service calls, logs, queues, and observability systems. The model must cover the full lifecycle.
 
-## 13. Ghi nhớ
+## 13. Key Takeaways
 
-- Threat modeling bắt đầu từ **tài sản, đối thủ, ranh giới tin cậy và luồng dữ liệu**, không bắt đầu từ câu hỏi “dùng thuật toán JWT nào?”.
-- Xác định rõ yêu cầu về toàn vẹn, xác thực nguồn, bí mật, thu hồi, replay, quyền riêng tư và tính sẵn sàng.
-- JWT/JWS phù hợp khi cần claims tự chứa và xác minh phân tán; phải chấp nhận và quản lý khóa, claims cũ, TTL và thu hồi.
-- Opaque token/introspection hoặc session có thể phù hợp hơn khi cần trạng thái hiện hành, thu hồi nhanh và không cần claims tự chứa.
-- JWE chỉ cần khi có yêu cầu giữ bí mật payload; chữ ký vẫn cần nếu phải xác thực issuer độc lập.
-- Bearer token dễ sử dụng nhưng có rủi ro replay khi bị lộ; cân nhắc DPoP/mTLS cho luồng rủi ro cao.
-- Mọi phương án đều cần kiểm tra issuer, audience, loại token, scope, quyền tài nguyên và có kế hoạch ứng phó sự cố.
-- Ghi lại trade-off, giả định, rủi ro còn lại và kiểm thử tương ứng; cập nhật threat model khi kiến trúc thay đổi.
+- Threat modeling starts from **assets, adversaries, trust boundaries, and data flows**, not from "which JWT algorithm should we pick?".
+- Explicitly define requirements for integrity, origin authentication, confidentiality, revocation, replay, privacy, and availability.
+- JWT/JWS fits when self-contained claims and distributed verification are needed; you must accept and manage keys, stale claims, TTLs, and revocation.
+- Opaque tokens/introspection or sessions may fit better when current state and rapid revocation are needed without self-contained claims.
+- JWE is only needed when payload confidentiality is required; signatures are still needed if independent issuer authentication is required.
+- Bearer tokens are easy to use yet carry replay risks if exposed; consider DPoP/mTLS for high-risk flows.
+- Every option requires validating issuer, audience, token type, scope, and resource permissions, along with an incident response plan.
+- Document trade-offs, assumptions, residual risks, and corresponding tests; update the threat model whenever architecture changes.
 
-### Tiêu chuẩn và tài liệu tham khảo
+### Standards and References
 
 - [RFC 7519 – JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519)
 - [RFC 8725 – JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725)

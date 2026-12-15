@@ -1,239 +1,239 @@
-# Admin action: hành động quản trị trong hệ thống phân quyền
+# Admin action: administrative operations in an authorization system
 
-## Mục tiêu học tập
+## Learning objectives
 
-Một người dùng có thể được phép xem hoặc sửa tài liệu nhưng không được thay đổi quyền của người khác. Một người quản trị tenant có thể mời thành viên và cấu hình khóa học của tổ chức mình nhưng không được truy cập, vô hiệu hóa chính sách hoặc phân quyền tại tenant khác. Những thao tác có khả năng **quản trị tài khoản, thay đổi quyền, thay đổi chính sách, điều khiển trạng thái hệ thống hoặc truy cập dữ liệu nhạy cảm trên diện rộng** thường được gọi là **admin action** (hành động quản trị).
+A user may be allowed to view or edit a document while forbidden from changing other users' permissions. A tenant administrator may invite members and configure their organization's courses while forbidden from accessing, disabling policies, or assigning permissions in another tenant. Operations capable of **managing accounts, altering permissions, changing policies, controlling system state, or accessing sensitive data at scale** are commonly called **admin actions**.
 
-Admin action vẫn là một **action** trong mô hình `subject–action–resource–context`. Điểm khác biệt là mức tác động cao, phạm vi có thể rộng và nguy cơ leo thang đặc quyền nếu cấp nhầm hoặc kiểm tra không đầy đủ. Từ “admin” không tự động trao quyền cho mọi hành động: phải xác định ai đang thực hiện, quyền thuộc cấp tenant hay toàn hệ thống, tài nguyên nào chịu ảnh hưởng và các điều kiện cần đáp ứng.
+An admin action is still an **action** in the `subject–action–resource–context` model. The difference lies in its high impact, potentially broad scope, and risk of privilege escalation if over-granted or insufficiently checked. The word “admin” does not automatically authorize every operation: the system must determine who is acting, whether authority is tenant-scoped or system-wide, which resources are affected, and which conditions must be satisfied.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **admin action**, **admin role** và một API được đặt tên `/admin`.
-2. Phân loại các hành động quản trị theo phạm vi, hậu quả và mức nhạy cảm.
-3. Thiết kế chính sách RBAC/ABAC cho admin action dựa trên chủ thể, hành động, tài nguyên và ngữ cảnh; bảo vệ quyền cấp đối tượng và tenant.
-4. Ngăn các lỗi **tự nâng quyền**, **cấp quyền vượt thẩm quyền**, **chỉnh sửa thành viên khác tenant** và **bỏ qua phê duyệt**.
-5. Thực thi kiểm tra trên server, bảo vệ tác vụ nền, ghi audit và xây dựng kiểm thử theo các tình huống lạm quyền.
+1. Distinguish **admin action**, **admin role**, and an API routed under `/admin`.
+2. Classify administrative operations by scope, impact, and sensitivity.
+3. Design RBAC/ABAC policies for admin actions based on subject, action, resource, and context; protect object-level and tenant permissions.
+4. Prevent **self-elevation**, **granting permissions beyond one's authority**, **modifying members of another tenant**, and **approval bypass**.
+5. Enforce server-side checks, protect background tasks, write audits, and build tests covering abuse scenarios.
 
-## 1. Admin action thực chất là gì?
+## 1. What actually is an admin action?
 
-Xét nền tảng quản lý khóa học nhiều tenant. Các yêu cầu sau có ý nghĩa và hệ quả khác nhau:
+Consider a multi-tenant course management platform. The following requests carry different meanings and consequences:
 
 ```text
-course:read               Xem nội dung khóa học
-course:update             Sửa nội dung khóa học
-course:publish            Công bố khóa học
-membership:invite         Mời thành viên tham gia tenant
-membership:assign_role    Thay đổi vai trò của thành viên
-policy:update             Thay đổi quy tắc phân quyền
-audit:read                Xem nhật ký hoạt động
-tenant:suspend            Tạm khóa một tổ chức
+course:read               View course content
+course:update             Edit course content
+course:publish            Publish a course
+membership:invite         Invite a member to join a tenant
+membership:assign_role    Change a member's role
+policy:update             Modify authorization rules
+audit:read                View activity logs
+tenant:suspend            Suspend an organization
 ```
 
-Thông thường, những hành động như `membership:assign_role`, `policy:update`, `tenant:suspend` được xem là **admin action**, vì chúng ảnh hưởng đến quyền hoặc hoạt động của nhiều người, nhiều tài nguyên hoặc toàn bộ một phạm vi quản trị. Tuy nhiên, **mức độ quản trị do nghiệp vụ quyết định**: với sản phẩm chỉ có nội dung công khai, `course:publish` cũng có thể là một admin action; với ứng dụng phức tạp, nó có thể thuộc một vai trò xuất bản độc lập.
+Normally, operations like `membership:assign_role`, `policy:update`, and `tenant:suspend` are considered **admin actions**, because they affect the permissions or operations of many people, many resources, or an entire administrative scope. However, **what counts as administrative depends on business context**: in a product with only public content, `course:publish` might also be an admin action; in a complex application, it might belong to an independent publishing role.
 
-Một admin action không nhất thiết sửa dữ liệu. Chẳng hạn `audit:read`, `billing:view_sensitive` hoặc `student:export_all` là **hành động đọc** nhưng có mức nhạy cảm cao do phạm vi thông tin hoặc tác động đến quyền riêng tư.
+An admin action does not necessarily modify data. For instance, `audit:read`, `billing:view_sensitive`, or `student:export_all` are **read actions** yet carry high sensitivity due to information scope or privacy impact.
 
-**Định nghĩa thực dụng:** admin action là thao tác nghiệp vụ được hệ thống phân loại là đặc quyền vì nó ảnh hưởng đáng kể tới cấu hình, quyền, tài khoản, dữ liệu nhạy cảm hoặc trạng thái vận hành trong một phạm vi quản trị.
+**Practical definition:** an admin action is a business operation classified by the system as privileged because it significantly affects configuration, permissions, accounts, sensitive data, or operational state within an administrative scope.
 
-### Phân biệt ba khái niệm dễ nhầm
+### Distinguishing three easily confused concepts
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| **Admin action** | Hành động cần thẩm quyền quản trị cụ thể | `membership:assign_role` |
-| **Admin role** | Một vai trò được gán cho chủ thể, thường chứa một **tập** quyền quản trị có giới hạn | `tenant_admin` của tenant A |
-| **Admin endpoint/UI** | Đường API hoặc giao diện được thiết kế cho công việc quản trị | `PATCH /api/admin/members/{id}/role` |
+| **Admin action** | Operation requiring specific administrative authority | `membership:assign_role` |
+| **Admin role** | A role assigned to a subject, usually holding a **bounded set** of admin permissions | `tenant_admin` of tenant A |
+| **Admin endpoint/UI** | An API path or UI designed for administrative tasks | `PATCH /api/admin/members/{id}/role` |
 
-Một endpoint có chữ `admin` **không tự bảo vệ được nó**. Ngược lại, một endpoint không có chữ `admin`, ví dụ `POST /api/reports/export`, vẫn có thể thực hiện admin action nhạy cảm.
+An endpoint containing the word `admin` **does not protect itself**. Conversely, an endpoint without `admin`, such as `POST /api/reports/export`, can still execute a sensitive admin action.
 
-Một người có role `tenant_admin` cũng không nhất thiết được gọi mọi admin action. Ví dụ họ có thể gán role `viewer` và `editor` cho thành viên trong tenant mình, nhưng **không** được cấp role `global_admin`, xóa log audit hoặc sửa chính sách bảo mật toàn hệ thống.
+Someone holding the `tenant_admin` role is also not necessarily allowed to call every admin action. For example, they may assign `viewer` and `editor` roles to members within their own tenant, yet **must not** grant `global_admin`, delete audit logs, or edit system-wide security policies.
 
-## 2. Xác định admin action bằng subject–action–resource–context
+## 2. Specifying an admin action using subject–action–resource–context
 
-Cùng một thao tác `membership:assign_role`, quyết định có thể thay đổi tùy người thực hiện, thành viên bị ảnh hưởng, vai trò mới và tenant:
+For the same `membership:assign_role` operation, the decision can change depending on the actor, affected member, new role, and tenant:
 
 ```text
 authorize(
-  subject = An, tenant_admin của tenant A,
+  subject = An, tenant_admin of tenant A,
   action  = membership:assign_role,
-  resource = membership của Bình tại tenant A,
+  resource = Binh's membership in tenant A,
   context = { newRole: "editor", mfaRecent: true }
 ) -> Permit
 
 authorize(
-  subject = An, tenant_admin của tenant A,
+  subject = An, tenant_admin of tenant A,
   action  = membership:assign_role,
-  resource = membership của Chi tại tenant B,
+  resource = Chi's membership in tenant B,
   context = { newRole: "editor", mfaRecent: true }
 ) -> Deny
 ```
 
-Thay `resource` từ thành viên tenant A sang thành viên tenant B đã làm thay đổi quyết định, dù `subject` và `action` không đổi. Nếu thay `newRole` thành `global_admin` thì quyết định cũng phải là `Deny` theo chính sách minh họa, ngay cả khi người nhận đang ở tenant A.
+Changing `resource` from a tenant A member to a tenant B member flips the decision, even though `subject` and `action` did not change. Changing `newRole` to `global_admin` must also yield `Deny` under the illustrative policy, even if the recipient is in tenant A.
 
-| Thành phần | Ví dụ | Điều cần xác minh |
+| Component | Example | What to verify |
 | --- | --- | --- |
-| **Subject** | `user-17`, admin tenant A | Danh tính đã xác thực, role/membership hiện có và tình trạng tài khoản |
-| **Action** | `membership:assign_role` | Đây có phải hành động được cấp cho chủ thể tại phạm vi đang xét không? |
-| **Resource** | Membership `user-23@tenant-A` | Thành viên tồn tại, thuộc đúng tenant, có thuộc nhóm được phép quản lý không? |
-| **Context** | Role đích `editor`, xác thực MFA mới, quy trình phê duyệt | Có đáp ứng yêu cầu cấp quyền bổ sung không? |
-| **Decision** | `Permit` hoặc `Deny` | Điểm thực thi tại server có thực sự chặn khi `Deny` không? |
+| **Subject** | `user-17`, admin of tenant A | Authenticated identity, active roles/memberships, and account standing |
+| **Action** | `membership:assign_role` | Is this action granted to the subject within the evaluated scope? |
+| **Resource** | Membership `user-23@tenant-A` | Does the member exist, belong to the right tenant, and fall in the manageable set? |
+| **Context** | Target role `editor`, fresh MFA auth, approval workflow | Are additional authorization requirements satisfied? |
+| **Decision** | `Permit` or `Deny` | Does the server enforcement point actually block on `Deny`? |
 
-**Authentication khác authorization:** MFA giúp nâng độ tin cậy rằng người thực hiện là chủ thể hợp lệ, nhưng **không tự cấp thẩm quyền**. Người dùng hoàn thành MFA vẫn cần quyền `membership:assign_role`, đúng tenant và đúng loại role được phép cấp.
+**Authentication differs from authorization:** MFA increases confidence that the performer is the legitimate subject, yet **does not grant authority itself**. A user who completes MFA still needs `membership:assign_role`, the right tenant, and an allowed target role.
 
-## 3. Phân loại hành động quản trị theo phạm vi và rủi ro
+## 3. Classifying administrative actions by scope and risk
 
-Một hệ thống thực tế nên quản lý danh mục admin action có mô tả rõ ràng, thay vì một quyền tổng quát `admin:*` cho mọi người quản trị.
+A production system should maintain an explicit catalog of admin actions with clear descriptions, instead of a catch-all `admin:*` permission for every administrator.
 
-| Nhóm | Ví dụ action | Rủi ro nếu cấp quá rộng |
+| Category | Example actions | Risk if over-granted |
 | --- | --- | --- |
-| Quản lý thành viên | `membership:invite`, `membership:disable` | Loại người khác khỏi hệ thống hoặc mời người không mong muốn |
-| Quản lý quyền | `membership:assign_role`, `permission:grant`, `permission:revoke` | Leo thang đặc quyền, cấp quyền đọc/xóa dữ liệu trái phép |
-| Quản trị chính sách | `policy:publish`, `policy:update` | Nới quy tắc bảo mật cho toàn bộ hệ thống |
-| Quản trị tenant | `tenant:update_settings`, `tenant:suspend` | Thay đổi cấu hình hoặc gián đoạn hoạt động của tổ chức |
-| Dữ liệu nhạy cảm | `student:export_all`, `audit:read` | Thu thập hàng loạt dữ liệu cá nhân hoặc thông tin điều tra |
-| Vận hành hệ thống | `system:rotate_keys`, `service:configure` | Ảnh hưởng xác thực, tích hợp và tính sẵn sàng |
-| Khôi phục/khẩn cấp | `access:emergency_override` | Bỏ qua quy trình thông thường nếu không giới hạn rõ |
-| Quản trị nội dung | `course:approve`, `course:publish`, `course:unpublish` | Phát hành hoặc thu hồi nội dung không đúng quy trình |
+| Member management | `membership:invite`, `membership:disable` | Locking others out or inviting unwanted users |
+| Permission management | `membership:assign_role`, `permission:grant`, `permission:revoke` | Privilege escalation, unauthorized data read/delete |
+| Policy administration | `policy:publish`, `policy:update` | Weakening security rules across the whole system |
+| Tenant administration | `tenant:update_settings`, `tenant:suspend` | Changing config or disrupting an organization's operations |
+| Sensitive data | `student:export_all`, `audit:read` | Bulk extraction of personal data or investigative records |
+| System operations | `system:rotate_keys`, `service:configure` | Impacting authentication, integrations, and availability |
+| Recovery/emergency | `access:emergency_override` | Bypassing normal workflows if not tightly bounded |
+| Content governance | `course:approve`, `course:publish`, `course:unpublish` | Publishing or retracting content improperly |
 
-Hai thao tác có thể cần quyền khác nhau ngay trong cùng nhóm. **Được mời thành viên không đồng nghĩa được gán role admin**; được xem audit log không đồng nghĩa được xóa hoặc thay đổi cấu hình lưu log; được xem báo cáo tổng hợp không đồng nghĩa được xuất danh sách cá nhân.
+Two operations in the same category may require different permissions. **Permission to invite members does not mean permission to assign admin roles**; viewing audit logs does not mean deleting or altering log retention settings; viewing summary reports does not mean exporting personal rosters.
 
-### Phạm vi quản trị: cấp đối tượng, tenant và toàn hệ thống
+### Administrative scope: object, tenant, and system-wide
 
-| Cấp | Resource điển hình | Ví dụ quyền |
+| Level | Typical resource | Permission example |
 | --- | --- | --- |
-| **Object/project/course** | `course-42` hoặc nhóm cộng tác cụ thể | Moderator được duyệt bình luận trong khóa học của họ |
-| **Tenant** | `tenant-A` và membership/resource của tenant A | `tenant_admin` quản lý thành viên và cấu hình tenant A |
-| **System/global** | Danh mục tenant, global policy, toàn bộ cơ sở hạ tầng | `platform_admin` xử lý cấu hình ở phạm vi toàn hệ thống |
+| **Object/project/course** | `course-42` or specific collaboration group | Moderator approves comments in their assigned course |
+| **Tenant** | `tenant-A` and tenant A's memberships/resources | `tenant_admin` manages members and settings of tenant A |
+| **System/global** | Tenant catalog, global policies, entire infrastructure | `platform_admin` handles system-wide configuration |
 
-Không nên thiết kế `isAdmin === true` rồi dùng lại cho cả ba phạm vi. **Admin của tenant A không phải admin của tenant B**. Ngay cả global admin cũng có thể cần quyền riêng theo từng action, ràng buộc phê duyệt, xác thực mạnh và cơ chế audit.
+Do not design a single `isAdmin === true` flag and reuse it across all three scopes. **An admin of tenant A is not an admin of tenant B**. Even a global admin may need per-action permissions, approval constraints, strong authentication, and auditing.
 
-Một hệ thống có thể áp dụng phân cấp role, nhưng phải khai báo **quan hệ bao hàm** và **phạm vi** tường minh. Nếu role `tenant_admin` được cấp quyền quản lý thành viên, không suy luận nó có quyền tạo `global_admin` hoặc đọc mọi dữ liệu từ mọi tenant.
+A system may use role hierarchies, but must declare **subsumption relationships** and **scopes** explicitly. If `tenant_admin` is granted member management, never infer that it has permission to create `global_admin` or read data across all tenants.
 
-## 4. Thiết kế chính sách RBAC và ABAC cho admin action
+## 4. Designing RBAC and ABAC policies for admin actions
 
-### 4.1. RBAC là điểm bắt đầu, không phải điều kiện duy nhất
+### 4.1. RBAC is the starting point, not the sole condition
 
-Ví dụ ánh xạ vai trò sang action trong một tenant:
+Example role-to-action mapping inside a tenant:
 
-| Role | Action có thể được cấp | Giới hạn quan trọng |
+| Role | Potentially granted actions | Key limits |
 | --- | --- | --- |
-| `member` | `course:read` | Theo quyền của từng khóa học |
-| `editor` | `course:update` | Chỉ khóa học được sở hữu/giao phụ trách |
-| `tenant_admin` | `membership:invite`, `membership:assign_role`, `tenant:update_settings` | Chỉ trong tenant của mình, loại role mới bị giới hạn |
-| `security_reviewer` | `audit:read` | Chỉ trong phạm vi được giao, không tự động có quyền sửa |
-| `platform_admin` | Một tập action quản trị toàn hệ thống được chỉ định | Có thể yêu cầu phê duyệt hoặc xác thực bổ sung theo hành động |
+| `member` | `course:read` | Per-course permissions |
+| `editor` | `course:update` | Owned/assigned courses only |
+| `tenant_admin` | `membership:invite`, `membership:assign_role`, `tenant:update_settings` | Within own tenant only; new role types restricted |
+| `security_reviewer` | `audit:read` | Assigned scope only; no automatic edit rights |
+| `platform_admin` | Designated set of system-wide admin actions | May require approvals or step-up auth depending on action |
 
-Bảng này là **chính sách minh họa**, không phải định nghĩa mặc định cho mọi ứng dụng. Hai role có thể cùng được xem audit nhưng chỉ một role được thay chính sách; có thể tách các nhiệm vụ nhạy cảm theo nguyên tắc **separation of duties** (phân tách trách nhiệm).
+This table is an **illustrative policy**, not a universal default for every application. Two roles might both view audits while only one edits policies; sensitive duties can be separated under **separation of duties**.
 
-### 4.2. ABAC bổ sung điều kiện theo tài nguyên và ngữ cảnh
+### 4.2. ABAC adds resource and contextual conditions
 
-Với `membership:assign_role`, ngoài role `tenant_admin` còn có thể cần:
+For `membership:assign_role`, beyond the `tenant_admin` role, the policy may require:
 
-- **Cùng tenant:** `actor.tenantId == target.tenantId`.
-- **Tập role được phép cấp:** `newRole` chỉ thuộc `viewer` hoặc `editor`; không gồm `tenant_admin`/`platform_admin`.
-- **Không tự thay đổi quyền:** `actor.id != target.userId` đối với luồng cấp role thông thường.
-- **Trạng thái thành viên:** target phải đang hoạt động; không thay role của tài khoản bị khóa hay thuộc nhóm được bảo vệ nếu không có quy trình riêng.
-- **Step-up authentication:** phiên đã xác thực lại hoặc MFA trong khoảng thời gian chính sách cho phép.
-- **Phê duyệt:** thay đổi đặc quyền cao phải có yêu cầu được xét duyệt bởi người khác khi nghiệp vụ đòi hỏi.
-- **Thời điểm/thiết bị/kênh:** một số action vận hành có thể chỉ được phép trong điều kiện an toàn cụ thể.
+- **Same tenant:** `actor.tenantId == target.tenantId`.
+- **Allowed target role set:** `newRole` is only `viewer` or `editor`; excludes `tenant_admin`/`platform_admin`.
+- **No self-modification:** `actor.id != target.userId` for standard role-assignment flows.
+- **Member status:** target must be active; do not alter roles of suspended accounts or protected groups without a separate workflow.
+- **Step-up authentication:** session re-authenticated or MFA verified within a policy-defined time window.
+- **Approval:** high-privilege changes must have an approval from another person when required by business rules.
+- **Time/device/channel:** some operational actions may only be allowed under specific secure conditions.
 
-Chính sách có thể viết theo dạng:
+The policy can be written as:
 
 ```text
-Permit membership:assign_role khi:
-  actor đã xác thực
-  AND actor có role tenant_admin trong tenant đích
-  AND target thuộc cùng tenant
+Permit membership:assign_role when:
+  actor is authenticated
+  AND actor has role tenant_admin in target tenant
+  AND target belongs to same tenant
   AND actor != target
-  AND target đang hoạt động
-  AND target hiện không mang role được bảo vệ
-  AND newRole thuộc {viewer, editor}
-  AND xác thực MFA của actor đủ mới
+  AND target is active
+  AND target does not currently hold a protected role
+  AND newRole IN {viewer, editor}
+  AND actor's MFA verification is sufficiently fresh
 
-Ngược lại: Deny
+Otherwise: Deny
 ```
 
-Cần dùng thuộc tính lấy từ **nguồn đáng tin cậy**: membership và role từ backend; tenant từ context đã xác minh; thời điểm MFA từ session/chứng cứ xác thực, không từ body như `{"mfa": true}`. Không để người dùng tự gán `isGlobalAdmin` trong request.
+Attributes must come from **trusted sources**: membership and roles from backend; tenant from verified context; MFA timestamp from session/auth evidence, never from a body like `{"mfa": true}`. Never let users self-assign `isGlobalAdmin` in the request.
 
-### 4.3. Không cho cấp quyền vượt quyền của người cấp
+### 4.3. Preventing privilege amplification beyond the grantor's authority
 
-Nguyên tắc **no privilege amplification**: một người quản trị không được dùng API cấp quyền để tạo ra thẩm quyền mà bản thân họ không có quyền ủy nhiệm. Ví dụ `tenant_admin` có thể quản lý `viewer/editor` trong tenant A, nhưng không được:
- 
-- Cấp `platform_admin` hoặc quyền xem tất cả tenant.
-- Cấp role `tenant_admin` nếu chính sách yêu cầu cấp cao hơn/phê duyệt riêng.
-- Gán các capability nhạy cảm bằng cách thay tên role hoặc ID role trong payload.
-- Dùng chức năng mời thành viên để âm thầm đặt role đặc quyền mặc định.
-- Tự phê duyệt yêu cầu tăng quyền của mình nếu quy trình yêu cầu hai người độc lập.
+The **no privilege amplification** principle: an administrator must not use a permission-granting API to create authority they themselves are not authorized to delegate. For example, `tenant_admin` may manage `viewer/editor` in tenant A, but must not:
 
-Có hệ thống cho phép admin cấp các role cao hơn trong hoàn cảnh được kiểm soát. Khi đó **phải có cơ chế ủy quyền rõ** (delegation policy), giới hạn phạm vi và ghi nhận đầy đủ; không dựa trên suy luận “admin thì làm gì cũng được”.
+- Grant `platform_admin` or cross-tenant read access.
+- Grant `tenant_admin` if policy requires higher authority or separate approval.
+- Assign sensitive capabilities by swapping role names or role IDs in the payload.
+- Abuse member invitations to silently set a privileged default role.
+- Self-approve their own elevation request when policy requires two independent individuals.
 
-## 5. Admin action cần xác thực mạnh và quy trình phù hợp
+Some systems allow admins to grant higher roles under controlled circumstances. In such cases, **an explicit delegation policy is required**, with bounded scope and full logging; never rely on the assumption “admins can do anything”.
 
-Các hành động rủi ro thấp như sửa tên hiển thị của tenant và hành động rủi ro cao như xoay khóa hệ thống không nhất thiết cần cùng một quy trình.
+## 5. Admin actions require appropriate authentication strength and workflows
 
-| Mức rủi ro minh họa | Action | Biện pháp có thể cân nhắc |
+Low-risk actions like editing a tenant's display name and high-risk actions like rotating system keys do not necessarily need the same workflow.
+
+| Illustrative risk level | Action | Measures to consider |
 | --- | --- | --- |
-| Thông thường | `membership:invite` trong phạm vi tenant | Xác thực phiên, role, tenant, giới hạn số lượng |
-| Cao | `membership:assign_role` hoặc `student:export_all` | Kiểm tra role/target, MFA gần đây, audit, giới hạn phạm vi |
-| Rất cao | `policy:publish`, `tenant:suspend`, `system:rotate_keys` | MFA, phê duyệt hai người, phân tách nhiệm vụ, cảnh báo và quy trình khôi phục |
+| Normal | `membership:invite` within tenant scope | Session auth, role, tenant, rate/count limits |
+| High | `membership:assign_role` or `student:export_all` | Role/target checks, recent MFA, audit, scope limits |
+| Very high | `policy:publish`, `tenant:suspend`, `system:rotate_keys` | MFA, two-person approval, separation of duties, alerts, and recovery plan |
 
-Đây là **gợi ý phân loại rủi ro**, không phải tiêu chuẩn cứng. Cần dựa vào hậu quả thật của thao tác, chính sách bảo mật tổ chức và yêu cầu nghiệp vụ để quyết định.
+These are **illustrative risk tiers**, not rigid standards. Base decisions on the true impact of the operation, organizational security policy, and business requirements.
 
-### Step-up authentication khác authorization
+### Step-up authentication differs from authorization
 
-Khi cần xác thực lại bằng MFA, luồng đúng là: trước tiên hệ thống biết action này nhạy cảm; sau đó yêu cầu bằng chứng xác thực đủ mạnh; cuối cùng **vẫn đánh giá authorization** theo role, resource, tenant và policy. MFA thành công không làm một `editor` trở thành `tenant_admin`.
+When MFA re-verification is needed, the right flow is: first the system recognizes this action is sensitive; then it requires sufficiently strong auth proof; finally it **still evaluates authorization** by role, resource, tenant, and policy. Passing MFA does not turn an `editor` into a `tenant_admin`.
 
-Thông tin như `mfaVerifiedAt` hoặc `authnAssuranceLevel` nên nằm trong ngữ cảnh bảo mật do server kiểm soát. Một trường `mfaPassed=true` trong body không có giá trị cấp quyền.
+Fields like `mfaVerifiedAt` or `authnAssuranceLevel` belong in server-controlled security context. A body field `mfaPassed=true` carries zero authorization value.
 
-### Phân tách nhiệm vụ và phê duyệt độc lập
+### Separation of duties and independent approval
 
-Với việc sửa global policy, một quy trình có thể gồm:
+For editing global policies, a workflow may consist of:
 
-1. Người có quyền `policy:propose` tạo bản nháp thay đổi chính sách.
-2. Người độc lập có quyền `policy:approve` đánh giá, không được tự duyệt đề xuất của chính mình.
-3. Dịch vụ triển khai đã xác minh phê duyệt còn hiệu lực, phiên bản được duyệt và quyền `policy:publish`.
-4. Hệ thống ghi audit, triển khai chính sách, theo dõi ảnh hưởng và có phương án khôi phục.
+1. Someone with `policy:propose` creates a draft policy change.
+2. An independent person with `policy:approve` reviews it, forbidden from approving their own proposal.
+3. A deployment service verifies active approval, approved version, and `policy:publish` permission.
+4. The system writes audits, deploys the policy, monitors impact, and maintains a rollback path.
 
-Các bước nên được kiểm tra bằng dữ liệu phía server và trạng thái quy trình. Không nên chỉ ẩn nút “Phê duyệt của tôi” trong UI; API cũng phải từ chối self-approval nếu chính sách cấm.
+Steps must be verified using server-side data and workflow state. Do not merely hide the “Approve mine” button in the UI; the API must also reject self-approval when policy forbids it.
 
-### Tài khoản khẩn cấp (break-glass)
+### Emergency break-glass accounts
 
-Một số tổ chức cần đường xử lý sự cố khi hệ thống quản lý quyền không hoạt động. Quyền khẩn cấp phải có **mục đích, phạm vi, thời hạn, người chịu trách nhiệm, ghi log và rà soát sau sử dụng**, kèm cách bảo vệ credential đặc biệt. Không nên biến ngoại lệ khẩn cấp thành một role global luôn được sử dụng hàng ngày.
+Some organizations need an incident path when the authorization management system is down. Emergency privileges must have a **documented purpose, scope, expiration, accountable owner, logging, and post-use review**, along with special credential protection. Never turn emergency overrides into a global role used routinely every day.
 
-## 6. Mô hình hóa admin action trên server
+## 6. Modeling admin actions on the server
 
-Luồng yêu cầu thay role:
+Role-change request flow:
 
 ```mermaid
 flowchart TD
-    A[Admin gửi yêu cầu đổi role] --> B[Server xác thực principal và MFA]
-    B --> C[PEP tại API nhận action membership:assign_role]
-    C --> D[Tải actor membership, target membership và tenant]
-    D --> E[PDP đánh giá RBAC + ABAC + phạm vi + role đích]
-    E -->|Deny hoặc thiếu dữ liệu| F[PEP từ chối và audit]
-    E -->|Permit| G[Service thực hiện thay đổi trong transaction]
-    G --> H[Kiểm tra lại guard và version tại lúc ghi]
-    H -->|Hợp lệ| I[Ghi thay đổi và audit kết quả]
-    H -->|Không còn hợp lệ| J[Từ chối hoặc báo xung đột và audit]
+    A[Admin sends role change request] --> B[Server authenticates principal and MFA]
+    B --> C[PEP at API receives action membership:assign_role]
+    C --> D[Load actor membership, target membership, and tenant]
+    D --> E[PDP evaluates RBAC + ABAC + scope + target role]
+    E -->|Deny or missing data| F[PEP denies and audits]
+    E -->|Permit| G[Service executes change in transaction]
+    G --> H[Re-check guards and version at write time]
+    H -->|Valid| I[Persist change and audit outcome]
+    H -->|No longer valid| J[Deny or report conflict and audit]
 ```
 
-**PDP (Policy Decision Point)** trả quyết định cấp quyền. **PEP (Policy Enforcement Point)** ngăn hành động khi `Deny`. **PIP (Policy Information Point)** cung cấp membership, role và trạng thái từ backend; **PAP (Policy Administration Point)** quản lý policy, phiên bản và quy trình phê duyệt. Các thành phần không nhất thiết nằm ở các dịch vụ riêng, nhưng mọi đường thực hiện admin action phải dùng cùng quy tắc an toàn.
+**PDP (Policy Decision Point)** returns the authorization decision. **PEP (Policy Enforcement Point)** blocks execution on `Deny`. **PIP (Policy Information Point)** supplies membership, role, and state from backend; **PAP (Policy Administration Point)** manages policies, versions, and approval workflows. These components need not live in separate services, yet every path executing an admin action must enforce the same safety rules.
 
-Khi thay role, dữ liệu có thể đổi giữa bước kiểm tra và bước ghi: ví dụ admin bị thu hồi quyền, thành viên bị chuyển tenant hoặc trở thành tài khoản được bảo vệ. Vì vậy, **điểm thực thi ghi cuối cùng phải giữ được các bất biến chính sách**, thông qua transaction, điều kiện cập nhật có guard, khóa hoặc cơ chế tương đương.
+When changing roles, data may change between check and write: for example, the admin's permission is revoked, the member moves tenants, or the target becomes a protected account. Therefore, **the final write enforcement point must preserve policy invariants**, via transactions, guarded conditional updates, locks, or equivalent mechanisms.
 
-## 7. Ví dụ TypeScript: thay role trong tenant
+## 7. TypeScript example: changing a role within a tenant
 
-Giả sử nền tảng cho `tenant_admin` gán `viewer` hoặc `editor` cho **thành viên khác đang hoạt động trong cùng tenant**. Họ không thể tự nâng quyền, cấp role quản trị hay sửa role của admin khác bằng luồng này. Một lần thay role yêu cầu MFA được xác minh cách đây tối đa 5 phút.
+Suppose a platform lets a `tenant_admin` assign `viewer` or `editor` to **another active member in the same tenant**. They cannot elevate themselves, grant admin roles, or alter another admin's role through this flow. Role changes require MFA verified within the last 5 minutes.
 
-### Hàm quyết định quyền (PDP)
+### Policy decision function (PDP)
 
 ```ts
 type Role = "viewer" | "editor" | "tenant_admin";
 
 type Actor = {
   id: string;
-  tenantId: string;                // Đã xác minh từ backend/session.
-  tenantRoles: ReadonlySet<Role>;   // Role tại đúng tenant đích.
-  mfaVerifiedAtMs: number | null;  // Chỉ nguồn xác thực tin cậy được đặt.
+  tenantId: string;                // Verified from backend/session.
+  tenantRoles: ReadonlySet<Role>;   // Roles in the exact target tenant.
+  mfaVerifiedAtMs: number | null;  // Set only by trusted auth source.
 };
 
 type TargetMembership = {
@@ -245,7 +245,7 @@ type TargetMembership = {
 };
 
 type AssignRoleContext = {
-  nowMs: number;                   // Đồng hồ phía server.
+  nowMs: number;                   // Server clock.
   newRole: Role;
 };
 
@@ -259,10 +259,10 @@ function canAssignRole(
   if (actor.id === target.userId) return false;
   if (target.status !== "active") return false;
 
-  // Admin trong tenant không được sửa admin khác theo luồng này.
+  // Tenant admin cannot modify another admin through this flow.
   if (target.role === "tenant_admin") return false;
 
-  // Chỉ được ủy quyền hai role ít đặc quyền.
+  // Allowed to delegate only the two lower-privilege roles.
   if (context.newRole !== "viewer" && context.newRole !== "editor") {
     return false;
   }
@@ -276,13 +276,13 @@ function canAssignRole(
 }
 ```
 
-Đoạn kiểm tra này không có nhánh `isAdmin -> true`. Quyết định được ràng buộc với **đúng action, đúng tenant, đúng target, đúng role mới và MFA**. Hàm cố ý không hỗ trợ tự động cấp `tenant_admin`.
+This check has no `isAdmin -> true` shortcut. The decision is bound to the **exact action, exact tenant, exact target, exact new role, and MFA**. The function intentionally does not support self-service granting of `tenant_admin`.
 
-### Endpoint thực thi (PEP)
+### Enforcement endpoint (PEP)
 
 ```ts
-// RequestContext, ResponseContext, repository và audit là
-// giao diện minh họa, không phải framework hoàn chỉnh.
+// RequestContext, ResponseContext, repository, and audit are
+// illustrative interfaces, not a complete framework.
 async function assignMemberRole(
   req: RequestContext,
   res: ResponseContext,
@@ -292,7 +292,7 @@ async function assignMemberRole(
   const memberId: string = req.params.memberId;
   const proposedRole: unknown = req.body.role;
 
-  // Validate schema, không cho client điều khiển role tùy ý.
+  // Validate schema; never let clients inject arbitrary roles.
   if (
     proposedRole !== "viewer" &&
     proposedRole !== "editor" &&
@@ -302,7 +302,7 @@ async function assignMemberRole(
   }
   const newRole: Role = proposedRole;
 
-  // Không lấy role/tenant/actorId từ req.body để ra quyết định.
+  // Never take role/tenant/actorId from req.body for decisions.
   const target = await membershipRepository.findInTenant(
     tenantId,
     memberId,
@@ -325,10 +325,10 @@ async function assignMemberRole(
     return res.sendStatus(403);
   }
 
-  // Phải thực thi các guard lần nữa trong transaction.
-  // Service xác minh actor VẪN là tenant_admin ở tenant này,
-  // target vẫn thuộc cùng tenant, version chưa đổi, target không
-  // phải admin và role đích không vượt whitelist.
+  // Must enforce guards again inside the transaction.
+  // Service verifies actor is STILL tenant_admin in this tenant,
+  // target still belongs to same tenant, version unchanged, target is
+  // not admin, and target role does not exceed allowlist.
   const result = await membershipRepository.assignRoleWithGuards({
     actorId: actor.id,
     tenantId,
@@ -361,73 +361,73 @@ async function assignMemberRole(
 }
 ```
 
-**Giả định quan trọng:** `assignRoleWithGuards` là hợp đồng yêu cầu service/repository **thực sự kiểm tra các bất biến khi ghi**, không chỉ nhận tên hàm và tin dữ liệu đã kiểm tra trước. Ở hệ thống triển khai, cần bảo đảm kiểm tra role hiện tại của actor, trạng thái target, tenant và version trong cùng cơ chế nhất quán; đồng thời cập nhật role, phiên bản và bản ghi audit đáng tin cậy theo yêu cầu giao dịch. Nếu không, nguy cơ *time-of-check/time-of-use* vẫn còn.
+**Important assumption:** `assignRoleWithGuards` is a contract requiring the service/repository to **actually verify invariants at write time**, rather than simply bearing that name and trusting pre-checked data. In a real implementation, ensure the actor's current role, target status, tenant, and version are verified within the same consistent mechanism, while updating the role, version, and reliable audit record atomically per transactional requirements. Otherwise, *time-of-check/time-of-use* risks remain.
 
-Ví dụ trên dùng `Date.now()` phía server để kiểm tra tính mới của MFA. Hệ thống thực tế cần bảo đảm timestamp MFA không bị giả mạo, có chính sách đồng bộ thời gian và cách xử lý khi session/cấp quyền bị thu hồi.
+The example uses server-side `Date.now()` to check MFA freshness. Production systems must ensure MFA timestamps cannot be spoofed, maintain clock-sync discipline, and handle session/grant revocation.
 
-### Vì sao không dùng một middleware `requireAdmin()` cho tất cả?
+### Why not use a single `requireAdmin()` middleware for everything?
 
-Kiểm tra `requireAdmin()` thường chỉ xác định role chung. Nó không biết **thành viên đích thuộc tenant nào**, **role mới là gì**, **người dùng có đang tự tăng quyền không**, hay **có cần xác thực lại không**. Nếu dùng middleware, hãy dùng nó như lớp kiểm tra ban đầu; hàm quyết định theo resource và điểm ghi vẫn phải áp chính sách đầy đủ.
+A `requireAdmin()` check usually only checks a generic role. It does not know **which tenant the target member belongs to**, **what the new role is**, **whether the caller is elevating themselves**, or **whether re-authentication is required**. If middleware is used, treat it only as an initial check; the resource-aware decision function and write point must still enforce the full policy.
 
-## 8. Chính sách cấp quyền phải được bảo vệ khỏi chính các admin action
+## 8. Authorization policies must be protected from admin actions themselves
 
-Admin action có thể thay đổi **chính sách** mà các action khác dựa vào. Đây là một vùng rủi ro riêng:
+Admin actions can alter the **policies** that other actions rely upon. This is a distinct risk surface:
 
-- **Policy bootstrap:** Ai được tạo role quản trị đầu tiên? Quy trình khởi tạo phải có kiểm soát, không mở endpoint khởi tạo cho mọi khách đã đăng nhập.
-- **Role mutation:** Không để người dùng tự thay `role`, `tenantId` hoặc `isAdmin` thông qua API cập nhật hồ sơ thông thường (*mass assignment*).
-- **Policy editing:** Chỉ những người được cấp quyền `policy:update` trong phạm vi phù hợp mới sửa được quy tắc, và sửa xong không đồng nghĩa đã `policy:publish`.
-- **Delegate/cấp lại quyền:** Ngăn tạo vai trò mới có quyền vượt trần được ủy nhiệm, kể cả khi role mới mang tên khác.
-- **Self-approval:** Tách nhiệm vụ khi thay đổi quan trọng yêu cầu người đề xuất và người duyệt độc lập.
-- **Admin impersonation:** Nếu hỗ trợ “đăng nhập thay người dùng”, phải có action riêng, thời hạn, phạm vi, hiển thị rõ phiên được ủy quyền và log actor gốc.
-- **Audit tampering:** Người thay policy hoặc gán role không nên có khả năng âm thầm sửa/xóa bản ghi audit của chính hành động họ vừa thực hiện.
+- **Policy bootstrap:** Who can create the first admin role? Initialization workflows must be controlled, never leaving bootstrap endpoints open to any logged-in user.
+- **Role mutation:** Never allow users to change `role`, `tenantId`, or `isAdmin` via ordinary profile-update APIs (*mass assignment*).
+- **Policy editing:** Only users granted `policy:update` in the right scope may edit rules, and editing must not automatically imply `policy:publish`.
+- **Delegation/re-granting:** Prevent creating new roles that exceed the delegator's permission ceiling, even under different role names.
+- **Self-approval:** Enforce separation of duties when high-impact changes require an independent proposer and approver.
+- **Admin impersonation:** If “log in as user” is supported, it must be a separate action with expiration, scope, clear indication of the delegated session, and logging of the original actor.
+- **Audit tampering:** Whoever alters policies or assigns roles must not be able to silently edit/delete audit records of their own actions.
 
-Với policy engine hỗ trợ các trạng thái `NotApplicable` hoặc `Indeterminate`, cần xác định cách kết hợp quyết định: **không biến “không có chính sách phù hợp” hay “không đọc được policy” thành Permit**. Các lỗi quan trọng thường xử lý theo nguyên tắc *deny by default/fail closed*.
+For policy engines supporting `NotApplicable` or `Indeterminate` states, define decision combination rules explicitly: **never turn “no matching policy” or “unable to read policy” into Permit**. Critical failures normally follow *deny by default/fail closed*.
 
-### Thu hồi quyền và bộ nhớ đệm
+### Permission revocation and caching
 
-Giả sử admin vừa bị thu hồi `tenant_admin` nhưng token hoặc cache policy còn quyền cũ. Nếu API đổi role chỉ kiểm tra claim cũ, admin vẫn có thể tiếp tục cấp quyền. Hệ thống cần định nghĩa thời gian hiệu lực tối đa, cơ chế invalidation, kiểm tra membership hiện tại ở nơi thích hợp và cách phản ứng khi thu hồi khẩn cấp.
+Suppose an admin just had `tenant_admin` revoked, yet a token or policy cache still holds the old role. If the role-change API checks only the stale claim, the admin can keep granting roles. The system must define maximum validity lifetimes, invalidation mechanisms, live membership checks where appropriate, and emergency revocation behavior.
 
-Tương tự, cache kết quả authorization phải tính đến **subject, action, target, tenant, role đích, policy version và các điều kiện thời gian** nếu các thuộc tính đó ảnh hưởng quyết định. Cache `isAdmin=true` đơn giản dễ bị dùng nhầm ở tenant khác.
+Similarly, authorization result caches must key on **subject, action, target, tenant, target role, policy version, and time conditions** whenever those attributes affect the decision. A naive `isAdmin=true` cache can easily be misapplied across tenants.
 
-## 9. Các lỗ hổng thường gặp và cách nhận diện
+## 9. Common vulnerabilities and how to spot them
 
-### 9.1. Leo thang quyền theo chiều dọc (vertical privilege escalation)
+### 9.1. Vertical privilege escalation
 
-Người dùng `editor` gửi `PATCH /members/me` với `{"role":"tenant_admin"}` và API cập nhật trực tiếp. Nguyên nhân là server cho phép sửa trường phân quyền bằng một action thông thường. Cần tách quyền đổi role và whitelist trường được sửa.
+An `editor` sends `PATCH /members/me` with `{"role":"tenant_admin"}` and the API applies it directly. The root cause is allowing authorization fields to be edited via a routine action. Separate role-change permissions and allowlist editable fields.
 
-### 9.2. Leo thang quyền theo chiều ngang và tenant
+### 9.2. Horizontal and cross-tenant privilege escalation
 
-Admin tenant A thay ID thành viên thuộc tenant B trong `PATCH /admin/members/{id}/role`. Nếu handler chỉ kiểm tra role admin mà không kiểm tra tenant trên **đúng target membership**, người dùng có thể thay quyền của tenant khác. Đây là lỗi phân quyền cấp đối tượng, có thể thuộc nhóm BOLA/IDOR.
+An admin of tenant A swaps a member ID from tenant B in `PATCH /admin/members/{id}/role`. If the handler checks only the admin role without checking the tenant on the **exact target membership**, the user can alter another tenant's permissions. This is an object-level authorization bug, falling under BOLA/IDOR.
 
-### 9.3. Gán role cao hơn thẩm quyền của người cấp
+### 9.3. Assigning roles above the grantor's authority
 
-Admin tenant A dùng payload `{"role":"platform_admin"}`, hoặc dùng role ID khác tên nhưng chứa quyền tương đương. Server phải kiểm tra danh mục role và **tập quyền thực** được phép ủy nhiệm; tránh giả định tên role luôn thể hiện đúng độ đặc quyền.
+An admin of tenant A sends `{"role":"platform_admin"}`, or sends a differently named role ID containing equivalent privileges. The server must inspect the role catalog and **effective permission set** allowed for delegation; avoid assuming role names always reflect privilege level.
 
-### 9.4. Kiểm tra ở frontend nhưng API vẫn thực thi
+### 9.4. Frontend check while API remains open
 
-UI ẩn nút “Suspend tenant”, nhưng API cho phép mọi người dùng đã đăng nhập gọi trực tiếp. Điều kiện hiển thị không thay thế **PEP ở backend**.
+The UI hides the “Suspend tenant” button, yet the API lets any authenticated user invoke it directly. UI visibility does not replace a **backend PEP**.
 
-### 9.5. Kiểm tra trước, thay đổi sau mà không chốt lại điều kiện
+### 9.5. Check-before-use without locking conditions
 
-Đầu yêu cầu actor còn là admin; trong khi chờ job, quyền bị thu hồi, nhưng job vẫn gán role cho người khác. Worker và service ghi dữ liệu phải xử lý thẩm quyền đã thu hồi theo một quy tắc nhất quán: đánh giá lại hoặc dùng một ủy nhiệm có thời hạn/phạm vi rõ ràng.
+At request start the actor was an admin; while the job waited in queue, their role was revoked, yet the job still assigns roles to others. Workers and write services must handle revoked authority consistently: re-evaluate or use a strictly time-bounded, scoped delegation.
 
-### 9.6. Tác vụ hàng loạt vượt quyền
+### 9.6. Unauthorized bulk operations
 
-`POST /members/bulk-role-update` có thể chứa hàng trăm member ID. Chỉ cần một số ID thuộc tenant khác cũng đủ gây rò rỉ hoặc thay quyền nếu kiểm tra một lần trên danh sách. Mỗi target cần nằm trong phạm vi được phép; phản hồi lỗi và tính nguyên tử/phần thành công phải được thiết kế và audit rõ.
+`POST /members/bulk-role-update` may contain hundreds of member IDs. Even a few IDs from another tenant are enough to cause data leakage or unauthorized role changes if checked only once at the list level. Every target must fall within the allowed scope; error handling and atomic/partial-success semantics must be cleanly designed and audited.
 
-### 9.7. Service account là đường vòng cho đặc quyền
+### 9.7. Service accounts as a privilege bypass
 
-Một job dùng service principal có quyền toàn hệ thống có thể nhận request `tenantId` tùy ý rồi gán role mà không kiểm tra người khởi tạo. Đây là biến thể *confused deputy*: dịch vụ có thẩm quyền cao bị người thiếu quyền lợi dụng. Cần gắn job với actor gốc, action, tenant, target, policy/approval và chỉ thực hiện trong phạm vi được ủy quyền.
+A job using a system-wide service principal accepts an arbitrary `tenantId` and assigns roles without checking the initiator. This is a *confused deputy* variant: a high-privilege service is exploited by an under-privileged caller. Bind the job to the original actor, action, tenant, target, policy/approval, and act strictly within delegated scope.
 
-### 9.8. Đọc dữ liệu nhạy cảm bằng quyền quản trị tổng quát
+### 9.8. Reading sensitive data with generic admin access
 
-`tenant_admin` được xem dashboard nhưng API export trả toàn bộ thông tin điểm số, email, nhật ký truy cập hoặc thông tin người học. **Quyền xem dashboard không tự động là quyền xuất dữ liệu cá nhân**. Cần action riêng, mức phân loại dữ liệu, quyền trên trường/bản ghi và audit phù hợp.
+`tenant_admin` can view a dashboard, yet an export API dumps full grades, emails, access logs, or learner profiles. **Permission to view a dashboard does not automatically authorize exporting personal data**. Separate actions, data classification, row/field permissions, and audits are needed.
 
-## 10. Audit và giám sát admin action
+## 10. Auditing and monitoring admin actions
 
-Do admin action có khả năng thay đổi quyền và phạm vi truy cập, cần audit có thể trả lời: **ai đã yêu cầu, thực hiện action gì, trên đối tượng/phạm vi nào, được cho phép theo policy nào, và thay đổi thực tế có xảy ra không?**
+Because admin actions can alter permissions and access scope, audits must answer: **who requested it, which action was performed, on which object/scope, under which policy, and whether the actual change occurred?**
 
-Một bản ghi minh họa:
+Illustrative audit record:
 
 ```json
 {
@@ -447,97 +447,97 @@ Một bản ghi minh họa:
 }
 ```
 
-Dữ liệu là ví dụ. **Permit không có nghĩa cập nhật đã thành công**: một request có thể được cho phép nhưng thất bại vì xung đột version, giao dịch bị hủy hoặc dữ liệu không còn hợp lệ. Nên phân biệt **authorization decision** với **execution outcome** trong log.
+Values are illustrative. **Permit does not guarantee the update succeeded**: a request can be permitted yet fail due to version conflict, aborted transaction, or invalid state. Distinguish **authorization decision** from **execution outcome** in logs.
 
-Các khuyến nghị vận hành:
+Operational recommendations:
 
-- Ghi nhận cả thao tác **bị từ chối** nếu có ích cho điều tra, nhất là nỗ lực gán role quản trị, sửa policy hoặc truy cập tenant khác.
-- Bảo đảm log có quyền truy cập hạn chế, tính toàn vẹn và thời gian lưu thích hợp; người thực hiện hành động không nên tự sửa audit của mình.
-- Không log mật khẩu, access token, khóa bí mật hay toàn bộ payload chứa dữ liệu cá nhân không cần thiết.
-- Thiết kế alert cho hàng loạt thay đổi role, thay đổi bất thường ngoài giờ, thao tác xuyên tenant, tăng quyền liên tục hoặc sử dụng break-glass.
-- Liên kết action có nhiều bước qua `traceId`, `requestId` hoặc `approvalId` để phân biệt yêu cầu, phê duyệt, thực thi và kết quả.
+- Log **denied** attempts as well when useful for investigation, especially attempts to grant admin roles, alter policies, or access other tenants.
+- Protect logs with restricted access, integrity controls, and appropriate retention; actors must not be able to edit their own audit trails.
+- Never log passwords, access tokens, secret keys, or full payloads containing unnecessary personal data.
+- Configure alerts for bulk role changes, unusual off-hours changes, cross-tenant attempts, repeated privilege increases, or break-glass usage.
+- Correlate multi-step actions via `traceId`, `requestId`, or `approvalId` to trace request, approval, execution, and result.
 
-**Audit chỉ giúp phát hiện/điều tra; không thay cho authorization và access control.** Một log ghi “đã đổi role trái phép” sau khi commit không phải biện pháp chặn hành động.
+**Auditing only aids detection and investigation; it does not replace authorization and access control.** A log entry saying “unauthorized role change occurred” after commit is not a preventive control.
 
-## 11. Kiểm thử admin action theo ma trận quyền
+## 11. Testing admin actions using a permission matrix
 
-Đối với chính sách `membership:assign_role` ở phần 7, giả sử actor và target đều đã được tải từ backend đáng tin cậy:
+For the `membership:assign_role` policy in section 7, assuming actor and target are loaded from a trusted backend:
 
-| Chủ thể | Resource/tenant | Role đích và ngữ cảnh | Kết quả kỳ vọng |
+| Subject | Resource/tenant | Target role and context | Expected result |
 | --- | --- | --- | --- |
-| `tenant_admin` A | Thành viên khác đang hoạt động thuộc A, hiện là `viewer` | `editor`, MFA gần đây | `Permit` |
-| `editor` A | Thành viên thuộc A | `viewer`, MFA gần đây | `Deny` vì thiếu role admin |
-| `tenant_admin` A | Thành viên thuộc B | `editor`, MFA gần đây | `Deny` vì khác tenant |
-| `tenant_admin` A | Chính mình tại A | `editor`, MFA gần đây | `Deny` vì tự đổi role |
-| `tenant_admin` A | Thành viên thuộc A | `tenant_admin`, MFA gần đây | `Deny` vì vượt role được phép cấp |
-| `tenant_admin` A | Thành viên thuộc A đang là `tenant_admin` | `viewer`, MFA gần đây | `Deny` vì target được bảo vệ |
-| `tenant_admin` A | Thành viên bị `suspended` thuộc A | `editor`, MFA gần đây | `Deny` theo trạng thái target |
-| `tenant_admin` A | Thành viên thuộc A | `editor`, MFA quá hạn | `Deny` theo điều kiện xác thực mạnh |
-| Anonymous/credential không hợp lệ | Thành viên thuộc A | Bất kỳ | Không được thực thi; xử lý xác thực phù hợp |
-| `tenant_admin` A vừa bị thu hồi quyền | Thành viên thuộc A | `editor`, token/cache còn role cũ | `Deny` khi áp chính sách thu hồi theo yêu cầu hệ thống |
+| `tenant_admin` A | Another active member in A, currently `viewer` | `editor`, recent MFA | `Permit` |
+| `editor` A | Member in A | `viewer`, recent MFA | `Deny` due to missing admin role |
+| `tenant_admin` A | Member in B | `editor`, recent MFA | `Deny` due to different tenant |
+| `tenant_admin` A | Self in A | `editor`, recent MFA | `Deny` due to self-role modification |
+| `tenant_admin` A | Member in A | `tenant_admin`, recent MFA | `Deny` due to exceeding grantable role |
+| `tenant_admin` A | Member in A currently holding `tenant_admin` | `viewer`, recent MFA | `Deny` because target is protected |
+| `tenant_admin` A | `suspended` member in A | `editor`, recent MFA | `Deny` due to target status |
+| `tenant_admin` A | Member in A | `editor`, expired MFA | `Deny` per strong authentication requirement |
+| Anonymous/invalid credential | Member in A | Any | Must not execute; handle authentication properly |
+| `tenant_admin` A whose permission was just revoked | Member in A | `editor`, token/cache holds old role | `Deny` when enforcing revocation per system policy |
 
-### Hai lớp kiểm thử cần có
+### Two testing layers required
 
-**Kiểm thử chính sách (unit/PDP):** Gọi `canAssignRole` với các tổ hợp subject, target, role đích và MFA; kiểm tra `Permit/Deny`, thiếu thuộc tính, role không nằm trong danh mục, tenant sai và điều kiện phiên hết hạn.
+**Policy tests (unit/PDP):** Call `canAssignRole` with combinations of subject, target, target role, and MFA; test `Permit/Deny`, missing attributes, unlisted roles, wrong tenant, and expired session conditions.
 
-**Kiểm thử API/thực thi (integration/PEP):** Gọi trực tiếp endpoint qua HTTP, kể cả bỏ qua UI và thay ID/tenant/role trong payload. Xác nhận server trả mã phù hợp **và bản ghi membership không thay đổi** khi bị từ chối. Kiểm tra audit và mọi hiệu ứng phụ như email mời, sự kiện role-changed hoặc cache membership.
+**API/execution tests (integration/PEP):** Call endpoints directly over HTTP, bypassing UI and tampering with ID/tenant/role in payloads. Confirm the server returns the proper status code **and membership records remain unchanged** when denied. Inspect audits and side effects such as invite emails, role-changed events, or membership caches.
 
-Ví dụ đặc tả:
+Specification examples:
 
 ```text
-Given: An là tenant_admin của A; Bình là viewer của A; MFA của An còn mới
-When:  An yêu cầu assign_role(Bình, editor)
-Then:  role của Bình chuyển thành editor đúng một lần
-And:   audit ghi actor, target, tenant, action và kết quả Applied
+Given: An is tenant_admin of A; Binh is viewer of A; An's MFA is fresh
+When:  An requests assign_role(Binh, editor)
+Then:  Binh's role changes to editor exactly once
+And:   audit records actor, target, tenant, action, and Applied outcome
 
-Given: An là tenant_admin của A; Chi là viewer của B
-When:  An thay memberId bằng ID của Chi
-Then:  server từ chối hoặc che giấu resource
-And:   membership của Chi trong B không đổi
-And:   không phát sự kiện đổi role của Chi
+Given: An is tenant_admin of A; Chi is viewer of B
+When:  An substitutes Chi's ID as memberId
+Then:  server denies or conceals the resource
+And:   Chi's membership in B remains unchanged
+And:   no role-change event is emitted for Chi
 
-Given: An là tenant_admin của A
-When:  An tự đặt role tenant_admin/platform_admin bằng payload trực tiếp
-Then:  request bị từ chối theo validate/policy
-And:   không có quyền bổ sung nào được tạo
+Given: An is tenant_admin of A
+When:  An sets role to tenant_admin/platform_admin directly in payload
+Then:  request is rejected by validation/policy
+And:   no additional privileges are created
 
-Given: An còn claim tenant_admin trong token nhưng role đã bị thu hồi
-When:  An gọi API cấp role
-Then:  thao tác ghi không được phép theo chính sách thu hồi
-And:   role của thành viên đích không đổi
+Given: An still holds tenant_admin claim in token but role was revoked
+When:  An calls role assignment API
+Then:  write operation is disallowed per revocation policy
+And:   target member's role remains unchanged
 ```
 
-### Kiểm thử nâng cao
+### Advanced testing
 
-Cần bổ sung các ca:
+Add cases for:
 
-1. **Race condition:** actor bị thu hồi `tenant_admin` hoặc target chuyển trạng thái giữa khi kiểm tra và khi ghi.
-2. **Bulk actions:** payload có nhiều member ID, trong đó có người của tenant khác.
-3. **Quy trình phê duyệt:** người đề xuất cố tự duyệt hoặc lặp lại yêu cầu đã được duyệt/đã hết hạn.
-4. **Đường truy cập phụ:** REST, GraphQL, RPC nội bộ, job nền, CLI vận hành và webhook cùng kiểm tra đúng action.
-5. **Policy engine lỗi:** không tìm được policy, thiếu thuộc tính, cache sai tenant hoặc service cấp quyền không phản hồi.
-6. **Audit:** action nhạy cảm được ghi nhận đầy đủ nhưng không chứa credential hay dữ liệu riêng tư không cần thiết.
+1. **Race conditions:** actor loses `tenant_admin` or target changes status between check and write.
+2. **Bulk actions:** payload contains multiple member IDs, including members of another tenant.
+3. **Approval workflows:** proposer tries to self-approve or replay an already-approved/expired request.
+4. **Secondary access paths:** REST, GraphQL, internal RPC, background jobs, operational CLIs, and webhooks all enforce the same action checks.
+5. **Policy engine failures:** policy missing, attributes unavailable, cross-tenant cache pollution, or authorization service unresponsive.
+6. **Audit:** sensitive actions are logged thoroughly without exposing credentials or unnecessary private data.
 
-Với admin action có hệ quả phá hủy như `tenant:suspend` hay `system:rotate_keys`, trong môi trường thử nghiệm nên dùng tài nguyên giả lập hoặc môi trường cô lập để xác minh chặn/quy trình phê duyệt, tránh làm ảnh hưởng hệ thống thật.
+For destructive admin actions like `tenant:suspend` or `system:rotate_keys`, use mock resources or isolated test environments to verify blocks and approval flows without affecting real systems.
 
-## 12. Bài tập thực hành
+## 12. Practice exercise
 
-Nền tảng đào tạo có ba phạm vi: khóa học, tenant và toàn hệ thống. Các nhân vật:
+A training platform has three scopes: course, tenant, and system-wide. Personas:
 
-- **Giảng viên:** sửa khóa học được giao phụ trách và có thể duyệt bình luận.
-- **Tenant admin:** mời thành viên, gán role `viewer/editor` và quản lý cấu hình tenant của mình.
-- **Platform security admin:** được đề xuất thay chính sách toàn hệ thống, nhưng việc xuất bản policy cần người duyệt độc lập.
+- **Instructor:** edits assigned courses and can moderate comments.
+- **Tenant admin:** invites members, assigns `viewer/editor` roles, and manages their own tenant settings.
+- **Platform security admin:** can propose system-wide policy changes, yet publishing policies requires an independent approver.
 
-Hãy tự thiết kế:
+Design the following:
 
-1. Danh mục action như `course:moderate_comments`, `membership:invite`, `membership:assign_role`, `tenant:update_settings`, `policy:propose`, `policy:approve` và `policy:publish`. Đánh dấu action nào là hành động quản trị, phạm vi và mức rủi ro.
-2. Bảng quyền RBAC và điều kiện ABAC cho từng action, tối thiểu có **tenant, owner/target, role đích và trạng thái phê duyệt**.
-3. Sơ đồ xử lý `membership:assign_role` từ request đến database, đánh dấu PDP, PEP, điểm tải membership và guard giao dịch.
-4. Tối thiểu sáu ca kiểm thử: admin cấp editor hợp lệ, editor tự cấp admin, admin A đổi thành viên B, admin tự nâng quyền, MFA quá hạn và self-approval policy.
-5. Mẫu log để phân biệt quyết định `Permit` với kết quả cập nhật thực tế, mà không ghi token hoặc bí mật xác thực.
+1. An action catalog such as `course:moderate_comments`, `membership:invite`, `membership:assign_role`, `tenant:update_settings`, `policy:propose`, `policy:approve`, and `policy:publish`. Mark which are admin actions, their scope, and risk level.
+2. RBAC permission table and ABAC conditions for each action, including at minimum **tenant, owner/target, target role, and approval state**.
+3. Processing flow for `membership:assign_role` from request to database, marking PDP, PEP, membership loading points, and transaction guards.
+4. At least six test cases: valid editor assignment by admin, editor self-assigning admin, admin A modifying member B, admin self-elevating, expired MFA, and policy self-approval.
+5. Sample log distinguishing a `Permit` decision from the actual update outcome, without logging tokens or auth secrets.
 
-**Tự đánh giá:** Nếu một người quản trị tenant A có thể thay quyền của thành viên tenant B khi đoán đúng ID, lỗi nằm ở đâu? Hệ thống đang thiếu **authorization ở cấp resource/tenant hoặc enforcement**. Việc kiểm tra người gọi có role “admin” là chưa đủ; phải kiểm tra **đúng membership đích** và chặn cập nhật trái phạm vi.
+**Self-assessment:** If an admin of tenant A can alter a member's permissions in tenant B simply by guessing the ID, where is the bug? The system lacks **resource/tenant-level authorization or enforcement**. Checking that the caller has an “admin” role is insufficient; the system must check the **exact target membership** and block out-of-scope updates.
 
-## Ghi nhớ
+## Key takeaways
 
-**Admin action là một hành động nghiệp vụ đặc quyền, không phải một vai trò hoặc một đường dẫn URL.** Cấp quyền cho nó luôn phải xét **subject, action, resource, context** và phân biệt rõ thẩm quyền ở cấp đối tượng, tenant hay toàn hệ thống. RBAC cung cấp tập quyền ban đầu; ABAC, giới hạn ủy quyền, MFA, phê duyệt độc lập và quyền cấp đối tượng bổ sung rào chắn phù hợp mức rủi ro. Mọi đường thực thi qua server, job nền và tầng dữ liệu phải áp quyết định đúng lúc, giữ các bất biến khi ghi và có audit/kiểm thử chứng minh rằng thao tác bị từ chối thực sự không thay đổi quyền hay dữ liệu.
+**An admin action is a privileged business operation, not a role or a URL path.** Authorizing it must always examine **subject, action, resource, context** and clearly separate object-level, tenant-level, and system-wide authority. RBAC supplies initial permissions; ABAC, delegation caps, MFA, independent approvals, and object-level permissions add guardrails matching risk. Every execution path across the server, background jobs, and data layer must enforce decisions timely, maintain write invariants, and provide audits/tests proving denied operations genuinely leave permissions and data unchanged.

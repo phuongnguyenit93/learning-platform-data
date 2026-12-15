@@ -1,109 +1,109 @@
 # Identity uniqueness
 
-## Mục tiêu bài học
+## Lesson objectives
 
-Hai nhà cung cấp danh tính cùng có người dùng mang mã `u-42`. Hai tenant cùng có tài khoản đăng nhập tên `admin`. Một địa chỉ email được chuyển từ nhân viên đã nghỉ việc sang người mới. Trong cả ba tình huống, so sánh một chuỗi định danh đơn lẻ có thể làm hệ thống nhận nhầm chủ thể.
+Two identity providers both have a user with ID `u-42`. Two tenants both have a login account named `admin`. An email address is transferred from a departed employee to a new hire. In all three situations, comparing a single identifier string can cause a system to misidentify the subject.
 
-**Identity uniqueness**, hay tính duy nhất của danh tính, là yêu cầu giúp hệ thống phân biệt chính xác các chủ thể trong phạm vi định danh đã xác định. Đối với IAM, yêu cầu này phải được xem xét cùng với nguồn phát hành, vòng đời, ánh xạ tài khoản và cách tham chiếu quyền.
+**Identity uniqueness** is the requirement that enables a system to accurately distinguish subjects within a defined identifier scope. For IAM, this requirement must be examined alongside issuer, lifecycle, account mapping, and how permissions are referenced.
 
-Sau bài học này, bạn có thể:
+After this lesson, you can:
 
-- Xác định phạm vi mà một định danh được bảo đảm duy nhất.
-- Phân biệt định danh nội bộ, định danh bên ngoài và bí danh đăng nhập.
-- Chọn khóa phù hợp cho ứng dụng nhiều tenant và liên kết danh tính.
-- Tránh cấp nhầm quyền do tái sử dụng email, mất phạm vi hoặc hợp nhất tài khoản sai.
-- Hiểu vai trò của ràng buộc dữ liệu và giao dịch khi nhiều yêu cầu cấp phát chạy đồng thời.
+- Determine the scope within which an identifier is guaranteed unique.
+- Distinguish internal identifiers, external identifiers, and login aliases.
+- Choose appropriate keys for multi-tenant applications and identity federation.
+- Prevent mis-granting permissions due to email reuse, lost scope, or erroneous account merges.
+- Understand the role of data constraints and transactions when multiple provisioning requests run concurrently.
 
-## 1. Duy nhất phải đi kèm phạm vi
+## 1. Uniqueness must be paired with scope
 
-Một identifier là giá trị dùng để chỉ đến một chủ thể hoặc bản ghi. Nó chỉ có ý nghĩa duy nhất khi biết **namespace**, tức không gian định danh mà trong đó giá trị được cấp và diễn giải.
+An identifier is a value used to point to a subject or record. It only has unique meaning when you know its **namespace**—the identifier space within which the value is issued and interpreted.
 
 ```text
 identifier = "u-42"
 ```
 
-Chỉ với giá trị này, chưa biết chủ thể thuộc hệ thống nào. Khi bổ sung phạm vi:
+With this value alone, you do not yet know which system the subject belongs to. When adding scope:
 
 ```text
 (namespace = Directory A, identifier = u-42)
 (namespace = Directory B, identifier = u-42)
 ```
 
-ta có thể đang nói về hai chủ thể khác nhau. Không có xung đột nếu mỗi directory chỉ cam kết duy nhất trong phạm vi của mình. Xung đột xuất hiện khi ứng dụng bỏ namespace và gộp cả hai thành cùng một người dùng.
+we may be talking about two different subjects. There is no collision if each directory guarantees uniqueness only within its own scope. Collisions appear when an application drops the namespace and merges both into the same user.
 
-Một phát biểu đầy đủ cần trả lời:
+A complete statement must answer:
 
-1. Giá trị được cấp bởi nguồn nào?
-2. Duy nhất trong một ứng dụng, tenant, tổ chức hay nhiều hệ thống?
-3. Duy nhất tại một thời điểm hay không được tái cấp trong suốt vòng đời?
-4. Quy tắc so sánh và chuẩn hóa giá trị là gì?
+1. Which source issued the value?
+2. Is it unique within one application, tenant, organization, or multiple systems?
+3. Is it unique at one point in time or never reassigned throughout its lifecycle?
+4. What are the comparison and normalization rules for the value?
 
-Ví dụ, “username duy nhất” còn thiếu thông tin. “Username sau chuẩn hóa theo quy tắc của tenant, duy nhất giữa các tài khoản trong tenant đó” mới chỉ ra được một yêu cầu có thể triển khai và kiểm tra.
+For example, "unique username" lacks detail. "Username after normalization per tenant rules, unique across accounts within that tenant" states a requirement that can be implemented and tested.
 
-## 2. Duy nhất không đồng nghĩa một người chỉ có một tài khoản
+## 2. Uniqueness does not mean one person has only one account
 
-Một người có thể có tài khoản cá nhân, tài khoản nhân viên và tài khoản quản trị tách biệt. Một workload có thể có danh tính khác nhau cho development và production. Việc có nhiều danh tính như vậy không tự vi phạm tính duy nhất.
+One person can have a personal account, an employee account, and a separate administrative account. A workload can have different identities for development and production. Having multiple such identities does not by itself violate uniqueness.
 
-Điều cần tránh là **hai chủ thể khác nhau bị diễn giải thành cùng một danh tính** hoặc **một tham chiếu không chỉ rõ đang nói đến chủ thể nào**.
+What must be avoided is **two different subjects being interpreted as the same identity** or **a reference failing to clarify which subject is meant**.
 
-Ngược lại, hai tài khoản khác nhau có thể thực sự thuộc cùng một người ngoài đời. UUID khác nhau không chứng minh đó là hai con người khác nhau. Muốn bảo đảm mỗi người chỉ có một hồ sơ trong một quy trình nghiệp vụ, cần thêm cơ chế đối chiếu và thẩm tra phù hợp; không thể chỉ dựa vào khóa chính của bảng tài khoản.
+Conversely, two different accounts can genuinely belong to the same real-world person. Different UUIDs do not prove they are two different humans. To ensure each person has only one profile in a business workflow, additional reconciliation and proofing mechanisms are needed; you cannot rely solely on the primary key of an accounts table.
 
-| Yêu cầu | Ý nghĩa | Cơ chế thường liên quan |
+| Requirement | Meaning | Commonly involved mechanism |
 |---|---|---|
-| Định danh bản ghi duy nhất | Hai bản ghi không dùng cùng khóa trong phạm vi quy định | Primary key, unique constraint |
-| Liên kết danh tính ngoài duy nhất | Một danh tính từ nguồn ngoài không bị gắn nhầm sang nhiều principal trong mô hình đã chọn | Khóa có namespace, ràng buộc ánh xạ |
-| Một hồ sơ cho mỗi người theo nghiệp vụ | Phát hiện và xử lý hồ sơ có thể trùng người | Đối chiếu dữ kiện, thẩm tra, xử lý xung đột |
-| Tách tài khoản đặc quyền | Một người có nhiều tài khoản cho mục đích khác nhau | Chính sách tài khoản, quản lý đặc quyền, kiểm toán |
+| Unique record identifier | Two records never share the same key within the defined scope | Primary key, unique constraint |
+| Unique external identity link | An identity from an external source is not wrongly attached to multiple principals in the chosen model | Namespaced key, mapping constraint |
+| One profile per person per business rule | Detect and handle profiles that might duplicate a person | Fact reconciliation, proofing, conflict handling |
+| Separate privileged accounts | One person holds multiple accounts for distinct purposes | Account policy, privilege management, auditing |
 
-**Principal** là biểu diễn chủ thể mà hệ thống dùng để quản lý trạng thái và đánh giá quyền. Chủ thể có thể là người dùng hoặc workload. Mô hình cần chỉ rõ mỗi principal đại diện cho điều gì, thay vì mặc định mọi principal đều tương ứng với một người duy nhất ngoài đời.
+A **principal** is the representation of a subject that the system uses to manage state and evaluate permissions. A subject can be a human user or a workload. The model must specify what each principal represents, rather than assuming every principal corresponds to a single unique real-world person.
 
-## 3. Những thuộc tính dễ bị nhầm với tính duy nhất
+## 3. Properties easily confused with uniqueness
 
-| Thuộc tính | Câu hỏi | Quan hệ với tính duy nhất |
+| Property | Question | Relationship to uniqueness |
 |---|---|---|
-| Stability — ổn định | Giá trị có giữ nguyên khi hồ sơ thay đổi không? | Một email có thể duy nhất hôm nay nhưng thay đổi ngày mai |
-| Non-reassignment — không tái cấp | Giá trị cũ có được cấp lại cho chủ thể khác không? | Duy nhất tại một thời điểm chưa bảo vệ tham chiếu lịch sử |
-| Unpredictability — khó đoán | Bên ngoài có dễ đoán giá trị tiếp theo không? | ID tuần tự vẫn có thể duy nhất; UUID khó đoán vẫn cần kiểm tra quyền |
-| Secrecy — bí mật | Giá trị có được dùng như bằng chứng bí mật không? | Mã tài khoản thường là định danh, không phải credential |
-| Readability — dễ đọc | Con người có dễ ghi nhớ và nhập không? | Tên dễ nhớ vẫn có thể trùng hoặc thay đổi |
+| Stability | Does the value stay the same when profile details change? | An email may be unique today yet change tomorrow |
+| Non-reassignment | Can an old value be issued again to another subject? | Point-in-time uniqueness does not protect historical references |
+| Unpredictability | Can outsiders easily guess the next value? | Sequential IDs can still be unique; unpredictable UUIDs still need permission checks |
+| Secrecy | Is the value used as secret evidence? | Account IDs are usually identifiers, not credentials |
+| Readability | Is it easy for humans to remember and type? | Memorable names can still collide or change |
 
-Một ID ngẫu nhiên có không gian đủ lớn giúp giảm khả năng va chạm, nhưng hệ thống vẫn cần bảo đảm không lưu hai bản ghi cùng khóa. Mặt khác, chọn ID khó đoán không thay thế kiểm soát truy cập trên đối tượng.
+A random ID with a sufficiently large space reduces collision probability, yet the system must still ensure two records never store the same key. On the other hand, choosing unpredictable IDs does not replace object-level access controls.
 
-Không nên mã hóa vai trò hoặc phòng ban vào khóa danh tính lâu dài. Khi người dùng chuyển bộ phận, thuộc tính và quyền cần thay đổi, còn tham chiếu đến chủ thể vẫn cần ổn định.
+Do not encode roles or departments into long-lived identity keys. When a user transfers units, attributes and permissions must change while references to the subject must remain stable.
 
-## 4. Tách định danh ổn định khỏi bí danh đăng nhập
+## 4. Separating stable identifiers from login aliases
 
-Một mô hình thường có ba lớp:
+A model typically has three layers:
 
 ```text
-Bí danh hoặc định danh đăng nhập
-  -> Liên kết đã được kiểm chứng
-  -> Principal nội bộ ổn định
-  -> Membership, vai trò, quyền và dữ liệu sở hữu
+Login alias or login identifier
+  -> Verified link
+  -> Stable internal principal
+  -> Membership, roles, permissions, and owned data
 ```
 
-### 4.1. Định danh nội bộ
+### 4.1. Internal identifiers
 
-`principal_id` có thể là một giá trị không mang ý nghĩa nghiệp vụ, được cấp một lần cho principal. Quyền, phiên, dữ liệu sở hữu và bản ghi kiểm toán tham chiếu đến giá trị này cùng phạm vi cần thiết.
+`principal_id` can be a business-meaningless value issued once to a principal. Permissions, sessions, owned data, and audit records reference this value together with needed scope.
 
-Các đặc tính mong muốn gồm:
+Desirable properties include:
 
-- Duy nhất trong mô hình lưu trữ và phạm vi sử dụng đã chọn.
-- Không thay đổi khi người dùng đổi tên, email hoặc vai trò.
-- Không được tái cấp cho một chủ thể khác.
-- Có quy trình xử lý khi nhập dữ liệu, di chuyển hoặc hợp nhất hệ thống.
+- Unique within the storage model and chosen usage scope.
+- Unchanged when the user changes name, email, or roles.
+- Never reassigned to another subject.
+- Has a defined handling process for data imports, migrations, or system merges.
 
-### 4.2. Bí danh đăng nhập
+### 4.2. Login aliases
 
-Email hoặc username có thể dùng để tìm tài khoản. Chúng cần quy tắc so sánh, chuẩn hóa, xác minh và quản lý vòng đời riêng.
+Email or username can be used to locate an account. They require their own comparison, normalization, verification, and lifecycle rules.
 
-Ví dụ, người dùng đổi email từ `lan.old@example.test` sang `lan.new@example.test` nhưng vẫn giữ `principal-801`. Quyền và lịch sử không cần chuyển sang một chủ thể mới chỉ vì địa chỉ liên hệ thay đổi.
+For example, a user changes email from `lan.old@example.test` to `lan.new@example.test` while keeping `principal-801`. Permissions and history do not need to move to a new subject merely because the contact address changed.
 
-Nếu một trường đăng nhập chấp nhận nhiều loại bí danh, phải tránh tình huống một chuỗi đồng thời ánh xạ đến hai tài khoản theo các quy tắc khác nhau. Có thể yêu cầu xác định loại định danh hoặc thiết kế namespace bí danh sao cho việc tra cứu không mơ hồ.
+If one login field accepts multiple alias types, avoid situations where one string simultaneously maps to two accounts under different rules. You can require identifying the identifier type or design alias namespaces so lookups are unambiguous.
 
-### 4.3. Định danh bên ngoài
+### 4.3. External identifiers
 
-Ứng dụng cần giữ nguồn phát hành đi cùng định danh chủ thể. Với OIDC, cặp `issuer` và `sub` đã được xác minh dùng để nhận diện chủ thể theo giao thức:
+The application must keep the issuer alongside the subject identifier. With OIDC, the verified `issuer` and `sub` pair identifies the subject under the protocol:
 
 ```text
 (verified_issuer, verified_sub) -> principal_id
@@ -112,52 +112,52 @@ Nếu một trường đăng nhập chấp nhận nhiều loại bí danh, phả
 (Issuer B, u-42) -> principal-916
 ```
 
-Không lấy `sub` từ payload chưa xác minh để tạo principal. Trước khi dùng khóa ánh xạ, bên nhận phải kiểm tra phản hồi hoặc token theo giao thức và cấu hình tin cậy, bao gồm ngữ cảnh bên nhận và hiệu lực cần thiết.
+Do not take `sub` from an unverified payload to create a principal. Before using the mapping key, the receiving party must validate the response or token per protocol and trust configuration, including audience context and required validity.
 
-Các chuỗi issuer và subject phải được so sánh theo quy tắc của giao thức. Không tùy tiện chuyển chữ thường, bỏ dấu gạch chéo hoặc sửa URL để ghép hai nguồn thành một. Việc đổi issuer hoặc di chuyển IdP cần một quy trình ánh xạ có kiểm soát.
+Issuer and subject strings must be compared according to protocol rules. Do not arbitrarily lowercase, strip slashes, or alter URLs to merge two sources into one. Changing issuers or migrating IdPs requires a controlled mapping process.
 
-Một số cấu hình OIDC tạo subject khác nhau cho các ứng dụng hoặc nhóm ứng dụng khác nhau. Không dùng sự khác nhau đó để kết luận chắc chắn hai tài khoản thuộc hai người khác nhau. Với giao thức khác, cần chọn định danh có phạm vi và tính ổn định tương ứng thay vì áp dụng máy móc mô hình OIDC.
+Some OIDC configurations generate different subjects for different applications or application groups. Do not use that difference to definitively conclude two accounts belong to two different people. For other protocols, choose identifiers with matching scope and stability rather than mechanically applying the OIDC model.
 
-## 5. Tính duy nhất trong ứng dụng nhiều tenant
+## 5. Uniqueness in multi-tenant applications
 
-Tenant là một phạm vi tổ chức hoặc khách hàng trong ứng dụng. Có hai mô hình phổ biến, mỗi mô hình kéo theo cách đặt khóa khác nhau.
+A tenant is an organizational or customer scope within an application. There are two common models, each leading to different key structures.
 
-### Mô hình A: principal chung, membership theo tenant
+### Model A: shared principal, per-tenant membership
 
-Ứng dụng có một principal nội bộ duy nhất cho một chủ thể được liên kết, và principal đó có thể tham gia nhiều tenant:
+The application has one internal principal for a linked subject, and that principal can participate in multiple tenants:
 
 ```text
 principal-801
-  -> thành viên tenant-A, vai trò reader
-  -> thành viên tenant-B, vai trò editor
+  -> member of tenant-A, role reader
+  -> member of tenant-B, role editor
 ```
 
-`principal_id` duy nhất ở mức ứng dụng. Quan hệ thành viên được xác định bằng cặp `(tenant_id, principal_id)`. Vai trò và quyền vẫn phải gắn với phạm vi tenant hoặc tài nguyên thích hợp.
+`principal_id` is unique at the application level. Membership is identified by the `(tenant_id, principal_id)` pair. Roles and permissions must still be bound to the appropriate tenant or resource scope.
 
-Việc chủ thể là quản trị viên tenant A không làm họ trở thành quản trị viên tenant B. Khóa principal chung giúp nhận diện chủ thể; nó không hợp nhất quyền giữa các tenant.
+Being an admin of tenant A does not make the subject an admin of tenant B. A shared principal key helps identify the subject; it does not merge permissions across tenants.
 
-### Mô hình B: danh tính cục bộ theo tenant
+### Model B: tenant-local identity
 
-Mỗi tenant quản lý không gian tài khoản riêng. Khi đó, mã tài khoản cục bộ có thể trùng:
+Each tenant manages its own account space. In that case, local account IDs can collide:
 
 ```text
 (tenant-A, user-42)
 (tenant-B, user-42)
 ```
 
-Khóa đầy đủ phải bao gồm tenant. API, cache, sự kiện, hàng đợi và log cần giữ phạm vi này. Chỉ dùng `user-42` làm khóa cache có thể khiến dữ liệu hoặc quyền của tenant này bị đọc cho tenant khác.
+The full key must include the tenant. APIs, caches, events, queues, and logs must preserve this scope. Using `user-42` alone as a cache key can cause one tenant's data or permissions to be read for another tenant.
 
-Không có một mô hình bắt buộc cho mọi sản phẩm. Điều cần thống nhất là phạm vi định danh trong dữ liệu, hợp đồng API, phiên và các quyết định truy cập.
+There is no single mandatory model for every product. What must be consistent is identifier scope across data, API contracts, sessions, and access decisions.
 
-### Khóa đúng vẫn cần kiểm tra quyền
+### Even with the right key, permissions still must be checked
 
-Client có thể gửi một `tenantId` và `userId` tạo thành khóa hợp lệ nhưng vẫn không có quyền truy cập. Máy chủ phải xác nhận tenant đang hoạt động thuộc phạm vi mà principal được phép sử dụng, rồi kiểm tra hành động trên tài nguyên.
+A client can send a `tenantId` and `userId` forming a valid key yet still lack access permission. The server must confirm that the active tenant falls within the scope the principal is permitted to use, then check the action on the resource.
 
-Tính duy nhất trả lời “đang nói đến chủ thể nào”; xác thực và phân quyền trả lời những câu hỏi khác.
+Uniqueness answers "which subject are we talking about"; authentication and authorization answer different questions.
 
-## 6. Ví dụ ràng buộc dữ liệu
+## 6. Example data constraints
 
-Lược đồ SQL dưới đây minh họa mô hình principal chung với liên kết OIDC. Đây là ví dụ thiết kế dữ liệu, không phải yêu cầu triển khai cho mọi nền tảng.
+The SQL schema below illustrates the shared-principal model with OIDC links. This is a data design example, not an implementation requirement for every platform.
 
 ```sql
 CREATE TABLE principal (
@@ -182,33 +182,33 @@ CREATE TABLE tenant_membership (
 );
 ```
 
-Ba ràng buộc có tác dụng khác nhau:
+The three constraints serve different purposes:
 
-- Khóa chính của `principal` ngăn hai bản ghi dùng cùng một ID nội bộ.
-- Khóa `(issuer, subject)` ngăn một danh tính ngoài bị ghi thành hai liên kết khác nhau trong mô hình này.
-- Khóa `(tenant_id, principal_id)` ngăn tạo lặp một quan hệ thành viên đang được biểu diễn bằng một bản ghi.
+- The primary key of `principal` prevents two records from using the same internal ID.
+- The `(issuer, subject)` key prevents an external identity from being recorded as two separate links in this model.
+- The `(tenant_id, principal_id)` key prevents duplicating a membership represented by a single record.
 
-Khi triển khai thực tế, kiểu dữ liệu và quy tắc đối chiếu chuỗi phải giữ đúng ngữ nghĩa phân biệt giá trị của giao thức. Nếu cơ sở dữ liệu có cấu hình so sánh không phù hợp, ràng buộc duy nhất có thể gộp nhầm hai giá trị khác nhau.
+In actual implementation, data types and string collation rules must preserve the value-distinction semantics of the protocol. If the database has an inappropriate comparison configuration, a unique constraint might wrongly merge two distinct values.
 
-Các constraint không tự xác minh issuer đáng tin, subject có thật hoặc người gọi được phép tạo membership. Ứng dụng vẫn cần kiểm tra giao thức, chính sách cấp phát, trạng thái và quyền quản trị.
+Constraints do not by themselves verify that an issuer is trusted, a subject is real, or a caller is allowed to create memberships. The application must still check protocol, provisioning policies, status, and administrative permissions.
 
-## 7. Cấp phát đồng thời: kiểm tra trước chưa đủ
+## 7. Concurrent provisioning: checking beforehand is not enough
 
-Hai request đăng nhập lần đầu có thể cùng kiểm tra và đều thấy chưa có liên kết danh tính:
+Two first-time login requests can check simultaneously and both see no existing identity link:
 
 ```text
-Request A: chưa có (Issuer A, u-42)
-Request B: chưa có (Issuer A, u-42)
+Request A: no (Issuer A, u-42) yet
+Request B: no (Issuer A, u-42) yet
 
-A tạo principal-801
-B tạo principal-802
+A creates principal-801
+B creates principal-802
 
-Cả hai cùng muốn tạo liên kết cho một danh tính ngoài.
+Both try to create a link for one external identity.
 ```
 
-Nếu chỉ dùng logic “SELECT rồi INSERT” mà thiếu ràng buộc duy nhất tại kho dữ liệu có thẩm quyền, có thể tạo hai principal và các quan hệ quyền không nhất quán.
+If using only "SELECT then INSERT" logic without unique constraints at the authoritative data store, two principals and inconsistent permission relationships can be created.
 
-Một hướng xử lý là kết hợp giao dịch, ràng buộc duy nhất và quy tắc lặp lại an toàn:
+One approach is combining transactions, unique constraints, and safe retry rules:
 
 ```text
 function resolveOrProvision(verifiedExternalIdentity):
@@ -236,83 +236,83 @@ function resolveOrProvision(verifiedExternalIdentity):
         return existing.principalId
 ```
 
-Giả mã giả định thao tác tạo principal và liên kết nằm trong cùng giao dịch; nếu liên kết thất bại, principal mới cũng không được để lại như một bản ghi mồ côi. Cơ chế đọc sau xung đột cần phù hợp với mức cô lập và cơ sở dữ liệu đang dùng.
+The pseudocode assumes creating the principal and the link reside in the same transaction; if linking fails, the new principal must not be left behind as an orphaned record. Post-conflict reads must fit the isolation level and database in use.
 
-Chỉ nhánh xung đột đúng khóa liên kết đã xác minh mới được xử lý theo cách này. Không bắt mọi lỗi unique rồi tự gộp tài khoản. Xung đột email, một liên kết cũ bị vô hiệu hóa hoặc dữ liệu nhập sai có thể cần xử lý riêng.
+Only the collision branch for the exact verified binding key should be handled this way. Do not catch all unique errors and automatically merge accounts. Email collisions, disabled old links, or malformed inputs may need separate handling.
 
-Giải quyết principal xong cũng không được tự cấp lại quyền đã thu hồi. JIT provisioning cần chính sách rõ ràng; membership và vai trò được tạo theo nghiệp vụ được phép, không phải tác dụng phụ của mọi lần đăng nhập.
+Resolving a principal also must not automatically re-grant revoked permissions. JIT provisioning needs clear policies; memberships and roles are created per authorized business rules, not as a side effect of every login.
 
-## 8. Duy nhất theo thời gian: không chuyển danh tính cũ cho người mới
+## 8. Uniqueness over time: do not transfer an old identity to a new person
 
-Giả sử Lan có email `support@example.test`, principal là `principal-801`, và từng có quyền xuất dữ liệu. Sau khi Lan nghỉ việc, email được cấp cho Minh.
+Suppose Lan had email `support@example.test`, principal `principal-801`, and previously held data-export permissions. After Lan leaves, the email is assigned to Minh.
 
-Nếu hệ thống lấy email làm khóa duy nhất lâu dài rồi tự gắn lần đăng nhập của Minh vào principal-801, Minh có thể nhận quyền và lịch sử của Lan.
+If the system treats email as a long-term unique key and automatically attaches Minh's sign-in to `principal-801`, Minh can receive Lan's permissions and history.
 
-Một mô hình đúng cần giữ sự khác biệt giữa:
+A sound model must preserve the distinction between:
 
-- Địa chỉ email được tái sử dụng theo quy trình của tổ chức.
-- Principal đại diện cho tài khoản hoặc chủ thể trước đây.
-- Quyền cần cấp mới cho người tiếp nhận công việc.
+- An email address reused under organizational processes.
+- A principal representing a prior account or subject.
+- New permissions to be granted to the person taking over the role.
 
-Minh không được trở thành principal-801 chỉ vì có cùng email. Nếu cần chuyển quyền hoặc tài nguyên công việc, đó là thao tác nghiệp vụ riêng, có kiểm tra và lưu vết.
+Minh must not become `principal-801` merely because of having the same email. If transferring permissions or work resources is needed, that is a separate business operation with checks and audit trails.
 
-### Khi vô hiệu hóa hoặc xóa tài khoản
+### When deactivating or deleting an account
 
-Không tái cấp `principal_id` của tài khoản cũ cho một chủ thể khác. Các tham chiếu lịch sử, sự kiện hoặc cache cũ không được vô tình trỏ đến người mới.
+Never reassign an old account's `principal_id` to another subject. Historical references, events, or old caches must never accidentally point to a new person.
 
-Cách lưu bản ghi đã vô hiệu hóa, dấu vết định danh đã dùng hoặc dữ liệu đã ẩn danh cần tuân theo chính sách lưu trữ và quyền riêng tư của hệ thống. Mục tiêu không phải giữ mọi dữ liệu cá nhân vô thời hạn, mà là duy trì tính đúng đắn của tham chiếu và ngăn tái cấp gây nhầm danh tính.
+How deactivated records, used identifier trails, or anonymized data are stored must follow the system's retention and privacy policies. The goal is not retaining all personal data indefinitely, but preserving referential correctness and preventing reassignment from causing identity confusion.
 
-Nếu cùng một người quay lại làm việc, việc khôi phục principal cũ hay tạo principal mới là quyết định của chính sách tài khoản. Dù chọn cách nào, không tự khôi phục toàn bộ quyền trước đây chỉ vì email hoặc tên giống nhau.
+If the same person returns to work, whether to restore the old principal or create a new principal is a matter of account policy. Either way, do not automatically restore all previous permissions merely because email or name matches.
 
-## 9. Hợp nhất, tách và di chuyển danh tính
+## 9. Merging, splitting, and migrating identities
 
-Trong quá trình vận hành có thể phát hiện hai principal thuộc cùng một người, hoặc một ánh xạ đã được tạo sai. Đây không chỉ là thao tác sửa một khóa ngoại.
+During operations, you may discover two principals belong to the same person, or a mapping was created erroneously. This is not merely editing a foreign key.
 
-Trước khi hợp nhất cần xác minh quan hệ giữa các danh tính và xem xét:
+Before merging, verify the relationship between identities and examine:
 
-- Quyền của hai principal có được cộng dồn không, và ai có thẩm quyền quyết định?
-- Các tenant có cho phép liên kết những danh tính đó không?
-- Phiên, token, yếu tố MFA và phương thức khôi phục đang gắn với principal nào?
-- Quyền sở hữu tài nguyên và lịch sử kiểm toán được bảo toàn ra sao?
-- Có liên kết sai nào cần tách thay vì hợp nhất không?
+- Should permissions of the two principals be combined, and who has authority to decide?
+- Do tenants allow linking those identities?
+- Which sessions, tokens, MFA factors, and recovery methods are attached to which principal?
+- How are resource ownership and audit history preserved?
+- Is there an erroneous link that needs splitting rather than merging?
 
-Không tự động hợp nhất chỉ vì tên, email hoặc số điện thoại trùng. Một thao tác hợp nhất có thể vô tình đưa quyền quản trị vào một đường đăng nhập có mức bảo đảm thấp hơn.
+Never automatically merge merely because names, emails, or phone numbers match. A merge operation can inadvertently bring administrative privileges onto a login path with a lower assurance level.
 
-Khi di chuyển IdP, issuer hoặc subject có thể thay đổi. Cần ánh xạ bằng dữ kiện có thẩm quyền và quy trình được kiểm soát, xử lý xung đột trước khi chuyển quyền. Không coi mọi subject giống nhau ở nguồn mới là cùng chủ thể với nguồn cũ.
+When migrating IdPs, issuers or subjects may change. Mapping must use authoritative facts and a controlled process, resolving conflicts before transferring permissions. Do not assume identical subjects at the new source belong to the same subjects as at the old source.
 
-Kiểm toán nên ghi lại thao tác liên kết hoặc chuyển đổi, người thực hiện, căn cứ, thời điểm và quan hệ trước–sau. Không sửa toàn bộ log cũ để làm như danh tính mới đã tồn tại từ đầu.
+Auditing should record the linking or migration operation, operator, basis, timestamp, and before–after relationships. Do not rewrite all old logs to make it appear as if the new identity existed from the beginning.
 
-## 10. Áp dụng cho workload, phiên và quyền
+## 10. Applying to workloads, sessions, and permissions
 
-### Workload có phạm vi định danh riêng
+### Workloads have their own identifier scope
 
-Tên `report-exporter` có thể xuất hiện trong nhiều cụm hoặc môi trường. Thiết kế cần xác định danh tính logic của dịch vụ, nguồn cấp và phạm vi môi trường; không để workload thử nghiệm được nhận quyền production vì trùng tên.
+The name `report-exporter` may appear across multiple clusters or environments. The design must identify the service's logical identity, issuance source, and environment scope; do not let a staging workload receive production permissions due to name collision.
 
-Một dịch vụ logic cũng có thể chạy nhiều instance với credential hoặc định danh instance riêng. Credential được xoay vòng không nhất thiết tạo một principal logic mới. Ngược lại, hai workload khác chức năng không nên dùng chung principal chỉ để tiện quản lý secret nếu cần phân quyền và kiểm toán riêng.
+One logical service can also run multiple instances with separate credentials or instance identifiers. Rotating credentials does not necessarily create a new logical principal. Conversely, two workloads with different functions should not share a principal merely for secret-management convenience if separate authorization and auditing are needed.
 
-### Phiên và token phải giữ đúng chủ thể
+### Sessions and tokens must preserve the right subject
 
-Phiên nên tham chiếu principal ổn định thay vì tra lại chủ thể chỉ bằng email ở mỗi request. Token hoặc ngữ cảnh xác thực phải được xác minh trước khi ánh xạ; trạng thái tài khoản và quyền hiện tại được áp dụng theo thiết kế.
+Sessions should reference a stable principal rather than re-looking up the subject solely by email on every request. Tokens or authentication contexts must be verified before mapping; current account status and permissions are enforced per design.
 
-Tính duy nhất không bảo đảm thu hồi tức thời. Vô hiệu hóa tài khoản hay đổi liên kết cần xác định ảnh hưởng đến phiên, token và cache. Dữ liệu cũ trong các thành phần này có thể tiếp tục có hiệu lực nếu cơ chế thu hồi không xử lý chúng.
+Uniqueness does not guarantee instantaneous revocation. Deactivating an account or changing links must evaluate impacts on sessions, tokens, and caches. Stale data in these components may remain valid if revocation mechanisms do not handle them.
 
-### RBAC và ABAC cần khóa chủ thể nhất quán
+### RBAC and ABAC need consistent subject keys
 
-RBAC gán vai trò cho đúng principal và phạm vi. ABAC sử dụng thuộc tính gắn với đúng principal, tài nguyên và nguồn có thẩm quyền. Cả hai đều có thể quyết định sai nếu tầng định danh đã gộp nhầm người dùng hoặc làm mất tenant.
+RBAC assigns roles to the right principal and scope. ABAC uses attributes attached to the right principal, resource, and authoritative source. Both can make wrong decisions if the identity layer wrongly merged users or lost tenant scope.
 
-SSO và federation cũng cần ánh xạ duy nhất trước khi thiết lập phiên cục bộ. MFA giúp tăng mức bảo đảm xác thực nhưng không sửa được một ánh xạ tài khoản sai.
+SSO and federation also require unique mapping before establishing a local session. MFA increases authentication assurance yet cannot fix an incorrect account mapping.
 
-## 11. Những tình huống cần tự phân tích
+## 11. Scenarios for self-analysis
 
-| Tình huống | Vấn đề cần nhận diện | Hướng xử lý |
+| Scenario | Issue to recognize | Handling direction |
 |---|---|---|
-| Hai IdP cùng trả `sub=u-42` | Mất namespace nếu chỉ lưu subject | Giữ nguồn phát hành đã xác minh cùng subject |
-| Hai tenant cùng có user ID `42` | Khóa cục bộ bị dùng như khóa toàn cục | Truyền và kiểm tra đầy đủ phạm vi tenant |
-| Email đổi làm dữ liệu sở hữu bị mất liên kết | Bí danh bị dùng làm khóa danh tính ổn định | Tham chiếu principal ổn định và quản lý bí danh riêng |
-| Nhân viên mới nhận email của người cũ và có quyền cũ | Tái cấp bí danh bị diễn giải thành tái sử dụng danh tính | Không tự liên kết bằng email; cấp quyền theo nghiệp vụ |
-| Hai lần JIT tạo hai principal | Thiếu ràng buộc hoặc xử lý đồng thời | Dùng constraint và giao dịch, xử lý đúng loại xung đột |
-| Đăng nhập lại làm quyền đã thu hồi xuất hiện lại | Cấp phát bị nhầm với cấp quyền mặc định mỗi lần đăng nhập | Tách chính sách JIT, membership và vòng đời quyền |
-| Hai tài khoản cùng tên bị hợp nhất | Tên hiển thị bị dùng làm bằng chứng cùng chủ thể | Xác minh quan hệ trước khi liên kết hoặc hợp nhất |
-| UUID hợp lệ được dùng để đọc dữ liệu người khác | Nhầm tính duy nhất với quyền truy cập | Kiểm tra principal, tenant, hành động và tài nguyên |
+| Two IdPs both return `sub=u-42` | Lost namespace if storing subject alone | Keep verified issuer together with subject |
+| Two tenants both have user ID `42` | Local key used as global key | Pass and validate full tenant scope |
+| Email change causes owned data to lose link | Alias used as stable identity key | Reference stable principal and manage aliases separately |
+| New hire receives former employee's email and old permissions | Alias reassignment interpreted as identity reuse | Do not auto-link by email; grant permissions per business workflow |
+| Two JIT logins create two principals | Missing constraint or concurrency handling | Use constraints and transactions, handle exact collision type |
+| Signing in again causes revoked permissions to reappear | Provisioning confused with default permission grant on every login | Separate JIT policy, membership, and permission lifecycle |
+| Two accounts with the same name are merged | Display name used as proof of same subject | Verify relationship before linking or merging |
+| Valid UUID is used to read someone else's data | Confusing uniqueness with access permission | Check principal, tenant, action, and resource |
 
-Khi chọn một khóa danh tính, hãy viết rõ phạm vi duy nhất, quy tắc so sánh, tính ổn định và chính sách không tái cấp. Sau đó giữ những điều kiện đó nhất quán từ kho danh tính đến API, phiên, cache, hàng đợi và log. Nhờ vậy, hệ thống IAM mới có nền tảng chính xác để xác thực, cấp quyền ít nhất và giải trình ai đã thực hiện từng hành động.
+When choosing an identity key, write down its uniqueness scope, comparison rules, stability, and non-reassignment policy. Then keep those conditions consistent from the identity store through APIs, sessions, caches, queues, and logs. Only then does the IAM system have an accurate foundation to authenticate, enforce least privilege, and account for who performed each action.

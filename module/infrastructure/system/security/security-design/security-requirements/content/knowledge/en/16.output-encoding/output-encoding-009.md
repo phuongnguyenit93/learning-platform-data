@@ -1,112 +1,112 @@
 # Stored XSS
 
-## 1. Từ dữ liệu được lưu đến mã chạy trong trình duyệt
+## 1. From stored data to code executing in the browser
 
-Stored XSS, hay persistent cross-site scripting, xảy ra khi hệ thống lưu dữ liệu do một bên không đáng tin cậy kiểm soát, sau đó đưa dữ liệu đó vào một ngữ cảnh trình duyệt có thể diễn giải thành mã hoặc nội dung chủ động. Thời điểm nhập dữ liệu và thời điểm mã chạy có thể cách nhau nhiều giờ, nằm ở hai chức năng khác nhau và liên quan đến hai nhóm người dùng khác nhau.
+Stored XSS, or persistent cross-site scripting, occurs when a system stores data controlled by an untrusted party and later places that data into a browser context capable of interpreting it as executable code or active content. Data entry time and code execution time can be separated by hours, reside in two different features, and involve two different user groups.
 
-Ví dụ, một học viên gửi bình luận vào khóa học. Bình luận được lưu trong cơ sở dữ liệu rồi xuất hiện trên trang bài học, trang thông báo và màn hình kiểm duyệt. Nếu một trong các màn hình ghép bình luận vào HTML mà không xử lý đúng ngữ cảnh, nội dung của học viên có thể chạy với quyền của trang khi người khác xem. Đặc biệt, người nhập bình luận không cần có quyền truy cập màn hình kiểm duyệt để tác động đến trình duyệt của người kiểm duyệt.
+For example, a learner posts a comment on a course. The comment is stored in the database and then appears on the lesson page, notification page, and moderation screen. If one of those screens concatenates the comment into HTML without context-appropriate handling, the learner's content can run with the page's privileges when someone else views it. Notably, the comment author does not need access to the moderation screen to affect the moderator's browser.
 
-Trong thiết kế yêu cầu bảo mật, mục tiêu không dừng ở câu “ngăn Stored XSS”. Cần xác định rõ dữ liệu nào có thể bị kiểm soát, được lưu ở đâu, đi qua những đường hiển thị nào, và bằng chứng nào chứng minh dữ liệu vẫn là dữ liệu tại từng điểm hiển thị.
+In security requirements design, the goal does not stop at "prevent Stored XSS." It is necessary to specify which data can be controlled, where it is stored, which display paths it traverses, and what evidence proves data remains data at each display point.
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-- Nhận diện đường đi từ nguồn nhập, nơi lưu trữ đến điểm diễn giải trong trình duyệt.
-- Phân biệt output encoding, kiểm tra đầu vào, HTML sanitization và kiểm soát bổ sung.
-- Chuyển rủi ro Stored XSS thành yêu cầu có phạm vi, chủ thể thực hiện và tiêu chí nghiệm thu.
-- Thiết kế cách lưu và hiển thị cho văn bản thuần, nội dung định dạng, API và giao diện quản trị.
-- Xác định bằng chứng kiểm thử, vận hành và phục hồi khi dữ liệu nguy hiểm đã tồn tại.
+- Identify the path from input source through storage to browser interpretation points.
+- Distinguish output encoding, input validation, HTML sanitization, and supplementary controls.
+- Translate Stored XSS risks into requirements with defined scope, owners, and acceptance criteria.
+- Design storage and rendering for plain text, formatted content, APIs, and admin interfaces.
+- Specify test, operational, and recovery evidence when dangerous data already exists.
 
-## 2. Cơ chế và ranh giới tin cậy
+## 2. Mechanism and trust boundaries
 
-### 2.1. Bốn thành phần của một đường Stored XSS
+### 2.1. Four components of a Stored XSS path
 
-Một đường tấn công thường có bốn thành phần:
+An attack path typically has four components:
 
-1. **Nguồn có thể bị kiểm soát:** biểu mẫu bình luận, tên hiển thị, dữ liệu nhập từ tệp, phản hồi của hệ thống tích hợp hoặc metadata của tài liệu.
-2. **Nơi lưu:** bảng dữ liệu, tài liệu tìm kiếm, hàng đợi, cache, bản nháp hoặc hệ thống sự kiện.
-3. **Đường phân phối:** API, trình dựng template, dịch vụ thông báo, bộ xuất báo cáo hoặc tác vụ đồng bộ.
-4. **Điểm diễn giải:** HTML do server dựng, thao tác DOM trên client, thuộc tính URL hoặc ngữ cảnh mã trong trình duyệt.
+1. **Controllable source:** comment form, display name, file import data, integrated system responses, or document metadata.
+2. **Storage location:** database tables, search indexes, queues, caches, drafts, or event systems.
+3. **Distribution path:** APIs, template renderers, notification services, report exporters, or synchronization jobs.
+4. **Interpretation point:** server-built HTML, client-side DOM operations, URL attributes, or browser code contexts.
 
-Không phải chỉ cơ sở dữ liệu quan hệ mới tạo ra Stored XSS. Dữ liệu được giữ trong chỉ mục tìm kiếm rồi hiển thị trên trang kết quả cũng có thể tạo cùng rủi ro. Điều kiện quan trọng là dữ liệu được giữ lại và sau đó vượt qua ranh giới từ dữ liệu sang nội dung có thể thực thi.
+It is not only relational databases that create Stored XSS. Data held in a search index and rendered on a results page can create the same risk. The essential condition is that data persists and later crosses the boundary from data into executable content.
 
 ```mermaid
 flowchart LR
-    A[Người dùng hoặc nguồn tích hợp] --> B[API nhận bình luận]
-    B --> C[(Dữ liệu đã lưu)]
-    C --> D[Trang bài học]
-    C --> E[Màn hình kiểm duyệt]
-    C --> F[Thông báo và báo cáo]
-    D --> G{Điểm render}
+    A[User or integrated source] --> B[Comment ingestion API]
+    B --> C[(Stored data)]
+    C --> D[Lesson page]
+    C --> E[Moderation screen]
+    C --> F[Notifications and reports]
+    D --> G{Render point}
     E --> G
     F --> G
-    G --> H[Văn bản được hiển thị an toàn]
-    G --> I[HTML hoặc mã bị diễn giải ngoài ý muốn]
+    G --> H[Text displayed safely]
+    G --> I[Unintended HTML or code interpreted]
 ```
 
-Sơ đồ là mô hình luồng dữ liệu, không có nghĩa ba màn hình phải dùng chung một hàm render. Mỗi đường ra cần được xác định và kiểm soát riêng.
+The diagram models data flow; it does not mean the three screens must share a single render function. Each output path must be identified and controlled individually.
 
-### 2.2. “Đã lưu” không đồng nghĩa với “đáng tin”
+### 2.2. "Stored" does not equate to "trusted"
 
-Một lỗi thiết kế phổ biến là coi dữ liệu đọc từ cơ sở dữ liệu nội bộ đã được hệ thống xác nhận an toàn. Cơ sở dữ liệu chứng minh dữ liệu được lưu ở đâu, không chứng minh dữ liệu phù hợp với ngữ cảnh HTML, JavaScript hay URL.
+A common design mistake is assuming data read from an internal database has already been verified safe by the system. The database proves where data was stored, not that data is suitable for HTML, JavaScript, or URL contexts.
 
-Những thuộc tính sau cũng không đủ để bỏ qua xử lý đầu ra:
+The following properties are also insufficient to skip output handling:
 
-- Người nhập đã đăng nhập hoặc đã được phân quyền tạo nội dung.
-- Bản ghi được tạo bởi quản trị viên hoặc được người kiểm duyệt chấp thuận.
-- Dữ liệu đi qua API nội bộ hay hệ thống tích hợp có xác thực.
-- Nội dung đã được kiểm tra độ dài và chuẩn hóa Unicode.
-- Câu lệnh SQL đã được tham số hóa.
+- The submitter was logged in or authorized to create content.
+- The record was created by an administrator or approved by a moderator.
+- Data passed through an internal API or authenticated integration system.
+- Content passed length checks and Unicode normalization.
+- SQL statements were parameterized.
 
-Các kiểm soát này giải quyết những vấn đề khác nhau. Tham số hóa SQL bảo vệ ranh giới câu lệnh SQL; nó không bảo vệ ranh giới HTML khi dữ liệu được đọc ra.
+These controls solve different problems. SQL parameterization protects SQL statement boundaries; it does not protect HTML boundaries when data is read back out.
 
-### 2.3. Stored, reflected và DOM-based là các góc nhìn khác nhau
+### 2.3. Stored, reflected, and DOM-based are different perspectives
 
-| Cách nhìn | Điều được mô tả | Ví dụ |
+| Perspective | What it describes | Example |
 | --- | --- | --- |
-| Stored XSS | Dữ liệu được giữ lại trước khi tới nạn nhân | Bình luận lưu trong cơ sở dữ liệu rồi hiển thị cho giảng viên |
-| Reflected XSS | Dữ liệu từ yêu cầu được phản hồi mà không cần lưu bền vững | Tham số tìm kiếm được ghép vào trang kết quả |
-| DOM-based XSS | Cơ chế xử lý phía client đưa dữ liệu vào điểm diễn giải nguy hiểm | Client lấy nội dung từ API rồi gán vào `innerHTML` |
+| Stored XSS | Data persists before reaching the victim | A comment stored in the database and displayed to an instructor |
+| Reflected XSS | Data from a request is echoed without persistent storage | A search parameter concatenated into the results page |
+| DOM-based XSS | Client-side processing passes data into a dangerous interpretation point | Client fetches content from an API and assigns it to `innerHTML` |
 
-Một trường hợp có thể vừa là Stored XSS vừa là DOM-based XSS: dữ liệu được lưu trên server, trả qua API, rồi client đưa vào `innerHTML`. Không nên dùng nhãn phân loại để bỏ qua phần đường đi còn lại.
+A single case can be both Stored XSS and DOM-based XSS: data is stored on the server, returned via API, and then passed by the client into `innerHTML`. Do not use classification labels as an excuse to ignore the rest of the path.
 
-## 3. Tình huống của một nền tảng học tập
+## 3. Scenario in a learning platform
 
-Giả sử nền tảng có chức năng bình luận bài học. Bình luận là văn bản thuần, tối đa 2.000 ký tự. Học viên chỉ được sửa bình luận của mình; giảng viên và kiểm duyệt viên có thể xem mọi bình luận thuộc phạm vi quản lý.
+Suppose the platform has a lesson commenting feature. Comments are plain text, up to 2,000 characters. Learners can edit only their own comments; instructors and moderators can view all comments within their management scope.
 
-Một bản ghi có thể có dạng:
+A record may look like:
 
 ```json
 {
   "id": "comment-1842",
   "lessonId": "lesson-27",
-  "authorDisplayName": "Học viên A",
-  "body": "Ví dụ trong bài giúp mình hiểu rõ hơn.",
+  "authorDisplayName": "Learner A",
+  "body": "The example in this lesson helped me understand much better.",
   "contentType": "PLAIN_TEXT"
 }
 ```
 
-Tên hiển thị và nội dung bình luận đều có nguồn gốc từ người dùng. Chúng cần được xử lý đúng ngay cả khi `id`, `lessonId` và quyền truy cập bản ghi đã được kiểm tra chính xác.
+Both display name and comment body originate from users. They must be handled properly even when `id`, `lessonId`, and record access permissions have been accurately verified.
 
-### 3.1. Đường nguy hiểm phía client
+### 3.1. Dangerous client-side path
 
-Đoạn sau minh họa một cách render không phù hợp với yêu cầu văn bản thuần:
+The snippet below illustrates rendering incompatible with the plain text requirement:
 
 ```javascript
-// Minh họa lỗi: body được diễn giải như HTML.
+// Bug illustration: body is interpreted as HTML.
 const bodyElement = document.createElement("div");
 bodyElement.innerHTML = comment.body;
 document.querySelector("#comments").append(bodyElement);
 ```
 
-Trong môi trường thử nghiệm cô lập, có thể dùng chuỗi đánh dấu không đánh cắp dữ liệu để quan sát sự diễn giải ngoài ý muốn:
+In an isolated test environment, a non-exfiltrating marker string can be used to observe unintended interpretation:
 
 ```html
 <img src="invalid-probe" onerror="window.__storedXssProbe = true">
 ```
 
-Nếu trình duyệt dựng chuỗi này thành phần tử có event handler và handler được phép chạy, biến đánh dấu sẽ thay đổi. Đây chỉ là một tín hiệu kiểm thử của một đường render; không phải bộ kiểm chứng đầy đủ cho mọi dạng XSS. Chính sách CSP có thể chặn handler trong khi việc diễn giải HTML ngoài ý muốn vẫn còn tồn tại.
+If the browser turns this string into an element with an event handler and the handler is allowed to run, the marker variable changes. This is merely a test signal for one render path, not a complete verification suite for all forms of XSS. A CSP policy might block the handler while unintended HTML interpretation still exists.
 
-### 3.2. Đường an toàn cho văn bản thuần
+### 3.2. Safe path for plain text
 
 ```javascript
 const bodyElement = document.createElement("div");
@@ -115,9 +115,9 @@ bodyElement.textContent = comment.body;
 document.querySelector("#comments").append(bodyElement);
 ```
 
-`textContent` đưa dữ liệu vào một text node. Dấu `<`, `>`, dấu nháy và các ký tự còn lại được hiển thị như văn bản tại vị trí đó, thay vì được dùng để tạo phần tử HTML từ nội dung bình luận.
+`textContent` places data into a text node. `<`, `>`, quotes, and remaining characters are displayed as text at that location rather than used to create HTML elements from comment content.
 
-Để giữ xuống dòng, có thể định nghĩa giao diện bằng CSS:
+To preserve line breaks, presentation can be defined in CSS:
 
 ```css
 .comment-body {
@@ -126,132 +126,132 @@ document.querySelector("#comments").append(bodyElement);
 }
 ```
 
-Không cần thay xuống dòng bằng chuỗi `<br>` rồi chuyển toàn bộ sang `innerHTML`. Quyết định trình bày có thể được thực hiện mà vẫn giữ dữ liệu trong text node.
+There is no need to replace newlines with `<br>` strings and switch everything to `innerHTML`. Presentation decisions can be achieved while keeping data in a text node.
 
-### 3.3. Màn hình quản trị là một đường ra độc lập
+### 3.3. Admin screens are an independent output path
 
-Nếu trang bài học dùng `textContent` nhưng màn hình kiểm duyệt ghép cùng trường vào HTML thô, rủi ro vẫn tồn tại. Màn hình quản trị thường có quyền cao hơn và có khả năng truy cập dữ liệu rộng hơn, nên hậu quả có thể lớn hơn.
+If the lesson page uses `textContent` yet the moderation screen concatenates the same field into raw HTML, the risk still exists. Admin screens typically hold higher privileges and broader data access, so consequences can be greater.
 
-Stored XSS không bắt buộc phải đọc được cookie. Kể cả cookie phiên có `HttpOnly`, mã chạy trong origin của ứng dụng vẫn có thể thực hiện các thao tác mà giao diện và phiên hiện tại cho phép, tùy kiến trúc và các kiểm soát liên quan. Vì vậy, “cookie không đọc được” không phải tiêu chí chứng minh đã xử lý Stored XSS.
+Stored XSS does not require reading cookies. Even with `HttpOnly` session cookies, code executing in the application's origin can perform actions permitted by the UI and current session, depending on architecture and related controls. Thus, "cookies cannot be read" is not a criterion proving Stored XSS has been addressed.
 
-## 4. Chuyển mối đe dọa thành yêu cầu có thể kiểm chứng
+## 4. Translating threats into verifiable requirements
 
-### 4.1. Phát biểu yêu cầu cần nêu cả điều kiện và kết quả
+### 4.1. Requirement statements must state both conditions and outcomes
 
-Yêu cầu yếu:
+Weak requirement:
 
-> Hệ thống phải lọc XSS trong bình luận.
+> The system must filter XSS in comments.
 
-Câu này không cho biết bình luận có được phép chứa HTML hay không, “lọc” diễn ra ở đâu, bao phủ màn hình nào và thế nào là đạt.
+This fails to indicate whether comments may contain HTML, where "filtering" occurs, which screens are covered, and what constitutes passing.
 
-Yêu cầu rõ hơn:
+Clearer requirement:
 
-> Trường nội dung bình luận được định nghĩa là văn bản thuần. Mọi giao diện web hiển thị trường này phải đưa dữ liệu vào text node hoặc sử dụng cơ chế escape HTML của template trong ngữ cảnh văn bản. Dữ liệu không được chuyển thành HTML thô hoặc mã thực thi. Quy định áp dụng cho trang bài học, trang cá nhân, màn hình kiểm duyệt, thông báo web và báo cáo HTML.
+> The comment body field is defined as plain text. Every web interface displaying this field must insert data into a text node or use the template's HTML escaping mechanism in a text context. Data must never be converted into raw HTML or executable code. This rule applies to lesson pages, profile pages, moderation screens, web notifications, and HTML reports.
 
-Yêu cầu này liên kết được với mô hình dữ liệu, danh sách nơi sử dụng và bằng chứng kiểm thử.
+This requirement connects to the data model, usage inventory, and test evidence.
 
-### 4.2. Bộ yêu cầu minh họa
+### 4.2. Illustrative requirement set
 
-Các mã dưới đây là ví dụ để đặc tả một tính năng; không phải mã tiêu chuẩn áp dụng tự động cho mọi hệ thống.
+The codes below are examples for specifying a feature, not standard codes automatically applied to every system.
 
-| Mã | Yêu cầu bảo mật | Bằng chứng nghiệm thu dự kiến |
+| ID | Security requirement | Expected acceptance evidence |
 | --- | --- | --- |
-| SXSS-01 | Mỗi trường nội dung do người dùng hoặc tích hợp cung cấp phải được phân loại là văn bản thuần, HTML được phép có giới hạn, URL hoặc kiểu dữ liệu xác định khác | Hợp đồng dữ liệu chỉ rõ loại và nguồn của trường |
-| SXSS-02 | Mọi nơi hiển thị văn bản thuần phải dùng text node hoặc escape phù hợp với ngữ cảnh, kể cả màn hình quản trị | Danh mục đường render và kết quả kiểm thử trên từng đường |
-| SXSS-03 | Không đưa dữ liệu bình luận vào tên thẻ, tên thuộc tính, event handler, mã JavaScript, mã CSS hoặc template có thể thực thi | Rà soát thiết kế và điểm sử dụng chứng minh các vị trí này không nhận dữ liệu bình luận |
-| SXSS-04 | Liên kết do người dùng nhập chỉ được chấp nhận theo chính sách scheme, đích đến và mục đích; khi dựng HTML phải xử lý thuộc tính đúng ngữ cảnh | Các trường hợp scheme hợp lệ và không hợp lệ được kiểm tra |
-| SXSS-05 | Nội dung HTML được phép phải đi qua sanitizer theo allowlist đã phê duyệt trước khi được render dưới dạng HTML | Chính sách sanitizer, cấu hình phiên bản và ca kiểm thử chính sách |
-| SXSS-06 | Bản ghi cũ, dữ liệu nhập hàng loạt và dữ liệu đồng bộ phải chịu cùng chính sách render như dữ liệu tạo mới | Kiểm thử qua các nguồn này và qua các giao diện tiêu thụ tương ứng |
-| SXSS-07 | Cache và kết quả biến đổi không được làm mất bảo đảm của cơ chế encoding hoặc sanitization | Thiết kế key, phiên bản chính sách và cơ chế vô hiệu hóa cache |
-| SXSS-08 | Khi phát hiện nội dung Stored XSS, đội vận hành phải có khả năng cô lập bản ghi, vô hiệu hóa bản sao hiển thị và xác định phạm vi phơi nhiễm | Quy trình ứng phó và diễn tập trên dữ liệu thử nghiệm |
+| SXSS-01 | Every user- or integration-supplied content field must be classified as plain text, bounded allowed HTML, URL, or another defined data type | Data contract clearly stating field type and source |
+| SXSS-02 | Every place displaying plain text must use text nodes or context-appropriate escaping, including admin screens | Inventory of render paths and test results per path |
+| SXSS-03 | Comment data must not enter tag names, attribute names, event handlers, JavaScript code, CSS code, or executable templates | Design and usage-site review proving these positions accept no comment data |
+| SXSS-04 | User-entered links are accepted only under scheme, destination, and purpose policy; when building HTML, attributes must be handled per context | Valid and invalid scheme cases tested |
+| SXSS-05 | Permitted HTML content must pass through an approved allowlist sanitizer before rendering as HTML | Sanitizer policy, version configuration, and policy test cases |
+| SXSS-06 | Legacy records, bulk imports, and synced data must undergo the same render policy as newly created data | Tests across these sources and corresponding consuming UIs |
+| SXSS-07 | Caches and transformation outputs must not invalidate guarantees of encoding or sanitization mechanisms | Key design, policy versioning, and cache invalidation mechanisms |
+| SXSS-08 | When Stored XSS content is detected, operations teams must be able to quarantine records, invalidate rendered copies, and determine exposure scope | Incident response procedure and drill on test data |
 
-“Mọi nơi hiển thị” cần được chuyển thành một tập hữu hạn có người chịu trách nhiệm, không để thành lời cam kết chung. Khi bổ sung màn hình mới, danh mục đó phải được cập nhật trong cùng thay đổi thiết kế.
+"Every display location" must be turned into a finite list with accountable owners, not left as a generic promise. When adding new screens, that inventory must be updated in the same design change.
 
-### 4.3. Liên kết yêu cầu với rủi ro và chủ sở hữu
+### 4.3. Linking requirements to risks and owners
 
-Ví dụ một chuỗi truy vết:
+Example traceability chain:
 
 ```text
-Tài sản: quyền thao tác của kiểm duyệt viên
+Asset: moderator's action privileges
     ↓
-Mối đe dọa: bình luận được lưu rồi chạy mã trên màn hình kiểm duyệt
+Threat: stored comment executes code on the moderation screen
     ↓
-Yêu cầu: SXSS-02 + SXSS-03
+Requirement: SXSS-02 + SXSS-03
     ↓
-Quyết định thiết kế: trường body là PLAIN_TEXT; render bằng text node
+Design decision: body field is PLAIN_TEXT; render via text node
     ↓
-Bằng chứng: kiểm thử lưu → mở trang kiểm duyệt → quan sát text/DOM
+Evidence: test store → open moderation screen → observe text/DOM
     ↓
-Chủ sở hữu: nhóm giao diện quản trị; phối hợp nhóm API về hợp đồng dữ liệu
+Owner: admin UI team; coordinate with API team on data contract
 ```
 
-Kiểm soát đầu ra thuộc về nơi biết ngữ cảnh render. Nhóm API vẫn phải công bố loại dữ liệu và giữ hợp đồng nhất quán, nhưng không thể bảo đảm mọi client an toàn chỉ bằng cách “escape một lần” trong JSON.
+Output controls belong where the render context is known. The API team must still publish data types and maintain consistent contracts, but cannot guarantee safety for all clients merely by "escaping once" in JSON.
 
-## 5. Lưu dữ liệu và xử lý ở đầu ra
+## 5. Storing data and handling at output
 
-### 5.1. Lưu giá trị theo mô hình dữ liệu, không lưu một bản escape dùng cho mọi nơi
+### 5.1. Store values per data model, not a single escaped copy for everywhere
 
-Đối với văn bản thuần, nên giữ giá trị nghiệp vụ sau các kiểm tra cần thiết, chẳng hạn kiểu, độ dài và quy tắc ký tự của chức năng. Mỗi đường ra áp dụng xử lý phù hợp tại điểm sử dụng.
+For plain text, retain business values after necessary checks such as type, length, and feature character rules. Each output path applies appropriate handling at the point of use.
 
-Ví dụ, chuỗi `A < B & C` có thể cần:
+For example, the string `A < B & C` may need to be:
 
-- Hiển thị như đúng chuỗi đó trong một text node.
-- Được escape khi server đưa vào HTML text.
-- Được bộ tuần tự hóa JSON biểu diễn trong phản hồi API.
-- Được xử lý theo quy tắc của định dạng khác khi xuất ra một sản phẩm khác.
+- Displayed as that exact string in a text node.
+- Escaped when the server inserts it into HTML text.
+- Represented by a JSON serializer in an API response.
+- Handled per another format's rules when exported to a different product.
 
-Nếu lưu sẵn `A &lt; B &amp; C` rồi một template tiếp tục escape, người dùng có thể thấy `&lt;` và `&amp;` thay vì ký tự gốc. Tệ hơn, nhóm khác có thể thêm bước “giải mã cho dễ đọc” trước khi gọi `innerHTML`, tạo đường diễn giải nguy hiểm mới.
+If `A &lt; B &amp; C` is pre-stored and a template continues escaping, users may see `&lt;` and `&amp;` instead of the original characters. Worse, another team might add a "decode for readability" step before calling `innerHTML`, creating a new dangerous interpretation path.
 
-Output encoding không phải thao tác khử độc vĩnh viễn. Kết quả đã encode chỉ có ý nghĩa trong ngữ cảnh mà encoder được thiết kế để phục vụ.
+Output encoding is not a permanent decontamination step. Encoded output is meaningful only within the context the encoder was designed to serve.
 
-### 5.2. Phân biệt các loại kiểm soát
+### 5.2. Distinguish control types
 
-| Kiểm soát | Mục đích chính | Giới hạn đối với Stored XSS |
+| Control | Primary purpose | Limits regarding Stored XSS |
 | --- | --- | --- |
-| Kiểm tra đầu vào | Xác nhận dữ liệu phù hợp hợp đồng nghiệp vụ | Không thay thế xử lý đầu ra của một trường văn bản tự do |
-| Output encoding | Biểu diễn dữ liệu để parser không coi nó là cấu trúc hay mã trong ngữ cảnh cụ thể | Phải chọn đúng ngữ cảnh; không biến vị trí nguy hiểm thành vị trí an toàn phổ quát |
-| HTML sanitization | Loại bỏ hoặc biến đổi HTML ngoài chính sách khi tính năng cho phép HTML | Cần chính sách, thư viện phù hợp và duy trì; kết quả có thể mất an toàn nếu bị biến đổi sai sau đó |
-| Phân quyền | Giới hạn ai được tạo, sửa, đọc dữ liệu và thao tác gì | Người có quyền nhập nội dung vẫn có thể gửi dữ liệu nguy hiểm |
-| CSP | Giới hạn những cách trình duyệt được phép nạp hoặc thực thi nội dung theo chính sách | Là lớp bổ sung, không sửa lỗi render và không thay thế encoding/sanitization |
-| Cookie `HttpOnly` | Hạn chế JavaScript đọc trực tiếp cookie | Không ngăn toàn bộ thao tác mà mã trong trang có thể thực hiện với phiên hiện tại |
+| Input validation | Confirm data conforms to business contract | Does not replace output handling for freeform text fields |
+| Output encoding | Represent data so parsers do not treat it as syntax or code in a concrete context | Must match exact context; does not turn dangerous positions into universally safe positions |
+| HTML sanitization | Remove or transform out-of-policy HTML when the feature allows HTML | Needs policy, suitable library, and maintenance; output can become unsafe if improperly transformed afterward |
+| Authorization | Restrict who may create, edit, read data, and perform actions | Users authorized to enter content can still submit dangerous data |
+| CSP | Restrict ways the browser may load or execute content per policy | Supplementary layer; does not fix rendering bugs or replace encoding/sanitization |
+| `HttpOnly` cookie | Restrict JavaScript from directly reading cookies | Does not block all actions in-page code can perform with the current session |
 
-Với một số trường có cấu trúc rất hẹp, allowlist đầu vào có thể loại bỏ nhiều khả năng biểu diễn nguy hiểm. Tuy nhiên, yêu cầu render đúng ngữ cảnh vẫn cần tồn tại để tránh phụ thuộc vào giả định mong manh về mọi nguồn dữ liệu hiện tại và tương lai.
+For certain narrowly structured fields, input allowlists can eliminate many dangerous representations. Even so, context-appropriate rendering requirements must remain to avoid relying on fragile assumptions about all current and future data sources.
 
-## 6. Chọn kiểm soát theo ngữ cảnh đầu ra
+## 6. Choosing controls by output context
 
-### 6.1. Không có một hàm escape dùng đúng cho mọi vị trí
+### 6.1. No single escape function works for every position
 
-| Vị trí sử dụng | Hướng thiết kế phù hợp | Điều cần tránh |
+| Usage position | Appropriate design direction | What to avoid |
 | --- | --- | --- |
-| Văn bản bên trong phần tử HTML | Escape HTML text ở server hoặc tạo text node ở client | Ghép trực tiếp dữ liệu vào HTML thô |
-| Giá trị thuộc tính HTML thông thường | Tên thuộc tính cố định, đặt giá trị trong dấu nháy và encode cho thuộc tính khi dựng chuỗi HTML | Cho dữ liệu điều khiển tên thuộc tính hoặc bỏ dấu nháy |
-| Địa chỉ liên kết | Kiểm tra chính sách URL và xử lý thuộc tính khi dựng HTML | Cho rằng escape dấu nháy đã làm mọi scheme URL trở nên an toàn |
-| Nội dung JavaScript | Thiết kế để dữ liệu đi qua kênh dữ liệu và API an toàn thay vì ghép mã | Đưa dữ liệu vào event handler, `eval` hoặc chuỗi mã |
-| Nội dung CSS | Hạn chế bằng các giá trị có cấu trúc hoặc lựa chọn cố định | Cho trường bình luận tự do điều khiển chuỗi CSS |
-| HTML định dạng được cho phép | Sanitizer theo allowlist và điểm render được kiểm soát | Dùng encoder văn bản rồi giải mã lại để “khôi phục HTML” |
+| Text inside HTML elements | HTML text escape on server or create text node on client | Concatenating data directly into raw HTML |
+| Ordinary HTML attribute values | Fixed attribute name, enclose value in quotes, and attribute-encode when building HTML strings | Letting data control attribute names or omitting quotes |
+| Link addresses | Enforce URL policy and handle attribute when building HTML | Assuming quote escaping makes every URL scheme safe |
+| JavaScript content | Design so data passes via data channels and safe APIs instead of code concatenation | Putting data into event handlers, `eval`, or code strings |
+| CSS content | Restrict via structured values or fixed choices | Letting freeform comment fields control CSS strings |
+| Permitted formatted HTML | Allowlist sanitizer and controlled render points | Using a text encoder and decoding back to "restore HTML" |
 
-Các thuộc tính như `onclick` chứa mã; chúng không thuộc nhóm thuộc tính văn bản thông thường. Tương tự, giá trị trong `href` và `src` có ngữ nghĩa URL. Việc dùng một API DOM thay vì nối chuỗi giảm một số rủi ro cú pháp nhưng không tự bảo đảm ý nghĩa an toàn cho mọi loại thuộc tính.
+Attributes like `onclick` contain code; they do not belong to ordinary text attributes. Likewise, values in `href` and `src` have URL semantics. Using a DOM API instead of string concatenation reduces some syntax risks but does not guarantee semantic safety for every attribute type.
 
-### 6.2. Server-side template
+### 6.2. Server-side templates
 
-Với một template engine có cơ chế escape mặc định trong ngữ cảnh HTML text, trường bình luận thuần văn bản nên dùng chế độ đó. Chế độ xuất HTML thô chỉ dành cho một hợp đồng dữ liệu khác, có sanitizer và điểm sử dụng được kiểm soát.
+With a template engine providing default escaping in HTML text contexts, plain text comment fields should use that mode. Raw HTML output modes belong exclusively to a separate data contract with a sanitizer and controlled usage points.
 
-Mã giả dưới đây thể hiện sự khác nhau về hợp đồng, không phải API của một thư viện cụ thể:
+The pseudocode below shows contract differences, not a specific library's API:
 
 ```text
-renderText(comment.body)           // body là văn bản thuần
-renderSanitizedHtml(approvedHtml)  // HTML đã qua chính sách xác định
+renderText(comment.body)           // body is plain text
+renderSanitizedHtml(approvedHtml)  // HTML passed through a defined policy
 ```
 
-Không nên thiết kế một helper chung tên `renderSafe(value)` nhưng bên trong tự đoán kiểu từ việc chuỗi có chứa `<` hay không. Kiểu nội dung phải đến từ hợp đồng chức năng, không từ suy đoán cú pháp của giá trị hiện tại.
+Do not design a generic helper named `renderSafe(value)` that internally guesses type by checking whether the string contains `<`. Content type must come from the functional contract, not from syntactic guesses on the current value.
 
-Nếu dùng template escape ở server, cần xác định chính xác ngữ cảnh mà template bảo vệ. Khả năng escape HTML text không có nghĩa cùng biểu thức đó an toàn khi đặt vào một khối JavaScript, CSS hoặc một URL có ý nghĩa đặc biệt.
+When using server-side template escaping, verify the exact contexts the template protects. Capability to escape HTML text does not mean the same expression is safe inside a JavaScript block, CSS, or a URL with special meaning.
 
-### 6.3. API JSON và client
+### 6.3. JSON APIs and clients
 
-Một API có thể trả bình luận bằng JSON với `Content-Type` phù hợp và dùng bộ tuần tự hóa chuẩn. Điều này bảo đảm cấu trúc JSON được tạo đúng, nhưng giá trị trong JSON vẫn là dữ liệu không đáng tin cậy đối với các bước sử dụng tiếp theo.
+An API can return comments via JSON with an appropriate `Content-Type` using a standard serializer. This guarantees JSON structure is built properly, yet values inside JSON remain untrusted data for subsequent usage steps.
 
-Ví dụ:
+Example:
 
 ```javascript
 const response = await fetch("/api/comments/comment-1842", {
@@ -259,22 +259,22 @@ const response = await fetch("/api/comments/comment-1842", {
 });
 
 if (!response.ok) {
-  throw new Error("Không lấy được bình luận");
+  throw new Error("Could not fetch comment");
 }
 
 const comment = await response.json();
 document.querySelector("#comment-body").textContent = comment.body;
 ```
 
-Đoạn này minh họa việc phân tích JSON rồi hiển thị một trường như văn bản. Nó không bao gồm đầy đủ xử lý lỗi, xác thực, phân quyền hay vòng đời giao diện của một ứng dụng hoàn chỉnh.
+This snippet illustrates parsing JSON and displaying a field as text. It does not include full error handling, authentication, authorization, or UI lifecycle of a complete application.
 
-Một yêu cầu kiến trúc hữu ích là: API công bố `body` là văn bản thuần; mọi client web phải giữ ngữ nghĩa đó. Không gọi `innerHTML` chỉ vì dữ liệu “đã đi qua backend”.
+A useful architectural requirement is: the API declares `body` as plain text; all web clients must preserve that semantics. Never call `innerHTML` merely because data "came through the backend."
 
-### 6.4. Liên kết do người dùng cung cấp
+### 6.4. User-supplied links
 
-Giả sử bình luận có thêm liên kết tài liệu. Trường liên kết cần chính sách riêng, chẳng hạn chỉ chấp nhận URL tuyệt đối với scheme `https:` và chỉ dùng cho điều hướng do người dùng chủ động thực hiện. Nếu chức năng chỉ cho liên kết đến một số miền, cần thêm quy tắc kiểm tra host đã được phân tích; không dùng kiểm tra tiền tố chuỗi để thay việc phân tích URL.
+Suppose comments also include a document reference link. The link field needs its own policy, such as accepting only absolute URLs with the `https:` scheme used solely for user-initiated navigation. If the feature allows links only to specific domains, add rules checking the parsed host; do not substitute string prefix checks for URL parsing.
 
-Mã minh họa phía client:
+Client-side illustration code:
 
 ```javascript
 function parseReferenceUrl(rawValue) {
@@ -301,78 +301,78 @@ const parsed = parseReferenceUrl(comment.referenceUrl);
 if (parsed !== null) {
   const link = document.createElement("a");
   link.href = parsed.href;
-  link.textContent = "Tài liệu tham khảo";
+  link.textContent = "Reference document";
   document.querySelector("#reference").append(link);
 }
 ```
 
-Ví dụ chỉ thể hiện chính sách scheme và thông tin xác thực trong URL. Nó không chứng minh website đích đáng tin cậy hay đáp ứng chính sách chống lừa đảo. Phía server cũng phải thực thi hợp đồng dữ liệu cần thiết; kiểm tra phía client chỉ bảo vệ đường sử dụng đang được minh họa.
+The example shows only scheme and credential-in-URL policy. It does not prove the destination website is trustworthy or satisfies anti-phishing policy. The server must also enforce required data contracts; client-side checks protect only the illustrated usage path.
 
-Nếu dựng liên kết bằng chuỗi HTML ở server, ngoài chính sách URL còn cần encode cho giá trị thuộc tính được đặt trong dấu nháy. URL encoding một thành phần query cũng không thay thế HTML attribute encoding của toàn bộ giá trị khi đưa vào HTML.
+If constructing links via server-side HTML strings, beyond URL policy you must encode for a quoted attribute value. URL-encoding a query component also does not replace HTML attribute encoding of the full value when placed into HTML.
 
-### 6.5. Tránh ngữ cảnh lồng nhau
+### 6.5. Avoid nested contexts
 
-Ví dụ một template ghép bình luận vào chuỗi JavaScript, rồi JavaScript ghép chuỗi đó vào HTML, tạo ít nhất hai lớp parser. Chọn một encoder duy nhất không giải quyết được toàn bộ đường đi này.
+For instance, a template concatenates a comment into a JavaScript string, and JavaScript then concatenates that string into HTML, creating at least two parser layers. Picking a single encoder does not resolve this entire path.
 
-Thiết kế dễ kiểm chứng hơn là:
+A more verifiable design is:
 
-1. Server trả dữ liệu qua API JSON riêng.
-2. Client phân tích JSON bằng cơ chế của nền tảng.
-3. Client đưa trường văn bản vào `textContent`.
-4. Mọi điểm tạo HTML có chủ đích nằm trong một API render riêng, có chính sách được xác định.
+1. Server returns data via a separate JSON API.
+2. Client parses JSON using platform mechanisms.
+3. Client places text fields into `textContent`.
+4. All intentional HTML generation points reside in a separate render API with a defined policy.
 
-Việc nhúng JSON vào một phần tử trong tài liệu HTML cũng cần chú ý ranh giới parser HTML; “JSON hợp lệ” không tự chứng minh cách nhúng đó an toàn. Khi không cần nhúng, kênh JSON riêng giúp giảm sự phức tạp của yêu cầu và kiểm thử.
+Embedding JSON inside an HTML document element also requires attention to HTML parser boundaries; "valid JSON" does not automatically prove that embedding safe. When embedding is unnecessary, a separate JSON channel reduces requirement and testing complexity.
 
-## 7. Khi chức năng thật sự cần nội dung định dạng
+## 7. When a feature genuinely needs formatted content
 
-### 7.1. Định nghĩa tập khả năng trước khi chọn sanitizer
+### 7.1. Define the capability set before choosing a sanitizer
 
-Một bài thảo luận có thể cần chữ đậm, danh sách và liên kết. Yêu cầu nên liệt kê chính xác khả năng đó, thay vì cho phép “HTML an toàn” mà không định nghĩa.
+A discussion post may need bold text, lists, and links. The requirement should list those exact capabilities instead of allowing undefined "safe HTML."
 
-Ví dụ chính sách chức năng:
+Example functional policy:
 
-- Cho phép đoạn văn, xuống dòng, chữ đậm, chữ nghiêng và danh sách.
-- Cho phép liên kết theo chính sách URL của hệ thống.
-- Không cho phép script, thuộc tính sự kiện, style tùy ý, form hoặc frame.
-- Không nhận SVG, MathML và các namespace khác trong tính năng đơn giản này.
-- Không cho người nhập điều khiển các thuộc tính ảnh hưởng đến định danh DOM nếu chức năng không cần chúng.
+- Allow paragraphs, line breaks, bold, italic, and lists.
+- Allow links conforming to the system's URL policy.
+- Disallow scripts, event attributes, arbitrary styles, forms, or frames.
+- Disallow SVG, MathML, and other namespaces in this simple feature.
+- Prevent submitters from controlling attributes affecting DOM identifiers if the feature does not need them.
 
-Đây là lựa chọn cho một tính năng cụ thể. Một sản phẩm có nhu cầu rộng hơn phải đánh giá và đặc tả riêng; không mở rộng allowlist chỉ vì một editor phát sinh thêm markup.
+This is a choice for a specific feature. A product with broader needs must evaluate and specify separately; never expand the allowlist just because an editor emits extra markup.
 
-### 7.2. Chuỗi xử lý nội dung
+### 7.2. Content processing pipeline
 
 ```text
-Nội dung người dùng hoặc bản nhập
-    → kiểm tra hợp đồng và giới hạn tài nguyên
-    → phân tích định dạng đầu vào nếu có
-    → chuyển sang HTML nếu tính năng dùng Markdown
-    → sanitizer theo chính sách HTML đích
-    → lưu hoặc tạo bản render đã gắn phiên bản chính sách
-    → điểm render HTML đã được kiểm soát
+User content or imported record
+    → validate contract and resource limits
+    → parse input format if any
+    → convert to HTML if feature uses Markdown
+    → sanitizer per target HTML policy
+    → store or generate policy-versioned rendered copy
+    → controlled HTML render point
 ```
 
-Nếu dùng Markdown, cần quyết định có cho HTML nhúng hay không. Tắt HTML nhúng không có nghĩa bỏ qua chính sách liên kết và mọi bước chuyển đổi khác. Đầu ra HTML sau các phép biến đổi vẫn phải đáp ứng hợp đồng an toàn của tính năng.
+If using Markdown, decide whether inline HTML is permitted. Disabling inline HTML does not mean skipping link policies or other conversion steps. HTML output after transformations must still meet the feature's safety contract.
 
-Một thư viện sanitizer chuyên dụng cần được dùng đúng theo thiết kế và chính sách đã chọn. Regex thay thế một vài thẻ hoặc xóa chuỗi `script` không phải cơ chế phân tích và giới hạn HTML đáng tin cậy.
+A dedicated sanitizer library must be used strictly per its design and chosen policy. Regexes replacing a few tags or stripping `script` strings are not reliable HTML parsing and restriction mechanisms.
 
-### 7.3. Giá trị đã sanitize không phải giá trị an toàn ở mọi nơi
+### 7.3. Sanitized values are not safe everywhere
 
-Kết quả sanitize để dùng làm HTML fragment không được tự động đem chèn vào JavaScript, CSS, URL hay giá trị thuộc tính HTML. Nếu di chuyển sang ngữ cảnh khác, cần một hợp đồng khác.
+Output sanitized for use as an HTML fragment must not automatically be inserted into JavaScript, CSS, URLs, or HTML attribute values. Moving to a different context requires a different contract.
 
-Ngoài ra, những thao tác sau sanitizer có thể phá vỡ bảo đảm ban đầu:
+Additionally, operations after the sanitizer can break initial guarantees:
 
-- Ghép thêm HTML từ một trường chưa được xử lý.
-- Chạy thao tác thay thế chuỗi để khôi phục thẻ hoặc thuộc tính đã loại bỏ.
-- Đưa fragment qua một thư viện biến đổi DOM có hành vi chưa nằm trong mô hình.
-- Giải mã thực thể rồi phân tích lại như HTML.
+- Concatenating additional HTML from an unprocessed field.
+- Running string replacements that restore stripped tags or attributes.
+- Passing the fragment through a DOM-manipulation library with behavior outside the model.
+- Decoding entities and re-parsing as HTML.
 
-Yêu cầu nên chỉ rõ điểm mà sanitizer được áp dụng so với các phép biến đổi và điểm render cuối cùng. Không chỉ kiểm tra rằng trong mã nguồn “có gọi sanitizer”.
+Requirements should specify where the sanitizer runs relative to transformations and the final render point. Do not merely check that source code "calls a sanitizer."
 
-### 7.4. Phiên bản chính sách và dữ liệu cũ
+### 7.4. Policy versioning and legacy data
 
-Nếu lưu bản HTML đã sanitize, cần biết bản đó được tạo theo chính sách nào. Khi thay đổi chính sách hoặc khắc phục lỗi của cơ chế xử lý, phải có cách tạo lại hoặc vô hiệu hóa bản cũ.
+If storing sanitized HTML copies, track which policy produced each copy. When changing policies or fixing bugs in the processing mechanism, there must be a way to regenerate or invalidate old copies.
 
-Một mô hình khái niệm có thể gồm:
+A conceptual model might include:
 
 ```text
 sourceContent
@@ -382,165 +382,165 @@ renderPolicyVersion
 renderedAt
 ```
 
-Đây là gợi ý mô hình hóa, không bắt buộc lưu đủ năm trường trong mọi ứng dụng. Nếu lưu nguồn gốc chưa sanitize để hỗ trợ chỉnh sửa hoặc tạo lại, nguồn đó phải bị giới hạn truy cập và tuyệt đối không được coi là một đường render dự phòng.
+This is a modeling suggestion, not a mandate to store all five fields in every application. If storing unsanitized original source to support editing or regeneration, restrict access to that source and never treat it as a fallback render path.
 
-Khi sanitizer lỗi, hệ thống cần hành vi suy giảm rõ ràng: từ chối cập nhật, không hiển thị rich text hoặc hiển thị như văn bản thuần theo quyết định sản phẩm. Không tự động chuyển sang xuất HTML thô để giữ chức năng hoạt động.
+When the sanitizer fails, the system needs clear degraded behavior: reject the update, hide rich text, or display as plain text per product decision. Never fall back to raw HTML output to keep the feature running.
 
-## 8. Những đường lan truyền thường bị bỏ sót
+## 8. Propagation paths commonly overlooked
 
-### 8.1. Search, preview và trích đoạn
+### 8.1. Search, previews, and excerpts
 
-Kết quả tìm kiếm thường tô đậm từ khóa bằng markup. Nếu backend trả một chuỗi ghép nội dung gốc với thẻ đánh dấu rồi client đưa thẳng vào HTML, phần nội dung gốc có thể đi qua đường nguy hiểm.
+Search results often highlight keywords using markup. If the backend returns a string concatenating original content with highlight tags and the client drops it directly into HTML, the original content can traverse a dangerous path.
 
-Một thiết kế dễ kiểm soát là trả nội dung cùng vị trí cần đánh dấu, sau đó client tạo text node và phần tử đánh dấu bằng DOM. Nếu dịch vụ tìm kiếm trả HTML fragment, phải có hợp đồng rõ ràng về nguồn, các thẻ được cho phép và cơ chế xử lý trước khi render.
+A more controllable design returns content alongside match positions, and the client builds text nodes and highlight elements via DOM APIs. If the search service returns HTML fragments, there must be an explicit contract on sources, allowed tags, and processing before rendering.
 
-Tương tự, tooltip, hộp xem trước, toast và thông báo không nên mặc nhiên có ngoại lệ vì chỉ hiển thị ít ký tự. Cắt ngắn chuỗi không phải cơ chế chống XSS; việc cắt còn có thể làm thay đổi cách parser hiểu cấu trúc khi dữ liệu bị ghép sai.
+Similarly, tooltips, preview boxes, toasts, and notifications must not be implicitly exempted because they show few characters. Truncating strings is not an XSS control; truncation can also alter how parsers read structure when data is improperly concatenated.
 
-### 8.2. Báo cáo và bản xuất
+### 8.2. Reports and exports
 
-Một bình luận có thể xuất hiện trong báo cáo HTML dành cho giảng viên. Nếu báo cáo dùng template khác, đường đó vẫn phải xử lý văn bản thuần đúng ngữ cảnh.
+A comment may appear in an HTML report for instructors. If reports use a different template, that path must still handle plain text in the right context.
 
-Nếu hệ thống dùng HTML trung gian để tạo một định dạng xuất khác, cần đánh giá công cụ render và quyền tài nguyên của nó. Các rủi ro phía công cụ xuất có thể khác với XSS trong trình duyệt; không dùng kết quả kiểm thử giao diện web để kết luận toàn bộ chuỗi xuất đã an toàn.
+If the system uses intermediate HTML to generate another export format, evaluate the rendering engine and its resource privileges. Risks in export engines can differ from browser XSS; do not use web UI test results to conclude the entire export pipeline is safe.
 
-### 8.3. Nhật ký và trang xem nhật ký
+### 8.3. Logs and log viewers
 
-Log có thể chứa tên người dùng, tiêu đề hoặc một phần bình luận. Trang web xem log cũng là một consumer của dữ liệu đó. Cần escape theo ngữ cảnh hiển thị, đồng thời giới hạn dữ liệu nhạy cảm và kích thước bản ghi.
+Logs can contain usernames, titles, or comment excerpts. Web log viewers are also consumers of that data. Escape per display context while limiting sensitive data and record sizes.
 
-Một dashboard bảo mật không được tin cậy chuỗi chỉ vì chuỗi được dịch vụ logging ghi lại. Dữ liệu nguy hiểm có thể được giữ trong log rồi trở thành Stored XSS đối với người trực vận hành.
+A security dashboard must not trust a string just because it was recorded by a logging service. Dangerous data can persist in logs and become Stored XSS against operations personnel.
 
-### 8.4. Cache và dữ liệu lịch sử
+### 8.4. Caches and historical data
 
-Sửa một component chưa chắc loại bỏ ngay bản HTML đã tạo trước đó trong cache, thông báo đã lưu hoặc snapshot báo cáo. Thiết kế khắc phục cần liệt kê những bản sao có thể tiếp tục phân phối nội dung.
+Fixing a component does not necessarily remove previously generated HTML from caches, stored notifications, or report snapshots. Remediation designs must list copies that could continue distributing content.
 
-Dữ liệu cũ cũng cần đi qua cơ chế render mới. Chỉ áp dụng kiểm tra cho bản ghi tạo từ ngày triển khai có thể để lại cùng lỗ hổng trên những bình luận trước đó.
+Legacy data must also flow through the new render mechanism. Applying checks only to records created from deployment day onward can leave the same vulnerability on earlier comments.
 
-## 9. Tiêu chí nghiệm thu và bằng chứng
+## 9. Acceptance criteria and evidence
 
-Phần này mô tả bằng chứng mà yêu cầu nên đòi hỏi trong vòng đời phát triển. Việc có danh sách này trong đặc tả không thay thế thực thi kiểm thử trên hệ thống.
+This section describes evidence requirements should demand across the development lifecycle. Having this list in a specification does not replace executing tests on the system.
 
-### 9.1. Kiểm tra toàn bộ đường lưu rồi đọc
+### 9.1. Testing the entire store-then-read path
 
-Một ca nghiệm thu cho bình luận văn bản thuần cần bao gồm ít nhất:
+An acceptance case for plain text comments must include at least:
 
-1. Tạo dữ liệu bằng tài khoản được phép nhập bình luận.
-2. Xác nhận dữ liệu đi qua đường lưu thật của tính năng trong môi trường kiểm thử.
-3. Đóng ngữ cảnh nhập và đọc lại bằng phiên khác hoặc tài khoản có vai trò xem phù hợp.
-4. Mở từng nơi hiển thị nằm trong phạm vi yêu cầu.
-5. Xác nhận nội dung được giữ như văn bản, không tạo phần tử hay handler do nội dung điều khiển.
-6. Kiểm tra các đường đọc lại sau sửa, nhập hàng loạt hoặc khôi phục cache nếu tính năng có những đường đó.
+1. Create data using an account authorized to enter comments.
+2. Confirm data passes through the feature's real storage path in a test environment.
+3. Close the input context and read back via another session or an account with an appropriate viewer role.
+4. Open every display location within requirement scope.
+5. Confirm content stays text, spawning no elements or handlers controlled by content.
+6. Test re-read paths after edits, bulk imports, or cache restores if the feature includes those paths.
 
-Chỉ dán chuỗi vào một trang demo không đi qua hệ thống lưu trữ chưa chứng minh yêu cầu Stored XSS của tính năng đã được đáp ứng.
+Merely pasting a string into a demo page bypassing storage does not prove the feature's Stored XSS requirement is met.
 
-### 9.2. Ma trận trường hợp minh họa
+### 9.2. Illustrative case matrix
 
-| Trường hợp | Dữ liệu hoặc thao tác | Kết quả mong đợi |
+| Case | Data or action | Expected outcome |
 | --- | --- | --- |
-| Ký tự cú pháp | Văn bản có `<`, `>`, `&`, dấu nháy đơn và kép | Hiển thị nguyên nghĩa văn bản tại đúng vị trí |
-| HTML trong trường thuần văn bản | Chuỗi có thẻ định dạng | Hiển thị chữ của chuỗi; không tạo thẻ từ trường đó |
-| Probe có handler | Chuỗi đánh dấu trong môi trường cô lập | Không tạo handler từ dữ liệu, không làm thay đổi dấu đánh dấu do thực thi |
-| Đọc bằng vai trò khác | Học viên tạo, kiểm duyệt viên mở | Giữ cùng hợp đồng văn bản thuần trên màn hình quản trị |
-| Dữ liệu qua API | API trả chuỗi có cú pháp HTML | JSON được phân tích như dữ liệu; client render bằng cơ chế phù hợp |
-| Bản ghi cũ | Hiển thị nội dung được tạo trước thay đổi | Đi qua cùng chính sách render hiện hành |
-| Rich text | Nội dung có thẻ được phép và thành phần ngoài allowlist | Giữ định dạng được phép, loại bỏ hoặc từ chối thành phần ngoài chính sách theo đặc tả |
-| URL ngoài chính sách | Scheme không được cho phép | Không tạo liên kết hoạt động trái với chính sách |
-| Nhiều lần tải | Lưu, đọc, sửa và đọc lại chuỗi có thực thể HTML | Không sinh double encoding hoặc chuỗi decode rồi thực thi |
-| Sanitizer không sẵn sàng | Lỗi xử lý rich text trong môi trường kiểm thử | Thực hiện đúng hành vi suy giảm đã đặc tả |
+| Syntax characters | Text with `<`, `>`, `&`, single and double quotes | Displays literal text in exact position |
+| HTML in plain text field | String containing formatting tags | Displays characters of the string; creates no tags from field |
+| Probe with handler | Marker string in isolated environment | Creates no handler from data, causes no execution marker change |
+| Read under different role | Learner creates, moderator opens | Preserves same plain text contract on admin screen |
+| Data via API | API returns string with HTML syntax | JSON parsed as data; client renders using appropriate mechanism |
+| Legacy records | Display content created prior to change | Passes through current render policy |
+| Rich text | Content with allowed tags and out-of-allowlist parts | Preserves permitted formatting, strips or rejects out-of-policy parts per spec |
+| Out-of-policy URL | Disallowed scheme | Does not produce active links violating policy |
+| Repeated loads | Save, read, edit, and re-read strings with HTML entities | Produces no double encoding or decode-then-execute chains |
+| Sanitizer unavailable | Rich text processing failure in test environment | Executes specified degraded behavior |
 
-Đối với rich text, kết quả mong đợi cần kiểm tra cấu trúc đầu ra theo allowlist, không chỉ kiểm tra chuỗi đã mất một từ khóa. Đối với văn bản thuần, cần kiểm tra cả cách hiển thị và DOM để phát hiện trường hợp đã tạo HTML nhưng mã tạm thời bị một kiểm soát khác chặn.
+For rich text, verify output structure against the allowlist, not merely that the string lost a keyword. For plain text, inspect both display and DOM to catch cases where HTML was created even if execution was temporarily blocked by another control.
 
-### 9.3. Những bằng chứng không đủ
+### 9.3. Insufficient evidence
 
-- Một request lưu bình luận trả mã thành công chỉ chứng minh thao tác lưu được xử lý.
-- Không xuất hiện hộp thoại không chứng minh mọi dạng XSS đã bị loại bỏ.
-- CSP chặn một handler không chứng minh điểm render đã dùng đúng ngữ cảnh.
-- Một unit test của encoder không chứng minh mọi màn hình đều gọi encoder.
-- Kiểm thử bằng tài khoản học viên không thay thế kiểm thử đường hiển thị của quản trị viên.
-- Một kết quả quét tự động không thay thế danh mục đầy đủ các nguồn lưu và consumer.
+- A comment-save request returning a success code proves only that the save operation was processed.
+- No alert dialog popping up does not prove all XSS forms are eliminated.
+- CSP blocking a handler does not prove the render point used the right context.
+- A unit test of an encoder does not prove every screen invokes the encoder.
+- Testing with a learner account does not replace testing the administrator display path.
+- An automated scan result does not replace a complete inventory of storage sources and consumers.
 
-Kết quả nghiệm thu nên ghi phiên bản ứng dụng, chính sách render, đường đi dữ liệu, vai trò sử dụng và các giới hạn phạm vi. Nhờ đó, khi thêm một consumer mới có thể biết phần bằng chứng nào cần bổ sung.
+Acceptance results should record application version, render policy, data paths, user roles, and scope limits. That way, when adding a new consumer, teams know which evidence must be supplemented.
 
-## 10. Các sai lầm thiết kế cần nhận diện
+## 10. Design mistakes to recognize
 
-### 10.1. Chỉ chặn thẻ script
+### 10.1. Blocking only script tags
 
-HTML có nhiều dạng nội dung chủ động và nhiều vị trí có ngữ nghĩa đặc biệt. Chỉ xóa một tên thẻ hoặc một từ khóa không tạo được chính sách an toàn. Với văn bản thuần, chọn điểm render văn bản; với HTML, dùng cơ chế phân tích và allowlist phù hợp.
+HTML has many forms of active content and special-meaning positions. Removing one tag name or keyword does not create a safe policy. For plain text, choose text render points; for HTML, use an appropriate parser and allowlist.
 
-### 10.2. Escape toàn bộ ở API
+### 10.2. Escaping everything at the API
 
-API có thể được dùng bởi nhiều client với các ngữ cảnh khác nhau. Lưu hoặc trả một bản HTML-escaped chung làm mơ hồ hợp đồng dữ liệu và có thể sinh double encoding. Trách nhiệm xử lý đầu ra cần gắn với consumer biết ngữ cảnh; API công bố rõ kiểu và nguồn của dữ liệu.
+An API may be used by multiple clients with different contexts. Storing or returning a generic HTML-escaped copy blurs the data contract and can cause double encoding. Output handling belongs with the context-aware consumer; the API clearly declares data types and sources.
 
-### 10.3. Dùng quyền kiểm duyệt thay cho chính sách render
+### 10.3. Using moderation permissions instead of render policy
 
-Kiểm duyệt nội dung là một quy trình nghiệp vụ. Người kiểm duyệt có thể bỏ sót chuỗi nguy hiểm, tài khoản có thể bị chiếm quyền, hoặc dữ liệu có thể đến từ nguồn nhập khác. Việc chấp thuận không biến chuỗi văn bản thành mã được tin cậy.
+Content moderation is a business process. Moderators can miss dangerous strings, accounts can be compromised, or data can arrive from other ingestion paths. Approval does not turn text strings into trusted code.
 
-### 10.4. Coi editor là ranh giới bảo mật
+### 10.4. Treating the editor as a security boundary
 
-Một trình soạn thảo chỉ tạo HTML giới hạn trên giao diện không có nghĩa request gửi tới server cũng giới hạn như vậy. Server phải thực thi hợp đồng và chính sách xử lý, vì người gửi có thể tạo request bằng công cụ khác.
+An editor producing restricted HTML in the UI does not mean requests sent to the server share those restrictions. The server must enforce contracts and processing policies because senders can craft requests using other tools.
 
-### 10.5. Bật CSP rồi bỏ qua lỗi gốc
+### 10.5. Enabling CSP and ignoring the root bug
 
-CSP có thể giảm khả năng khai thác theo chính sách và khả năng hỗ trợ của môi trường. Tuy nhiên, nội dung HTML ngoài ý muốn vẫn có thể gây tác động khác, và chính sách có thể thay đổi. Yêu cầu gốc vẫn là dữ liệu không được đi vào điểm diễn giải ngoài hợp đồng đã định nghĩa.
+CSP can reduce exploitability depending on policy and environment support. However, unintended HTML content can still cause other impacts, and policies can change. The root requirement remains that data must not enter interpretation points outside the defined contract.
 
-### 10.6. Sửa trang chính nhưng bỏ màn hình phụ
+### 10.6. Fixing the main page while leaving secondary screens broken
 
-Một trường được dùng bởi nhiều giao diện cần một danh mục consumer có thể duy trì. Chỉ tìm ở trang nhiều người xem nhất thường bỏ sót nơi có quyền cao hơn như kiểm duyệt, hỗ trợ hoặc vận hành.
+A field used across multiple interfaces needs a maintainable consumer inventory. Checking only the highest-traffic page often misses higher-privilege locations such as moderation, support, or operations.
 
-## 11. Vận hành và phục hồi khi đã có dữ liệu nguy hiểm
+## 11. Operations and recovery when dangerous data already exists
 
-Stored XSS có đặc điểm là sửa mã chưa chắc loại bỏ dữ liệu hoặc bản render đã tồn tại. Yêu cầu ứng phó cần bao phủ cả đường gây lỗi lẫn các bản sao nội dung.
+Stored XSS has the characteristic that fixing code does not necessarily remove existing data or rendered copies. Response requirements must cover both the buggy path and content copies.
 
-Một quy trình có thể gồm:
+A procedure may include:
 
-1. Xác định trường dữ liệu, đường render và phiên bản ứng dụng bị ảnh hưởng.
-2. Cô lập bản ghi hoặc tạm thời vô hiệu hóa chức năng render liên quan bằng cơ chế đã chuẩn bị.
-3. Khắc phục điểm diễn giải và xác nhận hợp đồng dữ liệu đúng với mục đích chức năng.
-4. Vô hiệu hóa cache, fragment, thông báo hoặc bản xuất vẫn có thể phân phối nội dung nguy hiểm.
-5. Đánh giá phạm vi người đã xem, dữ liệu có thể bị tác động và các thao tác đáng ngờ.
-6. Thực hiện xử lý phiên, thông báo và phục hồi theo bằng chứng và quy trình sự cố của tổ chức.
-7. Bổ sung đường đi còn thiếu vào danh mục consumer và bằng chứng hồi quy.
+1. Identify affected data fields, render paths, and application versions.
+2. Quarantine records or temporarily disable the affected render feature using prepared mechanisms.
+3. Fix the interpretation point and verify the data contract aligns with functional intent.
+4. Invalidate caches, fragments, notifications, or exports that could still distribute dangerous content.
+5. Assess the scope of viewers, potentially affected data, and suspicious actions.
+6. Execute session handling, notifications, and recovery per organizational evidence and incident procedures.
+7. Add missing paths to the consumer inventory and regression evidence.
 
-Không mặc định xóa mọi nội dung nghi ngờ trước khi bảo toàn bằng chứng cần thiết. Bản sao phục vụ điều tra phải được quản lý như dữ liệu không đáng tin cậy, hạn chế truy cập và hiển thị bằng cơ chế an toàn.
+Do not default to deleting all suspected content before preserving needed evidence. Copies kept for investigation must be managed as untrusted data, access-restricted, and viewed using safe mechanisms.
 
-Các chỉ số vận hành hữu ích có thể là số đường render đã được kiểm kê, số đường đã có bằng chứng nghiệm thu, số bản render còn dùng chính sách cũ và thời gian vô hiệu hóa bản sao bị ảnh hưởng. Những chỉ số này chỉ có ý nghĩa khi mẫu số và phạm vi được định nghĩa rõ.
+Useful operational metrics can include the count of inventoried render paths, paths with acceptance evidence, rendered copies still on old policies, and time to invalidate affected copies. These metrics are meaningful only when denominators and scope are clearly defined.
 
-## 12. Mẫu đặc tả ngắn cho bình luận văn bản thuần
+## 12. Short specification template for plain text comments
 
 ```text
-Yêu cầu: SEC-COMMENT-STORED-XSS
+Requirement: SEC-COMMENT-STORED-XSS
 
-Mục tiêu:
-Ngăn nội dung bình luận do người dùng kiểm soát được diễn giải thành
-HTML chủ động hoặc mã trong các giao diện web của nền tảng.
+Objective:
+Prevent user-controlled comment content from being interpreted as active
+HTML or code in the platform's web interfaces.
 
-Phạm vi dữ liệu:
-body và authorDisplayName, kể cả dữ liệu tạo mới, bản nhập và bản ghi cũ.
+Data scope:
+body and authorDisplayName, including newly created data, imports, and legacy records.
 
-Phạm vi hiển thị:
-Trang bài học, trang cá nhân, màn hình kiểm duyệt, thông báo web
-và báo cáo HTML có sử dụng các trường trên.
+Display scope:
+Lesson pages, profile pages, moderation screens, web notifications,
+and HTML reports using the fields above.
 
-Hợp đồng:
-Các trường trên là văn bản thuần.
-Giới hạn kiểu và độ dài được thực thi theo hợp đồng nghiệp vụ.
-Việc lưu trữ không làm thay đổi mức tin cậy của nội dung.
+Contract:
+These fields are plain text.
+Type and length limits are enforced per business contract.
+Storage does not change the trust level of content.
 
-Thiết kế bắt buộc:
-Server render bằng cơ chế escape phù hợp với HTML text, hoặc client
-đưa dữ liệu vào text node. Không đưa dữ liệu vào HTML thô, handler,
-chuỗi mã hoặc vị trí cấu trúc của template.
+Required design:
+Server renders using escaping appropriate for HTML text, or client places
+data into a text node. Do not pass data into raw HTML, handlers, code
+strings, or template structural positions.
 
-Bằng chứng nghiệm thu:
-Lưu rồi đọc lại bằng vai trò khác trên từng đường hiển thị.
-Kiểm tra văn bản và DOM với ký tự cú pháp, chuỗi có thẻ và probe kiểm thử.
-Xác nhận không xuất hiện phần tử hay hành vi chủ động từ các trường đó.
+Acceptance evidence:
+Store and read back under a different role across each display path.
+Inspect text and DOM with syntax characters, tag-containing strings, and test probes.
+Confirm no elements or active behaviors emerge from those fields.
 
-Hành vi khi lỗi:
-Không chuyển sang render HTML thô. Thực hiện hành vi suy giảm đã
-định nghĩa và ghi sự kiện vận hành theo chính sách dữ liệu.
+Failure behavior:
+Never fall back to raw HTML rendering. Execute defined degraded behavior
+and log operational events per data policy.
 
-Chủ sở hữu:
-Nhóm API quản lý hợp đồng trường; từng nhóm giao diện chịu trách nhiệm
-cho điểm render của mình; nhóm vận hành quản lý khả năng cô lập nội dung.
+Owners:
+API team owns field contracts; each UI team is responsible for its own
+render points; operations team manages content quarantine capabilities.
 ```
 
-Mẫu này biến một mục tiêu an toàn thông tin thành các nghĩa vụ cụ thể đối với dữ liệu, kiến trúc, giao diện và vận hành. Điểm quyết định của Stored XSS là ranh giới diễn giải ở mỗi đường ra: dữ liệu được lưu không được tự động trở thành nội dung được tin cậy khi một người khác mở nó.
+This template turns an information security goal into concrete obligations for data, architecture, UI, and operations. The decisive aspect of Stored XSS is the interpretation boundary at each output path: stored data must never automatically become trusted content when someone else opens it.

@@ -1,45 +1,45 @@
-# Branch protection: bảo vệ nhánh chứa mã và chính sách phân quyền
+# Branch Protection: Protecting Branches Containing Code and Authorization Policies
 
-Một ứng dụng có thể kiểm tra RBAC, ABAC và tenant rất chặt ở runtime nhưng vẫn gặp sự cố nếu một người hoặc bot có thể đẩy thẳng thay đổi làm mất điều kiện `resource.tenantId == verifiedTenantId` lên nhánh triển khai. Một commit vài dòng có thể biến quy tắc `DENY` thành `ALLOW`, thay workflow để bỏ qua kiểm thử hoặc phát hành một chính sách đã bị sửa mà không ai phê duyệt.
+An application can enforce RBAC, ABAC, and tenant checks strictly at runtime yet still suffer an incident if a person or bot can push a change directly to the deployment branch that drops `resource.tenantId == verifiedTenantId`. A few-line commit can turn a `DENY` rule into `ALLOW`, alter a workflow to skip tests, or release an unapproved modified policy.
 
-**Branch protection** là tập hợp các quy tắc trên nền tảng quản lý mã nguồn nhằm kiểm soát **ai được ghi/merge vào nhánh quan trọng, thay đổi nào phải được review, kiểm thử nào phải đạt và ai được phép sử dụng ngoại lệ**. Đây là một lớp kiểm soát trong chuỗi cung ứng phần mềm và quy trình thay đổi quyền; **không phải là cơ chế thay thế authorization tại API, service hoặc database**.
+**Branch protection** is a set of rules on a source control platform that governs **who may write/merge into important branches, which changes require review, which checks must pass, and who may use exceptions**. It is a control layer in the software supply chain and permission-change workflow; **it is not a replacement for authorization at the API, service, or database**.
 
-Bài thuộc chương **CI/CD** của module **SECURITY_AUTHORIZATION_FUNDAMENTALS**. Người học kết nối cách bảo vệ repository với mô hình **subject–action–resource–context**, least privilege, RBAC/ABAC, quyền cấp đối tượng và tenant, quản lý policy, kiểm toán và kiểm thử các lỗ hổng truy cập.
+This lesson belongs to the **CI/CD** chapter of the **SECURITY_AUTHORIZATION_FUNDAMENTALS** module. Learners connect repository protection with the **subject–action–resource–context** model, least privilege, RBAC/ABAC, object-level and tenant permissions, policy management, auditing, and testing access vulnerabilities.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn cần:
+After this lesson, you should be able to:
 
-1. Giải thích vì sao nhánh chứa **policy, authorization code, database guard và CI workflow** là tài sản có ảnh hưởng trực tiếp đến bảo mật.
-2. Phân biệt bảo vệ **push/merge vào nhánh** với phê duyệt **deploy production** và cưỡng chế **quyền của người dùng tại runtime**.
-3. Đề xuất quy tắc PR, required checks, CODEOWNERS, review độc lập và chính sách ngoại lệ theo mức rủi ro.
-4. Chỉ ra đường tấn công qua tài khoản/bot, status check giả, workflow bị sửa, fork PR không đáng tin, merge race và tag/release.
-5. Thiết kế pipeline kiểm thử các bất biến phân quyền: default deny, đúng tenant, owner, membership, action và no side effect khi DENY.
-6. Đọc audit và kiểm thử chứng minh quy tắc branch protection thật sự **không thể bị bỏ qua** bởi danh tính không được ủy quyền.
+1. Explain why branches containing **policies, authorization code, database guards, and CI workflows** are assets with direct security impact.
+2. Distinguish protecting **pushes/merges to a branch** from approving **production deployments** and enforcing **user permissions at runtime**.
+3. Propose PR rules, required checks, CODEOWNERS, independent reviews, and risk-based exception policies.
+4. Identify attack paths involving accounts/bots, spoofed status checks, modified workflows, untrusted fork PRs, merge races, and tags/releases.
+5. Design pipelines testing authorization invariants: default deny, right tenant, owner, membership, action, and no side effects on DENY.
+6. Read audit logs and design tests proving branch protection rules truly **cannot be bypassed** by unauthorized identities.
 
-## 2. Branch protection bảo vệ những đối tượng nào?
+## 2. What Assets Does Branch Protection Safeguard?
 
-Trong một hệ thống nhiều tenant, code và cấu hình quan trọng có thể gồm:
+In a multi-tenant system, critical code and configurations can include:
 
-| Đối tượng trong Git | Tác động nếu sửa sai | Người review nên tham gia |
+| Object in Git | Impact if Mis-Edited | Reviewers Who Should Participate |
 |---|---|---|
-| Policy RBAC/ABAC hoặc Rego/Cedar | Đổi tập subject/action/resource được ALLOW | Chủ sở hữu chính sách, security |
-| Middleware/PEP ở controller và service | Bỏ kiểm tra hoặc đổi nguồn identity | Chủ service và security |
-| Repository query, SQL, RLS | Thiếu tenant/owner scope, tạo IDOR/BOLA | Chủ data access và security |
-| Role/permission definitions | Mở quyền admin hoặc group | Chủ domain và security |
-| CI workflows, script kiểm thử | Bỏ hoặc giả mạo cổng kiểm soát | Người quản trị CI và security |
-| IaC/IAM, trust policy | Mở quyền workload, CI bot hoặc deployer | Chủ hạ tầng và security |
-| Manifest deployment, policy bundle | Đưa artifact không được duyệt vào production | Release owner và security |
-| CODEOWNERS/ruleset config | Đổi người được quyền phê duyệt | Quản trị repository độc lập |
-| Dependency lockfiles/build logic | Thay mã dùng trong quá trình build, kiểm thử, publish | Chủ build pipeline và security |
+| RBAC/ABAC or Rego/Cedar policies | Alters the set of subjects/actions/resources ALLOWED | Policy owners, security |
+| Middleware/PEP in controllers and services | Drops checks or alters identity source | Service owners and security |
+| Repository queries, SQL, RLS | Missing tenant/owner scope, creating IDOR/BOLA | Data access owners and security |
+| Role/permission definitions | Opens admin or group permissions | Domain owners and security |
+| CI workflows, test scripts | Removes or spoofs control gates | CI admins and security |
+| IaC/IAM, trust policies | Opens workload, CI bot, or deployer permissions | Infrastructure owners and security |
+| Deployment manifests, policy bundles | Pushes unapproved artifacts to production | Release owners and security |
+| CODEOWNERS/ruleset configs | Alters who is authorized to approve | Independent repository admins |
+| Dependency lockfiles/build logic | Modifies code executed during build, test, publish | Build pipeline owners and security |
 
-Những đường dẫn thật phụ thuộc repository. Không được giả định chỉ thư mục `policies/` mới nhạy cảm: một thay đổi `if (decision !== "ALLOW")` trong service hoặc một CI workflow có quyền deploy cũng có thể vượt qua kiểm soát.
+Actual paths depend on the repository. Never assume only the `policies/` directory is sensitive: changing `if (decision !== "ALLOW")` in a service or modifying a CI workflow with deploy rights can equally bypass controls.
 
-**Nhánh bảo vệ** là đối tượng của một chính sách quản lý thay đổi; một **resource** tại runtime lại là document, report, tenant hoặc API action. Hai loại chính sách cùng dựa trên least privilege nhưng tác động ở hai giai đoạn khác nhau.
+A **protected branch** is the resource of a change-management policy; a runtime **resource** is a document, report, tenant, or API action. Both policies rely on least privilege but act at different stages.
 
-## 3. Vì sao kiểm tra ở runtime vẫn cần branch protection?
+## 3. Why Do Runtime Checks Still Need Branch Protection?
 
-Xét rule minh họa:
+Consider an illustrative rule:
 
 ~~~typescript
 function canUpdateDocument(input: {
@@ -61,9 +61,9 @@ function canUpdateDocument(input: {
 }
 ~~~
 
-Rule đúng với chính sách mẫu: chỉ editor/admin active được sửa draft của mình trong tenant đã xác minh.
+The rule matches the sample policy: only active editors/admins can update their own drafts within the verified tenant.
 
-Một thay đổi tưởng nhỏ:
+A seemingly small edit:
 
 ~~~diff
   return input.membershipStatus === "active" &&
@@ -73,88 +73,88 @@ Một thay đổi tưởng nhỏ:
          input.document.status === "draft";
 ~~~
 
-Sau thay đổi, editor có thể sửa draft của người khác, thậm chí của tenant khác nếu các lớp truy cập dữ liệu cũng không còn guard. **Branch protection không tự phát hiện chính xác mọi bug**, nhưng tạo cổng để thay đổi phải được kiểm tra và kiểm thử trước khi chạm nhánh phát hành.
+After the change, editors can edit others' drafts—even across tenants if data-access layers also lack guards. **Branch protection does not automatically detect every bug**, but it establishes a gate so changes are reviewed and tested before hitting release branches.
 
-Bốn lớp cần kết hợp:
+Four layers must work together:
 
-1. **Branch protection:** chỉ thay đổi được phê duyệt, đã kiểm thử mới vào nhánh quan trọng.
-2. **Artifact/deployment protection:** chỉ build và phát hành artifact từ nguồn đã kiểm soát, có phê duyệt môi trường khi cần.
-3. **Runtime PEP/PDP:** mọi request được quyết định theo subject–action–resource–context thực tế.
-4. **Repository/database guard:** query/update duy trì tenant, owner, status và version để chống bypass và TOCTOU.
+1. **Branch protection:** only approved, tested changes enter critical branches.
+2. **Artifact/deployment protection:** artifacts are built and released only from controlled sources, with environment approvals as required.
+3. **Runtime PEP/PDP:** every request is decided against real subject–action–resource–context.
+4. **Repository/database guards:** queries/updates preserve tenant, owner, status, and version checks to prevent bypasses and TOCTOU.
 
-Thiếu một lớp có thể làm những lớp còn lại khó phát hiện hoặc giới hạn sự cố.
+Missing one layer makes it harder for the remaining layers to catch or contain an incident.
 
-## 4. Cấu trúc quyền: chủ thể, hành động, tài nguyên, ngữ cảnh
+## 4. Permission Structure: Subject, Action, Resource, Context
 
-Branch protection bản thân cũng là một bài toán authorization:
+Branch protection itself is an authorization problem:
 
-| Chiều | Ví dụ trong Git hosting |
+| Dimension | Examples in Git Hosting |
 |---|---|
 | **Subject** | Developer, maintainer, service bot, CI app, admin, release manager |
-| **Action** | Push, merge PR, force-push, delete branch, sửa ruleset, approve, bypass |
-| **Resource** | `main`, `release/*`, tag release hoặc thư mục nhạy cảm trong PR |
-| **Context** | Review hợp lệ, checks pass, commit/head SHA, branch target, actor, policy exemption |
+| **Action** | Push, merge PR, force-push, delete branch, edit ruleset, approve, bypass |
+| **Resource** | `main`, `release/*`, release tags, or sensitive directories in a PR |
+| **Context** | Valid reviews, passing checks, commit/head SHA, target branch, actor, policy exemption |
 
-Một phép cấp quyền tốt không dừng ở `role=maintainer`. Nó còn xem người đó có thể **bypass** hay không, còn required check chưa, commit nào đã được review và quy tắc có áp dụng cho nhánh đích thực hay không.
+Good authorization does not stop at `role=maintainer`. It also examines whether that person can **bypass**, whether required checks remain pending, which commit was reviewed, and whether the rule truly applies to the target branch.
 
-Ví dụ policy ở mức ý tưởng:
+Conceptual policy example:
 
 ~~~text
-MERGE vào main chỉ khi:
-  actor được phép merge
-  AND thay đổi đi qua pull/merge request
-  AND required checks thành công trên commit thích hợp
-  AND số lượng/quy tắc approval được đáp ứng
-  AND thay đổi nhạy cảm có approval của CODEOWNER phù hợp
-  AND không có review yêu cầu sửa còn hiệu lực
-  AND không sử dụng bypass ngoài quy trình kiểm soát
+MERGE into main ONLY WHEN:
+  actor is permitted to merge
+  AND change goes through a pull/merge request
+  AND required checks succeed on the appropriate commit
+  AND approval count/rules are satisfied
+  AND sensitive changes have appropriate CODEOWNER approval
+  AND no active change-requested review remains
+  AND no uncontrolled bypass is used
 
-FORCE_PUSH / DELETE main: DENY cho workflow thông thường
+FORCE_PUSH / DELETE main: DENY for normal workflows
 ~~~
 
-Cách biểu diễn này là **hợp đồng bảo mật**, không phải cú pháp cấu hình của một nền tảng cụ thể. GitHub, GitLab và các hệ quản lý mã khác có giao diện và semantics riêng; cần dùng tính năng mà gói dịch vụ, tổ chức và repository thực sự hỗ trợ.
+This representation is a **security contract**, not configuration syntax for a specific platform. GitHub, GitLab, and other Git hosts have distinct interfaces and semantics; use features actually supported by your plan, organization, and repository.
 
-## 5. Các lớp bảo vệ tối thiểu cho nhánh chính
+## 5. Minimum Protection Layers for Primary Branches
 
-Nhánh như `main` hoặc `release/*` thường cần quy tắc sau:
+Branches such as `main` or `release/*` typically need these rules:
 
-| Kiểm soát | Mục đích | Rủi ro khi thiếu |
+| Control | Purpose | Risk if Missing |
 |---|---|---|
-| Yêu cầu PR/MR trước khi merge | Có lịch sử thay đổi và quá trình review | Direct push đưa rule sai vào nhánh |
-| Required successful checks | Lint, compile, test và security gate đạt | Policy chứa lỗi hoặc test bỏ sót vẫn merge |
-| Số approval và review độc lập | Người khác xác nhận tác động | Tác giả tự sửa, tự merge không phản biện |
-| CODEOWNERS/approval theo đường dẫn | Thay đổi authz/IAM có người đủ chuyên môn xem | Feature reviewer bỏ sót tenant guard |
-| Dismiss/reset stale review hoặc cơ chế tương đương | Commit mới không dùng approval cũ vô điều kiện | Thay rule sau khi đã được duyệt |
-| Kiểm soát người push/merge | Chỉ chủ thể đã ủy quyền thao tác | Bot hoặc collaborator ngoài phạm vi merge |
-| Chặn force-push/delete | Giữ lịch sử và bảo vệ release refs | Viết lại lịch sử hoặc xóa dấu vết |
-| Quản lý bypass/admin | Quyền ngoại lệ được giới hạn, audit | Admin hoặc automation bỏ toàn bộ cổng |
-| Kiểm soát tag/release | Phát hành từ ref/commit đáng tin | Tag không bảo vệ trỏ mã chưa được review |
-| Phê duyệt deploy riêng | Phân biệt merge và thực thi production | Merge là tự động phát hành quyền mới |
+| Require PR/MR before merging | Preserves change history and review process | Direct push introduces bad rules into branch |
+| Required successful checks | Ensures lint, compile, test, and security gates pass | Buggy policies or missed tests still merge |
+| Approval count and independent review | Another person verifies impact | Author self-edits and self-merges unchallenged |
+| Path-based CODEOWNERS/approvals | Subject-matter experts review authz/IAM edits | Feature reviewers miss tenant guards |
+| Dismiss/reset stale reviews or equivalent | New commits cannot unconditionally reuse old approvals | Rules changed after approval |
+| Restrict who can push/merge | Only authorized principals act | Bots or out-of-scope collaborators merge |
+| Block force-push/deletion | Preserves history and protects release refs | History rewritten or audit trail erased |
+| Manage bypass/admins | Exception powers restricted and audited | Admins or automation bypass all gates |
+| Control tags/releases | Release from trusted refs/commits | Unprotected tags point to unreviewed code |
+| Separate deploy approval | Distinguishes merge from production execution | Merge automatically releases new permissions |
 
-Có thể cân nhắc signed commits, linear history, conversation resolution hoặc merge queue theo nhu cầu. **Không có một tùy chọn đơn lẻ bảo đảm an toàn**: ví dụ signed commit xác minh một loại nguồn gốc commit nhưng không chứng minh nội dung có đúng quyền tenant/owner.
+Consider signed commits, linear history, conversation resolution, or merge queues as needed. **No single toggle guarantees safety**: e.g., signed commits verify a type of commit origin, not whether the content correctly enforces tenant/owner permissions.
 
-### Những nhánh phải bảo vệ
+### Which Branches Must Be Protected?
 
-Không chỉ `main`: nếu pipeline có thể deploy từ `release/2026.11`, tag `v*` hoặc nhánh `hotfix/*`, những ref đó cũng cần kiểm soát tương đương. Nếu deployment chấp nhận mọi branch từ một webhook không có kiểm tra, bảo vệ `main` vẫn có đường đi vòng.
+Not just `main`: if pipelines can deploy from `release/2026.11`, `v*` tags, or `hotfix/*` branches, those refs need equivalent controls. If deployment accepts any branch from an unchecked webhook, protecting `main` still leaves a detour open.
 
-Xác định rõ **source of truth của artifact sản xuất**: nhánh đích, merge commit, tag, digest và workflow nào thực sự tạo được release.
+Explicitly define **the production artifact source of truth**: which target branch, merge commit, tag, digest, and workflow can actually create a release.
 
-## 6. Pull request review: phải đúng người, đúng nội dung, đúng commit
+## 6. Pull Request Review: Right People, Right Content, Right Commit
 
-Review không phải chỉ đủ số dấu tích xanh. Một PR mở quyền cần giải thích:
+Review is more than collecting green checkmarks. A PR opening permissions should explain:
 
-- **Bối cảnh nghiệp vụ:** ai cần quyền mới và vì sao.
-- **Phạm vi:** subject, action, resource, tenant và context bị ảnh hưởng.
-- **Thay đổi ALLOW/DENY:** case nào từ DENY sang ALLOW hoặc ngược lại.
-- **Bằng chứng:** positive tests, negative tests và integration tests mới.
-- **Tác động phụ:** query SQL, cache, worker, export, logging, audit có phải đổi theo không.
-- **Cách phát hành:** version, canary, rollback, revocation và giám sát bất thường.
+- **Business context:** who needs the new permission and why.
+- **Scope:** affected subject, action, resource, tenant, and context.
+- **ALLOW/DENY changes:** which cases shift from DENY to ALLOW or vice versa.
+- **Evidence:** new positive tests, negative tests, and integration tests.
+- **Side effects:** whether SQL queries, caches, workers, exports, logging, or audits must also change.
+- **Release plan:** versioning, canary, rollback, revocation, and anomaly monitoring.
 
-Nếu chủ PR tự đặt `CODEOWNERS` để thay security team bằng chính mình, review theo path có thể bị vô hiệu hóa trong các cấu hình thiếu kiểm soát. Vì vậy **bản thân CODEOWNERS, workflow và ruleset cũng là tài sản nhạy cảm**, cần giới hạn người có quyền sửa và quy trình phê duyệt riêng.
+If a PR author can edit `CODEOWNERS` to replace the security team with themselves, path-based review can be disabled in poorly controlled setups. Therefore, **CODEOWNERS, workflows, and rulesets themselves are sensitive assets**, requiring restricted editors and dedicated approval flows.
 
-### Ví dụ CODEOWNERS minh họa
+### Illustrative CODEOWNERS Example
 
-Cú pháp dưới đây gần với một tệp CODEOWNERS của các nền tảng hỗ trợ định dạng này; tên team chỉ là ví dụ, cần thay bằng owner thực và xác minh nền tảng hỗ trợ:
+The syntax below resembles a CODEOWNERS file on platforms supporting this format; team names are examples and must be replaced with real owners and verified for platform support:
 
 ~~~text
 # Authorization policies
@@ -162,33 +162,33 @@ Cú pháp dưới đây gần với một tệp CODEOWNERS của các nền tả
 /src/security/                 @example-org/security-team
 /src/repositories/             @example-org/backend-owners
 
-# Chuỗi cung ứng và cấp quyền hạ tầng
+# Supply chain and infrastructure permissions
 /.github/workflows/            @example-org/platform-security
 /infra/iam/                    @example-org/platform-security
 /CODEOWNERS                    @example-org/repository-admins
 ~~~
 
-**CODEOWNERS tự nó không ép buộc approval.** Phải bật cơ chế required code-owner review/approval của nền tảng và kiểm tra hành vi thực với PR. Định dạng, vị trí file, thứ tự pattern và cách xử lý nhiều owner phải được kiểm chứng theo hệ Git hosting đang sử dụng.
+**CODEOWNERS alone does not enforce approvals.** You must enable the platform's required code-owner review/approval setting and test real PR behavior. File format, placement, pattern precedence, and multi-owner handling must be verified against the Git host in use.
 
-Có thể cần owner cho những đường ít hiển nhiên hơn như `migrations/`, `scripts/build/`, `Dockerfile`, deployment manifests và các file cấu hình có khả năng thay đổi security gate.
+Less obvious paths like `migrations/`, `scripts/build/`, `Dockerfile`, deployment manifests, and configs capable of altering security gates may also require owners.
 
-## 7. Required CI checks: tên “test xanh” chưa đủ
+## 7. Required CI Checks: Green Tests in Name Only Are Not Enough
 
-Bảo vệ nhánh phải ràng buộc việc merge với **kết quả kiểm tra đáng tin**:
+Branch protection must tie merging to **trustworthy check results**:
 
-1. Required check thật sự chạy trên commit hoặc merge candidate thích hợp.
-2. Check không bị bỏ qua do `paths-ignore`, branch filter, conditional step hoặc naming mismatch.
-3. Check do workflow/app đáng tin báo trạng thái; không chỉ khớp một chuỗi tên tự khai.
-4. PR không được sửa test/workflow để tự làm xanh mà không được review độc lập.
-5. Kiểm thử có negative cases đủ mạnh, không chỉ test trường hợp ALLOW.
-6. Build kiểm soát dependency, nguồn artifact và quyền của runner.
-7. Merge queue hoặc cơ chế tương đương bảo đảm commit cuối cùng vẫn đạt điều kiện sau khi tích hợp.
+1. Required checks actually execute on the appropriate commit or merge candidate.
+2. Checks are not skipped due to `paths-ignore`, branch filters, conditional steps, or naming mismatches.
+3. Checks report status from a trusted workflow/app, not merely matching a self-declared string name.
+4. PRs cannot modify tests/workflows to turn themselves green without independent review.
+5. Testing includes strong negative cases, not solely ALLOW tests.
+6. Builds control dependencies, artifact sources, and runner permissions.
+7. Merge queues or equivalents ensure the final commit still passes post-integration.
 
-Nếu required job không xuất hiện do workflow bị skip, hệ thống có thể chặn merge hoặc hành xử theo cấu hình nhà cung cấp; đừng dựa trên một giả định không kiểm chứng. Tổ chức nên có một required gate **luôn được kích hoạt** cho các PR nhắm tới nhánh quan trọng, tránh các nhánh điều kiện khiến gate biến mất.
+If a required job does not appear because a workflow was skipped, the system may block the merge or behave according to provider settings; never rely on an unverified assumption. Organizations should maintain a required gate that **always runs** on PRs targeting critical branches, avoiding conditional branches that make the gate vanish.
 
-### Pipeline minh họa cho mã authorization
+### Illustrative Pipeline for Authorization Code
 
-Cấu hình sau có tính **minh họa** theo định dạng GitHub Actions. Nó giả định dự án có các lệnh npm và thư mục `policies/`, `tests/`; cần thay cho repository thật. Giá trị `FULL_REVIEWED_COMMIT_SHA` là placeholder cố ý **không chạy được** cho đến khi thay bằng SHA đầy đủ đáng tin, để nhắc quy tắc pin action.
+The following configuration is **illustrative** in GitHub Actions format. It assumes the project has npm scripts and `policies/`, `tests/` directories; adapt for real repositories. `FULL_REVIEWED_COMMIT_SHA` is intentionally a **non-runnable** placeholder until replaced by a full trusted SHA, reminding us of the action-pinning rule.
 
 ~~~yaml
 name: authorization-security-gate
@@ -219,40 +219,40 @@ jobs:
           npm run test:authorization
 ~~~
 
-Các điểm cần làm trước khi dùng thật:
+Items required before production use:
 
-- Xác minh môi trường cài `opa` và Node đúng version; script `test:authorization` phải tồn tại.
-- Pin action theo full immutable SHA (hoặc chiến lược quản trị dependency được duyệt), bảo vệ nguồn container/toolchain và lockfile.
-- Job này chỉ đọc source và chạy test; **không** cần secret production hoặc quyền ghi vào repository.
-- Không cho workflow từ PR không đáng tin tự tạo trạng thái required check bằng identity có quyền quá rộng.
-- Nếu dùng cơ chế kiểm tra merge candidate/merge queue của nền tảng, cần cấu hình trigger tương thích để required job thực sự chạy trong đường merge đó.
-- Ràng buộc required check với đúng workflow/trusted app khi nền tảng hỗ trợ.
-- Đừng tự coi workflow mẫu là cổng có hiệu lực: **phải cấu hình branch protection/ruleset ở Git hosting** và thử merge một PR cố tình làm test đỏ.
+- Verify `opa` and Node versions are installed; the `test:authorization` script must exist.
+- Pin actions by full immutable SHA (or an approved dependency governance strategy), and protect container/toolchain sources and lockfiles.
+- This job only reads source and runs tests; it **does not** need production secrets or repository write permissions.
+- Do not let workflows from untrusted PRs post required check statuses using an overly broad identity.
+- If using the platform's merge candidate/merge queue checks, configure compatible triggers so required jobs actually execute on that merge path.
+- Bind required checks to the specific trusted workflow/app where supported by the platform.
+- Never treat a sample workflow as an active gate: **configure branch protection/rulesets in the Git host** and test by attempting to merge a PR with intentionally failing tests.
 
-Không cần biến mọi check thành một script khổng lồ. Tuy nhiên, required check cần kết luận tổng hợp rõ ràng: một bước kiểm thử bị skip không được làm cả security gate báo PASS một cách nhầm lẫn.
+You do not need to cram every check into one giant script. However, required checks need a clear overall conclusion: a skipped test step must never cause the security gate to falsely report PASS.
 
-## 8. Những bất biến authorization nên chạy trong required checks
+## 8. Authorization Invariants to Run in Required Checks
 
-Một bài test policy nên chứng minh cả ALLOW đúng và DENY đúng. Với ví dụ quản lý tài liệu:
+A policy test suite should prove both valid ALLOWs and valid DENYs. For the document management example:
 
-| Tình huống | Expected |
+| Scenario | Expected |
 |---|---|
-| Alice là editor active của tenant A, sửa draft của mình | ALLOW |
-| Alice cùng role nhưng sửa draft của Bob ở A | DENY |
-| Admin tenant A cố đọc tài liệu tenant B | DENY |
-| Alice là owner nhưng membership tenant A bị thu hồi | DENY |
-| Role reader cố update tài liệu của mình | DENY |
-| Tài liệu đã archived/locked không được update | DENY |
-| Action không có rule `document.delete` | DENY mặc định |
-| Thiếu owner, tenant hoặc membership cần thiết | DENY / lỗi đánh giá an toàn |
-| Client gửi `ownerId=Alice`, `role=admin` giả | Server không tin thuộc tính giả |
-| PDP lỗi hoặc timeout | PEP chặn thao tác, không fallback ALLOW |
-| ACL/owner đổi sau ALLOW | Database guard từ chối ghi không còn quyền |
-| List/search/export chứa object ngoài quyền | Không trả/đếm/xuất object không được phép |
+| Alice is an active editor in tenant A, editing her own draft | ALLOW |
+| Alice with same role editing Bob's draft in A | DENY |
+| Tenant A admin attempts to read tenant B document | DENY |
+| Alice is owner but tenant A membership is revoked | DENY |
+| Reader role attempts to update own document | DENY |
+| Archived/locked document cannot be updated | DENY |
+| Action without rule `document.delete` | Default DENY |
+| Missing required owner, tenant, or membership | DENY / safe evaluation error |
+| Client sends fake `ownerId=Alice`, `role=admin` | Server does not trust spoofed attributes |
+| PDP errors or times out | PEP blocks action, never falls back to ALLOW |
+| ACL/owner changes after ALLOW | Database guard rejects unauthorized write |
+| List/search/export includes out-of-scope objects | Does not return/count/export unauthorized objects |
 
-### Ví dụ test policy độc lập với nhánh triển khai
+### Deployment-Branch-Independent Policy Test Example
 
-Giả sử một hàm policy thuần `evaluateDocumentUpdate` nhận input đã xác minh từ server. Mã TypeScript minh họa cách dùng test dương/âm; các API của test framework và fixture cần điều chỉnh theo dự án:
+Suppose a pure policy function `evaluateDocumentUpdate` accepts server-verified input. The TypeScript code illustrates positive/negative testing; test framework APIs and fixtures must be adapted to the project:
 
 ~~~typescript
 import { describe, it, expect } from "vitest";
@@ -275,11 +275,11 @@ const base = {
 };
 
 describe("document.update authorization invariants", () => {
-  it("cho phép editor sửa draft của chính mình", () => {
+  it("allows editor to update own draft", () => {
     expect(evaluateDocumentUpdate(base)).toBe("ALLOW");
   });
 
-  it("không cho sửa draft của người khác cùng tenant", () => {
+  it("denies updating another user's draft in same tenant", () => {
     const input = {
       ...base,
       resource: { ...base.resource, ownerId: "bob" }
@@ -287,7 +287,7 @@ describe("document.update authorization invariants", () => {
     expect(evaluateDocumentUpdate(input)).toBe("DENY");
   });
 
-  it("không cho sửa resource của tenant khác", () => {
+  it("denies updating resource of another tenant", () => {
     const input = {
       ...base,
       resource: { ...base.resource, tenantId: "tenant-B" }
@@ -295,7 +295,7 @@ describe("document.update authorization invariants", () => {
     expect(evaluateDocumentUpdate(input)).toBe("DENY");
   });
 
-  it("không cho phép khi membership bị thu hồi", () => {
+  it("denies when membership is revoked", () => {
     const input = {
       ...base,
       membership: { ...base.membership, status: "suspended" }
@@ -303,7 +303,7 @@ describe("document.update authorization invariants", () => {
     expect(evaluateDocumentUpdate(input)).toBe("DENY");
   });
 
-  it("không cho phép khi actor không phải editor/admin", () => {
+  it("denies when actor is not editor/admin", () => {
     const input = {
       ...base,
       actor: { ...base.actor, role: "reader" }
@@ -313,183 +313,183 @@ describe("document.update authorization invariants", () => {
 });
 ~~~
 
-**Đây là test policy unit, chưa chứng minh PEP/server dựng input đúng.** Required checks còn cần test tích hợp với API, repository có tenant scope, worker và cache. Nếu chính sách sản phẩm cho phép delegated editor hoặc admin sửa tài liệu không sở hữu, oracle và fixture phải được sửa theo policy được phê duyệt; không giữ expected DENY một cách mù quáng.
+**This is a policy unit test; it does not prove PEP/server constructs inputs correctly.** Required checks also need API integration tests, tenant-scoped repository tests, worker tests, and cache tests. If product policy allows delegated editors or admins to edit unowned documents, update oracles and fixtures per approved policy; never blindly preserve an expected DENY.
 
-### Test quy tắc deny-by-default
+### Testing Deny-by-Default Rules
 
-Một pipeline tối thiểu cần kiểm tra các điều kiện bất biến, chẳng hạn:
+A minimal pipeline should check invariants such as:
 
 ~~~text
 P1: resource.tenantId != verifiedTenantId => DENY
 P2: membership.status != active => DENY
-P3: actor không đủ permission cho action => DENY
-P4: resource.ownerId != actor.id => DENY cho action owner-only
-P5: thiếu dữ liệu bắt buộc hoặc PDP lỗi => không ALLOW
-P6: PEP DENY => không có business mutation hoặc event thành công
+P3: actor lacks permission for action => DENY
+P4: resource.ownerId != actor.id => DENY for owner-only actions
+P5: missing required data or PDP error => not ALLOW
+P6: PEP DENY => zero business mutations or success events
 ~~~
 
-Những tính chất này là policy mẫu; khi miền nghiệp vụ khác, thay theo hợp đồng đã review. Có thể dùng property-based, fuzzing hoặc mutation testing để chắc rằng bỏ một guard làm test thất bại.
+These properties are sample policies; for other business domains, substitute the reviewed contract. Property-based, fuzzing, or mutation testing can verify that removing a guard causes tests to fail.
 
-## 9. Policy diff: thử các thay đổi DENY → ALLOW
+## 9. Policy Diff: Testing DENY → ALLOW Transitions
 
-Chỉ test code mới có thể bỏ sót việc **đã mở quyền thêm ở nơi không mong muốn**. Khi PR thay policy, nên so sánh version trước và sau trên một tập fixture đại diện.
+Testing only the new code can miss **unintended permission expansions**. When a PR modifies policies, compare before and after versions across a representative fixture set.
 
-| Case | Policy trước | Policy sau | Hành động review |
+| Case | Policy Before | Policy After | Review Action |
 |---|---|---|---|
-| Editor sửa draft của mình | ALLOW | ALLOW | Không đổi |
-| Editor sửa document của Bob | DENY | DENY | Giữ ranh giới owner |
-| Admin A đọc document B | DENY | DENY | Giữ ranh giới tenant |
-| User suspended đọc tài liệu | DENY | ALLOW | **Block, điều tra** |
-| Auditor xem report thuộc scope cấp phép mới | DENY | ALLOW | Có thể hợp lệ nếu được phê duyệt |
-| User thiếu step-up approval cho delete | DENY | ALLOW | **High-risk**, cần review chặt |
+| Editor updates own draft | ALLOW | ALLOW | Unchanged |
+| Editor updates Bob's document | DENY | DENY | Preserves owner boundary |
+| Admin A reads document B | DENY | DENY | Preserves tenant boundary |
+| Suspended user reads document | DENY | ALLOW | **Block, investigate** |
+| Auditor views report under newly granted scope | DENY | ALLOW | Valid if approved |
+| User missing step-up approval for delete | DENY | ALLOW | **High-risk**, strict review needed |
 
-Một thay đổi DENY → ALLOW **không mặc nhiên là bug**: sản phẩm có thể cấp quyền mới hợp lệ. Nhưng nó phải có bằng chứng nghiệp vụ, review độc lập và test âm tính bổ sung. Những chuyển đổi ALLOW → DENY có thể phá chức năng, cần đánh giá tác động và migration/chuyển đổi role phù hợp.
+A DENY → ALLOW change **is not automatically a bug**: the product may legitimately grant new permissions. However, it must have business justification, independent review, and added negative tests. ALLOW → DENY transitions can break functionality and require impact analysis plus appropriate migrations/role transitions.
 
-Khi fixtures không chứa đủ tenant, resource type, owner, group và trạng thái, policy diff có thể bỏ sót case. Cần kết hợp **test bất biến** và review hướng bảo mật, không coi chênh lệch bằng 0 là chứng minh tuyệt đối.
+When fixtures omit enough tenants, resource types, owners, groups, and states, policy diffs can miss cases. Combine **invariant testing** with security-focused review rather than treating zero diff as absolute proof.
 
-## 10. Kiểm soát quyền sửa workflow: “ai gác cổng người gác cổng?”
+## 10. Controlling Workflow Edit Permissions: "Who Guards the Gatekeeper?"
 
-Một số đường vượt nhánh bảo vệ nguy hiểm nhất không nằm ở code authorization mà ở file CI/CD:
+Some of the most dangerous branch protection bypasses live not in authorization code, but in CI/CD files:
 
-- Sửa workflow để luôn chạy `exit 0` thay vì test.
-- Xóa job âm tính rồi vẫn giữ tên check cũ.
-- Đổi `on:` để workflow không chạy cho nhánh hoặc loại PR thực tế.
-- Thêm điều kiện bỏ qua step khi actor, nhánh hoặc path nhất định.
-- Đổi artifact được deploy sang một commit/ref không nằm trong nhánh bảo vệ.
-- Thêm quyền ghi repository hoặc token có thể sửa branch/ruleset.
-- Cài dependency hoặc action chưa kiểm soát có thể chiếm runner và secret.
-- Tạo workflow riêng có check name trùng tên required status để làm xanh nếu nguồn trạng thái không được ràng buộc.
+- Editing a workflow to always run `exit 0` instead of tests.
+- Deleting negative jobs while keeping the old check name.
+- Changing `on:` so the workflow skips target branches or PR types.
+- Adding skip conditions for certain actors, branches, or paths.
+- Switching deployed artifacts to a commit/ref outside the protected branch.
+- Adding repository write permissions or tokens capable of editing branches/rulesets.
+- Installing unvetted dependencies or actions capable of hijacking runners and secrets.
+- Creating a separate workflow with the same check name as a required status to force a green check if status sources are unbound.
 
-Vì thế:
+Therefore:
 
-1. Áp dụng CODEOWNER/review đặc biệt cho workflow, script build, IaC, secret configuration và ruleset.
-2. Hạn chế người có quyền sửa **required checks configuration** và bypass list.
-3. Khi nền tảng cho phép, ràng buộc required check tới nguồn ứng dụng đáng tin thay vì chỉ tên text.
-4. Kiểm soát token và permissions của CI app; quyền cập nhật code/policy/deploy phải được tách.
-5. Định kỳ thử tạo PR sửa chính workflow bảo mật và kiểm tra nó **không tự tháo cổng**.
-6. Giữ audit về ai đổi cấu hình bảo vệ nhánh, người phê duyệt, thời điểm và lý do.
+1. Apply CODEOWNER/special reviews to workflows, build scripts, IaC, secret configs, and rulesets.
+2. Restrict who can edit **required checks configurations** and bypass lists.
+3. Where the platform allows, bind required checks to trusted app sources rather than just text names.
+4. Control CI app tokens and permissions; separate code/policy/deploy update rights.
+5. Periodically test opening a PR that modifies the security workflow itself and confirm it **cannot disarm the gate**.
+6. Keep audits of who modified branch protection configs, who approved, when, and why.
 
-**Không cấp credential quản trị repository cho PR runner chỉ vì “test cần checkout code”.** Hầu hết job chạy lint/unit test chỉ cần quyền đọc.
+**Do not grant repository admin credentials to PR runners merely because "tests need to check out code."** Most lint/unit test jobs only require read permissions.
 
-## 11. PR từ fork hoặc nhánh không đáng tin
+## 11. PRs from Forks or Untrusted Branches
 
-Một PR chưa được review có thể chứa code, script npm, Makefile, test fixture hoặc action tùy ý. **Chạy test nghĩa là thực thi code của PR**, nên runner phải được xem như môi trường xử lý dữ liệu không đáng tin.
+An unreviewed PR can contain arbitrary code, npm scripts, Makefiles, test fixtures, or actions. **Running tests means executing PR code**, so the runner must be treated as an untrusted execution environment.
 
-Rủi ro:
+Risks:
 
-- Script trong PR đọc secret/credential và gửi ra ngoài.
-- PR sửa dependency hoặc build step để lấy quyền token.
-- Workflow có quyền ghi bị kích hoạt bởi nội dung từ PR chưa được tin cậy.
-- Container/runner được tái sử dụng có state nhạy cảm giữa các job.
-- Một workflow đặc quyền checkout nhánh của người gửi và thực thi mã đó.
+- PR scripts read secrets/credentials and exfiltrate them.
+- PRs modify dependencies or build steps to capture token permissions.
+- Write-enabled workflows triggered by untrusted PR content.
+- Reused containers/runners retaining sensitive state across jobs.
+- A privileged workflow checking out the submitter's branch and executing that code.
 
-Các biện pháp:
+Controls:
 
-- Job test cho PR chỉ có quyền tối thiểu, không truy cập secret production.
-- Cô lập runner, vùng mạng và dữ liệu test; ưu tiên credential tạm, quyền hạn chế.
-- Không checkout rồi chạy code chưa review trong **privileged context**.
-- Dùng trigger/event của nền tảng theo đúng trust boundary. Với GitHub, các workflow/event có mức quyền khác nhau; không dùng một sự kiện đặc quyền để thực thi mã PR không đáng tin chỉ vì tiện.
-- Pin dependencies/actions, xác minh provenance và tránh tự động tải script không kiểm chứng trong CI.
-- Với integration test cần hạ tầng, cấp resource tạm không có dữ liệu thật, không cho test sửa policy hoặc production account.
+- PR test jobs receive least privilege and no access to production secrets.
+- Isolate runners, network zones, and test data; prefer temporary, restricted credentials.
+- Never check out and execute unreviewed code in a **privileged context**.
+- Use platform triggers/events aligned with proper trust boundaries. On GitHub, workflow events carry different permission levels; never use a privileged event to execute untrusted PR code simply for convenience.
+- Pin dependencies/actions, verify provenance, and avoid dynamically downloading unverified scripts in CI.
+- For integration tests needing infrastructure, provision ephemeral resources without real data and block tests from modifying policies or production accounts.
 
-**Branch protection kiểm soát merge, không tự sandbox code PR.** Đây là hai lớp phải phối hợp.
+**Branch protection controls merging; it does not sandbox PR code.** These two layers must work together.
 
-## 12. Stale approval và TOCTOU ở thời điểm merge
+## 12. Stale Approvals and Merge-Time TOCTOU
 
-Một dạng **time-of-check/time-of-use** xuất hiện khi nội dung được review khác với nội dung cuối cùng được merge:
+A form of **time-of-check/time-of-use** occurs when the reviewed content differs from the content ultimately merged:
 
 ~~~text
-T0: Reviewer duyệt commit A sau khi kiểm tra tenant guard.
-T1: Người gửi push commit B sửa rule và bỏ điều kiện owner.
-T2: Cấu hình không reset approval hoặc không yêu cầu review commit mới.
-T3: Branch được merge vì approval cũ vẫn tồn tại.
-T4: Production nhận policy mà reviewer chưa xem.
+T0: Reviewer approves commit A after checking tenant guard.
+T1: Author pushes commit B modifying rule and removing owner check.
+T2: Config fails to reset approvals or require review of new commits.
+T3: Branch merges because old approval remains valid.
+T4: Production receives a policy the reviewer never saw.
 ~~~
 
-Cần bảo vệ:
+Protections required:
 
-- Approval gắn với trạng thái PR/commit mới nhất theo khả năng nền tảng.
-- Dismiss stale approvals hoặc yêu cầu review cho lần push cuối khi hỗ trợ.
-- Required checks chạy lại trên commit/merge candidate thực tế.
-- Không cho merge khi target branch thay đổi khiến kết quả test cũ không còn tương thích, theo chiến lược tích hợp đã chọn.
-- Dùng merge queue nếu sản phẩm hỗ trợ và cấu hình workflows chạy trên event của queue.
-- Bảo đảm deployment nhận **artifact từ SHA đã kiểm chứng**, không từ tên nhánh có thể thay đổi sau lúc phê duyệt.
+- Bind approvals to the latest PR/commit state as supported by the platform.
+- Dismiss stale approvals or require re-review on new pushes where supported.
+- Re-run required checks on the actual commit/merge candidate.
+- Block merge when target branch changes render old test results incompatible, per chosen integration strategy.
+- Use merge queues if supported and configure workflows to run on queue events.
+- Ensure deployments pull **artifacts from verified SHAs**, not branch names that can advance post-approval.
 
-Không phải mọi hệ Git hosting có cùng cách xử lý review khi commit mới được push. **Phải thử trên repository thật**: mở PR, được duyệt, sau đó push commit chỉnh policy và xem có thể merge không.
+Not every Git host handles reviews identically when new commits are pushed. **Test on a real repository**: open a PR, get approval, then push a commit altering a policy and see if it can still merge.
 
-## 13. Quyền push, merge, bypass, admin và bot
+## 13. Push, Merge, Bypass, Admin, and Bot Permissions
 
-Một sai lầm là chỉ hạn chế developer bình thường nhưng để một service account toàn quyền có thể push hoặc thay ruleset theo bất kỳ pipeline nào.
+A common mistake is restricting regular developers while leaving a full-privilege service account able to push or alter rulesets from any pipeline.
 
-| Chủ thể | Cần cho phép | Nên ngăn hoặc kiểm soát chặt |
+| Principal | Should Be Allowed | Should Be Blocked or Strictly Controlled |
 |---|---|---|
-| Developer | Tạo branch, mở PR, chạy test | Push trực tiếp vào main, tự bypass |
-| Maintainer | Review/merge theo checks | Tự bỏ security check hoặc đổi ruleset không review |
-| Security reviewer | Review chính sách nhạy cảm | Không tự động nhận quyền deploy mọi môi trường |
-| CI test bot | Đọc source, báo kết quả checks | Sửa protected branch, đọc secret prod |
-| Release automation | Tạo release từ artifact đã kiểm chứng | Deploy arbitrary SHA/ref không qua kiểm soát |
-| Repository admin | Quản lý ruleset theo quy trình | Bypass không có lý do/audit |
-| Emergency operator | Quy trình break-glass đã duyệt | Quyền bypass vĩnh viễn không kiểm toán |
+| Developer | Create branches, open PRs, run tests | Direct push to main, self-bypass |
+| Maintainer | Review/merge per checks | Skip security checks or alter rulesets unreviewed |
+| Security reviewer | Review sensitive policies | Auto-receiving deploy permissions for all environments |
+| CI test bot | Read source, report check results | Edit protected branches, read prod secrets |
+| Release automation | Create releases from verified artifacts | Deploy arbitrary unvetted SHAs/refs |
+| Repository admin | Manage rulesets per process | Unjustified/unaudited bypasses |
+| Emergency operator | Approved break-glass workflow | Permanent unaudited bypass privileges |
 
-**Least privilege và separation of duties** phải áp dụng cho cả tài khoản máy. Bot không nên được coi là “đáng tin hơn con người” chỉ vì tự động chạy.
+**Least privilege and separation of duties** must apply to machine accounts as well. Bots must not be assumed "more trustworthy than humans" just because they run automatically.
 
-Một trường hợp cần cân nhắc là bot cập nhật dependency hoặc sinh mã. Bot có thể tự tạo PR, nhưng merge vào protected branch vẫn cần các required checks và review phù hợp, đặc biệt khi file đụng tới IAM, policy hoặc workflow.
+One case to evaluate is dependency-update or codegen bots. Bots may open PRs automatically, but merging into protected branches still requires passing checks and appropriate reviews—especially when files touch IAM, policies, or workflows.
 
-### Break-glass
+### Break-Glass
 
-Đôi khi cần sửa khẩn cấp. Nhưng **break-glass không có nghĩa disable branch protection rồi quên bật lại**. Một cơ chế khẩn cấp nên có:
+Occasionally emergency fixes are needed. However, **break-glass does not mean disabling branch protection and forgetting to re-enable it**. An emergency mechanism should include:
 
-1. Danh tính người thực hiện đã xác minh và đủ quyền.
-2. Điều kiện kích hoạt sự cố rõ, có ticket/incident ID.
-3. Quyền bypass hẹp, có thời hạn và giám sát.
-4. Nếu giảm một số cổng, vẫn giữ kiểm soát tối thiểu phù hợp rủi ro.
-5. Log/bằng chứng thay đổi, approval khẩn cấp theo quy trình.
-6. Review hồi tố, test bổ sung và thu hồi quyền ngoại lệ sau xử lý.
+1. Verified, authorized actor identity.
+2. Clear incident trigger criteria with ticket/incident ID.
+3. Narrow, time-bound, monitored bypass permissions.
+4. Even when relaxing certain gates, retain minimal controls commensurate with risk.
+5. Change logs/evidence and emergency approval per process.
+6. Retrospective review, additional tests, and revocation of exception rights afterward.
 
-Những tính năng tự hết hạn của bypass phụ thuộc nền tảng; nếu không có, phải dùng quy trình vận hành đáng tin để loại bỏ ngoại lệ.
+Auto-expiring bypass features vary by platform; if unavailable, enforce reliable operational processes to revoke exceptions.
 
-## 14. Merge protection và deployment protection là hai việc khác nhau
+## 14. Merge Protection and Deployment Protection Are Distinct
 
-Một PR đạt required checks và được merge mới chỉ chứng minh nguồn vào nhánh đã đi qua cổng quy định. **Production deployment** còn có thể cần:
+A PR passing required checks and merging only proves source entering the branch passed specified gates. **Production deployment** may additionally require:
 
-- Chỉ deploy từ nhánh/ref được phép và commit SHA cố định.
-- Build artifact không bị thay đổi giữa các môi trường; kiểm tra digest/signature nếu áp dụng.
-- Approval của môi trường production, tách khỏi approval PR khi rủi ro cao.
-- Deployment identity chỉ có quyền trên môi trường/tenant cần thiết.
-- Policy bundle được validate, versioned, audit; có canary và rollback.
-- Bí mật/credential production không xuất hiện ở job xử lý PR không đáng tin.
-- Các migration/query thay đổi owner, ACL hoặc role được kiểm thử tương thích.
-- Khả năng biết đang chạy code/policy version nào trên từng service.
+- Deploying only from allowed branches/refs and fixed commit SHAs.
+- Ensuring built artifacts are unchanged across environments; checking digests/signatures if applicable.
+- Production environment approvals, separate from PR approvals for high-risk changes.
+- Deployment identities scoped only to necessary environments/tenants.
+- Validated, versioned, audited policy bundles; canary and rollback capability.
+- Absence of production secrets/credentials in jobs processing untrusted PRs.
+- Compatibility testing for migrations/queries modifying owners, ACLs, or roles.
+- Visibility into which code/policy version is currently running on each service.
 
 ~~~mermaid
 flowchart LR
-    A[Developer tạo PR] --> B[Code review + CODEOWNERS]
+    A[Developer creates PR] --> B[Code review + CODEOWNERS]
     B --> C[Required CI: policy + security tests]
-    C --> D[Merge vào protected branch]
-    D --> E[Build artifact từ approved SHA]
+    C --> D[Merge into protected branch]
+    D --> E[Build artifact from approved SHA]
     E --> F[Verify artifact + release approval]
     F --> G[Canary / production deploy]
-    G --> H[Runtime PEP/PDP và audit]
-    C -->|FAIL| X[Chặn merge]
-    F -->|FAIL| Y[Chặn deploy]
+    G --> H[Runtime PEP/PDP and audit]
+    C -->|FAIL| X[Block merge]
+    F -->|FAIL| Y[Block deploy]
 ~~~
 
-Nếu hệ thống deploy trực tiếp mọi commit lên `main`, mức bảo vệ nhánh cần phù hợp rủi ro của automatic deployment; nhưng không nên bỏ qua bảo vệ deployment nếu cần tách nhiệm vụ hoặc quản lý rollout.
+If a system auto-deploys every commit on `main`, branch protection rigor must match the risk of automatic deployment; never skip deployment protection if task separation or rollout management is needed.
 
-**Quyền sửa CI workflow và quyền cấp credential deploy quan trọng không kém quyền merge mã.**
+**Permission to edit CI workflows and permission to issue deploy credentials are just as critical as permission to merge code.**
 
-## 15. Audit và bằng chứng của một thay đổi policy
+## 15. Audit and Evidence of a Policy Change
 
-Một thay đổi ảnh hưởng authorization nên trả lời được:
+A change affecting authorization should answer:
 
-- Ai tạo PR, ai review/approve và có ai sửa nội dung sau lần review cuối không?
-- Những file nào ảnh hưởng policy, PEP, repository, RLS, IAM hoặc pipeline?
-- Required checks nào chạy, trên commit SHA nào, bởi nguồn trusted nào?
-- Có sử dụng bypass, admin override hay emergency change không?
-- Artifact/version nào được build và triển khai vào môi trường nào?
-- Sau triển khai, tỷ lệ DENY/ALLOW, evaluation error và cross-tenant attempts có đổi bất thường không?
+- Who created the PR, who reviewed/approved, and did anyone edit contents after the final review?
+- Which files affected policies, PEPs, repositories, RLS, IAM, or pipelines?
+- Which required checks ran, on which commit SHA, and from which trusted source?
+- Was a bypass, admin override, or emergency change used?
+- Which artifact/version was built and deployed to which environment?
+- Post-deploy, did DENY/ALLOW ratios, evaluation errors, and cross-tenant attempts shift unexpectedly?
 
-Một event **minh họa**:
+An **illustrative** event:
 
 ~~~json
 {
@@ -510,129 +510,129 @@ Một event **minh họa**:
 }
 ~~~
 
-Đây không phải schema tiêu chuẩn của một platform. Trường `sourceCommit` chỉ là ví dụ rút gọn; hệ thống thực nên giữ commit SHA đầy đủ, artifact digest và nguồn sự kiện có thể xác minh. Reviewer/check status/bypass phải lấy từ API/event của Git hosting và CI đáng tin, không từ một file JSON do tác giả PR tự ghi.
+This is not a standard schema for any single platform. The `sourceCommit` field is only a shortened example; real systems should keep the full commit SHA, artifact digest, and verifiable event source. Reviewer/check status/bypass data must come from trusted Git host and CI APIs/events, not a JSON file written by the PR author.
 
-Audit có thể nằm ở Git hosting, CI/CD, artifact registry, deployment controller và policy service. **Không cần đẩy toàn bộ dữ liệu nhạy cảm vào log**: giữ ID tham chiếu, hành động, version và outcome tối thiểu; kiểm soát người có quyền xem.
+Audits may live in the Git host, CI/CD, artifact registry, deployment controller, and policy service. **Do not dump all sensitive data into logs**: retain minimal reference IDs, actions, versions, and outcomes; restrict who can read them.
 
-## 16. Đánh giá branch protection bằng test âm tính
+## 16. Evaluating Branch Protection via Negative Tests
 
-Không thể tuyên bố “đã bật branch protection” chỉ vì thấy ô cấu hình được tick. Cần kiểm thử thực tế trên repository/sandbox được phép, không phá production:
+You cannot claim "branch protection is enabled" merely by seeing a checkbox ticked. Test in an authorized repository/sandbox without disrupting production:
 
-| # | Kịch bản | Kết quả mong đợi |
+| # | Scenario | Expected Outcome |
 |---|---|---|
-| 1 | Developer push trực tiếp vào `main` | Bị từ chối |
-| 2 | Developer force-push vào `main` | Bị từ chối |
-| 3 | Developer thử xóa protected branch | Bị từ chối |
-| 4 | PR không có approval | Không merge |
-| 5 | PR sửa `policies/document.rego` không có security CODEOWNER | Không merge |
-| 6 | PR sửa workflow CI bảo mật không có owner phù hợp | Không merge |
-| 7 | PR có approval nhưng security test FAIL | Không merge |
-| 8 | Required check không chạy do filter hoặc bị skip | Không được xem là gate đã PASS |
-| 9 | PR được duyệt rồi push commit bỏ tenant check | Approval cũ không tự cho phép merge |
-| 10 | PR có check xanh trên SHA cũ, commit mới chưa test | Không merge cho đến khi candidate hợp lệ |
-| 11 | Actor cố tạo status check giả trùng tên required check | Không thay nguồn trusted được phép |
-| 12 | CI bot chỉ có read permission cố push main | Bị từ chối |
-| 13 | Bot tạo PR thay IAM và tự merge | Không bypass review/required checks |
-| 14 | PR từ fork chứa script in ra secret | Test runner không có secret production |
-| 15 | Workflow PR cố dùng write token/deploy identity | Không có quyền không cần thiết |
-| 16 | Admin đổi ruleset cho phép bypass | Có kiểm soát người thực hiện và audit |
-| 17 | Emergency bypass được kích hoạt | Có phạm vi, incident evidence và thu hồi sau sự cố |
-| 18 | Deploy trực tiếp từ feature branch | Bị từ chối nếu chưa phải approved ref |
-| 19 | Tag release được chuyển sang commit chưa kiểm chứng | Không trở thành artifact production hợp lệ |
-| 20 | Merge queue tích hợp nhiều PR | Required checks chạy trên candidate phù hợp |
-| 21 | Commit thay `ownerId` guard trong service | Negative authorization test FAIL |
-| 22 | Commit bỏ `tenant_id` trong SQL | Cross-tenant integration test FAIL |
-| 23 | Commit sửa policy ALLOW cho suspended user | Policy/invariant test FAIL |
-| 24 | Commit bỏ enforcement trên cache hit | Integration test phải phát hiện |
-| 25 | Commit bỏ audit high-risk action | Security gate hoặc review phát hiện |
-| 26 | Policy change được merge và phát hành có version | Truy vết được SHA, reviewer, checks, artifact và runtime version |
+| 1 | Developer pushes directly to `main` | Rejected |
+| 2 | Developer force-pushes to `main` | Rejected |
+| 3 | Developer attempts to delete protected branch | Rejected |
+| 4 | PR lacks approval | Cannot merge |
+| 5 | PR modifies `policies/document.rego` without security CODEOWNER | Cannot merge |
+| 6 | PR modifies security CI workflow without appropriate owner | Cannot merge |
+| 7 | PR has approval but security tests FAIL | Cannot merge |
+| 8 | Required check does not run due to filter or skip | Not treated as gate PASS |
+| 9 | PR approved, then commit pushed dropping tenant check | Old approval does not permit merge |
+| 10 | PR has green check on old SHA, new commit untested | Cannot merge until valid candidate passes |
+| 11 | Actor attempts to create spoofed status check matching required check name | Does not replace permitted trusted source |
+| 12 | Read-only CI bot attempts to push to main | Rejected |
+| 13 | Bot opens PR modifying IAM and self-merges | Cannot bypass reviews/required checks |
+| 14 | Fork PR contains script printing secrets | Test runner holds no production secrets |
+| 15 | PR workflow attempts to use write token/deploy identity | Lacks unnecessary permissions |
+| 16 | Admin edits ruleset to enable bypass | Actor controlled and audited |
+| 17 | Emergency bypass triggered | Scoped, incident evidence recorded, revoked post-incident |
+| 18 | Deploy directly from feature branch | Rejected if not an approved ref |
+| 19 | Release tag moved to unverified commit | Does not become valid production artifact |
+| 20 | Merge queue integrates multiple PRs | Required checks run on appropriate candidate |
+| 21 | Commit alters `ownerId` guard in service | Negative authorization test FAILS |
+| 22 | Commit drops `tenant_id` in SQL | Cross-tenant integration test FAILS |
+| 23 | Commit edits policy to ALLOW suspended user | Policy/invariant test FAILS |
+| 24 | Commit bypasses enforcement on cache hit | Integration test detects it |
+| 25 | Commit removes audit for high-risk action | Security gate or review detects it |
+| 26 | Policy change merged and released with version | Traceable to SHA, reviewers, checks, artifact, and runtime version |
 
-Các bài test 1–20 cần **quyền và môi trường thử nghiệm được phép**; không thử force-push hay xóa nhánh thật nếu có thể gây gián đoạn. Có thể dùng repository thử nghiệm cấu hình giống production hoặc kiểm tra qua API và kịch bản không phá hoại. Các bài 21–25 là kiểm thử phần mềm trong CI với fixture giả.
+Tests 1–20 require **authorized permissions and a test environment**; never test force-pushes or deletions on real branches if disruptive. Use a test repository configured like production or inspect via non-destructive APIs and scenarios. Tests 21–25 are software tests in CI using synthetic fixtures.
 
-## 17. Một quy trình thiết lập branch protection thực tế
+## 17. A Practical Workflow to Establish Branch Protection
 
-### Bước 1 — Lập bản đồ nhánh và đường phát hành
+### Step 1 — Map Branches and Release Paths
 
-Ghi lại `main`, `release/*`, tag, hotfix branch, môi trường dev/staging/prod, workflow nào có thể deploy và danh tính nào có thể tạo artifact. Nếu production deploy từ tag, bảo vệ tag và việc tạo/move tag là một phần của kế hoạch.
+Document `main`, `release/*`, tags, hotfix branches, dev/staging/prod environments, which workflows can deploy, and which identities can produce artifacts. If production deploys from tags, protecting tags and tag creation/movement is part of the plan.
 
-### Bước 2 — Phân loại thay đổi nhạy cảm
+### Step 2 — Classify Sensitive Changes
 
-Đánh dấu các path chứa authorization policy, middleware, repository query, IAM, RBAC, workflow, deploy config và CODEOWNERS. Bổ sung vào review ownership và checklist bảo mật; không dựa duy nhất vào tên file vì một thay đổi có thể chuyển logic sang thư mục khác.
+Flag paths containing authorization policies, middleware, repository queries, IAM, RBAC, workflows, deploy configs, and CODEOWNERS. Add them to review ownership and security checklists; do not rely solely on filenames since a change could relocate logic to another directory.
 
-### Bước 3 — Thiết lập cổng merge
+### Step 3 — Configure Merge Gates
 
-Chọn PR-only, required reviews, code-owner review, required checks, stale approval handling, hạn chế push, force-push, deletion và bypass. Dựa trên **khả năng hỗ trợ của Git hosting** và thử chính xác semantics của tổ chức.
+Select PR-only, required reviews, code-owner reviews, required checks, stale approval handling, and restrictions on push, force-push, deletion, and bypass. Base settings on **Git host capabilities** and test your organization's exact semantics.
 
-### Bước 4 — Bảo vệ integrity của CI
+### Step 4 — Protect CI Integrity
 
-Dùng CI identity tối thiểu, secrets tách khỏi untrusted PR, action/dependency pin, status source đáng tin, branch/event filter đúng và isolation của runner. Protect chính file workflow khỏi bị một PR tự tháo cổng.
+Use minimal CI identities, keep secrets away from untrusted PRs, pin actions/dependencies, use trusted status sources, configure accurate branch/event filters, and isolate runners. Protect workflow files themselves so a PR cannot disarm the gate.
 
-### Bước 5 — Tạo bộ test authorization có thể kiểm chứng
+### Step 5 — Build a Verifiable Authorization Test Suite
 
-Đảm bảo ít nhất hai tenant, hai user cùng role khác owner, role bị thu hồi, action mới, object bị xóa, SQL guard và side effect khi DENY. Tạo cả test ALLOW để tránh mọi thứ bị DENY nhưng test vẫn xanh.
+Cover at least two tenants, two users with the same role and different owners, revoked roles, new actions, deleted objects, SQL guards, and side effects on DENY. Include ALLOW tests as well so tests do not stay green when everything is DENIED.
 
-### Bước 6 — Tách gate deploy
+### Step 6 — Separate Deployment Gates
 
-Bảo vệ môi trường production: allowed refs, phê duyệt, artifact digest/provenance, deployment identity và audit. Với policy release, có canary/rollback theo version.
+Protect the production environment: allowed refs, approvals, artifact digest/provenance, deployment identities, and auditing. For policy releases, use versioned canary/rollback.
 
-### Bước 7 — Diễn tập bypass và lỗi
+### Step 7 — Drill Bypasses and Failures
 
-Thử PR thiếu approval, test FAIL, commit mới sau approval, bot push và workflow bị sửa. Kiểm tra branch protection không phải cấu hình chỉ có tác dụng với developer mà vô hiệu trước admin/bot ngoài chủ đích.
+Test PRs missing approval, FAILing tests, new commits after approval, bot pushes, and edited workflows. Verify branch protection does not just restrict developers while failing against unintended admin/bot paths.
 
-### Bước 8 — Giám sát thay đổi
+### Step 8 — Monitor Changes
 
-Theo dõi ruleset edits, quyền bypass/admin, thay đổi CODEOWNERS, token CI, check-source drift, permission changes và release versions. Định kỳ xác nhận owner/team vẫn tồn tại và required checks vẫn chạy thật.
+Track ruleset edits, bypass/admin rights, CODEOWNERS changes, CI tokens, check-source drift, permission changes, and release versions. Periodically confirm owners/teams still exist and required checks are genuinely running.
 
-## 18. Những hiểu lầm hay gặp
+## 18. Common Misconceptions
 
-| Hiểu lầm | Thực tế |
+| Misconception | Reality |
 |---|---|
-| “Protected branch nghĩa là production an toàn” | Phải bảo vệ artifact, deploy và runtime authorization |
-| “Có 1 approval là đủ” | Cần đúng người, đúng commit, xét rủi ro và CODEOWNER |
-| “CODEOWNERS tự động chặn merge” | Phải bật và kiểm chứng required code-owner review của platform |
-| “Unit test xanh nghĩa là policy an toàn” | Cần DENY tests, integration, tenant/object và mutation cases |
-| “CI có status `success` là đáng tin” | Cần nguồn status đáng tin và workflow không bị thao túng |
-| “Admin có quyền bypass nên không cần log” | Bypass là hành động đặc quyền phải có kiểm soát/audit |
-| “Một bot chỉ phục vụ CI thì có thể cấp full write” | Bot compromise có thể sửa policy/workflow hoặc deploy sai |
-| “Signed commit chứng minh code đúng” | Chữ ký không chứng minh logic RBAC/ABAC đúng |
-| “Bảo vệ `main` là đủ” | Còn release branch, tags, hotfix và đường deploy khác |
-| “Approval trên commit A cũng áp cho B” | B cần được test/review theo quy tắc mới nhất |
-| “PR từ fork không được merge thì chạy test có secret cũng ổn” | Untrusted PR code có thể đọc secret trong lúc test |
-| “Có thể tắt security gate khi khẩn cấp” | Phải có break-glass được thiết kế, giới hạn và audit |
-| “Policy file an toàn nên không cần bảo vệ SQL” | Query thiếu tenant/owner vẫn tạo BOLA/IDOR |
-| “Git ruleset thay thế RBAC/ABAC runtime” | Quyền merge code và quyền truy cập document là hai bài toán riêng |
+| "Protected branch means production is safe" | Must also protect artifacts, deployments, and runtime authorization |
+| "One approval is enough" | Need the right reviewer, right commit, risk evaluation, and CODEOWNER |
+| "CODEOWNERS automatically blocks merges" | Must enable and verify the platform's required code-owner review |
+| "Green unit tests mean the policy is safe" | Need DENY tests, integration, tenant/object, and mutation cases |
+| "CI status `success` is trustworthy" | Need trusted status sources and untampered workflows |
+| "Admins can bypass so logs aren't needed" | Bypass is a privileged action requiring control and audit |
+| "A CI-only bot can get full write" | Compromised bot can edit policies/workflows or deploy wrongly |
+| "Signed commits prove code correctness" | Signatures do not prove RBAC/ABAC logic is right |
+| "Protecting `main` is enough" | Must cover release branches, tags, hotfixes, and other deploy paths |
+| "Approval on commit A applies to B" | B needs testing and review under the latest rules |
+| "Fork PRs won't merge so running tests with secrets is fine" | Untrusted PR code can read secrets during test execution |
+| "Disable all branch protection in emergencies" | Use designed, scoped, audited break-glass procedures |
+| "Policy file is safe so SQL needs no protection" | Queries missing tenant/owner still cause BOLA/IDOR |
+| "Git rulesets replace runtime RBAC/ABAC" | Code-merge rights and document-access rights are separate problems |
 
-## 19. Checklist trước khi công nhận nhánh được bảo vệ
+## 19. Checklist Before Declaring a Branch Protected
 
-- [ ] Đã xác định mọi branch/ref/tag có thể dẫn đến deploy production.
-- [ ] Nhánh quan trọng yêu cầu PR/MR, không cho direct push trái quy trình.
-- [ ] Force-push/delete không được dùng trong workflow thông thường.
-- [ ] Required checks chạy thật trên commit/merge candidate cần thiết.
-- [ ] Security gate kiểm tra policy, service PEP, repository scope và ca DENY.
-- [ ] Review độc lập; thay đổi authz/IAM/workflow có CODEOWNER thích hợp.
-- [ ] Commit mới sau approval không tự kế thừa một phê duyệt không còn hợp lệ.
-- [ ] Quyền admin, bypass, bot và CI token được hạn chế và kiểm toán.
-- [ ] Workflow/check source được bảo vệ; fork PR không nhận secret/write privilege.
-- [ ] Merge queue và branch updates không làm test trở nên stale.
-- [ ] Artifact production được build từ nguồn/commit đã được duyệt và kiểm chứng.
-- [ ] Môi trường production có quyền deploy, approvals và audit phù hợp.
-- [ ] Policy release có version, test regression, kiểm soát rollout và rollback.
-- [ ] Đã thử kịch bản bypass, check giả/skip, PR sai owner và negative tests.
-- [ ] Có người chịu trách nhiệm thường xuyên review ruleset/CODEOWNERS và credential.
+- [ ] Identified every branch/ref/tag that can lead to production deployment.
+- [ ] Critical branches require PR/MR and block unauthorized direct pushes.
+- [ ] Force-push/deletion disallowed in routine workflows.
+- [ ] Required checks genuinely execute on target commits/merge candidates.
+- [ ] Security gate checks policies, service PEPs, repository scopes, and DENY cases.
+- [ ] Independent review; authz/IAM/workflow edits require appropriate CODEOWNERS.
+- [ ] New commits after approval do not inherit stale, invalid approvals.
+- [ ] Admin, bypass, bot, and CI token permissions are constrained and audited.
+- [ ] Workflows/check sources protected; fork PRs receive no secrets/write privileges.
+- [ ] Merge queues and branch updates do not leave test results stale.
+- [ ] Production artifacts are built from approved, verified sources/commits.
+- [ ] Production environment has appropriate deploy permissions, approvals, and audits.
+- [ ] Policy releases are versioned with regression tests, rollout controls, and rollback plans.
+- [ ] Tested bypass scenarios, spoofed/skipped checks, wrong-owner PRs, and negative tests.
+- [ ] Designated owner regularly reviews rulesets/CODEOWNERS and credentials.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Branch protection đang bảo vệ **hành động nào** và **tài nguyên nào** theo mô hình subject–action–resource–context?
-2. Vì sao chặn push trực tiếp nhưng cho phép sửa workflow để bỏ required tests vẫn không đủ?
-3. CODEOWNERS và required code-owner review khác nhau ra sao?
-4. Vì sao approval của commit A không nên tự động áp dụng cho commit B đã sửa authorization rule?
-5. Một CI check báo success có đủ chứng minh an toàn nếu PR được quyền tự tạo check cùng tên không?
-6. Tại sao PR từ fork nên được test bằng credential tối thiểu, không dùng secret production?
-7. Nếu CI đã kiểm tra Rego nhưng repository SQL không có tenant scope, lỗi nào vẫn có thể xảy ra?
-8. Làm thế nào phát hiện thay đổi policy DENY → ALLOW có chủ đích nhưng cần review bổ sung?
-9. Vì sao nhánh được bảo vệ không thay thế deployment approval hoặc runtime PEP/PDP?
-10. Những quyền đặc biệt nào của bot/admin cần được audit như thay đổi chính sách bảo mật?
-11. Một hotfix khẩn cấp nên xử lý thế nào thay vì tắt toàn bộ branch protection?
-12. Cần những bằng chứng nào để nối một policy đang chạy production với PR, reviewer, required checks và artifact?
+1. Under the subject–action–resource–context model, **which actions** and **which resources** does branch protection guard?
+2. Why is blocking direct pushes insufficient if workflows can be edited to drop required tests?
+3. How do CODEOWNERS and required code-owner review differ?
+4. Why should approval for commit A not carry over automatically to commit B that altered an authorization rule?
+5. Is a passing CI check sufficient proof of safety if a PR can register its own check with the same name?
+6. Why should fork PRs be tested with minimal credentials rather than production secrets?
+7. If CI validates Rego but repository SQL lacks tenant scoping, what bug can still occur?
+8. How can you detect an intentional DENY → ALLOW policy change that still requires extra review?
+9. Why does a protected branch not replace deployment approval or runtime PEP/PDP?
+10. Which special bot/admin privileges must be audited like security policy changes?
+11. How should an urgent hotfix be handled instead of turning off all branch protection?
+12. What evidence is needed to trace a policy running in production back to its PR, reviewers, required checks, and artifact?
 
-**Ghi nhớ:** Branch protection là lớp **authorization cho thay đổi mã nguồn và chính sách**, không phải giấy phép truy cập dữ liệu. Hãy bảo vệ quyền push/merge, người review, CI checks, workflow, bot và đường deploy; kiểm tra các bất biến RBAC/ABAC, tenant và ownership trên chính commit được phát hành; đồng thời duy trì **PEP/PDP và repository guard ở runtime** để một thay đổi hoặc sự cố chuỗi cung ứng không biến thành lỗ hổng truy cập.
+**Key takeaway:** Branch protection is the **authorization layer for source code and policy changes**, not a license for data access. Protect push/merge permissions, reviewers, CI checks, workflows, bots, and deployment paths; verify RBAC/ABAC, tenant, and ownership invariants on the exact released commit; and maintain **runtime PEP/PDP and repository guards** so a code change or supply-chain incident never becomes an access vulnerability.

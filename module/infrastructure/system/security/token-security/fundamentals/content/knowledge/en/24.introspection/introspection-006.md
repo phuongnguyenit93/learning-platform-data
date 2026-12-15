@@ -1,36 +1,36 @@
-# Caching introspection result
+# Caching Introspection Results
 
-Hãy xét một Orders API nhận hàng nghìn request mỗi giây. Mỗi request mang **opaque access token** và API gọi **OAuth 2.0 Token Introspection Endpoint** của authorization server (AS) để kiểm token còn hoạt động hay không. Nếu thực hiện một cuộc gọi mạng cho từng request, độ trễ tăng, AS chịu tải lớn và một sự cố AS có thể ảnh hưởng đồng loạt tới các API. Để giảm chi phí, nhóm phát triển cache kết quả introspection trong 30 phút.
+Consider an Orders API receiving thousands of requests per second. Each request carries an **opaque access token**, and the API calls the authorization server's (AS) **OAuth 2.0 Token Introspection Endpoint** to check whether the token is still active. Making a network call on every request increases latency, burdens the AS, and allows an AS outage to cascade across APIs. To cut costs, the engineering team caches introspection results for 30 minutes.
 
-Vấn đề: người dùng bị khóa tài khoản hoặc token bị thu hồi **ngay sau lần introspection đầu tiên**, nhưng Orders API vẫn đọc cache `active=true` suốt 30 phút. Mọi request mang bản sao token bị đánh cắp có thể tiếp tục được xử lý trong khoảng trễ đó. **Caching introspection result là quyết định về độ trễ thu hồi và mô hình tin cậy, không chỉ là tối ưu hiệu năng.**
+The problem: a user's account is locked or the token is revoked **right after the first introspection**, yet the Orders API keeps reading cached `active=true` for 30 minutes. Any request bearing a stolen copy of the token can continue to be processed during that lag window. **Caching introspection results is a decision about revocation latency and the trust model, not merely a performance optimization.**
 
-Bài này thuộc chương **Introspection**, module **SECURITY_TOKEN_SECURITY_FUNDAMENTALS**. Phạm vi module bao gồm mô hình tin cậy và vòng đời JWT/opaque token, access/refresh token, OAuth 2.0/OIDC, claims, scopes, audience, lưu trữ, thu hồi và phòng chống token theft/replay. Trọng tâm cụ thể là **cách cache kết quả introspection an toàn tại resource server hoặc gateway**: cache cái gì, key/TTL ra sao, lúc nào phải kiểm lại, tác động của revocation, lỗi mạng và quyền thay đổi. Không có cấu hình cache duy nhất phù hợp mọi hệ thống.
+This lesson belongs to the **Introspection** chapter of the **SECURITY_TOKEN_SECURITY_FUNDAMENTALS** module. Module scope covers trust models and the lifecycle of JWT/opaque tokens, access/refresh tokens, OAuth 2.0/OIDC, claims, scopes, audience, storage, revocation, and mitigating token theft/replay. The specific focus here is **how to safely cache introspection results at a resource server or gateway**: what to cache, how to structure keys and TTLs, when to re-verify, and the effects of revocation, network failures, and changing permissions. No single cache configuration fits all systems.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Diễn giải response của **RFC 7662** và phân biệt `active=true` với **quyết định authorization cuối cùng**.
-- Thiết kế cache key bảo vệ bí mật token, cách ly issuer, resource/audience và ngữ cảnh introspection.
-- Chọn TTL từ **token `exp`, chính sách AS, mức rủi ro và revocation-latency budget**; không dùng cache vô hạn.
-- Phân biệt caching kết quả dương tính, `active=false`, transport error và HTTP lỗi của introspection.
-- Thiết kế **fail-closed**, bounded cache, single-flight, cache stampede control và invalidation.
-- Tránh dùng kết quả introspection cũ để bỏ qua **scope, audience, tenant/object policy, DPoP/mTLS proof** trên từng request.
-- Viết Java-style pseudocode, metrics, test cases và quy trình xử lý sự cố khi AS bị chậm, token bị lộ hoặc grant bị thu hồi.
+- Interpret **RFC 7662** responses and distinguish `active=true` from the **final authorization decision**.
+- Design cache keys that protect token confidentiality and isolate issuers, resources/audiences, and introspection contexts.
+- Choose TTLs from **token `exp`, AS policies, risk level, and revocation-latency budgets**; never cache indefinitely.
+- Distinguish caching positive results, `active=false`, transport errors, and introspection HTTP errors.
+- Design **fail-closed behavior**, bounded caches, single-flight coalescing, cache stampede control, and invalidation.
+- Avoid using stale introspection results to skip per-request checks for **scope, audience, tenant/object policy, and DPoP/mTLS proof**.
+- Write Java-style pseudocode, metrics, test cases, and incident playbooks for AS slowdowns, leaked tokens, or revoked grants.
 
-## 1. Introspection là gì trong kiến trúc OAuth 2.0?
+## 1. What Is Introspection in an OAuth 2.0 Architecture?
 
-Theo **RFC 7662 — OAuth 2.0 Token Introspection**, một **protected resource** như Orders API có thể hỏi AS về trạng thái và metadata của một token. Endpoint được AS bảo vệ, RS gửi token cần kiểm qua một kênh đáng tin và nhận JSON response. Đối với opaque token, đây là cách phổ biến để RS xác định token có hiệu lực, thuộc ai, scopes và những điều kiện liên quan.
+Under **RFC 7662 — OAuth 2.0 Token Introspection**, a **protected resource** such as the Orders API can query the AS regarding a token's status and metadata. The endpoint is protected by the AS; the RS submits the token over a trusted channel and receives a JSON response. For opaque tokens, this is the standard way for an RS to determine whether a token is valid, whom it belongs to, its scopes, and related constraints.
 
-| Thành phần | Nhiệm vụ | Ví dụ |
+| Component | Responsibility | Example |
 | --- | --- | --- |
-| OAuth client | Nhận access token và gọi resource API | Web BFF, mobile, worker |
-| Authorization server (AS) | Phát token, lưu trạng thái grant/revocation, cung cấp introspection | `https://login.example.com` |
-| Resource server (RS) | Xác thực token và quyết định quyền trên tài nguyên | `https://api.example.com/orders` |
-| Cache của RS/gateway | Lưu **metadata đã được introspect** trong thời gian có giới hạn | In-memory cache hoặc shared cache bảo vệ |
-| Business policy/entitlement | Quyết định chủ thể được thao tác trên order/tenant nào | Owner/tenant policy, trạng thái đơn |
+| OAuth client | Obtains access tokens and calls resource APIs | Web BFF, mobile app, worker |
+| Authorization server (AS) | Issues tokens, stores grant/revocation state, exposes introspection | `https://login.example.com` |
+| Resource server (RS) | Verifies tokens and enforces resource permissions | `https://api.example.com/orders` |
+| RS/gateway cache | Stores **introspected metadata** for a bounded duration | In-memory cache or protected shared cache |
+| Business policy/entitlement | Decides which principal can act on which order/tenant | Owner/tenant policy, order state |
 
-**Phân biệt OAuth client authentication với RS authentication:** client đã đăng nhập hoặc giữ access token không đồng nghĩa có quyền gọi introspection endpoint. RS thường phải **tự xác thực với AS** qua credential/kênh được đăng ký. Client bên ngoài không nên được phép introspect tùy ý để liệt kê trạng thái token của người khác.
+**Distinguish OAuth client authentication from RS authentication:** a client that logged in or holds an access token is not automatically authorized to call the introspection endpoint. The RS normally must **authenticate itself to the AS** via registered credentials/channels. External clients should never be allowed to call introspection arbitrarily to enumerate other users' token states.
 
-### 1.1. Giao dịch introspection bình thường
+### 1.1. A Normal Introspection Transaction
 
 ```http
 POST /oauth2/introspect HTTP/1.1
@@ -42,9 +42,9 @@ Accept: application/json
 token=<opaque-access-token>&token_type_hint=access_token
 ```
 
-`token_type_hint` là **gợi ý tùy chọn**, không phải điều kiện đủ để AS tin đó là access token. AS phải tự kiểm loại token/độ hiệu lực. HTTP Basic ở đây chỉ là ví dụ một phương thức xác thực resource server; có thể dùng mTLS, private-key JWT hoặc giải pháp AS hỗ trợ. Không đưa token vào URL/query hay log request body.
+`token_type_hint` is an **optional hint**, not sufficient proof for the AS to treat the token as an access token. The AS must verify the actual token type and validity itself. HTTP Basic here is merely one example of resource server authentication; mTLS, `private_key_jwt`, or other AS-supported methods may be used. Never place tokens in URLs/queries or log request bodies.
 
-Response minh họa:
+Illustrative response:
 
 ```http
 HTTP/1.1 200 OK
@@ -64,25 +64,25 @@ Content-Type: application/json
 }
 ```
 
-Response này là **ví dụ có những trường tùy chọn**, không phải schema bắt buộc của mọi AS. Theo RFC 7662, `active` là trường phản hồi cốt lõi; `scope`, `client_id`, `sub`, `aud`, `iss`, `exp` và các trường khác xuất hiện khi AS có và cho phép tiết lộ theo policy. `exp` là **NumericDate theo giây**, không phải thời gian sống tính từ lúc cache.
+This response is an **example containing optional fields**, not a mandatory schema across every AS. Under RFC 7662, `active` is the core response field; `scope`, `client_id`, `sub`, `aud`, `iss`, `exp`, and others appear when the AS has them and permits disclosure per policy. `exp` is a **`NumericDate` in seconds**, not a lifetime counted from cache insertion.
 
-### 1.2. `active=true` không tương đương “cho phép xem Order 42”
+### 1.2. `active=true` Is Not Equivalent to "Allowed to View Order 42"
 
-Ngay cả khi AS trả `active=true`, RS còn phải kiểm:
+Even when the AS returns `active=true`, the RS must still check:
 
-1. Response đến từ **AS tin cậy**, qua đúng kênh introspection đã cấu hình.
-2. Token đúng **loại access token và profile** cho RS; không coi refresh token/ID token là access token.
-3. **Audience/resource binding**: token dành cho Orders API, không phải Billing.
-4. **Scope** có `orders.read` cho endpoint đang gọi.
-5. **Time/state**: token chưa hết hạn, chưa trước `nbf` và còn hợp lệ theo policy.
-6. **Quyền nghiệp vụ hiện hành**: user/tenant có được đọc Order 42 không?
-7. **Sender constraint** nếu token là DPoP/mTLS-bound: proof/certificate của request này còn hợp lệ không?
+1. The response came from a **trusted AS** over the configured introspection channel.
+2. The token matches the **access token type and profile** expected by the RS; never treat refresh tokens or ID tokens as access tokens.
+3. **Audience/resource binding**: the token targets the Orders API, not Billing.
+4. **Scope** includes `orders.read` for the called endpoint.
+5. **Time/state**: token is not expired, not before `nbf`, and valid per policy.
+6. **Current business permissions**: is the user/tenant allowed to read Order 42?
+7. **Sender constraint** if the token is DPoP/mTLS-bound: are the request's proof and certificate valid?
 
-**Cache introspection không phải cache câu trả lời “allow” cho mọi URL.** Response có thể giúp RS xác thực credential, nhưng **authorization decision** phải xét thêm request hiện hành.
+**Caching introspection is not caching a blanket "allow" answer for every URL.** The response helps the RS validate the credential, while the **authorization decision** must evaluate the current request.
 
-## 2. Vì sao phải cache introspection result?
+## 2. Why Cache Introspection Results?
 
-Một hệ thống không cache có thể cần **một round trip tới AS cho mỗi request API**. Khi request rate lớn, số kết nối, TLS overhead, queueing và độ trễ mạng trở thành nút thắt.
+An uncached system may need **one network round trip to the AS per API request**. At high request rates, connection counts, TLS overhead, queueing, and network latency become bottlenecks.
 
 ```mermaid
 sequenceDiagram
@@ -95,74 +95,74 @@ sequenceDiagram
     CACHE-->>RS: MISS
     RS->>AS: POST /introspect + RS authentication
     AS-->>RS: active=true + metadata + exp
-    RS->>RS: Kiểm issuer/aud/scope và policy
-    RS->>CACHE: Cache metadata với TTL có giới hạn
-    RS-->>C: Kết quả nếu đủ quyền
-    C->>RS: GET /orders/43 + cùng AT
-    RS->>CACHE: Lookup cùng key
+    RS->>RS: Check issuer/aud/scope and policy
+    RS->>CACHE: Cache metadata with bounded TTL
+    RS-->>C: Result if authorized
+    C->>RS: GET /orders/43 + same AT
+    RS->>CACHE: Lookup same key
     CACHE-->>RS: HIT: validated introspection metadata
-    RS->>RS: Kiểm TTL + scope + owner của Order 43
-    RS-->>C: Allow/deny cho Order 43
+    RS->>RS: Check TTL + scope + Order 43 owner
+    RS-->>C: Allow/deny for Order 43
 ```
 
-Lợi ích:
+Benefits:
 
-- Giảm tải lên AS/introspection endpoint.
-- Giảm network latency ở các API requests lặp với cùng access token.
-- Giảm áp lực tại AS khi một workload có burst traffic.
-- Tăng khả năng vận hành khi AS tạm chậm, **trong thời hạn mà cache được phép coi là đủ mới**.
+- Reduces load on the AS/introspection endpoint.
+- Lowers network latency on repeated API requests using the same access token.
+- Cushions the AS during burst traffic from workloads.
+- Improves operational resilience during brief AS slowdowns, **for as long as cached data remains acceptably fresh**.
 
-Đổi lại, cache khiến quyết định “token còn active” **không còn luôn mới**. Token có thể bị revoke sau khi cache entry được lưu; quyền hoặc tenant có thể thay đổi. Vì vậy lợi ích hiệu năng cần được lượng hóa cùng **revocation latency**.
+In exchange, caching means the "token is still active" check **is no longer always up to date**. Tokens can be revoked after the entry is cached; permissions or tenant membership can change. Performance gains must therefore be weighed directly against **revocation latency**.
 
-### 2.1. Thời gian tiết kiệm không phải miễn phí
+### 2.1. Saved Latency Is Not Free
 
-Ví dụ để hiểu quy mô, **không phải benchmark thực tế**:
+Scale illustration, **not a real benchmark**:
 
-- Orders API có 8.000 requests/giây.
-- Introspection qua mạng trung bình 20 ms/request khi không có cache.
-- 80% request sử dụng lại token đã được introspect gần đây.
+- Orders API serves 8,000 requests/second.
+- Uncached network introspection averages 20 ms/request.
+- 80% of requests reuse recently introspected tokens.
 
-Nếu cache hit 80%, số lần gọi AS có thể giảm mạnh, nhưng **không được chọn TTL dài chỉ vì muốn hit rate cao**. Đối với endpoint hoàn tiền hay cấp quyền quản trị, thời gian chấp nhận token vừa bị revoke quan trọng hơn 20 ms.
+At an 80% cache hit rate, AS call volume drops sharply, yet **never pick a long TTL merely to chase a higher hit rate**. For refund or admin-privilege endpoints, bounding how long a revoked token stays accepted matters more than saving 20 ms.
 
-## 3. Introspection response có thể được cache không?
+## 3. Can Introspection Responses Be Cached?
 
-**RFC 7662 có thảo luận về caching introspection responses**: resource server có thể cache để cải thiện performance, nhưng phải cân bằng với **rủi ro thông tin trở nên lỗi thời**. Một token đã bị thu hồi có thể vẫn có response `active=true` trong cache cho đến lúc entry hết hạn/được invalidated.
+**RFC 7662 explicitly discusses caching introspection responses**: a resource server may cache them to improve performance, but must balance that against the **risk of stale state**. A revoked token may remain `active=true` in cache until the entry expires or is invalidated.
 
-Thiết kế cần xét đồng thời:
+Design must evaluate simultaneously:
 
-- **Hợp đồng/cache directives của AS**: AS có cho phép giữ kết quả không; có `Cache-Control: no-store` hoặc chính sách tương đương không?
-- **`exp` của token** khi được cung cấp: không cache vượt thời điểm token hết hạn.
-- **Mục tiêu độ trễ thu hồi** của endpoint, dữ liệu và tổ chức.
-- **Khả năng invalidation** chủ động khi AS revoke/disable user/client/grant.
-- **Sự mới của claims/permissions**: scope, audience, tenant entitlements có thể thay đổi sau khi issuance.
-- **Độ tin cậy của cache**: bảo vệ khỏi sửa metadata, lộ PII và kết quả lẫn giữa issuers/tenants.
+- **AS contract/cache directives**: does the AS permit retaining results; is `Cache-Control: no-store` or a similar restriction present?
+- **Token `exp`** when provided: never cache past token expiration.
+- **Revocation-latency targets** for the endpoint, data sensitivity, and organization.
+- **Active invalidation capability** when the AS revokes/disables a user, client, or grant.
+- **Freshness of claims/permissions**: scopes, audiences, and tenant entitlements can change after issuance.
+- **Cache trustworthiness**: protecting against metadata tampering, PII exposure, and cross-issuer/tenant leaks.
 
-**Không có quy tắc RFC 7662 rằng mọi response bắt buộc cache 5 phút hoặc 1 giờ.** TTL phải do hệ thống quyết định theo threat model và ràng buộc của AS.
+**There is no RFC 7662 rule mandating a 5-minute or 1-hour cache.** Each system must determine its TTL based on its threat model and AS constraints.
 
-### 3.1. Quy tắc an toàn dễ nhớ
+### 3.1. Easy-to-Remember Safety Rules
 
-1. **Không cache nếu AS/policy cấm** hoặc không thể xác định được độ mới an toàn.
-2. **Không cache quá `exp`** hoặc quá thời hạn cho phép bởi AS.
-3. **Không cache vô hạn khi thiếu `exp`**; dùng TTL thấp do chính sách cho phép hoặc không cache.
-4. **Không dùng entry `active=true` đã hết TTL** khi introspection endpoint bị lỗi, trừ một cơ chế có risk acceptance rất tường minh và không vượt giới hạn quyền được phép.
-5. **Không cache quyết định business authorization** như “đọc mọi orders được phép” chỉ dựa vào trạng thái token.
+1. **Do not cache if prohibited by the AS/policy** or if safe freshness cannot be determined.
+2. **Never cache past `exp`** or beyond limits permitted by the AS.
+3. **Never cache indefinitely when `exp` is missing**; use a policy-approved low TTL or skip caching.
+4. **Never reuse an expired `active=true` entry** when the introspection endpoint fails, absent a very explicit risk-accepted mechanism that still stays within validity limits.
+5. **Never cache business authorization decisions** like "reading all orders is allowed" solely based on token status.
 
-## 4. Các trạng thái phải phân biệt trước khi cache
+## 4. States That Must Be Distinguished Before Caching
 
-| Tình huống | HTTP/response | Ý nghĩa | Quy tắc cache đề xuất |
+| Scenario | HTTP/Response | Meaning | Recommended Cache Rule |
 | --- | --- | --- | --- |
-| Token active, response hợp lệ | HTTP 200 + `active: true` | AS xác nhận token active trong ngữ cảnh đã hỏi | Có thể cache **ngắn và có ràng buộc** |
-| Token inactive | HTTP 200 + `active: false` | Không coi token active trong ngữ cảnh introspection | Có thể **không cache** hoặc cache âm tính rất ngắn |
-| RS không xác thực được với AS | HTTP 401/403 | **Introspection caller** không hợp lệ/không có quyền | **Không** cache thành token inactive |
-| AS rate limit | HTTP 429 | Dịch vụ đang hạn chế request | Không cache thành `active=false`; backoff/circuit breaker |
-| AS lỗi | HTTP 5xx | Không biết trạng thái token | Không cache thành allow/deny giả |
-| Timeout/DNS/TLS error | Không có response đáng tin | Không biết trạng thái token | **Không** tạo entry `active=false` |
-| HTTP 200 nhưng JSON sai/missing `active` | Invalid introspection response | Không có bằng chứng token hợp lệ | Không cache; fail closed |
-| Response đúng nhưng sai resource audience | HTTP 200 + active=true, `aud` khác | Token không dành cho RS này | Không allow; không chia sẻ cache làm token hợp lệ ở RS khác |
+| Active token, valid response | HTTP 200 + `active: true` | AS confirms token active in queried context | May cache **briefly and with bindings** |
+| Inactive token | HTTP 200 + `active: false` | Token not active in introspection context | **Do not cache** or cache negatively very briefly |
+| RS fails authentication to AS | HTTP 401/403 | **Introspection caller** invalid/unauthorized | **Never** cache as token inactive |
+| AS rate limit | HTTP 429 | Service throttling requests | Never cache as `active=false`; backoff/circuit breaker |
+| AS failure | HTTP 5xx | Token status unknown | Never cache as fake allow/deny |
+| Timeout/DNS/TLS error | No trusted response | Token status unknown | **Never** create an `active=false` entry |
+| HTTP 200 yet bad JSON/missing `active` | Invalid introspection response | No proof token is valid | Do not cache; fail closed |
+| Valid response yet wrong audience | HTTP 200 + `active=true`, different `aud` | Token not meant for this RS | Deny; never share cache to validate at another RS |
 
-### 4.1. `active=false` khác lỗi hệ thống
+### 4.1. `active=false` Differs from System Errors
 
-AS có thể trả:
+The AS may return:
 
 ```http
 HTTP/1.1 200 OK
@@ -171,48 +171,48 @@ Content-Type: application/json
 {"active": false}
 ```
 
-Đây là **kết quả introspection hợp lệ** cho token không active hoặc AS không cung cấp thông tin trong ngữ cảnh này. Theo RFC 7662, một response inactive thường chỉ cần `active=false`; không yêu cầu AS giải thích “token hết hạn hay bị thu hồi”, tránh lộ thông tin.
+This is a **valid introspection result** for an inactive token or one for which the AS discloses no details in this context. Per RFC 7662, an inactive response typically needs only `active=false`; do not expect the AS to explain "expired vs. revoked," avoiding information leakage.
 
-Ngược lại, timeout hay HTTP 503 **không phải** `active=false`. Nếu cache lỗi mạng thành “token không hợp lệ” trong nhiều phút, hệ thống có thể gây **đăng xuất hàng loạt hoặc denial of service do negative caching sai**.
+Conversely, timeouts or HTTP 503 are **not** `active=false`. Caching network errors as "invalid token" for minutes can cause **mass logouts or self-inflicted denial of service via false negative caching**.
 
-### 4.2. Token vừa phát nhưng AS replication chưa đồng bộ
+### 4.2. Newly Minted Token Before AS Replication Syncs
 
-Một token mới phát có thể tạm trả `active=false` trên một AS replica do độ trễ nhất quán trong hệ thống cụ thể. Negative caching dài có thể khiến token hợp lệ tiếp tục bị từ chối sau khi replica cập nhật. Bởi vậy **không cache âm tính hoặc dùng TTL rất ngắn** nếu threat model cho phép; cùng lúc không giả định token sẽ sớm valid để cấp quyền trước khi AS xác nhận.
+A newly issued token might briefly return `active=false` on an AS replica due to eventual consistency in a particular deployment. Long negative caching can keep rejecting a valid token even after the replica catches up. Therefore, **avoid negative caching or use an ultra-short TTL** if the threat model permits, while never assuming a token will soon become valid and allowing access before the AS confirms it.
 
-## 5. Caching positive và negative results
+## 5. Caching Positive and Negative Results
 
-**Positive cache** lưu thông tin đáng tin đã xác minh cho `active=true`. Nó giúp hiệu năng nhưng mang **staleness/revocation risk**.
+**Positive caching** stores verified trusted info for `active=true`. It boosts performance at the cost of **staleness/revocation risk**.
 
-**Negative cache** lưu kết luận `active=false` để giảm brute force hoặc token probing gây tải AS. Nó có thể hữu ích nhưng gây **false-negative kéo dài** khi AS replication trễ hoặc token state thay đổi; lại có thể bị dùng để gây cache flooding bằng hàng triệu token giả.
+**Negative caching** stores `active=false` to curb AS load during brute force or token probing. While helpful, it risks **prolonged false-negatives** during AS replication lag or state transitions, and can be exploited to cause cache flooding with millions of fake tokens.
 
-| Loại entry | Lợi ích | Nguy cơ | Cách tiếp cận |
+| Entry Type | Benefit | Risk | Approach |
 | --- | --- | --- | --- |
-| Positive `active=true` | Giảm request với token hợp lệ dùng lặp | Revoked token vẫn dùng được trong TTL | Bound theo exp, AS policy, revocation budget |
-| Negative `active=false` | Giảm lặp lại request token không hợp lệ | DoS/collision/cache flood, state có thể thay đổi | **Không cache** hoặc TTL rất ngắn, giới hạn bộ nhớ |
-| Error/unknown | Không có lợi ích authorization đáng tin | Cache lỗi thành allow/deny | **Không lưu thành quyết định token** |
+| Positive `active=true` | Cuts calls for reused valid tokens | Revoked tokens work within TTL | Bound by `exp`, AS policy, revocation budget |
+| Negative `active=false` | Cuts repeated calls for invalid tokens | DoS/collision/cache flood, state may change | **No cache** or very short TTL, memory-bounded |
+| Error/unknown | No trustworthy authorization benefit | Turns errors into allow/deny | **Never store as a token decision** |
 
-### 5.1. Cách cache negative không tạo kênh tấn công mới
+### 5.1. Negative Caching Without Creating New Attack Channels
 
-Nếu quyết định dùng negative cache:
+If negative caching is used:
 
-- Bảo đảm là **HTTP 200 + `active=false` thật từ AS tin cậy**.
-- TTL ngắn hơn positive TTL nếu hợp lý và có policy cụ thể.
-- Cache key vẫn bao gồm issuer/RS authorization context.
-- Giới hạn size/eviction theo client/IP/rate control để attacker không lấp đầy cache.
-- Không để negative entry của một ngữ cảnh được dùng trong ngữ cảnh khác, khi introspection policy phụ thuộc caller.
-- Không biến lỗi AS/HTTP 401 của RS thành `active=false`.
+- Ensure it comes from a genuine **HTTP 200 + `active=false` from a trusted AS**.
+- Keep TTL shorter than positive TTL if appropriate under explicit policy.
+- Cache keys must still include issuer/RS authorization context.
+- Bound size/eviction per client/IP/rate limit so attackers cannot fill the cache.
+- Never share a negative entry from one context into another when introspection policy depends on the caller.
+- Never turn AS errors or RS HTTP 401s into `active=false`.
 
-**Negative cache không thay rate limiting tại API/AS** và không phải biện pháp phòng brute force duy nhất.
+**Negative caching does not replace rate limiting at the API/AS** and is not a standalone anti-brute-force control.
 
-## 6. TTL: giới hạn bởi `exp` và revocation budget
+## 6. TTL: Bounded by `exp` and Revocation Budget
 
-Đây là quyết định bảo mật quan trọng nhất. Với response `active=true` có `exp`, thời gian còn lại của token:
+This is the most critical security decision. Given an `active=true` response with `exp`, remaining token lifetime is:
 
 ```text
 remaining_token_lifetime = exp_epoch_seconds - trusted_current_epoch_seconds
 ```
 
-Một chính sách conservative:
+A conservative policy:
 
 ```text
 positive_cache_ttl =
@@ -224,45 +224,45 @@ positive_cache_ttl =
     ))
 ```
 
-Công thức **minh họa policy**, không phải công thức bắt buộc trong RFC. Từng giới hạn phải tồn tại thực tế; nếu một điều kiện thiết yếu không xác định, chọn TTL ngắn an toàn hoặc **không cache**. `AS_permitted_cache_ttl` có thể đến từ cache headers/contract hoặc policy do tổ chức thiết lập, không tự bịa một số mặc định.
+This formula **illustrates policy**, not a mandatory RFC formula. Each bound must actually exist; if an essential bound is unknown, pick a safe short TTL or **do not cache**. `AS_permitted_cache_ttl` may come from cache headers/contracts or organizational policy—never invent an arbitrary default.
 
-### 6.1. Các ví dụ TTL
+### 6.1. TTL Examples
 
-| Bối cảnh | `exp` còn lại | Max TTL cấu hình | Revocation budget | TTL positive tối đa theo ví dụ |
+| Context | Remaining `exp` | Configured Max TTL | Revocation Budget | Example Max Positive TTL |
 | --- | --- | --- | --- | --- |
-| API đọc dữ liệu phổ thông | 10 phút | 60 giây | 60 giây | ≤60 giây, trừ clock skew/AS policy |
-| API hoàn tiền nhạy cảm | 10 phút | 30 giây | 5 giây | ≤5 giây; có thể cần introspection mỗi request |
-| Token sắp hết hạn | 3 giây | 60 giây | 60 giây | ≤3 giây, thường trừ safety margin |
-| Token đã hết hạn | 0 | 60 giây | 60 giây | **0: không cache positive/không allow** |
-| Response không có `exp` | Không xác định | 60 giây | 10 giây | Chỉ cache nếu policy có TTL an toàn; mặc định thận trọng là **không cache** |
+| General read-only API | 10 min | 60 s | 60 s | ≤60 s, minus clock skew/AS policy |
+| Sensitive refund API | 10 min | 30 s | 5 s | ≤5 s; may need per-request introspection |
+| Near-expiry token | 3 s | 60 s | 60 s | ≤3 s, usually minus safety margin |
+| Expired token | 0 | 60 s | 60 s | **0: no positive cache / deny** |
+| Response missing `exp` | Unknown | 60 s | 10 s | Cache only if policy defines safe TTL; conservative default is **do not cache** |
 
-Các thời gian **chỉ là ví dụ quyết định kiến trúc**, không đại diện cấu hình bắt buộc của RFC 7662 hoặc lời khuyên tuyệt đối. Một yêu cầu thu hồi “ngay” không thể chỉ dựa vào cache TTL khác 0.
+These timings are **architectural decision examples only**, not mandatory RFC 7662 guidelines or absolute prescriptions. An "immediate" revocation requirement cannot rely on any non-zero cache TTL alone.
 
-### 6.2. Đừng hiểu sai `exp`
+### 6.2. Do Not Misread `exp`
 
-`exp` thường là **Unix timestamp theo giây**, không phải “giây kể từ response”. Ví dụ `exp=1795000600` là timestamp, không phải cache 1.795 tỷ giây.
+`exp` is usually a **Unix timestamp in seconds**, not "seconds from response." For example, `exp=1795000600` is a timestamp, not a command to cache for 1.795 billion seconds.
 
 ```text
-SAI:
+WRONG:
     ttl = exp
 
-SAI:
-    ttl = token.expires_in đã lấy từ authorization request cũ
+WRONG:
+    ttl = token.expires_in captured from an old authorization request
 
-ĐÚNG VỀ NGUYÊN TẮC:
+RIGHT IN PRINCIPLE:
     remaining = exp_epoch_seconds - now_epoch_seconds
     ttl = min(remaining - margin, cache_policy_limit, revocation_limit)
 ```
 
-RS phải xử lý clock skew có giới hạn và dùng **monotonic timer/expiry deadline** để quản lý thời gian sống của entry sau khi tính TTL, tránh NTP/time jump làm kéo dài cache.
+The RS must handle bounded clock skew and use a **monotonic timer/expiry deadline** to enforce entry lifetime after computing TTL, preventing NTP/time jumps from extending caches.
 
-### 6.3. Cache TTL không phải access-token TTL
+### 6.3. Cache TTL Is Not Access-Token TTL
 
-Access token có thể sống 15 phút nhưng introspection cache chỉ được phép sống 10 giây. Hết TTL **không làm token hết hạn**; nó chỉ buộc RS **hỏi lại AS**. Ngược lại, token hết `exp` phải bị từ chối dù cache entry còn tồn tại do bug.
+An access token may live 15 minutes while its introspection cache is allowed only 10 seconds. Cache expiry **does not expire the token**; it simply forces the RS to **re-query the AS**. Conversely, a token past `exp` must be rejected even if a buggy cache entry remains.
 
-### 6.4. Thực thi revocation SLA cần xem cả propagation delay
+### 6.4. Enforcing Revocation SLAs Must Include Propagation Delay
 
-Nếu tổ chức muốn token bị thu hồi không còn dùng được sau **tối đa 10 giây**, thì TTL 10 giây **chưa chắc đủ** khi AS mất vài giây để cập nhật trạng thái across replicas. Cần tính:
+If the organization requires revoked tokens to stop working within **at most 10 seconds**, a 10-second TTL **may still fail** if the AS takes several seconds to propagate state across replicas. Account for:
 
 ```text
 worst_case_revocation_delay
@@ -271,13 +271,13 @@ worst_case_revocation_delay
   + request/in-flight_processing_allowance
 ```
 
-Đây là **ước lượng mô hình**, không phải công thức thời gian chính xác cho mọi hệ thống. Đảm bảo SLA thực tế bằng failure tests và quan sát end-to-end; với tác vụ tài chính rất nhạy cảm, có thể cần **denylist/state check độc lập trên từng giao dịch**.
+This is a **conceptual estimate**, not an exact timing formula for all systems. Verify the real SLA with failure tests and end-to-end observability; for highly sensitive financial operations, **independent per-transaction denylist/state checks** may be needed.
 
-## 7. Cache key phải phản ánh ranh giới tin cậy
+## 7. Cache Keys Must Reflect Trust Boundaries
 
-**Không dùng một token string làm key rồi tái sử dụng response trên mọi API/issuer** nếu introspection policy phụ thuộc caller. Cùng một token có thể được AS xử lý khác nhau tùy **resource server credentials, tenant, token family/profile hoặc context introspection**.
+**Never use a bare token string as the key to reuse responses across every API/issuer** if introspection policy depends on the caller. The same token may be handled differently by the AS depending on **resource server credentials, tenant, token family/profile, or introspection context**.
 
-Một cache key nội bộ có thể gồm:
+An internal cache key might contain:
 
 ```text
 CacheKey = (
@@ -290,61 +290,61 @@ CacheKey = (
 )
 ```
 
-Đây là **thiết kế đề xuất**, không phải một yêu cầu về key format từ RFC 7662. Nếu AS bảo đảm kết quả introspection hoàn toàn độc lập RS caller, một số chiều có thể tối ưu theo contract; ngược lại **không bỏ chiều bảo mật chỉ để tăng hit ratio**.
+This is a **recommended design**, not an RFC 7662 key-format requirement. If the AS guarantees introspection outputs are completely independent of the RS caller, some dimensions can be tuned under contract; otherwise **never drop security dimensions merely to raise hit ratios**.
 
-### 7.1. Vì sao không dùng raw token làm cache key?
+### 7.1. Why Not Use Raw Tokens as Cache Keys?
 
-- Debuggers/cache diagnostics có thể hiển thị danh sách keys.
-- Shared cache snapshot/eviction logs/metrics có thể vô tình lộ bearer token.
-- Token bị sao chép từ cache key có thể được trình trực tiếp tới API.
+- Debuggers/cache diagnostics may list keys.
+- Shared cache snapshots/eviction logs/metrics may inadvertently expose bearer tokens.
+- A token copied from a cache key could be replayed directly against the API.
 
-Nếu cần lookup theo token, dùng **HMAC với secret được quản lý** làm key/fingerprint nội bộ, kết hợp domain separation bằng issuer/RS context. Không dùng fingerprint để **in công khai trong log**; một hash cũng có thể trở thành tracking identifier.
+When indexing by token, use an **HMAC with a managed secret** as the internal key/fingerprint, combined with domain separation by issuer/RS context. Never print fingerprints **openly into logs**; hashes can still act as tracking identifiers.
 
-### 7.2. HMAC key và rotation
+### 7.2. HMAC Keys and Rotation
 
-Secret dùng cho cache key HMAC phải được bảo vệ khác với client secrets/tokens và có chính sách rotation. Khi xoay key, cache cũ có thể tự miss và được xóa dần; đừng cố chuyển dữ liệu bằng cách ghi raw token để “tính lại hash”.
+Secrets used for cache-key HMACs must be protected separately from client secrets/tokens and follow a rotation policy. During key rotation, older cache entries naturally miss and age out; never retain raw tokens just to "recompute hashes."
 
-### 7.3. Chống key collision và cache poisoning
+### 7.3. Preventing Key Collisions and Cache Poisoning
 
-Không rút token thành vài ký tự đầu/cuối hoặc dùng `client_id` làm cache key. Hai bearer tokens của cùng client có thể có **scope/audience/expiry/subject khác nhau**. Tránh băm không có namespace hoặc truncate digest quá ngắn dễ collision.
+Never truncate tokens to a few leading/trailing characters or key solely by `client_id`. Two bearer tokens from the same client can have **different scopes, audiences, expirations, or subjects**. Avoid unnamespaced hashes or overly short truncated digests prone to collisions.
 
-**Cache poisoning** xảy ra khi attacker điều khiển key hoặc metadata để một kết quả `active=true` của token A được dùng cho token B/context B. Cache phải nhận metadata **chỉ từ introspection response đã xác minh**, không lấy `active=true`/`scope` từ HTTP headers mà client bên ngoài tự khai.
+**Cache poisoning** occurs when an attacker manipulates keys or metadata so that an `active=true` result for token A applies to token B or context B. The cache must ingest metadata **exclusively from verified introspection responses**, never pulling `active=true`/`scope` from external client-supplied HTTP headers.
 
-## 8. Context binding: issuer, audience, scope và tenant
+## 8. Context Binding: Issuer, Audience, Scope, and Tenant
 
-Ví dụ cùng hệ thống có:
+Example system containing:
 
-| RS | Expected audience | Scope cần | Tenant policy |
+| RS | Expected Audience | Required Scope | Tenant Policy |
 | --- | --- | --- | --- |
-| Orders | `https://api.example.com/orders` | `orders.read` | Order thuộc tenant được phép |
-| Billing | `https://api.example.com/billing` | `billing.invoices.read` | Hóa đơn thuộc tenant được phép |
-| Refunds | `https://api.example.com/refunds` | `refunds.create` | Quyền phê duyệt/hạn mức |
+| Orders | `https://api.example.com/orders` | `orders.read` | Order belongs to permitted tenant |
+| Billing | `https://api.example.com/billing` | `billing.invoices.read` | Invoice belongs to permitted tenant |
+| Refunds | `https://api.example.com/refunds` | `refunds.create` | Approval rights / limits |
 
-Một introspection response `active=true` từ Orders **không đủ để Billing cho phép**, ngay cả khi hai RS dùng chung AS và cùng access token string.
+An `active=true` introspection response from Orders **is insufficient for Billing to allow access**, even when both RSs share an AS and the same access token string.
 
-### 8.1. Audience có thể không có trong introspection response
+### 8.1. Audience May Be Absent from Introspection Responses
 
-RFC 7662 không yêu cầu mọi AS trả `aud`. Nếu metadata không có audience, RS phải có **hợp đồng đáng tin** bảo đảm token được ràng buộc đúng resource context. **`active=true` đơn lẻ không chứng minh token dành cho API này.**
+RFC 7662 does not force every AS to return `aud`. If audience metadata is absent, the RS must rely on a **trusted contract** guaranteeing the token is bound to the right resource context. **`active=true` alone does not prove the token is for this API.**
 
-Đừng sửa bằng cách lấy `aud` trong request do OAuth client tự khai rồi tin nó. Resource binding phải đến từ **AS/registration/token profile/policy đáng tin**.
+Never work around this by reading `aud` from an OAuth-client-supplied request field and trusting it. Resource binding must originate from a **trusted AS/registration/token profile/policy**.
 
-### 8.2. Scope phải được kiểm trên từng endpoint
+### 8.2. Scope Must Be Checked Per Endpoint
 
-`active=true, scope=orders.read` có thể dùng để truy cập `GET /orders/42` nếu object policy cho phép, nhưng **không được** dùng cho `POST /orders/42/cancel` cần `orders.cancel`. Không lưu cache value thành `authorized=true` cho toàn bộ Orders API.
+`active=true, scope=orders.read` may permit accessing `GET /orders/42` if object policy allows, yet **must not** permit `POST /orders/42/cancel` requiring `orders.cancel`. Never cache a value as `authorized=true` across the entire Orders API.
 
-### 8.3. Tenant và object permission có thể đổi ngay
+### 8.3. Tenant and Object Permissions Can Change Immediately
 
-Token introspection cached cho `sub=user-42`, nhưng user bị loại khỏi tenant A giữa hai requests. Nếu RS chỉ dựa trên cached scopes thì sẽ cho truy cập quá quyền. Cần:
+Cached token introspection shows `sub=user-42`, yet the user is removed from tenant A between two requests. Relying solely on cached scopes grants excess access. You must:
 
-- Kiểm tenant/owner với policy hiện hành khi xử lý request.
-- Nếu policy cũng được cache, phải có **lifecycle/TTL/invalidation riêng**, không gộp mù vào introspection TTL.
-- Đối với tài nguyên nhạy cảm, xét policy tại thời điểm thao tác/transaction và audit.
+- Check tenant/owner against current policy when handling requests.
+- If policies themselves are cached, give them their **own lifecycle/TTL/invalidation**, never merging blindly into the introspection TTL.
+- For sensitive resources, evaluate policy at operation/transaction time and audit.
 
-**Authentication status và object-level authorization là hai lớp cache khác nhau.**
+**Authentication status and object-level authorization belong to two distinct cache layers.**
 
-## 9. Cache cái gì: metadata tối thiểu, không phải mọi dữ liệu của AS
+## 9. What to Cache: Minimal Metadata, Not Everything from the AS
 
-Một entry cache nên chứa **đủ metadata để RS ra quyết định xác thực token theo hợp đồng**, đồng thời hạn chế thu thập PII:
+A cache entry should hold **just enough metadata for the RS to make contracted token-validation decisions**, while minimizing PII storage:
 
 ```text
 CachedIntrospectionEntry {
@@ -364,203 +364,203 @@ CachedIntrospectionEntry {
 }
 ```
 
-Đây là **schema minh họa**. Không phải AS nào cũng cung cấp từng field, và **không được tự điền giá trị đáng tin nếu AS không xác nhận**. Cache có thể lưu structured data + validation metadata, không cần serialize toàn bộ JSON introspection response có claims không sử dụng.
+This is an **illustrative schema**. Not every AS supplies every field, and **never populate trusted values if the AS did not confirm them**. The cache can store structured records + validation metadata without serializing the entire raw JSON introspection response with unused claims.
 
-### 9.1. Tránh cache quá nhiều PII
+### 9.1. Avoid Caching Excess PII
 
-Nếu RS chỉ cần `sub`, `client_id`, `scope`, `aud` và thời hạn, không nên lưu `email`, địa chỉ, `name` hay những thông tin nhạy cảm khác chỉ vì response có. Cần retention policy, memory dumps, backup protection và access audit cho distributed cache.
+If the RS needs only `sub`, `client_id`, `scope`, `aud`, and lifetimes, avoid storing `email`, physical addresses, `name`, or other sensitive details merely because the response carried them. Maintain retention policies, memory-dump hygiene, backup protection, and access audits for distributed caches.
 
-### 9.2. Cache entry phải bất biến trong TTL
+### 9.2. Cache Entries Must Be Immutable During Their TTL
 
-Một request không được tự sửa `scopes` trong shared cache; khi policy thay đổi cần **invalidate/revalidate** thay vì cho caller nâng quyền tại chỗ. Cân nhắc immutable records và tách kết quả introspection khỏi mutable authorization decision.
+No request should mutate `scopes` in a shared cache; when policy changes, **invalidate/revalidate** rather than allowing in-place privilege modifications. Prefer immutable records and keep introspection results separate from mutable authorization decisions.
 
-## 10. Cache placement: tại từng instance, gateway hay distributed cache?
+## 10. Cache Placement: Per Instance, Gateway, or Distributed Cache?
 
-| Vị trí | Lợi ích | Nhược điểm | Khi phù hợp |
+| Location | Pros | Cons | When Suitable |
 | --- | --- | --- | --- |
-| In-memory mỗi RS instance | Nhanh, không thêm hop, isolation tự nhiên | Nhiều cache copies, miss khi scale, revoke không đồng đều | API vừa/nhỏ, TTL rất ngắn |
-| Gateway-level cache | Giảm introspection trước các services | Dễ nhầm context giữa APIs nếu key chung; gateway thành điểm tập trung | Gateway kiểm **token profile/audience** theo từng route |
-| Distributed cache (Redis tương đương) | Shared hits, coordinated eviction | Cache chứa metadata nhạy cảm, network dependency, ACL, key rotation | Nhiều instances, có vận hành bảo mật trưởng thành |
-| Hybrid local + distributed | Hit nhanh và chia sẻ | Hai tầng TTL/invalidation khó hơn, stale windows cộng dồn | Rất tải cao, có kiểm soát phức tạp |
-| Không cache | Trạng thái token mới nhất theo thời điểm gọi AS | Tăng latency và AS dependency | Endpoint đặc biệt nhạy cảm hoặc yêu cầu revoke gần tức thì |
+| In-memory per RS instance | Fast, no extra hop, natural isolation | Multiple cache copies, cold misses on scale-out, uneven revocation | Small/medium APIs, very short TTLs |
+| Gateway-level cache | Reduces introspection across services | Easy to mix API contexts if keys are shared; gateway becomes central choke point | Gateway enforces per-route **token profile/audience** |
+| Distributed cache (Redis or equivalent) | Shared hits, coordinated eviction | Cache holds sensitive metadata, network dependency, ACLs, key rotation | Multi-instance setups with mature security ops |
+| Hybrid local + distributed | Fast hits plus sharing | Harder two-tier TTL/invalidation, cumulative stale windows | High load with sophisticated controls |
+| No cache | Freshest token state as of AS call | Higher latency and AS dependency | Ultra-sensitive endpoints or near-instant revocation needs |
 
-### 10.1. Hai tầng cache không được cộng TTL vô ý
+### 10.1. Two Cache Tiers Must Not Accidentally Double the TTL
 
-Nếu distributed cache giữ 60 giây rồi local cache nhận response và **reset TTL về 60 giây**, token có thể được chấp nhận gần **120 giây** kể từ introspection thật. Cần **absolute/origin expiry deadline** được chuyển xuyên suốt:
+If a distributed cache retains a response for 60 seconds and a local cache fetches it and **resets the TTL to 60 seconds**, the token could stay accepted for nearly **120 seconds** after real introspection. Propagate an **absolute/origin expiry deadline** across tiers:
 
 ```text
 introspected_at = T0
 absolute_cache_expiry = T0 + approved_TTL
 
-Local cache nhận entry lúc T0 + 50s:
+Local cache receives entry at T0 + 50s:
     local_remaining = absolute_cache_expiry - now
-    KHÔNG reset TTL về approved_TTL
+    DO NOT reset TTL to approved_TTL
 ```
 
-Khi serialized/distributed, lưu timestamp đã được chuẩn hóa cùng policy và clock-skew margin; dùng monotonic countdown tại local instance sau khi tính lại remaining lifetime. **Hạn sử dụng của entry không được tái tạo vô hạn mỗi hop.**
+When serialized/distributed, store the normalized timestamp alongside policy and clock-skew margins; use a monotonic countdown locally after computing remaining lifetime. **An entry's lifetime must never regenerate on every hop.**
 
-### 10.2. Gateway không thay business authorization
+### 10.2. A Gateway Does Not Replace Business Authorization
 
-Gateway cache có thể đưa verified identity context đến backend qua kênh tin cậy. Backend vẫn kiểm object/tenant permissions. Không cho browser tự gửi `X-Verified-Subject` hoặc `X-Verified-Scope` được gateway tin. Nếu service có thể bị gọi trực tiếp bỏ qua gateway, nó cần tự verify credential/upstream identity hoặc có chặn mạng đáng tin.
+A gateway cache can pass verified identity context to backends over a trusted channel. Backends must still enforce object/tenant permissions. Never let browsers submit `X-Verified-Subject` or `X-Verified-Scope` headers trusted by the gateway. If a service is reachable directly bypassing the gateway, it must verify upstream identity/credentials itself or rely on trusted network blocking.
 
-## 11. Cache stampede, single-flight và bounded concurrency
+## 11. Cache Stampede, Single-Flight, and Bounded Concurrency
 
-Khi một access token phổ biến hết cache TTL, hàng nghìn requests có thể đồng thời miss và **dồn tải introspection AS** (cache stampede). Một mẫu giảm tải:
+When a heavily used access token's cache TTL expires, thousands of requests can miss simultaneously and **flood AS introspection** (cache stampede). A mitigation pattern:
 
-1. Lookup cache theo key đã được bound.
-2. Nếu hit và **chưa hết hạn**, tiếp tục validation/request policy.
-3. Nếu miss, **chỉ một worker** trong instance/group gọi AS cho key đó (**single-flight**).
-4. Các request khác chờ kết quả trong timeout có giới hạn.
-5. Khi response hợp lệ, lưu **một** entry với TTL đã tính; trả metadata giống nhau cho những request chờ.
-6. Nếu AS lỗi, tất cả request được xử lý **fail closed** theo policy; không tạo một allow entry giả.
+1. Look up the bound key in cache.
+2. On hit and **unexpired**, proceed with validation/request policies.
+3. On miss, **only one worker** in the instance/group calls the AS for that key (**single-flight**).
+4. Other requests wait for the result within a bounded timeout.
+5. On valid response, store **one** entry with the computed TTL and share the metadata with waiting requests.
+6. On AS failure, all requests **fail closed** per policy; never synthesize a fake allow entry.
 
 ```mermaid
 flowchart TD
-    R[Request Bearer token] --> K[Tạo cache key theo issuer/RS/token]
-    K --> H{Entry chưa hết hạn?}
-    H -->|Có| V[Kiểm resource/scope/tenant/proof trên request]
-    H -->|Không| SF{Có introspection cùng key đang chạy?}
-    SF -->|Có| W[Chờ single-flight có timeout]
-    SF -->|Không| I[POST introspection qua AS đáng tin]
+    R[Bearer token request] --> K[Build cache key with issuer/RS/token]
+    K --> H{Unexpired entry exists?}
+    H -->|Yes| V[Check resource/scope/tenant/proof on request]
+    H -->|No| SF{Introspection in flight for same key?}
+    SF -->|Yes| W[Wait on single-flight with timeout]
+    SF -->|No| I[POST introspection to trusted AS]
     I --> RESP{HTTP 200 + valid JSON?}
-    RESP -->|Không| FAIL[Fail closed, không cache error thành token state]
-    RESP -->|Có| TTL[Kiểm active + bindings + TTL policy]
-    TTL --> C[Cache có giới hạn hoặc không cache]
+    RESP -->|No| FAIL[Fail closed, never cache error as token state]
+    RESP -->|Yes| TTL[Check active + bindings + TTL policy]
+    TTL --> C[Bounded cache or skip caching]
     C --> V
     W --> V
-    V --> AUTH{Token + quyền request hợp lệ?}
-    AUTH -->|Có| ALLOW[Allow]
-    AUTH -->|Không| DENY[Deny]
+    V --> AUTH{Token + request permissions valid?}
+    AUTH -->|Yes| ALLOW[Allow]
+    AUTH -->|No| DENY[Deny]
 ```
 
-**Sơ đồ là mô hình luồng cơ bản**, các nhánh inactive/timeout phải được xử lý tường minh trong code. Shared single-flight không được để request của tenant/RS khác **đợi rồi dùng nhầm** response từ một introspection context khác.
+**The diagram illustrates the baseline flow**; inactive and timeout branches must be explicitly handled in code. Shared single-flight must never cause a request from another tenant/RS to **wait on and mistakenly reuse** a response from a different introspection context.
 
-### 11.1. Backpressure và AS rate limits
+### 11.1. Backpressure and AS Rate Limits
 
-Ngoài single-flight, cần:
+Alongside single-flight, enforce:
 
-- Bounded thread pool, queue và concurrency semaphore.
-- HTTP connection pool, request timeout, circuit breaker và bounded retry.
-- Rate limit token-guessing/bot requests ở gateway, tránh attacker ép AS introspect token giả.
-- Không retry đồng loạt khi AS 429/503; dùng backoff có giới hạn và jitter.
-- Bảo vệ cache bằng max size, eviction policy và tenant/client quotas khi phù hợp.
+- Bounded thread pools, queues, and concurrency semaphores.
+- HTTP connection pools, request timeouts, circuit breakers, and bounded retries.
+- Rate limits on token-guessing/bot traffic at the gateway, preventing attackers from forcing the AS to introspect fake tokens.
+- Avoid synchronized retry storms on AS `429`/`503`; use bounded backoff with jitter.
+- Protect caches with max size, eviction policies, and tenant/client quotas as appropriate.
 
-### 11.2. Pre-warm/refresh-ahead có thể làm token sống lâu hơn?
+### 11.2. Can Pre-Warming/Refresh-Ahead Keep a Token Alive Longer?
 
-Nếu mỗi lần “refresh cache” tự reset TTL mà không kiểm AS lại, token bị revoke có thể tiếp tục valid vô hạn. **Refresh-ahead phải gọi introspection thật**, nhận response mới và vẫn không được kéo dài qua token `exp`/policy.
+If every "cache refresh" resets the TTL without re-checking the AS, revoked tokens stay valid forever. **Refresh-ahead must genuinely call introspection**, receive a fresh response, and still never extend past token `exp`/policy.
 
-Không để một background refresh chưa hoàn thành biến entry đã hết hạn thành “temporarily valid” trừ khi hệ thống có một cơ chế stale data được risk-accepted rất cụ thể.
+Never allow an incomplete background refresh to turn an expired entry into "temporarily valid" unless the system explicitly has a risk-accepted stale-data mechanism.
 
-## 12. AS outage: cache hit còn hạn và cache miss phải xử lý khác nhau
+## 12. AS Outages: Unexpired Cache Hits vs. Cache Misses Must Differ
 
-Khi AS không thể introspect:
+When the AS cannot introspect:
 
-| Tình huống | Có bằng chứng token active còn mới? | Quyết định an toàn |
+| Scenario | Fresh Evidence of Active Token? | Safe Decision |
 | --- | --- | --- |
-| Cache hit chưa hết TTL/policy | **Có**, trong cửa sổ stale được chấp nhận | Có thể xử lý tiếp, vẫn kiểm authorization per request |
-| Cache miss | **Không** | Không allow; trả lỗi phù hợp, có thể 503/401 theo failure contract |
-| Cache entry đã hết hạn | **Không còn** | Không sử dụng để allow |
-| `active=false` còn trong negative cache được phép | Có bằng chứng token không active gần đây | Deny; không thử “allow vì AS down” |
-| HTTP 401 introspection RS credentials sai | Không có token status đáng tin | Sửa RS authentication, không bỏ auth để fallback |
+| Cache hit within TTL/policy | **Yes**, within accepted stale window | May proceed, still checking per-request authorization |
+| Cache miss | **No** | Deny; return appropriate error, e.g. 503/401 per failure contract |
+| Expired cache entry | **No longer** | Do not use to allow |
+| `active=false` inside permitted negative cache | Recent evidence token is inactive | Deny; never "allow because AS is down" |
+| HTTP 401 wrong RS introspection credentials | No trustworthy token status | Fix RS authentication; never bypass auth as fallback |
 
-### 12.1. Fail closed nhưng phân biệt lỗi vận hành
+### 12.1. Fail Closed While Distinguishing Operational Errors
 
-**Fail closed** nghĩa là **không cấp quyền khi không đủ bằng chứng**, không nhất thiết trả 401 cho mọi sự cố. Nếu introspection endpoint down và RS không thể kiểm token, trả 503 có thể phản ánh đúng **unavailable dependency**, giúp client không tự xóa credentials như khi token thực sự bị từ chối.
+**Fail closed** means **never granting access without sufficient evidence**, not necessarily returning 401 for every outage. If the introspection endpoint is down and the RS cannot check the token, returning `503` accurately communicates an **unavailable dependency**, keeping clients from deleting valid credentials as they would on rejection.
 
-API không được để `try/catch` biến mọi exception thành `active=true` hoặc bỏ qua authentication để giữ uptime.
+The API must never have a `try/catch` turning exceptions into `active=true` or skipping authentication to preserve uptime.
 
-### 12.2. Stale-while-revalidate có phù hợp không?
+### 12.2. Is `stale-while-revalidate` Appropriate?
 
-Trong HTTP caching nội dung tĩnh, stale-while-revalidate đôi khi hợp lý. Với **authentication status**, **dùng entry quá TTL để allow là quyết định an ninh** và có thể phá mục tiêu thu hồi. Mặc định **không cho phép**; nếu một hệ thống sẵn sàng chấp nhận cửa sổ stale bổ sung thì phải có:
+In static HTTP content caching, `stale-while-revalidate` sometimes makes sense. For **authentication status**, **allowing access via an expired-TTL entry is a security decision** that can defeat revocation goals. **Prohibit by default**; if a system intentionally accepts an extra stale window, it requires:
 
-- Scope/audience/endpoint cụ thể được phép.
-- Giới hạn stale tuyệt đối có số đo, không vượt token `exp`.
-- Approval/risk acceptance bằng văn bản.
-- Metrics/alerts và thử nghiệm revocation outage.
-- Không áp dụng cho thanh toán, thay đổi quyền, dữ liệu cực nhạy cảm hoặc endpoint yêu cầu revoke gấp.
+- Explicitly authorized scopes/audiences/endpoints.
+- Measurable absolute stale bounds, never exceeding token `exp`.
+- Written approval/risk acceptance.
+- Metrics/alerts and revocation-outage testing.
+- Exclusion of payments, privilege changes, highly sensitive data, or endpoints needing rapid revocation.
 
-**Không gọi một cơ chế dùng cache đã hết hạn là “fail closed”.**
+**Never label a mechanism that serves expired cache entries as "fail closed."**
 
-## 13. Revocation và invalidation chủ động
+## 13. Revocation and Proactive Invalidation
 
-RFC 7009 định nghĩa cách yêu cầu AS thu hồi token; nhưng **RS cache không tự nhận được event revoke** chỉ vì AS đã cập nhật trạng thái.
+RFC 7009 defines how to ask the AS to revoke tokens; however, **RS caches do not automatically learn about revocations** merely because the AS updated its state.
 
-Các phương án:
+Options:
 
-1. **TTL ngắn:** đơn giản, đảm bảo thời gian tồn tại stale bị chặn bởi TTL, cộng propagation delays.
-2. **Invalidation event từ AS:** pub/sub hoặc event bus được bảo vệ phát sự kiện token/grant revoked đến RS/cache.
-3. **Version/epoch check:** AS hoặc hệ thống entitlement cung cấp phiên bản policy, cache key/value có version; version đổi gây miss.
-4. **Denylist theo token ID/credential fingerprint:** RS kiểm state bổ sung cho token nhạy cảm.
-5. **Không cache** cho endpoints mà thời gian chấp nhận token revoked phải gần bằng không.
+1. **Short TTLs:** simple; caps staleness window by TTL plus propagation delays.
+2. **Invalidation events from the AS:** protected pub/sub or event bus pushing token/grant revocation events to RSs/caches.
+3. **Version/epoch checks:** AS or entitlement store exposes a policy version included in cache keys/values; version bumps trigger misses.
+4. **Denylists by token ID/credential fingerprint:** RS checks supplementary state for sensitive tokens.
+5. **No caching** on endpoints where acceptance of revoked tokens must remain near zero.
 
-### 13.1. Event-driven invalidation không phải bảo đảm tuyệt đối
+### 13.1. Event-Driven Invalidation Is Not an Absolute Guarantee
 
-Một event có thể bị:
+An event can be:
 
-- Trễ, mất, đến không đúng thứ tự.
-- Chỉ tới một số RS instances.
-- Xử lý sau khi request đã bắt đầu.
-- Không tương ứng đủ cache keys vì token introspection response đã được share qua nhiều contexts.
+- Delayed, lost, or delivered out of order.
+- Delivered to only a subset of RS instances.
+- Processed after a request has already begun.
+- Mismatched against cache keys when introspection responses span multiple contexts.
 
-Cần retry/delivery guarantees, idempotent handler, ordering/version semantics và **TTL fallback**. Không tuyên bố revoke “tức thì” nếu deployment thực tế không đo/đảm bảo được.
+Require delivery/retry guarantees, idempotent handlers, ordering/version semantics, and a **TTL fallback**. Never claim "instant" revocation if your deployment cannot measure and guarantee it.
 
-### 13.2. Tránh lưu raw bearer token trong revoke event
+### 13.2. Avoid Putting Raw Bearer Tokens in Revoke Events
 
-Event có thể mang **token identifier** hoặc HMAC fingerprint theo security contract, không cần broadcast bearer token plaintext cho mọi subscriber. Các cache instances cần cùng thuật toán/secret domain nếu muốn invalidation theo fingerprint; không nhầm digest với authorization credential.
+Events can carry a **token identifier** or HMAC fingerprint per security contract rather than broadcasting plaintext bearer tokens to every subscriber. Cache instances must share the algorithm/secret domain if invalidating by fingerprint; never mistake a digest for an authorization credential.
 
-### 13.3. Client secret rotation và token đã phát
+### 13.3. Client Secret Rotation and Already-Issued Tokens
 
-Vô hiệu client secret có thể ngăn **phát token mới**, nhưng access token đã phát có thể tiếp tục `active=true` cho đến revoke/expiry theo policy. Cache ở RS càng làm kết quả còn tồn tại lâu hơn. Cần có plan **incident revocation + cache invalidation** khi credential bị lộ.
+Disabling a client secret stops **minting new tokens**, yet already-issued access tokens may remain `active=true` until revoked or expired per policy. RS caching prolongs acceptance even further. Maintain an **incident revocation + cache invalidation** plan for credential compromises.
 
-## 14. Cached introspection và JWT validation offline khác nhau ở đâu?
+## 14. Cached Introspection vs. Offline JWT Validation
 
-Đừng nhầm **cache introspection** với việc **cache JWKS** hoặc **cache JWT validation**.
+Do not confuse **introspection caching** with **JWKS caching** or **JWT validation caching**.
 
-| Cơ chế | RS làm gì? | Tính mới khi token bị revoke | Điều không được bỏ qua |
+| Mechanism | What Does RS Do? | Freshness on Token Revocation | What Must Not Be Skipped |
 | --- | --- | --- | --- |
-| Opaque token + introspection mỗi request | AS đánh giá `active` và metadata từng lần | Phụ thuộc cập nhật AS và network, có thể gần thời gian thực | Resource/scope/tenant policy |
-| Opaque token + cached introspection | RS dùng metadata AS đã trả trước đó | **Trễ tới cache TTL/invalidation + AS propagation** | Kiểm expiry, audience, scope, quyền mỗi request |
-| JWT access token offline | RS kiểm chữ ký/claims từ token | Có thể tiếp tục hợp lệ đến `exp` nếu không có state/denylist | JWT type/alg/issuer/audience/scope/tenant |
-| JWT access token + introspection theo policy | RS vừa kiểm JWT vừa hỏi AS về state | Phụ thuộc caching và hợp đồng introspection | Đừng coi introspection thay chữ ký nếu profile yêu cầu |
-| Cache JWKS | RS giữ **public signing keys** | Không nói token revoked hay không | JWT validity/time, key rotation, token type/audience |
+| Opaque token + per-request introspection | AS evaluates `active` and metadata each call | Depends on AS update and network; near real-time | Resource/scope/tenant policy |
+| Opaque token + cached introspection | RS reuses earlier AS metadata | **Delayed up to cache TTL/invalidation + AS propagation** | Expiry, audience, scope, per-request permissions |
+| Offline JWT access token | RS verifies signature/claims from token | May remain valid until `exp` without state/denylist | JWT type/alg/issuer/audience/scope/tenant |
+| JWT access token + policy introspection | RS checks JWT and queries AS state | Depends on caching and introspection contract | Do not treat introspection as replacing signature if profile requires |
+| JWKS cache | RS holds **public signing keys** | Says nothing about whether tokens were revoked | JWT validity/time, key rotation, token type/audience |
 
-Một cache JWKS sống 1 giờ **không có nghĩa** introspection cache cũng được sống 1 giờ. JWKS cache chỉ tiết kiệm việc tải khóa ký, không chứa `active` hay scopes của từng access token.
+A 1-hour JWKS cache **does not mean** an introspection cache may also live 1 hour. JWKS caching only saves downloading signing keys; it holds neither `active` status nor per-token scopes.
 
-### 14.1. Mục tiêu revocation thay đổi lựa chọn kiến trúc
+### 14.1. Revocation Goals Change Architectural Choices
 
-Nếu sản phẩm yêu cầu chặn token bị thu hồi trong vài giây, kiến trúc dựa **hoàn toàn trên JWT offline** hoặc **introspection cache TTL nhiều phút** có thể không đáp ứng. Có thể cần AS introspection mỗi request, denylist/event invalidation đáng tin hoặc credential/sender-binding/transaction authorization bổ sung.
+If the product must block revoked tokens within seconds, architectures relying **solely on offline JWTs** or **multi-minute introspection cache TTLs** may fall short. You may need per-request AS introspection, reliable denylists/event invalidation, or extra sender-binding/transaction authorization.
 
-Ngược lại, API chỉ đọc dữ liệu ít nhạy cảm với access token TTL cực ngắn có thể chấp nhận **một cache window ngắn** để giảm tải. Quyết định này phải được **security owner và team vận hành** phê duyệt dựa trên rủi ro, không chỉ dựa latency benchmark.
+Conversely, a low-sensitivity read-only API with ultra-short-lived access tokens may accept a **short cache window** to shed load. This decision must be approved by the **security owner and operations team** based on risk, not latency benchmarks alone.
 
-## 15. Proof-bound tokens: cache `active`, kiểm proof mỗi request
+## 15. Proof-Bound Tokens: Cache `active`, Verify Proof Every Request
 
-**DPoP-bound** (RFC 9449) và **mTLS certificate-bound** (RFC 8705) access tokens có thể được sử dụng để giảm replay bản sao bearer token.
+**DPoP-bound** (RFC 9449) and **mTLS certificate-bound** (RFC 8705) access tokens mitigate replay of copied bearer tokens.
 
-Giả sử introspection response chứa metadata xác nhận token được ràng buộc với khóa/certificate, thường qua claim `cnf` theo profile. Cache có thể lưu **metadata đã xác minh** của token và `cnf` trong thời hạn hợp lệ; nhưng **không được cache kết quả “DPoP proof đã hợp lệ”** rồi áp dụng cho mọi request tiếp theo.
+Suppose the introspection response contains confirmation metadata binding the token to a key/certificate, typically via `cnf` per profile. The cache can store the token's **verified metadata** and `cnf` for its valid lifetime, yet **must never cache "DPoP proof valid"** and reuse that across subsequent requests.
 
-### 15.1. DPoP proof phải được xét trên từng HTTP request
+### 15.1. DPoP Proofs Must Be Evaluated on Each HTTP Request
 
-Với DPoP, RS theo profile phải kiểm:
+For DPoP, the RS per profile must verify:
 
-- `DPoP` proof JWT được ký bởi đúng khóa.
-- Khóa trong proof khớp **`cnf.jkt`** của access token.
-- `htm` là đúng HTTP method, `htu` là URI đích đã chuẩn hóa theo profile.
-- `iat`/nonce/jti theo cửa sổ thời gian và chính sách chống replay.
-- `ath` ràng buộc proof với **access token được gửi**.
+- The `DPoP` proof JWT is signed by the matching key.
+- The key in the proof matches the access token's **`cnf.jkt`**.
+- `htm` matches the HTTP method and `htu` matches the normalized target URI per profile.
+- `iat`/nonce/`jti` satisfy the freshness window and anti-replay policy.
+- `ath` binds the proof to the **presented access token**.
 
-**Không thể lưu cached `active=true` rồi bỏ toàn bộ proof checks.** Cùng access token có thể được dùng qua nhiều requests hợp lệ nhưng **mỗi request phải có proof thích hợp**. DPoP `jti` của proof cần replay control riêng theo chính sách; nó không phải `jti` của access token và không thay cache token state.
+**You cannot store cached `active=true` and skip all proof checks.** The same access token may be used across many valid requests, yet **every request requires a valid proof**. A DPoP proof's `jti` needs its own replay tracking per policy; it is not the access token's `jti` and does not replace token-state caching.
 
-### 15.2. mTLS-bound token
+### 15.2. mTLS-Bound Tokens
 
-RS hoặc trusted TLS terminator phải kiểm certificate binding của **kết nối/request hiện tại** so với `cnf.x5t#S256` hoặc metadata tương đương theo profile. Cached introspection metadata không chứng minh caller hôm nay còn dùng đúng certificate.
+The RS or trusted TLS terminator must verify the certificate binding of the **current connection/request** against `cnf.x5t#S256` or equivalent profile metadata. Cached introspection metadata does not prove today's caller still uses the same certificate.
 
-### 15.3. Cache key với sender binding
+### 15.3. Cache Keys with Sender Binding
 
-Cache key nên gắn context token/RS/issuer; cached value lưu sender constraint. **Không chỉ hash access token rồi đánh dấu “authenticated=true” cho mọi người mang token đó**. Việc chứng minh sở hữu sender key/certificate luôn là một điều kiện tại request.
+Cache keys should capture token/RS/issuer context; cached values store sender constraints. **Never simply hash the access token and mark "authenticated=true" for anyone presenting that token.** Proving possession of the sender key/certificate is always a per-request condition.
 
-## 16. HTTP caching headers và application cache không được đánh đồng
+## 16. Do Not Equate HTTP Caching Headers with Application Caches
 
-Một introspection endpoint có thể dùng các headers:
+An introspection endpoint may return headers:
 
 ```http
 HTTP/1.1 200 OK
@@ -570,30 +570,30 @@ Cache-Control: no-store
 {"active": true, "scope": "orders.read", "exp": 1795000600}
 ```
 
-`Cache-Control: no-store` thể hiện phản hồi **không được lưu trữ bởi HTTP caches theo ngữ nghĩa caching**. Nếu AS trả chỉ thị này hoặc hợp đồng của AS cấm retention, **không nên xây một application-level cache để lách chính sách**. Cần xác nhận khả năng caching với AS/security owner. RFC 7662 nói về khả năng resource server caching nhưng không có nghĩa phải bỏ qua HTTP cache directives và yêu cầu bảo mật của nhà cung cấp.
+`Cache-Control: no-store` indicates the response **must not be stored by HTTP caches under HTTP caching semantics**. If the AS returns this directive or its contract forbids retention, **do not build an application-level cache to bypass the policy**. Confirm caching permission with the AS/security owner. RFC 7662 notes that resource servers may cache, not that HTTP cache directives and provider security requirements can be ignored.
 
-### 16.1. `max-age` chưa đủ cho token cache
+### 16.1. `max-age` Is Insufficient for Token Caching
 
-Giả sử AS cho `Cache-Control: max-age=60`. RS vẫn phải chặn entry nếu:
+Suppose the AS returns `Cache-Control: max-age=60`. The RS must still cut off the entry earlier if:
 
-- Token `exp` còn 5 giây.
-- Chính sách revocation yêu cầu 2 giây.
-- Metadata không khớp resource hoặc token type.
-- User/tenant policy hiện tại từ chối.
+- Token `exp` has only 5 seconds left.
+- Revocation policy requires 2 seconds.
+- Metadata fails resource or token-type matching.
+- Current user/tenant policy denies access.
 
-TTL thực tế phải lấy **min** của tất cả giới hạn ràng buộc, không chỉ copy `max-age` vào cache.
+Effective TTL must take the **minimum** of all binding limits, not simply copy `max-age` into cache.
 
-### 16.2. Không cho CDN/shared proxy lưu raw introspection data
+### 16.2. Never Let CDNs/Shared Proxies Store Raw Introspection Data
 
-Endpoint chứa token và metadata nhạy cảm; không nên xuất nó qua edge CDN public cache hoặc proxy dùng chung không có authorization context. Với shared internal cache, cần authentication, TLS, ACL và mã hóa/retention thích hợp.
+The endpoint handles sensitive tokens and metadata; never route it through public edge CDNs or shared proxies lacking authorization context. Any shared internal cache requires authentication, TLS, ACLs, and proper encryption/retention.
 
-### 16.3. `Vary` không thay cache key bảo mật
+### 16.3. `Vary` Does Not Replace a Security Cache Key
 
-Một HTTP proxy có thể áp `Vary` cho một số headers, nhưng application cache của RS phải tự đưa **introspection caller identity, issuer, audience, token fingerprint** vào key khi chúng ảnh hưởng tới response. Không dựa vào tên URL `/introspect` và `Vary` chung để tự bảo đảm data isolation.
+An HTTP proxy might apply `Vary` on certain headers, yet the RS's application cache must explicitly include **introspection caller identity, issuer, audience, and token fingerprint** in keys whenever they affect responses. Never rely on the `/introspect` URL and generic `Vary` headers to guarantee data isolation.
 
-## 17. Java-style pseudocode: dịch vụ introspection có cache bảo mật
+## 17. Java-Style Pseudocode: Secure Caching Introspection Service
 
-Trong Java, nên dùng OAuth 2.0 Resource Server/Introspection SDK đáng tin, bổ sung caching qua interface đúng framework. Đoạn sau là **pseudocode Java-style** để làm rõ security requirements; các lớp như `TrustedIntrospectionClient`, `ExpiringCache` hoặc `BusinessPolicy` là **giả định**, không phải Java SE API.
+In Java, prefer a trusted OAuth 2.0 Resource Server/Introspection SDK, layering caching via the framework's proper interface. Below is **Java-style pseudocode** illustrating security requirements; classes such as `TrustedIntrospectionClient`, `ExpiringCache`, and `BusinessPolicy` are **fictional abstractions**, not Java SE APIs.
 
 ```java
 final class CachingAccessTokenIntrospector {
@@ -618,7 +618,7 @@ final class CachingAccessTokenIntrospector {
             cacheKeySecret.hmac(rawToken)
         );
 
-        // Cache layer phải trả MISS khi entry hết hạn.
+        // Cache layer must return MISS when entry is expired.
         CachedEntry cached = cache.getIfUnexpired(key);
         IntrospectionResult result;
 
@@ -626,12 +626,12 @@ final class CachingAccessTokenIntrospector {
             result = cached.verifiedResult();
         } else {
             result = inFlight.oneCallPerKey(key, () -> {
-                // AS client tự xác thực, TLS và timeout.
+                // AS client handles own auth, TLS, and timeout.
                 IntrospectionResult fresh =
                     asClient.introspect(rawToken, issuer, resource);
                 requireTrustedSchemaAndActiveBoolean(fresh);
 
-                // Chỉ cache theo AS directive/policy đã xác nhận.
+                // Cache only per confirmed AS directive/policy.
                 Duration ttl = policy.computeAllowedTtl(
                     fresh, clock.instant(), resource
                 );
@@ -650,7 +650,7 @@ final class CachingAccessTokenIntrospector {
             throw new InvalidAccessToken();
         }
 
-        // Các bước này KHÔNG được bỏ chỉ vì cache hit.
+        // These steps MUST NOT be skipped on cache hits.
         requireAccessTokenType(result, resource);
         requireIssuerAndAudience(result, issuer, resource);
         requireNotExpiredOrPremature(result, clock.instant());
@@ -659,7 +659,7 @@ final class CachingAccessTokenIntrospector {
 }
 ```
 
-Trong application/request handler:
+In the application/request handler:
 
 ```java
 HttpResponse getOrder(HttpRequest request, String orderId) {
@@ -669,12 +669,12 @@ HttpResponse getOrder(HttpRequest request, String orderId) {
         ordersResourceContext
     );
 
-    // Scope phải kiểm mỗi request (không cache "allow GET" theo token).
+    // Scope must be checked per request (do not cache "allow GET" per token).
     if (!token.scopes().contains("orders.read")) {
         return forbiddenInsufficientScope("orders.read");
     }
 
-    // Sender constraint của request hiện tại phải được kiểm.
+    // Current request's sender constraint must be checked.
     proofVerifier.verifyIfBound(
         token.senderBinding(),
         request
@@ -683,7 +683,7 @@ HttpResponse getOrder(HttpRequest request, String orderId) {
     Order order = orders.find(orderId);
     if (order == null) return notFound();
 
-    // Quyền dữ liệu hiện tại không đồng nhất với cached active=true.
+    // Current data permissions are not equivalent to cached active=true.
     if (!businessPolicy.canRead(
             token.subject(), token.clientId(), order)) {
         return forbiddenOrNotFoundPerPolicy();
@@ -692,37 +692,37 @@ HttpResponse getOrder(HttpRequest request, String orderId) {
 }
 ```
 
-**Điểm cố ý của mã giả:** cache chỉ trả một **verified introspection result có hạn dùng**. Nó **không trả “request authorized”**. Mọi request vẫn kiểm scope, object policy và proof/certificate nếu có.
+**Intentional point of the pseudocode:** the cache returns only a **verified introspection result with an expiration**. It **never returns "request authorized."** Every request still verifies scope, object policy, and proof/certificate if present.
 
-### 17.1. Triển khai timeout/error handling
+### 17.1. Implementing Timeout/Error Handling
 
-Hàm `asClient.introspect(...)` thực tế phải phân biệt:
+An actual `asClient.introspect(...)` must distinguish:
 
-- **HTTP 200 hợp lệ**: parse `active` boolean; chỉ cache theo policy.
-- **HTTP 401/403**: lỗi RS introspection authentication/permission, không xem token inactive.
-- **HTTP 429/5xx/transport timeout**: không có token status đáng tin; fail closed, bounded retries.
-- **JSON lỗi hoặc response thiếu `active`**: fail closed, không tạo positive entry.
+- **Valid HTTP 200**: parse boolean `active`; cache only per policy.
+- **HTTP 401/403**: RS introspection authentication/permission error; do not treat token as inactive.
+- **HTTP 429/5xx/transport timeout**: no reliable token status; fail closed, bounded retries.
+- **Malformed JSON or missing `active`**: fail closed, never create positive entries.
 
-Đừng dùng `catch (Exception e) { return activeTrue; }`. Nếu lỗi infrastructure, resource server có thể trả **503** thay vì nói token chắc chắn invalid, giúp incident response phân loại đúng.
+Never write `catch (Exception e) { return activeTrue; }`. On infrastructure failures, the resource server can return **503** rather than claiming the token is definitely invalid, helping incident responders classify failures properly.
 
-### 17.2. Scope/routing không được tin từ raw request
+### 17.2. Never Trust Scope/Routing from Raw Requests
 
-`resource.expectedAudience()` phải lấy từ **cấu hình route/RS đáng tin**, không phải header `X-Audience` do client bên ngoài đưa vào. `issuer` cũng phải được xác định từ cấu hình trust; không lấy URL bất kỳ trong token để tự chọn AS introspection endpoint.
+`resource.expectedAudience()` must come from **trusted route/RS configuration**, not an external client's `X-Audience` header. `issuer` must likewise come from trusted configuration; never read arbitrary URLs inside a token to select the AS introspection endpoint.
 
-### 17.3. Single-flight scope
+### 17.3. Single-Flight Scope
 
-Single-flight phải theo **toàn bộ cache key**, không chỉ bearer token fingerprint nếu cùng token có thể được introspect trong nhiều security contexts. Một call đang chạy có thể timeout/hủy; bảo đảm xóa in-flight entry trong mọi đường kết thúc để không làm những requests sau **kẹt chờ mãi**.
+Single-flight must key by the **full cache key**, not just the bearer token fingerprint if the same token can be introspected under multiple security contexts. An in-flight call can time out or cancel; ensure the in-flight entry is cleaned up on every exit path so subsequent requests do not **hang forever**.
 
-### 17.4. Đồng hồ và expiry
+### 17.4. Clocks and Expiration
 
-Khi tính TTL từ `exp`, dùng wall-clock được đồng bộ và **safety margin**. Khi đã chọn TTL, cache implementation nên đo thời hạn entry bằng monotonic time hoặc deadline ổn định; không dựa hoàn toàn vào đồng hồ có thể nhảy lùi.
+When deriving TTL from `exp`, use a synchronized wall clock with a **safety margin**. Once a TTL is chosen, the cache implementation should measure entry lifetime via monotonic time or a stable deadline rather than relying solely on a clock that can jump backward.
 
-## 18. Ví dụ policy pseudo-configuration cho hai APIs
+## 18. Example Policy Pseudo-Configuration for Two APIs
 
-Một tổ chức có thể đặt cache policy khác nhau theo resource/risk:
+An organization can set different cache policies by resource/risk:
 
 ```yaml
-# PSEUDOCONFIG minh họa, không phải cú pháp SDK/framework cụ thể.
+# Illustrative PSEUDOCONFIG, not syntax for a specific SDK/framework.
 introspection_cache_policies:
   orders_read_api:
     trusted_issuer: https://login.example.com
@@ -745,82 +745,82 @@ introspection_cache_policies:
     require_transaction_risk_checks: true
 ```
 
-**Các con số chỉ để minh họa việc phân loại rủi ro**, không phải khuyến nghị TTL chung. AS policy và `exp` có thể rút ngắn TTL hơn nữa; `positive_max_ttl_seconds=0` có nghĩa **không lưu positive result**, không có nghĩa token bị từ chối nếu introspection trả active hợp lệ.
+**Numbers illustrate risk tiering only**, not universal TTL recommendations. AS policies and `exp` may shorten TTLs further; `positive_max_ttl_seconds=0` means **do not cache positive results**, not that tokens are rejected when introspection returns valid active.
 
-### 18.1. Không cấu hình cache bằng “tất cả token = 300s”
+### 18.1. Do Not Configure Caching as "All Tokens = 300s"
 
-Một cấu hình duy nhất cho Orders, Refunds, Admin và UserInfo thường bỏ qua độ nhạy dữ liệu và yêu cầu revocation khác nhau. Nên có **policy owner** và test cho từng lớp endpoint/resource.
+A single setting across Orders, Refunds, Admin, and UserInfo ignores differing data sensitivity and revocation requirements. Establish **policy owners** and test each endpoint/resource tier.
 
-### 18.2. Khi dùng framework có built-in caching
+### 18.2. When Using a Framework with Built-In Caching
 
-Không mặc định một framework đã cache introspection hoặc đã xử lý revocation SLA. Kiểm contract của OAuth2 resource-server library:
+Never assume a framework already caches introspection or meets your revocation SLA. Inspect the OAuth2 resource-server library's contract:
 
-- Introspection HTTP client nào được gọi?
-- Kết quả được cache ở tầng nào, TTL tính ra sao?
-- HTTP cache headers của AS được xử lý không?
-- Scope/audience/type của token có được validate trong cache hits?
-- Thay key/token để mô phỏng revoke, có fail closed khi AS outage không?
+- Which introspection HTTP client is invoked?
+- At what layer are results cached and how is TTL calculated?
+- Are AS HTTP cache headers honored?
+- Are token scope/audience/type validated on cache hits?
+- When simulating key/token revocation, does it fail closed during an AS outage?
 
-**Tích hợp framework là vị trí chèn kiểm soát**, không phải bằng chứng rằng chính sách đã được thực thi đúng.
+**Framework integration is where you insert controls**, not proof that policy is already enforced correctly.
 
-## 19. Cache security: secret, PII, isolation và quyền truy cập
+## 19. Cache Security: Secrets, PII, Isolation, and Access Control
 
-Introspection cache chứa dữ liệu có thể hữu ích cho attacker:
+An introspection cache holds data useful to an attacker:
 
-- Validity state của access token.
+- Validity state of access tokens.
 - Subject/client/tenant identifiers.
-- Scopes và resource identifiers.
-- Claims định danh có thể nhạy cảm.
-- Metadata phục vụ inference về phiên đăng nhập hoặc hành vi.
+- Scopes and resource identifiers.
+- Potentially sensitive identity claims.
+- Metadata enabling inference about login sessions or user behavior.
 
-### 19.1. Threats trong distributed cache
+### 19.1. Threats in a Distributed Cache
 
-| Mối đe dọa | Hậu quả | Kiểm soát |
+| Threat | Consequence | Control |
 | --- | --- | --- |
-| Cache dump/log chứa raw tokens | Bearer token theft | HMAC key; không lưu raw token trong key/value |
-| Cache value bị sửa thành `active=true` | Authentication bypass | ACL, encrypted transport, trusted writers, integrity controls |
-| Entry của RS A bị dùng ở RS B | Audience/caller confusion | Key namespace theo RS/issuer/resource |
-| Cache backup quá lâu | PII và token-metadata retention | TTL/retention, encryption, xóa backup theo policy |
-| Cache network exposed | Credential enumeration, cache manipulation | Private network + auth/TLS/ACL |
-| Redis/shared store bị lỗi | Stale/inconsistent results | Fail closed, retry bounded, health/incident plan |
-| Admin/debug tool liệt kê keys | Token correlation, session tracking | Restricted diagnostics, redaction |
-| Cache không giới hạn | Memory exhaustion/DoS | Max size, eviction, quotas, rate limiting |
+| Cache dump/log contains raw tokens | Bearer token theft | HMAC keys; never store raw tokens in keys/values |
+| Cache value tampered to `active=true` | Authentication bypass | ACLs, encrypted transport, trusted writers, integrity controls |
+| RS A's entry reused at RS B | Audience/caller confusion | Key namespacing by RS/issuer/resource |
+| Overly long cache backups | PII and token-metadata retention | TTL/retention, encryption, policy-compliant backup deletion |
+| Exposed cache network | Credential enumeration, cache manipulation | Private network + auth/TLS/ACLs |
+| Redis/shared store outage | Stale/inconsistent results | Fail closed, bounded retries, health/incident plan |
+| Admin/debug tool lists keys | Token correlation, session tracking | Restricted diagnostics, redaction |
+| Unbounded cache | Memory exhaustion/DoS | Max size, eviction, quotas, rate limiting |
 
-### 19.2. Điều kiện để cache entry có thể dùng lại
+### 19.2. Conditions to Reuse a Cache Entry
 
-Không chỉ `key found`. RS phải xác nhận:
+Not merely `key found`. The RS must confirm:
 
-- Entry được tạo bởi **trusted introspection path**.
-- Entry **chưa hết TTL và token `exp`**.
-- Cùng **issuer, RS identity, resource audience, token context**.
-- Cùng **policy/cache schema version** hoặc tương thích an toàn.
-- Value có đầy đủ metadata cần thiết cho token type, issuer, audience, scope checks.
+- The entry was created via the **trusted introspection path**.
+- The entry **has not exceeded TTL or token `exp`**.
+- Same **issuer, RS identity, resource audience, and token context**.
+- Same **policy/cache schema version** or safe compatibility.
+- The value carries all metadata required for token type, issuer, audience, and scope checks.
 
-Nếu thiếu một trường cần thiết theo contract, **fail closed/reintrospect**, không giả định allow.
+If any contract-required field is missing, **fail closed/re-introspect**, never assuming allow.
 
-## 20. Monitoring: tối ưu hit rate nhưng không tối ưu sai mục tiêu
+## 20. Monitoring: Optimizing Hit Rate Without Optimizing the Wrong Goal
 
-Nên đo performance và security chung một dashboard:
+Track performance and security on the same dashboard:
 
-| Metric | Ý nghĩa | Cảnh báo |
+| Metric | Meaning | Alert |
 | --- | --- | --- |
-| `introspection_requests_total` | Tổng số lần RS gọi AS | Tăng đột biến/bot traffic |
-| `introspection_cache_hit_ratio` | Tỷ lệ hit; phân theo RS/policy | Hit tăng vì TTL bị kéo dài sai |
-| `introspection_cache_ttl_seconds` | Phân bố TTL thực được chọn | Entry sống vượt policy/`exp` |
-| `introspection_active_false_total` | Số response inactive | Token probing, revoke patterns |
-| `introspection_http_error_total` | 401/403/429/5xx từ AS | RS auth lỗi, AS outage |
-| `introspection_timeout_total` | Timeout network | Dependency degradation |
-| `single_flight_waiters` | Requests chờ chung introspection | Stampede, thắt cổ chai |
-| `cache_eviction_total` | Entries bị đẩy khỏi cache | Cache size quá nhỏ/flooding |
-| `stale_entry_rejected_total` | Đã từ chối sử dụng entry hết hạn | Bảo đảm fail closed |
-| `revocation_propagation_seconds` | Độ trễ từ revoke đến API deny | Vi phạm revocation SLA |
-| `authz_denials_by_reason` | Sai audience/scope/object vs inactive | Không trộn mọi deny thành “invalid token” |
+| `introspection_requests_total` | Total RS calls to AS | Sudden spikes / bot traffic |
+| `introspection_cache_hit_ratio` | Hit ratio; broken down by RS/policy | Hits rising due to improperly extended TTL |
+| `introspection_cache_ttl_seconds` | Distribution of chosen effective TTLs | Entries outliving policy/`exp` |
+| `introspection_active_false_total` | Count of inactive responses | Token probing, revocation patterns |
+| `introspection_http_error_total` | 401/403/429/5xx from AS | RS auth failures, AS outages |
+| `introspection_timeout_total` | Network timeouts | Dependency degradation |
+| `single_flight_waiters` | Requests waiting on shared introspection | Stampedes, bottlenecks |
+| `cache_eviction_total` | Entries evicted from cache | Undersized cache / flooding |
+| `stale_entry_rejected_total` | Expired entries rejected from use | Confirms fail-closed enforcement |
+| `revocation_propagation_seconds` | Delay from revoke to API denial | Revocation SLA breach |
+| `authz_denials_by_reason` | Wrong audience/scope/object vs. inactive | Avoid lumping all denials into "invalid token" |
 
-**Không đưa raw token hoặc toàn bộ introspection JSON vào metric labels**: tạo cardinality không kiểm soát, lộ credential và PII. Dùng issuer/route/policy/error category đã cho phép và correlation ID an toàn.
+**Never place raw tokens or full introspection JSON into metric labels**: it causes unbounded cardinality and leaks credentials and PII. Use allowed issuer/route/policy/error categories and safe correlation IDs.
 
-### 20.1. Phân biệt cache hit với authorization allow
+### 20.1. Distinguishing Cache Hits from Authorization Allows
 
-Một cache hit có thể dẫn tới **403** nếu thiếu scope hoặc quyền trên dữ liệu. Metrics nên tách:
+A cache hit can still lead to **403** when scope or data permissions are missing. Metrics should separate:
 
 ```text
 cache outcome: HIT | MISS | EXPIRED | EVICTED
@@ -828,306 +828,305 @@ introspection outcome: ACTIVE | INACTIVE | ERROR
 resource decision: ALLOW | DENY_SCOPE | DENY_OBJECT | DENY_AUDIENCE
 ```
 
-Nếu dashboard chỉ đếm `cache_hit = success`, nhóm vận hành có thể không phát hiện API đã cache nhầm **allow decision**.
+If a dashboard counts only `cache_hit = success`, operations may miss that the API mistakenly cached **allow decisions**.
 
-### 20.2. Test đo revocation latency end-to-end
+### 20.2. End-to-End Revocation Latency Tests
 
-Một probe có kiểm soát:
+A controlled probe:
 
-1. AS phát token test ngắn hạn cho tài nguyên test.
-2. RS introspect và tạo positive cache entry.
-3. AS revoke token tại thời điểm T.
-4. Gửi các requests test theo tần suất hợp lý.
-5. Đo thời điểm RS bắt đầu **từ chối** token.
-6. So với SLA, TTL, AS propagation và event invalidation dự kiến.
+1. AS mints a short-lived test token for a test resource.
+2. RS introspects and populates a positive cache entry.
+3. AS revokes the token at time T.
+4. Send test requests at a reasonable cadence.
+5. Measure when the RS begins **rejecting** the token.
+6. Compare against expected SLA, TTL, AS propagation, and event invalidation.
 
-Không dùng tokens của user thật hoặc làm dồn tải hệ thống production không được phép. Với dữ liệu nhạy cảm, dùng môi trường staging và bài test không thể phát hành quyền thật.
+Never use real user tokens or generate unauthorized load against production. For sensitive data, use staging and test fixtures unable to grant real privileges.
 
-## 21. Case study A — Orders API chấp nhận token đã revoke vì TTL dài
+## 21. Case Study A — Orders API Accepts Revoked Token Due to Long TTL
 
-**Bối cảnh:** Orders API cache `active=true` trong 15 phút. User đăng xuất và access token bị revoke tại AS ở phút thứ nhất. Một attacker đã sao chép bearer token trước đó.
+**Context:** Orders API caches `active=true` for 15 minutes. The user logs out and the access token is revoked at the AS in minute one. An attacker copied the bearer token beforehand.
 
-**Vấn đề:** Orders API vẫn lấy cached result, scope `orders.read` không thay đổi; token có thể được chấp nhận đến khi TTL hết, dù AS đã trả `active=false` nếu được hỏi lại.
+**Problem:** Orders API keeps hitting the cached result, `orders.read` scope stays unchanged, and the token remains accepted until TTL expires even though the AS would return `active=false` if queried again.
 
-**Khắc phục:**
+**Remediation:**
 
-1. Chọn TTL theo revocation budget và `exp`; ví dụ policy giới hạn 10 giây thay vì 15 phút nếu cần.
-2. Đánh giá AS event invalidation hoặc denylist cho incident quan trọng.
-3. RS vẫn kiểm owner/tenant policy hiện hành, không dựa vào cached allow.
-4. Đặt alert cho revocation propagation vượt yêu cầu.
-5. Không hứa “logout thu hồi ngay” nếu RS cache còn chấp nhận token.
+1. Choose TTLs from revocation budgets and `exp`; e.g., cap at 10 seconds instead of 15 minutes if needed.
+2. Evaluate AS event invalidation or denylists for critical incidents.
+3. RS still enforces current owner/tenant policies rather than cached allows.
+4. Alert when revocation propagation exceeds targets.
+5. Never promise "logout revokes immediately" while RS caches still honor the token.
 
-**Bài học:** Cache `active=true` tạo **cửa sổ quyền truy cập** kể cả sau revoke. Cần công khai/kiểm thử giới hạn cửa sổ đó.
+**Lesson:** Caching `active=true` creates an **access window** even after revocation. Disclose and test that window's bounds.
 
-## 22. Case study B — Introspection AS bị 503, API chuyển sang fail-open
+## 22. Case Study B — Introspection AS Returns 503, API Switches to Fail-Open
 
-**Bối cảnh:** AS bị quá tải. Resource server không có cache hit nhưng trả HTTP 200 cho tất cả requests vì lập trình viên viết:
+**Context:** The AS is overloaded. The resource server gets cache misses yet returns HTTP 200 to all requests because a developer wrote:
 
 ```java
 try {
     return introspect(token);
 } catch (Exception ignored) {
-    return TokenMetadata.activeWithAllScopes(); // SAI, fail open
+    return TokenMetadata.activeWithAllScopes(); // WRONG, fail open
 }
 ```
 
-Hậu quả: một bearer token ngẫu nhiên hoặc đã revoke có thể gọi API khi AS outage; kẻ tấn công có thể gây AS outage rồi khai thác.
+Consequence: any random or revoked bearer token can invoke the API during an AS outage; an attacker can deliberately trigger an AS outage to exploit it.
 
-**Thiết kế đúng:**
+**Correct design:**
 
-- Phân biệt active=false với timeout/503.
-- Cache hit còn hạn có thể được sử dụng **chỉ trong TTL policy đã duyệt**.
-- Cache miss/expired entry khi AS lỗi ⇒ **không allow**, có thể trả 503 và retry bounded.
-- Giảm AS load bằng single-flight, rate limits, backoff, circuit breaker.
-- Test outage có kiểm soát trước production.
+- Distinguish `active=false` from timeouts/503.
+- Unexpired cache hits may be used **only within approved policy TTLs**.
+- Cache misses/expired entries when AS errors ⇒ **deny**, optionally returning `503` with bounded retries.
+- Reduce AS load via single-flight, rate limits, backoff, and circuit breakers.
+- Test controlled outages before production.
 
-**Bài học:** Availability optimization **không được đảo ngược quyết định authentication**.
+**Lesson:** Availability optimizations **must never invert authentication decisions**.
 
-## 23. Case study C — Gateway dùng cache chung cho Orders và Billing
+## 23. Case Study C — Gateway Uses a Shared Cache Across Orders and Billing
 
-**Bối cảnh:** API gateway lưu cache key là `SHA256(access_token)`, value là `active=true`. Gateway dùng cùng value cho mọi service. Một token được cấp cho Orders có scope `orders.read`, nhưng Billing cũng thấy cache hit và không kiểm `aud`.
+**Context:** An API gateway stores cache keys as `SHA256(access_token)` with value `active=true`, reusing the same value across all services. A token issued for Orders has scope `orders.read`, yet Billing hits the cache and skips checking `aud`.
 
-**Vấn đề:** **Token substitution và cross-resource authorization bug**, đặc biệt khi scopes tên ngắn như `read` được dùng chung ở nhiều APIs.
+**Problem:** **Token substitution and cross-resource authorization bugs**, especially when short scope names like `read` appear across multiple APIs.
 
-**Thiết kế đúng:**
+**Correct design:**
 
-1. Key namespace theo trusted issuer và authenticated RS/resource context.
-2. Value chứa `aud`/resource binding và `scope` đã xác minh theo policy.
-3. Mỗi route bắt buộc **audience và scope của chính nó**.
-4. Backend áp tenant/object policy.
-5. Negative test dùng Orders token gọi Billing phải bị từ chối, kể cả khi cache vừa hit ở Orders.
+1. Namespace keys by trusted issuer and authenticated RS/resource context.
+2. Values store verified `aud`/resource binding and `scope` per policy.
+3. Every route enforces **its own audience and scope**.
+4. Backends enforce tenant/object policies.
+5. Negative tests calling Billing with an Orders token must fail, even right after a cache hit at Orders.
 
-**Bài học:** Cache hit không chứng minh token có thể sử dụng **ở mọi nơi**.
+**Lesson:** A cache hit does not prove a token can be used **everywhere**.
 
-## 24. Case study D — Two-level cache vô tình kéo dài TTL gấp đôi
+## 24. Case Study D — Two-Level Cache Accidentally Doubles TTL
 
-**Bối cảnh:** Distributed cache lưu result 60 giây kể từ T0. Local cache của instance B đọc entry tại T0+55 giây rồi tự lưu nó thêm **60 giây** nữa, không giữ origin expiry.
+**Context:** A distributed cache holds a result for 60 seconds starting at T0. Instance B's local cache reads the entry at T0+55 seconds and stores it locally for **another 60 seconds**, ignoring origin expiry.
 
-**Vấn đề:** Instance B có thể dùng kết quả đã cũ tới T0+115 giây. Event revoke có thể tới Redis nhưng local vẫn giữ entry.
+**Problem:** Instance B can serve stale results up to T0+115 seconds. Revoke events may purge Redis while local caches retain the entry.
 
-**Thiết kế đúng:**
+**Correct design:**
 
-- Lưu `introspected_at` và **origin_absolute_cache_expiry** cùng metadata đáng tin.
-- Local cache TTL chỉ bằng **phần thời gian còn lại**, không reset.
-- Có cơ chế invalidation tới **mọi tầng cache**, hoặc local TTL ngắn hơn và chủ động polling.
-- Thử nghiệm thời điểm sát expiry với simulated clocks.
+- Store `introspected_at` and **`origin_absolute_cache_expiry`** with trusted metadata.
+- Local cache TTL equals only the **remaining time**, never resetting.
+- Propagate invalidations to **all cache tiers**, or keep local TTLs much shorter with active polling.
+- Test near-expiry timing using simulated clocks.
 
-**Bài học:** TTL của nhiều tầng không được **tái sinh theo thời điểm fetch từ cache khác**.
+**Lesson:** Multi-tier TTLs must never **regenerate from the moment fetched from another cache**.
 
-## 25. Case study E — DPoP-bound token có cached `active=true`
+## 25. Case Study E — DPoP-Bound Token Has Cached `active=true`
 
-**Bối cảnh:** RS introspect DPoP-bound access token và cache `active=true`. Developer thấy token active, bỏ kiểm proof với những requests kế tiếp để tăng performance.
+**Context:** The RS introspects a DPoP-bound access token and caches `active=true`. Seeing the token active, a developer skips checking proofs on subsequent requests to boost performance.
 
-**Vấn đề:** Attacker đánh cắp token nhưng không sở hữu private key có thể thử trình token nếu RS không buộc DPoP proof/cnf binding trên từng request.
+**Problem:** An attacker who steals the token without the private key can replay it if the RS does not enforce DPoP proof/`cnf` binding on every request.
 
-**Thiết kế đúng:**
+**Correct design:**
 
-- Cache metadata introspection, bao gồm `cnf` đã xác minh theo profile.
-- Kiểm **DPoP proof trên mỗi HTTP request**: key binding, method/URI, access-token hash, thời gian và replay policy.
-- Không cache “proof valid” để miễn chứng minh cho các requests sau.
-- Test missing proof, wrong `ath`, key mismatch, replay `jti` đều bị từ chối.
+- Cache introspection metadata, including `cnf` verified per profile.
+- Verify **DPoP proof on every HTTP request**: key binding, method/URI, access-token hash, timestamps, and replay policy.
+- Never cache "proof valid" to exempt future requests from proving possession.
+- Test that missing proofs, wrong `ath`, key mismatches, and replayed `jti` values are all rejected.
 
-**Bài học:** Cache token state **không được triệt tiêu sender-constrained authentication**.
+**Lesson:** Caching token state **must never disable sender-constrained authentication**.
 
-## 26. Case study F — Quyền tenant đổi trong lúc token cache còn hạn
+## 26. Case Study F — Tenant Permissions Change While Token Cache Is Still Valid
 
-**Bối cảnh:** User 42 từng được đọc Orders của tenant A. RS cache introspection response `active=true, scope=orders.read` 30 giây. Ở giây thứ 5, admin gỡ quyền của user khỏi tenant A.
+**Context:** User 42 was allowed to read Orders in tenant A. The RS caches an introspection response `active=true, scope=orders.read` for 30 seconds. At second 5, an admin removes the user from tenant A.
 
-**Vấn đề:** API dùng cached `active=true` như `allowReadAnyOrder` nên tiếp tục trả orders tenant A. Đây là lỗi **broken object-level authorization**, dù cache token về mặt kỹ thuật vẫn còn hạn.
+**Problem:** The API uses cached `active=true` as `allowReadAnyOrder` and keeps serving tenant A's orders. This is **broken object-level authorization**, even though the token cache entry is technically unexpired.
 
-**Thiết kế đúng:**
+**Correct design:**
 
-- Cache introspection chỉ thể hiện token status/metadata.
-- RS kiểm policy/entitlements hiện tại cho **Order 42** và tenant A trước khi trả dữ liệu.
-- Nếu entitlement được cache ở tầng riêng, cần TTL/invalidation đáp ứng yêu cầu cập nhật quyền.
-- Test thay đổi tenant giữa hai API requests phải cho kết quả đúng theo authorization policy.
+- Introspection cache represents token status/metadata only.
+- RS verifies current policies/entitlements for **Order 42** and tenant A before returning data.
+- If entitlements are cached separately, their TTL/invalidation must meet permission-update requirements.
+- Test tenant changes between two API requests to ensure authorization updates promptly.
 
-**Bài học:** Scope `orders.read` là điều kiện cấp phép ở mức hành động; **quyền trên dữ liệu cụ thể có thể thay đổi nhanh hơn token/cache lifetime**.
+**Lesson:** Scope `orders.read` is an action-level grant boundary; **permissions on specific data can change faster than token/cache lifetimes**.
 
-## 27. Anti-patterns: lỗi cache introspection điển hình
+## 27. Anti-Patterns: Typical Introspection Caching Mistakes
 
-| Anti-pattern | Rủi ro | Cách sửa |
+| Anti-Pattern | Risk | Fix |
 | --- | --- | --- |
-| Cache `active=true` 24 giờ bất kể `exp` | Token hết hạn/revoked vẫn được dùng | Bound TTL bởi exp + revocation policy |
-| Cache active chỉ theo `client_id` | Trộn tokens của các subjects/scopes khác nhau | Key theo token HMAC + context |
-| Dùng raw token làm Redis key/log label | Lộ bearer credential | HMAC fingerprint nội bộ, không log raw token |
-| Hash token không namespace theo issuer/RS | Cache cross-issuer/resource confusion | Namespace và context binding |
-| `active=true` đồng nghĩa allow mọi endpoint | Scope/tenant bypass | Mỗi request kiểm audience/scope/object |
-| Cache HTTP 503 thành `active=false` | DoS/negative cache poisoning | Phân biệt transport error với inactive |
-| Cache HTTP 503 thành `active=true` | Fail-open authentication | Fail closed |
-| Cache `active=false` nhiều giờ | Token mới phát bị từ chối lâu nếu replication trễ | Không cache hoặc negative TTL rất ngắn |
-| Cache không giới hạn entries | Cache flooding/memory exhaustion | Quotas, eviction, rate limit |
-| Bỏ `exp` khi cached hit | Expired token accepted | Check exp trên mọi request |
-| Recompute TTL ở mỗi access/cache hop | Token có thể sống vô hạn trong cache | Origin expiry, monotonic countdown |
-| Sử dụng một cached response cho tất cả RS | Sai audience/authorization context | Per-RS key, audience validation |
-| Bỏ qua `Cache-Control: no-store` từ AS | Vi phạm cache contract | Honor no-store/AS policy |
-| Cho browser trực tiếp introspect token tùy ý | Token status enumeration và metadata leakage | Authenticated RS-to-AS introspection |
-| Cache raw full introspection JSON nhiều PII | Privacy/backup leakage | Cache tối thiểu fields, TTL/ACL |
-| Gateway tin `X-Scopes` do client gửi | Spoofed authorizations | Verify token, strip forged identity headers |
-| Cache DPoP proof valid cho mọi request | Replay/binding bypass | Proof check per request |
-| Chấp nhận JWT/ID token vì introspection `active=true` | Token type confusion | RS enforce access token profile |
-| Revoke AS là đủ, không nghĩ đến cache | Revocation latency không kiểm soát | TTL/invalidation tests và SLA |
-| AS outage dùng stale cache vô thời hạn | Token bị thu hồi vẫn được allow | No stale allow by default |
-| Lưu token trong metrics/tracing | Credential theft | Redact, domain-separated internal IDs |
+| Cache `active=true` for 24h regardless of `exp` | Expired/revoked tokens accepted | Bound TTL by `exp` + revocation policy |
+| Cache active solely by `client_id` | Mixes tokens across subjects/scopes | Key by token HMAC + context |
+| Use raw token as Redis key/log label | Exposes bearer credential | Internal HMAC fingerprint, never log raw tokens |
+| Hash token without issuer/RS namespace | Cross-issuer/resource cache confusion | Namespace and context binding |
+| `active=true` means allow all endpoints | Scope/tenant bypass | Check audience/scope/object on every request |
+| Cache HTTP 503 as `active=false` | DoS/negative cache poisoning | Distinguish transport errors from inactive |
+| Cache HTTP 503 as `active=true` | Fail-open authentication | Fail closed |
+| Cache `active=false` for hours | Newly minted tokens rejected long under replication lag | No cache or ultra-short negative TTL |
+| Unbounded cache entries | Cache flooding/memory exhaustion | Quotas, eviction, rate limits |
+| Skip `exp` on cache hits | Expired tokens accepted | Check `exp` on every request |
+| Recompute TTL on every cache hit/hop | Tokens live indefinitely in cache | Origin expiry, monotonic countdown |
+| Share one cached response across all RSs | Wrong audience/authorization context | Per-RS keys, audience validation |
+| Ignore `Cache-Control: no-store` from AS | Violates cache contract | Honor `no-store`/AS policy |
+| Let browsers introspect arbitrary tokens directly | Token status enumeration and metadata leakage | Authenticated RS-to-AS introspection |
+| Cache raw full introspection JSON with excess PII | Privacy/backup leakage | Cache minimal fields, TTL/ACLs |
+| Gateway trusts client-sent `X-Scopes` | Spoofed authorizations | Verify token, strip forged identity headers |
+| Cache DPoP proof valid for all requests | Replay/binding bypass | Per-request proof verification |
+| Accept JWT/ID token because introspection says `active=true` | Token type confusion | RS enforces access token profile |
+| Revoke at AS and ignore caches | Uncontrolled revocation latency | TTL/invalidation tests and SLAs |
+| Use stale cache indefinitely during AS outage | Revoked tokens allowed | No stale allow by default |
+| Put tokens into metrics/tracing | Credential theft | Redact, domain-separated internal IDs |
 
-## 28. Ma trận 48 tình huống kiểm thử
+## 28. Matrix of 48 Test Scenarios
 
-| # | Tình huống | Kết quả mong đợi |
+| # | Scenario | Expected Result |
 | --- | --- | --- |
-| 1 | Opaque access token active, đúng RS/scope | Introspect thành công, token được xét theo policy |
-| 2 | Request thứ hai cùng token/context khi cache còn hạn | Cache hit, vẫn kiểm quyền từng request |
-| 3 | Cache hit với token đã qua `exp` | Không allow; entry expired/evict |
-| 4 | `exp` còn 2 giây, max TTL 60 giây | TTL cache ≤2 giây trừ margin |
-| 5 | `exp` thiếu, policy yêu cầu exp để cache | Không cache positive result |
-| 6 | Token active nhưng `aud` của Billing được gửi Orders | Orders từ chối |
-| 7 | Token active không có resource binding đáng tin | RS không tự allow |
-| 8 | Token `scope=orders.read` gọi cancel endpoint | RS từ chối insufficient scope |
-| 9 | Scope tên `orders.read.all` | Không nhầm là `orders.read` qua substring |
-| 10 | Token scope đúng nhưng order thuộc tenant khác | Object authorization từ chối |
-| 11 | Tenant entitlement bị gỡ trong TTL introspection | RS xét policy hiện hành, không cho truy cập trái quyền |
-| 12 | HTTP 200 introspection `active=false` | RS từ chối |
-| 13 | `active=false` được cache theo policy ngắn hạn | Entry hết hạn đúng lúc, không kéo dài tùy tiện |
-| 14 | `active=false` ở replica chậm rồi token thành active | Negative cache không chặn quá budget |
-| 15 | HTTP 200 JSON thiếu `active` | Fail closed, không cache |
-| 16 | JSON `active="true"` kiểu string | Không chấp nhận như boolean true |
-| 17 | HTTP 401 từ introspection: RS credentials sai | Không đổi thành token inactive/active, alert config |
-| 18 | HTTP 403 AS từ chối RS introspection | Không cache/allow, sửa RS policy |
-| 19 | HTTP 429 AS rate limit | Backoff, không lưu thành token state |
-| 20 | HTTP 503 AS outage | Fail closed ở cache miss/expired |
-| 21 | TLS certificate verification tới AS thất bại | Không tin response/không cache |
-| 22 | AS introspection response từ issuer khác | Từ chối theo trust config |
-| 23 | Cache key chỉ theo client ID (được cố tình thử) | Test phát hiện collision/cross-subject |
-| 24 | Hai RS dùng một bearer token nhưng audience khác | Không dùng cache cross-RS để allow |
-| 25 | Token string trùng ở hai issuer namespaces | Cache isolation theo issuer |
-| 26 | Cache key chứa raw token trong log | Security test báo rò credential |
-| 27 | HMAC cache-key secret được rotate | Cache miss/invalidation an toàn, không lộ raw token |
-| 28 | Cache entry bị sửa thành active=true | Cache integrity/ACL từ chối/threat detection |
-| 29 | Shared cache bị mất kết nối | Không fail-open; xử lý retry/AS fallback theo policy |
-| 30 | Redis entry sống 60 giây, local fetch ở giây 55 | Local chỉ sống phần TTL còn lại |
-| 31 | System clock bị chỉnh lùi | Không kéo dài entry quá TTL dự kiến |
-| 32 | Policy version thay đổi | Entry cũ miss/invalidate theo policy |
-| 33 | Người dùng revoke access token sau cache hit | RS deny trong revocation latency budget |
-| 34 | Revoke event mất trên một instance | TTL fallback vẫn giới hạn stale window |
-| 35 | Revoke event đến lặp/lệch thứ tự | Handler idempotent, không phục hồi entry cũ |
-| 36 | AS phát JWT AT, RS chỉ cache JWKS | Vẫn thực thi token lifetime/revocation policy riêng |
-| 37 | RS nhận OIDC ID token thay access token | Từ chối sai token type, dù AS có thể biết nó active |
-| 38 | RS nhận refresh token làm Bearer | Từ chối sai token type/profile |
-| 39 | Token DPoP-bound nhưng request thiếu proof | Từ chối dù cached active=true |
-| 40 | DPoP proof có `ath` hoặc `htu` sai | Từ chối |
-| 41 | DPoP proof bị replay (`jti` đã dùng) | Từ chối theo replay policy |
-| 42 | mTLS-bound token dùng certificate khác | Từ chối, không tái dùng cached binding |
-| 43 | 500 requests đồng thời cùng token ở cache miss | Single-flight/AS concurrency bounded |
-| 44 | Một triệu token giả không trùng | Rate limit/quotas/eviction chống cache flood |
-| 45 | Background refresh thất bại và entry hết hạn | Không allow stale mặc định |
-| 46 | Introspection response có `Cache-Control: no-store` | Không cache theo hợp đồng |
-| 47 | API đổi scope policy sau khi cache response | Scope/object checks theo policy hiện hành |
-| 48 | Cache metrics chứa raw token hoặc PII | Test telemetry redaction phát hiện/chặn |
+| 1 | Active opaque access token, valid RS/scope | Introspect succeeds, token evaluated per policy |
+| 2 | Second request same token/context within cache TTL | Cache hit, still checks per-request permissions |
+| 3 | Cache hit for token past `exp` | Denied; entry expired/evicted |
+| 4 | `exp` has 2s left, max TTL 60s | Cache TTL ≤2s minus margin |
+| 5 | `exp` missing, policy requires `exp` to cache | Do not create positive cache entry |
+| 6 | Active token with Billing `aud` sent to Orders | Orders rejects |
+| 7 | Active token lacking trusted resource binding | RS does not allow by default |
+| 8 | Token `scope=orders.read` calls cancel endpoint | RS rejects insufficient scope |
+| 9 | Scope named `orders.read.all` | Not misread as `orders.read` via substring |
+| 10 | Valid token scope yet order belongs to another tenant | Object authorization rejects |
+| 11 | Tenant entitlement removed during introspection TTL | RS checks current policy, denies unauthorized access |
+| 12 | HTTP 200 introspection `active=false` | RS rejects |
+| 13 | `active=false` cached per short-term policy | Entry expires on time, never extended arbitrarily |
+| 14 | `active=false` on slow replica before token turns active | Negative cache does not block past budget |
+| 15 | HTTP 200 JSON missing `active` | Fail closed, do not cache |
+| 16 | JSON `active="true"` as string | Rejected, not treated as boolean true |
+| 17 | HTTP 401 from introspection: wrong RS credentials | Do not convert to token inactive/active, alert config |
+| 18 | HTTP 403 AS rejects RS introspection | Do not cache/allow, fix RS policy |
+| 19 | HTTP 429 AS rate limit | Backoff, do not store as token state |
+| 20 | HTTP 503 AS outage | Fail closed on cache miss/expired |
+| 21 | TLS certificate verification to AS fails | Untrusted response rejected/not cached |
+| 22 | AS introspection response from wrong issuer | Rejected per trust config |
+| 23 | Cache key by client ID only (deliberate test) | Test detects collision/cross-subject reuse |
+| 24 | Two RSs share bearer token with different audiences | No cross-RS cache allow |
+| 25 | Identical token strings across two issuer namespaces | Cache isolation by issuer |
+| 26 | Cache key with raw token in logs | Security test flags credential leak |
+| 27 | HMAC cache-key secret rotated | Safe miss/invalidation without exposing raw tokens |
+| 28 | Cache entry tampered to `active=true` | Cache integrity/ACLs reject/detect threat |
+| 29 | Shared cache loses connectivity | No fail-open; handle retries/AS fallback per policy |
+| 30 | Redis entry lives 60s, local fetches at second 55 | Local entry lives only remaining TTL |
+| 31 | System clock adjusted backward | Entry does not outlive intended TTL |
+| 32 | Policy version changes | Old entries miss/invalidate per policy |
+| 33 | User revokes access token after cache hit | RS denies within revocation latency budget |
+| 34 | Revoke event lost on one instance | TTL fallback still bounds stale window |
+| 35 | Revoke event arrives duplicated/out of order | Idempotent handler, never restores old entry |
+| 36 | AS issues JWT AT, RS caches only JWKS | Still enforces token lifetime/revocation policy |
+| 37 | RS receives OIDC ID token instead of access token | Rejected for wrong token type, even if AS recognizes it active |
+| 38 | RS receives refresh token as Bearer | Rejected for wrong token type/profile |
+| 39 | DPoP-bound token yet request lacks proof | Rejected despite cached `active=true` |
+| 40 | DPoP proof has wrong `ath` or `htu` | Rejected |
+| 41 | DPoP proof replayed (`jti` reused) | Rejected per replay policy |
+| 42 | mTLS-bound token uses different certificate | Rejected, does not reuse cached binding |
+| 43 | 500 concurrent requests same token on cache miss | Single-flight/AS concurrency bounded |
+| 44 | One million distinct fake tokens | Rate limit/quotas/eviction prevent cache flood |
+| 45 | Background refresh fails and entry expires | No stale allow by default |
+| 46 | Introspection response has `Cache-Control: no-store` | Not cached per contract |
+| 47 | API changes scope policy after caching response | Scope/object checks follow current policy |
+| 48 | Cache metrics contain raw tokens or PII | Telemetry redaction test detects/blocks |
 
-**Nên kiểm thử theo tầng:**
+**Test by layer:**
 
-- **Unit tests:** TTL min, NumericDate/clock skew, cache key HMAC, negative-cache TTL, parser `active`.
+- **Unit tests:** TTL `min`, `NumericDate`/clock skew, cache key HMAC, negative-cache TTL, `active` parser.
 - **Integration tests:** RS/AS introspection auth, issuer/audience/scope, HTTP errors, cache headers.
-- **Concurrency tests:** single-flight, cancellation, cache stampede, concurrent revoke/invalidation.
-- **Failure injection:** network timeout, AS 429/503, cache outage, clock drift, lost events.
+- **Concurrency tests:** single-flight, cancellation, cache stampede, concurrent revocation/invalidation.
+- **Failure injection:** network timeouts, AS 429/503, cache outages, clock drift, lost events.
 - **Security tests:** cross-issuer/resource cache pollution, token replay, wrong token type, DPoP/mTLS binding, BOLA.
 
-Không chạy token guessing, DoS hoặc revoke probes trên hệ thống thứ ba hoặc production không được phép.
+Never run unauthorized token-guessing, DoS, or revocation probes against third-party or production systems. For sensitive data, use staging environments and non-privileged fixtures.
 
-## 29. Checklist trước khi bật introspection caching production
+## 29. Pre-Production Checklist for Enabling Introspection Caching
 
-1. **RS và AS nào được tin?** Issuer/introspection endpoint đến từ cấu hình đáng tin; HTTPS và RS authentication đúng?
-2. **Introspection response hợp lệ?** Kiểm HTTP 200, schema, `active` boolean, claims và token profile?
-3. **AS có cho cache?** Đã xem `Cache-Control` và policy/contract của AS?
-4. **Positive TTL có bound `exp`?** Không vượt token expiry và có clock-skew margin?
-5. **Có revocation latency target?** TTL/invalidation đáp ứng target đo được, không chỉ giá trị trên giấy?
-6. **Missing `exp` xử lý thế nào?** Không cache vô hạn; TTL thấp theo policy hoặc cache disabled?
-7. **Negative caching có giới hạn?** `active=false` và HTTP error không trộn lẫn; size/rate control?
-8. **Cache key đúng ngữ cảnh?** HMAC token + issuer + RS auth identity + resource + policy version khi cần?
-9. **Cache có lộ token không?** Raw token không nằm trong keys, logs, tracing, backups?
-10. **Cached metadata tối thiểu?** Không giữ PII không cần; ACL/TLS/encryption/retention rõ?
-11. **Audience/resource validation luôn bật?** `active=true` không được đủ để allow API khác?
-12. **Scope và object policy per request?** Tenant/owner/business checks không bị cache token result thay thế?
-13. **DPoP/mTLS proof được kiểm mỗi request?** Cached `cnf` không thay proof/cert binding?
-14. **Hai tầng cache giữ origin expiry?** Không reset TTL khi local fetch từ distributed cache?
-15. **Single-flight và backpressure?** Introspection không bị stampede, token guessing không làm cạn AS?
-16. **AS outage có fail closed?** Cache miss/expired không được allow; phản hồi lỗi phù hợp?
-17. **Invalidation có tin cậy?** Revoke events/versions/denylist đã được kiểm thử; TTL fallback còn hiệu lực?
-18. **Metrics an toàn?** Hit/miss/errors, stale rejection, revocation propagation, không có raw bearer token?
-19. **Tests âm tính đã chạy?** Inactive/timeout/wrong audience/tenant/proof/revocation/clock/skew?
-20. **Chủ sở hữu policy rõ?** Team security, AS owners và API owners thống nhất TTL/risk acceptance?
+1. **Which RS and AS are trusted?** Issuer/introspection endpoint comes from trusted config; HTTPS and RS authentication verified?
+2. **Valid introspection response?** Check HTTP 200, schema, boolean `active`, claims, and token profile?
+3. **Does AS permit caching?** Reviewed `Cache-Control` and AS policy/contract?
+4. **Positive TTL bounded by `exp`?** Never exceeds token expiry, includes clock-skew margin?
+5. **Revocation latency target defined?** TTL/invalidation meets measurable target, not just numbers on paper?
+6. **How is missing `exp` handled?** Never cached indefinitely; low policy TTL or caching disabled?
+7. **Negative caching bounded?** `active=false` separated from HTTP errors; size/rate controls in place?
+8. **Context-aware cache keys?** Token HMAC + issuer + RS auth identity + resource + policy version where needed?
+9. **Does the cache leak tokens?** Raw tokens absent from keys, logs, tracing, backups?
+10. **Minimal cached metadata?** No unneeded PII stored; clear ACLs/TLS/encryption/retention?
+11. **Audience/resource validation always on?** `active=true` never permits a different API?
+12. **Per-request scope and object policy?** Tenant/owner/business checks not replaced by cached token results?
+13. **DPoP/mTLS proof verified every request?** Cached `cnf` does not replace proof/cert binding?
+14. **Two-tier caches preserve origin expiry?** Never reset TTL when fetching locally from distributed cache?
+15. **Single-flight and backpressure?** Introspection protected from stampedes and token-guessing exhaustion?
+16. **Does AS outage fail closed?** Cache misses/expired entries denied with appropriate error responses?
+17. **Reliable invalidation?** Revoke events/versions/denylists tested; TTL fallback active?
+18. **Safe metrics?** Hit/miss/errors, stale rejections, revocation propagation tracked without raw bearer tokens?
+19. **Negative tests executed?** Inactive/timeout/wrong audience/tenant/proof/revocation/clock/skew covered?
+20. **Clear policy owners?** Security, AS owners, and API owners aligned on TTLs and risk acceptance?
 
-## 30. Câu hỏi thường gặp
+## 30. Frequently Asked Questions
 
-**Q1. RFC 7662 có bắt buộc resource server cache kết quả introspection không?**  
-Không. Caching là một **lựa chọn tối ưu**. Nếu latency/rủi ro không cho phép, RS có thể introspect mỗi request hoặc dùng một kiến trúc token/policy khác.
+**Q1. Does RFC 7662 require resource servers to cache introspection results?**  
+No. Caching is an **optional optimization**. If latency or risk does not allow it, an RS can introspect on every request or use a different token/policy architecture.
 
-**Q2. Cache `active=true` trong 5 phút có an toàn không?**  
-Không thể khẳng định nếu thiếu `exp`, AS cache policy, revocation budget và độ nhạy API. Nếu token bị revoke ngay sau cache hit, RS có thể tiếp tục chấp nhận nó trong phần lớn TTL. **Mốc 5 phút không phải mặc định bảo mật**.
+**Q2. Is caching `active=true` for 5 minutes safe?**  
+Impossible to confirm without knowing `exp`, AS cache policy, revocation budget, and API sensitivity. If a token is revoked right after a cache hit, the RS could keep accepting it for most of that TTL. **5 minutes is not a security default.**
 
-**Q3. Token sống 1 giờ, tại sao không cache 1 giờ?**  
-`exp` là **giới hạn trên** về token validity, không phải khuyến nghị cache TTL. Quyền có thể bị thu hồi **trước `exp`**, do đó positive cache thường cần ngắn hơn nhiều.
+**Q3. If a token lives 1 hour, why not cache for 1 hour?**  
+`exp` is an **upper bound** on token validity, not a recommended cache TTL. Permissions can be revoked **before `exp`**, so positive caches typically must be much shorter.
 
-**Q4. Có cần cache `active=false` không?**  
-Không bắt buộc. Nếu cần giảm token probing, có thể cache âm tính rất ngắn và giới hạn size/rate. **Không biến HTTP 401/503/timeout của AS thành `active=false`**.
+**Q4. Should `active=false` be cached?**  
+Not required. To curb token probing, you may negatively cache very briefly with size/rate limits. **Never convert AS HTTP 401/503/timeouts into `active=false`.**
 
-**Q5. `active=true` có đủ cho API chưa?**  
-Chưa. RS cần đúng **token type, issuer, audience/resource binding, scope, thời gian và owner/tenant/object policy**, cùng sender proof nếu có.
+**Q5. Is `active=true` sufficient for the API?**  
+No. The RS requires valid **token type, issuer, audience/resource binding, scope, timestamps, and owner/tenant/object policy**, plus sender proof if applicable.
 
-**Q6. Khi AS outage, dùng cache entry đã hết hạn có phải fail closed không?**  
-Không. Đó là **stale allow** và có thể chấp nhận token đã revoke. Mặc định không dùng entry quá TTL để cấp quyền; nếu có ngoại lệ phải risk-accept giới hạn cụ thể.
+**Q6. During an AS outage, is using an expired cache entry failing closed?**  
+No. That is a **stale allow** and can accept revoked tokens. By default, never use entries past TTL to grant access; any exception requires explicitly bounded risk acceptance.
 
-**Q7. Một Redis cache có giúp mọi microservice dùng chung introspection result không?**  
-Chỉ khi key và metadata **cách ly đúng issuer/RS/audience/authorization context**. Không cho Billing dùng kết quả Orders chỉ vì bearer token trùng chuỗi.
+**Q7. Can a single Redis cache let all microservices share introspection results?**  
+Only if keys and metadata **strictly isolate issuer/RS/audience/authorization contexts**. Never let Billing reuse Orders' result merely because the bearer token string matches.
 
-**Q8. Thay introspection bằng việc decode JWT được không?**  
-Chỉ khi AS thực sự phát **signed JWT access token** với profile/issuer/audience hợp lệ và RS có verifier đúng. Opaque token không thể tự giải mã; kiểm JWT offline cũng có đặc tính revocation khác introspection.
+**Q8. Can decoding a JWT replace introspection?**  
+Only when the AS genuinely issues **signed JWT access tokens** with valid profile/issuer/audience and the RS runs a proper verifier. Opaque tokens cannot be self-decoded, and offline JWT checks have different revocation characteristics than introspection.
 
-**Q9. Nếu token DPoP-bound đã active, có cần kiểm DPoP proof nữa không?**  
-Có. Introspection cache cung cấp metadata, còn **DPoP proof/certificate binding thuộc request hiện tại**.
+**Q9. If a DPoP-bound token is cached as active, must DPoP proof still be checked?**  
+Yes. Introspection cache provides metadata, whereas **DPoP proof/certificate binding belongs to the current request**.
 
-**Q10. Cache một kết quả `allow` của endpoint có hiệu quả hơn không?**  
-Có thể nhanh hơn nhưng dễ **sai quyền khi order/tenant/role thay đổi**. Nếu cache authorization decisions theo policy engine, đó là một bài toán khác, đòi hỏi key/TTL/invalidation theo user, resource, action và policy version — không được lấy introspection cache thay thế.
+**Q10. Isn't caching an endpoint's `allow` result more efficient?**  
+It may be faster, yet easily causes **stale permissions when orders/tenants/roles change**. Caching authorization decisions in a policy engine is a separate problem requiring keys/TTLs/invalidation by user, resource, action, and policy version — never substitute the introspection cache for it.
 
-## 31. Kết luận: caching introspection là giới hạn rủi ro có chủ đích
+## 31. Conclusion: Caching Introspection Is Deliberate Risk Bounding
 
 ```mermaid
 flowchart TD
-    AT[Bearer access token] --> KEY[Key HMAC + issuer/RS/resource context]
-    KEY --> HIT{Verified cache entry còn TTL?}
-    HIT -->|Không| INT[Authenticated RFC 7662 introspection]
-    INT --> RESP{Kết quả đáng tin?}
-    RESP -->|Lỗi / unknown| DENY[Fail closed]
+    AT[Bearer access token] --> KEY[HMAC key + issuer/RS/resource context]
+    KEY --> HIT{Verified cache entry within TTL?}
+    HIT -->|No| INT[Authenticated RFC 7662 introspection]
+    INT --> RESP{Trustworthy result?}
+    RESP -->|Error / unknown| DENY[Fail closed]
     RESP -->|active=false| DENY
     RESP -->|active=true| TTL[TTL <= exp, AS policy, revoke budget]
-    TTL --> META[Metadata token đã xác minh]
-    HIT -->|Có| META
+    TTL --> META[Verified token metadata]
+    HIT -->|Yes| META
     META --> PERREQ[Per-request: type, aud, scope, time, sender proof]
-    PERREQ --> POLICY[Object/tenant/business policy hiện hành]
-    POLICY --> DEC{Cho phép?}
-    DEC -->|Không| DENY
-    DEC -->|Có| ALLOW[Thực hiện API operation]
+    PERREQ --> POLICY[Current object/tenant/business policy]
+    POLICY --> DEC{Allowed?}
+    DEC -->|No| DENY
+    DEC -->|Yes| ALLOW[Execute API operation]
 ```
 
-**Caching introspection result** cho phép resource server giảm số lần hỏi AS, nhưng **mỗi giây cache `active=true` là một cửa sổ có thể tiếp tục chấp nhận token đã revoke**. Cache đúng phải **giới hạn TTL theo `exp`, chính sách AS và mục tiêu revocation**, cách ly bằng key/context đáng tin, phân biệt `active=false` với lỗi hạ tầng và **fail closed** khi không còn bằng chứng token active hợp lệ.
+**Caching introspection results** lets resource servers cut AS calls, yet **every second `active=true` stays cached is a window where revoked tokens may remain accepted**. Proper caching must **bound TTLs by `exp`, AS policy, and revocation targets**, isolate entries with trusted keys/contexts, distinguish `active=false` from infrastructure failures, and **fail closed** when valid active evidence runs out.
 
-Ngay cả với cache hit, resource server vẫn kiểm **access token type, issuer, audience, scopes, thời hạn, sender-binding proof và quyền nghiệp vụ theo request**. Invalidation events, distributed caches, JWT offline và token format đều có trade-offs riêng. Thiết kế thành công không phải hệ thống đạt hit ratio cao nhất, mà là **hệ thống đáp ứng hiệu năng trong một revocation-latency budget đã được chấp nhận, đo lường và kiểm thử**.
+Even on a cache hit, the resource server still verifies **access token type, issuer, audience, scopes, timestamps, sender-binding proof, and per-request business permissions**. Event invalidation, distributed caches, offline JWTs, and token formats all bring trade-offs. A successful design is not the one with the highest cache hit ratio, but **the one achieving target performance within an accepted, measured, and tested revocation-latency budget**.
 
-## Tài liệu tham khảo
+## References
 
-- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): introspection endpoint/response, `active`, protected resource authorization, `exp`, privacy và caching considerations.
-- [RFC 6749 — The OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749): roles, access/refresh tokens, token endpoints, scope và client authorization.
-- [RFC 6750 — OAuth 2.0 Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750): truyền bearer access token và `invalid_token`/`insufficient_scope` responses.
-- [RFC 7009 — OAuth 2.0 Token Revocation](https://www.rfc-editor.org/rfc/rfc7009): token/grant revocation và yêu cầu vận hành.
-- [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700): audience restriction, bearer token theft, refresh token protection và OAuth security controls.
+- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): introspection endpoint/response, `active`, protected resource authorization, `exp`, privacy, and caching considerations.
+- [RFC 6749 — The OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749): roles, access/refresh tokens, token endpoints, scopes, and client authorization.
+- [RFC 6750 — OAuth 2.0 Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750): passing bearer access tokens and `invalid_token`/`insufficient_scope` responses.
+- [RFC 7009 — OAuth 2.0 Token Revocation](https://www.rfc-editor.org/rfc/rfc7009): token/grant revocation and operational requirements.
+- [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700): audience restriction, bearer token theft, refresh token protection, and OAuth security controls.
 - [RFC 8707 — Resource Indicators for OAuth 2.0](https://www.rfc-editor.org/rfc/rfc8707): audience/resource binding.
-- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): `exp`, `nbf`, `iat`, `aud` và NumericDate semantics.
-- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): access token JWT validation/profile, audience và scope.
-- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): token type separation, algorithm/issuer/audience validation và cross-JWT confusion.
-- [RFC 9449 — OAuth 2.0 Demonstrating Proof of Possession (DPoP)](https://www.rfc-editor.org/rfc/rfc9449): token-bound proof, `ath`, method/URI, `jti` replay prevention.
+- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): `exp`, `nbf`, `iat`, `aud`, and `NumericDate` semantics.
+- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): JWT access token validation/profile, audience, and scopes.
+- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): token type separation, algorithm/issuer/audience validation, and cross-JWT confusion.
+- [RFC 9449 — OAuth 2.0 Demonstrating Proof of Possession (DPoP)](https://www.rfc-editor.org/rfc/rfc9449): token-bound proofs, `ath`, method/URI, and `jti` replay prevention.
 - [RFC 8705 — OAuth 2.0 Mutual-TLS Client Authentication and Certificate-Bound Access Tokens](https://www.rfc-editor.org/rfc/rfc8705): mTLS token sender-binding/certificate verification.
-- [RFC 8414 — OAuth 2.0 Authorization Server Metadata](https://www.rfc-editor.org/rfc/rfc8414): issuer/introspection endpoint metadata và trusted discovery.
-- [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111): HTTP cache directives, `no-store` và `max-age`.
+- [RFC 8414 — OAuth 2.0 Authorization Server Metadata](https://www.rfc-editor.org/rfc/rfc8414): issuer/introspection endpoint metadata and trusted discovery.
+- [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111): HTTP cache directives, `no-store`, and `max-age`.
 - [OWASP API Security Top 10 — Broken Object Level Authorization](https://owasp.org/API-Security/editions/2023/en/0xa1-broken-object-level-authorization/): owner/tenant/object authorization.
-- [OWASP OAuth 2.0 Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/OAuth2_Cheat_Sheet.html): bảo vệ OAuth tokens, client/server trust boundaries.
-- [OWASP REST Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/REST_Security_Cheat_Sheet.html): API credential handling, TLS, authentication/authorization và lỗi HTTP.
-
+- [OWASP OAuth 2.0 Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/OAuth2_Cheat_Sheet.html): protecting OAuth tokens and client/server trust boundaries.
+- [OWASP REST Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/REST_Security_Cheat_Sheet.html): API credential handling, TLS, authentication/authorization, and HTTP errors.

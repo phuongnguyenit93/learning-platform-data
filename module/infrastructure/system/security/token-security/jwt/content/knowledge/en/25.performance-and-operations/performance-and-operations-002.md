@@ -1,29 +1,29 @@
-# Kích thước token và tác động lên băng thông cùng giới hạn hạ tầng
+# Token Size and Impact on Bandwidth and Infrastructure Limits
 
-## 1. Vì sao kích thước JWT là một vấn đề vận hành?
+## 1. Why Is JWT Size an Operational Concern?
 
-JWT thường được gửi lặp lại trong các request để resource server xác minh danh tính và quyền. Một access token vài kilobyte có vẻ nhỏ khi xem riêng lẻ, nhưng khi được gửi hàng nghìn lần mỗi giây qua nhiều lớp mạng và nhiều service, nó trở thành một phần đáng kể của lưu lượng, header buffer và chi phí xử lý.
+JWTs are typically sent repeatedly across requests so resource servers can verify identity and permissions. An access token of a few kilobytes may look small in isolation, but when sent thousands of times per second across multiple network layers and services, it becomes a significant portion of traffic, header buffers, and processing cost.
 
-Token quá lớn có thể gây ra các vấn đề thực tế:
+Oversized tokens can cause real operational failures:
 
-- Request bị CDN, WAF, reverse proxy, load balancer, API gateway hoặc web server từ chối vì vượt giới hạn header.
-- Một request hợp lệ ở môi trường local thất bại khi đi qua production ingress có giới hạn thấp hơn.
-- Băng thông tăng do cùng access token được gửi lại trong mọi request API.
-- Nhiều service nội bộ chuyển tiếp token khiến cùng dữ liệu được truyền qua nhiều hop.
-- Cookie chứa JWT làm tăng kích thước header của cả những request không cần nội dung token đó.
-- Token lớn làm tăng chi phí Base64url decode, parse JSON, hash chữ ký, cấp phát bộ nhớ và ghi log.
-- JWT bị đưa vào URL có thể vượt giới hạn URI và làm lộ token qua log, browser history hoặc referrer.
-- Token phình to sau khi thêm nhiều group, role, tenant, permission hoặc custom claims.
+- Requests rejected by CDNs, WAFs, reverse proxies, load balancers, API gateways, or web servers for exceeding header limits.
+- A request that succeeds locally fails when traversing production ingress with tighter limits.
+- Increased bandwidth because the same access token is resent on every API request.
+- Multiple internal services forward the token, causing the same data to cross many hops.
+- Cookies containing JWTs enlarge headers even on requests that do not need the token's contents.
+- Large tokens increase the cost of Base64url decoding, JSON parsing, signature hashing, memory allocation, and logging.
+- JWTs placed in URLs can exceed URI limits and leak tokens via logs, browser history, or referrers.
+- Tokens bloat after adding numerous groups, roles, tenants, permissions, or custom claims.
 
-Vấn đề không chỉ là làm cho token nhỏ để tiết kiệm vài byte. Hệ thống phải có **ngân sách kích thước token** phù hợp với mọi thành phần trên đường truyền, đồng thời giữ đủ claims để xác minh và authorization.
+The goal is not merely trimming a few bytes. The system must establish a **token size budget** compatible with every component along the path while retaining sufficient claims for verification and authorization.
 
-Bài học này thuộc chương **Hiệu năng và vận hành** của học phần **Security - JSON Web Token (JWT)** (SECURITY_TOKEN_SECURITY_JWT). Nội dung áp dụng cho JWT/JOSE trong mọi ngôn ngữ, runtime và kiến trúc; không phụ thuộc Java hoặc Spring Security.
+This lesson belongs to the **Performance and Operations** chapter of the **Security - JSON Web Token (JWT)** module (`SECURITY_TOKEN_SECURITY_JWT`). The content applies to JWT/JOSE across all languages, runtimes, and architectures; it does not depend on Java or Spring Security.
 
-## 2. JWT Compact được cấu tạo như thế nào và kích thước đến từ đâu?
+## 2. How Is Compact JWT Structured and Where Does Size Come From?
 
 ### 2.1. JWS Compact Serialization
 
-Một JWS Compact có ba segment Base64url, ngăn cách bằng hai dấu chấm:
+A JWS Compact token has three Base64url segments separated by two dots:
 
 ```text
 BASE64URL(protected-header)
@@ -33,14 +33,14 @@ BASE64URL(payload)
 BASE64URL(signature)
 ```
 
-Kích thước token phụ thuộc vào:
+Token size depends on:
 
-1. Protected header: tên thuật toán, kid, typ, cty và các tham số JOSE.
-2. Payload: JSON claims, tên claim, giá trị string, array, object và metadata.
-3. Signature: phụ thuộc thuật toán và kích thước khóa.
-4. Dấu phân cách và cách biểu diễn Base64url.
+1. Protected header: algorithm name, `kid`, `typ`, `cty`, and JOSE parameters.
+2. Payload: JSON claims, claim names, string values, arrays, objects, and metadata.
+3. Signature: depends on algorithm and key size.
+4. Separators and Base64url representation.
 
-Công thức tính độ dài theo số ký tự của JWS Compact:
+Character length formula for JWS Compact:
 
 ```text
 JWS_length =
@@ -51,44 +51,44 @@ JWS_length =
   + signature_segment_length
 ```
 
-JWT Compact dùng các ký tự ASCII trong Base64url và dấu chấm, do đó số ký tự của token Compact cũng chính là số byte khi truyền trong UTF-8/ASCII. Khi đo kích thước thực tế, hãy đo chuỗi token đã serialize, không ước lượng từ số ký tự JSON trước khi encode.
+JWT Compact uses ASCII characters in Base64url and dots, so the Compact token's character count equals its byte count in UTF-8/ASCII. When measuring actual size, measure the serialized token string rather than estimating from pre-encoded JSON character counts.
 
-### 2.2. Base64url làm dữ liệu lớn hơn
+### 2.2. Base64url Expands Data
 
-Base64url biểu diễn mỗi nhóm 3 byte đầu vào bằng 4 ký tự đầu ra. Bỏ padding cuối theo quy tắc Base64url không padding có thể làm chênh lệch một vài ký tự, nhưng mức tăng vẫn xấp xỉ một phần ba.
+Base64url encodes every 3-byte input group into 4 output characters. Omitting trailing padding per unpadded Base64url rules may vary the result by a few characters, but the expansion remains roughly one-third.
 
-Ví dụ gần đúng:
+Approximate examples:
 
-| Dữ liệu nhị phân/JSON đã serialize | Độ dài Base64url xấp xỉ |
+| Serialized Binary/JSON Data | Approximate Base64url Length |
 | ---: | ---: |
-| 300 bytes | 400 ký tự |
-| 750 bytes | 1.000 ký tự |
-| 1.500 bytes | 2.000 ký tự |
-| 3.000 bytes | 4.000 ký tự |
-| 6.000 bytes | 8.000 ký tự |
+| 300 bytes | 400 characters |
+| 750 bytes | 1,000 characters |
+| 1,500 bytes | 2,000 characters |
+| 3,000 bytes | 4,000 characters |
+| 6,000 bytes | 8,000 characters |
 
-Đây chỉ là ước lượng cho một segment; token còn header, chữ ký, dấu phân cách và có thể có các segment khác. Muốn biết chính xác phải đo token được thư viện tạo ra.
+These are estimates for a single segment; a token also includes the header, signature, separators, and potentially other segments. Exact size must be measured on the library-generated token.
 
-Base64url giúp dữ liệu an toàn khi đặt trong các giao thức văn bản, nhưng không phải compression. Nó thường làm chuỗi dài hơn dữ liệu ban đầu.
+Base64url makes data safe for text-based protocols, but it is not compression. It almost always makes the string longer than the original data.
 
-### 2.3. Signature có thể chiếm một phần đáng kể
+### 2.3. The Signature Can Account for a Significant Portion
 
-Độ dài chữ ký phụ thuộc thuật toán:
+Signature length depends on the algorithm:
 
-- ECDSA JOSE dùng dạng R || S có độ dài cố định theo curve; ví dụ ES256 có chữ ký nhị phân 64 bytes trước khi Base64url encode.
-- Ed25519 có chữ ký 64 bytes.
-- RSA signature có độ dài bằng kích thước modulus tính theo byte; khóa RSA 2048-bit tạo chữ ký 256 bytes trước khi encode.
-- HMAC output có độ dài cố định theo biến thể hash.
+- ECDSA JOSE uses fixed-length R || S format per curve; for instance, ES256 has a 64-byte binary signature before Base64url encoding.
+- Ed25519 has a 64-byte signature.
+- RSA signatures have length equal to the modulus size in bytes; a 2048-bit RSA key yields a 256-byte signature before encoding.
+- HMAC output has fixed length per hash variant.
 
-Vì vậy, giảm payload không làm phần signature ngắn đi. Nếu token có payload rất nhỏ nhưng dùng chữ ký RSA lớn, signature vẫn chiếm dung lượng cố định tương đối đáng kể.
+Consequently, shrinking the payload does not shorten the signature. If a token has a tiny payload but uses a large RSA signature, the signature still occupies a relatively substantial fixed size.
 
-Không chọn thuật toán yếu chỉ để giảm vài trăm ký tự. Thuật toán phải được chọn theo security policy và interoperability; kích thước là một ràng buộc vận hành cần tính đến trong các lựa chọn an toàn.
+Never choose a weak algorithm just to save a few hundred characters. Algorithms must be selected based on security policy and interoperability; size is an operational constraint considered among secure choices.
 
-## 3. JWE và nested JWT có overhead khác JWS
+## 3. JWE and Nested JWT Have Different Overhead Than JWS
 
 ### 3.1. JWE Compact Serialization
 
-JWE Compact có năm segment:
+JWE Compact has five segments:
 
 ```text
 BASE64URL(protected-header)
@@ -102,37 +102,37 @@ BASE64URL(ciphertext)
 BASE64URL(authentication-tag)
 ```
 
-Kích thước JWE phụ thuộc:
+JWE size depends on:
 
-- Protected header, gồm alg, enc, kid, zip nếu có và metadata.
-- Encrypted key: có thể bằng rỗng trong một số chế độ như dir, hoặc có độ dài đáng kể với RSA-OAEP và các cơ chế key wrapping.
+- Protected header, including `alg`, `enc`, `kid`, `zip` if present, and metadata.
+- Encrypted key: may be empty in certain modes like `dir`, or substantial with RSA-OAEP and key wrapping schemes.
 - IV/nonce.
 - Ciphertext.
 - Authentication tag.
 
-Với AEAD như AES-GCM, ciphertext thường có độ dài gần bằng plaintext; tag được truyền riêng trong segment cuối. IV và tag tạo overhead cố định theo profile. Encrypted key có thể làm token tăng thêm đáng kể.
+With AEAD such as AES-GCM, ciphertext is usually nearly the same length as plaintext; the tag is carried separately in the final segment. IV and tag add fixed overhead per profile. The encrypted key can enlarge the token considerably.
 
-Với các thuật toán mã hóa theo khối có padding, độ dài ciphertext còn phụ thuộc padding. Không áp dụng một công thức kích thước duy nhất cho mọi JWE; cần đo với đúng alg, enc, key type và thư viện triển khai.
+For block-cipher schemes with padding, ciphertext length also depends on padding. Do not apply a single size formula across all JWEs; measure with the exact `alg`, `enc`, key type, and implementation library.
 
-### 3.2. Nested JWT làm tăng kích thước
+### 3.2. Nested JWT Increases Size
 
-Nếu issuer ký claims thành JWS rồi mã hóa toàn bộ JWS bằng JWE, token ngoài chứa chuỗi JWS bên trong dưới dạng plaintext trước khi mã hóa. Phần JWS đã có header, payload và signature; lớp JWE lại thêm header, encrypted key, IV và tag.
+If the issuer signs claims as a JWS and then encrypts the entire JWS with JWE, the outer token holds the inner JWS string as plaintext prior to encryption. The JWS already carries a header, payload, and signature; the JWE layer adds another header, encrypted key, IV, and tag.
 
-Nested JWT có thể cần thiết để kết hợp xác thực nguồn và confidentiality, nhưng không nên dùng nhiều lớp chỉ vì tiện tái sử dụng. Mỗi lớp làm tăng kích thước, số bước xử lý và độ phức tạp vận hành.
+Nested JWTs may be necessary to combine origin authentication and confidentiality, but avoid multi-layer nesting merely for convenience of reuse. Each layer adds size, processing steps, and operational complexity.
 
-Chỉ hỗ trợ cấu trúc lồng theo profile đã định nghĩa. Không để token tự yêu cầu nesting sâu tùy ý.
+Only support nested structures per a defined profile. Do not allow tokens to request arbitrary nesting depth.
 
-### 3.3. JSON Serialization có overhead cấu trúc
+### 3.3. JSON Serialization Has Structural Overhead
 
-JWS/JWE JSON Serialization có các tên field, dấu ngoặc, dấu phẩy, protected/unprotected headers và recipient/signature entries. General Serialization có thể chứa nhiều recipient hoặc signature.
+JWS/JWE JSON Serialization includes field names, braces, commas, protected/unprotected headers, and recipient/signature entries. General Serialization can contain multiple recipients or signatures.
 
-Nếu use case chỉ cần một chữ ký hoặc một recipient, Compact Serialization thường gọn hơn. Nếu cần JSON Serialization, hãy đo toàn bộ JSON object thực tế và giới hạn số entry theo profile.
+If a use case only needs one signature or one recipient, Compact Serialization is usually more compact. If JSON Serialization is required, measure the actual full JSON object and cap the number of entries per profile.
 
-## 4. Token được truyền ở đâu?
+## 4. Where Are Tokens Transmitted?
 
-### 4.1. Authorization header
+### 4.1. Authorization Header
 
-Với bearer access token, cách truyền thường gặp là:
+For bearer access tokens, the typical transport is:
 
 ```http
 GET /api/invoices HTTP/1.1
@@ -141,61 +141,61 @@ Authorization: Bearer eyJ...<token>...
 Accept: application/json
 ```
 
-Header Authorization được gửi lại trong mỗi request cần xác thực. Nếu access token tăng từ 1 KB lên 8 KB, mỗi request có thể tăng thêm khoảng 7 KB trước khi tính overhead khác.
+The Authorization header is resent on every authenticated request. If an access token grows from 1 KB to 8 KB, each request grows by roughly 7 KB before other overhead.
 
-Header có giới hạn ở nhiều lớp. Một request có thể bị từ chối bởi:
+Headers are subject to limits across many layers. A request may be rejected by:
 
-- CDN hoặc WAF ở biên.
+- Edge CDN or WAF.
 - Reverse proxy.
-- Load balancer hoặc ingress controller.
+- Load balancer or ingress controller.
 - API gateway.
 - HTTP server.
-- Middleware xác thực.
+- Authentication middleware.
 - Service mesh sidecar.
 - Downstream service.
 
-Các giới hạn có thể áp dụng riêng cho một header field hoặc tổng header list. Một số thành phần còn giới hạn số lượng header. Mức thấp nhất trên toàn tuyến thường quyết định request có đi qua được hay không.
+Limits can apply to an individual header field or to the total header list. Some components also limit header count. The lowest limit along the entire path usually dictates whether a request passes.
 
 ### 4.2. Cookie
 
-JWT có thể được lưu trong cookie nếu kiến trúc browser và threat model phù hợp. Tuy nhiên, cookie có một số tác động riêng:
+JWTs may be stored in cookies when appropriate for browser architecture and threat model. However, cookies introduce specific impacts:
 
-- Browser tự gửi cookie trên các request khớp domain/path và policy.
-- Một JWT lớn có thể được gửi tới nhiều endpoint, kể cả endpoint không cần nội dung token.
-- Cookie khác, tracking cookie và metadata cũng chiếm cùng ngân sách header.
-- Browser, proxy và server có giới hạn riêng về kích thước từng cookie, tổng cookie và tổng header; các giới hạn này khác nhau theo implementation.
-- Nếu server trả token qua Set-Cookie, response header cũng phải nằm trong giới hạn của đường trả về.
+- Browsers automatically attach cookies on requests matching domain/path and policy.
+- A large JWT may be sent to many endpoints, including endpoints that do not need the token's contents.
+- Other cookies, tracking cookies, and metadata share the same header budget.
+- Browsers, proxies, and servers impose distinct limits on individual cookie size, total cookies, and total headers; these vary by implementation.
+- If the server returns the token via `Set-Cookie`, the response header must also stay within return-path limits.
 
-Không giả định có một giới hạn cookie duy nhất áp dụng cho mọi browser. Cần kiểm thử các browser và proxy nằm trong phạm vi hỗ trợ.
+Do not assume a single cookie limit applies across all browsers. Test across all browsers and proxies within your support matrix.
 
-Khi dùng cookie cho session credential, cần thiết kế Secure, HttpOnly, SameSite, domain/path và CSRF protection theo threat model. Các thuộc tính này bảo vệ cách cookie được gửi và truy cập; chúng không làm cookie JWT nhỏ hơn.
+When using cookies for session credentials, configure `Secure`, `HttpOnly`, `SameSite`, domain/path, and CSRF protection per the threat model. These attributes protect how cookies are sent and accessed; they do not make the JWT cookie smaller.
 
-### 4.3. URL và query string
+### 4.3. URL and Query String
 
-Không đặt bearer token trong URL hoặc query string để giải quyết giới hạn header. URL có thể xuất hiện trong:
+Do not put bearer tokens in URLs or query strings to work around header limits. URLs can appear in:
 
 - Browser history.
-- Access log của proxy và server.
+- Proxy and server access logs.
 - Analytics.
 - Monitoring/tracing.
-- Referrer khi trình duyệt điều hướng.
-- Cache key và hệ thống báo lỗi.
+- Referrers when browsers navigate.
+- Cache keys and error-reporting systems.
 
-URL dài còn có thể vượt giới hạn URI, dẫn tới lỗi 414 URI Too Long. RFC 6750 khuyến nghị không dùng query parameter để truyền bearer token trong trường hợp thông thường vì rủi ro bảo mật.
+Long URLs can also exceed URI limits, triggering `414 URI Too Long`. RFC 6750 recommends against passing bearer tokens via query parameters under normal circumstances due to security risks.
 
-### 4.4. gRPC, WebSocket và service-to-service
+### 4.4. gRPC, WebSocket, and Service-to-Service
 
-Token trong gRPC thường được truyền qua metadata, vốn đi theo cơ chế header và chịu giới hạn của client/server/proxy. WebSocket handshake cũng sử dụng HTTP headers trước khi nâng cấp kết nối.
+Tokens in gRPC are typically carried in metadata, which follows header mechanics and is bound by client/server/proxy limits. WebSocket handshakes also use HTTP headers prior to connection upgrade.
 
-Trong kiến trúc service-to-service, nếu gateway chuyển nguyên access token của người dùng qua nhiều service, kích thước token được nhân lên theo số hop và số request downstream. Hãy xác định service nào thực sự cần danh tính người dùng, audience nào phù hợp và có nên dùng token exchange/delegation để tạo credential hẹp hơn không.
+In service-to-service architectures, if a gateway forwards the raw user access token across multiple services, token size multiplies by the number of hops and downstream requests. Determine which services genuinely require user identity, which audience is appropriate, and whether token exchange/delegation should issue narrower credentials.
 
-Không thay JWT bằng một header tenant/user tự khai báo mà không có xác thực và ràng buộc tin cậy. Việc giảm byte phải giữ nguyên security boundary.
+Do not replace a JWT with a self-asserted tenant/user header lacking authentication and trust binding. Byte reduction must preserve security boundaries.
 
-## 5. Tác động lên băng thông khi token được gửi lặp lại
+## 5. Bandwidth Impact of Repeated Token Transmission
 
-### 5.1. Công thức ước lượng
+### 5.1. Estimation Formula
 
-Nếu mỗi request gửi một token có kích thước T bytes, có R request mỗi giây và token đi qua H hop nội bộ, lượng dữ liệu token truyền đi xấp xỉ:
+If each request carries a token of size T bytes, at R requests per second, traversing H internal hops, the transmitted token data is approximately:
 
 ```text
 token_bytes_per_second = T * R * H
@@ -204,11 +204,11 @@ token_bandwidth_bits_per_second =
     T * R * H * 8
 ```
 
-Công thức này chỉ tính phần token được gửi lại, chưa gồm tên header, dấu phân cách HTTP, TLS record, TCP/IP, HTTP metadata và các header khác. Với HTTP/2 hoặc HTTP/3, framing và header compression có thể làm thay đổi số byte thực tế trên dây.
+This formula only counts the retransmitted token itself, excluding the header name, HTTP delimiters, TLS records, TCP/IP, HTTP metadata, and other headers. With HTTP/2 or HTTP/3, framing and header compression may alter actual bytes on the wire.
 
-### 5.2. Ví dụ
+### 5.2. Example
 
-Giả sử access token dài 2 KB và client gửi 5.000 request/giây:
+Suppose an access token is 2 KB and clients send 5,000 requests/second:
 
 ```text
 2,000 bytes * 5,000 requests/second
@@ -217,70 +217,70 @@ Giả sử access token dài 2 KB và client gửi 5.000 request/giây:
 ≈ 80 Mbps
 ```
 
-Nếu mỗi request còn được chuyển nguyên token qua hai service nội bộ, phần token có thể được truyền thêm ở các hop đó. Chi phí thực tế phụ thuộc fan-out và cách service gọi nhau.
+If each request also forwards the full token through two internal services, the token payload is transmitted again across those hops. Actual cost depends on fan-out and inter-service call patterns.
 
-Một token 8 KB trong cùng lưu lượng sẽ tạo ra lượng dữ liệu token xấp xỉ gấp bốn lần. Khi tính cho hàng nghìn client hoặc nhiều cụm service, chênh lệch có thể đáng kể.
+An 8 KB token at the same traffic volume produces roughly four times as much token data. Across thousands of clients or multiple service clusters, the difference can be substantial.
 
-### 5.3. Fan-out nội bộ
+### 5.3. Internal Fan-Out
 
-Một request tới API gateway có thể gọi billing, profile, reporting và audit. Nếu tất cả service nhận cùng token, một request bên ngoài có thể tạo nhiều lần truyền token bên trong.
+One request to an API gateway may call billing, profile, reporting, and audit. If all services receive the same token, one external request triggers multiple internal token transmissions.
 
-Hãy lập sơ đồ luồng để xác định:
+Map the flow to identify:
 
-- Token được gửi qua bao nhiêu hop?
-- Service nào cần subject, tenant hoặc delegation context?
-- Có service nào chỉ cần service identity riêng?
-- Có thể dùng token có audience và scope giới hạn cho downstream không?
-- Có thể chuyển thông tin cần thiết bằng một context đã được xác thực thay vì gửi toàn bộ token không?
+- Across how many hops is the token sent?
+- Which services need subject, tenant, or delegation context?
+- Do some services only need their own service identity?
+- Can downstream calls use tokens with narrower audience and scope?
+- Can required information be passed via an authenticated context rather than sending the entire token?
 
-Token exchange có thể cấp token mới cho downstream với audience và scope hẹp hơn. Token mới không nhất thiết luôn nhỏ hơn, nhưng giúp tránh gửi credential quá rộng tới service không cần nó. Nếu chỉ cần context nội bộ, phải dùng một cơ chế truyền được xác thực và không cho caller giả mạo context.
+Token exchange can issue a new downstream token with narrower audience and scope. The new token is not necessarily smaller, but it avoids sending overly broad credentials to services that do not need them. If only internal context is needed, use an authenticated transport mechanism that prevents callers from spoofing context.
 
-## 6. HTTP header compression có giải quyết được token lớn không?
+## 6. Does HTTP Header Compression Solve Large Tokens?
 
-HTTP/2 dùng HPACK và HTTP/3 dùng QPACK để nén biểu diễn header. Tên header lặp lại và một số giá trị có thể được mã hóa hiệu quả hơn. Tuy nhiên, không nên dựa vào header compression để bỏ qua ngân sách kích thước JWT.
+HTTP/2 uses HPACK and HTTP/3 uses QPACK to compress header representations. Repeated header names and some values can be encoded more efficiently. However, do not rely on header compression to ignore JWT size budgets.
 
-Các lý do:
+Reasons:
 
-- Authorization là dữ liệu nhạy cảm; implementation nên dùng cơ chế never-indexed/sensitive để tránh đưa giá trị vào dynamic table.
-- Bearer token thường có entropy cao do payload Base64url và chữ ký; khả năng nén nội dung token không cao.
-- Proxy hoặc service có thể giải nén header trước khi áp dụng giới hạn header list.
-- Giới hạn header list thường được tính trên biểu diễn sau giải mã hoặc theo quy tắc của implementation; không thể lấy số byte trên dây làm ngân sách duy nhất.
-- Một request có thể đi qua HTTP/1.1 ở một hop và HTTP/2 hoặc HTTP/3 ở hop khác.
-- Header compression không làm token biến mất khỏi log, bộ nhớ hoặc request tại endpoint.
+- Authorization is sensitive data; implementations should use never-indexed/sensitive flags to avoid inserting the value into the dynamic table.
+- Bearer tokens typically have high entropy due to Base64url payloads and signatures; token contents do not compress well.
+- Proxies or services may decompress headers before enforcing header-list limits.
+- Header-list limits are typically evaluated on decoded representations or per implementation rules; wire bytes cannot be the sole budget.
+- A request may traverse HTTP/1.1 on one hop and HTTP/2 or HTTP/3 on another.
+- Header compression does not remove the token from memory, logs, or endpoint requests.
 
-Đánh dấu Authorization là sensitive/never-indexed theo khả năng của stack và không đưa token vào dynamic table. Việc này là một biện pháp bảo vệ header compression; nó không thay thế TLS, giới hạn kích thước và bảo vệ token.
+Mark `Authorization` as sensitive/never-indexed as supported by your stack and keep tokens out of the dynamic table. This is a header-compression defense; it does not replace TLS, size limits, or token protection.
 
-Không bật cơ chế compression tùy chỉnh cho JWT để giảm băng thông nếu chưa phân tích side-channel và tương thích. JWE có zip là một tính năng riêng, có thể tạo rủi ro decompression bomb và không phải giải pháp mặc định cho token lớn.
+Do not enable custom compression on JWTs to save bandwidth without analyzing side-channel risks and compatibility. JWE `zip` is a separate feature that can introduce decompression bomb risks and is not a default fix for large tokens.
 
-## 7. Những giới hạn hạ tầng cần kiểm tra
+## 7. Infrastructure Limits to Verify
 
-### 7.1. Tổng header và từng header field
+### 7.1. Total Headers vs. Individual Header Fields
 
-Cần phân biệt:
+Distinguish between:
 
-- Giới hạn độ dài riêng của Authorization.
-- Giới hạn tổng kích thước request headers.
-- Giới hạn số lượng header field.
-- Giới hạn cookie header.
-- Giới hạn header list trong HTTP/2 hoặc HTTP/3.
-- Giới hạn riêng của gateway, WAF hoặc service mesh.
+- Per-field length limit for `Authorization`.
+- Total request headers size limit.
+- Maximum header field count.
+- Cookie header limit.
+- Header list limit in HTTP/2 or HTTP/3.
+- Specific gateway, WAF, or service mesh limits.
 
-Một Authorization header vừa với giới hạn field riêng vẫn có thể làm tổng header vượt giới hạn khi cộng thêm Cookie, User-Agent, tracing headers và metadata khác.
+An `Authorization` header that fits its individual field limit can still push total headers over the limit when combined with `Cookie`, `User-Agent`, tracing headers, and other metadata.
 
-### 7.2. Các status code có thể gặp
+### 7.2. Status Codes You May Encounter
 
-| Mã HTTP | Ý nghĩa thường gặp | Trường hợp liên quan |
+| HTTP Code | Common Meaning | Related Scenario |
 | --- | --- | --- |
-| 400 Bad Request | Request không hợp lệ | Gateway có thể dùng khi header hoặc token sai định dạng |
-| 413 Content Too Large | Nội dung request vượt giới hạn | Thường liên quan request body; một số gateway dùng theo policy riêng |
-| 414 URI Too Long | URI vượt giới hạn | Có thể gặp khi credential bị đặt nhầm trong URL |
-| 431 Request Header Fields Too Large | Header field hoặc tổng header quá lớn | Mã phù hợp cho request headers vượt giới hạn |
+| 400 Bad Request | Invalid request | Gateways may return this for malformed headers or tokens |
+| 413 Content Too Large | Request content exceeds limit | Usually relates to request body; some gateways use it per custom policy |
+| 414 URI Too Long | URI exceeds limit | Can occur when credentials are mistakenly placed in the URL |
+| 431 Request Header Fields Too Large | Header field or total headers too large | Standard status when request headers exceed limits |
 
-Không phải mọi proxy đều trả cùng mã lỗi. Một số đóng kết nối hoặc trả mã riêng. Cần ghi nhận hành vi thực tế ở từng tầng và chuẩn hóa lỗi ở gateway nếu phù hợp.
+Not all proxies return the same error code. Some close the connection or return proprietary codes. Document actual behavior at each layer and normalize errors at the gateway where appropriate.
 
-### 7.3. Đường đi của request
+### 7.3. Request Path
 
-Một request production có thể đi qua:
+A production request may pass through:
 
 ```mermaid
 flowchart LR
@@ -293,56 +293,56 @@ flowchart LR
     A --> D[Downstream Service]
 ```
 
-Mỗi thành phần có thể có giới hạn khác nhau. Việc kiểm tra ở application service là quá muộn nếu WAF hoặc ingress đã từ chối request.
+Each component can have different limits. Checking only at the application service is too late if the WAF or ingress has already rejected the request.
 
-Hãy lập bảng giới hạn theo từng hop và xác định effective limit là giới hạn thấp nhất có thể áp dụng cho request. Khi thay đổi cấu hình, cần kiểm tra cả request đi và response về, vì Set-Cookie hoặc header response lớn cũng có thể bị giới hạn.
+Tabulate limits hop by hop and identify the effective limit as the lowest applicable limit for the request. When modifying configuration, verify both inbound requests and outbound responses, as large `Set-Cookie` or response headers can also hit limits.
 
-### 7.4. Giao thức và môi trường khác nhau
+### 7.4. Different Protocols and Environments
 
-Kiểm thử ít nhất các đường đi thực tế:
+Test at least the real paths in use:
 
 - HTTP/1.1.
 - HTTP/2.
-- HTTP/3 nếu được hỗ trợ.
+- HTTP/3 if supported.
 - gRPC metadata.
 - WebSocket handshake.
-- Mobile network qua CDN/WAF.
-- Browser qua reverse proxy.
-- Service-to-service qua service mesh.
-- Batch/worker nếu credential được truyền trong message.
+- Mobile networks through CDN/WAF.
+- Browsers through reverse proxies.
+- Service-to-service via service mesh.
+- Batch/workers if credentials are passed in messages.
 
-Không giả định một test trên localhost đại diện cho mọi giao thức hoặc toàn bộ production path.
+Do not assume a localhost test represents every protocol or the full production path.
 
-## 8. Thiết kế ngân sách kích thước token
+## 8. Designing a Token Size Budget
 
-### 8.1. Đặt budget cho token phát hành
+### 8.1. Setting Budgets for Issued Tokens
 
-Issuer nên đo kích thước token sau khi serialize. Có thể quy định:
+The issuer should measure token size after serialization. You can define:
 
-- Mục tiêu kích thước thường gặp (target size).
-- Giới hạn tối đa cứng (hard maximum).
-- Ngưỡng cảnh báo khi token tăng bất thường.
-- Giới hạn riêng cho từng loại token/profile.
-- Giới hạn riêng cho JWS Compact, JWE hoặc nested JWT nếu các loại này cùng tồn tại.
+- Target size for typical tokens.
+- Hard maximum limit.
+- Warning threshold when tokens grow abnormally.
+- Separate limits per token type/profile.
+- Separate limits for JWS Compact, JWE, or nested JWTs if they coexist.
 
-Ví dụ, access token thông thường có thể có budget nhỏ hơn token trao đổi giữa service hoặc token mang metadata đặc thù. Không dùng một ngưỡng lớn cho mọi loại token chỉ để hỗ trợ một trường hợp hiếm.
+For example, a standard access token may have a smaller budget than a service-exchange token or one carrying specialized metadata. Do not raise a single high threshold for all tokens just to accommodate one rare case.
 
-Nếu token vượt budget tại issuer, hãy từ chối phát hành hoặc sửa cấu trúc claims theo policy. Không âm thầm cắt bớt claim quan trọng, vì điều đó có thể thay đổi authorization semantics.
+If a token exceeds budget at the issuer, reject issuance or revise the claim structure per policy. Do not silently truncate important claims, as that can alter authorization semantics.
 
-### 8.2. Budget tại verifier và gateway
+### 8.2. Budgets at Verifiers and Gateways
 
-Verifier phải có giới hạn tương ứng hoặc cao hơn mức phát hành hợp lệ đã được thống nhất, nhưng vẫn nằm trong giới hạn hạ tầng.
+Verifiers must have limits matching or exceeding the agreed valid issuance size, while remaining within infrastructure limits.
 
-- Kiểm tra số byte của token trước Base64url decode và JSON parse.
-- Kiểm tra số segment và độ dài segment.
-- Không cho phép gateway chấp nhận token lớn hơn nhưng downstream lại bị từ chối.
-- Dành headroom cho các header khác.
-- Từ chối rõ ràng, không truncate token.
-- Đồng bộ cấu hình giữa môi trường và phiên bản dịch vụ.
+- Check token byte length before Base64url decoding and JSON parsing.
+- Check segment count and segment lengths.
+- Do not let a gateway accept a larger token only for downstream services to reject it.
+- Reserve headroom for other headers.
+- Reject explicitly; never truncate tokens.
+- Synchronize configuration across environments and service versions.
 
-Không đặt giới hạn thấp hơn token hợp lệ đang được phát hành nếu chưa có kế hoạch migration. Khi giảm giới hạn, phải đo token đang lưu hành và chờ token cũ hết hạn hoặc có quy trình chuyển đổi.
+Do not lower limits below currently valid issued tokens without a migration plan. When reducing limits, measure tokens in circulation and wait for old tokens to expire or follow a transition procedure.
 
-### 8.3. Ví dụ policy minh họa
+### 8.3. Illustrative Policy Example
 
 ```yaml
 jwt_transport:
@@ -356,17 +356,17 @@ jwt_transport:
   warn_when_token_exceeds_target: true
 ```
 
-Các con số chỉ là ví dụ để minh họa cách biểu diễn policy, không phải giới hạn tiêu chuẩn của JWT, HTTP hay browser. Giá trị production phải dựa trên giới hạn thực của CDN, WAF, proxy, gateway, server, client và các service downstream.
+These numbers are solely examples illustrating policy representation, not standard limits for JWT, HTTP, or browsers. Production values must be derived from actual limits of CDNs, WAFs, proxies, gateways, servers, clients, and downstream services.
 
-Giới hạn Authorization field phải bao gồm prefix Bearer và các byte header liên quan theo cách implementation đo. Tổng header list còn phải dành chỗ cho Cookie và các header khác.
+The Authorization field limit must include the `Bearer ` prefix and associated header bytes as measured by the implementation. The total header list must leave room for `Cookie` and other headers.
 
-## 9. Giảm kích thước JWT bằng cách thiết kế claims hợp lý
+## 9. Reducing JWT Size Through Sound Claims Design
 
-### 9.1. Chỉ giữ claims cần thiết
+### 9.1. Keep Only Necessary Claims
 
-Mỗi claim làm tăng payload, Base64url segment và dữ liệu được gửi lại trong các request. Hãy giữ những thông tin cần thiết để xác minh token và đưa ra quyết định authorization tại resource server.
+Every claim enlarges the payload, the Base64url segment, and the data resent on requests. Keep only the information needed to verify the token and make authorization decisions at the resource server.
 
-Một access token có thể chỉ cần các trường như:
+An access token might only need fields such as:
 
 ```json
 {
@@ -380,86 +380,86 @@ Một access token có thể chỉ cần các trường như:
 }
 ```
 
-Đây chỉ là ví dụ tối giản theo một profile cụ thể; claim bắt buộc phụ thuộc giao thức và policy. Không bỏ iss, aud, thời hạn hoặc claim cần thiết chỉ để giảm kích thước.
+This is solely a minimal example for a specific profile; required claims depend on protocol and policy. Do not strip `iss`, `aud`, lifetime claims, or required claims just to shrink size.
 
-### 9.2. Tránh nhúng dữ liệu thay đổi thường xuyên
+### 9.2. Avoid Embedding Frequently Changing Data
 
-Không nên đưa vào access token:
+Avoid placing in access tokens:
 
-- Toàn bộ hồ sơ người dùng.
-- Danh sách hàng nghìn group hoặc permission.
-- Danh sách resource ID mà người dùng có thể truy cập.
-- Cấu hình UI hoặc preference.
-- Lịch sử giao dịch.
-- Dữ liệu cá nhân không cần thiết cho authorization.
-- Bản sao của thông tin đã có ở API khác.
+- Complete user profiles.
+- Lists of thousands of groups or permissions.
+- Lists of resource IDs accessible to the user.
+- UI settings or preferences.
+- Transaction history.
+- Personal data unnecessary for authorization.
+- Duplicates of data already available from another API.
 
-Dữ liệu thay đổi sau khi token phát hành có thể khiến claims cũ không còn chính xác cho đến khi token hết hạn. Với dữ liệu lớn hoặc cần cập nhật nhanh, dùng API/policy service hoặc reference có kiểm tra quyền.
+Data that changes after issuance leaves stale claims in the token until expiration. For large or rapidly changing data, use an API/policy service or permission-checked reference.
 
-### 9.3. Giảm trùng lặp trong claims
+### 9.3. Reduce Duplication in Claims
 
-Một số cách giảm kích thước có thể hữu ích nếu không làm mơ hồ semantics:
+Several size-reduction practices help without obscuring semantics:
 
-- Tránh lặp cùng một thông tin dưới nhiều claim alias.
-- Không đưa cả danh sách role chi tiết và danh sách permission đã suy ra nếu verifier chỉ cần một trong hai.
-- Dùng scope string có quy ước thay cho object lồng nhiều tầng khi profile cho phép.
-- Giới hạn audience đúng service cần nhận token.
-- Không lặp metadata client hoặc tenant ở nhiều cấu trúc nếu không cần.
+- Avoid repeating the same information under multiple claim aliases.
+- Do not include both a detailed role list and an expanded derived permission list if the verifier only needs one.
+- Use a structured scope string rather than deeply nested objects when the profile permits.
+- Narrow `aud` to the exact service meant to receive the token.
+- Avoid repeating client or tenant metadata across multiple structures unnecessarily.
 
-Không rút ngắn tên claim thành các ký tự khó hiểu chỉ để tiết kiệm vài byte nếu làm giảm khả năng bảo trì hoặc gây xung đột. Nếu dùng custom claim compact, phải có schema và version rõ ràng.
+Do not abbreviate claim names to cryptic letters just to save a few bytes if it harms maintainability or risks collisions. If using compact custom claims, maintain a clear schema and versioning.
 
-### 9.4. Không dùng JWT như database hoặc session profile
+### 9.4. Do Not Use JWT as a Database or Session Profile
 
-JWT phù hợp để mang claims có kích thước vừa phải và có vòng đời xác định. Nếu token chứa toàn bộ quyền, group, tenant và profile, hệ thống đang dùng token như một bản sao dữ liệu.
+JWTs suit carrying moderately sized claims with a bounded lifecycle. If a token holds every permission, group, tenant, and profile attribute, the system is using the token as a data replica.
 
-Hãy chuyển phần dữ liệu lớn sang:
+Move large data to:
 
-- API tra cứu theo quyền.
-- Policy/authorization service.
-- Server-side session.
-- Reference token hoặc opaque token với introspection.
-- Token exchange để cấp credential hẹp theo từng service.
+- Permission-checked lookup APIs.
+- Policy/authorization services.
+- Server-side sessions.
+- Reference or opaque tokens with introspection.
+- Token exchange to issue narrowly scoped credentials per service.
 
-Các lựa chọn này có trade-off về latency, availability và trạng thái server-side. Mục tiêu là chọn đúng cách truyền dữ liệu, không phải chuyển mọi hệ thống sang opaque token một cách máy móc.
+These alternatives involve trade-offs in latency, availability, and server-side state. The goal is choosing the right data-transport model, not mechanically converting every system to opaque tokens.
 
-## 10. Chọn giữa JWT và opaque/reference token
+## 10. Choosing Between JWT and Opaque/Reference Tokens
 
-| Tiêu chí | JWT self-contained | Opaque/reference token |
+| Criterion | Self-Contained JWT | Opaque/Reference Token |
 | --- | --- | --- |
-| Kích thước trên request | Phụ thuộc claims, chữ ký/mã hóa; có thể lớn | Thường là chuỗi tham chiếu ngẫu nhiên ngắn hơn |
-| Xác minh | Có thể verify offline bằng key | Thường cần introspection hoặc lookup |
-| Thu hồi tức thời | Cần denylist/version/introspection hoặc TTL ngắn | Có thể tra cứu trạng thái tập trung |
-| Phụ thuộc mạng khi xác minh | Có thể thấp hơn | Thường cao hơn nếu introspection online |
-| Thông tin trong token | Claims có thể đọc được nếu JWS; JWE có thể mã hóa | Không chứa claims tự mô tả |
-| Cache và availability | Dễ xác minh cục bộ nếu key đã có | Cần thiết kế cache/fallback cho lookup |
-| Phù hợp | Claims vừa phải, nhiều verifier, cần xác minh phân tán | Token cần nhỏ, trạng thái/thu hồi tập trung, claims lớn hoặc thay đổi |
+| Per-request size | Depends on claims, signature/encryption; can be large | Usually a shorter random reference string |
+| Verification | Can verify offline with keys | Usually requires introspection or lookup |
+| Immediate revocation | Requires denylist/version/introspection or short TTL | Centralized state lookup available |
+| Network dependency at verify | Can be lower | Usually higher with online introspection |
+| Information inside token | Claims readable if JWS; JWE can encrypt | Contains no self-describing claims |
+| Caching and availability | Easy local verification once keys are cached | Requires lookup caching/fallback design |
+| Best fit | Moderate claims, multiple verifiers, distributed verification | Small token needed, centralized state/revocation, large or volatile claims |
 
-Opaque token không tự động an toàn hơn. Nó giảm kích thước và che nội dung, nhưng introspection endpoint trở thành thành phần quan trọng về latency, availability, authorization và bảo mật.
+Opaque tokens are not automatically more secure. They reduce size and hide contents, but the introspection endpoint becomes critical for latency, availability, authorization, and security.
 
-Một kiến trúc có thể dùng JWT cho một số access token và opaque token cho luồng cần thu hồi tập trung. Quyết định phải dựa trên yêu cầu cụ thể.
+An architecture may use JWTs for certain access tokens and opaque tokens for flows needing centralized revocation. The choice must reflect concrete requirements.
 
-## 11. Tối ưu truyền token giữa các service
+## 11. Optimizing Inter-Service Token Passing
 
-Trong microservices, tránh chuyển một token có audience quá rộng qua mọi service.
+In microservices, avoid forwarding a single broad-audience token through every service.
 
-Các nguyên tắc:
+Principles:
 
-- Chỉ chuyển token tới service được chỉ định trong aud.
-- Dùng token exchange hoặc delegation khi cần token cho downstream audience.
-- Giới hạn scope theo công việc downstream.
-- Không forward refresh token tới resource server.
-- Không đưa bearer token vào message queue hoặc event payload nếu consumer không thực sự cần nó.
-- Nếu message cần identity context, dùng service identity, delegation token ngắn hạn hoặc message được xác thực và bind với context theo policy.
-- Không tạo một custom header X-User-ID hoặc X-Tenant-ID không có cơ chế xác thực rồi coi đó là thay thế JWT.
-- Đo tổng byte qua các hop, không chỉ kích thước request ở edge.
+- Forward tokens only to services specified in `aud`.
+- Use token exchange or delegation when a downstream audience token is needed.
+- Narrow scopes to the downstream task.
+- Never forward refresh tokens to resource servers.
+- Do not put bearer tokens into message queues or event payloads if the consumer does not genuinely need them.
+- If a message needs identity context, use service identity, a short-lived delegation token, or an authenticated message bound to context per policy.
+- Never create an unauthenticated custom `X-User-ID` or `X-Tenant-ID` header and treat it as a JWT replacement.
+- Measure total bytes across all hops, not just edge request size.
 
-Một service chỉ cần biết actor và tenant cho audit có thể không cần nhận toàn bộ access token của người dùng. Có thể dùng context tối thiểu được ký hoặc truyền qua một kênh service-to-service đã xác thực, với quy tắc rõ ràng về nguồn gốc và phạm vi.
+A service needing only actor and tenant for auditing may not need the user's full access token. You can pass minimal signed context or transmit over an authenticated service-to-service channel with explicit rules on origin and scope.
 
-## 12. Đo lường kích thước và tác động hiệu năng
+## 12. Measuring Size and Performance Impact
 
-### 12.1. Đo token sau serialize
+### 12.1. Measuring Serialized Tokens
 
-Tại issuer, đo token thực tế sau khi thư viện tạo xong:
+At the issuer, measure the actual token produced by the library:
 
 ```text
 token = serializeJwt(claims, signingKey)
@@ -480,165 +480,165 @@ recordMetric(
 )
 ```
 
-Không ghi token vào metric hoặc log. Chỉ ghi số byte và các nhãn có cardinality được kiểm soát như profile, issuer hoặc thuật toán.
+Do not log tokens into metrics or logs. Record only byte counts and bounded-cardinality labels such as profile, issuer, or algorithm.
 
-### 12.2. Đo ở verifier và gateway
+### 12.2. Measuring at Verifiers and Gateways
 
-Các chỉ số nên theo dõi:
+Metrics to track:
 
-- Phân phối kích thước token: p50, p90, p95, p99 và maximum.
-- Kích thước Authorization field và tổng request headers.
-- Tỷ lệ request bị từ chối do header quá lớn.
-- Tỷ lệ 400, 413, 414 và 431 theo từng hop.
-- Số lần request bị reset hoặc gateway trả lỗi upstream.
-- Thời gian parse, verify và claims validation.
-- CPU và memory khi token size tăng.
-- Băng thông request theo endpoint, client và service hop.
-- Tỷ lệ token vượt target budget tại issuer.
+- Token size distribution: p50, p90, p95, p99, and maximum.
+- `Authorization` field size and total request headers size.
+- Rate of requests rejected for oversized headers.
+- Rates of 400, 413, 414, and 431 per hop.
+- Count of reset requests or gateway upstream errors.
+- Time spent parsing, verifying, and validating claims.
+- CPU and memory impact as token size grows.
+- Request bandwidth per endpoint, client, and service hop.
+- Rate of tokens exceeding target budget at the issuer.
 
-Tránh dùng token, sub hoặc ID người dùng làm metric label vì có thể gây cardinality rất lớn và lộ thông tin. Dùng request ID trong trace có quyền truy cập hạn chế nếu cần điều tra.
+Avoid using tokens, `sub`, or user IDs as metric labels, as that causes high cardinality and leaks information. Use a request ID in restricted-access traces when investigating.
 
-### 12.3. Đo end-to-end
+### 12.3. Measuring End-to-End
 
-Một token có thể vừa giới hạn ở ingress vừa tạo tải ở downstream. Vì vậy, benchmark cần đo toàn tuyến:
+A token may pass ingress limits while still straining downstream hops. Therefore, benchmarks must measure the full path:
 
-1. Client tạo request với token ở kích thước hợp lệ nhỏ nhất.
-2. Lặp lại với token ở kích thước mục tiêu.
-3. Lặp lại ở sát hard maximum.
-4. Gửi qua toàn bộ CDN/WAF/proxy/gateway/service mesh.
-5. Ghi nhận bytes, latency, throughput, CPU, memory và lỗi.
-6. Lặp lại với fan-out nội bộ thực tế.
-7. So sánh HTTP/1.1, HTTP/2, HTTP/3 hoặc gRPC nếu nằm trong phạm vi hỗ trợ.
+1. Client sends requests with the smallest valid token size.
+2. Repeat with tokens at target size.
+3. Repeat near the hard maximum.
+4. Route through the full CDN/WAF/proxy/gateway/service mesh.
+5. Record bytes, latency, throughput, CPU, memory, and errors.
+6. Repeat with realistic internal fan-out.
+7. Compare HTTP/1.1, HTTP/2, HTTP/3, or gRPC as supported.
 
-Không chỉ benchmark hàm verify trong một process. Một thư viện có thể verify nhanh nhưng request vẫn bị proxy từ chối trước khi tới thư viện.
+Do not benchmark solely the verify function in an isolated process. A library may verify quickly while proxies still reject the request before it ever reaches the library.
 
-## 13. Kiểm thử giới hạn kích thước và khả năng tương thích
+## 13. Testing Size Limits and Compatibility
 
-### 13.1. Boundary tests
+### 13.1. Boundary Tests
 
-Với giới hạn tối đa là N bytes, kiểm tra:
+For a maximum limit of N bytes, test:
 
-| Kích thước đầu vào | Kết quả mong đợi |
+| Input Size | Expected Result |
 | --- | --- |
-| N - 1 bytes | Chấp nhận nếu token hợp lệ và các giới hạn khác đạt |
-| N bytes | Chấp nhận nếu policy định nghĩa giới hạn inclusive |
-| N + 1 bytes | Từ chối trước decode/parse tốn kém |
-| Authorization field vừa giới hạn nhưng tổng headers vượt | Từ chối theo giới hạn tổng |
-| Token hợp lệ ở local nhưng vượt proxy limit | Test phát hiện lỗi ở đúng hop |
-| Cookie tổng quá lớn | Client/proxy/server xử lý theo giới hạn đã công bố |
-| URL có token hoặc query quá dài | Bị từ chối và kiểm tra không làm lộ token trong log |
+| N - 1 bytes | Accepted if token is valid and other limits pass |
+| N bytes | Accepted if policy defines limit as inclusive |
+| N + 1 bytes | Rejected prior to expensive decode/parse |
+| Authorization field within limit, total headers exceed | Rejected per total-header limit |
+| Token valid locally, exceeds proxy limit | Test catches failure at the exact hop |
+| Total cookies too large | Client/proxy/server handles per documented limits |
+| URL with token or overly long query | Rejected, and verify token is not leaked in logs |
 
-Đo bằng byte, không đo số ký tự Unicode của JSON claims trước khi Base64url encode. Với Compact JWT, token là ASCII nên số ký tự trùng số byte.
+Measure in bytes, not Unicode character counts of pre-encoded JSON claims. For Compact JWTs, the token is ASCII so character count matches byte count.
 
-### 13.2. Kiểm thử transport matrix
+### 13.2. Transport Matrix Testing
 
-- HTTP/1.1 qua reverse proxy.
-- HTTP/2 qua ingress hoặc gateway.
-- HTTP/3 nếu có.
-- Browser gửi Cookie.
-- Mobile client gửi Authorization.
+- HTTP/1.1 through reverse proxy.
+- HTTP/2 through ingress or gateway.
+- HTTP/3 if applicable.
+- Browser sending Cookies.
+- Mobile client sending Authorization.
 - gRPC metadata.
 - WebSocket handshake.
-- Service-to-service có forwarding hoặc token exchange.
-- Response có Set-Cookie lớn nếu luồng sử dụng cookie.
+- Service-to-service with forwarding or token exchange.
+- Response with large `Set-Cookie` if the flow uses cookies.
 
-### 13.3. Kiểm thử hiệu năng
+### 13.3. Performance Testing
 
-Dùng token ở nhiều mức kích thước và nhiều mức concurrency. So sánh:
+Use tokens across multiple sizes and concurrency levels. Compare:
 
-- Throughput request/second.
+- Throughput in requests/second.
 - p50/p95/p99 latency.
-- CPU time cho parse và verify.
-- Memory allocation và garbage collection nếu runtime có.
-- Request bytes và network throughput.
-- Số request bị từ chối ở proxy/gateway.
-- Số lần token được chuyển tiếp giữa service.
+- CPU time for parsing and verification.
+- Memory allocation and garbage collection where applicable.
+- Request bytes and network throughput.
+- Number of requests rejected at proxy/gateway.
+- Number of times tokens are forwarded across services.
 
-Tạo token thử nghiệm bằng key giả lập và claims giả; không dùng token production hoặc dữ liệu cá nhân thật trong benchmark.
+Generate test tokens with synthetic keys and dummy claims; never use production tokens or real personal data in benchmarks.
 
-## 14. Xử lý lỗi và logging
+## 14. Error Handling and Logging
 
-Khi token vượt giới hạn:
+When a token exceeds limits:
 
-- Từ chối trước khi decode Base64url hoặc parse JSON nếu có thể.
-- Không truncate token rồi tiếp tục xác minh.
-- Không tự bỏ một phần claims để làm token vừa giới hạn.
-- Không retry request với token bị cắt hoặc token cũ.
-- Trả lỗi phù hợp với tầng từ chối; có thể là 431 cho request header quá lớn.
-- Không trả stack trace, token segment hoặc parser internals cho client.
-- Không ghi raw token vào access log, debug log, trace hoặc error report.
-- Ghi request ID, hop, giới hạn bị vi phạm và số byte quan sát được.
+- Reject before Base64url decoding or JSON parsing whenever possible.
+- Never truncate a token and continue verification.
+- Never silently drop some claims to fit a token within limits.
+- Never retry a request with a truncated or stale token.
+- Return an error appropriate to the rejecting layer; `431` may fit oversized request headers.
+- Do not expose stack traces, token segments, or parser internals to clients.
+- Do not write raw tokens to access logs, debug logs, traces, or error reports.
+- Log request ID, hop, violated limit, and observed byte count.
 
-Nếu issuer tạo token vượt hard maximum, cần ghi nhận nguyên nhân ở issuer và sửa claims/schema. Không để client phải tự cắt chuỗi token hoặc thay đổi payload.
+If the issuer creates a token exceeding the hard maximum, record the root cause at the issuer and fix claims/schema. Do not force clients to trim token strings or alter payloads.
 
-## 15. Ví dụ policy và quy trình kiểm soát kích thước
+## 15. Example Policy and Size Control Workflow
 
-Một quy trình vận hành có thể gồm:
+An operational workflow can include:
 
 ```text
-1. Định nghĩa token profiles:
-   - access token cho API
+1. Define token profiles:
+   - API access token
    - service-to-service token
    - ID Token
-   - JWE hoặc nested JWT nếu có
+   - JWE or nested JWT if applicable
 
-2. Đặt target và hard maximum cho từng profile.
+2. Set target and hard maximum for each profile.
 
-3. Đo serialized token tại issuer:
+3. Measure serialized tokens at the issuer:
    - token bytes
    - header bytes
    - payload bytes
    - signature/encrypted-key/tag overhead
 
-4. So sánh với effective limit của:
+4. Compare against effective limits of:
    - CDN/WAF
    - reverse proxy/load balancer
    - API gateway/ingress
    - HTTP server/service mesh
-   - downstream service
+   - downstream services
 
-5. Dành headroom cho Cookie và các header khác.
+5. Reserve headroom for Cookies and other headers.
 
-6. Kiểm tra boundary và transport matrix.
+6. Test boundaries and the transport matrix.
 
-7. Theo dõi percentile và cảnh báo khi token tăng kích thước.
+7. Track percentiles and alert when token size grows.
 
-8. Khi vượt budget:
-   - xem lại claims
-   - bỏ dữ liệu dư thừa
-   - dùng reference/introspection nếu phù hợp
-   - cấp token audience/scope hẹp cho downstream
-   - không giảm thuật toán bảo mật chỉ để tiết kiệm byte
+8. When over budget:
+   - review claims
+   - drop redundant data
+   - use reference/introspection if appropriate
+   - issue narrow audience/scope tokens for downstream
+   - never weaken cryptographic algorithms just to save bytes
 ```
 
-Khi thay đổi claim schema, cần tương thích ngược trong thời gian token cũ còn hiệu lực. Verifier có thể cần chấp nhận cả schema version cũ và mới trong một cửa sổ migration, nhưng không được làm lỏng kiểm tra authorization.
+When evolving claim schemas, maintain backward compatibility while old tokens remain valid. Verifiers may need to accept both old and new schema versions during a migration window without relaxing authorization checks.
 
-## 16. Checklist kích thước token và giới hạn hạ tầng
+## 16. Token Size and Infrastructure Limits Checklist
 
-- [ ] Đã đo kích thước token sau serialize, không ước lượng từ JSON claims.
-- [ ] Đã tính Base64url expansion, header, signature, encrypted key, IV và tag.
-- [ ] Đã phân biệt JWS, JWE, nested JWT và JSON Serialization.
-- [ ] Có target size và hard maximum cho từng token profile.
-- [ ] Issuer từ chối phát hành token vượt hard maximum.
-- [ ] Verifier kiểm tra độ dài trước decode/parse.
-- [ ] Authorization field và tổng request header có giới hạn rõ ràng.
-- [ ] Đã kiểm tra giới hạn của CDN, WAF, proxy, load balancer, ingress, gateway và service.
-- [ ] Cookie có budget riêng và không gửi JWT lớn tới endpoint không cần.
-- [ ] Không truyền bearer token trong URL/query string.
-- [ ] Đã kiểm tra gRPC metadata, WebSocket và HTTP versions có sử dụng.
-- [ ] Không dựa vào HPACK/QPACK để bỏ qua giới hạn token.
-- [ ] Authorization được đánh dấu sensitive/never-indexed khi stack hỗ trợ.
-- [ ] Claims được tối thiểu hóa; không nhúng profile, ACL hoặc dữ liệu nghiệp vụ lớn.
-- [ ] Đã cân nhắc opaque/reference token hoặc introspection khi phù hợp.
-- [ ] Downstream chỉ nhận token đúng audience và scope cần thiết.
-- [ ] Có metric p50/p95/p99/max token size và header size.
-- [ ] Có boundary tests N-1, N, N+1 và test end-to-end qua mọi hop.
-- [ ] Log/trace không chứa raw JWT hoặc claims nhạy cảm.
-- [ ] Có kế hoạch migration khi giảm giới hạn hoặc thay đổi claim schema.
+- [ ] Token size measured after serialization, not estimated from JSON claims.
+- [ ] Accounted for Base64url expansion, header, signature, encrypted key, IV, and tag.
+- [ ] Distinguished JWS, JWE, nested JWT, and JSON Serialization.
+- [ ] Target size and hard maximum defined for each token profile.
+- [ ] Issuer refuses to issue tokens exceeding the hard maximum.
+- [ ] Verifier checks length prior to decode/parse.
+- [ ] Explicit limits set for `Authorization` field and total request headers.
+- [ ] Verified limits of CDN, WAF, proxy, load balancer, ingress, gateway, and services.
+- [ ] Cookies have a separate budget and large JWTs are not sent to endpoints that do not need them.
+- [ ] Bearer tokens are never sent in URLs/query strings.
+- [ ] Tested gRPC metadata, WebSocket, and all used HTTP versions.
+- [ ] Not relying on HPACK/QPACK to bypass token size limits.
+- [ ] `Authorization` marked sensitive/never-indexed where supported by the stack.
+- [ ] Claims minimized; no embedded profiles, ACLs, or large business datasets.
+- [ ] Considered opaque/reference tokens or introspection where appropriate.
+- [ ] Downstream receives only tokens with the required audience and scope.
+- [ ] Tracking p50/p95/p99/max metrics for token size and header size.
+- [ ] Boundary tests for N-1, N, N+1 and end-to-end tests across all hops in place.
+- [ ] Logs/traces contain no raw JWTs or sensitive claims.
+- [ ] Migration plan prepared when tightening limits or changing claim schemas.
 
-**Kết luận:** Kích thước JWT ảnh hưởng trực tiếp tới header budget, băng thông, số lần truyền qua các service, bộ nhớ và chi phí parse/verify. JWS tăng kích thước do Base64url, claims và signature; JWE còn có encrypted key, IV, ciphertext và authentication tag; nested JWT cộng thêm overhead của từng lớp. Hãy đo token sau serialize, đặt target và hard maximum ở issuer, đồng bộ giới hạn với mọi proxy/gateway/server, tối thiểu hóa claims và kiểm thử toàn tuyến. HTTP header compression có thể giảm một phần framing nhưng không thay thế budget, đặc biệt với Authorization nhạy cảm. Khi claims lớn hoặc thay đổi thường xuyên, cân nhắc reference token/introspection và token exchange theo đúng trade-off của hệ thống.
+**Conclusion:** JWT size directly affects header budgets, bandwidth, cross-service transmissions, memory, and parse/verify costs. JWS grows due to Base64url, claims, and signatures; JWE adds encrypted keys, IVs, ciphertext, and authentication tags; nested JWTs compound each layer's overhead. Measure serialized tokens, enforce targets and hard maximums at the issuer, align limits across every proxy/gateway/server, minimize claims, and test end-to-end. HTTP header compression can trim framing overhead but does not replace budgets, especially for sensitive Authorization headers. When claims are large or change frequently, evaluate reference tokens/introspection and token exchange according to your system's trade-offs.
 
-### Tài liệu tiêu chuẩn
+### Standards References
 
 - [RFC 6750 — OAuth 2.0 Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750)
 - [RFC 7515 — JSON Web Signature (JWS)](https://www.rfc-editor.org/rfc/rfc7515)

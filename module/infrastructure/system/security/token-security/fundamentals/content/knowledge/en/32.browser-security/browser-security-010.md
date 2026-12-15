@@ -1,123 +1,123 @@
-# Service worker và token storage trong bảo mật trình duyệt
+# Service Workers and Token Storage in Browser Security
 
-## 1. Vì sao service worker liên quan đến token security?
+## 1. Why Are Service Workers Relevant to Token Security?
 
-Trong ứng dụng web dùng OAuth 2.0/OpenID Connect (OIDC), **access token** cho phép client truy cập API; **refresh token** giúp xin access token mới; **ID Token** cho client biết kết quả xác thực người dùng. Nếu ứng dụng chạy hoàn toàn trong trình duyệt, một câu hỏi quan trọng là: **giữ các credential này ở đâu để giảm nguy cơ bị đánh cắp hoặc sử dụng sai?**
+In web applications using OAuth 2.0/OpenID Connect (OIDC), an **access token** grants the client API access; a **refresh token** obtains new access tokens; an **ID Token** informs the client of the user authentication outcome. When an application runs entirely in the browser, an important question arises: **where should these credentials live to reduce the risk of theft or misuse?**
 
-**Service worker** là JavaScript chạy trong ngữ cảnh worker do trình duyệt quản lý, tách với trang web và có thể chặn, xử lý các yêu cầu mạng từ những trang mà nó kiểm soát. Vì service worker không có DOM và không dùng `window.localStorage`, đôi khi nó được đề xuất làm nơi giữ access token thay cho JavaScript của trang.
+A **service worker** is JavaScript running in a browser-managed worker context, separate from the web page, capable of intercepting and handling network requests from pages it controls. Because a service worker has no DOM and cannot access `window.localStorage`, it is sometimes proposed as a place to keep access tokens instead of page JavaScript.
 
-Tuy nhiên, cần phân biệt ba mục tiêu khác nhau:
+However, three distinct goals must be separated:
 
-1. **Không để script của trang đọc trực tiếp token**: có thể cải thiện khi token chỉ nằm trong bộ nhớ của service worker và được đưa vào worker qua luồng tin cậy.
-2. **Không để script độc hại sử dụng quyền của người dùng**: service worker không tự giải quyết điều này. XSS có thể ra lệnh tạo request hợp lệ, và worker có thể tự gắn token khi xử lý request đó.
-3. **Giữ token bền qua reload hoặc khởi động lại browser**: bộ nhớ service worker **không bền vững**; lưu bền trong IndexedDB hay Cache Storage lại phát sinh rủi ro riêng.
+1. **Preventing page scripts from directly reading tokens**: this can be improved when tokens exist solely in service worker memory and enter the worker via a trusted flow.
+2. **Preventing malicious scripts from exercising user permissions**: service workers do not solve this by themselves. XSS can issue legitimate requests, and the worker may automatically attach the token while handling them.
+3. **Persisting tokens across reloads or browser restarts**: service worker memory is **not persistent**; storing tokens persistently in IndexedDB or Cache Storage introduces separate risks.
 
-Vì vậy service worker là **một ranh giới kỹ thuật có giới hạn**, không phải kho bí mật bất khả xâm phạm. Đối với ứng dụng web có backend, mô hình **Backend for Frontend (BFF)** lưu OAuth token ở server và phát cookie phiên được bảo vệ cho browser thường giúp giảm lượng token OAuth xuất hiện phía trình duyệt.
+Therefore, a service worker is a **technical boundary with limits**, not an impenetrable secret vault. For web apps with a backend, the **Backend for Frontend (BFF)** pattern—keeping OAuth tokens on the server and issuing a protected session cookie to the browser—typically reduces the amount of OAuth token material reaching the browser.
 
-## 2. Service worker hoạt động như thế nào?
+## 2. How Does a Service Worker Work?
 
-Một trang có thể đăng ký file JavaScript thuộc cùng origin bằng `navigator.serviceWorker.register(...)`. Trình duyệt quản lý vòng đời **install → waiting → activate**, rồi gán một service worker đang active để kiểm soát các trang trong phạm vi (**scope**) phù hợp.
+A page can register a same-origin JavaScript file via `navigator.serviceWorker.register(...)`. The browser manages the **install → waiting → activate** lifecycle and assigns an active service worker to control pages within its matching **scope**.
 
 ```mermaid
 flowchart TD
-    P["Trang ứng dụng /app/*"] --> R["Đăng ký /app/sw.js"]
+    P["App pages /app/*"] --> R["Register /app/sw.js"]
     R --> I["install"]
-    I --> W["waiting nếu worker cũ còn kiểm soát trang"]
+    I --> W["waiting if older worker still controls pages"]
     W --> A["activate"]
-    A --> C["Kiểm soát client nằm trong scope"]
-    C --> F["fetch event: quan sát/chặn request của client"]
-    C --> M["message event: trao đổi thông điệp với client"]
-    F --> N["Gọi API theo chính sách ứng dụng"]
-    A -. "Browser có thể dừng worker khi rảnh" .-> S["Bộ nhớ runtime bị mất"]
+    A --> C["Control clients within scope"]
+    C --> F["fetch event: observe/intercept client requests"]
+    C --> M["message event: exchange messages with clients"]
+    F --> N["Call API per application policy"]
+    A -. "Browser may terminate idle worker" .-> S["Runtime memory is lost"]
 ```
 
-Ví dụ đăng ký với scope rõ ràng:
+Example registration with an explicit scope:
 
 ```javascript
-// Chạy trong trang HTTPS thuộc https://app.example.com/app/
+// Runs on an HTTPS page under https://app.example.com/app/
 if ('serviceWorker' in navigator) {
   const registration = await navigator.serviceWorker.register('/app/sw.js', {
     scope: '/app/'
   });
 
-  // ready cho biết có registration active đủ để dùng;
-  // việc trang hiện tại đã được control còn cần kiểm tra controller.
+  // ready indicates an active registration is usable;
+  // whether the current page is controlled still requires checking controller.
   await navigator.serviceWorker.ready;
   console.log('Controlled:', Boolean(navigator.serviceWorker.controller));
 }
 ```
 
-Những điểm cần nhớ:
+Key points to remember:
 
-- Service worker thường yêu cầu **secure context** như HTTPS (localhost có ngoại lệ phục vụ phát triển). Script service worker phải tuân thủ giới hạn same-origin của đăng ký.
-- **Scope nói về những trang/client được kiểm soát**, không đơn giản là danh sách URL API. Ví dụ worker kiểm soát `/app/dashboard` vẫn có thể xử lý các `fetch` được trang đó khởi tạo tới `/api/...` hoặc origin khác, tùy API và chính sách mạng.
-- Service worker mới cài đặt **không chắc kiểm soát ngay trang đã mở**. `clients.claim()` và `skipWaiting()` thay đổi thời điểm takeover, cần thiết kế an toàn khi nhiều phiên bản cùng tồn tại.
-- Service worker **chạy theo sự kiện**. Browser có thể tạm dừng hoặc kết thúc tiến trình worker lúc rảnh; khởi tạo lại worker khiến mọi biến JavaScript trong memory quay về trạng thái ban đầu.
-- Service worker không có `window`, DOM, `localStorage` hoặc `sessionStorage` như trang; nhưng có những API như `fetch`, `postMessage`, `IndexedDB`, `Cache Storage` và `Web Crypto`, với mức hỗ trợ/phạm vi tương ứng.
-- Việc trang có service worker **không đồng nghĩa mọi request được bảo vệ**. Trang chưa được control, trang ngoài scope, đường tải trước worker kích hoạt, hoặc request do phần mềm khác thực hiện có thể không qua worker như mong đợi.
+- Service workers generally require a **secure context** such as HTTPS (localhost has development exceptions). The worker script must obey the same-origin constraints of registration.
+- **Scope defines which pages/clients are controlled**, not simply an API URL list. For instance, a worker controlling `/app/dashboard` can still intercept `fetch` calls initiated by that page toward `/api/...` or another origin, subject to APIs and network policies.
+- A newly installed service worker **does not necessarily control already-open pages immediately**. `clients.claim()` and `skipWaiting()` alter takeover timing and must be designed safely when multiple versions coexist.
+- Service workers are **event-driven**. The browser may pause or terminate an idle worker process; restarting the worker resets all in-memory JavaScript variables.
+- Service workers lack `window`, DOM, `localStorage`, and `sessionStorage` as pages have; they do have APIs such as `fetch`, `postMessage`, `IndexedDB`, `Cache Storage`, and `Web Crypto` with corresponding scope/support rules.
+- Having a service worker on a page **does not mean every request is protected**. Uncontrolled pages, out-of-scope pages, requests made before worker activation, or requests sent by other software can bypass the worker.
 
-**Giới hạn bảo mật:** service worker thuộc chính origin ứng dụng. Nếu origin có XSS hoặc cung cấp script worker bị chỉnh sửa, attacker có thể lợi dụng quyền của origin. Việc chạy trong worker chỉ làm giảm một số cách **đọc trực tiếp biến token** của trang, không tạo ranh giới trust độc lập với toàn bộ origin.
+**Security boundary:** a service worker belongs to the application's own origin. If the origin suffers XSS or serves a tampered worker script, an attacker can exploit the origin's privileges. Running inside a worker reduces certain ways of **directly reading token variables** from the page, rather than establishing an independent trust boundary against the entire origin.
 
-## 3. So sánh các nơi lưu credential trong browser
+## 3. Comparing Browser Credential Storage Locations
 
-| Nơi lưu | Trang JavaScript đọc được? | Service worker dùng được? | Có bền qua restart? | Đánh đổi bảo mật |
+| Storage Location | Readable by Page JS? | Usable by Service Worker? | Persists Across Restarts? | Security Trade-offs |
 | --- | --- | --- | --- | --- |
-| Biến JS trong `window`/SPA memory | Có, trong phạm vi code và origin có quyền | Không đọc trực tiếp; phải đi qua thông điệp hoặc mạng | Không | Không ghi xuống đĩa nhưng XSS có thể đọc/dùng token |
-| Biến JS **trong service worker memory** | Không thể đọc trực tiếp từ `window` | Có, trong lifetime của worker instance | **Không được bảo đảm** | Giảm trực tiếp lộ token qua DOM/page; worker có thể dừng bất kỳ lúc nào; XSS vẫn có thể kích hoạt request |
-| `localStorage` | Có (script cùng origin) | **Không có API trực tiếp** trong service worker | Thường có | Dễ bị đọc khi XSS; không nên coi là kho bí mật cho refresh token |
-| `sessionStorage` | Có trong context của tab tương ứng | **Không có API trực tiếp** trong service worker | Theo phiên tab, có ngoại lệ khôi phục | Vẫn lộ trước XSS trong tab; không thể dùng làm memory bền cho worker |
-| `IndexedDB` | Có, bởi các context same-origin được phép | Có | Thường có, tùy quota/eviction/chế độ riêng tư | Lưu bền nhưng các script same-origin khác cũng có thể đọc dữ liệu; không là vùng bí mật riêng của worker |
-| `Cache Storage` | Có qua Cache API nếu origin được phép | Có | Có thể bền tới lúc bị xóa/evict | Phù hợp cache tài nguyên công khai, **rủi ro lớn khi cache response/token nhạy cảm** |
-| Cookie `HttpOnly; Secure` | Không đọc trực tiếp qua `document.cookie` | Không đọc qua DOM; browser tự đính cookie theo chính sách | Theo phiên hoặc `Max-Age`/`Expires` | Giảm trộm cookie trực tiếp qua JS, nhưng cookie auth cần chống CSRF |
-| Token tại **BFF/backend** | Trang không giữ OAuth token; chỉ có cookie phiên | Service worker có thể gửi request cùng session, không cần thấy OAuth token | Theo kho server/session | Giảm token OAuth trên browser; vẫn cần CSRF, XSS, kiểm tra quyền và an toàn session |
+| JS variables in `window`/SPA memory | Yes, within code scope and authorized origin | Not directly; requires messaging or network | No | Not written to disk, yet XSS can read/use tokens |
+| JS variables **in service worker memory** | Not directly readable from `window` | Yes, within the worker instance lifetime | **Not guaranteed** | Reduces direct token exposure via DOM/page; worker can terminate anytime; XSS can still trigger requests |
+| `localStorage` | Yes (same-origin scripts) | **No direct API** inside service worker | Usually yes | Easily read during XSS; should not be treated as a secret vault for refresh tokens |
+| `sessionStorage` | Yes within the corresponding tab context | **No direct API** inside service worker | Per tab session, with restore nuances | Still exposed to in-tab XSS; cannot serve as persistent worker memory |
+| `IndexedDB` | Yes, by permitted same-origin contexts | Yes | Usually yes, subject to quota/eviction/private mode | Persists data, yet other same-origin scripts can read records; not private to the worker alone |
+| `Cache Storage` | Yes via Cache API if origin permits | Yes | Persists until deleted/evicted | Suited to caching public assets; **high risk when caching sensitive responses/tokens** |
+| `HttpOnly; Secure` cookie | Not directly readable via `document.cookie` | Not readable via DOM; browser attaches per policy | Per session or `Max-Age`/`Expires` | Reduces direct JS cookie theft, but cookie auth requires CSRF defenses |
+| Tokens at **BFF/backend** | Page holds no OAuth tokens; holds only a session cookie | Service worker can send requests with session without seeing OAuth tokens | Per server/session store | Reduces OAuth tokens in the browser; still requires CSRF, XSS, authorization, and session security |
 
-Các đặc điểm “bền” phía trình duyệt không được xem là cam kết lưu lâu dài: người dùng có thể xóa dữ liệu, browser có quota/eviction hoặc chạy ở chế độ private. Đối với token, đây là lý do không nên phụ thuộc tuyệt đối vào client storage để duy trì phiên.
+Client-side "persistence" characteristics are never guaranteed long-term storage: users can clear data, browsers enforce quotas/eviction, or operate in private browsing. For tokens, never rely solely on client storage to maintain session continuity.
 
-### 3.1. `CryptoKey` không thể trích xuất có giải quyết token theft?
+### 3.1. Does a Non-Extractable `CryptoKey` Solve Token Theft?
 
-Web Crypto có thể tạo khóa bất đối xứng với `extractable: false`. Bên không có quyền đối với object khóa thường không thể xuất private-key bytes qua `exportKey`. Nhưng nếu một script cùng origin **có thể truy cập CryptoKey hoặc gọi API ký thay nó**, script ấy vẫn có thể sử dụng khóa để tạo chữ ký. Nếu lưu `CryptoKey` trong IndexedDB mà các script cùng origin truy cập được, không nên coi đó là kho khóa chỉ service worker đọc được.
+Web Crypto can generate asymmetric keys with `extractable: false`. Parties lacking key-object access cannot export raw private-key bytes via `exportKey`. Yet if a same-origin script **can access the CryptoKey or invoke an API that signs on its behalf**, it can still use the key to produce signatures. Storing a `CryptoKey` in IndexedDB accessible to same-origin scripts does not make it a worker-exclusive keystore.
 
-Khóa không thể trích xuất là biện pháp bổ sung hữu ích cho proof-of-possession, ví dụ **DPoP**, nhưng **không chứng minh ứng dụng không thể bị lạm dụng dưới XSS**.
+Non-extractable keys are a helpful hardening layer for proof-of-possession such as **DPoP**, but they **do not prove an application cannot be abused under XSS**.
 
-## 4. Các loại token phải được xử lý khác nhau
+## 4. Different Token Types Must Be Handled Differently
 
-| Token | Được dùng ở đâu? | Cần tránh trong browser? | Kiểm soát liên quan |
+| Token | Where Used? | What to Avoid in the Browser? | Relevant Controls |
 | --- | --- | --- | --- |
-| **Access token bearer** (JWT/opaque) | Header `Authorization` khi gọi Resource Server | Hạn chế để page script/third-party script đọc; không cache vào response công khai | `aud`, `scope`, `iss`, hạn dùng ngắn, token validation, sender constraint nếu có |
-| **Refresh token** | Token endpoint của AS | Đặc biệt hạn chế lưu bền ở JS-accessible storage; ưu tiên BFF khi có backend | Rotation và reuse detection hoặc sender constraint theo chính sách AS, thu hồi khi nghi lộ |
-| **ID Token** của OIDC | Client/RP kiểm tra danh tính sau login | Không dùng làm access token gọi API; tránh đưa claims/token vào log hay cache | Chữ ký, `iss`, `aud`, `exp`, `nonce` khi yêu cầu |
-| **Authorization code** | Client đổi lấy token qua token endpoint | Không đưa vào log/các redirect ngoài; dùng một lần | PKCE S256, `state`, redirect URI chính xác |
-| **Session cookie** | Browser ↔ backend/BFF | Giữ dạng `HttpOnly; Secure; SameSite` phù hợp và phạm vi hẹp | CSRF protection, session fixation prevention, expiry/revocation |
+| **Bearer access token** (JWT/opaque) | `Authorization` header when calling a Resource Server | Minimize readability by page/third-party scripts; never cache in public responses | `aud`, `scope`, `iss`, short lifetime, token validation, sender constraint if applicable |
+| **Refresh token** | AS token endpoint | Strictly minimize persistent storage in JS-accessible areas; prefer BFF when backend exists | Rotation and reuse detection or sender constraint per AS policy; revoke on suspected leak |
+| **OIDC ID Token** | Client/RP verifies identity post-login | Never use as an API access token; keep claims/tokens out of logs or caches | Signature, `iss`, `aud`, `exp`, `nonce` when required |
+| **Authorization code** | Client exchanges for tokens at token endpoint | Do not log or leak via external redirects; single-use | PKCE S256, `state`, exact redirect URI |
+| **Session cookie** | Browser ↔ backend/BFF | Keep `HttpOnly; Secure; SameSite` properly scoped | CSRF protection, session fixation prevention, expiry/revocation |
 
-Dù access token là **JWT được ký** hay **opaque token**, nếu nó là bearer thì ai có chuỗi còn hiệu lực có thể thử trình token cho API. Khả năng xác minh JWT offline không làm token miễn nhiễm với hành vi đánh cắp. Và mặc dù service worker có thể giữ token, **Resource Server vẫn phải tự xác thực token**: chữ ký hoặc introspection, issuer, audience, thời hạn, quyền và khóa ràng buộc nếu là PoP token.
+Whether an access token is a **signed JWT** or an **opaque token**, if it is a bearer credential, anyone holding a valid string can try presenting it to the API. Offline JWT verification does not make a token immune to theft. Even when a service worker holds the token, the **Resource Server must independently validate it**: signature or introspection, issuer, audience, lifetime, permissions, and key binding for PoP tokens.
 
-## 5. Kiến trúc A: BFF giữ OAuth token ở server
+## 5. Architecture A: BFF Keeps OAuth Tokens Server-Side
 
-Với ứng dụng web có backend, BFF dùng **Authorization Code Flow + PKCE**, đối chiếu `state` (và OIDC `nonce` khi dùng), nhận token tại backend rồi tạo phiên ứng dụng. Browser chỉ có cookie chứa một session ID ngẫu nhiên.
+For web applications with a backend, the BFF runs **Authorization Code Flow + PKCE**, verifies `state` (and OIDC `nonce` when used), receives tokens on the backend, and creates an application session. The browser holds only a cookie containing a random session ID.
 
 ```mermaid
 sequenceDiagram
-    participant U as Browser và service worker
+    participant U as Browser and service worker
     participant B as BFF / Web Backend
     participant A as Authorization Server / OP
     participant R as Resource Server
     U->>B: /login
     B->>A: /authorize (code + PKCE, state, nonce)
-    A-->>B: Callback có code, state (qua browser)
+    A-->>B: Callback with code, state (via browser)
     B->>A: /token + code_verifier
     A-->>B: Token response
-    B->>B: Xác minh, lưu access/refresh token ở server
+    B->>B: Verify and store access/refresh tokens server-side
     B-->>U: Set-Cookie session HttpOnly; Secure; SameSite
-    U->>B: Gọi API BFF bằng cookie + CSRF token
-    B->>B: Kiểm tra phiên, CSRF, quyền người dùng
-    B->>R: Gọi API với access token cho đúng audience
-    R-->>B: Kết quả theo scope/permission
-    B-->>U: Dữ liệu đã được kiểm soát
+    U->>B: Call BFF API with cookie + CSRF token
+    B->>B: Validate session, CSRF, user permissions
+    B->>R: Call API with access token for proper audience
+    R-->>B: Result per scope/permission
+    B-->>U: Controlled data
 ```
 
-Trong mô hình này, **service worker không cần lưu OAuth access token/refresh token**. Worker có thể giúp tải tài sản giao diện công khai, hỗ trợ offline hoặc tối ưu hiệu năng; các yêu cầu tài khoản, quản trị, thanh toán nên đi tới BFF với kiểm tra phiên và CSRF đúng chính sách.
+In this model, the **service worker does not need to store OAuth access tokens or refresh tokens**. The worker can serve public UI assets, offline support, or performance optimizations; account, admin, and payment requests route to the BFF with policy-compliant session and CSRF checks.
 
-Ví dụ phản hồi session cookie (giá trị chỉ minh họa):
+Example session cookie response (illustrative values only):
 
 ```http
 HTTP/1.1 200 OK
@@ -125,69 +125,69 @@ Set-Cookie: __Host-session=random-session-id; Path=/; Secure; HttpOnly; SameSite
 Cache-Control: no-store
 ```
 
-Server phải quản lý session ID, thời gian hết hạn, xoay session ID sau login và vô hiệu hóa khi logout. Cookie `HttpOnly` **không chống CSRF**: browser vẫn có thể tự gửi cookie khi request thỏa chính sách. Dùng anti-CSRF token ràng buộc phiên, kiểm tra Origin/Fetch Metadata khi thích hợp và không để GET thực hiện thao tác thay đổi trạng thái.
+The server must manage session IDs, expiration, session ID rotation post-login, and invalidation on logout. An `HttpOnly` cookie **does not prevent CSRF**: the browser still automatically sends cookies on policy-matching requests. Use session-bound anti-CSRF tokens, Origin/Fetch Metadata checks where suitable, and ensure GET requests never perform state-changing mutations.
 
-Nếu BFF gọi nhiều API, mỗi access token phải có đúng `aud` và `scope`. Không chuyền nguyên token OAuth vào HTML, JSON response gửi browser, `Location` hoặc log của service worker.
+If the BFF calls multiple APIs, each access token must carry the exact matching `aud` and `scope`. Never leak raw OAuth tokens into HTML, browser JSON responses, `Location` headers, or service worker logs.
 
-## 6. Kiến trúc B: service worker giữ token trong bộ nhớ tạm
+## 6. Architecture B: Service Worker Holds Tokens in Ephemeral Memory
 
-Có thể cân nhắc một mẫu **service-worker-mediated**: worker tự quản lý OAuth token, page tạo yêu cầu thông thường, worker chặn request đích, gắn access token rồi gọi RS. Trong trường hợp token **chưa từng được trao cho page JS**, XSS ở trang không thể đơn giản đọc một biến token bằng `localStorage.getItem()`.
+A **service-worker-mediated** pattern may be considered: the worker manages OAuth tokens itself, the page issues normal requests, and the worker intercepts target requests, attaches the access token, and calls the RS. When tokens **have never been exposed to page JS**, page-level XSS cannot simply read a token variable with `localStorage.getItem()`.
 
 ```mermaid
 sequenceDiagram
-    participant P as Trang SPA
+    participant P as SPA Page
     participant W as Service worker (memory)
     participant A as Authorization Server
     participant R as Resource Server
-    Note over W: Access token/khóa nằm trong worker memory nếu worker đang chạy
+    Note over W: Access token/keys live in worker memory while running
     P->>W: fetch /api/private/profile
-    W->>W: Kiểm tra origin/path, token hiện có
-    W->>R: Request + Authorization theo policy
-    R->>R: Xác thực iss, aud, exp, scope và PoP nếu có
+    W->>W: Validate origin/path, current token
+    W->>R: Request + Authorization per policy
+    R->>R: Verify iss, aud, exp, scope, and PoP if applicable
     R-->>W: Response
-    W-->>P: Dữ liệu API
-    Note over P,W: XSS ở P vẫn có thể gọi API và đọc dữ liệu được trả về cho P
-    Note over W: Browser có thể chấm dứt worker; memory/token biến mất
+    W-->>P: API data
+    Note over P,W: XSS in P can still call APIs and read data returned to P
+    Note over W: Browser may terminate worker; memory/tokens vanish
 ```
 
-Nhưng để mô hình này có ý nghĩa, cần trả lời đầy đủ:
+For this pattern to hold up, every question below requires a complete answer:
 
-1. **Worker lấy token bằng cách nào?** Nếu trang đã nhận access/refresh token rồi gửi qua `postMessage`, token đã từng nằm trong JavaScript của trang, nên mục tiêu tránh token exposure ở page bị suy giảm. Một luồng lấy token **trực tiếp trong worker** hoặc qua backend trung gian cần được thiết kế, không thể mặc định có sẵn.
-2. **PKCE verifier và `state` tồn tại qua redirect ra sao?** Service worker có thể bị chấm dứt giữa các lần điều hướng; chỉ lưu chúng trong biến memory có thể khiến callback không hoàn tất. Nếu đưa vào IndexedDB, lại phải đánh giá khả năng đọc từ same-origin JavaScript.
-3. **Refresh token được xử lý thế nào?** Lưu trong worker memory có thể mất bất kỳ lúc nào; lưu trong IndexedDB tăng độ bền nhưng tăng khả năng lộ. Thực hiện refresh/rotation đồng thời từ nhiều tab mà không đồng bộ có thể gây lỗi reuse.
-4. **Khi chưa có controller thì sao?** Trang tải trước khi worker active có thể gửi request mà worker không can thiệp. Cần thiết kế fail closed cho đường đi yêu cầu token, không fallback bằng cách rò token ra trang.
-5. **Ai được yêu cầu worker gửi authenticated request?** Nếu XSS điều khiển trang, nó có thể gọi mọi route mà worker tự gắn token. Bộ lọc trong worker và phân quyền tại API vẫn là rào cản cần thiết.
-6. **Khi token/khóa bị thu hồi hoặc hết hạn thì sao?** Worker phải xử lý 401/403, logout và trạng thái phiên mà không tạo vòng lặp refresh vô hạn.
+1. **How does the worker obtain tokens?** If the page receives access/refresh tokens first and forwards them via `postMessage`, the tokens already existed in page JavaScript, weakening the goal of avoiding page exposure. Obtaining tokens **directly inside the worker** or via an intermediary backend must be explicitly engineered, not assumed.
+2. **How do PKCE verifier and `state` survive redirects?** The service worker may terminate between navigations; storing them solely in memory can break callback completion. Moving them to IndexedDB requires evaluating readability by same-origin JavaScript.
+3. **How are refresh tokens handled?** Memory storage can disappear anytime; IndexedDB improves persistence at the cost of exposure. Concurrent refresh/rotation across multiple tabs without coordination can trigger reuse errors.
+4. **What happens before a controller is active?** Pages loaded before worker activation may issue requests bypassing the worker. Fail closed on authenticated routes rather than falling back to exposing tokens to the page.
+5. **Who may ask the worker to send authenticated requests?** If XSS controls the page, it can invoke any route to which the worker attaches tokens. Worker request filtering and API authorization remain necessary barriers.
+6. **What happens when tokens/keys are revoked or expire?** The worker must handle 401/403, logout, and session state without infinite refresh loops.
 
-Vì vậy mẫu này phù hợp khi đội ngũ có thể mô hình hóa trọn vòng đời worker và OAuth. **Không xây dựng “token vault” chỉ bằng vài dòng `postMessage` và IndexedDB.**
+Thus, this pattern suits teams able to model the full worker and OAuth lifecycle. **Never build a "token vault" out of a few lines of `postMessage` and IndexedDB.**
 
-## 7. Ví dụ service worker chỉ gắn token cho API được phép
+## 7. Example Service Worker Attaching Tokens Only for Permitted APIs
 
-Đoạn JavaScript dưới đây minh họa **cơ chế lọc request** và nguyên tắc “token chỉ ở worker memory”. Nó không phải một OAuth client đầy đủ: phần khởi tạo token (`accessToken`) phải do **luồng lấy token tin cậy chạy trong worker** thực hiện. Cố ý không cung cấp handler nhận raw token từ page qua `message`.
+The JavaScript below illustrates **request filtering** and the "token in worker memory only" principle. It is not a full OAuth client: token initialization (`accessToken`) must come from a **trusted token-acquisition flow inside the worker**. It intentionally omits any `message` handler accepting raw tokens from the page.
 
 ```javascript
-// /app/sw.js -- minh họa (KHÔNG đủ để chạy OAuth production)
+// /app/sw.js -- illustrative (NOT sufficient for production OAuth)
 const TRUSTED_API_ORIGIN = self.location.origin;
 const PRIVATE_API_PREFIX = '/api/private/';
-let accessToken = null; // Giá trị tạm trong worker, mất khi worker bị terminate.
+let accessToken = null; // Ephemeral value in worker, lost when terminated.
 
-// Một thành phần OAuth đáng tin trong worker sẽ cấp/refresh accessToken.
-// Tuyệt đối không khởi tạo bằng token page JS postMessage tùy ý.
+// A trusted OAuth component inside the worker supplies/refreshes accessToken.
+// Never initialize from arbitrary page JS postMessage tokens.
 self.addEventListener('fetch', (event) => {
   const request = event.request;
   const url = new URL(request.url);
 
-  // Chỉ các request từ client đã được kiểm soát mới tới fetch listener.
-  // Kiểm tra CHÍNH XÁC origin và prefix route có ranh giới slash.
+  // Only requests from controlled clients reach the fetch listener.
+  // Check EXACT origin and route prefix with slash boundary.
   if (url.origin !== TRUSTED_API_ORIGIN ||
       !url.pathname.startsWith(PRIVATE_API_PREFIX) ||
       request.mode === 'navigate') {
-    return; // Không can thiệp request ngoài phạm vi.
+    return; // Do not intercept out-of-scope requests.
   }
 
   event.respondWith((async () => {
-    // Fail closed: không có token trong worker => không gửi request
-    // yêu cầu bearer authorization tới API.
+    // Fail closed: no token in worker => do not send request
+    // requiring bearer authorization to the API.
     if (!accessToken) {
       return new Response('Authentication required', {
         status: 401,
@@ -199,12 +199,12 @@ self.addEventListener('fetch', (event) => {
     const headers = new Headers(request.headers);
     headers.set('Authorization', 'Bearer ' + accessToken);
 
-    // Request mới giữ method/body. Dùng manual redirect để không
-    // tự theo chuyển hướng do endpoint/proxy ngoài dự kiến đưa ra.
+    // New request preserves method/body. Use manual redirect so we do not
+    // auto-follow redirects issued by unexpected endpoints/proxies.
     const authorizedRequest = new Request(request, {
       headers,
-      credentials: 'omit',  // Ví dụ API này chỉ dùng bearer; không kèm cookie.
-      cache: 'no-store',    // Không lưu vào HTTP cache.
+      credentials: 'omit',  // This API uses bearer only; omit cookies.
+      cache: 'no-store',    // Do not store in HTTP cache.
       redirect: 'manual'
     });
 
@@ -213,38 +213,38 @@ self.addEventListener('fetch', (event) => {
 });
 ```
 
-**Những giới hạn cụ thể của ví dụ:**
+**Specific limitations of this example:**
 
-- `accessToken` ban đầu là `null`: chỉ có chính sách chặn request cho đến khi một thành phần quản lý OAuth thực sự cung cấp token cho worker. Không nên sao chép đoạn này rồi coi là đã triển khai đăng nhập.
-- API minh họa là **same-origin** ở `/api/private/`. Với API cross-origin, phải cấu hình CORS/credentials rõ ràng, kiểm tra **origin chính xác** được phép và không cho worker tự gắn token vào mọi URL.
-- `redirect: 'manual'` yêu cầu ứng dụng chủ động xử lý chuyển hướng; không được tự động gửi header chứa token qua một chuỗi redirect không tin cậy.
-- `cache: 'no-store'` là chỉ thị cho **HTTP cache**, không tự ngăn code nơi khác lưu response vào **Cache Storage** bằng Cache API.
-- XSS trên trang được kiểm soát vẫn có thể gọi `fetch('/api/private/...')` và đọc response ứng dụng cho phép. Worker giấu token khỏi truy cập biến trực tiếp, **không ngăn được hành động nhân danh người dùng**.
-- Worker có thể mất token do browser dừng runtime. Cần xử lý khởi tạo lại phiên một cách an toàn; backend/API phải từ chối request thiếu credential, không phụ thuộc worker để bảo vệ đường API.
-- Worker cần kiểm soát định dạng request, phương thức và endpoint theo nghiệp vụ. Ví dụ trên chỉ minh họa origin/path và không thay authorization hay xác thực input trên server.
+- `accessToken` starts as `null`: this enforces blocking until a real OAuth component supplies tokens to the worker. Do not copy this snippet and treat it as a complete login implementation.
+- The illustrated API is **same-origin** at `/api/private/`. For cross-origin APIs, configure CORS/credentials explicitly, validate **exact allowed origins**, and never let the worker attach tokens to arbitrary URLs.
+- `redirect: 'manual'` requires handling redirects explicitly; never automatically forward token-bearing headers across untrusted redirect chains.
+- `cache: 'no-store'` directs the **HTTP cache**; it does not prevent other code from storing responses into **Cache Storage** via the Cache API.
+- XSS on a controlled page can still invoke `fetch('/api/private/...')` and read permitted responses. The worker hides direct variable access, **not user-impersonated actions**.
+- The worker can lose tokens when the browser terminates its runtime. Handle session re-initialization safely; backends/APIs must reject unauthenticated requests rather than relying on the worker to guard API routes.
+- The worker must constrain request shapes, methods, and endpoints per business rules. The snippet demonstrates origin/path filtering only and does not replace server authorization or input validation.
 
-Nếu dùng **DPoP**, worker có thể ký proof cho từng request bằng `CryptoKey` không extractable. Proof phải gắn với method/URI, access token (`ath`), thời gian (`iat`) và `jti`/nonce theo RFC 9449, và RS phải so khớp `cnf.jkt`. Không tự chế JWT/DPoP cryptography chỉ từ mẫu này.
+With **DPoP**, the worker can sign per-request proofs using a non-extractable `CryptoKey`. Proofs must bind method/URI, access token (`ath`), timestamp (`iat`), and `jti`/nonce per RFC 9449, and the RS must verify `cnf.jkt`. Never invent custom JWT/DPoP cryptography from this example alone.
 
-## 8. Service worker và IndexedDB: độ bền đổi lấy bề mặt lộ lọt
+## 8. Service Workers and IndexedDB: Persistence vs. Exposure Surface
 
-**IndexedDB** lưu dữ liệu có cấu trúc, có thể được dùng từ page và service worker thuộc cùng origin. Do đó:
+**IndexedDB** stores structured data accessible from both pages and service workers sharing the same origin. Consequently:
 
-- Lưu refresh token dưới một key như `refresh-token` trong IndexedDB **không tạo ranh giới bí mật dành riêng cho service worker**. Script cùng origin đủ quyền vẫn có thể mở database và đọc record.
-- Mã hóa token trước khi lưu chỉ hữu ích khi **khóa giải mã được bảo vệ độc lập** khỏi mã của origin. Nếu khóa nằm cùng IndexedDB hoặc có API giải mã mà script độc hại tùy ý gọi, mục tiêu chống XSS bị suy yếu.
-- Đối với khóa DPoP non-extractable, cần phân biệt không xuất được private-key bytes với không thể sử dụng khóa để ký. Khi origin bị kiểm soát, attacker có thể kích hoạt hành động ký hoặc ra lệnh thực hiện API.
-- Transaction IndexedDB cần xử lý lỗi quota, dữ liệu stale, đa tab và sự kiện storage bị xóa. Token trong IndexedDB **có thể còn lại sau logout** nếu không chủ động xóa.
-- Tránh giữ lịch sử access token/refresh token cũ, không sao chép token vào debug output của database hay gửi cho worker bằng thông điệp không có chính sách.
+- Storing a refresh token under a key like `refresh-token` in IndexedDB **does not create a secret boundary private to the service worker**. Any privileged same-origin script can open the database and read the record.
+- Encrypting tokens before storage helps only if the **decryption key is protected independently** from the origin's JavaScript. If the key also resides in IndexedDB or a decryption API can be freely invoked by malicious scripts, XSS resistance is undermined.
+- For non-extractable DPoP keys, distinguish being unable to export private-key bytes from being unable to trigger signing. When an origin is compromised, an attacker can trigger signing or issue API requests.
+- IndexedDB transactions must handle quota errors, stale records, multi-tab races, and storage eviction. Tokens in IndexedDB **can linger after logout** if not actively cleared.
+- Avoid keeping historical access/refresh tokens, dumping tokens into database debug output, or passing tokens to the worker via unvalidated messages.
 
-**Đặc biệt với PKCE:** Nếu service worker khởi tạo giao dịch đăng nhập nhưng browser redirect tới OP rồi quay lại, worker có thể bị dừng giữa chừng. Lưu `code_verifier` vào IndexedDB giữ được tiến trình nhưng làm tăng rủi ro bị JS cùng origin lấy. BFF giữ giao dịch `state`/verifier ở backend là một phương án giảm dữ liệu nhạy cảm phía browser.
+**Specifically for PKCE:** if a service worker starts a login transaction and the browser redirects to the OP and back, the worker may terminate mid-flow. Storing `code_verifier` in IndexedDB preserves progress but increases exposure to same-origin JS. A BFF keeping `state`/verifier server-side reduces sensitive browser-side state.
 
-## 9. Cache Storage và offline-first: nguy cơ vô tình lưu response nhạy cảm
+## 9. Cache Storage and Offline-First: Risk of Accidentally Caching Sensitive Responses
 
-**Cache Storage** (API `caches.open`, `cache.put`, `caches.match`) rất hữu ích cho tài sản tĩnh như font, CSS, hình ảnh công khai và phần giao diện offline. Nhưng **nó không phải secure vault** và cần đặc biệt thận trọng với response API có dữ liệu cá nhân hoặc token.
+**Cache Storage** (`caches.open`, `cache.put`, `caches.match`) excels for static assets such as fonts, CSS, public images, and offline UI shells. Yet **it is not a secure vault** and demands extreme caution with API responses containing personal data or tokens.
 
-Mẫu sai:
+Unsafe pattern:
 
 ```javascript
-// KHÔNG AN TOÀN cho dữ liệu cá nhân/tài khoản:
+// INSECURE for personal/account data:
 self.addEventListener('fetch', (event) => {
   event.respondWith((async () => {
     const cache = await caches.open('offline-data');
@@ -258,11 +258,11 @@ self.addEventListener('fetch', (event) => {
 });
 ```
 
-Đoạn mã trên cố cache **mọi request** mà worker chặn được, kể cả response sau xác thực nếu điều kiện của Cache API cho phép. Hệ quả có thể là thông tin người dùng A còn trong cache khi người dùng B sử dụng thiết bị, hoặc script cùng origin đọc được dữ liệu đã cache.
+This code tries to cache **every request** intercepted by the worker, including authenticated responses if Cache API conditions pass. User A's data could remain cached when User B uses the device, or same-origin scripts could read cached responses.
 
-**Quan trọng:** `Cache-Control: no-store` hướng tới HTTP cache **không tự động cấm** code JavaScript chủ động gọi `cache.put(...)`. Chỉ thị cache của response không thay thế quy tắc cho phép/loại trừ trong service worker.
+**Important:** `Cache-Control: no-store` targets the HTTP cache and **does not automatically stop** JavaScript from explicitly calling `cache.put(...)`. Response cache headers do not replace explicit allow/deny rules inside the service worker.
 
-Mẫu an toàn hơn: chỉ cache những tài nguyên tĩnh công khai, khớp URL chính xác:
+Safer pattern: cache only public static assets matching exact paths:
 
 ```javascript
 const STATIC_CACHE = 'public-assets-v1';
@@ -280,7 +280,7 @@ self.addEventListener('fetch', (event) => {
       url.origin !== self.location.origin ||
       !CACHEABLE_PATHS.has(url.pathname) ||
       request.headers.has('Authorization')) {
-    return; // Không cache API auth, response cá nhân hoặc URL ngoài danh sách.
+    return; // Never cache auth APIs, personal responses, or unlisted URLs.
   }
 
   event.respondWith((async () => {
@@ -297,16 +297,16 @@ self.addEventListener('fetch', (event) => {
 });
 ```
 
-Mẫu chỉ mang tính giáo dục. **Một service worker thực tế nên có một bộ điều phối `fetch`**, kết hợp chính sách request auth và chính sách cache để tránh hai listener `respondWith` cạnh tranh. Đối với tài nguyên có query string biến đổi hoặc cần phân biệt phiên bản, cách match key phải được thiết kế riêng; ở ví dụ này chỉ dùng tài sản tĩnh công khai mà query không làm thay đổi nội dung nhạy cảm.
+This pattern is educational only. **A production service worker should have a single unified `fetch` router**, combining auth request policy and caching policy so two `respondWith` listeners never race. Assets with variable query strings or versioning require tailored cache-key logic; this example covers only public static files where queries do not alter sensitive content.
 
-Backend nên trả `Cache-Control: no-store` cho response nhạy cảm và các endpoint cấp token, đồng thời worker **chủ động loại trừ** chúng khỏi Cache Storage. Không lưu token/refresh token, header `Authorization`, `Set-Cookie` hoặc bản sao JSON tài khoản trong cache offline.
+The backend should return `Cache-Control: no-store` on sensitive responses and token-issuing endpoints, and the worker must **actively exclude** them from Cache Storage. Never store access/refresh tokens, `Authorization` headers, `Set-Cookie` values, or account JSON snapshots in offline caches.
 
-## 10. Ranh giới truyền thông điệp: `postMessage` và confused deputy
+## 10. Messaging Boundaries: `postMessage` and Confused Deputy
 
-Trang và worker thường dùng `navigator.serviceWorker.controller.postMessage(...)` để trao đổi trạng thái. Một handler dễ mắc lỗi là:
+Pages and workers commonly use `navigator.serviceWorker.controller.postMessage(...)` to exchange state. An error-prone handler looks like:
 
 ```javascript
-// KHÔNG AN TOÀN: worker làm lộ token trực tiếp ra trang.
+// INSECURE: worker leaks the token directly back to the page.
 self.addEventListener('message', (event) => {
   if (event.data && event.data.type === 'GET_ACCESS_TOKEN') {
     event.source.postMessage({ token: accessToken });
@@ -314,73 +314,73 @@ self.addEventListener('message', (event) => {
 });
 ```
 
-Handler này làm mất lợi ích của việc giữ token ngoài page. Script cùng origin, bao gồm script được chèn qua XSS, có thể thử yêu cầu thông tin. Cũng nguy hiểm nếu worker cho phép message chỉ định URL/headers tùy ý rồi tự gắn bearer token để fetch, vì worker có thể trở thành **confused deputy** (thực hiện yêu cầu với quyền lớn hơn người gọi).
+This handler nullifies the benefit of keeping tokens off the page. Same-origin scripts, including injected XSS, can simply request the credential. It is equally dangerous if the worker lets messages specify arbitrary URLs/headers and then attaches bearer tokens to fetch them, turning the worker into a **confused deputy** (performing requests with higher privileges than the caller).
 
-Quy tắc thiết kế message API:
+Message API design rules:
 
-1. **Không có lệnh “GET_TOKEN”, “GET_REFRESH_TOKEN”, “EXPORT_KEY”**. Không trả credential hoặc private key về trang qua message, URL, log hoặc error.
-2. Chỉ nhận tập lệnh **tối thiểu, có schema rõ ràng**; validate type, độ dài, dữ liệu và ranh giới origin của client gửi.
-3. Kiểm tra `event.source`/client ID và URL client theo chính sách; tuy nhiên đây chỉ giúp phân loại nguồn, **không tạo ranh giới ngăn XSS cùng origin**.
-4. Nếu worker nhận thông điệp yêu cầu fetch, chỉ cho phép **origin, path, method và dữ liệu nghiệp vụ cụ thể**, không dùng target URL tùy ý. Resource Server vẫn kiểm tra quyền và input.
-5. Không dùng `BroadcastChannel`, localStorage, Cache Storage hoặc event debug để phát token ra mọi tab.
-6. Trạng thái đăng nhập được hiển thị cho UI chỉ nên là dữ liệu tối thiểu (ví dụ “đã đăng nhập”); tránh tiết lộ claims/token cho các trang không cần biết.
+1. **No "GET_TOKEN", "GET_REFRESH_TOKEN", or "EXPORT_KEY" commands.** Never return credentials or private keys to the page via messages, URLs, logs, or errors.
+2. Accept only a **minimal, strictly schema-validated** command set; validate type, length, payload, and sender client origin boundaries.
+3. Verify `event.source`/client ID and client URL per policy; note this only identifies the caller within the origin and **does not create a barrier against same-origin XSS**.
+4. If the worker accepts fetch-triggering messages, allow only **specific origins, paths, methods, and business payloads**, never arbitrary target URLs. The Resource Server still validates permissions and inputs.
+5. Do not use `BroadcastChannel`, localStorage, Cache Storage, or debug events to broadcast tokens across tabs.
+6. Login status surfaced to the UI should be minimal (e.g., "signed in"); avoid exposing claims or tokens to pages that do not need them.
 
-Ngay cả khi event handler kiểm tra đúng origin của window, JavaScript độc hại chạy **trong origin hợp lệ** vẫn có thể gửi message. Phải kết hợp **CSP, chống XSS và backend authorization**.
+Even when a message handler checks the window origin properly, malicious JavaScript executing **within that valid origin** can still send messages. Pair with **CSP, XSS defenses, and backend authorization**.
 
-## 11. Token bị dùng sai mà không cần trích xuất
+## 11. Token Misuse Without Extraction
 
-Xét ứng dụng có worker giữ access token trong memory và gắn vào mọi request dưới `/api/private/`. Kẻ tấn công tìm được XSS trong trang dashboard:
+Consider an app whose worker holds the access token in memory and attaches it to every request under `/api/private/`. An attacker finds an XSS flaw on the dashboard page:
 
 ```javascript
-// Ví dụ diễn giải rủi ro: script độc hại có thể kích hoạt request
-// do chính service worker hợp lệ bổ sung bearer token.
+// Risk illustration: malicious script can trigger requests
+// to which the legitimate service worker attaches the bearer token.
 const result = await fetch('/api/private/profile', {
   credentials: 'omit'
 });
 const profile = await result.json();
-// Nếu XSS hoạt động cùng origin, nó có thể đọc response đã được cấp quyền.
+// With same-origin XSS, it can read the authorized response.
 ```
 
-Ở tình huống này, việc XSS không đọc được biến `accessToken` **không ngăn được khai thác dữ liệu trả về API**. DPoP cũng không tự giải quyết nếu worker ký request do script độc hại yêu cầu. Để giảm tác hại:
+Here, keeping the `accessToken` variable unreadable to XSS **does not stop exploitation of API responses**. Nor does DPoP solve this if the worker signs requests requested by malicious scripts. To limit damage:
 
-- Phòng chống XSS bằng encoding/sanitization theo ngữ cảnh, CSP, giảm script bên thứ ba, kiểm soát dependencies và không đưa untrusted HTML trực tiếp vào DOM.
-- Thiết kế API theo **least privilege**: scope, audience, permission và quyền trên bản ghi; không coi “đến từ browser đã đăng nhập” là đủ.
-- Yêu cầu xác thực lại hoặc step-up cho hành động nhạy cảm phù hợp bối cảnh (ví dụ thay phương thức thanh toán), kết hợp xác minh ý định.
-- Dùng idempotency key và kiểm soát transaction cho thao tác không được lặp; token proof không tự chống phát lại nghiệp vụ.
-- Không hiển thị API response nhạy cảm không cần thiết cho client; kiểm soát download/export và rate limit.
+- Prevent XSS via contextual encoding/sanitization, CSP, minimal third-party scripts, dependency hygiene, and never inserting untrusted HTML directly into the DOM.
+- Design APIs with **least privilege**: narrow scopes, audiences, permissions, and record-level authorization; never treat "came from a logged-in browser" as sufficient.
+- Require re-authentication or step-up verification for sensitive operations (e.g., changing payment methods), paired with intent confirmation.
+- Use idempotency keys and transaction controls for non-repeatable actions; token proofs do not stop business-level replay.
+- Avoid exposing unnecessary sensitive fields in client API responses; control downloads/exports and apply rate limiting.
 
-## 12. Multi-tab, refresh rotation và vòng đời token
+## 12. Multi-Tab, Refresh Rotation, and Token Lifecycle
 
-Trình duyệt có thể có nhiều tab cùng origin cùng được một worker active kiểm soát. Worker vẫn có thể bị dừng rồi khởi tạo lại; các hoạt động async/refresh cần xử lý race.
+A browser may have multiple same-origin tabs simultaneously controlled by one active worker. The worker can also be stopped and restarted; async refresh operations must handle races.
 
-Một số tình huống:
+Common scenarios:
 
-| Tình huống | Nguy cơ | Cách xử lý |
+| Scenario | Risk | Mitigation |
 | --- | --- | --- |
-| Hai tab đồng thời phát hiện access token hết hạn | Cùng refresh bằng một refresh token cũ; AS rotation có thể đánh dấu reuse | Áp dụng điều phối single-flight khi worker đang chạy và cơ chế nhất quán phía server nếu cần; không mặc định memory lock tồn tại mãi |
-| Worker bị terminate trong lúc tab không tải trang | Mất access token/refresh token chỉ lưu memory | Phương án khởi tạo phiên lại an toàn, session tại BFF hoặc đăng nhập lại; không gửi token qua DOM làm fallback |
-| Worker phiên bản mới chờ activate | Tab cũ và tab mới có policy/token management khác nhau | Quản trị version, kiểm tra controller, chuyển trạng thái an toàn; không `skipWaiting()` tùy tiện trong luồng auth |
-| Logout ở một tab nhưng tab khác vẫn mở | Tab cũ có thể tiếp tục gửi request hoặc dùng cache | Thu hồi phiên/token ở backend/AS, thông báo trạng thái tối thiểu cho tab khác, xóa cache nhạy cảm |
-| Refresh token bị dùng lại | Có thể là lỗi race hoặc bị đánh cắp | AS reuse detection, xử lý token family theo chính sách, giám sát và yêu cầu xác thực lại |
-| Đổi tài khoản trên cùng browser | Dữ liệu offline hoặc IndexedDB tài khoản trước còn lại | Không cache dữ liệu nhạy cảm; kiểm tra quyền và xóa đúng dữ liệu gắn với phiên khi logout |
+| Two tabs detect access token expiry simultaneously | Both refresh with the same old refresh token; AS rotation may flag reuse | Coordinate single-flight refresh while the worker runs and ensure server consistency if needed; do not assume memory locks persist forever |
+| Worker terminates while tabs remain open | Memory-only access/refresh tokens are lost | Safe session re-initialization, BFF session, or re-login; never fall back to sending tokens through the DOM |
+| New worker version awaits activation | Old and new tabs run differing token policies | Manage versioning, check controller state, transition safely; avoid reckless `skipWaiting()` in auth flows |
+| Logout in one tab while others stay open | Other tabs keep sending requests or reading caches | Revoke session/tokens at backend/AS, broadcast minimal logout signal to tabs, clear sensitive caches |
+| Refresh token reused | Could indicate a race bug or token theft | AS reuse detection, family invalidation per policy, monitoring, and re-authentication |
+| Account switch in the same browser | Stale offline or IndexedDB data from prior account | Avoid caching sensitive data; verify permissions and purge session-bound data on logout |
 
-Nếu service worker được dùng để quản lý token, thiết kế phải ghi rõ **ai là nguồn sự thật của phiên**, thời điểm token bị thu hồi, và cách tất cả tab xác nhận logout. Xóa biến memory ở một worker không thu hồi được access token đã bị đánh cắp hoặc một phiên server vẫn hợp lệ.
+If a service worker manages tokens, the design must document **what holds the source of truth for the session**, when tokens are revoked, and how all tabs confirm logout. Clearing memory variables in a worker does not revoke stolen access tokens or active server sessions.
 
-## 13. Cấu hình service worker an toàn khi triển khai
+## 13. Secure Deployment Configuration for Service Workers
 
-### 13.1. File script, scope và chính sách nội dung
+### 13.1. Script Hosting, Scope, and Content Policy
 
-- Chỉ phục vụ file `sw.js` từ origin/hạ tầng tin cậy qua HTTPS, với MIME type JavaScript phù hợp; không để user upload/script tùy ý cùng origin có thể trở thành service worker.
-- Giới hạn `scope` cần thiết. Header `Service-Worker-Allowed` có thể mở rộng scope so với thư mục file worker; chỉ dùng khi có lý do và đánh giá rủi ro.
-- Dùng CSP thích hợp (`script-src`, `worker-src`, `connect-src`, `object-src`, `base-uri`...), tránh inline script không cần thiết; CSP giảm bề mặt chèn mã nhưng không thay code review.
-- Tránh để worker tự động tin nội dung import từ CDN chưa được kiểm soát. Kiểm soát phụ thuộc, quy trình deploy và cập nhật phiên bản.
-- Xử lý worker update/activation có kế hoạch, kiểm tra request khi controller đổi phiên bản; không giả định một lần deploy sẽ thay mọi worker trên thiết bị ngay tức thì.
-- Thu hẹp cache namespace theo mục đích, xóa tài sản phiên bản cũ khi activate; không xóa dữ liệu ngoài phạm vi ứng dụng.
-- Không đăng ký worker trên origin chung với nhiều ứng dụng có mức tin cậy khác nhau nếu có thể tách origin. **Origin** là ranh giới bảo mật quan trọng hơn `Path`.
+- Serve `sw.js` solely from a trusted origin/infrastructure over HTTPS with the proper JavaScript MIME type; ensure user uploads or arbitrary same-origin scripts can never register as a service worker.
+- Restrict `scope` strictly to what is needed. The `Service-Worker-Allowed` header widens scope beyond the worker script's directory; use it only with explicit justification and risk review.
+- Apply strict CSP (`script-src`, `worker-src`, `connect-src`, `object-src`, `base-uri`...) and avoid unnecessary inline scripts; CSP reduces injection surfaces without replacing code review.
+- Avoid blindly importing external CDN code inside workers. Control dependencies, deployment pipelines, and version updates.
+- Plan worker updates/activation carefully and verify requests during controller transitions; never assume one deploy instantaneously replaces workers on every device.
+- Namespace caches by purpose and clean up prior versions on activation; never purge data outside application scope.
+- Avoid registering a worker on an origin shared by applications of differing trust levels when origin separation is possible. **Origin** is a stronger security boundary than `Path`.
 
-### 13.2. Header response cho API nhạy cảm
+### 13.2. Response Headers for Sensitive APIs
 
-Ví dụ Spring MVC trả dữ liệu cá nhân (không lưu vào HTTP cache):
+Spring MVC example returning personal data (preventing HTTP caching):
 
 ```java
 import org.springframework.http.CacheControl;
@@ -406,75 +406,74 @@ class AccountController {
 }
 ```
 
-`AccountService`/`AccountDto` ở đây là thành phần giả định, chưa bao gồm xác thực và phân quyền ở lớp bảo mật. Ví dụ chỉ minh họa response cache policy; **worker vẫn phải tự loại trừ** endpoint này khỏi Cache Storage. Các token endpoint, OAuth callback và session endpoint cũng cần chính sách log/cache phù hợp.
+`AccountService`/`AccountDto` here are hypothetical components omitting security-layer authentication and authorization. The example illustrates response caching policy only; the **worker must still explicitly exclude** this endpoint from Cache Storage. Token endpoints, OAuth callbacks, and session endpoints likewise require appropriate logging and caching policies.
 
-### 13.3. HTTP request của worker và CORS
+### 13.3. Worker HTTP Requests and CORS
 
-Worker **không vượt qua Same-Origin Policy**. Nếu worker gửi request có `Authorization` tới API khác origin, browser vẫn áp dụng CORS phù hợp; API phải cho phép đúng origin và headers/methods. Không phản chiếu `Access-Control-Allow-Origin` tùy ý khi dùng credential.
+Workers **do not bypass the Same-Origin Policy**. If a worker sends a cross-origin request carrying `Authorization`, the browser still enforces CORS; the API must explicitly allow the exact origin, headers, and methods. Never reflect arbitrary `Access-Control-Allow-Origin` values for credentialed requests.
 
-Worker cũng không tự đọc `HttpOnly` cookie như một biến; cookie có thể được browser đính theo chính sách `credentials`/`SameSite`. Với API dùng cookie session, cần CSRF token/Origin check phù hợp; với API dùng bearer trong header, cần chống XSS và quyền tối thiểu. Không trộn hai kiểu xác thực mà không có chủ đích.
+Workers also cannot read `HttpOnly` cookies as variables; the browser attaches cookies per `credentials`/`SameSite` policies. Cookie-authenticated APIs require CSRF tokens/Origin checks; bearer-header APIs require XSS prevention and least privilege. Never mix both authentication modes unintentionally.
 
-## 14. Logout và ứng phó khi worker hoặc token bị xâm phạm
+## 14. Logout and Responding to Compromised Workers or Tokens
 
-Quy trình logout có thể gồm:
+A sound logout flow includes:
 
-1. Thu hồi hoặc kết thúc **phiên server/BFF**; yêu cầu AS thu hồi refresh token/grant khi phù hợp. Không chỉ “xóa dữ liệu trên browser” rồi coi token không còn hiệu lực.
-2. Xóa token trong memory của worker đang chạy; xóa những bản ghi IndexedDB hoặc Cache Storage được ứng dụng dùng cho credential nếu có. Không chuyển raw token qua message để “kiểm tra đã xóa”.
-3. Dừng thực hiện các request gắn quyền, đưa các tab về trạng thái chưa đăng nhập và kiểm tra lỗi 401/403.
-4. Tránh lưu response có dữ liệu tài khoản trong offline cache; nếu đã lưu, xóa bằng tên cache/khóa được kiểm soát và xem xét thời điểm tài khoản thay đổi.
-5. Xoay session ID/refresh token theo chính sách khi đăng nhập lại; khôi phục đăng nhập qua OAuth state/PKCE/nonce đúng luồng.
+1. Revoke or terminate the **server/BFF session**; ask the AS to revoke refresh tokens/grants where applicable. Never treat "clearing browser data" alone as invalidating tokens.
+2. Clear in-memory tokens inside active workers; delete any IndexedDB or Cache Storage records used by the app for credentials. Never transmit raw tokens over messages just to "verify deletion."
+3. Halt authenticated requests, transition all tabs to logged-out UI, and handle 401/403 responses cleanly.
+4. Avoid caching account data offline; if cached, purge controlled cache names/keys and isolate across account switches.
+5. Rotate session IDs/refresh tokens per policy on re-login; restore sessions solely through proper OAuth state/PKCE/nonce flows.
 
-**Khi nghi service worker độc hại đã được cài đặt**, xử lý như một sự cố mã chạy với quyền origin:
+**If a malicious service worker is suspected**, treat it as an origin-level code compromise:
 
-- Sửa lỗ hổng XSS hoặc nguồn cung cấp `sw.js`; đánh giá khả năng attacker còn kiểm soát script, CDN và asset pipeline.
-- Thu hồi phiên, token và credential có nguy cơ lộ; đánh giá API calls và dữ liệu nhạy cảm đã trả.
-- Phát hành worker sạch/phiên bản mới, dùng cơ chế `unregister()` và xóa Cache Storage/IndexedDB có kiểm soát nếu cần. Một số browser hỗ trợ `Clear-Site-Data: "storage"` để làm sạch storage và service worker; thao tác có thể xóa phiên, cần kiểm thử khả năng hỗ trợ và tác động.
-- Không giả định người dùng lập tức nhận bản sửa khi worker đang offline hoặc chưa kiểm tra cập nhật. Giám sát dấu hiệu worker cũ tiếp tục hoạt động và hướng dẫn người dùng làm mới phiên khi cần.
-- Ghi nhận lỗi với request ID và loại sự kiện; **không log access token, refresh token, DPoP proof, private key hoặc cookie xác thực**.
+- Fix the XSS flaw or `sw.js` supply-chain vector; assess whether attackers still control scripts, CDNs, or asset pipelines.
+- Revoke exposed sessions, tokens, and credentials; audit API calls and sensitive data accessed.
+- Ship a clean worker/new version, invoke `unregister()`, and clear Cache Storage/IndexedDB systematically if required. Some browsers support `Clear-Site-Data: "storage"` to wipe storage and service workers; because it clears sessions too, test browser support and side effects.
+- Do not assume offline users receive the fix immediately before the worker checks for updates. Monitor for stale worker versions continuing activity and prompt users to refresh sessions when necessary.
+- Log errors using request IDs and event types; **never log access tokens, refresh tokens, DPoP proofs, private keys, or authentication cookies**.
 
-## 15. Checklist kiểm thử
+## 15. Testing Checklist
 
-| Kiểm thử | Kết quả mong đợi |
+| Test | Expected Outcome |
 | --- | --- |
-| Trang trước khi service worker được active/control | Không thể gọi API được bảo vệ khi thiếu auth; không có fallback đưa token vào trang |
-| Worker bị terminate rồi khởi động lại | Không dùng token memory đã mất; xử lý tái xác thực/khôi phục an toàn |
-| Page JS thử đọc `localStorage`/IndexedDB/Cache Storage | Không tìm thấy OAuth token nếu chọn kiến trúc worker-memory/BFF; dữ liệu bí mật không tồn tại trong kho chung |
-| Trang gửi message `GET_TOKEN`/URL tùy ý | Worker không trả token và không thực hiện fetch với đặc quyền vào đích tùy ý |
-| Cross-origin script cố dùng endpoint được worker gắn bearer | Worker không tự đính bearer tới origin ngoài allowlist |
-| XSS trong trang gọi API hợp lệ | Backend vẫn phân quyền đầy đủ, giới hạn scope/audience và hành động nhạy cảm |
-| API trả dữ liệu người dùng và response `no-store` | HTTP cache không lưu; service worker cũng không chủ động `cache.put` dữ liệu nhạy cảm |
-| Người dùng A logout, B login cùng browser | Không thấy cache/tài khoản A; quyền phiên B được kiểm tra độc lập |
-| Hai tab refresh cùng lúc | Không gây reuse nhầm do race chưa xử lý; refresh policy theo thiết kế |
-| Worker cũ/new khi cập nhật phiên bản | Không đính token bằng policy sai; kiểm tra controller/scope/update |
-| Service worker script bị đổi/đăng ký sai scope | Bị policy/deployment kiểm soát; phát hiện và khắc phục được |
-| API nhận JWT đúng chữ ký nhưng sai `aud`/`scope` | RS từ chối dù request đến qua worker hợp lệ |
-| DPoP token được sao chép không kèm private key | RS từ chối proof/key mismatch; vẫn kiểm tra `htm`, `htu`, `ath`, `jti` và nonce |
-| Refresh token bị thu hồi hoặc rotate | Token cũ không được chấp nhận theo chính sách AS/RS |
-| Cookie phiên với cross-site POST thiếu CSRF | Server từ chối thao tác, không tạo side effect |
+| Page loads before service worker becomes active/controlling | Protected APIs cannot be called unauthenticated; no fallback leaking tokens to the page |
+| Worker terminates and restarts | Lost memory tokens are not reused; re-authentication/recovery proceeds safely |
+| Page JS inspects `localStorage`/IndexedDB/Cache Storage | No OAuth tokens found under worker-memory/BFF designs; secrets absent from shared stores |
+| Page sends `GET_TOKEN` or arbitrary-URL message | Worker refuses to return tokens and refuses privileged fetches to arbitrary targets |
+| Cross-origin script attempts to use worker-attached bearer endpoint | Worker does not attach bearer tokens toward non-allowlisted origins |
+| XSS in page invokes legitimate API | Backend still enforces full authorization, scope/audience limits, and sensitive-action protections |
+| API returns user data with `no-store` | HTTP cache does not retain it; service worker also skips `cache.put` on sensitive data |
+| User A logs out, User B logs in on the same browser | User A's caches/data never appear; User B's permissions verified independently |
+| Two tabs refresh simultaneously | No unintended reuse error from unhandled races; refresh follows design policy |
+| Old vs. new worker during version rollout | No token attachment under stale policies; controller/scope/update verified |
+| Worker script tampered or registered with overly broad scope | Blocked by policy/deployment controls; detectable and remediable |
+| API receives validly signed JWT with wrong `aud`/`scope` | RS rejects even when sent via legitimate worker |
+| DPoP token copied without private key | RS rejects proof/key mismatch; still verifies `htm`, `htu`, `ath`, `jti`, and nonce |
+| Refresh token revoked or rotated | Old token rejected per AS/RS policy |
+| Session cookie with cross-site POST missing CSRF | Server rejects operation with no side effect |
 
-Kiểm thử cần đi qua **browser thật**, nơi worker lifecycle, Fetch API, CORS, Cache API, IndexedDB và cookie chính sách giao nhau. Unit test chỉ kiểm tra một hàm filter URL sẽ không chứng minh toàn bộ luồng token an toàn.
+Tests must run in a **real browser**, where worker lifecycles, the Fetch API, CORS, Cache API, IndexedDB, and cookie policies interact. Unit testing a URL-filter function alone does not prove end-to-end token safety.
 
-## 16. Các quan niệm sai thường gặp
+## 16. Common Misconceptions
 
-1. **“Service worker là tiến trình sống mãi.”** Sai: worker theo sự kiện, có thể bị terminate; memory mất.
-2. **“Chuyển token từ page vào worker qua `postMessage` thì page chưa từng thấy token.”** Sai: token đã đi qua page nếu page nhận nó trước.
-3. **“IndexedDB chỉ worker đọc được.”** Sai: các context same-origin đủ quyền cũng có thể truy cập.
-4. **“Cache Storage tôn trọng mọi `Cache-Control: no-store` tự động.”** Sai: code chủ động `cache.put` cần chính sách riêng.
-5. **“Worker giữ token nên XSS không thể sử dụng API.”** Sai: XSS có thể yêu cầu worker thực hiện request hợp lệ và đọc response của trang.
-6. **“`HttpOnly` cookie loại bỏ CSRF.”** Sai: browser vẫn tự đính cookie; cần CSRF protection.
-7. **“Có JWT signature thì không cần chống theft.”** Sai: bearer JWT bị đánh cắp vẫn có thể được dùng trước khi hết hạn/thu hồi.
-8. **“DPoP giúp an toàn tuyệt đối nếu script độc hại điều khiển origin.”** Sai: script có thể kích hoạt hoạt động ký/gọi API từ client hợp lệ.
-9. **“Scope `/app/` nghĩa worker chỉ chặn request gửi tới `/app/`.”** Sai: scope xác định client được kiểm soát; request từ client ấy có thể tới các URL khác.
-10. **“Xóa cache và unregister worker là đủ logout.”** Sai: phiên và token/grant phía server vẫn phải được vô hiệu hóa theo chính sách.
+1. **"A service worker stays alive forever."** False: workers are event-driven and can be terminated anytime, losing memory.
+2. **"Passing tokens from the page to the worker via `postMessage` keeps the page from ever seeing them."** False: the token already passed through the page if the page received it first.
+3. **"Only the service worker can read IndexedDB."** False: authorized same-origin contexts can read it too.
+4. **"Cache Storage automatically obeys `Cache-Control: no-store`."** False: explicit `cache.put` calls require explicit worker policy filtering.
+5. **"Because the worker holds the token, XSS cannot use the API."** False: XSS can trigger legitimate requests through the worker and read page responses.
+6. **"`HttpOnly` cookies eliminate CSRF."** False: the browser still attaches cookies automatically; CSRF defenses remain required.
+7. **"JWT signatures eliminate the need for theft defenses."** False: stolen bearer JWTs remain usable until expiration or revocation.
+8. **"DPoP guarantees total safety even when malicious scripts control the origin."** False: scripts can trigger signing/API calls through the legitimate client.
+9. **"Scope `/app/` means the worker intercepts only requests sent to `/app/`."** False: scope defines controlled clients; requests from those clients can target other URLs.
+10. **"Clearing cache and unregistering the worker finishes logout."** False: server-side sessions and tokens/grants must still be invalidated per policy.
 
-## 17. Ghi nhớ
+## 17. Key Takeaways
 
-- **Service worker là lớp trung gian cho những client được kiểm soát**, có thể chặn `fetch` và giữ một số trạng thái tạm thời. Nó không có DOM/`localStorage`, và browser có thể dừng worker bất kỳ lúc nào.
-- **Memory trong worker** hạn chế đọc token trực tiếp từ page, nhưng không lưu bền và không ngăn XSS yêu cầu thao tác đã xác thực.
-- **IndexedDB và Cache Storage thuộc origin**, không phải kho bí mật riêng của worker. Đặc biệt, không cache response tài khoản hoặc token chỉ vì ứng dụng có tính năng offline.
-- **BFF lưu OAuth token ở backend** và dùng cookie phiên được bảo vệ thường giảm bề mặt token trong browser; cần CSRF, chống XSS, quản lý phiên và phân quyền.
-- Mỗi access token vẫn phải được kiểm tra đúng `iss`, `aud`, `exp`, `scope` và bằng chứng PoP nếu có; refresh token cần rotation/reuse detection hoặc sender constraint thích hợp. ID Token không dùng làm bearer gọi API.
-- Thiết kế bảo mật phải xét **lifecycle worker, nhiều tab, scope, update, postMessage, CORS, offline cache, logout và cách ứng phó khi script cùng origin bị chiếm quyền**.
+- **Service workers act as intermediaries for controlled clients**, intercepting `fetch` and holding temporary state. They have no DOM/`localStorage`, and browsers can terminate them anytime.
+- **Worker memory** limits direct token reads from page scripts, but is neither persistent nor able to stop XSS from triggering authenticated operations.
+- **IndexedDB and Cache Storage belong to the origin**, not a worker-only vault. In particular, never cache account responses or tokens merely because an app supports offline mode.
+- **BFFs storing OAuth tokens backend-side** with protected session cookies generally shrink browser token exposure; CSRF defenses, XSS prevention, session management, and authorization remain essential.
+- Every access token must still be validated for `iss`, `aud`, `exp`, `scope`, and PoP proofs where applicable; refresh tokens need rotation/reuse detection or sender constraints. ID Tokens must never serve as API bearer tokens.
+- Security designs must account for **worker lifecycle, multiple tabs, scope, updates, postMessage, CORS, offline caches, logout, and incident response when same-origin scripts are compromised**.
 
-**Tài liệu tham khảo:** MDN Web Docs — Service Worker API, ServiceWorkerGlobalScope, Cache API, IndexedDB API, Web Crypto API, Service Worker lifecycle; OAuth 2.0 (RFC 6749); PKCE (RFC 7636); OAuth 2.0 Security Best Current Practice (RFC 9700); JWT Profile for OAuth 2.0 Access Tokens (RFC 9068); DPoP (RFC 9449); OAuth 2.0 mTLS (RFC 8705); OpenID Connect Core 1.0; OWASP HTML5 Security Cheat Sheet, Cross-Site Request Forgery Prevention Cheat Sheet và Session Management Cheat Sheet.
-
+**References:** MDN Web Docs — Service Worker API, ServiceWorkerGlobalScope, Cache API, IndexedDB API, Web Crypto API, Service Worker lifecycle; OAuth 2.0 (RFC 6749); PKCE (RFC 7636); OAuth 2.0 Security Best Current Practice (RFC 9700); JWT Profile for OAuth 2.0 Access Tokens (RFC 9068); DPoP (RFC 9449); OAuth 2.0 mTLS (RFC 8705); OpenID Connect Core 1.0; OWASP HTML5 Security Cheat Sheet, Cross-Site Request Forgery Prevention Cheat Sheet, and Session Management Cheat Sheet.

@@ -1,686 +1,686 @@
-# Đánh giá định kỳ chương trình privacy
+# Periodic Privacy Program Reviews
 
-> **Chương:** Quản trị chính sách  
-> **Phạm vi module:** SECURITY_DATA_PROTECTION_PRIVACY — bảo vệ quyền riêng tư trên toàn bộ vòng đời dữ liệu cá nhân, từ mục đích, giảm thu thập, minh bạch và quyền của chủ thể dữ liệu đến quản lý chia sẻ, lưu giữ, xóa và đánh giá tác động. Bài này tập trung vào **cách đánh giá định kỳ chương trình quản trị quyền riêng tư của tổ chức dựa trên bằng chứng**, không chỉ rà soát một chính sách hoặc một tính năng.
+> **Chapter:** Policy Governance  
+> **Module Scope:** SECURITY_DATA_PROTECTION_PRIVACY — protecting privacy across the entire personal data lifecycle, from purpose specification, collection minimization, transparency, and data subject rights to sharing management, retention, deletion, and impact assessments. This lesson focuses on **how to conduct periodic evidence-based reviews of an organization’s privacy governance program**, rather than reviewing a single policy or feature in isolation.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích vì sao **đánh giá định kỳ chương trình privacy** là một vòng kiểm chứng hiệu lực quản trị, không phải việc hằng năm ký lại một chính sách.
-2. Phân biệt **theo dõi vận hành liên tục**, **tự đánh giá của đơn vị**, **đánh giá độc lập**, **kiểm toán** và **đánh giá của lãnh đạo**.
-3. Xây dựng kế hoạch đánh giá dựa trên **rủi ro, sự thay đổi, nghĩa vụ áp dụng, phạm vi hệ thống, dữ liệu, đối tượng bị ảnh hưởng và năng lực kiểm tra**.
-4. Kiểm chứng các chủ đề cốt lõi: **mục đích và data inventory, tối thiểu hóa, thông báo, lựa chọn, quyền, phân quyền, bên nhận, retention/xóa, phân tích/AI, PIA/DPIA, rủi ro và ngoại lệ**.
-5. Đọc **KRI/KCI/KPI, mẫu thử và bằng chứng** mà không nhầm “số liệu đẹp”, “không có khiếu nại” hoặc “tỷ lệ đã học chính sách” với sự phù hợp thực tế.
-6. Viết **finding, corrective action, owner, hạn nội bộ, điều kiện đóng, rủi ro còn lại và quyết định lãnh đạo** có thể theo dõi.
-7. Thiết kế chu trình **đánh giá → quyết định → sửa đổi → kiểm thử lại → theo dõi**, bao gồm kích hoạt đánh giá ngoài lịch khi xuất hiện thay đổi quan trọng.
+1. Explain why **periodic privacy program reviews** are structured control-effectiveness verification cycles, not an annual policy re-signing ritual.
+2. Distinguish **continuous operational monitoring**, **business unit self-assessment**, **independent assurance**, **audits**, and **management review**.
+3. Build a review plan grounded in **risk, changes, applicable obligations, system scope, data, affected individuals, and testing capacity**.
+4. Verify core areas: **purposes and data inventory, minimization, notices, choices, rights, authorization, recipients, retention/deletion, analytics/AI, PIA/DPIA, risks, and exceptions**.
+5. Interpret **KRIs/KCIs/KPIs, test samples, and evidence** without mistaking “green metrics,” “zero complaints,” or “training completion rates” for real compliance.
+6. Draft trackable **findings, corrective actions, owners, internal deadlines, closure criteria, residual risks, and leadership decisions**.
+7. Design the **review → decide → remediate → re-test → monitor** cycle, including out-of-band triggers when major changes arise.
 
-## 1. Tình huống mở đầu: báo cáo ghi “đã tuân thủ” nhưng không có bằng chứng
+## 1. Opening Scenario: Report Claims “Compliant” Without Evidence
 
-Một nền tảng học trực tuyến tổ chức buổi “review privacy năm nay”. Các phòng ban báo cáo:
+An online learning platform holds its “annual privacy review.” Departments report:
 
-- **Product:** “Thông báo quyền riêng tư vẫn có trên trang đăng ký.”
-- **Engineering:** “API chính đã phân quyền; chưa thấy lỗi nghiêm trọng.”
-- **Data:** “Các báo cáo đã bỏ cột họ tên.”
-- **Support:** “Đa số yêu cầu của người dùng đã đóng.”
-- **Procurement:** “Nhà cung cấp phân tích đã ký hợp đồng.”
-- **HR:** “Gần như toàn bộ nhân viên đã hoàn thành khóa đào tạo privacy.”
+- **Product:** “The privacy notice is still up on the registration page.”
+- **Engineering:** “Main APIs enforce authorization; no critical bugs seen.”
+- **Data:** “Reports stripped the full-name column.”
+- **Support:** “Most user requests are closed.”
+- **Procurement:** “Analytics vendor signed the contract.”
+- **HR:** “Almost all staff completed the privacy training course.”
 
-Buổi họp kết luận **“Chương trình đạt 100%”**. Nhưng một đợt thử có kiểm soát sau đó cho thấy:
+The meeting concludes **“100% program compliance.”** Yet a subsequent controlled check reveals:
 
-1. SDK mới gửi định danh thiết bị và sự kiện học tập tới một endpoint chưa có trong inventory.
-2. Trạng thái “không cá nhân hóa” chỉ ẩn gợi ý trên giao diện, còn batch job vẫn sinh đặc trưng.
-3. Nhân viên nội dung có thể truy cập báo cáo chi tiết theo tài khoản dù chỉ cần số liệu tổng hợp.
-4. Một yêu cầu xóa đã đóng trong ticket, nhưng bản dẫn xuất vẫn còn ở warehouse; sự kiện cũ trong queue có thể tạo lại bản ghi.
-5. Báo cáo hoàn thành đào tạo không cho biết nhân viên đã xử lý đúng tình huống thực tế hay chưa.
+1. A new SDK sends device IDs and study events to an endpoint missing from the inventory.
+2. Turning off personalization only hides UI recommendations while batch jobs keep generating features.
+3. Content staff can access learner-level reports despite needing only aggregated counts.
+4. A deletion request was closed in ticketing while derived tables remain in the warehouse; stale queue events can recreate records.
+5. Training completion reports do not show whether staff handle real-world scenarios correctly.
 
-**Vấn đề không phải mọi người cố ý báo cáo sai.** Họ đang đo những tín hiệu **đầu vào hoặc hình thức**, rồi suy ra kết luận về **hiệu lực kiểm soát** mà chưa kiểm chứng.
+**People did not necessarily intend to misreport.** They measured **input or formality signals** and extrapolated conclusions about **control effectiveness** without verification.
 
-Một chương trình privacy có thể có policy, standard, người phụ trách và dashboard đầy đủ nhưng vẫn không đạt mục tiêu nếu dữ liệu thực tế đi ngoài phạm vi, quyền của cá nhân không thực hiện được hoặc sai lệch không được phát hiện và xử lý.
+A privacy program can possess complete policies, standards, named leads, and dashboards yet still fail if live data leaks out of scope, individual rights fail to execute, or deviations go undetected and unresolved.
 
-**Câu hỏi trung tâm của bài học:** sau một kỳ vận hành, tổ chức có bằng chứng nào cho thấy những nguyên tắc và nghĩa vụ privacy **đang được thực thi đúng trên các hoạt động xử lý thực**, và điều gì phải thay đổi khi bằng chứng không đủ?
+**Central Question of This Lesson:** after an operating cycle, what evidence proves that privacy principles and obligations **are genuinely enforced across live processing activities**, and what must change when proof falls short?
 
-## 2. Đánh giá định kỳ chương trình privacy là gì?
+## 2. What Is a Periodic Privacy Program Review?
 
-**Đánh giá định kỳ chương trình privacy** là hoạt động lặp lại có cấu trúc để xác định:
+A **periodic privacy program review** is a structured recurring evaluation verifying:
 
-- Chương trình có còn **phù hợp** với mục đích, dữ liệu, quy định, đối tượng và rủi ro hiện tại không?
-- Những chính sách, standard, control và quy trình có được **triển khai thực tế** không?
-- Các biện pháp đó có **hiệu quả** trong tình huống bình thường lẫn lỗi, thay đổi, yêu cầu của cá nhân hoặc sự kiện bất thường không?
-- Trách nhiệm, tài nguyên, đào tạo, phối hợp bên nhận và cơ chế báo cáo có **đủ để duy trì** quyền riêng tư không?
-- Phát hiện nào cần khắc phục, đánh giá tác động lại, ngừng một hoạt động hoặc đưa ra quyết định có thẩm quyền?
+- Does the program remain **suitable** for current purposes, data, rules, subjects, and risks?
+- Are policies, standards, controls, and procedures **actually implemented**?
+- Are those measures **effective** during normal runs as well as errors, changes, individual requests, or anomalies?
+- Are accountability, resources, training, recipient coordination, and reporting **adequate to sustain** privacy?
+- Which findings require remediation, renewed impact assessment, halting an activity, or authorized decisions?
 
-Đánh giá tốt không chỉ trả lời **“có chính sách không?”** mà còn kiểm tra **“chính sách có được chuyển thành hành vi, được đo và được sửa khi sai không?”**
+A good review does not ask only **“do we have a policy?”**; it checks **“is policy translated into behavior, measured, and corrected when wrong?”**
 
-### 2.1. Phân biệt các hoạt động gần nhau
+### 2.1. Distinguishing Related Activities
 
-| Hoạt động | Nhịp điệu thường thấy | Mục tiêu và giới hạn |
+| Activity | Typical Cadence | Objective and Limitations |
 | --- | --- | --- |
-| **Continuous monitoring** | Khi hệ thống hoạt động | Quan sát schema drift, lệnh xóa lỗi, quyền bất thường; không tự thay thẩm định toàn bộ chương trình |
-| **Control self-assessment** | Theo lịch và khi có thay đổi | Owner tự kiểm tra control, bằng chứng; có nguy cơ thiên lệch hoặc bỏ sót |
-| **Privacy program review** | Định kỳ theo rủi ro | Tổng hợp mức phù hợp, độ bao phủ, hiệu lực, rủi ro và kế hoạch cải tiến |
-| **Independent assurance/audit** | Theo kế hoạch hoặc yêu cầu | Đánh giá độc lập hơn về tiêu chí, bằng chứng và phát hiện; phạm vi phải được xác định rõ |
-| **Management review** | Theo chu kỳ và tình huống cần quyết định | Lãnh đạo xem kết quả, nguồn lực, ưu tiên, rủi ro và quyết định |
-| **PIA/DPIA cho hoạt động cụ thể** | Trước xử lý và khi có thay đổi cần thiết | Đánh giá tác động của một hoạt động; không thay kiểm tra hiệu lực toàn chương trình |
+| **Continuous monitoring** | While systems run | Watches schema drift, failed deletion commands, anomalous access; does not replace full program assessment |
+| **Control self-assessment** | Scheduled and on change | Owners verify controls and evidence; carries bias or blind-spot risk |
+| **Privacy program review** | Periodic by risk | Synthesizes suitability, coverage, effectiveness, risks, and improvement plans |
+| **Independent assurance/audit** | Planned or on demand | More independent check of criteria, evidence, and findings; scope must be explicit |
+| **Management review** | Cyclical and decision-triggered | Leadership reviews outcomes, resources, priorities, risks, and makes decisions |
+| **PIA/DPIA for specific activity** | Pre-processing and on material shift | Assesses one activity’s impact; does not replace program-wide effectiveness checks |
 
-Tổ chức có thể kết hợp một số hoạt động trong một chu kỳ, nhưng phải **phân biệt ai kiểm tra, bằng chứng nào được kiểm tra và quyết định nào được đưa ra**.
+Organizations may combine activities within a cycle, yet must **distinguish who inspects, which evidence is checked, and which decisions are issued**.
 
-### 2.2. “Định kỳ” không có nghĩa cùng một ngày cho tất cả
+### 2.2. “Periodic” Does Not Mean the Same Date for Everything
 
-Nhịp đánh giá cần được lựa chọn theo rủi ro, nghĩa vụ, tốc độ thay đổi và khả năng kiểm chứng. Luồng dữ liệu mới gửi tới vendor có thể cần đánh giá trước khi bật và ngay sau một thay đổi trọng yếu; một quy trình ổn định có thể được kiểm tra theo chu kỳ phù hợp hơn.
+Review cadence should follow risk, obligations, rate of change, and verifiability. A new data feed sent to a vendor may need pre-launch review plus immediate follow-up after material changes; a stable process can run on a fitting cycle.
 
-Không nên khẳng định rằng **mọi tổ chức phải thực hiện privacy review mỗi 30 ngày** hoặc **một lần/năm luôn đủ**. Những chu kỳ cụ thể phải được phê duyệt theo hoạt động, luật, hợp đồng, kết quả đánh giá và yêu cầu quản trị hiện hành.
+Never assert that **every organization must review privacy every 30 days** or that **once a year is always enough**. Specific cadences must be approved based on activities, laws, contracts, past findings, and governance requirements.
 
-## 3. Ba lớp câu hỏi: phù hợp, triển khai, hiệu lực
+## 3. Three Question Layers: Design, Implementation, Effectiveness
 
-Một chương trình có thể thất bại ở ba lớp khác nhau:
+Programs can fail at three distinct layers:
 
-| Lớp | Câu hỏi | Ví dụ bằng chứng | Rủi ro suy luận sai |
+| Layer | Question | Evidence Examples | Risk of False Inference |
 | --- | --- | --- | --- |
-| **Design adequacy** | Chính sách/standard thiết kế có đúng mục đích và nghĩa vụ không? | Review phạm vi, yêu cầu, quyền, data map và thẩm định | Chính sách đẹp có thể không áp dụng đúng hoạt động thật |
-| **Implementation** | Các kiểm soát có được triển khai ở những hệ thống liên quan? | Cấu hình, schema, deployment, role matrix, workflow | Có code/config không có nghĩa control được bật hoặc không bị bypass |
-| **Operating effectiveness** | Kiểm soát có hoạt động trong điều kiện thực, kể cả trường hợp lỗi? | Negative/E2E tests, kết quả job, mẫu vận hành, vendor ack, audit | Một test thành công không tự bao phủ mọi thời gian, tenant hoặc bản sao |
+| **Design adequacy** | Do designed policies/standards fit purposes and obligations? | Review of scope, requirements, rights, data maps, assessments | Pretty policies may mismatch real operations |
+| **Implementation** | Are controls deployed across relevant systems? | Configs, schemas, deployments, role matrices, workflows | Existing code/configs do not mean controls stay enabled or unbypassed |
+| **Operating effectiveness** | Do controls hold under real conditions, including errors? | Negative/E2E tests, job outcomes, ops samples, vendor acks, audits | One passing test does not cover every timeframe, tenant, or copy |
 
-### 3.1. Ví dụ theo ba lớp
+### 3.1. Example Across Three Layers
 
-**Yêu cầu:** người học thay đổi lựa chọn về cá nhân hóa.
+**Requirement:** learners change personalization preferences.
 
-1. **Thiết kế:** policy/notice nêu phạm vi lựa chọn, standard định nghĩa những luồng phải cập nhật.
-2. **Triển khai:** frontend lưu trạng thái; gateway, batch, consumer và vendor tích hợp trạng thái khi cần.
-3. **Hiệu lực:** trong kịch bản test có event chờ, người học đổi lựa chọn; dữ liệu không tiếp tục được xử lý ngoài phạm vi còn được phép; hệ thống phản hồi trung thực.
+1. **Design:** policy/notice specifies choice scope; standard defines which pipelines must update.
+2. **Implementation:** frontend saves state; gateways, batches, consumers, and vendors integrate state where needed.
+3. **Effectiveness:** in tests with queued events, learner toggles preference; data stops flowing outside remaining permitted scope; system responds truthfully.
 
-Nếu chỉ thấy nút bật/tắt hoạt động, **chưa thể kết luận** mục đích xử lý đã dừng xuyên pipeline.
+Seeing only a working UI toggle **cannot justify concluding** that processing stopped end-to-end.
 
-### 3.2. Cách viết câu kết luận đúng độ tin cậy
+### 3.2. Writing Conclusions With Honest Confidence
 
-**Không phù hợp:**
+**Inappropriate:**
 
-> “Đã kiểm toán 100%, chương trình hoàn toàn tuân thủ mọi quy định.”
+> “100% audited; the program fully complies with all regulations.”
 
-**Cụ thể hơn:**
+**More concrete:**
 
-> “Trong phạm vi review các luồng sự kiện học tập đã chọn và những tiêu chí được thẩm định, thử nghiệm phân quyền trên hai tenant đạt; kiểm tra xóa dữ liệu tại warehouse còn một finding, chưa có bằng chứng khắc phục. Kết luận này không bao phủ nhà cung cấp mới và các hệ thống ngoài mẫu.”
+> “Within the review scope of selected learning event flows and assessed criteria, authorization tests across two tenants passed; warehouse deletion checks surfaced one open finding lacking remediation proof. This conclusion excludes newly added vendors and out-of-sample systems.”
 
-Một kết luận tốt chỉ ra **phạm vi, tiêu chí, phương pháp, bằng chứng, ngoại lệ, giới hạn và hành động tiếp theo**.
+A strong conclusion states **scope, criteria, methods, evidence, exceptions, limitations, and next steps**.
 
-## 4. Xác định mục tiêu và ranh giới của đợt đánh giá
+## 4. Defining Objectives and Boundaries of a Review Cycle
 
-### 4.1. Những câu hỏi khởi tạo
+### 4.1. Scoping Questions
 
-Trước khi lấy mẫu, nhóm đánh giá cần biết:
+Before sampling, reviewers must clarify:
 
-1. **Tại sao review?** Kiểm tra định kỳ, thay đổi luật, một rủi ro trọng yếu, finding chưa đóng, mua lại hệ thống hay sự cố?
-2. **Đối tượng:** người học, giảng viên, nhân viên, khách hàng B2B, người ngoài nền tảng hoặc nhóm đặc thù nào?
-3. **Phạm vi hoạt động:** tạo tài khoản, lưu tiến độ, gợi ý, analytics, marketing, hỗ trợ, thanh toán, báo cáo, tuyển sinh?
-4. **Hệ thống:** app, API, database, queue, cache, warehouse, log, backup, file export, vendor và những thành phần phụ thuộc?
-5. **Thời gian:** trạng thái tại một ngày, các sự kiện trong một khoảng, các release giữa hai kỳ đánh giá?
-6. **Tiêu chí:** luật và điều kiện áp dụng đã thẩm định, policy, standard, hợp đồng, biện pháp trong PIA và quyết định rủi ro?
-7. **Bằng chứng:** ai cung cấp, nơi lưu, mức truy cập, cách lấy mẫu và đối chiếu độ tin cậy?
-8. **Giới hạn:** nhóm hệ thống nào chưa được kiểm tra, điều gì do vendor xác nhận, điều gì chỉ được mock?
+1. **Why review?** Scheduled check, legal change, critical risk, open findings, system acquisition, or incident?
+2. **Subjects:** learners, instructors, employees, B2B clients, external individuals, or special groups?
+3. **Activity scope:** signup, progress saving, recommendations, analytics, marketing, support, billing, reporting, admissions?
+4. **Systems:** apps, APIs, DBs, queues, caches, warehouses, logs, backups, exports, vendors, dependencies?
+5. **Timeframe:** point-in-time snapshot, events within a window, releases between reviews?
+6. **Criteria:** assessed applicable laws/conditions, policies, standards, contracts, PIA safeguards, risk decisions?
+7. **Evidence:** who supplies it, where stored, access levels, sampling and reliability checks?
+8. **Limitations:** which systems remain untested, what relies on vendor assertions, what was mocked?
 
-Không cần rà soát **mọi bảng ở mọi kỳ**, nhưng phần không rà soát phải được **nêu rõ** và có lý do.
+Inspecting **every table every cycle** is unnecessary, yet excluded areas must be **explicitly stated** with reasons.
 
-### 4.2. Phạm vi theo các lớp
+### 4.2. Layered Scope Breakdown
 
-| Lớp phạm vi | Thành phần | Lý do |
+| Scope Layer | Components | Why |
 | --- | --- | --- |
-| **Tổ chức** | Policy owner, governance committee, budgets, training, risk decision | Trách nhiệm và nguồn lực |
-| **Hoạt động xử lý** | Purpose, nguồn dữ liệu, nhóm cá nhân, cơ sở/điều kiện | Hợp lệ, phù hợp và đúng kỳ vọng |
-| **Kiểm soát kỹ thuật** | Access, schema, logs, lifecycle, integration, DSAR | Biện pháp đang chạy |
-| **Đối tác** | Vendor, processor, subprocessor, bên nhận | Chuỗi trách nhiệm, chia sẻ và quyền |
-| **Trải nghiệm người dùng** | Notice, lựa chọn, kênh quyền, hỗ trợ | Người có dữ liệu hiểu và hành động được |
-| **Đầu ra phân tích** | Score, nhóm, quyết định và báo cáo | Rủi ro suy luận và sử dụng tiếp |
+| **Organization** | Policy owners, governance committee, budgets, training, risk decisions | Accountability and resourcing |
+| **Processing activities** | Purposes, sources, subject groups, basis/conditions | Lawfulness, suitability, expectations |
+| **Technical controls** | Access, schemas, logs, lifecycle, integrations, DSAR | Live safeguards |
+| **External parties** | Vendors, processors, subprocessors, recipients | Responsibility chain, sharing, rights |
+| **User experience** | Notices, choices, rights channels, support | Individuals understand and can act |
+| **Analytical outputs** | Scores, segments, decisions, reports | Inference and reuse risks |
 
-## 5. Lập lịch đánh giá dựa trên rủi ro và sự kiện kích hoạt
+## 5. Risk- and Trigger-Based Review Scheduling
 
-### 5.1. Nguyên tắc lựa chọn nhịp
+### 5.1. Principles for Setting Cadence
 
-Mức độ giám sát và tần suất review có thể tăng khi:
+Monitoring and review frequency increase when:
 
-- Hoạt động xử lý **quy mô lớn**, dữ liệu nhạy cảm hoặc suy luận tác động đáng kể.
-- Có nhiều hệ thống phân tán, bên nhận, bản sao và khó xóa/kiểm chứng.
-- Có người dễ bị tổn thương hoặc quyết định ảnh hưởng cơ hội, quyền lợi.
-- Từng có finding nghiêm trọng, lỗi lặp lại hoặc rủi ro còn lại cao.
-- Hệ thống phát hành thường xuyên, thay SDK, model hoặc mục đích.
-- Bằng chứng yếu, vendor chưa đáp ứng yêu cầu hoặc inventory chưa đầy đủ.
+- Processing involves **large scale**, sensitive data, or high-impact inferences.
+- Architecture spans many distributed stores, recipients, copies, and hard-to-verify deletions.
+- Vulnerable individuals or opportunity/rights-affecting decisions are involved.
+- Past critical findings, recurring defects, or high residual risks exist.
+- Teams ship frequently or swap SDKs, models, or purposes.
+- Evidence is weak, vendors lag on requirements, or inventories are incomplete.
 
-Một chức năng mới có thể cần **review trước release**, theo dõi chặt hơn sau khi vận hành hợp lệ rồi chuyển sang chu kỳ ổn định; thời điểm cụ thể do tổ chức quyết định trên cơ sở đánh giá và yêu cầu áp dụng.
+New features may require **pre-release review**, closer post-launch monitoring under valid operations, then transitioning to a steady cadence; exact timing is set by organizational risk and applicable rules.
 
-### 5.2. Nhịp review ví dụ theo lớp
+### 5.2. Example Cadence by Layer
 
-| Hoạt động | Cơ chế đề xuất | Trigger ngoài lịch |
+| Activity | Suggested Mechanism | Out-of-Band Triggers |
 | --- | --- | --- |
-| Kiểm tra event contract và outbound endpoint | Tự động theo build/runtime và xem xu hướng | Thêm SDK, consumer hoặc trường |
-| Tình trạng DSAR và job retention | Theo dõi vận hành, báo cáo cho owner | Có lỗi gần mốc xử lý, job thất bại, backlog bất thường |
-| Vendor processing register | Rà soát theo rủi ro và chu kỳ hợp đồng | Thay vendor/subprocessor, mục đích, nơi xử lý |
-| Notice và lựa chọn | Test trước thay đổi UI/purpose, rà soát chu kỳ | Thêm mục đích, thiết lập mặc định, quyền mới |
-| Model/profiling | Review theo phiên bản, tác động và sử dụng output | Đổi feature, ngưỡng, nhóm người nhận hoặc dùng score cho quyết định |
-| Privacy program review | Tập hợp findings, KRI/KCI và control evidence theo lịch quản trị | Sự cố, thay đổi nghĩa vụ, nhiều finding chưa đóng |
-| Management review | Theo lịch quản trị với đầu vào đủ | Rủi ro vượt thẩm quyền hoặc cần quyết định nguồn lực |
+| Event contracts & outbound endpoints | Automated per build/runtime + trend review | Adding SDKs, consumers, or fields |
+| DSAR health & retention jobs | Operational monitoring, owner reporting | Errors near deadlines, failed jobs, unusual backlogs |
+| Vendor processing register | Risk-tiered and contract-cycle reviews | Vendor/subprocessor, purpose, or location changes |
+| Notices & choices | Pre-UI/purpose-change tests, periodic reviews | Adding purposes, default settings, new rights |
+| Models/profiling | Version, impact, and output-usage reviews | Changing features, thresholds, recipients, or decision uses |
+| Privacy program review | Consolidate findings, KRIs/KCIs, control evidence on schedule | Incidents, shifting obligations, many open findings |
+| Management review | Governance schedule with complete inputs | Risks exceeding delegation or resource decisions needed |
 
-### 5.3. Những trigger không nên đợi kỳ định kỳ
+### 5.3. Triggers That Cannot Wait for Scheduled Cycles
 
-- Phát hiện truy cập chéo tenant hoặc dữ liệu được gửi ngoài bên nhận đã duyệt.
-- Quy trình lựa chọn hoặc quyền được công bố nhưng không có hiệu lực.
-- Dữ liệu cá nhân xuất hiện ở một kho/log/bản xuất ngoài inventory.
-- Một vendor thay điều kiện sử dụng dữ liệu, nơi lưu hoặc nhà thầu phụ.
-- Dùng mô hình đã có cho mục đích mới có tác động lớn hơn.
-- Điều khoản pháp lý hoặc hợp đồng liên quan thay đổi và được xác định có ảnh hưởng.
-- Sự cố, khiếu nại có căn cứ, dữ liệu tái xuất hiện sau xóa hoặc rủi ro từ backup restore.
+- Discovering cross-tenant access or data sent beyond approved recipients.
+- Published choices or rights failing to operate in practice.
+- Personal data appearing in off-inventory stores/logs/exports.
+- Vendors altering data-use terms, storage regions, or subprocessors.
+- Reusing existing models for higher-impact purposes.
+- Relevant laws or contracts changing with confirmed impact.
+- Incidents, substantiated complaints, data resurrection post-delete, or backup-restore exposure.
 
-**Đánh giá định kỳ là lưới an toàn bổ sung**, không phải lý do trì hoãn xử lý một rủi ro đang xảy ra.
+**Periodic reviews are a safety net**, never an excuse to delay handling an active risk.
 
-## 6. Trách nhiệm và tính độc lập của người đánh giá
+## 6. Reviewer Responsibilities and Independence
 
-### 6.1. Phân công theo đối tượng
+### 6.1. Assignment by Function
 
-| Vai trò | Cần thực hiện |
+| Role | Duties |
 | --- | --- |
-| **Privacy program owner** | Xác định kế hoạch, điều phối tổng thể, đề xuất cải tiến và báo cáo |
-| **Product/business owner** | Xác nhận mục đích, hệ quả, thay đổi nghiệp vụ và rủi ro tới người dùng |
-| **Engineering/data owner** | Data map, source of truth, schema, pipeline, model và bằng chứng triển khai |
-| **Security/Operations** | Phân quyền, logging an toàn, retention, backup, incident và kiểm thử |
-| **Privacy/Legal** | Đối chiếu nghĩa vụ áp dụng, thông báo, quyền, điều kiện và ngoại lệ |
-| **Vendor/procurement owner** | Bên nhận, hợp đồng, phụ thuộc, bằng chứng bên xử lý và thay đổi |
-| **Rights/Support team** | Kênh tiếp nhận, xác minh, xử lý quyền, phản hồi và dữ liệu ticket |
-| **Assurance/auditor khi có** | Kiểm tra khách quan hơn về scope, test, bằng chứng, kết luận và giới hạn |
-| **Lãnh đạo có thẩm quyền** | Phê duyệt ưu tiên, nguồn lực, xử lý rủi ro và thay đổi chương trình |
+| **Privacy program owner** | Set plans, coordinate overall, propose improvements, report |
+| **Product/business owner** | Confirm purposes, consequences, business changes, user risks |
+| **Engineering/data owner** | Data maps, sources of truth, schemas, pipelines, models, deployment proof |
+| **Security/Operations** | Authorization, safe logging, retention, backups, incidents, testing |
+| **Privacy/Legal** | Reconcile applicable obligations, notices, rights, conditions, exceptions |
+| **Vendor/procurement owner** | Recipients, contracts, dependencies, processor proof, changes |
+| **Rights/Support team** | Intake channels, verification, rights handling, responses, ticket data |
+| **Assurance/auditor where present** | More objective verification of scope, tests, evidence, conclusions, limits |
+| **Authorized leadership** | Approve priorities, budgets, risk treatment, program changes |
 
-### 6.2. Ba tuyến đánh giá thực tế
+### 6.2. Three Practical Lines of Evaluation
 
-Đội vận hành có thể **tự đánh giá** trước để xác định điểm yếu. Một nhóm khác đủ chuyên môn có thể **kiểm chứng mẫu** về việc kiểm soát hoạt động. Với phạm vi quan trọng hoặc nghĩa vụ cụ thể, hoạt động **assurance độc lập** cần được tổ chức theo chức năng và mức độ độc lập phù hợp.
+Operations teams can **self-assess** first to spot flaws. Another skilled team can **spot-check** control operation. For high-stakes scopes or specific duties, **independent assurance** should operate with fitting separation and authority.
 
-Không nên để một người vừa cấu hình quyền truy cập, vừa chọn mẫu, vừa tuyên bố “độc lập xác nhận không có lỗ hổng” mà không nêu giới hạn.
+Never let one person configure access controls, pick the test samples, and declare “independently verified zero vulnerabilities” without disclosing limitations.
 
-Độc lập không phải chỉ là khác tên phòng ban; cần xem **khả năng truy cập bằng chứng, thẩm quyền đưa finding, xung đột lợi ích, áp lực tiến độ và cơ chế báo cáo**.
+Independence is not merely sitting in a different org chart box; inspect **evidence access, authority to issue findings, conflicts of interest, schedule pressure, and reporting lines**.
 
-### 6.3. Ai chịu trách nhiệm cuối?
+### 6.3. Who Holds Final Accountability?
 
-Việc giao privacy team tổ chức đánh giá **không tự chuyển toàn bộ trách nhiệm thực thi** khỏi product, engineering, data và vendor owners. Cần có **một owner cho mỗi hành động khắc phục**, và một đầu mối quản trị rủi ro liên bộ phận khi nhiều hệ thống liên quan.
+Having the privacy team run reviews **does not shift execution accountability** away from product, engineering, data, and vendor owners. Maintain **one named owner per corrective action**, plus cross-team risk coordination where systems span boundaries.
 
-## 7. Phương pháp đánh giá: từ tiêu chí đến bằng chứng
+## 7. Review Methodology: From Criteria to Evidence
 
-### 7.1. Quy trình chuẩn
+### 7.1. Standard Process
 
 ~~~~mermaid
 flowchart TD
-    A[Xác định mục tiêu / luật / chuẩn / rủi ro] --> B[Phạm vi và kế hoạch đánh giá]
+    A[Define objectives / laws / standards / risks] --> B[Review scope and plan]
     B --> C[Data inventory / evidence inventory]
-    C --> D[Phỏng vấn, walkthrough, chọn mẫu]
-    D --> E[Đối chiếu cấu hình / test / bằng chứng vận hành]
-    E --> F[Đánh giá thiết kế, triển khai, hiệu lực]
-    F --> G{Khoảng trống hay bất định?}
-    G -->|Có| H[Finding / yêu cầu bổ sung bằng chứng]
-    G -->|Không| I[Nhận định có giới hạn phạm vi]
-    H --> J[CAPA: owner, hạn, nghiệm thu]
+    C --> D[Interviews, walkthroughs, sampling]
+    D --> E[Inspect configs / tests / operational proof]
+    E --> F[Assess design, implementation, effectiveness]
+    F --> G{Gaps or uncertainties?}
+    G -->|Yes| H[Findings / request extra evidence]
+    G -->|No| I[Scope-bounded conclusions]
+    H --> J[CAPA: owner, deadline, acceptance]
     I --> K[Management review]
     J --> K
-    K --> L[Quyết định và phân bổ nguồn lực]
-    L --> M[Khắc phục, kiểm thử lại]
-    M --> N[Theo dõi KRI/KCI và trigger]
+    K --> L[Decisions and resource allocation]
+    L --> M[Remediate, re-test]
+    M --> N[Track KRIs/KCIs and triggers]
     N --> B
 ~~~~
 
-**CAPA** ở đây là *Corrective and Preventive Action* — hành động khắc phục nguyên nhân và phòng ngừa tái diễn. Đóng một ticket không tự đồng nghĩa CAPA đã có hiệu lực.
+**CAPA** stands for *Corrective and Preventive Action* — fixing root causes and preventing recurrence. Closing a ticket does not mean CAPA worked.
 
-### 7.2. Những nguồn bằng chứng
+### 7.2. Evidence Sources
 
-| Nguồn | Có thể chứng minh | Điều không được tự suy ra |
+| Source | Can Prove | Cannot Assume Automatically |
 | --- | --- | --- |
-| Policy/standard phiên bản hiệu lực | Yêu cầu đã được ban hành trong phạm vi | Yêu cầu đã được thực thi |
-| Processing register/data inventory | Luồng được khai báo và owner | Runtime chỉ có đúng những luồng đã khai báo |
-| Source code và cấu hình | Có logic hoặc cấu hình dự kiến | Luôn được bật ở production và không bị bypass |
-| Kết quả test có version/scope | Hành vi đã được kiểm tra trong trường hợp cụ thể | Bao phủ mọi dữ liệu hoặc mọi tenant |
-| Dashboard KRI/KCI | Xu hướng của chỉ số có định nghĩa | Không có việc ngoài hệ thống giám sát |
-| Ticket thực hiện quyền | Có quy trình tiếp nhận và trạng thái | Tất cả hệ thống/vender đã thực hiện đúng |
-| Hợp đồng/vendor attestation | Một số nghĩa vụ và tuyên bố của vendor | Nhà cung cấp thực hiện đúng mọi luồng hiện hữu |
-| Phản hồi của người dùng | Rủi ro hoặc trở ngại cụ thể | Không có phản hồi thì không có vấn đề |
-| Incident/exception register | Các phát hiện đã được ghi | Không tồn tại sự cố hoặc ngoại lệ chưa phát hiện |
+| Effective policies/standards | Requirements issued within scope | Requirements are enforced |
+| Processing register/data inventory | Declared flows and owners | Runtime holds only declared flows |
+| Source code & configs | Intended logic or settings | Active in production without bypasses |
+| Versioned/scoped test results | Behavior checked for specific cases | Covers all data or all tenants |
+| KRI/KCI dashboards | Trends for defined metrics | Zero off-monitor activities |
+| Rights-handling tickets | Intake workflow and statuses | All systems/vendors executed properly |
+| Contracts/vendor attestations | Clauses and vendor claims | Vendor honors every live flow |
+| User feedback | Specific risks or friction | Zero feedback equals zero issues |
+| Incident/exception registers | Recorded discoveries | No undiscovered incidents or waivers exist |
 
-### 7.3. Walkthrough giúp phát hiện sai khác
+### 7.3. Walkthroughs Surface Hidden Gaps
 
-Đối với một người học giả lập:
+Using a mock learner account:
 
-1. Tạo tài khoản, xem thông báo và trạng thái cài đặt mặc định.
-2. Kích hoạt một chức năng xử lý cụ thể.
-3. Theo luồng dữ liệu qua request, event, consumer, warehouse và vendor sandbox.
-4. Xem ai đọc được bản ghi/báo cáo, kể cả qua API hoặc tệp export.
-5. Thử thay lựa chọn và gửi yêu cầu sửa/xóa thuộc phạm vi thẩm định.
-6. Mô phỏng retry, sự kiện cũ hoặc restore trong môi trường an toàn.
-7. Đối chiếu phản hồi hiển thị với trạng thái thực tế ở từng hệ thống.
+1. Register an account, inspect notices and default settings.
+2. Trigger a specific processing feature.
+3. Trace data through requests, events, consumers, warehouse, and vendor sandboxes.
+4. Check who can read records/reports, including via APIs or exports.
+5. Toggle preferences and submit in-scope rectification/deletion requests.
+6. Simulate retries, stale events, or restores in safe environments.
+7. Compare displayed responses against true state at every store.
 
-Một walkthrough E2E thường cung cấp bằng chứng mạnh hơn việc chỉ hỏi **“quy trình này có không?”** nhưng vẫn cần chú thích phạm vi mẫu.
+An E2E walkthrough delivers stronger proof than asking **“do you have a process?”**, yet still requires noting sample boundaries.
 
-## 8. Chọn mẫu và kiểm soát thiên lệch trong đánh giá
+## 8. Sampling and Controlling Bias in Reviews
 
-Không phải mọi tổ chức đủ nguồn lực kiểm tra mọi event và mọi yêu cầu. Chọn mẫu giúp đi sâu nhưng phải tránh **chọn toàn trường hợp dễ**.
+Few organizations can inspect every event and request. Sampling allows depth while avoiding **picking only easy cases**.
 
-### 8.1. Các tầng mẫu hữu ích
+### 8.1. Useful Sample Strata
 
-| Nhóm mẫu | Nội dung |
+| Stratum | Focus |
 | --- | --- |
-| **Theo loại dữ liệu** | Hồ sơ, tiến độ, dữ liệu quan sát, suy luận, dữ liệu từ vendor |
-| **Theo mục đích** | Vận hành dịch vụ, gợi ý, báo cáo, tiếp thị, hỗ trợ |
-| **Theo hệ thống** | Primary DB, queue, cache, warehouse, search, log, export, backup |
-| **Theo quyền** | Người dùng, support, giảng viên, marketing, service account, vendor |
-| **Theo thay đổi** | Feature mới, schema mới, model version, vendor mới |
-| **Theo loại yêu cầu** | Truy cập, sửa, xóa, hạn chế, phản đối, chuyển dữ liệu nếu áp dụng |
-| **Theo kết quả** | Thành công, thất bại, pending, ngoại lệ, trường hợp đến muộn |
-| **Theo đối tượng** | Tenant/region hoặc nhóm người chịu tác động khác nhau |
+| **By data type** | Profiles, progress, observed events, inferences, vendor-supplied data |
+| **By purpose** | Core service, recommendations, reporting, marketing, support |
+| **By system** | Primary DB, queues, caches, warehouse, search, logs, exports, backups |
+| **By access role** | Users, support, instructors, marketing, service accounts, vendors |
+| **By change** | New features, new schemas, model versions, new vendors |
+| **By right type** | Access, rectification, deletion, restriction, objection, portability if applicable |
+| **By outcome** | Success, failure, pending, exceptions, late arrivals |
+| **By subject group** | Different tenants/regions or impacted cohorts |
 
-### 8.2. Chọn mẫu có trọng số rủi ro
+### 8.2. Risk-Weighted Sampling
 
-Có thể kết hợp:
+Combine:
 
-- **Mẫu ngẫu nhiên** trong một tổng thể đã định nghĩa.
-- **Mẫu mục tiêu** tại các điểm có rủi ro cao, ngoại lệ, thay đổi mới hoặc lỗi cũ.
-- **Mẫu tiêu cực (negative)** để kiểm tra khả năng truy cập trái quyền hoặc xử lý sai phạm vi.
-- **Mẫu cực trị**: dữ liệu cũ, bản ghi có nhiều bên nhận, yêu cầu nhiều bước, vendor timeout, queue replay.
+- **Random samples** across a defined population.
+- **Targeted samples** on high-risk points, exceptions, recent changes, or past defects.
+- **Negative samples** testing unauthorized access or out-of-scope use.
+- **Edge cases**: legacy records, multi-recipient records, multi-step rights, vendor timeouts, queue replays.
 
-Cần ghi: **tổng thể, tiêu chí chọn, số mẫu, khoảng thời gian, mức độ đại diện và giới hạn suy rộng**. Không thể kết luận “toàn bộ chương trình đạt” chỉ từ một vài happy-path cases.
+Document **population, selection criteria, sample size, timeframe, representativeness, and generalization limits**. Never claim “whole program passes” from a few happy-path checks.
 
-### 8.3. Xác minh mẫu thật sự kiểm tra điều cần kiểm tra
+### 8.3. Verify Samples Actually Test What Matters
 
-Khi thử xóa trong warehouse, cần xác minh fixture **đã từng tồn tại ở warehouse**. Nếu warehouse ban đầu không có dữ liệu A, test “sau xóa không thấy A” có thể PASS giả.
+When testing warehouse deletion, confirm fixtures **existed in the warehouse beforehand**. If the warehouse never held User A, “A absent after delete” is a false PASS.
 
-Khi thử quyền chéo tenant, phải tạo **hai tenant và hai người dùng có dữ liệu phân biệt**; nếu mọi test đều chạy với quyền admin, test không phản ánh quyền thực.
+For cross-tenant tests, create **two tenants and two users with distinct data**; running tests as super-admin hides real permissions.
 
-Khi đánh giá nhà cung cấp, không suy kết quả từ stub luôn trả thành công; phải ghi rõ **đã mock**, và có kế hoạch xác minh tích hợp thật trong phạm vi được phép.
+For vendors, never rely solely on always-success stubs; explicitly mark **mocked parts** and plan safe real-integration checks where permitted.
 
-### 8.4. Bảo vệ dữ liệu trong lúc đánh giá
+### 8.4. Protect Data During Reviews
 
-Quá trình đánh giá không nên trở thành hoạt động sao chép hồ sơ cá nhân sang spreadsheet, ticket và hệ thống báo cáo không có kiểm soát.
+Reviews must never become an exercise in copying personal profiles into uncontrolled spreadsheets, tickets, and reports.
 
-- Ưu tiên dữ liệu tổng hợp hoặc tài khoản kiểm thử.
-- Dùng bằng chứng tham chiếu, hash/ID được kiểm soát và mô tả phạm vi thay vì đính toàn bộ record.
-- Hạn chế quyền đọc kết quả review; xác định nơi lưu và retention cho evidence.
-- Không nhập dữ liệu thật vào công cụ AI/đối tác chỉ để nhờ tóm tắt findings khi chưa thẩm định điều kiện xử lý.
-- Khi phải kiểm tra dữ liệu thật trong phạm vi có căn cứ, dùng biện pháp giảm thiểu và quyền tương xứng.
+- Prefer synthetic data or test accounts.
+- Use metadata references, controlled hashes/IDs, and scoped descriptions rather than attaching full records.
+- Restrict read access to review artifacts; define storage and evidence retention.
+- Never paste live data into AI tools or partners to summarize findings without assessing processing conditions.
+- Where real data inspection is grounded and necessary, apply minimization and proportionate access limits.
 
-**Hash hoặc mã tham chiếu không tự là dữ liệu ẩn danh** khi có thể liên kết lại với cá nhân.
+**Hashes or reference IDs are not anonymous** if linkable back to individuals.
 
-## 9. Kiểm tra quản trị mục đích và data inventory
+## 9. Checking Purpose Governance and Data Inventory
 
-Đây là nền tảng cho phần lớn đánh giá: nếu không biết dữ liệu đang đi đâu, khó kiểm chứng quyền, lưu giữ và chia sẻ.
+This underpins most reviews: without knowing where data goes, verifying rights, retention, and sharing is guesswork.
 
-### 9.1. Những câu hỏi cần trả lời
+### 9.1. Questions to Answer
 
-1. Có **danh mục mục đích xử lý** theo hoạt động và owner không?
-2. Mỗi hoạt động có mô tả **nhóm cá nhân, loại dữ liệu, nguồn, người nhận và vòng đời**?
-3. Có xác định điều kiện/cơ sở xử lý theo luật áp dụng bằng thẩm định phù hợp?
-4. Dữ liệu từ SDK, log, queue, backup, export, bên nhận và dữ liệu suy luận có được kiểm kê?
-5. Có bằng chứng data map được cập nhật khi thêm mục đích, model, consumer hoặc vendor?
-6. Có kiểm tra việc **dùng lại dữ liệu** ngoài mục đích ban đầu?
+1. Does a **processing purpose register** exist by activity and owner?
+2. Does each activity detail **subject groups, data categories, sources, recipients, and lifecycle**?
+3. Are processing basis/conditions under applicable law properly assessed?
+4. Are SDKs, logs, queues, backups, exports, recipients, and inferred data inventoried?
+5. Does evidence show data maps update when adding purposes, models, consumers, or vendors?
+6. Is **secondary reuse** outside original purposes checked?
 
-### 9.2. Phương pháp đối chiếu ngược
+### 9.2. Reverse Reconciliation
 
-Không chỉ đi **từ danh mục xuống code**. Hãy đi ngược:
+Do not trace only **from inventory down to code**. Trace backward:
 
-1. Chọn một event/endpoint/SDK đang chạy.
-2. Xem payload thật bằng dữ liệu được phép.
-3. Tìm **purpose ID, nguồn, owner, người nhận, retention** trong inventory.
-4. Kiểm tra thông báo và điều kiện tương ứng.
-5. Ghi finding nếu luồng không có trong bản đồ, ngay cả khi không thấy sự cố bảo mật.
+1. Pick a running event/endpoint/SDK.
+2. Inspect live payloads using permitted data.
+3. Locate **purpose ID, source, owner, recipient, retention** in the inventory.
+4. Check corresponding notices and conditions.
+5. File a finding if the flow is unmapped, even absent security bugs.
 
-Hệ thống có thể có tất cả các dòng được khai báo, nhưng vẫn có **luồng chưa khai báo**. Chính phép đối chiếu ngược giúp giảm điểm mù.
+All listed rows in an inventory can look complete while **undeclared flows** run silently. Reverse checks eliminate blind spots.
 
-### 9.3. Ví dụ
+### 9.3. Examples
 
-| Phát hiện | Chỉ số hình thức | Thử thực tế | Kết luận |
+| Finding | Paper Metric | Live Test | Conclusion |
 | --- | --- | --- | --- |
-| “Inventory 100% hoàn chỉnh” | Toàn bộ trường bắt buộc trong spreadsheet đã điền | SDK gửi thêm user agent/ID thiết bị sang endpoint mới | Độ đầy đủ của biểu mẫu khác độ đầy đủ luồng thực |
-| “Mọi service có owner” | Mỗi repository có một nhóm code owner | Warehouse có bảng dẫn xuất do job cũ tạo, không ai quản lý retention | Owner code chưa đủ cho owner dữ liệu |
-| “Mọi dữ liệu đã giả danh” | Không có email trong bảng phân tích | Account_ref vẫn nối được với hồ sơ ở nguồn khác | Giả danh không đồng nghĩa ẩn danh |
+| “Inventory 100% complete” | Every required spreadsheet column filled | SDK sends extra user agent/device ID to new endpoint | Form completeness differs from real flow coverage |
+| “All services have owners” | Every repo has a code-owner group | Warehouse holds derived tables from legacy job with no retention owner | Code ownership ≠ data ownership |
+| “All data pseudonymized” | No email column in analytics table | `account_ref` still joins to profiles elsewhere | Pseudonymous ≠ anonymous |
 
-## 10. Kiểm tra chính sách, standard và sự minh bạch
+## 10. Checking Policies, Standards, and Transparency
 
-### 10.1. Đánh giá tài liệu theo tính hiệu lực
+### 10.1. Assessing Document Effectiveness
 
-- Tài liệu có **owner, phiên bản, ngày hiệu lực, phạm vi, người phê duyệt**?
-- Phần yêu cầu bắt buộc có đủ rõ để biết ai phải làm gì, khi nào, bằng chứng nào?
-- Có mâu thuẫn giữa policy nội bộ, standard, procedure, hợp đồng và lời hứa với người dùng?
-- Nhân viên thuộc nhóm liên quan có tìm đúng **bản đang hiệu lực**, không dùng bản cũ?
-- Đã kiểm tra tác động từ thay đổi luật, dịch vụ hoặc vendor?
-- Có ngoại lệ quá hạn hoặc không được duyệt theo thẩm quyền?
+- Do documents have **owners, versions, effective dates, scopes, and approvers**?
+- Are mandatory rules clear enough to state who does what, when, with what proof?
+- Do internal policies, standards, procedures, contracts, and user promises conflict?
+- Can staff locate the **live effective version** without grabbing stale copies?
+- Have legal, service, or vendor changes been evaluated?
+- Are there overdue or improperly approved exceptions?
 
-### 10.2. Đối chiếu privacy notice với runtime
+### 10.2. Reconciling Privacy Notices With Runtime
 
-Một notice có thể được viết rõ và được phê duyệt từ trước nhưng **trở nên thiếu chính xác khi sản phẩm đổi cách thu hoặc dùng dữ liệu**.
+A clear, approved notice **grows inaccurate when products change collection or usage**.
 
-Chọn các hoạt động có tác động để xác minh:
+Verify high-impact activities:
 
-| Mục cần kiểm tra | Câu hỏi E2E |
+| Item to Check | E2E Question |
 | --- | --- |
-| **Nhóm dữ liệu** | UI nói thu gì, request và SDK gửi thật những trường nào? |
-| **Mục đích** | Có consumer/model/báo cáo dùng ngoài mục đích mô tả không? |
-| **Người nhận** | Endpoint và bên nhận có khớp thông tin được cung cấp không? |
-| **Quyết định tự động** | Output là gợi ý hay có thể làm thay đổi quyền lợi/cơ hội? |
-| **Lưu giữ** | Tiêu chí nêu ra có được job/cấu hình thực thi không? |
-| **Quyền/lựa chọn** | Người dùng có thể tìm kênh, thay lựa chọn và nhận kết quả thật? |
+| **Data categories** | What does UI claim vs. what do requests and SDKs actually transmit? |
+| **Purposes** | Do consumers/models/reports exceed disclosed purposes? |
+| **Recipients** | Do endpoints and recipients match disclosures? |
+| **Automated decisions** | Are outputs advisory or gating rights/opportunities? |
+| **Retention** | Do jobs/configs enforce stated criteria? |
+| **Rights/choices** | Can users find channels, toggle choices, and see real impact? |
 
-Không được dùng một bản notice dài để **thay thế việc giảm thu thập trái phạm vi hoặc sửa một luồng không được phép**.
+Never use a longer notice **to substitute for dropping out-of-scope collection or fixing improper flows**.
 
-### 10.3. Đào tạo và hiểu chính sách
+### 10.3. Training and Policy Comprehension
 
-“100% đã bấm xác nhận đã đọc” đo **tỷ lệ hoàn thành một bước**, không đo người thực hiện xử lý đúng.
+“100% clicked read” measures **step completion**, not real behavior.
 
-Thử các tình huống theo vai trò:
+Test role-based scenarios:
 
-- Developer biết phải làm gì khi thêm trường vào event?
-- Product nhận diện mục đích tiếp thị mới từ dữ liệu tiến độ?
-- Support có biết cách tiếp nhận người dùng muốn sửa kết quả dự đoán?
-- Procurement có nhận diện vendor gửi dữ liệu ra nơi khác?
-- Data scientist biết score của mô hình cũ không tự được phép dùng để từ chối học bổng?
+- Does a developer know what to do when adding an event field?
+- Does Product spot a new marketing purpose on progress data?
+- Does Support know how to route a user contesting a predicted score?
+- Does Procurement flag a vendor moving data elsewhere?
+- Does a data scientist know an old model’s score cannot gate scholarships?
 
-Đo hiệu quả bằng **hành vi và bằng chứng**, không chỉ điểm quiz hoặc số lần đăng nhập LMS.
+Measure effectiveness by **behaviors and evidence**, not just quiz scores or LMS logins.
 
-## 11. Kiểm tra thực hiện quyền của chủ thể dữ liệu
+## 11. Checking Data Subject Rights Fulfillment
 
-Một chương trình thường có kênh yêu cầu nhưng rủi ro nằm ở **phần thực thi phía sau**.
+Programs often provide intake forms while failing on **backend execution**.
 
-### 11.1. Kiểm tra hành trình E2E
+### 11.1. E2E Journey Verification
 
 ~~~~mermaid
 flowchart TD
-    U[Người có dữ liệu] --> I[Tiếp nhận và phân loại]
-    I --> V[Xác minh tương xứng / đại diện]
-    V --> S[Đánh giá phạm vi, điều kiện, ngoại lệ]
-    S --> M[Đối chiếu data map]
-    M --> DB[(Nguồn / bản dẫn xuất)]
-    M --> Q[(Queue / cache / log)]
-    M --> X[Vendor / export / backup]
-    DB --> R[Đối soát và xác minh]
+    U[Data subject] --> I[Intake and triage]
+    I --> V[Proportionate verification / authority]
+    V --> S[Assess scope, conditions, exceptions]
+    S --> M[Reconcile data map]
+    M --> DB[(Sources / derived data)]
+    M --> Q[(Queues / caches / logs)]
+    M --> X[Vendors / exports / backups]
+    DB --> R[Reconcile and verify]
     Q --> R
     X --> R
-    R --> O[Phản hồi qua kênh được bảo vệ]
-    O --> E[Evidence / theo dõi việc còn mở]
+    R --> O[Respond via protected channel]
+    O --> E[Evidence / track open items]
 ~~~~
 
-Sơ đồ chỉ mô tả các điểm phải xét, **không có nghĩa mọi loại yêu cầu đều được xử lý giống nhau ở mọi hệ thống**, hoặc mọi dữ liệu nhất thiết bị xóa.
+This diagram maps checkpoints; **it neither implies identical handling across all request types and systems** nor requires deleting everything unconditionally.
 
-### 11.2. Ma trận kiểm tra
+### 11.2. Verification Matrix
 
-| Loại yêu cầu | Kiểm chứng cần thực hiện nếu thuộc phạm vi | Lỗi thường gặp |
+| Request Type | What to Verify if in Scope | Common Failures |
 | --- | --- | --- |
-| **Truy cập** | Xác minh đúng người, trả đúng phạm vi và bảo vệ dữ liệu người khác | Link tải lộ dữ liệu; bản trả thiếu dữ liệu dẫn xuất |
-| **Sửa** | Nguồn có thẩm quyền, đồng bộ/giới hạn bản liên quan | Event cũ ghi đè giá trị mới |
-| **Xóa** | Xác định điều kiện/ngoại lệ, xử lý bản thuộc phạm vi, chống tái tạo | Đóng ticket khi DB chính đã xóa |
-| **Hạn chế/phản đối** | Mục đích và xử lý tương ứng ngừng hoặc đổi đúng điều kiện | Consumer tiếp tục dùng danh sách cũ |
-| **Rút lại đồng ý** | Kiểm tra activity thực sự dựa vào đồng ý và trạng thái xuyên pipeline | UI đổi nhưng SDK/job vẫn thu thập |
-| **Chuyển dữ liệu** | Đúng phạm vi, định dạng/kênh theo quyền áp dụng | Lộ file hoặc dữ liệu người khác trong bản xuất |
-| **Quyết định tự động** | Thẩm định quyền/biện pháp, can thiệp và phản hồi thực chất khi áp dụng | Người duyệt chỉ bấm xác nhận hình thức |
+| **Access** | Verify right person, deliver right scope, protect others’ data | Download links leak data; exports omit derived data |
+| **Rectification** | Authoritative source updated, related copies synced/restricted | Stale events overwrite corrected values |
+| **Erasure** | Check conditions/exceptions, clear in-scope copies, prevent resurrection | Closing ticket once primary DB deletes |
+| **Restriction/objection** | Corresponding purposes/processing stop or adjust properly | Consumers keep reading stale lists |
+| **Consent withdrawal** | Check consent-dependent activities and pipeline state | UI toggles while SDKs/jobs keep collecting |
+| **Portability** | Correct scope and format/channel per applicable right | Leaking files or third-party data in exports |
+| **Automated decisions** | Verify rights/safeguards, meaningful human review, feedback | Reviewers rubber-stamping confirmations |
 
-### 11.3. Kiểm tra thời hạn một cách đúng đắn
+### 11.3. Checking Deadlines Properly
 
-Không đưa ra một **thời hạn pháp lý toàn cầu**. Reviewer cần xác định khung pháp luật, loại quyền, điều kiện, mốc tính và ngoại lệ/gia hạn được phép; sau đó so từng case với **quy tắc đã được thẩm định**.
+Avoid citing one **global statutory deadline**. Reviewers must determine governing laws, right types, conditions, start triggers, and valid extensions/exceptions; then compare each case against **assessed rules**.
 
-Những phép đo hữu ích:
+Useful measurements:
 
-- Số yêu cầu theo loại và trạng thái.
-- Số yêu cầu chưa xác minh, chờ bên nhận, đã quá hạn theo quy tắc áp dụng.
-- Số case có phần tác vụ hoàn tất nhưng bằng chứng chưa đủ.
-- Mẫu phản hồi có đúng kết quả thật và giải thích phần không được đáp ứng?
+- Request counts by type and status.
+- Unverified requests, pending vendor responses, or overdue cases per applicable rules.
+- Cases with completed tasks lacking adequate proof.
+- Response samples accurately reflecting outcomes and explaining unfulfilled portions.
 
-Không dùng “90% ticket đã đóng” làm bằng chứng 90% yêu cầu đã được xử lý đúng.
+Never use “90% tickets closed” as proof that 90% of requests were fulfilled properly.
 
-## 12. Kiểm tra retention, deletion và dữ liệu tái xuất hiện
+## 12. Checking Retention, Deletion, and Data Resurrection
 
-### 12.1. Những nơi dễ bị bỏ qua
+### 12.1. Frequently Missed Stores
 
-| Nơi lưu | Rủi ro | Bằng chứng cần xem |
+| Store | Risk | Evidence to Inspect |
 | --- | --- | --- |
-| **Primary DB** | Bản ghi không kết thúc theo lịch | Policy/record và test lifecycle |
-| **Replica/search index** | Dữ liệu cũ tiếp tục được trả về | Độ trễ, quyền truy cập và invalidate |
-| **Message broker/retry/DLQ** | Event cũ chứa PII hoặc tái tạo record | Topic retention, replay behavior, version checks |
-| **Warehouse/BI** | Bản dẫn xuất và report còn định danh | Bảng map, quyền drill-down, đối soát và lịch lưu |
-| **Cache** | Thông tin cũ còn được phân phối | TTL, key mapping, logic xóa/hạn chế |
-| **Log/monitoring** | Payload lỗi và debug chứa PII quá mức | Sample log an toàn, quyền và retention |
-| **Export/email/shared folders** | Bản CSV/PDF đã phát tán | Inventory và khả năng giới hạn/thu hồi trong phạm vi kiểm soát |
-| **Backup/snapshot** | Khôi phục làm xuất hiện dữ liệu cũ | Lịch giữ, quyền restore, post-restore reconciliation |
-| **Vendor/subprocessor** | Bản lưu và xử lý ngoài hệ thống chính | Thỏa thuận, quy trình quyền và xác nhận phù hợp |
+| **Primary DB** | Records never expire per schedule | Policies/records and lifecycle tests |
+| **Replicas/search indexes** | Stale data continues appearing | Sync lag, access permissions, invalidation |
+| **Message brokers/retry/DLQ** | Old events carry PII or recreate records | Topic retention, replay behavior, version checks |
+| **Warehouse/BI** | Derived tables and reports keep identifiers | Mapping tables, drill-down limits, reconciliations, retention |
+| **Caches** | Stale info continues serving | TTL, key mapping, deletion/restriction logic |
+| **Logs/monitoring** | Error payloads and debug traces leak excess PII | Safe log samples, access controls, retention |
+| **Exports/emails/shared folders** | Distributed CSVs/PDFs | Inventory and recall/access limits where controllable |
+| **Backups/snapshots** | Restores bring back deleted data | Retention schedule, restore permissions, post-restore sync |
+| **Vendors/subprocessors** | External storage and processing | Agreements, rights workflows, proper confirmations |
 
-### 12.2. Xóa đúng phạm vi, không hứa điều không thể kiểm chứng
+### 12.2. Delete Within Scope—Never Promise the Unverifiable
 
-Đánh giá phải phân biệt:
+Reviews must separate:
 
-1. Dữ liệu thuộc yêu cầu và điều kiện được xử lý xóa/hạn chế.
-2. Dữ liệu có căn cứ lưu trong phạm vi ngoại lệ và **không được sử dụng tiếp ngoài điều kiện**.
-3. Dữ liệu tại nơi đang chờ xóa/đối soát.
-4. Bản đã gửi cho bên khác cần cơ chế phối hợp theo trách nhiệm.
-5. Backup có lịch vòng đời và kiểm soát khôi phục riêng.
+1. Data eligible for deletion/restriction under request conditions.
+2. Data validly held under exceptions and **barred from other uses**.
+3. Data awaiting pending deletion/reconciliation.
+4. Copies sent to external parties needing coordinated handling.
+5. Backups following separate lifecycles and restore controls.
 
-Không chấm lỗi tự động chỉ vì một bản backup được lưu theo lịch đã thẩm định; cũng không bỏ qua nó khỏi review chỉ vì không thể truy vấn trực tiếp.
+Do not fail a system automatically because backups follow an assessed lifecycle; equally never ignore backups simply because they cannot be queried live.
 
-### 12.3. Kiểm thử data resurrection
+### 12.3. Testing Data Resurrection
 
-Một bài test hữu ích:
+Useful test:
 
-1. Seed hồ sơ A tại nguồn và một event cũ ở queue.
-2. Thực hiện xử lý xóa/sửa/hạn chế trong phạm vi được phê duyệt.
-3. Xác nhận dữ liệu hoặc trạng thái mới ở các nguồn cần kiểm tra.
-4. Replay event cũ hoặc restore sandbox snapshot.
-5. Kiểm tra không tái sử dụng dữ liệu trái trạng thái hiện hành.
-6. Ghi nhận phần nào đã giả lập và bằng chứng nào cần ở môi trường đại diện.
+1. Seed Profile A at source and place an old event in a queue.
+2. Run approved deletion/rectification/restriction.
+3. Confirm updated state across in-scope stores.
+4. Replay the old event or restore a sandbox snapshot.
+5. Verify no unauthorized data resurrection violates current state.
+6. Log what was mocked vs. what needs representative-environment evidence.
 
-Kết quả kiểm thử nên gắn với **model/version, queue policy, consumer và thời điểm**, không chỉ một nhãn PASS chung.
+Tie results to **model/version, queue policy, consumer, and timestamp**, not a bare PASS badge.
 
-## 13. Kiểm tra bên nhận, vendor và chuỗi chia sẻ
+## 13. Checking Recipients, Vendors, and Sharing Chains
 
-### 13.1. Review vendor không chỉ là hợp đồng
+### 13.1. Vendor Reviews Are More Than Contracts
 
-Đánh giá chương trình cần xác minh:
+Program reviews must verify:
 
-- Danh mục bên nhận và vai trò xử lý có **đúng luồng thực tế** không?
-- Payload và metadata được gửi tới vendor là gì; có trường phát sinh khi lỗi?
-- Những hoạt động sử dụng tiếp nào được phép hoặc bị hạn chế?
-- Subprocessor, nơi lưu/chuyển dữ liệu và điều kiện liên quan đã được xem xét?
-- Vendor có quy trình tiếp nhận/cung cấp bằng chứng về yêu cầu quyền, retention, kết thúc hợp đồng và sự cố?
-- Khi vendor lỗi hoặc không phản hồi, tổ chức có owner/escalation và báo cáo trạng thái trung thực?
+- Recipient registers and roles match **actual flows**.
+- Exactly which payloads and metadata go to vendors, including on errors.
+- Which secondary uses are allowed or blocked.
+- Whether subprocessors, storage/transfer regions, and conditions were assessed.
+- Whether vendors support rights requests, retention, contract exit, and incidents with evidence.
+- Whether owners/escalation and honest reporting exist when vendors fail or stall.
 
-### 13.2. Phân biệt bằng chứng bên nhận
+### 13.2. Distinguishing Recipient Proof
 
-| Trạng thái | Có thể biết | Chưa đủ để kết luận |
+| Status | What Is Known | What Cannot Be Concluded |
 | --- | --- | --- |
-| **Request sent** | Đã gửi yêu cầu xử lý | Vendor đã thực hiện |
-| **Accepted/acknowledged** | Vendor nhận yêu cầu | Tất cả dữ liệu trong phạm vi đã được xử lý |
-| **Completed claimed** | Vendor nói đã hoàn tất | Đã xác minh độc lập mọi bản sao |
-| **Verified per approved method** | Có đối soát hoặc xác nhận phù hợp phương pháp được chấp thuận | Không còn rủi ro nào ngoài phạm vi đã đánh giá |
+| **Request sent** | Processing request dispatched | Vendor executed it |
+| **Accepted/acknowledged** | Vendor received request | All in-scope data handled |
+| **Completed claimed** | Vendor claims completion | Every copy independently verified |
+| **Verified per approved method** | Reconciled or confirmed via approved method | Zero risk remains outside assessed scope |
 
-Những phần không có quyền truy cập trực tiếp phải ghi **phương pháp assurance và giới hạn bằng chứng**, không viết “toàn bộ dữ liệu đã được xóa ở mọi nơi” khi chỉ nhận một email thông báo.
+Where direct access is impossible, state **assurance method and evidence limits**—never write “all data deleted everywhere” from one confirmation email.
 
-### 13.3. Khi vendor thay đổi
+### 13.3. When Vendors Change
 
-Thêm SDK hoặc đổi nhà cung cấp không chỉ thay một dòng trong danh sách. Nó có thể làm thay đổi **người nhận, quyền, địa điểm, retention, mục đích, lựa chọn và nghĩa vụ hợp đồng**. Review phải kiểm tra cả cấu hình runtime và thông báo tới người dùng khi cần, không chỉ bản hợp đồng có chữ ký.
+Adding an SDK or swapping vendors changes more than one list row: it can shift **recipients, rights, locations, retention, purposes, choices, and contracts**. Reviews must inspect runtime configs and user notices where needed, not just signed PDFs.
 
-## 14. Kiểm tra analytics, mô hình và quyền riêng tư từ thiết kế
+## 14. Checking Analytics, Models, and Privacy by Design
 
-Một chương trình đang sử dụng phân tích/AI cần bổ sung câu hỏi về **dữ liệu suy luận và tác động của đầu ra**, không chỉ bảo mật nguồn dữ liệu.
+Programs running analytics/AI must review **inferred data and output consequences**, not solely source security.
 
-### 14.1. Các điểm cần rà soát
+### 14.1. Checkpoints
 
-| Chủ đề | Câu hỏi |
+| Topic | Questions |
 | --- | --- |
-| **Training và inference** | Dữ liệu dùng huấn luyện có mục đích/điều kiện khác với khi phục vụ dự đoán không? |
-| **Feature/label** | Có biến proxy hoặc nhãn sai, thiếu ngữ cảnh người dùng không? |
-| **Output** | Score, nhãn, embedding có liên kết đến cá nhân, lưu/chia sẻ ở đâu? |
-| **Recipients** | Giảng viên, marketing, bên tuyển sinh dùng output theo quyền/mục đích nào? |
-| **Impact** | Gợi ý có thể bỏ qua hay quyết định ảnh hưởng cơ hội/quyền lợi? |
-| **Quality** | Accuracy có che false positive/negative hoặc sai lệch theo nhóm không? |
-| **Explainability** | Có giải thích trung thực, phản hồi và sửa dữ liệu khi cần không? |
-| **Human oversight** | Có đánh giá độc lập thực chất nếu biện pháp bảo vệ áp dụng yêu cầu? |
-| **Lifecycle** | Training snapshot, feature store, log, output và model artifact có retention và quyền? |
-| **Change management** | Thay model/feature/ngưỡng/mục đích có kích hoạt review lại? |
+| **Training & inference** | Do training uses differ in purpose/conditions from live inference? |
+| **Features/labels** | Proxy variables, flawed labels, missing user context? |
+| **Outputs** | Are scores, labels, embeddings linkable to individuals, and where stored/shared? |
+| **Recipients** | On what permissions/purposes do instructors, marketing, or admissions read outputs? |
+| **Impact** | Advisory tips vs. gating rights or opportunities? |
+| **Quality** | Does aggregate accuracy hide false positives/negatives or group disparities? |
+| **Explainability** | Honest explanations, feedback paths, data correction where needed? |
+| **Human oversight** | Meaningful independent review if required safeguards apply? |
+| **Lifecycle** | Do training snapshots, feature stores, logs, outputs, and artifacts have retention and permissions? |
+| **Change management** | Do model/feature/threshold/purpose shifts trigger re-review? |
 
-### 14.2. Một thay đổi mục đích dễ bị bỏ sót
+### 14.2. An Easily Missed Purpose Shift
 
-Giả sử năm trước mô hình dùng tiến độ để gợi ý bài ôn; năm nay đội tuyển sinh muốn dùng cùng score để ưu tiên học bổng. **Không đổi code** vẫn có thể là **thay đổi mục đích và tác động đáng kể**.
+Last year a model used progress to suggest practice exercises; this year admissions wants the same score to prioritize scholarships. **Zero code changes** can still constitute a **major change in purpose and impact**.
 
-Đánh giá định kỳ phải kiểm tra **ai thực sự sử dụng output** chứ không chỉ version mô hình. Có thể cần xem lại điều kiện xử lý, quyền, minh bạch, PIA/DPIA và biện pháp giám sát theo phạm vi pháp luật áp dụng.
+Periodic reviews must check **who actually consumes outputs**, not just model version numbers. Processing conditions, rights, transparency, PIA/DPIA, and oversight may all require reassessment under applicable laws.
 
-### 14.3. Không kết luận công bằng từ một metric
+### 14.3. Never Conclude Fairness From One Metric
 
-“Mô hình chính xác 95%” chưa nói rõ nhãn được xác định thế nào, sai ở nhóm nào, có ảnh hưởng bất lợi gì hay điểm nội bộ có phải xác suất hiệu chỉnh không. Risk review cần đặt metric vào **quyết định cụ thể và hệ quả tới cá nhân**.
+“95% model accuracy” says nothing about label definitions, subgroup error rates, adverse impacts, or score calibration. Risk reviews must tie metrics to **concrete decisions and consequences for individuals**.
 
-## 15. KRI, KCI và KPI: đo đúng chất lượng chương trình
+## 15. KRIs, KCIs, and KPIs: Measuring Program Quality Properly
 
-Một privacy scorecard chỉ hữu ích nếu mỗi chỉ số có **định nghĩa, nguồn, phạm vi, mẫu số, xu hướng, ngưỡng phản ứng và người chịu trách nhiệm**.
+A privacy scorecard works only when each metric defines **definition, data source, scope, denominator, trend, action threshold, and accountable owner**.
 
-### 15.1. Phân biệt ba loại
+### 15.1. Distinguishing Three Types
 
-| Loại | Câu hỏi | Ví dụ |
+| Type | Question | Example |
 | --- | --- | --- |
-| **KRI (Key Risk Indicator)** | Tín hiệu nào cho thấy rủi ro tăng? | Luồng dữ liệu ngoài inventory, backlog yêu cầu quyền có nguy cơ trễ |
-| **KCI (Key Control Indicator)** | Kiểm soát có được bao phủ và hoạt động không? | Phần trăm API nhạy cảm có negative test đang đạt |
-| **KPI (Key Performance Indicator)** | Quy trình hoạt động hiệu quả thế nào? | Thời gian trung bình để hoàn thành một bước xử lý |
+| **KRI (Key Risk Indicator)** | Which signal shows rising risk? | Off-inventory data flows, rights backlogs nearing SLA |
+| **KCI (Key Control Indicator)** | Are controls covered and working? | % of sensitive APIs with passing negative tests |
+| **KPI (Key Performance Indicator)** | How efficiently do processes run? | Mean time to complete a handling step |
 
-Số lượng policy được phê duyệt là **output quản trị**, không tự là chỉ số về tác động tới cá nhân.
+Count of approved policies is a **governance output**, not an indicator of impact on individuals.
 
-### 15.2. Ma trận scorecard
+### 15.2. Scorecard Matrix
 
-| Chỉ số | Cách đo/nguồn | Chủ sở hữu | Giới hạn diễn giải |
+| Indicator | Measurement / Source | Owner | Interpretation Limits |
 | --- | --- | --- | --- |
-| **Coverage của inventory** | Hoạt động phát hiện có record hợp lệ / hoạt động đã phát hiện trong phạm vi | Data governance | Không thể chứng minh không có luồng chưa phát hiện |
-| **Unreviewed data flows** | Số endpoint/consumer mới có PII chưa được thẩm định | Platform + Privacy | Phụ thuộc phát hiện runtime |
-| **Notice/runtime mismatch** | Số mismatch xác nhận trong mẫu chức năng đã kiểm | Product + Privacy | Chỉ đại diện cho mẫu đã chọn |
-| **Negative access test coverage** | API/purpose trọng yếu có test quyền đạt / tổng API/purpose thuộc phạm vi | Security + QA | Test không thay thế phát hiện lỗi ngoài kịch bản |
-| **Rights backlog at risk** | Yêu cầu gần/vượt mốc theo chính sách áp dụng | Rights operations | Phải phân biệt loại quyền, điều kiện và ngoại lệ |
-| **Vendor evidence aging** | Số vendor có hồ sơ quá hạn rà soát theo kế hoạch | Vendor owner | Hợp đồng hiện hành không chứng minh runtime đúng |
-| **Retention verification** | Kho thuộc scope có lifecycle được kiểm chứng / tổng kho thuộc scope | Data/SRE | Chính sách trên giấy không đủ |
-| **Data resurrection events** | Trường hợp tái xuất hiện trái trạng thái sau xử lý | Data platform | Không có cảnh báo có thể do thiếu test hoặc giám sát |
-| **Overdue high-risk findings** | Finding trọng yếu quá mốc có căn cứ được duyệt | Program owner | Mốc nội bộ không tự là deadline pháp lý |
-| **Repeat findings** | Finding tương tự tái diễn sau khi đóng CAPA | Governance/Assurance | Cần phân loại nguyên nhân gốc, không chỉ đếm |
-| **Training effectiveness** | Tỷ lệ xử lý tình huống đúng trong bài thử theo vai trò | HR + Owners | Tình huống giả không chứng minh mọi hành vi thật |
-| **Model-purpose drift** | Trường hợp output bị dùng ngoài mục đích model đã duyệt | Data + Product | Phụ thuộc khả năng phát hiện consumer/bên nhận |
+| **Inventory coverage** | Discovered activities with valid records / total discovered in scope | Data governance | Cannot prove undiscovered flows do not exist |
+| **Unreviewed data flows** | New endpoints/consumers touching PII without review | Platform + Privacy | Depends on runtime discovery capability |
+| **Notice/runtime mismatches** | Confirmed mismatches in tested feature sample | Product + Privacy | Represents sampled scope only |
+| **Negative access test coverage** | Critical APIs/purposes with passing authz tests / total in scope | Security + QA | Tests do not catch bugs outside scenarios |
+| **Rights backlog at risk** | Requests near/past milestones per applicable policy | Rights operations | Must separate right types, conditions, exceptions |
+| **Vendor evidence aging** | Vendors with overdue review dossiers per plan | Vendor owner | Active contracts do not prove runtime accuracy |
+| **Retention verification** | In-scope stores with verified lifecycle / total in scope | Data/SRE | Paper policies are insufficient |
+| **Data resurrection events** | Cases reappearing against state post-handling | Data platform | Zero alerts may mean missing tests/monitors |
+| **Overdue high-risk findings** | Critical findings past approved internal deadlines | Program owner | Internal dates are not statutory deadlines |
+| **Repeat findings** | Similar findings recurring after CAPA closure | Governance/Assurance | Classify root causes, not just counts |
+| **Training effectiveness** | Role-based scenario pass rate | HR + Owners | Simulated cases do not guarantee all real behavior |
+| **Model-purpose drift** | Outputs consumed outside approved model purpose | Data + Product | Depends on consumer/recipient discovery |
 
-### 15.3. Định nghĩa mẫu số trước khi dùng tỷ lệ
+### 15.3. Define the Denominator Before Reporting Percentages
 
-Chỉ số “95% hệ thống đã có retention policy” dễ gây hiểu lầm nếu tổ chức chỉ đếm 20 hệ thống trong danh mục cũ, trong khi SDK mới và bucket export chưa được phát hiện.
+“95% of systems have retention policies” misleads if counting only 20 legacy systems while missing new SDKs and export buckets.
 
-Khi báo cáo tỷ lệ cần kèm:
+When reporting percentages, include:
 
-1. **Universe:** tổng thể thuộc phạm vi được xác định thế nào?
-2. **Numerator/denominator:** một hệ thống được tính “đạt” khi điều kiện nào thực sự đúng?
-3. **Freshness:** bằng chứng được cập nhật cho phiên bản và khoảng thời gian nào?
-4. **Exceptions:** phần chưa kiểm chứng hoặc ngoài scope là bao nhiêu?
-5. **Trend:** thay đổi do kiểm soát tốt hơn hay chỉ do mẫu số thay đổi?
-6. **Decision:** chỉ số vượt ngưỡng cần người nào làm gì?
+1. **Universe:** how is the total in-scope population defined?
+2. **Numerator/denominator:** what conditions truly count as “met”?
+3. **Freshness:** which versions and time windows back the evidence?
+4. **Exceptions:** how much remains unverified or out of scope?
+5. **Trend:** did controls improve or did the denominator shrink?
+6. **Decision:** when thresholds breach, who must act and how?
 
-### 15.4. Không có khiếu nại không đồng nghĩa không có rủi ro
+### 15.4. Zero Complaints Does Not Mean Zero Risk
 
-Người dùng có thể không biết dữ liệu đã được chia sẻ hoặc không thể nhận diện một quyết định sai. Chỉ số khiếu nại thấp cần được đọc cùng **audit logs tối thiểu, negative tests, runtime discovery và khả năng tiếp cận kênh phản hồi**.
+Users may not know data was shared or recognize flawed decisions. Low complaint counts must be read alongside **minimal audit logs, negative tests, runtime discovery, and accessibility of feedback channels**.
 
-Tương tự, cảnh báo nhiều hơn có thể do hệ thống giám sát phát hiện tốt hơn. Không nên tự diễn giải một số đơn lẻ mà thiếu ngữ cảnh.
+Similarly, rising alerts can reflect better detection. Never interpret isolated metrics without context.
 
-## 16. Chấm mức độ trưởng thành: hữu ích nhưng không phải chứng nhận
+## 16. Maturity Scoring: Useful, Yet Not Certification
 
-Một mô hình maturity nội bộ giúp xác định ưu tiên phát triển chương trình. Các mức sau chỉ mang tính **minh họa**, không phải thang tuân thủ pháp luật.
+An internal maturity model helps prioritize program investments. Levels below are **illustrative only**, not legal compliance grades.
 
-| Mức | Dấu hiệu thường gặp | Cần cải thiện |
+| Level | Typical Signs | Next Improvements |
 | --- | --- | --- |
-| **1 — Ad hoc** | Chủ yếu xử lý khi có sự cố; owner không rõ | Xác định hoạt động, trách nhiệm và yêu cầu tối thiểu |
-| **2 — Documented** | Có policy và thủ tục nhưng bằng chứng thực thi chưa đủ | Ánh xạ control, triển khai và kiểm chứng |
-| **3 — Implemented** | Control có ở phần lớn phạm vi trọng yếu | Kiểm tra end-to-end, vendor, bản sao và thay đổi |
-| **4 — Measured** | KRI/KCI có nguồn, owner; finding có CAPA và kiểm thử lại | Nâng chất lượng phát hiện, cảnh báo và trách nhiệm |
-| **5 — Adaptive** | Program điều chỉnh theo rủi ro, dữ liệu thực và thay đổi | Kiểm chứng liên tục, tránh tự mãn, đánh giá độc lập khi phù hợp |
+| **1 — Ad hoc** | Mostly reactive to incidents; unclear owners | Define activities, accountability, minimum baselines |
+| **2 — Documented** | Policies and procedures exist, yet execution proof lags | Map controls, deploy, verify |
+| **3 — Implemented** | Controls cover most critical areas | Verify end-to-end, vendors, copies, and changes |
+| **4 — Measured** | KRIs/KCIs have sources/owners; findings get CAPA and re-tests | Improve detection, alerts, accountability |
+| **5 — Adaptive** | Program adapts to risks, live data, and changes | Continuous proof, avoid complacency, independent reviews |
 
-Không nên lấy trung bình một cách máy móc. Ví dụ chương trình có training, notice, kiểm thử tốt nhưng **cho phép truy cập chéo tenant** vẫn có vấn đề trọng yếu. Điểm trung bình không được che **điều kiện bắt buộc chưa đáp ứng**.
+Never average scores mechanically. A program scoring high on training, notices, and unit tests while **allowing cross-tenant access** still holds a critical defect. Averages must never mask **unmet mandatory requirements**.
 
-### 16.1. Hai chiều cần báo cáo tách biệt
+### 16.1. Two Dimensions to Report Separately
 
-1. **Program capability:** tổ chức có policy, role, tool, quy trình, kiểm thử và cải tiến ở mức nào?
-2. **Actual privacy risk and compliance gap:** những rủi ro đối với cá nhân hoặc yêu cầu còn thiếu trong thực tế là gì?
+1. **Program capability:** how strong are policies, roles, tools, workflows, testing, and improvement?
+2. **Actual privacy risk and compliance gaps:** what real risks to individuals or missing obligations remain?
 
-Một chương trình có năng lực cao vẫn có thể phát hiện nhiều finding hơn vì quan sát tốt hơn. Một chương trình có ít finding chưa chắc trưởng thành nếu chưa nhìn đủ.
+A capable program may find *more* defects because it observes better. Few findings may reflect blind spots rather than maturity.
 
-## 17. Findings, nguyên nhân gốc và CAPA
+## 17. Findings, Root Causes, and CAPA
 
-Đầu ra quan trọng nhất của review thường không phải slide màu xanh mà là **những thay đổi cần thực hiện và kiểm chứng**.
+The most valuable output of a review is rarely green slides—it is **verified changes to make and confirm**.
 
-### 17.1. Cấu trúc finding
+### 17.1. Finding Structure
 
-| Trường | Nội dung |
+| Field | Content |
 | --- | --- |
-| **Finding ID** | Mã ổn định, liên kết lần kiểm tra và risk register |
-| **Criteria** | Chính sách, standard, nghĩa vụ hoặc điều kiện đã xác định |
-| **Condition** | Hệ thống/thực tế đang làm gì khác yêu cầu |
-| **Evidence** | Bằng chứng theo nguồn, phiên bản, scope và thời điểm |
-| **Cause** | Vì sao sai lệch xảy ra: process, owner, tech, training, change management? |
-| **Impact** | Cá nhân nào có thể bị ảnh hưởng, hậu quả và phạm vi |
-| **Risk level / uncertainty** | Đánh giá có lý do và phần chưa chắc chắn |
-| **Action and owner** | Biện pháp khắc phục/phòng ngừa và người chịu trách nhiệm |
-| **Milestone/dependencies** | Mốc nội bộ, phụ thuộc và việc cần chặn trước đó |
-| **Acceptance criteria** | Bằng chứng kiểm thử và trạng thái vận hành cần đạt |
-| **Residual risk and decision** | Mức còn lại sau kiểm chứng, người phê duyệt và điều kiện |
-| **Verification and closure** | Ai thử lại, cách lấy mẫu và lúc đóng |
+| **Finding ID** | Stable ID linking review and risk register |
+| **Criteria** | Specified policy, standard, obligation, or condition |
+| **Condition** | What systems/practice actually do vs. requirements |
+| **Evidence** | Proof by source, version, scope, and timestamp |
+| **Cause** | Why drift occurred: process, owner, tech, training, change mgmt? |
+| **Impact** | Which individuals affected, harm, and scope |
+| **Risk level / uncertainty** | Reasoned rating and unknowns |
+| **Action and owner** | Corrective/preventive steps and accountable person |
+| **Milestones/dependencies** | Internal dates, dependencies, items to block meanwhile |
+| **Acceptance criteria** | Test proof and operational states required |
+| **Residual risk & decision** | Post-verification risk, approver, conditions |
+| **Verification & closure** | Who re-tests, sampling method, closure timestamp |
 
-### 17.2. Khắc phục triệu chứng khác sửa nguyên nhân
+### 17.2. Treating Symptoms vs. Fixing Root Causes
 
-**Phát hiện:** một report chứa dữ liệu của tenant khác.
+**Finding:** a report included another tenant’s data.
 
-**Vá triệu chứng:** xóa tệp report đã phát hiện.
+**Symptom patch:** delete the discovered report file.
 
-**Sửa nguyên nhân:** đánh giá quyền truy vấn nguồn, cách gắn tenant ở pipeline, quyền object storage, quy tắc export, negative tests và cơ chế phát hiện tương tự. Việc xử lý dữ liệu đã phát tán cần được đánh giá riêng theo nghĩa vụ thực tế.
+**Root-cause fix:** inspect source query authz, pipeline tenant binding, object storage permissions, export rules, negative tests, and similar reporting paths. Handling already-exposed data requires separate assessment under actual obligations.
 
-Tương tự, nếu queue replay làm dữ liệu đã sửa quay về giá trị cũ, chạy lại job một lần không giải quyết nguyên nhân: cần version/tombstone hoặc quy tắc kiểm tra trạng thái khi event đến muộn.
+Likewise, if queue replays overwrite rectified data, re-running a fix job once solves nothing: implement versioning/tombstones or late-event state checks.
 
-### 17.3. Đóng finding theo bằng chứng
+### 17.3. Closing Findings by Evidence
 
-**Không đủ:** “Ticket đã Merge”, “Owner bảo đã xong”, “Kế hoạch đào tạo đã gửi”.
+**Insufficient:** “PR merged,” “Owner says done,” “Training deck emailed.”
 
-**Đầy đủ hơn:** “Bản build được triển khai trong phạm vi X; negative tests cho A/B và tenant C đạt; mô phỏng retry và restore không tái tạo dữ liệu ngoài phạm vi; cập nhật procedure và monitoring; reviewer xác minh kết quả.”
+**Stronger:** “Build deployed to scope X; negative tests for A/B and tenant C passed; retry and restore drills did not resurrect out-of-scope data; procedures and monitoring updated; reviewer verified outcomes.”
 
-Không có nghĩa mọi finding cần cùng test. Tiêu chí phải phù hợp rủi ro và **phần hệ thống thực sự bị ảnh hưởng**.
+Not every finding requires identical testing. Criteria must match risk and **the exact affected system slice**.
 
-### 17.4. Khi không đủ bằng chứng
+### 17.4. When Evidence Is Lacking
 
-Ghi trạng thái như **OPEN**, **REMEDIATION IN PROGRESS**, **PENDING VERIFICATION**, **CLOSED VERIFIED** và người chịu trách nhiệm tương ứng. Không tự đổi finding thành “không áp dụng” chỉ vì không ai cung cấp log.
+Track statuses like **OPEN**, **REMEDIATION IN PROGRESS**, **PENDING VERIFICATION**, and **CLOSED VERIFIED** with owners. Never flip a finding to “not applicable” simply because nobody sent logs.
 
-Một ngoại lệ quản trị nội bộ, nếu được phép, phải có **phạm vi, lý do, biện pháp bù, rủi ro còn lại, owner, người duyệt và mốc rà soát**. Không dùng ngoại lệ để miễn nghĩa vụ pháp lý hoặc hợp thức hóa việc chia sẻ trái điều kiện.
+An internal governance exception, where allowed, needs **scope, rationale, compensating controls, residual risk, owner, approver, and review date**. Never use exceptions to waive legal duties or legitimize unconditioned sharing.
 
-## 18. Đánh giá của lãnh đạo: chuyển kết quả thành quyết định
+## 18. Management Review: Turning Findings Into Decisions
 
-Management review nên giúp người có thẩm quyền quyết định **nguồn lực, ưu tiên, rủi ro, thay đổi và điều kiện tiếp tục hoạt động**.
+Management reviews must enable authorized leaders to decide **resources, priorities, risks, changes, and operating conditions**.
 
-### 18.1. Đầu vào cần chuẩn bị
+### 18.1. Inputs to Prepare
 
-- Phạm vi, tiêu chí, phương pháp và giới hạn của kỳ đánh giá.
-- Các thay đổi đáng kể về hoạt động xử lý, luật/điều kiện, vendor và hệ thống.
-- Kết quả kiểm soát, KRI/KCI và tình trạng bằng chứng.
-- Findings nghiêm trọng, tìm thấy lặp lại và bài học từ sự cố/yêu cầu quyền.
-- Kế hoạch CAPA, công việc quá hạn, phụ thuộc và nguồn lực thiếu.
-- Rủi ro còn lại và các quyết định chấp nhận/giới hạn/không tiếp tục cần người có thẩm quyền.
-- Những yêu cầu đánh giá tác động hoặc tham vấn bổ sung còn mở khi áp dụng.
+- Scope, criteria, methods, and limits of the review cycle.
+- Material changes in processing activities, laws/conditions, vendors, and systems.
+- Control results, KRIs/KCIs, and evidence health.
+- Critical findings, repeat defects, and lessons from incidents/rights requests.
+- CAPA plans, overdue items, dependencies, and resource gaps.
+- Residual risks and accept/restrict/halt decisions needing leadership authority.
+- Open impact assessment or mandatory consultation needs where applicable.
 
-### 18.2. Những quyết định lãnh đạo có thể thực hiện
+### 18.2. Leadership Decisions Enabled
 
-| Quyết định | Ví dụ |
+| Decision | Example |
 | --- | --- |
-| **Phân bổ nguồn lực** | Ưu tiên đội data platform sửa luồng xóa thay vì chỉ bổ sung tài liệu |
-| **Thay policy/standard** | Yêu cầu event mới có contract allowlist và owner retention |
-| **Giới hạn hoạt động** | Dừng một SDK chưa rõ người nhận và điều kiện xử lý |
-| **Chấp thuận hành động trong phạm vi** | Triển khai giải pháp giảm rủi ro đã có bằng chứng |
-| **Yêu cầu rà soát bổ sung** | PIA/DPIA, review pháp lý hoặc đánh giá nhà cung cấp cần thiết |
-| **Nâng mức giám sát** | Kiểm tra runtime sau thay đổi model, consumer hoặc vùng lưu |
-| **Đánh giá lại rủi ro** | Một score nội bộ bắt đầu được dùng để quyết định quyền lợi |
+| **Allocate resources** | Prioritize data platform fixing deletion pipelines over drafting more docs |
+| **Update policy/standards** | Mandate contract allowlists and retention owners for new events |
+| **Restrict operations** | Halt an SDK lacking verified recipients and processing conditions |
+| **Approve scoped actions** | Deploy evidenced risk-reduction fixes |
+| **Order extra assessment** | Mandate PIA/DPIA, legal review, or vendor audit |
+| **Heighten monitoring** | Inspect runtime after model, consumer, or storage-region shifts |
+| **Reassess risks** | Internal score begins gating individual entitlements |
 
-### 18.3. Ghi decision record có ích
+### 18.3. Writing Useful Decision Records
 
-Một quyết định nên nêu:
+A decision should record:
 
-- Ai quyết định, với thẩm quyền nào?
-- Dựa trên những bằng chứng và phạm vi nào?
-- Điều kiện bắt buộc nào đã đáp ứng, điều gì còn chưa rõ?
-- Có phải **GO, CONDITIONAL GO, NO-GO hoặc REVIEW REQUIRED** cho một hoạt động cụ thể?
-- Ai chịu trách nhiệm từng action, cần kiểm chứng trước mốc nào?
-- Khi có thay đổi/sự cố nào phải quay lại để xem xét?
+- Who decided, under what authority?
+- Based on which evidence and scope?
+- Which mandatory conditions passed, and what stays unclear?
+- Is it **GO, CONDITIONAL GO, NO-GO, or REVIEW REQUIRED** for a specific activity?
+- Who owns each action, with verification due when?
+- Which changes/incidents trigger returning for re-review?
 
-**Chấp nhận rủi ro còn lại không thay thế điều kiện xử lý hoặc nghĩa vụ pháp lý bắt buộc.** Conditional go chỉ có ý nghĩa khi phạm vi giới hạn đó thực sự được phép và có kiểm soát.
+**Accepting residual risk never replaces processing conditions or mandatory legal obligations.** Conditional go matters only if that bounded scope is genuinely lawful and controlled.
 
-## 19. Mẫu kế hoạch đánh giá và hồ sơ bằng chứng
+## 19. Review Plan and Evidence Record Templates
 
-Một bản ghi cấu trúc giúp liên kết mục tiêu, kiểm soát, finding và quyết định mà không phải chép dữ liệu thật vào báo cáo.
+Structured records connect objectives, controls, findings, and decisions without copying live user data into reports.
 
-### 19.1. Mẫu YAML plan
+### 19.1. YAML Plan Sample
 
 ~~~~yaml
 privacy_program_review:
@@ -736,9 +736,9 @@ privacy_program_review:
     - critical_privacy_finding
 ~~~~
 
-**Đây là ví dụ minh họa chưa được phê duyệt**; không có lịch hoặc tiêu chí pháp lý thực tế. Trường pending không phải dữ liệu đã đạt.
+**This is an unapproved illustrative example** with no real schedule or legal criteria. Pending fields do not represent met results.
 
-### 19.2. Mẫu finding và CAPA
+### 19.2. Finding and CAPA Sample
 
 ~~~~yaml
 privacy_finding:
@@ -746,7 +746,7 @@ privacy_finding:
   review_ref: PRIV-REVIEW-DEMO-009
   topic: deletion_consistency
   criteria_ref: approved_deletion_standard_pending
-  condition: "Event cũ có thể tái tạo bản ghi sau thao tác xóa trong test"
+  condition: "Old event can recreate record after deletion in test"
   evidence_ref: sandbox_replay_test_003
   affected_scope:
     - event_broker
@@ -771,258 +771,258 @@ privacy_finding:
   release_decision: no_go_for_affected_processing_until_review
 ~~~~
 
-Không đặt **CLOSED VERIFIED** khi chưa có test đạt hoặc thẩm định cần thiết. Mẫu này không đại diện cho finding đang tồn tại ở tổ chức.
+Never mark **CLOSED VERIFIED** before passing re-tests or required reviews. This sample does not represent a live organizational finding.
 
-### 19.3. Bộ hồ sơ tối thiểu nên có
+### 19.3. Minimum Document Set
 
-| Hồ sơ | Mục đích |
+| Record | Purpose |
 | --- | --- |
-| Kế hoạch review và scope | Cho người đọc biết điều gì được/không được kiểm |
-| Tiêu chí và nguồn chuẩn | Biết căn cứ đánh giá và phiên bản áp dụng |
-| Danh sách mẫu và phương pháp | Tránh chọn toàn trường hợp dễ, hỗ trợ tái thực hiện |
-| Bằng chứng có kiểm soát | Xác minh điều được quan sát mà không nhân PII quá mức |
-| Finding và quyết định phạm vi | Không bỏ mất các điểm chưa phù hợp |
-| CAPA/action tracker | Chuyển kết luận thành hành động có owner |
-| Báo cáo quản trị | Cho người có thẩm quyền quyết định |
-| Bằng chứng retest và theo dõi | Chứng minh việc sửa có hiệu lực và bền vững |
+| Review plan & scope | Shows what was and wasn’t checked |
+| Criteria & baselines | Identifies evaluation basis and active versions |
+| Sample list & methods | Avoids cherry-picking easy cases; aids reproducibility |
+| Controlled evidence | Proves observations without multiplying PII |
+| Findings & scope decisions | Prevents dropping non-conformances |
+| CAPA/action tracker | Turns conclusions into owned actions |
+| Governance report | Supports authorized leadership decisions |
+| Re-test & monitoring proof | Confirms fixes hold sustainably |
 
-## 20. Case study: review chương trình privacy của nền tảng học trực tuyến
+## 20. Case Study: Reviewing an Online Learning Platform’s Privacy Program
 
-### 20.1. Bối cảnh
+### 20.1. Context
 
-Một nền tảng có:
+A platform includes:
 
-- Tài khoản người học, mục tiêu học và tiến độ.
-- Bài luyện tập và kết quả đánh giá.
-- Event pipeline, queue, cache, search index, warehouse và BI.
-- Tính năng gợi ý bài tiếp theo dựa trên lịch sử học.
-- Dịch vụ gửi email, analytics SDK và một số nhà cung cấp.
-- Quy trình tiếp nhận yêu cầu truy cập/sửa/xóa.
+- Learner accounts, learning goals, and progress.
+- Practice exercises and assessment scores.
+- Event pipelines, queues, caches, search indexes, warehouse, and BI.
+- Next-lesson recommendations built from study history.
+- Email provider, analytics SDK, and several vendors.
+- Intake/handling processes for access/rectification/deletion.
 
-Trong kỳ trước, công ty đã ban hành policy mới và đào tạo nhân viên. Kỳ này muốn biết **chương trình có thực sự bảo vệ người học qua toàn bộ các hệ thống không**.
+In the previous period, the company published new policies and trained staff. This cycle aims to verify **whether the program genuinely protects learners end-to-end across systems**.
 
-### 20.2. Phạm vi và tiêu chí review
+### 20.2. Review Scope and Criteria
 
-Để có chiều sâu, nhóm chọn:
+For depth, the team selects:
 
-1. **Hai mục đích**: lưu tiến độ và gợi ý bài học.
-2. **Ba nhóm dữ liệu**: dữ liệu do người học cung cấp, sự kiện quan sát và score gợi ý.
-3. **Những điểm xử lý trọng yếu**: web/app, API, event broker, warehouse, feature store, vendor analytics, log, backup và bản export.
-4. **Những chức năng quyền**: truy cập, sửa/xóa thuộc phạm vi giả định được thẩm định.
-5. **Các trường hợp lỗi**: người xem trái quyền, timeout vendor, stale event và restore.
+1. **Two purposes:** saving progress and lesson recommendations.
+2. **Three data groups:** learner-supplied data, observed events, recommendation scores.
+3. **Key processing points:** web/app, APIs, event broker, warehouse, feature store, analytics vendor, logs, backups, exports.
+4. **Rights workflows:** access, rectification/deletion within assessed hypothetical scope.
+5. **Failure modes:** unauthorized viewers, vendor timeouts, stale events, restores.
 
-Những hệ thống không thuộc mẫu được ghi rõ; không tuyên bố đã đánh giá toàn bộ nếu không đủ bằng chứng.
+Out-of-sample systems are explicitly excluded; never claim whole-platform review lacking evidence.
 
-### 20.3. Phát hiện qua các lớp
+### 20.3. Findings Across Layers
 
-| ID | Phát hiện | Lớp thất bại | Hệ quả có thể có |
+| ID | Finding | Failure Layer | Potential Consequence |
 | --- | --- | --- | --- |
-| **F-01** | Inventory đã ghi SDK nhưng thiếu endpoint phụ khi lỗi | Độ đầy đủ/hiện thực | Dữ liệu được gửi ngoài phạm vi mô tả |
-| **F-02** | Notice có nút tắt gợi ý nhưng batch còn chạy | Triển khai và hiệu lực | Tiếp tục xử lý ngoài kỳ vọng/điều kiện áp dụng |
-| **F-03** | Quyền BI theo team chứ không theo mục đích/tenant cần thiết | Thiết kế và hiệu lực | Truy cập dữ liệu cá nhân rộng hơn nhiệm vụ |
-| **F-04** | Ticket xóa đóng khi primary DB phản hồi, vendor còn pending | Hiệu lực E2E | Phản hồi sai về trạng thái xử lý |
-| **F-05** | Consumer replay sự kiện tiến độ cũ sau yêu cầu sửa | Hiệu lực vòng đời | Dữ liệu đã sửa bị ghi đè |
-| **F-06** | 96% nhân viên đã học nhưng support không biết xử lý yêu cầu về score | Đào tạo và quy trình | Người học không được hướng dẫn đúng kênh |
+| **F-01** | Inventory lists SDK yet misses fallback error endpoint | Completeness / reality | Data sent outside disclosed scope |
+| **F-02** | Notice offers recommendation opt-out yet batch job keeps running | Implementation & effectiveness | Continued processing outside expectations/conditions |
+| **F-03** | BI permissions granted by team rather than purpose/tenant | Design & effectiveness | Broader personal data access than duties require |
+| **F-04** | Deletion tickets close on primary DB reply while vendor stays pending | E2E effectiveness | Misleading status communicated |
+| **F-05** | Consumer replays old progress events after rectification | Lifecycle effectiveness | Corrected data overwritten |
+| **F-06** | 96% staff trained yet support misses how to handle score requests | Training & process | Learners lack guidance to proper channel |
 
-**F-06 không được kết luận chỉ dựa trên một cá nhân kiểm thử.** Cần đánh giá mẫu, tiêu chí, phạm vi và mức độ ảnh hưởng.
+**F-06 cannot be concluded from testing one staff member alone.** Assess sample size, criteria, scope, and impact breadth.
 
-### 20.4. Bằng chứng cần thu
+### 20.4. Evidence to Collect
 
-| Finding | Bằng chứng tối thiểu |
+| Finding | Minimum Evidence |
 | --- | --- |
-| F-01 | Data map version, sandbox network trace, payload/schema đã kiểm |
-| F-02 | Kịch bản thay lựa chọn, event gửi sau đó, consumer state và version |
-| F-03 | Role/purpose matrix, negative tests cross-user và cross-tenant |
-| F-04 | Rights request ID thử, trạng thái per-service và vendor sandbox ack |
-| F-05 | Trạng thái trước/sau sửa, replay event cũ và kết quả ở cache/feature store |
-| F-06 | Test tình huống theo vai trò và kết quả đánh giá, không lưu hồ sơ thật |
+| F-01 | Data map version, sandbox network trace, inspected payload/schema |
+| F-02 | Choice-toggle scenario, subsequent events, consumer state and version |
+| F-03 | Role/purpose matrix, cross-user and cross-tenant negative tests |
+| F-04 | Test rights request ID, per-service statuses, vendor sandbox ack |
+| F-05 | Pre/post-rectification states, replayed stale event, cache/feature store outcomes |
+| F-06 | Role-based scenario tests and evaluation scores without storing real profiles |
 
-### 20.5. Action plan có điều kiện đóng
+### 20.5. Action Plan With Closure Criteria
 
-| Action | Owner | Thay đổi cần làm | Bằng chứng đóng |
+| Action | Owner | Needed Change | Closure Evidence |
 | --- | --- | --- | --- |
-| **A-01** | Platform + Vendor owner | Kiểm tra và giới hạn payload SDK, cập nhật inventory | Network/schema test và review vendor |
-| **A-02** | Product + Data platform | Đồng bộ lựa chọn tới batch và consumer | E2E bật/tắt, offline và retry đạt |
-| **A-03** | Security + BI owner | Chặn quyền xem chi tiết ngoài purpose/tenant | Negative tests và permission review |
-| **A-04** | Rights operations + Vendor owner | Theo dõi trạng thái vendor sent/ack/verified và phản hồi | DSAR E2E timeout/retry đạt |
-| **A-05** | Event platform | Versioning và ngăn stale event ghi đè | Replay/restore test đạt |
-| **A-06** | Support lead + Privacy | Bổ sung procedure và huấn luyện tình huống | Thử tình huống theo vai trò, có retest |
+| **A-01** | Platform + Vendor owner | Inspect and cap SDK payloads; update inventory | Network/schema tests and vendor review |
+| **A-02** | Product + Data platform | Sync choice state to batches and consumers | Passing E2E toggle, offline, retry tests |
+| **A-03** | Security + BI owner | Restrict detail access by purpose/tenant | Negative tests and permission review |
+| **A-04** | Rights ops + Vendor owner | Track vendor sent/ack/verified and responses | Passing DSAR E2E timeout/retry tests |
+| **A-05** | Event platform | Versioning and guard against stale overwrites | Passing replay/restore tests |
+| **A-06** | Support lead + Privacy | Add procedure and scenario training | Role-based simulation tests and re-check |
 
-### 20.6. Quyết định lãnh đạo
+### 20.6. Leadership Decision
 
-Trong giả định, nhóm đề xuất **NO-GO với việc mở rộng tính năng gợi ý tới dữ liệu người dùng mới** khi những kiểm soát bắt buộc và rủi ro trọng yếu chưa được xử lý, đồng thời tiếp tục các hoạt động thử nghiệm dùng dữ liệu tổng hợp trong môi trường đã được phép.
+Hypothetically, the team recommends **NO-GO on expanding recommendations to new user data** while mandatory controls and critical risks stay unresolved, while permitting synthetic-data testing in authorized environments.
 
-Đối với hoạt động đang chạy, cần **đánh giá ngay phạm vi dữ liệu đã xử lý, việc hạn chế hoạt động liên quan và những nghĩa vụ thực tế**, không chỉ chờ kỳ đánh giá tiếp theo.
+For live running activities, **immediately evaluate processed data scope, restrict affected operations, and assess real obligations**, rather than waiting for the next scheduled cycle.
 
-Quyết định minh họa nên được cập nhật sau khi:
+This illustrative decision should update once:
 
-1. Những điều kiện pháp lý/contract còn mở được thẩm định.
-2. Control có bản build được triển khai trong phạm vi cần thiết.
-3. Negative/E2E tests đạt và evidence không chỉ ở stub.
-4. Rủi ro còn lại được xác định và quyết định bởi người có thẩm quyền.
-5. KRI/KCI, owner và ngưỡng phản ứng được duy trì sau phát hành.
+1. Open legal/contractual conditions are assessed.
+2. Control builds deploy across required scope.
+3. Negative/E2E tests pass with non-stubbed proof.
+4. Residual risks are evaluated and decided by authorized roles.
+5. KRIs/KCIs, owners, and alert thresholds run post-release.
 
-### 20.7. Bài học từ case study
+### 20.7. Lessons From the Case Study
 
-Một chương trình có thể **đủ tài liệu nhưng thiếu hiệu lực**; ngược lại, nhóm kỹ thuật có thể có test tốt nhưng thiếu khả năng giải thích **mục đích, điều kiện xử lý và quyền của cá nhân**. Đánh giá định kỳ phải nối hai phía: **governance + runtime + quyền và tác động tới con người**.
+A program can be **well-documented yet ineffective**; conversely, engineering can have solid unit tests yet fail to explain **purposes, processing conditions, and subject rights**. Periodic reviews bridge both sides: **governance + runtime + human impact and rights**.
 
-## 21. Những hiểu lầm thường gặp
+## 21. Common Misconceptions
 
-**“Đã rà soát policy một lần/năm là đã review privacy program.”**  
-Không đủ. Review phải xem cả triển khai, kiểm thử, kết quả vận hành và rủi ro chưa được xử lý.
+**“Reviewing policy once a year equals reviewing the privacy program.”**  
+Insufficient. Reviews must verify deployment, testing, live operations, and unresolved risks.
 
-**“Không có sự cố hoặc khiếu nại nghĩa là chương trình an toàn.”**  
-Không. Người dùng có thể không nhận biết, và hệ thống có thể chưa phát hiện việc xử lý ngoài phạm vi.
+**“Zero incidents or complaints means the program is safe.”**  
+False. Users may be unaware, and systems may simply lack detection for out-of-scope flows.
 
-**“Có dashboard xanh thì control đã hiệu quả.”**  
-Không. Phải hiểu định nghĩa chỉ số, nguồn, mẫu số và phần chưa quan sát.
+**“Green dashboards mean controls work.”**  
+False. Inspect metric definitions, sources, denominators, and blind spots.
 
-**“Vendor đã ký hợp đồng thì không cần kiểm tra nữa.”**  
-Không. Payload, nơi xử lý, sử dụng tiếp, điều kiện và subprocessor có thể thay đổi.
+**“Vendor signed a contract so no more checks needed.”**  
+False. Payloads, storage regions, reuse, conditions, and subprocessors shift.
 
-**“Có bản PIA/DPIA được duyệt thì không cần kiểm tra control.”**  
-Không. Bằng chứng triển khai và hiệu lực vẫn phải được xem xét.
+**“Approved PIA/DPIA means controls need no testing.”**  
+False. Implementation and operating effectiveness still require proof.
 
-**“DSAR đã CLOSED là dữ liệu đã được xóa ở tất cả nơi liên quan.”**  
-Không. Cần phân biệt tiếp nhận, tác vụ downstream, ngoại lệ và đối soát.
+**“DSAR CLOSED means data vanished everywhere.”**  
+False. Separate intake, downstream tasks, exceptions, and reconciliation.
 
-**“Privacy review nên lấy dữ liệu thật càng nhiều càng tốt.”**  
-Không. Đánh giá cũng là hoạt động xử lý dữ liệu; nên ưu tiên dữ liệu tổng hợp và hạn chế bằng chứng chứa PII.
+**“Privacy reviews should grab as much real data as possible.”**  
+False. Reviewing is itself data processing; prefer synthetic data and minimize PII in evidence.
 
-**“Mẫu test nhỏ đạt thì toàn bộ hệ thống đạt.”**  
-Không. Kết luận chỉ áp dụng trong scope và giới hạn mẫu đã mô tả.
+**“Small test sample passed, so the whole system passes.”**  
+False. Conclusions hold only for stated scope and sample limits.
 
-**“Đánh giá viên là người khác phòng ban nên chắc chắn độc lập.”**  
-Không nhất thiết. Cần xem xung đột lợi ích, phương pháp, quyền đưa finding và thẩm quyền.
+**“Reviewer works in another department, so they’re automatically independent.”**  
+Not necessarily. Check conflicts of interest, methods, finding authority, and governance.
 
-**“Đã sửa code là finding phải được đóng.”**  
-Chưa. Cần kiểm chứng ở môi trường/version liên quan và xem nguyên nhân gốc.
+**“Code fixed means close the finding.”**  
+Not yet. Verify in the right environment/version and confirm root causes resolved.
 
-**“Lãnh đạo có thể ký chấp nhận mọi rủi ro để đáp ứng lịch phát hành.”**  
-Không. Quyết định kinh doanh không tự miễn điều kiện xử lý hay biện pháp bắt buộc theo luật áp dụng.
+**“Leadership can sign risk acceptance on anything to hit launch dates.”**  
+False. Business decisions never waive mandatory processing conditions or legal safeguards.
 
-**“Một chương trình trưởng thành không có finding.”**  
-Chưa chắc. Một chương trình quan sát tốt có thể tìm được nhiều vấn đề hơn và sửa chúng kịp thời.
+**“A mature program has zero findings.”**  
+Unlikely. Stronger observation uncovers more issues early so they get fixed.
 
-## 22. Bài tập thực hành
+## 22. Practical Exercise
 
-Một nền tảng đào tạo có **ba sản phẩm**, các mục đích lưu tiến độ, gợi ý bài, marketing và phân tích hoạt động. Kỳ review sắp tới, nhóm nhận được báo cáo:
+A training platform runs **three products**, with purposes for saving progress, lesson tips, marketing, and activity analytics. Before the upcoming review, the team receives these reports:
 
-1. 100% bộ phận đã xác nhận đọc privacy policy.
-2. 98% API phản hồi kiểm thử thành công trong CI.
-3. 90% các kho trong inventory có retention policy.
-4. Tỷ lệ ticket yêu cầu quyền đóng trong kỳ đạt 94%.
-5. Có ba nhà cung cấp mới nhưng review mới hoàn thành cho hai nhà cung cấp.
-6. Một model mới sử dụng score gợi ý cho mục đích tuyển sinh.
-7. Người dùng có nút tắt gợi ý, nhưng một batch job cũ không kiểm tra lựa chọn.
-8. Data warehouse có bảng lịch sử chưa có owner retention.
-9. Support ghi nhận nhiều yêu cầu sửa dữ liệu sau khi gợi ý bài sai.
-10. Không có báo cáo sự cố bảo mật nghiêm trọng trong kỳ.
+1. 100% of departments signed policy read-receipts.
+2. 98% of API tests pass in CI.
+3. 90% of inventoried stores have retention policies.
+4. 94% of rights tickets closed during the period.
+5. Three new vendors onboarded, yet reviews finished for only two.
+6. A new model uses recommendation scores for admissions screening.
+7. Users have a recommendation opt-out button, yet an old batch job ignores choices.
+8. The data warehouse holds historical tables lacking a retention owner.
+9. Support logged rising rectification requests after flawed lesson recommendations.
+10. Zero critical security incidents reported in the period.
 
-### Nhiệm vụ
+### Tasks
 
-1. Nêu **ít nhất sáu lý do** tại sao những tỷ lệ đẹp chưa chứng minh chương trình đã đáp ứng quyền riêng tư trong thực tế.
-2. Xây kế hoạch review gồm **mục tiêu, tiêu chí, phạm vi, mẫu và giới hạn**. Tách kiểm tra tài liệu, thiết kế, triển khai và hiệu lực.
-3. Chọn **năm trigger** buộc đánh giá ngay, không chờ lịch định kỳ.
-4. Thiết kế một walkthrough E2E cho tài khoản thử A: nhận thông báo, tắt gợi ý, theo event, yêu cầu sửa/xóa và kiểm tra kết quả.
-5. Viết ba **negative tests**, trong đó một bài thử truy cập chéo tenant và một bài thử event cũ được replay sau khi thay lựa chọn.
-6. Đề xuất **ba KRI và ba KCI** với công thức, dữ liệu nguồn, owner, mẫu số và ngưỡng cần phản ứng.
-7. Viết **hai finding** có criteria, condition, impact tới cá nhân, evidence, cause, owner và acceptance criteria.
-8. Nêu điểm khác nhau giữa **đóng ticket**, **đóng action** và **đóng finding sau xác minh**.
-9. Đề xuất phần cần xuất hiện trong **management review** và quyết định GO/NO-GO/REVIEW REQUIRED có phạm vi.
-10. Xác định bằng chứng được phép lưu mà **không nhân thêm dữ liệu người học** vào một kho review thiếu kiểm soát.
+1. Give **at least six reasons** why those bright metrics fail to prove the program meets real privacy requirements.
+2. Build a review plan covering **objectives, criteria, scope, sampling, and limitations**. Separate documentation, design, implementation, and effectiveness checks.
+3. Pick **five triggers** forcing immediate review without waiting for scheduled cycles.
+4. Design an E2E walkthrough for test account A: view notice, turn off tips, trace events, submit rectification/deletion, verify outcomes.
+5. Write three **negative tests**, including one cross-tenant access attempt and one replayed stale event after a choice change.
+6. Propose **three KRIs and three KCIs** with formulas, data sources, owners, denominators, and action thresholds.
+7. Write **two findings** specifying criteria, condition, impact on individuals, evidence, root cause, owner, and acceptance criteria.
+8. Distinguish **closing a ticket**, **closing an action**, and **closing a finding post-verification**.
+9. Outline items needed in **management review** and a scoped GO/NO-GO/REVIEW REQUIRED decision.
+10. Define allowable evidence storage that **avoids multiplying learner PII** into an uncontrolled review store.
 
 <details>
-<summary>Gợi ý đối chiếu</summary>
+<summary>Reference Hints</summary>
 
-- 100% đọc policy không đo hành vi; 98% API thành công không đo quyền truy cập chéo; 90% kho có policy không đo job chạy và chưa chắc mẫu số đủ; 94% ticket đóng không đo vendor, cache/warehouse; không có incident chưa chắc không có luồng ngoài scope.
-- Vendor chưa duyệt, model dùng score cho mục đích tuyển sinh, lựa chọn không có hiệu lực, warehouse thiếu owner và yêu cầu sửa tăng là tín hiệu review ngay.
-- Walkthrough phải đối chiếu notice với network/runtime, kiểm tra producer/consumer sau thay lựa chọn, dữ liệu dẫn xuất, yêu cầu quyền và replay.
-- KRI có thể gồm outbound endpoint chưa review, DSAR pending gần/vượt mốc và data resurrection; KCI gồm coverage negative tests, lifecycle verification và processing-inventory reconciliation. Mẫu số và nguồn dữ liệu phải rõ.
-- Finding cần mô tả hậu quả với người học, biện pháp có owner và điều kiện nghiệm thu từ retest; không đóng chỉ bằng PR đã merge.
-- Management review cần phạm vi, giới hạn, findings, residual risk, nguồn lực, điều kiện cần hoàn tất và người quyết định.
-- Trong tình huống này không nên cho mục đích tuyển sinh mới xử lý dữ liệu thật trước khi thẩm định đầy đủ điều kiện và tác động. Những chức năng không liên quan có thể tiếp tục theo đánh giá riêng; không cần kết luận NO-GO toàn sản phẩm một cách máy móc.
+- 100% policy reads do not measure behavior; 98% API pass does not test cross-tenant access; 90% policies do not prove jobs run or denominators are complete; 94% closed tickets exclude vendors/caches/warehouses; zero incidents do not rule out off-scope flows.
+- Unapproved vendor, admissions scoring reuse, ineffective opt-out, unowned warehouse tables, and rising rectification requests all demand immediate review.
+- Walkthroughs must reconcile notices with network/runtime, trace producers/consumers post-toggle, derived data, rights requests, and replays.
+- KRIs can cover unreviewed outbound endpoints, near-due/overdue DSARs, and data resurrection; KCIs cover negative test coverage, lifecycle verification, and processing-inventory reconciliation. Denominators and data sources must be explicit.
+- Findings must state learner consequences, owned fixes, and re-test criteria; never close on a merged PR alone.
+- Management review needs scope, limits, findings, residual risks, resourcing, pending conditions, and decision-makers.
+- Here, do not let the new admissions purpose touch live data before full condition and impact assessment. Unrelated features may continue under separate reviews; avoid blanket whole-product NO-GO mechanically.
 
 </details>
 
-## 23. Checklist đánh giá định kỳ chương trình privacy
+## 23. Periodic Privacy Program Review Checklist
 
-### A. Kế hoạch và phạm vi
+### A. Planning and Scope
 
-- [ ] Có mục tiêu, phạm vi, tiêu chí, giai đoạn thời gian, owner và người đánh giá.
-- [ ] Chu kỳ theo rủi ro, thay đổi và nghĩa vụ được xác định; có trigger đánh giá ngoài lịch.
-- [ ] Có danh mục dữ liệu, mục đích, bên nhận, hệ thống và nhóm cá nhân thuộc phạm vi.
-- [ ] Có cách lựa chọn mẫu, mô tả tổng thể và giới hạn suy rộng.
-- [ ] Có phương pháp bảo vệ dữ liệu của chính hoạt động đánh giá.
+- [ ] Objectives, scope, criteria, timeframe, owners, and reviewers defined.
+- [ ] Risk-, change-, and obligation-based cadence set with out-of-band triggers.
+- [ ] In-scope data, purposes, recipients, systems, and subject groups inventoried.
+- [ ] Sampling approach, population description, and generalization limits documented.
+- [ ] Protections defined for data handled during the review itself.
 
-### B. Thiết kế và triển khai
+### B. Design and Implementation
 
-- [ ] Policy, standard, procedure, notice có phiên bản và được đối chiếu với luật/điều kiện áp dụng.
-- [ ] Mục đích, data flow, cơ sở/điều kiện, người nhận và retention được kiểm chứng ở runtime.
-- [ ] Các lựa chọn và quyền công bố cho cá nhân hoạt động xuyên pipeline trong phạm vi liên quan.
-- [ ] Có phân quyền đúng user, role, purpose, tenant và service account; đã thử trường hợp trái quyền.
-- [ ] Vendor và subprocessor, payload, hợp đồng và cơ chế thực hiện quyền được rà soát phù hợp.
-- [ ] AI/profiling được xem theo mục đích, nguồn, output, tác động và kiểm soát sử dụng tiếp.
+- [ ] Policies, standards, procedures, and notices versioned and reconciled with applicable laws/conditions.
+- [ ] Purposes, data flows, basis/conditions, recipients, and retention verified at runtime.
+- [ ] Disclosed choices and rights operate across in-scope pipelines.
+- [ ] Authorization covers user, role, purpose, tenant, and service accounts; unauthorized attempts tested.
+- [ ] Vendors, subprocessors, payloads, contracts, and rights mechanics reviewed properly.
+- [ ] AI/profiling reviewed for purpose, sources, outputs, impacts, and downstream reuse controls.
 
-### C. Hiệu lực kiểm soát
+### C. Control Effectiveness
 
-- [ ] Có evidence version/scope và test đủ cho kiểm soát trọng yếu.
-- [ ] Đã đối soát dữ liệu từ DB, cache, queue, warehouse, log, export và backup khi liên quan.
-- [ ] Có kiểm tra lỗi, retry, vendor timeout, dữ liệu cũ và restore.
-- [ ] Từng quyền được kiểm tra end-to-end theo điều kiện/ngoại lệ áp dụng.
-- [ ] Không đánh đồng job sent, HTTP 200 hoặc ticket CLOSED với kết quả đã xác minh.
-- [ ] Những phần chưa kiểm chứng được nêu rõ thay vì mặc định đạt.
+- [ ] Versioned/scoped evidence and adequate tests exist for critical controls.
+- [ ] Reconciled data across DBs, caches, queues, warehouses, logs, exports, and backups where relevant.
+- [ ] Tested error paths, retries, vendor timeouts, stale events, and restores.
+- [ ] Each right verified end-to-end per applicable conditions/exceptions.
+- [ ] Job sent, HTTP 200, or ticket CLOSED never equated with verified completion.
+- [ ] Unverified areas explicitly noted rather than assumed passing.
 
-### D. Chỉ số và kết luận
+### D. Metrics and Conclusions
 
-- [ ] KRI/KCI/KPI có tên, định nghĩa, nguồn, mẫu số, phạm vi, owner và ngưỡng hành động.
-- [ ] Kết luận phân biệt design adequacy, implementation và operating effectiveness.
-- [ ] Maturity score không che các thiếu sót bắt buộc hoặc finding trọng yếu.
-- [ ] Tất cả phát hiện có impact tới cá nhân, bằng chứng, rủi ro và owner.
-- [ ] Báo cáo cho lãnh đạo nêu rõ rủi ro còn lại, phần chưa chắc chắn và quyết định cần đưa ra.
+- [ ] KRIs/KCIs/KPIs define names, definitions, sources, denominators, scopes, owners, and action thresholds.
+- [ ] Conclusions separate design adequacy, implementation, and operating effectiveness.
+- [ ] Maturity scores never mask missing mandatory duties or critical findings.
+- [ ] Every finding details individual impact, evidence, risk, and owner.
+- [ ] Leadership reporting highlights residual risks, uncertainties, and decisions required.
 
-### E. Khắc phục và cải tiến
+### E. Remediation and Improvement
 
-- [ ] CAPA có nguyên nhân gốc, action, owner, mốc, điều kiện nghiệm thu và người retest.
-- [ ] Finding chỉ đóng khi có bằng chứng kiểm chứng phù hợp, không phải khi ticket vừa được tạo.
-- [ ] Exception có giới hạn và không thay thế nghĩa vụ pháp lý bắt buộc.
-- [ ] Decision record nêu GO/CONDITIONAL GO/NO-GO/REVIEW REQUIRED theo đúng phạm vi, thẩm quyền và điều kiện.
-- [ ] Sau review có lịch, metric và trigger để kiểm tra kiểm soát còn hiệu quả.
-- [ ] Những thay đổi purpose, SDK, model, vendor, quyền, retention hoặc quy định kích hoạt đánh giá lại khi liên quan.
+- [ ] CAPAs define root cause, actions, owners, milestones, acceptance criteria, and re-testers.
+- [ ] Findings close only on valid verification proof, never upon ticket creation.
+- [ ] Exceptions stay bounded and never replace mandatory legal obligations.
+- [ ] Decision records state GO/CONDITIONAL GO/NO-GO/REVIEW REQUIRED per scope, authority, and conditions.
+- [ ] Post-review schedules, metrics, and triggers sustain control effectiveness.
+- [ ] Changes in purposes, SDKs, models, vendors, rights, retention, or rules trigger reassessment where warranted.
 
-## 24. Thuật ngữ cần nhớ
+## 24. Key Terms to Remember
 
-| Thuật ngữ | Ý nghĩa ngắn |
+| Term | Brief Meaning |
 | --- | --- |
-| **Privacy program review** | Đánh giá định kỳ sự phù hợp, triển khai và hiệu lực của chương trình quyền riêng tư |
-| **Continuous monitoring** | Theo dõi tín hiệu vận hành giữa các lần review |
-| **Control self-assessment** | Đơn vị sở hữu tự kiểm tra biện pháp và bằng chứng |
-| **Independent assurance** | Kiểm chứng có tính độc lập phù hợp về tiêu chí và bằng chứng |
-| **Management review** | Lãnh đạo xem kết quả và quyết định nguồn lực, rủi ro, ưu tiên |
-| **Design adequacy** | Tính phù hợp của thiết kế policy/standard/control với yêu cầu |
-| **Implementation** | Việc biện pháp đã được triển khai trong hệ thống/quy trình |
-| **Operating effectiveness** | Hiệu lực của biện pháp trong điều kiện thực tế và khi có lỗi |
-| **Sampling universe** | Tổng thể mà các mẫu được chọn đại diện trong phạm vi xác định |
-| **Finding** | Sai lệch hoặc khoảng trống có tiêu chí, bằng chứng và tác động |
-| **CAPA** | Corrective and Preventive Action: khắc phục nguyên nhân, phòng ngừa tái diễn |
-| **KRI/KCI/KPI** | Chỉ số tín hiệu rủi ro / hiệu lực kiểm soát / hiệu quả vận hành |
-| **Privacy maturity** | Mức phát triển năng lực quản trị; không tự là chứng nhận tuân thủ |
-| **Data inventory / lineage** | Danh mục và luồng/nguồn gốc dữ liệu, bản sao, bên nhận và owner |
-| **Data resurrection** | Dữ liệu cũ xuất hiện lại sau sửa/xóa/hạn chế từ event hoặc backup |
-| **Residual risk** | Rủi ro còn lại sau kiểm soát thực tế được xác minh |
-| **PIA/DPIA** | Đánh giá tác động quyền riêng tư hoặc bảo vệ dữ liệu khi áp dụng |
-| **Evidence scope** | Phạm vi mà bằng chứng thực sự chứng minh |
-| **Go / no-go** | Quyết định cho phép hoặc giới hạn/chặn hoạt động theo điều kiện và thẩm quyền |
+| **Privacy program review** | Periodic evaluation of suitability, deployment, and effectiveness of the privacy program |
+| **Continuous monitoring** | Tracking operational signals between formal reviews |
+| **Control self-assessment** | Owning units checking their own safeguards and evidence |
+| **Independent assurance** | Appropriately independent verification of criteria and evidence |
+| **Management review** | Leadership reviewing outcomes and deciding resources, risks, and priorities |
+| **Design adequacy** | Fit of policy/standard/control design against requirements |
+| **Implementation** | Whether safeguards are actually deployed in systems/processes |
+| **Operating effectiveness** | Safeguard performance under real conditions and error paths |
+| **Sampling universe** | Population represented by selected samples within defined scope |
+| **Finding** | Deviation or gap carrying criteria, evidence, and impact |
+| **CAPA** | Corrective and Preventive Action: fixing root causes and preventing recurrence |
+| **KRI/KCI/KPI** | Key Risk / Control / Performance Indicators |
+| **Privacy maturity** | Governance capability level; not compliance certification |
+| **Data inventory / lineage** | Catalog and flow/provenance of data, copies, recipients, and owners |
+| **Data resurrection** | Old data reappearing after rectification/deletion/restriction from events or backups |
+| **Residual risk** | Risk remaining after verified live controls |
+| **PIA/DPIA** | Privacy or Data Protection Impact Assessment where applicable |
+| **Evidence scope** | Exact boundaries actually proven by evidence |
+| **Go / no-go** | Decision to allow or restrict/block activity per conditions and authority |
 
-**Ghi nhớ:** đánh giá định kỳ chương trình privacy không chỉ để xác nhận **“chúng ta đã có chính sách”**. Nó phải kiểm chứng **chính sách có phù hợp, các kiểm soát có thật và chúng có hoạt động qua dữ liệu, hệ thống, nhà cung cấp và quyền của cá nhân hay không**. Kết luận phải nêu đúng giới hạn, findings phải dẫn đến hành động có bằng chứng, và chương trình phải có khả năng **học từ sai lệch và điều chỉnh trước những thay đổi mới**.
+**Remember:** periodic privacy program reviews are not merely to confirm **“we have a policy.”** They verify **whether policies fit, controls are real, and safeguards hold across data, systems, vendors, and individual rights**. Conclusions must state clear limits, findings must drive evidenced action, and programs must **learn from deviations and adapt to new changes**.
 
-### Tài liệu tham khảo định hướng
+### Reference Guidance
 
-- [NIST Privacy Framework](https://www.nist.gov/privacy-framework) — khung quản trị và đo lường rủi ro quyền riêng tư trong tổ chức.
-- [NIST Privacy Framework: Resource Repository](https://www.nist.gov/privacy-framework/privacy-framework-resource-repository) — nguồn tài liệu tham khảo để ánh xạ hoạt động và cách triển khai.
-- [NIST Cybersecurity Framework](https://www.nist.gov/cyberframework) — tham khảo về quản trị và kiểm soát an ninh, không thay cho quản trị mục đích sử dụng dữ liệu.
-- [ISO/IEC 27701 — ISO](https://www.iso.org/search.html?q=27701) — hệ thống quản lý thông tin quyền riêng tư; cần xác minh phiên bản, phạm vi và yêu cầu cấp phép tiêu chuẩn khi sử dụng.
-- [OECD Privacy Guidelines](https://www.oecd.org/en/topics/sub-issues/privacy-and-data-protection.html) — các nguyên tắc quản trị thông tin cá nhân.
-- [GDPR — Regulation (EU) 2016/679](https://eur-lex.europa.eu/eli/reg/2016/679/oj) — ví dụ khung quy định về nguyên tắc, trách nhiệm giải trình, quyền và đánh giá tác động trong phạm vi áp dụng.
+- [NIST Privacy Framework](https://www.nist.gov/privacy-framework) — framework for governing and measuring organizational privacy risk.
+- [NIST Privacy Framework: Resource Repository](https://www.nist.gov/privacy-framework/privacy-framework-resource-repository) — reference resources mapping activities and implementations.
+- [NIST Cybersecurity Framework](https://www.nist.gov/cyberframework) — security governance and control reference; does not replace data-use purpose governance.
+- [ISO/IEC 27701 — ISO](https://www.iso.org/search.html?q=27701) — Privacy Information Management System; verify current versions, scope, and licensing when adopting.
+- [OECD Privacy Guidelines](https://www.oecd.org/en/topics/sub-issues/privacy-and-data-protection.html) — personal information governance principles.
+- [GDPR — Regulation (EU) 2016/679](https://eur-lex.europa.eu/eli/reg/2016/679/oj) — example regulatory framework for principles, accountability, rights, and impact assessment within scope.
 
-> **Lưu ý áp dụng:** bài học là phương pháp quản trị và đánh giá kỹ thuật/quy trình, không phải báo cáo audit hay tư vấn pháp lý cho một tổ chức cụ thể. Chu kỳ, quyền, thời hạn, cơ sở xử lý, ngoại lệ, nghĩa vụ đánh giá/tham vấn và yêu cầu với bên nhận phụ thuộc luật, hợp đồng, vai trò, dữ liệu và hệ quả thực tế. Một mẫu review, kết quả kiểm thử hoặc điểm maturity không được dùng để tuyên bố tuân thủ toàn diện nếu chưa xác minh đủ phạm vi và được phê duyệt thích hợp.
+> **Application Note:** This lesson teaches governance and technical/process evaluation methods; it is neither an audit report nor legal advice for a specific organization. Cadences, rights, deadlines, bases, exceptions, assessment/consultation duties, and recipient rules depend on applicable laws, contracts, roles, data, and real impacts. Sample reviews, test outputs, and maturity scores must never be used to declare broad compliance without full verification and proper approval.

@@ -1,278 +1,278 @@
-# Factor conflict resolution — Xử lý xung đột yếu tố xác thực khi hợp nhất tài khoản
+# Factor conflict resolution — Handling authentication factor conflicts during account merge
 
-## 1. Hợp nhất dữ liệu không đồng nghĩa với hợp nhất quyền đăng nhập
+## 1. Merging data does not mean merging login rights
 
-Một người có thể có hai tài khoản do đăng ký bằng các phương thức khác nhau, thay đổi email hoặc tạo tài khoản mới sau khi mất phương tiện xác thực. Khi người đó yêu cầu hợp nhất tài khoản, hệ thống phải quyết định dữ liệu nào được chuyển và những phương tiện nào được phép đăng nhập vào tài khoản sau hợp nhất.
+A person may have two accounts due to registering with different methods, changing emails, or creating a new account after losing authentication means. When that person requests an account merge, the system must decide which data is transferred and which means are permitted to sign in to the merged account.
 
-Hai quyết định này khác nhau. Việc chuyển lịch sử học tập từ tài khoản B sang tài khoản A không tự cho phép mọi passkey, mã TOTP, số điện thoại hoặc mã khôi phục của B trở thành phương tiện truy cập A.
+These two decisions are distinct. Transferring learning history from account B to account A does not automatically allow every passkey, TOTP code, phone number, or recovery code of B to become a means of accessing A.
 
-Trong `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`, xử lý xung đột yếu tố xác thực là quá trình đánh giá các yếu tố và đường khôi phục của cả hai tài khoản, sau đó xác định yếu tố nào được giữ, phải đăng ký lại, bị loại bỏ hoặc cần cách ly để xác minh. Mục tiêu là khôi phục và hợp nhất quyền truy cập hợp lệ mà không đưa một đường truy cập yếu hoặc đã bị chiếm vào tài khoản đích.
+In `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`, factor conflict resolution is the process of evaluating factors and recovery paths of both accounts, then determining which factors are kept, must be re-enrolled, are removed, or need to be quarantined for verification. The goal is to restore and merge legitimate access without introducing a weak or compromised access path into the destination account.
 
-Một bất biến quan trọng là:
+An important invariant is:
 
-> Mỗi yếu tố có thể truy cập tài khoản sau hợp nhất phải có căn cứ cho phép riêng; việc tài khoản nguồn được hợp nhất không phải căn cứ đủ để kế thừa toàn bộ phương tiện đăng nhập của nó.
+> Every factor that can access the post-merge account must have its own authorizing basis; merging the source account is not a sufficient basis to inherit all of its login means.
 
-Nếu không chứng minh được quyền hợp nhất hoặc không giải quyết được xung đột an toàn, hệ thống phải dừng hay chuyển xử lý phù hợp. Không dùng hợp nhất tài khoản làm lối tắt để bỏ qua xác minh khi người yêu cầu đã mất toàn bộ phương tiện xác thực.
+If merge authority cannot be proven or conflicts cannot be safely resolved, the system must halt or escalate appropriately. Do not use account merge as a shortcut to bypass verification when the requester has lost all authentication means.
 
-## 2. Xác định đối tượng trước khi xử lý xung đột
+## 2. Identifying objects before resolving conflicts
 
-Cần phân biệt các khái niệm sau:
+The following concepts must be distinguished:
 
-| Khái niệm | Ý nghĩa trong quá trình hợp nhất |
+| Concept | Meaning during merge |
 |---|---|
-| Tài khoản nguồn | Tài khoản sẽ chuyển một phần dữ liệu hoặc tư cách liên quan sang tài khoản khác theo kế hoạch |
-| Tài khoản đích | Danh tính chuẩn được sử dụng sau khi hợp nhất theo mô hình của hệ thống |
-| Yếu tố xác thực | Phương tiện dùng để chứng minh một chủ thể khi đăng nhập, chẳng hạn passkey hoặc TOTP |
-| Đường khôi phục | Cơ chế lấy lại quyền truy cập, chẳng hạn mã khôi phục hoặc kênh liên hệ đã được chấp nhận |
-| Tư cách thành viên và quyền | Quyền đối với tenant, nhóm hoặc tài nguyên; không tự động đi cùng yếu tố xác thực |
-| Phiên và token đang tồn tại | Khả năng truy cập đã được cấp trước đó, cần chính sách riêng khi thay đổi danh tính |
+| Source account | The account that will transfer part of its data or related status to another account per plan |
+| Destination account | The canonical identity used after merging under the system's model |
+| Authentication factor | A means used to prove a subject during login, such as a passkey or TOTP |
+| Recovery path | A mechanism to regain access, such as recovery codes or an accepted contact channel |
+| Memberships and permissions | Rights over a tenant, group, or resource; do not automatically travel with authentication factors |
+| Existing sessions and tokens | Previously granted access capability, requiring its own policy when changing identity |
 
-Một email có thể vừa là tên đăng nhập, địa chỉ nhận thông báo hoặc kênh khôi phục. Không nên coi những vai trò này là một. Chỉ chuyển giá trị email trong hồ sơ cá nhân không có nghĩa đã xác minh và cho phép nó trở thành đường khôi phục của tài khoản đích.
+An email can act as a login identifier, notification address, or recovery channel. These roles must not be treated as one. Merely transferring an email value in a personal profile does not mean it has been verified and permitted to become a recovery path for the destination account.
 
-Tương tự, hai tài khoản có cùng tên hiển thị hoặc số điện thoại không chứng minh chúng thuộc cùng một người. Dữ liệu có thể bị nhập sai, tái cấp, chia sẻ hoặc bị thay đổi bởi kẻ tấn công.
+Similarly, two accounts having the same display name or phone number does not prove they belong to the same person. Data may be mistyped, recycled, shared, or modified by an attacker.
 
-Trước khi lập kế hoạch, cần xác định hệ thống nào có thẩm quyền quản lý credential. Nếu một tài khoản đăng nhập qua nhà cung cấp danh tính bên ngoài, ứng dụng cục bộ không tự có quyền đổi hoặc chuyển yếu tố MFA nằm tại nhà cung cấp đó.
+Before planning, determine which system is authoritative for managing credentials. If an account signs in through an external identity provider, the local application does not inherently have authority to modify or transfer MFA factors residing at that provider.
 
-## 3. Những loại xung đột thường gặp
+## 3. Common conflict types
 
-### 3.1. Xung đột do cùng loại nhưng khác mức tin cậy
+### 3.1. Conflicts due to same category but different trust levels
 
-Tài khoản A có passkey vừa được sử dụng để xác thực lại, còn tài khoản B có một số điện thoại từ nhiều năm trước. Nếu nhập cả hai vào danh sách phương thức đăng nhập của A, tài khoản sau hợp nhất có thể bị truy cập qua đường mà chủ thể hiện tại không còn kiểm soát.
+Account A has a passkey just used for re-authentication, while account B has a phone number from many years ago. If both are imported into A's login methods, the post-merge account could be accessed via a path the current subject no longer controls.
 
-Không thể chỉ chọn phương thức mạnh nhất rồi kết luận tài khoản an toàn. Kẻ tấn công có thể sử dụng đường khôi phục yếu nhất còn được phép để vượt qua phương thức mạnh đó.
+You cannot simply pick the strongest method and conclude the account is safe. An attacker can use the weakest remaining allowed recovery path to bypass that strong method.
 
-### 3.2. Xung đột do trạng thái
+### 3.2. Conflicts due to state
 
-Một yếu tố ở tài khoản nguồn có thể đã bị vô hiệu vì mất thiết bị, bị thu hồi vì nghi lộ hoặc đang chờ xác minh. Nếu quá trình hợp nhất chỉ chép bản ghi và đặt trạng thái mặc định là hoạt động, yếu tố nguy hiểm sẽ được kích hoạt trở lại.
+A factor on the source account may have been disabled due to a lost device, revoked due to suspected compromise, or pending verification. If the merge process simply copies the record and sets the default status to active, the dangerous factor will be reactivated.
 
-Trạng thái bị thu hồi, mất hoặc nghi xâm nhập phải được giữ trong lịch sử và được xử lý theo chính sách. Không dùng hợp nhất để xóa lý do yếu tố từng bị vô hiệu.
+Revoked, lost, or suspected-compromised states must be preserved in history and handled per policy. Do not use merging to erase the reason a factor was previously disabled.
 
-### 3.3. Xung đột do định danh và ánh xạ
+### 3.3. Conflicts due to identifiers and mappings
 
-Một credential có thể gắn với định danh tài khoản hoặc miền xác thực cụ thể. Đổi chủ sở hữu của bản ghi ở cơ sở dữ liệu không tự chứng minh mọi kiểm tra của giao thức và ứng dụng vẫn đúng.
+A credential may be bound to a specific account identifier or authentication domain. Changing the owner of a database record does not by itself prove all protocol and application checks remain valid.
 
-Xung đột có thể xuất hiện ở chỉ mục credential, ánh xạ người dùng, tenant hoặc nguồn danh tính liên kết. Nếu cùng một credential bị ánh xạ mơ hồ tới nhiều tài khoản, hệ thống không được chọn tùy tiện tài khoản đầu tiên tìm thấy.
+Conflicts can arise in credential indexes, user mappings, tenants, or federated identity sources. If the same credential maps ambiguously to multiple accounts, the system must not arbitrarily pick the first account found.
 
-### 3.4. Xung đột về quyền và chính sách
+### 3.4. Conflicts over permissions and policy
 
-Tài khoản đích có thể là tài khoản đặc quyền hoặc chịu chính sách xác thực chặt hơn tài khoản nguồn. Một yếu tố được chấp nhận ở B chưa chắc đáp ứng yêu cầu khi truy cập A.
+The destination account may be a privileged account or subject to stricter authentication policy than the source account. A factor accepted on B does not necessarily meet requirements when accessing A.
 
-Hợp nhất cũng không mặc nhiên cho phép gộp mọi vai trò hoặc tư cách tenant. Quyết định đối với yếu tố xác thực và quyết định cấp quyền phải được kiểm tra riêng theo thẩm quyền tương ứng.
+Merging also does not implicitly permit combining all roles or tenant memberships. Decisions for authentication factors and authorization grants must be checked separately under their respective authorities.
 
-## 4. Lập danh mục yếu tố mà vẫn bảo vệ bí mật
+## 4. Inventorying factors while protecting secrets
 
-Trước khi ra quyết định, hệ thống cần một ảnh chụp có phiên bản về credential và đường khôi phục liên quan. Mỗi mục nên có đủ thông tin để xác định nguồn gốc và tác động:
+Before making decisions, the system needs a versioned snapshot of relevant credentials and recovery paths. Each item should carry enough information to identify its origin and impact:
 
-- Định danh yếu tố ổn định và tài khoản hiện sở hữu.
-- Loại yếu tố, hệ thống quản lý và miền áp dụng.
-- Trạng thái hiện tại cùng lý do vô hiệu hoặc cách ly nếu có.
-- Thời điểm đăng ký, lần sử dụng đã được xác nhận và kết quả xác minh liên quan.
-- Các ràng buộc kỹ thuật hoặc chính sách ảnh hưởng tới việc giữ hay đăng ký lại.
-- Phiên bản bản ghi để phát hiện thay đổi đồng thời.
+- Stable factor identifier and currently owning account.
+- Factor type, managing system, and applicable domain.
+- Current status along with disable or quarantine reason if any.
+- Enrollment timestamp, confirmed last use, and related verification results.
+- Technical or policy constraints affecting retention or re-enrollment.
+- Record version to detect concurrent changes.
 
-Danh mục không cần chứa seed TOTP, mã khôi phục nguyên văn, mật khẩu, OTP hoặc khóa riêng. Nhân viên hỗ trợ cũng không cần yêu cầu người dùng gửi những giá trị đó qua chat để “đối chiếu trùng”.
+The inventory does not need to contain TOTP seeds, plaintext recovery codes, passwords, OTPs, or private keys. Support staff also do not need to ask users to send those values via chat to "check for duplicates."
 
-Hai passkey có cùng tên “Điện thoại” không chứng minh chúng là một credential. Hai phương thức SMS có cùng đuôi số cũng chưa đủ để xác định chúng dùng cùng một kênh. Việc phát hiện trùng cần dựa trên định danh hoặc cơ chế đối chiếu phù hợp trong hệ thống có thẩm quyền.
+Two passkeys both named "Phone" do not prove they are the same credential. Two SMS methods sharing the same trailing digits are also insufficient to establish they use the same channel. Duplicate detection must rely on identifiers or appropriate matching mechanisms in the authoritative system.
 
-Nếu thật sự phát hiện một bí mật được dùng chung giữa các bản ghi lẽ ra độc lập, cần xử lý như một vấn đề bảo mật theo bối cảnh, thay vì chỉ xóa một dòng trùng. Quy trình hợp nhất không nên tạo thêm bản sao bí mật để kiểm tra tình huống này.
+If a secret is genuinely discovered to be shared between records that ought to be independent, handle it as a security issue in context rather than merely deleting a duplicate row. The merge workflow should not create extra copies of secrets to check for this situation.
 
-## 5. Chứng minh quyền kiểm soát hai tài khoản
+## 5. Proving control of both accounts
 
-Người yêu cầu phải đáp ứng chính sách cho cả tài khoản nguồn và tài khoản đích. Một phiên đăng nhập vào A không tự cho phép hợp nhất B, kể cả khi hai tài khoản có cùng email hiển thị.
+The requester must satisfy policy for both the source account and the destination account. A login session into A does not automatically permit merging B, even when both accounts share the same display email.
 
-Với phương tiện xác thực còn sử dụng được, hệ thống có thể yêu cầu xác thực lại gần thời điểm hợp nhất và ràng buộc kết quả đó với đúng hồ sơ, đúng tài khoản, mục đích hợp nhất và thời hạn. Nếu tài khoản đã mất yếu tố cần thiết, phải áp dụng quy trình khôi phục phù hợp trước khi sử dụng nó làm căn cứ hợp nhất.
+For still-usable authentication means, the system may require re-authentication close to the merge time and bind that result to the exact case, exact account, merge purpose, and expiration. If an account has lost necessary factors, an appropriate recovery workflow must be applied before using it as a merge basis.
 
-Hai kết quả xác thực không nhất thiết là hai bằng chứng độc lập. Chẳng hạn, cả A và B đều có thể khôi phục qua cùng một email đã bị chiếm. Kiểm tra phải xét đường tin cậy thực tế, không chỉ đếm số lần người dùng nhập đúng mã.
+Two authentication results are not necessarily two independent proofs. For example, both A and B might recover via the same compromised email. Verification must inspect actual trust paths, not just count how many times the user entered a correct code.
 
-Một yếu tố được trình thành công có thể chứng minh quyền kiểm soát yếu tố đó tại thời điểm kiểm tra. Nó không tự chứng minh mọi credential khác trong cùng tài khoản đều do cùng một người kiểm soát.
+One successfully presented factor can prove control of that factor at check time. It does not by itself prove all other credentials on the same account are controlled by the same person.
 
-Với tài khoản đặc quyền, danh tính liên kết hoặc nhiều tenant, cần các phê duyệt và thẩm quyền tương ứng. Nhân viên hỗ trợ được phân công cho một tenant không nên sử dụng hợp nhất để chuyển credential của danh tính toàn cục vào tài khoản thuộc phạm vi mình quản lý.
+For privileged accounts, federated identities, or multi-tenant setups, corresponding approvals and authorities are required. Support staff assigned to one tenant should not use merging to move a global identity's credentials into an account within the scope they manage.
 
-## 6. Phân loại quyết định đối với từng yếu tố
+## 6. Classifying decisions for each factor
 
-Mỗi yếu tố cần một kết quả rõ ràng trong kế hoạch hợp nhất:
+Each factor requires an explicit outcome in the merge plan:
 
-| Quyết định | Khi có thể phù hợp | Điều cần bảo đảm |
+| Decision | When it may be appropriate | What must be guaranteed |
 |---|---|---|
-| Giữ yếu tố đã hợp lệ ở tài khoản đích | Yếu tố thuộc đúng danh tính đích, còn được phép và có căn cứ kiểm soát phù hợp | Không tự mở rộng vai trò hoặc bỏ qua giới hạn rủi ro |
-| Đăng ký lại vào tài khoản đích | Chuyển ánh xạ không được hỗ trợ hoặc không đủ căn cứ an toàn | Dùng bước đăng ký được bảo vệ, gắn đúng danh tính đích |
-| Chuyển theo cơ chế chuyên biệt | Sản phẩm và giao thức có quy trình hỗ trợ rõ ràng | Kiểm tra tương thích, nguồn gốc, quyền và trạng thái; tránh ánh xạ mơ hồ |
-| Vô hiệu hoặc loại khỏi khả năng đăng nhập | Yếu tố bị mất, bị thu hồi, không còn được tin cậy hoặc không cần giữ | Giữ lịch sử và xử lý các đường truy cập liên quan |
-| Cách ly để đánh giá | Có dấu hiệu bất thường nhưng chưa đủ kết luận | Yếu tố cách ly không được tự trở thành yếu tố hoạt động |
-| Hoãn hợp nhất | Chưa đủ bằng chứng hoặc không thể tạo trạng thái truy cập an toàn | Giữ hồ sơ và chỉ cho phép tiếp tục qua quy trình phù hợp |
+| Keep already-valid factor on destination | Factor belongs to exact destination identity, is still permitted, and has appropriate proof of control | Do not auto-expand roles or bypass risk limits |
+| Re-enroll into destination | Mapping transfer is unsupported or lacks safe basis | Use a protected enrollment step bound to exact destination identity |
+| Transfer via specialized mechanism | Product and protocol have an explicit supported flow | Verify compatibility, origin, authority, and state; avoid ambiguous mapping |
+| Disable or remove from login capability | Factor is lost, revoked, no longer trusted, or unneeded | Preserve history and handle related access paths |
+| Quarantine for evaluation | Anomalies exist without sufficient conclusion | Quarantined factor must not automatically become an active factor |
+| Defer merge | Insufficient evidence or unable to establish a safe access state | Retain case and allow continuation only via an appropriate workflow |
 
-Tên trạng thái có thể khác nhau giữa các hệ thống. Điều quan trọng là quyết định này có hiệu lực trong dịch vụ xác thực, không chỉ là nhãn ở giao diện quản trị.
+Status names may differ across systems. What matters is that the decision takes effect in the authentication service, not merely as a label in an admin UI.
 
-Một yếu tố nằm trong danh sách “cần xem lại” nhưng vẫn đăng nhập được không thực sự bị cách ly. Ngược lại, loại một yếu tố khỏi giao diện mà không thay đổi ánh xạ xác thực hoặc trạng thái có thẩm quyền cũng chưa làm mất khả năng sử dụng nó.
+A factor sitting on a "needs review" list that can still sign in is not actually quarantined. Conversely, hiding a factor from the UI without changing authentication mappings or authoritative state does not remove its usability.
 
-## 7. Xử lý passkey và credential dựa trên khóa công khai
+## 7. Handling passkeys and public-key credentials
 
-Passkey không phải một mật khẩu có thể đọc rồi sao chép sang tài khoản đích. Hệ thống xác thực thường giữ khóa công khai và thông tin credential; phần bí mật tương ứng do bộ xác thực quản lý.
+A passkey is not a password that can be read and copied to the destination account. The authentication system typically holds the public key and credential metadata; the corresponding secret is managed by the authenticator.
 
-Khi xét credential của tài khoản nguồn, cần kiểm tra các ràng buộc của miền xác thực, định danh credential và ánh xạ người dùng. Với credential có thể được tìm thấy trên thiết bị mà không cần nhập tên đăng nhập, thông tin người dùng được trả về còn phải được xử lý nhất quán với danh tính sau hợp nhất.
+When evaluating a source account's credential, check constraints of the authentication domain, credential ID, and user mapping. For credentials discoverable on a device without entering a username, the returned user information must also be handled consistently with the post-merge identity.
 
-Không nên chỉ sửa cột `accountId` rồi bỏ qua các kiểm tra đó. Một số sản phẩm có thể hỗ trợ chuyển ánh xạ trong phạm vi thiết kế cụ thể; những sản phẩm khác nên yêu cầu đăng ký một credential mới vào danh tính đích. Không giả định mọi thư viện hoặc nhà cung cấp đều có cùng khả năng.
+Do not merely update the `accountId` column and skip those checks. Some products may support mapping transfer within a specific design scope; others should require enrolling a new credential into the destination identity. Do not assume all libraries or providers share the same capabilities.
 
-Một quy trình đăng ký lại có thể gồm:
+A re-enrollment workflow may consist of:
 
-1. Xác minh hồ sơ hợp nhất và quyền kiểm soát cần thiết.
-2. Cấp khả năng giới hạn chỉ cho bước đăng ký yếu tố tại tài khoản đích.
-3. Thực hiện đăng ký với định danh đích và kiểm tra giao thức thông thường.
-4. Xác nhận yếu tố mới đã gắn đúng tài khoản và được chính sách cho phép.
-5. Vô hiệu ánh xạ nguồn theo kế hoạch chuyển đổi, bảo đảm không còn đường truy cập cũ ngoài ý muốn.
+1. Verifying the merge case and required proof of control.
+2. Granting a capability restricted solely to the factor enrollment step on the destination account.
+3. Executing enrollment with the destination identifier and normal protocol checks.
+4. Confirming the new factor is bound to the exact account and permitted by policy.
+5. Disabling the source mapping per transition plan, ensuring no unintended legacy access path remains.
 
-Không đánh giá số thiết bị độc lập chỉ bằng số bản ghi passkey. Một credential có thể được đồng bộ giữa các thiết bị theo cơ chế của nền tảng; ngược lại, nhiều credential có thể nằm trên cùng một thiết bị. Quyết định về phương tiện dự phòng cần dựa trên thông tin thực sự quan sát được.
+Do not assess the number of independent devices merely by counting passkey records. One credential may be synced across devices by platform mechanisms; conversely, multiple credentials may reside on the same device. Decisions about backup means must rely on genuinely observed information.
 
-## 8. Xử lý TOTP, SMS và các yếu tố dùng kênh liên hệ
+## 8. Handling TOTP, SMS, and contact-channel factors
 
 ### 8.1. TOTP
 
-Việc chuyển seed TOTP từ tài khoản nguồn sang tài khoản đích có thể làm cả bản cũ và bản mới cùng có khả năng tạo mã, tùy thiết kế. Một mã TOTP đúng không tự thể hiện nó được tạo với ý định dùng cho hồ sơ hợp nhất hay cho tài khoản nào; ngữ cảnh phải được ràng buộc tại máy chủ.
+Transferring a TOTP seed from source to destination may allow both old and new copies to generate codes, depending on design. A valid TOTP code does not by itself indicate whether it was generated intending for the merge case or for which account; context must be bound on the server.
 
-Nếu chính sách chọn đăng ký lại, nên tạo một bí mật mới cho tài khoản đích qua bước đăng ký được bảo vệ, xác nhận người dùng đã thiết lập được rồi vô hiệu bí mật cũ theo kế hoạch. Không gửi seed cũ cho nhân viên hỗ trợ hoặc tái hiển thị nó chỉ để thuận tiện cho việc hợp nhất.
+If policy chooses re-enrollment, generate a new secret for the destination account through a protected enrollment step, confirm the user has set it up, and then invalidate the old secret per plan. Do not send the old seed to support staff or re-display it merely for merge convenience.
 
-Cần tránh loại bỏ đường đăng nhập hợp lệ cuối cùng trước khi hoàn thành bước thiết lập thay thế, trừ khi rủi ro buộc phải chặn ngay theo quy trình ứng phó. Thứ tự chuyển đổi phải được thiết kế để vừa hạn chế truy cập sai vừa tránh tạo một vòng khôi phục không cần thiết.
+Avoid removing the last valid login path before completing replacement setup, unless risk forces immediate blocking under an incident response workflow. Transition ordering must be designed both to restrict improper access and to avoid creating an unnecessary recovery loop.
 
-### 8.2. SMS hoặc email
+### 8.2. SMS or email
 
-Một số điện thoại đã được xác minh ở tài khoản nguồn không mặc nhiên là kênh hiện còn do chủ tài khoản kiểm soát. Lịch sử thay đổi, thời gian sử dụng và dấu hiệu mất quyền kiểm soát cần được đánh giá theo chính sách.
+A phone number verified on the source account is not implicitly a channel currently controlled by the account owner. Change history, duration of use, and indicators of lost control must be evaluated per policy.
 
-Nếu cần xác minh lại kênh, việc nhận đúng mã chỉ xác nhận quyền kiểm soát kênh tại thời điểm đó trong ngữ cảnh đang kiểm tra. Nó không tự chứng minh người nhận vốn là chủ thể của cả hai tài khoản.
+If channel re-verification is needed, receiving the correct code only confirms control of the channel at that moment within the tested context. It does not by itself prove the recipient was originally the subject of both accounts.
 
-Không nâng một địa chỉ chỉ dùng nhận thông báo thành phương thức xác thực hoặc kênh khôi phục chỉ vì nó được chuyển sang hồ sơ đích. Mỗi vai trò của kênh cần một quyết định cho phép riêng.
+Do not promote an address used solely for notifications into an authentication method or recovery channel merely because it was transferred to the destination profile. Each channel role requires its own authorization decision.
 
-## 9. Mã khôi phục và các yêu cầu đang chờ
+## 9. Recovery codes and pending requests
 
-Mã khôi phục thường là những khả năng dùng một lần gắn với một tài khoản và một lần phát hành. Nếu giữ cả hai bộ mã cũ sau hợp nhất, hệ thống làm tăng số bí mật còn có thể mở đường vào danh tính đích.
+Recovery codes are typically single-use capabilities tied to an account and an issuance batch. Keeping both old code sets after merge increases the number of secrets that can still open a path into the destination identity.
 
-Một chính sách có thể chọn vô hiệu các bộ mã chịu ảnh hưởng và phát hành bộ mới sau khi người dùng đã xác thực phù hợp với tài khoản đích. Thời điểm và phạm vi vô hiệu cần nằm trong kế hoạch để tránh vừa khóa đường truy cập dự phòng vừa chưa cấp được phương tiện thay thế.
+A policy may choose to invalidate affected code sets and issue a new set after the user has appropriately authenticated to the destination account. Timing and scope of invalidation must be in the plan to avoid locking out backup access before replacement means are issued.
 
-Không ghép hai danh sách mã, đặt lại cờ đã sử dụng hoặc xem mã đã tiêu thụ như mã mới chỉ vì định danh tài khoản thay đổi. Cũng không cần khôi phục mã nguyên văn từ dữ liệu bảo vệ chỉ để di chuyển chúng.
+Do not merge two code lists, reset used flags, or treat consumed codes as fresh merely because the account identifier changed. Nor should plaintext codes be recovered from protected storage just to migrate them.
 
-Các token đặt lại mật khẩu, link đăng ký MFA, grant khôi phục và phê duyệt đang chờ của tài khoản nguồn cần được xem xét riêng. Nếu các khả năng này còn hiệu lực và được ánh xạ tự động sang tài khoản đích, một yêu cầu cũ có thể trở thành đường truy cập mới sau hợp nhất.
+Password reset tokens, MFA enrollment links, recovery grants, and pending approvals on the source account must be reviewed separately. If these capabilities remain valid and are automatically mapped to the destination account, an old request could become a new post-merge access path.
 
-Có thể vô hiệu chúng hoặc yêu cầu phát hành lại theo hồ sơ mới đã được cho phép. Nếu một loại khả năng được giữ lại, chính sách phải chứng minh được rằng phạm vi, chủ thể, phiên bản và mục đích vẫn đúng. Không coi thời hạn token chưa hết là bằng chứng đủ để chuyển nó sang danh tính mới.
+They can be invalidated or required to be re-issued under the newly authorized profile. If a type of capability is retained, policy must prove that scope, subject, version, and purpose remain valid. Do not treat an unexpired token as sufficient proof to transfer it to a new identity.
 
-## 10. Ma trận xử lý một hồ sơ cụ thể
+## 10. Handling matrix for a specific case
 
-Giả sử A là tài khoản đích và B là tài khoản nguồn. Người yêu cầu đã hoàn thành các bước xác minh cần thiết cho việc hợp nhất, nhưng vẫn phải ra quyết định cho từng yếu tố.
+Suppose A is the destination account and B is the source account. The requester has completed the necessary verification steps for merging, yet decisions still must be made for each factor.
 
-| Mục | Trạng thái được quan sát | Quyết định minh họa | Điều kiện hoàn tất |
+| Item | Observed state | Illustrative decision | Completion condition |
 |---|---|---|---|
-| Passkey của A | Còn hợp lệ, vừa dùng trong bước xác thực lại được chấp nhận | Giữ | Vẫn thuộc đúng danh tính và đáp ứng chính sách sau hợp nhất |
-| TOTP của A | Đã báo mất thiết bị | Giữ trạng thái vô hiệu | Không được kích hoạt lại bởi việc nhập dữ liệu |
-| Passkey của B | Có bằng chứng sử dụng phù hợp nhưng sản phẩm không hỗ trợ chuyển ánh xạ | Đăng ký credential mới vào A | Hoàn thành bước đăng ký đích rồi kết thúc khả năng dùng ánh xạ cũ theo kế hoạch |
-| Số điện thoại của B | Cũ, chưa đủ bằng chứng hiện còn kiểm soát | Không tự kế thừa | Chỉ thêm lại sau quy trình xác minh và cho phép phù hợp |
-| Mã khôi phục của B | Có bộ chưa tiêu thụ hết | Vô hiệu theo kế hoạch | Không thể dùng qua định danh B hoặc ánh xạ về A |
-| Grant đăng ký MFA đang chờ của B | Cấp trước hồ sơ hợp nhất | Hủy và cấp lại nếu còn cần | Grant mới gắn đúng A và hồ sơ hiện tại |
+| A's passkey | Still valid, recently used in accepted re-auth | Keep | Still belongs to exact identity and satisfies post-merge policy |
+| A's TOTP | Reported device lost | Keep disabled | Must not be reactivated by data import |
+| B's passkey | Valid usage evidence exists, but product does not support mapping transfer | Enroll new credential into A | Complete destination enrollment step then terminate old mapping usability per plan |
+| B's phone number | Old, insufficient proof of current control | Do not auto-inherit | Add back only after appropriate verification and authorization flow |
+| B's recovery codes | Partially unconsumed set exists | Invalidate per plan | Cannot be used via B's ID or mapped to A |
+| B's pending MFA enrollment grant | Issued prior to merge case | Cancel and reissue if still needed | New grant bound to exact A and current case |
 
-Ma trận là một quyết định có phiên bản, không phải dữ liệu cố định có thể dùng mãi. Nếu có yếu tố mới được đăng ký sau khi lập bảng, kế hoạch phải được đánh giá lại trước khi hoàn tất.
+The matrix is a versioned decision, not static data usable forever. If a new factor is enrolled after the table is built, the plan must be re-evaluated before completion.
 
-Việc giữ passkey của A không có nghĩa tự giữ mật khẩu, kênh khôi phục hoặc vai trò của B. Những mục đó cần được xử lý trong phần tương ứng của kế hoạch hợp nhất.
+Keeping A's passkey does not mean automatically keeping B's password, recovery channel, or roles. Those items must be handled in their respective sections of the merge plan.
 
-## 11. Chuyển đổi an toàn khi có thay đổi đồng thời
+## 11. Safe transition under concurrent changes
 
-Giữa lúc kiểm kê và lúc hợp nhất, một người dùng hoặc kẻ tấn công có thể thêm yếu tố, đổi kênh liên hệ hoặc tạo một yêu cầu khôi phục mới. Nếu hệ thống chỉ dùng ảnh chụp cũ rồi chép tất cả bản ghi hiện tại, yếu tố chưa từng được duyệt có thể lọt vào tài khoản đích.
+Between inventory and merge, a user or attacker may add a factor, change a contact channel, or create a new recovery request. If the system uses an old snapshot and then copies all current records, an unreviewed factor could slip into the destination account.
 
-Một luồng xử lý có thể tổ chức như sau:
+A workflow can be organized as follows:
 
 ```mermaid
 flowchart TD
-    A[Xác minh thẩm quyền đối với hai tài khoản] --> B[Chụp danh mục yếu tố và phiên bản]
-    B --> C[Lập quyết định cho từng yếu tố và đường khôi phục]
-    C --> D[Phê duyệt kế hoạch khi chính sách yêu cầu]
-    D --> E[Thiết lập phương tiện đích qua bước giới hạn]
-    E --> F[Kiểm tra lại phiên bản và điều kiện hiện tại]
-    F --> G{Có thay đổi ngoài kế hoạch?}
-    G -->|Có| H[Dừng chuyển đổi và đánh giá lại]
-    G -->|Không| I[Cam kết ánh xạ và trạng thái theo kế hoạch]
-    I --> J[Vô hiệu đường cũ và xử lý phiên liên quan]
-    J --> K[Đối chiếu kết quả và gửi thông báo]
+    A[Verify authority over both accounts] --> B[Snapshot factor inventory and versions]
+    B --> C[Make decision for each factor and recovery path]
+    C --> D[Approve plan when policy requires]
+    D --> E[Provision destination means via restricted step]
+    E --> F[Re-check current versions and conditions]
+    F --> G{Unplanned changes detected?}
+    G -->|Yes| H[Halt transition and re-evaluate]
+    G -->|No| I[Commit mappings and states per plan]
+    I --> J[Disable old paths and handle related sessions]
+    J --> K[Reconcile outcomes and send notifications]
 ```
 
-Các bước chuẩn bị có thể diễn ra trước điểm chuyển đổi cuối, nhưng quyền tạm thời phải chỉ cho phép chức năng cần thiết, chẳng hạn đăng ký yếu tố vào A. Một yếu tố mới đang chờ hoàn tất hợp nhất không được tự mở phiên toàn quyền trước khi điều kiện cho phép đã đạt.
+Preparation steps may occur before the final switchover point, but temporary authority must permit only the necessary function, such as enrolling a factor on A. A new factor awaiting merge completion must not automatically open a full-privilege session before authorization conditions are met.
 
-Ở điểm cam kết, cần kiểm soát phiên bản hoặc trạng thái để chỉ áp dụng đúng kế hoạch đã duyệt. Nếu cần hạn chế thay đổi yếu tố trong khoảng chuyển đổi, phạm vi và thời gian hạn chế phải rõ ràng. Không giữ một giao dịch cơ sở dữ liệu mở suốt thời gian chờ người dùng thao tác trên thiết bị.
+At the commit point, version or state controls are needed so that only the exact approved plan is applied. If factor changes must be restricted during the transition window, the restriction scope and duration must be clear. Do not hold a database transaction open while waiting for the user to interact with a device.
 
-Mỗi lần thực thi nên có định danh để xử lý yêu cầu lặp. Một lần gọi lại do hết thời gian chờ không được tạo thêm yếu tố hoặc kích hoạt lại các bản ghi đã bị vô hiệu.
+Each execution should have an identifier to handle duplicate requests. A retry after timeout must not create extra factors or reactivate previously disabled records.
 
-Nếu phải gọi nhà cung cấp bên ngoài, giao dịch cục bộ không tự bảo đảm thay đổi ở mọi nơi là nguyên tử. Hệ thống cần đối chiếu kết quả và trạng thái đang chuyển đổi. Khi chỉ hoàn tất một phần, trạng thái xác thực phải phản ánh các quyền đã thực sự cho phép, không coi việc hợp nhất dữ liệu đã thành công là bằng chứng rằng credential cũng đã chuyển đúng.
+If external providers must be called, a local transaction does not guarantee changes everywhere are atomic. The system must reconcile results and transitioning states. When only partially completed, authentication state must reflect the permissions actually granted, rather than treating successful data merge as proof that credentials transferred properly too.
 
-Nếu không thể hoàn tất, không khôi phục mù quáng các yếu tố đã bị báo mất hoặc nghi lộ. Biện pháp phục hồi cần căn cứ vào hành động đã xảy ra và đánh giá rủi ro hiện tại.
+If unable to complete, do not blindly restore factors reported lost or suspected compromised. Recovery actions must be based on the actions that occurred and current risk assessment.
 
-## 12. Tránh ánh xạ tài khoản cũ thành quyền đăng nhập mới
+## 12. Avoiding mapping old accounts into new login rights
 
-Sau hợp nhất, hệ thống có thể giữ một ánh xạ từ định danh B sang A để tìm dữ liệu hoặc chuyển hướng giao diện. Ánh xạ phục vụ dữ liệu không nên được dùng vô điều kiện trong đường xác thực.
+After merging, the system may retain a mapping from identifier B to A for data lookup or UI redirection. Data-serving mappings should not be used unconditionally in the authentication path.
 
-Ví dụ nguy hiểm:
+Dangerous example:
 
 ```text
-Xác thực credential cũ của B thành công
-Tìm tài khoản chuẩn của B, nhận được A
-Cấp phiên của A
+Legacy credential of B authenticates successfully
+Look up canonical account of B, obtain A
+Issue session for A
 ```
 
-Chuỗi này đưa mọi credential còn dùng được của B vào A, kể cả yếu tố mà kế hoạch đã loại bỏ. Nó cũng có thể mở rộng tác động của một phiên cũ hoặc token khôi phục chưa hết hạn.
+This sequence brings every still-usable credential of B into A, including factors the plan removed. It can also extend the impact of an old session or unexpired recovery token.
 
-Đường xác thực cần kiểm tra một quan hệ cho phép cụ thể giữa credential, danh tính đích và kế hoạch chuyển đổi. Nếu hệ thống hỗ trợ di chuyển credential, chỉ các credential được quyết định giữ hoặc chuyển theo cơ chế đó mới được tạo phiên đích.
+The authentication path must check an explicit authorization relationship between credential, destination identity, and transition plan. If the system supports credential migration, only credentials decided to be kept or migrated under that mechanism may create a destination session.
 
-Với credential nguồn đã bị loại, việc người dùng còn chứng minh được quyền sở hữu nó không cho phép vượt qua quyết định loại bỏ. Máy chủ phải trả kết quả theo trạng thái có thẩm quyền thay vì tự suy ra rằng “đúng bí mật thì được đăng nhập”.
+For a removed source credential, the fact that the user can still prove possession of it does not override the removal decision. The server must return a result based on authoritative state rather than inferring that "correct secret means login allowed."
 
-Danh tính liên kết cũng cần kiểm tra tương tự. Không tự gắn một tài khoản từ nhà cung cấp bên ngoài vào A chỉ vì claim email giống email của A. Cần đúng quan hệ nhà cung cấp, định danh chủ thể và quy trình liên kết đã được cho phép.
+Federated identities require similar checks. Do not automatically bind an external provider account to A merely because the email claim matches A's email. Correct provider relationship, subject identifier, and authorized linking workflow are required.
 
-## 13. Phiên, token và quyền sau hợp nhất
+## 13. Sessions, tokens, and privileges post-merge
 
-Credential và phiên là hai lớp cần xử lý riêng. Vô hiệu yếu tố của B không tự chứng minh mọi phiên đã cấp trước đó cho B đều mất hiệu lực.
+Credentials and sessions are two layers that must be handled separately. Disabling B's factors does not automatically prove every previously issued session for B has lost validity.
 
-Đặc biệt, không nên đổi chủ thể của một phiên B đang hoạt động thành A chỉ bằng cách tra bảng ánh xạ. Phiên đó có thể đã được cấp trước lúc xác minh hợp nhất, dựa trên yếu tố yếu hơn hoặc đang do một người khác kiểm soát.
+In particular, do not change the subject of an active B session to A merely by looking up a mapping table. That session may have been issued prior to merge verification, based on a weaker factor, or controlled by another person.
 
-Chính sách nên xác định:
+Policy should specify:
 
-- Phiên nguồn nào phải kết thúc và cách chặn refresh token tương ứng.
-- Phiên đích nào cần xác thực lại sau thay đổi nhạy cảm.
-- Phiên hoặc grant chỉ phục vụ hợp nhất được kết thúc ở bước nào.
-- Token đã phát hành được kiểm tra thu hồi đến mức nào trong hạ tầng thực tế.
-- Khi nào chủ thể được cấp một phiên mới với danh tính, quyền và mức xác thực phù hợp.
+- Which source sessions must terminate and how to block corresponding refresh tokens.
+- Which destination sessions require re-authentication after sensitive changes.
+- At which step merge-only sessions or grants are terminated.
+- To what extent issued tokens are checked for revocation in real infrastructure.
+- When the subject is issued a new session with appropriate identity, privileges, and authentication level.
 
-Nếu hệ thống dùng token mà dịch vụ đích chỉ kiểm tra chữ ký và thời hạn, việc cập nhật một cờ trong cơ sở dữ liệu trung tâm có thể chưa làm mọi token ngừng hoạt động ngay. Thiết kế cần một cơ chế phù hợp với kiến trúc để đạt phạm vi thu hồi đã cam kết, hoặc phản ánh rõ giới hạn còn lại.
+If the system uses tokens where target services check only signature and expiration, updating a flag in a central database may not stop all tokens immediately. The design needs a mechanism suited to the architecture to achieve the committed revocation scope, or clearly reflect remaining limits.
 
-Mức xác thực của phiên mới không nên được tạo bằng cách cộng các thuộc tính từ hai phiên cũ. Hãy căn cứ vào các bước xác thực thực sự đã hoàn tất, độ mới, chính sách của tài khoản đích và mục đích đang cho phép.
+The authentication level of a new session should not be constructed by combining attributes from two old sessions. Base it on authentication steps actually completed, freshness, destination account policy, and permitted purpose.
 
-Các quyền nghiệp vụ của tài khoản nguồn cũng cần được kiểm tra riêng. Giữ được một yếu tố xác thực không có nghĩa giữ toàn bộ vai trò quản trị hoặc quyền truy cập của tài khoản nguồn ở mọi tenant.
+Business privileges of the source account also require separate checks. Keeping an authentication factor does not mean keeping all administrative roles or access permissions of the source account across all tenants.
 
-## 14. Ví dụ xuyên suốt: một passkey hợp lệ và một thiết bị đã mất
+## 14. End-to-end example: one valid passkey and one lost device
 
-Lan có tài khoản A dùng passkey trên thiết bị hiện còn kiểm soát. Lan từng tạo tài khoản B trên thiết bị cũ và muốn chuyển lịch sử sử dụng về A. B còn một passkey, một số điện thoại cũ và bộ mã khôi phục được phát hành trước đây.
+Lan has account A using a passkey on a currently controlled device. Lan previously created account B on an old device and wants to transfer usage history to A. B has a passkey, an old phone number, and a previously issued set of recovery codes.
 
-Lan hoàn thành xác thực lại với A và các bước chứng minh quyền đối với B theo chính sách. Tuy vậy, người xử lý không mặc định mọi yếu tố của B đều an toàn. Hồ sơ ghi nhận số điện thoại cũ chưa đủ căn cứ hiện còn được kiểm soát và thiết bị chứa một số phương tiện cũ đã bị báo mất.
+Lan completes re-authentication with A and proof-of-authority steps for B per policy. However, the handler does not assume all of B's factors are safe. The case records that the old phone number lacks sufficient proof of current control and the device holding some old means was reported lost.
 
-Kế hoạch chọn A làm danh tính đích, giữ passkey hợp lệ của A, không chuyển số điện thoại cũ thành kênh khôi phục và vô hiệu bộ mã khôi phục của B tại bước chuyển đổi đã xác định. Các yếu tố bị báo mất tiếp tục bị vô hiệu.
+The plan selects A as the destination identity, keeps A's valid passkey, does not transfer the old phone number into a recovery channel, and invalidates B's recovery codes at the defined transition step. Factors reported lost remain disabled.
 
-Nếu Lan muốn giữ khả năng dùng passkey từ một thiết bị còn kiểm soát, hệ thống thực hiện bước đăng ký credential mới vào A theo chính sách của sản phẩm. Hồ sơ không yêu cầu Lan xuất khóa riêng và không chỉ đổi tên chủ sở hữu bản ghi credential nguồn.
+If Lan wants to retain passkey capability from a still-controlled device, the system executes a new credential enrollment step into A per product policy. The case does not ask Lan to export private keys and does not merely rename the owner of the source credential record.
 
-Trước lúc hoàn tất, dịch vụ kiểm tra lại phiên bản danh mục. Nếu B vừa có một yếu tố mới được thêm mà kế hoạch chưa đánh giá, hệ thống dừng chuyển đổi cuối và xử lý thay đổi đó. Không tự nhập yếu tố mới vào A để “đảm bảo không mất dữ liệu”.
+Before completion, the service re-checks the inventory version. If a new factor was just added to B that the plan has not evaluated, the system halts final transition and handles that change. Do not auto-import the new factor into A to "ensure no data loss."
 
-Sau chuyển đổi, các phiên nguồn thuộc phạm vi cần kết thúc bị xử lý; Lan được cấp phiên phù hợp sau bước xác thực cần thiết. Các link khôi phục cũ của B không được đi qua một ánh xạ định danh để mở quyền vào A.
+After transition, source sessions in termination scope are handled; Lan is issued an appropriate session after necessary authentication steps. Old recovery links of B cannot traverse an identity mapping to unlock access to A.
 
-Thông báo về thay đổi được gửi qua các kênh phù hợp với chính sách và mức rủi ro. Kênh vừa được thêm trong hồ sơ không nên là nơi duy nhất xác nhận tính hợp lệ của chính việc thêm kênh đó.
+Notifications of the change are sent through channels matching policy and risk level. A channel just added in the case should not be the sole place confirming the validity of adding that very channel.
 
-## 15. Dấu vết cần lưu và các sai lầm cần tránh
+## 15. Audit trail to preserve and mistakes to avoid
 
-Mỗi quyết định đối với yếu tố nên có định danh hồ sơ, tài khoản nguồn và đích, định danh yếu tố, trạng thái trước và sau, lý do, bằng chứng tham chiếu, phiên bản kế hoạch và kết quả thực thi. Nếu có người phê duyệt hoặc dịch vụ bên ngoài tham gia, cần liên kết được các quyết định và kết quả tương ứng.
+Each decision for a factor should include case ID, source and destination accounts, factor ID, before and after states, reason, proof reference, plan version, and execution outcome. If an approver or external service participated, corresponding decisions and outcomes must be linkable.
 
-Nhật ký không chứa bí mật xác thực. Việc giữ nguồn gốc giúp giải thích tại sao yếu tố được giữ, bị loại hoặc phải đăng ký lại mà không cần nhân viên hỗ trợ nhìn thấy seed hay mã dùng một lần.
+Logs do not contain authentication secrets. Preserving provenance helps explain why a factor was kept, removed, or required re-enrollment without support staff seeing seeds or one-time codes.
 
-Những sai lầm thường gặp gồm:
+Common mistakes include:
 
-| Sai lầm | Hậu quả |
+| Mistake | Consequence |
 |---|---|
-| Gộp toàn bộ danh sách yếu tố của hai tài khoản | Tăng số đường có thể chiếm tài khoản đích |
-| Xác minh một yếu tố rồi coi mọi yếu tố cùng tài khoản đều đáng tin | Bỏ sót yếu tố bị cấy thêm hoặc đã mất quyền kiểm soát |
-| Kích hoạt lại yếu tố nguồn theo trạng thái mặc định | Làm sống lại phương tiện đã mất hoặc bị thu hồi |
-| Chép seed, mã dự phòng hoặc đặt lại cờ đã dùng | Tạo bản sao bí mật và phá tính dùng một lần |
-| Chỉ cập nhật chủ sở hữu credential mà bỏ qua ràng buộc giao thức | Ánh xạ đăng nhập sai, mơ hồ hoặc không tương thích |
-| Chuyển hướng mọi đăng nhập của tài khoản cũ sang tài khoản đích | Vô tình cho credential, phiên hoặc grant bị loại truy cập danh tính mới |
-| Xóa phương tiện cuối cùng trước khi hoàn tất thay thế an toàn | Khiến người dùng hợp lệ tiếp tục bị khóa ngoài |
-| Bỏ qua thay đổi yếu tố trong lúc chờ hợp nhất | Cho yếu tố chưa được đánh giá lọt vào kế hoạch |
+| Merging full factor lists of both accounts | Increases avenues to compromise the destination account |
+| Verifying one factor then trusting all factors on the same account | Misses planted factors or factors with lost control |
+| Reactivating source factors under default status | Resurrects lost or revoked authentication means |
+| Copying seeds, backup codes, or resetting used flags | Creates secret copies and breaks single-use guarantees |
+| Updating only credential owner while ignoring protocol bindings | Incorrect, ambiguous, or incompatible login mapping |
+| Redirecting all old-account logins to destination account | Accidentally grants excluded credentials, sessions, or grants access to new identity |
+| Deleting the last means before completing safe replacement | Continues locking out the legitimate user |
+| Ignoring factor changes while merge is pending | Allows unevaluated factors to slip into the plan |
 
-Xử lý xung đột yếu tố xác thực cần một quyết định theo từng phương tiện và từng đường khôi phục. Kết quả hợp nhất chỉ an toàn khi những phương tiện còn hoạt động, các ánh xạ danh tính và phiên được cấp đều phù hợp với cùng một kế hoạch đã được cho phép, thay vì chỉ có dữ liệu hồ sơ trông như đã được gộp thành công.
+Authentication factor conflict resolution requires a decision per means and per recovery path. A merge outcome is safe only when active means, identity mappings, and issued sessions all conform to the same authorized plan, rather than profile data merely appearing successfully merged.

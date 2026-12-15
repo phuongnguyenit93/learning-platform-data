@@ -1,320 +1,320 @@
-# WebAuthn cho xác thực đa yếu tố hoặc không mật khẩu
+# WebAuthn for multi-factor or passwordless authentication
 
-WebAuthn cho phép người dùng chứng minh quyền sử dụng một credential khóa công khai thông qua authenticator như khóa bảo mật, nền tảng trên thiết bị hoặc nhà cung cấp passkey. Keycloak có thể dùng cơ chế này làm yếu tố bổ sung sau mật khẩu, hoặc làm phương thức đăng nhập không cần mật khẩu.
+WebAuthn lets users prove possession of a public-key credential through an authenticator such as a security key, a device platform authenticator, or a passkey provider. Keycloak can use this mechanism as an additional factor after a password, or as a passwordless login method.
 
-Hai cách dùng đó không có cùng yêu cầu. Một lần chạm khóa chỉ chứng minh sự hiện diện không tự tương đương một lần xác minh người dùng bằng PIN hay sinh trắc học. Việc không nhập mật khẩu cũng chưa đủ để kết luận lần xác thực đáp ứng MFA. Cần đánh giá authenticator, User Verification, flow và những đường dự phòng còn được phép.
+Those two uses do not share the same requirements. A simple key touch proving user presence is not automatically equivalent to user verification via PIN or biometrics. Likewise, omitting a password is not enough to conclude an authentication satisfies MFA. You must evaluate the authenticator, User Verification, the flow, and any remaining fallback paths.
 
-Bài này giải thích cơ chế, lựa chọn policy và cách triển khai WebAuthn trong Keycloak ở cấp hệ thống, áp dụng cho ứng dụng dùng OIDC hoặc SAML ở mọi nền tảng.
+This lesson explains the mechanism, policy choices, and system-level WebAuthn deployment in Keycloak, applicable to OIDC or SAML applications on any platform.
 
-## 1. Vai trò của Keycloak và ứng dụng
+## 1. Roles of Keycloak and applications
 
-Trong một lần đăng nhập thông thường:
+In a typical login:
 
 ```text
-Ứng dụng → chuyển người dùng tới Keycloak
-Keycloak → điều phối WebAuthn với browser và authenticator
-Keycloak → phát kết quả OIDC hoặc SAML cho ứng dụng
+Application → redirects user to Keycloak
+Keycloak    → coordinates WebAuthn with browser and authenticator
+Keycloak    → issues OIDC or SAML result to application
 ```
 
-Keycloak là Relying Party của WebAuthn. Đồng thời, với ứng dụng dùng OIDC, Keycloak là OpenID Provider. Cùng chữ “RP” có thể được dùng ở các giao thức khác nhau, nên luôn nêu rõ đang nói về quan hệ nào.
+Keycloak is the WebAuthn Relying Party. At the same time, for OIDC applications, Keycloak is the OpenID Provider. The same acronym "RP" is used across protocols, so always specify which relationship is meant.
 
-Ứng dụng dùng Keycloak không nhất thiết phải tự gọi API WebAuthn hay lưu khóa công khai của người dùng. Nó tiếp tục tích hợp giao thức đăng nhập đã chọn và kiểm tra kết quả xác thực, quyền và phiên của mình.
+Applications using Keycloak do not have to call WebAuthn APIs directly or store users' public keys. They continue integrating via their chosen login protocol and verify authentication results, permissions, and their own sessions.
 
-Keycloak công bố hỗ trợ WebAuthn và lưu ý kết quả còn phụ thuộc authenticator, browser và nền tảng người dùng. Xem [W3C Web Authentication trong Keycloak](https://www.keycloak.org/docs/latest/server_admin/#_webauthn).
+Keycloak documents WebAuthn support and notes that outcomes depend on the authenticator, browser, and user platform. See [W3C Web Authentication in Keycloak](https://www.keycloak.org/docs/latest/server_admin/#_webauthn).
 
-## 2. Cơ chế khóa công khai thay cho secret dùng chung
+## 2. Public-key mechanism instead of shared secrets
 
-Ở mức khái niệm, credential gồm một cặp khóa và dữ liệu nhận diện liên quan. Server giữ thông tin xác minh công khai; authenticator quản lý việc sử dụng khóa bí mật.
+Conceptually, a credential consists of a key pair and associated identifying metadata. The server holds public verification data; the authenticator manages private-key usage.
 
-### Đăng ký credential
+### Credential registration
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng đã được xác minh
+    participant U as Verified user
     participant K as Keycloak
-    participant B as Browser và nền tảng
+    participant B as Browser and platform
     participant A as Authenticator
-    K->>B: Yêu cầu đăng ký, challenge, RP và yêu cầu policy
-    B->>A: Tạo credential cho RP
-    A->>U: Yêu cầu đồng ý và UV nếu cần
-    U->>A: Thao tác xác nhận hoặc xác minh cục bộ
-    A-->>B: Dữ liệu credential và thông tin đăng ký
-    B-->>K: Phản hồi đăng ký
-    K->>K: Xác minh và gắn credential với đúng user
+    K->>B: Registration request, challenge, RP, and policy requirements
+    B->>A: Create credential for RP
+    A->>U: Request consent and UV if needed
+    U->>A: Confirmation or local verification action
+    A-->>B: Credential data and registration info
+    B-->>K: Registration response
+    K->>K: Verify and bind credential to right user
 ```
 
-### Xác thực bằng credential đã đăng ký
+### Authenticating with a registered credential
 
-Keycloak tạo challenge mới. Authenticator tạo phản hồi mật mã cho yêu cầu phù hợp; server kiểm tra phản hồi với khóa đã đăng ký cùng các điều kiện giao thức. Không gửi một mật khẩu tài khoản để server so khớp như cơ chế mật khẩu truyền thống.
+Keycloak generates a fresh challenge. The authenticator produces a cryptographic response for the eligible request; the server checks the response against the registered key and protocol conditions. No account password is sent for server comparison as in traditional password schemes.
 
-Browser và server cùng tham gia bảo vệ phạm vi sử dụng credential. Challenge, origin, RP ID và các dữ kiện được xác minh giúp ràng buộc phản hồi với đúng ngữ cảnh. Xem [Web Authentication API](https://developer.mozilla.org/en-US/docs/Web/API/Web_Authentication_API).
+Browser and server collaborate to protect credential scope. Verified challenge, origin, RP ID, and related data bind the response to the right context. See [Web Authentication API](https://developer.mozilla.org/en-US/docs/Web/API/Web_Authentication_API).
 
-Keycloak không nhận khóa bí mật để dùng đăng nhập thay người dùng. Tuy nhiên, không khẳng định mọi khóa đều “không bao giờ rời thiết bị vật lý”: passkey đồng bộ có mô hình khác credential gắn thiết bị.
+Keycloak does not receive private keys to log in on a user's behalf. However, do not claim that every key "never leaves a physical device": synced passkeys have a different model from device-bound credentials.
 
-## 3. User Presence và User Verification
+## 3. User Presence and User Verification
 
-| Khái niệm | Chứng minh điều gì? | Ví dụ |
+| Concept | What does it prove? | Examples |
 |---|---|---|
-| User Presence, UP | Có thao tác biểu thị người dùng hiện diện và tham gia | Chạm nút trên khóa |
-| User Verification, UV | Authenticator thực hiện xác minh cục bộ người được phép dùng credential | PIN của authenticator, vân tay hoặc khuôn mặt theo khả năng thiết bị |
+| User Presence, UP | An action indicating a user is present and participating | Touching a button on a security key |
+| User Verification, UV | Authenticator locally verifies the person authorized to use the credential | Authenticator PIN, fingerprint, or face per device capability |
 
-UP và UV là hai kết quả khác nhau trong WebAuthn. Chỉ có thao tác chạm không tự chứng minh đã nhập PIN hoặc dùng sinh trắc học. Xem [định nghĩa và cờ UP/UV trong WebAuthn Level 3](https://www.w3.org/TR/webauthn-3/).
+UP and UV are distinct outcomes in WebAuthn. A touch action alone does not prove a PIN or biometric was used. See [UP/UV definitions and flags in WebAuthn Level 3](https://www.w3.org/TR/webauthn-3/).
 
-PIN dùng để kích hoạt authenticator không phải mật khẩu của tài khoản Keycloak. Dữ liệu sinh trắc học được xử lý ở phía authenticator/nền tảng theo cơ chế hỗ trợ; Keycloak nhận kết quả giao thức, không nhận ảnh vân tay hay khuôn mặt để so khớp.
+A PIN unlocking an authenticator is not the Keycloak account password. Biometric data is processed locally by the authenticator/platform according to supported mechanisms; Keycloak receives protocol assertions, not fingerprint or face images to match.
 
-### Vì sao passwordless chưa chắc là MFA?
+### Why passwordless is not automatically MFA
 
-Một cơ chế mật mã chỉ chứng minh quyền sử dụng khóa có thể là một yếu tố. Khi việc sử dụng khóa yêu cầu thêm activation factor được xác minh, cơ chế có thể đáp ứng xác thực mật mã đa yếu tố theo chính sách tương ứng. NIST phân biệt rõ hai trường hợp này. Xem [Multi-Factor Cryptographic Authentication](https://pages.nist.gov/800-63-4/sp800-63b/authenticators/).
+A cryptographic mechanism proving possession of a key alone can be a single factor. When using the key requires an additional verified activation factor, the mechanism can satisfy multi-factor cryptographic authentication under corresponding policies. NIST draws this distinction clearly. See [Multi-Factor Cryptographic Authentication](https://pages.nist.gov/800-63-4/sp800-63b/authenticators/).
 
-Vì vậy, cần kiểm tra policy yêu cầu UV và kết quả thực sự, thay vì suy luận MFA từ tên “passkey”, biểu tượng vân tay hoặc việc không xuất hiện ô mật khẩu.
+Therefore, inspect policy requiring UV and actual verification results rather than inferring MFA from the word "passkey," a fingerprint icon, or the absence of a password box.
 
-Một authenticator cho phép nhiều người dùng chung PIN hay đăng ký nhiều khuôn mặt cũng cần được xem xét trong chính sách thiết bị. UV cho biết authenticator đã thực hiện cơ chế xác minh được hỗ trợ, không tự là quy trình xác minh danh tính pháp lý của người ngồi trước máy.
+An authenticator allowing multiple people to share a PIN or register multiple faces must also be evaluated under device policies. UV indicates the authenticator ran a supported verification mechanism, not legal identity proofing of the person at the keyboard.
 
-## 4. Ba trải nghiệm đăng nhập cần phân biệt
+## 4. Three login experiences to distinguish
 
-| Trải nghiệm | Người dùng cung cấp | Vai trò của WebAuthn |
+| Experience | User supplies | WebAuthn role |
 |---|---|---|
-| Mật khẩu và WebAuthn | Mật khẩu rồi credential WebAuthn | Yếu tố bổ sung |
-| Passwordless có nhận diện user trước | Username hoặc bước nhận diện, rồi WebAuthn | Phương thức xác thực không dùng mật khẩu tài khoản |
-| Loginless với credential có thể được tìm thấy | Chọn credential/account từ authenticator | Có thể không cần nhập username và mật khẩu |
+| Password and WebAuthn | Password then WebAuthn credential | Additional factor |
+| Passwordless with prior user identification | Username or identification step, then WebAuthn | Authentication method without account password |
+| Loginless with discoverable credential | Select credential/account from authenticator | May require neither username nor password input |
 
-Discoverable credential cho phép client/authenticator tìm credential phù hợp trong trải nghiệm không cung cấp danh sách credential theo user trước. Nó không có nghĩa công khai khóa bí mật hoặc cho mọi website liệt kê tài khoản.
+A discoverable credential lets the client/authenticator locate matching credentials in an experience where the server does not supply a user-specific credential list beforehand. It does not mean exposing private keys or letting arbitrary websites enumerate accounts.
 
-Không dùng số màn hình để đếm số yếu tố. Một lần xác thực có thể dùng khóa cộng UV trong một hộp thoại; hai màn hình lại có thể chỉ là username rồi mật khẩu, chưa tạo thành MFA.
+Do not count screen count to count factors. One authentication can combine key plus UV in a single dialog; two screens could just be username followed by password without forming MFA.
 
-Với ứng dụng, cần thống nhất cách biểu diễn kết quả xác thực. Nếu dùng claim như ACR/AMR hoặc ngữ cảnh SAML, phải cấu hình và kiểm tra ý nghĩa thực tế. Không mặc định mọi bản Keycloak tự phát cùng một bộ claim cho mọi lần WebAuthn.
+For applications, align how authentication outcomes are represented. If using claims like ACR/AMR or SAML contexts, configure and verify their actual meaning. Do not assume every Keycloak version emits identical claims for every WebAuthn login.
 
-## 5. Passkey đồng bộ và credential gắn thiết bị
+## 5. Synced passkeys vs. device-bound credentials
 
-FIDO phân biệt passkey có thể đồng bộ giữa thiết bị và passkey gắn thiết bị. Với loại đồng bộ, nhà cung cấp passkey quản lý cơ chế bảo vệ và khả năng đưa credential sang các thiết bị được phép. Với loại gắn thiết bị, khóa bị giới hạn tại authenticator theo mô hình tương ứng. Xem [FIDO Alliance về passkeys](https://fidoalliance.org/passkeys/).
+FIDO distinguishes between passkeys that can sync across devices and device-bound passkeys. With synced passkeys, the passkey provider manages protection and availability across authorized devices. With device-bound credentials, keys remain restricted to the authenticator under its model. See [FIDO Alliance on passkeys](https://fidoalliance.org/passkeys/).
 
-| Đặc tính cần đánh giá | Passkey đồng bộ | Credential gắn thiết bị |
+| Property to evaluate | Synced passkey | Device-bound credential |
 |---|---|---|
-| Dùng trên thiết bị mới | Phụ thuộc tài khoản và cơ chế đồng bộ của provider | Thường cần chính authenticator hoặc đăng ký credential khác |
-| Khôi phục | Liên quan quy trình của provider đồng bộ | Liên quan credential dự phòng và quy trình của RP |
-| Ranh giới tin cậy | Bao gồm cơ chế bảo vệ và khôi phục của provider | Bao gồm bảo vệ khóa tại thiết bị và quản lý thiết bị |
-| Phù hợp chính sách nào | Cần đánh giá theo mức bảo đảm và trải nghiệm mục tiêu | Cần đánh giá yêu cầu kiểm soát thiết bị/khóa và khả năng dự phòng |
+| Use on a new device | Depends on provider account and sync mechanism | Usually requires the authenticator itself or enrolling another credential |
+| Recovery | Involves the sync provider's recovery process | Involves backup credentials and RP procedures |
+| Trust boundary | Includes the provider's protection and recovery mechanisms | Includes key protection on the device and device management |
+| Policy fit | Evaluate against target assurance and usability | Evaluate against device/key control requirements and backup capability |
 
-“Platform authenticator” và “khóa bảo mật rời” mô tả cách gắn/kết nối, không tự thay cho việc xác minh khóa có thể đồng bộ hay không. Tương tự, tên người dùng đặt cho credential không chứng minh mẫu thiết bị hoặc thuộc tính bảo vệ khóa.
+"Platform authenticator" and "roaming security key" describe attachment/connection style, not whether a key can sync. Likewise, a user-assigned label on a credential does not prove hardware model or key-protection properties.
 
-Nếu tổ chức cần một lớp authenticator cụ thể, phải kiểm tra khả năng thực thi policy và dữ liệu được xác minh. Không chỉ hướng dẫn người dùng đặt nhãn “company-key” rồi coi là khóa được quản lý.
+If the organization requires a specific authenticator class, verify policy enforcement capabilities and verified metadata. Do not simply tell users to name their key "company-key" and treat it as managed hardware.
 
-## 6. Các thành phần cấu hình trong Keycloak
+## 6. Configuration components in Keycloak
 
-Keycloak có phần policy và đường đăng ký/xác thực riêng cho cách dùng hai yếu tố và passwordless:
+Keycloak provides separate policies, enrollment paths, and authentication paths for two-factor and passwordless usage:
 
-| Mục đích | Thành phần cần kiểm tra |
+| Purpose | Components to check |
 |---|---|
-| WebAuthn làm yếu tố thứ hai | WebAuthn Policy, required action đăng ký WebAuthn, WebAuthn Authenticator trong flow |
-| Passwordless/loginless | WebAuthn Passwordless Policy, required action đăng ký passwordless, execution hoặc trải nghiệm passkey tương ứng |
+| WebAuthn as second factor | WebAuthn Policy, WebAuthn registration required action, WebAuthn Authenticator in flow |
+| Passwordless/loginless | WebAuthn Passwordless Policy, passwordless registration required action, corresponding execution or passkey experience |
 
-Policy quyết định yêu cầu đối với credential và thao tác; required action cho phép/đòi hỏi đăng ký; flow quyết định khi nào phương thức được thực thi. Bật một phần không tự hoàn tất hai phần còn lại. Xem [hướng dẫn WebAuthn và passwordless của Keycloak](https://www.keycloak.org/docs/latest/server_admin/).
+The policy governs requirements on credentials and operations; the required action enables or mandates registration; the flow decides when the method executes. Enabling one piece does not complete the other two. See [Keycloak WebAuthn and passwordless guide](https://www.keycloak.org/docs/latest/server_admin/).
 
-Không mặc định một credential được đăng ký theo đường hai yếu tố sẽ tự được chuyển thành credential passwordless. Kiểm tra đúng loại credential đã lưu và đường authenticator đang sử dụng.
+Do not assume a credential enrolled via the two-factor path automatically becomes a passwordless credential. Verify the exact stored credential type and the authenticator execution in use.
 
-### Các câu hỏi khi chọn policy
+### Questions when choosing policy settings
 
-| Trường quyết định | Câu hỏi kiến trúc |
+| Decision field | Architectural question |
 |---|---|
-| RP ID và tên RP | Credential thuộc phạm vi hostname nào, người dùng nhìn thấy tên gì? |
-| User Verification Requirement | Có bắt buộc authenticator xác minh user không? |
-| Discoverable Credential | Có cần trải nghiệm chọn tài khoản mà chưa nhập username không? |
-| Authenticator Attachment | Có giới hạn cách sử dụng authenticator không? |
-| Thuật toán chữ ký | Browser, authenticator và server có cùng hỗ trợ không? |
-| Attestation và mẫu authenticator | Có cần xác minh một lớp thiết bị cụ thể không? |
-| Timeout | Thời gian tương tác có phù hợp người dùng và thiết bị không? |
+| RP ID and RP name | Which hostname scope does the credential belong to, and what name do users see? |
+| User Verification Requirement | Must the authenticator verify the user? |
+| Discoverable Credential | Is an account-picker experience without prior username entry needed? |
+| Authenticator Attachment | Should authenticator attachment types be restricted? |
+| Signature Algorithms | Do browsers, authenticators, and server mutually support them? |
+| Attestation and authenticator model | Is verifying a specific device class required? |
+| Timeout | Is interaction time appropriate for users and devices? |
 
-Chọn `preferred` không tương đương `required`. Nếu chính sách cần UV bắt buộc, phải diễn đạt thành yêu cầu bắt buộc và kiểm thử trường hợp authenticator không đáp ứng.
+Selecting `preferred` is not equivalent to `required`. If policy mandates UV, configure it as required and test cases where an authenticator does not provide it.
 
-Không suy rộng việc đổi policy rằng mọi thuộc tính của credential đã đăng ký từ trước sẽ được tạo lại. Một số yêu cầu liên quan ceremony đăng ký; các yêu cầu lúc xác thực cần kiểm tra riêng trên credential hiện có.
+Do not generalize a policy edit to assume pre-existing credentials' properties are regenerated. Some requirements govern registration ceremonies; authentication-time requirements must be checked separately against existing credentials.
 
-## 7. RP ID, origin và hostname công khai
+## 7. RP ID, origin, and public hostname
 
-Giả sử nền tảng có:
+Suppose the platform has:
 
 ```text
-Ứng dụng:                 https://learn.example.com
-Trang Keycloak công khai: https://sso.example.com
-RP ID dự kiến:            sso.example.com
+Application:          https://learn.example.com
+Public Keycloak page: https://sso.example.com
+Intended RP ID:       sso.example.com
 ```
 
-Trong kiến trúc này, thao tác WebAuthn thường xảy ra tại trang Keycloak, nên không lấy hostname của ứng dụng rồi thay vào RP ID theo thói quen.
+In this architecture, WebAuthn ceremonies typically run on the Keycloak page, so do not put the application's hostname into RP ID out of habit.
 
-RP ID là một định danh miền theo quy tắc WebAuthn, không phải URL đầy đủ. Các chuỗi sau không cùng loại:
+An RP ID is a domain identifier under WebAuthn rules, not a full URL. These strings are not the same kind of value:
 
 ```text
-sso.example.com                         định danh miền
-https://sso.example.com                 origin/URL tùy ngữ cảnh
-https://sso.example.com/realms/employees URL có đường dẫn
+sso.example.com                          domain identifier
+https://sso.example.com                  origin/URL depending on context
+https://sso.example.com/realms/employees URL with path
 ```
 
-Origin bao gồm scheme, host và port; browser và RP kiểm tra phạm vi tương ứng theo giao thức. Một public hostname ổn định giúp tránh việc đăng ký credential trên một miền rồi bất ngờ chuyển luồng xác thực sang miền khác.
+An origin consists of scheme, host, and port; browser and RP verify corresponding scope per protocol. A stable public hostname avoids registering credentials on one domain and unexpectedly shifting login flows to another.
 
-### Khi có reverse proxy hoặc nhiều node
+### With reverse proxies or multiple nodes
 
-Các node cần cùng phục vụ đúng hostname công khai, policy và dữ liệu credential của realm. Không để một node sinh URL nội bộ hoặc nhận origin khác với thiết kế.
+All nodes must serve the same public hostname, policy, and realm credential data. Never let a node generate internal URLs or see a different origin than designed.
 
-WebAuthn sử dụng secure context của browser; triển khai production cần HTTPS phù hợp. Ngoại lệ dành cho môi trường phát triển không phải cơ sở để vận hành qua một hostname HTTP tùy ý. Tham khảo [yêu cầu môi trường của Web Authentication API](https://developer.mozilla.org/en-US/docs/Web/API/Web_Authentication_API).
+WebAuthn uses a browser secure context; production deployments require proper HTTPS. Development exceptions are no basis for running over arbitrary HTTP hostnames. Refer to [Web Authentication API environment requirements](https://developer.mozilla.org/en-US/docs/Web/API/Web_Authentication_API).
 
-Nếu đổi miền, RP ID hoặc cách truy cập, lập kế hoạch chuyển đổi và đăng ký lại khi cần. Đổi một trường cấu hình không tự sửa phạm vi mà credential cũ đã được tạo cho nó.
+If changing domains, RP ID, or access paths, plan the transition and re-enrollment where required. Changing a config field does not rewrite the scope for which old credentials were created.
 
-## 8. Triển khai WebAuthn làm yếu tố thứ hai
+## 8. Deploying WebAuthn as a second factor
 
-Giả sử yêu cầu là mật khẩu cộng một phương thức WebAuthn cho nhóm quản trị.
+Suppose the requirement is password plus a WebAuthn method for administrators.
 
-Quy trình thiết kế nên bao gồm:
+The design workflow should include:
 
-1. Chọn đối tượng bắt buộc và phạm vi client/realm liên quan.
-2. Chuẩn bị WebAuthn Policy phù hợp với loại authenticator được phép.
-3. Bật đường đăng ký và xác định khi nào yêu cầu người dùng đăng ký.
-4. Đặt WebAuthn vào cấu trúc flow thực sự bảo đảm chính sách.
-5. Xác nhận các phương án thay thế và recovery không làm yếu yêu cầu ngoài ý định.
-6. Thử cả login mới, phiên SSO có sẵn và đường broker nếu được sử dụng.
+1. Identify mandatory groups and relevant client/realm scope.
+2. Prepare a WebAuthn Policy matching allowed authenticator types.
+3. Enable the enrollment path and define when users must register.
+4. Place WebAuthn in a flow structure that truly enforces the policy.
+5. Verify alternative and recovery paths do not unintentionally weaken requirements.
+6. Test fresh logins, existing SSO sessions, and broker paths if used.
 
-Một cây ý tưởng:
+A conceptual tree:
 
 ```text
-Xác thực chính                                REQUIRED
-  phương thức chính phù hợp
+Primary authentication                         REQUIRED
+  appropriate primary method
 
-Yếu tố bổ sung cho đối tượng áp dụng           REQUIRED hoặc CONDITIONAL
-  điều kiện phạm vi nếu có
-  WebAuthn Authenticator                      theo chính sách thiết kế
+Additional factor for target group             REQUIRED or CONDITIONAL
+  scope condition if any
+  WebAuthn Authenticator                       per design policy
 ```
 
-Cây này không phải cấu hình import. Requirement của các container và những nhánh khác phải được kiểm tra cùng nhau.
+This tree is not an importable configuration. Container requirements and sibling branches must be inspected together.
 
-### Bẫy “chỉ hỏi nếu đã đăng ký”
+### The "ask only if already configured" trap
 
-Một conditional subflow có thể chỉ yêu cầu yếu tố thứ hai khi user đã có credential. Nếu người chưa đăng ký được bỏ qua, đây là MFA tự nguyện, chưa phải bắt buộc cho toàn nhóm.
+A conditional subflow may require the second factor only when the user already has a credential. If unregistered users are skipped, that is voluntary MFA, not mandatory for the group.
 
-Với đối tượng phải dùng MFA, cần đường enrollment được bảo vệ và hành vi rõ nếu chưa thể đăng ký. Một tài khoản có mật khẩu bị chiếm không nên được xem là đã chứng minh quyền sở hữu một authenticator cũ chỉ vì vừa đăng ký authenticator mới trong cùng phiên.
+For groups where MFA is mandatory, provide a protected enrollment path and clear behavior if they cannot yet register. An account with a compromised password should not be considered to have proven ownership of a prior authenticator merely because a new authenticator was just registered in the same session.
 
-## 9. Triển khai passwordless và trải nghiệm passkey
+## 9. Deploying passwordless and passkey experiences
 
-Passwordless có thể bắt đầu từ một bước nhận diện username rồi mới yêu cầu WebAuthn. Loginless cần khả năng tìm/chọn credential tương ứng. Trong Keycloak, hai trải nghiệm này liên quan WebAuthn Passwordless Policy; cần kiểm tra UV và discoverable credential theo trường hợp sử dụng.
+Passwordless can start with a username identification step followed by WebAuthn. Loginless needs the ability to discover and select a matching credential. In Keycloak, both experiences relate to WebAuthn Passwordless Policy; check UV and discoverable credential settings per use case.
 
-Các bản Keycloak có trải nghiệm passkey tích hợp với form mặc định, gồm conditional UI/autofill và cách mở hộp thoại chủ động. Khả năng hiển thị phụ thuộc browser và nền tảng; việc không thấy gợi ý autofill chưa chứng minh tài khoản không có credential.
+Keycloak versions provide passkey integration on default login forms, including conditional UI/autofill and an explicit prompt trigger. Availability depends on browser and platform; the absence of an autofill suggestion does not prove the account lacks a credential.
 
-Khi triển khai, ghi rõ:
+When deploying, document:
 
 ```text
-Người dùng đã được nhận diện trước chưa?
-Có yêu cầu discoverable credential không?
-UV có bắt buộc không?
-Cách mở lựa chọn passkey thủ công là gì?
-Nếu không có credential phù hợp, đường tiếp theo là gì?
-Phương thức dự phòng có đáp ứng chính sách của client không?
+Is the user identified beforehand?
+Is a discoverable credential required?
+Is UV mandatory?
+What is the manual trigger to select a passkey?
+If no suitable credential exists, what is the next path?
+Does the fallback method meet the client's policy?
 ```
 
-Không mặc định “bật passkeys” có nghĩa mật khẩu đã bị vô hiệu hóa trên mọi đường. Một form vẫn có thể cung cấp mật khẩu, một client khác có flow riêng hoặc một đường cấp token khác chưa được thay đổi.
+Do not assume "enabling passkeys" disables passwords on every path. A form might still offer passwords, another client might have a separate flow, or another token path might remain unchanged.
 
-Nếu tổ chức muốn chuyển hẳn khỏi mật khẩu, cần kiểm kê login, reset, broker, required action, thiết bị cũ và hỗ trợ người dùng. Nếu chỉ muốn thêm lựa chọn passkey, mô tả đúng phạm vi để không tạo kỳ vọng rằng mọi phiên đều đã dùng phương thức chống phishing.
+If moving completely away from passwords, inventory logins, resets, brokers, required actions, legacy devices, and user support. If only adding passkey as an option, describe scope accurately so no one assumes every session uses a phishing-resistant method.
 
-## 10. Attestation: xác minh thuộc tính authenticator, không chỉ một tên gọi
+## 10. Attestation: verifying authenticator properties, not just a name
 
-Attestation phục vụ việc cung cấp và kiểm tra thông tin liên quan authenticator tại lúc đăng ký. Có nhu cầu phổ thông không cần thu thập nhiều dữ kiện thiết bị; cũng có môi trường cần giới hạn loại authenticator được chấp nhận.
+Attestation provides and verifies information about an authenticator at registration time. Common deployments may not need extensive device metadata; other environments need to restrict accepted authenticator types.
 
-Nếu dùng allowlist mẫu thiết bị, cần hiểu dữ liệu như AAGUID và cách xác minh attestation. Một định danh tự có hoặc attestation không được tin cậy không tự chứng minh credential được tạo trên phần cứng đã được phê duyệt.
+If using a device-model allowlist, understand data like AAGUID and how attestation is verified. A self-asserted identifier or untrusted attestation does not prove a credential was created on approved hardware.
 
-Quy trình chính sách phải làm rõ:
+Policy processes must clarify:
 
-| Câu hỏi | Ý nghĩa |
+| Question | Meaning |
 |---|---|
-| Cần thuộc tính gì? | Ví dụ yêu cầu lớp thiết bị phù hợp với chính sách tổ chức |
-| Dữ liệu nào chứng minh? | Thông tin attestation có thể được xác minh |
-| Tin cậy theo nguồn nào? | Chuỗi tin cậy và metadata được quản lý |
-| Thiết bị không đáp ứng thì sao? | Từ chối hoặc chuyển hướng enrollment có chủ đích |
-| Credential đã có xử lý thế nào? | Không giả định policy đăng ký mới tự đánh giá lại tất cả |
+| What properties are required? | E.g., requiring a device class matching organizational policy |
+| What data proves it? | Verifiable attestation information |
+| What trust source is used? | Trust chains and managed metadata |
+| What if a device fails? | Reject or redirect enrollment intentionally |
+| How are existing credentials handled? | Do not assume a new registration policy re-evaluates all old ones |
 
-Không bật một yêu cầu attestation nghiêm ngặt mà chưa thử thiết bị mục tiêu. Một lỗi đăng ký hàng loạt có thể xuất phát từ việc authenticator/browser không cung cấp loại chứng minh được yêu cầu, không phải người dùng thao tác sai.
+Do not turn on strict attestation requirements without testing target devices. Widespread enrollment errors may stem from authenticators or browsers not providing the requested attestation type rather than user error.
 
-## 11. Bảo vệ enrollment, thêm credential và recovery
+## 11. Protecting enrollment, adding credentials, and recovery
 
-Đăng ký thêm một authenticator là hành động nhạy cảm: người kiểm soát phiên có thể cố gắn credential của họ vào tài khoản. Cần yêu cầu xác minh đủ mới và phù hợp trước khi cho thêm/xóa phương thức, đồng thời quan sát và thông báo các thay đổi quan trọng theo chính sách.
+Registering an additional authenticator is a sensitive action: someone controlling an active session could try to attach their own credential to the account. Require appropriately fresh and strong verification before allowing additions or removals, and monitor/notify on important changes per policy.
 
-Một kế hoạch recovery nên được chuẩn bị trước khi bắt buộc WebAuthn:
+A recovery plan should be ready before enforcing WebAuthn:
 
-- Đăng ký một phương án dự phòng phù hợp khi người dùng vẫn còn truy cập hợp lệ.
-- Phân biệt hai credential độc lập với hai thiết bị chỉ cùng phụ thuộc một tài khoản đồng bộ.
-- Có quy trình xác minh khi mất toàn bộ authenticator.
-- Giới hạn và kiểm toán hành động hỗ trợ thay thế credential.
-- Kiểm thử trường hợp recovery với tài khoản có quyền cao.
+- Register an appropriate backup option while the user still has valid access.
+- Distinguish two independent credentials from two devices relying on one synced account.
+- Maintain a verification process when all authenticators are lost.
+- Restrict and audit support actions replacing credentials.
+- Test recovery scenarios for high-privilege accounts.
 
-Recovery không nên trở thành đường dễ chiếm hơn phương thức chính. Chẳng hạn, một quy trình hỗ trợ chỉ dựa vào thông tin hồ sơ công khai có thể làm mất lợi ích của một flow đăng nhập mạnh.
+Recovery should not become easier to compromise than the primary method. For instance, a support flow relying solely on public profile details can negate the benefit of a strong login flow.
 
-### Xóa credential và kết thúc phiên là hai hành động
+### Deleting a credential and ending sessions are two actions
 
-Xóa credential tại Keycloak ngăn nó được dùng theo trạng thái server tương ứng, nhưng không tự chứng minh các phiên và token đã cấp trước đó đều mất hiệu lực ngay. Logout lại không có nghĩa passkey đã bị xóa khỏi kho của người dùng.
+Deleting a credential in Keycloak prevents its use according to corresponding server state, but does not prove previously issued sessions and tokens are immediately invalidated. Logging out does not mean the passkey was removed from the user's storage.
 
-Nếu nghi ngờ tài khoản bị chiếm và có authenticator lạ được thêm vào, việc chỉ đổi mật khẩu có thể chưa xử lý đủ. Cần rà soát credential, phiên, token và các thay đổi liên quan trong phạm vi sự cố.
+If account compromise is suspected and an unfamiliar authenticator was added, changing the password alone may be insufficient. Review credentials, sessions, tokens, and related changes within incident scope.
 
-Với passkey đồng bộ, phía người dùng và provider còn có trạng thái riêng. Keycloak quản lý việc chấp nhận credential tại RP; nó không mặc nhiên xóa mọi bản sao trong toàn bộ hệ sinh thái provider.
+With synced passkeys, user and provider sides also retain their own state. Keycloak manages credential acceptance at the RP; it does not automatically delete every copy across the provider's entire ecosystem.
 
-## 12. SSO, độ mới và kết quả ứng dụng chấp nhận
+## 12. SSO, recency, and outcomes accepted by applications
 
-Sau khi đăng nhập bằng WebAuthn, Keycloak có thể tạo phiên SSO được dùng cho nhiều client. Một lần mở client tiếp theo có thể dùng lại phiên mà không thực hiện ceremony mới.
+After logging in with WebAuthn, Keycloak can create an SSO session usable across multiple clients. Opening a subsequent client may reuse the session without running a new ceremony.
 
-Nếu ứng dụng yêu cầu xác thực mạnh hoặc đủ mới cho một thao tác, cần chính sách step-up/độ mới và kiểm tra kết quả phù hợp. Việc token vừa được phát hành không tự chứng minh người dùng vừa dùng WebAuthn tại thời điểm đó.
+If an application requires strong or fresh authentication for an action, enforce step-up/recency policies and check appropriate outcomes. A newly issued token alone does not prove the user just performed WebAuthn at that instant.
 
-Một bảng chính sách có thể phân biệt:
+A policy table can distinguish:
 
-| Ngữ cảnh | Ví dụ yêu cầu |
+| Context | Example requirement |
 |---|---|
-| Đọc tài liệu thông thường | Dùng lại phiên còn hợp lệ theo chính sách chung |
-| Thay credential hoặc recovery | Xác thực đủ mới, không chỉ phiên cũ chưa hết hạn |
-| Xuất dữ liệu quản trị | Đạt mức bảo đảm và quyền tài nguyên được quy định |
-| Đăng nhập qua IdP | Xác minh mức bảo đảm nguồn hoặc thực hiện bổ sung theo thiết kế |
+| Normal content viewing | Reuse valid session per general policy |
+| Changing credentials or recovery | Fresh authentication, not merely an unexpired old session |
+| Administrative data export | Meet prescribed assurance level and resource permissions |
+| Login via IdP | Verify source assurance or run supplemental step per design |
 
-Không lấy việc có khóa bảo mật đã đăng ký làm bằng chứng rằng lần SSO hiện tại đã dùng khóa đó. Phải phân biệt credential tồn tại, credential đã dùng và bằng chứng còn được chấp nhận.
+Do not treat having a registered security key as evidence that the current SSO session used that key. Distinguish credential existence, credential used, and still-acceptable evidence.
 
-## 13. Kiểm thử theo vòng đời, không chỉ một lần login thành công
+## 13. Testing across the lifecycle, not just one successful login
 
-Chuẩn bị realm/client thử nghiệm, các loại authenticator dự kiến và danh sách browser/nền tảng cụ thể. Ghi phiên bản, loại credential, policy và trạng thái phiên ban đầu.
+Prepare a test realm/client, expected authenticator types, and a specific browser/platform list. Record versions, credential types, policies, and initial session states.
 
-| Ca kiểm thử | Điều cần xác nhận |
+| Test case | What to confirm |
 |---|---|
-| Đăng ký thành công | Credential gắn đúng tài khoản và đúng loại trong Keycloak |
-| Đăng ký bị hủy hoặc timeout | Không coi là hoàn thành hoặc tạo đường bỏ qua yêu cầu |
-| Authenticator chỉ có UP khi UV bắt buộc | Không hoàn tất theo chính sách yêu cầu UV |
-| Password + WebAuthn | Cả hai trách nhiệm của flow được đáp ứng |
-| Passwordless có username | Không yêu cầu mật khẩu tài khoản trong đường đã chọn |
-| Loginless | Discoverable credential và lựa chọn tài khoản hoạt động đúng |
-| Không thấy conditional UI | Có đường chủ động phù hợp, không tự hạ chính sách |
-| Khóa rời và authenticator nền tảng | Tương thích theo những loại được công bố hỗ trợ |
-| Passkey đồng bộ trên thiết bị khác | Hành vi đúng chính sách đồng bộ và bảo đảm |
-| Credential cũ sau đổi policy | Biết yêu cầu nào còn đáp ứng và yêu cầu nào cần enrollment lại |
-| Có SSO từ phương thức khác | Không vượt qua yêu cầu riêng của client nhạy cảm |
-| Xóa credential bị mất | Không thể dùng lại credential đó; trạng thái phiên được xử lý riêng |
-| Đổi hostname/RP ID trong môi trường thử | Phát hiện ảnh hưởng trước khi thay miền công khai |
-| Nhiều node | Policy, URL và dữ liệu xác thực nhất quán |
-| Recovery và thêm credential mới | Không tạo đường chiếm tài khoản qua hỗ trợ/enrollment |
+| Successful registration | Credential binds to right account and right type in Keycloak |
+| Registration canceled or timed out | Not treated as complete or bypassed |
+| UP-only authenticator when UV required | Does not complete under UV-required policy |
+| Password + WebAuthn | Both flow responsibilities satisfied |
+| Passwordless with username | No account password required on selected path |
+| Loginless | Discoverable credential and account picker work properly |
+| Conditional UI absent | Appropriate explicit trigger exists without lowering policy |
+| Roaming key and platform authenticator | Compatible across declared supported types |
+| Synced passkey on another device | Behavior matches sync and assurance policies |
+| Old credentials after policy change | Know which requirements remain met and which need re-enrollment |
+| Existing SSO from weaker method | Does not bypass sensitive client requirements |
+| Deleting lost credential | Cannot reuse that credential; session state handled separately |
+| Hostname/RP ID change in test env | Impact uncovered before changing public domain |
+| Multiple nodes | Policy, URLs, and authentication data consistent |
+| Recovery and adding new credentials | Support/enrollment paths do not create account takeover vectors |
 
-Đối với ứng dụng, kiểm tra token/assertion và quyền truy cập cuối cùng, không chỉ hộp thoại browser. Không ghi challenge response đầy đủ, token, PIN hay dữ liệu bí mật vào báo cáo dùng chung.
+For applications, verify tokens/assertions and final access rights, not just the browser prompt. Do not record full challenge responses, tokens, PINs, or secrets in shared reports.
 
-## 14. Chẩn đoán những lỗi phổ biến
+## 14. Diagnosing common errors
 
-| Triệu chứng | Hướng kiểm tra |
+| Symptom | Where to check |
 |---|---|
-| Không xuất hiện WebAuthn | Flow/binding, loại credential, policy và hỗ trợ browser |
-| Chỉ yêu cầu khi user đã đăng ký | Conditional subflow có đang dùng điều kiện user configured không? |
-| Đăng ký được nhưng loginless không thấy | Có đúng loại passwordless và discoverable credential không? |
-| Khóa chỉ chạm được nhưng bị từ chối | Policy có yêu cầu UV mà khóa chưa đáp ứng không? |
-| Đăng ký lỗi sau đổi domain | RP ID, origin và hostname công khai có còn khớp không? |
-| Một thiết bị hoạt động, thiết bị khác không | Nền tảng, provider, khả năng sync và cách mở UI |
-| Không có gợi ý passkey autofill | Thử UI chủ động phù hợp; không suy credential đã bị xóa |
-| Lỗi sau siết attestation | Khả năng cung cấp chứng minh và chuỗi tin cậy của thiết bị |
-| Client quản trị không hỏi WebAuthn | Kiểm tra dùng lại SSO và mọi nhánh thành công |
-| Xóa passkey nhưng API vẫn hoạt động | Phân biệt credential với session/token đã phát hành |
+| WebAuthn does not appear | Flow/binding, credential type, policy, and browser support |
+| Only prompted if user registered | Conditional subflow using user-configured condition? |
+| Registered but absent in loginless | Correct passwordless type and discoverable credential? |
+| Key touch works but rejected | Policy requiring UV that the key did not satisfy? |
+| Registration fails after domain change | Do RP ID, origin, and public hostname still match? |
+| Works on one device, fails on another | Platform, provider, sync availability, and UI trigger |
+| No passkey autofill suggestion | Try explicit modal UI; do not assume credential deleted |
+| Errors after tightening attestation | Device proof capability and trust chain |
+| Admin client skips WebAuthn | Inspect SSO reuse and all succeeding branches |
+| Passkey deleted but API still works | Distinguish credential from already-issued sessions/tokens |
 
-Một lỗi kiểu `NotAllowedError` của browser không tự cho biết người dùng chắc chắn thiếu credential. Hủy thao tác, timeout hoặc không đáp ứng điều kiện môi trường có thể cần được phân biệt bằng bằng chứng phù hợp. Tránh hướng dẫn người dùng xóa toàn bộ credential chỉ từ một tên lỗi chung.
+A browser `NotAllowedError` does not automatically prove the user lacks a credential. Cancellation, timeout, or unmet environment conditions may need to be separated using appropriate evidence. Avoid instructing users to delete all credentials based solely on one generic error name.
 
-## 15. Bài tập tình huống
+## 15. Scenario exercise
 
-Nền tảng bật passwordless cho nhóm quản trị. Policy để UV ở mức ưu tiên, flow còn một nhánh mật khẩu không có yếu tố bổ sung và credential dự phòng chưa được chuẩn bị. Một số người dùng chỉ chạm khóa mà không nhập PIN. Đội triển khai tuyên bố mọi phiên quản trị đã là MFA chống phishing.
+A platform enables passwordless for administrators. Policy sets UV to preferred, the flow still has a password branch without a second factor, and backup credentials are not set up. Some users only tap their key without entering a PIN. The deployment team announces that all admin sessions are now phishing-resistant MFA.
 
-Hãy phân tích các kết luận chưa có đủ bằng chứng.
+Analyze the unsupported conclusions.
 
-Một lời giải phù hợp là passwordless không tự đồng nghĩa MFA; cần kiểm tra UV thực sự và chính sách authenticator. Một đường mật khẩu còn tồn tại cũng có thể tạo phiên không dùng WebAuthn. Việc chỉ thử tài khoản đã có credential chưa bao phủ enrollment và recovery.
+An appropriate solution is that passwordless does not automatically equal MFA; actual UV enforcement and authenticator policy must be verified. A remaining password path can also create sessions without WebAuthn. Testing only accounts that already have credentials omits enrollment and recovery.
 
-Cần xác định mức bảo đảm yêu cầu, cấu hình UV/flow phù hợp, kiểm thử mọi đường thành công và chuẩn bị dự phòng trước khi áp dụng rộng. Cuối cùng, xác minh ứng dụng chỉ chấp nhận ngữ cảnh đáp ứng chính sách; không kết luận từ tên tính năng hay một biểu tượng khóa trên giao diện.
+Define the required assurance level, configure appropriate UV and flows, test all successful paths, and prepare backups before broad rollout. Finally, verify that applications accept only contexts meeting policy—never conclude security from a feature name or a lock icon in the UI.

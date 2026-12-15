@@ -1,215 +1,215 @@
-# Cập nhật control sau incident
+# Update controls after an incident
 
-## Mục tiêu
+## Objective
 
-Sau khi xử lý một sự cố an ninh, tổ chức cần chuyển bằng chứng và bài học thu được thành thay đổi cụ thể trong các biện pháp kiểm soát. Một sự cố có thể cho thấy kiểm soát chưa được thiết kế đúng, cấu hình đã drift, quy trình không được thực hiện, cảnh báo không đến đúng người hoặc phạm vi tài sản chưa được kiểm kê đầy đủ. Nếu chỉ đóng ticket sự cố mà không cập nhật control, cùng một đường tấn công có thể xuất hiện ở hệ thống khác.
+After handling a security incident, an organization must translate gathered evidence and lessons into concrete changes across its controls. An incident may reveal that a control was poorly designed, configuration drifted, a process was not followed, alerts did not reach the right person, or asset scope was incompletely inventoried. Closing the incident ticket without updating controls allows the same attack path to recur in other systems.
 
-Cập nhật control sau incident là hoạt động có hệ thống nhằm xác định khoảng trống, chọn biện pháp sửa phù hợp, triển khai, kiểm thử và duy trì hiệu quả. Mục tiêu không phải thêm càng nhiều kiểm soát càng tốt, mà là xử lý nguyên nhân và điều kiện đã cho phép sự cố xảy ra hoặc làm tăng tác động.
+Updating controls after an incident is a systematic activity to identify gaps, select appropriate fixes, implement, test, and sustain effectiveness. The goal is not to pile on as many controls as possible, but to address the root causes and conditions that allowed the incident to happen or amplified its impact.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân tích sự cố để xác định control thất bại, thiếu hoặc không được thực thi.
-- Chuyển bài học thành hành động phòng ngừa, phát hiện, ứng phó và khôi phục.
-- Gắn control mới hoặc thay đổi với tài sản, owner, bằng chứng và tiêu chí kiểm thử.
-- Quản lý thay đổi control qua review, rollout, release gate và theo dõi drift.
-- Xác minh hiệu quả và cập nhật tài liệu, runbook cùng case study.
+- Analyze an incident to identify controls that failed, were missing, or were not enforced.
+- Convert lessons into preventive, detective, responsive, and recovery actions.
+- Tie new or modified controls to assets, owners, evidence, and test criteria.
+- Manage control changes through review, rollout, release gates, and drift tracking.
+- Verify effectiveness and update documentation, runbooks, and case studies.
 
-## 1. Từ sự cố đến cải tiến control
+## 1. From incident to control improvement
 
-Sự cố cung cấp bằng chứng về cách hệ thống hoạt động trong điều kiện thực tế. Timeline, log, cấu hình, quyết định ứng phó và phạm vi ảnh hưởng giúp nhóm kiểm tra các giả định trước đó. Một control có thể đã tồn tại trên tài liệu nhưng không áp dụng cho tài sản bị ảnh hưởng; một cảnh báo có thể phát ra nhưng không có người xử lý; hoặc một biện pháp kỹ thuật có thể hoạt động nhưng bị vô hiệu hóa bởi thay đổi sau đó.
+Incidents provide evidence of how systems actually behave under real conditions. Timelines, logs, configurations, response decisions, and impact scope let teams test prior assumptions. A control may exist on paper yet not apply to the affected asset; an alert may fire yet have no handler; or a technical safeguard may work until disabled by a later change.
 
-Phân biệt các dạng khoảng trống:
+Distinguish types of gaps:
 
-| Dạng khoảng trống | Dấu hiệu | Hướng cập nhật |
+| Gap type | Indicator | Update direction |
 |---|---|---|
-| Thiếu control | Không có biện pháp xử lý đường tấn công | Thiết kế control phù hợp và xác định owner |
-| Lỗi thiết kế | Control không bao phủ tình huống hoặc ranh giới tin cậy | Sửa kiến trúc, policy hoặc phạm vi bảo vệ |
-| Lỗi triển khai | Control được thiết kế nhưng cấu hình sai hoặc thiếu ở một số tài sản | Chuẩn hóa cấu hình và kiểm tra toàn bộ phạm vi |
-| Lỗi vận hành | Control có nhưng không được duy trì hoặc phản hồi | Sửa quy trình, phân quyền, lịch rà soát và đào tạo |
-| Lỗi phát hiện | Tín hiệu không được thu thập, phân tích hoặc chuyển đúng người | Bổ sung telemetry, logic cảnh báo và escalation |
-| Lỗi khôi phục | Hệ thống quay lại trạng thái dễ bị xâm nhập | Cập nhật baseline, backup, validation và recovery gate |
+| Missing control | No measure addressing the attack path | Design appropriate control and assign owner |
+| Design flaw | Control does not cover the scenario or trust boundary | Fix architecture, policy, or protection scope |
+| Implementation error | Control designed, yet misconfigured or missing on some assets | Standardize config and check entire scope |
+| Operational failure | Control exists, yet is not maintained or acted upon | Fix process, permissions, review schedule, and training |
+| Detection failure | Signal not collected, analyzed, or routed to right person | Add telemetry, alert logic, and escalation |
+| Recovery failure | System reverts to a vulnerable state | Update baseline, backups, validation, and recovery gates |
 
-Không mặc định mọi sự cố đều cần thêm công cụ. Có thể nguyên nhân là quyền quá rộng, inventory lỗi thời, thiếu người chịu trách nhiệm hoặc quy trình thay đổi không kiểm tra tác động bảo mật.
+Do not assume every incident calls for adding a new tool. The root cause may be overly broad permissions, stale inventory, missing ownership, or a change process that skips security impact checks.
 
-## 2. Thu thập bằng chứng và tái dựng đường tấn công
+## 2. Gathering evidence and reconstructing the attack path
 
-Trước khi đề xuất thay đổi, tổng hợp bằng chứng từ hồ sơ incident:
+Before proposing changes, synthesize evidence from the incident record:
 
-- Timeline từ tín hiệu đầu tiên đến phát hiện, containment, eradication và recovery.
-- Tài sản, danh tính, endpoint, dependency, luồng dữ liệu và môi trường bị ảnh hưởng.
-- Đường vào, bước di chuyển ngang, quyền được sử dụng và tài sản đích.
-- Control hiện có ở mỗi bước và bằng chứng cho thấy chúng đã hoạt động hoặc thất bại.
-- Cảnh báo được tạo, người nhận, thời gian phản hồi và hành động đã thực hiện.
-- Thay đổi cấu hình, ngoại lệ, release hoặc quyết định vận hành có liên quan.
-- Phạm vi chưa xác định và giới hạn của dữ liệu điều tra.
+- Timeline from first signal to detection, containment, eradication, and recovery.
+- Affected assets, identities, endpoints, dependencies, data flows, and environments.
+- Entry point, lateral movement steps, used permissions, and target assets.
+- Existing controls at each step and evidence showing whether they worked or failed.
+- Alerts generated, recipients, response times, and actions taken.
+- Related configuration changes, exceptions, releases, or operational decisions.
+- Unconfirmed scope and investigative data limitations.
 
-Vẽ lại đường tấn công với các điểm kiểm soát. Đánh dấu control nào đã ngăn chặn, control nào chỉ phát hiện, control nào bị vượt qua và nơi không có kiểm soát. Gắn từng kết luận với bằng chứng, tránh suy luận từ một log đơn lẻ. Nếu nguyên nhân chưa chắc chắn, ghi rõ giả thuyết và kế hoạch xác minh.
+Redraw the attack path with control checkpoints. Mark which controls blocked, which only detected, which were bypassed, and where no control existed. Tie each conclusion to evidence, avoiding inferences from a single log line. Where causes remain uncertain, record hypotheses and verification plans.
 
-## 3. Chọn loại control cần cập nhật
+## 3. Choosing control types to update
 
-Chọn biện pháp theo nguyên nhân và vị trí trong đường tấn công. Có thể cập nhật nhiều lớp:
+Select measures based on cause and position along the attack path. Multiple layers may be updated:
 
 ### Preventive controls
 
-Giảm khả năng sự cố xảy ra hoặc hạn chế đường khai thác: xác thực mạnh, quyền tối thiểu, phân đoạn mạng, validation, allowlist, secure configuration, ký artifact, release gate và quản lý dependency. Kiểm tra rằng control áp dụng cho mọi đường truy cập liên quan, kể cả API nội bộ, tài khoản máy và pipeline.
+Reduce the likelihood of an incident or restrict exploitation paths: strong authentication, least privilege, network segmentation, validation, allowlists, secure configurations, artifact signing, release gates, and dependency management. Verify controls apply to every relevant access path, including internal APIs, machine accounts, and pipelines.
 
 ### Detective controls
 
-Phát hiện hành vi hoặc trạng thái bất thường: audit log, telemetry, EDR, cảnh báo quyền mới, phát hiện egress, giám sát thay đổi cấu hình và drift. Bảo đảm dữ liệu đủ ngữ cảnh, alert có owner, ngưỡng hợp lý và có quy trình xử lý.
+Detect anomalous behavior or state: audit logs, telemetry, EDR, alerts on new permissions, egress detection, configuration change monitoring, and drift detection. Ensure data has sufficient context, alerts have owners, thresholds are reasonable, and handling workflows exist.
 
 ### Responsive controls
 
-Giúp đội ứng phó hành động nhanh và nhất quán: runbook, tự động thu hồi token, cô lập workload, dừng pipeline, chặn endpoint, thông báo và escalation. Xác định quyền thực hiện, điều kiện kích hoạt, cách rollback và người xác minh.
+Enable responders to act rapidly and consistently: runbooks, automated token revocation, workload isolation, pipeline halts, endpoint blocking, notifications, and escalation. Define execution authority, trigger conditions, rollback methods, and verifiers.
 
 ### Recovery controls
 
-Đưa hệ thống về trạng thái đáng tin cậy: dựng lại từ image sạch, xoay vòng credential, xác minh backup, kiểm tra integrity, mở lại traffic theo từng bước và theo dõi tăng cường. Kiểm tra rằng recovery không tái sử dụng thành phần hoặc cấu hình đã gây sự cố.
+Return systems to a trusted state: rebuilding from clean images, rotating credentials, verifying backups, checking integrity, phased traffic reopening, and heightened monitoring. Verify recovery does not reuse components or configurations that caused the incident.
 
-Một thay đổi có thể tác động nhiều nhóm control. Ví dụ, giảm quyền service account vừa ngăn truy cập quá mức, vừa giảm phạm vi ảnh hưởng nếu credential bị lộ; đồng thời cần cập nhật log và runbook để phát hiện việc dùng quyền bất thường.
+A single change can strengthen multiple control groups. For instance, narrowing service account permissions prevents over-broad access while limiting blast radius if credentials leak; simultaneously, logging and runbooks must be updated to detect anomalous privilege usage.
 
-## 4. Chuyển bài học thành action có thể quản lý
+## 4. Turning lessons into manageable actions
 
-Mỗi hành động cải tiến cần có cấu trúc rõ:
+Every improvement action needs clear structure:
 
-| Trường | Nội dung |
+| Field | Content |
 |---|---|
-| Finding | Khoảng trống hoặc nguyên nhân được hỗ trợ bởi bằng chứng |
-| Control hiện tại | Control liên quan và trạng thái thực tế |
-| Thay đổi đề xuất | Cấu hình, quy trình, kiến trúc hoặc năng lực cần cập nhật |
-| Phạm vi | Tài sản, service, môi trường, danh tính và nhóm bị tác động |
-| Owner | Người chịu trách nhiệm triển khai và người phê duyệt |
-| Ưu tiên | Mức rủi ro, tác động và thời hạn mục tiêu |
-| Bằng chứng hoàn tất | Cấu hình, commit, test, log hoặc kết quả xác minh |
-| Tiêu chí hiệu quả | Điều kiện có thể kiểm tra để chứng minh control hoạt động |
-| Theo dõi | Ngày rà soát, metric và điều kiện mở lại |
+| Finding | Evidence-backed gap or root cause |
+| Current control | Related control and actual state |
+| Proposed change | Configuration, process, architecture, or capability to update |
+| Scope | Affected assets, services, environments, identities, and teams |
+| Owner | Implementing owner and approver |
+| Priority | Risk level, impact, and target deadline |
+| Completion evidence | Configuration, commit, test, log, or verification result |
+| Effectiveness criteria | Testable condition proving the control works |
+| Tracking | Review date, metrics, and reopen conditions |
 
-Chia hành động thành khắc phục tức thời, cải tiến ngắn hạn và thay đổi kiến trúc dài hạn. Hành động tức thời có thể thu hồi credential hoặc đóng endpoint; thay đổi dài hạn có thể tách trust zone hoặc thay cơ chế cấp quyền. Liên kết các hành động phụ thuộc để tránh đóng finding khi chỉ hoàn thành bước đầu.
+Split actions into immediate fixes, short-term improvements, and long-term architectural changes. An immediate action might revoke a credential or close an endpoint; a long-term change might separate trust zones or replace credential provisioning mechanisms. Link dependent actions so a finding is not closed when only the initial step finishes.
 
-Không dùng mô tả mơ hồ như “tăng cường bảo mật” hoặc “cải thiện giám sát”. Viết tiêu chí có thể xác minh, chẳng hạn “mọi service account production chỉ có quyền trên resource được khai báo; thay đổi quyền tạo alert trong thời gian mục tiêu; test xác nhận truy cập ngoài scope bị từ chối”.
+Avoid vague descriptions such as "strengthen security" or "improve monitoring." Write verifiable criteria, such as "every production service account only holds permissions on declared resources; permission changes alert within the target time; tests confirm out-of-scope access is denied."
 
-## 5. Đánh giá ưu tiên và tác động phụ
+## 5. Assessing priority and side effects
 
-Ưu tiên dựa trên mức giảm rủi ro, phạm vi áp dụng, khả năng tái diễn và chi phí triển khai. Xem xét:
+Prioritize based on risk reduction, applicability scope, recurrence likelihood, and implementation cost. Consider:
 
-- Mức nghiêm trọng và khả năng khai thác của đường tấn công đã xảy ra.
-- Số tài sản, tenant, người dùng và môi trường có cùng điểm yếu.
-- Mức nhạy cảm dữ liệu và quyền mà kẻ tấn công đã đạt được.
-- Khả năng control mới ngăn chặn, phát hiện hoặc giới hạn tác động.
-- Khả năng triển khai nhanh, rủi ro gián đoạn và phụ thuộc kỹ thuật.
-- Nguy cơ tạo điểm lỗi tập trung hoặc làm suy yếu quy trình khác.
+- Severity and exploitability of the realized attack path.
+- Number of assets, tenants, users, and environments sharing the weakness.
+- Sensitivity of data and privileges achieved by the attacker.
+- Ability of the new control to prevent, detect, or limit impact.
+- Speed of deployment, disruption risk, and technical dependencies.
+- Risk of creating a central point of failure or weakening other workflows.
 
-Trước khi áp dụng diện rộng, đánh giá false positive, ảnh hưởng hiệu năng, tương thích và khả năng vận hành. Ví dụ, chặn toàn bộ egress có thể giảm nguy cơ rò rỉ nhưng làm hỏng dịch vụ phụ thuộc bên ngoài; thay đổi MFA có thể ảnh hưởng tài khoản máy nếu không thiết kế luồng xác thực phù hợp. Thử nghiệm trong phạm vi nhỏ, chuẩn bị rollback và thông báo cho owner.
+Before rolling out broadly, evaluate false positives, performance impact, compatibility, and operability. For example, blocking all egress reduces exfiltration risk yet breaks externally dependent services; changing MFA may break machine accounts without proper authentication flows. Pilot in narrow scope, prepare rollback, and notify owners.
 
-## 6. Quy trình cập nhật control
+## 6. Control update workflow
 
 ```mermaid
 flowchart TD
-    A[Incident evidence] --> B[Tái dựng đường tấn công]
-    B --> C[Phân tích control gap]
-    C --> D[Đề xuất action và tiêu chí hiệu quả]
-    D --> E[Ưu tiên, owner và phê duyệt]
-    E --> F[Thiết kế và triển khai thay đổi]
-    F --> G[Kiểm thử và xác minh phạm vi]
-    G --> H{Control đạt yêu cầu?}
-    H -->|Chưa| I[Điều chỉnh và kiểm thử lại]
+    A[Incident evidence] --> B[Reconstruct attack path]
+    B --> C[Analyze control gaps]
+    C --> D[Propose actions and effectiveness criteria]
+    D --> E[Prioritize, assign owner, and approve]
+    E --> F[Design and deploy changes]
+    F --> G[Test and verify scope]
+    G --> H{Control meets requirements?}
+    H -->|No| I[Adjust and retest]
     I --> G
-    H -->|Đạt| J[Cập nhật baseline, policy và runbook]
-    J --> K[Giám sát hiệu quả và drift]
-    K --> L[Rà soát định kỳ]
+    H -->|Yes| J[Update baseline, policies, and runbooks]
+    J --> K[Monitor effectiveness and drift]
+    K --> L[Periodic review]
 ```
 
-Các bước triển khai:
+Implementation steps:
 
-1. **Phân tích:** nối timeline, tài sản và bằng chứng với control đã thất bại hoặc thiếu.
-2. **Đề xuất:** mô tả thay đổi, phạm vi, owner, ưu tiên và tiêu chí thành công.
-3. **Review:** mời chủ sở hữu control, kiến trúc, vận hành và bảo mật đánh giá tác động.
-4. **Triển khai:** dùng quy trình change management, review mã/cấu hình và release gate phù hợp.
-5. **Kiểm thử:** kiểm tra cả trường hợp được phép và bị từ chối; xác minh trên toàn bộ phạm vi.
-6. **Cập nhật chuẩn:** sửa policy, baseline, inventory, threat model, runbook và tài liệu liên quan.
-7. **Theo dõi:** đo hiệu quả, kiểm tra drift và mở lại action nếu control không còn đáp ứng.
+1. **Analyze:** connect timeline, assets, and evidence to failed or missing controls.
+2. **Propose:** describe change, scope, owner, priority, and success criteria.
+3. **Review:** invite control owners, architecture, operations, and security to assess impact.
+4. **Deploy:** follow change management, code/config review, and appropriate release gates.
+5. **Test:** verify both allowed and denied cases; validate across entire scope.
+6. **Update standards:** revise policies, baselines, inventory, threat models, runbooks, and related documentation.
+7. **Monitor:** measure effectiveness, watch for drift, and reopen actions if controls degrade.
 
-## 7. Xác minh control sau thay đổi
+## 7. Verifying controls after change
 
-Không đóng action chỉ vì cấu hình đã được merge hoặc tài liệu đã được sửa. Xác minh hành vi thực tế:
+Do not close an action merely because a config was merged or a document updated. Verify live behavior:
 
-- Kiểm thử đường tấn công cũ và xác nhận bước gây sự cố không còn khả thi trong điều kiện đã xác định.
-- Kiểm thử các đường truy cập hợp lệ để bảo đảm control không làm hỏng nghiệp vụ.
-- Kiểm tra tất cả asset, region, tenant và môi trường trong phạm vi.
-- Xác minh log, alert và routing đến owner bằng một sự kiện thử nghiệm an toàn.
-- Kiểm tra quyền, cấu hình và phiên bản runtime thực tế sau rollout.
-- Kiểm tra rollback hoặc recovery path nếu control mới gây gián đoạn.
+- Test the old attack path and confirm the step causing the incident is no longer feasible under identified conditions.
+- Test legitimate access paths to ensure the control does not break business operations.
+- Inspect all assets, regions, tenants, and environments in scope.
+- Verify logs, alerts, and routing to owners using a safe test event.
+- Inspect effective permissions, configs, and runtime versions after rollout.
+- Test rollback or recovery paths in case the new control causes disruption.
 
-Nếu sự cố xuất phát từ quyền bị lạm dụng, cần kiểm tra cả quyền hiện tại lẫn credential cũ, token, session và bản sao secret. Nếu sự cố liên quan đến artifact, xác minh digest của artifact đang chạy và các bản đã phân phối. Bằng chứng phải gắn với thời điểm, môi trường và người thực hiện.
+If the incident stemmed from abused permissions, verify both current permissions and old credentials, tokens, sessions, and secret copies. If the incident involved artifacts, verify running artifact digests and distributed copies. Evidence must carry timestamp, environment, and executor.
 
-## 8. Cập nhật hệ thống quản trị và tài liệu
+## 8. Updating governance systems and documentation
 
-Khi control thay đổi, cập nhật những nguồn có thể được dùng để ra quyết định:
+When controls change, update sources used for decision-making:
 
-- Control catalog: mục tiêu, phạm vi, owner, trạng thái và bằng chứng.
-- Asset inventory: nhãn, quyền, exposure, dependency và quan hệ liên quan.
-- Threat model và attack path: điểm vào, trust boundary, tài sản đích và giả định mới.
-- Security baseline và policy: cấu hình bắt buộc, ngoại lệ và điều kiện release.
-- Runbook: tín hiệu, hành động containment, escalation, xác minh và rollback.
-- Release gate và test suite: kiểm tra ngăn tái diễn trước khi deploy.
-- Case study/training: tình huống đã ẩn danh và bài học cần thực hành.
+- Control catalog: objective, scope, owner, status, and evidence.
+- Asset inventory: labels, permissions, exposure, dependencies, and relationships.
+- Threat model and attack paths: entry points, trust boundaries, target assets, and new assumptions.
+- Security baselines and policies: mandatory configs, exceptions, and release conditions.
+- Runbooks: signals, containment actions, escalation, verification, and rollback.
+- Release gates and test suites: checks preventing recurrence before deployment.
+- Case studies/training: anonymized scenarios and practical lessons.
 
-Nếu một control áp dụng cho nhiều service, cập nhật danh sách consumer và owner để tránh chỉ sửa hệ thống xảy ra sự cố. Dùng version hoặc change record để có thể xác định control nào có hiệu lực tại thời điểm incident.
+If a control applies across multiple services, update the consumer and owner list rather than fixing only the system where the incident occurred. Use versions or change records so it remains clear which controls were active at incident time.
 
-## 9. Ví dụ: credential của service account bị lạm dụng
+## 9. Example: service account credential abused
 
-Một sự cố cho thấy credential của service account trong pipeline bị lộ và được dùng để đọc dữ liệu từ nhiều bucket. Điều tra phát hiện credential tồn tại lâu, role có quyền đọc toàn bộ storage và log không phân biệt được job hợp lệ với hành động bất thường.
+An incident reveals a pipeline service account credential was exposed and used to read data across multiple buckets. Investigation finds the credential was long-lived, its role held read access across all storage, and logs could not distinguish legitimate jobs from anomalous actions.
 
-Nhóm xác định các control gap: credential không có vòng đời ngắn; quyền không theo phạm vi job; secret được lưu trong biến môi trường có thể truy cập rộng; cảnh báo không phát hiện việc đọc dữ liệu bất thường; và runbook chưa có bước thu hồi token của workload.
+The team identifies control gaps: the credential lacked short lifetimes; permissions were not job-scoped; secrets were stored in broadly accessible environment variables; alerts failed to catch anomalous data reads; and the runbook lacked steps to revoke workload tokens.
 
-Các action được chia thành:
+Actions are divided into:
 
-- Ngay lập tức: thu hồi credential, xoay vòng secret liên quan, rà soát truy cập bucket và giới hạn quyền hiện tại.
-- Ngắn hạn: cấp danh tính riêng cho từng pipeline/job, giới hạn resource scope, dùng secret store và tăng audit log theo principal/object.
-- Dài hạn: chuyển sang credential ngắn hạn hoặc workload identity, thêm policy kiểm tra quyền trong pipeline và cảnh báo khi job đọc ngoài tập resource đã khai báo.
-- Ứng phó: cập nhật runbook để truy tìm job, runner, token và object đã truy cập; kiểm thử quy trình thu hồi trong diễn tập.
+- Immediate: revoke credentials, rotate related secrets, review bucket access, and narrow current permissions.
+- Short-term: issue distinct identities per pipeline/job, restrict resource scopes, use a secret store, and enrich audit logs by principal/object.
+- Long-term: migrate to short-lived credentials or workload identities, add pipeline permission policy checks, and alert when jobs read outside declared resource sets.
+- Response: update runbooks to trace jobs, runners, tokens, and accessed objects; drill revocation workflows in exercises.
 
-Nhóm xác minh bằng cách chạy job thử nghiệm với quyền cần thiết, kiểm tra truy cập ngoài scope bị từ chối, xác nhận log ghi principal và object, và mô phỏng thu hồi token. Sau đó, inventory, baseline quyền, release gate và runbook được cập nhật cho các pipeline cùng mẫu.
+The team verifies by running a test job with required permissions, checking out-of-scope access is denied, confirming logs record principal and object, and simulating token revocation. Inventory, permission baselines, release gates, and runbooks are then updated for all pipelines using the same pattern.
 
-## 10. Đo lường hiệu quả cải tiến
+## 10. Measuring improvement effectiveness
 
-Chọn chỉ số phản ánh việc control có hoạt động và có được duy trì:
+Choose metrics reflecting whether controls operate and remain sustained:
 
-| Chỉ số | Cách sử dụng |
+| Metric | How to use |
 |---|---|
-| Tỷ lệ action có owner và tiêu chí test | Đo chất lượng kế hoạch cải tiến |
-| Tỷ lệ control được xác minh sau triển khai | Đo mức hoàn tất thực chất |
-| Tỷ lệ tái diễn cùng đường tấn công | Đánh giá hiệu quả ngăn tái diễn |
-| Thời gian từ incident đến control update | Theo dõi độ trễ cải tiến |
-| Tỷ lệ asset nằm trong phạm vi control | Phát hiện điểm mù triển khai |
-| Tỷ lệ drift hoặc policy violation | Đo khả năng duy trì control |
-| Thời gian phát hiện và containment trong diễn tập | Đánh giá control phát hiện và ứng phó |
+| Percentage of actions with owner and test criteria | Measures improvement plan quality |
+| Percentage of controls verified post-deployment | Measures substantive completion |
+| Recurrence rate of same attack path | Evaluates recurrence prevention effectiveness |
+| Time from incident to control update | Tracks improvement lag |
+| Percentage of assets covered by control | Detects deployment blind spots |
+| Drift or policy violation rate | Measures control sustainability |
+| Detection and containment time in drills | Evaluates detective and responsive controls |
 
-Không đánh giá thành công chỉ bằng số lượng action đã đóng. Một action có thể đóng nhanh nhưng không thay đổi được hành vi thực tế. Rà soát mẫu bằng chứng, kết quả kiểm thử và sự cố tái diễn để đánh giá chất lượng.
+Never measure success solely by closed action counts. An action can close quickly without changing live behavior. Review sample evidence, test results, and recurring incidents to evaluate quality.
 
-## 11. Sai lầm thường gặp
+## 11. Common mistakes
 
-- **Chỉ sửa điểm bị khai thác:** bỏ sót các tài sản khác dùng cùng mẫu cấu hình hoặc credential. Tìm nguyên nhân chung và mở rộng phạm vi.
-- **Thêm công cụ mà không sửa quyền:** không loại bỏ đường tấn công cốt lõi. Xem lại trust boundary, identity và quyền thực tế.
-- **Viết lại policy nhưng không triển khai:** tạo khoảng cách giữa tài liệu và runtime. Gắn policy với release gate và kiểm tra cấu hình.
-- **Đóng action khi merge:** chưa chứng minh control hoạt động trên production. Kiểm thử sau rollout và đọc bằng chứng runtime.
-- **Không cập nhật runbook:** đội ứng phó tiếp tục dùng quy trình cũ. Sửa và diễn tập lại các bước bị ảnh hưởng.
-- **Áp dụng thay đổi quá rộng:** có thể gây gián đoạn hoặc tạo bypass. Thử nghiệm theo giai đoạn và chuẩn bị rollback.
-- **Không có owner duy trì:** control dần drift. Gán người chịu trách nhiệm và lịch rà soát.
-- **Không ẩn danh bài học:** tài liệu đào tạo có thể tiết lộ dữ liệu hoặc cấu trúc nhạy cảm. Loại bỏ định danh và secret trước khi chia sẻ.
+- **Fixing only the exploited point:** misses other assets sharing the same config pattern or credentials. Identify common causes and broaden scope.
+- **Adding tools without fixing permissions:** fails to remove core attack paths. Re-examine trust boundaries, identities, and effective permissions.
+- **Rewriting policies without deploying them:** creates gaps between docs and runtime. Bind policies to release gates and config checks.
+- **Closing actions on merge:** does not prove controls operate in production. Test post-rollout and inspect runtime evidence.
+- **Failing to update runbooks:** responders keep using outdated procedures. Revise and drill affected steps.
+- **Applying overly broad changes:** can cause outages or invite bypasses. Roll out in phases and prepare rollbacks.
+- **Lacking maintenance owners:** controls gradually drift. Assign accountable owners and review schedules.
+- **Not anonymizing lessons:** training materials may leak sensitive data or architecture. Strip identifiers and secrets before sharing.
 
-## 12. Checklist cập nhật control sau incident
+## 12. Checklist for updating controls after an incident
 
-- [ ] Tái dựng timeline và đường tấn công bằng bằng chứng.
-- [ ] Xác định control thiếu, lỗi thiết kế, lỗi triển khai, vận hành hoặc phát hiện.
-- [ ] Xác định các tài sản và hệ thống khác có cùng điểm yếu.
-- [ ] Đề xuất preventive, detective, responsive và recovery control phù hợp.
-- [ ] Ghi action, owner, ưu tiên, phạm vi và tiêu chí hiệu quả.
-- [ ] Review tác động nghiệp vụ, tương thích và kế hoạch rollback.
-- [ ] Triển khai qua change management và release gate.
-- [ ] Kiểm thử đường tấn công cũ, luồng hợp lệ và toàn bộ phạm vi.
-- [ ] Cập nhật control catalog, inventory, policy, threat model và runbook.
-- [ ] Đo drift, tái diễn và hiệu quả qua vận hành/diễn tập.
+- [ ] Reconstructed timeline and attack path with evidence.
+- [ ] Identified missing controls, design flaws, implementation, operational, or detection failures.
+- [ ] Identified other assets and systems sharing the same weakness.
+- [ ] Proposed appropriate preventive, detective, responsive, and recovery controls.
+- [ ] Documented actions, owners, priorities, scope, and effectiveness criteria.
+- [ ] Reviewed business impact, compatibility, and rollback plans.
+- [ ] Deployed via change management and release gates.
+- [ ] Tested old attack path, legitimate flows, and full scope.
+- [ ] Updated control catalog, inventory, policies, threat model, and runbooks.
+- [ ] Measured drift, recurrence, and effectiveness through operations/drills.
 
-## Kết luận
+## Conclusion
 
-Cập nhật control sau incident biến kinh nghiệm điều tra thành thay đổi có thể kiểm chứng trong cách tổ chức bảo vệ hệ thống. Quy trình hiệu quả bắt đầu từ bằng chứng và đường tấn công, xác định đúng khoảng trống, gán owner và tiêu chí thành công, sau đó triển khai, kiểm thử và cập nhật toàn bộ nguồn quản trị liên quan. Chỉ khi control hoạt động trong phạm vi thực tế và được theo dõi lâu dài, tổ chức mới giảm được nguy cơ tái diễn.
+Updating controls after an incident transforms investigative experience into verifiable changes in how an organization protects its systems. An effective workflow starts from evidence and attack paths, pinpoints exact gaps, assigns owners and success criteria, then deploys, tests, and updates all related governance sources. Only when controls operate across real scope and are monitored long-term does an organization reduce recurrence risk.

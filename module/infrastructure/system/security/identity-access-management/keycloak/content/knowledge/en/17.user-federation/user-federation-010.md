@@ -1,331 +1,331 @@
-# Đổi mật khẩu, khóa tài khoản và xóa người dùng từ nguồn ngoài
+# Password Changes, Account Lockouts, and User Deletion from External Sources
 
-Khi Keycloak liên kết người dùng từ LDAP, Active Directory hoặc một kho người dùng bên ngoài, hồ sơ hiển thị trong Keycloak không nhất thiết là nơi sở hữu mật khẩu hay trạng thái tài khoản. Một thao tác “reset”, “disable” hoặc “delete” có thể tác động đến nguồn ngoài, dữ liệu cục bộ, phiên đăng nhập hoặc chỉ một phần trong số đó.
+When Keycloak links users from LDAP, Active Directory, or an external user store, the profile shown in Keycloak is not necessarily the owner of the password or account status. A "reset," "disable," or "delete" action can affect the external source, local data, login sessions, or only a subset of them.
 
-Muốn vận hành an toàn, cần trả lời được ba câu hỏi cho từng thao tác: hệ thống nào có thẩm quyền, thay đổi được ghi ở đâu và đến khi nào ứng dụng thực sự ngừng chấp nhận truy cập. Bài học này tập trung vào User federation, đặc biệt là LDAP/Active Directory, với các nguyên tắc có thể áp dụng khi đánh giá provider lưu trữ người dùng khác. Đây không phải quy trình quản trị tài khoản của Identity Provider được kết nối qua Identity Brokering OIDC/SAML.
+To operate safely, answer three questions for every action: which system holds authority, where changes are written, and when applications actually stop accepting access. This lesson focuses on User federation, particularly LDAP/Active Directory, with principles applicable when evaluating other user storage providers. This is not the account administration workflow for Identity Providers connected via OIDC/SAML Identity Brokering.
 
-## 1. Mô hình vòng đời: một người dùng, nhiều trạng thái
+## 1. Lifecycle Model: One User, Multiple States
 
-Giả sử một nhân viên có:
+Suppose an employee has:
 
-- Tài khoản gốc trong LDAP.
-- Bản ghi người dùng đã import và liên kết với provider tại Keycloak.
-- Mật khẩu được xác thực ở LDAP, hoặc thông tin xác thực cục bộ nếu mô hình đã cho phép.
-- Phiên SSO tại Keycloak.
-- Phiên ứng dụng, refresh token và access token do các client sử dụng.
+- An authoritative account in LDAP.
+- An imported user record linked to the provider in Keycloak.
+- A password verified in LDAP, or local credentials if permitted by the model.
+- An SSO session in Keycloak.
+- Application sessions, refresh tokens, and access tokens held by clients.
 
-Các lớp này không cùng một đối tượng và không có vòng đời hoàn toàn đồng nhất.
+These layers are not the same object and do not share an identical lifecycle.
 
 ```mermaid
 flowchart LR
-    S[(Nguồn người dùng bên ngoài)] -->|Đọc, xác thực hoặc ghi theo provider| K[Người dùng liên kết trong Keycloak]
-    K --> P[Phiên SSO và phiên client]
-    P --> T[Token được phát hành]
-    T --> A[Ứng dụng và API]
-    A --> L[Phiên hoặc dữ liệu ứng dụng]
+    S[(External User Source)] -->|Read, auth, or write per provider| K[Linked User in Keycloak]
+    K --> P[SSO and Client Sessions]
+    P --> T[Issued Tokens]
+    T --> A[Applications and APIs]
+    A --> L[Application Sessions or Data]
 ```
 
-Khóa tài khoản ở nguồn không sửa lại access token đã ký. Xóa một bản ghi cục bộ không bảo đảm tài khoản LDAP đã bị xóa. Reset mật khẩu tại LDAP không bảo đảm một mật khẩu cục bộ khác đã được thay đổi.
+Locking an account at the source does not rewrite signed access tokens. Deleting a local record does not guarantee the LDAP account was deleted. Resetting a password in LDAP does not guarantee a separate local password was changed.
 
-Do đó, quy trình vòng đời phải bao phủ cả dữ liệu danh tính và khả năng truy cập đang tồn tại.
+Therefore, lifecycle workflows must cover both identity data and active access capabilities.
 
-## 2. Chốt nguồn có thẩm quyền trước khi thao tác
+## 2. Lock Authoritative Ownership Before Taking Action
 
-Một bảng quyền sở hữu tối thiểu:
+A minimal ownership table:
 
-| Thành phần | Nguồn có thẩm quyền cần xác định | Câu hỏi vận hành |
+| Component | Authoritative Source to Identify | Operational Questions |
 |---|---|---|
-| Mật khẩu | LDAP, AD hoặc kho thông tin xác thực được chỉ định | Đổi tại đâu? Có thông tin xác thực cục bộ không? |
-| Trạng thái được phép đăng nhập | Nguồn ngoài, Keycloak hoặc kết hợp có quy tắc | Disable tại đâu có hiệu lực với mọi đường đăng nhập? |
-| Liên kết federation | Keycloak và định danh ổn định của nguồn | Tài khoản được nhận diện bằng gì sau đổi tên hoặc chuyển OU? |
-| Group và role | LDAP, Keycloak hoặc nhiều nguồn | Thu hồi quyền có cần nhiều thao tác không? |
-| Phiên và token | Keycloak, client và ứng dụng | Thời hạn, thu hồi và kiểm tra trạng thái diễn ra thế nào? |
-| Dữ liệu nghiệp vụ | Ứng dụng | Xóa tài khoản có đồng nghĩa xóa dữ liệu nghiệp vụ không? |
+| Password | LDAP, AD, or designated credential store | Where is it changed? Do local credentials exist? |
+| Login-allowed status | External source, Keycloak, or rule-based combination | Where does disabling take effect across all login paths? |
+| Federation link | Keycloak and source stable identifier | How is the account recognized after renames or OU moves? |
+| Groups and roles | LDAP, Keycloak, or multiple sources | Does revoking access require multiple operations? |
+| Sessions and tokens | Keycloak, clients, and applications | How do lifespans, revocation, and status checks work? |
+| Business data | Applications | Does deleting an account mean deleting business data? |
 
-Đối với LDAP, edit mode là một đầu vào quan trọng:
+For LDAP, edit mode is a critical input:
 
-| Edit mode | Hàm ý với đường ghi |
+| Edit Mode | Implications for Write Path |
 |---|---|
-| `READ_ONLY` | Không thiết kế luồng dựa vào khả năng Keycloak ghi thay đổi về LDAP |
-| `WRITABLE` | Có thể ghi theo khả năng provider, mapper, quyền bind và chính sách nguồn |
-| `UNSYNCED` | Những thay đổi cục bộ được hỗ trợ không đồng bộ ngược về LDAP; có thể hình thành trạng thái khác nguồn |
+| `READ_ONLY` | Do not design flows relying on Keycloak writing changes back to LDAP |
+| `WRITABLE` | Writes may succeed per provider capabilities, mappers, bind permissions, and source policies |
+| `UNSYNCED` | Supported local edits do not sync back to LDAP; state may diverge from source |
 
-Bảng này không khẳng định mọi thao tác đều được hỗ trợ ở mỗi mode. Việc đổi mật khẩu, ghi trạng thái hoặc xóa đối tượng còn phụ thuộc khả năng cụ thể của provider. Một provider tùy biến có thể cung cấp tập chức năng khác với LDAP tích hợp sẵn.
+This table does not claim every operation is supported in every mode. Changing passwords, writing status, or deleting objects also depends on specific provider capabilities. A custom provider may offer a different feature set than built-in LDAP.
 
-## 3. Đổi mật khẩu và reset mật khẩu là hai quy trình khác nhau
+## 3. Password Change and Password Reset Are Two Different Processes
 
-### 3.1. Đổi mật khẩu do người dùng chủ động
+### 3.1. User-Initiated Password Change
 
-Luồng đổi mật khẩu thường bắt đầu từ người dùng đã đăng nhập và có thể yêu cầu xác thực lại hoặc chứng minh mật khẩu hiện tại. Với tài khoản federation, cần biết đích ghi thực tế.
-
-```text
-Người dùng yêu cầu đổi mật khẩu
-→ Keycloak xác minh yêu cầu và quyền thực hiện
-→ provider xác định có hỗ trợ cập nhật hay không
-→ ghi vào kho thông tin xác thực được chỉ định
-→ nguồn áp dụng chính sách và trả kết quả
-```
-
-Nếu LDAP là nguồn mật khẩu và provider chỉ đọc, không nên cung cấp một luồng tự phục vụ khiến người dùng tin rằng mật khẩu doanh nghiệp đã được đổi. Cần hướng dẫn đến cổng đổi mật khẩu được tổ chức phê duyệt hoặc điều chỉnh mô hình tích hợp nếu Keycloak phải tham gia đường ghi.
-
-### 3.2. Reset mật khẩu qua quản trị hoặc khôi phục tài khoản
-
-Reset thường không dựa vào việc biết mật khẩu cũ. Nó cần một cơ chế xác minh và phân quyền khác: hành động quản trị được cho phép hoặc luồng khôi phục đã xác minh người yêu cầu.
-
-Có thể có nhiều kết quả khác nhau:
-
-- Một mật khẩu mới được ghi vào LDAP.
-- Một mật khẩu cục bộ được thiết lập tại Keycloak trong mô hình cho phép.
-- Một required action yêu cầu người dùng đổi mật khẩu ở lần đăng nhập sau.
-- Một email chứa liên kết thực hiện hành động được gửi cho người dùng.
-- Yêu cầu bị từ chối vì provider không hỗ trợ ghi hoặc nguồn ngoài không chấp nhận.
-
-Gửi được email hay tạo được required action không chứng minh rằng đường ghi cuối cùng được hỗ trợ. Cần kiểm tra toàn bộ luồng đến khi người dùng đăng nhập bằng thông tin xác thực mới.
-
-Các hành động gửi email khôi phục phải tuân theo phạm vi quản trị và quy trình xác minh người nhận. Không trao khả năng reset mật khẩu doanh nghiệp chỉ vì một quản trị viên cần hỗ trợ một ứng dụng nhỏ.
-
-## 4. Mật khẩu với LDAP và Active Directory
-
-### 4.1. Import người dùng không đồng nghĩa import mật khẩu
-
-Trong mô hình xác thực LDAP thông thường, Keycloak không lấy mật khẩu của người dùng như lấy một thuộc tính hồ sơ. Nó dùng cơ chế của provider để kiểm tra thông tin xác thực với nguồn ngoài.
-
-Vì vậy, sau khi import người dùng:
-
-- Bản ghi họ tên hoặc email cục bộ không chứng minh có mật khẩu cục bộ.
-- Không thể suy rằng bỏ kết nối LDAP thì tài khoản sẽ tiếp tục đăng nhập được bằng mật khẩu cũ.
-- Thao tác unlink hoặc di chuyển tài khoản phải có kế hoạch riêng cho thông tin xác thực.
-
-### 4.2. Writable vẫn chịu quyền và chính sách của thư mục
-
-Đổi mật khẩu qua Keycloak có thể thất bại dù provider đã đặt `WRITABLE`, chẳng hạn do:
-
-- Tài khoản kết nối không có quyền thực hiện thao tác đó.
-- Mật khẩu không đáp ứng lịch sử, độ dài hoặc độ phức tạp của nguồn.
-- Nguồn phân biệt quyền tự đổi mật khẩu và quyền quản trị reset.
-- Giao thức hoặc kết nối chưa đáp ứng điều kiện bảo vệ mật khẩu mà thư mục yêu cầu.
-- Tài khoản đang ở một trạng thái không cho phép thao tác dự kiến.
-
-Với AD, chính sách và cơ chế mật khẩu có những yêu cầu riêng. Không xử lý mật khẩu như một trường văn bản LDAP thông thường hoặc tự xây thao tác ghi thuộc tính để bỏ qua provider.
-
-Kênh truyền thông tin xác thực phải được bảo vệ bằng cấu hình TLS phù hợp và xác minh chứng chỉ. Không dùng việc tắt xác minh chứng chỉ như cách khắc phục lâu dài cho lỗi đổi mật khẩu.
-
-### 4.3. Unsynced có thể tạo hai kho thông tin xác thực
-
-Trong mô hình unsynced cho phép thiết lập mật khẩu cục bộ, mật khẩu Keycloak có thể khác mật khẩu LDAP:
+Password change flows usually start from an already signed-in user and may require re-authentication or proving the current password. For federated accounts, you must know the actual write target.
 
 ```text
-Ban đầu:
-  Đường xác thực dùng LDAP theo cấu hình.
-
-Sau khi thiết lập mật khẩu cục bộ được hỗ trợ:
-  Keycloak có thông tin xác thực cục bộ.
-  LDAP không được đổi mật khẩu bởi thao tác cục bộ đó.
+User requests password change
+→ Keycloak verifies request and permission to proceed
+→ provider determines whether updates are supported
+→ writes to the designated credential store
+→ source enforces policies and returns result
 ```
 
-Phải kiểm chứng mật khẩu nào được chấp nhận trong cấu hình đang sử dụng, trước và sau khi có thông tin xác thực cục bộ. Không dựa vào phỏng đoán về thứ tự kiểm tra hoặc cơ chế fallback.
+If LDAP owns the password and the provider is read-only, do not offer a self-service flow that leads users to believe their corporate password was changed. Guide them to the organization-approved password portal or adjust the integration model if Keycloak must participate in writes.
 
-Một rủi ro vận hành điển hình là bộ phận hỗ trợ reset mật khẩu LDAP nhưng người dùng vẫn đăng nhập Keycloak bằng mật khẩu cục bộ khác. Rủi ro nghiêm trọng hơn xuất hiện nếu quy trình thu hồi chỉ tác động tới LDAP trong khi một đường xác thực cục bộ vẫn được phép hoạt động.
+### 3.2. Administrative or Recovery Password Reset
 
-## 5. “Khóa tài khoản” có thể chỉ nhiều trạng thái khác nhau
+Resets typically do not rely on knowing the old password. They require a different verification and authorization mechanism: an authorized admin action or a recovery flow that verifies the requester.
 
-| Trạng thái | Mục tiêu | Điều cần phân biệt |
+Possible outcomes vary:
+
+- A new password is written to LDAP.
+- A local password is set in Keycloak in models that permit it.
+- A required action forces a password change at the next login.
+- An email containing an action link is sent to the user.
+- The request is rejected because the provider lacks write support or the external source declines it.
+
+Successfully sending an email or setting a required action does not prove the final write path is supported. Test the entire flow through to logging in with the new credential.
+
+Sending recovery emails must follow admin scopes and recipient verification rules. Never grant enterprise password-reset ability merely because an administrator supports a small application.
+
+## 4. Passwords with LDAP and Active Directory
+
+### 4.1. Importing Users Does Not Import Passwords
+
+In standard LDAP authentication models, Keycloak does not fetch user passwords the way it fetches profile attributes. It uses the provider's mechanism to validate credentials against the external source.
+
+Thus, after importing users:
+
+- Local full name or email records do not prove a local password exists.
+- You cannot assume dropping LDAP connectivity lets accounts continue logging in with old passwords.
+- Unlinking or migrating accounts requires a dedicated plan for credentials.
+
+### 4.2. Writable Still Obeys Directory Permissions and Policies
+
+Changing passwords via Keycloak can fail even with `WRITABLE` set, due to:
+
+- The bind account lacking permission for that operation.
+- The password failing source history, length, or complexity policies.
+- The source distinguishing self-service password change rights from admin reset rights.
+- The protocol or connection failing directory-required password transport protections.
+- The account sitting in a state that disallows the intended operation.
+
+With AD, password policies and mechanisms carry specific requirements. Do not treat passwords like ordinary LDAP text fields or build custom attribute writes to bypass the provider.
+
+Credential transport channels must be protected by proper TLS and certificate verification. Never use disabling certificate verification as a permanent fix for password-change failures.
+
+### 4.3. Unsynced Can Create Two Credential Stores
+
+In an unsynced model allowing local passwords, Keycloak passwords can differ from LDAP passwords:
+
+```text
+Initially:
+  Auth path uses LDAP per configuration.
+
+After a supported local password is set:
+  Keycloak holds a local credential.
+  LDAP password is not changed by that local operation.
+```
+
+Verify which passwords are accepted in the running configuration, both before and after local credentials exist. Never rely on guesses about validation order or fallback behavior.
+
+A classic operational risk is helpdesk resetting the LDAP password while the user still logs into Keycloak with a different local password. A worse risk occurs when offboarding only touches LDAP while a local authentication path stays active.
+
+## 5. "Locking an Account" Can Mean Multiple Distinct States
+
+| State | Goal | What to Distinguish |
 |---|---|---|
-| Disable tại nguồn ngoài | Chặn sử dụng tài khoản theo chính sách nguồn | Keycloak có đọc và thực thi đúng trạng thái đó không? |
-| Khóa do nguồn ngoài phát hiện đăng nhập sai | Giảm đoán mật khẩu hoặc phản ứng theo chính sách nguồn | Không nhất thiết cùng cơ chế với disable hành chính |
-| Disable người dùng tại Keycloak | Chặn theo trạng thái tài khoản tại Keycloak | Có bị ảnh hưởng bởi mapper, đồng bộ hoặc nguồn có thẩm quyền không? |
-| Khóa tạm thời do brute-force protection của Keycloak | Hạn chế thử thông tin xác thực tại Keycloak | Không mặc nhiên khóa tài khoản tại LDAP |
-| Thu hồi phiên | Dừng hoặc hạn chế khả năng tiếp tục dùng phiên | Không thay đổi mật khẩu hay tự xóa tài khoản |
+| Disabled at external source | Block account usage per source policy | Does Keycloak read and enforce that status accurately? |
+| Locked by external source after bad logins | Mitigate password guessing or react per source policy | Not necessarily the same mechanism as administrative disable |
+| Disabled user in Keycloak | Block per Keycloak account status | Can mappers, syncs, or authoritative source interfere? |
+| Temporary lockout from Keycloak brute-force protection | Throttle credential guessing at Keycloak | Does not automatically lock the LDAP account |
+| Session revocation | Terminate or restrict continued session usage | Does not alter passwords or delete accounts |
 
-Một người có thể đồng thời bị khóa ở nguồn ngoài và bị hạn chế tại Keycloak. Xóa trạng thái khóa ở một lớp chưa chắc khôi phục đăng nhập ở lớp còn lại.
+A person can simultaneously be locked at the external source and restricted in Keycloak. Clearing a lock in one layer may not restore login in the other.
 
-### 5.1. LDAP không có một thuộc tính enabled chung cho mọi thư mục
+### 5.1. LDAP Has No Universal `enabled` Attribute Across All Directories
 
-Không nên mặc định mọi LDAP có trường `enabled=true/false` mà Keycloak tự hiểu. Cơ chế trạng thái phụ thuộc loại thư mục, schema và mapper.
+Do not assume every LDAP has an `enabled=true/false` field that Keycloak understands automatically. Status handling depends on directory type, schema, and mappers.
 
-Với AD, mapper chuyên biệt có thể đưa một số trạng thái tài khoản hoặc mật khẩu từ các thuộc tính AD vào Keycloak. Cần kiểm tra đúng chức năng được hỗ trợ; trạng thái disabled, mật khẩu hết hạn và lockout không phải ba tên gọi của cùng một cờ.
+With AD, specialized mappers can bring certain account or password statuses from AD attributes into Keycloak. Verify exact supported features; disabled status, expired password, and lockout are not three names for the same flag.
 
-Với LDAP khác, tổ chức có thể sử dụng password policy hoặc thuộc tính tùy biến. Nếu provider không diễn giải thuộc tính đó, việc quản trị viên đổi giá trị trong LDAP chưa đủ chứng minh mọi đường đăng nhập Keycloak bị chặn.
+With other LDAPs, organizations may use password policies or custom attributes. If the provider does not interpret that attribute, an admin flipping its value in LDAP is insufficient proof that all Keycloak login paths are blocked.
 
-### 5.2. Vô hiệu hóa cục bộ có thể xung đột với dữ liệu nguồn
+### 5.2. Local Disabling Can Conflict with Source Data
 
-Nếu trạng thái tài khoản được mapper lấy từ LDAP, một thay đổi cục bộ cần được đánh giá cùng quy tắc đọc và đồng bộ. Không thiết kế quy trình ứng cứu dựa trên giả định một cờ cục bộ chắc chắn tồn tại nguyên trạng sau mọi lần đọc nguồn.
+If account status is pulled from LDAP by a mapper, local changes must be evaluated alongside read and sync rules. Never build an incident response playbook assuming a local flag definitely survives every source read intact.
 
-Ngược lại, nếu tổ chức giữ một trạng thái chặn riêng tại Keycloak, cần tài liệu hóa cách nó phối hợp với trạng thái LDAP và ai được phép gỡ chặn.
+Conversely, if the organization maintains a separate block state in Keycloak, document how it coordinates with LDAP status and who is authorized to lift blocks.
 
-Mục tiêu là có một đường chặn khẩn cấp đã kiểm chứng, thay vì thử các nút “disable”, “clear failures” và “logout” trên tài khoản thật đến khi thấy kết quả mong muốn.
+The goal is a verified emergency block path, rather than clicking "disable," "clear failures," and "logout" on a real account until the desired outcome appears.
 
-## 6. Mật khẩu mới và tài khoản bị khóa không tự kết thúc mọi quyền truy cập
+## 6. New Passwords and Locked Accounts Do Not Automatically End All Access
 
-Một access token JWT đã phát hành là dữ liệu được ký tại một thời điểm. API chỉ xác minh token cục bộ có thể tiếp tục chấp nhận nó đến hết hạn nếu không có cơ chế kiểm tra trạng thái bổ sung phù hợp.
+An already-issued JWT access token is data signed at a point in time. APIs validating tokens purely locally can continue accepting it until expiration unless appropriate supplemental status checks exist.
 
-Đồng thời:
+In addition:
 
-- Phiên ứng dụng có thể tồn tại độc lập với phiên SSO.
-- Refresh token và phiên Keycloak có cơ chế kiểm tra và vòng đời riêng.
-- Offline access, nếu được sử dụng, cần được xét riêng trong quy trình thu hồi.
-- Hành vi logout tại ứng dụng phụ thuộc tích hợp front-channel/back-channel hoặc cơ chế mà ứng dụng thực sự triển khai.
+- Application sessions can exist independently of SSO sessions.
+- Refresh tokens and Keycloak sessions have separate validation mechanisms and lifecycles.
+- Offline access, if used, requires separate consideration in revocation workflows.
+- Application logout behavior depends on front-channel/back-channel integration or mechanisms the app actually implements.
 
-Đổi mật khẩu vì nghi ngờ lộ thông tin xác thực nên đi cùng đánh giá thu hồi phiên và token. Không xem việc đổi mật khẩu là bằng chứng đủ rằng kẻ đang giữ một phiên hợp lệ đã mất truy cập.
+Changing passwords due to suspected credential compromise should accompany session and token revocation assessment. Never treat a password change as sufficient proof that someone holding a valid session lost access.
 
-Ví dụ yêu cầu vận hành:
+Operational requirement example:
 
 ```text
-Yêu cầu: nhân viên nghỉ việc không được gọi API sau thời hạn T.
+Requirement: departing employee must not call APIs after deadline T.
 
-Cần kiểm tra:
-  - Chặn đăng nhập mới tại nguồn và Keycloak theo thiết kế.
-  - Chặn khả năng tiếp tục lấy token từ phiên/refresh token liên quan.
-  - Xử lý phiên ứng dụng.
-  - Giới hạn hiệu lực access token đã phát hành hoặc dùng cơ chế kiểm tra phù hợp.
-  - Xem xét offline access nếu đã cấp.
+Verify:
+  - Block new logins at source and Keycloak per design.
+  - Block continued token issuance from related sessions/refresh tokens.
+  - Handle application sessions.
+  - Bound validity of issued access tokens or apply appropriate verification mechanisms.
+  - Check offline access if granted.
 ```
 
-Không chỉ đo thời gian xuất hiện cờ disabled trên giao diện quản trị; hãy đo đến khi API từ chối truy cập theo yêu cầu.
+Do not just measure when the disabled flag appears in the admin UI; measure until APIs reject access as required.
 
-## 7. Xóa người dùng: phải chỉ rõ xóa ở đâu
+## 7. Deleting Users: Specify Where Deletion Occurs
 
-### 7.1. Xóa tại nguồn ngoài
+### 7.1. Deleting at the External Source
 
-Khi một tài khoản bị xóa khỏi LDAP, Keycloak có thể vẫn còn bản ghi đã import, quan hệ role/group cục bộ hoặc phiên liên quan cho đến khi các cơ chế tương ứng xử lý chúng.
+When an account is deleted from LDAP, Keycloak may still retain imported records, local role/group relations, or active sessions until corresponding mechanisms process them.
 
-Thời điểm phát hiện và cách xử lý người dùng không còn hợp lệ phụ thuộc provider, đường truy vấn và cấu hình. Không coi việc bật lịch đồng bộ là bằng chứng rằng mọi trường hợp xóa tại nguồn sẽ được đối soát và dọn ngay.
+When missing/invalid users are detected and how they are handled depends on provider, query path, and configuration. Do not treat enabling a sync schedule as proof that all source deletions are immediately reconciled and cleaned up.
 
-Đặc biệt, đồng bộ “changed users” thường dựa vào khả năng truy vấn đối tượng đã thay đổi. Một đối tượng đã bị xóa không còn xuất hiện như một đối tượng thông thường để đọc thuộc tính cập nhật. Cần kiểm chứng chiến lược phát hiện xóa của cấu hình thực tế.
+In particular, "changed users" sync typically relies on querying modified objects. A deleted object no longer appears as a normal object with an updated modification attribute. Verify the actual configuration's deletion-detection strategy.
 
-Nếu nguồn ngoài là nơi duy nhất xác thực mật khẩu, xóa tài khoản thường làm đường xác thực đó không còn hoạt động. Nhưng kết luận này vẫn chưa xử lý phiên, token đã cấp hoặc thông tin xác thực cục bộ có thể tồn tại.
+If the external source is the sole password verifier, deleting the account usually breaks that login path. Still, that alone leaves sessions, issued tokens, or any existing local credentials unaddressed.
 
-### 7.2. Xóa qua giao diện hoặc API người dùng của Keycloak
+### 7.2. Deleting via Keycloak's UI or User API
 
-Đối với người dùng federation, thao tác xóa không nên bị hiểu mặc nhiên là “chỉ xóa bản sao”. Tùy provider và chế độ ghi, thao tác có thể được chuyển đến nguồn ngoài hoặc bị từ chối vì nguồn chỉ đọc.
+For federated users, deletion must not be assumed to mean "delete only the local copy." Depending on provider and write mode, the delete may propagate to the external source or fail because the source is read-only.
 
-Trước khi cho phép quản trị viên sử dụng thao tác này, cần xác nhận:
+Before allowing administrators to use this operation, confirm:
 
-- Nó có gọi đường xóa người dùng của provider không?
-- LDAP có thực sự mất đối tượng không?
-- Nếu nguồn từ chối, Keycloak và giao diện báo lỗi như thế nào?
-- Role, group, phiên và dữ liệu cục bộ liên quan được xử lý ra sao?
+- Does it invoke the provider's user deletion path?
+- Is the object actually removed in LDAP?
+- If the source rejects it, how do Keycloak and the UI report the error?
+- How are roles, groups, sessions, and related local data handled?
 
-Không đánh giá ngữ nghĩa chỉ từ tên nút hoặc HTTP method. Hãy dùng tài khoản thử nghiệm và quan sát dữ liệu từ cả hai phía.
+Do not judge semantics purely from button labels or HTTP methods. Use a test account and observe data on both sides.
 
-### 7.3. Xóa người dùng đã import khỏi dữ liệu cục bộ
+### 7.3. Removing Imported Users from Local Data
 
-Các thao tác quản lý provider như loại bỏ người dùng đã import có mục đích khác với xóa tài khoản nguồn. Nếu tài khoản vẫn tồn tại và còn trong phạm vi truy vấn LDAP, nó có thể lại được tìm thấy hoặc import theo cấu hình.
+Provider management actions like removing imported users serve a different purpose than deleting source accounts. If the account still exists and remains within LDAP query scope, it can be rediscovered or re-imported per configuration.
 
-Do đó, xóa bản ghi import không phải phương án chặn vĩnh viễn một nhân viên nghỉ việc.
+Therefore, deleting imported records is not a permanent way to block a departing employee.
 
-Nó cũng có thể làm mất hoặc ảnh hưởng dữ liệu chỉ tồn tại tại Keycloak và các liên kết sử dụng định danh nội bộ. Cần kiểm kê trước khi thực hiện, đặc biệt khi thao tác theo lô.
+It can also delete or disrupt Keycloak-only data and links using internal identifiers. Inventory impacts beforehand, especially for batch operations.
 
-### 7.4. Unlink và gỡ provider là thao tác khác
+### 7.4. Unlinking and Removing a Provider Are Different Operations
 
-Unlink là thay đổi quan hệ giữa người dùng và provider, không đồng nghĩa xóa nguồn. Nếu người dùng trở thành tài khoản cục bộ, cần xác định họ sẽ xác thực bằng gì và trạng thái vòng đời sau đó do ai quản lý.
+Unlinking changes the relationship between a user and a provider; it does not mean deleting the source. If the user becomes a local account, determine how they authenticate and who manages their lifecycle going forward.
 
-Gỡ provider có phạm vi ảnh hưởng rộng hơn một tài khoản. Không dùng gỡ provider như cách xử lý sự cố riêng lẻ của một người dùng.
+Removing a provider affects far more than one account. Never use removing a provider to resolve an individual user's issue.
 
-Cũng không suy rằng xóa user tại Keycloak tự xóa dữ liệu nghiệp vụ trong mọi ứng dụng. Dữ liệu đó thường có quy trình lưu giữ và xử lý riêng.
+Also do not assume deleting a user in Keycloak automatically deletes business data across all applications. Such data typically follows its own retention and handling workflows.
 
-## 8. Tránh tái cấp quyền do tái tạo hoặc tái import tài khoản
+## 8. Avoiding Re-Granting Permissions via Account Recreation or Re-Import
 
-Giả sử tài khoản `minh.tran` bị xóa rồi một người khác được cấp lại cùng username. Tên giống nhau không chứng minh đó là cùng một danh tính.
+Suppose account `minh.tran` is deleted and someone else is later issued the same username. Matching names do not prove it is the same identity.
 
-Cần kiểm tra cách provider dùng định danh ổn định của nguồn để liên kết tài khoản. Những yếu tố có thể đổi gồm username, email và DN; chúng không phải lúc nào cũng là định danh bất biến.
+Verify how the provider uses stable source identifiers to link accounts. Mutable elements include username, email, and DN; they are not guaranteed immutable identifiers.
 
-Rủi ro cần xử lý:
+Risks to mitigate:
 
-- Tài khoản mới vô tình nhận role cục bộ còn gắn với danh tính cũ.
-- Ứng dụng nối nhầm hồ sơ nghiệp vụ bằng email hoặc username tái sử dụng.
-- Tạo mới tài khoản làm xuất hiện một user khác trong Keycloak, trong khi ứng dụng vẫn giữ subject cũ.
-- Gỡ bản import rồi import lại làm thay đổi liên kết được ứng dụng sử dụng.
+- The new account accidentally inherits local roles still attached to the old identity.
+- Applications mistakenly attach business profiles by recycled email or username.
+- Creating a new account spawns a different Keycloak user while applications retain the old subject.
+- Removing an import and re-importing alters the linkage consumed by applications.
 
-Không sửa định danh hoặc ghép tài khoản thủ công chỉ để làm màn hình “trông như cũ”. Cần đối soát căn cước từ nguồn có thẩm quyền và kiểm tra cả hệ thống sử dụng danh tính đó.
+Do not manually edit identifiers or stitch accounts together just to make screens "look the same." Reconcile identity from the authoritative source and inspect all downstream systems consuming it.
 
-## 9. Quy trình đổi mật khẩu có thể kiểm chứng
+## 9. Verifiable Password Change Workflow
 
-### Trước thao tác
+### Before the Operation
 
-1. Xác định đúng user và provider; tránh chọn nhầm tài khoản cùng tên hiển thị.
-2. Xác định mật khẩu được quản lý tại LDAP hay cục bộ.
-3. Kiểm tra quyền thực hiện và luồng xác minh người yêu cầu.
-4. Xác định có cần xử lý phiên đang tồn tại do sự cố bảo mật hay không.
+1. Identify the exact user and provider; avoid picking the wrong account sharing a display name.
+2. Confirm whether the password is managed in LDAP or locally.
+3. Verify authorization to perform the operation and the requester verification flow.
+4. Determine whether existing sessions must be terminated due to a security incident.
 
-### Thực hiện
+### Execution
 
-Dùng luồng được provider hỗ trợ. Nếu nguồn trả lỗi chính sách hoặc quyền, giữ nguyên trạng thái lỗi và hướng dẫn xử lý đúng nguyên nhân; không âm thầm chuyển sang tạo mật khẩu cục bộ chỉ để hoàn tất yêu cầu.
+Use the provider-supported flow. If the source returns a policy or permission error, preserve the error state and guide fixing the root cause; never silently fall back to creating a local password just to finish the request.
 
-### Sau thao tác
+### After the Operation
 
-- Kiểm tra đăng nhập mới bằng thông tin xác thực mới trên một phiên trình duyệt riêng.
-- Kiểm tra thông tin xác thực cũ theo kịch bản được phép và không gây khóa tài khoản ngoài ý muốn.
-- Nếu LDAP là đích ghi, xác minh tác động với một đường xác thực nguồn phù hợp.
-- Kiểm tra phiên và khả năng lấy token theo yêu cầu của tình huống.
-- Ghi audit về đối tượng, người thực hiện, thời điểm, đích thay đổi và kết quả; không ghi mật khẩu.
+- Test a fresh login using the new credential in a separate browser session.
+- Test the old credential under approved scenarios that do not trigger unintended account lockouts.
+- If LDAP is the write target, verify the change through an appropriate source authentication path.
+- Check sessions and token-issuance capabilities as required by the scenario.
+- Record an audit entry noting target, actor, timestamp, destination changed, and result; never log passwords.
 
-Một phép thử thành công phải chứng minh đúng kho thông tin xác thực đã thay đổi, không chỉ chứng minh Keycloak trả thông báo thành công.
+A successful test must prove the intended credential store changed, not just that Keycloak returned a success message.
 
-## 10. Quy trình offboarding có thứ tự rõ ràng
+## 10. Ordered Offboarding Workflow
 
-Một quy trình mẫu có thể gồm:
+A sample workflow can include:
 
-1. **Xác định đúng danh tính và phạm vi truy cập.** Liệt kê realm/provider, client quan trọng, role/group cục bộ và mọi phương thức xác thực được phép.
-2. **Chặn phát sinh truy cập mới.** Vô hiệu hóa tài khoản ở nguồn có thẩm quyền và áp dụng biện pháp Keycloak cần thiết theo đường chặn đã kiểm chứng.
-3. **Xử lý phiên và quyền truy cập đang tồn tại.** Thu hồi phiên theo thiết kế, xem xét offline access và yêu cầu đối với token/API.
-4. **Thu hồi quyền.** Gỡ group/role ở đúng nguồn, bao gồm quyền gán trực tiếp hoặc thừa hưởng qua nhiều đường.
-5. **Xác minh từ phía ứng dụng.** Thử đăng nhập mới, refresh và gọi API với các trạng thái token phù hợp trong môi trường kiểm thử hoặc theo quy trình vận hành được duyệt.
-6. **Đối soát và lưu bằng chứng.** Ghi nhận các mốc hiệu lực, lỗi nguồn và phần việc chưa hoàn tất.
-7. **Xóa hoặc lưu giữ tài khoản theo chính sách.** Việc xóa có thể được thực hiện sau giai đoạn vô hiệu hóa nếu cần giữ audit, liên kết nghiệp vụ hoặc khả năng xử lý sự cố.
+1. **Identify exact identity and access scope.** List realms/providers, critical clients, local roles/groups, and all permitted authentication methods.
+2. **Block new access issuance.** Disable the account at the authoritative source and apply needed Keycloak controls along verified blocking paths.
+3. **Handle existing sessions and active access.** Revoke sessions per design, evaluate offline access, and address token/API requirements.
+4. **Revoke permissions.** Remove groups/roles at the right sources, including direct or multi-path inherited grants.
+5. **Verify from the application side.** Test new logins, refreshes, and API calls across relevant token states in test environments or per approved operational runbooks.
+6. **Reconcile and archive evidence.** Record effective timestamps, source errors, and pending cleanup items.
+7. **Delete or retain the account per policy.** Deletion may follow a disabled period if audit trails, business linkages, or incident response require retention.
 
-Thứ tự thực tế có thể điều chỉnh theo hệ thống, nhưng cần ưu tiên chặn truy cập đúng hạn trước khi dọn dữ liệu. Không dùng xóa hàng loạt làm bước đầu khi chưa hiểu đường ghi và khả năng tái import.
+Exact ordering can adapt to systems, but prioritize blocking access on time before purging data. Avoid mass deletion as a first step before understanding write paths and re-import behavior.
 
-## 11. Kiểm thử theo ma trận trạng thái
+## 11. State-Matrix Testing
 
-Bảng dưới là kế hoạch kiểm thử, không phải kết quả đã chạy:
+The table below is a test plan, not executed results:
 
-| Tình huống | Điều cần quan sát tại Keycloak | Điều cần quan sát ở nguồn/ứng dụng |
+| Scenario | What to Observe in Keycloak | What to Observe at Source/Applications |
 |---|---|---|
-| Đổi mật khẩu ở LDAP | Đăng nhập mới và trạng thái user | Mật khẩu nguồn đã đổi; token cũ theo vòng đời riêng |
-| Đổi qua Keycloak ở writable | Kết quả provider, required action, audit | Mật khẩu LDAP thực sự đổi và chính sách được áp dụng |
-| Reset ở provider chỉ đọc | Không tạo kỳ vọng thành công sai | Nguồn không bị thay đổi ngoài thiết kế |
-| Thiết lập mật khẩu cục bộ ở mô hình unsynced | Kho thông tin xác thực và đường đăng nhập thực tế | LDAP không bị đổi ngoài ý muốn; offboarding vẫn có hiệu lực |
-| Disable tại AD/LDAP | Thời điểm trạng thái được quan sát, đăng nhập mới | Thử API và phiên đang tồn tại theo yêu cầu |
-| Khóa do brute-force tại Keycloak | Trạng thái hạn chế ở Keycloak | Không mặc nhiên coi LDAP cũng đã bị khóa |
-| Gỡ khóa tại nguồn | Đăng nhập có còn bị chặn tại Keycloak không | Phân biệt khóa nguồn với cơ chế Keycloak |
-| Xóa user ở nguồn | Bản import, lookup, đăng nhập, role cục bộ | Phát hiện xóa, phiên, token và dữ liệu ứng dụng |
-| Xóa user qua Keycloak | Hành vi chuyển tới provider hoặc từ chối | Có xóa đối tượng nguồn hay không |
-| Xóa riêng bản import | Liên kết và dữ liệu cục bộ | User có tái xuất hiện khi còn tồn tại ở LDAP không |
-| Xóa rồi tạo lại cùng username | Định danh và quyền của user mới | Không nhận nhầm dữ liệu/quyền của danh tính cũ |
+| Change password in LDAP | New login and user status | Source password changed; old tokens follow own lifecycle |
+| Change via Keycloak in writable | Provider result, required actions, audit | LDAP password actually changed and policy enforced |
+| Reset on read-only provider | No false expectation of success | Source remains unmodified per design |
+| Set local password in unsynced model | Actual credential store and login path | LDAP not accidentally modified; offboarding remains effective |
+| Disable in AD/LDAP | When status is observed, new logins | Test APIs and existing sessions per requirements |
+| Brute-force lock in Keycloak | Restriction status in Keycloak | Do not assume LDAP is also locked |
+| Unlock at source | Whether login remains blocked in Keycloak | Distinguish source lock from Keycloak controls |
+| Delete user at source | Imported record, lookup, login, local roles | Deletion detection, sessions, tokens, and app data |
+| Delete user via Keycloak | Propagation to provider or rejection | Whether source object is deleted |
+| Delete imported record only | Linkage and local data | Whether user reappears while still existing in LDAP |
+| Delete and recreate with same username | Identifier and permissions of new user | Does not inherit old identity's data/permissions |
 
-Khi đo hiệu lực, ghi ít nhất các mốc:
+When measuring enforcement timing, record at least these milestones:
 
 ```text
-T0: thao tác tại nguồn hoặc Keycloak hoàn tất
-T1: Keycloak quan sát được trạng thái mới
-T2: không thể đăng nhập mới
-T3: không thể tiếp tục lấy token theo phiên cũ
-T4: API không còn chấp nhận truy cập theo yêu cầu
+T0: operation at source or Keycloak completes
+T1: Keycloak observes the new state
+T2: new logins become impossible
+T3: continued token issuance from old sessions becomes impossible
+T4: APIs reject access as required
 ```
 
-Các mốc này không nhất thiết trùng nhau. Một kết quả kiểm thử hữu ích chỉ rõ khoảng trễ và cơ chế gây ra nó.
+These timestamps do not necessarily coincide. Useful test results specify the gaps and the mechanisms causing them.
 
-## 12. Xử lý lỗi và giới hạn vận hành
+## 12. Error Handling and Operational Limits
 
-### Nguồn ngoài không truy cập được
+### External Source Unreachable
 
-Không coi lỗi kết nối là bằng chứng rằng người dùng đã bị xóa hoặc mật khẩu sai. Phân biệt lỗi tìm user, lỗi kết nối, lỗi xác thực và lỗi chính sách để tránh thực hiện các thao tác dọn dữ liệu không phù hợp.
+Do not treat connection errors as proof that a user was deleted or entered a wrong password. Separate user-lookup failures, connection errors, auth errors, and policy errors to avoid running inappropriate data-cleanup actions.
 
-Cũng không hứa rằng dữ liệu đã cache luôn cho phép đăng nhập khi nguồn lỗi. Cache hồ sơ và khả năng kiểm tra mật khẩu là hai vấn đề khác nhau.
+Also never promise cached data always lets logins proceed when the source fails. Profile caching and password verification are two distinct issues.
 
-### Thao tác ghi thất bại
+### Write Operation Failures
 
-Nếu reset, disable hoặc delete không thành công ở nguồn, quy trình cần báo rõ phần nào đã hoàn tất và phần nào thất bại. Trong tích hợp nhiều hệ thống, không mặc nhiên có một giao dịch nguyên tử bao trùm LDAP, Keycloak và mọi ứng dụng.
+If reset, disable, or delete fails at the source, workflows must clearly report what succeeded and what failed. In multi-system integrations, there is no implicit atomic transaction spanning LDAP, Keycloak, and every application.
 
-Ví dụ, đã thu hồi phiên nhưng chưa khóa được tài khoản nguồn có thể để người dùng đăng nhập lại. Ngược lại, đã khóa nguồn nhưng chưa xử lý access token có thể để API tiếp tục chấp nhận token cũ.
+For example, revoking sessions without disabling the source account can allow the user to log back in. Conversely, disabling the source without handling access tokens can allow APIs to keep accepting old tokens.
 
-### Đồng bộ làm xuất hiện lại dữ liệu
+### Sync Re-Introducing Data
 
-Nếu user hoặc quyền xuất hiện lại sau khi xóa cục bộ, kiểm tra nguồn vẫn tồn tại, phạm vi provider và chế độ mapper. Không lặp lại thao tác xóa cục bộ như một giải pháp lâu dài cho dữ liệu có nguồn gốc bên ngoài.
+If users or permissions reappear after local deletion, check whether the source still exists, provider scope, and mapper modes. Do not repeatedly delete local records as a permanent fix for externally sourced data.
 
-### Audit thiếu ngữ cảnh
+### Context-Poor Audit Logs
 
-Một dòng “password reset succeeded” không đủ nếu không biết reset tại kho nào. Bằng chứng vận hành nên chỉ rõ hành động, định danh đối tượng, provider, người thực hiện, thời điểm và kết quả từ từng hệ thống cần thiết. Tránh ghi mật khẩu, token còn hiệu lực hoặc dữ liệu cá nhân không phục vụ mục đích kiểm toán.
+A line reading "password reset succeeded" is insufficient if it omits which store was reset. Operational evidence should specify action, target identifier, provider, actor, timestamp, and results from each relevant system. Avoid logging passwords, live tokens, or personal data irrelevant to auditing.
 
-Một quy trình vòng đời đáng tin cậy làm rõ cả trạng thái danh tính và trạng thái truy cập. Đổi mật khẩu, khóa tài khoản và xóa người dùng chỉ đạt mục tiêu khi tác động thực tế từ nguồn ngoài đến Keycloak và ứng dụng đã được xác nhận.
+A reliable lifecycle process clarifies both identity state and access state. Password changes, account lockouts, and user deletions achieve their goals only when actual impact from the external source through Keycloak to applications is confirmed.

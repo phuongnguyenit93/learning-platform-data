@@ -1,93 +1,93 @@
-# Replay trong key establishment: Chống phát lại khi thiết lập khóa phiên
+# Replay in Key Establishment: Preventing Replay Attacks When Establishing Session Keys
 
-> **Chương:** Key establishment  
-> **Đề bài:** Replay trong key establishment  
-> **Module:** SECURITY_KEY_MANAGEMENT_FUNDAMENTALS — quản lý vòng đời khóa từ tạo, cấp phát, lưu trữ, sử dụng, xoay vòng tới thu hồi và hủy, kết nối mật mã đối xứng/bất đối xứng, chữ ký số, KMS/HSM, envelope encryption, IAM và audit.
+> **Chapter:** Key establishment  
+> **Topic:** Replay in key establishment  
+> **Module:** SECURITY_KEY_MANAGEMENT_FUNDAMENTALS — managing the key lifecycle from generation, provisioning, storage, usage, rotation through revocation and destruction; connecting symmetric/asymmetric cryptography, digital signatures, KMS/HSM, envelope encryption, IAM, and auditing.
 
-## 1. Vì sao một handshake hợp lệ ngày hôm qua có thể nguy hiểm hôm nay?
+## 1. Why can a valid handshake from yesterday be dangerous today?
 
-Hãy tưởng tượng **Billing Service** cần thiết lập khóa phiên để trao đổi dữ liệu với **Ledger Service**. Hai bên trao đổi dữ liệu bắt tay (handshake) rồi tạo khóa dùng cho mã hóa và xác thực.
+Imagine **Billing Service** needs to establish a session key to exchange data with **Ledger Service**. Both sides exchange handshake data and create keys for encryption and authentication.
 
-Một kẻ tấn công có thể nghe lén mạng và lưu lại bản sao các gói. Họ không cần biết private key, DEK hay session key. Nếu server chỉ kiểm tra một chữ ký cũ trên câu cố định "Tôi là Billing Service", kẻ tấn công có thể phát lại thông điệp ấy để giả vờ đang bắt tay một lần nữa.
+An attacker can eavesdrop on the network and save copies of packets. They need not know private keys, DEKs, or session keys. If the server only verifies an old signature over a fixed sentence "I am Billing Service," the attacker can replay that message to pretend to handshake again.
 
 ~~~text
-Phiên cũ:
-    Client -> Server: identity, chữ ký hợp lệ trên thông điệp cố định
-    Server -> Client: xác thực thành công
+Old session:
+    Client -> Server: identity, valid signature over fixed message
+    Server -> Client: authentication succeeded
 
-Phiên mới do attacker kích hoạt:
-    Attacker -> Server: chính identity và chữ ký cũ
-    Server          : có thể chấp nhận nhầm nếu không kiểm tra tính mới
+New session triggered by attacker:
+    Attacker -> Server: exact same old identity and signature
+    Server            : may accept erroneously if freshness is unchecked
 ~~~
 
-**Replay attack (tấn công phát lại)** là hành vi gửi lại thông điệp hoặc chuỗi thông điệp trước đây để phía nhận xử lý như yêu cầu mới. Đặc biệt, thông điệp bị phát lại có thể vẫn **nguyên vẹn và có chữ ký/MAC đúng**.
+A **replay attack** is re-sending a previous message or message sequence so the receiver processes it as a fresh request. Notably, replayed messages can remain **intact with valid signatures/MACs**.
 
-**Key establishment (thiết lập khóa)** gồm key agreement, key transport và những cơ chế KEM-based; mục tiêu là cho các bên được phép có vật liệu khóa để phục vụ một phiên hoặc một mục đích. **Chống replay** phải được thiết kế ở cấp **giao thức và trạng thái phiên**, không chỉ ở phép toán mật mã lõi.
+**Key establishment** spans key agreement, key transport, and KEM-based mechanisms; its goal is giving authorized parties keying material for a session or purpose. **Anti-replay** must be designed at the **protocol and session-state level**, not solely within core cryptographic primitives.
 
-### Mục tiêu
+### Objectives
 
-Sau bài này, bạn cần:
+After this lesson, you should be able to:
 
-1. Hiểu khác biệt giữa **integrity, authentication, freshness, key confirmation** và chống replay.
-2. Mô tả các kiểu replay trong authenticated ECDH, key transport, KEM và TLS 1.3.
-3. Giải thích vai trò client/server nonce, challenge, ephemeral key, transcript binding, identity binding, HKDF và Finished MAC.
-4. Phân biệt **replay handshake** với **replay ciphertext/HTTP request ứng dụng**.
-5. Hiểu vì sao TLS 1.3 **0-RTT early data** đòi hỏi cân nhắc anti-replay riêng.
-6. Đọc và thử nghiệm ví dụ Java 17 sử dụng X25519, Ed25519 và HMAC/HKDF.
-7. Gắn chống replay với quản lý khóa, KMS/HSM, IAM, rotation và audit.
+1. Understand differences among **integrity, authentication, freshness, key confirmation**, and anti-replay.
+2. Describe replay vectors in authenticated ECDH, key transport, KEM, and TLS 1.3.
+3. Explain the roles of client/server nonces, challenges, ephemeral keys, transcript binding, identity binding, HKDF, and Finished MACs.
+4. Distinguish **handshake replay** from **application ciphertext/HTTP request replay**.
+5. Understand why TLS 1.3 **0-RTT early data** demands dedicated anti-replay consideration.
+6. Read and test a Java 17 example using X25519, Ed25519, and HMAC/HKDF.
+7. Connect anti-replay to key management, KMS/HSM, IAM, rotation, and auditing.
 
 ---
 
-## 2. Phân biệt những bảo đảm an ninh trong handshake
+## 2. Distinguishing security guarantees in a handshake
 
-| Thuộc tính | Câu hỏi cần trả lời | Kỹ thuật hay dùng | Điều chưa được bảo đảm |
+| Property | Question answered | Common techniques | What is NOT yet guaranteed |
 |---|---|---|---|
-| **Integrity** | Byte thông điệp bị thay đổi có được phát hiện không? | Chữ ký số, MAC, AEAD tag | Bản tin cũ nguyên vẹn vẫn có thể được gửi lại |
-| **Entity authentication** | Có xác thực được peer gắn với danh tính mong đợi không? | Chứng thư, chữ ký, MAC, workload identity | Bằng chứng có thể không mới |
-| **Freshness** | Bằng chứng có thực sự được tạo cho phiên hiện tại không? | Challenge/nonce mới, session context | Quyền nghiệp vụ chưa tự được xác định |
-| **Liveness** | Bên kia có đang tham gia tương tác ngay lúc này không? | Challenge–response gắn phiên | Không có nghĩa được phép làm mọi thao tác |
-| **Key agreement** | Hai bên có cùng vật liệu khóa đã dẫn xuất không? | (EC)DH, KEM và KDF | Chưa chắc biết đúng danh tính peer |
-| **Key confirmation** | Peer có thể chứng minh đang nắm đúng khóa phiên không? | Finished MAC/record được xác thực | Không tự thay thế anti-replay nghiệp vụ |
-| **Authorization** | Peer có quyền gọi API hoặc truy cập dữ liệu không? | IAM, ABAC/RBAC, policy ứng dụng | Không tự chống phát lại request |
+| **Integrity** | Will altered message bytes be detected? | Digital signatures, MACs, AEAD tags | Intact old messages can still be re-sent |
+| **Entity authentication** | Is the peer verified to match expected identity? | Certificates, signatures, MACs, workload identity | Proof might not be fresh |
+| **Freshness** | Was the proof truly generated for the current session? | Fresh challenge/nonce, session context | Business authorization not yet determined |
+| **Liveness** | Is the peer actively participating right now? | Session-bound challenge–response | Does not mean authorized for all actions |
+| **Key agreement** | Do both sides share identical derived keying material? | (EC)DH, KEM, and KDF | Might not know true peer identity |
+| **Key confirmation** | Can the peer prove it holds the right session key? | Finished MAC / authenticated record | Does not replace business anti-replay |
+| **Authorization** | Does the peer have permission to call the API or access data? | IAM, ABAC/RBAC, application policy | Does not automatically stop request replay |
 
-Một signature hợp lệ chỉ chứng minh một thông điệp đã được ký bởi bên có khả năng sử dụng signing key tương ứng, theo giả định thuật toán và public key đã tin cậy. **Không thể nhảy từ Signature.verify = true sang kết luận “đây là phiên mới”.**
+A valid signature proves only that a message was signed by a party able to use the matching signing key, under algorithm assumptions and a trusted public key. **You cannot leap from `Signature.verify = true` to "this is a fresh session."**
 
-### 2.1. Freshness, liveness và chống replay không phải một
+### 2.1. Freshness, liveness, and anti-replay are not identical
 
-- **Freshness**: chứng cứ gắn với yếu tố được sinh cho phiên hiện tại, chẳng hạn nonce do phía xác minh mới phát hành.
-- **Liveness**: có bằng chứng phía kia tham gia tương tác bây giờ, thay vì chỉ trình ra recording có sẵn.
-- **Anti-replay**: phía nhận có chính sách xử lý lại các bằng chứng/record đã nhận hoặc các hành động đã thực hiện.
+- **Freshness**: evidence bound to an element generated for the current session, such as a nonce freshly issued by the verifier.
+- **Liveness**: proof that the other side is participating now rather than presenting a stored recording.
+- **Anti-replay**: the receiver enforces policies rejecting re-processing of already-received proofs/records or already-executed actions.
 
-Tùy giao thức, freshness tốt thường giúp chống replay handshake, nhưng vẫn cần xem **trạng thái server, session lifecycle và tác động ứng dụng**.
+Depending on the protocol, good freshness usually helps block handshake replay, yet you must also examine **server state, session lifecycle, and application side effects**.
 
-### 2.2. Không được dựa vào chữ ký trên câu cố định
+### 2.2. Never rely on signing a static phrase
 
-Thiết kế yếu:
+Weak design:
 
 ~~~text
 Sig = Sign(clientPrivateKey, "I am client-A")
 Server: Verify(clientPublicKey, "I am client-A", Sig)
 ~~~
 
-Attacker có thể phát lại chữ ký nguyên vẹn.
+An attacker can replay the signature verbatim.
 
-Thiết kế hợp lý hơn:
+Saner design:
 
 ~~~text
-Server sinh serverNonce mới.
-Client ký:
+Server generates fresh serverNonce.
+Client signs:
     protocolVersion || roles || clientId || serverId ||
     clientNonce || serverNonce || ephemeralPublicKeys || suite
-Server kiểm tra chữ ký và serverNonce đúng phiên đang chờ.
+Server verifies signature and checks serverNonce matches pending session.
 ~~~
 
-Không phải chỉ cần thêm một trường **nonce** là xong; nonce phải thực sự được sinh/kiểm tra/tiêu thụ đúng quy tắc.
+Merely adding a **nonce** field is not enough; nonces must actually be generated, validated, and consumed by strict rules.
 
 ---
 
-## 3. Replay xuất hiện ở bước nào?
+## 3. At which steps does replay occur?
 
-### 3.1. Phát lại ClientHello
+### 3.1. Replaying ClientHello
 
 ~~~mermaid
 sequenceDiagram
@@ -95,35 +95,35 @@ sequenceDiagram
     participant A as Attacker
     participant S as Server
     C->>S: ClientHello (Nc, ephemeral public key)
-    Note over A: Ghi lại ClientHello
-    Note over S: Phiên cũ kết thúc
-    A->>S: Replay cùng ClientHello
-    S-->>A: Có thể phản hồi hoặc cấp state tạm
+    Note over A: Records ClientHello
+    Note over S: Old session ends
+    A->>S: Replays same ClientHello
+    S-->>A: May respond or allocate temporary state
 ~~~
 
-**Điều cần tách biệt:** replay được ClientHello không đồng nghĩa hoàn thành authentication. Trong một handshake dùng server challenge/ephemeral mới và Finished đúng cách, attacker thường không thể hoàn thành bằng chứng của client chỉ từ recording cũ.
+**Distinction needed:** replaying ClientHello does not mean completing authentication. In a handshake with a fresh server challenge/ephemeral key and proper Finished verification, an attacker normally cannot complete the client's proof from an old recording alone.
 
-Tuy nhiên, message đầu tiên được phát lại vẫn có thể gây **tốn CPU, bộ nhớ, lookup chứng thư hoặc HSM operations**, tạo nguy cơ DoS/resource exhaustion. Server có thể cần giới hạn tải, timeout, retry cookies hoặc biện pháp được giao thức hỗ trợ.
+However, a replayed initial message can still cause **CPU load, memory allocation, certificate lookups, or HSM operations**, creating DoS/resource exhaustion risks. Servers may need load limits, timeouts, retry cookies, or protocol-supported mitigations.
 
-### 3.2. Phát lại client signature/MAC cũ
+### 3.2. Replaying an old client signature/MAC
 
-Nếu server không ràng buộc bằng chứng với challenge hiện tại, chữ ký/MAC cũ có thể được chấp nhận. Một cách chống điển hình là yêu cầu client ký **cả server nonce mới** và transcript của phiên.
+If the server fails to bind proofs to the current challenge, an old signature/MAC may be accepted. A typical countermeasure requires the client to sign **both the fresh server nonce** and the session transcript.
 
 ~~~text
-T_old chứa serverNonce = Ns_old.
-T_new chứa serverNonce = Ns_new.
+T_old contains serverNonce = Ns_old.
+T_new contains serverNonce = Ns_new.
 
 Sig_old = Sign(SK_client, T_old)
-Verify(PK_client, T_new, Sig_old) = false (nếu T_new khác và thuật toán đúng)
+Verify(PK_client, T_new, Sig_old) = false (if T_new differs and algorithm is sound)
 ~~~
 
-Phía nhận không được lấy nonce từ bản tin client rồi coi đó là challenge mình đã phát hành. Phải so với **nonce đang chờ trong state tin cậy**.
+The verifier must never read a nonce out of the client's message and treat it as the challenge it issued. It must compare against the **pending nonce stored in trusted state**.
 
-### 3.3. Phát lại cả handshake cũ
+### 3.3. Replaying an entire old handshake
 
-Nếu VM/pod khôi phục snapshot và vô tình sử dụng lại **server nonce, ephemeral private key hoặc session state**, một replay có thể trở nên nguy hiểm hơn. Lưu giữ state và khôi phục an toàn là phần của chống replay.
+If a VM/pod restores a snapshot and accidentally reuses a **server nonce, ephemeral private key, or session state**, replay can become far more severe. Preserving state and recovering safely are part of anti-replay.
 
-### 3.4. Key transport: phát lại encrypted DEK
+### 3.4. Key transport: replaying an encrypted DEK
 
 ~~~text
 Sender:
@@ -131,72 +131,72 @@ Sender:
     wrappedDEK = RSA-OAEP(recipientPublicKey, DEK)
 
 Attacker:
-    ghi lại wrappedDEK
-    gửi lại wrappedDEK cho recipient
+    records wrappedDEK
+    re-sends wrappedDEK to recipient
 ~~~
 
-RSA-OAEP bảo vệ bí mật DEK khi truyền. Nó **không lưu trạng thái “đã được nhận”**. Recipient có thể mở lại cùng DEK nếu còn private key tương ứng.
+RSA-OAEP protects DEK confidentiality in transit. It **keeps no "already received" state**. The recipient can unwrap the same DEK as long as it holds the corresponding private key.
 
-Điều nguy hiểm tùy giao thức: có thể chỉ là xử lý lặp file, hoặc tệ hơn là coi DEK cũ là khóa phiên mới. Cần bind sender/recipient, operation ID, nonce, version và quyền; ghi nhận trạng thái xử lý khi nghiệp vụ yêu cầu.
+Severity depends on protocol: it could cause duplicate file processing, or worse, accepting an old DEK as a fresh session key. Bind sender/recipient, operation ID, nonce, version, and permissions; track processed state where required by business logic.
 
-### 3.5. KEM: phát lại encapsulation ciphertext
+### 3.5. KEM: replaying an encapsulation ciphertext
 
-Một KEM có giao diện khái niệm:
+A KEM has the conceptual interface:
 
 ~~~text
 (encapsulationCiphertext, sharedSecret) = Encapsulate(pkRecipient)
 sharedSecret2 = Decapsulate(skRecipient, encapsulationCiphertext)
 ~~~
 
-Với cùng encapsulation ciphertext và recipient key phù hợp, bản thân **KEM primitive không tự biết lần decapsulate nào là lần đầu tiên**. Cơ chế thiết lập khóa cấp giao thức phải bổ sung freshness, xác thực, KDF context, key confirmation và replay policy.
+Given the same encapsulation ciphertext and matching recipient key, the **KEM primitive itself cannot tell which decapsulate call is the first**. Protocol-level key establishment must add freshness, authentication, KDF context, key confirmation, and replay policies.
 
-### 3.6. Replay ciphertext sau handshake
+### 3.6. Replaying post-handshake ciphertexts
 
-AEAD tag trên một record hợp lệ vẫn có thể xác minh hợp lệ khi attacker gửi lại nguyên record đó. Replay **không đòi hỏi một lần mã hóa mới**.
+An AEAD tag on a valid record can still verify validly when an attacker re-sends that exact record. Replay **requires no fresh encryption**.
 
-Do đó:
+Therefore:
 
-- **Không lặp nonce AES-GCM dưới cùng DEK khi encrypt** là quy tắc bảo vệ an toàn phép mã hóa.
-- **Không chấp nhận lại record đã xử lý** là quy tắc của phía decrypt/protocol/application state.
+- **Never repeating an AES-GCM nonce under the same DEK when encrypting** protects encryption safety.
+- **Never accepting an already-processed record again** is a rule of the decrypt/protocol/application state.
 
-Hai quy tắc đều quan trọng nhưng **khác nhau**.
+Both rules matter, yet they are **different**.
 
 ---
 
-## 4. Replay và những lỗi giao thức liên quan
+## 4. Replay and related protocol flaws
 
-| Dạng lỗi | Đặc điểm | Vì sao liên quan |
+| Flaw type | Characteristic | Why related |
 |---|---|---|
-| **Replay** | Gửi lại message/transcript cũ | Proof có thể nguyên vẹn nhưng không mới |
-| **Reflection** | Đẩy challenge/response theo chiều ngược lại | Giao thức thiếu role/direction separation |
-| **MITM** | Đứng giữa, thay key share hoặc ngữ cảnh | Chỉ ECDH không tự xác thực peer |
-| **Unknown key-share** | Hai phía hiểu sai danh tính peer dù có một secret chung | Thiếu identity binding |
-| **Downgrade** | Ép negotiation về phiên bản/suite yếu | Thiếu authenticated suite negotiation |
-| **Rollback** | Khôi phục phiên bản, counter hoặc state cũ | Có thể tái chấp nhận proof đã dùng |
-| **Relay** | Chuyển tiếp thông điệp tươi theo thời gian thực | Freshness không ngăn mọi relay |
-| **Key compromise** | Bí mật xác thực hoặc phiên bị lộ | Không thể giải quyết chỉ bằng nonce |
+| **Replay** | Re-sending old messages/transcripts | Proof can be intact yet not fresh |
+| **Reflection** | Reflecting challenges/responses backward | Protocol lacks role/direction separation |
+| **MITM** | Interposing, swapping key shares or context | ECDH alone does not authenticate peer |
+| **Unknown key-share** | Two sides disagree on peer identity despite sharing a secret | Missing identity binding |
+| **Downgrade** | Forcing negotiation to weak version/suite | Missing authenticated suite negotiation |
+| **Rollback** | Restoring old version, counter, or state | Can re-accept consumed proofs |
+| **Relay** | Forwarding fresh messages in real time | Freshness does not stop all relaying |
+| **Key compromise** | Authentication or session secret exposed | Cannot be solved solely with nonces |
 
-Đừng gom tất cả dưới một nhãn "replay". Khác nguyên nhân nghĩa là **khác biện pháp phòng ngừa**.
+Never lump all of these under one "replay" label. Different root causes require **different preventions**.
 
 ---
 
-## 5. Nguyên tắc phòng chống replay khi thiết lập khóa
+## 5. Principles for preventing replay in key establishment
 
-### 5.1. Nonce từ hai phía
+### 5.1. Nonces from both sides
 
-Một mẫu mutual handshake có:
+A mutual handshake pattern includes:
 
-- **Nc:** client nonce ngẫu nhiên mới.
-- **Ns:** server nonce mới; client phải chứng minh đã thấy Ns.
-- **ec / es:** public key ephemeral của client/server.
-- **clientId/serverId:** định danh được ánh xạ tới trust registry/chứng thư.
-- **suite:** thuật toán và phiên bản đã thương lượng.
+- **Nc:** fresh random client nonce.
+- **Ns:** fresh server nonce; client must prove it observed Ns.
+- **ec / es:** client/server ephemeral public keys.
+- **clientId/serverId:** identifiers mapped to trust registries/certificates.
+- **suite:** negotiated algorithms and version.
 
-Một client nonce đơn độc **không đủ cho mọi mô hình**, đặc biệt server hoàn toàn stateless và không nhớ nonce đã dùng. Server challenge tạo sau khi nhận ClientHello thường tăng khả năng chứng minh client đang tham gia vào phiên thực sự mới.
+A client nonce alone **is insufficient across all models**, especially if a stateless server forgets seen nonces. A server challenge generated upon receiving ClientHello strengthens proof that the client participates in a genuinely fresh session.
 
-### 5.2. Đóng gói transcript không nhập nhằng
+### 5.2. Unambiguous transcript encoding
 
-Một transcript ở mức khái niệm:
+A conceptual transcript:
 
 ~~~text
 protocolId
@@ -209,13 +209,13 @@ clientEphemeralPublicKey, serverEphemeralPublicKey
 keyPurpose, audience
 ~~~
 
-Phải mã hóa byte chính xác theo chuẩn hoặc định dạng **length-prefix**. Đừng chỉ nối các chuỗi vì các cặp trường khác nhau có thể tạo ra cùng chuỗi tổng hợp.
+Bytes must be encoded exactly per standard or **length-prefixed** format. Never concatenate raw strings, because distinct pairs of fields can yield identical combined bytes.
 
-**Chữ ký/MAC xác thực transcript**, không chỉ một vài trường tùy chọn. Nếu transcript bỏ qua server identity hoặc suite, attacker có thể khai thác misbinding/downgrade trong một số protocol.
+**Signatures/MACs authenticate the transcript**, not just a few optional fields. If the transcript omits server identity or suite, attackers can exploit misbinding/downgrade in certain protocols.
 
-### 5.3. Phân tách vai trò và hướng
+### 5.3. Separating roles and directions
 
-Khi dùng HMAC/Finished hoặc dẫn xuất traffic keys, cần nhãn phân biệt:
+When computing HMAC/Finished or deriving traffic keys, use distinct labels:
 
 ~~~text
 client-auth/v1
@@ -226,87 +226,87 @@ traffic/client-to-server
 traffic/server-to-client
 ~~~
 
-Nếu hai phía dùng cùng format proof và cùng key cho cả hai vai trò, một số giao thức yếu có thể bị **reflection**. Domain separation ngăn dùng nhầm message hợp lệ ở ngữ cảnh khác.
+If both sides use identical proof formats and keys for both roles, weak protocols can suffer **reflection**. Domain separation stops valid messages from being misused in another role.
 
-### 5.4. Ràng buộc transcript vào KDF
+### 5.4. Binding the transcript into the KDF
 
-Từ X25519 hoặc KEM thu được shared secret. Khóa làm việc cần được dẫn xuất qua key schedule rõ ràng:
+X25519 or KEM produces a shared secret. Working keys must be derived through an explicit key schedule:
 
 ~~~text
-sharedSecret = X25519(...) hoặc KEM shared secret
+sharedSecret = X25519(...) or KEM shared secret
 transcriptHash = SHA-256(canonicalTranscript)
 PRK = HKDF-Extract(salt/context, sharedSecret)
 clientFinishedKey = HKDF-Expand(PRK, "client-finished" || transcriptHash)
 serverFinishedKey = HKDF-Expand(PRK, "server-finished" || transcriptHash)
 ~~~
 
-**HKDF không tự xác thực danh tính**. Transcript cần được ràng buộc vào bằng chứng xác thực; KDF với nhãn phù hợp giúp tách phiên và mục đích.
+**HKDF does not authenticate identity on its own**. The transcript must be bound into authentication proofs; a properly labeled KDF separates sessions and purposes.
 
 ### 5.5. Key confirmation
 
-Hai phía có thể xác nhận đang giữ đúng khóa phiên:
+Both sides can confirm holding matching session keys:
 
 ~~~text
 FinishedC = HMAC(clientFinishedKey, transcriptHash)
 FinishedS = HMAC(serverFinishedKey, transcriptHash)
 ~~~
 
-Server chỉ chấp nhận **FinishedC** tính trên transcript hiện tại và dưới khóa của hướng client. Client kiểm tra **FinishedS** theo hướng server. Điều này chứng minh peer có khả năng sử dụng session secret tương ứng, trong giả định giao thức đúng.
+The server accepts **FinishedC** computed over the current transcript under the client-direction key. The client verifies **FinishedS** for the server direction. This proves the peer can use the matching session secret under sound protocol assumptions.
 
-### 5.6. Trạng thái đã dùng và replay cache
+### 5.6. Consumed state and replay caches
 
-Khi hoàn thành hoặc chấp nhận một proof:
+Upon completing or accepting a proof:
 
-- Khóa cặp identity/session/nonce hoặc transcript hash vào một **used-proof registry** nếu thiết kế đòi hỏi.
-- Dùng **atomic insert**, không tách check-exists và insert.
-- Đặt TTL/cửa sổ gắn với thời hạn chấp nhận proof.
-- Nếu có nhiều pod, trạng thái phải nhất quán theo nhu cầu.
-- Bảo vệ state khi restart, restore và failover.
+- Lock the identity/session/nonce pair or transcript hash into a **used-proof registry** if required by design.
+- Use **atomic insert**, never separate check-exists and insert.
+- Set a TTL/window tied to the proof's acceptance lifetime.
+- Across multiple pods, share consistent state as needed.
+- Protect state across restarts, restores, and failovers.
 
-Replay cache RAM trong một tiến trình **không đủ** cho một cluster nhiều pod. Cache cũ bị rollback cũng có thể dẫn đến chấp nhận proof cũ.
+An in-process RAM replay cache **is insufficient** for a multi-pod cluster. Stale caches rolled back can also re-accept old proofs.
 
 ---
 
-## 6. Sơ đồ handshake chống replay ở mức khái niệm
+## 6. Conceptual anti-replay handshake diagram
 
 ~~~mermaid
 sequenceDiagram
     participant C as Client
     participant S as Server
-    Note over C: Sinh Nc, X25519 ephemeral C
+    Note over C: Generate Nc, X25519 ephemeral C
     C->>S: ClientHello(Nc, epkC, clientId, suite)
-    Note over S: Sinh Ns, X25519 ephemeral S
+    Note over S: Generate Ns, X25519 ephemeral S
     Note over S: T = context + IDs + roles + suite + Nc + Ns + epkC + epkS
     Note over S: SignS = Sign(skS, T)
     S->>C: ServerHello(Ns, epkS, SignS)
-    Note over C: Verify SignS bằng trusted public key của S
+    Note over C: Verify SignS via S's trusted public key
     Note over C: X25519 -> sharedSecret, HKDF -> finished keys
     Note over C: SignC = Sign(skC, T)
     C->>S: SignC, FinishedC
     Note over S: Verify SignC, derive secret, Verify FinishedC
-    Note over S: Check session nonce/state và quyền
+    Note over S: Check session nonce/state and permissions
     S->>C: FinishedS
-    Note over C: Verify FinishedS; đánh dấu phiên sẵn sàng
+    Note over C: Verify FinishedS; mark session ready
 ~~~
 
-Trong sơ đồ, chữ ký ràng buộc private signing key của một danh tính với transcript, còn **Finished** ràng buộc peer với shared secret đã dẫn xuất cho **đúng phiên**.
+In this diagram, signatures bind an identity's private signing key to the transcript, while **Finished** binds the peer to the derived shared secret for the **exact session**.
 
-**Cảnh báo:** đây là sơ đồ giảng dạy, không phải giao thức tự thiết kế được khuyến nghị triển khai. Giao thức thật cần có định dạng message chuẩn, state machine, xử lý các public key không hợp lệ, timeout, certificate validation, downgrade protection, key erasure và phân tích bảo mật. Ưu tiên TLS 1.3/mTLS hoặc giao thức thiết lập khóa tiêu chuẩn đã được kiểm chứng.
+**Warning:** this is a teaching diagram, not a custom protocol recommended for deployment. Real protocols need standardized message formats, state machines, invalid-public-key handling, timeouts, certificate validation, downgrade protection, key erasure, and security proofs. Prefer TLS 1.3/mTLS or vetted standardized key establishment protocols.
 
 ---
 
-## 7. Java 17: X25519, Ed25519, HKDF và kiểm tra Finished cũ
+## 7. Java 17: X25519, Ed25519, HKDF, and rejecting an old Finished
 
-Đoạn mã sau là **demo chạy trong một JVM**. Nó cho thấy nguyên tắc:
+The snippet below is an **in-JVM single-process demo**. It demonstrates the principles:
 
-1. Client và server có signing identities Ed25519 đã được tin cậy từ bên ngoài (trong demo tạo tại chỗ).
-2. Mỗi session có **Nc/Ns và hai cặp X25519 ephemeral mới**.
-3. Hai bên xác minh chữ ký Ed25519 trên một transcript có identity/roles.
-4. Hai bên tính X25519 secret, chạy HKDF-Extract/Expand để dẫn xuất khóa Finished phân tách hướng.
-5. Finished cũ được đem so với proof mong đợi của phiên mới và phải bị từ chối.
-6. Một registry đơn tiến trình đánh dấu session ID đã xử lý.
+1. Client and server have externally trusted Ed25519 signing identities (generated locally in demo).
+2. Each session generates fresh **Nc/Ns and two ephemeral X25519 pairs**.
+3. Both sides verify Ed25519 signatures over a transcript containing identities/roles.
+4. Both compute the X25519 secret and run HKDF-Extract/Expand to derive direction-separated Finished keys.
+5. An old Finished tag is compared against the new session's expected proof and rejected.
+6. A single-process registry marks processed session IDs.
 
-Thực tế, các thành phần đang chạy trên máy khác nhau và chỉ nắm private key của chính mình. Đoạn mã này **không có transport, PKI, authorization, persistence hoặc key lifecycle production**.
+In reality, components run on separate machines holding only their own private keys. This snippet has **no transport, PKI, authorization, persistence, or production key lifecycle**.
 
 ~~~java
 import java.io.ByteArrayOutputStream;
@@ -347,7 +347,7 @@ public final class ReplayHandshakeDemo {
     }
 
     private static final class ReplayRegistry {
-        // Demo: chỉ dùng trong một process, chưa có TTL/cluster.
+        // Demo: single-process only; no TTL or clustering.
         private final Set<String> accepted = ConcurrentHashMap.newKeySet();
 
         boolean accept(byte[] sessionId) {
@@ -438,7 +438,7 @@ public final class ReplayHandshakeDemo {
         return mac.doFinal(data);
     }
 
-    // Một block HKDF-Expand: đầu ra 32 byte, HMAC-SHA-256.
+    // Single HKDF-Expand block: 32-byte output, HMAC-SHA-256.
     static byte[] deriveFinishedKey(
             byte[] shared, byte[] tHash, String role)
             throws GeneralSecurityException, IOException {
@@ -485,7 +485,7 @@ public final class ReplayHandshakeDemo {
 
         byte[] t = transcript(nc, ns, ce.getPublic(), se.getPublic());
 
-        // Public keys xác minh đã tin cậy từ registry giả lập.
+        // Public keys verified from simulated trusted registry.
         byte[] sSig = sign(serverIdentity.getPrivate(), t);
         if (!verify(serverIdentity.getPublic(), t, sSig)) {
             throw new GeneralSecurityException("Invalid server signature");
@@ -566,7 +566,7 @@ public final class ReplayHandshakeDemo {
 }
 ~~~
 
-### 7.1. Kết quả dự kiến
+### 7.1. Expected output
 
 ~~~text
 Signatures and mutual Finished verified
@@ -577,131 +577,131 @@ Same session replay accepted: false
 New session accepted: true
 ~~~
 
-Đây là **kết quả dự kiến**, không phải khẳng định đoạn mã đã được biên dịch/chạy trên mọi JVM. Cần kiểm tra trên JDK/provider thực tế.
+This is **expected output**, not a claim the code was compiled/run on every JVM. Test against your target JDK/provider.
 
-**Giải thích:**
+**Explanation:**
 
-- Mỗi phiên sinh nonce và ephemeral X25519 mới nên transcript hash và khóa Finished được dẫn xuất khác.
-- Client/server chữ ký cho transcript tương ứng, không cho câu cố định.
-- Tag Finished từ phiên trước không khớp với khóa xác nhận phiên mới.
-- Replay registry minh họa phép **claim một lần** dựa trên transcript hash trong một process.
+- Each session creates fresh nonces and ephemeral X25519 keys, so transcript hashes and derived Finished keys differ.
+- Client/server sign the session's transcript, not a static phrase.
+- The Finished tag from the prior session mismatches the new session's confirmation key.
+- `ReplayRegistry` demonstrates an **atomic single-claim** check on transcript hash in one process.
 
-### 7.2. Giới hạn và điều phải làm trong production
+### 7.2. Limitations and production requirements
 
-- Demo giữ cả private keys hai bên trong JVM; giao thức thật tách process và thực hiện chứng thư/trust validation.
-- Không xử lý đầy đủ public key không hợp lệ, zero/shared-secret edge cases, certificate revocation, downgrade, PSK hoặc KEM.
-- Không có network protocol/state machine/timeouts, nên **không dùng ví dụ để tự phát minh handshake**.
-- Không có replay store chia sẻ giữa pod, TTL, persistence, crash recovery hay anti-rollback.
-- Không có traffic encryption và authorization; Finished keys **không được dùng trực tiếp làm AES-GCM DEK**.
-- Không có quản lý quyền KMS/HSM, audit hoặc chống resource exhaustion.
-- Việc xóa mảng qua Arrays.fill chỉ là best effort; provider có thể giữ bản sao secret ở nơi khác.
-- Định danh CLIENT_ID/SERVER_ID là hằng cho demo; trong hệ thống thật phải xác minh public key được gắn với đúng principal/tenant.
+- The demo holds both sides' private keys inside one JVM; real protocols separate processes and run certificate/trust validation.
+- It omits full invalid-public-key handling, all-zero X25519 secret edge cases, certificate revocation, downgrades, PSK, or KEM.
+- It lacks a network protocol/state machine/timeouts, so **never use this example to invent a handshake**.
+- It lacks a cross-pod shared replay store, TTL, persistence, crash recovery, or anti-rollback.
+- It lacks traffic encryption and authorization; Finished keys **must never be used directly as AES-GCM DEKs**.
+- It lacks KMS/HSM permission management, auditing, or resource exhaustion protection.
+- Clearing arrays via `Arrays.fill` is best effort; providers may keep copies elsewhere.
+- `CLIENT_ID`/`SERVER_ID` are constants for demo; real systems must verify public keys bind to the right principal/tenant.
 
-Với sản phẩm thực tế, ưu tiên **TLS 1.3/mTLS hoặc giao thức authenticated key establishment được chuẩn hóa**, cùng thư viện đã được đánh giá, hơn là sao chép code demo làm protocol production.
+In real products, prefer **TLS 1.3/mTLS or a standardized authenticated key establishment protocol** with vetted libraries rather than copying demo code into a production protocol.
 
 ---
 
-## 8. TLS 1.3: Chống phát lại handshake và giới hạn 0-RTT
+## 8. TLS 1.3: Handshake anti-replay and 0-RTT limits
 
-### 8.1. Handshake TLS 1.3 thông thường
+### 8.1. Standard TLS 1.3 handshake
 
-TLS 1.3 ràng buộc key schedule và Finished vào transcript handshake. Các key shares, phiên bản, thuật toán và thông điệp xác thực được bảo vệ theo thiết kế protocol; một Finished từ phiên khác không thể tùy tiện dùng làm Finished của phiên mới.
+TLS 1.3 binds its key schedule and Finished messages to the handshake transcript. Key shares, version, algorithms, and authentication messages are protected per protocol design; a Finished from another session cannot be reused arbitrarily for a new session.
 
-Nhưng không nên kết luận từ đó rằng:
+Yet do not conclude from that:
 
-- **Mọi ClientHello cũ** đều bị chặn ở byte đầu tiên (attacker vẫn có thể gửi để gây tải).
-- **Mọi thao tác ứng dụng** trong kết nối TLS đều tự có idempotency.
-- Bất kỳ client certificate hợp lệ nào cũng được phép gọi mọi API.
-- Việc sử dụng TLS tự ngăn lệnh thanh toán bị client hợp lệ gửi lặp.
+- **Every old ClientHello** is dropped at byte one (an attacker can still send them to generate load).
+- **Every application operation** over TLS is automatically idempotent.
+- Any valid client certificate may call every API.
+- Using TLS stops a legitimate client from sending a duplicate payment command.
 
-TLS quản lý **bảo mật kênh và các thuộc tính handshake**; ứng dụng vẫn phải kiểm tra principal/permission/action và trạng thái nghiệp vụ.
+TLS handles **channel security and handshake properties**; applications must still check principal/permissions/actions and business state.
 
-### 8.2. Vì sao TLS 1.3 0-RTT là ngoại lệ đáng chú ý?
+### 8.2. Why is TLS 1.3 0-RTT a notable exception?
 
-Khi dùng session resumption, TLS 1.3 có thể cho gửi **early data (0-RTT)** trước khi hoàn thành handshake theo cách thông thường. Early data có **rủi ro replay** và các biện pháp anti-replay của TLS không tạo bảo đảm tuyệt đối như việc ứng dụng ghi nhận một thao tác đã xử lý.
+When using session resumption, TLS 1.3 can allow **early data (0-RTT)** before completing the handshake normally. Early data carries **replay risk**, and TLS's anti-replay mechanisms do not give the same absolute guarantee as an application recording an already-processed operation.
 
 ~~~mermaid
 sequenceDiagram
     participant C as Client
     participant A as Attacker
     participant S as Server
-    Note over C: Có resumption PSK/ticket hợp lệ
-    C->>S: ClientHello và 0-RTT POST /capture
-    Note over A: Ghi lại early data
-    Note over S: Có thể xử lý sớm theo policy
-    A->>S: Replay ClientHello và early data
-    Note over S: Không có anti-replay ứng dụng có thể xử lý lặp
+    Note over C: Holds valid resumption PSK/ticket
+    C->>S: ClientHello and 0-RTT POST /capture
+    Note over A: Records early data
+    Note over S: May process early per policy
+    A->>S: Replays ClientHello and early data
+    Note over S: Without app anti-replay, may execute twice
 ~~~
 
-**Khuyến nghị ứng dụng:**
+**Application recommendations:**
 
-- Không cho phép 0-RTT đối với chuyển tiền, thu phí, tạo hoặc hủy giao dịch có tác động nếu chưa bảo vệ replay đầy đủ.
-- Ưu tiên chỉ dùng early data cho các request đọc/không có side effect theo policy; kể cả request đọc vẫn cần xem ảnh hưởng tới quota, log và cache.
-- Sử dụng cơ chế anti-replay chính thức của TLS stack và phân tích giới hạn multi-node.
-- Với hành động có side effect, dùng **idempotency key** và kiểm tra transaction state **ở phía server**.
+- Never permit 0-RTT for fund transfers, charges, transaction creation, or cancellations with side effects unless full replay defenses exist.
+- Prefer permitting early data only for read-only/side-effect-free requests per policy; even reads need quota, logging, and cache-impact consideration.
+- Use the TLS stack's official anti-replay mechanism and analyze multi-node limits.
+- For side-effecting actions, enforce **idempotency keys** and **server-side** transaction state checks.
 
-TLS 1.3 đã hoàn tất vẫn không tự làm cho một HTTP POST thành đúng một lần, vì client hợp lệ có thể tự gửi lại hoặc hệ thống retry do mất response.
-
----
-
-## 9. KEM, HPKE, ECDH và key transport: Khác biệt replay
-
-| Cơ chế | Có thể bị replay ở đâu? | Kiểm soát thêm |
-|---|---|---|
-| **Unauthenticated ECDH** | Attacker dùng lại public key hoặc MITM; không có identity trust | Authenticated transcript, identity/role binding, key confirmation |
-| **Authenticated ephemeral ECDH** | ClientHello cũ, stale proof nếu state/nonce sai, replay application data | Challenge mới, signature trên transcript, Finished, sequence |
-| **RSA-OAEP key transport** | Encrypted DEK cũ có thể được gửi lại | Sender auth, recipient binding, operation ID, policy đã xử lý |
-| **KEM-based exchange** | Encapsulation ciphertext cũ có thể được decapsulate lại | Fresh context/KDF, peer auth, replay state |
-| **HPKE** | Valid ciphertext/message có thể được dùng lại theo application protocol | Mode phù hợp, operation/state và chống replay ngoài primitive |
-| **TLS 1.3 0-RTT** | Early data trong resumption có nguy cơ replay | TLS anti-replay measures cộng kiểm soát idempotency |
-
-### 9.1. Forward secrecy không đồng nghĩa anti-replay
-
-**Forward secrecy** trong giao thức ephemeral được xác thực bảo vệ bí mật khóa phiên lịch sử trong một mô hình lộ long-term key nhất định. Nó **không tự bảo đảm mọi packet cũ bị từ chối**.
-
-Một protocol có forward secrecy vẫn có thể có replay request nếu thiếu sequence/operation state. Ngược lại, một hệ thống key transport có replay cache tốt không tự đạt forward secrecy đối với ciphertext lịch sử.
-
-### 9.2. Nonce khác nhau ở những lớp khác nhau
-
-- **Handshake nonce:** dùng để tạo freshness/bind phiên.
-- **AES-GCM IV/nonce:** yêu cầu không dùng trùng dưới cùng key khi encrypt.
-- **Request nonce:** dùng ghi nhận request đã xử lý, phối hợp TTL/replay cache.
-- **Business operation ID:** bảo vệ ngữ nghĩa nghiệp vụ khi retry hoặc gửi lặp.
-
-Không thay thế một cơ chế bằng cơ chế khác chỉ vì chúng đều có tên "nonce" hoặc "ID".
+Completed TLS 1.3 does not make an HTTP POST execute-once, since legitimate clients may retry or systems may retry on lost responses.
 
 ---
 
-## 10. Timestamp, sequence number, replay cache và idempotency
+## 9. KEM, HPKE, ECDH, and key transport: replay differences
 
-| Biện pháp | Vai trò chính | Sai lầm thường gặp |
+| Mechanism | Where can replay happen? | Additional controls |
 |---|---|---|
-| Server challenge | Chứng minh response thuộc phiên mới | Server không nhớ challenge đang chờ |
-| Random nonce | Phân biệt sự kiện, giảm khả năng lặp ngoài ý muốn | Chỉ do sender tự chọn rồi phát lại vô hạn |
-| Timestamp | Giới hạn thời gian chấp nhận | Replay vẫn xảy ra trong cửa sổ |
-| Sequence number | Kiểm tra thứ tự/đã nhận của record | Counter bị reset khi restart/rollback |
-| Replay cache | Đánh dấu proof/session/request đã xử lý | Cache mỗi pod hoặc check-then-insert không atomic |
-| Idempotency ledger | Chặn lặp side effect | Lưu ID nhưng không ràng buộc principal và payload |
-| Key version | Chọn đúng key theo vòng đời | Cho rằng đổi key ID tự chứng minh proof mới |
+| **Unauthenticated ECDH** | Attacker reuses public keys or MITM; no identity trust | Authenticated transcript, identity/role binding, key confirmation |
+| **Authenticated ephemeral ECDH** | Old ClientHello, stale proof if state/nonces fail, application data replay | Fresh challenge, transcript signature, Finished, sequence |
+| **RSA-OAEP key transport** | Old encrypted DEK can be re-sent | Sender auth, recipient binding, operation ID, processed policy |
+| **KEM-based exchange** | Old encapsulation ciphertext can be decapsulated again | Fresh context/KDF, peer auth, replay state |
+| **HPKE** | Valid ciphertext/message can be reused per application protocol | Proper mode, operation/state, and replay defense outside primitive |
+| **TLS 1.3 0-RTT** | Early data in resumption carries replay risk | TLS anti-replay measures plus idempotency checks |
 
-### 10.1. Một replay window cho datagram
+### 9.1. Forward secrecy does not mean anti-replay
+
+**Forward secrecy** in authenticated ephemeral protocols protects historical session key confidentiality under a specific long-term key compromise model. It **does not automatically reject every old packet**.
+
+A forward-secret protocol can still suffer request replay if sequence/operation state is missing. Conversely, a key-transport system with a strong replay cache does not gain forward secrecy for historical ciphertexts.
+
+### 9.2. Nonces serve different layers
+
+- **Handshake nonce:** provides freshness/session binding.
+- **AES-GCM IV/nonce:** must never repeat under the same key when encrypting.
+- **Request nonce:** tracks processed requests alongside TTL/replay caches.
+- **Business operation ID:** preserves business semantics across retries or duplicate deliveries.
+
+Never substitute one mechanism for another simply because both are called "nonce" or "ID."
+
+---
+
+## 10. Timestamps, sequence numbers, replay caches, and idempotency
+
+| Measure | Core role | Common pitfall |
+|---|---|---|
+| Server challenge | Proves response belongs to fresh session | Server forgets pending challenge |
+| Random nonce | Distinguishes events, avoids accidental collisions | Sender-chosen only and replayed infinitely |
+| Timestamp | Bounds acceptance window | Replay still succeeds within window |
+| Sequence number | Checks record order/receipt | Counter resets on restart/rollback |
+| Replay cache | Marks processed proof/session/request | Per-pod cache or non-atomic check-then-insert |
+| Idempotency ledger | Prevents duplicate side effects | Stores ID without binding principal and payload |
+| Key version | Selects right key across lifecycle | Assuming changing key ID proves proof freshness |
+
+### 10.1. A replay window for datagrams
 
 ~~~text
-Session S, chiều Client -> Server
+Session S, Client -> Server direction
 Highest received sequence = 105
-Window cho phép [42..105]
+Allowed window [42..105]
 
-seq=105: đã nhận -> từ chối bản sao
-seq=104: chưa nhận -> có thể chấp nhận gói đến muộn
-seq=20: quá cũ -> từ chối
-seq=106: mới -> cập nhật highest và bitmap
+seq=105: already received -> reject duplicate
+seq=104: not yet received -> may accept late-arriving packet
+seq=20 : too old -> reject
+seq=106: new -> update highest and bitmap
 ~~~
 
-Khi dùng giao thức hỗ trợ gói đến sai thứ tự, replay window có thể cần bitmap/sliding window, phân tách rõ từng phiên, chiều và key. Cần bảo vệ state khi failover. Không áp máy móc mô hình datagram lên TLS/TCP record layer vì các chuẩn đã có cơ chế riêng.
+In protocols supporting out-of-order packets, a replay window may need a bitmap/sliding window isolated by session, direction, and key. Protect state across failovers. Never blindly apply a datagram model onto TLS/TCP record layers, as standards already define their own mechanisms.
 
-### 10.2. Replay cache phải có tính nguyên tử
+### 10.2. Replay caches must be atomic
 
-Thiết kế sai:
+Flawed design:
 
 ~~~text
 if (!store.exists(sessionId)) {
@@ -710,9 +710,9 @@ if (!store.exists(sessionId)) {
 }
 ~~~
 
-Hai pod đồng thời có thể cùng thấy "chưa có" rồi cùng thực hiện.
+Two concurrent pods can both see "not present" and both execute.
 
-Thiết kế tốt hơn:
+Sounder design:
 
 ~~~text
 accepted = atomicPutIfAbsent(principal + sessionId, TTL)
@@ -720,119 +720,119 @@ if (!accepted) rejectReplay()
 else continueAccordingToStateMachine()
 ~~~
 
-Nhưng thời điểm **claim** cũng phải đúng. Không nên cho attacker chiếm trước những nonce/challenge hợp lệ bằng message chưa qua xác thực; cần xác minh bằng chứng cần thiết và kiểm soát DoS trước khi đánh dấu trạng thái.
+Timing of **claiming** also matters. Never let an attacker pre-claim valid nonces/challenges using unauthenticated messages; verify required proofs and apply DoS controls before marking state.
 
-### 10.3. Idempotency là trách nhiệm ứng dụng
+### 10.3. Idempotency is an application responsibility
 
-Một request thanh toán được ký đúng và gửi trong phiên TLS hợp lệ có thể bị gửi lại do network retry. Ứng dụng phải duy trì:
+A validly signed payment request inside a valid TLS session can still arrive twice from network retries. Applications must maintain:
 
 ~~~text
 (principal, operationId) -> payloadDigest, status, result
 ~~~
 
-Nếu cùng operation ID và cùng payload được gửi lại, có thể trả kết quả đã lưu. Nếu cùng ID nhưng nội dung khác, phải coi là conflict. Side effect và claim ID nên được đồng bộ bằng transaction/state machine phù hợp để tránh xử lý trùng khi crash.
+If the same operation ID and matching payload arrive again, return the stored result. If the same ID arrives with a different payload, treat as a conflict. Synchronize side effects and claim IDs via suitable transactions/state machines so crashes never hang or duplicate processing.
 
 ---
 
-## 11. Vai trò của KMS/HSM và vòng đời khóa
+## 11. Role of KMS/HSM and the key lifecycle
 
-KMS/HSM giúp bảo vệ **private signing key, KEK** và có thể sinh DEK; nhưng nó **không tự biết handshake nào mới** hoặc request ứng dụng nào đã xử lý.
+KMS/HSM protect **private signing keys, KEKs** and can generate DEKs; however, they **do not know which handshake is fresh** or which application requests were already processed.
 
 ~~~mermaid
 flowchart TD
     App["Application handshake"] --> Auth["Identity/role validation"]
-    Auth --> KMS["KMS/HSM Sign hoặc Decrypt theo policy"]
-    KMS --> Proof["Signature hoặc vật liệu khóa được phép"]
-    Proof --> T["Transcript và key confirmation"]
+    Auth --> KMS["KMS/HSM Sign or Decrypt per policy"]
+    KMS --> Proof["Authorized signature or keying material"]
+    Proof --> T["Transcript and key confirmation"]
     T --> State["Session/replay state"]
-    State --> Gate["Authorization nghiệp vụ"]
-    Gate --> Data["AEAD/DEK và giao dịch"]
+    State --> Gate["Business authorization"]
+    Gate --> Data["AEAD/DEK and transaction"]
     KMS --> Audit["Audit key operations"]
 ~~~
 
-### 11.1. Kiểm soát theo vòng đời
+### 11.1. Controls across the lifecycle
 
-| Giai đoạn | Rủi ro replay | Yêu cầu |
+| Stage | Replay risk | Requirement |
 |---|---|---|
-| **Sinh khóa** | RNG yếu làm lặp nonce/ephemeral keys | CSPRNG/HSM đáng tin, không clone state |
-| **Cấp phát** | Sai key-to-identity mapping | PKI/trust registry, IAM và quyền theo mục đích |
-| **Thiết lập phiên** | Chấp nhận proof cũ | Fresh challenge, transcript, Finished, state |
-| **Sử dụng** | Replay ciphertext/request sau handshake | Sequence, nonce tracking, idempotency |
-| **Rotation** | Key version cũ còn chấp nhận proof cũ | Policy hiệu lực, proof expiry, key version |
-| **Thu hồi** | Session/traffic key cũ vẫn sống | Session invalidation, cache TTL, revoke policy |
-| **Hủy** | Snapshot/backup khôi phục state đã tiêu thụ | Anti-rollback và recovery plan |
+| **Key generation** | Weak RNG repeats nonces/ephemeral keys | Trusted CSPRNG/HSM; never clone state |
+| **Provisioning** | Wrong key-to-identity mapping | PKI/trust registry, IAM, and purpose-scoped permissions |
+| **Session setup** | Accepting old proofs | Fresh challenge, transcript, Finished, state |
+| **Usage** | Replaying ciphertexts/requests post-handshake | Sequences, nonce tracking, idempotency |
+| **Rotation** | Old key version still accepts old proofs | Validity policy, proof expiry, key versioning |
+| **Revocation** | Old sessions/traffic keys remain alive | Session invalidation, cache TTLs, revocation policy |
+| **Destruction** | Snapshots/backups restore consumed state | Anti-rollback and recovery planning |
 
-### 11.2. Disable KMS key có đủ để chống replay không?
+### 11.2. Is disabling a KMS key enough to stop replay?
 
-Không. Nếu khóa ký dài hạn bị disable, một **session đã thiết lập trước** có thể vẫn giữ traffic keys và tiếp tục truyền dữ liệu cho đến khi bị đóng theo chính sách. Nếu raw private key bị lộ, attacker có thể tiếp tục tạo chữ ký bên ngoài KMS.
+No. Disabling a long-term signing key can leave **already-established sessions** holding traffic keys and transmitting until closed per policy. If raw private keys leaked, an attacker can keep signing outside KMS.
 
-Ứng cứu cần xem cả **credential/key rotation, session revocation, replay cache, application tokens, IAM và audit**.
+Incident response must cover **credential/key rotation, session revocation, replay caches, application tokens, IAM, and auditing**.
 
-### 11.3. DEK/KEK và envelope encryption là lớp khác
+### 11.3. DEKs/KEKs and envelope encryption belong to a different layer
 
-Trong envelope encryption:
+In envelope encryption:
 
 ~~~text
 KMS KEK -> wrap/unwrap DEK
-DEK     -> AES-GCM mã hóa dữ liệu
-Handshake traffic key -> bảo vệ dữ liệu trên kênh phiên
+DEK     -> AES-GCM encrypts data
+Handshake traffic key -> protects data on session channel
 ~~~
 
-Đây là các khóa có **mục đích và vòng đời khác nhau**. Không dùng DEK lưu trữ làm traffic key hoặc Finished key; không kết luận rewrap một DEK đã ngăn phát lại phiên TLS hay HTTP.
+These keys have **distinct purposes and lifecycles**. Never use a storage DEK as a traffic key or Finished key; never conclude rewrapping a DEK prevents TLS or HTTP session replay.
 
-Nếu attacker khôi phục một bản wrapped DEK/ciphertext cũ, **AEAD tag vẫn có thể hợp lệ**. Chống rollback bản ghi đòi hỏi version hoặc checkpoint đáng tin ngoài vùng có thể bị thay thế.
+If an attacker restores an old wrapped DEK/ciphertext snapshot, the **AEAD tag can still validate**. Record rollback protection requires trusted versions or checkpoints outside the replaceable storage zone.
 
 ---
 
-## 12. Các lỗi triển khai dễ gặp
+## 12. Common implementation pitfalls
 
-| Sai lầm | Hậu quả | Cách phòng |
+| Mistake | Consequence | Prevention |
 |---|---|---|
-| Ký message cố định không có challenge | Chữ ký cũ dùng lại được | Ký transcript có nonce/phiên |
-| Chỉ đưa client nonce vào proof | Server stateless có thể chấp nhận proof cũ | Server challenge hoặc used-nonce state |
-| Không bind identities và roles | UKS/reflection/nhầm peer | Xác thực đầy đủ transcript |
-| Không bind thuật toán/phiên bản | Có thể tạo cơ hội downgrade | Signed negotiation và allowlist |
-| Không bind ephemeral key shares | Key substitution/MITM | Đưa key shares vào transcript |
-| Không tách Finished keys hai chiều | Reflection/cross-protocol confusion | HKDF domain separation |
-| Chỉ verify chữ ký, bỏ key confirmation cần thiết | Không chứng minh peer biết shared secret đúng | Finished MAC theo session |
-| Dùng timestamp đơn độc | Replay trong khoảng chấp nhận | Nonce replay cache/idempotency |
-| Tin AES-GCM IV chống replay | Record cũ vẫn decrypt được | Sequence/used-ID ledger |
-| Replay cache ở từng pod | Đi qua pod khác để gửi lại | Shared atomic store hoặc thiết kế tương đương |
-| Xóa cache khi restart mà không epoch/version | Bản tin cũ có thể được chấp nhận lại | Persistence và anti-rollback |
-| Dùng lại ephemeral private keys sau VM snapshot | Nguy cơ lặp shared secret/nonce | Reseed, fresh state, theo chuẩn |
-| Public key lấy từ packet không tin cậy | Attacker tự ký và tự xác nhận | PKI/trust registry |
-| Signing key HSM có quyền quá rộng | Attacker chiếm workload để tạo proof hợp lệ mới | IAM, approval và audit |
-| Bật 0-RTT cho payment POST | Request early data có thể bị replay | Tắt 0-RTT hoặc anti-replay ứng dụng |
-| Không xử lý concurrent idempotency | Hai request song song đều thực hiện nghiệp vụ | Transaction/conditional claim |
-| Rotate signing key nhưng vẫn nhận proof không hết hạn | Cửa sổ replay vẫn tồn tại | Expiry, nonce state, phiên bản và revoke |
+| Signing a static message without challenge | Old signature can be replayed | Sign transcript containing session nonces |
+| Including only client nonce in proof | Stateless server may accept old proofs | Server challenge or used-nonce state |
+| Omitting identities and roles | UKS/reflection/peer confusion | Authenticate full transcript |
+| Omitting algorithms/version | Enables downgrade opportunities | Signed negotiation and allowlist |
+| Omitting ephemeral key shares | Key substitution/MITM | Include key shares in transcript |
+| Not separating bidirectional Finished keys | Reflection/cross-protocol confusion | HKDF domain separation |
+| Verifying only signature, skipping required key confirmation | Fails to prove peer knows right shared secret | Per-session Finished MAC |
+| Using timestamps alone | Replay succeeds within acceptance window | Nonce replay cache/idempotency |
+| Relying on AES-GCM IV against replay | Old records still decrypt validly | Sequence/used-ID ledger |
+| Per-pod in-memory replay cache | Replay succeeds via a different pod | Shared atomic store or equivalent design |
+| Clearing cache on restart without epoch/version | Old messages can be re-accepted | Persistence and anti-rollback |
+| Reusing ephemeral private keys after VM snapshot | Risk of repeating shared secrets/nonces | Reseed, fresh state, per standards |
+| Fetching public key from untrusted packet | Attacker self-signs and self-verifies | PKI/trust registry |
+| Overly broad HSM signing permissions | Attacker compromises workload to mint fresh valid proofs | IAM, approvals, and auditing |
+| Enabling 0-RTT for payment POST | Early data requests can be replayed | Disable 0-RTT or application anti-replay |
+| Neglecting concurrent idempotency | Two parallel requests both execute business logic | Transactions/conditional claims |
+| Rotating signing key while accepting non-expiring proofs | Replay window remains open | Expiry, nonce state, versioning, revocation |
 
 ---
 
-## 13. Case study: Payment Service gọi Ledger Service
+## 13. Case study: Payment Service calling Ledger Service
 
-### 13.1. Bối cảnh
+### 13.1. Context
 
-Một doanh nghiệp có nhiều pod Java 17. **Payment Service** khởi tạo các thao tác **Capture**, **Refund**; **Ledger Service** xử lý ghi sổ. Các bên dùng TLS 1.3/mTLS và KMS/HSM để bảo vệ signing keys, KEK và DEK dữ liệu.
+An enterprise runs multiple Java 17 pods. **Payment Service** initiates **Capture** and **Refund** operations; **Ledger Service** posts ledger entries. Both use TLS 1.3/mTLS and KMS/HSM to protect signing keys, KEKs, and data DEKs.
 
-Yêu cầu:
+Requirements:
 
-- Chỉ workload có chứng thư/identity được phép mới bắt tay thành công.
-- Không dùng transcript/Finished cũ để nhận session mới.
-- Một lệnh **Capture** chỉ được tạo side effect một lần dù client retry.
-- Không làm mất chống replay khi pod restart, load balancing hoặc failover.
-- Có audit nhưng không lộ session secret/DEK.
+- Only workloads with authorized certificates/identities complete handshakes.
+- Old transcripts/Finished tags must never establish new sessions.
+- A **Capture** command produces side effects at most once even if the client retries.
+- Anti-replay must survive pod restarts, load balancing, and failovers.
+- Auditing exists without exposing session secrets or DEKs.
 
-### 13.2. Thiết kế theo lớp
+### 13.2. Layered design
 
-**Lớp kết nối:** TLS 1.3/mTLS chuẩn; xác minh chain/tên dịch vụ/workload identity; cân nhắc chính sách 0-RTT phù hợp.
+**Connection layer:** standard TLS 1.3/mTLS; verify chain/service name/workload identity; apply strict 0-RTT policy.
 
-**Lớp ứng dụng:** ánh xạ danh tính mTLS thành principal và quyền từng tenant/merchant/operation.
+**Application layer:** map mTLS identity to principal and per-tenant/merchant/operation permissions.
 
-**Lớp idempotency:** duy trì bản ghi **(principal, operationId, payloadDigest, status, result)** bằng transaction hoặc conditional write. Với cùng ID và payload khác phải trả conflict.
+**Idempotency layer:** maintain **`(principal, operationId, payloadDigest, status, result)`** via transactions or conditional writes. Return conflict for identical ID with differing payload.
 
-**Lớp dữ liệu:** AES-GCM với DEK được quản lý đúng; wrapped DEK do KMS bảo vệ; quyền đọc dữ liệu và audit tách biệt.
+**Data layer:** AES-GCM with properly managed DEKs; KMS-protected wrapped DEKs; separated data read permissions and audits.
 
-**Lớp vận hành:** metric handshake/Finished failures, replay attempts, stale proof, operation duplicates; giám sát KMS và sự kiện rotate/revoke.
+**Operations layer:** metrics for handshake/Finished failures, replay attempts, stale proofs, duplicate operations; monitor KMS and rotate/revoke events.
 
 ~~~mermaid
 sequenceDiagram
@@ -841,40 +841,40 @@ sequenceDiagram
     participant DB as Operation Store
     participant K as KMS
     P->>L: mTLS/TLS 1.3 + Capture(opId, data)
-    Note over L: Verify principal, tenant và authorization
+    Note over L: Verify principal, tenant, and authorization
     L->>DB: Atomic claim principal + opId + payload hash
-    alt Đã xử lý cùng payload
+    alt Already processed same payload
         DB-->>L: Stored result
-        L-->>P: Trả kết quả idempotent
-    else Cùng ID, khác payload
+        L-->>P: Return idempotent result
+    else Same ID, different payload
         DB-->>L: Conflict
-        L-->>P: Từ chối
-    else Thao tác mới
+        L-->>P: Reject
+    else Fresh operation
         DB-->>L: Claimed
-        L->>K: Dùng key dữ liệu theo IAM nếu cần
+        L->>K: Use data key per IAM if needed
         L->>DB: Commit transaction + result
-        L-->>P: Kết quả giao dịch
+        L-->>P: Transaction result
     end
 ~~~
 
-Việc claim và commit side effect phải có **quy trình retry, recovery, trạng thái trung gian và transaction** phù hợp; không để crash sau claim khiến giao dịch mắc kẹt vô hạn hay bị chạy lại mà không biết.
+Claiming and committing side effects require proper **retry, recovery, intermediate state, and transaction handling** so crashing after claiming never wedges transactions forever or causes silent re-execution.
 
-### 13.3. Kiểm thử bắt buộc
+### 13.3. Mandatory tests
 
-| Kịch bản | Điều phải quan sát |
+| Scenario | What must be observed |
 |---|---|
-| Replay ClientHello cũ | Không tự tạo authentication thành công với proof cũ |
-| Replay signature/Finished của phiên trước | Không hợp lệ dưới transcript/key mới |
-| Hai pod nhận cùng Capture đồng thời | Chỉ một side effect theo transaction |
-| Cùng operationId, payload khác | Từ chối conflict |
-| Replay ciphertext AEAD cũ | Sequence/operation state từ chối nếu giao thức yêu cầu |
-| Restore VM/pod | Không lặp RNG state hoặc khôi phục quyền nhận proof cũ |
-| TLS 0-RTT cho POST có tác động | Không xử lý sớm thiếu idempotency/anti-replay |
-| KMS bị lỗi | Không fallback sang key mặc định hay bypass xác thực |
-| Khóa signing bị thu hồi | New sessions bị xử lý theo policy; rà sessions cũ |
-| Đồng hồ lệch | Thời hạn proof được kiểm soát, không mở cửa sổ quá rộng |
+| Replay old ClientHello | Fails to authenticate with old proofs |
+| Replay prior session's signature/Finished | Invalid under new transcript/keys |
+| Two pods receive identical Capture concurrently | At most one side effect via transaction |
+| Same operationId, different payload | Rejected as conflict |
+| Replay old AEAD ciphertext | Sequence/operation state rejects if protocol requires |
+| VM/pod restore | Never repeats RNG state or restores acceptance of old proofs |
+| TLS 0-RTT on state-changing POST | Never processes early without idempotency/anti-replay |
+| KMS outage | Never falls back to default keys or bypasses auth |
+| Signing key revoked | New sessions handled per policy; old sessions reviewed |
+| Clock skew | Proof validity bounded without widening windows excessively |
 
-### 13.4. Audit nên lưu gì?
+### 13.4. What should audits store?
 
 ~~~text
 time, principal, peerService, protocolVersion, cipherSuite,
@@ -882,145 +882,145 @@ sessionIdHash, keyVersion, handshakeDecision, replayDecision,
 operationId, payloadDigest, idempotencyResult, traceId
 ~~~
 
-Không log raw secret, X25519 private/shared secret, traffic keys, HMAC keys, DEK, bearer token hoặc dữ liệu tài chính nhạy cảm. Session ID/hash phải được xử lý theo chính sách logging và quyền riêng tư.
+Never log raw secrets, X25519 private/shared secrets, traffic keys, HMAC keys, DEKs, bearer tokens, or sensitive financial data. Session IDs/hashes must obey logging and privacy policies.
 
 ---
 
-## 14. Runbook khi phát hiện replay hoặc lỗi freshness
+## 14. Runbook upon detecting replay or freshness failures
 
-### 14.1. Phát hiện và khoanh vùng
+### 14.1. Detection and triage
 
-Các dấu hiệu:
+Signals:
 
-- Nhiều transcript hash hoặc session IDs lặp từ nguồn không mong đợi.
-- Finished verification failures tăng cao theo service/region.
-- Replay cache liên tục nhận duplicate hoặc bị reset khi scale-out.
-- Tỷ lệ request trùng operation ID vượt dự kiến.
-- Lưu lượng TLS 0-RTT bất thường trên endpoint có side effect.
-- VM restore hoặc DR event trùng với việc xuất hiện session/nonce cũ.
-- KMS/HSM Sign/Decrypt calls bất thường.
+- Repeated transcript hashes or session IDs from unexpected sources.
+- Spikes in Finished verification failures by service/region.
+- Replay cache hitting continuous duplicates or resetting during scale-outs.
+- Duplicate operation-ID rates exceeding expectations.
+- Unusual TLS 0-RTT traffic on side-effecting endpoints.
+- VM restores or DR events coinciding with old sessions/nonces reappearing.
+- Unusual KMS/HSM Sign/Decrypt calls.
 
-Phải phân biệt **attempt**, **authentication thành công** và **business impact**. Không quy mọi handshake retry hợp lệ thành tấn công.
+Distinguish **attempts**, **successful authentications**, and **business impact**. Do not treat every legitimate handshake retry as an attack.
 
-### 14.2. Hành động ứng cứu
+### 14.2. Remediation actions
 
-1. Xác định protocol, endpoint, key IDs, phiên bản, môi trường và khoảng thời gian.
-2. Bảo toàn log/traces/chứng cứ cần thiết mà không ghi raw key.
-3. Kiểm tra challenge/session state và cache TTL, atomic operations, replication.
-4. Tạm giới hạn endpoint hoặc tắt 0-RTT cho thao tác nhạy cảm khi cần.
-5. Kiểm tra operation ledger để phát hiện side effect bị chạy lặp.
-6. Nếu có dấu hiệu lộ private key hoặc yếu entropy, thay khóa/credential, đóng phiên và đánh giá dữ liệu chịu ảnh hưởng.
-7. Khắc phục nonce/ephemeral lifecycle, rollback và multi-region consistency.
-8. Bổ sung kiểm thử concurrent replay, restart/restore, clock skew và KMS outage.
+1. Identify affected protocol, endpoint, key IDs, versions, environment, and time window.
+2. Preserve logs/traces/evidence without recording raw keys.
+3. Inspect challenge/session state and cache TTLs, atomic operations, and replication.
+4. Temporarily restrict endpoints or disable 0-RTT on sensitive actions as needed.
+5. Audit the operation ledger for duplicate side effects.
+6. If private key leak or weak entropy is indicated, rotate keys/credentials, close sessions, and assess exposed data.
+7. Fix nonce/ephemeral lifecycles, rollback defenses, and multi-region consistency.
+8. Add tests for concurrent replay, restart/restore, clock skew, and KMS outages.
 
-**Đừng xóa sạch replay cache giữa sự cố mà không có chiến lược khác:** xóa trạng thái used-nonce có thể làm proof cũ trở lại hợp lệ nếu thời hạn chấp nhận chưa hết. Có thể cần đổi epoch/key và vô hiệu hóa những proof cũ.
+**Never wipe the replay cache mid-incident without another strategy:** clearing used-nonce state can make old unexpired proofs valid again. You may need to advance epochs/keys and invalidate old proofs.
 
 ---
 
-## 15. Checklist production
+## 15. Production checklist
 
 ### Cryptographic protocol
 
-- [ ] Dùng TLS 1.3/mTLS hoặc giao thức thiết lập khóa chuẩn với thư viện đáng tin.
-- [ ] Không coi ECDH, RSA-OAEP hay KEM riêng lẻ là giao thức authentication/replay hoàn chỉnh.
-- [ ] Có client/server freshness phù hợp và server kiểm tra challenge hiện hành.
-- [ ] Bind identities, roles, suite, protocol version, ephemeral key shares và key purpose vào transcript.
-- [ ] Chữ ký/MAC được xác minh bằng đúng key-to-principal mapping đáng tin.
-- [ ] Dùng HKDF/key schedule có labels tách chiều, tách mục đích.
-- [ ] Có key confirmation/Finished phù hợp.
-- [ ] Không lặp ephemeral secret hoặc nonce sai khi clone/snapshot/restart.
+- [ ] Use TLS 1.3/mTLS or a standard key establishment protocol with trusted libraries.
+- [ ] Never treat standalone ECDH, RSA-OAEP, or KEM as a full authentication/anti-replay protocol.
+- [ ] Include appropriate client/server freshness and server verification of active challenges.
+- [ ] Bind identities, roles, suite, protocol version, ephemeral key shares, and key purpose into the transcript.
+- [ ] Verify signatures/MACs against trusted key-to-principal mappings.
+- [ ] Use HKDF/key schedules with directional and purpose-separated labels.
+- [ ] Enforce appropriate key confirmation/Finished checks.
+- [ ] Prevent repeating ephemeral secrets or nonces across clones/snapshots/restarts.
 
-### Replay state và ứng dụng
+### Replay state and application
 
-- [ ] Challenge/session state có expiry, tiêu thụ/claim đúng quy tắc.
-- [ ] Replay cache dùng atomic writes và chia sẻ theo phạm vi cần thiết.
-- [ ] TTL và capacity có giới hạn; chống DoS và failover.
-- [ ] State chống rollback được bảo vệ khi khôi phục.
-- [ ] Sequence/window được quản lý đúng chiều và đúng session nếu record protocol cần.
-- [ ] Phân biệt replay handshake với replay dữ liệu ứng dụng.
-- [ ] Idempotency cho thao tác có side effect và transaction xử lý retry.
-- [ ] TLS 0-RTT được vô hiệu hóa hoặc có kiểm soát replay phù hợp cho API nhạy cảm.
-- [ ] Có authorization theo principal/tenant/operation sau khi xác thực.
+- [ ] Challenge/session state has expiration and proper consumption/claim rules.
+- [ ] Replay caches use atomic writes and share across required scope.
+- [ ] TTL and capacity are bounded; protected against DoS and failovers.
+- [ ] Anti-rollback protects state across restores.
+- [ ] Sequences/windows are managed per direction and session if required by record protocol.
+- [ ] Distinguish handshake replay from application-data replay.
+- [ ] Enforce idempotency for side-effecting operations and transactional retry handling.
+- [ ] Disable TLS 0-RTT or enforce strict replay controls on sensitive APIs.
+- [ ] Enforce principal/tenant/operation authorization after authentication.
 
-### Key management và vận hành
+### Key management and operations
 
-- [ ] KMS/HSM/IAM phân quyền Sign, Decrypt, GenerateDataKey theo workload.
-- [ ] Không dùng chung DEK lưu trữ với traffic/Finished keys.
-- [ ] Rotation/revocation xem xét cả session đang sống và bằng chứng cũ.
-- [ ] Có audit các lần auth fail, replay reject, cache reset và IAM changes.
-- [ ] Test đồng thời nhiều pod, restart, snapshot, network retry, clock skew.
-- [ ] Có runbook ứng cứu nếu key/nonce bị lộ, HSM không sẵn sàng hoặc duplicate side effect.
-- [ ] Không log private key, traffic secrets, KMS raw key hay plaintext nhạy cảm.
-
----
-
-## 16. Câu hỏi tự kiểm tra
-
-**Câu 1.** Vì sao một chữ ký số hợp lệ vẫn có thể bị replay?
-
-**Gợi ý:** chữ ký chỉ chứng thực những byte nó đã ký. Nếu không chứa challenge phiên hiện tại, attacker có thể gửi lại byte và chữ ký cũ.
-
-**Câu 2.** Một ClientHello cũ bị phát lại có nghĩa attacker đã xác thực thành công không?
-
-**Gợi ý:** không nhất thiết. Server có thể gửi challenge mới, đòi hỏi proof/Finished của phiên mới; tuy vậy vẫn có chi phí DoS.
-
-**Câu 3.** Nonce nào của một lần bắt tay giúp server chứng minh client đang phản hồi đúng phiên mới?
-
-**Gợi ý:** server nonce/challenge do server vừa tạo và đã được ràng buộc vào chứng cứ xác thực của client.
-
-**Câu 4.** Nếu chỉ ký hai public keys X25519 mà bỏ identity/role/suite, có vấn đề gì?
-
-**Gợi ý:** có thể nhầm danh tính hoặc role và gặp UKS/reflection/downgrade tùy protocol. Transcript cần đủ context được xác thực.
-
-**Câu 5.** Key confirmation dùng để làm gì?
-
-**Gợi ý:** chứng minh peer có khả năng sử dụng shared secret/key phiên tương ứng, thường bằng Finished MAC trên transcript.
-
-**Câu 6.** Replaying một KEM encapsulation ciphertext có tự bị KEM primitive phát hiện không?
-
-**Gợi ý:** không tự động. Cần freshness/replay state ở giao thức và ứng dụng.
-
-**Câu 7.** Nonce AES-GCM không lặp khi encrypt có tự ngăn replay nguyên ciphertext cũ không?
-
-**Gợi ý:** không. Ciphertext cũ vẫn có thể giải mã hợp lệ; cần sequence/used-ID state.
-
-**Câu 8.** Tại sao TLS 1.3 0-RTT không thích hợp mặc định cho POST chuyển tiền?
-
-**Gợi ý:** early data có thể bị phát lại, dẫn tới side effect lặp nếu ứng dụng thiếu idempotency.
-
-**Câu 9.** Replay cache trong RAM từng pod có đủ khi load balancer gửi hai bản sao sang hai pod khác nhau?
-
-**Gợi ý:** không. Cần shared atomic state hoặc cơ chế tương đương được phân tích đúng.
-
-**Câu 10.** Forward secrecy có đồng nghĩa chống replay không?
-
-**Gợi ý:** không. Nó bảo vệ bí mật phiên lịch sử trong mô hình lộ key nhất định, khác với điều kiện chấp nhận bản tin.
-
-**Câu 11.** Rotate private signing key ở KMS có xóa nguy cơ replay request nghiệp vụ cũ không?
-
-**Gợi ý:** không tự động. Session/credentials cũ, proof window và idempotency state vẫn phải quản lý.
-
-**Câu 12.** Khi phát hiện hai request cùng operation ID được xử lý trùng, phải xem xét những lớp nào?
-
-**Gợi ý:** credential/authentication, handshake/0-RTT, request signing, atomic idempotency ledger, transaction và failover.
+- [ ] KMS/HSM/IAM scope Sign, Decrypt, GenerateDataKey permissions by workload.
+- [ ] Never share storage DEKs with traffic/Finished keys.
+- [ ] Rotation/revocation handles live sessions and old proofs.
+- [ ] Audit auth failures, replay rejections, cache resets, and IAM changes.
+- [ ] Test multi-pod concurrency, restarts, snapshots, network retries, and clock skew.
+- [ ] Maintain runbooks for key/nonce exposure, HSM outages, and duplicate side effects.
+- [ ] Never log private keys, traffic secrets, raw KMS keys, or sensitive plaintext.
 
 ---
 
-## 17. Kết luận
+## 16. Self-check questions
 
-**Replay trong key establishment** xảy ra khi thông điệp hoặc chứng cứ của một lần thiết lập khóa trước đó bị xử lý như bằng chứng của phiên mới. Một chữ ký hoặc MAC **đúng về mặt mật mã** có thể vẫn không đủ nếu giao thức không kiểm tra **freshness và ràng buộc phiên**.
+**Question 1.** Why can a valid digital signature still be replayed?
 
-Thiết kế an toàn cần kết hợp **challenge/nonces mới, authenticated transcript, identity/role binding, KDF tách mục đích, key confirmation, replay state** và xử lý đúng vòng đời khóa. **TLS 1.3/mTLS** là lựa chọn thực tế cho nhiều dịch vụ, nhưng không thay thế **idempotency và authorization** của ứng dụng; đặc biệt phải thận trọng với **0-RTT early data**.
+**Hint:** a signature certifies only the bytes it signed. If it lacks a fresh session challenge, an attacker can re-send the old bytes and signature.
 
-KMS/HSM giúp bảo vệ private keys, KEK/DEK và audit thao tác mật mã, nhưng không tự theo dõi mọi handshake đã dùng hoặc thao tác nghiệp vụ đã thực hiện. Chống replay chỉ hoàn chỉnh khi phối hợp **mật mã, trạng thái, quyền truy cập, vòng đời khóa và vận hành**.
+**Question 2.** Does a replayed old ClientHello mean the attacker authenticated successfully?
 
-### Tài liệu tham khảo
+**Hint:** not necessarily. The server can issue a fresh challenge requiring current-session proofs/Finished; however, DoS resource cost still exists.
 
-- **RFC 8446** — *The Transport Layer Security (TLS) Protocol Version 1.3*: transcript, Finished, key schedule, 0-RTT và replay limitations.
-- **RFC 8470** — *Using Early Data in HTTP*: hướng dẫn và giới hạn xử lý early data.
-- **RFC 9180** — *Hybrid Public Key Encryption (HPKE)*: KEM, KDF, AEAD và mode.
+**Question 3.** Which handshake nonce helps the server prove the client is responding to the fresh session?
+
+**Hint:** the server nonce/challenge just generated by the server and bound into the client's authentication proof.
+
+**Question 4.** What goes wrong if only the two X25519 public keys are signed while omitting identities/roles/suite?
+
+**Hint:** identity or role confusion and UKS/reflection/downgrade risks depending on protocol. The transcript needs complete authenticated context.
+
+**Question 5.** What is key confirmation used for?
+
+**Hint:** proving the peer can use the matching session secret/key, typically via a Finished MAC over the transcript.
+
+**Question 6.** Does the KEM primitive automatically detect replaying a KEM encapsulation ciphertext?
+
+**Hint:** not automatically. Protocol- and application-layer freshness/replay state is required.
+
+**Question 7.** Does using non-repeating AES-GCM nonces during encryption stop an attacker from replaying an old ciphertext intact?
+
+**Hint:** no. Old ciphertexts still decrypt validly; sequence/used-ID state is needed.
+
+**Question 8.** Why is TLS 1.3 0-RTT unsuitable by default for money-transfer POSTs?
+
+**Hint:** early data can be replayed, causing duplicate side effects if the application lacks idempotency.
+
+**Question 9.** Is an in-RAM replay cache per pod sufficient when a load balancer routes two copies to different pods?
+
+**Hint:** no. Properly analyzed shared atomic state or an equivalent mechanism is required.
+
+**Question 10.** Does forward secrecy equal anti-replay?
+
+**Hint:** no. It protects historical session secrecy under certain key-compromise models, which differs from message acceptance rules.
+
+**Question 11.** Does rotating a KMS private signing key eliminate replay risk for old business requests?
+
+**Hint:** not automatically. Old sessions/credentials, proof windows, and idempotency state must still be managed.
+
+**Question 12.** When two requests with the same operation ID execute twice, which layers must be inspected?
+
+**Hint:** credentials/authentication, handshake/0-RTT, request signing, atomic idempotency ledger, transactions, and failovers.
+
+---
+
+## 17. Conclusion
+
+**Replay in key establishment** happens when messages or proofs from an earlier key-establishment run are processed as proof of a new session. Even a **cryptographically valid** signature or MAC is insufficient if the protocol skips **freshness and session binding**.
+
+Secure designs combine **fresh challenges/nonces, authenticated transcripts, identity/role binding, purpose-separated KDFs, key confirmation, replay state**, and proper key lifecycles. **TLS 1.3/mTLS** is a practical choice for many services, yet does not replace application **idempotency and authorization**; extra care is needed with **0-RTT early data**.
+
+KMS/HSM protect private keys, KEKs/DEKs, and cryptographic audits, yet cannot track every used handshake or executed business action on their own. Anti-replay is complete only when uniting **cryptography, state, access control, key lifecycles, and operations**.
+
+### References
+
+- **RFC 8446** — *The Transport Layer Security (TLS) Protocol Version 1.3*: transcript, Finished, key schedule, 0-RTT, and replay limitations.
+- **RFC 8470** — *Using Early Data in HTTP*: guidelines and limits for handling early data.
+- **RFC 9180** — *Hybrid Public Key Encryption (HPKE)*: KEM, KDF, AEAD, and modes.
 - **RFC 5869** — *HMAC-based Extract-and-Expand Key Derivation Function (HKDF)*.
 - **NIST SP 800-56A Rev. 3** — *Pair-Wise Key-Establishment Schemes Using Discrete Logarithm Cryptography*.
 - **NIST SP 800-56B Rev. 2** — *Pair-Wise Key-Establishment Schemes Using Integer Factorization Cryptography*.
-- **NIST SP 800-57 Part 1** — *Recommendation for Key Management*: vòng đời và chính sách khóa.
+- **NIST SP 800-57 Part 1** — *Recommendation for Key Management*: key lifecycle and policies.
 - **OWASP Transport Layer Security Cheat Sheet**, **OWASP Key Management Cheat Sheet**.

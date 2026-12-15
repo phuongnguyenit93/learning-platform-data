@@ -1,149 +1,149 @@
-# Knowledge proofing scope — Phạm vi của thông tin người dùng biết trong khôi phục tài khoản
+# Knowledge proofing scope — Scope of User-Known Information in Account Recovery
 
-Một người yêu cầu khôi phục tài khoản có thể biết ngày sinh, địa chỉ cũ, tên trường học hoặc chi tiết đơn hàng gần nhất. Những thông tin này giúp cuộc trao đổi với bộ phận hỗ trợ có vẻ thuyết phục. Tuy nhiên, việc biết một điều về chủ tài khoản không tự chứng minh người đang yêu cầu là chủ tài khoản.
+Someone requesting account recovery may know a date of birth, a former address, a school name, or details of a recent order. This information makes a conversation with support sound convincing. However, knowing something about an account holder does not by itself prove that the requester is the account holder.
 
-**Knowledge proofing scope** là việc xác định các thông tin đó được sử dụng cho mục đích nào, có thể hỗ trợ kết luận gì và tuyệt đối không được trao quyền gì. Trong luồng khôi phục khi mất mật khẩu, MFA, passkey hoặc thiết bị xác thực, ranh giới này ngăn một tập câu hỏi dễ trả lời trở thành đường vòng chiếm đoạt tài khoản.
+**Knowledge proofing scope** is determining what purpose that information is used for, what conclusions it can support, and what privileges it must never grant. In a recovery flow after losing a password, MFA, passkey, or authenticator device, this boundary prevents a set of easy-to-answer questions from becoming a bypass for account takeover.
 
-## 1. Hiểu đúng tên gọi và mục tiêu
+## 1. Understanding the naming and objectives correctly
 
-Trong bài này, knowledge-based proofing là tên gọi để thảo luận về các cách hỏi và đối chiếu thông tin mà người yêu cầu được cho là biết. Tên gọi không có nghĩa các cách đó đều là phương pháp xác minh danh tính được chấp nhận.
+In this lesson, knowledge-based proofing is the term used to discuss ways of asking and verifying information that the requester is assumed to know. The name does not mean those methods are all accepted identity verification methods.
 
-Hai thuật ngữ thường gặp là:
+Two common terms are:
 
-- **Knowledge-based authentication — KBA:** dùng câu trả lời về thông tin cá nhân hoặc thông tin riêng để cố xác thực người yêu cầu. Câu hỏi bảo mật đăng ký trước là ví dụ thường thấy.
-- **Knowledge-based verification — KBV:** kiểm tra kiến thức về một người để cố xác minh danh tính được khai báo, chẳng hạn hỏi những địa chỉ từng cư trú theo một nguồn dữ liệu bên ngoài.
+- **Knowledge-based authentication — KBA:** using answers about personal or private information to attempt to authenticate a requester. Pre-registered security questions are a common example.
+- **Knowledge-based verification — KBV:** checking knowledge about a person to attempt to verify a claimed identity, such as asking for previous residential addresses against an external data source.
 
-Các hệ thống có thể dùng tên gọi khác nhau cho cùng một cơ chế. Khi thiết kế, cần xem **dữ liệu nào được hỏi và kết quả cho phép làm gì**, thay vì dựa vào nhãn “verification”, “trusted” hay “advanced proofing”.
+Systems may use different names for the same mechanism. When designing, examine **what data is requested and what the result permits**, rather than relying on labels such as "verification", "trusted", or "advanced proofing".
 
-Theo NIST SP 800-63A-4, KBV/KBA không được dùng cho identity verification trong phạm vi hướng dẫn đó. Đây là ràng buộc của bộ hướng dẫn, không phải khẳng định mọi dịch vụ trên thế giới cùng chịu một quy định pháp lý. [NIST SP 800-63A-4, Identity Verification Methods](https://pages.nist.gov/800-63-4/sp800-63a.html#identity-verification-methods)
+Under NIST SP 800-63A-4, KBV/KBA must not be used for identity verification within the scope of that guidance. This is a constraint of the guideline, not a claim that every service worldwide is subject to the same legal regulation. [NIST SP 800-63A-4, Identity Verification Methods](https://pages.nist.gov/800-63-4/sp800-63a.html#identity-verification-methods)
 
-Mục tiêu học tập ở đây là nhận diện đúng cơ chế, xác định giới hạn của bằng chứng và đặt nó vào luồng recovery mà không hạ yêu cầu bảo vệ tài khoản.
+The learning objective here is to recognize the mechanism accurately, define the limits of the evidence, and place it into the recovery flow without lowering account protection requirements.
 
-## 2. Phân biệt những việc thường bị gộp chung
+## 2. Distinguishing tasks that are often conflated
 
-Một luồng recovery thường có nhiều câu hỏi cần trả lời. Chúng không tương đương nhau.
+A recovery flow often has multiple questions to answer. They are not equivalent.
 
-| Việc cần làm | Câu hỏi của hệ thống | Vai trò có thể có của thông tin được khai báo |
+| Task | System question | Possible role of claimed information |
 | --- | --- | --- |
-| Định vị hồ sơ | Người này đang muốn khôi phục tài khoản nào? | Cung cấp định danh tối thiểu để xử lý nội bộ |
-| Thu thập bối cảnh | Người yêu cầu mất phương tiện nào và còn phương tiện nào? | Giúp chọn nhánh recovery khả dụng |
-| Xác minh danh tính thực | Người đang tham gia có phải cá nhân mang danh tính được khai báo không? | Thông tin cá nhân tự khai không đủ cho kết luận này |
-| Chứng minh liên kết tài khoản | Người này có quyền đối với tài khoản cụ thể không? | Tên hoặc tiểu sử giống hồ sơ không tự tạo liên kết sở hữu |
-| Cấp quyền recovery | Được phép thực hiện thao tác nào, trong bao lâu? | Phải dựa vào chính sách và bằng chứng recovery được chấp nhận |
+| Locate record | Which account is this person trying to recover? | Provides a minimal identifier for internal processing |
+| Gather context | Which authenticator did the requester lose and which do they still have? | Helps select an eligible recovery branch |
+| Verify real identity | Is the participant the individual who holds the claimed identity? | Self-asserted personal information is insufficient for this conclusion |
+| Prove account binding | Does this person have rights to this specific account? | A matching name or biography does not by itself create an ownership link |
+| Grant recovery authority | Which action is permitted, and for how long? | Must rely on policy and accepted recovery evidence |
 
-Ví dụ, nhập email để tìm hồ sơ nội bộ là một bước định vị. Server tìm thấy bản ghi không có nghĩa người nhập kiểm soát email đó. Tương tự, cung cấp ngày sinh để phân biệt các hồ sơ có tên giống nhau không biến ngày sinh thành bí mật xác thực.
+For example, entering an email to look up an internal record is a lookup step. The fact that the server finds a record does not mean the person entering it controls that email. Similarly, providing a date of birth to distinguish records with similar names does not turn the date of birth into an authentication secret.
 
-NIST cũng phân biệt việc thu thập thuộc tính để phân giải danh tính với KBV. Vì vậy, không nên gọi mọi biểu mẫu hỏi họ tên hoặc ngày sinh là một bước xác minh bằng kiến thức. Mục đích sử dụng mới quyết định ý nghĩa của thao tác. [NIST SP 800-63A-4, thuật ngữ KBV](https://pages.nist.gov/800-63-4/sp800-63a.html#knowledge-based-verification-kbv)
+NIST also distinguishes collecting attributes for identity resolution from KBV. Therefore, not every form asking for a full name or date of birth should be called a knowledge-based verification step. The intended use determines the meaning of the operation. [NIST SP 800-63A-4, KBV term](https://pages.nist.gov/800-63-4/sp800-63a.html#knowledge-based-verification-kbv)
 
-### 2.1. Mật khẩu không đồng nghĩa với câu hỏi tiểu sử
+### 2.1. Passwords are not synonymous with biographical questions
 
-Mật khẩu và passphrase là các bí mật được thiết lập để xác thực theo một cơ chế quản lý riêng. Câu trả lời như “thành phố nơi bạn sinh ra” là một sự kiện về cuộc đời, có thể được người khác biết hoặc tìm thấy.
+Passwords and passphrases are secrets established for authentication under a dedicated management mechanism. An answer like "the city where you were born" is a life fact that others may know or find.
 
-Việc cả hai đều được gõ từ bàn phím không làm chúng có cùng thuộc tính bảo mật. Đồng thời, mật khẩu cũng có thể yếu hoặc bị lộ; sự phân biệt này không phải khẳng định mọi mật khẩu đều an toàn.
+The fact that both are typed on a keyboard does not give them the same security properties. At the same time, passwords can also be weak or exposed; this distinction is not a claim that every password is secure.
 
-Một mã khôi phục ngẫu nhiên được cấp từ trước cũng khác câu trả lời tiểu sử. Người dùng có thể đọc lại mã từ nơi lưu an toàn, nhưng bằng chứng nằm ở bí mật recovery được cấp và kiểm tra theo giao thức, không nằm ở việc họ nhớ một sự kiện cá nhân.
+A pre-issued random recovery code also differs from a biographical answer. A user may read the code back from a secure storage location, but the evidence lies in the recovery secret issued and verified under a protocol, not in remembering a personal life event.
 
-### 2.2. Nhiều câu hỏi không tạo ra MFA
+### 2.2. Multiple questions do not create MFA
 
-Hỏi ngày sinh, tên trường và địa chỉ cũ là ba câu hỏi. Chúng không tự trở thành ba yếu tố xác thực độc lập. Một người thân, một hồ sơ bị rò rỉ hoặc một hộp thư bị chiếm có thể cung cấp đồng thời tất cả câu trả lời.
+Asking for date of birth, school name, and former address is three questions. They do not automatically become three independent authentication factors. A relative, a leaked record, or a compromised mailbox can provide all answers at once.
 
-Không được diễn giải “mật khẩu cộng hai câu hỏi bảo mật” thành việc đã thay thế được yêu cầu đối với phương tiện MFA bị mất. Hình thức nhập nhiều màn hình không quyết định mức đảm bảo của luồng.
+Do not interpret "password plus two security questions" as having replaced the requirement for a lost MFA factor. Presenting multiple input screens does not determine the assurance level of the flow.
 
-## 3. Phạm vi cần bắt đầu từ quyền có thể bị trao
+## 3. Scoping must start from the privileges that could be granted
 
-Khi đánh giá một bước hỏi đáp, hãy xác định thao tác cuối cùng mà nó có thể mở ra:
+When evaluating a question-and-answer step, identify the final action it could unlock:
 
-- Đặt lại mật khẩu của tài khoản.
-- Đổi email hoặc số điện thoại nhận recovery.
-- Gỡ yếu tố MFA đang có.
-- Đăng ký một passkey, khóa bảo mật hoặc thiết bị xác thực mới.
-- Thu hồi hoặc duy trì các session đang tồn tại.
-- Truy cập lại dữ liệu, quyền quản trị hoặc chức năng nhạy cảm của tài khoản.
+- Resetting the account password.
+- Changing the recovery email or phone number.
+- Removing an existing MFA factor.
+- Registering a new passkey, security key, or authenticator device.
+- Revoking or preserving existing sessions.
+- Regaining access to account data, administrative privileges, or sensitive functions.
 
-Đây là những thay đổi có thể chuyển quyền kiểm soát tài khoản sang người khác. Vì vậy, một nhánh “không còn phương tiện nào, hãy trả lời vài câu hỏi” phải được đánh giá như một nhánh cấp lại quyền kiểm soát, kể cả khi giao diện chỉ gọi nó là “hỗ trợ đăng nhập”.
+These are changes that can transfer account control to someone else. Therefore, a branch saying "no authenticators left, answer a few questions" must be evaluated as a branch that re-grants control, even if the UI merely calls it "sign-in assistance".
 
-Một đặc tả phạm vi cần nêu ít nhất bốn nội dung:
+A scope specification should state at least four items:
 
-1. **Mục đích thu thập:** chọn phương án liên hệ, phân tuyến hồ sơ hay một mục đích cụ thể khác.
-2. **Nguồn và giới hạn của dữ liệu:** do người dùng tự khai, có thể xuất hiện ở đâu, có thể sai hoặc đã cũ không.
-3. **Ý nghĩa đầu ra:** chỉ là bối cảnh, dấu hiệu cần xem xét hoặc kết quả đối chiếu hỗ trợ.
-4. **Quyền bị loại trừ:** không phát hành token recovery, không gỡ MFA và không sửa kênh liên hệ chỉ từ kết quả hỏi đáp.
+1. **Purpose of collection:** choosing a contact option, routing a case, or another specific purpose.
+2. **Source and limits of the data:** user-supplied, where else it may appear, and whether it can be wrong or outdated.
+3. **Output meaning:** context only, a flag for review, or a supporting comparison result.
+4. **Excluded privileges:** do not issue a recovery token, remove MFA, or modify a contact channel solely from Q&A results.
 
-Nếu nhóm phát triển không thể mô tả mục đích ngoài việc “hỏi cho chắc”, nên xem lại nhu cầu thu thập thay vì mặc định thêm câu hỏi.
+If the development team cannot describe a purpose beyond "asking just to be sure", reconsider the need to collect it instead of adding questions by default.
 
-## 4. Nguồn câu trả lời quyết định giới hạn bằng chứng
+## 4. The source of answers determines the limit of evidence
 
-“Không công khai” không đồng nghĩa với “chỉ chủ tài khoản biết”. Dữ liệu có thể tồn tại trong email, ảnh chụp màn hình, hồ sơ gia đình, tài liệu doanh nghiệp hoặc một hệ thống đã bị xâm nhập.
+"Not public" does not mean "known only to the account holder". Data can exist in emails, screenshots, family records, corporate documents, or a compromised system.
 
-| Loại thông tin | Ví dụ | Ai khác có thể biết? | Kết luận cần tránh |
+| Information type | Examples | Who else might know? | Conclusion to avoid |
 | --- | --- | --- | --- |
-| Tiểu sử dễ tìm | Ngày sinh, quê quán, trường học | Bạn bè, người thân, người xem hồ sơ công khai | Người trả lời đúng là chủ tài khoản |
-| Dữ liệu thường có trong nhiều hồ sơ | Địa chỉ cũ, số điện thoại trước đây | Đơn vị giao hàng, bên cung cấp dịch vụ, người có dữ liệu rò rỉ | Dữ liệu riêng tư là bí mật xác thực |
-| Thông tin tài khoản | Ngày tạo, tên hiển thị, tên nhóm | Thành viên cùng nhóm, người nhìn thấy hồ sơ hoặc lịch sử | Biết lịch sử nghĩa là đang kiểm soát tài khoản |
-| Lịch sử hoạt động | Đơn hàng, số tiền, tên gói dịch vụ | Người dùng chung, nhân viên hỗ trợ, người đọc được email | Một câu trả lời chính xác là bằng chứng độc lập mạnh |
-| Kết quả từ nhà cung cấp hỏi đáp | Điểm khớp theo dữ liệu bên ngoài | Người sở hữu cùng nguồn dữ liệu hoặc có thể suy đoán | Nhãn “provider verified” tự đủ cho recovery |
+| Easily discoverable biography | Date of birth, hometown, school | Friends, relatives, anyone viewing public profiles | A correct respondent is the account holder |
+| Data common across many records | Former address, previous phone number | Delivery carriers, service providers, anyone holding leaked data | Private data is an authentication secret |
+| Account information | Creation date, display name, group name | Group members, anyone who saw the profile or history | Knowing history means currently controlling the account |
+| Activity history | Orders, amounts, service plan name | Shared users, support staff, anyone able to read emails | One accurate answer is strong independent evidence |
+| Result from a Q&A provider | Match score against external data | Anyone possessing the same data source or able to guess | A "provider verified" label is sufficient on its own for recovery |
 
-### 4.1. Câu hỏi tĩnh và câu hỏi động
+### 4.1. Static questions and dynamic questions
 
-**Câu hỏi tĩnh** dùng nội dung được chọn hoặc đăng ký từ trước, chẳng hạn tên thú cưng đầu tiên. Chúng thường ít thay đổi và khó thu hồi theo cách một mã recovery có thể được thay thế.
+**Static questions** use content chosen or registered in advance, such as the name of a first pet. They rarely change and are hard to revoke in the way a recovery code can be replaced.
 
-**Câu hỏi động** được tạo tại thời điểm yêu cầu từ dữ liệu hồ sơ hoặc lịch sử. Chúng có thể tránh việc lặp nguyên một bộ câu hỏi, nhưng không tự khắc phục vấn đề nguồn dữ liệu bị biết bởi người khác.
+**Dynamic questions** are generated at request time from profile data or history. They can avoid repeating the exact same set of questions, but they do not fix the underlying problem that the data source may be known to others.
 
-Một câu hỏi về hóa đơn tháng trước vẫn yếu nếu kịch bản cần chống là kẻ tấn công đã chiếm hộp thư chứa hóa đơn. Tính mới của câu hỏi không tạo ra tính độc lập với tài nguyên bị xâm nhập.
+A question about last month's invoice remains weak if the threat scenario to defend against is an attacker who has taken over the mailbox containing invoices. The freshness of the question does not create independence from the compromised resource.
 
-### 4.2. Đối chiếu dữ liệu cũ và kiểm tra quyền kiểm soát mới
+### 4.2. Checking old data vs. verifying current control
 
-Hỏi “số tiền giao dịch tháng trước là bao nhiêu?” kiểm tra kiến thức về một sự kiện đã xảy ra. Một thử thách mới theo giao thức, được gửi qua một kênh đã liên kết và đủ điều kiện, có thể nhằm kiểm tra quyền kiểm soát hiện tại của kênh đó.
+Asking "what was last month's transaction amount?" checks knowledge of a past event. A fresh protocol challenge sent over a linked, eligible channel can aim to verify current control of that channel.
 
-Hai cơ chế không nên được gom chung chỉ vì cùng yêu cầu nhập một giá trị. Cơ chế thứ hai vẫn cần được đánh giá về liên kết tài khoản, mức an toàn của kênh và chính sách recovery; không phải mọi OTP hay thử thách mới đều tự đủ cho mọi tài khoản.
+The two mechanisms should not be lumped together merely because both ask the user to enter a value. The second mechanism still needs evaluation for account binding, channel security, and recovery policy; not every OTP or fresh challenge is sufficient on its own for every account.
 
-## 5. Ranh giới sử dụng trong một thiết kế recovery
+## 5. Usage boundaries in a recovery design
 
-Với một thiết kế mới trong module này, có thể đặt nguyên tắc: **không dùng câu trả lời cá nhân để thay thế bằng chứng recovery được chấp nhận; chỉ giữ thông tin bối cảnh thực sự cần thiết cho quá trình hỗ trợ**.
+For a new design in this module, a principle can be set: **do not use personal answers to replace accepted recovery evidence; keep only contextual information truly needed for the support process**.
 
-Đây là lựa chọn thiết kế của ví dụ. OWASP cảnh báo không dùng câu hỏi bảo mật làm cơ chế duy nhất để reset mật khẩu vì câu trả lời thường có thể bị đoán hoặc thu thập. Bài này chọn phạm vi hẹp hơn cho thông tin hỏi đáp nhằm tránh tạo thêm đường cấp quyền. [OWASP Forgot Password Cheat Sheet, Security Questions](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html#security-questions)
+This is a design choice for this example. OWASP warns against using security questions as the sole mechanism to reset a password because answers can often be guessed or gathered. This lesson chooses a narrower scope for Q&A information to avoid creating an additional privilege-granting path. [OWASP Forgot Password Cheat Sheet, Security Questions](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html#security-questions)
 
-| Mục đích | Phạm vi có thể xem xét | Giới hạn bắt buộc của thiết kế minh họa |
+| Purpose | Scope that may be considered | Mandatory limit of the illustrative design |
 | --- | --- | --- |
-| Chọn nhánh recovery | Hỏi còn mã recovery, thiết bị khác hoặc phương tiện đã đăng ký không | Lời khai “tôi còn mã” chưa phải là kiểm tra mã |
-| Thu thập hoàn cảnh | Ghi nhận mất thiết bị, nghi lộ email, đang di chuyển | Không biến lý do khẩn cấp thành quyền bỏ qua bằng chứng |
-| Hỗ trợ tìm hồ sơ | Thu thập định danh tối thiểu | Không hiển thị hồ sơ hoặc thông tin liên hệ để xác nhận cho người chưa được phép |
-| Phân tuyến hỗ trợ | Ghi nhận cần trợ giúp ngôn ngữ hoặc kênh tiếp cận khác | Không yêu cầu trả lời đúng tiểu sử như điều kiện bắt buộc để được hỗ trợ |
-| Xem xét rủi ro | Ghi nhận mâu thuẫn có ý nghĩa cùng độ tin cậy của nguồn | Không khóa tài khoản nạn nhân chỉ từ khai báo của người ngoài |
-| Phát hành quyền khôi phục | Yêu cầu bằng chứng và chính sách riêng | Kết quả hỏi đáp không được đáp ứng thay yêu cầu đó |
+| Select recovery branch | Ask whether recovery codes, another device, or a registered authenticator is still available | Claiming "I still have a code" is not yet verifying the code |
+| Gather circumstances | Record lost device, suspected email compromise, currently traveling | Do not turn an urgent reason into permission to bypass evidence |
+| Assist record lookup | Collect minimal identifiers | Do not display the profile or contact info to confirm it for an unauthorized person |
+| Route support | Record language assistance needs or alternative access channels | Do not require answering biography correctly as a prerequisite for receiving help |
+| Review risk | Record meaningful inconsistencies along with source reliability | Do not lock a victim's account solely based on an outsider's claim |
+| Issue recovery authority | Require dedicated evidence and policy | Q&A results must not satisfy that requirement instead |
 
-Nếu một câu trả lời không phục vụ mục đích đã định, không nên thu thập chỉ vì hệ thống có thể lưu nó. Không hỏi mật khẩu đang dùng, OTP hiện tại, toàn bộ thông tin thẻ hoặc dữ liệu nhạy cảm không cần thiết trong một cuộc trao đổi hỗ trợ thông thường.
+If an answer does not serve an intended purpose, do not collect it merely because the system can store it. Do not ask for the current password, current OTP, full card details, or unnecessary sensitive data during an ordinary support interaction.
 
-## 6. Tách bối cảnh hỗ trợ khỏi bằng chứng cấp quyền
+## 6. Separating support context from authorization evidence
 
-Một lỗi kiến trúc phổ biến là dùng cùng một cờ `verified` cho mọi loại kiểm tra. Nhà cung cấp hỏi đáp trả về “khớp”, nhân viên đánh dấu “đã xem”, rồi bộ cấp token hiểu rằng người dùng đã hoàn thành recovery.
+A common architectural flaw is using the same `verified` flag for every type of check. A Q&A provider returns "match", an agent marks "reviewed", and then the token issuer assumes the user has completed recovery.
 
-Nên có hai miền dữ liệu riêng về ý nghĩa:
+There should be two semantically distinct data domains:
 
-- **Bối cảnh hỗ trợ:** những điều người yêu cầu nói, kết quả đối chiếu hỗ trợ, hạn chế của nguồn và nhu cầu trợ giúp.
-- **Bằng chứng recovery:** kết quả kiểm tra phương pháp được chính sách chấp nhận, liên kết với đúng tài khoản, đúng hồ sơ và điều kiện sử dụng.
+- **Support context:** what the requester says, supporting comparison outcomes, source limitations, and assistance needs.
+- **Recovery evidence:** verification results of policy-accepted methods, bound to the right account, the right case, and usage conditions.
 
-Việc chia hai miền không yêu cầu hai cơ sở dữ liệu khác nhau. Điều cần bảo đảm là một kết quả ở miền thứ nhất không tự biến thành một bằng chứng hợp lệ ở miền thứ hai.
+Separating the two domains does not require two different databases. What must be ensured is that an outcome in the first domain does not automatically turn into valid evidence in the second domain.
 
 ```mermaid
 flowchart TD
-    A[Yêu cầu khôi phục] --> B[Thu thập định danh và bối cảnh tối thiểu]
-    B --> C[Chọn phương pháp recovery theo chính sách server]
-    C --> D{Có phương pháp đủ điều kiện?}
-    D -->|Có| E[Kiểm tra bằng chứng của phương pháp đó]
-    D -->|Chưa có| F[Chuyển hỗ trợ hoặc phương án ngoại lệ có quy tắc]
+    A[Recovery request] --> B[Collect minimal identifier and context]
+    B --> C[Select recovery method per server policy]
+    C --> D{Eligible method available?}
+    D -->|Yes| E[Verify evidence for that method]
+    D -->|Not yet| F[Escalate to support or rule-governed exception path]
     F --> E
-    E --> G{Đáp ứng yêu cầu cho đúng tài khoản?}
-    G -->|Có| H[Cấp quyền recovery có giới hạn]
-    G -->|Không| I[Tiếp tục xử lý hoặc từ chối theo chính sách]
-    B -. Bối cảnh không cấp quyền trực tiếp .-> J[Lưu vết hỗ trợ có giới hạn]
+    E --> G{Meets requirements for the right account?}
+    G -->|Yes| H[Grant scoped recovery authority]
+    G -->|No| I[Continue processing or deny per policy]
+    B -. Context does not grant authority directly .-> J[Record bounded support trail]
 ```
 
-Nhánh ngoại lệ trong sơ đồ không mặc định tồn tại cho mọi dịch vụ. Nếu có, nó phải có yêu cầu bằng chứng được xác định; không phải quyền tùy ý của nhân viên để cho qua một người trả lời đúng nhiều câu hỏi.
+The exception branch in the diagram does not exist by default for every service. If present, it must have defined evidence requirements—not agent discretion to wave through someone who answers many questions correctly.
 
-### 6.1. Ví dụ hợp đồng dữ liệu bối cảnh
+### 6.1. Example context data contract
 
-Ví dụ sau là một bản ghi nội bộ dùng định danh hư cấu. Nó mô tả phạm vi sử dụng, không phải token hay thông điệp cấp quyền.
+The following example is an internal record using fictional identifiers. It describes scope of use, not an authorization token or grant message.
 
 ```json
 {
@@ -160,115 +160,115 @@ Ví dụ sau là một bản ghi nội bộ dùng định danh hư cấu. Nó m�
 }
 ```
 
-Server vẫn phải kiểm tra mã recovery bằng cơ chế riêng. Không cho client tự gửi `authorizationEffect`, `sourceAssurance` hoặc `policyVersion` rồi dùng các trường đó như kết quả đáng tin cậy. Trong ví dụ, chúng do server gắn để diễn giải và kiểm soát dữ liệu nội bộ.
+The server still has to verify the recovery code through a dedicated mechanism. Do not let the client submit `authorizationEffect`, `sourceAssurance`, or `policyVersion` and then treat those fields as trusted results. In this example, the server attaches them to interpret and govern internal data.
 
-Không cần lưu toàn bộ câu trả lời cá nhân để có bản ghi trên. Ví dụ này chỉ giữ loại tình huống và phương pháp người dùng cho biết còn có thể sử dụng.
+It is unnecessary to store full personal answers to produce the record above. This example retains only the situation category and the methods the user indicates they may still use.
 
-### 6.2. Ràng buộc ở nơi cấp quyền
+### 6.2. Constraints at the authorization point
 
-Bộ phận cấp quyền recovery cần kiểm tra bằng chứng từ đúng thành phần xác minh, gắn với đúng hồ sơ và còn giá trị theo chính sách. Không đọc một trường điểm hỏi đáp rồi suy ra rằng các yêu cầu khác đã được đáp ứng.
+The recovery authorization component needs to check evidence from the right verification component, bound to the right record, and still valid under policy. Do not read a Q&A score field and infer that other requirements have been met.
 
-Ràng buộc kiến trúc có thể diễn đạt như sau:
+The architectural constraint can be expressed as follows:
 
 ```text
-Thông tin hỗ trợ phù hợp
-    -> có thể giúp phân tuyến hoặc làm rõ hồ sơ
+Appropriate support information
+    -> may help route or clarify the case
 
-Thông tin hỗ trợ phù hợp + chưa có bằng chứng recovery đủ điều kiện
-    -> chưa được cấp quyền recovery
+Appropriate support information + no eligible recovery evidence yet
+    -> recovery authority not yet granted
 
-Bằng chứng recovery đủ điều kiện
-    -> tiếp tục kiểm tra chính sách, trạng thái hồ sơ và phạm vi thao tác
-    -> chỉ sau đó mới có thể cấp quyền giới hạn
+Eligible recovery evidence
+    -> continue checking policy, account/case state, and action scope
+    -> only then may a scoped grant be issued
 ```
 
-Không dùng phép cộng điểm để bù cho bằng chứng bắt buộc còn thiếu. Chẳng hạn, thêm nhiều điểm “biết ngày sinh”, “biết đơn hàng” và “biết email cũ” không thay thế việc kiểm tra phương pháp recovery mà tài khoản yêu cầu.
+Do not use score addition to compensate for missing mandatory evidence. For instance, adding more points for "knows date of birth", "knows order", and "knows old email" does not replace verifying the recovery method required by the account.
 
-## 7. Ranh giới khi không còn phương tiện xác thực
+## 7. Boundaries when no authenticators remain
 
-Người dùng thật có thể mất đồng thời điện thoại, mã recovery và quyền truy cập email. Đây là tình huống khó, nhưng mức độ khó không làm thông tin tiểu sử trở thành bí mật tốt hơn.
+A legitimate user may simultaneously lose their phone, recovery codes, and email access. This is a difficult situation, but its difficulty does not make biographical information a better secret.
 
-Một dịch vụ cần quyết định từ trước những phương án phù hợp với tài khoản và rủi ro của mình: phương tiện đã đăng ký còn dùng được, mã recovery, recovery contact đã thiết lập hoặc quy trình chứng minh lại danh tính khi đủ điều kiện. Mỗi phương án cần yêu cầu riêng; danh sách này không có nghĩa chúng có thể thay thế lẫn nhau tùy ý.
+A service needs to decide in advance which options fit its accounts and risks: another usable registered authenticator, a recovery code, an established recovery contact, or a re-proofing workflow when eligible. Each option requires its own criteria; listing them does not mean they are arbitrarily interchangeable.
 
-NIST SP 800-63B-4 phân biệt recovery dựa vào các phương pháp đã thiết lập với reproofing. Với tài khoản chưa từng được identity-proofed, không có liên kết danh tính đã xác minh để đơn giản thực hiện lại reproofing cho mục đích recovery. [NIST SP 800-63B-4, Account Recovery](https://pages.nist.gov/800-63-4/sp800-63b.html#account-recovery)
+NIST SP 800-63B-4 distinguishes recovery based on established methods from reproofing. For an account that has never been identity-proofed, there is no verified identity binding to simply re-run reproofing for recovery purposes. [NIST SP 800-63B-4, Account Recovery](https://pages.nist.gov/800-63-4/sp800-63b.html#account-recovery)
 
-Trong thiết kế minh họa, tài khoản chỉ có bí danh không được chuyển sang người cầm giấy tờ có tên giống tên hiển thị. Nếu dịch vụ muốn hỗ trợ ngoại lệ, cần quy trình chứng minh liên kết với chính tài khoản đó; hỏi thêm quê quán hoặc lịch sử học tập không giải quyết được thiếu hụt liên kết.
+In the illustrative design, an account with only a pseudonym must not be handed over to someone holding an ID document with a name matching the display name. If a service wants to support exceptions, it needs a process that proves binding to that specific account; asking for hometown or education history does not solve the missing binding.
 
-Nếu chưa đủ bằng chứng, hệ thống có thể giữ hồ sơ ở trạng thái chưa hoàn tất và đưa ra phương án hợp lệ còn lại. Không nên hứa chắc “mọi người trả lời đủ thông tin đều lấy lại được tài khoản”, vì lời hứa đó có thể buộc bộ phận hỗ trợ vượt qua ranh giới bảo vệ.
+If evidence is insufficient, the system can keep the case in an incomplete state and offer remaining valid options. Do not promise that "everyone who provides enough information gets their account back", because that promise can pressure support into crossing protection boundaries.
 
-## 8. Các tình huống áp dụng
+## 8. Applied scenarios
 
-### 8.1. Mất mật khẩu nhưng còn phương tiện đã đăng ký
+### 8.1. Lost password but registered authenticator remains
 
-Anh Bình quên mật khẩu nhưng vẫn có thể dùng một phương tiện xác thực khác đã liên kết và được chính sách cho phép dùng trong tình huống này.
+Binh forgets his password but can still use another linked authentication factor allowed by policy in this situation.
 
-Hệ thống cần đánh giá phương tiện đó và thao tác đăng ký bí mật mới theo chính sách. Không cần thêm câu hỏi tiểu sử chỉ để luồng có vẻ nghiêm ngặt hơn. Nếu vẫn thu thập bối cảnh phục vụ hỗ trợ, kết quả đó không được tăng phạm vi quyền của phương tiện đã kiểm tra.
+The system should evaluate that factor and the operation to register a new secret per policy. There is no need to add biographical questions just to make the flow look stricter. If support context is still collected, that outcome must not expand the privilege scope of the verified factor.
 
-### 8.2. Mất điện thoại MFA và email đã bị xâm nhập
+### 8.2. Lost MFA phone and compromised email
 
-Chị Chi biết số tiền và ngày của ba hóa đơn gần nhất. Kẻ tấn công kiểm soát email của chị cũng có thể đọc chính các hóa đơn ấy.
+Chi knows the amounts and dates of her three most recent invoices. An attacker who controls her email can also read those exact invoices.
 
-Nếu recovery dùng câu hỏi hóa đơn để gỡ MFA, nó phụ thuộc vào cùng nguồn dữ liệu đã bị xâm nhập. Trong tình huống này, thông tin hóa đơn không tạo được một lớp bảo vệ độc lập. Quy trình phải tìm phương pháp recovery phù hợp với kịch bản nghi email bị chiếm.
+If recovery uses invoice questions to remove MFA, it depends on the same compromised data source. In this situation, invoice information does not create an independent layer of protection. The workflow must find a recovery method suitable for a suspected email-takeover scenario.
 
-### 8.3. Tài khoản có nhiều người dùng chung thông tin
+### 8.3. Accounts where multiple people share information
 
-Một thành viên gia đình biết địa chỉ, ngày sinh và các đơn hàng của chủ tài khoản. Một đồng nghiệp cũng có thể biết tên dự án, thời điểm gia nhập và gói dịch vụ của tài khoản doanh nghiệp.
+A family member knows the account holder's address, date of birth, and orders. A colleague can also know project names, join dates, and the service plan of a corporate account.
 
-Biết thông tin không đồng nghĩa được ủy quyền thay chủ tài khoản. Đối với tài khoản tổ chức, quyền của quản trị viên hoặc người đại diện phải được xác định qua cơ chế ủy quyền của tổ chức, không qua khả năng trả lời câu hỏi về đồng nghiệp.
+Knowing information does not mean being authorized to act on behalf of the account holder. For organizational accounts, administrator or delegate authority must be determined through organizational delegation mechanisms, not through the ability to answer questions about a colleague.
 
-### 8.4. Chủ tài khoản thật không nhớ dữ liệu cũ
+### 8.4. Legitimate account holder cannot remember old data
 
-Anh Dũng không nhớ chính xác địa chỉ đã nhập nhiều năm trước và không thể trả lời một câu hỏi về hoạt động cũ. Điều này chưa chứng minh anh là kẻ gian.
+Dung does not remember the exact address entered years ago and cannot answer a question about past activity. This does not prove he is fraudulent.
 
-Một nhánh hỏi đáp bắt buộc có thể loại nhầm người dùng thật, đặc biệt khi dữ liệu cũ sai, ngôn ngữ khác hoặc thông tin đã thay đổi. Thiết kế minh họa không dùng việc nhớ tiểu sử làm điều kiện để tiếp cận hỗ trợ; nó tiếp tục tìm phương pháp recovery đủ điều kiện.
+A mandatory Q&A branch can falsely reject legitimate users, especially when old data is inaccurate, in a different language, or has changed. The illustrative design does not make remembering biography a condition for reaching support; it continues looking for an eligible recovery method.
 
-### 8.5. Người yêu cầu trả lời đúng mọi câu hỏi
+### 8.5. Requester answers every question correctly
 
-Người yêu cầu cung cấp được đầy đủ thông tin hồ sơ và lịch sử thanh toán. Nhân viên có thể ghi nhận những điều này nếu chúng phục vụ một mục đích hợp lệ, nhưng chưa được kết luận rằng người đó có quyền đăng ký passkey mới.
+The requester provides complete profile information and billing history. An agent may record these if they serve a valid purpose, but must not conclude that the person has the right to register a new passkey.
 
-Kết luận có thể đưa ra ở bước này chỉ là các thông tin được nêu phù hợp với một số bản ghi. Nó không chứng minh bí mật xác thực, quyền kiểm soát hiện tại hay liên kết sở hữu mà chính sách recovery còn yêu cầu.
+The only conclusion that can be drawn at this step is that the stated details match certain records. It does not prove an authentication secret, current control, or the ownership binding that recovery policy still requires.
 
-## 9. Giới hạn của hỗ trợ thủ công và hệ thống legacy
+## 9. Limits of manual support and legacy systems
 
-Một dịch vụ cũ có thể đã tích hợp nhà cung cấp KBA hoặc có màn hình câu hỏi bảo mật. Việc tồn tại lâu không làm kết quả đó mạnh hơn, và đổi tên trường `kbaPassed` thành `identityVerified` không thay đổi bản chất bằng chứng.
+An older service may already have integrated a KBA provider or have a security-questions screen. Having existed for a long time does not make that result stronger, and renaming the `kbaPassed` field to `identityVerified` does not change the nature of the evidence.
 
-Khi xác định phạm vi cho hệ thống như vậy, cần làm rõ:
+When scoping such a system, clarify:
 
-- Thành phần nào đọc kết quả hỏi đáp và có thể phát hành token hoặc sửa tài khoản?
-- Có nhánh nào bỏ qua phương pháp recovery bắt buộc khi điểm hỏi đáp cao không?
-- Nhân viên có thể thay đổi email, gỡ MFA hoặc đánh dấu hoàn thành chỉ từ cuộc gọi không?
-- Khi nhà cung cấp không có dữ liệu, người dùng có được chuyển sang phương án phù hợp khác không?
-- Câu trả lời có bị giữ lại, xuất báo cáo hoặc đưa vào công cụ hỗ trợ ngoài mục đích ban đầu không?
+- Which components read Q&A results and can issue tokens or modify the account?
+- Is there any branch that bypasses a mandatory recovery method when the Q&A score is high?
+- Can support agents change an email, remove MFA, or mark a case complete solely from a phone call?
+- When the provider has no data, is the user routed to another appropriate option?
+- Are answers retained, exported in reports, or fed into support tools beyond their original purpose?
 
-Đây là các câu hỏi để xác định phạm vi và phụ thuộc thiết kế, không phải khẳng định chỉ cần sửa một tên trường là xử lý xong hệ thống cũ. Việc chuyển đổi thực tế cần bảo đảm người dùng có phương án recovery phù hợp và xử lý các tích hợp đang tồn tại.
+These are questions to define scope and design dependencies—not a claim that simply renaming a field fixes a legacy system. Practical migration needs to ensure users have appropriate recovery options and address existing integrations.
 
-Với hỗ trợ thủ công, “người gọi nói rất thuyết phục” hoặc “biết nhiều chi tiết” không phải quyền ngoại lệ. Nhân viên cần cùng một ranh giới về bằng chứng và thao tác được phép; trường hợp đặc biệt phải đi theo quy trình đã định và có lưu vết.
+For manual support, "the caller sounds very convincing" or "knows many details" is not an exception right. Staff need the same boundaries around evidence and permitted actions; exceptional cases must follow a defined procedure with an audit trail.
 
-## 10. Quyền riêng tư, khả năng tiếp cận và chống lạm dụng
+## 10. Privacy, accessibility, and anti-abuse
 
-Mỗi câu hỏi cá nhân bổ sung đều tạo thêm dữ liệu cần bảo vệ. Chỉ thu thập điều cần cho mục đích đã xác định, hạn chế người có quyền đọc và đặt thời hạn lưu phù hợp. Không mặc định chép toàn bộ câu trả lời vào log, ticket hoặc công cụ phân tích.
+Every additional personal question creates more data that needs protection. Collect only what is needed for the defined purpose, restrict who has read access, and set appropriate retention limits. Do not copy all answers into logs, tickets, or analytics tools by default.
 
-Một phần thông tin cá nhân có thể đúng nhưng không còn mới. Người dùng có thể đổi tên, chuyển chỗ ở hoặc có nhiều cách ghi tên theo ngôn ngữ. Chênh lệch dữ liệu cần được diễn giải theo chất lượng nguồn, không tự động gắn nhãn gian lận.
+Some personal information may be accurate yet outdated. Users may change names, move residences, or spell names differently across languages. Data mismatches should be interpreted according to source quality, not automatically flagged as fraud.
 
-Giao diện không nên tiết lộ “địa chỉ nào sau đây là của tài khoản” kèm những địa chỉ thật cho một người chưa được phép xem. Cũng không trả về dữ liệu tài khoản để hướng người yêu cầu sửa câu trả lời cho khớp. Thông điệp trước khi có đủ quyền phải tránh xác nhận thông tin hồ sơ không cần thiết.
+The UI must not reveal "which of the following addresses belongs to the account" alongside real addresses to an unauthorized viewer. Nor should it return account data to guide the requester into adjusting answers until they match. Messages before sufficient authorization must avoid unnecessarily confirming profile details.
 
-Giới hạn tần suất và ngân sách xử lý áp dụng cho recovery session, hồ sơ và nguồn yêu cầu theo thiết kế dịch vụ. Chúng giảm khả năng dò dữ liệu hoặc tạo nhiều yêu cầu hỗ trợ, nhưng không biến câu trả lời dễ đoán thành bằng chứng mạnh.
+Rate limits and processing budgets apply to recovery sessions, cases, and request sources according to service design. They reduce data probing or creation of excessive support requests, but they do not turn guessable answers into strong evidence.
 
-Ngược lại, không để người ngoài gửi nhiều câu trả lời sai rồi khiến tài khoản nạn nhân bị khóa vĩnh viễn. Phản ứng chống lạm dụng cần phân biệt hạn chế yêu cầu chưa xác minh với việc ảnh hưởng quyền truy cập của chủ tài khoản.
+Conversely, do not let outsiders submit many wrong answers and cause the victim's account to become permanently locked. Anti-abuse responses must distinguish restricting unverified requests from impairing the legitimate account holder's access.
 
-## 11. Một mô tả phạm vi mẫu
+## 11. A sample scope description
 
-Nhóm phát triển có thể viết rõ hợp đồng của thành phần thu thập bối cảnh như sau:
+The engineering team can explicitly document the contract of the context-collection component as follows:
 
-| Nội dung | Phạm vi trong ví dụ |
+| Item | Scope in the example |
 | --- | --- |
-| Mục đích | Xác định phương tiện recovery người yêu cầu còn có thể sử dụng và nhu cầu hỗ trợ |
-| Dữ liệu nhận | Định danh tối thiểu, loại phương tiện đã mất, loại phương tiện được khai là còn có |
-| Mức tin cậy ban đầu | Lời khai chưa được xác minh |
-| Đầu ra | Bối cảnh và phương án để kiểm tra tiếp theo |
-| Điều không kết luận | Danh tính đã xác minh, quyền sở hữu tài khoản hoặc quyền kiểm soát email |
-| Quyền không được cấp | Reset mật khẩu, đổi kênh recovery, gỡ MFA, thêm passkey, cấp session đăng nhập |
-| Khi thiếu dữ liệu | Chuyển phương án hỗ trợ phù hợp, không bịa câu trả lời và không tự hạ yêu cầu bằng chứng |
-| Nơi quyết định recovery | Thành phần thực thi chính sách dựa trên bằng chứng đủ điều kiện cho đúng tài khoản |
+| Purpose | Identify which recovery authenticators the requester can still use and what assistance is needed |
+| Input data | Minimal identifier, lost factor type, factor types claimed to remain available |
+| Initial trust level | Unverified assertion |
+| Output | Context and candidate options for subsequent verification |
+| Conclusions not drawn | Verified identity, account ownership, or email control |
+| Privileges not granted | Password reset, changing recovery channel, removing MFA, adding a passkey, issuing a login session |
+| When data is missing | Route to an appropriate support option; do not fabricate answers and do not lower evidence requirements |
+| Recovery decision point | Policy enforcement component based on eligible evidence for the right account |
 
-Một câu hỏi hỗ trợ chỉ có giá trị khi mục đích và giới hạn của nó rõ ràng. Ranh giới quan trọng nhất của knowledge proofing là không để điều người yêu cầu biết bị hiểu thành quyền kiểm soát mà người đó chưa chứng minh được.
+A support question only has value when its purpose and limits are clear. The most important boundary of knowledge proofing is preventing what a requester knows from being treated as control they have not proved.

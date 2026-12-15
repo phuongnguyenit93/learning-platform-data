@@ -1,40 +1,40 @@
-# HOTP: bộ đếm và đồng bộ trạng thái
+# HOTP: Counters and State Synchronization
 
-**HOTP (HMAC-Based One-Time Password)** là cơ chế tạo **mã dùng một lần** dựa trên khóa bí mật chung và một **bộ đếm sự kiện**. Thay vì đổi mã theo thời gian như TOTP, HOTP tạo mã mới khi bộ đếm tăng. Một thiết bị dạng token có nút bấm, chẳng hạn, có thể sinh một mã mỗi lần người dùng nhấn nút; bộ xác minh ở phía dịch vụ phải biết **những giá trị bộ đếm nào còn được phép chấp nhận**.
+**HOTP (HMAC-Based One-Time Password)** is a mechanism for generating **one-time passwords** based on a shared secret key and an **event counter**. Instead of changing codes over time like TOTP, HOTP generates a new code when the counter increments. A hardware token with a button, for example, can generate one code each time the user presses the button; the verifier on the service side must know **which counter values are still permitted for acceptance**.
 
-Chính đặc điểm này tạo ra bài toán cốt lõi: **thiết bị của người dùng và bộ xác minh không phải lúc nào cũng tăng bộ đếm cùng lúc**. Nếu người dùng tạo vài mã nhưng không gửi, bộ đếm của thiết bị đã đi trước trong khi bộ đếm của máy chủ vẫn đứng yên. Nếu máy chủ chỉ kiểm tra đúng một vị trí, mã hợp lệ tiếp theo sẽ bị từ chối. Ngược lại, nếu máy chủ chấp nhận quá nhiều vị trí để dễ đăng nhập, xác suất đoán trúng mã và rủi ro vận hành tăng lên.
+This very characteristic creates the core problem: **the user's device and the verifier do not always increment their counters at the same time**. If a user generates several codes without submitting them, the device's counter moves ahead while the server's counter stands still. If the server checks only a single exact position, the next valid code will be rejected. Conversely, if the server accepts too many positions for login convenience, the probability of guessing a code and operational risks increase.
 
-Bài thuộc chương **Mã dùng một lần** của mô-đun **xác thực đa yếu tố (MFA)**, trình bày nguyên lý HOTP theo **RFC 4226**, ý nghĩa của trạng thái bộ đếm, cửa sổ tìm kiếm (*look-ahead window*), đồng bộ lại, chống phát lại và giới hạn thử mã. Kiến thức áp dụng chung cho thiết bị token, ứng dụng xác thực và dịch vụ định danh, **không phụ thuộc ngôn ngữ lập trình**.
+This lesson belongs to the **One-Time Passwords** chapter of the **multi-factor authentication (MFA)** module, presenting HOTP principles per **RFC 4226**, counter state semantics, the *look-ahead window*, resynchronization, replay resistance, and attempt limiting. The concepts apply generally to hardware tokens, authenticator apps, and identity services, **independent of any programming language**.
 
-## 1. HOTP dùng những dữ liệu gì?
+## 1. What Data Does HOTP Use?
 
-HOTP cần hai giá trị đầu vào quan trọng:
+HOTP requires two essential inputs:
 
-- **`K` — Shared secret:** khóa bí mật được provision khi gắn authenticator với tài khoản. Thiết bị tạo mã và bộ xác minh phải có khóa tương ứng. Khóa không được gửi kèm mỗi mã OTP.
-- **`C` — Counter:** giá trị bộ đếm nguyên không âm, được biểu diễn bằng **8 byte theo thứ tự big-endian** trong phép tính chuẩn. Các bên phải thống nhất giá trị bắt đầu và quy tắc tăng.
+- **`K` — Shared secret:** the secret key provisioned when binding the authenticator to the account. The code-generating device and the verifier must hold corresponding keys. The key is never transmitted alongside each OTP code.
+- **`C` — Counter:** a non-negative integer counter value, represented as **8 bytes in big-endian order** in standard computation. Both parties must agree on the starting value and increment rules.
 
-Đầu ra là mã gồm **`d` chữ số thập phân**, thông dụng là 6 hoặc 8 chữ số. HOTP là một cơ chế **có trạng thái** ở cả phía thiết bị và bộ xác minh; hai trạng thái liên hệ với nhau nhưng không nhất thiết bằng nhau tại mọi thời điểm.
+The output is a code consisting of **`d` decimal digits**, commonly 6 or 8 digits. HOTP is a **stateful** mechanism on both the device and the verifier; the two states are related but not necessarily equal at every moment.
 
-| Thành phần | Vai trò | Ví dụ minh họa |
+| Component | Role | Illustrative Example |
 | --- | --- | --- |
-| `K` | Khóa bí mật để tính HMAC | Giá trị ngẫu nhiên mạnh, được bảo vệ ở cả hai bên. |
-| `C_device` | Chỉ số dùng để tạo mã tiếp theo ở authenticator | `103`. |
-| `C_server` | Chỉ số nhỏ nhất bộ xác minh còn chấp nhận | `100`. |
-| `d` | Độ dài mã thập phân | `6` chữ số. |
-| `W` | Số vị trí bộ đếm máy chủ sẵn sàng tìm kiếm | `5` vị trí: 100–104. |
-| `q` | Số lần thử mã mà chính sách cho phép trong một khoảng/chu kỳ kiểm soát | Giá trị do hệ thống thiết kế theo rủi ro. |
+| `K` | Secret key to compute HMAC | Strong random value, protected on both sides. |
+| `C_device` | Index used to generate the next code on the authenticator | `103`. |
+| `C_server` | Lowest index the verifier still accepts | `100`. |
+| `d` | Decimal code length | `6` digits. |
+| `W` | Number of counter positions the server is willing to search | `5` positions: 100–104. |
+| `q` | Number of code attempts allowed by policy within a control interval/cycle | Value designed by the system based on risk. |
 
-Ở bảng trên, `W` được định nghĩa là **số lượng ứng viên**; nếu `C_server=100` và `W=5` thì máy chủ kiểm tra `100, 101, 102, 103, 104`. Một số tài liệu gọi khoảng tìm kiếm này là tham số `s`. Khi thiết kế hay đọc cấu hình, cần xác nhận **`s` là số vị trí hay độ lệch tối đa** để tránh lỗi lệch một đơn vị.
+In the table above, `W` is defined as the **number of candidates**; if `C_server=100` and `W=5`, the server checks `100, 101, 102, 103, 104`. Some documents call this search range parameter `s`. When designing or reading configuration, confirm whether **`s` is the count of positions or the maximum offset** to avoid off-by-one errors.
 
-### HOTP có tự là MFA không?
+### Is HOTP Automatically MFA?
 
-**Không.** HOTP mô tả **một phương thức xác minh mã**, thường được dùng để chứng minh quyền kiểm soát authenticator đang giữ `K`. Khi kết hợp với một yếu tố độc lập như mật khẩu, hệ thống **có thể** đáp ứng MFA nếu các yếu tố thực sự độc lập và việc xác minh được ràng buộc đúng phiên/tài khoản. HOTP đơn lẻ không tự biến mọi quy trình đăng nhập thành xác thực đa yếu tố.
+**No.** HOTP describes **one code verification method**, typically used to prove control of the authenticator holding `K`. When combined with an independent factor such as a password, the system **can** satisfy MFA if the factors are genuinely independent and verification is properly bound to the session/account. HOTP alone does not automatically turn every login flow into multi-factor authentication.
 
-HOTP cũng **không phải phương thức chống phishing theo origin**: một mã bị lừa lấy và chuyển ngay đến dịch vụ thật có thể vẫn được chấp nhận nếu chưa được dùng.
+HOTP is also **not an origin-bound phishing-resistant method**: a phished code relayed immediately to the real service can still be accepted if not yet consumed.
 
-## 2. Công thức HOTP theo RFC 4226
+## 2. The HOTP Formula per RFC 4226
 
-Ở mức nguyên lý:
+Conceptually:
 
 \[
 \operatorname{HOTP}(K,C) =
@@ -42,29 +42,29 @@ HOTP cũng **không phải phương thức chống phishing theo origin**: một
 \bmod 10^d
 \]
 
-Trong đó:
+Where:
 
-- `HMAC-SHA-1` là phép tạo **mã xác thực thông điệp** từ khóa `K` và bộ đếm `C`. Đây là lựa chọn chuẩn của **RFC 4226**; việc nhắc đến SHA-1 ở đây không có nghĩa dùng SHA-1 đơn thuần để lưu mật khẩu.
-- `DT` (*dynamic truncation*) lấy một số nguyên 31-bit không âm từ kết quả HMAC 20 byte.
-- `mod 10^d` giới hạn đầu ra vào khoảng có `d` chữ số sau khi bổ sung số 0 ở đầu nếu cần.
+- `HMAC-SHA-1` is the operation creating a **message authentication code** from key `K` and counter `C`. This is the standard choice of **RFC 4226**; mentioning SHA-1 here does not mean using raw SHA-1 to store passwords.
+- `DT` (*dynamic truncation*) extracts a 31-bit non-negative integer from the 20-byte HMAC result.
+- `mod 10^d` restricts the output to a range of `d` digits after left-padding with leading zeros if needed.
 
-### Từng bước tính, ở mức khái niệm
+### Step-by-Step Computation, Conceptually
 
-1. Biểu diễn bộ đếm `C` thành **8 byte, big-endian**.
-2. Tính `HMAC-SHA-1(K, C_bytes)` để có chuỗi 20 byte.
-3. Lấy **4 bit thấp** của byte cuối làm `offset`.
-4. Bắt đầu từ `offset`, lấy 4 byte liên tiếp của HMAC, bỏ bit dấu cao nhất để thu số **31-bit không âm**.
-5. Lấy số đó modulo `10^d`.
-6. Định dạng thành chuỗi thập phân **đúng `d` chữ số**; mã bắt đầu bằng `0` vẫn phải giữ số 0.
+1. Represent counter `C` as **8 bytes, big-endian**.
+2. Compute `HMAC-SHA-1(K, C_bytes)` to obtain a 20-byte string.
+3. Take the **low 4 bits** of the last byte as `offset`.
+4. Starting at `offset`, extract 4 consecutive bytes of the HMAC, clearing the highest sign bit to obtain a **31-bit non-negative integer**.
+5. Take that integer modulo `10^d`.
+6. Format as a decimal string of **exactly `d` digits**; codes starting with `0` must retain leading zeros.
 
 ```text
-Khóa chung K       Bộ đếm C
+Shared Key K       Counter C
      |                 |
-     |         Biểu diễn 8 byte big-endian
+     |         8-byte big-endian encoding
      |                 |
      +-------> HMAC-SHA-1 <-------+
                      |
-               20 byte HMAC
+               20-byte HMAC
                      |
              Dynamic truncation
                      |
@@ -72,16 +72,16 @@ Khóa chung K       Bộ đếm C
                      |
                  mod 10^d
                      |
-          Mã HOTP d chữ số
+          d-digit HOTP code
 ```
 
-**Đây không phải phép mã hóa dữ liệu.** Mã số ngắn không cho phép khôi phục khóa nếu HMAC được sử dụng đúng, nhưng vì không gian mã chỉ có `10^d` khả năng nên **verifier phải giới hạn số lần thử**.
+**This is not data encryption.** The short numeric code does not allow recovering the key if HMAC is used properly, but because the code space only has `10^d` possibilities, **the verifier must limit attempts**.
 
-### Kiểm tra bằng test vector công khai
+### Verification with Public Test Vectors
 
-RFC 4226 công bố ví dụ dùng `K` là 20 byte ASCII `12345678901234567890` và mã 6 chữ số:
+RFC 4226 publishes an example using `K` as the 20-byte ASCII string `12345678901234567890` and 6-digit codes:
 
-| Bộ đếm `C` | HOTP 6 chữ số |
+| Counter `C` | 6-digit HOTP |
 | ---: | --- |
 | 0 | `755224` |
 | 1 | `287082` |
@@ -89,138 +89,138 @@ RFC 4226 công bố ví dụ dùng `K` là 20 byte ASCII `12345678901234567890` 
 | 3 | `969429` |
 | 4 | `338314` |
 
-Những giá trị này dùng để **kiểm chứng khả năng triển khai đúng chuẩn**, không phải khóa nên dùng cho tài khoản thật. Trong môi trường production, khóa phải được sinh từ nguồn ngẫu nhiên mật mã phù hợp, không chọn một chuỗi dễ đoán như ví dụ RFC. RFC 4226 yêu cầu khóa đủ mạnh, tối thiểu 128 bit và khuyến nghị 160 bit.
+These values are for **verifying standards-compliant implementation behavior**, not keys to use for real accounts. In production, keys must be generated from an appropriate cryptographic random source rather than choosing a predictable string like the RFC example. RFC 4226 requires sufficiently strong keys—at least 128 bits and recommending 160 bits.
 
-## 3. Hai bộ đếm: vì sao lệch trạng thái?
+## 3. Two Counters: Why Do States Desynchronize?
 
-Đặt:
+Let:
 
-- `C_device`: vị trí **authenticator sẽ dùng để tạo mã kế tiếp**.
-- `C_server`: vị trí **bộ xác minh sẽ bắt đầu tìm mã hợp lệ kế tiếp**.
+- `C_device`: the position **the authenticator will use to generate the next code**.
+- `C_server`: the position **where the verifier will start looking for the next valid code**.
 
-Một thiết bị HOTP thông thường tăng bộ đếm **sau mỗi lần tạo mã**, kể cả khi người dùng không gửi mã đó lên dịch vụ. Máy chủ chỉ nên tăng bộ đếm **khi đã xác minh và tiêu thụ một mã hợp lệ**, không tăng chỉ vì nhận một lần nhập sai.
+A typical HOTP device increments its counter **after every code generation**, even when the user does not submit that code to the service. The server should increment its counter **only when it has verified and consumed a valid code**, never merely upon receiving a wrong entry.
 
-### Ví dụ: tạo ba mã mà không sử dụng
+### Example: Generating Three Codes Without Using Them
 
-Giả sử ban đầu hai bên đều ở `C=100`:
+Assume both sides initially start at `C=100`:
 
-| Sự kiện | Counter dùng để tạo mã trên thiết bị | `C_device` sau sự kiện | `C_server` |
+| Event | Counter used to generate code on device | `C_device` after event | `C_server` |
 | --- | ---: | ---: | ---: |
-| Bắt đầu | — | 100 | 100 |
-| Người dùng tạo mã, không gửi | 100 | 101 | 100 |
-| Tạo mã lần hai, vẫn không gửi | 101 | 102 | 100 |
-| Tạo mã lần ba, vẫn không gửi | 102 | 103 | 100 |
-| Tạo và gửi mã tiếp theo | **103** | **104** | 100, chờ xác minh |
+| Start | — | 100 | 100 |
+| User generates code, does not submit | 100 | 101 | 100 |
+| Generates second code, still does not submit | 101 | 102 | 100 |
+| Generates third code, still does not submit | 102 | 103 | 100 |
+| Generates and submits next code | **103** | **104** | 100, awaiting verification |
 
-Nếu máy chủ chỉ kiểm `HOTP(K,100)` thì mã từ vị trí `103` sẽ bị từ chối dù authenticator là thật và còn giữ đúng `K`.
+If the server only checks `HOTP(K,100)`, the code from position `103` will be rejected even though the authenticator is genuine and still holds the right `K`.
 
-**Nguyên nhân không phải đồng hồ lệch.** HOTP là **event-based**, nên việc chỉnh giờ thiết bị thường không sửa được sai khác bộ đếm. Điều cần giải quyết là **đồng bộ trạng thái sự kiện**.
+**The cause is not clock skew.** HOTP is **event-based**, so adjusting the device's clock generally cannot fix a counter discrepancy. What needs resolution is **event state synchronization**.
 
-### Những nguyên nhân lệch bộ đếm khác
+### Other Causes of Counter Desynchronization
 
-- Người dùng nhấn nút nhiều lần khi nhìn màn hình nhưng chỉ dùng mã cuối.
-- Mã được tạo rồi không gửi do mất mạng, đóng màn hình hoặc hết phiên.
-- Authenticator bị restore từ bản sao lưu có bộ đếm **cũ**, trong khi máy chủ đã tiến xa hơn.
-- Máy chủ cập nhật counter thành công nhưng phản hồi đăng nhập bị mất; người dùng tưởng mã chưa dùng và nhập lại.
-- Hệ thống có nhiều máy chủ xác minh nhưng dùng trạng thái counter không được đồng bộ nhất quán.
-- Hai thiết bị cùng dùng chung seed và bộ đếm nhưng mỗi thiết bị tự tăng riêng, gây xung đột.
+- User presses the button multiple times while looking at the screen but only uses the final code.
+- A code is generated and never submitted due to network loss, closing the page, or session expiration.
+- An authenticator is restored from a backup containing an **old** counter while the server has already moved further ahead.
+- The server updates the counter successfully, but the login response is lost; the user assumes the code wasn't used and re-enters it.
+- The system has multiple verification servers using counter states that are not consistently synchronized.
+- Two devices share the same seed and counter, but each increments independently, causing conflicts.
 
-Phải phân biệt **lệch theo chiều thiết bị đi trước** (thường có thể tìm trong look-ahead window) với **thiết bị bị lùi về quá khứ** (mã cũ phải bị từ chối để chống replay).
+One must distinguish **forward device drift** (often resolvable within a look-ahead window) from **a device rolling back to the past** (old codes must be rejected to prevent replay).
 
-## 4. Cửa sổ tìm kiếm (*look-ahead window*)
+## 4. The Look-Ahead Window
 
-Để chịu được việc thiết bị tạo một số mã không được gửi, verifier có thể thử một nhóm giá trị bộ đếm liên tiếp **từ vị trí đang chờ trở đi**.
+To tolerate a device generating some unsubmitted codes, the verifier can test a contiguous set of counter values **starting from the expected position onward**.
 
-Với `C_server=100` và `W=5`:
+With `C_server=100` and `W=5`:
 
 ```text
-Máy chủ giữ C_server = 100
+Server holds C_server = 100
 
-Ứng viên được phép:
+Allowed candidates:
   HOTP(K,100)
   HOTP(K,101)
   HOTP(K,102)
   HOTP(K,103)
   HOTP(K,104)
 
-Mã gửi lên khớp vị trí 103
-  -> xác minh thành công
-  -> đánh dấu mã tại 103 đã được tiêu thụ
-  -> cập nhật C_server = 104
+Submitted code matches position 103
+  -> verification succeeds
+  -> mark code at 103 as consumed
+  -> update C_server = 104
 
-Lần xác minh tiếp theo:
-  bắt đầu từ 104, không còn nhận các vị trí <= 103
+Next verification:
+  starts at 104, no longer accepts positions <= 103
 ```
 
-**Quy tắc cập nhật:**
+**Update rule:**
 
 \[
 C_{\text{server,new}} = C_{\text{matched}} + 1
 \]
 
-Không được cập nhật thành `C_server+1` một cách máy móc nếu mã thực tế khớp tại vị trí xa hơn. Nếu ví dụ trên chỉ đặt `C_server=101`, người dùng tiếp tục tạo mã `104` và khoảng cách vẫn tồn tại; tệ hơn là những vị trí cũ có thể vô tình được chấp nhận lại.
+Do not mechanically update to `C_server+1` when the code actually matched at a further position. In the example above, if only `C_server=101` were set, the user would next generate `104` and the gap would persist; worse, old positions could accidentally be re-accepted.
 
-### Điều gì xảy ra khi mã không khớp?
+### What Happens When No Code Matches?
 
-Nếu không có ứng viên nào khớp, xác minh **thất bại**; không thay đổi `C_server` chỉ vì mã sai. Áp dụng giới hạn thử và ghi sự kiện tối thiểu, không log giá trị OTP/seed.
+If no candidate matches, verification **fails**; do not alter `C_server` merely because a wrong code was entered. Apply attempt limits and log minimal event data without logging the OTP/seed value.
 
-### Cửa sổ quá nhỏ hoặc quá lớn
+### Window Too Small or Too Large
 
-| Lựa chọn | Ưu điểm | Nhược điểm |
+| Choice | Pros | Cons |
 | --- | --- | --- |
-| `W=1` | Chỉ một vị trí, diện thử đoán nhỏ. | Dễ mất đồng bộ nếu người dùng tạo mã mà không gửi. |
-| `W` vừa phải | Chấp nhận số lần tạo mã bị bỏ qua có giới hạn. | Tăng số ứng viên máy chủ chấp nhận; cần rate limiting. |
-| `W` rất lớn | Ít cần hỗ trợ đồng bộ lại khi thiết bị đi trước nhiều. | Làm tăng xác suất đoán trúng, chi phí kiểm tra và nguy cơ bất thường khó phát hiện. |
+| `W=1` | Only one position; tiny guessing surface. | Easily desynchronizes if the user generates a code without submitting. |
+| Moderate `W` | Tolerates a bounded number of skipped code generations. | Increases candidate count accepted by server; requires rate limiting. |
+| Very large `W` | Rarely needs resynchronization support when device advances far. | Increases guessing probability, verification cost, and risk of unnoticed anomalies. |
 
-Giá trị `W` **không có một con số đúng cho mọi hệ thống**. Cần đánh giá cách thiết bị phát sinh mã, người dùng có thể nhấn nhầm bao nhiêu lần, mức độ rủi ro tài khoản và khả năng cung cấp quy trình đồng bộ lại an toàn.
+There is **no single correct value of `W` for every system**. One must evaluate how the device generates codes, how many accidental presses a user might make, account risk level, and the availability of a secure resynchronization process.
 
-## 5. Luồng xác minh HOTP trên máy chủ
+## 5. Server-Side HOTP Verification Flow
 
 ```mermaid
 sequenceDiagram
-    actor U as Người dùng
-    participant A as Authenticator HOTP
-    participant C as Client / ứng dụng
+    actor U as User
+    participant A as HOTP Authenticator
+    participant C as Client / App
     participant V as MFA Verifier
-    participant S as Kho trạng thái credential
-    U->>A: Yêu cầu mã HOTP
-    A->>A: Tạo HOTP(K,C_device) và tăng C_device
-    A-->>U: Hiển thị mã d chữ số
-    U->>C: Nhập mã
-    C->>V: Nộp mã kèm phiên/challenge
-    V->>S: Nạp credential, K, C_server, policy
-    V->>V: Kiểm tra rate limit, trạng thái và cửa sổ
-    V->>V: Tìm C_matched phù hợp
-    alt Mã hợp lệ, trạng thái chưa bị tiêu thụ
-        V->>S: Cập nhật nguyên tử C_server=C_matched+1
-        S-->>V: Thành công
-        V-->>C: Xác minh được yếu tố cho giao dịch này
-    else Không khớp / hết hạn phiên / lỗi trạng thái
-        V-->>C: Từ chối không tiết lộ thông tin nhạy cảm
+    participant S as Credential State Store
+    U->>A: Request HOTP code
+    A->>A: Compute HOTP(K,C_device) and increment C_device
+    A-->>U: Display d-digit code
+    U->>C: Enter code
+    C->>V: Submit code with session/challenge
+    V->>S: Load credential, K, C_server, policy
+    V->>V: Check rate limit, status, and window
+    V->>V: Find matching C_matched
+    alt Valid code, unconsumed state
+        V->>S: Atomically update C_server=C_matched+1
+        S-->>V: Success
+        V-->>C: Factor verified for this transaction
+    else Mismatch / expired session / state error
+        V-->>C: Reject without leaking sensitive info
     end
 ```
 
-Sơ đồ trên là **luồng chức năng**, không phải giao thức mạng bắt buộc. TOTP, push và WebAuthn có luồng bằng chứng khác; không thay thuật toán của chúng vào cửa sổ HOTP.
+The diagram above is a **functional flow**, not a mandatory network protocol. TOTP, push, and WebAuthn have different evidence flows; do not force their algorithms into an HOTP window.
 
-### Pseudocode độc lập ngôn ngữ
+### Language-Agnostic Pseudocode
 
 ```text
 verify_hotp(account, credential_id, submitted_code, transaction):
-    # 1. Kiểm tra giao dịch trước khi tiêu thụ mã
+    # 1. Validate transaction before consuming code
     require transaction.valid
     require transaction.bound_to(account)
     require transaction.not_expired_and_not_consumed
 
-    # 2. Kiểm soát tấn công online
+    # 2. Online attack controls
     enforce_rate_limit(account, credential_id, transaction, source_context)
 
-    # 3. Đọc trạng thái credential theo cách an toàn
+    # 3. Read credential state securely
     credential = load_active_credential(credential_id, account)
     require credential.method == HOTP
     expected_counter = credential.next_counter
     window_size = credential.policy.lookahead_window
 
-    # 4. Tìm mã khớp trong các vị trí cho phép
+    # 4. Find matching code across allowed positions
     match = NONE
     for offset in 0 .. window_size-1:
         candidate_counter = expected_counter + offset
@@ -233,7 +233,7 @@ verify_hotp(account, credential_id, submitted_code, transaction):
         record_failed_attempt_without_otp()
         return DENIED
 
-    # 5. Tiêu thụ mã VÀ xác nhận giao dịch trong một thao tác nhất quán
+    # 5. Consume code AND verify transaction in one consistent operation
     success = atomically_consume_hotp_and_verify_transaction(
         credential_id=credential_id,
         counter_was=expected_counter,
@@ -244,309 +244,309 @@ verify_hotp(account, credential_id, submitted_code, transaction):
     if not success:
         return DENIED_OR_RETRY_WITH_FRESH_CHALLENGE
 
-    # 6. Chỉ trả kết quả cho giao dịch đã được xác nhận
+    # 6. Return result only for the verified transaction
     record_success_without_otp_or_seed()
     return VERIFIED_FOR_THIS_TRANSACTION
 ```
 
-**Đây là pseudocode giải thích ý tưởng, không phải một implementation production.** Trong hệ thống thật, **cập nhật counter và chuyển trạng thái giao dịch** phải có ranh giới nguyên tử/điều phối lỗi nhất quán để tránh tình huống credential đã tiêu thụ mã nhưng hai request cùng được nâng quyền. Thiết kế transaction, lỗi mạng, timeout và đồng thời cần được kiểm chứng theo cơ sở dữ liệu/hạ tầng cụ thể.
+**This is conceptual pseudocode, not a production implementation.** In a real system, **updating the counter and transitioning the transaction state** must share an atomic boundary/consistent error coordination to prevent scenarios where a credential consumes a code yet two requests are both elevated. Transaction design, network errors, timeouts, and concurrency must be verified against the specific database/infrastructure.
 
-### Những điều verifier không được làm
+### What the Verifier Must Never Do
 
-- Không trả khóa `K`, mã kỳ vọng hoặc bộ đếm chi tiết cho client.
-- Không tự tăng counter chỉ vì mã được gửi lên hoặc nhập sai.
-- Không lùi `C_server` để “cho người dùng đăng nhập lại” sau một lỗi.
-- Không dùng một global counter chung cho mọi tài khoản/thiết bị.
-- Không cho cùng một mã ở cùng vị trí bộ đếm được chấp nhận lần hai.
-- Không cấp phiên đầy đủ trước khi chính sách MFA hoàn tất.
-- Không cho client tự khai `mfa_verified=true` thay cho kết quả từ verifier.
+- Never return key `K`, expected codes, or detailed counter positions to the client.
+- Never increment the counter simply because a code was submitted or entered incorrectly.
+- Never roll back `C_server` to “let the user log in again” after an error.
+- Never use a single global counter shared across all accounts/devices.
+- Never allow the same code at the same counter position to be accepted a second time.
+- Never issue a full session before MFA policy completion.
+- Never let the client self-declare `mfa_verified=true` instead of relying on the verifier's result.
 
-## 6. Đồng bộ lại khi thiết bị đi quá xa
+## 6. Resynchronizing When the Device Goes Too Far Ahead
 
-Nếu `C_device` nằm **ngoài cửa sổ look-ahead**, việc nhập mã đúng từ thiết bị có thể vẫn thất bại. Thay vì mở cửa sổ lên hàng nghìn vị trí cho mọi lần login, nên có một **luồng resynchronization riêng**, được bảo vệ bằng nhận diện người dùng và chính sách rủi ro.
+If `C_device` falls **outside the look-ahead window**, entering a correct code from the device can still fail. Rather than expanding the window to thousands of positions for every login, there should be a **dedicated resynchronization flow**, protected by user identification and risk policy.
 
-### Quy trình đồng bộ lại điển hình
+### Typical Resynchronization Workflow
 
-1. Xác nhận người yêu cầu có **quyền thao tác với đúng tài khoản và authenticator**, ví dụ qua một phiên đã đủ tin cậy, một yếu tố dự phòng hoặc quy trình hỗ trợ được phê duyệt.
-2. Tạo phiên đồng bộ lại riêng, có **thời hạn, giới hạn thử, audit và ngữ cảnh tài khoản**.
-3. Yêu cầu **hai mã HOTP liên tiếp** được tạo mới từ cùng authenticator, theo đúng thứ tự mà giao diện hướng dẫn.
-4. Tìm một vị trí bộ đếm phù hợp với **cả cặp mã liên tiếp**, trong phạm vi resync được cho phép và có giới hạn.
-5. Sau khi xác minh thành công, cập nhật trạng thái phía server đến **vị trí sau mã thứ hai**, bằng thao tác nguyên tử.
-6. Vô hiệu hóa phiên resync, ghi audit, thông báo và đưa người dùng trở lại luồng xác thực thông thường.
+1. Confirm the requester has **authority to act on the right account and authenticator**, e.g., via a sufficiently trusted session, a backup factor, or an approved support procedure.
+2. Create a dedicated resynchronization session with **expiration, attempt limits, auditing, and account context**.
+3. Require **two consecutive HOTP codes** freshly generated from the same authenticator, in the exact order prompted by the UI.
+4. Search for a counter position matching **the entire consecutive pair**, within a bounded and rate-limited resync range.
+5. Upon successful verification, update server-side state to **the position after the second code**, using an atomic operation.
+6. Invalidate the resync session, record an audit log, notify the user, and return them to the normal authentication flow.
 
-Ví dụ nếu hai mã được tạo từ `C=180` và `C=181`, sau khi kiểm chứng, bộ xác minh đặt bộ đếm tiếp theo thành `182`. Điều kiện này **không chứng minh mọi cuộc tấn công đều bị ngăn**, nhưng việc kiểm tra hai mã liên tiếp giúp giảm nguy cơ một mã đoán ngẫu nhiên trùng một vị trí trong phạm vi tìm kiếm lớn.
+For example, if two codes were generated from `C=180` and `C=181`, after verification the verifier sets the next counter to `182`. This condition **does not prove all attacks are prevented**, but checking two consecutive codes reduces the chance of a random guess matching a single position across a large search space.
 
-**Hai mã liên tiếp chỉ là một mẫu quy trình resync, không phải giấy phép bỏ qua xác minh danh tính.** Nếu chỉ cần nhập hai mã trên giao diện công khai với cửa sổ rất lớn, kẻ tấn công vẫn có thể thử đoán hoặc gây từ chối dịch vụ. Resync cần giới hạn thử, xác thực người yêu cầu, giám sát và quy tắc riêng cho tài khoản có rủi ro cao.
+**Two consecutive codes are only a resync workflow pattern, not a license to skip identity verification.** If anyone can simply enter two codes on a public interface with a massive window, an attacker can still attempt guessing or cause denial of service. Resync requires attempt limits, requester authentication, monitoring, and stricter rules for high-risk accounts.
 
-### Khi không nên tự động đồng bộ lại
+### When Not to Automatically Resynchronize
 
-- Authenticator vừa được khôi phục từ bản sao lưu cũ và có dấu hiệu counter **lùi** về vị trí đã tiêu thụ.
-- Có nhiều dấu hiệu chiếm tài khoản hoặc thay thiết bị không được phê duyệt.
-- Yêu cầu resync đến từ nguồn bất thường, số lần thử cao hoặc thiết bị bị thu hồi.
-- Dịch vụ không thể xác định chính xác credential nào cần cập nhật.
-- Dữ liệu counter giữa các bản sao máy chủ đang **không nhất quán**.
+- The authenticator was just restored from an old backup and shows signs of the counter **rolling back** to already consumed positions.
+- There are multiple signs of account takeover or unauthorized device replacement.
+- Resync requests originate from anomalous sources, high attempt counts, or a revoked device.
+- The service cannot accurately determine which credential needs updating.
+- Counter data across server replicas is currently **inconsistent**.
 
-Trong các trường hợp này, dùng quy trình **thu hồi và đăng ký authenticator mới** hoặc hỗ trợ có xác minh danh tính thích hợp, thay vì hạ bộ đếm máy chủ xuống để nhận lại mã cũ.
+In these cases, use a **revoke and enroll new authenticator** workflow or support with proper identity verification, rather than lowering the server counter to re-accept old codes.
 
-## 7. Tác động của cửa sổ tìm kiếm đến khả năng đoán mã
+## 7. Impact of the Search Window on Code Guessing Probability
 
-Mã HOTP 6 chữ số có tối đa **1.000.000** giá trị. Nếu verifier kiểm tra một mã nhập vào so với **`W` vị trí counter**, có nhiều cơ hội khớp hơn so với kiểm một vị trí.
+A 6-digit HOTP code has at most **1,000,000** values. If the verifier checks a submitted code against **`W` counter positions**, there are more opportunities to match than checking a single position.
 
-Với mã được phân bố gần đều và các phép thử khó dự đoán, một ước lượng bảo thủ cho `q` lần thử là:
+Assuming nearly uniformly distributed codes and unpredictable guesses, a conservative estimate for `q` attempts is:
 
 \[
-P(\text{ít nhất một lần trúng}) \lesssim
+P(\text{at least one hit}) \lesssim
 \min\left(1,\frac{qW}{10^d}\right)
 \]
 
-Đây là **ước lượng/cận trên trực giác**, không phải công thức thay thế cho phân tích trong RFC. Nó chưa bao gồm khóa bị lộ, phishing, nhiều tài khoản, tương quan giữa các lần thử hoặc chính sách khóa/rate limit. Cách đếm `W` phải nhất quán với số ứng viên thực tế.
+This is an **intuitive estimate/upper bound**, not a formula replacing RFC analysis. It excludes leaked keys, phishing, multiple accounts, correlations between attempts, or lockout/rate-limit policies. How `W` is counted must match the actual number of candidates checked.
 
-Ví dụ minh họa:
+Illustrative examples:
 
-| Cấu hình | `q` lần thử | `W` ứng viên | Cận gần đúng với mã 6 chữ số |
+| Configuration | `q` attempts | `W` candidates | Approximate bound for 6-digit code |
 | --- | ---: | ---: | ---: |
-| Kiểm đúng vị trí tiếp theo | 10 | 1 | `10 / 1.000.000 = 0,001%` |
-| Cho phép thiết bị đi trước tối đa 4 bước | 10 | 5 | `50 / 1.000.000 = 0,005%` |
-| Cửa sổ quá rộng | 100 | 100 | `10.000 / 1.000.000 = 1%` |
+| Check exact next position | 10 | 1 | `10 / 1,000,000 = 0.001%` |
+| Allow device up to 4 steps ahead | 10 | 5 | `50 / 1,000,000 = 0.005%` |
+| Overly wide window | 100 | 100 | `10,000 / 1,000,000 = 1%` |
 
-**Bài học:** mở rộng `W` hoặc cho phép thêm nhiều lần thử đều làm tăng cơ hội đoán đúng. Không thể bù đắp một chính sách rate limit quá yếu chỉ bằng việc gọi mã là “one-time”.
+**Takeaway:** widening `W` or allowing more attempts both increase the chance of guessing correctly. You cannot compensate for a weak rate-limit policy simply by calling a code “one-time”.
 
-### Giới hạn thử phải được triển khai ở phía server
+### Attempt Limits Must Be Implemented Server-Side
 
-Nên kết hợp:
+Combine the following:
 
-- Giới hạn số lần thử theo **tài khoản và credential**.
-- Tương quan nguồn truy cập, thiết bị và hành vi bất thường; không chỉ dựa vào một IP.
-- Giới hạn riêng cho **enrollment, verification và resynchronization**.
-- Thời gian chờ tăng dần hoặc biện pháp kiểm soát thích ứng, có cân nhắc khả năng bị lợi dụng để khóa oan người dùng.
-- Audit và cảnh báo khi có nhiều lần thử không hợp lệ, thay đổi counter bất thường hoặc yêu cầu resync dồn dập.
+- Limit attempts per **account and credential**.
+- Correlate request source, device, and anomalous behavior; do not rely solely on a single IP.
+- Separate limits for **enrollment, verification, and resynchronization**.
+- Progressive delays or adaptive controls, mindful of the risk of abusing lockouts against legitimate users.
+- Audit and alert on frequent invalid attempts, unusual counter jumps, or bursts of resync requests.
 
-Không gửi số lần thử còn lại, vị trí counter gần đúng hoặc mã kỳ vọng trong phản hồi nếu chúng làm tăng khả năng suy đoán của kẻ tấn công.
+Do not return remaining attempt counts, approximate counter positions, or expected codes in responses if they aid attacker inference.
 
-## 8. Chống replay và lỗi đồng thời
+## 8. Replay Resistance and Concurrency Errors
 
-Một mã HOTP đã xác minh **phải được tiêu thụ**, nghĩa là bộ xác minh không nhận lại cùng vị trí counter trong các lần thử sau. Đây là ý nghĩa thực tế của “one-time”, chứ không phải việc mã tự biến mất sau 30 giây.
+A verified HOTP code **must be consumed**, meaning the verifier will not re-accept the same counter position on subsequent tries. That is the practical meaning of “one-time”, not that a code disappears after 30 seconds.
 
-### Replay sau khi đã chấp nhận
+### Replay After Acceptance
 
-Nếu verifier chấp nhận mã từ `C=103` và cập nhật `C_server=104`, thì các mã thuộc `C≤103` phải bị từ chối. Kể cả mã từ `C=102` chưa từng được gửi, nó vẫn không còn hợp lệ sau khi máy chủ đã nhảy qua vị trí đó.
+If the verifier accepts a code from `C=103` and updates `C_server=104`, then codes from `C≤103` must be rejected. Even an unsubmitted code from `C=102` is no longer valid once the server has skipped past that position.
 
-### Hai yêu cầu đến gần như đồng thời
+### Two Nearly Simultaneous Requests
 
-Giả sử hai request cùng gửi **mã của `C=103`**:
+Suppose two requests concurrently submit **the code for `C=103`**:
 
 ```text
-Trạng thái ban đầu: C_server = 100
+Initial state: C_server = 100
 
-Request A: đọc 100, tìm thấy mã tại 103
-Request B: đọc 100, cũng tìm thấy mã tại 103
+Request A: reads 100, finds code at 103
+Request B: reads 100, also finds code at 103
 
-NẾU cùng ghi mà không kiểm soát:
-  A có thể được chấp nhận
-  B cũng có thể được chấp nhận   <- replay/race
+IF both write without coordination:
+  A may be accepted
+  B may also be accepted   <- replay/race
 
-ĐÚNG:
-  Một request cập nhật nguyên tử 100 -> 104
-  Request còn lại thấy trạng thái đã đổi, không được tiêu thụ lại mã 103
+CORRECT:
+  One request atomically updates 100 -> 104
+  The other sees changed state and cannot re-consume code 103
 ```
 
-Cần **khóa giao dịch, compare-and-swap hoặc cơ chế lưu trữ có tính nhất quán tương đương**. Chỉ lưu counter trong bộ nhớ của từng máy chủ ứng dụng là không đủ nếu có nhiều instance cùng nhận request.
+**Transaction locks, compare-and-swap, or a storage mechanism with equivalent consistency** are required. Storing the counter solely in an individual application server's memory is insufficient when multiple instances receive requests.
 
-### Nếu bộ xác minh cập nhật counter nhưng kết quả trả về bị mất
+### If the Verifier Updates the Counter but the Response Is Lost
 
-Người dùng có thể tưởng login thất bại và nhập lại mã vừa dùng. Máy chủ **phải từ chối mã đó** vì đã được tiêu thụ. Giao diện nên hướng dẫn tạo mã **tiếp theo** hoặc thử lại qua phiên được quản lý thích hợp; không rollback counter chỉ để cho phép tái sử dụng mã.
+The user might think login failed and re-submit the code just used. The server **must reject that code** because it has already been consumed. The UI should guide the user to generate the **next** code or retry via a properly managed session; never roll back the counter just to permit code reuse.
 
-Một lần xác minh MFA nên gắn với **authentication transaction** cụ thể. Bộ xác minh phải bảo đảm một request đã hoàn tất không thể dùng để cấp nhiều phiên ngoài ý định, kể cả khi có lỗi mạng hoặc retry từ client.
+An MFA verification event should be bound to a specific **authentication transaction**. The verifier must ensure a completed request cannot be used to issue multiple unintended sessions, even during network errors or client retries.
 
-## 9. Đăng ký authenticator và quản lý trạng thái bộ đếm
+## 9. Enrolling Authenticators and Managing Counter State
 
-Ngay từ khi **enrollment**, hệ thống phải định nghĩa rõ khóa và bộ đếm ban đầu.
+Right from **enrollment**, the system must clearly define the key and initial counter.
 
-### Các bước an toàn
+### Secure Steps
 
-1. Người dùng được xác thực đủ mạnh để **thêm một yếu tố xác thực mới**.
-2. Hệ thống sinh **`K` ngẫu nhiên mật mã** và một trạng thái counter khởi đầu cho credential cụ thể.
-3. Secret được provision đến authenticator qua một kênh thích hợp, tránh log, analytics và ảnh chụp ngoài ý muốn.
-4. Người dùng tạo mã HOTP đầu tiên để chứng minh authenticator đã nhận đúng secret và trạng thái.
-5. Verifier kiểm tra mã và cập nhật counter đến **vị trí chưa dùng tiếp theo**.
-6. Chỉ sau khi xác minh thành công mới đánh dấu credential **active**; ghi sự kiện enrollment và gửi thông báo bảo mật.
-7. Cung cấp phương thức dự phòng và quy trình recovery riêng, có chính sách phù hợp rủi ro.
+1. The user is authenticated strongly enough to **add a new authentication factor**.
+2. The system generates a **cryptographically random `K`** and an initial counter state for the specific credential.
+3. The secret is provisioned to the authenticator via an appropriate channel, avoiding logs, analytics, and unintended screenshots.
+4. The user generates the first HOTP code to prove the authenticator received the correct secret and state.
+5. The verifier validates the code and updates the counter to **the next unused position**.
+6. Only after successful verification is the credential marked **active**; record the enrollment event and send a security notification.
+7. Provide backup methods and a separate recovery workflow with risk-appropriate policies.
 
-### Phải lưu thông tin gì?
+### What Information Must Be Stored?
 
-| Dữ liệu | Lưu ý |
+| Data | Notes |
 | --- | --- |
-| **Credential ID và owner account** | Không nhầm credential giữa các tài khoản. |
-| **Shared secret `K`** | Bảo vệ bằng mã hóa lưu trữ, phân quyền dịch vụ và quản lý khóa phù hợp. |
-| **Next expected counter** | Trạng thái bền vững, cập nhật nguyên tử và không được lùi. |
-| **Độ dài mã/thuật toán/`W`** | Cấu hình nhất quán giữa authenticator và verifier. |
-| **Trạng thái active/revoked** | Thiết bị bị thu hồi không được dùng lại. |
-| **Thông tin audit/khóa/thử sai** | Tối thiểu hóa dữ liệu; không log seed hoặc mã. |
+| **Credential ID and owner account** | Do not mix up credentials across accounts. |
+| **Shared secret `K`** | Protect with encryption at rest, service permissions, and proper key management. |
+| **Next expected counter** | Durable state, updated atomically and never moved backward. |
+| **Code length / algorithm / `W`** | Consistent configuration between authenticator and verifier. |
+| **Active/revoked status** | Revoked devices must never be used again. |
+| **Audit / lockout / failed-attempt info** | Minimize data; never log seeds or codes. |
 
-Vì verifier cần tính `HMAC(K,C)` cho các counter ứng viên nên **không thể thay `K` chỉ bằng băm một chiều như cách lưu mật khẩu**. Điều đó làm bảo vệ secret phía máy chủ đặc biệt quan trọng. Nếu cơ sở dữ liệu seed HOTP bị lộ, kẻ tấn công có thể tạo các mã hợp lệ trong tương lai.
+Because the verifier must compute `HMAC(K,C)` for candidate counters, **it cannot replace `K` with just a one-way hash like password storage**. This makes server-side secret protection especially important. If the HOTP seed database is leaked, an attacker can generate valid future codes.
 
-**Mỗi authenticator nên có credential riêng** với khóa và trạng thái độc lập. Sao chép cùng secret/counter sang hai thiết bị rồi để cả hai tự tăng sẽ tạo ra sai khác trạng thái khó quản lý và làm tăng bề mặt mất khóa. Khi thay thiết bị, ưu tiên **enroll credential mới, revoke credential cũ** theo quy trình.
+**Each authenticator should have its own credential** with an independent key and state. Copying the same secret/counter to two devices and letting both increment independently creates unmanageable state discrepancies and increases key-exposure surface. When changing devices, prefer **enrolling a new credential and revoking the old credential** per policy.
 
-## 10. HOTP và TOTP: khác nhau ở “yếu tố chuyển động”
+## 10. HOTP vs. TOTP: Differing in the “Moving Factor”
 
-HOTP và TOTP đều tạo OTP từ một khóa bí mật và một giá trị thay đổi, nhưng cách chọn giá trị đó khác nhau.
+HOTP and TOTP both generate OTPs from a secret key and a changing value, but they choose that changing value differently.
 
-| Tiêu chí | HOTP — RFC 4226 | TOTP — RFC 6238 |
+| Criterion | HOTP — RFC 4226 | TOTP — RFC 6238 |
 | --- | --- | --- |
-| Giá trị thay đổi | **Counter sự kiện `C`**. | **Bước thời gian `T`** tính từ đồng hồ. |
-| Cách tạo mã mới | Thông thường mỗi lần người dùng yêu cầu/nhấn nút. | Tự thay mã khi sang khoảng thời gian mới. |
-| Vấn đề đồng bộ | **Counter thiết bị so với counter verifier**. | **Đồng hồ và bước thời gian** của thiết bị so với verifier. |
-| Cửa sổ chấp nhận | Look-ahead window cho các counter chưa dùng. | Các bước thời gian lân cận được phép để bù lệch giờ/trễ mạng. |
-| Sau khi chấp nhận | Tiến counter máy chủ qua vị trí đã tiêu thụ. | Chống tái sử dụng mã trong bước thời gian đã được chấp nhận theo chính sách. |
-| Mã có tự hết hạn theo thời gian? | **Không theo thuật toán HOTP thuần túy.** | Mã gắn với thời gian và cửa sổ chấp nhận. |
-| Kiểm soát bắt buộc | Rate limit, chống replay, cập nhật counter nguyên tử, resync an toàn. | Rate limit, chống replay, đồng bộ thời gian, cửa sổ thời gian phù hợp. |
-| Phishing resistance | Không. | Không. |
+| Changing value | **Event counter `C`**. | **Time step `T`** derived from clock. |
+| How a new code is generated | Typically each time the user requests/presses a button. | Automatically changes upon entering a new time interval. |
+| Sync issue | **Device counter vs. verifier counter**. | **Clock and time step** of device vs. verifier. |
+| Acceptance window | Look-ahead window for unused counters. | Neighboring time steps allowed to absorb clock skew/network delay. |
+| After acceptance | Advance server counter past consumed position. | Prevent reuse of code in accepted time step per policy. |
+| Does code auto-expire by time? | **Not under pure HOTP algorithm.** | Code is tied to time and acceptance window. |
+| Mandatory controls | Rate limit, replay protection, atomic counter update, secure resync. | Rate limit, replay protection, time sync, suitable time window. |
+| Phishing resistance | No. | No. |
 
-**Đừng áp dụng cơ chế sửa sai khác đồng hồ của TOTP để chữa lệch HOTP**, và cũng không dùng phép tìm counter rộng của HOTP để xử lý TOTP. Một hệ thống có thể hỗ trợ cả hai phương thức nhưng cần lưu **loại credential** và chọn đúng verifier.
+**Do not apply TOTP clock-skew fixes to resolve HOTP drift**, and do not use HOTP's wide counter search to handle TOTP. A system can support both methods, but must store the **credential type** and select the right verifier.
 
-**HOTP không tự hết hạn theo giây/phút.** Dịch vụ vẫn có thể gắn **thời hạn cho phiên challenge/đăng nhập** và yêu cầu người dùng tạo mã mới khi bắt đầu giao dịch mới. Tuy nhiên, thời hạn challenge là quy tắc ứng dụng, không tự thay thế việc tiến counter và chống replay.
+**HOTP does not inherently expire in seconds/minutes.** A service can still attach a **timeout to the login/challenge session** and require the user to generate a new code when starting a new transaction. However, a challenge timeout is an application rule and does not replace advancing the counter and preventing replay.
 
-## 11. Mô hình đe dọa HOTP
+## 11. HOTP Threat Model
 
-| Đe dọa | Vì sao HOTP bị ảnh hưởng? | Biện pháp |
+| Threat | Why Is HOTP Affected? | Mitigations |
 | --- | --- | --- |
-| **Dò mã trực tuyến** | Mã 6–8 chữ số có không gian giá trị hữu hạn; cửa sổ càng rộng càng nhiều ứng viên. | Giới hạn thử nhiều chiều, `W` hợp lý, audit và phát hiện lạm dụng. |
-| **Phishing thời gian thực** | Kẻ tấn công lừa người dùng nhập mã rồi chuyển đến dịch vụ thật trước khi mã được dùng. | Ưu tiên WebAuthn/FIDO2 khi cần phishing resistance; tuyên truyền, bảo vệ session và giao dịch. |
-| **Replay hoặc race** | Hai request cùng mã có thể cùng được chấp nhận khi trạng thái không nguyên tử. | Counter monotonic, lock/CAS và transaction binding. |
-| **Lộ seed `K`** | Kẻ tấn công có thể sinh các mã tương lai. | Provision an toàn, mã hóa, phân quyền, secret lifecycle và revoke. |
-| **Mất đồng bộ** | Thiết bị tạo nhiều mã chưa gửi hoặc restore từ bản sao cũ. | Look-ahead vừa phải, resync bảo vệ, không hạ counter. |
-| **Đánh cắp thiết bị** | Người khác kiểm soát authenticator có thể tạo mã. | Bảo vệ thiết bị, yêu cầu yếu tố bổ sung theo policy, thu hồi nhanh khi mất. |
-| **Đường phục hồi yếu** | Kẻ tấn công có thể reset HOTP bằng bước xác minh yếu. | Recovery có xác minh danh tính, audit và thông báo. |
-| **Lỗi nhân bản trạng thái** | Các verifier dùng counter cũ khác nhau gây replay hoặc từ chối người dùng. | Kho trạng thái nhất quán, cập nhật nguyên tử, kiểm soát backup/restore. |
-| **Chiếm phiên sau MFA** | HOTP ở thời điểm đăng nhập không tự bảo vệ cookie/token đã cấp. | Session protection, reauthentication và revocation. |
+| **Online code guessing** | 6–8 digit codes have a finite value space; wider windows create more candidates. | Multi-dimensional attempt limits, reasonable `W`, auditing, and abuse detection. |
+| **Real-time phishing** | Attackers trick users into entering codes and relay them to the real service before consumption. | Prefer WebAuthn/FIDO2 when phishing resistance is needed; awareness, session and transaction protection. |
+| **Replay or race** | Two requests with the same code may both succeed if state is non-atomic. | Monotonic counter, locks/CAS, and transaction binding. |
+| **Seed `K` exposure** | Attackers can generate future codes. | Secure provisioning, encryption, access controls, secret lifecycle, and revocation. |
+| **Desynchronization** | Device generates multiple unsubmitted codes or is restored from an old backup. | Moderate look-ahead, protected resync, never lower the counter. |
+| **Device theft** | Someone controlling the authenticator can generate codes. | Device protection, additional factor per policy, prompt revocation on loss. |
+| **Weak recovery path** | Attackers may reset HOTP using weak verification steps. | Recovery with identity verification, audit, and notification. |
+| **State replication bugs** | Verifiers using stale distinct counters cause replay or user lockouts. | Consistent state store, atomic updates, backup/restore controls. |
+| **Post-MFA session hijacking** | HOTP at login does not protect already issued cookies/tokens. | Session protection, reauthentication, and revocation. |
 
-Một mã HOTP được tính đúng chưa chứng minh toàn bộ quy trình đăng nhập an toàn. Verifier phải **xác minh đúng account/credential, chống lạm dụng, cập nhật trạng thái đúng và chỉ trả kết quả cho giao dịch được phép**.
+A correctly computed HOTP code does not prove the entire login workflow is secure. The verifier must **verify the right account/credential, stop abuse, update state properly, and only return results to an authorized transaction**.
 
-## 12. Các tình huống cần phân tích
+## 12. Scenarios for Analysis
 
-### Tình huống A — Thiết bị đi trước ba bước
+### Scenario A — Device Three Steps Ahead
 
-**Đầu vào:** `C_server=100`, `W=5`, mã gửi từ `C=103`.
+**Input:** `C_server=100`, `W=5`, code submitted from `C=103`.
 
-**Kỳ vọng:** verifier kiểm vị trí `100–104`, chấp nhận mã hợp lệ tại `103` và lưu `C_server=104`. Lần dùng tiếp theo không nhận lại mã từ `103`.
+**Expected:** The verifier checks positions `100–104`, accepts the valid code at `103`, and saves `C_server=104`. Subsequent uses no longer accept codes from `103`.
 
-**Sai lầm:** chỉ tăng server lên `101`, hoặc mở cửa sổ thành một phạm vi cực lớn “cho chắc”.
+**Mistake:** Updating the server only to `101`, or expanding the window to an extreme range “just to be safe”.
 
-### Tình huống B — Người dùng nhập lại mã vừa thành công
+### Scenario B — User Re-Enters Just-Succeeded Code
 
-**Đầu vào:** mã `C=103` đã được tiêu thụ, `C_server=104`.
+**Input:** Code `C=103` was already consumed, `C_server=104`.
 
-**Kỳ vọng:** từ chối mã cũ. Nếu client chưa nhận được phản hồi thành công do mạng lỗi, hướng dẫn người dùng tạo mã mới và kiểm tra trạng thái phiên, thay vì chấp nhận mã cũ lần nữa.
+**Expected:** Reject the old code. If the client missed the success response due to network loss, instruct the user to generate a new code and verify session status rather than re-accepting the old code.
 
-### Tình huống C — Người dùng bấm token quá nhiều lần
+### Scenario C — User Presses Token Too Many Times
 
-**Đầu vào:** counter của thiết bị đi trước quá `W` vị trí; mã không khớp.
+**Input:** Device counter moves ahead by more than `W` positions; codes fail to match.
 
-**Kỳ vọng:** từ chối đăng nhập bình thường; cung cấp **resync workflow** có xác minh danh tính, rate limit và audit. Không âm thầm tăng `W` toàn hệ thống.
+**Expected:** Reject normal login; provide a **resync workflow** with identity verification, rate limiting, and auditing. Do not silently raise `W` system-wide.
 
-### Tình huống D — Hai request dùng cùng một mã
+### Scenario D — Two Requests Using the Same Code
 
-**Đầu vào:** hai yêu cầu gửi mã hợp lệ gần như đồng thời đến hai instance verifier.
+**Input:** Two requests submit a valid code nearly simultaneously to two verifier instances.
 
-**Kỳ vọng:** chỉ **một** yêu cầu tiêu thụ thành công mã và cập nhật counter. Yêu cầu còn lại phải thất bại hoặc thử lại theo trạng thái mới mà không cấp quyền bằng mã đã dùng.
+**Expected:** Only **one** request successfully consumes the code and updates the counter. The other must fail or retry against the new state without granting privileges via the already consumed code.
 
-### Tình huống E — Khôi phục database từ snapshot cũ
+### Scenario E — Database Restored from Old Snapshot
 
-**Đầu vào:** snapshot ghi `C_server=200`, trước sự cố trạng thái thật đã đến `C_server=260`.
+**Input:** Snapshot records `C_server=200`, while actual state prior to the incident had reached `C_server=260`.
 
-**Rủi ro:** quay về counter cũ có thể khiến những mã đã tiêu thụ trước đó được phép dùng lại.
+**Risk:** Rolling back to an old counter can allow previously consumed codes to be reused.
 
-**Kỳ vọng:** phục hồi trạng thái có kiểm soát bằng log/replication đáng tin cậy và bảo đảm counter **không lùi**, hoặc **thu hồi và đăng ký lại authenticator** nếu không khôi phục được tính toàn vẹn. Không mặc định một bản backup cũ là trạng thái an toàn để tiếp tục xác minh OTP.
+**Expected:** Controlled state recovery via reliable logs/replication ensuring counters **never move backward**, or **revoke and re-enroll authenticators** if integrity cannot be restored. Never assume an old backup is safe state for continuing OTP verification.
 
-### Tình huống F — Hai thiết bị dùng chung seed
+### Scenario F — Two Devices Sharing One Seed
 
-**Đầu vào:** hai thiết bị sao chép cùng `K` nhưng bộ đếm tăng độc lập.
+**Input:** Two devices copy the same `K` while counters increment independently.
 
-**Rủi ro:** một thiết bị có thể đẩy counter server vượt mã kế tiếp của thiết bị kia; không thể thu hồi một thiết bị mà giữ nguyên seed chung an toàn.
+**Risk:** One device can push the server counter past the other device's next code; one device cannot be revoked while keeping the shared seed safe.
 
-**Kỳ vọng:** mỗi thiết bị được đăng ký với **credential ID, `K` và counter riêng**. Khi mất thiết bị, thu hồi đúng credential bị ảnh hưởng.
+**Expected:** Enroll each device with its own **credential ID, `K`, and counter**. When a device is lost, revoke the specific affected credential.
 
-## 13. Ma trận kiểm thử cho một HOTP verifier
+## 13. Testing Matrix for an HOTP Verifier
 
-Một phép kiểm thử đạt chuẩn không chỉ kiểm rằng mã đúng thì đăng nhập được. Cần kiểm cả **trạng thái trước/sau** và trường hợp nhiều yêu cầu cạnh tranh.
+A rigorous test does not only check whether a valid code logs in. It must verify **before/after states** and concurrent competing requests.
 
-| Trường hợp | Điều kiện thử | Kỳ vọng |
+| Case | Test Condition | Expected Result |
 | --- | --- | --- |
-| Mã khớp tại vị trí đang chờ | `C_received=C_server` | Chấp nhận; counter mới tăng một vị trí. |
-| Mã khớp trong cửa sổ | `C_received=C_server+3`, `W≥4` | Chấp nhận; counter mới bằng vị trí khớp + 1. |
-| Mã nằm ngoài cửa sổ | `C_received≥C_server+W` | Từ chối; không tăng counter. |
-| Mã thuộc quá khứ | `C_received<C_server` | Từ chối; không cho replay. |
-| Mã sai | Không khớp bất kỳ ứng viên nào | Từ chối, tăng bộ đếm lỗi/rate limit; không tăng counter HOTP. |
-| Mã có số `0` ở đầu | Mã dự kiến bắt đầu bằng `0` | So sánh đúng chuỗi `d` chữ số, không làm rơi số `0`. |
-| Challenge hết hạn | Mã đúng nhưng transaction hết hạn | Từ chối xác thực; không cấp phiên mới. |
-| Sai tài khoản/credential | Mã thuộc thiết bị khác | Từ chối và ghi sự kiện tối thiểu. |
-| Hai request cùng mã | Concurrent requests tới nhiều instance | Tối đa một lần chấp nhận. |
-| Verifier restart | Khởi động lại sau khi mã đã được tiêu thụ | Counter được giữ bền vững, không lùi. |
-| Resync hợp lệ | Hai mã liên tiếp thuộc cùng thiết bị, đúng quy trình | Cập nhật đến counter sau mã thứ hai. |
-| Resync không đủ quyền | Chỉ biết tài khoản/mật khẩu nhưng chưa đạt yêu cầu phục hồi | Từ chối thao tác thay đổi trạng thái. |
-| Credential bị thu hồi | Mã tính đúng từ seed cũ | Từ chối do credential không active. |
-| Nhiều lần thử sai | Vượt ngưỡng đã cấu hình | Áp dụng rate limit/chống lạm dụng, không lộ thông tin nhạy cảm. |
+| Code matches expected position | `C_received=C_server` | Accepted; new counter advances by one. |
+| Code matches within window | `C_received=C_server+3`, `W≥4` | Accepted; new counter equals matched position + 1. |
+| Code outside window | `C_received≥C_server+W` | Rejected; counter unchanged. |
+| Past code | `C_received<C_server` | Rejected; no replay allowed. |
+| Wrong code | Matches no candidates | Rejected, increment failure/rate-limit counter; HOTP counter unchanged. |
+| Code with leading `0` | Expected code starts with `0` | Compare exact `d`-digit string without dropping `0`. |
+| Expired challenge | Correct code but expired transaction | Reject auth; issue no new session. |
+| Wrong account/credential | Code belongs to another device | Reject and log minimal event. |
+| Two requests with same code | Concurrent requests to multiple instances | At most one acceptance. |
+| Verifier restart | Restart after code consumption | Counter persists durably, never rolls back. |
+| Valid resync | Two consecutive codes from same device via proper flow | Update counter past the second code. |
+| Unauthorized resync | Only knows account/password without meeting recovery criteria | Reject state-changing action. |
+| Revoked credential | Code properly computed from old seed | Reject because credential is inactive. |
+| Repeated wrong attempts | Exceeds configured threshold | Apply rate limit/anti-abuse without leaking sensitive info. |
 
-### Dùng test vector trước khi thử đồng bộ
+### Run Test Vectors Before Testing Synchronization
 
-Thứ tự kiểm chứng nên là:
+Verification order should be:
 
-1. So HOTP của bộ sinh và bộ xác minh với **test vector công khai RFC 4226** để loại lỗi encode counter/HMAC/dynamic truncation.
-2. Kiểm tra giá trị bắt đầu và cách tăng counter ở authenticator.
-3. Kiểm tra cửa sổ `W` và quy tắc chọn vị trí khớp.
-4. Kiểm tra cập nhật trạng thái nguyên tử, replay, timeout và lỗi mạng.
-5. Kiểm tra resync và recovery.
-6. Kiểm tra rate limiting, audit và vận hành nhiều instance.
+1. Compare generator and verifier HOTP outputs against **RFC 4226 public test vectors** to rule out counter encoding/HMAC/dynamic truncation bugs.
+2. Verify starting values and counter increment behavior on the authenticator.
+3. Verify window `W` and match-selection rules.
+4. Verify atomic state updates, replay protection, timeouts, and network errors.
+5. Verify resync and recovery.
+6. Verify rate limiting, auditing, and multi-instance operation.
 
-Tất cả kiểm thử dùng **seed và tài khoản thử nghiệm**, không dùng khóa thực hoặc hệ thống không được cấp quyền.
+All testing must use **test seeds and test accounts**, never real keys or unauthorized systems.
 
-## 14. Vận hành HOTP trong hệ thống thực
+## 14. Operating HOTP in Production Systems
 
-### Theo dõi những gì?
+### What to Monitor?
 
-- Số lần xác minh thành công/thất bại **theo phương thức**.
-- Tần suất mã hợp lệ ở các **độ lệch counter** lớn so với trạng thái máy chủ.
-- Số lượng yêu cầu resynchronization, tỉ lệ thành công và các lần bị từ chối.
-- Số sự kiện replay/race, rate limiting và credential bị revoke.
-- Lỗi khác biệt giữa các instance verifier, độ trễ lưu counter và sai khác trạng thái sau failover.
-- Sự cố enrollment, thay thiết bị, mất thiết bị và quy trình recovery.
+- Verification success/failure counts **by method**.
+- Frequency of valid codes at large **counter offsets** from server state.
+- Number of resynchronization requests, success rate, and rejections.
+- Replay/race events, rate-limiting triggers, and credential revocations.
+- Discrepancies across verifier instances, counter persistence latency, and state divergence after failover.
+- Incidents involving enrollment, device replacement, device loss, and recovery flows.
 
-Có thể ghi metadata như `credential_id` đã giả danh hóa, kết quả, độ lệch counter theo nhóm thống kê, request ID và thời điểm. **Không log seed, mã OTP thực tế, nội dung provisioning QR hoặc token phiên.** Quyền xem và thời hạn lưu log phải được thiết kế theo chính sách quyền riêng tư.
+Metadata such as pseudonymized `credential_id`, outcome, aggregated counter offset buckets, request ID, and timestamp may be recorded. **Never log seeds, actual OTP codes, QR provisioning payloads, or session tokens.** Log viewing permissions and retention periods must follow privacy policies.
 
-### Các nguyên tắc triển khai
+### Implementation Principles
 
-- Đóng gói trạng thái counter **theo từng authenticator**, không theo một bộ đếm toàn hệ thống.
-- Duy trì trạng thái **bền vững và không giảm** qua restart, failover và restore.
-- Bảo vệ `K` khi sinh, provision, lưu và thu hồi; kiểm soát phân quyền cho verifier.
-- Thiết kế giới hạn số lần thử cho cả login thông thường và resync.
-- Có chính sách riêng cho thiết bị mất, hỏng, bị clone hoặc báo mất khóa.
-- Bảo vệ session sau khi MFA thành công; không bỏ qua step-up cho hành động nhạy cảm.
-- Nếu cần chống phishing, ưu tiên phương thức **có ràng buộc origin** như WebAuthn/FIDO2 thay vì chỉ tăng độ dài mã HOTP.
-- Tách **sự cố kỹ thuật** (như counter đi trước) khỏi **dấu hiệu chiếm đoạt** (seed bị lộ hoặc thiết bị bị thu hồi); không coi mọi trường hợp mã sai đều là lỗi đồng bộ.
+- Encapsulate counter state **per authenticator**, not as one system-wide counter.
+- Maintain **durable, non-decreasing** state across restarts, failovers, and restores.
+- Protect `K` during generation, provisioning, storage, and revocation; enforce access controls on the verifier.
+- Design attempt limits for both regular login and resync.
+- Maintain clear policies for lost, broken, cloned, or compromised devices.
+- Protect sessions after MFA succeeds; never skip step-up for sensitive actions.
+- When phishing resistance is needed, prefer **origin-bound** methods like WebAuthn/FIDO2 instead of just lengthening HOTP codes.
+- Separate **technical faults** (such as forward counter drift) from **compromise indicators** (leaked seed or revoked device); do not treat every invalid code as a sync issue.
 
-## 15. Checklist kiến thức
+## 15. Knowledge Checklist
 
-- [ ] Giải thích được HOTP là mã sự kiện, dùng `K` và bộ đếm `C`, không tự đổi theo đồng hồ.
-- [ ] Biết `HOTP(K,C)` dựa trên HMAC-SHA-1, dynamic truncation và `mod 10^d` theo RFC 4226.
-- [ ] Biết counter được biểu diễn thành **8 byte big-endian** và mã phải giữ những số `0` ở đầu.
-- [ ] Phân biệt `C_device` (vị trí tạo mã kế tiếp) với `C_server` (vị trí còn được phép kiểm tra).
-- [ ] Biết vì sao tạo mã không gửi khiến thiết bị **đi trước** bộ xác minh.
-- [ ] Xác định rõ ý nghĩa cửa sổ `W` và các vị trí server sẽ kiểm.
-- [ ] Sau khi khớp ở `C_matched`, cập nhật `C_server=C_matched+1` chứ không tăng sai một bước.
-- [ ] Khi mã sai, không tăng counter server.
-- [ ] Một mã đã được chấp nhận không thể được sử dụng lại; cập nhật phải nguyên tử khi có nhiều request.
-- [ ] Biết khi nào cần **resync** riêng và vì sao không mở cửa sổ vô hạn.
-- [ ] Hiểu hai mã liên tiếp dùng trong resync phải được bảo vệ bằng chính sách xác minh người yêu cầu và giới hạn thử.
-- [ ] Biết vì sao cửa sổ và số lần thử càng lớn càng tăng khả năng đoán trúng OTP.
-- [ ] Hiểu HOTP khác TOTP về cơ chế đồng bộ và thời hạn nội tại của mã.
-- [ ] Bảo vệ shared secret, counter, authenticator registry, transaction và session.
-- [ ] Không tự coi HOTP chống phishing hoặc chống chiếm phiên sau MFA.
-- [ ] Có kế hoạch thu hồi/thay authenticator, xử lý restore counter và giám sát lạm dụng.
-- [ ] Có thể mô tả đầy đủ luồng HOTP bằng thuật ngữ bảo mật **không phụ thuộc ngôn ngữ lập trình**.
+- [ ] Can explain that HOTP is event-based, uses `K` and counter `C`, and does not change with the clock.
+- [ ] Knows `HOTP(K,C)` relies on HMAC-SHA-1, dynamic truncation, and `mod 10^d` per RFC 4226.
+- [ ] Knows the counter is encoded as **8 bytes big-endian** and codes must preserve leading `0`s.
+- [ ] Distinguishes `C_device` (next generation position) from `C_server` (lowest position still checked).
+- [ ] Knows why generating unsubmitted codes causes the device to move **ahead** of the verifier.
+- [ ] Clearly defines window `W` and which positions the server checks.
+- [ ] After matching at `C_matched`, updates `C_server=C_matched+1` rather than erroneously incrementing by one.
+- [ ] On a wrong code, does not increment the server counter.
+- [ ] Once accepted, a code cannot be reused; updates must be atomic under concurrent requests.
+- [ ] Knows when a separate **resync** is needed and why windows must not be unbounded.
+- [ ] Understands that two consecutive codes in resync must be protected by requester verification and attempt limits.
+- [ ] Knows why larger windows and attempt budgets increase OTP guessing probability.
+- [ ] Understands how HOTP differs from TOTP regarding sync mechanisms and inherent code lifetimes.
+- [ ] Protects shared secrets, counters, authenticator registries, transactions, and sessions.
+- [ ] Does not assume HOTP resists phishing or post-MFA session hijacking.
+- [ ] Has a plan for authenticator revocation/replacement, counter restoration, and abuse monitoring.
+- [ ] Can fully describe the HOTP flow using **programming-language-independent** security terminology.
 
-**Kết luận:** HOTP chỉ sinh mã đúng khi thiết bị và verifier chia sẻ cùng **khóa `K`** và hiểu đúng **bộ đếm `C`**. Khó khăn thực tế không nằm ở HMAC, mà ở việc **giữ trạng thái tiến về phía trước**: cho phép thiết bị đi trước một khoảng hợp lý, cập nhật server đến vị trí sau mã đã dùng, ngăn replay và tránh race giữa các instance. Một hệ thống HOTP đáng tin cậy cần cả mật mã đúng chuẩn, quản lý secret, giới hạn thử, resync bảo vệ, trạng thái bền vững và bảo vệ phiên sau khi xác thực.
+**Conclusion:** HOTP only generates matching codes when the device and verifier share the same **key `K`** and interpret **counter `C`** consistently. The practical challenge lies not in HMAC itself, but in **keeping state moving forward**: tolerating reasonable device lead, advancing the server past consumed positions, preventing replay, and avoiding races across instances. A reliable HOTP system requires standards-compliant cryptography, secret management, attempt limits, protected resync, durable state, and post-authentication session protection.
 
-### Tài liệu tham khảo
+### References
 
 - [RFC 4226 — HOTP: An HMAC-Based One-Time Password Algorithm](https://www.rfc-editor.org/rfc/rfc4226)
 - [RFC 6238 — TOTP: Time-Based One-Time Password Algorithm](https://www.rfc-editor.org/rfc/rfc6238)

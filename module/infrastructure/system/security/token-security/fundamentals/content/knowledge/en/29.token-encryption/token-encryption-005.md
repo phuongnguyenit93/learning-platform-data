@@ -1,16 +1,16 @@
-# Recipient và key agreement
+# Recipient and Key Agreement
 
-## 1. Vì sao mã hóa token phải biết chính xác *ai* được giải mã?
+## 1. Why Must Token Encryption Know Exactly *Who* Can Decrypt?
 
-Trong chương **Token encryption** của module **SECURITY_TOKEN_SECURITY_FUNDAMENTALS**, bài học **Recipient và key agreement** giải thích cách một **JSON Web Encryption (JWE)** dùng thuật toán quản lý khóa để chỉ những bên nhận phù hợp mới có thể khôi phục **Content Encryption Key (CEK)** rồi giải mã token.
+In the **Token encryption** chapter of module **SECURITY_TOKEN_SECURITY_FUNDAMENTALS**, the lesson **Recipient and Key Agreement** explains how a **JSON Web Encryption (JWE)** uses a key management algorithm so only authorized recipients can recover the **Content Encryption Key (CEK)** and decrypt the token.
 
-Giả sử Authorization Server (AS) phát một JWT access token chứa những claims chỉ dành cho **Orders API**. Do yêu cầu bí mật, AS cần mã hóa token bằng JWE:
+Suppose an Authorization Server (AS) issues a JWT access token carrying claims intended solely for **Orders API**. Due to confidentiality requirements, AS must encrypt the token with JWE:
 
 ~~~text
 Authorization Server                 Orders API
       |                                 |
-      |-- biết public key của Orders -->|
-      |                                 |-- giữ private key tương ứng
+      |-- knows Orders' public key ---->|
+      |                                 |-- holds matching private key
       |
       |-- JWE(ciphertext, key metadata, ...)
       |-------------------------------->|
@@ -19,59 +19,59 @@ Authorization Server                 Orders API
       |                                 |-- validate claims/authorization
 ~~~
 
-JWE không tự biết “Orders API” chỉ nhờ chuỗi tên trong header. Bên gửi phải chọn **khóa của recipient** từ một nguồn tin cậy và theo chính sách định tuyến/token audience; bên nhận phải **giữ đúng private key hoặc secret** và kiểm ciphertext cùng toàn bộ claims sau khi giải mã.
+JWE does not automatically know "Orders API" merely from a name string in the header. The sender must select the **recipient's key** from a trusted source following routing/token audience policy; the recipient must **hold the right private key or secret** and validate ciphertext plus all claims after decryption.
 
-Ví dụ có hai API:
+Suppose there are two APIs:
 
 ~~~text
 Orders API:  recipient key R_orders
 Billing API: recipient key R_billing
 
-AS mã hóa CEK cho R_orders.
+AS encrypts CEK for R_orders.
 
 Orders API:
-    có private R_orders -> mở được CEK -> đọc claims.
+    holds private R_orders -> unwraps CEK -> reads claims.
 
 Billing API:
-    chỉ có private R_billing -> không mở được CEK.
+    holds only private R_billing -> cannot unwrap CEK.
 ~~~
 
-Điều này giới hạn quyền **đọc nội dung mã hóa** theo khóa của recipient. Tuy nhiên, **giải mã được không đồng nghĩa được phép xử lý request**: Orders API vẫn phải kiểm `iss`, `aud`, `exp`, token type, scope, subject và quyền trên từng order.
+This limits who can **read encrypted contents** based on recipient keys. However, **being able to decrypt does not mean being permitted to process the request**: Orders API must still check `iss`, `aud`, `exp`, token type, scope, subject, and permissions on each order.
 
-> **Nguyên tắc:** *Recipient xác định ai được mở lớp mã hóa; token audience và business authorization xác định token có được dùng ở API và tài nguyên nào.*
+> **Principle:** *Recipient determines who can unlock the encryption layer; token audience and business authorization determine which API and resources the token may access.*
 
-### 1.1. Mục tiêu học tập
+### 1.1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **recipient**, **sender/originator**, **key agreement**, **key transport**, **key wrapping**, **content encryption** và **authentication**.
-2. Đọc cấu trúc JWE Compact/JSON Serialization, hiểu `alg`, `enc`, `kid`, `epk`, `apu`, `apv`, `encrypted_key`, `iv`, `ciphertext` và `tag`.
-3. Mô tả ECDH-ES: sender dùng ephemeral private key với recipient static public key, recipient dùng static private với ephemeral public; hai bên thu được shared secret và chạy **Concat KDF**.
-4. Phân biệt `ECDH-ES` **direct agreement** với `ECDH-ES+A256KW` **agreement + wrapping**.
-5. Giải thích khi nào JWE có **một** hay **nhiều recipients**, vì sao JSON General Serialization phù hợp nhiều người nhận còn Compact chỉ hỗ trợ một.
-6. So sánh ECDH-ES với `RSA-OAEP-256`, `dir`/shared symmetric secret và các thuật toán quản lý CEK khác.
-7. Thiết kế recipient-key registry, key rotation, KMS/HSM, bảo vệ public-key provenance và loại bỏ các thuật toán không được phép.
-8. Phân biệt **bảo mật nội dung** và **xác thực người phát hành** trong JWT/OIDC/OAuth 2.0; không nhầm JWE với chữ ký JWS.
-9. Kiểm thử cấu hình Java/JWE và các lỗi invalid curve, wrong recipient, stale key, cross-tenant access hoặc decrypt oracle.
+1. Distinguish **recipient**, **sender/originator**, **key agreement**, **key transport**, **key wrapping**, **content encryption**, and **authentication**.
+2. Read JWE Compact/JSON Serialization structures and understand `alg`, `enc`, `kid`, `epk`, `apu`, `apv`, `encrypted_key`, `iv`, `ciphertext`, and `tag`.
+3. Describe ECDH-ES: sender combines an ephemeral private key with recipient's static public key, recipient combines static private with ephemeral public; both derive a shared secret and run **Concat KDF**.
+4. Distinguish `ECDH-ES` **direct agreement** from `ECDH-ES+A256KW` **agreement + wrapping**.
+5. Explain when a JWE has **one** or **multiple recipients**, and why JSON General Serialization fits multiple recipients while Compact supports only one.
+6. Compare ECDH-ES against `RSA-OAEP-256`, `dir`/shared symmetric secrets, and other CEK management algorithms.
+7. Design recipient-key registries, key rotation, KMS/HSM, public-key provenance protection, and disallowed-algorithm enforcement.
+8. Distinguish **content confidentiality** from **issuer origin authentication** in JWT/OIDC/OAuth 2.0; never mistake JWE for a JWS signature.
+9. Test Java/JWE configurations and failure modes: invalid curves, wrong recipients, stale keys, cross-tenant access, or decryption oracles.
 
-## 2. Các vai trò và lớp khóa trong JWE
+## 2. Roles and Key Layers in JWE
 
-### 2.1. Ai là originator, ai là recipient?
+### 2.1. Who Is the Originator, Who Is the Recipient?
 
-- **Originator/sender:** bên tạo thông điệp JWE, ví dụ AS khi phát encrypted JWT cho Orders API.
-- **Recipient:** bên được thiết kế để giải mã thông điệp, ví dụ Orders API hoặc một Relying Party (RP) nhận encrypted OIDC ID token.
-- **Recipient public key:** khóa công khai do recipient đăng ký/phân phối qua kênh đáng tin để sender sử dụng.
-- **Recipient private key:** bí mật chỉ recipient hoặc KMS/HSM của recipient có quyền sử dụng.
-- **CEK:** khóa đối xứng dùng cho thuật toán mã hóa nội dung `enc`.
-- **Key Management Algorithm (`alg`):** cơ chế tạo, thỏa thuận, vận chuyển hoặc bọc CEK để đúng recipient có thể mở.
-- **Content Encryption Algorithm (`enc`):** thuật toán mã hóa nội dung và xác minh tính toàn vẹn, ví dụ `A256GCM`.
+- **Originator/sender:** the party creating the JWE message, e.g., AS issuing an encrypted JWT for Orders API.
+- **Recipient:** the party intended to decrypt the message, e.g., Orders API or a Relying Party (RP) receiving an encrypted OIDC ID token.
+- **Recipient public key:** public key registered/distributed by the recipient over a trusted channel for the sender's use.
+- **Recipient private key:** secret accessible only to the recipient or the recipient's KMS/HSM.
+- **CEK:** symmetric key used for the content encryption algorithm `enc`.
+- **Key Management Algorithm (`alg`):** mechanism that establishes, agrees upon, transports, or wraps the CEK so the right recipient can unlock it.
+- **Content Encryption Algorithm (`enc`):** algorithm that encrypts content and verifies integrity, e.g., `A256GCM`.
 
-### 2.2. Hai bước độc lập: quản lý CEK và mã hóa claims
+### 2.2. Two Independent Steps: Managing the CEK and Encrypting Claims
 
 ~~~text
                       KEY MANAGEMENT (alg)
                +--------------------------------+
-Recipient key ->| Agreement / wrap / transport   |-> CEK dùng cho recipient
+Recipient key ->| Agreement / wrap / transport   |-> CEK for recipient
                +--------------------------------+
                                                   |
                                                   v
@@ -81,7 +81,7 @@ Claims bytes ->| AEAD Encrypt with CEK           |-> ciphertext + tag
                +--------------------------------+
 ~~~
 
-Ví dụ một JWE có:
+Example JWE header:
 
 ~~~json
 {
@@ -91,39 +91,39 @@ Ví dụ một JWE có:
 }
 ~~~
 
-- `ECDH-ES+A256KW`: ECDH tạo khóa bọc CEK; AES Key Wrap bọc CEK.
-- `A256GCM`: dùng CEK 256-bit để mã hóa và xác thực **nội dung**.
-- `kid`: gợi ý chọn khóa trong một **trusted recipient key set**; không phải chứng cứ sender đáng tin.
+- `ECDH-ES+A256KW`: ECDH establishes a key-wrapping key; AES Key Wrap wraps the CEK.
+- `A256GCM`: uses the 256-bit CEK to encrypt and authenticate the **content**.
+- `kid`: hints key selection within a **trusted recipient key set**; not proof of a trusted sender.
 
-**Không đồng nhất `alg` với `enc`.** Thay `A256GCM` không có nghĩa đổi từ ECDH sang RSA; thay `ECDH-ES+A256KW` không tự làm AES-GCM mạnh hơn.
+**Do not equate `alg` with `enc`.** Changing `A256GCM` does not switch from ECDH to RSA; changing `ECDH-ES+A256KW` does not make AES-GCM stronger by itself.
 
-### 2.3. Key Agreement khác Key Transport
+### 2.3. Key Agreement Differs from Key Transport
 
-| Cơ chế | Ví dụ JOSE | Cách CEK được xử lý |
+| Mechanism | JOSE Example | How the CEK Is Handled |
 |---|---|---|
-| **Key agreement trực tiếp** | `ECDH-ES` | Sender/recipient cùng suy ra **CEK** từ ECDH + KDF |
-| **Agreement + key wrapping** | `ECDH-ES+A256KW` | Hai bên suy ra **KEK**, CEK ngẫu nhiên được bọc bằng KEK |
-| **Key encryption / transport** | `RSA-OAEP-256` | Sender tạo CEK rồi mã hóa CEK bằng RSA public key của recipient |
-| **Symmetric key wrap** | `A256KW` | CEK được bọc bằng shared symmetric KEK đã phân phối an toàn |
-| **Direct shared symmetric** | `dir` | Shared secret trực tiếp làm CEK theo quy tắc thuật toán |
+| **Direct key agreement** | `ECDH-ES` | Sender/recipient derive the **CEK** from ECDH + KDF |
+| **Agreement + key wrapping** | `ECDH-ES+A256KW` | Both parties derive a **KEK**; random CEK is wrapped with the KEK |
+| **Key encryption / transport** | `RSA-OAEP-256` | Sender generates CEK then encrypts CEK using recipient's RSA public key |
+| **Symmetric key wrap** | `A256KW` | CEK is wrapped with a securely distributed shared symmetric KEK |
+| **Direct shared symmetric** | `dir` | Pre-shared secret acts directly as CEK per algorithm rules |
 
-Một token **không thể được giải mã** chỉ vì người nhận biết `alg`/`enc`; họ cần đúng key material và xử lý đúng tất cả các tham số.
+A token **cannot be decrypted** merely because the receiver recognizes `alg`/`enc`; they need the right key material and must process all parameters correctly.
 
-### 2.4. Một recipient có thể là một *service*, không nhất thiết một người dùng
+### 2.4. A Recipient Can Be a *Service*, Not Necessarily a User
 
-Trong token security, recipient thường là:
+In token security, recipients are usually:
 
-- **Resource Server** cần đọc JWT access token đã mã hóa.
-- **OIDC client/Relying Party** cần đọc encrypted ID token theo registration.
-- **BFF** giữ private decryption key; browser chỉ giữ HTTP session cookie.
-- **Gateway** có trách nhiệm giải mã đã được kiến trúc cho phép.
-- **Một workload/service account** có HSM key để xử lý confidential claims.
+- A **Resource Server** needing to read encrypted JWT access tokens.
+- An **OIDC client/Relying Party** needing to read encrypted ID tokens per registration.
+- A **BFF** holding the private decryption key while the browser holds only an HTTP session cookie.
+- A **Gateway** explicitly authorized by architecture to decrypt.
+- A **workload/service account** with an HSM key to handle confidential claims.
 
-Không mặc định người dùng cuối có private key để mở JWE, và đừng phát private decryption key cho SPA/browser chỉ để giải mã token ở frontend nếu kiến trúc yêu cầu bí mật tại server.
+Do not assume end users hold private keys to open JWEs, and never ship private decryption keys into an SPA/browser merely to decrypt tokens on the frontend when architecture requires server-side confidentiality.
 
-## 3. JWE trông như thế nào?
+## 3. What Does a JWE Look Like?
 
-### 3.1. JWE Compact Serialization có năm thành phần
+### 3.1. JWE Compact Serialization Has Five Components
 
 ~~~text
 BASE64URL(protected header)
@@ -137,17 +137,17 @@ BASE64URL(ciphertext)
 BASE64URL(authentication tag)
 ~~~
 
-Ví dụ về **hình dạng**, không phải token thực:
+**Shape example**, not a real token:
 
 ~~~text
 <PROTECTED_HEADER_B64>.<ENCRYPTED_KEY_B64>.<IV_B64>.<CIPHERTEXT_B64>.<TAG_B64>
 ~~~
 
-Phần thứ hai **có thể rỗng** trong direct key agreement `ECDH-ES` hoặc `dir`, bởi vì không có CEK được bọc rồi vận chuyển trong trường đó.
+The second segment **can be empty** in direct key agreement `ECDH-ES` or `dir`, because no wrapped CEK is transported in that field.
 
-**Một JWE Compact không hỗ trợ nhiều recipients.** JWE General JSON Serialization mới có trường `recipients` để mô tả nhiều recipient-specific encrypted keys (RFC 7516, mục 7.1–7.2).
+**One JWE Compact does not support multiple recipients.** JWE General JSON Serialization provides a `recipients` array to express multiple recipient-specific encrypted keys (RFC 7516, Sections 7.1–7.2).
 
-### 3.2. JWE Compact và JWS Compact rất dễ bị nhầm
+### 3.2. JWE Compact and JWS Compact Are Easily Confused
 
 ~~~text
 JWS Compact:  header.payload.signature
@@ -157,11 +157,11 @@ JWE Compact:  protected.encrypted_key.iv.ciphertext.tag
                 5 segments
 ~~~
 
-Đếm segment **chỉ là dấu hiệu định dạng**, không chứng minh token hợp lệ hoặc được phát hành bởi đúng AS. JWT đã giải mã có thể cần xác minh **JWS bên trong** nếu profile dùng nested JWT.
+Counting segments **is only a format hint**, not proof that a token is valid or issued by the right AS. The decrypted JWT may require verifying an **inner JWS** if the profile uses nested JWTs.
 
-### 3.3. Protected header chứa tham số cần cho xử lý
+### 3.3. The Protected Header Holds Parameters Needed for Processing
 
-Ví dụ header cho recipient có EC key P-256:
+Example header for a recipient with a P-256 EC key:
 
 ~~~json
 {
@@ -177,40 +177,40 @@ Ví dụ header cho recipient có EC key P-256:
 }
 ~~~
 
-Header ở dạng JSON trước khi được Base64url encode thành protected header. `epk` là **public**, **không** được chứa ephemeral private key như trường `d`; `kid` giúp recipient tìm đúng private key trong registry.
+The header is JSON before being Base64url-encoded into the protected header. `epk` is **public**, and **must not** hold an ephemeral private key such as field `d`; `kid` helps the recipient find the right private key in the registry.
 
-Đừng ghi nhầm `epk` là “public key lâu dài của sender”: đây là **ephemeral public key được tạo cho key agreement operation**, thông thường thay đổi ở mỗi lần mã hóa.
+Do not misrecord `epk` as "the sender's long-term public key": it is an **ephemeral public key generated for this key agreement operation**, normally changing on every encryption.
 
-### 3.4. `encrypted_key` và `ciphertext` khác nhau
+### 3.4. `encrypted_key` and `ciphertext` Are Different
 
-Với `ECDH-ES+A256KW`:
+With `ECDH-ES+A256KW`:
 
 ~~~text
 encrypted_key = Wrap(KEK, CEK)
-ciphertext   = Encrypt_A256GCM(CEK, plaintext)
-tag          = Authentication tag của A256GCM
+ciphertext    = Encrypt_A256GCM(CEK, plaintext)
+tag           = Authentication tag of A256GCM
 ~~~
 
-Với `ECDH-ES` trực tiếp:
+With direct `ECDH-ES`:
 
 ~~~text
-CEK          = ConcatKDF(ECDH shared secret, info for enc)
+CEK           = ConcatKDF(ECDH shared secret, info for enc)
 encrypted_key = empty
-ciphertext   = Encrypt_A256GCM(CEK, plaintext)
+ciphertext    = Encrypt_A256GCM(CEK, plaintext)
 ~~~
 
-Không dùng AES-GCM authentication tag để “chứng minh AS là người gửi”: tag chứng minh tính toàn vẹn dưới CEK, còn việc **ai được phép tạo thông điệp và ai phát hành token** là bài toán xác thực sender và token claims độc lập.
+Do not use the AES-GCM authentication tag to "prove AS is the sender": the tag proves integrity under the CEK, whereas **who is allowed to create messages and who issued the token** are independent sender-authentication and token-claims checks.
 
-## 4. Recipient không phải `aud`: hai ranh giới bảo mật khác nhau
+## 4. Recipient Is Not `aud`: Two Distinct Security Boundaries
 
-Giả sử Orders API có private key `R_orders_private`, Billing API có `R_billing_private`.
+Suppose Orders API holds private key `R_orders_private`, and Billing API holds `R_billing_private`.
 
 **Recipient binding:**
 
 ~~~text
-JWE được mã hóa cho R_orders_public.
-Chỉ bên kiểm soát R_orders_private có khả năng mở lớp CEK
-(giả định key material chưa bị lộ và thuật toán được dùng đúng).
+JWE is encrypted for R_orders_public.
+Only a party controlling R_orders_private can unlock the CEK layer
+(assuming key material is uncompromised and algorithms are used properly).
 ~~~
 
 **Audience binding:**
@@ -225,52 +225,52 @@ Chỉ bên kiểm soát R_orders_private có khả năng mở lớp CEK
 }
 ~~~
 
-`aud` là claim chỉ ra intended recipient/resource audience **trong semantics của token**. Public key dùng cho JWE lại là **cryptographic decryption recipient**. Một bên có thể được cấp quyền giải mã nhưng **không phải audience hợp lệ** cho nội dung.
+`aud` is the claim naming the intended recipient/resource audience **in token semantics**. The public key used for JWE is the **cryptographic decryption recipient**. A party may be able to decrypt yet **not be a valid audience** for the contents.
 
-### 4.1. Ví dụ đúng và sai
+### 4.1. Right and Wrong Cases
 
-| Tình huống | Có mở được CEK? | Có được chấp nhận access token không? |
+| Scenario | Can Unlock CEK? | Should Accept Access Token? |
 |---|---|---|
-| Orders giữ private R_orders, `aud=Orders` | Có thể | Chỉ khi chữ ký/claims/quyền còn hợp lệ |
-| Orders giữ private R_orders, `aud=Billing` | Có thể | **Không**: sai audience |
-| Billing chỉ giữ R_billing, JWE mã hóa cho Orders | Thông thường không | Không |
-| Gateway có cả R_orders và R_billing | Có thể mở cả hai | Phải enforce audience và security boundary downstream |
-| Attacker chiếm R_orders_private | Có thể mở JWE cho Orders | Không tự có quyền ký token hợp lệ hoặc được cấp quyền trên resource |
+| Orders holds private R_orders, `aud=Orders` | Possibly | Only if signature/claims/permissions are also valid |
+| Orders holds private R_orders, `aud=Billing` | Possibly | **No**: wrong audience |
+| Billing holds only R_billing, JWE encrypted for Orders | Normally no | No |
+| Gateway holds both R_orders and R_billing | Can unlock both | Must enforce audience and downstream security boundary |
+| Attacker compromises R_orders_private | Can unlock Orders JWEs | Does not gain permission to sign valid tokens or access resources directly |
 
-Một thiết kế **shared decryption key** cho cả Orders và Billing có thể làm hai services cùng đọc được token. Nếu separation là yêu cầu bảo mật, **tách recipient keys** thay vì chỉ dựa vào việc token có `aud`.
+Designing a **shared decryption key** for both Orders and Billing lets both services read each other's tokens. If isolation is a security requirement, **separate recipient keys** rather than relying solely on `aud` inside tokens.
 
-### 4.2. Không coi `kid` là authorization
+### 4.2. Never Treat `kid` as Authorization
 
-`kid=orders-key-v4` chỉ là một **key identifier** được parse từ JOSE header. Recipient vẫn phải:
+`kid=orders-key-v4` is merely a **key identifier** parsed from the JOSE header. The recipient must still:
 
-1. Ánh xạ `kid` **trong key registry đã biết và đúng tenant/issuer/context**.
-2. Kiểm `alg`, `enc`, curve, key use và key lifecycle status được phép.
-3. Không để caller tự chọn private key của tenant khác để thử giải mã.
-4. Chỉ trả kết quả cho service/user có thẩm quyền sau khi validate token.
+1. Map `kid` **within a known key registry matching the right tenant/issuer/context**.
+2. Check allowed `alg`, `enc`, curve, key use, and key lifecycle status.
+3. Never let a caller try private keys of other tenants to test decryption.
+4. Return results only to authorized services/users after validating the token.
 
-`kid` trong token chưa xác minh **không được dùng để fetch arbitrary JWK URL hoặc truy cập mọi private keys trong KMS**.
+`kid` in an unverified token **must never be used to fetch arbitrary JWK URLs or access every private key in KMS**.
 
-## 5. ECDH-ES: hai bên thỏa thuận một bí mật chung mà không gửi private key
+## 5. ECDH-ES: Two Parties Agree on a Shared Secret Without Sending Private Keys
 
-**ECDH-ES (Elliptic Curve Diffie–Hellman Ephemeral Static)** là key agreement mechanism được định nghĩa trong **RFC 7518, mục 4.6** và được mở rộng cho các đường cong như X25519 bởi **RFC 8037**.
+**ECDH-ES (Elliptic Curve Diffie–Hellman Ephemeral Static)** is a key agreement mechanism defined in **RFC 7518, Section 4.6** and extended to curves like X25519 by **RFC 8037**.
 
-### 5.1. Những khóa nào được dùng?
+### 5.1. Which Keys Are Used?
 
-**Recipient** (Orders API) có cặp khóa *static*:
-
-~~~text
-R_private:  private key dài hạn, bảo vệ ở Orders/KMS/HSM.
-R_public:   public key đã đăng ký, AS biết để mã hóa.
-~~~
-
-**Sender** (AS) tạo cặp khóa *ephemeral* mới cho **mỗi key agreement operation**:
+The **Recipient** (Orders API) holds a *static* keypair:
 
 ~~~text
-E_private:  ephemeral private key, chỉ dùng tạm khi mã hóa.
-E_public:   ephemeral public key, đặt trong JWE header `epk`.
+R_private:  long-term private key, protected at Orders/KMS/HSM.
+R_public:   registered public key, known to AS for encryption.
 ~~~
 
-Các phép tính khái niệm:
+The **Sender** (AS) generates a fresh *ephemeral* keypair for **each key agreement operation**:
+
+~~~text
+E_private:  ephemeral private key, used only transiently during encryption.
+E_public:   ephemeral public key, placed in JWE header `epk`.
+~~~
+
+Conceptual math:
 
 ~~~text
 AS:
@@ -279,45 +279,45 @@ AS:
 Orders API:
     shared secret Z = ECDH(R_private, E_public)
 
-Về toán học:
-    hai bên có cùng Z nếu keys/curve/parameters đúng.
+Mathematically:
+    both parties obtain the same Z when keys/curve/parameters match.
 ~~~
 
-Không bên nào phải gửi private key của mình qua mạng. `epk` là **public** và được gửi cùng JWE.
+Neither party sends its private key over the network. `epk` is **public** and travels inside the JWE.
 
-### 5.2. Sơ đồ luồng ECDH-ES
+### 5.2. ECDH-ES Flow Diagram
 
 ~~~mermaid
 sequenceDiagram
     participant AS as Authorization Server
     participant K as Trusted recipient registry
     participant RS as Orders API
-    AS->>K: Lấy R_public đúng audience/recipient
+    AS->>K: Fetch R_public for right audience/recipient
     K-->>AS: R_public + keyId + policy
     AS->>AS: Generate fresh E_private/E_public
     AS->>AS: Z = ECDH(E_private, R_public)
-    AS->>AS: CEK hoặc KEK = ConcatKDF(Z, JOSE parameters)
+    AS->>AS: CEK or KEK = ConcatKDF(Z, JOSE parameters)
     AS->>AS: Encrypt content with CEK
-    AS-->>RS: JWE gồm protected header, epk, ciphertext, tag
+    AS-->>RS: JWE with protected header, epk, ciphertext, tag
     RS->>RS: Lookup trusted private R_private
     RS->>RS: Z = ECDH(R_private, E_public)
-    RS->>RS: Derive CEK hoặc KEK, decrypt + verify tag
+    RS->>RS: Derive CEK or KEK, decrypt + verify tag
     RS->>RS: Verify signed issuer/token claims + policy
 ~~~
 
-**ECDH tạo shared secret nhưng bản thân nó không mã hóa payload.** CEK/KEK cần được suy ra qua **Concat KDF**, rồi dùng thuật toán JWE đã thỏa thuận.
+**ECDH yields a shared secret, not direct payload encryption.** The CEK/KEK must be derived via **Concat KDF**, then used with the agreed JWE algorithm.
 
-### 5.3. Concat KDF: không sử dụng trực tiếp raw ECDH Z
+### 5.3. Concat KDF: Never Use Raw ECDH Z Directly
 
-Theo RFC 7518, ECDH-ES trong JOSE sử dụng **Concat KDF với SHA-256**. KDF lấy shared secret Z và những trường ngữ cảnh, trong đó có:
+Per RFC 7518, ECDH-ES in JOSE uses **Concat KDF with SHA-256**. The KDF takes the shared secret Z and context fields including:
 
-- **AlgorithmID:** tên `enc` ở chế độ direct; tên `alg` ở chế độ key wrapping.
-- **PartyUInfo:** metadata bên originator từ `apu` (nếu có).
-- **PartyVInfo:** metadata bên recipient từ `apv` (nếu có).
-- **SuppPubInfo:** độ dài key cần suy ra tính bằng bit.
-- **SuppPrivInfo:** thông thường rỗng trong profile JOSE tương ứng.
+- **AlgorithmID:** the `enc` name in direct mode; the `alg` name in key wrapping mode.
+- **PartyUInfo:** originator metadata from `apu` (if present).
+- **PartyVInfo:** recipient metadata from `apv` (if present).
+- **SuppPubInfo:** length in bits of the key to derive.
+- **SuppPrivInfo:** typically empty in the relevant JOSE profile.
 
-Mô tả khái niệm:
+Conceptual form:
 
 ~~~text
 Derived key = ConcatKDF_SHA256(
@@ -329,45 +329,45 @@ Derived key = ConcatKDF_SHA256(
 )
 ~~~
 
-Đoạn trên **không phải mã thuật toán có thể copy để triển khai**; RFC 7518 quy định cách đóng gói độ dài và dữ liệu bytes một cách chính xác. Ví dụ thay `ConcatKDF` bằng `SHA256(Z)` hoặc một hàm HKDF generic không có đúng JOSE context có thể gây lỗi tương thích và phân tách khóa.
+The snippet above **is not copy-paste implementation code**; RFC 7518 specifies exact length prefixing and byte encoding. Replacing `ConcatKDF` with `SHA256(Z)` or a generic HKDF lacking proper JOSE context breaks interoperability and key separation.
 
-**Dùng thư viện JOSE đã được kiểm tra**, không tự viết Concat KDF/ECDH trên lớp application chỉ vì kết quả “trông giống 32 bytes”.
+**Use a vetted JOSE library**, never hand-rolling Concat KDF/ECDH in application code just because the output "looks like 32 bytes."
 
-### 5.4. Khóa ephemeral có tác dụng gì?
+### 5.4. What Does the Ephemeral Key Achieve?
 
-AS sinh **E_private/E_public mới** cho mỗi key agreement operation, giúp tránh dùng lặp một sender key tĩnh trong mô hình ECDH-ES và phù hợp yêu cầu RFC 7518.
+The AS generates a **fresh E_private/E_public** for every key agreement operation, avoiding reuse of a static sender key in ECDH-ES and complying with RFC 7518.
 
-Điều này **không đồng nghĩa JWE ECDH-ES có forward secrecy hoàn chỉnh**. Nếu một ngày **recipient static private R_private bị lộ**, attacker giữ các JWE cũ chứa `epk` có thể tính lại shared secret Z và giải mã những ciphertext đã thu thập, trong những điều kiện tương ứng.
-
-~~~text
-JWE cũ có E_public trong epk.
-Sau đó R_private bị lộ.
-Attacker tính ECDH(R_private, E_public) -> Z.
-Attacker suy ra CEK/KEK theo public JOSE params.
-=> Confidentiality của các JWE lưu trước đó có thể bị ảnh hưởng.
-~~~
-
-Vì vậy bảo vệ recipient private key, lưu trữ ciphertext, rotation/re-encryption và thời hạn dữ liệu là thiết yếu. Không hứa “ephemeral sender key khiến mọi JWE lịch sử vẫn bí mật nếu recipient key lộ”.
-
-### 5.5. Direct ECDH không xác thực sender
-
-Recipient có R_public, và public key này **có thể được phân phối cho nhiều bên được phép gửi**. Bất kỳ ai có R_public có thể tạo ephemeral key, ECDH shared secret tương ứng và tạo **một JWE giải mã được** cho Orders API.
-
-Điều đó chứng minh **recipient decryptability**, không chứng minh “AS đã phát hành JWT”:
+This **does not mean JWE ECDH-ES provides full forward secrecy**. If one day the **recipient static private key R_private is compromised**, an attacker holding old JWEs with `epk` can recompute the shared secret Z and decrypt captured ciphertexts under those conditions.
 
 ~~~text
-Attacker biết Orders API public key.
-Attacker tự tạo JWE chứa {"sub":"admin"}.
-Orders API giải mã được và AEAD tag hợp lệ.
-
-Nếu Orders API tin claims ngay: NGUY HIỂM.
+Old JWE contains E_public in epk.
+Later R_private is compromised.
+Attacker computes ECDH(R_private, E_public) -> Z.
+Attacker derives CEK/KEK from public JOSE params.
+=> Confidentiality of previously stored JWEs can be broken.
 ~~~
 
-Muốn xác thực issuer, có thể dùng **signed JWT (JWS) bên trong encrypted JWE** rồi kiểm chữ ký của JWS, hoặc cơ chế độc lập được profile tin cậy quy định. **JWE encryption/authentication tag không thay xác minh chữ ký phát hành token**.
+Hence protecting the recipient private key, limiting ciphertext storage, rotation/re-encryption, and short data lifetimes remain essential. Never promise "ephemeral sender keys keep all historical JWEs confidential if the recipient key leaks."
 
-## 6. `ECDH-ES` direct agreement: CEK được suy ra trực tiếp
+### 5.5. Direct ECDH Does Not Authenticate the Sender
 
-Với:
+The recipient holds R_public, and that public key **may be distributed to many authorized senders**. Anyone holding R_public can generate an ephemeral key, compute the matching ECDH shared secret, and build a **decryptable JWE** for Orders API.
+
+That proves **recipient decryptability**, not "AS issued the JWT":
+
+~~~text
+Attacker knows Orders API public key.
+Attacker crafts JWE containing {"sub":"admin"}.
+Orders API decrypts it and AEAD tag passes.
+
+If Orders API trusts claims immediately: DANGEROUS.
+~~~
+
+To authenticate the issuer, place a **signed JWT (JWS) inside the encrypted JWE** and verify its JWS signature, or use an independent mechanism mandated by a trusted profile. **JWE encryption/authentication tags do not replace token-issuance signature verification.**
+
+## 6. Direct `ECDH-ES` Agreement: CEK Derived Directly
+
+With:
 
 ~~~json
 {
@@ -383,7 +383,7 @@ Với:
 }
 ~~~
 
-đầu ra Concat KDF là **CEK 256-bit** vì `enc=A256GCM` cần CEK tương ứng. Sender không tạo CEK độc lập rồi wrap; thay vào đó:
+the Concat KDF output is a **256-bit CEK** because `enc=A256GCM` requires a matching CEK. The sender does not generate a separate CEK and wrap it; instead:
 
 ~~~text
 Z = ECDH(E_private, R_public)
@@ -393,13 +393,13 @@ CEK = ConcatKDF(Z,
                 keyLength=256 bits,
                 PartyUInfo/PartyVInfo)
 
-IV = fresh IV phù hợp A256GCM
+IV = fresh IV matching A256GCM
 ciphertext, tag = AEAD_Encrypt(CEK, IV, plaintext, AAD)
 
 JWE encrypted_key = empty
 ~~~
 
-### 6.1. Vì sao segment thứ hai trống?
+### 6.1. Why Is the Second Segment Empty?
 
 JWE Compact:
 
@@ -409,26 +409,26 @@ protected-header..iv.ciphertext.tag
                empty encrypted_key
 ~~~
 
-CEK không xuất hiện dưới dạng ciphertext được wrap bởi KEK; hai bên **tự suy ra** cùng CEK từ ECDH/KDF.
+No CEK appears wrapped by a KEK; both parties **independently derive** the same CEK from ECDH/KDF.
 
-**Không nhầm chuỗi rỗng với CEK rỗng.** CEK thực được suy ra có độ dài phù hợp thuật toán, còn phần serialization của `encrypted_key` rỗng theo key agreement mode.
+**Do not confuse an empty string with an empty CEK.** The actual derived CEK has the length required by the algorithm, while the serialized `encrypted_key` segment is empty per direct key agreement mode.
 
-### 6.2. Những điều kiện phải đúng
+### 6.2. Conditions That Must Hold
 
-1. Recipient có private key khớp `kid`/key material được phép.
-2. `epk` hợp lệ, đúng curve, là public key và vượt qua kiểm validation.
-3. Recipient tính ECDH và Concat KDF đúng theo RFC.
-4. `enc` tương thích với độ dài CEK.
-5. `iv`, protected header/AAD và tag được xác minh.
-6. Plaintext sau decrypt vẫn phải qua **issuer/claim validation** nếu nó là token.
+1. Recipient holds the private key matching `kid`/permitted key material.
+2. `epk` is valid, on the right curve, is a public key, and passes validation.
+3. Recipient computes ECDH and Concat KDF per the RFC.
+4. `enc` matches the CEK length.
+5. `iv`, protected header/AAD, and tag are verified.
+6. Plaintext after decryption must still pass **issuer/claim validation** if it is a token.
 
-### 6.3. Trường hợp sử dụng
+### 6.3. Use Cases
 
-`ECDH-ES` direct thích hợp cho **một recipient** theo các profile/library hỗ trợ, không cần key wrapping riêng. Nhưng khi muốn **một ciphertext dùng chung cho nhiều recipients**, direct agreement khó dùng bởi CEK được suy ra phụ thuộc từng recipient. Khi đó thường chọn **agreement + key wrapping** với CEK chung.
+Direct `ECDH-ES` fits **a single recipient** per profile/library support without extra key wrapping. Yet when you want **one ciphertext shared across multiple recipients**, direct agreement is awkward because the derived CEK depends on each recipient. In that case, **agreement + key wrapping** with a shared CEK is normally chosen.
 
-## 7. `ECDH-ES+A256KW`: thỏa thuận KEK, bọc CEK
+## 7. `ECDH-ES+A256KW`: Agree on KEK, Wrap CEK
 
-Trong chế độ này, AS tạo **CEK ngẫu nhiên** để mã hóa content, còn ECDH + Concat KDF tạo **Key Encryption Key (KEK)** dành riêng cho recipient để bọc CEK.
+In this mode, AS generates a **random CEK** to encrypt content, while ECDH + Concat KDF derives a recipient-specific **Key Encryption Key (KEK)** to wrap the CEK.
 
 ~~~json
 {
@@ -444,10 +444,10 @@ Trong chế độ này, AS tạo **CEK ngẫu nhiên** để mã hóa content, c
 }
 ~~~
 
-### 7.1. Trình tự ở sender
+### 7.1. Sender Sequence
 
 ~~~text
-1. Generate random CEK, length = 256 bits cho A256GCM.
+1. Generate random CEK, length = 256 bits for A256GCM.
 2. Generate fresh ephemeral EC keypair E.
 3. Z = ECDH(E_private, R_public).
 4. KEK = ConcatKDF(Z,
@@ -456,59 +456,59 @@ Trong chế độ này, AS tạo **CEK ngẫu nhiên** để mã hóa content, c
                    PartyUInfo/PartyVInfo).
 5. encrypted_key = AES-KW-Wrap(KEK, CEK).
 6. ciphertext, tag = A256GCM_Encrypt(CEK, plaintext, AAD, IV).
-7. Serialize JWE với `epk`, encrypted_key, iv, ciphertext, tag.
+7. Serialize JWE with `epk`, encrypted_key, iv, ciphertext, tag.
 ~~~
 
-### 7.2. Trình tự ở recipient
+### 7.2. Recipient Sequence
 
 ~~~text
 1. Parse + validate JWE structure, allowed alg/enc/header.
-2. Chọn đúng private R_private từ trusted recipient registry.
-3. Verify E_public/epk đúng curve và public-key validity.
+2. Select right private R_private from trusted recipient registry.
+3. Verify E_public/epk matches curve and public-key validity.
 4. Z = ECDH(R_private, E_public).
-5. KEK = cùng ConcatKDF với AlgorithmID, apu, apv, key length.
+5. KEK = same ConcatKDF with AlgorithmID, apu, apv, key length.
 6. CEK = AES-KW-Unwrap(KEK, encrypted_key).
 7. plaintext = A256GCM_Decrypt(CEK, iv, ciphertext, AAD, tag).
 8. Validate signed issuer, audience, expiry, scope, business policy.
 ~~~
 
-### 7.3. So sánh direct và wrapping
+### 7.3. Comparing Direct and Wrapping
 
-| Thuộc tính | `ECDH-ES` | `ECDH-ES+A256KW` |
+| Property | `ECDH-ES` | `ECDH-ES+A256KW` |
 |---|---|---|
-| KDF output | CEK trực tiếp | KEK 256-bit |
-| AlgorithmID trong KDF | `enc` (ví dụ `A256GCM`) | `alg` (`ECDH-ES+A256KW`) |
-| CEK do sender tạo random độc lập | Không, CEK suy ra | Có |
-| Trường `encrypted_key` | Rỗng | AES-KW wrapped CEK |
-| Phù hợp multi-recipient với cùng ciphertext | Không phải lựa chọn tự nhiên | Phù hợp hơn khi mỗi recipient có wrapped CEK |
-| Đòi hỏi ECDH recipient key | Có | Có |
-| Yêu cầu kiểm sender identity riêng | Có | Có |
+| KDF output | CEK directly | 256-bit KEK |
+| AlgorithmID in KDF | `enc` (e.g., `A256GCM`) | `alg` (`ECDH-ES+A256KW`) |
+| Sender generates independent random CEK? | No, CEK is derived | Yes |
+| `encrypted_key` field | Empty | AES-KW wrapped CEK |
+| Fits multi-recipient with shared ciphertext? | Not a natural fit | Better fit when each recipient has wrapped CEK |
+| Requires ECDH recipient key? | Yes | Yes |
+| Requires separate sender identity check? | Yes | Yes |
 
-**`A256KW` trong tên `alg` là AES Key Wrap dùng cho CEK, không phải `A256GCM` dùng mã hóa plaintext.** Hai thuật toán có mục đích khác nhau.
+**`A256KW` in `alg` is AES Key Wrap for the CEK, not `A256GCM` for plaintext encryption.** The two algorithms have distinct purposes.
 
-### 7.4. Vì sao cách này phù hợp nhiều recipients?
+### 7.4. Why Does This Approach Fit Multiple Recipients?
 
-Sender có thể:
+The sender can:
 
 ~~~text
-Generate CEK C (một lần)          --> Encrypt plaintext (một lần)
+Generate CEK C (once)                --> Encrypt plaintext (once)
              |
-             +--> Wrap C cho Orders với KEK_Orders
+             +--> Wrap C for Orders with KEK_Orders
              |
-             +--> Wrap C cho Billing với KEK_Billing
+             +--> Wrap C for Billing with KEK_Billing
              |
-             +--> Wrap C cho Audit với KEK_Audit
+             +--> Wrap C for Audit with KEK_Audit
 ~~~
 
-JWE JSON General Serialization chứa **một ciphertext/tag** và nhiều recipient-specific wrapped CEKs. Mỗi recipient có thể giải CEK **C chung** bằng private key của mình.
+JWE General JSON Serialization carries **one ciphertext/tag** and multiple recipient-specific wrapped CEKs. Each recipient unwraps the **shared CEK C** using its own private key.
 
-Điều này có nghĩa **tất cả recipients được cấp CEK đều đọc cùng plaintext**, không phải mỗi người nhận thấy một phần claims riêng.
+This means **every recipient given the CEK reads the exact same plaintext**, rather than each recipient seeing only a subset of claims.
 
-## 8. `epk`, `apu`, `apv`, `kid` và các header cần hiểu đúng
+## 8. `epk`, `apu`, `apv`, `kid`, and Headers to Understand Properly
 
-### 8.1. `epk` chứa public key ephemeral
+### 8.1. `epk` Holds the Ephemeral Public Key
 
-Một JWE dùng ECDH-ES **phải** có `epk` và bên nhận phải hiểu/xử lý tham số đó theo RFC 7518.
+A JWE using ECDH-ES **must** include `epk`, and the receiver must understand/process that parameter per RFC 7518.
 
 ~~~json
 {
@@ -520,13 +520,13 @@ Một JWE dùng ECDH-ES **phải** có `epk` và bên nhận phải hiểu/xử 
 }
 ~~~
 
-Với `crv=X25519`, đây là JWK dạng **OKP** theo RFC 8037, không phải `kty=EC` và không có cặp tọa độ P-256 `x/y`.
+With `crv=X25519`, this is an **OKP** JWK per RFC 8037, not `kty=EC`, and has no P-256 `x/y` coordinate pair.
 
-**Không bao giờ gửi** private ephemeral key hoặc recipient private key trong `epk`; nếu header có `d` hay private-key parameters, validator phải từ chối theo profile.
+**Never send** an ephemeral private key or recipient private key inside `epk`; if the header contains `d` or private-key parameters, the validator must reject per profile.
 
 ### 8.2. `apu`: Agreement PartyUInfo
 
-`apu` là optional base64url-encoded metadata về originator trong key derivation context:
+`apu` is optional base64url-encoded metadata about the originator in the key derivation context:
 
 ~~~json
 {
@@ -534,11 +534,11 @@ Với `crv=X25519`, đây là JWK dạng **OKP** theo RFC 8037, không phải `k
 }
 ~~~
 
-Đây là Base64url của ví dụ “sender-A”, **không phải chữ ký của sender**. Attacker gửi một JWE riêng có thể đặt giá trị `apu` theo ý mình, vì vậy không nên dùng `apu` như bằng chứng **sender authentication** hoặc quyền phát hành token.
+This is Base64url of the example "sender-A," **not a sender signature**. An attacker crafting a JWE can put any `apu` value they choose, so never treat `apu` as proof of **sender authentication** or token-issuing authority.
 
 ### 8.3. `apv`: Agreement PartyVInfo
 
-`apv` là optional base64url-encoded metadata về recipient; nếu dùng, hai bên phải xử lý giống nhau trong KDF:
+`apv` is optional base64url-encoded metadata about the recipient; if present, both sides must process it identically in the KDF:
 
 ~~~json
 {
@@ -546,51 +546,51 @@ Với `crv=X25519`, đây là JWK dạng **OKP** theo RFC 8037, không phải `k
 }
 ~~~
 
-Ví dụ giải mã thành “orders-api”. Đây là **KDF context**, không phải thay thế recipient key selection hay `aud` claim của JWT.
+This example decodes to "orders-api." It is **KDF context**, not a substitute for recipient key selection or the JWT `aud` claim.
 
-### 8.4. Không biến `apu`/`apv` thành câu trả lời cho authorization
+### 8.4. Never Turn `apu`/`apv` into Authorization
 
-| Giá trị | Dùng để | Không được suy ra |
+| Value | Used To | Must Never Be Inferred |
 |---|---|---|
-| `epk` | Public key ephemeral để recipient tính ECDH | Sender đã được xác thực |
-| `apu` | KDF PartyUInfo | AS chắc chắn là nguồn phát token |
-| `apv` | KDF PartyVInfo | Token được phép dùng ở audience đó |
-| `kid` | Tìm ứng viên recipient key trong trusted set | Caller có quyền truy cập private key đó |
-| `alg` | Cách tạo/transport/wrap CEK | Đủ bảo vệ plaintext nếu `enc` sai |
-| `enc` | Content encryption algorithm | Khóa recipient nào cũng có quyền mở |
+| `epk` | Ephemeral public key so recipient computes ECDH | Sender is authenticated |
+| `apu` | KDF PartyUInfo | AS definitely issued the token |
+| `apv` | KDF PartyVInfo | Token is permitted at that audience |
+| `kid` | Find candidate recipient key in trusted set | Caller has access to that private key |
+| `alg` | How CEK is created/transported/wrapped | Plaintext is safe if `enc` is wrong |
+| `enc` | Content encryption algorithm | Any recipient key has permission to open |
 
-Nếu client gửi `apv=admin`, điều đó không cấp role admin. Nếu gửi `kid` của tenant khác, key resolver phải chặn cross-tenant access trước khi thử private key.
+If a client sends `apv=admin`, that does not grant an admin role. If it sends a `kid` of another tenant, the key resolver must block cross-tenant access before trying private keys.
 
-### 8.5. Protected vs unprotected JOSE headers
+### 8.5. Protected vs Unprotected JOSE Headers
 
-Trong **JWE JSON Serialization**, header có thể gồm:
+In **JWE JSON Serialization**, headers can comprise:
 
-- **Protected header:** được ràng buộc bởi authentication tag của JWE.
-- **Shared unprotected header:** được dùng chung nhưng không được integrity-protected.
-- **Per-recipient unprotected header:** riêng recipient nhưng không được integrity-protected.
+- **Protected header:** bound by the JWE authentication tag.
+- **Shared unprotected header:** shared across recipients without integrity protection.
+- **Per-recipient unprotected header:** specific to a recipient without integrity protection.
 
-Các tên header ở ba vị trí phải **không trùng nhau** theo RFC 7516. Với những tham số ảnh hưởng security decision, nên ưu tiên đặt trong **protected header khi profile cho phép**, hiểu rằng per-recipient header trong General JSON thường phục vụ chọn khóa/thuật toán cho từng recipient.
+Header parameter names across all three locations must be **disjoint** per RFC 7516. For parameters impacting security decisions, prefer placing them in the **protected header when the profile allows**, while noting that per-recipient headers in General JSON commonly supply per-recipient key/algorithm selection.
 
-**Không cho phép header không được bảo vệ tự override security policy**, hay dùng một `kid` ở unprotected header làm bằng chứng người gửi có quyền phát hành token.
+**Never allow unprotected headers to override security policy**, or treat a `kid` in an unprotected header as proof the sender is authorized to issue tokens.
 
-## 9. Một hay nhiều recipients trong JWE JSON Serialization?
+## 9. One or Multiple Recipients in JWE JSON Serialization?
 
-JWE có ba cách serialization quan trọng:
+JWE defines three important serializations:
 
-| Cách biểu diễn | Số recipients | Đặc điểm |
+| Representation | Recipient Count | Characteristics |
 |---|---:|---|
-| **Compact JWE** | Một | Năm thành phần phân cách bằng dấu chấm; tiện trao đổi trong HTTP/token field |
-| **Flattened JSON JWE** | Một | Object JSON có `header`, `encrypted_key` ở top level |
-| **General JSON JWE** | Một hoặc nhiều | Array `recipients`, mỗi recipient có header và encrypted key riêng |
+| **Compact JWE** | One | Five dot-separated segments; convenient in HTTP/token fields |
+| **Flattened JSON JWE** | One | JSON object with `header` and `encrypted_key` at top level |
+| **General JSON JWE** | One or more | `recipients` array, each entry with its own header and encrypted key |
 
-**General JSON** không có nghĩa mỗi recipient đọc một đoạn plaintext khác nhau. Tất cả được cấp quyền mở **cùng CEK và cùng ciphertext**. Đây là điểm quyết định khi gửi token chứa thông tin cá nhân hoặc đặc quyền.
+**General JSON** does not mean each recipient reads a different plaintext slice. All authorized recipients unlock **the same CEK and the same ciphertext**. This is a decisive factor when sending tokens with personal info or privileges.
 
-### 9.1. Sơ đồ: mã hóa một lần, wrap CEK nhiều lần
+### 9.1. Diagram: Encrypt Once, Wrap CEK Multiple Times
 
 ~~~mermaid
 flowchart TD
-    P[Plaintext token / claims] --> E[A256GCM encrypt bằng CEK C]
-    C[CEK C được sinh ngẫu nhiên] --> E
+    P[Plaintext token / claims] --> E[A256GCM encrypt with CEK C]
+    C[Randomly generated CEK C] --> E
     C --> W1[ECDH + KEK Orders, AES-KW wrap C]
     C --> W2[ECDH + KEK Billing, AES-KW wrap C]
     C --> W3[ECDH + KEK Audit, AES-KW wrap C]
@@ -601,9 +601,9 @@ flowchart TD
     S --> J
 ~~~
 
-Giải pháp này hiệu quả khi **các recipients thực sự đều được phép đọc cùng nội dung**. Nếu Orders chỉ cần `orders:read` và Billing chỉ được đọc trường khác, hãy **tạo hai payload/token riêng**, không gửi một ciphertext chứa toàn bộ dữ liệu cho cả hai rồi hy vọng họ tự bỏ qua thông tin không thuộc quyền.
+This works well when **all recipients genuinely are allowed to read the exact same content**. If Orders only needs `orders:read` and Billing may read only other fields, **create two separate payloads/tokens** instead of sending one ciphertext holding all data to both and hoping each ignores what it shouldn't access.
 
-### 9.2. Hình dạng JWE General JSON nhiều recipients
+### 9.2. Shape of a Multi-Recipient JWE General JSON
 
 ~~~json
 {
@@ -642,13 +642,13 @@ Giải pháp này hiệu quả khi **các recipients thực sự đều được
 }
 ~~~
 
-**Đây là cấu trúc minh họa, không phải JWE decrypt được**: `protected`, keys, IV, wrapped CEK, ciphertext và tag đều là placeholders. Trong triển khai thật, `protected` là Base64url của protected header hợp lệ chứa `enc=A256GCM`; các yêu cầu JOSE Header union, trùng tên tham số và xử lý AAD phải được thư viện thực hiện.
+**This is an illustrative structure, not a decryptable JWE**: `protected`, keys, IV, wrapped CEKs, ciphertext, and tag are placeholders. In real implementations, `protected` is the Base64url of a valid protected header carrying `enc=A256GCM`; JOSE Header union rules, duplicate parameter checks, and AAD processing must be handled by the library.
 
-Lưu ý: `header` bên trong mỗi recipient là **Per-Recipient Unprotected Header** trong RFC 7516, không được integrity-protected như protected header. Đừng đặt những điều kiện authorization quan trọng chỉ dựa vào header đó. Tampering thường khiến key agreement/AEAD verification fail, nhưng điều này không làm header trở thành lời khai danh tính sender.
+Note: `header` inside each recipient is a **Per-Recipient Unprotected Header** in RFC 7516, not integrity-protected like the protected header. Never base critical authorization decisions solely on that header. Tampering typically causes key agreement/AEAD verification to fail, yet that still does not turn the header into an assertion of sender identity.
 
-### 9.3. Sử dụng ephemeral public key cho từng recipient
+### 9.3. Using an Ephemeral Public Key per Recipient
 
-Đối với ECDH-ES, cần một ephemeral keypair mới cho mỗi key agreement operation. Khi bọc CEK cho Orders và Billing, sender có thể tạo **ephemeral keypair riêng cho từng phép thỏa thuận** và cung cấp `epk` tương ứng trong per-recipient header.
+For ECDH-ES, a fresh ephemeral keypair is required for each key agreement operation. When wrapping the CEK for Orders and Billing, the sender can generate a **separate ephemeral keypair for each agreement** and supply the corresponding `epk` in each per-recipient header.
 
 ~~~text
 Orders:
@@ -661,23 +661,23 @@ CEK C:
     same CEK wrapped independently by both KEKs.
 ~~~
 
-Không tái sử dụng ephemeral private key một cách vô thức để “tối ưu performance”; cần tuân thủ thư viện và thuật toán chuẩn.
+Do not carelessly reuse ephemeral private keys to "optimize performance"; follow library and standard requirements.
 
-### 9.4. Recipient mismatch và nguyên tắc không trộn keys
+### 9.4. Recipient Mismatch and the No-Key-Mixing Rule
 
-Nếu Orders chỉ có `R_orders_private`, nó thử unwrap `encrypted_key` dành cho Billing thì phải thất bại. Một implementation không được thử **mọi private key của tất cả tenants** để tìm khóa nào giải mã được nếu việc đó vượt ranh giới quyền truy cập.
+If Orders holds only `R_orders_private`, attempting to unwrap `encrypted_key` meant for Billing must fail. An implementation must never try **every tenant's private key** to see which decrypts if doing so crosses access boundaries.
 
-Khuyến nghị:
+Recommendations:
 
-1. Xác định **expected issuer, tenant, recipient service** từ ngữ cảnh request đáng tin.
-2. Từ đó chọn **allowed recipient key set**.
-3. Dùng `kid` làm key hint **bên trong tập đã cho phép**, không để token chọn tập key.
-4. Giới hạn số recipients/keys được thử; tránh DoS khi payload có hàng nghìn recipient entries.
-5. Không trả thông tin key existence hay chi tiết “key tenant B giải mã đúng” cho caller chưa được xác thực.
+1. Determine **expected issuer, tenant, and recipient service** from trusted request context.
+2. Select the **allowed recipient key set** from that context.
+3. Use `kid` as a key hint **within that allowed set**, never letting the token choose the key set.
+4. Cap the number of recipients/keys tried; prevent DoS when payloads list thousands of recipient entries.
+5. Never reveal key existence or details like "tenant B's key decrypted cleanly" to unauthenticated callers.
 
-### 9.5. Multi-recipient có làm “broadcast” được một access token?
+### 9.5. Does Multi-Recipient "Broadcast" an Access Token?
 
-Về mật mã, nhiều recipients có thể đọc cùng plaintext. Nhưng **OAuth resource audiences** có thể khác nhau:
+Cryptographically, multiple recipients can read the same plaintext. Yet **OAuth resource audiences** may differ:
 
 ~~~text
 One JWE plaintext:
@@ -687,36 +687,36 @@ Recipients:
     Orders, Billing
 ~~~
 
-Billing có thể decrypt nếu có wrapped CEK, **nhưng phải từ chối** vì `aud` không cho Billing. Muốn token hợp lệ cho nhiều resource servers cần **audience/scope/token profile được AS cấp rõ ràng**, và phải đánh giá nguy cơ token replay/confused deputy. Không thêm recipient Billing như một cách âm thầm mở rộng quyền.
+Billing can decrypt if it has a wrapped CEK, **yet must reject** because `aud` excludes Billing. Making a token valid for multiple resource servers requires **explicit AS-issued audience/scope/token profiles**, plus assessing token replay/confused-deputy risks. Never add Billing as a recipient to quietly expand permissions.
 
-### 9.6. Thêm recipient sau khi phát hành JWE
+### 9.6. Adding a Recipient After JWE Issuance
 
-Về mặt dữ liệu, thêm recipient đòi hỏi có CEK hoặc cơ chế đủ quyền để wrap lại CEK. **Bất kỳ ai có CEK có thể mở plaintext và có khả năng tạo recipient entry mới** theo profile; vì thế quyền CEK cũng là quyền cấp truy cập nội dung.
+At the data level, adding a recipient requires holding the CEK or privileged re-wrapping capability. **Anyone holding the CEK can unlock the plaintext and potentially add new recipient entries** per profile; thus CEK access equates to granting content access.
 
-Không cho phép một service có private key được tự bổ sung recipients không được phê duyệt. Nếu yêu cầu đổi phạm vi chia sẻ, nên có **authorization decision mới, audit và re-encryption/rewrapping workflow** đáng tin.
+Never let a service holding a private key unilaterally add unapproved recipients. If sharing scope must expand, use a **new authorization decision, audit trail, and trusted re-encryption/rewrapping workflow**.
 
-## 10. Sender authentication: JWE không thay thế JWS
+## 10. Sender Authentication: JWE Does Not Replace JWS
 
-### 10.1. Ai cũng có thể mã hóa tới public recipient key
+### 10.1. Anyone Can Encrypt to a Public Recipient Key
 
-Nếu Orders API công bố `R_orders_public`, bất kỳ bên nào nhận được public key có thể tạo JWE để Orders mở. Điều đó rất hữu ích vì **sender không cần biết private key**, nhưng cũng có nghĩa:
+If Orders API publishes `R_orders_public`, any party obtaining that public key can craft a JWE for Orders to open. This is very convenient because **senders need no private key**, yet it also means:
 
 ~~~text
-JWE AEAD tag hợp lệ
-    => ciphertext không bị thay đổi dưới CEK tương ứng.
+Valid JWE AEAD tag
+    => ciphertext was not modified under the matching CEK.
 
-JWE decrypt thành công
-    => recipient có thể mở nội dung.
+JWE decrypts successfully
+    => recipient can unlock the contents.
 
-JWE decrypt thành công
-    != token do AS phát hành hợp lệ.
+JWE decrypts successfully
+    != token validly issued by AS.
 ~~~
 
-Ngay cả với `ECDH-ES+A256KW`, key agreement dùng **ephemeral sender key** không tự xác thực sender lâu dài. `apu` chỉ là KDF context, không phải một chữ ký.
+Even with `ECDH-ES+A256KW`, key agreement using an **ephemeral sender key** does not authenticate a long-term sender. `apu` is merely KDF context, not a signature.
 
-### 10.2. Sign then encrypt cho JWT cần bảo vệ nguồn phát hành
+### 10.2. Sign Then Encrypt for JWTs Requiring Origin Protection
 
-Một mô hình thường được dùng cho **nested JWT**:
+A commonly used pattern for **nested JWTs**:
 
 ~~~text
 AS:
@@ -741,46 +741,46 @@ AS:
     Business authorization
 ~~~
 
-Với nested JWT, outer JWE thường dùng header `cty: "JWT"` để biểu diễn payload là JWT khác, theo profile. Hệ thống vẫn phải kiểm **inner signed token** và key issuer từ một trust source độc lập.
+For nested JWTs, the outer JWE typically uses header `cty: "JWT"` per profile to denote the payload is another JWT. The system must still verify the **inner signed token** and issuer key from an independent trust source.
 
-### 10.3. Tại sao thứ tự quan trọng?
+### 10.3. Why Does Order Matter?
 
-**Sign then encrypt** cho phép:
+**Sign then encrypt** enables:
 
-- Bên nhận mở ciphertext, biết claims không bị sửa do AEAD.
-- Bên nhận kiểm JWS để xác thực issuer đã ký claims.
-- Nội dung JWS không lộ cho người quan sát đường truyền chỉ có outer ciphertext.
+- The receiver opens ciphertext, knowing claims were not altered thanks to AEAD.
+- The receiver checks JWS to authenticate that the issuer signed the claims.
+- JWS contents are hidden from transit observers seeing only outer ciphertext.
 
-Nhưng nếu một ứng dụng **decrypt xong bỏ qua verify JWS** thì encryption chỉ che nội dung, không xác thực người phát hành.
+However, if an application **decrypts and skips verifying JWS**, encryption only hides content without authenticating the issuer.
 
-Các kiến trúc/profile khác có thể dùng các cơ chế authentication bên ngoài, nhưng phải mô tả rõ trust boundary. Không mặc định tất cả JWE đều chứa JWS bên trong; **JWE không bắt buộc lồng JWS**, và chính profile ứng dụng quyết định yêu cầu.
+Other architectures/profiles may use external authentication mechanisms, yet must document trust boundaries clearly. Do not assume all JWEs contain an inner JWS; **JWE does not require nesting a JWS**, and the application profile governs the requirement.
 
-### 10.4. Phân biệt JWE integrity và OAuth authorization
+### 10.4. Distinguishing JWE Integrity from OAuth Authorization
 
-Sau khi đã decrypt, API vẫn phải kiểm:
+After decrypting, the API must still verify:
 
-- `iss`: Authorization Server đã được cấu hình tin cậy.
-- `aud`: tài nguyên/API được phép nhận token.
-- `exp`, `nbf`, `iat`: thời hạn hợp lệ, leeway và token lifetime policy.
-- `typ`/token profile: đúng access token, không phải ID token/refresh token.
-- `scope`/permissions: quyền được cấp.
-- `sub`, `client_id`, actor/subject khi dùng token exchange.
-- Tenant, resource owner, action và các chính sách nghiệp vụ hiện thời.
-- Revocation/key trust khi token/grant/session bị thu hồi.
+- `iss`: trusted configured Authorization Server.
+- `aud`: resource/API allowed to accept the token.
+- `exp`, `nbf`, `iat`: valid lifetime, leeway, and token lifetime policy.
+- `typ`/token profile: exact access token, not an ID token or refresh token.
+- `scope`/permissions: granted privileges.
+- `sub`, `client_id`, actor/subject when using token exchange.
+- Tenant, resource owner, action, and current business policies.
+- Revocation/key trust when the token/grant/session has been revoked.
 
-**Không cho phép một JWE được giải mã thành công biến trực tiếp thành `Authentication` đáng tin trong Spring Security nếu chưa xác minh đúng token profile.**
+**Never let a successfully decrypted JWE turn directly into a trusted `Authentication` in Spring Security without verifying the exact token profile.**
 
-### 10.5. Trường hợp không cần JWE
+### 10.5. Cases Where JWE Is Unnecessary
 
-Một hệ thống chỉ cần chứng minh token không bị sửa, **không cần giữ bí mật claims với người đang cầm token**, có thể dùng signed JWT/JWS thay vì JWE. Token có thể còn nhạy cảm do là bearer credential, nhưng **mã hóa JWE không tự chữa rò token** và làm phức tạp phân phối private decryption keys.
+A system needing only proof that a token was not modified, **without hiding claims from the token holder**, can use signed JWT/JWS instead of JWE. Tokens remain sensitive as bearer credentials, yet **JWE encryption does not cure token leakage** and adds private decryption key distribution complexity.
 
-Nếu AS muốn giữ claims hoàn toàn không thể đọc bởi client và RS phải tra state online, **opaque token + introspection** là một phương án khác. Quyết định phải dựa vào threat model, latency, revocation needs và data minimization chứ không phải “JWE luôn tốt hơn JWT”.
+If the AS wants claims completely unreadable to clients and the RS checks state online, **opaque tokens + introspection** are an alternative. Base the decision on threat model, latency, revocation needs, and data minimization rather than "JWE is always better than JWT."
 
-## 11. Chọn curve và validate public key trong ECDH
+## 11. Selecting Curves and Validating Public Keys in ECDH
 
-### 11.1. P-256 và X25519 là hai kiểu key representation khác nhau
+### 11.1. P-256 and X25519 Use Different Key Representations
 
-**P-256** trong JWK thường có:
+**P-256** in JWK typically looks like:
 
 ~~~json
 {
@@ -791,7 +791,7 @@ Nếu AS muốn giữ claims hoàn toàn không thể đọc bởi client và RS
 }
 ~~~
 
-**X25519** theo RFC 8037:
+**X25519** per RFC 8037:
 
 ~~~json
 {
@@ -801,28 +801,28 @@ Nếu AS muốn giữ claims hoàn toàn không thể đọc bởi client và RS
 }
 ~~~
 
-Không dùng `kty=EC`, `y` hoặc chữ ký `Ed25519` cho ECDH/X25519. **Ed25519 dùng cho signatures, X25519 dùng cho key agreement**; key types/curve/purpose không được đánh tráo dù đều thuộc họ CFRG.
+Never use `kty=EC`, `y`, or `Ed25519` signing keys for ECDH/X25519. **Ed25519 is for signatures, X25519 is for key agreement**; key types/curves/purposes must never be swapped even though both belong to the CFRG family.
 
-### 11.2. Bên nhận phải validate `epk`
+### 11.2. The Receiver Must Validate `epk`
 
-Những kiểm soát tối thiểu theo thuật toán và thư viện:
+Minimum controls per algorithm and library:
 
-1. `epk` hiện diện, parse được, chỉ chứa public key material.
-2. `kty`/`crv` nằm trong allowlist, đúng loại private key của recipient.
-3. EC point hợp lệ trên đường cong được phê duyệt; không chấp nhận point tùy ý.
-4. Với X25519, dùng implementation xử lý đúng các giá trị public không hợp lệ/low-order và kiểm shared secret vô nghĩa như all-zero theo guidance thư viện/curve.
-5. Không chấp nhận mismatched key lengths, coordinates hay parameter encoding.
-6. Không downgrade từ curve mạnh sang curve legacy theo yêu cầu của token chưa tin cậy.
-7. Không để lỗi key validation lộ nội dung private key hoặc chi tiết cryptographic oracle.
+1. `epk` is present, parseable, and contains public key material only.
+2. `kty`/`crv` is in the allowlist and matches the recipient's private key type.
+3. EC point is valid on the approved curve; never accept arbitrary points.
+4. For X25519, use an implementation that properly handles invalid/low-order public values and checks for meaningless shared secrets like all-zero per library/curve guidance.
+5. Reject mismatched key lengths, coordinates, or parameter encodings.
+6. Never downgrade from a strong curve to a legacy curve requested by an untrusted token.
+7. Never allow key-validation errors to leak private key material or cryptographic oracle details.
 
-**Không tự implement point validation, ECDH hay Concat KDF**. Dùng JOSE/crypto provider có hỗ trợ đầy đủ curve và được kiểm thử với malformed public key fixtures.
+**Never self-implement point validation, ECDH, or Concat KDF.** Use a JOSE/crypto provider with full curve support tested against malformed public key fixtures.
 
-### 11.3. Curve negotiation phải được cấu hình trước
+### 11.3. Curve Negotiation Must Be Preconfigured
 
-Ví dụ receiver policy:
+Example receiver policy:
 
 ~~~yaml
-# Cấu hình ứng dụng minh họa, không phải Spring mặc định.
+# Illustrative application config, not a Spring default.
 recipient:
   id: orders-api
   allowed_key_agreement_algorithms:
@@ -835,32 +835,32 @@ recipient:
   require_signed_nested_jwt: true
 ~~~
 
-Chỉ bật **curve mà JWE library, KMS/HSM và platform thực sự hỗ trợ**; không giả định một Java `KeyAgreement` provider hỗ trợ mọi JOSE curve và serialization.
+Enable only **curves genuinely supported by your JWE library, KMS/HSM, and platform**; never assume a Java `KeyAgreement` provider supports every JOSE curve and serialization.
 
-### 11.4. Static recipient private key compromise
+### 11.4. Static Recipient Private Key Compromise
 
-Nếu `R_orders_private` bị lộ:
+If `R_orders_private` leaks:
 
 ~~~text
-Attacker có thể giải mã JWE cũ đã ghi lại và JWE mới
-được mã hóa cho cùng key, nếu còn giữ các ciphertext/epk.
+Attacker can decrypt both previously recorded JWEs and new JWEs
+encrypted for the same key, provided they hold the ciphertexts/epk.
 ~~~
 
-Key rotation sang `R_orders_v5` **không làm ciphertext cũ dưới v4 bí mật trở lại**. Cần:
+Rotating to `R_orders_v5` **does not make older v4 ciphertexts confidential again**. You must:
 
-- Thu hồi/chặn các private key privileges cũ và đánh giá dữ liệu đã lộ.
-- Cập nhật registry/JWKS recipient public key v5.
-- Chuyển sender sang mã hóa bằng key v5.
-- Xử lý ciphertext còn lưu dưới v4 (re-encrypt/rewrap nếu cần, với dữ liệu/token còn sử dụng).
-- Kiểm những recipients khác cùng key material hoặc HSM role bị chiếm.
+- Revoke/block legacy private key privileges and assess exposed data.
+- Update registry/JWKS with recipient public key v5.
+- Switch senders to encrypt under key v5.
+- Handle stored v4 ciphertexts (re-encrypt/rewrap if needed for active data/tokens).
+- Audit other recipients sharing key material or compromised HSM roles.
 
-Không nên coi `kid` mới nhưng public/private key bytes giống hệt là key rotation.
+Never call changing `kid` while keeping identical public/private key bytes a key rotation.
 
-## 12. So sánh ECDH-ES với `RSA-OAEP-256`, `dir` và AES-KW
+## 12. Comparing ECDH-ES with `RSA-OAEP-256`, `dir`, and AES-KW
 
-### 12.1. RSA-OAEP: key transport, không phải key agreement
+### 12.1. RSA-OAEP: Key Transport, Not Key Agreement
 
-Với `alg=RSA-OAEP-256`, sender sinh CEK, **mã hóa CEK** bằng recipient RSA public key; recipient dùng RSA private key để mở CEK:
+With `alg=RSA-OAEP-256`, the sender generates a CEK and **encrypts the CEK** with the recipient's RSA public key; the recipient uses its RSA private key to recover the CEK:
 
 ~~~text
 CEK = random content-encryption key
@@ -868,17 +868,17 @@ encrypted_key = RSA-OAEP-256-Encrypt(R_public, CEK)
 ciphertext = A256GCM-Encrypt(CEK, plaintext)
 ~~~
 
-Khác ECDH:
+Unlike ECDH:
 
-- RSA-OAEP không tạo shared secret Z từ hai cặp khóa Diffie–Hellman.
-- JWE `encrypted_key` mang CEK mã hóa RSA.
-- Các kiểm soát OAEP parameters, key length, padding/oracle và legacy `RSA1_5` phải được review.
+- RSA-OAEP does not derive a shared secret Z from two Diffie–Hellman keypairs.
+- JWE `encrypted_key` carries the RSA-encrypted CEK.
+- OAEP parameters, key length, padding/oracle mitigations, and legacy `RSA1_5` restrictions must be reviewed.
 
-**Không chọn `RSA1_5` vì “dễ tương thích”** khi có RSA-OAEP profile an toàn hơn; JWT/JWE libraries phải chặn các đường tấn công padding oracle và downgrade.
+**Do not choose `RSA1_5` for "easy compatibility"** when safer RSA-OAEP profiles exist; JWT/JWE libraries must block padding-oracle and downgrade paths.
 
-### 12.2. `dir`: dùng shared symmetric CEK trực tiếp
+### 12.2. `dir`: Using a Shared Symmetric CEK Directly
 
-Với `alg=dir`, sender/recipient đã có **shared symmetric key**, và key đó là CEK theo profile `enc`:
+With `alg=dir`, sender and recipient already share a **shared symmetric key**, which serves directly as the CEK for `enc`:
 
 ~~~json
 {
@@ -887,11 +887,11 @@ Với `alg=dir`, sender/recipient đã có **shared symmetric key**, và key đ�
 }
 ~~~
 
-Không có ECDH ephemeral key hay RSA encrypted CEK. Key distribution phải xảy ra qua trust channel khác trước đó. `dir` có thể đơn giản trong một trust domain, nhưng secret bị chia sẻ mở rộng số bên có khả năng giải mã **và tạo ciphertext hợp lệ**, làm phức tạp sender authentication.
+There is no ECDH ephemeral key or RSA-encrypted CEK. Key distribution must have occurred over a separate trusted channel beforehand. `dir` can be simple within a single trust domain, yet a shared secret widens who can decrypt **and create valid ciphertexts**, complicating sender authentication.
 
-### 12.3. `A256KW` thuần túy
+### 12.3. Standalone `A256KW`
 
-Với `alg=A256KW`, sender và recipient dùng **shared symmetric KEK** để bọc một CEK random. Không có ECDH agreement trong operation này:
+With `alg=A256KW`, sender and recipient use a **shared symmetric KEK** to wrap a random CEK. No ECDH agreement occurs in this operation:
 
 ~~~text
 Pre-shared KEK K
@@ -899,25 +899,25 @@ Random CEK C
 encrypted_key = AES-KeyWrap(K, C)
 ~~~
 
-Khác với `ECDH-ES+A256KW`, nơi KEK được **suy ra từ ECDH + KDF cho phép thỏa thuận đó**, không phải một KEK tĩnh được chia sẻ sẵn.
+This differs from `ECDH-ES+A256KW`, where the KEK is **derived from ECDH + KDF for that agreement**, rather than a pre-shared static KEK.
 
-### 12.4. Bảng lựa chọn
+### 12.4. Comparison Table
 
-| `alg` | Bên gửi cần biết | Bên nhận cần giữ | `encrypted_key` | Cân nhắc |
+| `alg` | Sender Must Know | Recipient Must Hold | `encrypted_key` | Considerations |
 |---|---|---|---|---|
-| `ECDH-ES` | Recipient public key | Recipient private key | Rỗng | Direct agreement; một recipient |
-| `ECDH-ES+A256KW` | Recipient public key | Recipient private key | Wrapped CEK | Hữu ích cho nhiều recipients |
-| `RSA-OAEP-256` | Recipient RSA public key | RSA private key | RSA-encrypted CEK | Key transport, cần OAEP đúng |
-| `A256KW` | Shared KEK | Shared KEK | Wrapped CEK | Chia sẻ secret trước đó |
-| `dir` | Shared CEK | Shared CEK | Rỗng | Key chung dùng trực tiếp; quản trị secret nghiêm |
+| `ECDH-ES` | Recipient public key | Recipient private key | Empty | Direct agreement; single recipient |
+| `ECDH-ES+A256KW` | Recipient public key | Recipient private key | Wrapped CEK | Useful for multiple recipients |
+| `RSA-OAEP-256` | Recipient RSA public key | RSA private key | RSA-encrypted CEK | Key transport; proper OAEP needed |
+| `A256KW` | Shared KEK | Shared KEK | Wrapped CEK | Pre-shared secret required |
+| `dir` | Shared CEK | Shared CEK | Empty | Direct shared key; strict secret governance |
 
-Tất cả đều phải kết hợp với `enc` được cho phép, kiểm ciphertext/tag và xác thực issuer/token profile. **Không chọn thuật toán từ header token một cách không giới hạn**; sender/recipient phải có security policy và capability negotiation tin cậy.
+All must pair with an allowed `enc`, verify ciphertext/tag, and authenticate the issuer/token profile. **Never select algorithms unrestrictedly from token headers**; sender and recipient must rely on trusted security policies and capability negotiation.
 
-## 13. Recipient-key registry: làm sao AS biết phải mã hóa cho khóa nào?
+## 13. Recipient-Key Registry: How Does AS Know Which Key to Encrypt For?
 
-JWE chỉ an toàn nếu sender lấy **đúng public key của recipient thật**, không phải public key do attacker thay vào request.
+JWE is secure only if the sender retrieves the **exact public key of the real recipient**, not an attacker's public key substituted into a request.
 
-### 13.1. Một cấu hình tin cậy
+### 13.1. A Trusted Configuration
 
 ~~~text
 Trusted Recipient Registry
@@ -933,161 +933,161 @@ Trusted Recipient Registry
     keyPublicationSource: trusted registration
 ~~~
 
-AS đưa các thuộc tính từ registration/service policy, không từ HTTP query tự khai:
+AS draws attributes from registration/service policy, never from a self-declared HTTP query:
 
 ~~~text
 POST /token?recipientPublicKey=<ATTACKER_PUBLIC_KEY>
 ~~~
 
-Nếu token endpoint cho caller gửi public key tùy ý và AS mã hóa claims nhạy cảm cho key đó, attacker chỉ cần nắm private key tương ứng để đọc. **Tự do chọn recipient là quyền truy cập dữ liệu**, không phải một tham số trang trí.
+If a token endpoint lets callers pass an arbitrary public key and AS encrypts sensitive claims to that key, the attacker simply uses the matching private key to read them. **Arbitrarily picking the recipient is data access authority**, not a cosmetic parameter.
 
-### 13.2. Các bước chọn key
+### 13.2. Key Selection Steps
 
-1. Xác thực client/grant theo OAuth policy.
-2. Xác định **resource audience** mà token được cấp cho phép.
-3. Tra recipient registration đáng tin tương ứng.
-4. Lấy public encryption key đang **ACTIVE** của đúng issuer/tenant/service.
-5. Kiểm key purpose (`enc`), algorithm, curve, fingerprint, validity và trạng thái compromise.
-6. Tạo JWE bằng thư viện đúng profile; ghi metadata không bí mật.
-7. Khi decrypt, RS chọn đúng private key trong **một tập đã được phép**, không thử mọi key trên hệ thống.
+1. Authenticate client/grant per OAuth policy.
+2. Determine the **resource audience** the token is authorized for.
+3. Look up the matching trusted recipient registration.
+4. Retrieve the **ACTIVE** public encryption key for the exact issuer/tenant/service.
+5. Check key purpose (`enc`), algorithm, curve, fingerprint, validity, and compromise status.
+6. Build JWE using a library matching the profile; record non-secret metadata.
+7. On decryption, RS chooses the right private key from a **permitted set**, never scanning every key on the system.
 
-Một public key có thể công khai nhưng **nguồn đăng ký nó** vẫn phải đáng tin. Không có gì ngăn attacker tạo một public key P_attacker và tự khai rằng nó là key của Orders API nếu registry không có kiểm soát.
+A public key may be public, yet **its registration source** must remain trusted. Nothing stops an attacker from generating `P_attacker` and claiming it belongs to Orders API if the registry lacks controls.
 
-### 13.3. Nguồn key ở OIDC và trong hệ thống nội bộ
+### 13.3. Key Sources in OIDC and Internal Systems
 
-Tùy profile/registration, public keys có thể được cung cấp từ:
+Depending on profile/registration, public keys may come from:
 
-- Client `jwks` hoặc `jwks_uri` đã đăng ký ở OpenID Provider/OAuth AS.
-- Service registry được bảo vệ với key fingerprints/owner và change control.
-- KMS/HSM public key export của recipient với attestation/metadata đáng tin.
-- Một kênh phân phối certificates/trust bundles được phê duyệt.
+- Client `jwks` or `jwks_uri` registered at the OpenID Provider/OAuth AS.
+- A protected service registry with key fingerprints, owners, and change control.
+- Recipient KMS/HSM public key exports with trusted attestation/metadata.
+- An approved certificate/trust-bundle distribution channel.
 
-Đừng suy rằng **một JWKS endpoint bất kỳ** được caller đưa vào là trusted. Cần ràng buộc endpoint với **đúng recipient/client registration** và xác thực thay đổi khóa. JWKS của issuer dùng **xác minh JWT signature** cũng không mặc nhiên là key set cho recipient **giải mã**.
+Never assume **any JWKS endpoint** supplied by a caller is trusted. Bind the endpoint to the **exact recipient/client registration** and authenticate key updates. Nor is an issuer's JWKS for **verifying JWT signatures** automatically a key set for recipient **decryption**.
 
-### 13.4. Key ownership cần rõ
+### 13.4. Key Ownership Must Be Explicit
 
-Ví dụ:
+Example:
 
-| Key | Thuộc ai | Có thể công bố? | Ai được dùng private key? |
+| Key | Owner | Can Be Published? | Who May Use the Private Key? |
 |---|---|---|---|
-| AS signing K_sign | Authorization Server | Chỉ public verifying key | AS/KMS signer |
+| AS signing K_sign | Authorization Server | Public verifying key only | AS/KMS signer |
 | Orders encryption R_orders | Orders API | Public encryption key | Orders/KMS decryptor |
 | Billing encryption R_billing | Billing API | Public encryption key | Billing/KMS decryptor |
-| Shop OIDC RP encryption R_shop | Relying Party | Public encryption key đã đăng ký | Shop RP backend |
-| DPoP holder D1 | OAuth client/device | Public D1 có thể xuất hiện trong proof | Client/device giữ private D1 |
+| Shop OIDC RP encryption R_shop | Relying Party | Registered public encryption key | Shop RP backend |
+| DPoP holder D1 | OAuth client/device | Public D1 may appear in proof | Client/device holding private D1 |
 
-**Không dùng AS signing private key làm decryption key của mọi RS**. Điều đó tăng blast radius và làm lẫn key usage. Một thành phần được phép **verify JWS** không cần private signing key; một thành phần được phép **decrypt JWE** cần private recipient key tương ứng.
+**Never use AS's signing private key as the decryption key for all RSs.** That expands blast radius and mixes key usage. A party allowed to **verify JWS** needs no private signing key; a party allowed to **decrypt JWE** needs the matching private recipient key.
 
-## 14. Key rotation và multi-version recipient keys
+## 14. Key Rotation and Multi-Version Recipient Keys
 
-Mã hóa token thành công hôm nay không có nghĩa recipient key ngày mai vẫn sẵn sàng. **Rotation và disaster recovery** phải phối hợp giữa sender, recipient và những JWE còn sống.
+Successfully encrypting a token today does not mean tomorrow's recipient key is ready. **Rotation and disaster recovery** must coordinate sender, recipient, and live JWEs.
 
-### 14.1. Planned rotation của recipient
+### 14.1. Planned Recipient Rotation
 
 ~~~text
-Ngày 1:
+Day 1:
     Orders R_v4 private key ACTIVE.
-    AS mã hóa JWE mới cho R_v4 public.
+    AS encrypts new JWEs to R_v4 public.
 
-Ngày 2:
-    Orders tạo R_v5; đăng ký R_v5 public.
-    AS xác minh v5 rồi chuyển encrypt sang v5.
-    Orders còn giữ R_v4 private để decrypt JWE v4 chưa hết hạn.
+Day 2:
+    Orders generates R_v5; registers R_v5 public.
+    AS verifies v5 then switches encryption to v5.
+    Orders retains R_v4 private to decrypt unexpired v4 JWEs.
 
-Ngày 3:
-    Hết retention/token lifetime của các JWE v4.
-    Orders retire R_v4 theo policy.
+Day 3:
+    Retention/token lifetime for v4 JWEs ends.
+    Orders retires R_v4 per policy.
 ~~~
 
-Nếu recipient xóa private R_v4 quá sớm, các JWE còn hạn đã mã hóa cho v4 **không tự trở thành decryptable bằng v5**. Key rotation phải xét **lifetime của ciphertext**, không chỉ issuer token TTL.
+If the recipient deletes private R_v4 too early, unexpired JWEs encrypted for v4 **do not become decryptable by v5**. Key rotation must account for **ciphertext lifetime**, not only issuer token TTL.
 
-### 14.2. Emergency recipient key compromise
+### 14.2. Emergency Recipient Key Compromise
 
-Nếu `R_v4_private` bị lộ:
+If `R_v4_private` leaks:
 
-1. Ngừng phát JWE mới cho R_v4, cập nhật trusted recipient registry.
-2. Cấp R_v5 bằng KMS/HSM hoặc key generation process an toàn.
-3. Điều tra những JWE v4 đã bị thu thập/có thể bị decrypt.
-4. Quy định với JWE v4 còn hạn: từ chối, cấp token mới hoặc re-encrypt theo chính sách.
-5. Không dùng same private material với `kid=v5`.
-6. Cân nhắc compromise của service host/KMS role có thể ảnh hưởng cả v5 nếu chưa containment.
-7. Kiểm AS/RS/JWE caches không tiếp tục chọn key v4.
+1. Stop issuing new JWEs for R_v4 and update the trusted recipient registry.
+2. Provision R_v5 via KMS/HSM or a secure key-generation process.
+3. Investigate which v4 JWEs were captured/possibly decrypted.
+4. Decide handling for unexpired v4 JWEs: reject, issue fresh tokens, or re-encrypt per policy.
+5. Never reuse the same private material under `kid=v5`.
+6. Check whether a compromised service host/KMS role could also expose v5 before containment finishes.
+7. Verify AS/RS/JWE caches do not keep picking key v4.
 
-**Lưu ý:** xóa R_v4 khỏi registry không thể làm một ciphertext JWE v4 đã bị ghi lại biến mất hoặc ngăn attacker đã có R_v4 private decrypt nó offline. Mục tiêu là ngừng lộ mới và giới hạn hậu quả.
+**Note:** removing R_v4 from the registry cannot erase recorded v4 ciphertexts or stop an attacker holding `R_v4_private` from decrypting them offline. The goal is stopping new exposure and containing fallout.
 
-### 14.3. Encrypt-key cache khác sign-key cache
+### 14.3. Encryption-Key Cache Differs from Signing-Key Cache
 
-- **Sender key registry/cache**: AS dùng để chọn public recipient key cho JWE mới. Nếu cache stale, AS có thể tiếp tục mã hóa cho R_v4 đã compromise.
-- **Recipient private key store**: RS dùng để decrypt token đã phát. Nếu có private v4, cần chính sách có chấp nhận JWE v4 sau emergency không.
-- **Issuer signing public key cache**: RS dùng xác minh inner JWS. K1 signing compromise cần distrust riêng, **không liên quan trực tiếp việc R_v4 còn decrypt được**.
+- **Sender key registry/cache**: used by AS to pick public recipient keys for new JWEs. If stale, AS may keep encrypting to compromised R_v4.
+- **Recipient private key store**: used by RS to decrypt issued tokens. If private v4 remains, policy must decide whether v4 JWEs are accepted after an emergency.
+- **Issuer signing public key cache**: used by RS to verify inner JWSs. A K1 signing compromise demands separate distrust, **independent of whether R_v4 can still decrypt**.
 
-Hai vòng đời signing và encryption có thể rotate ở các thời điểm khác nhau; đừng dùng một `kid` namespace duy nhất không có purpose để tra tất cả.
+Signing and encryption lifecycles can rotate on different schedules; never use a single purpose-less `kid` namespace to resolve everything.
 
-### 14.4. Có thể khôi phục JWE cũ bằng private key mới không?
+### 14.4. Can Old JWEs Be Recovered Using a New Private Key?
 
-Thông thường **không**. Nếu R_v4_private mất vĩnh viễn, còn một JWE chỉ mã hóa cho R_v4_public:
+Normally **no**. If `R_v4_private` is permanently lost and a JWE was encrypted solely to `R_v4_public`:
 
 ~~~text
-JWE v4 ciphertext + epk -> cần đúng R_v4_private.
-R_v5_private không tạo cùng ECDH shared secret.
+JWE v4 ciphertext + epk -> requires exact R_v4_private.
+R_v5_private does not produce the same ECDH shared secret.
 ~~~
 
-Không giải mã được chỉ vì v5 của cùng service có cùng tên `orders-api`. Nếu nội dung còn cần giữ lâu, thiết kế backup/recovery private recipient keys, hoặc re-encrypt/rewrap khi còn khả năng sử dụng key cũ.
+It cannot be decrypted merely because v5 belongs to the same `orders-api` service. If contents require long-term retention, design private-key backup/recovery or re-encrypt/rewrap while the old key remains usable.
 
-### 14.5. KMS/HSM và quyền sử dụng khóa
+### 14.5. KMS/HSM and Key Usage Permissions
 
-Khi recipient private key ở HSM/KMS:
+When recipient private keys reside in HSM/KMS:
 
-- Workload được cấp quyền dùng đúng **key agreement/decrypt capability** theo thuật toán/provider.
-- Không mặc định KMS nào cũng hỗ trợ ECDH-ES/JWE trực tiếp; nhiều nhà cung cấp chỉ hỗ trợ nhóm operation nhất định.
-- Nếu KMS không thực hiện ECDH với recipient key non-exportable, có thể cần kiến trúc khác: app-level key trong protected execution environment, `RSA-OAEP-256` nếu được hỗ trợ, hoặc một authorized decryption service.
-- Phân tách quyền Sign/Decrypt/KeyAgreement, key publication và key administration.
-- Audit key use, deny unexpected tenants/services/regions.
+- Grant workloads exact **key agreement/decrypt capability** per algorithm/provider.
+- Do not assume every KMS natively supports ECDH-ES/JWE; many providers support only specific operations.
+- If KMS cannot perform ECDH with non-exportable recipient keys, consider alternatives: app-level keys inside a protected execution environment, `RSA-OAEP-256` if supported, or an authorized decryption service.
+- Separate permissions across Sign/Decrypt/KeyAgreement, key publication, and key administration.
+- Audit key usage and deny unexpected tenants/services/regions.
 
-**Không xuất private key từ HSM ra file PEM để “tương thích thư viện” mà không qua security review**; việc này có thể phá mô hình bảo vệ khóa từ đầu.
+**Never export private keys from an HSM to PEM files for "library compatibility" without a security review**; doing so can undermine the key-protection model.
 
-## 15. OAuth 2.0 và OIDC: nơi JWE recipient thực sự có ý nghĩa
+## 15. OAuth 2.0 and OIDC: Where JWE Recipients Truly Matter
 
-### 15.1. Encrypted JWT access token cho Resource Server
+### 15.1. Encrypted JWT Access Token for a Resource Server
 
-Giả sử AS muốn giữ claims nội bộ như thông tin bảo mật, role hoặc dữ liệu giao dịch không xuất hiện rõ trong token cho client:
+Suppose AS wants internal claims such as security attributes, roles, or transaction details kept opaque to clients:
 
 ~~~text
 AS:
     signed JWT access token
-        -> encrypt as JWE cho Orders API
-        -> giao cho OAuth client như access token.
+        -> encrypt as JWE for Orders API
+        -> deliver to OAuth client as access token.
 
 OAuth client:
-    có chuỗi JWE, thường không có private key Orders.
+    holds JWE string, typically lacks Orders private key.
 
 Orders API:
     decrypt JWE
     verify inner signed JWT, issuer, aud, scope, exp...
 ~~~
 
-Điều này có thể giảm người có khả năng đọc claims, nhưng **client đang cầm token vẫn có thể replay bearer token** nếu RS chỉ yêu cầu Bearer. JWE **không biến bearer token thành sender-constrained token**.
+This narrows who can read claims, yet **a client holding the token can still replay the bearer token** if RS requires only Bearer. JWE **does not turn a bearer token into a sender-constrained token**.
 
-Để chống token theft/replay, xem xét HTTPS, storage, short TTL, `aud`, refresh rotation, DPoP/mTLS sender constraints và revocation policy phù hợp.
+To mitigate token theft/replay, evaluate HTTPS, storage, short TTLs, `aud`, refresh rotation, DPoP/mTLS sender constraints, and revocation policies.
 
-### 15.2. Encrypted ID token cho OIDC Relying Party
+### 15.2. Encrypted ID Token for an OIDC Relying Party
 
-Một OP có thể hỗ trợ **ID token encryption** theo client registration/profile:
+An OP may support **ID token encryption** per client registration/profile:
 
 ~~~text
-OP ký ID token bằng AS/OP signing key.
-OP mã hóa signed ID token cho RP public encryption key.
-RP backend có private decryption key.
-RP decrypt, verify signature + OIDC claims.
+OP signs ID token with AS/OP signing key.
+OP encrypts signed ID token to RP public encryption key.
+RP backend holds private decryption key.
+RP decrypts, verifies signature + OIDC claims.
 ~~~
 
-Nếu RP có registered encryption key v4 nhưng OP nhận v5, cần rotation/registration đồng bộ. **JWE recipient của ID token là RP**, còn `aud` bên trong ID token thường là **OIDC client ID** theo profile, không phải Orders API endpoint.
+If RP rotates to v5 while OP still holds v4, synchronize registration/rotation. **The JWE recipient of an ID token is the RP**, whereas `aud` inside the ID token is typically the **OIDC client ID** per profile, not an Orders API endpoint.
 
-Đừng gửi encrypted ID token như Bearer access token đến Resource Server. Token **đúng recipient** không đồng nghĩa **đúng token type**.
+Never send an encrypted ID token as a Bearer access token to a Resource Server. Being the **right recipient** does not mean **right token type**.
 
-### 15.3. Nested JWT và `cty`
+### 15.3. Nested JWT and `cty`
 
-Ví dụ outer JWE header minh họa:
+Illustrative outer JWE header:
 
 ~~~json
 {
@@ -1103,65 +1103,65 @@ Ví dụ outer JWE header minh họa:
 }
 ~~~
 
-Khi dùng nested JWT, RP/RS cần **decrypt outer JWE và verify inner JWS**. `cty="JWT"` là tín hiệu content type/profile, không là chứng cứ chữ ký hợp lệ.
+With nested JWTs, RP/RS must **decrypt the outer JWE and verify the inner JWS**. `cty="JWT"` is a content-type/profile hint, not proof of a valid signature.
 
-### 15.4. Opaque token và introspection là phương án khác
+### 15.4. Opaque Tokens and Introspection Are an Alternative
 
-Một opaque token có thể là random reference:
+An opaque token can be a random reference:
 
 ~~~text
 Client -> Resource Server: opaque T1
 Resource Server -> AS introspection: T1
-AS -> Resource Server: active, scope, aud, sub... (được bảo vệ)
+AS -> Resource Server: active, scope, aud, sub... (protected)
 ~~~
 
-Lúc này **không có JWE recipient/key agreement** trong access token string, nếu chính token là opaque random. Confidentiality của introspection response được bảo vệ bằng kênh HTTPS và service authentication; có thể có lớp mã hóa ứng dụng bổ sung tùy thiết kế.
+Here **there is no JWE recipient/key agreement** in the access token string when the token itself is opaque random. Introspection response confidentiality is protected by HTTPS and service authentication, with optional application-level encryption depending on design.
 
-JWE phù hợp khi RS cần giải mã token self-contained mà không tra AS cho mỗi request. Opaque/introspection có thể hỗ trợ revocation sớm hơn, nhưng caching/availability và caller auth cần thiết kế.
+JWE fits when RS must decrypt self-contained tokens without querying AS per request. Opaque/introspection supports faster revocation visibility while requiring caching/availability and caller authentication design.
 
-### 15.5. JWE encryption không thay consent, audience hoặc scope
+### 15.5. JWE Encryption Does Not Replace Consent, Audience, or Scope
 
-Khi AS cấp token cho Orders:
+When AS issues a token for Orders:
 
-1. Phải kiểm OAuth grant/client có quyền yêu cầu audience/scope đó không.
-2. Chọn key Orders **vì audience đã được phê duyệt**, không vì caller tự khai `kid=orders`.
-3. Tạo token claims theo authorization decision.
-4. Sign/encrypt theo profile, giao token đúng channel.
-5. RS decrypt, verify issuer, `aud`, thời hạn, scope và business authorization.
+1. Verify the OAuth grant/client is permitted that audience/scope.
+2. Choose Orders' key **because that audience was approved**, not because caller passed `kid=orders`.
+3. Populate claims from the authorization decision.
+4. Sign/encrypt per profile and deliver over the right channel.
+5. RS decrypts, verifies issuer, `aud`, expiry, scope, and business authorization.
 
-**Nếu sai authorization policy trước khi encrypt, mã hóa tốt không sửa được token bị cấp quá quyền.**
+**If authorization policy fails before encryption, strong encryption cannot fix an overprivileged token.**
 
-## 16. DPoP và mTLS: key agreement recipient khác sender constraint
+## 16. DPoP and mTLS: Key Agreement Recipient Differs from Sender Constraint
 
-Một chủ đề dễ nhầm trong module token security là “có dùng public/private keys thì đã chống được replay”.
+A common misconception in token security is "using public/private keys already prevents replay."
 
-### 16.1. JWE recipient encryption
+### 16.1. JWE Recipient Encryption
 
 ~~~text
-Sender encrypt tới R_orders_public.
-Recipient dùng R_orders_private để decrypt.
+Sender encrypts to R_orders_public.
+Recipient uses R_orders_private to decrypt.
 
-Mục tiêu: confidentiality của token plaintext đối với bên ngoài.
+Goal: confidentiality of token plaintext against outsiders.
 ~~~
 
-### 16.2. DPoP sender constraint
+### 16.2. DPoP Sender Constraint
 
 ~~~text
-OAuth client giữ D_client_private.
-Client tạo DPoP proof cho HTTP request.
-AS/RS kiểm proof, `htm`, `htu`, `jti`, `iat`,
-`ath`, key thumbprint binding theo RFC 9449.
+OAuth client holds D_client_private.
+Client creates DPoP proof for the HTTP request.
+AS/RS validates proof, `htm`, `htu`, `jti`, `iat`,
+`ath`, key thumbprint binding per RFC 9449.
 
-Mục tiêu: giảm replay nếu chỉ token string bị đánh cắp.
+Goal: mitigate replay if only the token string is stolen.
 ~~~
 
-DPoP private key thuộc **client/holder**, không phải recipient decryption key của Orders API. DPoP proof sử dụng **digital signature**, không phải ECDH-ES Concat KDF.
+The DPoP private key belongs to the **client/holder**, not Orders API's recipient decryption key. DPoP proofs use **digital signatures**, not ECDH-ES Concat KDF.
 
-### 16.3. mTLS certificate-bound token
+### 16.3. mTLS Certificate-Bound Tokens
 
-Client chứng minh kiểm soát private key tương ứng certificate qua mTLS, và access token có thể được ràng buộc với certificate thumbprint theo RFC 8705. Đây cũng là **sender constraint**, khác việc Orders API giải mã JWE bằng private key riêng.
+The client proves possession of the private key matching its certificate over mTLS, and access tokens can be bound to the certificate thumbprint per RFC 8705. This is also a **sender constraint**, separate from Orders API decrypting a JWE with its own private key.
 
-### 16.4. Có thể kết hợp, nhưng phải kiểm riêng
+### 16.4. They Can Be Combined, Yet Must Be Checked Separately
 
 ~~~text
 Access token T1:
@@ -1173,18 +1173,18 @@ Access token T1:
     owner/tenant checks at Orders (business authorization)
 ~~~
 
-Các lớp giúp giải quyết **những vấn đề khác nhau**. JWE không thay DPoP; DPoP không thay JWS issuer verification; chữ ký hợp lệ không thay kiểm quyền theo đối tượng.
+Each layer solves a **different problem**. JWE does not replace DPoP; DPoP does not replace JWS issuer verification; a valid signature does not replace object-level permission checks.
 
-## 17. Java + Nimbus JOSE + JWT: mã hóa cho một recipient P-256
+## 17. Java + Nimbus JOSE + JWT: Encrypting for a P-256 Recipient
 
-Trong Java, dùng một thư viện JOSE có hỗ trợ chuẩn để thực hiện **ECDH-ES + Concat KDF + AES-KW + AES-GCM**. Ví dụ dưới đây sử dụng cách đặt tên API của **Nimbus JOSE + JWT**; kiểm tra dependency/version thực tế trước khi tích hợp.
+In Java, use a standard JOSE library to handle **ECDH-ES + Concat KDF + AES-KW + AES-GCM**. The examples below follow **Nimbus JOSE + JWT** API naming; verify actual dependency/version before integration.
 
-### 17.1. Nguyên tắc nhập key
+### 17.1. Key Input Principles
 
-Sender chỉ lấy **recipient public EC key** từ registry đã xác minh:
+The sender fetches only a **recipient public EC key** from a verified registry:
 
 ~~~java
-// Những imports chính của ví dụ:
+// Key imports for the example:
 import com.nimbusds.jose.EncryptionMethod;
 import com.nimbusds.jose.JWEAlgorithm;
 import com.nimbusds.jose.JWEHeader;
@@ -1195,10 +1195,10 @@ import com.nimbusds.jose.crypto.ECDHDecrypter;
 import com.nimbusds.jose.jwk.ECKey;
 ~~~
 
-Một repository key an toàn phải trả `ECKey` công khai của đúng recipient, ví dụ:
+A secure key repository should return the public `ECKey` for the exact recipient, e.g.:
 
 ~~~java
-// Pseudocode: recipientKeys là ứng dụng tự triển khai.
+// Pseudocode: recipientKeys is application-implemented.
 ECKey recipientPublic = recipientKeys.requireTrustedActivePublicECKey(
     "orders-api",
     "tenant-a",
@@ -1208,13 +1208,13 @@ ECKey recipientPublic = recipientKeys.requireTrustedActivePublicECKey(
 ).toPublicJWK();
 ~~~
 
-Không lấy một JWK JSON tùy ý từ HTTP body hoặc đường dẫn trong header token rồi coi đó là public key Orders. **Public key không cần bí mật, nhưng danh tính chủ sở hữu public key phải được xác thực.**
+Never grab an arbitrary JWK JSON from an HTTP body or a token header path and treat it as Orders' public key. **Public keys need not be secret, yet the identity of the public key's owner must be authenticated.**
 
-### 17.2. Tạo JWE từ một signed JWT có sẵn
+### 17.2. Building JWE from an Existing Signed JWT
 
 ~~~java
-// Ví dụ Nimbus API; chuỗi signedJwtCompact phải được tạo từ
-// AS issuance policy đáng tin và ký bằng AS private signing key.
+// Nimbus API example; signedJwtCompact must come from
+// trusted AS issuance policy and be signed with AS private signing key.
 String signedJwtCompact = signedTokenIssuer.issueValidatedAccessToken();
 
 JWEHeader jweHeader = new JWEHeader.Builder(
@@ -1228,19 +1228,19 @@ JWEObject jwe = new JWEObject(
     jweHeader,
     new Payload(signedJwtCompact));
 
-// Nimbus thực hiện sinh ephemeral key, ECDH, Concat KDF,
-// AES Key Wrap và A256GCM theo cấu hình tương thích.
+// Nimbus generates ephemeral key, runs ECDH, Concat KDF,
+// AES Key Wrap, and A256GCM per compatible config.
 jwe.encrypt(new ECDHEncrypter(
     recipientPublic.toECPublicKey()));
 
 String compactJwe = jwe.serialize();
 ~~~
 
-Với ECDH-ES, thư viện sẽ tạo/cung cấp `epk` phù hợp trong JOSE header khi mã hóa. **Không tự nhét `epk` từ client tùy ý** rồi thực hiện AES thủ công.
+With ECDH-ES, the library creates and inserts the matching `epk` into the JOSE header during encryption. **Never inject an arbitrary client-supplied `epk`** and compute AES manually.
 
-`signedTokenIssuer` và `recipientKeys` trong ví dụ là **thành phần ứng dụng minh họa**, không phải các API của Nimbus hay Spring. Kết quả `compactJwe` là token JWE; **không log nguyên token** vì nó có thể là bearer credential.
+`signedTokenIssuer` and `recipientKeys` in the snippet are **illustrative application components**, not Nimbus or Spring APIs. The output `compactJwe` is a JWE token; **never log the raw token** because it may be a bearer credential.
 
-### 17.3. Decrypt ở recipient, sau đó verify inner JWS
+### 17.3. Decrypt at Recipient, Then Verify Inner JWS
 
 ~~~java
 import com.nimbusds.jose.JWEObject;
@@ -1248,15 +1248,15 @@ import com.nimbusds.jose.crypto.ECDHDecrypter;
 import com.nimbusds.jose.jwt.SignedJWT;
 import com.nimbusds.jose.jwk.ECKey;
 
-// recipientPrivate là private EC JWK P-256 đã lấy từ protected
-// key store của Orders API; không xuất ra logs.
+// recipientPrivate is the P-256 EC private JWK from Orders API's
+// protected key store; never emit to logs.
 ECKey recipientPrivate =
     protectedKeyStore.requireOwnPrivateECKey("orders-enc-v4");
 
 JWEObject parsedJwe = JWEObject.parse(compactJwe);
 
-// Kiểm allowed alg/enc, keyId/purpose, size limits và
-// key lifecycle status TRƯỚC khi dùng private key.
+// Enforce allowed alg/enc, keyId/purpose, size limits, and
+// key lifecycle status BEFORE using the private key.
 recipientPolicy.requireAllowedHeader(
     parsedJwe.getHeader(),
     "orders-api",
@@ -1269,17 +1269,17 @@ parsedJwe.decrypt(new ECDHDecrypter(
 String innerJws = parsedJwe.getPayload().toString();
 SignedJWT signedJwt = SignedJWT.parse(innerJws);
 
-// Bắt buộc: xác minh chữ ký thật từ AS issuer trusted keys;
-// tiếp đó kiểm typ, iss, aud, exp, nbf, scope và
-// business authorization. Đây là pseudocode ứng dụng.
+// Mandatory: verify real signature against trusted AS issuer keys;
+// then check typ, iss, aud, exp, nbf, scope, and
+// business authorization. Application pseudocode.
 VerifiedAccessToken access =
     issuerJwtVerifier.verifyAccessToken(signedJwt, "orders-api");
 authorizationPolicy.requireCanReadOrder(access, orderId);
 ~~~
 
-**Đừng chỉ gọi `SignedJWT.parse(...)` rồi tin claims:** parse chỉ đọc cấu trúc; `issuerJwtVerifier` phải **xác minh inner JWS signature** và token profile đúng. Nếu application chấp nhận plaintext tự do thay vì yêu cầu nested JWS, attacker có public recipient key có thể mã hóa nội dung bất kỳ để recipient decrypt.
+**Never merely call `SignedJWT.parse(...)` and trust claims:** parsing only reads structure; `issuerJwtVerifier` must **verify the inner JWS signature** and exact token profile. If an application accepts arbitrary plaintext instead of requiring a nested JWS, any attacker holding the recipient public key can encrypt arbitrary claims for the recipient to decrypt.
 
-### 17.4. Direct ECDH-ES chỉ đổi `alg`, nhưng semantics khác
+### 17.4. Direct ECDH-ES Changes Only `alg`, Yet Semantics Differ
 
 ~~~java
 JWEHeader directHeader = new JWEHeader.Builder(
@@ -1296,28 +1296,28 @@ directJwe.encrypt(new ECDHEncrypter(
     recipientPublic.toECPublicKey()));
 
 String directCompact = directJwe.serialize();
-// Dạng: protected-header..iv.ciphertext.tag
+// Form: protected-header..iv.ciphertext.tag
 ~~~
 
-Ở direct mode, thư viện suy ra **CEK trực tiếp** từ ECDH/KDF và `encrypted_key` rỗng. Không được hiểu cùng CEK/KEK với `ECDH-ES+A256KW`, dù cả hai cùng dùng ECDH.
+In direct mode, the library derives the **CEK directly** via ECDH/KDF and `encrypted_key` is empty. Do not assume identical CEK/KEK semantics with `ECDH-ES+A256KW` just because both use ECDH.
 
-### 17.5. Rủi ro copy ví dụ vào production
+### 17.5. Risks of Copying Examples Directly into Production
 
-Ví dụ minh họa **chưa chứa**:
+The illustrative code **omits**:
 
-- Trusted issuer/recipient registry thực sự, key discovery và auto rotation.
+- Real trusted issuer/recipient registries, key discovery, and automated rotation.
 - JWT issuance grant/client/consent checks.
-- JWE payload size limits, format validation, timeouts và chống decompression bombs.
-- Key lifetime status, fail-closed policy và KMS/HSM access controls.
-- Token revocation, `jti`/security epochs và replay/sender constraints.
-- Error handling không tiết lộ key mismatch hoặc oracle.
-- Logging redaction và lifecycle của private keys trong memory.
+- JWE payload size limits, format validation, timeouts, and decompression-bomb defenses.
+- Key lifetime status, fail-closed policies, and KMS/HSM access controls.
+- Token revocation, `jti`/security epochs, and replay/sender constraints.
+- Error handling that avoids key-mismatch disclosure or oracles.
+- Log redaction and in-memory private key lifecycle management.
 
-Đừng coi đây là một Spring Boot app hoàn chỉnh. Nó minh họa **đúng ranh giới sender-public / recipient-private và sau decrypt vẫn verify issuer**.
+Do not treat this as a complete Spring Boot application. It illustrates **the sender-public / recipient-private boundary and post-decryption issuer verification**.
 
-## 18. Java + Nimbus: X25519 không phải ECKey P-256
+## 18. Java + Nimbus: X25519 Is Not P-256 `ECKey`
 
-X25519 được biểu diễn bằng `OctetKeyPair` trong Nimbus:
+X25519 is represented as an `OctetKeyPair` in Nimbus:
 
 ~~~java
 import com.nimbusds.jose.EncryptionMethod;
@@ -1329,7 +1329,7 @@ import com.nimbusds.jose.crypto.X25519Encrypter;
 import com.nimbusds.jose.crypto.X25519Decrypter;
 import com.nimbusds.jose.jwk.OctetKeyPair;
 
-// Pseudocode registry đảm bảo key type/crv/recipient:
+// Pseudocode registry guaranteeing key type/crv/recipient:
 OctetKeyPair recipientXPublic =
     trustedKeyRegistry.getRecipientX25519Public("orders-api")
         .toPublicJWK();
@@ -1346,7 +1346,7 @@ JWEObject jwe = new JWEObject(
 jwe.encrypt(new X25519Encrypter(recipientXPublic));
 String token = jwe.serialize();
 
-// Phía Orders, recipientXPrivate được bảo vệ:
+// On Orders side, recipientXPrivate is protected:
 OctetKeyPair recipientXPrivate =
     protectedKeyStore.getOwnX25519Key("orders-x25519-v2");
 
@@ -1358,13 +1358,13 @@ String nestedJwt = received.getPayload().toString();
 issuerJwtVerifier.verifySignedAccessToken(nestedJwt);
 ~~~
 
-Hai classes `X25519Encrypter` và `X25519Decrypter` là JOSE-layer encryption helpers; application abstractions `trustedKeyRegistry`, `protectedKeyStore`, `recipientPolicy`, `issuerJwtVerifier` là pseudocode.
+`X25519Encrypter` and `X25519Decrypter` are JOSE-layer encryption helpers; `trustedKeyRegistry`, `protectedKeyStore`, `recipientPolicy`, and `issuerJwtVerifier` are application pseudocode abstractions.
 
-Đừng chuyển `OctetKeyPair` X25519 thành `ECKey P-256`, và đừng tự gán `crv=Ed25519` cho ECDH. Kiểm library/JDK/crypto provider, supported curves và KMS capabilities theo môi trường triển khai.
+Never convert an X25519 `OctetKeyPair` into an `ECKey P-256`, and never assign `crv=Ed25519` for ECDH. Check library/JDK/crypto provider support, curves, and KMS capabilities in your deployment environment.
 
-## 19. Java/Spring Security: đưa JWE vào pipeline xác thực như thế nào?
+## 19. Java/Spring Security: Integrating JWE into the Authentication Pipeline
 
-Spring Security OAuth2 Resource Server thường có cấu hình cho **JWT ký** (JWS) hoặc **opaque token introspection**. Không nên giả định một cấu hình đơn giản:
+Spring Security OAuth2 Resource Server commonly configures **signed JWTs** (JWS) or **opaque token introspection**. Do not assume a basic configuration like:
 
 ~~~yaml
 spring:
@@ -1375,9 +1375,9 @@ spring:
           issuer-uri: https://login.example.com
 ~~~
 
-sẽ tự **giải mã JWE**, chọn recipient key rồi xác minh **nested JWS**. Điều này cần **tích hợp decoder/authentication provider phù hợp** với JWE profile thực tế.
+automatically **decrypts JWE**, picks recipient keys, and verifies **nested JWS**. You must **integrate a decoder/authentication provider** tailored to your actual JWE profile.
 
-### 19.1. Các bước của một JWE-aware token pipeline
+### 19.1. Steps of a JWE-Aware Token Pipeline
 
 ~~~mermaid
 flowchart TD
@@ -1399,12 +1399,12 @@ flowchart TD
     I --> X
 ~~~
 
-Thứ tự xử lý authorization/security checks có thể được tối ưu bởi implementation, nhưng **không được đánh mất** bất kỳ check bắt buộc nào. Claims từ outer JWE/header chưa được chứng thực không được dùng làm `Authentication` đã xác minh.
+Processing order of checks may be tuned by an implementation, yet **never omit** any required check. Claims from unauthenticated outer JWEs/headers must never become a verified `Authentication`.
 
-### 19.2. Pseudocode một decoder có chính sách chặt
+### 19.2. Pseudocode for a Strict-Policy Decoder
 
 ~~~java
-// Pseudocode Spring Security adapter, chưa phải thư viện sẵn có.
+// Pseudocode Spring Security adapter, not a built-in library class.
 public Authentication authenticateJweBearer(
         String bearerToken,
         TrustedRequestContext request) {
@@ -1440,531 +1440,531 @@ public Authentication authenticateJweBearer(
 }
 ~~~
 
-`ParsedJwe`, `RecipientRegistration`, `VerifiedJwt`, `jweDecryptionService` và helpers là **pseudocode**; không có nghĩa Spring Security tự cung cấp những types này. Cấu hình production phải xử lý validation errors, timeouts, key recovery và response mapping theo hợp đồng ứng dụng.
+`ParsedJwe`, `RecipientRegistration`, `VerifiedJwt`, `jweDecryptionService`, and helpers are **pseudocode**; Spring Security does not ship those exact types. Production implementations must handle validation errors, timeouts, key recovery, and response mapping per application contract.
 
-### 19.3. Không dùng header JWE để tự xác định issuer
+### 19.3. Never Use JWE Headers to Determine the Issuer
 
-Sai:
+Wrong:
 
 ~~~java
-// SAI: JWT/JWE chưa được verify tự chọn trust root.
+// WRONG: unverified JWT/JWE selects the trust root.
 String issuer = unverifiedJwe.getHeader().getCustomParam("iss");
 KeySet keys = download(issuer + "/jwks");
 return trustEverythingDecryptedWith(keys);
 ~~~
 
-Đúng hướng: **issuer và expected audience** đến từ cấu hình trusted AS/resource registration, hoặc được chọn theo một discovery policy đã xác thực; sau decrypt, inner JWS được kiểm với trust root phù hợp.
+Right direction: **issuer and expected audience** come from trusted AS/resource registration config, or a verified discovery policy; after decryption, the inner JWS is checked against that matching trust root.
 
-### 19.4. Key disclosure và logging
+### 19.4. Key Disclosure and Logging
 
-Khi decryption thất bại, không log:
+When decryption fails, never log:
 
 ~~~text
 recipient private key bytes
 ephemeral private key bytes
 raw JWE access token
-unwrapped CEK hoặc KEK
-plaintext claims chứa dữ liệu nhạy cảm
+unwrapped CEK or KEK
+plaintext claims containing sensitive data
 KMS decrypt response
 ~~~
 
-Có thể ghi những metadata đã qua classification như `recipientKeyFingerprint`, `alg`, `enc`, reason category, service/region và trace ID. Khi header chưa được xác minh, cần đánh dấu **untrusted metadata** trong audit để tránh injection.
+You may log classified metadata such as `recipientKeyFingerprint`, `alg`, `enc`, reason category, service/region, and trace ID. While headers remain unverified, tag them as **untrusted metadata** in audits to prevent injection.
 
-### 19.5. Multipart/multi-recipient JWE và HTTP Bearer
+### 19.5. Multi-Part/Multi-Recipient JWE and HTTP Bearer
 
-Đừng giả định JWE General JSON Serialization có thể gửi trực tiếp nguyên JSON trong mọi `Authorization: Bearer` workflow; OAuth bearer credential và ứng dụng/client có yêu cầu token format/transport riêng. Nhiều deployments dùng **Compact JWE** cho access tokens một recipient.
+Do not assume JWE General JSON Serialization can be placed verbatim into every `Authorization: Bearer` flow; OAuth bearer credentials and clients/apps enforce specific token formats/transports. Many deployments use **Compact JWE** for single-recipient access tokens.
 
-Nếu cần multi-recipient JSON JWE, thiết kế **transport, token size, media type, JSON parsing và library support** cụ thể. Không ép một JSON object nhiều dòng vào header qua nối chuỗi hoặc đổi ngầm serialization mà client/RS không hiểu.
+If multi-recipient JSON JWE is needed, design **transport, token size, media type, JSON parsing, and library support** explicitly. Never concatenate a multi-line JSON object into a header or silently change serialization without client/RS compatibility.
 
-## 20. Threat model: những sai lầm làm hỏng recipient confidentiality
+## 20. Threat Model: Mistakes That Break Recipient Confidentiality
 
-Một JWE có AEAD tag hợp lệ vẫn có thể bị thiết kế sai về **recipient selection, issuer authentication, key lifecycle hoặc resource authorization**.
+A JWE with a valid AEAD tag can still fail in design regarding **recipient selection, issuer authentication, key lifecycle, or resource authorization**.
 
-| Lỗi/tấn công | Điều xảy ra | Biện pháp |
+| Flaw / Attack | What Happens | Mitigation |
 |---|---|---|
-| **AS lấy recipient public key từ request tự khai** | Attacker đưa key của mình để nhận token nhạy cảm | Trusted recipient registration và policy |
-| **Recipient public key bị thay trong registry/JWKS** | Sender mã hóa nội dung cho attacker | Signed/trusted key publication, audit, fingerprint |
-| **`kid` được dùng làm quyền truy cập KMS** | Caller thử private key tenant khác | Bind expected recipient/tenant trước khi lookup |
-| **JWE decrypt xong tin claims ngay** | Attacker có public key tạo plaintext giả | Verify inner JWS/issuer hoặc trusted sender auth profile |
-| **Confuse `aud` và JWE recipient** | API giải mã được token dành audience khác | Explicit `aud` checks sau decrypt |
-| **JWE thành bearer nhưng nghĩ đã chống replay** | Token string bị đánh cắp vẫn dùng được | DPoP/mTLS sender constraint và token lifecycle |
-| **Dùng ECDH raw Z làm AES key** | Sai KDF/protocol, có thể yếu/dễ lỗi | JOSE Concat KDF implementation |
-| **Tái sử dụng ephemeral key sai profile** | Key agreement context/reuse không đáp ứng chuẩn | Fresh ephemeral key mỗi operation |
-| **`epk` chứa private `d`** | Rò ephemeral key hoặc parser bỏ kiểm | Public-only JWK validation, reject private params |
-| **Không validate public EC point** | Invalid-curve/low-order key attacks | Crypto-provider validation, supported curves |
-| **Nhầm X25519 với Ed25519** | Key type/operation sai | `OKP`/`crv`/purpose allowlist |
-| **Tự cho phép `alg=dir` fallback** | Bypass recipient ECDH policy | Pin allowed `alg`/`enc` |
-| **RSA padding oracle** | Lỗi decrypt chi tiết rò thông tin | JOSE library an toàn, reject legacy insecure modes |
-| **Unprotected header override policy** | Chọn sai recipient/algorithm | JOSE union duplicate checks và trusted policy |
-| **Multi-recipient chứa tenant không được phép** | Tenant đó mở được toàn bộ plaintext | Enforce recipient authorization trước encrypt |
-| **Multi-recipient cùng ciphertext nhưng `aud` khác** | Một recipient đọc được token nhưng không có quyền dùng | Split tokens hoặc audience policy rõ |
-| **Private recipient key tái sử dụng đa tenant** | Chiếm một tenant làm lộ token tenant khác | Per-tenant keys hoặc isolation policy |
-| **R_v4 bị lộ, sender vẫn cache public v4** | JWE mới tiếp tục bị attacker giải mã | Emergency key rotation + sender cache invalidation |
-| **Recipient private key bị xóa sớm** | JWE cũ còn hạn không thể decrypt | Key retention/recovery theo ciphertext lifetime |
-| **Static recipient key bị lộ sau 1 năm** | JWE lịch sử lưu lại có thể bị giải mã | Storage minimization, key protection, retention |
-| **KMS Agreement role bị lạm dụng** | Attacker tạo shared secrets dù key non-exportable | IAM, HSM auditing, key-use restrictions |
-| **Error body phân biệt key đúng/sai** | Decryption/key existence oracle | Generic response, internal redacted audit |
-| **JWE quá lớn/`zip` nén dữ liệu độc hại** | Memory/CPU DoS, decompression bomb | Size, depth, compression limits, disable if unnecessary |
-| **Header chứa `jku`/`x5u` URL attacker** | SSRF hoặc key-source confusion | Never trust arbitrary header key URLs |
-| **JWKS legacy key `use=sig` cho JWE** | Key purpose confusion | `use`/`key_ops`/alg/purpose validation |
-| **Không kiểm `crit`** | Bỏ qua critical extension/header semantics | Reject unsupported critical headers |
-| **Private key có trong container/browser source** | Mọi người có artifact cũng có khả năng decrypt | KMS/HSM/secure storage, avoid export |
-| **Không kiểm business ownership** | Token decrypt + signature đúng nhưng truy cập resource khác tenant | Resource/action/tenant authorization |
-| **Lộ plaintext qua tracing/logging** | JWE không bảo vệ token đã decrypt trong hệ thống | Data minimization, redaction, memory controls |
-| **CSRF/client auth sai khi xin JWE** | AS phát token cho client sai/unauthorized | OAuth grant/client auth/PKCE và policy |
+| **AS reads recipient public key from self-declared request** | Attacker supplies own key to receive sensitive tokens | Trusted recipient registration and policy |
+| **Recipient public key swapped in registry/JWKS** | Sender encrypts contents for attacker | Signed/trusted key publication, auditing, fingerprints |
+| **`kid` treated as KMS access authority** | Caller tries another tenant's private key | Bind expected recipient/tenant before lookup |
+| **JWE decrypted and claims trusted immediately** | Attacker with public key crafts fake plaintext | Verify inner JWS/issuer or trusted sender auth profile |
+| **Confuse `aud` and JWE recipient** | API decrypts token meant for another audience | Explicit `aud` checks after decryption |
+| **JWE used as bearer while assuming replay is impossible** | Stolen token string remains usable | DPoP/mTLS sender constraint and token lifecycle |
+| **Raw ECDH Z used as AES key** | Violates KDF/protocol; potentially weak/broken | JOSE Concat KDF implementation |
+| **Ephemeral key reused against profile** | Key agreement context/reuse violates spec | Fresh ephemeral key per operation |
+| **`epk` contains private `d`** | Ephemeral key leak or missing parser validation | Public-only JWK validation, reject private params |
+| **Public EC point unvalidated** | Invalid-curve/low-order key attacks | Crypto-provider validation, supported curves |
+| **X25519 confused with Ed25519** | Wrong key type/operation | `OKP`/`crv`/purpose allowlist |
+| **Allowing `alg=dir` fallback** | Bypasses recipient ECDH policy | Pin allowed `alg`/`enc` |
+| **RSA padding oracle** | Granular decrypt errors leak info | Safe JOSE library, reject legacy insecure modes |
+| **Unprotected header overrides policy** | Wrong recipient/algorithm chosen | JOSE union duplicate checks and trusted policy |
+| **Multi-recipient includes unauthorized tenant** | That tenant unlocks entire plaintext | Enforce recipient authorization before encryption |
+| **Multi-recipient shares ciphertext across differing `aud`** | One recipient reads a token it lacks authority to use | Split tokens or enforce strict audience policy |
+| **Private recipient key reused cross-tenant** | Compromising one tenant exposes another's tokens | Per-tenant keys or strict isolation policy |
+| **R_v4 leaked while sender still caches public v4** | New JWEs keep getting decrypted by attacker | Emergency key rotation + sender cache invalidation |
+| **Recipient private key deleted prematurely** | Unexpired older JWEs fail to decrypt | Key retention/recovery aligned with ciphertext lifetime |
+| **Static recipient key leaked 1 year later** | Stored historical JWEs become decryptable | Storage minimization, key protection, retention limits |
+| **KMS Agreement role abused** | Attacker derives shared secrets even if key is non-exportable | IAM, HSM auditing, key-use restrictions |
+| **Error body distinguishes valid/invalid key** | Decryption/key-existence oracle | Generic response, internal redacted audit |
+| **Huge JWE/`zip` compressing malicious payload** | Memory/CPU DoS, decompression bomb | Size, depth, compression caps; disable if unneeded |
+| **Header carries attacker `jku`/`x5u` URL** | SSRF or key-source confusion | Never trust arbitrary header key URLs |
+| **Legacy JWKS `use=sig` key used for JWE** | Key purpose confusion | `use`/`key_ops`/alg/purpose validation |
+| **`crit` ignored** | Bypasses critical extension/header semantics | Reject unsupported critical headers |
+| **Private key embedded in container/browser bundle** | Anyone holding the artifact can decrypt | KMS/HSM/secure storage, avoid export |
+| **Business ownership skipped** | Token decrypts + verifies cleanly yet accesses wrong tenant resource | Resource/action/tenant authorization |
+| **Plaintext leaked via tracing/logging** | JWE does not protect decrypted tokens inside the system | Data minimization, redaction, memory controls |
+| **CSRF/broken client auth when requesting JWE** | AS issues token to wrong/unauthorized client | OAuth grant/client auth/PKCE and policy |
 
-### 20.1. Public recipient key không phải secret
+### 20.1. Public Recipient Keys Are Not Secrets
 
-Attacker có R_public **không tự decrypt** JWE gửi cho R_private. Nhưng attacker có thể tạo JWE gửi đến recipient từ **public key đó**. Vì vậy:
+An attacker holding `R_public` **cannot directly decrypt** JWEs sent to `R_private`. Yet the attacker can craft JWEs addressed to the recipient using **that public key**. Therefore:
 
-- Confidentiality của nội dung hợp lệ cần private key bảo vệ.
-- Authentication của nội dung cần issuer signature hoặc cơ chế trusted sender riêng.
-- Authorization của request cần claims đã xác minh và policy nghiệp vụ.
+- Confidentiality of legitimate contents relies on protecting the private key.
+- Authenticity of contents relies on issuer signature or a separate trusted sender mechanism.
+- Request authorization relies on verified claims and business policy.
 
-Nhầm ba lớp này là nguồn của rất nhiều sai sót trong token encryption.
+Confusing these three layers causes many token-encryption defects.
 
-### 20.2. Recipient key compromise và decryption oracle khác nhau
+### 20.2. Recipient Key Compromise Differs from Decryption Oracles
 
-**Key compromise:** attacker có R_private hoặc quyền dùng KMS KeyAgreement/Decrypt của recipient.
+**Key compromise:** attacker holds `R_private` or KMS KeyAgreement/Decrypt access for the recipient.
 
-**Oracle:** attacker không có private key, nhưng có thể gửi JWE tùy ý tới một service rồi khai thác response khác nhau để suy thông tin, xác định key tồn tại hoặc probing cryptographic validity.
+**Oracle:** attacker lacks the private key, yet sends arbitrary JWEs to a service and exploits differing responses to infer info, detect key existence, or probe cryptographic validity.
 
-Biện pháp gồm:
+Mitigations include:
 
-- Không trả chi tiết “found KID, good ECDH, bad AES tag” cho caller.
-- Dùng cryptographic library chống timing/padding oracle và xử lý lỗi có kiểm soát.
-- Giới hạn request rate, size, số recipients và số keys được thử.
-- Không phản hồi plaintext/claims cho client không có quyền chỉ vì decryption thành công.
-- Ghi logs nội bộ redacted để support mà không lộ secrets.
+- Never returning details like "found KID, good ECDH, bad AES tag" to callers.
+- Using cryptographic libraries resilient to timing/padding oracles with controlled error handling.
+- Capping request rates, payload sizes, recipient counts, and key attempts.
+- Never reflecting plaintext/claims to unauthorized clients just because decryption succeeded.
+- Writing redacted internal logs for support without leaking secrets.
 
-### 20.3. Key substitution trên recipient registry
+### 20.3. Key Substitution in the Recipient Registry
 
 ~~~text
-Registry ban đầu:
+Initial registry:
     Orders -> R_orders_public.
 
-Attacker thay:
+Attacker replaces:
     Orders -> R_attacker_public.
 
-AS phát JWT JWE chứa customer data:
-    encrypt to R_attacker_public.
+AS issues JWE JWT with customer data:
+    encrypts to R_attacker_public.
 
-Attacker có R_attacker_private:
-    decrypt toàn bộ token.
+Attacker holds R_attacker_private:
+    decrypts the entire token.
 ~~~
 
-**Việc AS dùng AES-GCM và ECDH đúng chuẩn không cứu được nếu AS đã chọn sai người nhận.** Đây là identity/trust registration failure.
+**AS following AES-GCM and ECDH specifications cannot save you if AS encrypted to the wrong recipient.** This is an identity/trust registration failure.
 
-### 20.4. Multi-recipient mở rộng blast radius
+### 20.4. Multi-Recipient Widens Blast Radius
 
-Một encrypted token được phép cả Orders và Audit đọc có nghĩa **compromise private key của bất kỳ recipient nào** có thể lộ plaintext. Nếu các services thuộc nhiều tổ chức/tenant:
+An encrypted token readable by both Orders and Audit means **compromising either recipient's private key** exposes the plaintext. When services belong to different organizations/tenants:
 
-1. Đánh giá thật sự có cần chung payload không.
-2. Giảm dữ liệu nhạy cảm trong plaintext và số recipients.
-3. Dùng token riêng theo audience/tenant khi chia quyền khác nhau.
-4. Giới hạn key exposure và quyền giải mã của từng service.
-5. Cân nhắc expiration/retention, revocation và incident response.
+1. Evaluate whether a shared payload is truly necessary.
+2. Minimize sensitive fields in plaintext and recipient count.
+3. Issue separate per-audience/per-tenant tokens when privileges differ.
+4. Restrict key exposure and decryption rights per service.
+5. Plan expiration/retention, revocation, and incident response.
 
-### 20.5. JWE không bảo vệ token khỏi bên đã được phép đọc
+### 20.5. JWE Does Not Protect Tokens from Parties Authorized to Read Them
 
-Nếu Orders được phép decrypt, Orders có thể xem plaintext hoặc copy credential trong process memory. JWE không giữ bí mật claims **đối với đúng recipient**. Nếu Orders bị xâm nhập, ciphertext protection ở đường truyền không đủ; cần host/KMS/service identity protection và policy audit.
+If Orders is permitted to decrypt, Orders sees plaintext and holds credentials in process memory. JWE does not hide claims **from the designated recipient**. If Orders itself is compromised, wire ciphertext protection is insufficient; host/KMS/service identity defenses and policy audits are still necessary.
 
-## 21. Ma trận kiểm thử ECDH-ES, recipient và JWE end-to-end
+## 21. End-to-End ECDH-ES, Recipient, and JWE Test Matrix
 
-Test thành công khi “JWE decrypt được” là chưa đủ. Cần chứng minh **đúng recipient giải mã được, recipient sai không giải mã được, issuer thật được xác minh và claims được enforce**.
+Tests passing solely because "JWE decrypts" are insufficient. You must prove **the right recipient decrypts, wrong recipients fail, the real issuer is authenticated, and claims are enforced**.
 
-### 21.1. ECDH-ES và JWE header
+### 21.1. ECDH-ES and JWE Headers
 
-| Test | Kết quả mong muốn |
+| Test | Expected Result |
 |---|---|
-| `ECDH-ES` direct, P-256, A256GCM | Recipient suy ra CEK và decrypt đúng |
-| `ECDH-ES+A256KW`, P-256, A256GCM | Recipient suy ra KEK, unwrap CEK và decrypt đúng |
-| `ECDH-ES+A256KW`, X25519 | JOSE library nhận đúng `OKP`/`crv` và decrypt |
-| JWE thiếu `epk` | Từ chối |
-| `epk` chứa trường private `d` | Từ chối theo public-only `epk` policy |
-| `epk` có EC point sai curve | Từ chối |
-| `epk` low-order/all-zero shared secret ở X25519 | Từ chối theo curve validation implementation |
-| `alg` không nằm trong allowlist | Từ chối trước khi dùng private key |
-| `enc` sai hoặc không được hỗ trợ | Từ chối |
-| Header `alg=ECDH-ES`, `encrypted_key` không rỗng | Từ chối bất nhất |
-| Header `alg=ECDH-ES+A256KW`, encrypted key hỏng | Unwrap/decrypt thất bại |
-| `kid` trỏ key đúng type nhưng khác curve | Từ chối |
-| Header có duplicate parameter giữa protected/unprotected | Từ chối theo JOSE rules |
-| Header `crit` không hỗ trợ | Từ chối |
-| `apu` thay đổi trong JWE | KDF mismatch/AEAD fail, không dùng làm sender auth |
-| `apv` thay đổi trong JWE | KDF mismatch/AEAD fail, không dùng làm audience auth |
-| IV hoặc tag A256GCM bị sửa | AEAD decryption thất bại |
-| Ciphertext bị thay một byte | AEAD authentication thất bại |
-| `zip` compression khiến payload giải nén quá giới hạn | Từ chối bằng resource limits |
-| JWE body cực lớn/JSON quá sâu | Từ chối trước expensive crypto |
-| Direct JWE `encrypted_key` rỗng | Đúng cấu trúc, không suy CEK rỗng |
+| `ECDH-ES` direct, P-256, A256GCM | Recipient derives CEK and decrypts properly |
+| `ECDH-ES+A256KW`, P-256, A256GCM | Recipient derives KEK, unwraps CEK, and decrypts properly |
+| `ECDH-ES+A256KW`, X25519 | JOSE library accepts `OKP`/`crv` cleanly and decrypts |
+| JWE missing `epk` | Reject |
+| `epk` contains private field `d` | Reject per public-only `epk` policy |
+| `epk` has EC point on wrong curve | Reject |
+| `epk` low-order/all-zero shared secret in X25519 | Reject per curve validation implementation |
+| `alg` outside allowlist | Reject before touching private key |
+| Wrong or unsupported `enc` | Reject |
+| Header `alg=ECDH-ES` with non-empty `encrypted_key` | Reject inconsistency |
+| Header `alg=ECDH-ES+A256KW` with corrupted encrypted key | Unwrap/decrypt fails |
+| `kid` points to key of right type but wrong curve | Reject |
+| Header duplicates parameter across protected/unprotected | Reject per JOSE rules |
+| Unsupported `crit` header | Reject |
+| Modified `apu` in JWE | KDF mismatch/AEAD fails; never use as sender auth |
+| Modified `apv` in JWE | KDF mismatch/AEAD fails; never use as audience auth |
+| A256GCM IV or tag modified | AEAD decryption fails |
+| One byte of ciphertext modified | AEAD authentication fails |
+| `zip` compression expands decompressed payload past limit | Reject via resource limits |
+| Huge JWE body / overly deep JSON | Reject before expensive crypto |
+| Direct JWE empty `encrypted_key` | Structurally valid; do not infer empty CEK |
 
-### 21.2. Recipient binding và trust source
+### 21.2. Recipient Binding and Trust Sources
 
-| Test | Kết quả mong muốn |
+| Test | Expected Result |
 |---|---|
-| JWE cho Orders với Orders private key | Decrypt được khi đúng profile |
-| JWE cho Orders với Billing private key | Decrypt thất bại |
-| JWE có `kid` của tenant B khi request tenant A | Không thử private tenant B |
-| AS nhận public key tùy ý trong token request | Không dùng làm recipient key nếu chưa registration/authorization |
-| Recipient JWKS bị thay bằng attacker public key | Phát hiện trust/publisher mismatch |
-| Recipient key `use=sig` trong encryption registry | Từ chối key purpose mismatch |
-| Public `kid` trùng nhưng key material khác issuer | Không trộn registry/issuer |
-| KMS key access của Orders cho Billing role | Access denied |
-| Private Orders key rò vào browser bundle | Security test fail |
-| KMS decrypt/quorum role thiếu permission | Fail closed, không fallback secret khác |
-| Recipient v4 đã retired, JWE còn hạn theo policy | Có behavior documented (decrypt grace hoặc reject) |
-| Recipient v4 compromised, token mới mã hóa cho v4 | Test fail; AS phải chuyển key |
-| R_v5 đăng ký nhưng sender cache v4 | Test phát hiện stale recipient key |
+| JWE for Orders with Orders private key | Decrypts when profile matches |
+| JWE for Orders with Billing private key | Decryption fails |
+| JWE carries tenant B `kid` on tenant A request | Never try tenant B private key |
+| AS receives arbitrary public key in token request | Never use as recipient key without registration/authorization |
+| Recipient JWKS swapped with attacker public key | Detect trust/publisher mismatch |
+| Recipient key `use=sig` in encryption registry | Reject key purpose mismatch |
+| Same public `kid`, different issuer key material | Never mix registries/issuers |
+| Billing role accesses Orders KMS key | Access denied |
+| Orders private key leaked into browser bundle | Security test fails |
+| KMS decrypt/quorum role lacks permission | Fail closed; never fall back to another secret |
+| Recipient v4 retired while JWE unexpired per policy | Documented behavior (decrypt grace or reject) |
+| Recipient v4 compromised, new tokens encrypted to v4 | Test fails; AS must switch keys |
+| R_v5 registered while sender still caches v4 | Test catches stale recipient key |
 
-### 21.3. Multi-recipient JWE JSON
+### 21.3. Multi-Recipient JWE JSON
 
-| Test | Kết quả mong muốn |
+| Test | Expected Result |
 |---|---|
-| Một CEK wrapped cho Orders và Billing | Cả hai mở cùng plaintext nếu được phép |
-| Chỉ Orders recipient entry | Billing không unwrap CEK |
-| Delete một recipient entry khỏi JSON | Recipients còn lại vẫn xử lý theo profile; không tự biến thành authorization grant khác |
-| Tamper một recipient wrapped CEK | Recipient đó thất bại; không lộ CEK |
-| Per-recipient `epk` bị thay | Key derivation/unwrap thất bại |
-| General JWE `enc` không nhất quán theo recipients | Từ chối |
-| Header names trùng giữa shared và per-recipient | Từ chối |
-| Header chứa hàng chục nghìn recipients | Bounded parser/recipient count |
-| User xin thêm recipient ngoài approved list | Từ chối authorization |
-| JWE decrypted bởi Billing nhưng inner `aud=Orders` | Billing từ chối |
-| JSON JWE gửi qua transport chỉ hỗ trợ compact string | Từ chối/negotiation rõ, không parse lỏng |
+| One CEK wrapped for Orders and Billing | Both unlock same plaintext if authorized |
+| Orders-only recipient entry | Billing cannot unwrap CEK |
+| Delete one recipient entry from JSON | Remaining recipients process per profile; never alters authorization grant |
+| Tamper one recipient's wrapped CEK | That recipient fails; CEK never leaks |
+| Per-recipient `epk` altered | Key derivation/unwrap fails |
+| Inconsistent `enc` across recipients in General JWE | Reject |
+| Duplicate header names across shared and per-recipient | Reject |
+| Header lists tens of thousands of recipients | Bounded parser/recipient count |
+| User requests adding recipient outside approved list | Reject authorization |
+| JWE decrypted by Billing yet inner `aud=Orders` | Billing rejects |
+| JSON JWE sent over compact-string-only transport | Reject/explicit negotiation; no loose parsing |
 
-### 21.4. JWT/OIDC/OAuth và resource authorization
+### 21.4. JWT/OIDC/OAuth and Resource Authorization
 
-| Test | Kết quả mong muốn |
+| Test | Expected Result |
 |---|---|
-| Signed JWT được JWE encrypt cho Orders | Decrypt, verify JWS signature và claims đúng |
-| Plain JSON claims không ký được JWE encrypt | RS từ chối nếu profile yêu cầu nested JWS |
-| Inner JWS signature sai nhưng outer AEAD tag đúng | RS từ chối |
-| Inner JWS `iss` lạ | RS từ chối |
-| Inner JWT `aud` sai | RS từ chối |
-| Inner JWT hết hạn `exp` | RS từ chối |
-| Inner ID token dùng như access token | RS từ chối token type/profile |
-| Access token có scope `orders:read`, order khác tenant | Từ chối theo object policy |
-| Refresh token gửi Bearer tới Orders API | RS từ chối sai credential |
-| JWT ký hợp lệ nhưng grant đã revoke | RS tuân revocation state/TTL đã cam kết |
-| Token bị sao chép và replay từ client khác | Nếu bearer, rủi ro còn; kiểm sender constraint khi đã cấu hình |
-| DPoP proof có key khác token binding | Từ chối |
-| AS signing key compromise | JWE decrypt không cứu authenticity; verify issuer trust phải chặn |
-| Recipient decryption key compromise | Điều tra JWE cũ bị đọc, rotate và cấp token theo policy |
+| Signed JWT JWE-encrypted for Orders | Decrypts, verifies JWS signature and valid claims |
+| Unsigned plain JSON claims JWE-encrypted | RS rejects if profile requires nested JWS |
+| Inner JWS signature invalid while outer AEAD tag valid | RS rejects |
+| Inner JWS unknown `iss` | RS rejects |
+| Inner JWT wrong `aud` | RS rejects |
+| Inner JWT past `exp` | RS rejects |
+| Inner ID token presented as access token | RS rejects token type/profile |
+| Access token has `orders:read`, order belongs to other tenant | Reject per object policy |
+| Refresh token sent as Bearer to Orders API | RS rejects wrong credential |
+| Valid signed JWT whose grant was revoked | RS honors committed revocation state/TTL |
+| Token copied and replayed from another client | Risk persists if bearer; check sender constraint when configured |
+| DPoP proof uses key differing from token binding | Reject |
+| AS signing key compromised | JWE decryption cannot save authenticity; issuer trust check must block |
+| Recipient decryption key compromised | Investigate exposed old JWEs, rotate, and reissue per policy |
 
-### 21.5. Tự động hóa cross-library interoperability
+### 21.5. Automating Cross-Library Interoperability
 
-Không chỉ test encrypt/decrypt trong cùng một instance thư viện:
+Never test encryption/decryption solely within a single library instance:
 
-1. Generate keypair P-256/X25519 bằng **fixtures riêng** phù hợp provider.
-2. Tạo JWE test bằng library A và giải bằng library B có cùng JOSE profile.
-3. Kiểm `epk`, `apu`/`apv`, `alg`, `enc` và `encrypted_key` length.
-4. Test direct `ECDH-ES` và wrapping `ECDH-ES+A256KW` riêng.
-5. Kiểm General JSON multi-recipient nếu cả hai libraries hỗ trợ.
-6. Gửi malformed JWE header, invalid EC points và corrupt AEAD tag.
-7. Tích hợp nested signed JWT issuer validation với public AS signing key độc lập.
-8. Test token audiences, scope, tenant/object ownership và revocation.
-9. Test encrypted token size trong HTTP gateway, proxy/header limits.
-10. Kiểm logs/metrics không chứa plaintext, recipient private key hoặc raw bearer token.
+1. Generate P-256/X25519 keypairs via **dedicated fixtures** aligned with provider support.
+2. Produce test JWEs with library A and decrypt with library B sharing the same JOSE profile.
+3. Verify `epk`, `apu`/`apv`, `alg`, `enc`, and `encrypted_key` length.
+4. Test direct `ECDH-ES` and wrapping `ECDH-ES+A256KW` separately.
+5. Test General JSON multi-recipient if both libraries support it.
+6. Inject malformed JWE headers, invalid EC points, and corrupted AEAD tags.
+7. Integrate nested signed JWT issuer validation with independent AS public signing keys.
+8. Test token audiences, scopes, tenant/object ownership, and revocation.
+9. Test encrypted token sizes against HTTP gateway, proxy, and header limits.
+10. Verify logs/metrics contain no plaintext, recipient private keys, or raw bearer tokens.
 
-**Không dùng private keys hoặc tokens production trong test vectors.** RFC 7516/7518/8037 có các test examples; chọn fixtures có kiểm soát và xác minh compatibility theo version của thư viện.
+**Never use production private keys or tokens in test vectors.** RFC 7516/7518/8037 publish test examples; pick controlled fixtures and verify compatibility across library versions.
 
-## 22. Tình huống suy luận thực tế
+## 22. Practical Reasoning Scenarios
 
-### Tình huống A — AS chọn key từ query của client
+### Scenario A — AS Picks Key from Client Query
 
-Client yêu cầu access token và gửi `recipient_jwk` do chính nó tạo, tự khai là key Orders API. AS mã hóa claims chứa customer data theo key đó.
+A client requests an access token and supplies a `recipient_jwk` it generated itself, claiming it is Orders API's key. AS encrypts customer claims using that key.
 
-**Câu hỏi:** Thuật toán ECDH-ES đúng có làm token an toàn không?
+**Question:** Does proper ECDH-ES make the token secure?
 
-**Trả lời:** Không. Attacker giữ private key tương ứng có thể mở token. AS phải chọn recipient từ **trusted client/resource registration** sau authorization, không từ key tự khai.
+**Answer:** No. The attacker holds the matching private key and can open the token. AS must select recipients from **trusted client/resource registration** after authorization, never from self-declared keys.
 
-### Tình huống B — Recipient key và audience khác nhau
+### Scenario B — Recipient Key and Audience Diverge
 
-Orders API giải mã được JWE nhưng plaintext JWT có `aud=https://billing.example.com`.
+Orders API decrypts a JWE, yet the plaintext JWT has `aud=https://billing.example.com`.
 
-**Câu hỏi:** Có được đọc order vì đã decrypt thành công không?
+**Question:** Should Orders read the order because decryption succeeded?
 
-**Trả lời:** Không. Recipient decryption chỉ chứng minh khả năng mở ciphertext. Orders API phải từ chối token sai `aud`, kể cả chữ ký issuer hợp lệ.
+**Answer:** No. Recipient decryption proves only the ability to unlock ciphertext. Orders API must reject wrong-`aud` tokens, even with a valid issuer signature.
 
-### Tình huống C — Attacker tự tạo JWE được giải mã thành công
+### Scenario C — Attacker Crafts a Decryptable JWE
 
-Attacker có public encryption key của Orders và tự mã hóa JSON `{"role":"admin"}`. AEAD tag đúng.
+An attacker obtains Orders' public encryption key and self-encrypts JSON `{"role":"admin"}`. The AEAD tag passes.
 
-**Câu hỏi:** Có phải AS đã phát hành token?
+**Question:** Did the AS issue this token?
 
-**Trả lời:** Không. Public key là public; attacker có thể mã hóa gửi recipient. Nếu profile yêu cầu JWT, RS phải kiểm inner signed JWS từ AS và mọi claims/authorization.
+**Answer:** No. A public key is public; attackers can encrypt to the recipient. If the profile expects a JWT, RS must validate the inner signed JWS from AS plus all claims/authorization.
 
-### Tình huống D — ECDH direct không có `encrypted_key`
+### Scenario D — Direct ECDH Lacks `encrypted_key`
 
-Một JWE Compact chứa `protected..iv.ciphertext.tag`, tức hai dấu chấm liên tiếp sau protected header.
+A JWE Compact contains `protected..iv.ciphertext.tag` — two consecutive dots after the protected header.
 
-**Câu hỏi:** Có chắc JWE hỏng không?
+**Question:** Is the JWE definitely broken?
 
-**Trả lời:** Không. Với `alg=ECDH-ES` direct, `encrypted_key` được biểu diễn rỗng; CEK được suy ra từ ECDH/Concat KDF. Với `ECDH-ES+A256KW`, wrapped CEK thường phải hiện diện.
+**Answer:** No. With direct `alg=ECDH-ES`, `encrypted_key` is represented as empty; the CEK is derived from ECDH/Concat KDF. With `ECDH-ES+A256KW`, a wrapped CEK must normally be present.
 
-### Tình huống E — Sử dụng `SHA256(Z)` thay Concat KDF
+### Scenario E — Using `SHA256(Z)` Instead of Concat KDF
 
-Dev dùng ECDH lấy 32 bytes rồi hash thành AES key, bỏ qua AlgorithmID, PartyUInfo và PartyVInfo.
+A developer computes ECDH to get 32 bytes and hashes them straight into an AES key, omitting AlgorithmID, PartyUInfo, and PartyVInfo.
 
-**Câu hỏi:** Có tương thích JWE chuẩn không?
+**Question:** Is this standard-compatible JWE?
 
-**Trả lời:** Không. JOSE ECDH-ES yêu cầu Concat KDF với các tham số được định nghĩa trong RFC 7518. Dùng JOSE library hỗ trợ ECDH-ES thay vì tự tạo KDF.
+**Answer:** No. JOSE ECDH-ES mandates Concat KDF with parameters specified in RFC 7518. Use a JOSE library supporting ECDH-ES instead of inventing a custom KDF.
 
-### Tình huống F — `epk` bị thiếu
+### Scenario F — `epk` Is Missing
 
-Orders nhận `alg=ECDH-ES+A256KW`, nhưng header không có ephemeral public key `epk`.
+Orders receives `alg=ECDH-ES+A256KW`, yet the header omits ephemeral public key `epk`.
 
-**Câu hỏi:** Có nên thử một public key mặc định?
+**Question:** Should it try a default public key?
 
-**Trả lời:** Không. `epk` phải có và được validate theo profile. Chọn fallback key tùy tiện làm hỏng key agreement và có thể mở cửa cho key confusion.
+**Answer:** No. `epk` must be present and validated per profile. Picking an arbitrary fallback key breaks key agreement and opens key confusion.
 
-### Tình huống G — `epk` chứa private `d`
+### Scenario G — `epk` Contains Private `d`
 
-Một JWE header chứa `epk.d`, là ephemeral private key bytes.
+A JWE header contains `epk.d`, carrying ephemeral private key bytes.
 
-**Câu hỏi:** Có nên chỉ bỏ qua trường này?
+**Question:** Should the parser simply ignore that field?
 
-**Trả lời:** Không. `epk` phải là **public JWK**. Private fields trong header vi phạm mô hình secrecy; cần reject theo policy, không log raw header chứa secret.
+**Answer:** No. `epk` must be a **public JWK**. Private fields in headers violate secrecy; reject per policy and never log raw headers holding secrets.
 
-### Tình huống H — Curve P-256 và X25519 bị trộn
+### Scenario H — Curve P-256 and X25519 Mixed
 
-RS giữ P-256 private key, JWE khai `epk` là `kty=OKP, crv=X25519`.
+RS holds a P-256 private key while the JWE header declares `epk` as `kty=OKP, crv=X25519`.
 
-**Câu hỏi:** Có thể tự chuyển dữ liệu giữa hai curve?
+**Question:** Can bytes be converted between the two curves?
 
-**Trả lời:** Không. Key agreement yêu cầu đúng algorithm/curve/key type. Từ chối mismatch; không tự ép X25519 thành P-256 hoặc nhầm với Ed25519 signature keys.
+**Answer:** No. Key agreement requires matching algorithm/curve/key type. Reject the mismatch; never coerce X25519 into P-256 or confuse with Ed25519 signing keys.
 
-### Tình huống I — `apu` được dùng làm danh tính AS
+### Scenario I — `apu` Used as AS Identity
 
-Một JWE có `apu` giải mã ra `trusted-issuer`, controller vì thế bỏ xác minh chữ ký JWT bên trong.
+A JWE has an `apu` decoding to `trusted-issuer`, so the controller skips verifying the inner JWT signature.
 
-**Câu hỏi:** Sai ở đâu?
+**Question:** What is wrong?
 
-**Trả lời:** `apu` là KDF context do originator của JWE đặt. Nó không tự xác thực sender. Cần verify inner JWS/issuer hoặc cơ chế sender authentication đáng tin khác.
+**Answer:** `apu` is KDF context set by the JWE originator. It does not authenticate the sender. Verify the inner JWS/issuer or another trusted sender-authentication mechanism.
 
-### Tình huống J — `apv=orders-api` và `aud=billing-api`
+### Scenario J — `apv=orders-api` and `aud=billing-api`
 
-JWE chứa `apv=orders-api` và RSA/EC recipient key đúng Orders, nhưng JWT trong đó có `aud=billing-api`.
+A JWE has `apv=orders-api` and Orders' recipient key, yet the JWT inside says `aud=billing-api`.
 
-**Câu hỏi:** `apv` có sửa được audience không?
+**Question:** Does `apv` override audience?
 
-**Trả lời:** Không. `apv` là PartyVInfo cho KDF, không thay `aud` claims. Orders phải reject sai audience.
+**Answer:** No. `apv` is PartyVInfo for KDF, not a substitute for `aud` claims. Orders must reject wrong audiences.
 
-### Tình huống K — Static recipient private key lộ sau một năm
+### Scenario K — Static Recipient Private Key Compromised After One Year
 
-Attacker đã lưu các JWE phát năm trước với `epk`; hôm nay chiếm được `R_orders_private`.
+An attacker archived JWEs issued last year with their `epk`; today they steal `R_orders_private`.
 
-**Câu hỏi:** Các ciphertext cũ có được bảo vệ nhờ sender ephemeral key không?
+**Question:** Are old ciphertexts protected by the sender's ephemeral key?
 
-**Trả lời:** Không đảm bảo. ECDH ephemeral-static không cung cấp forward secrecy đối với việc recipient static private bị lộ: attacker có thể tính lại shared secrets từ private R và `epk` đã lưu.
+**Answer:** Not guaranteed. Ephemeral-static ECDH does not provide forward secrecy against recipient static private key compromise: the attacker can recompute shared secrets from private R and stored `epk`.
 
-### Tình huống L — Đổi `kid` nhưng giữ nguyên recipient private key
+### Scenario L — Changing `kid` While Reusing the Same Recipient Private Key
 
-Orders đổi `kid=orders-v4` thành `orders-v5`, fingerprint public key giữ nguyên.
+Orders changes `kid=orders-v4` to `orders-v5`, while the public key fingerprint stays identical.
 
-**Câu hỏi:** Đã rotate encryption key thật chưa?
+**Question:** Has the encryption key truly rotated?
 
-**Trả lời:** Chưa. Cryptographic key material vẫn là một; nếu v4_private bị lộ, attacker vẫn decrypt JWE mã hóa cho v5 khi dùng cùng vật liệu.
+**Answer:** No. Cryptographic key material is unchanged; if `v4_private` leaked, the attacker can still decrypt JWEs encrypted for v5 under the same key material.
 
-### Tình huống M — Recipient private v4 bị xóa quá sớm
+### Scenario M — Recipient Private v4 Deleted Too Early
 
-AS đã chuyển encrypt sang v5, nhưng client còn giữ access token JWE v4 chưa hết hạn.
+AS switched encryption to v5, yet clients still hold unexpired v4 JWE access tokens.
 
-**Câu hỏi:** Orders có chắc decrypt được token cũ bằng v5_private không?
+**Question:** Will Orders definitely decrypt old tokens with `v5_private`?
 
-**Trả lời:** Không. Cần key version retention trong thời gian token/ciphertext còn được chấp nhận hoặc có phương án cấp token mới/reauthorization phù hợp.
+**Answer:** No. Retain older key versions for as long as tokens/ciphertexts remain acceptable, or implement token reissuance/reauthorization.
 
-### Tình huống N — Multi-recipient thêm Audit ngoài policy
+### Scenario N — Multi-Recipient Adds Audit Against Policy
 
-AS tạo JWE JSON có recipients Orders, Billing và Audit; plaintext chứa toàn bộ customer PII mà Audit không được phép đọc.
+AS generates a JSON JWE with recipients Orders, Billing, and Audit; plaintext holds full customer PII that Audit is not allowed to read.
 
-**Câu hỏi:** Có thể nói Audit chỉ nhận “encrypted_key”, chưa thấy plaintext nên vẫn an toàn không?
+**Question:** Can we claim Audit receives only an `encrypted_key` and never sees plaintext, so it's safe?
 
-**Trả lời:** Không. Nếu Audit có private recipient key, nó unwrap CEK và đọc **toàn bộ plaintext chung**. Không thêm recipient ngoài authorization policy.
+**Answer:** No. If Audit holds its private recipient key, it unwraps the CEK and reads the **entire shared plaintext**. Never add recipients outside authorization policy.
 
-### Tình huống O — Multi-recipient nhưng claims khác audience
+### Scenario O — Multi-Recipient When Claims Target One Audience
 
-Orders và Billing cùng mở một JWE; inner JWT có `aud=Orders`.
+Orders and Billing both open a JWE; the inner JWT has `aud=Orders`.
 
-**Câu hỏi:** Billing có được xử lý payment action không?
+**Question:** May Billing execute a payment action?
 
-**Trả lời:** Không. Billing có thể đọc plaintext nhưng không phải intended audience. Để cấp quyền nhiều API, AS phải quyết định và biểu diễn audience/scope hợp lệ; thường nên phát token riêng.
+**Answer:** No. Billing can read plaintext yet is not the intended audience. To authorize multiple APIs, AS must decide and express valid audiences/scopes; usually separate tokens are preferable.
 
-### Tình huống P — Sender lưu CEK để thêm recipient sau
+### Scenario P — Service Saves CEK to Add Another Recipient Later
 
-Một service đã decrypt JWE, giữ CEK và tự wrap cho một recipient ngoài tổ chức.
+A service decrypts a JWE, retains the CEK, and re-wraps it for an external recipient.
 
-**Câu hỏi:** Vấn đề?
+**Question:** What is the issue?
 
-**Trả lời:** Người có CEK có khả năng mở nội dung và chia quyền đọc. Tự thêm recipient là một quyết định data-sharing/authorization, không phải thao tác kỹ thuật trung tính.
+**Answer:** Anyone holding the CEK can unlock contents and grant read access. Adding a recipient is a data-sharing/authorization decision, not a neutral technical operation.
 
-### Tình huống Q — `dir` được bật như fallback cho ECDH
+### Scenario Q — `dir` Enabled as Fallback for ECDH
 
-JWE khai `alg=dir`, ứng dụng vốn yêu cầu ECDH-ES vẫn decrypt bằng một global symmetric secret.
+A JWE declares `alg=dir`; an application expecting ECDH-ES still decrypts using a global symmetric secret.
 
-**Câu hỏi:** Có an toàn không?
+**Question:** Is that safe?
 
-**Trả lời:** Không nếu trái recipient policy. Fallback có thể bỏ qua key isolation hoặc mở rộng trust. Chỉ chấp nhận `alg`/`enc` được phê duyệt và key phù hợp.
+**Answer:** No if it violates recipient policy. Fallbacks can bypass key isolation or broaden trust. Accept only approved `alg`/`enc` pairs and matching keys.
 
-### Tình huống R — RSA-OAEP bị gọi là key agreement
+### Scenario R — Calling RSA-OAEP "Key Agreement"
 
-Dev nói RSA-OAEP và ECDH-ES đều “hai bên thỏa thuận Z”.
+A developer says RSA-OAEP and ECDH-ES both "agree on Z between two parties."
 
-**Câu hỏi:** Đúng không?
+**Question:** Accurate?
 
-**Trả lời:** Không. RSA-OAEP trong JWE **mã hóa CEK** bằng public key của recipient. ECDH-ES **tính shared secret Z** từ khóa hai bên rồi chạy Concat KDF.
+**Answer:** No. RSA-OAEP in JWE **encrypts the CEK** with the recipient's public key. ECDH-ES **computes shared secret Z** from both sides' keys and runs Concat KDF.
 
-### Tình huống S — Signer bị lộ, recipient key vẫn an toàn
+### Scenario S — Signer Compromised, Recipient Key Intact
 
-AS signing private key bị compromise, recipient R_orders_private vẫn ở HSM. Attacker có thể ký JWS giả rồi mã hóa nó cho R_orders_public.
+AS's signing private key is compromised while `R_orders_private` stays inside the HSM. The attacker can sign forged JWSs and encrypt them to `R_orders_public`.
 
-**Câu hỏi:** JWE có ngăn token giả không?
+**Question:** Does JWE prevent forged tokens?
 
-**Trả lời:** Không. JWE che plaintext, nhưng không sửa vấn đề issuer signing trust. Orders phải distrust signing key đã lộ và kiểm issuance/key policy theo incident response.
+**Answer:** No. JWE hides plaintext yet cannot fix issuer signing trust. Orders must distrust the compromised signing key and audit issuance/key policy per incident response.
 
-### Tình huống T — Recipient key lộ, signer vẫn an toàn
+### Scenario T — Recipient Key Compromised, Signer Intact
 
-R_orders_private bị lộ nhưng AS signing key vẫn bảo vệ. Attacker đọc được các JWE Orders đã thu thập.
+`R_orders_private` leaks while AS's signing key remains protected. An attacker reads captured Orders JWEs.
 
-**Câu hỏi:** Có tự ký được JWT mới không?
+**Question:** Can they sign new JWTs?
 
-**Trả lời:** Không chỉ từ recipient private key. Sự cố chính là **confidentiality của JWE**; cần rotate recipient key, điều tra dữ liệu và không nhầm với issuer signing compromise.
+**Answer:** Not from the recipient private key alone. The primary breach is **JWE confidentiality**; rotate recipient keys, investigate data exposure, and do not confuse this with issuer signing compromise.
 
-### Tình huống U — `jku` trong header trỏ server attacker
+### Scenario U — `jku` in Header Points to Attacker Server
 
-Một JWT/JWE mang `jku=https://attacker.example/jwks.json`, app tải key ở đó để decrypt/verify.
+A JWT/JWE carries `jku=https://attacker.example/jwks.json`, and the app fetches keys from there to decrypt/verify.
 
-**Câu hỏi:** Rủi ro?
+**Question:** What is the risk?
 
-**Trả lời:** Key-source confusion/SSRF. Không để untrusted JOSE header chọn trust root; dùng trusted issuer/recipient registry và giới hạn network fetch.
+**Answer:** Key-source confusion/SSRF. Never let untrusted JOSE headers select trust roots; use a trusted issuer/recipient registry and restrict network fetches.
 
-### Tình huống V — Java Spring chỉ có `issuer-uri`
+### Scenario V — Java Spring Configured Only with `issuer-uri`
 
-Dev cấu hình Spring Security Resource Server `jwt.issuer-uri` rồi gửi JWE Compact vào Authorization header.
+A developer configures Spring Security Resource Server with `jwt.issuer-uri` and sends a Compact JWE in the Authorization header.
 
-**Câu hỏi:** Có chắc Spring tự ECDH-decrypt và verify nested JWT không?
+**Question:** Will Spring automatically ECDH-decrypt and verify nested JWTs?
 
-**Trả lời:** Không. Phải xây/đăng ký decoder/provider phù hợp với encrypted token profile và recipient key, rồi verify inner JWT. `issuer-uri` đơn lẻ không thay tích hợp JWE.
+**Answer:** No. You must build/register a decoder/provider matching the encrypted token profile and recipient key, then verify the inner JWT. `issuer-uri` alone does not add JWE integration.
 
-### Tình huống W — Decrypt thành công nhưng tag bị bỏ qua
+### Scenario W — Decryption Completes While Skipping Tag Check
 
-Một custom decryptor trả plaintext trước khi xác minh A256GCM tag.
+A custom decryptor outputs plaintext before verifying the A256GCM tag.
 
-**Câu hỏi:** Hậu quả?
+**Question:** Consequence?
 
-**Trả lời:** Có thể trả dữ liệu bị sửa hoặc mở đường cho oracle. AEAD authentication phải pass **trước khi sử dụng plaintext**, không chấp nhận partial plaintext từ lỗi crypto.
+**Answer:** Can release tampered data or open oracle attacks. AEAD authentication must pass **before using plaintext**; never accept partial plaintext from crypto failures.
 
-### Tình huống X — JWE có 20.000 recipients
+### Scenario X — JWE Lists 20,000 Recipients
 
-API nhận một JSON JWE rất lớn và thử hàng nghìn private keys trước khi trả 401.
+An API receives a massive JSON JWE and tries thousands of private keys before returning 401.
 
-**Câu hỏi:** Đây có thể là tấn công gì?
+**Question:** What attack is this?
 
-**Trả lời:** Resource-exhaustion/DoS. Giới hạn kích thước payload, JSON depth, số recipients, số keys/attempts và timeout; chọn key từ trusted context trước crypto.
+**Answer:** Resource-exhaustion/DoS. Bound payload size, JSON depth, recipient count, key-trial count, and timeouts; select keys from trusted context prior to crypto.
 
-### Tình huống Y — ID token được mã hóa cho RP nhưng gửi sang API
+### Scenario Y — ID Token Encrypted for RP Sent to API
 
-Một RP decrypt ID token, rồi frontend dùng chính ID token để gọi Orders API.
+An RP decrypts an ID token, and the frontend sends that ID token to call Orders API.
 
-**Câu hỏi:** Vì sao phải từ chối?
+**Question:** Why must it be rejected?
 
-**Trả lời:** ID token dành cho **OIDC authentication** ở RP. Nó không phải OAuth access token cho Orders; token type/audience phải được kiểm độc lập với việc decrypt thành công.
+**Answer:** An ID token is for **OIDC authentication** at the RP. It is not an OAuth access token for Orders; token type/audience must be checked independently of successful decryption.
 
-### Tình huống Z — Bearer JWE bị đánh cắp
+### Scenario Z — Bearer JWE Stolen
 
-Attacker đánh cắp access token dạng JWE nhưng không có recipient private key. Orders API nhận Bearer JWE và decrypt như thường lệ.
+An attacker steals a JWE access token without possessing the recipient private key. Orders API receives the Bearer JWE and decrypts it normally.
 
-**Câu hỏi:** Attacker có thể sử dụng token không?
+**Question:** Can the attacker use the token?
 
-**Trả lời:** Có thể nếu token là **bearer** và còn hiệu lực; attacker không cần đọc claims để replay credential. JWE confidentiality không thay sender constraint, TLS, storage và revocation.
+**Answer:** Potentially yes if the token is **bearer** and unexpired; the attacker needs no claim visibility to replay the credential. JWE confidentiality does not replace sender constraints, TLS, storage hygiene, and revocation.
 
-## 23. Playbook: recipient encryption key bị lộ hoặc không giải mã được
+## 23. Playbook: Recipient Encryption Key Compromised or Undecryptable
 
-Key agreement sự cố có thể là **confidentiality incident** (recipient private key bị lộ), **availability incident** (recipient key bị mất/KMS outage) hoặc **trust registration incident** (sender chọn public key giả). Mỗi loại cần hành động khác nhau.
+Key agreement incidents can be **confidentiality incidents** (recipient private key leaked), **availability incidents** (recipient key lost/KMS outage), or **trust-registration incidents** (sender picked a forged public key). Each demands different responses.
 
-### 23.1. Bước 1 — Xác định chính xác tình trạng
+### 23.1. Step 1 — Diagnose the Exact State
 
-| Tín hiệu | Điều cần phân biệt |
+| Signal | What to Distinguish |
 |---|---|
-| Orders trả lỗi decrypt sau rollout | Sai key version/curve/alg/JWKS cache, hay private key unavailable? |
-| R_orders_private có trong CI artifact | Private material đã lộ tới đâu, có bản sao? |
-| KMS key non-exportable nhưng role bị chiếm | Attacker có quyền chạy KeyAgreement/Decrypt trên KMS không? |
-| Public key Orders bị thay trong registry | Token nào đã bị AS mã hóa cho key của attacker? |
-| AS mới encrypt v5 nhưng RS chỉ có v4 | Không tương thích rollout, không nhất thiết là compromise |
-| JWE được decrypt nhưng inner JWS verify fail | Sai issuer signing trust/forgery hay token corrupted? |
-| JWE A256GCM tag fail | Key/IV/AAD/ciphertext/tag mismatch hoặc tamper; không trả plaintext |
+| Orders returns decrypt errors after rollout | Wrong key version/curve/alg/JWKS cache, or private key unavailable? |
+| `R_orders_private` found in CI artifact | How far did private material spread, and what copies exist? |
+| KMS key non-exportable, yet role compromised | Did the attacker gain KMS KeyAgreement/Decrypt privileges? |
+| Orders public key replaced in registry | Which tokens were encrypted by AS to the attacker's key? |
+| AS starts encrypting v5 while RS holds only v4 | Rollout incompatibility, not necessarily a compromise |
+| JWE decrypts yet inner JWS fails verify | Wrong issuer signing trust/forgery or corrupted token? |
+| JWE A256GCM tag fails | Key/IV/AAD/ciphertext/tag mismatch or tampering; release no plaintext |
 
-Không lập tức suy “KMS bị hack” chỉ từ một AES-GCM tag failure; nhưng cũng không bỏ qua dấu hiệu key compromise chỉ vì decrypt thỉnh thoảng vẫn thành công.
+Never jump to "KMS was hacked" from a single AES-GCM tag failure; equally, never ignore signs of key compromise just because decryption still works intermittently.
 
-### 23.2. Bước 2 — Contain credential và nguồn public key
+### 23.2. Step 2 — Contain Credentials and Public Key Sources
 
-Nếu **recipient private key bị lộ**:
+If a **recipient private key leaks**:
 
-1. Thu hồi/quarantine key role hoặc tắt decrypt/key agreement capability bị chiếm.
-2. Xác định key fingerprint, issuer/tenant/recipients dùng chung và khoảng exposure.
-3. Tạo recipient key v5 mới bằng quy trình đáng tin; không chỉ đổi `kid`.
-4. Bảo vệ source đăng ký public key, cập nhật đúng AS/senders.
-5. Dừng encrypt JWE mới cho key v4 đã compromise.
-6. Xem dữ liệu trong các JWE v4 đã phát có thể bị attacker giải mã offline.
-7. Đánh giá token/session/grant reuse hoặc access token theft cùng thời điểm.
+1. Revoke/quarantine key roles or disable compromised decrypt/key-agreement capability.
+2. Identify key fingerprint, shared issuers/tenants/recipients, and exposure window.
+3. Generate a fresh recipient key v5 via a trusted process; never merely change `kid`.
+4. Harden the public-key registration source and update legitimate AS/senders.
+5. Stop encrypting new JWEs to compromised key v4.
+6. Assess data inside issued v4 JWEs that an attacker could decrypt offline.
+7. Audit concurrent token/session/grant reuse or access-token theft.
 
-Nếu chỉ **public recipient key bị substitute**:
+If only the **public recipient key was substituted**:
 
-- Khôi phục trusted key registry và change approval.
-- Xác định khoảng thời gian AS encrypt cho attacker public key.
-- Xem các token/claims được phát trong khoảng đó đã lộ hay chưa.
-- Không coi việc “đổi lại JWKS” làm biến ciphertext cũ mất khả năng giải mã bằng attacker private key.
+- Restore the trusted key registry and change approvals.
+- Identify the timeframe when AS encrypted to the attacker's public key.
+- Treat tokens/claims issued in that window as potentially exposed.
+- Never think "reverting JWKS" prevents the attacker's private key from decrypting previously captured ciphertexts.
 
-### 23.3. Bước 3 — Recovery khi private key bị mất nhưng không compromise
+### 23.3. Step 3 — Recovery When Private Key Is Lost Without Compromise
 
 ~~~text
 Recipient v4 private unavailable.
     |
-    +--> Có KMS/HSM-native recovery/DR replica?
-    |        -> Restore capability đúng key v4 theo policy.
+    +--> KMS/HSM-native recovery/DR replica exists?
+    |        -> Restore exact key v4 capability per policy.
     |
-    +--> Không recover v4?
+    +--> Cannot recover v4?
              -> Activate v5 public/private pair.
-             -> AS encrypt JWE mới cho v5.
-             -> JWE v4 cũ không thể mở nếu thiếu v4 private.
-             -> Có thể yêu cầu OAuth clients xin token mới,
-                hoặc phục hồi từ backup nếu được phép.
+             -> AS encrypts new JWEs to v5.
+             -> Old v4 JWEs cannot unlock without v4 private.
+             -> May require OAuth clients to request fresh tokens,
+                or restore from approved backup.
 ~~~
 
-Với access token ngắn hạn, chấp nhận yêu cầu **reauthorization/refresh và cấp JWE mới** có thể khả thi. Với ciphertext lưu dài hạn chứa dữ liệu không có bản gốc, mất decryption key có thể nghiêm trọng hơn và cần backup/recovery chuyên biệt.
+For short-lived access tokens, requiring **reauthorization/refresh and issuing fresh JWEs** can be viable. For long-lived stored ciphertexts without source data, losing the decryption key is severe and requires dedicated backup/recovery planning.
 
-**Không gửi private key của service khác cho Orders** để bypass outage, nếu làm vậy phá authorization/isolation model.
+**Never give another service's private key to Orders** to work around an outage, as that breaks the authorization/isolation model.
 
-### 23.4. Bước 4 — Kiểm issuer và resource authorization sau recovery
+### 23.4. Step 4 — Verify Issuer and Resource Authorization After Recovery
 
-Test có kiểm soát:
+Controlled verification:
 
 ~~~text
-JWE v5 valid + signed inner JWT đúng:
+JWE v5 valid + signed inner JWT valid:
     decrypt PASS, signature PASS, audience PASS.
 
-JWE v4 khi v4 compromised:
-    reject theo incident key policy.
+JWE v4 when v4 compromised:
+    reject per incident key policy.
 
-JWE v5 malformed epk hoặc tag:
-    reject trước khi dùng plaintext.
+JWE v5 malformed epk or tag:
+    reject before using plaintext.
 
-JWE v5 inner JWS của attacker:
-    decrypt có thể PASS, signature FAIL.
+JWE v5 attacker inner JWS:
+    decrypt may PASS, signature FAIL.
 
 JWE v5 inner JWS aud Billing:
-    decrypt có thể PASS, audience FAIL.
+    decrypt may PASS, audience FAIL.
 
-JWE v5 inner JWT đúng nhưng order tenant khác:
+JWE v5 valid inner JWT, different tenant order:
     decrypt/signature PASS, authorization FAIL.
 ~~~
 
-Một `HTTP 200` ở JWKS/registry hoặc một lần `KMS Decrypt PASS` chưa đủ chứng minh mọi API instances phục hồi đúng.
+An `HTTP 200` on JWKS/registry or a single `KMS Decrypt PASS` is not enough to prove all API instances recovered safely.
 
-### 23.5. Bước 5 — Giám sát propagation và key usage
+### 23.5. Step 5 — Monitor Propagation and Key Usage
 
-Các chỉ số có thể gồm:
+Useful metrics include:
 
 ~~~text
 recipient_key_version_used_by_sender
@@ -1979,78 +1979,78 @@ compromised_decryption_key_usage_attempts
 cross_tenant_key_lookup_denials
 ~~~
 
-Phân tách **confidentiality state** và **availability state**. Một RS vẫn decrypt JWE v4 có thể gây rủi ro nếu v4 compromised; ngược lại, từ chối v4 có thể là điều đúng theo emergency policy và cần kiểm UX/token reissue.
+Separate **confidentiality state** from **availability state**. An RS still decrypting v4 JWEs poses risk if v4 is compromised; conversely, rejecting v4 may be right under emergency policy and require checking UX/token reissuance.
 
-### 23.6. Bước 6 — Điều tra tác động dữ liệu
+### 23.6. Step 6 — Investigate Data Impact
 
-Với recipient private key bị lộ, điều tra:
+For a compromised recipient private key, investigate:
 
-- Dữ liệu claims được JWE mã hóa cho key đó.
-- Những access/ID tokens còn sống, token đã bị replay, granted scopes.
-- JWE cũ nằm trong logs, browser history, storage, packet captures hoặc backups.
-- Khả năng attacker đã lưu ciphertext và giải mã sau khi lấy key.
-- Các services/tenants dùng lại key material.
-- Những dữ liệu đã bị tải hoặc chia sẻ và nghĩa vụ bảo mật tương ứng.
+- Claim data encrypted in JWEs for that key.
+- Live access/ID tokens, replayed tokens, and granted scopes.
+- Legacy JWEs in logs, browser history, storage, packet captures, or backups.
+- Likelihood attackers archived ciphertexts and decrypted them after obtaining the key.
+- Services/tenants reusing key material.
+- Data downloaded or shared, plus regulatory notification duties.
 
-**Rotate không hoàn tác plaintext đã bị đọc.** Cần response theo dữ liệu/người dùng, không chỉ thay metadata.
+**Rotation does not undo read plaintext.** Response must address affected data and users, not merely metadata.
 
-## 24. Checklist thiết kế recipient và key agreement
+## 24. Recipient and Key Agreement Design Checklist
 
-### 24.1. Recipient và issuance
+### 24.1. Recipient and Issuance
 
-1. **Xác định intended recipient:** RS, RP/BFF hoặc service đã được đăng ký tin cậy.
-2. **Chọn key theo grant/audience:** không lấy public key tùy ý từ client request.
-3. **Tách ranh giới:** JWE recipient không thay `aud`, token type, scope hoặc quyền theo resource/tenant.
-4. **Key ownership:** sender chỉ cần public key; private recipient key được bảo vệ bởi đúng service/HSM.
-5. **Key purpose:** dùng `enc` key cho JWE, `sig` key cho JWS; không trộn key types/issuers.
+1. **Identify intended recipient:** trusted registered RS, RP/BFF, or service.
+2. **Select key by grant/audience:** never take arbitrary public keys from client requests.
+3. **Separate boundaries:** JWE recipient never replaces `aud`, token type, scope, or resource/tenant rights.
+4. **Key ownership:** sender needs public key only; recipient private key stays protected by exact service/HSM.
+5. **Key purpose:** use `enc` keys for JWE and `sig` keys for JWS; never mix key types/issuers.
 
-### 24.2. JOSE algorithms và header
+### 24.2. JOSE Algorithms and Headers
 
-6. **Pin `alg`/`enc`:** chỉ cho profile được phê duyệt; không fallback sang `dir`/legacy RSA vì header tự khai.
-7. **ECDH-ES direct:** Concat KDF suy ra CEK, `encrypted_key` rỗng.
-8. **ECDH-ES+A256KW:** Concat KDF suy ra KEK, AES Key Wrap bọc CEK, `encrypted_key` có dữ liệu.
-9. **Fresh ephemeral key:** mỗi key agreement operation tạo ephemeral key theo RFC.
-10. **`epk` public-only:** không có private `d`, key type/curve hợp lệ.
-11. **Curve validation:** P-256/OKP X25519 đúng format, kiểm invalid public keys/low-order và provider.
-12. **KDF parameters:** `apu`/`apv` optional nhưng phải xử lý đúng Base64url/context; không dùng làm sender identity.
-13. **Header integrity:** phân biệt protected/per-recipient unprotected; kiểm duplicate JOSE header names và `crit`.
-14. **Algorithm confusion:** `alg`, `enc`, key type và purpose phải nhất quán với receiver policy.
+6. **Pin `alg`/`enc`:** allow only approved profiles; never fall back to `dir`/legacy RSA from token headers.
+7. **Direct `ECDH-ES`:** Concat KDF derives CEK; `encrypted_key` is empty.
+8. **`ECDH-ES+A256KW`:** Concat KDF derives KEK; AES Key Wrap wraps CEK; `encrypted_key` is populated.
+9. **Fresh ephemeral keys:** each key agreement operation generates an ephemeral key per RFC.
+10. **Public-only `epk`:** no private `d`; valid key type/curve.
+11. **Curve validation:** proper P-256/OKP X25519 format, invalid/low-order public key checks, and provider checks.
+12. **KDF parameters:** optional `apu`/`apv` handled properly as Base64url/context; never used as sender identity.
+13. **Header integrity:** distinguish protected vs per-recipient unprotected headers; enforce duplicate JOSE name and `crit` rules.
+14. **Algorithm confusion:** `alg`, `enc`, key type, and purpose align with receiver policy.
 
-### 24.3. Nhiều recipients và sender trust
+### 24.3. Multiple Recipients and Sender Trust
 
-15. **Compact vs General JSON:** Compact một recipient; General JSON có thể có nhiều recipients.
-16. **Shared plaintext:** tất cả recipients mở cùng content; không dùng để chia nhiều mức quyền khác nhau.
-17. **Recipient allowlist:** chỉ thêm key/tenant/service được phép.
-18. **Key wrapping:** dùng CEK chung và recipient-specific wrapping đúng profile cho multi-recipient.
-19. **Issuer authentication:** decrypt thành công không chứng minh AS đã ký; verify nested JWS hoặc sender auth theo profile.
-20. **Content type:** với nested JWT, kiểm `cty`/token profile và inner JWT signature.
-21. **No arbitrary JWKS:** không fetch trust roots từ `jku`/`x5u` do token tự khai.
+15. **Compact vs General JSON:** Compact supports one recipient; General JSON supports multiple recipients.
+16. **Shared plaintext:** all recipients unlock the same content; never use to divide privilege levels.
+17. **Recipient allowlist:** include only authorized keys/tenants/services.
+18. **Key wrapping:** use a shared CEK with per-recipient wrapping per profile for multi-recipient.
+19. **Issuer authentication:** successful decryption does not prove AS signed; verify nested JWS or sender auth per profile.
+20. **Content type:** for nested JWTs, check `cty`/token profile and inner JWT signature.
+21. **No arbitrary JWKS:** never fetch trust roots from token-declared `jku`/`x5u`.
 
-### 24.4. Token lifecycle và vận hành
+### 24.4. Token Lifecycle and Operations
 
-22. **Recipient key rotation:** lưu các private key versions cần decrypt JWE còn hạn, hoặc tổ chức reissue có kiểm soát.
-23. **Key compromise:** dừng encrypt cho key lộ, không cho new key trùng material; điều tra JWE cũ có thể đã lộ.
-24. **Static-key exposure:** không hứa ECDH-ES có forward secrecy trước compromised recipient static private.
-25. **KMS/HSM:** đánh giá KeyAgreement/Decrypt support, role permissions, audit và provider-specific recovery.
-26. **Bearer replay:** dùng DPoP/mTLS khi cần, TTL, revocation/refresh rotation và storage.
-27. **JSON/HTTP size limits:** giới hạn recipients, payload, decompression, key lookup attempts.
-28. **Generic error responses:** không lộ key existence/crypto oracle cho caller.
-29. **Redaction:** không log raw JWE bearer token, plaintext, CEK/KEK hoặc private keys.
-30. **Interoperability:** thử P-256/X25519, direct/wrapping, wrong-key/curve, nested JWS, audiences/tenants và nhiều providers.
+22. **Recipient key rotation:** retain private key versions needed to decrypt unexpired JWEs, or run controlled reissuance.
+23. **Key compromise:** halt encryption to compromised keys, never reuse material under new `kid`, investigate exposed historical JWEs.
+24. **Static-key exposure:** never claim ECDH-ES yields forward secrecy against compromised recipient static private keys.
+25. **KMS/HSM:** evaluate KeyAgreement/Decrypt support, role permissions, auditing, and provider-specific recovery.
+26. **Bearer replay:** apply DPoP/mTLS where needed, TTL, revocation/refresh rotation, and storage hygiene.
+27. **JSON/HTTP size limits:** cap recipients, payload, decompression, and key-lookup attempts.
+28. **Generic error responses:** never reveal key existence or crypto oracles to callers.
+29. **Redaction:** never log raw JWE bearer tokens, plaintext, CEK/KEK, or private keys.
+30. **Interoperability:** test P-256/X25519, direct/wrapping, wrong key/curve, nested JWS, audiences/tenants, and multiple providers.
 
-### 24.5. Chọn nhanh key management cho một recipient
+### 24.5. Quick Key Management Selection for a Recipient
 
 ~~~mermaid
 flowchart TD
-    A[Cần mã hóa token cho recipient?] --> B{Recipient dùng public-key cryptography?}
-    B -- Có --> C{Hỗ trợ ECDH-ES trong JOSE/KMS?}
-    C -- Có --> D{Một recipient hay nhiều recipients?}
-    D -- Một --> E[ECDH-ES hoặc ECDH-ES+KW theo profile]
-    D -- Nhiều --> F[General JWE + CEK chung, wrap riêng cho recipient]
-    C -- Không --> G[RSA-OAEP-256 nếu profile/provider cho phép]
-    B -- Không --> H{Có shared symmetric key quản lý an toàn?}
-    H -- Có --> I[dir hoặc AES-KW theo threat model]
-    H -- Không --> J[Thiết kế key provisioning/opaque token thay thế]
+    A[Need to encrypt token for recipient?] --> B{Does recipient use public-key cryptography?}
+    B -- Yes --> C{Supported ECDH-ES in JOSE/KMS?}
+    C -- Yes --> D{Single recipient or multiple recipients?}
+    D -- One --> E[ECDH-ES or ECDH-ES+KW per profile]
+    D -- Multiple --> F[General JWE + shared CEK, wrapped per recipient]
+    C -- No --> G[RSA-OAEP-256 if profile/provider allows]
+    B -- No --> H{Securely managed shared symmetric key?}
+    H -- Yes --> I[dir or AES-KW per threat model]
+    H -- No --> J[Design key provisioning / opaque token instead]
     E --> K[Verify issuer/signature + token claims + business policy]
     F --> K
     G --> K
@@ -2058,22 +2058,22 @@ flowchart TD
     J --> K
 ~~~
 
-Không có một thuật toán đúng cho mọi hệ thống: lựa chọn phụ thuộc **key infrastructure, recipient count, data sensitivity, interoperability, policy và recovery plan**. Quan trọng là khóa thuộc đúng người nhận, `alg` và `enc` an toàn, và người nhận kiểm issuer/authorization sau decrypt.
+No single algorithm fits every system: choice depends on **key infrastructure, recipient count, data sensitivity, interoperability, policy, and recovery plans**. What matters is that keys belong to the exact recipient, `alg` and `enc` are secure, and the receiver verifies issuer/authorization after decrypting.
 
-### 24.6. Nhớ nhanh trong một phút
+### 24.6. One-Minute Quick Reference
 
 ~~~text
 Recipient:
-    Bên có private key/secret để mở nội dung JWE.
+    Party holding the private key/secret to unlock JWE contents.
 
 aud:
-    Resource audience được token cho phép; khác recipient key.
+    Resource audience permitted by token; distinct from recipient key.
 
 alg:
-    Cách tạo/thỏa thuận/transport/wrap CEK.
+    How CEK is established/agreed/transported/wrapped.
 
 enc:
-    Cách mã hóa và xác thực plaintext bằng CEK.
+    How plaintext is encrypted and authenticated with CEK.
 
 ECDH-ES:
     Sender ephemeral private + Recipient static public -> Z.
@@ -2085,46 +2085,46 @@ ECDH-ES+A256KW:
     AES Key Wrap(KEK, random CEK).
 
 epk:
-    Ephemeral PUBLIC key, không chứa private key.
+    Ephemeral PUBLIC key; must never contain private key.
 
 apu/apv:
-    KDF context, không tự chứng minh sender/audience.
+    KDF context; never proves sender/audience.
 
 General JWE multi-recipient:
-    Một ciphertext, nhiều wrapped CEKs, cùng plaintext.
+    One ciphertext, multiple wrapped CEKs, identical plaintext.
 
 JWE decrypt PASS:
-    Chưa chứng minh issuer hoặc quyền nghiệp vụ.
+    Does NOT prove issuer or business permissions.
 
 JWE bearer token:
-    Vẫn có nguy cơ replay nếu bị đánh cắp.
+    Still carries replay risk if stolen.
 ~~~
 
-**Kết luận:** Trong JWE, **recipient** là bên được phép mở lớp mật mã; **key agreement** như ECDH-ES giúp sender và recipient suy ra CEK hoặc KEK mà không trao đổi private keys. `ECDH-ES` trực tiếp suy ra CEK; `ECDH-ES+A256KW` suy ra KEK để bọc CEK ngẫu nhiên, thích hợp hơn khi cần nhiều recipients cùng đọc một ciphertext. `epk`, `apu`, `apv` và `kid` giúp xử lý phép thỏa thuận/chọn key nhưng **không tự chứng minh sender, audience hay quyền truy cập**. Trong OAuth 2.0/OIDC, JWE cần được đặt đúng trong chuỗi tin cậy: sender chọn public key đã đăng ký, recipient giữ private key được bảo vệ, giải mã có kiểm AEAD, xác minh issuer/JWS khi profile yêu cầu và tiếp tục kiểm `aud`, token type, scope, revocation, action và resource. **Mã hóa đúng cho recipient không thay thế xác thực và phân quyền.**
+**Conclusion:** In JWE, the **recipient** is the party allowed to unlock the cryptographic layer; **key agreement** such as ECDH-ES lets sender and recipient derive a CEK or KEK without exchanging private keys. `ECDH-ES` derives the CEK directly; `ECDH-ES+A256KW` derives a KEK to wrap a random CEK, fitting multiple recipients sharing one ciphertext better. `epk`, `apu`, `apv`, and `kid` drive agreement/key lookup yet **never prove sender, audience, or access rights**. In OAuth 2.0/OIDC, JWE must sit properly inside the trust chain: sender chooses a registered public key, recipient guards its private key, decryption verifies AEAD, issuer/JWS is verified when required by profile, and `aud`, token type, scope, revocation, action, and resource checks follow. **Encrypting accurately for a recipient never replaces authentication and authorization.**
 
-## Tài liệu tham khảo
+## References
 
-- [RFC 7516 — JSON Web Encryption (JWE)](https://www.rfc-editor.org/rfc/rfc7516): JWE Compact và General/Flattened JSON Serialization, protected/per-recipient headers, encrypted_key, IV, ciphertext, tag.
-- [RFC 7518 — JSON Web Algorithms (JWA)](https://www.rfc-editor.org/rfc/rfc7518): ECDH-ES trực tiếp, ECDH-ES+A128/192/256KW, Concat KDF, `epk`, `apu`, `apv`, RSA-OAEP, `dir`, AES-KW và `enc`.
-- [RFC 8037 — CFRG ECDH and Signatures in JOSE](https://www.rfc-editor.org/rfc/rfc8037): `OKP` keys, X25519/X448 cho ECDH-ES và EdDSA signatures.
-- [RFC 7517 — JSON Web Key (JWK)](https://www.rfc-editor.org/rfc/rfc7517): `kty`, `kid`, `use`, `key_ops`, public/private material và JWK Set.
-- [RFC 7515 — JSON Web Signature (JWS)](https://www.rfc-editor.org/rfc/rfc7515): sender/issuer signature và protected header.
-- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): JWT claims, nested JWT, `iss`, `aud`, `exp`, `cty`.
-- [RFC 7638 — JWK Thumbprint](https://www.rfc-editor.org/rfc/rfc7638): fingerprint nhận diện public key material.
-- [RFC 8725 — JWT Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): algorithm allowlist, issuer/audience validation, confusion attacks và token types.
-- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): access token JWT claims/profile và audience.
+- [RFC 7516 — JSON Web Encryption (JWE)](https://www.rfc-editor.org/rfc/rfc7516): JWE Compact and General/Flattened JSON Serialization, protected/per-recipient headers, encrypted_key, IV, ciphertext, tag.
+- [RFC 7518 — JSON Web Algorithms (JWA)](https://www.rfc-editor.org/rfc/rfc7518): Direct ECDH-ES, ECDH-ES+A128/192/256KW, Concat KDF, `epk`, `apu`, `apv`, RSA-OAEP, `dir`, AES-KW, and `enc`.
+- [RFC 8037 — CFRG ECDH and Signatures in JOSE](https://www.rfc-editor.org/rfc/rfc8037): `OKP` keys, X25519/X448 for ECDH-ES, and EdDSA signatures.
+- [RFC 7517 — JSON Web Key (JWK)](https://www.rfc-editor.org/rfc/rfc7517): `kty`, `kid`, `use`, `key_ops`, public/private material, and JWK Set.
+- [RFC 7515 — JSON Web Signature (JWS)](https://www.rfc-editor.org/rfc/rfc7515): sender/issuer signatures and protected headers.
+- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): JWT claims, nested JWTs, `iss`, `aud`, `exp`, `cty`.
+- [RFC 7638 — JWK Thumbprint](https://www.rfc-editor.org/rfc/rfc7638): fingerprint identifying public key material.
+- [RFC 8725 — JWT Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): algorithm allowlists, issuer/audience validation, confusion attacks, and token types.
+- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): access token JWT claims/profile and audience.
 - [RFC 6749 — OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749): AS, RS, client, grant, access/refresh tokens.
-- [RFC 9700 — OAuth 2.0 Security Best Current Practice](https://www.rfc-editor.org/rfc/rfc9700): token theft, audience restriction, sender constraints và refresh security.
-- [RFC 9449 — OAuth 2.0 DPoP](https://www.rfc-editor.org/rfc/rfc9449): sender-constrained tokens, client proofs và replay.
-- [RFC 8705 — OAuth 2.0 mTLS](https://www.rfc-editor.org/rfc/rfc8705): certificate-bound access tokens và OAuth client authentication.
-- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): opaque tokens, active state và cache.
-- [OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html): OIDC ID token validation và encrypted ID token requirements.
-- [OpenID Connect Dynamic Client Registration 1.0](https://openid.net/specs/openid-connect-registration-1_0.html): client registration, JWKS và ID token encryption metadata.
+- [RFC 9700 — OAuth 2.0 Security Best Current Practice](https://www.rfc-editor.org/rfc/rfc9700): token theft, audience restriction, sender constraints, and refresh security.
+- [RFC 9449 — OAuth 2.0 DPoP](https://www.rfc-editor.org/rfc/rfc9449): sender-constrained tokens, client proofs, and replay.
+- [RFC 8705 — OAuth 2.0 mTLS](https://www.rfc-editor.org/rfc/rfc8705): certificate-bound access tokens and OAuth client authentication.
+- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): opaque tokens, active state, and caching.
+- [OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html): OIDC ID token validation and encrypted ID token requirements.
+- [OpenID Connect Dynamic Client Registration 1.0](https://openid.net/specs/openid-connect-registration-1_0.html): client registration, JWKS, and ID token encryption metadata.
 - [Nimbus JOSE + JWT API — ECDHEncrypter](https://javadoc.io/doc/com.nimbusds/nimbus-jose-jwt/latest/com/nimbusds/jose/crypto/ECDHEncrypter.html): Java ECDH JWE sender support.
 - [Nimbus JOSE + JWT API — ECDHDecrypter](https://javadoc.io/doc/com.nimbusds/nimbus-jose-jwt/latest/com/nimbusds/jose/crypto/ECDHDecrypter.html): Java ECDH JWE recipient support.
 - [Nimbus JOSE + JWT API — X25519Encrypter](https://javadoc.io/doc/com.nimbusds/nimbus-jose-jwt/latest/com/nimbusds/jose/crypto/X25519Encrypter.html): X25519 JWE encryption.
 - [Nimbus JOSE + JWT API — X25519Decrypter](https://javadoc.io/doc/com.nimbusds/nimbus-jose-jwt/latest/com/nimbusds/jose/crypto/X25519Decrypter.html): X25519 JWE decryption.
-- [Spring Security Reference — OAuth2 Resource Server JWT](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/jwt.html): issuer/public signing key validation; ứng dụng encrypted JWT cần tích hợp decoder phù hợp.
-- [OWASP JSON Web Token for Java Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/JSON_Web_Token_for_Java_Cheat_Sheet.html): JWT handling, key management và token misuse.
-- [OWASP Key Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Key_Management_Cheat_Sheet.html): phân phối khóa, lifecycle, key compromise và key use separation.
-- [OWASP Cryptographic Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cryptographic_Storage_Cheat_Sheet.html): mã hóa, khóa, AEAD và secret storage.
+- [Spring Security Reference — OAuth2 Resource Server JWT](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/jwt.html): issuer/public signing key validation; encrypted JWT apps require integrating a matching decoder.
+- [OWASP JSON Web Token for Java Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/JSON_Web_Token_for_Java_Cheat_Sheet.html): JWT handling, key management, and token misuse.
+- [OWASP Key Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Key_Management_Cheat_Sheet.html): key distribution, lifecycle, key compromise, and key use separation.
+- [OWASP Cryptographic Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cryptographic_Storage_Cheat_Sheet.html): encryption, keys, AEAD, and secret storage.

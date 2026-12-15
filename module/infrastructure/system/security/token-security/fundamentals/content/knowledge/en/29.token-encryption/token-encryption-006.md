@@ -1,42 +1,42 @@
-# Token size khi mã hóa
+# Token Size When Encrypted
 
-**Token size khi mã hóa** là bài toán ước lượng và kiểm soát **độ dài của security token sau khi đóng gói/mã hóa**, đặc biệt là **JSON Web Encryption (JWE)** được dùng để giữ bí mật claims trong JWT hoặc payload. Một token có vài trăm byte JSON có thể trở thành chuỗi hàng nghìn ký tự do **Base64url, JOSE header, khóa nội dung được mã hóa, IV/nonce, authentication tag, chữ ký lồng nhau và metadata chọn khóa**.
+**Token size when encrypted** is the engineering problem of estimating and controlling the **length of a security token after packaging/encryption**, especially **JSON Web Encryption (JWE)** used to keep JWT claims or payloads confidential. A token of a few hundred bytes of JSON can expand into a string of thousands of characters due to **Base64url, JOSE headers, encrypted content keys, IVs/nonces, authentication tags, nested signatures, and key-selection metadata**.
 
-Bài học thuộc chương **Token encryption** của module **SECURITY_TOKEN_SECURITY_FUNDAMENTALS**, kết nối mô hình tin cậy và vòng đời token, JWT/opaque token, access/refresh/ID token, xác thực và phân quyền OAuth 2.0/OIDC, claims, scope, audience, lưu trữ, thu hồi và phòng chống token bị đánh cắp/phát lại.
+This lesson belongs to the **Token encryption** chapter of module **SECURITY_TOKEN_SECURITY_FUNDAMENTALS**, connecting trust models and token lifecycles, JWT/opaque tokens, access/refresh/ID tokens, OAuth 2.0/OIDC authentication and authorization, claims, scope, audience, storage, revocation, and preventing token theft/replay.
 
-**Nguyên tắc:** mã hóa **không phải cách giảm kích thước token**. JWE bảo vệ bí mật plaintext và integrity của ciphertext với thuật toán/khóa thích hợp; token sau serialization thường **lớn hơn**, và vẫn để lộ metadata cùng độ dài. Tối ưu bắt đầu bằng **giảm claims và chọn đúng token/transport architecture**, không phải cắt IV, tag hay signature.
+**Principle:** encryption **is not a way to shrink token size**. JWE protects plaintext confidentiality and ciphertext integrity under suitable algorithms/keys; serialized tokens are usually **larger**, and still expose metadata and length. Optimization starts with **minimizing claims and choosing the right token/transport architecture**, not truncating IVs, tags, or signatures.
 
-## 1. “Kích thước token” là đại lượng nào?
+## 1. What Quantity Is "Token Size"?
 
-| Phép đo | Ví dụ | Điểm cần nhớ |
+| Measurement | Example | Key Point |
 |---|---|---|
-| **Plaintext bytes** | Claims JSON UTF-8: 1.024 byte | Đầu vào thực của content encryption |
-| **JWE Compact characters** | Chuỗi token dài 1.447 ký tự | Base64url, header, IV, tag, dấu chấm |
-| **HTTP header bytes** | `Authorization: Bearer <JWE>` | Thêm tên header, Bearer scheme và cấu trúc HTTP |
-| **Cookie bytes** | `__Host-session=<JWE>; ...` | Thêm cookie name, attributes và các cookies khác |
-| **JSON response bytes** | `{"access_token":"..."}` | Thêm field names, quotes, metadata, escaping |
-| **URI bytes** | URL có token trong query | Có thể tăng bởi encoding; **không nên đưa bearer token vào URL** |
-| **Wire bytes** | HTTP/2 HPACK, HTTP/3 QPACK, TLS | Không xóa logical header/RS parsing limits |
+| **Plaintext bytes** | UTF-8 JSON claims: 1,024 bytes | Actual input to content encryption |
+| **JWE Compact characters** | Token string 1,447 characters long | Base64url, header, IV, tag, dots |
+| **HTTP header bytes** | `Authorization: Bearer <JWE>` | Adds header name, Bearer scheme, and HTTP framing |
+| **Cookie bytes** | `__Host-session=<JWE>; ...` | Adds cookie name, attributes, and other cookies |
+| **JSON response bytes** | `{"access_token":"..."}` | Adds field names, quotes, metadata, escaping |
+| **URI bytes** | URL with token in query | Can grow via encoding; **never put bearer tokens in URLs** |
+| **Wire bytes** | HTTP/2 HPACK, HTTP/3 QPACK, TLS | Does not remove logical header/RS parsing limits |
 
-`String.length()` trong Java đo **UTF-16 code units**, không phải UTF-8 bytes. JavaScript `text.length` cũng đo code units, còn `new TextEncoder().encode(text).length` đo bytes. JWE Compact chỉ chứa ký tự Base64url ASCII và dấu `.` nên **một ký tự JWE Compact bằng một byte khi encode chuỗi đó dưới UTF-8**, khác với JSON claims có Unicode.
+Java's `String.length()` measures **UTF-16 code units**, not UTF-8 bytes. JavaScript `text.length` also counts code units, whereas `new TextEncoder().encode(text).length` measures bytes. Because JWE Compact contains only ASCII Base64url characters and `.`, **one JWE Compact character equals one byte when encoded as UTF-8**, unlike JSON claims containing Unicode.
 
-**Đặt ngân sách theo cả token length, serialized HTTP field và giới hạn từng hop**, không chỉ dựa trên số ký tự của input JSON.
+**Budget across token length, serialized HTTP fields, and each hop's limits**, not just the character count of the JSON input.
 
-## 2. Encoding, signing và encryption khác nhau
+## 2. Encoding, Signing, and Encryption Differ
 
-| Cơ chế | Có giữ bí mật claims? | Thêm gì vào size? | Mục đích |
+| Mechanism | Keeps Claims Secret? | What Does It Add to Size? | Purpose |
 |---|---|---|---|
-| **Base64url** | **Không** | Tăng khoảng 33% với dữ liệu lớn | Biểu diễn bytes bằng chữ URL-safe |
-| **JWS/JWT có chữ ký** | **Không** | Header, chữ ký và 2 dấu chấm | Toàn vẹn, xác minh nguồn ký theo trust model |
-| **JWE/JWT mã hóa** | **Có** với người không có key | Header, encrypted CEK, IV, tag, 4 dấu chấm | Confidentiality, ciphertext integrity |
-| **Nested JWS → JWE** | **Có** ở lớp ngoài | Overhead của **cả JWS lẫn JWE** | Ẩn claims và verify issuer signature |
-| **Opaque reference token** | Claims không có ngay trong token | Thường ngắn, tùy thiết kế AS | RS tra trạng thái/claims theo reference |
+| **Base64url** | **No** | ~33% growth for large data | Represents bytes using URL-safe characters |
+| **Signed JWS/JWT** | **No** | Header, signature, and 2 dots | Integrity, signer origin verification per trust model |
+| **Encrypted JWE/JWT** | **Yes** from parties lacking key | Header, encrypted CEK, IV, tag, 4 dots | Confidentiality, ciphertext integrity |
+| **Nested JWS → JWE** | **Yes** at outer layer | Overhead of **both JWS and JWE** | Hides claims and verifies issuer signature |
+| **Opaque reference token** | No claims embedded directly | Usually short, per AS design | RS looks up state/claims by reference |
 
-**JWT không mặc định là encrypted.** Signed JWT/JWS Compact có **ba segment** `header.payload.signature` và claims decode được. **JWE Compact có năm segment**. Một chuỗi có đủ số segment chỉ chứng minh cấu trúc sơ bộ, **không chứng minh token hợp lệ**.
+**A JWT is not encrypted by default.** Signed JWT/JWS Compact has **three segments** `header.payload.signature` and decodable claims. **JWE Compact has five segments**. Having the right segment count confirms only preliminary syntax, **not token validity**.
 
-## 3. Năm thành phần của JWE Compact
+## 3. Five Components of JWE Compact
 
-[RFC 7516](https://www.rfc-editor.org/rfc/rfc7516) định nghĩa chuỗi:
+[RFC 7516](https://www.rfc-editor.org/rfc/rfc7516) defines the string:
 
 ~~~text
 BASE64URL(UTF8(protected_header))
@@ -50,35 +50,35 @@ BASE64URL(ciphertext)
 BASE64URL(authentication_tag)
 ~~~
 
-| Segment | Nội dung trước Base64url | Độ dài phụ thuộc |
+| Segment | Content Before Base64url | What Determines Its Length |
 |---|---|---|
-| **1 — Protected header** | `alg`, `enc`, `kid`, `epk`, `cty`... | Header JSON đã serialize thành UTF-8 |
-| **2 — Encrypted key** | Content Encryption Key (CEK) được encrypt/wrap | Có thể rỗng (`dir` hoặc `ECDH-ES` direct) hoặc lớn (RSA) |
-| **3 — IV/nonce** | Initialization vector content-encryption | A256GCM thường 12 byte |
-| **4 — Ciphertext** | Plaintext đã encrypt (hoặc byte nén nếu `zip`) | GCM không nén: cùng byte length với plaintext |
-| **5 — Authentication tag** | AEAD/MAC tag | A256GCM thường 16 byte |
+| **1 — Protected header** | `alg`, `enc`, `kid`, `epk`, `cty`... | UTF-8 serialized header JSON |
+| **2 — Encrypted key** | Encrypted/wrapped Content Encryption Key (CEK) | Can be empty (`dir` or direct `ECDH-ES`) or large (RSA) |
+| **3 — IV/nonce** | Content-encryption initialization vector | A256GCM typically 12 bytes |
+| **4 — Ciphertext** | Encrypted plaintext (or compressed bytes if `zip`) | Uncompressed GCM: same byte length as plaintext |
+| **5 — Authentication tag** | AEAD/MAC tag | A256GCM typically 16 bytes |
 
 ~~~mermaid
 flowchart LR
-    P["Claims JSON hoặc inner JWS"] --> UTF["UTF-8 bytes"]
-    UTF --> ENC["Encrypt với Content Encryption Key"]
+    P["Claims JSON or inner JWS"] --> UTF["UTF-8 bytes"]
+    UTF --> ENC["Encrypt with Content Encryption Key"]
     IV["IV / nonce"] --> ENC
     ENC --> CT["Ciphertext"]
     ENC --> TAG["Authentication tag"]
     HEAD["Protected JOSE header"] --> OUT["5 Base64url segments + 4 dots"]
-    KEY["Encrypted CEK hoặc empty"] --> OUT
+    KEY["Encrypted CEK or empty"] --> OUT
     IV --> OUT
     CT --> OUT
     TAG --> OUT
 ~~~
 
-**Segment #2 rỗng là hợp lệ** với `alg=dir` và `ECDH-ES` direct. Ví dụ cấu trúc `HEADER..IV.CIPHERTEXT.TAG` có **hai dấu chấm liên tiếp**. Không được bỏ hẳn segment đó vì JWE Compact vẫn luôn có **năm vị trí**.
+**An empty segment #2 is valid** for `alg=dir` and direct `ECDH-ES`. For instance, `HEADER..IV.CIPHERTEXT.TAG` has **two consecutive dots**. Never omit that segment entirely, as JWE Compact always has **five positions**.
 
-**Chú ý:** JWE **JSON Serialization** có cấu trúc khác và có thể chứa nhiều recipients. Công thức năm phần chỉ áp dụng cho **Compact Serialization**.
+**Note:** JWE **JSON Serialization** uses a different structure and can carry multiple recipients. The five-part formula applies only to **Compact Serialization**.
 
-## 4. Base64url không padding tăng kích thước thế nào?
+## 4. How Unpadded Base64url Expands Size
 
-Với `n` byte, Base64url không padding theo JOSE tạo `B(n)` ký tự:
+For `n` bytes, unpadded Base64url per JOSE produces `B(n)` characters:
 
 \[
 B(n)=4\left\lfloor\frac{n}{3}\right\rfloor+
@@ -89,172 +89,172 @@ B(n)=4\left\lfloor\frac{n}{3}\right\rfloor+
 \end{cases}
 \]
 
-Điều này tương đương `ceil(4*n/3)` với `n` nguyên không âm; **không được dùng `4*ceil(n/3)`** (đó là số ký tự Base64 tính cả padding).
+This equals `ceil(4*n/3)` for non-negative integers `n`; **never use `4*ceil(n/3)`** (that counts padded Base64 characters).
 
-| `n` byte | `B(n)` ký tự | Ứng dụng |
+| `n` bytes | `B(n)` chars | Application |
 |---:|---:|---|
-| 0 | 0 | Encrypted key segment rỗng |
-| 1 | 2 | Không còn `==` |
-| 2 | 3 | Không còn `=` |
-| 3 | 4 | Một nhóm Base64 đầy đủ |
-| 12 | 16 | IV AES-GCM |
-| 16 | 22 | Tag AES-GCM |
-| 32 | 43 | Thumbprint/32-byte value |
-| 40 | 54 | AES-KW wrap 32-byte CEK |
-| 64 | 86 | Chữ ký ECDSA P-256 raw JOSE |
+| 0 | 0 | Empty encrypted key segment |
+| 1 | 2 | Drops `==` |
+| 2 | 3 | Drops `=` |
+| 3 | 4 | Full Base64 group |
+| 12 | 16 | AES-GCM IV |
+| 16 | 22 | AES-GCM Tag |
+| 32 | 43 | Thumbprint / 32-byte value |
+| 40 | 54 | AES-KW wrap of 32-byte CEK |
+| 64 | 86 | Raw JOSE ECDSA P-256 signature |
 | 256 | 342 | RSA-2048 encrypted CEK/signature |
-| 1.024 | 1.366 | Payload lớn |
+| 1,024 | 1,366 | Large payload |
 
-**Không cộng raw bytes của năm segment rồi Base64url một lần.** JWE encode **mỗi segment riêng**; sai khác do rounding có thể làm công thức không chính xác, đặc biệt với payload nhỏ.
+**Do not sum raw bytes of all five segments and Base64url once.** JWE encodes **each segment independently**; rounding differences make a single combined calculation inaccurate, especially for small payloads.
 
-## 5. Công thức tổng độ dài JWE Compact
+## 5. Total JWE Compact Length Formula
 
-Đặt:
+Let:
 
-- `H` = protected header **UTF-8 bytes sau JSON serialization**.
-- `K` = encrypted CEK bytes, **0** nếu key-management direct.
+- `H` = protected header **UTF-8 bytes after JSON serialization**.
+- `K` = encrypted CEK bytes, **0** for direct key management.
 - `V` = IV bytes.
 - `C` = ciphertext bytes.
 - `T` = authentication-tag bytes.
 
-Khi đó:
+Then:
 
 \[
 \boxed{L_{\mathrm{JWE}}=B(H)+B(K)+B(V)+B(C)+B(T)+4}
 \]
 
-`+4` là **bốn dấu chấm**. Các số `H` và `K` phải dựa trên **thuật toán, key size, header thực**. Một thư viện JOSE có thể thêm `kid`/`cty`/`epk`/`zip` và thay đổi `H` ngay cả khi claims không đổi.
+`+4` accounts for the **four dots**. `H` and `K` must reflect the **actual algorithm, key size, and real header**. A JOSE library may add `kid`/`cty`/`epk`/`zip`, changing `H` even when claims stay constant.
 
-Với **A256GCM không nén**, cấu hình JOSE phổ biến có **IV 12 byte, tag 16 byte, ciphertext dài bằng plaintext bytes P**:
+For **uncompressed A256GCM**, the common JOSE profile uses **12-byte IV, 16-byte tag, and ciphertext length equal to plaintext bytes P**:
 
 \[
 L_{\mathrm{GCM}}=B(H)+B(K)+16+B(P)+22+4
 \]
 
-Hằng số `16`/`22` trong biểu thức này là **ký tự Base64url**, không phải IV/tag bytes. Nếu dùng `zip` hoặc algorithm block cipher có padding, **`C` không còn bằng `P`**.
+The constants `16`/`22` here are **Base64url character counts**, not raw IV/tag bytes. With `zip` or block ciphers using padding, **`C` no longer equals `P`**.
 
-## 6. Tính chính xác: alg=dir, enc=A256GCM
+## 6. Exact Calculation: alg=dir, enc=A256GCM
 
-Giả sử JWE dùng direct key management `alg=dir` và A256GCM. Protected header được serializer tạo **compact không whitespace**:
+Suppose a JWE uses direct key management `alg=dir` and A256GCM. The serializer produces a **compact whitespace-free** protected header:
 
 ~~~text
 {"alg":"dir","enc":"A256GCM"}
 ~~~
 
-Header này **29 byte UTF-8 → 39 ký tự Base64url**. Với `dir`, encrypted-key segment rỗng nên `K=0`. IV 12 byte → 16 ký tự; tag 16 byte → 22 ký tự.
+This header is **29 UTF-8 bytes → 39 Base64url characters**. For `dir`, the encrypted-key segment is empty, so `K=0`. 12-byte IV → 16 chars; 16-byte tag → 22 chars.
 
-Với plaintext `P` byte:
+For `P` plaintext bytes:
 
 \[
 L_{\mathrm{dir}}=39+0+16+B(P)+22+4
 =\boxed{81+B(P)}
 \]
 
-**Ví dụ P = 1.024 byte:**
+**Example P = 1,024 bytes:**
 
-| Thành phần | Bytes trước encoding | Ký tự sau Base64url |
+| Component | Bytes Before Encoding | Characters After Base64url |
 |---|---:|---:|
 | Protected header | 29 | 39 |
 | Encrypted CEK (`dir`) | 0 | 0 |
 | IV | 12 | 16 |
-| Ciphertext | 1.024 | 1.366 |
+| Ciphertext | 1,024 | 1,366 |
 | Tag | 16 | 22 |
-| Dấu chấm | — | 4 |
-| **Tổng** | — | **1.447** |
+| Dots | — | 4 |
+| **Total** | — | **1,447** |
 
-Đây là **kết quả chính xác cho header và tham số cụ thể**, không phải mọi token A256GCM đều dài như vậy.
+This is the **exact result for these specific headers and parameters**, not the length of every A256GCM token.
 
-**Security caveat:** `dir` yêu cầu key trực tiếp phù hợp (ví dụ 256-bit cho A256GCM) được quản lý an toàn. IV/nonce **không được tái sử dụng với cùng key** trong AES-GCM. Giảm vài trăm ký tự bằng cách dùng key chia sẻ rộng rãi có thể làm xấu đi trust model giữa AS và Resource Server.
+**Security caveat:** `dir` requires a properly sized direct key (e.g., 256-bit for A256GCM) managed securely. IVs/nonces **must never be reused under the same key** in AES-GCM. Shaving a few hundred characters by sharing a key broadly can degrade the trust model between AS and Resource Servers.
 
-## 7. Tính chính xác: RSA-OAEP-256 + A256GCM, RSA 2048-bit
+## 7. Exact Calculation: RSA-OAEP-256 + A256GCM, RSA 2048-bit
 
-JWE có thể encrypt một CEK cho người nhận bằng **RSA public key**, còn payload do AES-GCM mã hóa. `RSA-OAEP-256` **không trực tiếp mã hóa cả token JSON**; nó encrypt CEK.
+JWE can encrypt a CEK for a recipient with an **RSA public key**, while AES-GCM encrypts the payload. `RSA-OAEP-256` **does not directly encrypt the entire token JSON**; it encrypts the CEK.
 
-Header compact giả định:
+Assumed compact header:
 
 ~~~text
 {"alg":"RSA-OAEP-256","enc":"A256GCM"}
 ~~~
 
-Header **38 byte → 51 ký tự Base64url**. Với RSA modulus **2048-bit**, encrypted CEK là RSA ciphertext **256 byte → 342 ký tự**.
+Header **38 bytes → 51 Base64url chars**. With a **2048-bit** RSA modulus, the encrypted CEK is a **256-byte** RSA ciphertext → **342 chars**.
 
 \[
 L_{\mathrm{RSA2048}}=51+342+16+B(P)+22+4
 =\boxed{435+B(P)}
 \]
 
-Với plaintext `P=1.024` byte, `B(P)=1.366`, nên tổng là **435 + 1.366 = 1.801 ký tự**.
+With plaintext `P=1,024` bytes, `B(P)=1,366`, so the total is **435 + 1,366 = 1,801 characters**.
 
-| Segment | Ký tự |
+| Segment | Characters |
 |---|---:|
 | Header | 51 |
 | RSA-2048 encrypted CEK | 342 |
 | IV | 16 |
-| Ciphertext | 1.366 |
+| Ciphertext | 1,366 |
 | Tag | 22 |
-| 4 dấu chấm | 4 |
-| **Tổng** | **1.801** |
+| 4 dots | 4 |
+| **Total** | **1,801** |
 
-RSA dài hơn ví dụ `dir` **354 ký tự**, nhưng hai cách **khác nhau về phân phối key và quyền của recipient**. Không nên chọn `dir` chỉ để giảm size nếu mỗi RS cần khóa giải mã riêng.
+RSA adds **354 characters** over the `dir` example, yet the two approaches **differ in key distribution and recipient privilege boundaries**. Do not choose `dir` solely for size when each RS needs its own decryption key.
 
-## 8. Bảng kích thước theo payload không nén
+## 8. Size Table for Uncompressed Payloads
 
-Giả định **đúng hai header ví dụ** ở mục 6–7, A256GCM IV 12B/tag 16B, RSA 2048-bit, không `kid`/`cty`/`zip`/nested JWS, `P` là UTF-8 bytes:
+Assuming the **exact two example headers** from Sections 6–7, A256GCM 12B IV/16B tag, RSA 2048-bit, no `kid`/`cty`/`zip`/nested JWS, and `P` UTF-8 bytes:
 
 | Plaintext `P` (bytes) | `B(P)` | JWE `dir` (chars) | JWE RSA-2048 (chars) |
 |---:|---:|---:|---:|
 | 32 | 43 | 124 | 478 |
 | 256 | 342 | 423 | 777 |
-| 512 | 683 | 764 | 1.118 |
-| 1.024 | 1.366 | 1.447 | 1.801 |
-| 2.048 | 2.731 | 2.812 | 3.166 |
-| 3.072 | 4.096 | 4.177 | 4.531 |
-| 4.096 | 5.462 | 5.543 | 5.897 |
+| 512 | 683 | 764 | 1,118 |
+| 1,024 | 1,366 | 1,447 | 1,801 |
+| 2,048 | 2,731 | 2,812 | 3,166 |
+| 3,072 | 4,096 | 4,177 | 4,531 |
+| 4,096 | 5,462 | 5,543 | 5,897 |
 
-**Với payload lớn**, phần ciphertext Base64url chiếm ưu thế, tỷ lệ tăng gần 4/3. **Với payload nhỏ**, header/encrypted key/IV/tag là phần trăm overhead đáng kể. Bảng **không** chứng minh kích thước nào sẽ luôn vừa cookie/header ở từng hệ thống.
+**For large payloads**, Base64url ciphertext dominates, approaching a 4/3 growth factor. **For small payloads**, header/encrypted key/IV/tag form a substantial share of overhead. The table does **not** prove which sizes will fit cookies/headers in every system.
 
-## 9. Key-management algorithm và chi phí encrypted CEK
+## 9. Key-Management Algorithms and Encrypted CEK Overhead
 
-| `alg` / giả định | Encrypted key segment | Chi phí khác cần tính |
+| `alg` / Assumptions | Encrypted Key Segment | Other Costs to Account For |
 |---|---|---|
-| **`dir`** | Rỗng | Key sharing và IV uniqueness cần review |
-| **`RSA-OAEP-256`, RSA-2048** | 256B → 342 chars | `kid` và các header khác |
-| **`RSA-OAEP-256`, RSA-3072** | 384B → 512 chars | Lớn hơn, public/private-key policy riêng |
-| **`A256KW` + A256GCM** | Wrap CEK 32B → **40B = 54 chars** | Bảo vệ Key Encryption Key (KEK) |
-| **`ECDH-ES` direct** | Rỗng | `epk` public key trong header, có thể thêm `apu`/`apv` |
-| **`ECDH-ES+A256KW`** | 40B → 54 chars | `epk` header **và** wrapped key |
-| **`A256GCMKW`** | Wrapped CEK và thêm key-wrap IV/tag | IV/tag của key wrap thường nằm **trong header** |
-| **`PBES2-HS256+A128KW`** | Wrapped CEK và PBES2 parameters | `p2s`/`p2c` tăng size; password/KDF policy |
+| **`dir`** | Empty | Key sharing and IV uniqueness require review |
+| **`RSA-OAEP-256`, RSA-2048** | 256B → 342 chars | `kid` and other headers |
+| **`RSA-OAEP-256`, RSA-3072** | 384B → 512 chars | Larger, separate public/private-key policy |
+| **`A256KW` + A256GCM** | Wraps 32B CEK → **40B = 54 chars** | Protecting the Key Encryption Key (KEK) |
+| **`ECDH-ES` direct** | Empty | Public `epk` in header, optionally `apu`/`apv` |
+| **`ECDH-ES+A256KW`** | 40B → 54 chars | `epk` header **and** wrapped key |
+| **`A256GCMKW`** | Wrapped CEK plus key-wrap IV/tag | Key-wrap IV/tag typically live **inside the header** |
+| **`PBES2-HS256+A128KW`** | Wrapped CEK and PBES2 parameters | `p2s`/`p2c` increase size; password/KDF policy |
 
-**40-byte AES-KW** giả định CEK 32 byte cho `A256GCM`; content-encryption algorithm khác có CEK length khác. **ECDH-ES direct** có encrypted-key segment rỗng nhưng protected header chứa `epk`, nên không tự động ngắn hơn mọi cấu hình RSA. Phải đo **toàn bộ header được serialize**.
+**40-byte AES-KW** assumes a 32-byte CEK for `A256GCM`; other content-encryption algorithms use different CEK lengths. **Direct ECDH-ES** leaves `encrypted_key` empty, yet its protected header carries `epk`, so it is not automatically shorter than every RSA setup. Always measure the **entire serialized header**.
 
-## 10. CBC-HMAC không dùng công thức ciphertext = plaintext
+## 10. CBC-HMAC Does Not Use Ciphertext = Plaintext
 
-JOSE hỗ trợ content-encryption algorithms như `A128CBC-HS256` và `A256CBC-HS512`. Với AES-CBC + PKCS#7 padding, block size 16 byte:
+JOSE supports content-encryption algorithms like `A128CBC-HS256` and `A256CBC-HS512`. With AES-CBC + PKCS#7 padding and a 16-byte block size:
 
 \[
 C_{\mathrm{CBC}}=16\left(\left\lfloor\frac{P}{16}\right\rfloor+1\right)
 \]
 
-**Ngay cả khi P là bội số 16, cần thêm một block padding**.
+**Even when P is a multiple of 16, one full padding block is added.**
 
-| `enc` | IV | Authentication tag | Ciphertext |
+| `enc` | IV | Authentication Tag | Ciphertext |
 |---|---|---|---|
-| **`A256GCM`** | 12B → 16 chars | 16B → 22 chars | `P` bytes nếu không nén |
+| **`A256GCM`** | 12B → 16 chars | 16B → 22 chars | `P` bytes if uncompressed |
 | **`A128CBC-HS256`** | 16B → 22 chars | 16B → 22 chars | `16*(floor(P/16)+1)` bytes |
 | **`A256CBC-HS512`** | 16B → 22 chars | 32B → 43 chars | `16*(floor(P/16)+1)` bytes |
 
-Ví dụ header compact `{"alg":"dir","enc":"A128CBC-HS256"}` có **35B → 47 chars**. Với plaintext **1.024B**, CBC ciphertext **1.040B → 1.387 chars**. Tổng:
+For example, compact header `{"alg":"dir","enc":"A128CBC-HS256"}` is **35B → 47 chars**. With **1,024B** plaintext, CBC ciphertext is **1,040B → 1,387 chars**. Total:
 
 \[
 47+0+22+1387+22+4=\boxed{1482}
 \]
 
-So với **1.447** của `dir+A256GCM` cùng plaintext, CBC-HMAC dài thêm **35 chars** trong ví dụ. **Không chọn thuật toán chỉ vì vài chục chars**; phải dựa crypto policy và thư viện chuẩn, không tự ráp AES-CBC/HMAC dễ phát sinh padding-oracle/validation errors.
+Compared to **1,447** for `dir+A256GCM` on the same plaintext, CBC-HMAC adds **35 chars** in this example. **Never pick algorithms to save a few dozen characters**; rely on crypto policy and standard libraries rather than hand-assembling AES-CBC/HMAC, which risks padding-oracle and validation bugs.
 
-## 11. Unicode, JSON escaping và claims làm byte length khó đoán
+## 11. Unicode, JSON Escaping, and Claims Make Byte Length Hard to Predict
 
-Ví dụ claims chứa tiếng Việt:
+Example claims containing Vietnamese text:
 
 ~~~json
 {
@@ -265,84 +265,84 @@ Ví dụ claims chứa tiếng Việt:
 }
 ~~~
 
-- ASCII thường chiếm **1 byte/ký tự**; nhiều ký tự Unicode có dấu chiếm 2–3 byte UTF-8; emoji thường 4 byte.
-- Serializer có thể ghi Unicode trực tiếp hoặc escape một phần thành `\\uXXXX`; số byte khác.
-- Pretty JSON thêm whitespace/indentation; compact JSON thường ngắn hơn.
-- JSON object field name/order, arrays, UUIDs, resource/permission lists làm payload tăng.
-- Java `String.length()` đo UTF-16 code units nên không dùng để suy JWE ciphertext length.
+- ASCII typically takes **1 byte/char**; many accented Unicode characters take 2–3 UTF-8 bytes; emojis typically take 4 bytes.
+- Serializers may emit raw Unicode or escape portions as `\uXXXX`; byte counts differ.
+- Pretty-printed JSON adds whitespace/indentation; compact JSON is shorter.
+- JSON field names/ordering, arrays, UUIDs, and resource/permission lists grow payload size.
+- Java's `String.length()` counts UTF-16 code units, so never use it directly to infer JWE ciphertext length.
 
-**Đo `json.getBytes(UTF_8).length` sau serialization thật**, không lấy số ký tự bản hiển thị. Không rút ngắn **tên claim chuẩn** như `iss`, `aud`, `exp` nếu điều đó làm sai JWT/OAuth/OIDC profile.
+**Measure `json.getBytes(UTF_8).length` after real serialization**, not display character length. Never abbreviate **standard claim names** like `iss`, `aud`, `exp` if doing so violates JWT/OAuth/OIDC profiles.
 
-## 12. Nested JWS→JWE: cộng chi phí cả hai lớp
+## 12. Nested JWS→JWE: Adding Overhead from Both Layers
 
-Khi cần **bí mật claims** và chứng minh **issuer đã ký**, có thể sign JWT thành JWS Compact, rồi encrypt **chính chuỗi JWS** thành JWE:
+When both **claim confidentiality** and **issuer signature proof** are needed, you can sign the JWT into a JWS Compact and then encrypt **that entire JWS string** into a JWE:
 
 ~~~mermaid
 flowchart LR
     CLAIMS["Claims JSON P bytes"] --> SIGN["JWS Compact: header.payload.signature"]
-    SIGN --> ENC["JWE: encrypt toàn bộ JWS Compact"]
-    ENC --> RS["Recipient decrypt"]
-    RS --> VERIFY["Verify JWS signature rồi validate claims"]
+    SIGN --> ENC["JWE: encrypt entire JWS Compact"]
+    ENC --> RS["Recipient decrypts"]
+    RS --> VERIFY["Verify JWS signature then validate claims"]
 ~~~
 
-JWS Compact có **ba segments**, tức:
+JWS Compact has **three segments**, meaning:
 
 \[
 L_{\mathrm{JWS}}=B(JH)+B(P)+B(S)+2
 \]
 
-`JH` = JWS protected-header bytes, `P` = claims bytes, `S` = signature bytes. Với JWS RS256/RSA-2048, signature 256B → 342 chars. Giả sử header compact:
+`JH` = JWS protected-header bytes, `P` = claims bytes, `S` = signature bytes. With RS256/RSA-2048 JWS, signature is 256B → 342 chars. Suppose compact header is:
 
 ~~~text
 {"alg":"RS256","typ":"at+jwt"}
 ~~~
 
-Header có **30B → 40 chars**. Nếu claims `P=1.024B`:
+Header is **30B → 40 chars**. If claims `P=1,024B`:
 
 \[
 L_{\mathrm{JWS}}=40+1366+342+2=\boxed{1750}
 \]
 
-Outer JWE `dir+A256GCM` có header compact:
+Outer JWE `dir+A256GCM` with compact header:
 
 ~~~text
 {"alg":"dir","enc":"A256GCM","cty":"JWT"}
 ~~~
 
-Header **41B → 55 chars**, ciphertext plaintext là **JWS Compact 1.750 ASCII bytes → 2.334 Base64url chars**:
+Header is **41B → 55 chars**, ciphertext plaintext is the **1,750-ASCII-byte JWS Compact → 2,334 Base64url chars**:
 
 \[
 L_{\mathrm{nested,dir}}=55+0+16+2334+22+4=\boxed{2431}
 \]
 
-Outer `RSA-OAEP-256+A256GCM` với header:
+Outer `RSA-OAEP-256+A256GCM` with header:
 
 ~~~text
 {"alg":"RSA-OAEP-256","enc":"A256GCM","cty":"JWT","kid":"as-k-2026"}
 ~~~
 
-Header **68B → 91 chars**, encrypted CEK 342 chars, nên:
+Header is **68B → 91 chars**, encrypted CEK 342 chars, yielding:
 
 \[
 L_{\mathrm{nested,RSA}}=91+342+16+2334+22+4=\boxed{2809}
 \]
 
-| Biểu diễn cùng claims gốc 1.024B | Size minh họa |
+| Representation of Same 1,024B Original Claims | Illustrative Size |
 |---|---:|
-| Claims JSON raw | 1.024 bytes |
-| JWE `dir+A256GCM` (không nested) | 1.447 chars |
-| JWE RSA-OAEP-256/RSA-2048 (không nested) | 1.801 chars |
-| JWS RS256/RSA-2048 | 1.750 chars |
-| **Nested JWS→JWE dir** | **2.431 chars** |
-| **Nested JWS→JWE RSA-2048** | **2.809 chars** |
+| Raw claims JSON | 1,024 bytes |
+| JWE `dir+A256GCM` (non-nested) | 1,447 chars |
+| JWE RSA-OAEP-256/RSA-2048 (non-nested) | 1,801 chars |
+| JWS RS256/RSA-2048 | 1,750 chars |
+| **Nested JWS→JWE dir** | **2,431 chars** |
+| **Nested JWS→JWE RSA-2048** | **2,809 chars** |
 
-**Cảnh báo:** các con số giả định **chính xác header compact ví dụ**, signature size và không nén. Với `kid`, `epk`, key size khác hoặc JSON escape khác, phải tính lại.
+**Warning:** these numbers assume the **exact illustrative compact headers**, signature sizes, and no compression. With `kid`, `epk`, different key sizes, or different JSON escaping, recalculate.
 
-**Không phải mọi JWE bắt buộc lồng JWS**. Nhưng với RSA public-key JWE, **bất kỳ ai giữ public key recipient đều có thể encrypt JWE cho recipient**, nên decrypt/tag thành công **không tự xác minh issuer là AS**. Inner signed JWS hoặc trust mechanism được thiết kế đúng sẽ bảo vệ issuer authenticity khi cần.
+**Not every JWE must nest a JWS.** Yet with RSA public-key JWE, **anyone holding the recipient public key can encrypt a JWE for that recipient**, so decrypt/tag success **does not prove AS is the issuer**. An inner signed JWS or well-designed trust mechanism protects issuer authenticity when needed.
 
-## 13. Header metadata có thể làm JWE nở lớn
+## 13. Header Metadata Can Bloat JWE Size
 
-Header cơ bản `{"alg":"dir","enc":"A256GCM"}` là **29B**, nhưng production có thể thêm:
+A basic header `{"alg":"dir","enc":"A256GCM"}` is **29B**, yet production may add:
 
 ~~~json
 {
@@ -354,48 +354,48 @@ Header cơ bản `{"alg":"dir","enc":"A256GCM"}` là **29B**, nhưng production 
 }
 ~~~
 
-Các field ảnh hưởng `H`:
+Fields impacting `H`:
 
-- `kid` chọn khóa, **không phải secret**, có thể dài nếu tên khóa/certification path dài.
-- `cty` mô tả content, thường `JWT` trong nested JWS→JWE.
-- `typ` phân biệt token/object type ở layer phù hợp; không thay token-purpose validation.
-- `epk` (ECDH-ES) chứa ephemeral public-key JWK (`kty`, `crv`, `x`, `y`), có thể thêm hàng trăm ký tự.
-- `apu`/`apv`, `p2s`/`p2c`, `iv`/`tag` cho key wrap, certificate references `x5c`... đều tăng size.
-- `zip` thêm compression metadata và đổi length của ciphertext sau nén.
+- `kid` selects the key, is **not a secret**, and can grow long if key names or certificate paths are verbose.
+- `cty` describes content, usually `JWT` in nested JWS→JWE.
+- `typ` distinguishes token/object types at the right layer; never replaces token-purpose validation.
+- `epk` (ECDH-ES) embeds an ephemeral public-key JWK (`kty`, `crv`, `x`, `y`), adding hundreds of characters.
+- `apu`/`apv`, `p2s`/`p2c`, key-wrap `iv`/`tag`, and certificate references `x5c` all add size.
+- `zip` adds compression metadata and alters ciphertext length after compression.
 
-**Protected JWE header chỉ Base64url-encode, không encrypt.** Người nhìn thấy JWE có thể đọc `alg`, `enc`, `kid` và metadata trong protected header. Không đưa email, PII, access token/refresh token hay credential khác vào header tùy ý.
+**Protected JWE headers are only Base64url-encoded, not encrypted.** Anyone seeing the JWE can read `alg`, `enc`, `kid`, and protected-header metadata. Never place emails, PII, access/refresh tokens, or other credentials in headers arbitrarily.
 
-## 14. Compression zip=DEF: đôi khi giảm size, nhưng tăng rủi ro side channel
+## 14. Compression `zip=DEF`: Sometimes Shrinks Size, Yet Raises Side-Channel Risk
 
-JWE cho phép tùy chọn `zip` trong protected header; giá trị chuẩn thường gặp là **`DEF`**. Compression diễn ra **trước content encryption**, nên:
+JWE supports an optional `zip` protected header parameter; the standard value commonly seen is **`DEF`**. Compression occurs **before content encryption**, so:
 
 ~~~text
-JSON claims hoặc nested JWS
+JSON claims or nested JWS
     |
     +-- (Optional) DEFLATE -> compressed bytes P'
     |
-    +-- Content encryption -> ciphertext C=P' với GCM
+    +-- Content encryption -> ciphertext C=P' for GCM
     |
-    +-- Base64url từng segment -> JWE Compact
+    +-- Base64url each segment -> JWE Compact
 ~~~
 
-Khi payload nén từ `P` xuống `P'` byte:
+When payload compresses from `P` down to `P'` bytes:
 
 \[
 L_{\mathrm{zip+GCM}}=B(H_{\mathrm{zip}})+B(K)+16+B(P')+22+4
 \]
 
-**Không thể suy `P'` chỉ từ `P` bằng một hệ số cố định.** JSON lặp có thể nén mạnh; ciphertext-looking data, các giá trị ngẫu nhiên hoặc plaintext quá nhỏ có thể **không giảm, thậm chí tăng**. Header thêm `zip` cũng làm `H` lớn hơn.
+**You cannot derive `P'` from `P` via a fixed ratio.** Repetitive JSON may compress heavily; ciphertext-like data, random values, or tiny plaintexts may **not shrink or may even grow**. Adding `zip` to the header also increases `H`.
 
-### Rủi ro compression length oracle
+### Compression Length Oracle Risk
 
-Kẻ tấn công có thể kiểm soát một phần plaintext được nén **cùng bí mật** (token, session secrets hoặc PII), yêu cầu hệ thống phát nhiều ciphertext, sau đó quan sát **sự thay đổi độ dài**. Dù ciphertext không đọc được, length pattern có thể rò thông tin qua compression side channel.
+An attacker may control part of plaintext compressed **alongside secrets** (tokens, session secrets, or PII), trigger many ciphertexts, and observe **length variations**. Even without reading ciphertext, length patterns can leak data via a compression side channel.
 
-**Không bật `zip=DEF` mặc định chỉ để ép token vừa cookie/header**. Cần threat model cho input attacker-controlled, secret co-compression, số lần quan sát, URL/header transport và các biện pháp giảm rủi ro. Mã hóa **không xóa độ dài bản mã khỏi thứ mà người ngoài có thể đo**.
+**Never enable `zip=DEF` by default just to squeeze a token into a cookie/header.** Threat-model attacker-controlled input, secret co-compression, observation volume, URL/header transport, and mitigations. Encryption **does not hide ciphertext length from external observers**.
 
-## 15. JWE JSON Serialization và nhiều recipients
+## 15. JWE JSON Serialization and Multiple Recipients
 
-**JWE General JSON Serialization** có thể chứa nhiều recipients để các bên nhận khác nhau giải cùng ciphertext qua encrypted CEK riêng:
+**JWE General JSON Serialization** can hold multiple recipients so distinct receivers unlock the same ciphertext via separate encrypted CEKs:
 
 ~~~json
 {
@@ -416,22 +416,22 @@ Kẻ tấn công có thể kiểm soát một phần plaintext được nén **c
 }
 ~~~
 
-Đây là **cấu trúc JSON minh họa**, placeholders không phải token có thể decrypt thật.
+This is an **illustrative JSON structure**; placeholders are not real decryptable tokens.
 
-| Thành phần | Sizing consequence |
+| Component | Sizing Consequence |
 |---|---|
-| `protected` | Base64url của shared protected header |
-| `unprotected` hoặc recipient `header` | Plain JSON bytes trong envelope |
-| `iv`, `ciphertext`, `tag` | Có thể dùng chung cho recipients |
-| `recipients[]` | Mỗi recipient thêm JSON object/header/encrypted key |
-| JSON wrapper/whitespace | Field names, dấu nháy, dấu phẩy, brackets |
-| Outer API JSON response | Có thể còn một lớp serialize/escaping khác |
+| `protected` | Base64url of shared protected header |
+| `unprotected` or recipient `header` | Plain JSON bytes in envelope |
+| `iv`, `ciphertext`, `tag` | Shared across recipients |
+| `recipients[]` | Each recipient adds a JSON object/header/encrypted key |
+| JSON wrapper/whitespace | Field names, quotes, commas, brackets |
+| Outer API JSON response | Potentially another serialization/escaping layer |
 
-**Không dùng công thức năm segment của JWE Compact để tính JWE JSON**. Phải serialize envelope thật thành UTF-8, đo byte length và test number of recipients thực tế. Một ciphertext dùng chung không đồng nghĩa overhead recipients bằng 0.
+**Never use the five-segment JWE Compact formula for JWE JSON.** Serialize the actual envelope to UTF-8, measure byte length, and test realistic recipient counts. Sharing one ciphertext does not make multi-recipient overhead zero.
 
-## 16. HTTP Authorization header và giới hạn gateway
+## 16. HTTP Authorization Header and Gateway Limits
 
-Access token thường được gửi tới Resource Server bằng:
+Access tokens are typically sent to Resource Servers via:
 
 ~~~http
 GET /orders/123 HTTP/1.1
@@ -440,162 +440,162 @@ Authorization: Bearer <JWE_COMPACT_TOKEN>
 Accept: application/json
 ~~~
 
-Token dài làm tăng kích thước header. Trên đường đi, mỗi thành phần có thể áp dụng giới hạn **riêng**:
+Long tokens inflate header size. Along the path, each hop may enforce **its own** limit:
 
-- Một header value hoặc header field.
-- Tổng số và tổng bytes các headers.
-- HTTP/2/HTTP/3 **header list size sau giải nén**.
+- Single header value or header field.
+- Total header count and total header bytes.
+- HTTP/2/HTTP/3 **decompressed header list size**.
 - Upstream reverse proxy, API gateway, CDN, WAF, load balancer.
 - Servlet container/Java framework, gRPC gateway, service mesh.
 
-**Không có một ngưỡng chung 8 KB/16 KB/32 KB áp dụng cho mọi hạ tầng.** Khi vượt hạn mức, có thể trả **431 Request Header Fields Too Large**, 400, đôi khi 413, đóng kết nối hoặc lỗi gateway riêng tùy implementation. Không phải tất cả tình huống đều báo 431.
+**No single 8 KB / 16 KB / 32 KB threshold applies across all infrastructure.** Exceeding limits may return **431 Request Header Fields Too Large**, 400, sometimes 413, drop connections, or return gateway-specific errors. Not every component reports 431.
 
-### HPACK/QPACK có khiến JWE “nhỏ” đi không?
+### Do HPACK/QPACK Make JWE "Smaller"?
 
-HTTP/2 HPACK và HTTP/3 QPACK có thể nén một phần representation trên wire, nhưng:
+HTTP/2 HPACK and HTTP/3 QPACK compress parts of wire representation, yet:
 
-- Proxy vẫn xử lý **giá trị logical headers**, và có thể enforce size sau decompression.
-- Header `Authorization` có giá trị bí mật, cần tránh indexing/caching gây rò.
-- RS phải parse/decrypt **toàn bộ token**.
-- Chi phí log, memory, crypto và framework vẫn tồn tại.
+- Proxies still process **logical header values** and often enforce limits post-decompression.
+- The `Authorization` header carries a secret value and should avoid indexing/caching that leaks it.
+- RS must still parse/decrypt **the full token**.
+- Logging, memory, crypto, and framework costs still apply.
 
-**Không chọn JWE quá lớn vì hy vọng HTTP/2 sẽ tự xử lý.** Đo header budgets trên **toàn đường** client → CDN → gateway → app.
+**Do not choose oversized JWEs hoping HTTP/2 will magically fix it.** Measure header budgets across the **entire path**: client → CDN → gateway → app.
 
-## 17. Cookie 4 KB: mức tham khảo, không phải cam kết toàn cầu
+## 17. The 4 KB Cookie Limit: A Reference Heuristic, Not a Global Guarantee
 
-Một số ứng dụng lưu session/token trong cookie:
+Some applications store sessions/tokens in cookies:
 
 ~~~http
 Set-Cookie: __Host-session=<ENCRYPTED_SESSION>; Path=/; Secure; HttpOnly; SameSite=Lax
 ~~~
 
-Nhiều browser áp dụng giới hạn gần **4 KB mỗi cookie**, nhưng giới hạn cụ thể, cách tính kích thước, số cookie và chính sách eviction khác nhau. Ngoài token còn có:
+Many browsers enforce limits around **4 KB per cookie**, yet exact thresholds, measurement rules, cookie counts, and eviction policies vary. Beyond the token itself, cookies include:
 
-- Cookie name + dấu `=`.
-- Cookie attributes và phạm vi domain/path.
-- Các cookie khác cùng đi trong request `Cookie`.
-- HTTP headers khác, limits của proxy/web server.
-- SameSite/Secure/HttpOnly requirements.
+- Cookie name + `=` sign.
+- Cookie attributes and domain/path scope.
+- Other cookies sent together in the `Cookie` header.
+- Other HTTP headers and proxy/web server limits.
+- `SameSite`/`Secure`/`HttpOnly` requirements.
 
-**Token 4.000 ký tự không bảo đảm vừa một cookie 4 KB**. Và browser lưu cookie được không có nghĩa gateway chịu được toàn bộ `Cookie` header khi hàng chục cookie cùng gửi.
+**A 4,000-character token is not guaranteed to fit a 4 KB cookie.** And browser storage succeeding does not mean gateways accept the aggregate `Cookie` header when dozens of cookies travel together.
 
-Ví dụ JWE `dir+A256GCM` không nén với `P=3.072B` theo bảng trên dài **4.177 ký tự**, **chưa có tên/attributes cookie**. Đây là dấu hiệu nên đổi kiến trúc hoặc giảm claims.
+For instance, uncompressed `dir+A256GCM` JWE with `P=3,072B` in the table above reaches **4,177 characters** **before cookie name/attributes**. That signals a need to change architecture or minimize claims.
 
-### Kiến trúc thường hợp lý
+### Usually Better Architecture
 
-Với **BFF/server-side session**, lưu token OAuth/JWE ở server-side store và chỉ gửi **opaque session identifier ngắn** qua cookie. Cookie nên có `Secure`, `HttpOnly`, `SameSite` thích hợp; ứng dụng cookie-authenticated vẫn phải có CSRF protection. Không chuyển refresh token vào cookie JavaScript-readable chỉ vì JWE đã che claims.
+With **BFF/server-side sessions**, keep OAuth/JWE tokens in server-side storage and send only a **short opaque session identifier** in the cookie. Cookies should carry `Secure`, `HttpOnly`, and appropriate `SameSite`; cookie-authenticated apps still need CSRF protection. Never move refresh tokens into JavaScript-readable cookies simply because JWE hid the claims.
 
-**Không cắt JWE thành nhiều cookie** nếu chưa có protocol an toàn bảo đảm thứ tự, toàn vẹn, replay resistance, atomic reassembly, expiry và cleanup. Chia cookie thường chỉ làm vấn đề quản lý phiên trở nên phức tạp hơn.
+**Never split a JWE across multiple cookies** unless you have a secure protocol guaranteeing ordering, integrity, replay resistance, atomic reassembly, expiry, and cleanup. Cookie splitting typically complicates session management unnecessarily.
 
-## 18. Token dài không phải lý do chuyển sang query/path/fragment
+## 18. Long Tokens Are No Reason to Move Credentials to Query/Path/Fragment
 
-Không biến API thành:
+Never turn an API into:
 
 ~~~text
-GET /orders?access_token=<JWE_TOKEN>   # KHÔNG LÀM
+GET /orders?access_token=<JWE_TOKEN>   # DO NOT DO THIS
 ~~~
 
-Dù ciphertext không đọc trực tiếp được, **cả JWE bearer token vẫn là credential có thể bị sao chép để replay** nếu thiếu sender binding. URL có thể lọt vào reverse proxy/CDN logs, browser history, analytics, cache, link sharing hoặc HTTP `Referer` (tùy policy), và fragment có thể bị JavaScript/telemetry/history đọc.
+Even if ciphertext is unreadable, **a JWE bearer token remains a copyable credential for replay** without sender binding. URLs leak into reverse proxy/CDN logs, browser history, analytics, caches, link sharing, or HTTP `Referer` (depending on policy), while fragments can be read by JavaScript/telemetry/history.
 
-**Base64url URL-safe chỉ nói chuỗi token dễ đặt trong URL về mặt cú pháp**, không có nghĩa việc đưa credential vào URL là bảo mật.
+**Base64url being URL-safe means only that characters are syntactically safe in URLs**, not that placing credentials in URLs is secure.
 
-Không chuyển bearer token thành HTTP GET query hoặc custom form body chỉ để vượt giới hạn Authorization header. `RFC 6750` ưu tiên bearer token trong Authorization header; các phương thức khác có điều kiện sử dụng chặt và thêm rủi ro transport/logging.
+Never move bearer tokens into HTTP GET queries or custom form bodies merely to bypass Authorization header limits. `RFC 6750` prefers bearer tokens in the Authorization header; alternative methods carry strict preconditions and extra transport/logging risks.
 
-Nếu header token quá lớn: **giảm claims, dùng BFF/reference token hoặc thay đổi token profile**. Điều chỉnh gateway limit chỉ khi threat model và sản phẩm thật sự yêu cầu, có headroom/rate limits hợp lý.
+If header tokens grow too large: **minimize claims, use BFF/reference tokens, or revise the token profile**. Increase gateway limits only when threat model and product requirements genuinely warrant it, with safe headroom and rate limits.
 
-## 19. Tối giản claims trước khi mã hóa
+## 19. Minimize Claims Before Encrypting
 
-Size giảm bền vững nhất bằng cách bỏ dữ liệu **không cần thiết cho quyết định security tại recipient**.
+The most durable size reduction comes from dropping data **unneeded for security decisions at the recipient**.
 
-| Claim/data | Có cần trong token? | Cách xử lý |
+| Claim/Data | Needed in Token? | How to Handle |
 |---|---|---|
-| `iss`, `aud`, `sub`, `exp`, `iat`, `jti` | Theo JWT/token profile | Giữ trường bắt buộc, validate đúng semantics |
-| `scope` hoặc `scp` | Khi AS/RS contract cần | Chỉ scope được cấp, không sao chép mọi permission |
-| `tenant_id` | Khi RS cần tenant isolation | Dùng định danh có nghĩa rõ, không serialize toàn tenant object |
-| Vài roles/entitlements | Có thể, nếu scope phù hợp | Tránh role tree/permission tree khổng lồ |
-| Danh sách hàng nghìn object IDs | **Thường không** | RS kiểm tra object-level ACL bằng service/DB |
-| Email/phone/address/PII | Hạn chế theo data minimization | Truy xuất từ profile server khi thực sự cần |
-| Avatar, UI preferences, locale, debug | Thường **không** cho AT | Gửi qua endpoint user profile |
-| Full user object/serialized Java entity | **Không** | Rủi ro rò PII, nặng và stale |
-| Password/RT/secret khác | **Tuyệt đối không** | Không lồng credential bí mật vào claims |
+| `iss`, `aud`, `sub`, `exp`, `iat`, `jti` | Per JWT/token profile | Keep required fields; validate semantics |
+| `scope` or `scp` | When AS/RS contract needs it | Include only granted scopes, not every permission |
+| `tenant_id` | When RS needs tenant isolation | Use clear identifier, never serialize whole tenant object |
+| Small set of roles/entitlements | Possibly, if profile fits | Avoid huge role/permission trees |
+| Lists of thousands of object IDs | **Usually no** | RS checks object-level ACL via service/DB |
+| Email/phone/address/PII | Restrict per data minimization | Fetch from profile server when truly needed |
+| Avatar, UI preferences, locale, debug | Usually **not** for ATs | Serve via user profile endpoint |
+| Full user object / serialized Java entity | **No** | PII leakage risk, bloated, and stale |
+| Passwords / RTs / other secrets | **Absolutely not** | Never nest secret credentials in claims |
 
-Đừng tự đổi `exp` thành `e` hay `aud` thành `a` để tiết kiệm vài bytes nếu phá chuẩn. Với API cần quá nhiều quyền động, cân nhắc **opaque reference token + introspection** hoặc JWT tối giản và RS tra chính sách.
+Never rename `exp` to `e` or `aud` to `a` to save a few bytes if it breaks standards. For APIs with highly dynamic permissions, consider **opaque reference tokens + introspection** or minimal JWTs with RS policy lookups.
 
-### Claims lớn gây lỗi vận hành ngoài size
+### Large Claims Cause Operational Bugs Beyond Size
 
-Token chứa permission tree lớn dễ **stale** khi quyền thay đổi, tăng thời gian crypto, gây khó khăn thu hồi và phát tán PII. **Scope không thay object-level authorization**: user có `orders:read` vẫn không tự có quyền đọc order của tenant khác.
+Tokens carrying large permission trees easily become **stale** when permissions change, slow down cryptographic operations, complicate revocation, and spread PII. **Scopes do not replace object-level authorization**: a user with `orders:read` still cannot read another tenant's orders.
 
-## 20. Chọn opaque, JWS hay JWE theo trust model
+## 20. Choosing Opaque, JWS, or JWE by Trust Model
 
-| Tiêu chí | Opaque reference AT | JWS access JWT | JWE encrypted JWT |
+| Criterion | Opaque Reference AT | JWS Access JWT | JWE Encrypted JWT |
 |---|---|---|---|
-| Claims nhìn thấy trong token | Không chứa trực tiếp | Decode được | Cần decrypt key |
-| Size | Thường ngắn, tùy AS | Header + payload + signature | 5 segments + crypto overhead |
-| RS xử lý | Introspection/lookup tin cậy | Verify signature, issuer/aud/exp/scope | Decrypt, verify issuer/authenticity/claims; JWS inner nếu profile dùng |
-| Thu hồi | AS trạng thái, cache có delay | Denylist/short TTL/AS state nếu cần | Tương tự JWT, encryption **không tự revoke** |
+| Claims visible inside token | Not directly embedded | Decodable | Requires decryption key |
+| Size | Usually short, per AS | Header + payload + signature | 5 segments + crypto overhead |
+| RS processing | Trusted introspection/lookup | Verify signature, issuer/aud/exp/scope | Decrypt, verify issuer/authenticity/claims; inner JWS if profiled |
+| Revocation | AS state; cache introduces lag | Denylist/short TTL/AS state if needed | Same as JWT; encryption **does not auto-revoke** |
 | Key management | AS/RS introspection credentials | Signing JWKS/public keys | Private decryption keys, key distribution, rotation |
-| Khi phù hợp | Giảm claims lộ, muốn state lookup | Offline verification và RS tin cậy | Cần giấu claims khỏi holder/intermediary |
+| When suitable | Hide claims, centralized state lookup | Offline verification and trusted RSs | Must hide claims from holders/intermediaries |
 
-**Mã hóa không phải mặc định bắt buộc của access token**. Với OAuth 2.0/OIDC, **signed JWT access token** đã đủ cho nhiều trust models khi API được phép xem claims; JWE chỉ cần khi confidentiality tới recipient là yêu cầu thực. Opaque token có thể giảm size và cải thiện centralized revocation visibility nhưng thêm network/AS dependency.
+**Encryption is not mandatory by default for access tokens.** In OAuth 2.0/OIDC, **signed JWT access tokens** suffice for many trust models when APIs may inspect claims; JWE is warranted only when recipient confidentiality is a real requirement. Opaque tokens shrink size and improve centralized revocation visibility while adding network/AS dependencies.
 
-## 21. Decrypt thành công không đồng nghĩa token do issuer hợp lệ cấp
+## 21. Successful Decryption Does Not Mean a Valid Issuer Issued the Token
 
-JWE bảo vệ ciphertext integrity dưới CEK, nhưng **ai có thể tạo JWE hợp lệ** phụ thuộc key distribution:
+JWE protects ciphertext integrity under the CEK, yet **who can craft a valid JWE** depends on key distribution:
 
-- Với **RSA public-key encryption**, **bất kỳ ai có public key recipient** đều có thể encrypt dữ liệu cho recipient. Decrypt/tag success **không tự chứng minh Authorization Server đã phát hành token**.
-- Với `alg=dir`, các bên giữ **cùng symmetric key** đều có thể tạo ciphertext; recipient giữ key có thể không phân biệt nguồn tạo chỉ từ GCM tag.
-- Một inner **JWS ký bởi issuer** (sign-then-encrypt) có thể được recipient verify sau decrypt; hoặc hệ thống có cơ chế authentication nguồn phát khác đã threat-model đúng.
-- Recipient vẫn phải kiểm tra `iss`, `aud`, `exp`/`nbf`, token type/usage, scope và object/tenant ACL.
+- With **RSA public-key encryption**, **anyone holding the recipient public key** can encrypt data for that recipient. Decrypt/tag success **does not prove the Authorization Server issued the token**.
+- With `alg=dir`, all parties holding **the same symmetric key** can craft ciphertexts; a key-holding recipient cannot distinguish senders solely from the GCM tag.
+- An inner **JWS signed by the issuer** (sign-then-encrypt) lets the recipient verify origin after decrypting; otherwise the system must have a properly threat-modeled origin authentication mechanism.
+- The recipient must still validate `iss`, `aud`, `exp`/`nbf`, token type/usage, scope, and object/tenant ACLs.
 
-**Không tự viết JWT/JWE decryption parser** bằng cách decode Base64url rồi cho phép truy cập. Thư viện được bảo trì phải enforce allowlist `alg`/`enc`, key type, authenticated encryption/tag, nested JWS verification và claims.
+**Never hand-roll a JWT/JWE decryption parser** that Base64url-decodes and grants access. Maintained libraries must enforce `alg`/`enc` allowlists, key types, authenticated encryption/tags, nested JWS verification, and claims.
 
-**Không tin remote key URLs từ JOSE header** như `jku`/`x5u` nếu URL không đến từ metadata/key configuration đáng tin, vì có thể dẫn tới SSRF hoặc token forgery.
+**Never trust remote key URLs from JOSE headers** like `jku`/`x5u` unless anchored in trusted metadata/key configuration, as they lead to SSRF or token forgery.
 
-## 22. IV/nonce uniqueness, tag integrity và length side channel
+## 22. IV/Nonce Uniqueness, Tag Integrity, and Length Side Channels
 
-**Không cắt IV hoặc authentication tag để token ngắn hơn.**
+**Never truncate IVs or authentication tags to make tokens shorter.**
 
-### AES-GCM IV uniqueness
+### AES-GCM IV Uniqueness
 
-- A256GCM trong JOSE thường dùng 96-bit IV (12 bytes). **Không được reuse IV dưới cùng CEK**.
-- Với `dir` và key tồn tại lâu qua nhiều nodes/regions, cần quản lý nonce uniqueness phù hợp; random IV 96-bit cần quan tâm collision risk/budget, đặc biệt khi phát hành rất nhiều tokens.
-- Không chỉ dùng timestamp hoặc counter cục bộ dễ trùng sau crash/restart/backup restore.
-- Không tự gắn `jti` làm IV trừ khi có bảo đảm uniqueness mật mã/toàn cục và thư viện/profile hỗ trợ.
-- Với CEK mới cho mỗi JWE, vẫn dùng JOSE library đúng chuẩn và không suy rằng tag/IV là tùy chọn.
+- A256GCM in JOSE typically uses a 96-bit IV (12 bytes). **Never reuse an IV under the same CEK.**
+- With `dir` and long-lived keys across nodes/regions, engineer proper nonce uniqueness; random 96-bit IVs carry collision budgets that matter at high issuance volumes.
+- Never rely solely on timestamps or local counters that collide after crashes/restarts/backup restores.
+- Never plug `jti` in as IV unless global cryptographic uniqueness and library/profile support are guaranteed.
+- Even with fresh CEKs per JWE, use standard JOSE libraries and never treat tags/IVs as optional.
 
-### Ciphertext length cũng có thể rò thông tin
+### Ciphertext Length Can Also Leak Information
 
-Người không có key vẫn có thể quan sát **chiều dài token**, protected header `alg`/`enc`/`kid`, tần suất phát token và request pattern. Nếu payload length liên quan roles, account type hoặc secret, length khác nhau có thể gây **length side channel**. Với `zip`, rủi ro càng lớn nếu attacker kiểm soát một phần plaintext được nén cùng secret.
+Parties without the key can still observe **token length**, protected headers `alg`/`enc`/`kid`, issuance frequency, and request patterns. If payload length correlates with roles, account types, or secrets, length differences create a **length side channel**. With `zip`, the risk grows if an attacker controls part of plaintext compressed alongside secrets.
 
-Giảm bề mặt: payload shape ổn định theo policy, không nén chung attacker input+secret, rate limit issuance, không log raw JWE, cân nhắc padding ở lớp thích hợp khi threat model yêu cầu. **Padding luôn tăng size**; nó cần được cân nhắc chứ không phải giải pháp chung.
+Reduce surface: stabilize payload shapes per policy, avoid co-compressing attacker input with secrets, rate-limit issuance, never log raw JWEs, and consider padding at an appropriate layer when required by the threat model. **Padding always increases size**; apply judiciously rather than universally.
 
-## 23. Hiệu năng, throughput và sizing budget
+## 23. Performance, Throughput, and Sizing Budgets
 
-JWE lớn tác động tới:
+Oversized JWEs impact:
 
-- **Network bandwidth** vì token gửi mỗi request.
-- **Header parsing/buffer** ở CDN, gateway, servlet container và HTTP client.
-- **CPU** encrypt/decrypt AES-GCM; RSA-OAEP/ECDH key management; nested JWS signature verification.
-- **Memory/GC** do nhiều bản sao string và buffers trong Java hoặc browser.
-- **Mobile/IoT** có băng thông, CPU/pin và RAM hạn chế.
-- **Observability**: nếu log/tracing vô tình thu thập Authorization/Cookie headers, vừa tốn storage vừa rò bearer credential.
-- **Operational changes**: thêm `kid`, claims, tenant fields hoặc xoay key size có thể đẩy token vượt limit.
+- **Network bandwidth** since tokens travel on every request.
+- **Header parsing/buffers** at CDNs, gateways, servlet containers, and HTTP clients.
+- **CPU** for AES-GCM encrypt/decrypt, RSA-OAEP/ECDH key management, and nested JWS signature verification.
+- **Memory/GC** from string copies and buffers in Java or browsers.
+- **Mobile/IoT** devices with constrained bandwidth, CPU/battery, and RAM.
+- **Observability**: accidentally capturing Authorization/Cookie headers wastes storage and leaks bearer credentials.
+- **Operational changes**: adding `kid`, claims, tenant fields, or increasing key sizes can push tokens past limits.
 
-Nên định nghĩa **budget riêng** cho kích thước token và toàn bộ transport:
+Define an **explicit budget** for token size and overall transport:
 
 ~~~text
 JWE token target: <= 2000 ASCII chars (project-specific policy)
 Authorization header value: "Bearer " + JWE
-Other auth/trace/request headers: phải đo thực tế
-Gateway/header-list limits: xác nhận trên từng hop
-Headroom: theo SLO và config, không có con số RFC chung
+Other auth/trace/request headers: must measure in practice
+Gateway/header-list limits: verified at every hop
+Headroom: per SLO and config, no universal RFC threshold
 ~~~
 
-Đây là **ngân sách minh họa**, không phải ngưỡng do RFC 7516 quy định. Nếu vượt, ưu tiên **bỏ claims, dùng opaque/BFF hoặc đổi cơ chế token**; không bỏ chữ ký, cắt tag hoặc ép compression một cách không kiểm toán.
+This is an **illustrative budget**, not an RFC 7516 limit. If exceeded, prefer **trimming claims, switching to opaque/BFF, or revising token mechanics**; never drop signatures, truncate tags, or force unaudited compression.
 
-## 24. Java 17: estimator JWE Compact size
+## 24. Java 17: JWE Compact Size Estimator
 
-Estimator chỉ tính **số ký tự lý thuyết** dựa trên serialized header bytes, ciphertext length, CEK/IV/tag. Nó **không tạo khóa, mã hóa, verify hay phát token**.
+The estimator calculates **theoretical character counts** from serialized header bytes, ciphertext length, and CEK/IV/tag. It **does not generate keys, encrypt, verify, or issue tokens**.
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -688,158 +688,156 @@ public final class JweSizeEstimator {
 }
 ~~~
 
-### Điều estimator không làm
+### What the Estimator Does Not Do
 
-1. Header được giả định **chính xác các compact JSON strings** nêu ở đầu code; thư viện thật có thể thêm `kid`/`cty`/metadata.
-2. RSA encrypted-key size 256B **chỉ** đúng RSA-2048, không đúng RSA-3072/ECDH/AES-KW.
-3. A256GCM IV/tag và `C=P` giả định **không nén**, profile GCM như ví dụ.
-4. Nested JWS giả định RS256 RSA-2048 signature **256B**, claims bytes đã biết, inner header 30B.
-5. `utf8Bytes` đo input string; app thật phải đo **kết quả của JSON serializer**, không text hiển thị.
-6. `Math.addExact`/`Math.multiplyExact` xử lý overflow của estimator; API thật cần **giới hạn network payload/token length** trước khi decrypt.
-7. Không thay JOSE library cho key generation, encryption, tag verify, signature verify, issuer/audience/expiry/scope validation.
+1. Headers assume **exact compact JSON strings** hardcoded at the top; real libraries may add `kid`/`cty`/metadata.
+2. RSA encrypted-key size of 256B applies **only** to RSA-2048, not RSA-3072/ECDH/AES-KW.
+3. A256GCM IV/tag and `C=P` assume **no compression** under the illustrative GCM profile.
+4. Nested JWS assumes a **256B** RS256 RSA-2048 signature, known claims byte count, and 30B inner header.
+5. `utf8Bytes` measures an input string; real apps must measure the **JSON serializer's output**, not display text.
+6. `Math.addExact`/`Math.multiplyExact` guard estimator arithmetic overflow; real APIs must **enforce network payload/token length limits** before decryption.
+7. Does not replace a JOSE library for key generation, encryption, tag verification, signature verification, or issuer/audience/expiry/scope validation.
 
-**Độ dài thực của JWE Compact phải được đo sau JOSE library serialize**. Estimator phù hợp kiểm tra giả định, budget và regression, không chứng minh giao thức triển khai an toàn.
+**Actual JWE Compact length must be measured after JOSE library serialization.** The estimator suits checking assumptions, budgets, and regressions, not proving protocol security.
 
-## 25. Ma trận kiểm thử kích thước và bảo mật
+## 25. Size and Security Test Matrix
 
 ~~~mermaid
 flowchart TD
-    A["Sinh test claims giả như production"] --> B["Serialize JSON và đo UTF-8 bytes"]
-    B --> C["JWS sign nếu cần"]
-    C --> D["JWE encrypt bằng JOSE library trong staging"]
-    D --> E["Đo Compact length và mọi segments"]
-    E --> F["Đóng gói vào Authorization/Cookie/JSON"]
-    F --> G["Test qua browser/CDN/gateway/backend thật"]
-    G --> H{"Budget và crypto/token-policy tests PASS?"}
-    H -->|"Có"| OK["Cho phép deployment theo SLO"]
-    H -->|"Không"| FIX["Giảm claims/đổi architecture hoặc chỉnh policy"]
+    A["Generate production-like test claims"] --> B["Serialize JSON and measure UTF-8 bytes"]
+    B --> C["JWS sign if needed"]
+    C --> D["JWE encrypt via JOSE library in staging"]
+    D --> E["Measure Compact length and all segments"]
+    E --> F["Package into Authorization/Cookie/JSON"]
+    F --> G["Test through real browser/CDN/gateway/backend"]
+    G --> H{"Budgets and crypto/token-policy tests PASS?"}
+    H -->|"Yes"| OK["Permit deployment per SLO"]
+    H -->|"No"| FIX["Trim claims/change architecture or adjust policy"]
     FIX --> A
 ~~~
 
-| Test | Đầu vào/thao tác | Kết quả mong đợi |
+| Test | Input / Action | Expected Result |
 |---|---|---|
-| **T1 — Empty segment** | JWE `alg=dir` | Vị trí #2 rỗng nhưng đủ 5 segments |
-| **T2 — B64 0 byte** | `n=0` | `B(n)=0` |
+| **T1 — Empty segment** | JWE `alg=dir` | Position #2 empty yet all 5 segments present |
+| **T2 — B64 0 bytes** | `n=0` | `B(n)=0` |
 | **T3 — B64 1 byte** | `n=1` | `B(n)=2` |
-| **T4 — B64 2 byte** | `n=2` | `B(n)=3` |
-| **T5 — B64 3 byte** | `n=3` | `B(n)=4` |
+| **T4 — B64 2 bytes** | `n=2` | `B(n)=3` |
+| **T5 — B64 3 bytes** | `n=3` | `B(n)=4` |
 | **T6 — GCM IV** | 12B IV | 16 Base64url chars |
 | **T7 — GCM tag** | 16B tag | 22 Base64url chars |
-| **T8 — dir 1024B** | Header 29B, P=1024B | 1.447 JWE chars |
-| **T9 — RSA 1024B** | Header 38B, RSA-2048 | 1.801 JWE chars |
-| **T10 — RSA modulus** | Thay RSA-2048 bằng RSA-3072 | Encrypted CEK 256→384B |
-| **T11 — AES-KW** | Wrap CEK 32B bằng `A256KW` | Encrypted CEK 40B → 54 chars |
-| **T12 — CBC full block** | P=1.024B | Ciphertext 1.040B |
-| **T13 — CBC non-block** | P=1.025B | Padding đến block length phù hợp |
-| **T14 — JWS** | RS256 RSA-2048, P=1024B | JWS 1.750 chars theo header demo |
-| **T15 — Nested dir** | JWS T14, outer header 41B | JWE 2.431 chars |
-| **T16 — Nested RSA** | JWS T14, outer header 68B | JWE 2.809 chars |
-| **T17 — Unicode** | Claims có dấu/emoji | Đo UTF-8 bytes, không đo JS/Java length |
-| **T18 — JSON serialization** | Pretty vs compact/escaped | Kết quả size đúng bytes đã serialize |
-| **T19 — Added kid** | Tăng độ dài `kid` | Header Base64url và JWE size tăng |
-| **T20 — ECDH epk** | ECDH-ES public `epk` | Đo full protected header |
-| **T21 — ZIP compression** | `zip=DEF` với JSON lặp | Có thể giảm nhưng chỉ bật qua security review |
-| **T22 — Incompressible** | Dữ liệu random/short | Có thể tăng size |
-| **T23 — JWE JSON** | General Serialization 2 recipients | Không dùng 5-part formula |
-| **T24 — Cookie size** | JWE + name/attributes | Browser/gateway chấp nhận hoặc fail đúng policy |
-| **T25 — Cookie aggregate** | Nhiều cookie cùng request | Tổng Cookie header dưới giới hạn |
-| **T26 — Authorization field** | Bearer JWE qua gateway | Không bị cắt/truncate hoặc lỗi 431/400 |
-| **T27 — Limit boundary** | Token gần/vượt header size config | Đo failure code, logging và headroom |
-| **T28 — Header compression** | HTTP/2/3 | Không dựa wire compression để bypass limits |
-| **T29 — URI misuse** | Đưa test bearer token vào URL | Phát hiện/phòng rò và policy chặn |
-| **T30 — Inner signature** | JWE decrypt thành JWS ký sai | RS từ chối |
-| **T31 — Wrong alg/enc** | JOSE header ngoài allowlist | RS từ chối |
-| **T32 — Tamper** | Đổi một byte ciphertext/tag | Tag/decrypt thất bại |
-| **T33 — Audience** | JWE hợp lệ nhưng `aud` sai | RS từ chối |
-| **T34 — Expiry** | Claims `exp` quá hạn | RS từ chối |
-| **T35 — Token-purpose confusion** | Encrypted ID token được gửi như access token | API từ chối |
-| **T36 — Revocation** | JWT/JWE đã revoke nhưng chưa `exp` | RS tuân revoke/introspection/denylist architecture |
-| **T37 — Nonce reuse** | Cố ý gây trùng IV khi test | Không cho production key/nonce lifecycle không an toàn |
-| **T38 — Key rotation** | `kid` thay đổi | Chọn đúng trusted key, không fetch arbitrary URLs |
-| **T39 — Compression side channel** | Attacker thay input bên cạnh secret | Review/chặn quan sát có rủi ro |
-| **T40 — Log canary** | JWE giả vào gateway/APM/tracing | Không lộ token, key, Authorization/Cookie |
-| **T41 — Byte boundaries** | P=0,1,2,3,15,16,17,1024,4096B | Estimator trùng real JOSE output theo profile |
-| **T42 — Entitlements lớn** | Nhiều roles/tenant/resource IDs | Token giảm claims hoặc đổi architecture |
+| **T8 — dir 1024B** | Header 29B, P=1024B | 1,447 JWE chars |
+| **T9 — RSA 1024B** | Header 38B, RSA-2048 | 1,801 JWE chars |
+| **T10 — RSA modulus** | Swap RSA-2048 for RSA-3072 | Encrypted CEK 256→384B |
+| **T11 — AES-KW** | Wrap 32B CEK with `A256KW` | Encrypted CEK 40B → 54 chars |
+| **T12 — CBC full block** | P=1,024B | Ciphertext 1,040B |
+| **T13 — CBC non-block** | P=1,025B | Padded to exact block boundary |
+| **T14 — JWS** | RS256 RSA-2048, P=1024B | JWS 1,750 chars per demo header |
+| **T15 — Nested dir** | JWS T14, outer header 41B | JWE 2,431 chars |
+| **T16 — Nested RSA** | JWS T14, outer header 68B | JWE 2,809 chars |
+| **T17 — Unicode** | Claims with diacritics/emojis | Measure UTF-8 bytes, not JS/Java length |
+| **T18 — JSON serialization** | Pretty vs compact/escaped | Size matches serialized bytes |
+| **T19 — Added kid** | Increase `kid` length | Header Base64url and JWE size increase |
+| **T20 — ECDH epk** | ECDH-ES public `epk` | Measure full protected header |
+| **T21 — ZIP compression** | `zip=DEF` on repetitive JSON | May shrink yet requires security review |
+| **T22 — Incompressible** | Random/short data | Size may grow |
+| **T23 — JWE JSON** | General Serialization 2 recipients | Do not apply 5-part formula |
+| **T24 — Cookie size** | JWE + name/attributes | Browser/gateway accepts or fails per policy |
+| **T25 — Cookie aggregate** | Multiple cookies in same request | Total Cookie header under limit |
+| **T26 — Authorization field** | Bearer JWE through gateway | No truncation or 431/400 errors |
+| **T27 — Limit boundary** | Token near/past configured header limit | Measure failure codes, logging, and headroom |
+| **T28 — Header compression** | HTTP/2/3 | Do not rely on wire compression to bypass limits |
+| **T29 — URI misuse** | Place test bearer token in URL | Detect/block leaks via policy |
+| **T30 — Inner signature** | JWE decrypts to badly signed JWS | RS rejects |
+| **T31 — Wrong alg/enc** | JOSE header outside allowlist | RS rejects |
+| **T32 — Tamper** | Flip one byte of ciphertext/tag | Tag/decrypt fails |
+| **T33 — Audience** | Valid JWE with wrong `aud` | RS rejects |
+| **T34 — Expiry** | Claims `exp` expired | RS rejects |
+| **T35 — Token-purpose confusion** | Encrypted ID token sent as access token | API rejects |
+| **T36 — Revocation** | Revoked JWT/JWE before `exp` | RS enforces revoke/introspection/denylist architecture |
+| **T37 — Nonce reuse** | Deliberate duplicate IV in test | Block unsafe production key/nonce lifecycles |
+| **T38 — Key rotation** | `kid` changes | Select right trusted key; no arbitrary URL fetch |
+| **T39 — Compression side channel** | Attacker varies input beside secret | Review/block risky observations |
+| **T40 — Log canary** | Synthetic JWE through gateway/APM/tracing | Zero leakage of token, key, Authorization/Cookie |
+| **T41 — Byte boundaries** | P=0,1,2,3,15,16,17,1024,4096B | Estimator matches real JOSE output per profile |
+| **T42 — Large entitlements** | Many roles/tenant/resource IDs | Trim claims or revise architecture |
 
-**Chạy cả size tests và security tests.** Một token vừa 2 KB vẫn có thể không an toàn nếu recipient chấp nhận JWT giả, sai `aud`, thiếu `exp` hoặc dùng ID token như API access token. Sử dụng **mock/staging/canary**, không đưa key hoặc bearer credential production vào HAR/CI logs.
+**Run both size tests and security tests.** A token fitting inside 2 KB can still be insecure if the recipient accepts forged JWTs, wrong `aud`, missing `exp`, or ID tokens as API access tokens. Use **mocks/staging/canaries**, never putting production keys or bearer credentials into HAR/CI logs.
 
-## 26. Những hiểu lầm thường gặp
+## 26. Common Misconceptions
 
-**“Mã hóa giúp token ngắn hơn.”** Sai. A256GCM ciphertext không nén có độ dài byte gần plaintext, cộng Base64url, header, IV, tag và encrypted CEK.
+**"Encryption makes tokens shorter."** False. Uncompressed A256GCM ciphertext matches plaintext byte length, plus Base64url, header, IV, tag, and encrypted CEK.
 
-**“JWE có 5 phần đều không rỗng.”** Sai. Với `dir` hoặc ECDH-ES direct, encrypted key segment rỗng.
+**"All 5 parts of a JWE are non-empty."** False. With `dir` or direct ECDH-ES, the encrypted key segment is empty.
 
-**“JWT luôn có 3 phần.”** Sai. JWS Compact 3; JWE Compact 5; nested có nhiều lớp.
+**"JWTs always have 3 parts."** False. JWS Compact has 3; JWE Compact has 5; nested tokens add layers.
 
-**“A256GCM biến 1 KB data thành 256 bytes.”** Sai. 256 là **bit length của key**; không phải byte length của ciphertext.
+**"A256GCM turns 1 KB of data into 256 bytes."** False. 256 is the **key bit length**, not ciphertext byte length.
 
-**“RSA-OAEP mã hóa trực tiếp toàn bộ JWT.”** Sai. JWE mã hóa CEK bằng RSA, mã hóa payload bằng content encryption.
+**"RSA-OAEP directly encrypts the entire JWT."** False. JWE encrypts the CEK with RSA and encrypts the payload with content encryption.
 
-**“Base64url length = 4*ceil(n/3).”** Sai. Công thức đó tính padding; JOSE bỏ `=`.
+**"Base64url length = 4*ceil(n/3)."** False. That formula includes padding; JOSE strips `=`.
 
-**“JWE size = Base64url(header+ciphertext).”** Sai. Có 5 segments riêng biệt và bốn dấu chấm.
+**"JWE size = Base64url(header+ciphertext)."** False. Five separate segments plus four dots.
 
-**“Protected header đã được mã hóa.”** Sai. Protected header **integrity-protected** nhưng vẫn đọc được `alg`/`kid`.
+**"The protected header is encrypted."** False. The protected header is **integrity-protected** yet `alg`/`kid` remain readable.
 
-**“Bật zip luôn nhỏ hơn và an toàn hơn.”** Sai. Có thể phình size và tạo compression length side channel.
+**"Enabling zip is always smaller and safer."** False. Size can increase and compression length side channels can arise.
 
-**“Một cookie luôn chứa đủ 4.096 ký tự token.”** Sai. Name/attributes, browser/proxy/aggregate limits thay đổi.
+**"One cookie always holds 4,096 token characters."** False. Names/attributes and browser/proxy/aggregate limits reduce available space.
 
-**“HTTP/2 nén headers nên không có giới hạn header.”** Sai. Logical headers và backend limits vẫn tồn tại.
+**"HTTP/2 compresses headers so there is no header limit."** False. Logical headers and backend limits still apply.
 
-**“JWE trong URL an toàn vì claims đã mã hóa.”** Sai. Với bearer credential, attacker chỉ cần sao chép nguyên token để replay.
+**"JWE in URLs is safe because claims are encrypted."** False. For bearer credentials, attackers simply copy and replay the raw token.
 
-**“Decrypt thành công nghĩa issuer là AS.”** Sai nếu public-key encryption cho phép bất kỳ ai encrypt; cần xác minh nguồn phát phù hợp.
+**"Successful decryption means AS is the issuer."** False if public-key encryption lets anyone encrypt; verify origin appropriately.
 
-**“Encrypted JWT không cần revoke.”** Sai. Encrypted JWT vẫn có TTL, audience, scope và revoke/rotation policy như token khác.
+**"Encrypted JWTs do not need revocation."** False. Encrypted JWTs still require TTL, audience, scope, and revocation/rotation policies like any token.
 
-## 27. Checklist triển khai và tài liệu tham khảo
+## 27. Implementation Checklist and References
 
-1. **Chọn đúng token format**: opaque, JWS, JWE Compact/JSON hay nested JWS→JWE.
-2. **Đo raw claims UTF-8 bytes thực** sau serialization, không dùng Java/JS `length` cho Unicode.
-3. **Áp dụng `B(n)` Base64url không padding**, tính từng segment độc lập.
-4. **Tính đủ H, K, IV, ciphertext, tag và bốn dấu chấm** cho JWE Compact.
-5. **Đo header thật**: `alg`/`enc`/`kid`/`epk`/`cty`/`zip`, không đo template thiếu metadata.
-6. **Dùng content-encryption đúng profile**: GCM `C=P` nếu không nén; CBC có padding và tag khác.
-7. **Tính nested JWS trước**, dùng JWS Compact ASCII string làm plaintext JWE.
-8. **Chọn RSA/dir/ECDH/AES-KW theo trust model**, không chỉ theo token length.
-9. **Không cắt IV/tag, không reuse nonce**, không dùng key/password yếu.
-10. **Không xem JWE decrypt/tag thành công là issuer authentication**: verify signature/trust và claims.
-11. **Tối giản claims**, bỏ PII/debug/resource lists; giữ field bắt buộc của token profile.
-12. **Review `zip`** trước khi dùng, nhất là secret + attacker-controlled plaintext.
-13. **Đặt budgets riêng cho Authorization header, cookie, JSON response, gateway và browser**.
-14. **Kiểm tra toàn bộ proxy chain và HTTP versions**, không dựa một con số header/cookie chung.
-15. **Không đưa bearer token vào URL** để né giới hạn.
-16. **Ưu tiên BFF + opaque session cookie** nếu browser không cần đọc OAuth tokens.
-17. **Cân nhắc opaque AT/introspection** khi JWE quá lớn hoặc không cần self-contained claims.
-18. **Dùng JOSE library được bảo trì**, không tự viết cryptography/JWE parser.
-19. **Validate token sau decrypt**: `iss`, `aud`, `exp`, `nbf`, type/purpose, scope, proof và object ACL.
-20. **Thiết kế revoke riêng** cho JWT/JWE/opaque, lưu ý cached introspection hoặc offline JWT.
-21. **Đo token phát hành thật bằng JOSE library**, so với estimator ở dữ liệu biên và Unicode.
-22. **Test key rotation, nested signature, malformed/tampered JWE và algorithm confusion**.
-23. **Quan sát kích thước p50/p95/p99**, các lỗi 431/400/414, latency/CPU/memory mà không log raw credentials.
-24. **Chốt budget theo SLO và security policy**, không hy sinh crypto để giảm vài trăm ký tự.
+1. **Choose the right token format**: opaque, JWS, JWE Compact/JSON, or nested JWS→JWE.
+2. **Measure real serialized claims UTF-8 bytes**, never using Java/JS `length` for Unicode.
+3. **Apply unpadded `B(n)` Base64url** independently to each segment.
+4. **Count H, K, IV, ciphertext, tag, and four dots** for JWE Compact.
+5. **Measure real headers**: `alg`/`enc`/`kid`/`epk`/`cty`/`zip`, not stripped-down templates.
+6. **Use exact profile content-encryption rules**: GCM `C=P` uncompressed; CBC adds padding and differing tags.
+7. **Calculate nested JWS first**, using the JWS Compact ASCII string as JWE plaintext.
+8. **Pick RSA/dir/ECDH/AES-KW by trust model**, not token length alone.
+9. **Never truncate IVs/tags, reuse nonces**, or use weak keys/passwords.
+10. **Never equate JWE decrypt/tag success with issuer authentication**: verify signatures/trust and claims.
+11. **Minimize claims**, dropping PII/debug/resource lists while keeping profile-required fields.
+12. **Review `zip`** before enabling, especially with secrets + attacker-controlled plaintext.
+13. **Set explicit budgets for Authorization headers, cookies, JSON responses, gateways, and browsers**.
+14. **Test the entire proxy chain and HTTP versions**, not one generic header/cookie threshold.
+15. **Never place bearer tokens in URLs** to evade limits.
+16. **Prefer BFF + opaque session cookies** when browsers do not need to read OAuth tokens.
+17. **Consider opaque AT/introspection** when JWE grows too large or self-contained claims are unnecessary.
+18. **Use a maintained JOSE library**; never hand-roll cryptography or JWE parsers.
+19. **Validate tokens post-decryption**: `iss`, `aud`, `exp`, `nbf`, type/purpose, scope, proof, and object ACLs.
+20. **Design revocation separately** for JWT/JWE/opaque, accounting for cached introspection or offline JWTs.
+21. **Measure actual tokens issued by your JOSE library** against estimator predictions at boundaries and with Unicode.
+22. **Test key rotation, nested signatures, malformed/tampered JWE, and algorithm confusion**.
+23. **Monitor p50/p95/p99 sizes**, 431/400/414 errors, and latency/CPU/memory without logging raw credentials.
+24. **Lock budgets to SLOs and security policy**, never sacrificing cryptography to shave a few hundred characters.
 
-**Kết luận:** kích thước JWE Compact được quyết định bởi **năm segment Base64url riêng biệt**: header, encrypted key, IV, ciphertext và tag. Với một plaintext **1.024 byte**, ví dụ đã tính **1.447 ký tự** cho `dir+A256GCM` và **1.801 ký tự** cho `RSA-OAEP-256+A256GCM` với RSA-2048; nested JWS→JWE có thể tăng lên **2.431–2.809 ký tự** theo header cụ thể. Giải pháp tốt là **đo chính xác serializer/JOSE output, giảm claims, chọn đúng token architecture và kiểm thử transport limits**, không phải giảm IV/tag, bỏ chữ ký hoặc truyền token qua URL.
+**Conclusion:** JWE Compact size is governed by **five separate Base64url segments**: header, encrypted key, IV, ciphertext, and tag. For a **1,024-byte** plaintext, the worked examples yield **1,447 characters** for `dir+A256GCM` and **1,801 characters** for `RSA-OAEP-256+A256GCM` with RSA-2048; nested JWS→JWE grows to **2,431–2,809 characters** for those specific headers. The sound solution is **measuring exact serializer/JOSE output, minimizing claims, picking the right token architecture, and testing transport limits** — not shrinking IV/tag, dropping signatures, or putting tokens in URLs.
 
-### Tài liệu tiêu chuẩn
+### Standards
 
-- [RFC 7516 — JSON Web Encryption (JWE)](https://www.rfc-editor.org/rfc/rfc7516): Compact/JSON Serialization, protected header, encrypted key, IV, ciphertext, tag và `zip`.
-- [RFC 7518 — JSON Web Algorithms (JWA)](https://www.rfc-editor.org/rfc/rfc7518): `dir`, RSA-OAEP, ECDH-ES, AES-KW, A256GCM và CBC-HMAC.
-- [RFC 7515 — JSON Web Signature (JWS)](https://www.rfc-editor.org/rfc/rfc7515): 3-segment JWS Compact và signature.
-- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): encrypted/nested JWT, claims.
-- [RFC 7517 — JSON Web Key (JWK)](https://www.rfc-editor.org/rfc/rfc7517): JWK/JWKS và public-key parameters.
-- [RFC 7520 — JOSE Examples](https://www.rfc-editor.org/rfc/rfc7520): ví dụ JWE/JWS và kiểm chứng interoperability.
-- [RFC 8725 — JWT Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): algorithm, token confusion, encryption và compression considerations.
+- [RFC 7516 — JSON Web Encryption (JWE)](https://www.rfc-editor.org/rfc/rfc7516): Compact/JSON Serialization, protected header, encrypted key, IV, ciphertext, tag, and `zip`.
+- [RFC 7518 — JSON Web Algorithms (JWA)](https://www.rfc-editor.org/rfc/rfc7518): `dir`, RSA-OAEP, ECDH-ES, AES-KW, A256GCM, and CBC-HMAC.
+- [RFC 7515 — JSON Web Signature (JWS)](https://www.rfc-editor.org/rfc/rfc7515): 3-segment JWS Compact and signatures.
+- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): encrypted/nested JWTs, claims.
+- [RFC 7517 — JSON Web Key (JWK)](https://www.rfc-editor.org/rfc/rfc7517): JWK/JWKS and public-key parameters.
+- [RFC 7520 — JOSE Examples](https://www.rfc-editor.org/rfc/rfc7520): JWE/JWS examples and interoperability verification.
+- [RFC 8725 — JWT Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): algorithm, token confusion, encryption, and compression considerations.
 - [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): access token typ, audience, issuer.
 - [RFC 6749 — OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749): OAuth roles, access/refresh tokens.
-- [RFC 6750 — OAuth 2.0 Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750): Bearer Authorization header và URL token risks.
-- [RFC 7662 — Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): opaque token và RS active state.
-- [RFC 7009 — Token Revocation](https://www.rfc-editor.org/rfc/rfc7009): token/grant revoke.
-- [RFC 9700 — OAuth 2.0 Security BCP](https://www.rfc-editor.org/rfc/rfc9700): token theft/replay, sender binding và refresh-token security.
+- [RFC 6750 — OAuth 2.0 Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750): Bearer Authorization header and URL token risks.
+- [RFC 7662 — Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): opaque tokens and RS active state.
+- [RFC 7009 — Token Revocation](https://www.rfc-editor.org/rfc/rfc7009): token/grant revocation.
+- [RFC 9700 — OAuth 2.0 Security BCP](https://www.rfc-editor.org/rfc/rfc9700): token theft/replay, sender binding, and refresh-token security.
 - [RFC 6265 — HTTP State Management Mechanism](https://www.rfc-editor.org/rfc/rfc6265): cookies, implementation limits.
 - [RFC 6585 — Additional HTTP Status Codes](https://www.rfc-editor.org/rfc/rfc6585): HTTP `431 Request Header Fields Too Large`.
 - [NIST SP 800-38D — GCM/GMAC](https://csrc.nist.gov/pubs/sp/800/38/d/final): AES-GCM IV uniqueness.
 - [OWASP JWT for Java Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/JSON_Web_Token_for_Java_Cheat_Sheet.html): Java JWT/JWE deployment.
-
-

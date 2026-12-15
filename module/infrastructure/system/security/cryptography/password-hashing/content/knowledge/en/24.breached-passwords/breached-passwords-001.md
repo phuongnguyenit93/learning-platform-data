@@ -1,210 +1,210 @@
 # Breached password
 
-**Breached password** là mật khẩu đã xuất hiện trong dữ liệu bị rò rỉ, bị công khai hoặc được ghi nhận trong các tập dữ liệu mật khẩu bị xâm phạm. Một mật khẩu có thể dài, chứa nhiều loại ký tự và vẫn **không còn phù hợp để sử dụng** nếu kẻ tấn công đã biết chính xác chuỗi đó. Trong quản lý mật khẩu, việc đánh giá “mật khẩu mạnh” vì thế không chỉ dựa vào độ dài hay độ phức tạp hình thức, mà còn xét mật khẩu có nằm trong **danh sách đã bị lộ** hay không.
+A **breached password** is a password that has appeared in leaked data, been publicly exposed, or been recorded in compromised password datasets. A password can be long, contain multiple character types, and still be **unsuitable for use** if an attacker already knows that exact string. In password management, evaluating a “strong password” therefore relies not only on length or formal complexity, but also on whether the password is present in a **known-breached list**.
 
-Bài **“Breached password”** thuộc chương **Mật khẩu bị lộ** của module `SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING`. Mục tiêu là phân biệt mật khẩu bị lộ với hash mật khẩu bị đánh cắp, hiểu các kiểu tấn công tận dụng mật khẩu lộ, thực hiện **breached-password screening** an toàn tại đăng ký/đổi/đặt lại mật khẩu và phối hợp kiểm tra này với **Argon2id, bcrypt, scrypt, PBKDF2**, salt, work factor và phòng vệ đăng nhập.
+The **“Breached password”** lesson belongs to the **Breached Passwords** chapter of the `SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING` module. Its goal is to distinguish breached passwords from stolen password hashes, understand the attack types that exploit breached passwords, perform safe **breached-password screening** during registration/password change/reset, and combine this check with **Argon2id, bcrypt, scrypt, PBKDF2**, salts, work factors, and login defenses.
 
-> **Điểm cần nhớ:** Một mật khẩu xuất hiện trong dữ liệu rò rỉ nên được coi là **không còn an toàn để chọn làm mật khẩu mới**. Ngược lại, kết quả “không tìm thấy trong danh sách” **không chứng minh** mật khẩu chưa từng bị lộ hoặc đủ khó đoán. Kiểm tra mật khẩu lộ là **một lớp bảo vệ bổ sung**, không thay thế password hashing chuyên dụng.
+> **Key takeaway:** A password appearing in leaked data should be treated as **no longer safe to choose as a new password**. Conversely, a “not found in list” result **does not prove** that the password has never been breached or is sufficiently hard to guess. Breached-password checking is **an additional layer of defense**, not a replacement for dedicated password hashing.
 
-## 1. Hiểu đúng thuật ngữ “breached password”
+## 1. Understanding the term “breached password” accurately
 
-Có ít nhất ba tình huống dễ bị gộp nhầm:
+There are at least three situations that are easily conflated:
 
-1. **Mật khẩu bản rõ bị lộ:** một tập dữ liệu có chứa chuỗi mật khẩu thực tế. Đối thủ có thể dùng ngay chuỗi này để thử đăng nhập ở nhiều dịch vụ.
-2. **Hash mật khẩu bị đánh cắp:** cơ sở dữ liệu xác thực lộ các hash (thường kèm salt và tham số). Đối thủ chưa chắc biết mật khẩu gốc; họ có thể thử ứng viên **ngoại tuyến** theo thuật toán của bản ghi.
-3. **Thông tin tài khoản bị lộ nhưng không có mật khẩu:** email, username hoặc thông tin định danh xuất hiện trong một sự cố. Sự kiện này đáng quan tâm, nhưng **không tự chứng minh mật khẩu của tài khoản đó đã bị lộ**.
+1. **Exposed plaintext password:** a dataset contains the actual password string. An adversary can immediately use this string to attempt logins across multiple services.
+2. **Stolen password hash:** an authentication database leaks hashes (usually accompanied by salts and parameters). The adversary does not necessarily know the original password; they can test candidates **offline** using the algorithm specified in the record.
+3. **Account information leaked without a password:** an email, username, or identity attribute appears in an incident. This event warrants attention, but **does not by itself prove that the account's password was exposed**.
 
-Một mật khẩu có trong danh sách lộ **không nhất thiết chứng minh tài khoản hiện tại đã bị xâm nhập**. Nó chứng minh rằng chuỗi bí mật đó không còn đủ tính bí mật để tin cậy làm mật khẩu mới. Các thông báo và xử lý sự cố cần phân biệt bằng chứng nào đã có.
+A password being on a breached list **does not necessarily prove that the current account has been compromised**. It proves that the secret string no longer has enough secrecy to be trusted as a new password. Notifications and incident handling must distinguish which evidence is actually present.
 
-### 1.1. Vì sao mật khẩu bị lộ nguy hiểm dù trông phức tạp?
+### 1.1. Why is a breached password dangerous even if it looks complex?
 
-Giả sử một người dùng đặt chuỗi `R3d!Planet-2024` làm mật khẩu. Nhìn bề ngoài, chuỗi có chữ hoa, chữ thường, số và ký tự đặc biệt. Nhưng nếu nó xuất hiện trong một tập dữ liệu mật khẩu bị lộ, đối thủ có thể đưa **đúng chuỗi đó** vào tập ứng viên ưu tiên và thử rất sớm.
+Suppose a user sets the string `R3d!Planet-2024` as their password. On the surface, the string has uppercase letters, lowercase letters, digits, and special characters. However, if it has appeared in a breached password dataset, an adversary can put **that exact string** into a prioritized candidate set and try it very early.
 
-Các mẫu dễ nhớ như `Company@2026!` hoặc thay chữ `a` bằng `@` không tự tạo đủ entropy. Độ phức tạp theo quy tắc ký tự và **khả năng đoán được thực tế** là hai khái niệm khác nhau.
+Memorable patterns like `Company@2026!` or replacing `a` with `@` do not inherently create sufficient entropy. Character-rule complexity and **actual guessability** are two different concepts.
 
-### 1.2. Bảng so sánh
+### 1.2. Comparison table
 
-| Tình huống | Đối thủ biết gì? | Rủi ro chính | Phản ứng điển hình |
+| Scenario | What does the adversary know? | Primary risk | Typical response |
 | --- | --- | --- | --- |
-| Mật khẩu xuất hiện trong danh sách lộ | Ít nhất một chuỗi mật khẩu đã biết | Dùng chuỗi đó để đoán/credential stuffing | Không chấp nhận chuỗi này làm mật khẩu mới; khuyến nghị đổi nếu đang dùng |
-| Hash có salt của một dịch vụ bị lộ | Hash, salt, metadata; chưa chắc biết mật khẩu | Offline guessing bằng KDF tương ứng | Đánh giá sự cố, có thể buộc reset và củng cố hashing |
-| Email có trong dữ liệu rò rỉ | Định danh hoặc thông tin hồ sơ | Phishing, nhắm mục tiêu, credential stuffing | Cảnh báo phù hợp, MFA, giám sát; không suy luận mật khẩu đã lộ nếu thiếu bằng chứng |
-| Đăng nhập thành công bất thường | Dấu hiệu tài khoản có thể đã bị chiếm | Truy cập trái phép dù hash DB chưa lộ | Điều tra, thu hồi phiên/token, xác thực lại và đổi bí mật |
+| Password appears in a breached list | At least one known password string | Using that string for guessing/credential stuffing | Reject this string as a new password; recommend changing if currently in use |
+| Salted hash of a service is leaked | Hash, salt, metadata; not necessarily the password | Offline guessing using the corresponding KDF | Assess the incident, potentially force resets and strengthen hashing |
+| Email appears in leaked data | Identifier or profile information | Phishing, targeting, credential stuffing | Appropriate warning, MFA, monitoring; do not infer password exposure without evidence |
+| Anomalous successful login | Sign that the account may have been taken over | Unauthorized access even if the hash DB was not leaked | Investigate, revoke sessions/tokens, re-authenticate, and rotate secrets |
 
-## 2. Kẻ tấn công sử dụng mật khẩu bị lộ như thế nào?
+## 2. How do attackers use breached passwords?
 
-Mật khẩu bị lộ tạo ra rủi ro trên **hai bề mặt tấn công khác nhau**.
+Breached passwords create risk across **two distinct attack surfaces**.
 
-### 2.1. Credential stuffing: dùng lại cặp thông tin xác thực
+### 2.1. Credential stuffing: reusing credential pairs
 
-Trong **credential stuffing**, đối thủ thử các cặp `email/username + password` đã từng bị lộ ở dịch vụ khác. Nếu người dùng tái sử dụng cùng mật khẩu, một sự cố của dịch vụ A có thể dẫn đến truy cập trái phép ở dịch vụ B dù B không bị đánh cắp database.
+In **credential stuffing**, an adversary tries `email/username + password` pairs previously leaked at another service. If a user reuses the same password, an incident at service A can lead to unauthorized access at service B even if B's database was never stolen.
 
 ```mermaid
 flowchart TD
-    A[Dữ liệu đăng nhập bị lộ ở dịch vụ A] --> B[Đối thủ có cặp username + password]
-    B --> C[Thử trên dịch vụ B]
-    C --> D{Người dùng có tái sử dụng mật khẩu?}
-    D -->|Có| E[Nguy cơ đăng nhập trái phép]
-    D -->|Không| F[Cặp bí mật không khớp]
-    E --> G[Cần MFA, giám sát và kiểm soát đăng nhập]
+    A[Credentials leaked at service A] --> B[Adversary obtains username + password pairs]
+    B --> C[Attempts login on service B]
+    C --> D{Did the user reuse the password?}
+    D -->|Yes| E[Risk of unauthorized login]
+    D -->|No| F[Secret pair does not match]
+    E --> G[Requires MFA, monitoring, and login controls]
 ```
 
-**Dùng mật khẩu riêng cho từng dịch vụ** là biện pháp nền tảng chống lan truyền rủi ro. Password manager có thể tạo và lưu các mật khẩu ngẫu nhiên, độc lập; passkey và MFA cũng giảm phụ thuộc vào một mật khẩu đơn lẻ theo thiết kế phù hợp.
+**Using a unique password per service** is the foundational defense against risk propagation. A password manager can generate and store random, independent passwords; passkeys and MFA also reduce reliance on a single password under appropriate designs.
 
-### 2.2. Password spraying và dò đoán ưu tiên
+### 2.2. Password spraying and prioritized guessing
 
-Trong **password spraying**, đối thủ thử một số mật khẩu phổ biến trên nhiều tài khoản thay vì thử nhiều mật khẩu liên tiếp với một tài khoản. Các mật khẩu đã lộ thường là ứng viên hấp dẫn vì chúng phản ánh cách người thật lựa chọn mật khẩu.
+In **password spraying**, an adversary tries a small set of common passwords across many accounts rather than trying many passwords consecutively against one account. Breached passwords are often attractive candidates because they reflect how real humans choose passwords.
 
-**Điểm phòng vệ:** rate limiting theo nhiều tín hiệu, phát hiện hành vi bất thường, MFA, hạn chế enumeration và danh sách từ chối mật khẩu yếu/lộ. Khóa cứng tài khoản sau quá ít lần thử có thể bị đối thủ lợi dụng để gây từ chối dịch vụ, nên cần chính sách cân bằng.
+**Defensive points:** multi-signal rate limiting, anomalous behavior detection, MFA, limiting enumeration, and a denylist for weak/breached passwords. Hard-locking an account after too few attempts can be abused by an adversary to cause denial of service, so a balanced policy is needed.
 
-### 2.3. Offline cracking sau khi lộ bảng hash
+### 2.3. Offline cracking after a hash table leak
 
-Nếu đối thủ có bản sao database chứa password hash, họ có thể thử ứng viên mà không cần gửi request tới API đăng nhập:
+If an adversary obtains a copy of the database containing password hashes, they can test candidates without sending requests to the login API:
 
 ```text
-Một bản ghi bị lộ:
+A leaked record:
   scheme    = argon2id
   salt      = S
   params    = m, t, p
   digest    = H
 
-Với mỗi password_candidate trong danh sách ứng viên:
-  tính Argon2id(password_candidate, S, m, t, p)
-  so kết quả với H theo thuật toán/format tương ứng
+For each password_candidate in the candidate list:
+  compute Argon2id(password_candidate, S, m, t, p)
+  compare result with H according to the corresponding algorithm/format
 ```
 
-Salt ngẫu nhiên riêng khiến kết quả tính sẵn cho bản ghi này khó dùng lại cho bản ghi khác. **Argon2id/scrypt** tạo yêu cầu tính toán và bộ nhớ; **bcrypt/PBKDF2** cũng có tham số chi phí, nhưng khác đặc tính memory hardness. Tuy nhiên, nếu mật khẩu đã nằm ở đầu danh sách ứng viên, chỉ vài lần thử có thể đủ, bất kể thuật toán mạnh đến đâu.
+A unique random salt makes precomputed results for one record difficult to reuse for another. **Argon2id/scrypt** impose computational and memory requirements; **bcrypt/PBKDF2** also have cost parameters, though with different memory-hardness characteristics. However, if the password is already at the top of the candidate list, just a few attempts may suffice, regardless of how strong the algorithm is.
 
-**Breached-password screening** nhằm giảm khả năng người dùng chọn các mật khẩu mà đối thủ thường biết hoặc thử sớm. **Password hashing** nhằm làm **mỗi lần thử** tốn tài nguyên hơn. Đây là **hai lớp kiểm soát bổ sung nhau**, không thay thế lẫn nhau.
+**Breached-password screening** aims to reduce the likelihood that users choose passwords adversaries already know or try early. **Password hashing** aims to make **each attempt** more resource-intensive. These are **two complementary layers of control**, not replacements for each other.
 
-## 3. Không đồng nhất breached-password screening với password hashing
+## 3. Do not conflate breached-password screening with password hashing
 
-| Câu hỏi | Kiểm tra mật khẩu lộ | Lưu và xác minh password hash |
+| Question | Breached-password checking | Storing and verifying password hashes |
 | --- | --- | --- |
-| Mục tiêu | Từ chối/đánh giá chuỗi mật khẩu đã xuất hiện trong corpus lộ | Không lưu bản rõ, tăng chi phí đoán ngoại tuyến |
-| Thời điểm thường dùng | Đăng ký, đổi mật khẩu, reset; đôi khi khi người dùng nhập mật khẩu hợp lệ để đăng nhập | Mọi lần tạo hash và xác minh mật khẩu |
-| Dữ liệu đầu vào | Mật khẩu người dùng **đang được xử lý** | Mật khẩu + salt + tham số cost |
-| Cơ chế | Đối chiếu với tập dữ liệu hoặc dịch vụ kiểm tra phù hợp | Argon2id, scrypt, bcrypt, PBKDF2 |
-| Salt | Không nhất thiết trong fingerprint phục vụ lookup | **Bắt buộc có salt riêng** trong thiết kế password storage |
-| Có tự bảo vệ nếu hash DB lộ không? | Không | KDF giúp tăng chi phí tấn công; mật khẩu yếu vẫn có thể bị đoán |
-| Có chứng minh mật khẩu an toàn tuyệt đối không? | Không | Không; còn phụ thuộc entropy, work factor và vận hành |
+| Goal | Reject/evaluate password strings that have appeared in a breached corpus | Avoid storing plaintext; increase offline guessing cost |
+| Typical timing | Registration, password change, reset; sometimes when a user enters a valid password at login | Every password hash creation and verification |
+| Input data | The user's password **being processed** | Password + salt + cost parameters |
+| Mechanism | Matching against an appropriate dataset or lookup service | Argon2id, scrypt, bcrypt, PBKDF2 |
+| Salt | Not necessarily present in lookup fingerprints | **Requires a unique salt** in password storage design |
+| Self-protecting if the hash DB leaks? | No | The KDF raises attack cost; weak passwords can still be guessed |
+| Proves absolute password security? | No | No; also depends on entropy, work factor, and operations |
 
-Đừng coi một kết quả “không tìm thấy trong tập lộ” là lý do cho phép lưu mật khẩu bằng `SHA256(password)`. SHA-256 thuần là hàm băm **quá nhanh** cho mật khẩu do con người chọn. Ngược lại, salt và Argon2id tốt cũng không làm chuỗi đã biết rộng rãi trở lại bí mật.
+Do not treat a “not found in the breached corpus” result as justification for storing passwords with `SHA256(password)`. Plain SHA-256 is **far too fast** for human-chosen passwords. Conversely, a good salt and Argon2id will not make a widely known string secret again.
 
-## 4. Kiểm tra mật khẩu lộ ở những điểm nào?
+## 4. At which points should breached passwords be checked?
 
-### 4.1. Đăng ký tài khoản
+### 4.1. Account registration
 
-Trước khi lưu mật khẩu mới, kiểm tra các điều kiện đầu vào cần thiết:
+Before storing a new password, check the necessary input conditions:
 
-1. Kiểm tra request, giới hạn kích thước và áp dụng rate limit.
-2. Kiểm tra chính sách mật khẩu hợp lý: độ dài, tính hợp lệ, xử lý Unicode nhất quán.
-3. **Kiểm tra mật khẩu có nằm trong danh sách lộ hoặc tập mật khẩu phổ biến bị cấm hay không**.
-4. Nếu mật khẩu không phù hợp, **từ chối tạo tài khoản với mật khẩu đó**; cung cấp hướng dẫn dễ hiểu, không tiết lộ dữ liệu nhạy cảm.
-5. Nếu đạt chính sách, tạo hash bằng **password KDF chuyên dụng** với salt mới và work factor hiện hành, rồi lưu **encoded hash**, không lưu bản rõ.
+1. Validate the request, enforce size limits, and apply rate limiting.
+2. Check reasonable password policies: length, validity, and consistent Unicode handling.
+3. **Check whether the password appears in a breached list or banned common-password set**.
+4. If the password is unsuitable, **reject account creation with that password**; provide clear guidance without exposing sensitive data.
+5. If it passes policy, generate a hash using a **dedicated password KDF** with a fresh salt and current work factor, then store the **encoded hash**, never plaintext.
 
-Có thể thực hiện screening **trước phép Argon2id nặng** để giảm RAM/CPU đối với mật khẩu bị từ chối; tuy nhiên không được biến endpoint thành API kiểm tra mật khẩu miễn phí không giới hạn. Vẫn phải áp dụng kiểm soát lạm dụng và không log giá trị vừa kiểm tra.
+Screening can be performed **before the heavy Argon2id operation** to save RAM/CPU on rejected passwords; however, the endpoint must not become an unlimited free password-checking oracle API. Abuse controls must still apply, and checked values must not be logged.
 
-### 4.2. Đổi mật khẩu
+### 4.2. Password change
 
-Sau khi người dùng **xác minh mật khẩu hiện tại** hoặc thực hiện reauthentication theo chính sách, kiểm tra **mật khẩu mới** trước khi hash/lưu. Nếu mật khẩu mới bị từ chối vì đã lộ, **hash hiện tại và các phiên bản credential phải giữ nguyên**.
+After the user **verifies their current password** or completes reauthentication per policy, check the **new password** before hashing/storing. If the new password is rejected as breached, **the existing hash and credential version must remain unchanged**.
 
-Không dùng kết quả screening cho mật khẩu mới để kết luận mật khẩu hiện tại sai hay đúng. Hai phép kiểm tra phục vụ hai mục tiêu khác nhau.
+Do not use the screening result for the new password to infer whether the current password was right or wrong. The two checks serve two different purposes.
 
-### 4.3. Đặt lại mật khẩu
+### 4.3. Password reset
 
-Token reset phải khó đoán, còn hiệu lực, đúng account/purpose và **chỉ dùng một lần**. Mật khẩu mới được screening trước khi tạo hash và commit reset. Nếu mật khẩu mới không đạt chính sách, **không tiêu thụ token như một lần reset hoàn tất**.
+A reset token must be unpredictable, unexpired, bound to the correct account/purpose, and **single-use**. The new password is screened before hashing and committing the reset. If the new password fails policy, **do not consume the token as a completed reset**.
 
-Việc tiêu thụ token và ghi credential mới vẫn phải nguyên tử để tránh replay/race. Không gửi mật khẩu mới qua email hoặc ghi vào reset logs.
+Token consumption and writing the new credential must still be atomic to prevent replay/race conditions. Never send the new password via email or write it to reset logs.
 
-### 4.4. Khi người dùng đăng nhập
+### 4.4. When a user logs in
 
-Một số hệ thống muốn đánh giá mật khẩu hiện hành đã bị lộ. Chỉ **khi người dùng vừa nhập mật khẩu và verify thành công**, hệ thống mới có sẵn bản rõ trong phạm vi xử lý ngắn để làm một phép screening bổ sung. Không thể lấy lại mật khẩu gốc từ hash trong DB để quét toàn bộ account offline.
+Some systems want to evaluate whether a currently active password has been breached. Only **when the user has just entered their password and verified it successfully** does the system briefly hold the plaintext in a short processing scope to perform an additional screening check. You cannot recover the original password from stored DB hashes to scan all accounts offline.
 
-Nếu phát hiện mật khẩu đang dùng nằm trong corpus lộ, có thể yêu cầu người dùng cập nhật mật khẩu, kích hoạt MFA hoặc áp dụng chính sách rủi ro. Cần thiết kế rõ khả năng trì hoãn/giới hạn truy cập, UX và ứng phó trường hợp dịch vụ screening không khả dụng; **không tự ghi đè hash khi chưa có mật khẩu mới hợp lệ**.
+If the password in use is found in a breached corpus, you can prompt or require the user to update their password, enable MFA, or apply risk-based policies. You must clearly design access deferral/restriction, UX, and handling when the screening service is unavailable; **never overwrite the hash without a valid new password**.
 
-### 4.5. Kiểm tra định kỳ hàng loạt có giới hạn gì?
+### 4.5. What are the limitations of periodic bulk checks?
 
-Bạn **không thể** lấy các hash Argon2id được lưu rồi suy ra mật khẩu bản rõ để tìm trong danh sách. Đó là lý do password hashing một chiều được sử dụng. Một số dịch vụ có thể cung cấp tín hiệu rủi ro cho **định danh hoặc sự cố tài khoản**, nhưng kết quả đó khác kiểm tra trực tiếp một mật khẩu cụ thể. Không nên tuyên bố đã rà soát toàn bộ mật khẩu hiện hành nếu hệ thống chỉ rà soát email trong dữ liệu rò rỉ.
+You **cannot** take stored Argon2id hashes and derive plaintext passwords to look them up in a list. That is why one-way password hashing is used. Some services can provide risk signals for **identifiers or account incidents**, but that differs from directly checking a specific password. You should not claim to have audited all existing passwords if the system only checked email addresses in leaked data.
 
-## 5. Nguồn dữ liệu mật khẩu lộ và độ tin cậy
+## 5. Breached-password data sources and reliability
 
-Có nhiều cách thu thập tập mật khẩu không nên cho phép sử dụng: corpus từ sự cố công khai, danh sách mật khẩu thường gặp, dữ liệu do đơn vị chuyên trách cung cấp hoặc dịch vụ tra cứu. Mỗi nguồn có phạm vi, độ cập nhật và điều kiện sử dụng khác nhau.
+There are several ways to obtain the set of disallowed passwords: corpora from public incidents, common-password lists, data provided by specialized organizations, or lookup services. Each source has different coverage, freshness, and terms of use.
 
-| Nguồn/cách triển khai | Ưu điểm | Giới hạn và rủi ro |
+| Source/implementation approach | Advantages | Limitations and risks |
 | --- | --- | --- |
-| **Danh sách cấm nội bộ** gồm mật khẩu phổ biến/lộ | Tra cứu không phải gửi giá trị mật khẩu ra ngoài; kiểm soát độ trễ | Phải cập nhật, quản lý dung lượng và nguồn dữ liệu |
-| **Tập fingerprint hash ngoại tuyến** của mật khẩu lộ | Có thể so sánh từ hash tra cứu, giảm quản lý bản rõ của corpus | Fingerprint của mật khẩu yếu vẫn có thể bị đoán; phải bảo vệ dữ liệu và giấy phép |
-| **Dịch vụ tra cứu có cơ chế giảm tiết lộ**, ví dụ k-anonymity theo tiền tố hash | Corpus lớn được cập nhật bởi nhà cung cấp, không cần gửi mật khẩu bản rõ | Có phụ thuộc mạng và bên thứ ba; tiền tố hash vẫn là dữ liệu được gửi đi |
-| **Tín hiệu sự cố theo account/email** | Hỗ trợ cảnh báo người dùng và điều tra | Không chứng minh một mật khẩu cụ thể đang được sử dụng đã lộ |
+| **Internal denylist** of common/breached passwords | Lookups do not send password values externally; controllable latency | Must maintain updates, storage capacity, and data sourcing |
+| **Offline hash fingerprint set** of breached passwords | Can compare against lookup hashes, reducing plaintext corpus management | Fingerprints of weak passwords can still be guessed; must protect data and licensing |
+| **Lookup service with disclosure-reduction mechanisms**, e.g., hash-prefix k-anonymity | Large corpus maintained by provider without sending plaintext passwords | Network and third-party dependency; the hash prefix is still transmitted |
+| **Account/email incident signals** | Supports user warnings and investigation | Does not prove that a specific password currently in use was exposed |
 
-**Sự vắng mặt trong một corpus không có nghĩa mật khẩu chưa từng lộ.** Bộ dữ liệu có thể thiếu sự cố chưa được công khai, chưa được nhập, bị loại do chất lượng hoặc dùng quy tắc xử lý khác. Cũng có thể một mật khẩu chưa lộ nhưng vẫn rất dễ đoán.
+**Absence from a corpus does not mean a password has never been breached.** A dataset may miss undisclosed incidents, uningested leaks, entries filtered for quality, or different normalization rules. A password may also remain unbreached yet still be very easy to guess.
 
-### 5.1. “Số lần xuất hiện” có ý nghĩa gì?
+### 5.1. What does “occurrence count” mean?
 
-Một số dịch vụ trả về số lần một chuỗi xuất hiện trong corpus. Con số này giúp đánh giá mức phổ biến **trong dữ liệu dịch vụ đã thu thập**, không phải tần suất sử dụng thật trên toàn Internet và cũng không chứng minh tài khoản hiện tại bị chiếm.
+Some services return the number of times a string appears in the corpus. This figure helps gauge prevalence **within the data collected by the service**, not actual Internet-wide usage frequency, and does not prove the current account is compromised.
 
-Chính sách có thể từ chối **bất kỳ mật khẩu nào có match đáng tin cậy** thay vì cho phép mật khẩu xuất hiện ít lần. Một kết quả xuất hiện `1` lần trong danh sách vẫn là tín hiệu nó không còn bí mật. Với dữ liệu có hàng giả/padding, cần phân biệt **count = 0** không phải một lần xuất hiện thật.
+A policy can reject **any password with a credible match** rather than allowing passwords with low counts. Even `1` occurrence in a list is a signal that it is no longer secret. For datasets containing synthetic/padding rows, distinguish that **count = 0** is not an actual occurrence.
 
-### 5.2. Không thu thập dữ liệu lộ bất hợp pháp hoặc thiếu kiểm soát
+### 5.2. Do not collect leaked data illegally or without oversight
 
-Không cần xây một kho mật khẩu bản rõ khổng lồ bằng cách tự tìm kiếm tài liệu đánh cắp không rõ nguồn. Hãy chọn nguồn có quyền sử dụng phù hợp, có chính sách bảo mật dữ liệu, kiểm tra provenance và quy trình cập nhật. Nếu lưu fingerprint/corpus nội bộ, áp dụng quyền truy cập tối thiểu, không dùng nó cho mục đích khác và kiểm soát sao chép.
+There is no need to build a massive plaintext password archive by hunting down stolen files of unknown provenance. Choose sources with proper usage rights, data security policies, provenance verification, and update processes. If storing an internal fingerprint/corpus, enforce least-privilege access, restrict it from other uses, and control copying.
 
-## 6. K-anonymity theo tiền tố hash: ý tưởng và ranh giới riêng tư
+## 6. Hash-prefix k-anonymity: concept and privacy boundaries
 
-Một phương pháp phổ biến để giảm việc phải gửi mật khẩu bản rõ lên dịch vụ kiểm tra là **range query** dựa trên tiền tố của fingerprint. Ví dụ một cơ chế tra cứu dùng **SHA-1** như sau:
+A common approach to avoid sending plaintext passwords to a checking service is a **range query** based on a fingerprint prefix. For example, a lookup mechanism using **SHA-1** works as follows:
 
-1. Ứng dụng tạo **SHA-1 của mật khẩu đang kiểm tra trong bộ nhớ**, theo định dạng byte đã quy định.
-2. Biểu diễn kết quả thành **40 ký tự hex**.
-3. Chỉ gửi **5 ký tự hex đầu tiên** (`prefix`) cho endpoint tra cứu.
-4. Dịch vụ trả về tập **35 ký tự hex suffix** tương ứng với prefix đó, cùng số lần xuất hiện.
-5. Ứng dụng so **35 ký tự còn lại** của SHA-1 ở phía mình; không cần gửi mật khẩu hoặc toàn bộ hash lên dịch vụ.
+1. The application computes the **SHA-1 of the password under check in memory**, using a defined byte encoding.
+2. It formats the digest as **40 hex characters**.
+3. It sends only the **first 5 hex characters** (`prefix`) to the lookup endpoint.
+4. The service returns the set of **35-hex-character suffixes** matching that prefix, along with occurrence counts.
+5. The application compares the **remaining 35 characters** of its SHA-1 locally; neither the password nor the full hash needs to be sent to the service.
 
 ```text
-Password do người dùng vừa nhập
+Password just entered by the user
            |
            v
-SHA-1 fingerprint trong bộ nhớ (40 ký tự hex)
+In-memory SHA-1 fingerprint (40 hex characters)
   [ prefix: 5 ] [ suffix: 35 ]
         |
-        | gửi CHỈ prefix qua HTTPS
+        | send ONLY prefix over HTTPS
         v
-Dịch vụ tra cứu trả về:
+Lookup service returns:
   suffix_A : count_A
   suffix_B : count_B
   suffix_C : count_C
         |
         v
-Client/server so suffix còn lại tại chỗ
+Client/server matches remaining suffix locally
         |
         +-- match, count > 0 -> BREACHED
-        +-- không match        -> NOT_LISTED
+        +-- no match         -> NOT_LISTED
 ```
 
-Với 5 ký tự hex, có `16^5 = 1\,048\,576` tiền tố khả dĩ. Cơ chế này giảm lượng thông tin lộ so với gửi **toàn bộ mật khẩu** hoặc **toàn bộ fingerprint**, nhưng **không đảm bảo quyền riêng tư tuyệt đối**: dịch vụ vẫn biết một tiền tố hash và có thể quan sát IP, thời điểm, lượng request; một số tập mật khẩu ứng viên có thể có phân bố đặc thù.
+With 5 hex characters, there are `16^5 = 1\,048\,576` possible prefixes. This mechanism reduces information exposure compared to sending the **full password** or the **full fingerprint**, yet **does not guarantee absolute privacy**: the service still sees a hash prefix and can observe IP addresses, timing, and request volume; certain password candidate sets may also have skewed distributions.
 
-### 6.1. Vì sao SHA-1 xuất hiện mà không trái nguyên tắc password storage?
+### 6.1. Why does SHA-1 appear here without violating password storage principles?
 
-**SHA-1 để tạo khóa tra cứu tập mật khẩu lộ** không đồng nghĩa **lưu mật khẩu người dùng bằng SHA-1**. Chức năng hai phép dùng khác nhau:
+Using **SHA-1 to build a lookup key for a breached-password corpus** is not the same as **storing user passwords with SHA-1**. The two uses serve different functions:
 
-- **Không được:** `stored_password_hash = SHA1(password)` làm phương pháp xác thực người dùng, vì đây là hash nhanh, không có salt/work factor thích hợp và SHA-1 có các yếu điểm mật mã đã biết.
-- **Có thể áp dụng trong giao thức screening cụ thể:** tính fingerprint SHA-1 tạm thời trong bộ nhớ để tìm một chuỗi trong **corpus đã xây dựng theo chính fingerprint đó**.
-- **Vẫn bắt buộc:** sau khi mật khẩu được chấp nhận, dùng **Argon2id/scrypt/bcrypt/PBKDF2** với salt và cost phù hợp để tạo hash lưu trữ.
+- **Forbidden:** `stored_password_hash = SHA1(password)` as a user authentication method, because it is a fast hash lacking proper salt/work factor, and SHA-1 has known cryptographic weaknesses.
+- **Applicable within a specific screening protocol:** computing a temporary in-memory SHA-1 fingerprint to look up a string in **a corpus indexed by that exact fingerprint**.
+- **Still mandatory:** after a password is accepted, use **Argon2id/scrypt/bcrypt/PBKDF2** with a fresh salt and appropriate cost to create the stored hash.
 
-Đừng lấy SHA-1 fingerprint của mật khẩu mới lưu vào DB hay log vì “đã có sẵn kết quả”. Đối với mật khẩu do người dùng chọn, fingerprint không salt là một mục tiêu rất thuận tiện cho dò đoán ngoại tuyến.
+Never store the new password's SHA-1 fingerprint in the DB or logs just because “the result is already computed.” For human-chosen passwords, an unsalted fingerprint is an easy target for offline guessing.
 
-### 6.2. Những cách làm sai cần tránh
+### 6.2. Anti-patterns to avoid
 
-- Gửi `password` trực tiếp tới một API kiểm tra không được phê duyệt.
-- Gửi **toàn bộ SHA-1/SHA-256 của mật khẩu** cho dịch vụ ngoài nếu giao thức chỉ yêu cầu tiền tố.
-- Đặt tiền tố hoặc fingerprint vào URL analytics, log ứng dụng hoặc tracing tùy tiện.
-- Đổi số ký tự prefix mà không cập nhật hợp đồng API/corpus, hoặc coi câu trả lời rỗng do lỗi mạng là “mật khẩu an toàn”.
-- Bỏ qua hàng padding có `count = 0` và coi chúng là mật khẩu đã lộ.
-- Trộn lẫn định dạng hash fingerprint để tra cứu với **encoded Argon2id PHC string** dùng cho xác minh.
+- Sending `password` directly to an unapproved checking API.
+- Sending the **full SHA-1/SHA-256 of the password** to an external service when the protocol only requires a prefix.
+- Putting the prefix or fingerprint into analytics URLs, application logs, or arbitrary traces.
+- Changing the prefix length without updating the API/corpus contract, or treating an empty response due to a network error as “password is safe.”
+- Ignoring padding rows with `count = 0` and treating them as breached passwords.
+- Mixing lookup fingerprint formats with the **encoded Argon2id PHC string** used for verification.
 
-## 7. Thực hành Python: kiểm tra với danh sách offline
+## 7. Python practice: checking against an offline list
 
-Giải pháp offline phù hợp khi ứng dụng không được gửi tín hiệu password-derived tới bên thứ ba. Để minh họa, tạo một tập fingerprint **giả** từ các mật khẩu thử nghiệm, không chứa mật khẩu thật của người dùng:
+An offline solution fits when the application must not send password-derived signals to third parties. To illustrate, create a **synthetic** fingerprint set from test passwords containing no real user passwords:
 
 ```python
 import hashlib
@@ -218,12 +218,12 @@ class BreachCheck(Enum):
 
 
 def lookup_fingerprint(password: str) -> str:
-    # SHA-1 CHỈ phục vụ định danh trong corpus kiểm tra.
-    # Không sử dụng kết quả này làm password hash trong DB.
+    # SHA-1 is ONLY for identifying entries in the screening corpus.
+    # Never store this result as a password hash in the DB.
     return hashlib.sha1(password.encode("utf-8")).hexdigest().upper()
 
 
-# Corpus chỉ cho unit test, không phải dữ liệu lộ thật.
+# Corpus for unit tests only, not real breach data.
 demo_blocklist = {
     lookup_fingerprint("blocked-example-one"),
     lookup_fingerprint("blocked-example-two"),
@@ -241,27 +241,27 @@ assert check_local("blocked-example-one", demo_blocklist) is BreachCheck.BREACHE
 assert check_local("not-on-demo-list", demo_blocklist) is BreachCheck.NOT_LISTED
 ```
 
-**Giới hạn quan trọng:** tập `demo_blocklist` chỉ minh họa hàm so khớp; nó **không phải một bộ dữ liệu bảo mật có giá trị thực tế**. Đối với ứng dụng thật cần nguồn dữ liệu đã được phê duyệt, cơ chế tải/cập nhật có kiểm tra tính toàn vẹn, giới hạn bộ nhớ, quy trình khởi tạo và chính sách khi corpus không có hoặc bị lỗi. Không để việc cập nhật list vô tình làm ứng dụng ngừng toàn bộ đăng nhập.
+**Important limitation:** `demo_blocklist` only illustrates the matching function; it is **not a security dataset with real-world coverage**. A real application needs an approved data source, a download/update mechanism with integrity verification, memory bounds, an initialization workflow, and a policy for when the corpus is missing or corrupted. Do not let list updates accidentally break all logins across the application.
 
-### 7.1. Vì sao không lưu cả danh sách mật khẩu bản rõ?
+### 7.1. Why not store the entire list in plaintext?
 
-Đối với fingerprint của các mật khẩu phổ biến, việc lưu hash tra cứu có thể giúp tránh quản lý một tập bản rõ ở nơi không cần thiết, nhưng **không nên hiểu đó là bí mật mạnh**: ứng viên yếu trong corpus có thể được khôi phục bằng từ điển rất nhanh. Bảo vệ quyền truy cập, giấy phép và mục đích sử dụng dữ liệu vẫn cần thiết. Một lựa chọn khác là dùng cấu trúc membership được kiểm soát như Bloom filter, nhưng phải xét **false positive** và kích thước/nguồn dữ liệu trước khi dùng để từ chối người dùng.
+For fingerprints of common passwords, storing lookup hashes helps avoid managing a plaintext archive where unnecessary, though **it should not be mistaken for a strong secret**: weak candidates in the corpus can be recovered very quickly via dictionary attack. Access control, licensing, and data-usage governance are still required. Another option is a controlled membership structure like a Bloom filter, but **false positives** and dataset size/provenance must be evaluated before using it to reject users.
 
-### 7.2. Một mô hình tri-state thay vì Boolean đơn giản
+### 7.2. A tri-state model instead of a simple Boolean
 
-Kết quả **`NOT_LISTED`** chỉ có ý nghĩa khi lookup chạy thành công trên corpus hợp lệ. Nếu tải dữ liệu thất bại, file corrupt hoặc dịch vụ chưa có dữ liệu, phải trả **`UNKNOWN`**, không tự động gắn nhãn “không bị lộ”.
+A **`NOT_LISTED`** result is only meaningful when the lookup ran successfully against a valid corpus. If loading fails, the file is corrupted, or the service lacks data, return **`UNKNOWN`** instead of automatically labeling it “not breached.”
 
 ```text
-BREACHED   -> tìm thấy match đáng tin cậy trong corpus
-NOT_LISTED -> tra cứu thành công, không thấy match
-UNKNOWN    -> không thể kiểm tra đáng tin cậy
+BREACHED   -> credible match found in corpus
+NOT_LISTED -> lookup succeeded, no match found
+UNKNOWN    -> unable to verify reliably
 ```
 
-Tách ba trạng thái giúp chính sách quyết định tạm hoãn đặt mật khẩu mới, sử dụng cache offline còn hợp lệ hoặc kích hoạt phương án dự phòng đã được đánh giá. Nó cũng cung cấp telemetry rõ khi dịch vụ kiểm tra bị gián đoạn.
+Separating three states lets policy decide whether to temporarily defer setting a new password, fall back to a valid offline cache, or activate an evaluated fallback plan. It also provides clear telemetry when the checking service is disrupted.
 
-## 8. Ví dụ minh họa range query theo tiền tố
+## 8. Illustrative example of prefix range query
 
-Đoạn Python sau minh họa cách dùng **range query** dạng SHA-1 prefix, tương thích với kiểu endpoint phổ biến như `https://api.pwnedpasswords.com/range/{prefix}`. Đây là **ví dụ giáo dục, không gọi mạng trong bài học**; trước khi dùng production cần đọc tài liệu API của phiên bản dịch vụ đang tích hợp, thẩm định việc chuyển dữ liệu tới bên thứ ba và kiểm thử giới hạn/rate/response.
+The following Python snippet demonstrates a SHA-1 prefix **range query**, compatible with common endpoints such as `https://api.pwnedpasswords.com/range/{prefix}`. This is an **educational example and makes no network calls in the lesson**; before production use, read the API documentation for the service version being integrated, assess third-party data transfer, and test rate/response limits.
 
 ```python
 import hashlib
@@ -274,8 +274,8 @@ _MAX_RESPONSE_BYTES = 1024 * 1024
 
 
 def check_range_prefix(password: str) -> BreachCheck:
-    # Dùng chung BreachCheck đã định nghĩa ở phần tra cứu offline.
-    # Không đưa password hay toàn bộ digest lên HTTP hoặc vào log.
+    # Reuses BreachCheck defined in the offline lookup section.
+    # Never send password or full digest over HTTP or write them to logs.
     sha1_hex = hashlib.sha1(password.encode("utf-8")).hexdigest().upper()
     prefix, suffix = sha1_hex[:5], sha1_hex[5:]
 
@@ -289,7 +289,7 @@ def check_range_prefix(password: str) -> BreachCheck:
     )
 
     try:
-        # Giới hạn độ dài dữ liệu nhận và timeout để không treo request.
+        # Bound response size and timeout to avoid hanging requests.
         with urllib.request.urlopen(request, timeout=3) as response:
             payload = response.read(_MAX_RESPONSE_BYTES + 1)
         if len(payload) > _MAX_RESPONSE_BYTES:
@@ -308,82 +308,82 @@ def check_range_prefix(password: str) -> BreachCheck:
             ):
                 return BreachCheck.UNKNOWN
 
-            # Padding rows thường có count = 0; không coi là lộ.
+            # Padding rows typically have count = 0; do not treat as breached.
             if remote_suffix == suffix and int(count_text) > 0:
                 found = True
 
         return BreachCheck.BREACHED if found else BreachCheck.NOT_LISTED
 
     except (urllib.error.URLError, TimeoutError, UnicodeError, ValueError):
-        # Không được coi lỗi mạng/parsing là NOT_LISTED.
+        # Never treat network/parsing errors as NOT_LISTED.
         return BreachCheck.UNKNOWN
 ```
 
-**Ý nghĩa riêng tư:** request trong ví dụ **chỉ chứa 5 ký tự tiền tố SHA-1**, không chứa password hoặc suffix. Nhưng máy chủ ngoài vẫn nhận tiền tố, IP và thời điểm; cân nhắc cache kết quả range query, giảm metadata truy vấn, quản trị egress và lựa chọn offline nếu chính sách quyền riêng tư yêu cầu.
+**Privacy implications:** the request in the example **contains only the 5-character SHA-1 prefix**, not the password or suffix. However, the external server still receives the prefix, IP address, and timestamp; consider caching range query results, minimizing query metadata, governing egress, and choosing an offline option if privacy policy requires it.
 
-**Lưu ý về tính chắc chắn:** ví dụ đã tách `UNKNOWN` để xử lý lỗi mạng và parse; vẫn cần triển khai kiểm tra status/content-type, giới hạn tốc độ, verify chứng thư TLS qua thư viện HTTP phù hợp, retry giới hạn và quan sát lỗi. Không tự động bật verbose HTTP logging để debug vì có thể đưa tiền tố hash và metadata truy vấn vào nhật ký.
+**Robustness notes:** the example separates `UNKNOWN` to handle network and parsing errors; you still need to implement status/content-type checks, rate limiting, proper TLS certificate verification via an appropriate HTTP library, bounded retries, and error observability. Do not turn on verbose HTTP debugging automatically, as it can put hash prefixes and query metadata into logs.
 
-### 8.1. Có nên gửi truy vấn trực tiếp từ trình duyệt?
+### 8.1. Should queries be sent directly from the browser?
 
-Nếu browser gọi thẳng bên thứ ba, dịch vụ đó có thể quan sát IP của người dùng và các metadata của client. Nếu backend gọi, nhà cung cấp có thể chỉ thấy IP máy chủ nhưng tổ chức phải bảo vệ quá trình chuyển dữ liệu và tuân thủ chính sách. Không có lựa chọn đúng cho mọi tổ chức; cần đánh giá riêng tư, UX, độ sẵn sàng và mức độ tin cậy của nhà cung cấp. Không gửi **mật khẩu bản rõ** ở cả hai thiết kế.
+If the browser calls a third party directly, that service can observe the user's IP address and client metadata. If the backend makes the call, the provider may see only the server IP, but the organization must protect the data in transit and comply with policy. Neither option fits every organization; evaluate privacy, UX, availability, and provider trust. Never send the **plaintext password** in either design.
 
-### 8.2. Cached range response có lợi ích gì?
+### 8.2. How do cached range responses help?
 
-Nếu nhiều mật khẩu cần kiểm tra tình cờ có cùng tiền tố, cache các tập suffix theo prefix giúp tránh gửi cùng query liên tục. Tuy nhiên cache phải được giới hạn kích thước/TTL, có nguồn dữ liệu đáng tin cậy, tránh bị đầu độc và không chứa mật khẩu bản rõ. Đừng để cached “không tìm thấy” tồn tại mãi khi corpus mới được cập nhật.
+If multiple passwords to check happen to share the same prefix, caching suffix sets by prefix avoids repeatedly sending the same query. However, the cache must have bounded size/TTL, come from a trusted source, resist poisoning, and never contain plaintext passwords. Do not let cached “not found” results live forever when the underlying corpus is updated.
 
-## 9. Chính sách khi mật khẩu đã bị lộ
+## 9. Policy when a password is breached
 
-Một hệ thống nên phân biệt **lựa chọn mật khẩu mới** với **đang sử dụng mật khẩu hiện có**.
+A system should distinguish **choosing a new password** from **already using an existing password**.
 
-| Điểm phát hiện | Hành động nên cân nhắc | Không nên làm |
+| Detection point | Action to consider | What not to do |
 | --- | --- | --- |
-| Đăng ký | Từ chối mật khẩu đã nằm trong danh sách; hướng dẫn chọn mật khẩu khác độc lập | Tạo account với hash yếu để “cho qua” |
-| Đổi mật khẩu | Giữ nguyên hash cũ khi new password bị từ chối; yêu cầu mật khẩu mới khác | Xóa mật khẩu hiện tại hoặc đổi hash từ giá trị chưa đạt policy |
-| Reset mật khẩu | Không hoàn tất/tiêu thụ reset token cho mật khẩu mới không đạt; cho chọn lại trong thời hạn | Đánh dấu reset thành công dù không lưu được hash hợp lệ |
-| Login vừa xác minh đúng | Thông báo rủi ro, có thể buộc đổi mật khẩu/step-up tùy chính sách | Tự công khai cụ thể nguồn lộ, ghi bản rõ hoặc làm lộ mật khẩu |
-| Sự cố hash DB đã bị lộ | Đánh giá phạm vi, bảo vệ phiên, có thể buộc reset và truyền thông | Tin rằng rehash DB hiện tại thu hồi được bản hash cũ đã bị đánh cắp |
+| Registration | Reject a password already on the list; guide choosing a different, unique password | Create the account with a weak hash to “let it pass” |
+| Password change | Keep the old hash when the new password is rejected; require a different new password | Clear the current password or overwrite the hash with a non-compliant value |
+| Password reset | Do not complete/consume the reset token for an invalid new password; allow re-entry within TTL | Mark reset successful despite failing to save a valid hash |
+| Just-verified login | Warn of risk, optionally force password change/step-up per policy | Disclose specific leak sources publicly, log plaintext, or expose the password |
+| Hash DB breach incident | Assess scope, protect sessions, optionally force resets and communicate | Believe that rehashing the current DB revokes stolen old hashes |
 
-### 9.1. Phản hồi cho người dùng
+### 9.1. Feedback to the user
 
-Một thông điệp hữu ích nhưng không gây lộ thông tin quá mức:
+A helpful message that does not over-expose information:
 
-> “Mật khẩu này đã được ghi nhận trong các danh sách mật khẩu không an toàn. Vui lòng chọn mật khẩu khác chưa từng dùng cho tài khoản khác. Bạn có thể dùng trình quản lý mật khẩu để tạo một mật khẩu ngẫu nhiên.”
+> “This password has appeared in lists of compromised passwords. Please choose a different password that you have not used on any other account. You can use a password manager to generate a random password.”
 
-Không khẳng định “tài khoản của bạn đã bị hack” chỉ vì password screening có match. Cũng không nên cung cấp danh sách ứng viên mật khẩu “gần giống” đã lộ hoặc nội dung bí mật trong log/toast. Nếu kiểm tra sử dụng bên thứ ba, có thể thông báo rõ trong chính sách quyền riêng tư.
+Do not claim “your account has been hacked” solely because password screening matched. Nor should you display a list of “similar” breached candidates or secret contents in logs/toasts. If checking uses a third party, disclose it clearly in the privacy policy.
 
-### 9.2. Không dùng “độ phức tạp” để vượt qua cảnh báo
+### 9.2. Do not use “complexity” to bypass warnings
 
-Nếu mật khẩu bị lộ, việc thêm một dấu `!` hoặc năm hiện tại theo một quy tắc dễ đoán có thể vẫn bị dự đoán. Khuyến khích mật khẩu **độc nhất, dài và được sinh ngẫu nhiên**, hoặc passphrase tạo từ từ ngữ được chọn ngẫu nhiên với phương pháp đáng tin cậy. Không yêu cầu thay đổi mật khẩu theo chu kỳ ngắn một cách máy móc nếu không có lý do, vì có thể thúc đẩy biến thể dự đoán được.
+If a password is breached, appending an `!` or the current year in a predictable way can still be guessed. Encourage **unique, long, randomly generated** passwords, or passphrases built from randomly selected words via a trustworthy method. Avoid forcing arbitrary short-interval password rotations without cause, as that encourages predictable variations.
 
-## 10. Khi dịch vụ screening không khả dụng
+## 10. When the screening service is unavailable
 
-Lỗi kiểm tra là một tình huống vận hành riêng, **không phải** bằng chứng mật khẩu an toàn hoặc bị lộ.
+A check failure is a distinct operational condition, **not** evidence that a password is safe or breached.
 
 ```text
-Mật khẩu mới đạt policy cơ bản
+New password passes basic policy
              |
              v
-Tra cứu danh sách lộ
+Breached-list lookup
        /      |       \
  BREACHED  NOT_LISTED  UNKNOWN
     |         |          |
- từ chối   có thể      áp dụng chính sách
-            tiếp tục    degraded mode đã duyệt
-                      (cache/retry/hoãn xử lý...)
+  reject     may       apply approved
+            proceed   degraded-mode policy
+                     (cache/retry/defer...)
 ```
 
-Hai kiểu xử lý cần cân nhắc:
+Two handling modes to consider:
 
-- **Fail closed cho việc thiết lập mật khẩu mới:** nếu không kiểm tra được, tạm thời không cho đặt mật khẩu mới hoặc dùng một corpus offline dự phòng đủ tin cậy. Ưu điểm là giữ chính sách từ chối mật khẩu lộ; nhược điểm là có thể chặn đăng ký/reset và ảnh hưởng khả năng phục hồi tài khoản.
-- **Fail open có kiểm soát khi screening không khả dụng:** chỉ nếu chính sách rủi ro đã cho phép, vẫn sử dụng **password KDF mạnh** và các kiểm soát khác, ghi metric `SCREENING_UNAVAILABLE`, tìm cách khắc phục, và có thể yêu cầu đánh giá lại khi thích hợp. Không được mô tả kết quả là “đã kiểm tra và an toàn”.
+- **Fail closed for setting new passwords:** if checking fails, temporarily disallow setting a new password or fall back to a sufficiently trusted offline corpus. The advantage is preserving the breached-password rejection policy; the disadvantage is potentially blocking registration/resets and affecting account recovery.
+- **Controlled fail open when screening is unavailable:** only if risk policy allows it, still use a **strong password KDF** and other controls, emit the `SCREENING_UNAVAILABLE` metric, work on remediation, and optionally require re-evaluation when appropriate. Never describe the outcome as “checked and safe.”
 
-**Đặc biệt với reset khẩn cấp:** sự phụ thuộc tuyệt đối vào một API bên ngoài có thể khiến người dùng không khôi phục được tài khoản khi dịch vụ đó lỗi. Nên thiết kế đường dự phòng, cache hoặc corpus nội bộ trước; quyết định cuối cùng phụ thuộc yêu cầu bảo mật/khả dụng của sản phẩm.
+**Especially for emergency resets:** absolute dependency on a single external API can lock users out of account recovery when that service fails. Design fallback paths, caching, or an internal corpus beforehand; the final decision depends on the product's security/availability requirements.
 
-**Không dùng** lỗi screening để từ chối một login đã được verify đúng theo cách khiến dịch vụ bên thứ ba trở thành điểm lỗi đơn cho tất cả đăng nhập, trừ khi tổ chức đã có chính sách rủi ro rõ ràng và lộ trình vận hành phù hợp.
+**Do not** use a screening failure to reject an already-verified login in a way that turns a third-party service into a single point of failure for all logins, unless the organization has an explicit risk policy and operational plan for it.
 
-## 11. Kết hợp screening với Argon2id trong đường ghi mật khẩu
+## 11. Combining screening with Argon2id on the password write path
 
-Pseudocode sau minh họa vị trí kiểm tra trước khi tạo hash, nhưng không giả vờ rằng screening là một thư viện hashing:
+The following pseudocode illustrates placing screening before hashing, without pretending that screening is a hashing library:
 
 ```python
 from enum import Enum, auto
@@ -398,10 +398,10 @@ class PasswordPolicyResult(Enum):
     REJECTED_BY_POLICY = auto()
 
 
-# Tham số minh họa; phải benchmark, không copy mặc định lên production.
+# Illustrative parameters; must be benchmarked, do not copy defaults to production.
 new_password_hasher = PasswordHasher(
     type=Type.ID,
-    memory_cost=65536,  # KiB = 64 MiB, ví dụ
+    memory_cost=65536,  # KiB = 64 MiB, example
     time_cost=3,
     parallelism=1,
     salt_len=16,
@@ -409,7 +409,7 @@ new_password_hasher = PasswordHasher(
 
 
 def evaluate_new_password(password: str, breach_checker) -> PasswordPolicyResult:
-    # Chỉ là điều kiện kích thước phục vụ minh họa, không phải policy đủ.
+    # Size check for illustration only, not a complete policy.
     if not isinstance(password, str) or len(password) > 4096 or len(password) < 12:
         return PasswordPolicyResult.REJECTED_BY_POLICY
 
@@ -427,38 +427,38 @@ def prepare_password_update(password: str, checker) -> tuple[
     verdict = evaluate_new_password(password, checker)
     if verdict is not PasswordPolicyResult.ACCEPTED:
         return verdict, None
-    # Salt mới do thư viện tự sinh; chỉ trả encoded hash tự mô tả.
+    # Fresh salt generated automatically by the library; return self-describing encoded hash only.
     return verdict, new_password_hasher.hash(password)
 ```
 
-Trong code production, `len(password)` đếm ký tự Python chứ không phải byte; phải xác định nhất quán cách xử lý Unicode và giới hạn byte/kích thước request của framework. Con số 12 chỉ là điều kiện **minh họa**, không thay thế chính sách mật khẩu đầy đủ. Không để ngoại lệ từ `breach_checker` bị nhầm thành `NOT_LISTED`; cần map sang `UNKNOWN` và giám sát an toàn. Đồng thời, mọi lỗi tạo hash Argon2id phải **fail closed**: không fallback sang SHA-256/MD5.
+In production code, `len(password)` counts Python characters rather than bytes; Unicode handling and framework byte/request size limits must be defined consistently. The number 12 is strictly an **illustrative** condition, not a substitute for a full password policy. Do not let exceptions from `breach_checker` get misclassified as `NOT_LISTED`; map them to `UNKNOWN` and monitor safely. Likewise, any Argon2id hashing error must **fail closed**: never fall back to SHA-256/MD5.
 
-### 11.1. Sau bước chuẩn bị hash còn những gì?
+### 11.1. What remains after preparing the hash?
 
-Đối với **đăng ký**: bảo đảm unique constraint tại DB, ghi account ở trạng thái phù hợp, tránh đua tạo account trùng. Đối với **đổi mật khẩu**: verify current password hoặc reauthentication phù hợp, cập nhật hash bằng **compare-and-swap** để tránh ghi đè thao tác đổi đồng thời. Đối với **reset**: xác minh token **one-time**, consume token và cập nhật hash mới trong **cùng transaction**.
+For **registration**: enforce DB uniqueness constraints, write the account in the proper state, and prevent duplicate-account races. For **password change**: verify the current password or perform appropriate reauthentication, and update the hash with **compare-and-swap** to prevent concurrent modifications from overwriting each other. For **reset**: verify the **one-time** token, consume the token, and update the new hash within the **same transaction**.
 
-Chỉ khi DB đã xác nhận commit mới thông báo thành công và thực thi chính sách revocation/notification. Một lỗi mạng quanh `COMMIT` có thể tạo trạng thái không xác định; không tự khẳng định mật khẩu đã đổi, cũng không lặp side effect mù quáng.
+Only after the DB confirms commit should you report success and execute revocation/notification policies. A network error around `COMMIT` can create an indeterminate state; neither assert that the password has changed nor blindly repeat side effects.
 
-### 11.2. Có nên lưu kết quả screening cạnh hash?
+### 11.2. Should screening results be stored alongside the hash?
 
-Có thể ghi **metadata rủi ro tối thiểu** như `password_policy_version` hoặc mã kiểm tra đã thực hiện, nếu phục vụ audit và được thiết kế quyền riêng tư. **Không** lưu mật khẩu bản rõ, SHA-1 fingerprint không salt của mật khẩu người dùng, một phần password, hoặc toàn bộ range response như một phần record tài khoản. Đừng coi trạng thái `NOT_LISTED` là sự bảo đảm bền vững suốt đời của mật khẩu.
+You may store **minimal risk metadata** such as `password_policy_version` or the check code performed, if needed for audit and designed for privacy. **Do not** store plaintext passwords, unsalted SHA-1 fingerprints of user passwords, partial passwords, or full range responses as part of the account record. Do not treat `NOT_LISTED` as a lifelong guarantee for the password.
 
-## 12. Bảo vệ riêng tư và logging trong hệ thống screening
+## 12. Privacy protection and logging in screening systems
 
-Hệ thống có thể dùng một cơ chế screening đúng về logic nhưng lại làm lộ password do ghi log hoặc gọi API sai. Các ranh giới cần kiểm tra:
+A system can implement logically sound screening yet still leak passwords through logging or improper API calls. Boundaries to verify:
 
-| Bề mặt | Rủi ro | Kiểm soát |
+| Surface | Risk | Control |
 | --- | --- | --- |
-| Form/HTTP request | Mật khẩu mới nằm trong body | TLS, không ghi request body vào log/analytics |
-| Browser | Trình thu thập dữ liệu của bên thứ ba đọc input | Tránh third-party script không cần thiết trên trang mật khẩu; chống XSS |
-| Backend tracing/APM | Tự động ghi giá trị biến và exception | Redaction tại nguồn, cấu hình loại trừ secret |
-| API tra cứu | Gửi password hoặc full hash ra ngoài | Chỉ gửi thông tin được giao thức cho phép, đánh giá chính sách egress |
-| Cache | Lưu fingerprint, prefix gắn với account hoặc dữ liệu quá lâu | Cache theo prefix không chứa mật khẩu, TTL và quyền truy cập phù hợp |
-| Database | Lưu SHA-1 fingerprint không salt để “audit” | Không lưu; chỉ lưu Argon2id/scrypt/bcrypt/PBKDF2 encoded hash và metadata cần thiết |
-| Metrics | Label dùng email, username hoặc một phần password | Chỉ dùng nhãn cố định như `BREACHED`, `NOT_LISTED`, `UNKNOWN` |
-| Exception/Debug | Stack trace in request object | Redaction và kiểm tra middleware/SDK |
+| Form/HTTP request | New password resides in body | TLS; never log request bodies to logs/analytics |
+| Browser | Third-party trackers reading inputs | Avoid unnecessary third-party scripts on password pages; prevent XSS |
+| Backend tracing/APM | Automatic capture of variables and exceptions | Redaction at source; secret-exclusion configuration |
+| Lookup API | Sending password or full hash externally | Send only protocol-permitted data; review egress policy |
+| Cache | Storing fingerprints, account-bound prefixes, or retaining data too long | Cache by prefix without passwords; apply proper TTL and access control |
+| Database | Storing unsalted SHA-1 fingerprints for “audit” | Do not store; store only Argon2id/scrypt/bcrypt/PBKDF2 encoded hashes and necessary metadata |
+| Metrics | Labels using email, username, or partial password | Use only fixed labels such as `BREACHED`, `NOT_LISTED`, `UNKNOWN` |
+| Exception/Debug | Stack traces printing request objects | Redaction and middleware/SDK auditing |
 
-Một sự kiện telemetry an toàn (dữ liệu giả):
+A safe telemetry event (synthetic data):
 
 ```json
 {
@@ -471,127 +471,127 @@ Một sự kiện telemetry an toàn (dữ liệu giả):
 }
 ```
 
-Không ghi mật khẩu, fingerprint, salt, encoded hash, reset token, email hoặc toàn bộ URL dịch vụ tra cứu. Nếu cần theo dõi trường hợp theo account, dùng cơ chế định danh hạn chế quyền truy cập và không để tăng cardinality metric vô hạn.
+Never log passwords, fingerprints, salts, encoded hashes, reset tokens, emails, or full lookup service URLs. If tracking cases per account is necessary, use an identifier mechanism with restricted access and avoid unbounded metric cardinality.
 
-## 13. Phát hiện mật khẩu lộ và phản ứng khi có sự cố thật
+## 13. Detecting breached passwords and responding to real incidents
 
-Nếu sản phẩm phát hiện một mật khẩu đang sử dụng thuộc tập lộ hoặc nghi ngờ bảng hash của **chính sản phẩm** bị truy cập trái phép, cần phân biệt **chính sách mật khẩu** với **incident response**.
+If a product detects that an active password belongs to a breached corpus or suspects unauthorized access to **its own** hash table, distinguish **password policy** from **incident response**.
 
-### 13.1. Khi người dùng vừa chọn một mật khẩu đã lộ
+### 13.1. When a user just chose a breached password
 
-Đây thường là **quyết định policy**: từ chối mật khẩu mới, giải thích cách chọn mật khẩu khác và khuyến khích password manager. Không tự cho rằng hệ thống của mình bị breach hay account đã bị takeover.
+This is usually a **policy decision**: reject the new password, explain how to pick another, and encourage a password manager. Do not automatically assume your own system was breached or the account was taken over.
 
-### 13.2. Khi có dấu hiệu credential stuffing
+### 13.2. When credential stuffing signals appear
 
-Có thể quan sát nhiều lần thử đăng nhập với các cặp credential từ các nguồn khác nhau. Phản ứng gồm rate limiting đa tín hiệu, bảo vệ MFA, phân tích login bất thường và cảnh báo cho account liên quan. Đừng để lỗi quá nhiều request làm hệ thống tự hạ chi phí hashing hoặc gây lockout hàng loạt không kiểm soát.
+You may observe many login attempts with credential pairs from external sources. Responses include multi-signal rate limiting, MFA enforcement, anomalous login analysis, and alerts for affected accounts. Do not let high request volumes cause the system to automatically lower hashing costs or trigger uncontrolled mass lockouts.
 
-### 13.3. Khi database hash của sản phẩm bị lộ
+### 13.3. When the product's hash database is leaked
 
-Đối thủ có thể thử đoán mật khẩu **ngoại tuyến**, kể cả khi API đăng nhập đã chặn tất cả request. Cần đánh giá:
+Adversaries can guess passwords **offline**, even when the login API blocks all requests. Assess:
 
-1. Dữ liệu nào lộ: encoded hash, salt, metadata, pepper hay bí mật khác?
-2. Thuật toán và cost nào đang tồn tại: Argon2id, bcrypt, scrypt, PBKDF2 hay hash cũ như MD5/SHA-1?
-3. Có bằng chứng các mật khẩu đã bị đoán hoặc tài khoản bị truy cập không?
-4. Có cần **bắt buộc reset**, thu hồi session/refresh token, tăng MFA hoặc cảnh báo người dùng theo mức rủi ro và nghĩa vụ liên quan?
-5. Cần bảo vệ backup/log/khóa bí mật nào, đánh giá đường rò rỉ và sửa nguyên nhân gốc?
+1. Which data leaked: encoded hashes, salts, metadata, pepper, or other secrets?
+2. Which algorithms and costs exist: Argon2id, bcrypt, scrypt, PBKDF2, or legacy hashes like MD5/SHA-1?
+3. Is there evidence that passwords have been cracked or accounts accessed?
+4. Do you need to **force resets**, revoke sessions/refresh tokens, enforce MFA, or notify users based on risk and obligations?
+5. Which backups/logs/secret keys need protection, how was data exfiltrated, and what fixes the root cause?
 
-**Rehash database hiện tại không thu hồi được bản hash đã bị đánh cắp.** Nếu đối thủ giữ bản sao cũ, họ vẫn có thể thử nó trong tương lai. Việc bắt buộc đặt lại mật khẩu, kiểm soát đăng nhập và thông báo thích hợp có thể quan trọng hơn việc chỉ tăng `memory_cost` trên bản hash mới.
+**Rehashing the current database does not revoke stolen hashes.** If an adversary holds an old snapshot, they can continue cracking it in the future. Forcing password resets, enforcing login controls, and communicating appropriately can matter far more than merely raising `memory_cost` on new hashes.
 
-### 13.4. Vì sao không thể tự động “thay mật khẩu” cho người dùng?
+### 13.4. Why can't you automatically “change the password” for users?
 
-Ứng dụng không biết mật khẩu bản rõ từ hash đã lưu. Không có thuật toán chuẩn để giải ngược Argon2id hoặc bcrypt rồi tạo một mật khẩu mới tương đương. Khi cần di trú từ hash cũ, có thể **rehash sau đăng nhập thành công** bằng mật khẩu người dùng vừa nhập, hoặc đưa account qua **luồng reset có bằng chứng xác thực độc lập**.
+The application does not know plaintext passwords from stored hashes. There is no standard algorithm to reverse Argon2id or bcrypt and generate an equivalent new password. When migrating away from legacy hashes, you can **rehash after a successful login** using the password the user just entered, or route accounts through a **reset flow with independent authentication proof**.
 
-## 14. Bài tập tình huống
+## 14. Scenario exercises
 
-### Tình huống A: mật khẩu “phức tạp” nhưng có trong corpus
+### Scenario A: “complex” password that is in the corpus
 
-Người dùng tạo mật khẩu chứa 16 ký tự, chữ hoa/thường, số và dấu câu. Hệ thống kiểm tra thấy chuỗi này trong tập mật khẩu bị lộ.
+A user creates a 16-character password with uppercase/lowercase letters, digits, and punctuation. The system finds the string in the breached password corpus.
 
-**Phân tích:** Không nên chấp nhận chỉ vì đạt quy tắc ký tự. Việc chuỗi đã xuất hiện khiến nó trở thành ứng viên để đoán sớm. Hướng dẫn chọn mật khẩu mới **độc nhất**, nên dùng password manager hoặc passphrase được sinh ngẫu nhiên.
+**Analysis:** Do not accept it merely for passing character rules. Its prior appearance makes it an early guessing candidate. Guide the user to pick a new **unique** password, ideally using a password manager or randomly generated passphrase.
 
-### Tình huống B: SHA-1 cho screening có phải lưu mật khẩu bằng SHA-1?
+### Scenario B: Does SHA-1 for screening mean storing passwords with SHA-1?
 
-Một lập trình viên thấy mã kiểm tra tạo `SHA1(password)` và lo rằng nó vi phạm yêu cầu dùng Argon2id.
+A developer sees the screening code compute `SHA1(password)` and worries it violates the requirement to use Argon2id.
 
-**Phân tích:** SHA-1 trong giao thức này là **fingerprint tạm thời để tra cứu corpus**, không phải hash lưu trữ. Sau khi screening, mật khẩu vẫn phải được hash bằng Argon2id/scrypt/bcrypt/PBKDF2 với salt và chi phí phù hợp. Không giữ fingerprint SHA-1 trong DB/log.
+**Analysis:** SHA-1 in this protocol is a **temporary fingerprint for corpus lookup**, not a storage hash. After screening, the password must still be hashed with Argon2id/scrypt/bcrypt/PBKDF2 with an appropriate salt and cost. Do not keep the SHA-1 fingerprint in the DB or logs.
 
-### Tình huống C: dịch vụ bên ngoài trả timeout
+### Scenario C: External service times out
 
-Khi đăng ký, API kiểm tra mật khẩu lộ trả lỗi mạng. Code hiện tại viết `except Exception: return False` rồi coi `False` là “không bị lộ”.
+During registration, the breached-password lookup API returns a network error. Current code reads `except Exception: return False` and treats `False` as “not breached.”
 
-**Phân tích:** Đó là **lỗi phân loại**. Kết quả phải là `UNKNOWN`, sau đó áp dụng degraded-mode/fail-closed hoặc fallback offline theo chính sách đã được duyệt. Không đánh dấu `NOT_LISTED` khi thực tế không có bằng chứng.
+**Analysis:** That is a **classification bug**. The result must be `UNKNOWN`, followed by degraded-mode/fail-closed handling or offline fallback per approved policy. Never mark `NOT_LISTED` when there is actually no evidence.
 
-### Tình huống D: hai người dùng có cùng mật khẩu nhưng salt khác
+### Scenario D: Two users share the same password with different salts
 
-Hai người dùng chọn cùng một chuỗi có trong danh sách mật khẩu bị lộ. Do hệ thống dùng salt riêng, hash Argon2id của họ khác nhau. Một kỹ sư cho rằng bộ kiểm tra mật khẩu lộ phải so hash Argon2id với corpus.
+Two users pick the same string found on a breached password list. Because the system uses unique salts, their Argon2id hashes differ. An engineer argues the breached-password checker should compare Argon2id hashes against the corpus.
 
-**Phân tích:** Các hash Argon2id khác nhau vì salt, nên không thể so chuỗi hash lưu trực tiếp với corpus fingerprint không salt. Screening phải thực hiện trên mật khẩu **đang được người dùng nhập** trước khi hash mới, hoặc qua một giao thức tra cứu được thiết kế riêng.
+**Analysis:** Argon2id hashes differ due to salts, so stored hashes cannot be compared directly against an unsalted fingerprint corpus. Screening must run on the password **being entered by the user** before creating a new hash, or via a purpose-built lookup protocol.
 
-### Tình huống E: một hash database bị lộ, không có plaintext
+### Scenario E: A hash database leaks without plaintext
 
-Hệ thống phát hiện snapshot DB chứa Argon2id hash và salt bị tải trái phép. Không có bằng chứng mật khẩu bản rõ đã xuất hiện trong corpus công khai.
+The system detects unauthorized download of a DB snapshot containing Argon2id hashes and salts. There is no evidence plaintext passwords appeared in public corpora.
 
-**Phân tích:** Đây vẫn là **sự cố nghiêm trọng cần đánh giá** vì đối thủ có thể crack ngoại tuyến. “Không thấy mật khẩu trong corpus” không xóa rủi ro; cần điều tra, bảo vệ phiên, đánh giá reset và khắc phục nguồn rò rỉ.
+**Analysis:** This remains a **serious incident requiring assessment** because adversaries can crack offline. “Not seeing passwords in the corpus” does not eliminate risk; investigate, protect sessions, evaluate forced resets, and remediate the leak vector.
 
-### Tình huống F: gửi toàn bộ mật khẩu tới API
+### Scenario F: Sending the full password to an API
 
-Một nhóm muốn đơn giản hóa kiểm tra bằng cách gửi `POST {"password": "..."}` trực tiếp tới một nhà cung cấp không có hợp đồng bảo vệ dữ liệu phù hợp.
+A team wants to simplify screening by sending `POST {"password": "..."}` directly to a vendor lacking an appropriate data-protection agreement.
 
-**Phân tích:** Không nên làm vậy. Password bản rõ rời ranh giới tin cậy và có thể bị lộ qua provider, logging hoặc telemetry. Chọn giải pháp offline hoặc giao thức giảm tiết lộ như prefix range query sau khi đánh giá quyền riêng tư và yêu cầu pháp lý/tổ chức.
+**Analysis:** Do not do this. Plaintext passwords cross the trust boundary and can leak via the provider, logging, or telemetry. Choose an offline solution or a disclosure-reducing protocol such as prefix range queries after evaluating privacy and legal/organizational requirements.
 
-### Tình huống G: reset token bị tiêu thụ trước khi screening
+### Scenario G: Reset token consumed before screening
 
-Người dùng mở link reset hợp lệ, nhập mật khẩu mới nằm trong danh sách lộ. Backend đánh dấu token đã dùng, sau đó mới trả “Mật khẩu không an toàn”.
+A user opens a valid reset link and enters a new password on the breached list. The backend marks the token used, then returns “Insecure password.”
 
-**Phân tích:** Sai luồng. Password policy phải được kiểm tra trước khi hoàn tất reset; token chỉ được tiêu thụ **cùng transaction ghi hash mới** khi tất cả điều kiện đạt. Không được để người dùng mất quyền khôi phục vì một lần nhập mật khẩu không đạt policy.
+**Analysis:** Broken flow. Password policy must be checked before completing the reset; the token must only be consumed **in the same transaction that writes the new hash** when all checks pass. Never strip a user's recovery capability due to a policy-rejected password entry.
 
-## 15. Ma trận kiểm thử và những bất biến
+## 15. Testing matrix and invariants
 
-| Test | Kỳ vọng |
+| Test | Expected outcome |
 | --- | --- |
-| Mật khẩu có match trong blocklist | `BREACHED`; từ chối khi tạo hash mới |
-| Mật khẩu không có trong corpus hợp lệ | `NOT_LISTED`; tiếp tục các kiểm tra policy khác |
-| Corpus offline bị hỏng hoặc chưa tải | `UNKNOWN`; không mặc định là an toàn |
-| Range API timeout/HTTP error | `UNKNOWN`; áp dụng fallback theo chính sách |
-| Range response có suffix khớp nhưng count = 0 | **Không** được kết luận `BREACHED` từ hàng padding |
-| Range response malformed hoặc quá lớn | Từ chối parse, không coi là `NOT_LISTED` |
-| Unicode/password nhiều byte | Cùng chính sách encoding khi screening và khi tạo hash |
-| Password mới bị từ chối khi đổi | Hash cũ/version không thay đổi |
-| Password mới bị từ chối khi reset | Token chưa được tiêu thụ thành một lần reset thành công |
-| Password được chấp nhận | Encoded hash bằng KDF chuyên dụng, salt mới, đúng cost |
-| Lỗi Argon2id OOM sau screening | Không fallback SHA-256, không ghi hash yếu |
-| Hai request đổi mật khẩu đồng thời | CAS/version ngăn ghi đè mật khẩu mới |
-| Hash DB bị rò rỉ | Kích hoạt quy trình incident response, không coi screening âm tính là đủ |
-| Request/trace/metrics | Không có password, SHA-1 fingerprint, encoded hash hoặc token |
+| Password matches in blocklist | `BREACHED`; reject when creating a new hash |
+| Password absent from valid corpus | `NOT_LISTED`; proceed with other policy checks |
+| Offline corpus corrupted or unloaded | `UNKNOWN`; do not default to safe |
+| Range API timeout/HTTP error | `UNKNOWN`; apply policy-defined fallback |
+| Range response has matching suffix with count = 0 | **Must not** conclude `BREACHED` from padding rows |
+| Range response malformed or oversized | Reject parse; do not treat as `NOT_LISTED` |
+| Unicode/multi-byte password | Identical encoding policy across screening and hashing |
+| New password rejected during change | Existing hash/version remains unchanged |
+| New password rejected during reset | Token not consumed as a completed reset |
+| Accepted password | Encoded hash via dedicated KDF, fresh salt, proper cost |
+| Argon2id OOM error after screening | Do not fall back to SHA-256; do not write weak hash |
+| Two concurrent password-change requests | CAS/version prevents overwriting the new password |
+| Hash DB leaked | Trigger incident response workflow; do not treat negative screening as sufficient |
+| Request/trace/metrics | No password, SHA-1 fingerprint, encoded hash, or token present |
 
-Những bất biến thiết kế có thể viết gọn:
+These design invariants can be summarized concisely:
 
 \[
 \begin{aligned}
-\text{Screening = BREACHED}&\Rightarrow\text{không chấp nhận mật khẩu mới},\\
-\text{Screening = UNKNOWN}&\not\Rightarrow\text{mật khẩu an toàn},\\
-\text{Mật khẩu mới được lưu}&\Rightarrow\text{KDF chuyên dụng + salt riêng},\\
-\text{Hash đang lưu}&\not\Rightarrow\text{có thể suy ra plaintext để screening},\\
-\text{Reset chưa hoàn tất}&\Rightarrow\text{không consume token thành công}.
+\text{Screening = BREACHED}&\Rightarrow\text{reject new password},\\
+\text{Screening = UNKNOWN}&\not\Rightarrow\text{password is safe},\\
+\text{Stored new password}&\Rightarrow\text{dedicated KDF + unique salt},\\
+\text{Stored hash}&\not\Rightarrow\text{plaintext derivable for screening},\\
+\text{Incomplete reset}&\Rightarrow\text{do not consume token as completed}.
 \end{aligned}
 \]
 
-## 16. Checklist triển khai breached-password screening
+## 16. Breached-password screening implementation checklist
 
-- [ ] Xác định rõ **breached password**, **hash DB bị lộ**, **account/email có trong sự cố** là các tình huống khác nhau.
-- [ ] Screening được thực hiện ở **đăng ký, đổi mật khẩu và reset** trước khi lưu credential mới.
-- [ ] Có nguồn corpus được phê duyệt, quy trình cập nhật/kiểm tra toàn vẹn và giới hạn dữ liệu/giấy phép.
-- [ ] **Không gửi mật khẩu bản rõ** hoặc toàn bộ fingerprint tới API ngoài khi giao thức chỉ cần tiền tố.
-- [ ] Nếu dùng range query, xử lý đúng prefix/suffix, count, padding, timeout và response malformed; kết quả gồm `BREACHED`, `NOT_LISTED`, `UNKNOWN`.
-- [ ] Không dùng SHA-1/SHA-256 fingerprint screening làm **hash mật khẩu lưu trữ**.
-- [ ] Mật khẩu được chấp nhận vẫn dùng Argon2id/scrypt/bcrypt/PBKDF2 với salt mới và chi phí đã benchmark.
-- [ ] Có chính sách rõ cho `UNKNOWN`, cache/fallback/offline và ảnh hưởng đến đăng ký/khôi phục tài khoản.
-- [ ] Đường kiểm tra có giới hạn rate/input size/concurrency, không mở endpoint dò miễn phí vô hạn hoặc DoS KDF.
-- [ ] Không log mật khẩu, fingerprint, tiền tố gắn với account, hash, token hoặc request body nhạy cảm.
-- [ ] Phản hồi người dùng giải thích nên dùng mật khẩu **độc nhất** mà không khẳng định account đã bị chiếm nếu thiếu bằng chứng.
-- [ ] Có chính sách MFA/passkey, phát hiện credential stuffing và chống username enumeration trên luồng login.
-- [ ] Khi gặp breach thực sự của DB/hash, có quy trình xử lý sự cố, reset, thu hồi phiên và truyền thông thích hợp.
-- [ ] Không cố giải ngược hash cũ để screening hàng loạt; chỉ kiểm tra mật khẩu đang được xử lý khi có căn cứ.
-- [ ] Có test offline list, range API, padding count=0, network failure, Unicode, concurrent change/reset, OOM và log redaction.
+- [ ] Clearly distinguish **breached password**, **leaked hash DB**, and **account/email in an incident** as separate scenarios.
+- [ ] Perform screening at **registration, password change, and reset** before storing new credentials.
+- [ ] Maintain an approved corpus source, update/integrity-verification workflow, and data/licensing limits.
+- [ ] **Never send plaintext passwords** or full fingerprints to external APIs when the protocol only needs a prefix.
+- [ ] If using range queries, handle prefix/suffix, counts, padding, timeouts, and malformed responses properly; return `BREACHED`, `NOT_LISTED`, `UNKNOWN`.
+- [ ] Never use screening SHA-1/SHA-256 fingerprints as **stored password hashes**.
+- [ ] Always hash accepted passwords with Argon2id/scrypt/bcrypt/PBKDF2 using a fresh salt and benchmarked cost.
+- [ ] Define clear policies for `UNKNOWN`, caching/fallback/offline handling, and impact on registration/account recovery.
+- [ ] Protect screening paths with rate, input-size, and concurrency limits; avoid exposing an unlimited oracle or KDF DoS.
+- [ ] Never log passwords, fingerprints, account-linked prefixes, hashes, tokens, or sensitive request bodies.
+- [ ] User feedback explains why to choose a **unique** password without claiming the account was compromised without evidence.
+- [ ] Enforce MFA/passkey policies, credential-stuffing detection, and username-enumeration defenses on login flows.
+- [ ] Maintain an incident response, forced reset, session revocation, and communication plan for real DB/hash breaches.
+- [ ] Never attempt to reverse old hashes for bulk screening; screen active passwords only when processed with valid justification.
+- [ ] Test offline lists, range APIs, `count=0` padding, network failures, Unicode, concurrent change/reset, OOM, and log redaction.
 
-**Kết luận:** Một **breached password** không còn là bí mật đáng tin cậy, dù nó trông phức tạp hoặc được lưu bằng một password KDF mạnh. Kiểm tra mật khẩu lộ giúp giảm việc chọn những bí mật mà đối thủ biết hoặc ưu tiên thử; **Argon2id/scrypt/bcrypt/PBKDF2 với salt và cost phù hợp** giúp nâng chi phí đoán mật khẩu nếu hash bị lấy cắp. Thiết kế an toàn phải kết hợp cả hai với **mật khẩu độc nhất, MFA, kiểm soát đăng nhập, bảo vệ riêng tư khi screening, quy trình reset và phản ứng sự cố**, đồng thời nhớ rằng kết quả “không tìm thấy” không bao giờ là lời bảo đảm mật khẩu chưa từng bị lộ.
+**Conclusion:** A **breached password** is no longer a trustworthy secret, even if it looks complex or is stored with a strong password KDF. Screening breached passwords reduces selection of secrets adversaries already know or try first; **Argon2id/scrypt/bcrypt/PBKDF2 with proper salts and costs** raises the cost of guessing if hashes are stolen. A secure design combines both with **unique passwords, MFA, login controls, privacy-preserving screening, solid reset flows, and incident response**, remembering that “not found” is never a guarantee that a password has never been breached.

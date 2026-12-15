@@ -1,188 +1,188 @@
 # Just-in-time deprovisioning
 
-## 1. Thu hồi quyền khi điều kiện truy cập không còn đúng
+## 1. Revoking access when eligibility no longer holds
 
-Một nhân viên có thể được tạo tài khoản ngay lần đầu đăng nhập vào ứng dụng. Nhưng khi nhân viên nghỉ việc, người đó thường không đăng nhập thêm để hệ thống có cơ hội phát hiện rằng tài khoản cần bị vô hiệu hóa. Nếu ứng dụng chỉ kiểm tra danh tính khi đăng nhập, phiên đã mở và quyền đã cấp có thể tiếp tục tồn tại.
+An employee may receive an account on their very first sign-in to an application. Yet when that employee leaves the company, they rarely sign in again to give the system a chance to discover the account needs disabling. If an application checks identity only at login time, open sessions and granted permissions can continue persisting.
 
-**Just-in-time deprovisioning** trong bài này là cách tổ chức thu hồi quyền sát với thời điểm điều kiện truy cập chấm dứt: khi nhận được sự kiện thay đổi danh tính hoặc khi xử lý một yêu cầu truy cập cần kiểm tra lại điều kiện đó. Đây là cách mô tả một thiết kế vòng đời truy cập, không phải tên của một giao thức duy nhất hay lời bảo đảm rằng mọi hệ thống đều thu hồi tức thời.
+**Just-in-time deprovisioning** in this lesson refers to revoking access close to when access conditions terminate: upon receiving an identity-change event or when handling an access request that requires re-checking those conditions. This describes an access-lifecycle design pattern, not the name of a single protocol or a guarantee that every system revokes instantaneously.
 
-Mục tiêu cần đạt là: từ lúc một quyết định thu hồi có hiệu lực, danh tính không được tiếp tục thực hiện các hành động đã bị thu hồi, trong giới hạn độ trễ mà hệ thống công bố và đo lường được.
+The target outcome is: once a revocation decision takes effect, the identity can no longer perform revoked actions within the latency bounds the system publishes and measures.
 
-Ví dụ:
+Examples:
 
-- Nhân viên nghỉ việc: chặn đăng nhập mới, kết thúc phiên có thể kết thúc và thu hồi các quyền gắn với quan hệ lao động.
-- Nhân viên chuyển nhóm: bỏ quyền của nhóm cũ nhưng giữ tài khoản và những quyền vẫn còn hợp lệ.
-- Nhà thầu hết hạn hợp đồng: quyền hết hiệu lực tại thời điểm đã xác định, kể cả khi không có lần đăng nhập mới.
-- Workload bị loại bỏ: vô hiệu hóa danh tính dịch vụ hoặc credential liên quan theo đúng phạm vi sở hữu của workload đó.
-- Tài khoản bị nghi xâm phạm: tạm ngừng truy cập và thu hồi các phương tiện truy cập liên quan trước khi hoàn tất điều tra.
+- Departing employee: block new sign-ins, terminate terminable sessions, and revoke permissions tied to employment.
+- Team transfer: drop old team's permissions while retaining the account and still-valid permissions.
+- Contractor reaching contract end: permissions expire at the defined timestamp even without another login attempt.
+- Retired workload: disable the service identity or related credentials strictly within that workload's ownership scope.
+- Suspected compromised account: temporarily suspend access and revoke related access mechanisms before completing investigation.
 
-Deprovisioning vì vậy không đồng nghĩa với xóa ngay một bản ghi người dùng. Kết quả quan trọng nhất trước mắt là **chấm dứt khả năng truy cập không còn được phép**; việc lưu trữ, chuyển giao dữ liệu và xóa tài khoản có thể diễn ra sau đó.
+Deprovisioning therefore does not equate to immediately deleting a user record. The foremost immediate outcome is **terminating unauthorized access capability**; data archiving, transfers, and account deletion can follow afterward.
 
-## 2. Phân biệt với các thao tác dễ nhầm
+## 2. Distinguishing from easily confused operations
 
-| Cơ chế | Điều gì kích hoạt? | Kết quả chính | Điểm cần lưu ý |
+| Mechanism | What triggers it? | Primary outcome | Points to note |
 |---|---|---|---|
-| Just-in-time provisioning | Một lần đăng nhập hoặc sử dụng hợp lệ đầu tiên | Tạo tài khoản hoặc ánh xạ danh tính tại ứng dụng | Không tự giải quyết việc thu hồi tài khoản đang tồn tại |
-| Deprovisioning theo lịch đồng bộ | Một đợt quét định kỳ | Đồng bộ trạng thái tài khoản và quyền | Có khoảng trễ giữa hai đợt quét |
-| Just-in-time deprovisioning | Sự kiện thu hồi hoặc yêu cầu truy cập cần đánh giá lại | Ngăn sử dụng quyền đã hết hiệu lực và thực thi thu hồi | Phụ thuộc khả năng nhận sự kiện, kiểm tra trạng thái và cưỡng chế của từng đích |
-| Logout | Người dùng hoặc hệ thống kết thúc một phiên | Đóng phiên trong phạm vi được hỗ trợ | Không mặc nhiên thu hồi mọi token, API key và tài khoản ở ứng dụng khác |
-| Xóa tài khoản | Quy trình quản trị hoặc chính sách lưu giữ | Loại bỏ tài khoản hay dữ liệu tương ứng | Có thể quá chậm hoặc không phù hợp để làm biện pháp chặn truy cập đầu tiên |
+| Just-in-time provisioning | A valid first login or usage | Creates accounts or maps identity in the app | Does not by itself solve revoking existing accounts |
+| Scheduled-sync deprovisioning | A periodic sweep | Synchronizes account status and permissions | Introduces lag between sweep intervals |
+| Just-in-time deprovisioning | Revocation event or access request needing re-evaluation | Blocks expired permissions and enforces revocation | Depends on event intake, status checks, and per-target enforcement |
+| Logout | User or system ends a session | Closes session within supported scope | Does not implicitly revoke all tokens, API keys, or accounts in other apps |
+| Account deletion | Admin workflow or retention policy | Removes account or corresponding data | May be too slow or unsuitable as the primary immediate access block |
 
-Một thiết kế thực tế thường kết hợp phản ứng theo sự kiện, kiểm tra tại thời điểm sử dụng và đối soát định kỳ. Ba cơ chế này giải quyết những khoảng trống khác nhau.
+Practical designs typically combine event-driven reaction, request-time checks, and periodic reconciliation. Those three mechanisms close different gaps.
 
-## 3. Hai đường thực thi bổ trợ nhau
+## 3. Two complementary execution paths
 
-### 3.1. Thu hồi chủ động theo sự kiện
+### 3.1. Proactive event-driven revocation
 
-Nguồn quản lý vòng đời phát ra thay đổi, chẳng hạn nhân sự đã nghỉ việc hoặc hợp đồng đã hết hạn. Hệ thống IAM xác minh thay đổi, xác định phạm vi quyền bị ảnh hưởng và gửi lệnh tới các hệ thống đích.
+Lifecycle sources emit changes, such as employment termination or contract expiration. The IAM system verifies the change, determines affected permission scope, and dispatches commands to target systems.
 
 ```mermaid
 flowchart TD
-    A[Nguồn danh tính ghi nhận thay đổi] --> B[Xác định thời điểm có hiệu lực và phạm vi]
-    B --> C[Ghi quyết định thu hồi tại IAM]
-    C --> D[Chặn truy cập mới tại điểm kiểm soát]
-    C --> E[Gửi lệnh tới từng hệ thống đích]
-    E --> F[Vô hiệu hóa tài khoản hoặc bỏ quyền]
-    E --> G[Thu hồi phiên và credential phù hợp]
-    F --> H[Đọc lại trạng thái đích]
+    A[Identity source records change] --> B[Determine effective time and scope]
+    B --> C[Persist revocation decision in IAM]
+    C --> D[Block new access at control points]
+    C --> E[Dispatch commands to each target system]
+    E --> F[Disable account or remove permissions]
+    E --> G[Revoke appropriate sessions and credentials]
+    F --> H[Read back target state]
     G --> H
-    H --> I[Đối soát và đóng tác vụ]
+    H --> I[Reconcile and close task]
 ```
 
-Điểm mạnh của đường này là không cần đợi chủ thể thực hiện thêm một yêu cầu. Nó phù hợp với sự kiện nghỉ việc, đóng dự án, hết hạn hợp đồng và ứng phó sự cố.
+This path's strength is not waiting for the subject to make another request. It fits terminations, project closures, contract expirations, and incident response.
 
-Tuy nhiên, gửi lệnh thành công chưa chứng minh mọi quyền đã mất hiệu lực. Một ứng dụng có thể nhận lệnh vô hiệu hóa tài khoản nhưng vẫn còn phiên cục bộ, credential riêng hoặc bản sao quyền trong bộ nhớ đệm. Vì vậy, cần theo dõi kết quả cho từng loại truy cập.
+However, a command sent successfully does not prove all permissions lost validity. An app may receive an account-disable command yet still hold local sessions, standalone credentials, or cached permissions. Track outcomes for each access type accordingly.
 
-### 3.2. Chặn tại thời điểm yêu cầu sử dụng quyền
+### 3.2. Blocking at permission usage time
 
-Ứng dụng hoặc cổng kiểm soát kiểm tra thêm trạng thái truy cập hiện hành trước khi cho phép hành động. Ví dụ, chủ thể đã bị đình chỉ sẽ bị từ chối khi thực hiện yêu cầu tiếp theo, dù tác vụ đồng bộ tài khoản phía sau chưa hoàn tất.
+Applications or control gateways additionally check current access state before permitting actions. For instance, a suspended subject is denied on their next request even if background account-sync tasks have not finished.
 
-Một quyết định truy cập có thể phụ thuộc vào:
+An access decision may depend on:
 
 ```text
-Được phép =
-    credential hợp lệ
-    AND danh tính được nhận diện đúng trong tenant
-    AND trạng thái truy cập còn hiệu lực
-    AND quyền hiện hành cho phép hành động
-    AND điều kiện ngữ cảnh bắt buộc được thỏa mãn
+Allowed =
+    valid credential
+    AND identity accurately resolved in tenant
+    AND access state remains active
+    AND current policy permits action
+    AND mandatory contextual conditions satisfied
 ```
 
-Chữ ký token hợp lệ chỉ đáp ứng một phần điều kiện trên. Nó không tự chứng minh rằng tài khoản chưa bị thu hồi sau lúc token được phát hành.
+A valid token signature satisfies only part of these conditions. It does not prove the account was not revoked after the token was minted.
 
-Đường kiểm tra tại thời điểm sử dụng chỉ có tác dụng đối với những đường truy cập thực sự đi qua điểm kiểm soát đó. Một API quản trị đi thẳng tới hệ thống đích hoặc một tác vụ nền không kiểm tra lại quyền có thể nằm ngoài phạm vi cưỡng chế.
+Request-time checks only protect paths passing through that control point. Direct management APIs to targets or background jobs that skip re-checking access can bypass that enforcement.
 
-### 3.3. Vì sao vẫn cần đối soát định kỳ?
+### 3.3. Why is periodic reconciliation still necessary?
 
-Sự kiện có thể đến trễ, connector có thể gián đoạn, tác vụ có thể thất bại hoặc quản trị viên có thể cấp lại quyền trực tiếp tại ứng dụng. Đối soát so sánh trạng thái mong muốn với trạng thái thực tế để phát hiện các sai lệch này.
+Events can arrive late, connectors can drop, tasks can fail, or administrators can grant permissions directly inside applications. Reconciliation compares desired state against actual state to surface these discrepancies.
 
-Đối soát là cơ chế phục hồi và phát hiện khoảng trống. Nó không thay thế biện pháp chặn truy cập nhanh khi yêu cầu an toàn đòi hỏi độ trễ thấp.
+Reconciliation is a recovery and gap-detection mechanism. It does not replace fast access blocking when security needs demand low latency.
 
-## 4. Xác định đúng danh tính và đúng phạm vi thu hồi
+## 4. Identifying the right identity and revocation scope
 
-### 4.1. Dùng khóa ổn định, có phạm vi tenant
+### 4.1. Use stable, tenant-scoped keys
 
-Email và tên đăng nhập có thể thay đổi hoặc được cấp lại cho người khác. Nếu dùng chúng làm khóa thu hồi duy nhất, một lệnh cũ có thể tác động nhầm tài khoản mới.
+Emails and usernames can change or be reassigned. Relying on them as the sole revocation key lets delayed commands hit new accounts by mistake.
 
-Thông tin định vị nên thể hiện được ánh xạ ổn định, ví dụ:
+Locating data should capture stable mappings, for example:
 
 ```text
-tenantId + subjectId nguồn + targetSystemId + targetAccountId
+tenantId + source subjectId + targetSystemId + targetAccountId
 ```
 
-Tại một hệ thống cụ thể, có thể chỉ cần một phần các trường này nếu mô hình định danh đã bảo đảm duy nhất. Điều bắt buộc là lệnh thu hồi xác định được đúng đối tượng và không vượt qua ranh giới tenant.
+In a specific system, a subset of fields may suffice if its identity model guarantees uniqueness. What is mandatory is that revocation commands pinpoint the exact object and never cross tenant boundaries.
 
-### 4.2. Tách đình chỉ danh tính khỏi thu hồi một quyền
+### 4.2. Separate identity suspension from single-permission revocation
 
-Nếu nhân viên chuyển từ bộ phận kế toán sang bộ phận vận hành, quyết định phù hợp có thể là bỏ quyền duyệt chi. Vô hiệu hóa toàn bộ danh tính sẽ làm mất cả những quyền vẫn còn cần thiết.
+If an employee moves from accounting to operations, the right decision may be dropping expense-approval rights. Disabling the entire identity destroys access still needed.
 
-| Thay đổi nghiệp vụ | Phạm vi xử lý thường cần |
+| Business change | Typical required handling scope |
 |---|---|
-| Nghỉ việc | Chấm dứt các quyền thuộc quan hệ lao động, chặn đăng nhập và xử lý phương tiện truy cập liên quan |
-| Chuyển phòng ban | Bỏ quyền phát sinh từ nhiệm vụ cũ, đánh giá các quyền được giữ lại |
-| Hết thời hạn một quyền đặc biệt | Thu hồi quyền đó và các phiên nâng quyền liên quan |
-| Workload bị hủy | Thu hồi danh tính hoặc credential riêng của workload, xử lý quyền tài nguyên liên quan |
-| Nghi ngờ lộ credential | Vô hiệu hóa hoặc thay credential bị ảnh hưởng, đánh giá các phiên và quyền cần thu hồi thêm |
+| Departure / termination | End employment-tied permissions, block sign-in, and handle related access mechanisms |
+| Department transfer | Drop permissions arising from old duties, evaluate retained permissions |
+| Special permission expiration | Revoke that permission and associated elevated sessions |
+| Workload retirement | Revoke workload's dedicated identity or credentials, handle resource permissions |
+| Suspected credential exposure | Disable or rotate affected credentials, evaluate extra sessions and permissions to revoke |
 
-Nếu tài khoản có nhiều quan hệ hợp lệ, chẳng hạn vừa là nhân viên vừa là đối tác trong một tenant khác, phải xử lý từng quan hệ theo chính sách. Không suy ra rằng một sự kiện nghỉ việc cho phép xóa mọi tài khoản mang cùng địa chỉ email.
+If an account holds multiple valid relationships—such as both employee and partner in another tenant—process each relationship per policy. Never infer from one termination event that every account sharing the same email must be deleted.
 
-### 4.3. Phân biệt nguồn phát hiện với nguồn có thẩm quyền
+### 4.3. Distinguish detection sources from authoritative sources
 
-Không phải mọi sự kiện đều đủ thẩm quyền để đình chỉ một tài khoản. Một ứng dụng thông báo lỗi đăng nhập không tương đương quyết định nghỉ việc từ hệ thống nhân sự.
+Not every event carries authority to suspend an account. An app reporting login errors is not equivalent to an HR termination decision.
 
-Hệ thống cần quy định nguồn nào được quyết định trạng thái nào. Thông điệp thu hồi phải được xác thực, kiểm tra quyền của bên gửi và giới hạn theo tenant, chủ thể, loại quyền và hệ thống đích.
+Systems must specify which sources decide which states. Revocation messages require authentication, sender authorization checks, and restrictions by tenant, subject, permission type, and target system.
 
-## 5. Những gì phải xem xét ngoài tài khoản
+## 5. What else must be considered beyond accounts
 
-### 5.1. Phiên tại nhà cung cấp danh tính và phiên cục bộ
+### 5.1. Identity provider sessions and local sessions
 
-Người dùng có thể đồng thời có phiên SSO, phiên web ở từng ứng dụng và phiên trên thiết bị di động. Chấm dứt một phiên không mặc nhiên chấm dứt tất cả phiên còn lại.
+Users may simultaneously hold an SSO session, web sessions in individual apps, and mobile sessions. Ending one session does not implicitly end all remaining ones.
 
-Với từng ứng dụng, cần biết:
+For each application, determine:
 
-- Phiên được lưu ở đâu và gắn với định danh nào?
-- Ứng dụng có hỗ trợ kết thúc phiên từ phía quản trị hay từ sự kiện bên ngoài không?
-- Sau khi tài khoản bị vô hiệu hóa, phiên cũ còn được chấp nhận không?
-- Có đường đăng nhập cục bộ nào bỏ qua SSO không?
+- Where are sessions stored and which identifier are they bound to?
+- Does the app support administrative or event-driven session termination?
+- After the account is disabled, are old sessions still accepted?
+- Are there local login paths bypassing SSO?
 
-Nếu ứng dụng không có khả năng kết thúc phiên ngay, chính sách thời hạn phiên và kiểm tra trạng thái khi sử dụng phải phản ánh giới hạn đó.
+If an app cannot terminate sessions immediately, session-lifetime policies and usage-time status checks must account for that limitation.
 
-### 5.2. Access token và refresh token
+### 5.2. Access tokens and refresh tokens
 
-Một access token tự chứa có thể được API xác minh cục bộ bằng chữ ký và thời hạn. Nếu API không tham khảo trạng thái thu hồi, việc khóa tài khoản tại IAM không tự thay đổi token đã phát hành. Token có thể còn được chấp nhận tới lúc hết hạn, tùy cách hệ thống xác thực và cấp quyền.
+Self-contained access tokens can be verified locally by APIs using signatures and expiry. If an API does not consult revocation state, locking the account at IAM does not alter already-issued tokens. Tokens may stay accepted until expiry depending on authentication and authorization design.
 
-Thu hồi refresh token giúp ngăn việc sử dụng refresh token đó để xin token mới theo cơ chế được hỗ trợ. Không nên suy ra rằng thao tác này luôn làm mọi access token đã cấp mất hiệu lực tại mọi API; phải xác minh hành vi thực tế của máy chủ cấp token và tài nguyên đích.
+Revoking refresh tokens prevents using those refresh tokens to obtain new tokens within supported mechanisms. Do not infer this always invalidates every issued access token at every API; verify actual behavior of token issuers and target resources.
 
-Các lựa chọn thiết kế gồm:
+Design options include:
 
-- Access token có thời hạn phù hợp với ngân sách rủi ro.
-- Kiểm tra trạng thái token hoặc trạng thái chủ thể trực tuyến khi cần.
-- Dùng danh sách thu hồi hoặc phiên bản trạng thái truy cập tại điểm cưỡng chế.
-- Phát sự kiện thay đổi để làm mới bộ nhớ đệm trạng thái và quyền.
+- Access token lifetimes sized to the risk budget.
+- Online token-status or subject-status checks where needed.
+- Revocation lists or access-state versions at enforcement points.
+- Change events to refresh status and permission caches.
 
-Không có một lựa chọn luôn phù hợp. Kiểm tra trực tuyến tăng phụ thuộc vào dịch vụ trạng thái; xác minh cục bộ giảm phụ thuộc đó nhưng cần giải quyết khoảng trễ thu hồi.
+No single option fits all cases. Online checks add dependency on status services; local verification reduces that dependency while requiring a strategy for revocation lag.
 
-### 5.3. API key, credential và quyền trực tiếp
+### 5.3. API keys, credentials, and direct grants
 
-Một người dùng bị khóa SSO vẫn có thể có API key riêng trong ứng dụng, SSH key, credential của cơ sở dữ liệu hoặc quyền được cấp trực tiếp vào tài nguyên. Quy trình phải kiểm kê các phương tiện này thay vì chỉ theo dõi tài khoản đăng nhập tương tác.
+A user locked out of SSO may still hold app-level API keys, SSH keys, database credentials, or direct resource grants. Processes must inventory these mechanisms rather than monitoring interactive login accounts alone.
 
-Credential dùng chung cần kế hoạch riêng: thay credential và cập nhật các bên sử dụng còn hợp lệ, hoặc chuyển sang danh tính riêng. Không được vô hiệu hóa credential dùng chung một cách mù quáng rồi làm gián đoạn các hệ thống không thuộc phạm vi thu hồi.
+Shared credentials need dedicated plans: rotate credentials and update still-valid consumers, or migrate to individual identities. Never blindly disable shared credentials and disrupt systems outside the revocation scope.
 
-### 5.4. Dữ liệu và tác vụ đang chạy
+### 5.4. Data and in-flight jobs
 
-Thu hồi quyền không thu hồi được dữ liệu đã tải xuống trước đó. Nó cũng không tự hủy giao dịch đã hoàn tất hoặc đảo ngược mọi tác vụ nền đang chạy.
+Revoking permissions cannot claw back previously downloaded data. Nor does it undo completed transactions or stop all running background jobs.
 
-Với tác vụ kéo dài, cần xác định điểm kiểm tra lại quyền, khả năng hủy và cách xử lý kết quả sau khi quyền hết hiệu lực. Các thao tác không thể đảo ngược cần kiểm tra quyền gần thời điểm thực thi hiệu lực nhất có thể, thay vì chỉ kiểm tra khi đưa công việc vào hàng đợi.
+For long-running jobs, define re-authorization checkpoints, cancellation support, and handling of outcomes after permission expiry. Irreversible actions should check permissions as close to effective execution as possible, rather than only at queue submission.
 
-## 6. Đo độ trễ thu hồi bằng bằng chứng
+## 6. Measuring revocation latency with evidence
 
-Gọi:
+Let:
 
-- `t_effective`: thời điểm quyết định thu hồi có hiệu lực.
-- `t_blocked`: thời điểm đường truy cập đang xét thực sự chặn quyền bị thu hồi.
-- `L = t_blocked - t_effective`: độ trễ thực thi thu hồi trên đường đó; nếu đã chặn sẵn trước thời điểm có hiệu lực thì ghi nhận độ trễ bằng 0.
+- `t_effective`: time the revocation decision takes effect.
+- `t_blocked`: time the examined access path actually blocks the revoked permission.
+- `L = t_blocked - t_effective`: revocation enforcement latency on that path; if already blocked before effective time, record latency as 0.
 
-Độ trễ có thể đến từ việc nhận sự kiện, xử lý hàng đợi, cập nhật đích, bộ nhớ đệm và credential hoặc phiên vẫn còn được chấp nhận. Những công đoạn này có thể chạy song song nên không phải lúc nào cũng cộng trực tiếp thành một tổng.
+Latency may arise from event intake, queue processing, target updates, caches, and still-accepted credentials or sessions. These stages may overlap in parallel, so they do not always sum directly.
 
-Ví dụ giả định: API tự xác minh access token, không kiểm tra trạng thái hiện hành, và token còn 12 phút hiệu lực vào lúc tài khoản bị khóa. Nếu không có biện pháp thu hồi bổ sung, riêng đường API đó có thể vẫn chấp nhận token trong khoảng thời gian còn lại. Một thông báo “tài khoản đã bị khóa” không đủ chứng minh thu hồi API đã hoàn tất.
+Hypothetical example: an API validates access tokens locally without checking current state, and a token still has 12 minutes left when the account locks. Without extra revocation controls, that API path can keep accepting the token for the remaining window. An "account locked" notice does not prove API revocation finished.
 
-Khi công bố mục tiêu như “chặn quyền đặc quyền trong vòng 60 giây”, cần chỉ rõ đường truy cập, điểm bắt đầu đo, điều kiện vận hành và cách phát hiện vi phạm. Các số trong ví dụ là mục tiêu thiết kế minh họa, không phải ngưỡng áp dụng chung cho mọi hệ thống.
+When publishing targets like "block privileged access within 60 seconds," specify the access path, measurement start point, operating conditions, and violation detection. Example numbers here are illustrative design targets, not universal thresholds for all systems.
 
-Các mốc hữu ích để lưu:
+Useful milestones to record:
 
 ```text
-Quyết định có hiệu lực
-→ IAM ghi nhận
-→ điểm kiểm soát chặn
-→ từng đích áp dụng
-→ xác minh trạng thái thực tế
+Decision effective
+→ IAM recorded
+→ control point blocked
+→ each target applied
+→ actual state verified
 ```
 
-## 7. Thiết kế luồng thu hồi có thể phục hồi
+## 7. Designing recoverable revocation flows
 
-### 7.1. Ghi quyết định trước, theo dõi thực thi sau
+### 7.1. Record the decision first, track execution afterward
 
-Nên phân biệt trạng thái truy cập mong muốn và trạng thái thực thi tại từng đích. Một mô hình minh họa:
+Separate desired access state from per-target execution status. An illustrative model:
 
 ```text
 desiredAccessState = DISABLED
@@ -196,31 +196,31 @@ targets:
     sessionTermination = UNSUPPORTED
 ```
 
-Không gộp tất cả thành một cờ `done` khi mới đẩy được thông điệp vào hàng đợi. Trạng thái `UNSUPPORTED` cũng không có nghĩa là thu hồi thành công; nó thể hiện khoảng trống cần biện pháp bù hoặc quyết định vận hành.
+Do not collapse everything into a single `done` flag upon queuing a message. `UNSUPPORTED` also does not mean revocation succeeded; it highlights a gap needing compensating controls or operational decisions.
 
-### 7.2. Chịu được sự kiện trùng lặp và sai thứ tự
+### 7.2. Tolerate duplicate and out-of-order events
 
-Hệ thống phân tán có thể giao lại sự kiện. Lệnh “đưa tài khoản về trạng thái bị vô hiệu hóa” nên có tính idempotent: xử lý lại không tạo tác dụng phụ ngoài ý muốn.
+Distributed systems may redeliver events. Commands to "set account to disabled" should be idempotent: re-processing causes no unintended side effects.
 
-Thời điểm nhận sự kiện không bảo đảm thứ tự nghiệp vụ. Ví dụ, một sự kiện cấp quyền cũ đến sau sự kiện nghỉ việc có thể vô tình mở lại truy cập. Có thể dùng số phiên bản vòng đời tăng dần theo chủ thể và quan hệ để phát hiện sự kiện cũ. Cần quy định cách xử lý khoảng trống phiên bản, nguồn cập nhật và thao tác kích hoạt lại được cho phép.
+Event arrival time does not guarantee business ordering. For instance, an old grant event arriving after termination could accidentally reopen access. Monotonic lifecycle versions per subject and relationship help detect stale events. Specify handling for version gaps, update sources, and permitted re-activations.
 
-Đối với sự kiện trong tương lai, lưu thời điểm có hiệu lực và lập lịch thực thi. Nếu sự kiện đến muộn hơn thời điểm đó, áp dụng thu hồi ngay khi xác minh được và ghi nhận phần độ trễ đã phát sinh.
+For future-dated events, persist effective time and schedule execution. If an event arrives past that time, apply revocation immediately upon validation and record accrued latency.
 
-### 7.3. Retry có giới hạn và có người chịu trách nhiệm
+### 7.3. Bounded retries with clear ownership
 
-Nếu đích tạm thời không sẵn sàng, tác vụ có thể thử lại với khoảng chờ tăng dần. Phải phân biệt lỗi tạm thời với lỗi ánh xạ hoặc lỗi quyền của connector; thử lại cùng yêu cầu sai không giải quyết được lỗi cấu hình.
+If a target is temporarily unavailable, tasks may retry with exponential backoff. Distinguish transient errors from mapping or connector permission errors; retrying the same invalid request will not fix misconfiguration.
 
-Sau ngưỡng retry, chuyển tác vụ sang hàng đợi xử lý lỗi hoặc quy trình vận hành có người sở hữu. Trong thời gian đó, điểm kiểm soát trung tâm vẫn phải thực thi quyết định thu hồi trong phạm vi của nó.
+Beyond retry caps, route tasks to error queues or operational workflows with assigned owners. Meanwhile, central control points must continue enforcing the revocation decision within their scope.
 
-### 7.4. Xác minh theo từng khả năng của đích
+### 7.4. Verify per target capability
 
-Đọc lại trạng thái tài khoản, membership và kết quả thu hồi phiên nếu API hỗ trợ. Khi yêu cầu độ tin cậy cao hơn, có thể kiểm tra hành vi truy cập bằng cơ chế kiểm thử được cho phép trong môi trường phù hợp.
+Read back account status, memberships, and session termination results where APIs support it. When higher assurance is needed, verify access behavior via permitted test mechanisms in suitable environments.
 
-“Đã gửi yêu cầu”, “đích xác nhận tài khoản bị khóa” và “đường truy cập bị từ chối” là ba mức bằng chứng khác nhau. Báo cáo cần nói rõ mức đã đạt.
+"Request sent," "target confirmed account locked," and "access path denied" represent three distinct levels of evidence. Reports must clearly state which level was achieved.
 
-## 8. Ví dụ một quyết định chặn tại thời điểm truy cập
+## 8. Example access-time blocking decision
 
-Đoạn mã dưới đây chỉ minh họa trình tự kiểm tra, không phải thư viện IAM hoàn chỉnh hay hợp đồng của một giao thức:
+The snippet below illustrates only a check sequence, not a full IAM library or protocol contract:
 
 ```text
 function authorize(request):
@@ -244,58 +244,58 @@ function authorize(request):
     return ALLOW
 ```
 
-Một bản triển khai thật cần giải quyết tính mới của `snapshot`, ranh giới tenant, thứ tự cập nhật, khả năng mở rộng và khoảng đua giữa quyết định cho phép với lúc thao tác được thực hiện. Chỉ thêm một hàm đọc trạng thái không làm những vấn đề này tự biến mất.
+Real implementations must address `snapshot` freshness, tenant isolation, update ordering, scalability, and race windows between decision and action execution. Adding a status lookup function does not make these challenges vanish on its own.
 
-Với bộ nhớ đệm, phải xác định thời hạn dữ liệu, cơ chế vô hiệu hóa và cách xử lý khi không nhận được cập nhật. Thời hạn cache là một phần của ngân sách độ trễ thu hồi, không chỉ là tham số tối ưu hiệu năng.
+For caches, define data TTLs, invalidation mechanics, and handling when updates are missed. Cache lifetime is part of the revocation latency budget, not merely a performance-tuning parameter.
 
-## 9. Khi không lấy được trạng thái hiện hành
+## 9. When current state cannot be fetched
 
-Nếu dịch vụ trạng thái không truy cập được, hệ thống phải có chính sách rõ ràng. Không nên tự động coi “không biết” là “còn quyền”.
+If the status service is unreachable, systems need an explicit policy. Never default "unknown" to "still permitted."
 
-- Với thao tác nhạy cảm hoặc đặc quyền, thường cần từ chối hoặc yêu cầu một cơ chế xác minh được kiểm soát.
-- Với thao tác có mức rủi ro thấp hơn, có thể cho phép dùng trạng thái được xác nhận trước đó trong một khoảng thời gian hữu hạn, nếu chính sách chấp nhận rủi ro đó.
-- Truy cập khẩn cấp cần danh tính, phê duyệt, phạm vi, thời hạn và nhật ký riêng; lỗi dịch vụ IAM không phải lý do để biến mọi yêu cầu thành truy cập khẩn cấp.
+- For sensitive or privileged actions, typically deny or require a controlled verification mechanism.
+- For lower-risk actions, previously confirmed state may be permitted for a bounded grace window if policy accepts that risk.
+- Emergency access requires separate identities, approvals, scope, duration, and logging; an IAM service outage is no excuse to turn all requests into emergency access.
 
-Đây là quyết định cân bằng giữa an toàn và tính sẵn sàng. Nếu có sử dụng trạng thái cũ, thời gian cho phép và các loại thao tác được phép phải được đo lường và kiểm thử, đồng thời tính vào giới hạn thu hồi đã công bố.
+This balances security and availability. If stale state is allowed, acceptable durations and permitted operations must be measured, tested, and included in published revocation limits.
 
-## 10. Tình huống xuyên suốt: nhân viên nghỉ việc
+## 10. End-to-end scenario: departing employee
 
-Giả sử Lan có tài khoản SSO, phiên tại ứng dụng chi phí và access token để gọi API báo cáo. Quyết định chấm dứt quan hệ lao động có hiệu lực lúc 17:00.
+Suppose Lan holds an SSO account, a session in the expense app, and an access token for calling the reporting API. Employment termination takes effect at 17:00.
 
-Trước 17:00, hệ thống tiếp nhận sự kiện có thời điểm hiệu lực, xác minh đúng Lan bằng định danh ổn định và chuẩn bị danh sách đích. Các quyền vẫn hoạt động theo chính sách cho tới thời điểm đã xác định.
+Before 17:00, the system ingests the effective-dated event, identifies Lan accurately via stable identifiers, and prepares target lists. Permissions continue working per policy until the designated timestamp.
 
-Đúng thời điểm có hiệu lực, IAM chuyển trạng thái truy cập sang bị vô hiệu hóa và chặn đăng nhập mới. Các điểm kiểm soát nhận thay đổi để từ chối yêu cầu tiếp theo. Đồng thời, tác vụ thu hồi gửi lệnh khóa tài khoản ứng dụng chi phí, kết thúc phiên nếu được hỗ trợ và xử lý token hoặc credential liên quan.
+At effective time, IAM transitions access state to disabled and blocks new logins. Control points receive the update to deny subsequent requests. Simultaneously, revocation tasks dispatch commands to lock the expense-app account, terminate sessions where supported, and handle related tokens or credentials.
 
-Nếu connector của ứng dụng chi phí lỗi, tác vụ đó vẫn ở trạng thái chưa xác nhận và được retry. Không được báo toàn bộ việc thu hồi đã hoàn tất chỉ vì IAM đã khóa tài khoản trung tâm. Nếu API báo cáo chỉ xác minh token cục bộ, phải sử dụng cơ chế thu hồi bổ sung đã thiết kế hoặc ghi nhận khoảng thời gian token còn có thể được chấp nhận.
+If the expense-app connector fails, that task remains unconfirmed and enters retry. Complete revocation must not be reported merely because IAM locked the central account. If the reporting API validates tokens strictly locally, designed compensating revocation mechanisms must be used or the remaining token acceptance window explicitly recorded.
 
-Sau đó, đối soát xác minh trạng thái đích và phát hiện tài khoản hoặc quyền bị bỏ sót. Dữ liệu công việc của Lan được chuyển giao và lưu giữ theo quy trình riêng. Việc xóa tài khoản, nếu cần, diễn ra theo chính sách dữ liệu thay vì dùng làm điều kiện tiên quyết để chặn truy cập.
+Afterward, reconciliation verifies target states and catches missed accounts or permissions. Lan's work data is handed over and retained under separate workflows. Account deletion, if needed, follows data policy rather than acting as a prerequisite to blocking access.
 
-Nếu Lan được tuyển lại, kích hoạt lại là một quyết định vòng đời mới. Không tự khôi phục mọi quyền cũ, cũng không để sự kiện cấp quyền cũ phát lại mở tài khoản ngoài quy trình.
+If Lan is rehired, re-activation is a fresh lifecycle decision. Never auto-restore all old permissions, nor allow replayed old grant events to re-open the account outside governance.
 
-## 11. Nhật ký và kiểm chứng vận hành
+## 11. Logging and operational verification
 
-Một hồ sơ thu hồi nên trả lời được ai quyết định, quyết định áp dụng cho đối tượng nào, hiệu lực từ lúc nào, đã tác động tới đâu và còn khoảng trống nào.
+A revocation record should answer who decided, who was affected, effective time, reach of enforcement, and remaining gaps.
 
-Những trường thường hữu ích gồm mã sự kiện hoặc mã tương quan, tenant và định danh chủ thể, nguồn quyết định, lý do thu hồi, phiên bản vòng đời, thời điểm hiệu lực, đích xử lý, kết quả từng hành động, số lần retry và thời điểm xác minh. Không ghi nguyên token, mật khẩu hoặc bí mật vào nhật ký.
+Useful fields include event or correlation ID, tenant and subject identifier, decision source, revocation reason, lifecycle version, effective timestamp, target systems, per-action results, retry counts, and verification timestamps. Never log raw tokens, passwords, or secrets.
 
-Các tình huống kiểm chứng cần bao quát:
+Verification cases should cover:
 
-| Tình huống | Hành vi cần quan sát |
+| Scenario | Behavior to observe |
 |---|---|
-| Chủ thể bị thu hồi không đăng nhập thêm | Luồng theo sự kiện hoặc lịch hiệu lực vẫn thực thi thu hồi |
-| Phiên cũ tiếp tục gửi yêu cầu | Các hành động bị thu hồi bị chặn theo giới hạn đã thiết kế |
-| Token tự chứa chưa hết hạn | Hành vi thực tế khớp cơ chế thu hồi và ngân sách độ trễ |
-| Sự kiện bị giao hai lần | Không tạo lại tài khoản, quyền hoặc tác dụng phụ không mong muốn |
-| Sự kiện cấp quyền cũ đến muộn | Không mở lại truy cập đã bị thu hồi |
-| Một đích bị mất kết nối | Tác vụ chưa bị đánh dấu hoàn tất; có retry, cảnh báo và đối soát |
-| Chỉ thu hồi một quyền | Những quyền không thuộc phạm vi vẫn giữ đúng trạng thái |
-| Email được dùng lại | Lệnh cũ không tác động nhầm danh tính mới |
-| Đến đúng thời điểm hết hạn | Kiểm tra hiệu lực không đợi một lần đăng nhập mới |
+| Revoked subject never logs in again | Event-driven or scheduled effective flows still execute revocation |
+| Old session continues sending requests | Revoked actions are blocked within designed limits |
+| Unexpired self-contained token | Actual behavior matches revocation mechanism and latency budget |
+| Event delivered twice | No re-created accounts, permissions, or unintended side effects |
+| Stale grant event arrives late | Does not re-open revoked access |
+| One target disconnected | Task not marked complete; retries, alerts, and reconciliation active |
+| Single permission revoked | Out-of-scope permissions remain intact |
+| Email recycled | Old commands do not hit the new identity |
+| Exact expiration time reached | Validity check does not wait for a new login |
 
-Các chỉ số nên tập trung vào độ trễ chặn trên từng đường truy cập, số tác vụ chưa được xác nhận theo đích, tuổi tác vụ lỗi và số sai lệch tìm thấy khi đối soát. Chỉ đếm số lệnh đã gửi sẽ bỏ qua phần quan trọng nhất: quyền có thực sự ngừng được sử dụng hay chưa.
+Metrics should focus on blocking latency per access path, unconfirmed tasks per target, age of failed tasks, and drift found during reconciliation. Counting dispatched commands misses what matters most: whether unauthorized access has truly stopped.
 
-## 12. Những nguyên tắc cần giữ
+## 12. Principles to uphold
 
-Just-in-time deprovisioning hiệu quả cần một nguồn quyết định đáng tin cậy, ánh xạ danh tính chính xác, điểm cưỡng chế bao phủ các đường truy cập và cơ chế kiểm chứng kết quả. Phản ứng theo sự kiện giúp hành động khi chủ thể không còn đăng nhập; kiểm tra tại thời điểm sử dụng giúp chặn quyền cũ; đối soát giúp tìm và sửa sai lệch.
+Effective just-in-time deprovisioning requires trustworthy decision sources, accurate identity mapping, enforcement points covering all access paths, and outcome verification. Event reactions act when subjects stop logging in; usage-time checks block stale permissions; reconciliation finds and fixes drift.
 
-Điều cần chứng minh không chỉ là tài khoản đã đổi trạng thái, mà là các hành động không còn được phép đã bị chặn trong thời gian cam kết. Phiên, token, credential, quyền trực tiếp và tác vụ đang chạy phải được xem xét theo khả năng thực tế của từng hệ thống. Việc lưu giữ hoặc xóa dữ liệu được xử lý riêng, sau khi phạm vi truy cập đã được kiểm soát.
+What must be proven is not merely that an account's status field changed, but that unauthorized actions were blocked within committed timeframes. Sessions, tokens, credentials, direct grants, and running jobs must be addressed according to each system's actual capabilities. Data retention or deletion follows separately once access boundaries are secured.

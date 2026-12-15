@@ -1,45 +1,45 @@
-# Email integration: bảo vệ luồng gửi, nhận và xử lý email
+# Email integration: securing email sending, receiving, and processing flows
 
-Email integration là cách một ứng dụng kết nối với hệ thống email để gửi thông báo, nhận thư, xử lý phản hồi hoặc đồng bộ hộp thư. Ứng dụng có thể gửi email qua SMTP relay hoặc API của nhà cung cấp, nhận email qua MX/inbound gateway, xử lý sự kiện delivery/bounce qua webhook và truy cập mailbox bằng OAuth hoặc API như Microsoft Graph hay Gmail API. Những kết nối này giúp hỗ trợ đăng ký tài khoản, xác minh địa chỉ, đặt lại mật khẩu, thông báo giao dịch, hóa đơn, cảnh báo bảo mật, ticket support và trao đổi dữ liệu với đối tác.
+Email integration is how an application connects to email systems to send notifications, receive messages, process replies, or synchronize mailboxes. Applications may send emails via SMTP relays or provider APIs, receive emails via MX/inbound gateways, handle delivery/bounce events via webhooks, and access mailboxes via OAuth or APIs such as Microsoft Graph or the Gmail API. These integrations support account registration, address verification, password resets, transaction alerts, invoices, security notifications, support tickets, and partner communications.
 
-Email integration mở rộng **message và integration attack surface** vì nó kết nối ứng dụng với một hệ sinh thái bên ngoài có nhiều ranh giới tin cậy: DNS, mail transfer agent, mailbox provider, identity provider, SMTP/API credential, webhook, nội dung MIME, tệp đính kèm và người nhận. Một cấu hình sai có thể cho phép giả mạo người gửi, gửi thư hàng loạt, lộ dữ liệu giữa tenant, chiếm quyền mailbox, chèn header, xử lý attachment độc hại hoặc dùng email làm đường vòng cho xác thực tài khoản.
+Email integration expands the **message and integration attack surface** because it connects the application to an external ecosystem spanning multiple trust boundaries: DNS, mail transfer agents, mailbox providers, identity providers, SMTP/API credentials, webhooks, MIME content, attachments, and recipients. A misconfiguration can enable sender spoofing, mass emailing, cross-tenant data exposure, mailbox takeover, header injection, malicious attachment processing, or email-based account authentication bypasses.
 
-Trong module **SECURITY_SECURITY_DESIGN_ATTACK_SURFACE**, cần kiểm kê cả luồng outbound và inbound, identity được dùng để gửi/đọc thư, domain và DNS authentication, API/SMTP credential, template, webhook, mailbox scope, dữ liệu đi qua nhà cung cấp và cơ chế audit. Mục tiêu là xác định ai có thể gửi thư dưới danh nghĩa tổ chức, ứng dụng nào được phép đọc mailbox, email nào được tin cậy để kích hoạt hành động và cách xử lý nội dung không tin cậy trước khi nó đi vào hệ thống.
+Within the **SECURITY_SECURITY_DESIGN_ATTACK_SURFACE** module, you must inventory both outbound and inbound flows, identities used to send/read mail, domains and DNS authentication, API/SMTP credentials, templates, webhooks, mailbox scopes, data traversing providers, and auditing mechanisms. The objective is to define who can send mail on behalf of the organization, which applications can read mailboxes, which incoming emails can trigger actions, and how untrusted content is sanitized before entering the system.
 
-## 1. Email integration gồm những thành phần nào?
+## 1. What components make up an email integration?
 
-Email không chỉ là một API gửi thông báo. Một tích hợp hoàn chỉnh có thể gồm nhiều thành phần:
+Email is more than a notification-sending API. A complete integration often involves multiple components:
 
-| Thành phần | Vai trò | Điểm cần bảo vệ |
+| Component | Role | Security focus |
 |---|---|---|
-| Application mailer | Tạo nội dung và yêu cầu gửi thư | Recipient authorization, template, dữ liệu nhạy cảm và rate limit |
-| SMTP submission/relay | Nhận thư từ ứng dụng rồi chuyển tiếp | TLS, authentication, relay restriction và credential |
-| Email provider API | Gửi thư hoặc thao tác mailbox qua HTTPS API | OAuth scope, API key, token, tenant và permission |
-| Mail transfer agent (MTA) | Chuyển thư giữa các mail server | DNS/MX, TLS, relay policy, queue và abuse control |
-| DNS records | Công bố MX, SPF, DKIM, DMARC và policy liên quan | Domain ownership, record integrity, alignment và key rotation |
-| Inbound gateway/parser | Nhận và phân tích email đến | MIME parser, sender trust, attachment và resource limits |
-| Webhook/event endpoint | Nhận delivery, bounce, complaint hoặc inbound event | Signature, replay, authorization và idempotency |
-| Mailbox/API connector | Đọc, tìm kiếm hoặc gửi thư từ mailbox | OAuth consent, delegated/app permission và mailbox scope |
-| Template/rendering engine | Tạo HTML/text từ dữ liệu nghiệp vụ | Contextual escaping, template injection và URL validation |
-| Attachment processor | Quét, chuyển đổi hoặc lưu file đính kèm | Malware, MIME spoofing, archive bomb và sandbox |
-| Audit/analytics | Theo dõi gửi/nhận, delivery và lỗi | PII, token, recipient visibility và retention |
+| Application mailer | Generates content and mail send requests | Recipient authorization, templates, sensitive data, and rate limits |
+| SMTP submission/relay | Accepts mail from applications and forwards it | TLS, authentication, relay restrictions, and credentials |
+| Email provider API | Sends mail or manages mailboxes via HTTPS APIs | OAuth scopes, API keys, tokens, tenants, and permissions |
+| Mail transfer agent (MTA) | Transfers mail between mail servers | DNS/MX, TLS, relay policies, queues, and abuse controls |
+| DNS records | Publishes MX, SPF, DKIM, DMARC, and related policies | Domain ownership, record integrity, alignment, and key rotation |
+| Inbound gateway/parser | Receives and parses incoming emails | MIME parsers, sender trust, attachments, and resource limits |
+| Webhook/event endpoint | Receives delivery, bounce, complaint, or inbound events | Signatures, anti-replay, authorization, and idempotency |
+| Mailbox/API connector | Reads, searches, or sends mail from mailboxes | OAuth consent, delegated/app permissions, and mailbox scope |
+| Template/rendering engine | Builds HTML/text from business data | Contextual escaping, template injection, and URL validation |
+| Attachment processor | Scans, converts, or stores attachments | Malware, MIME spoofing, archive bombs, and sandboxing |
+| Audit/analytics | Tracks sends/receives, deliveries, and errors | PII, tokens, recipient visibility, and retention |
 
-Một hệ thống có thể dùng nhiều nhà cung cấp: một dịch vụ gửi transactional email, một Microsoft 365 hoặc Google Workspace cho mailbox nhân viên, một inbound parser cho support và một webhook platform cho delivery event. Inventory cần nối các thành phần này theo domain, tenant, identity và data flow.
+An organization may rely on multiple providers: one service for transactional email, Microsoft 365 or Google Workspace for employee mailboxes, an inbound parser for support, and a webhook platform for delivery events. Inventories must connect these components by domain, tenant, identity, and data flow.
 
-## 2. Luồng outbound và inbound
+## 2. Outbound and inbound flows
 
-### 2.1. Luồng gửi email
+### 2.1. Outbound email flow
 
-Một luồng outbound thường diễn ra như sau:
+An outbound flow typically unfolds as follows:
 
-1. User hoặc backend tạo yêu cầu nghiệp vụ, ví dụ gửi hóa đơn hoặc email xác minh.
-2. Ứng dụng xác thực caller và xác định người nhận được phép.
-3. Mailer lấy template, dữ liệu đã được kiểm tra và sender identity được cấu hình.
-4. Ứng dụng gọi SMTP submission hoặc email provider API bằng credential riêng.
-5. Provider/MTA xác thực domain, xếp hàng và chuyển thư đến MX của người nhận.
-6. Hệ thống nhận thư đánh giá SPF, DKIM, DMARC và các tín hiệu reputation/anti-abuse khác.
-7. Provider phát sự kiện delivery, bounce, complaint hoặc suppression qua webhook/event stream.
-8. Ứng dụng cập nhật trạng thái gửi và audit record.
+1. A user or backend initiates a business request, such as an invoice or verification email.
+2. The application authenticates the caller and validates authorized recipients.
+3. The mailer retrieves the template, validated data, and configured sender identity.
+4. The application calls SMTP submission or the email provider API using dedicated credentials.
+5. The provider/MTA authenticates the domain, queues the message, and delivers to the recipient's MX.
+6. The receiving mail system evaluates SPF, DKIM, DMARC, and other reputation/anti-abuse signals.
+7. The provider emits delivery, bounce, complaint, or suppression events via webhooks/event streams.
+8. The application updates send state and audit records.
 
 ~~~mermaid
 flowchart LR
@@ -56,19 +56,19 @@ flowchart LR
     App --> Audit["Audit + suppression state"]
 ~~~
 
-Điểm quan trọng là ứng dụng phải kiểm soát ai có thể yêu cầu gửi thư, gửi từ domain/address nào và đến recipient nào. Một API gửi email không nên trở thành relay mở cho mọi caller.
+Crucially, the application must control who can request sending mail, from which domain/address, and to which recipients. An email-sending API must never become an open relay for arbitrary callers.
 
-### 2.2. Luồng nhận email
+### 2.2. Inbound email flow
 
-Một luồng inbound thường gồm:
+An inbound flow typically includes:
 
-1. Sender gửi thư đến domain hoặc địa chỉ được tổ chức công bố.
-2. DNS MX định tuyến thư đến mail provider hoặc inbound gateway.
-3. Gateway nhận kết nối, kiểm tra protocol, reputation và các lớp chống spam/malware.
-4. Provider chuyển nội dung đến webhook, queue, mailbox hoặc storage.
-5. Ứng dụng xác minh event/request, parse header và MIME, sau đó phân loại nội dung.
-6. Attachment hoặc URL được xử lý trong pipeline cách ly, quét và giới hạn tài nguyên.
-7. Ứng dụng chỉ thực hiện hành động nghiệp vụ sau khi xác minh sender, recipient, token và authorization theo yêu cầu.
+1. A sender transmits mail to an organization-published domain or address.
+2. DNS MX routes the message to a mail provider or inbound gateway.
+3. The gateway accepts the connection, checking protocol rules, reputation, and spam/malware filters.
+4. The provider forwards the contents to a webhook, queue, mailbox, or storage.
+5. The application verifies the event/request, parses headers and MIME, and classifies content.
+6. Attachments or URLs are handled in an isolated, scanned, resource-bounded pipeline.
+7. The application executes business actions only after verifying sender, recipient, tokens, and required authorization.
 
 ~~~mermaid
 flowchart TD
@@ -84,702 +84,702 @@ flowchart TD
     App --> Audit["Audit, retention and response"]
 ~~~
 
-Không coi email đến là một lệnh đáng tin chỉ vì nó được gửi đến địa chỉ nội bộ hoặc có From trông giống địa chỉ nhân viên. Email là dữ liệu đầu vào do bên ngoài kiểm soát; cần xác minh danh tính và quyền theo ngữ cảnh nghiệp vụ.
+Do not treat an incoming email as a trusted command merely because it targets an internal address or carries a `From` header resembling an employee address. Email is externally controlled input; verify identity and permissions in the business context.
 
-## 3. Kiểm kê email integration attack surface
+## 3. Inventorying the email integration attack surface
 
-Inventory nên bao gồm domain, sender, mailbox, connector, credential, webhook, template và nơi dữ liệu được chuyển đến.
+Inventories should cover domains, senders, mailboxes, connectors, credentials, webhooks, templates, and where data flows.
 
-| Trường | Nội dung cần ghi |
+| Field | Information to record |
 |---|---|
-| Integration ID | Định danh tích hợp email |
-| Business purpose | Transactional, marketing, support, alert, mailbox sync hoặc inbound processing |
-| Owner | Business owner, technical owner và nhóm vận hành |
-| Provider | SMTP relay, cloud email API, mailbox provider hoặc inbound gateway |
-| Domain/subdomain | Domain gửi, nhận, tracking và bounce |
-| Sender identity | From, Reply-To, Return-Path và display name được phép |
-| Direction | Outbound, inbound hoặc hai chiều |
-| Entry points | API route, job, queue, mailbox, MX, webhook và connector |
-| Identity/auth | SMTP account, OAuth app, service principal, API key hoặc workload identity |
-| Permission/scope | Mail.Send, Mail.Read, mailbox scope hoặc SMTP permission tương ứng |
-| Recipient policy | Allowlist, tenant mapping, suppression và external recipient rules |
-| DNS authentication | SPF, DKIM selector, DMARC policy, MTA-STS/TLS reporting nếu dùng |
-| Template/content | Template owner, rendering engine, variables và HTML policy |
-| Attachment handling | File type, size limit, quarantine, scan và storage |
-| Webhook security | Signature, timestamp, replay protection, endpoint auth và retry |
-| Data classification | PII, invoice, reset token, support content và attachment |
-| Logging/retention | Message ID, event, recipient visibility, redaction và retention |
-| Network path | Egress, proxy, provider endpoint, inbound source và private connectivity |
-| Lifecycle | Credential rotation, app consent review, domain/key rotation và decommission |
-| Evidence | DNS snapshot, provider config, permission review, test result và ngày xác minh |
+| Integration ID | Email integration identifier |
+| Business purpose | Transactional, marketing, support, alerts, mailbox sync, or inbound processing |
+| Owner | Business owner, technical owner, and operations team |
+| Provider | SMTP relay, cloud email API, mailbox provider, or inbound gateway |
+| Domain/subdomain | Sending, receiving, tracking, and bounce domains |
+| Sender identity | Permitted `From`, `Reply-To`, `Return-Path`, and display names |
+| Direction | Outbound, inbound, or bidirectional |
+| Entry points | API routes, jobs, queues, mailboxes, MX, webhooks, and connectors |
+| Identity/auth | SMTP accounts, OAuth apps, service principals, API keys, or workload identities |
+| Permission/scope | `Mail.Send`, `Mail.Read`, mailbox scopes, or equivalent SMTP permissions |
+| Recipient policy | Allowlists, tenant mappings, suppressions, and external recipient rules |
+| DNS authentication | SPF, DKIM selectors, DMARC policy, MTA-STS/TLS reporting if used |
+| Template/content | Template owner, rendering engine, variables, and HTML policies |
+| Attachment handling | File types, size limits, quarantine, scanning, and storage |
+| Webhook security | Signatures, timestamps, replay protection, endpoint auth, and retries |
+| Data classification | PII, invoices, reset tokens, support content, and attachments |
+| Logging/retention | Message IDs, events, recipient visibility, redaction, and retention |
+| Network path | Egress, proxies, provider endpoints, inbound sources, and private connectivity |
+| Lifecycle | Credential rotation, app consent reviews, domain/key rotations, and decommissioning |
+| Evidence | DNS snapshots, provider configs, permission reviews, test results, and verification dates |
 
-Không lưu API key, OAuth refresh token, SMTP password, signed webhook secret hoặc nội dung email thật vào inventory. Chỉ lưu credential reference, key ID, scope, owner, trạng thái và vị trí secret manager.
+Never store API keys, OAuth refresh tokens, SMTP passwords, webhook signing secrets, or real email contents in the inventory. Record only credential references, key IDs, scopes, owners, status, and secret manager locations.
 
-### 3.1. Nguồn phát hiện
+### 3.1. Discovery sources
 
-- DNS zone và registrar/domain management.
-- Cloud email provider, SMTP relay và mailbox administration portal.
-- OAuth app registrations, enterprise applications và consent grants.
-- Repository, IaC, CI/CD variables, secret manager và environment configuration.
-- API gateway, backend route, scheduled job, queue và worker.
-- MX/inbound routing, mailbox forwarding rule và transport rule.
-- Webhook subscriptions, event destination và retry configuration.
-- Email template repository, CMS và localization content.
-- SIEM, message trace, delivery log, bounce/complaint report và audit.
-- Vendor contract, data processing agreement và provider integration inventory.
+- DNS zones and registrar/domain management.
+- Cloud email providers, SMTP relays, and mailbox administration portals.
+- OAuth app registrations, enterprise applications, and consent grants.
+- Repositories, IaC, CI/CD variables, secret managers, and environment configurations.
+- API gateways, backend routes, scheduled jobs, queues, and workers.
+- MX/inbound routing, mailbox forwarding rules, and transport rules.
+- Webhook subscriptions, event destinations, and retry configurations.
+- Email template repositories, CMS, and localization content.
+- SIEM, message traces, delivery logs, bounce/complaint reports, and audits.
+- Vendor contracts, data processing agreements, and provider integration inventories.
 
-Chỉ kiểm tra ứng dụng code là chưa đủ. Domain có thể có SPF/DKIM/DMARC cũ, mailbox có thể có forwarding rule, OAuth app có thể giữ quyền lâu dài và nhà cung cấp có thể tiếp tục gửi webhook đến endpoint không còn được sở hữu.
+Reviewing application code alone is insufficient. Domains may hold stale SPF/DKIM/DMARC records, mailboxes may hold hidden forwarding rules, OAuth apps may retain long-lived consents, and providers may still send webhooks to unowned endpoints.
 
-## 4. Sender identity và domain alignment
+## 4. Sender identity and domain alignment
 
-Email có nhiều trường nhận diện người gửi. Các trường thường gặp:
+Email uses multiple fields to identify the sender. Common fields include:
 
-- **From:** địa chỉ hiển thị cho người nhận và thường được dùng để hiển thị sender.
-- **Reply-To:** địa chỉ nhận phản hồi; có thể khác From.
-- **Return-Path/envelope sender:** địa chỉ dùng cho SMTP bounce handling.
-- **Display name:** tên hiển thị, có thể bị giả mạo hoặc gây nhầm lẫn.
-- **DKIM signing domain (d=):** domain dùng để ký nội dung/header bằng DKIM.
-- **HELO/EHLO identity:** tên máy chủ được SMTP client công bố khi bắt đầu phiên.
+- **From:** the address shown to recipients and generally displayed as the sender.
+- **Reply-To:** the address receiving replies; may differ from `From`.
+- **Return-Path / envelope sender:** the address used for SMTP bounce handling.
+- **Display name:** human-readable label, easily spoofed or misleading.
+- **DKIM signing domain (`d=`):** the domain signing headers/body via DKIM.
+- **HELO/EHLO identity:** the hostname announced by the SMTP client when starting a session.
 
-Không phải tất cả các trường đều được người nhận nhìn thấy hoặc có cùng ý nghĩa xác thực. Kẻ tấn công có thể dùng display name giống lãnh đạo, From giống thương hiệu hoặc Reply-To trỏ đến hộp thư khác. Cần thiết kế sender identity rõ ràng và không coi tên hiển thị là bằng chứng xác thực.
+Not all fields are visible to end users or carry identical authentication weight. Attackers can mimic executive display names, spoof brand-like `From` addresses, or point `Reply-To` to another mailbox. Design explicit sender identities and never treat display names as authentication proof.
 
-### 4.1. Tách domain theo mục đích
+### 4.1. Separating domains by purpose
 
-Có thể dùng subdomain riêng cho transactional, marketing, support và internal notification, ví dụ:
+Separate subdomains can isolate transactional, marketing, support, and internal notifications—for example:
 
-- transactional.example.com
-- news.example.com
-- support.example.com
-- alerts.example.com
+- `transactional.example.com`
+- `news.example.com`
+- `support.example.com`
+- `alerts.example.com`
 
-Tách domain/subdomain có thể giúp quản lý reputation, sender policy và luồng xử lý độc lập. Tuy nhiên, cần tránh tạo quá nhiều domain không có owner hoặc không được giám sát. Cần thống nhất From, Return-Path, DKIM signing domain và DMARC alignment cho từng luồng.
+Separating domains/subdomains helps manage sender reputation, policies, and flows independently. However, avoid spawning too many ownerless or unmonitored domains. Align `From`, `Return-Path`, DKIM signing domains, and DMARC per flow.
 
 ### 4.2. SPF
 
-Sender Policy Framework (SPF) công bố trong DNS các máy chủ hoặc dịch vụ được phép gửi thư dùng envelope sender domain. Mail receiver có thể kiểm tra IP gửi có nằm trong policy SPF của domain đó hay không.
+Sender Policy Framework (SPF) publishes in DNS the servers or services authorized to send mail for an envelope sender domain. Mail receivers check whether the sending IP matches the domain's SPF policy.
 
-Các nguyên tắc:
+Principles:
 
-- Chỉ khai báo provider và server thực sự được phép gửi.
-- Xác minh mọi nguồn gửi hợp lệ: transactional provider, mailbox platform, CRM, ticketing và hệ thống legacy.
-- Tránh nhiều SPF TXT record cho cùng một domain; cần hợp nhất theo quy tắc SPF.
-- Theo dõi giới hạn DNS lookup của SPF (10 lookup-triggering terms theo chuẩn) và tránh chuỗi include quá sâu.
-- Không dùng policy quá rộng như cho phép mọi IP nếu không có lý do.
-- Chọn cơ chế kết thúc phù hợp; hiểu khác biệt giữa -all, ~all và ?all.
-- Rà soát record sau khi thêm/bỏ provider.
+- List only providers and servers genuinely authorized to send.
+- Identify all legitimate sending sources: transactional providers, mailbox platforms, CRMs, ticketing, and legacy systems.
+- Avoid multiple SPF TXT records for the same domain; consolidate per SPF rules.
+- Track SPF's DNS lookup limit (10 lookup-triggering terms per standard) and avoid deep include chains.
+- Avoid overly permissive policies allowing all IPs without justification.
+- Select an appropriate qualifier; understand differences among `-all`, `~all`, and `?all`.
+- Re-audit records after adding or removing providers.
 
-SPF xác thực envelope sender domain, không trực tiếp chứng minh địa chỉ From hiển thị là hợp lệ. DMARC dùng alignment để liên kết kết quả SPF/DKIM với From domain.
+SPF authenticates the envelope sender domain; it does not directly prove the visible `From` address is genuine. DMARC uses alignment to tie SPF/DKIM results to the `From` domain.
 
 ### 4.3. DKIM
 
-DomainKeys Identified Mail (DKIM) cho phép hệ thống gửi ký một phần header và body bằng private key; người nhận dùng public key công bố trong DNS để xác minh chữ ký. DKIM giúp kiểm tra thư có được ký bởi domain tương ứng và nội dung đã ký có bị thay đổi trên đường truyền hay không.
+DomainKeys Identified Mail (DKIM) enables sending systems to sign selected headers and body with a private key; receivers fetch the public key from DNS to verify the signature. DKIM verifies that the message was signed by the domain and that signed content was not altered in transit.
 
-Kiểm soát:
+Controls:
 
-- Bảo vệ private signing key trong provider hoặc secret/key management phù hợp.
-- Dùng selector riêng và có quy trình rotate key.
-- Theo dõi DNS record và selector đang được provider sử dụng.
-- Giới hạn ai có thể thay đổi DKIM configuration và DNS.
-- Xác minh signing domain phù hợp với domain tổ chức.
-- Không coi DKIM pass là bằng chứng nội dung email an toàn hoặc sender là người cụ thể.
+- Protect private signing keys inside the provider or an appropriate secret/key management system.
+- Use dedicated selectors and establish key rotation workflows.
+- Monitor DNS records and selectors actively used by providers.
+- Restrict who can alter DKIM configurations and DNS records.
+- Confirm the signing domain aligns with organizational domains.
+- Never treat a DKIM pass as proof that email contents are safe or that a specific individual sent it.
 
-Một thư có DKIM hợp lệ vẫn có thể là thư lừa đảo từ một domain hợp lệ bị chiếm quyền. DKIM xác minh chữ ký domain, không xác minh ý định hoặc độ tin cậy của nội dung.
+A DKIM-valid email can still be a phishing message sent from a compromised legitimate domain. DKIM verifies a domain signature, not message intent or content trustworthiness.
 
 ### 4.4. DMARC
 
-Domain-based Message Authentication, Reporting and Conformance (DMARC) liên kết kết quả SPF/DKIM với domain trong From header thông qua alignment. DMARC cho phép domain owner công bố policy xử lý thư không đạt alignment và nhận báo cáo.
+Domain-based Message Authentication, Reporting and Conformance (DMARC) binds SPF/DKIM results to the domain in the `From` header via alignment. DMARC lets domain owners publish handling policies for unaligned mail and receive reports.
 
-Các policy thường gặp:
+Common policies:
 
-| Policy | Ý nghĩa |
+| Policy | Meaning |
 |---|---|
-| p=none | Thu thập báo cáo/quan sát, không yêu cầu receiver quarantine hoặc reject theo DMARC policy |
-| p=quarantine | Yêu cầu receiver xử lý thư fail DMARC theo hướng nghi ngờ, thường đưa vào spam/quarantine |
-| p=reject | Yêu cầu receiver từ chối thư fail DMARC theo policy |
+| `p=none` | Collect reports/monitor without asking receivers to quarantine or reject under DMARC |
+| `p=quarantine` | Instruct receivers to treat DMARC failures suspiciously, typically routing to spam/quarantine |
+| `p=reject` | Instruct receivers to reject mail failing DMARC per policy |
 
-Triển khai thường theo giai đoạn: bắt đầu bằng quan sát, xác định mọi nguồn gửi hợp lệ, sửa alignment rồi tăng dần policy. Có thể dùng pct để rollout theo tỷ lệ nếu phù hợp với receiver/provider. Không chuyển sang reject trước khi xác minh các hệ thống gửi hợp lệ, nếu không thư nghiệp vụ có thể bị từ chối.
+Roll out in stages: begin with monitoring, inventory all legitimate senders, fix alignment, then escalate policies. `pct` can roll out enforcement gradually where appropriate for receivers/providers. Never switch to `reject` before verifying all legitimate senders, or critical business mail may be dropped.
 
-DMARC aggregate report giúp phát hiện nguồn gửi không mong muốn và cấu hình sai. Báo cáo có thể chứa thông tin về hạ tầng gửi và recipient domain; cần quản lý nơi nhận, retention và quyền truy cập. Forensic/failure report nếu sử dụng có thể chứa dữ liệu nhạy cảm hơn, vì vậy cần đánh giá privacy và provider support.
+DMARC aggregate reports reveal unexpected senders and misconfigurations. Reports may expose sending infrastructure and recipient domains; govern destinations, retention, and access. Forensic/failure reports, if enabled, can contain sensitive data, requiring privacy and provider-support assessments.
 
-### 4.5. SPF, DKIM và DMARC bổ trợ nhau
+### 4.5. How SPF, DKIM, and DMARC complement each other
 
-| Cơ chế | Điều được kiểm tra | Không chứng minh |
+| Mechanism | What it verifies | What it does not prove |
 |---|---|---|
-| SPF | IP gửi được phép cho envelope sender domain | From hiển thị là thật hoặc nội dung an toàn |
-| DKIM | Chữ ký domain hợp lệ và phần nội dung/header đã ký không bị thay đổi | Người gửi cụ thể là người thật hoặc tài khoản không bị chiếm |
-| DMARC | SPF hoặc DKIM đạt alignment với From domain theo policy | Email không chứa phishing, malware hoặc nội dung độc hại |
+| SPF | Sending IP is authorized for the envelope sender domain | Visible `From` is genuine or content is safe |
+| DKIM | Valid domain signature and signed headers/body unaltered | Specific human identity or uncompromised account |
+| DMARC | SPF or DKIM aligns with the `From` domain per policy | Email is free of phishing, malware, or malicious content |
 
-Không cơ chế nào thay thế xác thực người dùng trong ứng dụng hoặc xác minh yêu cầu nhạy cảm qua kênh độc lập.
+None of these mechanisms substitute for user authentication within applications or out-of-band verification of sensitive requests.
 
-## 5. SMTP submission và relay security
+## 5. SMTP submission and relay security
 
-Ứng dụng có thể gửi thư qua SMTP submission đến provider. Cần phân biệt SMTP server nhận thư từ Internet (MTA-to-MTA) với SMTP submission nhận thư từ ứng dụng hoặc user. Submission thường yêu cầu xác thực và policy gửi riêng.
+Applications may send mail via SMTP submission to a provider. Distinguish Internet-facing MTA-to-MTA SMTP servers from SMTP submission accepting mail from applications or users. Submission typically requires authentication and dedicated sending policies.
 
-### 5.1. TLS và xác thực
+### 5.1. TLS and authentication
 
-- Dùng TLS khi gửi credential và nội dung email qua SMTP.
-- Xác minh certificate chain và hostname của SMTP server.
-- Dùng cổng submission được provider chỉ định, thường là 587 với STARTTLS hoặc 465 với implicit TLS; xác minh tài liệu provider.
-- Không hạ cấp âm thầm sang plaintext khi TLS handshake thất bại.
-- Dùng credential riêng theo ứng dụng/environment.
-- Không chia sẻ mailbox password của nhân viên cho backend.
-- Ưu tiên OAuth hoặc cơ chế credential ngắn hạn nếu provider hỗ trợ.
-- Rotate/revoke credential và theo dõi last-used.
+- Require TLS when transmitting credentials and email contents over SMTP.
+- Verify the SMTP server's certificate chain and hostname.
+- Use provider-specified submission ports—commonly 587 with STARTTLS or 465 with implicit TLS; verify provider docs.
+- Never silently downgrade to plaintext when TLS handshakes fail.
+- Use dedicated credentials per application/environment.
+- Never share employee mailbox passwords with backend services.
+- Prefer OAuth or short-lived credentials when supported by the provider.
+- Rotate/revoke credentials and monitor last-used timestamps.
 
-STARTTLS là bước nâng cấp kết nối SMTP lên TLS; client cần xác minh TLS thực sự được thiết lập. Việc chỉ gửi lệnh STARTTLS mà không kiểm tra kết quả hoặc chấp nhận certificate không tin cậy có thể làm lộ credential/nội dung.
+STARTTLS upgrades an SMTP session to TLS; clients must confirm TLS is actually established. Issuing `STARTTLS` without checking the result or while trusting invalid certificates exposes credentials and contents.
 
-### 5.2. Ngăn open relay
+### 5.2. Preventing open relays
 
-Open relay là SMTP server cho phép bên ngoài gửi thư qua server đến người nhận không được phép mà không có xác thực hoặc policy phù hợp. Một relay mở có thể bị lạm dụng để phát spam, phishing, malware và làm hỏng reputation domain/IP.
+An open relay is an SMTP server allowing external parties to route mail through it to unauthorized recipients without proper authentication or policy. Open relays are abused for spam, phishing, and malware, damaging domain/IP reputation.
 
-Kiểm soát:
+Controls:
 
-- Chỉ cho phép relay từ identity, network hoặc client được xác thực.
-- Không cho anonymous client relay đến domain bên thứ ba.
-- Phân biệt domain local/authorized recipient và external recipient.
-- Giới hạn recipient count, message size, rate và concurrency.
-- Theo dõi queue, deferred message, failed auth và outbound volume.
-- Tắt relay/service không cần và giới hạn listener trên interface phù hợp.
-- Không dựa duy nhất vào IP allowlist nếu client có thể bị xâm phạm hoặc IP dùng chung.
+- Permit relaying only from authenticated identities, networks, or clients.
+- Block anonymous clients from relaying to third-party domains.
+- Distinguish local/authorized recipient domains from external recipients.
+- Cap recipient counts, message sizes, rates, and concurrency.
+- Monitor queues, deferred messages, failed auths, and outbound volumes.
+- Disable unneeded relays/services and bind listeners to proper interfaces.
+- Never rely solely on IP allowlists when clients can be compromised or IPs are shared.
 
-### 5.3. Envelope sender và recipient
+### 5.3. Envelope sender and recipients
 
-SMTP envelope sender/recipient điều khiển định tuyến và bounce handling, còn From/To/Cc/Bcc là header trong nội dung thư. Cần bảo đảm ứng dụng không cho caller tùy ý đặt envelope sender hoặc sử dụng domain không thuộc quyền quản lý. Bcc phải được xử lý cẩn thận vì lộ Bcc trong log hoặc header có thể tiết lộ người nhận ẩn.
+SMTP envelope sender/recipient control routing and bounce handling, while `From`/`To`/`Cc`/`Bcc` are message headers. Ensure applications never let callers arbitrarily set the envelope sender or send from unmanaged domains. Handle `Bcc` carefully so logging or headers never leak hidden recipients.
 
-Không cho phép user gửi email từ địa chỉ của người khác chỉ bằng cách truyền chuỗi From. Sender identity phải được ánh xạ đến domain/address được provider cho phép và quyền của caller.
+Never let users send mail from someone else's address simply by passing a `From` string. Sender identity must map to provider-authorized domains/addresses and caller permissions.
 
-## 6. Email provider API và OAuth
+## 6. Email provider APIs and OAuth
 
-Provider API thường dùng HTTPS với API key, OAuth access token hoặc service principal. Mailbox API như Microsoft Graph/Gmail API có thể cho phép đọc, tìm kiếm, gửi, sửa hoặc xóa thư. Quyền cần được giới hạn theo đúng tác vụ.
+Provider APIs typically use HTTPS with API keys, OAuth access tokens, or service principals. Mailbox APIs such as Microsoft Graph or the Gmail API can read, search, send, edit, or delete mail. Privileges must match exact tasks.
 
-### 6.1. Phân biệt delegated và application permission
+### 6.1. Delegated vs. application permissions
 
-- **Delegated permission:** ứng dụng thao tác trong ngữ cảnh user đã đăng nhập và consent, thường bị giới hạn theo quyền user và scope được cấp.
-- **Application permission:** ứng dụng chạy không cần user đang đăng nhập, thường có thể truy cập rộng hơn theo tenant/admin consent và policy của provider.
+- **Delegated permissions:** the app acts within the context of a signed-in user who consented, constrained by user privileges and granted scopes.
+- **Application permissions:** the app runs without a signed-in user, often holding broader access per tenant/admin consent and provider policies.
 
-Application permission có thể cần cho service gửi thư tự động hoặc xử lý mailbox chung, nhưng blast radius lớn nếu credential bị lộ. Cần giới hạn mailbox, resource và operation bằng cơ chế provider hỗ trợ; không mặc định cấp quyền đọc tất cả mailbox nếu chỉ cần gửi từ một mailbox dịch vụ.
+Application permissions may be necessary for automated mailers or shared-mailbox workflows, yet they carry a large blast radius if credentials leak. Restrict accessible mailboxes, resources, and operations via provider-supported policies; never grant tenant-wide read access if an app only needs to send from one service mailbox.
 
-### 6.2. OAuth scope và consent
+### 6.2. OAuth scopes and consent
 
-Review các scope như send mail, read mail, read/write mailbox, offline access, contacts hoặc directory access. Tên scope cụ thể khác nhau giữa provider. Cần:
+Audit scopes such as send mail, read mail, read/write mailbox, offline access, contacts, or directory access. Exact scope names vary by provider. Requirements:
 
-- Chỉ yêu cầu scope cần thiết.
-- Tách app gửi thư khỏi app đọc mailbox nếu chức năng khác nhau.
-- Ưu tiên delegated access khi nghiệp vụ cho phép.
-- Với application permission, giới hạn mailbox scope bằng policy phù hợp của provider.
-- Review admin consent và user consent.
-- Bảo vệ client secret/certificate và refresh token.
-- Theo dõi app registration, owner, redirect URI và credential expiry.
-- Thu hồi consent và credential khi tích hợp không còn sử dụng.
+- Request only minimum necessary scopes.
+- Separate sending apps from mailbox-reading apps when functions differ.
+- Prefer delegated access when business workflows permit.
+- For application permissions, scope mailbox access using appropriate provider policies.
+- Review admin consents and user consents.
+- Protect client secrets/certificates and refresh tokens.
+- Monitor app registrations, owners, redirect URIs, and credential expirations.
+- Revoke consents and credentials when integrations retire.
 
-Không coi access token ngắn hạn là vô hại nếu refresh token hoặc app credential có thể tạo token mới. Bảo vệ toàn bộ chuỗi cấp và refresh token.
+Do not assume short-lived access tokens are harmless if refresh tokens or app credentials can mint new tokens. Protect the entire issuance and refresh chain.
 
-### 6.3. API key và provider credential
+### 6.3. API keys and provider credentials
 
-Nếu provider dùng API key:
+When providers use API keys:
 
-- Tạo key riêng cho từng app/environment.
-- Giới hạn permission gửi, đọc event hoặc quản lý template theo khả năng provider.
-- Lưu trong secret manager, không hardcode trong code, image hoặc client-side bundle.
-- Không gửi key qua query string hoặc log.
-- Rotate và revoke khi có dấu hiệu lộ.
-- Theo dõi nguồn IP, volume và API action.
-- Tách key sandbox khỏi production.
+- Provision unique keys per app/environment.
+- Restrict permissions across sending, event reading, or template management per provider support.
+- Store keys in secret managers; never hardcode in source, images, or client-side bundles.
+- Never pass keys in query strings or logs.
+- Rotate and revoke on suspected exposure.
+- Monitor source IPs, volume, and API actions.
+- Separate sandbox keys from production keys.
 
-Một key có quyền gửi thư có thể bị dùng để phishing hoặc spam dưới danh nghĩa tổ chức. Vì vậy, cần alert theo volume, recipient pattern, domain và sender identity.
+Any key with send rights can be abused for phishing or spam under the organization's identity. Alert on anomalies in volume, recipient patterns, domains, and sender identities.
 
-## 7. Webhook delivery, bounce và inbound event
+## 7. Delivery, bounce, and inbound webhooks
 
-Email provider thường gửi webhook cho sự kiện delivered, deferred, bounced, complaint, opened, clicked hoặc inbound message. Webhook là một endpoint public hoặc private được provider gọi, vì vậy cần được bảo vệ như một API tích hợp.
+Email providers regularly emit webhooks for delivered, deferred, bounced, complaint, opened, clicked, or inbound-message events. Webhooks are public or private endpoints invoked by providers, so protect them like any integration API.
 
-### 7.1. Xác minh webhook
+### 7.1. Webhook verification
 
-Ưu tiên cơ chế signature/HMAC hoặc asymmetric signature do provider hỗ trợ:
+Prefer provider-supported HMAC or asymmetric signatures:
 
-- Xác minh chữ ký trên raw request body theo đúng thuật toán và canonicalization của provider.
-- Kiểm tra timestamp và giới hạn độ lệch thời gian để giảm replay.
-- Dùng constant-time comparison khi so sánh MAC.
-- Xác minh key/secret theo provider và có quy trình rotation.
-- Không tin chỉ vì request đến từ IP có vẻ thuộc provider; IP allowlist là lớp bổ sung.
-- Chống replay bằng event ID/idempotency key và lưu trạng thái đã xử lý.
-- Giới hạn kích thước body, content type, timeout và request rate.
-- Trả response nhanh sau khi xác minh và enqueue công việc nặng.
+- Verify signatures over raw request bodies following the provider's exact algorithm and canonicalization.
+- Check timestamps and enforce skew windows to reduce replays.
+- Use constant-time comparisons for MACs.
+- Verify keys/secrets per provider and maintain rotation processes.
+- Never trust requests solely because their IP appears to belong to the provider; IP allowlists are supplementary.
+- Defend against replays using event IDs/idempotency keys and persisted state.
+- Cap body sizes, content types, timeouts, and request rates.
+- Respond quickly after verification and enqueue heavy processing.
 
-Một số provider dùng token challenge, shared secret trong header hoặc cơ chế xác minh riêng. Làm đúng tài liệu provider; không tự thiết kế một header bí mật mà không có chữ ký hoặc xác thực đủ mạnh.
+Some providers use challenge tokens, header shared secrets, or custom verification schemes. Follow provider documentation precisely; never invent a static secret header lacking proper signatures or strong authentication.
 
-### 7.2. Idempotency và event ordering
+### 7.2. Idempotency and event ordering
 
-Webhook có thể được gửi lại khi endpoint timeout, provider không nhận được acknowledgement hoặc retry policy kích hoạt. Sự kiện cũng có thể đến trễ hoặc sai thứ tự. Handler cần:
+Webhooks may be resent upon endpoint timeouts, missing provider acknowledgments, or retry policies. Events can also arrive late or out of order. Handlers must:
 
-- Dùng event ID/message ID để chống xử lý trùng.
-- Ghi trạng thái xử lý theo transaction/idempotency.
-- Không giả định delivered event luôn đến trước open/click hoặc bounce.
-- Xử lý trạng thái cuối theo quy tắc nghiệp vụ và event timestamp/provider sequence.
-- Có dead-letter queue và quy trình replay an toàn.
-- Không thực hiện thao tác không thể lặp lại trước khi xác minh event.
+- Deduplicate using event IDs/message IDs.
+- Record processing state inside idempotent transactions.
+- Never assume `delivered` arrives before `open`/`click` or `bounce`.
+- Reconcile final state using business rules and event timestamps/provider sequences.
+- Maintain dead-letter queues and safe replay workflows.
+- Avoid irreversible actions prior to event verification.
 
-Không dùng webhook event chưa xác thực để tự động hoàn tiền, mở quyền, đổi trạng thái thanh toán hoặc xác nhận danh tính.
+Never rely on unverified webhook events to trigger refunds, grant permissions, change payment statuses, or verify identities.
 
-### 7.3. Bảo vệ endpoint webhook
+### 7.3. Protecting webhook endpoints
 
-- Dùng HTTPS và certificate hợp lệ.
-- Xác thực signature/token theo provider.
-- Chỉ nhận method/content type cần thiết.
-- Giới hạn request size và rate.
-- Không để webhook chia sẻ route với endpoint quản trị không liên quan.
-- Redact email body, recipient và attachment metadata trong log.
-- Theo dõi tỷ lệ signature fail, replay, duplicate và retry.
-- Định kỳ kiểm tra subscription URL, secret và owner.
+- Require HTTPS and valid certificates.
+- Authenticate signatures/tokens per provider.
+- Accept only required methods/content types.
+- Limit request size and rate.
+- Avoid sharing routes with unrelated admin endpoints.
+- Redact email bodies, recipients, and attachment metadata in logs.
+- Monitor signature failures, replays, duplicates, and retries.
+- Periodically verify subscription URLs, secrets, and owners.
 
-## 8. Inbound email và MIME parsing
+## 8. Inbound email and MIME parsing
 
-Email là định dạng phức tạp. Một message có thể chứa nhiều header, multipart body, text/plain, text/html, inline image, attachment, nested MIME part, encoded filename và transfer encoding. Parser cần xử lý dữ liệu do sender kiểm soát.
+Email is a complex format. A single message can carry multiple headers, multipart bodies, `text/plain`, `text/html`, inline images, attachments, nested MIME parts, encoded filenames, and transfer encodings. Parsers must handle sender-controlled input safely.
 
-### 8.1. Header parsing và sender identity
+### 8.1. Header parsing and sender identity
 
-Không parse header bằng cách tách chuỗi thủ công. Dùng thư viện MIME/email được duy trì và xử lý đúng folded header, encoded word, duplicate header, charset và malformed input.
+Never parse headers via manual string splitting. Use maintained MIME/email libraries that properly handle folded headers, encoded words, duplicate headers, charsets, and malformed input.
 
-Các trường cần hiểu:
+Key fields to understand:
 
-- From, Sender, Reply-To.
-- To, Cc, Bcc (Bcc có thể không còn trong thư nhận).
-- Subject, Date, Message-ID.
-- Return-Path và Received chain.
-- Authentication-Results, DKIM-Signature và các header provider thêm.
-- Content-Type, Content-Transfer-Encoding và MIME boundary.
+- `From`, `Sender`, `Reply-To`.
+- `To`, `Cc`, `Bcc` (`Bcc` is typically absent in received messages).
+- `Subject`, `Date`, `Message-ID`.
+- `Return-Path` and `Received` chains.
+- `Authentication-Results`, `DKIM-Signature`, and provider-added headers.
+- `Content-Type`, `Content-Transfer-Encoding`, and MIME boundaries.
 
-Header có thể bị giả mạo nếu không được tạo bởi trusted MTA. Authentication-Results chỉ nên được tin khi nó được thêm bởi mail gateway/provider trong trust boundary đã xác định; sender bên ngoài có thể tự gửi header cùng tên. Received chain cần được đọc từ hop tin cậy và không lấy mọi header như bằng chứng xác thực.
+Headers can be spoofed unless inserted by a trusted MTA. Trust `Authentication-Results` only when added by a mail gateway/provider inside a defined trust boundary; external senders can inject headers with identical names. Read `Received` chains from trusted hops rather than treating every header as proof.
 
-### 8.2. MIME type và nội dung thực tế
+### 8.2. MIME types and actual content
 
-Content-Type và filename do sender cung cấp có thể không khớp nội dung thực tế. Một file có phần mở rộng .pdf vẫn có thể chứa nội dung khác; một attachment có thể là archive, HTML, SVG hoặc polyglot. Cần kết hợp:
+Sender-supplied `Content-Type` and filenames may mismatch actual contents. A `.pdf` attachment may hold something else; an attachment could be an archive, HTML, SVG, or polyglot. Combine:
 
-- Allowlist loại file cần thiết cho nghiệp vụ.
-- Kiểm tra magic bytes/file signature và parse theo định dạng.
-- Giới hạn kích thước raw message, decoded body và từng attachment.
-- Giới hạn số MIME part và độ sâu multipart.
-- Từ chối hoặc cách ly định dạng không hỗ trợ.
-- Quét malware và kiểm tra file trong sandbox.
-- Không mở hoặc render attachment trực tiếp trong ngữ cảnh ứng dụng tin cậy.
-- Sinh tên file lưu trữ phía server, không dùng path do sender cung cấp.
+- Business-driven file-type allowlists.
+- Magic-byte/file-signature checks and format-aware parsing.
+- Size caps on raw messages, decoded bodies, and individual attachments.
+- Caps on MIME part counts and multipart nesting depth.
+- Rejection or isolation of unsupported formats.
+- Malware scanning and sandboxed inspection.
+- Never opening or rendering attachments directly inside trusted application contexts.
+- Server-generated storage filenames rather than sender-supplied paths.
 
-### 8.3. HTML email và link
+### 8.3. HTML email and links
 
-HTML email có thể chứa script-like markup, remote image, CSS, link lừa đảo và nội dung theo dõi. Email client thường chặn một số nội dung chủ động, nhưng ứng dụng tự render email trong webview hoặc dashboard có thể tạo XSS nếu không sanitize.
+HTML emails may carry script-like markup, remote images, CSS, phishing links, and tracking elements. Email clients block many active elements, yet applications rendering emails inside webviews or dashboards risk XSS if un-sanitized.
 
-Khi hiển thị email trong ứng dụng:
+When displaying emails inside an application:
 
-- Render text/plain nếu đủ nhu cầu.
-- Nếu render HTML, dùng sanitizer allowlist được duy trì và loại bỏ script, event handler, dangerous URL scheme, iframe và nội dung không cần.
-- Dùng sandboxed iframe/origin riêng khi kiến trúc yêu cầu hiển thị HTML phức tạp.
-- Không chèn raw HTML vào DOM từ email.
-- Kiểm tra URL scheme; chặn javascript:, data: và scheme không được phép.
-- Cân nhắc proxy ảnh remote để giảm tracking và SSRF risk; nếu fetch remote, áp dụng egress/SSRF controls.
-- Cảnh báo rõ link external và không tự động tải tài nguyên không tin cậy.
+- Render `text/plain` when sufficient.
+- When rendering HTML, apply maintained allowlist sanitizers stripping scripts, event handlers, dangerous URL schemes, iframes, and unnecessary elements.
+- Use sandboxed iframes/isolated origins when complex HTML rendering is required.
+- Never inject raw email HTML into the DOM.
+- Validate URL schemes; block `javascript:`, `data:`, and prohibited schemes.
+- Consider proxying remote images to curb tracking and SSRF risks; enforce egress/SSRF controls when fetching remotely.
+- Warn clearly on external links and never auto-load untrusted resources.
 
-Không coi việc email client đã render được HTML là bằng chứng nội dung an toàn khi ứng dụng xử lý lại cùng message.
+The fact that an email client rendered HTML safely does not mean it is safe when re-rendered by your application.
 
-## 9. Attachment, malware và tài nguyên
+## 9. Attachments, malware, and resource bounds
 
-Email attachment thường là nguồn đưa file không tin cậy vào hệ thống. Rủi ro gồm malware, macro, exploit parser, archive bomb, file polyglot, path traversal khi giải nén và tiêu thụ CPU/RAM/disk.
+Email attachments regularly introduce untrusted files. Risks include malware, macros, parser exploits, archive bombs, polyglot files, path traversal during extraction, and CPU/RAM/disk exhaustion.
 
-### 9.1. Quy trình xử lý an toàn
+### 9.1. Safe processing workflow
 
-1. Nhận message trong vùng cách ly.
-2. Giới hạn kích thước email và số MIME part.
-3. Parse MIME bằng thư viện cập nhật trong worker cô lập.
-4. Tách attachment bằng tên file do server tạo.
-5. Xác minh định dạng thực tế, extension và metadata.
-6. Quét malware và áp dụng CDR nếu nghiệp vụ phù hợp.
-7. Nếu giải nén archive, áp dụng path traversal protection, entry count, decompressed byte, depth và timeout limits.
-8. Lưu file chưa duyệt trong quarantine với quyền tối thiểu.
-9. Chỉ chuyển sang vùng được sử dụng sau khi policy checks hoàn tất.
-10. Ghi audit metadata đã redacted và dọn file tạm theo retention.
+1. Ingest messages inside an isolated zone.
+2. Cap email size and MIME part counts.
+3. Parse MIME using updated libraries inside isolated workers.
+4. Extract attachments using server-generated filenames.
+5. Verify actual file formats, extensions, and metadata.
+6. Scan for malware and apply CDR where appropriate.
+7. When extracting archives, enforce path-traversal checks, entry counts, decompressed byte caps, depth caps, and timeouts.
+8. Store unapproved files in quarantine under least privilege.
+9. Move files to active storage only after policy checks pass.
+10. Record redacted audit metadata and purge temp files per retention.
 
-Không chỉ quét file email bên ngoài; cần quét các file con sau giải nén hoặc chuyển đổi. Không để attachment được thực thi hoặc phục vụ public trước khi được kiểm tra.
+Do not scan only outer email wrappers; scan child files post-extraction or conversion. Never execute or publicly serve attachments prior to inspection.
 
-### 9.2. Giới hạn tài nguyên
+### 9.2. Resource limits
 
-- Kích thước raw email tối đa.
-- Tổng byte decoded sau base64/quoted-printable.
-- Kích thước tối đa từng attachment.
-- Số MIME part và nested multipart depth.
-- Số file trong archive và tổng byte giải nén.
-- CPU, memory, wall-clock timeout và worker concurrency.
-- Số lần retry và tổng thời gian xử lý một message.
+- Maximum raw email size.
+- Total decoded bytes post base64/quoted-printable decoding.
+- Maximum size per attachment.
+- MIME part counts and nested multipart depth.
+- Archive entry counts and total decompressed bytes.
+- CPU, memory, wall-clock timeouts, and worker concurrency.
+- Retry counts and total processing time per message.
 
-Metadata kích thước trong email có thể không đáng tin. Đếm byte thực tế trong stream và dừng khi vượt quota. Xử lý lỗi phải cleanup staging và không để message ở trạng thái một phần có thể bị downstream hiểu nhầm là đã duyệt.
+Size metadata inside emails may be forged. Count actual bytes in streams and abort when quotas are exceeded. Error handlers must clean up staging and never leave partial files where downstream systems could mistake them as approved.
 
-## 10. Email template, header injection và nội dung động
+## 10. Email templates, header injection, and dynamic content
 
-Email template thường kết hợp dữ liệu user, order, invoice, URL, tên hiển thị và nội dung HTML. Nếu không encode đúng ngữ cảnh, attacker có thể chèn HTML, link độc hại hoặc nội dung giả mạo.
+Email templates routinely combine user, order, invoice, URL, display name, and HTML data. Without context-aware encoding, attackers can inject HTML, malicious links, or spoofed headers.
 
 ### 10.1. Header injection
 
-Các trường header như Subject, From display name, Reply-To và recipient cần được tạo bằng email library. Không nối chuỗi input trực tiếp vào header. CR/LF hoặc ký tự điều khiển có thể làm tách header, thêm recipient hoặc thay đổi nội dung nếu thư viện/cách xử lý không an toàn.
+Header fields like `Subject`, `From` display name, `Reply-To`, and recipients must be built via email libraries. Never concatenate raw input directly into headers. CR/LF or control characters can split headers, add recipients, or alter contents if handled unsafely.
 
-Biện pháp:
+Mitigations:
 
-- Dùng API tạo address/header chuẩn, không tự serialize RFC message bằng nối chuỗi.
-- Từ chối CR/LF và control character trong field không cho phép.
-- Validate mailbox address bằng parser phù hợp; không dùng regex đơn giản như tiêu chuẩn duy nhất.
-- Giới hạn độ dài subject/display name và số recipient.
-- Không cho caller tự chọn From/Return-Path ngoài allowlist.
-- Kiểm thử Unicode, quoted display name, comma, semicolon và folded header.
+- Use standard address/header APIs; never hand-serialize RFC messages via string concatenation.
+- Reject CR/LF and disallowed control characters in fields.
+- Validate mailbox addresses with proper parsers rather than relying solely on simple regexes.
+- Cap subject/display-name lengths and recipient counts.
+- Disallow callers from choosing `From`/`Return-Path` outside allowlists.
+- Test Unicode, quoted display names, commas, semicolons, and folded headers.
 
-### 10.2. Template injection và contextual escaping
+### 10.2. Template injection and contextual escaping
 
-Không đánh giá template do user gửi như mã template có quyền truy cập object hoặc function của server. Nếu cần template tùy chỉnh, dùng engine sandbox, giới hạn biến và cấm gọi function/loader tùy ý.
+Never evaluate user-supplied templates as server-side templates with access to objects or functions. If custom templates are needed, use sandboxed engines, restrict exposed variables, and block arbitrary function calls or loaders.
 
-Khi render:
+When rendering:
 
-- HTML-escape dữ liệu trong text node.
-- Attribute-escape dữ liệu trong HTML attribute.
-- URL-encode/validate URL trước khi đặt vào href/src.
-- Dùng plain-text template song song với HTML để tăng khả năng tương thích.
-- Không đưa dữ liệu user vào CSS, JavaScript hoặc raw HTML.
-- Kiểm tra output cuối cùng bằng sanitizer khi nội dung có HTML không tin cậy.
+- HTML-escape data in text nodes.
+- Attribute-escape data inside HTML attributes.
+- URL-encode/validate URLs before placing them in `href`/`src`.
+- Provide plain-text templates alongside HTML for compatibility.
+- Keep user input out of CSS, JavaScript, and raw HTML.
+- Validate final outputs via sanitizers whenever untrusted HTML is involved.
 
-Một chuỗi đã HTML-escape không mặc nhiên an toàn trong URL, CSS hoặc JavaScript context. Encoding phải phù hợp đúng ngữ cảnh.
+An HTML-escaped string is not automatically safe in URL, CSS, or JavaScript contexts. Encoding must match the exact output context.
 
-### 10.3. Link và token trong email
+### 10.3. Links and tokens inside emails
 
-Email xác minh và đặt lại mật khẩu thường chứa link có token. Token cần:
+Verification and password-reset emails typically include tokenized links. Tokens must:
 
-- Được tạo bằng cryptographic random generator.
-- Có thời hạn ngắn và gắn với đúng user/action.
-- Chỉ sử dụng một lần hoặc có cơ chế invalidation sau khi hoàn tất.
-- Không chứa dữ liệu nhạy cảm trực tiếp trong URL.
-- Không bị ghi vào access log, analytics hoặc referrer.
-- Được kiểm tra phía server trước khi thực hiện hành động.
-- Không xây dựng URL từ Host/X-Forwarded-Host tùy ý; dùng canonical origin được cấu hình.
+- Be generated with a cryptographic random generator.
+- Have short lifespans and bind to the exact user/action.
+- Be single-use or explicitly invalidated upon completion.
+- Avoid embedding sensitive data directly in URLs.
+- Stay out of access logs, analytics, and referrers.
+- Be verified server-side prior to performing actions.
+- Never construct URLs from untrusted `Host`/`X-Forwarded-Host` headers; use a configured canonical origin.
 
-Đặt reset token trong query string có thể làm token xuất hiện ở browser history, proxy log hoặc referrer. Có thể dùng fragment hoặc flow đổi token phù hợp, nhưng cần hiểu hành vi của browser/client và vẫn phải xác minh token ở server.
+Putting reset tokens in query strings can leak them into browser history, proxy logs, or referrers. Fragments or token-exchange flows may mitigate this, provided client behavior is understood and server-side verification remains enforced.
 
-## 11. Email cho xác minh tài khoản và khôi phục mật khẩu
+## 11. Email for account verification and password recovery
 
-Email thường là một phần của account recovery, vì vậy email address có thể trở thành yếu tố kiểm soát quyền truy cập. Nếu email account bị chiếm, attacker có thể nhận reset link hoặc verification code.
+Email frequently underpins account recovery, making the email address an access-control factor. If an email account is compromised, an attacker can intercept reset links or verification codes.
 
-Các nguyên tắc:
+Principles:
 
-- Không coi email address đã nhập là đã xác minh cho đến khi người dùng hoàn thành flow.
-- Token xác minh/reset phải ngắn hạn, dùng một lần và có thể thu hồi.
-- Không tiết lộ tài khoản có tồn tại hay không qua response khác biệt rõ ràng.
-- Rate limit theo account, IP, device và destination domain phù hợp.
-- Không gửi mật khẩu hoặc secret lâu dài qua email.
-- Với thay đổi email, xác minh địa chỉ mới và cân nhắc thông báo tới địa chỉ cũ.
-- Với hành động nhạy cảm, yêu cầu reauthentication hoặc step-up authentication ngoài email khi cần.
-- Không dùng email làm yếu tố duy nhất cho thao tác có tác động cao nếu threat model yêu cầu MFA mạnh.
+- Never treat an entered email address as verified until the user completes the flow.
+- Keep verification/reset tokens short-lived, single-use, and revocable.
+- Avoid blatantly disclosing whether an account exists via differentiated responses.
+- Rate-limit appropriately by account, IP, device, and destination domain.
+- Never send passwords or long-lived secrets via email.
+- For email address changes, verify the new address and consider notifying the old address.
+- For sensitive actions, require reauthentication or step-up authentication beyond email when warranted.
+- Never rely on email as the sole factor for high-impact operations if the threat model demands strong MFA.
 
-Email delivery chậm, bị spam/quarantine hoặc bị forward đến hộp thư khác. Không xây dựng luồng bảo mật giả định email luôn được nhận ngay hoặc chỉ người dùng dự kiến mới có thể đọc.
+Email delivery can be delayed, quarantined as spam, or forwarded to other mailboxes. Never build security flows assuming emails arrive instantaneously or are readable exclusively by the intended user.
 
-## 12. Mailbox integration và quyền truy cập thư
+## 12. Mailbox integrations and mail access permissions
 
-Một ứng dụng có thể kết nối mailbox để đọc thư support, tạo ticket, đồng bộ lịch sử hoặc gửi email thay mặt nhân viên. Quyền mailbox thường nhạy cảm hơn quyền gửi thông báo transactional vì có thể chứa hợp đồng, thông tin cá nhân, password reset, file đính kèm và trao đổi nội bộ.
+Applications may connect to mailboxes to ingest support emails, create tickets, sync history, or send mail on behalf of employees. Mailbox privileges are generally far more sensitive than transactional sending privileges because mailboxes hold contracts, personal info, password resets, attachments, and internal discussions.
 
-### 12.1. Giới hạn mailbox scope
+### 12.1. Limiting mailbox scope
 
-- Chỉ kết nối mailbox/shared mailbox cần thiết.
-- Tách ứng dụng đọc thư khỏi ứng dụng gửi thư nếu chức năng khác nhau.
-- Dùng delegated permission khi phù hợp với trải nghiệm user.
-- Với application permission, giới hạn mailbox được truy cập bằng policy/provider feature.
-- Không cấp quyền đọc/xóa toàn tenant nếu chỉ cần một support mailbox.
-- Không bật quyền gửi thay mặt user nếu ứng dụng chỉ cần đọc.
-- Review OAuth consent và app owner định kỳ.
-- Thu hồi token/consent khi nhân sự hoặc integration kết thúc.
+- Connect only required mailboxes/shared mailboxes.
+- Separate mail-reading apps from mail-sending apps when functions differ.
+- Use delegated permissions when aligned with user workflows.
+- For application permissions, scope accessible mailboxes via provider policies/features.
+- Never grant tenant-wide read/delete access if only one support mailbox is needed.
+- Never enable send-on-behalf permissions if the app only needs to read.
+- Periodically review OAuth consents and app owners.
+- Revoke tokens/consents when staff depart or integrations end.
 
-### 12.2. Mailbox forwarding và rule
+### 12.2. Mailbox forwarding and rules
 
-Mailbox rule có thể tự động forward thư ra ngoài, xóa thư, chuyển thư vào folder hoặc thay đổi xử lý. Attacker chiếm mailbox có thể tạo forwarding rule để âm thầm lấy dữ liệu hoặc xóa cảnh báo bảo mật.
+Mailbox rules can auto-forward mail externally, delete messages, move mail to hidden folders, or alter handling. Attackers who compromise a mailbox often create forwarding rules to quietly exfiltrate data or hide security alerts.
 
-Theo dõi:
+Monitor:
 
-- Rule mới forward đến domain ngoài.
-- Auto-forward được bật ở cấp mailbox hoặc tenant.
-- Rule ẩn/xóa thư chứa cảnh báo, invoice hoặc security notification.
-- Thay đổi delegate, mailbox permission và send-as/send-on-behalf.
-- App consent mới có quyền đọc/gửi mailbox.
-- OAuth token được sử dụng từ client hoặc location bất thường.
+- New rules forwarding to external domains.
+- Auto-forwarding enabled at the mailbox or tenant level.
+- Rules hiding/deleting alerts, invoices, or security notifications.
+- Changes to delegates, mailbox permissions, and send-as/send-on-behalf rights.
+- New app consents granting mailbox read/send scopes.
+- OAuth tokens used from anomalous clients or locations.
 
-Chính sách forwarding cần được cấu hình ở cấp tổ chức và mailbox; không chỉ dựa vào user tự quản lý rule.
+Enforce forwarding policies at the organization and mailbox levels rather than leaving rule governance solely to end users.
 
-## 13. Webhook, event và provider subscription lifecycle
+## 13. Webhooks, events, and provider subscription lifecycles
 
-Một integration có thể đăng ký webhook hoặc event subscription để nhận message event. Subscription có thể hết hạn, cần renew hoặc trỏ đến URL cũ sau khi hệ thống đổi domain.
+Integrations may subscribe to webhooks or event feeds for message events. Subscriptions can expire, require renewal, or point to stale URLs after domain changes.
 
-Kiểm soát:
+Controls:
 
-- Ghi owner, callback URL, event type, credential và expiry của từng subscription.
-- Bảo vệ thao tác tạo/sửa/xóa subscription bằng RBAC.
-- Xác minh URL challenge/token theo provider.
-- Gia hạn trước expiry và cảnh báo khi renew thất bại.
-- Xóa subscription không còn dùng.
-- Kiểm tra callback URL sau khi domain hoặc ingress thay đổi.
-- Có quy trình rotate webhook secret và xử lý secret overlap.
-- Không để subscription của sandbox gửi event đến production endpoint hoặc ngược lại.
+- Record owner, callback URL, event types, credentials, and expiry for every subscription.
+- Protect subscription create/edit/delete operations via RBAC.
+- Verify URL challenges/tokens per provider.
+- Renew prior to expiry and alert on renewal failures.
+- Delete obsolete subscriptions.
+- Re-verify callback URLs after domain or ingress changes.
+- Maintain webhook secret rotation workflows covering secret overlap.
+- Prevent sandbox subscriptions from sending events to production endpoints and vice versa.
 
-Một subscription cũ vẫn có thể gửi dữ liệu đến endpoint do bên khác kiểm soát nếu domain hết quyền hoặc DNS bị thay đổi. Cần kiểm kê và xác minh quyền sở hữu callback URL trong suốt vòng đời.
+A stale subscription can continue shipping data to an endpoint controlled by someone else if a domain expires or DNS changes. Inventory and verify callback URL ownership across the entire lifecycle.
 
-## 14. Privacy, dữ liệu email và retention
+## 14. Privacy, email data, and retention
 
-Email thường chứa PII và dữ liệu nghiệp vụ: tên, địa chỉ, hóa đơn, mã đơn hàng, token, thông tin hỗ trợ, nội dung trao đổi và attachment. Provider có thể xử lý dữ liệu ở region khác hoặc lưu message/event theo retention riêng.
+Emails frequently contain PII and business data: names, addresses, invoices, order IDs, tokens, support issues, conversation threads, and attachments. Providers may process data in other regions or retain messages/events under separate policies.
 
-Các câu hỏi cần trả lời:
+Questions to answer:
 
-- Email nào chứa dữ liệu nhạy cảm và có thật sự cần gửi qua email không?
-- Provider lưu message body, attachment và event metadata trong bao lâu?
-- Có dùng provider subprocessor hoặc region nào?
-- Ai có thể xem message trace, template, bounce report và mailbox?
-- Tracking pixel/click tracking có được bật và có phù hợp privacy policy không?
-- Log có lưu recipient, subject, URL hoặc body không?
-- Retention của mailbox, archive, quarantine và backup ra sao?
-- Yêu cầu xóa dữ liệu có bao gồm provider, backup, export và webhook store không?
+- Which emails contain sensitive data, and must they really be sent via email?
+- How long does the provider retain message bodies, attachments, and event metadata?
+- Which provider subprocessors or regions are used?
+- Who can view message traces, templates, bounce reports, and mailboxes?
+- Are tracking pixels/click tracking enabled, and do they comply with privacy policies?
+- Do logs store recipients, subjects, URLs, or bodies?
+- What is the retention for mailboxes, archives, quarantine, and backups?
+- Do data deletion requests cover providers, backups, exports, and webhook stores?
 
-Giảm dữ liệu trong email: gửi thông báo ngắn và dẫn đến ứng dụng đã xác thực thay vì đính kèm toàn bộ dữ liệu nhạy cảm. Không gửi password, API key, reset secret lâu dài hoặc thông tin tài chính không cần thiết. Dùng encryption hoặc secure portal theo yêu cầu nghiệp vụ.
+Minimize data in emails: send brief notices directing users to an authenticated application instead of attaching full sensitive records. Never transmit passwords, API keys, long-lived reset secrets, or unnecessary financial details. Use encryption or secure portals per business needs.
 
-### 14.1. Tracking pixel và click tracking
+### 14.1. Tracking pixels and click tracking
 
-Tracking pixel và link rewriting có thể ghi nhận thời gian mở thư, IP, user agent và hành vi click. Dữ liệu này có thể là dữ liệu cá nhân hoặc tạo rủi ro privacy. Nếu dùng:
+Tracking pixels and link rewriting can capture open timestamps, IPs, user agents, and click behavior. This data may constitute personal data or create privacy risks. If used:
 
-- Chỉ bật cho mục đích được phê duyệt.
-- Thông báo phù hợp trong privacy notice.
-- Hạn chế dữ liệu và retention.
-- Không dùng open event làm bằng chứng chắc chắn người nhận đã đọc thư; proxy/cache và privacy protection có thể tạo event giả hoặc prefetch.
-- Bảo vệ tracking endpoint khỏi enumeration và abuse.
+- Enable only for approved purposes.
+- Disclose appropriately in privacy notices.
+- Minimize collected data and retention.
+- Never treat open events as definitive proof a recipient read an email; proxies/caches and privacy protections generate false or prefetched opens.
+- Protect tracking endpoints against enumeration and abuse.
 
-## 15. Bounce, complaint, suppression và sender reputation
+## 15. Bounces, complaints, suppression, and sender reputation
 
-Email gửi ra có thể bị deferred, bounced hoặc bị recipient đánh dấu spam. Hệ thống cần xử lý phản hồi để tránh gửi lặp đến địa chỉ không hợp lệ hoặc người đã khiếu nại.
+Outbound emails can be deferred, bounced, or marked as spam by recipients. Systems must handle feedback to avoid repeatedly emailing invalid addresses or users who complained.
 
-Các khái niệm:
+Concepts:
 
-- **Hard bounce:** địa chỉ không tồn tại hoặc lỗi vĩnh viễn theo phân loại provider.
-- **Soft bounce/deferred:** lỗi tạm thời, ví dụ mailbox đầy hoặc server tạm từ chối.
-- **Complaint:** người nhận đánh dấu thư là spam.
-- **Suppression list:** danh sách địa chỉ/domain không được gửi tiếp theo policy.
-- **Unsubscribe:** yêu cầu ngừng nhận loại email marketing hoặc nội dung theo quy định.
+- **Hard bounce:** nonexistent address or permanent failure per provider classification.
+- **Soft bounce / deferred:** temporary error such as full mailbox or transient server refusal.
+- **Complaint:** recipient marks the message as spam.
+- **Suppression list:** addresses/domains blocked from further delivery per policy.
+- **Unsubscribe:** request to stop receiving marketing or policy-regulated emails.
 
-Kiểm soát:
+Controls:
 
-- Phân loại bounce theo provider reason code.
-- Không retry vô hạn với hard bounce hoặc complaint.
-- Áp dụng backoff cho lỗi tạm thời.
-- Tôn trọng unsubscribe và suppression xuyên các hệ thống gửi.
-- Chống một user lạm dụng API để gửi đến danh sách lớn.
-- Tách transactional và marketing consent.
-- Theo dõi volume, complaint rate, bounce rate và reputation.
-- Bảo vệ suppression list khỏi bị xóa hoặc sửa trái phép.
+- Classify bounces via provider reason codes.
+- Stop retrying hard bounces or complaints indefinitely.
+- Apply backoff for transient failures.
+- Honor unsubscribes and suppressions consistently across sending systems.
+- Prevent single users from abusing APIs to blast large lists.
+- Separate transactional vs. marketing consent.
+- Monitor volume, complaint rates, bounce rates, and reputation.
+- Protect suppression lists from unauthorized edits or deletions.
 
-Không dùng suppression list làm kho dữ liệu người nhận không có quyền truy cập. Hạn chế người có thể export list và chỉ giữ thông tin cần thiết để thực thi policy.
+Do not treat suppression lists as unrestricted recipient databases. Limit export rights and retain only fields required to enforce policy.
 
-## 16. Network egress và bảo vệ integration
+## 16. Network egress and integration protection
 
-Ứng dụng thường cần kết nối đến SMTP host, provider API, OAuth token endpoint, webhook endpoint hoặc mailbox API. Cần kiểm soát egress theo hostname/port/provider endpoint và identity của workload.
+Applications typically connect to SMTP hosts, provider APIs, OAuth token endpoints, webhook endpoints, or mailbox APIs. Control egress by hostname/port/provider endpoint and workload identity.
 
-Các nguyên tắc:
+Principles:
 
-- Chỉ cho phép workload cần email integration truy cập provider endpoint cần thiết.
-- Dùng HTTPS/TLS và xác minh certificate.
-- Hạn chế SMTP relay đến server được phê duyệt; không cho arbitrary host/port.
-- Không cho caller điều khiển SMTP host hoặc API base URL tùy ý.
-- Nếu có chức năng fetch remote image/link từ email, áp dụng SSRF protection và chặn metadata/private network theo policy.
-- Dùng proxy/egress gateway nếu cần kiểm soát outbound tập trung.
-- Tách egress sandbox và production.
-- Không cho inbound parser truy cập metadata service, secret endpoint hoặc mạng quản trị.
+- Allow only workloads needing email integration to reach required provider endpoints.
+- Use HTTPS/TLS and verify certificates.
+- Restrict SMTP relays to approved servers; disallow arbitrary hosts/ports.
+- Never let callers control arbitrary SMTP hosts or API base URLs.
+- If fetching remote images/links from emails, enforce SSRF protections and block metadata/private networks per policy.
+- Route through proxies/egress gateways when centralized outbound governance is needed.
+- Isolate sandbox and production egress.
+- Block inbound parsers from reaching metadata services, secret endpoints, or management networks.
 
-Một email processing service có thể trở thành SSRF primitive nếu tự động tải URL trong body, remote image hoặc attachment reference. Chỉ fetch URL khi nghiệp vụ yêu cầu, parse bằng thư viện chuẩn, giới hạn scheme/host/port, resolve DNS và kiểm tra IP đích, xử lý redirect có kiểm soát, giới hạn response size và timeout.
+An email processing service can become an SSRF primitive if it automatically downloads URLs from bodies, remote images, or attachment references. Fetch URLs only when required by business logic, parse via standard libraries, restrict schemes/hosts/ports, validate DNS and resolved destination IPs, handle redirects safely, and cap response sizes and timeouts.
 
-## 17. Secrets, key rotation và service identity
+## 17. Secrets, key rotation, and service identities
 
-Email integration thường dùng SMTP password, API key, OAuth client secret, certificate, refresh token, DKIM signing key và webhook secret. Mỗi credential cần owner, scope, rotation và revocation plan.
+Email integrations typically use SMTP passwords, API keys, OAuth client secrets, certificates, refresh tokens, DKIM signing keys, and webhook secrets. Every credential requires an owner, scope, rotation, and revocation plan.
 
-Kiểm soát:
+Controls:
 
-- Lưu credential trong secret manager hoặc key vault.
-- Không đưa secret vào source code, container image, frontend bundle, email template hoặc log.
-- Tách credential theo app, environment và chức năng.
-- Ưu tiên workload identity/federation và token ngắn hạn.
-- Hạn chế ai có thể đọc, rotate hoặc export secret.
-- Theo dõi last-used và API activity.
-- Rotate trước expiry và sau thay đổi nhân sự/vendor.
-- Thu hồi ngay credential bị lộ và rà soát hoạt động trong khoảng thời gian liên quan.
-- Xác minh consumer đã chuyển sang key mới trước khi thu hồi key cũ nếu cần overlap.
+- Store credentials in secret managers or key vaults.
+- Keep secrets out of source code, container images, frontend bundles, email templates, and logs.
+- Separate credentials by app, environment, and function.
+- Prefer workload identity/federation and short-lived tokens.
+- Restrict who can read, rotate, or export secrets.
+- Monitor last-used timestamps and API activity.
+- Rotate prior to expiration and after staff/vendor transitions.
+- Immediately revoke exposed credentials and audit activity during the exposure window.
+- Verify consumers have switched to new keys before revoking old keys when overlap is needed.
 
-DKIM private key và webhook signing secret có tác động riêng: một key lộ có thể cho phép ký thư giả dưới domain hoặc giả mạo event đến ứng dụng. Không dùng chung một secret cho nhiều provider, endpoint hoặc môi trường.
+DKIM private keys and webhook signing secrets carry unique impacts: an exposed key lets attackers sign forged emails under your domain or spoof events into your application. Never share one secret across providers, endpoints, or environments.
 
-## 18. Logging, audit và monitoring
+## 18. Logging, auditing, and monitoring
 
-Email log cần giúp trả lời ai yêu cầu gửi/nhận, integration nào xử lý, recipient thuộc phạm vi nào, provider trả kết quả gì và event đã được xác minh ra sao. Tuy nhiên, log có thể vô tình chứa nội dung email hoặc credential.
+Email logs should answer who requested sending/receiving, which integration processed it, which recipient scope applied, what the provider returned, and how events were verified—yet logs can accidentally capture email contents or credentials.
 
-Metadata hữu ích:
+Useful metadata:
 
-- Integration ID, provider, environment và sender identity.
-- Internal message ID và provider message ID.
-- Caller/user/workload identity đã xác thực.
-- Recipient count và recipient domain; hạn chế lưu địa chỉ đầy đủ nếu không cần.
-- Template ID/version và loại nghiệp vụ.
-- Event type, provider status, bounce/complaint category và timestamp.
-- Webhook event ID, signature verification result và replay result.
-- SMTP/API response code đã chuẩn hóa.
-- Attachment count/size/type và scan status, không lưu nội dung.
-- OAuth app ID, scope và token operation metadata, không lưu token.
-- Credential/key ID và rotation event.
+- Integration ID, provider, environment, and sender identity.
+- Internal message ID and provider message ID.
+- Authenticated caller/user/workload identity.
+- Recipient count and recipient domain; avoid storing full addresses unless needed.
+- Template ID/version and business category.
+- Event type, provider status, bounce/complaint category, and timestamp.
+- Webhook event ID, signature verification outcome, and replay outcome.
+- Normalized SMTP/API response codes.
+- Attachment count/size/type and scan status without storing contents.
+- OAuth app ID, scopes, and token operation metadata without storing tokens.
+- Credential/key IDs and rotation events.
 
-Không log password, API key, OAuth token, refresh token, DKIM private key, webhook secret, signed link token hoặc toàn bộ body/attachment. Subject và recipient cũng có thể chứa dữ liệu nhạy cảm; cần redaction hoặc pseudonymization.
+Never log passwords, API keys, OAuth tokens, refresh tokens, DKIM private keys, webhook secrets, signed link tokens, or full bodies/attachments. Subjects and recipients may also hold sensitive data; apply redaction or pseudonymization.
 
-### 18.1. Tín hiệu bất thường
+### 18.1. Anomalous signals
 
-- Outbound volume tăng đột biến hoặc recipient domain mới xuất hiện.
-- Một app gửi từ sender identity không thuộc allowlist.
-- Tỷ lệ hard bounce/complaint tăng nhanh.
-- API key/SMTP credential được dùng từ nguồn lạ.
-- OAuth consent mới cấp scope đọc/gửi mailbox rộng.
-- Mailbox tạo forwarding rule đến domain ngoài.
-- Webhook signature fail, timestamp cũ hoặc event replay tăng.
-- Nhiều email reset/verification được yêu cầu cho cùng account.
-- Một integration bắt đầu gửi attachment hoặc nội dung ngoài baseline.
-- SPF/DKIM/DMARC record bị thay đổi bất thường.
-- DKIM signing key hoặc webhook secret bị rotate ngoài change window.
-- Inbound parser timeout, MIME part count hoặc attachment size tăng bất thường.
-- Suppression list/unsubscribe state bị xóa hoặc sửa hàng loạt.
+- Sudden spikes in outbound volume or new recipient domains appearing.
+- An app sending from a sender identity outside the allowlist.
+- Rapid climbs in hard bounce/complaint rates.
+- API keys/SMTP credentials used from unfamiliar sources.
+- New OAuth consents granting broad mailbox read/send scopes.
+- Mailboxes creating forwarding rules to external domains.
+- Spikes in webhook signature failures, stale timestamps, or event replays.
+- Multiple reset/verification emails requested for the same account.
+- An integration suddenly sending attachments or off-baseline content.
+- Unexpected changes to SPF/DKIM/DMARC records.
+- DKIM signing keys or webhook secrets rotated outside change windows.
+- Spikes in inbound parser timeouts, MIME part counts, or attachment sizes.
+- Bulk edits or deletions of suppression lists/unsubscribe states.
 
-Kết hợp provider message trace, application audit, identity log, DNS change history và ticket/change record trước khi kết luận. Không dựa vào một metric đơn lẻ vì chiến dịch gửi hợp lệ cũng có thể tạo volume tăng.
+Correlate provider message traces, application audits, identity logs, DNS change histories, and ticket/change records before concluding an incident. Never rely on a single metric alone, as legitimate campaigns can also elevate volume.
 
-## 19. Quy trình review email integration có kiểm soát
+## 19. Controlled email integration review workflow
 
-Một đợt review nên đi từ domain và identity đến nội dung, webhook và mailbox:
+A review should progress from domains and identities to contents, webhooks, and mailboxes:
 
-1. **Chốt phạm vi:** domain, provider, mailbox, API, SMTP relay, webhook, environment và loại email được phép rà soát.
-2. **Lập data flow:** vẽ outbound/inbound, provider, DNS, mailbox, queue, attachment processor và log destination.
-3. **Kiểm kê sender identity:** From, Reply-To, Return-Path, subdomain, domain owner và quyền gửi.
-4. **Kiểm tra DNS authentication:** SPF, DKIM selector, DMARC alignment/policy, MTA-STS/TLS reporting nếu dùng.
-5. **Kiểm tra SMTP/API auth:** TLS, relay restriction, OAuth scope, app permission, key storage và rotation.
-6. **Kiểm tra recipient authorization:** caller, tenant, recipient allowlist, suppression và rate limit.
-7. **Kiểm tra template:** header construction, contextual escaping, URL, reset token và HTML rendering.
-8. **Kiểm tra inbound parser:** MIME, sender trust, attachment, archive, resource limit và quarantine.
-9. **Kiểm tra webhook:** signature, timestamp, replay, idempotency, subscription owner và expiry.
-10. **Kiểm tra mailbox scope:** delegated/application permission, forwarding rule, delegate và app consent.
-11. **Kiểm tra privacy:** body/attachment retention, tracking, log redaction và provider data processing.
-12. **Kiểm tra monitoring:** send volume, bounce, complaint, auth failure, DNS change và credential use.
-13. **Mô hình hóa attack path:** caller → mailer credential → provider/domain → recipient hoặc inbound sender → parser/webhook → application action.
-14. **Khắc phục và xác minh:** thu hẹp quyền, sửa record/policy, test bằng mailbox/domain thử nghiệm và cập nhật inventory.
+1. **Lock scope:** domains, providers, mailboxes, APIs, SMTP relays, webhooks, environments, and email types permitted for review.
+2. **Map data flows:** chart outbound/inbound paths, providers, DNS, mailboxes, queues, attachment processors, and log destinations.
+3. **Inventory sender identities:** `From`, `Reply-To`, `Return-Path`, subdomains, domain owners, and send privileges.
+4. **Inspect DNS authentication:** SPF, DKIM selectors, DMARC alignment/policy, and MTA-STS/TLS reporting if used.
+5. **Inspect SMTP/API auth:** TLS, relay restrictions, OAuth scopes, app permissions, key storage, and rotation.
+6. **Inspect recipient authorization:** callers, tenants, recipient allowlists, suppression, and rate limits.
+7. **Inspect templates:** header construction, contextual escaping, URLs, reset tokens, and HTML rendering.
+8. **Inspect inbound parsers:** MIME handling, sender trust, attachments, archives, resource limits, and quarantine.
+9. **Inspect webhooks:** signatures, timestamps, anti-replay, idempotency, subscription owners, and expiry.
+10. **Inspect mailbox scopes:** delegated/application permissions, forwarding rules, delegates, and app consents.
+11. **Inspect privacy:** body/attachment retention, tracking, log redaction, and provider data processing.
+12. **Inspect monitoring:** send volume, bounces, complaints, auth failures, DNS changes, and credential use.
+13. **Model attack paths:** caller -> mailer credential -> provider/domain -> recipient, or inbound sender -> parser/webhook -> application action.
+14. **Remediate and verify:** narrow privileges, fix records/policies, test with test mailboxes/domains, and update the inventory.
 
-Chỉ gửi email thử nghiệm đến mailbox/domain thuộc phạm vi đã được cho phép. Không gửi spam, phishing hoặc attachment độc hại đến người nhận thật. Dùng sandbox provider, test mailbox và attachment vô hại để xác minh policy.
+Send test emails strictly to authorized test mailboxes/domains. Never send spam, phishing, or malicious attachments to real recipients. Use provider sandboxes, test mailboxes, and harmless attachments to validate policies.
 
-## 20. Ví dụ: email xác minh và thông báo giao dịch
+## 20. Example: verification and transaction notification emails
 
-Một SaaS dùng email provider API để gửi xác minh đăng ký, reset password và hóa đơn. Ban đầu, backend dùng một API key production có quyền gửi từ mọi sender identity; API nhận recipient, From, subject và HTML body trực tiếp từ frontend. Provider webhook cập nhật delivery status nhưng endpoint chỉ kiểm tra một header tĩnh. Một mailbox support khác được kết nối bằng application permission có thể đọc toàn bộ mailbox tenant.
+A SaaS platform uses an email provider API to send signup verifications, password resets, and invoices. Initially, the backend used a production API key authorized to send from any sender identity; the API accepted recipient, `From`, subject, and HTML body directly from the frontend. Provider webhooks updated delivery statuses, yet the endpoint checked only a static header. A separate support mailbox connected via application permissions could read every tenant's mailbox.
 
-Review xác định các rủi ro:
+The review identified key risks:
 
-- User có thể yêu cầu gửi thư từ địa chỉ giả hoặc đến recipient ngoài policy.
-- HTML/body có thể chứa nội dung chưa escape và header có thể bị injection.
-- API key có phạm vi rộng và được dùng chung giữa nhiều chức năng.
-- Webhook event có thể bị giả mạo hoặc replay.
-- Support connector có quyền đọc nhiều mailbox hơn nhu cầu.
+- Users could send mail from spoofed addresses or to out-of-policy recipients.
+- HTML/bodies could contain unescaped content and headers were vulnerable to injection.
+- A broad-scoped API key was shared across multiple functions.
+- Webhook events could be spoofed or replayed.
+- The support connector held read access across far more mailboxes than required.
 
-Thiết kế cải thiện:
+Improved design:
 
-1. Backend chỉ nhận loại email nghiệp vụ được định nghĩa; frontend không được gửi From hoặc HTML tùy ý.
-2. Sender identity được ánh xạ server-side theo template và domain đã xác minh.
-3. Tách credential transactional, support và sandbox; lưu trong secret manager.
-4. Dùng provider API qua TLS, token/key scope hẹp và rotation có owner.
-5. Recipient được kiểm tra theo account/tenant; áp dụng rate limit và suppression.
-6. Template dùng contextual escaping, URL canonical origin và token ngắn hạn dùng một lần.
-7. Domain công bố SPF/DKIM/DMARC; DMARC được rollout từ quan sát đến policy nghiêm ngặt sau khi xác minh nguồn gửi.
-8. Webhook xác minh signature/timestamp, chống replay và xử lý idempotent.
-9. Support connector chỉ truy cập shared mailbox cần thiết; application permission được giới hạn bằng provider policy.
-10. Log chỉ lưu message/event metadata đã redacted; alert khi volume, complaint hoặc OAuth scope thay đổi.
+1. Backend accepts only defined business email types; frontend cannot submit arbitrary `From` addresses or raw HTML.
+2. Sender identity maps server-side based on templates and verified domains.
+3. Transactional, support, and sandbox credentials are separated and stored in a secret manager.
+4. Provider API calls run over TLS with narrow token/key scopes and owned rotation schedules.
+5. Recipients are validated per account/tenant with rate limits and suppressions enforced.
+6. Templates enforce contextual escaping, canonical origin URLs, and short-lived single-use tokens.
+7. Domains publish SPF/DKIM/DMARC; DMARC rolls out from monitoring to strict enforcement after confirming all senders.
+8. Webhooks verify signatures/timestamps, block replays, and process idempotently.
+9. Support connector accesses only the required shared mailbox; application permissions are scoped via provider policies.
+10. Logs capture redacted message/event metadata only; alerts fire on volume, complaint, or OAuth scope changes.
 
-Thiết kế mới giới hạn ai có thể gửi thư, domain/address nào được dùng và mailbox nào được đọc. Email vẫn là một kênh bên ngoài; reset token và hành động nhạy cảm được xác minh ở server thay vì tin nội dung email hoặc event chưa xác thực.
+The redesigned architecture restricts who can send mail, which domains/addresses are used, and which mailboxes can be read. Email remains an external channel; reset tokens and sensitive actions are verified server-side rather than trusting unauthenticated email contents or events.
 
-## 21. Baseline bảo mật cho email integration
+## 21. Security baseline for email integrations
 
-| Miền | Baseline khuyến nghị |
+| Domain | Recommended baseline |
 |---|---|
-| Ownership | Mỗi provider/domain/mailbox/webhook có owner và business purpose |
-| Sender identity | From, Reply-To và Return-Path được allowlist; không nhận từ caller tùy ý |
-| DNS | SPF hợp nhất, DKIM ký hợp lệ, DMARC alignment và policy rollout có giám sát |
-| SMTP | TLS được xác minh, submission auth, relay restriction và không có open relay |
-| Provider API | OAuth/API key scope hẹp, credential riêng theo app/environment |
-| Mailbox | Delegated/application permission đúng nhu cầu; giới hạn mailbox scope |
-| Recipient | Authorization theo user/tenant, quota, rate limit và suppression |
-| Template | Email library chuẩn, header validation, contextual escaping và URL validation |
-| Token link | Token ngẫu nhiên, ngắn hạn, dùng một lần, không log và canonical origin |
-| Inbound | MIME parser cập nhật, sender trust rõ, attachment quarantine và resource limit |
-| Webhook | Signature/timestamp verification, replay defense, idempotency và subscription lifecycle |
-| Attachment | Allowlist, scan, sandbox, archive limits và safe storage |
-| Privacy | Data minimization, retention, tracking transparency và provider review |
-| Secrets | Secret manager, key rotation, owner và revocation plan |
-| Network | Egress allowlist, TLS validation và SSRF controls cho remote fetch |
-| Logging | Message/event metadata tối thiểu, redaction và audit độc lập |
-| Abuse response | Bounce/complaint handling, suppression và incident process |
-| Lifecycle | Review consent, DNS, domain, webhook và credential khi thay đổi/đóng integration |
+| Ownership | Every provider/domain/mailbox/webhook has an owner and business purpose |
+| Sender identity | `From`, `Reply-To`, and `Return-Path` allowlisted; never accepted arbitrarily from callers |
+| DNS | Consolidated SPF, valid DKIM signing, DMARC alignment, and monitored policy rollout |
+| SMTP | Verified TLS, submission auth, relay restrictions, and zero open relays |
+| Provider API | Narrow OAuth/API key scopes; separate credentials per app/environment |
+| Mailbox | Delegated/application permissions matched to need; scoped mailbox access |
+| Recipient | Per-user/tenant authorization, quotas, rate limits, and suppressions |
+| Template | Standard email libraries, header validation, contextual escaping, and URL validation |
+| Token link | Random, short-lived, single-use tokens, unlogged, using canonical origins |
+| Inbound | Updated MIME parsers, clear sender trust, attachment quarantine, and resource bounds |
+| Webhook | Signature/timestamp verification, anti-replay, idempotency, and subscription lifecycles |
+| Attachment | Allowlists, scanning, sandboxing, archive limits, and safe storage |
+| Privacy | Data minimization, retention, tracking transparency, and provider reviews |
+| Secrets | Secret manager, key rotation, owners, and revocation plans |
+| Network | Egress allowlists, TLS validation, and SSRF controls for remote fetches |
+| Logging | Minimal message/event metadata, redaction, and independent auditing |
+| Abuse response | Bounce/complaint handling, suppressions, and incident processes |
+| Lifecycle | Review consents, DNS, domains, webhooks, and credentials upon changes/offboarding |
 
-Ngoại lệ cần owner, lý do, phạm vi, thời hạn và biện pháp bù trừ. Không dùng một API key hoặc mailbox permission toàn tổ chức chỉ để giảm công sức cấu hình.
+Exceptions require an owner, rationale, scope, expiration, and compensating controls. Never deploy an organization-wide API key or mailbox permission merely to save configuration effort.
 
-## 22. Sai lầm thường gặp
+## 22. Common mistakes
 
-- **Chỉ cấu hình SPF:** bỏ sót DKIM, DMARC alignment và các nguồn gửi không được inventory.
-- **Coi SPF/DKIM pass là email an toàn:** domain hợp lệ vẫn có thể bị chiếm hoặc dùng để gửi phishing.
-- **Đặt DMARC reject ngay khi chưa inventory nguồn gửi:** có thể làm mất email hợp lệ từ CRM, ticketing hoặc hệ thống legacy.
-- **Dùng mailbox password trong backend:** tạo credential dài hạn và khó giới hạn scope.
-- **Cấp application permission đọc mọi mailbox:** mở rộng blast radius khi app credential bị lộ.
-- **Cho frontend quyết định From/recipient/body:** biến mailer thành công cụ gửi thư tùy ý.
-- **Nối chuỗi header trực tiếp:** tạo nguy cơ CRLF/header injection.
-- **Render HTML email chưa sanitize:** có thể tạo stored/reflected XSS trong dashboard.
-- **Tin From hoặc Authentication-Results do sender tự gửi:** bỏ qua trust boundary của mail gateway.
-- **Tin webhook chỉ vì IP nguồn:** bỏ sót giả mạo, replay hoặc cấu hình provider thay đổi.
-- **Xử lý webhook không idempotent:** retry có thể gửi thư, hoàn tiền hoặc tạo ticket trùng.
-- **Tin Content-Type/filename của attachment:** bỏ sót MIME spoofing và file độc hại.
-- **Quét attachment ngay trong API request:** dễ tạo timeout, resource exhaustion và ảnh hưởng dịch vụ.
-- **Fetch URL trong email không kiểm soát:** tạo SSRF qua remote image/link preview.
-- **Log token reset hoặc signed link:** biến log thành nơi chứa credential.
-- **Không tôn trọng bounce/complaint/unsubscribe:** gây abuse và làm giảm sender reputation.
-- **Không kiểm tra forwarding rule:** mailbox bị chiếm có thể âm thầm chuyển thư ra ngoài.
-- **Không decommission webhook/OAuth app cũ:** dữ liệu vẫn có thể được gửi đến endpoint hoặc app không còn owner.
+- **Configuring only SPF:** overlooks DKIM, DMARC alignment, and uninventoried senders.
+- **Equating SPF/DKIM pass with safe email:** legitimate domains can be compromised or abused for phishing.
+- **Enabling DMARC `reject` before inventorying senders:** risks dropping legitimate mail from CRMs, ticketing, or legacy systems.
+- **Embedding mailbox passwords in backends:** creates long-lived credentials with broad scope.
+- **Granting application permissions to read all mailboxes:** expands blast radius if app credentials leak.
+- **Letting frontends pick `From`/recipients/bodies:** turns the mailer into an arbitrary email-sending tool.
+- **Concatenating headers directly:** creates CRLF/header injection vulnerabilities.
+- **Rendering unsanitized HTML emails:** introduces stored/reflected XSS in dashboards.
+- **Trusting sender-supplied `From` or `Authentication-Results`:** bypasses mail gateway trust boundaries.
+- **Trusting webhooks solely by source IP:** misses spoofing, replays, or provider config changes.
+- **Handling webhooks non-idempotently:** retries can duplicate emails, refunds, or tickets.
+- **Trusting attachment `Content-Type`/filenames:** misses MIME spoofing and malicious files.
+- **Scanning attachments inline during API requests:** triggers timeouts, resource exhaustion, and availability issues.
+- **Fetching email URLs without controls:** enables SSRF via remote images/link previews.
+- **Logging reset tokens or signed links:** turns logs into credential stores.
+- **Ignoring bounces/complaints/unsubscribes:** drives abuse and degrades sender reputation.
+- **Overlooking forwarding rules:** compromised mailboxes can quietly exfiltrate mail externally.
+- **Failing to decommission stale webhooks/OAuth apps:** data continues flowing to unowned endpoints or apps.
 
-## 23. Checklist kiểm thử
+## 23. Testing checklist
 
-| Trường hợp | Kết quả mong đợi |
+| Test case | Expected result |
 |---|---|
-| Caller không có quyền yêu cầu gửi email | API từ chối |
-| Caller truyền From ngoài allowlist | Backend bỏ qua hoặc từ chối |
-| Recipient thuộc tenant khác | Không gửi nếu caller không có quyền |
-| Subject/display name chứa CR/LF | Bị từ chối hoặc encode an toàn |
-| Template chứa HTML do user cung cấp | Output được escape/sanitize theo context |
-| Reset link dùng token hết hạn hoặc đã dùng | Server từ chối |
-| URL được tạo từ Host header tùy ý | Không dùng; canonical origin được cấu hình |
-| SMTP TLS certificate sai | Client từ chối kết nối, không fallback plaintext |
-| SMTP relay request không xác thực | Không relay đến external recipient |
-| API key sandbox gọi production endpoint | Bị từ chối theo provider/environment policy |
-| OAuth app xin scope vượt nhu cầu | Consent/policy review phát hiện và chặn |
-| Webhook signature sai hoặc timestamp quá cũ | Request bị từ chối |
-| Webhook event ID gửi lại | Handler xử lý idempotent |
-| Inbound email có MIME malformed | Parser xử lý lỗi an toàn, không crash worker |
-| Attachment vượt size/part/depth limit | Bị từ chối hoặc quarantine |
-| Attachment có định dạng không allowlist | Không được phân phối hoặc mở tự động |
-| Mailbox tạo forwarding rule ra ngoài | Có audit/alert theo policy |
-| DMARC source chưa được xác minh | Được phát hiện trước khi nâng policy |
-| Bounce/complaint/unsubscribe | Suppression state được cập nhật và tôn trọng |
-| Log có token/API key/body nhạy cảm | Không ghi hoặc được redaction |
-| Webhook subscription hết hạn/endpoint cũ | Có cảnh báo và quy trình renew/decommission |
+| Unauthorized caller requests sending email | API rejects |
+| Caller supplies out-of-allowlist `From` | Backend ignores or rejects |
+| Recipient belongs to another tenant | Not sent if caller lacks permission |
+| Subject/display name contains CR/LF | Rejected or safely encoded |
+| Template contains user-supplied HTML | Output contextually escaped/sanitized |
+| Reset link uses expired or previously used token | Server rejects |
+| URL constructed from arbitrary `Host` header | Ignored; configured canonical origin used |
+| Invalid SMTP TLS certificate | Client rejects connection; no plaintext fallback |
+| Unauthenticated SMTP relay attempt | External relaying blocked |
+| Sandbox API key calls production endpoint | Rejected per provider/environment policy |
+| OAuth app requests excessive scopes | Consent/policy review detects and blocks |
+| Invalid webhook signature or overly stale timestamp | Request rejected |
+| Resent webhook event ID | Handler processes idempotently |
+| Inbound email has malformed MIME | Parser fails safely without crashing worker |
+| Attachment exceeds size/part/depth limits | Rejected or quarantined |
+| Attachment format outside allowlist | Not distributed or auto-opened |
+| Mailbox creates external forwarding rule | Audited/alerted per policy |
+| Unverified DMARC source | Detected before tightening policy |
+| Bounce/complaint/unsubscribe | Suppression state updated and honored |
+| Logs checked for tokens/API keys/sensitive bodies | Absent or redacted |
+| Expiring webhook subscription / stale endpoint | Alerts fire and renew/decommission runs |
 
-Lưu integration ID, test mailbox, sender domain, event ID giả, provider response code và thời điểm. Không lưu credential, reset token, signed URL hoặc email chứa dữ liệu thật vào báo cáo.
+Record the integration ID, test mailbox, sender domain, synthetic event ID, provider response code, and timestamp. Never save credentials, reset tokens, signed URLs, or emails containing real data in reports.
 
-## 24. Tự kiểm tra
+## 24. Self-check
 
-1. Outbound và inbound email flow có những trust boundary nào?
-2. SPF, DKIM và DMARC xác minh những điều gì, và chúng không chứng minh điều gì?
-3. Vì sao From, Reply-To và envelope sender cần được quản lý riêng?
-4. Open relay tạo ra rủi ro gì cho domain và hạ tầng gửi?
-5. Delegated permission khác application permission như thế nào?
-6. Webhook email cần xác minh signature, timestamp và event ID vì sao?
-7. MIME parser và attachment processor cần giới hạn những tài nguyên nào?
-8. Header injection và template injection có thể xảy ra trong email flow như thế nào?
-9. Vì sao signed reset link phải ngắn hạn, dùng một lần và không được ghi vào log?
-10. Mailbox forwarding rule và OAuth consent có thể tạo đường rò rỉ dữ liệu ra sao?
-11. Vì sao CORS, SPF/DKIM pass hoặc IP allowlist không thể thay thế authorization và identity verification?
-12. Inventory cần nối domain, provider, identity, webhook, mailbox, attachment và audit evidence như thế nào?
+1. Which trust boundaries exist in outbound and inbound email flows?
+2. What do SPF, DKIM, and DMARC verify, and what do they fail to prove?
+3. Why must `From`, `Reply-To`, and envelope sender be governed separately?
+4. What risks do open relays pose to domains and sending infrastructure?
+5. How do delegated permissions differ from application permissions?
+6. Why must email webhooks verify signatures, timestamps, and event IDs?
+7. Which resources must MIME parsers and attachment processors bound?
+8. How can header injection and template injection arise in email flows?
+9. Why must signed reset links be short-lived, single-use, and excluded from logs?
+10. How can mailbox forwarding rules and OAuth consents create data leakage paths?
+11. Why cannot CORS, SPF/DKIM passes, or IP allowlists replace authorization and identity verification?
+12. How should an inventory link domains, providers, identities, webhooks, mailboxes, attachments, and audit evidence?
 
-Khi trả lời được các câu hỏi này, bạn có thể kiểm kê email integration từ domain/DNS đến SMTP/API, mailbox, webhook và parser; giới hạn quyền gửi/đọc; xác thực sender domain; xử lý nội dung và attachment không tin cậy; và phát hiện lạm dụng qua bounce, complaint, event hoặc thay đổi credential. Email integration an toàn cần được quản lý xuyên suốt vòng đời gửi, nhận, xử lý, lưu trữ và thu hồi quyền.
+When you can answer these questions, you can inventory email integrations from DNS/domains through SMTP/APIs, mailboxes, webhooks, and parsers; restrict send/read privileges; authenticate sender domains; handle untrusted content and attachments safely; and detect abuse via bounces, complaints, events, or credential changes. Secure email integration must be governed end-to-end across sending, receiving, processing, storage, and privilege revocation.

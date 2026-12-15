@@ -1,76 +1,76 @@
-# Windows event audit trong quản lý truy cập đặc quyền
+# Windows event audit in privileged access management
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and scope
 
-Windows event audit là việc cấu hình Windows tạo, thu thập và phân tích sự kiện để giải thích một hoạt động đã diễn ra trong ngữ cảnh bảo mật nào. Trong Privileged Access Management (PAM), mục tiêu là nối được **người yêu cầu quyền → tài khoản đặc quyền → máy đích → hành động → phê duyệt → bằng chứng**.
+Windows event auditing is configuring Windows to generate, collect, and analyze events to explain the security context in which an activity occurred. In Privileged Access Management (PAM), the goal is to link **privilege requester → privileged account → target machine → action → approval → evidence**.
 
-Một dòng “đăng nhập thành công” chưa trả lời được người đó có được phép quản trị máy này hay không. Ngược lại, một yêu cầu PAM được duyệt chưa chứng minh phiên trên Windows đã tuân thủ phạm vi được duyệt. Cần kết hợp dấu vết Windows với kiểm kê tài khoản, chính sách least privilege, cửa sổ JIT, giới hạn JEA, nhật ký vault và giám sát phiên.
+A "logon succeeded" line does not answer whether that person was permitted to administer the machine. Conversely, an approved PAM request does not prove the Windows session complied with the approved scope. Windows trails must be combined with account inventory, least-privilege policies, JIT windows, JEA restrictions, vault logs, and session monitoring.
 
-Sau bài học, người học cần có khả năng:
+After this lesson, learners should be able to:
 
-- Chọn nguồn log và nhóm sự kiện phù hợp cho máy trạm quản trị, Windows Server và Domain Controller.
-- Đọc đúng actor, đối tượng bị tác động, kiểu đăng nhập và định danh phiên.
-- Cấu hình audit có chủ đích, kiểm tra cấu hình có hiệu lực và xác nhận sự kiện thực sự phát sinh.
-- Tương quan sự kiện Windows với phê duyệt PAM mà không đánh đồng tài khoản dùng chung với một con người cụ thể.
-- Bảo vệ và kiểm chứng đường đi của bằng chứng, kể cả khi máy nguồn bị mất kết nối hoặc log bị xóa.
+- Choose appropriate log sources and event groups for administrative workstations, Windows Servers, and Domain Controllers.
+- Accurately read actor, affected object, logon type, and session identifier.
+- Configure auditing purposefully, verify effective configuration, and confirm events actually fire.
+- Correlate Windows events with PAM approvals without equating a shared account with one specific human.
+- Protect and verify the evidence pipeline, even when source machines disconnect or logs are cleared.
 
-Các ví dụ dùng tên giả `CORP\adm.lan`, `APP-WIN-01`, `PAW-01` và mã yêu cầu `PAM-2048`. Những đoạn lệnh cấu hình dành cho phòng lab hoặc quy trình thay đổi đã được phê duyệt. Bài học không yêu cầu bật quyền quản trị miền cho người chỉ cần đọc log.
+Examples use fictitious names `CORP\adm.lan`, `APP-WIN-01`, `PAW-01`, and request ID `PAM-2048`. Configuration commands are intended for labs or approved change processes. The lesson does not require enabling domain admin rights for someone who only needs to read logs.
 
-## 2. Windows audit đóng góp gì cho PAM?
+## 2. What does Windows audit contribute to PAM?
 
-Có ba lớp thông tin cần giữ riêng khi phân tích:
+Three layers of information must be kept distinct during analysis:
 
-| Lớp thông tin | Ví dụ | Câu hỏi được giải quyết |
+| Information layer | Example | Question resolved |
 | --- | --- | --- |
-| Quyết định cấp quyền | PAM duyệt JIT trong 30 phút, mục đích kiểm tra dịch vụ | Ai được phép làm gì, trên máy nào, trong thời gian nào? |
-| Hoạt động Windows quan sát được | Đăng nhập, tiến trình mới, thêm thành viên nhóm | Máy đã ghi nhận điều gì và dưới danh tính nào? |
-| Kết quả xác minh | Thay đổi cấu hình thực tế, trạng thái nhóm, bằng chứng sau thu hồi | Hoạt động có tạo ra kết quả và còn quyền tồn dư hay không? |
+| Privilege grant decision | PAM approves 30-minute JIT to inspect a service | Who is allowed to do what, on which machine, during what time? |
+| Observed Windows activity | Logon, new process, group member added | What did the machine record and under which identity? |
+| Verification outcome | Actual config change, group state, post-revocation evidence | Did the activity produce results and do residual privileges remain? |
 
-Audit là kiểm soát phát hiện và cung cấp bằng chứng. Nó không tự thay thế việc chặn đăng nhập trực tiếp, vault credential, giới hạn lệnh hoặc kết thúc phiên. Nếu thiết kế JIT chỉ gỡ thành viên nhóm khi hết hạn, cần kiểm tra riêng khả năng phiên hoặc token đã tồn tại tiếp tục được sử dụng; việc thay đổi membership không phải bằng chứng mọi phiên đã kết thúc.
+Auditing is a detective and evidence-providing control. It does not by itself replace blocking direct logons, vaulting credentials, restricting commands, or terminating sessions. If a JIT design only removes group membership upon expiration, separately test whether existing sessions or tokens continue working; membership change is not proof all sessions ended.
 
-Một hồ sơ điều tra tốt có thể mô tả:
+A solid investigative record might read:
 
-> Người dùng Lan yêu cầu quyền qua PAM, được cấp sử dụng tài khoản quản trị được quản lý, kết nối qua gateway đến APP-WIN-01, thực hiện một tiến trình trong thời gian được duyệt và để lại bằng chứng đối chiếu với yêu cầu PAM-2048.
+> User Lan requested access via PAM, was granted use of a managed administrative account, connected through the gateway to APP-WIN-01, ran a process within the approved window, and left evidence reconciled against request PAM-2048.
 
-Nếu chỉ có tài khoản `CORP\shared-admin` trong event, báo cáo phải giữ nguyên giới hạn đó. Muốn quy về Lan cần có ánh xạ đáng tin cậy từ checkout/session của PAM, thời gian, đích kết nối và các bằng chứng liên quan.
+If only `CORP\shared-admin` appears in the event, the report must preserve that limitation. Attributing to Lan requires trustworthy mapping from PAM checkout/session, timestamps, target host, and related evidence.
 
-## 3. Chọn đúng nơi phát sinh sự kiện
+## 3. Choosing the right place where events occur
 
-### 3.1. Nguồn log theo vai trò
+### 3.1. Log sources by role
 
-Không có một máy duy nhất chứa đầy đủ dấu vết của mọi phiên quản trị Windows.
+No single machine holds the complete trail of every Windows administrative session.
 
-| Nguồn | Giá trị trong PAM | Giới hạn cần nhớ |
+| Source | Value in PAM | Limitations to remember |
 | --- | --- | --- |
-| Máy đích Windows | Phiên đăng nhập, tiến trình, thay đổi local group và cấu hình trên máy | Không tự biết ai đã phê duyệt yêu cầu PAM |
-| Domain Controller | Dấu vết xác thực và thay đổi đối tượng, nhóm thuộc miền theo policy được bật | Không thay thế process audit trên member server |
-| PAW hoặc jump host | Ngữ cảnh phía máy quản trị, công cụ được khởi chạy và một số lần dùng credential | IP hoặc tên máy nguồn không tự xác định con người |
-| PAM/vault/gateway | Request, approval, checkout, managed account, đích truy cập và session | Có thể không nhìn thấy kết nối đi vòng ngoài hệ thống |
-| Collector/SIEM | Tập hợp dữ liệu, chuẩn hóa, cảnh báo, lưu giữ và truy vấn | Không thể khôi phục sự kiện chưa được tạo hoặc đã mất trước khi thu thập |
+| Target Windows machine | Logon sessions, processes, local group changes, local config changes | Does not know who approved the PAM request |
+| Domain Controller | Authentication trails and domain object/group changes per enabled policy | Does not replace process auditing on member servers |
+| PAW or jump host | Admin-machine context, launched tools, and some credential usage | Source IP or hostname does not by itself identify the human |
+| PAM/vault/gateway | Request, approval, checkout, managed account, target, and session | May miss connections bypassing the system |
+| Collector/SIEM | Aggregation, normalization, alerting, retention, and querying | Cannot recover events never generated or lost prior to collection |
 
-Các sự kiện thuộc Audit Logon liên quan đến việc tạo phiên đăng nhập trên máy được truy cập; chẳng hạn truy cập tài nguyên qua mạng cần tìm dấu vết trên máy cung cấp tài nguyên. Đây là lý do không thể chỉ thu log ở Domain Controller rồi coi như đã phủ hết hoạt động quản trị máy chủ. [Microsoft: Audit Logon](https://learn.microsoft.com/en-us/windows/security/threat-protection/auditing/audit-logon).
+Audit Logon events relate to logon session creation on the accessed machine; for instance, network resource access requires looking on the resource-hosting machine. This is why collecting logs solely from Domain Controllers cannot cover all server administration activity. [Microsoft: Audit Logon](https://learn.microsoft.com/en-us/windows/security/threat-protection/auditing/audit-logon).
 
-### 3.2. Luồng bằng chứng
+### 3.2. Evidence flow
 
 ```mermaid
 flowchart LR
-    A["PAW / máy quản trị"] --> B["Máy Windows đích"]
-    B --> C["Security và các kênh phù hợp"]
+    A["PAW / admin machine"] --> B["Target Windows machine"]
+    B --> C["Security and relevant channels"]
     D["Domain Controller"] --> E["Collector / WEC"]
     C --> E
-    F["PAM / vault / gateway"] --> G["SIEM và dữ liệu tương quan"]
+    F["PAM / vault / gateway"] --> G["SIEM and correlation data"]
     E --> G
-    G --> H["Cảnh báo và hồ sơ điều tra"]
-    E --> I["Kho bằng chứng có kiểm soát"]
+    G --> H["Alerts and investigation records"]
+    E --> I["Controlled evidence store"]
 ```
 
-Windows Event Forwarding (WEF) chuyển những sự kiện đã được chọn từ máy nguồn đến Windows Event Collector (WEC). Việc định nghĩa subscription không tự bật audit trên máy nguồn. Hãy kiểm tra độc lập ba mắt xích: **có tạo sự kiện, có chuyển sự kiện, có xử lý sự kiện**. [Microsoft: Windows Event Forwarding](https://learn.microsoft.com/en-us/windows/security/operating-system-security/device-management/use-windows-event-forwarding-to-assist-in-intrusion-detection).
+Windows Event Forwarding (WEF) forwards selected events from source machines to a Windows Event Collector (WEC). Defining a subscription does not automatically enable auditing on source machines. Independently verify three links: **events are generated, events are forwarded, events are processed**. [Microsoft: Windows Event Forwarding](https://learn.microsoft.com/en-us/windows/security/operating-system-security/device-management/use-windows-event-forwarding-to-assist-in-intrusion-detection).
 
-## 4. Thiết kế audit policy theo hành vi cần chứng minh
+## 4. Designing audit policy around actions to prove
 
-### 4.1. Dùng Advanced Audit Policy
+### 4.1. Using Advanced Audit Policy
 
-Trong môi trường miền, có thể quản lý qua Group Policy tại nhánh:
+In domain environments, manage via Group Policy under:
 
 ```text
 Computer Configuration
@@ -81,89 +81,89 @@ Computer Configuration
           Audit Policies
 ```
 
-Tên nhánh có thể khác cách hiển thị trong trình quản lý chính sách cục bộ. Cần xác định GPO thực sự áp dụng cho OU và vai trò máy, thay vì chỉ nhìn cấu hình được đặt trong một GPO.
+Branch names may display slightly differently in local policy managers. Identify which GPOs actually apply to the OU and machine role rather than only looking at settings placed inside one GPO.
 
-Khi dùng subcategory, kiểm tra tùy chọn Security Options:
+When using subcategories, verify the Security Option:
 
 `Audit: Force audit policy subcategory settings (Windows Vista or later) to override audit policy category settings`.
 
-Điều này giúp tránh việc thiết lập audit theo category cơ bản làm sai lệch thiết kế subcategory. Phân phối policy và kiểm tra effective policy là hai công việc khác nhau. [Microsoft: Command line process auditing](https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/manage/component-updates/command-line-process-auditing).
+This prevents basic category audit settings from skewing subcategory design. Distributing policy and checking effective policy are two distinct tasks. [Microsoft: Command line process auditing](https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/manage/component-updates/command-line-process-auditing).
 
-### 4.2. Ma trận khởi đầu cho lab PAM
+### 4.2. Starter matrix for a PAM lab
 
-Ma trận dưới đây là điểm xuất phát để kiểm thử, không phải cấu hình bắt buộc cho mọi tổ chức. Bổ sung hoặc tinh chỉnh theo vai trò máy, khả năng thu thập, rủi ro và chính sách lưu giữ.
+The matrix below is a starting point for testing, not a mandatory configuration for every organization. Add or tune according to machine role, collection capacity, risk, and retention policy.
 
-| Subcategory | Mức cần thử nghiệm | Mục đích |
+| Subcategory | Level to test | Purpose |
 | --- | --- | --- |
-| Audit Logon | Success và Failure | Quan sát đăng nhập hợp lệ và thất bại |
-| Audit Logoff | Success | Bổ sung dấu vết kết thúc phiên |
-| Audit Special Logon | Success | Nhận diện phiên được gán đặc quyền nhạy cảm |
-| Audit Process Creation | Success | Quan sát việc tạo tiến trình |
-| Audit Security Group Management | Success | Theo dõi thay đổi membership |
-| Audit User Account Management | Success; chọn Failure theo nhu cầu | Theo dõi vòng đời và thao tác quản trị tài khoản |
-| Audit Audit Policy Change | Success; thử Failure khi có use case | Giám sát thay đổi thiết lập audit |
-| Audit Other Object Access Events | Success nếu theo dõi scheduled task | Bổ sung dấu vết tạo và sửa task |
-| Audit Security System Extension | Success trên hệ điều hành hỗ trợ sự kiện cần thu | Bổ sung dấu vết cài service |
-| Audit File System hoặc Audit Registry | Chọn đối tượng và loại thao tác cụ thể | Chứng minh truy cập đối tượng quan trọng |
+| Audit Logon | Success and Failure | Observe valid and failed logons |
+| Audit Logoff | Success | Supplement observed session termination trails |
+| Audit Special Logon | Success | Identify sessions assigned sensitive privileges |
+| Audit Process Creation | Success | Observe process creation |
+| Audit Security Group Management | Success | Track membership changes |
+| Audit User Account Management | Success; choose Failure per need | Track account lifecycle and admin operations |
+| Audit Audit Policy Change | Success; test Failure if use case exists | Monitor changes to audit settings |
+| Audit Other Object Access Events | Success if tracking scheduled tasks | Supplement task creation and modification trails |
+| Audit Security System Extension | Success on OS supporting needed events | Supplement service installation trails |
+| Audit File System or Audit Registry | Select specific objects and access types | Prove access to critical objects |
 
-Tài liệu Advanced Audit Policy mô tả các category, subcategory và sự kiện tương ứng. Cần đối chiếu với phiên bản Windows, vì không phải mọi sự kiện hoặc field đều hiện diện trên mọi phiên bản. [Microsoft: Advanced Audit Policy Configuration](https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/plan/security-best-practices/advanced-audit-policy-configuration).
+Advanced Audit Policy documentation describes categories, subcategories, and corresponding events. Check against the Windows version, as not every event or field exists on every build. [Microsoft: Advanced Audit Policy Configuration](https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/plan/security-best-practices/advanced-audit-policy-configuration).
 
-Với file và registry, bật audit policy chưa đủ để mọi truy cập trở thành sự kiện. Phải thiết kế System Access Control List (SACL) thích hợp trên đối tượng cần giám sát. DACL trả lời ai được phép truy cập; SACL chỉ định hoạt động cần audit. Không nên audit toàn bộ mọi thao tác trên mọi đối tượng khi chưa đo lưu lượng và xác định giá trị điều tra.
+For files and registry, enabling audit policy alone is not enough for every access to emit an event. An appropriate System Access Control List (SACL) must be configured on the monitored object. DACLs answer who is allowed access; SACLs specify which operations to audit. Do not audit every operation on every object without measuring volume and investigative value first.
 
-## 5. Nhóm sự kiện cốt lõi
+## 5. Core event groups
 
-### 5.1. Đăng nhập và sử dụng credential
+### 5.1. Logon and credential usage
 
-| Event ID | Ý nghĩa chính | Cách dùng trong PAM |
+| Event ID | Core meaning | Usage in PAM |
 | --- | --- | --- |
-| 4624 | Đăng nhập thành công, tạo ngữ cảnh phiên | Xác định tài khoản, máy đích, kiểu đăng nhập và Logon ID |
-| 4625 | Đăng nhập thất bại | Phân tích sai credential, sai điều kiện đăng nhập hoặc chuỗi bất thường |
-| 4634 | Một phiên đã đăng xuất | Bổ sung mốc kết thúc quan sát được |
-| 4647 | Người dùng khởi tạo đăng xuất | Phân biệt yêu cầu đăng xuất với các dấu vết khác |
-| 4648 | Tiến trình thử đăng nhập bằng credential được cung cấp tường minh | Tìm ngữ cảnh dùng tài khoản khác hoặc managed credential |
-| 4672 | Phiên mới được gán một số đặc quyền nhạy cảm | Chọn phiên đáng quan tâm để tương quan tiếp |
+| 4624 | Successful logon creating session context | Identify account, target machine, logon type, and Logon ID |
+| 4625 | Failed logon | Analyze bad credentials, disallowed conditions, or anomalous sequences |
+| 4634 | A session was logged off | Supplement observed termination milestone |
+| 4647 | User-initiated logoff | Distinguish user sign-out requests from other trails |
+| 4648 | Process attempts logon using explicit credentials | Find context of using another account or managed credentials |
+| 4672 | New session assigned sensitive privileges | Prioritize interesting sessions for further correlation |
 
-Với 4625, cần đọc `Status`, `SubStatus`, tài khoản đích, `LogonType` và nguồn kết nối nếu có. Một service chưa nhận credential mới sau rotation có thể tạo nhiều lần thất bại; không thể chỉ đếm event rồi kết luận đang dò mật khẩu. Không xem 4625 là một phiên thành công có thể ghép với 4672. [Microsoft: Event 4625](https://learn.microsoft.com/en-us/windows/security/threat-protection/auditing/event-4625).
+For 4625, read `Status`, `SubStatus`, target account, `LogonType`, and connection source if present. A service that has not received new credentials after rotation can generate many failures; never just count events and conclude password guessing. Do not treat 4625 as a successful session to pair with 4672. [Microsoft: Event 4625](https://learn.microsoft.com/en-us/windows/security/threat-protection/auditing/event-4625).
 
-4648 thể hiện một **lần thử** dùng credential tường minh, không tự chứng minh phía đích đã chấp nhận đăng nhập. Cần đối chiếu kết quả và nguồn log liên quan. Hoạt động hợp lệ của hệ điều hành hoặc tác vụ nền cũng có thể tạo 4648. [Microsoft: Event 4648](https://learn.microsoft.com/en-us/windows/security/threat-protection/auditing/event-4648).
+4648 represents an **attempt** to use explicit credentials; it does not prove the target accepted the logon. Correlate outcomes and related log sources. Legitimate OS operations or background tasks can also generate 4648. [Microsoft: Event 4648](https://learn.microsoft.com/en-us/windows/security/threat-protection/auditing/event-4648).
 
-4672 không phải sự kiện “người dùng vừa làm điều xấu” hoặc “vừa thực thi lệnh quản trị”. SYSTEM thường tạo loại sự kiện này trong hoạt động bình thường. Nó cho biết một phiên có những đặc quyền thuộc phạm vi event, chưa chứng minh từng đặc quyền đã được sử dụng. [Microsoft: Event 4672](https://learn.microsoft.com/en-us/windows/security/threat-protection/auditing/event-4672).
+4672 is not an event saying "the user just did something bad" or "just ran an admin command." SYSTEM routinely generates this event during normal operation. It indicates a session holds privileges within the event's scope, without proving each privilege was exercised. [Microsoft: Event 4672](https://learn.microsoft.com/en-us/windows/security/threat-protection/auditing/event-4672).
 
-### 5.2. Thực thi và thay đổi trạng thái
+### 5.2. Execution and state changes
 
-| Event ID | Hoạt động | Điểm cần kiểm tra |
+| Event ID | Activity | What to inspect |
 | --- | --- | --- |
-| 4688 | Tạo tiến trình | Executable, command line nếu được bật, creator và target context |
-| 4720, 4722, 4725, 4726 | Tạo, bật, tắt hoặc xóa tài khoản | Actor, tài khoản bị tác động, máy hoặc miền sở hữu |
-| 4724 | Thử reset mật khẩu tài khoản | Phân biệt actor với tài khoản nhận thay đổi; kiểm tra kết quả event |
-| 4728 / 4729 | Thêm / bỏ thành viên nhóm global | Nhóm và member SID trong miền liên quan |
-| 4732 / 4733 | Thêm / bỏ thành viên nhóm local hoặc domain-local | Phạm vi nhóm, máy phát sinh, actor và member |
-| 4756 / 4757 | Thêm / bỏ thành viên nhóm universal | Phạm vi miền/rừng theo thiết kế nhóm |
-| 4697 | Cài service mới | Tên service, executable và tài khoản chạy service |
-| 4698 / 4702 | Tạo / cập nhật scheduled task | Task name, nội dung task, ngữ cảnh thực thi |
+| 4688 | Process creation | Executable, command line if enabled, creator and target context |
+| 4720, 4722, 4725, 4726 | Create, enable, disable, or delete account | Actor, affected account, owning machine or domain |
+| 4724 | Attempt to reset account password | Distinguish actor from target account; check event outcome |
+| 4728 / 4729 | Add / remove global group member | Group and member SID in relevant domain |
+| 4732 / 4733 | Add / remove local or domain-local group member | Group scope, originating machine, actor, and member |
+| 4756 / 4757 | Add / remove universal group member | Domain/forest scope per group design |
+| 4697 | Install new service | Service name, executable, and service run-as account |
+| 4698 / 4702 | Create / update scheduled task | Task name, task contents, execution context |
 
-Các nhóm sự kiện quản lý tài khoản và nhóm được mô tả trong [Microsoft: Advanced Audit Policy Configuration](https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/plan/security-best-practices/advanced-audit-policy-configuration). Trong triển khai thực tế, inventory phải xác định nhóm nào tạo ra quyền đặc biệt: tên chứa “admin” không phải tiêu chí duy nhất.
+Account and group management events are described in [Microsoft: Advanced Audit Policy Configuration](https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/plan/security-best-practices/advanced-audit-policy-configuration). In real deployments, inventory must identify which groups confer special privileges: having "admin" in the name is not the sole criterion.
 
-Riêng 4732, `SubjectUserSid` là actor yêu cầu thay đổi, `TargetSid` xác định nhóm và `MemberSid` xác định thành viên được thêm. Event này không chỉ xuất hiện trên member server; cần đọc rõ nguồn và scope thay vì mặc định mọi 4732 đều là nhóm Administrators cục bộ. [Microsoft: Event 4732](https://learn.microsoft.com/en-us/windows/security/threat-protection/auditing/event-4732).
+Specifically for 4732, `SubjectUserSid` is the actor requesting the change, `TargetSid` identifies the group, and `MemberSid` identifies the added member. This event does not appear only on member servers; read the source and scope clearly rather than assuming every 4732 is local Administrators. [Microsoft: Event 4732](https://learn.microsoft.com/en-us/windows/security/threat-protection/auditing/event-4732).
 
-4697 thuộc Audit Security System Extension và được tài liệu hóa cho Windows 10/Windows Server 2016 trở lên. Không thiết kế một use case phụ thuộc duy nhất vào event này nếu chưa xác minh phiên bản trong inventory. Actor cài service và tài khoản mà service chạy là hai vai trò khác nhau. [Microsoft: Event 4697](https://learn.microsoft.com/en-us/windows/security/threat-protection/auditing/event-4697).
+4697 belongs to Audit Security System Extension and is documented for Windows 10/Windows Server 2016 and later. Do not build a use case depending solely on this event without verifying OS versions in inventory. The actor installing the service and the account running the service are two distinct roles. [Microsoft: Event 4697](https://learn.microsoft.com/en-us/windows/security/threat-protection/auditing/event-4697).
 
-4698 thuộc Audit Other Object Access Events. Đọc nội dung task giúp hiểu đích thực thi, nhưng việc tạo task chưa chứng minh task đã chạy hoặc hành động bên trong thành công. Cần bổ sung dấu vết thực thi và kết quả phù hợp. [Microsoft: Event 4698](https://learn.microsoft.com/en-us/windows/security/threat-protection/auditing/event-4698).
+4698 belongs to Audit Other Object Access Events. Reading task contents reveals execution intent, yet task creation does not prove the task ran or its inner actions succeeded. Supplement with appropriate execution and outcome trails. [Microsoft: Event 4698](https://learn.microsoft.com/en-us/windows/security/threat-protection/auditing/event-4698).
 
-### 5.3. Tính toàn vẹn của audit
+### 5.3. Audit integrity
 
-- **4719:** Chính sách audit của máy thay đổi. Cần kiểm tra subcategory bị tác động, actor và yêu cầu thay đổi tương ứng. Event này có thể được ghi ngay cả khi Audit Policy Change không được bật; một filter loại bỏ nó vẫn làm mất khả năng quan sát ở tầng thu thập. [Microsoft: Event 4719](https://learn.microsoft.com/en-us/windows/security/threat-protection/auditing/event-4719).
-- **1102:** Windows Security audit log bị xóa. Đây là tín hiệu cần xác minh sớm; không tự kết luận động cơ khi chưa kiểm tra quy trình vận hành và bằng chứng khác. Xóa local log không tự xóa bản sao đã được chuyển ra collector, nhưng sự kiện chưa kịp chuyển vẫn có thể bị mất. [Microsoft: Event 1102](https://learn.microsoft.com/en-us/windows/security/threat-protection/auditing/event-1102).
+- **4719:** System audit policy changed. Check affected subcategory, actor, and corresponding change request. This event may be logged even when Audit Policy Change is not enabled; a filter dropping it still blinds the collection layer. [Microsoft: Event 4719](https://learn.microsoft.com/en-us/windows/security/threat-protection/auditing/event-4719).
+- **1102:** Windows Security audit log was cleared. This signal requires prompt verification; do not infer motive before checking operational workflows and other evidence. Clearing local logs does not delete copies already forwarded to a collector, though unforwarded events may be lost. [Microsoft: Event 1102](https://learn.microsoft.com/en-us/windows/security/threat-protection/auditing/event-1102).
 
-Theo dõi thêm tình trạng đầy log, dịch vụ ghi log, subscription và độ trễ thu thập theo khả năng nền tảng. Không có event cảnh báo chưa đủ để kết luận đường đi của audit đang hoạt động.
+Also monitor log-full conditions, logging service health, subscriptions, and collection latency per platform capabilities. Absence of alert events is not enough to conclude the audit pipeline is healthy.
 
-## 6. Đọc một event đúng ngữ nghĩa
+## 6. Reading an event with accurate semantics
 
-### 6.1. Phân biệt Subject và Target
+### 6.1. Distinguishing Subject and Target
 
-`Subject` thường mô tả chủ thể yêu cầu hoặc thực hiện thao tác; `Target` mô tả đối tượng bị tác động hoặc ngữ cảnh đích theo schema của từng event.
+`Subject` usually describes the principal requesting or performing the operation; `Target` describes the affected object or destination context per each event's schema.
 
-Ví dụ 4732 có thể cho biết:
+For example, 4732 might show:
 
 ```text
 Computer:          APP-WIN-01.corp.example
@@ -174,69 +174,69 @@ TargetSid:         S-1-5-32-544
 MemberSid:         S-1-5-21-...-1607
 ```
 
-Kết luận trực tiếp là actor `adm.lan` đã thêm member có SID nêu trên vào nhóm được chỉ định trên nguồn tương ứng. Không được biến `MemberSid` thành actor, hoặc biến `TargetUserName` thành tài khoản đăng nhập.
+The direct conclusion is that actor `adm.lan` added the member with the stated SID to the designated group on the corresponding source. Never turn `MemberSid` into the actor, or turn `TargetUserName` into the logged-on account.
 
-Ví dụ này là dữ liệu minh họa; dấu `...` trong SID không phải SID hợp lệ để đưa vào cấu hình hay truy vấn sản xuất.
+This example uses illustrative data; `...` inside the SID is not a valid SID for production configs or queries.
 
-### 6.2. LogonType là ngữ cảnh, không phải phán quyết
+### 6.2. LogonType is context, not a verdict
 
-Một số giá trị thường gặp trong 4624:
+Common values in 4624:
 
-| LogonType | Ngữ cảnh | Ý nghĩa cần xem xét |
+| LogonType | Context | Meaning to consider |
 | --- | --- | --- |
-| 2 | Interactive | Phiên tương tác tại máy |
-| 3 | Network | Truy cập qua mạng, không đồng nghĩa RDP |
-| 4 | Batch | Ngữ cảnh batch, thường liên quan tác vụ |
-| 5 | Service | Ngữ cảnh đăng nhập của service |
-| 9 | NewCredentials | Credential khác được dùng cho kết nối đi ra trong ngữ cảnh phù hợp |
-| 10 | RemoteInteractive | Phiên tương tác từ xa, thường liên quan RDP |
+| 2 | Interactive | Interactive session at the machine |
+| 3 | Network | Network access, not synonymous with RDP |
+| 4 | Batch | Batch context, often task-related |
+| 5 | Service | Service logon context |
+| 9 | NewCredentials | Different credentials used for outbound connections in appropriate context |
+| 10 | RemoteInteractive | Remote interactive session, often RDP-related |
 
-Không diễn giải logon type 9 là phía máy từ xa đã xác thực thành công. Với logon type 3, cần bổ sung tài nguyên đích, account, thời điểm và các nguồn khác để hiểu hành vi. Thông tin IP có thể thiếu hoặc phản ánh một gateway; không dùng IP làm bằng chứng duy nhất quy về người dùng. [Microsoft: Event 4624](https://learn.microsoft.com/en-us/windows/security/threat-protection/auditing/event-4624).
+Do not interpret logon type 9 as the remote machine having authenticated successfully. For logon type 3, add target resource, account, timestamp, and other sources to understand behavior. IP information may be absent or reflect a gateway; do not use IP as sole proof attributing to a user. [Microsoft: Event 4624](https://learn.microsoft.com/en-us/windows/security/threat-protection/auditing/event-4624).
 
-Một service account xuất hiện ở logon type 2 hoặc 10 thường đáng kiểm tra vì có thể trái thiết kế sử dụng tài khoản. Tuy vậy, detection vẫn cần inventory xác nhận đây là service account và danh sách ngoại lệ có thời hạn.
+A service account appearing under logon type 2 or 10 generally merits investigation as potentially violating account usage design. Still, detection requires inventory confirmation that it is a service account and a time-bound exception list.
 
-### 6.3. Đặc quyền, elevation và hành động
+### 6.3. Privileges, elevation, and actions
 
-Với 4688, cần phân biệt creator subject và target subject khi schema có cả hai. Một tiến trình có thể được tạo dưới ngữ cảnh khác với tiến trình gọi. Đừng ép mọi field `SubjectLogonId` thành “phiên người thực thi” trong mọi tình huống.
+For 4688, distinguish creator subject and target subject when the schema includes both. A process can be created under a different context than the calling process. Do not force every `SubjectLogonId` field to mean "executor session" in all cases.
 
-Các field như `TokenElevationType`, `MandatoryLabel`, `ParentProcessName` và `CommandLine` phụ thuộc schema, phiên bản và cấu hình. Không suy rằng command line rỗng nghĩa là không có đối số hoặc không có hành động. [Microsoft: Event 4688](https://learn.microsoft.com/en-us/windows/security/threat-protection/auditing/event-4688).
+Fields like `TokenElevationType`, `MandatoryLabel`, `ParentProcessName`, and `CommandLine` depend on schema, OS version, and config. Do not infer an empty command line means no arguments or no action occurred. [Microsoft: Event 4688](https://learn.microsoft.com/en-us/windows/security/threat-protection/auditing/event-4688).
 
-4688 ghi nhận tạo tiến trình, không phải bản ghi đầy đủ mọi API, cmdlet hay thay đổi dữ liệu. Một lệnh PowerShell chạy bên trong tiến trình đang tồn tại có thể không tạo thêm 4688 riêng. Khi cần hiểu sâu, lựa chọn thêm PowerShell logging, EDR, audit đối tượng hoặc nhật ký ứng dụng theo use case và quyền truy cập dữ liệu.
+4688 records process creation, not a full transcript of every API call, cmdlet, or data modification. A PowerShell command running inside an existing process may not emit another 4688. When deeper visibility is needed, add PowerShell logging, EDR, object auditing, or application logs according to use case and data-access permissions.
 
-## 7. Khóa tương quan: tránh ghép nhầm phiên
+## 7. Correlation keys: avoiding mismatched sessions
 
-Một mô hình tương quan nên giữ ít nhất:
+A correlation model should retain at least:
 
 ```text
-Định danh nguồn: asset_id + original_computer + source_channel
-Định danh event: provider + event_id + version + source_record_id
-Thời gian: event_time_utc + ingest_time_utc
-Ngữ cảnh phiên: computer + boot_context + logon_id
-Đối tượng: actor_sid + target_sid/member_sid theo từng schema
-Ngữ cảnh PAM: request_id + managed_account + target_asset + approval_window
+Source identity: asset_id + original_computer + source_channel
+Event identity: provider + event_id + version + source_record_id
+Timestamps: event_time_utc + ingest_time_utc
+Session context: computer + boot_context + logon_id
+Principals: actor_sid + target_sid/member_sid per schema
+PAM context: request_id + managed_account + target_asset + approval_window
 ```
 
-`boot_context` có thể do hệ thống bổ sung từ dữ liệu khởi động hoặc quản lý tài sản; không giả định mọi Security event có sẵn field này.
+`boot_context` may be enriched by the system from boot telemetry or asset management; do not assume every Security event natively contains this field.
 
-Các nguyên tắc thực hành:
+Practical rules:
 
-1. Trong 4624, `TargetLogonId` mô tả phiên mới. Tìm 4672 có `SubjectLogonId` tương ứng trên **cùng máy** và thời gian hợp lý.
-2. Với 4688, đối chiếu creator/target theo version và SID, giữ cả hai ngữ cảnh nếu chúng khác nhau.
-3. Không ghép Logon ID trùng nhau giữa APP-WIN-01 và DC-01. Giá trị này không phải mã phiên toàn cục của toàn miền.
-4. Không dùng PID làm khóa lâu dài. PID có thể được tái sử dụng; cần máy, khoảng thời gian và chuỗi tạo tiến trình.
-5. Không coi `0x0`, chuỗi rỗng, `-` hoặc GUID toàn số 0 là khóa đủ sức tương quan.
-6. Giữ dữ liệu gốc khi chuẩn hóa. Cùng một giá trị hex có thể khác chữ hoa, chữ thường hoặc cách biểu diễn; chuẩn hóa phải bảo toàn ý nghĩa.
-7. Khi chuyển qua WEC, giữ định danh máy và record gốc trong payload. Metadata bản ghi tại collector có thể khác metadata tại nguồn.
+1. In 4624, `TargetLogonId` describes the new session. Match `SubjectLogonId` in 4672 on the **same machine** within a reasonable timeframe.
+2. For 4688, reconcile creator/target per version and SID, preserving both contexts if they differ.
+3. Do not join identical Logon IDs between APP-WIN-01 and DC-01. This value is not a domain-wide global session ID.
+4. Do not use PID as a long-term key. PIDs can be reused; require machine, time range, and process creation chain.
+5. Do not treat `0x0`, empty strings, `-`, or an all-zero GUID as sufficient correlation keys.
+6. Preserve raw data when normalizing. The same hex value may vary in case or formatting; normalization must preserve meaning.
+7. When forwarding through WEC, keep the original machine identifier and source record ID in the payload. Record metadata on the collector can differ from the source.
 
-Để gắn với PAM, ưu tiên ánh xạ account SID và asset ID. Nếu PAM chỉ cung cấp tên tài khoản, phải xử lý domain, local account trùng tên và thời điểm đổi tên. Nếu một managed account có nhiều checkout chồng nhau, phải báo mức độ mơ hồ thay vì tự chọn người có thời gian gần nhất.
+To tie to PAM, prefer mapping account SID and asset ID. If PAM provides only account names, handle domains, identically named local accounts, and rename timestamps. If one managed account has overlapping checkouts, flag ambiguity rather than picking the nearest timestamp.
 
-Đồng bộ thời gian cũng là một phần của bằng chứng. Ví dụ `2026-11-27T03:00:00Z` tương ứng 10:00 tại Việt Nam. Lưu UTC, hiển thị múi giờ rõ ràng và đo chênh lệch đồng hồ; không chỉ nới cửa sổ tương quan để che lỗi đồng bộ.
+Time synchronization is also part of the evidence. For example, `2026-11-27T03:00:00Z` corresponds to 10:00 in Vietnam. Store UTC, display timezones explicitly, and measure clock skew; do not simply widen correlation windows to hide sync errors.
 
-## 8. Kiểm tra policy và tạo tiến trình có thể audit
+## 8. Checking policy and generating auditable processes
 
-### 8.1. Đọc cấu hình đang có hiệu lực
+### 8.1. Reading effective configuration
 
-Các lệnh sau là ví dụ kiểm tra trên máy Windows được phép quản trị:
+The following commands are inspection examples on a Windows machine authorized for administration:
 
 ```powershell
 auditpol /get /category:* /r
@@ -246,23 +246,23 @@ wevtutil gl Security
 w32tm /query /status
 ```
 
-`auditpol` cho phép truy vấn, thiết lập và sao lưu audit policy. Tên subcategory có thể được bản địa hóa; lấy tên hoặc GUID từ chính máy thay vì sao chép tên tiếng Anh rồi giả định lệnh luôn hoạt động. [Microsoft: auditpol](https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/auditpol).
+`auditpol` queries, sets, and backs up audit policies. Subcategory names can be localized; retrieve names or GUIDs from the machine itself rather than copying English names and assuming commands always work. [Microsoft: auditpol](https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/auditpol).
 
-Nếu lab dùng Windows hiển thị tên subcategory tiếng Anh, có thể thử cấu hình giới hạn:
+If the lab uses English Windows subcategory names, a limited configuration can be tested:
 
 ```powershell
-# Thay đổi policy: chỉ chạy trong lab hoặc change được duyệt.
+# Policy modification: run only in a lab or approved change.
 auditpol /set /subcategory:"Logon" /success:enable /failure:enable
 auditpol /set /subcategory:"Special Logon" /success:enable
 auditpol /set /subcategory:"Process Creation" /success:enable
 auditpol /set /subcategory:"Security Group Management" /success:enable
 ```
 
-Không dùng thiết lập local này để thay thế quản trị GPO ở môi trường miền. Sau policy refresh, kiểm tra lại để biết có bị GPO khác ghi đè hay không. Khi kết thúc lab, đối chiếu và phục hồi đúng thiết lập trước đó bằng quy trình thay đổi, thay vì tắt toàn bộ audit.
+Do not use local settings to replace GPO management in domain environments. After policy refresh, re-check to see if another GPO overwrote it. When finishing the lab, compare and restore the exact prior settings via change control instead of disabling all auditing.
 
-### 8.2. Command line của 4688
+### 8.2. Command line in 4688
 
-Bật Audit Process Creation tạo tiền đề thu 4688. Để có command line, còn cần policy:
+Enabling Audit Process Creation sets the stage for 4688. To capture command lines, also configure the policy:
 
 ```text
 Computer Configuration
@@ -273,22 +273,22 @@ Computer Configuration
           Include command line in process creation events
 ```
 
-Đối số được ghi dạng văn bản trong Security log khi tính năng này được bật. Mật khẩu, token hoặc dữ liệu riêng tư đặt trên command line có thể đi vào hệ thống log. Vì vậy, cần đồng thời cải tiến cách truyền secret và hạn chế quyền đọc dữ liệu audit. [Microsoft: Command line process auditing](https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/manage/component-updates/command-line-process-auditing).
+Arguments are recorded in plain text inside the Security log when enabled. Passwords, tokens, or private data placed on the command line can enter the logging system. Therefore, simultaneously improve how secrets are passed and restrict read permissions on audit data. [Microsoft: Command line process auditing](https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/manage/component-updates/command-line-process-auditing).
 
-Để tạo hành vi kiểm thử đơn giản, mở một tiến trình chỉ đọc thông tin:
+To generate simple test activity, launch a read-only process:
 
 ```powershell
 whoami.exe /user
 cmd.exe /c ver
 ```
 
-Kết quả mong đợi là dấu vết tiến trình mới khi policy thích hợp đã có hiệu lực, không phải một sự kiện cho mọi dòng lệnh bên trong mọi shell. Nếu muốn kiểm thử phiên đặc quyền, dùng tài khoản lab đã được cấp quyền theo thiết kế; không tự thêm tài khoản vào Domain Admins chỉ để tạo event.
+The expected result is a new process trail when the relevant policy is effective, not an event for every single command line inside every shell. To test privileged sessions, use a lab account granted rights per design; do not add accounts to Domain Admins just to generate events.
 
-## 9. Truy vấn và chuẩn hóa bằng PowerShell
+## 9. Querying and normalizing with PowerShell
 
-### 9.1. Lọc ngay tại nguồn truy vấn
+### 9.1. Filtering at the query source
 
-Hạn chế thời gian và event ID trước khi đưa dữ liệu vào pipeline:
+Bound time range and event IDs before sending data down the pipeline:
 
 ```powershell
 $filter = @{
@@ -300,13 +300,13 @@ $filter = @{
 $records = Get-WinEvent -FilterHashtable $filter -ErrorAction Stop
 ```
 
-`Get-WinEvent` hỗ trợ lọc bằng hashtable, XPath và structured XML. Ví dụ trên đọc local Security log; nó không tự truy vấn mọi máy trong miền. Quyền đọc phải được cấp phù hợp với kênh và mô hình triển khai. [Microsoft: Get-WinEvent](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.diagnostics/get-winevent).
+`Get-WinEvent` supports filtering with hashtables, XPath, and structured XML. The example above reads the local Security log; it does not automatically query every machine in the domain. Read permissions must be granted appropriately for the channel and deployment model. [Microsoft: Get-WinEvent](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.diagnostics/get-winevent).
 
-Nếu không có bản ghi phù hợp, cần phân biệt tình huống “không có kết quả” với access denied, kênh không tồn tại hoặc truy vấn sai. Không dùng một `catch` rỗng rồi tuyên bố hệ thống không có hành vi bất thường.
+If no matching records appear, distinguish "no results" from access denied, nonexistent channel, or malformed query. Do not use an empty `catch` block and declare the system free of anomalous behavior.
 
-### 9.2. Đọc XML theo tên field
+### 9.2. Reading XML by field name
 
-Không nên phụ thuộc vào `Properties[5]` hoặc parse chuỗi `Message` đã được dịch. Thứ tự field và văn bản hiển thị có thể thay đổi. Dưới đây là bộ trích xuất minh họa cho những event trong phạm vi truy vấn:
+Do not rely on `Properties[5]` or parsing localized `Message` strings. Field order and display text can change. Below is an illustrative extractor for events within query scope:
 
 ```powershell
 function ConvertTo-PamAuditRecord {
@@ -331,7 +331,7 @@ function ConvertTo-PamAuditRecord {
             }
         }
 
-        # 1102 đặt thông tin actor trong UserData/LogFileCleared.
+        # 1102 places actor information under UserData/LogFileCleared.
         $userDataNodes = $xml.SelectNodes(
             "/*[local-name()='Event']/*[local-name()='UserData']/*/*"
         )
@@ -386,13 +386,13 @@ $normalized |
         SubjectLogonId, TargetLogonId, NewProcessName
 ```
 
-Đoạn mã chỉ trích xuất field, chưa gán ý nghĩa thống nhất cho mọi event. Ví dụ `TargetUserName` trong event thay đổi nhóm có thể là tên nhóm; không được xuất nó thành field “người đăng nhập” chung cho tất cả event. `CreatorProcessId` chỉ nên được diễn giải theo schema tương ứng, nhất là với 4688.
+This snippet only extracts fields; it does not assign uniform semantics across every event. For instance, `TargetUserName` in a group-change event can be the group name; never emit it into a generic "logged-on user" field for all events. `CreatorProcessId` should only be interpreted according to the relevant schema, especially for 4688.
 
-Cách đọc `UserData` trên xử lý trường hợp 1102 được dùng ở đây, không phải parser tổng quát cho mọi cấu trúc XML nhiều tầng của mọi provider. Trong pipeline sản xuất, cần giữ XML gốc, version parser, metadata ingest và kiểm thử bằng dữ liệu thực tế của từng schema.
+The `UserData` extraction above handles the 1102 case used here, not a general parser for arbitrary nested XML structures of all providers. In production pipelines, retain original XML, parser version, ingest metadata, and test against real data for each schema.
 
-### 9.3. Rà một phiên cụ thể
+### 9.3. Reviewing a specific session
 
-Sau khi tìm được 4624 trên đúng máy, có thể rà các dòng có Logon ID tương ứng:
+After locating 4624 on the exact machine, filter rows with the matching Logon ID:
 
 ```powershell
 $computerForReview = 'APP-WIN-01.corp.example'
@@ -410,13 +410,13 @@ $normalized |
         TargetUserName, NewProcessName, MemberSid
 ```
 
-Đây là phép rà bằng tay trong tập dữ liệu hai giờ đã lấy. Nó không tự chứng minh cùng boot context, không tìm các event đã bị loại khỏi filter và không tự ghép PAM request. Cần kiểm tra actor SID và nghĩa của từng field trước khi đưa dòng vào timeline chính thức.
+This is a manual sweep over the two-hour dataset retrieved. It does not prove identical boot context, does not recover events excluded by the filter, and does not automatically link PAM requests. Check actor SID and each field's meaning before placing rows into an official timeline.
 
-## 10. Thu thập tập trung và kiểm chứng end-to-end
+## 10. Centralized collection and end-to-end verification
 
-### 10.1. Ví dụ bộ lọc subscription
+### 10.1. Example subscription filter
 
-Một truy vấn XML minh họa cho tập sự kiện khởi đầu:
+An illustrative XML query for the starter event set:
 
 ```xml
 <QueryList>
@@ -432,213 +432,213 @@ Một truy vấn XML minh họa cho tập sự kiện khởi đầu:
 </QueryList>
 ```
 
-Đây là phần chọn event, chưa phải toàn bộ cấu hình subscription hay baseline hoàn chỉnh. Chẳng hạn filter này không chọn 4728, 4756 hoặc 4698; nếu use case cần những hành vi đó, phải bổ sung tương ứng và kiểm thử. Không chỉ chọn provider Security-Auditing mà bỏ qua việc 1102 thuộc provider Windows-Eventlog.
+This is only the event selection clause, not a complete subscription configuration or full baseline. For example, this filter omits 4728, 4756, or 4698; if use cases need those behaviors, add them appropriately and test. Do not select only the Security-Auditing provider while overlooking that 1102 belongs to the Windows-Eventlog provider.
 
-Đối với WEF/WEC, thiết kế thêm phạm vi máy được phép tham gia, xác thực kết nối, quyền đọc kênh và quản trị collector. Không mở rộng quyền đọc toàn bộ máy hoặc cấp Domain Admin chỉ để giải quyết một lỗi subscription.
+For WEF/WEC, also design eligible machine scope, connection authentication, channel read permissions, and collector administration. Do not open machine-wide read permissions or grant Domain Admin just to resolve a subscription error.
 
-### 10.2. Chứng minh từng chặng
+### 10.2. Proving each hop
 
-Với một thao tác kiểm thử đã biết thời điểm và executable:
+Using a test operation with a known timestamp and executable:
 
-1. Xác nhận event xuất hiện tại máy nguồn.
-2. Tìm bản sao trên collector theo máy nguồn, thời gian và dữ liệu nhận diện event.
-3. Xác nhận SIEM giữ được provider, event ID, version và các field phục vụ detection.
-4. Đo từ event time đến ingest time; kiểm tra độ trễ của cảnh báo.
-5. Đối chiếu kết quả với PAM request và phiên tương ứng.
-6. Kiểm tra dữ liệu có thể truy xuất sau thời gian vận hành dự kiến, không chỉ ngay lúc triển khai.
+1. Confirm the event appears on the source machine.
+2. Locate the copy on the collector by source machine, timestamp, and identifying event data.
+3. Confirm the SIEM preserves provider, event ID, version, and detection-relevant fields.
+4. Measure latency from event time to ingest time; check alert latency.
+5. Reconcile results against the corresponding PAM request and session.
+6. Verify data remains queryable over the planned operational retention period, not only right after deployment.
 
-Ngoài việc quan sát event đang đến, nên có bài kiểm thử định kỳ tạo một hành vi vô hại, có định danh hoặc mốc thời gian đã biết. Khi dữ liệu không xuất hiện, hệ thống phải phân biệt máy nhàn rỗi với lỗi nguồn, lỗi forwarding và lỗi ingest.
+In addition to observing incoming events, run periodic tests generating harmless activity with a known identifier or timestamp. When data is missing, the system must distinguish an idle machine from source failure, forwarding failure, and ingest failure.
 
-## 11. Từ sự kiện đến detection có ngữ cảnh
+## 11. From events to context-aware detections
 
-Các detection sau là thiết kế logic. Cần triển khai bằng schema thực tế của SIEM và hiệu chỉnh trên dữ liệu của tổ chức.
+The following detections are logical designs. Implement them using your actual SIEM schema and tune against organizational data.
 
-### 11.1. Phiên quản trị thiếu phê duyệt phù hợp
+### 11.1. Administrative session lacking matching approval
 
 ```text
-Ứng viên:
-  4624 trên máy thuộc phạm vi PAM
-  và account được inventory phân loại là tài khoản đặc quyền
+Candidate:
+  4624 on a machine within PAM scope
+  and account classified by inventory as privileged
 
-Làm giàu:
-  tìm 4672 cùng máy / phiên khi có
-  xác định đường truy cập và account SID
-  tìm PAM session hoặc request khớp account + asset + thời gian
+Enrichment:
+  find 4672 on same machine / session when available
+  identify access path and account SID
+  locate PAM session or request matching account + asset + time
 
-Đánh giá:
-  nếu feed PAM khỏe và không có quyền sử dụng phù hợp:
-    cảnh báo thiếu phê duyệt hoặc khả năng đi vòng
-  nếu feed PAM lỗi, trễ hoặc ánh xạ account mơ hồ:
-    đánh dấu thiếu bằng chứng, không tự kết luận truy cập trái phép
+Evaluation:
+  if PAM feed is healthy and no matching authorization exists:
+    alert missing approval or potential bypass
+  if PAM feed is broken, delayed, or account mapping is ambiguous:
+    flag evidence gap rather than automatically concluding unauthorized access
 ```
 
-Đường truy cập qua gateway là một phần của thiết kế được duyệt, không chỉ một điều kiện IP đơn giản. Có thể có NAT, nhiều gateway hoặc phiên hỗ trợ khẩn cấp cần xác minh riêng.
+Access via gateway is part of the approved design, not a simple IP filter. NAT, multiple gateways, or emergency support sessions may require separate verification.
 
-### 11.2. Thay đổi nhóm đặc quyền vượt phạm vi
+### 11.2. Out-of-scope privileged group change
 
-Ứng viên là 4728, 4732 hoặc 4756 tác động đến nhóm được inventory xác định là nhạy cảm. Đối chiếu member SID, actor SID, nhóm đích, thời hạn JIT và mục đích yêu cầu.
+Candidates are 4728, 4732, or 4756 affecting groups flagged as sensitive by inventory. Reconcile member SID, actor SID, target group, JIT duration, and request purpose.
 
-Một phiên được phép kiểm tra service không mặc nhiên được phép thêm một service account vào Administrators. Phê duyệt cần khớp hành động, không chỉ khớp tài khoản và cửa sổ thời gian.
+A session permitted to inspect a service is not implicitly permitted to add a service account to Administrators. Approval must match the action, not merely the account and time window.
 
-Cần phân biệt thay đổi JIT do automation được duyệt với thay đổi thủ công. Khi automation thực hiện thao tác, bổ sung request hoặc job ID từ hệ điều phối; actor Windows có thể là tài khoản máy hoặc service account của hệ thống PAM.
+Distinguish approved JIT automation changes from manual changes. When automation executes, include request or job IDs from the orchestrator; the Windows actor may be the PAM system's computer or service account.
 
-### 11.3. Tài khoản dịch vụ đăng nhập tương tác
+### 11.3. Service account interactive logon
 
-Kết hợp 4624 logon type 2 hoặc 10 với phân loại service account. So sánh máy đích, chủ sở hữu, maintenance window và ngoại lệ.
+Combine 4624 logon type 2 or 10 with service account classification. Compare target machine, owner, maintenance window, and exceptions.
 
-Nếu đây là sự kiện dự kiến trong xử lý khẩn cấp, vẫn lưu bằng chứng và thời hạn ngoại lệ. Tránh allowlist vĩnh viễn chỉ vì từng có một lần sử dụng hợp lệ.
+If expected during emergency handling, still preserve evidence and exception expiration. Avoid permanent allowlists simply because one historical use was legitimate.
 
-### 11.4. Audit policy bị thay đổi hoặc log bị xóa
+### 11.4. Audit policy altered or logs cleared
 
-Với 4719 hoặc 1102, kiểm tra:
+For 4719 or 1102, check:
 
-- Actor có được phép thực hiện thao tác và có change record không?
-- Thay đổi làm giảm khả năng quan sát ở subcategory nào?
-- Trước đó có phiên quản trị, tiến trình hoặc thay đổi quyền đáng chú ý không?
-- Collector đã nhận được đến thời điểm nào, còn khoảng trống bằng chứng nào?
-- Sau thao tác, audit và forwarding có tiếp tục hoạt động không?
+- Was the actor permitted to perform the action and is there a change record?
+- Which subcategories had visibility reduced by the change?
+- Were there notable prior admin sessions, processes, or privilege changes?
+- Up to what timestamp did the collector receive events, and what evidence gap remains?
+- After the action, do auditing and forwarding continue working?
 
-Một cảnh báo có giá trị cần nêu cả mức độ thiếu dữ liệu, thay vì chỉ báo “log bị xóa” rồi ngừng điều tra.
+A valuable alert must quantify missing data scope rather than merely reporting "log cleared" and stopping investigation.
 
-### 11.5. Tiến trình ngoài mục đích phiên
+### 11.5. Process outside session purpose
 
-Với 4688, so sánh executable, parent process và đối số phù hợp với mục đích yêu cầu. Phát hiện dựa vào chuỗi command line phải cân nhắc đường dẫn, cách gọi hợp lệ và dữ liệu bị thiếu.
+For 4688, compare executable, parent process, and arguments against the requested purpose. Detections relying on command-line strings must account for paths, legitimate invocation patterns, and missing data.
 
-Không dùng tên một binary quen thuộc để tự xác nhận thao tác an toàn. Cũng không tự chặn mọi phiên chỉ vì thấy một công cụ quản trị; cần hành vi, asset, account và phạm vi được duyệt.
+Do not use a familiar binary name to automatically declare an operation safe. Nor should you block every session merely upon seeing an administrative tool; combine behavior, asset, account, and approved scope.
 
-## 12. Ví dụ điều tra một phiên vượt thời hạn JIT
+## 12. Example investigation of a session exceeding JIT window
 
-Giả sử PAM-2048 cho phép `CORP\adm.lan` kiểm tra dịch vụ trên APP-WIN-01 từ 03:00 đến 03:30 UTC. Đây là timeline giả định phục vụ học tập:
+Suppose PAM-2048 permits `CORP\adm.lan` to inspect a service on APP-WIN-01 from 03:00 to 03:30 UTC. This is a hypothetical study timeline:
 
-| Thời điểm UTC | Bằng chứng | Diễn giải ban đầu |
+| Time UTC | Evidence | Initial interpretation |
 | --- | --- | --- |
-| 03:00 | PAM duyệt request, ghi managed account và máy đích | Có quyền sử dụng theo phạm vi được duyệt |
-| 03:05 | 4624 type 10 trên APP-WIN-01, TargetLogonId 0x72a61 | Có phiên tương tác từ xa |
-| 03:05 | 4672 cùng máy, SubjectLogonId 0x72a61 | Phiên có đặc quyền thuộc phạm vi event |
-| 03:12 | 4688 tạo công cụ kiểm tra thông tin | Có tiến trình, cần đọc creator/target và đối số |
-| 03:30 | PAM báo hết hạn và job gỡ quyền hoàn tất | Mới chứng minh job được báo hoàn tất |
-| 03:34 | 4732 cùng máy, SubjectLogonId 0x72a61, thêm member vào Administrators | Có thay đổi membership sau thời hạn cần giải thích |
-| 03:36 | Bản sao sự kiện đến SIEM | Có độ trễ ingest phải đưa vào timeline |
+| 03:00 | PAM approves request, logs managed account and target machine | Usage permitted within approved scope |
+| 03:05 | 4624 type 10 on APP-WIN-01, TargetLogonId 0x72a61 | Remote interactive session exists |
+| 03:05 | 4672 same machine, SubjectLogonId 0x72a61 | Session holds privileges in event scope |
+| 03:12 | 4688 creates information-inspection tool | Process exists; check creator/target and arguments |
+| 03:30 | PAM logs expiration and group-removal job complete | Proves only that job reported completion |
+| 03:34 | 4732 same machine, SubjectLogonId 0x72a61, adds member to Administrators | Post-expiration membership change needing explanation |
+| 03:36 | Event copy arrives at SIEM | Ingest delay to incorporate into timeline |
 
-Trình tự điều tra:
+Investigation sequence:
 
-1. Xác nhận múi giờ, sức khỏe đồng hồ và độ trễ giữa các nguồn.
-2. Kiểm tra account SID, máy nguồn và boot context để tránh ghép nhầm Logon ID.
-3. Xác nhận dữ liệu PAM có gia hạn hoặc request bổ sung chưa được đồng bộ không.
-4. Kiểm tra 4732: actor nào yêu cầu thay đổi, nhóm nào bị thay đổi, member nào được thêm.
-5. Đối chiếu bản ghi phiên và tiến trình nếu còn; kiểm tra quy trình thu hồi thực tế.
-6. Xác minh membership và trạng thái phiên hiện tại bằng nguồn quản trị được phép.
-7. Bảo toàn bằng chứng trước khi thực hiện thao tác khắc phục theo quy trình ứng phó.
+1. Confirm timezones, clock health, and latency across sources.
+2. Verify account SID, source machine, and boot context to avoid Logon ID collisions.
+3. Confirm whether PAM has an unsynced extension or supplemental request.
+4. Inspect 4732: which actor requested the change, which group changed, which member was added.
+5. Reconcile session recordings and processes if available; inspect actual revocation workflow.
+6. Verify current membership and session state via authorized administrative sources.
+7. Preserve evidence before performing remediation steps per response procedures.
 
-Không nên viết ngay “Lan đã cố tình vượt quyền”. Kết luận tạm thời có thể là:
+Do not immediately write "Lan intentionally exceeded privileges." A provisional conclusion could be:
 
-> Máy đích ghi nhận thay đổi membership lúc 03:34 dưới ngữ cảnh phiên liên quan đến tài khoản quản trị đã được dùng trong PAM-2048. Chưa tìm thấy phê duyệt còn hiệu lực trong dữ liệu PAM hiện có. Cần xác minh ánh xạ người dùng và khả năng phiên/token tồn tại sau thu hồi.
+> The target machine recorded a membership change at 03:34 under the session context associated with the admin account used in PAM-2048. No valid approval was found in current PAM data. User mapping and post-revocation session/token persistence must be verified.
 
-Nếu kiểm tra tiếp chứng minh phiên cũ còn hiệu lực sau khi JIT gỡ nhóm, đây là vấn đề của cơ chế thực thi thời hạn. Hành động cải tiến có thể gồm giới hạn thời lượng phiên, kiểm tra chấm dứt kết nối và tái kiểm chứng quyền thực tế, tùy kiến trúc PAM.
+If further checks prove the old session remained effective after JIT removed group membership, that is a duration-enforcement defect. Improvements may include session duration caps, connection termination checks, and re-verifying effective permissions, depending on PAM architecture.
 
-## 13. Bảo quản bằng chứng và thiết kế lưu giữ
+## 13. Evidence preservation and retention design
 
-### 13.1. Quyền đọc, tính toàn vẹn và trách nhiệm
+### 13.1. Read permissions, integrity, and accountability
 
-Log có thể chứa tên tài khoản, cấu trúc hạ tầng, đối số tiến trình và dữ liệu nhạy cảm. Áp dụng least privilege cho người đọc và người quản trị log như với những tài nguyên quan trọng khác.
+Logs can contain account names, infrastructure topology, process arguments, and sensitive data. Apply least privilege to log readers and log administrators just as with other critical assets.
 
-Thiết kế trách nhiệm nên làm rõ người vận hành máy nguồn, người quản trị collector, người xây detection và người quản lý kho bằng chứng. Hạn chế việc cùng một tài khoản quản trị máy đích cũng có quyền sửa hoặc xóa mọi bản sao bằng chứng.
+Accountability design should clarify source-machine operators, collector admins, detection engineers, and evidence-store custodians. Restrict setups where the same target-machine admin account also holds rights to edit or delete all copies of evidence.
 
-Kho lưu giữ có thể sử dụng cơ chế chống sửa đổi hoặc retention lock phù hợp. Những cơ chế đó bảo vệ dữ liệu đã lưu; chúng không chứng minh máy nguồn chưa bị can thiệp trước khi tạo hoặc chuyển event.
+Repositories can use appropriate tamper-resistance or retention lock mechanisms. Those mechanisms protect stored data; they do not prove the source machine was uncompromised prior to generating or forwarding events.
 
-Một hồ sơ bằng chứng cần ghi được:
+An evidence record should capture:
 
-- Máy, kênh, provider, event ID/version, thời gian nguồn và thời gian thu nhận.
-- Cách chọn dữ liệu, khoảng thời gian truy vấn và những filter đã áp dụng.
-- Người thu thập, thời điểm thu thập, công cụ và nơi lưu.
-- Hash file xuất, lịch sử bàn giao, quyền truy cập và các lần tạo bản sao.
-- Khoảng trống dữ liệu, lỗi parser hoặc tình trạng feed có thể ảnh hưởng kết luận.
+- Machine, channel, provider, event ID/version, source timestamp, and ingest timestamp.
+- Data selection method, query time range, and applied filters.
+- Collector identity, collection time, tooling, and storage location.
+- Export file hash, custody handoff history, access permissions, and copy events.
+- Data gaps, parser errors, or feed issues that could affect conclusions.
 
-Hash giúp phát hiện thay đổi so với bản đã tính hash. Nó không tự chứng minh nguồn gốc đáng tin cậy của file hoặc thay thế lịch sử bàn giao.
+Hashes detect changes relative to the hashed copy. They do not by themselves prove trustworthy origin of the file or replace chain-of-custody records.
 
-### 13.2. Ví dụ xuất log mà không xóa nguồn
+### 13.2. Example exporting logs without deleting the source
 
-Ví dụ dưới đây giả định thư mục `C:\PAMAuditLab` đã được tạo với quyền truy cập thích hợp, file đích chưa tồn tại và người thực hiện được phép xuất Security log:
+The example below assumes `C:\PAMAuditLab` exists with appropriate access permissions, the destination file does not yet exist, and the operator is permitted to export Security logs:
 
 ```powershell
 wevtutil epl Security C:\PAMAuditLab\Security-last2h.evtx /q:"*[System[TimeCreated[timediff(@SystemTime) <= 7200000]]]" /ow:false
 Get-FileHash -LiteralPath 'C:\PAMAuditLab\Security-last2h.evtx' -Algorithm SHA256
 ```
 
-`epl` là export-log; truy vấn trên chọn cửa sổ tương đối hai giờ tại thời điểm chạy. Không dùng cửa sổ tương đối nếu cần tái lập chính xác cùng một tập dữ liệu ở thời điểm khác: khi đó cần chốt mốc UTC bắt đầu/kết thúc trong hồ sơ và truy vấn. [Microsoft: wevtutil](https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/wevtutil).
+`epl` stands for export-log; the query above selects a relative two-hour window at execution time. Do not use a relative window if you must reproduce the exact same dataset later: instead fix explicit UTC start/end timestamps in both the record and the query. [Microsoft: wevtutil](https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/wevtutil).
 
-Bản xuất đã lọc không mặc nhiên là toàn bộ log hay toàn bộ bằng chứng của vụ việc. Có thể cần kênh khác, máy khác, dữ liệu PAM và bản sao tập trung. Không xóa Security log để kiểm thử 1102 trên máy sản xuất; có thể dùng dữ liệu mẫu hoặc lab được phép thực hiện thao tác đó.
+A filtered export is not automatically the whole log or all incident evidence. Other channels, other machines, PAM data, and central copies may be required. Do not clear the Security log to test 1102 on production machines; use sample data or a lab authorized for that action.
 
-### 13.3. Dung lượng và thời gian chịu mất kết nối
+### 13.3. Capacity and disconnect tolerance
 
-Ước lượng ban đầu:
+Initial estimation:
 
 ```text
-Dung lượng/ngày ≈ EPS × byte/event trung bình × 86.400
-Cửa sổ đệm local ≈ dung lượng khả dụng / tốc độ ghi thực tế
+Daily volume ≈ EPS × average bytes/event × 86,400
+Local buffer window ≈ available capacity / actual write rate
 ```
 
-Giả sử một máy phát trung bình 20 event/giây và mỗi event được ước lượng 1.500 byte. Lưu lượng tính toán là khoảng 2,592 GB/ngày theo đơn vị thập phân, chưa tính overhead, index, bản sao hay nén. Nếu chỉ có 1 GiB dung lượng local dành cho tập dữ liệu tương đương, phép chia đơn giản cho khoảng 9,94 giờ; lưu lượng tăng đột biến sẽ làm cửa sổ này ngắn hơn.
+Suppose a machine averages 20 events/second at an estimated 1,500 bytes per event. Calculated traffic is roughly 2.592 GB/day in decimal units, before overhead, indexing, replication, or compression. With only 1 GiB of local capacity allocated to a comparable dataset, simple division yields roughly 9.94 hours; traffic spikes shorten this window.
 
-Đây là giả định phục vụ sizing, không phải benchmark Windows. Đo kích thước EVTX và lưu lượng ingest thực tế cho từng vai trò máy. Khi collector mất kết nối lâu hơn khả năng đệm, cần biết dữ liệu sẽ bị ghi đè, dừng ghi hay được lưu bằng cơ chế nào của cấu hình cụ thể.
+This is a sizing assumption, not a Windows benchmark. Measure actual EVTX sizes and ingest rates per machine role. When the collector loses connectivity longer than the buffer capacity, know whether data overwrites, stops recording, or is handled by another mechanism of that specific configuration.
 
-Thời gian lưu giữ phải xuất phát từ nhu cầu điều tra, kiểm toán, quyền riêng tư, chính sách nội bộ và ngân sách. Không tự áp một con số ngày cố định cho mọi hệ thống. Khi chọn chế độ không ghi đè hoặc xử lý tình huống log đầy, cần đánh giá cả khả năng mất audit lẫn ảnh hưởng vận hành.
+Retention periods must stem from investigative needs, audits, privacy, internal policy, and budget. Do not impose one fixed day count on every system. When choosing overwrite-disabled modes or handling log-full scenarios, evaluate both audit loss risk and operational impact.
 
-## 14. Bài thực hành: xác nhận một phiên có thể truy vết
+## 14. Practice exercise: verifying a session is traceable
 
-### Chuẩn bị
+### Preparation
 
-Sử dụng một máy Windows lab có thể quản trị, tài khoản được cấp quyền phù hợp, quyền đọc Security log và khoảng thời gian kiểm thử đã xác định. Nếu có PAM lab, chuẩn bị một request quản trị máy này và managed account được ánh xạ rõ ràng. Nếu chưa có PAM, dùng bản ghi phê duyệt giả lập và ghi rõ giới hạn của mô hình.
+Use an administrable Windows lab machine, an appropriately authorized account, Security log read access, and a defined test time window. If a PAM lab is available, prepare an admin request for this machine and a clearly mapped managed account. Without PAM, use a mock approval record and explicitly note the model's limitations.
 
-### Thực hiện
+### Execution
 
-1. Ghi lại audit policy hiện hành, vai trò máy, múi giờ và cấu hình Security log.
-2. Xác nhận các subcategory cần thiết; áp dụng thay đổi lab nếu đang thiếu.
-3. Đăng nhập bằng đường truy cập đã được phép và ghi mốc bắt đầu UTC.
-4. Chạy `whoami.exe /user` và `cmd.exe /c ver` để tạo các tiến trình đơn giản.
-5. Tìm 4624 của phiên; ghi account SID, LogonType và TargetLogonId.
-6. Tìm 4672 nếu ngữ cảnh phiên có đặc quyền thuộc phạm vi event; giải thích nếu không có.
-7. Tìm 4688 tương ứng với executable vừa chạy, phân biệt creator và target khi có.
-8. Nếu command line trống, kiểm tra policy liên quan và schema trước khi đánh giá pipeline lỗi.
-9. Nếu có collector/SIEM, tìm bản sao và đo độ trễ theo từng chặng.
-10. Kết thúc phiên theo quy trình và đối chiếu dấu vết kết thúc quan sát được.
-11. Ghi một timeline cùng những điểm chưa chứng minh được; phục hồi thay đổi lab theo cấu hình ban đầu.
+1. Record current audit policy, machine role, timezone, and Security log settings.
+2. Verify needed subcategories; apply lab adjustments if missing.
+3. Sign in via the permitted access path and note the UTC start timestamp.
+4. Run `whoami.exe /user` and `cmd.exe /c ver` to generate simple processes.
+5. Locate 4624 for the session; record account SID, LogonType, and TargetLogonId.
+6. Locate 4672 if session context holds event-scoped privileges; explain if absent.
+7. Locate 4688 matching the executables run, distinguishing creator and target when present.
+8. If command line is empty, check related policy and schema before judging the pipeline broken.
+9. If collector/SIEM exists, locate the copy and measure hop-by-hop latency.
+10. End the session per procedure and reconcile observed termination trails.
+11. Write a timeline noting unverified points; restore lab changes to baseline configuration.
 
-### Điều kiện hoàn thành
+### Completion criteria
 
-Bài thực hành đạt mục tiêu khi người học có thể chỉ ra nguồn của từng bằng chứng, giải thích cách ghép phiên, xác nhận ít nhất một tiến trình được quan sát và nêu rõ giới hạn của kết luận.
+The exercise meets goals when the learner can identify the source of each piece of evidence, explain session correlation, confirm at least one observed process, and state the limits of conclusions.
 
-Không yêu cầu mọi lab đều có 4672, mọi field đều có giá trị hoặc mọi phiên đều có đủ dấu vết kết thúc. Nếu một điều kiện không thỏa, cần phân tích nguyên nhân thay vì tạo hoặc sửa bằng chứng để làm timeline trông đầy đủ.
+Not every lab needs 4672, every field populated, or full termination trails for every session. If a condition is unmet, analyze the cause instead of fabricating or altering evidence to make the timeline look complete.
 
-Một báo cáo tối thiểu nên trả lời: “Ai được cấp quyền?”, “Windows quan sát được account nào?”, “Trên máy nào?”, “Tiến trình nào đã được tạo?”, “Có bằng chứng phê duyệt và thu hồi tương ứng không?”, “Dữ liệu nào còn thiếu?”.
+A minimal report should answer: "Who was granted privilege?", "Which account did Windows observe?", "On which machine?", "Which processes were created?", "Is there matching approval and revocation evidence?", and "Which data is still missing?".
 
-## 15. Lỗi thường gặp và hướng kiểm tra
+## 15. Common issues and troubleshooting checks
 
-| Hiện tượng | Giải thích có thể có | Hướng kiểm tra |
+| Symptom | Possible explanation | Check direction |
 | --- | --- | --- |
-| Không thấy 4688 sau thao tác | Policy chưa hiệu lực, đọc sai máy/khoảng thời gian, thao tác không tạo tiến trình mới | Kiểm tra auditpol, tạo executable vô hại, đọc local log trước |
-| Có 4688 nhưng CommandLine rỗng | Chưa bật policy command line, khác schema hoặc thiếu field trong parser | Đối chiếu XML gốc và GPO có hiệu lực |
-| Local có event nhưng collector không có | Filter, quyền đọc kênh, kết nối hoặc subscription có vấn đề | Kiểm tra từng chặng; không đổi audit policy một cách ngẫu nhiên |
-| Collector có event nhưng SIEM thiếu actor | Parser ánh xạ sai field hoặc bỏ UserData | So schema/version; thử dữ liệu 1102 và 4732 riêng |
-| Nhiều 4672 từ SYSTEM | Hoạt động bình thường của các phiên hệ thống | Dùng account inventory và ngữ cảnh; tránh cảnh báo từng event |
-| 4648 xuất hiện nhưng không có đăng nhập thành công ở đích | Đây là lần thử, đích khác hoặc dữ liệu đích chưa được thu | Tìm kết quả và kiểm tra sức khỏe nguồn trước khi kết luận |
-| Thấy cùng Logon ID ở nhiều máy | Logon ID không phải khóa toàn cục | Ghép thêm computer, boot context và thời gian |
-| Có JIT hết hạn nhưng còn hành động | Thu hồi chưa tác động mọi phiên/token hoặc có gia hạn chưa đồng bộ | Kiểm tra phiên thực tế, job thu hồi và dữ liệu PAM |
-| Không có cảnh báo ngoài giờ | Có thể thiếu dữ liệu, múi giờ sai hoặc rule chưa phủ hành vi | Kiểm thử event nguồn đến cảnh báo bằng tình huống đã biết |
-| Không thấy logoff | Mất event, ngắt kết nối, crash hoặc chọn thiếu nhóm event | Không đồng nhất việc thiếu logoff với việc phiên còn sống |
-| Audit file/registry không có dữ liệu | Thiếu SACL hoặc không đúng loại thao tác | Kiểm tra cả policy và SACL trên đúng đối tượng |
+| No 4688 after action | Policy not effective, wrong machine/time range, action spawned no new process | Check auditpol, spawn harmless executable, read local log first |
+| 4688 present but CommandLine empty | Command-line policy disabled, schema difference, or parser missing field | Compare raw XML and effective GPO |
+| Event exists locally but not on collector | Filter, channel read permissions, connectivity, or subscription issue | Check each hop; avoid randomly flipping audit policy |
+| Collector has event but SIEM lacks actor | Parser maps wrong field or drops UserData | Check schema/version; test 1102 and 4732 separately |
+| Many 4672 events from SYSTEM | Normal system session activity | Use account inventory and context; avoid alerting per event |
+| 4648 appears without successful target logon | It is an attempt, different target, or target data uncollected | Locate outcome and check source health before concluding |
+| Same Logon ID seen across machines | Logon ID is not a global key | Join with computer, boot context, and timestamp |
+| JIT expired yet actions continue | Revocation missed existing sessions/tokens or unsynced extension | Check live sessions, revocation job, and PAM data |
+| No after-hours alert | Missing data, wrong timezone, or rule misses behavior | Test source event through to alert with known scenario |
+| No logoff seen | Dropped event, disconnect, crash, or event IDs omitted | Do not equate missing logoff with session still alive |
+| File/registry audit yields no data | Missing SACL or wrong operation type | Check both policy and SACL on exact object |
 
-## 16. Tiêu chí đánh giá một thiết kế Windows audit cho PAM
+## 16. Criteria for evaluating a Windows audit design for PAM
 
-Một thiết kế có thể vận hành cần chứng minh được những điểm sau:
+An operational design must demonstrate the following:
 
-- Phạm vi tài sản và tài khoản đặc quyền được kiểm kê; máy mới hoặc máy rời phạm vi đều có quy trình cập nhật.
-- Audit policy gắn với hành vi cần quan sát và được kiểm tra trên máy thực tế.
-- Nguồn Windows và PAM có đủ dữ liệu để ghép phiên, đồng thời thể hiện rõ trường hợp không thể quy về một người.
-- Detection phân biệt quyền được gán, lần thử đăng nhập, tiến trình được tạo và kết quả thao tác.
-- Pipeline giữ provider, event ID, version, thời gian nguồn và payload cần thiết; mất hoặc trễ dữ liệu có thể được phát hiện.
-- Bằng chứng được bảo vệ, có thể truy xuất trong thời gian cần thiết và có hồ sơ bàn giao.
-- Quy trình thu hồi JIT được xác nhận bằng trạng thái thực tế; không chỉ dựa vào thông báo “job thành công”.
-- Có bài kiểm thử end-to-end định kỳ và người chịu trách nhiệm xử lý khi một mắt xích không đạt.
+- Asset scope and privileged accounts are inventoried; new or decommissioned machines follow update workflows.
+- Audit policies map to behaviors to observe and are verified on actual machines.
+- Windows and PAM sources contain sufficient data to join sessions while explicitly flagging cases that cannot be attributed to one person.
+- Detections distinguish assigned privileges, logon attempts, created processes, and operation outcomes.
+- Pipeline preserves provider, event ID, version, source timestamp, and required payload; data loss or delay is detectable.
+- Evidence is protected, queryable for the required duration, and has custody records.
+- JIT revocation workflows are confirmed by actual state, not solely by "job succeeded" messages.
+- Periodic end-to-end tests exist with an assigned owner to resolve failed links.
 
-Giá trị của Windows event audit trong PAM nằm ở khả năng trả lời câu hỏi cụ thể bằng bằng chứng có ngữ cảnh. Một chuỗi sự kiện được đọc đúng giúp đánh giá least privilege, kiểm tra giới hạn phiên đặc quyền, xác minh hoạt động dùng credential và hỗ trợ ứng phó sự cố trên hạ tầng Windows.
+The value of Windows event auditing in PAM lies in answering specific questions with contextualized evidence. Properly read event chains help assess least privilege, check privileged session boundaries, verify credential usage, and support incident response across Windows infrastructure.

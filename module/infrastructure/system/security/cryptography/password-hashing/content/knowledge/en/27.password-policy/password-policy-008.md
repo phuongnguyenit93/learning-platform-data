@@ -1,45 +1,45 @@
-# Đánh giá hiệu quả password policy: đo bảo mật, khả năng sử dụng và chi phí vận hành
+# Evaluating password policy effectiveness: measuring security, usability, and operational cost
 
-## 1. Bài toán: policy nghiêm ngặt hơn có chắc an toàn hơn?
+## 1. The problem: does a stricter policy automatically mean better security?
 
-Trong chương **Chính sách mật khẩu**, chủ đề **“Đánh giá hiệu quả policy”** tập trung vào câu hỏi thực tế: **làm sao biết một quy định mật khẩu mới đang giảm rủi ro, thay vì chỉ khiến người dùng khó đăng ký hoặc tăng chi phí vận hành?**
+In the **Password Policy** chapter, the **"Evaluating policy effectiveness"** topic focuses on a practical question: **how do we know a new password rule actually reduces risk, rather than merely making sign-up harder or raising operational cost?**
 
-Ví dụ, một sản phẩm yêu cầu mật khẩu gồm chữ hoa, chữ thường, số và ký tự đặc biệt; ba tháng sau, tỷ lệ nhập sai và yêu cầu đặt lại mật khẩu đều tăng. Không thể suy ra chỉ từ độ phức tạp hình thức rằng tài khoản đã an toàn hơn. Ngược lại, một chính sách cho phép passphrase dài, khuyến khích trình quản lý mật khẩu và chặn chuỗi đã bị lộ có thể **ít quy tắc hơn nhưng cho kết quả tốt hơn**.
+For example, a product mandates uppercase letters, lowercase letters, digits, and special characters; three months later, typo rates and password reset requests both rise. Formal complexity alone cannot prove accounts grew safer. Conversely, a policy allowing long passphrases, encouraging password managers, and blocking exposed strings may have **fewer rules yet yield better outcomes**.
 
-Đây là phần ứng dụng của module **SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING**: lưu và xác minh mật khẩu trước nguy cơ dò đoán ngoại tuyến, phân biệt password hashing với mã hóa thông thường, so sánh **Argon2id, bcrypt, scrypt, PBKDF2**, dùng salt, chọn chi phí tính toán, nâng cấp hash và bảo vệ luồng đăng nhập. Đánh giá policy phải xem **cả chất lượng mật khẩu đầu vào, bảo vệ password hash và hoạt động xác thực thực tế**.
+This is the applied side of module **SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING**: storing and verifying passwords against offline guessing, distinguishing password hashing from general-purpose encryption, comparing **Argon2id, bcrypt, scrypt, and PBKDF2**, using salts, tuning computation cost, upgrading hashes, and protecting login flows. Policy evaluation must examine **input password quality, password hash protection, and live authentication behavior together**.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Định nghĩa “hiệu quả policy” theo **kết quả bảo mật, trải nghiệm người dùng và chi phí vận hành**.
-2. Phân biệt các mối đe dọa: dò đoán ngoại tuyến, brute-force trực tuyến, credential stuffing và phishing.
-3. Xây dựng bộ chỉ số có **tử số, mẫu số, cửa sổ thời gian và nhóm đối tượng** rõ ràng.
-4. Đo mật khẩu yếu/bị lộ mà **không đưa mật khẩu nguyên văn hoặc hash nhạy cảm vào analytics**.
-5. Đánh giá các quy tắc về độ dài, blocklist, password managers, nhập liệu Unicode, throttling và MFA.
-6. Xác định giới hạn của việc dùng tỷ lệ account takeover làm thước đo cho một thay đổi nhỏ.
-7. Thiết kế thí nghiệm hoặc rollout an toàn với giả thuyết, nhóm so sánh và guardrail.
-8. Minh họa phép tính chỉ số bằng SQL/Python trên dữ liệu tổng hợp giả định.
-9. Thiết lập giám sát, tiêu chí rollback và cải tiến chính sách theo chu kỳ.
+1. Define "policy effectiveness" across **security outcomes, user experience, and operational cost**.
+2. Distinguish threats: offline guessing, online brute force, credential stuffing, and phishing.
+3. Build metrics with explicit **numerators, denominators, time windows, and target populations**.
+4. Measure weak/exposed passwords **without sending plaintext passwords or sensitive hashes into analytics**.
+5. Evaluate rules covering length, blocklists, password managers, Unicode input, throttling, and MFA.
+6. Identify the limits of using account takeover rates to measure small changes.
+7. Design safe experiments or rollouts with hypotheses, comparison groups, and guardrails.
+8. Illustrate metric calculations in SQL/Python on hypothetical aggregated data.
+9. Establish monitoring, rollback criteria, and iterative policy improvement.
 
-## 2. Phân biệt ba nghĩa của “policy”
+## 2. Distinguishing three meanings of "policy"
 
-Trong thực tế, **password policy** không chỉ là regex của ô “Mật khẩu mới”. Có ít nhất ba lớp cần được phân biệt khi đo hiệu quả.
+In practice, **password policy** is more than a regex on the "New password" field. At least three layers must be separated when measuring effectiveness.
 
-| Lớp | Ví dụ | Rủi ro được xử lý | Không thể thay thế |
+| Layer | Examples | Risks addressed | Cannot replace |
 |---|---|---|---|
-| **Chính sách lựa chọn mật khẩu** | Độ dài tối thiểu, hỗ trợ passphrase, denylist password đã lộ, giới hạn đầu vào hợp lý | Password dễ đoán, dùng lại mật khẩu phổ biến | KDF và bảo vệ login |
-| **Chính sách lưu password hash** | Argon2id/scrypt/bcrypt/PBKDF2, salt ngẫu nhiên riêng, work factor, version/rehash | Dò đoán **ngoại tuyến** sau khi có dump hash | Chất lượng password và MFA |
-| **Chính sách xác thực và vòng đời** | Rate limiting, phát hiện credential stuffing, MFA/passkeys, reset/recovery, session revocation | Tấn công **trực tuyến**, chiếm phiên, lạm dụng recovery | Hashing mạnh khi DB lộ |
+| **Password selection policy** | Minimum length, passphrase support, breached-password denylist, reasonable input bounds | Guessable passwords, reuse of common strings | KDFs and login protection |
+| **Password hash storage policy** | Argon2id/scrypt/bcrypt/PBKDF2, unique random salts, work factors, versioning/rehashing | **Offline guessing** after a hash dump leaks | Password quality and MFA |
+| **Authentication and lifecycle policy** | Rate limiting, credential-stuffing detection, MFA/passkeys, reset/recovery, session revocation | **Online attacks**, session hijacking, recovery abuse | Strong hashing when DB leaks |
 
-Một tổ chức có thể áp dụng chặn password bị lộ rất hiệu quả nhưng vẫn dùng một hash nhanh, không có salt; như vậy rủi ro offline vẫn cao. Hoặc có Argon2id với cost cao nhưng để endpoint đăng nhập không rate limit; đó là một vấn đề khác.
+An organization might block breached passwords effectively yet still store fast, unsalted hashes—leaving offline risk high. Or it might run high-cost Argon2id while leaving the login endpoint un-throttled—a different vulnerability.
 
-**Nguyên tắc đánh giá:** gắn **mỗi điều khiển với threat model và chỉ số đích của chính nó**, rồi xem các tương tác giữa chúng. Tránh gộp tất cả vào một điểm “password strength = 90/100”.
+**Evaluation principle:** tie **each control to its own threat model and target metric**, then examine interactions across layers. Avoid collapsing everything into a single "password strength = 90/100" score.
 
-### 2.1. Policy phải có phiên bản
+### 2.1. Policies must be versioned
 
-Một phiên bản chính sách có thể được mô tả ở mức cấu hình:
+A policy version can be expressed at configuration level:
 
 ```yaml
-# Ví dụ minh họa — không phải cấu hình production được khuyến nghị.
+# Illustrative example — not a recommended production configuration.
 policy_id: password-policy-v3
 minimum_length: 14
 allow_spaces_and_unicode: true
@@ -52,153 +52,153 @@ hash_profile: benchmarked-profile-2026
 login_anti_abuse_profile: adaptive-v2
 ```
 
-Các giá trị trong ví dụ **chỉ phục vụ phân tích**, không phải bộ ngưỡng áp dụng cho mọi ứng dụng. Khi so sánh kết quả, cần biết mỗi nhóm đã chịu **phiên bản policy nào**, có thay đổi KDF, UX hay rate limiting đồng thời không.
+Values in this example are **strictly for analysis**, not thresholds prescribed for every app. When comparing outcomes, track which **policy version** each cohort experienced and whether KDF, UX, or rate limiting changed simultaneously.
 
-Nếu nhiều thay đổi được bật cùng lúc, dữ liệu quan sát có thể cho thấy **tác động của cả gói**, nhưng khó kết luận riêng phần nào tạo ra cải thiện.
+If multiple changes launch together, observational data reflects the **combined bundle's impact**, making it hard to isolate which piece drove the improvement.
 
-## 3. Đặt threat model trước khi chọn KPI
+## 3. Anchor the threat model before picking KPIs
 
-### 3.1. Bốn tình huống có mục tiêu phòng vệ khác nhau
+### 3.1. Four scenarios with different defensive goals
 
-| Mối đe dọa | Đối thủ có gì? | Điều khiển quan trọng | Kết quả nên quan sát |
+| Threat | What the adversary has | Key controls | Outcomes to observe |
 |---|---|---|---|
-| **Dò đoán ngoại tuyến** | Bản dump password hash, salt và metadata | Password đủ khó đoán; Argon2id/scrypt/bcrypt/PBKDF2, salt/cost phù hợp | Tỷ lệ password yếu trong credential mới, phân bố KDF profile, benchmark chi phí |
-| **Credential stuffing** | Danh sách username/password bị lộ ở dịch vụ khác | Blocklist mật khẩu đã lộ, MFA/passkeys, chống lạm dụng, phát hiện rủi ro | Tỷ lệ đăng nhập trái phép đã xác nhận, thử nghiệm từ credential bị lộ, phản ứng của anti-abuse |
-| **Brute-force trực tuyến** | Quyền gửi nhiều yêu cầu tới login API | Rate limiting, throttling, MFA, phát hiện bot | Yêu cầu bị chặn, tỷ lệ tài khoản bị khóa nhầm, mức độ xử lý dưới tải |
-| **Phishing hoặc chiếm phiên** | Link giả, kẻ tấn công lừa nhập OTP hoặc lấy bearer token | Passkey/phishing-resistant MFA, step-up, session revocation | Sự cố phishing, thời gian thu hồi token, tỷ lệ sử dụng xác thực mạnh |
+| **Offline guessing** | Dump of password hashes, salts, and metadata | Hard-to-guess passwords; Argon2id/scrypt/bcrypt/PBKDF2, proper salt/cost | Weak-password rate in new credentials, KDF profile distribution, cost benchmarks |
+| **Credential stuffing** | Username/password pairs leaked from other services | Breached-password blocklists, MFA/passkeys, anti-abuse, risk detection | Confirmed unauthorized logins, breached-credential attempts, anti-abuse reactions |
+| **Online brute force** | Ability to send many requests to the login API | Rate limiting, throttling, MFA, bot detection | Blocked requests, false-positive lockouts, behavior under load |
+| **Phishing or session theft** | Fake links, tricking OTP entry, or stealing bearer tokens | Passkeys/phishing-resistant MFA, step-up, session revocation | Phishing incidents, token revocation lag, strong-auth adoption |
 
-**Không có KPI đơn lẻ nào** chứng minh phòng thủ trước cả bốn nhóm. Ví dụ, độ dài mật khẩu lớn hơn không trực tiếp giải quyết việc người dùng nhập password vào website giả, và rate limiting không ngăn đối thủ có bản dump thực hiện đoán ngoại tuyến.
+**No single KPI** proves defense against all four categories. Longer passwords do not directly stop a user from typing into a phishing page, and rate limiting cannot stop offline cracking once a dump is stolen.
 
-### 3.2. Phân biệt dẫn xuất mật khẩu với lựa chọn mật khẩu
+### 3.2. Distinguishing password derivation from password selection
 
-- **Password policy:** quyết định password mới có được chấp nhận không.
-- **Password KDF:** biến password thành verifier có chi phí đoán hợp lý khi DB bị lộ.
-- **Salt:** ngẫu nhiên riêng cho mỗi lần tạo hash, khiến các bản ghi cùng mật khẩu không có cùng kết quả KDF thông thường.
-- **Pepper (nếu dùng):** bí mật phía server, quản lý riêng; không thay salt/KDF.
-- **MFA/passkey:** giảm khả năng password đơn lẻ đủ để chiếm tài khoản.
-- **Recovery:** có thể tạo đường yếu dù login chính mạnh.
+- **Password policy:** decides whether a proposed new password is accepted.
+- **Password KDF:** turns the password into a verifier with meaningful guessing cost if the DB leaks.
+- **Salt:** unique per-hash randomness ensuring identical passwords do not yield identical typical KDF outputs.
+- **Pepper (if used):** server-side secret managed separately; never replaces salt/KDF.
+- **MFA/passkeys:** reduce the chance a password alone suffices to compromise an account.
+- **Recovery:** can expose a weak backdoor even when primary login is strong.
 
-Hiệu quả cần được đo **theo lớp bảo vệ**, nhưng khi đánh giá rủi ro tài khoản phải kiểm tra **đường yếu nhất vẫn được phép**.
+Effectiveness must be measured **per defensive layer**, while account risk assessments must inspect the **weakest permitted path**.
 
-## 4. Định nghĩa một policy “hiệu quả”
+## 4. Defining an "effective" policy
 
-Một policy hiệu quả nên đạt đồng thời các mục tiêu:
+An effective policy should achieve these objectives simultaneously:
 
-1. **Giảm mật khẩu có khả năng bị đoán cao:** chặn mật khẩu phổ biến/đã lộ và tránh những quy tắc tạo mẫu dễ dự đoán.
-2. **Không tạo động cơ dùng lại mật khẩu:** người dùng có thể dùng password manager, tạo chuỗi riêng cho từng dịch vụ.
-3. **Đăng ký/đổi/reset mật khẩu không khó hơn cần thiết:** thông báo lỗi rõ và hỗ trợ passphrase, Unicode theo chính sách.
-4. **Duy trì khả năng đăng nhập hợp lệ:** không tăng lỗi input, khóa nhầm tài khoản hay recovery tickets ngoài mức chấp nhận.
-5. **Chống tấn công có hiệu suất hợp lý:** KDF đủ đắt với đối thủ offline nhưng phù hợp ngân sách CPU/RAM server.
-6. **Không phát sinh đường bypass:** admin/helpdesk/mobile/legacy API phải enforce chính sách nhất quán.
-7. **Có thể đo và cải thiện:** event, version, cohort và telemetry đủ để phân tích mà không thu thập mật khẩu hoặc secret.
+1. **Reduce highly guessable passwords:** block common/breached passwords and eliminate rules that breed predictable patterns.
+2. **Avoid incentivizing password reuse:** enable password managers to generate unique strings per service.
+3. **Keep sign-up/change/reset friction reasonable:** provide clear errors and support passphrases and Unicode per policy.
+4. **Preserve legitimate login success:** avoid driving up input failures, false lockouts, or recovery tickets beyond acceptable bounds.
+5. **Defend at sustainable resource cost:** keep KDFs costly for offline attackers while fitting server CPU/RAM budgets.
+6. **Prevent bypass paths:** enforce consistently across admin, helpdesk, mobile, and legacy APIs.
+7. **Stay measurable and improvable:** emit sufficient events, versions, cohorts, and telemetry without collecting passwords or secrets.
 
-Một sai lầm quản lý là tối ưu **một chỉ số đẹp** (ví dụ “100% password có ký tự đặc biệt”) thay vì **outcome** (ít mật khẩu dễ đoán và ít tài khoản bị chiếm hơn, với trải nghiệm chấp nhận được).
+A management mistake is optimizing a **vanity metric** (e.g., "100% of passwords contain a special character") instead of **outcomes** (fewer guessable passwords and fewer compromised accounts, with acceptable UX).
 
-### 4.1. Dùng mục tiêu chính và guardrails
+### 4.1. Pairing primary goals with guardrails
 
-Ví dụ giả thuyết:
+Example hypothesis:
 
-> “Cho phép passphrase dài, không ép mẫu ký tự và từ chối mật khẩu đã biết bị lộ sẽ giảm tỷ lệ mật khẩu yếu trong những credential mới, đồng thời không làm tăng tỷ lệ bỏ dở đăng ký và lỗi recovery.”
+> "Allowing long passphrases, dropping rigid character-class rules, and rejecting known breached passwords will reduce the weak-password rate in new credentials without increasing registration abandonment or recovery errors."
 
-Cần định nghĩa ít nhất:
+Define at least:
 
-- **Mục tiêu bảo mật:** tỷ lệ credential mới được đánh giá là phổ biến/đã lộ trong một **tập đối chiếu độc lập**.
-- **Guardrail UX:** tỷ lệ hoàn tất đăng ký, số lần thử password trước khi đạt policy, thất bại đăng nhập hợp lệ.
-- **Guardrail vận hành:** thời gian verify KDF, RAM đồng thời, tỷ lệ 429/503 không mong muốn, support/recovery.
-- **Guardrail riêng tư:** tuyệt đối không log password, raw hash hoặc token ở pipeline đo.
+- **Security goal:** rate of new credentials flagged as common/breached against an **independent reference dataset**.
+- **UX guardrails:** registration completion rate, attempts needed to pass policy, legitimate login failure rate.
+- **Operational guardrails:** KDF verify latency, concurrent RAM, unexpected 429/503 rates, support/recovery volume.
+- **Privacy guardrail:** strictly zero passwords, raw hashes, or tokens logged anywhere in the measurement pipeline.
 
-Nếu chỉ đo tổng số password bị chặn, một policy chặn nhiều **chưa chắc tốt**: nó có thể đang chặn cả chuỗi mạnh vì lỗi parser hoặc buộc người dùng thêm ký tự theo mẫu dự đoán được.
+Measuring solely total blocked passwords is misleading: a policy blocking 35% of inputs **may not be better** if parser bugs block strong strings or push users into predictable substitutions.
 
-## 5. Ma trận KPI: đo gì và chia cho mẫu số nào?
+## 5. KPI matrix: what to measure and what denominator to use
 
-Bảng dưới đây là khung thiết kế, **không phải bộ benchmark chuẩn cho mọi tổ chức**.
+The table below is a design framework, **not a universal benchmark suite**.
 
-| Nhóm | Chỉ số | Tử số / mẫu số đề xuất | Cách diễn giải |
+| Category | Metric | Suggested numerator / denominator | Interpretation |
 |---|---|---|---|
-| **Chất lượng password** | Tỷ lệ credential mới khớp tập password bị lộ trong kiểm tra độc lập | Số credential được đánh giá có match / số credential đủ điều kiện và đã được đánh giá | Thấp hơn thường tốt, nhưng phụ thuộc độ mới/tập tham chiếu |
-| **Chất lượng password** | Tỷ lệ password phổ biến bị chặn khi chọn | Số đề xuất bị chặn theo blocklist / tổng đề xuất password được kiểm tra | Phản ánh hành vi đề xuất; không tự là tỷ lệ tài khoản rủi ro |
-| **Đăng ký** | Completion rate | Số hành trình đăng ký hoàn tất / số hành trình đủ điều kiện bắt đầu | Cần phân biệt người bỏ dở vì password và nguyên nhân khác |
-| **Đổi/reset** | Password-setting success | Số luồng đổi/reset hoàn tất / số luồng hợp lệ bắt đầu | Theo dõi kèm bước MFA, mail và lỗi kỹ thuật |
-| **Trải nghiệm** | Số lần nhập password đến khi hợp lệ | Số đề xuất trên mỗi luồng hoàn thành; p50/p90 | Nhiều lần thử có thể phản ánh UX/policy khó hiểu |
-| **Trải nghiệm** | Recovery support incidence | Số account cần hỗ trợ / số account mới hoặc số account hoạt động trong cửa sổ | Mẫu số và cửa sổ phải cố định |
-| **Đăng nhập** | Legitimate login success | Số lần login hợp lệ thành công / các lần login hợp lệ đã được xác định | Khó gắn nhãn người thật vs bot; cần nguồn nhãn đáng tin |
-| **Anti-abuse** | False-positive challenge/lockout | Số người hợp lệ bị chặn nhầm / người hợp lệ có cơ hội đăng nhập | Không tính mọi 429 là ngăn tấn công thành công |
-| **Sự cố** | Account takeover xác nhận | Số sự cố xác nhận / active account-months hoặc user-years | Hiếm, bị ảnh hưởng bởi phát hiện và cách báo cáo |
-| **KDF** | p95/p99 verify latency | Phân bố thời gian verify KDF / mỗi phép verify hợp lệ | Tách queue wait với thời gian thư viện chạy |
-| **KDF** | Peak memory/CPU và saturation | Dung lượng đo được theo node/pod và tải | Phải xét số KDF song song |
-| **Recovery/phiên** | Revocation effectiveness | Token cũ bị từ chối / các trường hợp token cũ được thử trong bài kiểm thử | Cần đo tại API sử dụng token, không chỉ DB |
-| **Bảo mật dữ liệu** | Secret exposure in telemetry | Số sự kiện lộ được phát hiện / tập bề mặt được kiểm thử | Mục tiêu thiết kế là không có secret trong telemetry |
+| **Password quality** | New credentials matching breached set in independent check | Evaluated credentials matching / eligible evaluated credentials | Lower is usually better, subject to dataset freshness/coverage |
+| **Password quality** | Common passwords blocked at selection | Proposals blocked by blocklist / total password proposals checked | Reflects proposal behavior; not directly the at-risk account rate |
+| **Registration** | Completion rate | Completed sign-ups / eligible started sign-ups | Separate password-caused drop-offs from other steps |
+| **Change/reset** | Password-setting success | Completed change/reset flows / valid started flows | Track alongside MFA, email, and backend errors |
+| **Usability** | Attempts until accepted | Proposals per completed flow; p50/p90 | High retry counts signal confusing UX or policies |
+| **Usability** | Recovery support incidence | Accounts needing support / new or active accounts in window | Keep denominator and window fixed |
+| **Login** | Legitimate login success | Successful legitimate logins / identified legitimate attempts | Labeling humans vs. bots is hard; requires reliable ground truth |
+| **Anti-abuse** | False-positive challenge/lockout | Legitimate users falsely blocked / legitimate users attempting sign-in | Never count every 429 as a stopped attack |
+| **Incidents** | Confirmed account takeovers | Confirmed incidents / active account-months or user-years | Rare; influenced by detection and reporting coverage |
+| **KDF** | p95/p99 verify latency | Distribution of KDF verify duration / valid verification calls | Separate queue wait from native library runtime |
+| **KDF** | Peak memory/CPU and saturation | Measured usage per node/pod under load | Account for concurrent KDF operations |
+| **Recovery/session** | Revocation effectiveness | Rejected old tokens / test probes using old tokens | Measure at token-consuming APIs, not just DB writes |
+| **Data security** | Secret exposure in telemetry | Detected exposure events / inspected telemetry surfaces | Design target is zero secrets in telemetry |
 
-### 5.1. Luôn ghi rõ bốn yếu tố
+### 5.1. Always specify four elements
 
-Mỗi KPI phải có:
+Every KPI needs:
 
-1. **Population:** nhóm tài khoản/luồng nào đủ điều kiện?
-2. **Numerator:** sự kiện gì được đếm, có loại trừ duplicate/retry?
-3. **Denominator:** tổng người, tổng phiên, tổng đề xuất hay tổng sự kiện?
-4. **Time window:** một ngày, một tuần, 30 ngày sau đăng ký hoặc nhiều tháng?
+1. **Population:** which accounts/flows are eligible?
+2. **Numerator:** what event counts, excluding duplicates/retries?
+3. **Denominator:** total users, flows, proposals, or events?
+4. **Time window:** one day, one week, 30 days post-signup, or multiple months?
 
-Ví dụ, `blocked_password_attempts / signup_starts` có thể lớn hơn 100% vì một người thử nhiều password. Đó không phải lỗi nếu chỉ số đã được định nghĩa là **attempts per start**, nhưng **không được gắn nhãn** “% người dùng bị chặn”.
+For instance, `blocked_password_attempts / signup_starts` can exceed 100% when one user tries multiple passwords. That is valid if defined as **attempts per start**, yet must **never be mislabeled** as "% of users blocked".
 
-### 5.2. Đơn vị người, phiên và đề xuất không hoán đổi
+### 5.2. Users, flows, and attempts are not interchangeable
 
-- **Account-level:** mỗi tài khoản được đếm một lần trong cửa sổ.
-- **Flow-level:** mỗi lần bắt đầu đăng ký/đổi/reset là một đơn vị.
-- **Attempt-level:** mỗi password đề xuất hoặc mỗi login attempt; một người có thể tạo nhiều lần.
-- **Request-level:** API request, bao gồm retry, bot traffic hoặc preflight.
-- **Account-time:** mỗi tài khoản đóng góp thời gian phơi nhiễm rủi ro.
+- **Account-level:** each account counted once per window.
+- **Flow-level:** each started registration/change/reset journey is one unit.
+- **Attempt-level:** each proposed password or login attempt; one user can generate many.
+- **Request-level:** API requests, including retries, bot traffic, and preflights.
+- **Account-time:** exposure time contributed by each account.
 
-Lẫn lộn các đơn vị này gây kết luận sai. Chính sách mới có thể làm số đề xuất tăng, nhưng tỷ lệ hoàn tất account không đổi; tùy mục tiêu, hai kết quả đó có ý nghĩa khác nhau.
+Mixing these units distorts conclusions. A new policy might raise proposals while leaving account completion unchanged; depending on the question, those mean very different things.
 
-## 6. Đo độ mạnh password mà không thu thập password
+## 6. Measuring password strength without collecting passwords
 
-### 6.1. Không tạo kho password thứ hai cho analytics
+### 6.1. Never build a second password store for analytics
 
-Không lưu mật khẩu ứng viên trong event stream, error report, log, A/B platform hoặc data warehouse chỉ để phân tích policy. Thậm chí **toàn bộ SHA-1/SHA-256 không salt của mật khẩu** hoặc **password hash đã lưu** đều có thể là dữ liệu nhạy cảm, hữu ích cho dò đoán ngoại tuyến.
+Never store candidate passwords in event streams, error reports, logs, A/B platforms, or data warehouses to analyze policy. Even **full unsalted SHA-1/SHA-256 digests of passwords** or **stored password hashes** are sensitive data useful for offline guessing.
 
-Một luồng đo tối thiểu có thể chạy:
+A minimized measurement flow can work like:
 
 ```text
-Người dùng chọn password
-    -> Auth service kiểm tra policy trong bộ nhớ
-    -> Trả quyết định ACCEPT / REJECT / UNKNOWN
-    -> Gửi event chỉ chứa:
+User proposes password
+    -> Auth service evaluates policy in memory
+    -> Returns ACCEPT / REJECT / UNKNOWN decision
+    -> Emits event containing only:
        policy_id, cohort_id, reason_code,
-       coarse_length_bucket, flow_id/pseudonymous unit nếu thật cần,
-       event_time (đã giảm độ chính xác nếu phù hợp)
-    -> Không gửi password, fingerprint nhanh, salt/digest, OTP hay token
+       coarse_length_bucket, flow_id/pseudonymous unit if strictly needed,
+       event_time (coarsened if appropriate)
+    -> Never emits password, fast fingerprint, salt/digest, OTP, or token
 ```
 
-Nếu event chứa định danh người dùng hoặc bucket rất chi tiết, vẫn cần kiểm soát **quyền truy cập, retention, minimization và khả năng liên kết**. Không phải cứ thay password bằng `length_bucket` là mọi dữ liệu trở nên vô hại.
+Even when events hold user IDs or fine-grained buckets, enforce **access controls, retention, minimization, and linkability protections**. Swapping passwords for `length_bucket` does not make everything automatically harmless.
 
-### 6.2. Cách kiểm tra mật khẩu đã lộ
+### 6.2. How to check breached passwords
 
-Có thể dùng:
+Options include:
 
-- **Danh sách blocklist nội bộ:** so khớp cục bộ, không chuyển password ứng viên ra bên ngoài.
-- **Range lookup theo prefix hash:** tính digest tra cứu trong vùng tin cậy, chỉ gửi prefix ngắn theo giao thức được đánh giá, đối chiếu suffix cục bộ.
-- **Tập kiểm tra độc lập trong môi trường kiểm soát:** dùng cho đánh giá outcome, không đưa raw password vào pipeline BI.
+- **Internal blocklist:** local matching without sending candidates externally.
+- **Hash-prefix range lookup:** compute lookup digest inside a trusted boundary, send only a short prefix per vetted protocol, match suffixes locally.
+- **Controlled independent evaluation set:** used solely for outcome evaluation without sending raw passwords into BI pipelines.
 
-Với range lookup, **không gửi plaintext password hoặc toàn bộ digest nhanh** cho nhà cung cấp; prefix cũng có rò rỉ thông tin và cần đánh giá quyền riêng tư. Nếu nguồn không sẵn sàng, phải phân biệt **UNKNOWN** với **NOT_FOUND**.
+With range lookups, **never send plaintext passwords or full fast digests** to providers; prefixes still leak partial information and warrant privacy review. When sources are unavailable, distinguish **UNKNOWN** from **NOT_FOUND**.
 
-**Lưu ý:** nếu chính sách đang dùng blocklist X để chặn, rồi cũng dùng đúng blocklist X làm metric “độ yếu sau chính sách”, nhóm được chặn có thể đạt 0 theo định nghĩa. Kết quả này đo **mức tuân thủ rule X**, không nhất thiết đo tốt **mức kháng dự đoán** trong thế giới thực. Có thể đánh giá theo một tập tham chiếu khác được quản lý cẩn thận để tránh tự chấm điểm bằng chính đáp án.
+**Note:** if policy blocks using blocklist X and evaluates "post-policy weakness" using that same blocklist X, the gated cohort reads zero by definition. That measures **compliance with rule X**, not real-world **guessing resistance**. Evaluate against a carefully governed separate reference set instead of grading with the answer key.
 
-### 6.3. Mật khẩu dài không đồng nghĩa có entropy cao
+### 6.3. Long passwords do not automatically mean high entropy
 
-Ví dụ `12345678901234567890` dài 20 ký tự nhưng dễ đoán. Một câu dài có cấu trúc phổ biến cũng có thể nằm trong từ điển. Chính sách đánh giá nên quan tâm đến:
+`12345678901234567890` is 20 characters long yet trivial to guess. A long sentence with common structure can also sit in cracking dictionaries. Evaluation should consider:
 
-- Mật khẩu đã biết xuất hiện trong tập dữ liệu lộ.
-- Chuỗi phổ biến và mẫu lặp/tuần tự dễ đoán.
-- Việc dùng lại mật khẩu giữa dịch vụ (khó đo trực tiếp mà không xâm phạm quyền riêng tư).
-- Khả năng password manager tạo mật khẩu ngẫu nhiên độc lập cho mỗi tài khoản.
+- Passwords known to appear in breach datasets.
+- Common strings and predictable sequential/repeating patterns.
+- Cross-service password reuse (hard to measure directly without violating privacy).
+- Support for password managers generating independent random passwords per account.
 
-**Không thể đo entropy thật của một mật khẩu người dùng chỉ từ độ dài hoặc số nhóm ký tự.** Điểm strength của thư viện ước lượng chỉ nên được dùng theo giới hạn của mô hình, không như “số bit bảo mật” chính xác đã được chứng minh.
+**True entropy of human-chosen passwords cannot be deduced solely from length or character classes.** Estimator strength scores should be interpreted within their model limits, not as proven bits of security.
 
-### 6.4. Không lấy số password bị chặn làm kết quả cuối cùng
+### 6.4. Never treat total blocked passwords as the final verdict
 
-Một policy có thể chặn 35% đề xuất vì cấm khoảng trắng và ký tự Unicode, trong khi nhiều đề xuất đó là passphrase mạnh. Chỉ số “block rate cao” lúc này là **tín hiệu cần điều tra**, không phải thành công.
+A policy might block 35% of proposals by forbidding spaces and Unicode, rejecting many strong passphrases. A high block rate here is an **investigation trigger**, not success.
 
-Nên phân loại các reason code rõ:
+Use clear reason codes:
 
 ```text
 TOO_SHORT
@@ -211,338 +211,338 @@ LOOKUP_UNAVAILABLE
 ACCEPTED
 ```
 
-Tuyệt đối không đưa **giá trị password bị chặn** vào reason code hoặc message telemetry.
+Never place the **rejected password value** inside reason codes or telemetry messages.
 
-## 7. Đánh giá policy lựa chọn mật khẩu: những điều nên ưu tiên
+## 7. Evaluating password selection policies: what to prioritize
 
-### 7.1. Độ dài và passphrase
+### 7.1. Length and passphrases
 
-Chính sách nên hỗ trợ mật khẩu đủ dài cho mô hình rủi ro, cho phép chuỗi nhiều từ và ký tự hợp lý. Đánh giá:
+Policies should support passwords long enough for the risk model, permitting multi-word strings and reasonable characters. Evaluate:
 
-- Tỷ lệ người dùng hoàn tất việc chọn mật khẩu.
-- Khả năng sử dụng passphrase, khoảng trắng và Unicode theo quy tắc rõ ràng.
-- Các trường hợp bị từ chối do giới hạn byte/ký tự.
-- Hành vi của các client cũ, trình quản lý mật khẩu và API đổi password.
-- Khả năng backend lưu/verify **đầy đủ nội dung**, không cắt ngầm.
+- User completion rate when setting passwords.
+- Ability to use passphrases, spaces, and Unicode under clear rules.
+- Rejections triggered by byte/character limits.
+- Compatibility across legacy clients, password managers, and change APIs.
+- Backend ability to store/verify the **full input** without silent truncation.
 
-**Không tự dùng ngưỡng ví dụ của tài liệu này làm tiêu chuẩn sản phẩm.** Độ dài tối thiểu, tối đa cần phù hợp yêu cầu tổ chức, khả năng nhập và triển khai password KDF.
+**Do not copy illustrative thresholds from this document directly as product standards.** Minimums and maximums must match organizational mandates, usability constraints, and password KDF deployments.
 
-### 7.2. Quy tắc ký tự phức tạp
+### 7.2. Character-complexity rules
 
-Quy tắc bắt buộc “1 chữ hoa + 1 số + 1 ký tự đặc biệt” dễ đo trên dashboard nhưng có thể dẫn tới mẫu dự đoán như viết hoa chữ đầu, thêm số và ký hiệu cuối. Cần đánh giá bằng **khả năng password bị đoán**, không chỉ tỷ lệ đáp ứng regex.
+Mandatory rules like "1 uppercase + 1 digit + 1 special character" look neat on dashboards yet push users toward predictable habits like capitalizing the first letter and appending digits/symbols at the end. Evaluate by **resistance to guessing**, not regex pass rates.
 
-Không có lý do bảo mật chung để cấm paste mật khẩu từ password manager hoặc cấm nhiều ký tự hợp lệ chỉ vì parser cũ chưa hỗ trợ. Nếu cần ràng buộc đặc biệt vì hệ thống legacy, phải công bố và có kế hoạch loại bỏ.
+There is no general security reason to block password-manager pasting or reject valid characters merely because an old parser fails. Where legacy systems impose temporary constraints, document them and plan retirement.
 
-### 7.3. Rotation định kỳ
+### 7.3. Periodic rotation
 
-Buộc đổi password sau một khoảng thời gian cố định có thể khiến người dùng tăng số đuôi hoặc chọn biến thể có thể đoán. Thay vì lấy **tỷ lệ đổi password mỗi 90 ngày** làm KPI bảo mật, cần hỏi:
+Forcing password changes at fixed intervals pushes users to increment trailing numbers or pick guessable variations. Instead of treating **90-day rotation compliance** as a security KPI, ask:
 
-- Có **bằng chứng lộ credential hoặc nghi ngờ xâm nhập** không?
-- Người dùng có đang dùng password bị lộ không?
-- Có sự kiện cần thu hồi session/refresh token không?
-- Rotation có làm tăng helpdesk, password reuse hoặc account lockout không?
+- Is there **evidence of credential exposure or suspected intrusion**?
+- Are users holding breached passwords?
+- Did an event require revoking sessions/refresh tokens?
+- Is rotation inflating helpdesk volume, password reuse, or account lockouts?
 
-Đổi mật khẩu theo sự cố/chính sách đặc thù có thể cần thiết. Nhưng một dashboard có nhiều lần đổi **không tự chứng minh** tài khoản an toàn hơn.
+Event- or mandate-driven changes can be necessary, yet a dashboard showing frequent password changes **does not by itself prove** accounts are safer.
 
-### 7.4. Password manager và nhập liệu
+### 7.4. Password managers and input UX
 
-Một policy dễ dùng với password manager có thể tạo điều kiện cho password riêng, dài và ngẫu nhiên. Theo dõi khả năng sử dụng autofill/paste bằng **kiểm thử UX và telemetry tối thiểu**, không cố đọc hoặc phân tích nội dung password mà password manager điền.
+Policies friendly to password managers foster long, random, site-unique credentials. Track autofill/paste usability through **UX testing and minimal telemetry**, without inspecting or analyzing filled password values.
 
-Tránh lưu từng phím gõ, clipboard hoặc session replay của trường password. Kiểm thử việc màn hình signup, login và reset hoạt động với trình quản lý mật khẩu phổ biến và thiết bị hỗ trợ tiếp cận.
+Avoid keylogging, clipboard snooping, or session replay recording on password fields. Test sign-up, login, and reset screens across major password managers and assistive technologies.
 
-## 8. Trải nghiệm người dùng: đo đúng điểm gây ma sát
+## 8. User experience: measuring friction at the right point
 
-### 8.1. Funnel của một luồng tạo password
+### 8.1. Funnel of a password-setting flow
 
 ```mermaid
 flowchart TD
-    A["Người dùng bắt đầu đăng ký/đổi password"]
-    B["Nhập password ứng viên"]
-    C["Kiểm tra policy + danh sách bị lộ"]
-    D{"Đạt policy?"}
-    E["Hiển thị hướng dẫn cụ thể, không lộ secret"]
-    F["Tạo hash bằng KDF với salt mới"]
-    G["Cập nhật credential/hoàn tất các bước còn lại"]
-    H["Đăng ký/đổi password hoàn tất"]
-    I["Bỏ dở hoặc cần hỗ trợ"]
+    A["User starts sign-up/password change"]
+    B["Enters candidate password"]
+    C["Check policy + breached list"]
+    D{"Passes policy?"}
+    E["Show specific guidance without leaking secret"]
+    F["Compute KDF hash with fresh salt"]
+    G["Update credential/finish remaining steps"]
+    H["Sign-up/change completed"]
+    I["Abandoned or needs support"]
     A --> B --> C --> D
-    D -- "Chưa" --> E --> B
-    D -- "Đạt" --> F --> G --> H
+    D -- "No" --> E --> B
+    D -- "Yes" --> F --> G --> H
     B --> I
     E --> I
     G --> I
 ```
 
-Các điểm đo nên đặt tại:
+Measurement points should capture:
 
-- Bắt đầu flow.
-- Chính sách kiểm tra đề xuất đã cho kết quả (mã trạng thái, không kèm password).
-- Số vòng lặp người dùng phải sửa password.
-- KDF/DB update thành công hay lỗi.
-- Người dùng hoàn tất flow.
-- Người dùng trở lại qua recovery/support trong cửa sổ quan sát.
+- Flow start.
+- Policy check verdict (status code only, no password).
+- Number of retries to satisfy password rules.
+- KDF/DB update success vs. failure.
+- Flow completion.
+- Returns via recovery/support within the observation window.
 
-Nếu hoàn tất flow thấp, phải xác định nguyên nhân là **quy tắc password, xác minh email, CAPTCHA, MFA, lỗi backend hay UX**; không đổ mọi drop-off cho password policy.
+If completion drops, determine whether the cause is **password rules, email verification, CAPTCHA, MFA, backend errors, or UI friction**—never blame every drop-off on password policy.
 
-### 8.2. Các chỉ số về nhóm người dùng
+### 8.2. User cohort breakdowns
 
-Chính sách có thể tác động khác nhau tới:
+Policies affect user segments differently:
 
-- Người dùng mobile so với desktop.
-- Người dùng trình quản lý mật khẩu so với nhập tay.
-- Người dùng dùng ngôn ngữ, bảng chữ cái hoặc bộ gõ khác nhau.
-- Người dùng cần tính năng hỗ trợ tiếp cận.
-- Nhóm có thiết bị cũ hoặc frontend không đồng nhất.
-- Tài khoản doanh nghiệp, người dùng đặc quyền và tài khoản đại chúng.
+- Mobile vs. desktop users.
+- Password-manager users vs. manual typists.
+- Users across different languages, scripts, and input methods.
+- Users relying on accessibility tools.
+- Cohorts on older devices or inconsistent frontends.
+- Enterprise, privileged, and consumer accounts.
 
-Chỉ phân khúc bằng **dữ liệu cần thiết và được phép**, tránh suy đoán thuộc tính nhạy cảm từ mật khẩu. Nếu nhóm nhỏ, cần đánh giá khả năng tái nhận diện trước khi đưa dashboard ra diện rộng.
+Segment only with **necessary, authorized data**, avoiding inferring sensitive attributes from passwords. For small cohorts, assess re-identification risks before publishing dashboards broadly.
 
-### 8.3. Phân biệt thử sai của người thật và bot
+### 8.3. Separating genuine user errors from bots
 
-Một login API có nhiều thất bại có thể vì credential stuffing, không phải người dùng quên password. Nếu chỉ lấy `failure_count / all_requests`, sự thay đổi lưu lượng bot sẽ làm méo kết luận về UX.
+High failure counts on a login API often stem from credential stuffing rather than forgetful users. Using raw `failure_count / all_requests` lets bot volume skew UX conclusions.
 
-Nên kết hợp nhãn thử nghiệm có kiểm soát, hành vi flow đã xác thực, dữ liệu anti-abuse và cohort để ước lượng phần **login hợp lệ**. Báo cáo rõ độ không chắc chắn; không giả vờ có nhãn hoàn hảo cho mọi request.
+Combine controlled test labels, authenticated flow behavior, anti-abuse signals, and cohorts to estimate **legitimate login volume**. Report uncertainty explicitly rather than pretending every request carries a perfect label.
 
-## 9. Đo hiệu quả chống brute-force và credential stuffing
+## 9. Measuring brute-force and credential-stuffing defenses
 
-### 9.1. Phân biệt tín hiệu kiểm soát và kết quả cuối
+### 9.1. Distinguishing control activity from outcomes
 
-Chỉ số “10 triệu request bị rate-limit” cho thấy hệ thống xử lý nhiều request, **không chứng minh đã ngăn được 10 triệu lần chiếm tài khoản**.
+"10 million requests rate-limited" shows the system handled traffic, **not that it prevented 10 million account takeovers**.
 
-Bộ đo tốt hơn có thể gồm:
+Better measurements include:
 
-- Số request login theo nguồn và nguy cơ, không lưu password.
-- Tỷ lệ yêu cầu bị challenge/throttle bởi các rule đã xác định.
-- Sự cố account takeover được điều tra/xác nhận.
-- Số người dùng hợp lệ gặp false-positive lockout hoặc challenge.
-- Thời gian phát hiện và phản hồi abuse.
-- Mức độ ảnh hưởng của attack traffic lên p95/p99 latency và khả năng phục vụ.
+- Login requests by source and risk tier, without storing passwords.
+- Share of requests challenged/throttled by defined rules.
+- Investigated/confirmed account takeover incidents.
+- Legitimate users experiencing false-positive lockouts or challenges.
+- Detection and response time for abuse campaigns.
+- Impact of attack traffic on p95/p99 latency and availability.
 
-Khi đổi password policy, các chỉ số này còn bị ảnh hưởng bởi **MFA, passkey adoption, các chiến dịch bot và thay đổi detection**. Không quy mọi biến động cho một regex password.
+When password policy changes, these metrics are also shifted by **MFA, passkey adoption, bot waves, and detection updates**. Avoid attributing all movement to one password regex.
 
-### 9.2. Lockout cũng có thể bị lạm dụng
+### 9.2. Lockout can also be abused
 
-Khóa tài khoản sau N lần sai có thể giảm đoán online nhưng tạo điều kiện cho kẻ tấn công **cố ý khóa tài khoản nạn nhân**. Đánh giá cả:
+Locking accounts after N failures reduces online guessing while letting attackers **intentionally lock out victim accounts**. Evaluate:
 
-- Số trường hợp hợp lệ bị khóa nhầm.
-- Thời gian phục hồi và support tickets.
-- Khả năng người lạ gây khóa tài khoản chỉ bằng identifier.
-- Tác động khi nhiều người dùng dùng chung IP/NAT.
-- Sự khác nhau giữa account lockout và throttling/challenge có điều kiện.
+- Legitimate users falsely locked out.
+- Recovery times and support tickets.
+- Ease with which strangers can lock accounts knowing only identifiers.
+- Impact on users sharing IPs/NATs.
+- Differences between hard lockouts and adaptive throttling/challenges.
 
-Một policy tốt phải cân bằng **khả năng chống đoán** với **tính sẵn sàng cho người thật**.
+Good policy balances **guessing resistance** against **availability for real users**.
 
-### 9.3. Không tiết lộ sự tồn tại tài khoản khi báo lỗi
+### 9.3. Never reveal account existence in errors
 
-Tỷ lệ login failure có thể bị sai lệch nếu endpoint trả nhanh khi identifier không tồn tại và chạy KDF đắt tiền khi tồn tại. Đây còn là kênh **user enumeration**. Cần thông báo lỗi phù hợp, cân nhắc dummy hash và giám sát timing theo mô hình đe dọa; tuy nhiên dummy KDF cũng tiêu hao tài nguyên và cần giới hạn đồng thời.
+Login failure metrics can skew if endpoints return fast for missing identifiers and run costly KDFs for existing ones—which also creates a **user enumeration** channel. Use consistent messaging, evaluate dummy hashes, and monitor timing per threat model; note that dummy KDFs still consume resources and need concurrency bounds.
 
-## 10. Đánh giá password hashing policy dưới góc vận hành
+## 10. Evaluating password hashing policy operationally
 
-### 10.1. Tách “đắt đối với đối thủ” và “đắt đối với server”
+### 10.1. Separating "expensive for attackers" from "expensive for servers"
 
-Một password KDF được thiết kế để mỗi lần đoán ngoại tuyến có chi phí đáng kể. Nhưng mỗi lần đăng nhập hợp lệ hoặc không hợp lệ cũng khiến server tốn CPU/RAM. Khi tăng work factor, cần benchmark và đo dưới tải thực tế.
+Password KDFs make offline guessing resource-intensive. Yet every legitimate or bogus login also costs server CPU/RAM. Before raising work factors, benchmark and measure under realistic load.
 
-| KDF | Các tham số cần theo dõi | Rủi ro vận hành nổi bật |
+| KDF | Parameters to monitor | Primary operational risks |
 |---|---|---|
-| **Argon2id** | Memory cost, time cost, parallelism, version | RAM đồng thời, memory bandwidth, CPU và timeout |
-| **scrypt** | N, r, p và giới hạn maxmem của API | RAM đồng thời, CPU, cấp phát bộ nhớ |
-| **bcrypt** | Cost/variant, giới hạn byte đầu vào | CPU, độ trễ và di trú hash cũ |
-| **PBKDF2** | PRF/HMAC, iterations, derived-key length | CPU và độ trễ theo số vòng |
+| **Argon2id** | Memory cost, time cost, parallelism, version | Concurrent RAM, memory bandwidth, CPU, and timeouts |
+| **scrypt** | N, r, p, and API `maxmem` bounds | Concurrent RAM, CPU, memory allocation |
+| **bcrypt** | Cost/variant, input byte limit | CPU, latency, and legacy hash migration |
+| **PBKDF2** | PRF/HMAC, iterations, derived-key length | CPU and latency scaling with iteration count |
 
-Không so sánh cost number giữa các thuật toán như thể chúng là cùng một đơn vị. Ví dụ **Argon2id m=65536 KiB** không thể đối chiếu trực tiếp với **bcrypt cost=12** bằng phép so số học.
+Never compare cost numbers across algorithms as if they shared units: **Argon2id m=65536 KiB** cannot be compared directly to **bcrypt cost=12** numerically.
 
-### 10.2. Ví dụ ngân sách bộ nhớ giả định
+### 10.2. Hypothetical memory budget example
 
-Giả sử một phép Argon2id sử dụng **64 MiB** cho phần memory cost và một process cho chạy đồng thời **8 phép**:
+Suppose one Argon2id run uses **64 MiB** of configured memory cost and one process permits **8 concurrent calls**:
 
 ```text
-Phần memory cost theo phép tính sơ bộ:
-64 MiB/verify × 8 verify song song = 512 MiB/process
+Nominal algorithmic memory cost:
+64 MiB/verify × 8 concurrent verifications = 512 MiB/process
 
-Nếu có 4 process tương tự:
-512 MiB/process × 4 process = 2048 MiB ~= 2 GiB
+Across 4 similar processes:
+512 MiB/process × 4 processes = 2048 MiB ~= 2 GiB
 ```
 
-Đây chỉ là **phần bộ nhớ thuật toán ước tính**, chưa gồm runtime, stack, buffers, overhead native, cache, tác vụ khác và giới hạn thực tế của pod/host. Nó cũng chưa phản ánh tranh chấp CPU và memory bandwidth.
+This covers **estimated algorithmic working memory only**, excluding runtime, stacks, buffers, native overhead, caches, other workloads, and pod/host caps—nor does it reflect CPU or memory-bandwidth contention.
 
-Khi đánh giá policy work factor, thu thập:
+When evaluating work-factor policies, collect:
 
-1. Thời gian KDF p50/p95/p99 theo profile và loại hoạt động.
-2. Tốc độ xử lý thành công và timeout dưới các mức tải.
-3. Peak RSS/memory, OOM, CPU saturation và queue depth.
-4. Số KDF đồng thời trên **toàn host/pod**, không chỉ một process.
-5. Công việc phụ: đăng ký, đổi/reset password, dummy verify, rehash khi login.
-6. Hành vi khi client hủy request nhưng tác vụ KDF native vẫn chạy.
+1. KDF p50/p95/p99 latency by profile and operation type.
+2. Successful completion throughput and timeouts across load tiers.
+3. Peak RSS/memory, OOMs, CPU saturation, and queue depth.
+4. Total concurrent KDFs **per host/pod**, not just per process.
+5. Secondary work: registration, change/reset, dummy verifies, post-login rehashes.
+6. Behavior when clients disconnect while native KDF tasks keep running.
 
-**Không giảm work factor xuống hash nhanh** chỉ vì hệ thống quá tải. Cần xem lại capacity, giới hạn KDF đồng thời, backpressure, chống lạm dụng và cấu hình đã benchmark.
+**Never drop work factors down to fast hashes** during overload. Revisit capacity planning, KDF concurrency bounds, backpressure, anti-abuse, and benchmarked configs.
 
-### 10.3. Migration hash cũ ảnh hưởng metric
+### 10.3. Legacy hash migration affects metrics
 
-Khi nâng cost hoặc chuyển từ bcrypt/PBKDF2 sang Argon2id, có thể cùng tồn tại nhiều profile. Chỉ số login p95 thay đổi vì tỷ lệ profile, tải hay migration, **không nhất thiết vì policy lựa chọn password**.
+While raising costs or migrating from bcrypt/PBKDF2 to Argon2id, multiple profiles coexist. Login p95 can shift due to profile mix, load, or migration—**not necessarily because of password-selection rules**.
 
-Cần phân tách:
+Break out separately:
 
-- Thời gian verify với **hash legacy**.
-- Thời gian verify với **hash hiện hành**.
-- Thời gian rehash sau verify.
-- Tỷ lệ credential còn ở profile yếu/cũ.
-- Khả năng rollback khi phần mềm cũ vẫn phải đọc hash mới.
+- Verification time on **legacy hashes**.
+- Verification time on **current hashes**.
+- Post-verification rehash duration.
+- Share of credentials remaining on weak/old profiles.
+- Rollback readiness if older software must still read newly written hashes.
 
-Khi verify hash cũ, dùng **salt/cost đã lưu**. Chỉ khi tạo hash mới mới dùng **salt ngẫu nhiên mới** và chính sách hiện hành. Không thay cost trong bước verify rồi kết luận mật khẩu không khớp.
+When verifying old hashes, use the **stored salt/cost**. Generate a **fresh random salt** under current policy only when computing a new hash. Never mutate cost mid-verification and blame a mismatch.
 
-### 10.4. Đo hiệu quả chống offline guessing có giới hạn
+### 10.4. Limits on measuring offline guessing resistance
 
-Không thể trực tiếp đo “số giờ kẻ tấn công thực sự cần để phá mọi mật khẩu” nếu không biết password, dữ liệu từ điển, phần cứng đối thủ và chiến lược. Các phép thử cost trên phần cứng được phép có thể cung cấp **ước lượng theo giả định**, không phải bảo đảm phổ quát.
+You cannot directly measure "exact hours an attacker needs to crack every password" without knowing users' passwords, attacker wordlists, hardware, and strategies. Cost tests on authorized hardware yield **model-dependent estimates**, not universal guarantees.
 
-Có thể theo dõi các chỉ số thay thế: profile KDF, cost, độ dài salt, version, tỷ lệ password bị lộ trong tập đánh giá và mức hỗ trợ passphrase. Không lấy một điểm entropy hoặc độ dài trung bình làm bằng chứng toàn diện.
+Track proxy indicators instead: KDF profiles, costs, salt lengths, versions, breached-password match rates in evaluation sets, and passphrase support. Never treat a single entropy score or average length as comprehensive proof.
 
-## 11. Account takeover là outcome quan trọng nhưng khó dùng đơn lẻ
+## 11. Account takeover is a key outcome but hard to use alone
 
-### 11.1. Sự cố hiếm và quan sát không đầy đủ
+### 11.1. Rare events and incomplete observation
 
-Tài khoản bị chiếm quyền có thể hiếm so với số lần đăng nhập; nhiều sự cố không được phát hiện hoặc được phát hiện chậm. Nếu nhóm thử nghiệm nhỏ hoặc cửa sổ quan sát ngắn, **không thấy sự cố** không chứng minh policy mới an toàn tuyệt đối.
+Account takeovers are relatively rare compared to login volume, and many go undetected or surface late. In small cohorts or short windows, **zero observed incidents** does not prove absolute security.
 
-Các yếu tố làm sai lệch dữ liệu:
+Confounding factors include:
 
-- Đội phát hiện gian lận nâng cấp rule và ghi nhận thêm sự cố.
-- Có một chiến dịch credential stuffing lớn trong tuần của một nhóm.
-- Tỷ lệ người dùng mới/cũ hoặc rủi ro địa lý khác nhau.
-- Thay đổi MFA, passkey, email recovery hoặc mức hiển thị của báo cáo.
-- Sự cố chỉ được xác nhận sau nhiều tuần.
-- Một tài khoản có thể bị chiếm nhiều lần hoặc có thời gian phơi nhiễm khác nhau.
+- Fraud teams updating rules and detecting more incidents.
+- Major credential-stuffing campaigns hitting one group during a test week.
+- Differences in new/old user mix or geographic risk.
+- Shifts in MFA, passkeys, recovery emails, or reporting visibility.
+- Incidents confirmed only weeks later.
+- Accounts compromised repeatedly or with differing exposure periods.
 
-### 11.2. Mẫu số account-months
+### 11.2. Account-months denominators
 
-Đối với sự cố theo thời gian, có thể định nghĩa:
+For time-based incident rates:
 
 ```text
 ATO rate =
-  số account takeover được xác nhận trong kỳ
-  ------------------------------------------------
-  tổng active account-months có nguy cơ trong kỳ
+  confirmed account takeovers in period
+  --------------------------------------
+  total active at-risk account-months in period
 ```
 
-Nếu muốn công bố theo 10.000 account-months thì nhân tỷ lệ với 10.000. **Không đổi giữa “số tài khoản hoạt động cuối tháng” và “account-months” mà không nói rõ**.
+To report per 10,000 account-months, multiply the rate by 10,000. **Never swap "end-of-month active accounts" for "account-months" without stating it explicitly.**
 
-Với chính sách được áp dụng lúc tạo password, tác động có thể cần nhiều tháng mới quan sát được. Trong thời gian đó phải ghi nhận **các chính sách khác thay đổi** để không gán nhầm nguyên nhân.
+Policies enforced at password creation may take months to show measurable effect. Record **other concurrent policy changes** throughout that period so causes are not misattributed.
 
-### 11.3. Không đo kết quả bằng credential thật
+### 11.3. Never measure using real credentials
 
-Đánh giá chống offline guessing **không cho phép** thu thập/khôi phục password thật rồi thử dò trên người dùng. Có thể dùng tài khoản tổng hợp, password giả, mẫu được cho phép và các phép đo hệ thống/chi phí để nghiên cứu kỹ thuật. Không tạo bộ dữ liệu bí mật mới chỉ để “đánh giá strength”.
+Evaluating offline resistance **never permits** harvesting or recovering real user passwords to run cracking tests. Use synthetic accounts, dummy passwords, authorized samples, and system/cost benchmarks for engineering research. Never create a new secret dataset merely to "score strength".
 
-## 12. Thiết kế thí nghiệm policy an toàn và có khả năng diễn giải
+## 12. Designing safe, interpretable policy experiments
 
-### 12.1. Viết giả thuyết cụ thể
+### 12.1. Write concrete hypotheses
 
-Ví dụ:
+Example:
 
-> “Thay quy tắc ký tự bắt buộc bằng chính sách cho passphrase, khuyến khích password manager và kiểm tra blocklist sẽ giảm tỷ lệ credential mới khớp tập tham chiếu bị lộ, trong khi completion rate và first-login success không giảm quá ngưỡng guardrail.”
+> "Replacing mandatory character-class rules with passphrase support, password manager encouragement, and blocklist checks will reduce the rate of new credentials matching an independent breached reference set, while keeping completion rate and first-login success within guardrails."
 
-Phải định nghĩa **metric chính** trước khi xem dữ liệu; nếu chọn chỉ số có kết quả đẹp nhất sau thử nghiệm, dễ dẫn tới kết luận thiên lệch.
+Pre-register **primary metrics** before inspecting data; cherry-picking the best-looking metric afterward invites bias.
 
-### 12.2. Chọn nhóm so sánh mà không cố tình làm yếu bảo mật
+### 12.2. Choosing comparison groups without weakening security
 
-Có thể sử dụng:
+Valid approaches:
 
-- **Canary rollout:** áp dụng cho nhóm nhỏ, đo guardrail và tiến tới các nhóm lớn hơn.
-- **A/B test giữa hai phương án đều đạt mức bảo mật tối thiểu:** không cố tình tắt kiểm soát bắt buộc chỉ để tạo control.
-- **Trước–sau có điều chỉnh:** khi không thể chia nhóm, đánh dấu thời điểm và các thay đổi đồng thời.
-- **Cohort theo phiên bản policy:** theo dõi người dùng đăng ký dưới policy khác nhau, có điều chỉnh thời gian/thiết bị/rủi ro.
-- **Shadow evaluation trong vùng tin cậy:** kiểm tra thêm policy mới trên password ứng viên ở cùng request **mà không lưu password**, chỉ ghi verdict tổng hợp; không làm thay đổi quyết định chính thức.
+- **Canary rollout:** deploy to a small group, verify guardrails, then expand gradually.
+- **A/B test where both variants meet minimum security baselines:** never turn off mandatory controls solely to manufacture a control group.
+- **Controlled before–after:** when group splitting is infeasible, timestamp rollouts and concurrent shifts.
+- **Policy-version cohorts:** compare users registered under different policies, adjusting for time/device/risk.
+- **Shadow evaluation inside a trusted boundary:** evaluate a candidate policy in memory during the same request **without storing passwords**, logging only aggregate verdicts without altering official decisions.
 
-Nếu shadow policy chặn một mật khẩu đã biết bị lộ trong khi policy chính vẫn cho qua, cần cân nhắc nghĩa vụ bảo vệ người dùng: **không được giữ một đường yếu rõ ràng chỉ vì muốn thí nghiệm lâu hơn**.
+If a shadow rule detects a known breached password that the live policy permits, consider the duty to protect users: **never leave an obviously weak path open merely to prolong an experiment**.
 
-### 12.3. Phân nhóm ổn định và kiểm soát thay đổi
+### 12.3. Stable assignment and change control
 
-- Randomize hoặc gán cohort theo **account/flow** phù hợp và giữ ổn định để không thấy hai policy trái ngược ở mỗi lần retry.
-- Chọn population đủ điều kiện trước khi nhìn outcome.
-- Ghi `policy_id`, `variant`, `assigned_at` và `exposure_at` riêng nếu khác nhau.
-- Kiểm tra cân bằng nhóm ban đầu theo thiết bị, sản phẩm, phân khúc rủi ro; không thu thập thêm dữ liệu nhạy cảm chỉ để cân bằng.
-- Không đồng thời sửa UX, captcha, KDF cost và rate limiting nếu mục tiêu là đo riêng một quy tắc.
-- Xác định thời hạn quan sát và guardrails/stop conditions trước rollout.
-- Tránh dùng dữ liệu chỉ từ **người hoàn thành** để kết luận cho toàn bộ người bắt đầu.
+- Randomize or assign cohorts cleanly by **account/flow** so users do not hit conflicting policies on retries.
+- Lock eligible populations before observing outcomes.
+- Log `policy_id`, `variant`, `assigned_at`, and `exposure_at` separately when they differ.
+- Check baseline balance across devices, products, and risk tiers without collecting extra sensitive data just for balancing.
+- Avoid changing UX, CAPTCHA, KDF cost, and rate limits simultaneously when isolating a single rule.
+- Define observation durations and stop/guardrail conditions prior to launch.
+- Avoid generalizing metrics from **completers only** to everyone who started the flow.
 
-### 12.4. Những vấn đề thống kê thường gặp
+### 12.4. Common statistical pitfalls
 
-- **Selection bias:** người bỏ dở không có password cuối nên sẽ không nằm trong metric password quality.
-- **Survivorship bias:** chỉ xem những tài khoản vẫn hoạt động sau 30 ngày.
-- **Confounding:** nhóm mới có nhiều người dùng password manager hoặc ít bot hơn.
-- **Multiple comparisons:** thử quá nhiều KPI và chỉ công bố chỉ số có vẻ tốt.
-- **Low base-rate:** account takeover hiếm, biến động vài sự cố có thể thay đổi phần trăm lớn.
-- **Novelty effect:** người dùng mới thấy UI thay đổi nên hành vi ngắn hạn khác dài hạn.
-- **Delayed outcomes:** reset, recovery hoặc bị chiếm quyền xảy ra sau thời gian thí nghiệm.
-- **Interference:** một người dùng có nhiều tài khoản/thiết bị và nhìn thấy cả hai policy.
+- **Selection bias:** users who abandon sign-up have no final password and drop out of quality metrics.
+- **Survivorship bias:** looking solely at accounts still active after 30 days.
+- **Confounding:** one cohort happens to have more password-manager users or fewer bots.
+- **Multiple comparisons:** testing dozens of KPIs and reporting only favorable ones.
+- **Low base-rate:** because ATOs are rare, a few incidents swing percentages wildly.
+- **Novelty effect:** users reacting temporarily to UI updates differently than long-term behavior.
+- **Delayed outcomes:** resets, recoveries, or takeovers appearing after the experiment closes.
+- **Interference:** one person owning multiple accounts/devices sees both policies.
 
-Một dashboard không tự loại bỏ những sai lệch này. Cần người phân tích và chuyên gia bảo mật xem **cả nguyên nhân lẫn kết quả**.
+Dashboards cannot automatically eliminate these biases. Analysts and security engineers must examine **causes alongside numbers**.
 
-## 13. Ví dụ số liệu giả định: lựa chọn giữa hai policy
+## 13. Hypothetical data example: choosing between two policies
 
-Giả sử đội sản phẩm có hai phương án **đều đáp ứng mức an toàn tối thiểu được phê duyệt**:
+Suppose a product team evaluates two options **both meeting approved minimum security standards**:
 
-- **A – hiện hành:** yêu cầu nhiều nhóm ký tự, một bộ blocklist cơ bản.
-- **B – thử nghiệm:** hỗ trợ passphrase và password manager tốt hơn, bỏ ràng buộc ký tự không có lợi ích rõ, blocklist rộng hơn trong ranh giới quyền riêng tư.
+- **A – current:** requires multiple character classes and a basic blocklist.
+- **B – candidate:** improves passphrase and password-manager support, removes unproven character-class constraints, and broadens the blocklist within privacy boundaries.
 
-Trong một thử nghiệm giả định, mỗi nhóm có **20.000 hành trình đăng ký đủ điều kiện đã được phơi nhiễm policy**. Người dùng chỉ được tính **một lần** theo flow chính; không lấy tổng số request làm mẫu số.
+In a hypothetical trial, each arm has **20,000 eligible exposed sign-up flows**. Users count **once** per primary flow; total API requests are not the denominator.
 
-| Chỉ số (số liệu giả định) | Nhóm A | Nhóm B |
+| Metric (hypothetical data) | Group A | Group B |
 |---|---:|---:|
-| Hành trình đăng ký đủ điều kiện | 20.000 | 20.000 |
-| Hoàn tất đăng ký | 16.000 | 17.200 |
-| Completion rate | 80,0% | 86,0% |
-| Credential hoàn tất và được đánh giá với **tập tham chiếu độc lập** | 16.000 | 17.200 |
-| Credential khớp tập tham chiếu | 400 | 86 |
-| Match rate trong nhóm đã được đánh giá | 2,50% | 0,50% |
-| Có yêu cầu hỗ trợ liên quan password trong 30 ngày | 160 | 155 |
-| Support incidence / tài khoản hoàn tất | 1,00% | 0,90% (xấp xỉ) |
+| Eligible sign-up flows | 20,000 | 20,000 |
+| Completed sign-ups | 16,000 | 17,200 |
+| Completion rate | 80.0% | 86.0% |
+| Completed credentials checked against **independent reference set** | 16,000 | 17,200 |
+| Credentials matching reference set | 400 | 86 |
+| Match rate among evaluated credentials | 2.50% | 0.50% |
+| Password-related support requests within 30 days | 160 | 155 |
+| Support incidence / completed accounts | 1.00% | ~0.90% |
 
-**Cách tính:**
+**Calculations:**
 
 ```text
-Completion(A) = 16.000 / 20.000 = 80%
-Completion(B) = 17.200 / 20.000 = 86%
-Chênh lệch = +6 điểm phần trăm
+Completion(A) = 16,000 / 20,000 = 80%
+Completion(B) = 17,200 / 20,000 = 86%
+Difference = +6 percentage points
 
-Breach-match(A) = 400 / 16.000 = 2,5%
-Breach-match(B) = 86 / 17.200 = 0,5%
-Chênh lệch = -2,0 điểm phần trăm
+Breach-match(A) = 400 / 16,000 = 2.5%
+Breach-match(B) = 86 / 17,200 = 0.5%
+Difference = -2.0 percentage points
 
-Support(A) = 160 / 16.000 = 1,0%
-Support(B) = 155 / 17.200 ≈ 0,901%
+Support(A) = 160 / 16,000 = 1.0%
+Support(B) = 155 / 17,200 ≈ 0.901%
 ```
 
-### 13.1. Có thể kết luận gì?
+### 13.1. What can be concluded?
 
-Trong mẫu giả định, B có **completion cao hơn** và **ít credential khớp tập tham chiếu hơn** ở nhóm đã hoàn tất. Số lượng support case tuyệt đối gần tương đương, còn tỷ lệ trên account hoàn tất thấp hơn nhẹ.
+In this hypothetical sample, B shows **higher completion** and **fewer reference-set matches** among completers. Absolute support cases are nearly identical, with a slightly lower rate per completed account.
 
-**Không thể** từ các bảng này khẳng định:
+From these tables alone, you **cannot** claim:
 
-- B giảm account takeover 80% hay một con số cụ thể.
-- Mọi password được B chấp nhận đều mạnh.
-- B gây cải thiện duy nhất nhờ bỏ quy tắc ký tự, vì B cũng thay blocklist và UX.
-- Tỷ lệ support của B chắc chắn cải thiện có ý nghĩa thống kê.
-- Nhóm bỏ dở trong B có chất lượng password tốt hơn.
-- Kết quả sẽ giống hệt với tài khoản có MFA, mobile cũ, người dùng quốc tế hoặc thời gian dài hơn.
+- B cut account takeovers by 80% or any exact percentage.
+- Every password accepted by B is strong.
+- Improvement came solely from dropping character rules, since B also altered the blocklist and UX.
+- B's support rate improved with statistical significance.
+- Abandoners in B would have chosen better passwords.
+- Results automatically generalize to MFA accounts, older mobile devices, international users, or longer horizons.
 
-### 13.2. Những câu hỏi cần hỏi trước khi rollout
+### 13.2. Questions to ask before wider rollout
 
-1. Tập tham chiếu được cập nhật thế nào, và có độc lập với bộ blocklist của B không?
-2. Hai nhóm có cùng tỷ lệ trình quản lý mật khẩu và thiết bị không?
-3. Kết quả hỗ trợ 30 ngày có đủ thời gian quan sát cho mọi người dùng không?
-4. Có lỗi Unicode, autofill hoặc password reset chưa xuất hiện ở dữ liệu signup không?
-5. Hệ thống có đạt guardrail KDF p95/p99 và memory peak không?
-6. Login success và account recovery của cả hai nhóm có khác nhau không?
-7. Có cần dùng khoảng tin cậy/kiểm định thống kê với thiết kế thử nghiệm và nhiều chỉ số không?
+1. How is the reference set updated, and is it truly independent of B's blocklist?
+2. Did both arms share comparable password-manager usage and device distributions?
+3. Was a 30-day support window long enough for all user cohorts?
+4. Are there Unicode, autofill, or password-reset bugs missing from sign-up data?
+5. Do KDF p95/p99 and memory peaks stay within guardrails?
+6. Do login success and account recovery differ between the two groups?
+7. Do confidence intervals/hypothesis tests align with the study design and multiple-metric count?
 
-**Kết luận phù hợp:** kết quả giả định là tín hiệu tốt để cân nhắc mở rộng thử nghiệm có kiểm soát, **không phải bằng chứng tuyệt đối** rằng mọi rủi ro đã giảm.
+**Appropriate conclusion:** hypothetical results are an encouraging signal to consider staged expansion, **not absolute proof** that all risks fell.
 
-## 14. SQL minh họa: tính KPI với đúng mẫu số
+## 14. Illustrative SQL: computing KPIs with accurate denominators
 
-Giả sử một bảng phân tích **đã được tối thiểu hóa dữ liệu** ghi **một dòng cho mỗi hành trình được gán policy**. Các cờ `completed`, `reference_evaluated`, `reference_breached_match` được sinh từ hệ thống tin cậy mà **không lưu password hoặc raw hash**.
+Assume a **data-minimized** analytics table recording **one row per policy-assigned flow**. Flags `completed`, `reference_evaluated`, and `reference_breached_match` are emitted by a trusted system **without storing passwords or raw hashes**.
 
 ```sql
--- PostgreSQL minh họa. Không chạy trực tiếp trên database production.
--- Mỗi hàng tương ứng MỘT hành trình đã phơi nhiễm policy.
--- Các cờ outcome đã được xử lý tối thiểu hóa và phân quyền.
+-- Illustrative PostgreSQL. Do not run directly on a production database.
+-- Each row represents ONE policy-exposed flow.
+-- Outcome flags are data-minimized and access-controlled.
 SELECT
     policy_variant,
     COUNT(*) AS exposed_flows,
@@ -577,32 +577,32 @@ GROUP BY policy_variant
 ORDER BY policy_variant;
 ```
 
-### 14.1. Dữ liệu nào không được có trong bảng?
+### 14.1. Data that must never enter this table
 
-**Không lưu** `password`, `new_password`, `SHA1(password)`, `password_hash`, salt/digest, OTP, reset token, session token hoặc toàn bộ form body trong bảng phân tích này.
+**Never store** `password`, `new_password`, `SHA1(password)`, `password_hash`, salts/digests, OTPs, reset tokens, session tokens, or full form payloads in this analytics table.
 
-Nếu cần join nhiều event, dùng định danh giả danh với quyền truy cập và retention có kiểm soát; chỉ lưu cờ và nhóm lý do cần cho mục tiêu đánh giá. Kiểm tra nguy cơ tái nhận diện ở nhóm nhỏ.
+When joining across events, use pseudonymous IDs with strict access controls and retention, keeping only the flags and reason categories required for evaluation. Assess re-identification risk on small groups.
 
-### 14.2. Đếm flow, không đếm retry
+### 14.2. Count flows, not retries
 
-Nếu một người thử 5 password trong cùng flow, bảng trên vẫn nên có **một hàng exposure**, còn chỉ số attempts có thể được tính riêng trên event tổng hợp. Nếu ingest event thô, cần deduplicate theo event/flow ID trước khi tính completion rate.
+If a user tries 5 passwords inside one flow, the table keeps **one exposure row**, while attempt counts can live in separate aggregated events. If ingesting raw events, deduplicate by event/flow ID before computing completion rates.
 
-Để so support trong **30 ngày sau hoàn tất**, chỉ lấy những account đã có đủ 30 ngày quan sát hoặc dùng phương pháp phân tích sự kiện theo thời gian phù hợp; không đếm người hoàn tất hôm qua như đã hoàn toàn không phát sinh support trong tháng.
+When comparing support over **30 days post-completion**, include only accounts observed for the full 30 days or apply survival/time-to-event analysis—never count someone who signed up yesterday as having zero 30-day support tickets.
 
-## 15. Python minh họa: tỷ lệ, chênh lệch và khoảng tin cậy
+## 15. Illustrative Python: rates, differences, and confidence intervals
 
-Code sau chỉ xử lý **số liệu giả định dạng đếm**, không đọc hay tạo password. Một khoảng tin cậy cho từng tỷ lệ giúp người đọc thấy **độ không chắc chắn lấy mẫu**, nhưng không tự chữa selection bias, confounding hoặc lỗi đo.
+The code below processes **hypothetical count data only**, reading or creating zero passwords. Individual confidence intervals convey **sampling uncertainty**, yet cannot cure selection bias, confounding, or measurement flaws.
 
 ```python
 from math import sqrt
 
 def rate(numerator: int, denominator: int) -> float:
     if not (0 <= numerator <= denominator) or denominator == 0:
-        raise ValueError("Số đếm không hợp lệ")
+        raise ValueError("Invalid counts")
     return numerator / denominator
 
 def wilson_95(successes: int, trials: int):
-    """Wilson interval xấp xỉ 95% cho tỷ lệ nhị phân."""
+    """Approximate 95% Wilson score interval for a binomial proportion."""
     p = rate(successes, trials)
     z = 1.96
     z2 = z * z
@@ -659,172 +659,172 @@ print("Completion difference (pp):", completion_difference_pp)
 print("Breach-match difference (pp):", match_difference_pp)
 ```
 
-### 15.1. Giới hạn của code
+### 15.1. Code limitations
 
-- Wilson interval tính trên **nhị phân độc lập theo giả định xấp xỉ**, không mô hình hóa clustering, retry, seasonality hay sự phụ thuộc giữa account.
-- Không nên đọc hai khoảng tin cậy riêng rồi coi việc chúng chồng lấn/không chồng lấn là **kiểm định đầy đủ của hiệu số**.
-- Nếu exposure được gán theo tổ chức hoặc người dùng có nhiều account, cần phương pháp thống kê phù hợp với **cluster**.
-- Tỷ lệ breached-match ở đây chỉ tính trong nhóm **đã hoàn tất và được đánh giá**; đó không phải ước lượng không thiên lệch cho mọi người bắt đầu.
-- Nên đăng ký trước mục tiêu/guardrail và cách phân tích thay vì thay nhiều cửa sổ cho tới khi kết quả có vẻ tốt.
+- Wilson intervals assume **independent Bernoulli trials**, not clustering, retries, seasonality, or multi-account correlation.
+- Never inspect whether two separate intervals overlap as a **complete test of the difference**.
+- When assignment is by organization or users hold multiple accounts, use **cluster-aware** statistical methods.
+- Breached-match rate here covers only **completed and evaluated** credentials, not an unbiased estimate across everyone who started.
+- Pre-register targets/guardrails and analysis plans rather than shifting windows until numbers look favorable.
 
-**Các con số và code trên chỉ để học cách đo**, không phải bằng chứng thực nghiệm về một chính sách thực tế.
+**These numbers and snippets exist solely to teach measurement**, not as empirical proof of any real-world policy.
 
-## 16. Từ số liệu đến quyết định rollout, rollback và cải tiến
+## 16. From metrics to rollout, rollback, and iteration decisions
 
-### 16.1. Đặt ngưỡng quyết định trước khi triển khai
+### 16.1. Set decision thresholds before deployment
 
-Ví dụ nhóm dự án có thể xác định:
+For example, a team can specify:
 
-- Mục tiêu: giảm tỷ lệ mật khẩu khớp blocklist độc lập ở credential mới.
-- Guardrail UX: completion không thấp hơn mức đã thống nhất; tỷ lệ người dùng bị khóa hoặc phải gọi hỗ trợ không tăng đáng kể.
-- Guardrail vận hành: p95/p99 KDF, memory peak, CPU saturation và login error không vượt ngân sách.
-- Guardrail bảo mật: không cho phép password đã biết bị lộ do outage được ngầm nhận là NOT_FOUND; không bỏ MFA/reauth.
-- Guardrail quyền riêng tư: không có password/raw hash/secret trong telemetry và egress không được phê duyệt.
+- Target: reduce independent blocklist match rates among new credentials.
+- UX guardrails: completion does not fall below agreed floor; lockout and support rates do not rise significantly.
+- Operational guardrails: p95/p99 KDF, peak memory, CPU saturation, and login errors remain within budget.
+- Security guardrails: outages never silently coerce breached passwords into `NOT_FOUND`; never waive MFA/reauth.
+- Privacy guardrails: zero passwords/raw hashes/secrets in telemetry or unapproved egress.
 
-Không có bộ **giá trị phần trăm cố định** phù hợp mọi tổ chức. Ngưỡng phụ thuộc quy mô, mức rủi ro, chi phí hỗ trợ và năng lực xử lý sự cố.
+No **fixed percentage thresholds** fit every organization. Thresholds depend on scale, risk appetite, support cost, and incident capacity.
 
-### 16.2. Canary và feature flag
+### 16.2. Canaries and feature flags
 
 ```mermaid
 flowchart TD
-    A["Xác định threat model và hypothesis"]
-    B["Đăng ký trước KPI/guardrails, chuẩn bị telemetry an toàn"]
-    C["Pilot trên nhóm nhỏ có recovery hỗ trợ"]
-    D["Đo security + UX + KDF"]
-    E{"Guardrails ổn và có tín hiệu cải thiện?"}
-    F["Điều tra/rollback một cách an toàn"]
-    G["Mở rộng cohort từng bước"]
-    H["Theo dõi 30/60/90 ngày, phân khúc"]
-    I["Duy trì, điều chỉnh hoặc thay thế policy"]
+    A["Define threat model and hypothesis"]
+    B["Pre-register KPIs/guardrails, prepare safe telemetry"]
+    C["Pilot on small cohort with recovery support"]
+    D["Measure security + UX + KDF"]
+    E{"Guardrails hold and improvement signals appear?"}
+    F["Investigate/roll back safely"]
+    G["Expand cohort progressively"]
+    H["Monitor 30/60/90 days by segment"]
+    I["Maintain, tune, or replace policy"]
     A --> B --> C --> D --> E
-    E -- "Không" --> F --> B
-    E -- "Có" --> G --> H --> I
+    E -- "No" --> F --> B
+    E -- "Yes" --> G --> H --> I
 ```
 
-Feature flag cần bao phủ **server-side enforcement**, không chỉ thông báo UI. Nếu người dùng đăng ký bằng một policy mà API mobile áp dụng policy khác, kết quả thí nghiệm và bảo mật đều không đáng tin.
+Feature flags must cover **server-side enforcement**, not just UI hints. If web registration uses one policy while a mobile API uses another, neither experiment data nor security holds.
 
-### 16.3. Rollback không được làm yếu dữ liệu đã lưu
+### 16.3. Rollbacks must not weaken stored data
 
-Nếu policy mới tạo hash Argon2id với profile cao hơn, rollback giao diện hoặc rule password **không làm password hash đã lưu trở lại scheme cũ**. Verifier sau rollback phải tiếp tục đọc được hash mới; nếu không, người dùng hợp lệ sẽ không đăng nhập được.
+If a new policy writes Argon2id hashes at a stronger profile, rolling back UI or password rules **must not revert existing stored hashes to older schemes**. Post-rollback verifiers must keep reading newly written hashes, or legitimate users will be locked out.
 
-Cần canary compatibility, định dạng hash có version và kế hoạch rollback. **Không cho phép fallback xuống MD5/SHA-1 không phù hợp** hoặc chấp nhận password cũ chỉ để cứu tỷ lệ login.
+Maintain canary compatibility, versioned hash formats, and rollback plans. **Never fall back to weak MD5/SHA-1** or accept old passwords insecurely just to rescue login rates.
 
-### 16.4. Nếu metric xấu thì xử lý theo nguyên nhân
+### 16.4. Diagnose bad metrics by root cause
 
-- **Completion giảm, nhiều TOO_SHORT:** xem lại thông điệp UX, chính sách độ dài và hỗ trợ password manager.
-- **Nhiều LOOKUP_UNAVAILABLE:** tăng độ sẵn sàng/cache/snapshot của breached-password screening, phân biệt UNKNOWN.
-- **KDF p99 tăng, OOM:** kiểm tra concurrency, memory budget và nhóm hash profile, không giảm bảo mật một cách mù quáng.
-- **False-positive lockout tăng:** điều chỉnh rate limiting nhiều chiều, challenge và cơ chế phục hồi.
-- **ATO tăng:** xem credential stuffing, recovery, MFA và session; không kết luận ngay do password length.
-- **Support tăng sau yêu cầu rotation:** kiểm tra tài khoản bị mất quyền, thay đổi hành vi và các nhóm người dùng.
+- **Completion drops, high `TOO_SHORT`:** review UX copy, length rules, and password-manager support.
+- **High `LOOKUP_UNAVAILABLE`:** improve availability/caching/snapshots for breach screening and distinguish `UNKNOWN`.
+- **KDF p99 spikes, OOMs:** check concurrency, memory budgets, and hash profiles without blindly weakening security.
+- **False-positive lockouts rise:** tune multi-dimensional rate limits, challenges, and recovery paths.
+- **ATOs rise:** inspect credential stuffing, recovery, MFA, and sessions—do not blame password length automatically.
+- **Support spikes after rotation mandates:** examine locked accounts, behavioral shifts, and affected cohorts.
 
-## 17. Tình huống thực hành: “Password mạnh hơn” nhưng sự cố tăng
+## 17. Practical scenario: "Stronger passwords" yet rising incidents
 
-Một doanh nghiệp giả định áp dụng policy mới:
+A hypothetical company rolls out a new policy:
 
-- Tăng độ dài tối thiểu và ép chữ hoa/số/ký tự đặc biệt.
-- Buộc đổi password sau mỗi khoảng thời gian ngắn.
-- Tắt paste ở form đổi password.
-- Nâng cost bcrypt mà không tăng ngân sách CPU.
-- Vẫn cho phép reset password bằng email không có xác minh bổ sung ở tài khoản nhạy cảm.
-- Sau rollout, dashboard cho thấy “99,8% password mới đạt complexity rule”.
+- Raises minimum length and requires uppercase/digits/special characters.
+- Forces password rotation on a short schedule.
+- Disables paste on the password-change form.
+- Raises bcrypt cost without increasing CPU budget.
+- Still permits email-only password resets without extra verification on sensitive accounts.
+- Post-rollout, a dashboard celebrates "99.8% of new passwords pass complexity rules".
 
-**Nhưng** login failure tăng, support ticket tăng và KDF pool thường bão hòa. Một số người dùng báo phải ghi password ra ghi chú hoặc tạo chuỗi dễ đoán với số tăng dần.
+**However**, login failures climb, support tickets spike, and the KDF pool frequently saturates. Users report writing passwords on sticky notes or choosing sequential digits.
 
-### 17.1. Vì sao metric complexity đánh lừa?
+### 17.1. Why do complexity metrics mislead?
 
-Tỷ lệ đáp ứng rule cao có thể chỉ vì người dùng **buộc phải tuân thủ**. Nó không nói password đủ khó đoán, chưa bị lộ, không bị tái sử dụng hay đã kháng phishing.
+High rule pass rates often reflect only **forced compliance**. They reveal nothing about guessability, prior exposure, reuse, or phishing resistance.
 
-Tắt paste có thể cản password manager; rotation quá thường xuyên có thể làm người dùng chọn mẫu dễ dự đoán. Đồng thời cost bcrypt tăng tạo độ trễ server, khiến đăng nhập lỗi **dù password đúng** khi hệ thống quá tải.
+Disabling paste blocks password managers; frequent rotation encourages predictable suffixes. Meanwhile, unbudgeted bcrypt cost spikes server latency, failing logins **even for correct passwords** under load.
 
-Luồng email recovery yếu vẫn có thể bị lợi dụng, nên các cải thiện hình thức ở password không loại bỏ đường tấn công này.
+A weak email recovery path remains exploitable, so cosmetic password complexity does not close the primary attack vector.
 
-### 17.2. Thiết kế đánh giá lại
+### 17.2. Redesigning evaluation
 
-1. Phân loại riêng lỗi password policy, lỗi KDF/resource, MFA/recovery và bot traffic.
-2. Kiểm tra tập mật khẩu bị lộ **trong vùng tin cậy**, thu số liệu tổng hợp không log password.
-3. Đo completion, password-setting attempts, legitimate login success, support và false-positive lockout.
-4. Đo KDF latency/memory theo profile và concurrency; xác định chi phí cần capacity plan.
-5. Thử nghiệm chính sách cho passphrase/password manager tốt hơn và denylist mạnh hơn, **không hạ mức an toàn tối thiểu**.
-6. Củng cố recovery, MFA/passkey và session revocation, xem xét account takeover theo thời gian.
-7. Rollout từng nhóm, theo dõi guardrails và giữ khả năng rollback mà không làm mất tương thích password hash.
+1. Separate password-policy rejections, KDF/resource errors, MFA/recovery failures, and bot traffic.
+2. Check breached-password sets **inside a trusted boundary**, emitting aggregated metrics without logging passwords.
+3. Measure completion, password-setting attempts, legitimate login success, support load, and false-positive lockouts.
+4. Measure KDF latency/memory by profile and concurrency to build proper capacity plans.
+5. Pilot policies better supporting passphrases/password managers alongside stronger denylists, **without lowering baseline security**.
+6. Harden recovery, MFA/passkeys, and session revocation, tracking account takeovers over time.
+7. Roll out in stages, monitor guardrails, and retain hash-compatible rollback readiness.
 
-**Kết luận tình huống:** policy tốt không phải policy có **nhiều ràng buộc nhất**. Policy tốt là policy giảm rủi ro đoán/xâm nhập với chi phí và tác dụng phụ có thể kiểm soát, được đánh giá bằng số liệu đúng nghĩa.
+**Scenario takeaway:** the best policy is not the one with the **most rules**. It is the one reducing guessing and compromise risk with controllable cost and side effects, measured through meaningful metrics.
 
-## 18. Những nhầm lẫn thường gặp
+## 18. Common misconceptions
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Accurate view |
 |---|---|
-| “Tỷ lệ đạt complexity rule cao là policy tốt” | Chỉ đo tuân thủ rule; chưa chứng minh password khó đoán |
-| “Password dài là entropy cao” | Chuỗi dài vẫn có thể phổ biến hoặc dự đoán được |
-| “Càng nhiều password bị chặn càng tốt” | Có thể chặn cả passphrase mạnh và làm tăng drop-off |
-| “Cứ ép đổi password thường xuyên thì an toàn” | Có thể tăng mẫu biến thể dễ đoán; cần xét sự cố và policy |
-| “Password manager/paste làm yếu bảo mật” | Có thể giúp tạo credential dài, riêng cho từng dịch vụ |
-| “NOT_FOUND trong breached corpus nghĩa là chưa bao giờ lộ” | Dữ liệu có giới hạn độ phủ/độ mới; UNKNOWN là trạng thái khác |
-| “Đo strength phải log mọi password để phân tích” | Telemetry nên chỉ giữ verdict/metadata tối thiểu, không lưu secret |
-| “Argon2id với cost cao giải quyết mọi password yếu” | KDF tăng chi phí đoán offline; password phổ biến vẫn có rủi ro |
-| “Rate-limit nhiều request là giảm ATO đúng bằng số đó” | Số request bị chặn không phải số sự cố đã ngăn |
-| “Mọi login failure là lỗi UX” | Bot/credential stuffing có thể chiếm phần lớn failure |
-| “Không có ATO trong tuần thử nghiệm tức policy an toàn” | Sự cố hiếm và khó quan sát; cần thời gian/sức mạnh thống kê |
-| “Completion tăng nghĩa là an toàn tăng” | Cần outcome bảo mật và guardrails khác |
-| “A/B test hai policy khác nhau là đủ chứng minh nguyên nhân” | Cần randomization, kiểm soát thay đổi, đủ mẫu và phân tích bias |
-| “Nhóm hoàn tất phản ánh toàn bộ người bắt đầu” | Selection bias: người bỏ dở không có final password |
-| “Rollback policy nghĩa là đổi hash mới về hash cũ” | Rollback phải giữ verifier tương thích; không downgrade credential |
-| “MFA thay được mọi password-policy control” | MFA bổ sung phòng vệ nhưng không thay KDF, recovery và quản lý phiên |
+| "High complexity-rule pass rate means a great policy" | Measures rule compliance only; does not prove passwords are unguessable |
+| "Long passwords mean high entropy" | Long strings can still be common or predictable |
+| "Blocking more passwords is always better" | May block strong passphrases and drive abandonment |
+| "Frequent forced rotation guarantees safety" | Encourages predictable variations; tie changes to incidents and mandates |
+| "Password managers/pasting weaken security" | They enable long, unique credentials per service |
+| "`NOT_FOUND` in a breached corpus means never leaked" | Datasets have coverage/freshness limits; `UNKNOWN` is a distinct state |
+| "Strength measurement requires logging passwords" | Telemetry should keep minimal verdicts/metadata, never secrets |
+| "High-cost Argon2id fixes weak passwords" | KDF raises offline cracking cost; common passwords stay risky |
+| "Rate-limiting N requests prevents N takeovers" | Blocked request volume does not equal prevented incidents |
+| "All login failures are UX problems" | Bots/credential stuffing often dominate failure counts |
+| "Zero ATOs in a one-week test proves safety" | Incidents are rare and delayed; requires time and statistical power |
+| "Higher completion equals better security" | Security outcomes and guardrails must be checked together |
+| "Any A/B test between policies proves causality" | Needs proper randomization, isolated changes, sample size, and bias checks |
+| "Completers represent everyone who started" | Selection bias: abandoners have no final password |
+| "Policy rollback means downgrading new hashes to old hashes" | Rollback must keep verifiers compatible without weakening stored credentials |
+| "MFA replaces all password-policy controls" | MFA adds defense in depth but does not replace KDFs, recovery, or session hygiene |
 
-## 19. Checklist triển khai đánh giá policy
+## 19. Policy evaluation implementation checklist
 
-### 19.1. Checklist trước thử nghiệm
+### 19.1. Pre-experiment checklist
 
-- [ ] Đã định nghĩa threat model: offline guessing, online brute-force, credential stuffing, phishing và recovery.
-- [ ] Đã tách chính sách lựa chọn password, chính sách KDF và chính sách login/session.
-- [ ] Có `policy_id`, cohort/assignment và thời điểm exposure đáng tin.
-- [ ] KPI có population, numerator, denominator và time window rõ.
-- [ ] Có **một hoặc vài primary outcomes đăng ký trước**, không chọn theo kết quả.
-- [ ] Có guardrails bảo mật, UX, KDF tài nguyên, quyền riêng tư và khả năng phục hồi.
-- [ ] Các biến thể thử nghiệm đều đáp ứng mức an toàn tối thiểu; không cố tình tắt kiểm soát bắt buộc.
-- [ ] Thống nhất tiêu chí blocklist/độ mới và cách xử lý LOOKUP_UNAVAILABLE.
-- [ ] Không ghi plaintext password, full hash/digest, OTP, session token hoặc reset token vào telemetry.
-- [ ] Kiểm tra user journey với password manager, autofill, paste, Unicode và thiết bị hỗ trợ tiếp cận.
-- [ ] Tách flow-level, account-level và attempt-level; có deduplication.
-- [ ] Có kế hoạch theo dõi sau 30/60/90 ngày và các outcome trễ.
-- [ ] Có phương án rollout, rollback và compatibility cho các KDF profile đang tồn tại.
+- [ ] Defined threat model: offline guessing, online brute force, credential stuffing, phishing, and recovery.
+- [ ] Separated password selection policy, KDF policy, and login/session policy.
+- [ ] Reliable `policy_id`, cohort assignment, and exposure timestamps exist.
+- [ ] Every KPI specifies population, numerator, denominator, and time window.
+- [ ] **One or a few primary outcomes pre-registered**, not selected post-hoc.
+- [ ] Guardrails set for security, UX, KDF resources, privacy, and recovery.
+- [ ] All test variants meet minimum security baselines; mandatory controls never disabled for control arms.
+- [ ] Aligned blocklist freshness criteria and `LOOKUP_UNAVAILABLE` handling.
+- [ ] Zero plaintext passwords, full hashes/digests, OTPs, session tokens, or reset tokens in telemetry.
+- [ ] Tested journeys across password managers, autofill, paste, Unicode, and assistive devices.
+- [ ] Separated flow-level, account-level, and attempt-level units with deduplication.
+- [ ] Planned 30/60/90-day follow-up and delayed outcome monitoring.
+- [ ] Prepared rollout, rollback, and compatibility across existing KDF profiles.
 
-### 19.2. Checklist khi vận hành
+### 19.2. Operational checklist
 
-- [ ] Dùng password KDF chuyên dụng với salt ngẫu nhiên riêng và cost đã benchmark.
-- [ ] Verify hash cũ theo salt/cost lưu trong credential, rehash mới bằng salt/cost chính sách hiện hành.
-- [ ] Giới hạn KDF đồng thời, bounded queue, backpressure và memory budget.
-- [ ] Chống credential stuffing/rate limiting mà không tạo lockout DoS không kiểm soát.
-- [ ] Có recovery được bảo vệ, MFA/passkey và session revocation theo rủi ro.
-- [ ] Báo cáo account takeover xác nhận theo mẫu số account-time phù hợp, nói rõ thiếu dữ liệu.
-- [ ] Phân tích kết quả theo phân khúc cần thiết nhưng bảo vệ quyền riêng tư nhóm nhỏ.
-- [ ] Đọc cùng security outcome, UX guardrails và hạ tầng; không chỉ một điểm strength.
-- [ ] Có dashboard phân biệt policy reject, KDF error, DB outage, rate-limit và người dùng bỏ dở.
-- [ ] Thực hiện kiểm thử end-to-end với account/password giả, không thu thập credential thật.
-- [ ] Khi sửa rule, có giả thuyết, người phụ trách và quyết định theo bằng chứng.
+- [ ] Purpose-built password KDF with unique random salts and benchmarked costs.
+- [ ] Verify old hashes using stored salt/cost; rehash anew with current policy salt/cost.
+- [ ] Bounded KDF concurrency, finite queues, backpressure, and memory budgets.
+- [ ] Credential stuffing and rate-limit defenses without uncontrolled lockout DoS.
+- [ ] Protected recovery, MFA/passkeys, and risk-based session revocation.
+- [ ] Report confirmed account takeovers over proper account-time denominators, disclosing missing data.
+- [ ] Analyze by necessary segments while protecting small-group privacy.
+- [ ] Review security outcomes, UX guardrails, and infra together—never a single strength score.
+- [ ] Dashboards distinguish policy rejections, KDF errors, DB outages, rate limits, and user abandonment.
+- [ ] End-to-end tests use synthetic accounts/passwords without collecting real credentials.
+- [ ] Rule updates carry hypotheses, owners, and evidence-backed decisions.
 
-## 20. Câu hỏi tự kiểm tra
+## 20. Self-check questions
 
-1. Vì sao một policy yêu cầu chữ hoa/số/ký tự đặc biệt có thể có tỷ lệ “đạt rule” cao nhưng vẫn không bảo vệ tốt?
-2. Phân biệt ba lớp: policy lựa chọn password, password KDF và chính sách login/session.
-3. Thước đo nào phù hợp hơn với nguy cơ đoán ngoại tuyến và thước đo nào phù hợp với credential stuffing?
-4. Vì sao không nên log password, SHA-1(password) hoặc raw password hash để làm analytics?
-5. Nếu người dùng đề xuất password ba lần trong một flow, tử số và mẫu số cho completion rate là gì?
-6. Vì sao tỷ lệ password bị chặn cao chưa phải thành công về bảo mật?
-7. Tại sao cần đánh giá blocklist bằng dữ liệu tham chiếu độc lập thay vì chỉ dùng chính danh sách đang chặn?
-8. Điều gì khiến một password 20 ký tự vẫn có thể dễ đoán?
-9. Một tăng trưởng login failures có thể đến từ những yếu tố nào ngoài password policy?
-10. Vì sao password manager, paste và passphrase dài cần được kiểm thử trong rollout?
-11. KDF cost cao có thể gây rủi ro gì khi có nhiều phép Argon2id hoặc scrypt cùng chạy?
-12. Với 8 phép KDF cùng lúc dùng 64 MiB mỗi phép, phần memory cost thuật toán ước tính là bao nhiêu?
-13. Vì sao account takeover là outcome quan trọng nhưng thường khó kết luận sau một thử nghiệm ngắn?
-14. Khi nào cần dùng account-months làm mẫu số thay vì số request?
-15. Trong ví dụ giả định, completion B hơn A bao nhiêu điểm phần trăm?
-16. Vì sao việc support case tuyệt đối giảm không nhất thiết chứng minh tỷ lệ hỗ trợ giảm có ý nghĩa?
-17. Selection bias xuất hiện như thế nào khi chỉ đánh giá mật khẩu của những người hoàn tất đăng ký?
-18. Khi dùng A/B test, vì sao cần cố định nhóm, theo dõi thay đổi đồng thời và xác định guardrails trước?
-19. Vì sao rollback policy không được làm verifier không đọc được hash mới?
-20. Một policy được xem là hiệu quả khi nào ngoài điều kiện “mật khẩu đáp ứng regex”?
+1. Why can a policy requiring uppercase, digits, and special characters achieve a high "rule pass rate" while still providing weak protection?
+2. Distinguish the three layers: password selection policy, password KDF, and login/session policy.
+3. Which metrics fit offline guessing risk better, and which fit credential stuffing?
+4. Why must passwords, `SHA-1(password)`, or raw password hashes never be logged for analytics?
+5. If a user proposes three passwords within one flow, what are the numerator and denominator for completion rate?
+6. Why is a high blocked-password rate not automatically a security win?
+7. Why evaluate blocklists using an independent reference dataset rather than solely the active blocking list?
+8. What can make a 20-character password still easy to guess?
+9. What causes other than password policy can drive a spike in login failures?
+10. Why must password managers, pasting, and long passphrases be tested during rollouts?
+11. What operational risks arise when many Argon2id or scrypt calls run concurrently at high KDF cost?
+12. With 8 concurrent KDFs using 64 MiB each, what is the estimated algorithmic memory cost?
+13. Why is account takeover an essential outcome yet hard to judge from a short experiment?
+14. When should account-months serve as the denominator instead of request counts?
+15. In the hypothetical example, by how many percentage points did Group B's completion exceed Group A's?
+16. Why does a drop in absolute support cases not automatically prove a meaningful drop in support rate?
+17. How does selection bias arise when evaluating only passwords of users who finished registration?
+18. In A/B testing, why maintain stable assignments, track concurrent changes, and predefine guardrails?
+19. Why must a policy rollback never leave verifiers unable to read newly written hashes?
+20. Beyond "passwords match a regex", when can a policy actually be considered effective?
 
-**Ghi nhớ:** **Đánh giá hiệu quả password policy là đánh giá tác động thực tế, không chấm điểm độ khó của biểu mẫu.** Hãy đo mức password dễ đoán/đã lộ, trải nghiệm người dùng, tình trạng tài khoản bị chiếm, false-positive và chi phí vận hành với mẫu số và thời gian rõ ràng. Giữ bí mật mật khẩu khỏi analytics; hỗ trợ passphrase/password manager, blocklist phù hợp; tiếp tục dùng Argon2id, bcrypt, scrypt hoặc PBKDF2 với salt/work factor đúng; đánh giá cả anti-abuse, MFA, recovery và session. Một policy tốt phải **có bằng chứng giảm rủi ro mà không tạo tác dụng phụ không chấp nhận được**.
+**Key takeaway:** **Evaluating password policy effectiveness means measuring real-world impact, not grading form complexity.** Measure guessable/exposed password rates, user experience, account takeovers, false positives, and operational costs using explicit denominators and time windows. Keep password secrets out of analytics; support passphrases/password managers and proper blocklists; continue using Argon2id, bcrypt, scrypt, or PBKDF2 with proper salts/work factors; and evaluate anti-abuse, MFA, recovery, and sessions together. An effective policy must **demonstrate risk reduction without unacceptable side effects**.

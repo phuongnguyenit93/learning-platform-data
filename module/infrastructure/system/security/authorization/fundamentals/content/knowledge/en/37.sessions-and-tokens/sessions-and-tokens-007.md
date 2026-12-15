@@ -1,187 +1,187 @@
-# Session privilege change — xử lý phiên khi quyền truy cập thay đổi
+# Session privilege change — handling sessions when access privileges change
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Giải thích vì sao một phiên đăng nhập hoặc access token còn hợp lệ không chứng minh người dùng vẫn có những quyền đã được cấp trước đó.
-- Phân biệt **thay đổi quyền** (role, permission, tenant, ACL) với **thay đổi mức bảo đảm xác thực** (đăng nhập lại, xác thực đa yếu tố, step-up authentication).
-- Thiết kế cách cập nhật quyền, làm mất hiệu lực phiên cũ và tái cấp session ID/token khi đặc quyền tăng hoặc giảm.
-- Thực thi kiểm tra phân quyền ở phía server và kiểm thử các tình huống thu hồi quyền, thay đổi tenant, xử lý đồng thời và session fixation.
+- Explain why an active login session or unexpired access token does not prove a user still holds previously granted permissions.
+- Distinguish **privilege changes** (roles, permissions, tenants, ACLs) from **authentication assurance changes** (re-login, multi-factor authentication, step-up authentication).
+- Design permission updates, invalidation of stale sessions, and session ID/token re-issuance when privileges increase or decrease.
+- Enforce authorization checks on the server and test permission revocation, tenant switching, concurrency, and session fixation scenarios.
 
-## 1. Session privilege change là gì?
+## 1. What is a session privilege change?
 
-**Session privilege change** là sự kiện tập hợp quyền hoặc mức đặc quyền áp dụng cho một phiên truy cập thay đổi trong lúc người dùng vẫn còn đăng nhập. Thay đổi có thể do người dùng thực hiện, quản trị viên thực hiện hoặc hệ thống tự động thực hiện.
+A **session privilege change** occurs when the set of permissions or privilege level applied to an access session changes while the user remains logged in. Changes may be triggered by the user, an administrator, or automatically by the system.
 
-Ví dụ:
+Examples:
 
-- Nhân viên được cấp quyền duyệt chi, sau đó bị thu hồi quyền vì chuyển bộ phận.
-- Người dùng bình thường được gán vai trò `admin` hoặc chuyển về vai trò `viewer`.
-- Thành viên bị loại khỏi tenant `org-a` nhưng vẫn có tab trình duyệt và token cũ.
-- Người dùng xác thực MFA để thực hiện giao dịch nhạy cảm, rồi thời gian hiệu lực của mức xác thực nâng cao kết thúc.
-- Chủ sở hữu tài liệu thu hồi quyền chỉnh sửa của một cộng tác viên.
+- An employee is granted payment approval permission, then has it revoked upon transferring departments.
+- A standard user is assigned the `admin` role or downgraded to `viewer`.
+- A member is removed from tenant `org-a` while still keeping open browser tabs and old tokens.
+- A user completes MFA for a sensitive transaction, and then the elevated assurance window expires.
+- A document owner revokes edit permission from a collaborator.
 
-Khi xử lý các sự kiện này, cần tách biệt ba khái niệm:
+When handling these events, separate three concepts:
 
-| Khái niệm | Trả lời câu hỏi | Ví dụ |
+| Concept | Question answered | Example |
 | --- | --- | --- |
-| **Authentication (xác thực)** | Ai đang yêu cầu? | Session thuộc người dùng `u-17`, vừa hoàn thành MFA |
-| **Authorization (phân quyền)** | Hiện tại chủ thể được làm gì với tài nguyên nào? | `u-17` được `invoice:approve` trong `org-a` nhưng không được duyệt hóa đơn do chính mình tạo |
-| **Session/token lifecycle** | Bằng chứng đăng nhập còn hiệu lực không, có cần xoay vòng hoặc thu hồi không? | Session ID mới sau khi nâng mức đặc quyền, refresh token cũ bị hủy |
+| **Authentication** | Who is making the request? | Session belongs to user `u-17`, who just completed MFA |
+| **Authorization** | What can the subject currently do to which resource? | `u-17` can `invoice:approve` in `org-a` but cannot approve invoices they created |
+| **Session/token lifecycle** | Is the login credential still valid, and does it need rotation or revocation? | New session ID after privilege elevation; old refresh tokens revoked |
 
-**Đăng nhập hợp lệ không đồng nghĩa được phép thực hiện mọi hành động.** Một session có thể còn hiệu lực trong khi quyền `invoice:approve` đã bị thu hồi. Ngược lại, việc gán vai trò mới không tự động chứng minh phiên hiện tại đã đạt mức xác thực cần thiết để sử dụng vai trò ấy.
+**A valid login does not mean every action is permitted.** A session can remain active while `invoice:approve` permission has been revoked. Conversely, assigning a new role does not automatically prove the current session meets the authentication assurance required to exercise that role.
 
-## 2. Vì sao thay đổi đặc quyền tạo ra rủi ro?
+## 2. Why do privilege changes create risk?
 
-Hãy xét một ứng dụng quản trị đơn hàng:
+Consider an order management application:
 
-| Thời điểm | Diễn biến | Điều phải xảy ra |
+| Time | Event | What must happen |
 | --- | --- | --- |
-| 10:00 | Bình đăng nhập, có quyền `order:refund` trong tenant `shop-a` | Bình có thể hoàn tiền theo chính sách hiện hành |
-| 10:05 | Quản trị viên thu hồi quyền `order:refund` của Bình | Nguồn quyền được cập nhật, mọi yêu cầu mới phải nhận quyền mới |
-| 10:06 | Bình gửi yêu cầu hoàn tiền bằng cookie hoặc JWT đã phát lúc 10:00 | Server từ chối dù cookie/JWT chưa hết hạn |
-| 10:10 | Bình truy cập trang lịch sử đơn hàng vẫn được phép đọc | Server chỉ cho phép những hành động hiện còn quyền |
+| 10:00 | Binh logs in with `order:refund` permission in tenant `shop-a` | Binh can issue refunds per current policy |
+| 10:05 | Administrator revokes Binh's `order:refund` permission | Permission store is updated; all new requests must see updated permissions |
+| 10:06 | Binh submits a refund request using the cookie or JWT issued at 10:00 | Server rejects despite cookie/JWT not having expired |
+| 10:10 | Binh accesses the order history page, which remains readable | Server allows only actions still permitted |
 
-Nếu backend kiểm tra `role` được nhúng trong JWT lúc 10:00 và bỏ qua nguồn quyền hiện tại, Bình có thể tiếp tục hoàn tiền cho đến khi token hết hạn. Nếu backend cache quyết định `ALLOW` hoặc phiên có chứa snapshot quyền cũ, vấn đề tương tự cũng xuất hiện.
+If the backend checks a `role` embedded in the 10:00 JWT and ignores the current permission source, Binh can continue issuing refunds until the token expires. If the backend caches `ALLOW` decisions or the session holds a stale permission snapshot, the same issue occurs.
 
-Một sự kiện thay đổi đặc quyền có thể dẫn đến:
+A privilege change event can lead to:
 
-1. **Stale privileges:** phiên/token tiếp tục phản ánh quyền cũ sau khi bị thu hồi.
-2. **Session fixation:** session ID có trước lúc đăng nhập hoặc nâng quyền tiếp tục được dùng sau khi đặc quyền tăng; người đã biết ID cũ có thể lợi dụng phiên đã được nâng quyền.
-3. **Privilege escalation ngoài ý muốn:** quyền mới được dùng ngay mà không qua MFA, phê duyệt hoặc quy tắc tách nhiệm vụ.
-4. **Cross-tenant access:** người dùng chuyển tenant nhưng token, cookie hoặc cache giữ ngữ cảnh tenant trước.
-5. **Race condition:** thao tác nhạy cảm được kiểm tra trước khi thu hồi quyền, nhưng hoàn tất sau khi quyền đã đổi.
+1. **Stale privileges:** session/token continues reflecting old permissions after revocation.
+2. **Session fixation:** a session ID existing prior to login or privilege elevation remains usable afterward; anyone knowing the old ID can exploit the elevated session.
+3. **Unintended privilege escalation:** new permissions are usable immediately without MFA, approval, or separation-of-duties checks.
+4. **Cross-tenant access:** user switches tenants while tokens, cookies, or caches retain the previous tenant context.
+5. **Race condition:** a sensitive operation is authorized before permission revocation, but finishes executing after permissions changed.
 
-## 3. Phân loại các tình huống thay đổi quyền
+## 3. Categorizing privilege change scenarios
 
-Không phải mọi thay đổi đều yêu cầu cùng một cách xử lý phiên.
+Not every change requires identical session handling.
 
-| Sự kiện | Mục tiêu | Cách xử lý thường phù hợp |
+| Event | Goal | Typical appropriate handling |
 | --- | --- | --- |
-| **Tăng quyền** (member → admin) | Ngăn chiếm dụng phiên cũ; bảo đảm có mức xác thực đủ mạnh | Step-up/re-authentication khi cần; tạo session ID mới; đánh giá quyền mới ở server; thu hồi phiên hoặc token cũ theo chính sách |
-| **Giảm hoặc thu hồi quyền** (admin → viewer) | Chấm dứt quyền cũ theo độ trễ thu hồi đã cam kết | Cập nhật quyền trong nguồn tin cậy; làm mất hiệu lực quyền gắn với phiên/token cũ; kiểm tra lại trước thao tác nhạy cảm |
-| **Khóa tài khoản, cưỡng bức đăng xuất** | Ngừng mọi truy cập | Thu hồi toàn bộ phiên và refresh token liên quan; chặn access token còn hạn bằng kiểm tra server/revocation nếu cần hiệu lực ngay |
-| **Đổi tenant hoặc tư cách thành viên tenant** | Giữ cách ly dữ liệu theo tenant | Xác minh tenant mới, cập nhật ràng buộc phiên/phiên bản quyền; kiểm tra quyền theo tenant trong mọi request |
-| **Thay đổi ACL/chủ sở hữu đối tượng** | Không để session cũ vượt qua quyền cấp đối tượng | Đánh giá lại quyền trên tài nguyên; vô hiệu hóa các kết quả phân quyền đã cache |
-| **MFA vừa hoàn tất hoặc hết hiệu lực** | Yêu cầu mức bảo đảm xác thực đủ mạnh cho thao tác nhạy cảm | Ghi mức và thời điểm xác thực trên server, xoay vòng session ID khi nâng mức; từ chối khi step-up đã quá hạn |
+| **Privilege increase** (member → admin) | Prevent hijacking of old sessions; ensure strong enough authentication assurance | Step-up/re-authentication when needed; issue new session ID; evaluate new permissions on server; revoke old sessions or tokens per policy |
+| **Privilege reduction or revocation** (admin → viewer) | Terminate old permissions within committed revocation lag | Update permissions in trusted source; invalidate permissions tied to old sessions/tokens; re-check before sensitive operations |
+| **Account lock, forced logout** | Halt all access | Revoke all related sessions and refresh tokens; block unexpired access tokens via server/revocation checks if immediate effect is needed |
+| **Tenant switch or membership change** | Maintain tenant data isolation | Verify new tenant, update session binding/permission version; check tenant permissions on every request |
+| **Object ACL/ownership change** | Prevent old sessions from bypassing object-level permissions | Re-evaluate resource permissions; invalidate cached authorization decisions |
+| **MFA completed or expired** | Require strong enough authentication assurance for sensitive actions | Record assurance level and timestamp on server, rotate session ID upon elevation; deny when step-up has expired |
 
-**Phân biệt hai dòng thay đổi:** thay đổi vai trò/ACL thường do bộ phận quản lý quyền thực hiện; thay đổi mức xác thực xuất phát từ quá trình chứng minh danh tính. Một yêu cầu như chuyển tiền có thể đòi hỏi **cả quyền hiện tại lẫn MFA gần đây**.
+**Distinguish the two streams of change:** role/ACL changes typically come from permission administration; authentication level changes come from identity verification. A request like transferring funds may require **both current permission and recent MFA**.
 
-## 4. Nguyên tắc xử lý an toàn
+## 4. Secure handling principles
 
-### 4.1. Server giữ nguồn quyền có thẩm quyền
+### 4.1. Server holds the authoritative permission source
 
-Ứng dụng nên lưu quyền hiện tại ở nơi có thẩm quyền: cơ sở dữ liệu thành viên, role assignment, policy store, ACL hoặc dịch vụ phân quyền. Session và token có thể mang định danh và thông tin cần thiết để điều hướng, nhưng **không được mặc định xem claim quyền được phát từ trước là quyền hiện tại**.
+Applications should store current permissions in an authoritative place: membership database, role assignments, policy store, ACLs, or authorization service. Sessions and tokens may carry identifiers and routing metadata, but **previously issued permission claims must never be assumed current by default**.
 
-Ví dụ, token chứa `{"roles":["admin"]}` vẫn có thể có chữ ký hợp lệ sau khi vai trò `admin` bị thu hồi. Chữ ký chứng minh token do bên phát hành đáng tin cậy tạo ra và chưa bị sửa; nó **không** chứng minh quyền bên trong chưa thay đổi.
+For example, a token containing `{"roles":["admin"]}` can still carry a valid signature after the `admin` role is revoked. The signature proves the token was created by a trusted issuer and not altered; it **does not** prove the permissions inside remain unchanged.
 
-Với thao tác nhạy cảm, điểm thực thi phải dựa trên quyết định phân quyền hiện hành, xét đủ:
+For sensitive operations, the enforcement point must rely on current authorization decisions evaluating all of:
 
-- **Subject:** người dùng hoặc service account nào; còn hoạt động không.
-- **Action:** thao tác cụ thể như `invoice:approve` hay `role:assign`.
-- **Resource:** hóa đơn/tài khoản/tài liệu cụ thể, trạng thái và chủ sở hữu hiện tại.
-- **Tenant:** tổ chức nào; chủ thể còn là thành viên của tenant đó không.
-- **Context:** thời gian, mức xác thực, MFA, thiết bị, mức rủi ro và các điều kiện áp dụng.
+- **Subject:** which user or service account; whether still active.
+- **Action:** specific operation such as `invoice:approve` or `role:assign`.
+- **Resource:** specific invoice/account/document, its current state and owner.
+- **Tenant:** which organization; whether the subject is still a member of that tenant.
+- **Context:** time, authentication level, MFA, device, risk level, and applicable conditions.
 
-Áp dụng nguyên tắc **deny by default** và kiểm tra trên server ở mỗi điểm thực thi quan trọng; việc frontend ẩn nút chỉ giúp trải nghiệm sử dụng.
+Apply **deny by default** and enforce server-side checks at every critical execution point; hiding buttons on the frontend only improves UX.
 
-### 4.2. Quản lý phiên bản quyền để nhận ra phiên lỗi thời
+### 4.2. Versioning permissions to detect stale sessions
 
-Một mẫu thiết kế hữu ích là duy trì **privilege version** hoặc **security epoch** ở nguồn dữ liệu tin cậy. Khi vai trò/tư cách thành viên thay đổi, tăng phiên bản tương ứng **trong cùng giao dịch với thay đổi quyền**.
+A useful pattern is maintaining a **privilege version** or **security epoch** in a trusted data store. When roles/memberships change, increment the corresponding version **in the same transaction as the permission change**.
 
 ~~~text
 User u-17, tenant shop-a:
-  database.membershipVersion = 42  (đã cập nhật khi thu hồi quyền)
-  session.membershipVersion  = 41  (snapshot khi tạo phiên)
+  database.membershipVersion = 42  (updated when permission revoked)
+  session.membershipVersion  = 41  (snapshot at session creation)
 
-  Request nhạy cảm:
-    41 != 42 → phiên có ngữ cảnh quyền cũ → từ chối hoặc yêu cầu làm mới
+  Sensitive request:
+    41 != 42 → session has stale permission context → reject or require refresh
 ~~~
 
-Một hệ thống nhiều tenant có thể dùng phiên bản **theo user–tenant**, kết hợp phiên bản chung cho khóa tài khoản và phiên bản chính sách hoặc ACL liên quan. Phiên bản chỉ có ích nếu cập nhật đúng mỗi khi yếu tố phân quyền liên quan đổi, và request đọc được phiên bản đủ mới. Dùng bản sao dữ liệu có độ trễ lớn để kiểm tra phiên bản sẽ làm mất tác dụng của cơ chế này.
+A multi-tenant system may use a **per user–tenant** version, combined with a global version for account locks and relevant policy or ACL versions. Versions are only useful if updated accurately whenever a relevant authorization factor changes, and if requests read a sufficiently fresh version. Querying a high-lag replica to verify versions defeats this mechanism.
 
-Có hai hướng khi phát hiện phiên cũ:
+There are two approaches when detecting a stale session:
 
-1. **Yêu cầu tạo lại phiên:** từ chối request, thu hồi hoặc thay thế phiên, sau đó lấy lại quyền từ nguồn hiện tại và yêu cầu xác thực lại khi cần.
-2. **Đánh giá quyền lại trực tiếp:** xác thực phiên vẫn hợp lệ, nhưng không dùng snapshot quyền cũ; lấy quyền hiện hành và đưa ra quyết định mới.
+1. **Require session recreation:** reject the request, revoke or replace the session, then fetch permissions from current sources and require re-authentication when needed.
+2. **Re-evaluate permissions directly:** verify the session remains valid, ignore the stale permission snapshot, load current permissions, and make a fresh decision.
 
-Chọn hướng nào phụ thuộc yêu cầu bảo mật và trải nghiệm sản phẩm. Trong cả hai trường hợp, không trả `ALLOW` bằng quyền cũ chỉ vì session chưa hết hạn.
+Which option to choose depends on security and product experience requirements. In both cases, never return `ALLOW` using stale permissions simply because the session has not expired.
 
-### 4.3. Tạo session ID mới khi mức đặc quyền tăng
+### 4.3. Regenerate session ID when privilege level increases
 
-Sau đăng nhập, tái xác thực hoặc **tăng mức đặc quyền của phiên**, cần thay đổi session ID để chống session fixation. Với ứng dụng dùng cookie phiên, nên có thao tác tái tạo ID do server điều khiển:
+After login, re-authentication, or **session privilege elevation**, change the session ID to defend against session fixation. For apps using session cookies, trigger server-controlled ID regeneration:
 
 ~~~mermaid
 sequenceDiagram
-    participant U as Người dùng
+    participant U as User
     participant A as API server
     participant S as Session store
     participant P as Policy/identity store
-    U->>A: Yêu cầu thao tác quản trị
-    A->>P: Kiểm tra quyền và mức xác thực hiện tại
-    P-->>A: Có quyền, yêu cầu MFA mới
-    A->>U: Yêu cầu step-up MFA
-    U->>A: Hoàn tất MFA
-    A->>P: Xác minh MFA và quyền hiện hành
-    P-->>A: Hợp lệ
-    A->>S: Thu hồi ID cũ, tạo ID mới an toàn
-    S-->>A: Session ID mới
-    A-->>U: Set-Cookie ID mới; tiếp tục thao tác
+    U->>A: Request administrative action
+    A->>P: Check current permissions and auth level
+    P-->>A: Permitted, fresh MFA required
+    A->>U: Prompt for step-up MFA
+    U->>A: Complete MFA
+    A->>P: Verify MFA and current permissions
+    P-->>A: Valid
+    A->>S: Revoke old ID, create secure new ID
+    S-->>A: New Session ID
+    A-->>U: Set-Cookie new ID; proceed with action
 ~~~
 
-Cần hiểu sự khác biệt giữa hai trường hợp:
+Understand the difference between two cases:
 
-- **Quản trị viên gán role mới cho người dùng khác:** phải cập nhật nguồn quyền, làm mất hiệu lực quyền cũ và buộc các phiên liên quan đánh giá lại. Không nên tự động nâng mọi phiên cũ thành phiên có mức xác thực cao.
-- **Chính người dùng hoàn thành MFA và nâng mức xác thực của phiên:** thay session ID và cập nhật thông tin bảo đảm xác thực, chẳng hạn `auth_time`/`mfa_verified_at`, trong session store tin cậy.
+- **Administrator assigns a new role to another user:** must update the permission source, invalidate stale permissions, and force affected sessions to re-evaluate. Do not automatically upgrade old sessions into high-assurance sessions.
+- **The user themselves completes MFA and elevates session authentication level:** rotate the session ID and update assurance metadata, such as `auth_time`/`mfa_verified_at`, in the trusted session store.
 
-Tạo ID mới chưa đủ nếu ID cũ vẫn dùng được: phải vô hiệu hóa hoặc thực hiện chuyển đổi phiên theo cách an toàn, có kiểm soát tình huống thao tác đồng thời. Cookie của phiên cần có `Secure`, `HttpOnly`, cấu hình `SameSite` phù hợp, giới hạn `Path`/`Domain` thích hợp; trạng thái thay đổi quyền cần được bảo vệ khỏi CSRF. Những cấu hình này hỗ trợ bảo vệ phiên nhưng không thay thế kiểm tra phân quyền.
+Creating a new ID is insufficient if the old ID stays usable: invalidate or transition the session securely while controlling concurrent operations. Session cookies need `Secure`, `HttpOnly`, appropriate `SameSite`, and tight `Path`/`Domain` scoping; privilege-changing endpoints need CSRF protection. These configurations help protect sessions but do not replace authorization checks.
 
-### 4.4. Thu hồi quyền phải áp dụng tới mọi phiên liên quan
+### 4.4. Privilege revocation must apply to all affected sessions
 
-Một người dùng có thể đăng nhập trên nhiều trình duyệt, ứng dụng di động hoặc thiết bị. Khi thu hồi quyền cao hoặc khóa tài khoản, cần xác định phạm vi ảnh hưởng: chỉ phiên hiện tại, mọi phiên của user trong tenant, hay mọi phiên trên tất cả thiết bị.
+A user may be logged in across multiple browsers, mobile apps, or devices. When revoking high privileges or locking an account, define the blast radius: current session only, all sessions of the user in the tenant, or all sessions across all devices.
 
-Đừng chỉ xóa cookie trong trình duyệt đang dùng: cookie trên thiết bị khác và các refresh token đã phát vẫn có thể hoạt động. Cũng đừng chỉ gửi sự kiện “xóa cache” rồi coi thu hồi đã hoàn thành: một instance có thể chậm nhận sự kiện hoặc tạm mất kết nối.
+Do not merely clear cookies in the active browser: cookies on other devices and issued refresh tokens can still work. Nor should you just publish a "clear cache" event and consider revocation done: an instance may receive the event late or temporarily lose connectivity.
 
-Một quy trình có thể kết hợp:
+A resilient workflow can combine:
 
-1. Ghi thay đổi quyền và tăng phiên bản bảo mật trong nguồn dữ liệu tin cậy.
-2. Cập nhật danh sách phiên/refresh token phải thu hồi hoặc đánh dấu phiên đã cũ.
-3. Phát sự kiện làm mới cache và thay đổi UI qua outbox đáng tin cậy; sự kiện là cơ chế tăng tốc, **không phải hàng rào an toàn duy nhất**.
-4. Bảo đảm các endpoint nhạy cảm kiểm tra phiên bản/quyền hiện tại, kể cả khi sự kiện đến muộn.
-5. Lưu sự kiện kiểm toán cho hoạt động cấp/thu hồi quyền và hành vi từ chối sau thu hồi.
+1. Writing the permission change and bumping the security version in the trusted data store.
+2. Updating the list of sessions/refresh tokens to revoke or marking sessions stale.
+3. Emitting cache-refresh and UI-change events via a reliable outbox; events serve as an optimization, **not the sole safety barrier**.
+4. Ensuring sensitive endpoints check current version/permissions, even if events arrive late.
+5. Storing audit events for permission grants/revocations and post-revocation denials.
 
-## 5. Session server-side, JWT và refresh token xử lý khác nhau ra sao?
+## 5. How server-side sessions, JWTs, and refresh tokens handle changes differently
 
-| Cơ chế | Điều gì thay đổi khi quyền đổi? | Lưu ý triển khai |
+| Mechanism | What changes when permissions change? | Implementation notes |
 | --- | --- | --- |
-| **Server-side session** | Cập nhật, hủy hoặc tạo lại session trong store; có thể so sánh security epoch | Khả năng thu hồi nhanh phụ thuộc việc mọi máy chủ kiểm tra store/phiên bản nhất quán |
-| **JWT access token tự chứa** | Claim được ký ở thời điểm phát hành **không tự đổi** khi role thay đổi | Với yêu cầu thu hồi ngay, cần tra cứu quyền/epoch, introspection hoặc danh sách thu hồi tại điểm thực thi; chỉ chờ `exp` là chưa đủ |
-| **Refresh token** | Token có thể đổi lấy access token mới | Thu hồi hoặc xoay vòng refresh token đúng phạm vi; khi refresh phải kiểm tra tài khoản và quyền hiện tại |
-| **Opaque access token + introspection** | Trạng thái được tra cứu trên authorization server | Có thể ngừng hiệu lực token nhanh nếu backend thực sự introspect và cơ chế kiểm tra đáp ứng yêu cầu nhất quán |
+| **Server-side session** | Update, delete, or recreate session in store; can compare security epoch | Fast revocation depends on all servers querying the store/version consistently |
+| **Self-contained JWT access token** | Claims signed at issuance **do not update** when roles change | For immediate revocation, query current permissions/epoch, introspection, or denylist at enforcement points; waiting for `exp` is insufficient |
+| **Refresh token** | Token can be exchanged for a new access token | Revoke or rotate refresh tokens within the proper scope; on refresh, check current account and permissions |
+| **Opaque access token + introspection** | Status is looked up at the authorization server | Can stop token validity quickly if backends actually introspect and meet consistency requirements |
 
-**Ví dụ:** JWT được phát lúc 09:00, hết hạn 09:15, trong claim có `scope: "invoice:approve"`. Vai trò bị thu hồi lúc 09:02. Nếu resource server chỉ kiểm tra chữ ký và `exp`, quyền cũ có thể còn được sử dụng gần 13 phút nữa. Access token thời hạn ngắn giúp **giảm giới hạn phơi nhiễm**, không tự bảo đảm thu hồi tức thời.
+**Example:** A JWT issued at 09:00 expires at 09:15 and carries `scope: "invoice:approve"`. The role is revoked at 09:02. If the resource server checks only signature and `exp`, stale privileges can be used for nearly 13 more minutes. Short-lived access tokens **reduce exposure**, not guarantee immediate revocation.
 
-Một cách xử lý là kiểm tra `securityVersion` của token so với phiên bản hiện tại ở server. Trường hợp khác là truy vấn quyết định phân quyền mới ngay khi thực hiện hành động nhạy cảm. Cần tính đến chi phí tra cứu, cache, độ trễ cập nhật giữa các vùng và lỗi mạng khi thiết kế.
+One approach is comparing the token's `securityVersion` against the current server-side version. Another is querying a fresh authorization decision right when executing sensitive actions. Design must account for lookup cost, caching, cross-region replication lag, and network failures.
 
-**Refresh token rotation** hạn chế tái sử dụng refresh token bị đánh cắp, nhưng không thay thế việc thu hồi các refresh token liên quan khi tài khoản bị khóa hoặc quyền bảo mật thay đổi. Khi thu hồi, phải xác định rõ token family/thiết bị nào chịu ảnh hưởng; chính sách thu hồi toàn bộ thường phù hợp khi nghi ngờ phiên bị chiếm đoạt.
+**Refresh token rotation** limits reuse of stolen refresh tokens, yet does not replace revoking associated refresh tokens when an account is locked or security privileges change. When revoking, identify affected token families/devices; global revocation is often appropriate when session hijacking is suspected.
 
-## 6. Luồng triển khai mẫu
+## 6. Sample implementation flow
 
-Giả sử người dùng có session server-side ràng buộc với một tenant đang hoạt động. Hai thao tác cần phối hợp:
+Suppose a user holds a server-side session bound to an active tenant. Two operations must coordinate:
 
-**A. Thay đổi role:** cập nhật membership và tăng version bằng giao dịch đáng tin cậy.
+**A. Changing roles:** update membership and increment version via a reliable transaction.
 
-**B. Xử lý request:** so sánh version của session và quyền hiện tại trước khi cho phép thao tác.
+**B. Handling requests:** compare session version against current permissions before permitting the operation.
 
-Mã TypeScript dưới đây là **pseudocode mô tả trách nhiệm của các thành phần**, không phải thư viện có thể chạy ngay:
+The TypeScript code below is **pseudocode describing component responsibilities**, not a drop-in runnable library:
 
 ~~~ts
 type Session = {
   id: string;
   userId: string;
   tenantId: string;
-  membershipVersion: number;  // Ghi khi tạo/làm mới phiên
-  mfaVerifiedAt?: number;     // Do server ghi, đơn vị milliseconds
+  membershipVersion: number;  // Recorded at session creation/refresh
+  mfaVerifiedAt?: number;     // Recorded by server, in milliseconds
 };
 
 async function changeRoles(
@@ -191,8 +191,8 @@ async function changeRoles(
   newRoles: string[]
 ) {
   await db.transaction(async tx => {
-    // Kiểm tra quyền của chính người thực hiện bằng dữ liệu hiện tại,
-    // trong ngữ cảnh tenant và ràng buộc giao dịch phù hợp.
+    // Check the actor's own permissions using current data,
+    // within the tenant context and appropriate transaction locks.
     const decision = await tx.policy.evaluateFresh({
       subjectId: actorSession.userId,
       action: "membership:update_roles",
@@ -202,7 +202,7 @@ async function changeRoles(
     if (decision !== "ALLOW") throw new ForbiddenError();
 
     await tx.memberships.replaceRoles(targetUserId, tenantId, newRoles);
-    // Bump version cùng giao dịch để request mới nhận ra quyền đã đổi.
+    // Bump version in the same transaction so new requests detect changed permissions.
     await tx.memberships.incrementSecurityVersion(targetUserId, tenantId);
     await tx.outbox.enqueue("membership.changed", {
       userId: targetUserId,
@@ -219,8 +219,8 @@ async function authorizeRequest(
   const session = await sessions.load(sessionId);
   if (!session) throw new UnauthorizedError();
 
-  // Phải đọc phiên bản từ nguồn nhất quán đủ mạnh với cập nhật role.
-  // Nếu không đọc được, từ chối request nhạy cảm thay vì cho qua.
+  // Must read version from a source strongly consistent with role updates.
+  // If unreadable, deny sensitive requests rather than passing them through.
   const currentVersion = await db.memberships.getSecurityVersionConsistent(
     session.userId,
     session.tenantId
@@ -242,18 +242,18 @@ async function authorizeRequest(
 }
 ~~~
 
-Trong ứng dụng thật, cần chuẩn hóa lỗi và triển khai việc kiểm tra tài khoản bị khóa, hết hạn phiên, CSRF, mức MFA cần thiết, phiên bản policy/ACL, giới hạn role assignment và quyền cấp role. Kiểm tra phiên bản membership **không thể thay thế** các kiểm tra đó. Đặc biệt, nếu việc thay đổi role của actor diễn ra đồng thời với yêu cầu đổi role, cơ chế khóa/điều kiện giao dịch phải ngăn thao tác dùng quyền đã bị thu hồi.
+In a real application, standardize errors and implement checks for locked accounts, session expiration, CSRF, required MFA levels, policy/ACL versions, role assignment constraints, and role-granting authority. Membership version checks **cannot replace** those validations. Especially if the actor's own role changes concurrently with a role-update request, locking/transactional conditions must prevent executing operations with revoked permissions.
 
-Sau khi phát hiện session cũ, hệ thống có thể yêu cầu đăng nhập lại, hoặc cấp lại phiên theo quy trình được phê duyệt sau khi xác thực đúng người dùng và nạp quyền mới. Không nên âm thầm tạo một phiên có đặc quyền tăng cao chỉ vì cookie cũ còn hợp lệ.
+After detecting a stale session, the system may require re-login, or re-issue a session through an approved flow after authenticating the right user and loading fresh permissions. Never silently create an elevated session solely because an old cookie remained valid.
 
-### Yêu cầu MFA gần đây cho một thao tác nhạy cảm
+### Requiring recent MFA for a sensitive operation
 
-Quyền `payment:approve` không đủ nếu chính sách đòi hỏi đã xác thực MFA trong 5 phút gần nhất:
+The `payment:approve` permission is insufficient if policy requires MFA verification within the past 5 minutes:
 
 ~~~ts
 function requireRecentMfa(session: Session, now = Date.now()): void {
   const verifiedAt = session.mfaVerifiedAt;
-  const maxAgeMs = 5 * 60 * 1000; // Ví dụ chính sách, không phải hằng số chung
+  const maxAgeMs = 5 * 60 * 1000; // Policy example, not a universal constant
 
   if (
     verifiedAt === undefined ||
@@ -264,80 +264,80 @@ function requireRecentMfa(session: Session, now = Date.now()): void {
   }
 }
 
-// Khi MFA thành công, server ghi thời điểm xác minh và
-// tái tạo session ID an toàn; client không được tự đặt mfaVerifiedAt.
+// Upon MFA success, the server records the verification timestamp and
+// securely regenerates the session ID; the client must never set mfaVerifiedAt.
 ~~~
 
-Ngoài `requireRecentMfa`, endpoint vẫn phải kiểm tra role, tenant, tài nguyên và điều kiện nghiệp vụ (ví dụ người duyệt không phải người tạo). Việc “MFA còn mới” không tự cấp thêm quyền; nó chỉ thỏa mãn một điều kiện bảo đảm xác thực.
+Beyond `requireRecentMfa`, the endpoint must still verify role, tenant, resource, and business rules (e.g., approver is not the creator). Having "fresh MFA" does not itself grant additional permissions; it only satisfies an authentication assurance condition.
 
-## 7. Quyền thay đổi khi có tác vụ đang chạy
+## 7. Permissions changing while tasks are running
 
-Một vấn đề khó là **time-of-check to time-of-use (TOCTOU)**: server đã kiểm tra `ALLOW`, rồi quyền bị thu hồi trước khi thao tác thực sự hoàn tất.
+A subtle issue is **time-of-check to time-of-use (TOCTOU)**: the server checked `ALLOW`, then permissions were revoked before the operation actually completed.
 
-Ví dụ: người dùng bấm “xuất toàn bộ dữ liệu” lúc 11:00, tác vụ được đưa vào hàng đợi; 11:01 quản trị viên thu hồi quyền, 11:10 worker mới bắt đầu xuất file. Nếu worker chỉ tin kết quả kiểm tra lúc 11:00 thì quyết định đã cũ.
+Example: a user clicks "export all data" at 11:00 and the job is queued; at 11:01 an admin revokes permissions; at 11:10 a worker begins exporting the file. If the worker trusts the 11:00 check, the decision is stale.
 
-Với tác vụ nhạy cảm bất đồng bộ, nên:
+For sensitive asynchronous tasks:
 
-- Kiểm tra quyền khi nhận yêu cầu **và** ngay trước khi worker thực thi.
-- Lưu danh tính người yêu cầu, tenant, hành động, tài nguyên và chính sách liên quan để đánh giá lại, nhưng không lưu một cờ `isAuthorized=true` như giấy phép vĩnh viễn.
-- Xác định chính sách xử lý nếu quyền bị thu hồi giữa chừng: dừng tác vụ, hủy công việc chưa phát sinh hiệu ứng, hoặc dùng cơ chế ủy quyền có phạm vi, thời hạn, khả năng thu hồi được định nghĩa trước.
-- Với thao tác cập nhật tiền, vai trò hoặc dữ liệu quan trọng, kết hợp kiểm tra quyền và cập nhật vào giao dịch hoặc cơ chế đồng bộ phù hợp để chặn thay đổi đồng thời.
+- Check permissions upon receiving the request **and** right before the worker executes.
+- Persist requester identity, tenant, action, resource, and relevant policy details to re-evaluate, rather than storing a permanent `isAuthorized=true` flag.
+- Define handling if permissions are revoked mid-flight: halt the task, cancel uncommitted side effects, or use pre-defined scoped, time-bounded, revocable delegation mechanisms.
+- For updates to funds, roles, or critical data, combine permission checks and updates inside transactions or appropriate concurrency controls to block concurrent changes.
 
-Các kết nối kéo dài như WebSocket, subscription hoặc stream cũng phải có cơ chế đánh giá lại hoặc ngắt kết nối khi quyền thay đổi. Chỉ kiểm tra tại thời điểm kết nối ban đầu là chưa đủ cho dữ liệu nhạy cảm.
+Long-lived connections such as WebSockets, subscriptions, or streams must also have mechanisms to re-evaluate or disconnect when permissions change. Checking only at initial connection time is inadequate for sensitive data.
 
-## 8. Những lỗi thiết kế thường gặp
+## 8. Common design mistakes
 
-| Lỗi | Vì sao nguy hiểm | Cách cải thiện |
+| Mistake | Why it is dangerous | Improvement |
 | --- | --- | --- |
-| Coi `role` trong JWT dài hạn luôn là quyền hiện tại | Thu hồi role không ảnh hưởng token cũ | Kiểm tra nguồn quyền/epoch hoặc introspection ở điểm nhạy cảm |
-| Chỉ cập nhật role trong DB, không kiểm tra lại phiên đang sống | Session cũ tiếp tục thao tác bằng snapshot quyền | Version hóa và vô hiệu hóa/đánh giá lại phiên |
-| Nâng role nhưng giữ nguyên session ID | Tăng tác động của session fixation | Regenerate session ID sau xác thực nâng mức |
-| Đổi role trên một thiết bị và chỉ xóa cookie tại thiết bị đó | Thiết bị khác vẫn còn phiên | Thu hồi hoặc đánh dấu cũ các phiên chịu ảnh hưởng |
-| Tin `tenantId`, `isAdmin` hoặc `mfaVerifiedAt` từ client | Client có thể tự khai tăng quyền | Đọc identity, membership, MFA và tenant từ server |
-| Chỉ bảo vệ thao tác trong UI | API vẫn gọi trực tiếp được | Kiểm tra tại backend, sát điểm thực thi |
-| Cache quyền đến khi token/session hết hạn | Tạo cửa sổ truy cập bằng quyền đã thu hồi | TTL theo rủi ro kết hợp version và invalidation |
-| Khi policy store lỗi thì tiếp tục `ALLOW` theo cache cũ | Biến lỗi hạ tầng thành mở rộng quyền | Fail closed với hành động nhạy cảm; ghi log lỗi |
-| Chỉ kiểm tra lúc xếp hàng job | Worker dùng quyết định đã cũ | Kiểm tra lại trước khi thực hiện tác động |
+| Treating `role` in long-lived JWTs as always current | Role revocation does not affect old tokens | Query permission source/epoch or introspect at sensitive points |
+| Updating roles in DB without checking live sessions | Old sessions continue operating with permission snapshots | Version and invalidate/re-evaluate sessions |
+| Elevating roles while keeping the same session ID | Amplifies impact of session fixation | Regenerate session ID after elevated authentication |
+| Changing roles on one device and only clearing cookies there | Other devices retain live sessions | Revoke or mark stale all affected sessions |
+| Trusting client-sent `tenantId`, `isAdmin`, or `mfaVerifiedAt` | Clients can self-assert escalated privileges | Read identity, membership, MFA, and tenant from server |
+| Protecting actions only in the UI | APIs remain directly callable | Check on the backend, close to execution points |
+| Caching permissions until token/session expires | Creates an access window with revoked permissions | Risk-based TTLs combined with versions and invalidation |
+| Falling back to stale cache `ALLOW` when policy store fails | Turns infrastructure outage into privilege escalation | Fail closed for sensitive actions; log error |
+| Checking only when enqueueing jobs | Workers act on stale decisions | Re-check right before executing side effects |
 
-## 9. Kiểm thử và quan sát
+## 9. Testing and observability
 
-Kiểm thử cần chứng minh rằng **quyền thay đổi trong khi session/token đang sống** được phản ánh đúng ở mọi điểm thực thi.
+Testing must prove that **permission changes while sessions/tokens are alive** are accurately reflected at every enforcement point.
 
-### Kịch bản kiểm thử tối thiểu
+### Minimum test scenarios
 
-1. **Thu hồi admin:** đăng nhập với role admin, thực hiện một request hợp lệ, thu hồi role, gọi lại cùng cookie và access token; API quản trị phải từ chối theo mục tiêu độ trễ thu hồi.
-2. **Cấp admin:** từ session quyền thấp, gán role admin rồi thử thao tác đặc quyền; nếu chính sách yêu cầu MFA/phiên mới, session cũ không được tự vượt qua điều kiện đó.
-3. **Session fixation:** giữ bản sao session ID cũ, thực hiện đăng nhập hoặc step-up, thử sử dụng lại ID cũ; ID cũ không được truy cập phiên mới nâng quyền.
-4. **Nhiều thiết bị:** đăng nhập song song trên web và mobile, sau đó khóa tài khoản; cả hai thiết bị và refresh token phải chịu chính sách thu hồi.
-5. **Chuyển tenant:** tạo session cho `org-a`, gỡ membership khỏi `org-a`, đổi ngữ cảnh sang `org-b`; không lộ dữ liệu hoặc quyền giữa tenant.
-6. **ACL thay đổi:** quyền xem tài liệu bị thu hồi nhưng session còn hạn; API đọc tài liệu phải đánh giá ACL mới.
-7. **Sự cố phân tán:** thử trì hoãn sự kiện invalidation, lỗi cache và replica lag; thao tác nhạy cảm không được cấp phép bằng quyền đã thu hồi.
-8. **Race condition:** chạy đồng thời yêu cầu cập nhật quyền và yêu cầu tác vụ nhạy cảm; hành vi phải đáp ứng quy tắc thứ tự/giao dịch đã định nghĩa.
-9. **Tác vụ bất đồng bộ:** xếp hàng export, thu hồi quyền rồi mới chạy worker; worker phải áp dụng chính sách thời điểm thực thi.
-10. **MFA hết hiệu lực:** có role phù hợp nhưng dấu xác thực nâng cao đã quá thời gian cho phép; API yêu cầu step-up.
+1. **Admin revocation:** log in with admin role, perform a valid request, revoke role, resend same cookie and access token; admin API must deny within the revocation latency target.
+2. **Admin grant:** from a low-privilege session, assign admin role then attempt a privileged action; if policy requires MFA/new session, old session must not bypass that requirement.
+3. **Session fixation:** retain a copy of the old session ID, perform login or step-up, attempt reusing the old ID; old ID must not access the newly elevated session.
+4. **Multiple devices:** log in simultaneously on web and mobile, then lock the account; both devices and refresh tokens must honor the revocation policy.
+5. **Tenant switch:** create session for `org-a`, remove membership from `org-a`, switch context to `org-b`; zero cross-tenant data or privilege leakage.
+6. **ACL change:** document view permission revoked while session remains unexpired; document read API must evaluate the updated ACL.
+7. **Distributed failures:** delay invalidation events, simulate cache errors and replica lag; sensitive operations must never be allowed with revoked permissions.
+8. **Race condition:** concurrently run a role-update request and a sensitive action request; behavior must satisfy defined ordering/transactional rules.
+9. **Async jobs:** enqueue export, revoke permissions before worker runs; worker must enforce execution-time policy.
+10. **Expired MFA:** holding the proper role while elevated auth timestamp exceeded max age; API must require step-up.
 
-### Vận hành và kiểm toán
+### Operations and auditing
 
-Các sự kiện cần có dấu vết kiểm toán: ai đổi quyền của ai, tenant/tài nguyên bị ảnh hưởng, quyền trước/sau (mức cần thiết), thời điểm, phiên bản quyền và kết quả cấp/từ chối. Trên các request nhạy cảm, nên ghi nhận session/token identifier đã **băm hoặc rút gọn an toàn**, action, resource, decision và lý do từ chối; không ghi thẳng cookie, bearer token, refresh token hoặc mã OTP.
+Events requiring audit trails: who changed whose permissions, affected tenant/resource, before/after permissions (at appropriate detail), timestamp, permission version, and allow/deny outcome. On sensitive requests, log safely **hashed or truncated** session/token identifiers, action, resource, decision, and denial reason; never log raw cookies, bearer tokens, refresh tokens, or OTP codes.
 
-Nên đo **độ trễ thu hồi quyền** từ lúc thay đổi được xác nhận tới khi mọi điểm thực thi từ chối quyền cũ. Đây là chỉ số quan trọng hơn việc mọi sự kiện xóa cache đã được gửi thành công hay chưa.
+Measure **privilege revocation latency** from when a change commits until all enforcement points reject stale permissions. This metric matters more than whether cache-clear events appeared to send successfully.
 
-## 10. Bài tập tình huống
+## 10. Scenario exercise
 
-Một hệ thống SaaS phát JWT access token có hạn 60 phút và refresh token có hạn 30 ngày. Claim của JWT chứa `role` và `tenantId`. Người quản trị thu hồi role `billing-admin` nhưng backend vẫn cấp quyền dựa trên claim JWT. Ngoài ra, khi nhân viên hoàn thành MFA để phê duyệt thanh toán, ứng dụng giữ nguyên session ID.
+A SaaS system issues 60-minute JWT access tokens and 30-day refresh tokens. JWT claims include `role` and `tenantId`. An administrator revokes the `billing-admin` role, yet the backend continues granting permissions from JWT claims. Additionally, when an employee completes MFA to approve payments, the app keeps the same session ID.
 
-Hãy trả lời:
+Answer the following:
 
-1. Người dùng có thể tiếp tục thanh toán trái phép trong khoảng thời gian nào nếu backend chỉ xác minh chữ ký và `exp`?
-2. Muốn quyền thu hồi hiệu lực ngay ở API thanh toán, bạn sẽ thay đổi cách kiểm tra quyền như thế nào?
-3. Refresh token và các phiên trên thiết bị khác cần xử lý ra sao?
-4. Vì sao cần đổi session ID sau bước nâng mức xác thực?
-5. Hãy nêu tối thiểu ba ca kiểm thử chứng minh thiết kế mới hoạt động.
+1. For how long can the user continue making unauthorized payments if the backend only verifies signature and `exp`?
+2. To make permission revocation effective immediately at the payment API, how would you change permission checking?
+3. How should refresh tokens and sessions on other devices be handled?
+4. Why must the session ID change after elevating authentication assurance?
+5. List at least three test cases proving the new design works.
 
-**Gợi ý đối chiếu:** access token có thể còn sử dụng quyền cũ cho tới lúc hết hạn (tối đa gần 60 phút tính từ khi phát, tùy thời điểm thu hồi). Cần kiểm tra quyền/epoch hiện tại hoặc token introspection tại API nhạy cảm, có chính sách thu hồi refresh token và phiên liên quan, tạo session ID mới sau MFA, đồng thời kiểm thử thu hồi giữa phiên, nhiều thiết bị và tái sử dụng ID cũ.
+**Reference hints:** the access token can retain stale permissions until expiration (up to nearly 60 minutes from issuance, depending on when revocation occurs). Current permissions/epochs or token introspection must be checked at sensitive APIs, paired with policies revoking related refresh tokens and sessions, regenerating session IDs after MFA, and testing mid-session revocation, multiple devices, and reuse of old IDs.
 
-## 11. Ghi nhớ
+## 11. Takeaways
 
-Một sự kiện thay đổi đặc quyền phải tác động đến **quyết định phân quyền tiếp theo**, kể cả khi phiên hoặc JWT chưa hết hạn. Khi đặc quyền tăng, cần kiểm soát mức xác thực và thay session ID phù hợp để phòng session fixation. Khi đặc quyền giảm, cần thu hồi hoặc đánh giá lại quyền cũ trên mọi điểm thực thi có liên quan.
+A privilege change event must affect **subsequent authorization decisions**, even when sessions or JWTs have not expired. When privileges increase, enforce authentication assurance levels and rotate session IDs appropriately to prevent session fixation. When privileges decrease, revoke or re-evaluate stale permissions across all relevant enforcement points.
 
-Trong hệ thống phân tán, session rotation, phiên bản quyền, token revocation, policy evaluation và kiểm tra tại thời điểm thực thi phối hợp với nhau; không có một thao tác xóa cookie hoặc cập nhật claim đơn lẻ nào thay thế được toàn bộ cơ chế.
+In distributed systems, session rotation, permission versioning, token revocation, policy evaluation, and execution-time checks work together; no single cookie deletion or claim update can replace the full mechanism.

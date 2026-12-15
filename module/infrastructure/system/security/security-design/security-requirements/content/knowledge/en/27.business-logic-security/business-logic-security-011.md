@@ -1,72 +1,72 @@
 # Approval workflow
 
-## 1. Phê duyệt là điều kiện thực hiện một hành động cụ thể
+## 1. Approval Is a Precondition for Executing a Specific Action
 
-Approval workflow là quy trình xác định ai được đề nghị một thay đổi, ai được quyết định, điều kiện nào làm quyết định có hiệu lực và hệ thống được thực hiện thay đổi đó ra sao. Trong bảo mật logic nghiệp vụ, phê duyệt phải gắn với một hành động và nội dung xác định; một nút “Approve” hoặc trường `approved = true` chưa đủ mô tả điều kiện an toàn.
+An approval workflow is a process defining who may propose a change, who may decide, which conditions make a decision valid, and how the system executes that change. In business logic security, approval must bind to a specific action and content; an "Approve" button or a boolean field `approved = true` is insufficient to describe secure conditions.
 
-Ví dụ, nền tảng học tập yêu cầu hai người độc lập duyệt việc sửa điểm đã công bố. Nếu người đề nghị có thể đổi người học hoặc điểm mới sau khi đủ phiếu, quy trình vẫn có hai lượt bấm nhưng không còn kiểm soát đúng thay đổi. Nếu worker chỉ tin một message `approved=true`, người gọi có thể tìm đường thực hiện không đi qua bước phê duyệt.
+For example, a learning platform requires two independent people to approve modifying a published grade. If the requester can change the learner or the new grade after gathering enough votes, the workflow still records two clicks yet no longer controls the right change. If a worker trusts an `approved=true` message alone, callers can find paths executing without passing through approval.
 
-Trong module yêu cầu bảo mật, mục tiêu là chuyển rủi ro đó thành các điều kiện có thể kiểm chứng: đúng chủ thể, đúng phạm vi, đúng nội dung và phiên bản, đủ quyết định hợp lệ, đúng trạng thái và chỉ có tác dụng phụ được phép. Cần liên kết chúng với kiến trúc thực thi, bằng chứng audit và kế hoạch kiểm thử trong vòng đời phát triển.
+In the security requirements module, the goal is to translate those risks into verifiable conditions: right subject, right scope, right content and revision, sufficient valid decisions, right state, and only permitted side effects. Link them to execution architecture, audit evidence, and test plans across the development lifecycle.
 
-[CWE-841 — Improper Enforcement of Behavioral Workflow](https://cwe.mitre.org/data/definitions/841.html) mô tả nhóm điểm yếu khi hệ thống không bảo đảm các bước cần thiết xảy ra theo thứ tự hoặc thời hạn yêu cầu. Approval workflow có thể gặp nhóm điểm yếu này qua bỏ bước, dùng lại quyết định, sửa trạng thái hoặc thực hiện ở thời điểm không còn đủ điều kiện.
+[CWE-841 — Improper Enforcement of Behavioral Workflow](https://cwe.mitre.org/data/definitions/841.html) describes weaknesses where a system fails to ensure required steps occur in the required order or timing. Approval workflows can suffer this weakness via step skipping, decision reuse, state tampering, or executing when conditions no longer hold.
 
-Bài sử dụng nền tảng học tập nhiều tenant với tình huống chính là sửa điểm đã công bố. Mã vai trò, số người duyệt, thời hạn và ngưỡng trong bài là chính sách giả định để minh họa đặc tả; chúng cần được quyết định theo rủi ro và tổ chức thực tế.
+This lesson uses a multi-tenant learning platform with modifying a published grade as the primary scenario. Role IDs, approver counts, deadlines, and thresholds in this lesson are hypothetical policies illustrating specification writing; they must be decided per real risks and organization.
 
-## 2. Xác định hành động nhạy cảm, tài sản và chuỗi lạm dụng
+## 2. Identifying Sensitive Actions, Assets, and Abuse Chains
 
-Không nên bắt đầu bằng câu “mọi thao tác đều cần hai cấp duyệt”. Trước tiên cần xác định tác động, người hưởng lợi, khả năng đảo ngược và ai có thể lạm dụng quyền hiện có. Một hành động có thể cần phê duyệt nội dung; hành động khác cần xác minh danh tính bổ sung hoặc kiểm soát tự động theo chính sách. Mỗi cơ chế giải quyết một điều kiện khác nhau.
+Do not start with "every operation needs two approval levels." First identify impact, beneficiaries, reversibility, and who could abuse existing permissions. One action may need content approval; another may need step-up identity verification or automated policy checks. Each mechanism addresses a different condition.
 
-| Hành động trong nền tảng | Nội dung quan trọng cần duyệt | Tác động cần bảo vệ |
+| Action in Platform | Critical Content Requiring Approval | Asset to Protect |
 |---|---|---|
-| Sửa điểm đã công bố | Người học, lớp, điểm cũ/mới, lý do, căn cứ và phiên bản bản ghi | Toàn vẹn kết quả học tập |
-| Hoàn học phí theo ngoại lệ | Khoản thu, số tiền, currency, người nhận, lý do | Toàn vẹn giao dịch và hạn mức được phép |
-| Xuất dữ liệu học viên | Tenant, tập người học, trường dữ liệu, đích nhận, mục đích, hạn sử dụng | Bí mật dữ liệu và đúng phạm vi chia sẻ |
-| Cấp vai trò quản trị | Chủ thể nhận quyền, tenant/tài nguyên, tập quyền, thời hạn | Ngăn leo thang đặc quyền |
-| Công bố tài liệu đặc biệt | Phiên bản nội dung, phạm vi công bố và điều kiện sử dụng | Không công bố nhầm dữ liệu hoặc nội dung chưa được chấp thuận |
+| Modify published grade | Learner, class, old/new grade, reason, evidence, and record version | Integrity of academic records |
+| Exception tuition refund | Charge, amount, currency, recipient, reason | Transaction integrity and permitted limits |
+| Export learner data | Tenant, learner set, data fields, destination, purpose, expiration | Data confidentiality and sharing scope |
+| Grant administrative role | Recipient subject, tenant/resources, permission set, duration | Prevent privilege escalation |
+| Publish special material | Content version, publication scope, and usage conditions | Prevent accidental disclosure or unapproved content |
 
-Các rủi ro xuyên suốt:
+Cross-cutting risks:
 
-| Mã | Chuỗi lạm dụng hoặc lỗi | Bất biến cần giữ |
+| ID | Abuse Chain or Flaw | Invariant to Preserve |
 |---|---|---|
-| R-APP-01 | Người tạo dùng tài khoản khác hoặc nhiều vai trò để tự duyệt | Các vị trí cần độc lập không do cùng một chủ thể đảm nhận |
-| R-APP-02 | Đổi payload, đối tượng hoặc tệp căn cứ sau khi duyệt | Quyết định chỉ áp dụng cho đúng nội dung và phiên bản đã xem |
-| R-APP-03 | Gọi thẳng API thực thi hoặc sửa trạng thái từ client | Mọi tác dụng phụ đi qua điều kiện phê duyệt bắt buộc |
-| R-APP-04 | Dùng lại phiếu, callback hoặc message để thực hiện lặp | Một quyết định không tạo quyền thực hiện ngoài phạm vi hoặc số lần được phép |
-| R-APP-05 | Approve/cancel/edit chạy đồng thời tạo trạng thái mâu thuẫn | Chuyển trạng thái và quyền thực hiện có thứ tự nhất quán |
-| R-APP-06 | Vai trò bị thu hồi, yêu cầu hết hạn hoặc policy thay đổi nhưng vẫn thực hiện | Final gate áp dụng đúng điều kiện hiệu lực hiện tại theo hợp đồng |
-| R-APP-07 | Delegation, escalation hoặc override bỏ yêu cầu độc lập | Đường ngoại lệ có điều kiện, phạm vi và bằng chứng riêng |
-| R-APP-08 | Log thiếu hoặc bị sửa; màn hình duyệt che dữ liệu quan trọng | Có thể đối chiếu ai duyệt nội dung gì và kết quả thực tế |
+| R-APP-01 | Creator uses another account or multiple roles to self-approve | Positions requiring independence are not held by the same subject |
+| R-APP-02 | Altering payload, target, or evidence file after approval | Decision applies only to the exact reviewed content and version |
+| R-APP-03 | Calling execution API directly or setting state from client | All side effects pass mandatory approval conditions |
+| R-APP-04 | Reusing ticket, callback, or message to execute repeatedly | One decision grants execution authority within permitted scope and count only |
+| R-APP-05 | Concurrent approve/cancel/edit creates contradictory state | State transitions and execution rights have consistent ordering |
+| R-APP-06 | Role revoked, request expired, or policy changed yet still executes | Final gate enforces current validity conditions per contract |
+| R-APP-07 | Delegation, escalation, or override bypasses independence requirements | Exception paths have dedicated conditions, scope, and evidence |
+| R-APP-08 | Missing or tampered logs; approval screen hides critical data | Reconcilable who approved what content and actual outcomes |
 
-Phê duyệt nhiều người giảm một số khả năng lạm dụng đơn lẻ nhưng không loại bỏ thông đồng, chiếm quyền nhiều tài khoản hoặc việc bấm duyệt thiếu xem xét. Threat model cần ghi rõ phần rủi ro còn lại, cùng các kiểm soát về danh tính, phân quyền, hiển thị nội dung và điều tra.
+Multi-person approval reduces some single-actor abuse possibilities but does not eliminate collusion, multi-account compromise, or rubber-stamp approvals without review. Threat models must document residual risks alongside identity, authorization, content-display, and investigation controls.
 
-## 3. Tách vai trò và xác định mức độc lập cần thiết
+## 3. Separating Roles and Defining Required Independence
 
-Các vai trò thường gồm requester tạo đề nghị, approver ra quyết định, executor thực hiện tác vụ, policy administrator quản lý quy tắc và auditor đọc bằng chứng. Một người có thể giữ nhiều vai trò trong tổ chức nhưng không nhất thiết được dùng tất cả vai trò đó trên cùng yêu cầu.
+Roles typically include requester creating proposals, approver making decisions, executor running the task, policy administrator managing rules, and auditor reading evidence. One person may hold multiple roles in an organization but must not necessarily exercise all of them on the same request.
 
-[AC-5 trong NIST SP 800-53 Rev. 5](https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-53r5.pdf#page=63) yêu cầu tổ chức xác định những nhiệm vụ cần phân tách và quyền truy cập hỗ trợ phân tách đó. Áp dụng vào thiết kế ở đây, cần chỉ ra cặp nhiệm vụ xung đột và cách kiểm tra trên một yêu cầu cụ thể; không suy ra một con số người duyệt chung từ tên control.
+[AC-5 in NIST SP 800-53 Rev. 5](https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-53r5.pdf#page=63) requires organizations to identify duties requiring separation and define access authorizations supporting that separation. Applied to design here, specify conflicting duty pairs and how to verify them on a concrete request; never infer a generic approver count from the control name.
 
-| Vai trò | Quyền minh họa | Giới hạn trên yêu cầu sửa điểm |
+| Role | Illustrative Permissions | Constraint on Grade-Change Request |
 |---|---|---|
-| Người đề nghị | Tạo, sửa draft, gửi và yêu cầu hủy theo trạng thái | Không góp phiếu duyệt cho yêu cầu mình đề nghị |
-| Giám sát học vụ | Duyệt căn cứ chuyên môn trong lớp/tenant được giao | Không tự duyệt yêu cầu mình tạo; không thay vai kiểm soát còn lại bằng cùng danh tính |
-| Kiểm soát hồ sơ | Duyệt tính hợp lệ về hồ sơ và quy trình | Là người khác giám sát học vụ và người đề nghị |
-| Service thực thi | Áp dụng đúng lệnh đã đủ điều kiện | Không tạo phiếu duyệt con người; không được đổi payload đã duyệt |
-| Quản trị policy | Đề xuất/triển khai thay đổi quy tắc theo quy trình riêng | Không tự hạ quorum cho một yêu cầu rồi dùng đường đó để vượt kiểm soát |
-| Auditor | Đọc hồ sơ trong phạm vi được giao | Không sửa quyết định hoặc thay trạng thái thực thi |
+| Requester | Create, edit draft, submit, and request cancel per state | Cannot contribute an approval vote for requests they proposed |
+| Academic supervisor | Approve academic grounds within assigned classes/tenants | Cannot self-approve own requests; cannot fill the other control slot with same identity |
+| Records controller | Approve record and workflow compliance | Differs from academic supervisor and requester |
+| Execution service | Apply exact command meeting all conditions | Cannot cast human approval votes; cannot alter approved payload |
+| Policy admin | Propose/deploy rule changes via separate workflow | Cannot lower quorum for a single request to bypass controls |
+| Auditor | Read records within assigned scope | Cannot alter decisions or execution states |
 
-Cần xác định “hai người khác nhau” bằng chủ thể có định danh đáng tin cậy. Hai username có thể thuộc cùng một nhân viên; một account có thể được ủy quyền từ người đề nghị. Nếu tổ chức yêu cầu phân tách theo con người, hệ thống cần liên kết account với subject phù hợp và kiểm soát vòng đời liên kết. Không dùng tên hiển thị, email tự nhập hoặc claim do client tự gửi để quyết định độc lập.
+"Two different people" must be determined via subjects with trustworthy identifiers. Two usernames can belong to the same employee; one account can be delegated from the requester. If the organization requires person-level separation, the system must link accounts to appropriate subjects and control link lifecycles. Never use display names, self-entered emails, or client-sent claims to judge independence.
 
-Phân tách tĩnh có thể ngăn một chủ thể đồng thời được gán hai vai trò xung đột. Phân tách động có thể cho phép giữ nhiều vai trò nhưng không cho dùng chúng trong cùng giao dịch. Profile sửa điểm dùng phân tách động trên từng yêu cầu: người đề nghị và hai người duyệt phải là ba subject khác nhau; một subject có cả hai vai trò duyệt chỉ được tính vào một vị trí.
+Static separation can prevent one subject from concurrently holding two conflicting roles. Dynamic separation can allow holding multiple roles while forbidding exercising them in the same transaction. The grade-change profile uses dynamic separation per request: requester and two approvers must be three distinct subjects; one subject holding both approval roles counts for at most one slot.
 
-Phạm vi quyền cũng bắt buộc: có vai trò học vụ tại tenant A không đủ để duyệt tenant B, lớp khác hoặc loại thay đổi vượt thẩm quyền. Người được phân công task chưa chắc có quyền duyệt tại thời điểm hành động. Assignment hỗ trợ điều phối; authorization quyết định có được thực hiện hành động hay không.
+Permission scope is also mandatory: holding academic role in tenant A does not suffice to approve tenant B, another class, or out-of-authority change types. Task assignees do not necessarily hold approval authority at action time. Assignment aids coordination; authorization decides whether the action is permitted.
 
-Service account không tự trở thành một “người thứ hai” chỉ vì có ID khác. Nếu tổ chức cho phép quyết định tự động với một tập điều kiện, phải gọi đúng đó là policy tự động, chỉ ra nguồn dữ liệu, phạm vi và audit; không dùng nó để làm đủ số người độc lập mà đặc tả đã yêu cầu.
+A service account does not become a "second person" merely by having a distinct ID. If an organization permits automated decisions under certain conditions, explicitly call it an automated policy, naming data sources, scope, and audit; never use it to satisfy human independence counts required by the specification.
 
-## 4. Đóng băng nội dung cần duyệt và quản lý phiên bản
+## 4. Freezing Approval Content and Managing Versions
 
-Một yêu cầu được gửi duyệt cần snapshot chứa dữ liệu có ý nghĩa với quyết định. Với sửa điểm, đó là tenant, lớp, người học, đối tượng điểm, giá trị hiện tại kỳ vọng, giá trị đề nghị, lý do và căn cứ. Những tham chiếu quan trọng cần trỏ tới đúng phiên bản nội dung, không chỉ tới URL có thể thay đổi.
+A submitted request needs a snapshot containing decision-relevant data. For grade changes, this includes tenant, class, learner, grade object, expected current value, proposed value, reason, and evidence. Important references must point to exact content versions, not merely mutable URLs.
 
-Ví dụ snapshot server quản lý:
+Example server-managed snapshot:
 
 ```json
 {
@@ -95,91 +95,91 @@ Ví dụ snapshot server quản lý:
 }
 ```
 
-Giá trị điểm và thang điểm ở đây chỉ là dữ liệu minh họa. Server phải lấy và xác minh dữ liệu nền; client không được tự khai `requesterSubjectId`, tenant hoặc phiên bản policy để giành quyền. Nếu API nhận ID target hoặc phiên bản kỳ vọng, đó là dữ liệu cần đối chiếu và kiểm tra quyền.
+Grade values and scales here are illustrative data only. The server must fetch and verify baseline data; clients must not self-declare `requesterSubjectId`, tenant, or policy version to gain permissions. If the API accepts target IDs or expected versions, those are data to cross-check and authorize.
 
-Snapshot cần có quy tắc chuẩn hóa và bảo vệ lưu trữ. Digest có thể giúp đối chiếu nội dung, nhưng một hash đặt cạnh payload ở nơi cùng bị sửa không tự chứng minh tính toàn vẹn. Nếu dùng chữ ký, cần quản lý khóa và xác minh đúng ngữ cảnh; nếu dùng kho server, cần phân quyền, kiểm soát sửa đổi và lịch sử phù hợp. Chọn cơ chế theo rủi ro và kiến trúc thực tế.
+Snapshots need canonicalization rules and storage protection. Digests help verify content, yet a hash sitting alongside a mutually editable payload does not prove integrity. If using signatures, manage keys and verify exact context; if using server storage, enforce permissions, edit controls, and appropriate history. Choose mechanisms based on real risk and architecture.
 
-Mọi thay đổi có ý nghĩa với quyết định phải tạo version mới và không kế thừa phiếu version cũ. Ví dụ đổi người học, điểm mới, lý do nghiệp vụ, căn cứ, đích nhận dữ liệu hay số tiền đều làm thay đổi nội dung được duyệt. Profile này cho phép sửa một số metadata trình bày không ảnh hưởng quyết định chỉ theo allowlist riêng và vẫn có audit; không mặc định rằng mọi trường tên “note” đều vô hại.
+Every decision-meaningful change must create a new version without inheriting prior-version votes. For instance, changing learner, new grade, business reason, evidence, data destination, or amount alters approved content. This profile allows editing certain non-decision display metadata only via an explicit allowlist and still with audit; never assume every field named "note" is harmless.
 
-Khi yêu cầu đã gửi cần sửa, version cũ được giữ nguyên và được đánh dấu không còn là version có thể thực hiện theo chuyển trạng thái hợp lệ. Tạo draft version mới rồi gửi lại. Sau khi đã bắt đầu thực thi, thay đổi kết quả cần một quy trình điều chỉnh hoặc bù trừ mới; không viết lại lịch sử yêu cầu cũ để trông như đã duyệt nội dung khác.
+When a submitted request needs edits, the old version is preserved and marked no longer executable via a valid state transition. Create a new draft version and resubmit. Once execution starts, changing outcomes requires a new adjustment or compensation workflow; never rewrite old request history to look as if different content was approved.
 
-Tệp căn cứ cũng cần quyền truy cập, kiểm soát nội dung và version. Một tài liệu có cùng ID nhưng được thay bản khác không được tự mang theo các phiếu đã dựa trên bản cũ. Không yêu cầu người duyệt mở macro hoặc tải nội dung có thể thực thi chỉ để hoàn thành phê duyệt.
+Evidence files also need access controls, content controls, and versioning. A document keeping the same ID while replaced with another revision must not carry over votes based on the old revision. Never require approvers to open macros or download executable content merely to complete an approval.
 
-## 5. Đặc tả máy trạng thái và chuyển trạng thái hợp lệ
+## 5. Specifying the State Machine and Permitted Transitions
 
-Tách trạng thái xét duyệt khỏi trạng thái thực thi giúp không nhầm “đủ điều kiện duyệt” với “đã thực hiện thành công”. Profile ví dụ dùng các trạng thái xét duyệt theo version như sau:
+Separating review state from execution state prevents confusing "eligible for approval" with "executed successfully." The example profile uses per-version review states as follows:
 
-| Trạng thái | Ý nghĩa | Hành động chính được phép |
+| State | Meaning | Main Permitted Actions |
 |---|---|---|
-| `DRAFT` | Đang soạn, chưa có phiếu hợp lệ | Sửa theo quyền; gửi để tạo snapshot xét duyệt |
-| `PENDING` | Đang nhận quyết định cho snapshot hiện tại | Approve/reject/return theo quyền, hủy/hết hạn theo guard |
-| `APPROVED` | Đã đạt policy xét duyệt tại thời điểm đánh giá | Được xét final gate; chưa khẳng định có tác dụng phụ |
-| `RETURNED` | Đã yêu cầu bổ sung nội dung | Tạo version mới để chỉnh và gửi lại |
-| `REJECTED` | Đã nhận quyết định từ chối có hiệu lực | Không thực hiện version này |
-| `CANCELED` | Đã hủy thành công trước điểm không còn hủy theo hợp đồng | Không bắt đầu tác dụng phụ mới từ version này |
-| `EXPIRED` | Đã hết hiệu lực trước khi được nhận thực thi | Không bắt đầu thực hiện; cần gửi lại theo policy |
-| `SUPERSEDED` | Đã có version thay thế theo thao tác được phép | Không dùng phiếu version cũ để thực hiện version mới |
+| `DRAFT` | Drafting, no valid votes yet | Edit per permissions; submit to create review snapshot |
+| `PENDING` | Collecting decisions for current snapshot | Approve/reject/return per permissions, cancel/expire per guards |
+| `APPROVED` | Met review policy at evaluation time | Eligible for final gate; does not assert side effects occurred |
+| `RETURNED` | Additional content requested | Create new version to edit and resubmit |
+| `REJECTED` | Received effective rejection decision | Must not execute this version |
+| `CANCELED` | Successfully cancelled before point of no cancellation per contract | Do not start new side effects from this version |
+| `EXPIRED` | Expired before accepted for execution | Do not start execution; must resubmit per policy |
+| `SUPERSEDED` | Replaced by a valid newer version | Do not use old version votes to execute new version |
 
 ```mermaid
 stateDiagram-v2
     [*] --> DRAFT
-    DRAFT --> PENDING: Gửi snapshot và chọn policy ở server
-    PENDING --> APPROVED: Đủ các quyết định hợp lệ
-    PENDING --> REJECTED: Chấp nhận quyết định từ chối
-    PENDING --> RETURNED: Yêu cầu bổ sung
-    PENDING --> CANCELED: Hủy hợp lệ
-    PENDING --> EXPIRED: Hết thời hạn
-    PENDING --> SUPERSEDED: Thay bằng version mới hợp lệ
-    APPROVED --> PENDING: Điều kiện duyệt không còn đạt trước thực thi
-    APPROVED --> CANCELED: Hủy trước execution claim
-    APPROVED --> EXPIRED: Hết hiệu lực trước execution claim
-    APPROVED --> SUPERSEDED: Thay version trước execution claim
+    DRAFT --> PENDING: Submit snapshot and select policy on server
+    PENDING --> APPROVED: Sufficient valid decisions
+    PENDING --> REJECTED: Accept rejection decision
+    PENDING --> RETURNED: Request additions
+    PENDING --> CANCELED: Valid cancel
+    PENDING --> EXPIRED: Timed out
+    PENDING --> SUPERSEDED: Replaced by valid new version
+    APPROVED --> PENDING: Approval conditions no longer met before execution
+    APPROVED --> CANCELED: Cancel before execution claim
+    APPROVED --> EXPIRED: Expired before execution claim
+    APPROVED --> SUPERSEDED: Version replaced before execution claim
 ```
 
-Sau `RETURNED` hoặc `SUPERSEDED`, việc sửa tạo version mới; không chuyển một version đã đóng trở lại draft rồi thay nội dung trong lịch sử. Quản lý vòng đời toàn request có thể hiển thị version hiện hành, nhưng dữ liệu và phiếu phải được phân biệt theo version.
+After `RETURNED` or `SUPERSEDED`, editing creates a new version; never move a closed version back to draft and overwrite content in history. Request-level lifecycle management may display the current version, yet data and votes must remain separated by version.
 
-Trạng thái thực thi riêng có thể gồm `NOT_STARTED`, `QUEUED`, `RUNNING`, `SUCCEEDED`, `FAILED_FINAL` và `UNKNOWN`. `QUEUED` chỉ nói đã lưu công việc theo hợp đồng, không chứng minh đủ điều kiện ở thời điểm worker chạy. `UNKNOWN` nói chưa xác định được tác dụng phụ, không tự tương đương thất bại an toàn để làm lại.
+Separate execution states may include `NOT_STARTED`, `QUEUED`, `RUNNING`, `SUCCEEDED`, `FAILED_FINAL`, and `UNKNOWN`. `QUEUED` means only that work was saved per contract, not that conditions hold when the worker runs. `UNKNOWN` means side effects are undetermined, not automatically safe failure to retry.
 
-Mỗi chuyển trạng thái cần actor, trạng thái nguồn, quyền, version, điều kiện dữ liệu và tác dụng phụ được phép. Client không được chọn trạng thái đích bằng cách patch entity tổng quát. API `approve` cũng không được bỏ qua kiểm tra chỉ vì một request trước đó đã trả đủ quyền.
+Each transition needs actor, source state, permissions, version, data conditions, and allowed side effects. Clients must not pick target state by patching generic entities. The `approve` API also must not skip checks merely because an earlier request returned sufficient permissions.
 
-Phải định nghĩa race giữa các quyết định. Trong profile, approve/reject thông thường chỉ được chấp nhận khi `PENDING`. Nếu một reject đã commit trước, approve tiếp theo bị từ chối. Nếu quyết định cuối đã chuyển sang `APPROVED`, reject đến sau không được âm thầm sửa lịch sử; có thể cần hành động thu hồi/dừng riêng trước execution claim. Không hứa “mọi reject luôn thắng” mà không có thứ tự và điểm quyết định cụ thể.
+Define races among decisions. In this profile, normal approve/reject are accepted only in `PENDING`. If a rejection commits first, subsequent approvals are rejected. Once the final decision moved to `APPROVED`, a later rejection must not silently rewrite history; a separate recall/stop action prior to execution claim may be needed. Never promise "any reject always wins" without specific ordering and decision points.
 
-## 6. Quy tắc đủ phiếu, thứ tự bước và hiệu lực policy
+## 6. Quorum Rules, Step Ordering, and Policy Validity
 
-Policy phê duyệt phải trả lời được cần ai, bao nhiêu người độc lập, theo trình tự nào, phạm vi nào và trong bao lâu. “Hai cấp” có thể là hai nhóm vai trò khác nhau; “hai phiếu” có thể là hai subject bất kỳ đủ quyền trong một nhóm. Hai ý nghĩa đó không được dùng thay nhau.
+Approval policy must answer who is needed, how many independent people, in what sequence, within what scope, and for how long. "Two levels" may mean two distinct role groups; "two votes" may mean any two qualified subjects in one group. Those two meanings are not interchangeable.
 
-Profile sửa điểm đã công bố quy định một quyết định đồng ý từ giám sát học vụ và một quyết định đồng ý từ kiểm soát hồ sơ. Cả hai thuộc đúng tenant/lớp, khác người đề nghị và khác nhau. Hai vai trò được duyệt song song; mỗi subject chỉ chiếm một vị trí, dù có cả hai vai trò. Nếu nghiệp vụ muốn bước sau phải xem quyết định bước trước, phải chuyển sang policy tuần tự và kiểm tra điều kiện đó tại server.
+The published-grade-change profile requires one approval from academic supervision and one approval from records control. Both belong to the exact tenant/class, differ from the requester, and differ from each other. Both roles may approve in parallel; each subject occupies at most one slot, even if holding both roles. If business rules require the second step to view the first step's decision, switch to a sequential policy and enforce that condition server-side.
 
 ```text
-eligible_decision(d, request_version, now) đòi hỏi:
-  đúng request, version và policy tương thích;
-  đúng snapshot nội dung;
-  actor được phép trong scope theo policy;
-  actor không xung đột với requester hoặc các vị trí đã chọn;
-  quyết định chưa bị thu hồi/vô hiệu và còn trong thời hạn;
-  phương thức xác thực/step-up đáp ứng yêu cầu khi quyết định.
+eligible_decision(d, request_version, now) requires:
+  exact request, version, and compatible policy;
+  exact content snapshot;
+  actor authorized in scope per policy;
+  actor does not conflict with requester or filled slots;
+  decision unrevoked/uninvalidated and unexpired;
+  authentication/step-up method met requirements at decision time.
 
-quorum_met đòi hỏi tồn tại hai quyết định APPROVE hợp lệ:
-  một cho vai học vụ và một cho vai kiểm soát hồ sơ;
-  do hai subject độc lập;
-  không có trạng thái kết thúc hoặc chặn theo policy.
+quorum_met requires two valid APPROVE decisions:
+  one for academic slot and one for records control slot;
+  by two independent subjects;
+  no terminal or blocking states per policy.
 ```
 
-Không chỉ đếm số dòng `APPROVE` trong bảng. Retry có thể tạo nhiều sự kiện cho một chủ thể; một người có nhiều account; hai quyết định có thể thuộc hai version khác nhau. Bộ đếm chỉ có ý nghĩa sau khi lọc eligibility và ràng buộc độc lập theo cùng snapshot/policy.
+Do not merely count rows of `APPROVE` in a table. Retries can create multiple events for one subject; one person can hold multiple accounts; two decisions can belong to two different versions. Counters are meaningful only after filtering eligibility and independence constraints under the same snapshot and policy.
 
-Policy version được chọn ở server khi gửi yêu cầu và lưu để giải thích lịch sử. Ví dụ này vẫn kiểm tra các điều kiện an toàn hiện hành trước thực thi: phiên bản policy cũ không được tiếp tục nếu đã có yêu cầu vô hiệu khẩn cấp hoặc không còn nằm trong tập policy được phép dùng. Khi policy đổi, phải có quy tắc cho yêu cầu đang chờ: giữ policy cũ có giới hạn, chuyển sang policy mới và duyệt lại, hoặc hủy. Không tự đoán dựa trên thời điểm client mở màn hình.
+Policy version is selected server-side upon submission and stored to explain history. This example still checks current safety conditions before execution: an old policy version must not proceed if emergency invalidation occurred or it is no longer permitted. When policy changes, define rules for pending requests: retain old policy with bounds, migrate to new policy and re-approve, or cancel. Never guess based on when the client opened the screen.
 
-Ngưỡng theo tiền, loại dữ liệu hoặc mức đặc quyền phải dùng dữ liệu đã xác minh và xét khả năng chia nhỏ yêu cầu để né ngưỡng. Nếu kiểm soát nhằm tổng các thay đổi liên quan trong một khoảng thời gian, scope tổng hợp cần được đặc tả; một ngưỡng trên từng request không tự bảo vệ tổng của nhiều request.
+Thresholds by money, data type, or privilege level must use verified data and consider request splitting to evade thresholds. If controls target aggregate related changes over a time window, specify the aggregation scope; a per-request threshold alone does not protect totals across many requests.
 
-Trường hợp không còn approver hợp lệ phải có trạng thái vận hành và người chịu trách nhiệm. Không tự giảm quorum hoặc tự cho requester duyệt chỉ vì đang thiếu nhân sự. Quy tắc ngoại lệ cần có định danh và kiểm soát riêng, thay vì trở thành một nhánh mặc định không được ghi nhận.
+Cases with no eligible approvers left need an operational state and owner. Never auto-lower quorum or allow requester self-approval merely due to staffing shortages. Exception rules need separate identifiers and controls rather than becoming an unrecorded default branch.
 
-## 7. Quyết định phải gắn với danh tính và dữ liệu người duyệt đã xem
+## 7. Decisions Must Bind to Identity and Data Viewed by Approver
 
-Màn hình duyệt cần hiển thị những thuộc tính quyết định tác động: ai bị thay đổi, thay đổi gì, trong phạm vi nào, giá trị trước/sau, lý do, căn cứ và version. Không chỉ hiện một tiêu đề có thể do requester tự đặt. Dữ liệu quan trọng phải được lấy từ snapshot server; phần mô tả tự nhập cần được hiển thị an toàn, tránh nội dung đánh lừa hoặc script.
+Approval screens must display decision-impacting attributes: who is modified, what changes, in which scope, before/after values, reason, evidence, and version. Never display only a title editable by the requester. Critical data must come from the server snapshot; free-text descriptions must render safely, avoiding misleading content or scripts.
 
-[OWASP Transaction Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Transaction_Authorization_Cheat_Sheet.html) nêu các nguyên tắc ràng buộc quyết định với dữ liệu quan trọng, thực thi kiểm soát ở server và có bước kiểm tra cuối trước tác dụng phụ. Áp dụng cho profile này, người duyệt gửi quyết định cho request ID/version cụ thể; server xác minh lại phạm vi, trạng thái và dữ liệu liên quan.
+[OWASP Transaction Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Transaction_Authorization_Cheat_Sheet.html) details principles for binding decisions to critical data, enforcing controls server-side, and performing final checks before side effects. Applied to this profile, approvers submit decisions for a specific request ID/version; the server re-verifies scope, state, and related data.
 
-Ví dụ yêu cầu decision API chỉ nhận:
+Example decision API accepts only:
 
 ```json
 {
@@ -190,85 +190,85 @@ Ví dụ yêu cầu decision API chỉ nhận:
 }
 ```
 
-Request ID nằm trong đường dẫn hoặc ngữ cảnh API theo schema. Subject, tenant, vai trò thực tế và mức xác thực lấy từ ngữ cảnh đáng tin cậy và policy, không từ field `approverId` hoặc `isAdmin` do client gửi. `expectedWorkflowVersion` là điều kiện chống cập nhật từ màn hình cũ, cần đối chiếu ở server; nó không tự cấp quyền.
+Request ID resides in the API path or context per schema. Subject, tenant, actual roles, and authentication level come from trusted context and policy, not from client-sent `approverId` or `isAdmin` fields. `expectedWorkflowVersion` guards against updates from stale screens and must be matched server-side; it grants no permissions itself.
 
-Profile thao tác nhạy cảm có thể yêu cầu step-up còn mới trong năm phút tại thời điểm quyết định. Cần xác định phương thức được chấp thuận và cách ràng buộc đúng hành động; một phiên đăng nhập có MFA trước đó không tự chứng minh người dùng đã đồng ý với nội dung này. Hết thời hạn hoặc không xác minh được thì không ghi nhận phiếu hợp lệ.
+Sensitive operation profiles may require step-up authentication fresh within five minutes at decision time. Specify accepted methods and how they bind to the exact action; an earlier login session with MFA does not prove the user consented to this content. If expired or unverifiable, record no valid vote.
 
-Nếu dùng cookie session, decision endpoint cần chống CSRF theo kiến trúc; mọi phương thức phải chống giả mạo actor và kiểm tra quyền ở server. Không làm approve/reject bằng GET có tác dụng phụ. Email link nên đưa người nhận tới trang xem/xác thực; bot quét link hoặc browser preview không được vô tình tạo quyết định.
+If using cookie sessions, decision endpoints need architectural CSRF protection; all methods must prevent actor spoofing and verify permissions server-side. Never perform approve/reject via side-effecting GETs. Email links should lead recipients to a view/authentication page; link-scanning bots or browser previews must not accidentally cast decisions.
 
-Nếu một thiết kế cho phép quyết định bằng token chuyên biệt, token phải có scope, thời hạn, ràng buộc request/version/action/chủ thể và cơ chế chống dùng lại theo hợp đồng. Không đặt dữ liệu nhạy cảm trong URL hoặc để token của yêu cầu A duyệt yêu cầu B. Thông báo “đã giao task” hay email đã gửi không phải bằng chứng quyết định.
+If a design allows decisions via specialized tokens, tokens must have scope, expiration, request/version/action/subject bindings, and single-use/anti-reuse per contract. Never put sensitive data in URLs or let request A's token approve request B. "Task assigned" notifications or sent emails are not decision evidence.
 
-Bulk approval cần kiểm tra từng yêu cầu, từng version và phạm vi; phản hồi phải nói rõ mục nào được chấp nhận. Không cho một checkbox “approve all” áp vào tập kết quả tìm kiếm thay đổi sau khi màn hình mở mà không có điều kiện đối chiếu. Nội dung và cách xác nhận phải đủ để người duyệt biết tập hành động mình đang quyết định.
+Bulk approval must check every request, version, and scope; responses must specify which items were accepted. Never apply an "approve all" checkbox to search results that changed after the screen opened without reconciliation conditions. Content and confirmation flows must suffice for the approver to know the exact set of actions they are deciding on.
 
-## 8. Kiểm soát đồng thời, thời hạn và thu hồi quyền
+## 8. Concurrency Control, Expiration, and Permission Revocation
 
-Workflow phải giữ được điều kiện an toàn khi nhiều request cùng tác động. Có thể dùng transaction, khóa, cập nhật có điều kiện theo version hoặc cơ chế tương đương; tiêu chí nghiệm thu là các quyết định và tác dụng phụ có thứ tự nhất quán tại nguồn có thẩm quyền.
+Workflows must preserve safety conditions when multiple requests act simultaneously. Transactions, locks, version-conditional updates, or equivalent mechanisms may be used; acceptance criteria require consistent ordering of decisions and side effects at the authoritative source.
 
-| Cạnh tranh | Kết quả cần đặc tả |
+| Contention | Outcome to Specify |
 |---|---|
-| Hai lần approve cùng subject/version | Không tăng số người duyệt; retry không kéo dài hiệu lực |
-| Hai approver cập nhật từ cùng workflow version cũ | Không ghi đè quyết định; xung đột được trả rõ hoặc được xử lý bằng cơ chế hợp nhất an toàn |
-| Approve và sửa payload | Phiếu không áp dụng vào payload/version khác; version cũ không tiếp tục thực hiện sau supersede hợp lệ |
-| Quyết định cuối và reject | Kết quả theo thứ tự chuyển trạng thái đã xác định; không có vừa rejected vừa được bắt đầu thực hiện |
-| Hủy và worker nhận thực thi | Có điểm quyết định hủy còn được chấp nhận; không trả hủy thành công rồi bắt đầu tác dụng phụ mới |
-| Hai worker nhận cùng công việc | Chỉ một quyền thực hiện hợp lệ; retry không tạo thay đổi lần hai |
+| Two approvals by same subject/version | Does not increment approver count; retries do not extend validity |
+| Two approvers update from same old workflow version | Does not overwrite decisions; conflicts returned clearly or merged safely |
+| Approve and edit payload | Votes do not apply to other payloads/versions; old version cannot execute after valid supersede |
+| Final approval and reject | Outcome follows defined state-transition order; never both rejected and started execution |
+| Cancel and worker claim execution | Clear cutoff where cancel still succeeds; never return cancel success and start new side effects |
+| Two workers claim same job | Only one valid execution right; retries produce no second change |
 
-Profile minh họa chọn thời hạn chờ duyệt tối đa 24 giờ kể từ khi gửi. Khi đạt đủ phiếu, quyền bắt đầu thực thi có hiệu lực tới mốc sớm hơn giữa hạn chờ ban đầu và 30 phút sau quyết định cuối tạo quorum. Ở ranh giới `now == expiresAt`, không còn được bắt đầu thực thi. Các mốc do server xác định và được lưu bền vững; không dùng timestamp do browser khai báo.
+The illustrative profile chooses a 24-hour max approval wait from submission. Once quorum is met, execution-start authority lasts until the earlier of the original wait deadline and 30 minutes after the quorum-completing decision. At the boundary `now == expiresAt`, starting execution is disallowed. Timestamps are determined by the server and persisted durably; never use browser-reported timestamps.
 
-Trong profile kiểm chứng này, quyết định sửa điểm yêu cầu step-up hợp lệ có tuổi không quá năm phút lúc ra quyết định. Quyền bắt đầu thực thi 30 phút không có nghĩa người dùng phải bấm MFA liên tục trong toàn bộ giai đoạn chờ; đó là hai điều kiện khác nhau. Nếu policy muốn xác thực lại khi thực hiện, phải thêm điều kiện tương ứng và xác định actor phải thực hiện nó.
+In this verification profile, grade-change decisions require valid step-up no older than five minutes when deciding. The 30-minute execution-start window does not mean users must repeatedly tap MFA throughout the entire waiting period; those are distinct conditions. If policy requires re-authentication at execution time, add that condition and specify which actor performs it.
 
-Job đánh dấu hết hạn có thể chạy trễ; final gate vẫn phải so sánh thời gian thực với hạn đã lưu. Một row còn ghi `APPROVED` không đủ nếu đã hết hạn. Đồng hồ lịch phục vụ hạn bền vững cần nguồn và độ lệch được kiểm soát; phép đo thời gian xử lý nội bộ có thể dùng đồng hồ đơn điệu. Kế hoạch kiểm thử phải nêu nguồn clock và sai số có thể chấp nhận.
+Expiration jobs may run late; the final gate must still compare real time against stored deadlines. A row still reading `APPROVED` is insufficient if expired. Wall-clock time for durable deadlines needs controlled sources and skew bounds; internal processing durations may use monotonic clocks. Test plans must state clock sources and acceptable tolerances.
 
-Profile cũng yêu cầu đánh giá lại scope quyền của người đề nghị và các approver trước khi bắt đầu thực thi. Khi một approver đã mất vai trò có hiệu lực trước final gate, phiếu lịch sử vẫn được giữ làm bằng chứng nhưng không được tính vào quorum có hiệu lực; request trở lại chờ đánh giá theo policy. Không xóa phiếu để che thay đổi, cũng không tiếp tục dựa vào JWT chứa vai trò cũ mà không đáp ứng hợp đồng về độ mới.
+The profile also requires re-evaluating scope permissions of the requester and approvers prior to starting execution. When an approver loses effective role authority before the final gate, historical votes stay as evidence yet no longer count toward active quorum; the request returns to awaiting evaluation per policy. Never delete votes to hide changes, and never keep relying on JWTs carrying old roles without meeting freshness contracts.
 
-Cần xác định rõ thời điểm thu hồi có hiệu lực trong kiến trúc. Nếu quyền được đồng bộ bất đồng bộ, không thể hứa chặn ngay tại mọi service chỉ bằng một bước kiểm tra cache. Muốn bảo đảm thu hồi đã có hiệu lực trước final gate thì gate phải dùng trạng thái/epoch có thẩm quyền hoặc cơ chế tương đương với ranh giới nhất quán đã thiết kế. Nếu chỉ đạt một cửa sổ trễ có giới hạn, yêu cầu phải nêu giới hạn đó và rủi ro được chấp nhận.
+Clearly define when revocation takes effect in the architecture. If permissions sync asynchronously, one cannot promise instant blocking across all services via a single cache check. To guarantee revocation takes effect prior to the final gate, the gate must use authoritative state/epoch or an equivalent mechanism with designed consistency boundaries. If only a bounded lag window is achieved, state that limit and accepted risk.
 
-Một final gate đã chấp nhận thực hiện không tự hoàn tác tác vụ vì role thay đổi ngay sau đó. Cần phân biệt “không cho bắt đầu sau khi thu hồi có hiệu lực” với “thu hồi cả tác vụ đã bắt đầu”. Loại sau có thể cần fencing, cancellation tại đích hoặc quy trình bù trừ. Profile sửa điểm đặt điểm quyết định gần cập nhật dữ liệu và không tuyên bố có rollback xuyên hệ thống tự động.
+A final gate that already accepted execution does not automatically undo tasks because roles changed immediately after. Distinguish "preventing start after effective revocation" from "revoking already-started tasks." The latter may require fencing, target-side cancellation, or compensation workflows. The grade-change profile places the decision point close to data mutation and claims no automatic cross-system rollback.
 
-## 9. Đặt final gate ở nơi tạo tác dụng phụ
+## 9. Placing the Final Gate Where Side Effects Occur
 
-Worker, API nội bộ, cron và công cụ quản trị đều có thể là đường thực hiện. Nếu chỉ controller công khai kiểm tra phê duyệt, một đường khác có thể bỏ qua. Thành phần tạo tác dụng phụ cần xác minh quyền thực hiện đúng request/version và điều kiện hiện tại; thông báo từ workflow không được thay bằng chứng có thẩm quyền.
+Workers, internal APIs, cron jobs, and admin tools can all be execution paths. If only the public controller checks approval, another path can bypass it. The side-effect-creating component must verify execution authority for the exact request/version and current conditions; workflow notifications must not replace authoritative evidence.
 
-Trước khi sửa điểm, final gate của profile kiểm tra ít nhất:
+Before changing grades, the profile's final gate checks at minimum:
 
-1. Request/version là version có thể thực hiện, đúng tenant, đúng loại thao tác và snapshot còn nguyên vẹn.
-2. Trạng thái xét duyệt, thời gian và các điều kiện chặn còn cho phép; chưa hủy, supersede, reject hoặc hết hạn trước điểm chấp nhận thực hiện.
-3. Có đủ các phiếu đúng snapshot/policy, đúng scope và các subject độc lập; điều kiện thu hồi/policy hiện hành đã được đánh giá theo hợp đồng.
-4. Bản ghi điểm còn ở version và giá trị hiện tại kỳ vọng. Nếu đã có sửa đổi khác, không áp một quyết định vốn dựa trên dữ liệu cũ vào trạng thái mới.
-5. Executor có quyền tối thiểu cho đúng đích và hành động; không dùng client-supplied target thay target của snapshot.
-6. Quyền thực hiện/khóa idempotency chưa bị dùng theo cách tạo tác dụng phụ lặp; audit bắt buộc có thể được lưu đúng bảo đảm.
+1. Request/version is executable, matches tenant, operation type, and snapshot integrity.
+2. Review state, timing, and blocking conditions still allow execution; not cancelled, superseded, rejected, or expired before execution acceptance.
+3. Sufficient votes exist matching snapshot/policy, scope, and independent subjects; current revocation/policy conditions evaluated per contract.
+4. Target grade record still sits at expected version and current value. If another modification occurred, never apply a decision based on old data to the new state.
+5. Executor holds least privilege for exact target and action; never substitute client-supplied targets for snapshot targets.
+6. Execution authority/idempotency key has not been consumed in ways producing duplicate side effects; mandatory audit can persist with required guarantees.
 
-Với request, grade record và audit/outbox cùng cơ sở dữ liệu, có thể thiết kế một transaction liên kết kiểm tra điều kiện, cập nhật có điều kiện điểm, ghi kết quả thực thi và bản ghi bằng chứng. Phải kiểm chứng mức cô lập và cách xử lý xung đột; một câu “có transaction” không tự ngăn lost update nếu các thao tác bên trong vẫn sai.
+When request, grade record, and audit/outbox share a database, a transaction can bind condition checks, conditional grade updates, execution outcome recording, and evidence records. Verify isolation levels and conflict handling; merely saying "has transaction" does not prevent lost updates if inner operations are wrong.
 
-Nếu grade record đã chuyển từ version 52 sang 53 do một thay đổi hợp lệ khác, yêu cầu đang nhắm version 52 phải dừng và được đối chiếu/duyệt lại theo policy. Không tự thay `expectedRecordVersion` thành 53 rồi thực hiện cùng phiếu. Đây là thay đổi ngữ cảnh có ý nghĩa với quyết định.
+If the grade record moved from version 52 to 53 due to another valid change, the request targeting version 52 must halt for reconciliation/re-approval per policy. Never auto-swap `expectedRecordVersion` to 53 and execute the same votes. That is a decision-meaningful context change.
 
-Với đích bên ngoài, transaction trong workflow database không bao phủ tác dụng phụ từ xa. Cần command có định danh, phạm vi, nội dung được bảo vệ, thời hạn thực hiện và cơ chế chống trùng tại đích hoặc đối soát tương đương. Consumer không chỉ kiểm chữ ký message rồi tin mọi trạng thái đã lưu lâu trước đó. Đường thực hiện cần giữ đúng hợp đồng final gate và điểm mà quyền thực hiện được nhận.
+For external targets, workflow database transactions do not cover remote side effects. Commands need identity, scope, integrity-protected content, execution deadlines, and target-side deduplication or equivalent reconciliation. Consumers must not merely verify message signatures and trust long-stale states. Execution paths must uphold the final gate contract and exact point where execution authority is claimed.
 
-Thông báo đã enqueue không đồng nghĩa đã thực hiện. Một outbox có thể bảo đảm ý định gửi được lưu cùng trạng thái nội bộ, nhưng không tự tạo exactly-once cho mọi dịch vụ. Nếu mất phản hồi sau khi tác vụ từ xa có thể đã hoàn tất, lưu `UNKNOWN`, truy vấn/đối soát theo định danh ổn định và không phát lại bằng định danh mới chỉ để “thử cho chắc”.
+Enqueuing a notification does not mean executed. An outbox ensures dispatch intent persists alongside internal state, yet does not automatically create exactly-once semantics for every service. If response is lost when a remote task may have completed, record `UNKNOWN`, query/reconcile under stable identifiers, and never resend with a new identifier merely to "try just in case."
 
-Hủy thành công được định nghĩa trước execution claim có hiệu lực. Nếu worker đã thắng ở điểm claim và hợp đồng không còn cho hủy, API phải trả quá muộn hoặc trạng thái cần xử lý tiếp, không trả `CANCELED` giả. Khi cần dừng sau claim, thiết kế thêm cancellation/fencing và kiểm chứng hiệu lực tại đích. Tác dụng phụ đã xảy ra cần quy trình điều chỉnh riêng, không sửa lịch sử thành “chưa từng thực hiện”.
+Successful cancellation is defined prior to effective execution claim. If a worker won the claim and contract no longer permits cancellation, the API must return too late or ongoing-handling status rather than returning a false `CANCELED`. When stopping post-claim is required, design cancellation/fencing and verify target enforcement. Already-occurred side effects need dedicated adjustment workflows rather than rewriting history as "never executed."
 
-## 10. Delegation, escalation và ngoại lệ khẩn cấp
+## 10. Delegation, Escalation, and Emergency Exceptions
 
-Delegation cần là một quyền có phạm vi: ai ủy quyền cho ai, trong tenant/loại yêu cầu nào, hạn mức nào, thời gian nào và có được ủy quyền tiếp hay không. Việc một nhân viên đang nghỉ không cho phép mọi người trong nhóm dùng danh tính của họ hoặc dùng chung phiên đăng nhập để duyệt thay.
+Delegation must be a scoped authority: who delegates to whom, in which tenant/request type, up to what limit, for what duration, and whether sub-delegation is permitted. An employee on leave does not authorize team members to use their identity or shared login sessions to approve on their behalf.
 
-Khi người được ủy quyền quyết định, lưu actor thực tế và căn cứ delegation. Kiểm tra cả hiệu lực delegation lẫn xung đột lợi ích theo policy. Không để requester ủy quyền cho tài khoản khác của mình rồi tính thành người duyệt độc lập. Nếu cùng người ủy quyền đại diện cho hai vai trò cần độc lập, phải xác định policy có cho phép hai đại diện cùng nguồn thẩm quyền đó không; profile sửa điểm không mặc định chấp nhận.
+When a delegate decides, store both the actual acting actor and delegation basis. Verify both delegation validity and conflict-of-interest per policy. Never let a requester delegate to another of their own accounts and count as an independent approver. If the same delegator represents two roles requiring independence, clarify whether policy permits two delegates from that same source of authority; the grade-change profile does not allow it by default.
 
-Chuyển giao task không được sao chép phiếu của người cũ sang người mới. Một phiếu đã ghi là quyết định lịch sử của actor ban đầu; việc còn hiệu lực khi actor hoặc delegation thay đổi phải theo quy tắc đã công bố. Chỉ cập nhật người được giao việc mà không đánh giá eligibility sẽ tạo khoảng trống giữa điều phối và quyền hạn.
+Reassigning tasks must not copy the old person's vote to the new person. Recorded votes are historical decisions of the original actor; continued validity when actors or delegations change follows published rules. Updating task assignees without checking eligibility creates a gap between coordination and authority.
 
-Escalation thường là nhắc việc, đổi người được giao sang người vẫn đủ điều kiện hoặc chuyển cấp quản lý theo policy. Hết SLA không được tự trở thành đồng ý. Nếu sau 18 giờ trong cửa sổ chờ 24 giờ chưa đủ phiếu, ví dụ hệ thống có thể cảnh báo và phân công lại; thời hạn gốc và quorum không tự bị nới.
+Escalation typically means reminders, reassigning to another eligible person, or moving up management chains per policy. SLA expiration must never auto-approve. If 18 hours pass inside a 24-hour window without enough votes, the system may alert and reassign; original deadlines and quorum must not silently relax.
 
-Ngoại lệ khẩn cấp cần một loại quy trình rõ: tập hành động được phép, người có quyền kích hoạt, điều kiện xác minh, scope hẹp, thời hạn, bằng chứng và đánh giá sau đó. Chẳng hạn đường khôi phục vận hành không nhất thiết cho phép sửa điểm hoặc xuất toàn bộ dữ liệu. Không dùng một field `emergency=true` từ requester để bỏ kiểm soát.
+Emergency exceptions require an explicit workflow type: permitted actions, authorized activators, verification conditions, narrow scope, expiration, evidence, and post-review. For example, operational recovery paths need not allow editing grades or exporting all data. Never use a requester-sent `emergency=true` field to bypass controls.
 
-Đánh giá sau sự kiện giúp phát hiện và xử lý nhưng không thay tác dụng ngăn chặn của phê duyệt trước. Nếu tổ chức chấp nhận một quy trình khẩn cấp ít phiếu hơn, phải ghi đúng đó là ngoại lệ có rủi ro riêng, không báo cáo như đã đáp ứng quorum thông thường. Không cho administrator âm thầm đổi trực tiếp row sang `APPROVED` để né quy trình.
+Post-incident review supports detection and remediation but does not replace pre-execution preventive controls. If an organization accepts an emergency flow with fewer votes, record it explicitly as an exception carrying distinct risk, rather than reporting normal quorum was met. Never let administrators silently flip rows to `APPROVED` to dodge workflows.
 
-Quy trình quản trị policy, gán vai trò và cấp delegation cũng cần phân quyền và audit. Một người có thể vượt cơ chế hai người nếu được tự cấp cả vai trò, sửa policy và xóa lịch sử mà không có kiểm soát nào khác. Phạm vi bảo vệ phải xét chuỗi quản trị, không chỉ endpoint ghi phiếu.
+Policy administration, role assignment, and delegation granting also require authorization and audit. One person can defeat two-person controls if allowed to self-grant roles, edit policies, and delete history unchecked. Protection scope must cover the administrative chain, not just vote-recording endpoints.
 
-## 11. Audit, quyền đọc hồ sơ và khả năng vận hành
+## 11. Audit, Record Read Access, and Operability
 
-Hồ sơ cần cho phép trả lời: ai đề nghị, nội dung version nào, ai thấy và quyết định điều gì, theo policy nào, có delegation/step-up nào, khi nào đủ điều kiện, executor đã làm gì và kết quả nào còn chưa xác định. Một dòng log “approved” thiếu request version và actor không đủ để đối chiếu.
+Records must answer: who proposed, which content version, who viewed and decided what, under which policy, any delegation/step-up, when conditions were met, what the executor did, and which outcomes remain undetermined. A log line saying "approved" lacking request version and actor fails reconciliation.
 
-Một bản ghi quyết định minh họa:
+Illustrative decision record:
 
 ```json
 {
@@ -291,38 +291,38 @@ Một bản ghi quyết định minh họa:
 }
 ```
 
-Định danh bằng chứng xác thực không phải raw OTP, cookie, access token hoặc dữ liệu sinh trắc. Hồ sơ chỉ lưu thông tin cần thiết theo chính sách; dữ liệu học viên, điểm, tài liệu và lý do cá nhân cần quyền đọc và retention phù hợp. Danh sách request, màn hình tìm kiếm, thông báo, export audit và link tệp đều phải giữ phân tách tenant và phạm vi vai trò.
+Authentication evidence IDs are not raw OTPs, cookies, access tokens, or biometric data. Records retain only policy-necessary data; learner data, grades, documents, and personal reasons require appropriate read permissions and retention. Request lists, search screens, notifications, audit exports, and file links must all maintain tenant isolation and role scope.
 
-Ghi sự kiện được bảo vệ khỏi sửa/xóa trái quyền, có thể đối chiếu với trạng thái có thẩm quyền. Hash chain hoặc chữ ký có thể hỗ trợ phát hiện thay đổi nếu khóa/anchor và quyền quản trị được bảo vệ; chúng không tự chứng minh actor đã xem xét kỹ hoặc dữ liệu đầu vào đúng sự thật. Không gọi mọi bản ghi có hash là bằng chứng không thể chối bỏ.
+Event logs must be protected against unauthorized modification or deletion and reconcilable with authoritative state. Hash chains or signatures aid tamper detection if keys/anchors and admin rights are protected; they do not prove actors reviewed carefully or input data was truthful. Never call every hashed record non-repudiation evidence.
 
-Audit bắt buộc của quyết định và tác dụng phụ cần được lưu bền vững theo hợp đồng. Nếu dùng outbox để chuyển sang kho audit, bản ghi ý định audit phải được lưu với điều kiện phù hợp; transport tạm lỗi không đồng nghĩa được bỏ sự kiện. Nếu không thể tạo bằng chứng bắt buộc, profile này không tiếp tục chuyển trạng thái nhạy cảm hoặc thực thi âm thầm.
+Mandatory audit for decisions and side effects must persist durably per contract. If using an outbox to forward to an audit store, audit intent records must save under appropriate conditions; temporary transport failure does not allow dropping events. If mandatory evidence cannot be created, this profile does not silently continue sensitive transitions or execution.
 
-Chỉ số vận hành nên tách số yêu cầu theo trạng thái, tuổi yêu cầu, số thiếu approver hợp lệ, xung đột version, phiếu bị từ chối do quyền, tác vụ chờ thực thi, trạng thái `UNKNOWN` và thời gian giải quyết. Đừng coi nhiều approve nhanh là dấu hiệu an toàn duy nhất; nó cũng có thể phản ánh tự động hóa hoặc thiếu xem xét.
+Operational metrics should separate requests by state, request age, missing eligible approvers, version conflicts, permission-rejected votes, pending executions, `UNKNOWN` states, and resolution times. Never treat fast high approval rates as a sole sign of health; it may indicate automation or rubber-stamping.
 
-Cảnh báo nên phát hiện sự kiện thực thi không có bằng chứng hợp lệ, nhiều nỗ lực tự duyệt, thay đổi policy gần thời điểm giao dịch và công việc kẹt chưa đối soát. Sự cố notification không làm thay đổi quyết định đã lưu. Khi identity/policy service không đủ dữ liệu để kiểm chứng điều kiện bắt buộc, không default approve; yêu cầu ở trạng thái chờ hoặc lỗi tạm thời có thể xử lý.
+Alerts should detect execution events lacking valid evidence, repeated self-approval attempts, policy edits near transactions, and stuck unreconciled work. Notification failures must not alter stored decisions. When identity/policy services lack data to verify mandatory conditions, never default approve; hold in pending or handleable transient error state.
 
-## 12. Viết yêu cầu có điều kiện, phạm vi và bằng chứng
+## 12. Writing Requirements with Conditions, Scope, and Evidence
 
-Một đặc tả “cần hai người duyệt” cần được triển khai thành nhiều yêu cầu liên kết. Bảng dưới đây dùng cùng profile sửa điểm của bài:
+A specification saying "needs two approvers" must expand into linked requirements. The table below uses the lesson's grade-change profile:
 
-| ID | Yêu cầu kiểm chứng được | Rủi ro chính | Bằng chứng |
+| ID | Verifiable Requirement | Main Risk | Evidence |
 |---|---|---|---|
-| APP-01 | Mọi đường sửa điểm đã công bố kiểm tra request/version đủ điều kiện tại nơi thực hiện | R-APP-03 | Test API công khai, nội bộ, worker và tác dụng phụ dữ liệu |
-| APP-02 | Snapshot chứa đúng target, thay đổi, căn cứ và version; sửa trường có ý nghĩa tạo version mới, không dùng phiếu cũ | R-APP-02 | Đối chiếu snapshot/decision và test sửa sau duyệt |
-| APP-03 | Requester, approver học vụ và approver hồ sơ là ba subject độc lập trong cùng scope; một subject không lấp hai vị trí | R-APP-01 | Test nhiều account, nhiều vai trò và delegation |
-| APP-04 | Server tính quorum từ phiếu hợp lệ theo snapshot/policy, không từ tổng số sự kiện hoặc field client | R-APP-01, R-APP-04 | Replay phiếu, trộn version và giả tham số trạng thái |
-| APP-05 | Decision chỉ được ghi ở chuyển trạng thái cho phép, đúng expected version và quyền hiện tại | R-APP-03, R-APP-05 | Kiểm thử thứ tự bước và cập nhật từ màn hình cũ |
-| APP-06 | Decision nhạy cảm của profile yêu cầu step-up có tuổi không quá năm phút lúc quyết định | R-APP-01 | Test ngữ cảnh xác thực thiếu, hết tuổi và sai actor/action |
-| APP-07 | Chờ duyệt tối đa 24 giờ; quyền bắt đầu thực thi hết ở mốc sớm hơn của hạn đó và 30 phút sau quorum | R-APP-06 | Clock-controlled test tại trước, bằng và sau hạn |
-| APP-08 | Hủy/supersede và execution claim có thứ tự tại nguồn có thẩm quyền; hủy thành công không cho tác dụng phụ mới | R-APP-05 | Race nhiều instance và kiểm tra trạng thái target |
-| APP-09 | Thu hồi có hiệu lực trước final gate làm phiếu không còn eligible theo profile; lịch sử vẫn giữ | R-APP-06 | Test revocation theo ranh giới nhất quán đã công bố |
-| APP-10 | Final gate kiểm target version và snapshot; target đã đổi phải dừng để xử lý lại | R-APP-02, R-APP-06 | Hai request hợp lệ cùng sửa một grade record |
-| APP-11 | Retry/message lặp không tạo sửa điểm lần hai; kết quả chưa biết được đối soát bằng định danh ổn định | R-APP-04 | Timeout sau commit, replay worker và callback |
-| APP-12 | Delegation/escalation không tự giảm quorum; ngoại lệ khẩn cấp có policy và audit riêng | R-APP-07 | Test delegation hết hạn, thiếu người và emergency parameter |
-| APP-13 | Audit quyết định/thực thi được lưu bền vững, liên kết version và bảo vệ quyền đọc/sửa | R-APP-08 | Test mất audit transport và truy cập chéo tenant |
-| APP-14 | Thay policy/quyền quản trị có version, hiệu lực với hồ sơ đang chờ và khả năng truy vết | R-APP-06, R-APP-07 | Diễn tập policy migration và thay vai trò |
+| APP-01 | All published-grade-change paths verify eligible request/version at execution point | R-APP-03 | Test public API, internal API, worker, and data side effects |
+| APP-02 | Snapshot holds exact target, change, evidence, and version; meaningful edits create new version without reusing old votes | R-APP-02 | Reconcile snapshot/decisions and test post-approval edits |
+| APP-03 | Requester, academic approver, and records approver are three independent subjects in scope; one subject cannot fill two slots | R-APP-01 | Test multi-account, multi-role, and delegation |
+| APP-04 | Server computes quorum from valid votes matching snapshot/policy, not total event rows or client fields | R-APP-01, R-APP-04 | Replay votes, mix versions, and spoof state params |
+| APP-05 | Decisions record only on allowed transitions, matching expected version and current permissions | R-APP-03, R-APP-05 | Test step ordering and updates from stale screens |
+| APP-06 | Sensitive decisions in profile require step-up no older than five minutes at decision time | R-APP-01 | Test missing, expired, and wrong-actor/action auth contexts |
+| APP-07 | Wait for approval at most 24 hours; execution-start authority expires at earlier of that deadline and 30 minutes post-quorum | R-APP-06 | Clock-controlled tests before, at, and after deadline |
+| APP-08 | Cancel/supersede and execution claim serialize at authoritative source; successful cancel allows no new side effects | R-APP-05 | Multi-instance race and target state inspection |
+| APP-09 | Revocation effective before final gate renders vote ineligible per profile; history preserved | R-APP-06 | Revocation tests per published consistency boundary |
+| APP-10 | Final gate checks target version and snapshot; altered target must halt for re-processing | R-APP-02, R-APP-06 | Two valid requests concurrently editing one grade record |
+| APP-11 | Retries/duplicate messages cause no second grade edit; undetermined outcomes reconciled via stable ID | R-APP-04 | Post-commit timeout, worker replay, and callbacks |
+| APP-12 | Delegation/escalation never auto-reduces quorum; emergency exceptions have separate policy and audit | R-APP-07 | Expired delegation, staffing shortage, and emergency parameter tests |
+| APP-13 | Decision/execution audit persists durably, binds versions, and protects read/edit access | R-APP-08 | Audit transport failure and cross-tenant access tests |
+| APP-14 | Policy/admin-permission changes are versioned, have clear effect on pending items, and are traceable | R-APP-06, R-APP-07 | Policy migration and role-change drills |
 
-Một yêu cầu trọng tâm có thể viết thành tài liệu YAML như sau; đây không phải cấu hình để nạp vào workflow engine:
+A core requirement can be written in YAML as follows; this is not configuration to load into a workflow engine:
 
 ```yaml
 id: APP-01
@@ -354,11 +354,11 @@ verification:
 owner: academic_domain_team
 ```
 
-Tiêu chí cần nêu dữ liệu và môi trường kiểm chứng: cùng tenant/lớp nào, số instance, danh tính và vai trò, mốc thời gian, version ban đầu, điểm tiêm lỗi và nguồn quan sát. Không dùng nhãn `PASS` từ màn hình để thay bằng chứng ở grade record và execution ledger.
+Criteria must state test data and environments: which tenant/class, instance count, identities and roles, timestamps, initial versions, fault-injection points, and observation sources. Never substitute a UI `PASS` label for evidence in grade records and execution ledgers.
 
-## 13. Minh họa luồng ghi quyết định và thực hiện
+## 13. Illustrative Decision-Recording and Execution Flow
 
-Giả mã sau mô tả các ràng buộc, không phải một bản cài đặt đầy đủ hoặc API của framework cụ thể. Giả định bước sửa điểm và ledger nằm trong cùng cơ sở dữ liệu; quyền/epoch được đánh giá theo ranh giới đã thiết kế, không suy rằng transaction cục bộ khóa được cả identity service từ xa.
+The pseudocode below describes constraints, not a complete implementation or specific framework API. Assume grade updates and ledgers reside in the same database; permissions/epochs are evaluated per designed boundaries, without assuming local transactions lock remote identity services.
 
 ```text
 acceptDecision(actor, requestId, requestVersion, command):
@@ -399,7 +399,7 @@ executeGradeChange(requestId, requestVersion, executionCommandId):
         requireExpectedTargetVersionAndAllowedGradeChange(grade, request)
         requireUnusedExecutionAuthority(request, executionCommandId)
 
-        # Điểm quyết định thực thi và cập nhật được liên kết trong transaction.
+        # Execution decision point and update are linked in the transaction.
         claimExecutionAuthority(request, executionCommandId)
         applyExactApprovedChangeWithConditionalUpdate(grade, request.snapshot)
         recordExecutionSuccessAndConsumeAuthority(request)
@@ -407,63 +407,63 @@ executeGradeChange(requestId, requestVersion, executionCommandId):
     commit
 ```
 
-`command.id` trong giả mã là định danh idempotency của lệnh quyết định, không phải bằng chứng đủ quyền. Schema HTTP minh họa ở trên có thể truyền định danh này qua cơ chế request metadata riêng theo API contract. Cần bind khóa với actor/request/version và phát hiện cùng khóa nhưng nội dung khác. Khi trả lại kết quả cũ, vẫn giữ quyền đọc phù hợp; không dùng idempotency để lộ hồ sơ của người khác.
+`command.id` in the pseudocode is the decision command's idempotency identifier, not proof of authority. The illustrative HTTP schema above can pass this identifier via separate request metadata per API contract. Bind the key to actor/request/version and detect same key with different content. When returning old outcomes, preserve appropriate read permissions; never use idempotency to leak others' records.
 
-Nếu commit thành công rồi kết nối tới caller mất, retry phải tìm thấy trạng thái đã ghi. Nếu transaction rollback, điểm và ledger không được rơi vào tình trạng một bên thành công một bên thất bại trong phạm vi bảo đảm đã cam kết. Khi gọi dịch vụ khác ngoài transaction, cần luồng trạng thái/đối soát bổ sung thay vì giả định đoạn giả mã vẫn tạo nguyên tử xuyên hệ thống.
+If commit succeeds and caller connection drops, retries must locate the persisted state. If the transaction rolls back, grade and ledger must not land in a split state where one succeeded and the other failed within committed guarantees. When calling other services outside the transaction, add state/reconciliation flows rather than assuming the pseudocode creates cross-system atomicity.
 
-BPMN gateway, human task hoặc rule engine có thể hỗ trợ điều phối nhưng không tự bao phủ phân quyền target, tính toàn vẹn snapshot và tác dụng phụ nghiệp vụ. Adapter và service domain vẫn phải thực thi các guard đã đặc tả. Việc admin bấm “complete task” trong công cụ engine cần chịu cùng quyền và audit tương ứng.
+BPMN gateways, human tasks, or rule engines can aid orchestration but do not automatically cover target authorization, snapshot integrity, and business side effects. Adapters and domain services must still enforce specified guards. Admins clicking "complete task" in an engine tool must obey corresponding permissions and audits.
 
-## 14. Kiểm thử abuse case và kiểm chứng toàn luồng
+## 14. Abuse-Case Testing and End-to-End Verification
 
-[OWASP WSTG — Circumvention of Work Flows](https://wstg.owasp.org/latest/14-Business_Logic/06-Circumvention_of_Work_Flows/) hướng dẫn thử bỏ bước, đổi thứ tự, dùng lại trạng thái và thao tác song song để tìm đường vượt workflow. Với profile này, cần quan sát quyết định có thẩm quyền và thay đổi điểm thực tế, không chỉ giao diện xét duyệt.
+[OWASP WSTG — Circumvention of Work Flows](https://wstg.owasp.org/latest/14-Business_Logic/06-Circumvention_of_Work_Flows/) guides testing step skipping, reordering, state reuse, and parallel operations to uncover workflow bypasses. For this profile, observe authoritative decisions and actual grade mutations, not just the review UI.
 
-| Ca | Kích thích | Kết quả cần chứng minh |
+| Case | Stimulus | Outcome to Prove |
 |---|---|---|
-| T01 — Đường hợp lệ | Ba subject độc lập tạo và duyệt đúng hai vai trò | Đủ quorum cho đúng version; chỉ sửa đúng một target theo snapshot |
-| T02 — Tự duyệt | Requester gọi decision API bằng cùng subject | Không có phiếu hợp lệ, không tiến tới thực hiện |
-| T03 — Nhiều account | Hai account được ánh xạ cùng subject cố điền hai vị trí | Không đếm thành hai người độc lập |
-| T04 — Nhiều vai trò | Một subject có cả hai vai trò duyệt | Không lấp đồng thời cả hai slot trong profile |
-| T05 — Chéo scope | Approver đúng vai trò nhưng sai tenant/lớp | Không đọc hoặc duyệt ngoài phạm vi |
-| T06 — Sửa client | Gửi approved, approverId, state hoặc policyVersion giả | Không đổi kết quả/phạm vi bằng field client |
-| T07 — Bỏ bước | Gọi execute trực tiếp khi draft hoặc pending | Không sửa điểm, kể cả qua worker/API nội bộ |
-| T08 — Trộn phiếu | Một phiếu version 2 và một phiếu version 3 | Không tạo quorum cho version nào bằng cách trộn |
-| T09 — Sửa payload | Đổi target/điểm/lý do/căn cứ sau một hoặc hai phiếu | Version mới không kế thừa phiếu cũ; bản cũ không thực hiện sau supersede hợp lệ |
-| T10 — Tệp thay đổi | Giữ document ID nhưng thay document version | Không coi là đúng căn cứ đã duyệt |
-| T11 — Decision replay | Gửi lại cùng phiếu nhiều lần | Không tăng số subject, không gia hạn hiệu lực |
-| T12 — Màn hình cũ | Hai người thao tác với expectedWorkflowVersion cũ | Không mất phiếu hoặc chuyển trạng thái sai; xung đột được xử lý rõ |
-| T13 — Approve/reject | Đồng bộ hai lệnh để tranh điểm chuyển trạng thái | Kết quả theo thứ tự đã định, không thực hiện từ version đã rejected |
-| T14 — Hủy/execute | Hủy và worker chạy đồng thời trên nhiều instance | Hủy thành công chặn tác dụng phụ mới; quá muộn không báo hủy giả |
-| T15 — Hai worker | Cùng job được giao lặp hoặc hai execution command | Không sửa điểm hai lần hoặc dùng quyền thực hiện ngoài phạm vi |
-| T16 — Step-up | Thiếu, sai ngữ cảnh hoặc quá năm phút | Không ghi quyết định hợp lệ theo profile |
-| T17 — Thời hạn | Trước, bằng và sau mốc chờ/thực thi | Đúng điều kiện now < expiresAt, không dựa vào expiry job chạy đúng giờ |
-| T18 — Thu hồi | Approver mất role có hiệu lực trước final gate | Không dùng phiếu đó để đạt quorum theo hợp đồng độ mới |
-| T19 — Thu hồi sau gate | Role đổi sau điểm đã chấp nhận thực hiện | Kết quả đúng ranh giới cam kết, không tuyên bố rollback không có thật |
-| T20 — Target đổi | Hai request đã duyệt cùng nhắm record version 52 | Không áp yêu cầu dựa trên version cũ vào record đã thay đổi |
-| T21 — Policy đổi | Vô hiệu policy cũ hoặc migration khi đang chờ | Không chọn policy ít nghiêm hơn từ client; xử lý đúng yêu cầu tồn |
-| T22 — Delegation | Hết hạn, sai scope, requester hoặc alias nhận ủy quyền | Không vượt độc lập, lưu actor và căn cứ thực tế |
-| T23 — Escalation | Không ai duyệt, SLA quá hạn, emergency=true | Không tự approve/giảm quorum; ngoại lệ theo đúng policy riêng |
-| T24 — Email/CSRF | Bot mở GET link, request giả từ nguồn khác | Không tạo decision trái ý chí hoặc bỏ xác minh request |
-| T25 — Bulk approval | Danh sách có request đổi version/sai scope | Guard từng mục, phản hồi rõ và không duyệt tập ngoài nội dung xác nhận |
-| T26 — Lỗi dependency | Identity/policy/audit không đáp ứng điều kiện | Không default approve hoặc tạo tác dụng phụ thiếu căn cứ |
-| T27 — Mất phản hồi | Timeout sau commit hoặc kết quả từ xa chưa biết | Retry/đối soát cùng định danh, không thực hiện lặp |
-| T28 — Bằng chứng/quyền đọc | Truy cập log/tệp chéo tenant, cố sửa audit | Không lộ/sửa ngoài quyền; đối chiếu được snapshot tới kết quả |
+| T01 — Happy path | Three independent subjects create and approve two roles | Quorum met for exact version; edits only exact target per snapshot |
+| T02 — Self-approval | Requester calls decision API using same subject | No valid vote recorded; does not reach execution |
+| T03 — Multiple accounts | Two accounts mapped to same subject attempt both slots | Not counted as two independent people |
+| T04 — Multiple roles | One subject holds both approval roles | Cannot fill both slots simultaneously in profile |
+| T05 — Cross-scope | Approver holds role but wrong tenant/class | Cannot read or approve outside scope |
+| T06 — Client tampering | Send fake approved, approverId, state, or policyVersion | Client fields alter neither outcome nor scope |
+| T07 — Step skipping | Call execute directly while draft or pending | Grade unmodified, including via worker/internal API |
+| T08 — Mixing votes | One version-2 vote and one version-3 vote | Quorum not met for either version by mixing |
+| T09 — Payload edit | Change target/grade/reason/evidence after one or two votes | New version inherits no old votes; old version executes no more after valid supersede |
+| T10 — File altered | Keep document ID while swapping document version | Not treated as approved evidence |
+| T11 — Decision replay | Resend same vote multiple times | Subject count unchanged; validity unextended |
+| T12 — Stale screen | Two users act with stale expectedWorkflowVersion | No lost votes or bad state transitions; conflicts handled explicitly |
+| T13 — Approve/reject | Synchronize two commands racing state transition | Outcome follows defined order; never executes from rejected version |
+| T14 — Cancel/execute | Cancel and worker run concurrently across multiple instances | Successful cancel blocks new side effects; too-late returns no false cancel |
+| T15 — Two workers | Same job redelivered or two execution commands | Never modifies grade twice or uses out-of-scope execution rights |
+| T16 — Step-up | Missing, wrong context, or older than five minutes | Records no valid decision per profile |
+| T17 — Deadlines | Before, at, and after wait/execution deadlines | Exact `now < expiresAt`, not relying on timely expiry jobs |
+| T18 — Revocation | Approver loses effective role prior to final gate | Vote not counted toward quorum per freshness contract |
+| T19 — Post-gate revocation | Role changes after execution acceptance point | Outcome matches commit boundary; claims no unreal rollback |
+| T20 — Target changed | Two approved requests both target record version 52 | Decision based on old version not applied to modified record |
+| T21 — Policy changed | Invalidate old policy or migrate while pending | Client cannot pick weaker policy; pending items handled properly |
+| T22 — Delegation | Expired, wrong scope, requester or alias receives delegation | Independence not bypassed; records actual actor and basis |
+| T23 — Escalation | Nobody approves, SLA exceeded, emergency=true | No auto-approval/quorum drop; exceptions follow dedicated policy |
+| T24 — Email/CSRF | Bot opens GET link; forged cross-origin request | Creates no unintended decision or unverified request |
+| T25 — Bulk approval | List contains version-changed/out-of-scope requests | Per-item guards, clear response, approves no unconfirmed items |
+| T26 — Dependency fault | Identity/policy/audit fails conditions | Never default-approves or creates unsubstantiated side effects |
+| T27 — Lost response | Post-commit timeout or remote outcome unknown | Retries/reconciles under same ID; no duplicate execution |
+| T28 — Evidence/read access | Cross-tenant log/file access, audit edit attempts | No out-of-scope leaks/edits; snapshot reconcilable to outcomes |
 
-Có thể bổ sung kiểm thử mô hình trạng thái hoặc sinh chuỗi hành động để tìm tổ hợp bỏ sót. Các thuộc tính quan trọng là: không tác dụng phụ từ version không đủ điều kiện tại gate; mọi quyết định có actor/version/policy; không subject nào lấp hai vị trí độc lập; thay đổi nội dung không kế thừa quyết định; và kết quả thành công có ledger/bằng chứng tương ứng.
+State-model testing or action-sequence generation can supplement to catch missed combinations. Key properties are: zero side effects from ineligible versions at the gate; every decision carries actor/version/policy; no subject fills two independent slots; content changes inherit no prior decisions; and succeeded outcomes have matching ledger/evidence.
 
-Kiểm thử đồng thời cần barrier hoặc cơ chế đồng bộ để các lệnh thực sự tranh cùng dữ liệu, trên topology có ý nghĩa. Hai lệnh gửi liên tiếp không chứng minh race đã được kiểm soát. Ca revocation cần chỉ rõ mốc thu hồi có hiệu lực, nguồn quyền và độ trễ tối đa; không chỉ sửa một biến cache trong unit test rồi kết luận toàn hệ thống chặn ngay.
+Concurrency tests require barriers or synchronization so commands genuinely contend on the same data across a meaningful topology. Two sequential commands do not prove races are controlled. Revocation cases must state exact effective revocation instant, permission source, and maximum lag; never flip a cache variable in a unit test and conclude the whole system blocks instantly.
 
-Một diễn tập toàn luồng có thể gồm gửi yêu cầu, nhận phiếu đầu, thay đổi quyền của approver, nhận phiếu khác, đồng thời sửa target bằng quy trình hợp lệ và gây mất phản hồi ở worker. Sau đó đối soát request, decisions, grade record, execution ledger, outbox và audit để chứng minh không có thay đổi ngoài nội dung được phép.
+An end-to-end drill can submit a request, receive the first vote, change an approver's permissions, receive another vote, concurrently edit the target via a valid workflow, and drop a worker response. Then reconcile requests, decisions, grade records, execution ledgers, outboxes, and audits to prove zero unauthorized mutations occurred.
 
-Bằng chứng cần kèm phiên bản ứng dụng/policy, môi trường, actor và scope giả lập, trạng thái/version ban đầu, mốc thời gian, chuỗi lệnh và dữ liệu trước/sau. Các ca trong bài là kế hoạch nghiệm thu với dữ liệu và môi trường được phép, không phải xác nhận đã chạy thử trên một hệ thống thực tế.
+Evidence must accompany application/policy versions, environment, simulated actors and scopes, initial state/versions, timestamps, command sequences, and before/after data. Cases in this lesson are acceptance plans on permitted data and environments, not assertions of having been run on a real production system.
 
-## 15. Duy trì workflow trong vòng đời phát triển
+## 15. Maintaining Workflows Across the Development Lifecycle
 
-Ở giai đoạn yêu cầu, chủ sở hữu nghiệp vụ xác định quyết định nào cần người độc lập, dữ liệu nào quan trọng và trường hợp nào có thể đảo ngược. Đội bảo mật chuyển rủi ro thành bất biến về quyền, nội dung, trạng thái và bằng chứng. Đội kỹ thuật xác định nguồn có thẩm quyền, điểm final gate và bảo đảm trong/ngoài transaction.
+During requirements, business owners identify decisions needing independent people, critical data, and reversible cases. Security turns risks into invariants on permissions, content, state, and evidence. Engineering identifies authoritative sources, final gate points, and inside/outside-transaction guarantees.
 
-Trong thiết kế và triển khai, liên kết mỗi chuyển trạng thái với guard, API, worker và dữ liệu được cập nhật. Kiểm tra cả công cụ quản trị workflow engine, migration, import dữ liệu, script vận hành và đường sửa khẩn cấp; một đường ghi ngoài quy trình có thể làm toàn bộ điều kiện duyệt mất tác dụng.
+In design and implementation, link each state transition to guards, APIs, workers, and mutated data. Check workflow engine admin tools, migrations, data imports, operational scripts, and emergency fix paths; one out-of-process write path can nullify all approval conditions.
 
-Khi thay cơ cấu nhân sự, mô hình subject/account, delegation, số cấp duyệt, tenant scope, thời hạn, MFA hoặc policy, cập nhật quy tắc cho yêu cầu đang tồn tại và tiêu chí kiểm thử. Giữ version lịch sử để giải thích quyết định cũ nhưng không duy trì vô hạn một policy đã bị vô hiệu vì sự cố bảo mật.
+When changing staffing structures, subject/account models, delegations, approval levels, tenant scopes, deadlines, MFA, or policies, update rules for in-flight requests and test criteria. Retain historical versions to explain past decisions, yet never keep a security-invalidated policy active indefinitely.
 
-Những dấu hiệu đặc tả còn thiếu là: “hai người duyệt” không xác định độc lập theo ai; “duyệt xong mới chạy” không có gate tại tác dụng phụ; “không sửa sau duyệt” nhưng tệp căn cứ vẫn đổi; “hủy thành công” không xét worker đã claim; hoặc “retry an toàn” không có ledger và đối soát. Mỗi câu cần được chuyển thành điều kiện, ranh giới và bằng chứng cụ thể.
+Signs of incomplete specifications include: "two approvers" without defining independence by whom; "run after approval" without a gate at side effects; "no edits after approval" while evidence files still mutate; "cancel succeeded" without checking worker claims; or "safe retry" without ledgers and reconciliation. Turn each phrase into concrete conditions, boundaries, and evidence.
 
-Một approval workflow có giá trị bảo mật khi hệ thống chứng minh được rằng tác dụng phụ đúng nội dung đã được những chủ thể có thẩm quyền quyết định, theo policy có hiệu lực tại ranh giới đã cam kết. Việc điều phối task, hiển thị trạng thái và gửi thông báo cần phục vụ chuỗi bằng chứng đó trong cả vận hành bình thường lẫn khi có cạnh tranh, thu hồi và lỗi hệ thống.
+An approval workflow delivers security value when the system proves that exact-content side effects were decided by authorized subjects under active policy at the committed boundary. Task coordination, status display, and notifications must all serve that evidence chain during normal operations as well as under concurrency, revocation, and system failures.

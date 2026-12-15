@@ -1,114 +1,114 @@
-# Audit đăng nhập
+# Login Auditing
 
-## 1. Tại sao đăng nhập cần audit?
+## 1. Why does login need auditing?
 
-**Audit đăng nhập** là việc tạo và bảo vệ những bản ghi sự kiện có cấu trúc để trả lời: *ai hoặc thực thể nào đã cố đăng nhập, vào thời điểm nào, qua luồng nào, ở giai đoạn nào, kết quả ra sao và hệ thống đã áp dụng quyết định bảo vệ nào?* Audit giúp điều tra sự cố, phát hiện thử mật khẩu hàng loạt, kiểm soát truy cập và chứng minh quy trình vận hành đã được thực thi.
+**Login auditing** is creating and protecting structured event records to answer: *who or what entity attempted to log in, when, through which flow, at which stage, with what outcome, and which protective decisions did the system enforce?* Auditing supports incident investigation, detecting bulk password guessing, access governance, and proving operational controls ran as intended.
 
-Trong chương **Đăng nhập** của module **SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING**, mục tiêu là nắm cách lưu và xác minh mật khẩu an toàn trước dò đoán ngoại tuyến, phân biệt password hashing với mã hóa thông thường, so sánh Argon2id, bcrypt, scrypt, PBKDF2; sử dụng salt, điều chỉnh chi phí tính toán, nâng cấp hash và bảo vệ luồng đăng nhập. Audit là lớp **quan sát và truy vết** của hệ thống đó: nó không thay thế password hashing an toàn, MFA hay chống thử đoán trực tuyến, nhưng giúp xác định những lớp phòng vệ có hoạt động đúng hay không.
+Within the **Login** chapter of the **SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING** module, the goal is mastering how to store and verify passwords securely against offline guessing, distinguishing password hashing from general encryption, comparing Argon2id, bcrypt, scrypt, and PBKDF2, using salts, tuning compute cost, upgrading hashes, and hardening the login flow. Auditing is that system's **observability and traceability layer**: it does not replace secure password hashing, MFA, or online guessing defenses, yet it shows whether those defenses actually worked.
 
-Ví dụ, một người dùng báo “tôi không đăng nhập lúc 02:00”. Điều tra viên cần biết có sự kiện đăng nhập thành công thực sự, chỉ có **mật khẩu đúng nhưng MFA chưa hoàn tất**, hay chỉ là một loạt đăng nhập thất bại. Nếu hệ thống chỉ ghi một dòng `LOGIN OK` ngay sau khi verify hash, đó là bằng chứng thiếu chính xác và có thể khiến phản ứng sự cố sai hướng.
+For example, suppose a user reports "I didn't log in at 02:00." Investigators need to know whether a full login actually succeeded, whether **the password matched yet MFA failed**, or whether it was merely a burst of failed attempts. If the system emits `LOGIN OK` right after verifying the hash, the evidence is inaccurate and can mislead incident response.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Thiết kế bộ **loại sự kiện**, **mã kết quả** và **correlation ID** cho luồng đăng nhập nhiều bước.
-2. Phân biệt *password verified*, *MFA verified*, *session issued* và *login succeeded*.
-3. Chọn dữ liệu cần ghi, dữ liệu cần **giảm thiểu/giả danh**, và dữ liệu **không bao giờ được log**.
-4. Thiết kế độ tin cậy, lưu trữ, phân quyền và khả năng phát hiện log bị thay đổi.
-5. Xây chỉ số/cảnh báo chống brute force và credential stuffing mà không nhầm bất thường với kết luận tài khoản bị xâm nhập.
-6. Kiểm thử tính đầy đủ, đúng thứ tự và riêng tư của audit trong tình huống lỗi, tải cao hoặc đổi thuật toán hash.
+1. Design a set of **event types**, **outcome codes**, and **correlation IDs** for multi-step login flows.
+2. Distinguish *password verified*, *MFA verified*, *session issued*, and *login succeeded*.
+3. Decide which data to record, which to **minimize/pseudonymize**, and which **must never be logged**.
+4. Design reliability, storage, access control, and log tamper-detection mechanisms.
+5. Build metrics/alerts for brute force and credential stuffing without confusing anomalies with confirmed compromise.
+6. Test audit completeness, ordering, and privacy under errors, heavy load, or hash algorithm changes.
 
-> **Nguyên tắc:** Audit là ghi nhận **sự kiện và quyết định bảo mật**, không phải lưu bản sao request/response đăng nhập. Mật khẩu rõ, verifier, pepper, OTP, session token và cookie **không phải dữ liệu audit**.
+> **Principle:** Auditing records **security events and decisions**, not copies of login requests and responses. Plaintext passwords, verifiers, peppers, OTPs, session tokens, and cookies **are not audit data**.
 
-## 2. Phân biệt audit log, application log và metrics
+## 2. Distinguishing audit logs, application logs, and metrics
 
-| Dạng dữ liệu | Mục tiêu | Ví dụ | Cách sử dụng |
+| Data category | Goal | Examples | Usage |
 | --- | --- | --- | --- |
-| **Audit event** | Truy vết hành vi/điều kiện xác thực và quyết định của hệ thống | `auth.login.failed`, `auth.session.issued` | Điều tra, đối chiếu chính sách, cảnh báo |
-| **Application/diagnostic log** | Chẩn đoán lỗi của tiến trình | Kết nối DB timeout, pool cạn | Debug theo quyền hạn và chính sách riêng |
-| **Security metrics** | Đếm, đo độ trễ, phát hiện xu hướng | Số lần đăng nhập thất bại/phút, tỷ lệ bị throttle | Dashboard, SLO, cảnh báo |
-| **Distributed trace** | Liên kết các bước qua dịch vụ | `trace_id`, span tra DB hoặc KDF | Phân tích hệ thống; **không đính kèm bí mật** |
+| **Audit event** | Trace auth actions/conditions and system decisions | `auth.login.failed`, `auth.session.issued` | Investigations, policy compliance, alerting |
+| **Application/diagnostic log** | Troubleshoot process faults | DB connection timeout, pool exhausted | Access-controlled debugging per policy |
+| **Security metrics** | Count, measure latency, spot trends | Failed logins/min, throttle rate | Dashboards, SLOs, alerts |
+| **Distributed trace** | Link steps across services | `trace_id`, DB or KDF spans | System profiling; **never attach secrets** |
 
-Một audit event nên đủ cấu trúc để điều tra, **không cần** chứa mọi dòng stack trace. Metrics thường được tổng hợp và ít nhận diện cá nhân hơn; audit event giữ ngữ cảnh có giới hạn theo quyền truy cập. Trace ID giúp liên kết nhưng không phải bằng chứng hoàn chỉnh nếu trace có sampling hoặc tự động hết hạn.
+An audit event should be structured enough for investigations **without** carrying full stack traces. Metrics are typically aggregated and less personally identifiable; audit events preserve scoped context under access control. Trace IDs aid correlation yet are incomplete as legal/security evidence when traces are sampled or short-lived.
 
-Đừng sử dụng chính một logger debug thông thường, không kiểm soát retention và quyền truy cập, làm nguồn audit pháp lý/bảo mật duy nhất. Ngược lại, cũng không nên tăng kích thước audit bằng cách nhồi toàn bộ headers, request body hay hash mật khẩu chỉ để “debug cho tiện”.
+Never rely solely on a generic debug logger without retention or access controls as your sole legal/security audit trail. Conversely, do not bloat audits by stuffing entire headers, request bodies, or password hashes "for easier debugging."
 
-## 3. Xác định ranh giới: “đăng nhập thành công” là khi nào?
+## 3. Defining the boundary: when is a "login successful"?
 
-Đăng nhập không phải một phép so sánh duy nhất. Với hệ thống có mật khẩu, MFA và session, các bước có thể là:
+Login is not a single comparison. In a system with passwords, MFA, and sessions, the stages may look like:
 
 ```mermaid
 flowchart TD
-    A["Nhận request đăng nhập"] --> B["Chuẩn hóa identifier và kiểm tra tải"]
-    B --> C{"Bị rate limit?"}
-    C -- "Có" --> R["Audit auth.login.throttled"]
-    C -- "Không" --> D["Tìm tài khoản và verifier tương ứng"]
-    D --> E["Verify mật khẩu theo KDF + salt/cost đã lưu"]
-    E --> F{"Mật khẩu hợp lệ và tài khoản được phép?"}
-    F -- "Không" --> G["Audit auth.login.failed"]
-    F -- "Có" --> H["Audit auth.factor.verified"]
-    H --> I{"Cần MFA hoặc bước bổ sung?"}
-    I -- "Có" --> J["Phát hành thử thách MFA"]
-    J --> K{"MFA hoàn tất?"}
-    K -- "Không" --> L["Audit MFA failed/expired; không cấp session"]
-    K -- "Có" --> M["Audit auth.mfa.verified"]
-    I -- "Không" --> N["Tạo và persist session"]
+    A["Receive login request"] --> B["Normalize identifier and check load"]
+    B --> C{"Rate limited?"}
+    C -- "Yes" --> R["Audit auth.login.throttled"]
+    C -- "No" --> D["Lookup account and verifier"]
+    D --> E["Verify password with stored KDF + salt/cost"]
+    E --> F{"Password valid and account allowed?"}
+    F -- "No" --> G["Audit auth.login.failed"]
+    F -- "Yes" --> H["Audit auth.factor.verified"]
+    H --> I{"MFA or extra step needed?"}
+    I -- "Yes" --> J["Issue MFA challenge"]
+    J --> K{"MFA completed?"}
+    K -- "No" --> L["Audit MFA failed/expired; no session issued"]
+    K -- "Yes" --> M["Audit auth.mfa.verified"]
+    I -- "No" --> N["Create and persist session"]
     M --> N
-    N --> O{"Session đã được cấp hợp lệ?"}
-    O -- "Không" --> P["Audit auth.login.error; không báo success"]
-    O -- "Có" --> Q["Audit auth.session.issued và auth.login.succeeded"]
+    N --> O{"Session issued validly?"}
+    O -- "No" --> P["Audit auth.login.error; never report success"]
+    O -- "Yes" --> Q["Audit auth.session.issued and auth.login.succeeded"]
 ```
 
-Sơ đồ giản lược để học; triển khai thực tế còn có kiểm tra trạng thái tài khoản, risk-based authentication, passkeys, chính sách về phiên và các trạng thái giao dịch đồng thời.
+This diagram is simplified for learning; real implementations also check account status, risk-based authentication, passkeys, session policies, and concurrent transaction states.
 
-**Không nên log `auth.login.succeeded` ngay sau khi mật khẩu khớp** nếu còn MFA, policy gate hoặc tạo session. Các mốc độc lập cho phép phân biệt:
+**Never log `auth.login.succeeded` right after a password matches** if MFA, policy gates, or session creation remain. Independent milestones let you distinguish:
 
-- **Password factor verified:** mật khẩu phù hợp với verifier đang lưu.
-- **Additional factor verified:** một yếu tố MFA đã được xác thực; vẫn có thể chưa đủ yêu cầu đăng nhập.
-- **Session issued:** session thực sự được tạo/ghi nhận theo cơ chế ứng dụng.
-- **Login succeeded:** luồng xác thực đã hoàn tất theo chính sách và quyền truy cập được cấp.
+- **Password factor verified:** password matches the stored verifier.
+- **Additional factor verified:** an MFA factor passed; login requirements might still be incomplete.
+- **Session issued:** the session was actually created/persisted by the application.
+- **Login succeeded:** the entire authentication flow satisfied policy and access was granted.
 
-Thời điểm phát event `login.succeeded` nên gắn với một **sự kiện cấp quyền thực tế** (session/token được hệ thống chấp nhận), không chỉ là lời gọi hàm `verify` trả về `True`. Nếu việc cấp phiên thất bại sau khi xác thực đúng, audit **lỗi cấp phiên**, không báo thành công giả.
+Emitting `login.succeeded` should tie to an **actual access-granting event** (session/token accepted by the system), not merely `verify()` returning `True`. If session issuance fails after valid auth, audit a **session issuance error**, never a false success.
 
-## 4. Taxonomy: các loại sự kiện nên có
+## 4. Taxonomy: recommended event types
 
-Tên sự kiện là một **hợp đồng API nội bộ**. Định nghĩa cụ thể có thể khác giữa tổ chức, nhưng phải nhất quán giữa các service và phiên bản triển khai.
+Event names form an **internal API contract**. Specific strings can vary across organizations, yet must stay consistent across services and releases.
 
-| Event type gợi ý | Thời điểm | Dữ liệu cần nêu | Không được suy diễn |
+| Suggested event type | Timing | Data to include | Do not infer |
 | --- | --- | --- | --- |
-| `auth.login.started` | Tiếp nhận yêu cầu hợp lệ ở tầng API | Flow ID, nguồn, kênh, thời gian | Không có nghĩa tài khoản tồn tại |
-| `auth.login.throttled` | Bị giới hạn tốc độ hoặc chống lạm dụng | Quy tắc bị kích hoạt, bucket/decision | Không kết luận mật khẩu đúng/sai |
-| `auth.login.failed` | Luồng bị từ chối do thông tin đăng nhập hoặc chính sách | Kết quả chung, mã nguyên nhân **nội bộ** | Không tiết lộ user tồn tại cho client |
-| `auth.login.error` | Luồng không thể hoàn tất vì lỗi hạ tầng, ví dụ lưu session thất bại | Mã lỗi kỹ thuật đã phân loại, flow ID | Không báo thành công khi chưa cấp quyền |
-| `auth.factor.verified` | Một yếu tố (ví dụ mật khẩu) được xác minh | Factor type, bước hoàn tất, account ref theo quyền | **Chưa chắc** đăng nhập thành công |
-| `auth.mfa.challenge_issued` | Tạo thử thách bổ sung | Challenge ref không phải mã OTP, phương thức | Không chứa OTP, seed hoặc link khôi phục |
-| `auth.mfa.failed` | Bước MFA sai/hết hạn/bị khóa | Kết quả, loại MFA, mã lỗi | Không ghi giá trị OTP đã nhập |
-| `auth.mfa.verified` | Bước MFA được kiểm chứng | Phương thức, policy version nếu cần | Chưa chắc session đã cấp |
-| `auth.session.issued` | Session đã tạo thành công | Session **reference** không phải token, loại phiên | Không log cookie/access token |
-| `auth.login.succeeded` | Hoàn tất yêu cầu xác thực và cấp quyền | Subject ref, assurance level, flow ID | Không đồng nghĩa tài khoản không có rủi ro |
-| `auth.session.revoked` | Session bị thu hồi/đăng xuất bảo mật | Session reference, initiator, reason | Không log secret session |
-| `auth.password.rehash_completed` | Hash được nâng cost/thuật toán sau verify hợp lệ | Nhóm thuật toán cũ/mới, policy version, outcome | Không log PHC/bcrypt hash, salt hay mật khẩu |
-| `auth.credentials.changed` | Đổi/reset phương tiện xác thực | Actor ref, target ref, nguồn xác thực, outcome | Không log mật khẩu mới/cũ hoặc reset token |
-| `auth.audit.delivery_failed` | Pipeline audit lỗi/buffer đầy | Số lượng lỗi, sink ID/queue depth | Không nhét bản ghi bị lỗi vào log public |
+| `auth.login.started` | Valid request accepted at API layer | Flow ID, source, channel, timestamp | Does not mean the account exists |
+| `auth.login.throttled` | Blocked by rate limit or anti-abuse | Triggered rule, bucket/decision | Does not imply password right or wrong |
+| `auth.login.failed` | Flow denied due to credentials or policy | Generic outcome, **internal** reason code | Must not expose user existence to clients |
+| `auth.login.error` | Flow could not complete due to infra error (e.g., session write failed) | Classified technical error code, flow ID | Never claim success without granting access |
+| `auth.factor.verified` | One factor (e.g., password) verified | Factor type, completed step, scoped account ref | **Does not guarantee** login succeeded |
+| `auth.mfa.challenge_issued` | Additional challenge generated | Non-OTP challenge ref, method | Must not contain OTP, seed, or recovery link |
+| `auth.mfa.failed` | MFA step wrong/expired/locked | Outcome, MFA type, error code | Never log entered OTP value |
+| `auth.mfa.verified` | MFA step verified | Method, policy version if needed | Does not guarantee session was issued |
+| `auth.session.issued` | Session successfully created | Session **reference** (not token), session type | Never log cookie/access token |
+| `auth.login.succeeded` | Authentication requirements met and access granted | Subject ref, assurance level, flow ID | Does not mean zero account risk |
+| `auth.session.revoked` | Session revoked / security logout | Session reference, initiator, reason | Never log session secret |
+| `auth.password.rehash_completed` | Hash upgraded in cost/algorithm after valid verify | Old/new algorithm group, policy version, outcome | Never log PHC/bcrypt hash, salt, or password |
+| `auth.credentials.changed` | Auth factor changed or reset | Actor ref, target ref, auth source, outcome | Never log new/old passwords or reset token |
+| `auth.audit.delivery_failed` | Audit pipeline failed / buffer full | Failure count, sink ID/queue depth | Never dump failed records into public logs |
 
-**Không cần tạo mọi event trên mọi đường**. Hãy chọn event contract đáp ứng khả năng điều tra, giới hạn mức chi tiết để tránh gây quá tải. Chẳng hạn một login có thể có `started`, `factor.verified`, `mfa.challenge_issued`, `mfa.verified`, `session.issued` và `succeeded`. Cần có **flow ID chung** để nối các bước, không suy rằng mọi event đều độc lập là sáu lần đăng nhập.
+**You do not need every event on every path.** Pick an event contract meeting investigation needs while capping verbosity to avoid overload. For instance, one login might emit `started`, `factor.verified`, `mfa.challenge_issued`, `mfa.verified`, `session.issued`, and `succeeded`. Use a **shared flow ID** to link steps so six events are not miscounted as six logins.
 
-### 4.1. Mã nguyên nhân: nội bộ và thông điệp công khai
+### 4.1. Reason codes: internal vs. public messages
 
-API có thể trả cùng một thông điệp:
+The API can return one uniform message:
 
 ```text
-Đăng nhập không thành công. Vui lòng kiểm tra thông tin và thử lại.
+Login failed. Please check your credentials and try again.
 ```
 
-Trong audit **được phân quyền**, mã nguyên nhân có thể chi tiết hơn: `invalid_credentials`, `policy_denied`, `mfa_failed`, `throttled`, `session_issue_error`. Cần đánh giá việc phân biệt `unknown_account` và `wrong_password`: thông tin này có thể hữu ích để phòng vệ nhưng cũng có thể làm lộ tập tài khoản nếu hệ thống audit hoặc dashboard bị chia sẻ không phù hợp.
+Inside **access-controlled** audits, reason codes can be specific: `invalid_credentials`, `policy_denied`, `mfa_failed`, `throttled`, `session_issue_error`. Evaluate carefully whether to separate `unknown_account` from `wrong_password`: the split helps defense, yet can expose user lists if audit logs or dashboards are shared too broadly.
 
-**Không đưa mã nguyên nhân nội bộ nhạy cảm ra response cho người dùng chưa xác thực**. Cũng không đặt `reason=invalid_password` vào một trường mà người dùng tự xem công khai nếu nó làm lộ trạng thái tài khoản.
+**Never return sensitive internal reason codes in responses to unauthenticated callers.** Also avoid putting `reason=invalid_password` into a user-visible field if it leaks account existence.
 
-## 5. Thiết kế schema một audit event
+## 5. Designing an audit event schema
 
-Một schema nhỏ, có version và áp dụng từ server thường tốt hơn log tự do theo câu văn. Ví dụ JSON dưới đây là **dữ liệu giả** và được làm gọn cho mục đích học tập:
+A compact, versioned, server-enforced schema beats free-form prose logs. The JSON below is **synthetic data** simplified for study:
 
 ```json
 {
@@ -132,57 +132,57 @@ Một schema nhỏ, có version và áp dụng từ server thường tốt hơn 
 }
 ```
 
-Chuỗi `identifier_ref` ở ví dụ chỉ là **minh họa hình dạng** chứ không phải HMAC thực đã tính; trường này có thể được dùng để nối các lần thử cùng identifier mà không lưu email/tên đăng nhập rõ. Trong hệ thống thật, cần dùng **HMAC có khóa bí mật được quản lý**, không dùng SHA-256 đơn thuần của email vì identifier có không gian đoán nhỏ.
+The `identifier_ref` string is **illustrative formatting only**, not a real computed HMAC; this field lets you correlate attempts against the same identifier without storing plaintext emails/usernames. In real systems, use **HMAC with a managed secret key**, never bare SHA-256 of emails since identifiers have small guessable spaces.
 
-| Trường | Mục đích | Quy tắc |
+| Field | Purpose | Rules |
 | --- | --- | --- |
-| `schema_version` | Đảm bảo bộ phân tích biết cấu trúc event | Thay schema có kiểm soát, hỗ trợ backward compatibility |
-| `event_id` | Nhận diện duy nhất để loại trùng | Tạo ở nguồn phát; không sử dụng như token đăng nhập |
-| `occurred_at` | Thời điểm sự kiện xảy ra | Dùng UTC ISO 8601/RFC 3339 và đồng bộ đồng hồ |
-| `received_at` (collector) | Thời điểm pipeline nhận sự kiện | Cho phép phát hiện chậm/trễ và sai lệch thời gian |
-| `event_type` | Loại hành động | Chỉ chấp nhận từ danh sách server-side |
-| `flow_id` | Liên kết các bước cùng một lần đăng nhập | Sinh bằng CSPRNG/UUID và chuyển nội bộ có kiểm soát |
-| `account_ref` | Định danh nội bộ khi đã xác định tài khoản | Xem như dữ liệu có khả năng nhận diện; phân quyền |
-| `identifier_ref` | Nhóm thử đăng nhập khi account chưa được xác định | HMAC có khóa, phiên bản khóa và retention rõ ràng |
-| `auth_stage`/`outcome` | Biết bước nào hoàn tất hoặc thất bại | Không nhầm `password_verified` với `login_success` |
-| `reason_code` | Điều tra/rule detection | Enum nội bộ, không lấy thông điệp lỗi raw từ exception |
-| `source network` | Phát hiện bùng nổ từ nguồn truy cập | Chỉ dùng IP từ proxy tin cậy; giảm thiểu, bảo vệ theo chính sách |
-| `risk_flags` | Giải thích quyết định kiểm soát | Chỉ dùng tín hiệu có nguồn rõ và phạm vi công khai phù hợp |
+| `schema_version` | Ensures consumers know event structure | Change under version control, maintain backward compatibility |
+| `event_id` | Unique identifier for deduplication | Generated at source; never used as an auth token |
+| `occurred_at` | When the event occurred | UTC ISO 8601/RFC 3339 with synchronized clocks |
+| `received_at` (collector) | When the pipeline ingested the event | Reveals lag/delays and clock skew |
+| `event_type` | Action classification | Accepted strictly from server-side allowlist |
+| `flow_id` | Correlates steps within one login attempt | Generated via CSPRNG/UUID and propagated internally with controls |
+| `account_ref` | Internal identifier once account is resolved | Treat as potentially identifying data; enforce access control |
+| `identifier_ref` | Groups attempts before account resolution | Keyed HMAC with clear key versioning and retention |
+| `auth_stage`/`outcome` | Shows which stage passed or failed | Never confuse `password_verified` with `login_success` |
+| `reason_code` | Investigation / detection rules | Internal enum, never raw exception strings |
+| `source network` | Detects bursts from origins | Take IP only from trusted proxies; minimize and protect per policy |
+| `risk_flags` | Explains enforcement decisions | Use well-sourced signals within appropriate visibility scope |
 
-### 5.1. Timestamp, flow ID và tính thứ tự
+### 5.1. Timestamps, flow IDs, and ordering
 
-**Thời gian sự kiện** (`occurred_at`) và **thời gian collector nhận** (`received_at`) không giống nhau khi queue bị chậm hoặc offline. Nên dùng UTC, đồng bộ clock, quan sát clock skew, bổ sung ID/sequence nội bộ khi cần xác định thứ tự. Không coi thứ tự đến của message queue là thứ tự chắc chắn của hoạt động khi có retry, nhiều partition hoặc nhiều node.
+**Event time** (`occurred_at`) and **collector receipt time** (`received_at`) diverge under queue backpressure or offline buffers. Use UTC, synchronize clocks, monitor clock skew, and add internal IDs/sequences where ordering matters. Never assume message-queue arrival order equals true execution order across retries, partitions, or nodes.
 
-`flow_id` là một định danh tương quan cho **một luồng đăng nhập**. Một request retry có thể có request ID mới nhưng phải có chính sách rõ ràng về việc có cùng flow hay là lần thử mới. Không dùng địa chỉ email hay session token làm flow ID. `trace_id` có thể kèm theo nhưng phải được bảo vệ trước việc client tự giả mạo nếu nó được dùng làm khóa điều tra.
+`flow_id` correlates **one login flow**. A retried request may carry a new request ID, so policy must specify whether it shares a flow or starts a new attempt. Never use email addresses or session tokens as flow IDs. `trace_id` can accompany events, provided clients cannot spoof it if used as an investigation key.
 
-### 5.2. Subject và actor là hai vai trò khác nhau
+### 5.2. Subject and actor are distinct roles
 
-- **Actor:** ai/hệ thống nào khởi phát hành động — người dùng, nhân viên hỗ trợ, tác vụ tự động hay một client.
-- **Subject/target:** tài khoản hoặc session đang được tác động.
+- **Actor:** who or what initiated the action—the user, support agent, automated job, or client.
+- **Subject/target:** the account or session being acted upon.
 
-Trong login thất bại, actor **chưa được xác thực**, vì vậy không được xem tên đăng nhập do request cung cấp là bằng chứng “người này đã thực hiện hành động”. Với đổi mật khẩu bởi nhân viên hỗ trợ, cần phân biệt **actor nội bộ** và **account bị thay đổi**; hai trường không thể thay thế cho nhau.
+During a failed login, the actor is **unauthenticated**, so the username supplied in the request is never proof that "this person performed the action." For password resets by support staff, separate the **internal actor** from the **affected account**; those fields are never interchangeable.
 
-## 6. Những dữ liệu tuyệt đối không nên đưa vào audit
+## 6. Data that must strictly never enter audits
 
-Audit là kho dữ liệu có thể được truy vấn rộng hơn DB xác thực; càng nhiều người hoặc hệ thống được đọc thì hậu quả lộ bí mật càng lớn. Không sao chép payload đăng nhập nguyên văn.
+Audit stores are often queried more broadly than authentication databases; the wider the audience, the heavier the impact of secret exposure. Never copy raw login payloads verbatim.
 
-| Dữ liệu | Vì sao không log | Thay thế phù hợp |
+| Data | Why not log it | Appropriate alternative |
 | --- | --- | --- |
-| Mật khẩu người dùng nhập, mật khẩu cũ/mới | Lộ ngay bí mật; vi phạm nguyên tắc password hashing | `auth_method=password`, outcome |
-| Password hash: bcrypt, PHC Argon2id, PBKDF2 verifier | Bị lộ sẽ hỗ trợ dò đoán ngoại tuyến | Tên thuật toán hoặc policy version ở mức cần thiết |
-| Salt/pepper bytes, HMAC key, KMS secret | Không cần cho điều tra, tăng nguy cơ lộ khóa | Key **ID** không bí mật nếu cần |
-| OTP/TOTP, backup code, recovery token, magic link | Có thể bị tái sử dụng hoặc dùng chiếm tài khoản | Loại yếu tố, challenge ref vô hại |
-| Cookie, session ID bí mật, access/refresh token | Có thể cho phép chiếm phiên | Session **reference** riêng không có quyền truy cập |
-| Full Authorization header, full request body | Dễ chứa token/mật khẩu và dữ liệu cá nhân | Trường được allowlist |
-| Stack trace có raw arguments | Có thể mang bí mật hoặc PII | Error category, internal error ID được kiểm soát |
-| Email, số điện thoại, IP nguyên dạng trong mọi trường hợp | Dữ liệu cá nhân cần kiểm soát theo mục đích | ID nội bộ, keyed pseudonym, vùng mạng/nhóm IP khi phù hợp |
-| User-Agent, referrer hoặc identifier raw không được làm sạch | Có thể chứa dữ liệu độc hại, CRLF hoặc PII | Chuẩn hóa/giới hạn chiều dài, enum hoặc fingerprint có kiểm soát |
+| Entered, old, or new passwords | Direct secret exposure; violates password hashing principles | `auth_method=password`, outcome |
+| Password hashes: bcrypt, PHC Argon2id, PBKDF2 verifiers | Exposure enables offline guessing | Algorithm name or policy version if needed |
+| Salt/pepper bytes, HMAC keys, KMS secrets | Unnecessary for investigation, increases key leakage risk | Non-secret **key ID** if needed |
+| OTP/TOTP, backup codes, recovery tokens, magic links | Reusable to hijack accounts | Factor type, harmless challenge ref |
+| Cookies, secret session IDs, access/refresh tokens | Allows session hijacking | Separate non-privileged session **reference** |
+| Full Authorization headers, full request bodies | Likely contain tokens/passwords and PII | Allowlisted fields only |
+| Stack traces with raw arguments | Can capture secrets or PII | Error category, controlled internal error ID |
+| Raw emails, phone numbers, raw IPs in every case | Personal data requiring purpose limitation | Internal ID, keyed pseudonym, network region/prefix where suitable |
+| Unsanitized User-Agent, referrer, or raw identifier | May carry malicious payloads, CRLF, or PII | Normalized/length-bounded, enum, or controlled fingerprint |
 
-**Không phải mọi IP hoặc account ID đều bị cấm tuyệt đối trong tất cả hệ thống audit.** Có những nhu cầu điều tra bảo mật chính đáng để giữ IP nguồn, user-agent hoặc account ID dưới quyền truy cập nghiêm ngặt. Cần **lý do sử dụng, retention, phân quyền, mức chi tiết và kiểm soát truy xuất** rõ ràng. Một địa chỉ IP có thể là dữ liệu cá nhân; việc băm IP hoặc email **không tự động biến chúng thành vô danh**, đặc biệt nếu còn có thể liên kết hoặc dò đoán.
+**Not every IP or account ID is strictly banned in all audit systems.** Security investigations legitimately require source IPs, user-agents, or account IDs under strict access controls. Establish clear **purpose, retention, permissions, granularity, and query auditing**. An IP address can be personal data; hashing IPs or emails **does not automatically anonymize them**, especially if linkable or guessable.
 
-### 6.1. Không dùng SHA-256(email) để giả danh một cách ngây thơ
+### 6.1. Avoid naive `SHA-256(email)` pseudonymization
 
-Danh sách email/tên người dùng có thể đoán được. Nếu lưu `SHA256(lowercase(email))`, một người có bảng email ứng viên có thể tự tính và đối chiếu. Khi cần nối các lần thử mà không lưu identifier rõ, có thể dùng:
+Email and username lists are guessable. Storing `SHA256(lowercase(email))` lets anyone with a candidate list precompute and match values. To link attempts without storing plaintext identifiers, use:
 
 ```text
 identifier_ref = HMAC-SHA-256(
@@ -191,17 +191,17 @@ identifier_ref = HMAC-SHA-256(
 )
 ```
 
-Khóa phải được quản lý ngoài kho audit, có quyền truy cập tối thiểu và lịch luân chuyển. **HMAC cũng chỉ là giả danh (pseudonymization), không phải ẩn danh tuyệt đối**. Nếu dùng cùng khóa lâu dài, các event vẫn liên kết được; nếu đổi khóa, cần có quy tắc version/retention để tránh phá các cuộc điều tra đang diễn ra.
+Manage the key outside the audit store with least-privilege access and a rotation schedule. **HMAC is still pseudonymization, not true anonymization.** Under one long-lived key, events remain linkable; when rotating keys, define versioning/retention rules so active investigations do not break.
 
-Chuẩn hóa `canonical_login_identifier` phải **đúng quy tắc identity service đã dùng để lookup**. Không tự `lowercase`, xóa dấu, bỏ ký tự Unicode hoặc cắt identifier ở riêng pipeline audit nếu điều đó thay đổi ý nghĩa tài khoản. Không bao giờ dùng HMAC audit để **xác minh mật khẩu** thay cho password KDF.
+Normalizing `canonical_login_identifier` must **match the identity service's exact lookup rule**. Never independently lowercase, strip diacritics, drop Unicode characters, or truncate identifiers in the audit pipeline if doing so alters account identity. Never use audit HMACs to **verify passwords** instead of a password KDF.
 
-### 6.2. Nguồn địa chỉ IP phải đáng tin
+### 6.2. IP addresses must come from trusted sources
 
-Trong kiến trúc có reverse proxy/CDN, một giá trị `X-Forwarded-For` do client tùy ý gửi có thể bị giả mạo nếu proxy chain không được cấu hình đúng. Đối với detection, hãy lấy IP từ **nguồn mạng hoặc proxy đã được tin cậy**, biết đúng hop, sau đó áp dụng chính sách giảm thiểu dữ liệu (ví dụ vùng mạng hoặc phân đoạn địa chỉ phù hợp). Không quyết định khóa tài khoản chỉ từ một IP vì NAT, VPN, mạng di động và proxy doanh nghiệp có thể đại diện cho rất nhiều người.
+Behind reverse proxies/CDNs, a client-supplied `X-Forwarded-For` header can be spoofed unless the trusted proxy chain is configured properly. For detection, extract the IP from **trusted network boundaries or proxies** with exact hop validation, then apply data minimization (such as prefixes or network segments). Never lock accounts based solely on one IP, since NATs, VPNs, mobile carriers, and corporate proxies multiplex many users.
 
-## 7. Ví dụ Python: structured audit event không chứa bí mật
+## 7. Python example: structured audit events without secrets
 
-Đây là ví dụ **chuẩn hóa và dựng sự kiện**, không phải một dịch vụ audit hoàn chỉnh. Thư viện chuẩn dùng `uuid`, `datetime`, `hmac`, `hashlib`; audit collector/storage trong production cần được cấu hình riêng. Việc dựng event được tách khỏi việc thực hiện KDF và quản lý session.
+This example shows **event normalization and construction**, not a complete audit service. It uses standard-library `uuid`, `datetime`, `hmac`, and `hashlib`; production collectors and storage require separate setup. Event construction is decoupled from KDF execution and session management.
 
 ```python
 from datetime import datetime, timezone
@@ -209,8 +209,8 @@ import hashlib
 import hmac
 import uuid
 
-# Khóa này phải được inject từ secret manager/KMS, không hardcode.
-# Giá trị giả để mô tả contract của hàm, không phải khóa production.
+# This key must be injected from a secret manager/KMS, never hardcoded.
+# Placeholder value to illustrate the function contract, not a production key.
 DEMO_KEY = b"replace-with-a-secret-managed-audit-key"
 
 EVENT_TYPES = {
@@ -242,7 +242,7 @@ REASON_CODES = {
 
 
 def pseudonymize_identifier(canonical_id: str, secret_key: bytes) -> str:
-    """canonical_id đã do identity service chuẩn hóa giống lookup."""
+    """canonical_id is already normalized identically to identity lookup."""
     tag = hmac.new(
         secret_key, canonical_id.encode("utf-8"), hashlib.sha256
     ).hexdigest()
@@ -259,12 +259,12 @@ def new_login_event(
     account_ref: str | None,
 ) -> dict:
     if event_type not in EVENT_TYPES:
-        raise ValueError("event type không được phép")
+        raise ValueError("disallowed event type")
     if outcome not in OUTCOMES or reason_code not in REASON_CODES:
-        raise ValueError("outcome/reason code không được phép")
+        raise ValueError("disallowed outcome/reason code")
 
-    # flow_id/account_ref phải được tạo/kiểm soát bởi service đáng tin.
-    # Không đính kèm request body, mật khẩu, hash, cookie hay OTP.
+    # flow_id/account_ref must come from trusted server control.
+    # Never attach request bodies, passwords, hashes, cookies, or OTPs.
     return {
         "schema_version": 1,
         "event_id": str(uuid.uuid4()),
@@ -280,7 +280,7 @@ def new_login_event(
     }
 
 
-# Test với identifier giả, đã được identity service chuẩn hóa.
+# Test with a synthetic identifier normalized by identity service rules.
 flow = str(uuid.uuid4())
 identifier_ref = pseudonymize_identifier(
     "demo@example.invalid", DEMO_KEY
@@ -300,18 +300,18 @@ assert "password" not in event
 assert "password_hash" not in event
 ```
 
-**Giới hạn có chủ ý của ví dụ:**
+**Intentional limitations of this example:**
 
-1. `DEMO_KEY` chỉ là khóa giả trong tài liệu. Production phải lấy khóa từ secret manager/KMS, có key ID/version và chính sách luân chuyển.
-2. `str | None` cần Python 3.10+; điều chỉnh cú pháp type hint cho runtime cũ nếu cần.
-3. Hàm minh họa **tạo cấu trúc event**, chưa bảo đảm event được ghi bền vững hoặc gửi đến collector. Không gọi `print(event)` rồi xem stdout như audit store đáng tin cậy.
-4. `flow_id`, `account_ref`, `identifier_ref` trong code được giả định đã qua bước kiểm tra và nguồn tin cậy. Tại boundary thực tế phải giới hạn độ dài/ký tự và tránh chèn ký tự điều khiển.
-5. Nếu phải ghi thêm network/device/risk metadata, chỉ dùng **trường allowlist đã được chuẩn hóa**, không gộp tùy ý mọi header vào event.
-6. Việc audit có dữ liệu giả danh không tự cho phép truy cập tự do; các event vẫn có thể liên kết với cá nhân.
+1. `DEMO_KEY` is a placeholder for documentation only. Production must load keys from a secret manager/KMS with key IDs/versions and rotation policies.
+2. `str | None` requires Python 3.10+; adjust type annotations for older runtimes if needed.
+3. The function illustrates **constructing event payloads**, without guaranteeing durable writes or collector delivery. Never call `print(event)` and treat stdout as a reliable audit store.
+4. `flow_id`, `account_ref`, and `identifier_ref` are assumed validated from trusted sources. Real boundaries must cap lengths/characters and prevent control-character injection.
+5. When adding network/device/risk metadata, allowlist **normalized fields only** rather than dumping arbitrary request headers.
+6. Pseudonymized audit records do not grant unrestricted access; events can still correlate to individuals.
 
-### 7.1. Audit và việc tạo session cần có ranh giới giao dịch
+### 7.1. Auditing and session creation require transactional boundaries
 
-Ví dụ **mã giả**, không phải một framework đăng nhập hoàn chỉnh:
+**Pseudocode example**, not a complete login framework:
 
 ```text
 flow_id = generate_server_flow_id()
@@ -333,7 +333,7 @@ emit(auth.factor.verified, flow_id, method="password")
 if additional_factor_required(record):
     challenge = issue_mfa_challenge_without_logging_code()
     emit(auth.mfa.challenge_issued, flow_id, ref=challenge.safe_ref)
-    # Luồng tạm dừng qua request/callback khác cho đến khi thử thách được verify.
+    # Flow pauses across another request/callback until challenge verifies.
     mfa_ok = await_verified_mfa_completion(challenge, record, flow_id)
     if not mfa_ok:
         emit(auth.mfa.failed, flow_id, reason="mfa_failed")
@@ -349,139 +349,139 @@ emit(auth.login.succeeded, flow_id)
 return_session_secret_to_client_without_logging_it()
 ```
 
-Nhánh `DUMMY_VERIFIER` là kỹ thuật tùy chọn để giảm khác biệt thời gian giữa tài khoản không tồn tại và mật khẩu sai, **không thay thế rate limiting** và có chi phí CPU/RAM. Luồng MFA thực tế thường tách thành nhiều request/callback, cần lưu trạng thái challenge an toàn và tương quan bằng flow ID được kiểm soát. **Không dùng đoạn mã giả làm đường đăng nhập trực tiếp**.
+The `DUMMY_VERIFIER` branch is an optional technique to reduce timing disparities between missing accounts and wrong passwords; it **does not replace rate limiting** and consumes CPU/RAM. Real MFA flows typically span multiple requests/callbacks, storing challenge state securely and correlating via server-controlled flow IDs. **Never use pseudocode directly as a production login path.**
 
-Khi gặp Argon2id, bcrypt hoặc PBKDF2 legacy, verifier phải đọc **thuật toán/salt/cost đã lưu**. Audit có thể phát sự kiện nâng cấp hash **sau khi xác minh thành công**, nhưng không được lưu mật khẩu, salt hoặc giá trị hash đã tính vào event.
+When encountering legacy Argon2id, bcrypt, or PBKDF2, the verifier must read the **stored algorithm/salt/cost**. Auditing may emit hash-upgrade events **after successful verification**, yet must never store passwords, salts, or computed hashes inside events.
 
-## 8. Đảm bảo audit event đáng tin và không bị mất
+## 8. Ensuring audit events are reliable and never lost
 
-Trong hệ thống phân tán, **gọi hàm `emit()` không đồng nghĩa event chắc chắn đã được lưu**. Collector có thể lỗi, network có thể chia cắt, service có thể crash sau khi session được cấp, queue có thể ghi trùng hoặc giao event sai thứ tự.
+In distributed systems, **calling `emit()` does not guarantee the event was persisted**. Collectors can fail, networks partition, services crash after issuing sessions, and queues can duplicate or reorder deliveries.
 
-### 8.1. Đường phát sự kiện và các điểm lỗi
+### 8.1. Event delivery pipeline and failure points
 
 ```mermaid
 flowchart LR
     A["Identity service"] --> B["Durable outbox/buffer"]
-    B --> C["Transport bảo mật"]
+    B --> C["Secure transport"]
     C --> D["Collector"]
-    D --> E["Audit store append-only / hạn chế sửa"]
-    E --> F["Detection, truy vấn điều tra"]
-    B --> G["Retry có giới hạn + theo dõi backlog"]
+    D --> E["Append-only / tamper-restricted audit store"]
+    E --> F["Detection, forensic queries"]
+    B --> G["Bounded retries + backlog monitoring"]
     G --> C
 ```
 
-Một kiến trúc có thể dùng **transactional outbox** khi event audit bắt buộc gắn với thay đổi dữ liệu trong cùng database transaction (ví dụ cấp một loại session được persist hoặc thay đổi thông tin xác thực). Nhờ đó, việc ghi trạng thái và ghi outbox xảy ra **nguyên tử**; worker khác chuyển event đi sau commit.
+An architecture can use a **transactional outbox** when mandatory audit events tie directly to database state mutations in the same transaction (such as issuing a persisted session or updating credentials). State writes and outbox writes then commit **atomically**; separate workers forward events post-commit.
 
-**Nhưng outbox không phải phép màu exactly-once**: transport có thể phát trùng, collector có thể nhận lại. Cần `event_id` duy nhất, **deduplication/idempotency**, retry có backoff, kiểm soát poison message và giám sát backlog. Đối với login không ghi trạng thái trong cùng DB, có thể cần chiến lược durable event pipeline khác phù hợp kiến trúc.
+**An outbox is not exactly-once magic:** transports can redeliver and collectors can re-ingest. Require unique `event_id`s, **deduplication/idempotency**, backed-off retries, poison-message isolation, and backlog monitoring. For logins without shared DB state writes, select an appropriate durable event pipeline.
 
-### 8.2. Audit sink lỗi thì có từ chối đăng nhập không?
+### 8.2. Should login fail if the audit sink goes down?
 
-Không có đáp án duy nhất cho mọi hệ thống. Cần phân loại sự kiện và nghĩa vụ kinh doanh:
+There is no single answer for every system. Classify events and business obligations:
 
-| Chính sách | Ưu điểm | Rủi ro và điều kiện |
+| Policy | Advantages | Risks and conditions |
 | --- | --- | --- |
-| **Fail closed** với thao tác bảo mật trọng yếu | Không cho tiếp tục khi thiếu bằng chứng audit bắt buộc | Audit outage có thể làm dịch vụ không sẵn sàng; phải có quy trình sự cố |
-| **Cho tiếp tục với durable local/outbox buffer** | Duy trì login và chuyển audit sau | Cần bảo đảm buffer bền vững, theo dõi độ đầy, tránh mất event khi crash |
-| **Best-effort cho telemetry phụ** | Không cản trở luồng chính vì metric/debug | Không phù hợp làm **bằng chứng audit duy nhất** nếu có yêu cầu độ tin cậy |
+| **Fail closed** on critical security actions | Prevents un-audited continuation when mandatory evidence is missing | Audit outage causes service unavailability; requires incident procedures |
+| **Continue with durable local/outbox buffer** | Keeps logins running and ships audits once recovered | Must ensure durable buffering, monitor capacity, prevent crash loss |
+| **Best-effort for auxiliary telemetry** | Keeps metrics/debug logs from blocking core flows | Unsuitable as **sole audit evidence** where reliability is mandated |
 
-Quyết định phải được **phê duyệt theo threat model, mức quan trọng, yêu cầu pháp lý/hợp đồng và SLO**. Không im lặng bỏ event rồi vẫn đánh dấu pipeline “healthy”. Cũng không làm KDF nặng thêm không giới hạn chỉ vì cố retry audit trong request.
+This decision must be **approved against threat model, criticality, legal/contractual obligations, and SLOs**. Never silently drop events while reporting the pipeline "healthy." Nor should you extend KDF exposure unboundedly by endlessly retrying audit calls inline inside login requests.
 
-### 8.3. Tính toàn vẹn và chống sửa log
+### 8.3. Integrity and tamper resistance
 
-Các biện pháp có thể kết hợp:
+Combine complementary controls:
 
-- **Transport xác thực và mã hóa**, phân quyền dịch vụ nào được phát event vào chủ đề/bảng nào.
-- **Storage append-only** về mặt quyền ứng dụng, tách vai trò ghi/đọc/quản trị, hạn chế xóa/sửa.
-- Sử dụng **WORM/immutable retention** nếu môi trường hỗ trợ và chính sách yêu cầu.
-- Ghi thời điểm collector nhận, ID/sequence, kiểm soát số event bị mất hoặc trùng.
-- Lưu **digest/chữ ký hoặc chuỗi kiểm tra toàn vẹn** khi cần bằng chứng chống sửa; khóa HMAC/ký phải ở miền tin cậy tách khỏi kho log và có kế hoạch rotation.
-- Gửi bản sao/bằng chứng ra hệ thống tập trung mà tài khoản ứng dụng không có quyền xóa.
+- **Authenticated, encrypted transport**, authorizing which services may publish to which topics/tables.
+- **Append-only storage** permissions for application roles, separating write, read, and admin roles while restricting deletes/edits.
+- **WORM/immutable retention** where supported by infrastructure and required by policy.
+- Recording collector receipt timestamps, IDs/sequences, and tracking dropped or duplicate event counts.
+- Storing **digests/signatures or integrity chains** when tamper evidence is needed; keep HMAC/signing keys in a trust domain separate from the log store with a rotation plan.
+- Replicating copies/evidence to a centralized system where application accounts lack delete permissions.
 
-**Một hash chain không tự bảo đảm log bất biến** nếu kẻ tấn công vừa sửa bản ghi vừa tính lại chain và có quyền truy cập cùng khóa/kho lưu. Cần phân tách quyền và nơi bảo vệ khóa/bằng chứng. Audit vẫn có thể thiếu sự kiện nếu nguồn phát bị chiếm **trước lúc tạo event**; độ tin cậy luôn có giới hạn.
+**A hash chain alone does not guarantee immutable logs** if an attacker can modify records, recompute the chain, and access the same keys/store. Separate privileges and protect keys/evidence externally. Auditing can also miss events if the emitting host is compromised **prior to event creation**; reliability always has boundaries.
 
-## 9. Dùng audit để phát hiện tấn công đăng nhập
+## 9. Using audits to detect login attacks
 
-### 9.1. Các kiểu bất thường cần theo dõi
+### 9.1. Anomaly patterns to monitor
 
-| Dấu hiệu | Cách đặt giả thuyết | Tránh kết luận vội |
+| Signal | Hypothesis | Avoid jumping to conclusions |
 | --- | --- | --- |
-| Nhiều lần thất bại với **một account ref** | Đoán mật khẩu có mục tiêu | Người dùng quên mật khẩu cũng có thể gây nhiều lỗi |
-| Một nguồn mạng thử **nhiều identifier** | Password spraying / username enumeration | Proxy/NAT doanh nghiệp có thể gộp nhiều người |
-| Nhiều nguồn thử cùng identifier trong thời gian ngắn | Botnet hoặc credential stuffing phân tán | Cần phối hợp thiết bị, ASN, phiên và tín hiệu khác |
-| Tỷ lệ `throttled` tăng đột biến | Có chiến dịch thử đoán hoặc cấu hình rate limit sai | Chính sách mới cũng có thể gây tăng |
-| `factor.verified` nhưng MFA thất bại lặp lại | Có thể mật khẩu đúng nhưng yếu tố thứ hai chặn truy cập | Không mặc định đây là bằng chứng compromise |
-| `login.succeeded` từ ngữ cảnh bất thường | Rủi ro chiếm tài khoản | Vị trí địa lý/IP thay đổi có thể do VPN hoặc đi lại |
-| Nhiều lần `rehash_completed` thất bại | Lỗi nâng cấp hoặc xung đột ghi DB | Không đánh đồng với mật khẩu sai |
-| Audit volume giảm về 0 trong khi login traffic vẫn cao | Có thể hỏng pipeline audit | Có thể do deploy, routing hoặc thay đổi tải; cần điều tra |
+| Many failures on **one account ref** | Targeted password guessing | Forgetful users also trigger bursts of errors |
+| One network origin probes **many identifiers** | Password spraying / username enumeration | Corporate NATs/proxies multiplex many users |
+| Many origins probe the same identifier rapidly | Botnet or distributed credential stuffing | Correlate device, ASN, session, and other signals |
+| Sudden spike in `throttled` rate | Guessing campaign or misconfigured rate limit | Policy updates can also spike throttling |
+| `factor.verified` followed by repeated MFA failures | Password may be valid while second factor blocks access | Never assume compromise automatically |
+| `login.succeeded` from unusual context | Potential account takeover | Geo/IP shifts can result from VPNs or travel |
+| Many failed `rehash_completed` events | Upgrade bug or DB write conflicts | Do not confuse with wrong passwords |
+| Audit volume drops to 0 while login traffic remains high | Broken audit pipeline | Could be deploy, routing, or load shifts; investigate promptly |
 
-Đối với credential stuffing, một kẻ tấn công có thể biết sẵn mật khẩu đúng đã bị lộ nơi khác. **Hash cost cao không ngăn đăng nhập bằng mật khẩu đúng**; audit giúp phát hiện hành vi bất thường và đánh giá hiệu quả của MFA, rate limiting và cảnh báo người dùng.
+In credential stuffing, attackers already possess valid passwords leaked elsewhere. **High hash costs do not stop logins using valid passwords**; auditing helps detect abnormal patterns and measure the effectiveness of MFA, rate limiting, and user alerts.
 
-### 9.2. Chỉ số và cảnh báo có ý nghĩa
+### 9.2. Meaningful metrics and alerts
 
-- Số `auth.login.failed` theo cửa sổ thời gian, tài khoản giả danh và **nguồn mạng có độ tin cậy**.
-- **Tỷ lệ** login thất bại/thành công theo ứng dụng, vùng hoạt động và phương thức xác thực, với ngưỡng linh hoạt theo baseline.
-- Số flow bị chặn bởi `throttled` hoặc yêu cầu MFA bổ sung.
-- Số `factor.verified` không tiếp tục đến `login.succeeded` trong TTL hợp lệ của flow.
-- Tỷ lệ hash legacy đã được rehash, lỗi verify vì format/cost, độ trễ p95/p99 của KDF và tình trạng login queue.
-- Độ trễ ingest audit, lượng event đang backlog, tỷ lệ duplicate và chênh lệch giữa **login traffic** với event count.
+- `auth.login.failed` counts per time window, pseudonymized account, and **trusted network origin**.
+- Failure-to-success **ratios** by app, region, and auth method against dynamic baselines.
+- Flows blocked by `throttled` or escalated to extra MFA.
+- `factor.verified` events that fail to reach `login.succeeded` within valid flow TTLs.
+- Legacy hash rehash rate, format/cost verification errors, KDF p95/p99 latency, and login queue health.
+- Audit ingest lag, backlog depth, duplicate rate, and divergence between **login traffic** and event counts.
 
-Ngưỡng cảnh báo phải được **đo và hiệu chỉnh** theo sản phẩm; ví dụ “10 lần sai mỗi phút” không phải quy tắc vạn năng. Tách cảnh báo điều tra khỏi **tự động khóa tài khoản**: khóa cứng do kẻ tấn công kích hoạt có thể gây DoS đối với người dùng hợp lệ. Kết hợp tín hiệu rủi ro, giới hạn thử và biện pháp xác thực mạnh.
+Alert thresholds must be **measured and tuned** per product; rules like "10 failures per minute" are not universal. Separate investigative alerts from **automatic account lockouts**: attacker-triggered hard locks cause DoS against valid users. Combine risk signals, attempt limits, and strong authentication.
 
-### 9.3. Phân biệt password attack với DB leak
+### 9.3. Distinguishing online password attacks from DB leaks
 
-**Tấn công trực tuyến:** event xuất hiện tại API, rate limiting có thể giảm số lần thử và audit giúp quan sát hành vi.
+**Online attacks:** events show up at the API, rate limits curb attempts, and audits record the activity.
 
-**Tấn công ngoại tuyến:** nếu DB hash bị sao chép, kẻ tấn công tính ứng viên trên máy của họ; **không có một audit event login cho mỗi lần đoán ngoại tuyến**. Vì vậy audit đăng nhập phải được bổ sung bằng kiểm soát/giám sát truy cập DB và backup, password KDF có cost đủ cao, salt ngẫu nhiên, chính sách mật khẩu và ứng phó sự cố rò rỉ.
+**Offline attacks:** if a hash DB is copied, attackers test candidates on their own machines; **zero login audit events appear per offline guess**. Login auditing must therefore pair with DB/backup access controls and monitoring, high-cost password KDFs, unique random salts, strong password policies, and breach response procedures.
 
-## 10. Bảo vệ riêng tư, quyền truy cập và retention
+## 10. Privacy, access control, and retention
 
-Audit đăng nhập chứa dữ liệu nhạy cảm về hành vi và có thể phản ánh địa chỉ mạng, lịch sinh hoạt, thiết bị hoặc danh tính. Cần nguyên tắc **thu thập tối thiểu theo mục đích**:
+Login audits carry sensitive behavioral data reflecting networks, schedules, devices, and identities. Apply **purpose-driven data minimization**:
 
-1. Định nghĩa *vì sao* cần một trường và ai được truy vấn trường đó.
-2. Dùng ID nội bộ hoặc keyed pseudonym khi đủ đáp ứng mục tiêu, thay vì giữ dữ liệu rõ không cần thiết.
-3. Phân quyền theo vai trò: đội vận hành chỉ cần số liệu tổng hợp, đội điều tra được cấp quyền chi tiết có kiểm soát và có audit của chính hoạt động truy vấn/xuất dữ liệu.
-4. Mã hóa đường truyền và lưu trữ khi cần, tách khóa và secret manager khỏi audit DB.
-5. Đặt retention phù hợp với yêu cầu hợp đồng/pháp luật/chính sách và nhu cầu điều tra; sau thời hạn áp dụng xóa/ẩn danh có kiểm soát.
-6. Hạn chế export, chia sẻ sang môi trường phát triển hoặc công cụ analytics không đủ bảo vệ.
-7. Có quy trình cho yêu cầu về quyền dữ liệu cá nhân nếu quy định áp dụng, cân đối với nghĩa vụ bảo toàn chứng cứ.
+1. Define *why* each field is collected and who may query it.
+2. Prefer internal IDs or keyed pseudonyms when sufficient, instead of retaining unnecessary plaintext.
+3. Enforce role-based access: ops teams need aggregates, investigators get scoped detailed access, and queries/exports themselves are audited.
+4. Encrypt in transit and at rest as needed, isolating keys and secret managers from the audit DB.
+5. Set retention aligned with contractual/legal/policy mandates and investigative needs; enforce controlled deletion/anonymization upon expiry.
+6. Restrict exports and forbid sharing raw data to dev environments or under-protected analytics tools.
+7. Maintain workflows for personal data rights requests where regulations apply, balanced against evidence preservation obligations.
 
-**Không có con số retention mặc định đúng cho mọi khu vực và loại hệ thống.** Thời gian lưu có thể khác với debug log, khác giữa sự kiện thành công, thất bại và thao tác quản trị. Đừng tự kéo dài thời hạn vô hạn chỉ vì chi phí lưu trữ rẻ.
+**No single default retention window fits every jurisdiction and system.** Retention may differ from debug logs, and differ across successes, failures, and admin actions. Never keep data forever simply because storage is cheap.
 
-### 10.1. Log injection và kiểm soát dữ liệu do client gửi
+### 10.1. Log injection and controlling client-supplied inputs
 
-Tên đăng nhập, user-agent, URL, header và trường free-text có thể chứa newline, ký tự điều khiển hoặc payload khiến log dạng text bị giả mạo nhiều dòng. Dùng **structured logging**, JSON serialization của thư viện uy tín, giới hạn độ dài, sanitize/allowlist đầu vào, và không ghép chuỗi như:
+Usernames, user-agents, URLs, headers, and free-text fields can inject newlines, control characters, or multi-line spoofed entries into text logs. Use **structured logging**, vetted JSON serializers, length caps, input sanitization/allowlists, and never concatenate strings like:
 
 ```text
 INSECURE:
 log("login failed: " + raw_username + " " + raw_user_agent)
 ```
 
-Đừng dùng exception message hoặc SQL error raw làm `reason_code`. Các mã lỗi phải thuộc tập giá trị đã biết; chi tiết debug cần đi qua kênh riêng, không kèm bí mật.
+Never place raw exception messages or SQL errors into `reason_code`. Codes must come from a known enum; debug details belong in a separate channel without secrets.
 
-## 11. Kiểm thử audit end-to-end
+## 11. End-to-end audit testing
 
-Kiểm thử không dừng ở việc “event đã được in ra console”. Cần kiểm chứng đúng **ngữ nghĩa, riêng tư và độ tin cậy** qua các tình huống:
+Testing does not stop at "the event printed to console." Verify **semantics, privacy, and reliability** across scenarios:
 
-| Kịch bản | Audit mong đợi | Điều phải kiểm tra |
+| Scenario | Expected audit | What to verify |
 | --- | --- | --- |
-| Mật khẩu sai với user tồn tại | `auth.login.failed` | Không có `login.succeeded`, không log password/hash |
-| Username không tồn tại | Event thất bại theo chính sách | Response không tự tiết lộ user tồn tại; identifier được giả danh nếu cần |
-| Đúng mật khẩu nhưng MFA sai | `factor.verified`, `mfa.failed` | **Không** xuất hiện `login.succeeded` hoặc session issued |
-| Đúng mật khẩu và MFA, tạo session thành công | Event từng bước và `login.succeeded` | Các event cùng flow ID, session secret không xuất hiện |
-| Đúng mật khẩu nhưng DB/session store lỗi | `auth.login.error` hoặc event tương đương | Không báo success khi chưa cấp session |
-| Bị rate limit trước verify | `auth.login.throttled` | Không cần tính KDF nếu chính sách chặn sớm; tránh lộ dữ liệu account |
-| Hash hỏng hoặc cost vượt ngưỡng | Mã lỗi nội bộ phù hợp | Fail closed, không cấp phát CPU/RAM bất thường, không log PHC |
-| Rehash bcrypt/PBKDF2 sang Argon2id | `auth.password.rehash_completed` sau verify đúng | Chỉ tên thuật toán/policy; không log hash, salt |
-| Hai request đổi mật khẩu/rehash đồng thời | Event xung đột có kiểm soát | Không ghi đè mật khẩu mới, không báo sự kiện rehash thành công giả |
-| Collector mất kết nối | Outbox/buffer/retry/cảnh báo theo chính sách | Không mất sự kiện âm thầm; phân biệt pending với delivered |
-| Queue giao trùng hoặc sai thứ tự | Cùng event ID được deduplicate | Thứ tự tái dựng từ timestamp/sequence có cảnh báo |
-| Nhiều request login phân tán | Chỉ số/cảnh báo theo nguồn và subject ref | Giới hạn noise, không vô tình khóa hàng loạt |
-| Header có newline/ký tự đặc biệt | Event có cấu trúc và field được làm sạch | Không tạo dòng log giả hoặc phá parser |
-| Thay đổi schema v1 → v2 | Consumer đọc tương thích hoặc chuyển đổi | Không mất các field phục vụ điều tra |
+| Wrong password for existing user | `auth.login.failed` | No `login.succeeded`, no password/hash logged |
+| Non-existent username | Failure event per policy | Response doesn't leak existence; identifier pseudonymized if needed |
+| Right password, wrong MFA | `factor.verified`, `mfa.failed` | **No** `login.succeeded` or session issued |
+| Right password and MFA, session created | Per-step events plus `login.succeeded` | Same flow ID across steps, no session secret logged |
+| Right password, DB/session store error | `auth.login.error` or equivalent | No success emitted when session was not issued |
+| Rate-limited before verify | `auth.login.throttled` | Skips KDF when blocked early; no account leak |
+| Corrupt hash or cost over threshold | Appropriate internal error code | Fails closed, no excessive CPU/RAM, no PHC logged |
+| Rehash bcrypt/PBKDF2 to Argon2id | `auth.password.rehash_completed` post-verify | Algorithm/policy names only; no hash or salt logged |
+| Concurrent password change and rehash | Controlled conflict event | Newer password not overwritten; no false rehash success |
+| Collector disconnected | Outbox/buffer/retry/alerts per policy | No silent drops; distinguishes pending vs. delivered |
+| Duplicate or reordered queue delivery | Deduplicated by event ID | Timestamp/sequence ordering handles late arrivals |
+| Distributed login burst | Metrics/alerts by source and subject ref | Bounded noise, no unintended mass lockouts |
+| Header containing newlines/special chars | Structured event with sanitized fields | No fake log lines or broken parsers |
+| Schema change v1 → v2 | Consumers read compatibly or migrate | Investigative fields preserved |
 
-### 11.1. Một phép kiểm tra bất biến hữu ích
+### 11.1. A useful invariant test
 
-Trong integration test, sau một flow chỉ **verify được mật khẩu nhưng MFA thất bại**, có thể đặt các bất biến:
+In integration tests, after a flow that **verifies the password yet fails MFA**, assert invariants:
 
 ```text
 exists(auth.factor.verified, flow_id) == true
@@ -490,119 +490,119 @@ exists(auth.session.issued, flow_id) == false
 exists(auth.login.succeeded, flow_id) == false
 ```
 
-Khi thử điều kiện trên với sink bất đồng bộ, test phải **đợi hệ thống ingest đạt trạng thái phù hợp có timeout**; không dùng thứ tự thời gian rất ngắn để tuyên bố event bị mất. Cũng cần test một luồng thành công sau khi session đã commit để chắc `login.succeeded` không được phát quá sớm.
+When testing against async sinks, tests must **wait with a timeout for ingestion convergence**; never use short arbitrary sleeps to declare events missing. Also test a successful flow after session commit to verify `login.succeeded` is never emitted prematurely.
 
-### 11.2. Kiểm tra độ bao phủ và tính nhất quán
+### 11.2. Coverage and consistency checks
 
-So sánh số lượng login request và số event theo từng dịch vụ, kiểm tra sự kiện thiếu flow ID, duplicate event ID, event có trạng thái mâu thuẫn, backlog tăng kéo dài và sự kiện đến quá muộn. Không mặc định tỉ lệ phải là 1:1 vì một flow có thể gồm nhiều event và một số request bị chặn trước khi vào tầng xác thực — điều quan trọng là **hợp đồng event được định nghĩa rõ**.
+Compare login request counts with event counts per service; check for missing flow IDs, duplicate event IDs, contradictory states, growing backlogs, and stale events. Do not expect a literal 1:1 ratio since one flow emits multiple events and some requests fail pre-auth—what matters is a **clearly specified event contract**.
 
-## 12. Những lỗi thiết kế thường gặp
+## 12. Common design mistakes
 
-| Sai lầm | Cách làm đúng |
+| Mistake | Right practice |
 | --- | --- |
-| Log “login success” ngay khi `PasswordHasher.verify()` trả True | Chỉ báo success sau các yếu tố/policy/session bắt buộc đã hoàn tất |
-| Ghi raw request body để điều tra dễ | Dùng field allowlist, không lưu mật khẩu/OTP/token |
-| Ghi toàn bộ bcrypt/PHC Argon2id hash trong audit | Chỉ lưu algorithm/policy info khi thực sự cần, không tạo bản sao verifier |
-| Dùng `SHA256(email)` và coi như dữ liệu vô danh | Cân nhắc HMAC có key, đánh giá khả năng liên kết và chính sách dữ liệu |
-| Xem IP từ `X-Forwarded-For` client là địa chỉ thật | Chỉ tin header được proxy đáng tin thiết lập theo chuỗi hop đã cấu hình |
-| Lưu mỗi dòng log text `user login failed` | Dùng schema/version/event ID/flow ID/outcome rõ ràng |
-| Cứ `emit()` là coi audit đã ghi bền vững | Có outbox/queue/retry/dedup/metric theo yêu cầu độ tin cậy |
-| Dùng retry vô hạn trong request login | Giới hạn tải, durable buffer, circuit breaker và chính sách lỗi được phê duyệt |
-| Chuỗi hash bị lộ thì audit login sẽ ghi nhận kẻ tấn công đoán | Dò ngoại tuyến không đi qua login API; cần giám sát DB/backup |
-| Tất cả từ một IP đều là bot | NAT, proxy, mạng di động dùng chung IP; cần kết hợp nhiều tín hiệu |
-| Tăng rate-limit quá mạnh và khóa mọi account bị thử | Có thể bị lạm dụng gây khóa tài khoản; thiết kế defense theo rủi ro |
-| Lưu audit mãi mãi cho “an toàn” | Retention theo mục đích/quy định và kiểm soát dữ liệu cá nhân |
-| Log lỗi bằng string do user kiểm soát | Structured logging, enum mã lỗi, giới hạn/sanitize |
-| Một hash chain tự bảo đảm không ai sửa event | Phải tách quyền, khóa và nơi lưu bằng chứng; có thể vẫn mất event ở nguồn |
+| Logging "login success" as soon as `PasswordHasher.verify()` returns True | Emit success only after all mandatory factors, policies, and session creation finish |
+| Storing raw request bodies for easier debugging | Use field allowlists; never store passwords/OTPs/tokens |
+| Recording full bcrypt/PHC Argon2id hashes in audits | Store algorithm/policy info only when needed; never duplicate verifiers |
+| Using `SHA256(email)` and calling it anonymous | Consider keyed HMAC, assess linkability and data policies |
+| Treating client `X-Forwarded-For` as the true IP | Trust headers only from properly configured trusted proxy hops |
+| Logging plain text lines `user login failed` | Enforce clear schema/version/event ID/flow ID/outcome |
+| Assuming `emit()` means durable persistence | Implement outbox/queue/retry/dedup/metrics per reliability needs |
+| Retrying infinitely inline during login requests | Bound load, use durable buffers, circuit breakers, and approved error policies |
+| Assuming exposed hashes trigger login audits when cracked | Offline cracking bypasses login APIs; monitor DBs/backups |
+| Treating all traffic from one IP as bots | NATs, proxies, mobile networks share IPs; combine multiple signals |
+| Cranked rate limits locking every probed account | Abusable for account lockouts; design risk-proportionate defenses |
+| Retaining audit logs forever "just in case" | Enforce purpose-bound retention and personal-data governance |
+| Formatting error logs with user-controlled strings | Structured logging, enum reason codes, length/sanitization bounds |
+| Relying on a hash chain alone for immutability | Separate access rights, keys, and storage; sources can still drop pre-emit |
 
-## 13. Bài tập thực hành và hướng giải
+## 13. Practical exercises and solutions
 
-### Bài 1 — Khi nào login thực sự thành công?
+### Exercise 1 — When did login actually succeed?
 
-**Đề:** Một API verify mật khẩu đúng, phát `auth.login.succeeded`, sau đó bắt đầu MFA. Người dùng nhập OTP sai. Điều gì sai trong audit?
+**Prompt:** An API verifies a password, emits `auth.login.succeeded`, and then initiates MFA. The user enters the wrong OTP. What is wrong with the audit trail?
 
-**Hướng giải:** Event success được phát **quá sớm**. Chỉ ghi `auth.factor.verified` sau khi password đúng; ghi `auth.mfa.failed` khi OTP sai; không có `auth.session.issued` hoặc `auth.login.succeeded`.
+**Solution:** The success event fired **too early**. Emit `auth.factor.verified` after password match; emit `auth.mfa.failed` on wrong OTP; emit neither `auth.session.issued` nor `auth.login.succeeded`.
 
-### Bài 2 — Dữ liệu nào tuyệt đối cần loại bỏ?
+### Exercise 2 — Which fields must be stripped?
 
-**Đề:** Log JSON chứa `email`, `password`, `argon2_phc`, `otp`, `ip`, `flow_id` và `result`. Hãy phân loại.
+**Prompt:** A JSON log contains `email`, `password`, `argon2_phc`, `otp`, `ip`, `flow_id`, and `result`. Classify each field.
 
-**Hướng giải:** **Không log** `password`, `argon2_phc`, `otp`; email/IP là dữ liệu nhận diện cần đánh giá mục đích, phân quyền và giảm thiểu hoặc giả danh; `flow_id` server-generated và `result` enum phù hợp là trường audit hữu ích. Không lưu toàn bộ request JSON.
+**Solution:** **Never log** `password`, `argon2_phc`, or `otp`; email/IP are identifying fields requiring purpose review, access controls, and minimization or pseudonymization; server-generated `flow_id` and enum `result` are proper audit fields. Never store raw request JSON.
 
-### Bài 3 — Tại sao `SHA256(email)` chưa đủ bảo vệ riêng tư?
+### Exercise 3 — Why isn't `SHA256(email)` enough for privacy?
 
-**Đề:** Một nhóm thay email rõ bằng SHA-256 của email rồi công bố bảng audit rộng rãi. Có thể xem email đã được ẩn danh hoàn toàn không?
+**Prompt:** A team replaces plaintext emails with SHA-256 of emails and publishes the audit table broadly. Can emails be considered fully anonymized?
 
-**Hướng giải:** Không. Email có thể đoán và tính SHA-256 hàng loạt để đối chiếu. Nếu cần nối sự kiện mà tránh email rõ, cân nhắc **HMAC có khóa bí mật**, quản lý key version, retention và phân quyền; kết quả vẫn là dữ liệu có khả năng liên kết.
+**Solution:** No. Emails can be guessed and hashed in bulk for lookup matching. To link events without plaintext emails, consider **keyed HMAC**, manage key versions, retention, and access controls; outputs remain linkable data.
 
-### Bài 4 — Event bị giao hai lần
+### Exercise 4 — Duplicate event delivery
 
-**Đề:** Service phát event, collector ghi thành công nhưng ACK bị mất. Service retry và collector nhận lại cùng event. Cần xử lý thế nào?
+**Prompt:** The service emits an event, the collector writes it, yet the ACK drops. The service retries and the collector receives the same event again. How should this be handled?
 
-**Hướng giải:** Dùng `event_id` cố định xuyên suốt retry, deduplicate/idempotent insert phía sink, metric duplicate và theo dõi retry. Không giả định queue bảo đảm exactly-once trong mọi trường hợp.
+**Solution:** Keep a stable `event_id` across retries, implement sink-side deduplication/idempotent inserts, track duplicate metrics, and monitor retries. Never assume queues guarantee exactly-once delivery in all scenarios.
 
-### Bài 5 — Audit sink ngừng hoạt động
+### Exercise 5 — Audit sink outage
 
-**Đề:** Login thành công nhưng collector tạm mất kết nối. Có nên lập tức bỏ mọi log và trả success như bình thường?
+**Prompt:** A login succeeds while the collector is temporarily unreachable. Should we immediately drop logs and return success normally?
 
-**Hướng giải:** Không có quy tắc duy nhất cho mọi hệ thống; **không được im lặng bỏ event nếu audit là yêu cầu bắt buộc**. Cân nhắc transactional outbox/durable buffer, retry có giới hạn và cảnh báo; hành động trọng yếu có thể fail closed theo chính sách đã phê duyệt. Cần đánh đổi tính sẵn sàng và nghĩa vụ ghi bằng chứng.
+**Solution:** There is no single rule for every system; **never silently drop events if auditing is mandatory**. Consider a transactional outbox/durable buffer, bounded retries, and alerts; critical actions may fail closed under approved policy. Balance availability against evidentiary obligations.
 
-### Bài 6 — Có phải tấn công brute force?
+### Exercise 6 — Is it definitely a brute-force attack?
 
-**Đề:** Nhiều lần login sai từ cùng một IP vào nhiều tài khoản. Hệ thống định khóa mọi tài khoản được thử và ghi là “đã bị xâm nhập”.
+**Prompt:** Many failed logins arrive from one IP targeting many accounts. The system plans to lock every attempted account and mark them "compromised."
 
-**Hướng giải:** Đây là **tín hiệu cần điều tra**, không tự chứng minh compromise. IP có thể là NAT/proxy chung và kẻ tấn công có thể cố gây khóa tài khoản. Kết hợp tốc độ, pattern identifier, MFA, known device, ASN, kết quả đăng nhập và risk policy; dùng throttling hợp lý.
+**Solution:** This is a **signal to investigate**, not proof of compromise. The IP could be a shared NAT/proxy, and attackers might be trying to cause lockouts. Combine velocity, identifier patterns, MFA, known devices, ASN, login outcomes, and risk policy; apply measured throttling.
 
-### Bài 7 — Vì sao không có event khi DB hash bị dò ngoại tuyến?
+### Exercise 7 — Why are there no events when DB hashes are cracked offline?
 
-**Đề:** DB chứa bcrypt hash bị sao chép, nhưng audit login không ghi thêm lần thất bại nào. Điều đó có chứng minh không ai thử đoán mật khẩu không?
+**Prompt:** A DB containing bcrypt hashes was copied, yet login audits show zero extra failures. Does that prove nobody is guessing passwords?
 
-**Hướng giải:** **Không.** Kẻ tấn công có thể thử hash ngoại tuyến, ngoài API. Cần kiểm soát và audit quyền truy cập DB/backup, chọn KDF/cost phù hợp, salt riêng và có quy trình phản ứng sự cố.
+**Solution:** **No.** Attackers crack hashes offline outside the API. Enforce and audit DB/backup access controls, choose appropriate KDFs/costs with unique salts, and maintain breach response processes.
 
-### Bài 8 — Thao tác rehash nên log gì?
+### Exercise 8 — What should rehashing log?
 
-**Đề:** Sau khi verify bcrypt cũ, dịch vụ rehash sang Argon2id. Một lập trình viên muốn log cả chuỗi bcrypt cũ lẫn PHC mới để chứng minh thành công.
+**Prompt:** After verifying legacy bcrypt, the service rehashes to Argon2id. A developer wants to log both the old bcrypt string and new PHC string to prove success.
 
-**Hướng giải:** Không log verifier. Event có thể ghi `auth.password.rehash_completed`, `from_algorithm=bcrypt`, `to_algorithm=argon2id`, `policy_version`, `flow_id`, outcome và account ref được phân quyền. Chỉ ghi thành công khi cập nhật DB đúng, không bị xung đột.
+**Solution:** Never log verifiers. Emit `auth.password.rehash_completed` with `from_algorithm=bcrypt`, `to_algorithm=argon2id`, `policy_version`, `flow_id`, outcome, and access-controlled account ref. Emit success only after the DB update succeeds without conflict.
 
-### Bài 9 — Điều tra sai do giờ và thứ tự
+### Exercise 9 — Misleading time and ordering
 
-**Đề:** Event MFA được nhận trước event password verified do queue retry, nhưng `occurred_at` cho thấy password trước MFA. Audit có bị sai ngay không?
+**Prompt:** An MFA event arrives before password-verified due to queue retries, yet `occurred_at` shows password preceded MFA. Is the audit trail broken?
 
-**Hướng giải:** Chưa chắc. Thứ tự **collector nhận** khác thứ tự sự kiện **xảy ra**. Dùng `occurred_at`, `received_at`, flow ID, sequence hoặc causal reference được kiểm soát; theo dõi clock skew và event trễ. Không dùng duy nhất thứ tự đến của queue để kết luận.
+**Solution:** Not necessarily. **Collector arrival order** differs from **event occurrence order**. Rely on `occurred_at`, `received_at`, flow IDs, sequences, or controlled causal references; watch for clock skew and late events. Never rely solely on queue arrival order.
 
-### Bài 10 — Kiểm thử rò rỉ thông tin vào log
+### Exercise 10 — Testing for log leaks
 
-**Đề:** Nhóm kiểm thử muốn chứng minh hệ thống không ghi password/OTP/token vào audit. Chỉ tìm trong một log file của ứng dụng có đủ không?
+**Prompt:** QA wants to prove the system never logs passwords/OTPs/tokens into audits. Is searching one application log file sufficient?
 
-**Hướng giải:** Chưa đủ. Kiểm tra tất cả sink có liên quan — collector, queue, DLQ, trace, error tracker, backup, test fixtures — trên dữ liệu giả, kiểm soát lỗi/retry và các nhánh xác thực. Áp dụng field allowlist ở nguồn và kiểm tra quyền truy cập/retention.
+**Solution:** No. Inspect every relevant sink—collectors, queues, DLQs, traces, error trackers, backups, and test fixtures—using synthetic data across error/retry paths and all auth branches. Enforce field allowlists at emission and check access controls/retention.
 
-## 14. Checklist triển khai audit đăng nhập
+## 14. Login auditing implementation checklist
 
-- [ ] Có taxonomy event và schema version dùng nhất quán giữa các service.
-- [ ] `login.succeeded` chỉ được ghi sau khi **toàn bộ yếu tố và session bắt buộc** đã hoàn tất.
-- [ ] Mỗi flow có ID tương quan server-generated; mỗi event có ID riêng để deduplicate.
-- [ ] Có timestamp UTC, thời gian collector nhận và chính sách xác định thứ tự/trễ khi cần.
-- [ ] Không ghi mật khẩu, verifier bcrypt/PHC/PBKDF2, salt/pepper, OTP, reset token, session cookie hoặc access token.
-- [ ] Các trường nhận diện (account ID, IP, email, user-agent) được giảm thiểu, phân quyền và retention theo mục đích.
-- [ ] Identifier giả danh sử dụng keyed HMAC khi phù hợp, không lạm dụng hash không khóa hay tuyên bố ẩn danh tuyệt đối.
-- [ ] Địa chỉ mạng chỉ lấy qua tầng proxy đã được tin cậy; không tin header client tự gửi.
-- [ ] Event type/reason/outcome dùng enum được allowlist; không nhúng raw request/exception tự do.
-- [ ] Có đường phát event đáng tin cậy, phát hiện sink lỗi, retry/backpressure/dedup theo chính sách.
-- [ ] Audit store được tách quyền đọc/ghi, bảo vệ truyền và lưu; có chiến lược chống sửa/chống xóa phù hợp.
-- [ ] Có giám sát tỷ lệ audit event, backlog, độ trễ ingest, lỗi không ghi được, duplicate và dấu hiệu bất thường login.
-- [ ] Luồng rehash KDF cũ → mới có event outcome **không chứa hash thật**; không ghi success nếu DB CAS thất bại.
-- [ ] Có rate limiting, MFA/passkeys, chống credential stuffing và giám sát DB/backup song song với audit login.
-- [ ] Có integration test cho login sai, MFA sai, success, session error, throttling, collector outage, retry và concurrent update.
-- [ ] Thời gian lưu, quyền export và quy trình điều tra đáp ứng chính sách/quy định hiện hành.
+- [ ] Event taxonomy and schema versions are consistent across services.
+- [ ] `login.succeeded` is emitted only after **all mandatory factors and sessions** complete.
+- [ ] Every flow carries a server-generated correlation ID; every event has a unique ID for deduplication.
+- [ ] UTC timestamps, collector receipt times, and ordering/lateness rules are defined as needed.
+- [ ] Zero logging of passwords, bcrypt/PHC/PBKDF2 verifiers, salts/peppers, OTPs, reset tokens, session cookies, or access tokens.
+- [ ] Identifying fields (account ID, IP, email, user-agent) are minimized, access-controlled, and retention-bounded by purpose.
+- [ ] Pseudonymous identifiers use keyed HMAC where appropriate, avoiding unkeyed hashes or false anonymization claims.
+- [ ] Network addresses come exclusively from trusted proxy layers, never untrusted client headers.
+- [ ] Event types/reasons/outcomes use allowlisted enums without raw request/exception dumps.
+- [ ] Reliable event delivery with sink-outage detection and policy-driven retry/backpressure/dedup.
+- [ ] Audit store separates read/write roles, protects transit and storage, and enforces tamper/deletion controls.
+- [ ] Monitoring tracks audit event rates, backlogs, ingest lag, delivery failures, duplicates, and login anomalies.
+- [ ] Legacy-to-new KDF rehash logs outcomes **without raw hashes** and never emits success if DB CAS fails.
+- [ ] Rate limiting, MFA/passkeys, anti-credential-stuffing, and DB/backup monitoring operate alongside auditing.
+- [ ] Integration tests cover failed logins, failed MFA, successes, session errors, throttling, collector outages, retries, and concurrent updates.
+- [ ] Retention periods, export rights, and investigative procedures meet current policy/regulatory mandates.
 
-**Tiêu chí hoàn thành:** Bạn thiết kế được **audit đăng nhập theo sự kiện**, phân biệt các trạng thái mật khẩu/MFA/session, ghi đủ thông tin để truy vết và cảnh báo nhưng **không làm lộ bí mật xác thực**; đồng thời hiểu giới hạn của audit trước dò đoán ngoại tuyến, cách đảm bảo độ tin cậy của pipeline và cách sử dụng dữ liệu audit để bảo vệ luồng đăng nhập an toàn.
+**Completion criteria:** You can design **event-driven login auditing**, distinguish password/MFA/session states, record sufficient trace and alerting data **without leaking authentication secrets**, and understand audit limits against offline guessing, pipeline reliability guarantees, and how audit data hardens a secure login flow.
 
-### Tài liệu tham khảo
+### References
 
-- [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): các trường sự kiện bảo mật, dữ liệu không nên log, tính toàn vẹn, bảo vệ log và xử lý input không tin cậy.
-- [OWASP Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html): xác thực nhiều bước, phản hồi lỗi chung, giảm user enumeration và bảo vệ đăng nhập.
-- [OWASP Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html): Argon2id, bcrypt, PBKDF2, salt, pepper, chi phí tính toán và nâng cấp hash.
-- [NIST SP 800-63B — Authentication and Lifecycle Management](https://pages.nist.gov/800-63-4/sp800-63b.html): nguyên tắc kiểm chứng danh tính, cơ chế xác thực và vòng đời phiên.
-- [NIST SP 800-92 — Guide to Computer Security Log Management](https://csrc.nist.gov/pubs/sp/800/92/final): tổ chức thu thập, phân tích, bảo vệ và lưu giữ log bảo mật.
-- [MITRE ATT&CK — Brute Force (T1110)](https://attack.mitre.org/techniques/T1110/): nhận diện hành vi đoán mật khẩu và các dạng password spraying/credential stuffing.
+- [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): security event fields, excluded sensitive data, integrity, log protection, and untrusted inputs.
+- [OWASP Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html): multi-step authentication, generic error responses, anti-enumeration, and login hardening.
+- [OWASP Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html): Argon2id, bcrypt, PBKDF2, salts, peppers, compute cost, and hash upgrades.
+- [NIST SP 800-63B — Authentication and Lifecycle Management](https://pages.nist.gov/800-63-4/sp800-63b.html): identity verification principles, authenticators, and session lifecycles.
+- [NIST SP 800-92 — Guide to Computer Security Log Management](https://csrc.nist.gov/pubs/sp/800-92/final): organizing collection, analysis, protection, and retention of security logs.
+- [MITRE ATT&CK — Brute Force (T1110)](https://attack.mitre.org/techniques/T1110/): recognizing password guessing, password spraying, and credential stuffing behaviors.

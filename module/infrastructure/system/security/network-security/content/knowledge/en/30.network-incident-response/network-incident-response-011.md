@@ -1,73 +1,73 @@
-# Xác nhận không còn persistence qua network
+# Verifying No Remaining Network-Based Persistence
 
-**Xác nhận không còn persistence qua network** là quá trình kiểm chứng có bằng chứng rằng, sau khi cô lập, điều tra, loại bỏ và khôi phục một hệ thống bị xâm nhập, **các cơ chế giúp đối tượng trái phép duy trì quyền truy cập hoặc tái lập kết nối qua mạng đã được loại bỏ hoặc bị vô hiệu hóa một cách hiệu quả**. Việc kiểm chứng cần bao trùm cả **điểm đặt persistence**, **danh tính/đường truy cập còn hiệu lực**, **luồng điều khiển qua mạng**, **cấu hình hạ tầng**, và **kết quả giám sát trong một khoảng thời gian phù hợp**.
+**Verifying no remaining network-based persistence** is the evidence-backed process of confirming that after isolating, investigating, eradicating, and recovering a compromised system, **the mechanisms enabling an unauthorized actor to maintain access or re-establish connections over the network have been effectively removed or disabled**. Verification must span **where persistence resides**, **still-valid identities and access paths**, **network control flows**, **infrastructure configurations**, and **monitoring results across an appropriate observation window**.
 
-Chủ đề thuộc chương **Ứng phó sự cố mạng** của module **SECURITY_NETWORK_SECURITY**. Kiến thức về **network segmentation, firewall, VPN, IDS/IPS, DNS security, cloud network, Kubernetes, TLS/mTLS, packet capture và telemetry** được áp dụng để đánh giá liệu một hệ thống đã thực sự an toàn để đưa trở lại vận hành hay vẫn tồn tại đường quay lại của kẻ xâm nhập.
+This topic belongs to the **Network Incident Response** chapter of the **SECURITY_NETWORK_SECURITY** module. Knowledge of **network segmentation, firewalls, VPNs, IDS/IPS, DNS security, cloud networking, Kubernetes, TLS/mTLS, packet capture, and telemetry** is applied to judge whether a system is truly safe to return to service or still holds a path back for an intruder.
 
-Một thiết bị không còn phát sinh alert trong vài phút **không chứng minh persistence đã biến mất**. Một beacon có thể chỉ chạy theo lịch; một tài khoản VPN bị lộ có thể chưa đăng nhập lại; một cloud role hoặc firewall allow rule vẫn còn hiệu lực dù hiện chưa có traffic. Ngược lại, một kết nối outbound tồn tại sau remediation **không tự chứng minh attacker vẫn hiện diện**, vì có thể là traffic nghiệp vụ, security agent, DNS cache hoặc session chưa đóng. Cần **kết hợp bằng chứng cấu hình, kiểm soát định danh, host/network telemetry, hành vi và kết quả thử nghiệm được phép**.
+A device emitting zero alerts for a few minutes **does not prove persistence is gone**. A beacon may fire on a schedule; an exposed VPN account may simply not have logged back in yet; a cloud role or firewall allow rule remains active even with zero current traffic. Conversely, an outbound connection seen post-remediation **does not automatically mean the attacker is still present**, as it could be legitimate business traffic, a security agent, cached DNS, or a lingering socket/session. Always **combine configuration evidence, identity checks, host/network telemetry, behavioral signals, and authorized test results**.
 
-> **Phạm vi và an toàn:** bài hướng dẫn điều tra, xác thực và phòng vệ trong **hệ thống thuộc quyền quản trị**, không chỉ cách thiết lập hoặc che giấu persistence. Các domain, IP, dấu vết, account và tình huống đều là **giả lập**. Không chủ động kết nối tới hạ tầng nghi của attacker, không chạy implant, không thực hiện truy cập vào hệ thống không được cấp quyền. Các phép thử dùng sandbox/synthetic events; production changes phải theo incident commander, change approval và bảo toàn chứng cứ.
+> **Scope and safety:** this guide covers investigation, verification, and defense strictly on **systems you are authorized to administer**—never how to build or hide persistence. All domains, IPs, traces, accounts, and scenarios are **simulated**. Never actively connect to suspected attacker infrastructure, deploy implants, or access unauthorized systems. Tests use sandboxes/synthetic events; production changes require Incident Commander oversight, change approval, and evidence preservation.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích sự khác nhau giữa **persistence, command-and-control (C2), tái xâm nhập, credential reuse, lateral movement và một kết nối mạng hợp lệ**.
-2. Vẽ **attack-path hypothesis** và trust boundaries: endpoint/server, IAM, VPN, remote management, cloud control plane, Kubernetes, DNS/firewall/proxy và external destinations.
-3. Liệt kê các **cơ chế persistence có tác động đến network** như remote-access services, scheduled tasks/service startup, unauthorized accounts/keys, VPN/certificate trust, cloud IAM roles, access routes, DNS changes và network-device configuration.
-4. Phân biệt **indicator of compromise (IOC)**, **điều kiện cho phép persistence**, **evidence cơ chế đã được gỡ** và **evidence không còn hoạt động theo thời gian**.
-5. Thu thập và liên kết **EDR/host audit, process–socket, DNS, proxy, firewall/NAT, VPN/identity, IDS/IPS, PCAP, cloud/Kubernetes audit và application logs**.
-6. Xây **inventory nguồn quan sát và blind spots** theo endpoint, network segment, time window, IPv4/IPv6, encrypted/proxied paths, region và failover.
-7. Xác định tiêu chí kiểm chứng **không còn đường inbound, outbound, remote access, delegated identity hoặc tự khôi phục** sau xử lý sự cố.
-8. Đánh giá **residual risk** và confidence khi không thể chứng minh tuyệt đối sự vắng mặt của persistence.
-9. Thiết kế **negative tests an toàn**, synthetic beacons, rule/identity checks, thời gian giám sát, canary và rollback/restore validation.
-10. Lập runbook **triage → scope → containment → eradication → recovery → verification → sign-off → enhanced monitoring**.
-11. Đưa ra quyết định **rebuild/reimage, credential rotation, revocation, re-enrollment và isolation** dựa trên khả năng tin cậy của thiết bị và bằng chứng.
-12. Viết báo cáo kết thúc sự cố với **bằng chứng đủ, nguồn còn thiếu, giả thuyết chưa loại trừ, owner và thời hạn theo dõi**.
+1. Explain the differences between **persistence, command-and-control (C2), re-entry, credential reuse, lateral movement, and legitimate network connections**.
+2. Map **attack-path hypotheses** and trust boundaries across endpoints/servers, IAM, VPN, remote management, cloud control planes, Kubernetes, DNS/firewalls/proxies, and external destinations.
+3. Enumerate **network-impacting persistence mechanisms** including remote-access services, scheduled tasks/service startups, unauthorized accounts/keys, VPN/certificate trusts, cloud IAM roles, access routes, DNS edits, and network-device configs.
+4. Distinguish an **indicator of compromise (IOC)**, **persistence-enabling conditions**, **evidence the mechanism was removed**, and **evidence of sustained inactivity over time**.
+5. Collect and correlate **EDR/host audits, process–socket bindings, DNS, proxies, firewall/NAT, VPN/identity, IDS/IPS, PCAPs, cloud/Kubernetes audits, and app logs**.
+6. Build an **observability inventory and blind-spot register** across endpoints, network segments, time windows, IPv4/IPv6, encrypted/proxied paths, regions, and failover paths.
+7. Define verification criteria confirming **no inbound, outbound, remote access, delegated identity, or self-healing paths remain** post-incident.
+8. Evaluate **residual risk** and confidence when absolute proof of zero persistence is unattainable.
+9. Design **safe negative tests**, synthetic beacons, rule/identity checks, observation durations, canaries, and rollback/restore validation.
+10. Execute a **triage → scope → containment → eradication → recovery → verification → sign-off → enhanced monitoring** runbook.
+11. Decide between **rebuild/reimage, credential rotation, revocation, re-enrollment, and continued isolation** based on host trustworthiness and evidence.
+12. Write incident closure reports detailing **sufficient evidence, missing sources, unexcluded hypotheses, owners, and follow-up dates**.
 
-## 2. Khái niệm nền tảng: persistence qua network là gì?
+## 2. Foundational Concepts: What Is Network-Based Persistence?
 
-### 2.1. Persistence là khả năng duy trì hoặc tái lập quyền truy cập
+### 2.1. Persistence Is the Capability to Retain or Re-Establish Access
 
-Trong điều tra an ninh, **persistence** là cơ chế mà đối tượng xâm nhập có thể dùng để giữ hoặc khôi phục sự hiện diện/truy cập dù phiên kết nối kết thúc, tiến trình bị dừng hoặc hệ thống khởi động lại. Không phải mọi persistence đều là một kết nối liên tục. Ví dụ:
+In security investigations, **persistence** is any mechanism an intruder can use to retain or restore presence/access even if a connection closes, a process terminates, or the host reboots. Not all persistence produces continuous traffic. For instance:
 
-- Một dịch vụ tự khởi chạy sau reboot có thể thực hiện **kết nối outbound** theo lịch.
-- Một tài khoản/khóa SSH/VPN không được cấp phép cho phép **đăng nhập lại qua inbound path** mà không cần beacon thường xuyên.
-- Một rule cloud IAM hoặc trusted federation tồn tại có thể cho phép **tái cấp phiên** về sau.
-- Một cấu hình reverse proxy/firewall/NAT không được duyệt có thể giữ **đường network reachability** tới backend nhạy cảm.
-- Một workload template/automation bị sửa có thể **tái tạo Pod/agent** sau khi Pod nhiễm bị xóa.
+- An autostart service after reboot may initiate scheduled **outbound connections**.
+- An unauthorized SSH/VPN account or key allows **inbound re-login** without regular beaconing.
+- A surviving cloud IAM rule or trusted federation enables **re-issuing sessions** later.
+- An unapproved reverse-proxy, firewall, or NAT rule preserves **network reachability** to a sensitive backend.
+- A tampered workload template or automation controller **recreates a Pod/agent** after an infected Pod is deleted.
 
-Những yếu tố này không cùng một kỹ thuật tấn công. Một số là **cơ chế chạy mã**, một số là **điều kiện truy cập liên tục**, và một số chỉ tạo **đường có thể bị lạm dụng**. Phải xác định nguyên nhân thực tế và phạm vi thay vì gán tất cả là “C2 beacon”.
+These are distinct techniques: some are **code-execution mechanisms**, some are **persistent access conditions**, and others create **exploitable network paths**. Identify the actual mechanism and scope rather than labeling everything "C2 beacon."
 
-### 2.2. Persistence không đồng nghĩa C2
+### 2.2. Persistence Does Not Equal C2
 
-| Khái niệm | Định nghĩa ngắn | Ví dụ quan sát | Kết luận đúng |
+| Concept | Brief Definition | Typical Observation | Sound Conclusion |
 | --- | --- | --- | --- |
-| **Persistence** | Cơ chế giữ/tái lập truy cập | Service tự khởi động, cloud key chưa thu hồi | Cần kiểm tra cơ chế và quyền |
-| **C2** | Trao đổi điều khiển với hệ thống bên ngoài | Outbound connection lặp tới đích đáng ngờ | Có thể là hoạt động điều khiển; cần xác minh nguồn |
-| **Beaconing** | Traffic định kỳ hoặc jittered | DNS/HTTPS request lặp có mẫu thời gian | Là tín hiệu, không phải bằng chứng duy nhất |
-| **Lateral movement** | Truy cập giữa các hosts/tài nguyên | Remote management từ host A đến B | Điều tra principal, scope, authorization |
-| **Re-entry** | Tái truy cập từ outside | VPN/SSH login sau khi remediation | Có thể do credential/access path còn hiệu lực |
-| **Residual session** | Phiên cũ còn tồn tại | TCP/VPN/identity session chưa hết | Cần biết timeout/kill semantics |
-| **Benign periodic job** | Hoạt động dự kiến | Monitoring, updates, backups | Không gắn nhãn C2 chỉ vì định kỳ |
+| **Persistence** | Mechanism retaining/re-establishing access | Autostart service, unrevoked cloud key | Inspect underlying mechanism and permissions |
+| **C2** | Control exchange with external infrastructure | Repeated outbound connections to suspect destination | May be control traffic; verify originating process/source |
+| **Beaconing** | Periodic or jittered traffic | Repeated DNS/HTTPS requests following timing pattern | Signal to investigate, not standalone proof |
+| **Lateral movement** | Pivoting across internal hosts/resources | Remote admin traffic from host A to host B | Inspect principal, scope, and authorization |
+| **Re-entry** | Re-entering from outside | VPN/SSH login post-remediation | Possible surviving credential or access path |
+| **Residual session** | Leftover pre-existing session | Unexpired TCP/VPN/identity session | Verify timeout and forced kill semantics |
+| **Benign periodic job** | Expected scheduled work | Monitoring, updates, backups | Never label C2 solely due to periodicity |
 
-Một **beacon không xuất hiện** không đủ để loại trừ khả năng re-entry bằng VPN credential; **SSH key còn tồn tại** cũng không chứng minh key đã bị attacker sử dụng. Luôn tách **capability**, **observed usage** và **attribution**.
+**Zero observed beacons** does not rule out VPN credential re-entry; likewise, **a lingering SSH key** does not prove the attacker actively used it. Always separate **capability**, **observed usage**, and **attribution**.
 
-### 2.3. “Không còn persistence” có thể xác nhận đến mức nào?
+### 2.3. How Far Can "No Remaining Persistence" Be Confirmed?
 
-Không thể chứng minh tuyệt đối mọi kỹ thuật chưa biết đều vắng mặt. Điều có thể xác nhận là:
+Absolute absence of all unknown techniques cannot be proven mathematically. What *can* be confirmed is:
 
-1. **Known/credible persistence hypotheses** được định nghĩa từ incident evidence và threat model.
-2. Các **cơ chế đã xác định** được xóa/vô hiệu hóa, với readback độc lập.
-3. **Credentials, keys, sessions, remote access paths và delegated permissions** liên quan được thu hồi/đổi/quản lý.
-4. Thiết bị hoặc workloads bị nghi xâm nhập được **khôi phục từ nguồn tin cậy** khi integrity không còn bảo đảm.
-5. Các **đường inbound/outbound và control-plane** đã kiểm tra không cho phép tái truy cập trái quyền.
-6. **Telemetry coverage** đủ cho khoảng theo dõi đã chọn; không thấy tái phát trong giới hạn quan sát.
-7. Residual risks được **ghi nhận, chấp nhận có thẩm quyền hoặc tiếp tục xử lý**.
+1. **Known/credible persistence hypotheses** are enumerated from case evidence and threat modeling.
+2. **Identified mechanisms** have been removed or disabled with independent configuration readback.
+3. Implicated **credentials, keys, sessions, remote access paths, and delegated grants** are revoked, rotated, and bounded.
+4. Compromised hosts or workloads are **restored from trusted sources** whenever integrity cannot be assured.
+5. Inspected **inbound, outbound, and control-plane paths** deny unauthorized re-entry.
+6. **Telemetry coverage** adequately spans the selected window with zero recurrences inside monitored bounds.
+7. Residual risks are **logged, formally accepted by authority, or scheduled for follow-up**.
 
-Nên viết **“không còn bằng chứng persistence đã biết trong phạm vi và thời gian quan sát X”**, thay vì **“hệ thống sạch 100%, không thể tái nhiễm”**.
+Write **"no evidence of known persistence within scope and observation window X,"** never **"system 100% clean, re-infection impossible."**
 
-### 2.4. Dòng thời gian của một ca điển hình
+### 2.4. Timeline of a Typical Case
 
 ~~~mermaid
 flowchart LR
@@ -82,77 +82,77 @@ flowchart LR
   H -- "Yes, with residual risk" --> I["Authorized sign-off\nand scheduled follow-up"]
 ~~~
 
-**Containment** có thể khiến traffic biến mất ngay cả khi cơ chế persistence vẫn tồn tại trên disk/control plane. Vì vậy phải kiểm tra **eradication và re-entry capability** trước khi đưa tài sản trở lại mạng.
+**Containment** can make traffic disappear while the persistence mechanism remains intact on disk or in the control plane. Always verify **eradication and re-entry removal** before returning assets to production.
 
-## 3. Bản đồ bề mặt persistence có ảnh hưởng đến network
+## 3. Mapping Persistence Surfaces Affecting the Network
 
-### 3.1. Endpoint và server
+### 3.1. Endpoints and Servers
 
-| Nhóm | Cơ chế/điều kiện cần xem | Bằng chứng phòng vệ |
+| Category | Mechanisms / Conditions to Inspect | Defensive Evidence |
 | --- | --- | --- |
-| **Startup/service** | Service/daemon, startup entries, scheduled tasks, agent launch | Host inventory, EDR timeline, startup configuration readback |
-| **Network listener** | Remote admin, unknown service, unexpected port binding | Process–socket mapping, listening address/interface, owner |
-| **Remote identity** | Local/domain accounts, SSH authorized keys, RDP/remote management ACL | User/group/key inventory, identity logins, access policy |
-| **Outbound process** | Process mở HTTPS/DNS/TCP/UDP kết nối lặp hoặc bất thường | EDR process lineage, DNS/proxy/flow correlation |
-| **Persistence by dependency** | Update scripts, plugins, service hooks, agents | Package/config integrity, service templates, trusted baseline |
-| **Credentials** | Tokens/passwords/certificates còn dùng được | IAM/secret store, revocation and authentication audit |
-| **Trusted persistence** | Compromised admin/automation tool đẩy config trở lại | Signed deployment, PAM and change-event audit |
+| **Startup / service** | Services/daemons, startup entries, scheduled tasks, agent launches | Host inventory, EDR timeline, startup config readback |
+| **Network listener** | Remote admin, unknown services, unexpected port bindings | Process–socket mappings, listen address/interface, owner |
+| **Remote identity** | Local/domain accounts, SSH authorized keys, RDP/remote management ACLs | User/group/key inventories, identity logins, access policy |
+| **Outbound process** | Processes opening repeated/unusual HTTPS/DNS/TCP/UDP connections | EDR process lineage, DNS/proxy/flow correlation |
+| **Dependency persistence** | Update scripts, plugins, service hooks, management agents | Package/config integrity, service templates, trusted baseline |
+| **Credentials** | Still-usable tokens, passwords, certificates | IAM/secret stores, revocation and auth audits |
+| **Trusted persistence** | Compromised admin/automation tools pushing tainted configs back | Signed deploys, PAM, and change-event audits |
 
-Không phải mọi **socket listening** là độc hại; phải so với baseline và service owner. Ngược lại, malware có thể **không listen** mà chỉ gọi outbound hoặc chờ trigger, nên chỉ quét port là không đủ.
+Not every **listening socket** is malicious—compare against baselines and owners. Conversely, malware may **never listen**, opening strictly outbound connections or waiting on triggers, so port scans alone miss outbound persistence.
 
-### 3.2. Identity/VPN và đường vào từ xa
+### 3.2. Identity / VPN and Remote Access Paths
 
-- **VPN accounts/tokens/certificates** còn active hoặc được tạo trái phép.
-- **SAML/OIDC/OAuth** refresh tokens, sessions, service principals và federation grants chưa bị hủy.
-- **SSH keys** được thêm vào account có thể truy cập qua bastion/VPN.
-- **Remote desktop/management** được bật ngoài quy trình.
-- **Firewall/SG/NACL/VPN policy** mở một route vào tài sản.
-- **PAM/jump host sessions** kéo dài hoặc session tokens còn hiệu lực.
-- **Remote access applications/agents** chưa được kiểm kê.
+- Active or unauthorized **VPN accounts, tokens, and certificates**.
+- Unrevoked **SAML/OIDC/OAuth** refresh tokens, sessions, service principals, and federation grants.
+- **SSH keys** planted in accounts reachable through bastions or VPNs.
+- Unapproved **remote desktop/management** listeners enabled out of process.
+- **Firewall/SG/NACL/VPN rules** opening direct paths to assets.
+- Long-lived **PAM/jump-host sessions** or surviving session tokens.
+- Uninventoried **remote-access apps or agents**.
 
-**Thu hồi một password không tự hủy mọi session/token/SSH key**; xử lý phải theo nhà cung cấp identity, VPN và application. Ngược lại, xóa một account cũng chưa chắc xóa hết service principals, delegated permissions hoặc trust configuration.
+**Rotating a password does not automatically kill sessions, tokens, or SSH keys**; handle each per identity, VPN, and application semantics. Likewise, deleting a user account may leave service principals, delegated permissions, or trust configurations intact.
 
-### 3.3. Thiết bị mạng và control plane
+### 3.3. Network Devices and Control Planes
 
-Một đối tượng có quyền quản trị mạng có thể để lại **đường điều khiển/tái truy cập** bằng sai lệch cấu hình. Bề mặt cần đánh giá:
+An actor holding network-admin privileges can leave behind **re-entry or control paths** via configuration drift. Inspect:
 
-- Firewall **allow/deny**, NAT, port forwarding, management ACL.
-- Routing/PBR, VPN peers/tunnels, remote access portal, split tunneling.
-- DNS resolver/forwarder, static host records, dynamic DNS, DNS policy.
-- Proxy/PAC/egress gateway routing, inspection bypass, certificate trust.
-- WAF/reverse proxy backend exposure hoặc direct-origin access.
-- Network-device admin users/keys, AAA/RADIUS/TACACS integration.
-- Syslog/NetFlow/IPFIX/exporter configuration và telemetry suppression.
-- IaC/controller policy templates tự đẩy cấu hình cũ trở lại.
+- Firewall **allow/deny rules**, NAT, port forwarding, management ACLs.
+- Routing/PBR, VPN peers/tunnels, remote-access portals, split tunneling.
+- DNS resolvers/forwarders, static host overrides, dynamic DNS, DNS policies.
+- Proxy/PAC/egress gateway routing, inspection bypasses, certificate trust stores.
+- WAF/reverse-proxy backend exposures or direct-origin access.
+- Local network-device admin users/keys, AAA/RADIUS/TACACS integrations.
+- Syslog/NetFlow/IPFIX exporter settings and telemetry suppression.
+- IaC/controller policy templates automatically pushing old rules back.
 
-**Lưu lượng im lặng không chứng minh một port-forward trái phép đã được xóa**. Cần diff config, readback ở tất cả devices/HA members và test reachability đúng đường.
+**Traffic silence does not prove an unauthorized port-forward was deleted.** Diff configs, perform readbacks across all HA members, and run reachability verification along exact paths.
 
-### 3.4. Cloud và Kubernetes
+### 3.4. Cloud and Kubernetes
 
-Cloud và container control planes có thể tạo lại tài nguyên dù instance/Pod hiện tại đã bị thay:
+Cloud and container control planes recreate resources even after current instances or Pods are terminated:
 
 - **IAM users/roles/access keys, service principals, trust policies, workload federation**.
-- **Automation schedules, managed functions, deployment hooks**, image/AMI/container templates.
-- Security groups, cloud network firewall, VPC routes, NAT/VPN/peering/PrivateLink-like endpoints.
-- **Compute instance/user-data/bootstrap templates** hoặc startup configurations.
-- Kubernetes **Deployments/DaemonSets/Jobs/CronJobs, admission webhooks, operators**, container image references.
-- ServiceAccount tokens, projected credentials, RBAC/ClusterRoleBindings, secrets access.
-- **Ingress/Gateway/Service LoadBalancer/NodePort**, network policy/CNI, service mesh mTLS rules.
-- CI/CD pipelines, GitOps reconciler và shared deployment credentials.
+- **Automation schedules, serverless/managed functions, deploy hooks**, machine images/AMIs/container templates.
+- Cloud security groups, network firewalls, VPC routes, NAT/VPN/peering/PrivateLink endpoints.
+- **Compute user-data/bootstrap templates** and startup scripts.
+- Kubernetes **Deployments, DaemonSets, Jobs, CronJobs, admission webhooks, operators**, and container image references.
+- ServiceAccount tokens, projected credentials, RBAC/ClusterRoleBindings, secret mounts.
+- **Ingress/Gateway/Service LoadBalancer/NodePort**, NetworkPolicies/CNI, and service-mesh mTLS rules.
+- CI/CD pipelines, GitOps reconcilers, and shared deploy credentials.
 
-Xóa một Pod có thể **không có tác dụng** nếu Deployment/CronJob template vẫn tạo Pod có image/config bị ảnh hưởng. Một cloud instance thay mới có thể tiếp tục bị truy cập nếu **IAM trust hoặc SG route** trái phép vẫn còn.
+Deleting a Pod achieves **nothing durable** if its Deployment or CronJob keeps spawning Pods from a tainted image/config. Rebuilding a cloud VM stays exposed if an unauthorized **IAM trust or SG rule** persists.
 
-### 3.5. DNS và cơ chế hẹn giờ
+### 3.5. DNS and Time-Triggered Mechanisms
 
-Một tên miền có thể xuất hiện trong:
+A domain may linger inside:
 
-- DNS cache, resolver logs, proxy allowlist hoặc application configuration.
-- Scheduled automation job/agent config hoặc service discovery.
-- DNS-based failover, dynamic records, CDN/cloud DNS, TTL và resolver policies.
+- DNS caches, resolver logs, proxy allowlists, or app configs.
+- Scheduled automation jobs, agent configs, or service discovery.
+- DNS failover records, dynamic DNS, CDN/cloud DNS, TTLs, and resolver policies.
 
-**Domain không được truy vấn trong một cửa sổ ngắn** chưa đủ loại trừ persistence hẹn giờ. Kiểm tra cả **scheduler/host config**, nguồn DNS, cache/TTL, đường DoH/DoT, direct IP và thời hạn quan sát.
+**Zero queries during a short window** cannot exclude time-triggered persistence. Inspect **host/scheduler configs**, DNS sources, cache/TTL, DoH/DoT paths, direct IPs, and observation length.
 
-### 3.6. Network persistence được quan sát ở đâu?
+### 3.6. Where Is Network Persistence Observed?
 
 ~~~mermaid
 flowchart TB
@@ -168,26 +168,26 @@ flowchart TB
   OBS -. "Traffic + mapping" .-> EGR
 ~~~
 
-Sơ đồ minh họa các **đường kiểm chứng**, không khẳng định mọi packet đi theo đúng một thứ tự. Trong môi trường cloud, Node NAT, hostNetwork, secondary CNI hoặc private peering có thể tạo đường không qua proxy kiểm soát dự kiến.
+This diagram shows **verification paths**, not a claim that every packet follows one linear hop order. In cloud environments, Node NAT, `hostNetwork`, secondary CNIs, or private VPC peering can bypass expected proxies.
 
-## 4. Xây giả thuyết điều tra và định nghĩa phạm vi
+## 4. Building Investigation Hypotheses and Defining Scope
 
-### 4.1. Không bắt đầu bằng một danh sách IOC vô hạn
+### 4.1. Never Start With an Endless IOC Hunt
 
-Thay vì săn tìm mọi IP/domain trên Internet, bắt đầu từ **case evidence**:
+Rather than chasing every arbitrary IP or domain on the Internet, start from **case evidence**:
 
-1. **Tài sản đầu tiên** phát hiện bất thường: host, Pod, user, device, service.
-2. **Quyền đã có khả năng bị sử dụng**: account, role, tokens, admin credential, VPN.
-3. **Tương tác mạng**: source process/IP/identity, domain/IP/port/protocol, thời điểm.
-4. **Đường đi**: DNS → proxy/gateway → NAT/cloud route → destination, kể cả alternate paths.
-5. **Có cơ chế persistence cụ thể nào?** service/task, key/account, trust policy, route, deployment template.
-6. **Tài sản phụ thuộc/liên quan**: cùng credential, subnet, image, cluster, VPC, region, vendor.
-7. **Khi nào sự cố bắt đầu?** initial compromise window, log retention, time sync.
-8. **Khi nào đã containment/eradication?** để xác định đoạn baseline sau xử lý.
+1. **Initial asset** showing anomalies: host, Pod, user, device, service.
+2. **Capabilities likely used:** accounts, roles, tokens, admin credentials, VPNs.
+3. **Network interactions:** source process/IP/identity, destination domain/IP/port/protocol, timestamps.
+4. **Traversals:** DNS → proxy/gateway → NAT/cloud route → destination, including alternate paths.
+5. **Specific persistence mechanisms?** service/task, key/account, trust policy, route, deploy template.
+6. **Linked/shared assets:** shared credentials, subnets, images, clusters, VPCs, regions, vendors.
+7. **Incident start window:** initial compromise window, log retention, clock sync.
+8. **Containment/eradication anchor:** establishes the post-remediation baseline period.
 
-Một địa chỉ IP/port đáng ngờ có thể thay đổi; nếu chỉ tìm IOC cũ, **cơ chế cấp lại quyền hoặc scheduled task** có thể còn. Cần ưu tiên **mechanism-centric verification**.
+Suspect IPs and ports rotate easily; searching solely for stale IOCs misses surviving **re-granting rules or scheduled tasks**. Prioritize **mechanism-centric verification**.
 
-### 4.2. Bảng scope cho mỗi giả thuyết
+### 4.2. Scoping Template Per Hypothesis
 
 ~~~text
 Hypothesis ID: H-01
@@ -212,41 +212,41 @@ Not sufficient alone:
   No IOC connection observed for 15 minutes
 ~~~
 
-### 4.3. Nhóm giả thuyết và phép chứng minh phù hợp
+### 4.3. Hypothesis Groups and Matching Verification Evidence
 
-| Giả thuyết | Cơ chế cần loại trừ | Readback/control evidence | Hoạt động cần quan sát |
+| Hypothesis | Mechanism to Exclude | Readback / Control Evidence | Activity to Monitor |
 | --- | --- | --- | --- |
-| **H1: outbound C2 tự khôi phục** | Service/task/agent + credential/route | Host integrity, startup entries, build/image | Process–socket, DNS/proxy/flow after restart |
-| **H2: remote inbound re-entry** | Account/SSH key/VPN/management ACL | Identity/key/SG/firewall lists | Login attempts/results, denied access |
-| **H3: cloud delegated access** | Access key, IAM role/trust, token/sessions | IAM diff, revocation state, cloud audit | New API calls from affected principals |
-| **H4: K8s re-deploy** | Deployment/CronJob/operator template | Workload spec, image digest, GitOps commit | Recreated Pods and network flows |
-| **H5: network-device backdoor path** | NAT/route/VPN/ACL/AAA config | Config diff, per-member readback | Reachability/flow via direct and alternate paths |
-| **H6: malicious DNS/proxy setting** | Resolver, DNS record, PAC/proxy route | Config and delegation validation | DNS/proxy destination and resolution history |
-| **H7: persistent identity federation** | OAuth grant, session refresh, workload trust | IdP/API grants, session revocation | Authentication and token issuance audit |
-| **H8: lateral movement foothold** | Remote account/service on another host | Cross-host inventory and access rights | East–west remote management/logon activity |
+| **H1: self-recovering outbound C2** | Service/task/agent + credential/route | Host integrity, startup entries, build/image | Process–socket, DNS/proxy/flows post-restart |
+| **H2: remote inbound re-entry** | Account/SSH key/VPN/management ACL | Identity/key/SG/firewall lists | Login attempts/outcomes, denied access |
+| **H3: cloud delegated access** | Access key, IAM role/trust, tokens/sessions | IAM diffs, revocation state, cloud audits | New API calls from implicated principals |
+| **H4: K8s re-deploy** | Deployment/CronJob/operator template | Workload specs, image digests, GitOps commits | Recreated Pods and network flows |
+| **H5: network-device backdoor path** | NAT/route/VPN/ACL/AAA configs | Config diffs, per-member readback | Reachability/flows on direct and alternate paths |
+| **H6: malicious DNS/proxy setting** | Resolver, DNS records, PAC/proxy routes | Config and delegation validation | DNS/proxy targets and resolution history |
+| **H7: persistent identity federation** | OAuth grants, session refresh, workload trust | IdP/API grants, session revocation | Auth and token-issuance audits |
+| **H8: lateral movement foothold** | Remote account/service on peer hosts | Cross-host inventories and access rights | East–west remote management/logon activity |
 
-Không phải ca sự cố nào cũng cần kiểm cả tám giả thuyết với cùng độ sâu. **Mở rộng scope theo evidence, asset criticality và attack path**, ghi lý do loại trừ/giới hạn từng hypothesis.
+Not every incident needs equal depth on all eight hypotheses. **Expand scope proportionally to evidence, asset criticality, and attack paths**, logging rationale for excluding or bounding each hypothesis.
 
-## 5. Chuẩn bị bằng chứng trước khi kết luận đã loại bỏ persistence
+## 5. Preparing Evidence Before Declaring Persistence Eliminated
 
-### 5.1. Thu thập trước khi làm biến mất dữ liệu dễ mất
+### 5.1. Collect Volatile Data Before Destruction
 
-Theo **quy trình forensic đã được phê duyệt**, cân nhắc bảo toàn:
+Following **approved forensic procedures**, consider preserving:
 
-- **Volatile state:** running processes, parent–child trees, sockets/listeners, active connections/sessions, memory capture khi cần và có quyền.
-- **Host logs:** process creation, service/scheduled-task changes, authentication, endpoint detection, local firewall và name-resolution history.
-- **Identity logs:** VPN/SSO/PAM, issuance of access/refresh tokens, service accounts, authorized keys và delegated access.
-- **Network telemetry:** DNS, proxy, firewall, IDS/IPS, flow/IPFIX, NAT translation, load balancer, egress gateway, cloud flow.
-- **Control plane:** firewall/route/NAT/SG/VPN/AAA, IAM/federation, Kubernetes controllers and admission, IaC revisions.
-- **Images/artifacts:** trusted image digest, software inventory, service/task definitions, disk snapshot, package integrity.
-- **Timeline:** detection, last confirmed attacker action, containment, rotation/revocation, rebuild, restart và return-to-service.
+- **Volatile state:** running processes, parent–child trees, sockets/listeners, active connections/sessions, memory captures where required and authorized.
+- **Host logs:** process creation, service/task edits, authentication, endpoint detections, host firewall, and DNS cache/resolution history.
+- **Identity logs:** VPN/SSO/PAM, access/refresh token issuance, service accounts, authorized keys, and delegated permissions.
+- **Network telemetry:** DNS, proxy, firewall, IDS/IPS, flow/IPFIX, NAT translations, load balancers, egress gateways, cloud flow logs.
+- **Control plane:** firewall/route/NAT/SG/VPN/AAA, IAM/federation, Kubernetes controllers and admission configs, IaC revisions.
+- **Images / artifacts:** trusted image digests, software inventories, service/task manifests, disk snapshots, package integrity checks.
+- **Timeline:** detection, last confirmed attacker activity, containment, rotation/revocation, rebuild, restart, and return-to-service.
 
-**Cô lập kịp thời để giảm thiệt hại có thể quan trọng hơn việc thu đủ mọi bằng chứng.** Incident commander cân nhắc tính khẩn cấp, regulatory requirements và mức độ phá hủy evidence khi shutdown/rebuild. Không kéo dài khả năng attacker truy cập chỉ để “có thêm log đẹp”.
+**Rapid containment to stop active damage often outweighs collecting every byte.** The Incident Commander balances urgency, regulatory duties, and evidence loss from shutdown/rebuild—never leave an attacker connected merely to capture "nicer logs."
 
-### 5.2. Biên bản evidence tối thiểu
+### 5.2. Minimum Evidence Record
 
 ~~~yaml
-# Dữ liệu giả lập: định dạng hồ sơ, không chứa secret/PCAP thật.
+# Synthetic data: case format illustration containing no real secrets/PCAPs.
 case_id: IR-NET-TRAINING-011
 hypothesis_id: H-01
 asset:
@@ -272,24 +272,24 @@ conclusion:
   analyst: incident-team
 ~~~
 
-Một case record nên tách **observed facts** (nguồn, timestamp, hoạt động) và **interpretation** (persistence hypothesis, severity). Không tự bổ sung giá trị **actor=attacker** hoặc **mechanism_removed=true** khi chưa kiểm chứng.
+Keep **observed facts** (source, timestamp, event) distinct from **interpretations** (persistence hypothesis, severity). Never fill in `actor=attacker` or `mechanism_removed=true` before verification.
 
-### 5.3. Chuỗi bảo quản chứng cứ và tính toàn vẹn
+### 5.3. Chain of Custody and Integrity
 
-Khi có thể cần forensic/legal:
+When forensic or legal use is possible:
 
-1. Ghi người/role thu thập, phương pháp, thời gian, timezone, thiết bị và quyền truy cập.
-2. Dùng **evidence store** có mã hóa, RBAC, retention, audit và khi cần **tamper-evident** controls.
-3. Lưu cryptographic checksum/hash của artifact được phép và **metadata** ở ngoài artifact.
-4. Không sửa nội dung gốc khi tạo bản phân tích; dùng working copy/redacted derivative.
-5. Phân biệt **raw packet/credential/memory** với metadata an toàn để đưa vào ticket.
-6. Ghi sự kiện evidence thiếu, sai clock hoặc collection failure.
+1. Record collector person/role, method, timestamp, timezone, host, and authorization.
+2. Store in an encrypted **evidence repository** with RBAC, retention, auditing, and **tamper-evident** controls where needed.
+3. Save cryptographic hashes/checksums of artifacts alongside external **metadata**.
+4. Never edit original files; work strictly on copies or redacted derivatives.
+5. Keep **raw packets, credentials, and memory dumps** separated from ticket-safe metadata.
+6. Log missing evidence, clock drift, and collection errors explicitly.
 
-Một checksum chỉ cho biết artifact không đổi **so với giá trị hash được ghi**, không tự chứng minh nguồn artifact trung thực hoặc quá trình thu thập không bị attacker kiểm soát. Có thể cần **independent source corroboration**.
+A checksum proves bytes remained unchanged **relative to the recorded hash**—not that the source was honest or uncompromised during capture. **Independent source corroboration** may be necessary.
 
-### 5.4. Đồng bộ thời gian và sự kiện sau khôi phục
+### 5.4. Time Sync and Post-Recovery Anchors
 
-Nhiều nguồn có timestamp khác nhau:
+Sources carry distinct timestamps:
 
 ~~~text
 Host EDR event time:          10:00:00 UTC
@@ -302,65 +302,65 @@ Case note:
   +/- clock offset measured and documented
 ~~~
 
-Để tìm persistence có chu kỳ dài, cần đặt các mốc:
+To catch long-period persistence, define clear milestones:
 
-- **T0:** last confirmed suspicious action/known compromise.
-- **T1:** containment bắt đầu.
-- **T2:** known mechanisms removed/identities revoked.
-- **T3:** asset rebuilt/recovered and network reconnected.
-- **T4:** monitoring window concluded and sign-off.
+- **T0:** last confirmed suspicious action / known compromise.
+- **T1:** containment initiated.
+- **T2:** known mechanisms removed / identities revoked.
+- **T3:** asset rebuilt/recovered and reconnected.
+- **T4:** observation window closed and sign-off recorded.
 
-Một kết nối tại **T2+** có thể bắt đầu **trước T2** hoặc đã bị NAT cache/session persistence giữ lại. Đối chiếu **flow/session start time, new connection attempts, app-layer operations và thiết bị stateful**. Không quy mọi byte sau T2 là kết nối mới.
+Connections seen at **T2+** may have started **before T2** or survived in NAT caches / long-lived sessions. Check **flow/session start times, fresh connection attempts, L7 operations, and stateful devices**—never assume every post-T2 byte is a new connection.
 
-### 5.5. Phân loại độ tin cậy của nguồn
+### 5.5. Source Reliability Classification
 
-| Nguồn bằng chứng | Điểm mạnh | Điểm yếu cần ghi |
+| Evidence Source | Strengths | Weaknesses to Note |
 | --- | --- | --- |
-| Host EDR có process lineage | Nối executable với network behavior | Sensor có thể offline/tampered, process attribution incomplete |
-| Forensic image/snapshot | Xem persistence configuration tại thời điểm capture | Không thấy cơ chế chỉ nằm ở cloud control plane |
-| Device config readback | Xác nhận rule/route/VPN hiện có | Không chứng minh actual packets hoặc compromised admin |
-| Identity provider audit | Thấy login/token grants/revocations | Một số sessions/third-party tokens khó revoke tức thì |
-| DNS/proxy logs | Thấy destinations/HTTP metadata theo path | DoH/direct IP/opaque TLS/unsupported protocols |
-| NetFlow/VPC flows | Thấy network tuples/bytes | NAT sampling, thiếu payload và process identity |
-| Packet capture | Quan sát packet/protocol tại sensor | Có thể bỏ lỡ paths, encryption che contents, privacy |
-| Egress policy negative test | Đo một path không cho phép | Không chứng minh mọi paths/identities bị deny |
-| Trusted rebuild/immutable image | Giảm khả năng host artifact cũ sống lại | Shared credentials/control plane có thể vẫn sai |
+| Host EDR with process lineage | Links executables to network activity | Agent may be offline/tampered; partial attribution |
+| Forensic image / snapshot | Shows persistence config at capture time | Misses purely cloud control-plane mechanisms |
+| Device config readback | Confirms active rules/routes/VPNs | Doesn't prove live packets or clean admins |
+| Identity provider audits | Tracks logins, token grants, revocations | Some sessions/third-party tokens lag revocation |
+| DNS / proxy logs | Captures targets and path HTTP metadata | Blind to DoH, direct IP, opaque TLS, unsupported protos |
+| NetFlow / VPC flows | Captures tuples and byte volumes | NAT sampling; lacks payloads and process identity |
+| Packet capture | Inspects exact packets/protocols at sensor | Can miss alternate paths; encryption hides content; privacy |
+| Egress policy negative test | Proves one unapproved path stays blocked | Doesn't cover every possible path or identity |
+| Trusted rebuild / immutable image | Cuts chance of lingering host artifacts | Shared credentials or control plane may still be tainted |
 
-**Không nên chọn một nguồn duy nhất làm “bằng chứng sạch”.** Dùng **ít nhất hai nguồn độc lập** khi tài sản/rủi ro đòi hỏi; mức độc lập thực tế phụ thuộc cùng control plane/agent/identity failure domains.
+**Never treat one single source as sufficient proof of cleanliness.** Require **at least two independent sources** where asset criticality or risk demands; true independence depends on sharing control-plane, agent, or identity failure domains.
 
-## 6. Network telemetry: tìm dấu hiệu tái kết nối sau remediation
+## 6. Network Telemetry: Hunting Post-Remediation Reconnections
 
-### 6.1. Lớp quan sát và câu hỏi tương ứng
+### 6.1. Observation Layers and Verification Questions
 
-| Layer | Đầu vào | Câu hỏi cần trả lời |
+| Layer | Inputs | Questions to Answer |
 | --- | --- | --- |
-| **DNS** | Resolver logs, answer/cache/DoH policy | Workload còn tìm tới host/domain nghi vấn không? |
-| **L3/L4** | Firewall, NetFlow/IPFIX, VPC flow, NACL/CNI | Có luồng/attempt mới tới IP/port ngoài allowlist? |
-| **NAT** | Translation/session logs | IP nguồn thực trước NAT là workload nào? |
-| **Proxy/SWG** | Destination hostname/SNI, HTTP method/status khi có quyền | Có attempts qua egress path được quản lý? |
-| **IDS/IPS** | Alerts, protocol anomalies, signatures | Có hành vi giống mẫu đáng ngờ không? |
-| **Endpoint** | Process–socket, DNS client, EDR | Process/binary/service nào tạo kết nối? |
-| **Identity/VPN** | Authentication and session logs | Account/key nào đang/từng tái truy cập? |
-| **Cloud/K8s** | API audit, workload identities, resource creation | Có cấu hình/tài nguyên tự tái tạo đường truy cập? |
+| **DNS** | Resolver logs, answers/caches/DoH policies | Does the workload still resolve suspect hosts/domains? |
+| **L3 / L4** | Firewalls, NetFlow/IPFIX, VPC flows, NACLs/CNIs | Any new flows/attempts toward non-allowlisted IPs/ports? |
+| **NAT** | Translation / session logs | Which internal workload sits behind that pre-NAT IP? |
+| **Proxy / SWG** | Destination hostname/SNI, HTTP methods/statuses when permitted | Any attempts through managed egress? |
+| **IDS / IPS** | Alerts, protocol anomalies, signatures | Any behavior matching suspicious patterns? |
+| **Endpoint** | Process–socket, DNS client, EDR | Which process/binary/service opened the connection? |
+| **Identity / VPN** | Auth and session logs | Which accounts/keys logged in or reconnected? |
+| **Cloud / K8s** | API audits, workload identities, resource events | Are configs or templates recreating access paths? |
 
-**Không thấy một IOC trên proxy** không có nghĩa host không kết nối trực tiếp qua NAT/VPN/IPv6/secondary network. Phải kiểm tra **coverage path** và chéo dữ liệu host/flow.
+**Absence of an IOC at the proxy** does not mean hosts aren't escaping directly over NAT, VPN, IPv6, or secondary networks. Always verify **path coverage** against host/flow logs.
 
-### 6.2. Beaconing: dấu hiệu cần phân tích, không phải bằng chứng tuyệt đối
+### 6.2. Beaconing: Signal to Analyze, Never Absolute Proof
 
-Một chuỗi outbound connection lặp đều có thể phát sinh từ **monitoring agent, backup, auto-update, health check, service discovery** hoặc C2. Phân tích:
+Repeated outbound connections can come from **monitoring agents, backups, auto-updaters, health checks, service discovery**, or C2. Analyze:
 
-- **Periodicity:** khoảng cách các events, có jitter hay chỉ do timer?
-- **Destination novelty:** endpoint mới so với baseline/owner registry.
-- **Process parentage:** tiến trình nào tạo connection, đường dẫn/signature/image digest.
-- **Protocol/port:** HTTP(S)/DNS/QUIC/custom, phù hợp workload không?
-- **Byte pattern:** kích thước payload tương tự và flow direction.
-- **Timing context:** hoạt động sau reboot/redeploy/rotation có quay lại?
-- **Behavior context:** có service/task auto-start hoặc newly added network identity?
-- **Cross-host correlation:** nhiều hosts cùng chu kỳ/domain, có common approved agent không?
+- **Periodicity:** intervals between events, jitter vs. fixed timer?
+- **Destination novelty:** new endpoint compared to baselines/registries.
+- **Process parentage:** spawning binary, path, signature, image digest.
+- **Protocol / port:** HTTP(S)/DNS/QUIC/custom—does it match the workload?
+- **Byte patterns:** consistent payload sizes and flow symmetry.
+- **Timing context:** did it resume right after reboot, redeploy, or rotation?
+- **Behavioral context:** paired with autostart tasks or newly granted network identities?
+- **Cross-host correlation:** do multiple hosts beacon identically via a known approved agent?
 
-**Jitter không phải dấu hiệu đặc quyền của attacker**, và phiên TLS encrypted có thể làm byte pattern khó giải thích. Không quét nội dung bí mật của người dùng chỉ để đo periodicity; dùng metadata trong phạm vi được phép.
+**Jitter is not exclusive to attackers**, and encrypted TLS masks payload patterns. Never decrypt user private content just to check periodicity; stick to authorized metadata.
 
-### 6.3. Một bảng flow giả lập
+### 6.3. Simulated Flow Table
 
 ~~~text
 Asset: host-027
@@ -377,145 +377,145 @@ Window: 2026-11-28 00:00–06:00 UTC
 03:15–06:00 no observed new attempts to this IOC
 ~~~
 
-Giả thuyết có ích: **sau T1, một mechanism vẫn cố kết nối dù network deny**; sau T2 số attempts giảm. Nhưng từ 03:15 đến 06:00 **chưa đủ chứng minh** mọi persistence đã hết: phải xem **task/service removal, credential rights, interval > longest duty cycle, sensors alive và destinations có thể thay đổi**. Dữ liệu trên là tổng hợp, không phải hướng dẫn tạo beacon.
+Useful working conclusion: **post-T1, a mechanism kept attempting connections despite network denies**; post-T2 attempts stopped. Yet 03:15–06:00 alone **cannot prove all persistence is gone**: verify **task/service deletion, credential rights, monitoring longer than the longest duty cycle, sensor health, and rotating destinations**. Synthetic example only, not beacon design instructions.
 
-### 6.4. DNS evidence và những điều không thể kết luận
+### 6.4. DNS Evidence and Its Analytical Limits
 
-Một truy vấn DNS đến domain đáng ngờ sau T2 có thể đến từ:
+A DNS query to a suspect domain after T2 may come from:
 
-- Browser/OS DNS cache refresh hoặc prefetch.
-- Service discovery/monitoring/sandbox.
-- Application process cũ còn chạy.
-- Scheduled task chưa xóa.
-- Công cụ IR kiểm tra indicator trên sandbox (nếu có và được phê duyệt).
+- Browser/OS DNS cache refresh or prefetching.
+- Service discovery, monitoring, or sandbox checks.
+- A lingering old application process.
+- An unremoved scheduled task.
+- Authorized IR sandbox verification tooling.
 
-Quy trình:
+Workflow:
 
-1. Gắn resolver query với **client identity/source IP và event time**.
-2. Kiểm tra **process attribution** nếu EDR/DNS client telemetry hỗ trợ.
-3. Xác định query có dẫn tới **actual connection** không.
-4. Kiểm tra DNS response, TTL/cached mapping, split-horizon/forwarding.
-5. Xem DoH/DoT/direct IP paths ngoài visibility.
-6. Phân loại expected vs suspicious theo **business owner và host baseline**.
+1. Bind resolver query to **client identity/source IP and event timestamp**.
+2. Check **process attribution** if EDR/DNS client telemetry supports it.
+3. Verify whether the lookup led to an **actual connection**.
+4. Inspect DNS answers, TTL/caches, split-horizon, and forwarding.
+5. Check DoH/DoT/direct-IP blind spots outside resolver visibility.
+6. Separate expected from suspicious using **business owners and baselines**.
 
-**DNS query không tương đương thành công kết nối C2**, và một IP trong DNS answer không xác nhận đó là network path thực được dùng.
+**A DNS query does not prove successful C2 connection**, and an IP in a DNS response does not guarantee that path carried traffic.
 
-### 6.5. TLS/SNI, QUIC và encrypted payload
+### 6.5. TLS/SNI, QUIC, and Encrypted Payloads
 
-Network sensors có thể quan sát **destination IP, port, timing, packet counts, TLS handshake metadata/SNI khi có**, nhưng:
+Network sensors observe **destination IPs, ports, timing, packet counts, and TLS handshake/SNI metadata** when exposed, yet:
 
-- TLS 1.3, ECH, certificate pinning, DoH/DoT và QUIC/HTTP3 có thể làm một số metadata không hiện/khó phân tích.
-- CDN/shared IP có thể phục vụ nhiều hosts; IP match không đủ định danh recipient.
-- Không phải mọi phiên TLS có HTTP; opaque TCP/custom protocol khác.
-- TLS traffic đến một trusted SaaS vẫn có thể là persistence nếu identity/endpoint bị lạm dụng, nhưng **nội dung không thể tự suy từ bytes**.
-- Process attribution và cloud/provider audit giúp giải thích những trường hợp encrypted traffic.
+- TLS 1.3, ECH, certificate pinning, DoH/DoT, and QUIC/HTTP3 obscure or complicate metadata inspection.
+- CDNs and shared IPs serve many unrelated tenants; IP match alone never proves recipient identity.
+- Not all TLS streams carry HTTP; opaque TCP/custom protocols differ.
+- TLS connections to a legitimate SaaS provider can still serve persistence if an identity/endpoint is abused, though **byte counts cannot reveal content**.
+- Process lineage and cloud/provider audits resolve ambiguity on encrypted links.
 
-Không tắt TLS verification, ép giải mã lưu lượng của người khác hoặc thu credential thật để chứng minh host “sạch”. Nếu cần TLS inspection, phải có **authority, privacy review và scope rõ**.
+Never disable TLS verification, decrypt unauthorized third-party traffic, or capture live user credentials to prove a host "clean." Any TLS inspection requires **explicit authority, privacy review, and tight scoping**.
 
-### 6.6. NAT, IPv6 và các đường không qua sensor
+### 6.6. NAT, IPv6, and Paths Bypassing Sensors
 
-Một cloud NAT public IP có thể đại diện hàng trăm Pods/instances. Vì thế:
+One cloud NAT public IP may front hundreds of Pods or instances. Therefore:
 
-- Join NAT records với **source Pod/VM identity, source port, translated port, timestamp**.
-- Với overlay CNI, cloud flow có thể chỉ thấy **node/tunnel IP**.
-- Xem **IPv4 lẫn IPv6** nếu dual-stack.
-- Kiểm tra **secondary interfaces, hostNetwork, VPN, private VPC peering, direct egress bypass**.
-- Kiểm tra sensors ở **cả primary và failover/DR path**.
-- Ghi rõ NetFlow/IPFIX sampling, flow aggregation, session timeouts.
+- Join NAT logs using **source Pod/VM identity, source port, translated port, and timestamp**.
+- Under overlay CNIs, cloud flow logs may see only **node or tunnel IPs**.
+- Inspect **both IPv4 and IPv6** in dual-stack networks.
+- Check **secondary interfaces, `hostNetwork`, VPNs, private VPC peering, and direct egress bypasses**.
+- Verify sensors on **both primary and failover/DR paths**.
+- Document NetFlow/IPFIX sampling, aggregation intervals, and session timeouts.
 
-Một lượng lớn traffic được ghi tại NAT sau T2 **không quy kết được source** nếu không có translation mapping. Khi thiếu mapping, báo **attribution unknown** và tìm thêm CNI/host logs.
+Heavy post-T2 traffic seen at a NAT gateway **cannot be attributed to a workload** without translation logs. Wherever mappings are absent, report **attribution unknown** and pull CNI/host logs.
 
-### 6.7. So sánh baseline trước/sau theo loại workload
+### 6.7. Comparing Pre/Post Baselines by Workload Type
 
-Không dùng một baseline cố định cho mọi host. Ví dụ:
+Never apply one generic baseline across all hosts. Examples:
 
-| Workload | Outbound bình thường | Dấu hiệu lệch cần điều tra |
+| Workload | Normal Outbound Profile | Deviations to Investigate |
 | --- | --- | --- |
-| Frontend API | Approved auth/backend endpoints, metrics | New external host, unusual long-lived tunnel |
-| Database | Backup/replication/monitoring | Internet egress mới, unauthorized management peer |
-| Build runner | Registries/package repos theo job | Secret manager access + unexpected exfil destination |
-| DNS resolver | Upstream DNS, known forwarding peers | Unapproved DoH/forwarder, config drift |
-| VPN gateway | Registered peers/identity provider | Unknown tunnel peer, admin account changes |
-| Kubernetes node | Control plane, registries, monitoring | Host-level connection not attributable to workloads |
+| Frontend API | Approved auth/backend endpoints, metrics | New external hosts, unusual long-lived tunnels |
+| Database | Backups, replication, monitoring | New Internet egress, unauthorized admin peers |
+| Build runner | Registries and package repos per job | Secret-manager hits + unexpected exfil targets |
+| DNS resolver | Upstream DNS, known forwarders | Unapproved DoH/forwarders, config drift |
+| VPN gateway | Registered peers / identity provider | Unknown tunnel peers, admin account edits |
+| Kubernetes node | Control plane, registries, monitoring | Host-level sockets unattributed to any workload |
 
-Một application deployment hợp lệ có thể làm destination set thay đổi; cần **change ticket, release notes và owner attribution** trước khi gọi IOC. Ngược lại, accepted change vẫn có thể tạo security regression nếu route/identity scope quá rộng.
+Legitimate deployments change destination sets routinely; verify **change tickets, release notes, and owners** before flagging IOCs. Conversely, approved changes can still introduce regressions if routes or identities open too widely.
 
-## 7. Kiểm chứng trên endpoint: cơ chế khởi chạy và process–socket
+## 7. Endpoint Verification: Startup Mechanisms and Process–Socket State
 
-### 7.1. Vì sao phải quay về host?
+### 7.1. Why Always Return to the Host?
 
-Flow logs có thể cho thấy một kết nối kết thúc, nhưng không trả lời **tiến trình nào dự kiến tạo nó sau reboot**. Trong một số ca, attacker foothold là process đang chạy; trong ca khác, chính **scheduled job, service registry, remote access key hoặc template** mới là cơ chế lâu dài. Do đó host inspection phải kết hợp:
+Flow logs show when a connection closed, not **which mechanism will relaunch it after reboot**. Sometimes the foothold is a live process; other times a **scheduled job, service registry entry, SSH key, or launch template** provides durable persistence. Host verification must check:
 
-- **Processes:** executable, parent, signer/hash, command line đã khử bí mật, user/service identity.
-- **Sockets:** local bind, remote peer, protocol, process owner, state, listen vs established.
-- **Startup/autostart:** system services, scheduled tasks, user-session startup, service dependencies.
-- **Application/runtime artifacts:** startup config, extension/plugin, agent config, package inventory.
-- **Authentication:** local/domain users, groups, SSH authorized keys, RDP/remote access config.
-- **Security agent:** EDR healthy, policy current, tamper protection và historical alerts.
-- **System integrity:** verified image/package hashes, trusted boot/rebuild evidence khi cần.
+- **Processes:** executable path, parent, signer/hash, redacted command line, user/service identity.
+- **Sockets:** local bind, remote peer, protocol, owning process, listen vs. established state.
+- **Startup / autostart:** system services, scheduled tasks, user-session startups, service dependencies.
+- **App / runtime artifacts:** startup configs, extensions/plugins, agent configs, package inventories.
+- **Authentication:** local/domain users, groups, SSH authorized keys, RDP/remote-management ACLs.
+- **Security agent:** EDR health, current policy, tamper protection, historical alerts.
+- **System integrity:** verified image/package hashes, trusted boot/rebuild records where applicable.
 
-**Một số persistence không thể xác nhận đã bị xóa chỉ bằng snapshot lúc runtime**, ví dụ một cron job chưa đến lịch, hệ thống đang offline hoặc Cloud controller sẽ tái tạo service sau một sự kiện. Kiểm cả **declarative state và trigger paths**.
+**Some persistence cannot be confirmed gone via a live runtime snapshot alone**—such as an un-triggered cron job, offline host, or cloud controller set to respawn the service. Inspect both **declarative state and trigger paths**.
 
-### 7.2. Kiểm tra Linux read-only trong môi trường được quản lý
+### 7.2. Read-Only Linux Checks in Managed Environments
 
-Các lệnh minh họa, **chỉ trên host thuộc quyền quản trị** và khi không làm ảnh hưởng quy trình forensic:
+Illustrative commands, strictly on **hosts you administer** and only when safe for forensic workflows:
 
 ~~~bash
-# Socket/listener với PID/process, có thể cần quyền phù hợp.
+# Sockets/listeners with PIDs and processes; may require elevated read privileges.
 ss -tulpen
 ss -tunap
 
-# Liệt kê services và trạng thái hiện tại.
+# List systemd units and current service states.
 systemctl list-units --type=service --all
 systemctl list-unit-files --type=service
 
-# Timer/scheduler do systemd quản lý.
+# Timers/schedulers managed by systemd.
 systemctl list-timers --all
 
-# Xem những processes đang chạy và lineage cơ bản.
+# Running processes and basic lineage.
 ps -eo pid,ppid,user,etime,comm,args
 
-# Danh sách interface và routing để hiểu network path.
+# Interfaces and routing tables for network-path context.
 ip -brief address
 ip route show
 ip -6 route show
 ~~~
 
-Lưu ý:
+Caveats:
 
-- Những lệnh đọc trên có thể làm lộ **token trong command line/process environment** nếu phần mềm cấu hình sai. **Không copy output nguyên bản** vào chat/ticket không được bảo vệ.
-- Những gì thấy trong **ss/ps** chỉ là snapshot tại thời điểm chạy; kết nối ngắn có thể đã biến mất.
-- **systemctl** không bao quát toàn bộ startup/job mechanisms; có thể cần kiểm tra scheduler khác, container runtime, application-level schedules bằng EDR và asset owner.
-- Một process lạ không mặc định độc hại; đối chiếu với **package signing/hashes, deployment artifacts, CMDB và change history**.
+- Read commands may expose **tokens inside CLI args or process environments** on misconfigured software. **Never paste raw output verbatim** into unredacted chat or tickets.
+- **`ss` / `ps` capture only a point-in-time snapshot**; brief connections finish between polls.
+- **`systemctl` misses non-systemd schedulers**, container runtimes, cron/at, and app-level timers—correlate with EDR and asset owners.
+- Unfamiliar process names are not automatically malicious; verify against **package signatures/hashes, deploy records, CMDB, and change logs**.
 
-### 7.3. Kiểm tra Windows read-only theo chính sách vận hành
+### 7.3. Read-Only Windows Checks Under Operational Policy
 
 ~~~powershell
-# TCP connections và listening sockets, có owning process IDs.
+# TCP connections and listening sockets with owning PIDs.
 Get-NetTCPConnection | Select-Object LocalAddress,LocalPort,
   RemoteAddress,RemotePort,State,OwningProcess
 
-# UDP endpoints; UDP không có khái niệm ESTABLISHED giống TCP.
+# UDP endpoints; UDP lacks TCP-style ESTABLISHED state.
 Get-NetUDPEndpoint | Select-Object LocalAddress,LocalPort,OwningProcess
 
-# Services, trạng thái và startup type.
+# Services, live states, and startup types.
 Get-CimInstance Win32_Service |
   Select-Object Name,State,StartMode,PathName,StartName
 
-# Scheduled tasks, chỉ đọc thông tin theo quyền hiện có.
+# Scheduled tasks, read-only within current privileges.
 Get-ScheduledTask |
   Select-Object TaskName,TaskPath,State
 
-# Firewall profiles và quy tắc hiện có.
+# Active firewall profiles and rules.
 Get-NetFirewallProfile
 Get-NetFirewallRule | Select-Object DisplayName,Enabled,Direction,Action
 ~~~
 
-Trong Windows, **Get-NetTCPConnection** không tự cung cấp đầy đủ process command line/signature; cần join process ID với source EDR/OS audit. Task/service paths cũng có thể chứa credential hay nội dung riêng tư; phải bảo vệ dữ liệu thu thập. Không thay đổi service/task khi đang bảo toàn chứng cứ nếu chưa có approval.
+On Windows, **`Get-NetTCPConnection`** does not include full command lines or signatures; join PIDs against EDR or OS process audits. Task/service paths may also hold credentials or private arguments—protect collected output and avoid modifying services/tasks unapproved during preservation.
 
-### 7.4. Process–socket correlation cần lịch sử, không chỉ ảnh chụp
+### 7.4. Process–Socket Correlation Needs History, Not Just Snapshots
 
-Một điều tra tốt liên kết:
+A thorough check links:
 
 ~~~text
 Host: app-027 (asset identity)
@@ -530,52 +530,52 @@ Proxy/flow: connection observed, TLS valid
 Purpose: unknown; owner validation required
 ~~~
 
-**Process name là bằng chứng yếu** nếu binary có thể đổi tên hoặc một signed process được dùng sai mục đích. Cần kiểm **integrity, origin/deployment, command line, loaded extensions, authorization và lịch sử hành vi** khi incident scope yêu cầu.
+**Process names are weak evidence** when binaries can be renamed or signed LOLBins abused. Check **integrity, provenance/deployment, command lines, loaded extensions, authorization, and behavioral history** per incident scope.
 
-### 7.5. Kiểm tra reboot/restart mà không phá production
+### 7.5. Testing Restarts/Reboots Without Breaking Production
 
-Đối với nghi persistence bằng startup:
+For suspected startup persistence:
 
-1. Xác nhận **mechanism đã được loại bỏ**, hoặc rebuild host từ **trusted image**.
-2. Xác minh process/socket/identity state trên host sau remediation.
-3. Nếu cần kiểm thử restart, lên kế hoạch trong **sandbox hoặc maintenance window được phê duyệt**, có recovery owner.
-4. Xem service/task **có tự xuất hiện trở lại** không; kiểm tra IaC/config management/deployment controller.
-5. Theo dõi **network event sau restart**, gồm source identity và destinations được phép.
-6. Chạy **approved positive tests** cho nghiệp vụ, tránh “khôi phục bảo mật” bằng cách cắt tất cả mạng.
+1. Confirm the **mechanism is removed** or rebuild from a **trusted image**.
+2. Verify clean host process, socket, and identity states post-remediation.
+3. If restart verification is needed, run it in a **sandbox or approved maintenance window** with a recovery owner.
+4. Check whether removed services/tasks **respawn**; audit IaC, config management, and deployment controllers.
+5. Watch **post-restart network telemetry**, confirming source identities and allowed destinations.
+6. Run **approved positive business checks**—avoid "securing" hosts by severing all connectivity.
 
-Không cố tình reboot một host đang chạy giao dịch nhạy cảm chỉ để có thêm dữ liệu nếu có phương án read-only/reimage canary tốt hơn.
+Never intentionally reboot a transaction-critical host just for extra telemetry when a read-only check or canary rebuild serves better.
 
-### 7.6. Khi host không còn đáng tin
+### 7.6. When the Host Can No Longer Be Trusted
 
-Nếu attacker có **đặc quyền cao** hoặc nghi can thiệp vào security sensor/OS:
+If attackers held **high privileges** or tampered with security agents/OS internals:
 
-- **In-place cleanup** có thể không đủ confidence.
-- Cân nhắc **rebuild/reimage từ image được xác minh**, không chỉ xóa IOC file.
-- Kiểm **boot configuration, image provenance, deployment pipeline và external configuration**.
-- Rotate/revoke **secrets và identities mà host có thể truy cập**.
-- Xem **adjacent systems/shared storage** để tránh recontamination.
-- Chỉ kết nối lại mạng khi control plane và egress/ingress policies đã được xác thực.
+- **In-place cleanup** lacks sufficient confidence.
+- Favor **trusted rebuild/reimage from verified golden images** over deleting isolated IOC files.
+- Verify **boot configs, image provenance, CI pipelines, and external configs**.
+- Rotate/revoke **secrets and identities accessible from that host**.
+- Inspect **adjacent systems and shared storage** to prevent recontamination.
+- Reconnect to production networks only after verifying control planes and ingress/egress rules.
 
-**Reimage host không khôi phục an toàn nếu tài khoản VPN/cloud IAM key hoặc Kubernetes controller bị sửa vẫn còn quyền tái xâm nhập.**
+**Reimaging a host cannot restore safety if altered VPN credentials, cloud IAM keys, or Kubernetes controllers still hold re-entry rights.**
 
-## 8. Xác nhận không còn đường re-entry qua identity, VPN và remote management
+## 8. Confirming Zero Re-Entry Paths Across Identity, VPN, and Remote Access
 
-### 8.1. Identity là một đường mạng ngay cả khi không có beacon
+### 8.1. Identity Is a Network Path Even Without a Beacon
 
-Một attacker có thể không cần agent chạy trên máy nếu giữ được **remote credential, session, key hoặc federation trust** để đăng nhập lại. Kiểm tra:
+An attacker needs zero malware running on hosts if a **remote credential, session, key, or federation trust** permits fresh logins. Audit:
 
-- Identity provider **users, groups, roles, sign-in history, MFA enrollments, recovery methods**.
+- Identity provider **users, groups, roles, sign-in logs, MFA enrollments, recovery methods**.
 - OAuth/OIDC **refresh sessions, app registrations, consent grants, client credentials**.
-- VPN **accounts, assigned profiles, device certificates, sessions, peer configurations**.
-- SSH **authorized keys**, bastion authorized principals, access groups, key rotation.
-- RDP/remote management **allowlists, PAM sessions, gateways và privileged groups**.
-- Cloud **access keys, assumed roles, cross-account trusts, token issuance and resource grants**.
-- Local/admin accounts trên firewall/router/hypervisor.
-- Secrets manager **read permissions** và credential issuance logs.
+- VPN **accounts, assigned profiles, device certs, active sessions, peer configs**.
+- SSH **authorized keys**, bastion principals, access groups, key rotation.
+- RDP / remote management **allowlists, PAM sessions, gateways, privileged groups**.
+- Cloud **access keys, assumed roles, cross-account trusts, token grants, resource policies**.
+- Local admin accounts on **firewalls, routers, and hypervisors**.
+- Secrets manager **read permissions** and credential issuance audits.
 
-**MFA enable không chứng minh mọi old refresh token/session đã bị revoke**. Mỗi nền tảng có semantics riêng về access tokens, refresh tokens, federation và session lifetimes; ghi rõ những thứ **đã revoke**, **đang chờ TTL** và **không thể revoke tức thời**.
+**Enabling MFA does not automatically invalidate pre-existing refresh tokens or sessions.** Token, refresh, federation, and session-revocation behaviors vary by vendor—track explicitly what is **revoked**, **waiting on TTL**, and **not immediately revocable**.
 
-### 8.2. Inventory quyền truy cập từ xa
+### 8.2. Remote-Access Entitlement Inventory
 
 ~~~text
 Identity record:
@@ -593,48 +593,48 @@ Identity record:
   Incident action: rotate/revoke compromised rights if scoped
 ~~~
 
-Một principal có thể có **tên hợp lệ** nhưng privilege hoặc trust policy bị mở rộng, cho phép caller không đúng nguồn xin token. Do đó phải so **trust configuration, issuer/audience, role bindings và permission policies**, không chỉ user list.
+A **valid-looking principal name** may conceal widened privileges or trust conditions allowing unapproved callers to mint tokens. Audit **trust policies, issuer/audience claims, role bindings, and permission policies**, beyond user rosters alone.
 
-### 8.3. Kiểm tra VPN sau containment
+### 8.3. Post-Containment VPN Verification
 
-Một chuỗi kiểm chứng:
+Verification sequence:
 
-1. Lưu danh sách **VPN peer profiles/accounts/certificates** và session states tại T1/T2.
-2. Đối chiếu trước/sau với **known-good inventory** và approved changes.
-3. Vô hiệu hóa/revoke credentials hoặc peers liên quan, theo IR authority.
-4. Kiểm tra **active sessions/tunnels** đã được chấm dứt hoặc đưa về trạng thái được duyệt.
-5. Verify **authorization rules, split-tunnel profiles, management access**, không chỉ VPN login.
-6. Xem VPN logs, IdP, firewall flows và remote management usage trong monitoring window.
-7. Kiểm thử **negative login/reachability** qua test identity được cấp riêng, không thử sử dụng compromised credential thật trên Internet.
+1. Snapshot **VPN peer profiles, accounts, certificates**, and live sessions at T1/T2.
+2. Diff before/after against **known-good inventories** and approved changes.
+3. Disable/revoke implicated credentials or peers under IR authority.
+4. Confirm **active sessions/tunnels** terminated or match approved state.
+5. Verify **authorization rules, split-tunnel profiles, and management access**—not login checks alone.
+6. Monitor VPN, IdP, firewall, and remote-admin logs across the observation window.
+7. Run **negative auth/reachability tests** using dedicated authorized test identities—never test live compromised credentials over the Internet.
 
-Một “VPN login failed” chưa chứng minh **mọi đường remote access** đã bị vô hiệu, và một tunnel được thiết lập không mặc định malicious nếu đó là site-to-site tunnel có owner.
+A single "VPN login failed" does not prove **all remote paths** are shut, nor is an active site-to-site tunnel malicious if owned by operations.
 
-### 8.4. SSH key và service account quyền cao
+### 8.4. SSH Keys and Privileged Service Accounts
 
-Một trong các rủi ro là **authorized key hoặc service account** vẫn được chấp nhận dù password đã đổi. Kiểm chứng:
+A classic trap is leaving an **authorized SSH key or service token** valid after changing passwords. Verify:
 
-- Inventory keys/certificates được cấp phép, **fingerprints và owners**.
-- Unix/Windows local auth mappings, group privileges và inherited access.
-- Bastion/PAM and SSH CA configurations, trusted principals, cert expiration.
-- SSH host/access logs và key usage timestamps nếu ghi nhận được.
-- **Revocation/reissue** theo chính sách thay vì xóa ngẫu nhiên keys của hệ thống.
-- Automation dependencies dùng key đó để tránh outage ngoài kiểm soát.
+- Authorized keys/certs inventory, **fingerprints, and owners**.
+- Unix/Windows local auth mappings, group memberships, inherited rights.
+- Bastion/PAM and SSH CA configs, trusted principals, cert lifetimes.
+- SSH daemon/access logs and last key-use timestamps where logged.
+- **Policy-driven revocation/reissue** rather than blindly wiping critical system keys.
+- Automation dependencies using those keys to avoid accidental outages.
 
-Không công bố raw private keys hoặc recovery codes trong hồ sơ IR. Public key fingerprints không tương đương private key nhưng vẫn là asset metadata cần quản lý.
+Never paste raw private keys or recovery codes into IR tickets. Public key fingerprints are safe metadata yet still require controlled tracking.
 
-### 8.5. OAuth/API và các kết nối SaaS
+### 8.5. OAuth / API and SaaS Integrations
 
-SaaS connectors/webhooks/service apps có thể có:
+SaaS connectors, webhooks, and service apps often hold:
 
-- Long-lived refresh token hoặc API key.
-- OAuth consent grant với scope rộng.
-- Webhook callback URLs và signing key.
-- Access đến storage/logging workspace hoặc CI repository.
-- Cross-tenant integration chưa được review.
+- Long-lived refresh tokens or static API keys.
+- Over-scoped OAuth consent grants.
+- Webhook callback URLs and signing keys.
+- Access to storage/logging workspaces or CI repos.
+- Unreviewed cross-tenant integrations.
 
-Để xác nhận hết re-entry, kiểm tra **application registrations, grants, tokens, webhooks và audit recipient**. Tắt một endpoint có thể chỉ chặn một route; **API token còn hiệu lực** có thể được dùng từ route khác. Revoke/rotate và giảm scope theo provider guidance.
+To close re-entry, audit **app registrations, grants, tokens, webhooks, and audit recipients**. Blocking one API endpoint leaves **valid API tokens** usable from other paths; revoke/rotate and down-scope per vendor docs.
 
-### 8.6. Điều kiện sign-off cho identity persistence
+### 8.6. Identity Persistence Sign-Off Criteria
 
 ~~~text
 [ ] All incident-affected principals enumerated
@@ -649,55 +649,55 @@ SaaS connectors/webhooks/service apps có thể có:
 [ ] Residual provider TTL/unknowns recorded with owner
 ~~~
 
-**Không kết luận “không còn persistence” nếu chỉ thay password** mà vẫn chưa xem các delegated authorizations hoặc service account tokens đã bị nghi compromise.
+**Never claim "persistence eliminated" after a simple password reset** if delegated grants or implicated service-account tokens went uninspected.
 
-## 9. Xác nhận firewall, NAT, routing, DNS và thiết bị mạng không giữ đường truy cập trái phép
+## 9. Verifying Firewalls, NAT, Routing, DNS, and Network Gear Hold No Unauthorized Paths
 
-### 9.1. “Không có kết nối” khác “không còn đường”
+### 9.1. "Zero Connections Seen" Differs From "No Path Remains"
 
-Một firewall có thể cho phép inbound TCP đến một admin service dù hiện chưa có client sử dụng. Một VPN profile có thể sẵn sàng cấp session. Một DNS record có thể trỏ tới endpoint mới nhưng resolver chưa truy vấn. Do đó network persistence verification cần:
+A firewall rule can stay open to an admin port even while no client connects today. A dormant VPN profile can remain ready to issue tunnels. A tampered DNS override can wait until queried. Network path verification therefore requires:
 
-- **Configuration diff:** trước/sau incident, so với approved source of truth.
-- **Per-device effective readback:** active/standby HA, vùng/VDOM/VRF/VPC/policy contexts.
-- **Route reachability:** Internet, partner networks, management, private peering, IPv6, secondary interfaces.
-- **Traffic evidence:** observed inbound/outbound sessions và negative/positive tests.
-- **Approval and owner:** xác minh không có ngoại lệ không được duyệt hoặc tự khôi phục.
-- **Telemetry:** config audit, session logs, NetFlow, DNS, IPS/WAF, collector heartbeat.
+- **Configuration diffs:** pre/post incident against an approved source of truth.
+- **Per-device effective readback:** active/standby HA peers, zones, VDOMs, VRFs, VPCs, and policy attachments.
+- **Route reachability:** Internet, partner links, management networks, private peering, IPv6, secondary NICs.
+- **Traffic proof:** observed inbound/outbound sessions plus positive and negative checks.
+- **Approvals and owners:** verify no unapproved exceptions or self-reverting automation exist.
+- **Telemetry:** config audits, session logs, NetFlow, DNS, IPS/WAF, collector heartbeats.
 
-### 9.2. Ma trận cấu hình cần đọc lại
+### 9.2. Configuration Readback Matrix
 
-| Bề mặt | Cần so sánh | Xác nhận cần đạt |
+| Surface | What to Compare | Required Confirmation |
 | --- | --- | --- |
-| Firewall ingress | Source/dest/port/protocol/action/zone/priority | Không có unexpected allow hoặc bypass deny |
-| Firewall egress | Approved destinations, gateway/proxy dependencies | Workloads không có direct arbitrary egress |
-| NAT/port forward | Public/private mapping, exposed ports | Không còn published endpoint trái phép |
-| Routing/PBR | Next hop, VRF, VPN/peering, firewall insertion | Không có path bypass enforcement |
-| VPN | Peers, identities, tunnel policies, allowed subnets | Chỉ peers đã duyệt, revoked sessions không còn |
-| DNS | Records/forwarders/resolvers, dynamic zones, DoH policy | Không còn unauthorized domain steering |
-| WAF/reverse proxy | Routes, origin binding, auth/inspection rules | Không có direct origin/auth bypass |
-| Security profiles | IDS/IPS, TLS inspection, egress DLP | Controls quan trọng không bị tắt |
-| Management plane | Local admins, AAA, API keys, management ACL | Không còn unauthorized privileged access |
-| HA/config sync | Revisions, sync status, failover posture | Members cùng approved effective configuration |
-| Log export | Destination, filters, transport, retention | Không còn blind spot do configuration |
+| Firewall ingress | Source/dest/port/proto/action/zone/priority | Zero unexpected allows or deny bypasses |
+| Firewall egress | Approved destinations, gateway/proxy dependencies | No direct arbitrary workload egress |
+| NAT / port forward | Public/private mappings, exposed ports | Zero unauthorized published endpoints |
+| Routing / PBR | Next hops, VRFs, VPN/peering, firewall insertion | No traffic paths bypassing inspection |
+| VPN | Peers, identities, tunnel policies, allowed subnets | Approved peers only; revoked sessions gone |
+| DNS | Records/forwarders/resolvers, dynamic zones, DoH policy | Zero unauthorized domain steering |
+| WAF / reverse proxy | Routes, origin bindings, auth/inspection rules | Zero direct-origin or auth bypasses |
+| Security profiles | IDS/IPS, TLS inspection, egress DLP | Critical controls remain enabled |
+| Management plane | Local admins, AAA, API keys, management ACLs | Zero unauthorized privileged access |
+| HA / config sync | Revisions, sync status, failover posture | All members share identical approved state |
+| Log export | Destinations, filters, transport, retention | Zero config-induced logging blind spots |
 
-**Chỉ xem rule name hoặc traffic counters chưa đủ.** Một address group mở rộng hoặc security group attachment thay đổi có thể làm một rule cũ cho phép nhiều nguồn hơn.
+**Checking rule names or zero hit counters is insufficient.** Expanding an address group or changing a security-group attachment quietly widens an old rule's reach.
 
-### 9.3. Quy trình đọc cấu hình an toàn
+### 9.3. Safe Configuration Readback Workflow
 
-1. Lấy **trusted baseline** từ Git/IaC/approved backup (kiểm integrity và thời điểm).
-2. Dùng **read-only management API** có xác thực để lấy running config/objects/routes.
-3. Redact **VPN PSK, local hashes, private keys, SNMP secrets và API tokens** trước khi xuất diff sang SIEM/ticket.
-4. Resolve nested objects/dynamic memberships tại **time of observation**.
-5. So policy order/priority, zone, NAT và attachments, không chỉ source/dest fields.
-6. Kiểm tra **HA/DR targets** độc lập.
-7. Xác minh **admin/audit log** không ghi cấu hình quay lại sau khi cleanup.
-8. Ghi đủ **evidence references và uncertainty** nếu một device/controller offline.
+1. Pull the **trusted baseline** from Git/IaC/verified backup (checking integrity and timestamp).
+2. Read running configs, object groups, and routes via authenticated **read-only management APIs**.
+3. Redact **VPN PSKs, password hashes, private keys, SNMP secrets, and API tokens** before exporting diffs to SIEM/tickets.
+4. Expand nested objects and dynamic memberships at **time of observation**.
+5. Inspect rule ordering/priority, zones, NAT, and attachments—not just source/dest strings.
+6. Verify **HA/DR peers** independently.
+7. Confirm **admin/audit logs** show zero reversion after cleanup.
+8. Flag **evidence refs and uncertainty** whenever any device or controller was offline.
 
-**Một rule broad allow trong config không tự chứng minh Internet đã truy cập được**: còn cần route, NAT, zone và other policies. Nhưng đó vẫn là risk cần sửa theo approved baseline, đặc biệt nếu tạo **latent re-entry capability**.
+**A broad allow rule in config does not automatically mean Internet reachability exists**—routing, NAT, zones, and outer firewalls still factor in. Even so, it remains **latent re-entry risk** that must match the approved baseline.
 
-### 9.4. Kiểm chứng inbound path
+### 9.4. Verifying Inbound Paths
 
-Ví dụ một chính sách đã khôi phục:
+Example restored policy state:
 
 ~~~text
 Sensitive service:
@@ -717,66 +717,66 @@ Evidence:
   HA/DR route parity
 ~~~
 
-**Network negative test** phải sử dụng nguồn được tổ chức cấp quyền, kiểm tra endpoint thuộc phạm vi, không scan Internet hay đối tác. Nếu test bị SG chặn trước firewall, chứng minh **end-to-end deny**, không được tự ghi chính firewall nội bộ đã match deny.
+Run **negative network tests** strictly from authorized internal/lab sources against in-scope targets—never scan the public Internet or partners. If an outer SG blocks the probe before the internal firewall, claim **end-to-end deny proven** rather than attributing the block solely to the inner firewall.
 
-### 9.5. Kiểm chứng outbound/egress path
+### 9.5. Verifying Outbound / Egress Paths
 
-Một cơ chế outbound C2 có thể tồn tại khi network egress bị deny, nên cần:
+Outbound persistence can keep trying even behind strict egress denies, so verify:
 
-- Đọc **egress policies** tại host, CNI, cloud firewall, proxy/SWG, VPN, egress gateway.
-- Xem **DNS/DoH/DoT, IPv4/IPv6, QUIC/UDP, custom TCP**, không chỉ HTTPS proxy.
-- Xác nhận **direct NAT, hostNetwork, VPC peering, secondary interface** không bypass bắt buộc.
-- Tương quan **denied attempts**: còn attempts từ host sau T2 có thể cho thấy cơ chế chưa xóa.
-- Tách **network blockage** khỏi **eradication**: deny có thể ngăn kết nối nhưng không xóa scheduled job.
-- Theo dõi rule TTL/exception expiry, không cho broad allow được mở lại tự động.
+- **Egress rules** across host firewalls, CNI, cloud firewalls, proxy/SWG, VPN, and egress gateways.
+- **DNS/DoH/DoT, IPv4/IPv6, QUIC/UDP, and raw TCP**, beyond HTTPS proxies alone.
+- Absence of bypasses via **direct NAT, `hostNetwork`, VPC peering, or secondary NICs**.
+- Correlated **denied attempts**: persistent post-T2 blocks prove a host mechanism survives.
+- Separation of **network blocking** from **eradication**: a deny stops packets, not the cron job sending them.
+- Rule expirations so broad temporary exceptions never linger.
 
-Đối với một workload đã được rebuild từ trusted image, cần kiểm **controller/IaC/pod template** để không tái tạo đường cũ sau autoscaling.
+For workloads rebuilt from clean images, verify **controllers, IaC, and Pod templates** won't re-expose old paths during autoscaling.
 
-### 9.6. DNS persistence và quyền quản lý zone
+### 9.6. DNS Persistence and Zone Administration Rights
 
-DNS có thể đóng vai trò **destination steering, service discovery hoặc re-entry configuration**. Kiểm tra:
+DNS serves **traffic steering, discovery, and re-entry configuration**. Audit:
 
-1. **Authoritative zone/record audit**, delegation, registrar/DNS provider admin rights.
-2. Resolver config/forwarders, conditional forwarding và proxy/PAC settings.
-3. Dynamic DNS updater/service accounts, API tokens và scheduled record updates.
-4. DNS changes during incident window và TTL/cache.
-5. Query behavior sau T2, bao gồm alternate resolvers được phép.
-6. Peer identity/TLS certificate validation tại destination—không chỉ tin một DNS answer.
+1. **Authoritative zones/records**, delegations, and registrar/DNS-provider admin permissions.
+2. Resolver settings, forwarders, conditional forwarding, and proxy/PAC scripts.
+3. Dynamic DNS updaters, service accounts, API tokens, and scheduled record jobs.
+4. DNS edits during the incident window, TTLs, and caches.
+5. Post-T2 query behavior, including alternate permitted resolvers.
+6. Destination peer identity / TLS certificate checks—never trust DNS resolution blindly.
 
-Không “fix” DNS bằng cách đổi record rồi tin rằng mọi caches trên clients đã cập nhật. DNS TTL, negative caching, split-horizon và CDN can create lag; ghi **expected propagation window và test từ đúng resolver vantage points**.
+Never "fix" DNS by editing a record and assuming clients updated immediately. TTLs, negative caching, split-horizon views, and CDNs cause lag; state the **expected propagation window and test from target resolver vantages**.
 
-### 9.7. Thiết bị mạng là tài sản có identity
+### 9.7. Network Appliances Are Assets With Identities
 
-Router/firewall/VPN concentrator có thể giữ **local admin accounts, SSH keys, API tokens, remote logging destinations hoặc trust relationships**. Nếu thiết bị bị nghi compromise:
+Routers, firewalls, and VPN concentrators hold **local admins, SSH keys, API tokens, syslog destinations, and trust relationships**. When a network appliance is suspected of compromise:
 
-- Tham khảo **vendor-supported recovery/reimage** thay vì chỉ đổi một rule.
-- Kiểm management plane ACL và **out-of-band access**.
-- Rotate secrets/certificates/AAA credentials trong scope incident.
-- So firmware/image integrity và config với **approved versions**.
-- Xác minh **backup/automation không đẩy lại config độc hại**.
-- Theo dõi sessions/tunnels sau khi return-to-service.
+- Follow **vendor-supported recovery/reimage** rather than editing a single rule.
+- Check management-plane ACLs and **out-of-band ports**.
+- Rotate secrets, certificates, and AAA credentials in scope.
+- Verify firmware/image integrity and configs against **approved versions**.
+- Confirm **backups/automation** won't push tainted configs back.
+- Watch admin sessions and tunnels post-recovery.
 
-Việc “đổi mật khẩu quản trị” không tự hoàn nguyên routing/NAT changes, và “khôi phục config” không tự chứng minh firmware hoặc identity trust còn nguyên vẹn nếu privileged compromise đã xảy ra.
+Changing an admin password does not undo routing/NAT changes, nor does restoring a backup config guarantee clean firmware or identity trust after privileged compromise.
 
-## 10. Cloud/Kubernetes/CI: persistence tái tạo qua control plane
+## 10. Cloud, Kubernetes, and CI: Persistence Recreated via Control Planes
 
-### 10.1. Cloud IAM và automation
+### 10.1. Cloud IAM and Automation
 
-Một tài khoản không còn login vào VM vẫn có thể **điều khiển cloud API** nếu access key, role assumption trust hoặc service principal còn hiệu lực. Tối thiểu kiểm:
+An actor locked out of every VM can still **drive cloud APIs** if an access key, role trust, or service principal survives. Audit at minimum:
 
-- IAM users/roles/groups, access keys, federation conditions, trust policies.
-- Cloud API calls trong và sau incident window; source identity/resource.
-- Auto-scaling launch templates, instance profiles, user data, scheduled jobs/functions.
-- Virtual network SG/NACL/firewall, route/NAT/VPN/peering, load balancers.
-- Secrets manager, KMS access, token issuance, storage upload grants.
-- CI/CD deploy roles và cross-account trusts.
-- Approved cloud audit sinks/retention và detector coverage theo **all relevant regions/accounts**.
+- IAM users/roles/groups, access keys, federation conditions, and trust policies.
+- Cloud API activity during and after the incident window, including source identities/resources.
+- Auto-scaling launch templates, instance profiles, user-data, scheduled tasks/functions.
+- Virtual network SGs, NACLs, cloud firewalls, routes, NAT, VPN, peering, and LBs.
+- Secrets Manager, KMS usage, token issuance, and storage upload grants.
+- CI/CD deploy roles and cross-account trusts.
+- Cloud audit sinks, retention, and detectors covering **all active accounts and regions**.
 
-Một policy IAM sửa sai có thể không tạo network beacon cho đến khi token được dùng. Do đó kiểm **current effective permissions và token revocation state** bên cạnh authentication logs.
+Tampered IAM policies generate zero beacons until a token is redeemed. Inspect **current effective permissions and revocation state** alongside auth logs.
 
-### 10.2. Container image và template là nguồn tái nhiễm
+### 10.2. Container Images and Templates as Re-Infection Sources
 
-Khi một Pod lạ bị xóa:
+When an anomalous Pod is deleted:
 
 ~~~text
 Compromised Pod deleted
@@ -785,124 +785,124 @@ Compromised Pod deleted
   -> Suspicious outbound process or access path reappears
 ~~~
 
-Để xác minh:
+Verify:
 
-1. **Deployment/StatefulSet/DaemonSet/Job/CronJob** specs của owners liên quan.
-2. Container **image digest**, provenance, registry access và rollback version.
-3. Sidecars/init containers, mounted volumes, config maps, secrets và bootstrap scripts.
-4. ServiceAccount/RBAC/cluster role bindings, admission webhooks, operators.
-5. Ingress/Service/Gateway/NodePort/LoadBalancer/egress policy và mesh enrollment.
-6. GitOps automation reconciliations và unexpected resource recreations.
-7. Runtime Pod UID changes, process/network telemetry và actual policy enforcement.
+1. **Deployment/StatefulSet/DaemonSet/Job/CronJob** specs with relevant owners.
+2. Container **image digests**, provenance, registry permissions, and clean rollback digests.
+3. Sidecars, init containers, mounted volumes, ConfigMaps, Secrets, and bootstrap scripts.
+4. ServiceAccounts, RBAC/ClusterRoleBindings, admission webhooks, and operators.
+5. Ingress/Service/Gateway/NodePort/LoadBalancer/egress rules and mesh enrollment.
+6. GitOps reconciliations and unexpected resource respawns.
+7. Live Pod UID turnover, process/network telemetry, and effective data-plane enforcement.
 
-**Không xóa mọi CronJob/DaemonSet** để “dọn persistence”. Chỉ cô lập hoặc gỡ những artifacts đã xác minh theo incident authority, bảo toàn application availability/forensics và kiểm tra owner.
+**Never delete arbitrary CronJobs or DaemonSets blindly** to "sweep persistence." Isolate or remove strictly verified artifacts under incident authority while protecting availability, forensics, and owner sign-off.
 
-### 10.3. Kubernetes read-only trong sandbox/phạm vi được duyệt
+### 10.3. Read-Only Kubernetes Inspection in Approved Sandbox Scope
 
 ~~~bash
-# Xác định workload owners, Pods và service accounts.
+# Identify workload owners, Pods, and service accounts.
 kubectl get pods -n ir-lab -o wide
 kubectl get deploy,statefulset,daemonset,job,cronjob -n ir-lab
 kubectl get serviceaccounts -n ir-lab
 
-# Đọc networking config/attachment trong namespace lab.
+# Read networking configs/attachments inside the lab namespace.
 kubectl get networkpolicy -n ir-lab -o yaml
 kubectl get service,ingress -n ir-lab
 kubectl get endpointslice -n ir-lab
 
-# Xem Pod/container spec thực tế và events.
+# Inspect actual Pod/container specs and events.
 kubectl get pod sample-app -n ir-lab -o yaml
 kubectl describe pod sample-app -n ir-lab
 
-# Đọc revision/rollout state, không chạy rollout thay đổi.
+# Inspect revision/rollout history without mutating rollout state.
 kubectl rollout history deployment/sample-app -n ir-lab
 kubectl rollout status deployment/sample-app -n ir-lab
 ~~~
 
-Các câu lệnh là **read-only**, nhưng Pod YAML/logs có thể chứa **cấu hình, env, credentials hoặc metadata nhạy cảm** nếu workload đã cấu hình sai. Bảo vệ output; không đưa full YAML vào ticket công khai. **Không list Secrets toàn cluster** chỉ vì đang làm IR nếu quyền/hypothesis không yêu cầu.
+These commands are **read-only**, yet Pod YAML and logs can reveal **env vars, secrets, or sensitive configs** if workloads were misconfigured. Protect outputs; never paste full manifests into public tickets, and **never dump cluster-wide Secrets** unless scope and hypothesis justify it.
 
-### 10.4. Khi một namespace được “làm sạch” nhưng cluster-level entry còn
+### 10.4. When One Namespace Is "Cleaned" Yet Cluster-Level Entry Survives
 
-Một Pod trong namespace đã được rebuild nhưng **ClusterRoleBinding, admission webhook, privileged controller, DaemonSet hoặc API credential** vẫn ở cấp cluster. Vì thế:
+Namespace Pods get rebuilt while a **ClusterRoleBinding, admission webhook, privileged controller, DaemonSet, or cluster API token** stays intact above them. Therefore:
 
-- Dùng **scope-based access** để kiểm các resource cluster-level liên quan.
-- Giữ audit về **creation/patch/delete** và RBAC permissions.
-- Kiểm tra không có **controller tự tái tạo resources** đã loại bỏ.
-- Kiểm tra container runtime/hostNetwork policy nếu attack path liên quan node-level.
-- Nếu nghi cluster control plane đã bị compromise, xem xét **rebuild/rotate cluster-level trust và certificate material** theo platform security runbook.
+- Audit relevant **cluster-scoped resources** within authorized scope.
+- Preserve audits on **create/patch/delete** and RBAC changes.
+- Verify no **controller respawns** removed objects.
+- Inspect container runtime / `hostNetwork` policies when node-level risk exists.
+- If cluster control-plane compromise is suspected, evaluate **rotating cluster-level CAs, trusts, and certificates** per platform runbooks.
 
-Không coi kết quả của một namespace-only scan là bằng chứng cả cluster sạch. Ngược lại, đừng mở rộng điều tra không có căn cứ sang mọi namespace nếu chain of custody/privacy/authority không cho phép.
+Never cite a namespace-only scan as proof the whole cluster is clean. Conversely, do not sweep unrelated namespaces without proper privacy, custody, and authority scope.
 
-### 10.5. Service mesh, direct paths và policy scope
+### 10.5. Service Meshes, Direct Paths, and Policy Scope
 
-Một mesh proxy có thể cung cấp mTLS, authorization và telemetry trên **traffic đi qua data plane của mesh**; nhưng:
+Service-mesh proxies enforce mTLS, authorization, and telemetry solely on **traffic traversing the mesh data plane**, noting:
 
-- Không phải mọi Pod đã được inject/enroll.
-- Một số ports/IP ranges/interfaces có exceptions.
-- Ambient/sidecarless mode có enforcement points khác nhau.
-- UDP/QUIC/custom protocols có thể không được proxy xử lý như HTTP.
-- Direct Pod IP, hostNetwork, VPC peering hoặc egress gateway bypass có thể có coverage khác.
+- Not every Pod is sidecar-injected or enrolled.
+- Specific ports, CIDRs, or interfaces may carry bypass exceptions.
+- Ambient/sidecarless modes enforce at different boundaries.
+- UDP, QUIC, and custom protocols bypass HTTP-oriented proxy rules.
+- Direct Pod IPs, `hostNetwork`, VPC peering, or egress gateways can operate outside mesh visibility.
 
-Do đó xác minh **mesh identity/certs/policy** cùng **CNI NetworkPolicy, cloud firewalls và application authorization**. Nếu proxy telemetry im lặng, kiểm **mode/enrollment và collector health** trước khi suy host không còn kết nối.
+Verify **mesh identities/certs/policies** jointly with **CNI NetworkPolicies, cloud firewalls, and application authz**. When mesh telemetry stays silent, check **enrollment mode and collector health** before concluding traffic ceased.
 
-### 10.6. CI/CD và GitOps là đường persistence có kiểm soát
+### 10.6. CI/CD and GitOps as Controlled Persistence Channels
 
-Automation có thể:
+Automation can silently undo cleanup by:
 
-- Đẩy lại image/config bị ảnh hưởng sau mỗi deploy.
-- Tạo cloud resources, security groups hoặc IAM grants ngoài review.
-- Dùng token đã lộ để đẩy policy vào môi trường khác.
-- Reconcile app settings từ một branch/repo chưa được bảo vệ.
-- Tự động chạy job theo lịch, duy trì kết nối outbound không có business owner.
+- Re-deploying tainted images or configs on every rollout.
+- Provisioning cloud resources, SGs, or IAM grants outside normal review.
+- Using stolen deploy tokens to propagate policies into peer environments.
+- Reconciling app configs from an unprotected repository or branch.
+- Running scheduled jobs with unowned outbound connectivity.
 
-Biện pháp:
+Countermeasures:
 
-1. Review audit của **repository/protected branches, workflow definitions, runners và deployment permissions**.
-2. Rotate/revoke credentials liên quan; ưu tiên workload/OIDC federation có scope hẹp.
-3. Kiểm **signed build artifacts, provenance và approved image digests**.
-4. Kiểm release/rollback pipeline không dùng **template hoặc config đã nhiễm**.
-5. Dùng controlled dry-run/plan/diff trước khi apply.
-6. Theo dõi **post-recovery reconciliation** trong một chu kỳ vận hành thực tế.
+1. Audit **repository branch protections, workflows, runners, and deploy permissions**.
+2. Rotate/revoke implicated deploy tokens; favor tightly scoped OIDC/workload federation.
+3. Verify **signed build artifacts, provenance, and approved image digests**.
+4. Confirm release/rollback pipelines contain zero **tainted configs or templates**.
+5. Run controlled dry-runs/plans/diffs before applying.
+6. Watch **post-recovery reconciliations** across a real operational cycle.
 
-**Nếu một workload sạch lại bị tái nhiễm sau deploy**, nguyên nhân có thể nằm ở **source pipeline/controller**, không nhất thiết ở host/network ACL.
+**When a rebuilt clean workload gets re-compromised after deploy**, look first at the **pipeline/controller**, not solely host or network ACLs.
 
-### 10.7. Đường sang đối tác và DR/failover
+### 10.7. Partner Links and DR / Failover Sites
 
-Kiểm chứng cả:
+Audit across:
 
-- Cross-region/cloud accounts/secondary clusters.
-- DR restoration snapshots chứa secrets/scripts/ACL cũ.
-- VPN/partner network tunnels và route propagation.
-- Backup agents/service accounts có quyền kết nối rộng.
-- Replica images và storage snapshots bị ảnh hưởng.
-- Emergency exceptions còn mở trong secondary region.
+- Secondary regions, cloud accounts, and DR clusters.
+- DR restore snapshots holding stale secrets, scripts, or ACLs.
+- VPN/partner tunnels and route propagation.
+- Broadly privileged backup agents or service accounts.
+- Replicated images and volume snapshots from the incident window.
+- Emergency exceptions still open in secondary sites.
 
-**Security posture parity** là điều kiện phục hồi: backup/DR site không được trở thành một đường vào thay thế ít kiểm soát hơn.
+**Security posture parity** is mandatory for recovery: never let a DR/backup path serve as a weakly guarded side door.
 
-## 11. Thiết kế tiêu chí xác nhận và khoảng quan sát
+## 11. Designing Verification Criteria and Observation Windows
 
-### 11.1. Bốn lớp bằng chứng cho mỗi cơ chế
+### 11.1. Four Layers of Proof Per Mechanism
 
-Một persistence hypothesis nên được xác nhận bằng **nhiều loại bằng chứng**, thay vì chỉ “không có IOC”:
+Support every persistence hypothesis with **multi-layer evidence**, beyond "zero IOCs seen":
 
-| Lớp | Câu hỏi | Ví dụ bằng chứng | Giới hạn |
+| Layer | Question | Example Proof | Limits |
 | --- | --- | --- | --- |
-| **Mechanism** | Đã xóa/vô hiệu hóa cơ chế tái khởi chạy/tái cấp quyền? | Trusted rebuild, removed task/key, IAM policy readback | Có thể còn cơ chế khác |
-| **Access path** | Còn đường inbound/outbound/identity để tái truy cập? | Firewall/route/VPN/SG/identity tests | Một tested path không bao phủ mọi path |
-| **Activity** | Sau remediation có attempts/behavior đáng ngờ? | EDR/flow/DNS/IdP/proxy, event correlation | Sensor gaps, dormant intervals |
-| **Durability** | Sau restart/deploy/failover có tái xuất hiện? | Controlled maintenance validation, GitOps/HA checks | Chu kỳ/trigger chưa thử được |
+| **Mechanism** | Were relaunch / re-grant mechanisms removed? | Trusted rebuild, deleted task/key, IAM readback | Other unknown mechanisms could remain |
+| **Access path** | Do inbound/outbound/identity paths remain? | Firewall/route/VPN/SG/identity tests | One tested path doesn't cover all paths |
+| **Activity** | Any suspicious post-T2 attempts or behaviors? | Correlated EDR/flow/DNS/IdP/proxy logs | Sensor gaps or dormant triggers |
+| **Durability** | Does it respawn on restart/deploy/failover? | Controlled maintenance, GitOps, HA validation | Untested long-cycle triggers |
 
-Chỉ khi cả bốn lớp **đủ theo risk/hypothesis**, mới đề xuất close với residual risk rõ. Một số incident có thể **không đủ evidence** và cần giữ enhanced monitoring hoặc tiếp tục containment.
+Propose conditional closure with documented residual risk only when all four layers match **risk and hypothesis severity**. Insufficient evidence requires extended monitoring or continued containment.
 
-### 11.2. “Không thấy hoạt động” luôn có mẫu số
+### 11.2. "Zero Activity Observed" Always Needs a Denominator
 
-Không đủ để viết:
+Writing just this is inadequate:
 
 ~~~text
 No C2 events after cleanup.
 ~~~
 
-Hãy viết có phạm vi:
+Write scoped statements instead:
 
 ~~~text
 From 2026-11-28T04:00Z to 2026-11-29T04:00Z:
@@ -916,67 +916,67 @@ Conclusion: No recurrence observed within measured coverage;
             follow-up needed for the recorded gaps.
 ~~~
 
-**Không dùng ví dụ ngày tháng này như SLA chuẩn.** Khoảng theo dõi cần điều chỉnh theo incident, beacon cycle/cron schedules, business peak, DR schedules, token lifetime, TTL và dữ liệu thực có sẵn.
+**Never copy these dates/hours as a rigid SLA.** Size observation windows around incident specifics, cron/beacon periods, business peaks, DR schedules, token lifetimes, DNS TTLs, and available telemetry.
 
-### 11.3. Chọn thời gian theo dõi có cơ sở
+### 11.3. Selecting Observation Durations With Rigor
 
-Cân nhắc:
+Factor in:
 
-- **Longest observed recurrence interval:** nếu một task chỉ chạy hàng tuần, theo dõi vài giờ là yếu.
-- **Trigger-based behaviors:** reboot, login, deploy, job schedule, failover, token refresh.
-- **Credential/session TTL:** old tokens có thể có thời hạn hoặc revocation propagation lag.
-- **DNS cache/TTL:** dịch vụ vẫn resolve từ cache cũ, direct IP không cần DNS.
-- **Business cycles:** batch settlement/backup/maintenance chỉ chạy vào ngày cụ thể.
-- **Monitoring availability:** nếu EDR/proxy/offline hơn nửa cửa sổ, thời gian thực có coverage ít hơn.
-- **Risk tier:** Tier-0 identity, payment, databases cần nhiều kiểm chứng/monitoring hơn test workload.
+- **Longest observed recurrence cycle:** watching 4 hours fails if a task fires weekly.
+- **Trigger-driven behavior:** reboots, logins, deploys, cron schedules, failovers, token refreshes.
+- **Credential / session TTLs:** surviving tokens or revocation propagation lag.
+- **DNS caches / TTLs:** stale answers or direct-IP connections skipping DNS.
+- **Business cycles:** weekly settlements, backups, or maintenance windows.
+- **Monitoring uptime:** if EDR or proxies dropped for half the window, effective coverage drops accordingly.
+- **Risk tier:** Tier-0 identity, payments, and databases justify stricter observation than low-risk test boxes.
 
-**Không nên đợi thụ động đến hết interval mới sửa cơ chế đã biết**. Trước hết phải eradication/readback và giảm quyền, sau đó theo dõi để phát hiện missed mechanisms.
+**Never wait passively for a timer to expire before fixing known mechanisms.** Eradicate, read back configs, and restrict privileges first, then monitor to catch anything missed.
 
-### 11.4. Trigger-based verification quan trọng hơn chỉ chờ
+### 11.4. Trigger-Based Verification Beats Passive Waiting
 
-Một cơ chế có thể kích hoạt khi:
+Dormant mechanisms trigger on:
 
-- Host/Pod **restart**.
-- User/privileged principal **login**.
-- **Cron/scheduler window** đến.
-- **Service deployment/reconciliation** xảy ra.
-- **VPN failover** hoặc cloud DR activation.
-- **IAM token/credential refresh** được yêu cầu.
-- External business integration reconnect.
+- Host/Pod **restarts**.
+- User or privileged **logins**.
+- **Cron / scheduler** firing times.
+- **Deployments / GitOps reconciliations**.
+- **VPN failovers** or DR activations.
+- **IAM token / credential refreshes**.
+- External integration reconnects.
 
-Với từng trigger, xác định test có thể chạy **an toàn** không. Nếu không thể thực hiện production failover/reboot, dùng **staging/DR game day, config integrity, historical logs** và ghi untested hypothesis, không giả định test đã PASS.
+For each trigger, determine whether a **safe test** is runnable. Whenever production reboots/failovers are unsafe, lean on **staging/DR game days, config integrity, and historical logs**, flagging untested hypotheses explicitly rather than assuming PASS.
 
-### 11.5. Coverage matrix
+### 11.5. Coverage Matrix
 
-| Bề mặt | Nguồn dự kiến | Current coverage | Cần làm khi thiếu |
+| Surface | Expected Sources | Current Coverage | Action When Missing |
 | --- | --- | --- | --- |
-| Scoped endpoints | EDR + process/socket | All / partial / none | Restore agent, trusted host evidence |
-| DNS | Managed resolvers + DoH policy | By network segment | Review alternate resolvers |
-| Outbound Internet | Egress proxy + NAT/VPC flows | By route/IPv4/IPv6 | Test direct paths and exporters |
-| Private east–west | CNI/firewall/flow | By subnet/cluster | Add host/app audit or collectors |
-| Inbound remote access | VPN/PAM/SSH/RDP/IdP | By identity/channel | Enumerate all gateways/accounts |
-| Cloud control | IAM/API audit | By account/region | Include DR/shared services |
-| K8s control | API audit/registry/GitOps | By cluster | Check cluster-level controllers |
-| Device configuration | Read-only snapshots + PAM | By firewall/HA member | Verify offline members separately |
-| Applications | Auth/resource audit, SLO | By service | Owner confirms action outcomes |
-| Data export | DLP/SWG/object audit | By protocol/resource | Document opaque/bypass paths |
+| Scoped endpoints | EDR + process/socket | Full / partial / none | Restore agent; collect trusted host proof |
+| DNS | Managed resolvers + DoH policy | By network segment | Audit alternate resolvers |
+| Outbound Internet | Egress proxy + NAT/VPC flows | By route / IPv4/IPv6 | Check direct paths and exporters |
+| Private east–west | CNI/firewall/flows | By subnet/cluster | Add host/app audits or collectors |
+| Inbound remote access | VPN/PAM/SSH/RDP/IdP | By identity/channel | Enumerate every gateway/account |
+| Cloud control plane | IAM/API audits | By account/region | Include DR and shared services |
+| K8s control plane | API audits/registry/GitOps | By cluster | Inspect cluster-wide controllers |
+| Appliance configs | Read-only snapshots + PAM | By firewall/HA peer | Inspect offline peers separately |
+| Applications | Auth/resource audits, SLOs | By service | Owner validates functional outcomes |
+| Data export | DLP/SWG/object audits | By protocol/resource | Document opaque/bypass routes |
 
-Một row **partial** phải có **reason, owner, compensation và remediation date**, không được hợp nhất vào “100% monitored”.
+Any **partial** row must carry a **reason, owner, compensating control, and remediation due date**—never fold it into "100% monitored."
 
-### 11.6. Đánh giá mức chắc chắn
+### 11.6. Confidence Scale
 
-Một thang mô tả **mang tính hướng dẫn**, không phải xác suất thống kê:
+An illustrative **qualitative guide**, not a statistical probability:
 
-- **Insufficient:** thiếu host/control-plane evidence hoặc sensor offline, chưa biết mechanism.
-- **Limited:** vài IOC im lặng và access path bị chặn, chưa đọc lại cơ chế/identity.
-- **Moderate:** known mechanisms removed, credentials reviewed, key network paths tested, còn một số trigger/coverage gaps.
-- **High within scope:** trusted rebuild/remediation verified, identity revocation/readback, multi-source healthy telemetry, approved negative tests và trigger/HA checks phù hợp; residual risks được ghi.
+- **Insufficient:** missing host/control-plane evidence or offline sensors; mechanism unverified.
+- **Limited:** a few IOCs quieted and access blocked, yet mechanisms/identities lacked readback.
+- **Moderate:** known mechanisms removed, credentials audited, key paths tested, though trigger or coverage gaps remain.
+- **High within scope:** trusted rebuild/remediation verified, identity revocation read back, multi-source healthy telemetry, approved negative tests, and trigger/HA checks complete; residual risks logged.
 
-Không ghi **“99.9% chắc chắn sạch”** nếu không có mô hình xác suất được kiểm định. Mức chắc chắn **không tăng đơn giản bằng số ngày trôi qua** khi logs thiếu hoặc scope sai.
+Never claim **"99.9% guaranteed clean"** without an audited statistical model. Certainty **does not grow automatically as days pass** when logs stay blind or scope is flawed.
 
-### 11.7. Residual risk và tiêu chí tái mở case
+### 11.7. Residual Risk and Reopen Criteria
 
-Mỗi unknown phải có:
+Every unresolved gap requires an entry:
 
 ~~~text
 Risk R-01:
@@ -989,61 +989,61 @@ Risk R-01:
   Status: accepted temporarily by incident authority
 ~~~
 
-Định nghĩa **reopen triggers**: IOC/destination/behavior tái xuất hiện, access key cũ được dùng, unauthorized login, scheduled task/image tự tạo lại, config drift, collector gap kéo dài hoặc new data-plane path. Một case close về vận hành **không nghĩa mọi risk vĩnh viễn biến mất**.
+Define clear **reopen triggers**: reappearing IOCs/behaviors, use of revoked keys, unauthorized logins, respawning tasks/images, config drift, prolonged collector blackouts, or unexpected data-plane paths. Closing an operational ticket never deletes underlying risk automatically.
 
-## 12. Detection engineering và tương quan SIEM sau xử lý
+## 12. Detection Engineering and Post-Incident SIEM Correlation
 
-### 12.1. Detection không chỉ dựa trên IP/domain cũ
+### 12.1. Look Beyond Stale IPs and Domains
 
-IOC matching có giá trị nhưng chưa đủ. Kết hợp:
+IOC matching helps but falls short alone. Combine:
 
-- **Known indicators:** IP/domain/certificate/hash/process lineage liên quan.
-- **Behavioral analytics:** new periodic outbound, unexpected remote management, unusual long-lived sessions.
-- **Mechanism changes:** new service/task, unauthorized key/grant, new VPN peer, changed route/SG.
-- **Policy drift:** firewall/WAF/proxy/egress allow, DNS forwarders, Kubernetes controllers.
-- **Response state:** tries after revoke/rotation, failed logins, attempts to blocked destinations.
-- **Coverage health:** missing agents/exporters, readback failures, region gaps.
+- **Known indicators:** associated IPs, domains, certs, hashes, process lineage.
+- **Behavioral analytics:** new periodic outbound traffic, unexpected remote management, unusual long-lived sessions.
+- **Mechanism changes:** new services/tasks, unapproved keys/grants, new VPN peers, edited routes/SGs.
+- **Policy drift:** relaxed firewall/WAF/proxy/egress allows, DNS forwarders, Kubernetes controllers.
+- **Response friction:** post-revocation retries, auth failures, hits to blocked destinations.
+- **Telemetry health:** missing agents/exporters, readback failures, unmonitored regions.
 
-**Cẩn trọng với false positives:** updates, backups, service health checks, recovery tooling và IR triage có thể tạo dấu vết khác baseline. Dùng owner/change history và source attribution.
+**Watch for false positives:** legitimate updates, backups, probes, recovery scripts, and IR tests alter baselines. Cross-check owners, change records, and source attribution.
 
-### 12.2. Ma trận detection sau eradication
+### 12.2. Post-Eradication Detection Matrix
 
-| ID | Rule/hypothesis | Nguồn | Dấu hiệu cần điều tra |
+| ID | Rule / Hypothesis | Sources | Signal to Investigate |
 | --- | --- | --- | --- |
-| P-01 | Known IOC connection after T2 | EDR+proxy/firewall | Post-remediation attempt |
-| P-02 | New destination from affected workload | CNI/VPC/DNS+baseline | Potential C2 destination change |
-| P-03 | Recurring egress by unexpected process | EDR/process-socket+flow | Residual scheduled agent |
-| P-04 | Suspicious process/service restored | EDR/OS config audit | Re-created persistence mechanism |
-| P-05 | New scheduled task after cleanup | OS audit/IaC | Reinstated trigger |
-| P-06 | Unauthorized listener appears | Host socket/EDR | Remote access surface |
-| P-07 | Revoked identity authentication | IdP/VPN/PAM logs | Reuse attempt or revocation gap |
-| P-08 | New SSH key/admin group change | Host/identity audit | Unauthorized access path |
-| P-09 | Unapproved VPN peer/tunnel | VPN/device audit | Persistent remote route |
-| P-10 | Firewall/NAT allow reappears | Config diff/route audit | Network persistence in policy |
-| P-11 | DNS forwarder/record drift | DNS/registrar audit | Steering/tunnel configuration |
-| P-12 | Egress proxy bypass | NAT/VPC flow vs proxy | Alternate outbound path |
-| P-13 | Cloud access key/trust re-created | IAM/API audit | Cloud control-plane persistence |
-| P-14 | New privileged role binding | K8s RBAC/cloud audit | Privilege or controller persistence |
-| P-15 | Pod/DaemonSet/CronJob recreated | K8s API/GitOps/registry | Template/controller recurrence |
-| P-16 | Suspicious image digest on rollout | Registry/deployment audit | Compromised artifact reintroduced |
-| P-17 | HA member config divergence | Per-device readback | Re-entry path on failover |
-| P-18 | Traffic after denied path | CNI/firewall+app logs | Actual enforcement gap |
-| P-19 | Unexpected access to secrets manager | Secret manager/IAM audit | Residual credential authority |
-| P-20 | Unapproved SaaS connector/webhook | App/IdP/SaaS audit | Alternate external control channel |
-| P-21 | Node metadata/hostNetwork anomaly | Node/CNI/cloud logs | Outside normal Pod policy path |
-| P-22 | Unrecognized DNS over HTTPS destination | Egress/DNS governance | Resolver visibility bypass |
-| P-23 | EDR/flow collector disappears | Health/heartbeats | Coverage failure during recovery |
-| P-24 | Old service principal token issued | IdP federation audit | Trust/grant not truly revoked |
-| P-25 | Management device admin account modified | PAM/AAA/config | Privileged network foothold |
-| P-26 | Unexpected ingress from partner/VPN | Firewall/VPN+app auth | Re-entry/lateral movement path |
-| P-27 | Restore operation reintroduces config | Backup/GitOps/deploy audit | Old persistence in recovery artifact |
-| P-28 | Direct Pod IP traffic not seen at mesh | CNI+app+proxy | Potential mesh capture gap |
-| P-29 | New certificate/CA trust added | PKI/device/OS audit | Unauthorized identity trust |
-| P-30 | Approved backend action after suspicious login | Auth/resource audit | Scope impact beyond network |
+| P-01 | Known IOC connection post-T2 | EDR + proxy/firewall | Post-remediation attempt |
+| P-02 | New destination from affected workload | CNI/VPC/DNS + baseline | Possible C2 rotation |
+| P-03 | Recurring egress by unexpected process | EDR/process-socket + flows | Surviving scheduled agent |
+| P-04 | Suspect process/service returns | EDR/OS config audit | Respawned persistence mechanism |
+| P-05 | New scheduled task post-cleanup | OS audit / IaC | Replanted trigger |
+| P-06 | Unauthorized listener spawns | Host sockets / EDR | Newly opened remote surface |
+| P-07 | Revoked identity authenticates | IdP/VPN/PAM logs | Reuse attempt or revocation gap |
+| P-08 | New SSH key / admin group edit | Host/identity audit | Unauthorized access path |
+| P-09 | Unapproved VPN peer/tunnel | VPN/device audit | Persistent remote path |
+| P-10 | Firewall/NAT allow reappears | Config diff / route audit | Policy-based network persistence |
+| P-11 | DNS forwarder/record drift | DNS/registrar audit | Traffic steering/tunnel config |
+| P-12 | Egress proxy bypass | NAT/VPC flows vs. proxy | Unmonitored outbound path |
+| P-13 | Cloud access key/trust recreated | IAM/API audit | Cloud control-plane persistence |
+| P-14 | New privileged role binding | K8s RBAC / cloud audit | Privilege/controller persistence |
+| P-15 | Pod/DaemonSet/CronJob respawned | K8s API / GitOps / registry | Template/controller recurrence |
+| P-16 | Suspect image digest deployed | Registry/deploy audit | Reintroduced tainted artifact |
+| P-17 | HA peer configuration drift | Per-device readback | Latent failover re-entry path |
+| P-18 | Traffic slips past denied route | CNI/firewall + app logs | Live enforcement gap |
+| P-19 | Unexpected secrets-manager reads | Secrets / IAM audit | Surviving credential authority |
+| P-20 | Unapproved SaaS connector/webhook | App/IdP/SaaS audit | External control side channel |
+| P-21 | Node metadata/`hostNetwork` anomaly | Node/CNI/cloud logs | Traffic outside normal Pod policy |
+| P-22 | Unapproved DoH destination | Egress/DNS governance | Resolver visibility bypass |
+| P-23 | EDR/flow collector goes dark | Health/heartbeats | Blind spot during recovery |
+| P-24 | Legacy service-principal token minted | IdP federation audit | Incomplete trust/grant revocation |
+| P-25 | Appliance admin account edited | PAM/AAA/configs | Privileged network foothold |
+| P-26 | Unexpected partner/VPN ingress | Firewall/VPN + app auth | Re-entry or lateral movement |
+| P-27 | Restore brings back stale config | Backup/GitOps/deploy audit | Persistence embedded in backup |
+| P-28 | Direct Pod IP traffic misses mesh | CNI + app + proxy | Mesh enforcement/capture gap |
+| P-29 | New CA/certificate trust added | PKI/device/OS audits | Unauthorized trust anchor |
+| P-30 | Backend action after suspect login | Auth/resource audits | Downstream impact past network |
 
-Các rule này **không phải tất cả đều tự báo incident**: một change hợp lệ có thể tạo event cùng tên. Thiết kế cần **risk tier, allowlisted actions with actual scope validation, identity attribution và suppressions có thời hạn**.
+Not every hit automatically warrants declaring an incident—legitimate changes emit similar logs. Tune with **risk tiers, validated change suppressions, identity attribution, and time-bounded exceptions**.
 
-### 12.3. Correlation với timeline T0–T4
+### 12.3. Correlating Against the T0–T4 Timeline
 
 ~~~mermaid
 flowchart LR
@@ -1056,9 +1056,9 @@ flowchart LR
   G --> H["Investigate, contain,\nupdate evidence and tests"]
 ~~~
 
-**Không nối sự kiện bằng IP hiện tại đơn lẻ**: IP có thể dùng lại bởi Pod/VM khác, NAT public IP dùng chung, dynamic DNS/hostnames đổi theo thời gian. Cần **Pod UID/VM ID, process GUID, token principal, NAT tuple và mapping theo event-time**.
+**Never correlate solely by current IP address:** Pod/VM IPs recycle, public NAT IPs aggregate tenants, and DNS records shift. Always join via **Pod UID/VM ID, process GUID, token principal, NAT tuple, and event-time leases**.
 
-### 12.4. Mẫu SIEM event giả lập
+### 12.4. Synthetic SIEM Event Example
 
 ~~~json
 {
@@ -1090,9 +1090,9 @@ flowchart LR
 }
 ~~~
 
-Một event **blocked connection** cho thấy policy có thể đã chặn data-plane path, **nhưng còn outbound process attempt** cần triage. Nếu correlation cho thấy event thuộc **test script/IR host** chứ không phải workload, phải sửa attribution thay vì báo persistence.
+A **`blocked`** decision shows policy stopped the data-plane connection, yet the **host process still attempted it** and demands triage. If correlation maps it to an approved **IR test host/script**, correct attribution rather than raising a persistence alarm.
 
-### 12.5. Pseudocode phân loại tái xuất hiện
+### 12.5. Pseudocode for Assessing Recurrence
 
 ~~~text
 function assessRecurrence(event, caseState):
@@ -1122,52 +1122,52 @@ function assessRecurrence(event, caseState):
     return BASELINE_REVIEW("not a confirmed persistence indicator")
 ~~~
 
-Không tự **kill process, revoke identity hoặc rollback firewall** chỉ vì một detector được viết từ pseudocode. Thay đổi production phải có incident authority, evidence review và impact plan.
+Never auto-**kill processes, revoke identities, or roll back firewalls** purely from pseudocode detectors. Production responses require incident authority, evidence verification, and impact assessment.
 
-### 12.6. Kiểm tra false-negative conditions
+### 12.6. Auditing False-Negative Conditions
 
-Tối thiểu đánh giá:
+Evaluate at minimum:
 
-- IOC domain/IP thay đổi, không còn match list cũ.
-- Network flow qua **unmonitored path**: IPv6, hostNetwork, VPN, secondary CNI, DR.
-- Host EDR offline/tampered, process attribution unavailable.
-- Scheduled tasks có interval dài hoặc require login/reboot.
-- Identity grants còn hiệu lực dù token chưa sử dụng.
-- Cloud resource/Pod recreated từ stale IaC.
-- Flow logs sampled hoặc proxy logs không capture encrypted/opaque traffic.
-- DNS cache/direct IP bỏ resolver.
-- NAT/POD-IP reuse làm sai attribution.
-- False log timestamps hoặc ingestion delay.
+- IOC domains/IPs rotated outside old watchlists.
+- Flows escaping over **unmonitored paths**: IPv6, `hostNetwork`, VPN, secondary CNI, DR.
+- EDR offline/tampered, hiding process attribution.
+- Scheduled tasks with long cycles or login/reboot triggers.
+- Identity grants remaining active despite unused tokens.
+- Cloud resources/Pods respawning from stale IaC.
+- Flow sampling or proxies blind to encrypted/opaque traffic.
+- Cached DNS or direct IPs skipping managed resolvers.
+- NAT/Pod-IP reuse misattributing traffic.
+- Skewed timestamps or late log delivery.
 
-Đánh giá detection coverage phải kèm **health indicators**, không dùng “no alerts” như tiêu chí duy nhất để kết thúc.
+Pair detection metrics with **telemetry health indicators**—never rely on "zero alerts" alone to close a case.
 
-### 12.7. Một detection cũng có thể gây lộ thông tin
+### 12.7. Detections Themselves Must Not Leak Secrets
 
-Log/EDR có thể chứa **command lines, URLs, session tokens, VPN config, user names, internal IPs, PCAP payloads**. Trong SIEM finding:
+Host logs and EDR capture **CLI arguments, URLs, session tokens, VPN configs, usernames, internal IPs, and PCAPs**. Inside SIEM findings:
 
-- Dùng **evidence references** và redacted fields.
-- Giới hạn retention và quyền forensic.
-- Không đính kèm raw secret/public IP attribution khi không cần.
-- Sử dụng synthetic test markers, không gửi compromised credentials thật để thử detection.
-- Khi cần raw evidence, sử dụng **secure case store** và chain-of-custody controls.
+- Use **evidence references** and redacted summaries.
+- Enforce tight retention and forensic RBAC.
+- Omit raw secrets or unnecessary public attributions.
+- Test detections using synthetic markers, never live compromised credentials.
+- Hold raw artifacts solely in a **secure case store** under chain-of-custody rules.
 
-**Hệ thống phát hiện persistence phải không tạo thêm đường lộ secret hoặc dữ liệu khách hàng.**
+**Persistence monitoring must never create secondary secret or customer-data leaks.**
 
-## 13. Lab offline: xác minh một ca nghi persistence qua network
+## 13. Offline Lab: Verifying a Suspected Network Persistence Case
 
-### 13.1. Mục tiêu và điều kiện
+### 13.1. Objectives and Guardrails
 
-Lab này dùng **hồ sơ giả lập và phép phân tích**, không có implant, C2 server thật, credential thật hoặc hành động kết nối ngoài mạng. Người học phải:
+This lab uses **simulated records and analytical review**—zero implants, real C2 infrastructure, live secrets, or external probing. Learners must:
 
-1. Khôi phục timeline **phát hiện, containment, eradication, recovery và monitoring**.
-2. Phân biệt **attempt bị firewall deny** với **cơ chế đã bị xóa**.
-3. Xác định các giả thuyết **host autostart, identity/VPN, route/cloud IAM và Kubernetes controller**.
-4. Kiểm tra **tính đầy đủ của evidence và collector health**, không lấy log im lặng làm PASS.
-5. Phát hiện **re-entry capability** chưa cần có traffic.
-6. Quyết định **được trả lại production hay tiếp tục cách ly** dựa trên coverage/residual risk.
-7. Viết **evidence matrix**, runbook và sign-off có uncertainty.
+1. Reconstruct the timeline across **detection, containment, eradication, recovery, and monitoring**.
+2. Separate **firewall-denied attempts** from **verified mechanism removal**.
+3. Formulate hypotheses across **host autostart, identity/VPN, routes/cloud IAM, and Kubernetes controllers**.
+4. Audit **evidence completeness and collector health**, never accepting log silence as PASS.
+5. Spot **dormant re-entry capabilities** lacking active traffic.
+6. Decide between **return-to-service vs. continued isolation** based on coverage and residual risk.
+7. Produce an **evidence matrix**, runbook decisions, and sign-off noting uncertainties.
 
-**Không chạy** các sự kiện giả lập trên Internet, không thử đăng nhập bằng credential đã bị nghi lộ và không tạo server beacon để “đo phản ứng” trên hạ tầng người khác. Nếu có sandbox, chỉ tạo **benign synthetic logs** và test một nguồn/đích nội bộ được cấp phép.
+**Never execute synthetic IOC traffic over the Internet**, test stolen credentials, or spin up beacons on external infrastructure. In isolated sandboxes, emit strictly **benign synthetic logs** against approved internal lab targets.
 
 ### 13.2. Topology
 
@@ -1189,9 +1189,9 @@ flowchart LR
   SIEM -. "Collect" .-> FW
 ~~~
 
-**Đích suspect.example.test chỉ là placeholder**; tuyệt đối không tạo DNS/HTTP request tới một máy bất kỳ ngoài quyền để tái hiện IOC.
+**`suspect.example.test` is purely a placeholder**; never issue live DNS or HTTP traffic to external hosts to simulate IOCs.
 
-### 13.3. Asset/identity inventory giả lập
+### 13.3. Simulated Asset and Identity Inventory
 
 ~~~yaml
 case: IR-NET-TRAINING-011
@@ -1234,9 +1234,9 @@ notes:
   - "No credential material is included."
 ~~~
 
-Các mốc của lab **được giả định** để luyện phân loại; khi điều tra thật, không coi **eradication_claimed** là trạng thái đã verified chỉ vì ticket ghi đã hoàn tất.
+Lab timestamps are **illustrative**; in real cases, never treat **`eradication_claimed`** as verified just because a ticket says closed.
 
-### 13.4. Dữ liệu synthetic events
+### 13.4. Synthetic Event Dataset
 
 ~~~json
 [
@@ -1383,9 +1383,9 @@ Các mốc của lab **được giả định** để luyện phân loại; khi 
 ]
 ~~~
 
-Đây là **dataset giả lập**, không phải log thật. **IR03** là containment (block), **IR04–IR05** chứng minh có **outbound attempts bị chặn** sau block, không chứng minh service đã bị loại bỏ; **IR06** là operator-reported, cần readback. **IR07/IR08/IR12** là các đường re-entry/persistence tiềm năng ngoài host-027. **IR11** chỉ bao phủ IPv4 primary path và **IR13** cho thấy một vùng mù. Chưa thể sign-off toàn case ở IR16.
+This is a **synthetic training dataset**, not real logs. **IR03** applies containment (blocking); **IR04–IR05** prove **denied outbound attempts** continued afterward, disproving eradication; **IR06** is operator-claimed and needs readback. **IR07/IR08/IR12** represent latent re-entry or persistence off `host-027`. **IR11** covers only primary IPv4 while **IR13** exposes a telemetry blind spot. The case cannot be signed off at IR16.
 
-### 13.5. Dựng timeline điều tra
+### 13.5. Reconstructing the Investigation Timeline
 
 ~~~text
 01:00–01:15  suspicious process/network evidence (IR01/IR02)
@@ -1403,69 +1403,69 @@ Các mốc của lab **được giả định** để luyện phân loại; khi 
 06:00        CronJob hypothesis still open (IR16)
 ~~~
 
-Hãy viết riêng **fact** và **hypothesis**: “CronJob template present with unknown owner” là fact giả lập, còn “CronJob là attacker persistence” là giả thuyết cần xác minh qua owner, change audit và content. Không xóa CronJob production chỉ vì tên lạ.
+Keep **facts** distinct from **hypotheses**: "CronJob template present with unknown owner" is an observed fact, whereas "CronJob is attacker persistence" is a hypothesis needing owner, change-audit, and payload verification. Never delete production CronJobs purely due to an unfamiliar name.
 
-### 13.6. Ma trận quyết định giả lập
+### 13.6. Simulated Decision Matrix
 
-| Hypothesis | Evidence đã có | Evidence thiếu | Trạng thái |
+| Hypothesis | Existing Evidence | Missing Evidence | Status |
 | --- | --- | --- | --- |
-| **H1 host outbound service** | IR01/IR02, deny attempts, trusted rebuild | Config/image cross-check, post-restart/long-cycle monitoring | Partially addressed |
-| **H2 VPN re-entry** | User still enabled IR07, revoked/readback IR14 | Negative auth test/audit window | Remediated, verify |
-| **H3 cloud IAM trust** | Unauthorized/unknown trust IR08, restored IR15 | Impactful API use/other grants review | Remediated, verify |
-| **H4 K8s CronJob recurrence** | Unexpected template IR12, case open IR16 | Owner/provenance/spec/remediation/trigger test | **Unresolved** |
-| **H5 network bypass** | Firewall block/primary IPv4 flow | IPv6/private route/HA coverage | **Visibility gap** |
-| **H6 IOC recurrence** | No new attempts on primary IPv4 limited window | Longer window, alternate destinations | Not sufficiently excluded |
+| **H1 host outbound service** | IR01/IR02, deny attempts, trusted rebuild | Config/image cross-check, post-restart/long-cycle watch | Partially addressed |
+| **H2 VPN re-entry** | Account enabled IR07, revoked/readback IR14 | Negative auth test / audit window | Remediated, verify |
+| **H3 cloud IAM trust** | Altered/unknown trust IR08, restored IR15 | Prior API-abuse / sibling grant review | Remediated, verify |
+| **H4 K8s CronJob recurrence** | Unexpected template IR12, open IR16 | Owner/provenance/spec/remediation/trigger check | **Unresolved** |
+| **H5 network bypass** | Firewall block / primary IPv4 flow | IPv6 / private routes / HA coverage | **Visibility gap** |
+| **H6 IOC recurrence** | Zero new attempts on primary IPv4 brief window | Extended window, alternate destinations | Not sufficiently excluded |
 
-**Không đóng case chỉ vì H1 có trusted rebuild** nếu H4/H5 còn unresolved hoặc identity chưa hoàn tất.
+**Never close the case purely because H1 got a clean rebuild** while H4/H5 stay unresolved or identity checks remain incomplete.
 
-### 13.7. Bộ phép thử an toàn
+### 13.7. Suite of Safe Verification Checks
 
-| ID | Synthetic test/scenario | Kỳ vọng |
+| ID | Synthetic Test / Scenario | Expected Judgment |
 | --- | --- | --- |
-| V01 | IOC outbound trước containment | Phát hiện event và asset attribution |
-| V02 | Firewall block được ghi | Đọc lại rule, approval và đúng scope |
-| V03 | IOC attempts sau block | Mark mechanism still attempted, not clean |
-| V04 | Service removal report chưa readback | Mark unverified |
+| V01 | IOC outbound pre-containment | Detect event and attribute asset |
+| V02 | Firewall block logged | Read back rule, approval, exact scope |
+| V03 | IOC attempts post-block | Flag surviving mechanism attempting egress, not clean |
+| V04 | Service removal lacking readback | Mark unverified |
 | V05 | Trusted host image rebuild | Digest/provenance verified |
-| V06 | Host EDR healthy after restore | Heartbeat and policy version recorded |
-| V07 | No IOC flow 30 minutes, task weekly | Không đủ kết luận |
-| V08 | VPN account còn enabled dù idle | Re-entry capability exists |
-| V09 | VPN revoked but old session active | Verify session termination semantics |
-| V10 | VPN revoked/readback + negative test | Verify in scope, with test identity |
-| V11 | Cloud trust policy changed | Investigate role assumption and scope |
-| V12 | Cloud role restored, other API keys unknown | Residual risk remains |
-| V13 | K8s Pod deleted, CronJob template still present | Persistence may recur via controller |
-| V14 | CronJob removed in controlled lab | Verify controller does not recreate it |
-| V15 | Signed image reused after deploy | Validate provenance and network behavior |
-| V16 | IPv6 collector offline | Coverage gap, not “no traffic” |
-| V17 | Primary IPv4 flow healthy | Does not cover secondary/VPN/IPv6 |
-| V18 | NAT public IP maps to many Pods | Resolve event-time identity |
-| V19 | DNS lookup to IOC without connection | Do not claim C2 session established |
-| V20 | Proxy log missing, CNI flow present | Investigate bypass vs exporter health |
-| V21 | Short-lived approved monitoring beacon | Baseline as legitimate after owner review |
-| V22 | Unexpected service appears after reboot | Reopen investigation, check trusted source |
-| V23 | Legitimate scheduled backup job | Do not flag solely by periodicity |
-| V24 | Old access token used after rotate | Check revocation/lifetime and source |
-| V25 | New API credential issued to unknown principal | Prioritize identity/control-plane triage |
-| V26 | HA peer has old NAT allow | Partial remediation until per-member fix |
-| V27 | Cloud SG closed but VPC peering alternate path exists | Path hypothesis remains |
-| V28 | WAF denies public path, direct origin still reachable | Verify backend controls |
-| V29 | Port scan of own lab finds listener | Check process/service ownership; not automatic IOC |
-| V30 | No listening ports on one host | Does not exclude outbound-only persistence |
-| V31 | Alert with raw token embedded | Redact, handle as secondary exposure |
-| V32 | Operator uses compromised credential to “test” login | Reject test; use issued test identity instead |
-| V33 | Restart scheduled in critical prod without approval | Do not run; plan safe maintenance |
-| V34 | Network block prevents app business dependency | Adjust narrow policy with risk review |
-| V35 | Snapshot restored from potentially tainted image | Insufficient integrity assurance |
-| V36 | All known IOC paths silent, new external host appears | Behavioral/destination owner review |
-| V37 | Wrong event timezone shifts post-remediation event | Normalize timestamps before conclusion |
-| V38 | DNS DoH path unknown | Mark DNS coverage limited |
-| V39 | DR failover untested | Record residual and game-day owner |
-| V40 | All mechanisms/readbacks/tests pass with known limited gap | Conditional sign-off with risk owner |
+| V06 | Host EDR healthy post-restore | Record heartbeat and policy version |
+| V07 | Zero IOC flows for 30 min on weekly task | Insufficient evidence |
+| V08 | VPN account idle yet enabled | Re-entry capability survives |
+| V09 | VPN revoked yet old tunnel active | Check session termination behavior |
+| V10 | VPN revoked/readback + negative check | Verify in scope via test identity |
+| V11 | Cloud trust policy edited | Audit role assumptions and scope |
+| V12 | Cloud role fixed, other API keys unchecked | Residual risk persists |
+| V13 | K8s Pod deleted, CronJob template survives | Controller can respawn persistence |
+| V14 | CronJob removed in sandbox lab | Confirm controller doesn't recreate it |
+| V15 | Signed image redeployed | Validate provenance and network behavior |
+| V16 | IPv6 collector offline | Coverage gap, never "zero traffic" |
+| V17 | Primary IPv4 flow healthy | Excludes secondary/VPN/IPv6 coverage |
+| V18 | Public NAT IP fronts many Pods | Resolve event-time identity |
+| V19 | DNS lookup to IOC with zero connection | Never claim C2 session occurred |
+| V20 | Proxy log missing while CNI logs exist | Check bypass vs. exporter outage |
+| V21 | Approved monitoring short beacon | Baseline as benign post-owner confirmation |
+| V22 | Unexpected service respawns post-reboot | Reopen investigation, audit trusted build |
+| V23 | Legitimate scheduled backup job | Never flag solely by periodicity |
+| V24 | Stale access token used post-rotation | Audit revocation/TTL and caller source |
+| V25 | New API key minted for unknown principal | Prioritize identity/control-plane triage |
+| V26 | HA standby still holds old NAT allow | Partial fix until per-peer sync |
+| V27 | Cloud SG closed while VPC peering remains open | Path hypothesis stays open |
+| V28 | WAF blocks public route, direct origin reachable | Lock down backend access |
+| V29 | Lab host scan spots listener | Check process/owner; not automatic IOC |
+| V30 | Host shows zero listening ports | Doesn't rule out outbound-only persistence |
+| V31 | Alert embeds raw token | Redact and treat as secondary exposure |
+| V32 | Operator tests login using stolen credential | Reject test; use authorized test identity |
+| V33 | Unapproved restart scheduled on critical prod | Abort; plan safe maintenance window |
+| V34 | Block breaks legitimate app dependency | Narrow policy with risk review |
+| V35 | Snapshot restored from tainted image | Insufficient integrity assurance |
+| V36 | Known IOCs silent, new external host appears | Behavioral and owner review |
+| V37 | Wrong timezone shifts post-T2 events | Normalize timestamps before judging |
+| V38 | DNS DoH egress unmonitored | Flag limited DNS visibility |
+| V39 | DR failover untested | Record residual risk and game-day owner |
+| V40 | All mechanisms/readbacks/checks pass with bounded gap | Conditional sign-off with risk owner |
 
-Với V29 chỉ dùng **approved localhost/lab endpoint**. Test “không còn persistence” **không cần thử xâm nhập, không cần chạy malware và không cần gửi payload thật ra Internet**.
+For V29 use strictly **approved localhost/lab endpoints**. Testing "no remaining persistence" **never requires offensive intrusion, live malware execution, or sending real payloads to the Internet**.
 
-### 13.8. Pseudocode ra quyết định
+### 13.8. Decision Pseudocode
 
 ~~~text
 function evaluateEradication(caseRecord, hypotheses, evidence):
@@ -1495,9 +1495,9 @@ function evaluateEradication(caseRecord, hypotheses, evidence):
     }
 ~~~
 
-Pseudocode không phải sản phẩm forensic tự động. Trong thực tế **evidence confidence**, legal/privacy requirements, asset criticality, IAM provider behavior, baseline và khả năng thử nghiệm quyết định tiêu chí sign-off; automation chỉ hỗ trợ analyst/incident commander.
+Pseudocode is not automated forensic judgment. Real sign-off weighs **evidence confidence**, legal/privacy rules, asset criticality, IAM vendor semantics, baselines, and safe test feasibility; automation supports analysts and commanders.
 
-### 13.9. Mẫu bài thu hoạch
+### 13.9. Deliverable Report Template
 
 ~~~text
 Case: IR-NET-TRAINING-011
@@ -1522,39 +1522,39 @@ Proposed triggers for reopening:
   ...
 ~~~
 
-**Tiêu chí đạt:** người học nêu được tối thiểu **hai bằng chứng thực chứng, hai gaps và ít nhất một lý do không thể kết luận sạch từ một IOC im lặng**, đồng thời mô tả phương án containment/verification an toàn.
+**Passing criteria:** cite at least **two verified proofs, two telemetry gaps, and one clear reason why IOC silence alone cannot declare cleanliness**, alongside a safe containment/verification plan.
 
-## 14. Runbook triển khai thật: từ containment tới sign-off
+## 14. Real-World Execution Runbook: From Containment to Sign-Off
 
-### 14.1. Vai trò và thẩm quyền
+### 14.1. Roles and Authorities
 
-Một ca nghi persistence có thể liên quan:
+Persistence cases typically involve:
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibilities |
 | --- | --- |
-| **Incident commander** | Quyết định ưu tiên/containment, risk acceptance, sign-off |
-| **SOC/DFIR analyst** | Giả thuyết, timeline, evidence quality, forensic scope |
-| **Endpoint/EDR team** | Process/network artifacts, host integrity, rebuild |
-| **Identity/IAM team** | Accounts, sessions, keys, federation, token revocation |
-| **Network/security team** | Firewall/VPN/DNS/NAT/route readback, segmentation tests |
-| **Cloud/platform/K8s team** | Roles, controllers, templates, clusters, CNI/ingress |
-| **Application owner** | Business flows, resource-level auth, SLO, dependency inventory |
-| **Legal/privacy/compliance** | Evidence handling, notification/retention obligations |
-| **Change/recovery owner** | Rollback, rollout, DR, monitoring handoff |
+| **Incident commander** | Priorities, containment decisions, risk acceptance, sign-off |
+| **SOC / DFIR analyst** | Hypotheses, timeline, evidence quality, forensic scoping |
+| **Endpoint / EDR team** | Process/network artifacts, host integrity, rebuilds |
+| **Identity / IAM team** | Accounts, sessions, keys, federation, token revocation |
+| **Network / security team** | Firewall/VPN/DNS/NAT/route readbacks, segmentation checks |
+| **Cloud / platform / K8s team** | Roles, controllers, templates, clusters, CNI/ingress |
+| **Application owner** | Business flows, resource-level auth, SLOs, dependency maps |
+| **Legal / privacy / compliance** | Evidence handling, notification and retention duties |
+| **Change / recovery owner** | Rollbacks, rollouts, DR, monitoring handoff |
 
-Trách nhiệm cụ thể thay theo tổ chức. **Những việc ảnh hưởng availability, credentials, evidence hoặc private data** cần người có thẩm quyền, không tự suy worker/SOC analyst có quyền thay đổi hệ thống.
+Exact splits vary per organization. **Actions affecting availability, credentials, evidence, or private data** demand explicit authority—never assume every responder may unilaterally alter production systems.
 
-### 14.2. Giai đoạn A — Triage và hypothesis register
+### 14.2. Phase A — Triage and Hypothesis Register
 
-1. Ghi **alert/source/time**, kiểm tra sensor health và attribution.
-2. Xác minh tài sản/identity liên quan bằng **asset and network inventory**.
-3. Xây timeline T0–T4 và **last known suspicious event**.
-4. Liệt kê mechanisms có thể giải thích case, không chỉ IP IOC.
-5. Phân loại **network vs host vs identity vs control plane**.
-6. Ước tính **asset criticality và ongoing harm**.
-7. Quyết định **đâu phải containment ngay**, đâu có thể thu thập thêm.
+1. Log **alert/source/time**, sensor health, and attribution.
+2. Map implicated assets/identities via **asset and network inventories**.
+3. Construct timeline T0–T4 and **last known suspicious action**.
+4. Enumerate explanatory mechanisms beyond raw IP IOCs.
+5. Separate **network vs. host vs. identity vs. control-plane** surfaces.
+6. Assess **asset criticality and active harm**.
+7. Decide **what needs immediate containment** vs. cautious collection first.
 
-Mẫu:
+Template:
 
 ~~~text
 Hypothesis Register
@@ -1569,81 +1569,81 @@ Each H contains:
   confidence, remediation, validation and residual risk
 ~~~
 
-### 14.3. Giai đoạn B — Containment
+### 14.3. Phase B — Containment
 
-Theo incident authority và business impact:
+Under incident authority and business-impact balancing:
 
-- **Isolate** host/segment/workload qua EDR containment, NetworkPolicy hoặc scoped firewall.
-- Block **known malicious destinations** tại egress với scope thích hợp, trong khi lưu ý IOC có thể đổi.
-- Restrict **inbound VPN/SSH/RDP/management** hoặc isolate account/peer.
-- Suspend/revoke **compromised identities/keys/sessions** theo provider and recovery needs.
-- Freeze **unauthorized config changes** và bảo toàn current control-plane evidence.
-- Giới hạn **automated redeploy** của affected image/template, không xóa toàn fleet mù quáng.
-- Duy trì **DNS, identity, telemetry, business-critical recovery dependencies** đã phê duyệt.
+- **Isolate** hosts, segments, or workloads via EDR isolation, NetworkPolicies, or scoped firewalls.
+- Block **known malicious egress targets** narrowly while tracking potential IOC rotation.
+- Restrict **inbound VPN/SSH/RDP/management** or suspend implicated accounts/peers.
+- Suspend/revoke **compromised identities, keys, and sessions** per provider and recovery needs.
+- Freeze **unapproved config changes** while preserving control-plane audits.
+- Halt **automated redeploys** of tainted images/templates without blindly wiping whole fleets.
+- Keep approved **DNS, identity, telemetry, and critical recovery dependencies** alive.
 
-**Network deny trước tiên là containment, không chứng minh eradication.** Một service có thể tiếp tục attempt connection và gây IOC-denied logs; việc đó giúp xác định cleanup chưa xong.
+**Network denies provide containment, never proof of eradication.** Surviving services keep trying and generate IOC-denied logs—valuable proof cleanup isn't done.
 
-### 14.4. Giai đoạn C — Scope mở rộng có căn cứ
+### 14.4. Phase C — Evidence-Driven Scope Expansion
 
-Kiểm:
+Check:
 
-1. Other hosts cùng credential/image/process/hash.
-2. Identity sessions/VPN/cloud accounts liên quan.
-3. Lateral movement/east–west flows từ compromised source.
-4. Firewall/route/SG/VPC/VPN policies bị thay trong incident window.
-5. K8s controllers, CI pipelines và DR backups có thể re-create mechanism.
-6. Cloud regions, secondary sites, tenants và private partner routes.
-7. Monitoring/logging bị tắt hoặc chưa được thu.
+1. Sibling hosts sharing credentials, images, processes, or hashes.
+2. Linked identity, VPN, or cloud sessions.
+3. Lateral movement / east–west flows leaving compromised sources.
+4. Firewall/route/SG/VPC/VPN edits made during the incident window.
+5. K8s controllers, CI pipelines, and DR backups capable of respawning footholds.
+6. Secondary cloud regions, DR sites, tenants, and partner tunnels.
+7. Disabled or uncollected monitoring/logging streams.
 
-**Mở rộng theo attack paths** nhưng không xâm phạm dữ liệu ngoài scope/authority; khi một source mới xuất hiện, xin mở rộng theo quy trình của incident commander.
+**Follow attack paths strictly within scope/authority**; whenever new environments surface, request scope expansion through the Incident Commander.
 
-### 14.5. Giai đoạn D — Eradication
+### 14.5. Phase D — Eradication
 
-Trọng tâm:
+Focus on:
 
-- Gỡ/vô hiệu hóa **verified unauthorized startup/service/job/listener** hoặc rebuild từ trusted image.
-- Thu hồi/tách **unauthorized accounts, keys, refresh sessions, service principals, VPN peers**.
-- Khôi phục **IAM trust, admin RBAC, K8s controllers/templates, network devices** về approved state.
-- Sửa **firewall/NAT/route/DNS/proxy/management ACL** tạo re-entry capability.
-- Rotate **secrets bị ảnh hưởng** theo scope incident; đừng thay một password nhưng giữ API keys.
-- Kiểm tra deployment/backup pipelines không tái tạo artifact cũ.
-- Bảo vệ **logging/monitoring** và dùng evidence references.
+- Removing/disabling **verified unauthorized startups, services, jobs, and listeners** or rebuilding from trusted images.
+- Revoking/stripping **unapproved accounts, keys, refresh sessions, service principals, and VPN peers**.
+- Resetting **IAM trusts, admin RBAC, K8s controllers/templates, and network appliances** to approved states.
+- Closing **firewall/NAT/route/DNS/proxy/management ACLs** offering re-entry paths.
+- Rotating **all implicated secrets** in scope—never rotate one password while leaving API keys untouched.
+- Verifying deploy/backup pipelines won't respawn legacy artifacts.
+- Protecting **logs/monitoring** and relying on evidence references.
 
-**Đừng loại bỏ artifacts không rõ owner chỉ vì tên lạ**; xác minh bằng incident findings và lưu forensic copy trước khi thay đổi, nếu phù hợp với mức độ khẩn.
+**Never delete unfamiliar artifacts solely because their names look odd**; verify via findings and take forensic copies prior to removal unless emergency danger forbids delay.
 
-### 14.6. Giai đoạn E — Khôi phục từ trusted state
+### 14.6. Phase E — Recover From a Trusted State
 
-Các phương án:
+Options:
 
-| Tình trạng | Chiến lược |
+| Condition | Strategy |
 | --- | --- |
-| Host integrity vẫn đáng tin, cơ chế hẹp đã xác định | Targeted cleanup + readback + monitoring |
-| Privileged compromise hoặc EDR tampered | Trusted rebuild/reimage, credential reissue |
-| Cloud IAM/control plane bị thay | Reset trust/permissions, audit all related resources |
-| K8s image/controller bị ảnh hưởng | Rebuild/redeploy từ approved digest and sanitized templates |
-| Firewall/router admin compromised | Vendor-supported integrity recovery, policy restoration + credential rotation |
-| VPN/identity federation compromised | Revoke/rotate sessions/keys/trust, enforce MFA/least privilege |
-| DR/backup artifact nghi bị nhiễm | Validate provenance/restore point before return |
+| Host integrity credible; mechanism narrow and mapped | Targeted cleanup + readback + monitoring |
+| Privileged compromise or EDR tampered | Trusted rebuild/reimage + credential reissue |
+| Cloud IAM / control plane altered | Reset trusts/permissions, audit linked resources |
+| K8s image / controller affected | Rebuild/redeploy from approved digest and clean templates |
+| Firewall / router admin compromised | Vendor-supported integrity recovery, policy restore + credential rotation |
+| VPN / identity federation compromised | Revoke/rotate sessions/keys/trusts, enforce MFA/least privilege |
+| DR / backup artifact suspected tainted | Verify provenance and restore point before use |
 
-Khi phục hồi, áp **baseline segmentation, host hardening, MFA, logging, certificate verification**, không “temporary allow-all” để các ứng dụng chạy nhanh mà chưa có risk review.
+Restore with **baseline segmentation, host hardening, MFA, full logging, and certificate verification**—never deploy a "temporary allow-all" shortcut without formal risk review.
 
-### 14.7. Giai đoạn F — Verification checklist theo giả thuyết
+### 14.7. Phase F — Per-Hypothesis Verification Checklist
 
-Với từng H:
+For each hypothesis H:
 
-1. **Owner xác nhận mechanism gì đã bị xóa/rebuild/revoked** và bằng chứng.
-2. Đọc lại **running state** từ nguồn độc lập nơi có thể.
-3. Xác minh **identity/session/access paths** liên quan.
-4. Kiểm **actual network reachability** tại đúng enforcement point.
-5. Tương quan host/flow/DNS/IdP/cloud events sau T2.
-6. Thử **trigger event** an toàn nếu cần: controlled restart/redeploy/rotation/DR.
-7. Kiểm business **positive flows** và denied **negative flows**.
-8. Ghi **coverage, confidence và unknowns**.
-9. Nếu vẫn thấy post-remediation suspicious attempts, quay về scope/eradication.
+1. **Owner confirms exactly which mechanism was removed, rebuilt, or revoked**, attaching proof.
+2. Read back **live running state** from an independent source where feasible.
+3. Verify related **identities, sessions, and access paths**.
+4. Test **live network reachability** at actual enforcement boundaries.
+5. Correlate post-T2 host/flow/DNS/IdP/cloud telemetry.
+6. Run safe **trigger checks** if feasible (controlled restart, redeploy, rotation, DR drill).
+7. Run **positive business checks** and **negative unauthorized-access checks**.
+8. Record **coverage, confidence, and unknowns**.
+9. If suspicious post-remediation attempts continue, loop back to scoping/eradication.
 
-### 14.8. Giai đoạn G — Conditional sign-off
+### 14.8. Phase G — Conditional Sign-Off
 
-Một quyết định sign-off cần:
+Sign-off requires:
 
 ~~~text
 Case ID: ...
@@ -1663,84 +1663,84 @@ Reopen triggers: ...
 Decision: return to service / hold isolation / partial return
 ~~~
 
-**“Return to service” có thể là quyết định có rủi ro còn lại được chấp nhận**, không phải bằng chứng tuyệt đối mọi phương pháp persistence bị loại trừ. Những giả thuyết có nguy cơ lớn hoặc quyền truy cập cao chưa xử lý thường nên giữ **hold isolation** hoặc hạn chế mức phục hồi.
+**"Return to service" is an explicit risk-managed decision**, not absolute certainty that every conceivable persistence trick is absent. Unresolved high-risk mechanisms or high-privilege exposures generally demand **hold isolation** or tightly bounded partial recovery.
 
-### 14.9. Giai đoạn H — Enhanced monitoring
+### 14.9. Phase H — Enhanced Monitoring
 
-Sau phục hồi:
+Post-recovery:
 
-- Tăng **monitoring coverage** của affected hosts/identities/path theo thời hạn đã xác định.
-- Theo dõi **failed re-entry attempts** và việc cấp credential/trust mới.
-- Alert khi **service/task/controller/route/SG rule** bị tái tạo.
-- So process/network baseline sau từng deployment/restart.
-- Giám sát **direct egress/alternate DNS/IPv6/VPN/DR paths**.
-- Kiểm **collector health**, không chỉ số lượng IOC alerts.
-- Lên lịch **periodic owner review** và đóng residual issues khi có evidence.
+- Expand **monitoring coverage** across implicated hosts, identities, and paths for an explicit term.
+- Track **failed re-entry attempts** and any newly issued credentials/trusts.
+- Alert if removed **services, tasks, controllers, routes, or SG rules** reappear.
+- Re-baseline processes and flows after every deploy or restart.
+- Watch **direct egress, alternate DNS, IPv6, VPN, and DR paths**.
+- Monitor **collector health**, not just IOC hit counts.
+- Schedule **periodic owner reviews** to close residual risks once verified.
 
-### 14.10. Khi nào phải tái mở điều tra?
+### 14.10. When Must an Investigation Reopen?
 
-Tái mở hoặc mở incident mới nếu:
+Reopen or file a fresh incident if:
 
-1. Cơ chế đã loại bỏ xuất hiện trở lại.
-2. Identity/credential đã revoke lại được dùng thành công.
-3. Xuất hiện **new unauthorized remote sessions, VPN peers, IAM grants**.
-4. Pod/controller/image cũ tự tái triển khai sau cleanup.
-5. Known/behavioral C2-like traffic quay lại với process attribution đáng tin.
-6. Firewall/proxy/NAT/route mở đường ngoài approved baseline.
-7. Monitoring source quan trọng **mất coverage** hoặc bị sửa trái phép.
-8. Evidence mới cho thấy **incident scope lớn hơn** ước tính.
+1. Any removed mechanism respawns.
+2. A revoked identity or credential authenticates successfully.
+3. Unapproved **remote sessions, VPN peers, or IAM grants** appear.
+4. Stale Pods, controllers, or images redeploy post-cleanup.
+5. Credible behavioral/known C2 traffic resumes with clear process lineage.
+6. Firewalls, proxies, NAT, or routes drift outside baseline.
+7. Critical sensors **lose coverage** or show unauthorized tampering.
+8. Fresh evidence proves **broader incident scope** than estimated.
 
-Một alert đơn lẻ có thể do false positive; nhưng **không bỏ qua** chỉ vì case đã được đóng. Triage theo evidence và update confidence.
+A single alert might be a false positive—yet **never dismiss it** solely because the ticket closed. Triage on evidence and adjust confidence.
 
-## 15. Threat modeling và những tình huống khiến xác nhận sai
+## 15. Threat Modeling and Common False-Assurance Failure Modes
 
-### 15.1. STRIDE ở giai đoạn post-incident verification
+### 15.1. STRIDE During Post-Incident Verification
 
-| STRIDE | Ví dụ rủi ro | Biện pháp |
+| STRIDE | Example Residual Risk | Countermeasure |
 | --- | --- | --- |
-| **Spoofing** | Mạo danh principal hợp lệ qua token còn hiệu lực | Revoke/rotate, IdP audit, trusted identity binding |
-| **Tampering** | Sửa host logs, EDR settings, firewall readback hoặc CI templates | Independent sources, config integrity, restricted admin rights |
-| **Repudiation** | Tái truy cập qua shared VPN account không gắn người | PAM/session records, MFA, individual identities |
-| **Information disclosure** | Secret bị lấy qua restored egress path | Least privilege, DLP, egress allowlist, resource audit |
-| **Denial of service** | Containment chặn DNS/identity/business transactions | Targeted deny, SLO monitoring, recovery plan |
-| **Elevation of privilege** | Cloud role/ClusterRoleBinding còn quyền cao | IAM/RBAC diff, token rotation, admission |
+| **Spoofing** | Impersonating valid principal via surviving token | Revoke/rotate, IdP audits, strong identity binding |
+| **Tampering** | Altering host logs, EDR config, firewall readback, or CI templates | Independent telemetry, config integrity, restricted admin |
+| **Repudiation** | Re-entry via unattributed shared VPN login | PAM/session logs, MFA, individual identities |
+| **Information disclosure** | Stealing secrets over restored egress routes | Least privilege, DLP, egress allowlists, resource audits |
+| **Denial of service** | Containment blocking DNS, identity, or business flows | Narrow denies, SLO monitoring, staged recovery plans |
+| **Elevation of privilege** | Surviving cloud roles or ClusterRoleBindings | IAM/RBAC diffs, key rotation, admission guards |
 
-### 15.2. Ma trận failure modes thường gặp
+### 15.2. Common Failure Modes Matrix
 
-| ID | Sai lầm | Vì sao kết luận sai | Điều cần làm |
+| ID | Pitfall | Why Conclusion Fails | Required Action |
 | --- | --- | --- | --- |
-| PF-01 | Không có IOC traffic 15 phút → sạch | Mechanism dormant/scheduled | Source config + suitable window |
-| PF-02 | Firewall block thành công → sạch | Process vẫn attempt | Host persistence removal/readback |
-| PF-03 | Reimage host → sạch | Identity/route/CI vẫn bị sửa | Review shared control plane |
-| PF-04 | Xóa Pod → sạch | Deployment/CronJob re-create | Owner/controller/image audit |
-| PF-05 | Đổi password → sạch | Refresh token/key/VPN session còn | Revoke all affected auth methods |
-| PF-06 | Không thấy DNS query → sạch | Cached/direct IP/DoH | EDR+flow and resolver governance |
-| PF-07 | Proxy không thấy traffic → sạch | Direct NAT/VPN/secondary interface | Alternate path/CNI/cloud coverage |
-| PF-08 | Cloud SG deny → hết inbound access | Another SG/route/IPv6 attachment | Effective graph and tests |
-| PF-09 | Firewall config sạch → device sạch | Firmware/AAA/admin compromise | Device integrity and credential review |
-| PF-10 | IDS/IPS không alert → sạch | Signature gaps/encrypted traffic | Behavioral and source telemetry |
-| PF-11 | EDR healthy ở 1 host → cluster sạch | Scope limited; other hosts uncovered | Asset coverage denominator |
-| PF-12 | Token hết hạn → không còn nguy cơ | Credentials/grants khác hoặc replay window | Identity/audience/scope audit |
-| PF-13 | Một negative test PASS → mọi đường deny | Test chỉ một source/path | Path/identity matrix |
-| PF-14 | Không có network sessions → không còn persistence | Re-entry capability không cần session | IAM/VPN/SSH/config verification |
-| PF-15 | App trả 403 → network đã chặn | Request có thể tới app rồi bị AuthZ deny | Distinguish layers |
-| PF-16 | DNS IOC domain đã xóa → mọi hosts an toàn | Alternate IOC/destination/host artifact | Mechanism-centric check |
-| PF-17 | Process name không còn → binary sạch | Process có thể renamed/hidden | Integrity + trusted rebuild |
-| PF-18 | Collector silence → no activity | Sensor loss/tampering | Heartbeat and independent checks |
-| PF-19 | DR site chưa có alerts → safe | Failover dormant/offline | DR config and game-day |
-| PF-20 | IOC blocked, then full firewall rollback | Rollback xóa containment | Targeted rollback and revalidation |
-| PF-21 | Cloud IAM policy readback OK | Old grants/sessions chưa revoke | Provider token/session lifecycle |
-| PF-22 | Host startup items sạch | App/controller schedules tồn tại | Multi-layer trigger inventory |
-| PF-23 | NAT IP = một compromised Pod | Shared NAT/IP reuse | Event-time mapping |
-| PF-24 | Same hostname = same service | CDN/multi-tenant/DNS change | Peer identity and resource audit |
-| PF-25 | “No false positives” = perfect detection | Không đo blind spots/misses | Test corpus and coverage |
-| PF-26 | Raw PCAP lưu chung ticket | Tạo privacy/credential exposure thứ cấp | Secure forensic storage |
-| PF-27 | Allowed business app hoạt động → persistence hết | Positive test không chứng minh deny | Add negative tests |
-| PF-28 | Account disabled, connector webhook vẫn active | Alternate SaaS token/credential | Full integration registry |
-| PF-29 | HA peer A fixed, peer B unverified | Failover có thể reintroduce route | Per-member readback |
-| PF-30 | CMDB chỉ có primary region | Secondary cloud path không scoped | Cross-region inventory |
+| PF-01 | Zero IOC traffic for 15 min → clean | Dormant or scheduled mechanism | Inspect configs + right-sized window |
+| PF-02 | Firewall blocks target → clean | Host process still attempting | Remove host persistence + readback |
+| PF-03 | Host reimaged → clean | Identity/routes/CI still altered | Audit shared control planes |
+| PF-04 | Pod deleted → clean | Deployment/CronJob respawns it | Audit owners/controllers/images |
+| PF-05 | Password changed → clean | Refresh tokens/SSH keys/VPN sessions survive | Revoke every implicated auth path |
+| PF-06 | Zero DNS queries → clean | Cached answers, direct IP, DoH | Combine EDR/flows and resolver governance |
+| PF-07 | Zero proxy hits → clean | Direct NAT, VPN, secondary NIC | Audit alternate paths, CNI, cloud flows |
+| PF-08 | Cloud SG denies → inbound closed | Alternate SG, route, or IPv6 path open | Check effective graph and multi-path probes |
+| PF-09 | Firewall rules clean → appliance clean | Firmware, AAA, or admin account tainted | Check device integrity and credentials |
+| PF-10 | Zero IDS alerts → clean | Signature blind spots or encryption | Behavioral + host telemetry |
+| PF-11 | EDR healthy on 1 host → cluster clean | Other hosts blind/unmonitored | Track asset coverage denominator |
+| PF-12 | Token expired → risk over | Refresh grants or replay windows left | Full identity/audience/scope audit |
+| PF-13 | One negative test PASS → all blocked | Only checked one source/path | Run multi-path/identity matrix |
+| PF-14 | Zero active sessions → no persistence | Re-entry capability needs zero traffic | Audit IAM/VPN/SSH/configs |
+| PF-15 | App emits 403 → network blocked it | Traffic reached app before AuthZ denial | Separate network vs. app layers |
+| PF-16 | IOC domain purged → all hosts safe | Rotated IOCs or remaining host implants | Check underlying mechanisms |
+| PF-17 | Suspect process name gone → binary gone | Binary renamed or hidden | Verify integrity / trusted rebuild |
+| PF-18 | Collector silent → zero activity | Sensor crashed or tampered | Check heartbeats and peer telemetry |
+| PF-19 | DR site quiet → safe | Dormant standby environment | Audit DR configs and run game days |
+| PF-20 | Full firewall rollback post-fix | Wipes emergency containment denies | Diff narrowly and re-test |
+| PF-21 | Cloud IAM readback OK | Pre-existing tokens/grants survive | Verify vendor session/token lifetimes |
+| PF-22 | Host startup entries clean | App or orchestrator cron still runs | Inventory multi-layer triggers |
+| PF-23 | Shared NAT IP = single compromised Pod | Shared egress / IP reuse | Map exact event-time identity |
+| PF-24 | Same hostname = same backend | CDN/multi-tenant/DNS drift | Check peer cert identity and app audits |
+| PF-25 | Zero false positives = perfect detection | Ignores blind spots and misses | Test coverage against realistic corpora |
+| PF-26 | Raw PCAP pasted into public ticket | Secondary credential/privacy breach | Use restricted forensic stores |
+| PF-27 | Allowed app works → persistence gone | Positive tests never prove negative blocks | Pair positive and negative tests |
+| PF-28 | Account disabled while webhook stays active | SaaS tokens/connectors persist | Audit full SaaS integration registry |
+| PF-29 | HA peer A fixed, peer B ignored | Failover restores tainted route | Read back every HA member |
+| PF-30 | CMDB tracks only primary region | Secondary cloud region bypassed | Maintain cross-region inventory |
 
-### 15.3. Attack tree phòng vệ
+### 15.3. Defensive Verification Tree
 
 ~~~mermaid
 flowchart TD
@@ -1759,282 +1759,282 @@ flowchart TD
   D --> E
 ~~~
 
-Đây là **mô hình phòng vệ**; không thể thay thế forensic analysis bằng một sơ đồ. Một incident có thể đồng thời có **host service, stolen token và cloud route drift**, nên xác nhận từng hypothesis độc lập.
+This tree guides **defensive verification** and never substitutes for forensic analysis. Real compromises combine **host tasks, stolen tokens, and cloud route drift**, requiring independent validation of every branch.
 
-### 15.4. Giảm blast radius nếu persistence chưa thể loại trừ hoàn toàn
+### 15.4. Limiting Blast Radius When Full Exclusion Isn't Possible Yet
 
-Khi không thể hoàn thành mọi phép kiểm chứng mà business cần phục hồi:
+When business urgency forces recovery before closing every verification thread:
 
-- Giữ **segmentation** chặt cho asset, không cấp unrestricted inbound/outbound.
-- Dùng **least privilege IAM**, short-lived credentials, MFA, scoped service accounts.
-- Bảo đảm **application/resource authorization** độc lập với network reachability.
-- Dùng egress allowlist, approved DNS resolvers, monitoring of alternate paths.
-- Tăng **logging/EDR/SIEM alerting** và on-call response.
-- Hạn chế **management/admin** từ những nguồn không được duyệt.
-- Đặt **expiry và owner** cho mọi temporary exception.
-- Ghi **risk acceptance** có thẩm quyền và điều kiện reopen rõ ràng.
+- Enforce tight **network segmentation** avoiding unrestricted ingress or egress.
+- Apply **least-privilege IAM**, short-lived tokens, MFA, and scoped service accounts.
+- Keep **application/resource authorization** strong independently of network position.
+- Enforce egress allowlists, approved DNS resolvers, and watch alternate routes.
+- Heighten **logging, EDR, and SIEM alerting** backed by on-call response.
+- Restrict **admin/management access** from unapproved origins.
+- Bind every temporary exception to an **expiration and owner**.
+- Record formal **risk acceptance** with clear reopen triggers.
 
-**Compensating controls không biến cơ chế chưa xóa thành “đã được loại bỏ”**. Chúng chỉ giúp giới hạn khả năng khai thác trong khi điều tra/khôi phục tiếp.
+**Compensating controls never convert an unremoved mechanism into "eradicated."** They merely bound exploitation while investigation and hardening finish.
 
-## 16. Tình huống thực tế: phân biệt persistence, re-entry và vùng mù
+## 16. Practical Scenarios: Distinguishing Persistence, Re-Entry, and Blind Spots
 
-### Tình huống A — Beacon biến mất sau khi firewall chặn IP
+### Scenario A — Beacon Disappears After Firewall IP Block
 
-Sau sự cố, firewall block một IOC IP và network dashboard không còn thấy session ALLOW. Tuy nhiên firewall **DENY counter vẫn tăng theo chu kỳ** từ host vừa cách ly.
+Post-incident, the firewall blocks an IOC IP and dashboards show zero `ALLOW` sessions. However, firewall **`DENY` counters tick up periodically** from the quarantined host.
 
-**Phân tích:** containment đã chặn đường dữ liệu nhưng **process/scheduler vẫn tạo attempts**. Cần map process–socket, xác minh mechanism và trusted remediation. Không đóng ca chỉ vì proxy không còn traffic allowed; theo dõi đến khi known mechanism được loại bỏ và negative tests/EDR hợp lệ.
+**Analysis:** containment severed the traffic path, yet a **host process/scheduler keeps attempting connections**. Map process–socket lineage, remove the mechanism, or run trusted remediation. Never close the case simply because allowed proxy traffic stopped.
 
-### Tình huống B — Không có beacon vì task chỉ chạy theo tuần
+### Scenario B — Silent Because the Scheduled Task Runs Weekly
 
-EDR ghi một job xuất hiện trong lúc compromise, nhưng nhóm giám sát chỉ chờ 24 giờ sau cleanup không thấy traffic. Job có lịch chạy cuối tuần.
+EDR spotted a malicious job during the compromise, yet monitors watch only 24 hours post-cleanup and see zero traffic—missing that the job fires only on weekends.
 
-**Phân tích:** xác minh **task definitions, owner, registered scheduler và trusted build**, không chỉ chờ passive network. Nếu cần trigger test, thực hiện trong sandbox/maintenance được cấp quyền hoặc ghi residual risk cho next scheduled cycle. Đừng chạy job nghi vấn để “xem nó làm gì” trên production.
+**Analysis:** verify **task definitions, owners, registered schedulers, and trusted builds**, not passive network counters alone. Test triggers inside authorized maintenance/sandboxes or log residual risk until the next scheduled cycle—never launch a suspect job on production "to see what it does."
 
-### Tình huống C — VPN user bị lộ vẫn đăng nhập được
+### Scenario C — Compromised VPN Account Still Logs In
 
-Host ban đầu được reimage và IOC destinations bị chặn, nhưng một VPN account dùng chung còn enabled, chưa reset MFA factors/refresh sessions và management ACL còn rộng.
+The initial host was reimaged and IOC destinations blocked, yet a shared VPN account remains active without MFA resets, session revocation, or tightened management ACLs.
 
-**Phân tích:** đây là **re-entry capability** không phụ thuộc host agent. Review principal/identity owner, session revocation, keys, MFA/PAM và VPN policies; dùng test identity được cấp riêng cho negative verification. Reimage không đủ để sign-off.
+**Analysis:** this creates **host-independent re-entry capability**. Audit principal owners, session revocations, keys, MFA/PAM, and VPN policies; validate with an authorized test identity. Reimaging hosts alone never warrants sign-off.
 
-### Tình huống D — Old SSH key còn trong bastion
+### Scenario D — Stale SSH Key Survives in Bastion
 
-Incident team đổi password một Linux server, nhưng SSH authorized key không được duyệt vẫn còn trong một user account được phép đăng nhập qua bastion.
+Responders changed the Linux server password, leaving an unauthorized SSH `authorized_keys` entry active for a user allowed through the bastion.
 
-**Phân tích:** mật khẩu đã đổi không xóa access key. Dùng authorized key inventory/fingerprint, audit nguồn tạo, revoke key/trust và kiểm tra principal/session rights; giữ application automation đã được phê duyệt hoạt động.
+**Analysis:** password resets do not revoke SSH keys. Inventory keys and fingerprints, trace creation source, revoke keys/trusts, and audit privileges while preserving approved automation keys.
 
-### Tình huống E — Cloud IAM trust cho phép token mới
+### Scenario E — Cloud IAM Trust Still Mints Fresh Tokens
 
-Static key đã bị revoke, nhưng IAM role trust policy vẫn cho một external account hoặc service principal không được duyệt assume role. Cloud audit không có API call mới trong 3 giờ.
+Static access keys were revoked, yet an IAM role trust policy still lets an external account or unapproved service principal assume the role. Cloud audit shows zero API calls for 3 hours.
 
-**Phân tích:** **khả năng cấp lại quyền** vẫn tồn tại. So IAM role trust, federation conditions, audience và authorized callers; sửa trust theo owner, đọc lại policies và theo dõi issuance/use. API im lặng ngắn không chứng minh role trust đã an toàn.
+**Analysis:** **privilege re-minting capability** remains live. Inspect IAM role trusts, federation conditions, audiences, and callers; restore approved policies, verify readbacks, and monitor token issuance—three quiet API hours prove nothing.
 
-### Tình huống F — Kubernetes Pod nhiễm bị xóa nhưng CronJob còn
+### Scenario F — Infected Kubernetes Pod Deleted While CronJob Survives
 
-Operator delete Pod có network activity đáng ngờ; CronJob spec vẫn dùng image digest cũ, đến lịch sẽ tạo Pod tương tự.
+An operator deletes a Pod emitting suspicious traffic, leaving its CronJob spec referencing the tainted image digest ready to spawn an identical Pod at the next schedule.
 
-**Phân tích:** một Pod là hiện thân runtime, còn controller/template có thể là cơ chế durable. Review CronJob owner/config, image provenance, scheduled triggers, RBAC, egress and audit; sửa/delete theo approval và xác minh controller không tái tạo tài nguyên trái phép.
+**Analysis:** Pods are ephemeral instances while controllers/templates persist. Inspect CronJob owners/configs, image provenance, schedules, RBAC, and egress; remediate under approval and verify the controller stops respawning unauthorized Pods.
 
-### Tình huống G — DaemonSet và hostNetwork nằm ngoài quan sát
+### Scenario G — `hostNetwork` DaemonSet Bypasses Mesh Visibility
 
-Trong cluster, application Pods có NetworkPolicy và sidecar mesh, nhưng một node-level DaemonSet được quyền hostNetwork có outbound flow mà proxy ứng dụng không thấy.
+Application Pods sit behind NetworkPolicies and sidecar proxies, yet a node-level `hostNetwork` DaemonSet sends outbound traffic invisible to the app proxy.
 
-**Phân tích:** không coi không có sidecar logs là không có traffic. Kiểm host-level CNI/EDR/network inventory, DaemonSet identity/config, cloud VPC flows và egress firewall; so với approved node agents. Tránh kết luận tất cả hostNetwork traffic đều malicious.
+**Analysis:** zero sidecar logs never means zero egress. Check host-level CNI/EDR/socket inventories, DaemonSet specs, VPC flows, and egress firewalls against approved node agents—while avoiding assuming all `hostNetwork` flows are malicious.
 
-### Tình huống H — Firewall HA peer vẫn còn NAT rule cũ
+### Scenario H — Standby HA Firewall Retains Stale NAT Rule
 
-Active firewall được sửa, nhưng standby chưa sync, trên standby vẫn có port-forward tới một admin endpoint. Dashboard chỉ hiển thị active config.
+The active firewall was cleaned, yet the standby peer failed to sync and still exposes an admin port-forward. Dashboards only display active config.
 
-**Phân tích:** recovery incomplete. Đọc lại **mọi HA member và VDOM/context**, xác minh sync và planned failover posture. Không thực hiện failover production nếu chưa được phép; giữ containment ở tầng khác đến khi peer đã được xác nhận.
+**Analysis:** remediation is incomplete. Read back **every HA member and VDOM/context**, verifying sync and planned failover posture. Never fail over production unapproved; enforce containment at adjacent layers until peers align.
 
-### Tình huống I — VPN tunnel của đối tác không có owner
+### Scenario I — Unowned Partner VPN Tunnel Found
 
-Một site-to-site VPN tunnel tồn tại sau incident, ít có traffic và không khớp inventory. Một engineer đề xuất xóa ngay vì “persistence”.
+A quiet site-to-site VPN tunnel lingers post-incident outside the asset inventory. One engineer proposes deleting it immediately as "persistence."
 
-**Phân tích:** cần tìm **business owner, remote peer, encryption/identity configuration, approved change**, cùng associated routes. Nếu unauthorized, vô hiệu theo IR authority; nếu là tunnel DR hợp lệ, cập nhật inventory và monitoring. Không cắt business-critical connectivity khi chưa có evidence.
+**Analysis:** establish the **business owner, remote peer, encryption/identity config, approved change records**, and associated routes first. Disable under IR authority if unauthorized; update inventories and monitoring if it is a legitimate DR link—never sever business connectivity blindly without verification.
 
-### Tình huống J — DNS IOC bị gỡ nhưng direct IP flow còn
+### Scenario J — DNS IOC Purged Yet Direct-IP Flows Continue
 
-Đội vận hành xóa resolver override trỏ tới suspect domain. DNS logs im lặng, nhưng EDR và firewall vẫn ghi kết nối đến IP cũ.
+Operations removes a malicious resolver override. DNS logs go silent, yet EDR and firewalls record connections straight to the old IP.
 
-**Phân tích:** process có thể dùng **cached resolution hoặc direct IP**; sửa DNS không thay cơ chế outbound. Điều tra process–socket và scheduler, áp outbound controls và xác minh không còn attempts sau eradication.
+**Analysis:** the process relies on **cached DNS or hardcoded IP addresses**; fixing DNS leaves the outbound implant intact. Trace process–socket bindings and schedulers, enforce egress blocks, and confirm zero post-eradication attempts.
 
-### Tình huống K — DoH bypass làm DNS logs không đầy đủ
+### Scenario K — DoH Bypass Leaves DNS Logs Blind
 
-Managed resolver không còn ghi domain đáng ngờ, nhưng workload có outbound HTTPS tới resolver không được phê duyệt hoặc network path không qua DNS collector.
+Managed resolvers stop seeing the suspect domain, yet workloads hold outbound HTTPS flows to an unapproved resolver or bypass DNS collectors entirely.
 
-**Phân tích:** DNS visibility gap; có thể là SDK bình thường hoặc đường name resolution ngoài governance. Review process/owner, egress allowlist, DoH/DoT controls và flow evidence; không tự tuyên bố exfiltration hay C2 chỉ từ HTTPS to resolver.
+**Analysis:** a DNS blind spot—either benign SDK behavior or ungoverned resolution. Inspect originating process/owner, egress allowlists, DoH/DoT controls, and flow telemetry without declaring C2/exfiltration solely from HTTPS to a resolver.
 
-### Tình huống L — HTTPS tới CDN không đủ định danh C2
+### Scenario L — HTTPS to Shared CDN IP Flags False Positives
 
-Firewall cho thấy một IP thuộc hạ tầng CDN từng liên quan IOC; đồng thời nhiều ứng dụng hợp lệ sử dụng cùng IP. Detector báo tất cả hosts nhiễm persistence.
+Firewalls flag an IOC IP hosted on a major CDN shared by legitimate business apps, triggering alerts blaming every host as infected.
 
-**Phân tích:** IP shared hosting có false positives. Cần process owner, HTTP hostname/TLS metadata khi được phép, DNS/recipient identity, request behavior và application baseline; không chặn toàn CDN trên production vì một IP IOC mà chưa đánh giá ảnh hưởng.
+**Analysis:** shared CDN IPs cause noisy false positives. Correlate process owners, HTTP hostnames/TLS SNI where permitted, DNS/recipient identities, request behavior, and baselines—never blackhole an entire CDN on production without impact analysis.
 
-### Tình huống M — Network flow sau T2 thực chất là session cũ
+### Scenario M — Post-T2 Flow Was Actually a Pre-T2 Session
 
-Trong firewall có bytes sau khi rule deny được đưa vào, nhưng session start time nằm **trước containment**. Team nghĩ mechanism vẫn đang tạo kết nối mới.
+Firewall byte counters advance after adding a deny rule, yet the flow's start timestamp precedes containment. Responders fear the implant is still making new connections.
 
-**Phân tích:** tách **existing session** với **new connection attempts** và provider re-evaluation semantics. Nếu containment cần ngắt phiên hiện có, thao tác theo IR authority và chỉ đúng sessions; không clear toàn session table theo phản xạ.
+**Analysis:** distinguish **established long-lived sessions** from **fresh connection attempts** and stateful re-evaluation behavior. When containment requires severing live sockets, terminate strictly targeted sessions under IR authority rather than flushing the whole state table impulsively.
 
-### Tình huống N — IAM token đã revoke nhưng application cache vẫn ghi lỗi
+### Scenario N — Revoked IAM Token Triggers App Auth Errors
 
-Sau rotation, logs ghi một service tiếp tục thử dùng token cũ và bị authentication failed. Không thấy bất kỳ thành công nào.
+Post-rotation, a service keeps retrying an expired/revoked token and logs repeated auth failures with zero successes.
 
-**Phân tích:** có thể là **stale legitimate cache** hoặc process persistence chưa dọn; cần xác minh caller/process và credential distribution. **Failed auth** chứng minh provider có thể đang chặn token, nhưng **source process dùng token cũ** vẫn cần giải thích để xử lý root cause.
+**Analysis:** could be a **stale legitimate cache** or an uncleaned persistent process; locate the caller process and fix secret distribution. **Auth failures** confirm rejection at the provider, yet the **originating caller** still needs resolution.
 
-### Tình huống O — Primary region sạch, DR backup còn bootstrap cũ
+### Scenario O — Primary Region Clean While DR Backup Holds Old Bootstrap
 
-Hệ thống primary được rebuild; secondary region không chạy, backup image chứa startup script phiên bản cũ. Chưa có traffic bất thường ở DR.
+Primary systems are cleanly rebuilt; the dormant secondary region still holds an old backup image with tainted startup scripts. Zero anomalous DR traffic exists.
 
-**Phân tích:** DR là **latent persistence path** nếu restore từ image bị ảnh hưởng. Kiểm image provenance, launch templates và credentials; kiểm thử trong game day được phê duyệt. Không ký duyệt “all environments clean” dựa vào primary telemetry.
+**Analysis:** DR poses **latent persistence risk** upon failover/restore. Audit DR image provenance, launch templates, and secrets, testing safely in approved game days. Never sign off "all environments clean" solely from primary telemetry.
 
-### Tình huống P — App trả HTTP 403 sau đường inbound lạ
+### Scenario P — Unexpected Inbound Reaches API, Receives HTTP 403
 
-Firewall ALLOW một kết nối từ partner subnet tới API; API ghi 403 do thiếu quyền truy cập. Một báo cáo gọi đây là “data breach confirmed”.
+Firewall `ALLOW` passes a connection from a partner subnet to an internal API, where AuthZ returns HTTP 403. An initial report labels it "confirmed data breach."
 
-**Phân tích:** có thể có **network exposure** hoặc unauthorized request nhưng **resource access chưa thành công** theo evidence hiện có. Điều tra auth audit, request IDs, gateway/direct origin path và backend activity; containment network path nếu trái policy, không phóng đại impact.
+**Analysis:** evidence shows **network exposure** or unauthorized probing, yet **resource access failed** per available records. Audit auth logs, request IDs, direct-origin vs. gateway paths, and backend activity; contain the unintended network path without overstating breach impact.
 
-### Tình huống Q — Application monitor tạo periodic request giống beacon
+### Scenario Q — Legitimate Health Agent Beacons Like Malware
 
-EDR nhìn thấy một process health agent gửi HTTPS 15 phút một lần đến vendor đã được phê duyệt. Traffic xuất hiện cả trước và sau incident.
+EDR observes a health agent sending vendor HTTPS traffic every 15 minutes both before and after the incident.
 
-**Phân tích:** periodicity không đủ để kết luận C2. So signer/hash, installation owner, fleet baseline và contract/telemetry destination. Nếu hợp lệ, ghi business exception có owner; không whitelist toàn bộ process name vì một binary có thể bị lạm dụng.
+**Analysis:** regularity does not prove C2. Verify signer/hash, installation owner, fleet baselines, and contract/telemetry endpoints. Record an approved baseline exception with owner rather than blindly allowlisting bare process names.
 
-### Tình huống R — Cloud SG đã đóng nhưng route peering khác vẫn mở
+### Scenario R — Public Cloud SG Closed While Peered VPC Path Stays Open
 
-Security team thu hẹp inbound SG trên VM; một alternate partner VPC route/SG attachment vẫn có đường đến backend. Negative test chỉ chạy từ Internet public.
+Security locks down Internet-facing SG ingress on a VM, leaving a peered partner VPC route/SG attachment open. Negative checks only ran from the public Internet.
 
-**Phân tích:** cần **path matrix** cho Internet, private peer, VPN, management subnet, IPv4/IPv6. Một negative test từ public Internet không chứng minh mọi inbound paths bị deny. Xem effective attachments và IAM at backend.
+**Analysis:** test a **complete path matrix** spanning Internet, private peers, VPNs, management subnets, and IPv4/IPv6. Public negative tests cannot certify private inbound blocks; inspect effective attachments and backend IAM.
 
-### Tình huống S — EDR offline ngay sau cleanup
+### Scenario S — EDR Goes Dark Right After Cleanup
 
-Một host không còn cảnh báo kể từ T2, nhưng agent gửi heartbeat cuối cùng trước T2 và service EDR đang stopped.
+A host generates zero alerts after T2, yet its final EDR heartbeat occurred before T2 and the service shows stopped.
 
-**Phân tích:** phải báo **insufficient coverage**, không ghi “clean”. Khôi phục sensor hoặc dùng independent forensic/read-only evidence; nếu nghi tampering/higher privilege, cân nhắc trusted rebuild.
+**Analysis:** report **insufficient coverage**, never "clean." Restore the agent or collect independent forensic/read-only proof; if privileged tampering is suspected, pursue a trusted rebuild.
 
-### Tình huống T — SIEM attribution dùng IP của Pod hiện tại
+### Scenario T — SIEM Misattributes Old Flow via Recycled Pod IP
 
-Một flow trước T2 phát từ Pod IP 10.244.2.11. Pod đã bị xóa, IP cấp cho Pod khác sau đó; SIEM hiển thị tên Pod mới cho flow cũ.
+A pre-T2 flow came from Pod IP `10.244.2.11`. That Pod was deleted and a new Pod got the IP later; SIEM labels the old flow with the new Pod's name.
 
-**Phân tích:** sai attribution do IP reuse. Join **event-time Pod UID/IPAM allocation, node and NAT mapping**; không containment workload mới chỉ vì IP hiện tại trùng.
+**Analysis:** classic IP-reuse misattribution. Join against **event-time Pod UID/IPAM records, node, and NAT mappings**—never quarantine a fresh innocent workload over an IP collision.
 
-### Tình huống U — Reverse proxy route còn nhưng không có request
+### Scenario U — Dormant Reverse-Proxy Route With Zero Traffic
 
-Một reverse proxy giữ mapping cũ tới management backend, hiện chưa ai truy cập. Flow logs im lặng.
+A reverse proxy preserves a legacy route pointing to an internal management backend with zero recent hits. Flow logs sit quiet.
 
-**Phân tích:** **latent inbound capability** vẫn tồn tại; config diff/readback và origin ACL cần xác nhận route bị gỡ/giới hạn. Một connection test an toàn từ approved vantage point có thể xác nhận path blocked, nhưng không probe hệ thống ngoài quyền.
+**Analysis:** **latent inbound access** survives; diff/read back proxy configs and backend origin ACLs to prove removal/hardening. Safe authorized probes can verify blocked status without scanning out-of-scope targets.
 
-### Tình huống V — Collector log bị sửa destination
+### Scenario V — Log Destination Redirected to Hide Edits
 
-Management plane logs cho thấy firewall log destination được chuyển sang một sink không được duyệt. SOC SIEM không còn thấy network policy changes.
+Control-plane logs show firewall syslog forwarding redirected to an unapproved sink, blinding SOC SIEM to recent policy edits.
 
-**Phân tích:** có thể có **evidence tampering/visibility suppression**. Giữ controller/PAM/independent snapshots, kiểm source integrity, readback logging config và bảo vệ credentials. Không kết luận “không change” từ SIEM silence.
+**Analysis:** possible **evidence tampering or telemetry suppression**. Preserve controller/PAM snapshots, verify source integrity, read back logging destinations, and rotate credentials—never mistake SIEM silence for zero changes.
 
-### Tình huống W — CI runner còn quyền deploy image cũ
+### Scenario W — CI Runner Retains Rights to Push Tainted Image
 
-Host bị rebuild, nhưng build runner có token quyền rộng và branch không được kiểm soát vẫn có thể deploy image nghi bị ảnh hưởng.
+Hosts rebuilt cleanly, yet a CI runner holding over-broad tokens and an unprotected branch can still deploy tainted images.
 
-**Phân tích:** persistence/recurrence có thể nằm ở **software supply chain**. Review repository permissions/CI jobs, artifact provenance, deployed digest, image signing và rotate runner credentials; test GitOps reconciliation.
+**Analysis:** persistence may sit in the **software supply chain**. Audit repo protections, CI jobs, provenance, deployed digests, and image signatures; rotate runner secrets and watch GitOps reconciliations.
 
-### Tình huống X — Báo cáo “sạch 100%” dù thiếu IPv6/DoH/DR
+### Scenario X — Claiming "100% Clean" Despite Blind IPv6 / DoH / DR
 
-SOC không thấy IOC nào trong proxy IPv4 24 giờ, nhưng cluster dual-stack, DoH egress và DR region chưa được giám sát.
+SOC observes zero IOC hits on IPv4 egress proxies over 24 hours while dual-stack IPv6, DoH egress, and DR regions lack monitoring.
 
-**Phân tích:** kết luận phải nêu **observed absence on IPv4 proxy path only**, không khẳng định toàn hệ thống. Ghi residual risks, owner, due date và trường hợp cần giữ isolation. Tài sản Tier-0 có thể không đủ điều kiện return-to-service.
+**Analysis:** limit claims to **"no recurrence observed on IPv4 proxy path."** Document residual risks, owners, due dates, and whether Tier-0 assets must hold isolation until visibility expands.
 
-### Tình huống Y — Reimage host nhưng credential đã dùng trên máy khác
+### Scenario Y — Reimaging One Host Misses Peer Compromised via Shared Credential
 
-Một compromised service account có quyền truy cập nhiều hosts. Host đầu tiên được rebuild, nhưng IdP audit thấy principal này tiếp tục hoạt động từ một máy khác không nằm trong scope ban đầu.
+A compromised service account accessed multiple hosts. Host A gets rebuilt, yet IdP audits reveal the same principal authenticating from un-scoped Host B.
 
-**Phân tích:** mở rộng **identity-centric scoping**; xem quyền, hoạt động authorized/unauthorized và các systems nhận credential. Rotate/revoke theo risk, kiểm affected hosts; không đóng case theo host-only evidence.
+**Analysis:** switch to **identity-centric scoping** covering grants, authorized/unauthorized activity, and every host holding that secret. Revoke/rotate broadly and inspect peer hosts before closing.
 
-### Tình huống Z — Rollback mạng vô tình khôi phục đường C2
+### Scenario Z — Full Firewall Rollback Reopens C2 Path
 
-Đội vận hành rollback full firewall snapshot để sửa một outage, đồng thời làm mất deny IOC mới được thêm trong IR.
+Operations rolls back an entire firewall snapshot to fix an outage, accidentally deleting an emergency IOC block added during IR.
 
-**Phân tích:** rollback phải xét **changes xảy ra sau snapshot**, đặc biệt emergency containment. Dùng targeted diff/readback/negative tests, audit thay đổi và giữ source of truth đồng bộ.
+**Analysis:** rollbacks must account for **intervening security changes**, especially active containment. Diff narrowly, read back effective rules, run negative checks, and keep sources of truth synced.
 
-## 17. Checklist nghiệm thu “không còn network persistence”
+## 17. Acceptance Checklist for "No Remaining Network Persistence"
 
-### 17.1. Xác định scope và giả thuyết
+### 17.1. Scoping and Hypotheses
 
-- [ ] Incident case ID, commander, owner, impacted services và severity rõ ràng.
-- [ ] T0 detection/last suspicious action, T1 containment, T2 eradication, T3 recovery, T4 monitoring/sign-off được ghi theo UTC.
-- [ ] Asset inventory bao gồm **hosts, Pods, VPN, management devices, cloud accounts, clusters, IAM, SaaS integrations và DR** trong phạm vi cần thiết.
-- [ ] Mỗi hypothesis có **mechanism, access path, expected evidence, owner và status**.
-- [ ] Scope mở rộng theo compromised credentials/common templates/lateral movement nếu evidence yêu cầu.
-- [ ] Những out-of-scope systems được ghi rõ, không suy chúng an toàn.
-- [ ] Có bản sao evidence cần thiết với chain-of-custody/privacy requirements.
+- [ ] Incident case ID, commander, owners, impacted services, and severity are clear.
+- [ ] T0 (detection/last suspect event), T1 (containment), T2 (eradication), T3 (recovery), T4 (monitoring/sign-off) logged in UTC.
+- [ ] Inventory covers in-scope **hosts, Pods, VPN, network gear, cloud accounts, clusters, IAM, SaaS links, and DR**.
+- [ ] Each hypothesis lists **mechanism, access path, required evidence, owner, and status**.
+- [ ] Scope expanded across shared credentials, templates, and lateral paths where evidence warrants.
+- [ ] Out-of-scope systems explicitly noted rather than assumed safe.
+- [ ] Evidence copies meet chain-of-custody and privacy rules.
 
-### 17.2. Host và workload integrity
+### 17.2. Host and Workload Integrity
 
-- [ ] Known unauthorized services/tasks/startup mechanisms đã loại bỏ hoặc host được rebuild từ trusted image.
-- [ ] Readback **running services, scheduled tasks, listeners, process–socket state** đã được thực hiện.
-- [ ] Process lineage/signature/image digest được đối chiếu với approved baseline khi cần.
-- [ ] EDR agent **healthy** và có post-recovery heartbeat/alerts.
-- [ ] Không thấy mechanism tự tái tạo sau controlled restart/redeploy/trigger tests thích hợp.
-- [ ] Nếu privileged compromise, **trusted rebuild/reimage** hoặc lý do chấp nhận in-place cleanup đã được documented.
-- [ ] Credentials/secrets mà affected host truy cập được đã được review và rotate/revoke theo scope.
-- [ ] Không tự coi no-listening-ports hoặc no-current-connections là bằng chứng đủ.
+- [ ] Known unauthorized services, tasks, and startup items removed or hosts rebuilt from trusted images.
+- [ ] **Running services, scheduled tasks, listeners, and process–socket states** read back.
+- [ ] Process lineage, signatures, and image digests checked against baselines where needed.
+- [ ] EDR agents **healthy** with active post-recovery heartbeats and policy versions.
+- [ ] No respawn observed after appropriate controlled restart, redeploy, or trigger checks.
+- [ ] For privileged compromises, **trusted rebuild/reimage** completed or in-place rationale formally accepted.
+- [ ] Secrets/credentials reachable by affected hosts reviewed and rotated/revoked in scope.
+- [ ] Neither zero listeners nor zero active sockets treated as standalone proof.
 
-### 17.3. Identity, VPN và remote access
+### 17.3. Identity, VPN, and Remote Access
 
-- [ ] Unauthorized accounts, SSH keys, admin group memberships, VPN peers/profiles đã được rà.
-- [ ] Passwords, API keys, refresh tokens, certificates, cloud keys và delegated grants liên quan đã được xử lý.
-- [ ] **Active sessions/session revocation** được xác nhận theo behavior của provider.
-- [ ] Federation trust, role assumption policies, token audiences/scopes được xem xét.
-- [ ] Remote access ACL, management subnet, bastion/PAM/AAA đúng approved baseline.
-- [ ] Có negative auth/path tests từ **test identity được cấp phép**, không dùng credential nghi lộ.
-- [ ] Authentication/cloud/VPN logs trong follow-up window đủ, collector healthy.
-- [ ] Những token TTL/refresh paths chưa thể revoke ngay được ghi residual risk.
+- [ ] Unauthorized accounts, SSH keys, admin groups, and VPN peers/profiles audited.
+- [ ] Related passwords, API keys, refresh tokens, certs, cloud keys, and delegated grants handled.
+- [ ] **Active session / revocation semantics** verified per identity/VPN/app provider.
+- [ ] Federation trusts, role-assumption policies, and token audiences/scopes verified.
+- [ ] Remote-access ACLs, management subnets, bastions, PAM, and AAA match approved baseline.
+- [ ] Negative auth/path checks run strictly with **authorized test identities**, never suspect credentials.
+- [ ] Auth, cloud, and VPN logs span the follow-up window with healthy collectors.
+- [ ] Unrevocable token TTLs or lingering refresh paths logged as residual risks.
 
-### 17.4. Network configuration và reachability
+### 17.4. Network Configuration and Reachability
 
-- [ ] Firewall ingress/egress rules, address/service groups, schedules, policy order và inspection profiles được đọc lại.
-- [ ] NAT/port forwarding, route/PBR/VRF, VPC peering, VPN và cloud SG/NACL attachments không còn unauthorized path.
-- [ ] DNS records/forwarders/proxy/PAC/resolver policies và dynamic updates được review.
-- [ ] HA/DR members có **approved effective revision**, không có hidden peer cũ.
-- [ ] Egress proxy/SWG/IDS/IPS/DLP/WAF/mesh controls có đúng path enrollment/inspection.
-- [ ] Direct-to-origin/direct Pod IP, hostNetwork, secondary interface và IPv4/IPv6 được xét.
-- [ ] UDP/QUIC/DoH/DoT và other non-HTTP traffic có controls theo use case.
-- [ ] New negative tests **chứng minh denied paths**, positive tests chứng minh approved business paths.
-- [ ] Existing stateful sessions và NAT mapping được đánh giá khi containment cần hiệu lực ngay.
-- [ ] Rule/route exceptions có owner, scope, expiry và review.
+- [ ] Firewall ingress/egress rules, address/service groups, schedules, ordering, and inspection profiles read back.
+- [ ] NAT/port forwarding, routes/PBR/VRFs, VPC peering, VPN, and cloud SG/NACL links show zero unauthorized paths.
+- [ ] DNS records, forwarders, proxies, PACs, resolver policies, and dynamic updaters checked.
+- [ ] HA/DR peers share **approved effective revisions** without hidden legacy peers.
+- [ ] Egress proxy, SWG, IDS/IPS, DLP, WAF, and mesh controls cover intended paths properly.
+- [ ] Direct-to-origin, direct Pod IPs, `hostNetwork`, secondary NICs, and dual-stack IPv4/IPv6 checked.
+- [ ] UDP/QUIC/DoH/DoT and non-HTTP traffic governed per use case.
+- [ ] Fresh negative tests **prove denied paths**, paired with positive business tests.
+- [ ] Live stateful sessions and NAT mappings checked when immediate containment is needed.
+- [ ] Rule/route exceptions carry owners, scopes, expirations, and review dates.
 
-### 17.5. Cloud, Kubernetes và CI/CD
+### 17.5. Cloud, Kubernetes, and CI/CD
 
-- [ ] Cloud IAM roles/trust/access keys và account/region audit được rà.
-- [ ] Instance launch templates, user-data/bootstrap, scheduled automation đã được kiểm.
-- [ ] K8s **Deployments, DaemonSets, CronJobs, controllers, operators và admission webhooks** liên quan được đọc lại.
-- [ ] Image digests/signing/provenance và registry permissions được xác nhận.
-- [ ] Workload ServiceAccounts/RBAC/ClusterRoles, secret access và projected tokens được review.
-- [ ] NetworkPolicy/CNI/Ingress/Gateway/LoadBalancer/NodePort không tạo lại đường trái quyền.
-- [ ] GitOps/CI runners/permissions/pipelines không tự deploy compromised artifacts.
-- [ ] DR/backup images/config/snapshots được so với trusted restore point.
-- [ ] Không dùng việc xóa một Pod/VM làm bằng chứng toàn control plane đã sạch.
+- [ ] Cloud IAM roles, trusts, access keys, and multi-account/region audits reviewed.
+- [ ] Instance launch templates, user-data, and scheduled functions/jobs checked.
+- [ ] Relevant K8s **Deployments, DaemonSets, CronJobs, controllers, operators, and admission webhooks** read back.
+- [ ] Image digests, signing, provenance, and registry ACLs verified.
+- [ ] Workload ServiceAccounts, RBAC/ClusterRoles, secret mounts, and projected tokens checked.
+- [ ] NetworkPolicy, CNI, Ingress, Gateway, LoadBalancer, and NodePort paths won't re-expose access.
+- [ ] GitOps, CI runners, permissions, and pipelines cannot redeploy tainted artifacts.
+- [ ] DR/backup images, configs, and snapshots validated against trusted restore points.
+- [ ] Deleting a single Pod or VM never used as proof the entire control plane is clean.
 
-### 17.6. Telemetry và khoảng thời gian
+### 17.6. Telemetry and Observation Windows
 
-- [ ] EDR/host process–socket logs được thu ở tất cả scoped assets hoặc có documented exceptions.
-- [ ] DNS/managed resolver và proxy/SWG logging có coverage rõ.
-- [ ] Firewall/NAT/VPC/CNI/IDS/IPS/flow logs có attribution event-time ở paths cần kiểm.
-- [ ] IdP/VPN/PAM/cloud/K8s admin audit được lưu và correlatable.
-- [ ] **Collector heartbeat, ingestion lag, clock skew, log retention/sampling** đã được đánh giá.
-- [ ] Khoảng theo dõi dựa trên **duty cycle/trigger/token TTL/risk tier**, không phải một số giờ tùy ý.
-- [ ] Các paths không thấy được (IPv6, DoH, secondary network, DR) có owner và compensating controls.
-- [ ] Không có recurring suspicious behavior theo known mechanisms trong **phạm vi quan sát đã khai báo**.
-- [ ] Không tự tuyên bố absence ở paths không được monitor.
+- [ ] EDR/host process–socket logs captured across all scoped assets or documented exceptions logged.
+- [ ] DNS/managed resolver and proxy/SWG logging coverage verified.
+- [ ] Firewall, NAT, VPC, CNI, IDS/IPS, and flow logs carry event-time attribution on key paths.
+- [ ] IdP, VPN, PAM, cloud, and K8s admin audits retained and correlatable.
+- [ ] **Collector heartbeats, ingest lag, clock skew, retention, and sampling** evaluated.
+- [ ] Observation window sized to **duty cycles, triggers, token TTLs, and risk tiers**—not an arbitrary hour count.
+- [ ] Blind paths (IPv6, DoH, secondary networks, DR) carry owners and compensating controls.
+- [ ] Zero recurring activity for known mechanisms within **declared monitored scope**.
+- [ ] Absence never claimed for unmonitored paths.
 
-### 17.7. Phân loại mức bằng chứng và sign-off
+### 17.7. Evidence Grading and Sign-Off
 
-- [ ] Mỗi hypothesis đánh giá **mechanism removal, access path, activity và durability** riêng.
-- [ ] Phân biệt **attempt blocked**, **active connection**, **re-entry capability** và **confirmed unauthorized action**.
-- [ ] False-positive causes và legitimate periodic traffic đã được xem theo owner/baseline.
-- [ ] Evidence thiếu/ambiguous được ghi **unknown**, không tự điền PASS.
-- [ ] Unresolved high-risk persistence được giữ open hoặc có quyết định isolation phù hợp.
-- [ ] Residual risk có **risk owner, approval, due date, mitigating control**.
-- [ ] Có triggers **reopen incident** và playbook on-call.
-- [ ] Return-to-service có **incident commander/application owner/security review** theo chính sách.
-- [ ] Báo cáo không chứa raw credentials, private keys hoặc PCAP nhạy cảm ngoài secure store.
+- [ ] Every hypothesis evaluates **mechanism removal, access path, activity, and durability** separately.
+- [ ] **Blocked attempts**, **live connections**, **re-entry capabilities**, and **confirmed unauthorized actions** distinguished.
+- [ ] False-positive sources and benign scheduled traffic validated with owners/baselines.
+- [ ] Missing/ambiguous proof marked **unknown**, never padded as PASS.
+- [ ] Unresolved high-risk persistence kept open or isolated appropriately.
+- [ ] Residual risks assigned **risk owners, approvals, due dates, and compensating controls**.
+- [ ] Explicit **reopen triggers** and on-call runbooks active.
+- [ ] Return-to-service carries **IC, application-owner, and security sign-off** per policy.
+- [ ] Report omits raw credentials, private keys, and sensitive PCAPs outside secure stores.
 
-### 17.8. Bảng nghiệm thu theo lớp
+### 17.8. Per-Layer Acceptance Table
 
-| Lớp | Bằng chứng tối thiểu | Điều kiện PASS |
+| Layer | Minimum Evidence | Pass Condition |
 | --- | --- | --- |
-| **Host integrity** | Trusted image/config + process/service/scheduler readback | Không còn known mechanism; integrity theo scope |
-| **Identity re-entry** | IAM/VPN/SSH/OAuth review + revocation state | Unauthorized principal/keys/grants không còn quyền |
-| **Network path** | Firewall/NAT/DNS/VPN/route snapshots + tests | Đường ngoài policy không còn reachable |
-| **Control plane** | Cloud/K8s/CI/GitOps diff + audit | Template/role/controller không tái tạo foothold |
-| **Activity** | EDR/DNS/proxy/flow/IdP correlated post-T2 | Không có recurrence trong observed coverage |
-| **Durability** | Approved restart/redeploy/failover/job-trigger tests | Known mechanism không tự xuất hiện |
-| **Business recovery** | Positive connectivity, health, SLO và auth checks | Không phá luồng hợp lệ hoặc hạ bảo mật |
-| **Telemetry** | Source inventory, heartbeat, time/retention coverage | Gaps được sửa/chấp nhận có thẩm quyền |
-| **Evidence handling** | Secure refs, hash, audit, redaction | Bảo toàn, không tạo secondary exposure |
-| **Sign-off** | Hypotheses, confidence, risks, owners/dates | Quyết định phục hồi dựa trên evidence |
+| **Host integrity** | Trusted image/config + process/service/scheduler readback | Zero known mechanisms; in-scope host integrity assured |
+| **Identity re-entry** | IAM/VPN/SSH/OAuth audit + revocation states | Unauthorized principals/keys/grants hold zero rights |
+| **Network path** | Firewall/NAT/DNS/VPN/route snapshots + tests | Out-of-policy paths unreachable |
+| **Control plane** | Cloud/K8s/CI/GitOps diffs + audits | Templates/roles/controllers cannot respawn footholds |
+| **Activity** | Correlated post-T2 EDR/DNS/proxy/flow/IdP logs | Zero recurrence inside covered telemetry |
+| **Durability** | Approved restart/redeploy/failover/trigger checks | Known mechanisms stay absent |
+| **Business recovery** | Positive connectivity, health, SLO, and auth checks | Normal workflows succeed without weakening security |
+| **Telemetry** | Source inventory, heartbeats, clock/retention checks | Gaps remediated or accepted by authority |
+| **Evidence handling** | Secure refs, hashes, audits, redaction | Preserved cleanly with zero secondary leaks |
+| **Sign-off** | Hypotheses, confidence, risks, owners/dates | Recovery decision grounded in evidence |
 
-**Một hàng PASS không bù cho hàng FAIL có ảnh hưởng lớn.** Chẳng hạn **host đã rebuild** không cho phép đóng case nếu **VPN account trái phép vẫn có thể đăng nhập**. Khi chưa thể kiểm một hàng, ghi **NOT TESTED/UNKNOWN** cùng lý do.
+**One PASS row never offsets a critical FAIL row.** For instance, **rebuilding the host** cannot justify closing the case if **an unauthorized VPN user can still log in**. Mark unverified rows **NOT TESTED / UNKNOWN** with reasons.
 
-### 17.9. Mẫu biên bản xác nhận
+### 17.9. Sample Verification Sign-Off Record
 
 ~~~yaml
 case_id: IR-NET-TRAINING-011
@@ -2070,13 +2070,13 @@ open_items:
 synthetic: true
 ~~~
 
-**Mẫu cố ý giữ HOLD_SIGNOFF**: dù một số controls đã PASS, không thể khẳng định hết persistence khi CronJob và IPv6 path chưa được kiểm đúng.
+**Intentionally holds `HOLD_SIGNOFF`:** despite several passing controls, persistence cannot be cleared while an unowned CronJob and blind IPv6 path remain open.
 
-## 18. Bài tập thiết kế và câu hỏi ôn tập
+## 18. Design Exercise and Review Questions
 
-### 18.1. Bài tập kiến trúc: xác nhận hệ thống sạch sau network incident
+### 18.1. Architecture Exercise: Certifying Cleanliness After a Network Incident
 
-Giả sử một tổ chức vận hành:
+Suppose an organization runs:
 
 ~~~text
 Production:
@@ -2104,192 +2104,192 @@ Recovery:
   - Secondary region and IPv6 paths not yet covered
 ~~~
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Vẽ **trust-boundary map**: host, identities, VPN, firewall, K8s/CI, cloud control plane, DNS/proxy/DR.
-2. Nêu tối thiểu **sáu hypotheses** về persistence hoặc re-entry.
-3. Với từng hypothesis, ghi **mechanism evidence, access-path evidence, activity evidence, durability test và owner**.
-4. Vạch timeline T0–T4, phân biệt **containment applied** với **eradication verified**.
-5. Giải thích vì sao **firewall DENY attempts tiếp tục** là dấu hiệu cần xem host.
-6. Thiết kế kiểm **VPN/SSO/OAuth/API sessions, keys, SSH access và IAM federation** mà không lộ secret.
-7. Review **Firewall/NAT/route/SG/VPC peering**, HA/DR và IPv4/IPv6.
-8. Review **Kubernetes Deployments/DaemonSets/CronJobs, image digest, RBAC, CI/GitOps**.
-9. So EDR process–socket với DNS/proxy/NAT flow logs, mô tả cách join identity qua NAT.
-10. Chọn **observability coverage matrix** và phương án khi collector offline.
-11. Xây **positive tests** cho ứng dụng hợp lệ và **negative tests** cho remote access không được phép.
-12. Đề xuất **monitoring window/trigger tests** theo longest likely scheduler/credential TTL.
-13. Viết detection cho **IOC recurrence, new destination, re-created service, unexpected IAM grant, controller re-deploy**.
-14. Lập phương án **isolation/rebuild/rotation** không phá business dependencies.
-15. Viết **risk acceptance register** cho những gì chưa thể kiểm, cùng reopen conditions.
-16. Nêu khi nào được **conditional return to service** và khi nào phải **HOLD_SIGNOFF**.
-17. Lập báo cáo 1 trang **facts vs interpretations vs unknowns**.
-18. Đề xuất hành động hậu kiểm để cải thiện **segmentation, logging, IAM và supply-chain controls**.
+1. Draw the **trust-boundary map**: hosts, identities, VPN, firewalls, K8s/CI, cloud control plane, DNS/proxy/DR.
+2. Formulate at least **six hypotheses** covering persistence or re-entry.
+3. For each hypothesis, specify **mechanism evidence, access-path evidence, activity evidence, durability test, and owner**.
+4. Plot timeline T0–T4, separating **containment applied** from **eradication verified**.
+5. Explain why **continued firewall DENY hits** point to lingering host mechanisms.
+6. Design checks for **VPN/SSO/OAuth/API sessions, keys, SSH access, and IAM federation** without exposing secrets.
+7. Audit **firewall/NAT/route/SG/VPC peering**, HA/DR parity, and IPv4/IPv6.
+8. Audit **Kubernetes Deployments/DaemonSets/CronJobs, image digests, RBAC, and CI/GitOps**.
+9. Join EDR process–sockets with DNS/proxy/NAT flow logs across NAT translations.
+10. Build the **observability coverage matrix** and fallback plan when collectors go dark.
+11. Design **positive tests** for valid business flows and **negative tests** for unauthorized remote entry.
+12. Size **monitoring windows and trigger checks** around longest likely cron schedules and credential TTLs.
+13. Write detections for **IOC recurrence, new targets, respawned services, unexpected IAM grants, and controller redeploys**.
+14. Plan **isolation/rebuild/rotation** without breaking critical business dependencies.
+15. Write a **risk acceptance register** for untestable gaps alongside reopen triggers.
+16. Define when **conditional return to service** is justified vs. mandatory **`HOLD_SIGNOFF`**.
+17. Draft a 1-page report separating **facts vs. interpretations vs. unknowns**.
+18. Propose postmortem hardening across **segmentation, logging, IAM, and supply-chain controls**.
 
-**Tiêu chí đạt:** không dùng “không có C2 traffic” làm bằng chứng duy nhất; xử lý cả **host mechanism, identity, network path, cloud controller và temporal coverage**. Quyết định có mức chắc chắn và giới hạn cụ thể, cùng owner cho mọi hypothesis chưa đóng.
+**Pass criteria:** never rely solely on "zero C2 traffic"; address **host mechanisms, identities, network paths, cloud controllers, and temporal coverage**, stating confidence limits and owners for every open hypothesis.
 
-### 18.2. Câu hỏi tự kiểm tra
+### 18.2. Self-Check Questions
 
-**Câu 1.** Persistence qua network là gì?
+**Q1.** What is network-based persistence?
 
-*Gợi ý:* Cơ chế giúp một đối tượng duy trì/tái lập truy cập hoặc kết nối qua network, không nhất thiết luôn phát sinh traffic.
+*Hint:* Mechanisms allowing an actor to retain or re-establish access or connectivity over the network, not always generating continuous traffic.
 
-**Câu 2.** C2 và persistence có đồng nghĩa không?
+**Q2.** Are C2 and persistence synonymous?
 
-*Gợi ý:* Không. C2 là trao đổi điều khiển; persistence là cơ chế duy trì/tái lập quyền truy cập, có thể không cần beacon liên tục.
+*Hint:* No. C2 is command-and-control communication; persistence is retaining/re-establishing access, which may need zero regular beacons.
 
-**Câu 3.** Vì sao firewall block IOC không chứng minh đã eradication?
+**Q3.** Why doesn't firewall blocking an IOC prove eradication?
 
-*Gợi ý:* Process/service/identity có thể vẫn tồn tại và tiếp tục attempts, chỉ bị chặn ở network.
+*Hint:* The underlying process, service, or identity may survive and keep attempting connections despite network drops.
 
-**Câu 4.** Firewall DENY events tiếp tục sau containment gợi ý điều gì?
+**Q4.** What do persistent firewall DENY hits after containment suggest?
 
-*Gợi ý:* Có thể còn cơ chế tạo kết nối; cần host process–socket/scheduler attribution.
+*Hint:* A live local mechanism keeps initiating connections; investigate host process–sockets and schedulers.
 
-**Câu 5.** Tại sao một IOC domain im lặng vài phút không đủ?
+**Q5.** Why is a few minutes of quiet IOC domains insufficient?
 
-*Gợi ý:* Scheduled trigger, caching, alternate destination, offline host hoặc telemetry gap.
+*Hint:* Scheduled triggers, DNS caches, rotated targets, offline hosts, or telemetry blind spots.
 
-**Câu 6.** Ba nguồn nào giúp liên kết process với outbound connection?
+**Q6.** Which three sources link a process to an outbound network connection?
 
-*Gợi ý:* EDR process/socket, DNS client/proxy và firewall/CNI/NAT flow theo event-time.
+*Hint:* EDR process/sockets, DNS client/proxy logs, and event-time-matched firewall/CNI/NAT flows.
 
-**Câu 7.** Vì sao process name riêng lẻ là bằng chứng yếu?
+**Q7.** Why is a bare process name weak evidence?
 
-*Gợi ý:* Có thể đổi tên hoặc signed process được dùng ngoài intended purpose; cần lineage/provenance.
+*Hint:* Binaries get renamed or signed binaries abused; verify lineage, hashes, and provenance.
 
-**Câu 8.** “Không có listening ports” có loại trừ outbound persistence không?
+**Q8.** Does "no listening ports" rule out outbound persistence?
 
-*Gợi ý:* Không. Outbound-only service hoặc cloud identity re-entry không cần listener.
+*Hint:* No. Outbound-only beacons and cloud/identity re-entry need zero local listeners.
 
-**Câu 9.** Host reimage từ trusted image có giải quyết stolen VPN token không?
+**Q9.** Does rebuilding a host from a golden image neutralize a stolen VPN token?
 
-*Gợi ý:* Không. Identity/VPN/refresh session phải được xem và revoke riêng.
+*Hint:* No. Identity, VPN, and refresh sessions must be audited and revoked independently.
 
-**Câu 10.** Thay password có tự revoke mọi SSH keys không?
+**Q10.** Does changing a password automatically revoke all SSH keys?
 
-*Gợi ý:* Không. Cần key inventory, revoke và xác minh sshd/bastion access.
+*Hint:* No. Inventory keys, revoke unauthorized ones, and audit bastion/sshd access.
 
-**Câu 11.** Vì sao idle VPN account vẫn có thể là residual risk?
+**Q11.** Why does an idle enabled VPN account still pose residual risk?
 
-*Gợi ý:* Nó còn khả năng xác thực/tái đăng nhập dù chưa có traffic hiện tại.
+*Hint:* It preserves re-entry authentication capability even with zero current sessions.
 
-**Câu 12.** OAuth refresh token/consent grant phải được xem thế nào?
+**Q12.** How must OAuth refresh tokens and consent grants be treated?
 
-*Gợi ý:* Đây là authorization/credential path có thể cấp phiên mới; xem issuer/session revocation và scopes.
+*Hint:* As credential/authorization paths capable of minting fresh sessions; check issuer revocation and scopes.
 
-**Câu 13.** Cloud access key đã revoke có đủ nếu IAM role trust còn sai?
+**Q13.** Is revoking cloud access keys enough if an IAM role trust remains widened?
 
-*Gợi ý:* Không. Trust policy có thể cho principal khác assume role và xin token.
+*Hint:* No. Unauthorized principals can still assume the role to mint fresh short-lived tokens.
 
-**Câu 14.** Xóa Pod nhiễm có đủ nếu CronJob/Deployment còn template cũ không?
+**Q14.** Is deleting an infected Pod enough when its CronJob/Deployment uses the old template?
 
-*Gợi ý:* Không. Controller sẽ có thể recreate Pod; kiểm spec, image digest và GitOps.
+*Hint:* No. Controllers recreate matching Pods automatically; audit specs, image digests, and GitOps.
 
-**Câu 15.** Vì sao một DaemonSet hostNetwork có thể tạo blind spot?
+**Q15.** Why can a `hostNetwork` DaemonSet create a blind spot?
 
-*Gợi ý:* Nó có thể nằm ngoài capture scope của app-sidecar/CNI policy thường.
+*Hint:* It often operates outside sidecar proxies and Pod-level CNI enforcement/capture hooks.
 
-**Câu 16.** Firewall running config sạch có chứng minh Router firmware integrity không?
+**Q16.** Does a clean firewall running config prove router/firewall firmware integrity?
 
-*Gợi ý:* Không. Privileged compromise có thể cần vendor-supported recovery và image integrity.
+*Hint:* No. Privileged compromise demands vendor-supported firmware/integrity recovery as well.
 
-**Câu 17.** NAT public IP có phải danh tính một Pod duy nhất không?
+**Q17.** Does a public NAT IP uniquely identify one Pod?
 
-*Gợi ý:* Không. Cần NAT tuple/port/time cùng Pod UID/IP allocation.
+*Hint:* No. Correlate NAT tuples/ports/timestamps with event-time Pod UID/IPAM allocations.
 
-**Câu 18.** DNS không có query tới IOC có thể bỏ sót những gì?
+**Q18.** What can a quiet DNS log for an IOC miss?
 
-*Gợi ý:* Direct IP, cache, alternate resolver, DoH/DoT, dormant process.
+*Hint:* Direct-IP connections, cached records, alternate resolvers, DoH/DoT, or dormant processes.
 
-**Câu 19.** TLS encrypted traffic cho phép suy payload luôn không?
+**Q19.** Does encrypted TLS flow metadata reveal payload intent?
 
-*Gợi ý:* Không. Flow thường chỉ có metadata; process/endpoint/resource audit cần bổ sung.
+*Hint:* No. Pair flow metadata with host process lineage and endpoint/resource audits.
 
-**Câu 20.** Vì sao HTTPS tới CDN IP giống IOC có thể false positive?
+**Q20.** Why can HTTPS hits to an IOC-matched CDN IP be false positives?
 
-*Gợi ý:* Shared IP/hosting nhiều tenants, cần domain/peer identity/process context.
+*Hint:* Multi-tenant CDN hosting shares IPs across benign domains; check hostnames, peer certs, and process owners.
 
-**Câu 21.** Data-plane deny test bị cloud SG chặn có chứng minh WAF cũng chặn không?
+**Q21.** If a data-plane negative test is blocked by a cloud SG, does that prove the WAF also blocks it?
 
-*Gợi ý:* Không. Chỉ chứng minh end-to-end deny ở một lớp; cần evidence tại WAF để kết luận WAF enforcement.
+*Hint:* No. It proves end-to-end denial at the outer layer only; verify WAF rules directly if testing WAF enforcement.
 
-**Câu 22.** Cơ chế persistence dormant sau containment khác active C2 như thế nào?
+**Q22.** How does dormant post-containment persistence differ from active C2?
 
-*Gợi ý:* Dormant không hiện activity cho tới trigger, nhưng capability vẫn tồn tại.
+*Hint:* Dormant mechanisms stay quiet until triggered, yet retain full re-activation capability.
 
-**Câu 23.** Vì sao phải kiểm Cloud/K8s control planes sau rebuild VM?
+**Q23.** Why inspect Cloud/Kubernetes control planes even after reimaging VMs?
 
-*Gợi ý:* IAM/controller/template/route có thể tạo lại foothold hoặc đường truy cập.
+*Hint:* Compromised IAM trusts, controllers, templates, or routes recreate footholds automatically.
 
-**Câu 24.** “No alerts from EDR” có đáng tin nếu heartbeat cũng mất không?
+**Q24.** Are "zero EDR alerts" trustworthy when agent heartbeats also vanished?
 
-*Gợi ý:* Không. Đó là coverage gap; cần khôi phục sensor và chứng cứ độc lập.
+*Hint:* No. That indicates a visibility gap; restore sensors and check independent sources.
 
-**Câu 25.** Nên chọn monitoring window dựa trên gì?
+**Q25.** What should determine monitoring-window duration?
 
-*Gợi ý:* Duty cycle/known trigger, token lifetime, business schedules, risk tier và data coverage.
+*Hint:* Duty cycles/triggers, token lifetimes, business schedules, risk tiers, and verified collector coverage.
 
-**Câu 26.** Reboot/failover test có nên chạy production ngay khi chưa được phê duyệt?
+**Q26.** Should disruptive production reboot/failover tests run unapproved?
 
-*Gợi ý:* Không. Dùng sandbox/maintenance/DR game day hoặc ghi untested residual.
+*Hint:* No. Run them in sandboxes, approved maintenance, or DR game days—or document untested residual risks.
 
-**Câu 27.** Bốn lớp evidence cần kiểm cho một persistence hypothesis là gì?
+**Q27.** Name the four evidence layers for verifying any persistence hypothesis.
 
-*Gợi ý:* Mechanism, access path, activity và durability/trigger-based validation.
+*Hint:* Mechanism removal, access-path blocking, post-T2 activity, and durability/trigger checks.
 
-**Câu 28.** Vì sao không thể chứng minh “100% sạch” chỉ từ không có IOC?
+**Q28.** Why can't "no IOCs seen" ever prove "100% clean"?
 
-*Gợi ý:* Unknown methods, blind spots, dormant mechanisms, alternate destinations và thời gian quan sát hữu hạn.
+*Hint:* Unknown methods, blind spots, dormant schedules, rotated targets, and finite observation windows.
 
-**Câu 29.** Mức certainty cao có bằng số ngày giám sát dài không?
+**Q29.** Does high certainty equal simply waiting many days?
 
-*Gợi ý:* Không. Coverage, identity/mechanism verification, trigger tests và nguồn độc lập quan trọng.
+*Hint:* No. Coverage health, identity/mechanism readbacks, trigger checks, and independent corroboration matter far more.
 
-**Câu 30.** Một existing TCP session sau deny mới có bắt buộc chứng minh new connection không?
+**Q30.** Does an established TCP connection continuing past a new deny prove a fresh connection bypassed policy?
 
-*Gợi ý:* Không. Xem session start/end và stateful firewall re-evaluation.
+*Hint:* No. Check session start timestamps and stateful firewall session-re-evaluation settings.
 
-**Câu 31.** Vì sao asset IP mapping cần theo event time?
+**Q31.** Why must IP-to-asset mapping match exact event time?
 
-*Gợi ý:* Pod/VM IP reuse, NAT và dynamic allocation khiến current snapshots gắn sai nguồn.
+*Hint:* Pod/VM IP reuse, NAT, and dynamic DHCP cause current lookups to blame innocent hosts.
 
-**Câu 32.** Điều gì còn cần kiểm khi VPN peer không có traffic?
+**Q32.** What else must be verified on a VPN peer showing zero traffic?
 
-*Gợi ý:* Peer/account/cert/profile, routing/ACL và authorization, không chỉ session logs.
+*Hint:* Peer/account/cert/profile states, routing/ACLs, and authorizations—not session counters alone.
 
-**Câu 33.** Một traffic spike tới vendor đã duyệt có luôn là C2 không?
+**Q33.** Is a traffic spike to an approved SaaS vendor automatically C2?
 
-*Gợi ý:* Không. Kiểm process, business purpose, release, owner và destination identity.
+*Hint:* No. Verify originating process, business reason, releases, owners, and destination identity.
 
-**Câu 34.** Source log cho known IOC attempt bị deny nhưng app không nhận request: kết luận?
+**Q34.** Logs show attempts to a known IOC blocked while the app logs zero traffic. What can you conclude?
 
-*Gợi ý:* Network containment có thể hoạt động; source mechanism chưa chắc được loại bỏ.
+*Hint:* Network containment likely holds, though the originating host mechanism may remain unremoved.
 
-**Câu 35.** Vì sao full firewall rollback có thể gây tái mở persistence path?
+**Q35.** Why can a full firewall rollback reopen a C2 path?
 
-*Gợi ý:* Nó có thể xóa emergency deny hoặc khôi phục NAT/route cũ; cần targeted diff.
+*Hint:* Rolling back to an older snapshot deletes emergency blocks or restores stale NAT/routes; apply narrow diffs.
 
-**Câu 36.** Cần làm gì khi IPv6 collector offline mà cluster dual-stack?
+**Q36.** What must happen if an IPv6 collector goes offline in a dual-stack cluster?
 
-*Gợi ý:* Ghi coverage gap, dùng kiểm soát khác/khôi phục telemetry, không tuyên bố mọi egress sạch.
+*Hint:* Log the coverage gap, rely on compensating controls while restoring telemetry, and withhold sweeping clean claims.
 
-**Câu 37.** Một CronJob không có running Pods có chắc an toàn không?
+**Q37.** Is a CronJob with zero running Pods guaranteed safe?
 
-*Gợi ý:* Không. Template vẫn có thể tạo Pod vào kỳ kích hoạt.
+*Hint:* No. Its template still spawns Pods on schedule.
 
-**Câu 38.** Việc ứng dụng trả HTTP 403 có chứng minh network deny không?
+**Q38.** Does an HTTP 403 from an application prove network deny worked?
 
-*Gợi ý:* Không. HTTP 403 có thể là app authorization sau khi network đã allow connection.
+*Hint:* No. HTTP 403 means the connection crossed the network and hit app-layer authorization rejection.
 
-**Câu 39.** Tại sao sign-off cần residual risk owner và reopen triggers?
+**Q39.** Why must sign-offs include residual-risk owners and reopen triggers?
 
-*Gợi ý:* Không thể loại trừ mọi blind spot; phải có người chịu trách nhiệm và tiêu chí tái điều tra.
+*Hint:* Zero-blind-spot certainty is impossible; clear accountability and triggers ensure rapid re-engagement.
 
-**Câu 40.** Điều kiện tối thiểu để trả một tài sản vào production sau persistence incident?
+**Q40.** Minimum conditions to return a recovered asset to production post-persistence incident?
 
-*Gợi ý:* Known mechanisms/identities/access paths được xử lý và readback; monitoring/positive-negative/trigger tests phù hợp; residual risks được quyết định theo thẩm quyền.
+*Hint:* Known mechanisms, identities, and access paths remediated and read back; positive/negative/trigger checks and monitoring sufficient; residual risks formally decided by authority.
 
-### 18.3. Bài tập phân tích nhật ký tổng hợp
+### 18.3. Integrated Log-Analysis Exercise
 
 ~~~text
 00:30Z EDR detects unknown service opening outbound HTTPS
@@ -2305,29 +2305,29 @@ Recovery:
 04:00Z Operations asks SOC to mark incident resolved
 ~~~
 
-**Câu hỏi:**
+**Questions:**
 
-1. Điều gì được chứng minh tại 01:00 và điều gì **chưa được chứng minh**?
-2. Các attempts 01:15 có thể chỉ ra gì về host mechanism?
-3. Rebuild 02:30 đủ để close những hypotheses nào, còn điều gì phải xác minh?
-4. Vì sao không có primary IPv4 IOC events sau 03:00 chưa đủ?
-5. Ba bề mặt **không cần hiện C2 beacon** nào còn tại 03:10–03:20?
-6. IPv6 exporter offline làm thay đổi evidence confidence thế nào?
-7. Những negative tests/readbacks nào cần cho VPN/IAM/cluster?
-8. Viết kết luận phù hợp tại 04:00 theo ba phần: **facts, unresolved risks, decision**.
+1. What is proven at 01:00 and what remains **unproven**?
+2. What might the 01:15 denied attempts indicate about host mechanisms?
+3. Which hypotheses can the 02:30 rebuild close, and what still needs checks?
+4. Why is the absence of primary IPv4 IOC proxy events after 03:00 insufficient?
+5. Which three surfaces needing **zero active C2 beacons** remain open at 03:10–03:20?
+6. How does the 03:30 offline IPv6 exporter affect overall evidence confidence?
+7. Which negative checks/readbacks are needed for VPN, IAM, and Kubernetes?
+8. Draft a sound 04:00 assessment across three parts: **facts, unresolved risks, decision**.
 
-**Đáp án định hướng:** firewall deny là containment; attempts bị chặn có thể đến từ cơ chế còn chạy. Trusted rebuild hỗ trợ H1 host integrity nhưng không giải quyết VPN user, IAM trust hoặc CronJob. IPv4 proxy silence là **bounded observation**, còn IPv6 gap. Vì thế **không đủ điều kiện sign-off toàn sự cố**; cần xử lý từng hypothesis và bổ sung coverage theo risk.
+**Reference answer:** Firewall deny is containment; continued denied attempts indicate a still-active host mechanism before rebuild. The trusted rebuild supports H1 host integrity yet leaves the legacy VPN user, IAM trust policy, and unowned CronJob unaddressed. Primary IPv4 proxy silence is a **bounded observation**, weakened further by the IPv6 visibility gap. Consequently, **full sign-off must be withheld**; resolve each open hypothesis and expand telemetry coverage proportional to risk.
 
-## 19. Tổng kết
+## 19. Summary
 
-- **Persistence qua network** có thể tồn tại dưới dạng **service/task, remote credential, VPN/SSH account, IAM trust, cloud role, firewall/NAT/route, DNS/proxy config hoặc Kubernetes/CI controller**. Không phải mọi cơ chế đều phát sinh traffic liên tục.
-- **Containment khác eradication**: firewall deny có thể chặn kết nối trong khi process vẫn attempt, còn host reimage không thu hồi cloud/VPN credentials hoặc khôi phục controllers bị sửa.
-- **C2/beaconing là một nguồn bằng chứng**, không phải định nghĩa toàn bộ persistence. Traffic định kỳ có thể hợp lệ; không thấy IOC có thể do dormant schedule, path khác hoặc thiếu sensor.
-- Xác nhận phải kết hợp **cơ chế đã gỡ, quyền/đường vào còn hiệu lực, hoạt động sau T2 và độ bền sau restart/deploy/rotation/failover**.
-- **EDR process–socket, DNS, proxy, firewall/NAT, CNI/VPC/IDS, VPN/identity và cloud/K8s audit** cần được tương quan theo **event time và principal/asset ID**, tránh quy nhầm qua NAT hoặc IP tái sử dụng.
-- **Firewall/route/DNS/VPN/SG/K8s readback** phát hiện latent re-entry paths ngay cả khi chưa có traffic. Đừng coi một rule đã được tạo hoặc một API commit là bằng chứng data-plane enforcement.
-- **Monitoring window** phải dựa trên triggers, cycle/lifetime và **coverage thật**; no-alerts khi sensor offline không chứng minh an toàn.
-- **Trusted rebuild, credential revocation, IaC/template verification và segmented recovery** giúp ngăn tái nhiễm; cần bảo đảm normal business services vẫn hoạt động với least privilege.
-- **SIEM detection** phải bao gồm IOC/behavior, mechanism recreation, privilege/remote access changes và telemetry-health gaps, không chỉ domain/IP matches.
-- **Incident sign-off** là quyết định có thẩm quyền với **evidence, confidence, residual risk, owner, follow-up date và reopen conditions**. Không tuyên bố hệ thống “sạch tuyệt đối” nếu một phần identity, network path hoặc controller chưa được kiểm chứng.
-- Mục tiêu cuối cùng của ứng phó sự cố mạng là **chặn đường truy cập trái phép, loại bỏ khả năng tái lập foothold, khôi phục dịch vụ từ trạng thái đáng tin và duy trì quan sát đủ để phát hiện tái phát**, với kết luận tương xứng bằng chứng.
+- **Network-based persistence** takes many forms: **services/tasks, remote credentials, VPN/SSH accounts, IAM trusts, cloud roles, firewall/NAT/route configs, DNS/proxy overrides, or Kubernetes/CI controllers**. Few generate traffic nonstop.
+- **Containment differs from eradication:** firewall blocks halt traffic while processes keep retrying, and host reimaging fails to revoke cloud/VPN secrets or clean tampered controllers.
+- **C2/beaconing is one evidence thread**, not the definition of persistence. Periodic traffic can be benign, while silent IOCs may hide behind dormant schedules, alternate routes, or offline sensors.
+- Verification must combine **removed mechanisms, cleared identities/routes, clean post-T2 telemetry, and durability across restarts, deploys, rotations, and failovers**.
+- Correlate **EDR process–sockets, DNS, proxies, firewall/NAT, CNI/VPC/IDS, VPN/identity, and cloud/K8s audits** strictly by **event time and durable principal/asset IDs** rather than transient NAT or recycled IPs.
+- **Config readbacks across firewalls, routes, DNS, VPN, SGs, and K8s** expose latent re-entry paths even with zero live traffic. Never mistake an API commit for data-plane enforcement.
+- Size **observation windows** to triggers, duty cycles, token TTLs, and **verified coverage**; silence from offline sensors never proves safety.
+- **Trusted rebuilds, credential revocation, IaC/template audits, and segmented recovery** block re-infection while preserving least-privilege business continuity.
+- **SIEM monitoring** must watch behaviors, mechanism respawns, privilege/remote-access edits, and collector health—never domain/IP watchlists alone.
+- **Incident sign-off** is an accountable risk decision stating **evidence, confidence, residual risks, owners, review dates, and reopen triggers**—never claiming "100% absolute cleanliness" while identities, network paths, or controllers remain unverified.
+- The ultimate goal of network incident response is **blocking unauthorized access, eliminating re-foothold capabilities, restoring services from trusted baselines, and sustaining visibility to catch recurrence**, stating conclusions strictly proportional to evidence.

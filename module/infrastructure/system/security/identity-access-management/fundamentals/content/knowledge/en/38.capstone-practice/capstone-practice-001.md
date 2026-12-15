@@ -1,70 +1,70 @@
-# Thiết kế identity model cho ứng dụng
+# Designing an Identity Model for an Application
 
-## 1. Mục tiêu của bài thực hành
+## 1. Practice Lab Objectives
 
-Identity model mô tả những chủ thể mà ứng dụng nhận biết, cách họ chứng minh danh tính, quan hệ của họ với tổ chức và cơ sở để cấp quyền. Đây không chỉ là một bảng `users` chứa email, mật khẩu và role.
+An identity model describes the principals that an application recognizes, how they prove their identity, their relationship with organizations, and the basis for granting permissions. It is not merely a `users` table containing email, password, and role.
 
-Trong bài thực hành này, người học thiết kế mô hình cho ứng dụng giả định **WorkHub**, nơi nhiều doanh nghiệp quản lý dự án và tài liệu. Kết quả cần giúp trả lời được:
+In this practice lab, learners design a model for a hypothetical application called **WorkHub**, where multiple enterprises manage projects and documents. The result needs to help answer:
 
-- Ai đang thực hiện hành động: con người hay workload?
-- Định danh đăng nhập nào đã được liên kết với chủ thể nội bộ?
-- Chủ thể đang hoạt động trong tenant nào và quan hệ đó còn hiệu lực không?
-- Quyền đến từ đâu, áp dụng trên tài nguyên nào và bị thu hồi thế nào?
-- Khi có sự cố, có thể giải thích quyết định truy cập bằng dữ liệu nào?
+- Who is performing the action: a human or a workload?
+- Which login identifier has been linked to the internal principal?
+- Which tenant is the principal operating in, and is that relationship still valid?
+- Where do permissions come from, which resources do they apply to, and how are they revoked?
+- When an incident occurs, what data can be used to explain an access decision?
 
-Đây là một phương án thiết kế cho tình huống học tập. Tên thực thể và trạng thái dưới đây là quy ước của bài, không phải schema bắt buộc của một giao thức IAM.
+This is a design option for a learning scenario. The entity names and states below are conventions of this lab, not a mandatory schema of any IAM protocol.
 
-## 2. Bối cảnh WorkHub và yêu cầu nghiệp vụ
+## 2. WorkHub Context and Business Requirements
 
-WorkHub phục vụ hai tenant A và B. Mỗi tenant sở hữu các dự án; mỗi dự án có tài liệu và báo cáo.
+WorkHub serves two tenants, A and B. Each tenant owns projects; each project has documents and reports.
 
-Linh là nhân viên ở A, đồng thời được mời làm cộng tác viên tại B. Minh quản lý thành viên của A. Một tác vụ tổng hợp báo cáo chạy tự động cho A.
+Linh is an employee at A, and is also invited as a collaborator at B. Minh manages members of A. An automated report aggregation task runs for A.
 
-Các yêu cầu ban đầu:
+Initial requirements:
 
-1. Linh có thể sửa tài liệu của dự án Alpha thuộc A, nhưng chỉ đọc tài liệu dự án Beta thuộc B.
-2. Rời A không tự động chấm dứt quan hệ cộng tác hợp lệ tại B.
-3. Người quản lý thành viên không mặc định được đọc mọi tài liệu.
-4. Tác vụ tự động có danh tính riêng, không dùng tài khoản hay phiên của Linh.
-5. Một email có thể thay đổi; ứng dụng không được vì thế làm mất lịch sử hoặc chuyển quyền sang nhầm người.
-6. Mọi hành động cấp, thay đổi và thu hồi quyền đều có nguồn và người chịu trách nhiệm.
-7. Đăng nhập thành công không tự tạo quyền truy cập mọi tenant.
+1. Linh can edit documents of project Alpha belonging to A, but can only read documents of project Beta belonging to B.
+2. Leaving A does not automatically terminate a valid collaboration relationship at B.
+3. A member manager is not permitted by default to read all documents.
+4. The automated task has its own identity and does not use Linh's account or session.
+5. An email address can change; the application must not lose history or transfer permissions to the wrong person because of that.
+6. Every permission grant, change, and revocation action has a source and an accountable actor.
+7. Successful login does not automatically grant access to all tenants.
 
-Bài tập không yêu cầu tự xây thuật toán mật mã hoặc một IdP mới. Có thể dùng một hệ thống xác thực hiện có; trọng tâm là mô hình và ranh giới trách nhiệm của ứng dụng.
+The exercise does not require building cryptographic algorithms or a new IdP from scratch. An existing authentication system can be used; the focus is the application's model and responsibility boundaries.
 
-## 3. Tách các khái niệm trước khi thiết kế bảng
+## 3. Separating Concepts Before Designing Tables
 
-### Chủ thể, con người và tài khoản
+### Principals, Humans, and Accounts
 
-**Principal** là chủ thể bảo mật mà ứng dụng đưa vào quyết định truy cập. Nó có định danh nội bộ ổn định và loại chủ thể, chẳng hạn `HUMAN` hoặc `SERVICE`.
+A **Principal** is the security subject that the application includes in access decisions. It has a stable internal identifier and a principal kind, such as `HUMAN` or `SERVICE`.
 
-Một human principal là hồ sơ chủ thể trong WorkHub, không tự chứng minh danh tính dân sự của một cá nhân. Nếu nghiệp vụ cần identity proofing, phải lưu nguồn và mức bảo đảm tương ứng thay vì suy ra từ việc tồn tại bản ghi.
+A human principal is a subject record in WorkHub; it does not by itself prove an individual's civil identity. If the business requires identity proofing, the corresponding source and assurance level must be stored rather than inferred from the existence of a record.
 
-**Account** là khía cạnh quản lý khả năng sử dụng hệ thống: đang hoạt động, bị đình chỉ hay đã ngừng sử dụng. Trong phương án này, trạng thái account được lưu ngay trên `Principal`; không tạo thêm một bảng một-một chỉ để lặp lại cùng dữ liệu.
+An **Account** is the management aspect of system usability: active, suspended, or decommissioned. In this design, account state is stored directly on `Principal`; do not create an additional one-to-one table just to duplicate the same data.
 
-### Định danh bên ngoài và credential
+### External Identities and Credentials
 
-**External identity** ánh xạ một danh tính đã được xác minh từ IdP sang principal nội bộ. Ví dụ, danh tính OIDC được nhận biết bằng cặp issuer và subject trong miền xác thực của ứng dụng.
+An **External identity** maps an identity verified by an IdP to an internal principal. For example, an OIDC identity is recognized by the issuer and subject pair within the application's authentication realm.
 
-**Credential** là phương tiện hoặc dữ liệu phục vụ xác thực, như một khóa công khai, tham chiếu đến authenticator hoặc password hash khi ứng dụng thực sự sở hữu xác thực cục bộ. Nó không phải hồ sơ cá nhân và không phải quyền truy cập.
+A **Credential** is a means or data used for authentication, such as a public key, an authenticator reference, or a password hash when the application actually owns local authentication. It is neither a personal profile nor an access permission.
 
-Nếu WorkHub dùng SSO, WorkHub không lưu mật khẩu của người dùng tại IdP. Cũng không dùng access token đang hoạt động làm khóa chính của tài khoản.
+If WorkHub uses SSO, WorkHub does not store the user's password at the IdP. Nor does it use an active access token as the primary key of an account.
 
-### Membership, role và permission
+### Memberships, Roles, and Permissions
 
-**Membership** là quan hệ của principal với một tenant. **Role** gom một số permission thành một nhiệm vụ; **role grant** là việc giao role cho một membership trong phạm vi cụ thể.
+A **Membership** is the relationship of a principal with a tenant. A **Role** groups several permissions into a function; a **role grant** is the assignment of a role to a membership within a specific scope.
 
-Một principal có thể có nhiều membership với trạng thái và quyền khác nhau. Vì vậy, `principal.role = ADMIN` là biểu diễn quá thô cho tình huống WorkHub.
+A principal can have multiple memberships with different states and permissions. Therefore, `principal.role = ADMIN` is too coarse a representation for the WorkHub scenario.
 
-**Session** là ngữ cảnh truy cập sau xác thực. Một principal có thể có nhiều phiên; kết thúc một phiên không đồng nghĩa xóa principal hoặc mọi membership.
+A **Session** is an authenticated access context. A principal can have multiple sessions; ending one session does not mean deleting the principal or all memberships.
 
-## 4. Chọn định danh ổn định và quy tắc liên kết
+## 4. Choosing Stable Identifiers and Linking Rules
 
-WorkHub cấp `principalId` nội bộ, chẳng hạn một UUID. Email, họ tên, số điện thoại hoặc mã nhân sự là thuộc tính có nguồn và phạm vi, không dùng làm khóa chính cho mọi quan hệ.
+WorkHub issues an internal `principalId`, such as a UUID. Email, full name, phone number, or employee code are attributes with a source and scope, not used as primary keys for all relationships.
 
-Trong OIDC, `iss` và `sub` cùng nhau cung cấp định danh ổn định mà RP có thể dựa vào. Email và tên đăng nhập không có cùng bảo đảm về tính duy nhất hoặc bất biến. Điều này được quy định trong [OIDC Core — Claim Stability and Uniqueness](https://openid.net/specs/openid-connect-core-1_0.html#ClaimStability).
+In OIDC, `iss` and `sub` together provide a stable identifier that an RP can rely on. Email and username do not carry the same guarantees of uniqueness or immutability. This is specified in [OIDC Core — Claim Stability and Uniqueness](https://openid.net/specs/openid-connect-core-1_0.html#ClaimStability).
 
-Phương án của bài có một authentication realm WorkHub phục vụ cả A và B:
+This lab's design has one WorkHub authentication realm serving both A and B:
 
 ```text
 ExternalIdentity:
@@ -77,62 +77,62 @@ Unique key:
     (realmId, issuer, externalSubject)
 ```
 
-Nếu triển khai có nhiều realm độc lập, không tự gộp chúng thành một miền tin cậy. Với pairwise subject identifier, cũng không mặc định cùng một người luôn có cùng `sub` ở mọi client.
+If a deployment has multiple independent realms, do not automatically merge them into a single trust domain. With pairwise subject identifiers, also do not assume the same person always has the same `sub` across all clients.
 
-Ví dụ, Linh đổi email công việc nhưng giữ nguyên danh tính SSO đã liên kết. WorkHub cập nhật thuộc tính liên hệ theo chính sách; `principalId`, membership và lịch sử quyết định vẫn giữ nguyên.
+For example, Linh changes her work email while keeping the same linked SSO identity. WorkHub updates the contact attribute according to policy; `principalId`, memberships, and decision history remain intact.
 
-Ngược lại, một người mới nhận lại email cũ của Linh không được tự động nhận quyền của Linh. WorkHub phải nhận diện định danh bên ngoài và thực hiện quy trình cấp phát phù hợp.
+Conversely, a new person who inherits Linh's old email must not automatically inherit Linh's permissions. WorkHub must recognize the external identity and execute the appropriate provisioning workflow.
 
-Liên kết thêm một IdP với principal hiện có cần một hành trình có kiểm chứng quyền kiểm soát, thẩm quyền và audit. Không tự động merge hai principal chỉ vì `email` giống nhau, kể cả khi có claim `email_verified`.
+Linking an additional IdP to an existing principal requires a flow that verifies control, authority, and auditing. Do not automatically merge two principals merely because `email` is identical, even when the `email_verified` claim is present.
 
-## 5. Mô hình khái niệm đề xuất
+## 5. Proposed Conceptual Model
 
 ```mermaid
 erDiagram
-    PRINCIPAL ||--o{ EXTERNAL_IDENTITY : "được nhận diện qua"
-    PRINCIPAL ||--o{ CREDENTIAL_BINDING : "sở hữu"
-    PRINCIPAL ||--o{ SESSION : "có"
-    PRINCIPAL ||--o{ MEMBERSHIP : "tham gia"
-    TENANT ||--o{ MEMBERSHIP : "quản lý"
-    MEMBERSHIP ||--o{ ROLE_GRANT : "được cấp"
-    ROLE ||--o{ ROLE_GRANT : "được sử dụng bởi"
-    ROLE ||--o{ ROLE_PERMISSION : "bao gồm"
-    PERMISSION ||--o{ ROLE_PERMISSION : "được gom trong"
-    TENANT ||--o{ PROJECT : "sở hữu"
+    PRINCIPAL ||--o{ EXTERNAL_IDENTITY : "identified via"
+    PRINCIPAL ||--o{ CREDENTIAL_BINDING : "owns"
+    PRINCIPAL ||--o{ SESSION : "has"
+    PRINCIPAL ||--o{ MEMBERSHIP : "participates in"
+    TENANT ||--o{ MEMBERSHIP : "manages"
+    MEMBERSHIP ||--o{ ROLE_GRANT : "granted"
+    ROLE ||--o{ ROLE_GRANT : "used by"
+    ROLE ||--o{ ROLE_PERMISSION : "includes"
+    PERMISSION ||--o{ ROLE_PERMISSION : "grouped in"
+    TENANT ||--o{ PROJECT : "owns"
 ```
 
-Sơ đồ thể hiện quan hệ chính. Phạm vi dự án của `RoleGrant` được mô tả bằng dữ liệu và ràng buộc bên dưới; không thể hiện đầy đủ mọi khóa ngoại trong sơ đồ.
+The diagram shows the primary relationships. The project scope of `RoleGrant` is described by the data and constraints below; not all foreign keys are fully shown in the diagram.
 
-| Thực thể | Dữ liệu cốt lõi | Ranh giới cần giữ |
+| Entity | Core Data | Boundaries to Maintain |
 | --- | --- | --- |
-| Principal | id, kind, accountState, createdAt | Định danh chủ thể và trạng thái sử dụng toàn ứng dụng |
-| ExternalIdentity | realmId, issuer, externalSubject, principalId, state | Ánh xạ một định danh ngoài sang đúng principal |
-| CredentialBinding | principalId, kind, publicKeyOrSecretRef, state, expiresAt | Quản lý phương tiện xác thực theo loại chủ thể |
-| Tenant | id, state, policyRef | Ranh giới tổ chức và chính sách |
-| Membership | id, principalId, tenantId, relationType, state, validUntil | Quan hệ có vòng đời riêng trong một tenant |
-| RoleGrant | membershipId, tenantId, roleCode, scope, state, validUntil | Cấp quyền có phạm vi, nguồn và thời hạn |
-| Session | id, principalId, authenticationSource, authenticatedAt, expiresAt, state | Ngữ cảnh xác thực, không phải nguồn quyền vĩnh viễn |
-| Project | id, tenantId, state | Tài nguyên luôn thuộc tenant xác định |
+| Principal | id, kind, accountState, createdAt | Subject identifier and application-wide usability state |
+| ExternalIdentity | realmId, issuer, externalSubject, principalId, state | Maps an external identifier to the right principal |
+| CredentialBinding | principalId, kind, publicKeyOrSecretRef, state, expiresAt | Manages authentication factors by principal kind |
+| Tenant | id, state, policyRef | Organizational boundary and policy |
+| Membership | id, principalId, tenantId, relationType, state, validUntil | Relationship with its own lifecycle within a tenant |
+| RoleGrant | membershipId, tenantId, roleCode, scope, state, validUntil | Permission grant with scope, source, and expiration |
+| Session | id, principalId, authenticationSource, authenticatedAt, expiresAt, state | Authentication context, not a permanent source of permissions |
+| Project | id, tenantId, state | Resource always belongs to a defined tenant |
 
-`HumanProfile` có thể được tách riêng để lưu tên hiển thị hoặc thông tin liên hệ. Các khóa bí mật thực tế phải nằm trong cơ chế bảo vệ credential phù hợp; trường `publicKeyOrSecretRef` không có nghĩa được lưu password hay API secret dạng rõ.
+`HumanProfile` can be separated to store display name or contact information. Actual secret keys must reside in an appropriate credential protection mechanism; the field `publicKeyOrSecretRef` does not mean storing plaintext passwords or API secrets.
 
-`Role`, `Permission` và `RolePermission` dùng làm danh mục chính sách. Bài tập chọn role mẫu dùng chung, còn mỗi grant luôn gắn với membership của một tenant.
+`Role`, `Permission`, and `RolePermission` serve as the policy catalog. The exercise chooses shared sample roles, while each grant is always tied to a tenant's membership.
 
-## 6. Các bất biến phải được bảo vệ
+## 6. Invariants That Must Be Protected
 
-Một mô hình có tên bảng hợp lý vẫn có thể cấp sai quyền nếu thiếu ràng buộc. WorkHub cần giữ các bất biến:
+A model with reasonable table names can still grant wrong permissions if constraints are missing. WorkHub needs to uphold these invariants:
 
-1. Một external identity đang liên kết không đồng thời trỏ đến hai principal khác nhau trong cùng realm.
-2. Membership luôn tham chiếu principal và tenant tồn tại.
-3. Trong phương án này, mỗi cặp `principalId, tenantId` có một membership hiện hành; các lần thay đổi được lưu ở lịch sử.
-4. Role grant không được trỏ đến membership của tenant khác với tenant của grant.
-5. Grant có phạm vi PROJECT chỉ được trỏ đến project thuộc cùng tenant.
-6. Principal bị đình chỉ không có quyền truy cập dù membership còn ACTIVE.
-7. Membership hết hiệu lực không được nhận quyền từ các grant còn sót lại.
-8. Loại credential và luồng xác thực phải phù hợp loại principal.
-9. Một quyền đã hết hạn hoặc bị thu hồi không được khôi phục chỉ vì người dùng đăng nhập lại.
+1. An actively linked external identity cannot simultaneously point to two different principals within the same realm.
+2. A membership always references an existing principal and tenant.
+3. In this design, each `principalId, tenantId` pair has one current membership; changes are stored in history.
+4. A role grant must not point to a membership belonging to a different tenant than the grant's tenant.
+5. A PROJECT-scoped grant may only point to a project belonging to the same tenant.
+6. A suspended principal has no access even if memberships remain ACTIVE.
+7. An expired or terminated membership must not receive permissions from leftover grants.
+8. Credential type and authentication flow must match the principal kind.
+9. An expired or revoked permission must not be restored merely because the user logs in again.
 
-Có thể biểu diễn một phần ràng buộc bằng khóa ngoại ghép:
+Part of the constraints can be expressed using composite foreign keys:
 
 ```text
 Membership:
@@ -151,30 +151,30 @@ RoleGrant:
     foreign key (projectId, tenantId)
         references Project(id, tenantId)
 
-    scopeType = TENANT  -> projectId phải rỗng
-    scopeType = PROJECT -> projectId phải có giá trị
+    scopeType = TENANT  -> projectId must be null
+    scopeType = PROJECT -> projectId must have a value
 ```
 
-Đây là đặc tả ràng buộc, chưa phải migration SQL hoàn chỉnh. Ngoài cơ sở dữ liệu, backend vẫn phải kiểm tra thẩm quyền cấp grant, thời hạn, role được phép dùng với scope và trạng thái hiện hành.
+This is a constraint specification, not yet a complete SQL migration. Beyond the database, the backend must still verify authority to issue grants, expiration, roles allowed for the scope, and current state.
 
-Một tenant identifier do client gửi chỉ là lựa chọn tenant, không phải bằng chứng quyền. Backend phải đối chiếu principal đã xác thực và quan hệ hiện hành. Nguyên tắc này được giải thích trong [OWASP Multi-Tenant Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multi_Tenant_Security_Cheat_Sheet.html#1-tenant-identification--context-management).
+A tenant identifier sent by the client is only a tenant selection, not proof of permission. The backend must verify against the authenticated principal and current relationship. This principle is explained in [OWASP Multi-Tenant Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multi_Tenant_Security_Cheat_Sheet.html#1-tenant-identification--context-management).
 
-## 7. Thiết kế permission và phạm vi role
+## 7. Designing Permissions and Role Scopes
 
-Bắt đầu từ hành động cụ thể, không bắt đầu bằng một role `ADMIN` có mọi khả năng.
+Start from specific actions, not from an `ADMIN` role that can do everything.
 
-Ví dụ danh mục của WorkHub:
+Example WorkHub catalog:
 
-| Role mẫu | Permission | Scope áp dụng |
+| Sample Role | Permissions | Applicable Scope |
 | --- | --- | --- |
 | TENANT_MEMBER_ADMIN | member.invite, member.disable | TENANT |
 | PROJECT_EDITOR | document.read, document.write | PROJECT |
 | PROJECT_READER | document.read | PROJECT |
-| REPORT_WORKLOAD | report.read | PROJECT, chỉ cho SERVICE |
+| REPORT_WORKLOAD | report.read | PROJECT, SERVICE only |
 
-Trong bài tập, `member.invite` chỉ tạo lời mời theo quyền mặc định đã phê duyệt; nó không cho phép tự cấp PROJECT_EDITOR hay quyền quản trị. Việc giao và thay đổi role là một khả năng quản trị riêng, cần quy trình phê duyệt và giới hạn người nhận.
+In this exercise, `member.invite` only creates an invitation with approved default permissions; it does not allow self-granting PROJECT_EDITOR or administrative permissions. Assigning and changing roles is a separate administrative capability requiring an approval workflow and recipient restrictions.
 
-Dữ liệu minh họa:
+Illustrative data:
 
 ```yaml
 principals:
@@ -217,32 +217,32 @@ grants:
     scope: PROJECT:alpha
 ```
 
-YAML chỉ trình bày dữ liệu thiết kế; không chứa credential, token hay quyền của Minh. Minh cần membership và grant riêng khi triển khai các chức năng quản lý thành viên.
+The YAML only presents design data; it contains no credentials, tokens, or Minh's permissions. Minh needs separate memberships and grants when implementing member management features.
 
-Role cung cấp tập hành động; tenant, project và trạng thái quan hệ giới hạn nơi thực hiện. Có thể bổ sung điều kiện ABAC như phân loại tài liệu hoặc yêu cầu xác thực đủ mới, nhưng phải xác định nguồn thuộc tính và cách thực thi.
+Roles provide sets of actions; tenant, project, and relationship state restrict where they can be performed. ABAC conditions such as document classification or sufficiently recent authentication can be added, provided the attribute source and enforcement method are defined.
 
-Nguyên tắc mặc định từ chối và kiểm tra quyền trên từng request được trình bày trong [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html#deny-by-default).
+The deny-by-default principle and per-request authorization checks are presented in [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html#deny-by-default).
 
-## 8. Từ đăng nhập đến ngữ cảnh tenant
+## 8. From Login to Tenant Context
 
-Luồng cho Linh sử dụng SSO:
+Flow for Linh using SSO:
 
-1. Thành phần giao thức xác minh phản hồi IdP theo cấu hình tin cậy.
-2. WorkHub dùng realm, issuer và subject đã xác minh để tìm ExternalIdentity.
-3. ExternalIdentity dẫn đến principal nội bộ; backend kiểm tra trạng thái account.
-4. Backend tạo ngữ cảnh phiên với nguồn và thời điểm xác thực.
-5. Khi Linh chọn tenant, backend kiểm tra membership và chính sách xác thực của tenant đó.
-6. Mỗi thao tác tiếp tục kiểm tra permission trên tài nguyên cụ thể.
+1. The protocol component verifies the IdP response against the trust configuration.
+2. WorkHub uses the verified realm, issuer, and subject to look up `ExternalIdentity`.
+3. `ExternalIdentity` resolves to the internal principal; the backend checks account state.
+4. The backend creates a session context with authentication source and timestamp.
+5. When Linh selects a tenant, the backend checks membership and that tenant's authentication policy.
+6. Each operation continues to check permissions on the specific resource.
 
-Không dùng claim `role=admin` từ một IdP bất kỳ để cấp quyền quản trị nội bộ. Nếu hỗ trợ ánh xạ group hoặc claim, cần cấu hình nguồn được chấp nhận, phạm vi tenant và những role được phép ánh xạ.
+Do not use a `role=admin` claim from an arbitrary IdP to grant internal administrative permissions. If supporting group or claim mapping, accepted sources, tenant scope, and mappable roles must be configured.
 
-Có membership tại B cũng chưa đủ nếu B yêu cầu một nguồn xác thực mà phiên hiện tại không đáp ứng. Ví dụ, B chỉ cho phép tài khoản khách đăng nhập qua một kết nối IdP đã thỏa thuận. WorkHub phải kiểm tra điều kiện đó khi chọn tenant hoặc truy cập tài nguyên.
+Having a membership at B is also insufficient if B requires an authentication source that the current session does not satisfy. For example, B only allows guest accounts to log in through an agreed IdP connection. WorkHub must verify that condition when selecting a tenant or accessing resources.
 
-Với một external identity chưa từng biết, có thể cho phép tạo principal chờ hoàn tất đăng ký theo chính sách. Không tự động tạo membership ACTIVE hoặc grant nhạy cảm chỉ vì callback SSO thành công.
+For a previously unknown external identity, creating a principal pending registration completion may be allowed per policy. Do not automatically create an ACTIVE membership or sensitive grants merely because an SSO callback succeeded.
 
-## 9. Quyết định truy cập phải sử dụng dữ liệu tin cậy
+## 9. Access Decisions Must Use Trusted Data
 
-Mã giả kiểm tra quyền đọc hoặc sửa tài liệu:
+Pseudocode for checking document read or edit permission:
 
 ```text
 authorizeDocumentAction(authContext, selectedTenant, projectId, action, now):
@@ -277,17 +277,17 @@ authorizeDocumentAction(authContext, selectedTenant, projectId, action, now):
     return PERMIT
 ```
 
-Nếu không tìm được điều kiện cho phép, kết quả là từ chối. Không có nhánh mặc định “đã đăng nhập thì được đọc”.
+If no allowing condition is found, the result is deny. There is no default branch of "authenticated means read access".
 
-`selectedTenant` và `projectId` từ URL không đáng tin hơn dữ liệu trong request body. Repository phải tìm project trong tenant đã được kiểm chứng; không tải một project bất kỳ rồi bỏ quên bước đối chiếu tenant.
+`selectedTenant` and `projectId` from the URL are no more trustworthy than data in the request body. The repository must look up the project within the verified tenant; do not load an arbitrary project and forget the tenant verification step.
 
-Các trường trong `authContext` phải được tạo từ thành phần xác thực tin cậy, không sao chép trực tiếp từ header do client tự đặt. Kiểm tra quyền cũng cần áp dụng cho API tải file, tìm kiếm, export và tác vụ nền, không chỉ trang giao diện.
+Fields in `authContext` must be produced by the trusted authentication component, not copied directly from client-supplied headers. Permission checks must also apply to file download, search, export, and background task APIs, not just UI pages.
 
-Khi quyền được cache, khóa cache phải chứa đủ principal, tenant, resource hoặc phạm vi và phiên bản chính sách liên quan. Cần có cơ chế vô hiệu hóa cache khi membership hay grant thay đổi, tránh dùng quyền cũ sau thu hồi.
+When permissions are cached, the cache key must include sufficient principal, tenant, resource or scope, and relevant policy version. There must be a cache invalidation mechanism when memberships or grants change, preventing stale permissions after revocation.
 
-## 10. Vòng đời membership và quyền
+## 10. Membership and Permission Lifecycle
 
-Một membership có thể đi qua các trạng thái nội bộ:
+A membership can transition through internal states:
 
 ```text
 INVITED -> ACTIVE -> SUSPENDED
@@ -295,27 +295,27 @@ INVITED -> ACTIVE -> SUSPENDED
 INVITED -> EXPIRED
 ```
 
-Lời mời cần được gắn với tenant, mục đích và thời hạn. Việc chứng minh kiểm soát địa chỉ nhận lời mời không tự cấp các quyền ngoài nội dung đã được phê duyệt.
+An invitation must be bound to a tenant, purpose, and expiration. Proving control of the invitation delivery address does not automatically grant permissions beyond what was approved.
 
-Khi Linh rời A:
+When Linh leaves A:
 
-1. Nguồn có thẩm quyền kết thúc membership của Linh tại A.
-2. WorkHub thu hồi các grant của membership này và vô hiệu hóa dữ liệu quyền đã cache.
-3. Các phiên hoặc credential chỉ phục vụ A được chấm dứt theo thiết kế.
-4. Request mới vào A bị từ chối dù một phiên toàn ứng dụng còn hoạt động.
-5. Membership tại B được đánh giá riêng theo nguồn và chính sách của B.
+1. An authoritative source terminates Linh's membership at A.
+2. WorkHub revokes this membership's grants and invalidates cached permission data.
+3. Sessions or credentials dedicated solely to A are terminated as designed.
+4. New requests to A are denied even if an application-wide session remains active.
+5. Membership at B is evaluated separately according to B's sources and policies.
 
-Không dùng một sự kiện nghỉ việc tại A để tự động khóa principal toàn WorkHub nếu A không có thẩm quyền đó. Ngược lại, khi đội bảo mật có thẩm quyền đình chỉ principal vì bị chiếm tài khoản, việc chặn cần có hiệu lực trên mọi tenant.
+Do not use an offboarding event at A to automatically lock the principal across all of WorkHub if A lacks that authority. Conversely, when an authorized security team suspends a principal due to account compromise, the block must take effect across all tenants.
 
-Nếu Linh quay lại A, phải có quyết định tái cấp phát. Không tự khôi phục mọi role cũ chỉ vì email hoặc `principalId` vẫn còn.
+If Linh returns to A, there must be a re-provisioning decision. Do not automatically restore all old roles just because the email or `principalId` still exists.
 
-Lịch sử sự kiện cần cho biết thay đổi đến từ đâu: nguồn nhân sự, quản trị viên tenant, quy trình mời hay hệ thống bảo mật. Một trường `active=true` duy nhất cho toàn bộ mô hình không biểu diễn đủ những khác biệt này.
+Event history needs to show where a change came from: HR source, tenant administrator, invitation workflow, or security system. A single `active=true` field across the entire model cannot adequately represent these distinctions.
 
-## 11. Danh tính workload và trách nhiệm sở hữu
+## 11. Workload Identity and Ownership Accountability
 
-Tác vụ tổng hợp báo cáo dùng `service-report-a`, không mượn password hoặc refresh token của Linh.
+The report aggregation task uses `service-report-a`; it does not borrow Linh's password or refresh token.
 
-Mô hình cần bổ sung dữ liệu cho service principal:
+The model needs additional data for service principals:
 
 ```text
 ServiceProfile:
@@ -327,26 +327,26 @@ ServiceProfile:
     reviewAfter
 ```
 
-Credential hoặc cơ chế workload identity có vòng đời riêng: cấp phát, hết hạn, xoay và thu hồi. Ưu tiên phương thức phù hợp môi trường thay vì mặc định một secret sống vô hạn; bài tập không buộc chọn một nhà cung cấp hay công nghệ cụ thể.
+Credentials or workload identity mechanisms have their own lifecycle: issuance, expiration, rotation, and revocation. Prefer an environment-appropriate method instead of defaulting to an infinitely lived secret; the exercise does not force choosing a specific provider or technology.
 
-Quyền REPORT_WORKLOAD chỉ áp dụng cho báo cáo dự án Alpha tại A. Principal này không được mở phiên tương tác của người dùng, quản lý thành viên hoặc sửa tài liệu.
+The `REPORT_WORKLOAD` permission applies only to project Alpha reports at A. This principal must not open interactive user sessions, manage members, or edit documents.
 
-Khi chủ sở hữu cá nhân rời tổ chức, không để service principal trở thành danh tính vô chủ. Nhóm chịu trách nhiệm cần nhận lại ownership hoặc dừng workload theo quyết định được ghi nhận.
+When an individual owner leaves the organization, do not let the service principal become an unowned identity. The accountable team must take over ownership or stop the workload based on a recorded decision.
 
-Nếu một tác vụ chạy thay mặt người dùng, cần biểu diễn cả danh tính dịch vụ và người ủy quyền cùng phạm vi ủy quyền. Không gắn một trường `userId` tùy ý vào request rồi coi đó là hành động hợp lệ của người dùng.
+If a task runs on behalf of a user, both the service identity and the delegating user along with the delegation scope must be represented. Do not attach an arbitrary `userId` field to a request and treat it as a valid user action.
 
-## 12. Nguồn thuộc tính, audit và quyền riêng tư
+## 12. Attribute Sources, Auditing, and Privacy
 
-Mỗi thuộc tính ảnh hưởng quyết định truy cập cần có nguồn và thẩm quyền cập nhật. Ví dụ:
+Each attribute affecting access decisions needs an authoritative source and update authority. For example:
 
-- Trạng thái principal toàn ứng dụng do thành phần quản lý account có thẩm quyền quyết định.
-- Quan hệ nhân viên tại A do nguồn đã được A phê duyệt cung cấp.
-- Quyền dự án do quy trình quản trị quyền của tenant quyết định.
-- Email từ IdP là thuộc tính nhận được từ nguồn đó, không tự trở thành quyền sở hữu mọi tài nguyên có cùng email.
+- Application-wide principal state is decided by the authoritative account management component.
+- Employee relationship at A is provided by a source approved by A.
+- Project permissions are decided by the tenant's access governance workflow.
+- Email from an IdP is an attribute received from that source; it does not automatically become ownership over all resources sharing that email.
 
-Khi hai nguồn mâu thuẫn, cần quy tắc ưu tiên và xử lý, không tùy tiện chọn bản ghi mới nhất. Nên lưu thời điểm hiệu lực và phiên bản để ngăn sự kiện cũ đến muộn làm sống lại membership đã kết thúc.
+When two sources conflict, precedence and resolution rules are needed, rather than arbitrarily picking the latest record. Effective timestamps and versions should be stored to prevent late-arriving old events from reviving a terminated membership.
 
-Một sự kiện audit minh họa:
+An illustrative audit event:
 
 ```json
 {
@@ -362,46 +362,46 @@ Một sự kiện audit minh họa:
 }
 ```
 
-Sự kiện thực tế cần thêm timestamp, mã sự kiện và cơ chế bảo vệ tính toàn vẹn phù hợp. Không lưu password, session token, refresh token hoặc khóa riêng trong audit.
+Actual events need additional timestamps, event IDs, and appropriate integrity protection. Do not store passwords, session tokens, refresh tokens, or private keys in audit logs.
 
-Tenant A chỉ cần biết quan hệ và hoạt động của Linh trong A. Việc dùng một principal nội bộ chung không cho phép A liệt kê membership, hồ sơ hoặc hoạt động của Linh tại B.
+Tenant A only needs to know Linh's relationships and activities within A. Using a shared internal principal must not allow A to enumerate Linh's memberships, profile, or activities at B.
 
-## 13. Kịch bản kiểm chứng mô hình
+## 13. Model Verification Scenarios
 
-Người học cần tạo dữ liệu và mô tả kết quả mong đợi cho cả đường cho phép lẫn đường từ chối:
+Learners need to create data and describe expected results for both allow and deny paths:
 
-| Kịch bản | Kết quả mong đợi |
+| Scenario | Expected Result |
 | --- | --- |
-| Linh sửa tài liệu Alpha tại A | Cho phép khi principal, membership, grant và phiên đáp ứng chính sách |
-| Linh sửa tài liệu Beta tại B | Từ chối vì chỉ có PROJECT_READER |
-| Linh gửi tenant A nhưng project ID thuộc B | Từ chối, không trả dữ liệu project B |
-| Kết thúc membership A, giữ membership B | Chặn A; B chỉ tiếp tục nếu đáp ứng chính sách riêng |
-| Đình chỉ principal của Linh | Chặn mọi membership dù grant còn dữ liệu |
-| Đổi email của Linh | Không thay principalId và không tự chuyển quyền |
-| Người khác dùng lại email cũ | Không nhận principal hoặc grant của Linh |
-| IdP không được tenant chấp nhận | Không dùng phiên đó để vượt chính sách tenant |
-| Workload gọi API sửa tài liệu | Từ chối vì chỉ được đọc báo cáo trong phạm vi đã cấp |
-| Sự kiện cấp quyền cũ đến sau sự kiện thu hồi | Không tự khôi phục quyền đã kết thúc |
-| Tải file bằng đường dẫn trực tiếp | Vẫn phải kiểm tra tenant, tài nguyên và permission |
-| Quản trị viên A xem membership của Linh ở B | Từ chối vì vượt phạm vi quản trị |
+| Linh edits Alpha document at A | Allowed when principal, membership, grant, and session meet policy |
+| Linh edits Beta document at B | Denied because she only has PROJECT_READER |
+| Linh sends tenant A with a project ID belonging to B | Denied, does not return project B data |
+| Terminate membership A, keep membership B | Block A; B continues only if it meets its own policy |
+| Suspend Linh's principal | Block all memberships even if grant records remain |
+| Change Linh's email | Does not change principalId and does not transfer permissions |
+| Another person reuses the old email | Does not receive Linh's principal or grants |
+| IdP not accepted by tenant | Cannot use that session to bypass tenant policy |
+| Workload calls document edit API | Denied because it may only read reports within granted scope |
+| Stale grant event arrives after revocation event | Does not automatically restore terminated permission |
+| Download file via direct path | Must still verify tenant, resource, and permission |
+| Administrator of A views Linh's membership at B | Denied because it exceeds administrative scope |
 
-Các trường hợp này là tiêu chí cho sản phẩm học tập, không phải kết quả kiểm thử một triển khai đã có.
+These cases are criteria for the learning deliverable, not test results of an existing implementation.
 
-## 14. Sản phẩm người học cần bàn giao
+## 14. Deliverables Learners Need to Hand Over
 
-Một thiết kế hoàn chỉnh cho bài tập gồm sơ đồ thực thể, từ điển dữ liệu, định danh và ràng buộc duy nhất; danh mục permission cùng quy tắc cấp role; nguồn và vòng đời của principal, membership, credential; thuật toán kiểm tra quyền; bộ tình huống cho phép và từ chối; cùng các quyết định còn cần xác nhận.
+A complete design for the exercise includes an entity diagram, data dictionary, identifiers and uniqueness constraints; permission catalog with role assignment rules; sources and lifecycles of principals, memberships, and credentials; authorization checking algorithm; set of allow and deny scenarios; and open decisions still requiring confirmation.
 
-Mỗi quyết định nên có lý do. Ví dụ: dùng principalId ổn định để email thay đổi không phá liên kết; đặt quyền trên membership để cô lập tenant; giữ service principal riêng để workload có thể được thu hồi mà không ảnh hưởng người dùng.
+Each decision should have a rationale. For example: using a stable `principalId` so email changes do not break links; placing permissions on memberships to isolate tenants; keeping service principals separate so workloads can be revoked without impacting human users.
 
-Cuối bài, người học cần giải thích được một request cụ thể bằng chuỗi:
+At the end of the exercise, learners should be able to explain a specific request via the chain:
 
 ```text
-Danh tính đã xác minh
-    -> Principal còn hoạt động
-    -> Membership đúng tenant và còn hiệu lực
-    -> Grant đúng scope và hành động
-    -> Điều kiện ngữ cảnh được đáp ứng
-    -> Quyết định cùng bằng chứng audit
+Verified identity
+    -> Active principal
+    -> Correct-tenant and valid membership
+    -> Correct-scope and action grant
+    -> Contextual conditions satisfied
+    -> Decision with audit evidence
 ```
 
-Nếu không thể chỉ ra một mắt xích trong chuỗi, mô hình chưa đủ rõ để trở thành cơ sở cấp quyền. Bài thực hành thành công khi quyền được cấp và thu hồi đúng phạm vi, đồng thời những thay đổi thường gặp như đổi email, chuyển tổ chức hoặc thay chủ sở hữu workload không làm mất ranh giới danh tính và quyền truy cập.
+If any link in the chain cannot be identified, the model is not yet clear enough to serve as the basis for authorization. The practice lab succeeds when permissions are granted and revoked within the right scope, and common changes such as changing emails, switching organizations, or changing workload owners do not break identity and access boundaries.

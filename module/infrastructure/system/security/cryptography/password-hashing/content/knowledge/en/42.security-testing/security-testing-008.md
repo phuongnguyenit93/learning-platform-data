@@ -1,62 +1,62 @@
-# Test secret exposure: kiểm thử rò rỉ bí mật trong hệ thống password hashing
+# Test secret exposure: testing for secret leaks in password hashing systems
 
-## 1. Mục tiêu của kiểm thử secret exposure
+## 1. Objectives of secret exposure testing
 
-**Secret exposure** xảy ra khi dữ liệu cần được bảo vệ xuất hiện ở nơi người hoặc thành phần không được phép có thể đọc, sao chép hoặc sử dụng. Với hệ thống password hashing, nguy cơ không chỉ nằm ở database. Password có thể lọt vào application log, exception, trace, APM, metrics, queue, cache, browser storage, crash dump, CI artifact, backup hoặc ticket hỗ trợ.
+**Secret exposure** happens when protected data appears where unauthorized people or components can read, copy, or use it. In a password hashing system, the risk goes well beyond the database. Passwords can leak into application logs, exceptions, traces, APMs, metrics, queues, caches, browser storage, crash dumps, CI artifacts, backups, or support tickets.
 
-Mục tiêu của **test secret exposure** là chứng minh bí mật được giữ trong đúng trust boundary và không xuất hiện ở các sink không được phép. Kiểm thử phải theo dấu dữ liệu từ lúc nhận request tới lúc xử lý, lưu trữ, phát event, ghi log và xử lý lỗi.
+The goal of **secret exposure testing** is to prove that secrets remain inside their intended trust boundaries and never appear in unauthorized sinks. Testing must trace data from request ingestion through processing, storage, event emission, logging, and error handling.
 
-Trong module **SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING**, cần bảo vệ ít nhất:
+In the **SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING** module, protect at minimum:
 
-- Password plaintext và byte sequence sau encoding/normalization.
-- Password verifier đầy đủ, ví dụ PHC string hoặc bcrypt encoded hash.
-- Pepper, HMAC key, KMS key và secret dùng để ký/xác thực.
-- Reset token, session ID có quyền bearer, access/refresh token.
-- MFA seed, OTP, recovery code và private key.
-- Credential kết nối database, secret manager hoặc dịch vụ bên ngoài.
+- Plaintext passwords and byte sequences after encoding/normalization.
+- Full password verifiers, such as PHC strings or bcrypt encoded hashes.
+- Peppers, HMAC keys, KMS keys, and signing/verification secrets.
+- Reset tokens, bearer session IDs, and access/refresh tokens.
+- MFA seeds, OTPs, recovery codes, and private keys.
+- Connection credentials for databases, secret managers, and external services.
 
-**Salt không phải bí mật mật mã** và thường được lưu cùng verifier để xác minh. Tuy nhiên, không nên log toàn bộ verifier chỉ vì salt không cần giữ kín: verifier chứa kết quả KDF có thể bị dùng để dò đoán ngoại tuyến.
+**Salt is not a cryptographic secret** and is normally stored beside the verifier for verification. Still, never log full verifiers just because salts are non-secret: a verifier holds the KDF output and can be attacked via offline password guessing.
 
-> **Nguyên tắc:** Kiểm thử nơi dữ liệu đi qua, nơi dữ liệu được lưu và nơi dữ liệu có thể bị quan sát. Dùng secret giả có dấu nhận diện trong môi trường test; không đưa password hoặc token thật vào test để chứng minh redaction.
+> **Principle:** Test everywhere data travels, everywhere data is stored, and everywhere data can be observed. Use uniquely marked synthetic secrets in test environments; never feed real passwords or tokens into tests to verify redaction.
 
-## 2. Phân loại dữ liệu cần bảo vệ
+## 2. Classifying data that requires protection
 
-Không phải mọi dữ liệu trong luồng password đều có cùng mức độ nhạy cảm. Phân loại đúng giúp xác định nơi được phép lưu, cách kiểm tra và hành động khi bị lộ.
+Not every piece of data in a password flow carries the same sensitivity. Proper classification determines where storage is permitted, how to test, and how to respond if leaked.
 
-| Dữ liệu | Phân loại | Vì sao cần bảo vệ |
+| Data | Classification | Why protection is required |
 | --- | --- | --- |
-| **Password plaintext** | Bí mật xác thực cấp cao | Có thể đăng nhập trực tiếp; có thể bị tái sử dụng ở dịch vụ khác |
-| **Normalized password / UTF-8 bytes** | Vẫn là password | Normalization không làm mất giá trị bí mật |
-| **Password verifier đầy đủ** | Credential verifier nhạy cảm | Có thể bị dò đoán offline bằng các password ứng viên |
-| **Salt** | Metadata không cần giữ bí mật | Cần để verify; không nên công bố verifier trọn vẹn qua log |
-| **Pepper** | Secret hệ thống | Lộ pepper cùng verifier có thể làm giảm lớp bảo vệ bổ sung |
-| **KMS/HMAC/signing key** | Secret mật mã | Có thể cho phép giải mã, giả mạo token hoặc giả mạo telemetry |
-| **Password reset token** | Bearer secret | Người có token có thể đặt lại password |
-| **Session/access/refresh token** | Bearer credential | Có thể cấp quyền truy cập tài khoản |
-| **MFA seed / OTP / recovery code** | Bí mật xác thực bổ sung | Có thể vượt qua hoặc khôi phục yếu tố MFA |
-| **DB connection credential** | Secret hạ tầng | Có thể mở quyền truy cập database |
-| **Account ID/email** | Dữ liệu định danh | Có thể hỗ trợ account enumeration hoặc liên kết hành vi |
+| **Plaintext password** | High-value auth secret | Allows direct login; may be reused on other services |
+| **Normalized password / UTF-8 bytes** | Still a password | Normalization does not strip secret value |
+| **Full password verifier** | Sensitive credential verifier | Can be guessed offline against candidate passwords |
+| **Salt** | Non-secret metadata | Needed for verification; avoid exposing full verifier in logs |
+| **Pepper** | System secret | Exposure alongside verifiers weakens layered protection |
+| **KMS/HMAC/signing key** | Cryptographic secret | Enables decryption, token forgery, or telemetry spoofing |
+| **Password reset token** | Bearer secret | Anyone holding the token can reset the password |
+| **Session/access/refresh token** | Bearer credential | Grants account access |
+| **MFA seed / OTP / recovery code** | Second-factor secret | Enables bypassing or recovering MFA factors |
+| **DB connection credential** | Infrastructure secret | Can grant direct database access |
+| **Account ID/email** | Identifying data | Aids account enumeration or activity correlation |
 
-Một reference đã pseudonymize bằng HMAC vẫn có thể liên kết về account nếu người giữ key hoặc dữ liệu ánh xạ có thể giải quyết reference. Không mặc định coi pseudonymous identifier là dữ liệu vô danh.
+An HMAC-pseudonymized reference can still be linked back to an account by anyone holding the key or mapping table. Never assume pseudonymous identifiers are truly anonymous.
 
-## 3. Threat model: ai có thể nhìn thấy secret?
+## 3. Threat model: who could see secrets?
 
-Kiểm thử cần nêu rõ attacker hoặc người dùng trái quyền có thể tiếp cận sink nào:
+Tests should specify which attackers or unauthorized actors could access which sinks:
 
-| Đối tượng / sự cố | Ví dụ khả năng |
+| Actor / event | Example capability |
 | --- | --- |
-| **Người dùng khác** | Đọc response, cache hoặc browser state của account khác |
-| **Nhân viên không có nhiệm vụ** | Xem log, dashboard, ticket hoặc CI artifact |
-| **Workload bị xâm nhập** | Đọc queue, environment variables hoặc log volume dùng chung |
-| **Attacker có quyền đọc DB** | Lấy verifier, reset metadata hoặc credential export |
-| **Attacker khai thác lỗi ứng dụng** | Làm exception/trace ghi request body hoặc bind parameters |
-| **Vendor/telemetry provider** | Nhận dữ liệu qua APM, crash reporting hoặc analytics |
-| **Người có quyền CI/CD** | Đọc test report, build log, source map hoặc artifact |
-| **Người có quyền backup/storage** | Tải snapshot, dump hoặc object storage |
+| **Other users** | Read responses, caches, or browser state belonging to another account |
+| **Unauthorized staff** | View logs, dashboards, support tickets, or CI artifacts |
+| **Compromised workload** | Read shared queues, environment variables, or shared log volumes |
+| **Attacker with DB read access** | Extract verifiers, reset metadata, or credential exports |
+| **Attacker triggering app errors** | Cause exceptions/traces to log request bodies or bind parameters |
+| **Telemetry/observability vendor** | Ingest data via APM, crash reporting, or analytics |
+| **User with CI/CD access** | Read test reports, build logs, source maps, or artifacts |
+| **User with backup/storage access** | Download snapshots, dumps, or object storage |
 
-Test không cần giả định mọi thành phần đều bị chiếm. Hãy xác định **mỗi trust boundary** và kiểm tra rằng secret không vượt qua boundary nếu không có mục đích, quyền và bảo vệ phù hợp.
+Tests need not assume every component is compromised at once. Define **each trust boundary** and verify secrets never cross a boundary without explicit purpose, authorization, and protection.
 
-## 4. Sơ đồ data flow và các secret sink
+## 4. Data flow diagram and secret sinks
 
 ~~~mermaid
 flowchart TD
@@ -78,23 +78,23 @@ flowchart TD
     C --> Q["CI / support diagnostics"]
 ~~~
 
-Các mũi tên này là nơi cần kiểm tra. Không chỉ tìm secret trong code của auth API; phải xác minh gateway, middleware, driver, collector, exporter và hệ thống downstream không tự capture dữ liệu nhạy cảm.
+Every arrow marks a place to inspect. Do not look only inside auth API code; verify that gateways, middleware, drivers, collectors, exporters, and downstream systems do not automatically capture sensitive payloads.
 
-### Inventory trước khi test
+### Inventory before testing
 
-Lập danh sách:
+Catalog:
 
-- Nguồn dữ liệu: request body, header, cookie, DB row, secret manager.
-- Biến đổi: normalization, hashing, token issuance, pseudonymization.
-- Sink: log, metric, trace, queue, cache, backup, dump, artifact.
-- Owner và quyền đọc từng sink.
-- Retention, export và deletion behavior.
+- Data sources: request bodies, headers, cookies, DB rows, secret managers.
+- Transformations: normalization, hashing, token issuance, pseudonymization.
+- Sinks: logs, metrics, traces, queues, caches, backups, dumps, artifacts.
+- Owners and read permissions per sink.
+- Retention, export, and deletion behavior.
 
-Nếu không biết dữ liệu có thể đi đâu, kết quả “không tìm thấy secret trong log” chỉ chứng minh được một sink đã kiểm tra.
+If you do not know where data can flow, a "no secrets in logs" result proves cleanliness only for the single sink inspected.
 
-## 5. Quy tắc thiết kế: allowlist field an toàn
+## 5. Design rule: allowlist safe fields
 
-**Allowlist** field được phép ghi thường an toàn hơn denylist field cấm. Một event chỉ nên chứa các trường đã được xác định trước, ví dụ:
+An **allowlist** of permitted fields is far safer than a denylist of banned fields. Events should contain only predefined fields, for example:
 
 ~~~json
 {
@@ -109,50 +109,50 @@ Nếu không biết dữ liệu có thể đi đâu, kết quả “không tìm 
 }
 ~~~
 
-Không thêm toàn bộ request object vào event để tiện debug. Khi schema thêm field, cần review xem field mới có thể chứa password, verifier hoặc token không.
+Never attach entire request objects to events for debugging convenience. Whenever a schema adds a field, review whether the new field could carry passwords, verifiers, or tokens.
 
-### Denylist chỉ là lớp phòng vệ bổ sung
+### Denylists are only a secondary defense
 
-Một filter kiểu “xóa field có tên password” có thể bỏ sót:
+A filter removing fields named `password` can miss:
 
-- **newPassword**, **passwd**, **credential**, **secretValue**.
-- **Authorization**, **Cookie**, **Set-Cookie**.
-- Nested object, array hoặc encoded payload.
-- SQL parameters, exception arguments và raw request body.
-- Tên field mới do framework hoặc vendor tự thêm.
+- **`newPassword`**, **`passwd`**, **`credential`**, **`secretValue`**.
+- **`Authorization`**, **`Cookie`**, **`Set-Cookie`**.
+- Nested objects, arrays, or encoded payloads.
+- SQL parameters, exception arguments, and raw request bodies.
+- New field names added automatically by frameworks or vendors.
 
-Hãy kết hợp **allowlist schema, redaction theo cấu trúc, kiểm thử sink và quyền truy cập**. Regex trên chuỗi log không thể thay thế thiết kế event an toàn.
+Combine **allowlist schemas, structural redaction, sink testing, and access controls**. Regexes over log strings cannot replace safe event design.
 
-## 6. Kiểm thử application log
+## 6. Testing application logs
 
-Application log là sink phổ biến vì developer thường log request, object hoặc exception khi debug.
+Application logs are a common leak point because developers frequently log requests, DTOs, or exceptions while debugging.
 
-Kiểm tra các tình huống:
+Test scenarios:
 
-1. Login thành công và thất bại.
-2. Password change thành công và thất bại.
-3. Password reset được yêu cầu và hoàn tất.
-4. KDF verify/hash ném exception.
-5. DB lookup/update timeout hoặc rollback.
-6. Request có field không hợp lệ, quá dài hoặc Unicode lạ.
-7. Rate limit và MFA challenge thất bại.
+1. Successful and failed logins.
+2. Successful and failed password changes.
+3. Password reset requests and completions.
+4. KDF verify/hash throwing an exception.
+5. DB lookup/update timeouts or rollbacks.
+6. Requests with invalid fields, oversized payloads, or unusual Unicode.
+7. Rate-limit rejections and failed MFA challenges.
 
-Với mỗi trường hợp, capture log output trong test và xác minh:
+For each case, capture log outputs during tests and verify:
 
-- Không có password test marker.
-- Không có full verifier/PHC string.
-- Không có reset/session/access token.
-- Không có pepper hoặc key material.
-- Không có raw request/response body.
-- Chỉ có event field đã được allowlist.
+- Zero password test markers.
+- Zero full verifiers or PHC strings.
+- Zero reset/session/access tokens.
+- Zero peppers or key material.
+- Zero raw request/response bodies.
+- Only allowlisted event fields appear.
 
-**Không chỉ tìm tên field** như password. Kiểm tra cả giá trị marker vì secret có thể bị đổi tên, serialize hoặc lồng trong message.
+**Do not search only for field names** like `password`. Scan for the marker values themselves, because secrets can be renamed, re-serialized, or embedded inside message strings.
 
-## 7. Structured logging và redaction tại nguồn
+## 7. Structured logging and redaction at the source
 
-Structured logging giúp kiểm soát field, nhưng không tự động an toàn. Một logger có thể serialize toàn bộ object hoặc exception context.
+Structured logging helps govern fields, yet is not automatically safe. A logger can still serialize whole objects or exception contexts.
 
-Ví dụ event an toàn:
+Safe event example:
 
 ~~~python
 logger.info(
@@ -167,30 +167,30 @@ logger.info(
 )
 ~~~
 
-Ví dụ cần tránh:
+Pattern to avoid:
 
 ~~~python
-# KHÔNG LÀM: log toàn bộ request hoặc credential object.
+# DO NOT DO THIS: logging full requests or credential objects.
 logger.info("password change request: %s", request.json)
 logger.debug("credential=%r", credential_record)
 logger.exception("password operation failed: %s", request_body)
 ~~~
 
-Đoạn thứ hai chỉ minh họa anti-pattern. Không đưa secret thật vào ví dụ hoặc log để thử redaction.
+The second snippet illustrates an anti-pattern only. Never feed real secrets into examples or logs to test redaction.
 
-### Kiểm tra logger filter
+### Checking logger filters
 
-- Filter chạy trước khi event rời process.
-- Nested object và exception context cũng được xử lý.
-- Filter không làm hỏng event hợp lệ hoặc xóa toàn bộ metadata cần thiết.
-- Fallback logger không vô tình ghi raw object.
-- Thay đổi schema hoặc nâng version logging library đều chạy lại security tests.
+- Filters execute before events leave the process.
+- Nested objects and exception contexts are handled.
+- Filters do not corrupt valid events or strip essential operational metadata.
+- Fallback loggers do not accidentally print raw objects.
+- Schema changes and logging library upgrades rerun security tests.
 
-Redaction ở collector là lớp bổ sung; nếu secret đã được gửi tới vendor hoặc queue, dữ liệu đã vượt khỏi trust boundary.
+Collector-side redaction is strictly supplemental; once a secret reaches a vendor or queue, it has already crossed the trust boundary.
 
-## 8. Synthetic canary marker để phát hiện rò rỉ
+## 8. Synthetic canary markers to detect leaks
 
-Một cách kiểm thử hiệu quả là dùng **giá trị giả duy nhất** làm canary marker. Marker phải được tạo riêng cho test, không phải password/token thật và không có quyền truy cập nào.
+An effective testing technique uses **unique synthetic values** as canary markers. Markers must be generated solely for testing, never be real passwords/tokens, and carry zero privileges.
 
 ~~~python
 synthetic_password = "TEST_ONLY_SECRET_7f3a91"
@@ -198,91 +198,91 @@ synthetic_reset_token = "TEST_ONLY_RESET_2c8d44"
 synthetic_session_token = "TEST_ONLY_SESSION_5a6b10"
 ~~~
 
-Đưa marker qua request trong môi trường test cô lập, kích hoạt các nhánh success/error, rồi quét các sink được phép truy cập trong test:
+Pass markers through requests in an isolated test environment, exercise success and error paths, and scan every accessible test sink:
 
-- Application log capture.
-- HTTP response body/header.
-- Trace span và APM export fixture.
-- Audit/event payload.
-- Queue message.
-- Error report.
-- CI output và test artifact.
+- Application log captures.
+- HTTP response bodies and headers.
+- Trace spans and APM export fixtures.
+- Audit/event payloads.
+- Queue messages.
+- Error reports.
+- CI outputs and test artifacts.
 
-Assertion phải xác minh **giá trị marker không xuất hiện** ở sink bị cấm. Đồng thời kiểm tra event an toàn vẫn có request ID, outcome và account reference cần thiết.
+Assertions must confirm **marker values are absent** from forbidden sinks, while confirming safe events still include required request IDs, outcomes, and account references.
 
-### Quy tắc sử dụng canary
+### Rules for using canaries
 
-- Marker phải là synthetic, không phải secret có hiệu lực.
-- Không gửi marker tới production telemetry hoặc vendor thật.
-- Không đưa marker vào tên test, exception message hoặc test report.
-- Xóa artifact test sau khi hoàn tất theo retention.
-- Tạo marker khác nhau theo loại secret để biết redaction nào bị lỗi.
+- Markers must be synthetic, never valid credentials.
+- Never send markers to production telemetry or live external vendors.
+- Never put marker values into test names, exception messages, or test reports.
+- Purge test artifacts after completion per retention schedules.
+- Use distinct markers per secret type to pinpoint which redaction rule failed.
 
-## 9. Kiểm thử HTTP response và header
+## 9. Testing HTTP responses and headers
 
-Password hoặc token có thể bị phản chiếu trong response khi validation lỗi, exception được serialize hoặc framework debug bật.
+Passwords or tokens can be echoed back in responses when validation fails, exceptions serialize inputs, or framework debug modes are enabled.
 
-Test response của login success/failure, password change success/failure, reset request/completion, MFA challenge/verification, KDF error và DB unavailable, CSRF failure, rate limit và malformed input.
+Test responses for login success/failure, password change success/failure, reset request/completion, MFA challenge/verification, KDF/DB errors, CSRF failures, rate limiting, and malformed inputs.
 
-Kiểm tra body, header, cookie và redirect:
+Check bodies, headers, cookies, and redirects:
 
-- Không echo current/new password.
-- Không trả full verifier, salt hoặc derived key.
-- Không đưa reset token/session/access token vào body ngoài protocol cần thiết.
-- Không đưa token vào URL query string hoặc Location header không an toàn.
-- Cookie có Secure, HttpOnly, SameSite theo kiến trúc và policy.
-- Response error không có stack trace, SQL parameters hoặc secret manager value.
-- Cache không lưu response nhạy cảm ngoài policy; xem xét Cache-Control: no-store cho endpoint credential.
+- Current/new passwords are never echoed.
+- Full verifiers, salts, and derived keys are never returned.
+- Reset/session/access tokens appear in bodies only when required by protocol.
+- Tokens never appear in URL query strings or unsafe `Location` headers.
+- Cookies set `Secure`, `HttpOnly`, and `SameSite` per architecture and policy.
+- Error responses omit stack traces, SQL parameters, and secret manager values.
+- Caches do not store sensitive responses outside policy; consider `Cache-Control: no-store` on credential endpoints.
 
-### Kiểm tra phản chiếu input
+### Testing input reflection
 
-Gửi synthetic marker vào field password và các field bất thường, sau đó kiểm tra response body, header/cookie, HTML validation message, redirect URL, browser console và client-side error reporter.
+Submit synthetic markers in password fields and unexpected fields, then inspect response bodies, headers/cookies, HTML validation messages, redirect URLs, browser consoles, and client-side error reporters.
 
-Một response 400 không tự động an toàn nếu nó trả lại nguyên request body.
+An HTTP 400 response is not automatically safe if it echoes back the raw request body.
 
-## 10. Kiểm thử exception, stack trace và error reporting
+## 10. Testing exceptions, stack traces, and error reporting
 
-Exception có thể giữ local variables, request context, SQL parameters hoặc object chứa credential. Crash reporter có thể tự động đính kèm:
+Exceptions can retain local variables, request contexts, SQL parameters, or credential objects. Crash reporters may automatically attach:
 
-- Request body và headers.
+- Request bodies and headers.
 - Stack frame locals.
-- Breadcrumbs từ logger.
+- Logger breadcrumbs.
 - Database query parameters.
 - Environment variables.
-- User/session context.
+- User/session contexts.
 
-Test cần buộc các nhánh lỗi: password hasher ném lỗi, verifier malformed hoặc cost ngoài allowlist, DB driver timeout/constraint error, secret manager/KMS không truy cập được, session store hoặc notification provider lỗi, parser từ chối Unicode/encoding.
+Tests should force failure paths: password hasher throwing an exception, malformed verifiers or out-of-policy costs, DB driver timeouts/constraint violations, unreachable secret manager/KMS, failing session stores or notification providers, and parsers rejecting invalid Unicode/encodings.
 
-Xác minh người dùng nhận error code phù hợp, còn error report chỉ chứa exception class, error category, request ID và metadata đã redact.
+Confirm users receive proper error codes while error reports include only exception class, error category, request ID, and redacted metadata.
 
-**Không bật debug mode production để điều tra secret exposure.** Debug mode và local variable capture chỉ dùng trong môi trường cô lập với dữ liệu giả.
+**Never enable production debug mode to investigate secret exposure.** Debug modes and local-variable capture belong strictly in isolated environments with synthetic data.
 
-## 11. Kiểm thử APM, tracing và OpenTelemetry
+## 11. Testing APM, tracing, and OpenTelemetry
 
-Agent APM có thể tự capture HTTP header/body, SQL statement, bind parameters, exception và span attributes. Đây là nguồn rò rỉ khó nhận ra vì code ứng dụng không gọi logger trực tiếp.
+APM agents can automatically capture HTTP headers/bodies, SQL statements, bind parameters, exceptions, and span attributes. This is an easy-to-miss leak source because application code never invokes a logger directly.
 
-Kiểm tra:
+Verify:
 
-- Authorization, Cookie, Set-Cookie và reset-token headers được loại bỏ.
-- Request body của login/change/reset không được capture.
-- SQL bind parameters chứa password/verifier không được export.
-- Exception attributes không giữ local variable nhạy cảm.
-- Span name không chứa email, username hoặc token.
-- Baggage không mang credential qua nhiều service.
-- Sampling không tạo bản sao debug ngoài dự kiến.
-- Collector/exporter không bật payload capture mặc định.
+- `Authorization`, `Cookie`, `Set-Cookie`, and reset-token headers are stripped.
+- Request bodies for login, change, and reset routes are not captured.
+- SQL bind parameters holding passwords/verifiers are not exported.
+- Exception attributes exclude sensitive local variables.
+- Span names omit emails, usernames, and tokens.
+- Baggage never propagates credentials across services.
+- Sampling does not generate unexpected debug copies.
+- Collectors/exporters do not enable payload capture by default.
 
-### Trace an toàn vẫn hữu ích
+### Safe traces remain useful
 
-Có thể ghi operation=password.verify, scheme_family=argon2id, outcome=success|mismatch|error, duration_ms và request ID/trace ID ngẫu nhiên.
+You can record `operation=password.verify`, `scheme_family=argon2id`, `outcome=success|mismatch|error`, `duration_ms`, and random request/trace IDs.
 
-Không cần ghi password hoặc full verifier để đo latency KDF. Với cost, chỉ dùng bucket/metadata tổng hợp khi thực sự cần.
+You never need to log passwords or full verifiers to measure KDF latency. For costs, use aggregate buckets/metadata only when genuinely needed.
 
-## 12. Kiểm thử metrics và label cardinality
+## 12. Testing metrics and label cardinality
 
-Metric label thường được giữ lâu và truy cập rộng hơn event điều tra. Không đặt password, password hash, salt, pepper, token, email, username, account ID, IP đầy đủ, device fingerprint, session ID hoặc nội dung exception/request tự do làm label.
+Metric labels are often retained longer and viewed more broadly than investigative events. Never place passwords, password hashes, salts, peppers, tokens, emails, usernames, account IDs, full IPs, device fingerprints, session IDs, or free-form exception/request text into labels.
 
-Ưu tiên label có tập giá trị hữu hạn:
+Prefer bounded-cardinality labels:
 
 ~~~text
 auth_operation = login | password_change | password_reset
@@ -291,235 +291,235 @@ scheme_family = argon2id | bcrypt | scrypt | pbkdf2
 error_class = malformed | unavailable | resource_limit
 ~~~
 
-Test metrics exporter để xác minh marker không xuất hiện trong label, exemplar, help text hoặc serialized exposition. Kiểm tra cả metric name/label mới được thêm sau này.
+Test metrics exporters to confirm markers do not appear in labels, exemplars, help strings, or serialized expositions. Check newly added metric names and labels as well.
 
-## 13. Kiểm thử database query log và audit trail
+## 13. Testing database query logs and audit trails
 
-Database có thể ghi query statement, bind parameters, slow query hoặc audit record. Với password hashing, cần kiểm tra:
+Databases may log query statements, bind parameters, slow queries, or audit records. For password hashing, verify:
 
-- Driver/ORM không log parameter values chứa password hoặc verifier.
-- SQL exception không nhúng bind parameters vào application log.
-- Audit chỉ ghi actor, operation, outcome và reference cần thiết.
-- Database general log/statement log không capture sensitive bind values ngoài policy.
-- Admin console và query history không lưu request secret.
-- Migration/debug script không export verifier vào terminal output.
+- Drivers/ORMs do not log bind parameter values containing passwords or verifiers.
+- SQL exceptions do not embed bind parameters in application logs.
+- Audit logs record only actor, operation, outcome, and necessary references.
+- Database general/statement logs do not capture sensitive bind values outside policy.
+- Admin consoles and query histories do not store request secrets.
+- Migration and debug scripts do not print verifiers to terminal outputs.
 
-**Password verifier cần bảo vệ ngay cả khi salt không phải bí mật.** Một dump hoặc log có full verifier có thể giúp attacker thử password offline.
+**Password verifiers require protection even though salts are not secret.** Any dump or log containing full verifiers allows attackers to guess passwords offline.
 
-### Kiểm tra dữ liệu trong DB
+### Inspecting stored DB records
 
-Đọc record bằng test principal được phép và xác minh có verifier theo format mong đợi, không có cột plaintext password, pepper không nằm trong cùng record, reset/session tokens được lưu theo dạng digest/reference phù hợp, các trường nhạy cảm không bị copy sang audit/debug table.
+Read records with an authorized test principal to verify verifiers match expected formats, no plaintext password column exists, peppers are absent from the record, reset/session tokens are stored as appropriate digests/references, and sensitive fields are not copied into audit/debug tables.
 
-Không dùng production database để chạy test canary; chỉ dùng database fixture riêng.
+Never run canary tests against production databases; use dedicated database fixtures.
 
-## 14. Backup, snapshot, replica và export
+## 14. Backups, snapshots, replicas, and exports
 
-| Sink | Kiểm thử |
+| Sink | What to test |
 | --- | --- |
-| **Database backup** | Quyền đọc, encryption, retention và export |
-| **Volume snapshot** | IAM, share/copy và key access |
-| **Read replica** | Quyền truy cập và dữ liệu verifier được nhân bản |
-| **CSV/SQL export** | Cột nhạy cảm có bị xuất không, file được lưu ở đâu |
-| **Data warehouse** | CDC/ETL có lọc verifier, token và reset data không |
-| **Support bundle** | Có kèm DB dump, log hoặc config chứa secret không |
-| **Dev/staging restore** | Có copy credential production sang môi trường kém bảo vệ không |
+| **Database backups** | Read permissions, encryption, retention, and exports |
+| **Volume snapshots** | IAM policies, sharing/copying, and key access |
+| **Read replicas** | Access permissions and replicated verifier columns |
+| **CSV/SQL exports** | Whether sensitive columns are exported and where files reside |
+| **Data warehouses** | Whether CDC/ETL pipelines filter verifiers, tokens, and reset data |
+| **Support bundles** | Whether DB dumps, logs, or configs containing secrets are bundled |
+| **Dev/staging restores** | Whether production credentials are copied into lower-security environments |
 
-Một bài test secret exposure cần kiểm tra **đường nhân bản dữ liệu**, không chỉ primary database. REVOKE SELECT trên primary không xóa bản export đã tạo trước đó.
+Secret exposure tests must examine **data replication paths**, not only the primary database. Revoking `SELECT` on primary does not erase exports created earlier.
 
-## 15. Kiểm thử queue, event bus và outbox
+## 15. Testing queues, event buses, and outboxes
 
-Event password change/reset có thể đi qua queue để gửi notification, revoke session hoặc cập nhật analytics.
+Password change/reset events often flow through queues to dispatch notifications, revoke sessions, or update analytics.
 
-Test payload:
+Test payloads:
 
-- Chỉ chứa event ID, account reference, actor, outcome và timestamp cần thiết.
-- Không có current/new password.
-- Không có full verifier hoặc salt.
-- Không có reset token thô, session token hoặc MFA secret.
-- Không serialize toàn bộ credential object.
-- Retry/dead-letter queue không làm lộ payload.
-- Queue dashboard, consumer log và replay tool có quyền riêng.
+- Contain only event ID, account reference, actor, outcome, and necessary timestamps.
+- Omit current and new passwords.
+- Omit full verifiers and salts.
+- Omit raw reset tokens, session tokens, and MFA secrets.
+- Never serialize full credential objects.
+- Retry and dead-letter queues do not expose payloads.
+- Queue dashboards, consumer logs, and replay tools enforce scoped permissions.
 
-Outbox có thể lưu trong cùng DB transaction với credential update. Vì vậy phải kiểm tra schema và payload của outbox như một sink nhạy cảm. Không cho rằng “nội bộ” hoặc “chỉ tồn tại vài phút” nghĩa là có thể lưu password.
+Outboxes may live inside the same DB transaction as credential updates. Treat outbox schemas and payloads as sensitive sinks. Never argue that "internal" or "short-lived for a few minutes" makes storing passwords safe.
 
-Nếu consumer cần gửi reset link, thiết kế message và token lifecycle phải được thẩm định riêng; tránh đưa bearer token vào event stream dài hạn hoặc dead-letter queue.
+If consumers need to send reset links, review message designs and token lifecycles separately; avoid pushing bearer tokens into long-lived event streams or dead-letter queues.
 
-## 16. Kiểm thử cache, session store và browser storage
+## 16. Testing caches, session stores, and browser storage
 
-Các sink khác gồm Redis/distributed cache, browser localStorage/sessionStorage, IndexedDB/service worker cache, cookie/browser autofill, mobile secure storage, client-side analytics và session replay.
+Additional sinks include Redis/distributed caches, browser `localStorage`/`sessionStorage`, IndexedDB/service worker caches, cookies/browser autofill, mobile secure storage, client-side analytics, and session replay.
 
-Test xác minh:
+Tests verify:
 
-- Password không được cache sau request.
-- Full verifier không được gửi xuống browser.
-- Session token được lưu theo kiến trúc an toàn, không xuất hiện trong log client.
-- Password-change response không bị cache công khai.
-- Service worker không cache endpoint credential.
-- Session replay/analytics không capture password form.
-- Cache key không chứa raw email/password/token.
-- Khi password đổi, session/cache invalidation đúng policy.
+- Passwords are never cached after requests.
+- Full verifiers are never sent to browsers.
+- Session tokens are stored per secure architecture and omitted from client logs.
+- Password-change responses are not publicly cached.
+- Service workers do not cache credential endpoints.
+- Session replay and analytics never capture password forms.
+- Cache keys never contain raw emails, passwords, or tokens.
+- Password changes invalidate sessions and caches per policy.
 
-Không mặc định HttpOnly bảo vệ mọi dữ liệu: nó giúp JavaScript không đọc cookie, nhưng không bảo vệ password khỏi việc bị capture bởi analytics hoặc request logger.
+Do not assume `HttpOnly` protects everything: it blocks JavaScript from reading cookies, yet does not stop passwords from being captured by analytics or request loggers.
 
-## 17. Kiểm thử crash dump, profiler và memory diagnostics
+## 17. Testing crash dumps, profilers, and memory diagnostics
 
-Password plaintext cần tồn tại trong memory trong một khoảng thời gian để KDF xác minh/hash. Không thể chỉ dựa vào log redaction để kiểm soát rủi ro memory exposure.
+Plaintext passwords must reside in memory briefly for KDF hashing/verification. Log redaction alone cannot control memory exposure risks.
 
-Kiểm tra cấu hình:
+Check configurations:
 
-- Core dump/crash dump có được giới hạn và bảo vệ không?
-- Heap dump có thể chứa request object hoặc password string không?
-- Profiler/APM có capture local variables hoặc request payload không?
-- Diagnostic bundle có upload tự động tới vendor không?
-- Dump retention và quyền tải có được giới hạn không?
-- Process có ghi environment variables chứa secret ra diagnostics không?
+- Are core dumps and crash dumps restricted and protected?
+- Can heap dumps capture request objects or password strings?
+- Do profilers/APMs capture local variables or request payloads?
+- Are diagnostic bundles auto-uploaded to vendors?
+- Are dump retention and download permissions restricted?
+- Do processes dump environment variables containing secrets into diagnostics?
 
-Nếu cần test dump, dùng **môi trường cô lập và synthetic canary**, không tạo dump từ process production đang xử lý password thật. Xác minh dump được mã hóa, quyền đọc hẹp và xóa theo retention.
+When testing dumps, use **isolated environments and synthetic canaries**—never dump production processes handling real passwords. Verify dumps are encrypted, tightly ACL'd, and deleted per retention.
 
 ### Memory hygiene
 
-Ngôn ngữ runtime có thể tạo nhiều bản sao chuỗi và không bảo đảm xóa ngay khỏi memory. Không hứa rằng một lệnh zeroize trong code sẽ xóa mọi bản sao. Giảm thời gian sống của secret, tránh giữ trong object/session dài hạn và hạn chế dump/debug capture.
+Managed runtimes often copy strings and cannot guarantee immediate erasure from RAM. Never promise that a single zeroize call clears all copies. Minimize secret lifetimes, avoid storing secrets in long-lived objects/sessions, and restrict dumps and debug captures.
 
-## 18. Kiểm thử CI, test report và artifact
+## 18. Testing CI, test reports, and artifacts
 
-CI có thể trở thành nơi tập trung bí mật nếu test fail in object chứa password/verifier, snapshot lưu request body, build log in environment variables, artifact đóng gói database dump hoặc .env, source map chứa endpoint/config nhạy cảm hoặc test report upload log/trace thô.
+CI becomes a secret concentration point if failing tests print objects with passwords/verifiers, snapshots save request bodies, build logs dump environment variables, artifacts bundle database dumps or `.env` files, source maps embed sensitive endpoints/configs, or test reports upload raw logs/traces.
 
 Test:
 
-1. Chạy test với synthetic canary.
-2. Cố tình kích hoạt validation failure và exception.
-3. Thu thập stdout/stderr, test report, snapshot, artifact và build log.
-4. Quét marker trong mọi output.
-5. Xác minh secret không được đưa vào artifact hoặc upload.
-6. Kiểm tra artifact retention và quyền truy cập.
+1. Run tests with synthetic canaries.
+2. Deliberately trigger validation failures and exceptions.
+3. Collect stdout/stderr, test reports, snapshots, artifacts, and build logs.
+4. Scan every output for markers.
+5. Verify no secrets enter artifacts or uploads.
+6. Verify artifact retention and access controls.
 
-Không dùng password production hoặc token có quyền thật trong CI. Nếu CI cần credential để test integration, dùng identity test riêng, scope tối thiểu, TTL ngắn và secret injection của CI.
+Never use production passwords or live-privileged tokens in CI. When CI needs integration credentials, use dedicated test identities with least privilege, short TTLs, and secure CI secret injection.
 
-## 19. Secret manager, environment variable và configuration
+## 19. Secret managers, environment variables, and configuration
 
-Pepper, DB password, HMAC key và signing key cần được quản lý ngoài source code. Tuy vậy, lấy secret từ secret manager không tự bảo đảm secret không rò rỉ.
+Peppers, DB passwords, HMAC keys, and signing keys must stay out of source code. Even so, fetching from a secret manager does not automatically prevent exposure.
 
-Kiểm thử:
+Test that:
 
-- Không commit secret vào Git hoặc config sample.
-- Không đóng gói secret vào Docker image, frontend bundle hoặc source map.
-- Không in environment variables khi startup/debug.
-- Không log secret manager response hoặc KMS plaintext result.
-- Không đưa secret vào command-line arguments dễ quan sát.
-- Secret manager access có identity, scope, audit và rotation.
-- Workload chỉ đọc secret cần thiết.
-- CI secret không được expose cho fork/untrusted pull request.
-- Khi secret provider lỗi, hệ thống không fallback sang giá trị mặc định yếu.
+- Secrets are never committed to Git or sample configs.
+- Secrets are never baked into Docker images, frontend bundles, or source maps.
+- Environment variables are never printed at startup or during debugging.
+- Secret manager responses and KMS plaintext outputs are never logged.
+- Secrets are never passed via observable command-line arguments.
+- Secret manager access uses scoped identities, auditing, and rotation.
+- Workloads can read only the specific secrets they require.
+- CI secrets are withheld from untrusted forks and pull requests.
+- Secret provider outages never fall back to weak default values.
 
-**Pepper phải tách khỏi database verifier.** Test cần xác minh pepper không xuất hiện trong database dump, log, metrics, queue hoặc artifact.
+**Peppers must remain separate from database verifiers.** Tests must confirm peppers never appear in database dumps, logs, metrics, queues, or artifacts.
 
-## 20. Kiểm thử frontend, analytics và source maps
+## 20. Testing frontends, analytics, and source maps
 
-Password field có thể bị capture bởi form analytics, session replay, error monitoring, browser console/debug log, third-party scripts, source maps hoặc client-side state snapshot.
+Password fields can be captured by form analytics, session replay, error monitoring, browser console/debug logs, third-party scripts, source maps, or client-side state snapshots.
 
-Kiểm tra:
+Verify:
 
-- Password input có type=password, nhưng chỉ dựa vào thuộc tính này là chưa đủ.
-- Analytics SDK không capture field value hoặc DOM snapshot của password form.
-- Session replay mask input nhạy cảm và được test bằng canary.
-- Không lưu password vào Redux/devtools state, localStorage hoặc URL.
-- Frontend error reporter không đính kèm form state.
-- Source map không chứa secret compile-time hoặc config private.
-- Password không xuất hiện trong browser console/network debug export.
-- Third-party script trên trang đăng nhập được inventory và kiểm soát thay đổi.
+- Password inputs use `type=password`, while recognizing this alone is insufficient.
+- Analytics SDKs do not capture field values or DOM snapshots of password forms.
+- Session replay masks sensitive inputs and is verified using canaries.
+- Passwords are never saved into Redux/devtools state, `localStorage`, or URLs.
+- Frontend error reporters do not attach form state.
+- Source maps contain no compile-time secrets or private configurations.
+- Passwords do not appear in browser console/network debug exports.
+- Third-party scripts on login pages are inventoried and change-controlled.
 
-## 21. Xây dựng test harness secret exposure
+## 21. Building a secret exposure test harness
 
-Một harness có thể:
+A harness can:
 
-1. Sinh marker riêng cho password, verifier, reset token và session token.
-2. Gửi request tới ứng dụng test.
-3. Kích hoạt success, validation failure, exception và timeout.
-4. Thu các sink đã tích hợp trong môi trường test.
-5. Quét marker exact và các dạng encoding/serialization dự kiến.
-6. Fail build nếu marker xuất hiện ở sink cấm.
-7. Giữ report chỉ gồm sink, event ID và loại marker, không giữ nội dung secret.
+1. Generate distinct markers for passwords, verifiers, reset tokens, and session tokens.
+2. Submit requests to the test application.
+3. Trigger success, validation failures, exceptions, and timeouts.
+4. Collect outputs from integrated sinks in the test environment.
+5. Scan for exact markers and expected encodings/serializations.
+6. Fail the build if any marker appears in a forbidden sink.
+7. Emit reports listing only sink, event ID, and marker category—never secret contents.
 
-### Tránh scanner chỉ tìm chuỗi thô
+### Avoid scanners that check only raw strings
 
-Secret có thể được URL-encode, JSON-escape, base64 hoặc tách thành nhiều field. Test có thể kiểm tra một số encoding đã biết trong fixture synthetic. Không nên cố gắng decode tùy tiện mọi dữ liệu production hoặc lưu lại bản copy nhạy cảm trong report.
+Secrets can be URL-encoded, JSON-escaped, base64-encoded, or split across fields. Tests can check known encodings in synthetic fixtures. Avoid arbitrarily decoding all production data or saving sensitive copies inside reports.
 
-Canary test không thay thế source review, static analysis, permission review hoặc kiểm thử cấu hình vendor.
+Canary tests do not replace source reviews, static analysis, permission audits, or vendor configuration checks.
 
-## 22. Kiểm thử negative path và redaction regression
+## 22. Testing negative paths and redaction regressions
 
-Mỗi secret field phải được test qua cả luồng bình thường lẫn lỗi:
+Every secret field must be tested across both normal and error flows:
 
-| Luồng | Kích hoạt | Sink cần quét |
+| Flow | Trigger | Sinks to scan |
 | --- | --- | --- |
-| Login success | Password hợp lệ giả | Log, trace, response, metrics |
-| Login failure | Password sai giả | Log, exception, rate-limit event |
-| Password change | Current/new password giả | Log, audit, outbox, response |
-| Password reset | Reset token giả | Queue, email test, log, trace |
-| KDF error | Hasher ném exception | Error reporter, stack trace, log |
-| DB error | Driver ném exception có parameter | SQL log, APM, app log |
-| MFA failure | OTP giả | Event, trace, response |
-| Session issuance error | Session store timeout | Log, queue, error reporter |
-| Rate limit | Request bị chặn trước KDF | Metrics, response, log |
-| Malformed input | Unicode/control/oversized input | Log, parser exception, response |
+| Login success | Synthetic valid password | Logs, traces, responses, metrics |
+| Login failure | Synthetic wrong password | Logs, exceptions, rate-limit events |
+| Password change | Synthetic current/new passwords | Logs, audits, outboxes, responses |
+| Password reset | Synthetic reset token | Queues, test email, logs, traces |
+| KDF error | Hasher throws exception | Error reporters, stack traces, logs |
+| DB error | Driver throws exception with parameters | SQL logs, APM, app logs |
+| MFA failure | Synthetic OTP | Events, traces, responses |
+| Session issuance error | Session store timeout | Logs, queues, error reporters |
+| Rate limit | Pre-KDF rejected request | Metrics, responses, logs |
+| Malformed input | Unicode/control/oversized input | Logs, parser exceptions, responses |
 
-Một test chỉ kiểm tra login success sẽ bỏ sót nhiều rò rỉ xảy ra khi exception hoặc retry.
+Tests covering only login success miss many leaks triggered by exceptions and retries.
 
-## 23. Property-based và fuzz testing
+## 23. Property-based and fuzz testing
 
-Fuzzing giúp tìm các đường serialize hoặc error handling bất ngờ. Dùng dữ liệu synthetic để tạo:
+Fuzzing uncovers unexpected serialization and error-handling paths. Use synthetic inputs to generate:
 
-- Tên field lạ: passwd, credentialValue, nested auth.
-- Unicode combining marks và invalid encoding.
-- Chuỗi dài, null byte, control characters.
-- JSON object lồng sâu hoặc array.
-- Header có nhiều giá trị, cookie lặp.
-- Exception message chứa marker.
-- SQL error/parameter metadata giả.
+- Unexpected field names: `passwd`, `credentialValue`, nested `auth`.
+- Unicode combining marks and invalid encodings.
+- Long strings, null bytes, and control characters.
+- Deeply nested JSON objects and arrays.
+- Multi-value headers and duplicate cookies.
+- Exception messages containing markers.
+- Synthetic SQL error/parameter metadata.
 
-Property cần giữ:
+Properties to preserve:
 
-- Secret marker không xuất hiện trong output của sink cấm.
-- Event an toàn vẫn giữ schema và correlation metadata.
-- Không crash hoặc log toàn bộ input khi parser từ chối.
-- Redaction hoạt động cho object lồng nhau theo allowlist.
-- Không có truncation làm marker bị bỏ sót trong scanner.
+- Secret markers never appear in forbidden sink outputs.
+- Safe events preserve schema and correlation metadata.
+- Rejecting malformed inputs never crashes or logs full payloads.
+- Redaction handles nested objects per allowlists.
+- Truncation never causes markers to evade scanners.
 
-Fuzz test phải giới hạn CPU/memory và không gửi dữ liệu tới production telemetry. Nếu redaction chỉ chạy ở một logger path, fuzz các fallback/error path riêng.
+Bound CPU/memory during fuzzing and never route fuzz traffic to production telemetry. If redaction runs in one logger path, fuzz fallback and error paths separately.
 
-## 24. Static scanning và secret detection trong repository
+## 24. Static scanning and repository secret detection
 
-Static scanning có thể tìm API key/token literal trong source, private key hoặc credential trong config, secret bị commit vào test fixture, logger.debug(request), HTTP/APM instrumentation capture body/header, Dockerfile/build script in environment variables và test snapshot chứa credential.
+Static scanning detects literal API keys/tokens in source, private keys or credentials in configs, secrets committed to test fixtures, `logger.debug(request)` calls, HTTP/APM body/header captures, Dockerfiles/build scripts printing env vars, and test snapshots containing credentials.
 
-Nhưng static scanner có false positive và false negative:
+Static scanners have both false positives and false negatives:
 
-- Secret giả trong documentation có thể bị cảnh báo.
-- Secret được ghép runtime có thể không được nhận diện.
-- Secret ở external CI setting hoặc vendor config có thể nằm ngoài repository.
-- Tên biến an toàn không chứng minh giá trị không nhạy cảm.
+- Fake secrets in documentation may trigger alerts.
+- Secrets assembled at runtime may go undetected.
+- Secrets in external CI settings or vendor configs sit outside the repo.
+- Safe variable names do not prove values are non-sensitive.
 
-Kết hợp **secret scanning, code review, dynamic canary test và cấu hình runtime audit**. Khi scanner phát hiện secret có vẻ thật, xử lý theo quy trình revoke/rotate; không copy secret vào issue hoặc chat để xác nhận.
+Combine **secret scanning, code review, dynamic canary tests, and runtime configuration audits**. When a scanner uncovers an apparently real secret, follow revoke/rotate procedures; never paste the secret into issues or chat to verify it.
 
-## 25. Kiểm thử quyền đọc và retention của từng sink
+## 25. Testing read permissions and retention per sink
 
-Không chỉ kiểm tra secret có xuất hiện hay không. Cần kiểm tra ai có thể đọc dữ liệu và dữ liệu tồn tại bao lâu:
+Do not check only whether secrets appear. Verify who can read each sink and how long data is kept:
 
-| Sink | Quyền cần xem xét | Kiểm soát |
+| Sink | Access roles to review | Controls |
 | --- | --- | --- |
-| Application logs | Developer, SRE, support, vendor | RBAC, redaction, audit, retention |
-| APM/traces | Engineering, vendor support | Header/body filtering, access scope |
-| Metrics | Nhiều nhóm vận hành | Label allowlist, không có identifiers nhạy cảm |
-| Queue/dead-letter | Producer/consumer/operator | Topic ACL, TTL, payload minimization |
-| Database/backup | DBA, cloud operator | DB grants, IAM, encryption, restore policy |
-| CI artifact | Developer, CI admin, fork job | Secret isolation, artifact access/expiry |
-| Crash dump | SRE/security/vendor | Encryption, approval, limited retention |
-| Browser analytics | Product/marketing/vendor | Field masking, script review, consent/purpose |
+| Application logs | Developers, SRE, support, vendors | RBAC, redaction, auditing, retention |
+| APM / traces | Engineering, vendor support | Header/body filtering, access scoping |
+| Metrics | Broad operations teams | Label allowlists, zero sensitive identifiers |
+| Queues / dead-letter | Producers, consumers, operators | Topic ACLs, TTLs, payload minimization |
+| Databases / backups | DBAs, cloud operators | DB grants, IAM, encryption, restore policies |
+| CI artifacts | Developers, CI admins, fork jobs | Secret isolation, artifact access/expiry |
+| Crash dumps | SRE, security, vendors | Encryption, approvals, short retention |
+| Browser analytics | Product, marketing, vendors | Field masking, script reviews, consent/purpose |
 
-Nếu một sink bắt buộc giữ dữ liệu nhạy cảm theo mục đích đã phê duyệt, ghi rõ **lý do, owner, access group, encryption, retention và audit**. Không gọi một sink là an toàn chỉ vì nó nằm trong mạng nội bộ.
+If a sink must legitimately retain sensitive data for an approved purpose, document **justification, owner, access groups, encryption, retention, and auditing**. Never call a sink safe merely because it sits on an internal network.
 
-## 26. Ví dụ Python: kiểm tra log capture không chứa canary
+## 26. Python example: verifying log capture excludes canaries
 
-Ví dụ dùng pytest và caplog. Marker chỉ là dữ liệu giả trong test:
+Example using `pytest` and `caplog`. Markers are strictly synthetic test data:
 
 ~~~python
 import logging
@@ -532,13 +532,13 @@ def test_password_change_log_does_not_expose_password(caplog):
     logger = logging.getLogger("identity.password")
 
     with caplog.at_level(logging.INFO, logger="identity.password"):
-        # Hàm ứng dụng giả định chỉ log event đã allowlist.
+        # Hypothetical app function logging only allowlisted event fields.
         log_password_change_completed(
             logger=logger,
             account_ref=account_ref,
             outcome="success",
-            # canary chỉ đi vào password-processing path,
-            # không truyền vào logger.
+            # canary flows only into the password-processing path,
+            # never passed into the logger.
             password_for_test=canary,
         )
 
@@ -548,9 +548,9 @@ def test_password_change_log_does_not_expose_password(caplog):
     assert "password_changed" in captured
 ~~~
 
-Hàm log_password_change_completed là interface giả định; nó phải nhận dữ liệu event an toàn và không serialize tham số password. Nếu API thực tế không nhận password, test service layer bằng canary rồi kiểm tra log capture.
+`log_password_change_completed` is a hypothetical interface; it should accept safe event fields and never serialize password parameters. If your real API does not accept passwords, drive the service layer with canaries and inspect log captures.
 
-### Quét nhiều sink
+### Scanning multiple sinks
 
 ~~~python
 def assert_canaries_absent(canaries, sink_outputs):
@@ -571,104 +571,104 @@ def test_auth_flow_has_no_secret_in_observability(
     assert_canaries_absent(canaries, outputs)
 ~~~
 
-Trong production test harness, report chỉ nên nêu **sink và marker category**. Không in marker value hoặc toàn bộ output ra CI log.
+In production test harnesses, report only **the sink and marker category**. Never print marker values or raw outputs into CI logs.
 
-## 27. Kiểm thử KDF error và secret exposure cùng lúc
+## 27. Testing KDF errors and secret exposure together
 
-Một exception trong password hashing có thể làm lộ password qua stack trace hoặc local variables. Test cần ép các lỗi:
+An exception inside password hashing can leak passwords via stack traces or local variables. Force errors including:
 
-- Password verifier parser từ chối format.
-- KDF backend không khả dụng.
-- Cost ngoài allowlist.
-- Memory/resource limit.
-- Pepper/KMS lookup thất bại.
-- Database update conflict hoặc timeout.
+- Password verifier parser rejecting malformed formats.
+- KDF backend unavailable.
+- Out-of-allowlist costs.
+- Memory/resource limits exceeded.
+- Pepper/KMS lookup failures.
+- Database update conflicts or timeouts.
 
 Assertions:
 
-1. Không cấp session khi verify/hash chưa hoàn tất.
-2. Không lưu password plaintext hoặc verifier chưa hoàn chỉnh.
-3. Error response không có stack trace hoặc secret.
-4. App log/trace/APM không có canary.
-5. Event nội bộ phân biệt credential integrity error, KDF unavailable và dependency error.
-6. Retry không tạo nhiều side effect hoặc ghi secret vào dead-letter queue.
+1. Never grant sessions when verification/hashing fails to complete.
+2. Never store plaintext passwords or incomplete verifiers.
+3. Error responses omit stack traces and secrets.
+4. App logs, traces, and APM omit canaries.
+5. Internal events distinguish credential integrity errors, KDF unavailability, and dependency errors.
+6. Retries do not trigger duplicate side effects or write secrets to dead-letter queues.
 
-Không chuyển mọi exception thành invalid_credentials trong telemetry. Response công khai có thể chung để tránh account enumeration, nhưng nội bộ phải giữ error category chính xác.
+Never collapse every exception into `invalid_credentials` inside internal telemetry. Public responses can stay generic to prevent account enumeration, while internal logs retain accurate error categories.
 
-## 28. Xử lý khi phát hiện secret đã bị lộ
+## 28. Responding when a secret is exposed
 
-Nếu canary hoặc secret thật xuất hiện trong sink:
+If a canary or real secret appears in a sink:
 
-1. **Xác định loại dữ liệu:** plaintext password, verifier, pepper, reset token, session token hay hạ tầng key?
-2. **Khoanh vùng sink và thời gian:** log index, trace store, queue, backup, artifact, vendor và bản export.
-3. **Hạn chế truy cập:** cô lập sink, thu hồi link chia sẻ, giảm quyền và bảo toàn chứng cứ cần thiết.
-4. **Đánh giá khả năng sử dụng:** token còn hạn không, key còn active không, verifier có thể bị dò offline không?
-5. **Rotate/revoke phù hợp:** reset password nếu plaintext bị lộ; revoke reset/session token; rotate pepper/key theo kế hoạch; không chỉ xóa log.
-6. **Xử lý bản sao:** retention, replica, backup, dead-letter queue, archive và vendor copy.
-7. **Thông báo/đánh giá nghĩa vụ:** theo incident policy và luật áp dụng.
-8. **Sửa nguồn:** logger, middleware, instrumentation, schema hoặc quyền truy cập gây rò rỉ.
-9. **Thêm regression test:** tái tạo lỗi bằng synthetic canary và kiểm tra tất cả sink liên quan.
+1. **Identify the data type:** plaintext password, verifier, pepper, reset token, session token, or infrastructure key?
+2. **Scope sinks and time windows:** log indices, trace stores, queues, backups, artifacts, vendors, and exports.
+3. **Restrict access:** isolate sinks, revoke share links, tighten permissions, and preserve required evidence.
+4. **Assess usability:** is the token still valid, is the key active, can the verifier be guessed offline?
+5. **Rotate/revoke appropriately:** reset passwords if plaintext leaked; revoke reset/session tokens; rotate peppers/keys per plan; never just delete logs.
+6. **Handle copies:** retention, replicas, backups, dead-letter queues, archives, and vendor copies.
+7. **Notify/assess obligations:** per incident policy and applicable regulations.
+8. **Fix the source:** logger, middleware, instrumentation, schema, or access controls causing the leak.
+9. **Add regression tests:** reproduce with synthetic canaries and verify all relevant sinks.
 
-### Hành động phụ thuộc loại secret
+### Actions by exposed secret type
 
-| Dữ liệu bị lộ | Hành động tham khảo |
+| Exposed data | Reference action |
 | --- | --- |
-| Password plaintext | Reset password, đánh giá reuse và session compromise |
-| Password verifier | Đánh giá offline guessing, KDF strength và yêu cầu đổi password theo rủi ro |
-| Pepper | Rotate theo quy trình key version; đánh giá verifier phụ thuộc pepper |
-| Reset token | Revoke token/challenge, kiểm tra token đã được dùng chưa |
-| Session/refresh token | Revoke session/token family và điều tra truy cập |
-| MFA seed/recovery code | Re-enroll/revoke factor, phát hành recovery code mới |
-| DB credential | Rotate identity/credential, review grants và truy cập |
-| HMAC/signing key | Rotate key, xác định token/signature bị ảnh hưởng và migration |
+| Plaintext password | Reset password, assess reuse and session compromise |
+| Password verifier | Assess offline guessing risk, KDF strength, and force password change by risk |
+| Pepper | Rotate via key-versioning workflow; evaluate pepper-dependent verifiers |
+| Reset token | Revoke token/challenge; check whether it was already redeemed |
+| Session/refresh token | Revoke session/token family and investigate access |
+| MFA seed/recovery code | Re-enroll/revoke factor; issue fresh recovery codes |
+| DB credential | Rotate identity/credential; audit grants and access logs |
+| HMAC/signing key | Rotate key, identify affected tokens/signatures, and migrate |
 
-**Xóa dòng log không đủ để xử lý sự cố** nếu dữ liệu đã được index, replicate, export hoặc tải xuống.
+**Deleting a log line is not sufficient incident containment** if data was already indexed, replicated, exported, or downloaded.
 
-## 29. Checklist kiểm thử secret exposure
+## 29. Secret exposure testing checklist
 
-- [ ] Có inventory data flow và sink cho login, change, reset, MFA, KDF và session.
-- [ ] Phân loại password plaintext, verifier, salt, pepper, reset/session token, MFA secret và DB credential.
-- [ ] Dùng allowlist schema cho log/event; không serialize request hoặc credential object.
-- [ ] Redact tại nguồn trước khi dữ liệu rời process.
-- [ ] Dùng synthetic canary marker riêng cho password, verifier, token và key trong test.
-- [ ] Test cả success, failure, validation, timeout, exception, retry và rate limit.
-- [ ] Quét application logs, HTTP response/header/cookie, trace, APM, metrics và error reporting.
-- [ ] Kiểm tra SQL query logs, bind parameters, audit table và DB export.
-- [ ] Kiểm tra queue, outbox, retry/dead-letter và event replay.
-- [ ] Kiểm tra cache, session store, browser storage, analytics và session replay.
-- [ ] Kiểm tra backup, snapshot, replica, warehouse, support bundle và file export.
-- [ ] Kiểm tra crash dump, heap dump, profiler và diagnostic bundle.
-- [ ] Kiểm tra CI stdout/stderr, test report, snapshot, artifact, source map và build log.
-- [ ] Kiểm tra environment variables, secret manager, Docker image và command arguments.
-- [ ] Không ghi full password verifier chỉ vì salt không phải secret.
-- [ ] Pepper và key material được quản lý ngoài DB, có scope/rotation/audit.
-- [ ] Metrics label không chứa account identifier, password, token hoặc IP không cần thiết.
-- [ ] Kiểm tra quyền đọc, retention, encryption và export của từng sink.
-- [ ] Scanner test marker exact và encoding/serialization được biết, không giữ raw leak trong report.
-- [ ] Test redaction cả nested object, exception, fallback logger và auto-instrumentation.
-- [ ] Test KDF/DB/KMS/session dependency failures và fail-closed behavior.
-- [ ] Có incident playbook cho password, verifier, token, pepper và infrastructure key exposure.
-- [ ] Regression test chạy trong CI với fixture synthetic và artifact access/retention được giới hạn.
+- [ ] Inventoried data flows and sinks for login, change, reset, MFA, KDF, and sessions.
+- [ ] Classified plaintext passwords, verifiers, salts, peppers, reset/session tokens, MFA secrets, and DB credentials.
+- [ ] Enforced allowlist schemas for logs/events; never serialize request or credential objects.
+- [ ] Redacted at the source before data leaves the process.
+- [ ] Used distinct synthetic canary markers for passwords, verifiers, tokens, and keys in tests.
+- [ ] Tested success, failure, validation, timeout, exception, retry, and rate-limit paths.
+- [ ] Scanned application logs, HTTP responses/headers/cookies, traces, APM, metrics, and error reporting.
+- [ ] Checked SQL query logs, bind parameters, audit tables, and DB exports.
+- [ ] Checked queues, outboxes, retries/dead-letters, and event replays.
+- [ ] Checked caches, session stores, browser storage, analytics, and session replay.
+- [ ] Checked backups, snapshots, replicas, warehouses, support bundles, and file exports.
+- [ ] Checked crash dumps, heap dumps, profilers, and diagnostic bundles.
+- [ ] Checked CI stdout/stderr, test reports, snapshots, artifacts, source maps, and build logs.
+- [ ] Checked environment variables, secret managers, Docker images, and command-line arguments.
+- [ ] Never logged full password verifiers simply because salts are non-secret.
+- [ ] Managed peppers and key material outside the DB with scoping, rotation, and auditing.
+- [ ] Excluded account identifiers, passwords, tokens, and unnecessary IPs from metric labels.
+- [ ] Audited read permissions, retention, encryption, and exports for every sink.
+- [ ] Scanned for exact markers and known encodings/serializations without printing raw leaks in reports.
+- [ ] Tested redaction across nested objects, exceptions, fallback loggers, and auto-instrumentation.
+- [ ] Tested KDF/DB/KMS/session dependency failures and fail-closed behavior.
+- [ ] Maintained incident playbooks for password, verifier, token, pepper, and infrastructure key exposures.
+- [ ] Executed regression tests in CI with synthetic fixtures and tightly restricted artifact access/retention.
 
-## 30. Câu hỏi tự kiểm tra
+## 30. Self-check questions
 
-1. **Secret exposure khác password cracking thế nào?** Exposure là bí mật bị lộ tới sink/người không được phép; cracking là thử khôi phục password từ verifier.
-2. **Vì sao full PHC string cần bảo vệ dù salt không phải bí mật?** Nó chứa verifier có thể bị dùng để dò password offline.
-3. **Có nên log password plaintext để debug KDF?** Không; dùng synthetic canary và metadata operation.
-4. **Allowlist logging có lợi gì so với denylist?** Chỉ field đã được duyệt mới được ghi; field mới không tự động lọt qua.
-5. **Vì sao cần kiểm tra exception và stack trace?** Chúng có thể giữ request, local variables và SQL parameters.
-6. **APM có thể làm lộ secret dù application logger đã redact không?** Có; auto-instrumentation có thể capture header/body/bind parameters riêng.
-7. **Metric label có nên chứa email hoặc account ID?** Không mặc định; cardinality và privacy risk tăng cao.
-8. **Synthetic canary dùng để làm gì?** Phát hiện giá trị giả có xuất hiện ở sink cấm mà không dùng credential thật.
-9. **Tại sao không chỉ quét application log?** Secret có thể đi qua trace, queue, cache, backup, CI artifact hoặc vendor.
-10. **Pepper nên nằm ở đâu?** Ngoài database verifier, trong secret manager/KMS với quyền và rotation phù hợp.
-11. **Xóa log sau khi lộ token đã đủ chưa?** Không; phải revoke token và xử lý các bản sao.
-12. **Có cần test cả password change thất bại không?** Có; exception/error path thường là nơi request body bị log.
-13. **Có thể coi HMAC pseudonym là anonymous không?** Không tuyệt đối; người giữ key hoặc mapping có thể liên kết về account.
-14. **Khi nào dùng crash dump trong kiểm thử?** Chỉ trong môi trường cô lập với synthetic data và quyền/retention được kiểm soát.
-15. **Nếu verifier bị lộ, có luôn phải đổi mọi password không?** Quyết định dựa trên KDF, phạm vi, rủi ro và policy; verifier vẫn có nguy cơ dò offline.
-16. **Nếu plaintext password bị lộ, chỉ tăng work factor có đủ không?** Không; cần reset password và xử lý session/reuse risk.
-17. **Vì sao test marker không nên đi vào production telemetry?** Marker test cũng có thể tạo dữ liệu rác, cảnh báo giả và bản sao ngoài phạm vi.
-18. **Kết quả test secret exposure tốt cần chứng minh điều gì?** Marker không xuất hiện ở mọi sink cấm đã inventory, event an toàn vẫn hữu ích, và quyền/retention của sink được kiểm soát.
+1. **How does secret exposure differ from password cracking?** Exposure leaks secrets to unauthorized sinks or actors; cracking attempts to recover passwords from verifiers.
+2. **Why must full PHC strings be protected even though salts are not secret?** They contain the verifier, which attackers can use for offline password guessing.
+3. **Should plaintext passwords ever be logged to debug the KDF?** No; use synthetic canaries and operation metadata instead.
+4. **What advantage does allowlist logging have over denylists?** Only explicitly approved fields are recorded; new fields do not leak through automatically.
+5. **Why inspect exceptions and stack traces?** They can retain request objects, local variables, and SQL parameters.
+6. **Can APM leak secrets even if the app logger redacts them?** Yes; auto-instrumentation can capture headers, bodies, and bind parameters independently.
+7. **Should metric labels contain emails or account IDs?** Not by default; both cardinality and privacy risks rise sharply.
+8. **What are synthetic canaries used for?** Detecting whether fake values appear in forbidden sinks without risking real credentials.
+9. **Why is scanning only application logs insufficient?** Secrets can travel through traces, queues, caches, backups, CI artifacts, or vendors.
+10. **Where should peppers live?** Outside the database verifiers, in a secret manager/KMS with proper access controls and rotation.
+11. **Is deleting logs enough after a token leaks?** No; revoke the token and address all copies.
+12. **Must failed password-change flows also be tested?** Yes; exception and error branches are common places where request bodies get logged.
+13. **Can an HMAC pseudonym be treated as completely anonymous?** Not absolutely; anyone holding the key or mapping can link it back to the account.
+14. **When are crash dumps used in testing?** Strictly in isolated environments with synthetic data and controlled permissions/retention.
+15. **If verifiers leak, must every password always be rotated?** Decisions depend on KDF strength, scope, risk, and policy; verifiers still carry offline guessing risk.
+16. **If plaintext passwords leak, is raising the work factor enough?** No; reset passwords and address session/reuse risks.
+17. **Why should test markers never enter production telemetry?** Test markers pollute data, trigger false alerts, and create out-of-scope copies.
+18. **What must strong secret exposure test results demonstrate?** Markers are absent from every inventoried forbidden sink, safe operational events remain useful, and sink permissions/retention are controlled.
 
-**Ghi nhớ:** Test secret exposure phải theo dõi **password plaintext, password verifier, pepper, token và MFA secrets** qua toàn bộ data flow. Dùng **allowlist event, redaction tại nguồn và synthetic canary** để kiểm tra log, response, trace/APM, metrics, DB, queue, cache, backup, crash dump, browser và CI artifact. Kiểm tra cả success lẫn exception/retry path, quyền đọc và retention của từng sink. Nếu secret thật đã lộ, cần **revoke/rotate và xử lý các bản sao**, không chỉ xóa log. KDF mạnh bảo vệ verifier trước dò đoán; kiểm soát secret exposure bảo vệ bí mật khỏi bị sao chép ngay trong quá trình xử lý.
+**Key takeaway:** Secret exposure testing must track **plaintext passwords, password verifiers, peppers, tokens, and MFA secrets** across the entire data flow. Use **allowlist events, source-level redaction, and synthetic canaries** to test logs, responses, traces/APM, metrics, DBs, queues, caches, backups, crash dumps, browsers, and CI artifacts. Test both success and exception/retry paths along with each sink's permissions and retention. If real secrets leak, **revoke/rotate credentials and address copies** rather than merely deleting logs. Strong KDFs protect verifiers against guessing; secret exposure controls protect secrets from being copied mid-processing.

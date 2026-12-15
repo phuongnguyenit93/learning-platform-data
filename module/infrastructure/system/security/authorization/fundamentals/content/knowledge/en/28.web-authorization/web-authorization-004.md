@@ -1,121 +1,121 @@
-# View authorization: Kiểm soát quyền xem trang và dữ liệu trong ứng dụng web
+# View Authorization: Controlling Page and Data Access in Web Applications
 
-Một ứng dụng quản lý báo cáo có trang `/tenants/alpha/reports/R42`. Khi người dùng đăng nhập, frontend hiển thị menu **Báo cáo** và nút **Xem chi tiết**. Nếu chỉ ẩn menu với người không đủ role mà server vẫn tải và trả báo cáo qua URL trực tiếp, một người dùng khác có thể đoán hoặc sao chép liên kết để đọc dữ liệu không được phép. Ở chiều ngược lại, server có thể từ chối API dữ liệu đúng cách nhưng template lại nhúng danh sách email, thông tin thanh toán hoặc kết quả prefetch không lọc vào HTML/JSON khởi tạo.
+A reporting application has the page `/tenants/alpha/reports/R42`. When a user logs in, the frontend renders the **Reports** menu and a **View Details** button. If the UI merely hides the menu for users lacking the role while the server still loads and returns the report via direct URL, another user can guess or copy the link to read unauthorized data. Conversely, the server might properly deny the data API while the template embeds email lists, billing details, or unfiltered prefetch results into the initial HTML/JSON.
 
-**View authorization** là quá trình quyết định **ai được truy cập một view (màn hình, trang, route hoặc giao diện nghiệp vụ)** và **chính xác dữ liệu, component, hành động nào được phép xuất hiện trong view đó**, dựa trên subject, action, resource và context. Mục tiêu không phải chỉ làm menu đẹp hay khóa route phía client; hệ thống phải **enforce các ranh giới bảo mật ở server**, từ lúc tải dữ liệu đến lúc dựng HTML, cung cấp JSON cho SPA và xử lý các action phát sinh.
+**View authorization** is the process of deciding **who is permitted to access a view (screen, page, route, or business interface)** and **precisely which data, components, and actions may appear in that view**, based on subject, action, resource, and context. The goal is not simply making clean menus or locking client routes; the system must **enforce security boundaries on the server**, from data loading through HTML rendering, supplying JSON to SPAs, and handling resulting actions.
 
-Bài học thuộc chương **Web authorization** của module **SECURITY_AUTHORIZATION_FUNDAMENTALS**. Nội dung vận dụng phân biệt **authentication** với **authorization**, RBAC/ABAC, quyền trên đối tượng/trường dữ liệu, tenant isolation, server-side PEP, quản lý policy, kiểm toán và kiểm thử BOLA/IDOR. Chúng ta xem xét cùng một chính sách trong ứng dụng **server-rendered (MVC/SSR)** và **single-page application (SPA)**, nơi việc ẩn component không đủ bảo vệ dữ liệu.
+This lesson belongs to the **Web authorization** chapter of the **SECURITY_AUTHORIZATION_FUNDAMENTALS** module. It applies distinguishing **authentication** from **authorization**, RBAC/ABAC, object/field-level permissions, tenant isolation, server-side PEP, policy management, auditing, and BOLA/IDOR testing. We examine the same policy across **server-rendered (MVC/SSR)** applications and **single-page applications (SPAs)**, where hiding components is insufficient to protect data.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **được truy cập trang** với **được xem dữ liệu trong trang**, **được thấy một control** và **được thực thi action**.
-2. Thiết kế ma trận quyền cho route/view, tính năng và object/field theo tenant, role, ACL, trạng thái và context.
-3. Thực thi quyền ở server khi **render view, load dữ liệu, tạo view model, trả JSON, prefetch và gọi API**.
-4. Xây UI phản ánh permission để cải thiện trải nghiệm nhưng **không dùng UI làm enforcement cuối cùng**.
-5. Nhận diện lộ dữ liệu từ SSR HTML, hydration payload, hidden inputs, client state, cache, route prefetch, fragment và GraphQL nested field.
-6. Xử lý direct link, deep link, session hết hạn, tenant switching, role/ACL bị thu hồi, request chạy song song và fail closed.
-7. Viết guard TypeScript, query SQL theo tenant/ACL, kiểm thử HTTP/render/UI và ma trận tấn công web authorization.
+1. Distinguish **accessing a page** from **viewing data inside the page**, **seeing a control**, and **executing an action**.
+2. Design permission matrices for routes/views, features, and objects/fields by tenant, role, ACL, state, and context.
+3. Enforce permissions on the server when **rendering views, loading data, building view models, returning JSON, prefetching, and calling APIs**.
+4. Build UIs that reflect permissions to improve UX while **never using UI as the final enforcement**.
+5. Detect data leaks via SSR HTML, hydration payloads, hidden inputs, client state, caches, route prefetching, fragments, and GraphQL nested fields.
+6. Handle direct links, deep links, expired sessions, tenant switching, revoked roles/ACLs, concurrent requests, and failing closed.
+7. Write TypeScript guards, tenant/ACL-scoped SQL queries, HTTP/render/UI tests, and web authorization attack matrices.
 
-## 2. Chính xác “view” là gì?
+## 2. What Exactly Is a "View"?
 
-Trong ngữ cảnh web, **view** có thể là template server, một trang React/Vue, route với data loader hoặc màn hình quản trị. Điểm chung: người dùng nhìn thấy **một kết quả giao diện được dựng từ dữ liệu ứng dụng**.
+In a web context, a **view** can be a server template, a React/Vue page, a route with a data loader, or an admin screen. What they share: the user sees **a UI output built from application data**.
 
-| Đối tượng | Ví dụ | Cần quyết định gì? |
+| Target | Example | What needs to be decided? |
 |---|---|---|
-| **Page / route** | `/reports` | User có được vào danh sách báo cáo không? |
-| **Detail view** | `/reports/R42` | User có được xem **R42 thật** không? |
-| **View model / DTO** | `{title, owner, metrics}` | User được nhận **những field** nào? |
-| **UI component** | Nút `Approve`, tab `Payroll` | Có nên hiển thị affordance cho actor không? |
-| **Action/API** | `POST /reports/R42/approve` | Server có cho phép **thực hiện** approve không? |
-| **Fragment / embedded widget** | Report preview trong dashboard | Fragment có dùng lại permission của trang cha sai cách không? |
-| **Navigation / link** | Menu `Admin`, đường dẫn tới job xuất file | User có được phát hiện/liệt kê lối vào chức năng không? |
-| **Download / export** | `GET /exports/job-7/download` | User có quyền trên file và quyền tải không? |
+| **Page / route** | `/reports` | Is the user allowed to enter the report list? |
+| **Detail view** | `/reports/R42` | Is the user allowed to view the **real R42**? |
+| **View model / DTO** | `{title, owner, metrics}` | Which **fields** may the user receive? |
+| **UI component** | `Approve` button, `Payroll` tab | Should this affordance be shown to the actor? |
+| **Action/API** | `POST /reports/R42/approve` | Does the server permit **executing** approve? |
+| **Fragment / embedded widget** | Report preview in dashboard | Does the fragment improperly reuse the parent page's permission? |
+| **Navigation / link** | `Admin` menu, link to export job | May the user discover/list entry points to features? |
+| **Download / export** | `GET /exports/job-7/download` | Does the user have permission on the file and download right? |
 
-**Trang được mở thành công không đồng nghĩa mọi dữ liệu và hành động trong trang đều được phép.** Một người có thể được xem dashboard tổng quan nhưng không được xem danh sách nhân sự; được đọc report nhưng không được export; được sửa title nhưng không có quyền thay owner. Trong một view có thể tồn tại **nhiều ranh giới authorization** khác nhau.
+**Successfully opening a page does not mean all data and actions on that page are permitted.** Someone might be allowed to view a summary dashboard but not the HR roster; read a report but not export it; edit the title but not change the owner. A single view can contain **multiple distinct authorization boundaries**.
 
-### Một ví dụ theo tenant
+### A Tenant-Based Example
 
-Giả sử An có các quyền:
+Suppose An has these permissions:
 
-| Tenant | Role | Quyền ví dụ | Tài nguyên |
+| Tenant | Role | Example permissions | Resources |
 |---|---|---|---|
-| `alpha` | `report_editor` | `report:list`, `report:read`, `report:update` theo object policy | R42 thuộc An, R99 thuộc Bình |
-| `beta` | `report_viewer` | `report:list`, `report:read` theo object policy | B17 chỉ đọc nếu ACL cho phép |
-| `gamma` | Không có membership | Không có quyền | Không được xem dữ liệu gamma |
+| `alpha` | `report_editor` | `report:list`, `report:read`, `report:update` per object policy | R42 owned by An, R99 owned by Bình |
+| `beta` | `report_viewer` | `report:list`, `report:read` per object policy | B17 readable only if ACL allows |
+| `gamma` | No membership | No permissions | Cannot view gamma data |
 
-Đăng nhập thành công chỉ chứng minh identity An; menu **Báo cáo** có thể hiển thị vì An được `report:list` ở alpha. Nhưng direct link tới `/reports/R99` phải bị chặn nếu An không có object-level `report:read` trên R99, dù URL tồn tại và cả hai thuộc alpha.
+Successful login proves only An's identity; the **Reports** menu can be shown because An holds `report:list` in alpha. However, a direct link to `/reports/R99` must be blocked if An lacks object-level `report:read` on R99, even though the URL exists and both belong to alpha.
 
-## 3. Authentication, view-level và data-level authorization
+## 3. Authentication, View-Level, and Data-Level Authorization
 
-Một request trang chi tiết cần đi qua các bước độc lập:
+A detail page request must pass through independent checks:
 
 ```text
 Authentication:
-  Ai là người gọi? Token/session hợp lệ không?
+  Who is the caller? Is the token/session valid?
 
 View-level authorization:
-  Subject có permission view:report_details / report:read_view
-  hoặc action trang theo catalog đã định nghĩa không?
+  Does the subject hold view:report_details / report:read_view
+  or the cataloged page action?
 
 Object-level authorization:
-  Report được yêu cầu có thuộc đúng tenant, owner/ACL
-  hoặc quan hệ được policy cho phép không?
+  Does the requested report belong to the right tenant, owner/ACL,
+  or policy-permitted relationship?
 
 Field-level authorization:
-  Các trường nào của report được đưa vào DTO/HTML/JSON?
+  Which fields of the report belong in the DTO/HTML/JSON?
 
 Action-level authorization:
-  Nút Update/Approve/Export có hiện không?
-  Nếu user tự gọi action API thì server có Permit thật không?
+  Should Update/Approve/Export buttons appear?
+  If the user calls the action API directly, will the server actually Permit?
 ```
 
-Bạn **không bắt buộc** phải tạo permission `view:*` riêng cho mọi URL. Nếu trang chi tiết chỉ phục vụ đọc báo cáo, có thể ánh xạ nó sang `report:read` và kiểm tra đúng resource. Nếu trang admin chứa nhiều chức năng, có thể cần permission `admin:open_console` ở cấp view **cộng** các permission của từng tính năng. Điều quan trọng là **ánh xạ rõ ràng**, không ngầm coi URL được mở là bằng chứng quyền.
+You **do not have to** create a separate `view:*` permission for every URL. If a detail page exists solely to read a report, it can map to `report:read` and check the exact resource. If an admin page houses many features, it may require `admin:open_console` at the view level **plus** individual feature permissions. What matters is **explicit mapping**, never implicitly treating an openable URL as proof of permission.
 
-### Đừng nhầm ba mức khác nhau
+### Do Not Confuse Three Distinct Levels
 
-- **Access to route:** đường dẫn có được dùng để render một trang không? Có thể cần xác thực và permission chung.
-- **Access to data:** được đọc những row/field nào? Phải phụ thuộc dữ liệu canonical và policy tại server.
-- **Ability to act:** có được gọi command update, approve, delete hoặc export? Phải kiểm tra **tại endpoint/use case thực hiện**, không chỉ qua việc nút được hiện hay ẩn.
+- **Access to route:** may the path be used to render a page? May require authentication and a general permission.
+- **Access to data:** which rows/fields may be read? Must depend on canonical data and server policy.
+- **Ability to act:** may update, approve, delete, or export commands be called? Must be checked **at the executing endpoint/use case**, not merely via whether a button is shown or hidden.
 
-Một trang có thể hiển thị nút bị disable để giải thích “Cần quyền approver” theo thiết kế UX, nhưng không nên tiết lộ dữ liệu nhạy cảm hoặc metadata trái quyền trong tooltip, HTML attribute hoặc JavaScript state.
+A page may show a disabled button to explain "Approver permission required" as a UX design, but should never leak sensitive data or unauthorized metadata in tooltips, HTML attributes, or JavaScript state.
 
-## 4. Nguyên tắc thiết kế view authorization
+## 4. Design Principles for View Authorization
 
-1. **Deny by default:** route/view/action chưa định nghĩa policy hoặc thiếu dữ kiện cần thiết không tự mở cho mọi user.
-2. **Server as authority:** browser có thể sửa local state, DOM, route, query param và gửi API trực tiếp. Không dùng các dữ liệu đó làm bằng chứng quyền.
-3. **Least privilege:** view nhận đúng tập field/row cần để hiển thị, không nhận một entity đầy đủ rồi dùng CSS ẩn phần cấm.
-4. **Separation of concern:** authn nhận diện actor; route guard kiểm tra access; data service/repository enforce row/object; view model project field; command service enforce action.
-5. **Tenant isolation:** tenant từ hostname/path/header chỉ là ứng viên cho tới khi xác minh membership/session binding; đối tượng thật phải thuộc đúng tenant.
-6. **Object-level checks:** không chỉ kiểm role `viewer` rồi tải record bằng ID; kiểm owner, ACL, classification và điều kiện hiện hành.
-7. **No hidden shortcuts:** SSR loader, JSON API, GraphQL resolver, RPC, file endpoint, preview fragment và cache đều phải bảo vệ.
-8. **Fail closed:** permission service timeout, thiếu role/ACL hoặc attribute invalid không tạo `Permit` mặc định.
-9. **Audit without leakage:** ghi decision và outcome có kiểm soát, không log toàn bộ HTML, token, PII hoặc nội dung view bị từ chối.
-10. **Revalidation:** role, tenant, trạng thái report và session có thể đổi sau khi trang render; mọi action hoặc data fetch mới phải kiểm lại theo cam kết.
+1. **Deny by default:** routes/views/actions without defined policies or missing required facts never open automatically to all users.
+2. **Server as authority:** browsers can modify local state, DOM, routes, query params, and call APIs directly. Never use those as proof of permission.
+3. **Least privilege:** views receive only the subset of fields/rows needed for display, never a full entity hidden later via CSS.
+4. **Separation of concerns:** authn identifies the actor; route guard checks access; data service/repository enforces rows/objects; view model projects fields; command service enforces actions.
+5. **Tenant isolation:** tenant from hostname/path/header is only a candidate until verified against membership/session binding; the real object must belong to that tenant.
+6. **Object-level checks:** do not merely check `viewer` role and load a record by ID; check owner, ACL, classification, and current conditions.
+7. **No hidden shortcuts:** SSR loaders, JSON APIs, GraphQL resolvers, RPCs, file endpoints, preview fragments, and caches must all be protected.
+8. **Fail closed:** permission service timeouts, missing roles/ACLs, or invalid attributes must never default to `Permit`.
+9. **Audit without leakage:** log decisions and outcomes in a controlled manner without logging full HTML, tokens, PII, or denied view contents.
+10. **Revalidation:** roles, tenants, report state, and sessions can change after a page renders; every new action or data fetch must re-check per commitment.
 
-## 5. Ma trận view, role, action và đối tượng
+## 5. View, Role, Action, and Object Matrix
 
-Một sản phẩm có thể lập catalog như sau:
+A product might catalog views as follows:
 
-| View / route | Permission vào view | Điều kiện data | Action riêng trong view |
+| View / route | View entry permission | Data conditions | Separate actions in view |
 |---|---|---|---|
-| `/reports` | `report:list` | Tenant + row filter owner/ACL, classification | `report:create` nếu có nút tạo |
-| `/reports/:id` | `report:read` | Object-level `report:read` trên ID thật | `report:update`, `report:share` |
-| `/reports/:id/edit` | `report:update` | Object update grant + status `draft` | Gửi PATCH vẫn phải recheck |
-| `/reports/:id/history` | `report:history_read` | Revision/audit ACL và field policy | Không tự cấp export history |
-| `/reports/:id/approval` | `report:approve` | Assigned approver, SoD, MFA | POST approve cần check riêng |
-| `/admin/users` | `user:list` hoặc `admin:open_users` | Scope tenant + user directory ACL | `user_role:assign` riêng |
-| `/exports/:jobId` | `export:status_read` | Job owner/tenant/ACL | `export:download` riêng |
-| `/support/view-as/:user` | `support:impersonate` cho bước bắt đầu | Actor/target/ticket/tenant/TTL | Mọi view sau đó vẫn theo scope support |
+| `/reports` | `report:list` | Tenant + owner/ACL row filter, classification | `report:create` if create button exists |
+| `/reports/:id` | `report:read` | Object-level `report:read` on real ID | `report:update`, `report:share` |
+| `/reports/:id/edit` | `report:update` | Object update grant + `draft` status | Submitting PATCH still rechecks |
+| `/reports/:id/history` | `report:history_read` | Revision/audit ACL and field policy | Does not grant export history |
+| `/reports/:id/approval` | `report:approve` | Assigned approver, SoD, MFA | POST approve needs separate check |
+| `/admin/users` | `user:list` or `admin:open_users` | Tenant scope + user directory ACL | Separate `user_role:assign` |
+| `/exports/:jobId` | `export:status_read` | Job owner/tenant/ACL | Separate `export:download` |
+| `/support/view-as/:user` | `support:impersonate` to initiate | Actor/target/ticket/tenant/TTL | All subsequent views remain in support scope |
 
-Đây chỉ là **policy minh họa**, không phải chuẩn role bắt buộc. Với UI phức tạp, mỗi tab/widget có thể có permission riêng. Nếu menu quản trị hiển thị dựa trên một quyền rộng như `admin` nhưng từng trang không có guard, ứng dụng có thể có BFLA. Nếu trang được guard nhưng query trong đó bỏ kiểm tenant/ACL, có thể có BOLA/IDOR.
+This is only an **illustrative policy**, not a mandatory role standard. In complex UIs, each tab/widget can carry its own permission. If an admin menu displays based on a broad `admin` permission while individual pages lack guards, the app may suffer BFLA. If pages are guarded yet underlying queries omit tenant/ACL checks, BOLA/IDOR may occur.
 
-### Có cần kiểm tra trang edit trước khi tải form không?
+### Should an Edit Page Be Checked Before Loading the Form?
 
-Có: route edit cần chặn truy cập trái quyền, kể cả khi backend PATCH đã an toàn. Điều này tránh làm lộ thông tin chỉnh sửa, bản nháp hoặc metadata và giảm trải nghiệm gây hiểu nhầm. Nhưng **Permit khi render form không được dùng lại như Permit khi submit**: ownership, state, role hay MFA có thể đổi trong thời gian user đang mở form.
+Yes: the edit route must block unauthorized access even if the backend PATCH is already secure. This prevents leaking editing details, drafts, or metadata and reduces confusing UX. However, **a Permit when rendering the form must never be reused as a Permit when submitting**: ownership, state, role, or MFA can change while the user has the form open.
 
-## 6. Luồng một request SSR/MVC được bảo vệ
+## 6. Flow of a Protected SSR/MVC Request
 
 ```mermaid
 sequenceDiagram
@@ -127,59 +127,59 @@ sequenceDiagram
     participant D as PDP
     participant DB as Resource repository
     U->>R: GET /tenants/alpha/reports/R42
-    R->>I: Xác thực session; kiểm tenant membership
+    R->>I: Authenticate session; verify tenant membership
     I-->>R: Verified subject + tenant context
-    R->>S: Load report detail view bằng context đã xác minh
-    S->>DB: Resolve R42 trong tenant alpha
+    R->>S: Load report detail view using verified context
+    S->>DB: Resolve R42 in tenant alpha
     DB-->>S: Canonical report metadata
     S->>D: Authorize(report:read, R42, subject, context)
     D-->>S: Permit / Deny / Indeterminate
     alt Permit
-        S->>S: Project DTO/field, tính UI capabilities
+        S->>S: Project DTO/fields, compute UI capabilities
         S-->>R: Authorized view model
-        R-->>U: HTML/SSR payload chỉ có dữ liệu cho phép
-    else Không Permit
-        S-->>R: Deny / unavailable, không chứa report data
-        R-->>U: Redirect login / 403 / 404 / lỗi an toàn
+        R-->>U: HTML/SSR payload with only permitted data
+    else Not Permit
+        S-->>R: Deny / unavailable, containing no report data
+        R-->>U: Login redirect / 403 / 404 / safe error
     end
 ```
 
-Trong mô hình SSR hoặc server templates, dữ liệu có thể nằm **ngay trong HTML trả về**. Vì vậy điều kiện authorization phải được xác minh **trước khi đưa bất kỳ dữ liệu nhạy cảm nào vào template**. Nếu API/loader trả entity đầy đủ rồi chỉ render trường cho phép, vẫn có nguy cơ entity bị serialize vào hydration data hoặc debug payload. Phải tạo **allowlisted view model** có đúng những field được phép trước khi serialize.
+In SSR or server template models, data can sit **directly inside the returned HTML**. Therefore authorization conditions must be verified **before putting any sensitive data into the template**. If an API/loader returns a full entity and only renders permitted fields, the entity still risks being serialized into hydration data or debug payloads. Construct an **allowlisted view model** containing only permitted fields before serialization.
 
-### Trình tự có thể khác tùy yêu cầu
+### Order Can Vary Based on Requirements
 
-Có hệ thống kiểm tra permission trang trước khi truy vấn resource để tiết kiệm tải; có hệ thống cần resolve metadata resource trước để PDP xét owner/ACL. Cả hai hợp lệ nếu **không xuất dữ liệu trái quyền**, mọi điều kiện cần đều được kiểm và không có fallback khi thiếu dữ kiện.
+Some systems check page permissions before querying the resource to save load; others must resolve resource metadata first so the PDP can evaluate owner/ACL. Both are valid as long as **no unauthorized data is emitted**, all necessary conditions are checked, and missing facts never fall back to allow.
 
-## 7. SSR, SPA và client routing: Điểm giống và khác
+## 7. SSR, SPA, and Client Routing: Similarities and Differences
 
-| Mô hình | Cách view được dựng | Điểm phải enforce ở server |
+| Model | How the view is built | Where the server must enforce |
 |---|---|---|
-| **MVC/server template** | Server tạo HTML với data model | Controller/service lấy đúng dữ liệu và field đã authorize |
-| **SSR (React, Vue, v.v.)** | Server dựng HTML, có thể kèm serialized state | Server loader/route + data policy; sanitize/projection hydration payload |
-| **SPA/client-side router** | Browser dựng component; gọi API lấy JSON | Mọi data API/GraphQL/action endpoint; route guard client chỉ là UX |
-| **Hybrid SSR + client navigation** | Trang đầu SSR, các lượt chuyển trang gọi loaders/prefetch | Cả SSR page và loader/data action; các luồng có cùng policy |
-| **Static page + personalized API** | HTML công khai, dữ liệu cá nhân lấy sau | API dữ liệu phải authorize; static asset không nhúng bí mật |
+| **MVC/server template** | Server renders HTML with data model | Controller/service retrieves only authorized data and fields |
+| **SSR (React, Vue, etc.)** | Server builds HTML, possibly with serialized state | Server loader/route + data policy; sanitize/project hydration payload |
+| **SPA/client-side router** | Browser renders components; calls APIs for JSON | All data APIs/GraphQL/action endpoints; client route guards are UX only |
+| **Hybrid SSR + client navigation** | First load SSR, subsequent transitions call loaders/prefetch | Both SSR page and loader/data actions; all flows share the same policy |
+| **Static page + personalized API** | Public HTML, personal data fetched afterward | Data APIs must authorize; static assets never embed secrets |
 
-Với SPA, người dùng có thể sửa `canViewReport=true` ở DevTools, nên client route guard **không thể là lớp bảo vệ cuối**. Nhưng vẫn hữu ích để điều hướng: chưa đăng nhập thì tới login; thiếu quyền hiển thị trang lỗi/empty state; khi role thay đổi thì ẩn chức năng không còn được dùng. Thay đổi UI không thay đổi quyền trên server.
+In an SPA, users can change `canViewReport=true` in DevTools, so client route guards **cannot be the final protection layer**. Still, they remain helpful for navigation: redirect unauthenticated users to login; show error/empty states when unauthorized; hide features no longer usable when roles change. Modifying the UI does not change permissions on the server.
 
-### Một sai lầm phổ biến trong SSR
+### A Common Mistake in SSR
 
 ```ts
-// SAI: server trả toàn bộ report cho client rồi UI tự giấu field.
+// WRONG: server returns full report to client and UI hides fields itself.
 const report = await db.reports.findById(req.params.id);
 return renderPage("ReportDetail", {
-  report,                 // có thể bị serialize vào HTML/hydration JSON
-  canSeeSalary: false,    // chỉ ảnh hưởng render, không xóa dữ liệu
+  report,                 // may be serialized into HTML/hydration JSON
+  canSeeSalary: false,    // affects rendering only, does not remove data
 });
 ```
 
-Sửa thành: lấy report trong tenant đúng, kiểm quyền object, **project những trường được phép ở server**, rồi mới truyền DTO an toàn vào template/rendering. Không dùng CSS `display:none`, hidden input, prop bị ẩn, JSON đặt trong `script` hoặc client bundle để chứa bí mật với kỳ vọng người dùng không nhìn thấy.
+Fix by fetching the report in the right tenant, checking object permissions, **projecting permitted fields on the server**, and passing only the safe DTO to the template/renderer. Never rely on CSS `display:none`, hidden inputs, hidden props, JSON inside `script` tags, or client bundles to store secrets hoping users will not look.
 
-## 8. TypeScript: Kiểm tra quyền đọc view trên report cụ thể
+## 8. TypeScript: Checking View Read Permissions on a Specific Report
 
-Để minh họa, ta thiết kế một service trả DTO cho màn hình chi tiết report. Yêu cầu: user có `report:read` trong tenant; report ở đúng tenant, được owner/ACL reader/editor cho phép; report restricted chỉ được xem khi subject có clearance tương ứng. Trường dự toán tài chính `financeEstimateMinor` cần **permission riêng** `report:finance_read`.
+To illustrate, let us design a service returning a DTO for a report detail screen. Requirements: the user has `report:read` in the tenant; the report is in the right tenant and permitted by owner/ACL reader/editor; restricted reports can only be viewed if the subject holds matching clearance. The financial estimate field `financeEstimateMinor` requires a **separate permission** `report:finance_read`.
 
-### 8.1. Định nghĩa các nguồn dữ kiện đáng tin
+### 8.1. Defining Trusted Fact Sources
 
 ```ts
 type Permission =
@@ -199,7 +199,7 @@ type SubjectFacts = Readonly<{
 
 type VerifiedContext = Readonly<{
   subjectId: string;
-  tenantId: string;       // từ server-side tenant resolution
+  tenantId: string;       // from server-side tenant resolution
   sessionValid: boolean;
   requestId: string;
   authorizationRevision: number;
@@ -214,7 +214,7 @@ type ReportRecord = Readonly<{
   title: string;
   status: "draft" | "published" | "locked";
   classification: "internal" | "restricted";
-  financeEstimateMinor: number; // dữ liệu không tự được public
+  financeEstimateMinor: number; // not public by default
   version: number;
 }>;
 
@@ -227,8 +227,8 @@ type ReportDetailView = Readonly<{
   id: string;
   title: string;
   status: ReportRecord["status"];
-  canUpdate: boolean;        // chỉ là hint cho UX
-  canExport: boolean;        // không phải authorization token
+  canUpdate: boolean;        // UX hint only
+  canExport: boolean;        // not an authorization token
   financeEstimateMinor?: number;
 }>;
 
@@ -246,9 +246,9 @@ function tenantPermissions(
 }
 ```
 
-**Giả định quan trọng:** `SubjectFacts` và `VerifiedContext` phải được tạo bởi authn/session/PIP đáng tin, còn `ReportRecord` lấy từ repository có tenant predicate. TypeScript chỉ kiểm tra kiểu khi phát triển, không tự validate JWT, membership, JSON hay nguồn ACL. Adapter production phải runtime-validate những dữ kiện cần thiết và kiểm tra revision/độ mới của quyền.
+**Important assumption:** `SubjectFacts` and `VerifiedContext` must be produced by trusted authn/session/PIP layers, and `ReportRecord` must come from a tenant-predicated repository. TypeScript only type-checks at development time; it does not validate JWTs, memberships, JSON, or ACL sources at runtime. Production adapters must runtime-validate required facts and verify permission revisions/freshness.
 
-### 8.2. Quyết định object-level cho view
+### 8.2. Object-Level View Decision
 
 ```ts
 function authorizeReportDetailView(
@@ -293,9 +293,9 @@ function authorizeReportDetailView(
 }
 ```
 
-Quyết định `Permit` mới xác nhận user có thể xem **report đang được xét**. Nó chưa cho phép trả nguyên bản ghi database. Một target khác, dù cùng đường dẫn và chỉ khác ID, cần được resolve và kiểm quyền riêng. Với report thuộc tenant khác, phải dừng ở boundary và không cung cấp title, owner hoặc dữ liệu “để thông báo lỗi”.
+A `Permit` decision confirms only that the user may view the **specific report under evaluation**. It does not authorize returning the raw database record. Another target, even on the same path differing only by ID, must be resolved and checked separately. For reports in another tenant, stop at the boundary and never supply title, owner, or data "just for error messages."
 
-### 8.3. Xây allowlisted view model
+### 8.3. Building an Allowlisted View Model
 
 ```ts
 function projectReportDetailView(
@@ -308,7 +308,7 @@ function projectReportDetailView(
     throw new Error("view_not_authorized");
 
   const permissions = tenantPermissions(subject, ctx.tenantId);
-  // Khi đã Permit, permissions chắc chắn có dữ liệu trong policy mẫu.
+  // Once Permitted, permissions are guaranteed present in the sample policy.
   if (!permissions) throw new Error("permissions_unavailable");
 
   const canEditObject =
@@ -329,11 +329,11 @@ function projectReportDetailView(
     canUpdate:
       permissions.includes("report:update") &&
       canEditObject && report.status === "draft",
-    // Ví dụ: export cần permission riêng, kiểm tra bổ sung ở API export.
+    // Example: export needs its own permission, checked additionally at export API.
     canExport: permissions.includes("report:export"),
   };
 
-  // Field-level allowlist: không bao giờ nhét nguyên entity vào DTO.
+  // Field-level allowlist: never dump the raw entity into the DTO.
   if (permissions.includes("report:finance_read") &&
       subject.clearance === "restricted" &&
       Number.isSafeInteger(report.financeEstimateMinor)) {
@@ -343,19 +343,19 @@ function projectReportDetailView(
 }
 ```
 
-Tập field xuất hiện trong HTML/JSON chỉ gồm `id`, `title`, `status`, capability hint và `financeEstimateMinor` **khi đủ quyền**. Những field khác trong record (như `ownerId`, ACL) không tự được serialize.
+The fields appearing in HTML/JSON include only `id`, `title`, `status`, capability hints, and `financeEstimateMinor` **when authorized**. Other fields on the record (such as `ownerId`, ACLs) are never serialized automatically.
 
-**Điểm cần lưu ý:**
+**Points to note:**
 
-- `canUpdate` và `canExport` là **gợi ý giao diện**, không phải một grant. Nếu user gọi PATCH/export bằng HTTP trực tiếp, service của action ấy vẫn phải kiểm toàn bộ quyền và object/status/context.
-- Capability `canExport` chỉ cho phép **hiển thị affordance** dựa vào permission cơ bản. Export thực có thể cần MFA, hạn mức số bản ghi, field restrictions hoặc quyền trên job; do đó UI có thể hiển thị nút rồi server từ chối khi điều kiện chưa đủ.
-- Đối với trường tài chính, một field có thể không được **đọc** dù report được phép đọc. Nếu field thiếu dữ kiện hoặc giá trị sai schema, không “tạm hiển thị để debug”.
-- Trong sản phẩm thật, review mã phải bảo đảm permission/clearance đúng với chính sách trường. Không dùng một `report:read` rộng để mở tất cả dữ liệu nhạy cảm.
-- Để tránh response chứa số liệu sai hoặc không hợp lệ, nên validate mọi attribute của record ở adapter trước khi tạo DTO, thay vì chờ `projectReportDetailView` kiểm một vài trường.
+- `canUpdate` and `canExport` are **UI hints**, not grants. If a user calls PATCH/export directly over HTTP, that action's service must still verify all permissions, object/status, and context.
+- The `canExport` capability only permits **displaying the affordance** based on basic permissions. Actual exports may need MFA, row quotas, field restrictions, or job permissions; thus the UI may show a button that the server later denies if conditions are unmet.
+- For financial fields, a field can be **unreadable** even when the report itself is readable. If field facts are missing or values fail schema checks, never "temporarily display it for debugging."
+- In real products, code reviews must verify that permissions/clearances match field policies. Never use a broad `report:read` to unlock all sensitive data.
+- To prevent responses from carrying invalid or malformed numbers, validate all record attributes in the adapter before building the DTO, rather than waiting for `projectReportDetailView` to check a few fields.
 
-## 9. Service load view và route handler phía server
+## 9. View-Loading Service and Server Route Handler
 
-Một route có thể nhận `reportId`, nhưng **không tin** `subjectId`, `ownerId` hoặc `tenantId` trong body/query để cấp quyền.
+A route may receive `reportId`, yet **must not trust** `subjectId`, `ownerId`, or `tenantId` in the body/query to grant access.
 
 ```ts
 interface SubjectPip {
@@ -429,7 +429,7 @@ class ReportViewService {
   }
 }
 
-// Pseudocode: framework tạo ctx từ session/token và membership verified.
+// Pseudocode: framework builds ctx from verified session/token and membership.
 async function reportDetailWebHandler(req: WebRequest) {
   const ctx = await requireVerifiedRequestContext(req);
   const result = await reportViewService.loadDetail(
@@ -440,57 +440,57 @@ async function reportDetailWebHandler(req: WebRequest) {
   if (result.kind === "unavailable")
     return renderSafeUnavailable();
 
-  // render chỉ nhận model đã qua allowlist, không nhận DB record.
+  // render receives only the allowlisted model, never the DB record.
   return renderServerPage("ReportDetail", result.model, {
     cacheControl: "private, no-store",
   });
 }
 ```
 
-Ví dụ là pseudocode có các helper do ứng dụng định nghĩa; `auditViewDecisionSafely` phải có quy tắc về lỗi audit (nếu audit bắt buộc thì không được rò dữ liệu khi log thất bại). Điểm then chốt là **không có đường nào truyền `ReportRecord` thẳng tới template**. Trong phiên bản thật, khi cần ẩn sự tồn tại report, phải xét cả nội dung, header và timing/error message để hạn chế enumeration.
+This example is pseudocode with application-defined helpers; `auditViewDecisionSafely` must enforce audit failure rules (if auditing is mandatory, never leak data when logging fails). The crucial point is that **no path passes `ReportRecord` directly to the template**. In production, when concealing a report's existence, also examine response contents, headers, and timing/error messages to limit enumeration.
 
-### Server render thành công rồi user thay role thì sao?
+### What If the Server Renders Successfully and Then the User's Role Changes?
 
-Một trang HTML đã được gửi không thể “thu hồi” khỏi trình duyệt. Nhưng mọi lần tải dữ liệu tiếp theo và thao tác mutation phải kiểm lại permission hiện hành. Với dữ liệu nhạy cảm, có thể dùng timeout ngắn, hạn chế cache và cơ chế cập nhật phiên; không nhầm “frontend đã ẩn nút” với việc quyền trên API đã bị thu hồi.
+An HTML page already sent cannot be "recalled" from the browser. However, all subsequent data fetches and mutations must recheck current permissions. For sensitive data, use short timeouts, restrict caching, and implement session-update mechanisms; never mistake "the frontend hid the button" for API permissions being revoked.
 
-## 10. UI conditional rendering là trải nghiệm, không phải quyền
+## 10. Conditional UI Rendering Is UX, Not Authorization
 
-Trong SPA hoặc sau SSR, component có thể nhận `model.canUpdate`:
+In an SPA or after SSR, a component may receive `model.canUpdate`:
 
 ```tsx
-// Đoạn JSX minh họa; model đã được server-side authorization
-// và projection. UI không tự cấp quyền.
+// Illustrative JSX snippet; model has already undergone server-side
+// authorization and projection. UI does not grant permissions.
 function ReportDetail({ model }: { model: ReportDetailView }) {
   return (
     <main>
       <h1>{model.title}</h1>
-      <p>Trạng thái: {model.status}</p>
+      <p>Status: {model.status}</p>
       {model.financeEstimateMinor !== undefined && (
-        <p>Dự toán: {model.financeEstimateMinor}</p>
+        <p>Estimate: {model.financeEstimateMinor}</p>
       )}
       {model.canUpdate && (
-        <a href={"/reports/" + model.id + "/edit"}>Chỉnh sửa</a>
+        <a href={"/reports/" + model.id + "/edit"}>Edit</a>
       )}
       {model.canExport && (
-        <button type="button">Yêu cầu xuất báo cáo</button>
+        <button type="button">Request Report Export</button>
       )}
     </main>
   );
 }
 ```
 
-Điều kiện `model.canUpdate` có thể được browser sửa bởi DevTools; người dùng cũng có thể mở route edit trực tiếp hoặc gửi `PATCH`. Vì vậy hành động thật cần một **server command** `report:update` có authorization riêng. Nút xuất trong ví dụ chỉ minh họa hiển thị: khi gắn handler thực tế, handler gửi request đến export API đã kiểm `report:export`, owner/ACL, tenant và giới hạn file/field; không được coi sự có mặt của nút là xác nhận quyền.
+The `model.canUpdate` flag can be altered in the browser via DevTools; users can also open the edit route directly or send a `PATCH`. Therefore the real action requires a **server command** `report:update` with its own authorization. The export button in the example illustrates display only: when wired to a real handler, it sends a request to an export API that enforces `report:export`, owner/ACL, tenant, and file/field limits; the button's presence must never be treated as confirmation of permission.
 
-### Tránh flash nội dung nhạy cảm khi chưa có kết quả quyền
+### Avoiding Flashes of Sensitive Content Before Authorization Completes
 
-Một SPA có thể ban đầu hiển thị dữ liệu cached từ tenant cũ rồi mới kiểm quyền, tạo **flash of unauthorized data**. Với view nhạy cảm, mặc định không render dữ liệu chưa được ràng buộc đúng actor/tenant/session và chỉ sử dụng cache có scope/độ mới phù hợp. Loading skeleton hoặc trang chờ không chứa dữ liệu thật là lựa chọn an toàn hơn việc render trước rồi ẩn sau.
+An SPA might initially render cached data from a previous tenant before checking permissions, creating a **flash of unauthorized data**. For sensitive views, do not render data not yet bound to the right actor/tenant/session, and only use caches with proper scoping/freshness. A loading skeleton or waiting view with no real data is safer than rendering first and hiding afterward.
 
-## 11. SQL: View danh sách phải lọc đúng row trước khi phân trang
+## 11. SQL: List Views Must Filter Rows Before Pagination
 
-Với trang `GET /reports`, permission `report:list` cho phép **truy cập chức năng danh sách**, không đồng nghĩa user được xem mọi report. Để bảo vệ danh sách, cần lấy tập record thỏa **tenant, owner/ACL và classification**. Ví dụ một query cho người dùng có clearance `internal`, chỉ hiện report `internal`:
+For `GET /reports`, the `report:list` permission grants **access to the list feature**, not visibility into every report. To protect the list, retrieve the set of records matching **tenant, owner/ACL, and classification**. Example query for a user with `internal` clearance showing only `internal` reports:
 
 ```sql
--- PEP đã xác minh subject, tenant và permission report:list.
+-- PEP has verified subject, tenant, and report:list permission.
 SELECT r.id, r.title, r.status
 FROM reports AS r
 WHERE r.tenant_id = :verifiedTenantId
@@ -510,31 +510,31 @@ ORDER BY r.id
 LIMIT :validatedLimit OFFSET :validatedOffset;
 ```
 
-Đây là policy **minh họa**; nếu clearance `restricted` và quyền của nhóm/assignment được chính sách cho phép, predicate sẽ khác. Tối ưu bằng SQL chỉ hợp lệ khi điều kiện tương đương với quyết định PDP thực tế; không được bỏ Deny, thời hạn ACL, phân loại field hay điều kiện context khác vì khó query.
+This is an **illustrative** policy; if `restricted` clearance and group/assignment permissions are permitted by policy, the predicate will differ. SQL optimization is valid only when its predicate is semantically equivalent to the real PDP decision; never omit Denies, ACL expirations, field classifications, or other context checks just because they are hard to query.
 
-### Đừng phân trang trước rồi mới lọc quyền
+### Never Paginate First and Filter Permissions Afterward
 
-Ví dụ sai: query 100 report toàn tenant, `LIMIT 20`, sau đó lọc object authorization trong ứng dụng và trả 3 record. Cách này có thể dẫn đến:
+Anti-pattern: query 100 reports across the tenant, apply `LIMIT 20`, and then filter object authorization in application code to return 3 records. This causes:
 
-- Pagination không nhất quán, trang rỗng dù vẫn có dữ liệu được phép ở phía sau.
-- Tiết lộ số lượng/độ tồn tại gián tiếp qua count hoặc số trang.
-- Tốn tài nguyên và có thể làm lộ dữ liệu thô ở log, cache, serializer nếu pipeline quên lọc.
+- Inconsistent pagination and empty pages even when permitted records exist further down.
+- Indirect leakage of counts/existence via totals or page numbers.
+- Wasted resources and potential leaks of raw records in logs, caches, or serializers if a pipeline forgets to filter.
 
-Lý tưởng là **query chỉ trả những row được phép** trước khi sort/limit/count. Nếu policy cần gọi PDP riêng từng record, phải thiết kế pagination phù hợp với tập kết quả được phép và bảo đảm không xuất raw row; với dữ liệu lớn có thể cần materialized ACL index, query filter do policy engine cấp hoặc một mô hình truy vấn an toàn được kiểm chứng.
+Ideally, **the query returns only permitted rows** before sorting/limiting/counting. If policy requires calling a separate PDP per record, design pagination over the permitted result set and ensure raw rows are never emitted; at scale, consider materialized ACL indices, policy-engine-generated query filters, or a verified secure query model.
 
-### Count, search và sort cũng mang thông tin
+### Counts, Search, and Sorting Also Carry Information
 
-`GET /reports?status=confidential&sortBy=financeEstimateMinor` có thể làm lộ field bị cấm thông qua thứ tự, kết quả match hoặc số lượng, ngay cả khi field đó không xuất trong JSON. Do đó cần quyền riêng hoặc policy đối với **filter/sort/search/facet/count**, không chỉ policy của field trả về. Không nhận tên cột bất kỳ từ client để nội suy SQL; dùng danh sách cột cho phép đã map ở server.
+`GET /reports?status=confidential&sortBy=financeEstimateMinor` can leak forbidden fields through sort order, matching results, or counts, even when the field itself is omitted from JSON. Therefore, separate permissions or policies are needed for **filtering/sorting/searching/faceting/counting**, not only for returned fields. Never interpolate client-supplied column names directly into SQL; use a server-mapped allowlist of columns.
 
-### Hạn chế quyền database và RLS
+### Limiting Database Privileges and RLS
 
-Row-level security (RLS) có thể làm defense in depth cho tenant/object row. Trong hệ thống dùng connection pool, tenant context nếu truyền vào DB cần được đặt trên **transaction/connection đúng scope**, tránh reuse ngữ cảnh của request trước. RLS không tự quyết định page permission `report:list`, field-level hay việc user được export dữ liệu; service PEP vẫn cần các kiểm tra nghiệp vụ.
+Row-level security (RLS) can provide defense-in-depth for tenant/object rows. In systems using connection pools, tenant context passed to the DB must be scoped strictly to the **right transaction/connection**, preventing context reuse from prior requests. RLS does not automatically decide page permissions like `report:list`, field-level rules, or export permissions; the service PEP still needs business checks.
 
-## 12. Deep link, nested view, widget và quyền của parent–child
+## 12. Deep Links, Nested Views, Widgets, and Parent–Child Permissions
 
-Ẩn một link khỏi menu **không xóa route**. Một người có thể mở `/reports/R99` trực tiếp từ bookmark, lịch sử trình duyệt, một email cũ hoặc công cụ HTTP. Router phía server phải tiếp tục kiểm tra subject/action/resource, không dựa vào việc người dùng đã đi qua trang danh sách.
+Hiding a link from a menu **does not remove the route**. Someone can open `/reports/R99` directly from a bookmark, browser history, an old email, or an HTTP tool. The server router must continue checking subject/action/resource, never assuming the user arrived through the list page.
 
-### Resource lồng nhau
+### Nested Resources
 
 ```http
 GET /projects/P7/reports/R42
@@ -542,7 +542,7 @@ GET /reports/R42/comments/C9
 GET /reports/R42/attachments/A3
 ```
 
-Một controller có thể kiểm Alice được xem project P7 rồi tải report R42 theo ID mà **không xác minh R42 thuộc P7**. Đó là lỗi object relationship. Hoặc kiểm report R42 nhưng tải attachment A3 thuộc report khác, làm lộ file.
+A controller might verify Alice can view project P7 and then load report R42 by ID without **verifying R42 belongs to P7**. That is an object relationship bug. Or it checks report R42 but downloads attachment A3 belonging to another report, leaking the file.
 
 ```sql
 SELECT r.id, r.tenant_id, r.project_id, r.owner_id, r.title
@@ -555,102 +555,102 @@ WHERE p.id = :requestedProjectId
   AND r.tenant_id = :verifiedTenantId;
 ```
 
-Query trên chỉ **resolve quan hệ parent–child thật**; service vẫn cần kiểm permission `report:read` và object ACL của report, cùng quyền trên project nếu policy yêu cầu. Được xem project không tự được xem tất cả file/conversation bên dưới trừ khi policy nói rõ cơ chế kế thừa.
+The query above only **resolves the real parent–child relationship**; the service must still verify `report:read` permission and the report's object ACL, plus project permission if policy requires it. Viewing a project does not automatically allow viewing all nested files/conversations unless policy explicitly defines inheritance.
 
-### Widget trên dashboard
+### Dashboard Widgets
 
-Dashboard có thể kết hợp nhiều dữ liệu:
+A dashboard may combine multiple data sources:
 
-| Widget | Quyền cần xem xét |
+| Widget | Permissions to consider |
 |---|---|
-| Thống kê report của nhóm | `report:summary_read`, tenant và giới hạn aggregate |
-| Báo cáo gần đây | `report:list` + object-level từng row |
-| Ngân sách dự kiến | `budget:read` + field/classification |
-| Hoạt động quản trị | `audit:read` và audit scope |
-| Tác vụ xuất file | `export:status_read` trên job/file cụ thể |
+| Team report statistics | `report:summary_read`, tenant, and aggregate limits |
+| Recent reports | `report:list` + per-row object-level checks |
+| Projected budget | `budget:read` + field/classification |
+| Administrative activity | `audit:read` and audit scope |
+| Export jobs | `export:status_read` on the specific job/file |
 
-**Quyền vào dashboard không tự truyền cho widget.** Khi widget không được phép, server có thể trả một view model không chứa widget đó, hoặc một placeholder an toàn. Không gửi raw widget payload tới browser rồi chỉ ẩn bằng CSS; không trả label/tooltip phản ánh dữ liệu cấm.
+**Permission to open the dashboard does not cascade to every widget.** When a widget is unauthorized, the server can return a view model omitting that widget or a safe placeholder. Never send raw widget payloads to the browser and hide them only with CSS; never return labels/tooltips reflecting forbidden data.
 
-### Template partial / reusable components
+### Template Partials / Reusable Components
 
-Một partial tên `ReportSummaryCard` có thể được dùng trên trang danh sách và trang admin. Nếu partial tự chạy query bằng service account hoặc assume mọi caller đã được authorize, nơi dùng mới có thể làm lộ dữ liệu. Ưu tiên **partial nhận view model đã được kiểm quyền**, không tự đọc resource tùy ý; nếu phải tự load, partial/service chịu trách nhiệm thực thi cùng policy.
+A partial named `ReportSummaryCard` might be reused on both the list page and an admin page. If the partial runs queries using a service account or assumes every caller is already authorized, a new usage site can leak data. Prefer **partials receiving pre-authorized view models** rather than reading arbitrary resources; if a partial/component must load its own data, it or its service is responsible for enforcing the same policy.
 
-## 13. SSR hydration, preload, prefetch và những đường rò rỉ vô hình
+## 13. SSR Hydration, Preloading, Prefetching, and Invisible Leaks
 
-Một ứng dụng có thể trả HTML ban đầu với dữ liệu đã serialize vào JavaScript để frontend tiếp tục hoạt động. Dù thông tin không hiển thị trên màn hình, **người dùng vẫn có thể xem response HTML và network traffic**.
+An application may return initial HTML with data serialized into JavaScript so the frontend can hydrate. Even when information is not rendered visually on screen, **users can inspect the HTML response and network traffic**.
 
-### 13.1. Hydration state phải được lọc
+### 13.1. Hydration State Must Be Filtered
 
 ```html
-<!-- SAI: số liệu nhạy cảm có trong HTML dù component không render. -->
+<!-- WRONG: sensitive figure present in HTML even if component does not render it. -->
 <script id="initial-state" type="application/json">
 {"report":{"id":"R42","title":"Summary","bankAccount":"123-PRIVATE"}}
 </script>
 ```
 
-Đặt `bankAccount` vào thẻ script, hidden input, HTML attribute `data-*` hoặc state của ứng dụng có cùng hậu quả: dữ liệu **đã rời khỏi server**. View authorization phải hoàn tất **trước khi tạo payload**, không chỉ trước bước React render. Ngoài authorization, khi serialize JSON/HTML cần encode/escape đúng cách để không tạo lỗi injection/XSS; encoding không thay quyền.
+Putting `bankAccount` into a script tag, hidden input, `data-*` HTML attribute, or app state has the same consequence: the data **has left the server**. View authorization must complete **before constructing the payload**, not merely before React rendering. Beyond authorization, when serializing JSON/HTML, encode/escape properly to avoid injection/XSS bugs; encoding does not replace authorization.
 
-### 13.2. Route prefetch và preload
+### 13.2. Route Prefetching and Preloading
 
-Các framework có thể tự tải dữ liệu cho link gần màn hình hoặc route tiếp theo. Ví dụ người dùng có quyền xem danh sách nhưng không có quyền xem chi tiết R99; một prefetch endpoint cho R99 không được trả entity vì “chưa ai mở trang”. **Prefetch là request đọc dữ liệu thật** và phải chịu cùng function/object/field policy như khi người dùng click.
+Frameworks may automatically fetch data for nearby links or upcoming routes. Suppose a user is allowed to see the list but not details of R99; a prefetch endpoint for R99 must never return the entity just because "nobody has opened the page yet." **Prefetch is a real data-read request** and must obey the exact same function/object/field policy as a user click.
 
-Test cần xem Network tab trong browser, không chỉ HTML đã render. Preload HTTP, API batch, router data loader, speculative navigation hoặc cache từ session trước có thể chứa dữ liệu không xuất hiện ở UI.
+Tests must inspect the browser's Network tab, not just rendered HTML. HTTP preloads, batched APIs, router data loaders, speculative navigation, or stale caches from prior sessions can hold data absent from the visible UI.
 
-### 13.3. Server-side streaming
+### 13.3. Server-Side Streaming
 
-SSR streaming có thể gửi shell HTML trước khi dữ liệu bên trong được kiểm. Điều đó có thể chấp nhận với shell **không chứa dữ liệu nhạy cảm**, nhưng không được stream một fragment dữ liệu khi PDP chưa trả Permit. Với rendering nhiều khu vực, từng boundary dữ liệu phải có quyết định tương ứng. Nếu check thất bại giữa stream, không thể “thu hồi” byte nhạy cảm đã gửi; kiểm tra trước mỗi phần nhạy cảm.
+SSR streaming may send an HTML shell before inner data is checked. That is acceptable for a shell **containing no sensitive data**, but a data fragment must never be streamed before the PDP returns Permit. When rendering multiple regions, each data boundary must have its own decision. If a check fails mid-stream, sensitive bytes already sent cannot be "recalled"; check before every sensitive section.
 
-### 13.4. Server errors và debug payload
+### 13.4. Server Errors and Debug Payloads
 
-Stack trace, error page, serialized loader state, log object và developer overlay có thể chứa raw report hoặc session/role data. Trong production cần error handling không lộ dữ liệu; template 403/404 không được nhận raw entity để dựng lời giải thích. Một error boundary phía client không cứu được thông tin đã trả qua network.
+Stack traces, error pages, serialized loader states, log objects, and developer overlays can contain raw reports or session/role data. Production needs non-disclosing error handling; 403/404 templates must never receive raw entities to build explanations. A client-side error boundary cannot rescue data already sent over the network.
 
-## 14. Cache, tenant switching và response đến muộn
+## 14. Caching, Tenant Switching, and Late-Arriving Responses
 
-View authorization còn phải đúng khi **ngữ cảnh thay đổi theo thời gian**. Giả sử tab A đang ở tenant `alpha` và tải report R42, tab B chuyển user sang tenant `beta`; response R42 đến muộn và ghi đè màn hình beta. Backend có thể đã xử lý mỗi request đúng tenant ban đầu, nhưng UI lại trộn dữ liệu và tạo nguy cơ người dùng thao tác nhầm.
+View authorization must also hold when **context changes over time**. Suppose tab A is in tenant `alpha` loading report R42, and tab B switches the user to tenant `beta`; the late response for R42 arrives and overwrites the beta screen. Even though the backend processed each request under its initial tenant, the UI mixes data and risks the user acting on the wrong context.
 
-### Khóa cache phải có phạm vi
+### Cache Keys Must Be Scoped
 
-| Loại cache | Ràng buộc cần xem xét |
+| Cache type | Constraints to consider |
 |---|---|
-| **SSR HTML / reverse proxy / CDN** | Identity/session, tenant, authorization; tránh cache công khai trang cá nhân |
+| **SSR HTML / reverse proxy / CDN** | Identity/session, tenant, authorization; avoid public caching of personalized pages |
 | **JSON/data loader** | Subject, tenant, canonical resource ID, field set, role/ACL revision |
 | **Client query cache** | Subject, tenant, view/route, resource ID, filters, generation |
 | **Authorization decision** | Subject, action, resource, tenant, policy revision, context, expiry |
-| **Fragment/widget** | Phân vùng tenant/user/field permissions của widget |
-| **Export job/file** | Job owner, tenant, file permission, TTL và trạng thái |
+| **Fragment/widget** | Partition by tenant/user/field permissions of the widget |
+| **Export job/file** | Job owner, tenant, file permission, TTL, and state |
 
-Đối với HTML/JSON nhạy cảm tùy người dùng, có thể dùng `Cache-Control: private, no-store` để **ngăn cache lưu response** trong những tình huống yêu cầu bảo vệ cao. Đây là chỉ dẫn cache cần kết hợp cấu hình proxy/CDN, không được coi chỉ một header là biện pháp đủ nếu origin vẫn có lỗi authorization hoặc tầng cache cố ý bỏ qua header. `Vary: Cookie` không thay thế việc tách cache an toàn, và có thể không phù hợp ở mọi hệ thống; hãy thiết kế chính sách cache cụ thể.
+For sensitive user-specific HTML/JSON, `Cache-Control: private, no-store` can **prevent caches from storing responses** in high-protection scenarios. This cache directive must align with proxy/CDN configuration and must never be relied upon alone if the origin still has authorization flaws or a cache layer intentionally ignores headers. `Vary: Cookie` is no substitute for safe cache partitioning and may be unsuitable in many architectures; design an explicit cache policy.
 
-### Cập nhật UI an toàn khi đổi tenant/target
+### Updating UI Safely When Switching Tenant/Target
 
-1. Đưa subject ID, verified tenant và resource ID vào khóa query/cache; không dùng một key `["report", id]` trong đa tenant khi ID có thể trùng.
-2. Khi tenant hoặc impersonation target đổi, xóa/ẩn dữ liệu view hiện tại, selection, form nháp, pagination và widget riêng.
-3. Đánh dấu context **generation/version** cho request; khi response đến, chỉ render nếu generation/tenant còn khớp. Hủy request là hữu ích nhưng **không đảm bảo** response cũ chưa được render.
-4. Ngay cả khi UI còn dữ liệu cũ, server không được nhận `tenantId` hay `reportId` client đưa như authorization. Action phải xác minh lại trong context của **request đang gửi**.
-5. Nếu session/permission bị thu hồi, response cũ đã tới browser có thể còn trên màn hình; việc xóa view và revalidate giúp UX/độ mới, còn bảo vệ thực tế nằm ở data/action API.
+1. Include subject ID, verified tenant, and resource ID in query/cache keys; never use a bare key like `["report", id]` in multi-tenant apps where IDs can collide.
+2. When tenant or impersonation target changes, clear/hide current view data, selections, draft forms, pagination, and tenant-specific widgets.
+3. Tag requests with a context **generation/version**; on arrival, render only if generation/tenant still match. Canceling in-flight requests helps, but **does not guarantee** an older response has not already rendered.
+4. Even if the UI holds stale data, the server must never accept client-sent `tenantId` or `reportId` as authorization. Actions must re-verify within the context of the **incoming request**.
+5. If a session/permission is revoked, old responses already delivered to the browser may linger on screen; clearing views and revalidating aids UX/freshness, while real protection resides in data/action APIs.
 
-### Cache sau thay đổi ACL hoặc ownership
+### Caching After ACL or Ownership Changes
 
-Nếu Alice chuyển ownership R42 cho Bob, một cached view model của Alice có thể chứa dữ liệu không còn được phép. Cần TTL/invalidation hoặc entitlement/resource revision đáp ứng **cam kết thu hồi**. Không dùng `Permit` cache từ trước việc thu hồi làm fallback khi PDP/PIP lỗi. Với quyền nhạy cảm, nên recheck tại request mới thay vì giữ HTML có dữ liệu lâu không kiểm soát.
+If Alice transfers ownership of R42 to Bob, Alice's cached view model may hold data no longer permitted. Set TTLs/invalidation or entitlement/resource revisions meeting **revocation commitments**. Never fall back to a pre-revocation cached `Permit` when the PDP/PIP fails. For sensitive permissions, recheck on new requests rather than keeping populated HTML cached indefinitely.
 
-## 15. View và action: Form, CSRF, double submit, thay đổi trạng thái
+## 15. Views and Actions: Forms, CSRF, Double Submit, State Changes
 
-Trang edit có thể hiển thị form vì `canUpdate=true` lúc render. Trong thời gian user nhập dữ liệu, report có thể chuyển từ `draft` sang `locked`, owner đổi hoặc role `editor` bị thu hồi. Khi user submit:
+An edit page may render a form because `canUpdate=true` at render time. While the user types, the report may move from `draft` to `locked`, ownership may change, or the `editor` role may be revoked. When the user submits:
 
 ```http
 PATCH /api/reports/R42
 Content-Type: application/json
 
-{"title":"Bản điều chỉnh","version":8}
+{"title":"Revised Draft","version":8}
 ```
 
-**Service phải kiểm quyền lại** tại thời điểm action:
+**The service must recheck permissions** at action time:
 
-- Actor/session còn hiệu lực, membership và permission `report:update` trong tenant đúng.
-- R42 canonical thực vẫn thuộc tenant, subject còn là owner/ACL editor được phép.
-- Status còn `draft`, version/record chưa bị thay trái kỳ vọng; payload chỉ gồm field được update.
-- Với request cookie-based có state-changing effect, thực thi CSRF defense phù hợp với framework; chống CSRF **khác** kiểm authorization.
-- Thao tác ghi theo conditional SQL/transaction để giảm race giữa check và commit.
+- Actor/session remain valid, with active membership and `report:update` permission in the right tenant.
+- Canonical R42 still belongs to the tenant, and the subject remains a permitted owner/ACL editor.
+- Status is still `draft`, version/record has not changed unexpectedly; payload contains only editable fields.
+- For cookie-based requests with state-changing effects, enforce framework-appropriate CSRF defense; CSRF protection **differs from** authorization checks.
+- Perform writes via conditional SQL/transactions to narrow races between check and commit.
 
 ```sql
 UPDATE reports AS r
@@ -674,63 +674,63 @@ WHERE r.id = :resolvedReportId
 RETURNING r.id, r.version;
 ```
 
-Đây là phần bảo vệ **object/state tại DB**; PEP vẫn cần kiểm permission `report:update`, session, tenant membership và các ABAC khác. Câu SQL không tự biết role hoặc MFA khi dữ liệu đó nằm ở dịch vụ khác. Nếu UPDATE trả 0 row, không được coi là thành công; có thể trả conflict hoặc lỗi deny phù hợp với hợp đồng không lộ tài nguyên.
+This handles **DB-level object/state protection**; the PEP must still verify `report:update` permission, session, tenant membership, and other ABAC conditions. The SQL query does not know roles or MFA when those live in external services. If UPDATE affects 0 rows, never report success; return a conflict or deny error consistent with the non-disclosure contract.
 
-### Hidden inputs và capability flags không phải bằng chứng quyền
+### Hidden Inputs and Capability Flags Are Not Proof of Permission
 
 ```html
-<!-- Dữ liệu này do browser kiểm soát và người dùng có thể sửa. -->
+<!-- This data is browser-controlled and user-modifiable. -->
 <input type="hidden" name="ownerId" value="alice">
 <input type="hidden" name="canApprove" value="true">
 <input type="hidden" name="tenantId" value="alpha">
 ```
 
-Không dùng những field này để cấp quyền. Backend lấy owner từ record, tenant từ context đã xác minh và permission approve từ PIP/PDP; một hidden field hoặc nút bị disable không phải ranh giới. Nếu ứng dụng có signed form state hoặc anti-forgery token, chúng chỉ bảo vệ đúng mục đích được thiết kế, **không tự thay thế object/role permission**.
+Never use these fields to grant access. The backend reads owner from the record, tenant from the verified context, and approve permission from the PIP/PDP; hidden fields or disabled buttons are not boundaries. If the application uses signed form state or anti-forgery tokens, they protect only their intended scope and **never replace object/role permissions**.
 
-## 16. Lỗi phân quyền view, phản hồi và rò rỉ thông tin
+## 16. View Authorization Failures, Responses, and Information Leakage
 
-Một quyết định authorization có thể kết thúc bằng **Permit**, **Deny**, **Indeterminate** hoặc yêu cầu **StepUp** theo hợp đồng PDP. Web handler không được xử lý những trạng thái này như một boolean mặc định true:
+An authorization decision can end in **Permit**, **Deny**, **Indeterminate**, or require **StepUp** per the PDP contract. Web handlers must never treat these states as a default-true boolean:
 
-| Tình huống | Hành vi server hợp lý |
+| Scenario | Appropriate server behavior |
 |---|---|
-| Chưa đăng nhập, route bắt buộc authn | Chuyển tới login hoặc trả 401 theo hợp đồng; không tải dữ liệu nhạy cảm |
-| Đã xác thực nhưng thiếu permission trang | Trả 403 hoặc trang không tiết lộ, không có dữ liệu protected |
-| User biết ID resource ngoài ACL/tenant | Trả 404/403 an toàn theo policy, không tiết lộ owner hay title |
-| Session hết hạn | Yêu cầu xác thực lại; không render cached private view trái scope |
-| Tenant membership bị thu hồi | Không phục vụ tài nguyên tenant dù UI còn menu cũ |
-| PDP/PIP unavailable, attribute bắt buộc thiếu | Fail closed, trả lỗi an toàn/unavailable, không fallback Permit |
-| Đã Permit view nhưng field restricted | Trả view model **không chứa field**; không nhúng field trong payload khác |
-| Đã Permit trang edit nhưng action bị Deny khi submit | Không có side effect; UI cập nhật lỗi/permission mới |
-| Có step-up bắt buộc | Dẫn tới luồng xác minh thực, sau đó **đánh giá lại** quyền |
-| Audit bắt buộc thất bại trước khi tiết lộ dữ liệu | Áp chính sách fail-closed hoặc cơ chế audit bền vững đã thiết kế |
+| Unauthenticated on authn-required route | Redirect to login or return 401 per contract; load no sensitive data |
+| Authenticated but lacking page permission | Return 403 or non-disclosing page, containing no protected data |
+| User knows ID of resource outside ACL/tenant | Return safe 404/403 per policy, revealing neither owner nor title |
+| Session expired | Require re-authentication; do not render stale cached private views |
+| Tenant membership revoked | Do not serve tenant resources even if UI retains old menus |
+| PDP/PIP unavailable, required attribute missing | Fail closed, return safe/unavailable error, never fall back to Permit |
+| View Permitted yet field is restricted | Return view model **omitting the field**; never embed it in another payload |
+| Edit page Permitted yet submit action Denied | No side effect; UI updates error/new permissions |
+| Step-up required | Route through real verification flow, then **re-evaluate** permissions |
+| Mandatory audit fails before data disclosure | Apply fail-closed policy or designed durable audit mechanism |
 
-### 403 hay 404?
+### 403 or 404?
 
-Không có một response code duy nhất đúng cho mọi sản phẩm. `403` thường chỉ rõ người đã đăng nhập nhưng bị cấm; `404` có thể giảm tiết lộ sự tồn tại của object. Nếu chọn che giấu bằng 404, cần tránh response khác biệt về thông điệp, owner name, link gợi ý hoặc metadata vô tình tiết lộ bản ghi. Tuy vậy **khác biệt timing/hành vi hệ thống có thể vẫn tồn tại**; không tuyên bố chỉ đổi status code là giải quyết hoàn toàn enumeration.
+No single response code fits every product. `403` clearly indicates the logged-in user is forbidden; `404` can reduce leaking an object's existence. If concealing via 404, avoid differences in error messages, owner names, suggested links, or metadata that accidentally expose the record. Still, **timing/behavioral differences may persist**; never claim changing status codes alone completely solves enumeration.
 
-### Redirect có thể gây lộ thông tin?
+### Can Redirects Leak Information?
 
-Một redirect như `/login?return=/reports/R42` có thể chứa định danh mà người xem log/referrer không nên biết. Với định danh nhạy cảm, chỉ dùng return URL nội bộ đã validate để tránh **open redirect**, tránh nhúng secret/token vào query string và chọn cơ chế lưu ý định điều hướng có kiểm soát. Một redirect tới trang lỗi không nên chứa dữ liệu của resource đã bị từ chối.
+A redirect like `/login?return=/reports/R42` may contain identifiers that log/referrer viewers should not see. For sensitive identifiers, use only validated internal return URLs to prevent **open redirects**, avoid placing secrets/tokens in query strings, and choose a controlled way to preserve navigation intent. Error redirects must never include data from the denied resource.
 
-### Feature flags, bảo vệ UI và chính sách sản phẩm
+### Feature Flags, UI Guards, and Product Policy
 
-Feature flag thường quyết định **tính năng đang bật** cho tenant/nhóm, không phải bằng chứng user được cấp quyền trên resource. Nếu `enableApprovalUi=true`, nút có thể xuất hiện nhưng `POST /approve` vẫn cần `report:approve`, MFA, object và workflow policy. Ngược lại, tắt UI bằng flag mà không khóa API có thể để lại một đường đặc quyền hoạt động. Khi triển khai hoặc thu hồi một tính năng, cần đồng bộ **feature availability** và **authorization** ở phía server.
+Feature flags typically govern whether a **feature is enabled** for a tenant/group, not whether a user is authorized on a resource. If `enableApprovalUi=true`, the button may show up, yet `POST /approve` still requires `report:approve`, MFA, object, and workflow policies. Conversely, disabling UI via a flag without locking down the API can leave a privileged path open. When rolling out or retiring features, keep server-side **feature availability** and **authorization** synchronized.
 
-### Không làm lộ cấu trúc quyền không cần thiết
+### Avoid Exposing Unnecessary Permission Structure
 
-Trả toàn bộ role/permission matrix, danh sách report ID bị Deny hoặc tên owner của object bí mật vào HTML có thể tiết lộ cấu trúc hệ thống. Client thường chỉ cần **capability hints cho view đã được cấp**, ví dụ `canUpdate=false`; chi tiết policy và reason code nhạy cảm dành cho audit có kiểm soát. Những capability hints cũng phải được tính bởi server, không lấy từ role tự khai.
+Returning the full role/permission matrix, lists of Denied report IDs, or owner names of secret objects in HTML can expose system structure. Clients typically need only **capability hints for the granted view**, such as `canUpdate=false`; detailed policies and sensitive reason codes belong in controlled audits. Capability hints must also be server-computed, never derived from self-declared roles.
 
-## 17. Audit, policy lifecycle và rà soát thay đổi view
+## 17. Auditing, Policy Lifecycle, and Reviewing View Changes
 
-### Ghi sự kiện theo ranh giới bảo mật
+### Logging Events at Security Boundaries
 
-View access tạo nhiều sự kiện khác nhau: yêu cầu route, quyết định quyền, data fetch, phản hồi đã gửi và action sau đó. Audit nên đủ để trả lời:
+View access produces multiple distinct events: route request, permission decision, data fetch, sent response, and subsequent actions. Audits should be sufficient to answer:
 
-1. **Ai:** actor identity đã xác thực, tenant, session/revision; nếu dùng impersonation/delegation, ghi actor thực tế và principal/effective user riêng.
-2. **Xem gì:** canonical view/action, resource type/ID, các nhóm field/row được phép nếu cần, policy version.
-3. **Quyết định:** `Permit`/`Deny`/`Indeterminate` và reason code phù hợp; không log dữ liệu bị từ chối.
-4. **Kết quả:** HTML/data response có được phục vụ thành công, cache hit có thuộc đúng scope, hay có lỗi khi dựng view?
-5. **Hành động tiếp theo:** PATCH/approve/export là event riêng và cần decision/action audit riêng; một page view không chứng minh mutation được phép.
+1. **Who:** authenticated actor identity, tenant, session/revision; if impersonating/delegating, log real actor and principal/effective user separately.
+2. **What was viewed:** canonical view/action, resource type/ID, permitted field/row groups if needed, policy version.
+3. **Decision:** `Permit`/`Deny`/`Indeterminate` and appropriate reason code; never log denied data.
+4. **Outcome:** whether HTML/data response succeeded, whether cache hit matched scope, or if view construction failed.
+5. **Next action:** PATCH/approve/export are separate events needing separate decision/action audits; a page view does not prove a mutation is allowed.
 
 ```json
 {
@@ -748,83 +748,83 @@ View access tạo nhiều sự kiện khác nhau: yêu cầu route, quyết đ�
 }
 ```
 
-Không log toàn bộ HTML, hydration JSON, access token, cookie, số tài khoản, trường nhân sự hay CSV. Audit log chính nó cần RBAC/ABAC, tenant scoping, retention và bảo vệ chống sửa trái phép theo yêu cầu hệ thống.
+Never log full HTML, hydration JSON, access tokens, cookies, bank account numbers, HR fields, or CSVs. Audit logs themselves require RBAC/ABAC, tenant scoping, retention, and tamper protection per system requirements.
 
-### Thay đổi UI có thể đổi bề mặt truy cập
+### UI Changes Can Alter the Access Surface
 
-Thêm một widget “Thống kê lương”, một trang preview, field mới hoặc route alias có thể tạo **đường đọc dữ liệu mới**. Vì vậy mỗi thay đổi nên được review như thay đổi authorization:
+Adding a "Salary Statistics" widget, a preview page, a new field, or a route alias can create a **new data-reading path**. Each change should therefore be reviewed as an authorization change:
 
-- Route/widget/loader mới có action canonical nào?
-- Dữ liệu lấy từ PIP/repository nào; có tenant/object/field policy chưa?
-- Liệu nó có serialize dữ liệu vào HTML, cache, hydration, log hoặc prefetch?
-- Có API cũ hoặc GraphQL resolver truy cập cùng dữ liệu mà policy yếu hơn?
-- Khi role, ACL, policy version thay đổi, các view đang cache được xử lý thế nào?
+- What canonical action does the new route/widget/loader map to?
+- Which PIP/repository supplies the data; are tenant/object/field policies enforced?
+- Could it serialize data into HTML, caches, hydration, logs, or prefetches?
+- Does a legacy API or GraphQL resolver access the same data with weaker policies?
+- When roles, ACLs, or policy versions change, how are cached views handled?
 
-Tính đúng đắn của menu không được dùng làm tiêu chí QA bảo mật duy nhất; cần test dữ liệu thực được gửi qua network.
+Menu correctness must never be the sole security QA criterion; test the actual data transmitted over the network.
 
-## 18. Ma trận kiểm thử View authorization
+## 18. View Authorization Test Matrix
 
-Giả định: tenant `alpha` có R42 (owner An, `draft`, internal), R99 (owner Bình, private), R77 (owner An, `locked`), R88 (owner An, `restricted`); tenant `beta` có B17. An có role `report_editor` tại alpha, `report_viewer` tại beta nhưng không có object ACL trên B17. User Minh chỉ là viewer alpha, có quyền đọc R42 theo ACL nhưng không có `report:update` và `report:finance_read`. Trường `financeEstimateMinor` được bảo vệ riêng; có hai cách vào trang là SSR và SPA data loader.
+Assumptions: tenant `alpha` has R42 (owner An, `draft`, internal), R99 (owner Bình, private), R77 (owner An, `locked`), R88 (owner An, `restricted`); tenant `beta` has B17. An holds `report_editor` in alpha and `report_viewer` in beta, but has no object ACL on B17. User Minh is a viewer in alpha with ACL read permission on R42, lacking `report:update` and `report:finance_read`. Field `financeEstimateMinor` is separately guarded; two page entry paths exist: SSR and SPA data loader.
 
-| ID | Tình huống | Kết quả cần xác minh |
+| ID | Scenario | Outcome to verify |
 |---|---|---|
-| V01 | An mở trực tiếp `/reports/R42` trong tenant alpha | HTML/JSON chỉ có dữ liệu và field được phép |
-| V02 | User chưa xác thực mở detail view | Login/401 an toàn; không có dữ liệu protected |
-| V03 | Minh viewer mở R42 được chia sẻ qua ACL | Được đọc nội dung cơ bản, không tự có quyền sửa |
-| V04 | An mở R99 của Bình theo URL biết trước | 403/404, không lộ title/owner/record |
-| V05 | An mở B17 trong context alpha hoặc beta khi thiếu ACL | Không truy cập được report dù biết ID |
-| V06 | User gamma không có membership, gửi URL `/tenants/gamma/reports/:id` | Không xác lập tenant context bằng URL tùy ý |
-| V07 | Client thêm `?role=admin&canRead=true` | Không làm thay đổi quyết định server |
-| V08 | Menu Report bị ẩn, user gọi thẳng API list | API vẫn kiểm `report:list` và row scope |
-| V09 | Menu Report hiển thị nhưng user click R99 trái quyền | Chi tiết vẫn bị từ chối object-level |
-| V10 | An mở `/reports/R77/edit` khi report locked | Không render view edit như đang được phép; PATCH cũng từ chối |
-| V11 | Minh sửa `model.canUpdate=true` trong DevTools | Không cấp `report:update` tại API |
-| V12 | User chỉ có `report:read` gọi `POST /reports/R42/export` | Export action bị từ chối nếu không có `report:export` |
-| V13 | Trang đã có nút update nhưng owner của R42 đổi trước submit | Service/SQL conditional update chặn side effect trái quyền |
-| V14 | Report ở dạng restricted, An clearance internal | Không hiển thị view restricted |
-| V15 | Minh đọc R42 không có `report:finance_read` | HTML, hydration JSON, data API đều không có financeEstimateMinor |
-| V16 | User có field permission nhưng không có object read trên R99 | Không lấy field permission mở khóa object |
-| V17 | Template truyền raw DB entity rồi CSS ẩn trường nhạy cảm | Test fail nếu field xuất trong response source/network |
-| V18 | SSR hydration chứa raw finance field dù UI không render | Test fail; không serialize field trái quyền |
-| V19 | SPA route prefetch R99 trước khi user click | Prefetch bị deny, không tải raw R99 |
-| V20 | SSR streaming gửi fragment restricted trước khi PDP trả Permit | Test fail; fragment nhạy cảm không được gửi sớm |
-| V21 | Route alias/version cũ `/v1/reports/R99` | Không bypass cùng policy object |
-| V22 | Dashboard widget tự query R99 với service account | Widget phải kiểm subject/tenant/object; không rò dữ liệu |
-| V23 | Parent project P7 hợp lệ nhưng report path không thuộc P7 | Không nhận sai parent–child authorization |
-| V24 | Attachment ID của report khác được nhúng vào R42 view | Không trả attachment nếu quan hệ/permission sai |
-| V25 | GraphQL nested report comments có ACL khác | Kiểm quyền object/field của resolver con |
-| V26 | List chỉ cho 3 row nhưng SQL query lấy cả tenant và lọc sau LIMIT | Test pagination/count không rò metadata và đúng authorized rows |
-| V27 | User sort/search/filter bằng field tài chính không có quyền | Không dùng field cấm gây inference ngoài policy |
-| V28 | SSR HTML được cache công khai ở CDN rồi user khác mở cùng URL | Không trả HTML riêng tư của actor trước |
-| V29 | Client cache key không có tenant, ID 42 tồn tại ở hai tenant | Không hiển thị record tenant cũ khi switch |
-| V30 | Response của alpha đến sau khi UI đã chuyển beta | Không render response cũ vào view beta |
-| V31 | Người dùng đổi impersonation target nhưng cache vẫn giữ R42 | Không trộn view model theo target/actor/session |
-| V32 | Role/ACL của An bị thu hồi sau page render | Data fetch/action tiếp theo bị kiểm lại theo cam kết |
-| V33 | PDP/PIP timeout khi render trang | Fail closed/unavailable, không render dữ liệu cached trái scope |
-| V34 | Metadata owner/tenant/classification không có hoặc sai schema | Không dùng giá trị mặc định thuận lợi để Permit |
-| V35 | Có `StepUpRequired` cho view nhạy cảm | Không hiển thị trước step-up, đánh giá lại sau khi xác minh |
-| V36 | Form PATCH gửi `ownerId` hoặc `tenantId` client tự khai | Server không dùng field này làm căn cứ permission |
-| V37 | HTML error/403 chứa raw report hoặc owner name | Không lộ nội dung trong lỗi/stack/debug payload |
-| V38 | Redirect return URL chứa domain ngoài hoặc token | Chặn open redirect, không lộ secret trong query |
-| V39 | File export được xem status nhưng link download thuộc user khác | Download API vẫn kiểm quyền riêng trên job/file |
-| V40 | Request view trả Permit nhưng audit bắt buộc thất bại | Xử lý theo chính sách audit, không lặng lẽ lộ dữ liệu |
-| V41 | Admin menu được bật bằng feature flag nhưng thiếu permission | Không gọi được chức năng admin server-side |
-| V42 | Trang chuyển tenant xong nhưng một WebSocket subscription cũ còn sống | Subscription/sự kiện giữ đúng tenant/permission theo policy |
-| V43 | Hidden input `canApprove=true` bị sửa ở browser | Không gọi approve nếu thiếu action/object/workflow permission |
-| V44 | Role có permission xem list nhưng báo cáo private của Bob không được đọc | Query list, count và export không lộ report private |
-| V45 | SSR và SPA loader dùng cùng resource nhưng áp policy khác nhau | Integration test phát hiện mismatch; không đường nào lộ dữ liệu |
+| V01 | An directly opens `/reports/R42` in tenant alpha | HTML/JSON contains only permitted data and fields |
+| V02 | Unauthenticated user opens detail view | Safe login/401; no protected data |
+| V03 | Minh viewer opens ACL-shared R42 | Can read basic content, receives no edit permission |
+| V04 | An opens Bình's R99 via known URL | 403/404, never leaks title/owner/record |
+| V05 | An opens B17 in alpha or beta context without ACL | Cannot access report despite knowing ID |
+| V06 | User without gamma membership requests `/tenants/gamma/reports/:id` | Cannot establish tenant context via arbitrary URL |
+| V07 | Client appends `?role=admin&canRead=true` | Does not alter server decision |
+| V08 | Report menu hidden, user calls list API directly | API still checks `report:list` and row scope |
+| V09 | Report menu shown, user clicks unauthorized R99 | Detail view still denied at object level |
+| V10 | An opens `/reports/R77/edit` when report is locked | Does not render edit view as permitted; PATCH also denies |
+| V11 | Minh alters `model.canUpdate=true` in DevTools | Does not grant `report:update` at API |
+| V12 | User with only `report:read` calls `POST /reports/R42/export` | Export action denied without `report:export` |
+| V13 | Page rendered update button, then R42 owner changed before submit | Service/SQL conditional update blocks unauthorized side effect |
+| V14 | Report is restricted, An has internal clearance | Does not render restricted view |
+| V15 | Minh reads R42 lacking `report:finance_read` | HTML, hydration JSON, data API all exclude financeEstimateMinor |
+| V16 | User has field permission but lacks object read on R99 | Field permission does not unlock the object |
+| V17 | Template passes raw DB entity then hides sensitive field with CSS | Test fails if field appears in response source/network |
+| V18 | SSR hydration holds raw finance field though UI omits it | Test fails; unauthorized fields must not serialize |
+| V19 | SPA route prefetches R99 before user clicks | Prefetch denied, raw R99 not fetched |
+| V20 | SSR streaming sends restricted fragment before PDP returns Permit | Test fails; sensitive fragment must not flush early |
+| V21 | Old route alias/version `/v1/reports/R99` | Cannot bypass the object policy |
+| V22 | Dashboard widget queries R99 directly using service account | Widget must enforce subject/tenant/object; no data leak |
+| V23 | Parent project P7 valid, report path does not belong to P7 | Does not falsely grant parent–child authorization |
+| V24 | Attachment ID from another report embedded in R42 view | Attachment denied if relation/permission invalid |
+| V25 | GraphQL nested report comments have different ACL | Child resolver checks object/field permissions |
+| V26 | List permits 3 rows, SQL query fetches whole tenant and filters post-LIMIT | Test checks pagination/counts leak no metadata and return exact authorized rows |
+| V27 | User sorts/searches/filters by unauthorized financial field | Forbidden field cannot be used for inference |
+| V28 | SSR HTML publicly cached at CDN, another user opens same URL | Previous actor's private HTML never served |
+| V29 | Client cache key omits tenant, ID 42 exists in both tenants | Does not display old tenant's record upon switch |
+| V30 | Alpha response arrives after UI switched to beta | Stale response does not render into beta view |
+| V31 | User changes impersonation target while cache holds R42 | Does not mix view models across targets/actors/sessions |
+| V32 | An's role/ACL revoked after page render | Subsequent data fetch/action rechecks per commitment |
+| V33 | PDP/PIP times out during page render | Fail closed/unavailable, never render stale cached out-of-scope data |
+| V34 | Owner/tenant/classification metadata missing or bad schema | Never defaults permissively to Permit |
+| V35 | `StepUpRequired` for sensitive view | Not shown before step-up, re-evaluated after verification |
+| V36 | Form PATCH sends client-declared `ownerId` or `tenantId` | Server ignores these as permission basis |
+| V37 | Error/403 HTML contains raw report or owner name | No data leaked in errors/stacks/debug payloads |
+| V38 | Redirect return URL contains external domain or token | Open redirect blocked, no secrets in query |
+| V39 | Export job status viewable, download link belongs to another user | Download API checks permissions on job/file independently |
+| V40 | View request returns Permit, mandatory audit fails | Handled per audit policy, never silently discloses data |
+| V41 | Admin menu enabled by feature flag without permission | Server-side admin features remain uncallable |
+| V42 | Page switches tenant while old WebSocket subscription stays alive | Subscription/events keep right tenant/permissions per policy |
+| V43 | Hidden input `canApprove=true` tampered in browser | Cannot approve without action/object/workflow permissions |
+| V44 | Role has list permission, Bob's private report unreadable | List queries, counts, and exports omit private reports |
+| V45 | SSR and SPA loader share resource with mismatched policies | Integration test catches mismatch; neither path leaks |
 
-### Tiêu chí đánh giá một ca kiểm thử
+### Criteria for Evaluating a Test Case
 
-**Không chỉ kiểm HTTP status.** Với V04/V15/V17/V18/V19 phải kiểm HTML source, inline JSON, response API và dữ liệu prefetch. Với V28/V29/V30 phải kiểm cache và thứ tự phản hồi, không chỉ UI cuối cùng trong một lần chạy. Với V13 kiểm tra DB/outbox **không đổi**. Với V26/V27 kiểm tra tổng số, thứ tự, filter và metadata thật. Với V40 kiểm tra log/audit không chứa secret.
+**Never assert HTTP status alone.** For V04/V15/V17/V18/V19, inspect HTML source, inline JSON, API responses, and prefetch data. For V28/V29/V30, inspect caches and response ordering, not merely the final UI in a single run. For V13, verify DB/outbox **remain unchanged**. For V26/V27, check totals, ordering, filters, and real metadata. For V40, verify logs/audits contain no secrets.
 
-Cần có cả ca **Permit hợp lệ** và ca **Deny**: một implementation luôn trả 403 có thể “đạt” toàn bộ test âm tính nhưng không đáp ứng nghiệp vụ. Mỗi role/tenant quan trọng cần ít nhất một fixture authorized object và một fixture unauthorized object trong cùng tenant để phát hiện BOLA, không chỉ thử khác tenant.
+Include both **valid Permit** and **Deny** cases: an implementation returning 403 everywhere might "pass" all negative tests while breaking business functionality. Every significant role/tenant needs at least one authorized object fixture and one unauthorized object fixture within the same tenant to catch BOLA, rather than testing only across tenants.
 
-## 19. Unit test TypeScript và integration test cho view
+## 19. TypeScript Unit Tests and View Integration Tests
 
-### 19.1. Unit test của object policy và view projection
+### 19.1. Unit Tests for Object Policy and View Projection
 
-Các test sử dụng kiểu và hàm ở mục 8, cùng cú pháp `expect` của Jest/Vitest. Chúng kiểm tra **permission chức năng, object grant, tenant, classification, field omission và capability UI** nhưng không thay thế việc kiểm tra HTTP render và SQL thật.
+These tests use the types and functions from Section 8 with Jest/Vitest `expect` syntax. They verify **functional permissions, object grants, tenants, classifications, field omission, and UI capabilities**, yet do not replace real HTTP rendering and SQL verification.
 
 ```ts
 const ctx: VerifiedContext = {
@@ -852,7 +852,7 @@ const r42: ReportRecord = {
   ownerId: "an",
   readerIds: ["minh"],
   editorIds: [],
-  title: "Báo cáo quý",
+  title: "Quarterly Report",
   status: "draft",
   classification: "internal",
   financeEstimateMinor: 120000000,
@@ -863,50 +863,50 @@ const r99: ReportRecord = {
   ...r42, id: "R99", ownerId: "binh", readerIds: [],
 };
 
-// 1. Được phép đọc đúng resource.
+// 1. Permitted to read authorized resource.
 expect(authorizeReportDetailView(an, ctx, r42).effect)
   .toBe("Permit");
 
-// 2. Object cùng tenant nhưng không phải owner/reader/editor.
+// 2. Object in same tenant but not owner/reader/editor.
 expect(authorizeReportDetailView(an, ctx, r99).effect)
   .toBe("Deny");
 
-// 3. Không được dùng quyền alpha với report beta.
+// 3. Cannot use alpha permissions on beta report.
 expect(authorizeReportDetailView(
   an, ctx, { ...r42, tenantId: "beta" },
 ).effect).toBe("Deny");
 
-// 4. Session không hợp lệ.
+// 4. Invalid session.
 expect(authorizeReportDetailView(
   an, { ...ctx, sessionValid: false }, r42,
 ).effect).toBe("Deny");
 
-// 5. Không có permission report:read.
+// 5. Missing report:read permission.
 expect(authorizeReportDetailView(
   { ...an, permissionsByTenant: { alpha: ["report:update"] } },
   ctx, r42,
 ).effect).toBe("Deny");
 
-// 6. Classification restricted yêu cầu clearance riêng.
+// 6. Restricted classification requires matching clearance.
 expect(authorizeReportDetailView(
   an, ctx, { ...r42, classification: "restricted" },
 ).effect).toBe("Deny");
 
-// 7. Dữ liệu owner bắt buộc không hợp lệ.
+// 7. Required owner attribute invalid.
 expect(authorizeReportDetailView(
   an, ctx, { ...r42, ownerId: "" },
 ).effect).toBe("Indeterminate");
 
-// 8. Dữ liệu view phải không chứa field tài chính trái quyền.
+// 8. View model must exclude unauthorized financial field.
 const safeView = projectReportDetailView(an, ctx, r42);
-expect(safeView.title).toBe("Báo cáo quý");
+expect(safeView.title).toBe("Quarterly Report");
 expect(safeView.canUpdate).toBe(true);
 expect(safeView.canExport).toBe(false);
 expect("financeEstimateMinor" in safeView).toBe(false);
 expect("ownerId" in safeView).toBe(false);
 expect("readerIds" in safeView).toBe(false);
 
-// 9. Viewer chỉ có ACL đọc, không có capability sửa.
+// 9. Viewer with read ACL only has no edit capability.
 const minh: SubjectFacts = {
   ...an, id: "minh",
   permissionsByTenant: { alpha: ["report:read"] },
@@ -917,7 +917,7 @@ expect(authorizeReportDetailView(minh, minhCtx, r42).effect)
 expect(projectReportDetailView(minh, minhCtx, r42).canUpdate)
   .toBe(false);
 
-// 10. Có field permission và clearance phù hợp mới xuất dữ liệu.
+// 10. Outputs data only when field permission and clearance match.
 const financeReader: SubjectFacts = {
   ...an,
   clearance: "restricted",
@@ -931,58 +931,58 @@ const authorizedFinanceView = projectReportDetailView(
 expect(authorizedFinanceView.financeEstimateMinor)
   .toBe(120000000);
 
-// 11. Report locked vẫn có thể xem, nhưng không được sửa trong ví dụ.
+// 11. Locked report remains viewable, but not editable in example.
 expect(projectReportDetailView(
   an, ctx, { ...r42, status: "locked" },
 ).canUpdate).toBe(false);
 
-// 12. View service không được serialize resource chưa Permit.
+// 12. View service must never serialize an un-Permitted resource.
 expect(() => projectReportDetailView(an, ctx, r99))
   .toThrow("view_not_authorized");
 ```
 
-### 19.2. Kiểm tra view HTTP/SSR thực tế
+### 19.2. Testing Real HTTP/SSR Views
 
-Unit test chưa chứng minh template hoặc SSR runtime chỉ nhận `ReportDetailView`. Một bài kiểm tra end-to-end nên:
+Unit tests do not prove templates or the SSR runtime receive only `ReportDetailView`. End-to-end verification should:
 
-1. Tạo hai user **An** và **Bình** trong cùng tenant alpha, cùng một user ở beta, nhiều report owner/ACL khác nhau.
-2. Với An, gọi `GET /reports/R42` và `GET /reports/R99`; assert status và đọc **toàn bộ HTML source** để phát hiện title, owner, finance field hoặc hidden script của R99.
-3. Gọi data-loader/JSON endpoint mà browser sử dụng cho cùng route; assert response body có **đúng field được phép** và không chứa raw entity.
-4. Dùng trình duyệt kiểm tra **Network** khi hover/prefetch link R99, khi điều hướng client, khi reload SSR và khi render widget dashboard.
-5. Chuyển tenant alpha→beta trong lúc request alpha còn bay; kiểm tra response cũ không cập nhật màn hình beta; cache key được tách đúng user/tenant.
-6. Dùng browser DevTools sửa `canUpdate` hoặc hidden `ownerId`, gửi PATCH trực tiếp; assert DB không đổi nếu actor/permission/object không còn hợp lệ.
-7. Đặt report locked, thu hồi role, thu hồi ACL, cho PDP timeout; kiểm tra HTML/API/job/file không lộ dữ liệu hoặc tạo side effect ngoài chính sách.
-8. Kiểm tra response header cache, behavior của reverse proxy/CDN và quyền của các user khác khi tải cùng URL.
+1. Create two users **An** and **Bình** in tenant alpha, plus a user in beta, with distinct report owners/ACLs.
+2. As An, call `GET /reports/R42` and `GET /reports/R99`; assert status and inspect the **entire HTML source** for R99's title, owner, financial fields, or hidden script data.
+3. Call the data-loader/JSON endpoint used by the browser for the same route; assert the response body contains **only allowed fields** and no raw entity.
+4. Use a browser to inspect the **Network** tab while hovering/prefetching R99 links, during client navigation, on SSR reloads, and when rendering dashboard widgets.
+5. Switch tenant alpha→beta while an alpha request is in flight; verify the stale response does not update the beta screen; cache keys are partitioned by user/tenant.
+6. Use browser DevTools to tamper with `canUpdate` or hidden `ownerId` and send PATCH directly; assert DB stays unchanged if actor/permission/object is invalid.
+7. Lock a report, revoke a role, revoke an ACL, and force PDP timeouts; verify HTML/API/jobs/files leak no data or create out-of-policy side effects.
+8. Inspect cache response headers, reverse proxy/CDN behavior, and access by other users requesting the same URL.
 
-Để test race, tạo một request đầu tiên tải view hợp lệ, sau đó chuyển owner trước khi gửi PATCH. Kỳ vọng view có thể vẫn hiện nút cũ trong tab đang mở, nhưng **PATCH bị từ chối hoặc conflict**, database/outbox không có cập nhật trái quyền. Đây là cách kiểm chứng khác biệt giữa **UI capability tại thời điểm render** và **authorization tại thời điểm hành động**.
+To test races, first load a valid view, then transfer ownership before submitting PATCH. Expect the stale view in the open tab to still display the old button, yet **PATCH is denied or conflicts**, with zero unauthorized DB/outbox updates. This verifies the distinction between **UI capabilities at render time** and **authorization at action time**.
 
-### 19.3. Test coverage theo entry point, không theo một URL duy nhất
+### 19.3. Test Coverage by Entry Point, Not a Single URL
 
-Một màn hình chi tiết có thể được lấy qua SSR route, SPA loader, mobile/web JSON API, GraphQL, preview thumbnail và PDF export. Nếu chỉ test HTML route, các đường dữ liệu còn lại vẫn có thể lọt BOLA. Nên lập bảng gồm:
+A detail screen may be accessed via SSR routes, SPA loaders, mobile/web JSON APIs, GraphQL, thumbnail previews, and PDF exports. Testing only the HTML route leaves the remaining data paths exposed to BOLA. Build a matrix covering:
 
-| Data source / entry point | PEP cần kiểm | Assertion trọng tâm |
+| Data source / entry point | PEP to check | Core assertion |
 |---|---|---|
-| SSR `GET /reports/:id` | Authn + tenant + object + field | HTML/hydration đúng scope |
-| JSON `GET /api/reports/:id` | Function + object + field | Body không chứa record/field trái quyền |
-| List `GET /api/reports` | `report:list` + row filter | Count, pagination và rows đúng |
-| GraphQL `report(id)` | Resolver object + nested field | Không lộ nested object/field |
-| Widget `GET /dashboard/report-preview` | Scope subject/tenant của widget | Không tin đã vào dashboard là đủ |
-| Prefetch/data loader | Cùng policy với route đích | Không tải dữ liệu bị cấm vào cache |
-| Export/download | Permission export/file, tenant, object/field | File không chứa dữ liệu vượt quyền |
-| Command PATCH/approve | Permission action + conditional write | Deny không side effect |
+| SSR `GET /reports/:id` | Authn + tenant + object + field | HTML/hydration matches scope |
+| JSON `GET /api/reports/:id` | Function + object + field | Body contains no unauthorized records/fields |
+| List `GET /api/reports` | `report:list` + row filter | Counts, pagination, and rows match |
+| GraphQL `report(id)` | Object resolver + nested fields | No nested object/field leaks |
+| Widget `GET /dashboard/report-preview` | Widget subject/tenant scope | Entering dashboard alone is insufficient |
+| Prefetch/data loader | Same policy as target route | Forbidden data never fetched into cache |
+| Export/download | Export/file permission, tenant, object/field | File contains no out-of-scope data |
+| Command PATCH/approve | Action permission + conditional write | Deny produces zero side effects |
 
-## 20. Bài tập tình huống: Một dashboard bị lộ dữ liệu dù nút đã ẩn
+## 20. Case Study Exercise: A Dashboard Leaking Data Despite Hidden Buttons
 
-Ứng dụng SaaS phục vụ hai tenant `north` và `south`. Người dùng Mai là `editor` ở north và `viewer` ở south. Các report:
+A SaaS application serves two tenants `north` and `south`. User Mai is `editor` in north and `viewer` in south. Reports:
 
-| Report | Tenant | Owner | Classification | Trạng thái |
+| Report | Tenant | Owner | Classification | Status |
 |---|---|---|---|---|
 | `N-101` | north | Mai | internal | draft |
 | `N-102` | north | Nam | internal | draft |
 | `N-103` | north | Mai | restricted | locked |
 | `S-201` | south | Mai | internal | draft |
 
-Mai chưa có clearance restricted. Nam không chia sẻ N-102 cho Mai. Ứng dụng có:
+Mai lacks `restricted` clearance. Nam has not shared N-102 with Mai. The app exposes:
 
 ```http
 GET   /tenants/:tenantId/reports/:reportId
@@ -992,53 +992,53 @@ PATCH /api/reports/:reportId
 POST  /api/reports/:reportId/export
 ```
 
-Frontend ẩn menu báo cáo nếu thiếu `report:list` và ẩn nút sửa nếu thiếu `report:update`. Nhưng SSR loader lấy:
+The frontend hides the Reports menu when `report:list` is absent and hides the Edit button when `report:update` is absent. However, the SSR loader runs:
 
 ```ts
-// Cố ý có lỗi để phân tích.
+// Intentionally flawed for analysis.
 async function loadReportPage(req: WebRequest) {
   const report = await db.reports.findById(req.params.reportId);
   return {
-    report, // entity đầy đủ
+    report, // full entity
     canUpdate: req.user.roles.includes("editor"),
   };
 }
 ```
 
-Ngoài ra, app cache kết quả view theo `["report", reportId]`, và khi switching tenant, những request đang chạy không được gắn generation.
+Additionally, the app caches view results under `["report", reportId]`, and during tenant switching, in-flight requests are not tagged with a generation.
 
-**Yêu cầu phân tích:**
+**Analysis tasks:**
 
-1. Chỉ ra khác biệt giữa **permission trang**, **object-level của report**, **field-level**, **action update/export** và **tenant context** trong ví dụ.
-2. Nếu Mai thử N-101, N-102, N-103, S-201 ở tenant north và south, server phải xem xét điều kiện gì trước khi tạo HTML? Những report nào có thể đọc theo chính sách giả định?
-3. Vì sao `findById` không có tenant predicate và `roles.includes("editor")` toàn cục là nguy hiểm?
-4. Nếu template không render `financeEstimateMinor` nhưng SSR state chứa raw `report`, có bị rò rỉ hay không? Hãy nêu cách kiểm tra HTML source/Network.
-5. Đề xuất chữ ký `ReportViewService.loadDetail(ctx, reportId)` với context đã xác minh, truy vấn đúng tenant và một DTO allowlist.
-6. Thiết kế cách cache key, TTL/invalidation và generation để không dùng nhầm report giữa north/south hoặc sau khi owner/role đổi.
-7. Nếu Mai mở form N-101, sau đó report bị chuyển owner rồi Mai bấm Save, API PATCH và SQL cần kiểm lại những điều kiện nào?
-8. Liệt kê những test cho route trực tiếp, prefetch, GraphQL/widget, list/count, download, tenant switching, role revoke, 403/404 và PIP timeout.
-9. Giải thích vì sao sửa UI bằng cách thêm `disabled` vào nút Update không phải là bản vá authorization.
+1. Point out the differences between **page permission**, **report object-level**, **field-level**, **update/export actions**, and **tenant context** in this example.
+2. If Mai accesses N-101, N-102, N-103, and S-201 in tenants north and south, what conditions must the server check before producing HTML? Which reports are readable under the assumed policy?
+3. Why are an un-tenant-scoped `findById` and a global `roles.includes("editor")` dangerous?
+4. If the template does not render `financeEstimateMinor` yet SSR state contains raw `report`, does a leak occur? Explain how to inspect HTML source/Network.
+5. Propose a `ReportViewService.loadDetail(ctx, reportId)` signature using a verified context, tenant-scoped query, and an allowlisted DTO.
+6. Design cache keys, TTL/invalidation, and generations so reports are never mixed between north/south or after owner/role changes.
+7. If Mai opens form N-101, ownership transfers, and then Mai clicks Save, what conditions must the PATCH API and SQL re-verify?
+8. List tests for direct routes, prefetch, GraphQL/widgets, list/counts, downloads, tenant switching, role revocation, 403/404, and PIP timeouts.
+9. Explain why "fixing" the UI by adding `disabled` to the Update button is not an authorization patch.
 
-**Gợi ý:** N-101 là trường hợp có thể Permit đọc/sửa nếu action/permission và context còn hợp lệ; N-102 thiếu object grant; N-103 yêu cầu clearance restricted nên Deny; S-201 thuộc south và Mai chỉ có viewer tại south — có thể đọc khi permission và object policy cho phép nhưng không được sửa. HTML/hydration phải dùng DTO đã được lọc, không chứa raw entity. Việc chuyển tenant phải phân vùng cache và chặn response cũ ghi vào màn hình mới. Mỗi action API được authorize lại, không tin capability do UI gửi.
+**Hint:** N-101 may be Permitted for read/edit if actions/permissions and context remain valid; N-102 lacks an object grant; N-103 requires `restricted` clearance so it is Denied; S-201 belongs to south where Mai is only a viewer—readable if permissions and object policy allow, but not editable. HTML/hydration must use a filtered DTO containing no raw entity. Tenant switching must partition caches and discard stale responses targeting the new screen. Every action API re-authorizes, never trusting UI-submitted capabilities.
 
-## 21. Checklist triển khai và ghi nhớ
+## 21. Deployment Checklist and Takeaways
 
-Khi đưa một view hoặc route web mới vào production:
+When shipping a new view or web route to production:
 
-1. **Biết chính xác view phục vụ action gì:** route, data loader, widget, tab, nested resource, API và command phát sinh đều có policy rõ.
-2. **Không nhầm đăng nhập với quyền xem:** authentication xác định actor, còn authorization quyết định xem trang/dữ liệu nào.
-3. **Server chịu trách nhiệm:** UI route guard, menu và nút chỉ giúp UX; SSR, API, GraphQL, service PEP và repository phải thực thi quyền.
-4. **Tenant và object thật được xác minh:** không tin ID, owner, role, tenant hoặc `canView` từ browser; query có tenant/ACL rõ.
-5. **Field-level projection trước khi serialize:** chỉ đưa DTO đã được cấp quyền vào template/SSR/JSON/hydration, không dùng CSS ẩn bí mật.
-6. **List/count/search/sort đúng scope:** filter những row/field được phép trước khi phân trang và tính aggregate khi policy đòi hỏi.
-7. **Widget, nested view, prefetch có PEP:** quyền vào parent/dashboard không tự mở mọi fragment hoặc child.
-8. **Action kiểm lại ở server:** edit/approve/export/download là permission riêng, không dùng `canUpdate` cũ của UI thay quyết định; mutation dùng conditional write.
-9. **Cache không trộn subject/tenant:** HTML/JSON/cache/CDN có scope và TTL; client reset khi tenant/target đổi và bỏ response generation cũ.
-10. **Fail closed nếu thiếu dữ kiện:** session/role/ACL/PDP lỗi không tạo `Permit`, response lỗi không chứa report/metadata trái quyền.
-11. **Chú ý ranh giới trình duyệt:** CSRF cho mutation cookie-based, URL/redirect an toàn, HTML escaping và không để dữ liệu nhạy cảm trong hidden inputs.
-12. **Audit hai bước:** quyết định truy cập view và kết quả gửi dữ liệu, rồi audit action riêng; không log token hoặc raw data.
-13. **Kiểm thử tất cả các đường tải view:** SSR, SPA loader, JSON API, GraphQL, widget, prefetch, export và route alias với cả case Permit và Deny.
-14. **Kiểm tra dữ liệu thực:** đọc HTML source/network, pagination/count, cache và DB side effects; không chỉ nhìn màn hình hay mã HTTP.
-15. **Rà soát khi thêm field hoặc widget:** thay đổi schema, role/permission, chủ sở hữu hoặc feature flag có thể tạo đường lộ dữ liệu mới.
+1. **Know exactly which action the view serves:** routes, data loaders, widgets, tabs, nested resources, APIs, and triggered commands all have explicit policies.
+2. **Never confuse login with view access:** authentication identifies the actor, while authorization decides which pages/data may be seen.
+3. **Server bears responsibility:** UI route guards, menus, and buttons aid UX; SSR, APIs, GraphQL, service PEPs, and repositories must enforce permissions.
+4. **Verify real tenant and object:** never trust IDs, owners, roles, tenants, or `canView` from the browser; scope queries explicitly by tenant/ACL.
+5. **Project fields before serialization:** pass only authorized DTOs into templates/SSR/JSON/hydration; never hide secrets via CSS.
+6. **Scope lists/counts/searches/sorts:** filter allowed rows/fields prior to pagination and computing aggregates when policy requires.
+7. **Widgets, nested views, and prefetches have PEPs:** entering a parent/dashboard does not unlock every fragment or child.
+8. **Actions recheck on the server:** edit/approve/export/download are distinct permissions, never using stale UI `canUpdate` as decisions; mutations use conditional writes.
+9. **Caches never mix subjects/tenants:** HTML/JSON/CDN caches have scope and TTL; client resets on tenant/target change and drops stale generation responses.
+10. **Fail closed when facts are missing:** session/role/ACL/PDP errors never produce `Permit`, and error responses contain no unauthorized reports/metadata.
+11. **Mind browser boundaries:** CSRF for cookie-based mutations, safe URLs/redirects, HTML escaping, and no sensitive data in hidden inputs.
+12. **Two-step auditing:** log view access decisions and data delivery outcomes, plus separate action audits; never log tokens or raw data.
+13. **Test all view-loading paths:** SSR, SPA loaders, JSON APIs, GraphQL, widgets, prefetches, exports, and route aliases with both Permit and Deny cases.
+14. **Inspect real data:** examine HTML source/network, pagination/counts, caches, and DB side effects—not just visible screens or HTTP codes.
+15. **Review whenever adding fields or widgets:** schema, role/permission, ownership, or feature flag changes can introduce new data-leak paths.
 
-**Ghi nhớ:** **View authorization không phải chỉ ẩn hay hiện một component.** Một view an toàn chỉ được render khi actor có quyền vào chức năng và quyền trên **đúng tài nguyên, tenant và ngữ cảnh**, đồng thời mọi row/field trong HTML, hydration, JSON, widget và prefetch đều được lọc **ở server trước khi gửi**. Capability của UI chỉ phản ánh quyền tại thời điểm dựng trang, không thay thế kiểm tra của action API. Kết hợp PEP/PDP/PIP, default deny, DTO allowlist, data scoping, cache isolation và kiểm thử các đường truy cập trực tiếp giúp ngăn BOLA/IDOR lẫn rò rỉ dữ liệu web.
+**Key takeaway:** **View authorization is not merely showing or hiding a component.** A view is securely rendered only when the actor holds permission for the feature and permission on the **exact resource, tenant, and context**, with every row/field in HTML, hydration, JSON, widgets, and prefetches filtered **on the server before transmission**. UI capabilities reflect permissions at render time only and never replace action API checks. Combining PEP/PDP/PIP, default deny, DTO allowlists, data scoping, cache isolation, and direct-access testing prevents both BOLA/IDOR and web data leaks.

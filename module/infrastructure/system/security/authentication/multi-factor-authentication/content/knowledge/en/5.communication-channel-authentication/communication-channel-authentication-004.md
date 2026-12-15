@@ -1,318 +1,318 @@
-# MFA fatigue, đối chiếu số và ngữ cảnh yêu cầu phê duyệt
+# MFA Fatigue, Number Matching, and Approval Request Context
 
-## 1. Một lần nhấn Approve nhầm có thể làm mất tác dụng của MFA
+## 1. One accidental Approve tap can defeat MFA
 
-Một nhân viên nhận liên tục thông báo trên điện thoại: *Có yêu cầu đăng nhập. Approve hay Deny?* Người này không hề đăng nhập, nhưng thông báo cứ xuất hiện cả lúc họ đang làm việc và nửa đêm. Sau nhiều lần từ chối, họ nhấn **Approve** để ngừng bị làm phiền. Tài khoản có MFA vẫn có thể bị chiếm.
+An employee receives repeated notifications on their phone: *Sign-in request. Approve or Deny?* They are not signing in at all, yet alerts keep popping up during work and at midnight. After rejecting several times, they tap **Approve** just to stop the harassment. An account with MFA can still be compromised.
 
-Đó là **MFA fatigue** (*mệt mỏi vì yêu cầu MFA*), còn gọi là **push bombing** hoặc **push notification spam**. Kẻ tấn công cố tình tạo nhiều yêu cầu xác thực phụ cho đến khi người dùng chấp thuận nhầm, tưởng đó là yêu cầu hợp lệ hoặc làm theo lời một người giả mạo nhân viên hỗ trợ.
+That is **MFA fatigue**, also called **push bombing** or **push notification spam**. An attacker deliberately generates repeated secondary authentication requests until the user accidentally approves, assumes it is legitimate, or follows instructions from someone impersonating support staff.
 
-Trong chương **Xác thực qua kênh liên lạc**, bài này giải thích ba lớp phòng vệ liên quan trực tiếp:
+In the **Communication Channel Authentication** chapter, this lesson explains three directly related defensive layers:
 
-1. **Chống MFA fatigue:** giới hạn và phát hiện việc gửi yêu cầu push bất thường, không để một kẻ tấn công quấy rối vô hạn.
-2. **Đối chiếu số (number matching):** buộc người dùng chủ động chuyển một số/thử thách từ phiên đăng nhập sang ứng dụng xác thực, thay vì nhấn Approve mù quáng.
-3. **Ngữ cảnh yêu cầu phê duyệt:** hiển thị rõ tài khoản, dịch vụ, thao tác, thiết bị và thông tin phiên để người dùng biết *mình có khởi tạo yêu cầu này hay không*.
+1. **Countering MFA fatigue:** rate-limiting and detecting abnormal push requests so an attacker cannot harass indefinitely.
+2. **Number matching:** forcing the user to actively transfer a number/challenge from the sign-in session into the authenticator app, instead of blindly tapping Approve.
+3. **Approval request context:** clearly displaying the account, service, action, device, and session details so the user knows *whether they initiated the request*.
 
-Đích đến không chỉ là giảm số thông báo. Hệ thống phải bảo đảm **yêu cầu được chấp thuận có liên hệ với hành động do chính người dùng khởi tạo**, đồng thời không nhầm các biện pháp giảm rủi ro với **MFA chống phishing** theo chuẩn mật mã.
+The goal is not merely reducing notification counts. The system must ensure **the approved request corresponds to an action initiated by the user themselves**, while not confusing risk-reduction measures with cryptographically **phishing-resistant MFA**.
 
-**Phạm vi:** Bài học áp dụng cho bảo mật xác thực nói chung, không phụ thuộc ngôn ngữ lập trình, ứng dụng hay một nhà cung cấp MFA cụ thể.
+**Scope:** This lesson applies to general authentication security, independent of programming language, application, or any specific MFA vendor.
 
-## 2. Push MFA hoạt động thế nào?
+## 2. How does Push MFA work?
 
-Trong mô hình phổ biến, sau khi người dùng nhập mật khẩu hoặc hoàn thành bước đăng nhập ban đầu, **verifier/nhà cung cấp danh tính (IdP)** gửi một thông báo đến ứng dụng xác thực đã đăng ký. Ứng dụng liên hệ với verifier qua kênh được bảo vệ để gửi quyết định. Hai thiết bị có thể là máy tính và điện thoại, hoặc cả hai kênh có thể nằm trên một điện thoại tùy thiết kế.
+In the common model, after the user enters a password or completes the initial sign-in step, the **verifier/identity provider (IdP)** sends a notification to the registered authenticator app. The app contacts the verifier over a protected channel to submit the decision. The two devices may be a computer and a phone, or both channels may reside on one phone depending on design.
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng
-    participant B as Trình duyệt/phiên đăng nhập
+    participant U as User
+    participant B as Browser/Sign-in Session
     participant V as Verifier/IdP
-    participant A as Ứng dụng xác thực
-    U->>B: Khởi tạo đăng nhập
-    B->>V: Yêu cầu xác thực
-    V-->>A: Gửi thông báo xác minh
-    A-->>U: Hiển thị yêu cầu và ngữ cảnh
-    U->>A: Kiểm tra rồi chấp thuận/từ chối
-    A->>V: Phản hồi qua kênh đã xác thực
-    V-->>B: Hoàn thành hoặc từ chối phiên
+    participant A as Authenticator App
+    U->>B: Initiate sign-in
+    B->>V: Request authentication
+    V-->>A: Send verification notification
+    A-->>U: Display request and context
+    U->>A: Review then approve/deny
+    A->>V: Respond over authenticated channel
+    V-->>B: Complete or reject session
 ```
 
-**Kênh thứ hai (out-of-band)** phải được gắn với đúng authenticator và được bảo vệ; một thông báo hiển thị trên điện thoại không tự chứng minh người đang dùng trình duyệt chính là chủ tài khoản. Nếu ứng dụng chỉ gửi nút **Approve/Deny** không yêu cầu người dùng chứng minh liên hệ với phiên đăng nhập, cơ chế dễ bị phê duyệt vô thức.
+The **second channel (out-of-band)** must be bound to the right authenticator and protected; a notification appearing on a phone does not automatically prove the person using the browser is the account owner. If the app only sends **Approve/Deny** buttons without requiring the user to prove association with the sign-in session, the mechanism is vulnerable to mindless approval.
 
-| Thành phần | Điều hệ thống cần biết | Điều không được mặc nhiên suy ra |
+| Component | What the system needs to know | What must not be assumed |
 |---|---|---|
-| Phiên đăng nhập | Tài khoản, dịch vụ, thử thách, thời gian phát sinh | Người sở hữu tài khoản đang trực tiếp yêu cầu |
-| Thiết bị nhận push | Authenticator đã đăng ký, kênh xác thực thiết bị | Thiết bị không bị mất hoặc bị điều khiển |
-| Thao tác Approve | Người trên thiết bị đã xác nhận một yêu cầu | Người đó đã kiểm tra đúng phiên và đúng mục đích |
-| Ngữ cảnh vị trí/IP | Một số dấu hiệu nhận biết nguồn yêu cầu | Vị trí chính xác hoặc bằng chứng nhận dạng tuyệt đối |
+| Sign-in session | Account, service, challenge, creation time | The account owner is directly making the request |
+| Push-receiving device | Registered authenticator, device auth channel | Device has not been lost or remotely controlled |
+| Approve action | Someone on the device confirmed a request | That person checked the right session and right purpose |
+| Location/IP context | Hints to identify request origin | Exact physical location or absolute identity proof |
 
-## 3. Kẻ tấn công tạo MFA fatigue như thế nào?
+## 3. How do attackers create MFA fatigue?
 
-Một chuỗi thường gặp là:
+A typical sequence is:
 
-1. Kẻ tấn công biết hoặc đoán được **tên tài khoản và mật khẩu**, ví dụ từ dữ liệu bị lộ hoặc phishing. Trong nhiều triển khai, điều này đủ để kích hoạt bước MFA; điều kiện cụ thể tùy hệ thống.
-2. Verifier gửi yêu cầu push đến thiết bị người dùng thực.
-3. Người dùng từ chối hoặc không phản hồi, nhưng kẻ tấn công lặp lại quá trình, có thể qua nhiều phiên đăng nhập.
-4. Thông báo dồn dập khiến người dùng mệt mỏi, bối rối hoặc nhấn chấp thuận nhầm.
-5. Một người giả danh helpdesk có thể gọi điện, nhắn tin yêu cầu *nhấn Approve để xác nhận hệ thống đã sửa lỗi*.
-6. Nếu người dùng chấp thuận, verifier có thể hoàn tất phiên đăng nhập **do kẻ tấn công khởi tạo**.
+1. The attacker knows or guesses the **username and password**, e.g., from leaked data or phishing. In many implementations, this suffices to trigger the MFA step; exact conditions depend on the system.
+2. The verifier sends a push request to the real user's device.
+3. The user denies or ignores it, so the attacker repeats the process, possibly across multiple login sessions.
+4. Repeated notifications exhaust or confuse the user, or cause an accidental approval tap.
+5. Someone impersonating helpdesk may call or message asking the user to *tap Approve to confirm the system fix*.
+6. If the user approves, the verifier may complete the sign-in session **initiated by the attacker**.
 
 ```mermaid
 flowchart TD
-    A[Kẻ tấn công có điều kiện kích hoạt MFA] --> B[Khởi tạo nhiều lần đăng nhập]
-    B --> C[Verifier gửi nhiều push tới người dùng]
-    C --> D{Người dùng xử lý thế nào?}
-    D -->|Từ chối/báo cáo| E[Không cấp quyền và phát tín hiệu cảnh báo]
-    D -->|Chấp thuận nhầm| F[Phiên của kẻ tấn công có thể được mở]
-    D -->|Bị giả mạo hỗ trợ thuyết phục| F
-    E --> G[Giới hạn, giám sát và xử lý tài khoản]
+    A[Attacker meets MFA-trigger conditions] --> B[Initiates multiple sign-ins]
+    B --> C[Verifier sends many pushes to user]
+    C --> D{How does user respond?}
+    D -->|Deny/report| E[Access denied and alert signal emitted]
+    D -->|Accidental approval| F[Attacker's session may be opened]
+    D -->|Persuaded by fake support| F
+    E --> G[Rate-limit, monitor, and remediate account]
 ```
 
-Không phải mọi thông báo liên tiếp đều là tấn công: có thể có lỗi mạng, người dùng đăng nhập nhiều thiết bị hoặc ứng dụng tự yêu cầu xác thực lại. **Tần suất bất thường là tín hiệu để xác minh**, không phải căn cứ duy nhất khẳng định người dùng bị xâm nhập. Tuy nhiên, một push **không do người dùng khởi tạo** phải được coi là đáng ngờ dù chỉ xuất hiện một lần.
+Not every consecutive notification is an attack: there can be network glitches, a user signing in on multiple devices, or an app requesting re-authentication. **Abnormal frequency is a signal to investigate**, not sole proof of compromise. However, a push **not initiated by the user** must be treated as suspicious even if it happens only once.
 
-### 3.1. Vì sao chỉ huấn luyện người dùng là chưa đủ?
+### 3.1. Why is user training alone not enough?
 
-Người dùng có thể mất tập trung, đang ngủ hoặc bị lừa bằng thông báo giả mạo hỗ trợ. Nếu hệ thống cho phép gửi hàng trăm push liên tiếp, nó đã đặt gánh nặng phòng thủ quá lớn lên người dùng. Cần kết hợp **kiểm soát ở verifier, phương thức xác thực mạnh hơn và hướng dẫn dễ hiểu**.
+Users can be distracted, asleep, or tricked by fake support messages. If a system permits sending hundreds of consecutive pushes, it places too heavy a defensive burden on the user. Combine **verifier controls, stronger authentication methods, and clear guidance**.
 
-## 4. Đối chiếu số: từ nhấn mù sang hành động có chủ đích
+## 4. Number matching: from blind tapping to deliberate action
 
-**Number matching** là một dạng xác minh trong đó phiên đăng nhập trên kênh chính hiển thị một số/thử thách, còn ứng dụng xác thực yêu cầu người dùng **nhập hoặc chuyển thông tin đó sang kênh phụ** trước khi chấp thuận.
+**Number matching** is a verification method where the sign-in session on the primary channel displays a number/challenge, and the authenticator app requires the user to **enter or transfer that information to the secondary channel** before approving.
 
-Ví dụ **chỉ để minh họa luồng, không phải mã xác thực có hiệu lực**:
+Example **solely to illustrate the flow, not a valid authentication code**:
 
 ```text
-MÀN HÌNH ĐĂNG NHẬP (kênh chính)
-  Dịch vụ: Cổng công việc
-  Số cần nhập trong ứng dụng xác thực: [bí mật thử thách mới]
+SIGN-IN SCREEN (primary channel)
+  Service: Workplace Portal
+  Number to enter in authenticator app: [fresh challenge secret]
 
-ỨNG DỤNG XÁC THỰC (kênh phụ)
-  Có yêu cầu đăng nhập Cổng công việc
-  Nhập số hiển thị trên màn hình bạn vừa dùng để đăng nhập: [      ]
-  [Xác nhận]     [Tôi không yêu cầu]
+AUTHENTICATOR APP (secondary channel)
+  Sign-in request for Workplace Portal
+  Enter the number shown on the screen where you are signing in: [      ]
+  [Confirm]     [I didn't request this]
 ```
 
-Nếu người dùng chỉ nhận thông báo bất ngờ trên điện thoại mà **không có phiên đăng nhập đang mở do chính họ khởi tạo**, họ không có số tương ứng để nhập và không nên xác nhận. Cơ chế này loại bỏ kiểu *vô tình chạm Approve* phổ biến của push đơn giản.
+If a user receives an unexpected notification on their phone with **no open sign-in session they initiated**, they have no corresponding number to enter and should not confirm. This mechanism eliminates the common *accidental Approve tap* of simple push.
 
-### 4.1. Phải chuyển thử thách, không chỉ so hai số rồi bấm Approve
+### 4.1. Must transfer the challenge, not merely compare two numbers and tap Approve
 
-Theo **NIST SP 800-63B-4 (2025)**, phương thức out-of-band dựa trên phê duyệt phải yêu cầu người dùng **chuyển một bí mật ngẫu nhiên từ kênh chính sang kênh phụ**, rồi ứng dụng gửi lại cho verifier. Việc **chỉ hiển thị cùng một số trên hai màn hình và hỏi có giống nhau không** không còn được NIST chấp nhận cho mô hình này, vì người dùng có thể bấm xác nhận mà không thực sự kiểm tra.
+Under **NIST SP 800-63B-4 (2025)**, approval-based out-of-band methods must require the user to **transfer a random secret from the primary channel to the secondary channel**, which the app sends back to the verifier. **Merely showing the same number on both screens and asking whether they match** is no longer accepted by NIST for this model, because users can tap confirm without actually checking.
 
-NIST cũng yêu cầu bí mật out-of-band được sinh ngẫu nhiên với **ít nhất sáu chữ số thập phân hoặc độ mạnh tương đương**, không được chấp nhận lại sau khi dùng, và lượt xác thực phải kết thúc trong **không quá mười phút**. Đây là các yêu cầu của mô hình cụ thể trong chuẩn; một tính năng nhà cung cấp gọi là *number matching* — kể cả màn hình chỉ yêu cầu nhập số ngắn — **không tự chứng minh toàn bộ giải pháp đáp ứng NIST AAL2**. Phải kiểm tra giao thức, bằng chứng và yêu cầu áp dụng của hệ thống.
+NIST also requires the out-of-band secret to be randomly generated with **at least six decimal digits or equivalent strength**, never accepted again after use, and the authentication turn to complete within **no more than ten minutes**. These are requirements of that specific model in the standard; a vendor feature called *number matching*—even a screen requesting a short digit entry—**does not automatically prove the entire solution meets NIST AAL2**. You must verify the protocol, evidence, and applicable system requirements.
 
-| Giao diện | Thao tác người dùng | Nhận định |
+| Interface | User action | Assessment |
 |---|---|---|
-| Push có **Approve/Deny** đơn thuần | Có thể nhấn không cần nhìn màn hình đăng nhập | Dễ bị push bombing; thiếu gắn kết chủ động |
-| Hiển thị hai số rồi hỏi **Có khớp không?** | Chỉ cần bấm Có | Vẫn có nguy cơ xác nhận vô thức; không đáp ứng cách chuyển bí mật nêu trong NIST 2025 |
-| Màn hình đăng nhập hiện số; ứng dụng bắt **nhập/chuyển số đó** | Phải có thông tin từ phiên chính | Giảm phê duyệt mù; cần kiểm chứng các yêu cầu bảo mật khác |
-| WebAuthn/FIDO2 với ràng buộc verifier | Authenticator ký thử thách cho đúng dịch vụ | Một hướng **phishing-resistant** khi triển khai đúng, khác về bản chất với push nhập số |
+| Push with plain **Approve/Deny** | Can tap without looking at the sign-in screen | Vulnerable to push bombing; lacks active binding |
+| Displays two numbers and asks **Do they match?** | Only needs to tap Yes | Still risks mindless confirmation; fails NIST 2025 secret transfer |
+| Sign-in screen shows number; app requires **entering/transferring that number** | Must obtain info from primary session | Reduces blind approval; other security requirements still need verification |
+| WebAuthn/FIDO2 with verifier binding | Authenticator signs challenge for the exact service | A **phishing-resistant** direction when properly implemented, fundamentally different from number-entry push |
 
-### 4.2. Ngay cả number matching cũng có thể bị lừa
+### 4.2. Even number matching can be tricked
 
-Kẻ tấn công điều khiển trang giả có thể tạo một phiên đăng nhập tại dịch vụ thật, nhìn thấy số mà verifier hiển thị, rồi **đọc số đó cho nạn nhân** hoặc yêu cầu nạn nhân nhập nó vào ứng dụng. Người dùng bị lừa tham gia vào phiên của kẻ tấn công; việc nhập đúng số chỉ chứng minh họ có thông tin về thử thách, không bảo đảm họ đang truy cập **đúng website**.
+An attacker controlling a fake site can open a sign-in session at the real service, see the number the verifier displays, and **read that number to the victim** or prompt the victim to type it into the app. The user is tricked into joining the attacker's session; entering the right number only proves they received the challenge info, not that they are visiting **the legitimate website**.
 
-Vì vậy, **number matching là biện pháp giảm MFA fatigue, không phải phishing-resistant MFA**. Đối với các nhóm rủi ro cao, nên ưu tiên phương thức mật mã ràng buộc với dịch vụ, như **WebAuthn/FIDO2**, cùng các biện pháp bảo vệ phiên và khôi phục tài khoản.
+Therefore, **number matching is an MFA fatigue mitigation, not phishing-resistant MFA**. For high-risk groups, prioritize cryptographic methods bound to the service, such as **WebAuthn/FIDO2**, alongside session protection and account recovery controls.
 
-## 5. Ngữ cảnh phê duyệt: người dùng cần biết mình đang cho phép điều gì
+## 5. Approval context: users need to know what they are permitting
 
-Một yêu cầu push có ích hơn khi hiển thị **thông tin đủ để người dùng đối chiếu với hành động họ vừa làm**:
+A push request is far more useful when it displays **enough information for the user to match against the action they just performed**:
 
-| Ngữ cảnh | Giá trị với người dùng | Giới hạn cần biết |
+| Context | Value to the user | Limitations to know |
 |---|---|---|
-| **Dịch vụ/ứng dụng** | Nhận biết cổng công việc, hệ thống thanh toán hay dịch vụ khác | Tên phải đến từ nguồn tin cậy, không tùy ý cho caller tự nhập để giả mạo |
-| **Tài khoản** | Phân biệt nhiều tài khoản trên cùng điện thoại | Không hiển thị thông tin nhạy cảm quá mức trên màn hình khóa |
-| **Loại hành động** | Đăng nhập, thêm authenticator, khôi phục, yêu cầu nâng quyền | Không gộp các thao tác có tác động khác nhau vào một nhãn chung |
-| **Thời gian** | Đối chiếu với thao tác vừa thực hiện | Hiển thị thời gian đúng múi giờ và tránh hiểu nhầm khi có độ trễ |
-| **Thiết bị/trình duyệt** | Nhận ra nền tảng đăng nhập bất thường | User-agent và tên thiết bị có thể không tin cậy hoặc bị giả |
-| **Vị trí gần đúng/IP** | Có thêm tín hiệu khi phiên từ khu vực lạ | VPN, proxy, mạng di động và cơ sở dữ liệu IP làm vị trí sai lệch |
-| **Thử thách đối chiếu** | Gắn xác nhận với phiên mà người dùng chủ động mở | Cần chuyển số đúng cách và xác minh phía verifier |
+| **Service/application** | Distinguishes workplace portal, payment system, or other service | Name must come from a trusted source, not arbitrary caller input to spoof |
+| **Account** | Distinguishes multiple accounts on the same phone | Do not expose excessive sensitive info on the lock screen |
+| **Action type** | Sign-in, adding an authenticator, recovery, privilege elevation | Do not lump operations with different impacts under one generic label |
+| **Time** | Match against the action just performed | Display in the right time zone and avoid confusion from delays |
+| **Device/browser** | Spot unusual sign-in platforms | User-agent and device names can be untrusted or spoofed |
+| **Approximate location/IP** | Extra signal when session comes from an unfamiliar region | VPNs, proxies, mobile networks, and IP databases skew location |
+| **Matching challenge** | Ties confirmation to the session the user actively opened | Requires proper number transfer and verifier validation |
 
-Ví dụ thông báo dễ hiểu:
+Example of a clear prompt:
 
-> **Yêu cầu đăng nhập** vào *Cổng nhân sự*, tài khoản ***@example.invalid*. Thời điểm 09:15, trình duyệt trên máy tính, vị trí ước lượng tại thành phố X. **Chỉ nhập số nếu chính bạn đang đăng nhập.** Nếu không phải bạn, chọn **Tôi không yêu cầu**.
+> **Sign-in request** for *HR Portal*, account ***@example.invalid*. Time 09:15, desktop browser, estimated location City X. **Only enter the number if you are signing in yourself.** If this isn't you, choose **I didn't request this**.
 
-Các dữ liệu trên là ví dụ hư cấu. Không in địa chỉ email đầy đủ, IP chính xác hay dữ liệu hoạt động nhạy cảm vào thông báo xuất hiện trên **màn hình khóa** nếu có người khác có thể nhìn thấy.
+The values above are fictional examples. Do not print full email addresses, exact IPs, or sensitive activity details into notifications appearing on the **lock screen** where bystanders might see them.
 
-### 5.1. Vị trí lạ là dấu hiệu, không phải bằng chứng tuyệt đối
+### 5.1. Unfamiliar location is a hint, not absolute proof
 
-Định vị từ IP có thể hiển thị quốc gia hoặc thành phố khác do **VPN công ty, mạng di động, proxy, mạng CDN hoặc cơ sở dữ liệu vị trí**. Ngược lại, kẻ tấn công ở cùng khu vực vẫn có thể đăng nhập trái phép. Người dùng nên đánh giá tổng thể: **Tôi có đang đăng nhập không? Đúng tài khoản và dịch vụ không? Thao tác có hợp lý không?**
+IP geolocation can show a different country or city due to **corporate VPNs, mobile carriers, proxies, CDNs, or IP databases**. Conversely, an attacker in the same area can still sign in without authorization. Users should assess holistically: **Am I signing in? Right account and service? Does the action make sense?**
 
-### 5.2. Ngữ cảnh không thể biến một push giả thành an toàn
+### 5.2. Context cannot make a fake push safe
 
-Tên ứng dụng quen thuộc và vị trí có vẻ đúng không chứng minh yêu cầu hợp lệ. Kẻ tấn công có thể chọn thời điểm người dùng đang làm việc, đồng thời giả mạo nhân viên hỗ trợ để tạo cảm giác yêu cầu phát sinh từ hệ thống. **Quy tắc quan trọng nhất vẫn là không phê duyệt yêu cầu mà mình không chủ động khởi tạo.**
+A familiar app name and plausible location do not prove a request is legitimate. An attacker can strike while the user is working while impersonating support staff to make the request feel routine. **The most important rule remains never approving a request you did not actively initiate.**
 
-## 6. Giới hạn kỹ thuật tại verifier: không cho spam không kiểm soát
+## 6. Technical limits at the verifier: prevent uncontrolled spam
 
-Một hệ thống được thiết kế tốt không chỉ thêm số đối chiếu vào ứng dụng; nó còn **ngăn kẻ tấn công tạo áp lực lên người dùng**.
+A well-designed system does not just add a matching number to the app; it also **prevents attackers from pressuring the user**.
 
-| Kiểm soát | Mục đích | Lưu ý thiết kế |
+| Control | Purpose | Design notes |
 |---|---|---|
-| **Giới hạn tần suất push** theo tài khoản/authenticator | Ngăn hàng chục yêu cầu trong thời gian ngắn | Giới hạn theo cửa sổ thời gian và phát hiện nhiều nguồn; không tạo khóa tài khoản vô thời hạn dễ bị lạm dụng |
-| **Chống thử sai** và phát hiện đăng nhập lặp | Ngăn đoán mật khẩu, đoán thử thách hoặc abuse API | Giới hạn phải có hiệu lực dù tạo phiên/challenge mới |
-| **Hết hạn thử thách** | Không để yêu cầu cũ được phê duyệt muộn | Đồng bộ trạng thái giữa các thành phần, chống sử dụng lại |
-| **Gắn challenge với đúng phiên và authenticator** | Không để phản hồi của phiên A hoàn thành phiên B | Chống race, replay và sai tài khoản/thiết bị |
-| **Vô hiệu hóa yêu cầu cũ khi tạo yêu cầu mới**, theo thiết kế | Giảm nhầm lẫn nhiều yêu cầu đang chờ | Không biến thao tác gửi lại thành cách vượt giới hạn thử |
-| **Nút từ chối/báo cáo** | Người dùng có hành động an toàn khi thấy yêu cầu lạ | Không đặt sát nút Approve dễ chạm nhầm; phản hồi phải tạo tín hiệu điều tra |
-| **Phát hiện bất thường** | Nhận diện nhiều nguồn, nhiều lần từ chối, giờ đăng nhập lạ | Dùng tín hiệu làm cơ sở đánh giá; tránh kết luận tự động thiếu bằng chứng |
-| **Bảo vệ enrollment/recovery** | Ngăn kẻ xấu đổi điện thoại để khỏi cần push | Xác minh lại ở mức phù hợp, thông báo và ghi audit |
+| **Push rate limiting** per account/authenticator | Prevents dozens of requests in a short span | Limit by time windows and detect multiple sources; avoid permanent account locks easily abused |
+| **Anti-brute-force** and repeated-login detection | Stops password guessing, challenge guessing, or API abuse | Limits must hold even when new sessions/challenges are created |
+| **Challenge expiration** | Prevents stale requests from being approved late | Synchronize state across components; prevent reuse |
+| **Bind challenge to exact session and authenticator** | Prevents Session A's response from completing Session B | Prevent race conditions, replay, and wrong account/device |
+| **Invalidate old request when creating new one**, per design | Reduces confusion from multiple pending requests | Do not let resend become a way to bypass attempt limits |
+| **Deny/Report button** | Gives users a safe action on unfamiliar requests | Do not place right next to Approve where mis-taps happen; response must emit investigation signal |
+| **Anomaly detection** | Spots multiple sources, repeated denials, odd login hours | Use signals as evaluation input; avoid automated verdicts lacking evidence |
+| **Protect enrollment/recovery** | Stops attackers from swapping phones to bypass push | Risk-appropriate re-verification, notifications, and audit logs |
 
-NIST SP 800-63B-4 nêu rằng verifier gửi push **nên đặt giới hạn hợp lý về tần suất hoặc tổng số thông báo** kể từ lần xác thực thành công gần nhất. Chuẩn không quy định một con số duy nhất dùng cho mọi dịch vụ. **Ngưỡng thực tế phải dựa vào threat model, tần suất sử dụng và thử nghiệm**, không tuyên bố một ví dụ do nhóm tự đặt là yêu cầu bắt buộc của NIST.
+NIST SP 800-63B-4 states that verifiers sending pushes **should place reasonable limits on the rate or total number of notifications** since the last successful authentication. The standard does not prescribe one universal number for every service. **Actual thresholds must be based on threat model, usage frequency, and testing**, rather than claiming an arbitrary team example is a mandatory NIST figure.
 
-### 6.1. Chống trùng và chống đua trạng thái
+### 6.1. Preventing duplicates and state races
 
-Nếu hai yêu cầu nhận cùng phản hồi hoặc được xác minh đồng thời ở hai verifier khác nhau, chỉ **đúng phiên và đúng thử thách chưa dùng** được hoàn tất. Kiểm tra một trường `approved = false` rồi cập nhật sau theo cách không nguyên tử có thể tạo lỗi race. Khi triển khai phân tán, trạng thái challenge và việc ghi nhận **đã tiêu thụ** phải đủ nhất quán giữa các máy xử lý.
+If two requests receive the same response or are verified concurrently on two different verifiers, only **the exact pending session and unused challenge** may complete. Checking `approved = false` and updating later non-atomically creates race bugs. In distributed deployments, challenge state and marking **consumed** must be sufficiently consistent across processing nodes.
 
-### 6.2. Một quy tắc phát hiện minh họa
+### 6.2. Illustrative detection rule
 
 ```text
-IF một tài khoản có nhiều push bị từ chối/hết hạn trong thời gian ngắn
-AND tiếp tục có push đến cùng thiết bị hoặc từ nhiều phiên lạ
-THEN giảm/ngừng gửi push theo chính sách, yêu cầu kiểm tra bổ sung,
-     thông báo chủ tài khoản qua kênh tin cậy và tạo tín hiệu giám sát.
+IF an account has multiple denied/expired pushes in a short window
+AND pushes continue to the same device or from multiple unfamiliar sessions
+THEN throttle/stop sending pushes per policy, require additional checks,
+     notify account owner via trusted channel, and emit monitoring alert.
 
-Ngưỡng, thời gian và phản ứng là giá trị tổ chức phải tự thử nghiệm.
+Thresholds, windows, and responses are values the organization must test itself.
 ```
 
-Không cấu hình *hễ bị từ chối hai lần thì khóa tài khoản mãi mãi*: kẻ tấn công có thể lợi dụng để gây **từ chối dịch vụ** cho người dùng hợp pháp. Hãy kết hợp giảm tần suất, chống lặp từ nguồn tấn công, hỗ trợ khôi phục an toàn và quan sát liên tục.
+Do not configure *two denials lock the account permanently*: attackers can exploit that to cause **denial of service** for legitimate users. Combine rate reduction, source-level anti-repeat controls, safe recovery support, and continuous monitoring.
 
-## 7. Quy trình an toàn cho người dùng khi nhận thông báo
+## 7. Safe user workflow when receiving notifications
 
-### 7.1. Khi chính bạn đang đăng nhập
+### 7.1. When you are signing in yourself
 
-1. Kiểm tra **đúng website/ứng dụng** do bạn chủ động mở, không bắt đầu từ một liên kết bất ngờ.
-2. Xem đúng **tài khoản, dịch vụ và loại yêu cầu** trên ứng dụng xác thực; vị trí/thiết bị chỉ là dấu hiệu bổ sung.
-3. Nếu có number matching, **lấy số từ chính phiên đăng nhập của mình** và chuyển vào ứng dụng, không lấy số do người khác gọi điện hoặc nhắn tin gửi đến.
-4. Chỉ chấp thuận nếu **bạn vừa thực hiện thao tác tương ứng**. Nếu có điều gì sai, từ chối và kiểm tra lại đường đăng nhập.
+1. Verify you are on the **exact website/app** you actively opened, not starting from an unexpected link.
+2. Check the exact **account, service, and request type** in the authenticator app; location/device are only supplementary hints.
+3. If number matching is present, **take the number from your own sign-in session** and enter it into the app—never a number sent by someone calling or texting you.
+4. Approve only if **you just initiated the corresponding action**. If anything looks off, deny and inspect your sign-in path.
 
-### 7.2. Khi bạn không hề đăng nhập
+### 7.2. When you are not signing in at all
 
-1. **Không Approve, không nhập số**, kể cả khi thông báo cứ lặp lại hoặc người tự xưng là helpdesk yêu cầu.
-2. Chọn **Deny/Tôi không yêu cầu/Báo cáo** nếu ứng dụng hỗ trợ, theo đúng hướng dẫn của tổ chức.
-3. Đăng nhập vào trang tài khoản **bằng địa chỉ tin cậy do bạn tự truy cập** để xem lịch sử đăng nhập và phiên đang mở, nếu an toàn.
-4. Báo cho bộ phận an ninh/hỗ trợ qua **kênh đã biết trước**, không gọi số hoặc truy cập liên kết trong tin nhắn đáng ngờ.
-5. Nếu nghi mật khẩu lộ, đổi mật khẩu bằng thiết bị đáng tin, kiểm tra phiên và authenticator đã đăng ký; với bằng chứng chiếm tài khoản, yêu cầu thu hồi phiên theo quy trình.
+1. **Do not Approve, do not enter numbers**, even if notifications repeat or someone claiming to be helpdesk asks.
+2. Choose **Deny/I didn't request this/Report** if supported, following organizational guidance.
+3. Sign into your account page **using a trusted bookmark/address you navigate to yourself** to review sign-in history and open sessions, if safe.
+4. Report to security/support via a **previously known channel**; do not call numbers or open links in suspicious messages.
+5. If password exposure is suspected, change your password from a trusted device, check open sessions and registered authenticators; if account compromise is evidenced, request session revocation per procedure.
 
-**Một push bất ngờ không tự chứng minh mật khẩu đã bị lộ**, vì điều kiện tạo push tùy cách dịch vụ triển khai. Tuy nhiên, nó đủ nghiêm trọng để người dùng **không chấp thuận và báo cáo**; phía vận hành cần điều tra căn cứ cụ thể.
+**An unexpected push does not automatically prove the password leaked**, because push-trigger conditions depend on service implementation. Still, it is serious enough for the user to **deny and report**; operations should investigate the concrete evidence.
 
-### 7.3. Khi người hỗ trợ yêu cầu đọc số hoặc nhấn Approve
+### 7.3. When support staff ask to read a number or tap Approve
 
-Không làm theo. Nhân viên hỗ trợ hợp lệ **không cần** bạn chấp thuận một đăng nhập lạ hoặc đọc thử thách MFA để 'dừng spam', 'cập nhật bảo mật' hay 'xác minh danh tính qua cuộc gọi'. Chủ động liên hệ kênh hỗ trợ chính thức để xác minh; nếu tổ chức có quy trình hỗ trợ đặc biệt, nó phải được mô tả và bảo vệ riêng, không dựa vào việc người dùng nhường quyền xác thực.
+Do not comply. Legitimate support staff **never need** you to approve an unfamiliar sign-in or read an MFA challenge to "stop spam," "apply a security update," or "verify identity over the phone." Proactively contact official support channels to verify; if an organization has a special support procedure, it must be documented and separately protected, never relying on the user surrendering authentication authority.
 
-## 8. Vì sao number matching không thay thế phương thức chống phishing?
+## 8. Why does number matching not replace phishing-resistant methods?
 
-| Phương thức | Giảm phê duyệt vô thức? | Chống phishing/relay theo giao thức? | Nhận định |
+| Method | Reduces mindless approval? | Protocol-level phishing/relay resistance? | Assessment |
 |---|---|---|---|
-| Push **Approve/Deny** | Thấp | Không | Dễ bị MFA fatigue |
-| Push + **nhập số đối chiếu** | Tốt hơn | **Không** | Giảm push bombing, nhưng kẻ tấn công có thể dẫn nạn nhân chuyển số |
-| Push + ngữ cảnh ứng dụng/vị trí | Tốt hơn nếu người dùng đọc kỹ | **Không** | Ngữ cảnh giúp phát hiện bất thường, không ràng buộc origin |
-| TOTP nhập tay | Không có push để spam, nhưng vẫn là mã chuyển tay | **Không** | Bớt một kiểu fatigue, còn bị phishing thời gian thực |
-| **WebAuthn/FIDO2** với cấu hình phù hợp | Không dùng luồng Approve push thông thường | **Có** | Challenge được xác minh với đúng bên xác minh/RP ID, giảm AiTM phishing |
+| Push **Approve/Deny** | Low | No | Vulnerable to MFA fatigue |
+| Push + **number entry matching** | Better | **No** | Reduces push bombing, but attacker can guide victim to transfer number |
+| Push + app/location context | Better if user reads carefully | **No** | Context helps spot anomalies, does not bind origin |
+| Manual TOTP entry | No push to spam, but still manual code transfer | **No** | Avoids push fatigue, still vulnerable to real-time phishing |
+| **WebAuthn/FIDO2** properly configured | Does not use typical Approve push flow | **Yes** | Challenge verified against exact verifier/RP ID, mitigating AiTM phishing |
 
-Theo NIST SP 800-63B-4, **AAL2 phải cung cấp một phương thức chống phishing**, dù việc bắt buộc người dùng sử dụng nó ở mọi phiên AAL2 còn tùy yêu cầu chuẩn cho từng nhóm và chính sách tổ chức. **AAL3 bắt buộc phương thức đáp ứng chống phishing** cùng các yêu cầu về authenticator và khóa không xuất được. Vì vậy, number matching không nên được quảng bá như một cách tự đạt AAL3 hoặc thay thế FIDO2 trong những trường hợp chính sách bắt buộc chống phishing.
+Under NIST SP 800-63B-4, **AAL2 must offer a phishing-resistant option**, though whether users must use it in every AAL2 session depends on standard requirements for each group and organizational policy. **AAL3 mandates a phishing-resistant method** alongside non-exportable key and authenticator requirements. Therefore, number matching should not be promoted as automatically achieving AAL3 or replacing FIDO2 where policy mandates phishing resistance.
 
-Để giảm rủi ro chiếm cookie sau khi MFA đã hoàn tất, còn cần bảo vệ phiên đăng nhập, phát hiện thiết bị lạ và xác thực lại/step-up cho thao tác nhạy cảm. **MFA tại login không làm một session bị đánh cắp tự trở nên vô hiệu.**
+To reduce cookie theft after MFA completes, you also need session protection, unknown-device detection, and re-authentication/step-up for sensitive actions. **MFA at login does not automatically neutralize a stolen session.**
 
-## 9. Tình huống vận hành và cách xử lý
+## 9. Operational scenarios and handling
 
-### Tình huống A — Nửa đêm có mười thông báo push
+### Scenario A — Ten push notifications at midnight
 
-Nhân viên không đăng nhập nhưng điện thoại liên tục rung. Họ chọn từ chối một số lần, rồi băn khoăn có nên chấp nhận một lần để dừng thông báo.
+An employee is not signing in, yet their phone buzzes continuously. They deny several times, then wonder if approving once will make the alerts stop.
 
-**Cách đúng:** không chấp thuận; sử dụng nút báo cáo hoặc liên hệ kênh an ninh chính thức. Verifier cần giới hạn yêu cầu, theo dõi nguồn/phiên và xác minh tài khoản có dấu hiệu lộ credential hay không. Không giải quyết bằng cách để người dùng tự tắt bảo vệ toàn bộ tài khoản.
+**Right approach:** do not approve; use the report button or contact official security channels. The verifier must rate-limit requests, track source/sessions, and verify whether the primary credential shows signs of exposure. Never solve this by letting the user turn off account-wide protection.
 
-### Tình huống B — Có người gọi điện đọc số khớp với thông báo
+### Scenario B — Caller reads a number matching the notification
 
-Một người tự xưng là IT nói: *Hãy nhập số 123456 để xác nhận tài khoản đã được sửa.* Người dùng không có phiên đăng nhập chính nào do mình mở.
+Someone claiming to be IT says: *Enter 123456 to confirm your account has been fixed.* The user has no primary sign-in session open.
 
-**Cách đúng:** không nhập. **Biết được một số thử thách không chứng minh người gọi có quyền**; số đó có thể đến từ phiên do kẻ tấn công khởi tạo. Chỉ chuyển số từ phiên do chính người dùng bắt đầu trên dịch vụ tin cậy.
+**Right approach:** do not enter it. **Knowing a challenge number does not prove the caller has authority**; that number can come from a session the attacker initiated. Only transfer numbers from a session you started yourself on a trusted service.
 
-### Tình huống C — Vị trí push ở thành phố khác
+### Scenario C — Push location shows another city
 
-Người dùng vừa đăng nhập khi dùng VPN công ty, thông báo hiện một địa điểm khác. Không có tín hiệu khác đáng ngờ.
+A user signs in over corporate VPN, and the notification shows a different city. No other suspicious signals appear.
 
-**Cách đúng:** kiểm tra cả tên ứng dụng, tài khoản, hành động, thời điểm và phiên đăng nhập đang mở. Vị trí gần đúng **không quyết định một mình**. Nếu vẫn không khớp hoặc không chắc, từ chối và thực hiện lại qua đường tin cậy.
+**Right approach:** check the app name, account, action, timestamp, and open sign-in session together. Approximate location **does not decide alone**. If things still do not match or you are unsure, deny and retry through a trusted path.
 
-### Tình huống D — Phê duyệt đã nhấn nhưng người dùng nhận ra đó là yêu cầu lạ
+### Scenario D — Approval tapped before realizing it was unfamiliar
 
-Người dùng đã bấm Approve trước khi nhận ra mình không đăng nhập.
+A user tapped Approve before realizing they were not signing in.
 
-**Cách đúng:** báo sự cố ngay qua kênh chính thức, ưu tiên thu hồi phiên đáng ngờ, thay credential có nguy cơ lộ, kiểm tra thay đổi authenticator và quyền truy cập. Không chỉ đổi mật khẩu rồi coi tất cả các phiên đã bị chiếm tự động kết thúc.
+**Right approach:** report the incident immediately via official channels, prioritize revoking suspicious sessions, rotate exposed credentials, and inspect authenticator and permission changes. Do not just change the password and assume all compromised sessions automatically terminate.
 
-## 10. Trải nghiệm và khả năng tiếp cận
+## 10. User experience and accessibility
 
-Biện pháp bảo mật tốt phải cho người dùng **nhận biết và từ chối yêu cầu dễ dàng**, không tạo ra lỗi nhấn nhầm mới.
+Good security measures must make it **easy for users to recognize and reject requests**, without introducing new mis-tap errors.
 
-- Hai nút **Chấp thuận** và **Từ chối/Báo cáo** phải được phân biệt bằng cả chữ, bố cục và trạng thái, không chỉ bằng màu; tránh làm nút Approve quá nổi bật khiến người dùng chạm nhầm.
-- Số đối chiếu và ngữ cảnh phải đọc được với **screen reader**, hiển thị rõ ở cỡ chữ/phóng to phù hợp, hỗ trợ thao tác bằng bàn phím hoặc công cụ trợ năng trên thiết bị hỗ trợ.
-- Không đặt thời gian nhập số quá gấp khiến người dùng phải đoán hoặc chấp thuận vội. **Thời hạn bảo mật vẫn cần giới hạn**, nên UX phải hỗ trợ bắt đầu lại khi hết hạn.
-- Nếu cùng một điện thoại vừa là kênh đăng nhập vừa nhận push, thiết kế đường quay lại để người dùng kiểm tra số; không yêu cầu họ ghi nhớ lượng thông tin không cần thiết.
-- Khi mất mạng, không nhận được push hoặc không dùng được điện thoại, cần **authenticator dự phòng đã đăng ký đủ mức bảo đảm** hoặc quy trình khôi phục có kiểm soát. Không dùng lối 'tắt MFA' tức thời.
-- Giảm *notification fatigue* bằng giới hạn tần suất ở phía dịch vụ, không đặt toàn bộ trách nhiệm lên việc người dùng phải đọc kỹ từng thông báo.
+- **Approve** and **Deny/Report** buttons must be distinguished by text, layout, and state—not color alone; avoid making Approve overly prominent in a way that invites accidental taps.
+- Matching numbers and context must be readable by **screen readers**, clear at appropriate font sizes/zoom, and operable via keyboard or assistive tools on supported devices.
+- Do not make the number-entry timeout so short that users rush or guess. **Security timeouts remain necessary**, so UX must support cleanly restarting upon expiration.
+- If the same phone is both the login channel and push receiver, design a smooth path back to check the number without forcing users to memorize unnecessary information.
+- When offline, missing pushes, or unable to use a phone, provide a **registered backup authenticator of sufficient assurance** or a controlled recovery process. Never offer instant "turn off MFA" shortcuts.
+- Reduce *notification fatigue* with service-side rate limiting rather than putting all responsibility on users carefully reading every alert.
 
-Trong ứng dụng triển khai thật, một số luồng **đăng nhập và phê duyệt trên cùng thiết bị** có thể thay cách hiển thị số bằng giao diện khác. Điều đó **không có nghĩa mọi luồng Approve/Deny đều tương đương number matching hoặc đáp ứng NIST**; cần kiểm chứng giao thức và ngoại lệ của từng nhà cung cấp/phiên bản trước khi đưa ra tuyên bố tuân thủ.
+In real deployments, some **same-device login-and-approval** flows replace number display with another UI. That **does not mean every Approve/Deny flow equals number matching or meets NIST**; verify each vendor's/version's protocol and exceptions before making compliance claims.
 
-## 11. Checklist triển khai cho đội vận hành
+## 11. Deployment checklist for operations teams
 
-| Việc cần xác minh | Bằng chứng nên có |
+| Item to verify | Evidence to retain |
 |---|---|
-| Xác thực app qua kênh phụ được bảo vệ, gắn với thiết bị/tài khoản | Cấu hình authenticator, luồng enrollment đã kiểm thử |
-| Number matching là **chuyển thử thách từ phiên chính**, không chỉ xác nhận hai số khớp | Tài liệu luồng, bài test với push không có phiên chính |
-| Thử thách ngẫu nhiên, đủ độ mạnh, có hạn và chỉ dùng một lần | Thiết kế verifier, test replay/race và kiểm soát phiên |
-| Hạn chế spam push và phát hiện nhiều lần từ chối | Chính sách rate limit, log sự kiện và ngưỡng cảnh báo có căn cứ |
-| Ngữ cảnh tin cậy, hiển thị có kiểm soát | Kiểm thử ứng dụng, thời gian, vị trí/IP và bảo vệ dữ liệu trên màn hình khóa |
-| Có nút từ chối và báo cáo bất thường | Hướng dẫn người dùng, quy trình phản ứng, audit |
-| Có phương thức **phishing-resistant** khi yêu cầu | Kiểm thử WebAuthn/FIDO2, điều kiện AAL/khóa theo chuẩn áp dụng |
-| Recovery và thêm thiết bị mới không bypass MFA | Quy trình xác minh/thu hồi, thông báo thay authenticator |
-| Có phương án khi mất điện thoại, push gateway hoặc IdP gián đoạn | Bài diễn tập, backup authenticator đủ mức, runbook hỗ trợ |
-| Đáp ứng khả năng tiếp cận | Kiểm thử bàn phím, screen reader, thời hạn và thông báo lỗi |
+| App authenticates over protected secondary channel bound to device/account | Authenticator config, tested enrollment flow |
+| Number matching is **challenge transfer from primary session**, not just confirming two numbers match | Flow docs, tests with pushes lacking a primary session |
+| Challenges are random, sufficiently strong, time-limited, and single-use | Verifier design, replay/race tests, and session controls |
+| Push spam limits and multi-denial detection | Rate-limit policy, event logs, and justified alert thresholds |
+| Trusted context with controlled display | App, timestamp, location/IP tests, and lock-screen data protection |
+| Deny and anomaly-reporting buttons | User guidance, response runbook, audit |
+| **Phishing-resistant** option available where required | WebAuthn/FIDO2 tests, AAL/key conditions per applicable standard |
+| Recovery and adding new devices do not bypass MFA | Verification/revocation workflows, authenticator-change alerts |
+| Plan for lost phone, push gateway outage, or IdP disruption | Drills, sufficiently strong backup authenticators, support runbook |
+| Accessibility compliance | Keyboard, screen reader, timeout, and error-message testing |
 
-### 11.1. Chỉ số giúp phát hiện MFA fatigue
+### 11.1. Metrics to detect MFA fatigue
 
-Theo dõi **số push cho mỗi tài khoản trong từng khoảng thời gian**, tỷ lệ từ chối/hết hạn, nhiều yêu cầu song song, sự chuyển đổi từ nhiều lần từ chối sang một lần chấp thuận, phiên từ thiết bị/mạng lạ, và các thao tác thay authenticator ngay sau đăng nhập bất thường. Giữ nhật ký trong giới hạn quyền riêng tư, cho phép điều tra nhưng không in số thử thách, secret hay dữ liệu cá nhân không cần thiết.
+Track **pushes per account per time window**, denial/expiration rates, parallel requests, transitions from repeated denials to a single approval, sessions from unfamiliar devices/networks, and authenticator changes right after abnormal logins. Keep logs within privacy limits, enabling investigation without printing challenge numbers, secrets, or unnecessary personal data.
 
-Không dùng một chỉ số đơn lẻ làm bản án: nhiều lần bị từ chối có thể do người dùng thử đăng nhập khi mạng kém. Kết hợp quan sát, điều tra và phản hồi phù hợp mức độ rủi ro.
+Do not treat a single metric as a verdict: multiple denials can happen when a user tries signing in on poor connectivity. Combine observation, investigation, and risk-proportional response.
 
-## 12. Bài tập và câu hỏi tự đánh giá
+## 12. Exercises and self-assessment questions
 
-### Bài 1 — Nhận diện MFA fatigue
+### Exercise 1 — Identifying MFA fatigue
 
-Một tài khoản nhận 25 push trong vài phút khi chủ tài khoản đang ngủ. Người dùng nhấn Approve ở lần thứ 24. Hãy mô tả điểm yếu ở người dùng **và** ở hệ thống; nêu ít nhất ba biện pháp phải được thực hiện tại verifier.
+An account receives 25 pushes in a few minutes while the owner is asleep. The user taps Approve on the 24th attempt. Describe flaws on both the user **and** system sides; list at least three controls that must be enforced at the verifier.
 
-**Đáp án định hướng:** người dùng phê duyệt yêu cầu không tự khởi tạo; verifier không kiểm soát tốt tần suất và không buộc liên hệ chủ động với phiên đăng nhập. Cần rate limit, challenge chuyển số, giám sát bất thường và đường từ chối/báo cáo.
+**Suggested answer:** the user approved a request they did not initiate; the verifier failed to adequately rate-limit frequency and failed to enforce active linkage with the sign-in session. Need rate limiting, number-transfer challenges, anomaly monitoring, and deny/report paths.
 
-### Bài 2 — So sánh hai kiểu đối chiếu
+### Exercise 2 — Comparing two matching styles
 
-Thiết kế A hiển thị hai số giống nhau và yêu cầu nhấn *Có*. Thiết kế B hiển thị thử thách ở phiên đăng nhập rồi yêu cầu nhập vào ứng dụng xác thực. Kiểu nào đáp ứng cách **chuyển bí mật giữa các kênh** của NIST 2025? Vì sao?
+Design A shows two identical numbers and asks the user to tap *Yes*. Design B shows a challenge on the sign-in session and requires typing it into the authenticator app. Which meets NIST 2025's **secret transfer between channels**? Why?
 
-**Đáp án:** B. Kiểu A vẫn cho phép xác nhận vô thức; B đòi người dùng có thông tin từ phiên do mình đang thao tác. Cả B vẫn phải đáp ứng các yêu cầu khác như bí mật đủ độ mạnh, kênh xác thực, giới hạn thời gian và chống replay.
+**Answer:** B. Design A still permits mindless confirmation; B requires the user to hold info from the active session they are operating. Design B must still satisfy other requirements like sufficient secret strength, authenticated channel, timeouts, and anti-replay.
 
-### Bài 3 — Ngữ cảnh vị trí đáng tin tới đâu?
+### Exercise 3 — How trustworthy is location context?
 
-Người dùng đăng nhập khi dùng VPN; ứng dụng MFA hiện vị trí tại một khu vực khác. Người dùng có nên từ chối **chỉ vì vị trí khác**? Hãy nêu ít nhất ba thông tin cần kiểm tra.
+A user logs in over VPN; the MFA app displays a location in another region. Should the user deny **solely because the location differs**? List at least three details to check.
 
-**Đáp án định hướng:** không quyết định chỉ theo địa lý IP. Kiểm tra mình có khởi tạo phiên không, đúng dịch vụ/tài khoản/thời điểm không, và số đối chiếu có đến từ màn hình đáng tin không; khi không chắc, từ chối.
+**Suggested answer:** do not decide solely on IP geolocation. Check whether you initiated the session, whether service/account/time match, and whether the matching number came from a trusted screen; when unsure, deny.
 
-### Bài 4 — Kẻ tấn công đọc số cho nạn nhân
+### Exercise 4 — Attacker reads number to victim
 
-Một người gọi điện tự xưng hỗ trợ yêu cầu nhập số mà người đó đọc vào ứng dụng. Vì sao number matching vẫn có thể bị lạm dụng? Biện pháp nào phù hợp hơn khi mục tiêu là **chống phishing/relay**?
+A caller claiming to be support asks the user to type the number they read aloud into the app. Why can number matching still be abused? What control fits better when the goal is **phishing/relay resistance**?
 
-**Đáp án:** kẻ tấn công có thể nhìn thấy thử thách ở phiên của chính mình và lừa người dùng nhập. Number matching chống phê duyệt mù, không ràng buộc cryptographic với origin. Dùng WebAuthn/FIDO2 triển khai đúng để chống phishing, kết hợp hỗ trợ người dùng nhận diện yêu cầu lạ.
+**Answer:** the attacker can read the challenge from their own session and trick the user into entering it. Number matching prevents blind taps, not cryptographic origin binding. Use properly implemented WebAuthn/FIDO2 for phishing resistance, alongside user education on spotting unexpected requests.
 
-### Bài 5 — Cần phản ứng gì khi lỡ Approve?
+### Exercise 5 — How to respond after accidental Approve
 
-Một nhân viên vừa chấp thuận một yêu cầu lạ rồi nhận ra mình không hề đăng nhập. Hãy lập thứ tự xử lý: báo cáo, chặn phiên, kiểm tra credential và authenticator, điều tra thay đổi quyền, thông báo người bị ảnh hưởng khi cần. Vì sao đổi mật khẩu đơn lẻ chưa đủ?
+An employee just approved an unfamiliar request and realized they were not signing in. Order the response steps: reporting, blocking sessions, checking credentials and authenticators, investigating permission changes, and notifying affected parties when needed. Why is changing the password alone insufficient?
 
-**Đáp án:** một phiên đã được mở có thể tiếp tục hoạt động dù mật khẩu thay đổi, tùy hệ thống. Cần xử lý session/revocation theo IdP, đánh giá mối nguy và ghi nhận bằng chứng để ngăn tái diễn.
+**Answer:** an already-opened session may remain active even after a password change, depending on the system. Perform IdP session/revocation handling, assess impact, and preserve evidence to prevent recurrence.
 
-## 13. Tóm tắt quyết định
+## 13. Decision summary
 
-**MFA fatigue** khai thác việc người dùng bị bủa vây bởi yêu cầu phê duyệt cho một phiên **không do họ khởi tạo**. **Number matching** làm tăng sự tham gia có chủ đích bằng cách chuyển thử thách từ kênh chính sang ứng dụng; **ngữ cảnh** giúp người dùng đánh giá yêu cầu thuộc dịch vụ và thao tác nào. Cả hai cần kết hợp với **giới hạn push, chống replay, bảo vệ enrollment/recovery và phản ứng sự cố**.
+**MFA fatigue** exploits overwhelming a user with approval prompts for a session **they did not initiate**. **Number matching** increases deliberate participation by transferring a challenge from the primary channel to the app; **context** helps users evaluate which service and action the request belongs to. Both must be combined with **push rate limits, anti-replay, enrollment/recovery protection, and incident response**.
 
-Không đánh đồng những cải tiến đó với **phishing-resistant MFA**. Khi mô hình đe dọa hoặc chính sách đòi chống phishing, chọn phương thức mật mã gắn với đúng verifier, như WebAuthn/FIDO2 đáp ứng yêu cầu, thay vì chỉ nâng cấp từ nút Approve sang nhập số.
+Do not equate these improvements with **phishing-resistant MFA**. When threat models or policies require phishing resistance, choose cryptographic methods bound to the exact verifier, such as compliant WebAuthn/FIDO2, instead of merely upgrading from an Approve button to digit entry.
 
-## Tài liệu tham khảo chính thức
+## Official references
 
-- [NIST SP 800-63B-4 — Authentication and Authenticator Management (2025)](https://pages.nist.gov/800-63-4/sp800-63b.html): out-of-band authenticators/verifiers, chuyển bí mật giữa kênh, giới hạn push, thời hạn và chống replay; yêu cầu AAL.
-- [CISA — Implementing Number Matching in MFA Applications](https://www.cisa.gov/sites/default/files/publications/fact-sheet-implement-number-matching-in-mfa-applications-508c.pdf): giải thích MFA fatigue/push bombing, number matching là biện pháp giảm rủi ro trong khi chuyển sang phishing-resistant MFA.
-- [CISA — Implementing Phishing-Resistant MFA](https://www.cisa.gov/sites/default/files/2023-01/fact-sheet-implementing-phishing-resistant-mfa-508c.pdf): phân biệt push, OTP và phương thức chống phishing.
-- [OWASP — Multifactor Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html): challenge-response push, rate limit, theo dõi bất thường và chống MFA bypass.
-- [Microsoft Learn — How number matching works in Authenticator](https://learn.microsoft.com/en-us/entra/identity/authentication/how-to-mfa-number-match): ví dụ sản phẩm về number matching, gồm trường hợp cùng thiết bị có hành vi khác.
-- [Microsoft Learn — Additional context in Authenticator notifications](https://learn.microsoft.com/en-us/entra/identity/authentication/how-to-mfa-additional-context): tên ứng dụng, vị trí gần đúng và cách kết hợp với number matching.
-- [W3C — WCAG 2.2](https://www.w3.org/TR/WCAG22/): nguyên tắc hỗ trợ khả năng tiếp cận, thao tác và xác thực.
+- [NIST SP 800-63B-4 — Authentication and Authenticator Management (2025)](https://pages.nist.gov/800-63-4/sp800-63b.html): out-of-band authenticators/verifiers, secret transfer between channels, push limits, timeouts, and anti-replay; AAL requirements.
+- [CISA — Implementing Number Matching in MFA Applications](https://www.cisa.gov/sites/default/files/publications/fact-sheet-implement-number-matching-in-mfa-applications-508c.pdf): explains MFA fatigue/push bombing, positioning number matching as risk reduction while migrating to phishing-resistant MFA.
+- [CISA — Implementing Phishing-Resistant MFA](https://www.cisa.gov/sites/default/files/2023-01/fact-sheet-implementing-phishing-resistant-mfa-508c.pdf): distinguishes push, OTP, and phishing-resistant methods.
+- [OWASP — Multifactor Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html): challenge-response push, rate limits, anomaly monitoring, and preventing MFA bypass.
+- [Microsoft Learn — How number matching works in Authenticator](https://learn.microsoft.com/en-us/entra/identity/authentication/how-to-mfa-number-match): product example of number matching, including same-device behavioral differences.
+- [Microsoft Learn — Additional context in Authenticator notifications](https://learn.microsoft.com/en-us/entra/identity/authentication/how-to-mfa-additional-context): app names, approximate locations, and combining with number matching.
+- [W3C — WCAG 2.2](https://www.w3.org/TR/WCAG22/): accessibility, operability, and authentication principles.

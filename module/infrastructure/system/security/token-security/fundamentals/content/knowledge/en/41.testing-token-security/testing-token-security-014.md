@@ -1,36 +1,36 @@
-# Test multi-tenant isolation
+# Testing Multi-Tenant Isolation
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích ranh giới tenant và vì sao xác thực người dùng thành công chưa có nghĩa là người dùng được truy cập dữ liệu của mọi tenant.
-- Thiết kế test xác minh tenant context được lấy từ danh tính đã xác thực và được truyền xuyên suốt request.
-- Kiểm thử các tình huống truy cập chéo tenant ở API, database, cache, object storage, search và xử lý bất đồng bộ.
-- Phát hiện lỗi Broken Object Level Authorization (BOLA/IDOR), rò rỉ dữ liệu qua truy vấn danh sách, batch, export và cache.
-- Xây dựng test fixture nhiều tenant có dữ liệu dễ phân biệt, kiểm tra cả đường đọc, ghi và các trường hợp từ chối.
+- Explain tenant boundaries and why authenticating a user does not mean the user may access every tenant's data.
+- Design tests verifying that tenant context is derived from verified identity and propagated throughout the request.
+- Test cross-tenant access attempts across APIs, databases, caches, object storage, search, and asynchronous processing.
+- Detect Broken Object Level Authorization (BOLA/IDOR) bugs and data leaks through list queries, batch endpoints, exports, and caches.
+- Build multi-tenant test fixtures with easily distinguishable data, covering reads, writes, and denial cases.
 
-## 1. Multi-tenant isolation là gì?
+## 1. What Is Multi-Tenant Isolation?
 
-Một ứng dụng multi-tenant phục vụ nhiều tổ chức hoặc khách hàng trên cùng một hệ thống. Mỗi tenant có một không gian dữ liệu và quyền truy cập riêng. Ví dụ, Tenant A và Tenant B cùng dùng một dịch vụ quản lý đơn hàng; người dùng của A chỉ được xem và thao tác trên đơn hàng thuộc A, dù họ biết ID của đơn hàng thuộc B.
+A multi-tenant application serves multiple organizations or customers on a shared system. Each tenant has its own data partition and access controls. For example, Tenant A and Tenant B share an order management service; users in A may view and act only on orders belonging to A, even if they know the ID of an order belonging to B.
 
-**Tenant isolation** là tập hợp các kiểm soát bảo đảm một tenant không thể đọc, sửa, xóa, suy luận hoặc làm ảnh hưởng trái phép đến tài nguyên của tenant khác. Ranh giới này phải được duy trì ở mọi lớp xử lý, không chỉ tại màn hình đăng nhập hay API gateway.
+**Tenant isolation** is the set of controls ensuring one tenant cannot read, modify, delete, infer, or unlawfully affect resources belonging to another tenant. This boundary must hold across every processing layer, not merely at login screens or the API gateway.
 
-Hãy phân biệt ba câu hỏi:
+Distinguish three questions:
 
-1. **Authentication:** Request do ai gửi? Ví dụ user-17 đã được xác thực.
-2. **Tenant membership/context:** Người đó đang hoạt động trong tenant nào? Ví dụ user-17 có membership ở Tenant A.
-3. **Authorization:** Người đó có quyền thực hiện hành động nào trên tài nguyên cụ thể thuộc tenant đó? Ví dụ được đọc invoice-100 của A nhưng không được xóa invoice-100.
+1. **Authentication:** Who sent the request? E.g., `user-17` was authenticated.
+2. **Tenant membership/context:** Which tenant is that user operating within? E.g., `user-17` holds membership in Tenant A.
+3. **Authorization:** Which actions may that user perform on specific resources inside that tenant? E.g., allowed to read `invoice-100` of A, not allowed to delete `invoice-100`.
 
-Một access token hợp lệ chứng minh một số thông tin về issuer, subject, audience và quyền theo profile của token. Nó không tự động chứng minh người dùng được truy cập mọi tenant hoặc mọi object có ID mà họ gửi lên.
+A valid access token proves certain facts about issuer, subject, audience, and permissions per the token profile. It does not automatically prove the user can access every tenant or every object whose ID they submit.
 
-## 2. Xây dựng mô hình tin cậy cho tenant
+## 2. Building a Trust Model for Tenants
 
-### 2.1 Tenant ID là dữ liệu định tuyến bảo mật
+### 2.1 Tenant ID Is Security-Sensitive Routing Data
 
-Một hệ thống có thể biểu diễn tenant trong claim riêng, chẳng hạn `tenant_id`, hoặc lấy tenant context từ một membership đã được xác minh ở phía máy chủ. `tenant_id` **không phải claim chuẩn bắt buộc của JWT hay OAuth 2.0**; đây là quy ước ứng dụng cần được định nghĩa trong profile token.
+A system may represent a tenant in a custom claim such as `tenant_id`, or derive tenant context from server-side verified memberships. `tenant_id` **is not a mandatory standard claim of JWT or OAuth 2.0**; it is an application convention defined in the token profile.
 
-Ví dụ access token minh họa:
+Illustrative access token example:
 
 ~~~json
 {
@@ -43,101 +43,101 @@ Ví dụ access token minh họa:
 }
 ~~~
 
-Resource server chỉ được sử dụng `tenant_id` sau khi xác minh chữ ký, thuật toán được phép, issuer, audience, expiration và các điều kiện khác của token. Không được giải mã payload rồi tin ngay claim vì payload JWT có thể đọc được nhưng chưa chắc đã được xác thực.
+The resource server may only use `tenant_id` after verifying the signature, allowed algorithm, issuer, audience, expiration, and other token constraints. Never decode a payload and trust claims immediately, because JWT payloads are readable even when unverified.
 
-Nếu một người dùng thuộc nhiều tenant, hệ thống cần xác định rõ cách chọn tenant đang hoạt động. Một số thiết kế phát hành token riêng cho từng tenant context; thiết kế khác giữ membership và kiểm tra tenant được chọn ở phía server. Trong cả hai trường hợp, client gửi `X-Tenant-Id` hoặc tenant trong URL chỉ là **yêu cầu chọn context**, không phải bằng chứng được phép truy cập tenant đó.
+If a user belongs to multiple tenants, the system must define clearly how the active tenant is selected. Some designs issue separate tokens per tenant context; others store memberships and check the selected tenant server-side. In both cases, a client sending `X-Tenant-Id` or a tenant in the URL is only **requesting a context selection**, not proving permission to access that tenant.
 
-### 2.2 Phân biệt các định danh
+### 2.2 Distinguishing Identifiers
 
-| Giá trị | Mục đích | Cách sử dụng an toàn |
+| Value | Purpose | Safe Usage |
 | --- | --- | --- |
-| `sub` | Định danh subject trong issuer | Xác định người dùng/workload sau khi xác minh issuer |
-| `tenant_id` | Tenant context theo profile ứng dụng | Kiểm tra claim đã xác thực hoặc membership hiện hành |
-| `aud` | Resource server mà token hướng tới | Từ chối token không dành cho API hiện tại |
-| `scope` / quyền | Phạm vi hành động được cấp | Kết hợp với tenant và quyền trên object |
-| Resource ID | Định danh invoice, order, document... | Truy vấn kèm tenant predicate và kiểm tra quyền |
-| `X-Tenant-Id` | Tenant client muốn chọn | Đối chiếu với context/membership đã tin cậy; không dùng độc lập |
+| `sub` | Subject identifier within the issuer | Identify user/workload after verifying issuer |
+| `tenant_id` | Tenant context per application profile | Check verified claim or current membership |
+| `aud` | Target resource server for the token | Reject tokens not meant for the current API |
+| `scope` / permissions | Granted action bounds | Combine with tenant and object-level permissions |
+| Resource ID | Invoice, order, document identifier... | Query with tenant predicate and check permissions |
+| `X-Tenant-Id` | Tenant the client wishes to select | Validate against trusted context/membership; never trust standalone |
 
-Tenant ID không thay thế object-level authorization. Người dùng có thể thuộc Tenant A nhưng vẫn không được đọc mọi tài liệu trong A. Ngược lại, một object ID hợp lệ cũng không cho phép bỏ qua tenant boundary.
+Tenant ID does not replace object-level authorization. A user may belong to Tenant A yet still not be allowed to read every document in A. Conversely, holding a valid object ID never allows bypassing tenant boundaries.
 
-### 2.3 Quy tắc quyết định truy cập
+### 2.3 Access Decision Rule
 
-Với mỗi thao tác, quyết định cần gắn với ít nhất bốn thành phần:
+For every operation, decisions must bind at least four elements:
 
 ~~~text
 subject + activeTenant + action + resource
 ~~~
 
-Ví dụ: user-17, tenant-a, action=read, resource=invoice-100. Hệ thống phải xác minh:
+For example: `user-17`, `tenant-a`, `action=read`, `resource=invoice-100`. The system must verify:
 
-- Danh tính user-17 được xác thực.
-- Tenant A là context hợp lệ của request.
-- Invoice-100 thuộc Tenant A.
-- User-17 có quyền đọc loại tài nguyên đó.
+- `user-17`'s identity is authenticated.
+- Tenant A is a valid context for the request.
+- `invoice-100` belongs to Tenant A.
+- `user-17` has permission to read that resource type.
 
-Chỉ kiểm tra role như `USER` hoặc `ADMIN` mà không ràng buộc tenant là chưa đủ. Vai trò admin trong Tenant A không mặc nhiên là admin của Tenant B. Nếu có platform administrator toàn hệ thống, đó phải là quyền riêng, được cấp rõ ràng, giám sát và kiểm thử riêng.
+Checking only roles like `USER` or `ADMIN` without binding to tenant is insufficient. Being an admin in Tenant A does not make someone an admin in Tenant B. If a system-wide platform administrator exists, that must be a separate privilege—explicitly granted, monitored, and tested independently.
 
-## 3. Thiết kế bộ dữ liệu test có thể phát hiện rò rỉ
+## 3. Designing Test Datasets That Catch Leaks
 
-Tạo ít nhất hai tenant độc lập và dữ liệu có nội dung dễ nhận biết:
+Create at least two independent tenants with easily distinguishable data contents:
 
-| Thuộc tính | Tenant A | Tenant B |
+| Attribute | Tenant A | Tenant B |
 | --- | --- | --- |
 | Tenant ID | `tenant-a` | `tenant-b` |
 | User | `user-a1` | `user-b1` |
 | Role | `TENANT_ADMIN` | `TENANT_ADMIN` |
 | Document ID | `doc-100` | `doc-200` |
-| Marker dữ liệu | `A-SECRET-ALPHA` | `B-SECRET-BETA` |
+| Data marker | `A-SECRET-ALPHA` | `B-SECRET-BETA` |
 
-Nên có thêm trường hợp hai tenant dùng cùng một ID cục bộ nếu kiến trúc cho phép, ví dụ mỗi tenant có `document_id=42` trong schema hoặc partition riêng. Trường hợp này phát hiện lỗi truy vấn chỉ lọc theo object ID mà quên tenant ID.
+Also include a case where two tenants share the same local ID if the architecture permits it—for example, each tenant having `document_id=42` in separate schemas or partitions. This catches queries that filter only by object ID while forgetting tenant ID.
 
-Fixture cần tạo user, membership, token và dữ liệu thông qua cơ chế test rõ ràng. Không tái sử dụng token thật từ môi trường production. Khi test xong, dọn dữ liệu và cache của cả hai tenant để kết quả không phụ thuộc thứ tự chạy test.
+Fixtures must create users, memberships, tokens, and data through clear test setup mechanisms. Never reuse real production tokens. When tests finish, clean up data and caches for both tenants so test outcomes never depend on execution order.
 
-**Nguyên tắc kiểm thử:** kiểm tra bằng dữ liệu của cả A và B trong cùng một test scenario. Nếu chỉ tạo dữ liệu Tenant A, một truy vấn thiếu tenant predicate vẫn có thể vượt qua test mà không ai phát hiện.
+**Testing principle:** test using data from both A and B in the same test scenario. If you create only Tenant A data, a query missing a tenant predicate can still pass tests unnoticed.
 
-## 4. Ma trận kiểm thử cách ly tenant
+## 4. Tenant Isolation Test Matrix
 
-### 4.1 Đọc dữ liệu
+### 4.1 Reading Data
 
-| Người gọi | Tài nguyên | Kỳ vọng |
+| Caller | Resource | Expectation |
 | --- | --- | --- |
-| User A | Document A | Cho phép nếu đủ quyền |
-| User A | Document B | Từ chối hoặc trả 404 theo contract |
-| User B | Document B | Cho phép nếu đủ quyền |
-| User B | Document A | Từ chối hoặc trả 404 theo contract |
-| User A | ID không tồn tại | Trả kết quả không tồn tại theo contract |
+| User A | Document A | Allow if permissions suffice |
+| User A | Document B | Deny or return 404 per contract |
+| User B | Document B | Allow if permissions suffice |
+| User B | Document A | Deny or return 404 per contract |
+| User A | Nonexistent ID | Return not-found response per contract |
 
-Kiểm tra cả endpoint đọc một object, endpoint danh sách, tìm kiếm, thống kê, export và endpoint batch. Một API chi tiết có thể lọc đúng tenant trong khi endpoint danh sách lại trả toàn bộ dữ liệu vì thiếu điều kiện lọc.
+Test single-object read endpoints, list endpoints, search, analytics, exports, and batch endpoints. A detail endpoint might filter tenant properly while a list endpoint leaks all records because a filter was omitted.
 
-### 4.2 Ghi, sửa và xóa
+### 4.2 Creating, Updating, and Deleting
 
-Với user A, thử sửa hoặc xóa document B bằng cách thay ID trong URL/body. Hệ thống phải từ chối và dữ liệu Tenant B phải giữ nguyên. Kiểm tra thêm các field tenant do client gửi:
+Using User A, attempt to modify or delete Document B by swapping IDs in the URL/body. The system must reject it and Tenant B's data must remain intact. Also test client-supplied tenant fields:
 
-- Client A gửi body có `tenantId=tenant-b`.
-- Client A gửi path Tenant B nhưng token/context thuộc A.
-- Client A đổi tenant header sau khi đã xác thực.
-- Client A tạo object với tenant ID của B.
+- Client A sends a body containing `tenantId=tenant-b`.
+- Client A sends Tenant B in the path while token/context belongs to A.
+- Client A switches tenant headers after authentication.
+- Client A creates an object with B's tenant ID.
 
-Server phải lấy tenant từ context tin cậy, kiểm tra membership và áp policy. Không cho client ghi đè tenant ownership bằng field trong request. Với thao tác tạo, tenant ID được gán từ context đã xác minh; với thao tác cập nhật, tenant ownership hiện tại của object phải được giữ nguyên trừ khi có một quy trình chuyển tenant riêng được ủy quyền.
+The server must take tenant from trusted context, check membership, and enforce policy. Never let clients overwrite tenant ownership via request fields. On creation, assign tenant ID from verified context; on updates, preserve the object's existing tenant ownership unless an authorized tenant-transfer workflow exists.
 
-### 4.3 Các đường truy cập phụ
+### 4.3 Secondary Access Paths
 
-| Thành phần | Lỗi thường gặp | Bài test |
+| Component | Common Bug | Test Case |
 | --- | --- | --- |
-| Database query | Quên điều kiện tenant | Cùng object ID ở hai tenant; xác minh chỉ lấy đúng tenant |
-| Cache | Key không có tenant | Đọc cùng resource ID từ A rồi B, xác minh không dùng chung entry |
-| Search index | Query không filter tenant | Tìm marker B bằng principal A, không được trả kết quả |
-| Object storage | URL/key đoán được | User A không tải được file B dù biết object key |
-| Export/report | Job chạy theo ID mà không ràng tenant | Export của A chỉ chứa dòng A |
-| Message queue | Consumer tin tenant từ payload không xác thực | Event sai tenant hoặc không khớp resource bị từ chối |
-| Background job | Tenant context bị mất hoặc rò giữa worker | Hai job chạy xen kẽ vẫn truy cập đúng partition |
-| Audit/log | Log hoặc dashboard gộp nhầm tenant | Người dùng tenant không xem dữ liệu vận hành của tenant khác |
+| Database query | Missing tenant condition | Same object ID in two tenants; verify only the right tenant is fetched |
+| Cache | Key lacks tenant | Read same resource ID from A then B; verify no shared entry |
+| Search index | Query omits tenant filter | Search for B's marker as principal A; must return zero hits |
+| Object storage | Predictable URL/key | User A cannot download B's file despite knowing the object key |
+| Export/report | Job runs by ID without tenant binding | A's export contains only A's rows |
+| Message queue | Consumer trusts tenant from unverified payload | Wrong-tenant or mismatched-resource events are rejected |
+| Background job | Tenant context lost or leaked across workers | Two interleaved jobs access only their respective partitions |
+| Audit/logs | Logs or dashboards merge tenants wrongly | Tenant users cannot view another tenant's operational data |
 
-## 5. Kiểm tra tenant tại API và service layer
+## 5. Checking Tenant at API and Service Layers
 
-Tenant context nên được tạo từ principal đã xác thực và truyền tường minh qua các lớp. Tránh nhận tenant tùy ý từ request rồi lưu vào biến toàn cục hoặc `ThreadLocal` mà không có cơ chế đặt, khôi phục và xóa an toàn.
+Tenant context should be constructed from the verified principal and passed explicitly across layers. Avoid accepting arbitrary tenants from requests and storing them in globals or `ThreadLocal` without safe set, restore, and clear mechanisms.
 
-Ví dụ Java đơn giản:
+Simple Java example:
 
 ~~~java
 record AuthenticatedPrincipal(
@@ -176,7 +176,7 @@ final class DocumentService {
 }
 ~~~
 
-Repository cần thực hiện truy vấn có tenant predicate, ví dụ:
+The repository must execute queries with a tenant predicate, for example:
 
 ~~~sql
 SELECT id, tenant_id, content
@@ -185,9 +185,9 @@ WHERE id = :documentId
   AND tenant_id = :trustedTenantId;
 ~~~
 
-`trustedTenantId` trong truy vấn phải đến từ principal/context đã xác minh. Không lấy nó từ body hoặc query parameter mà không kiểm tra membership. Nếu dùng ORM, kiểm tra SQL thực tế được sinh ra hoặc kiểm thử repository để bảo đảm tenant filter thực sự nằm trong truy vấn.
+`trustedTenantId` in the query must come from the verified principal/context. Never take it from body or query parameters without checking membership. When using an ORM, inspect generated SQL or test the repository directly to confirm the tenant filter actually appears in executed queries.
 
-Ví dụ unit test cho service:
+Unit test example for the service:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -241,153 +241,153 @@ class DocumentServiceTest {
 }
 ~~~
 
-Test service giúp xác minh tenant được truyền đúng. Tuy nhiên, mock repository không chứng minh SQL/database đã lọc tenant. Cần có integration test với database thật hoặc container test để kiểm tra query, constraint và row-level security nếu kiến trúc sử dụng chúng.
+Service tests confirm tenant propagation. However, mocking the repository does not prove SQL/databases filter by tenant. Include integration tests against a real database or test container to verify queries, constraints, and row-level security if used by the architecture.
 
-## 6. Kiểm thử JWT và tenant context
+## 6. Testing JWTs and Tenant Context
 
-Với token-based authentication, cần kiểm tra ít nhất các trường hợp:
+With token-based authentication, test at least these cases:
 
-1. Token đã xác minh có `tenant_id=tenant-a`; request tới resource của A được xử lý theo quyền.
-2. Token của A yêu cầu resource thuộc B; từ chối dù caller biết chính xác ID.
-3. Token thiếu tenant context trong khi API yêu cầu tenant; từ chối an toàn.
-4. Token có tenant claim sai chữ ký hoặc payload bị sửa; từ chối do xác minh token thất bại.
-5. Token có issuer hoặc audience không hợp lệ; từ chối trước khi thực hiện nghiệp vụ.
-6. Client gửi tenant B trong header/body nhưng token/context đã xác minh là A; không được tự chuyển sang B.
-7. User thuộc nhiều tenant chọn B; server kiểm tra membership B và quyền hiện hành trước khi tạo context B.
-8. Membership bị thu hồi sau khi token được phát hành; hành vi phải phù hợp chính sách freshness/revocation của hệ thống.
+1. Verified token has `tenant_id=tenant-a`; requests to A's resources succeed per permissions.
+2. A's token requests a resource belonging to B; reject even when the caller knows the exact ID.
+3. Token lacks tenant context when the API requires a tenant; reject safely.
+4. Token has a tenant claim with an invalid signature or modified payload; reject for failed token verification.
+5. Token has an invalid issuer or audience; reject before running business logic.
+6. Client sends tenant B in headers/body while verified token/context is A; must not switch to B.
+7. Multi-tenant user selects B; server checks B membership and current permissions before creating B context.
+8. Membership is revoked after token issuance; behavior must match the system's freshness/revocation policy.
 
-### Trường hợp người dùng thuộc nhiều tenant
+### Multi-Tenant Users
 
-Giả sử user-17 có membership ở A và B. Việc người đó thuộc cả hai tenant không có nghĩa một request có thể trộn dữ liệu A và B. Mỗi request cần một tenant context rõ ràng; mọi truy vấn, cache key, event và audit record phải gắn với context đó.
+Suppose `user-17` holds memberships in both A and B. Belonging to both tenants does not mean a single request can mix data from A and B. Every request needs one explicit tenant context; all queries, cache keys, events, and audit records must bind to that context.
 
-Nếu token mang một tenant duy nhất, việc chuyển tenant thường cần quy trình phát hành hoặc đổi context có kiểm tra membership. Nếu token mang danh sách tenant, danh sách đó vẫn cần được xác minh và request phải chọn đúng một context theo policy. Không dùng danh sách tenant trong token làm quyền truy cập mọi object mà không kiểm tra role và quyền cụ thể.
+If a token carries a single tenant, switching tenants typically requires a context-issuance or exchange workflow that validates membership. If a token carries a list of tenants, that list still requires verification and the request must select a single context per policy. Never treat a list of tenants in a token as permission to access every object without checking specific roles and rights.
 
-Nếu membership có thể bị thu hồi trong thời gian token còn hiệu lực, hãy xác định rõ hệ thống dùng token TTL ngắn, introspection, revocation event hay kiểm tra membership trực tuyến. Test phải chứng minh hành vi sau khi membership bị thu hồi, không giả định claim cũ tự cập nhật.
+If memberships can be revoked while tokens remain valid, define clearly whether the system uses short token TTLs, introspection, revocation events, or online membership checks. Tests must prove behavior post-revocation rather than assuming stale claims self-update.
 
-## 7. Kiểm thử database isolation
+## 7. Testing Database Isolation
 
-### 7.1 Shared database, shared schema
+### 7.1 Shared Database, Shared Schema
 
-Mô hình thường có cột `tenant_id` trên mọi bảng thuộc tenant. Kiểm thử:
+This model typically puts a `tenant_id` column on every tenant-owned table. Test:
 
-- Mọi SELECT, UPDATE, DELETE và JOIN đều giới hạn theo tenant.
-- Foreign key hoặc quan hệ giữa bảng không cho liên kết object của tenant A với object của B ngoài policy.
-- Unique constraint có xét tenant khi định danh chỉ cần duy nhất trong tenant, ví dụ `(tenant_id, external_code)`.
-- Pagination/count/aggregate chỉ tính dữ liệu tenant hiện tại.
-- Bulk update/delete không bỏ qua tenant predicate.
+- Every SELECT, UPDATE, DELETE, and JOIN scopes by tenant.
+- Foreign keys or table relationships prevent linking a Tenant A object to a Tenant B object outside policy.
+- Unique constraints include tenant when identifiers only need uniqueness per tenant, e.g., `(tenant_id, external_code)`.
+- Pagination, counts, and aggregates calculate solely over the current tenant's data.
+- Bulk updates/deletes do not omit the tenant predicate.
 
-Một lỗi phổ biến là truy vấn danh sách đã lọc tenant nhưng truy vấn lấy object theo ID lại dùng `findById(id)` đơn thuần. Hãy test cả hai đường truy cập.
+A common bug is filtering list queries by tenant while single-object fetches use plain `findById(id)`. Test both paths.
 
-### 7.2 Schema-per-tenant hoặc database-per-tenant
+### 7.2 Schema-per-Tenant or Database-per-Tenant
 
-Nếu mỗi tenant có schema/database riêng, test phải xác minh connection routing đúng tenant, transaction không bị tái sử dụng nhầm và pool không giữ session/schema state từ request trước. Tạo hai tenant với marker khác nhau, chạy request xen kẽ trên cùng pool kết nối và xác minh không có dữ liệu chéo.
+When each tenant has its own schema or database, tests must verify connection routing targets the right tenant, transactions are not mistakenly reused, and pools do not retain session/schema state from earlier requests. Create two tenants with distinct markers, send interleaved requests over the same connection pool, and confirm zero cross-talk.
 
-### 7.3 Row-level security
+### 7.3 Row-Level Security
 
-Nếu database hỗ trợ Row-Level Security (RLS), hãy kiểm tra:
+If the database supports Row-Level Security (RLS), test:
 
-- Policy được bật cho đúng bảng và đúng role ứng dụng.
-- Tenant context được đặt trong transaction trước câu query.
-- Connection pool reset session variable sau transaction.
-- Role ứng dụng không có quyền bypass RLS ngoài chủ đích.
-- Các đường truy cập bằng batch, stored procedure và migration không vô tình bỏ qua policy.
+- Policies are enabled on the right tables and right application roles.
+- Tenant context is set inside the transaction prior to queries.
+- Connection pools reset session variables after transactions.
+- Application roles lack unintended `BYPASSRLS` privileges.
+- Batch jobs, stored procedures, and migrations do not inadvertently bypass policies.
 
-RLS là lớp bảo vệ bổ sung, không thay thế authorization ở ứng dụng. Kiểm thử cần chứng minh cả policy database lẫn kiểm soát quyền nghiệp vụ.
+RLS is defense-in-depth, not a replacement for application-layer authorization. Tests must prove both database policies and business permission controls work.
 
-## 8. Cache, search, file và xử lý bất đồng bộ
+## 8. Caching, Search, Files, and Asynchronous Processing
 
-### Cache
+### Caching
 
-Cache key phải phân biệt tenant khi dữ liệu phụ thuộc tenant. Ví dụ:
+Cache keys must include tenant whenever data is tenant-scoped. For example:
 
 ~~~text
 document:tenant-a:doc-100
 document:tenant-b:doc-100
 ~~~
 
-Test cùng một resource key trong hai tenant. Gửi request A trước, sau đó request B; xác minh B không nhận entry A. Lặp lại theo thứ tự B rồi A để phát hiện cache poisoning hoặc lỗi key. Kiểm tra cả cache object, cache query result, permission decision và CDN/gateway cache nếu có.
+Test the same resource key across two tenants. Send A's request first, then B's; confirm B does not receive A's entry. Repeat in order B then A to catch cache poisoning or key bugs. Inspect object caches, query-result caches, permission-decision caches, and CDN/gateway caches if present.
 
-### Search và analytics
+### Search and Analytics
 
-Search query phải áp filter tenant ở server-side. Không dựa vào filter do browser gửi. Kiểm thử:
+Search queries must apply tenant filters server-side. Never rely on browser-supplied filters. Test:
 
-- Từ khóa chỉ có trong dữ liệu B không xuất hiện với user A.
-- Facet, count, autocomplete và suggestion không tiết lộ tên hoặc số lượng tài liệu của B.
-- Dashboard và báo cáo tổng hợp chỉ tính dữ liệu được phép.
-- Export lớn không bỏ mất tenant filter ở các trang tiếp theo.
+- Keywords appearing only in B's data never show up for user A.
+- Facets, counts, autocomplete, and suggestions do not reveal document names or counts from B.
+- Dashboards and summary reports count only permitted data.
+- Large exports do not drop tenant filters on subsequent pages.
 
-### Object storage
+### Object Storage
 
-Đường dẫn file nên gắn với tenant hoặc có mapping server-side. Biết object key không đủ để tải file. Với signed URL, test người dùng A không thể yêu cầu URL cho file B; URL được cấp phải có thời hạn và quyền phù hợp. Không ghi signed URL hoặc credential vào log.
+File paths should include tenant or use server-side mappings. Knowing an object key must not suffice to download a file. With signed URLs, test that user A cannot request a URL for B's file; issued URLs must have bounded lifetimes and appropriate permissions. Never log signed URLs or credentials.
 
-### Message queue và background job
+### Message Queues and Background Jobs
 
-Event cần mang tenant context được tạo từ nguồn tin cậy và liên kết với resource tương ứng. Consumer phải xác minh event, quyền xử lý và tenant ownership trước khi thao tác. Không tin một field `tenantId` trong message chỉ vì message có cấu trúc JSON hợp lệ.
+Events must carry tenant context from a trusted source and bind to the corresponding resource. Consumers must verify events, processing permissions, and tenant ownership before acting. Never trust a `tenantId` field inside a message merely because the JSON is well-formed.
 
-Chạy hai job A và B xen kẽ trên cùng worker pool. Kiểm tra context được truyền tường minh, không rò qua thread reuse, coroutine, callback hoặc retry. Nếu job A thất bại, cleanup phải xóa context trước khi worker xử lý job B.
+Run jobs A and B interleaved on the same worker pool. Verify context is passed explicitly and never leaks via thread reuse, coroutines, callbacks, or retries. If job A fails, cleanup must clear context before the worker picks up job B.
 
-## 9. Phản hồi lỗi và chống dò tìm tài nguyên
+## 9. Error Responses and Anti-Enumeration
 
-Khi user A yêu cầu object của B, API có thể trả `403 Forbidden` hoặc `404 Not Found` tùy contract và yêu cầu tránh tiết lộ sự tồn tại của object. Dù chọn cách nào, cần nhất quán giữa endpoint đọc, sửa, xóa, export và batch. Không trả body chứa tenant owner, tên khách hàng, metadata hoặc thông tin xác nhận object có tồn tại trong tenant khác.
+When user A requests an object belonging to B, the API may return `403 Forbidden` or `404 Not Found` depending on the contract and requirements against disclosing object existence. Whichever is chosen, keep it consistent across read, edit, delete, export, and batch endpoints. Never return bodies containing tenant owners, customer names, metadata, or clues confirming the object exists in another tenant.
 
-Phân biệt:
+Distinguish:
 
-- `401 Unauthorized`: chưa có thông tin xác thực hợp lệ hoặc token không hợp lệ.
-- `403 Forbidden`: đã xác thực nhưng không được phép thực hiện hành động theo contract.
-- `404 Not Found`: tài nguyên không tồn tại hoặc được cố ý che giấu để tránh tiết lộ.
+- `401 Unauthorized`: missing valid credentials or invalid token.
+- `403 Forbidden`: authenticated, yet denied the action per contract.
+- `404 Not Found`: resource does not exist or is intentionally hidden to avoid disclosure.
 
-Test không nên chỉ assert status code. Hãy xác minh body, header, thời gian phản hồi nếu có nguy cơ enumeration, audit event và việc không phát sinh side effect. Cần bảo đảm phản hồi lỗi không làm lộ ID nội bộ hay dữ liệu tenant khác.
+Tests must not assert only status codes. Inspect bodies, headers, response timing if enumeration is a risk, audit events, and absence of side effects. Ensure error responses never expose internal IDs or other tenants' data.
 
-## 10. Các lỗi thường gặp khi kiểm thử
+## 10. Common Testing Pitfalls
 
-| Lỗi | Vì sao test đơn giản bỏ sót | Cách phát hiện |
-| --- | --- | --- |
-| Chỉ kiểm tra role | Cả A và B đều có role ADMIN | Dùng cùng role ở hai tenant và thử truy cập chéo |
-| Tin tenant từ request | Test luôn gửi tenant đúng | Thử sửa header, path, query và body sang tenant khác |
-| Truy vấn theo ID đơn thuần | ID test không trùng giữa tenant | Tạo cùng local ID ở A/B hoặc kiểm tra SQL predicate |
-| Chỉ test API detail | Endpoint danh sách/search/export khác code path | Test mọi kiểu truy vấn và tổng hợp |
-| Cache key thiếu tenant | Test chạy một tenant hoặc cache rỗng | Chạy A/B liên tiếp theo cả hai thứ tự |
-| Context bị rò giữa thread | Test chạy tuần tự trên một thread | Chạy song song và tái sử dụng worker/thread pool |
-| Job tin tenant trong payload | Test event luôn do producer hợp lệ tạo | Gửi event giả mạo hoặc tenant-resource mismatch |
-| Chỉ test đọc | Write path có query khác | Thử create/update/delete/bulk operation chéo tenant |
-| Membership cũ trong token | Không test thu hồi membership | Thu hồi membership rồi gọi API theo policy freshness |
-| Platform admin bị lẫn tenant admin | Cùng một role name | Tách quyền toàn hệ thống và quyền trong tenant |
+| Pitfall | Why Simple Tests Miss It | How to Catch It |
+|---|---|---|
+| Checking only roles | Both A and B have `ADMIN` roles | Use the same role in both tenants and test cross-access |
+| Trusting tenant from request | Tests always send the matching tenant | Tamper with headers, paths, queries, and bodies to point to another tenant |
+| Querying by ID alone | Test IDs do not collide across tenants | Use identical local IDs in A/B or inspect SQL predicates |
+| Testing only detail APIs | List/search/export endpoints use different code paths | Test every query and aggregation path |
+| Cache key missing tenant | Tests run single-tenant or cold caches | Run A/B sequentially in both orders |
+| Context leaking across threads | Tests run sequentially on one thread | Run concurrently and reuse worker/thread pools |
+| Jobs trusting tenant in payload | Test events are always built by valid producers | Send forged events or tenant-resource mismatches |
+| Testing only reads | Write paths use different queries | Try cross-tenant create/update/delete/bulk operations |
+| Stale memberships in tokens | Never tests membership revocation | Revoke membership then call API per freshness policy |
+| Conflating platform admin and tenant admin | Same role name | Separate platform-wide privileges from tenant-scoped privileges |
 
-## 11. Kế hoạch kiểm thử hồi quy
+## 11. Regression Testing Plan
 
-Một bộ hồi quy có thể tổ chức theo các lớp:
+A regression suite can be organized in layers:
 
-1. **Unit test:** policy chọn tenant, kiểm tra membership, object authorization và tenant-aware cache key.
-2. **Repository integration test:** truy vấn thực tế với ít nhất hai tenant, gồm đọc, ghi, join, count và bulk operation.
-3. **API integration test:** token của A gọi endpoint với resource của B; xác minh từ chối và không có side effect.
-4. **Infrastructure test:** cache, search, object storage, queue và worker pool không trộn tenant context.
-5. **Concurrency test:** request A/B chạy song song, dùng chung connection pool/cache/worker nhưng không rò dữ liệu.
-6. **Regression test:** mỗi lỗi cross-tenant từng phát hiện phải có fixture và test tái hiện.
+1. **Unit tests:** tenant selection policies, membership checks, object authorization, and tenant-aware cache keys.
+2. **Repository integration tests:** real queries across at least two tenants, including reads, writes, joins, counts, and bulk operations.
+3. **API integration tests:** A's token calling endpoints with B's resources; confirm rejection and zero side effects.
+4. **Infrastructure tests:** caches, search, object storage, queues, and worker pools never mix tenant contexts.
+5. **Concurrency tests:** parallel A/B requests sharing connection pools/caches/workers without leaking data.
+6. **Regression tests:** every cross-tenant bug ever discovered gets a dedicated fixture and reproduction test.
 
-Với các hệ thống có nhiều endpoint, có thể xây dựng một test contract chung: tạo principal tenant A, tạo resource tenant B, gọi endpoint bằng ID B, rồi xác minh response và trạng thái dữ liệu. Contract này cần hỗ trợ từng kiểu thao tác và ngoại lệ nghiệp vụ được cho phép.
+For systems with many endpoints, build a shared contract test: create a Tenant A principal, create a Tenant B resource, call the endpoint with B's ID, and assert the response and data state. This contract should cover each operation type and any approved business exceptions.
 
-## 12. Checklist trước khi phát hành
+## 12. Pre-Release Checklist
 
-- [ ] Tenant context đến từ token đã xác minh hoặc membership được kiểm tra ở server.
-- [ ] Tenant do client gửi không thể tự thay thế context tin cậy.
-- [ ] Mọi thao tác object kiểm tra cả tenant ownership và quyền hành động.
-- [ ] Có fixture tối thiểu hai tenant với dữ liệu marker khác nhau.
-- [ ] Đã test đọc, danh sách, search, count, export, create, update, delete và batch.
-- [ ] Repository query, JOIN, bulk operation và pagination đều có tenant predicate.
-- [ ] Cache key, search filter, object storage và signed URL được ràng buộc tenant.
-- [ ] Queue event và background job xác minh tenant-resource mapping.
-- [ ] Đã test membership thu hồi và người dùng thuộc nhiều tenant.
-- [ ] Đã test request song song và connection/thread reuse.
-- [ ] Phản hồi lỗi không làm lộ dữ liệu hoặc sự tồn tại của tài nguyên tenant khác.
-- [ ] Platform-wide administrator được tách biệt và kiểm thử theo policy riêng.
+- [ ] Tenant context comes from a verified token or server-side validated membership.
+- [ ] Client-supplied tenant values cannot override trusted context.
+- [ ] Every object operation checks both tenant ownership and action permissions.
+- [ ] Fixtures include at least two tenants with distinct marker data.
+- [ ] Tested single reads, lists, search, counts, exports, creates, updates, deletes, and batches.
+- [ ] Repository queries, JOINs, bulk operations, and pagination all enforce tenant predicates.
+- [ ] Cache keys, search filters, object storage, and signed URLs are tenant-bound.
+- [ ] Queue events and background jobs verify tenant-resource mappings.
+- [ ] Tested membership revocation and multi-tenant users.
+- [ ] Tested concurrent requests and connection/thread reuse.
+- [ ] Error responses do not leak data or existence of another tenant's resources.
+- [ ] Platform-wide administrators are separated and tested under their own policy.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Xác thực đúng người dùng chưa đủ để bảo đảm cách ly tenant.** Mỗi lần truy cập phải gắn danh tính đã xác thực với tenant context tin cậy, hành động và tài nguyên cụ thể. Bộ test mạnh cần dùng ít nhất hai tenant, thử truy cập chéo trên mọi đường dữ liệu và kiểm tra cả trạng thái sau thao tác. Tenant filter phải tồn tại xuyên suốt API, service, database, cache, search, file storage và background processing.
+**Authenticating the right user is not enough to guarantee tenant isolation.** Every access must bind a verified identity to a trusted tenant context, an action, and a specific resource. Strong tests require at least two tenants, cross-access attempts across every data path, and post-operation state verification. Tenant filters must hold end-to-end across APIs, services, databases, caches, search, file storage, and background processing.
 
-### Tài liệu tham khảo
+### References
 
 - OWASP API Security Top 10 — API1: Broken Object Level Authorization (BOLA): https://owasp.org/API-Security/editions/2023/en/0xa1-broken-object-level-authorization/
-- OWASP Authorization Cheat Sheet — kiểm tra quyền ở mọi request và nguyên tắc deny by default: https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html
-- IETF RFC 7519 — JSON Web Token (JWT), registered claims và xác minh token: https://www.rfc-editor.org/rfc/rfc7519
+- OWASP Authorization Cheat Sheet — checking permissions on every request and deny-by-default principle: https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html
+- IETF RFC 7519 — JSON Web Token (JWT), registered claims and token verification: https://www.rfc-editor.org/rfc/rfc7519
 - IETF RFC 9700 — Best Current Practice for OAuth 2.0 Security: https://www.rfc-editor.org/rfc/rfc9700

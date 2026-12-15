@@ -1,69 +1,69 @@
 # Business input validation
 
-## 1. Đúng kiểu dữ liệu chưa có nghĩa là thao tác hợp lệ
+## 1. Right data type does not mean valid operation
 
-Một request hoàn tiền có thể là JSON hợp lệ, chứa đúng kiểu string và number, không vượt giới hạn kích thước, nhưng vẫn yêu cầu hoàn nhiều hơn số tiền còn được phép hoàn. Một request đặt hàng có thể gửi đúng mã sản phẩm nhưng tự chọn mức giá thấp hơn giá server đang áp dụng. Đây là những đầu vào đúng về hình thức nhưng có thể làm sai quy tắc của hệ thống.
+A refund request may be valid JSON, contain the right string and number types, and stay within size limits, yet still ask to refund more than the remaining refundable amount. An order request may send a valid product ID yet supply a price lower than the server's active price. These inputs are well-formed yet violate system rules.
 
-Business input validation là việc kiểm tra dữ liệu đầu vào theo các điều kiện của miền nghiệp vụ: quan hệ giữa các field, trạng thái tài nguyên, dữ liệu có thẩm quyền, thời gian, hạn mức và các bất biến phải được giữ trong quá trình thay đổi trạng thái.
+Business input validation verifies input against business-domain conditions: cross-field relationships, resource state, authoritative data, time bounds, quotas, and invariants that must hold during state transitions.
 
-Trong thiết kế yêu cầu bảo mật, kiểm tra nghiệp vụ giúp ngăn việc dùng chức năng hợp lệ theo một cách tạo ra kết quả không được phép. Kẻ tấn công không nhất thiết phải gửi SQL hoặc một chuỗi kỳ lạ; họ có thể gửi một số tiền bình thường, lặp lại request hoặc khai thác khoảng thời gian giữa kiểm tra và cập nhật.
+In security requirements design, business checks prevent using legitimate functionality in ways that produce unauthorized outcomes. Attackers do not necessarily send SQL or exotic strings; they can send ordinary numbers, replay requests, or exploit the window between checking and updating.
 
-Một yêu cầu tốt phải xác định được:
+A good requirement must specify:
 
-- Quy tắc nào cần giữ và rủi ro nếu quy tắc bị phá vỡ.
-- Những dữ liệu nào được dùng để ra quyết định, lấy từ nguồn nào.
-- Thời điểm kiểm tra và thời điểm tạo tác động nghiệp vụ.
-- Cách xử lý thay đổi đồng thời, request lặp và trạng thái chưa xác định.
-- Phản hồi lỗi, bằng chứng kiểm thử và chủ sở hữu quy tắc.
+- Which rule must hold and the risk if it is broken.
+- Which data informs the decision and from which source.
+- Check timing and business-effect timing.
+- Handling of concurrent changes, duplicate requests, and indeterminate states.
+- Error responses, test evidence, and rule owner.
 
-Ví dụ, “validate số tiền hoàn” còn quá mơ hồ. Yêu cầu rõ hơn là: “Trước khi giữ chỗ một khoản hoàn tiền, hệ thống phải xác nhận số tiền lớn hơn 0, biểu diễn chính xác theo đơn vị tiền tệ của giao dịch và không vượt số tiền có thể hoàn còn lại tại thời điểm cập nhật nguyên tử”.
+For instance, "validate refund amount" is still too vague. A clearer requirement is: "Before placing a refund reservation, the system must verify the amount is greater than 0, represented accurately in the transaction's currency, and does not exceed the remaining refundable amount at the time of the atomic update."
 
-## 2. Đặt business validation đúng vị trí trong tập kiểm soát
+## 2. Placing business validation correctly in the control set
 
-| Kiểm soát | Câu hỏi cần trả lời | Ví dụ |
+| Control | Question to answer | Example |
 |---|---|---|
-| Kiểm tra cú pháp và kiểu | Dữ liệu có đọc được và có đúng cấu trúc không? | `amount` được parse thành kiểu tiền đã thống nhất |
-| Kiểm tra định dạng | Giá trị có đúng ngữ pháp cần thiết không? | Mã đơn hàng tuân theo định dạng của API |
-| Kiểm tra nghiệp vụ cục bộ | Các giá trị trong một command có hợp lệ khi xét cùng nhau không? | Số tiền dương; lý do phù hợp với loại thao tác |
-| Kiểm tra nghiệp vụ có trạng thái | Command có hợp lệ với dữ liệu hiện tại không? | Số tiền không vượt phần còn có thể hoàn |
-| Phân quyền | Chủ thể có quyền thực hiện thao tác với tài nguyên này không? | Nhân viên được quyền yêu cầu hoàn tiền cho đơn hàng trong đúng tenant |
-| Bảo vệ sink | Dữ liệu được dùng an toàn ở nơi tiêu thụ chưa? | Query được tham số hóa, HTML được encode theo ngữ cảnh |
+| Syntax and type checks | Can data be read and does it match structure? | `amount` parsed into the agreed currency type |
+| Format checks | Does the value match required grammar? | Order ID follows the API format |
+| Local business checks | Are values within a command valid together? | Amount positive; reason fits operation type |
+| Stateful business checks | Is the command valid against current state? | Amount does not exceed remaining refundable balance |
+| Authorization | Does the subject have permission to act on this resource? | Staff member authorized to request refunds for orders in the right tenant |
+| Sink protection | Is data used safely at the consumer? | Queries parameterized, HTML context-encoded |
 
-Các điều kiện liên quan nhưng không thay thế nhau. Một người có quyền hoàn tiền vẫn không được hoàn quá số tiền cho phép. Một command có số tiền đúng vẫn phải bị từ chối nếu người gọi không có quyền với đơn hàng đó.
+These conditions relate to one another yet do not substitute for one another. Someone authorized to issue refunds still cannot refund past the allowed amount. A command with a valid amount must still be rejected if the caller lacks permission for that order.
 
-Không nên gọi phân quyền là một phép kiểm tra định dạng, hoặc cho rằng “đã validate input” thì mọi field đều có thể được tin cậy. Thiết kế cần liệt kê rõ các cổng kiểm soát và bảo đảm mọi đường thực thi có tác động đều đi qua các cổng cần thiết.
+Never call authorization a format check, or assume "input validated" means every field can be trusted. Designs must explicitly list control gates and ensure every side-effecting execution path traverses the required gates.
 
-Kiểm tra phía client giúp phản hồi sớm nhưng không phải ranh giới bảo mật. API, consumer của message broker, file import và công cụ quản trị cần tuân theo các bất biến chung của hệ thống, dù cách nhập dữ liệu khác nhau.
+Client-side checks give early feedback yet are not a security boundary. APIs, message broker consumers, file imports, and admin tools must obey the system's shared invariants despite differing ingestion mechanisms.
 
-## 3. Bắt đầu từ bất biến thay vì danh sách annotation
+## 3. Start from invariants rather than a list of annotations
 
-Bất biến là điều kiện phải luôn được duy trì trong phạm vi mà thiết kế cam kết. Chẳng hạn:
+An invariant is a condition that must always hold within the scope committed by the design. For example:
 
-- Tổng số tiền hoàn thành công và số tiền đang được giữ chỗ để hoàn không vượt số tiền đã thu được phép hoàn.
-- Số lượng hàng đã phân bổ không vượt lượng hàng có thể phân bổ theo chính sách kho.
-- Một mã khuyến mại không được sử dụng vượt số lần cho phép đối với cùng chủ thể và khoảng thời gian đã định nghĩa.
-- Một chuyển trạng thái chỉ xảy ra từ các trạng thái nguồn được phép.
-- Một giao dịch không tự thay đổi tenant, chủ sở hữu hoặc mức quyền bằng field do người gọi tự khai báo.
+- The sum of succeeded refunds and pending refund reservations never exceeds the refundable collected amount.
+- Allocated inventory never exceeds allocatable stock per warehouse policy.
+- A promo code cannot be used beyond allowed count for the defined subject and time window.
+- A state transition occurs only from permitted source states.
+- A transaction never changes tenant, owner, or privilege level via a caller-declared field.
 
-Annotation như kiểm tra số dương có thể thực thi một phần yêu cầu. Nó không tự kiểm tra lịch sử hoàn tiền, trạng thái thanh toán hoặc hai request chạy đồng thời.
+Annotations such as checking positive numbers enforce part of a requirement. They do not inspect refund history, payment status, or two concurrent requests.
 
-Có thể xây dựng quy tắc theo bảng sau:
+Rules can be structured using the table below:
 
-| Thành phần đặc tả | Ví dụ với hoàn tiền |
+| Specification component | Refund example |
 |---|---|
-| Rủi ro | Hoàn vượt mức do sửa số tiền hoặc gửi nhiều request đồng thời |
-| Bất biến | Phần đã hoàn và đang giữ chỗ không vượt ngân sách hoàn của giao dịch |
-| Dữ liệu đầu vào được phép | Mã đơn, số tiền yêu cầu, loại tiền, lý do, khóa chống lặp |
-| Dữ liệu có thẩm quyền | Giao dịch đã thu, ngân sách hoàn hiện tại, các khoản giữ chỗ, chính sách của tenant |
-| Điểm thực thi | Bước tạo giữ chỗ hoàn tiền trong cơ chế cập nhật nguyên tử |
-| Phản ứng khi vi phạm | Từ chối command; không tạo giữ chỗ hoặc yêu cầu tới nhà cung cấp |
-| Bằng chứng | Kiểm tra biên và kịch bản cạnh tranh có cùng ngân sách |
+| Risk | Over-refunding by tampering with amounts or sending concurrent requests |
+| Invariant | Refunded plus reserved amounts never exceed the transaction's refund budget |
+| Permitted input data | Order ID, requested amount, currency, reason, idempotency key |
+| Authoritative data | Collected transaction, current refund budget, active reservations, tenant policy |
+| Enforcement point | Refund reservation creation step inside the atomic update mechanism |
+| Violation reaction | Reject command; create no reservation or provider request |
+| Evidence | Boundary tests and contention scenarios sharing the same budget |
 
-Việc chỉ viết quy tắc cho trường hợp bình thường sẽ bỏ sót những trạng thái quan trọng: giao dịch chưa hoàn tất, thao tác trước đang chờ, dữ liệu đã thay đổi hoặc nhà cung cấp chưa cho biết kết quả cuối cùng.
+Writing rules only for normal cases misses critical states: incomplete transactions, prior pending operations, mutated state, or providers not yet returning a final outcome.
 
-## 4. Xác định dữ liệu nào do client khai báo và dữ liệu nào do server quyết định
+## 4. Distinguish client-declared data from server-determined data
 
-Giả sử API nhận command sau. Các giá trị chỉ là dữ liệu minh họa:
+Suppose an API receives the following command. Values are illustrative only:
 
 ```json
 {
@@ -74,104 +74,104 @@ Giả sử API nhận command sau. Các giá trị chỉ là dữ liệu minh h�
 }
 ```
 
-Ở endpoint này, số tiền được truyền dưới dạng chuỗi thập phân theo hợp đồng để giữ biểu diễn chính xác. Lớp cú pháp và kiểu chịu trách nhiệm parse nó thành giá trị tiền hợp lệ trước khi kiểm tra nghiệp vụ. Một API khác có thể chọn biểu diễn khác nếu bảo toàn được ý nghĩa và độ chính xác.
+At this endpoint, the amount is passed as a decimal string per contract to preserve exact representation. Syntax and type layers parse it into a valid monetary value before business checks. Another API may choose a different representation if meaning and precision are preserved.
 
-Không vì command có `orderId` mà tin mọi thuộc tính đi kèm do client gửi. Cần phân loại:
+Do not trust every accompanying property sent by the client just because the command carries an `orderId`. Classify them:
 
-| Dữ liệu | Nguồn dùng để quyết định |
+| Data | Source used for decision |
 |---|---|
-| Số tiền muốn hoàn | Đề nghị của client; phải được kiểm tra |
-| Tiền đã thu và phần còn được hoàn | Trạng thái có thẩm quyền do hệ thống quản lý |
-| Loại tiền của giao dịch | Bản ghi giao dịch; so khớp với đề nghị nếu API nhận field này |
-| Tenant của thao tác | Ngữ cảnh xác thực và quy tắc truy cập, không tự tin field trong body |
-| Quyền hoàn tiền và yêu cầu phê duyệt | Chính sách hiện hành và danh tính được xác thực |
-| Người sở hữu giao dịch | Dữ liệu server dùng trong kiểm tra quyền |
-| Mức chiết khấu hoặc tỷ giá được áp dụng | Nguồn được phê duyệt và thời điểm hiệu lực theo chính sách |
-| Thời điểm xử lý | Đồng hồ hoặc nguồn thời gian được thiết kế, không tự tin timestamp client |
+| Requested refund amount | Client proposal; must be validated |
+| Collected amount and remaining refundable amount | Authoritative state managed by the system |
+| Transaction currency | Transaction record; match against proposal if API accepts this field |
+| Operation tenant | Authentication context and access rules, never trust body field blindly |
+| Refund permissions and approval requirements | Active policy and authenticated identity |
+| Transaction owner | Server data used in authorization checks |
+| Applied discount or exchange rate | Approved source and effective timestamp per policy |
+| Processing timestamp | Designed clock or time source, never trust client timestamps blindly |
 
-Một command nên thể hiện **ý định được phép yêu cầu**, không phải toàn bộ đối tượng database. Nếu client gửi thêm `alreadyRefunded`, `approved`, `ownerId` hoặc `role`, hệ thống không được dùng chúng để thay thế dữ liệu có thẩm quyền.
+A command should express a **permitted requested intent**, not a whole database object. If the client adds `alreadyRefunded`, `approved`, `ownerId`, or `role`, the system must never let them override authoritative data.
 
-Nên dùng mô hình command dành riêng cho từng thao tác và ánh xạ field được phép. Bind trực tiếp request vào entity có các thuộc tính quản trị làm tăng nguy cơ cập nhật quá quyền, ngay cả khi từng field đều có kiểu đúng.
+Use operation-specific command models and map allowed fields explicitly. Binding requests directly to entities holding administrative attributes increases the risk of over-privileged updates, even when every field has the right type.
 
-## 5. Kiểm tra quan hệ giữa các field
+## 5. Checking cross-field relationships
 
-Một field có thể hợp lệ riêng lẻ nhưng không hợp lệ khi kết hợp với field khác:
+A field can be individually valid yet invalid when combined with another field:
 
-- `startAt` và `endAt` đều là thời gian hợp lệ nhưng `endAt` phải sau `startAt`.
-- Nếu chọn giao hàng thì phải có địa chỉ; nếu chọn nhận tại cửa hàng thì phải có cửa hàng hợp lệ theo hợp đồng.
-- Một khoản tiền phải có loại tiền tương thích với giao dịch, không chỉ thuộc danh sách mã được hỗ trợ.
-- Nếu thao tác được phân loại là hoàn toàn bộ, số tiền phải khớp phần được phép hoàn toàn bộ theo định nghĩa nghiệp vụ.
-- Một mã giảm giá không được dùng đồng thời với ưu đãi khác nếu chính sách không cho phép kết hợp.
+- `startAt` and `endAt` are both valid times, yet `endAt` must follow `startAt`.
+- If delivery is chosen, an address is required; if store pickup is chosen, a valid store per contract is required.
+- A monetary amount must have a currency compatible with the transaction, not just belong to the supported currency list.
+- If the operation is classified as a full refund, the amount must match the full-refundable balance per business definition.
+- A discount code cannot be combined with another promotion if policy forbids stacking.
 
-Không nên giải quyết mâu thuẫn bằng cách âm thầm bỏ qua một field hoặc tự chọn một nhánh mặc định. Ví dụ, gửi cả hai phương thức thanh toán nhưng server tự lấy phương thức đầu có thể tạo hành vi khác nhau giữa các thành phần.
+Never resolve conflicts by silently ignoring one field or auto-picking a default branch. For instance, sending both payment methods while the server silently picks the first creates divergent behavior across components.
 
-Với API cập nhật từng phần, phải phân biệt field không có mặt, field gửi `null` và field có giá trị. Một quy tắc liên field cần áp dụng lên trạng thái sau cập nhật, không chỉ lên các field vừa được gửi. Nếu client chỉ sửa `startAt`, vẫn phải kiểm tra nó với `endAt` đang lưu.
+For partial-update APIs, distinguish omitted fields, `null` fields, and populated fields. Cross-field rules must apply to the resulting post-update state, not solely to the newly sent fields. If the client updates only `startAt`, still validate it against the stored `endAt`.
 
-Yêu cầu nên nêu rõ quy tắc được áp dụng trước hay sau những bước chuẩn hóa đã phê duyệt. Không tự sửa giá trị gây thay đổi ý định nghiệp vụ, chẳng hạn tự làm tròn tiền hoặc đổi ngày kết thúc để request có vẻ hợp lệ.
+Requirements should specify whether rules run before or after approved normalization steps. Never auto-correct values in ways that alter business intent, such as rounding money or shifting an end date so a request looks valid.
 
-## 6. Tiền, hạn mức và thời gian cần hợp đồng chính xác
+## 6. Money, quotas, and time need exact contracts
 
-### 6.1. Tiền không chỉ là một số dương
+### 6.1. Money is more than a positive number
 
-Với số tiền hoàn, cần xác định:
+For refund amounts, define:
 
-- Đơn vị và loại tiền được dùng trong phép so sánh.
-- Độ chính xác cho phép và quy tắc về phần lẻ.
-- Cách tính phần đã hoàn, phần giữ chỗ và các khoản điều chỉnh.
-- Các điều kiện cần phê duyệt trước khi thực hiện.
-- Chính sách khi giá trị không thể biểu diễn chính xác theo đơn vị được hỗ trợ.
+- Unit and currency used in comparisons.
+- Permitted precision and fractional rules.
+- How refunded, reserved, and adjustment amounts are calculated.
+- Conditions requiring approval prior to execution.
+- Policy when a value cannot be represented accurately in the supported unit.
 
-Không so sánh `125 USD` với `125 JPY` chỉ vì phần số bằng nhau. Không mặc định mọi loại tiền có hai chữ số thập phân. Nếu nghiệp vụ cần chuyển đổi tiền tệ, phải có quy tắc tỷ giá, thời điểm và làm tròn riêng; không giấu việc chuyển đổi trong một hàm “validate”.
+Never compare `125 USD` with `125 JPY` merely because numeric parts match. Never assume all currencies have two decimal places. If business logic requires currency conversion, define separate rate, timing, and rounding rules; never hide conversion inside a "validate" function.
 
-Khi hợp đồng không cho phép làm tròn, giá trị có phần lẻ không được hỗ trợ phải bị từ chối. Không cắt phần lẻ để rồi kiểm tra một giá trị khác với giá trị client đã yêu cầu.
+When the contract disallows rounding, values with unsupported fractional digits must be rejected. Never truncate fractions and then check a different value from what the client requested.
 
-### 6.2. Hạn mức là điều kiện trên trạng thái tích lũy
+### 6.2. Quotas are conditions on cumulative state
 
-Giới hạn mỗi request khác với giới hạn cộng dồn theo tài khoản, tenant hoặc khoảng thời gian. Một request dưới hạn mức vẫn có thể làm tổng vượt hạn mức.
+Per-request limits differ from cumulative limits per account, tenant, or time window. A single request below its cap can still push the total over the limit.
 
-Đặc tả cần xác định đơn vị đếm, chủ thể, cửa sổ thời gian và các trạng thái được tính vào tổng. Với hoàn tiền, nếu chỉ tính các khoản đã thành công mà bỏ qua các khoản đang giữ chỗ, nhiều request đồng thời có thể cùng vượt mức.
+Specifications must define counting units, subject, time window, and which states count toward the total. For refunds, counting only succeeded refunds while ignoring active reservations lets concurrent requests exceed the cap together.
 
-Rate limit giúp hạn chế tần suất nhưng không thay thế bất biến tài chính. Hai request hợp lệ về tần suất vẫn có thể vi phạm tổng tiền còn lại.
+Rate limiting caps frequency yet does not replace financial invariants. Two requests valid under rate limits can still exceed the remaining balance.
 
-### 6.3. Điều kiện theo thời gian cần điểm đánh giá
+### 6.3. Time-based conditions need an evaluation point
 
-“Được hoàn trong 30 ngày” chưa đủ rõ. Đội nghiệp vụ cần chọn mốc bắt đầu, cách hiểu ngày theo lịch hay khoảng thời gian, múi giờ nếu có và điều kiện tại ranh giới.
+"Refundable within 30 days" is not clear enough. Business teams must pick the start anchor, calendar-day versus duration semantics, timezone if any, and boundary conditions.
 
-Quy tắc cũng phải xác định thời điểm quyết định: lúc người dùng mở form, lúc API tiếp nhận, lúc tạo giữ chỗ hay lúc thực hiện ở nhà cung cấp. Một phiên phê duyệt hoặc báo giá có thể hết hiệu lực giữa các bước; cần chính sách xử lý thay vì giữ nguyên kết quả kiểm tra cũ vô thời hạn.
+Rules must also specify the decision point: when the user opens the form, when the API receives the request, when the reservation is created, or when executed at the provider. An approval or quote can expire between steps; define handling rather than keeping stale check results valid indefinitely.
 
-Các con số thời hạn và ngưỡng tiền trong hệ thống thật phải được chọn theo rủi ro, hợp đồng và chính sách liên quan. Ví dụ trong bài không đặt ra một ngưỡng chung cho mọi sản phẩm.
+Time windows and monetary thresholds in real systems must match actual risks, contracts, and policies. Examples in this lesson do not set a universal threshold for every product.
 
-## 7. Trạng thái có thể thay đổi sau khi đã kiểm tra
+## 7. State can change after checking
 
-Một cách triển khai dễ sai là:
+An error-prone implementation pattern is:
 
 ```text
-1. Đọc số tiền còn có thể hoàn: 50.
-2. Xác nhận request muốn hoàn 40 là hợp lệ.
-3. Gửi lệnh hoàn 40.
-4. Cập nhật số đã hoàn.
+1. Read remaining refundable amount: 50.
+2. Confirm request to refund 40 is valid.
+3. Send refund command for 40.
+4. Update refunded total.
 ```
 
-Nếu hai request cùng đọc `50`, mỗi request đều vượt qua bước 2 nhưng tổng yêu cầu là `80`. Validator không sai khi xét từng ảnh chụp; điều sai là thiết kế không giữ bất biến tại thời điểm thay đổi trạng thái.
+If two requests both read `50`, each passes step 2 yet total demand is `80`. The validator was not wrong on its snapshot; the flaw is that the design did not preserve the invariant when mutating state.
 
-Yêu cầu phải gắn kiểm tra với cập nhật bằng một cơ chế có thể chứng minh được. Một số lựa chọn là:
+Requirements must bind checking to updating with a provable mechanism. Options include:
 
-- Transaction với khóa trên bản ghi ngân sách hoặc phạm vi tài nguyên tương ứng.
-- Cập nhật có điều kiện, chỉ thành công nếu phần còn lại đủ cho khoản mới.
-- Optimistic concurrency với phiên bản và xử lý xung đột đúng cách.
-- Một cơ chế tuần tự hóa theo tài nguyên có độ bền và ranh giới thực thi phù hợp.
+- Transactions with locks on the budget record or corresponding resource scope.
+- Conditional updates succeeding only if remaining balance covers the new amount.
+- Optimistic concurrency with versioning and proper conflict handling.
+- A per-resource serialization mechanism with appropriate durability and enforcement boundaries.
 
-Không phải chỉ thêm annotation transaction là tự động ngăn mọi cạnh tranh. Hiệu quả phụ thuộc isolation, câu query, đối tượng bị khóa và việc mọi đường ghi liên quan có cùng tuân thủ giao thức hay không.
+Adding a transaction annotation alone does not automatically prevent all races. Effectiveness depends on isolation level, queries, locked objects, and whether all related write paths follow the same protocol.
 
-Nếu dùng optimistic concurrency, khi xung đột phải đọc lại và đánh giá lại các điều kiện phụ thuộc trạng thái. Không retry bằng kết quả kiểm tra cũ. Nếu dùng khóa trong bộ nhớ của một instance nhưng hệ thống có nhiều instance, khóa đó không bảo vệ toàn bộ luồng cập nhật.
+With optimistic concurrency, on conflict re-read and re-evaluate state-dependent conditions. Never retry using stale check results. If using in-memory locks inside one instance while the system runs multiple instances, those locks do not protect the whole update flow.
 
-Database constraint có thể hỗ trợ các điều kiện cục bộ và tính duy nhất. Những quy tắc trải nhiều bản ghi hoặc nhiều hệ thống vẫn cần cơ chế phối hợp phù hợp; không nên tuyên bố một constraint đơn lẻ đã bảo vệ tất cả nghiệp vụ.
+Database constraints can support local conditions and uniqueness. Rules spanning multiple records or external systems still need appropriate coordination; never claim a single constraint protects all business logic.
 
-## 8. Ví dụ Java: kiểm tra những điều kiện chưa cần đọc database
+## 8. Java example: checking conditions before needing the database
 
-Ví dụ dùng Java 17 và giả định lớp tiếp nhận đã kiểm tra field bắt buộc, kiểu, định dạng cơ bản và giới hạn kích thước. `TypedRefund` là dữ liệu sau bước đó; các field bắt buộc không được `null`.
+This example uses Java 17 and assumes the receiving layer has already checked required fields, types, basic formats, and size limits. `TypedRefund` represents data after that step; required fields are non-`null`.
 
-Đoạn mã chỉ kiểm tra quy tắc cục bộ của command và chuẩn hóa biểu diễn tiền theo chính sách đã chọn. Nó không xác nhận quyền, trạng thái đơn hàng hoặc số tiền còn được hoàn.
+The snippet checks only local command rules and normalizes monetary representation per chosen policy. It does not verify permissions, order status, or remaining refundable balance.
 
 ```java
 import java.math.BigDecimal;
@@ -180,7 +180,7 @@ import java.util.Map;
 
 public final class RefundLocalRules {
 
-    // Chỉ là tập tiền tệ được hỗ trợ trong ví dụ.
+    // Illustrative set of supported currencies for the example only.
     private static final Map<String, Integer> MINOR_UNITS = Map.of(
         "USD", 2,
         "JPY", 0
@@ -244,176 +244,176 @@ public final class RefundLocalRules {
 }
 ```
 
-Theo chính sách của ví dụ, `125`, `125.0` và `125.00` USD đều có thể được chuẩn hóa về cùng giá trị và scale mà không làm tròn. `125.001` USD bị từ chối. Việc thêm hoặc bỏ những số `0` không có ý nghĩa ở phần lẻ là lựa chọn biểu diễn đã khai báo, không phải cho phép làm tròn tùy ý.
+Under the example's policy, `125`, `125.0`, and `125.00` USD normalize to the same value and scale without rounding. `125.001` USD is rejected. Adding or stripping insignificant trailing fractional zeros is an explicitly declared representation choice, not permission for arbitrary rounding.
 
-Danh sách loại tiền và đơn vị nhỏ nhất trong hệ thống thật cần có nguồn quản lý phù hợp. Nếu chính sách đó thay đổi, phải biết phiên bản nào đã được dùng để quyết định command đang xử lý.
+Currency lists and minor-unit mappings in real systems need proper governance. If that policy changes, track which version decided the command under processing.
 
-Khi so sánh giá trị `BigDecimal`, cần phân biệt so sánh giá trị số với so sánh cả biểu diễn. Chẳng hạn, cách kiểm tra số tiền không vượt ngân sách phải dựa trên giá trị tiền đã thống nhất đơn vị, không vô tình từ chối hai biểu diễn bằng nhau chỉ vì scale khác nhau.
+When comparing `BigDecimal` values, distinguish numeric value comparison from representation comparison. For instance, checking that an amount fits within budget must compare unit-aligned monetary values rather than accidentally rejecting equal values due to differing scales.
 
-`NormalizedRefund` không có nghĩa là giao dịch đã được chấp thuận. Service thực hiện hoàn tiền vẫn phải áp dụng các điều kiện có trạng thái và phân quyền. Nếu chỉ gọi `check` rồi gửi ngay tới nhà cung cấp thanh toán, hệ thống vẫn có thể hoàn vượt mức hoặc hoàn sai tài nguyên.
+`NormalizedRefund` does not mean the transaction is approved. The refund-execution service must still enforce stateful conditions and authorization. Calling `check` and sending immediately to a payment provider can still over-refund or refund the wrong resource.
 
-Lý do `DUPLICATE_CHARGE` trong command chỉ biểu đạt lý do người gọi đề nghị. Nó không phải bằng chứng rằng thực sự có một lần thu trùng hoặc rằng khoản hoàn được miễn phê duyệt. Những quyết định này phải dùng dữ liệu và chính sách có thẩm quyền.
+`DUPLICATE_CHARGE` in the command merely states the caller's proposed reason. It is not proof that a duplicate charge occurred or that the refund bypasses approval. Those decisions must rely on authoritative data and policies.
 
-## 9. Gắn kiểm tra trạng thái với cơ chế giữ bất biến
+## 9. Tying state checks to invariant-preserving mechanisms
 
-Trong mô hình minh họa, mỗi giao dịch có một ngân sách hoàn được quản lý bằng các giá trị:
+In the illustrative model, each transaction has a refund budget tracked by:
 
 ```text
-C = tổng ngân sách được phép hoàn theo chính sách
-S = tổng các khoản đã hoàn thành công
-P = tổng các khoản đang giữ chỗ và chưa được kết luận cuối cùng
+C = total refundable budget permitted by policy
+S = sum of succeeded refunds
+P = sum of active reservations not yet finalized
 
-Phần còn có thể giữ chỗ = C - S - P
-Bất biến cần giữ: S + P <= C
+Remaining reservable = C - S - P
+Invariant to maintain: S + P <= C
 ```
 
-`C` không nhất thiết bằng toàn bộ số tiền đã thu trong mọi nghiệp vụ; có thể có phí hoặc điều kiện điều chỉnh. Hệ thống phải định nghĩa ngân sách đủ rõ và không tính trùng một khoản ở cả `S` lẫn `P` khi chuyển trạng thái.
+`C` does not necessarily equal the full collected amount in every business domain; fees or adjustments may apply. The system must define the budget clearly and never double-count an amount in both `S` and `P` during state transitions.
 
-Một luồng thiết kế có thể là:
+A design flow might be:
 
 ```text
-Tiếp nhận command và ngữ cảnh đã xác thực
-  -> Kiểm tra cấu trúc, kiểu và quy tắc cục bộ
-  -> Bắt đầu phạm vi cập nhật nguyên tử
-       -> Xác định tài nguyên trong đúng phạm vi truy cập
-       -> Kiểm tra quyền với tài nguyên và chính sách liên quan
-       -> Xử lý khóa chống lặp theo scope đã định nghĩa
-       -> Đọc trạng thái và ngân sách bằng cơ chế chống cạnh tranh
-       -> Kiểm tra trạng thái cho phép hoàn và loại tiền
-       -> Kiểm tra số tiền yêu cầu <= C - S - P
-       -> Tạo khoản giữ chỗ và tăng P tương ứng
-       -> Ghi công việc gửi yêu cầu thanh toán một cách bền vững
+Receive command and authenticated context
+  -> Check structure, types, and local rules
+  -> Start atomic update scope
+       -> Resolve resource within right access scope
+       -> Check permissions on resource and related policy
+       -> Handle idempotency key per defined scope
+       -> Read state and budget using concurrency protection
+       -> Check refundable state and currency
+       -> Check requested amount <= C - S - P
+       -> Create reservation and increment P accordingly
+       -> Durably record outbound payment request work
      Commit
-  -> Thành phần xử lý công việc gọi nhà cung cấp
-  -> Đối soát kết quả và chuyển trạng thái bằng quy tắc nguyên tử
+  -> Work processor calls provider
+  -> Reconcile outcome and transition state using atomic rules
 ```
 
-Đây là mô hình trách nhiệm, không phải một đoạn chương trình có thể dùng nguyên trạng. Thiết kế cụ thể cần chọn cơ chế khóa, ràng buộc tính duy nhất, isolation và cách xử lý lỗi phù hợp với database.
+This is a responsibility model, not copy-paste code. Concrete designs must pick locking mechanisms, uniqueness constraints, isolation levels, and error handling matching the database.
 
-Nếu dùng một outbox trong cùng transaction với khoản giữ chỗ, có thể tránh tình huống đã commit giữ chỗ nhưng quên ghi công việc cần gửi. Tuy nhiên, outbox không tự làm cho lời gọi bên ngoài diễn ra đúng một lần. Worker có thể gửi lại; phía xử lý và giao thức với nhà cung cấp vẫn cần chống lặp và đối soát.
+Using an outbox in the same transaction as the reservation prevents committing a reservation while forgetting to record the work item. However, an outbox does not automatically make the external call execute once. Workers can retry; downstream processing and provider protocols still need idempotency and reconciliation.
 
-Không giữ một transaction database mở lâu chỉ để chờ mạng nếu điều đó tạo khóa kéo dài và làm hệ thống cạn tài nguyên. Dù chọn phương án nào, khoảng cách giữa database và hệ thống bên ngoài phải được mô hình hóa bằng trạng thái, chứ không coi như một thao tác nguyên tử mặc nhiên.
+Never hold a database transaction open long while waiting on network I/O if doing so causes prolonged locks and exhausts resources. Whatever approach is chosen, model the gap between database and external system explicitly with states rather than assuming implicit atomicity.
 
-Khi hoàn thành công, khoản tương ứng chuyển từ phần giữ chỗ sang phần đã hoàn. Khi có thất bại cuối cùng đã được xác nhận, có thể giải phóng giữ chỗ theo quy trình. **Timeout không tự chứng minh nhà cung cấp chưa thực hiện hoàn tiền.** Nếu kết quả chưa xác định, phải giữ trạng thái cần đối soát hoặc biện pháp bảo vệ tương đương; giải phóng ngay rồi cho hoàn tiếp có thể làm vượt ngân sách.
+On success, the corresponding amount moves from reserved to succeeded. On confirmed terminal failure, release the reservation per workflow. **A timeout does not prove the provider has not executed the refund.** When outcomes are indeterminate, keep a reconciliation-pending state or equivalent safeguard; immediately releasing and allowing further refunds can breach the budget.
 
-Mọi đường cập nhật ngân sách, bao gồm callback, tác vụ quản trị và công việc đối soát, phải tuân theo cùng bất biến. Một endpoint được khóa đúng không thể bảo vệ dữ liệu nếu một công cụ nội bộ cập nhật trực tiếp theo quy tắc khác.
+Every budget-mutation path—including callbacks, admin tools, and reconciliation jobs—must obey the same invariant. A properly locked endpoint cannot protect data if an internal tool updates directly under different rules.
 
-## 10. Request lặp cũng là một dạng đầu vào nghiệp vụ
+## 10. Duplicate requests are also a business input
 
-Người dùng bấm hai lần, client retry sau timeout hoặc một message được giao lại đều có thể làm cùng ý định xuất hiện nhiều lần. Hệ thống cần xác định hai request nào là một thao tác và khi nào chúng là hai thao tác riêng biệt.
+Double clicks, client retries after timeout, or redelivered messages can surface the same intent multiple times. The system must define when two requests represent one operation versus two distinct operations.
 
-Với khóa chống lặp, hợp đồng cần nêu:
+For idempotency keys, the contract must state:
 
-- Scope của khóa, chẳng hạn theo tenant, loại thao tác và chủ thể hoặc danh tính tích hợp.
-- Những field tạo nên nội dung command để so sánh cùng khóa.
-- Cách chuẩn hóa đã được phê duyệt trước khi so sánh.
-- Phản hồi khi cùng khóa đi kèm nội dung khác.
-- Thời gian lưu khóa và bằng chứng về kết quả, tương ứng với khả năng retry thực tế.
-- Cách xử lý hai request cùng khóa đến đồng thời.
+- Key scope, such as per tenant, operation type, and subject or integration identity.
+- Which fields form the command content compared against the same key.
+- Approved normalization prior to comparison.
+- Response when the same key arrives with different content.
+- Key and outcome retention duration matching realistic retry windows.
+- Handling when two requests with the same key arrive concurrently.
 
-Cùng khóa và cùng command phải quy về cùng thao tác theo hợp đồng, không tạo thêm khoản giữ chỗ. Cùng khóa nhưng đổi số tiền hoặc đơn hàng phải bị xử lý như xung đột, không coi đó là một yêu cầu hợp lệ mới.
+Same key and same command must resolve to the same operation per contract without creating another reservation. Same key with a changed amount or order must be treated as a conflict rather than a valid new request.
 
-Không chỉ kiểm tra “khóa chưa tồn tại” rồi insert mà thiếu bảo vệ cạnh tranh. Có thể cần ràng buộc duy nhất ở kho bền vững; khi hai request tranh cùng khóa, transaction thua phải rollback các tác động của nó trước khi đọc kết quả thao tác đã tồn tại. Cách thực hiện phải được kiểm chứng theo cơ chế transaction cụ thể.
+Never just check "key does not exist yet" and insert without concurrency protection. Unique constraints in durable storage may be required; when two requests race on the same key, the losing transaction must roll back its effects before reading the existing operation's result. Exact behavior must be verified against the specific transaction mechanism.
 
-Kiểm tra quyền vẫn áp dụng khi trả lại kết quả cũ. Không để người biết một khóa bất kỳ đọc được dữ liệu của thao tác ngoài phạm vi quyền của mình.
+Authorization checks still apply when returning prior results. Never let someone who guesses a key read data from an operation outside their permission scope.
 
-Hết thời gian lưu khóa không làm bất biến nghiệp vụ mất hiệu lực. Nếu hợp đồng cho phép khóa được tái sử dụng sau một khoảng thời gian, thiết kế vẫn cần bảo vệ các quy tắc như không hoàn vượt ngân sách. Khi có định danh nghiệp vụ duy nhất bền vững, cần xác định vai trò của nó độc lập với cache chống lặp.
+Key expiration does not invalidate business invariants. If the contract allows key reuse after a window, the design must still protect rules such as not exceeding the refund budget. When a durable unique business identifier exists, define its role independently of the idempotency cache.
 
-## 11. Đặc tả yêu cầu có mã và bằng chứng
+## 11. Specifying requirements with IDs and evidence
 
-Các mã dưới đây minh họa một tập yêu cầu cho chức năng hoàn tiền. Hệ thống khác cần xây dựng tập quy tắc theo mô hình đe dọa và nghiệp vụ của mình.
+The IDs below illustrate a requirement set for refund functionality. Other systems must build rules matching their own threat models and domains.
 
-| Mã | Yêu cầu | Bằng chứng nghiệm thu |
+| ID | Requirement | Acceptance evidence |
 |---|---|---|
-| BIZ-01 | Mỗi command chỉ nhận các field thể hiện ý định được phép; không dùng field client để xác lập quyền hoặc trạng thái có thẩm quyền | Schema command, ánh xạ field và thử gửi thuộc tính quản trị |
-| BIZ-02 | Quy tắc liên field được áp dụng lên trạng thái dự kiến sau thay đổi, kể cả cập nhật từng phần | Kịch bản sửa riêng từng field và các kết hợp mâu thuẫn |
-| BIZ-03 | Số tiền phải dương, đúng loại tiền và biểu diễn chính xác theo chính sách | Kiểm tra số âm, bằng 0, phần lẻ không được hỗ trợ và loại tiền không khớp |
-| BIZ-04 | Quyết định dựa trên dữ liệu có thẩm quyền và chính sách tại thời điểm đã định nghĩa | Truy vết nguồn dữ liệu, phiên bản chính sách và thử trạng thái đã thay đổi |
-| BIZ-05 | Bất biến ngân sách hoàn được bảo vệ tại điểm cập nhật bằng cơ chế chống cạnh tranh | Kịch bản hai hoặc nhiều request đồng thời với tổng vượt phần còn lại |
-| BIZ-06 | Chuyển trạng thái chỉ xuất phát từ các trạng thái nguồn được phép | Ma trận chuyển trạng thái và thử mọi chuyển bị cấm |
-| BIZ-07 | Retry cùng ý định không tạo thêm tác động; nội dung khác dùng cùng khóa không được thực hiện như thao tác mới | Kịch bản lặp tuần tự, đồng thời và retry sau timeout |
-| BIZ-08 | Trạng thái kết quả bên ngoài chưa xác định không được xử lý như thất bại chắc chắn để giải phóng ngân sách | Diễn tập timeout và đối soát với kết quả đến muộn |
-| BIZ-09 | Command bị từ chối không tạo tác động nghiệp vụ ngoài hành vi từ chối đã thiết kế | Quan sát database, outbox và lời gọi bên ngoài |
-| BIZ-10 | Mọi kênh nhập có khả năng thay đổi cùng tài nguyên phải giữ cùng bất biến | Kiểm kê API, consumer, import và công cụ quản trị; thử qua từng kênh |
-| BIZ-11 | Lỗi và audit đủ để giải thích quyết định nhưng không lộ dữ liệu nhạy cảm ngoài quyền | Kiểm tra phản hồi, log và dữ liệu audit trong các nhánh lỗi |
-| BIZ-12 | Thay đổi quy tắc có owner, phiên bản và cách xử lý thao tác đang chờ | Hồ sơ thay đổi và kịch bản command đi qua thời điểm đổi chính sách |
+| BIZ-01 | Each command accepts only fields expressing permitted intent; never use client fields to establish privileges or authoritative state | Command schema, field mapping, and attempts to send admin attributes |
+| BIZ-02 | Cross-field rules apply to the expected post-change state, including partial updates | Single-field edit scenarios and conflicting combinations |
+| BIZ-03 | Amounts must be positive, match currency, and follow exact representation policy | Negative, zero, unsupported fractions, and mismatched-currency tests |
+| BIZ-04 | Decisions rely on authoritative data and policy at the defined evaluation time | Data source trace, policy version, and state-changed tests |
+| BIZ-05 | Refund budget invariant is protected at update time via concurrency control | Two or more concurrent requests totaling above remaining balance |
+| BIZ-06 | State transitions originate only from permitted source states | State transition matrix and tests of every forbidden transition |
+| BIZ-07 | Retries with the same intent create no extra effects; altered content reusing a key never runs as a new operation | Sequential, concurrent, and post-timeout retry scenarios |
+| BIZ-08 | Indeterminate external outcomes are never treated as certain failure to release budget | Timeout drills and reconciliation with late-arriving results |
+| BIZ-09 | Rejected commands produce no business side effects beyond designed rejection behavior | Inspect database, outbox, and outbound calls |
+| BIZ-10 | All ingestion channels capable of mutating the same resource uphold the same invariant | Inventory APIs, consumers, imports, and admin tools; test each channel |
+| BIZ-11 | Errors and audits suffice to explain decisions without leaking sensitive data beyond permissions | Inspect responses, logs, and audit records across failure branches |
+| BIZ-12 | Rule changes have an owner, version, and handling for in-flight operations | Change records and command scenarios crossing policy updates |
 
-Yêu cầu cần gán người chịu trách nhiệm: chủ nghiệp vụ xác nhận bất biến và ngoại lệ; đội ứng dụng thực thi; đội dữ liệu hoặc nền tảng xác nhận cơ chế đồng thời; đội kiểm thử cung cấp bằng chứng. “Một service khác sẽ kiểm tra” chỉ có giá trị khi trách nhiệm, giao thức và hành vi lỗi đã rõ.
+Requirements need assigned owners: business owners confirm invariants and exceptions; application teams implement; data/platform teams verify concurrency controls; QA teams supply evidence. "Another service will check it" has value only when ownership, protocols, and error behavior are explicit.
 
-Ngoại lệ cũng phải là một phần chính sách. Nếu một nhóm quản trị được phép điều chỉnh ngân sách, cần thao tác và quyền riêng, audit và điều kiện cụ thể; không thêm một field `skipValidation` vào command thông thường rồi tin giá trị client gửi.
+Exceptions must also be part of policy. If an admin group may adjust budgets, define a dedicated operation, permissions, audit trail, and conditions; never add a `skipValidation` field to an ordinary command and trust client-sent values.
 
-## 12. Ma trận nghiệm thu theo rủi ro
+## 12. Risk-driven acceptance matrix
 
-Các kịch bản sau là hướng dẫn thiết kế kiểm thử, không phải báo cáo rằng một ứng dụng thực tế đã được kiểm thử trong bài học này.
+The scenarios below guide test design; they do not report that a real application was tested in this lesson.
 
-| Kịch bản | Kết quả cần quan sát |
+| Scenario | Observable outcome required |
 |---|---|
-| Số tiền bằng 0 hoặc âm | Từ chối trước khi tạo giữ chỗ hoặc gửi yêu cầu thanh toán |
-| Số tiền có phần lẻ không hỗ trợ | Không tự làm tròn; trả lỗi theo hợp đồng |
-| Loại tiền khác giao dịch | Từ chối; không tự đổi loại tiền hoặc so sánh chỉ phần số |
-| Số tiền đúng bằng phần còn lại | Có thể chấp nhận nếu các điều kiện khác đều đạt |
-| Số tiền vượt phần còn lại một đơn vị nhỏ nhất | Từ chối; ngân sách không thay đổi |
-| Giao dịch ở trạng thái chưa được phép hoàn | Từ chối chuyển trạng thái |
-| Client tự gửi `approved` hoặc `alreadyRefunded` | Không dùng làm dữ liệu có thẩm quyền hoặc cập nhật ngoài quyền |
-| Quy tắc liên field bị phá bằng một PATCH nhỏ | Trạng thái sau cập nhật vẫn bị kiểm tra đầy đủ |
-| Hai request cùng muốn hoàn 40 khi chỉ còn 50 | Tổng được giữ chỗ không vượt 50; kết quả từng request rõ ràng |
-| Hai request cùng khóa và cùng nội dung | Chỉ có một thao tác và một khoản giữ chỗ theo hợp đồng |
-| Cùng khóa nhưng thay số tiền | Trả xung đột, không tạo tác động mới |
-| Timeout sau khi nhà cung cấp có thể đã nhận lệnh | Không coi như chắc chắn chưa hoàn; trạng thái được đối soát an toàn |
-| Callback hoặc message kết quả được gửi lại | Không cộng trùng tiền đã hoàn hoặc giải phóng giữ chỗ hai lần |
-| Quyền hoặc chính sách thay đổi trong quá trình xử lý | Áp dụng chính sách thời điểm đã được đặc tả; không dùng quyết định cũ ngoài phạm vi hiệu lực |
+| Amount zero or negative | Rejected before creating reservation or sending payment request |
+| Amount with unsupported fractional digits | Not auto-rounded; returns error per contract |
+| Currency differs from transaction | Rejected; currency not auto-converted or compared numerically only |
+| Amount equals remaining balance | Accepted if all other conditions pass |
+| Amount exceeds remaining balance by one minor unit | Rejected; budget unchanged |
+| Transaction in non-refundable state | State transition rejected |
+| Client sends `approved` or `alreadyRefunded` | Never used as authoritative data or unauthorized update |
+| Cross-field rule broken via small PATCH | Post-update state still fully validated |
+| Two concurrent requests each asking 40 when 50 remains | Total reserved never exceeds 50; clear per-request outcomes |
+| Two requests with same key and same content | Only one operation and one reservation per contract |
+| Same key with altered amount | Returns conflict, creates no new effect |
+| Timeout after provider may have received instruction | Not assumed unrefunded; state reconciled safely |
+| Replayed outcome callback or message | Never double-credits refunded total or double-releases reservation |
+| Permissions or policy change mid-processing | Applies policy at specified timing; stale decisions not used out of scope |
 
-Kiểm thử cạnh tranh cần tạo được sự chồng lấn ở điểm quan trọng, không chỉ gửi hai request cách nhau rồi gọi đó là chạy đồng thời. Bằng chứng cần quan sát bất biến sau các transaction và sau khi xử lý công việc bất đồng bộ, không chỉ mã phản hồi HTTP ban đầu.
+Concurrency tests must achieve real overlap at the critical point rather than sending two spaced-apart requests and calling them concurrent. Evidence must inspect the invariant after transactions and async work settle, not just initial HTTP status codes.
 
-Với tổng ngân sách `C`, kiểm tra `S + P <= C` trên dữ liệu thực tế sau diễn tập. Đồng thời kiểm tra không mất tác động hợp lệ và không có bản ghi treo ngoài mô hình trạng thái. Một hệ thống từ chối mọi request có thể giữ được bất biến nhưng vẫn không đáp ứng chức năng.
+For total budget `C`, verify `S + P <= C` on actual data post-drill. Also verify valid effects are not lost and no records hang outside the state model. A system that rejects every request preserves the invariant yet fails functional requirements.
 
-Đối với thời gian, thử ngay trước, đúng tại và ngay sau ranh giới theo định nghĩa đã chọn. Đối với hạn mức cộng dồn, thử trên các tài khoản, tenant và cửa sổ thời gian khác nhau để kiểm tra scope, không chỉ thử một lần vượt ngưỡng.
+For time conditions, test just before, right at, and just after boundaries per chosen definition. For cumulative quotas, test across distinct accounts, tenants, and time windows to verify scoping rather than exceeding a threshold once.
 
-Nếu có đường bù hoặc rollback, cần phân biệt rollback database với bù một tác động đã xảy ra ở hệ thống ngoài. Một exception trong Java không thể mặc nhiên thu hồi lời gọi thanh toán mà nhà cung cấp đã thực hiện.
+If compensation or rollback exists, distinguish database rollback from compensating an effect already executed at an external system. A Java exception cannot implicitly recall a payment call already completed by a provider.
 
-## 13. Phản hồi lỗi, audit và vận hành
+## 13. Error responses, auditing, and operations
 
-Phản hồi lỗi nên diễn đạt quy tắc bị vi phạm theo mức chi tiết mà người gọi được phép biết. Ví dụ, sau khi đã kiểm tra quyền với tài nguyên, API có thể trả mã `REFUND_AMOUNT_EXCEEDS_AVAILABLE` mà không đưa toàn bộ lịch sử thanh toán vào response.
+Error responses should express the violated rule at the detail level the caller is permitted to know. For instance, after verifying resource access, the API might return `REFUND_AMOUNT_EXCEEDS_AVAILABLE` without exposing full payment history in the response.
 
-Trước khi tiết lộ trạng thái tài nguyên, cần áp dụng chính sách truy cập và chống lộ thông tin tương ứng. Không để một người chưa có quyền suy ra đơn hàng có tồn tại, đã thanh toán bao nhiêu hoặc đang được xử lý bởi ai thông qua các lỗi nghiệp vụ khác nhau.
+Before revealing resource state, apply appropriate access control and anti-enumeration policies. Never let an unauthorized party infer whether an order exists, how much was paid, or who is processing it via distinct business errors.
 
-Đối với HTTP, mã trạng thái cho command sai điều kiện, xung đột trạng thái hoặc lỗi nguồn phụ thuộc cần được thống nhất trong hợp đồng API. Với message, phải xác định khi nào retry, khi nào đưa vào hàng đợi xử lý riêng và khi nào đánh dấu từ chối cuối cùng. Không retry vô hạn một command không thể hợp lệ vì số tiền âm.
+For HTTP, standardize status codes for invalid-condition commands, state conflicts, and dependency failures in the API contract. For messages, specify when to retry, when to dead-letter, and when to mark terminal rejection. Never retry endlessly a command permanently invalid due to a negative amount.
 
-Audit có thể cần lưu chủ thể, tài nguyên, loại thao tác, mã quy tắc, trạng thái trước và sau trong phạm vi cần thiết, phiên bản chính sách và ID tương quan. Việc lưu số tiền hoặc dữ liệu khách hàng cần tuân theo phân loại, quyền đọc và thời gian lưu của hệ thống. Không đưa credential hoặc toàn bộ payload vào log để “giải thích vì sao validate lỗi”.
+Audits may need to record subject, resource, operation type, rule ID, before/after state within necessary scope, policy version, and correlation ID. Storing amounts or customer data must follow system classification, read permissions, and retention schedules. Never dump credentials or whole payloads into logs to "explain why validation failed."
 
-Khi nguồn dữ liệu cần thiết không sẵn sàng, không tự xem điều kiện là đã đạt. Hệ thống có thể từ chối tạm thời hoặc giữ command ở trạng thái chờ theo thiết kế; không thực hiện hoàn tiền chỉ vì không đọc được ngân sách hiện tại.
+When required data sources are unavailable, never assume conditions passed. The system may reject temporarily or hold the command pending per design; never execute refunds merely because the current budget could not be read.
 
-Nếu nghiệp vụ cho phép chế độ suy giảm, cần ghi rõ dữ liệu nào có thể dùng từ cache, giới hạn hiệu lực và những thao tác nào vẫn được phép. Một quyết định tài chính dựa trên trạng thái cũ cần cơ chế giữ bất biến tương ứng, không chỉ một thời gian cache tùy ý.
+If business rules allow degraded mode, document which cached data may be used, validity limits, and which operations remain permitted. A financial decision using stale state still needs an invariant-preserving mechanism, not just an arbitrary cache TTL.
 
-## 14. Những cách triển khai dễ tạo cảm giác đã an toàn
+## 14. Implementations that create false confidence
 
-| Cách làm | Điều còn thiếu |
+| Practice | What is missing |
 |---|---|
-| Chỉ dùng annotation số dương | Chưa so khớp loại tiền, trạng thái hoặc ngân sách hiện tại |
-| Chỉ validate trong giao diện | API và các đường nhập khác vẫn có thể bị gọi trực tiếp |
-| Tin tổng tiền client gửi | Chưa xác định nguồn giá, chiết khấu và các thành phần có thẩm quyền |
-| Kiểm tra xong rồi cập nhật ở bước không được bảo vệ | Có khoảng cạnh tranh làm kết quả kiểm tra cũ mất hiệu lực |
-| Thêm transaction nhưng không xem query và isolation | Chưa chứng minh hai request không cùng vượt qua một trạng thái |
-| Dùng cache chống lặp trong một instance | Không bảo vệ toàn hệ thống hoặc sau khi tiến trình khởi động lại |
-| Giải phóng giữ chỗ khi timeout | Có thể giải phóng dù nhà cung cấp đã thực hiện thao tác |
-| Bỏ qua validation cho công cụ nội bộ | Một đường ghi khác vẫn có thể phá cùng bất biến |
-| Tự chỉnh đầu vào để qua rule | Thay đổi ý định mà không có hợp đồng và có thể che hành vi lạm dụng |
+| Only positive-number annotations | Does not check currency, state, or current budget |
+| Only UI validation | APIs and other entry paths can still be called directly |
+| Trust client-sent totals | Fails to resolve authoritative prices, discounts, and components |
+| Check then update in an unprotected step | Race window invalidates earlier check results |
+| Add transaction without inspecting queries and isolation | Unproven that two requests cannot pass the same state together |
+| Single-instance in-memory idempotency cache | Fails across cluster or after process restarts |
+| Release reservation on timeout | May release even though provider executed the action |
+| Skip validation for internal tools | Another write path can still break the same invariant |
+| Auto-adjust input to pass rules | Alters intent without contract and can mask abuse |
 
-Không có một lớp `BusinessValidator` duy nhất tự giải quyết toàn bộ các vấn đề này. Một số điều kiện là hàm thuần trên command; một số phải nằm ở điểm cập nhật; một số là chính sách xử lý trạng thái bất đồng bộ. Thiết kế cần đặt mỗi điều kiện ở nơi có đủ dữ liệu và đủ khả năng giữ cam kết.
+No single `BusinessValidator` class solves all of these alone. Some conditions are pure functions on commands; some belong at the update point; some are asynchronous state-handling policies. Design must place each condition where sufficient data and commitment enforcement reside.
 
-## 15. Bài tập chuyển yêu cầu mơ hồ thành hợp đồng
+## 15. Exercise: turning vague requirements into contracts
 
-Một hệ thống bán hàng nhận `productId`, `quantity`, `unitPrice`, `couponCode` và `deliveryDate`. Nhân viên cũng có thể nhập cùng đơn hàng qua file. Tồn kho thay đổi liên tục; mã khuyến mại giới hạn một lần cho mỗi khách hàng; client có thể retry khi thanh toán timeout.
+A sales system receives `productId`, `quantity`, `unitPrice`, `couponCode`, and `deliveryDate`. Staff can also import the same orders via files. Stock changes continuously; promo codes are limited to once per customer; clients may retry when payment times out.
 
-Hãy xây dựng:
+Develop:
 
-1. Danh sách dữ liệu client được đề nghị và dữ liệu phải được server xác định.
-2. Các quy tắc liên field và trạng thái cần kiểm tra trước khi xác nhận đơn.
-3. Ít nhất hai bất biến cần được giữ khi có nhiều request đồng thời.
-4. Chính sách chống lặp cho yêu cầu tạo đơn và thao tác thanh toán.
-5. Cách áp dụng cùng bất biến cho API và file import.
-6. Ma trận nghiệm thu gồm dữ liệu đúng kiểu nhưng sai nghiệp vụ, cạnh tranh tài nguyên và kết quả thanh toán chưa xác định.
+1. Lists of client-proposed data versus server-determined data.
+2. Cross-field and stateful rules to check before confirming an order.
+3. At least two invariants to uphold under concurrent requests.
+4. Idempotency policies for order creation and payment operations.
+5. How to apply the same invariants across API and file import.
+6. An acceptance matrix covering validly typed but business-invalid data, resource contention, and indeterminate payment outcomes.
 
-Kết quả cần chỉ ra owner, nguồn dữ liệu, điểm thực thi và bằng chứng. Một câu như “giá phải hợp lệ” chưa đủ nếu không biết giá được lấy từ đâu, có hiệu lực vào lúc nào và điều gì xảy ra khi giá thay đổi giữa báo giá và xác nhận.
+Deliverables must identify owners, data sources, enforcement points, and evidence. A statement like "price must be valid" is insufficient without knowing where price comes from, when it takes effect, and what happens if price changes between quote and confirmation.
 
-Business input validation có ý nghĩa bảo mật khi các quy tắc được biến thành điều kiện rõ ràng và bất biến được giữ tại điểm tạo tác động. Đầu vào không chỉ là các field trong request; còn có thứ tự, số lần gửi, thời điểm và trạng thái mà command được áp dụng lên.
+Business input validation delivers security value when rules become explicit conditions and invariants hold at the point of impact. Input is not only request fields; it also includes ordering, submission count, timing, and the state onto which a command applies.

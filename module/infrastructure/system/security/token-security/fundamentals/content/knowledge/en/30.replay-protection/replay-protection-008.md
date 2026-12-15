@@ -1,6 +1,6 @@
-# Short lifetime
+# Short Lifetime
 
-Giả sử Invoice API chấp nhận một **bearer access token** dùng để đọc hóa đơn của An. Token có chữ ký hợp lệ, đúng `aud` và `scope`. Một kẻ tấn công đã lấy được **nguyên chuỗi token** từ log của proxy hoặc từ một máy khách bị xâm nhập. Kẻ này không cần biết mật khẩu của An để thử phát lại request:
+Suppose the Invoice API accepts a **bearer access token** to read An's invoices. The token has a valid signature and the right `aud` and `scope`. An attacker obtains the **entire token string** from proxy logs or a compromised client. The attacker does not need An's password to try replaying the request:
 
 ~~~http
 GET /api/invoices/INV-42 HTTP/1.1
@@ -8,37 +8,37 @@ Host: invoice.example.test
 Authorization: Bearer <stolen-access-token>
 ~~~
 
-Nếu token còn hiệu lực và không bị ràng buộc với người gửi, Resource Server (RS) **có thể chấp nhận bản sao token**. Khi token có **short lifetime** (thời gian hiệu lực ngắn), kẻ tấn công có **ít thời gian hơn để sử dụng bản sao**. Nhưng token sống 3 phút vẫn có thể bị replay **ngay sau khi bị đánh cắp**.
+If the token is still valid and not sender-constrained, the Resource Server (RS) **may accept the copied token**. When the token has a **short lifetime**, the attacker has **less time to abuse the copy**. Yet a token that lives for 3 minutes can still be replayed **immediately after theft**.
 
-**Kết luận đầu tiên:** **Short lifetime là biện pháp *giảm thời gian khai thác* (exposure/replay window), không phải cơ chế chống replay tuyệt đối.** Để ngăn người khác sử dụng bản sao token trong thời hạn hiệu lực, cần thêm **sender-constrained tokens** (như DPoP/mTLS), authorization đúng đối tượng, bảo vệ kênh và storage, thu hồi token/grant khi thích hợp.
+**First conclusion:** **Short lifetime is a control that *reduces the exploitation window* (exposure/replay window), not an absolute anti-replay mechanism.** To prevent someone else from using a copied token while it remains valid, you also need **sender-constrained tokens** (such as DPoP/mTLS), proper object-level authorization, transport and storage protection, and token/grant revocation where appropriate.
 
-Bài **“Short lifetime”** thuộc chương **Replay protection** của module **Security Token Security Fundamentals**. Bài giải thích:
+This **"Short Lifetime"** lesson belongs to the **Replay protection** chapter of the **Security Token Security Fundamentals** module. It explains:
 
-- Vì sao rút ngắn lifetime của access token giảm rủi ro **token theft/replay**.
-- Cách hiểu `exp`, `nbf`, `iat`, clock skew và thời điểm RS từ chối JWT/opaque token.
-- Vì sao thời hạn của **access token**, **refresh token**, **authorization code**, **session** và **DPoP proof** không đồng nhất.
-- Cách phối hợp token TTL với **issuer, audience, scope, introspection, revocation, refresh token rotation, DPoP/mTLS**.
-- Cách chọn chính sách TTL theo rủi ro, Java/Spring Security minh họa, bài kiểm thử âm tính và checklist vận hành.
+- Why shortening an access token's lifetime reduces **token theft/replay** risk.
+- How to understand `exp`, `nbf`, `iat`, clock skew, and when an RS rejects JWT/opaque tokens.
+- Why lifetimes for **access tokens**, **refresh tokens**, **authorization codes**, **sessions**, and **DPoP proofs** are not identical.
+- How to coordinate token TTLs with **issuer, audience, scope, introspection, revocation, refresh token rotation, and DPoP/mTLS**.
+- How to pick risk-based TTL policies, Java/Spring Security illustrations, negative tests, and an operational checklist.
 
-## 1. Replay là gì và “short lifetime” chặn được đến đâu?
+## 1. What Is Replay and How Far Does "Short Lifetime" Go?
 
-**Replay attack** xảy ra khi một thông điệp hoặc credential đã được dùng hay quan sát trước đó được **trình lại** để hệ thống chấp nhận như một yêu cầu hợp lệ. Với OAuth 2.0 Bearer token, attacker có thể đơn giản sao chép giá trị token rồi gửi tới API. Không cần sửa JWT claims, giả chữ ký hay giải mã JWE.
+A **replay attack** happens when a previously used or observed message or credential is **re-presented** so the system accepts it as a valid request. With an OAuth 2.0 Bearer token, an attacker can simply copy the token value and send it to the API. There is no need to alter JWT claims, forge signatures, or decrypt JWE.
 
-### Phân biệt các tình huống
+### Distinguishing Scenarios
 
-| Tình huống | Điều attacker có | Short lifetime giúp gì? | Cần thêm gì? |
+| Scenario | What the Attacker Has | How Short Lifetime Helps | What Else Is Needed |
 |---|---|---|---|
-| Lộ access token Bearer qua log | Toàn bộ chuỗi token | Giảm thời gian token còn được RS chấp nhận | Redact log, revoke, audience/scope, sender binding |
-| MITM thu được token do HTTP sai cấu hình | Token trên đường truyền | Token sớm hết hạn hơn | **TLS** với xác minh server, không truyền Bearer qua HTTP |
-| Token bị copy ở máy khách | Access token trong memory/storage | Thu hẹp cửa sổ sử dụng bản sao | Storage hardening, BFF nếu phù hợp, DPoP/mTLS |
-| Đánh cắp refresh token | Refresh token dài hạn | TTL ngắn của access token **không đủ** | Refresh rotation, reuse detection, sender binding, revoke family |
-| Phát lại DPoP proof đã ký | Một JWT proof cho method/URI/token | Proof TTL ngắn giới hạn thời gian | `jti` replay store, `htm`/`htu`/`ath`, nonce policy |
-| Lặp lại POST thanh toán | Access token + request cũ | Sau token expiry thì bị chặn | Idempotency key, transaction binding và business state |
-| Authorization code bị lấy trước token exchange | Authorization code | Code TTL ngắn giảm thời gian sử dụng | **Single-use**, client binding và PKCE |
+| Bearer access token leaked via logs | Full token string | Shrinks how long the RS accepts the token | Redact logs, revoke, audience/scope, sender binding |
+| MITM captures token due to misconfigured HTTP | Token in transit | Token expires sooner | **TLS** with server verification; never send Bearer over HTTP |
+| Token copied on client machine | Access token in memory/storage | Narrows the window to use the copy | Storage hardening, BFF if suitable, DPoP/mTLS |
+| Refresh token stolen | Long-lived refresh token | Short access token TTL is **not enough** | Refresh rotation, reuse detection, sender binding, family revocation |
+| Signed DPoP proof replayed | A JWT proof for method/URI/token | Short proof TTL limits time window | `jti` replay store, `htm`/`htu`/`ath`, nonce policy |
+| Payment POST repeated | Access token + old request | Blocked after token expiry | Idempotency key, transaction binding, business state |
+| Authorization code intercepted before exchange | Authorization code | Short code TTL narrows use window | **Single use**, client binding, and PKCE |
 
-**Không nhầm hai loại replay:** (1) phát lại **credential/token** để vượt authentication/authorization, và (2) phát lại **business operation** như chuyển tiền để gây tác động lần hai. Một token mới hoàn toàn vẫn có thể gọi lại POST nếu API không có business idempotency.
+**Do not confuse two types of replay:** (1) replaying a **credential/token** to bypass authentication/authorization, and (2) replaying a **business operation** such as a money transfer to cause a second side effect. A completely fresh token can still trigger a repeated POST unless the API enforces business idempotency.
 
-### Threat model nền tảng
+### Foundational Threat Model
 
 ~~~text
 Authorization Server (AS)
@@ -49,47 +49,47 @@ Client / BFF --- Authorization: Bearer A1 ---> Invoice API (RS)
      |
      +--- token leaked at T0+60s ---> Attacker
                                          |
-                                         +-- replay at T0+65s  -> có thể thành công
-                                         +-- replay at T0+299s -> có thể thành công
-                                         +-- replay at T0+301s -> phải bị từ chối
-                                             (trừ clock leeway hợp lệ đã cấu hình)
+                                         +-- replay at T0+65s  -> may succeed
+                                         +-- replay at T0+299s -> may succeed
+                                         +-- replay at T0+301s -> must be rejected
+                                             (aside from configured valid clock leeway)
 ~~~
 
-Lifetime không làm token “chỉ dùng một lần”. Nếu access token được thiết kế để gọi API nhiều lần, **cùng token hợp lệ có thể được dùng nhiều request hợp pháp**; một cơ chế đánh dấu `jti` đã nhìn thấy rồi cấm mọi request tiếp theo sẽ phá chức năng bình thường.
+Lifetime does not make a token "single-use." If an access token is designed for multiple API calls, **the same valid token may serve multiple legitimate requests**; marking `jti` as seen and banning every subsequent call breaks normal functionality.
 
-## 2. “Lifetime” của loại token nào?
+## 2. Whose "Lifetime" Are We Talking About?
 
-Khi nói “giảm token lifetime”, trước tiên cần xác định **credential, chủ thể và bên kiểm thời hạn**.
+When someone says "reduce token lifetime," first clarify **the credential, subject, and authority checking expiry**.
 
-| Đối tượng | Được phát/đặt bởi | Mục đích | Vì sao TTL phải khác? |
+| Artifact | Issued/Set By | Purpose | Why TTLs Must Differ |
 |---|---|---|---|
-| **Access token** | AS theo client/resource/scope policy | Client gọi RS | Cần ngắn để giảm bearer replay window |
-| **Refresh token** | AS khi grant/client được phép | Client xin access token mới | Có thể dài hơn nhưng phải bảo vệ mạnh; cần idle/absolute lifetime, rotation/reuse policy |
-| **Authorization code** | AS trong OAuth Authorization Code Flow | Client đổi code một lần tại token endpoint | **Ngắn và single-use**, PKCE/client binding |
-| **Device code / user code** | AS trong Device Authorization Grant | Cho thiết bị chờ user approve | `expires_in` phù hợp UX; không phải access token |
-| **OIDC ID token** | OP | RP xác minh authentication event | `exp` bảo vệ việc chấp nhận ID token, **không** là TTL của API access token |
-| **DPoP proof JWT** | Client sở hữu DPoP private key | Chứng minh request hiện tại gắn với key, method, URI và token | **Rất ngắn, có `jti`/replay detection**; không thay access-token lifetime |
-| **RP/browser session** | Ứng dụng/RP | Duy trì phiên trình duyệt | Idle timeout/absolute timeout, logout khác token `exp` |
-| **Introspection cache entry** | RS theo policy | Giảm cuộc gọi AS khi kiểm opaque/reference token | TTL phải ngắn hơn/không vượt token `exp` và phù hợp revoke SLO |
+| **Access token** | AS per client/resource/scope policy | Client calls RS | Must be short to shrink the bearer replay window |
+| **Refresh token** | AS when grant/client is permitted | Client obtains new access tokens | Can live longer but needs strong protection; needs idle/absolute lifetime and rotation/reuse policy |
+| **Authorization code** | AS in OAuth Authorization Code Flow | Client exchanges code once at token endpoint | **Short and single-use**, PKCE/client binding |
+| **Device code / user code** | AS in Device Authorization Grant | Lets device wait for user approval | `expires_in` fits UX; not an access token |
+| **OIDC ID token** | OP | RP verifies authentication event | `exp` bounds ID token acceptance, **not** API access-token TTL |
+| **DPoP proof JWT** | Client holding DPoP private key | Proves current request binds to key, method, URI, and token | **Very short, with `jti`/replay detection**; does not replace access-token lifetime |
+| **RP/browser session** | Application / RP | Maintains browser session | Idle timeout / absolute timeout / logout distinct from token `exp` |
+| **Introspection cache entry** | RS per policy | Reduces AS calls when checking opaque/reference tokens | TTL must be shorter than / never exceed token `exp` and must fit revoke SLO |
 
-### Hai loại đồng hồ
+### Two Clocks
 
-Một hệ thống có thể có hai cơ chế đồng thời:
+A system can run two validity mechanisms simultaneously:
 
-- **Protocol validity:** JWT `exp`, `nbf`, AS token status, `expires_in` tại issuance.
-- **Application/session validity:** user session idle timeout, logout, account disable, grant revoke, risk reevaluation.
+- **Protocol validity:** JWT `exp`, `nbf`, AS token status, `expires_in` at issuance.
+- **Application/session validity:** user session idle timeout, logout, disabled account, revoked grant, risk re-evaluation.
 
-Token chưa tới `exp` **không đảm bảo** phiên ứng dụng vẫn active; và session còn active **không cho phép** RS bỏ qua `exp` của access token.
+An unexpired `exp` **does not guarantee** the application session is still active; and an active session **does not allow** an RS to ignore an access token's `exp`.
 
-### Một API có nên tự quyết định token TTL?
+### Should an API Decide Token TTL Itself?
 
-**AS là nơi quyết định thời gian cấp token** theo registration, scope, resource, grant và policy. RS có trách nhiệm **kiểm** thời hạn, có thể áp thêm chính sách “chỉ chấp nhận access token có lifetime tối đa L” nếu AS/RS đã thỏa thuận.
+**The AS is where issuance lifetime is decided** based on registration, scope, resource, grant, and policy. The RS is responsible for **verifying** expiry and may enforce an extra policy such as "accept only access tokens with lifetime at most L" if agreed between AS and RS.
 
-Không cho một client tự truyền `expires_in=86400` lên token endpoint rồi coi đó là quyền được nhận token một ngày; AS phải thực thi policy của mình. Resource Server cũng không được tin tham số `ttl` do browser gửi để kéo dài JWT.
+Never allow a client to pass `expires_in=86400` to the token endpoint and treat that as entitlement to a one-day token; the AS must enforce its own policy. Resource Servers must also never trust a browser-sent `ttl` parameter to extend a JWT.
 
-## 3. JWT `exp`, `nbf`, `iat`: ba mốc thời gian không thay thế nhau
+## 3. JWT `exp`, `nbf`, `iat`: Three Timestamps That Do Not Replace Each Other
 
-Các JWT claims phổ biến theo **RFC 7519** dùng **NumericDate**, về cơ bản là số giây kể từ Unix epoch (UTC) cho giá trị thời điểm:
+Common JWT claims per **RFC 7519** use **NumericDate**, essentially seconds since the Unix epoch (UTC) for timestamps:
 
 ~~~json
 {
@@ -105,50 +105,50 @@ Các JWT claims phổ biến theo **RFC 7519** dùng **NumericDate**, về cơ b
 }
 ~~~
 
-Đây là **payload minh họa**, chưa phải JWT đã ký. `exp - iat = 300 giây` trong ví dụ, **chỉ khi hai claim thực sự mô tả issuance và expiry của cùng token**. Không dùng payload tự decode mà chưa verify signature để ra quyết định.
+This is an **illustrative payload**, not a signed JWT. `exp - iat = 300 seconds` in the example **only holds when both claims genuinely describe issuance and expiration of the same token**. Never decode a payload without verifying the signature to make decisions.
 
-| Claim | Ý nghĩa | Luật cơ bản |
+| Claim | Meaning | Core Rule |
 |---|---|---|
-| **`exp`** | Token expiration time | RS **không** chấp nhận khi current time **không còn trước `exp`** (với leeway nhỏ nếu policy cho phép) |
-| **`nbf`** | Not-before time | RS không chấp nhận token trước mốc `nbf` (trừ leeway nhỏ) |
-| **`iat`** | Issued-at time | Hữu ích cho tuổi token/kiểm sanity; **không thay `exp`** |
-| `jti` | JWT identifier | Giúp audit/denylist/dedupe theo contract; **không mặc nhiên làm token single-use** |
-| `auth_time` (OIDC) | User authentication time | **Không phải `iat`**; dùng cho reauthentication/step-up freshness theo OIDC policy |
+| **`exp`** | Token expiration time | RS **must not** accept when current time is **no longer before `exp`** (within small policy leeway if configured) |
+| **`nbf`** | Not-before time | RS rejects token before `nbf` (minus small leeway) |
+| **`iat`** | Issued-at time | Useful for token age / sanity checks; **does not replace `exp`** |
+| `jti` | JWT identifier | Aids audit/denylist/dedupe per contract; **does not automatically make a token single-use** |
+| `auth_time` (OIDC) | User authentication time | **Not `iat`**; used for re-authentication/step-up freshness per OIDC policy |
 
-### Các bất biến thời gian
+### Timing Invariants
 
-Với trusted current time `now` và cho phép clock tolerance nhỏ `δ`:
+With trusted current time `now` and a small permitted clock tolerance `δ`:
 
 ~~~text
-Valid timing (đơn giản hóa):
+Valid timing (simplified):
   exp exists under local profile
   now < exp + δ
-  now + δ >= nbf     (khi nbf có mặt)
-  iat <= now + δ     (khi iat có mặt/được policy yêu cầu)
-  exp > iat          (nếu profile dùng cả hai cho token lifetime)
+  now + δ >= nbf     (when nbf is present)
+  iat <= now + δ     (when iat is present/required by policy)
+  exp > iat          (if profile uses both for token lifetime)
 
 Optional stricter policy:
   exp - iat <= maximumIssuedLifetime
 ~~~
 
-**Leeway làm cửa sổ chấp nhận có thể dài hơn thời hạn công bố**; bởi vậy không dùng `δ` quá lớn chỉ để che đồng hồ sai. Với endpoint yêu cầu giới hạn tuyệt đối, kiến trúc có thể đặt `δ=0` hoặc cho phép một mức nhỏ được review. RFC 7519 cho phép leeway nhỏ để xử lý clock skew nhưng **không quy định cố định “phải 60 giây”**.
+**Leeway can stretch the acceptance window beyond the published lifetime**; therefore, never pick an oversized `δ` just to mask bad clocks. For endpoints demanding strict boundaries, architectures may set `δ=0` or a small reviewed tolerance. RFC 7519 allows small leeway for clock skew, yet **does not mandate "must be 60 seconds."**
 
-### Timestamp là số giây, không phải mili giây
+### Timestamps Are Seconds, Not Milliseconds
 
 ~~~text
 iat = 1800000000   // Unix seconds
-exp = 1800000300   // Unix seconds (sau 300 s)
+exp = 1800000300   // Unix seconds (300 s later)
 
-Sai:
+Wrong:
   Instant.ofEpochMilli(exp)
 
-Đúng:
+Right:
   Instant.ofEpochSecond(exp)
 ~~~
 
-Một lỗi chuyển đổi mili giây/giây có thể làm token bị coi hết hạn ngay hoặc được cho phép sai rất lâu.
+A milliseconds/seconds conversion bug can make tokens appear immediately expired or stay valid far too long.
 
-### `exp` hợp lệ nhưng `iss`/`aud` sai vẫn phải từ chối
+### Valid `exp` with Wrong `iss`/`aud` Must Still Be Rejected
 
 ~~~text
 Token A:
@@ -162,38 +162,38 @@ Token B:
   scope = invoice:read
 
 Invoice API:
-  A -> có thể tiếp tục kiểm các điều kiện khác.
-  B -> REJECT: wrong audience, dù chưa hết hạn.
+  A -> may continue to remaining checks.
+  B -> REJECT: wrong audience, even though unexpired.
 ~~~
 
-Token **còn hạn** không có nghĩa nó được dùng ở **mọi API**. Mỗi RS cần kiểm issuer, audience, token type/profile, scopes, client/subject, signature hoặc introspection và quyền object.
+An **unexpired** token is not valid at **every API**. Each RS must check issuer, audience, token type/profile, scopes, client/subject, signature or introspection, and object permissions.
 
-## 4. Replay window và vì sao lifetime ngắn chỉ “giảm xác suất”
+## 4. Replay Window and Why Short Lifetime Only "Reduces Probability"
 
-Giả sử AS phát Bearer access token tại `T_issue`, expiry tại `T_exp`; attacker sao chép token ở `T_leak`.
+Suppose the AS issues a Bearer access token at `T_issue`, expiring at `T_exp`; an attacker copies the token at `T_leak`.
 
-Nếu không có sender-binding, revocation hoặc kiểm soát bổ sung, thời gian còn lại attacker **có thể thử** sử dụng bản sao là:
+Without sender-binding, revocation, or extra controls, the remaining time the attacker **can attempt** to use the copy is:
 
 \[
 W_{\mathrm{replay}}=\max(0,T_{\mathrm{exp}}-T_{\mathrm{leak}})
 \]
 
-Nếu RS áp clock leeway `δ`, cửa sổ chấp nhận trong tình huống xấu có thể kéo dài thêm `δ`. Nếu AS/RS revoke sớm và mọi RS biết trạng thái revoke, cửa sổ thực tế có thể ngắn hơn; **công thức chỉ là mô hình đơn giản**.
+If the RS applies clock leeway `δ`, the worst-case acceptance window extends by `δ`. If AS/RS revokes early and every RS learns of the revocation, the effective window can be shorter; **the formula is only a simplified model**.
 
-### Ví dụ trực quan
+### Visual Example
 
-Token được phát tại T=0; attacker đánh cắp token sau 60 giây:
+Token issued at `T=0`; attacker steals it 60 seconds later:
 
-| Token lifetime | Thời điểm expiry | Thời gian còn để replay nếu không bị chặn |
+| Token Lifetime | Expiration Time | Remaining Time to Replay If Unblocked |
 |---|---:|---:|
-| 1 giờ | T+3.600 s | 3.540 s |
-| 15 phút | T+900 s | 840 s |
-| 5 phút | T+300 s | 240 s |
-| 2 phút | T+120 s | 60 s |
+| 1 hour | T+3,600 s | 3,540 s |
+| 15 minutes | T+900 s | 840 s |
+| 5 minutes | T+300 s | 240 s |
+| 2 minutes | T+120 s | 60 s |
 
-Các giá trị là **phép tính minh họa**, không phải xác suất hoặc khuyến nghị TTL chung. Nếu kẻ tấn công replay ngay ở `T+61s`, cả bốn token **đều còn hiệu lực** trong kịch bản này.
+Values are **illustrative arithmetic**, not probabilities or universal TTL recommendations. If the attacker replays immediately at `T+61s`, all four tokens **are still valid** in this scenario.
 
-### Đồ thị timeline replay
+### Replay Timeline Graph
 
 ~~~mermaid
 sequenceDiagram
@@ -202,40 +202,40 @@ sequenceDiagram
     participant C as Client
     participant X as Attacker
     participant RS as Resource Server
-    AS-->>C: T0: cấp Bearer A1 (exp=T0+300s)
-    C->>RS: T0+10s: request hợp lệ
-    Note over C,X: T0+60s: A1 bị lộ từ log
+    AS-->>C: T0: issues Bearer A1 (exp=T0+300s)
+    C->>RS: T0+10s: legitimate request
+    Note over C,X: T0+60s: A1 leaks from logs
     X->>RS: T0+65s: replay A1
-    RS-->>X: Có thể 200 nếu token/quyền còn hợp lệ
+    RS-->>X: May return 200 if token/permissions still valid
     X->>RS: T0+301s: replay A1
-    RS-->>X: 401 invalid_token (đã hết hạn, nếu không leeway)
+    RS-->>X: 401 invalid_token (expired, assuming no leeway)
 ~~~
 
-**Không suy từ thời hạn ngắn rằng nguy cơ mất dữ liệu nhỏ:** Trong 60 giây, attacker có thể thực hiện **nhiều request song song**. Vì vậy vẫn cần rate limiting, least privilege, object-level authorization, monitoring, token binding hoặc transaction approval theo độ nhạy.
+**Never infer from a short lifetime that data-loss risk is small:** within 60 seconds, an attacker can send **many parallel requests**. You still need rate limiting, least privilege, object-level authorization, monitoring, token binding, or transaction approvals based on sensitivity.
 
-### Giảm quyền song song với giảm thời gian
+### Shrinking Permissions Alongside Shrinking Time
 
-Một token có `aud=invoice-api` và `scope=invoice:read` sẽ có **phạm vi khai thác nhỏ hơn** token dùng được ở mọi API với quyền admin, dù chúng có cùng TTL. Một token được mã hóa bằng JWE vẫn có thể **replay nguyên ciphertext** nếu là Bearer.
+A token with `aud=invoice-api` and `scope=invoice:read` has a **smaller blast radius** than a token accepted across every API with admin rights, even with the same TTL. A token encrypted as JWE can still have its **raw ciphertext replayed** if it is Bearer.
 
-Do đó, chiến lược thường là kết hợp **TTL ngắn + audience hẹp + scope tối thiểu + transport/storage an toàn + revocation/sender binding**.
+Therefore, the standard strategy combines **short TTL + narrow audience + minimal scope + secure transport/storage + revocation/sender binding**.
 
-## 5. Chọn access-token lifetime theo rủi ro và nhu cầu vận hành
+## 5. Choosing Access-Token Lifetimes by Risk and Operational Needs
 
-Không tồn tại một thời hạn **phổ quát bắt buộc** cho mọi OAuth access token. AS/RS phải cân nhắc rủi ro replay, thiết bị/client, độ nhạy API, khả năng renew, SLA của AS, đồng bộ đồng hồ và chi phí validation.
+There is no single **universal mandatory lifetime** for every OAuth access token. AS/RS must weigh replay risk, device/client posture, API sensitivity, renewal capability, AS SLA, clock synchronization, and validation cost.
 
-| Nhóm hệ thống minh họa | TTL ví dụ để thảo luận | Các điều kiện bổ sung quan trọng |
+| Illustrative System Category | Example TTL for Discussion | Critical Complementary Conditions |
 |---|---|---|
-| API đọc dữ liệu ít nhạy cảm trong BFF | 10–15 phút | TLS, server-side storage, scope/audience hẹp |
-| API nhạy cảm có khách hàng dùng browser | 2–5 phút | BFF hoặc sender-binding, refresh bảo vệ mạnh, revocation SLO |
-| Server-to-server workload nội bộ | 5–15 phút | Workload identity, client authentication, mTLS/DPoP và rotation |
-| Hành động phê duyệt tài chính một lần | Access token vài phút **chưa đủ** | Transaction binding, fresh authentication, idempotency và anti-fraud |
-| Offline/batch job chạy lâu | Token ngắn và renew có kiểm soát | Không tạo “token sống nhiều ngày” chỉ vì job dài; checkpoint/retry |
+| Low-sensitivity read API via BFF | 10–15 minutes | TLS, server-side storage, narrow scope/audience |
+| Sensitive API with browser clients | 2–5 minutes | BFF or sender-binding, strongly protected refresh, revocation SLO |
+| Internal server-to-server workloads | 5–15 minutes | Workload identity, client authentication, mTLS/DPoP, and rotation |
+| One-time financial approval action | A few-minute access token is **insufficient** | Transaction binding, fresh authentication, idempotency, and anti-fraud |
+| Long-running offline/batch jobs | Short tokens with controlled renewal | Never mint "multi-day tokens" just for long jobs; checkpoint/retry |
 
-**Tất cả con số trong bảng chỉ là ví dụ thiết kế**, **không phải normative TTL từ RFC**. Có hệ thống cần thời hạn khác; phải lượng hóa dữ liệu, latency, outage, số lượng token issue/refresh và rủi ro lộ credential trước khi chọn.
+**All numbers in the table are design examples**, **not normative TTLs from an RFC**. Different systems need different lifetimes; quantify data sensitivity, latency, outages, token issuance/refresh volume, and credential leakage risk before choosing.
 
-### Chính sách có thể phụ thuộc ngữ cảnh
+### Context-Aware Policies
 
-Một AS có thể dùng các biến:
+An AS can evaluate inputs such as:
 
 ~~~text
 token_lifetime_policy(
@@ -249,48 +249,48 @@ token_lifetime_policy(
 ) -> approved_lifetime
 ~~~
 
-Quyết định cuối phải do **AS tin cậy** thực thi. RS có thể kiểm thêm **maximum token lifetime** theo hợp đồng để phòng một issuer phát nhầm token dài hoặc client nhận nhầm profile.
+The final decision must be enforced by the **trusted AS**. The RS can enforce an additional **maximum token lifetime** per contract to guard against an issuer misissuing overly long tokens or a client picking the wrong profile.
 
-### Tránh việc có token “ngắn” chỉ trên giấy
+### Avoiding Tokens That Are "Short" Only on Paper
 
 ~~~text
-AS trả:
+AS returns:
   expires_in = 300
 
-JWT thực tế:
+Actual JWT:
   iat = 1800000000
-  exp = 1800086400   // 24 giờ
+  exp = 1800086400   // 24 hours
 
 BAD:
-  Client tin mỗi expires_in để biết token sống 5 phút.
-  Resource Server chỉ kiểm exp nên token được nhận cả ngày.
+  Client trusts expires_in alone to think the token lives 5 minutes.
+  Resource Server checks only exp so the token works all day.
 ~~~
 
-Đây là lỗi **phát token không nhất quán**. AS cần tự kiểm issuance policy, RS kiểm đúng `exp`/max lifetime, và integration test so metadata `expires_in` với claims/trạng thái token khi profile cung cấp cả hai.
+This is an **inconsistent token issuance bug**. The AS must verify its issuance policy, the RS must verify `exp`/max lifetime properly, and integration tests should compare `expires_in` metadata against token claims/state when both are provided by the profile.
 
-### Token TTL không nên phụ thuộc đồng hồ client
+### Token TTL Must Never Depend on the Client Clock
 
-Client có thể dùng `expires_in` để **chủ động renew trước khi hết hạn**, nhưng **không quyết định quyền chấp nhận token tại RS**. Browser bị chỉnh clock, sleep hoặc resume không được làm API bỏ kiểm expiry.
+Clients can use `expires_in` to **proactively renew before expiry**, yet **never decide token acceptance at the RS**. A browser with an altered clock, sleep, or resume must never cause an API to skip expiry checks.
 
-## 6. AS phát token: ràng buộc `iat`, `nbf`, `exp` và `expires_in`
+## 6. AS Token Issuance: Binding `iat`, `nbf`, `exp`, and `expires_in`
 
-Khi phát token JWT, AS phải tạo thời gian bằng nguồn clock tin cậy và đồng bộ:
+When issuing a JWT, the AS must derive timestamps from a trusted, synchronized clock:
 
 ~~~text
 now = trusted AS clock
-lifetime = policyFor(client, scope, audience, grant)   // ví dụ 300s
+lifetime = policyFor(client, scope, audience, grant)   // e.g. 300s
 
 iat = now
-nbf = now                          // hoặc theo profile
+nbf = now                          // or per profile
 exp = now + lifetime
 
 OAuth token response:
   access_token = signed JWT or opaque reference
   token_type = Bearer / profile
-  expires_in = lifetime (nếu được cung cấp)
+  expires_in = lifetime (if provided)
 ~~~
 
-### OAuth token response minh họa
+### Illustrative OAuth Token Response
 
 ~~~http
 HTTP/1.1 200 OK
@@ -307,35 +307,35 @@ Pragma: no-cache
 }
 ~~~
 
-`refresh_token` là **tùy chọn**, phụ thuộc grant/client/policy. Không suy rằng mọi token response luôn có refresh token hoặc refresh token cũng hết hạn sau 300 giây. **`expires_in` trong token response mô tả lifetime của access token**, không có nghĩa thời hạn refresh token hay OIDC browser session.
+`refresh_token` is **optional**, depending on grant, client, and policy. Never assume every token response includes a refresh token or that the refresh token also expires in 300 seconds. **`expires_in` in the token response describes the access token's lifetime**, not the refresh token lifetime or OIDC browser session lifetime.
 
-### Bảo vệ issuance ở nhiều node
+### Protecting Issuance Across Multiple Nodes
 
-- **Đồng bộ clock AS** giữa các region/node; không phát token có `exp` ở quá khứ hoặc lifetime ngoài policy.
-- Áp **client registration, audience/resource indicator, scope, grant type** trước khi chọn TTL.
-- Không để client chỉ định `exp` bằng input chưa được tin.
-- Nếu phát **opaque token**, AS lưu/đảm bảo expiry trong token state và trả trạng thái `active=false` qua introspection khi hết hạn theo contract.
-- Sử dụng ký JWT đúng **alg/key/issuer profile**; chỉ tạo `iat`/`exp` đẹp không thể thay chữ ký.
-- Nếu dùng JWT access token profile **RFC 9068**, tuân thủ cả các claims/token type và validation requirements tương ứng.
+- **Synchronize AS clocks** across regions/nodes; never issue tokens with `exp` in the past or lifetimes outside policy.
+- Enforce **client registration, audience/resource indicator, scope, and grant type** before choosing TTL.
+- Never let a client dictate `exp` from untrusted input.
+- If issuing **opaque tokens**, the AS stores/enforces expiry in token state and returns `active=false` via introspection upon expiry per contract.
+- Sign JWTs per the right **alg/key/issuer profile**; well-formed `iat`/`exp` values cannot replace a signature.
+- If using the **RFC 9068** JWT access token profile, comply with all corresponding claims, token type, and validation requirements.
 
-### Authorization code cũng “short lifetime” nhưng không giống access token
+### Authorization Codes Also Have a "Short Lifetime" but Differ from Access Tokens
 
-Authorization code trong Authorization Code Flow thường có hiệu lực rất ngắn và phải **single-use**, ràng buộc với client, redirect URI và PKCE verifier theo thiết kế. **TTL ngắn một mình không chặn attacker đổi code bị đánh cắp trước client**. Tương tự, device code và user code có `expires_in` để giới hạn phiên user authorization, nhưng không thể thay kiểm code binding, user approval và polling policy.
+An authorization code in the Authorization Code Flow typically has a very short validity and must be **single-use**, bound to the client, redirect URI, and PKCE verifier by design. **Short TTL alone does not stop an attacker from exchanging a stolen code before the client.** Likewise, device codes and user codes carry `expires_in` to bound the user authorization session, yet cannot replace code binding, user approval, and polling rules.
 
-## 7. JWT offline và opaque token: expiry cùng mục tiêu, cách thực thi khác nhau
+## 7. Offline JWTs vs. Opaque Tokens: Same Expiry Goal, Different Enforcement
 
-**JWT access token** có thể chứa `exp` ngay trong payload; sau khi kiểm chữ ký và profile, RS tự quyết định có chấp nhận token. **Opaque access token** thường chỉ là một reference, nên RS phải hỏi AS qua introspection hoặc cơ chế validation đã thỏa thuận.
+A **JWT access token** can carry `exp` directly in its payload; after checking signature and profile, the RS decides acceptance locally. An **opaque access token** is usually just a reference, so the RS asks the AS via introspection or an agreed validation mechanism.
 
-| Khía cạnh | JWT access token được RS kiểm offline | Opaque/reference token qua introspection |
+| Aspect | Offline-Validated JWT Access Token | Opaque/Reference Token via Introspection |
 |---|---|---|
-| **Expiry nằm ở đâu?** | `exp` trong JWT đã ký | Token state/metadata tại AS; introspection có thể trả `exp` |
-| **Ai xác nhận còn hiệu lực?** | RS kiểm chữ ký, `exp`, `nbf` và claims | AS trả `active`; RS kiểm response/trust contract và claims |
-| **Revoke trước expiry** | Không tự có khi chỉ kiểm offline; cần denylist/event/introspection | AS có thể trả `active=false`, phụ thuộc cache/availability |
-| **Thay đổi scope/audience sau issuance** | Token cũ không tự thay claims; RS cần policy bổ sung hoặc token mới | AS có thể phản ánh trạng thái động theo introspection contract |
-| **Khi AS outage** | RS vẫn có thể kiểm JWT đã phát còn hạn | Không thể introspect mới nếu không có cache hợp lệ |
-| **Rủi ro replay** | Bản sao Bearer token còn hạn có thể dùng | Tương tự, nếu active và Bearer token còn được chấp nhận |
+| **Where is expiry?** | `exp` inside signed JWT | Token state/metadata at AS; introspection may return `exp` |
+| **Who confirms validity?** | RS verifies signature, `exp`, `nbf`, and claims | AS returns `active`; RS verifies response/trust contract and claims |
+| **Revocation before expiry** | Not automatic when purely offline; needs denylist/event/introspection | AS can return `active=false`, subject to cache/availability |
+| **Scope/audience changes post-issuance** | Old token claims don't update automatically; RS needs extra policy or new token | AS can reflect dynamic state per introspection contract |
+| **During AS outage** | RS can still verify already-issued unexpired JWTs | Cannot introspect new tokens without a valid cache |
+| **Replay risk** | Unexpired Bearer copy can be used | Same, while active and Bearer tokens are accepted |
 
-### JWT signature không ngăn replay
+### JWT Signatures Do Not Stop Replay
 
 ~~~text
 JWT token A1:
@@ -353,9 +353,9 @@ RS verifies signature both times:
   signature == valid for both requests.
 ~~~
 
-Chữ ký chứng minh token **chưa bị thay đổi bởi bên không có signing key**, nhưng không chứng minh **request hiện tại thực sự do client ban đầu gửi**. Nếu muốn ràng buộc token với người gửi, cần proof-of-possession.
+A signature proves the token **was not altered by someone lacking the signing key**, not that **the current request actually came from the original client**. Binding a token to the sender requires proof-of-possession.
 
-### Opaque introspection cũng không tự chống replay
+### Opaque Introspection Also Does Not Automatically Stop Replay
 
 ~~~http
 POST /oauth2/introspect HTTP/1.1
@@ -366,7 +366,7 @@ Content-Type: application/x-www-form-urlencoded
 token=<percent-encoded-access-token>&token_type_hint=access_token
 ~~~
 
-Response khi AS vẫn chấp nhận token:
+Response while the AS still considers the token active:
 
 ~~~json
 {
@@ -380,36 +380,36 @@ Response khi AS vẫn chấp nhận token:
 }
 ~~~
 
-**`active=true` không phải bằng chứng token chưa từng bị sao chép.** Nó chỉ nói AS coi token active theo contract tại thời điểm kiểm. RS vẫn cần đúng audience, issuer, token type/purpose, scope, subject/tenant/object và proof sender nếu có.
+**`active=true` is not proof that the token was never copied.** It only states that the AS considers the token active per contract at check time. The RS still needs right audience, issuer, token type/purpose, scope, subject/tenant/object, and sender proof if configured.
 
-Nếu AS trả `{"active":false}`, RS **không** tiếp tục cho phép API. Nếu introspection lỗi HTTP/TLS/timeout, không được coi lỗi đó như `active=true`.
+If the AS returns `{"active":false}`, the RS **must not** allow the API call. If introspection fails with an HTTP/TLS/timeout error, never treat that failure as `active=true`.
 
-## 8. Cache introspection và revocation làm thay đổi cửa sổ replay
+## 8. Introspection Caching and Revocation Alter the Replay Window
 
-Một access token có TTL 5 phút nhưng RS cache `active=true` **sai cách** trong 1 giờ có thể tạo lỗ hổng: RS đang dùng **quyết định cũ** thay vì kiểm expiry/revocation.
+An access token with a 5-minute TTL that an RS **wrongly** caches as `active=true` for 1 hour creates a flaw: the RS relies on a **stale decision** instead of enforcing expiry or revocation.
 
-### Trục thời gian một token bị revoke
+### Timeline of a Revoked Token
 
 ~~~text
-T0=10:00:00  AS phát opaque A1, expires at 10:05:00.
-T1=10:00:30  RS introspect -> active=true; cache TTL 30s.
-T2=10:00:35  User/security team revoke A1 tại AS.
-T3=10:00:40  Attacker replay A1.
-              RS còn cache active=true -> có thể vẫn nhận.
-T4=10:01:01  Cache expired, RS introspect lại -> active=false.
-              Attacker bị từ chối.
+T0=10:00:00  AS issues opaque A1, expires at 10:05:00.
+T1=10:00:30  RS introspects -> active=true; cache TTL 30s.
+T2=10:00:35  User/security team revokes A1 at AS.
+T3=10:00:40  Attacker replays A1.
+              RS still caches active=true -> may still accept.
+T4=10:01:01  Cache expires, RS re-introspects -> active=false.
+              Attacker is rejected.
 ~~~
 
-**Nếu hệ thống yêu cầu chặn token đã revoke trong 10 giây, cache active 30 giây không có invalidation là không đủ**, dù token gốc có TTL 5 phút. Phải chọn TTL theo **revoke propagation SLO**, khả năng AS và rủi ro replay.
+**If the system requires blocking revoked tokens within 10 seconds, a 30-second active cache without invalidation fails**, even if the original token has a 5-minute TTL. Choose TTLs based on your **revoke propagation SLO**, AS capacity, and replay risk.
 
-### Hai deadline khác nhau
+### Two Distinct Deadlines
 
-Khi cache `active=true`:
+When caching `active=true`:
 
-1. **Token expiration deadline:** `exp` do AS xác nhận (nếu response cung cấp) hoặc thời hạn tin cậy của token state.
-2. **Introspection response cache deadline:** `now + cacheTtl`, nhưng không được vượt token expiry và phải tuân HTTP cache-control/AS contract.
+1. **Token expiration deadline:** `exp` confirmed by the AS (if provided in the response) or the trusted lifetime of token state.
+2. **Introspection response cache deadline:** `now + cacheTtl`, which must never exceed token expiry and must respect HTTP `Cache-Control` / AS contract.
 
-Một công thức thiết kế conservative khi có `exp`:
+A conservative design formula when `exp` is present:
 
 \[
 TTL_{\text{usable}}
@@ -419,11 +419,11 @@ T_{\text{exp}}-T_{\text{now}}-\Delta
 \right)\right)
 \]
 
-Trong đó `Δ` là safety margin được review cho clock skew, thời gian network và operation. **RFC 7662 không cho cache introspection response qua mốc `exp` nếu `exp` có mặt.** Nếu response không có `exp`, hệ thống cần contract rõ; không tự chọn cache vô hạn.
+where `Δ` is a reviewed safety margin for clock skew, network latency, and operation time. **RFC 7662 forbids caching an introspection response past `exp` when `exp` is present.** If the response omits `exp`, the system needs an explicit contract; never pick an unbounded cache.
 
-### Cache decision theo token và RS context
+### Key Cache Decisions by Token and RS Context
 
-Không dùng một cache global chỉ bởi `token` khi **AS có thể trả claims khác nhau tùy quyền của RS**. Key nên gắn:
+Never use a single global cache keyed solely by `token` when **the AS may return different claims depending on the RS's permissions**. Key entries with:
 
 ~~~text
 CacheKey {
@@ -435,15 +435,15 @@ CacheKey {
 }
 ~~~
 
-Đừng đưa **raw bearer token vào cache key bị log**. Kết quả cache vẫn là dữ liệu nhạy cảm, cần ACL, TTL và eviction. Khi AS revoke và RS nhận event, phải **invalidate/mark terminal** để response introspection cũ đến muộn không ghi đè trạng thái mới.
+Never place **raw bearer tokens in logged cache keys**. Cached results remain sensitive data requiring ACLs, TTLs, and eviction. When the AS revokes a token and the RS receives an invalidation event, **invalidate or mark terminal** so a delayed in-flight introspection response cannot overwrite the new state.
 
-### Có được dùng cache khi AS outage?
+### Can You Use the Cache During an AS Outage?
 
-**Chỉ dùng nếu policy cho phép và cache chưa hết hạn**, không kéo dài `active=true` vượt `exp` hoặc revoke-lag SLO. Với API cực nhạy cảm, nếu không kiểm được trạng thái mới, nên fail closed. Điều này là tradeoff availability vs security, không phải lỗi để “fix” bằng cho mọi request qua.
+**Only if policy permits and the cache entry has not expired**, never extending `active=true` beyond `exp` or the revoke-lag SLO. For highly sensitive APIs, fail closed if fresh status cannot be verified. This is an availability-vs-security trade-off, not a bug to "fix" by letting every request pass.
 
-## 9. Refresh token: hỗ trợ UX dài hơn nhưng tạo bề mặt tấn công mới
+## 9. Refresh Tokens: Enabling Longer UX While Creating New Attack Surface
 
-Access token sống 3–5 phút sẽ hết hạn thường xuyên. Để không yêu cầu user đăng nhập lại liên tục, một số OAuth clients có thể nhận **refresh token** rồi xin access token mới theo chính sách AS.
+Access tokens lasting 3–5 minutes expire frequently. To avoid prompting users to sign in repeatedly, some OAuth clients receive a **refresh token** to request new access tokens per AS policy.
 
 ~~~mermaid
 sequenceDiagram
@@ -451,71 +451,71 @@ sequenceDiagram
     participant Client as Client / BFF
     participant AS as Authorization Server
     participant RS as Resource Server
-    Client->>AS: Auth code + PKCE hoặc grant thích hợp
-    AS-->>Client: Access A1 (TTL=300s) + Refresh R1 nếu được phép
-    Client->>RS: Dùng A1 gọi API
-    RS-->>Client: 200 nếu A1 và quyền còn hợp lệ
-    Note over Client: Gần expiry, renew chủ động
+    Client->>AS: Auth code + PKCE or appropriate grant
+    AS-->>Client: Access A1 (TTL=300s) + Refresh R1 if permitted
+    Client->>RS: Use A1 to call API
+    RS-->>Client: 200 if A1 and permissions valid
+    Note over Client: Near expiry, proactively renew
     Client->>AS: POST /token grant_type=refresh_token, R1
-    AS->>AS: Kiểm client, grant, expiry và rotation/reuse policy
-    AS-->>Client: Access A2 ngắn hạn + Refresh R2 (nếu rotation)
-    Client->>RS: Dùng A2 cho request mới
+    AS->>AS: Verify client, grant, expiry, and rotation/reuse policy
+    AS-->>Client: Short-lived Access A2 + Refresh R2 (if rotated)
+    Client->>RS: Use A2 for new requests
 ~~~
 
-**Lưu ý:** Không phải mọi client/grant được cấp refresh token, và response rotation phụ thuộc AS. Một **public client** không thể dựa vào client secret nhúng trong app để bảo vệ refresh token như confidential backend.
+**Note:** Not every client/grant receives a refresh token, and rotation behavior depends on the AS. A **public client** cannot rely on an embedded app secret to protect refresh tokens the way a confidential backend does.
 
-### Access token ngắn và refresh token dài phải được quản lý khác
+### Short Access Tokens and Long Refresh Tokens Must Be Managed Differently
 
-| Thuộc tính | Access token | Refresh token |
+| Property | Access Token | Refresh Token |
 |---|---|---|
-| Thời hạn thông thường | Cố gắng ngắn để giảm replay window | Có thể dài hơn theo policy, nhưng không vô hạn |
-| Đích sử dụng | Resource Server | **Token endpoint**, không gửi tới API |
-| Giới hạn quyền | Audience, scope, resource, subject/client | Bound to client/grant/family, AS policy |
-| Replay threat | Stolen Bearer gọi API đến `exp`/revoke | Stolen refresh token có thể xin **nhiều access tokens** |
-| Bảo vệ bổ sung | DPoP/mTLS, audience, scope, revoke | Rotation, reuse detection, sender binding, secure storage và family revoke |
-| Thu hồi | Revoke token/denylist/introspection | Revoke refresh token, family hoặc grant theo policy |
+| Typical lifetime | Kept short to shrink replay window | May be longer per policy, but never infinite |
+| Target recipient | Resource Server | **Token endpoint**, never sent to APIs |
+| Permission bounds | Audience, scope, resource, subject/client | Bound to client/grant/family, AS policy |
+| Replay threat | Stolen Bearer calls API until `exp`/revoke | Stolen refresh token can mint **many access tokens** |
+| Extra defenses | DPoP/mTLS, audience, scope, revocation | Rotation, reuse detection, sender binding, secure storage, family revocation |
+| Revocation | Revoke token / denylist / introspection | Revoke refresh token, family, or grant per policy |
 
-### Refresh token rotation và reuse detection
+### Refresh Token Rotation and Reuse Detection
 
-Giả sử:
+Suppose:
 
 ~~~text
-AS phát refresh token R1.
-Client dùng R1 -> AS phát R2 và đánh dấu R1 đã tiêu thụ.
+AS issues refresh token R1.
+Client uses R1 -> AS issues R2 and marks R1 consumed.
 
-Attacker dùng lại R1:
-  AS phát hiện reuse của token đã tiêu thụ theo family policy.
-  AS có thể revoke cả family/grant, buộc reauthorization.
+Attacker reuses R1:
+  AS detects reuse of consumed token per family policy.
+  AS can revoke the entire family/grant, forcing re-authorization.
 ~~~
 
-Phát hiện reuse giúp giảm nguy cơ **kẻ sở hữu refresh token bị đánh cắp tiếp tục xin token mới**, nhưng cần transaction/atomic family state để tránh race khi nhiều requests refresh đồng thời.
+Reuse detection reduces the risk of **a stolen refresh token continually minting new tokens**, yet requires atomic/transactional family state to prevent races when concurrent refresh calls happen.
 
-**Rotation không ngăn việc replay access token A1 còn hiệu lực**. Nếu attacker đã sao chép A1, họ không cần R1 để gọi Invoice API trước khi A1 hết hạn.
+**Rotation does not prevent replaying an unexpired access token `A1`.** If an attacker already copied `A1`, they do not need `R1` to call the Invoice API before `A1` expires.
 
-### Idle timeout và absolute lifetime
+### Idle Timeout and Absolute Lifetime
 
-Một chính sách refresh token có thể áp:
+A refresh token policy can enforce:
 
-- **Idle lifetime:** Không được dùng refresh token/grant nếu không có hoạt động hợp lệ quá một khoảng thời gian.
-- **Absolute lifetime:** Grant/refresh credential hết hạn tuyệt đối dù client refresh liên tục.
-- **Rotation:** Đổi refresh token theo lần dùng và phát hiện reuse.
-- **Scope/consent/session constraints:** Không refresh nếu user logout, account disable, grant revoke hoặc policy yêu cầu reauthentication.
+- **Idle lifetime:** the refresh token/grant becomes invalid if unused for longer than a set period.
+- **Absolute lifetime:** the grant/refresh credential expires outright even if the client refreshes continuously.
+- **Rotation:** swap the refresh token on every use and detect reuse.
+- **Scope/consent/session constraints:** disallow refresh if the user logged out, the account was disabled, the grant was revoked, or policy requires re-authentication.
 
-**Không để refresh rotation kéo dài grant vô hạn chỉ vì access token ngắn.** Phải tách **access TTL**, **refresh idle/absolute limits** và **RP/OP session lifetime**.
+**Never let refresh rotation extend a grant indefinitely just because access tokens are short.** Separate **access TTL**, **refresh idle/absolute bounds**, and **RP/OP session lifetime**.
 
-### Refresh token bị đánh cắp cần khẩn cấp hơn “đợi access token hết hạn”
+### A Stolen Refresh Token Is More Urgent Than "Waiting for the Access Token to Expire"
 
-Khi nghi refresh token bị lộ, cần xử lý AS grant/refresh family và thu hồi access tokens liên quan theo khả năng RS. Chỉ giảm access TTL xuống 60 giây nhưng để refresh token lộ vẫn hoạt động hàng tháng **không giảm được nguy cơ khai thác kéo dài**.
+When refresh token exposure is suspected, act on the AS grant/refresh family and revoke related access tokens within RS capabilities. Cutting access TTL to 60 seconds while leaving an exposed refresh token active for months **does not eliminate sustained exploitation**.
 
-## 10. DPoP/mTLS: khi muốn chặn bản sao token ngay trong lifetime
+## 10. DPoP/mTLS: Blocking Copied Tokens Even Within Their Lifetime
 
-**Short lifetime làm ngắn cửa sổ sử dụng; sender-constrained token ngăn token bị dùng bởi bên không chứng minh được quyền sở hữu khóa.**
+**Short lifetime shrinks the usage window; sender-constrained tokens stop a token from being used by anyone who cannot prove key possession.**
 
 ### DPoP (RFC 9449)
 
-DPoP cho phép client chứng minh **proof-of-possession của private key** bằng một JWT proof gắn với HTTP request và access token.
+DPoP enables a client to prove **proof-of-possession of a private key** via a JWT proof bound to the HTTP request and access token.
 
-Một proof JWT payload minh họa:
+An illustrative proof JWT payload:
 
 ~~~json
 {
@@ -528,21 +528,21 @@ Một proof JWT payload minh họa:
 }
 ~~~
 
-`nonce` xuất hiện khi server đã cung cấp/yêu cầu theo DPoP nonce mechanism; không phải mọi DPoP proof đều luôn có nonce.
+`nonce` appears when provided/required by the server under the DPoP nonce mechanism; not every DPoP proof carries a nonce.
 
-DPoP-bound access token có thể mang key thumbprint `cnf.jkt` (JWT access token/introspection response tùy profile). RS cần:
+A DPoP-bound access token can carry key thumbprint `cnf.jkt` (JWT access token or introspection response per profile). The RS must:
 
-1. Xác minh **chữ ký proof** bằng public key phù hợp và kiểm thumbprint trùng token binding.
-2. Kiểm `htm` đúng HTTP method thực.
-3. Kiểm `htu` đúng target URI theo normalization rules của DPoP.
-4. Kiểm `iat` trong **cửa sổ proof freshness** và nonce khi policy yêu cầu.
-5. Kiểm `jti` không bị sử dụng lại trong cửa sổ áp dụng.
-6. Kiểm `ath` khớp hash của **access token đang được dùng**, khi proof được trình tại Resource Server.
-7. Vẫn kiểm access token `exp`, `iss`, `aud`, `scope` và quyền nghiệp vụ.
+1. Verify the **proof signature** with the right public key and confirm the thumbprint matches the token binding.
+2. Verify `htm` matches the actual HTTP method.
+3. Verify `htu` matches the target URI per DPoP normalization rules.
+4. Verify `iat` falls inside the **proof freshness window**, plus `nonce` when required by policy.
+5. Verify `jti` has not been reused within the applicable window.
+6. Verify `ath` matches the hash of the **access token being presented** at the Resource Server.
+7. Still verify access token `exp`, `iss`, `aud`, `scope`, and business permissions.
 
-**Một attacker chỉ có bản sao access token** nhưng không có private DPoP key khó thể tự tạo proof hợp lệ cho request mới. Tuy nhiên, nếu attacker lấy cả token và DPoP private key, hoặc lạm dụng một signing oracle/endpoint đã chiếm, sender-binding có thể không chặn được.
+**An attacker holding only a copy of the access token** without the private DPoP key cannot easily forge a valid proof for a new request. However, if the attacker steals both the token and DPoP private key, or abuses a compromised signing oracle/endpoint, sender-binding may not stop them.
 
-### Phát lại DPoP proof cũng cần được chặn
+### Replaying a DPoP Proof Must Also Be Blocked
 
 ~~~text
 Attacker captures both:
@@ -562,11 +562,11 @@ Correct RS:
   optionally enforce nonce/challenge
 ~~~
 
-**DPoP proof TTL ngắn mà không kiểm `jti`/nonce theo profile có thể vẫn cho replay cùng proof trong cửa sổ.** Ngược lại, replay store chỉ cần áp **proof `jti`**, không đánh dấu toàn bộ **access-token `jti`** là single-use.
+**A short DPoP proof TTL without checking `jti`/nonce per profile still allows replaying the same proof inside the window.** Conversely, the replay store needs to apply only to **proof `jti`**, never marking **access-token `jti`** as single-use.
 
-### mTLS certificate-bound token (RFC 8705)
+### mTLS Certificate-Bound Tokens (RFC 8705)
 
-Với mTLS, AS có thể cấp access token ràng buộc vào **client certificate**, thường được mô tả bằng `cnf.x5t#S256`. RS kiểm chứng chỉ TLS của client request có thumbprint khớp binding trong access token.
+With mTLS, the AS can issue an access token bound to a **client certificate**, typically expressed as `cnf.x5t#S256`. The RS checks that the client's TLS certificate on the request has a thumbprint matching the token binding.
 
 ~~~text
 Stolen token string A1:
@@ -578,17 +578,17 @@ Legitimate client:
   -> may proceed to issuer/audience/scope/authorization.
 ~~~
 
-**TLS giữa proxy và RS có thể làm thay đổi trust boundary**: nếu TLS terminate ở gateway, RS chỉ được tin certificate information qua kênh proxy-to-backend được bảo vệ, header từ internet bị strip/overwrite. Đừng nhận `X-Client-Cert` tự do từ caller làm proof.
+**TLS between a proxy and the RS changes the trust boundary**: if TLS terminates at a gateway, the RS must trust certificate information only over a protected proxy-to-backend channel, stripping/overwriting Internet-originated headers. Never accept free-form `X-Client-Cert` headers from callers as proof.
 
-### DPoP/mTLS không thay access-token expiry
+### DPoP/mTLS Do Not Replace Access-Token Expiry
 
-Sender-constrained token vẫn cần **`exp` ngắn hợp lý**, revoke và scope/audience tối thiểu. Khóa client có thể bị lộ hoặc bị sử dụng trái phép; proof-of-possession giảm một lớp replay, không cấp quyền vô hạn.
+Sender-constrained tokens still require a **reasonably short `exp`**, revocation, and minimal scope/audience. Client keys can leak or be misused; proof-of-possession adds one anti-replay layer rather than granting infinite validity.
 
-## 11. Short lifetime trên authorization code, nonce và giao dịch một lần
+## 11. Short Lifetime on Authorization Codes, Nonces, and One-Time Transactions
 
-Một số credential có thể được **tiêu thụ đúng một lần**; chúng cần ngắn hạn nhưng cách chống replay **khác** access token dùng nhiều request.
+Some credentials are **consumed exactly once**; they require short lifetimes, yet their anti-replay rules **differ** from multi-request access tokens.
 
-### Authorization code
+### Authorization Codes
 
 ~~~text
 AS issues authorization code C1:
@@ -602,19 +602,19 @@ Token exchange #2 (same C1):
   MUST reject reuse, even if expires_at not reached.
 ~~~
 
-RFC 6749 khuyến nghị authorization code lifetime **ngắn, tối đa 10 phút**; nhiều AS chọn ngắn hơn. **PKCE (RFC 7636)** thêm ràng buộc code với `code_verifier`. Chỉ TTL ngắn mà không single-use/PKCE vẫn dễ bị code interception.
+RFC 6749 recommends a **short authorization code lifetime of at most 10 minutes**; many ASs pick even shorter windows. **PKCE (RFC 7636)** further binds the code to `code_verifier`. Short TTL alone without single use/PKCE leaves codes exposed to interception.
 
-### OAuth `state` và OIDC `nonce`
+### OAuth `state` and OIDC `nonce`
 
-`state` giúp client liên kết authorization response với request gốc và chống CSRF/login mix-up theo thiết kế. `nonce` trong OIDC giúp ràng buộc ID token với authentication request theo flow/profile.
+`state` lets the client correlate the authorization response with the original request and mitigate CSRF/login mix-up by design. OIDC `nonce` binds the ID token to the authentication request per flow/profile.
 
-- Sinh bằng CSPRNG, khó đoán và gắn với **một transaction**.
-- Có **TTL** và được **consume** đúng cách khi callback hoàn tất.
-- Không chấp nhận callback cũ hoặc state/nonce của một tab/session khác.
-- Không dùng cùng một static nonce/state cho mọi login request.
-- Cần issuer binding/PKCE/redirect URI validation song song, không xem state/nonce là thay thế.
+- Generated with a CSPRNG, unpredictable, and bound to **one transaction**.
+- Carries a **TTL** and is **consumed** properly once the callback completes.
+- Never accept stale callbacks or `state`/`nonce` from another tab or session.
+- Never reuse one static `nonce`/`state` across all login requests.
+- Run issuer binding, PKCE, and redirect URI validation alongside them; never treat `state`/`nonce` as replacements.
 
-### Business idempotency khác token single-use
+### Business Idempotency Differs from Single-Use Tokens
 
 ~~~http
 POST /api/payments HTTP/1.1
@@ -627,30 +627,30 @@ Content-Type: application/json
 {"amount":1200000,"currency":"VND","beneficiary":"approved-account"}
 ~~~
 
-Một access token ngắn hạn và proof hợp lệ **không tự chặn hai lệnh thanh toán giống nhau**. Server cần **idempotency key**, trạng thái payment intent, ràng buộc số tiền/người thụ hưởng và chính sách ngăn double-spend/retry. Ngược lại, idempotency key **không phải cơ chế chặn attacker dùng access token bị đánh cắp để xem dữ liệu khác**.
+A short-lived access token and valid proof **do not automatically prevent two identical payment commands**. The server needs an **idempotency key**, payment-intent state, amount/beneficiary binding, and double-spend/retry defenses. Conversely, an idempotency key **is not a mechanism to stop an attacker from using a stolen access token to read other data**.
 
-### Step-up authentication và freshness
+### Step-Up Authentication and Freshness
 
-Với thao tác nhạy cảm, RP có thể yêu cầu OIDC `max_age` hoặc ACR phù hợp và kiểm **`auth_time`**. **Access token `iat` mới không chứng minh user vừa xác thực lại**; refresh token có thể cấp access token mới dù authentication event đã cũ.
+For sensitive actions, an RP can request OIDC `max_age` or an appropriate ACR and verify **`auth_time`**. **A recent access token `iat` does not prove the user just re-authenticated**; a refresh token can mint a fresh access token even though the authentication event is hours old.
 
-Lifetime ngắn và user reauthentication freshness là **hai chính sách riêng**:
+Short lifetime and user re-authentication freshness are **two separate policies**:
 
 ~~~text
 Access token expiry:
-  "Credential gọi API còn sống đến khi nào?"
+  "How long is the API-calling credential still alive?"
 
 OIDC auth_time/max_age:
-  "User xác thực lần gần nhất lúc nào?"
+  "When did the user last actively authenticate?"
 
 Transaction approval:
-  "User có chủ động phê duyệt thao tác cụ thể này không?"
+  "Did the user explicitly approve this specific operation?"
 ~~~
 
-## 12. Clock skew, leap, drift và yêu cầu đồng bộ thời gian
+## 12. Clock Skew, Drift, and Time Synchronization Requirements
 
-Nếu AS và RS lệch đồng hồ, một token ngắn hạn dễ bị **false reject** hoặc **bị chấp nhận quá hạn**. Đây là lý do triển khai cần **đồng bộ thời gian**, nhưng không được tạo một clock leeway quá lớn.
+If the AS and RS have drifted clocks, short-lived tokens easily suffer **false rejections** or **post-expiry acceptance**. This is why deployments require **time synchronization**, without introducing oversized clock leeway.
 
-### Tình huống sai lệch
+### Skew Scenarios
 
 ~~~text
 AS correct clock:  T0 = 12:00:00
@@ -658,48 +658,48 @@ Token iat:         12:00:00
 Token exp:         12:02:00
 
 RS clock ahead +35s:
-  Token bị coi hết hạn sớm hơn so với AS.
+  Token is treated as expired earlier than AS intended.
 
 RS clock behind -35s:
-  Token có thể được chấp nhận muộn hơn 35s.
+  Token may be accepted 35s past expiry.
 
 If RS adds 60s leeway:
   Worst-case replay window can be further extended.
 ~~~
 
-**Không mặc định “skew=60 giây” là an toàn với access token TTL=60 giây.** Leeway có thể làm cửa sổ chấp nhận tăng đáng kể so với lifetime chính sách. Hãy quan sát drift thực tế, dùng NTP/time sync an toàn, và chọn leeway nhỏ nhất hợp lý.
+**Never assume "skew=60 seconds" is safe when access token TTL=60 seconds.** Leeway can drastically expand the effective acceptance window relative to policy lifetime. Measure actual drift, use secure NTP/time sync, and choose the smallest reasonable leeway.
 
-### Kiểm `exp` tại thời điểm xử lý nào?
+### At What Processing Point Is `exp` Checked?
 
-RS thường xác minh access token **khi bắt đầu HTTP request**. Nếu request đã được chấp nhận, xử lý dài hơn `exp` có thể hoàn tất theo kiến trúc; JWT expiry không tự làm database transaction bị rollback đúng giây hết hạn.
+An RS normally checks access tokens **at the start of an HTTP request**. If an already-accepted request takes longer than `exp` to finish, it may complete depending on architecture; JWT expiry does not automatically roll back a database transaction at the exact second of expiration.
 
-Với thao tác kéo dài hoặc có tác động lớn:
+For long-running or high-impact operations:
 
-- Kiểm lại **quyền và trạng thái giao dịch** trước commit khi threat model yêu cầu.
-- Không cho bắt đầu **request mới** bằng token hết hạn.
-- Thiết kế **max request processing time**, cancellation và transaction timeout.
-- Tránh “token được nhận lúc T0 nên cho phép streaming dữ liệu vô hạn” nếu nghiệp vụ yêu cầu reassessment/authorization liên tục.
+- Re-check **permissions and transaction state** before commit when required by the threat model.
+- Never allow **new requests** to start with an expired token.
+- Enforce **max request processing time**, cancellation, and transaction timeouts.
+- Avoid "the token was accepted at T0 so allow infinite data streaming" when business rules require continuous authorization reassessment.
 
-### Đồng hồ đơn điệu và wall clock
+### Monotonic Clocks vs. Wall Clocks
 
-JWT `exp` được biểu diễn bằng **UTC wall-clock timestamp**, nên cần một đồng hồ hệ thống được đồng bộ. **Monotonic clock** hữu ích khi đo elapsed time, timeout hoặc refresh backoff; không trực tiếp thay JWT NumericDate.
+JWT `exp` is represented as a **UTC wall-clock timestamp**, requiring a synchronized system clock. A **monotonic clock** is useful for measuring elapsed time, timeouts, or refresh backoff; it cannot directly replace JWT NumericDate.
 
-Client có thể tính deadline renew dựa vào `expires_in` và monotonic elapsed time để chống system clock jump, nhưng **RS vẫn tự kiểm token expiry** bằng trusted server clock. Không để client chỉnh Date header, request timestamp hoặc local timezone quyết định `now` của RS.
+Clients can compute renewal deadlines from `expires_in` using monotonic elapsed time to resist system clock jumps, yet **the RS still evaluates token expiry** using its trusted server clock. Never let a client-controlled `Date` header, request timestamp, or local timezone determine `now` at the RS.
 
-### Khi thời gian server bất thường
+### When Server Time Becomes Anomalous
 
-Nếu drift lớn hoặc clock lùi/bật nhanh bất thường:
+If drift grows large or a clock jumps backward/forward unexpectedly:
 
-1. Đánh dấu node unhealthy hoặc hạn chế issuance/validation theo policy.
-2. Cảnh báo time synchronization service, kiểm NTP/time source đáng tin.
-3. Không nới clock skew tự động thành nhiều phút/giờ để “khỏi báo lỗi”.
-4. Kiểm acceptance trên tất cả RS replicas/regions, không chỉ node trong test.
+1. Mark the node unhealthy or restrict issuance/validation per policy.
+2. Alert the time synchronization service and verify trusted NTP/time sources.
+3. Never automatically widen clock skew to minutes or hours to "silence errors."
+4. Verify acceptance across all RS replicas and regions, not just a single test node.
 
-**Short lifetime chỉ có ý nghĩa nếu mọi bên thực thi cùng quy tắc thời gian có kiểm soát.**
+**Short lifetime only works if all participants enforce consistent, controlled time rules.**
 
-## 13. Java 17: kiểm lifetime trên token **đã được xác minh**
+## 13. Java 17: Checking Lifetime on an **Already-Verified** Token
 
-Ví dụ dưới đây minh họa **policy của Invoice Resource Server**, không phải JWT parser. Object `VerifiedAccessToken` **chỉ được tạo sau khi** thư viện JWT/JOSE đã kiểm chữ ký, issuer/key/algorithm/token profile, hoặc sau khi RS dùng một introspection adapter tin cậy đã xác thực AS và kiểm response.
+The example below illustrates **Invoice Resource Server policy**, not a JWT parser. A `VerifiedAccessToken` object **is constructed only after** a JWT/JOSE library has verified signature, issuer/key/algorithm/token profile, or after the RS uses a trusted introspection adapter that authenticated the AS and validated the response.
 
 ~~~java
 import java.time.Clock;
@@ -745,7 +745,7 @@ final class AccessTokenLifetimeEvaluator {
         Instant now = clock.instant();
         Duration skew = policy.allowedClockSkew();
 
-        // Claims đã qua bước xác minh cryptographic/trust contract.
+        // Claims have already passed cryptographic/trust contract verification.
         if (!policy.expectedIssuer().equals(token.issuer())) {
             return false;
         }
@@ -764,7 +764,7 @@ final class AccessTokenLifetimeEvaluator {
             return false;
         }
 
-        // Ví dụ policy này yêu cầu cả iat và exp.
+        // This example policy requires both iat and exp.
         if (token.issuedAt() == null || token.expiresAt() == null) {
             return false;
         }
@@ -776,15 +776,15 @@ final class AccessTokenLifetimeEvaluator {
             Duration.between(token.issuedAt(), token.expiresAt());
         if (issuedLifetime.compareTo(
                 policy.maximumIssuedLifetime()) > 0) {
-            return false;  // AS không được phát token quá dài.
+            return false;  // AS must not issue overly long tokens.
         }
 
         if (token.issuedAt().isAfter(now.plus(skew))) {
-            return false;  // iat nằm quá xa trong tương lai.
+            return false;  // iat is too far in the future.
         }
 
-        // Khi skew = 0: now >= exp => expired.
-        // Với skew > 0, acceptance có thể kéo dài thêm skew.
+        // When skew = 0: now >= exp => expired.
+        // With skew > 0, acceptance may extend by skew.
         if (!now.minus(skew).isBefore(token.expiresAt())) {
             return false;
         }
@@ -793,8 +793,8 @@ final class AccessTokenLifetimeEvaluator {
             return false;
         }
 
-        // Quyền ownership/tenant của invoice vẫn phải kiểm riêng.
-        // Sender proof/revoke state không được kiểm bởi hàm này.
+        // Invoice ownership/tenant rights must still be checked separately.
+        // Sender proof/revocation state are not checked by this method.
         return true;
     }
 
@@ -802,7 +802,7 @@ final class AccessTokenLifetimeEvaluator {
 }
 ~~~
 
-### Policy ví dụ
+### Example Policy
 
 ~~~java
 AccessTokenPolicy invoicePolicy = new AccessTokenPolicy(
@@ -816,27 +816,27 @@ AccessTokenPolicy invoicePolicy = new AccessTokenPolicy(
 
 boolean tokenAcceptable =
     AccessTokenLifetimeEvaluator.permitsInvoiceRead(
-        verifiedAccessToken,    // Chỉ đến từ verified JWT / introspection.
+        verifiedAccessToken,    // Must come from verified JWT / introspection only.
         invoicePolicy,
         expectedUserSubject,
         Clock.systemUTC()
     );
 ~~~
 
-`verifiedAccessToken` và `expectedUserSubject` là các biến **được hệ thống đã xác thực cung cấp trước**, không phải input lấy từ body/header do caller tự khai.
+`verifiedAccessToken` and `expectedUserSubject` are supplied **by previously authenticated system components**, never from caller-supplied body/header inputs.
 
-### Cần hiểu giới hạn của code
+### Understanding the Code's Limitations
 
-1. **Không có JWS verification trong snippet.** Nếu attacker có thể tự tạo `VerifiedAccessToken` từ JWT payload chưa ký hoặc từ HTTP JSON, toàn bộ phép kiểm thời gian vô nghĩa.
-2. **`expectedTokenType` phải được định nghĩa rõ theo token profile.** String `Bearer` chỉ mô tả cách sử dụng token, không tự chứng minh token là OAuth access token thay vì refresh/ID token; adapter cần kiểm purpose/`typ`/contract ở tầng tin cậy.
-3. **`expectedSubject` được dùng cho user-delegated invoice route.** Với `client_credentials`, không mặc định tạo end-user subject; cần **M2M policy** và client/workload authorization riêng.
-4. **Policy constructor phải validate** maximum lifetime và skew là giá trị không âm, issuer/audience/scope không rỗng; tránh cấu hình skew âm hoặc vô hạn.
-5. **Duration.between(iat, exp)** chỉ có ý nghĩa nếu `iat` và `exp` lấy từ token đã được AS tin cậy phát; kiểm thêm clock source và format.
-6. **Phép kiểm `exp` với leeway** có thể nhận token qua đúng thời điểm `exp` một khoảng tối đa `skew`. Với hệ thống cần strict expiry, chọn `Duration.ZERO` theo policy.
-7. Hàm không kiểm **DPoP/mTLS**, trạng thái revoke, business idempotency, rate limit hay quyền trên hóa đơn cụ thể.
-8. Trên request dài, cần xem thời điểm bắt đầu/commit và transaction policy; hàm không tự dừng một operation khi `exp` đến giữa xử lý.
+1. **No JWS verification in the snippet.** If an attacker can instantiate `VerifiedAccessToken` from an unsigned JWT payload or HTTP JSON, all timing checks are meaningless.
+2. **`expectedTokenType` must be clearly defined per token profile.** The string `Bearer` describes how a token is presented, not proof that the token is an OAuth access token rather than a refresh or ID token; the adapter must verify purpose/`typ`/contract at the trust layer.
+3. **`expectedSubject` is used for a user-delegated invoice route.** For `client_credentials`, do not fabricate an end-user subject; enforce a dedicated **M2M policy** and client/workload authorization.
+4. **The policy constructor must validate** that maximum lifetime and skew are non-negative and issuer/audience/scope are non-blank, avoiding negative or unbounded skew.
+5. **`Duration.between(iat, exp)`** is meaningful only if `iat` and `exp` come from an AS-trusted token; verify clock sources and formats too.
+6. **Checking `exp` with leeway** can accept a token past `exp` up to `skew`. For strict expiry, choose `Duration.ZERO` per policy.
+7. The method does not verify **DPoP/mTLS**, revocation state, business idempotency, rate limits, or permission on a specific invoice.
+8. On long requests, account for start vs. commit time and transaction policies; this method does not halt an in-flight operation at the instant `exp` passes.
 
-### Ví dụ kết quả với clock giả
+### Example Results with a Fake Clock
 
 ~~~text
 Issued:   T0
@@ -845,20 +845,20 @@ Skew:     10s
 Lifetime policy: max 300s
 
 now = T0 + 100s => timing passes
-now = T0 + 300s => có thể passes do configured skew
+now = T0 + 300s => may pass only due to configured skew
 now = T0 + 310s => rejects (boundary now == exp+skew)
 now = T0 + 500s => rejects
 
-Issuer, audience, scope, subject và token purpose vẫn phải hợp lệ.
+Issuer, audience, scope, subject, and token purpose must still be valid.
 ~~~
 
-**Đừng dùng configured leeway làm “grace period để client kịp refresh” ngoài policy.** Client nên chủ động xin token mới **trước** expiry; RS không cần cố chấp nhận token cũ để che lỗi refresh.
+**Never use configured leeway as a "grace period for clients to refresh" outside policy.** Clients should renew proactively **before** expiry; the RS should not tolerate stale tokens to hide refresh bugs.
 
-## 14. Spring Security Resource Server: cấu hình validation và maximum lifetime
+## 14. Spring Security Resource Server: Validation and Maximum Lifetime Configuration
 
-Với **Spring Security 6.x**, ứng dụng có thể dùng JWT decoder được cấu hình từ **issuer/JWKS URI tin cậy**. Thư viện xử lý chữ ký và thời gian theo validator; ứng dụng thêm **audience** và **maximum issued lifetime** theo local contract.
+With **Spring Security 6.x**, applications can configure a JWT decoder from a **trusted issuer/JWKS URI**. The library handles signatures and timestamps via validators; the application adds **audience** and **maximum issued lifetime** per local contract.
 
-### Ví dụ Java Spring Security (minh họa)
+### Java Spring Security Example (Illustrative)
 
 ~~~java
 import java.time.Duration;
@@ -884,8 +884,8 @@ class InvoiceJwtValidationConfig {
 
     @Bean
     NimbusJwtDecoder jwtDecoder() {
-        // Issuer/JWKS ở đây phải là trusted config, KHÔNG phải
-        // URL lấy từ token unverified hoặc request của client.
+        // Issuer/JWKS here must be trusted config, NOT a URL
+        // read from an unverified token or client request.
         NimbusJwtDecoder decoder =
             NimbusJwtDecoder.withJwkSetUri(JWKS).build();
 
@@ -909,7 +909,7 @@ class InvoiceJwtValidationConfig {
             return OAuth2TokenValidatorResult.success();
         };
 
-        // Chọn skew CỤ THỂ theo policy; không mặc định nới rất dài.
+        // Pick a SPECIFIC skew per policy; avoid wide defaults.
         decoder.setJwtValidator(
             new DelegatingOAuth2TokenValidator<>(
                 new JwtTimestampValidator(Duration.ofSeconds(10)),
@@ -922,17 +922,17 @@ class InvoiceJwtValidationConfig {
 }
 ~~~
 
-### Những việc phải có thêm trong production
+### Additional Production Requirements
 
-- **Token type/profile:** Nếu dùng RFC 9068 JWT access token, kiểm `typ=at+jwt` và các yêu cầu profile/algorithm/key của issuer; không chấp nhận ID token làm bearer access token.
-- **Algorithm allowlist:** Cấu hình decoder/chữ ký theo alg được AS đăng ký, chống algorithm confusion, key confusion; header `kid` chưa xác thực chỉ được tra **trusted JWKS/keyring**.
-- **Authorization:** Filter kiểm JWT thành công chưa đủ; controller/service/repository phải kiểm scope, role, `aud`, tenant và object ownership.
-- **Client/subject:** Phân biệt `client_credentials` với user-delegated grant, kiểm binding khi API yêu cầu.
-- **Revocation:** Offline JWT validation **không tự cập nhật revoke**, cần TTL phù hợp và denylist/introspection/event policy khi yêu cầu.
-- **DoS và availability:** Giới hạn JWKS fetch, parser size, timeouts, key rotation; không fetch key từ URL tùy ý do token chứa.
-- **Nếu dùng OAuth2 Resource Server auto-configuration**, tránh cấu hình validator mới làm mất những validator cần thiết của profile. Ví dụ trên chủ động khai timestamp/issuer/custom; team phải review toàn bộ production policy.
+- **Token type/profile:** if using RFC 9068 JWT access tokens, verify `typ=at+jwt` and issuer profile/algorithm/key requirements; never accept an ID token as a bearer access token.
+- **Algorithm allowlist:** lock decoder/signature verification to AS-registered algorithms to prevent algorithm/key confusion; look up unverified `kid` headers only in **trusted JWKS/keyrings**.
+- **Authorization:** passing the JWT filter is insufficient; controllers/services/repositories must check scopes, roles, `aud`, tenant, and object ownership.
+- **Client/subject:** distinguish `client_credentials` from user-delegated grants, verifying binding where required by the API.
+- **Revocation:** offline JWT validation **does not automatically learn of revocations**; pair appropriate TTLs with denylist/introspection/event policies when required.
+- **DoS and availability:** bound JWKS fetches, parser sizes, timeouts, and key rotation; never fetch keys from arbitrary token-supplied URLs.
+- **If using OAuth2 Resource Server auto-configuration**, ensure custom validators do not drop required profile validators. The example above explicitly includes timestamp/issuer/custom; teams must review the full production policy.
 
-### Một lỗi cấu hình thời gian rất thường gặp
+### A Very Common Timing Misconfiguration
 
 ~~~text
 AS:
@@ -946,11 +946,11 @@ Consequence:
   undermining part of the 2-minute replay-window target.
 ~~~
 
-Đây là **cảnh báo thiết kế**: framework có thể có default tolerance không giống nhu cầu. Kiểm **giá trị thực của thư viện/phiên bản đang dùng** và dùng test tại các mốc `exp-1s`, `exp`, `exp+δ`.
+This is a **design warning**: frameworks may use default tolerances that differ from your requirements. Check the **exact default of your library version** and test at `exp-1s`, `exp`, and `exp+δ`.
 
-## 15. Khi kết hợp short lifetime với key rotation, logout và revoke
+## 15. Combining Short Lifetime with Key Rotation, Logout, and Revocation
 
-Một token hết hạn và một token bị thu hồi là hai trạng thái khác nhau:
+An expired token and a revoked token are two different states:
 
 ~~~text
 Expiry:
@@ -971,101 +971,101 @@ Key rotation:
   unless revoked/expired by policy.
 ~~~
 
-### Logout có chặn token được đánh cắp ngay không?
+### Does Logout Immediately Block Stolen Tokens?
 
-**Không mặc nhiên.** Xóa cookie và kết thúc RP session không thể thu hồi bản sao access token attacker đã lấy. Nếu app revoke refresh token, attacker đang giữ **access token cũ** vẫn có thể replay trong phần lifetime còn lại, trừ khi RS biết token đã revoked hoặc token sender-constrained.
+**Not automatically.** Clearing cookies and terminating the RP session does not revoke a copy of an access token an attacker already captured. Even if the app revokes the refresh token, an attacker holding the **old access token** can replay it for its remaining lifetime unless the RS learns the token was revoked or the token is sender-constrained.
 
-Một access token 2 phút giúp giới hạn rủi ro, nhưng nếu yêu cầu “logout toàn bộ thiết bị và chặn API trong 5 giây”, chỉ TTL 2 phút **không đạt** SLA. Cần phối hợp revocation propagation, RS denylist/introspection và session/grant invalidation.
+A 2-minute access token limits risk, yet if policy requires "log out all devices and block API calls within 5 seconds," a 2-minute TTL alone **misses the SLA**. Coordinate revocation propagation, RS denylists/introspection, and session/grant invalidation.
 
-### Key rotation cũng không phải expiry hay revoke
+### Key Rotation Is Not Expiry or Revocation Either
 
-RS có thể tiếp tục dùng public signing key cũ để verify JWT chưa hết hạn; đây là hành vi bình thường trong **staged key rotation**. Nếu signing key bị compromise, có thể phải ngừng tin key đó sớm, revoke token liên quan và kích hoạt quy trình khẩn cấp — không chỉ “đợi token tự hết `exp`”.
+An RS can keep using an old public signing key to verify unexpired JWTs; that is normal **staged key rotation**. If a signing key is compromised, you may need to stop trusting that key early, revoke affected tokens, and run an emergency procedure—not merely "wait for tokens to hit `exp`."
 
-Với JWE, key cũ có thể phải giữ **decrypt-only** cho token chưa hết hạn. Xóa decryption key sớm gây outage chứ không tạo một cơ chế revocation bảo đảm theo OAuth.
+For JWE, old keys may need to remain **decrypt-only** for unexpired tokens. Deleting decryption keys early causes outages rather than compliant OAuth revocation.
 
-### Đừng dùng token lifetime để bù thiếu object-level authorization
+### Never Use Token Lifetime to Excuse Missing Object-Level Authorization
 
-Một token chỉ sống 60 giây nhưng có `admin:*` và `aud` rộng vẫn nguy hiểm. Bản sao có thể được attacker dùng trong **vài giây** để đọc/xóa dữ liệu hàng loạt. Bảo vệ quan trọng:
+A token valid for only 60 seconds that carries `admin:*` and a broad `aud` remains dangerous. An attacker can abuse that copy within **seconds** to read or delete data in bulk. Key protections:
 
-- Audience hẹp theo RS.
-- Scope theo chức năng tối thiểu.
-- Kiểm subject/client/grant/tenant.
-- Object ownership và business rules tại API.
-- Rate limit/abuse monitoring theo account/client/resource.
-- Sender-binding và transaction-specific approval khi phù hợp.
+- Narrow audience per RS.
+- Minimal functional scopes.
+- Check subject/client/grant/tenant.
+- Object ownership and business rules at the API.
+- Rate limiting and abuse monitoring per account/client/resource.
+- Sender-binding and transaction-specific approval when appropriate.
 
-### Multi-region và JWT expiry nhất quán
+### Multi-Region Consistency for JWT Expiry
 
-Giả sử RS A clock đúng, RS B chậm 90 giây. Một JWT access token đã hết hạn ở RS A có thể được RS B nhận sai. Đó là **configuration/time-drift incident**, không phải thuộc tính hợp lệ của OAuth.
+Suppose RS A's clock is accurate while RS B lags 90 seconds behind. A JWT access token expired at RS A may be wrongly accepted at RS B. That is a **configuration/time-drift incident**, not a valid OAuth feature.
 
-Thiết kế cần NTP/time monitoring, cấu hình leeway giống security policy ở các RS, test failover region và alert drift trước khi nó làm rộng replay window.
+Architectures need NTP/time monitoring, consistent security leeway policies across RSs, regional failover testing, and drift alerts before drift widens the replay window.
 
-## 16. Những anti-pattern làm “short lifetime” mất tác dụng
+## 16. Anti-Patterns That Undermine "Short Lifetime"
 
-| Anti-pattern | Vì sao nguy hiểm? | Thay bằng |
+| Anti-Pattern | Why Is It Dangerous? | Replace With |
 |---|---|---|
-| **Access token TTL 5 phút nhưng RS bỏ kiểm `exp`** | Token có thể dùng mãi | JWT/inrospection validation và test expiry |
-| **RS lấy `now` từ request client** | Attacker tự chỉnh thời gian | Trusted RS clock |
-| **Clock leeway lớn bằng lifetime** | Replay window thực tế tăng đáng kể | Đồng bộ thời gian và skew nhỏ đã review |
-| **Client gửi `expires_in` rồi AS tin ngay** | Client tự kéo dài token | AS chọn TTL theo registration/risk policy |
-| **AS trả `expires_in=300` nhưng JWT `exp` một ngày** | Không nhất quán và dễ bị khai thác | Issuance integration tests và max lifetime RS |
-| **JWT được decode nhưng không verify chữ ký** | Attacker tự đặt `exp`/`scope`/`sub` | JOSE SDK kiểm signature/alg/issuer/key |
-| **JWT đúng exp nhưng audience không được kiểm** | Token dùng chéo API | Exact audience validation |
-| **Scope chỉ kiểm bằng substring** | `read-all` có thể khớp `read` sai | Tokenize scope và so từng giá trị |
-| **JWE encrypted nên cho qua** | Mã hóa không thay issuer/aud/authz | Decrypt + verify profile + claims |
-| **Cache introspection `active=true` quá expiry** | Token revoked/expired vẫn được nhận | TTL không vượt `exp`, cache policy/AS contract |
-| **AS outage → “tạm bỏ check”** | Fail open trong thời gian tấn công | Fail closed hoặc cache còn hợp lệ theo policy |
-| **Refresh token không có idle/absolute limit** | Stolen refresh credential tồn tại kéo dài | Rotation/reuse detection/revoke và giới hạn |
-| **Refresh token lưu trong JavaScript storage dễ bị XSS** | Đánh cắp credential sống dài | BFF/secure storage, XSS mitigation theo kiến trúc |
-| **DPoP proof có TTL ngắn nhưng không kiểm `jti`** | Proof đã ký có thể bị replay trong window | Replay cache, nonce, `htm`/`htu`/`ath` |
-| **Cấm dùng lại access-token `jti` ở request thứ hai** | Phá token được thiết kế đa lần | Phân biệt access token và proof/authorization code single-use |
-| **Thấy access token mới ⇒ user vừa MFA** | Nhầm `iat` với OIDC `auth_time` | Check `auth_time`/ACR và step-up |
-| **Mở rộng lifetime mỗi khi AS timeout** | Tăng rủi ro đúng lúc validation yếu | AS HA/backoff/circuit breaker, fail closed |
-| **Refresh đồng thời không kiểm rotation race** | Reuse detection nhầm, token family bị revoke | Single-flight/atomic rotation và retry policy |
-| **Phát token dài để batch job không gián đoạn** | Bề mặt theft kéo dài hàng giờ/ngày | Renewal theo workload và checkpoint |
-| **Logout xóa cookie nhưng không revoke token** | Bản sao bearer còn dùng | Phối hợp AS/RS revoke theo SLA |
-| **Dùng token mới cho mọi retry POST thanh toán** | Giao dịch có thể bị xử lý hai lần | Idempotency/transaction binding |
-| **Không ghi nhận drift ở RS replicas** | Một số node nhận expired token | Multi-region time synchronization/metrics |
+| **5-minute AT TTL, yet RS skips checking `exp`** | Tokens work indefinitely | JWT/introspection validation and expiry tests |
+| **RS takes `now` from client request** | Attacker adjusts time | Trusted RS clock |
+| **Clock leeway as large as lifetime** | Effective replay window expands substantially | Time sync and small, reviewed skew |
+| **Client sends `expires_in` and AS trusts it** | Client extends its own tokens | AS selects TTL per registration/risk policy |
+| **AS returns `expires_in=300` while JWT `exp` is one day** | Inconsistent and exploitable | Issuance integration tests and RS max lifetime |
+| **JWT decoded without verifying signature** | Attacker alters `exp`/`scope`/`sub` | JOSE SDK verifying signature/alg/issuer/key |
+| **Valid JWT `exp` without checking audience** | Cross-API token substitution | Exact audience validation |
+| **Substring scope check** | `read-all` wrongly matches `read` | Tokenize scopes and match exact values |
+| **JWE encrypted so checks skipped** | Encryption does not replace issuer/aud/authz | Decrypt + verify profile + claims |
+| **Introspection `active=true` cached past expiry** | Revoked/expired tokens accepted | TTL never exceeds `exp`; policy/AS contract |
+| **AS outage → "temporarily skip checks"** | Fails open during attack window | Fail closed or valid cache per policy |
+| **Refresh token with no idle/absolute limit** | Stolen refresh credential persists indefinitely | Rotation/reuse detection/revocation and bounds |
+| **Refresh token in XSS-exposed JS storage** | Long-lived credential stolen | BFF/secure storage and XSS mitigation per architecture |
+| **Short DPoP proof TTL without checking `jti`** | Signed proof replayed inside window | Replay cache, nonce, `htm`/`htu`/`ath` |
+| **Banning access-token `jti` on second request** | Breaks multi-use tokens | Distinguish multi-use ATs from single-use proofs/codes |
+| **Seeing fresh access token ⇒ user just did MFA** | Confuses `iat` with OIDC `auth_time` | Check `auth_time`/ACR and step-up |
+| **Extending lifetimes whenever AS times out** | Increases risk right when validation weakens | AS HA/backoff/circuit breaker, fail closed |
+| **Concurrent refreshes without rotation race control** | False reuse detection revokes token family | Single-flight/atomic rotation and retry policy |
+| **Long tokens so batch jobs never interrupt** | Hours/days of theft exposure | Workload renewal and checkpoints |
+| **Logout deletes cookie without revoking tokens** | Stolen bearer copy still works | Coordinated AS/RS revocation per SLA |
+| **Fresh token on every payment POST retry** | Transaction may execute twice | Idempotency/transaction binding |
+| **Ignoring drift across RS replicas** | Some nodes accept expired tokens | Multi-region time synchronization/metrics |
 
-**Short lifetime là một tham số trong policy, không phải lá chắn độc lập.** Hệ thống thiếu audience/scope/object authorization hoặc lộ refresh token vẫn không an toàn chỉ vì đổi TTL từ 15 phút còn 5 phút.
+**Short lifetime is a policy parameter, not a standalone shield.** A system missing audience/scope/object authorization or leaking refresh tokens remains insecure even if TTL drops from 15 minutes to 5 minutes.
 
-## 17. Triển khai TTL chính sách mới: rollout, quan sát và xử lý sự cố
+## 17. Rolling Out a New TTL Policy: Rollout, Observability, and Incident Handling
 
-Giảm access-token TTL từ 30 phút xuống 5 phút có thể tăng số cuộc gọi token endpoint, số refresh token rotations và tần suất các lỗi `401 invalid_token` do client không renew đúng thời điểm. Một policy bảo mật tốt cần **triển khai có quan sát**, không chỉnh một biến config rồi cho rằng đã hoàn thành.
+Cutting access-token TTL from 30 minutes to 5 minutes can increase token-endpoint calls, refresh token rotations, and `401 invalid_token` rates if clients fail to renew on time. Good security policy requires an **observable rollout**, not flipping one config value and calling it done.
 
-### Quy trình rollout minh họa
+### Illustrative Rollout Process
 
-1. **Inventory token consumers:** Browser SPA/BFF, mobile, CLI, server-to-server jobs, API gateways, SDKs và RS offline JWT/opaque introspection.
-2. **Xác định security objective:** “Sau khi token bị lộ, attacker không thể replay quá N phút **nếu không có credential khác**”, hoặc “sau revoke, mọi RS từ chối trong M giây”. Hai mục tiêu không đồng nhất.
-3. **Khóa issuance contract:** Với từng client/resource/scope/grant, AS cấu hình TTL tối đa và định nghĩa refresh policy.
-4. **Kiểm client refresh behavior:** Proactive refresh trước expiry, giới hạn refresh concurrency, không đưa refresh token vào browser storage không cần thiết.
-5. **Kiểm RS validation:** Signature/introspection, issuer, audience, token purpose, `exp`/`nbf`, clock tolerance, token-lifetime cap.
-6. **Kiểm clock drift:** AS và RS ở tất cả regions đã đồng bộ; không có node nhận token quá hạn.
-7. **Canary theo client class:** Giảm TTL cho nhóm nhỏ, đo 401, token endpoint load, latency, refresh errors, session churn.
-8. **Roll out có giám sát:** Đảm bảo RS đã hỗ trợ policy mới trước khi AS phát token; làm rõ số token cũ còn `exp` dài đang tồn tại.
-9. **Đánh giá token cũ:** Thay issuance TTL **không thu hồi JWT cũ** đã phát trước thay đổi; nếu cần nhanh, revoke/denylist/rotate theo policy.
-10. **Chốt runbook:** Cho AS outage, refresh race, clock drift, revoke lag và incident lộ access/refresh token.
+1. **Inventory token consumers:** Browser SPA/BFF, mobile, CLI, server-to-server jobs, API gateways, SDKs, and RS offline JWT/opaque introspection.
+2. **Define security objective:** "After a token leaks, an attacker cannot replay beyond N minutes **without other credentials**," or "after revocation, all RSs reject within M seconds." Those two goals are distinct.
+3. **Lock issuance contract:** Per client/resource/scope/grant, AS configures max TTL and defines refresh policy.
+4. **Verify client refresh behavior:** Proactive renewal before expiry, bounded refresh concurrency, keep refresh tokens out of unnecessary browser storage.
+5. **Verify RS validation:** Signature/introspection, issuer, audience, token purpose, `exp`/`nbf`, clock tolerance, and token-lifetime cap.
+6. **Verify clock drift:** AS and RS across all regions are synchronized; no node accepts expired tokens.
+7. **Canary by client class:** Lower TTL for a small cohort; measure 401s, token-endpoint load, latency, refresh errors, and session churn.
+8. **Monitor rollout:** Ensure RS supports the new policy before the AS issues tokens; account for older tokens still carrying longer `exp` values.
+9. **Address legacy tokens:** Changing issuance TTL **does not revoke old JWTs** issued earlier; if urgent, revoke/denylist/rotate per policy.
+10. **Finalize runbooks:** Cover AS outage, refresh races, clock drift, revoke lag, and access/refresh token exposure incidents.
 
-### Metrics không được chứa raw token
+### Metrics Must Never Contain Raw Tokens
 
-| Metric/signal | Ý nghĩa vận hành | Hành động nếu bất thường |
+| Metric/Signal | Operational Meaning | Action on Anomaly |
 |---|---|---|
-| `access_token_issued_lifetime_seconds` (histogram) | Phân bố TTL được AS phát | Alert nếu vượt policy từng client/resource |
-| `jwt_invalid_expired_total` | Số request bị từ chối vì expired | Kiểm client refresh timing, clock skew |
-| `jwt_invalid_nbf_total` | Token not-before ở tương lai | Kiểm AS/RS time drift |
-| `jwt_issued_lifetime_exceeded_total` | JWT `exp-iat` dài hơn policy | Điều tra AS issuance misconfiguration |
-| `refresh_token_exchange_total` | Tần suất refresh khi TTL giảm | Capacity planning và monitoring abuse |
-| `refresh_token_reuse_detected_total` | Refresh token đã consumed bị dùng lại | Phân biệt client race và stolen token |
-| `dpop_proof_replay_rejected_total` | Replay `jti`/proof | Alert abuse và kiểm replay-store consistency |
-| `introspection_cache_hit_total` | Tỷ lệ dùng cached active result | Đối chiếu revoke lag và AS load |
-| `token_revocation_lag_seconds` | Thời gian RS ngừng nhận token revoked | So với security SLO |
-| `server_clock_offset_seconds` | Drift AS/RS | Alert trước khi vượt allowed skew |
-| `api_request_token_age_seconds` | Tuổi access token tại thời điểm sử dụng | Điều tra token có tuổi quá lớn/AS phát sai |
-| `jwt_audience_mismatch_total` | Token bị dùng sai RS | Điều tra token substitution hoặc client routing |
+| `access_token_issued_lifetime_seconds` (histogram) | Distribution of AS-issued TTLs | Alert if exceeding per-client/resource policy |
+| `jwt_invalid_expired_total` | Requests rejected as expired | Check client refresh timing and clock skew |
+| `jwt_invalid_nbf_total` | Tokens with not-before in the future | Check AS/RS time drift |
+| `jwt_issued_lifetime_exceeded_total` | JWT `exp-iat` exceeds policy | Investigate AS issuance misconfiguration |
+| `refresh_token_exchange_total` | Refresh rate as TTL decreases | Capacity planning and abuse monitoring |
+| `refresh_token_reuse_detected_total` | Consumed refresh token reused | Distinguish client races from stolen tokens |
+| `dpop_proof_replay_rejected_total` | Replayed proof `jti`s | Alert on abuse and verify replay-store consistency |
+| `introspection_cache_hit_total` | Cached active-result usage rate | Weigh against revoke lag and AS load |
+| `token_revocation_lag_seconds` | Time until RS stops accepting revoked tokens | Compare against security SLO |
+| `server_clock_offset_seconds` | AS/RS clock drift | Alert before exceeding allowed skew |
+| `api_request_token_age_seconds` | Access token age at time of use | Investigate overly old tokens / AS misissuance |
+| `jwt_audience_mismatch_total` | Token sent to wrong RS | Investigate token substitution or client routing |
 
-**Không đưa token string, `jti`, user ID, subject, raw `client_id` không kiểm soát hay session ID vào high-cardinality metrics labels.** Nếu cần tương quan incident, sử dụng một **HMAC digest hoặc audit ID trong kho có phân quyền**, không xuất credential vào logs.
+**Never place raw token strings, `jti`, user IDs, subjects, unbounded raw `client_id`s, or session IDs into high-cardinality metric labels.** For incident correlation, use an **HMAC digest or audit ID in an access-controlled store**, never printing credentials in logs.
 
-### Token endpoint quá tải sau giảm TTL
+### Token Endpoint Overload After Reducing TTL
 
 ~~~text
 Before rollout:
@@ -1081,100 +1081,100 @@ After rollout:
 Difference: ~12x under the simplified model.
 ~~~
 
-Các phép tính **minh họa** giả định tất cả clients đều duy trì phiên và renew một lần mỗi lifetime, phân bố đều; thực tế phụ thuộc idle clients, caching, proactive renewal, grants và traffic. Vấn đề không chỉ là tăng CPU AS mà còn **refresh burst** khi hàng nghìn client cùng được phát token một thời điểm.
+These **illustrative calculations** assume all clients keep sessions active and renew once per lifetime uniformly; real load depends on idle clients, caching, proactive renewal, grants, and traffic patterns. The challenge is not only higher AS CPU, but **refresh bursts** when thousands of clients received tokens at the same time.
 
-### Thiết kế refresh không tạo thác lũ
+### Designing Refresh Without Thundering Herds
 
-- Client renew gần expiry nhưng **không quá sớm liên tục**, có jitter và bảo vệ concurrent refresh (single-flight).
-- Backend có thể cache access token trong một khoảng phù hợp **trong phạm vi client/resource trust**, không cache shared bearer token xuyên tenant.
-- Khi refresh token rotation tạo R2, lưu R2 an toàn/atomic để tránh workers tiếp tục dùng R1 và kích hoạt reuse detection sai.
-- Khi AS downtime, backoff, circuit breaker và UI thông báo rõ; **không kéo dài exp của token ở RS**.
-- Jobs chạy lâu có thể **checkpoint, pause, renew** rồi tiếp tục; không cấp token dài nhiều ngày chỉ để tránh renewal logic.
+- Clients renew near expiry **without constantly renewing too early**, adding jitter and concurrent-refresh protection (single-flight).
+- Backends can cache access tokens appropriately **within client/resource trust boundaries**, never sharing bearer caches across tenants.
+- When refresh token rotation creates `R2`, store `R2` safely/atomically so workers do not reuse `R1` and trigger false reuse detection.
+- During AS downtime, use backoff, circuit breakers, and clear UI feedback; **never extend token `exp` at the RS**.
+- Long-running jobs can **checkpoint, pause, renew**, and resume; never issue multi-day tokens just to avoid renewal logic.
 
-## 18. Ma trận kiểm thử short lifetime và token replay
+## 18. Short Lifetime and Token Replay Test Matrix
 
-Giả định:
+Assumptions:
 
 ~~~text
 Trusted AS:        https://auth.example.test
 Resource Server:   Invoice API, aud=invoice-api
-Access token:      Bearer JWT hoặc opaque theo test
+Access token:      Bearer JWT or opaque per test
 Required scope:    invoice:read
 Expected subject:  user:an (delegated user route)
-AS access TTL:     300 giây (ví dụ)
-Max issued TTL RS: 300 giây
-Clock skew:        10 giây (ví dụ policy)
+AS access TTL:     300 seconds (example)
+Max issued TTL RS: 300 seconds
+Clock skew:        10 seconds (policy example)
 Refresh rotation:  ON
-DPoP proof age:    theo policy RS/AS nếu dùng DPoP
+DPoP proof age:    per RS/AS policy if DPoP used
 ~~~
 
-| Ca kiểm thử | Input/trạng thái | Kết quả kỳ vọng |
+| Test Case | Input / State | Expected Outcome |
 |---|---|---|
-| **Token còn hạn** | `now=iat+60s`, `exp=iat+300s` | Timing pass; tiếp tục các kiểm soát khác |
-| **Ngay trước expiry** | `now=exp-1s` | Pass nếu các điều kiện khác đạt |
-| **Đúng expiry, skew=0** | `now=exp` | Từ chối |
-| **Sau expiry, skew=0** | `now=exp+1s` | Từ chối |
-| **Đúng expiry, skew=10s** | `now=exp` | Có thể được chấp nhận theo leeway đã cấu hình |
-| **Hết leeway** | `now=exp+10s` | Từ chối tại boundary `now >= exp+δ` |
-| **Thiếu `exp`** | JWT không có expiry, RS profile yêu cầu | Từ chối |
-| **`exp` sai kiểu** | `"exp":"1800000300"` string | Từ chối schema, không ép kiểu tự do |
-| **`exp` tính bằng milliseconds** | 13-digit epoch value không theo profile | Từ chối hoặc phát hiện max lifetime/issuer anomaly |
-| **`iat` tương lai** | `iat=now+5min`, allowed skew 10s | Từ chối |
-| **`iat` vắng** | RS yêu cầu `exp-iat` max lifetime | Từ chối theo local contract |
-| **`exp <= iat`** | Exp không sau issued-at | Từ chối |
-| **`exp-iat` quá dài** | AS phát 2h thay vì 5min | Từ chối theo max issued lifetime |
-| **`nbf` ở tương lai** | `nbf=now+60s` | Từ chối tới khi nbf hợp lệ |
-| **Thiếu `nbf`** | Profile cho optional nbf | Vẫn kiểm exp và các claims bắt buộc khác |
-| **Clock AS nhanh** | Token phát `iat` quá xa trong tương lai | Alert time sync và từ chối theo policy |
-| **Clock RS chậm** | Node nhận expired token | Time-drift test phải phát hiện |
-| **Clock leeway quá lớn** | RS cho ±90s với TTL 60s | Security validation fail so với design requirement |
-| **Chữ ký JWT sai** | Attacker sửa `exp` nhưng không ký được | Reject trước timing-based authorization |
+| **Valid unexpired token** | `now=iat+60s`, `exp=iat+300s` | Timing passes; proceed to remaining checks |
+| **Just before expiry** | `now=exp-1s` | Passes if other conditions hold |
+| **At expiry, skew=0** | `now=exp` | Reject |
+| **After expiry, skew=0** | `now=exp+1s` | Reject |
+| **At expiry, skew=10s** | `now=exp` | May be accepted per configured leeway |
+| **Leeway exhausted** | `now=exp+10s` | Reject at boundary `now >= exp+δ` |
+| **Missing `exp`** | JWT lacks expiry required by RS profile | Reject |
+| **Wrong `exp` type** | `"exp":"1800000300"` string | Reject schema; do not coerce loosely |
+| **`exp` in milliseconds** | 13-digit epoch value outside profile | Reject or flag max-lifetime/issuer anomaly |
+| **Future `iat`** | `iat=now+5min`, allowed skew 10s | Reject |
+| **Missing `iat`** | RS requires `exp-iat` max lifetime | Reject per local contract |
+| **`exp <= iat`** | Exp not after issued-at | Reject |
+| **`exp-iat` too long** | AS issued 2h instead of 5min | Reject per max issued lifetime |
+| **Future `nbf`** | `nbf=now+60s` | Reject until `nbf` is valid |
+| **Missing `nbf`** | Profile treats `nbf` as optional | Still verify `exp` and other required claims |
+| **Fast AS clock** | Token issued with `iat` too far in future | Alert time sync and reject per policy |
+| **Slow RS clock** | Node accepts expired tokens | Time-drift test must detect |
+| **Excessive clock leeway** | RS permits ±90s on 60s TTL | Security validation fails against design requirement |
+| **Invalid JWT signature** | Attacker alters `exp` without signing | Reject before timing-based authorization |
 | **`alg=none`** | Unsigned token | Reject |
-| **`kid` lạ** | JWT header yêu cầu key ngoài trusted JWKS | Reject, không fetch URL attacker |
-| **Issuer sai** | `iss` trỏ OP khác | Reject dù expiry hợp lệ |
-| **Audience sai** | `aud=payroll-api` | Invoice API từ chối |
-| **Scope không đủ** | `scope=invoice:export` nhưng cần read | Từ chối authorization |
-| **Scope substring trap** | `invoice:read-all` nhưng cần `invoice:read` | Không match substring |
-| **Subject sai** | `sub=user:binh` trong request cho An | Từ chối hoặc kiểm object authorization thích hợp |
-| **Client credentials token** | Token workload không có end-user subject | Chỉ M2M route/policy phù hợp, không gán user giả |
-| **JWT dài hạn còn lưu** | AS vừa giảm TTL, token cũ `exp=tomorrow` | RS max lifetime/denylist policy xử lý; thay issuance không tự xóa token cũ |
-| **Bearer replay trước expiry** | Attacker copy token 1 phút trước exp | Có thể thành công nếu không sender-bound/revoked; test chứng minh giới hạn TTL |
-| **Bearer replay sau expiry** | Attacker copy token rồi đợi hết hạn | RS từ chối đúng boundary |
-| **Bearer được mã hóa JWE** | Attacker có ciphertext nguyên token | Có thể replay trước exp nếu RS nhận Bearer; encryption không thay sender binding |
-| **`jti` đã thấy lần trước** | Access token hợp pháp dùng API hai lần | Không từ chối chỉ vì token `jti` trùng, trừ token profile single-use |
-| **DPoP proof hợp lệ** | `htm`/`htu`/`ath`/`iat`/`jti`/signature đúng | Proof validation pass rồi kiểm access token |
-| **DPoP proof trùng `jti`** | Lặp proof P1 trong window | Reject theo replay-store policy |
-| **DPoP proof sai method** | Proof GET dùng cho POST | Reject |
-| **DPoP proof sai target URI** | Proof ký cho API A dùng API B | Reject |
-| **DPoP proof sai `ath`** | Proof cho A1 được gửi với A2 | Reject |
-| **DPoP proof cũ** | Proof `iat` vượt accepted window | Reject |
-| **DPoP nonce sai/thiếu** | RS đang yêu cầu server nonce | Challenge/reject theo profile |
-| **DPoP key không khớp `cnf.jkt`** | Attacker có token nhưng key khác | Reject |
-| **mTLS client cert sai** | Bearer-like token bound với cert A, request dùng cert B | Reject |
-| **Refresh token được rotate** | R1 đổi thành R2 | R1 không dùng lại hợp lệ |
-| **Refresh token replay** | Attacker gửi R1 sau rotation | AS phát hiện reuse và áp family policy |
-| **Refresh race nhiều threads** | Hai refresh request cùng R1 | Không phát nhiều descendants sai; policy/idempotency rõ |
-| **Refresh expired** | Idle/absolute deadline đã qua | Không cấp access token mới |
-| **Access token hết hạn, refresh còn hạn** | Client renew thành công | Chỉ **A2** mới được dùng; RS vẫn reject A1 expired |
-| **Refresh bị revoke** | AS revoke grant, client vẫn thử refresh | AS từ chối, không silently issue new token |
-| **Introspection active=true** | Opaque token chưa hết hạn, đúng claims | RS tiếp tục issuer/aud/scope/ownership checks |
-| **Introspection active=false** | Token expired hoặc revoked | RS từ chối |
-| **Cache quá exp** | RS giữ active=true sau token expiration | Reject, vi phạm cache policy |
-| **Cache trong cửa sổ revoke** | Token revoked nhưng cache còn TTL | Đo revoke propagation lag, không hứa tức thì |
-| **Response cache từ RS khác** | Shared cache không phân vùng RS/audience | Không nhận metadata sai authority |
-| **AS introspection 503** | Không có cache còn hợp lệ | Fail closed/503 theo service policy |
-| **Access token TTL ngắn nhưng không TLS** | Token dễ bị bắt qua mạng | Security test fail, áp HTTPS |
-| **Authorization code replay** | C1 được đổi hai lần trước expiry | Lần thứ hai bị từ chối do single-use |
-| **PKCE verifier sai** | Code còn hạn nhưng verifier không hợp lệ | Token endpoint từ chối |
-| **OIDC authentication cũ** | Access token `iat` mới, `auth_time` cũ | Step-up freshness không tự được đáp ứng |
-| **Payment POST duplicate** | Hai POST cùng access token | Business idempotency ngăn xử lý hai lần |
-| **Request bắt đầu sát `exp`** | Token hợp lệ lúc start nhưng hết hạn lúc commit | Thực thi processing/transaction policy riêng |
-| **Client refresh burst** | 1000 clients renew cùng thời điểm | Rate limit/capacity/jitter, không mở rộng token TTL tùy tiện |
-| **Multi-region skew** | RS A nhận, RS B từ chối cùng token ngoài policy | Test phát hiện cấu hình/time inconsistency |
-| **Token lộ trong log** | Proxy ghi Authorization header | Redaction test fail, áp storage/log policy |
-| **Logout nhưng access token chưa revoke** | RP session invalidated, A1 vẫn còn hạn | Nhận diện cửa sổ replay còn lại; không hứa global revoke |
+| **Unknown `kid`** | JWT header points outside trusted JWKS | Reject; do not fetch attacker URL |
+| **Wrong issuer** | `iss` points to another OP | Reject despite valid expiry |
+| **Wrong audience** | `aud=payroll-api` | Invoice API rejects |
+| **Insufficient scope** | `scope=invoice:export` when read needed | Authorization rejects |
+| **Scope substring trap** | `invoice:read-all` when `invoice:read` needed | Must not substring match |
+| **Wrong subject** | `sub=user:binh` on request for An | Reject or enforce object authorization properly |
+| **Client credentials token** | Workload token with no end-user subject | M2M route/policy only; never fabricate user |
+| **Long-lived legacy JWT** | AS just lowered TTL, old token has `exp=tomorrow` | RS max-lifetime/denylist handles; changing issuance doesn't delete old tokens |
+| **Bearer replay before expiry** | Attacker copies token 1 min before `exp` | May succeed unless sender-bound/revoked; test demonstrates TTL limit |
+| **Bearer replay after expiry** | Attacker copies token and waits past expiry | RS rejects right at boundary |
+| **JWE-encrypted Bearer** | Attacker holds raw token ciphertext | Can replay before `exp` if RS accepts Bearer; encryption doesn't replace sender binding |
+| **Previously seen `jti`** | Legitimate access token calls API twice | Do not reject merely for repeated token `jti`, unless single-use token profile |
+| **Valid DPoP proof** | Right `htm`/`htu`/`ath`/`iat`/`jti`/signature | Proof validation passes, then check access token |
+| **Duplicate DPoP proof `jti`** | Repeated proof `P1` inside window | Reject per replay-store policy |
+| **DPoP proof wrong method** | GET proof used for POST | Reject |
+| **DPoP proof wrong target URI** | Proof signed for API A used at API B | Reject |
+| **DPoP proof wrong `ath`** | Proof for A1 sent with A2 | Reject |
+| **Stale DPoP proof** | Proof `iat` outside accepted window | Reject |
+| **Missing/wrong DPoP nonce** | RS requires server nonce | Challenge/reject per profile |
+| **DPoP key mismatches `cnf.jkt`** | Attacker holds token with different key | Reject |
+| **Wrong mTLS client cert** | Token bound to cert A, request uses cert B | Reject |
+| **Rotated refresh token** | `R1` exchanged for `R2` | `R1` can no longer be used validly |
+| **Refresh token replay** | Attacker sends `R1` after rotation | AS detects reuse and applies family policy |
+| **Multi-threaded refresh race** | Two refresh requests share `R1` | Never issue inconsistent descendants; clear policy/idempotency |
+| **Expired refresh** | Idle/absolute deadline passed | Issue no new access tokens |
+| **Access expired, refresh valid** | Client renews successfully | Only **`A2`** works; RS still rejects expired `A1` |
+| **Revoked refresh** | AS revokes grant, client still tries refresh | AS rejects; never silently issue new tokens |
+| **Introspection `active=true`** | Unexpired opaque token, valid claims | RS proceeds to issuer/aud/scope/ownership checks |
+| **Introspection `active=false`** | Expired or revoked token | RS rejects |
+| **Cached past `exp`** | RS retains `active=true` after token expiry | Reject; violates cache policy |
+| **Cached inside revoke window** | Token revoked while cache still within TTL | Measure revoke propagation lag; never promise instant |
+| **Response cached from another RS** | Shared cache not partitioned by RS/audience | Never trust wrong-authority metadata |
+| **AS introspection 503** | No valid cached entry | Fail closed / 503 per service policy |
+| **Short AT TTL without TLS** | Token easily sniffed on wire | Security test fails; enforce HTTPS |
+| **Authorization code replay** | `C1` exchanged twice before expiry | Second attempt rejected by single use |
+| **Wrong PKCE verifier** | Unexpired code with invalid verifier | Token endpoint rejects |
+| **Stale OIDC authentication** | Recent access token `iat`, old `auth_time` | Step-up freshness is not satisfied automatically |
+| **Duplicate payment POST** | Two POSTs with same access token | Business idempotency prevents double execution |
+| **Request starts right before `exp`** | Valid at start, expires before commit | Enforce dedicated processing/transaction policy |
+| **Client refresh burst** | 1,000 clients renew simultaneously | Rate limit/capacity/jitter; never widen TTL arbitrarily |
+| **Multi-region skew** | RS A accepts, RS B rejects same token outside policy | Test catches config/time inconsistency |
+| **Token leaked in logs** | Proxy logs `Authorization` header | Redaction test fails; enforce storage/log policy |
+| **Logout before access token revoked** | RP session invalidated while `A1` remains valid | Acknowledge residual replay window; never promise global revoke |
 
-### Fake-clock test case tại chính boundary
+### Fake-Clock Boundary Test Case
 
 ~~~text
 Token:
@@ -1195,9 +1195,9 @@ Repeat with skew=0:
   now = T0 + 300s -> REJECT timing
 ~~~
 
-**Test cần kiểm cả các điều kiện security khác**, không coi pass timing là API access allowed. Với chính sách không cho phép leeway sau `exp`, test phải đặt `skew=0` và yêu cầu reject ở `now=exp`.
+**Tests must also verify all other security conditions**; never equate passing timing with allowed API access. For policies permitting zero leeway past `exp`, test with `skew=0` and require rejection at `now=exp`.
 
-### Race: refresh token rotation và access expiry
+### Race: Refresh Token Rotation and Access Expiry
 
 ~~~text
 T0: Client has A1 (exp=T0+300s), R1.
@@ -1213,11 +1213,11 @@ Assert:
   R2/refresh state is not silently overwritten by an older response.
 ~~~
 
-Những test này cần chạy với **AS multi-node/transaction store** nếu production có nhiều replica; `synchronized` trong một JVM không chứng minh race đã được chặn ở toàn hệ thống.
+Run these tests against a **multi-node AS / shared transaction store** if production runs multiple replicas; `synchronized` in one JVM does not prove system-wide race safety.
 
-## 19. Bài tập tình huống: Invoice API, refresh rotation và token bị sao chép
+## 19. Scenario Exercise: Invoice API, Refresh Rotation, and Copied Token
 
-Hệ thống có những thành phần:
+System components:
 
 ~~~text
 Issuer/AS:    https://auth.example.test
@@ -1226,121 +1226,121 @@ Resource:     invoice-api
 Scope:        invoice:read
 User:         user:an
 Access token: JWT Bearer A1
-Access TTL:   300 giây
+Access TTL:   300 seconds
 Refresh:      R1, rotation on
-RS skew:      10 giây
+RS skew:      10 seconds
 RS validation: signed JWT offline, no denylist
 
-T0=10:00:00  AS phát A1, exp=T0+300s.
-T0+60s       A1 bị lộ trong proxy log.
-T0+65s       Attacker dùng A1 gọi Invoice API.
-T0+120s      User bấm local logout tại BFF.
-T0+121s      BFF revoke R1; AS ngừng chấp nhận R1.
-T0+180s      Attacker gửi lại A1.
-T0+311s      Attacker tiếp tục gửi A1.
+T0=10:00:00  AS issues A1, exp=T0+300s.
+T0+60s       A1 leaks in proxy log.
+T0+65s       Attacker calls Invoice API with A1.
+T0+120s      User clicks local logout at BFF.
+T0+121s      BFF revokes R1; AS stops accepting R1.
+T0+180s      Attacker replays A1.
+T0+311s      Attacker keeps sending A1.
 ~~~
 
-**Câu 1. Tại T0+65s, chữ ký A1 đúng thì attacker có thể gọi API không?**
+**Question 1. At `T0+65s`, since `A1`'s signature is valid, can the attacker call the API?**
 
-**Có thể.** Chữ ký đúng không chứng minh caller là BFF nguyên bản. Nếu A1 là Bearer, chưa revoked, đúng issuer/audience/scope và endpoint không đòi sender proof, bản sao token có thể được RS chấp nhận. Object authorization vẫn giới hạn dữ liệu attacker đọc được.
+**Yes.** A valid signature does not prove the caller is the original BFF. Because `A1` is Bearer, unrevoked, matches issuer/audience/scope, and the endpoint requires no sender proof, the copied token may be accepted by the RS. Object authorization still restricts which data the attacker can read.
 
-**Câu 2. Nếu giảm TTL từ 5 phút xuống 2 phút, attacker còn dùng A1 tại T0+180s không?**
+**Question 2. If TTL is lowered from 5 minutes to 2 minutes, can the attacker still use `A1` at `T0+180s`?**
 
-**Không**, nếu token mới thực sự được phát với `exp=T0+120s`, RS thực thi expiry và allowed skew không kéo dài tới T0+180s. Tuy nhiên, **token A1 đã phát trước thay đổi TTL** vẫn giữ `exp` ban đầu trừ khi AS/RS revoke/denylist hoặc áp validation policy mới.
+**No**, provided the new token was actually issued with `exp=T0+120s`, the RS enforces expiry, and allowed skew does not extend to `T0+180s`. However, an **`A1` issued before the TTL change** retains its original `exp` unless AS/RS revokes/denylists it or enforces a new validation policy.
 
-**Câu 3. User bấm logout tại T0+120s và BFF revoke refresh token R1. A1 đã bị RS từ chối ngay chưa?**
+**Question 3. The user clicks logout at `T0+120s` and the BFF revokes refresh token `R1`. Is `A1` immediately rejected by the RS?**
 
-**Chưa chắc.** Với JWT offline không có denylist/introspection, A1 có thể tiếp tục được RS chấp nhận đến expiry cộng leeway cấu hình. Revoke refresh ngăn xin access token mới bằng R1 nhưng **không tự xóa bản sao A1**.
+**Not necessarily.** With an offline JWT lacking a denylist or introspection, `A1` can still be accepted by the RS until `exp` plus configured leeway. Revoking the refresh token stops minting new access tokens from `R1` but **does not erase the copied `A1`**.
 
-**Câu 4. Nếu attacker thử A1 tại T0+311s thì sao?**
+**Question 4. What happens if the attacker tries `A1` at `T0+311s`?**
 
-Theo policy expiry `exp=T0+300s`, `skew=10s`, boundary `now=exp+10s` là **reject**. T0+311s chắc chắn phải bị từ chối theo timing, nếu clock RS chính xác và chính sách được thực thi.
+Under expiry policy `exp=T0+300s`, `skew=10s`, the boundary `now=exp+10s` **rejects**. `T0+311s` must definitely be rejected on timing if the RS clock is accurate and policy is enforced.
 
-**Câu 5. Nếu AS phát JWT A2 mới tại T0+119s từ R1 trước lúc revoke, attacker có thể dùng A2 bị lộ đến khi nào?**
+**Question 5. If the AS issued a new JWT `A2` at `T0+119s` from `R1` before revocation, until when can an attacker use a leaked `A2`?**
 
-Phụ thuộc `exp` **của chính A2**, cùng với RS revoke/denylist policy. Không có chuyện thu hồi R1 sau đó tự bảo đảm mọi A2 đã cấp đều inactive ở RS offline. Mỗi token có vòng đời riêng.
+It depends on **`A2`'s own `exp`** and RS revocation/denylist policy. Revoking `R1` afterward does not guarantee already-issued `A2` tokens become inactive at an offline RS. Every token has its own lifecycle.
 
-**Câu 6. Nếu thay JWT A1 bằng opaque token và RS introspect mỗi request, có ngăn replay ngay lúc T0+65s không?**
+**Question 6. If JWT `A1` is replaced by an opaque token and the RS introspects every request, does that block replay right at `T0+65s`?**
 
-**Không mặc nhiên.** AS còn coi token active và attacker có cùng chuỗi Bearer, nên vẫn có thể được chấp nhận. Nhưng sau khi AS revoke access token, RS introspect mới có thể trả `active=false` để chặn sớm, tùy cache/propagation.
+**Not automatically.** The AS still sees the token as active and the attacker holds the exact Bearer string, so it can still be accepted. However, once the AS revokes the access token, fresh RS introspection calls return `active=false` to stop it early, subject to caching/propagation.
 
-**Câu 7. DPoP giúp gì khi attacker chỉ lấy được chuỗi access token?**
+**Question 7. How does DPoP help when the attacker steals only the access token string?**
 
-Nếu A1 được cấp **DPoP-bound** và RS kiểm proof đúng, attacker thiếu private key không thể tự tạo DPoP proof hợp lệ cho request mới. Dù vậy token vẫn cần `exp`, scope/audience và revoke policy; mất cả token lẫn private key là một threat khác.
+If `A1` was issued **DPoP-bound** and the RS verifies proofs properly, an attacker lacking the private key cannot forge a valid DPoP proof for a new request. Even so, the token still needs `exp`, scope/audience, and a revocation policy; losing both token and private key is a separate threat.
 
-**Câu 8. Nếu attacker có bản sao một DPoP proof P1 chưa quá 5 giây, RS chỉ kiểm `iat` mà không kiểm `jti` thì sao?**
+**Question 8. If the attacker copies a DPoP proof `P1` under 5 seconds old and the RS checks only `iat` without `jti`, what happens?**
 
-P1 có thể bị replay trong cửa sổ mà proof còn được nhận, nếu các binding khác cũng phù hợp. RS phải thực hiện replay detection/nonce policy theo RFC 9449, không chỉ rút ngắn proof TTL.
+`P1` can be replayed within the proof's acceptance window if other bindings also match. The RS must enforce replay detection / nonce policy per RFC 9449 rather than merely shortening proof TTL.
 
-**Câu 9. Nếu client A được phép đọc hóa đơn của An, token sống 5 giây nhưng scope vô tình là `invoice:admin` thì có an toàn không?**
+**Question 9. If client A is authorized to read An's invoices and the token lives only 5 seconds, yet its scope was mistakenly `invoice:admin`, is it safe?**
 
-**Không.** Attacker có thể thực hiện request gây hậu quả ngay lập tức trong 5 giây. Cần least privilege, audience isolation, object-level authorization, risk policy và theo dõi abuse.
+**No.** The attacker can fire destructive requests immediately within 5 seconds. You need least privilege, audience isolation, object-level authorization, risk policies, and abuse monitoring.
 
-**Câu 10. User xác thực MFA từ sáng, đến tối BFF refresh lấy access token mới có `iat` mới. Điều đó chứng minh user vừa MFA lại không?**
+**Question 10. User completed MFA in the morning; in the evening the BFF refreshes and gets a new access token with a fresh `iat`. Does that prove the user just completed MFA?**
 
-**Không.** `iat` của access token là thời điểm phát token; OIDC **`auth_time`** và ACR/AMR theo contract mô tả authentication event. Các hành động nhạy cảm cần chính sách step-up/freshness riêng.
+**No.** Access token `iat` is token issuance time; OIDC **`auth_time`** and ACR/AMR per contract describe the authentication event. Sensitive actions require a dedicated step-up/freshness policy.
 
-**Câu 11. Kéo dài `exp` cho request thanh toán đang chạy 10 phút có phải giải pháp tốt?**
+**Question 11. Is extending `exp` for a 10-minute payment request a good solution?**
 
-Không nên sửa/gia hạn token do client tự quyết. Thiết kế tốt hơn là token renew trước khi gửi request, transaction timeout/idempotency, server-side state machine và authorization check tại các bước cần thiết. Request đã bắt đầu có thể có policy xử lý riêng; không biến một token cũ thành credential bất tử.
+Never modify or extend tokens by client decision. Better design renews tokens before sending requests, uses transaction timeouts/idempotency, server-side state machines, and authorization checks at critical steps. Already-started requests can follow dedicated processing policies; never turn an old token into an immortal credential.
 
-**Câu 12. Nếu giảm TTL xuống 60 giây gây bùng nổ refresh requests, có nên tự động tăng RS skew lên 120 giây để “tránh lỗi” không?**
+**Question 12. If lowering TTL to 60 seconds causes refresh spikes, should RS skew automatically be bumped to 120 seconds to "avoid errors"?**
 
-**Không.** Như vậy có thể làm token 60 giây được nhận lâu hơn nhiều so với mục tiêu. Cần sửa refresh scheduling, jitter, AS capacity, time sync, token caching trong phạm vi an toàn và policy vận hành.
+**No.** Doing so lets 60-second tokens be accepted far longer than intended. Fix refresh scheduling, jitter, AS capacity, time sync, safe-scoped token caching, and operational policy instead.
 
-**Câu 13. Một worker M2M không có refresh token, token 5 phút nhưng job 2 giờ. Phải cấp token 2 giờ?**
+**Question 13. An M2M worker has no refresh token, a 5-minute token, and a 2-hour job. Must it receive a 2-hour token?**
 
-**Không bắt buộc.** Worker có thể dùng **client_credentials** để xin token ngắn hạn mới khi cần, với client authentication đáng tin, rate limit, checkpoint và error handling phù hợp. Không lưu client private key/secret trong log hoặc container image.
+**Not necessarily.** The worker can use **`client_credentials`** to request fresh short-lived tokens when needed, paired with reliable client authentication, rate limits, checkpoints, and error handling. Never store client private keys or secrets in logs or container images.
 
-**Câu 14. `jti` xuất hiện trong A1 thì một API request thứ hai với A1 phải bị reject ngay không?**
+**Question 14. Since `jti` appears in `A1`, must a second API request using `A1` be rejected immediately?**
 
-**Không** với access token được thiết kế để dùng nhiều request. `jti` có thể phục vụ audit/denylist; cơ chế replay detection per-request thường áp cho **DPoP proof `jti`** hoặc one-time artifact như authorization code, chứ không cấm toàn bộ reuse hợp pháp của A1.
+**No** for access tokens designed for multiple requests. `jti` supports auditing/denylisting; per-request replay detection generally applies to **DPoP proof `jti`** or single-use artifacts like authorization codes, not banning legitimate reuse of `A1`.
 
-## 20. Checklist short lifetime chống token replay
+## 20. Short Lifetime Anti-Token-Replay Checklist
 
-1. **Threat model rõ:** Hệ thống đang giảm replay của Bearer access token, refresh credential, DPoP proof hay authorization code?
-2. **Không hứa chống replay tuyệt đối:** TTL ngắn chỉ thu hẹp thời gian khai thác; attacker có thể dùng token ngay lập tức?
-3. **AS quyết định TTL:** Lifetime theo client/grant/resource/scope/risk được AS áp, client không tự đặt `exp`?
-4. **JWT thời gian đúng:** `iat`, `nbf`, `exp` là NumericDate, đúng Unix seconds; `exp` được kiểm tại RS?
-5. **Chặn token quá hạn:** Với skew=0, `now>=exp` luôn reject; với skew > 0, boundary đã được review/test?
-6. **Clock skew giới hạn:** AS/RS đồng bộ thời gian ở mọi region; leeway nhỏ hơn nhiều so với TTL cần bảo vệ?
-7. **Maximum issued lifetime:** RS có policy kiểm `exp-iat` và issuer signature khi profile yêu cầu, tránh JWT phát quá dài?
-8. **Issuer và audience:** `iss` trusted và `aud` khớp exact Resource Server; không nhận token sai resource dù còn hạn?
-9. **Token purpose/typ:** Không chấp nhận OIDC ID token/refresh token như access token; JWT profile/alg/key được verify?
-10. **Scope và object authorization:** `scope` tối thiểu và kiểm tenant/owner/role/business policy trên từng API request?
-11. **HTTPS và storage:** Không truyền Bearer token qua HTTP, URL query, logs, APM hoặc browser storage không cần thiết?
-12. **JWT vs opaque hợp đồng rõ:** RS biết mình kiểm offline hay introspect; `active=true` chưa đủ cho authorization?
-13. **Introspection cache đúng deadline:** Không vượt `exp`, cache-control/AS contract và revocation SLO; không fail open khi AS lỗi?
-14. **Revocation propagation đo được:** Nếu cần chặn token trước expiry, dùng introspection/denylist/events theo policy và đo độ trễ?
-15. **Refresh token bảo vệ mạnh:** Rotation/reuse detection, idle/absolute lifetime, revoke family/grant, secret storage và sender constraint khi cần?
-16. **Không tái dùng refresh cũ:** Concurrent refresh xử lý atomic/single-flight; không phát descendant sai sau revoke?
-17. **DPoP đúng profile:** Kiểm proof signature/key binding, `htm`, `htu`, `ath`, `iat`, `jti` và nonce khi áp dụng?
-18. **mTLS sender binding:** Certificate client ở request khớp `cnf.x5t#S256`; proxy headers không được caller tự khai?
-19. **Authorization code single-use:** Lifetime ngắn đi cùng PKCE/client/redirect binding và atomic consumption?
-20. **OIDC freshness tách biệt:** `auth_time`/ACR dùng cho reauthentication/step-up, không lấy access-token `iat` thay thế?
-21. **Business idempotency:** Payments/orders có idempotency key, transaction binding và duplicate-processing defense riêng?
-22. **Long-running jobs:** Renew token qua grant hợp lệ, checkpoint/retry, không kéo access TTL vô hạn?
-23. **Multi-device/session scope:** Logout tại RP/OP khác AS token revoke; không hứa global logout nếu chỉ xóa cookie?
-24. **Observability an toàn:** Theo dõi TTL histogram, expired rejects, refresh rates, DPoP replay, clock offset và revoke lag; không log raw token?
-25. **Canary và negative tests:** Boundary exp/nbf/skew, token cũ, wrong iss/aud/scope, JWT signature sai, opaque inactive, DPoP replay và concurrent refresh?
-26. **Incident plan:** Khi token lộ, revoke/contain, kiểm RS enforcement và log, giảm blast radius; không chỉ đợi token hết hạn?
+1. **Clear threat model:** Is the system mitigating replay of Bearer access tokens, refresh credentials, DPoP proofs, or authorization codes?
+2. **No false promises of absolute replay prevention:** Short TTL only shrinks the exploitation window; attackers can replay immediately?
+3. **AS decides TTL:** Lifetimes by client/grant/resource/scope/risk enforced by the AS; clients never set `exp`?
+4. **Accurate JWT time claims:** `iat`, `nbf`, `exp` are NumericDates in Unix seconds; `exp` checked at the RS?
+5. **Expired tokens blocked:** With `skew=0`, `now>=exp` always rejects; with `skew > 0`, boundaries are reviewed and tested?
+6. **Bounded clock skew:** AS/RS clocks synchronized across all regions; leeway much smaller than the protected TTL?
+7. **Maximum issued lifetime:** RS enforces `exp-iat` policy and issuer signature per profile, catching overly long JWTs?
+8. **Issuer and audience:** Trusted `iss` and exact `aud` matching the Resource Server; reject wrong-resource tokens even when unexpired?
+9. **Token purpose/`typ`:** Never accept OIDC ID tokens or refresh tokens as access tokens; verify JWT profile/alg/key?
+10. **Scope and object authorization:** Minimal `scope` and tenant/owner/role/business policy checked on every API request?
+11. **HTTPS and storage:** Never pass Bearer tokens over plain HTTP, URL queries, logs, APM, or unnecessary browser storage?
+12. **Clear JWT vs. opaque contract:** RS knows whether it validates offline or introspects; `active=true` alone does not authorize?
+13. **Introspection cache with proper deadline:** Never exceeds `exp`, Cache-Control/AS contract, or revocation SLO; never fails open on AS error?
+14. **Measurable revocation propagation:** When pre-expiry blocking is needed, use introspection/denylist/events per policy and measure lag?
+15. **Strong refresh token protection:** Rotation/reuse detection, idle/absolute limits, family/grant revocation, secure storage, and sender constraints where needed?
+16. **No old refresh reuse:** Concurrent refreshes handled atomically / single-flight; never issue descendants after revocation?
+17. **Profile-compliant DPoP:** Verify proof signature/key binding, `htm`, `htu`, `ath`, `iat`, `jti`, and nonce when applicable?
+18. **mTLS sender binding:** Request client certificate matches `cnf.x5t#S256`; caller-supplied proxy headers ignored?
+19. **Single-use authorization codes:** Short lifetime paired with PKCE/client/redirect binding and atomic consumption?
+20. **Separate OIDC freshness:** Use `auth_time`/ACR for re-authentication/step-up, not access-token `iat`?
+21. **Business idempotency:** Payments/orders use dedicated idempotency keys, transaction bindings, and duplicate-processing defenses?
+22. **Long-running jobs:** Renew tokens through valid grants with checkpoints/retries instead of stretching access TTLs indefinitely?
+23. **Multi-device/session scope:** RP/OP logout differs from AS token revocation; never promise global logout from cookie deletion alone?
+24. **Safe observability:** Track TTL histograms, expired rejections, refresh rates, DPoP replays, clock offsets, and revoke lag without logging raw tokens?
+25. **Canary and negative tests:** Test `exp`/`nbf`/skew boundaries, legacy tokens, wrong `iss`/`aud`/`scope`, bad JWT signatures, inactive opaque tokens, DPoP replay, and concurrent refreshes?
+26. **Incident plan:** When tokens leak, revoke/contain, verify RS enforcement and logs, and shrink blast radius instead of merely waiting for expiry?
 
-**Ghi nhớ:** **Short lifetime giảm khoảng thời gian mà một access token bị đánh cắp có thể bị phát lại, nhưng không ngăn được replay tức thì.** Access-token `exp` phải được RS kiểm với clock đáng tin; `expires_in` không phải quyền cho client tự gia hạn. JWT offline, opaque introspection, cache và revocation có các độ trễ khác nhau. Refresh token dài hạn phải được bảo vệ bằng rotation/reuse policy; token sender-constrained như DPoP/mTLS giúp chặn **bản sao token không có khóa tương ứng**. Cuối cùng, **issuer, audience, scope, object-level authorization và business idempotency** vẫn là những ranh giới bảo mật riêng — TTL ngắn không thay thế chúng.
+**Takeaway:** **Short lifetime narrows the window during which a stolen access token can be replayed, yet does not prevent immediate replay.** Access-token `exp` must be verified by the RS with a trusted clock; `expires_in` does not entitle clients to self-extend tokens. Offline JWTs, opaque introspection, caches, and revocation each carry different propagation delays. Long-lived refresh tokens must be protected with rotation/reuse policies; sender-constrained tokens such as DPoP/mTLS block **copied tokens lacking the bound key**. Finally, **issuer, audience, scope, object-level authorization, and business idempotency** remain distinct security boundaries—short TTLs do not replace them.
 
-### Chuẩn và tài liệu tham khảo
+### Standards and Reference Documentation
 
-- **RFC 7519 — JSON Web Token (JWT):** `exp`, `nbf`, `iat`, `jti`, NumericDate và token validation time semantics.
-- **RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens:** access-token JWT type, expiry, issuer/audience và validation ở Resource Server.
-- **RFC 9700 — Best Current Practice for OAuth 2.0 Security:** token theft/replay mitigations, refresh token rotation/sender constraint, audience/resource binding và security best practices.
-- **RFC 6750 — OAuth 2.0 Bearer Token Usage:** tính chất Bearer token, cách truyền trong Authorization header và lỗi `invalid_token`.
-- **RFC 6749 — The OAuth 2.0 Authorization Framework:** `expires_in` access token, grant types, authorization code lifetime và refresh token.
-- **RFC 7636 — Proof Key for Code Exchange (PKCE):** ràng buộc authorization code với code verifier, chống code interception.
-- **RFC 7662 — OAuth 2.0 Token Introspection:** `active`, `exp`, introspection caching và security considerations.
-- **RFC 7009 — OAuth 2.0 Token Revocation:** thu hồi token/grant trước expiration và giới hạn propagation.
-- **RFC 8707 — Resource Indicators for OAuth 2.0:** token cấp đúng resource/audience.
-- **RFC 9449 — OAuth 2.0 Demonstrating Proof of Possession (DPoP):** `jti`, `iat`, `htm`, `htu`, `ath`, nonce và sender-constrained access tokens.
-- **RFC 8705 — OAuth 2.0 Mutual-TLS Client Authentication and Certificate-Bound Access Tokens:** ràng buộc access token với client certificate.
-- **RFC 8725 — JSON Web Token Best Current Practices:** thuật toán, key confusion, token substitution và validation.
-- **OpenID Connect Core 1.0:** `auth_time`, `max_age`, `acr`, `amr` và ID-token validation; khác access-token lifetime.
-- **Spring Security Reference — OAuth2 Resource Server/JWT:** JWT decoder, issuer/audience/expiry validators và clock skew policy.
-- **OWASP OAuth 2.0 Cheat Sheet, Authentication Cheat Sheet và Session Management Cheat Sheet:** token TTL, revocation, session/reauthentication, replay và secure storage.
+- **RFC 7519 — JSON Web Token (JWT):** `exp`, `nbf`, `iat`, `jti`, NumericDate, and token validation time semantics.
+- **RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens:** access-token JWT type, expiry, issuer/audience, and Resource Server validation.
+- **RFC 9700 — Best Current Practice for OAuth 2.0 Security:** token theft/replay mitigations, refresh token rotation/sender constraint, audience/resource binding, and security best practices.
+- **RFC 6750 — OAuth 2.0 Bearer Token Usage:** Bearer token behavior, `Authorization` header transport, and `invalid_token` errors.
+- **RFC 6749 — The OAuth 2.0 Authorization Framework:** access token `expires_in`, grant types, authorization code lifetime, and refresh tokens.
+- **RFC 7636 — Proof Key for Code Exchange (PKCE):** binding authorization codes to code verifiers to mitigate code interception.
+- **RFC 7662 — OAuth 2.0 Token Introspection:** `active`, `exp`, introspection caching, and security considerations.
+- **RFC 7009 — OAuth 2.0 Token Revocation:** revoking tokens/grants before expiration and propagation limits.
+- **RFC 8707 — Resource Indicators for OAuth 2.0:** scoping issued tokens to specific resources/audiences.
+- **RFC 9449 — OAuth 2.0 Demonstrating Proof of Possession (DPoP):** `jti`, `iat`, `htm`, `htu`, `ath`, nonce, and sender-constrained access tokens.
+- **RFC 8705 — OAuth 2.0 Mutual-TLS Client Authentication and Certificate-Bound Access Tokens:** binding access tokens to client certificates.
+- **RFC 8725 — JSON Web Token Best Current Practices:** algorithms, key confusion, token substitution, and validation.
+- **OpenID Connect Core 1.0:** `auth_time`, `max_age`, `acr`, `amr`, and ID-token validation; distinct from access-token lifetime.
+- **Spring Security Reference — OAuth2 Resource Server/JWT:** JWT decoders, issuer/audience/expiry validators, and clock skew policies.
+- **OWASP OAuth 2.0 Cheat Sheet, Authentication Cheat Sheet, and Session Management Cheat Sheet:** token TTL, revocation, session/re-authentication, replay, and secure storage.

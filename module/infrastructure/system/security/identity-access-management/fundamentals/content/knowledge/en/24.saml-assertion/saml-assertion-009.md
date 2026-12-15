@@ -1,64 +1,64 @@
-# Assertion signature — chữ ký số của SAML assertion
+# Assertion signature — digital signature of a SAML assertion
 
-Trong SAML SSO, Service Provider (SP) nhận assertion do Identity Provider (IdP) phát hành để xác định người dùng. Assertion thường đi qua trình duyệt trước khi tới SP. Vì vậy, SP không thể tin một thông điệp chỉ vì nó có cấu trúc XML đúng hoặc có trường `Issuer` mang tên IdP quen thuộc.
+In SAML SSO, the Service Provider (SP) receives an assertion issued by the Identity Provider (IdP) to identify the user. The assertion typically passes through the browser before reaching the SP. Therefore, the SP cannot trust a message simply because it has valid XML structure or an `Issuer` field bearing a familiar IdP name.
 
-**Assertion signature** là chữ ký số gắn với assertion. IdP ký bằng khóa riêng; SP xác minh bằng khóa công khai đã được tin cậy cho IdP đó. Việc xác minh phải trả lời được cả hai câu hỏi: nội dung được bảo vệ có bị thay đổi không, và khóa ký có thực sự thuộc đối tác được phép xác thực người dùng cho ứng dụng này không?
+An **assertion signature** is a digital signature attached to the assertion. The IdP signs with its private key; the SP verifies with a public key trusted for that IdP. Verification must answer both questions: has the protected content been altered, and does the signing key truly belong to the partner authorized to authenticate users for this application?
 
-Sau bài học, người học cần phân biệt được chữ ký assertion với chữ ký response, đọc được các thành phần chính của XML Signature, và giải thích vì sao chữ ký hợp lệ chưa đủ để tạo phiên đăng nhập.
+After this lesson, learners should be able to distinguish an assertion signature from a response signature, read the main components of XML Signature, and explain why a valid signature alone is insufficient to create a sign-in session.
 
-## 1. Chữ ký giải quyết vấn đề gì trong IAM?
+## 1. What problem do signatures solve in IAM?
 
-Giả sử cổng nhân sự `HR Portal` dùng SSO của doanh nghiệp. IdP gửi assertion cho biết người dùng có mã nhân viên `EMP-1042`, phòng ban `Finance` và nhóm `payroll-reader`.
+Suppose the `HR Portal` uses enterprise SSO. The IdP sends an assertion indicating the user has employee ID `EMP-1042`, department `Finance`, and group `payroll-reader`.
 
-Nếu ứng dụng nhận nguyên văn những thuộc tính do trình duyệt gửi rồi cấp quyền, một người dùng có thể thử thay mã nhân viên hoặc đổi nhóm thành `payroll-admin`. Chữ ký cho phép SP phát hiện thay đổi trong dữ liệu được ký, thay vì tin lời khai của trình duyệt.
+If the application takes the attributes sent by the browser verbatim and grants permissions, a user could try changing the employee ID or switching the group to `payroll-admin`. A signature allows the SP to detect modifications in the signed data, rather than trusting claims coming from the browser.
 
-Tuy nhiên, cần tách các thuộc tính bảo mật sau:
+However, the following security properties must be separated:
 
-| Cơ chế | Câu hỏi chính được giải quyết | Giới hạn cần nhớ |
+| Mechanism | Primary question addressed | Limitation to remember |
 |---|---|---|
-| Chữ ký assertion | Assertion có được ký bằng khóa được chấp nhận và còn toàn vẹn không? | Không che giấu nội dung assertion |
-| Mã hóa assertion | Bên nào có thể đọc nội dung assertion? | Không tự thay thế việc xác minh người phát hành |
-| HTTPS | Kênh truyền giữa hai đầu kết nối có được bảo vệ không? | Không tự xác thực nội dung SAML đã đi qua trình duyệt |
-| Kiểm tra điều kiện SAML | Assertion này có dùng được cho SP, thời điểm và yêu cầu hiện tại không? | Phải đi cùng kiểm tra chữ ký và nguồn tin cậy |
-| Chính sách phân quyền của SP | Người dùng được phép làm gì trong ứng dụng? | Không suy ra toàn bộ quyền chỉ từ việc đăng nhập thành công |
+| Assertion signature | Was the assertion signed with an accepted key and is it still intact? | Does not conceal assertion content |
+| Assertion encryption | Who can read the assertion content? | Does not replace verifying the issuer |
+| HTTPS | Is the transport channel between two endpoints protected? | Does not authenticate SAML content that traversed the browser |
+| SAML condition checks | Is this assertion usable for the current SP, timestamp, and request? | Must accompany signature and trust source checks |
+| SP authorization policy | What is the user allowed to do in the application? | Do not infer all permissions merely from successful sign-in |
 
-Trong ví dụ trên, assertion được ký hợp lệ có thể cung cấp đầu vào cho RBAC hoặc ABAC. SP vẫn phải quyết định nhóm nào được ánh xạ thành quyền nào, áp dụng nguyên tắc ít quyền nhất và kiểm tra trạng thái tài khoản theo chính sách của mình.
+In the example above, a validly signed assertion can provide inputs for RBAC or ABAC. The SP must still decide which groups map to which permissions, apply the principle of least privilege, and check account status per its policy.
 
-## 2. XML Signature bảo vệ assertion như thế nào?
+## 2. How does XML Signature protect an assertion?
 
-SAML sử dụng XML Signature. Hai việc mật mã khác nhau cần được phân biệt: kiểm tra digest của dữ liệu được tham chiếu và kiểm tra chữ ký trên `SignedInfo`. Một trong hai thất bại thì không thể coi chữ ký là hợp lệ. Đây là hai phần của core validation trong [W3C XML Signature, mục 3.2](https://www.w3.org/TR/xmldsig-core1/#sec-CoreValidation).
+SAML uses XML Signature. Two distinct cryptographic tasks must be distinguished: verifying the digest of the referenced data and verifying the signature over `SignedInfo`. If either fails, the signature cannot be considered valid. These are the two parts of core validation in [W3C XML Signature, Section 3.2](https://www.w3.org/TR/xmldsig-core1/#sec-CoreValidation).
 
-Các thành phần thường gặp:
+Common components:
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| `Assertion/@ID` | Định danh assertion trong tài liệu |
-| `ds:Reference/@URI` | Chỉ ra đối tượng được bảo vệ, thường là `#` cộng ID assertion |
-| `ds:Transforms` | Quy định các phép biến đổi trước khi tính digest |
-| `ds:DigestMethod` và `ds:DigestValue` | Thuật toán băm và kết quả băm của dữ liệu sau biến đổi |
-| `ds:CanonicalizationMethod` | Quy định chuẩn hóa `SignedInfo` trước khi ký/xác minh |
-| `ds:SignatureMethod` | Thuật toán chữ ký |
-| `ds:SignatureValue` | Giá trị chữ ký số |
-| `ds:KeyInfo` | Thông tin hỗ trợ nhận diện khóa; không tự tạo ra sự tin cậy |
+| `Assertion/@ID` | Identifies the assertion within the document |
+| `ds:Reference/@URI` | Points to the protected target, typically `#` plus the assertion ID |
+| `ds:Transforms` | Specifies transforms applied before computing the digest |
+| `ds:DigestMethod` and `ds:DigestValue` | Hash algorithm and hash result of the data after transforms |
+| `ds:CanonicalizationMethod` | Specifies canonicalization of `SignedInfo` before signing/verifying |
+| `ds:SignatureMethod` | Signature algorithm |
+| `ds:SignatureValue` | Digital signature value |
+| `ds:KeyInfo` | Supporting information to identify the key; does not establish trust on its own |
 
-Có thể hình dung luồng tạo chữ ký như sau:
+The signature generation flow can be visualized as:
 
 ```text
-Assertion có ID
-    -> áp dụng transforms cho Reference
-    -> tính digest
-    -> đưa Reference và digest vào SignedInfo
+Assertion with ID
+    -> apply transforms for Reference
+    -> compute digest
+    -> place Reference and digest into SignedInfo
     -> canonicalize SignedInfo
-    -> ký bằng khóa riêng của IdP
+    -> sign with IdP's private key
 ```
 
-SP kiểm tra lại các quan hệ này bằng thư viện xác minh. Digest đơn thuần không chứng minh ai phát hành dữ liệu: người sửa XML cũng có thể tự tính digest mới. Chữ ký bảo vệ `SignedInfo`, trong đó có digest và tham chiếu, mới ràng buộc các thông tin ấy với khóa ký.
+The SP re-verifies these relationships using a verification library. A digest alone does not prove who issued the data: anyone modifying the XML can also compute a new digest. The signature protecting `SignedInfo`, which contains the digest and reference, is what binds that information to the signing key.
 
-Canonicalization (C14N) là chuẩn hóa theo thuật toán XML đã chọn. Không nên hiểu nó là “xóa mọi khoảng trắng”. Tự pretty-print, đổi namespace hoặc chuyển XML sang đối tượng khác rồi dựng lại trước khi xác minh có thể làm thay đổi dữ liệu cần kiểm tra.
+Canonicalization (C14N) normalizes XML according to the chosen XML algorithm. It should not be misunderstood as "deleting all whitespace". Manually pretty-printing, altering namespaces, or converting XML to another object model and re-serializing before verification can alter the data being checked.
 
-## 3. Đọc một assertion có chữ ký
+## 3. Reading a signed assertion
 
-Ví dụ sau là XML minh họa đã rút gọn. Các chuỗi `DEMO_...` không phải digest/chữ ký Base64 thực; thời gian là dữ liệu ví dụ cố định. Không dùng thông điệp này làm token đăng nhập hoặc làm mẫu cấu hình sản xuất.
+The following example is abbreviated illustrative XML. The `DEMO_...` strings are not real Base64 digests/signatures; timestamps are fixed example data. Do not use this message as a sign-in token or as a production configuration template.
 
 ```xml
 <saml:Assertion
@@ -117,67 +117,67 @@ Ví dụ sau là XML minh họa đã rút gọn. Các chuỗi `DEMO_...` không 
 </saml:Assertion>
 ```
 
-Điểm đầu tiên cần đọc là cặp `ID="_assertion_demo_1042"` và `Reference URI="#_assertion_demo_1042"`. SP phải xác nhận tham chiếu trỏ duy nhất tới đúng assertion đang được xử lý.
+The first pair to read is `ID="_assertion_demo_1042"` and `Reference URI="#_assertion_demo_1042"`. The SP must confirm the reference points uniquely to the exact assertion being processed.
 
-Đây là dạng **enveloped signature**: chữ ký nằm bên trong phần tử được ký. Transform `enveloped-signature` loại chính phần tử chữ ký đang xét khỏi dữ liệu tính digest, tránh việc chữ ký phải chứa digest của chính nó. Các ràng buộc chữ ký SAML được quy định trong [SAML Core 2.0, mục 5](https://docs.oasis-open.org/security/saml/v2.0/saml-core-2.0-os.pdf).
+This is the **enveloped signature** form: the signature sits inside the signed element. The `enveloped-signature` transform removes the signature element itself from the digest input data, avoiding the signature needing to contain a digest of itself. SAML signature constraints are specified in [SAML Core 2.0, Section 5](https://docs.oasis-open.org/security/saml/v2.0/saml-core-2.0-os.pdf).
 
-Nếu đổi `employeeGroup` trong assertion này, một bộ xác minh đúng phải phát hiện digest không còn khớp. Nếu thông điệp bổ sung một assertion khác bên ngoài đối tượng được ký, SP không được mặc nhiên xem assertion bổ sung ấy là đáng tin.
+If `employeeGroup` is changed in this assertion, a proper verifier must detect that the digest no longer matches. If the message appends another assertion outside the signed target, the SP must not implicitly treat that added assertion as trustworthy.
 
-## 4. Assertion signature và response signature có phạm vi khác nhau
+## 4. Assertion signature and response signature have different scopes
 
-`samlp:Response` là thông điệp giao thức có thể chứa assertion; chữ ký trên response và chữ ký trên assertion không cùng đối tượng tham chiếu.
+`samlp:Response` is the protocol message that can contain assertions; the signature on the response and the signature on the assertion do not share the same referenced target.
 
-| Vị trí chữ ký | Phạm vi khi tham chiếu và transforms đúng | Điều SP phải phân biệt |
+| Signature location | Scope when reference and transforms are right | What SP must distinguish |
 |---|---|---|
-| Ký assertion | Assertion được tham chiếu | Không bảo vệ các thuộc tính nằm ở response bên ngoài |
-| Ký response | Response được tham chiếu, gồm nội dung con được bao phủ | Không thể kết luận bằng việc chỉ thấy một phần tử `Signature` |
-| Ký cả hai | Hai đối tượng được kiểm tra theo từng chữ ký | Mỗi chữ ký phải được xử lý theo yêu cầu profile và chính sách |
-| Không ký | Không có bảo vệ chữ ký XML ở hai cấp này | Không đáp ứng chính sách yêu cầu assertion được ký của ví dụ |
+| Assertion signed | The referenced assertion | Does not protect attributes on the outer response |
+| Response signed | The referenced response, including covered child content | Cannot conclude validity just by seeing a `Signature` element |
+| Both signed | Both objects checked per individual signature | Each signature must be processed per profile requirements and policy |
+| Unsigned | No XML signature protection at these two levels | Does not satisfy the example's policy requiring a signed assertion |
 
-Không dùng quy tắc chung “có bất kỳ một chữ ký là đủ” cho mọi tích hợp. Riêng Web Browser SSO dùng HTTP-POST để chuyển response, SAML Profiles 2.0 mục 4.1.4.5 yêu cầu các assertion chứa bên trong phải được ký. Mục 4.1.4.3 cũng yêu cầu xác minh các chữ ký hiện diện. Cần phân biệt yêu cầu profile với chế độ tương thích riêng của một sản phẩm. [Nguồn: OASIS SAML Profiles 2.0](https://docs.oasis-open.org/security/saml/v2.0/saml-profiles-2.0-os.pdf).
+Do not apply a blanket rule "having any single signature is enough" across all integrations. Specifically for Web Browser SSO using HTTP-POST to deliver the response, SAML Profiles 2.0 Section 4.1.4.5 requires the contained assertions to be signed. Section 4.1.4.3 also requires verifying signatures that are present. Profile requirements must be distinguished from a specific product's compatibility modes. [Source: OASIS SAML Profiles 2.0](https://docs.oasis-open.org/security/saml/v2.0/saml-profiles-2.0-os.pdf).
 
-Ví dụ, dù assertion đã ký, trường `Destination` ở response bên ngoài không trở thành dữ liệu có chữ ký assertion bảo vệ. SP vẫn phải kiểm tra thông điệp bao ngoài theo profile và chính sách tích hợp, đồng thời xác minh các ràng buộc trong assertion.
+For example, even when the assertion is signed, the `Destination` field on the outer response is not covered by the assertion's signature. The SP must still verify the enclosing message per profile and integration policy, as well as verify constraints inside the assertion.
 
-## 5. Khóa xác minh đến từ quan hệ tin cậy
+## 5. Verification keys come from a trust relationship
 
-Một chữ ký có thể hoàn toàn đúng về toán học nhưng do kẻ tấn công tạo bằng khóa riêng của họ. Nếu SP lấy chứng thư bất kỳ đính kèm trong `KeyInfo` rồi coi đó là nguồn tin cậy, người gửi đã tự chọn cả thông điệp lẫn khóa được dùng để xác minh mình.
+A signature can be completely mathematically valid yet created by an attacker using their own private key. If the SP takes any certificate attached in `KeyInfo` and treats it as the trust source, the sender has chosen both the message and the key used to verify themselves.
 
-Trong mô hình của bài học, quản trị viên cấu hình trước quan hệ tin cậy giữa HR Portal và IdP doanh nghiệp. Khóa xác minh được nạp từ cấu hình đã phê duyệt hoặc metadata được xác thực bằng cơ chế tin cậy độc lập. `KeyInfo`, nếu được dùng để chọn khóa, chỉ được chọn trong tập khóa đã cho phép.
+In this lesson's model, an administrator pre-configures the trust relationship between the HR Portal and the corporate IdP. Verification keys are loaded from approved configuration or metadata authenticated by an independent trust mechanism. `KeyInfo`, if used to select a key, may only select from the already permitted key set.
 
-SAML metadata có `KeyDescriptor` mô tả khóa của một entity; thuộc tính `use` có thể nêu mục đích `signing` hoặc `encryption`. Metadata phải được xác thực trước khi khóa trong đó được dùng làm căn cứ tin cậy. [Nguồn: OASIS SAML Metadata 2.0, mục 2.4.1.1 và 4](https://docs.oasis-open.org/security/saml/v2.0/saml-metadata-2.0-os.pdf).
+SAML metadata has `KeyDescriptor` describing an entity's keys; the `use` attribute can indicate `signing` or `encryption` purpose. Metadata must be authenticated before keys inside it are used as trust anchors. [Source: OASIS SAML Metadata 2.0, Sections 2.4.1.1 and 4](https://docs.oasis-open.org/security/saml/v2.0/saml-metadata-2.0-os.pdf).
 
-Ba trường hợp cần nhận diện khi vận hành:
+Three operational cases to recognize:
 
-- **Nhiều tenant:** khóa được chấp nhận cho tenant A không tự trở thành khóa hợp lệ cho tenant B.
-- **Nhiều mục đích khóa:** chứng thư HTTPS của IdP không mặc nhiên là chứng thư ký SAML của IdP.
-- **Thông tin chưa xác minh:** `Issuer` đọc từ XML có thể hỗ trợ tra cứu cấu hình đối tác, nhưng chỉ là gợi ý chưa tin cậy cho đến khi kiểm tra thành công bằng cấu hình đó.
+- **Multiple tenants:** a key accepted for tenant A does not automatically become a valid key for tenant B.
+- **Multiple key purposes:** the IdP's HTTPS certificate is not automatically the IdP's SAML signing certificate.
+- **Unverified information:** `Issuer` read from XML can aid looking up partner config, but is only an untrusted hint until verification succeeds with that config.
 
-`saml:Issuer` là định danh bên phát hành assertion, khác với trường issuer của chứng thư X.509 vốn mô tả bên cấp chứng thư. Một chứng thư có tên tổ chức quen thuộc cũng không tự cấp quyền phát hành danh tính cho mọi ứng dụng.
+`saml:Issuer` is the assertion issuer's identifier, distinct from an X.509 certificate's issuer field which describes the certificate authority. A certificate bearing a familiar organization name also does not automatically grant authority to issue identities for every application.
 
-## 6. Tránh XML Signature Wrapping: dùng đúng đối tượng đã được xác minh
+## 6. Avoiding XML Signature Wrapping: use the exact verified object
 
-**XML Signature Wrapping (XSW)** khai thác sự khác biệt giữa đối tượng bộ xác minh kiểm tra và đối tượng ứng dụng lấy dữ liệu. Kẻ tấn công có thể giữ nguyên một assertion đã ký, nhưng bố trí thêm XML để ứng dụng đọc một assertion khác.
+**XML Signature Wrapping (XSW)** exploits a discrepancy between the object the verifier checks and the object the application reads data from. An attacker can preserve a signed assertion intact while arranging additional XML so the application reads a different assertion.
 
-Ví dụ khái niệm sau mô tả luồng xử lý sai, không phải một payload SAML hợp lệ:
+The conceptual example below illustrates a flawed processing flow, not a valid SAML payload:
 
 ```text
-Tài liệu nhận vào
-├── Assertion A: dữ liệu người dùng bình thường, chữ ký hợp lệ
-└── Assertion B: dữ liệu giả, không được ký
+Incoming document
+├── Assertion A: normal user data, valid signature
+└── Assertion B: forged data, unsigned
 
-Mã xác minh: tìm thấy chữ ký của A -> trả về true
-Mã đăng nhập: lấy NameID/role từ B -> cấp phiên hoặc quyền sai
+Verification code: finds signature for A -> returns true
+Sign-in code: reads NameID/role from B -> grants wrong session or permissions
 ```
 
-Vấn đề không phải thuật toán ký bị phá. Vấn đề là giá trị `true` không ràng buộc với đối tượng mà ứng dụng sử dụng sau đó.
+The problem is not that the signing algorithm was broken. The problem is that the `true` return value is not bound to the object the application subsequently uses.
 
-Thiết kế SP cần từ chối ID trùng hoặc tham chiếu mơ hồ, kiểm soát cấu trúc XML, và chỉ lấy danh tính/thuộc tính từ assertion đã được xác minh. Không tìm `NameID` hoặc `Attribute` tùy ý trên toàn cây XML sau khi kiểm tra một chữ ký khác. OWASP mô tả nhóm lỗi này và yêu cầu kiểm tra schema bằng bản tin cậy, xác minh khóa và xử lý XML đúng cách trong [SAML Security Cheat Sheet, phần Validate Signatures](https://cheatsheetseries.owasp.org/cheatsheets/SAML_Security_Cheat_Sheet.html#validate-signatures).
+SP design must reject duplicate IDs or ambiguous references, control XML structure, and only read identity/attributes from the verified assertion. Do not search arbitrarily for `NameID` or `Attribute` across the entire XML tree after checking a different signature. OWASP describes this class of flaws and requires schema validation with a trusted schema, key verification, and proper XML handling in [SAML Security Cheat Sheet, Validate Signatures](https://cheatsheetseries.owasp.org/cheatsheets/SAML_Security_Cheat_Sheet.html#validate-signatures).
 
-Một chính sách minh họa cho HR Portal là chỉ nhận đúng một assertion dùng để đăng nhập. Nếu tích hợp cần nhiều assertion, phải định nghĩa riêng cách chọn và xác minh từng assertion được tiêu thụ; không tùy tiện lấy phần tử đầu tiên hoặc cuối cùng.
+An illustrative policy for HR Portal is accepting strictly one assertion used for sign-in. If an integration requires multiple assertions, it must separately define how to select and verify each consumed assertion; never arbitrarily take the first or last element.
 
-## 7. Từ XML đầu vào đến phiên đăng nhập
+## 7. From input XML to sign-in session
 
-Luồng dưới đây là thiết kế minh họa cho HR Portal sử dụng SP-initiated SSO và yêu cầu assertion có chữ ký. Các hàm là mã giả, không phải API Java hoặc cấu hình của một framework cụ thể.
+The flow below is an illustrative design for HR Portal using SP-initiated SSO and requiring a signed assertion. Functions are pseudocode, not a Java API or configuration of a specific framework.
 
 ```text
 handleSamlPost(encodedResponse, loginContext):
@@ -212,65 +212,65 @@ handleSamlPost(encodedResponse, loginContext):
     return createApplicationSession(principal)
 ```
 
-Các hàm xác minh phải kiểm soát tham chiếu và transforms, không tự tải dữ liệu hay khóa từ URL do thông điệp đưa vào. Parser cần giới hạn tài nguyên, vô hiệu hóa DTD/external entities và không tải schema tùy ý. Khi dùng schema validation, tránh cơ chế làm thay đổi cây XML đang được xác minh. [W3C XML Signature Best Practices](https://www.w3.org/TR/xmldsig-bestpractices/) phân tích các rủi ro xử lý tham chiếu, transforms và thay đổi DOM này.
+Verification functions must control references and transforms, and never fetch data or keys from URLs supplied by the message. The parser must limit resources, disable DTDs/external entities, and not load arbitrary schemas. When using schema validation, avoid mechanisms that mutate the XML tree being verified. [W3C XML Signature Best Practices](https://www.w3.org/TR/xmldsig-bestpractices/) analyzes these risks around references, transforms, and DOM mutation.
 
-Sau khi chữ ký hợp lệ, SP vẫn cần đối chiếu:
+After the signature is valid, the SP still must match:
 
-- **Issuer:** đúng IdP được phép cho ứng dụng và tenant hiện tại.
-- **AudienceRestriction:** cho phép SP hiện tại sử dụng assertion.
-- **Recipient/Destination:** phù hợp endpoint ACS và thông điệp của luồng đang xử lý.
-- **Thời gian:** các điều kiện hiệu lực và thời hạn bearer confirmation đều được chấp nhận; độ lệch đồng hồ phải hữu hạn và được cấu hình rõ.
-- **InResponseTo:** tương ứng yêu cầu đăng nhập đang chờ trong SP-initiated SSO.
-- **Replay:** assertion chưa được dùng trong cửa sổ chấp nhận.
-- **Ngữ cảnh xác thực và danh tính:** đáp ứng mức xác thực yêu cầu, có ánh xạ người dùng hợp lệ và thuộc tính phù hợp hợp đồng tích hợp.
+- **Issuer:** exact permitted IdP for the current application and tenant.
+- **AudienceRestriction:** permits the current SP to use the assertion.
+- **Recipient/Destination:** matches the ACS endpoint and message of the flow being processed.
+- **Timing:** validity conditions and bearer confirmation deadline are both accepted; clock skew must be finite and explicitly configured.
+- **InResponseTo:** corresponds to the pending sign-in request in SP-initiated SSO.
+- **Replay:** the assertion has not been used within the acceptance window.
+- **Authentication context and identity:** satisfies required authentication level, has valid user mapping, and attributes match the integration contract.
 
-Đối với IdP-initiated SSO, không có cùng quan hệ với một AuthnRequest đang chờ. Nếu sản phẩm hỗ trợ luồng đó, phải bật bằng chính sách riêng; không “sửa” lỗi `InResponseTo` của SP-initiated SSO bằng cách tắt kiểm tra tương quan toàn hệ thống.
+For IdP-initiated SSO, there is no corresponding relationship with a pending AuthnRequest. If a product supports that flow, it must be enabled by explicit policy; do not "fix" `InResponseTo` errors in SP-initiated SSO by disabling correlation checks system-wide.
 
-Replay cache cần được chia sẻ hoặc bảo đảm nhất quán giữa các instance của SP. Kiểm tra rồi ghi bằng hai thao tác độc lập có thể cho hai yêu cầu đồng thời cùng vượt qua. Khóa cache nên gắn assertion ID với bên phát hành, và thời gian giữ phải bao phủ cửa sổ thực tế SP còn chấp nhận assertion, kể cả dung sai đồng hồ.
+The replay cache must be shared or kept consistent across SP instances. Checking and then writing as two separate operations can allow two concurrent requests to pass together. Cache keys should bind assertion ID with issuer, and retention time must cover the actual window during which the SP still accepts the assertion, including clock skew.
 
-## 8. Chính sách thuật toán và vòng đời khóa
+## 8. Algorithm policy and key lifecycle
 
-SP cần có danh sách thuật toán được chấp nhận, gồm thuật toán chữ ký, digest, canonicalization và transforms. Không chấp nhận mọi thuật toán chỉ vì thư viện có thể xử lý. Ví dụ XML của bài dùng RSA-SHA256 cùng SHA-256; lựa chọn thực tế còn phải phù hợp chính sách mật mã và khả năng của hai bên.
+The SP needs an allowlist of accepted algorithms, covering signature, digest, canonicalization, and transform algorithms. Do not accept every algorithm just because the library can process it. The lesson's XML example uses RSA-SHA256 with SHA-256; actual choices must align with cryptographic policy and both parties' capabilities.
 
-Các thao tác vận hành sau là ví dụ chính sách cho HR Portal:
+The following operational steps are an example policy for HR Portal:
 
-1. Ghi nhận các khóa ký được phê duyệt cho từng đối tác, người phê duyệt và thời điểm áp dụng.
-2. Khi đổi khóa theo kế hoạch, đưa khóa mới vào tập tin cậy trước khi IdP bắt đầu ký bằng khóa mới.
-3. Kiểm tra đăng nhập qua mọi instance SP trong giai đoạn chấp nhận khóa cũ và mới.
-4. Ngừng chấp nhận khóa cũ sau khi hết cửa sổ chuyển đổi đã định, có tính tới thời hạn assertion và độ trễ phân phối cấu hình.
-5. Nếu nghi lộ khóa, dùng quy trình sự cố để thu hồi sự tin cậy; không tiếp tục giai đoạn chồng lấn thông thường chỉ để giữ đăng nhập hoạt động.
+1. Record approved signing keys per partner, the approver, and effective date.
+2. During planned key rotation, add the new key to the trust set before the IdP starts signing with the new key.
+3. Test sign-in across all SP instances during the overlap period accepting both old and new keys.
+4. Stop accepting the old key after the designated transition window expires, accounting for assertion lifetime and config propagation delay.
+5. If key compromise is suspected, use an incident process to revoke trust; do not continue a normal overlap period just to keep sign-in working.
 
-Vòng đời chứng thư, hiệu lực metadata và thời hạn assertion là các đồng hồ khác nhau. Không suy luận “chứng thư còn hạn nên assertion còn dùng được” hoặc “assertion hết hạn nên khóa ký phải thay”. Khi sự cố ảnh hưởng danh tính, còn phải đánh giá các phiên ứng dụng đã tạo trước đó; thay khóa không tự đăng xuất mọi phiên.
+Certificate lifecycle, metadata validity, and assertion lifetime are different clocks. Do not infer "the certificate is unexpired so the assertion is still usable" or "the assertion expired so the signing key must change". When an incident affects identity, previously created application sessions must also be evaluated; rotating keys does not automatically sign out all sessions.
 
-## 9. Tình huống kiểm chứng và chẩn đoán
+## 9. Verification and diagnostic scenarios
 
-Bảng sau là các tình huống học tập cho chính sách HR Portal đã mô tả, không phải báo cáo đã chạy kiểm thử trên một sản phẩm cụ thể.
+The following table lists learning scenarios for the HR Portal policy described, not a test report executed against a specific product.
 
-| Tình huống | Kết quả mong đợi | Lý do |
+| Scenario | Expected outcome | Reason |
 |---|---|---|
-| Assertion được ký bằng khóa IdP đã phê duyệt, mọi điều kiện đều đúng | Có thể tiếp tục ánh xạ danh tính | Đã vượt kiểm tra thông điệp, chưa có nghĩa là có mọi quyền |
-| Đổi `employeeGroup` sau khi ký | Từ chối | Dữ liệu được tham chiếu không còn khớp digest |
-| Tự ký bằng khóa người gửi rồi đính kèm chứng thư | Từ chối | Khóa không thuộc quan hệ tin cậy |
-| Xóa chữ ký assertion nhưng giữ một chữ ký response | Từ chối theo chính sách ví dụ | Không còn đáp ứng yêu cầu ký assertion |
-| Chữ ký đúng nhưng audience là ứng dụng khác | Từ chối | Assertion không dành cho HR Portal |
-| Chữ ký đúng nhưng assertion hết hiệu lực | Từ chối | Chữ ký không gia hạn điều kiện sử dụng |
-| Gửi lại assertion đã dùng | Từ chối | Phát hiện replay |
-| Thêm assertion giả để bộ đọc thuộc tính chọn nhầm | Từ chối | Không khớp cấu trúc và đối tượng đã xác minh |
-| Khóa mới đã được phê duyệt trong giai đoạn chuyển đổi | Chấp nhận nếu mọi kiểm tra khác đạt | Tập tin cậy cho phép khóa mới |
-| Không lấy được cấu hình khóa tin cậy | Không tạo phiên mới từ thông điệp chưa xác minh | Không có căn cứ xác thực người phát hành |
+| Assertion signed with approved IdP key, all conditions valid | May proceed to identity mapping | Passed message checks; does not yet mean having all permissions |
+| `employeeGroup` altered after signing | Reject | Referenced data no longer matches digest |
+| Self-signed with sender's key and certificate attached | Reject | Key does not belong to trust relationship |
+| Assertion signature stripped while keeping a response signature | Reject per example policy | No longer satisfies signed-assertion requirement |
+| Valid signature but audience is another application | Reject | Assertion is not intended for HR Portal |
+| Valid signature but assertion expired | Reject | Signature does not extend usage conditions |
+| Resending an already-used assertion | Reject | Replay detected |
+| Adding forged assertion to trick attribute reader | Reject | Fails structural and verified-object binding |
+| Approved new key during transition period | Accept if all other checks pass | Trust set permits the new key |
+| Unable to load trusted key configuration | Do not create new session from unverified message | No basis to authenticate issuer |
 
-Khi đăng nhập thất bại, cần phân biệt `UNTRUSTED_SIGNING_KEY`, `SIGNATURE_INVALID`, `SIGNED_OBJECT_MISMATCH`, `ASSERTION_EXPIRED`, `AUDIENCE_MISMATCH` và `REPLAY_DETECTED`. Những mã này là ví dụ do ứng dụng định nghĩa; thông báo thực tế tùy sản phẩm.
+When sign-in fails, distinguish `UNTRUSTED_SIGNING_KEY`, `SIGNATURE_INVALID`, `SIGNED_OBJECT_MISMATCH`, `ASSERTION_EXPIRED`, `AUDIENCE_MISMATCH`, and `REPLAY_DETECTED`. These codes are application-defined examples; actual messages vary by product.
 
-Log nên ghi mã tương quan, đối tác, dấu nhận diện khóa phù hợp và nhóm lỗi. Tránh ghi nguyên assertion, thuộc tính cá nhân hoặc dữ liệu đăng nhập nhạy cảm. Lỗi chữ ký xuất hiện sau khi đổi khóa cần được đối chiếu tập khóa đang triển khai trên từng instance, thay vì tắt xác minh để khôi phục tạm thời.
+Logs should record correlation ID, partner, appropriate key identifier/thumbprint, and error category. Avoid logging raw assertions, personal attributes, or sensitive sign-in data. Signature errors appearing after key rotation should be checked against the key set deployed on each instance, rather than disabling verification for temporary recovery.
 
-## 10. Tự kiểm tra hiểu biết
+## 10. Check your understanding
 
-**Chữ ký đúng nhưng `Audience` sai thì có đăng nhập được không?** Không. Toàn vẹn mật mã và điều kiện sử dụng là hai kiểm tra khác nhau.
+**If the signature is valid but `Audience` is wrong, can sign-in proceed?** No. Cryptographic integrity and usage conditions are two separate checks.
 
-**Vì sao không tin chứng thư trong `KeyInfo` ngay lập tức?** Vì đó là dữ liệu đi cùng thông điệp do bên gửi cung cấp. Nó phải được đối chiếu với quan hệ tin cậy đã thiết lập.
+**Why not trust a certificate in `KeyInfo` immediately?** Because it is data accompanying the message supplied by the sender. It must be matched against an established trust relationship.
 
-**Vì sao vẫn có XSW khi thư viện báo chữ ký hợp lệ?** Vì ứng dụng có thể lấy danh tính từ đối tượng khác với đối tượng mà thư viện đã xác minh.
+**Why can XSW still happen when a library reports a valid signature?** Because the application may extract identity from a different object than the one the library verified.
 
-**Assertion có chữ ký có ngăn người dùng đọc thuộc tính không?** Không. Muốn bảo mật nội dung cần cơ chế thích hợp như mã hóa assertion và bảo vệ kênh truyền.
+**Does a signed assertion prevent users from reading attributes?** No. Protecting content confidentiality requires appropriate mechanisms such as assertion encryption and channel protection.
 
-**Khi nào SP được tạo phiên?** Sau khi đã xác minh đúng đối tượng bằng khóa được tin cậy, chấp nhận mọi điều kiện của luồng SAML, ngăn replay và ánh xạ danh tính theo chính sách ứng dụng. Quyền truy cập từng tài nguyên tiếp tục chịu kiểm soát của SP.
+**When may the SP create a session?** After verifying the exact object using a trusted key, accepting all SAML flow conditions, preventing replay, and mapping identity per application policy. Resource access permissions remain under SP control.

@@ -1,208 +1,208 @@
-# Per network rate limit — Giới hạn tần suất theo mạng trong khôi phục tài khoản
+# Per network rate limit
 
-## 1. “Theo mạng” có nghĩa là gì?
+## 1. What does "per network" mean?
 
-**Per network rate limit** là giới hạn lưu lượng dựa trên nguồn mạng của yêu cầu, chẳng hạn một địa chỉ IP hoặc một prefix CIDR. Trong khôi phục tài khoản, lớp này giúp hạn chế một nguồn tạo nhiều yêu cầu gửi email, SMS, thử mã hoặc tiêu thụ tài nguyên xử lý.
+**Per network rate limit** is traffic limiting based on the network source of a request, such as an IP address or a CIDR prefix. In account recovery, this layer helps curb a single source from generating excessive requests to send emails, send SMS, guess codes, or consume processing resources.
 
-Ví dụ, một máy liên tục gọi chức năng quên mật khẩu với hàng nghìn địa chỉ email khác nhau. Giới hạn theo từng tài khoản có thể chưa đủ vì mỗi tài khoản chỉ bị gọi một lần. Một ngân sách dùng chung cho nguồn mạng giúp phát hiện và kìm lưu lượng đó.
+For example, one machine continuously calls the forgot-password feature with thousands of different email addresses. Per-account limits alone may be insufficient because each account is called only once. A shared budget for the network source helps detect and throttle that traffic.
 
-Tuy nhiên, địa chỉ IP không tương đương một người, thiết bị hoặc tài khoản:
+However, an IP address does not equate to a person, device, or account:
 
-- Nhiều người có thể dùng chung IP công cộng qua NAT, proxy hoặc VPN.
-- Một người có thể đổi IP khi chuyển Wi-Fi, mạng di động hoặc VPN.
-- Một thiết bị IPv6 có thể sử dụng nhiều địa chỉ trong cùng prefix.
-- Kẻ tấn công có thể phân tán request qua nhiều mạng.
+- Many people may share a public IP via NAT, proxy, or VPN.
+- One person may change IPs when switching Wi-Fi, mobile networks, or VPNs.
+- An IPv6 device may use multiple addresses within the same prefix.
+- An attacker may distribute requests across many networks.
 
-Vì vậy, giới hạn theo mạng là một lớp chống lạm dụng, không phải bằng chứng sở hữu tài khoản. Nó phải phối hợp với giới hạn theo tài khoản, đích nhận, challenge và chi phí toàn hệ thống.
+Therefore, network-based rate limiting is an anti-abuse layer, not proof of account ownership. It must work alongside limits by account, destination, challenge, and overall system cost.
 
-## 2. Chọn đối tượng mạng cần đếm
+## 2. Choosing the network entity to count
 
-| Đối tượng | Ý nghĩa | Điểm mạnh | Giới hạn |
+| Entity | Meaning | Strengths | Limitations |
 | --- | --- | --- | --- |
-| IPv4 /32 | Một địa chỉ IPv4 | Kìm một nguồn cụ thể | Có thể là địa chỉ chung của nhiều người |
-| IPv6 /128 | Một địa chỉ IPv6 | Nhận diện lưu lượng ở mức địa chỉ | Dễ bị phân tán bằng nhiều địa chỉ cùng mạng |
-| Prefix CIDR | Một nhóm địa chỉ có chung phần đầu | Gộp được một số hành vi xoay địa chỉ | Có thể gộp nhiều người dùng không liên quan |
-| Nhóm nhà mạng hoặc ASN | Phạm vi hạ tầng lớn | Hữu ích cho phân tích chiến dịch | Quá thô để mặc định xem là một người dùng |
-| Nguồn qua proxy đã xác định | Biên mạng có thể tin cậy quan sát | Phù hợp hệ thống đứng sau CDN hoặc gateway | Phụ thuộc cấu hình chuỗi proxy đúng |
+| IPv4 /32 | A single IPv4 address | Throttles a specific source | May be a shared address for many people |
+| IPv6 /128 | A single IPv6 address | Identifies traffic at address level | Easily spread across multiple addresses in the same network |
+| CIDR prefix | A group of addresses sharing a leading prefix | Aggregates some address-rotation behavior | May group unrelated users together |
+| ISP group or ASN | Large infrastructure scope | Useful for campaign analysis | Too coarse to treat as one user by default |
+| Source via verified proxy | Network boundary reliably observed | Fits systems behind CDN or gateway | Depends on correct proxy-chain configuration |
 
-Một prefix dùng để rate limit là **nhóm chính sách**, không tự chứng minh quyền quản lý hoặc danh tính của những địa chỉ bên trong.
+A prefix used for rate limiting is a **policy grouping**, not automatic proof of administrative control or identity for the addresses inside it.
 
-Không mặc định mọi IPv4 /24 hay IPv6 /64 đều cần cùng một trần cố định. Độ rộng prefix phải được lựa chọn từ mô hình mạng, dữ liệu vận hành và mức chặn nhầm chấp nhận được.
+Do not assume every IPv4 /24 or IPv6 /64 needs the same fixed ceiling. Prefix width must be chosen from network models, operational data, and acceptable false-positive rates.
 
-RFC 7421 phân tích vai trò phổ biến của ranh giới /64 trong kiến trúc IPv6. Đây là tài liệu về địa chỉ mạng, không quy định rằng rate limiter của ứng dụng bắt buộc dùng /64 cho mọi tình huống. [Nguồn: RFC 7421](https://www.rfc-editor.org/rfc/rfc7421.html).
+RFC 7421 analyzes the common role of the /64 boundary in IPv6 architecture. It is a document on network addressing, not a mandate that application rate limiters must use /64 in every situation. [Source: RFC 7421](https://www.rfc-editor.org/rfc/rfc7421.html).
 
-## 3. Mô hình đe dọa của giới hạn theo mạng
+## 3. Threat model of per-network rate limiting
 
-| Cách lạm dụng | Vì sao một bộ giới hạn đơn giản thất bại? | Hướng xử lý |
+| Abuse pattern | Why a simple limiter fails | Remediation direction |
 | --- | --- | --- |
-| Xoay IP trong cùng prefix | Mỗi địa chỉ có bộ đếm mới | Kết hợp giới hạn địa chỉ và prefix phù hợp |
-| Dùng nhiều mạng độc lập | Không nguồn nào vượt trần riêng | Thêm giới hạn theo tài khoản, đích nhận và ngân sách tổng |
-| Giả mạo header IP | Máy chủ dùng dữ liệu do client tự khai | Xác định nguồn qua chuỗi proxy tin cậy |
-| Gọi nhiều endpoint cùng tác động | Mỗi route có bộ đếm riêng | Gom các route liên quan vào nhóm hành động |
-| Tiêu thụ ngân sách mạng dùng chung | Người dùng thật cùng NAT bị từ chối | Phân tầng biện pháp và bảo vệ đường tiếp tục hợp lệ |
-| Tạo nhiều khóa bộ đếm | Kho trạng thái bị đầy hoặc churn | Giới hạn tài nguyên, thời hạn lưu và xử lý tại biên |
-| Đi thẳng đến origin | Bỏ qua giới hạn tại CDN | Bảo vệ đường vào origin và kiểm soát trong dịch vụ |
-| Chạy qua nhiều instance | Mỗi instance cho một hạn mức đầy đủ | Dùng ngân sách chung hoặc phân bổ có giới hạn rõ |
+| Rotating IPs within the same prefix | Each address gets a fresh counter | Combine appropriate address and prefix limits |
+| Using multiple independent networks | No single source exceeds its ceiling | Add per-account, per-destination, and aggregate budgets |
+| Spoofing IP headers | Server uses client-supplied data | Resolve source via a trusted proxy chain |
+| Calling multiple endpoints with shared impact | Each route has its own counter | Group related routes into action families |
+| Exhausting shared network budget | Real users behind the same NAT are denied | Tier responses and protect valid continuation paths |
+| Creating excessive counter keys | State store fills up or churns | Bound resources, retention, and edge handling |
+| Hitting origin directly | Bypasses limits at CDN | Protect origin ingress and enforce inside the service |
+| Running across multiple instances | Each instance grants a full quota | Use shared budgets or explicitly bounded allocation |
 
-Chặn đúng số request theo mạng vẫn có thể bỏ sót notification flooding đến một nạn nhân từ nhiều mạng. Tương tự, giảm lưu lượng tổng không tự bảo đảm số lần thử recovery code trên một tài khoản đã được giới hạn.
+Blocking the right number of requests per network can still miss notification flooding aimed at a single victim from many networks. Likewise, reducing overall traffic does not automatically ensure recovery-code attempts on one account are bounded.
 
-## 4. Xác định địa chỉ nguồn trước khi đếm
+## 4. Resolving the source address before counting
 
-### 4.1. Peer của kết nối và địa chỉ trong header khác nhau
+### 4.1. Connection peer and header addresses are different
 
-Khi ứng dụng kết nối trực tiếp với client, địa chỉ peer của kết nối là dữ liệu mạng do tầng kết nối cung cấp. Khi ứng dụng đứng sau reverse proxy, peer thường là proxy gần ứng dụng nhất.
+When the application connects directly with the client, the connection peer address is network data provided by the transport layer. When the application sits behind a reverse proxy, the peer is usually the proxy closest to the application.
 
-Các header như X-Forwarded-For hoặc Forwarded chỉ hữu ích khi được xử lý theo một mô hình tin cậy rõ ràng. Client có thể tự gửi chúng; tên header không làm nội dung trở thành đáng tin.
+Headers like `X-Forwarded-For` or `Forwarded` are only useful when processed under a clear trust model. Clients can send them directly; the header name does not make its contents trustworthy.
 
-Một cấu hình dễ bị lợi dụng:
+An easily abused configuration:
 
 ~~~text
 clientIp = request.header("X-Forwarded-For").firstValue()
 limitBy(clientIp)
 ~~~
 
-Người gọi chỉ cần đổi giá trị đầu header để tạo khóa khác nếu hệ thống chấp nhận trực tiếp dữ liệu này.
+Callers only need to change the first value in the header to create a different key if the system accepts this data directly.
 
-### 4.2. Đi từ biên tin cậy vào chuỗi địa chỉ
+### 4.2. Walking inward from the trusted boundary
 
-Một phương án dùng danh sách proxy tin cậy:
+One approach using a trusted proxy list:
 
-1. Lấy địa chỉ peer thực của kết nối.
-2. Nếu peer không thuộc proxy tin cậy, không dùng header chuyển tiếp để chọn nguồn.
-3. Nếu peer được tin cậy, phân tích chuỗi chuyển tiếp theo đúng giao thức triển khai.
-4. Đi từ phía gần ứng dụng ra ngoài, bỏ qua các hop đã được cấu hình là proxy tin cậy.
-5. Dừng tại địa chỉ đầu tiên nằm ngoài phạm vi tin cậy; đó là biên nguồn dùng cho quyết định an ninh.
-6. Không tiếp tục đi sang phần do hop không tin cậy có thể tự khai báo.
+1. Obtain the actual connection peer address.
+2. If the peer is not a trusted proxy, do not use forwarding headers to select the source.
+3. If the peer is trusted, parse the forwarding chain according to the deployed protocol.
+4. Walk outward from the application side, skipping hops configured as trusted proxies.
+5. Stop at the first address outside the trusted boundary; that is the source boundary used for security decisions.
+6. Do not walk further into segments that untrusted hops could have self-declared.
 
-Địa chỉ tìm được có thể là một proxy trung gian không tin cậy, không nhất thiết là thiết bị gốc. MDN mô tả cách chọn từ phải sang trái theo danh sách proxy tin cậy và lưu ý giới hạn này. [Nguồn: MDN X-Forwarded-For](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/X-Forwarded-For#selecting_an_ip_address).
+The resulting address may be an untrusted intermediate proxy, not necessarily the originating device. MDN describes selecting from right to left using a trusted proxy list and notes this limitation. [Source: MDN X-Forwarded-For](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/X-Forwarded-For#selecting_an_ip_address).
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~text
-Client thực -> Proxy biên tin cậy -> Ingress tin cậy -> Ứng dụng
+Real client -> Trusted edge proxy -> Trusted ingress -> Application
 
-Header ứng dụng nhận:
-X-Forwarded-For: địa-chỉ-do-client-tự-khai, địa-chỉ-client-thực, proxy-biên
+Header received by application:
+X-Forwarded-For: client-supplied-addr, real-client-addr, edge-proxy
 
-Peer kết nối:
+Connection peer:
 ingress
 ~~~
 
-Nếu các proxy được cấu hình và hoạt động đúng theo hợp đồng đó, việc đi từ phải sang trái sẽ dừng ở địa chỉ client thực. Không dùng ngay phần tử đầu vì phần đó có thể do client tự thêm.
+If proxies are configured and operate faithfully according to that contract, walking right to left stops at `real-client-addr`. Do not immediately take the first element because it may have been injected by the client.
 
-### 4.3. Cấu hình tin cậy cần khớp đường đi thực tế
+### 4.3. Trust configuration must match actual network paths
 
-- Proxy biên cần xóa, ghi đè hoặc bổ sung header theo chính sách nhất quán.
-- Origin phải được bảo vệ để người gọi không tùy ý đi vòng qua proxy tin cậy.
-- Không coi mọi địa chỉ private hoặc toàn bộ dải cloud là proxy được tin cậy.
-- Không dùng số hop cố định nếu hệ thống có nhiều đường vào với độ dài chuỗi khác nhau.
-- Quy định cách xử lý header lặp, chuỗi quá dài, địa chỉ sai và dữ liệu mâu thuẫn.
-- Nếu dùng PROXY protocol, chỉ chấp nhận nó trên đường kết nối được kiểm soát phù hợp.
+- Edge proxies must strip, overwrite, or append headers according to a consistent policy.
+- The origin must be protected so callers cannot arbitrarily bypass trusted proxies.
+- Do not treat all private addresses or entire cloud IP ranges as trusted proxies.
+- Do not use a fixed hop count if the system has multiple ingress paths with varying chain lengths.
+- Specify how to handle duplicate headers, overly long chains, malformed addresses, and conflicting data.
+- If using the PROXY protocol, accept it only on appropriately controlled connection paths.
 
-Đừng chọn “IP đầu tiên không phải private” làm thuật toán tin cậy. Tính public/private của địa chỉ không chứng minh hop đó có quyền khai báo nguồn cho hệ thống.
+Do not choose "first non-private IP" as a trust algorithm. Whether an address is public or private does not prove that hop is authorized to declare sources for the system.
 
-Khi không xác định được nguồn hợp lệ, dùng chính sách lỗi hoặc dự phòng đã thiết kế. Không tạo một khóa ngẫu nhiên mới cho mỗi request lỗi, vì điều đó làm mất tác dụng giới hạn.
+When a valid source cannot be determined, apply the designed failure or fallback policy. Do not generate a fresh random key for every malformed request, as that defeats rate limiting.
 
-## 5. Chuẩn hóa IPv4, IPv6 và prefix
+## 5. Normalizing IPv4, IPv6, and prefixes
 
-### 5.1. Một địa chỉ có thể có nhiều cách biểu diễn
+### 5.1. One address can have multiple representations
 
-IPv6 có dạng rút gọn và dạng đầy đủ. Nếu dùng nguyên chuỗi đầu vào làm khóa, cùng một địa chỉ có thể được đếm khác nhau.
+IPv6 has compressed and expanded forms. Using the raw input string as the key can cause the same address to be counted separately.
 
-Ví dụ các dạng biểu diễn tương đương cần được đưa về cùng giá trị địa chỉ:
+Example of equivalent representations that must normalize to the same address value:
 
 ~~~text
 2001:db8:1200:34::10
 2001:0db8:1200:0034:0000:0000:0000:0010
 ~~~
 
-Nên phân tích thành địa chỉ nhị phân hợp lệ, chuẩn hóa họ địa chỉ và áp mặt nạ prefix bằng phép toán trên địa chỉ. Không tạo prefix bằng cách cắt một số ký tự từ chuỗi IPv6.
+Parse into a valid binary address, normalize the address family, and apply the prefix mask via address arithmetic. Do not construct prefixes by slicing characters from an IPv6 string.
 
-Dùng parser địa chỉ literal phù hợp; không để việc phân tích một header tùy ý kích hoạt truy vấn DNS. Quy định rõ việc chấp nhận dạng có cổng, dấu ngoặc hoặc dữ liệu không phải địa chỉ IP.
+Use an appropriate literal address parser; do not allow parsing an arbitrary header to trigger DNS lookups. Define clearly whether port suffixes, brackets, or non-IP strings are accepted.
 
-Với IPv4-mapped IPv6 như ::ffff:198.51.100.17, thống nhất cách chuẩn hóa theo cách tầng mạng thực sự cung cấp địa chỉ. Không suy rộng rằng mọi dạng nhúng hoặc chuyển đổi IPv6 đều có thể tùy ý rút về IPv4.
+For IPv4-mapped IPv6 addresses such as `::ffff:198.51.100.17`, standardize normalization according to how the network layer actually delivers addresses. Do not overgeneralize that all embedded or transition IPv6 forms can be arbitrarily collapsed into IPv4.
 
-### 5.2. Tạo khóa mạng nhất quán
+### 5.2. Creating consistent network keys
 
-Các địa chỉ tài liệu minh họa sau không phải cấu hình triển khai:
+The following documentation addresses are illustrative, not deployment configurations:
 
-| Địa chỉ | Chính sách prefix minh họa | Nhóm đếm |
+| Address | Illustrative prefix policy | Counting group |
 | --- | --- | --- |
 | 198.51.100.17 | IPv4 /32 | 198.51.100.17/32 |
-| 198.51.100.17 và 198.51.100.99 | IPv4 /24 | 198.51.100.0/24 |
-| 2001:db8:1200:34::10 và 2001:db8:1200:34::ff01 | IPv6 /64 | 2001:db8:1200:34::/64 |
+| 198.51.100.17 and 198.51.100.99 | IPv4 /24 | 198.51.100.0/24 |
+| 2001:db8:1200:34::10 and 2001:db8:1200:34::ff01 | IPv6 /64 | 2001:db8:1200:34::/64 |
 | 2001:db8:1200:35::10 | IPv6 /64 | 2001:db8:1200:35::/64 |
 
-Gộp /64 có thể hạn chế việc đổi phần địa chỉ thiết bị trong cùng prefix, nhưng không ngăn người gọi sử dụng nhiều prefix. Gộp quá rộng có thể khiến một người tiêu thụ ngân sách của nhiều khách hàng khác.
+Aggregating by /64 can curb rotating device-interface identifiers within the same prefix, but does not stop callers from using multiple prefixes. Aggregating too broadly can allow one actor to consume the budget of many other customers.
 
-Một khóa chính sách có thể được tạo từ:
+A policy key can be constructed from:
 
 ~~~text
 policyVersion | scope | actionGroup | addressFamily | prefixLength | maskedAddress
 ~~~
 
-Scope phải do máy chủ xác định. Nếu chỉ chia theo tenant, một nguồn có thể dùng nhiều tenant để tăng tải tổng; có thể cần thêm lớp nguồn chung ở hạ tầng.
+Scope must be server-determined. If scoped only by tenant, a source can target multiple tenants to raise total load; a shared infrastructure-level source layer may also be needed.
 
-Có thể dùng HMAC để che địa chỉ trong khóa lưu trữ. Khóa đó vẫn là định danh có thể liên kết, cần kiểm soát truy cập và thời hạn lưu. Việc đổi khóa HMAC hoặc policyVersion cũng có thể tạo ngân sách mới, nên phải tính đến khi chuyển cấu hình.
+HMAC can be used to obscure addresses in stored keys. That key remains a linkable identifier requiring access control and retention limits. Rotating the HMAC key or `policyVersion` can also create new budgets, so this must be accounted for during configuration changes.
 
-## 6. Đặt giới hạn đúng giai đoạn khôi phục
+## 6. Placing limits at the right recovery stages
 
-| Giai đoạn | Mục tiêu giới hạn theo mạng | Kiểm soát vẫn cần giữ riêng |
+| Stage | Network rate-limiting goal | Controls still required separately |
 | --- | --- | --- |
-| Khởi tạo recovery | Hạn chế quét tài khoản, tạo công việc và gửi thông báo | Phản hồi tránh dò tài khoản; hạn mức tài khoản và người nhận |
-| Gửi lại mã hoặc link | Ngăn đổi endpoint để khuếch đại số lần gửi | Cooldown và vòng đời challenge |
-| Kiểm tra OTP hoặc recovery code | Giảm số lần thử từ một nguồn | Tổng số lần thất bại theo tài khoản/challenge và chính sách xác minh |
-| Hoàn tất đổi mật khẩu | Bảo vệ tài nguyên và hành động nhạy cảm | Token đúng phạm vi, dùng một lần, kiểm tra nguyên tử |
-| Gắn lại MFA hoặc passkey | Hạn chế tự động hóa tại bước cấp quyền mới | Bằng chứng sở hữu và quyền thực hiện hành động |
-| Tải bằng chứng cho hỗ trợ | Hạn chế tải lên và chi phí phân tích | Phân quyền, dung lượng và xử lý nội dung không tin cậy |
+| Recovery initiation | Curb account scanning, job creation, and notification sending | Enumeration-safe responses; account and recipient quotas |
+| Resend code or link | Prevent switching endpoints to amplify sends | Cooldown and challenge lifecycle |
+| Verify OTP or recovery code | Reduce attempts from a single source | Total failures per account/challenge and verification policy |
+| Complete password reset | Protect resources and sensitive actions | Properly scoped single-use token, atomic checks |
+| Re-enroll MFA or passkey | Limit automation at new-credential enrollment | Proof of ownership and authorization to act |
+| Upload evidence for support | Limit uploads and analysis cost | Authorization, size limits, and untrusted-content handling |
 
-Nếu “quên mật khẩu”, “gửi lại” và “khôi phục MFA” đều có thể phát SMS, những lớp kiểm soát phù hợp cần tính được tác động chung. Không chỉ đặt một trần cho từng URL rồi để người gọi chuyển route.
+If "forgot password," "resend," and "MFA recovery" can all trigger SMS sends, appropriate controls must account for their combined impact. Do not just put a cap on each URL and let callers switch routes.
 
-Thay IP không được làm bộ đếm thất bại của tài khoản hoặc challenge quay về không. Ngược lại, IP chung bị quá tải không phải lý do khóa tài khoản, gỡ MFA hoặc thu hồi toàn bộ phiên của mọi người trong mạng.
+Changing IPs must not reset an account's or challenge's failure counter to zero. Conversely, an overloaded shared IP is no reason to lock accounts, remove MFA, or revoke all sessions for everyone on that network.
 
-OWASP khuyến nghị chống lạm dụng biểu mẫu đặt lại mật khẩu, phản hồi tránh dò tài khoản và không thay đổi trạng thái tài khoản chỉ vì một yêu cầu chưa được xác minh. Giới hạn theo mạng bổ sung cho các yêu cầu này. [Nguồn: OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html).
+OWASP recommends protecting password reset forms against abuse, returning responses that prevent account enumeration, and not changing account state based solely on an unverified request. Network rate limits supplement these requirements. [Source: OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html).
 
-## 7. Chọn thuật toán và hiểu ý nghĩa hạn mức
+## 7. Choosing an algorithm and understanding quota semantics
 
-### 7.1. Các lựa chọn thường gặp
+### 7.1. Common options
 
-| Thuật toán | Đặc điểm | Điểm cần cân nhắc |
+| Algorithm | Characteristics | Considerations |
 | --- | --- | --- |
-| Fixed window | Đếm trong từng khoảng cố định | Có thể tạo burst lớn quanh ranh giới hai cửa sổ |
-| Sliding window | Xét lưu lượng trong khoảng gần nhất | Chi phí trạng thái và mức xấp xỉ tùy triển khai |
-| Token bucket | Có sức chứa burst và tốc độ nạp lại | Phải xác định capacity, refill và chi phí hành động |
-| Giới hạn đồng thời | Chặn quá nhiều công việc đang chạy | Không thay thế giới hạn số request theo thời gian |
+| Fixed window | Counts within fixed intervals | Can create large bursts around window boundaries |
+| Sliding window | Evaluates traffic in the most recent interval | State cost and approximation error depend on implementation |
+| Token bucket | Has burst capacity and refill rate | Must define capacity, refill, and action cost |
+| Concurrency limit | Blocks too many in-flight jobs | Does not replace request-rate limits over time |
 
-Một nguồn tạo nhiều request tuần tự có thể không chạm giới hạn đồng thời. Một nguồn mở nhiều công việc chậm có thể làm cạn tài nguyên dù tần suất chưa cao. Tùy tác động cần bảo vệ, hai lớp có thể cùng cần thiết.
+A source sending many sequential requests might never hit a concurrency limit. A source opening many slow jobs can exhaust resources even at a low request rate. Depending on the impact to defend against, both layers may be necessary.
 
-### 7.2. Ví dụ token bucket
+### 7.2. Token bucket example
 
-Gọi:
+Let:
 
-- B là sức chứa tối đa.
-- r là số đơn vị được nạp mỗi giây.
-- w là chi phí của một hành động.
-- t là thời gian từ lần cập nhật trước.
+- B be maximum capacity.
+- r be units refilled per second.
+- w be the cost of one action.
+- t be elapsed time since the previous update.
 
-Số đơn vị được nạp:
+Refilled units:
 
 ~~~text
 available = min(B, previousAvailable + r * t)
 ~~~
 
-Chỉ chấp nhận nếu available lớn hơn hoặc bằng w; sau đó trừ w trong cùng thao tác nguyên tử.
+Admit only if `available` is greater than or equal to w; then subtract w in the same atomic operation.
 
-Ví dụ minh họa B = 20, r = 0,5 và w = 1 cho phép một burst đầu tối đa hai mươi request khi bucket đầy. Trong sáu mươi giây, lượng được cấp không vượt quá B + r × 60 = 50 đơn vị theo mô hình lý tưởng đó. Đây không phải lời khuyên đặt ngưỡng cho một dịch vụ cụ thể.
+An illustrative example of B = 20, r = 0.5, and w = 1 allows an initial burst of up to twenty requests when the bucket is full. Over sixty seconds, total admitted units do not exceed B + r × 60 = 50 units under that ideal model. This is not threshold advice for a specific service.
 
-Một hành động gửi SMS và một lần mở trang tĩnh có thể có chi phí khác nhau. Tuy nhiên, trọng số mạng không thay thế ngân sách gửi theo người nhận hoặc cơ chế chống dò mã.
+Sending an SMS and loading a static page can carry different costs. However, network weights do not replace per-recipient send budgets or anti-code-guessing controls.
 
-Khi dùng nhiều tầng, ví dụ /128 và /64, việc còn ngân sách ở tầng nhỏ không cho phép bỏ qua tầng tổng. Đồng thời, tầng tổng quá chặt có thể tạo chặn nhầm cho nhiều người; cần lựa chọn biện pháp phản ứng phù hợp thay vì chỉ thu nhỏ mọi ngưỡng.
+When using multiple tiers, such as /128 and /64, remaining budget at the smaller tier does not permit bypassing the aggregate tier. At the same time, an overly tight aggregate tier can cause false positives for many users; choose appropriate mitigations rather than simply shrinking every threshold.
 
-## 8. Cập nhật bộ đếm nguyên tử và quản lý trạng thái
+## 8. Updating counters atomically and managing state
 
-### 8.1. Không tách đọc, quyết định và ghi
+### 8.1. Do not separate read, decision, and write
 
-Mã giả sau minh họa một bucket dùng chung:
+The following pseudocode illustrates a shared bucket:
 
 ~~~text
 tryConsume(key, policy, cost):
@@ -232,70 +232,70 @@ tryConsume(key, policy, cost):
         return decision
 ~~~
 
-Đây là mô tả thuật toán, không phải triển khai hoàn chỉnh. Đọc trạng thái, nạp đơn vị, trừ đơn vị và ghi kết quả phải nằm trong bảo đảm đồng thời của kho đã chọn.
+This is an algorithm description, not a complete implementation. Reading state, refilling units, deducting units, and persisting the result must fall within the concurrency guarantees of the chosen store.
 
-Thời gian không lấy từ header hay tham số do client khai báo. Cần xử lý độ chính xác, sai lệch đồng hồ và thay đổi thời gian giữa các nút. Việc không cho thời gian cập nhật lùi là một biện pháp trong mô hình, không tự giải quyết mọi lỗi đồng hồ; bước nhảy lớn về phía trước cũng có thể cấp thêm ngân sách ngoài dự kiến.
+Time must not come from client-declared headers or parameters. Precision, clock skew, and time jumps across nodes must be handled. Preventing backward time updates is one measure in the model, not a fix for all clock errors; large forward jumps can also grant unexpected extra budget.
 
-Các request bị từ chối không được tự làm thời điểm nạp lại lùi vô hạn. Nếu có chính sách phạt hoặc thời gian tạm hạn chế riêng, nó phải được thiết kế rõ thay vì vô tình tạo ra từ cách cập nhật timestamp.
+Rejected requests must not push the refill timestamp backward indefinitely. If there is a separate penalty policy or temporary restriction period, it must be designed explicitly rather than arising accidentally from timestamp updates.
 
-### 8.2. TTL và dung lượng kho cũng ảnh hưởng bảo đảm
+### 8.2. TTL and store capacity also affect guarantees
 
-Có thể xóa một bucket khi trạng thái tương đương đã nạp đầy trở lại. Nếu TTL ngắn hơn thời gian cần để bucket đầy, việc xóa rồi khởi tạo lại sẽ cấp thêm một burst sớm.
+A bucket can be deleted once its state is equivalent to having refilled back to full. If the TTL is shorter than the time needed to refill completely, deleting and reinitializing grants an early burst.
 
-Cần tính thời hạn lưu theo thuật toán, mức ngân sách còn lại và quy tắc thời gian. Đặt TTL tùy ý như “mọi khóa sống ba mươi giây” có thể phá chính sách có thời gian nạp dài hơn.
+Retention duration must be calculated from the algorithm, remaining budget, and time rules. Setting an arbitrary TTL like "every key lives thirty seconds" can break policies with longer refill periods.
 
-Giới hạn số khóa, dung lượng và tốc độ tạo khóa để chống làm cạn kho. Việc đổi chính sách, eviction hoặc khôi phục dữ liệu cũng có thể khiến bucket bị khởi tạo lại; phải tính tác động này vào hành vi khi quá tải.
+Bound key count, storage capacity, and key creation rate to prevent store exhaustion. Policy changes, evictions, or data recovery can also cause buckets to reinitialize; factor this impact into overload behavior.
 
-### 8.3. Nhiều ngân sách không mặc nhiên là một giao dịch
+### 8.3. Multiple budgets are not automatically one transaction
 
-Nếu request cần qua cả bucket địa chỉ, prefix và tenant, cần xác định cách trừ ngân sách. Hai lựa chọn có thể là:
+If a request must pass address, prefix, and tenant buckets, define how budgets are deducted. Two options might be:
 
-- Cấp quyền nhiều chiều trong một cơ chế nguyên tử có hỗ trợ phù hợp.
-- Kiểm tra theo tầng với quy tắc tính phí thận trọng, chấp nhận rằng một tầng có thể đã trừ dù tầng sau từ chối.
+- Grant multi-dimensional authorization in a single mechanism with appropriate atomic support.
+- Check tier by tier with conservative charging rules, accepting that an earlier tier may deduct even if a later tier rejects.
 
-Lựa chọn thứ hai có thể phù hợp cho bảo vệ tài nguyên, nhưng phải hiểu tác động lên công bằng và khả năng bị người khác làm cạn ngân sách. Không gọi nó là “tất cả hoặc không có gì” nếu các bước thực tế độc lập.
+The second option can fit resource protection, provided its impact on fairness and cross-user budget exhaustion is understood. Do not call it "all-or-nothing" if the steps are actually independent.
 
-Không hoàn trả đơn vị một cách mù quáng khi timeout: thao tác có thể đã được thực hiện. Nếu hỗ trợ xử lý lại quyết định sau lỗi, cần định danh thao tác và ràng buộc để không biến việc gửi lại request thành cách lấy lại ngân sách.
+Do not blindly refund units on timeout: the operation may already have executed. If supporting retry reconciliation after failures, operation identifiers and bindings are needed so resending requests does not become a way to regain budget.
 
-## 9. Đặt giới hạn ở nhiều lớp mà không nhân hạn mức
+## 9. Layering limits without multiplying quotas
 
 ~~~mermaid
 flowchart TD
-    A[Internet] --> B[CDN hoặc gateway: bảo vệ lưu lượng thô]
-    B --> C[Ingress: xác nhận đường vào và metadata]
-    C --> D[Ứng dụng: nguồn mạng đã chuẩn hóa]
-    D --> E{Ngân sách mạng cho nhóm hành động}
-    E -->|Không đủ| F[Phản hồi hạn chế phù hợp]
-    E -->|Đủ| G[Kiểm soát tài khoản, challenge và đích nhận]
-    G --> H[Xác minh và thực thi nghiệp vụ]
+    A[Internet] --> B[CDN or gateway: coarse traffic protection]
+    B --> C[Ingress: validate entry path and metadata]
+    C --> D[Application: normalized network source]
+    D --> E{Network budget for action group}
+    E -->|Insufficient| F[Appropriate rate-limited response]
+    E -->|Sufficient| G[Account, challenge, and recipient controls]
+    G --> H[Verify and execute business logic]
 ~~~
 
-Gateway có thể chặn sớm lưu lượng rõ ràng bất thường. Ứng dụng vẫn cần hiểu nhóm hành động và những chủ thể mà gateway không biết.
+Gateways can block obviously abnormal traffic early. The application still needs to understand action groups and subjects that the gateway does not know.
 
-Nếu có bốn instance, mỗi instance cấp một bucket đầy đủ B và tốc độ r cho cùng mạng, tổng có thể thành bốn lần hạn mức dự kiến. Một khóa có cùng chuỗi tên nhưng nằm trong bốn vùng nhớ không phải một bộ đếm chung.
+If four instances each grant a full bucket B and rate r for the same network, the total can become four times the intended quota. A key with the same string name living in four separate memory spaces is not a shared counter.
 
-Các cách tổ chức có thể gồm nguồn trạng thái phối hợp chung, định tuyến ổn định đến chủ sở hữu bucket hoặc phân bổ quota cho từng nút. Nếu dùng phân bổ cục bộ, tổng phần được cấp và quy tắc cấp lại phải được kiểm soát.
+Organizational approaches include a shared coordinated state store, consistent routing to the bucket owner, or quota allocation per node. With local allocation, total allocated portions and reallocation rules must be controlled.
 
-Với nhiều vùng địa lý, cần nêu rõ phạm vi chính sách:
+Across multiple geographic regions, clearly state the policy scope:
 
-| Chính sách | Phạm vi cam kết |
+| Policy | Guarantee scope |
 | --- | --- |
-| Giới hạn tại một edge hoặc một Region | Chỉ bảo đảm trong phạm vi đó |
-| Ngân sách chung nhiều Region | Cần cơ chế phối hợp tương ứng |
-| Bộ đếm xấp xỉ | Có sai số hoặc vượt ngưỡng được đánh giá |
-| Trần cứng cho hành động bảo mật cụ thể | Cần điểm cưỡng chế đủ mạnh cho cam kết đó |
+| Limit at one edge or one Region | Guaranteed only within that scope |
+| Shared multi-Region budget | Requires corresponding coordination mechanism |
+| Approximate counters | Margin of error or overshoot is evaluated |
+| Hard ceiling for a specific security action | Requires an enforcement point strong enough for that commitment |
 
-Bộ đếm mạng xấp xỉ có thể hữu ích chống tải, nhưng không được dùng để tuyên bố một giới hạn chính xác về số lần dò mã theo tài khoản.
+Approximate network counters can be useful for load protection, but must not be used to claim an exact limit on code-guessing attempts per account.
 
-Origin và các đường vào nội bộ cũng cần phạm vi truy cập rõ. Không để một endpoint cũ, một host trực tiếp hoặc API hỗ trợ bỏ qua toàn bộ chính sách gửi thông báo và kiểm tra mã.
+Origin and internal entry paths also need explicit access scoping. Do not let a legacy endpoint, direct host access, or support API bypass the entire notification and code-verification policy.
 
-## 10. Phản hồi HTTP và tránh lộ tài khoản
+## 10. HTTP responses and avoiding account enumeration
 
-### 10.1. Khi nào dùng 429?
+### 10.1. When to use 429?
 
-RFC 6585 định nghĩa HTTP 429 Too Many Requests cho tình huống bị giới hạn tần suất; phản hồi có thể kèm Retry-After. Tài liệu không bắt buộc một cách duy nhất để nhận diện chủ thể hay đếm request. [Nguồn: RFC 6585, mục 4](https://www.rfc-editor.org/rfc/rfc6585.html#section-4).
+RFC 6585 defines HTTP `429 Too Many Requests` for rate-limited conditions; responses may include `Retry-After`. The specification does not mandate a single way to identify subjects or count requests. [Source: RFC 6585, section 4](https://www.rfc-editor.org/rfc/rfc6585.html#section-4).
 
-Một phản hồi theo nguồn mạng có thể là:
+A network-source response might look like:
 
 ~~~http
 HTTP/1.1 429 Too Many Requests
@@ -305,126 +305,126 @@ Retry-After: 30
 
 {
   "code": "RECOVERY_REQUEST_RATE_LIMITED",
-  "message": "Có quá nhiều yêu cầu từ nguồn kết nối này. Hãy chờ trước khi thử lại."
+  "message": "Too many requests from this network source. Please wait before trying again."
 }
 ~~~
 
-Ba mươi giây trong ví dụ chỉ minh họa định dạng. Giá trị thực phải đến từ chính sách và trạng thái có thể công bố an toàn.
+Thirty seconds in the example only illustrates the format. Actual values must come from policy and state that can be safely disclosed.
 
-Retry-After không phải đặt chỗ cho một lượt gửi tương lai. Khi hết thời gian, request còn phải đáp ứng các giới hạn khác và có thể tiếp tục cạnh tranh với lưu lượng cùng mạng.
+`Retry-After` is not a reservation for a future attempt. Once the wait expires, the request must still satisfy other limits and may continue competing with traffic from the same network.
 
-Không để cache dùng chung lưu một phản hồi hạn chế rồi áp cho mọi người gọi cùng URL. RFC 6585 không cho phép cache lưu phản hồi 429; cấu hình hạ tầng phải giữ đúng hành vi này.
+Do not allow shared caches to store a rate-limit response and serve it to everyone calling the same URL. RFC 6585 prohibits caching `429` responses; infrastructure configuration must preserve this behavior.
 
-### 10.2. Đừng đưa bộ đếm tài khoản vào phản hồi nguồn mạng
+### 10.2. Do not leak account counters in network-source responses
 
-Một giới hạn theo mạng được đánh giá trước đối chiếu tài khoản có thể trả cùng chính sách cho cả email tồn tại và không tồn tại.
+A network limit evaluated before account matching can return the same policy for both existing and non-existent emails.
 
-Ngược lại, trả những thông tin sau có thể làm lộ dữ liệu:
+Conversely, returning the following information can leak data:
 
-- “IP này đã gửi ba lần cho tài khoản đang tồn tại.”
-- Số lượt còn lại của một tài khoản chưa được xác minh.
-- Thời điểm tài khoản đó vừa yêu cầu recovery.
-- Header Retry-After chỉ xuất hiện khi email đã đăng ký.
-- Mã lỗi hoặc độ trễ khác biệt đủ để suy ra kết quả tra cứu.
+- "This IP has already sent three times for an existing account."
+- Remaining attempts for an unverified account.
+- Timestamp when that account last requested recovery.
+- A `Retry-After` header appearing only when the email is registered.
+- Status codes or latency differences pronounced enough to infer lookup results.
 
-Phải phân biệt kiểm soát nguồn công khai với hạn mức nội bộ theo tài khoản hoặc đích nhận. Nội dung, status code, header và đường xử lý cần được lựa chọn theo mục tiêu tránh dò tài khoản.
+Separate public source controls from internal limits by account or recipient. Content, status codes, headers, and processing paths must be chosen with the goal of preventing account enumeration.
 
-Một lỗi kho rate limit cũng không nhất thiết là đã vượt hạn mức. Có thể cần phản hồi tạm không phục vụ được theo chính sách, thay vì báo sai rằng người dùng đã gửi quá nhiều.
+A rate-limit store error does not necessarily mean a quota was exceeded. It may be appropriate to respond as temporarily unavailable per policy, rather than falsely reporting that the user sent too many requests.
 
-## 11. Mạng dùng chung và khả năng tiếp tục của người dùng thật
+## 11. Shared networks and legitimate user continuation
 
-### 11.1. Không trừng phạt tài khoản vì hàng xóm mạng
+### 11.1. Do not punish accounts for network neighbors
 
-Một doanh nghiệp có hàng trăm người đi qua một IP egress. Một bot trong mạng đó có thể làm bucket IP hết đơn vị, khiến người khác không gửi được yêu cầu khôi phục.
+An enterprise may have hundreds of users behind one egress IP. A single bot on that network can drain the IP bucket, preventing others from submitting recovery requests.
 
-Không thể phân biệt chắc chắn mọi người chỉ bằng IP chung. Thiết kế cần thừa nhận giới hạn này thay vì coi mọi request cùng mạng là một tác nhân.
+It is impossible to reliably distinguish every person solely by a shared IP. The design must acknowledge this limitation rather than treating every request on the same network as one actor.
 
-Có thể phân tầng phản ứng:
+Responses can be tiered:
 
-| Mức tín hiệu | Phản ứng có thể cân nhắc |
+| Signal level | Responses to consider |
 | --- | --- |
-| Burst ngắn từ mạng dùng chung | Giới hạn tạm thời, hướng dẫn chờ |
-| Lưu lượng bất thường lặp lại | Biện pháp chống tự động hóa theo rủi ro |
-| Có bằng chứng tiếp tục recovery hợp lệ | Đường xử lý có ngân sách riêng và quyền hạn hạn chế |
-| Có chiến dịch phối hợp | Kết hợp điều tra nguồn, tài khoản và đích nhận |
-| Người dùng không thể tiếp tục | Hỗ trợ qua quy trình xác minh đã thiết lập |
+| Short burst from a shared network | Temporary limit, wait guidance |
+| Repeated anomalous traffic | Risk-based anti-automation measures |
+| Valid recovery continuation evidence present | Processing path with separate budget and bounded authority |
+| Coordinated campaign | Combined investigation of source, accounts, and recipients |
+| User unable to proceed | Support via established verification procedures |
 
-Các phản ứng phải có giới hạn tài nguyên. CAPTCHA hoặc một cookie mới không tự chứng minh chủ tài khoản và không nên tự cấp quyền gửi không giới hạn.
+Responses must have bounded resources. A CAPTCHA or a new cookie does not prove account ownership and should not automatically grant unlimited sending privileges.
 
-### 11.2. Tách khởi tạo công khai khỏi hoàn tất được cấp quyền
+### 11.2. Separate public initiation from authorized completion
 
-Tạo yêu cầu recovery công khai và tiếp tục một challenge đã được cấp hợp lệ có mức thông tin khác nhau. Có thể thiết kế chính sách riêng cho bước tiếp tục để người dùng thật bớt bị mắc kẹt do flood ở bước khởi tạo.
+Creating a public recovery request and continuing an already legitimately issued challenge carry different information levels. Separate policies can be designed for continuation steps so legitimate users are less likely to be stranded by flooding at initiation.
 
-Điều đó không có nghĩa bỏ giới hạn kiểm tra mã hoặc bỏ kiểm tra replay. Một challenge còn hợp lệ vẫn phải có đúng scope, thời hạn, số lần thử và trạng thái tiêu thụ.
+That does not mean removing code-verification limits or replay checks. A still-valid challenge must retain its exact scope, expiration, attempt count, and consumption state.
 
-Nếu dùng authenticator còn hoạt động hoặc quy trình hỗ trợ đã xác minh, quyền ưu tiên cần gắn với đúng chủ thể và hành động. Không mở một API công khai cho phép client tự khai “đã xác minh” để bỏ qua limiter.
+If using an active authenticator or verified support flow, priority access must bind to the exact subject and action. Do not expose a public API allowing the client to self-declare "verified" to bypass the limiter.
 
-Không hủy token đang có, gỡ MFA hoặc thu hồi phiên đăng nhập chỉ vì IP đã chạm trần. Cũng không cấp lại quyền tài khoản cho người gọi chỉ vì họ sử dụng một mạng được xem là quen thuộc.
+Do not invalidate existing tokens, remove MFA, or revoke login sessions merely because an IP hit a ceiling. Nor re-grant account privileges to a caller merely because they are using a network considered familiar.
 
-### 11.3. Đổi mạng không phải mặc định là tấn công
+### 11.3. Network changes are not attacks by default
 
-Người dùng có thể bắt đầu trên Wi-Fi rồi hoàn tất trên mạng di động. Có thể sử dụng thay đổi mạng như tín hiệu rủi ro, nhưng việc ràng buộc cứng mọi link với một IP có thể làm hỏng các tình huống hợp lệ.
+Users may start on Wi-Fi and finish on cellular data. Network changes can be used as a risk signal, but hard-binding every link to one IP can break legitimate flows.
 
-Quyết định có yêu cầu thêm bằng chứng hay không phải đến từ thiết kế recovery và mức rủi ro, không từ giả định IP ổn định tương đương danh tính.
+The decision on whether to require additional evidence must come from the recovery design and risk level, not from assuming a stable IP equals identity.
 
-## 12. Khi kho giới hạn hoặc metadata nguồn gặp lỗi
+## 12. When the limiter store or source metadata fails
 
-Chính sách dự phòng cần xác định trước theo hành động:
+Fallback policies must be defined in advance per action:
 
-| Sự cố | Hành vi cần cân nhắc |
+| Incident | Behavior to consider |
 | --- | --- |
-| Kho limiter không truy cập được | Hạn chế gửi mới chưa xác minh hoặc dùng ngân sách dự phòng hữu hạn |
-| Metadata proxy không hợp lệ | Từ chối hoặc dùng fallback đã được thiết kế; không tin header tùy ý |
-| Mất đồng bộ giữa các vùng | Giữ đúng phạm vi cam kết và giới hạn mức vượt cho phép |
-| Bộ đếm bị xóa hoặc đổi phiên bản | Kiểm soát burst mới được cấp |
-| Lỗi mạng dùng chung kéo dài | Tiếp quản vận hành và đường hỗ trợ có xác minh |
+| Limiter store unreachable | Restrict unverified new sends or use a bounded fallback budget |
+| Invalid proxy metadata | Reject or use designed fallback; do not trust arbitrary headers |
+| Desynchronization across regions | Maintain guaranteed scope and bound allowable overshoot |
+| Counters cleared or version changed | Control newly granted bursts |
+| Prolonged shared-network outage | Operational intervention and verified support channels |
 
-Một fallback cục bộ có thể giúp duy trì một phần dịch vụ, nhưng mỗi instance không được tự nhận lại toàn bộ ngân sách tổng. Cần công bố rõ giới hạn bảo vệ trong chế độ dự phòng.
+A local fallback can help sustain partial service, but each instance must not independently claim the entire aggregate budget. Clearly document protection bounds in fallback mode.
 
-Không chuyển sang trạng thái “limiter lỗi thì gửi SMS thoải mái”. Đồng thời, cũng không mặc định mọi lỗi limiter phải khóa toàn bộ tài khoản đang có phiên an toàn.
+Do not switch to a state where "if the limiter fails, send SMS freely." At the same time, do not assume every limiter failure must lock all accounts that hold secure sessions.
 
-Bất kỳ chế độ dự phòng nào cũng không được bỏ qua các kiểm soát riêng về số lần dò mã, xác minh danh tính, token dùng một lần hoặc quyền gắn MFA/passkey.
+No fallback mode may bypass dedicated controls on code guessing, identity verification, single-use tokens, or authorization to enroll MFA/passkeys.
 
-Nếu không đủ điều kiện để thực hiện hành động nhạy cảm an toàn, dừng hành động đó và cung cấp hướng dẫn thử lại hoặc hỗ trợ phù hợp. Từ chối một lần gửi mới và làm mất quyền kiểm soát tài khoản là hai tác động khác nhau.
+If conditions are insufficient to perform a sensitive action safely, halt that action and provide appropriate retry or support guidance. Denying a new send and losing account control have very different impacts.
 
-## 13. Ví dụ xuyên suốt: nhiều người cùng một mạng, một nguồn lạm dụng
+## 13. End-to-end example: many users on one network, one abusive source
 
-Một công ty dùng chung IP egress. Bình thường có vài người yêu cầu khôi phục trong một khoảng thời gian. Sau đó một máy trong công ty tự động gửi nhiều request đến các endpoint quên mật khẩu và gửi lại mã.
+A company shares a single egress IP. Normally, a few employees request recovery over a given period. Later, one machine in the company automatically sends high volumes of requests to forgot-password and resend endpoints.
 
-| Diễn biến | Hành vi thiết kế mong muốn |
+| Event | Desired design behavior |
 | --- | --- |
-| Máy tự động gửi request nhanh | Bucket địa chỉ hoặc prefix hạn chế tác động từ nguồn chung |
-| Máy đổi email mục tiêu | Hạn mức mạng vẫn áp dụng dù account_id thay đổi |
-| Máy chuyển sang endpoint gửi lại | Nhóm hành động chung ngăn nhân ngân sách theo route |
-| Người dùng thật cùng IP bị hạn chế | Có hướng dẫn chờ và đường tiếp tục được cấp quyền phù hợp |
-| Request tự thêm một IP khác vào X-Forwarded-For | Không được đổi nguồn đã xác định qua proxy tin cậy |
-| Một người mở challenge cũ còn hợp lệ từ mạng di động | Kiểm tra quyền challenge và chính sách rủi ro, không chỉ so IP |
-| Bot chuyển sang nhiều mạng độc lập | Giới hạn tài khoản, người nhận và ngân sách tổng tiếp tục bảo vệ |
+| Automated machine sends rapid requests | Address or prefix bucket curbs impact from the shared source |
+| Machine rotates target emails | Network limit still applies even as `account_id` changes |
+| Machine switches to resend endpoint | Shared action group prevents multiplying budgets per route |
+| Real user on the same IP is limited | Receives wait guidance and appropriate authorized continuation path |
+| Request injects another IP into `X-Forwarded-For` | Cannot alter the source resolved via trusted proxies |
+| Someone opens an older valid challenge from cellular | Checks challenge authority and risk policy, not IP alone |
+| Bot shifts to multiple independent networks | Account, recipient, and aggregate budgets continue protecting |
 
-Sau khi chặn được nguồn mạng, không kết luận cuộc tấn công đã kết thúc. Cần xem số thông báo thực tế, số lần thử mã và trạng thái các tài khoản liên quan.
+After blocking the network source, do not conclude the attack is over. Inspect actual notification counts, code attempts, and the state of affected accounts.
 
-Trong một biến thể, cả ứng dụng chỉ nhìn thấy IP của ingress vì chưa thiết lập chuỗi chuyển tiếp đúng. Tất cả người dùng bị đưa vào một bucket. Dấu hiệu vận hành là số lượng nguồn mạng thấp bất thường đi kèm nhiều tài khoản và nhiều thiết bị khác nhau; vấn đề cần xử lý nằm ở việc xác định nguồn, không nhất thiết ở ngưỡng quá thấp.
+In a variant scenario, the entire application sees only the ingress IP because the forwarding chain is misconfigured. All users fall into one bucket. The operational symptom is abnormally low unique network-source counts alongside many distinct accounts and devices; the fix lies in source resolution, not necessarily in raising thresholds.
 
-## 14. Quan sát, riêng tư và điều chỉnh chính sách
+## 14. Observability, privacy, and policy tuning
 
-### 14.1. Đo khả năng bảo vệ và tác động đến người dùng
+### 14.1. Measuring protection and user impact
 
-Các chỉ số có ích:
+Useful metrics:
 
-- Request được chấp nhận hoặc hạn chế theo nhóm hành động, họ địa chỉ và loại prefix.
-- Số lượng khóa bucket và tốc độ tạo khóa mới.
-- Độ trễ, timeout và lỗi kho limiter.
-- Mức chặn nhầm nghi ngờ ở mạng NAT, VPN hoặc egress doanh nghiệp.
-- Tỷ lệ người dùng hợp lệ hoàn tất recovery sau khi gặp hạn chế.
-- Số thông báo thực tế và số lần thử mã không hợp lệ còn xảy ra.
-- Mức vượt giới hạn quan sát được khi có nhiều instance hoặc nhiều vùng.
-- Tần suất đi vào chế độ dự phòng.
+- Admitted or rate-limited requests by action group, address family, and prefix type.
+- Bucket key count and new-key creation rate.
+- Limiter store latency, timeouts, and errors.
+- Suspected false positives on NAT, VPN, or enterprise egress networks.
+- Completion rate of legitimate users after encountering a limit.
+- Actual notification sends and remaining invalid code attempts.
+- Observed overshoot across multiple instances or regions.
+- Frequency of entering fallback mode.
 
-Không dùng IP, account_id hoặc raw header làm nhãn metric có số lượng giá trị không giới hạn. Khi cần điều tra sâu, lưu dữ liệu giới hạn trong nhật ký được kiểm soát truy cập.
+Do not use IPs, `account_id`s, or raw headers as unbounded-cardinality metric labels. When deep investigation is needed, store limited data in access-controlled logs.
 
-Địa chỉ mạng và chuỗi proxy có thể là dữ liệu nhạy cảm. Chỉ giữ phần cần thiết, có thời hạn và mục đích; không ghi thêm recovery token, OTP hay URL chứa bí mật vào sự kiện rate limit.
+Network addresses and proxy chains can be sensitive data. Retain only what is necessary, with defined retention and purpose; do not append recovery tokens, OTPs, or URLs containing secrets into rate-limit events.
 
-### 14.2. Ghi được lý do quyết định
+### 14.2. Recording decision rationale
 
 ~~~json
 {
@@ -440,32 +440,32 @@ Không dùng IP, account_id hoặc raw header làm nhãn metric có số lượn
 }
 ~~~
 
-Ví dụ không chứa địa chỉ thật hoặc bí mật recovery. Nếu cần tham chiếu nguồn để điều tra, dùng định danh có kiểm soát theo chính sách lưu trữ; không coi việc băm địa chỉ là đã loại bỏ mọi yêu cầu bảo vệ dữ liệu.
+The example contains no real addresses or recovery secrets. If referencing a source for investigation, use controlled identifiers under retention policies; do not assume hashing an address removes all data-protection requirements.
 
-Khi thay độ rộng prefix, quota hoặc danh sách proxy tin cậy, xem tác động đến phân nhóm và ngân sách đang tồn tại. Một thay đổi nhìn như cấu hình nhỏ có thể gộp nhiều người vào một bucket hoặc mở lại nhiều bucket đầy.
+When changing prefix widths, quotas, or trusted proxy lists, examine the impact on bucketing and existing budgets. A seemingly small configuration tweak can merge many users into one bucket or reopen many full buckets.
 
-Có thể đánh giá quyết định dự kiến trước khi áp dụng hạn chế mạnh hơn và theo dõi kết quả sau thay đổi. Mục tiêu là hiểu tác động thực tế, không chỉ tăng tỷ lệ request bị chặn.
+Proposed decisions can be evaluated in shadow mode before enforcing stricter limits, with results monitored after rollout. The goal is understanding real-world impact, not merely increasing the blocked-request rate.
 
-## 15. Những sai lầm thường gặp
+## 15. Common mistakes
 
-| Sai lầm | Hệ quả | Hướng xử lý |
+| Mistake | Consequence | Remediation |
 | --- | --- | --- |
-| Lấy phần tử đầu X-Forwarded-For | Client đổi khóa giới hạn bằng header | Dựa vào peer và chuỗi proxy được tin cậy |
-| Chỉ đếm peer của ứng dụng sau proxy | Gộp mọi người vào IP ingress | Cấu hình nguồn theo topology thực tế |
-| Dùng chuỗi IPv6 nguyên bản làm khóa | Cùng địa chỉ có nhiều khóa | Phân tích literal và chuẩn hóa nhị phân |
-| Dùng /64 như quy tắc đúng cho mọi mạng | Gộp hoặc chia sai người dùng | Chọn prefix theo mô hình và dữ liệu vận hành |
-| Mỗi instance có quota đầy đủ riêng | Tổng hạn mức bị nhân lên | Phối hợp hoặc phân bổ ngân sách rõ |
-| TTL bucket quá ngắn | Khởi tạo lại cấp burst sớm | Bảo toàn trạng thái theo thời gian nạp |
-| Mỗi endpoint một trần không liên quan | Đổi route để né giới hạn | Nhóm theo tác động nghiệp vụ |
-| Hạn chế IP rồi khóa các tài khoản liên quan | Người cùng NAT bị mất quyền truy cập | Tách hạn chế nguồn khỏi quyết định tài khoản |
-| Dùng mạng quen thuộc để bỏ qua xác minh | IP bị xem nhầm là danh tính | Giữ nguyên bằng chứng sở hữu và quyền hành động |
-| Kho limiter lỗi thì cho phép vô hạn | Mất bảo vệ khi hệ thống yếu nhất | Dự phòng hữu hạn hoặc từ chối có kiểm soát |
+| Taking the first `X-Forwarded-For` element | Client changes limit key via header | Rely on peer and trusted proxy chain |
+| Counting only the app's peer behind a proxy | Groups everyone into ingress IP | Configure source resolution per actual topology |
+| Using raw IPv6 strings as keys | Same address gets multiple keys | Parse literals and normalize binary form |
+| Treating /64 as the right rule for all networks | Misgroups or mis-splits users | Choose prefix from network model and operational data |
+| Each instance having its own full quota | Total quota is multiplied | Coordinate or allocate budgets explicitly |
+| Bucket TTL too short | Reinitialization grants early bursts | Preserve state across refill duration |
+| Unrelated ceiling per endpoint | Route switching bypasses limits | Group by business impact |
+| Throttling an IP and locking related accounts | Users behind same NAT lose access | Decouple source limits from account decisions |
+| Using a familiar network to skip verification | IP mistaken for identity | Keep proof of ownership and action authorization |
+| Allowing unlimited traffic when limiter fails | Loses protection when system is weakest | Bounded fallback or controlled rejection |
 
-Giới hạn theo mạng có giá trị khi nguồn được xác định đáng tin cậy, nhóm địa chỉ được chọn phù hợp và ngân sách thực sự được cưỡng chế trong phạm vi đã cam kết. Nó giúp giảm lạm dụng recovery, nhưng không thay thế xác minh danh tính, chống phát lại hoặc kiểm soát session của tài khoản.
+Per-network rate limiting is valuable when sources are resolved reliably, address groupings are chosen appropriately, and budgets are genuinely enforced within committed scopes. It reduces recovery abuse, but does not replace identity verification, replay protection, or account session controls.
 
-## Tài liệu tham khảo
+## References
 
-- [MDN — X-Forwarded-For](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/X-Forwarded-For): lựa chọn địa chỉ qua proxy và các vấn đề tin cậy.
-- [RFC 6585 — 429 Too Many Requests](https://www.rfc-editor.org/rfc/rfc6585.html#section-4): ngữ nghĩa phản hồi hạn chế tần suất.
-- [RFC 7421 — Analysis of the 64-bit Boundary in IPv6 Addressing](https://www.rfc-editor.org/rfc/rfc7421.html): bối cảnh ranh giới /64 trong IPv6.
-- [OWASP — Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html): chống lạm dụng và tránh dò tài khoản trong luồng đặt lại mật khẩu.
+- [MDN — X-Forwarded-For](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/X-Forwarded-For): proxy address selection and trust considerations.
+- [RFC 6585 — 429 Too Many Requests](https://www.rfc-editor.org/rfc/rfc6585.html#section-4): rate-limiting response semantics.
+- [RFC 7421 — Analysis of the 64-bit Boundary in IPv6 Addressing](https://www.rfc-editor.org/rfc/rfc7421.html): context on the /64 boundary in IPv6.
+- [OWASP — Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html): preventing abuse and account enumeration in password reset flows.

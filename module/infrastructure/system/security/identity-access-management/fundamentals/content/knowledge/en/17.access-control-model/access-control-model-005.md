@@ -1,12 +1,12 @@
 # Distributed authorization
 
-## 1. Phân quyền khi một yêu cầu đi qua nhiều dịch vụ
+## 1. Authorization when a request crosses multiple services
 
-Distributed authorization là việc tổ chức kiểm tra và thực thi quyền trong một hệ thống có nhiều thành phần, nơi danh tính, policy, dữ liệu quan hệ và tài nguyên được quản lý ở những vị trí khác nhau.
+Distributed authorization is the organization of permission checks and enforcement in a multi-component system where identity, policies, relational data, and resources are managed in different places.
 
-Một yêu cầu có thể đi qua API gateway, dịch vụ nghiệp vụ, bộ đánh giá policy và kho dữ liệu. Khi tạo công việc nền, nó còn đi qua hàng đợi và workload xử lý sau. Mỗi bước cần biết mình đang kiểm soát quyền gì và có thể tin dữ kiện nào.
+A request may traverse an API gateway, business services, a policy evaluator, and data stores. When creating background work, it also crosses queues and asynchronous worker workloads. Each step must know which permissions it enforces and which facts it can trust.
 
-Ví dụ, Lan yêu cầu xuất một hóa đơn:
+For example, Lan requests an invoice export:
 
 ~~~text
 Lan
@@ -14,70 +14,70 @@ Lan
 -> ReportService
 -> InvoiceService
 -> ObjectStorage
--> Lan tải kết quả
+-> Lan downloads the result
 ~~~
 
-Gateway nhận diện Lan và giới hạn tuyến API. ReportService kiểm tra quyền tạo tác vụ. InvoiceService kiểm tra quyền trên đúng hóa đơn. Kho lưu trữ bảo vệ tệp xuất. Một lần cho phép ở đầu luồng chưa tự giải quyết toàn bộ quyền ở các bước sau.
+The Gateway identifies Lan and constrains API routes. `ReportService` checks permission to create the job. `InvoiceService` checks permissions on the exact invoice. Object storage protects the exported file. A single allow at the start of the flow does not automatically resolve all permissions at later steps.
 
-Bài toán gồm ba phần gắn với nhau:
+The problem has three interconnected parts:
 
-- Policy và dữ liệu quyền phải được quản lý có nguồn chuẩn rõ ràng.
-- Thành phần quyết định phải có đủ ngữ cảnh đáng tin cậy và đủ mới.
-- Điểm thực thi phải chặn đúng thao tác, kể cả khi có lỗi hoặc đường gọi khác.
+- Policies and permission data must be managed with clear authoritative sources.
+- The decision component must have sufficiently trustworthy and sufficiently fresh context.
+- Enforcement points must block unauthorized operations, even under failures or alternate call paths.
 
-Phân quyền phân tán có thể dùng RBAC, ABAC, ReBAC hoặc phối hợp các mô hình đó. “Phân tán” mô tả kiến trúc và ranh giới thực thi; nó không quy định hệ thống phải dùng một mô hình quyền duy nhất.
+Distributed authorization can use RBAC, ABAC, ReBAC, or a combination of those models. “Distributed” describes the architecture and enforcement boundaries; it does not prescribe a single permission model.
 
-Trong bài, các schema JSON, version, thuật toán và mã Java là thiết kế minh họa của một ứng dụng hóa đơn. Chúng không phải giao thức chung bắt buộc cho mọi sản phẩm.
+In this article, JSON schemas, versions, algorithms, and Java code are illustrative designs for an invoicing application. They are not a mandatory universal protocol for all products.
 
-## 2. Vì sao việc tách dịch vụ làm phân quyền khó hơn?
+## 2. Why splitting services makes authorization harder
 
-Trong một ứng dụng đơn giản, lớp service có thể đọc vai trò người dùng, metadata tài nguyên và dữ liệu cần xử lý trong cùng một tiến trình. Khi tách hệ thống, những dữ kiện này có thể thuộc các dịch vụ khác nhau:
+In a simple application, the service layer can read user roles, resource metadata, and target data within the same process. When splitting the system, those facts may belong to different services:
 
-| Dữ kiện | Chủ thể quản lý trong ví dụ |
+| Fact | Managing entity in the example |
 |---|---|
-| Danh tính và phiên của Lan | IdentityProvider và tầng xác thực |
-| Membership của tenant | OrganizationService |
-| Vai trò và phạm vi chức năng | Hệ thống quản lý quyền |
-| Tenant, owner, mức phân loại hóa đơn | InvoiceService |
-| Quan hệ chia sẻ và ủy quyền | RelationStore |
-| Policy đã được phê duyệt | PolicyRepository |
-| Tệp xuất và quyền tải | ReportService, ObjectStorage |
+| Lan's identity and session | `IdentityProvider` and authentication layer |
+| Tenant membership | `OrganizationService` |
+| Roles and functional scopes | Permission management system |
+| Tenant, owner, invoice classification | `InvoiceService` |
+| Sharing and delegation relationships | `RelationStore` |
+| Approved policies | `PolicyRepository` |
+| Export files and download rights | `ReportService`, `ObjectStorage` |
 
-Một quyết định đúng cần kết hợp các dữ kiện phù hợp mà không biến mọi request thành một chuỗi gọi mạng không giới hạn.
+A sound decision must combine relevant facts without turning every request into an unbounded chain of network calls.
 
-Các vấn đề mới xuất hiện:
+New failure modes emerge:
 
-- Dữ liệu quyền được đọc từ các thời điểm khác nhau.
-- Một dịch vụ không biết đầy đủ ý nghĩa tài nguyên của dịch vụ khác.
-- Danh tính người dùng có thể bị thay bằng quyền rộng của workload.
-- Các bản policy được triển khai lệch phiên bản.
-- Cache tiếp tục giữ Permit sau khi thu hồi.
-- Lỗi mạng khiến bộ đánh giá không trả được quyết định.
-- REST, GraphQL, job nền và đường quản trị có thể dùng các cơ chế kiểm tra khác nhau.
+- Permission data is read at different points in time.
+- One service does not know the full semantics of another service's resources.
+- User identity can be replaced by broad workload privileges.
+- Policy versions are deployed inconsistently.
+- Caches continue holding a Permit after revocation.
+- Network errors prevent the evaluator from returning a decision.
+- REST, GraphQL, background jobs, and admin paths may use inconsistent checking mechanisms.
 
-Không thể giải quyết tất cả bằng việc đặt thêm một role vào token. Token có thể giúp truyền danh tính và một số thuộc tính, nhưng quyền trên tài nguyên hiện hành còn phụ thuộc nguồn dữ liệu và ngữ nghĩa của thao tác.
+You cannot solve all of this merely by adding another role into a token. Tokens can carry identity and certain attributes, but permissions on live resources still depend on authoritative data sources and operation semantics.
 
-## 3. Tách trách nhiệm: quản trị, quyết định và thực thi
+## 3. Separating responsibilities: administration, decision, and enforcement
 
-Các vai trò logic thường dùng:
+Common logical roles:
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 |---|---|
-| PAP — Policy Administration Point | Quản lý, kiểm thử, phê duyệt và phát hành policy |
-| PDP — Policy Decision Point | Đánh giá yêu cầu quyền theo policy và dữ kiện |
-| PEP — Policy Enforcement Point | Giữ hoặc chặn thao tác dựa trên quyết định hợp lệ |
-| PIP — Policy Information Point | Cung cấp thuộc tính hoặc dữ liệu cần để đánh giá |
+| PAP — Policy Administration Point | Manage, test, approve, and publish policies |
+| PDP — Policy Decision Point | Evaluate authorization requests against policies and facts |
+| PEP — Policy Enforcement Point | Allow or block operations based on valid decisions |
+| PIP — Policy Information Point | Supply attributes or data needed for evaluation |
 
-Một vai trò có thể được triển khai bằng nhiều instance. Nhiều vai trò cũng có thể cùng nằm trong một dịch vụ. Phân chia logic giúp làm rõ trách nhiệm, không bắt buộc một số lượng tiến trình cụ thể.
+One role can be deployed across multiple instances. Multiple roles can also coexist within a single service. Logical separation clarifies responsibilities without forcing a specific process count.
 
-Có thể quản lý policy tập trung về mặt logic rồi phân phối tới nhiều PDP gần dịch vụ. Cũng có thể vận hành một cụm PDP từ xa phục vụ nhiều PEP.
+Policies can be governed logically in one place and distributed to multiple PDPs close to services. Alternatively, a remote PDP cluster can serve many PEPs.
 
 ~~~mermaid
 flowchart TB
-    P["Quản trị policy: kiểm thử, phê duyệt, phát hành"]
-    P --> D1["PDP của InvoiceService"]
-    P --> D2["PDP của ReportService"]
-    I["Nguồn danh tính, thuộc tính và quan hệ"]
+    P["Policy administration: test, approve, publish"]
+    P --> D1["InvoiceService PDP"]
+    P --> D2["ReportService PDP"]
+    I["Identity, attribute, and relation sources"]
     I --> D1
     I --> D2
     C["Client"] --> G["Gateway PEP"]
@@ -86,67 +86,67 @@ flowchart TB
     S1 --> D1
     S2 --> D2
     S2 --> S1
-    S1 --> R["Kho hóa đơn"]
+    S1 --> R["Invoice store"]
 ~~~
 
-Các mũi tên từ quản trị tới PDP biểu diễn phân phối policy, không có nghĩa mọi request nghiệp vụ phải đi qua hệ thống phát hành policy.
+Arrows from administration to PDPs represent policy distribution; they do not mean every business request passes through the policy publishing system.
 
-Cần bảo vệ cả hai đường:
+Both paths must be protected:
 
-**Đường quản trị:** ai được sửa policy, nguồn nào được tin, phiên bản nào được triển khai.
+**Administration path:** who may edit policies, which sources are trusted, and which versions are deployed.
 
-**Đường xử lý request:** ai được hỏi quyền, dữ kiện nào được chấp nhận và PEP có thực thi đúng hay không.
+**Request-handling path:** who may query decisions, which facts are accepted, and whether PEPs enforce properly.
 
-Một PDP chính xác nhưng nhận policy từ nguồn không được kiểm soát vẫn có thể cấp quyền sai. Một bộ policy chuẩn nhưng bị PEP bỏ qua cũng không bảo vệ tài nguyên.
+An accurate PDP fed policies from an uncontrolled source can still grant wrong access. A sound policy bypassed by a PEP also fails to protect resources.
 
-## 4. Những cách triển khai PDP
+## 4. PDP deployment patterns
 
-| Cách triển khai | Đặc điểm | Điều cần quản lý |
+| Deployment pattern | Characteristics | Operational concerns |
 |---|---|---|
-| Thư viện hoặc bộ đánh giá nhúng | Quyết định trong cùng tiến trình ứng dụng | Cập nhật engine, policy và cách tích hợp theo từng ngôn ngữ |
-| Sidecar hoặc agent gần ứng dụng | Gọi bộ đánh giá cục bộ, vòng đời tách tương đối với ứng dụng | Tài nguyên vận hành, readiness và phân phối dữ liệu |
-| Dịch vụ PDP từ xa | Nhiều PEP gọi một cụm đánh giá dùng chung | Độ trễ mạng, khả năng mở rộng, sẵn sàng và cô lập tenant |
-| Kết hợp | Luật ổn định đánh giá local, dữ liệu động từ dịch vụ chuyên trách | Hợp đồng phối hợp, độ mới và cách xử lý thiếu dữ liệu |
+| Embedded library or evaluator | Decisions made inside the app process | Engine updates, policy updates, and language integration |
+| Nearby sidecar or agent | Calls a local evaluator with a partially decoupled lifecycle | Resource overhead, readiness, and data distribution |
+| Remote PDP service | Multiple PEPs call a shared evaluation cluster | Network latency, scaling, availability, and tenant isolation |
+| Hybrid | Stable rules evaluated locally; dynamic data from dedicated services | Coordination contract, freshness, and missing-data handling |
 
-[Tài liệu triển khai OPA](https://www.openpolicyagent.org/docs/deploy) mô tả OPA ở vai trò PDP và các lựa chọn sidecar hoặc dịch vụ tập trung. Vị trí gần PEP giảm chi phí gọi mạng cho phần đánh giá cục bộ; lựa chọn từ xa cũng có trường hợp phù hợp.
+[OPA deployment documentation](https://www.openpolicyagent.org/docs/deploy) describes OPA as a PDP with sidecar or centralized service options. Locality near the PEP reduces network cost for local checks; remote deployments fit other scenarios.
 
-Bảng trong bài mở rộng thành các phương án kiến trúc để phân tích ứng dụng. Không có phương án nào tự bảo đảm mọi thuộc tính đều mới hoặc mọi lần thu hồi đều có hiệu lực ngay.
+The table expands these into architectural options for application analysis. No option automatically guarantees all attributes are fresh or all revocations take immediate effect.
 
-Ví dụ, sidecar có thể đánh giá policy rất nhanh nhưng vẫn dùng membership cũ được đồng bộ từ hôm trước. Một PDP từ xa có dữ liệu quyền mới vẫn không giúp nếu PEP tái dùng một Permit cũ trong mười phút.
+For example, a sidecar may evaluate policies very fast yet still use stale membership synced yesterday. A remote PDP with fresh permission data still fails to protect if a PEP caches an old Permit for ten minutes.
 
-“Quản trị tập trung” cũng không đồng nghĩa “mọi quyết định chạy trên một máy duy nhất”. Có thể dùng nhiều replica, nhiều vùng hoặc PDP local, miễn là có hợp đồng rõ về phiên bản và dữ liệu.
+“Centralized governance” also does not mean “every decision runs on one machine”. You can use multiple replicas, regions, or local PDPs as long as version and data contracts are clear.
 
-Việc chọn vị trí nên dựa trên quyền cần kiểm tra, dữ kiện cần đọc, độ mới, độ trễ và khả năng vận hành. Chọn công cụ trước rồi ép mọi quyền vào một schema thường làm mất ngữ nghĩa nghiệp vụ.
+Choose placement based on required checks, data dependencies, freshness, latency, and operability. Picking a tool first and forcing every right into one schema often loses business semantics.
 
-## 5. Gateway, service mesh và quyền trên đối tượng nghiệp vụ
+## 5. Gateways, service meshes, and business object permissions
 
-Gateway phù hợp với các kiểm soát ở cửa vào, chẳng hạn tuyến API, phương thức, loại client và yêu cầu xác thực. Proxy trong service mesh có thể kiểm soát kết nối giữa workload và một số điều kiện request.
+A gateway fits ingress controls such as API routes, methods, client types, and authentication requirements. Service mesh proxies can govern workload-to-workload connections and certain request conditions.
 
-[NIST SP 800-204B](https://csrc.nist.gov/pubs/sp/800/204/b/final) trình bày hướng dẫn xác thực và phân quyền cho microservices dùng service mesh, trong đó có xác thực giữa dịch vụ và ABAC. Đây là một nguồn tham khảo cho phần hạ tầng bảo vệ đường gọi.
+[NIST SP 800-204B](https://csrc.nist.gov/pubs/sp/800/204/b/final) provides authentication and authorization guidance for microservices using a service mesh, including service-to-service auth and ABAC. It is a reference for infrastructure protecting call paths.
 
-Trong ứng dụng hóa đơn, vẫn cần xác định ai có dữ kiện để trả lời câu hỏi:
+In the invoicing app, you still must know who holds the facts to answer:
 
 ~~~text
-Lan có được xuất hóa đơn inv-2048 của tenant acme
-với trạng thái, mức phân loại và quan hệ chia sẻ hiện hành không?
+Is Lan allowed to export invoice inv-2048 of tenant acme
+given its current status, classification, and sharing relations?
 ~~~
 
-Nếu gateway chỉ nhìn URL và token, nó có thể chưa biết hóa đơn thực sự thuộc tenant nào hoặc ai là owner. Dịch vụ quản lý tài nguyên thường phải tham gia dựng ngữ cảnh và thực thi ở độ chi tiết đó.
+If a gateway inspects only URLs and tokens, it may not know which tenant actually owns the invoice or who its owner is. The service managing the resource usually must participate in building context and enforcing at that granularity.
 
-Một thiết kế minh họa:
+An illustrative design:
 
-- Gateway yêu cầu danh tính hợp lệ và chỉ cho client phù hợp gọi tuyến xuất báo cáo.
-- ReportService kiểm tra quyền tạo job, phạm vi được yêu cầu và giới hạn sử dụng.
-- InvoiceService kiểm tra workload gọi nó và quyền nghiệp vụ trên từng hóa đơn hoặc tập hóa đơn được xác định.
-- Điểm tải tệp kiểm tra quyền lấy kết quả.
+- The Gateway requires a valid identity and allows only appropriate clients to call the export route.
+- `ReportService` verifies permission to create the job, requested scope, and usage limits.
+- `InvoiceService` verifies the calling workload and business rights on each identified invoice or dataset.
+- The download endpoint verifies rights to fetch the output artifact.
 
-Mỗi kiểm soát trả lời một câu hỏi khác nhau. Không chuyển Permit của gateway thành một cờ trusted=true để bỏ mọi kiểm tra phía sau.
+Each control answers a different question. Never turn a gateway Permit into a `trusted=true` flag that skips all downstream checks.
 
-Cũng không cần lặp lại toàn bộ policy giống hệt ở mọi tầng. Nên phân công phần kiểm tra rõ ràng để tránh luật sao chép dần khác nhau.
+Nor must you duplicate the exact same policy identically at every layer. Divide checks clearly so duplicated rules do not drift apart over time.
 
-## 6. Danh tính phải đi qua ranh giới dịch vụ một cách rõ ràng
+## 6. Identity must cross service boundaries explicitly
 
-Trong một lời gọi nội bộ, cần phân biệt:
+Within an internal call, distinguish:
 
 ~~~text
 caller workload     = service:report-api
@@ -154,31 +154,31 @@ requesting subject  = user:lan
 effective tenant    = acme
 action              = invoice:export
 target resource     = invoice:inv-2048
-delegation          = grant:dg-501, nếu có
+delegation          = grant:dg-501, if any
 ~~~
 
-Danh tính workload cho biết dịch vụ nào đang gọi. Danh tính người dùng hoặc bên được đại diện giải thích yêu cầu nghiệp vụ đang được thực hiện cho ai.
+Workload identity indicates which service is calling. User or delegated subject identity explains on whose behalf the business request executes.
 
-Nếu InvoiceService chỉ nhìn quyền rộng của ReportService, một người dùng ít quyền có thể nhờ ReportService đọc dữ liệu vượt phạm vi. Dịch vụ có quyền trở thành nơi thực hiện yêu cầu cho bên không đủ thẩm quyền.
+If `InvoiceService` checks only `ReportService`’s broad privileges, a low-privilege user can use `ReportService` to read out-of-scope data. The privileged service becomes a deputy acting for an unauthorized caller.
 
-Ngữ cảnh đại diện phải được kiểm chứng qua cơ chế đã thiết kế, chẳng hạn credential phù hợp cho backend và quan hệ ủy quyền được xác nhận. Không coi header X-User-Id hoặc X-On-Behalf-Of tự khai là bằng chứng.
+Delegated context must be verified via designed mechanisms, such as appropriate backend credentials and confirmed delegation grants. Never treat self-declared `X-User-Id` or `X-On-Behalf-Of` headers as proof.
 
-Danh tính được truyền qua proxy còn cần quy định rõ:
+Identity passed across proxies also requires clear rules:
 
-- Thành phần nào có quyền thiết lập hoặc thay đổi trường danh tính.
-- Header nào bị loại khỏi request từ bên ngoài.
-- Audience hoặc mục đích sử dụng credential.
-- Cách ràng buộc actor với người được đại diện.
-- Hạn sử dụng và quy tắc thu hồi.
-- Trường nào chỉ phục vụ trace, không được dùng làm căn cứ quyền.
+- Which components are permitted to set or modify identity fields.
+- Which headers are stripped from external requests.
+- Credential audience and intended usage.
+- How the actor is bound to the represented subject.
+- Expiration and revocation rules.
+- Which fields are strictly for tracing and must never serve as authorization evidence.
 
-Tenant cũng phải được kiểm chứng. Client có thể chọn tenant muốn hoạt động, nhưng lựa chọn đó phải nằm trong membership được cấp. Tài nguyên được gọi vẫn phải thuộc đúng tenant hoặc một cơ chế chia sẻ chéo được policy công nhận.
+Tenants must also be verified. Clients may select an active tenant, but that selection must belong to granted memberships. Target resources must still belong to that tenant or an explicitly policy-recognized cross-tenant sharing mechanism.
 
-Một workload chạy tác vụ hệ thống có thể hành động bằng quyền riêng của nó. Khi đó, policy phải mô tả hành động hệ thống rõ ràng, thay vì gán một người dùng giả hoặc mặc định mọi tác vụ nền là quản trị viên.
+A workload running system tasks can act under its own authority. In that case, policy must model system actions explicitly instead of inventing a fake user or treating every background job as an administrator.
 
-## 7. Một yêu cầu phân quyền cần mang những gì?
+## 7. What must an authorization request carry?
 
-Request minh họa tới PDP:
+Illustrative request to a PDP:
 
 ~~~json
 {
@@ -209,25 +209,25 @@ Request minh họa tới PDP:
 }
 ~~~
 
-Đây là hợp đồng riêng của ví dụ. Không mặc định một PDP bất kỳ đều nhận những field này.
+This is an example-specific contract. Do not assume any arbitrary PDP accepts these exact fields.
 
-Các nguyên tắc khi dựng request:
+Principles when building requests:
 
-**Định danh tài nguyên phải có ngữ nghĩa ổn định.** invoice:inv-2048 và report:inv-2048 là hai loại tài nguyên khác nhau. Dùng URL tùy ý làm identity mà không chuẩn hóa có thể khiến cùng đối tượng được biểu diễn bằng nhiều tên.
+**Resource identifiers must have stable semantics.** `invoice:inv-2048` and `report:inv-2048` are two different resource types. Using arbitrary unnormalized URLs as identity can cause one object to appear under multiple names.
 
-**Action phải là thao tác được thực hiện thật.** invoice:read, invoice:export và invoice:approve không nhất thiết có cùng policy.
+**Action must be the actual operation performed.** `invoice:read`, `invoice:export`, and `invoice:approve` do not necessarily share the same policy.
 
-**Thuộc tính phải có nguồn đáng tin cậy.** Một chữ ký token hợp lệ chỉ chứng minh dữ liệu được issuer phát hành theo hợp đồng của token; nó không tự bảo đảm trạng thái tài khoản hiện tại chưa thay đổi.
+**Attributes need trustworthy sources.** A valid token signature proves only that claims were issued by the issuer under the token contract; it does not guarantee current account state has not changed.
 
-**Chỉ truyền dữ liệu cần thiết.** PDP thường không cần toàn bộ nội dung hóa đơn để kiểm tra tenant, phân loại hoặc quyền được chia sẻ.
+**Pass only needed data.** A PDP typically does not need full invoice contents to evaluate tenant, classification, or sharing grants.
 
-**Độ mới phải có định nghĩa.** Một field tên requiredFreshness chỉ có ý nghĩa nếu adapter và kho dữ liệu thực sự đáp ứng hoặc báo không thể đáp ứng.
+**Freshness must have defined semantics.** A field named `requiredFreshness` means something only if the adapter and datastore actually enforce it or fail when unable to satisfy it.
 
-Không bắt PDP tự đoán những field thiếu bằng cách đọc toàn bộ hệ thống. Nên xác định nguồn dữ kiện, yêu cầu bắt buộc và cách xử lý lỗi trong hợp đồng.
+Do not force the PDP to guess missing fields by querying the entire system. Define fact sources, mandatory inputs, and error handling in the contract.
 
-## 8. Quyết định cần gắn với ngữ cảnh đã được đánh giá
+## 8. Decisions must bind to the evaluated context
 
-Phản hồi minh họa:
+Illustrative response:
 
 ~~~json
 {
@@ -244,162 +244,162 @@ Phản hồi minh họa:
 }
 ~~~
 
-PEP cần kiểm chứng phản hồi đến từ PDP tin cậy, thuộc đúng request, đáp ứng hợp đồng và còn dùng được tại thời điểm thực thi.
+The PEP must verify that the response came from a trusted PDP, corresponds to the exact request, satisfies the contract, and remains valid at enforcement time.
 
-contextFingerprint chỉ là một cơ chế ràng buộc của ứng dụng. Hai bên phải thống nhất chuẩn hóa dữ liệu và đưa vào đó các yếu tố ảnh hưởng đến quyết định. Hash không tự xác thực người gửi và không làm response trở thành credential an toàn để chuyển tùy ý.
+`contextFingerprint` is strictly an application binding mechanism. Both sides must agree on canonicalization and include all decision-affecting factors. A hash alone neither authenticates the sender nor turns a response into a freely transferable credential.
 
-Không dùng một Permit cấp cho invoice:read để thực hiện invoice:export. Không đổi resourceId hoặc tenant rồi giữ nguyên quyết định. Nếu dữ kiện bảo mật thay đổi, phải tuân thủ hợp đồng đánh giá lại hoặc kiểm tra version.
+Never reuse a Permit issued for `invoice:read` to perform `invoice:export`. Never swap `resourceId` or `tenant` while keeping the decision. If security-relevant facts change, follow re-evaluation or version-checking contracts.
 
-Nghĩa vụ đi kèm cũng phải được thực thi. Nếu Permit yêu cầu che mã số thuế nhưng dịch vụ không hỗ trợ, nó không được trả dữ liệu nguyên vẹn rồi ghi log cảnh báo.
+Attached obligations must also be enforced. If a Permit requires masking tax IDs yet the service does not support it, the service must not return unmasked data and merely log a warning.
 
-Các dấu mốc từ những nguồn khác nhau không nhất thiết so sánh trực tiếp được. policyRelease, relationFence và securityVersion đại diện cho các trục khác nhau. Không chọn “số lớn nhất” giữa chúng rồi coi đó là một revision toàn hệ thống.
+Markers from different sources are not necessarily directly comparable. `policyRelease`, `relationFence`, and `securityVersion` represent distinct axes. Never pick “the highest number” among them and treat it as a global system revision.
 
-## 9. Phân phối policy và quản lý tương thích
+## 9. Policy distribution and compatibility management
 
-Khi nhiều PDP cùng phục vụ, có thể tồn tại một giai đoạn một số instance dùng r11 và số khác dùng r12. Cần biết giai đoạn đó được phép hay phải chặn.
+When multiple PDPs serve traffic, a window may exist where some instances run `r11` and others run `r12`. Know whether that overlap is acceptable or must be blocked.
 
-Một bản phát hành nên có:
+A release should include:
 
-- Nội dung policy có định danh hoặc checksum.
-- Phiên bản schema đầu vào và đầu ra.
-- Các nguồn dữ liệu và phiên bản tương thích.
-- Bộ tình huống cho phép, từ chối và lỗi dự kiến.
-- Điều kiện readiness và cách xác nhận đã nạp.
-- Quy tắc rollback và xử lý thay đổi quyền khẩn cấp.
+- Policy content with an identifier or checksum.
+- Input and output schema versions.
+- Compatible data sources and versions.
+- Test cases for expected permits, denies, and errors.
+- Readiness criteria and load-verification checks.
+- Rollback rules and emergency permission-change handling.
 
-Một quy trình minh họa:
+An illustrative workflow:
 
 ~~~text
-Soạn policy
--> kiểm thử và xem xét
--> tạo artifact
--> xác minh nguồn và tính toàn vẹn
--> triển khai canary hoặc shadow phù hợp
--> xác nhận trạng thái các PDP
--> mở rộng phạm vi
+Author policy
+-> test and review
+-> build artifact
+-> verify origin and integrity
+-> deploy canary or shadow as appropriate
+-> verify PDP readiness states
+-> expand rollout scope
 ~~~
 
-Shadow evaluation cho phép so sánh quyết định mà chưa dùng kết quả mới để thực thi. Tuy nhiên, cần bảo vệ dữ liệu được gửi sang bộ đánh giá shadow và tính tới chi phí phát sinh.
+Shadow evaluation lets you compare decisions before enforcing new outcomes. However, protect data sent to shadow evaluators and account for extra load.
 
-Rollout có thể yêu cầu tương thích ngược giữa PEP và PDP. Nếu policy mới trả thêm nghĩa vụ bắt buộc mà PEP cũ không hiểu, việc vẫn trả Permit từ PDP không giải quyết được vấn đề tương thích.
+Rollouts may require backward compatibility between PEPs and PDPs. If a new policy emits a mandatory obligation unknown to old PEPs, still returning Permit from the PDP does not solve compatibility.
 
-Rollback policy cũng có tác động quyền. Quay lại bản cũ có thể mở lại một quyền vừa bị đóng. Vì vậy, rollback phải được xem xét theo kết quả phân quyền, không chỉ theo việc tiến trình có khởi động thành công.
+Policy rollbacks also affect permissions. Reverting to an older version can reopen a privilege that was just closed. Therefore, rollbacks must be reviewed for authorization outcomes, not merely whether processes start cleanly.
 
-Khi chưa nạp được một bộ policy được chấp nhận, instance không nên báo sẵn sàng phục vụ phần chức năng phụ thuộc vào bộ policy đó. Readiness của PDP còn cần phản ánh dữ liệu bắt buộc và độ mới theo hợp đồng của hệ thống.
+Before loading an accepted policy bundle, an instance should not report ready for features depending on that bundle. PDP readiness must also reflect required data availability and freshness per system contract.
 
-## 10. Tính nhất quán: policy đúng nhưng dữ liệu có thể cũ
+## 10. Consistency: the policy is right, yet the data can be stale
 
-Một hệ thống phân tán có nhiều trục thay đổi:
+A distributed system has multiple axes of change:
 
-| Trục dữ liệu | Ví dụ thay đổi |
+| Data axis | Example change |
 |---|---|
-| Policy | Bản r12 yêu cầu MFA cho export |
-| Danh tính và membership | Lan bị gỡ khỏi nhóm finance |
-| Quan hệ ReBAC | Grant chia sẻ hóa đơn bị thu hồi |
-| Metadata tài nguyên | Hóa đơn đổi tenant hoặc mức phân loại |
-| Phiên | Phiên đã hết hạn hoặc mức bảo đảm không còn đáp ứng |
-| Workload | ReportService bị gỡ quyền gọi InvoiceService |
+| Policy | Release `r12` requires MFA for export |
+| Identity and membership | Lan is removed from the finance group |
+| ReBAC relationships | Invoice sharing grant is revoked |
+| Resource metadata | Invoice changes tenant or classification |
+| Session | Session expired or assurance no longer suffices |
+| Workload | `ReportService` loses permission to call `InvoiceService` |
 
-Cập nhật policy không tự cập nhật membership. Tăng version của tài nguyên cũng không tự làm mới trạng thái phiên.
+Updating policy does not automatically update memberships. Incrementing a resource version does not automatically refresh session status.
 
-Một quyết định phải dựa trên tổ hợp dữ kiện được hợp đồng chấp nhận. Tổ hợp đó có thể là snapshot nhất quán của một kho, hoặc nhiều nguồn với giới hạn độ mới được định nghĩa. Không tự coi mọi dữ kiện mới nhất ở từng nơi là một snapshot nguyên tử toàn hệ thống.
+Decisions must rest on a contract-approved combination of facts—either a consistent snapshot of one store, or multiple sources within bounded staleness. Never assume the newest read at each independent place forms a system-wide atomic snapshot.
 
-Ví dụ:
+Example:
 
 ~~~text
-T0: Lan có quyền đọc inv-2048.
-T1: Quyền của Lan bị thu hồi.
-T2: Một người khác thêm dữ liệu nhạy cảm mới vào hóa đơn.
-T3: PEP dùng quyền trước T1 để trả nội dung sau T2.
+T0: Lan has permission to read inv-2048.
+T1: Lan's permission is revoked.
+T2: Someone else adds new sensitive data to the invoice.
+T3: The PEP uses pre-T1 permission to return post-T2 content.
 ~~~
 
-Trong trường hợp này, độ mới của quyền phải được phối hợp với nội dung được bảo vệ.
+Here, permission freshness must be coordinated with the protected content.
 
-Nghiên cứu [Zanzibar tại USENIX ATC 2019](https://www.usenix.org/conference/atc19/presentation/pang) trình bày một hệ thống phân quyền tôn trọng thứ tự nhân quả giữa thay đổi quyền và nội dung. Đây là ví dụ cho việc tính nhất quán của quyền là một yêu cầu kiến trúc, bên cạnh logic policy.
+The [Zanzibar paper at USENIX ATC 2019](https://www.usenix.org/conference/atc19/presentation/pang) presents an authorization system respecting causal ordering between permission changes and content updates. This illustrates how permission consistency is an architectural requirement alongside policy logic.
 
-Ứng dụng minh họa có thể yêu cầu quyết định không được dùng dữ liệu quan hệ cũ hơn một mốc thay đổi đã biết. Cơ chế thực tế phụ thuộc kho quyền; một revision token có thể là giá trị opaque và không được tự so sánh bằng chuỗi.
+The illustrative application can require decisions not to use relation data older than a known change fence. Concrete mechanisms depend on the permission store; a revision token may be opaque and must not be compared naively as a string.
 
-Cần trả lời hai câu hỏi:
+Two questions must be answered:
 
-1. Ai biết mốc độ mới tối thiểu cần áp dụng?
-2. PEP và PDP bảo đảm mốc đó bằng cơ chế gì?
+1. Who knows the minimum freshness fence to require?
+2. By what mechanism do the PEP and PDP guarantee that fence?
 
-Nếu chỉ để client tự gửi mốc mới sau khi bấm thu hồi, các client khác có thể vẫn dùng trạng thái cũ. Server phải bảo đảm yêu cầu độ mới được áp dụng trên các đường truy cập cần bảo vệ.
+If only the client sends a fresh fence after clicking revoke, other clients can still hit stale state. The server must ensure freshness requirements are enforced on protected access paths.
 
-## 11. Cache và giới hạn hiệu lực quyết định
+## 11. Caching and decision validity limits
 
-Cache có thể tồn tại ở gateway, ứng dụng, PDP, kho quan hệ và nguồn thuộc tính. Mỗi tầng giữ một loại dữ liệu khác nhau.
+Caches can live at the gateway, application, PDP, relation store, and attribute sources. Each layer holds different data.
 
-Một cache key chỉ gồm userId và role dễ bỏ sót tài nguyên, tenant hoặc action. Với ví dụ export, các phụ thuộc có thể gồm:
+A cache key with only `userId` and `role` easily omits resource, tenant, or action. For the export example, dependencies may include:
 
 ~~~text
-subject và phiên bản thuộc tính
+subject and attribute version
 actor workload
 tenant
 resource type + id + security version
 action
-grant hoặc relation revision
+grant or relation revision
 policy release
-các điều kiện môi trường liên quan
+relevant environmental conditions
 ~~~
 
-Không nhất thiết phải ghép mọi giá trị thành một chuỗi dài. Có thể dùng một cấu trúc khóa, fingerprint hoặc dependency index. Điều quan trọng là không dùng chung quyết định cho những ngữ cảnh có ý nghĩa quyền khác nhau.
+You do not have to concatenate every value into one long string. You can use structured keys, fingerprints, or dependency indexes. What matters is never sharing cached decisions across contexts with different permission semantics.
 
-Thời gian sống cache phải phù hợp với nguồn dữ liệu. Một Permit không được tồn tại lâu hơn một điều kiện bắt buộc đã hết hạn chỉ vì TTL cục bộ còn.
+Cache lifetimes must match underlying data sources. A Permit must never outlive an expired mandatory condition merely because a local TTL remains.
 
-Các cách quản lý độ mới có thể phối hợp:
+Freshness controls can be combined:
 
-- TTL có giới hạn và được tính theo mốc hết hiệu lực gần nhất.
-- Sự kiện thay đổi quan hệ hoặc thuộc tính.
-- Epoch theo phạm vi tài nguyên hoặc tổ chức.
-- Revision tối thiểu được yêu cầu khi kiểm tra.
-- Không cache một số thao tác nhạy cảm.
-- Đánh giá lại ở thời điểm quan trọng.
+- Bounded TTL clamped to the earliest known expiration timestamp.
+- Change events for relationships or attributes.
+- Resource- or organization-scoped epochs.
+- Minimum revision fences required at check time.
+- Disabling caching for certain sensitive operations.
+- Re-evaluating at critical checkpoints.
 
-Sự kiện vô hiệu hóa có thể bị trễ, trùng hoặc đến sai thứ tự. TTL ngắn giúp giới hạn một số cửa sổ dữ liệu cũ nhưng không sửa một key thiếu action ngay từ đầu.
+Invalidation events can arrive delayed, duplicated, or out of order. Short TTLs bound certain staleness windows, yet cannot fix a key that omitted `action` in the first place.
 
-Cũng cần bảo vệ cache theo tenant và loại tài nguyên. Hai tenant dùng cùng mã hóa đơn không được chia sẻ kết quả quyền chỉ vì cùng resourceId dạng chuỗi.
+Also isolate caches by tenant and resource type. Two tenants sharing the same string invoice ID must never share cached authorization results.
 
-Không dùng một quyết định đã hết hiệu lực làm fallback vô thời hạn khi PDP lỗi. Đó là thay đổi chính sách cấp quyền, không còn chỉ là tối ưu cache.
+Never use an expired decision as an indefinite fallback when the PDP fails. That alters authorization policy rather than merely optimizing a cache.
 
-## 12. Độ trễ, lỗi phụ thuộc và khả năng phục vụ
+## 12. Latency, dependency failures, and availability
 
-Giả sử một request có ngân sách xử lý hữu hạn. Phân quyền phải nằm trong ngân sách đó thay vì được phép gọi mạng và retry không giới hạn.
+Suppose a request has a finite processing budget. Authorization must fit within that budget rather than making unbounded network calls and retries.
 
-Một đường xử lý có thể gồm:
+A processing path may consist of:
 
 ~~~text
-Đọc ngữ cảnh
-+ gọi PDP
-+ đọc dữ liệu phụ thuộc
-+ thực hiện nghĩa vụ
-+ thao tác nghiệp vụ
-+ xuất kết quả
+Read context
++ call PDP
++ read dependent data
++ enforce obligations
++ execute business operation
++ emit result
 ~~~
 
-Nếu một PDP gọi ba nguồn dữ liệu tuần tự, đặt nó cạnh PEP chỉ giảm được một phần chi phí. Cần quan sát cả đường quyết định, không chỉ thời gian chạy biểu thức policy.
+If a PDP calls three data sources sequentially, placing it beside the PEP removes only part of the cost. Observe the full decision path, not just policy expression execution time.
 
-Trong thiết kế minh họa, ba nhóm kết quả được tách:
+In the illustrative design, three outcome groups are separated:
 
-| Nhóm | Ý nghĩa | Hành vi đối với thao tác |
+| Group | Meaning | Action behavior |
 |---|---|---|
-| Permit hợp lệ | Có căn cứ cấp quyền theo hợp đồng | Chỉ tiếp tục trong phạm vi được cấp |
-| Deny theo policy | Ngữ cảnh không được policy cho phép | Chặn |
-| Không thể quyết định hoặc phản hồi không dùng được | Timeout, thiếu dữ liệu, sai schema, chưa đủ độ mới | Không tự cấp quyền; phân loại lỗi phụ thuộc |
+| Valid Permit | Authorization basis per contract | Proceed strictly within granted scope |
+| Policy Deny | Context disallowed by policy | Block |
+| Indeterminate or unusable response | Timeout, missing data, malformed schema, stale data | Do not auto-permit; classify dependency error |
 
-Không đồng nhất lỗi PDP với việc người dùng thiếu vai trò trong log vận hành. Một trường hợp cần sửa policy hoặc cấp quyền; trường hợp khác cần khôi phục hệ thống.
+Never conflate a PDP outage with a user lacking a role in operational logs. One calls for fixing policies or grants; the other calls for system recovery.
 
-Các cơ chế vận hành có thể gồm deadline, giới hạn số request đồng thời, circuit breaker và retry có ngân sách. Retry cần giữ đúng ngữ cảnh hoặc đánh giá lại nếu dữ kiện đã đổi; tránh tạo ra bão gọi lại khi PDP quá tải.
+Operational controls include deadlines, concurrency limits, circuit breakers, and budgeted retries. Retries must preserve accurate context or re-evaluate if facts changed; avoid causing retry storms when the PDP is overloaded.
 
-Fallback local chỉ hợp lệ nếu nó có policy và dữ liệu đáp ứng yêu cầu của thao tác. Có thể tiếp tục đánh giá bằng artifact đã xác minh khi control plane tạm ngừng, nhưng vẫn phải xét tuổi dữ liệu và giới hạn thu hồi.
+Local fallbacks are valid only if they possess policies and data meeting the operation’s requirements. You may continue evaluating using verified artifacts while the control plane is briefly down, while still accounting for data age and revocation limits.
 
-Tách control plane khỏi đường request có thể giúp dịch vụ tiếp tục phục vụ trong một số sự cố phân phối policy. Nó không chứng minh hệ thống còn đủ dữ kiện động để cấp mọi quyền.
+Decoupling the control plane from the request path helps services survive some policy-distribution outages. It does not prove the system still holds fresh enough dynamic facts to grant every permission.
 
-Nếu có truy cập khẩn cấp, cần mô hình hóa thành một luồng quyền riêng có thẩm quyền, phạm vi và kiểm toán. Không ẩn “cho phép tất cả” trong nhánh catch lỗi mạng.
+If emergency access exists, model it as a dedicated authorization flow with scope, authority, and auditing. Never hide “allow all” inside a network error `catch` block.
 
-## 13. Ví dụ Java: một guard cho quyết định phân tán
+## 13. Java example: a guard for distributed decisions
 
-Đoạn mã minh họa một ranh giới kiểm tra dùng chung. Các interface là hợp đồng ứng dụng, không phải API của OPA hoặc một engine cụ thể. Mã chưa phải một chương trình chạy độc lập.
+The snippet illustrates a shared check boundary. Interfaces are application contracts, not OPA APIs or a specific engine’s SDK. It is not a standalone runnable program.
 
 ~~~java
 public final class DistributedAuthorizationGuard {
@@ -436,8 +436,8 @@ public final class DistributedAuthorizationGuard {
                     "Policy dependency unavailable", ex);
         }
 
-        // Bao gồm schema, nguồn phản hồi, tương quan request,
-        // ngữ cảnh và yêu cầu độ mới theo adapter của nhà cung cấp.
+        // Covers schema, response origin, request correlation,
+        // context, and freshness requirements per provider adapter.
         contract.requireValidDecision(request, response);
 
         if (response.effect() == Effect.DENY) {
@@ -473,151 +473,151 @@ public final class DistributedAuthorizationGuard {
 }
 ~~~
 
-Ý nghĩa các hợp đồng:
+Meaning of the contracts:
 
-**AuthorizationRequest** là snapshot bất biến do server dựng từ danh tính và dữ liệu đáng tin cậy. Không chuyển nguyên request body của client thành dữ kiện đã xác minh.
+**`AuthorizationRequest`** is an immutable snapshot built by the server from verified identity and trustworthy data. Never convert raw client request bodies into verified facts.
 
-**PolicyClient** gọi một endpoint được cấu hình và bảo vệ phù hợp. Client nghiệp vụ không được tự chọn PDP hoặc URL để cấp quyền cho chính mình.
+**`PolicyClient`** calls a properly configured and protected endpoint. Business callers must never pick arbitrary PDPs or URLs to authorize themselves.
 
-**DecisionContract** kiểm tra cấu trúc, danh tính nguồn và phản hồi có áp dụng cho request hiện tại không. Với độ mới, adapter phải dùng cơ chế được nhà cung cấp hỗ trợ. Không thể chứng minh snapshot mới chỉ bằng việc nhìn một chuỗi tên evidence.
+**`DecisionContract`** checks structure, source identity, and whether the response applies to the current request. For freshness, the adapter must use provider-supported mechanisms. Looking at an evidence string name alone does not prove snapshot freshness.
 
-**PolicyCompatibility** kiểm tra bản policy được phép dùng trong giai đoạn rollout. Nó không so sánh các chuỗi version tùy ý rồi tự suy ra tính tương thích.
+**`PolicyCompatibility`** checks whether the policy release is accepted during rollout. It does not compare arbitrary version strings to guess compatibility.
 
-**ObligationSupport** chỉ xác nhận PEP có khả năng hiểu và thực hiện nghĩa vụ. Sau đó PEP vẫn phải thực hiện chúng thật sự.
+**`ObligationSupport`** confirms only that the PEP understands and can execute obligations. Afterward, the PEP must actually enforce them.
 
-**AuthorizedOperation** là dữ liệu dùng trong ranh giới thực thi của ứng dụng. Nó không mặc nhiên là bearer token có thể chuyển cho dịch vụ khác. Nếu cần truyền qua mạng, phải thiết kế giao thức và bằng chứng phù hợp.
+**`AuthorizedOperation`** is data used within the application’s enforcement boundary. It is not automatically a bearer token safe to forward to other services. Crossing a network requires appropriate protocols and proofs.
 
-Caller phải ràng buộc AuthorizedOperation với đúng thao tác đã yêu cầu. Ví dụ:
+Callers must bind `AuthorizedOperation` to the exact requested operation. For example:
 
 ~~~text
-Lấy metadata inv-2048
--> dựng AuthorizationRequest cho invoice:export
+Fetch metadata for inv-2048
+-> build AuthorizationRequest for invoice:export
 -> requirePermit
--> đọc đúng dữ liệu theo điều kiện version
--> thực hiện che field
--> kiểm tra điều kiện hiệu lực sát lúc công bố
--> trả kết quả
+-> read exact data under version constraint
+-> perform field masking
+-> verify validity conditions right before release
+-> return result
 ~~~
 
-Guard không tự loại bỏ khoảng cách giữa kiểm tra và sử dụng. Tài nguyên có thể thay đổi sau khi nhận Permit; thao tác ghi cần cơ chế kiểm tra version hoặc giao dịch phù hợp, còn stream cần hợp đồng kiểm tra lại theo thời gian hoặc checkpoint.
+The guard does not eliminate the gap between check and use. The resource can change after receiving a Permit; writes need version checks or transactions, and streams need periodic or checkpoint re-evaluation contracts.
 
-Một tầng phía trên không được bắt AccessRejected rồi gọi thẳng repository để thử lại. Ranh giới thực thi phải bao phủ mọi đường đi tới thao tác được bảo vệ.
+An outer layer must never catch `AccessRejected` and fall back to calling the repository directly. The enforcement boundary must cover every path to the protected operation.
 
-## 14. Kết hợp nhiều quyết định mà vẫn giữ đúng ngữ nghĩa
+## 14. Combining multiple decisions while preserving semantics
 
-Một thao tác có thể cần đồng thời:
+An operation may simultaneously require:
 
 ~~~text
-Workload được phép gọi dịch vụ
-AND người dùng được phép thực hiện nghiệp vụ
-AND tài nguyên thuộc đúng phạm vi
-AND policy toàn cục không chặn
+Workload is permitted to call the service
+AND user is permitted to perform the business action
+AND resource falls within the allowed scope
+AND global policy does not block it
 ~~~
 
-Trong mô hình này, một Permit không bù được một điều kiện bắt buộc chưa đạt.
+In this model, one Permit cannot compensate for an unmet mandatory condition.
 
-Một câu hỏi khác là người dùng có nhiều đường cấp quyền độc lập:
+A different question is when a user has multiple independent grant paths:
 
 ~~~text
 owner
-OR editor qua nhóm
-OR grant được ủy quyền hợp lệ
+OR editor via group
+OR valid delegated grant
 ~~~
 
-Đó là các nhánh của policy quyền trên tài nguyên. Việc kết hợp các nhánh phải do policy hoặc evaluator xác định, thay vì từng dịch vụ tùy ý gộp boolean.
+Those are branches of resource access policy. Combining branches should be handled by the policy or evaluator rather than services ad-hoc combining booleans.
 
-Không trộn hai loại quan hệ thành:
+Do not confuse the two relationships by writing:
 
 ~~~text
-gateway cho phép OR service cho phép
+gateway permits OR service permits
 ~~~
 
-nếu cả hai tầng đều là kiểm soát bắt buộc. Cách gộp đó biến một tầng thành đường vượt qua tầng khác.
+when both layers are mandatory controls. Combining them with `OR` turns one layer into a bypass around the other.
 
-Lỗi trên một nhánh quyền cũng phải theo ngữ nghĩa bộ đánh giá. Nếu policy có một căn cứ độc lập đủ để cho phép, bộ đánh giá có thể có cách xử lý tương ứng; không để PEP tự suy đoán khi chỉ nhận một lỗi không rõ phạm vi.
+Errors on one grant branch must also follow evaluator semantics. If policy holds another independent sufficient basis to permit, the evaluator may handle it accordingly; do not let the PEP guess when receiving an ambiguous error.
 
-Hợp đồng giữa các dịch vụ nên dùng action nghiệp vụ có tên rõ ràng. Hai dịch vụ cùng dùng chữ read nhưng một bên hiểu là xem vài trường, bên kia hiểu là tải toàn bộ dữ liệu sẽ tạo ra một lỗ hổng ngữ nghĩa dù schema vẫn khớp.
+Inter-service contracts should use clearly named business actions. If two services both use `read` while one means viewing summary fields and the other means downloading full records, a semantic gap exists even when schemas match.
 
-Với bulk API, cần ánh xạ từng kết quả về đúng tài nguyên và hành động. Không áp một Permit cho phần tử đầu lên mọi phần tử trong batch. Với danh sách, còn phải kiểm soát phạm vi truy vấn, trường dữ liệu, số lượng tổng và metadata phân trang.
+For bulk APIs, map each decision to the exact resource and action. Never apply a Permit for the first element to the entire batch. Listings must also govern query scope, fields, total counts, and pagination metadata.
 
-## 15. Giao dịch và luồng bất đồng bộ qua nhiều dịch vụ
+## 15. Transactions and asynchronous flows across services
 
-Một quyết định Permit tại thời điểm tạo request không phải bằng chứng quyền tồn tại vô thời hạn.
+A Permit at request-creation time does not prove permission persists indefinitely.
 
-Ví dụ:
+Example:
 
 ~~~text
-Lan tạo export job lúc 09:00.
-Grant bị thu hồi lúc 09:05.
-Worker bắt đầu đọc hóa đơn lúc 09:10.
+Lan creates an export job at 09:00.
+Grant is revoked at 09:05.
+Worker starts reading the invoice at 09:10.
 ~~~
 
-Ứng dụng phải chọn ngữ nghĩa rõ ràng:
+The application must choose explicit semantics:
 
-- Worker cần quyền hiện hành tại thời điểm thực hiện.
-- Hoặc job đã được cấp một quyền nhiệm vụ riêng có phạm vi, thời hạn và cơ chế hủy.
+- Either the worker requires live permissions at execution time.
+- Or the job was issued a dedicated task grant with explicit scope, lifetime, and cancellation mechanics.
 
-Không thay lựa chọn đó bằng một field authorized=true trong thông điệp rồi dùng mãi.
+Never replace that design choice with an `authorized=true` field inside a queue message honored forever.
 
-Cần phân biệt command với event:
+Distinguish commands from events:
 
-| Loại thông điệp | Ý nghĩa | Vấn đề quyền cần xét |
+| Message type | Meaning | Authorization questions |
 |---|---|---|
-| Command yêu cầu hành động sau | “Hãy xuất hóa đơn này” | Người yêu cầu hoặc quyền nhiệm vụ còn được phép khi thực hiện không? |
-| Event thông báo việc đã xảy ra | “Hóa đơn đã được phê duyệt và commit” | Nguồn phát có đáng tin cậy, consumer có quyền xử lý và event có hợp lệ không? |
+| Command requesting future action | “Export this invoice” | Is the requester or task authority still permitted at execution time? |
+| Event announcing a completed fact | “Invoice was approved and committed” | Is the producer trusted, is the consumer allowed to process it, and is the event valid? |
 
-Thu hồi quyền sau khi một hóa đơn đã được phê duyệt không tự làm sự kiện lịch sử đó biến mất. Ngược lại, một command còn trong hàng đợi chưa thực hiện có thể cần kiểm tra lại.
+Revoking permission after an invoice was approved does not erase that historical event. Conversely, a queued command not yet executed may need re-verification.
 
-Với thao tác ghi quan trọng, khoảng trống giữa đánh giá và commit phải được xử lý. Nếu dữ liệu quyền và tài nguyên cùng một kho có hỗ trợ phù hợp, có thể ràng buộc bằng version, khóa hoặc transaction. Nếu nằm ở nhiều hệ thống, transaction cục bộ không tự bao phủ toàn bộ đường đi.
+For critical writes, handle the gap between evaluation and commit. When permission data and resources share a supporting store, bind them via versions, locks, or transactions. Across separate systems, local transactions do not cover the whole path.
 
-Ví dụ một luồng phê duyệt rồi thanh toán cần xác định:
+For example, an approval-then-payout flow must specify:
 
-1. Dịch vụ nào quyết định quyền phê duyệt?
-2. Khi nào phê duyệt được coi là đã chấp nhận?
-3. Dịch vụ thanh toán tin bằng chứng nào?
-4. Nếu quyền thay đổi giữa hai bước, thanh toán được tiếp tục hay phải dừng?
-5. Nếu tác động bên ngoài đã xảy ra, có cơ chế bù trừ nào được nghiệp vụ cho phép?
+1. Which service decides approval authority?
+2. When is approval considered accepted?
+3. Which proof does the payout service trust?
+4. If permissions change between steps, does payout proceed or halt?
+5. If external side effects already occurred, what business compensations are allowed?
 
-Những câu hỏi này thuộc hợp đồng nghiệp vụ và nhất quán, không thể giải quyết chỉ bằng một retry PDP.
+These belong to business and consistency contracts and cannot be solved merely by retrying a PDP call.
 
-Truyền thông điệp cũng cần kiểm chứng nguồn, giới hạn phạm vi workload và xử lý idempotent. Quyền của producer được gọi một topic không tự có nghĩa mọi payload producer gửi đều được thực thi như lệnh quản trị.
+Messaging also requires origin verification, workload scoping, and idempotency. Permission to publish to a topic does not mean every payload a producer sends should execute as an administrative command.
 
-## 16. Cô lập tenant và bảo vệ chính hệ thống phân quyền
+## 16. Tenant isolation and protecting the authorization system itself
 
-Một dịch vụ phân quyền dùng chung có thể trở thành nơi tập trung thông tin nhạy cảm về tổ chức, tài nguyên và quan hệ người dùng.
+A shared authorization service can become a concentration point for sensitive organization, resource, and relationship metadata.
 
-Cần kiểm soát riêng các khả năng:
+Control these capabilities separately:
 
-- Hỏi quyền cho một loại tài nguyên.
-- Đọc hoặc liệt kê quan hệ.
-- Tạo, sửa và thu hồi quan hệ.
-- Phát hành hoặc rollback policy.
-- Xem decision log và dữ liệu chẩn đoán.
+- Querying decisions for a resource type.
+- Reading or listing relationships.
+- Creating, editing, and revoking relationships.
+- Publishing or rolling back policies.
+- Viewing decision logs and diagnostics.
 
-Một PEP được hỏi “Lan có được đọc hóa đơn này không?” không mặc nhiên được liệt kê mọi thành viên và mọi tài nguyên trong tenant.
+A PEP allowed to ask “May Lan read this invoice?” should not implicitly be able to enumerate every member and resource in the tenant.
 
-Định danh phải tránh va chạm giữa tenant:
+Identifiers must avoid cross-tenant collisions:
 
 ~~~text
 tenant:acme / invoice:2048
 tenant:beta / invoice:2048
 ~~~
 
-Hai hóa đơn có cùng mã cục bộ vẫn là hai tài nguyên khác nhau. Cache, relation store, API và audit phải cùng tôn trọng ranh giới đó.
+Two invoices with the same local code remain distinct resources. Caches, relation stores, APIs, and audits must all respect that boundary.
 
-Trong một thiết kế cho phép chia sẻ chéo tenant, quan hệ chia sẻ phải có nguồn cấp và policy rõ ràng. Không thể thực hiện bằng việc bỏ điều kiện tenant trên mọi truy vấn.
+In designs allowing cross-tenant sharing, sharing relationships need explicit grant sources and policies. You cannot implement sharing simply by dropping tenant filters on every query.
 
-Giới hạn request và tài nguyên tính toán cũng quan trọng. Một truy vấn đồ thị quá sâu hoặc batch quá lớn có thể làm cạn tài nguyên PDP. Cần giới hạn phù hợp và không chuyển lỗi vượt giới hạn thành Permit.
+Request and compute limits also matter. Deep graph queries or huge batches can exhaust PDP resources. Enforce sensible limits and never turn rate-limit or resource errors into Permits.
 
-Đường quản trị policy cần xác minh nguồn artifact và quyền ghi. Với sidecar local, API nạp policy hoặc cấu hình không nên mở cho client không được phép chỉ vì API đánh giá ở cùng host.
+Policy management paths must verify artifact origin and write rights. For local sidecars, policy-loading or config APIs must not be exposed to unprivileged callers merely because the evaluation API listens on the same host.
 
-Tính tối thiểu của dữ liệu giúp giảm tác động khi log hoặc thành phần quyền bị lộ. Tránh gửi toàn bộ hồ sơ cá nhân, token hoặc nội dung hóa đơn nếu quyết định chỉ cần một số thuộc tính.
+Data minimization limits blast radius if logs or auth components are exposed. Avoid sending full personal profiles, tokens, or invoice contents when decisions need only a handful of attributes.
 
-## 17. Audit phải nối được quyết định với thao tác thực tế
+## 17. Audits must connect decisions to actual operations
 
-Một decision log cho biết PDP đã đánh giá gì. Một enforcement log cho biết PEP đã làm gì. Một business event cho biết nghiệp vụ đã đạt mốc nào.
+A decision log shows what the PDP evaluated. An enforcement log shows what the PEP did. A business event shows what milestone the domain reached.
 
-Ba loại bằng chứng có thể liên kết bằng requestId hoặc traceId, nhưng không nên đồng nhất ý nghĩa.
+These three records can link via `requestId` or `traceId`, without conflating their meanings.
 
 ~~~json
 {
@@ -637,135 +637,134 @@ Ba loại bằng chứng có thể liên kết bằng requestId hoặc traceId, 
 }
 ~~~
 
-Sự kiện minh họa trên không khẳng định client đã tải xong. Tệp có thể đã sẵn sàng nhưng mạng bị lỗi trước khi trả kết quả.
+This illustrative event does not prove the client finished downloading. The file may be ready yet fail over the network before delivery.
 
-Các câu hỏi cần trả lời khi điều tra:
+Questions to answer during investigations:
 
-- PEP nào đã cho thao tác đi tiếp?
-- PDP và policy release nào tạo quyết định?
-- Dữ kiện thuộc tính hoặc quan hệ ở phiên bản nào?
-- Danh tính workload và người dùng thực tế là ai?
-- Nghĩa vụ có được thực hiện không?
-- Có đường quyền khác giải thích Permit không?
-- Quyết định còn hiệu lực tại mốc thao tác cần bảo vệ không?
+- Which PEP let the operation proceed?
+- Which PDP and policy release produced the decision?
+- Which version of attributes or relations was used?
+- Who were the actual workload and user identities?
+- Were obligations executed?
+- Could another grant path explain the Permit?
+- Was the decision still valid when the protected operation occurred?
 
-Các chỉ số hữu ích gồm độ trễ quyết định, tỷ lệ lỗi phụ thuộc, tuổi policy trên instance, độ mới dữ liệu quan hệ và số lần nghĩa vụ không thể thực hiện.
+Useful metrics include decision latency, dependency error rates, policy age across instances, relation freshness, and unfulfillable-obligation rejections.
 
-Nên theo dõi phân phối policy thực tế thay vì chỉ kiểm tra pipeline phát hành thành công. Một artifact đã được xuất bản không chứng minh tất cả PDP đã nạp hoặc có thể dùng nó.
+Monitor actual policy distribution rather than checking only that the publish pipeline succeeded. A published artifact does not prove all PDPs loaded or can evaluate it.
 
-Log phải tránh access token, cookie phiên và dữ liệu nghiệp vụ không cần thiết. Chính việc ai có quyền đối với tài nguyên nào cũng là thông tin cần bảo vệ.
+Logs must avoid access tokens, session cookies, and unnecessary business payloads. Even knowing who has access to which resource is sensitive data to protect.
 
-Nếu một thao tác bắt buộc phải có bằng chứng audit bền vững trước khi thực hiện, cần triển khai hợp đồng đó riêng. Không mặc định một lời gọi log bất đồng bộ trong bộ nhớ đã đáp ứng yêu cầu.
+If an operation requires durable audit proof before execution, implement that contract explicitly. Never assume an asynchronous in-memory log call satisfies durability requirements.
 
-## 18. Kiểm thử theo cả quyết định và đường thực thi
+## 18. Testing both decisions and enforcement paths
 
-| Tình huống | Điều cần xác minh |
+| Scenario | What to verify |
 |---|---|
-| Người dùng hợp lệ, workload hợp lệ, đủ quyền | Chỉ thao tác và tài nguyên được đánh giá được thực hiện |
-| Workload không được gọi backend | Bị chặn dù người dùng có quyền nghiệp vụ |
-| SubjectId hoặc tenantId tự khai | Không thay thế ngữ cảnh đã kiểm chứng |
-| Cùng resourceId ở hai tenant | Không dùng chung cache hoặc quyền |
-| Permit cho read dùng sang export | Bị chặn do khác action |
-| PDP trả Deny | Không phát sinh thao tác được bảo vệ |
-| PDP timeout hoặc sai schema | Không có nhánh cho phép vô điều kiện |
-| Nghĩa vụ chưa được hỗ trợ | Không công bố dữ liệu không đáp ứng policy |
-| PEP cũ nhận policy có output mới | Xử lý đúng hợp đồng tương thích |
-| Instance chưa nạp policy bắt buộc | Không phục vụ như một PDP đã sẵn sàng |
-| Thu hồi quyền rồi cập nhật nội dung | Không dùng quyền cũ để trả nội dung mới ngoài cam kết |
-| Policy rollout lệch phiên bản | Hành vi đúng phạm vi phiên bản được chấp nhận |
-| GraphQL hoặc endpoint quản trị gọi đường khác | Vẫn có điểm thực thi phù hợp |
-| Batch có một phần tử bị từ chối | Ánh xạ kết quả đúng từng tài nguyên |
-| Job chạy sau khi grant hết hiệu lực | Kiểm tra lại hoặc dùng quyền nhiệm vụ hợp lệ |
-| Sự kiện nghiệp vụ đã commit rồi người dùng mất quyền | Xử lý lịch sử theo hợp đồng, không tự đảo ngược sự kiện |
-| Một vùng không đọc được dữ liệu đủ mới | Không cấp quyền bằng bằng chứng ngoài giới hạn |
-| Audit bắt buộc bị lỗi | Tuân thủ yêu cầu bền vững trước tác động |
+| Valid user, valid workload, sufficient rights | Only the evaluated operation and resource execute |
+| Unauthorized workload calls backend | Blocked even if the user holds business permission |
+| Self-asserted `subjectId` or `tenantId` | Does not replace verified context |
+| Same `resourceId` across two tenants | No shared cache or cross-tenant permissions |
+| Permit for `read` reused for `export` | Blocked due to action mismatch |
+| PDP returns Deny | Protected operation produces no side effects |
+| PDP timeout or malformed schema | No unconditional allow branch |
+| Unsupported obligation | Non-compliant data is not released |
+| Old PEP receives policy with new output | Handled per compatibility contract |
+| Instance missing mandatory policy | Does not serve as a ready PDP |
+| Permission revoked before content update | Stale authority does not expose new content beyond contract |
+| Policy rollout version skew | Behavior stays within accepted version bounds |
+| GraphQL or admin endpoint uses another path | Appropriate enforcement point still applies |
+| Batch contains one denied element | Outcomes map accurately per resource |
+| Job runs after grant expires | Re-evaluates or uses valid task authority |
+| Committed business event followed by revocation | History handled per contract without rewriting events |
+| Region cannot read sufficiently fresh data | Does not grant access using out-of-bounds evidence |
+| Mandatory audit write fails | Obeys pre-execution durability requirement |
 
-Kiểm thử policy đơn lẻ giúp xác minh luật nhưng chưa chứng minh complete mediation — mọi đường truy cập đều được kiểm soát. Cần kiểm thử qua các PEP và đường dữ liệu thật.
+Unit-testing policies alone verifies rules, not complete mediation across every access path. Test through real PEPs and data paths.
 
-Có thể dùng các nhóm kiểm thử khác nhau:
+Use distinct test layers:
 
-**Kiểm thử policy:** tổ hợp input và kết quả kỳ vọng.
+**Policy tests:** input combinations and expected outcomes.
 
-**Kiểm thử hợp đồng:** schema, action, nghĩa vụ và phiên bản giữa PEP với PDP.
+**Contract tests:** schemas, actions, obligations, and versions between PEPs and PDPs.
 
-**Kiểm thử tích hợp:** quyết định dẫn tới đúng hành vi trên tài nguyên.
+**Integration tests:** decisions leading to accurate resource behavior.
 
-**Kiểm thử thay đổi trạng thái:** cấp quyền, thu hồi, đổi tenant, đổi owner và policy rollout.
+**State-transition tests:** grants, revocations, tenant switches, owner changes, and policy rollouts.
 
-**Kiểm thử lỗi:** timeout, nguồn thuộc tính mất kết nối, dữ liệu không đủ mới và artifact chưa sẵn sàng.
+**Failure tests:** timeouts, unreachable attribute sources, stale data, and unready artifacts.
 
-Với race condition, điều khiển thứ tự bằng các rào chắn kiểm thử sẽ hữu ích hơn chỉ gửi nhiều request ngẫu nhiên. Với cache và thời gian hết hạn, dùng nguồn thời gian có thể kiểm soát giúp xác minh đúng mốc.
+For race conditions, deterministic barriers are more effective than firing random concurrent requests. For caches and expirations, controllable clocks verify boundary behavior cleanly.
 
-Không chỉ assert rằng ứng dụng đã gọi PDP. Một ứng dụng có thể gọi PDP rồi bỏ qua Deny. Bằng chứng cần là tác động nghiệp vụ có hoặc không có theo kết quả quyền.
+Do not assert merely that the app called the PDP. An app can call the PDP and ignore Deny. Proof requires verifying whether business side effects occurred or were blocked per the decision.
 
-## 19. Phân tích một kiến trúc gặp lỗi vượt quyền
+## 19. Analyzing an architecture with an authorization bypass
 
-Giả sử Gateway kiểm tra Lan đã đăng nhập, ReportService có role export, nhưng Lan vẫn xuất được hóa đơn của tenant beta.
+Suppose the Gateway verifies Lan is logged in, `ReportService` holds an export role, yet Lan still exports an invoice from tenant `beta`.
 
-Hãy lần theo đường quyền:
+Trace the authority path:
 
-1. Role export gắn với Lan hay gắn với workload?
-2. Tenant acme có được kiểm chứng hay chỉ lấy từ request?
-3. ReportService có truyền resourceId do client chọn xuống backend mà không kiểm tra phạm vi không?
-4. InvoiceService có kiểm tra quyền trên từng hóa đơn hoặc một tập dữ liệu được xác định không?
-5. Cache có tenant trong ngữ cảnh không?
-6. ObjectStorage có bảo vệ kết quả đúng người nhận không?
-7. Có một đường tải trực tiếp bỏ qua PEP không?
+1. Is the export role bound to Lan or to the workload?
+2. Was tenant `acme` verified or taken straight from the request?
+3. Did `ReportService` pass a client-chosen `resourceId` downstream without checking scope?
+4. Did `InvoiceService` check rights on each invoice or defined query scope?
+5. Does the cache include tenant in its context key?
+6. Does `ObjectStorage` protect the output for the intended recipient?
+7. Does a direct download path bypass the PEP?
 
-Một nguyên nhân có thể là InvoiceService chỉ kiểm tra ReportService có quyền gọi API export. Workload có quyền hạ tầng, nhưng phạm vi người dùng chưa được áp dụng.
+One likely cause is that `InvoiceService` verified only whether `ReportService` could call the export API. The workload had infrastructure permission, while user scope went unenforced.
 
-Một thiết kế sửa theo yêu cầu nghiệp vụ có thể:
+A fix aligned with business requirements would:
 
-- Giữ kiểm soát workload tại backend.
-- Truyền và kiểm chứng danh tính người yêu cầu.
-- Dựng tenant và metadata từ nguồn server.
-- Kiểm tra action invoice:export trên đúng tài nguyên hoặc phạm vi truy vấn.
-- Gắn quyết định với phiên bản và điều kiện cần thiết.
-- Bảo vệ riêng tệp kết quả và điểm tải.
+- Preserve workload controls at the backend.
+- Propagate and verify the requesting user’s identity.
+- Resolve tenant and metadata from server-side sources.
+- Verify `invoice:export` on the exact resource or query scope.
+- Bind decisions to versions and required conditions.
+- Independently protect result artifacts and download endpoints.
 
-Nếu job được xử lý sau, còn cần giải quyết quyền tại thời điểm chạy. Nếu dữ liệu xuất chứa nhiều hóa đơn, cần kiểm tra cả từng phần tử, tổng số và field được công bố.
+If jobs run asynchronously, also address execution-time authorization. If an export spans multiple invoices, enforce checks across items, counts, and exposed fields.
 
-Kết quả sửa phải được xác minh qua cùng đường export gây lỗi. Thêm một điều kiện trên endpoint xem hóa đơn đơn lẻ chưa chứng minh luồng export đã được bảo vệ.
+Verify the fix through the exact failing export path. Adding a check to the single-invoice view endpoint does not prove the export pipeline is protected.
 
-## 20. Tự kiểm tra kiến thức
+## 20. Knowledge check
 
-**Quản lý policy tập trung có bắt buộc mọi lần đánh giá đều gọi một PDP từ xa không?**
+**Does centralized policy management force every evaluation to call a remote PDP?**
 
-Không. Có thể phân phối policy tới nhiều PDP local rồi thống nhất cách quản trị, phát hành và quan sát.
+No. Policies can be distributed to local PDPs while centralizing governance, publishing, and observability.
 
-**mTLS giữa hai workload có chứng minh người dùng được đọc một hóa đơn không?**
+**Does mTLS between two workloads prove a user can read an invoice?**
 
-Không thể suy ra như vậy. Nó giúp xác thực đường gọi theo cấu hình; quyền trên đối tượng nghiệp vụ cần dữ kiện và policy tương ứng.
+No. It authenticates the call channel per configuration; business object permissions still require corresponding facts and policies.
 
-**Vì sao PDP local vẫn có thể trả quyền cũ?**
+**Why can a local PDP still return stale permissions?**
 
-Policy hoặc dữ liệu thuộc tính, membership và quan hệ mà nó sử dụng có thể chưa cập nhật. Vị trí local chủ yếu thay đổi chi phí và phụ thuộc của đường đánh giá.
+The policies, attributes, memberships, or relationships it reads may be unsynced. Local placement primarily changes latency and transport dependencies.
 
-**Một Permit có được chuyển sang dịch vụ khác dùng tiếp không?**
+**Can a Permit be passed directly to another service for reuse?**
 
-Chỉ khi có hợp đồng và bằng chứng phù hợp cho việc truyền đó. Một object kết quả nội bộ hoặc boolean không tự trở thành credential được mọi backend tin.
+Only with an explicit contract and suitable proof for forwarding. An internal result object or boolean does not automatically become a backend-trusted credential.
 
-**Vì sao không thể dùng policyVersion để đại diện mọi trạng thái quyền?**
+**Why can `policyVersion` alone not represent all permission state?**
 
-Membership, quan hệ, trạng thái phiên và metadata tài nguyên có vòng đời riêng. Policy không đổi nhưng quyền trên một tài nguyên vẫn có thể đã bị thu hồi.
+Memberships, relationships, session state, and resource metadata have independent lifecycles. Policies can remain unchanged while access to a resource is revoked.
 
-**Tại sao lỗi mạng không nên bị ghi đơn thuần là thiếu quyền?**
+**Why should network errors not be logged simply as missing permissions?**
 
-Vì nó che nguyên nhân vận hành và dẫn tới cách khắc phục sai. Cả hai có thể không cấp dữ liệu, nhưng cần phân biệt lý do.
+Because doing so hides operational causes and leads to wrong fixes. Both withhold data, yet their reasons must remain distinct.
 
-## 21. Những điểm cần giữ khi thiết kế
+## 21. Key points to keep in design
 
-Phân quyền phân tán cần một hợp đồng thống nhất về danh tính, tài nguyên, action, dữ kiện và kết quả. Mỗi thành phần phải biết trách nhiệm của mình và giới hạn của bằng chứng nhận được.
+Distributed authorization needs a unified contract for identities, resources, actions, facts, and outcomes. Every component must know its responsibilities and the limits of the evidence it receives.
 
-Vị trí PDP, cách phân phối policy và nguồn dữ liệu phải được lựa chọn cùng yêu cầu độ mới, thời gian thu hồi, độ trễ và khả năng phục vụ. Tối ưu riêng thời gian đánh giá biểu thức không giải quyết được toàn bộ đường quyết định.
+PDP placement, policy distribution, and data sources must be chosen together with freshness, revocation latency, availability, and latency requirements. Optimizing expression evaluation alone does not solve the full decision path.
 
-PEP phải bảo vệ thao tác thật sự, thực hiện nghĩa vụ và ràng buộc quyết định với đúng ngữ cảnh. Các đường nội bộ, luồng bất đồng bộ và điểm tải kết quả cũng cần được kiểm soát theo hợp đồng.
+PEPs must guard real operations, enforce obligations, and bind decisions to exact contexts. Internal calls, asynchronous flows, and artifact-download endpoints must all be controlled per contract.
 
-Audit và kiểm thử phải nối được quyết định với kết quả thực thi. Khi nhiều dịch vụ cùng tham gia, tính đúng đắn nằm ở cách chúng phối hợp, không chỉ ở một policy hoặc một token riêng lẻ.
+Audits and tests must link decisions to actual execution results. Across multiple services, correctness lives in how components coordinate, not solely in one policy or one token.
 
-## Tài liệu tham khảo
+## References
 
-- [NIST SP 800-204B — Attribute-based Access Control for Microservices-based Applications using a Service Mesh](https://csrc.nist.gov/pubs/sp/800/204/b/final): hướng dẫn xác thực và phân quyền trong kiến trúc microservices dùng service mesh.
-- [Open Policy Agent — How to Deploy OPA](https://www.openpolicyagent.org/docs/deploy): vai trò PDP và các lựa chọn triển khai gần ứng dụng hoặc tập trung.
-- [Zanzibar: Google’s Consistent, Global Authorization System — USENIX ATC 2019](https://www.usenix.org/conference/atc19/presentation/pang): tham chiếu về phối hợp nhất quán giữa thay đổi quyền và nội dung được bảo vệ.
-
+- [NIST SP 800-204B — Attribute-based Access Control for Microservices-based Applications using a Service Mesh](https://csrc.nist.gov/pubs/sp/800/204/b/final): guidance on authentication and authorization in service-mesh microservices architectures.
+- [Open Policy Agent — How to Deploy OPA](https://www.openpolicyagent.org/docs/deploy): PDP roles and deployment choices near applications or centralized.
+- [Zanzibar: Google’s Consistent, Global Authorization System — USENIX ATC 2019](https://www.usenix.org/conference/atc19/presentation/pang): reference on causal consistency between permission updates and protected content.

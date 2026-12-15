@@ -1,95 +1,95 @@
-# Những trách nhiệm thuộc Keycloak và trách nhiệm thuộc ứng dụng
+# Responsibilities Belonging to Keycloak vs. Responsibilities Belonging to Applications
 
-Keycloak tập trung việc quản lý danh tính và các luồng đăng nhập, nhưng ứng dụng vẫn phải bảo vệ dữ liệu và hành động nghiệp vụ của chính mình. Ranh giới hợp lý giúp tránh hai lỗi thiết kế: tự viết lại những chức năng danh tính đã có, hoặc cho rằng mọi yêu cầu gửi đến ứng dụng đều an toàn chỉ vì đã triển khai Keycloak.
+Keycloak centralizes identity management and login flows, yet applications must still protect their own data and business actions. A sensible boundary prevents two design mistakes: rewriting identity capabilities that already exist, or assuming every request arriving at an application is safe simply because Keycloak is deployed.
 
-Xét một nền tảng đào tạo có Keycloak, cổng học viên và API quản lý khóa học. Keycloak biết tài khoản nào vừa được xác thực. API biết khóa học nào thuộc tổ chức nào, ai sở hữu khóa học và trạng thái hiện tại có cho phép chỉnh sửa hay không. Hai loại thông tin này cần kết hợp khi xử lý yêu cầu.
+Consider a training platform with Keycloak, a learner portal, and a course management API. Keycloak knows which account just authenticated. The API knows which course belongs to which organization, who owns the course, and whether its current state permits editing. Both kinds of information must be combined when handling a request.
 
-## 1. Bảng phân chia trách nhiệm
+## 1. Responsibility Split Table
 
-| Mối quan tâm | Phía Keycloak và đội quản trị danh tính | Phía ứng dụng và đội phát triển |
+| Concern | Keycloak and identity admin team | Application and development team |
 |---|---|---|
-| Đăng nhập | Điều phối luồng xác thực, yếu tố xác thực, SSO và IdP liên kết theo cấu hình | Khởi tạo và xử lý luồng giao thức bằng thư viện phù hợp; tạo phiên ứng dụng an toàn |
-| Tài khoản | Quản lý hoặc liên kết danh tính, thông tin xác thực và trạng thái tài khoản | Liên kết chủ thể đăng nhập với hồ sơ nghiệp vụ cần thiết |
-| Client và token | Cấu hình client, phát hành token, quản lý khóa ký và thời hạn | Cấu hình đúng client; sử dụng đúng loại token; kiểm tra token ở nơi nhận |
-| Role và group | Quản lý các vai trò, nhóm và ánh xạ claim đã thống nhất | Diễn giải quyền trong ngữ cảnh chức năng và tài nguyên cụ thể |
-| Phân quyền | Có thể lưu chính sách và đưa ra quyết định khi dùng Authorization Services | Bảo đảm quyết định được thực thi trên mọi đường truy cập liên quan |
-| Phiên và logout | Quản lý phiên SSO và xử lý logout theo khả năng giao thức đã cấu hình | Hủy phiên/cookie cục bộ và xử lý thông báo logout nếu được tích hợp |
-| Dữ liệu | Lưu hoặc liên kết dữ liệu danh tính phù hợp | Sở hữu khóa học, giao dịch, đơn hàng, tiến độ học và quy tắc nghiệp vụ |
-| Nhật ký | Ghi các sự kiện danh tính/quản trị theo cấu hình | Ghi sự kiện nghiệp vụ và quyết định truy cập gắn với tài nguyên |
-| Vận hành | Bảo vệ, giám sát, sao lưu và duy trì tính sẵn sàng của dịch vụ danh tính | Bảo vệ, giám sát và duy trì ứng dụng; xử lý đúng các lỗi tích hợp |
+| Login | Orchestrate authentication flows, factors, SSO, and linked IdPs per config | Initiate and handle protocol flows with an appropriate library; create secure app sessions |
+| Accounts | Manage or link identities, credentials, and account status | Link the authenticated principal to the required business profile |
+| Clients and tokens | Configure clients, issue tokens, manage signing keys and lifetimes | Configure clients properly; use the right token type; validate tokens on the receiving side |
+| Roles and groups | Manage roles, groups, and agreed claim mappings | Interpret permissions in the context of specific functions and resources |
+| Authorization | Can store policies and evaluate decisions when using Authorization Services | Ensure decisions are enforced across every relevant access path |
+| Sessions and logout | Manage SSO sessions and handle logout per configured protocol capabilities | Destroy local sessions/cookies and handle logout notifications if integrated |
+| Data | Store or link appropriate identity data | Own courses, transactions, orders, learning progress, and business rules |
+| Logging | Record identity/admin events per configuration | Record business events and resource-level access decisions |
+| Operations | Protect, monitor, back up, and maintain availability of the identity service | Protect, monitor, and maintain applications; handle integration errors properly |
 
-Đây là cách phân công cho hệ thống ví dụ. “Thuộc Keycloak” nghĩa là chức năng được đặt ở dịch vụ danh tính, đồng thời vẫn cần người cấu hình và vận hành đúng. Chức năng xuất hiện trong sản phẩm không có nghĩa là mọi chính sách cần thiết đã được bật hoặc chọn phù hợp.
+This is the division of labor for the example system. "Belonging to Keycloak" means the capability sits in the identity service, while still requiring proper configuration and operation. A feature existing in the product does not mean every needed policy is enabled or configured appropriately.
 
-## 2. Xác thực danh tính không hoàn tất phân quyền nghiệp vụ
+## 2. Identity Authentication Does Not Complete Business Authorization
 
-**Authentication** xác minh danh tính hoặc thông tin xác thực. **Authorization** quyết định chủ thể có được thực hiện một hành động lên tài nguyên trong ngữ cảnh hiện tại hay không.
+**Authentication** verifies an identity or credentials. **Authorization** decides whether a principal may perform an action on a resource in the current context.
 
-Ví dụ, giảng viên An đăng nhập thành công và có role `instructor`. Khi An gửi yêu cầu sửa khóa học 123, API còn phải trả lời:
+For example, instructor An logs in successfully and holds the `instructor` role. When An submits a request to edit course 123, the API must still answer:
 
-- Khóa học 123 có thuộc tổ chức mà An được phép quản lý không?
-- An có được phân công quản lý khóa học này không?
-- Khóa học đã khóa nội dung hoặc đang trong quá trình xét duyệt chưa?
-- Thao tác được yêu cầu là sửa bản nháp, xuất bản hay xóa dữ liệu?
+- Does course 123 belong to an organization An is permitted to manage?
+- Is An assigned to manage this course?
+- Is the course locked for content or currently under review?
+- Is the requested operation editing a draft, publishing, or deleting data?
 
-Những điều kiện này phụ thuộc vào dữ liệu nghiệp vụ. Việc token có chữ ký hợp lệ và chứa một role chỉ cung cấp một phần đầu vào cho quyết định.
+These conditions depend on business data. A token having a valid signature and containing a role provides only one input to the decision.
 
-Một cách biểu diễn độc lập với ngôn ngữ lập trình:
+A language-independent representation:
 
 ```text
 principal = validate_access_token(request.token)
 course = load_course(request.course_id)
 
-require(principal có quyền chỉnh sửa khóa học)
-require(principal được phép truy cập tổ chức của course)
-require(principal là người được phân công hoặc có quyền quản trị phù hợp)
-require(course đang ở trạng thái được phép chỉnh sửa)
+require(principal has permission to edit courses)
+require(principal is permitted to access course's organization)
+require(principal is assigned or has appropriate admin rights)
+require(course is in an editable state)
 
 apply_change(course, request.change)
 record_business_event(principal, course, "course.updated")
 ```
 
-Đoạn giả mã là ví dụ về vị trí trách nhiệm, không phải một thư viện có thể chạy. Trong hệ thống thật, truy vấn và cập nhật còn cần bảo đảm tính nhất quán để trạng thái hoặc quyền không thay đổi bất lợi giữa lúc kiểm tra và lúc ghi.
+This pseudocode illustrates where responsibilities sit, not a runnable library. In real systems, queries and updates must also ensure consistency so state or permissions do not change adversely between check time and write time.
 
-## 3. Chính sách tập trung vẫn cần nơi thực thi
+## 3. Centralized Policies Still Need an Enforcement Point
 
-Keycloak Authorization Services có thể cung cấp nơi quản lý chính sách và đánh giá quyền. Tài liệu phân biệt **Policy Decision Point — PDP**, nơi ra quyết định, với **Policy Enforcement Point — PEP**, nơi chặn hoặc cho phép truy cập. Resource server phải có điểm thực thi thích hợp; chỉ tạo permission trong giao diện quản trị không tự bảo vệ endpoint của ứng dụng. [Keycloak Authorization Services — Architecture](https://www.keycloak.org/docs/latest/authorization_services/#_architecture).
+Keycloak Authorization Services can provide a place to manage policies and evaluate permissions. The documentation distinguishes the **Policy Decision Point — PDP**, where decisions are evaluated, from the **Policy Enforcement Point — PEP**, where access is blocked or allowed. The resource server must have an appropriate enforcement point; merely creating permissions in the admin UI does not protect application endpoints automatically. [Keycloak Authorization Services — Architecture](https://www.keycloak.org/docs/latest/authorization_services/#_architecture).
 
-Có thể chọn đánh giá một phần quyền ở Keycloak hoặc đánh giá trong ứng dụng. Dù chọn phương án nào, cần xác định rõ:
+You can choose to evaluate part of the permissions in Keycloak or evaluate them inside the application. Whichever option you choose, clarify:
 
-1. Chính sách được lưu ở đâu và ai được sửa?
-2. Dữ liệu như tổ chức, chủ sở hữu và trạng thái tài nguyên được cung cấp từ đâu?
-3. Quyết định cho phép/từ chối được thực thi tại điểm nào?
-4. Điều gì xảy ra nếu không lấy được quyết định hoặc dữ liệu đầu vào?
+1. Where are policies stored and who may modify them?
+2. Where is data such as organization, ownership, and resource state provided from?
+3. At which point is the allow/deny decision enforced?
+4. What happens if the decision or input data cannot be retrieved?
 
-Trong ví dụ đào tạo, role `instructor` có thể được quản lý tập trung, còn quan hệ “An được giao khóa học 123” nằm trong cơ sở dữ liệu ứng dụng. Nếu đưa quan hệ đó sang hệ thống chính sách, đội phát triển phải thiết kế đồng bộ và xử lý độ trễ. Không nên tạo hai nguồn chuẩn độc lập rồi mặc định chúng luôn giống nhau.
+In the training example, the `instructor` role can be managed centrally, while the relationship "An is assigned to course 123" lives in the application database. If that relationship is pushed to the policy engine, the team must design synchronization and handle latency. Do not create two independent sources of truth and assume they always stay identical.
 
-## 4. Token do Keycloak cấp phải được bên nhận kiểm tra
+## 4. Tokens Issued by Keycloak Must Be Validated by the Receiver
 
-Token đi qua ranh giới mạng và có thể do một client bị lỗi hoặc một bên không đáng tin gửi tới. API chịu trách nhiệm kiểm tra token theo giao thức và cấu hình tin cậy của mình.
+Tokens cross network boundaries and can be sent by a buggy client or an untrusted party. The API is responsible for validating tokens according to its protocol and trust configuration.
 
-Với JWT access token, các kiểm tra nền tảng gồm chữ ký và thuật toán được chấp nhận, issuer mong đợi, audience phù hợp và thời hạn. API cũng cần kiểm tra scope/role/quyền cần cho yêu cầu. Các điều kiện cụ thể phải theo loại token và profile được triển khai; không được áp một header `typ` duy nhất cho mọi token của mọi nhà cung cấp. [RFC 9068 §4 — kiểm tra JWT access token trong profile của RFC](https://www.rfc-editor.org/rfc/rfc9068.html#section-4).
+For JWT access tokens, baseline checks include the signature and accepted algorithms, expected issuer, appropriate audience, and lifetime. The API must also check the scopes/roles/permissions required for the request. Specific conditions must follow the token type and deployed profile; do not enforce a single `typ` header across every token from every provider. [RFC 9068 §4 — validating JWT access tokens in the RFC profile](https://www.rfc-editor.org/rfc/rfc9068.html#section-4).
 
-Ví dụ, API chỉ tin realm `learning` không nên nhận token từ realm `testing` chỉ vì hai realm chạy trên cùng tên miền. Tương tự, token dành cho API hồ sơ không mặc nhiên dùng được ở API thanh toán.
+For example, an API that trusts only the `learning` realm should not accept tokens from the `testing` realm just because both realms run under the same domain name. Similarly, a token meant for a profile API is not implicitly usable at a payment API.
 
-Phân chia đúng trách nhiệm ở đây là:
+The right separation of responsibilities here is:
 
 ```mermaid
 flowchart LR
-    K[Keycloak phát hành access token] --> C[Client giữ và gửi token]
-    C --> V[API kiểm tra tính hợp lệ]
-    V --> P[Kiểm tra quyền và ngữ cảnh nghiệp vụ]
-    P --> D[Đọc hoặc thay đổi dữ liệu]
+    K[Keycloak issues access token] --> C[Client holds and sends token]
+    C --> V[API validates token]
+    V --> P[Check permissions and business context]
+    P --> D[Read or modify data]
 ```
 
-Keycloak quản lý vòng đời khóa ký; API hoặc thư viện xác thực quản lý việc lấy/cache khóa công khai và xử lý thay đổi khóa theo thiết kế tích hợp. Giải mã phần payload để nhìn thấy JSON chưa phải là xác minh chữ ký.
+Keycloak manages the signing key lifecycle; the API or authentication library manages fetching/caching public keys and handling key rotation per the integration design. Decoding the payload to view JSON is not signature verification.
 
-Kiểm tra ở gateway có thể hỗ trợ bảo vệ chung. Nếu backend có đường truy cập khác, hoặc gateway không biết quyền trên khóa học cụ thể, hệ thống vẫn cần kiểm soát tại vị trí có đủ thông tin và không bị đi vòng.
+Validation at an API gateway can help provide common protection. If the backend has alternative access paths, or the gateway lacks awareness of course-specific permissions, the system still needs enforcement where full context exists and cannot be bypassed.
 
-## 5. Danh tính tập trung, dữ liệu nghiệp vụ có chủ sở hữu riêng
+## 5. Centralized Identity, Separately Owned Business Data
 
-Ứng dụng nên có cách liên kết ổn định từ danh tính đã xác thực tới hồ sơ của mình. Với OIDC, cặp issuer và subject cung cấp ngữ cảnh định danh; email hoặc tên hiển thị có thể thay đổi và cần được xem theo mục đích sử dụng của chúng. OpenID Connect định nghĩa `sub` trong phạm vi issuer. [OpenID Connect Core — ID Token](https://openid.net/specs/openid-connect-core-1_0.html#IDToken).
+An application should maintain a stable link from an authenticated identity to its own profile. With OIDC, the issuer and subject pair provides the identifying context; email or display name can change and should be treated according to their intended purpose. OpenID Connect scopes `sub` within the issuer. [OpenID Connect Core — ID Token](https://openid.net/specs/openid-connect-core-1_0.html#IDToken).
 
-Ví dụ minh họa trong cơ sở dữ liệu ứng dụng:
+Illustrative example in an application database:
 
 ```text
 external_identity
@@ -107,42 +107,42 @@ course_enrollment
   progress_percent: 40
 ```
 
-Tên bảng và định danh trên do ví dụ tự đặt. Mục đích là cho thấy tiến độ học thuộc mô hình dữ liệu đào tạo, trong khi liên kết danh tính giúp tìm đúng chủ thể.
+These table names and identifiers are invented for the example. The point is to show that learning progress belongs to the training data model, while the identity link locates the right principal.
 
-Đưa toàn bộ tiến độ học, giao dịch hoặc danh sách tài nguyên sở hữu vào user attributes/token sẽ tạo sự phụ thuộc cập nhật và kích thước token không cần thiết. Hãy thống nhất dữ liệu nào phục vụ danh tính, dữ liệu nào phải đọc từ nguồn nghiệp vụ khi quyết định truy cập.
+Stuffing all learning progress, transactions, or owned resource lists into user attributes/tokens creates update coupling and unnecessary token bloat. Agree on which data serves identity and which must be read from the business store when making access decisions.
 
-Việc xóa một tài khoản trong Keycloak cũng không tự quyết định phải xóa mọi giao dịch của ứng dụng. Vòng đời hồ sơ, ẩn danh hóa và lưu vết nghiệp vụ cần một quy trình phối hợp riêng theo yêu cầu thực tế của hệ thống.
+Deleting an account in Keycloak also does not automatically determine that all application transactions must be deleted. Profile lifecycles, anonymization, and business audit trails require a coordinated workflow tailored to actual system requirements.
 
-## 6. Phiên SSO, phiên ứng dụng và token là các trạng thái khác nhau
+## 6. SSO Session, App Session, and Tokens Are Distinct States
 
-Keycloak có phiên đăng nhập SSO. Một ứng dụng có thể có cookie và phiên cục bộ riêng. Access token đã phát hành lại có thời hạn và quy tắc kiểm tra của nó. Hành động trên một trạng thái không bảo đảm các trạng thái còn lại lập tức biến mất.
+Keycloak has an SSO login session. An application may have its own local cookie and session. Issued access tokens have their own lifetimes and validation rules. Acting on one state does not guarantee the remaining states vanish immediately.
 
-Keycloak hỗ trợ quản trị phiên và các cơ chế truyền logout tới client theo cấu hình. Ứng dụng phải tích hợp và xử lý cơ chế tương ứng nếu muốn phiên cục bộ kết thúc cùng SSO. [Keycloak Server Administration — Managing user sessions](https://www.keycloak.org/docs/latest/server_admin/#_user-session-management).
+Keycloak supports session administration and mechanisms to propagate logout to clients as configured. Applications must integrate and handle the corresponding mechanism if local sessions are expected to end alongside SSO. [Keycloak Server Administration — Managing user sessions](https://www.keycloak.org/docs/latest/server_admin/#_user-session-management).
 
-Xét tình huống quản trị viên khóa tài khoản An lúc 10:00. Một API chỉ xác minh JWT cục bộ không tự biết thay đổi vừa xảy ra trên máy chủ danh tính. Nếu token vẫn hợp lệ theo các điều kiện mà API kiểm tra, yêu cầu có thể vẫn được chấp nhận trong một khoảng thời gian.
+Consider a scenario where an admin locks An's account at 10:00. An API that only validates JWTs locally does not automatically know about the change that just occurred on the identity server. If the token remains valid under the conditions the API checks, requests may still be accepted for some period.
 
-Hệ thống cần định nghĩa rõ yêu cầu thu hồi: thời gian chấp nhận độ trễ, vòng đời token, việc kiểm tra trạng thái trực tuyến hoặc cơ chế thu hồi bổ sung nếu sử dụng. Không nên mô tả thao tác “logout” như cam kết mọi bản sao token ở mọi dịch vụ đều vô hiệu ngay lập tức.
+The system must clearly define revocation requirements: acceptable delay window, token lifetimes, online status checks, or additional revocation mechanisms if used. Do not describe "logout" as a guarantee that every token copy across every service becomes invalid immediately.
 
-Một ca kiểm thử phối hợp hữu ích là đăng nhập hai ứng dụng, thực hiện logout, rồi kiểm tra riêng phiên SSO, từng phiên ứng dụng và khả năng gọi API bằng token cũ. Kết quả mong đợi phải được ghi trước theo thiết kế đã chọn.
+A useful coordinated test case is logging into two applications, executing logout, and then checking the SSO session, each application session, and API calls using the old token separately. Expected results must be documented upfront according to the chosen design.
 
-## 7. Các vấn đề ứng dụng vẫn phải giải quyết
+## 7. Problems Applications Must Still Solve
 
-Keycloak không xử lý thay ứng dụng những hành vi như truy vấn cơ sở dữ liệu an toàn, kiểm tra dữ liệu đầu vào, ngăn XSS, bảo vệ thao tác dùng cookie khỏi CSRF hoặc kiểm soát upload. Những vấn đề này nằm trên đường xử lý dữ liệu của ứng dụng.
+Keycloak does not handle safe database queries, input validation, XSS prevention, CSRF protection for cookie-authenticated actions, or upload controls on the application's behalf. These concerns sit along the application's data-handling path.
 
-Tương tự, giới hạn thử đăng nhập tại dịch vụ danh tính không thay thế giới hạn lạm dụng một API gửi email hoặc xuất báo cáo. Đó là các tài nguyên, chi phí và mô hình tấn công khác nhau.
+Likewise, login-attempt rate limiting at the identity service does not replace abuse limiting on an email-sending or report-export API. Those involve different resources, costs, and attack models.
 
-Trong tích hợp đăng nhập, hai đội cần thống nhất callback, redirect URI, issuer, audience, loại client và cách bảo vệ thông tin xác thực của client. Secret chỉ có ý nghĩa bảo mật ở nơi có khả năng giữ kín nó; đóng gói một secret vào mã phân phối cho trình duyệt không tạo ra khả năng đó.
+In login integration, both teams must align on callbacks, redirect URIs, issuer, audience, client type, and how client credentials are protected. A secret only has security value where it can be kept confidential; bundling a secret into code distributed to a browser does not provide that capability.
 
-## 8. Phối hợp vận hành và xác định lỗi
+## 8. Operational Coordination and Fault Isolation
 
-| Tình huống | Trách nhiệm điều tra chính |
+| Situation | Primary investigation responsibility |
 |---|---|
-| Tài khoản không vượt qua bước xác thực | Kiểm tra luồng, trạng thái tài khoản và nguồn xác thực ở phía danh tính |
-| Keycloak trả kết quả nhưng callback ứng dụng lỗi | Kiểm tra đồng thời cấu hình client và phần xử lý giao thức của ứng dụng |
-| API từ chối token | So sánh token được gửi, issuer/audience mà API tin cậy, thời gian và khóa xác minh |
-| Người dùng sửa nhầm dữ liệu tổ chức khác | Kiểm tra điểm thực thi quyền và cách truy vấn dữ liệu theo tổ chức |
-| Đăng nhập thành công nhưng không có lịch sử sửa khóa học | Kiểm tra nhật ký nghiệp vụ; sự kiện đăng nhập không thay thế sự kiện thay đổi dữ liệu |
+| Account fails authentication step | Check flow, account status, and authentication source on the identity side |
+| Keycloak returns a result but app callback fails | Check both client configuration and the application's protocol handling |
+| API rejects the token | Compare the sent token, the issuer/audience trusted by the API, clock time, and verification keys |
+| User edits another organization's data by mistake | Check the permission enforcement point and organization-scoped data queries |
+| Login succeeds but no course edit history exists | Check business logs; login events do not replace data-modification events |
 
-Đội vận hành cần biết Keycloak ngừng đáp ứng ảnh hưởng đến đăng nhập mới, refresh token và các quyết định quyền trực tuyến ra sao. Một API kiểm tra JWT cục bộ có thể tiếp tục phục vụ một số yêu cầu bằng token hợp lệ và khóa đã có; điều đó không bảo đảm mọi chức năng ứng dụng vẫn hoạt động.
+The operations team needs to know how Keycloak unavailability impacts new logins, token refreshes, and online permission decisions. An API performing local JWT verification may continue serving some requests using valid tokens and cached keys; that does not guarantee all application features keep working.
 
-Ranh giới trách nhiệm nên được ghi bằng hành vi có thể kiểm tra: ai cấp danh tính, ai xác minh thông điệp, ai quyết định quyền và ai chặn yêu cầu khi bị từ chối. Khi bốn việc này có chủ sở hữu rõ ràng, Keycloak và ứng dụng mới phối hợp thành một cơ chế bảo vệ hoàn chỉnh cho từng chức năng.
+Responsibility boundaries should be written down as verifiable behaviors: who issues identities, who verifies messages, who decides permissions, and who blocks denied requests. When these four duties have clear owners, Keycloak and the application work together as a complete protection mechanism for every feature.

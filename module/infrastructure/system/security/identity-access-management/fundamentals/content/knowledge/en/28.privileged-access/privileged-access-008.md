@@ -1,251 +1,251 @@
-# Session recording trong truy cập đặc quyền
+# Session Recording in Privileged Access
 
-## 1. Session recording ghi lại điều gì?
+## 1. What Does Session Recording Capture?
 
-**Session recording** là việc ghi lại diễn biến của một phiên truy cập để người được phép có thể xem xét sau đó hoặc quan sát trong khi phiên đang diễn ra. Trong quản lý truy cập đặc quyền, bản ghi giúp hiểu một quản trị viên hoặc một bên được ủy quyền đã tương tác với hệ thống đích như thế nào.
+**Session recording** is capturing the activity of an access session so authorized individuals can review it later or observe while the session is in progress. In privileged access management, recordings help show how an administrator or delegated party interacted with a target system.
 
-Tùy loại phiên và cơ chế triển khai, dữ liệu có thể gồm nội dung terminal, lệnh cùng đầu ra, hình ảnh màn hình, sự kiện tương tác, thời điểm kết nối và metadata về danh tính, tài nguyên đích, phê duyệt hoặc lý do truy cập.
+Depending on session type and deployment mechanism, data may include terminal content, commands and outputs, screen visuals, interaction events, connection timestamps, and metadata about identity, target resource, approval, or access reason.
 
-Ví dụ, một kỹ sư được phép bảo trì máy chủ production trong một phiên có kiểm soát. Hệ thống ghi nhận danh tính cá nhân của kỹ sư, account sử dụng trên máy chủ, thời gian bắt đầu và các tương tác mà bộ ghi có thể quan sát. Khi điều tra một thay đổi bất thường, người rà soát có thể đối chiếu bản ghi với audit log của máy chủ và yêu cầu thay đổi đã được duyệt.
+For example, an engineer is authorized to maintain a production server in a controlled session. The system records the engineer's personal identity, the account used on the server, start time, and interactions observable by the recorder. When investigating an unusual change, reviewers can correlate the recording with server audit logs and the approved change request.
 
-Session recording bổ sung khả năng quan sát. Nó không tự cấp quyền, không thay việc xác thực và cũng không bảo đảm mọi hành động diễn ra trong phiên đều hợp lệ.
+Session recording adds observability. It does not by itself grant permissions, replace authentication, nor guarantee every action inside the session is legitimate.
 
-## 2. Phân biệt bản ghi phiên và các loại log khác
+## 2. Distinguishing Session Recordings from Other Log Types
 
-| Nguồn dữ liệu | Thường trả lời câu hỏi nào? | Giới hạn cần nhớ |
-| --- | --- | --- |
-| Log xác thực | Ai đăng nhập, bằng cách nào, thành công hay thất bại? | Không nhất thiết mô tả hành động sau đăng nhập |
-| Log quyết định phân quyền | Yêu cầu nào được cho phép hoặc từ chối theo policy? | Không luôn có toàn bộ ngữ cảnh tương tác |
-| Audit log tại tài nguyên | Hệ thống đã xử lý thao tác gì, với đối tượng nào? | Phụ thuộc mức ghi nhận và khả năng bảo vệ log của tài nguyên |
-| Bản ghi phiên | Người dùng đã thấy hoặc tương tác với điều gì trong phạm vi quan sát? | Có thể không phản ánh đầy đủ mọi hành động bên trong hệ thống |
-| Log vận hành và metric | Dịch vụ thay đổi trạng thái hoặc hiệu năng thế nào? | Không tự xác định người chịu trách nhiệm cho từng thay đổi |
+| Data source | Typical question answered | Limits to remember |
+|---|---|---|
+| Authentication logs | Who signed in, how, and whether it succeeded or failed? | Do not necessarily describe post-login actions |
+| Authorization decision logs | Which requests were allowed or denied per policy? | Do not always hold full interaction context |
+| Target resource audit logs | Which operations did the system process, and on which objects? | Depend on logging level and log protection at the resource |
+| Session recordings | What did the user see or interact with inside the observed scope? | May not reflect every internal system action completely |
+| Operational logs and metrics | How did service state or performance change? | Do not by themselves attribute responsibility for each change |
 
-Một đoạn video cho thấy người quản trị nhấn nút “Save” chưa chứng minh thay đổi đã được lưu thành công. Cần đối chiếu kết quả tại hệ thống đích. Ngược lại, audit log có thể ghi một thay đổi cấu hình nhưng không thể hiện thông báo lỗi hoặc ngữ cảnh mà người dùng đã nhìn thấy trước đó.
+A video clip showing an administrator clicking a "Save" button does not prove the change was saved successfully. Outcomes must be verified at the target system. Conversely, an audit log may record a configuration change without showing error messages or context the user saw beforehand.
 
-Các nguồn này hỗ trợ nhau. Không nên bỏ audit log của cơ sở dữ liệu chỉ vì phiên truy cập cơ sở dữ liệu đã được ghi màn hình.
+These sources complement one another. Do not omit database audit logs merely because database access sessions are screen-recorded.
 
-## 3. Các hình thức ghi phiên
+## 3. Forms of Session Recording
 
-### Ghi terminal
+### Terminal Recording
 
-Bộ ghi có thể lưu luồng văn bản hiển thị, đầu vào và đầu ra qua terminal cùng thông tin thời gian. Người rà soát có thể phát lại diễn biến theo thời gian hoặc tìm kiếm nội dung nếu hệ thống hỗ trợ.
+Recorders can store displayed text streams, terminal input and output, along with timing information. Reviewers can replay events over time or search content if the system supports it.
 
-Luồng terminal không đồng nghĩa một danh sách lệnh đã được thực thi. Người dùng có thể sửa dòng nhập trước khi gửi; shell có thể mở rộng biến; một script có thể thực hiện nhiều thao tác mà nội dung script không xuất hiện trong phiên. Lệnh được nhập cũng có thể thất bại hoặc không bao giờ được thực thi.
+A terminal stream is not synonymous with a list of executed commands. Users may edit an input line before submitting; shells may expand variables; a script may perform many actions whose script body never appears in the session. Entered commands may also fail or never execute.
 
-### Ghi sự kiện lệnh
+### Command Event Recording
 
-Một cơ chế ghi lệnh có thể cung cấp thông tin cấu trúc tốt hơn cho tìm kiếm, nhưng phải biết nó quan sát ở đâu: trên shell, tại hệ điều hành, trong gateway hay ở ứng dụng đích. Mỗi vị trí có phạm vi bao phủ khác nhau.
+A command-logging mechanism can provide better structured data for searching, yet you must know where it observes: in the shell, at the OS, in a gateway, or at the target application. Each placement has different coverage.
 
-Ví dụ, một shell ghi nhận lệnh gọi script không tự chứng minh đã ghi đủ mọi tiến trình con hoặc thao tác mạng mà script tạo ra. Một câu lệnh gọi stored procedure cũng không thể hiện đầy đủ các thay đổi dữ liệu bên trong procedure.
+For example, a shell logging a script invocation does not prove it captured every child process or network operation the script spawned. A command invoking a stored procedure also does not reveal all data changes inside the procedure.
 
-### Ghi màn hình hoặc phiên đồ họa
+### Screen or Graphical Session Recording
 
-Bản ghi có thể lưu khung hình hoặc biểu diễn giao thức đủ để tái hiện màn hình của một phiên quản trị. Hình thức này hữu ích với giao diện đồ họa, nhưng có thể tốn dung lượng và khó tìm kiếm hơn dữ liệu sự kiện có cấu trúc.
+Recordings can capture frames or protocol representations sufficient to reconstruct the screen of an administrative session. This form is useful for graphical interfaces, yet can consume storage and be harder to search than structured event data.
 
-Nội dung trên màn hình có thể chứa dữ liệu khách hàng, secret hoặc thông tin của bên thứ ba. Vì vậy, bản ghi màn hình cần được quản lý như dữ liệu nhạy cảm, không chỉ như một video hỗ trợ kỹ thuật.
+Screen contents may contain customer data, secrets, or third-party information. Therefore, screen recordings must be managed as sensitive data, not merely as technical support videos.
 
-### Ghi phiên qua trình duyệt hoặc ứng dụng
+### Browser or Application Session Recording
 
-Cơ chế có thể ghi tương tác với giao diện quản trị hoặc một tập sự kiện ở ứng dụng. Cần xác định rõ nó có ghi các tab mới, cửa sổ bật lên, thao tác tải tệp, clipboard hoặc kết nối được mở ngoài phiên hay không.
+Mechanisms can record interactions with an administrative UI or a set of application events. Clarify whether it records new tabs, popups, file transfers, clipboard, or connections opened outside the session.
 
-Không có một dạng bản ghi duy nhất bao phủ mọi hành vi. Thiết kế cần ghi rõ phần quan sát được và phần cần kiểm soát hoặc đối chiếu bằng nguồn khác.
+No single recording format covers every behavior. Designs must state what is observable and what needs control or cross-checking via other sources.
 
-## 4. Chọn vị trí ghi và xác định ranh giới tin cậy
+## 4. Choosing Recording Placement and Defining Trust Boundaries
 
-Ba vị trí thường được cân nhắc là máy người dùng, gateway hoặc môi giới truy cập, và máy đích.
+Three placements are commonly considered: the user's machine, a gateway or access broker, and the target host.
 
-| Vị trí | Điểm thuận lợi | Câu hỏi về ranh giới tin cậy |
-| --- | --- | --- |
-| Máy người dùng | Có thể quan sát giao diện người dùng nhìn thấy | Người dùng hoặc mã độc trên máy có thể dừng hay sửa bộ ghi không? |
-| Gateway hoặc bastion | Gắn bản ghi với một đường truy cập tập trung | Có thể kết nối trực tiếp đến đích để đi vòng không? Gateway thực sự thấy nội dung nào? |
-| Máy đích | Có thể gần với sự kiện thực thi | Người có quyền quản trị đích có thể sửa agent hoặc xóa dữ liệu ghi không? |
+| Placement | Advantage | Trust boundary questions |
+|---|---|---|
+| User's machine | Can observe UI seen by the user | Can the user or malware on the host stop or tamper with the recorder? |
+| Gateway or bastion | Ties recording to a centralized access path | Can direct connections to target bypass it? What content does the gateway actually see? |
+| Target host | Can be close to execution events | Can someone with target admin rights tamper with the agent or delete recorded data? |
 
-Một gateway thụ động chỉ nhìn thấy lưu lượng đã mã hóa không mặc nhiên đọc được nội dung phiên. Muốn ghi nội dung, kiến trúc phải có điểm quan sát phù hợp, chẳng hạn môi giới giao thức hoặc thành phần tại endpoint được phép ghi. Thiết kế này vẫn cần bảo vệ mã hóa trên từng chặng và xác thực đúng bên tham gia.
+A passive gateway seeing only encrypted traffic cannot automatically read session contents. To record contents, the architecture needs an appropriate observation point, such as a protocol broker or an endpoint component authorized to record. This design still must protect hop-by-hop encryption and authenticate participants properly.
 
-Đặt recorder trên máy đích nhưng cho người dùng toàn quyền vô hiệu hóa recorder có thể làm mất độ tin cậy của bằng chứng. Đặt recorder tại gateway nhưng vẫn cho phép đăng nhập trực tiếp bằng cùng credential tạo ra một khoảng trống khác.
+Placing a recorder on the target host while giving users full rights to disable the recorder destroys evidence reliability. Placing a recorder at a gateway while still allowing direct login using the same credentials creates another gap.
 
-Vì vậy, cần kiểm soát cả **đường đi của phiên** và **quyền thay đổi cơ chế ghi**. Khi có ngoại lệ truy cập trực tiếp, ngoại lệ phải được nhận diện và có cơ chế quan sát phù hợp, thay vì được coi là đã ghi bởi một gateway mà phiên không hề đi qua.
+Therefore, control both **session routing** and **permissions to alter the recording mechanism**. Where direct access exceptions exist, exceptions must be identified and have appropriate observation rather than being assumed recorded by a gateway the session never traversed.
 
-## 5. Liên kết người dùng, account đích và bản ghi
+## 5. Linking Users, Target Accounts, and Recordings
 
-Một bản ghi có giá trị điều tra cần trả lời được ai đã khởi tạo phiên, họ đại diện cho ai trên tài nguyên và phiên đó gắn với quyết định truy cập nào.
+A recording of investigative value must answer who initiated the session, whom they represented on the resource, and which access decision the session attached to.
 
-Metadata có thể gồm:
+Metadata may include:
 
 ```text
-Session ID: mã định danh duy nhất của phiên trong hệ thống ghi
-Actor: danh tính đã được xác thực ở điểm truy cập
-Target account: account thực sự sử dụng tại hệ thống đích
-Target resource: tài nguyên và môi trường được truy cập
-Access request: mã yêu cầu hoặc phê duyệt nếu có
-Start/end time: thời gian bắt đầu và kết thúc quan sát
-Recording state: trạng thái và mức hoàn chỉnh của bản ghi
-Correlation IDs: định danh để đối chiếu log gateway và tài nguyên
+Session ID: unique identifier of the session in the recording system
+Actor: authenticated identity at the access point
+Target account: account actually used on the target system
+Target resource: accessed resource and environment
+Access request: request or approval ID if applicable
+Start/end time: observation start and end timestamps
+Recording state: status and completeness level of the recording
+Correlation IDs: identifiers to reconcile gateway and resource logs
 ```
 
-Đây là mô tả trường dữ liệu, không phải schema bắt buộc của một sản phẩm. Không đưa mật khẩu, token hoặc private key vào metadata.
+This is a data field description, not a mandatory product schema. Do not include passwords, tokens, or private keys in metadata.
 
-### Khi account đích được dùng chung
+### When the Target Account Is Shared
 
-Nếu nhiều người dùng cùng một account kỹ thuật ở máy đích, hệ thống cần giữ quan hệ giữa danh tính cá nhân ban đầu và từng phiên được môi giới. Việc chỉ ghi `admin` ở mọi bản ghi không đủ phân biệt người thực hiện.
+If multiple people use the same technical account on a target host, the system must preserve the link between the original personal identity and each brokered session. Logging only `admin` on every recording is insufficient to distinguish actors.
 
-Session ID nên được tạo bởi thành phần đáng tin cậy và liên kết với ngữ cảnh xác thực thật. Một trường `actor` do client tự gửi không thể thay cho danh tính đã được xác minh.
+Session IDs should be generated by a trustworthy component and bound to the real authentication context. A client-sent `actor` field cannot substitute for verified identity.
 
-### Khi kết nối bị gián đoạn hoặc được mở lại
+### When Connections Drop or Reopen
 
-Phiên kết nối lại có thể cần bản ghi mới hoặc một segment mới tùy thiết kế. Cần thể hiện rõ quan hệ giữa các phần, không tự ghép chúng thành một luồng liên tục nếu đã có khoảng thời gian không quan sát được.
+Reconnected sessions may require a new recording or a new segment depending on design. Make relationships between parts explicit rather than stitching them into a continuous stream if an unobserved gap occurred.
 
-Thời gian giữa các hệ thống phải được đồng bộ trong giới hạn phù hợp. Dữ liệu nên có thông tin thời gian nhất quán, chẳng hạn timestamp UTC cùng thứ tự sự kiện. Một mốc giờ trên gateway không tự chứng minh máy đích có cùng đồng hồ; khi đối chiếu cần xét sai lệch và độ trễ thu thập.
+Clocks across systems must be synchronized within appropriate bounds. Data should have consistent timing info, such as UTC timestamps with event ordering. A timestamp at the gateway does not prove the target host shares the same clock; reconciliation must account for skew and collection latency.
 
-## 6. Vòng đời của bản ghi
+## 6. Lifecycle of a Recording
 
 ```mermaid
 flowchart LR
-    A[Yêu cầu phiên đặc quyền] --> B[Xác thực và kiểm tra quyền]
-    B --> C[Khởi tạo ghi và gắn Session ID]
-    C --> D[Mở phiên tới tài nguyên]
-    D --> E[Thu thập và chuyển dữ liệu ghi]
-    E --> F[Kết thúc phiên và hoàn tất bản ghi]
-    F --> G[Lưu giữ, rà soát và xử lý hết hạn]
+    A[Privileged session request] --> B[Authenticate and check permissions]
+    B --> C[Initialize recording and attach Session ID]
+    C --> D[Open session to resource]
+    D --> E[Collect and transfer recording data]
+    E --> F[End session and finalize recording]
+    F --> G[Retain, review, and handle expiration]
 ```
 
-Trình tự trên mô tả một thiết kế yêu cầu việc ghi được khởi tạo trước khi cho phép tương tác. Cách thực thi cụ thể phụ thuộc hệ thống và chính sách xử lý lỗi.
+The sequence above describes a design requiring recording initialization before permitting interaction. Specific enforcement depends on the system and error-handling policies.
 
-### Khởi tạo
+### Initialization
 
-Trước khi mở phiên nhạy cảm, kiểm tra bộ ghi, cấu hình đích lưu và khả năng gắn đúng danh tính. Nếu chính sách bắt buộc ghi, việc kiểm tra chỉ rằng tiến trình recorder đang chạy là chưa đủ; cần biết dữ liệu có thể được thu và lưu theo yêu cầu hay không.
+Before opening a sensitive session, check the recorder, storage destination config, and ability to bind the right identity. If policy mandates recording, checking merely that the recorder process is running is insufficient; verify data can actually be captured and stored as required.
 
-### Thu thập
+### Collection
 
-Các phần dữ liệu có thể được truyền liên tục hoặc lưu đệm trong giới hạn. Cần theo dõi phần đã được lưu, phần đang chờ chuyển, mất kết nối và dung lượng bộ đệm. Nếu dùng lưu đệm cục bộ, phải bảo vệ dữ liệu và kiểm soát người có thể xóa hoặc đọc nó.
+Data chunks may be streamed continuously or buffered within limits. Track what has been saved, what is pending transfer, disconnects, and buffer capacity. If local buffering is used, protect the data and control who can delete or read it.
 
-### Kết thúc và hoàn tất
+### Termination and Finalization
 
-Phiên kết nối đã đóng không đồng nghĩa bản ghi đã hoàn tất. Có thể còn dữ liệu chưa tải lên, segment chưa được xác nhận hoặc metadata chưa được chốt.
+A closed connection does not mean the recording is finalized. Unuploaded data, unconfirmed segments, or unsealed metadata may remain.
 
-Nên phân biệt trạng thái như đang ghi, suy giảm, kết thúc nhưng chờ hoàn tất, hoàn chỉnh hoặc không hoàn chỉnh theo mô hình của hệ thống. Không hiển thị một bản ghi thiếu dữ liệu như một phiên đầy đủ chỉ vì đã có tệp video mở được.
+Distinguish states such as recording, degraded, ended-pending-finalization, complete, or incomplete per the system's model. Do not display an incomplete recording as a full session merely because a video file can be opened.
 
-### Lưu giữ và kết thúc vòng đời
+### Retention and End of Lifecycle
 
-Bản ghi được lưu theo thời hạn và mục đích đã xác định. Khi có yêu cầu bảo toàn phục vụ điều tra, cơ chế lưu giữ cần xử lý đúng theo chính sách tổ chức. Khi hết thời hạn, việc xóa cần xét cả bản gốc, bản xuất, bản sao và dữ liệu phụ thuộc trong phạm vi quản lý.
+Recordings are kept per defined retention periods and purposes. When preservation holds for investigations apply, retention mechanisms must handle them per organizational policy. Upon expiration, deletion must cover originals, exports, copies, and dependent data within management scope.
 
-Không có một thời hạn lưu duy nhất phù hợp cho mọi hệ thống. Cần cân bằng nhu cầu điều tra, độ nhạy cảm của nội dung, chi phí lưu trữ và các yêu cầu quản trị dữ liệu được áp dụng.
+No single retention period suits every system. Balance investigative needs, content sensitivity, storage cost, and applicable data governance requirements.
 
-## 7. Bảo vệ tính toàn vẹn và khả năng sử dụng làm bằng chứng
+## 7. Protecting Integrity and Evidentiary Usability
 
-Người có quyền trong phiên không nên đồng thời có khả năng tùy ý sửa hoặc xóa bản ghi của chính mình. Có thể tách quyền quản trị tài nguyên, vận hành recorder, quản lý lưu trữ và rà soát bằng chứng theo mức rủi ro.
+People holding permissions in a session should not simultaneously be able to arbitrarily alter or delete their own recordings. Separate resource administration, recorder operation, storage management, and evidence review commensurate with risk.
 
-Các cơ chế thường được kết hợp gồm:
+Mechanisms commonly combined include:
 
-- Mã hóa khi truyền và khi lưu để giới hạn bên đọc được dữ liệu.
-- Kiểm soát ghi, sửa và xóa tại kho bản ghi.
-- Theo dõi thứ tự, số lượng hoặc trạng thái segment để phát hiện phần thiếu.
-- Hash hoặc chữ ký với metadata được bảo vệ để hỗ trợ phát hiện thay đổi.
-- Audit độc lập cho thao tác xem, tải xuống, xuất hoặc xóa bản ghi.
+- Encryption in transit and at rest to restrict who can read data.
+- Write, modify, and delete controls at the recording repository.
+- Tracking segment order, counts, or statuses to detect missing parts.
+- Hashes or signatures with protected metadata to aid tamper detection.
+- Independent auditing for viewing, downloading, exporting, or deleting recordings.
 
-Hash chỉ có ích nếu giá trị đối chiếu được bảo vệ. Nếu một người sửa cả bản ghi lẫn hash đi kèm mà không để lại dấu vết, việc tính lại hash không phát hiện được sự thay đổi đó.
+A hash is only useful if the reference value is protected. If someone alters both the recording and its accompanying hash without leaving traces, recomputing the hash will not detect that alteration.
 
-Chữ ký có thể hỗ trợ chứng minh rằng một tập byte được ký bởi một khóa nhất định, trong phạm vi tin cậy đối với khóa và quy trình ký. Nó không tự chứng minh mọi nội dung màn hình là sự thật đầy đủ tại máy đích hoặc người đứng trước máy đúng là chủ account.
+Signatures can help show that a set of bytes was signed by a given key within the trust scope of the key and signing process. They do not by themselves prove every screen content reflects full truth on the target host or that the person sitting at the keyboard is the account owner.
 
-Khi xuất bản ghi cho điều tra, cần giữ nguồn, thời điểm xuất, phạm vi segment, người thực hiện và thông tin kiểm tra toàn vẹn phù hợp. Việc chuyển qua nhiều bên mà không theo dõi có thể làm mất khả năng xác định bản nào là nguồn hoặc bản nào đã được xử lý.
+When exporting recordings for investigation, preserve source, export time, segment range, actor, and appropriate integrity-check info. Passing files across parties without tracking can destroy the ability to tell which copy is the source or which has been processed.
 
-## 8. Bảo vệ bí mật và quyền riêng tư trong bản ghi
+## 8. Protecting Secrets and Privacy in Recordings
 
-Bản ghi phiên có thể nhạy cảm hơn log sự kiện thông thường vì nó chứa nội dung mà quản trị viên đã nhìn thấy. Người được phép quản trị máy không mặc nhiên được phép đọc mọi bản ghi chứa dữ liệu của hệ thống khác.
+Session recordings can be more sensitive than standard event logs because they contain content an administrator viewed. Someone permitted to administer a host is not automatically permitted to read every recording containing another system's data.
 
-### Giảm dữ liệu ngay từ nguồn
+### Minimize Data at the Source
 
-Nên tránh để credential xuất hiện trong luồng tương tác khi thiết kế cho phép. Chẳng hạn, một cơ chế môi giới có thể đưa credential tới hệ thống đích mà không hiển thị cho người sử dụng. Tuy nhiên, credential vẫn có thể bị ứng dụng in ra trong một thông báo hoặc bị người dùng yêu cầu hiển thị nếu quyền cho phép.
+Avoid letting credentials appear in the interaction stream when design permits. For instance, a brokering mechanism can supply credentials to the target system without displaying them to the user. Still, credentials might be printed by an application in a message or requested for display if permissions allow.
 
-Không nên kiểm tra khả năng che secret bằng secret production thật. Có thể dùng dữ liệu tổng hợp để xác minh cơ chế hoạt động với terminal, clipboard, thông báo lỗi và các bề mặt liên quan.
+Do not test secret-masking capabilities using real production secrets. Synthetic data can be used to verify mechanisms across terminals, clipboards, error messages, and related surfaces.
 
-### Giới hạn của che nội dung
+### Limits of Content Masking
 
-Che trường mật khẩu ở giao diện không bảo đảm token xuất hiện trong đầu ra của một lệnh cũng được che. Che sau khi ghi cũng không loại bỏ bản gốc nếu bản gốc đã được lưu ở một nơi khác.
+Masking password fields in a UI does not guarantee tokens appearing in command output are also masked. Post-recording masking also does not eliminate originals if originals were stored elsewhere.
 
-Cần biết cơ chế che hoạt động trước khi lưu, trên bản xem hay chỉ trên bản xuất. Nếu có bản gốc không che, quyền truy cập và mục đích giữ bản đó phải được kiểm soát riêng.
+Know whether masking runs before saving, on playback, or only on export. If an unmasked original exists, access permissions and the purpose for keeping that copy must be controlled separately.
 
-Cho người đang bị ghi tự dừng ghi tùy ý có thể làm mất phần nhạy cảm nhất của phiên. Nếu nghiệp vụ cần một khoảng tạm ngừng hoặc khu vực không ghi, cần chính sách rõ ràng, metadata về khoảng trống và cách hạn chế hành động trong thời gian đó. Không được trình bày khoảng trống đã được cho phép như thể đã có quan sát đầy đủ.
+Letting the recorded person pause recording at will can omit the most sensitive parts of a session. If business needs require a pause or unrecorded zone, establish explicit policies, metadata about gaps, and restrictions on actions during that period. Never present authorized gaps as if full observation occurred.
 
-### Kiểm soát người xem
+### Controlling Viewers
 
-Quyền tìm kiếm, xem lại, tải xuống và xóa nên được tách theo nhu cầu. Việc tải bản ghi ra ngoài hệ thống làm tăng số bản sao và có thể làm mất một phần khả năng kiểm soát truy cập sau đó.
+Permissions to search, replay, download, and delete should be separated by need. Downloading recordings outside the system increases copies and can erode subsequent access control.
 
-Mỗi lượt xem hoặc xuất nên có audit phù hợp. Nội dung bản ghi cần được sử dụng đúng mục đích, giới hạn người tiếp cận và thông báo cho người tham gia theo chính sách của tổ chức.
+Every view or export should carry appropriate auditing. Recording contents must be used for intended purposes, limited in audience, and disclosed to participants per organizational policy.
 
-## 9. Xử lý lỗi ghi và các khoảng trống
+## 9. Handling Recording Errors and Gaps
 
-Recorder có thể bị lỗi, kho lưu trữ đầy, mạng bị gián đoạn hoặc một loại tương tác không nằm trong phạm vi hỗ trợ. Chính sách cần quy định hệ thống làm gì trong từng tình huống.
+Recorders can fail, storage can fill up, networks can drop, or an interaction type may fall outside supported coverage. Policies must specify what the system does in each situation.
 
-| Tình huống | Quyết định cần xác định trước |
-| --- | --- |
-| Không khởi tạo được bản ghi | Có từ chối phiên mới hay dùng đường khẩn cấp được quản lý riêng? |
-| Đang ghi nhưng không chuyển được dữ liệu | Có bộ đệm được bảo vệ không, giới hạn dung lượng và thời gian là gì? |
-| Mất khả năng ghi trong phiên | Có chặn tương tác, kết thúc phiên hay cho tiếp tục theo ngoại lệ đã định nghĩa? |
-| Thiếu một segment sau kết thúc | Đánh dấu không hoàn chỉnh và thông báo cho bên nào? |
-| Tải tệp hoặc mở kết nối ngoài kênh ghi | Kiểm soát hoặc đối chiếu bằng cơ chế nào? |
+| Situation | Decision to predefine |
+|---|---|
+| Unable to initialize recording | Deny new session or use a separately managed emergency path? |
+| Recording active but unable to transfer data | Is there a protected buffer, and what are capacity and time limits? |
+| Recording capability lost mid-session | Block interaction, end session, or allow continuing under defined exception? |
+| Missing segment after session ends | Mark incomplete and notify which parties? |
+| File transfer or opening connections outside recorded channel | Which mechanism controls or reconciles? |
 
-Chính sách chặn truy cập khi không thể ghi có thể phù hợp với tài nguyên rất nhạy cảm nhưng cũng ảnh hưởng khả năng xử lý sự cố. Chính sách cho tiếp tục có thể giúp duy trì vận hành nhưng tạo khoảng trống bằng chứng. Cần quyết định theo kịch bản và mức tác động, không âm thầm chuyển giữa hai cách khi có lỗi.
+A policy blocking access when recording fails may suit highly sensitive resources yet impact incident response availability. A policy allowing continuation preserves operations yet leaves an evidence gap. Decide based on scenario and impact level rather than silently switching between the two on failure.
 
-Nếu cho phép tiếp tục theo ngoại lệ, hệ thống cần cảnh báo, lưu metadata về thời điểm mất ghi và giữ được nguồn audit bổ sung khi có thể. Đường khẩn cấp không nên trở thành phương thức thường xuyên để tránh recorder.
+If allowing continuation by exception, the system must alert, store metadata on when recording dropped, and preserve supplementary audit sources where possible. Emergency paths should not become a routine method to avoid the recorder.
 
-Một metric chỉ cho thấy số phiên có tệp ghi chưa đủ. Cần theo dõi tính hoàn chỉnh, độ trễ chuyển dữ liệu, lỗi ghi, phiên không có bản ghi và các trường hợp truy cập ngoài đường được kiểm soát.
+A metric showing only how many sessions have a recording file is insufficient. Track completeness, transfer latency, recording errors, unrecorded sessions, and access outside controlled paths.
 
-## 10. Rà soát và đối chiếu khi điều tra
+## 10. Reviewing and Correlating During Investigations
 
-Một quy trình rà soát có thể bắt đầu từ một thay đổi tại tài nguyên, tìm Session ID hoặc thông tin tương quan, rồi xem bản ghi đúng phạm vi thời gian.
+A review workflow may start from a change at a resource, locate the Session ID or correlation data, and view the recording for the exact time window.
 
-Ví dụ:
+Example:
 
 ```text
-Audit tài nguyên: cấu hình dịch vụ thay đổi lúc T
-    -> xác định principal và mã yêu cầu
-    -> tìm phiên quản trị liên quan
-    -> kiểm tra danh tính gốc, account đích và phê duyệt
-    -> xem các tương tác trước và sau thời điểm T
-    -> đối chiếu kết quả, lỗi và các sự kiện ngoài phiên
+Resource audit: service config changed at T
+    -> identify principal and request ID
+    -> locate related administrative session
+    -> verify original identity, target account, and approval
+    -> review interactions before and after time T
+    -> correlate outcomes, errors, and out-of-session events
 ```
 
-Cần phân biệt thao tác được nhìn thấy, yêu cầu đã gửi và thay đổi thực sự đã xảy ra. Nếu bản ghi chỉ cho thấy một script được gọi, có thể cần thêm audit hệ điều hành hoặc ứng dụng để biết script đã tác động những gì.
+Distinguish observed operations, submitted requests, and changes that actually occurred. If a recording only shows a script being called, OS or application audits may be needed to learn what the script affected.
 
-Quan sát trực tiếp và xem lại sau đó là hai khả năng khác nhau. Một hệ thống cho xem lại chưa chắc hỗ trợ ngắt phiên tức thời; một chức năng ngắt phiên cũng chưa chắc thu hồi mọi token hoặc dừng công việc đã được khởi chạy ở nền.
+Live observation and post-session playback are two different capabilities. A system supporting playback may not support instant session termination; a session-termination feature also may not revoke all tokens or stop jobs already launched in the background.
 
-Nội dung được phát lại cũng cần được xử lý như dữ liệu không đáng tin cậy. Terminal có thể chứa ký tự điều khiển và nội dung do bên đích cung cấp. Công cụ xem nên hiển thị trong môi trường được bảo vệ, tránh tự thực thi lệnh, tự mở liên kết hoặc đưa nội dung nhạy cảm vào clipboard mà không có kiểm soát.
+Replayed content must also be treated as untrusted data. Terminals can contain control characters and target-supplied content. Viewers should render in protected environments, avoiding auto-executing commands, auto-opening links, or placing sensitive content onto clipboards without controls.
 
-Không dùng một bản ghi đơn lẻ để kết luận vượt quá khả năng của nó. Cần kiểm tra mức hoàn chỉnh, nguồn ghi, tính toàn vẹn, sai lệch đồng hồ và các đường truy cập mà recorder không quan sát.
+Do not use a single recording to draw conclusions beyond its capability. Check completeness, recording source, integrity, clock skew, and access paths the recorder does not observe.
 
-## 11. Ví dụ thiết kế cho phiên bảo trì production
+## 11. Design Example for a Production Maintenance Session
 
-Lan cần đổi một cấu hình của dịch vụ production theo yêu cầu đã được duyệt. Lan xác thực bằng danh tính cá nhân, nhận quyền phù hợp trong thời hạn được cấp rồi kết nối qua cổng quản trị.
+Lan needs to change a configuration on a production service per an approved request. Lan authenticates with a personal identity, receives appropriate permissions for the granted duration, and connects via an administrative portal.
 
-Thiết kế minh họa có các thành phần:
+The illustrative design has these components:
 
-| Thành phần | Trách nhiệm |
-| --- | --- |
-| Hệ thống danh tính | Xác minh Lan và các điều kiện xác thực cần thiết |
-| Cơ chế cấp quyền | Giới hạn tài nguyên, hành động và thời gian được phép |
-| Cổng quản trị | Gắn actor, account đích, Session ID và khởi tạo recorder |
-| Kho bản ghi | Lưu nội dung cùng trạng thái hoàn chỉnh và cơ chế bảo vệ |
-| Dịch vụ production | Thực thi quyền và tạo audit về thay đổi thực tế |
-| Người rà soát | Xem bằng chứng theo quyền được cấp, có audit lượt xem |
+| Component | Responsibility |
+|---|---|
+| Identity system | Verifies Lan and required authentication conditions |
+| Authorization mechanism | Restricts allowed resources, actions, and duration |
+| Administrative portal | Attaches actor, target account, Session ID, and initializes recorder |
+| Recording repository | Stores content with completeness status and protective controls |
+| Production service | Enforces permissions and generates audits of actual changes |
+| Reviewer | Views evidence per granted permissions, with view auditing |
 
-Trong phiên, Lan nhìn thấy kết quả thay cấu hình; audit ở dịch vụ ghi trạng thái thành công. Hai nguồn được liên kết bằng metadata đáng tin cậy khi hệ thống hỗ trợ, hoặc được đối chiếu với mức chắc chắn phù hợp nếu không có định danh chung.
+During the session, Lan sees the configuration-change outcome; service audits record a success status. Both sources link via trustworthy metadata when supported by the system, or are reconciled with appropriate confidence if no shared identifier exists.
 
-Nếu mạng chuyển bản ghi bị ngắt, hệ thống thực hiện chính sách đã thiết kế và thể hiện rõ trạng thái suy giảm. Khi phiên đóng, trạng thái chỉ chuyển sang hoàn chỉnh sau khi các phần dữ liệu cần thiết đã được xác nhận. Người quản trị dịch vụ không có quyền tùy ý xóa bản ghi của chính phiên đó.
+If the recording transfer network drops, the system follows its designed policy and clearly displays a degraded state. When the session closes, status transitions to complete only after required data chunks are confirmed. The service administrator does not have arbitrary rights to delete recordings of that very session.
 
-Khi rà soát, nhóm kiểm toán kiểm tra cả hành động trong phiên và sự kiện tại tài nguyên. Họ không suy luận rằng mọi thao tác đều đúng chỉ vì Lan đã đăng nhập thành công hoặc bản ghi phát lại được.
+During review, the audit team examines both session actions and resource events. They do not infer that every operation was proper merely because Lan logged in successfully or the recording plays back.
 
-## 12. Những ngộ nhận cần tránh
+## 12. Misconceptions to Avoid
 
-| Ngộ nhận | Cách hiểu phù hợp |
-| --- | --- |
-| Có bản ghi nghĩa là hành động đã được phê duyệt | Phê duyệt và phân quyền là các kiểm soát riêng |
-| Ghi terminal là ghi đủ mọi lệnh thực thi | Script, tiến trình con và đường đi khác có thể không hiện đầy đủ |
-| Video cho thấy thao tác là đủ chứng minh kết quả | Cần đối chiếu với trạng thái và audit của tài nguyên |
-| Có tệp ghi là phiên đã hoàn chỉnh | Phải kiểm tra segment thiếu, lỗi chuyển và trạng thái hoàn tất |
-| Hash đi kèm bảo đảm không ai sửa được bản ghi | Giá trị đối chiếu và đường tạo bằng chứng cũng cần được bảo vệ |
-| Chỉ cần recorder tại gateway | Cần ngăn hoặc quản lý truy cập đi vòng và biết giới hạn quan sát |
-| Che mật khẩu trên màn hình là hết nguy cơ lộ secret | Secret có thể xuất hiện ở nhiều bề mặt khác hoặc trong bản gốc |
-| Ngắt phiên là thu hồi toàn bộ quyền và token | Cần xử lý riêng credential, phiên khác và công việc đã khởi chạy |
+| Misconception | More accurate understanding |
+|---|---|
+| Having a recording means the action was approved | Approval and authorization are separate controls |
+| Terminal recording captures every executed command | Scripts, child processes, and other paths may not fully appear |
+| Video showing an operation proves the result | Must reconcile with resource state and audits |
+| Having a recording file means the session is complete | Must check missing segments, transfer errors, and finalization status |
+| Accompanying hash guarantees nobody altered the recording | Reference values and evidence generation paths also need protection |
+| Placing a recorder at the gateway is all that is needed | Must block or manage bypass access and know observation limits |
+| Masking passwords on screen eliminates secret exposure risk | Secrets can appear on other surfaces or in unmasked originals |
+| Killing a session revokes all permissions and tokens | Must handle credentials, other sessions, and launched jobs separately |
 
-Session recording hỗ trợ trách nhiệm giải trình khi bản ghi được gắn với danh tính đã xác minh, phản ánh trung thực mức quan sát và được bảo vệ trong toàn bộ vòng đời. Giá trị của nó đến từ khả năng kết hợp với xác thực, phân quyền và audit tại tài nguyên, cùng việc nhận diện rõ những khoảng trống còn tồn tại.
+Session recording supports accountability when recordings are bound to verified identities, faithfully reflect observation scope, and are protected throughout their lifecycle. Its value comes from combining with authentication, authorization, and resource auditing, alongside explicitly recognizing remaining gaps.

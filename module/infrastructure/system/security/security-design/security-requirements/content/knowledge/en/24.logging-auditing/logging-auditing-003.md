@@ -1,152 +1,152 @@
-# Authentication failure — Đặc tả logging và audit cho xác thực thất bại
+# Authentication failure — Logging and auditing specification for failed authentication
 
-## 1. Mục tiêu và phạm vi
+## 1. Purpose and scope
 
-Xác thực thất bại là một kết quả an ninh cần được quan sát có chủ đích. Bản ghi phải giúp xác định **luồng nào thất bại, ở bước nào, theo quyết định nào và với độ tin cậy ra sao**, đồng thời không tạo kho mật khẩu, token hoặc dữ liệu nhận dạng không cần thiết.
+Authentication failure is a security outcome requiring deliberate observation. Records must help determine **which flow failed, at which step, by which decision, and with what confidence**, without creating a store of passwords, tokens, or unnecessary identifying data.
 
-Trong chương **Logging và audit** của module `SECURITY_SECURITY_DESIGN_SECURITY_REQUIREMENTS`, bài học chuyển mục tiêu an toàn thông tin và mô hình đe dọa thành yêu cầu logging, audit và kiểm thử cho các lần xác thực thất bại.
+In the **Logging and Auditing** chapter of the `SECURITY_SECURITY_DESIGN_SECURITY_REQUIREMENTS` module, this lesson translates information security goals and threat models into logging, auditing, and testing requirements for failed authentication attempts.
 
-Phạm vi gồm đăng nhập tương tác, bước xác thực bổ sung, xác minh token và xác thực service khi các luồng đó được đưa vào thiết kế. Bài học tập trung vào bằng chứng về thất bại, sự liên kết với phân quyền, bảo vệ dữ liệu, giám sát và phục hồi. Đây không phải hướng dẫn triển khai một giao thức xác thực cụ thể.
+Scope includes interactive login, additional authentication steps, token verification, and service authentication when those flows are part of the design. The lesson focuses on failure evidence, alignment with authorization, data protection, monitoring, and recovery. It is not an implementation guide for a specific authentication protocol.
 
-Các mã sự kiện, schema, ngưỡng và thời hạn dưới đây thuộc **một hệ thống minh họa**. Nhóm triển khai phải điều chỉnh theo rủi ro, kiến trúc, tải và mục đích sử dụng bằng chứng.
+The event codes, schemas, thresholds, and retention limits below belong to **an illustrative system**. Implementation teams must adapt them based on risk, architecture, load, and evidence usage goals.
 
-## 2. Tình huống xuyên suốt và mô hình đe dọa
+## 2. Running scenario and threat model
 
-Một nền tảng học tập phục vụ nhiều tổ chức. Mỗi tổ chức là một `tenant`. Hệ thống có gateway, dịch vụ xác thực, bộ cung cấp danh tính bên ngoài, bước xác thực bổ sung và kho audit tập trung.
+A learning platform serves multiple organizations, where each organization is a `tenant`. The system has a gateway, an authentication service, external identity providers, additional authentication steps, and a centralized audit store.
 
-Người vận hành muốn phát hiện dò mật khẩu, thử nhiều tài khoản, tấn công phân tán và sự cố của nhà cung cấp danh tính. Nhân viên hỗ trợ cần giải thích sự cố mà không được đọc thông tin xác thực hoặc dữ liệu tenant khác.
+Operators want to detect password guessing, multi-account probing, distributed attacks, and identity provider outages. Support staff need to explain incidents without reading credentials or another tenant's data.
 
-| Mã rủi ro | Tình huống | Hệ quả |
+| Risk ID | Situation | Consequence |
 | --- | --- | --- |
-| R-01 | Không ghi hoặc làm mất kết quả xác thực thất bại | Không phát hiện được chiến dịch hoặc không dựng lại sự cố |
-| R-02 | Ghi mật khẩu, mã dùng một lần, token hoặc cookie | Kho log trở thành nguồn chiếm đoạt tài khoản |
-| R-03 | Coi tên người dùng hoặc claim chưa xác minh là danh tính thật | Gán sai hành vi, khóa hoặc điều tra nhầm người |
-| R-04 | Tin địa chỉ nguồn và metadata do client tự khai | Sai tương quan, né phát hiện hoặc đổ lỗi cho bên khác |
-| R-05 | Log chéo tenant hoặc cho phép đọc nguyên nhân quá chi tiết | Lộ tài khoản, cấu hình và hành vi người dùng |
-| R-06 | Đếm lặp, mất ngữ cảnh bước xác thực hoặc đồng hồ sai | Cảnh báo sai, bỏ sót hoặc tái dựng sai trình tự |
-| R-07 | Lỗi phụ thuộc bị ghi thành sai mật khẩu | Phản ứng vận hành sai và không nhận ra sự cố dịch vụ |
-| R-08 | Tấn công tạo lỗi hàng loạt làm đầy hàng đợi, đĩa hoặc metric | Giảm khả năng sẵn sàng và làm mất bằng chứng |
-| R-09 | Phát lại audit sau phục hồi kích hoạt lại hành động kiểm soát | Khóa nhầm, cảnh báo lặp hoặc thay đổi trạng thái tài khoản sai |
+| R-01 | Failing to log or losing failed authentication outcomes | Unable to detect campaigns or reconstruct incidents |
+| R-02 | Logging passwords, one-time codes, tokens, or cookies | Log store becomes an account-takeover source |
+| R-03 | Treating unverified usernames or claims as real identity | Misattributing behavior, locking or investigating the wrong person |
+| R-04 | Trusting caller-supplied source addresses and metadata | Wrong correlation, detection evasion, or blaming others |
+| R-05 | Cross-tenant logs or exposing overly detailed failure reasons | Leaking accounts, configurations, and user behavior |
+| R-06 | Double-counting, missing step context, or skewed clocks | False alerts, missed detections, or incorrect sequence reconstruction |
+| R-07 | Dependency failures logged as wrong passwords | Misdirected operational response and missed service outages |
+| R-08 | Bulk failure attacks filling queues, disks, or metrics | Reduced availability and loss of evidence |
+| R-09 | Replaying audits after recovery re-triggers control actions | Erroneous lockouts, duplicate alerts, or wrong account state changes |
 
-Một dòng “Login failed” thường không đủ để giải quyết những rủi ro này. Ngược lại, ghi toàn bộ request để có nhiều ngữ cảnh có thể tạo rủi ro nghiêm trọng hơn.
+A single "Login failed" line is usually insufficient to address these risks. Conversely, logging entire requests for extra context can create more severe risks.
 
-## 3. Phân biệt thất bại xác thực với các kết quả liên quan
+## 3. Distinguishing authentication failure from related outcomes
 
-### 3.1. Xác thực và phân quyền
+### 3.1. Authentication and authorization
 
-**Xác thực** xác lập danh tính hoặc mức tin cậy của danh tính. **Phân quyền** quyết định danh tính đó được thực hiện hành động nào với tài nguyên nào.
+**Authentication** establishes an identity or the confidence level of an identity. **Authorization** decides which actions that identity may perform on which resources.
 
-Ví dụ:
+Examples:
 
-- Mật khẩu hoặc bằng chứng không được chấp nhận: thất bại xác thực.
-- Token không được xác minh theo chính sách: thất bại tại bước xác minh token.
-- Danh tính hợp lệ nhưng không có quyền tải bản xuất: từ chối phân quyền.
-- Nhà cung cấp danh tính timeout: không hoàn tất quyết định xác thực.
-- Gateway chặn vì hạn mức trước khi kiểm tra mật khẩu: yêu cầu bị chặn, chưa có kết luận về thông tin xác thực.
+- Password or proof rejected: authentication failure.
+- Token fails policy verification: failure at the token verification step.
+- Valid identity lacking permission to download an export: authorization denial.
+- Identity provider times out: authentication decision could not complete.
+- Gateway blocks due to rate limits before checking password: request blocked; no conclusion about credentials yet.
 
-Gộp tất cả thành “sai mật khẩu” làm sai bằng chứng và các quy tắc phát hiện.
+Lumping all of these into "wrong password" corrupts evidence and detection rules.
 
-### 3.2. Taxonomy minh họa
+### 3.2. Illustrative taxonomy
 
-| Sự kiện hoặc nhóm kết quả | Ý nghĩa | Không được suy ra |
+| Event or outcome group | Meaning | Must not be inferred |
 | --- | --- | --- |
-| `AUTH_CHALLENGE_ISSUED` | Hệ thống yêu cầu thêm bằng chứng | Người dùng đã thất bại xác thực |
-| `AUTHENTICATION_FAILED` | Bước đánh giá bằng chứng đã kết thúc với từ chối | Người nhập tên tài khoản chính là chủ tài khoản |
-| `AUTH_ATTEMPT_BLOCKED` | Bị chính sách chặn trước hoặc ngoài việc đánh giá bằng chứng | Mật khẩu hoặc token chắc chắn sai |
-| `AUTH_DEPENDENCY_UNAVAILABLE` | Thành phần cần thiết không cho phép kết luận | Người dùng cung cấp bằng chứng không hợp lệ |
-| `AUTH_FLOW_CANCELLED` | Luồng kết thúc do hủy theo hợp đồng | Có hành vi tấn công |
-| `AUTHORIZATION_DENIED` | Đã có danh tính nhưng thao tác không được phép | Danh tính chưa xác thực |
-| `AUTHENTICATION_SUCCEEDED` | Điều kiện xác thực của bước hoặc luồng đã đạt | Mọi hành động sau đó đều được phép |
+| `AUTH_CHALLENGE_ISSUED` | System requests additional proof | User has failed authentication |
+| `AUTHENTICATION_FAILED` | Proof evaluation step ended in rejection | Person entering the account name is the account owner |
+| `AUTH_ATTEMPT_BLOCKED` | Blocked by policy before or outside proof evaluation | Password or token is definitely wrong |
+| `AUTH_DEPENDENCY_UNAVAILABLE` | Required component prevented reaching a conclusion | User provided invalid proof |
+| `AUTH_FLOW_CANCELLED` | Flow ended due to cancellation per contract | Attack behavior occurred |
+| `AUTHORIZATION_DENIED` | Identity exists, but operation is not permitted | Identity is unauthenticated |
+| `AUTHENTICATION_SUCCEEDED` | Authentication conditions for the step or flow succeeded | All subsequent actions are permitted |
 
-Danh mục thực tế cần định nghĩa rõ bước hay luồng mà sự kiện mô tả. Không dùng một tên “thành công” cho cả xác minh một yếu tố và hoàn tất toàn bộ yêu cầu xác thực nếu hai mốc đó khác nhau.
+An actual catalog must clearly define whether an event describes a step or a whole flow. Do not use a single "success" name for both verifying one factor and completing all authentication requirements if those two milestones differ.
 
-### 3.3. Lỗi kỹ thuật và kết quả chưa biết
+### 3.3. Technical errors and unknown outcomes
 
-Nếu dịch vụ xác thực đã có thể tạo phiên nhưng phản hồi bị mất, caller chưa biết kết quả. Không tự ghi `AUTHENTICATION_FAILED` chỉ vì caller nhận timeout.
+If the authentication service may have created a session but the response was lost, the caller does not know the outcome. Do not log `AUTHENTICATION_FAILED` merely because the caller received a timeout.
 
-Cần đối soát với nguồn trạng thái có thẩm quyền, giữ tham chiếu luồng và ghi sự kiện bổ sung khi có kết luận. Sự kiện bổ sung liên kết với sự kiện ban đầu; không sửa lịch sử để tạo cảm giác ngay từ đầu đã biết kết quả.
+Reconcile against the authoritative state source, preserve flow references, and append supplementary events once concluded. Supplementary events link to the initial event; do not rewrite history to make it appear the outcome was known from the start.
 
-## 4. Danh tính trong log có mức tin cậy khác nhau
+## 4. Identities in logs carry different trust levels
 
-### 4.1. Ba khái niệm phải tách riêng
+### 4.1. Three concepts that must be separated
 
-| Khái niệm | Nguồn | Cách diễn giải |
+| Concept | Source | Interpretation |
 | --- | --- | --- |
-| Định danh được trình bày | Tên đăng nhập, email hoặc claim do người gọi đưa tới | Dữ liệu chưa chứng minh quyền sở hữu |
-| Tài khoản ứng viên được hệ thống xác định | Tra cứu nội bộ hoặc kết quả có thẩm quyền phù hợp | Có thể là tài khoản bị nhắm tới, chưa chắc là người thực hiện |
-| Principal đã xác thực ở ngữ cảnh hiện hành | Phiên hoặc bằng chứng đã xác minh với mức tin cậy xác định | Có thể dùng trong phạm vi mức tin cậy hiện có |
+| Presented identifier | Login name, email, or claim supplied by caller | Data that does not prove ownership |
+| System-identified candidate account | Internal lookup or matching authoritative result | Likely target account, not necessarily the actor |
+| Authenticated principal in current context | Verified session or proof with defined assurance | Usable within the current assurance scope |
 
-Một người gửi tên “alice” và mật khẩu sai chưa được xác lập là Alice. Log kiểu `actor=alice` có thể làm báo cáo quy kết sai.
+Someone submitting the name "alice" with a wrong password has not been established as Alice. Logs shaped like `actor=alice` can cause misattribution in reports.
 
-Với xác thực bổ sung, có thể tồn tại phiên đã xác thực ở mức trước đó. Khi bước bổ sung thất bại, ghi rõ principal đã xác lập và bước chưa đạt; không nâng mức tin cậy vì đã có phiên cũ.
+With step-up authentication, a session authenticated at a prior level may exist. When the additional step fails, record the established principal and the unmet step clearly; do not elevate assurance because an older session exists.
 
-### 4.2. Quy tắc cho token bị từ chối
+### 4.2. Rules for rejected tokens
 
-Claim trong token chưa xác minh không phải sự thật có thẩm quyền. Không lấy `sub`, `tenant` hoặc `role` từ token sai chữ ký rồi ghi thành principal đã xác thực.
+Claims inside an unverified token are not authoritative facts. Do not extract `sub`, `tenant`, or `role` from a token with an invalid signature and log them as a verified principal.
 
-Nếu cần giữ một phần thông tin phục vụ phân tích, phải phân loại là dữ liệu do người gọi trình bày, giới hạn trường và xem xét rủi ro dữ liệu. Không ghi toàn bộ token hoặc nội dung payload tùy ý.
+If partial information must be retained for analysis, classify it as caller-presented data, restrict fields, and assess data risks. Do not log entire tokens or arbitrary payload contents.
 
-Danh tính service phát sự kiện được xác thực qua kênh tiếp nhận audit cũng không chứng minh người đang đăng nhập đã được xác thực. Đây là hai quan hệ tin cậy khác nhau.
+The service identity emitting an event—authenticated via the audit ingestion channel—also does not prove the logging-in user was authenticated. These are two distinct trust relationships.
 
-### 4.3. Tenant được xác minh và tenant do client gợi ý
+### 4.3. Verified tenant vs. client-suggested tenant
 
-`tenant_ref` chỉ biểu thị phạm vi đã được hệ thống xác lập từ nguồn được tin theo hợp đồng. Tham số tenant do client tự gửi cần được xem là gợi ý chưa tin cho đến khi xác minh.
+`tenant_ref` represents only a scope established by the system from a trusted source per contract. Tenant parameters sent by the client must be treated as untrusted hints until verified.
 
-Sự kiện không được đưa vào vùng tenant khác chỉ vì request hoặc token hỏng tự khai tenant đó. Nếu chưa xác định được phạm vi, dùng kênh tiếp nhận có kiểm soát dành cho sự kiện chưa gán tenant, thay vì đoán một tenant mặc định.
+Events must not be routed into another tenant's partition simply because a request or malformed token claimed that tenant. If scope cannot be determined, use a controlled ingestion channel for unassigned-tenant events rather than guessing a default tenant.
 
-## 5. Tối thiểu hóa dữ liệu mà vẫn tương quan được
+## 5. Minimizing data while preserving correlation
 
-### 5.1. Danh sách dữ liệu cấm trong log thông thường
+### 5.1. Data prohibited in routine logs
 
-Không ghi:
+Do not log:
 
-- Mật khẩu, kể cả mật khẩu sai hoặc một phần của mật khẩu.
-- Mã dùng một lần, mã khôi phục, câu trả lời bí mật hoặc bí mật thiết bị xác thực.
-- Access token, refresh token, session cookie, API key hoặc header xác thực.
-- Toàn bộ body đăng nhập, token payload hoặc phản hồi thô của nhà cung cấp.
-- Liên kết chứa bí mật, chuỗi truy vấn nhạy cảm hoặc dữ liệu thiết bị không cần thiết.
+- Passwords, including incorrect passwords or partial passwords.
+- One-time codes, recovery codes, security answers, or authenticator secrets.
+- Access tokens, refresh tokens, session cookies, API keys, or authorization headers.
+- Full login bodies, token payloads, or raw provider responses.
+- Links containing secrets, sensitive query strings, or unnecessary device data.
 
-Hash mật khẩu được nhập không phải cách hợp lệ để giữ mật khẩu trong log. Dữ liệu đó vẫn có thể hỗ trợ suy đoán hoặc tạo thêm bản sao nhạy cảm.
+Hashing an entered password is not a valid way to keep passwords in logs. Such data can still aid guessing or create extra sensitive copies.
 
-Redaction ở collector là lớp bổ sung. Nguồn phát phải xây sự kiện theo danh sách trường cho phép trước khi dữ liệu tới logger, hàng đợi hoặc tệp tạm.
+Collector redaction is a secondary layer. Emitting sources must construct events from an allowlist of fields before data reaches loggers, queues, or temporary files.
 
-### 5.2. Tham chiếu giả danh cho định danh được trình bày
+### 5.2. Pseudonymous references for presented identifiers
 
-Nếu cần phát hiện nhiều lần thử trên cùng định danh mà không giữ email thô, một lựa chọn là tham chiếu bằng HMAC với khóa được bảo vệ, có scope tenant và phiên bản quy tắc chuẩn hóa.
+If detecting repeated attempts on the same identifier without retaining raw emails is needed, one option is an HMAC reference using a protected key, tenant scope, and normalization rule version.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ```text
 presented_identity_ref =
     HMAC(protected_key, scope || normalized_presented_identifier)
 ```
 
-Trong đó, phép ghép cần có mã hóa rõ ràng để không nhập nhằng các thành phần. Quy tắc chuẩn hóa phải theo hợp đồng định danh của hệ thống; không tùy tiện biến mọi loại tên đăng nhập về chữ thường.
+Concatenation must use unambiguous encoding so components cannot collide. Normalization rules must follow the system's identity contract; do not arbitrarily lowercase every type of username.
 
-Các giới hạn cần ghi rõ:
+Limits to document clearly:
 
-- Hash thuần của email hoặc tên phổ biến dễ bị thử từ điển; không đồng nghĩa ẩn danh.
-- Tham chiếu HMAC vẫn là dữ liệu giả danh có khả năng liên kết và cần bảo vệ.
-- Có cùng tham chiếu chỉ chứng minh dữ liệu trình bày khớp theo quy tắc, không chứng minh tài khoản tồn tại.
-- Đổi khóa hoặc quy tắc chuẩn hóa có thể làm đứt tương quan; cần ghi phiên bản.
-- Không đưa khóa vào log hoặc cấp rộng quyền tính tham chiếu.
-- Không tạo khả năng nối dữ liệu giữa tenant nếu nhu cầu đó chưa được cho phép.
+- Plain hashes of emails or common names are vulnerable to dictionary guessing; they are not anonymous.
+- HMAC references remain linkable pseudonymous data requiring protection.
+- Matching references prove only that presented data matched per rule, not that an account exists.
+- Rotating keys or changing normalization rules can break correlation; record versions.
+- Do not log keys or grant broad permissions to compute references.
+- Do not enable cross-tenant correlation unless that need is explicitly authorized.
 
-Khi cần biết tài khoản nội bộ bị nhắm tới, có thể dùng `account_ref` trong kênh hạn chế nếu được chính sách cho phép và tra cứu đáng tin. Không coi việc có account_ref là bằng chứng người thực hiện sở hữu tài khoản.
+When identifying the targeted internal account is necessary, `account_ref` may be used in a restricted channel if permitted by policy and backed by trusted lookup. Having `account_ref` does not prove the actor owns the account.
 
-### 5.3. Dữ liệu mạng và thiết bị
+### 5.3. Network and device data
 
-Địa chỉ nguồn chỉ đáng tin theo chuỗi proxy và ingress được cấu hình. Không lấy tùy ý giá trị đầu tiên trong header chuyển tiếp do client tự gửi.
+Source addresses are trustworthy only per configured proxy and ingress chains. Do not arbitrarily pick the first value in a client-sent forwarding header.
 
-Nguồn mạng có thể đại diện nhiều người sau NAT, proxy hoặc mạng di động. Địa chỉ giống nhau không chứng minh cùng người; địa chỉ khác nhau không chứng minh người khác.
+A network source may represent many people behind NAT, proxies, or mobile networks. The same address does not prove the same person; different addresses do not prove different people.
 
-Thiết kế cần quyết định có lưu IP thô, tham chiếu mạng hay thuộc tính tổng quát nào, theo nhu cầu điều tra và chính sách dữ liệu. Tham chiếu mạng cũng có giới hạn liên kết, vòng đời khóa và rủi ro riêng tư.
+Designs must decide whether to store raw IPs, network references, or general attributes based on investigation needs and data policy. Network references also carry linkability limits, key lifecycles, and privacy risks.
 
-User-agent và metadata thiết bị là input chưa tin. Giới hạn độ dài, chuẩn hóa ký tự điều khiển và không dùng chúng làm danh tính có thẩm quyền.
+User-agent and device metadata are untrusted inputs. Bound length, sanitize control characters, and do not use them as authoritative identity.
 
-## 6. Schema sự kiện minh họa
+## 6. Illustrative event schema
 
-### 6.1. Một sự kiện từ chối bằng chứng
+### 6.1. A proof rejection event
 
 ```json
 {
@@ -180,326 +180,326 @@ User-agent và metadata thiết bị là input chưa tin. Giới hạn độ dà
 }
 ```
 
-Các mã tham chiếu chỉ là ví dụ. Trong sự kiện này, không có principal đã xác thực và không có account_ref được công khai trong kênh đó. `tenant_ref` giả định đã được xác lập từ ngữ cảnh ingress đáng tin; nếu chưa xác lập thì không điền một giá trị tự khai.
+Reference codes are purely illustrative. In this event, there is no authenticated principal and no `account_ref` disclosed in that channel. `tenant_ref` is assumed established from a trusted ingress context; if unestablished, do not populate a self-declared value.
 
-### 6.2. Trường cốt lõi và trường có điều kiện
+### 6.2. Core and conditional fields
 
-| Trường | Yêu cầu thiết kế | Rủi ro nếu hiểu sai |
+| Field | Design requirement | Risk if misunderstood |
 | --- | --- | --- |
-| `event_id` | Một ID cho một sự kiện logic; giữ nguyên khi truyền lại cùng sự kiện | Đếm lặp do retry chuyển tiếp |
-| `flow_ref` | Liên kết quá trình xác thực gồm nhiều bước | Nhầm challenge với nhiều lần thất bại |
-| `attempt_ref` | Phân biệt một lần gửi bằng chứng hoặc một lần đánh giá đã định nghĩa | Gộp các lần thử khác nhau |
-| `stage` | Tập giá trị kiểm soát theo luồng | Trộn sai mật khẩu với lỗi yếu tố bổ sung |
-| `outcome` | Kết quả tại điểm quan sát | Biến timeout thành từ chối hoặc thành công |
-| `reason_code` | Danh mục nội bộ đã duyệt, không phải message thô | Rò chi tiết hoặc cardinality không giới hạn |
-| `occurred_at` | Thời gian do nguồn có thẩm quyền ghi, với chất lượng đồng hồ được quản lý | Sắp xếp sai trình tự |
-| `ingested_at` | Collector bổ sung theo đồng hồ tiếp nhận | Không phát hiện được sự kiện trễ |
-| `account_ref` | Chỉ khi được xác định đáng tin và kênh được phép giữ | Xác nhận tài khoản hoặc quy kết sai |
-| `source_confidence` | Thể hiện nguồn metadata và mức tin cậy theo hợp đồng | Coi header giả là bằng chứng mạng |
+| `event_id` | One ID per logical event; unchanged on retransmission | Double-counting due to transport retries |
+| `flow_ref` | Links a multi-step authentication process | Confusing challenges with multiple failures |
+| `attempt_ref` | Distinguishes one proof submission or scoped evaluation | Merging distinct attempts |
+| `stage` | Controlled value set per flow | Mixing wrong password with additional-factor errors |
+| `outcome` | Result at the observation point | Turning timeouts into rejections or successes |
+| `reason_code` | Approved internal catalog, not raw messages | Leaking details or unbounded cardinality |
+| `occurred_at` | Time recorded by authoritative source with managed clock quality | Incorrect sequence ordering |
+| `ingested_at` | Added by collector using ingestion clock | Failing to detect delayed events |
+| `account_ref` | Only when reliably identified and channel is authorized | Account enumeration or misattribution |
+| `source_confidence` | Expresses metadata origin and trust level per contract | Treating spoofed headers as network evidence |
 
-Trường tùy chọn vắng mặt cần có ý nghĩa rõ: chưa biết, không áp dụng hoặc chủ động không thu thập. Không điền chuỗi giả “anonymous” vào mọi trường rồi coi là dữ liệu đã xác minh.
+Absent optional fields must have clear semantics: unknown, not applicable, or intentionally not collected. Do not populate fake strings like "anonymous" everywhere and treat them as verified data.
 
-### 6.3. Không tạo mã nguyên nhân tùy ý
+### 6.3. Do not create arbitrary reason codes
 
-Danh mục có thể có `CREDENTIAL_REJECTED`, `ADDITIONAL_FACTOR_REJECTED`, `TOKEN_REJECTED` và các mã kỹ thuật riêng. Không nhúng email, ID tài khoản, token hoặc tên exception vào `reason_code`.
+Catalogs may include `CREDENTIAL_REJECTED`, `ADDITIONAL_FACTOR_REJECTED`, `TOKEN_REJECTED`, and specific technical codes. Do not embed emails, account IDs, tokens, or exception names into `reason_code`.
 
-Mức chi tiết nội bộ cần theo nhu cầu thực tế. Không mặc định phải phân biệt “không có tài khoản” với “sai mật khẩu” trong mọi kênh. Nếu cần cho điều tra, giữ ở kênh hạn chế và không chuyển sự khác biệt đó sang response công khai hoặc dashboard hỗ trợ rộng.
+Internal granularity should match real needs. Do not assume "account does not exist" vs. "wrong password" must be distinguished in every channel. If needed for investigations, keep it in restricted channels and do not pass that distinction to public responses or broad support dashboards.
 
-## 7. Luồng thu thập và ranh giới tin cậy
+## 7. Collection flow and trust boundaries
 
 ```mermaid
 flowchart LR
-    C[Người gọi chưa xác thực] --> G[Ingress xác minh metadata]
-    G --> A[Dịch vụ xác thực]
-    A --> P[Phân loại kết quả]
-    P --> R[Phản hồi công khai]
-    P --> S[Chiếu sự kiện theo danh sách trường]
-    S --> B[Bộ đệm hoặc đường truyền có giới hạn]
-    B --> V[Collector xác minh nguồn và schema]
-    V --> L[Kho sự kiện có phân quyền]
-    L --> D[Phát hiện và điều tra]
-    B --> H[Tín hiệu sức khỏe]
+    C[Unauthenticated caller] --> G[Ingress verifying metadata]
+    G --> A[Authentication service]
+    A --> P[Outcome classifier]
+    P --> R[Public response]
+    P --> S[Allowlisted event projection]
+    S --> B[Bounded buffer or transport]
+    B --> V[Collector verifying source and schema]
+    V --> L[Authorized event store]
+    L --> D[Detection and investigation]
+    B --> H[Health signals]
     V --> H
 ```
 
-### 7.1. Nguồn phát
+### 7.1. Emitting source
 
-Nguồn phát tạo sự kiện từ kết quả có kiểu và các trường được phép. Không truyền nguyên exception, request hoặc đối tượng token cho logger rồi hy vọng chúng không bị tuần tự hóa.
+The source constructs events from typed results and permitted fields. Do not pass raw exceptions, requests, or token objects to a logger hoping they will not be serialized.
 
-Bằng chứng từ nhà cung cấp bên ngoài cần xác minh nguồn, hợp đồng và liên kết luồng trước khi được xem là có thẩm quyền. Một webhook có chữ ký hợp lệ chứng minh kênh nguồn theo cấu hình, không tự chứng minh mọi danh tính trình bày trong nội dung là người đã xác thực.
+Evidence from external providers requires source, contract, and flow-binding verification before being treated as authoritative. A validly signed webhook proves the configured source channel, not that every identity presented in the payload is an authenticated human.
 
 ### 7.2. Collector
 
-Collector xác thực nguồn phát, kiểm tra schema, giới hạn kích thước và phân vùng theo phạm vi đã xác lập. Sự kiện sai không được đi thẳng vào kho tin cậy.
+The collector authenticates emitters, validates schemas, enforces size limits, and partitions by established scope. Invalid events must not go straight into trusted storage.
 
-Nếu cần cách ly sự kiện không hợp lệ, chỉ giữ phần đã làm sạch theo chính sách. Không đặt nguyên payload chứa token vào hàng đợi lỗi để “xử lý sau”.
+If invalid events must be quarantined, retain only policy-sanitized portions. Do not place raw payloads containing tokens into a dead-letter queue to "process later."
 
-### 7.3. Người đọc và hệ thống phát hiện
+### 7.3. Readers and detection systems
 
-Nhóm vận hành có thể cần số liệu tổng hợp. Nhóm điều tra có thể cần bản ghi chi tiết. Nhân viên hỗ trợ chỉ cần phạm vi tenant và chức năng được giao.
+Operations teams may need aggregate counts. Investigation teams may need detailed records. Support staff need only their assigned tenant and function scope.
 
-Quyền đọc log là một quyền truy cập dữ liệu riêng. Nó không được tự suy ra từ quyền đăng nhập nền tảng. Truy vấn, xuất dữ liệu audit và thay đổi quy tắc cần được theo dõi theo mức độ nhạy cảm.
+Log read permission is a distinct data access right. It must not be automatically inferred from platform login permissions. Queries, audit exports, and rule changes must be monitored commensurately with sensitivity.
 
-## 8. Đếm đúng giữa nhiều bước, nhiều nguồn và truyền lại
+## 8. Accurate counting across multiple steps, sources, and retries
 
-### 8.1. Flow, attempt và event không thay thế nhau
+### 8.1. Flow, attempt, and event are not interchangeable
 
-Một luồng đăng nhập có thể có nhiều lần gửi mật khẩu, một challenge bổ sung và nhiều lần gửi bằng chứng tiếp theo. Một attempt có thể sinh sự kiện tại gateway, dịch vụ xác thực và nhà cung cấp danh tính.
+One login flow may involve multiple password submissions, an additional challenge, and multiple subsequent proof submissions. One attempt may generate events at the gateway, authentication service, and identity provider.
 
-Cần định nghĩa:
+Define:
 
-- `flow_ref` liên kết một luồng nghiệp vụ.
-- `attempt_ref` nhận diện một lần đánh giá đã xác định phạm vi.
-- `event_id` nhận diện một sự kiện logic.
-- Nguồn nào có thẩm quyền ghi quyết định cuối cho attempt đó.
-- Những sự kiện nào chỉ bổ sung ngữ cảnh và không được đếm thành thất bại mới.
+- `flow_ref` linking a business flow.
+- `attempt_ref` identifying a scoped evaluation.
+- `event_id` identifying one logical event.
+- Which source has authority to record the final decision for that attempt.
+- Which events only supplement context and must not be counted as new failures.
 
-ID dùng để chống đếm lặp phải được nguồn tin cậy tạo hoặc quản lý. Không cho người gọi tùy ý gắn cùng event_id để làm biến mất các lần thử mới.
+IDs used for deduplication must be generated or managed by a trusted source. Do not let callers supply the same `event_id` arbitrarily to make new attempts disappear.
 
-### 8.2. Truyền lại khác với thử lại xác thực
+### 8.2. Retransmission differs from authentication retry
 
-Nếu collector timeout sau khi đã nhận sự kiện, nguồn phát có thể gửi lại. Cùng sự kiện giữ nguyên event_id và được khử trùng lặp theo phạm vi nguồn.
+If the collector times out after receiving an event, the emitter may retransmit. The same event retains its `event_id` and is deduplicated per source scope.
 
-Nếu người dùng gửi một bằng chứng mới, đó là attempt mới theo hợp đồng, kể cả khi cùng flow. Không dùng cùng event_id cho mọi lần thất bại của một luồng.
+If the user submits new proof, that is a new attempt per contract, even within the same flow. Do not reuse the same `event_id` for all failures in a flow.
 
-Khử trùng lặp theo timestamp hoặc toàn bộ nội dung có thể làm mất sự kiện thật. Hai lần thử khác nhau có thể cùng thời gian, mã nguyên nhân và nguồn mạng.
+Deduplicating by timestamp or full content can drop real events. Two distinct attempts can share the same second, reason code, and network source.
 
-Trong ví dụ, dashboard số lần thất bại dựa trên **quyết định cuối có thẩm quyền theo attempt_ref**, không cộng tất cả sự kiện kỹ thuật của mọi hop.
+In the example, failure-count dashboards rely on **authoritative final decisions per `attempt_ref`**, rather than summing all technical events from every hop.
 
-### 8.3. Thời gian và sự kiện đến trễ
+### 8.3. Timing and late-arriving events
 
-Cần giữ thời gian phát sinh và thời gian tiếp nhận. Đồng hồ nguồn phải được quản lý, có cách nhận biết lệch hoặc chất lượng không đạt.
+Preserve both occurrence time and ingestion time. Source clocks must be managed with ways to detect skew or degraded quality.
 
-Thời gian log không phải bằng chứng tuyệt đối về thứ tự nhân quả. ID luồng, ID attempt, giai đoạn và quan hệ nguồn cần bổ trợ việc tái dựng.
+Log timestamps are not absolute proof of causal ordering. Flow IDs, attempt IDs, stages, and source relationships must assist reconstruction.
 
-Bộ phát hiện cần quy tắc xử lý sự kiện đến muộn và thời gian được phép bổ sung vào cửa sổ. Nếu chạy lại trên dữ liệu lịch sử, phải phân biệt kết quả hồi cứu với cảnh báo trực tiếp; không phát lại mọi hành động như thể tấn công vừa xảy ra.
+Detectors need rules for handling late events and how long windows remain open for updates. When rerunning over historical data, distinguish retrospective results from live alerts; do not replay all actions as if an attack just occurred.
 
-## 9. Độ bền vững, mất log và khả năng sẵn sàng
+## 9. Durability, log loss, and availability
 
-### 9.1. Xác định điểm nhận bền vững
+### 9.1. Defining the durable receipt point
 
-Một lệnh gọi logger trả về chưa chắc có nghĩa sự kiện đã được ghi bền vững. Đặc tả cần chỉ rõ điểm xác nhận: bộ đệm cục bộ được duyệt, hàng đợi bền vững hoặc kho audit.
+A logger call returning does not mean an event was durably written. Specifications must state the confirmation point: flushed local buffer, durable queue, or audit store.
 
-Nếu dùng gửi bất đồng bộ, phải có giới hạn bộ đệm, chính sách truyền lại và cách nhận biết phần chưa chuyển thành công. Bảo đảm của từng bước phải được mô tả riêng.
+If using asynchronous delivery, specify buffer limits, retry policies, and ways to identify undelivered portions. Guarantees at each step must be described separately.
 
-Đối với các sự kiện quyết định cuối thuộc phạm vi audit trong ví dụ, **không sampling**. Log chẩn đoán bổ trợ có thể lấy mẫu theo chính sách. Không dùng trace có sampling làm nguồn duy nhất để đếm thất bại xác thực.
+For final-decision events within the audit scope of the example, **no sampling** applies. Supplementary diagnostic logs may be sampled per policy. Do not use sampled traces as the sole source for counting authentication failures.
 
-### 9.2. Khi đường ghi log lỗi
+### 9.2. When the logging path fails
 
-Kết quả xác thực không được đổi từ từ chối sang cho phép vì ghi log thất bại. Với lần thử bị từ chối, phản hồi vẫn tuân theo quyết định và chính sách thông tin công khai.
+Authentication outcomes must not change from deny to allow because logging failed. For rejected attempts, responses must still follow the decision and public information disclosure policy.
 
-Cần quy định riêng:
+Specify separately:
 
-- Bộ đệm hữu hạn, dữ liệu đã làm sạch và quyền truy cập.
-- Số lần truyền lại, deadline và giới hạn tài nguyên.
-- Tín hiệu sức khỏe và chỉ số mất hoặc chưa rõ độ bao phủ.
-- Cách đánh dấu gap khi không thể chứng minh đã thu đủ.
-- Chủ sở hữu xử lý sự cố pipeline.
+- Finite buffer, sanitized data, and access permissions.
+- Retry counts, deadlines, and resource limits.
+- Health signals and metrics for lost or unknown coverage.
+- Gap marking when complete collection cannot be proven.
+- Incident owner for pipeline failures.
 
-Không suy ra rằng mọi đăng nhập hợp lệ phải bị dừng khi telemetry lỗi. Nếu việc cấp phiên thành công cần audit bền vững như một điều kiện bắt buộc, phải có yêu cầu riêng cho luồng cấp phiên, cùng phân tích tính sẵn sàng.
+Do not infer that all valid logins must halt when telemetry fails. If successful session issuance requires durable auditing as a mandatory precondition, establish a dedicated requirement for the session-issuance flow alongside an availability analysis.
 
-### 9.3. Chống làm đầy log
+### 9.3. Preventing log flooding
 
-Kẻ tấn công có thể tạo lượng lớn request bị từ chối. Pipeline cần giới hạn kích thước sự kiện, tốc độ tiếp nhận, tài nguyên và quyền của nguồn phát.
+Attackers can generate massive volumes of rejected requests. Pipelines require limits on event size, ingestion rate, resources, and emitter permissions.
 
-Chặn request trước khi đánh giá bằng chứng tạo nhóm sự kiện `AUTH_ATTEMPT_BLOCKED` theo hợp đồng, không giả thành nhiều lần “sai mật khẩu”. Chỉ số chặn tổng hợp có thể hỗ trợ bảo vệ tải, nhưng không thay thế âm thầm các bản ghi audit đã cam kết.
+Blocking requests before proof evaluation produces `AUTH_ATTEMPT_BLOCKED` events per contract rather than masquerading as many "wrong password" attempts. Aggregate blocking metrics can assist load protection, but must not silently replace committed audit records.
 
-Nếu quá tải làm mất sự kiện, không báo “không có thất bại” hoặc “đã ghi đủ”. Ghi nhận suy giảm bằng chứng và cảnh báo qua kênh còn hoạt động. Không có thiết kế bộ đệm hữu hạn nào tự bảo đảm lưu vô hạn dữ liệu khi đích ngừng hoạt động vô hạn.
+If overload causes event loss, do not report "zero failures" or "fully recorded." Record evidence degradation and alert via still-functioning channels. No finite buffer design guarantees infinite retention when the destination is down indefinitely.
 
-### 9.4. Chỉ tiêu minh họa
+### 9.4. Illustrative targets
 
-Trong điều kiện tải đã công bố và chất lượng đồng hồ đạt yêu cầu, ít nhất **99% sự kiện quyết định cuối đã được nguồn xác nhận ghi bền vững** xuất hiện trong kho truy vấn trong **60 giây**.
+Under declared load conditions and acceptable clock quality, at least **99% of final-decision events durably confirmed at the source** appear in the query store within **60 seconds**.
 
-Bộ đối soát số lượng và trạng thái chuyển tiếp chạy ít nhất một lần mỗi **5 phút** khi vận hành bình thường. Cần giám sát chính lần đối soát thành công gần nhất.
+Count and delivery-state reconciliation runs at least once every **5 minutes** during normal operations. The timestamp of the latest successful reconciliation itself must be monitored.
 
-Chỉ tiêu này không chứng minh nguồn đã sinh mọi sự kiện cần có, và không đồng nghĩa mọi tấn công được phát hiện trong 60 giây. Độ bao phủ nguồn, độ trễ thu thập và độ trễ phát hiện là ba vấn đề riêng.
+This metric does not prove the source emitted every required event, nor does it mean every attack is detected in 60 seconds. Source coverage, collection latency, and detection latency are three distinct issues.
 
-## 10. Phát hiện bất thường và phản ứng có kiểm soát
+## 10. Anomaly detection and controlled response
 
-### 10.1. Quy tắc cần gắn với ý nghĩa dữ liệu
+### 10.1. Rules must align with data semantics
 
-Các ngưỡng sau chỉ phục vụ thiết kế ví dụ:
+The thresholds below serve only for example design:
 
-| Dấu hiệu | Quy tắc minh họa | Điều phải xem xét |
+| Signal | Illustrative rule | Factors to consider |
 | --- | --- | --- |
-| Nhiều thất bại từ một nguồn mạng | Ít nhất 20 quyết định từ chối trong 5 phút theo source_ref đáng tin | NAT, proxy dùng chung, chất lượng metadata |
-| Một nguồn thử nhiều định danh | Ít nhất 10 presented_identity_ref khác nhau trong 10 phút | Cùng scope, phiên bản khóa và quy tắc chuẩn hóa |
-| Một định danh bị thử từ nhiều nguồn | Ít nhất 8 source_ref trong 10 phút | Định danh trình bày chưa chứng minh tài khoản tồn tại |
-| Lỗi phụ thuộc tăng nhanh | Tăng nhóm AUTH_DEPENDENCY_UNAVAILABLE so với tải luồng | Không quy thành sai mật khẩu hoặc khóa hàng loạt |
-| Thất bại rồi thành công đáng chú ý | Tương quan luồng, tài khoản có thẩm quyền và nguồn theo quy tắc | Không kết luận chiếm tài khoản chỉ từ cùng tên tự khai |
-| Nhiều lần từ chối yếu tố bổ sung | Tăng theo stage và flow, tách challenge/cancel | Có thể do lỗi người dùng, thiết bị hoặc lạm dụng |
+| Many failures from one network source | At least 20 rejection decisions in 5 minutes per trusted `source_ref` | NAT, shared proxies, metadata quality |
+| One source trying many identifiers | At least 10 distinct `presented_identity_ref` in 10 minutes | Same scope, key version, and normalization rules |
+| One identifier tried from many sources | At least 8 `source_ref` in 10 minutes | Presented identifier does not prove account exists |
+| Rapid rise in dependency errors | Rise in `AUTH_DEPENDENCY_UNAVAILABLE` relative to flow load | Do not treat as wrong passwords or bulk lockout |
+| Notable failure-then-success | Correlate flow, authoritative account, and source per rule | Do not conclude takeover solely from same self-declared name |
+| Repeated additional-factor rejections | Rise by stage and flow, separating challenge/cancel | May be user error, device issue, or abuse |
 
-Các quy tắc cần window, cách dedup, nguồn có thẩm quyền và phiên bản quy tắc rõ ràng. Không cộng dữ liệu khác phiên bản tham chiếu rồi giả định mọi giá trị có thể so sánh trực tiếp.
+Rules require clear windows, deduplication methods, authoritative sources, and rule versions. Do not sum data across differing reference key versions and assume all values are directly comparable.
 
-### 10.2. Cảnh báo không phải kết luận danh tính
+### 10.2. Alerts are not identity conclusions
 
-Một cụm sự kiện cho thấy khả năng lạm dụng; nó không tự chứng minh ai thực hiện. Báo cáo cần giữ cách diễn đạt “định danh bị thử”, “nguồn mạng quan sát được” và “principal đã xác thực” đúng với bằng chứng.
+A cluster of events indicates potential abuse; it does not prove who acted. Reports must keep wording such as "attempted identifier," "observed network source," and "authenticated principal" faithful to the evidence.
 
-Khóa tài khoản chỉ dựa trên tên do người chưa xác thực đưa tới có thể trở thành công cụ gây gián đoạn cho nạn nhân. Các hành động như hạn chế, yêu cầu bước bổ sung hoặc khóa cần chính sách riêng, kiểm soát tác động và cơ chế khôi phục.
+Locking accounts solely based on names submitted by unauthenticated callers can become a tool to disrupt victims. Actions like throttling, requiring extra steps, or locking need separate policies, blast-radius controls, and recovery mechanisms.
 
-Quy tắc phát hiện không được tự cấp quyền, thay đổi tenant hoặc biến audit event thành lệnh xác thực. Bản ghi sự cố không phải bằng chứng đăng nhập hợp lệ.
+Detection rules must not grant permissions, switch tenants, or turn audit events into authentication commands. An incident record is not valid login proof.
 
-### 10.3. Metric và dữ liệu chi tiết
+### 10.3. Metrics and detailed data
 
-Metric có thể tổng hợp theo stage, nhóm kết quả, nguồn dịch vụ và các chiều đã duyệt. Không dùng email, presented_identity_ref, request_ref hoặc thông điệp lỗi tùy ý làm nhãn metric không giới hạn.
+Metrics can aggregate by stage, outcome group, service source, and approved dimensions. Do not use emails, `presented_identity_ref`, `request_ref`, or arbitrary error messages as unbounded metric labels.
 
-Các phép tương quan cần cardinality cao nên chạy trong kho sự kiện hoặc hệ thống phù hợp, với quyền và giới hạn tài nguyên. Dashboard tổng hợp cũng cần xem xét nguy cơ suy ra cá nhân từ nhóm quá nhỏ.
+Correlations requiring high cardinality should run in the event store or suitable systems with appropriate permissions and resource limits. Aggregate dashboards must also consider the risk of inferring individuals from tiny cohorts.
 
-## 11. Bảo vệ, lưu giữ và phục hồi bằng chứng
+## 11. Protecting, retaining, and recovering evidence
 
-### 11.1. Quyền đọc, ghi và xuất
+### 11.1. Read, write, and export permissions
 
-Nguồn phát chỉ được gửi sự kiện trong phạm vi được cấp. Người dùng ứng dụng không được ghi đè kho audit bằng một API log tùy ý.
+Emitting sources may only send events within their granted scope. Application users must not overwrite the audit store via an arbitrary log API.
 
-Quyền đọc chi tiết, xuất dữ liệu và quản lý lưu giữ phải được xác định theo nhiệm vụ. Không mặc định quản trị một tenant được xem lỗi xác thực của tenant khác.
+Detailed read, export, and retention management permissions must be defined by duty. Do not assume an administrator of one tenant may view authentication failures of another tenant.
 
-Các truy cập nhạy cảm vào audit và thay đổi quy tắc phát hiện cần được theo dõi. Nếu cơ chế quản trị cho phép sửa hoặc xóa dữ liệu, khả năng đó phải có kiểm soát và bằng chứng riêng.
+Sensitive audit reads and detection-rule changes must be monitored. If administrative mechanisms allow modifying or deleting data, that capability requires separate controls and evidence.
 
-### 11.2. Tính toàn vẹn có giới hạn
+### 11.2. Integrity has boundaries
 
-Bảo vệ đường truyền, xác thực nguồn, quyền ghi tối thiểu, phiên bản schema và cơ chế phát hiện thay đổi đều hỗ trợ độ tin cậy.
+Transport protection, source authentication, least-privilege writes, schema versioning, and tamper-detection mechanisms all support trustworthiness.
 
-Hash hoặc chữ ký có thể hỗ trợ phát hiện sửa đổi khi có mốc tin cậy và khóa được bảo vệ. Chúng không tự chứng minh mọi lần thất bại đã được ghi, không chứng minh nguồn không bị chiếm quyền và không loại bỏ việc bỏ sót trước khi phát sự kiện.
+Hashes or signatures can aid tamper detection when anchored by trust roots and protected keys. They do not prove all failures were recorded, do not prove the source was not compromised, and do not eliminate omissions before event emission.
 
-Cần đối soát với nguồn quyết định, kiểm tra sức khỏe producer và theo dõi gap. Không dùng một biểu tượng “tamper-proof” để thay thế việc mô tả các giả định tin cậy.
+Reconcile against decision sources, check producer health, and track gaps. Do not use a "tamper-proof" badge to replace documenting trust assumptions.
 
-### 11.3. Lưu giữ theo loại dữ liệu
+### 11.3. Retention by data category
 
-Ví dụ kế hoạch nội bộ có thể đặt:
+An illustrative internal plan might set:
 
-| Loại | Thời hạn minh họa | Điều kiện |
+| Category | Illustrative period | Conditions |
 | --- | --- | --- |
-| Sự kiện chi tiết đã tối thiểu hóa | 30 ngày | Quyền điều tra có giới hạn, mục đích rõ |
-| Thông tin chẩn đoán bổ trợ | 7 ngày | Không chứa bí mật, chỉ người được giao truy cập |
-| Số liệu tổng hợp cần thiết | 90 ngày | Kiểm tra khả năng liên kết và mức chi tiết |
-| Message cách ly đã làm sạch | Theo hạn xử lý sự cố được duyệt | Có owner, không giữ vô hạn mặc định |
+| Minimized detailed events | 30 days | Scoped investigation permissions, clear purpose |
+| Supplementary diagnostics | 7 days | Secret-free, restricted to assigned personnel |
+| Essential aggregate metrics | 90 days | Reviewed for linkability and granularity |
+| Sanitized quarantined messages | Per approved incident handling deadline | Assigned owner, not retained indefinitely by default |
 
-Đây là lựa chọn thiết kế ví dụ, không phải thời hạn bắt buộc chung. Chính sách thực tế phải chỉ rõ mục đích, bản sao, backup, cache, chỉ mục và dữ liệu xuất.
+These are illustrative design choices, not universal mandatory deadlines. Actual policies must specify purpose, copies, backups, caches, indexes, and exports.
 
-Xóa sự kiện nhưng giữ bản sao chi tiết ở nơi khác không hoàn tất xử lý hết hạn. Đổi khóa HMAC cũng không tự xóa mọi khả năng liên kết có sẵn trong dữ liệu hoặc bản sao.
+Deleting events while keeping detailed copies elsewhere does not complete expiration. Rotating HMAC keys also does not automatically erase all linkability already present in data or copies.
 
-### 11.4. Phục hồi và phát lại
+### 11.4. Recovery and replay
 
-Trước mở lại pipeline sau phục hồi, kiểm tra checkpoint, phạm vi dedup, phiên bản schema, lịch sử khóa tham chiếu và các quy tắc phát hiện liên quan.
+Before reopening pipelines after recovery, inspect checkpoints, deduplication scopes, schema versions, reference key history, and related detection rules.
 
-Sự kiện cũ giữ nguyên event_id khi truyền lại; không giả thành lần thất bại mới. Sự kiện phục dựng phải nêu nguồn và thời điểm bổ sung. Khoảng không thể khôi phục cần được ghi là gap, không lấp bằng sự kiện bịa.
+Old events retain their `event_id` when retransmitted; do not masquerade as new failures. Recovered events must state provenance and supplementation time. Unrecoverable intervals must be recorded as gaps, not filled with fabricated events.
 
-Phát lại dữ liệu để phân tích không được tự tạo phiên, tăng mức xác thực, mở khóa hoặc khóa tài khoản theo quy tắc thời gian thực. Nếu cần tái xử lý hành động, phải có quy trình và kiểm soát chống lặp riêng.
+Replaying data for analysis must not create sessions, elevate authentication, unlock, or lock accounts under real-time rules. If actions must be reprocessed, dedicated procedures and anti-duplication controls are required.
 
-## 12. Bộ yêu cầu bảo mật có thể kiểm chứng
+## 12. Verifiable security requirements set
 
-Các yêu cầu dưới đây áp dụng cho những luồng xác thực được liệt kê trong phạm vi của nền tảng minh họa.
+The requirements below apply to authentication flows listed within the illustrative platform's scope.
 
-| Mã | Yêu cầu và tiêu chí đo | Rủi ro | Điểm thực thi, chủ sở hữu |
+| ID | Requirement and measurement criteria | Risks | Enforcement point, owner |
 | --- | --- | --- | --- |
-| AF-01 | Mỗi quyết định xác thực cuối thuộc phạm vi có sự kiện theo schema; challenge, blocked, dependency unavailable và authorization denied được phân loại riêng | R-01, R-07 | Dịch vụ xác thực và adapter; nhóm danh tính |
-| AF-02 | Không có mật khẩu, mã dùng một lần, mã khôi phục, token, cookie hoặc body xác thực đầy đủ trong log, buffer và dữ liệu cách ly | R-02 | Projection nguồn, serializer, collector; nhóm nền tảng |
-| AF-03 | Định danh trình bày, account ứng viên và principal đã xác thực có trường và ngữ nghĩa riêng; claim chưa xác minh không trở thành principal | R-03 | Ngữ cảnh xác thực và schema; nhóm danh tính |
-| AF-04 | Tenant và metadata mạng được gán theo nguồn tin cậy đã định nghĩa; dữ liệu tự khai không ghi đè trường có thẩm quyền | R-04, R-05 | Ingress, proxy, collector; nhóm hạ tầng |
-| AF-05 | Tham chiếu định danh có scope, phiên bản khóa và chuẩn hóa rõ; không mặc định dùng email thô hoặc hash thuần làm dữ liệu ẩn danh | R-02, R-03, R-05 | Bộ tạo tham chiếu, quản lý khóa; nhóm dữ liệu |
-| AF-06 | Cùng sự kiện truyền lại không tăng số thất bại; attempt mới vẫn được đếm; nguồn quyết định cuối có thẩm quyền được chỉ rõ | R-06 | Producer, dedup và truy vấn; nhóm audit |
-| AF-07 | Sự kiện quyết định cuối trong phạm vi audit không sampling; điểm nhận bền vững, giới hạn buffer và hành vi khi mất log được công bố | R-01, R-08 | Buffer, đường truyền, kho audit; nhóm nền tảng |
-| AF-08 | Ghi log lỗi không biến từ chối thành cho phép; không retry logger vô hạn hoặc tăng bộ đệm không giới hạn; có tín hiệu suy giảm | R-02, R-08 | Ranh giới xử lý kết quả và health signal; nhóm danh tính |
-| AF-09 | Trong tải công bố, ít nhất 99% sự kiện đã nhận bền vững tại nguồn truy vấn được trong 60 giây; đối soát chạy ít nhất mỗi 5 phút | R-01, R-06 | Pipeline và reconciler; nhóm vận hành |
-| AF-10 | Quy tắc phát hiện ghi rõ stage, window, nguồn, dedup, ngưỡng và giới hạn diễn giải; dữ liệu đến trễ và phát lại có chính sách riêng | R-03, R-06, R-07 | Detector và kho quy tắc; nhóm an ninh vận hành |
-| AF-11 | Truy vấn và xuất audit được phân quyền theo nhiệm vụ, tenant và mức chi tiết; thay đổi quy tắc và truy cập nhạy cảm có bằng chứng | R-05 | Kho audit, dashboard, công cụ hỗ trợ; nhóm quản trị |
-| AF-12 | Phục hồi giữ event_id, phiên bản và lịch sử cần thiết; phát lại không tự kích hoạt hành động trực tiếp hoặc tạo trạng thái xác thực mới | R-06, R-09 | Runbook, replay pipeline; nhóm vận hành |
-| AF-13 | Mỗi nhóm dữ liệu có lịch giữ và xử lý hết hạn cho bản chính, bản sao, chỉ mục, backup và dữ liệu xuất theo chính sách | R-02, R-05 | Kho dữ liệu và vòng đời; nhóm dữ liệu |
-| AF-14 | Response công khai không phản chiếu nguyên nhân nội bộ làm lộ tài khoản; quyền đọc audit không được cấp chỉ vì có request_ref | R-03, R-05 | API đăng nhập, API hỗ trợ; nhóm API và phân quyền |
+| AF-01 | Every in-scope final authentication decision has a schema-compliant event; challenge, blocked, dependency unavailable, and authorization denied are classified separately | R-01, R-07 | Authentication service and adapters; identity team |
+| AF-02 | No passwords, one-time codes, recovery codes, tokens, cookies, or full auth bodies in logs, buffers, or quarantine | R-02 | Source projection, serializer, collector; platform team |
+| AF-03 | Presented identifier, candidate account, and authenticated principal have distinct fields and semantics; unverified claims never become principals | R-03 | Auth context and schema; identity team |
+| AF-04 | Tenant and network metadata assigned per defined trusted sources; self-declared data never overwrites authoritative fields | R-04, R-05 | Ingress, proxy, collector; infrastructure team |
+| AF-05 | Identifier references have explicit scope, key version, and normalization; raw emails or plain hashes not used as anonymous data by default | R-02, R-03, R-05 | Reference generator, key management; data team |
+| AF-06 | Retransmitting the same event does not increase failure counts; new attempts still counted; authoritative final decision source specified | R-06 | Producer, dedup, and queries; audit team |
+| AF-07 | Final-decision events in audit scope are unsampled; durable receipt point, buffer limits, and log-loss behavior declared | R-01, R-08 | Buffer, transport, audit store; platform team |
+| AF-08 | Logging failures never convert deny to allow; no infinite logger retries or unbounded buffers; degradation signals exist | R-02, R-08 | Outcome boundary and health signals; identity team |
+| AF-09 | Under declared load, at least 99% of source-durable events queryable in 60 seconds; reconciliation runs at least every 5 minutes | R-01, R-06 | Pipeline and reconciler; operations team |
+| AF-10 | Detection rules specify stage, window, source, dedup, thresholds, and interpretation limits; late data and replay have separate policies | R-03, R-06, R-07 | Detector and rule store; secops team |
+| AF-11 | Audit queries and exports authorized by duty, tenant, and detail level; rule changes and sensitive access leave evidence | R-05 | Audit store, dashboard, support tools; governance team |
+| AF-12 | Recovery preserves `event_id`, versions, and needed history; replay never auto-triggers live actions or creates new auth states | R-06, R-09 | Runbooks, replay pipeline; operations team |
+| AF-13 | Each data group has retention schedules and expiration handling across primaries, copies, indexes, backups, and exports per policy | R-02, R-05 | Data stores and lifecycle; data team |
+| AF-14 | Public responses do not reflect internal reasons leaking accounts; audit read access not granted solely by possessing `request_ref` | R-03, R-05 | Login API, support API; API and authorization team |
 
-AF-01 cần danh sách luồng cụ thể, như đăng nhập, bước bổ sung và token verification được đưa vào phạm vi. Không thể chứng minh độ bao phủ chỉ bằng một dòng “mọi auth failure đều có log”.
+AF-01 requires a concrete list of flows—such as login, additional steps, and token verification—brought into scope. Coverage cannot be proven by a single line saying "all auth failures are logged."
 
-AF-09 đo độ trễ thu thập trên tập đã ghi bền vững tại nguồn. Cần bằng chứng riêng về độ bao phủ phát sự kiện và gap; chỉ số đẹp không bù được những lần thất bại không hề được ghi.
+AF-09 measures collection latency on events durably written at the source. Separate evidence is needed for event-emission coverage and gaps; good latency metrics do not compensate for failures never logged at all.
 
-AF-13 cần quy trình xử lý ngoại lệ lưu giữ nếu có, với phạm vi và thẩm quyền rõ. Không tự giữ dữ liệu vô hạn vì “có thể cần điều tra”.
+AF-13 requires a retention exception process if applicable, with clear scope and authority. Do not retain data indefinitely "because an investigation might need it."
 
-## 13. Ma trận nghiệm thu và bằng chứng
+## 13. Acceptance and evidence matrix
 
-Dùng tài khoản, token và dữ liệu giả trong môi trường có kiểm soát. Kiểm thử phải quan sát cả phản hồi, phiên được cấp, sự kiện, quyền truy vấn và pipeline.
+Use synthetic accounts, tokens, and data in a controlled environment. Tests must observe responses, issued sessions, events, query permissions, and the pipeline.
 
-| Ca | Điều kiện và thao tác | Kết quả mong đợi | Yêu cầu |
+| Case | Conditions and actions | Expected outcome | Requirement |
 | --- | --- | --- | --- |
-| AT-01 | Tạo sai bằng chứng, challenge, chặn hạn mức, timeout nhà cung cấp và thiếu quyền tài nguyên | Các nhóm được phân loại đúng; không quy hết thành sai mật khẩu | AF-01 |
-| AT-02 | Đưa chuỗi đánh dấu bí mật giả vào password, OTP, token, cookie và body | Không có chuỗi cấm trong log, buffer, collector hoặc dữ liệu cách ly | AF-02 |
-| AT-03 | Gửi tên người dùng của người khác với bằng chứng sai | Chỉ ghi định danh trình bày hoặc tài khoản bị nhắm tới; không xác lập actor là chủ tài khoản | AF-03 |
-| AT-04 | Gửi token sai chữ ký chứa sub, role và tenant giả | Claim không trở thành principal hoặc tenant có thẩm quyền | AF-03, AF-04 |
-| AT-05 | Giả mạo header chuyển tiếp và gợi ý tenant | Trường tin cậy theo cấu hình ingress; không ghi vào tenant tự khai | AF-04 |
-| AT-06 | Cùng định danh ở hai tenant, đổi chuẩn hóa hoặc xoay khóa | Scope và phiên bản rõ; không nối sai hoặc ngầm coi ref là tài khoản tồn tại | AF-05 |
-| AT-07 | Truyền lại cùng event, gửi attempt mới, và nhận event từ nhiều hop | Dedup đúng sự kiện; đếm đúng attempt theo nguồn quyết định có thẩm quyền | AF-06 |
-| AT-08 | Tắt trace sampling rồi tạo thất bại thuộc audit | Sự kiện audit bắt buộc vẫn được thu theo hợp đồng | AF-07 |
-| AT-09 | Collector ngừng hoạt động, buffer đầy và logger lỗi | Từ chối vẫn giữ nguyên, tài nguyên hữu hạn, có tín hiệu suy giảm hoặc gap | AF-07, AF-08 |
-| AT-10 | Tải trong mức công bố và cố ý làm chậm đường truyền | Đo đúng tỷ lệ 60 giây, độ trễ và lần đối soát; không che phần chưa thu đủ | AF-09 |
-| AT-11 | Lệch đồng hồ, event đến trễ và dữ liệu lịch sử được phát lại | Quy tắc xử lý thời gian đúng, không tạo cảnh báo hoặc hành động lặp ngoài hợp đồng | AF-10, AF-12 |
-| AT-12 | Tăng lỗi dependency, riêng biệt với tăng credential rejection | Nhận ra sự cố dịch vụ; không khóa hàng loạt như sai mật khẩu | AF-01, AF-10 |
-| AT-13 | Hỗ trợ tenant A tra event của tenant B hoặc chỉ dùng request_ref | Bị từ chối; không lộ chi tiết nội bộ hoặc dữ liệu tenant khác | AF-11, AF-14 |
-| AT-14 | Khôi phục checkpoint cũ và truyền lại sự kiện | Không tăng đếm sai; không tạo phiên, nâng mức xác thực hoặc kích hoạt khóa trực tiếp | AF-12 |
-| AT-15 | Qua mốc lưu giữ trên dữ liệu thử, kể cả bản sao và chỉ mục | Xử lý theo lịch và bằng chứng; không còn bản chi tiết ngoài chính sách | AF-13 |
-| AT-16 | So sánh tài khoản tồn tại, không tồn tại và các nguyên nhân từ chối nhạy cảm | Thông tin công khai đúng chính sách; log chi tiết chỉ tới đúng người có quyền | AF-14 |
-| AT-17 | Provider hoặc client gửi reason và user-agent chứa CR/LF, chuỗi dài, dữ liệu giả độc hại | Schema, mã hóa và giới hạn được thực thi; không giả mạo dòng log hoặc nổ metric | AF-02, AF-04, AF-08 |
-| AT-18 | Lỗi phản hồi sau khi hệ thống có thể đã tạo phiên | Ghi kết quả chưa biết tại điểm quan sát, đối soát; không tự kết luận thất bại bằng chứng | AF-01, AF-06, AF-12 |
+| AT-01 | Trigger bad proof, challenge, rate limit block, provider timeout, and missing resource permission | Groups classified accurately; not collapsed into wrong password | AF-01 |
+| AT-02 | Inject synthetic secret markers into password, OTP, token, cookie, and body | No prohibited strings in logs, buffers, collector, or quarantine | AF-02 |
+| AT-03 | Submit someone else's username with invalid proof | Records only presented identifier or targeted account; does not establish actor as account owner | AF-03 |
+| AT-04 | Submit invalid-signature token with fake `sub`, `role`, and `tenant` | Claims never become authoritative principal or tenant | AF-03, AF-04 |
+| AT-05 | Spoof forwarding headers and tenant hints | Trusted fields follow ingress config; not written to self-declared tenant | AF-04 |
+| AT-06 | Same identifier in two tenants, normalization change, or key rotation | Scope and version clear; no cross-linking or implicit assumption of account existence | AF-05 |
+| AT-07 | Retransmit same event, send new attempt, and receive multi-hop events | Event deduplicated properly; attempts counted by authoritative decision source | AF-06 |
+| AT-08 | Disable trace sampling then trigger audit-scoped failure | Mandatory audit events still collected per contract | AF-07 |
+| AT-09 | Collector goes down, buffer fills, and logger errors | Denials preserved, resources bounded, degradation or gap signals emitted | AF-07, AF-08 |
+| AT-10 | Load within declared limits and intentionally slowed transport | Accurately measures 60-second ratio, latency, and reconciliation; does not hide gaps | AF-09 |
+| AT-11 | Clock skew, late events, and historical data replay | Time handling rules accurate; no out-of-contract alerts or repeated actions | AF-10, AF-12 |
+| AT-12 | Dependency errors spike separately from credential rejections | Service outage recognized; no mass lockouts as wrong passwords | AF-01, AF-10 |
+| AT-13 | Tenant A support queries Tenant B events or uses only `request_ref` | Denied; no leakage of internal details or cross-tenant data | AF-11, AF-14 |
+| AT-14 | Restore old checkpoint and retransmit events | Does not miscount; creates no sessions, step-ups, or live lockouts | AF-12 |
+| AT-15 | Pass retention boundary on test data, including copies and indexes | Processed per schedule with evidence; no detailed copies outside policy | AF-13 |
+| AT-16 | Compare existing account, non-existent account, and sensitive denial reasons | Public info matches policy; detailed logs reach only authorized readers | AF-14 |
+| AT-17 | Provider or client sends reason and user-agent with CR/LF, long strings, malicious fake data | Schema, encoding, and limits enforced; no forged log lines or metric explosion | AF-02, AF-04, AF-08 |
+| AT-18 | Response fails after system may have created session | Records unknown outcome at observation point and reconciles; does not assume proof failure | AF-01, AF-06, AF-12 |
 
-AT-02 không chỉ tìm trong response. Bí mật có thể đã rơi vào local log, debug trace, hàng đợi lỗi hoặc công cụ hỗ trợ trước khi collector làm sạch.
+AT-02 does not look solely in responses. Secrets may already have entered local logs, debug traces, dead-letter queues, or support tools before collector sanitization.
 
-AT-16 cần kiểm tra cả body, mã phản hồi, header và các kênh thuộc mô hình đe dọa. Kiểm thử theo thời gian cần tập mẫu, tải và phương pháp định trước; một cặp request không đủ kết luận.
+AT-16 must inspect bodies, status codes, headers, and threat-model channels. Timing tests require predefined sample sets, loads, and methodology; one pair of requests is insufficient.
 
-Bằng chứng nên gồm sự kiện đã làm sạch, thống kê theo attempt, trạng thái phiên kiểm thử, kết quả truy vấn quyền và báo cáo độ trễ. Không đưa dữ liệu xác thực thật vào bộ bằng chứng.
+Evidence should include sanitized events, per-attempt statistics, test session states, permission query results, and latency reports. Do not include real authentication data in evidence packages.
 
-## 14. Vận hành và xử lý sự cố
+## 14. Operations and incident handling
 
-### 14.1. Những câu hỏi hệ thống phải trả lời được
+### 14.1. Questions the system must answer
 
-Khi thấy một đợt thất bại tăng, nhóm vận hành cần biết:
+When seeing a failure spike, operations needs to know:
 
-1. Có thật sự tăng quyết định từ chối hay chỉ tăng timeout hoặc lượng challenge?
-2. Số liệu đã dedup và theo đúng nguồn có thẩm quyền chưa?
-3. Định danh nào chỉ do người gọi trình bày, tài khoản nào được xác định nội bộ?
-4. Nguồn mạng có đáng tin không, có NAT hoặc proxy dùng chung không?
-5. Pipeline có gap, trễ hoặc thay đổi khóa tham chiếu không?
-6. Có thành công liên quan nào đã được xác minh và có cần điều tra tiếp không?
+1. Did rejection decisions actually increase, or only timeouts or challenges?
+2. Are metrics deduplicated and following the authoritative source?
+3. Which identifiers were merely caller-presented, and which accounts were internally identified?
+4. Are network sources trustworthy, or are NAT/shared proxies involved?
+5. Does the pipeline have gaps, lag, or reference key changes?
+6. Are there related verified successes requiring further investigation?
 
-Không kết luận “người dùng A tấn công” từ một chuỗi request tự khai tên A. Báo cáo phải diễn đạt đúng chất lượng bằng chứng.
+Do not conclude "user A is attacking" from a string of requests self-declaring name A. Reports must accurately reflect evidence quality.
 
-### 14.2. Khi mất bằng chứng
+### 14.2. When evidence is lost
 
-Xác định giai đoạn mất: nguồn không phát, buffer không ghi, truyền không tới, collector từ chối, kho chưa lập chỉ mục hay truy vấn sai.
+Identify the stage of loss: source did not emit, buffer failed to write, transport failed to deliver, collector rejected, store unindexed, or query incorrect.
 
-Giữ các checkpoint, số lượng quyết định từ nguồn và thông tin sức khỏe còn lại. Khôi phục phần có căn cứ; đánh dấu gap không thể chứng minh. Không tạo sự kiện giả để làm khớp dashboard.
+Preserve remaining checkpoints, source decision counts, and health signals. Recover substantiated portions; mark unprovable gaps. Do not fabricate events to make dashboards match.
 
-Nếu nguồn phát có thể bị chiếm quyền, sự kiện từ nguồn đó phải được đánh giá theo mô hình tin cậy tương ứng. Chữ ký hợp lệ không đủ để khẳng định nội dung là sự thật khách quan.
+If an emitter may be compromised, events from that source must be evaluated under the corresponding trust model. A valid signature is insufficient to assert the content is objective truth.
 
-### 14.3. Điều kiện đóng sự cố
+### 14.3. Incident closure criteria
 
-Cần xác nhận pipeline hoạt động, backlog được xử lý có kiểm soát, số liệu đã đối soát và quy tắc phát hiện không phát lại hành động sai. Những khoảng bằng chứng còn thiếu được ghi rõ cùng tác động tới kết luận.
+Confirm the pipeline is operational, backlogs are handled under control, metrics are reconciled, and detection rules do not replay wrong actions. Remaining evidence gaps must be documented alongside their impact on conclusions.
 
-Kiểm tra dữ liệu chẩn đoán phát sinh, message cách ly và bản xuất điều tra. Chúng cần quyền và lịch hết hạn; không trở thành kho bí mật phụ sau khi sự cố kết thúc.
+Inspect generated diagnostic data, quarantined messages, and investigative exports. They require permissions and expiration schedules; do not let them become secondary secret stores after the incident ends.
 
-## 15. Lỗi thiết kế thường gặp
+## 15. Common design mistakes
 
-| Lỗi | Vì sao nguy hiểm | Cách sửa |
+| Mistake | Why dangerous | Fix |
 | --- | --- | --- |
-| Log cả request đăng nhập để debug | Có thể chứa mật khẩu, token và cookie | Chiếu sự kiện từ danh sách trường cho phép |
-| Ghi username vào actor dù xác thực thất bại | Quy kết sai người thực hiện | Tách presented identity, account ứng viên và principal |
-| Tin claim trong token sai chữ ký | Kẻ gửi tự quyết định danh tính và tenant trong log | Chỉ dùng dữ liệu đã xác minh cho trường có thẩm quyền |
-| Mọi lỗi đều ghi AUTHENTICATION_FAILED | Trộn từ chối, hủy, blocked và sự cố phụ thuộc | Taxonomy theo kết quả và stage |
-| Cộng log của gateway, IdP và ứng dụng | Đếm nhiều lần cho một attempt | Nguồn quyết định cuối và dedup rõ |
-| Hash email được coi là ẩn danh hoàn toàn | Có thể bị suy đoán hoặc liên kết | Mô hình giả danh, khóa, scope và quyền phù hợp |
-| Dùng IP làm danh tính người dùng | NAT và metadata giả dẫn tới kết luận sai | Giữ chất lượng nguồn và giới hạn diễn giải |
-| Trace sampling là nguồn audit duy nhất | Bỏ mất các lần thất bại cần ghi | Kênh audit theo hợp đồng riêng |
-| Logger lỗi thì cho đăng nhập qua | Gắn tính sẵn sàng logging với mở quyền sai | Giữ quyết định từ chối, xử lý suy giảm độc lập |
-| Replay audit chạy lại mọi quy tắc thời gian thực | Khóa hoặc cảnh báo lặp, thay đổi trạng thái sai | Chế độ hồi cứu và hành động có kiểm soát |
-| Không thấy event nghĩa là không có tấn công | Producer hoặc pipeline có thể đã hỏng | Theo dõi sức khỏe, độ bao phủ và gap |
+| Logging entire login requests for debugging | May contain passwords, tokens, and cookies | Project events from allowlisted fields |
+| Putting username into `actor` despite failed auth | Misattributes perpetrator | Separate presented identity, candidate account, and principal |
+| Trusting claims in invalid-signature tokens | Sender controls identity and tenant in logs | Use only verified data for authoritative fields |
+| Logging `AUTHENTICATION_FAILED` for all errors | Mixes rejections, cancels, blocks, and dependency faults | Taxonomy by outcome and stage |
+| Summing gateway, IdP, and app logs | Multiple counts per attempt | Authoritative final decision source and clear dedup |
+| Treating email hashes as completely anonymous | Guessable or linkable | Pseudonymization model, keys, scope, and appropriate access |
+| Using IP as user identity | NAT and spoofed metadata mislead conclusions | Maintain source quality and limit interpretation |
+| Using sampled traces as sole audit source | Drops mandatory failure records | Dedicated audit channel under contract |
+| Letting login pass when logger errors | Ties logging availability to improper access | Keep denial decision; handle degradation independently |
+| Replaying audits re-runs all real-time rules | Duplicate lockouts/alerts, wrong state changes | Retrospective mode and controlled actions |
+| Zero events means zero attacks | Producer or pipeline may be broken | Monitor health, coverage, and gaps |
 
-## 16. Bài tập vận dụng
+## 16. Practical exercise
 
-Một hệ thống hiện ghi toàn bộ JSON đăng nhập. Nó đặt `actor` bằng email người gọi gửi, lấy IP từ header tùy ý và ghi mọi timeout của nhà cung cấp thành “bad password”. Gateway và dịch vụ xác thực cùng ghi thất bại, dashboard cộng cả hai. Log được lấy mẫu và replay sau phục hồi có thể kích hoạt khóa tài khoản.
+A system currently logs entire login JSON payloads. It sets `actor` to the caller-supplied email, reads IPs from arbitrary headers, and logs every provider timeout as "bad password." Both gateway and authentication service log failures, and the dashboard sums both. Logs are sampled, and post-recovery replay can trigger account lockouts.
 
-Hãy xây dựng:
+Develop:
 
-1. Danh sách rủi ro, tài sản và nguồn thông tin chưa đáng tin.
-2. Taxonomy phân biệt thất bại bằng chứng, blocked, dependency unavailable, challenge và authorization denied.
-3. Schema tối thiểu không có bí mật, có mức tin cậy danh tính, flow, attempt, event và thời gian.
-4. Quy tắc đếm, dedup, nguồn quyết định có thẩm quyền và xử lý sự kiện trễ.
-5. Sáu yêu cầu có mã, giới hạn, điểm thực thi và ca nghiệm thu.
-6. Chính sách quyền truy vấn, lưu giữ, mất log và replay không gây tác động ngoài ý muốn.
+1. A list of risks, assets, and untrusted information sources.
+2. A taxonomy separating proof failure, blocked, dependency unavailable, challenge, and authorization denied.
+3. A secret-free minimal schema with identity confidence, flow, attempt, event, and timestamps.
+4. Rules for counting, deduplication, authoritative decision sources, and late-event handling.
+5. Six requirements with IDs, limits, enforcement points, and acceptance tests.
+6. Policies for query access, retention, log loss, and replay without unintended side effects.
 
-Khi tự đánh giá, kiểm tra sự kiện có phản ánh đúng điều hệ thống biết hay không, có giữ giới hạn riêng tư và có đủ bằng chứng để điều tra trong phạm vi đã định hay không. Logging xác thực thất bại cần hỗ trợ quyết định an ninh mà không tự trở thành nguồn cấp quyền, kho thông tin xác thực hoặc công cụ quy kết sai danh tính.
+When self-evaluating, verify whether events accurately reflect what the system knows, respect privacy bounds, and provide sufficient evidence to investigate within defined scope. Authentication failure logging must support security decisions without becoming an authorization source, credential store, or identity misattribution tool.

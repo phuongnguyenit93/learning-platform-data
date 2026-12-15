@@ -1,21 +1,21 @@
-# Server xác minh request bằng HMAC
+# Server Verification of Requests with HMAC
 
-## 1. Server thực sự cần xác minh điều gì?
+## 1. What Does the Server Actually Need to Verify?
 
-Trong cơ chế **HTTP request authentication bằng HMAC (Hash-based Message Authentication Code)**, client và server được cấp một **shared secret**. Client tính chữ ký từ các thành phần HTTP request đã thỏa thuận; server tự tính lại chữ ký bằng secret tương ứng rồi so sánh. Bài này tập trung vào phía **server xác minh request**: lấy đúng dữ liệu đã được ký, kiểm tra chữ ký, giới hạn thời gian hiệu lực và ngăn request bị phát lại.
+In **HTTP request authentication using HMAC (Hash-based Message Authentication Code)**, client and server are provisioned a **shared secret**. The client computes a signature from agreed HTTP request components; the server recomputes the signature with the matching secret and compares them. This lesson focuses on the **server verifying requests**: extracting the exact signed data, verifying the signature, bounding validity time, and preventing request replay.
 
-Sau bài học, bạn cần có thể:
+After this lesson, you should be able to:
 
-- Thiết kế hợp đồng ký rõ ràng và dựng lại **canonical request** ở server mà không phụ thuộc vào cách JSON được parse hay thứ tự xử lý của framework.
-- Kiểm tra `keyId`, `timestamp`, `nonce`, chữ ký và nội dung request theo thứ tự an toàn; từ chối khi dữ liệu không hợp lệ.
-- Giải thích vì sao phải dùng phép so sánh chữ ký hạn chế rò rỉ thời gian, lưu nonce **nguyên tử**, quản lý secret khi xoay khóa và kiểm thử qua proxy/API gateway.
-- Phân biệt **xác thực** (request đến từ bên giữ secret) với **phân quyền** (bên đó được phép làm gì), đồng thời nhận ra giới hạn của HMAC.
+- Design a clear signing contract and reconstruct the **canonical request** on the server without depending on how JSON is parsed or framework processing order.
+- Validate `keyId`, `timestamp`, `nonce`, signature, and request content in a safe order; reject invalid inputs.
+- Explain why timing-leak-resistant signature comparison, **atomic** nonce storage, secret management during key rotation, and testing through proxies/API gateways are required.
+- Distinguish **authentication** (the request came from a party holding the secret) from **authorization** (what that party is allowed to do), while recognizing the limits of HMAC.
 
-> Phạm vi: HMAC xác nhận tính toàn vẹn của **những trường được đưa vào hợp đồng ký** và chứng minh bên gửi biết secret. HMAC không mã hóa body, không tự ngăn replay, không thay thế TLS và không cấp quyền truy cập.
+> Scope: HMAC confirms the integrity of **fields included in the signing contract** and proves the sender knows the secret. HMAC does not encrypt the body, does not prevent replay on its own, does not replace TLS, and does not grant access permissions.
 
-## 2. Bắt đầu từ hợp đồng ký giữa client và server
+## 2. Starting from the Client–Server Signing Contract
 
-Giả sử đối tác gửi request tạo giao dịch:
+Suppose a partner sends a transaction creation request:
 
 ```http
 POST /v1/payments?expand=detail HTTP/1.1
@@ -24,26 +24,26 @@ Content-Type: application/json
 X-HMAC-Key-Id: merchant-42:v3
 X-HMAC-Timestamp: 1795838400
 X-HMAC-Nonce: f4c390ac128d4f1b9af23496e67b0d2c
-X-HMAC-Signature: <base64-cua-32-byte-hmac>
+X-HMAC-Signature: <base64-of-32-byte-hmac>
 
 {"amount":125000,"currency":"VND"}
 ```
 
-Các số và chuỗi trong request chỉ minh họa; timestamp này không mặc nhiên hợp lệ tại thời điểm chạy thử. Client và server phải thống nhất **đúng từng byte** của dữ liệu dùng để ký. Ví dụ sử dụng phiên bản hợp đồng `HMAC-SHA256` với các quy tắc sau:
+The numbers and strings in the request are purely illustrative; this timestamp is not valid by default at test runtime. Client and server must agree on **every single byte** of the data to be signed. The example uses contract version `HMAC-SHA256` with the following rules:
 
-| Thành phần | Quy tắc trong ví dụ |
+| Component | Rule in example |
 | --- | --- |
-| Thuật toán | `HmacSHA256`; chữ ký truyền ở `X-HMAC-Signature` dưới dạng Base64 chuẩn (không phải Base64URL). |
-| Method | Tên phương thức HTTP viết hoa do server nhận, ví dụ `POST`. |
-| Request target | Raw path kèm raw query nếu có, đúng thứ tự và cách percent-encode mà thành phần xác minh nhận được: `/v1/payments?expand=detail`. Không tự sắp xếp query. |
-| `Content-Type` | Ví dụ chỉ áp dụng cho request có `Content-Type: application/json`; server loại bỏ khoảng trắng ASCII ở hai đầu giá trị header trước khi ký. Không tự đổi nội dung giá trị. |
-| `X-HMAC-Key-Id` | Định danh khóa dùng để tìm secret. Key ID **không phải secret**, nhưng là một phần của chuỗi được ký. |
-| `X-HMAC-Timestamp` | Unix time tính bằng **giây**, ghi bằng chữ số thập phân, không có dấu hoặc dấu cách. |
-| `X-HMAC-Nonce` | Chuỗi ngẫu nhiên duy nhất cho mỗi request, ví dụ 128 bit sinh bằng nguồn ngẫu nhiên mật mã rồi mã hóa dạng hex. |
-| Body | SHA-256 của **byte body thực tế nhận được**, trước parse JSON; kết quả là chuỗi hex chữ thường 64 ký tự. Body rỗng vẫn có SHA-256 riêng. |
-| Encoding | Canonical string mã hóa UTF-8; các dòng cách nhau bằng `LF` (`\n`), **không có LF cuối**. |
+| Algorithm | `HmacSHA256`; signature transmitted in `X-HMAC-Signature` as standard Base64 (not Base64URL). |
+| Method | Uppercase HTTP method name received by the server, e.g., `POST`. |
+| Request target | Raw path plus raw query if present, in the exact order and percent-encoding received by the verifying component: `/v1/payments?expand=detail`. Do not auto-sort query parameters. |
+| `Content-Type` | Example applies only to requests with `Content-Type: application/json`; server trims ASCII whitespace on both ends of the header value before signing. Do not alter value content. |
+| `X-HMAC-Key-Id` | Key identifier used to look up the secret. Key ID is **not a secret**, yet is part of the signed string. |
+| `X-HMAC-Timestamp` | Unix time in **seconds**, written in decimal digits, without signs or spaces. |
+| `X-HMAC-Nonce` | Unique random string per request, e.g., 128 bits generated from a cryptographic random source and hex-encoded. |
+| Body | SHA-256 of the **actual body bytes received**, prior to JSON parsing; result is a 64-character lowercase hex string. An empty body still has its own SHA-256. |
+| Encoding | Canonical string UTF-8 encoded; lines separated by `LF` (`\n`), **no trailing LF**. |
 
-Canonical request của ví dụ có **đúng tám dòng**, theo thứ tự:
+The canonical request for the example has **exactly eight lines**, in order:
 
 ```text
 HMAC-SHA256
@@ -53,10 +53,10 @@ content-type:application/json
 x-hmac-key-id:merchant-42:v3
 x-hmac-timestamp:1795838400
 x-hmac-nonce:f4c390ac128d4f1b9af23496e67b0d2c
-body-sha256:<hex-sha256-cua-raw-body>
+body-sha256:<hex-sha256-of-raw-body>
 ```
 
-Dòng cuối ở trên là ký hiệu mô tả; khi tính chữ ký phải thay bằng **giá trị hash hex thực tế**, không giữ dấu `<...>`. Không thêm dòng trống hoặc khoảng trắng. Công thức:
+The last line above is a descriptive placeholder; when computing the signature, substitute the **actual hex hash value** without keeping `<...>`. Add no blank lines or whitespace. Formula:
 
 ```text
 bodyHash    = lowercase_hex(SHA256(rawBodyBytes))
@@ -65,31 +65,31 @@ expectedMac = HMAC_SHA256(sharedSecretBytes, UTF8(canonical))
 signature   = Base64(expectedMac)
 ```
 
-Trong hệ thống thực tế, hợp đồng có thể ký thêm `Host`/authority, `Content-Encoding`, một tập header xác định, hoặc sử dụng quy tắc sắp xếp query. **Không thể tự ý đổi hợp đồng ở riêng server**: thêm/bớt trường hoặc normalize khác client đều gây lỗi chữ ký, hoặc khiến thành phần quan trọng không được bảo vệ. Nếu cùng secret dùng với nhiều dịch vụ hoặc tenant, nên ràng buộc audience/host hoặc tách khóa theo phạm vi sử dụng để tránh request hợp lệ bị chấp nhận nhầm tại đích khác.
+In real systems, the contract may additionally sign `Host`/authority, `Content-Encoding`, a specific header set, or use query-sorting rules. **The server cannot unilaterally change the contract**: adding/removing fields or normalizing differently from the client will cause signature failures or leave critical components unprotected. If the same secret is used across multiple services or tenants, bind audience/host or split keys by scope so a valid request cannot be accepted at the wrong destination.
 
-## 3. Luồng xác minh trên server
+## 3. Verification Flow on the Server
 
 ```mermaid
 flowchart TD
-    A[HTTP request đến server hoặc gateway] --> B[Kiểm tra cú pháp, giới hạn kích thước và header]
-    B --> C[Lấy raw target, raw body và các trường ký]
-    C --> D[Kiểm tra timestamp và trạng thái key]
-    D --> E[Tái tạo canonical request, tính HMAC]
-    E --> F{Chữ ký hợp lệ?}
-    F -- Không --> X[Từ chối request]
-    F -- Có --> G{Đặt nonce vào kho lưu trữ nguyên tử thành công?}
-    G -- Không, đã tồn tại --> X
-    G -- Có --> H[Gắn principal đã xác thực]
-    H --> I{Có quyền thực hiện thao tác?}
-    I -- Không --> J[403 Forbidden]
-    I -- Có --> K[Controller và nghiệp vụ]
+    A[HTTP request reaches server or gateway] --> B[Validate syntax, size limits, and headers]
+    B --> C[Extract raw target, raw body, and signed fields]
+    C --> D[Check timestamp and key status]
+    D --> E[Reconstruct canonical request, compute HMAC]
+    E --> F{Signature valid?}
+    F -- No --> X[Reject request]
+    F -- Yes --> G{Atomic nonce insert into store succeeds?}
+    G -- No, already exists --> X
+    G -- Yes --> H[Bind authenticated principal]
+    H --> I{Authorized to perform action?}
+    I -- No --> J[403 Forbidden]
+    I -- Yes --> K[Controller and business logic]
 ```
 
-### Bước 1 — Kiểm tra dữ liệu đầu vào trước khi tính HMAC
+### Step 1 — Validate Input Before Computing HMAC
 
-Server chỉ nhận request trong giới hạn đã công bố (ví dụ giới hạn body, header và thời gian đọc body). Với ví dụ này, yêu cầu đủ các header `Content-Type`, `X-HMAC-Key-Id`, `X-HMAC-Timestamp`, `X-HMAC-Nonce`, `X-HMAC-Signature` và **mỗi header chỉ xuất hiện một lần**. Không chấp nhận hai giá trị cùng tên, header bị gộp bằng dấu phẩy, ký tự xuống dòng trong giá trị, hoặc nhiều cách biểu diễn chữ ký gây nhập nhằng.
+The server only accepts requests within published limits (e.g., body size, header size, and body read timeout). For this example, require `Content-Type`, `X-HMAC-Key-Id`, `X-HMAC-Timestamp`, `X-HMAC-Nonce`, and `X-HMAC-Signature` headers, with **each header appearing only once**. Reject duplicate values of the same name, comma-merged headers, line breaks inside values, or multiple ambiguous signature encodings.
 
-Lấy `method`, raw path/query và raw body ở cùng lớp mạng đã chọn để xác minh. Không sử dụng URL đã decode rồi encode lại; không serialize JSON từ object để tính hash. Hai body sau có cùng ý nghĩa JSON nhưng **khác byte**, vì vậy khác chữ ký:
+Capture `method`, raw path/query, and raw body at the exact network layer chosen for verification. Do not use a decoded-and-re-encoded URL; do not serialize JSON from an object to compute the hash. The two bodies below carry the same JSON meaning yet **differ in bytes**, and therefore yield different signatures:
 
 ```json
 {"amount":125000,"currency":"VND"}
@@ -99,47 +99,47 @@ Lấy `method`, raw path/query và raw body ở cùng lớp mạng đã chọn �
 { "currency": "VND", "amount": 125000 }
 ```
 
-Việc đọc body trong filter cần cho phép tầng controller đọc lại body sau đó (ví dụ request wrapper có khả năng phát lại byte). Với framework xử lý stream, phải giới hạn buffer và chọn điểm xác minh sao cho không vô tình tiêu thụ stream rồi để controller nhận body rỗng.
+Reading the body in a filter must allow the controller layer to re-read the body afterward (e.g., a request wrapper capable of replaying bytes). For streaming frameworks, bound the buffer and choose a verification point so the stream is not inadvertently consumed leaving the controller with an empty body.
 
-### Bước 2 — Kiểm tra timestamp và định danh khóa
+### Step 2 — Check Timestamp and Key Identifier
 
-Server đọc timestamp theo **giây** và so với đồng hồ máy chủ. Ví dụ chấp nhận sai lệch tối đa `±300` giây:
+The server reads the timestamp in **seconds** and compares it with the server clock. For example, accept at most `±300` seconds skew:
 
 ```text
 abs(serverEpochSeconds - requestEpochSeconds) <= 300
 ```
 
-Timestamp thiếu, sai định dạng, nằm ngoài cửa sổ hoặc quá xa tương lai đều bị từ chối. Các máy chủ cần đồng bộ giờ (ví dụ NTP), nhưng không mở rộng cửa sổ quá mức để che sai lệch đồng hồ.
+Missing, malformed, out-of-window, or far-future timestamps are all rejected. Servers must synchronize clocks (e.g., NTP), without excessively widening the window to mask clock drift.
 
-`keyId` dùng để lấy secret từ kho khóa theo đối tác/tenant và kiểm tra trạng thái khóa: đang được phép xác minh, đang trong giai đoạn chuyển đổi, đã hết hiệu lực hay đã bị thu hồi. **Không tin keyId như danh tính đã xác thực** trước khi chữ ký đúng. Không lấy secret từ request, URL hay giá trị do client tự cung cấp. Mỗi secret phải có phạm vi sử dụng và chính sách vòng đời rõ ràng.
+`keyId` is used to look up the secret from the key store scoped to partner/tenant and check key status: allowed to verify, in transition period, expired, or revoked. **Do not trust `keyId` as an authenticated identity** before the signature verifies. Never take the secret from the request, URL, or a client-supplied value. Every secret must have a clear scope of use and lifecycle policy.
 
-### Bước 3 — Tái tạo chuỗi và xác minh chữ ký
+### Step 3 — Reconstruct Canonical String and Verify Signature
 
-Server tính SHA-256 trên body bytes, ghép canonical string đúng hợp đồng rồi tính HMAC với secret tìm được. Decode chữ ký Base64 nghiêm ngặt, yêu cầu kết quả dài **32 byte** với HMAC-SHA256 và so sánh theo cách hạn chế rò rỉ thời gian, ví dụ `MessageDigest.isEqual(expected, received)` trong Java.
+The server computes SHA-256 on the body bytes, assembles the canonical string per contract, and computes HMAC with the retrieved secret. Strictly Base64-decode the signature, require a **32-byte** result for HMAC-SHA256, and compare in a timing-leak-resistant manner, such as `MessageDigest.isEqual(expected, received)` in Java.
 
-Không so sánh `String.equals(...)` với chuỗi chữ ký Base64 và không tự tạo vòng lặp so sánh dừng tại byte khác đầu tiên. Không ghi log secret, chữ ký đầy đủ hoặc body nhạy cảm để điều tra lỗi. Server có thể ghi request ID, key ID đã được kiểm soát, lý do lỗi ở mức nội bộ và số liệu tổng hợp; phản hồi cho client nên thống nhất để hạn chế dò khóa hoặc đoán trạng thái.
+Do not compare Base64 signature strings using `String.equals(...)` and do not write a manual loop that exits at the first differing byte. Do not log secrets, full signatures, or sensitive bodies for troubleshooting. The server can log request ID, controlled key ID, internal error reason, and aggregate metrics; external responses should remain uniform to hinder key enumeration or state probing.
 
-### Bước 4 — Chặn replay bằng nonce
+### Step 4 — Block Replay with Nonce
 
-**Chữ ký hợp lệ không có nghĩa request là mới.** Kẻ quan sát được một request đã ký có thể gửi lại chính request đó trong cửa sổ timestamp. Sau khi kiểm tra chữ ký thành công, server phải **đặt nonce vào kho dùng chung bằng thao tác nguyên tử chỉ-ghi-nếu-chưa-có**; nếu khóa nonce đã tồn tại, từ chối.
+**A valid signature does not mean the request is fresh.** Someone who observes a signed request can replay that exact request within the timestamp window. After signature verification succeeds, the server must **insert the nonce into a shared store using an atomic put-if-absent operation**; if the nonce key already exists, reject.
 
-Ví dụ với Redis (mô tả thao tác):
+Example with Redis (illustrative operation):
 
 ```redis
 SET hmac:nonce:merchant-42:v3:f4c390ac128d4f1b9af23496e67b0d2c 1 NX EX 630
 ```
 
-Trong đó `NX` bảo đảm chỉ request đầu tiên giữ được nonce, `EX 630` đặt hạn dùng. Với cửa sổ `±300` giây, một timestamp có thể được chấp nhận trong khoảng dài tới **600 giây**; TTL `630` giây tính từ lần đầu chấp nhận có thêm 30 giây dự phòng. Chọn TTL theo **toàn bộ khoảng còn lại mà timestamp có thể hợp lệ**, cộng độ trễ và sai lệch thực tế, không chỉ chọn bằng một nửa cửa sổ. Khóa nonce phải được tách theo key ID/principal có phạm vi phù hợp và tất cả replica phải dùng chung kho kiểm tra.
+Here `NX` ensures only the first request claims the nonce, and `EX 630` sets expiration. With a `±300` second window, a timestamp can remain acceptable for up to **600 seconds**; a `630`-second TTL from first acceptance adds a 30-second buffer. Choose TTL based on the **full remaining time the timestamp can stay valid**, plus practical latency and skew, rather than half the window. Nonce keys must be namespaced by key ID/principal with appropriate scope, and all replicas must share the store.
 
-Nếu Redis hay dịch vụ nonce bị lỗi, không được tiếp tục xử lý nghiệp vụ như thể nonce đã được xác nhận; trả lỗi phụ thuộc tạm thời (chẳng hạn `503`) hoặc thực hiện chiến lược fail-closed đã thiết kế. HMAC cùng nonce chỉ bảo vệ khỏi **gửi lại request giống nonce**; hai request có chữ ký hợp lệ và nonce khác nhau vẫn có thể thực hiện cùng nghiệp vụ. Với giao dịch thanh toán hay tạo đơn, cần thêm **idempotency key** và lưu kết quả nghiệp vụ để ngăn xử lý trùng.
+If Redis or the nonce service fails, do not continue business processing as if the nonce were confirmed; return a temporary dependency error (such as `503`) or follow a designed fail-closed strategy. HMAC plus nonce only protects against **replaying a request with the same nonce**; two validly signed requests with different nonces can still execute the same business operation. For payment or order creation transactions, add an **idempotency key** and persist business outcomes to prevent duplicate execution.
 
-### Bước 5 — Phân quyền sau khi đã xác thực
+### Step 5 — Authorize After Authentication
 
-Chỉ sau khi HMAC và nonce hợp lệ mới tạo principal nội bộ đại diện cho đối tác/ứng dụng, gắn quyền/phạm vi từ cấu hình server. Sau đó mới kiểm tra principal đó có quyền gọi endpoint, tenant hoặc tài nguyên cụ thể không. Ví dụ, `merchant-42` có chữ ký đúng **vẫn không được** hoàn tiền của `merchant-99` nếu không có quyền. Chữ ký HMAC chứng minh người gửi giữ secret; không chứng minh quyền sở hữu mọi resource ID trong body.
+Only after both HMAC and nonce validate should you build an internal principal representing the partner/application and attach permissions/scopes from server configuration. Then check whether that principal is allowed to call the specific endpoint, tenant, or resource. For instance, `merchant-42` with a valid signature **still cannot** refund `merchant-99` without permission. An HMAC signature proves the sender holds the secret; it does not prove ownership of every resource ID in the body.
 
-## 4. Ví dụ Java: bộ xác minh cốt lõi
+## 4. Java Example: Core Verifier
 
-Đoạn sau minh họa **phần xác minh của một hợp đồng request JSON đã nêu**, tách khỏi HTTP framework. Lớp tiếp nhận HTTP chịu trách nhiệm kiểm tra header trùng lặp, giới hạn kích thước, lấy chính xác raw target/raw body và chuyển sang `SignedRequest`. `KeyProvider` và `NonceStore` là interface để tích hợp secret manager/KMS và Redis hoặc dịch vụ tương đương; **không** dùng `HashMap` nội bộ làm nonce store trong môi trường nhiều server.
+The following snippet illustrates **the verification core of the stated JSON request contract**, decoupled from any HTTP framework. The HTTP ingestion layer is responsible for checking duplicate headers, size limits, capturing exact raw target/raw body, and building `SignedRequest`. `KeyProvider` and `NonceStore` are interfaces for integrating secret manager/KMS and Redis or an equivalent store; **never** use an in-process `HashMap` as a nonce store in a multi-server environment.
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -159,13 +159,13 @@ record SignedRequest(
         String signatureBase64, byte[] rawBody) {}
 
 interface KeyProvider {
-    // Chỉ trả secret nếu key đang được phép VERIFY ở thời điểm now.
+    // Returns secret only if key is allowed to VERIFY at time now.
     Optional<byte[]> findVerificationSecret(String keyId, Instant now);
 }
 
 interface NonceStore {
-    // Phải là thao tác atomic put-if-absent + TTL dùng chung toàn hệ thống.
-    // false: nonce đã tồn tại. Lỗi hạ tầng: ném exception để fail-closed.
+    // Must be a system-wide atomic put-if-absent + TTL operation.
+    // false: nonce already exists. Infrastructure failure: throw exception to fail-closed.
     boolean reserve(String keyId, String nonce, Duration ttl);
 }
 
@@ -209,8 +209,8 @@ final class HmacRequestVerifier {
         byte[] expectedMac = calculateMac(secret.get(), canonical(r));
         if (!MessageDigest.isEqual(expectedMac, receivedMac)) return false;
 
-        // Chỉ reserve SAU KHI chữ ký hợp lệ; cùng nonce chỉ được nhận 1 lần.
-        // Lỗi kết nối từ NonceStore phải làm request thất bại (fail-closed).
+        // Reserve ONLY AFTER valid signature; same nonce is accepted at most once.
+        // Connection errors from NonceStore must fail the request (fail-closed).
         return nonces.reserve(r.keyId(), r.nonce(), NONCE_TTL);
     }
 
@@ -265,69 +265,69 @@ final class HmacRequestVerifier {
 }
 ```
 
-Ở lớp HTTP adapter, cần trim hai đầu `Content-Type` theo đúng hợp đồng **trước** khi tạo `SignedRequest`, và chỉ chấp nhận một giá trị header. Trong ví dụ này, sau trim giá trị phải đúng `application/json`. Adapter cũng phải giới hạn kích thước request và kiểm tra raw target trước khi gọi verifier; regex trong ví dụ chỉ thể hiện một tập kiểm tra tối thiểu. Lớp gọi `verify` xử lý lỗi từ `NonceStore` theo chính sách fail-closed và **chỉ** tạo principal khi `verify(...)` trả `true`.
+In the HTTP adapter layer, trim both ends of `Content-Type` per contract **before** creating `SignedRequest`, and accept only a single header value. In this example, after trimming, the value must equal `application/json`. The adapter must also enforce request size limits and validate the raw target before calling the verifier; the regexes in the example represent only a minimal set of checks. The caller of `verify` handles `NonceStore` errors under a fail-closed policy and **only** constructs a principal when `verify(...)` returns `true`.
 
-Điểm cần lưu ý khi chuyển sang production: tra khóa phải kiểm tra **tenant, trạng thái và phiên bản khóa**; secret nên là byte ngẫu nhiên đủ mạnh (ví dụ 256 bit) lưu ở hệ thống quản lý secret; không hardcode vào source. Ngoài ra cần giới hạn tốc độ yêu cầu, dữ liệu đầu vào, độ dài URL và số request đồng thời trước bước tính hash/HMAC nhằm tránh bị lạm dụng tài nguyên.
+Production considerations: key lookup must validate **tenant, status, and key version**; secrets should be sufficiently strong random bytes (e.g., 256 bits) stored in a secret management system rather than hardcoded in source. Additionally, rate-limit requests and bound input data, URL length, and concurrent requests before hashing/HMAC computation to prevent resource abuse.
 
-## 5. Proxy, gateway và canonicalization: nơi lỗi khó nhận ra nhất
+## 5. Proxies, Gateways, and Canonicalization: Where Bugs Hide Best
 
-Giả sử client ký `/v1/items/%2F?tag=a&tag=b`, nhưng proxy giải mã `%2F` thành `/`, gộp dấu gạch chéo hoặc sắp xếp query. Chữ ký sẽ không còn khớp dù nội dung nghiệp vụ có vẻ giống nhau. Tùy thiết kế, có hai cách thường dùng:
+Suppose the client signs `/v1/items/%2F?tag=a&tag=b`, but the proxy decodes `%2F` to `/`, collapses slashes, or sorts query parameters. The signature will no longer match even though the business intent appears identical. Depending on design, two patterns are common:
 
-1. **Xác minh tại API gateway** trước bước rewrite/decode; sau đó truyền danh tính đã xác thực về backend qua kênh nội bộ đáng tin cậy, đồng thời xóa mọi header nhận dạng nội bộ do client tự gửi.
-2. **Xác minh tại backend** nhưng gateway phải giữ nguyên hoặc truyền có kiểm soát request target nguyên gốc theo hợp đồng. Backend chỉ tin metadata original-target do gateway được xác thực đặt ra; gateway phải loại bỏ header cùng tên do client gửi vào.
+1. **Verify at the API gateway** before rewrite/decode steps; then forward the authenticated identity to the backend over a trusted internal channel while stripping any internal identity headers sent by the client.
+2. **Verify at the backend**, with the gateway preserving or reliably forwarding the original request target per contract. The backend trusts original-target metadata only when set by an authenticated gateway; the gateway must strip identically named headers submitted by clients.
 
-Đừng mặc nhiên tin `X-Forwarded-*`, `X-Original-URI` hay `Host` từ Internet. Header name không phân biệt hoa/thường, nhưng **giá trị** header, cách nối nhiều giá trị và việc trim phải do hợp đồng quy định. Với HTTP/2, chuyển đổi `:path` sang HTTP/1.1, việc normalize percent-encoding và query lặp cũng cần test thực tế. Nếu proxy giải nén body, biến đổi JSON hoặc đổi `Content-Encoding`, hãy xác định rõ thành phần nào ký **byte trước hay sau biến đổi**; tốt nhất tránh biến đổi body đã ký trên đường đi.
+Never blindly trust `X-Forwarded-*`, `X-Original-URI`, or `Host` from the Internet. Header names are case-insensitive, yet header **values**, multi-value joining, and trimming must be defined by the contract. With HTTP/2, `:path` translation to HTTP/1.1, percent-encoding normalization, and repeated queries also require real testing. If a proxy decompresses bodies, mutates JSON, or alters `Content-Encoding`, clearly specify whether components sign **bytes before or after transformation**; best is to avoid mutating signed bodies in transit.
 
-Trong Java servlet, `getRequestURI()` và `getQueryString()` có thể là điểm bắt đầu để lấy target, nhưng phải xác nhận hành vi thực tế của server và gateway đang dùng; không dựng target từ `getParameterMap()` hoặc URL đã decode. Nếu chọn ký thêm `Host`, cần xét các alias và reverse proxy; nếu không ký `Host`, phải ràng buộc secret hoặc quyền truy cập với đích đến một cách khác.
+In Java servlets, `getRequestURI()` and `getQueryString()` can serve as a starting point for capturing the target, but you must confirm the actual behavior of the server and gateway in use; never reconstruct the target from `getParameterMap()` or a decoded URL. If you choose to sign `Host` as well, account for aliases and reverse proxies; if you do not sign `Host`, bind the secret or access permissions to the target destination by other means.
 
-## 6. Xoay khóa, xử lý lỗi và quan sát
+## 6. Key Rotation, Error Handling, and Observability
 
-Mỗi khóa có `keyId`/version và trạng thái riêng. Quy trình xoay khóa điển hình: tạo key mới, phát hành cho client qua kênh an toàn, cho server tạm thời **verify bằng key cũ và mới** trong cửa sổ chuyển đổi, yêu cầu client chuyển sang ký bằng key mới, rồi ngừng xác minh bằng key cũ và thu hồi nó. Hạn dùng của key cũ phải giới hạn rõ ràng; không chọn thuật toán yếu hơn chỉ vì chữ ký mới không khớp. Khi key bị lộ, thu hồi ngay, kiểm tra log và thay secret; replay cache không thể chữa được trường hợp kẻ tấn công đã giữ được secret.
+Each key has its own `keyId`/version and state. A typical key rotation workflow: generate a new key, distribute it to the client over a secure channel, temporarily allow the server to **verify with both old and new keys** during a transition window, ask the client to switch to signing with the new key, then stop verifying with the old key and revoke it. The old key's expiration must be clearly bounded; never fall back to a weaker algorithm simply because a new signature mismatches. When a key is compromised, revoke immediately, inspect logs, and rotate secrets; a replay cache cannot rescue a leaked secret.
 
-| Tình huống | Kết quả và ý nghĩa |
+| Situation | Outcome and meaning |
 | --- | --- |
-| Header thiếu/trùng, chữ ký không decode được | Từ chối trước nghiệp vụ; ghi log đủ để chẩn đoán nhưng không lộ dữ liệu bí mật. |
-| Không tìm thấy key, key bị thu hồi, chữ ký sai | Không xác thực được (`401` là lựa chọn thường gặp); phản hồi ngoài có thể dùng cùng thông điệp chung. |
-| Timestamp quá cũ/quá xa tương lai, nonce đã dùng | Từ chối xác thực; không gọi controller. |
-| Kho nonce không truy cập được | Dừng xử lý bảo vệ replay (ví dụ `503`), cảnh báo vận hành; không chấp nhận mặc định. |
-| Đã xác thực nhưng thiếu quyền truy cập tài nguyên | Trả `403` theo chính sách phân quyền; không xem HMAC là quyền vô hạn. |
-| Body vượt giới hạn hoặc request sai định dạng HTTP | Chặn sớm theo policy, ví dụ `413` cho body quá lớn. |
+| Missing/duplicate header, undecodable signature | Reject before business logic; log enough to diagnose without exposing secret data. |
+| Key not found, revoked key, invalid signature | Unauthenticated (`401` is a common choice); external responses may share a generic message. |
+| Timestamp too old/too far in future, used nonce | Reject authentication; do not invoke controller. |
+| Nonce store unreachable | Halt replay-protected processing (e.g., `503`), raise operational alert; do not allow by default. |
+| Authenticated but lacking resource permission | Return `403` per authorization policy; do not treat HMAC as unlimited authority. |
+| Oversized body or malformed HTTP request | Block early per policy, e.g., `413` for oversized body. |
 
-Metrics nên theo dõi tỷ lệ `invalid_signature`, `timestamp_out_of_window`, `replayed_nonce`, `unknown_or_inactive_key`, lỗi kết nối nonce store, độ trễ xác minh và sự cố khác biệt giữa các gateway/replica. Tránh trả thông điệp quá cụ thể cho client nếu có thể giúp kẻ tấn công thử key ID hoặc đoán chữ ký. Đừng đưa shared secret hay raw Authorization/chữ ký vào log, traces, metrics labels.
+Metrics should track rates of `invalid_signature`, `timestamp_out_of_window`, `replayed_nonce`, `unknown_or_inactive_key`, nonce store connection errors, verification latency, and discrepancy incidents across gateways/replicas. Avoid returning overly specific messages to clients if they could aid key ID enumeration or signature guessing. Never put shared secrets or raw Authorization/signature values into logs, traces, or metric labels.
 
-## 7. Ma trận kiểm thử cần có
+## 7. Required Test Matrix
 
-| Thử nghiệm | Kỳ vọng |
+| Test | Expectation |
 | --- | --- |
-| Chữ ký đúng, key hợp lệ, timestamp trong cửa sổ, nonce mới | Xác thực thành công, principal đúng, nonce được ghi một lần. |
-| Sửa method, path, thứ tự query hoặc một byte của body sau khi ký | Chữ ký sai; request bị chặn. |
-| JSON giữ cùng ý nghĩa nhưng thay thứ tự key/khoảng trắng | Nếu byte body thay đổi thì chữ ký sai. |
-| Sửa `Content-Type`, `keyId`, timestamp hoặc nonce mà không ký lại | Chữ ký sai, hoặc dữ liệu bị từ chối khi kiểm tra cú pháp. |
-| Timestamp ở biên `-300`, `+300`, ngoài biên `±301` giây | Theo hợp đồng, hai biên đầu được chấp nhận; ngoài cửa sổ bị loại. |
-| Gửi đồng thời cùng nonce lên hai replica | Chỉ tối đa một request lấy được nonce; request còn lại bị chặn. |
-| Gửi lại request hợp lệ trong cửa sổ timestamp | Bị chặn do nonce đã tồn tại. |
-| Secret không đúng, key cũ đã thu hồi, Base64 sai hoặc header bị nhân đôi | Bị từ chối; không chạy nghiệp vụ. |
-| Kho nonce lỗi hoặc mất kết nối | Không chấp nhận request; có cảnh báo và trạng thái lỗi phụ thuộc rõ ràng. |
-| Request qua gateway với `%2F`, `%20`, query lặp, HTTP/2 và body gzip | Chữ ký ổn định **chỉ khi** lớp xác minh nhận đúng byte/target theo hợp đồng; ghi nhận mọi rewrite. |
-| HMAC đúng nhưng principal không được truy cập tenant khác | Được xác thực, sau đó bị từ chối bởi phân quyền (`403`). |
+| Valid signature, valid key, in-window timestamp, fresh nonce | Authentication succeeds, correct principal, nonce recorded once. |
+| Modify method, path, query order, or one body byte after signing | Signature fails; request blocked. |
+| Semantically identical JSON with altered key order/whitespace | If body bytes change, signature fails. |
+| Modify `Content-Type`, `keyId`, timestamp, or nonce without re-signing | Signature fails, or input rejected on syntax check. |
+| Timestamp at `-300`, `+300` boundaries, and outside `±301` seconds | Per contract, both boundary values pass; out-of-window fails. |
+| Concurrent submission of same nonce to two replicas | At most one request acquires the nonce; the other is blocked. |
+| Replay valid request within timestamp window | Blocked because nonce already exists. |
+| Wrong secret, revoked old key, malformed Base64, or duplicated header | Rejected; business logic does not run. |
+| Nonce store error or disconnection | Request is not accepted; alert and clear dependency error status. |
+| Request through gateway with `%2F`, `%20`, repeated query, HTTP/2, and gzip body | Signature stays stable **only when** the verifying layer receives exact bytes/target per contract; document all rewrites. |
+| Valid HMAC but principal forbidden from accessing another tenant | Authenticated, then rejected by authorization (`403`). |
 
-Để viết kiểm thử tương thích client/server, hãy dùng chung **test vector** gồm `secretBytes` thử nghiệm, raw HTTP method/target/headers/body bytes, chuỗi canonical chính xác và chữ ký Base64 mong đợi. So sánh từng byte canonical trước khi kết luận thuật toán HMAC sai. Test vector phải có cả body rỗng, Unicode UTF-8, query trùng key, percent-encoding và ký tự đặc biệt. Khi kiểm thử replay, cần xác minh tính nguyên tử của nonce store trong môi trường nhiều instance, không chỉ kiểm tra với một map trong unit test.
+To write client/server interoperability tests, share **test vectors** containing test `secretBytes`, raw HTTP method/target/headers/body bytes, exact canonical string, and expected Base64 signature. Compare the canonical string byte-for-byte before concluding the HMAC implementation is wrong. Test vectors must cover empty bodies, UTF-8 Unicode, duplicate query keys, percent-encoding, and special characters. When testing replay, verify nonce store atomicity across multiple instances, not only against a map in a unit test.
 
-## 8. Những sai lầm thường gặp
+## 8. Common Pitfalls
 
-- **Ký object JSON** sau deserialize: serializer ở hai đầu có thể đổi thứ tự trường, whitespace hoặc biểu diễn số. Hãy ký hash của raw body bytes theo hợp đồng.
-- **Chỉ kiểm tra HMAC**: request hợp lệ vẫn bị replay trong thời gian chữ ký còn hiệu lực. Bắt buộc có timestamp và nonce store chung nếu cần chống replay.
-- **Dùng Redis `GET` rồi `SET`**: hai request đồng thời có thể đều vượt qua. Dùng `SET ... NX EX ...` hoặc primitive tương đương với TTL nguyên tử.
-- **Lấy path từ URL đã normalize**: proxy và framework có thể đổi `%2F`, dấu `+`, query trùng. Chọn rõ nơi xác minh và ổn định canonicalization từ client đến nơi đó.
-- **Xem key ID là toàn quyền**: chữ ký chỉ chứng minh quyền sử dụng secret. Vẫn phải ánh xạ principal, scope, tenant và kiểm tra quyền với tài nguyên cụ thể.
-- **Đưa secret vào web/mobile client công khai**: ứng dụng người dùng có thể bị dịch ngược và lấy secret. HMAC shared secret phù hợp nhất với server-to-server hoặc môi trường giữ được secret; client công khai cần thiết kế xác thực khác.
+- **Signing a JSON object** after deserialization: serializers on both ends may alter field order, whitespace, or number formatting. Sign the hash of raw body bytes per contract.
+- **Checking HMAC only**: valid requests remain replayable while the signature stays valid. A timestamp and shared nonce store are mandatory for anti-replay.
+- **Using Redis `GET` then `SET`**: two concurrent requests can both slip through. Use `SET ... NX EX ...` or an equivalent primitive with atomic TTL.
+- **Taking path from a normalized URL**: proxies and frameworks can alter `%2F`, `+`, and duplicate queries. Clearly pick the verification point and stabilize canonicalization from client to that point.
+- **Treating key ID as full authority**: a signature only proves permission to use the secret. You must still map principal, scopes, tenant, and check permissions on the specific resource.
+- **Embedding secrets in public web/mobile clients**: user applications can be reverse-engineered to extract secrets. Shared-secret HMAC fits server-to-server or secret-capable environments; public clients require different authentication designs.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao server phải hash `rawBodyBytes` thay vì một JSON object đã parse?
-2. Với cửa sổ timestamp `±5` phút, vì sao TTL của nonce có thể cần hơn 5 phút?
-3. Nếu HMAC hợp lệ nhưng Redis không ghi được nonce, server nên xử lý như thế nào?
-4. Khi gateway rewrite path, nên xác minh HMAC ở lớp nào, và backend được tin metadata nào?
-5. Vì sao một request đã xác thực vẫn có thể phải nhận `403 Forbidden`?
+1. Why must the server hash `rawBodyBytes` instead of a parsed JSON object?
+2. With a `±5`-minute timestamp window, why might the nonce TTL need to exceed 5 minutes?
+3. If the HMAC is valid but Redis fails to record the nonce, how should the server respond?
+4. When a gateway rewrites paths, at which layer should HMAC be verified, and which metadata may the backend trust?
+5. Why might an authenticated request still receive `403 Forbidden`?
 
-**Ghi nhớ:** Một server xác minh HMAC đúng phải xác định *chính xác các byte được ký*, xác thực secret/chữ ký, kiểm tra độ mới bằng timestamp và nonce nguyên tử, rồi mới áp dụng chính sách phân quyền. Hợp đồng canonicalization, vị trí xác minh qua proxy và vòng đời khóa quyết định mức độ an toàn của toàn bộ cơ chế.
+**Takeaway:** A proper HMAC-verifying server must identify *the exact bytes signed*, validate the secret/signature, check freshness with timestamps and atomic nonces, and only then apply authorization policies. The canonicalization contract, verification placement across proxies, and key lifecycle determine the overall security of the mechanism.

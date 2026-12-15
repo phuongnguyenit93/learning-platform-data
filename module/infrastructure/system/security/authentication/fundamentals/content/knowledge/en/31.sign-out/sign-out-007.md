@@ -1,220 +1,220 @@
-# Logout from all devices — Đăng xuất khỏi tất cả thiết bị
+# Logout from All Devices
 
-## 1. Logout from all devices là gì?
+## 1. What Is Logout from All Devices?
 
-**Logout from all devices** là thao tác yêu cầu hệ thống chấm dứt mọi phiên đăng nhập đang hoạt động của một tài khoản trên các thiết bị và trình duyệt, bao gồm cả phiên hiện tại nếu policy yêu cầu. Đây là một hành động quản lý session ở phía server: hệ thống phải đánh dấu session không còn hợp lệ, thu hồi hoặc vô hiệu hóa refresh-token liên quan, cập nhật trạng thái thiết bị tin cậy nếu policy quy định, và truyền trạng thái thu hồi tới các dịch vụ có thể tiếp tục chấp nhận phiên cũ.
+**Logout from all devices** is the operation that instructs the system to terminate all active login sessions of an account across devices and browsers, including the current session if required by policy. It is a server-side session management action: the system must mark sessions invalid, revoke or invalidate associated refresh tokens, update trusted-device state if defined by policy, and propagate the revocation status to services that might otherwise continue accepting old sessions.
 
-Ví dụ: Minh đăng nhập tài khoản email trên laptop ở công ty, điện thoại cá nhân và máy tính bảng dùng chung. Minh phát hiện điện thoại bị thất lạc nên chọn “Đăng xuất khỏi tất cả thiết bị”. Máy chủ vô hiệu hóa các session của tài khoản, thu hồi refresh-token family tương ứng, tăng phiên bản xác thực của tài khoản và gửi sự kiện thu hồi tới các dịch vụ. Khi laptop hoặc máy tính bảng gửi request tiếp theo, session cũ bị từ chối và người dùng phải đăng nhập lại.
+Example: Minh is signed in to an email account on a work laptop, a personal phone, and a shared tablet. Minh discovers the phone is missing and selects "Sign out from all devices." The server invalidates the account's sessions, revokes the corresponding refresh-token families, increments the account's authentication version, and emits revocation events to services. When the laptop or tablet sends its next request, the old session is rejected and the user must sign in again.
 
-Xóa cookie ở browser hiện tại chỉ làm browser đó quên cookie. Nó không tự động đăng xuất điện thoại khác, không thu hồi refresh token đã phát hành và không khiến một JWT tự chứa lập tức hết hiệu lực. Vì vậy, logout all devices phải được thực hiện ở phía server và cần cơ chế kiểm tra trạng thái thu hồi.
+Deleting cookies in the current browser only makes that browser forget its cookie. It does not automatically sign out the other phone, revoke issued refresh tokens, or make a self-contained JWT expire immediately. Therefore, logout all devices must be executed on the server and backed by revocation state checks.
 
-Trong mô-đun **SECURITY_AUTHENTICATION_FUNDAMENTALS**, thao tác này kết nối session, cookie, access token, refresh token, federation, passkey và account recovery. Mục tiêu là khôi phục quyền kiểm soát tài khoản khi thiết bị mất, session bị nghi đánh cắp hoặc người dùng muốn chấm dứt toàn bộ các phiên cũ.
+In the **SECURITY_AUTHENTICATION_FUNDAMENTALS** module, this operation connects sessions, cookies, access tokens, refresh tokens, federation, passkeys, and account recovery. The goal is to restore account control when a device is lost, a session is suspected stolen, or the user wants to end all prior sessions.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt logout hiện tại, logout một thiết bị và logout tất cả thiết bị.
-- Thiết kế mô hình session registry và liên kết session với refresh-token family.
-- Thu hồi session ở phía server, xử lý JWT và token opaque đúng cách.
-- Phối hợp logout giữa nhiều dịch vụ, resource server và IdP.
-- Hiểu giới hạn của front-channel logout, back-channel logout và OAuth token revocation.
-- Ngăn CSRF, replay, refresh-token race condition và việc dùng lại session đã thu hồi.
-- Thiết kế audit, thông báo, trải nghiệm người dùng và kiểm thử logout all devices.
+- Distinguish current logout, single-device logout, and logout all devices.
+- Design a session registry model and bind sessions to refresh-token families.
+- Revoke sessions server-side and handle JWTs and opaque tokens properly.
+- Coordinate logout across multiple services, resource servers, and IdPs.
+- Understand the limitations of front-channel logout, back-channel logout, and OAuth token revocation.
+- Prevent CSRF, replay, refresh-token race conditions, and reuse of revoked sessions.
+- Design auditing, notifications, user experience, and testing for logout all devices.
 
-## 2. Phân biệt các loại logout
+## 2. Distinguishing Types of Logout
 
-Từ “logout” có thể chỉ nhiều thao tác khác nhau. Trước khi thiết kế API hoặc giao diện, cần xác định phạm vi chính xác:
+The term "logout" can refer to several distinct actions. Before designing APIs or UIs, define the exact scope:
 
-| Thao tác | Phạm vi | Kết quả mong đợi |
+| Action | Scope | Expected Outcome |
 |---|---|---|
-| Logout current session | Phiên hiện tại trên browser/app | Session hiện tại bị vô hiệu hóa; cookie/token cục bộ được xóa |
-| Logout this device | Các phiên gắn với một thiết bị cụ thể | Các session của thiết bị đó bị thu hồi |
-| Logout all devices | Tất cả session của tài khoản trên mọi thiết bị | Mọi session đang hoạt động của tài khoản bị vô hiệu hóa |
-| Logout at IdP | Phiên đăng nhập tại Identity Provider | Phiên IdP kết thúc theo khả năng của IdP |
-| Federated logout | Phiên tại nhiều RP/SP liên kết | Các bên phối hợp kết thúc session theo giao thức |
-| Revoke connected app | Grant/ủy quyền của một ứng dụng bên thứ ba | Ứng dụng không còn được dùng grant/token tương ứng |
-| Remove passkey | Credential đăng nhập đã đăng ký | Passkey đó không còn được chấp nhận cho xác thực mới |
+| Logout current session | Current session on the browser/app | Current session invalidated; local cookies/tokens deleted |
+| Logout this device | Sessions bound to a specific device | Sessions of that device revoked |
+| Logout all devices | All sessions of the account across all devices | All active sessions of the account invalidated |
+| Logout at IdP | Login session at the Identity Provider | IdP session ends per IdP capability |
+| Federated logout | Sessions across multiple linked RPs/SPs | Parties coordinate session termination per protocol |
+| Revoke connected app | Grant/authorization of a third-party app | App can no longer use the corresponding grant/tokens |
+| Remove passkey | Registered sign-in credential | That passkey is no longer accepted for new authentication |
 
-Logout all devices không đồng nghĩa xóa passkey, xóa mật khẩu, xóa recovery code hoặc thu hồi mọi OAuth consent. Credential là phương tiện xác thực; session là trạng thái đăng nhập đã được thiết lập. Người dùng có thể vẫn giữ passkey sau khi mọi session bị logout để đăng nhập lại khi cần.
+Logout all devices does not mean deleting passkeys, deleting passwords, deleting recovery codes, or revoking all OAuth consents. Credentials are authentication mechanisms; sessions are established login states. A user may retain their passkeys after logging out all sessions so they can sign back in when needed.
 
-Tương tự, đăng xuất khỏi ứng dụng của tổ chức không bảo đảm phiên tại IdP hoặc các ứng dụng khác đã kết thúc. Cần nói rõ phạm vi trong giao diện để người dùng không hiểu nhầm.
+Similarly, signing out of an organization's app does not guarantee sessions at the IdP or other apps have ended. Explicitly state the scope in the UI so users do not misunderstand.
 
-## 3. Session là gì và session nằm ở đâu?
+## 3. What Is a Session and Where Does It Live?
 
-Session là trạng thái do hệ thống duy trì sau khi người dùng xác thực thành công. Session thường gắn với account, thời điểm xác thực, phương thức xác thực, thiết bị hoặc client, quyền/assurance context và thời hạn.
+A session is state maintained by the system after successful authentication. Sessions are usually bound to an account, authentication time, authentication method, device or client, authorization/assurance context, and expiration.
 
-Một mô hình session có thể lưu:
+A session model may store:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| Session ID | Định danh ngẫu nhiên của phiên; phải khó đoán |
-| Account ID | Chủ sở hữu session |
-| Created at | Thời điểm tạo |
-| Last activity | Lần hoạt động gần nhất |
-| Authenticated at | Thời điểm xác thực gần nhất |
-| Authentication context | Phương thức, MFA/UV, assurance và thông tin cần thiết |
-| Device/client label | Nhãn hiển thị và thông tin thiết bị ở mức cần thiết |
-| Status | Active, revoked, expired hoặc trạng thái khác |
-| Expires at | Hạn tuyệt đối hoặc hạn không hoạt động |
-| Session version | Phiên bản xác thực tại thời điểm tạo, nếu dùng generation/version |
-| Refresh-token family | Liên kết tới chuỗi refresh token được cấp cho session |
+| Session ID | Random identifier of the session; must be unpredictable |
+| Account ID | Owner of the session |
+| Created at | Creation timestamp |
+| Last activity | Most recent activity |
+| Authenticated at | Most recent authentication timestamp |
+| Authentication context | Method, MFA/UV, assurance, and required details |
+| Device/client label | Display label and minimal needed device info |
+| Status | Active, revoked, expired, or other state |
+| Expires at | Absolute or idle expiration |
+| Session version | Authentication version at creation time, if using generation/versioning |
+| Refresh-token family | Link to the chain of refresh tokens issued for the session |
 
-### Stateful session
+### Stateful Sessions
 
-Với session stateful, browser thường giữ một cookie chứa session ID ngẫu nhiên; dữ liệu session nằm ở server-side store. Khi nhận request, server tra session ID, kiểm tra trạng thái, thời hạn và account.
+With stateful sessions, the browser usually holds a cookie containing a random session ID; session data resides in a server-side store. Upon receiving a request, the server looks up the session ID and checks status, expiration, and account.
 
-Ưu điểm của mô hình này là server có thể thu hồi session ngay bằng cách đánh dấu record revoked hoặc xóa record. Cookie bị xóa ở browser chỉ là bước dọn phía client; quyết định hợp lệ hay không vẫn nằm ở server.
+The advantage of this model is that the server can revoke a session immediately by marking the record revoked or deleting it. Deleting cookies in the browser is merely client cleanup; validity decisions remain on the server.
 
-### Stateless token/JWT
+### Stateless Tokens/JWTs
 
-Với JWT tự chứa, resource server có thể xác minh chữ ký và claim mà không cần tra session store. Nếu token còn hạn và chữ ký hợp lệ, nó có thể tiếp tục được chấp nhận sau khi người dùng nhấn logout all devices, trừ khi kiến trúc có thêm kiểm tra thu hồi.
+With self-contained JWTs, resource servers can verify signatures and claims without querying a session store. If the token is unexpired and its signature is valid, it may continue to be accepted after the user clicks logout all devices unless the architecture adds revocation checks.
 
-Các lựa chọn thường gặp:
+Common options:
 
-- Access token có thời hạn ngắn và refresh token được quản lý/thu hồi phía server.
-- Introspection hoặc session lookup để resource server hỏi trạng thái hiện tại.
-- Token denylist theo `jti` hoặc session identifier, với TTL đến khi token hết hạn.
-- Account/session version được kiểm tra khi xác minh request.
-- Sender-constrained token khi hệ sinh thái hỗ trợ, để giảm giá trị token bị đánh cắp.
+- Short-lived access tokens with server-managed/revocable refresh tokens.
+- Introspection or session lookup so resource servers query current state.
+- Token denylist by `jti` or session identifier, with a TTL until token expiration.
+- Account/session version checked during request verification.
+- Sender-constrained tokens where supported by the ecosystem, reducing stolen-token value.
 
-Không có cơ chế nào miễn phí: kiểm tra trạng thái mỗi request tăng phụ thuộc vào store/service; cache làm tăng độ trễ thu hồi; token TTL ngắn giảm cửa sổ lạm dụng nhưng tăng số lần refresh.
+No mechanism is free: per-request state checks increase store/service dependency; caching increases revocation latency; short token TTLs reduce abuse windows but increase refresh frequency.
 
-## 4. Mô hình logout all devices
+## 4. Logout All Devices Architecture
 
-Một thiết kế phổ biến kết hợp session registry, refresh-token family và account session version:
+A common design combines a session registry, refresh-token families, and an account session version:
 
-1. Mỗi lần đăng nhập tạo session record phía server.
-2. Mỗi session có thể gắn một refresh-token family.
-3. Mọi access token/session có thể mang session ID hoặc version tương ứng.
-4. Logout all devices tăng account session version hoặc revoke toàn bộ session record.
-5. Refresh token của các family liên quan bị thu hồi.
-6. Các service nhận sự kiện thu hồi và cập nhật cache/denylist.
-7. Request tiếp theo từ thiết bị cũ bị từ chối khi server kiểm tra trạng thái.
+1. Each login creates a server-side session record.
+2. Each session can be linked to a refresh-token family.
+3. Every access token/session can carry the corresponding session ID or version.
+4. Logout all devices increments the account session version or revokes all session records.
+5. Refresh tokens of related families are revoked.
+6. Services receive revocation events and update caches/denylists.
+7. Subsequent requests from old devices are rejected when the server checks state.
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng
+    participant U as User
     participant B as Browser / App
     participant A as Auth API
     participant S as Session Store
     participant T as Token Service
     participant R as Resource Server
-    U->>B: Chọn Logout from all devices
+    U->>B: Select Logout from all devices
     B->>A: POST /sessions/revoke-all
-    A->>A: Kiểm tra session, CSRF và reauthentication policy
-    A->>S: Tăng session version, revoke sessions
+    A->>A: Verify session, CSRF, and reauthentication policy
+    A->>S: Increment session version, revoke sessions
     A->>T: Revoke refresh-token families
-    S-->>A: Trạng thái đã cập nhật
-    T-->>A: Token families đã thu hồi
-    A-->>B: Thành công
-    A-->>R: Phát sự kiện session revocation
-    B->>B: Xóa cookie/token cục bộ
-    Note over R: Request tiếp theo kiểm tra trạng thái mới
+    S-->>A: Updated state
+    T-->>A: Token families revoked
+    A-->>B: Success
+    A-->>R: Emit session revocation event
+    B->>B: Clear local cookies/tokens
+    Note over R: Subsequent requests check new state
 ```
 
-Đây là sơ đồ logic. Trong hệ thống phân tán, session store, token service và resource server có thể là các thành phần riêng. Cần có transaction/outbox hoặc cơ chế retry để sự kiện thu hồi không bị mất giữa lúc database commit và lúc gửi message.
+This is a logical diagram. In distributed systems, the session store, token service, and resource servers may be separate components. A transaction/outbox or retry mechanism is needed so revocation events are not lost between database commit and message publishing.
 
-## 5. Vì sao phải thu hồi ở server?
+## 5. Why Must Revocation Happen on the Server?
 
-Một browser có thể đã sao chép cookie hoặc token sang nơi khác. Nếu logout chỉ xóa cookie trong browser hiện tại, bản sao vẫn dùng được. Tương tự, người dùng có thể đã đăng nhập trên nhiều thiết bị mà mỗi thiết bị giữ một refresh token riêng.
+A browser's cookie or token may have been copied elsewhere. If logout only deletes the cookie in the current browser, the copy still works. Likewise, the user may be signed in across multiple devices, each holding its own refresh token.
 
-Logout all devices cần xử lý:
+Logout all devices must address:
 
-- Session server-side đang active.
-- Refresh token và các token rotation descendants.
-- Access token còn hiệu lực nếu resource server có khả năng kiểm tra trạng thái.
-- Remembered-device/trusted-device state nếu policy yêu cầu thu hồi.
-- Session tại các ứng dụng nội bộ hoặc RP liên kết theo khả năng giao thức.
-- Cache session/token ở các instance và gateway.
+- Active server-side sessions.
+- Refresh tokens and rotated token descendants.
+- Unexpired access tokens if resource servers can check state.
+- Remembered-device/trusted-device state if required by policy.
+- Sessions at internal applications or linked RPs per protocol capability.
+- Session/token caches across instances and gateways.
 
-**Xóa cookie không phải là thu hồi session.** Nó chỉ xóa một bản tham chiếu ở client. Server phải từ chối session ID đó kể cả khi attacker vẫn còn cookie.
+**Deleting a cookie is not revoking a session.** It only deletes a single client reference. The server must reject that session ID even if an attacker still possesses the cookie.
 
-## 6. Session registry và session version
+## 6. Session Registry and Session Version
 
-### 6.1. Session registry theo tài khoản
+### 6.1. Per-Account Session Registry
 
-Session registry lưu các session đang hoạt động theo account ID. Logout all devices truy vấn các session của tài khoản, đánh dấu revoked và thu hồi token family liên quan.
+The session registry stores active sessions by account ID. Logout all devices queries the account's sessions, marks them revoked, and revokes related token families.
 
-Có thể hiển thị danh sách thiết bị để người dùng tự đăng xuất từng phiên. Thông tin như browser, hệ điều hành, thời điểm hoạt động và vị trí gần đúng chỉ nên hiển thị khi có cơ sở và phải ghi rõ đây là ước lượng.
+A device list can be displayed so users can sign out individual sessions. Details like browser, OS, last activity time, and approximate location should be shown only when well-founded and clearly labeled as estimates.
 
-### 6.2. Account session version
+### 6.2. Account Session Version
 
-Một cách bổ sung là lưu `sessionVersion` hoặc `authEpoch` ở account. Khi tạo session/token, hệ thống ghi version hiện tại vào session/token. Logout all devices tăng version ở account. Khi xác minh request, server so sánh version của session/token với version hiện tại.
+A complementary approach stores `sessionVersion` or `authEpoch` on the account. When creating a session/token, the system records the current version in the session/token. Logout all devices increments the account's version. When verifying requests, the server compares the session/token's version against the current version.
 
-Ví dụ:
+Example:
 
-- Account hiện có `sessionVersion = 12`.
-- Ba thiết bị đang dùng session version 12.
-- Logout all devices tăng account version lên 13.
-- Mọi session mang version 12 bị từ chối khi kiểm tra version.
-- Đăng nhập mới tạo session mang version 13.
+- Account currently has `sessionVersion = 12`.
+- Three devices hold sessions with version 12.
+- Logout all devices increments the account version to 13.
+- All sessions carrying version 12 are rejected on version check.
+- New logins create sessions carrying version 13.
 
-Version chỉ có tác dụng nếu resource server thực sự kiểm tra nó. Nếu version được cache quá lâu hoặc JWT được chấp nhận mà không tra trạng thái, session cũ vẫn có thể hoạt động cho tới khi token hết hạn.
+Versioning only works if resource servers actually check it. If versions are cached for too long or JWTs are accepted without querying state, old sessions can keep working until tokens expire.
 
-### 6.3. Kết hợp registry và version
+### 6.3. Combining Registry and Version
 
-Registry hỗ trợ quản lý từng session, hiển thị thiết bị, logout một thiết bị và audit. Version tạo một điểm thu hồi toàn tài khoản gọn và có thể được kiểm tra bởi nhiều service. Hệ thống nhạy cảm có thể dùng cả hai: tăng version để vô hiệu hóa diện rộng, đồng thời cập nhật registry và token families để quản lý chi tiết.
+The registry supports managing individual sessions, displaying devices, logging out a single device, and auditing. Versioning provides a compact account-wide revocation point checkable across many services. Sensitive systems can use both: increment the version for broad invalidation while updating the registry and token families for granular management.
 
-## 7. Thu hồi refresh token và access token
+## 7. Revoking Refresh Tokens and Access Tokens
 
-### 7.1. Refresh-token rotation
+### 7.1. Refresh-Token Rotation
 
-Khi refresh token được xoay vòng, token cũ bị vô hiệu hóa và token mới được phát hành. Các token thuộc cùng một chuỗi thường được quản lý thành một **token family**. Nếu token cũ đã bị dùng lại sau khi rotation, hệ thống có thể phát hiện dấu hiệu token theft và thu hồi cả family theo policy.
+When refresh tokens rotate, the old token is invalidated and a new token is issued. Tokens belonging to the same chain are typically managed as a **token family**. If an old token is reused after rotation, the system can detect signs of token theft and revoke the entire family per policy.
 
-Logout all devices cần revoke mọi family thuộc tài khoản. Chỉ thu hồi refresh token hiện tại ở browser đang dùng là không đủ nếu các thiết bị khác có family riêng.
+Logout all devices must revoke all families belonging to the account. Revoking only the current refresh token in the active browser is insufficient if other devices hold their own families.
 
-### 7.2. Access token opaque
+### 7.2. Opaque Access Tokens
 
-Với opaque access token, resource server có thể dùng introspection hoặc tra cứu trạng thái theo cơ chế của Authorization Server. Khi token bị revoke, introspection có thể trả về inactive. Hiệu lực tức thời phụ thuộc cache và cách resource server thực thi kết quả.
+With opaque access tokens, resource servers can use introspection or state lookups per the Authorization Server's mechanism. Once a token is revoked, introspection can return inactive. Immediate effectiveness depends on caching and how resource servers enforce the result.
 
-### 7.3. Access token JWT
+### 7.3. JWT Access Tokens
 
-JWT có chữ ký hợp lệ không tự biết account đã logout all devices. Các chiến lược:
+A JWT with a valid signature does not automatically know the account logged out of all devices. Strategies:
 
-- TTL ngắn để giới hạn cửa sổ sử dụng.
-- Claim `sid` hoặc version gắn với session/account và kiểm tra trạng thái tại resource server.
-- Denylist `jti` hoặc session ID tới khi token hết hạn.
-- Introspection hoặc centralized session check cho API nhạy cảm.
-- Revoke refresh token để ngăn cấp access token mới.
+- Short TTLs to bound the usage window.
+- `sid` or version claims tied to the session/account and checked at resource servers.
+- Denylisting `jti` or session IDs until token expiration.
+- Introspection or centralized session checks for sensitive APIs.
+- Revoking refresh tokens to prevent new access token issuance.
 
-Chỉ revoke refresh token không làm một access token JWT đang còn hạn tự biến mất. Nếu cần thu hồi gần như tức thời, resource server phải có một cách nhận biết trạng thái revoke.
+Revoking refresh tokens alone does not make an unexpired JWT access token disappear. If near-instant revocation is needed, resource servers must have a way to observe revocation state.
 
-### 7.4. OAuth token revocation endpoint
+### 7.4. OAuth Token Revocation Endpoint
 
-OAuth Token Revocation (RFC 7009) định nghĩa endpoint để client yêu cầu Authorization Server thu hồi token. Hành vi thu hồi access token/refresh token và các token liên quan phụ thuộc server implementation và policy. Ứng dụng không nên giả định một request revoke sẽ tự động kết thúc mọi local session hoặc session tại mọi resource server.
+OAuth Token Revocation (RFC 7009) defines an endpoint for clients to ask the Authorization Server to revoke tokens. How access tokens, refresh tokens, and related tokens are revoked depends on server implementation and policy. Applications should not assume a single revocation request automatically terminates every local session or sessions across every resource server.
 
-Nếu có nhiều issuer hoặc nhiều tenant, phải gọi đúng revocation endpoint của issuer đã phát hành token và xác thực client đúng cách. Không gửi token tới endpoint không được xác minh.
+If multiple issuers or tenants exist, call the exact revocation endpoint of the issuer that minted the token and authenticate the client properly. Never send tokens to unverified endpoints.
 
-## 8. Logout ở nhiều ứng dụng: OIDC và SAML
+## 8. Logout Across Multiple Applications: OIDC and SAML
 
 ### 8.1. OpenID Connect RP-Initiated Logout
 
-OIDC RP-Initiated Logout cho phép RP chuyển người dùng tới OP logout endpoint để kết thúc session tại OP theo cơ chế được hỗ trợ. RP thường cần `id_token_hint` và có thể dùng `post_logout_redirect_uri` đã đăng ký. Sau khi xử lý local logout, RP có thể khởi tạo logout tại OP.
+OIDC RP-Initiated Logout lets an RP redirect the user to the OP's logout endpoint to terminate the OP session per supported mechanisms. RPs typically need `id_token_hint` and can use a registered `post_logout_redirect_uri`. After handling local logout, the RP can initiate logout at the OP.
 
-Điều này không đảm bảo mọi RP khác đã kết thúc session ngay. Cần hiểu cấu hình Front-Channel Logout hoặc Back-Channel Logout và cách OP liên kết session với từng RP.
+This does not guarantee every other RP ended its session immediately. Understand the Front-Channel Logout or Back-Channel Logout setup and how the OP binds sessions to each RP.
 
 ### 8.2. OIDC Back-Channel Logout
 
-OP gửi Logout Token tới RP qua back channel. RP xác minh Logout Token theo OIDC Back-Channel Logout, kiểm tra issuer, audience, sự kiện logout, thời hạn và các claim session như `sid`/`sub` theo profile. RP dùng thông tin đó để tìm và thu hồi session tương ứng.
+The OP sends a Logout Token to the RP via back channel. The RP verifies the Logout Token per OIDC Back-Channel Logout, validating issuer, audience, the logout event, expiration, and session claims such as `sid`/`sub` per profile. The RP uses this information to find and revoke matching sessions.
 
-Back-channel thường đáng tin cậy hơn việc phụ thuộc browser đang mở từng ứng dụng, nhưng cần endpoint bảo mật, xác minh token, xử lý lặp/idempotent và retry. Một Logout Token hợp lệ cũng cần được gắn đúng session; không thu hồi tất cả người dùng chỉ vì một subject/issuer chưa được phân giải chính xác.
+Back-channel is generally more reliable than depending on the browser having each app open, though it requires secured endpoints, token verification, idempotent/duplicate handling, and retries. A valid Logout Token must also bind to the right session; never revoke all users just because a subject/issuer was imperfectly resolved.
 
 ### 8.3. OIDC Front-Channel Logout
 
-Front-channel logout dùng browser để gọi logout URL của các RP. Nó có thể bị ảnh hưởng bởi browser privacy controls, third-party cookie restrictions, tab đóng hoặc mạng lỗi. RP cần xử lý idempotent và không coi việc browser đã điều hướng qua URL là bằng chứng duy nhất mọi session đã bị thu hồi.
+Front-channel logout uses the browser to invoke RP logout URLs. It can be affected by browser privacy controls, third-party cookie restrictions, closed tabs, or network failures. RPs must handle calls idempotently and not treat browser navigation through a URL as sole proof that all sessions were revoked.
 
 ### 8.4. SAML Single Logout
 
-SAML Single Logout (SLO) cho phép IdP và SP trao đổi LogoutRequest/LogoutResponse để kết thúc các session liên quan. Khả năng thực tế phụ thuộc cấu hình binding, endpoint, session index và hỗ trợ của từng bên. SLO có thể thất bại một phần; ứng dụng vẫn cần local session revocation và trạng thái thu hồi độc lập.
+SAML Single Logout (SLO) allows the IdP and SPs to exchange `LogoutRequest`/`LogoutResponse` messages to end related sessions. Practical effectiveness depends on bindings, endpoints, session indexes, and each party's support. SLO can fail partially; applications still need local session revocation and independent revocation state.
 
-### 8.5. Federation không thay thế local logout
+### 8.5. Federation Does Not Replace Local Logout
 
-Khi người dùng chọn logout all devices tại ứng dụng, ứng dụng phải thu hồi các session local trước hoặc theo một workflow nhất quán. Việc redirect tới IdP không thể thay thế việc revoke session local. Ngược lại, logout ở IdP có thể không xóa session đã tạo ở RP nếu không có cơ chế thông báo hoặc TTL phù hợp.
+When a user selects logout all devices in an application, the application must revoke local sessions first or within a consistent workflow. Redirecting to the IdP cannot replace revoking local sessions. Conversely, logging out at the IdP may not delete sessions created at RPs without notification mechanisms or appropriate TTLs.
 
-## 9. Thiết kế API logout all devices
+## 9. Designing a Logout All Devices API
 
-Một API có thể là:
+An API might look like:
 
 ```http
 POST /api/v1/sessions/revoke-all
@@ -225,125 +225,125 @@ Content-Type: application/json
 {}
 ```
 
-Server xác định account từ session đã xác thực, không nhận account ID tùy ý từ body để thu hồi session của người khác. Nếu hỗ trợ API token/mobile client, phải xác định rõ credential gọi endpoint và cách xác thực request.
+The server identifies the account from the authenticated session, never accepting an arbitrary account ID from the body to revoke someone else's sessions. If API tokens/mobile clients are supported, clearly define which credentials can call the endpoint and how requests authenticate.
 
-### Các bước xử lý phía server
+### Server-Side Processing Steps
 
-1. Xác thực session hiện tại và kiểm tra account còn active.
-2. Kiểm tra CSRF/Origin và policy reauthentication.
-3. Xác định phạm vi: tất cả session gồm session hiện tại hay giữ lại session hiện tại theo lựa chọn rõ ràng.
-4. Trong transaction, tăng account session version hoặc tạo revocation generation mới.
-5. Đánh dấu toàn bộ session cũ revoked và thu hồi refresh-token families.
-6. Ghi audit/outbox event cùng transaction.
-7. Commit thay đổi.
-8. Phát sự kiện tới cache, gateway, resource server và federation connector; retry nếu downstream lỗi.
-9. Xóa cookie/token cục bộ; nếu current session nằm trong phạm vi thu hồi, yêu cầu đăng nhập lại.
-10. Gửi thông báo bảo mật qua kênh đã xác minh.
+1. Authenticate the current session and verify the account is still active.
+2. Validate CSRF/`Origin` and reauthentication policy.
+3. Determine scope: all sessions including current, or keep current session per explicit option.
+4. Inside a transaction, increment the account session version or create a new revocation generation.
+5. Mark all old sessions revoked and revoke refresh-token families.
+6. Record audit/outbox events in the same transaction.
+7. Commit changes.
+8. Emit events to caches, gateways, resource servers, and federation connectors; retry on downstream errors.
+9. Clear local cookies/tokens; if the current session is within revocation scope, require signing in again.
+10. Send a security notification over a verified channel.
 
-### Phản hồi API
+### API Response
 
-API có thể trả `204 No Content` sau khi trạng thái thu hồi đã được commit ở hệ thống authoritative. Nếu downstream propagation là eventual, tài liệu API và UX phải phân biệt “đã yêu cầu thu hồi” với “mọi resource server đã áp dụng”. Không báo thành công toàn diện nếu các service quan trọng vẫn có thể chấp nhận session cũ mà không có giới hạn.
+The API can return `204 No Content` once revocation state is committed in the authoritative system. If downstream propagation is eventual, API documentation and UX must distinguish "revocation requested" from "enforced by all resource servers." Do not claim comprehensive success if critical services can still accept old sessions indefinitely.
 
-Request lặp lại nên an toàn (idempotent): gọi revoke-all nhiều lần không làm hỏng trạng thái và không khôi phục token/session cũ.
+Repeated requests should be safe (idempotent): calling `revoke-all` multiple times must not corrupt state or restore old tokens/sessions.
 
-## 10. CSRF, xác thực lại và chống lạm dụng logout
+## 10. CSRF, Reauthentication, and Anti-Abuse
 
-Logout all devices thay đổi trạng thái bảo mật của toàn tài khoản. Nếu endpoint không có CSRF protection, attacker có thể dụ browser đang đăng nhập gửi request logout. Điều này thường tạo denial of service hoặc gây gián đoạn công việc; trong một số luồng, attacker có thể lợi dụng logout để đưa nạn nhân vào một quy trình đăng nhập giả.
+Logout all devices changes the security state of the entire account. If the endpoint lacks CSRF protection, an attacker could trick a signed-in browser into sending the logout request. This typically causes denial of service or work disruption; in some flows, an attacker can exploit logout to steer the victim into a spoofed login flow.
 
-Kiểm soát:
+Controls:
 
-- Dùng POST/DELETE, không dùng GET để thay đổi trạng thái.
-- Với cookie-based session, kiểm tra CSRF token và Origin/Referer theo policy.
-- Dùng cookie `Secure`, `HttpOnly`, `SameSite` phù hợp; cookie prefix `__Host-session` khi điều kiện đáp ứng.
-- Reauthentication hoặc step-up trước thao tác có tác động lớn, nhất là nếu request đến từ session lâu hoặc risk cao.
-- Rate limit và audit các yêu cầu lặp bất thường.
-- Không cho client chỉ định tùy ý account ID hoặc session owner.
-- Hiển thị rõ thao tác sẽ đăng xuất mọi thiết bị và có thể yêu cầu đăng nhập lại.
+- Use POST/DELETE, never GET for state changes.
+- For cookie-based sessions, validate CSRF tokens and `Origin`/`Referer` per policy.
+- Use `Secure`, `HttpOnly`, and appropriate `SameSite` cookies; `__Host-session` cookie prefix when conditions are met.
+- Require reauthentication or step-up before high-impact operations, especially from older sessions or elevated risk.
+- Rate-limit and audit unusual repeated requests.
+- Do not let clients arbitrarily specify account IDs or session owners.
+- Clearly show that the action will sign out all devices and may require signing back in.
 
-Reauthentication không nhất thiết phải là nhập mật khẩu nếu tài khoản dùng passkey. Hệ thống có thể yêu cầu xác thực mới bằng authenticator phù hợp với policy và gắn kết quả với đúng thao tác logout.
+Reauthentication does not have to be a password if the account uses passkeys. The system can require fresh authentication with an authenticator per policy and bind the result to that exact logout operation.
 
-### Không để attacker dùng logout để che dấu hoạt động
+### Preventing Attackers from Using Logout to Hide Activity
 
-Nếu tài khoản đang bị chiếm, attacker có thể chọn logout all devices để đẩy chủ tài khoản ra khỏi mọi thiết bị. Vì vậy:
+If an account is compromised, an attacker might trigger logout all devices to lock the legitimate owner out of every device. Therefore:
 
-- Gửi cảnh báo qua kênh liên hệ đã xác minh.
-- Ghi audit actor/session/IP/device context ở mức cần thiết.
-- Có quy trình hỗ trợ khôi phục nếu người dùng không thực hiện thao tác.
-- Không xóa lịch sử session hoặc sự kiện trước khi điều tra.
-- Với tài khoản đặc quyền, có thể cần phê duyệt hoặc cảnh báo tăng cường theo policy.
+- Send alerts via verified contact channels.
+- Audit actor/session/IP/device context as needed.
+- Provide recovery support procedures if the user did not perform the action.
+- Do not purge session history or events before investigation.
+- For privileged accounts, approvals or heightened alerts may be needed per policy.
 
-## 11. Race condition và tính nhất quán phân tán
+## 11. Race Conditions and Distributed Consistency
 
-Logout all devices thường chạy đồng thời với request refresh token, API call và session validation. Nếu không thiết kế thứ tự và tính nguyên tử, có thể xảy ra:
+Logout all devices often runs concurrently with refresh token requests, API calls, and session validations. Without careful ordering and atomicity, issues can arise:
 
-- Refresh token được dùng đúng lúc revoke, tạo token mới sau khi logout.
-- Một instance vẫn dùng cache session active cũ.
-- Event revoke được publish trước khi database commit, downstream nhận trạng thái chưa tồn tại.
-- Database commit xong nhưng message publish thất bại, các service không biết cần revoke.
-- Hai request logout hoặc refresh cùng lúc làm sai trạng thái token family.
+- A refresh token is used at the exact moment of revocation, minting a new token post-logout.
+- An instance continues using a stale active session cache.
+- A revoke event is published before database commit, leaving downstream reading uncommitted state.
+- Database commits, but message publishing fails, leaving services unaware of revocation.
+- Two concurrent logout or refresh requests corrupt token family state.
 
-### Biện pháp
+### Controls
 
-- Thực hiện revoke và thay đổi session version trong transaction database.
-- Dùng transactional outbox để publish event sau commit một cách bền vững.
-- Kiểm tra version/trạng thái session ngay trước khi phát hành token mới.
-- Dùng atomic consume/rotation cho refresh token; không cho token đã revoke sinh descendant.
-- Định nghĩa SLA propagation và thời gian tối đa cache được phép giữ trạng thái active.
-- Với thao tác cực nhạy cảm, kiểm tra trạng thái authoritative hoặc dùng cơ chế đồng bộ mạnh hơn.
-- Thiết kế event idempotent; nhận lặp không làm sai trạng thái.
+- Execute revocation and session version updates inside a database transaction.
+- Use a transactional outbox to durably publish events after commit.
+- Verify session version/state immediately before issuing new tokens.
+- Use atomic consume/rotation for refresh tokens; forbid revoked tokens from spawning descendants.
+- Define propagation SLAs and maximum allowed active-cache duration.
+- For extremely sensitive operations, check authoritative state or use stronger synchronization.
+- Design idempotent events; duplicate deliveries must not corrupt state.
 
-### Race giữa refresh và revoke
+### Race Between Refresh and Revoke
 
-Giả sử request A đang đổi refresh token trong khi request B logout all devices. Nếu A phát hành token mới sau khi B đã revoke family, thiết bị vẫn có thể tiếp tục phiên. Token service cần đồng bộ trạng thái family và account session version trong cùng thứ tự nhất quán. Một cách là kiểm tra version trước và sau khi rotation trong transaction/compare-and-set; nếu version đổi, hủy token response.
+Suppose request A is exchanging a refresh token while request B runs logout all devices. If A mints a new token after B revoked the family, the device could continue its session. The token service must synchronize family state and account session version in a consistent order. One approach checks the version before and after rotation inside a transaction/compare-and-set; if the version changed, abort the token response.
 
-## 12. Thiết kế trải nghiệm người dùng
+## 12. User Experience Design
 
-Giao diện nên giải thích chính xác phạm vi:
+The UI should explain the exact scope:
 
-- “Đăng xuất khỏi thiết bị này” chỉ thu hồi session hiện tại/thiết bị được chọn.
-- “Đăng xuất khỏi tất cả thiết bị” thu hồi mọi session đã đăng ký cho tài khoản.
-- Người dùng sẽ cần đăng nhập lại trên các thiết bị.
-- Passkey và phương thức đăng nhập đã đăng ký vẫn còn, trừ khi người dùng chọn xóa riêng.
-- Ứng dụng bên thứ ba hoặc phiên IdP có thể cần thao tác revoke/logout riêng nếu không được hệ thống phối hợp.
+- "Sign out of this device" revokes only the current/selected device session.
+- "Sign out of all devices" revokes all registered sessions for the account.
+- Users will need to sign in again on their devices.
+- Registered passkeys and login methods remain intact unless the user explicitly removes them.
+- Third-party apps or IdP sessions may require separate revoke/logout actions if not coordinated by the system.
 
-### Trang quản lý thiết bị
+### Device Management Page
 
-Có thể hiển thị:
+Can display:
 
-- Thiết bị hoặc browser label.
-- Thời điểm tạo và hoạt động gần nhất.
-- Vị trí gần đúng nếu có cơ sở và được giải thích là ước lượng.
-- Session hiện tại được đánh dấu rõ.
-- Nút logout từng session và logout all devices.
+- Device or browser label.
+- Creation and last activity timestamps.
+- Approximate location if well-founded and labeled as an estimate.
+- Current session clearly highlighted.
+- Buttons to log out individual sessions and log out all devices.
 
-Không hiển thị session ID, cookie, refresh token hoặc access token. Thông tin user-agent/IP không nên được mô tả như danh tính thiết bị đã xác minh.
+Never display session IDs, cookies, refresh tokens, or access tokens. User-agent/IP details should not be presented as verified device identity.
 
-### Có nên giữ lại thiết bị hiện tại?
+### Should the Current Device Be Kept?
 
-Một số sản phẩm cung cấp lựa chọn “Đăng xuất mọi thiết bị khác”. Đây là hành động khác với “Đăng xuất tất cả, kể cả thiết bị này”. API và UI cần thể hiện rõ phạm vi; server xác định current session từ credential đã xác thực, không tin cờ `keepCurrent=true` do client gửi mà không ràng buộc.
+Some products offer "Sign out all other devices." That is a different action from "Sign out everything, including this device." Both API and UI must clearly indicate scope; the server determines the current session from verified credentials rather than trusting an unbound client-sent `keepCurrent=true` flag.
 
-Nếu logout all devices bao gồm session hiện tại, server phải hoàn tất việc revoke và trả response trước khi browser xóa cookie/chuyển tới trang đăng nhập. Không dựa vào request tiếp theo trên session đã bị revoke để hoàn tất thao tác.
+If logout all devices includes the current session, the server must complete revocation and return the response before the browser deletes cookies/redirects to the login page. Do not depend on a subsequent request using the already-revoked session to finish the workflow.
 
-## 13. Recovery sau logout all devices
+## 13. Recovery After Logout All Devices
 
-Người dùng thường logout all devices sau khi mất thiết bị hoặc nghi ngờ tài khoản bị chiếm. Logout chỉ chấm dứt session; nó không tự giải quyết nguyên nhân compromise.
+Users often run logout all devices after losing a device or suspecting account takeover. Logout only ends sessions; it does not resolve the root cause of compromise.
 
-Một quy trình xử lý sự cố có thể gồm:
+An incident response checklist may include:
 
-1. Logout all devices và thu hồi refresh-token families.
-2. Kiểm tra hoạt động gần đây, thiết bị và session đáng ngờ.
-3. Đổi mật khẩu nếu mật khẩu có thể bị lộ; ưu tiên dùng thiết bị sạch.
-4. Kiểm tra và xóa passkey/authenticator lạ sau khi xác minh chủ tài khoản.
-5. Kiểm tra email/phone recovery, recovery code và phương thức MFA.
-6. Thu hồi OAuth grants, app password, API key hoặc token bên thứ ba đáng ngờ.
-7. Kiểm tra rule chuyển tiếp email, ứng dụng được cấp quyền và thay đổi bảo mật khác nếu phù hợp.
-8. Đăng nhập lại trên thiết bị tin cậy và đăng ký phương thức dự phòng.
+1. Logout all devices and revoke refresh-token families.
+2. Review recent activity, devices, and suspicious sessions.
+3. Change password if it might be exposed; prefer using a clean device.
+4. Inspect and remove unfamiliar passkeys/authenticators after verifying the account owner.
+5. Check recovery email/phone, recovery codes, and MFA methods.
+6. Revoke suspicious OAuth grants, app passwords, API keys, or third-party tokens.
+7. Check email forwarding rules, authorized apps, and other security changes if applicable.
+8. Sign back in on a trusted device and register backup methods.
 
-Không tự động xóa tất cả passkey hoặc recovery method khi logout all devices. Việc đó có thể khóa chủ tài khoản và cần một quy trình thu hồi credential riêng. Tuy nhiên, nếu có bằng chứng credential bị attacker thêm, phải có quy trình xác minh và revoke kịp thời.
+Do not automatically delete all passkeys or recovery methods during logout all devices. Doing so can lock out the legitimate owner and requires a separate credential revocation flow. However, if there is evidence an attacker added a credential, have a timely verification and revocation workflow.
 
-## 14. Ví dụ Java mô hình hóa revoke-all
+## 14. Java Example Modeling Revoke-All
 
-Ví dụ sau minh họa ranh giới service. Các thao tác database cần cùng transaction; việc phát sự kiện nên dùng outbox để tránh mất thông báo sau commit.
+The following example illustrates service boundaries. Database operations must share a transaction; event emission should use an outbox to avoid losing notifications after commit.
 
 ```java
 import java.time.Instant;
@@ -437,65 +437,65 @@ final class LogoutAllDevicesService {
 }
 ```
 
-Giới hạn của ví dụ:
+Limitations of the example:
 
-- `authenticatedAccountId` phải được lấy từ principal/session đã xác thực ở server; không lấy từ request body hoặc query parameter.
-- Endpoint gọi service cần CSRF protection nếu dùng cookie, kiểm tra reauthentication policy, authorization và audit actor/session.
-- `TransactionRunner` phải bảo đảm tất cả repository và outbox cùng tham gia một transaction database thật.
-- `revokeAllOlderThanVersion` phải đánh dấu mọi session cũ, kể cả session không có refresh token.
-- Token service cần kiểm tra account session version trước khi refresh và khi resource server xác minh token/session.
-- Outbox publisher cần retry, idempotency và dead-letter handling; resource server phải có SLA cập nhật cache/denylist.
-- Logout current session ở phạm vi all devices có nghĩa cookie hiện tại cũng bị vô hiệu hóa; response phải được gửi trước khi client xóa cookie.
+- `authenticatedAccountId` must come from the server-verified principal/session; never from the request body or query parameters.
+- The endpoint calling the service needs CSRF protection if using cookies, reauthentication policy checks, authorization, and actor/session auditing.
+- `TransactionRunner` must ensure all repositories and the outbox participate in a real database transaction.
+- `revokeAllOlderThanVersion` must mark all old sessions, even those without refresh tokens.
+- The token service must check the account session version before refreshing and when resource servers verify tokens/sessions.
+- The outbox publisher needs retries, idempotency, and dead-letter handling; resource servers must have an SLA for cache/denylist updates.
+- Including the current session in all-devices logout means the current cookie is also invalidated; the response must be sent before the client clears cookies.
 
-## 15. Kiểm thử logout all devices
+## 15. Testing Logout All Devices
 
-| Ca kiểm thử | Kết quả mong đợi |
+| Test Case | Expected Result |
 |---|---|
-| Tài khoản có nhiều session ở nhiều thiết bị | Tất cả session cũ bị đánh dấu revoked |
-| Browser hiện tại nằm trong phạm vi revoke | Cookie bị xóa và request tiếp theo phải đăng nhập lại |
-| Refresh token của thiết bị khác được dùng sau revoke | Token endpoint từ chối |
-| Refresh token rotation đồng thời với revoke-all | Không phát hành token descendant sau version/revoke mới |
-| Access token opaque bị revoke | Introspection/trạng thái trả inactive theo SLA |
-| JWT còn hạn sau revoke | Resource server từ chối qua version, denylist, introspection hoặc cơ chế đã thiết kế |
-| Cache một instance giữ trạng thái cũ | Cache được invalidate trong SLA; thao tác nhạy cảm kiểm tra authoritative |
-| Outbox publisher tạm lỗi | Event được retry; không mất sự kiện sau database commit |
-| Event revoke được gửi lặp | Consumer xử lý idempotent |
-| CSRF token thiếu/sai | Endpoint từ chối |
-| Account ID khác được gửi trong body | Bị bỏ qua hoặc từ chối; không revoke tài khoản khác |
-| User chưa reauthenticate theo policy | Yêu cầu step-up hoặc từ chối |
-| OIDC Back-Channel Logout Token sai chữ ký/audience | RP từ chối token |
-| OIDC/SAML logout một bên thất bại | Local session vẫn bị revoke; lỗi downstream được ghi nhận/retry |
-| Người dùng logout all devices nhưng passkey còn hợp lệ | Passkey vẫn có thể dùng để đăng nhập mới |
-| OAuth grant bên thứ ba chưa bị thu hồi | UI không tuyên bố grant đã bị revoke; xử lý qua luồng riêng |
-| Request revoke-all gửi lặp | Kết quả idempotent, không khôi phục session |
-| Session bị revoke nhưng token được cache ở API gateway | Gateway từ chối sau khi nhận trạng thái mới theo SLA |
+| Account with multiple sessions across devices | All old sessions marked revoked |
+| Current browser within revocation scope | Cookie deleted and next request must re-login |
+| Another device's refresh token used post-revoke | Token endpoint rejects |
+| Refresh token rotation concurrent with revoke-all | No descendant token issued after new version/revoke |
+| Opaque access token revoked | Introspection/status returns inactive per SLA |
+| Unexpired JWT after revoke | Resource server rejects via version, denylist, introspection, or designed mechanism |
+| One instance cache holds stale state | Cache invalidated within SLA; sensitive actions verify authoritatively |
+| Outbox publisher temporarily fails | Events retried; no events lost after database commit |
+| Revoke event delivered twice | Consumer handles idempotently |
+| Missing/invalid CSRF token | Endpoint rejects |
+| Different account ID sent in body | Ignored or rejected; does not revoke another account |
+| User not reauthenticated per policy | Step-up required or rejected |
+| OIDC Back-Channel Logout Token invalid signature/audience | RP rejects token |
+| OIDC/SAML logout fails on one side | Local session still revoked; downstream failure logged/retried |
+| User logs out all devices while passkey remains valid | Passkey can still be used for a new login |
+| Third-party OAuth grant not yet revoked | UI does not claim grant was revoked; handled via separate flow |
+| Repeated revoke-all request | Idempotent result, does not restore sessions |
+| Revoked session with token cached at API gateway | Gateway rejects after receiving new state per SLA |
 
-### Audit và giám sát
+### Auditing and Monitoring
 
-Ghi account ID, actor/session hiện tại, thời điểm, phạm vi logout, số session/token family bị thu hồi và kết quả propagation. Không ghi cookie, session ID thô, refresh token hoặc access token.
+Record account ID, current actor/session, timestamp, logout scope, count of revoked sessions/token families, and propagation outcomes. Never log cookies, raw session IDs, refresh tokens, or access tokens.
 
-Theo dõi thời gian từ database commit tới khi các resource server áp dụng revoke, số session còn active sau thao tác, lỗi outbox, refresh-token reuse và các lần gọi revoke-all bất thường. Đây là các chỉ số giúp xác minh logout thực sự có hiệu lực xuyên hệ thống.
+Monitor time from database commit until resource servers enforce revocation, count of sessions still active post-operation, outbox failures, refresh-token reuse, and anomalous `revoke-all` calls. These metrics verify that logout is genuinely enforced across the system.
 
-## 16. Checklist triển khai
+## 16. Implementation Checklist
 
-- [ ] Phân biệt logout current session, this device, all devices, IdP logout và revoke connected app.
-- [ ] Có session registry hoặc cơ chế version/revocation tương đương ở server.
-- [ ] Thu hồi tất cả session và refresh-token families của account.
-- [ ] Access token còn hạn có cơ chế revoke/validation phù hợp với SLA.
-- [ ] JWT validation kiểm tra session/account version hoặc denylist/introspection khi cần.
-- [ ] Kiểm tra trạng thái revoke trước khi phát hành token mới.
-- [ ] Thực hiện version update, session revoke, token revoke và outbox trong transaction nhất quán.
-- [ ] Consumer xử lý event idempotent, retry và cập nhật cache theo SLA.
-- [ ] Endpoint POST/DELETE có CSRF protection, authentication và reauthentication policy.
-- [ ] Account ID lấy từ principal server-side; không tin account ID client gửi.
-- [ ] Xác định rõ có giữ session hiện tại hay revoke cả session hiện tại.
-- [ ] Có OIDC/SAML logout integration nếu cần, nhưng local revoke vẫn được thực hiện.
-- [ ] UI giải thích passkey/credential và OAuth grants có vòng đời riêng.
-- [ ] Có thông báo, audit và recovery khi người dùng nghi tài khoản bị chiếm.
-- [ ] Kiểm thử refresh race, JWT còn hạn, cache stale, event failure và logout một phần.
+- [ ] Distinguished logout current session, this device, all devices, IdP logout, and revoke connected app.
+- [ ] Have a server-side session registry or equivalent versioning/revocation mechanism.
+- [ ] Revoke all sessions and refresh-token families of the account.
+- [ ] Unexpired access tokens have revocation/validation mechanisms meeting SLA.
+- [ ] JWT validation checks session/account version or denylist/introspection when needed.
+- [ ] Check revocation state before issuing new tokens.
+- [ ] Execute version update, session revocation, token revocation, and outbox in a consistent transaction.
+- [ ] Consumers handle events idempotently, retry, and update caches within SLA.
+- [ ] POST/DELETE endpoint has CSRF protection, authentication, and reauthentication policy.
+- [ ] Account ID comes from the server-side principal; never trust client-supplied account IDs.
+- [ ] Explicitly define whether to keep or revoke the current session.
+- [ ] OIDC/SAML logout integration exists if needed, while local revocation still runs.
+- [ ] UI explains passkeys/credentials and OAuth grants have separate lifecycles.
+- [ ] Notifications, auditing, and recovery exist when users suspect account compromise.
+- [ ] Tested refresh races, unexpired JWTs, stale caches, event failures, and partial logouts.
 
-## 17. Tổng kết
+## 17. Summary
 
-Logout from all devices là thao tác thu hồi trạng thái đăng nhập của tài khoản trên mọi thiết bị. Nó phải được thực hiện ở server bằng session registry, account session version hoặc cơ chế revoke tương đương; đồng thời xử lý refresh-token families và truyền trạng thái tới các resource server. Xóa cookie ở một browser không đủ, và JWT còn hạn có thể tiếp tục được chấp nhận nếu hệ thống không kiểm tra trạng thái thu hồi.
+Logout from all devices revokes an account's login state across every device. It must be performed on the server via a session registry, account session version, or equivalent revocation mechanism, while handling refresh-token families and propagating state to resource servers. Deleting cookies in one browser is insufficient, and unexpired JWTs may continue to be accepted unless the system checks revocation status.
 
-Trong môi trường nhiều ứng dụng, OIDC/SAML logout và OAuth token revocation giúp phối hợp giữa các bên nhưng không thay thế local session revocation. Một thiết kế tốt cần bảo vệ endpoint khỏi CSRF, xử lý race condition và cache phân tán, có audit/thông báo, và giải thích rõ rằng session bị logout không đồng nghĩa passkey hay mọi quyền ứng dụng bên thứ ba đã bị xóa.
+In multi-application environments, OIDC/SAML logout and OAuth token revocation coordinate across parties without replacing local session revocation. A sound design protects endpoints against CSRF, handles race conditions and distributed caches, provides auditing and notifications, and clearly explains that logging out sessions does not delete passkeys or third-party app authorizations.

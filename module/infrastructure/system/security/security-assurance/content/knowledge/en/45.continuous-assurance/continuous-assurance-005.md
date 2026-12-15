@@ -1,180 +1,180 @@
-# Drift monitoring: Theo dõi sai lệch liên tục so với trạng thái bảo mật được phê duyệt
+# Drift Monitoring: Continuous Tracking of Deviations from Approved Security State
 
-## 1. Drift monitoring là gì và giải quyết vấn đề nào?
+## 1. What Is Drift Monitoring and What Problem Does It Solve?
 
-Trong chương **Continuous assurance**, hệ thống phải liên tục cung cấp bằng chứng rằng các mục tiêu bảo mật vẫn được đáp ứng **sau khi** một bản phát hành, thay đổi cấu hình hoặc đợt audit hoàn tất. Một kết quả kiểm tra đạt yêu cầu vào thứ Hai không tự bảo đảm môi trường vẫn an toàn vào thứ Sáu: tài khoản có thể được cấp thêm quyền, rule firewall bị mở rộng, logging bị tắt, image bị thay thế hoặc một security control không còn hoạt động.
+In the **Continuous assurance** chapter, systems must continuously provide evidence that security objectives remain met **after** a release, configuration change, or audit finishes. A passing check on Monday does not guarantee the environment remains secure on Friday: an account may gain extra privileges, firewall rules may widen, logging may be disabled, an image may be replaced, or a security control may stop operating.
 
-**Drift** là sự khác biệt đáng quan tâm giữa **trạng thái thực tế đang quan sát** (*observed/actual state*) và **trạng thái chuẩn đã được phê duyệt** (*approved/desired baseline*) trong cùng một phạm vi và thời điểm. **Drift monitoring** là quá trình liên tục thu thập tín hiệu, so sánh, đánh giá rủi ro, cảnh báo, xử lý và xác minh những sai lệch đó.
+**Drift** is a meaningful difference between **actual observed state** and **approved/desired baseline** within the same scope and point in time. **Drift monitoring** is the continuous process of collecting signals, comparing, assessing risk, alerting, handling, and verifying those deviations.
 
-Ví dụ: baseline của hệ thống thanh toán chỉ cho phép quản trị SSH từ dải VPN nội bộ. Một thao tác cấu hình thủ công mở cổng 22 cho `0.0.0.0/0`. Ứng dụng vẫn trả lời bình thường và không nhất thiết xuất hiện lỗi trong health check; tuy nhiên **mức phơi nhiễm mạng đã vượt điều kiện bảo mật được phê duyệt**. Hệ thống drift monitoring phải phát hiện thay đổi, xác định người chịu trách nhiệm, đánh giá tác động, khôi phục kiểm soát và lưu bằng chứng.
+Example: a payment system baseline allows administrative SSH only from the internal VPN range. A manual configuration change opens port 22 to `0.0.0.0/0`. The application continues responding normally and health checks may show no errors; however, **network exposure now exceeds approved security conditions**. The drift monitoring system must detect the change, identify the accountable owner, assess impact, restore controls, and preserve evidence.
 
-Trong module **SECURITY_SECURITY_ASSURANCE**, drift monitoring liên kết chuỗi *security objectives → requirements/controls → approved baseline → trạng thái vận hành → bằng chứng quan sát → phát hiện → remediation và audit*. Đích đến không chỉ là “dashboard hết đỏ” mà là có thể chứng minh kiểm soát có hiệu lực tại một thời điểm, kể cả khi có sai lệch và việc khắc phục diễn ra giữa hai kỳ đánh giá.
+In the **SECURITY_SECURITY_ASSURANCE** module, drift monitoring connects the chain *security objectives → requirements/controls → approved baseline → operational state → observed evidence → detection → remediation and audit*. The end goal is not merely "no red on dashboards," but proving controls remain effective over time, even when deviations and fixes occur between assessment cycles.
 
-### 1.1. Những loại drift thường gặp
+### 1.1. Common Types of Drift
 
-| Loại | Trạng thái mong muốn | Sai lệch thực tế minh họa | Rủi ro cần đánh giá |
+| Type | Desired State | Illustrative Actual Deviation | Risk to Assess |
 | --- | --- | --- | --- |
-| **Configuration drift** | Rule SSH chỉ mở từ CIDR quản trị được duyệt | Ingress mở từ toàn Internet | Gia tăng khả năng truy cập trái phép |
-| **IAM / privilege drift** | Role dịch vụ chỉ có quyền đọc tài nguyên A | Role được thêm quyền `*` trên nhiều tài nguyên | Leo thang đặc quyền, lạm dụng danh tính |
-| **Security-control drift** | Audit logging và alerting luôn bật | Agent mất kết nối hoặc log forwarding bị vô hiệu | Mất khả năng phát hiện và điều tra |
-| **Policy/compliance drift** | Mã hóa dữ liệu, retention và key policy đáp ứng chuẩn | Bucket bị tắt mã hóa mặc định hoặc giảm retention ngoài chính sách | Vi phạm chính sách, tăng nguy cơ lộ/mất dữ liệu |
-| **Infrastructure / deployment drift** | Image digest, network policy, chart theo manifest đã duyệt | Workload chạy image hoặc network policy khác | Thay đổi supply chain, đường giao tiếp trái dự kiến |
-| **Patch/version drift** | Phiên bản runtime/OS thuộc tập được phép | Node hoặc package quay về phiên bản chưa được chấp nhận | Lỗ hổng quay trở lại hoặc bản vá thiếu nhất quán |
-| **Asset/inventory drift** | Chỉ các tài sản đã đăng ký được kết nối | Instance, account hoặc endpoint mới không có owner | Vùng mù trong phạm vi assurance |
+| **Configuration drift** | SSH rule open only from approved admin CIDR | Ingress open from the entire Internet | Increased unauthorized access surface |
+| **IAM / privilege drift** | Service role holds read access only to resource A | Role gains `*` permissions across many resources | Privilege escalation, identity abuse |
+| **Security-control drift** | Audit logging and alerting always enabled | Agent disconnects or log forwarding disabled | Loss of detection and investigation capability |
+| **Policy/compliance drift** | Data encryption, retention, and key policies meet standards | Bucket has default encryption disabled or retention reduced below policy | Policy breach, heightened exposure/loss risk |
+| **Infrastructure / deployment drift** | Image digest, network policy, charts match approved manifests | Workload runs a different image or network policy | Supply-chain shift, unintended communication paths |
+| **Patch/version drift** | Runtime/OS versions belong to approved set | Node or package reverts to an unapproved version | Reintroduced vulnerabilities or inconsistent patching |
+| **Asset/inventory drift** | Only registered assets are connected | New instance, account, or endpoint lacks an owner | Blind spots in assurance scope |
 
-**Drift không đồng nghĩa mọi thay đổi đều xấu.** Một thay đổi hợp lệ có thể khiến trạng thái hiện tại khác baseline cũ nếu pipeline cập nhật baseline chậm; ngược lại, một cấu hình trùng baseline nhưng được chỉnh bởi người không có quyền có thể vẫn cần điều tra theo audit log. Vì vậy drift monitoring phải kết hợp với **change assurance, asset inventory, IAM monitoring và phát hiện hành vi bất thường**.
+**Drift does not mean every change is bad.** A legitimate change can cause current state to differ from an older baseline if baseline updates lag; conversely, a configuration matching baseline yet edited by an unauthorized actor may still warrant investigation via audit logs. Thus drift monitoring must combine with **change assurance, asset inventory, IAM monitoring, and anomaly detection**.
 
-### 1.2. Phân biệt các thuật ngữ gần nhau
+### 1.2. Distinguishing Related Terms
 
-- **Baseline:** cấu hình hoặc yêu cầu đã được phê duyệt cho một đối tượng, môi trường và phiên bản cụ thể.
-- **Desired state:** trạng thái kỹ thuật mà hệ thống quản lý cấu hình/IaC/GitOps đang hướng đến; phải kiểm tra nó có tương ứng với baseline bảo mật được phê duyệt hay không.
-- **Observed state:** kết quả đo trực tiếp hoặc suy ra từ hệ thống thực tại thời điểm quan sát; có thể thiếu dữ liệu hoặc bị trễ.
-- **Drift event/finding:** sai khác đã được xác nhận theo quy tắc so sánh; cần định danh, bằng chứng và người xử lý.
-- **Unauthorized change:** thay đổi không đi qua quy trình hoặc quyền phê duyệt phù hợp. Có thể tạo drift, nhưng không phải mọi hành vi trái phép đều tạo sai khác quan sát được.
-- **Compliance violation:** trạng thái vi phạm một yêu cầu kiểm soát. Một drift thuần kỹ thuật không nhất thiết tạo vi phạm nếu thay đổi vẫn nằm trong tập chính sách được phép.
-- **Exception:** quyết định có thẩm quyền, phạm vi, điều kiện và thời hạn cho phép một sai lệch/rủi ro tồn dư nhất định; không biến trạng thái kỹ thuật thành “đã khớp”.
+- **Baseline:** approved configuration or requirement for a specific target, environment, and version.
+- **Desired state:** technical state that configuration management/IaC/GitOps aims toward; must be checked to ensure it aligns with the approved security baseline.
+- **Observed state:** value measured directly or inferred from the live system at observation time; may lack data or lag.
+- **Drift event/finding:** discrepancy confirmed by comparison rules; needs an identifier, evidence, and assignee.
+- **Unauthorized change:** change bypassing approved workflows or authorization. Can cause drift, though not every unauthorized act leaves an observable state diff.
+- **Compliance violation:** state breaching a control requirement. Purely technical drift does not always violate compliance if the change stays within allowed policy bounds.
+- **Exception:** decision with authority, scope, conditions, and expiry permitting a specific deviation/residual risk; does not turn technical state into "matched."
 
-## 2. Năm câu hỏi assurance cần trả lời
+## 2. Five Assurance Questions to Answer
 
-Một chương trình drift monitoring hữu ích phải trả lời được:
+A useful drift monitoring program must answer:
 
-1. **So với chuẩn nào?** Mã control, phiên bản baseline, phạm vi, thời gian có hiệu lực và cấp phê duyệt của chuẩn đó.
-2. **Đã quan sát chính xác gì?** Tài sản/môi trường, nguồn dữ liệu, giá trị thực tế, thời điểm phát sinh và thời điểm thu thập, độ tin cậy.
-3. **Sai khác có ý nghĩa thế nào?** Thuộc tính nào thay đổi, mức rủi ro, đường khai thác, asset criticality, có gây thất bại security control hay không.
-4. **Ai chịu trách nhiệm và quyết định gì?** Owner, change liên quan, ngoại lệ hợp lệ, phản ứng, escalation và kế hoạch khắc phục.
-5. **Bằng chứng đóng vòng ở đâu?** Bằng chứng trạng thái được khôi phục hoặc baseline mới được phê duyệt, người xác minh, thời điểm, các sự kiện giữa lúc phát hiện và kết thúc.
+1. **Against which baseline?** Control ID, baseline version, scope, effective window, and approval level of that baseline.
+2. **What was observed exactly?** Asset/environment, data source, actual value, event timestamp and collection timestamp, and confidence.
+3. **What does the deviation mean?** Which attribute changed, risk level, exploit path, asset criticality, and whether a security control failed.
+4. **Who is accountable and what was decided?** Owner, linked change, valid exception, response, escalation, and remediation plan.
+5. **Where is the closure evidence?** Evidence of restored state or newly approved baseline, verifier, timestamp, and events between detection and closure.
 
-Chỉ ghi “drift detected” chưa đủ. Một kiểm toán viên phải tái dựng được **baseline phiên bản nào có hiệu lực lúc đó, hệ thống thực đã ở trạng thái gì, sai lệch tồn tại bao lâu và hành động nào đã khắc phục rủi ro**.
+Logging "drift detected" alone is insufficient. An auditor must be able to reconstruct **which baseline version applied then, what actual state the system held, how long the deviation lasted, and which action remediated the risk**.
 
-## 3. Xây dựng baseline có thẩm quyền
+## 3. Establishing an Authoritative Baseline
 
-### 3.1. Nguồn baseline
+### 3.1. Baseline Sources
 
-Baseline có thể đến từ nhiều lớp:
+Baselines can come from multiple layers:
 
-| Lớp | Ví dụ nguồn chuẩn | Nội dung cần kiểm tra |
+| Layer | Example Baseline Source | What to Check |
 | --- | --- | --- |
-| Security policy / control framework | Chuẩn hardening, phân quyền, mã hóa, logging, retention | Yêu cầu tối thiểu và ngưỡng rủi ro có thể chấp nhận |
-| Infrastructure as Code | Terraform, CloudFormation, Bicep hoặc công cụ tương đương | Tài nguyên và thuộc tính hạ tầng mong muốn |
-| GitOps / deployment configuration | Manifest Kubernetes, Helm values, image digest, network policy | Workload, quyền và cấu hình triển khai đã duyệt |
-| Identity governance | Danh sách role, entitlements, nhóm quyền, service account | Mức quyền cần thiết cho danh tính và tài sản |
-| Configuration management | CIS-based hardening profile, OS config, agent settings | Hệ điều hành, service, file config, audit daemon |
-| Asset inventory / CMDB | Service map, owner, environment, classification | Đối tượng cần giám sát và ranh giới áp policy |
-| Exception register | Ngoại lệ còn hiệu lực, phê duyệt, điều kiện, hạn | Sai khác nào được quản trị có điều kiện và trong bao lâu |
+| Security policy / control framework | Hardening, access, encryption, logging, retention standards | Minimum requirements and acceptable risk thresholds |
+| Infrastructure as Code | Terraform, CloudFormation, Bicep, or equivalent | Desired infrastructure resources and attributes |
+| GitOps / deployment configuration | Kubernetes manifests, Helm values, image digests, network policies | Approved workloads, permissions, and deployment configs |
+| Identity governance | Role lists, entitlements, permission groups, service accounts | Necessary privileges per identity and asset |
+| Configuration management | CIS-based hardening profiles, OS configs, agent settings | Operating system, services, config files, audit daemons |
+| Asset inventory / CMDB | Service maps, owners, environments, classifications | In-scope targets and policy boundaries |
+| Exception register | Active exceptions, approvals, conditions, expirations | Which deviations are conditionally governed and for how long |
 
-**Baseline bảo mật** và **desired state của một công cụ** có thể không giống nhau. Ví dụ repository IaC đã bị sửa để mở cổng SSH; nếu drift monitor chỉ đối chiếu cloud resource với repository thì cả hai “khớp” dù chính sách bảo mật bị vi phạm. Do đó phải có lớp **policy-as-code hoặc control requirement** độc lập để kiểm tra desired state.
+**Security baseline** and **a tool's desired state** can diverge. For instance, an IaC repository was edited to open SSH; if the drift monitor compares cloud resources solely against the repository, both "match" even though security policy is violated. Therefore an independent **policy-as-code or control requirement** layer is needed to check desired state.
 
-### 3.2. Thuộc tính của baseline đáng tin cậy
+### 3.2. Attributes of a Trustworthy Baseline
 
-Mỗi baseline nên có:
+Each baseline should include:
 
-- `baseline_id`, `version`, `control_id` và phạm vi tài sản/môi trường.
-- Quy tắc hoặc giá trị chuẩn có thể so sánh bằng máy, cùng các tham số được phép như CIDR, ciphers, retention tối thiểu.
-- `effective_from`, `effective_until` nếu cần; phiên bản chuẩn phải đúng thời điểm quan sát.
-- Người/nhóm chịu trách nhiệm nội dung, phê duyệt và quy trình thay đổi.
-- Bằng chứng review, kiểm thử chính sách, tính toàn vẹn của tập tin hoặc policy bundle.
-- Quy tắc áp dụng riêng cho `dev`, `staging` và `production`, loại máy, kiến trúc hoặc khu vực nếu thực sự có khác biệt.
+- `baseline_id`, `version`, `control_id`, and asset/environment scope.
+- Machine-comparable rules or standard values, plus permitted parameters like CIDRs, ciphers, minimum retention.
+- `effective_from`, `effective_until` where needed; baseline version must match observation time.
+- Owner/group accountable for content, approvals, and change process.
+- Evidence of reviews, policy testing, and integrity of files or policy bundles.
+- Environment-specific applicability rules for `dev`, `staging`, and `production`, host types, architectures, or regions where genuine differences exist.
 
-Ví dụ chính sách mẫu: “production SSH ingress chỉ được từ `10.30.0.0/16` và `10.31.8.0/24`; cấm nguồn `0.0.0.0/0`; tài sản production phải có audit log chuyển về hệ thống tập trung”. Quy tắc cần xác định rõ **phạm vi** và **ngữ nghĩa**. Không nên chỉ dùng một JSON cấu hình mẫu vì một số thuộc tính do cloud provider tự sinh và thay đổi hợp lệ.
+Example policy: "production SSH ingress is permitted only from `10.30.0.0/16` and `10.31.8.0/24`; `0.0.0.0/0` is prohibited; production assets must forward audit logs centrally." Rules must clarify **scope** and **semantics**. Avoid relying on a single literal sample JSON because some attributes are auto-generated and validly updated by cloud providers.
 
-### 3.3. Versioning và mốc thời gian
+### 3.3. Versioning and Timestamps
 
-Giả sử ngày 25/11 baseline v1 chấp nhận key rotation mỗi 90 ngày; từ ngày 28/11 v2 yêu cầu 60 ngày. Khi báo cáo drift ngày 26/11, phải đánh giá dựa trên **v1 có hiệu lực ở thời điểm đó**, không áp v2 ngược về quá khứ rồi khẳng định hệ thống đã vi phạm ngày 26/11.
+Suppose on 11/25 baseline v1 permits 90-day key rotation; starting 11/28 v2 requires 60 days. When reporting drift on 11/26, evaluate against **v1 effective at that time**—never retroactively apply v2 to claim the system violated policy on 11/26.
 
-Báo cáo cần ghi cả thời điểm **sự kiện xảy ra** (`event_at`), **quan sát** (`observed_at`), **thu thập** (`ingested_at`) và **chốt báo cáo** (`as_of`) nếu nguồn hỗ trợ. Độ trễ thu thập có thể khiến mốc phát hiện khác mốc thay đổi thực tế.
+Reports should record **event occurrence** (`event_at`), **observation** (`observed_at`), **ingestion** (`ingested_at`), and **reporting cutoff** (`as_of`) where supported. Collection lag can cause detection time to differ from actual change time.
 
-## 4. Nguồn quan sát và phạm vi giám sát
+## 4. Observation Sources and Monitoring Scope
 
-Drift monitor thường cần nhiều nguồn, vì một nguồn có thể bị thiếu hoặc phản ánh trạng thái không đúng lúc.
+Drift monitors typically need multiple sources, because a single source can drop data or reflect stale state.
 
-| Nguồn | Tín hiệu quan sát | Giới hạn điển hình |
+| Source | Observed Signals | Typical Limitations |
 | --- | --- | --- |
-| Cloud configuration API | Security groups, IAM policies, storage settings, encryption, network routes | API có thể có độ trễ, quota, phân quyền thiếu hoặc khác biệt giữa region/account |
-| IaC plan/state | Chênh lệch giữa khai báo quản lý và tài nguyên liên quan | State không phải luôn là hiện trạng; tài nguyên ngoài IaC có thể không được quản lý |
-| Kubernetes API / GitOps controller | Desired vs live objects, image digests, role bindings, policy | Controller có thể tự điều chỉnh; thuộc tính do admission/defaulting tự sinh |
-| EDR/agent / OS scanner | Service, file permissions, patch level, audit daemon | Agent có thể mất kết nối hoặc bị vô hiệu; thiếu telemetry không được coi là compliant |
-| IAM / access review | Group membership, role grants, session, policy changes | Danh tính federated và quyền hiệu lực có thể khó suy ra chỉ từ một bảng |
-| SIEM / audit/event logs | Ai đổi gì, lúc nào, từ nguồn nào | Log có thể bị mất, thay đổi hoặc chỉ ghi hành động chứ chưa biết trạng thái cuối |
-| Runtime discovery / workload inventory | Thành phần đang chạy, port, sidecar, plugin, deployment digest | Có tính thời điểm; có thể bỏ sót đối tượng ngắn hạn hoặc load động |
-| Security control health checks | Log forwarding, KMS, DLP, WAF, detection rules, backup job | Control hoạt động không đồng nghĩa cấu hình đúng trên mọi asset |
+| Cloud configuration API | Security groups, IAM policies, storage settings, encryption, network routes | API latency, quotas, missing permissions, or regional/account differences |
+| IaC plan/state | Differences between managed declarations and linked resources | State is not always live reality; non-IaC resources go unmanaged |
+| Kubernetes API / GitOps controller | Desired vs live objects, image digests, role bindings, policies | Controllers may auto-reconcile; fields auto-generated by admission/defaulting |
+| EDR/agent / OS scanner | Services, file permissions, patch levels, audit daemons | Agents can disconnect or be disabled; missing telemetry is not compliant |
+| IAM / access reviews | Group memberships, role grants, sessions, policy changes | Federated identities and effective privileges may be hard to infer from one table |
+| SIEM / audit/event logs | Who changed what, when, from where | Logs can drop, be altered, or record actions without final state |
+| Runtime discovery / workload inventory | Running components, ports, sidecars, plugins, deployment digests | Point-in-time; can miss short-lived or dynamic workloads |
+| Security control health checks | Log forwarding, KMS, DLP, WAF, detection rules, backup jobs | Running controls do not prove right configuration on every asset |
 
-**Phủ đủ tài sản quan trọng trước khi tối ưu thuật toán diff.** Nếu thiếu account, subscription, cluster, vùng, tenant hoặc tài sản không có owner, dashboard có thể hiển thị 100% compliant chỉ vì phần không quan sát được chưa xuất hiện trong mẫu số.
+**Cover critical assets fully before optimizing diff algorithms.** If accounts, subscriptions, clusters, regions, tenants, or unowned assets are missing, dashboards may show 100% compliance simply because unobserved portions never entered the denominator.
 
-Một kiểm tra chất lượng dữ liệu riêng phải phát hiện **mất telemetry**: `last_seen_at` quá cũ, agent disconnected, API thất bại, quota, credentials giám sát hết quyền hoặc asset không có baseline. Trạng thái này nên được báo cáo là **UNKNOWN / COVERAGE_GAP**, không tự chuyển thành PASS.
+A dedicated data-quality check must detect **telemetry loss**: stale `last_seen_at`, disconnected agents, failed APIs, quotas, expired monitor credentials, or assets lacking baselines. Report this state as **UNKNOWN / COVERAGE_GAP**, never auto-flipping to PASS.
 
-## 5. Kiến trúc một luồng drift monitoring
+## 5. Architecture of a Drift Monitoring Pipeline
 
 ```mermaid
 flowchart TD
-    A["Policy, IaC, GitOps và baseline đã phê duyệt"] --> B["Baseline registry có phiên bản, phạm vi và thời gian hiệu lực"]
-    C["Cloud, IAM, Kubernetes, OS, runtime"] --> D["Collector: API, event, agent và snapshot"]
-    B --> E["Chuẩn hóa và so sánh cùng ngữ cảnh"]
+    A["Approved policy, IaC, GitOps, and baselines"] --> B["Versioned, scoped, time-bounded baseline registry"]
+    C["Cloud, IAM, Kubernetes, OS, runtime"] --> D["Collectors: APIs, events, agents, and snapshots"]
+    B --> E["Normalize and compare with context"]
     D --> E
-    F["Change records và exception có thời hạn"] --> E
-    E --> G{"Có sai khác hoặc mất độ phủ?"}
-    G -->|"Không"| H["Ghi bằng chứng PASS theo thời điểm"]
-    G -->|"Có"| I["Tạo drift event: delta, phạm vi, độ tin cậy"]
-    I --> J["Triage rủi ro, owner và đối chiếu change"]
-    J --> K{"Có quyền tự khôi phục an toàn?"}
-    K -->|"Có"| L["Tự sửa có kiểm soát, ghi hành động"]
-    K -->|"Không"| M["Escalation, quyết định và remediation"]
-    L --> N["Đọc lại trạng thái, kiểm chứng control"]
+    F["Change records and time-bounded exceptions"] --> E
+    E --> G{"Deviation or coverage gap?"}
+    G -->|"No"| H["Record point-in-time PASS evidence"]
+    G -->|"Yes"| I["Emit drift event: delta, scope, confidence"]
+    I --> J["Triage risk, owner, and reconcile change"]
+    J --> K{"Authorized for safe auto-remediation?"}
+    K -->|"Yes"| L["Controlled auto-fix, log action"]
+    K -->|"No"| M["Escalate, decide, and remediate"]
+    L --> N["Read back actual state, verify control"]
     M --> N
-    N --> O["Lưu lịch sử, bằng chứng và KPI"]
+    N --> O["Store history, evidence, and KPIs"]
 ```
 
-Các lớp chính:
+Main layers:
 
-1. **Baseline registry:** nguồn chuẩn có phiên bản, quyền phê duyệt và hiệu lực theo thời gian.
-2. **Collector:** lấy trạng thái thực tế từ API/agent và sự kiện thay đổi; có cơ chế retry, quota và heartbeat.
-3. **Normalizer/comparator:** chuẩn hóa biểu diễn, xử lý thứ tự danh sách, giá trị provider sinh tự động và so sánh theo ngữ nghĩa policy.
-4. **Enrichment:** nối asset criticality, người chịu trách nhiệm, phân loại dữ liệu, change, exception và rủi ro.
-5. **Workflow:** tạo finding, phân tuyến, cảnh báo, biện pháp xử lý, xác minh và quyết định đóng.
-6. **Evidence store/reporting:** lưu bằng chứng đủ tin cậy để kiểm tra lại và tổng hợp kết quả theo thời điểm.
+1. **Baseline registry:** versioned authoritative baseline with approval authority and temporal validity.
+2. **Collector:** fetches actual state via APIs/agents and change events; includes retries, quota handling, and heartbeats.
+3. **Normalizer/comparator:** standardizes representations, handles list ordering, provider-generated values, and compares by policy semantics.
+4. **Enrichment:** joins asset criticality, accountable owners, data classification, changes, exceptions, and risks.
+5. **Workflow:** creates findings, routes, alerts, remediates, verifies, and governs closure decisions.
+6. **Evidence store/reporting:** preserves trustworthy evidence for re-checking and point-in-time aggregation.
 
-Một bản ghi drift phải liên kết được tới **đúng baseline và đúng phiên bản observed snapshot**. Không được chỉ lưu giá trị mới nhất vì việc hệ thống được sửa sau đó sẽ xóa mất lịch sử sự cố nếu dữ liệu bị ghi đè.
+Every drift record must link to the **exact baseline and exact observed snapshot version**. Never overwrite with only the latest value, because subsequent fixes would erase incident history.
 
-## 6. Quy trình phát hiện drift có độ tin cậy
+## 6. Reliable Drift Detection Workflow
 
-### 6.1. Từ giá trị thô sang phép so sánh có ý nghĩa
+### 6.1. From Raw Values to Meaningful Comparison
 
-Ví dụ cùng một policy cho phép CIDR A và B nhưng API trả về thứ tự B, A. Nếu so sánh chuỗi JSON nguyên trạng, hệ thống có thể tạo false positive. Cần chuẩn hóa và so sánh theo **ngữ nghĩa**, không chỉ theo thứ tự ký tự.
+For example, a policy allows CIDRs A and B, yet the API returns them in order B, A. Naive JSON string diffing produces false positives. Normalize and compare by **semantics**, not raw character order.
 
-Quy trình gợi ý:
+Recommended flow:
 
-1. **Xác định target:** đối tượng cụ thể (cloud resource ID, Kubernetes UID, principal ARN, host ID) và phạm vi environment/account.
-2. **Chọn baseline hiệu lực:** theo loại tài sản, control ID, phiên bản và mốc thời gian.
-3. **Thu observed state:** ghi nguồn, thời điểm, trạng thái thu thập, độ đầy đủ và tham chiếu raw evidence.
-4. **Chuẩn hóa:** sắp xếp tập không có thứ tự, chuẩn kiểu dữ liệu/timezone, loại thuộc tính động đã được chứng minh không ảnh hưởng kiểm soát.
-5. **So sánh theo policy:** rule có thể là giá trị tuyệt đối, tập được phép, ngưỡng tối thiểu, invariant hoặc ràng buộc liên tài nguyên.
-6. **Đánh giá ngữ cảnh:** change được duyệt, exception còn hiệu lực, asset criticality, khả năng khai thác và thời gian tồn tại.
-7. **Phát hành kết quả:** PASS, DRIFT, UNKNOWN hoặc NOT_APPLICABLE cùng bằng chứng và lý do.
+1. **Identify target:** specific subject (cloud resource ID, Kubernetes UID, principal ARN, host ID) and environment/account scope.
+2. **Select effective baseline:** by asset type, control ID, version, and timestamp.
+3. **Collect observed state:** record source, timestamp, collection status, completeness, and raw evidence ref.
+4. **Normalize:** sort unordered sets, standardize types/timezones, strip dynamic fields proven irrelevant to the control.
+5. **Compare against policy:** rules may check exact values, allowed sets, minimum thresholds, invariants, or cross-resource constraints.
+6. **Evaluate context:** approved changes, active exceptions, asset criticality, exploitability, and duration.
+7. **Publish verdict:** PASS, DRIFT, UNKNOWN, or NOT_APPLICABLE with evidence and rationale.
 
-Không tạo danh sách `ignore_fields` quá rộng. Một số trường nhìn có vẻ “runtime-generated” lại ảnh hưởng bảo mật, chẳng hạn quyền, endpoint, mode mã hóa hoặc network route.
+Avoid overly broad `ignore_fields` lists. Some seemingly "runtime-generated" fields affect security—such as permissions, endpoints, encryption modes, or network routes.
 
-### 6.2. Phép so sánh kỹ thuật và vi phạm security control
+### 6.2. Technical Comparison vs Security Control Violations
 
-Có ít nhất ba dạng đánh giá:
+There are at least three evaluation modes:
 
-- **Exact/approved set:** giá trị thực phải bằng hoặc thuộc tập được duyệt, ví dụ image digest hoặc dải nguồn SSH.
-- **Predicate/range:** giá trị thực phải thỏa điều kiện, ví dụ retention không dưới 90 ngày hoặc log forwarding phải bật.
-- **Relational/invariant:** kết hợp nhiều dữ liệu, ví dụ tài nguyên public phải có WAF và authentication; role không được có quyền ghi vào bucket chứa audit logs.
+- **Exact/approved set:** actual value must match or belong to an approved set, e.g., image digests or SSH source ranges.
+- **Predicate/range:** actual value must satisfy a condition, e.g., retention at least 90 days or log forwarding enabled.
+- **Relational/invariant:** combines multiple fields, e.g., public resources must have WAF and authentication; roles must not have write permission to audit-log buckets.
 
-Một thay đổi `retention_days: 180 → 120` là khác baseline mẫu 180, nhưng **vẫn có thể đạt policy `>= 90`**. Ngược lại `90 → 30` vi phạm policy. Cần phân biệt **config delta** với **policy breach**, nhưng vẫn giữ delta để phân tích change authorization và truy vết.
+A change `retention_days: 180 → 120` drifts from sample baseline 180, yet **may still satisfy policy `>= 90`**. Conversely, `90 → 30` breaches policy. Distinguish **config delta** from **policy breach**, while retaining the delta for change authorization analysis and traceability.
 
-### 6.3. Chống nhiễu mà không làm mất tín hiệu
+### 6.3. Reducing Noise Without Dropping Signals
 
-- **Deduplication:** cùng một sai lệch trên một asset/control có thể được API, scanner và event stream báo nhiều lần. Liên kết về một finding với nhiều bằng chứng.
-- **Debounce:** đợi một khoảng rất ngắn với trạng thái không trọng yếu để tránh cảnh báo từ quá trình controller đang hội tụ; không trì hoãn phát hiện rủi ro nghiêm trọng.
-- **Stateful tracking:** phân biệt `NEW`, `PERSISTING`, `RESOLVED`, `REOPENED`; ghi thời gian xuất hiện và số lần tái diễn.
-- **Exception-aware:** suppress cảnh báo tác nghiệp có điều kiện khi có ngoại lệ hợp lệ, nhưng giữ raw evidence và tính vào báo cáo rủi ro còn mở.
-- **Coverage monitoring:** khi không nhận được dữ liệu, tạo cờ `NO_TELEMETRY` thay vì biến mất khỏi báo cáo.
+- **Deduplication:** the same discrepancy on an asset/control may be reported by APIs, scanners, and event streams. Link them into one finding with multiple evidence items.
+- **Debounce:** wait briefly on non-critical states to avoid alerting while controllers converge; never delay critical risk detection.
+- **Stateful tracking:** distinguish `NEW`, `PERSISTING`, `RESOLVED`, `REOPENED`; record first-seen time and recurrence count.
+- **Exception-aware:** conditionally suppress operational paging for valid exceptions while retaining raw evidence and counting them in open-risk reports.
+- **Coverage monitoring:** when data stops arriving, flag `NO_TELEMETRY` instead of vanishing from reports.
 
-Đừng đóng finding chỉ vì một lần đọc thất bại hoặc kết quả nhất thời không còn thấy sai lệch. Cần tiêu chí xác minh phù hợp: có thể là một lần lấy trạng thái tin cậy ngay sau remediation đối với rule cấu hình, hoặc nhiều mẫu quan sát đủ thời gian đối với security-control health.
+Never close findings simply because one read failed or a transient glitch stopped showing the diff. Define proper verification criteria: a trusted state readback post-remediation for config rules, or sustained healthy samples for security-control health.
 
-## 7. Ví dụ chính sách và thuật toán đánh giá
+## 7. Example Policy and Evaluation Algorithm
 
-Giả sử hệ thống quản trị SSH trên máy production phải chỉ cho phép nguồn VPN. Chính sách YAML dưới đây là **cấu trúc minh họa của bài học**, không phải cú pháp sẵn có của OPA/Terraform/Kubernetes:
+Suppose administrative SSH on production hosts must permit only VPN sources. The YAML below is an **illustrative lesson structure**, not native syntax for OPA/Terraform/Kubernetes:
 
 ```yaml
 control_id: NET-SSH-001
@@ -199,7 +199,7 @@ evidence:
     - effective_ingress_rules
 ```
 
-Ví dụ observed state có thêm ingress `0.0.0.0/0`:
+Example observed state with added `0.0.0.0/0` ingress:
 
 ```json
 {
@@ -213,17 +213,17 @@ Ví dụ observed state có thêm ingress `0.0.0.0/0`:
 }
 ```
 
-Một cách diễn giải kết quả:
+One interpretation of the outcome:
 
-- `DRIFT`: nguồn `0.0.0.0/0` nằm ngoài tập được duyệt.
-- `POLICY_VIOLATION`: rule cho phép SSH từ nguồn public trái điều kiện baseline.
-- `RISK`: có khả năng tăng phơi nhiễm truy cập quản trị; mức độ thực tế còn phụ thuộc routing, firewall layers, host hardening, quyền truy cập và có lưu lượng tấn công hay không.
-- `ACTION`: đối chiếu change đã phê duyệt, xử lý rule sai lệch, kiểm chứng từ nguồn cấu hình và nếu cần từ network path, lưu event và log.
-- `EVIDENCE`: baseline v3, observed snapshot, diff, cloud audit event, quyết định triage, thay đổi khắc phục, kết quả kiểm tra lại.
+- `DRIFT`: `0.0.0.0/0` is outside the approved set.
+- `POLICY_VIOLATION`: rule permits SSH from public sources violating baseline conditions.
+- `RISK`: potentially elevates administrative exposure; actual severity depends on routing, firewall layers, host hardening, access controls, and whether attack traffic exists.
+- `ACTION`: cross-check approved changes, fix the violating rule, verify from configuration sources and—if needed—network paths, and save events and logs.
+- `EVIDENCE`: baseline v3, observed snapshot, diff, cloud audit event, triage decision, remediation change, and retest results.
 
-**Lưu ý:** Ví dụ trên đánh giá theo rule cụ thể, không thể tự động suy ra mọi máy trong nhóm đã có cổng 22 truy cập được từ Internet. Kết luận khả năng truy cập thực tế cần xem thêm route, network ACL, firewall host, interface và địa chỉ public.
+**Note:** the example evaluates a single rule and cannot automatically infer that every host in the group has port 22 reachable from the Internet. Actual reachability requires checking routes, network ACLs, host firewalls, interfaces, and public IPs.
 
-### 7.1. Logic phân loại minh họa
+### 7.1. Illustrative Classification Logic
 
 ```text
 if asset is outside approved monitoring scope:
@@ -248,98 +248,98 @@ else:
             workflow = TRIAGE_AND_REMEDIATE
 ```
 
-Cần bảo đảm các hàm kiểm tra ngoại lệ xác nhận đúng **scope, risk owner, approver, điều kiện bù trừ và thời hạn**. Trạng thái `UNKNOWN` không được coi là PASS khi đo compliance rate.
+Ensure exception checks verify **scope, risk owner, approver, compensating conditions, and expiry**. `UNKNOWN` must never count as PASS when measuring compliance rates.
 
-## 8. Chọn phương thức giám sát: polling, sự kiện và reconciliation
+## 8. Choosing Monitoring Methods: Polling, Events, and Reconciliation
 
-| Phương thức | Cách hoạt động | Ưu điểm | Giới hạn |
+| Method | How It Works | Advantages | Limitations |
 | --- | --- | --- | --- |
-| **Periodic polling** | Đọc cấu hình theo chu kỳ và so sánh với baseline | Phát hiện trạng thái tồn tại dù event bị mất | Có độ trễ giữa hai lần quét; tải API, quota |
-| **Event-driven detection** | Xử lý audit log/event khi cấu hình hoặc quyền thay đổi | Cảnh báo nhanh, biết actor và hành động | Event bị trễ/mất, một event chưa chắc đại diện trạng thái cuối |
-| **GitOps/IaC reconciliation** | Controller so desired và actual, có thể tự đồng bộ | Giảm thời gian drift tồn tại, có state diff | Cần quản lý vòng lặp, race, nguồn desired; auto-fix có thể gây gián đoạn |
-| **Runtime attestation/health** | Kiểm tra trực tiếp security control hoặc workload đang chạy | Bổ sung kiểm tra hiệu lực thực | Có thể quan sát không toàn diện hoặc bị bypass |
+| **Periodic polling** | Reads configs periodically and compares with baseline | Catches existing drift even if events dropped | Latency between scans; API load, quotas |
+| **Event-driven detection** | Processes audit logs/events on config or privilege edits | Fast alerts, identifies actor and action | Events can lag/drop; one event may not reflect final state |
+| **GitOps/IaC reconciliation** | Controller compares desired vs actual, can auto-sync | Shrinks drift lifetime, produces state diffs | Must manage loops, races, desired sources; auto-fix can disrupt |
+| **Runtime attestation/health** | Directly tests running security controls or workloads | Adds verification of real effectiveness | Can miss parts of scope or be bypassed |
 
-**Kết hợp event-driven + periodic reconciliation** thường tăng khả năng phát hiện và kiểm chứng: event giúp phản ứng nhanh, polling giúp tìm trạng thái vẫn sai khi event không tới, còn probe kiểm tra hiệu quả thực của security controls.
+**Combining event-driven + periodic reconciliation** improves detection and verification: events give fast reaction, polling catches lingering drift when events fail to arrive, and probes test real control effectiveness.
 
-Ví dụ với Terraform: `terraform plan` so sánh configuration/state và remote theo ngữ cảnh; kết quả phải được diễn giải cùng trạng thái state, refresh và phạm vi tài nguyên được quản lý. `terraform plan -refresh-only` tập trung phát hiện cập nhật khác biệt giữa remote và state, **không tương đương với toàn bộ so sánh remote với baseline chính sách**. Khi thực hiện kiểm tra chỉ đọc vẫn phải bảo vệ file plan và log vì có thể chứa thông tin nhạy cảm.
+Example with Terraform: `terraform plan` compares config/state and remote contextually; outcomes must be interpreted alongside state freshness, refresh behavior, and managed resource scope. `terraform plan -refresh-only` focuses on differences between remote and state, **which does not equal comparing remote against the security policy baseline**. Even read-only checks must protect plan files and logs because they can contain sensitive info.
 
-Ví dụ với Kubernetes/GitOps: controller có thể tự đồng bộ YAML về trạng thái Git. Nếu Git đã thay sai policy hoặc admissions cho phép đặc quyền nguy hiểm, trạng thái “Synced” không chứng minh bảo mật. Cần policy validation độc lập và giám sát controller health, reconciliation errors, role changes và image digest thực tế.
+Example with Kubernetes/GitOps: controllers can auto-sync YAML back to Git. If Git itself was changed to an insecure policy or admission allows dangerous privileges, "Synced" does not prove security. Independent policy validation plus monitoring of controller health, reconciliation errors, role edits, and live image digests are needed.
 
-## 9. Xử lý drift theo rủi ro và vòng đời finding
+## 9. Risk-Based Drift Handling and Finding Lifecycle
 
-Một quy trình vận hành hiệu quả đi qua các bước sau:
+An effective operational workflow moves through these steps:
 
 ```mermaid
 flowchart TD
-    A["Nguồn phát hiện drift hoặc coverage gap"] --> B["Xác nhận observed evidence và baseline hiệu lực"]
-    B --> C{"Drift thực hay lỗi quan sát?"}
-    C -->|"Lỗi hoặc thiếu dữ liệu"| D["Điều tra collector, đánh dấu UNKNOWN và kiểm tra lại"]
-    C -->|"Sai lệch có thật"| E["Đánh giá mức rủi ro và đối chiếu change/exception"]
-    E --> F{"Có ngoại lệ còn hiệu lực, đúng scope và điều kiện?"}
-    F -->|"Có"| G["Giám sát ngoại lệ và kiểm soát bù trừ"]
-    F -->|"Không"| H["Cảnh báo owner; ưu tiên containment/remediation"]
-    H --> I{"Có quy tắc auto-remediation được phê duyệt?"}
-    I -->|"Có"| J["Sửa tự động và ghi audit event"]
-    I -->|"Không"| K["Change phù hợp và người có trách nhiệm xử lý"]
-    J --> L["Đọc lại actual state và kiểm chứng control"]
+    A["Drift or coverage gap detected"] --> B["Verify observed evidence and effective baseline"]
+    B --> C{"Real drift or observation error?"}
+    C -->|"Error or missing data"| D["Investigate collector, mark UNKNOWN, and recheck"]
+    C -->|"Real deviation"| E["Assess risk level and cross-check change/exception"]
+    E --> F{"Valid exception matching scope and conditions?"}
+    F -->|"Yes"| G["Monitor exception and compensating controls"]
+    F -->|"No"| H["Alert owner; prioritize containment/remediation"]
+    H --> I{"Approved auto-remediation rule exists?"}
+    I -->|"Yes"| J["Auto-fix and record audit event"]
+    I -->|"No"| K["Appropriate change and accountable assignee"]
+    J --> L["Read back actual state and verify control"]
     K --> L
-    L --> M{"Đạt tiêu chí đóng?"}
-    M -->|"Chưa"| H
-    M -->|"Có"| N["Đóng finding với bằng chứng và giữ lịch sử drift"]
-    G --> O["Rà soát định kỳ; hết hạn hoặc mất điều kiện"]
+    L --> M{"Closure criteria met?"}
+    M -->|"No"| H
+    M -->|"Yes"| N["Close finding with evidence and preserve drift history"]
+    G --> O["Periodic review; expired or conditions broken"]
     O --> E
 ```
 
-### 9.1. Triage theo bối cảnh
+### 9.1. Contextual Triage
 
-Không thể chọn severity chỉ dựa vào số trường thay đổi. Cân nhắc:
+Do not assign severity solely by number of changed fields. Weigh:
 
-1. **Ảnh hưởng đến mục tiêu bảo mật:** confidentiality, integrity, availability, privacy, detection capability.
-2. **Mức trọng yếu của tài sản:** production, Internet-facing, dữ liệu nhạy cảm, quyền đặc biệt, ảnh hưởng ngang hệ thống.
-3. **Khả năng bị khai thác:** đường truy cập thực tế, cơ chế xác thực bổ sung, dấu hiệu tấn công.
-4. **Thời gian tồn tại và diện rộng:** bao nhiêu asset, region, cluster; drift xảy ra khi nào.
-5. **Khả năng phòng vệ còn lại:** các control khác có hoạt động; đã có incident/finding liên quan chưa.
-6. **Tình trạng phê duyệt:** change/exception có đúng đối tượng và còn hiệu lực; không mặc nhiên hợp thức hóa thao tác trái quy trình.
+1. **Impact on security objectives:** confidentiality, integrity, availability, privacy, detection capability.
+2. **Asset criticality:** production, Internet-facing, sensitive data, special privileges, lateral impact.
+3. **Exploitability:** actual access paths, additional auth layers, active attack indicators.
+4. **Duration and blast radius:** how many assets, regions, clusters; when drift started.
+5. **Remaining defenses:** whether other controls still hold; related incidents/findings.
+6. **Approval status:** whether changes/exceptions match target and remain valid; never rubber-stamp out-of-process edits.
 
-Drift Critical có thể cần containment ngay (thu hồi quyền, đóng ingress, tạm ngắt kết nối) và điều phối incident theo chính sách. Sai khác ít rủi ro có thể xử lý qua change thông thường nhưng vẫn cần owner và hạn.
+Critical drift may require immediate containment (revoking rights, closing ingress, isolating connections) and incident coordination per policy. Low-risk discrepancies can follow normal change workflows while retaining owners and due dates.
 
-### 9.2. Khi nào tự khôi phục?
+### 9.2. When to Auto-Remediate?
 
-**Auto-remediation** phù hợp khi hành động có phạm vi rõ, lặp lại an toàn, được cấp quyền/phê duyệt trước, có idempotency và khả năng kiểm chứng. Ví dụ đưa một cờ log forwarding về `enabled=true` cho nhóm agent đã được chuẩn hóa, sau khi xét tác động và điều kiện vận hành.
+**Auto-remediation** fits when actions have clear scope, safe repeatability, pre-authorization, idempotency, and verifiability—for instance, resetting a log-forwarding flag to `enabled=true` on standardized agents after weighing operational impact.
 
-Không nên tự áp thay đổi có thể gây gián đoạn lớn, mất dữ liệu, ảnh hưởng kết nối đối tác hoặc xóa bằng chứng điều tra mà thiếu đánh giá và quyết định. Khôi phục baseline cũ cũng có thể không an toàn nếu baseline đã lỗi thời hoặc chứa điểm yếu được phát hiện gần đây.
+Do not auto-apply changes capable of causing major outages, data loss, partner disconnections, or wiping forensic evidence without evaluation and decisions. Reverting to an old baseline can also be unsafe if that baseline is stale or contains newly discovered flaws.
 
-Ngay cả khi auto-fix thành công, hệ thống vẫn phải giữ **drift event, actor, diff, thời điểm bắt đầu/kết thúc, hành động sửa và bằng chứng xác minh**. Auto-fix làm finding biến mất khỏi bảng “đang mở” nhưng **không làm sự kiện drift chưa từng xảy ra**.
+Even when auto-fix succeeds, keep **drift event, actor, diff, start/end timestamps, fix action, and verification evidence**. Auto-fix removes the finding from the "open" queue, yet **does not erase the fact that drift occurred**.
 
-### 9.3. Exception và thay đổi được phê duyệt
+### 9.3. Exceptions and Approved Changes
 
-Một finding drift có thể liên quan thay đổi có kế hoạch hoặc ngoại lệ tạm thời. Kiểm tra:
+A drift finding may correspond to a planned change or temporary exception. Check:
 
-- `change_id` có được phê duyệt, đúng phạm vi và đúng khoảng thời gian không?
-- Baseline mới đã được duyệt và có hiệu lực chưa? Nếu có, phép so sánh cần chuyển đúng phiên bản baseline.
-- Ngoại lệ có `expires_at`, risk owner, điều kiện bù trừ và evidence ref còn hiệu lực không?
-- Sai khác thực tế có vượt phạm vi được phê duyệt không?
+- Is `change_id` approved, matching exact scope and time window?
+- Was a new baseline approved and effective? If so, comparison must switch to the right baseline version.
+- Does the exception have valid `expires_at`, risk owner, compensating conditions, and evidence refs?
+- Does actual deviation exceed approved bounds?
 
-Ngoại lệ chỉ thay đổi **cách quản lý sai lệch**, không được xóa raw observed evidence. Khi hết hạn hoặc kiểm soát bù trừ thất bại, phải tính lại trạng thái và leo thang.
+Exceptions change only **how deviations are governed**, never deleting raw observed evidence. Upon expiry or failed compensating controls, recompute status and escalate.
 
-## 10. Hồ sơ drift có thể kiểm toán
+## 10. Auditable Drift Records
 
-Bảng dữ liệu gợi ý:
+Suggested data schema:
 
-| Nhóm | Trường | Công dụng |
+| Group | Fields | Purpose |
 | --- | --- | --- |
-| Định danh | `drift_id`, `control_id`, `asset_id`, `environment` | Xác định duy nhất rủi ro ở tài sản cụ thể |
-| Baseline | `baseline_id`, `baseline_version`, `effective_from`, `baseline_hash` | Tái dựng chuẩn được áp dụng |
-| Observed | `observed_at`, `ingested_at`, `collector_id`, `observation_ref` | Xác nhận nguồn, độ trễ và tính toàn vẹn |
-| Delta | `property_path`, `expected_value`, `actual_value`, `normalization_version` | Nêu chính xác sai khác |
-| Rủi ro | Severity, impact, exposure, confidence, business criticality | Phân loại ưu tiên và độ chắc chắn |
-| Workflow | `owner`, `change_id`, `exception_id`, `status`, `due_at` | Điều phối khắc phục |
-| Quyết định | Triaged by, decision, reason, approved action, timestamp | Chứng minh trách nhiệm |
-| Remediation | Action ID, implementation ref, rollback info, last check | Theo dõi xử lý |
-| Closure | `verified_at`, `verified_by`, `verification_ref`, `residual_risk` | Đóng bằng bằng chứng |
-| Lịch sử | event ID, actor, timestamp, trước/sau, evidence refs | Audit và điều tra sự cố |
+| Identity | `drift_id`, `control_id`, `asset_id`, `environment` | Uniquely identifies risk on a specific asset |
+| Baseline | `baseline_id`, `baseline_version`, `effective_from`, `baseline_hash` | Reconstructs applied standard |
+| Observed | `observed_at`, `ingested_at`, `collector_id`, `observation_ref` | Confirms source, lag, and integrity |
+| Delta | `property_path`, `expected_value`, `actual_value`, `normalization_version` | States exact discrepancy |
+| Risk | Severity, impact, exposure, confidence, business criticality | Prioritizes and grades certainty |
+| Workflow | `owner`, `change_id`, `exception_id`, `status`, `due_at` | Coordinates remediation |
+| Decision | Triaged by, decision, reason, approved action, timestamp | Proves accountability |
+| Remediation | Action ID, implementation ref, rollback info, last check | Tracks execution |
+| Closure | `verified_at`, `verified_by`, `verification_ref`, `residual_risk` | Evidence-backed closure |
+| History | event ID, actor, timestamp, before/after, evidence refs | Audits and incident investigation |
 
-Ví dụ một finding minh họa; các mã tham chiếu không đại diện cho tài nguyên thực:
+Example illustrative finding; reference IDs do not represent real resources:
 
 ```json
 {
@@ -372,40 +372,40 @@ Ví dụ một finding minh họa; các mã tham chiếu không đại diện ch
 }
 ```
 
-Bản ghi thực cần áp dụng **masking và phân quyền** đối với giá trị nhạy cảm: không đẩy token, khóa riêng, mật khẩu, dữ liệu người dùng hoặc các giá trị bí mật vào diff. Có thể lưu hash, secret version ID hoặc tham chiếu tới secret manager và kiểm tra sự khác biệt mà không lộ nội dung.
+Real records must enforce **masking and access control** for sensitive values: never dump tokens, private keys, passwords, user data, or secrets into diffs. Store hashes, secret version IDs, or secret manager references to detect differences without leaking secrets.
 
-## 11. Ví dụ thực hành: Drift của SSH ingress production
+## 11. Practical Walkthrough: Production SSH Ingress Drift
 
-Giả sử mô hình theo dõi sau (tất cả thời điểm ngày **28/11/2026, UTC+07:00**):
+Consider this tracking timeline (all times **2026-11-28, UTC+07:00**):
 
-| Mốc | Sự kiện | Bằng chứng cần giữ |
+| Time | Event | Evidence to Retain |
 | --- | --- | --- |
-| 11:00 | Thao tác ngoài pipeline thêm rule SSH từ `0.0.0.0/0` | Cloud audit event: actor, API action, resource ID |
-| 11:15 | Collector quan sát rule mới | Baseline v3, observed snapshot và diff |
-| 11:20 | Security Assurance/SRE xác nhận policy breach; không có change/exception hợp lệ | Triage và thông báo owner |
-| 11:32 | Người có quyền phê duyệt thao tác loại bỏ rule; triển khai qua change khẩn theo mức rủi ro | Change ID, quyết định, log |
-| 11:42 | Rule public bị gỡ | Cloud API response và change log |
-| 11:50 | Đọc lại ingress và kiểm tra network path phù hợp, không còn sai lệch | Bằng chứng xác minh và người xác nhận |
+| 11:00 | Out-of-pipeline edit adds SSH rule from `0.0.0.0/0` | Cloud audit event: actor, API action, resource ID |
+| 11:15 | Collector observes new rule | Baseline v3, observed snapshot, and diff |
+| 11:20 | Security Assurance/SRE confirms policy breach; no valid change/exception | Triage and owner notification |
+| 11:32 | Authorized approver approves rule removal; executed via risk-matched emergency change | Change ID, decision, logs |
+| 11:42 | Public rule removed | Cloud API response and change log |
+| 11:50 | Read back ingress and verify network paths; no drift remains | Verification evidence and confirmer |
 
-Nếu lấy **event lúc 11:00** làm mốc thay đổi được ghi nhận, **detection latency** là 15 phút, **time from detection to verified resolution** là 35 phút, và thời gian phơi nhiễm đến lúc xác minh xong là tối đa 50 phút theo timeline đã biết. Đừng nhầm mốc **rule được gỡ lúc 11:42** với mốc **bằng chứng xác minh lúc 11:50**.
+Using **11:00 event** as the recorded change start, **detection latency** is 15 minutes, **time from detection to verified resolution** is 35 minutes, and known exposure lasted up to 50 minutes until verified closure. Never confuse **rule removed at 11:42** with **verification evidenced at 11:50**.
 
-Kết luận assurance phải nêu rõ:
+Assurance conclusion must clearly state:
 
-- Baseline v3 cấm ingress SSH từ public Internet trên tài sản này.
-- Actual state đã vi phạm baseline trong khoảng được quan sát, đối chiếu với audit event và evidence.
-- Hành động sửa đã được thực hiện, kiểm chứng lại rule và đường truy cập theo mức đủ tin cậy.
-- Actor, nguyên nhân thao tác ngoài pipeline và biện pháp ngăn tái diễn cần được làm rõ.
-- Nếu có dấu hiệu truy cập trái phép trong khoảng phơi nhiễm, cần điều tra incident riêng. Việc khôi phục rule không tự chứng minh không có xâm nhập.
+- Baseline v3 prohibits SSH ingress from the public Internet on this asset.
+- Actual state violated baseline during the observed window, corroborated by audit events and evidence.
+- Remediation was executed, re-verifying rules and access paths to sufficient confidence.
+- Actor, cause of out-of-pipeline edit, and recurrence-prevention measures need clarification.
+- If indicators of unauthorized access exist during exposure, run a separate incident investigation. Restoring the rule does not prove zero intrusion.
 
-### 11.1. Hành động phòng ngừa tái diễn
+### 11.1. Recurrence Prevention Actions
 
-Nên xem xét quyền sửa security group, yêu cầu thay đổi qua IaC, policy-as-code trước deploy, cảnh báo thay đổi trực tiếp ở cloud API, break-glass có kiểm soát và cơ chế đối chiếu liên tục. Biện pháp phù hợp phụ thuộc khả năng vận hành và rủi ro của hệ thống; không nhất thiết cấm mọi thao tác khẩn cấp, nhưng phải giữ audit trail và phê duyệt.
+Review security-group edit permissions, enforce changes via IaC, apply pre-deploy policy-as-code, alert on direct cloud API edits, enforce controlled break-glass, and maintain continuous reconciliation. Exact measures depend on operational needs and risk; emergencies need not all be banned, yet audit trails and approvals must stay intact.
 
-## 12. Tự động hóa với drift register
+## 12. Automating with a Drift Register
 
-Một cách triển khai là lưu snapshot chuẩn hóa cho từng tài sản/control, đồng thời lưu chuỗi sự kiện. Sau khi comparator tạo finding, có thể truy vấn danh sách quá hạn hoặc còn mở.
+One implementation pattern stores normalized snapshots per asset/control alongside event streams. Once the comparator generates findings, overdue or open items can be queried.
 
-Ví dụ **PostgreSQL** với bảng minh họa `drift_findings` có `drift_id`, `asset_id`, `control_id`, `risk_rating`, `status`, `first_detected_at`, `verified_at`, `due_at` và `owner`:
+**PostgreSQL** example with illustrative table `drift_findings` containing `drift_id`, `asset_id`, `control_id`, `risk_rating`, `status`, `first_detected_at`, `verified_at`, `due_at`, and `owner`:
 
 ```sql
 WITH report_time AS (
@@ -443,110 +443,110 @@ ORDER BY
     d.first_detected_at ASC;
 ```
 
-Truy vấn trên là **báo cáo từ dữ liệu hiện tại** với `as_of` minh họa, **không tái dựng chính xác quá khứ** nếu các trường đã bị thay đổi kể từ đó. Muốn báo cáo lịch sử, phải dùng event/snapshot có phiên bản hiệu lực tại `as_of`, đồng thời lưu các thay đổi owner, due date, trạng thái, exception và baseline.
+This query **reports from current state** using an illustrative `as_of`; it **does not accurately reconstruct history** if fields changed afterward. Historical reporting requires versioned events/snapshots effective at `as_of`, preserving changes to owners, due dates, statuses, exceptions, and baselines.
 
-Có thể chạy kiểm tra độc lập để tìm **data-quality drift**: tài sản thiếu owner, control không có baseline, collector quá hạn heartbeat, finding đóng mà thiếu `verification_ref`, exception hết hạn hoặc sự kiện sửa cấu hình thiếu liên kết change. Đây là các khoảng trống ảnh hưởng trực tiếp đến độ tin cậy assurance.
+Run independent checks for **data-quality drift**: unowned assets, controls lacking baselines, collectors past heartbeat thresholds, closed findings missing `verification_ref`, expired exceptions, or config edits lacking change links. These gaps directly affect assurance reliability.
 
-## 13. Dashboard, KPI và cách hiểu đúng
+## 13. Dashboards, KPIs, and Proper Interpretation
 
-| Chỉ số | Định nghĩa gợi ý | Lưu ý |
+| Metric | Suggested Definition | Notes |
 | --- | --- | --- |
-| **Coverage rate** | Tài sản/control trọng yếu có baseline và telemetry hợp lệ / toàn bộ tài sản/control thuộc phạm vi | Mẫu số phải đến từ inventory, không chỉ từ collector |
-| **Open drift count** | Finding drift còn mở tại thời điểm chốt | Phân tách severity, asset, control và môi trường |
-| **Policy breach count** | Số sai lệch đang vi phạm control requirement | Khác với số diff cấu hình không gây vi phạm |
-| **Drift recurrence** | Số finding/cặp asset-control bị tái diễn sau khi đã giải quyết | Hỗ trợ tìm lỗ hổng trong change process |
-| **Detection latency** | Thời gian từ sự kiện thay đổi được xác nhận đến lúc monitor phát hiện | Không có event chính xác thì chỉ có ước lượng hoặc upper bound |
-| **Time to verified remediation** | Thời gian từ phát hiện đến khi trạng thái phù hợp được kiểm chứng | Công bố rõ mốc bắt đầu/kết thúc; đo median/P95 khi đủ dữ liệu |
-| **Unauthorized change ratio** | Số drift gắn thay đổi không hợp lệ / số drift đã phân loại đủ bằng chứng | Tránh coi “chưa tìm thấy change ticket” chắc chắn là cố ý |
-| **Auto-remediation success** | Số hành động tự sửa được kiểm chứng đạt / tổng hành động tự sửa | Theo dõi failure và tác động phụ |
-| **Evidence completeness** | Finding đã đóng có baseline, observed state, quyết định, action và verification ref / tổng finding đã đóng | Kiểm soát việc đóng hình thức |
-| **Telemetry freshness** | Tỷ lệ nguồn/asset có `last_seen_at` trong ngưỡng quy định | Cảnh báo vùng mù, không báo “pass” khi mất tín hiệu |
-| **Exception exposure** | Số drift còn mở được quản lý bằng ngoại lệ còn hiệu lực và các ngoại lệ sắp hết hạn | Không cộng vào số remediation đã xử lý thành công |
+| **Coverage rate** | Critical assets/controls with baseline and valid telemetry / all in-scope assets/controls | Denominator must come from inventory, not collector alone |
+| **Open drift count** | Open drift findings at cutoff time | Segment by severity, asset, control, and environment |
+| **Policy breach count** | Deviations currently violating control requirements | Differs from non-violating config diffs |
+| **Drift recurrence** | Findings/asset-control pairs recurring post-resolution | Helps spot gaps in change processes |
+| **Detection latency** | Time from confirmed change event to monitor detection | Without exact events, only estimates or upper bounds exist |
+| **Time to verified remediation** | From detection to verified compliant state | Publish start/end milestones; use median/P95 with enough data |
+| **Unauthorized change ratio** | Drift linked to unauthorized edits / classified drift with sufficient evidence | Avoid assuming "no ticket found" proves malicious intent |
+| **Auto-remediation success** | Verified successful auto-fixes / total auto-fixes | Track failures and side effects |
+| **Evidence completeness** | Closed findings with baseline, observed state, decision, action, and verification ref / all closed | Controls rubber-stamp closures |
+| **Telemetry freshness** | Share of sources/assets with `last_seen_at` within policy bounds | Alerts on blind spots; never report "pass" on signal loss |
+| **Exception exposure** | Open drift governed by active exceptions plus soon-to-expire exceptions | Never count into successful remediation |
 
-Có thể cần một **dashboard theo thời gian** để xem security posture thay đổi như thế nào, không chỉ ảnh chụp hiện tại. Nếu drift tồn tại trong 2 giờ rồi tự sửa, dashboard cuối ngày có thể hiển thị 0 open drift nhưng vẫn phải ghi **tổng thời gian lệch chuẩn và sự kiện xảy ra**.
+You may need a **time-series dashboard** to track how security posture shifts over time, not just current snapshots. If drift lasted 2 hours before auto-fixing, end-of-day dashboards might show 0 open drift while still needing to record **total time out of compliance and event occurrences**.
 
-### 13.1. Tránh số liệu đánh lừa
+### 13.1. Avoiding Misleading Numbers
 
-Giả sử inventory có 100 tài sản production trọng yếu. Monitor nhận dữ liệu hợp lệ từ 80 tài sản; trong số đó 72 đạt policy, 8 vi phạm. Không thể tuyên bố toàn bộ production **90% compliant** từ phép tính `72/80` mà không báo độ phủ: kết quả đúng trong phạm vi quan sát là **72/80 = 90% trong tập có dữ liệu**, còn **coverage = 80/100 = 80%**. Với 20 tài sản chưa có telemetry, trạng thái assurance phải để UNKNOWN/UNCOVERED và được ưu tiên xử lý.
+Suppose inventory holds 100 critical production assets. The monitor receives valid data from 80 assets; 72 pass policy and 8 violate. You cannot claim production is **90% compliant** from `72/80` without reporting coverage: accurate reporting shows **72/80 = 90% among observed data**, with **coverage = 80/100 = 80%**. The 20 assets lacking telemetry must remain UNKNOWN/UNCOVERED and prioritized for fix.
 
-Tách các nhóm **PASS**, **DRIFT/POLICY_BREACH**, **UNKNOWN** và **NOT_APPLICABLE**; công bố tiêu chí mẫu số khi báo cáo tổng hợp.
+Separate **PASS**, **DRIFT/POLICY_BREACH**, **UNKNOWN**, and **NOT_APPLICABLE**; publish denominator criteria in every summary.
 
-## 14. Cơ chế quản trị và kiểm toán
+## 14. Governance and Auditing Mechanisms
 
-Drift monitoring hiệu quả phải đi cùng một nhịp quản trị:
+Effective drift monitoring requires a governance cadence:
 
-1. **Thiết lập:** xác định policy/control, phạm vi asset, baseline owner, nguồn quan sát, tần suất, SLA và kênh cảnh báo.
-2. **Giám sát thường xuyên:** xử lý event, polling và heartbeat; giữ bằng chứng của cả trạng thái đạt, sai lệch và thiếu quan sát.
-3. **Triage theo rủi ro:** gắn owner, liên kết change/incident/exception, quyết định cách xử lý.
-4. **Khắc phục và xác minh:** sửa bằng pipeline/change phù hợp, đọc lại actual state, kiểm tra hoạt động của control, ghi bằng chứng.
-5. **Rà soát định kỳ:** tìm drift tái diễn, nguồn telemetry yếu, baseline cũ, control chưa tự động hóa, exception kéo dài.
-6. **Báo cáo quản trị:** xu hướng, vùng mù, thời gian phơi nhiễm, vi phạm tồn đọng, hiệu quả khắc phục và quyết định đầu tư.
+1. **Setup:** define policies/controls, asset scope, baseline owners, observation sources, frequencies, SLAs, and alert channels.
+2. **Ongoing monitoring:** process events, polling, and heartbeats; retain evidence of compliant, drifting, and unobserved states.
+3. **Risk-based triage:** assign owners, link changes/incidents/exceptions, decide handling.
+4. **Remediation and verification:** fix via proper pipelines/changes, read back actual state, verify control operation, record evidence.
+5. **Periodic review:** spot recurring drift, weak telemetry sources, stale baselines, unautomated controls, prolonged exceptions.
+6. **Governance reporting:** trends, blind spots, exposure durations, open violations, remediation effectiveness, and investment decisions.
 
-Lịch review có thể hằng ngày cho rủi ro cao, hằng tuần cho backlog và theo kỳ cho lãnh đạo; tần suất phải dựa vào rủi ro và năng lực phản ứng, không dùng một giá trị cứng cho mọi loại control.
+Review cadences can be daily for high risk, weekly for backlogs, and periodic for leadership; frequency must follow risk and response capacity rather than one rigid interval for all controls.
 
-### 14.1. Các bằng chứng quan trọng
+### 14.1. Key Evidence Artifacts
 
-- Baseline và policy bundle đúng phiên bản, có lịch sử phê duyệt.
-- Inventory xác định phạm vi, owner và criticality.
-- Telemetry/observed snapshots với thời gian, nguồn, trạng thái collector và kiểm soát tính toàn vẹn.
-- Diff có thể giải thích, kết quả policy, event actor và truy vết thay đổi.
-- Biên bản triage, exception/approval, remediation ticket, thay đổi triển khai.
-- Kết quả verification trên trạng thái thực, người xác nhận, closure event.
-- Báo cáo độ phủ, vấn đề mất dữ liệu và cách xử lý lỗ hổng thu thập.
+- Versioned baselines and policy bundles with approval history.
+- Inventory defining scope, owners, and criticality.
+- Telemetry/observed snapshots with timestamps, sources, collector health, and integrity controls.
+- Explainable diffs, policy results, event actors, and change traceability.
+- Triage records, exceptions/approvals, remediation tickets, deployment changes.
+- Actual-state verification results, confirmer, closure event.
+- Coverage reports, data-loss logs, and collection-gap handling.
 
-Bằng chứng cần được bảo vệ chống sửa/xóa trái phép, có retention phù hợp, quyền truy cập tối thiểu và audit log. Một monitor do cùng người quản lý cấu hình rủi ro tùy ý sửa kết quả có thể không cung cấp mức độc lập đủ cho mục tiêu assurance; cần cân nhắc tách quyền phê duyệt baseline, quyền sửa production và quyền chỉnh evidence store.
+Protect evidence against unauthorized edits/deletions with proper retention, least-privilege access, and audit logs. A monitor whose results can be freely edited by the same operator managing risky configs may lack sufficient independence for assurance; consider separating baseline approval, production changes, and evidence store write rights.
 
-## 15. Các sai lầm thường gặp
+## 15. Common Mistakes
 
-**1. So sánh actual với Git rồi coi là compliant.** Git/IaC có thể chứa cấu hình không an toàn. Cần kiểm tra desired state theo security policy độc lập.
+**1. Comparing actual against Git and assuming compliant.** Git/IaC can hold insecure configs. Check desired state against independent security policies.
 
-**2. Chỉ theo dõi thay đổi trên tài nguyên được IaC quản lý.** Tài nguyên tạo thủ công, service account ngoài inventory và cấu hình runtime dễ bị bỏ sót. Kết hợp inventory, cloud/API discovery và runtime probes.
+**2. Monitoring drift only on IaC-managed resources.** Manually created resources, uninventoried service accounts, and runtime configs easily slip through. Combine inventory, cloud/API discovery, and runtime probes.
 
-**3. Không đánh giá theo mốc thời gian.** Dùng baseline mới cho sự kiện cũ tạo sai lệch giả. Lưu hiệu lực phiên bản baseline và observed timestamps.
+**3. Not evaluating by point-in-time baseline.** Applying new baselines to old events creates false drift. Store baseline version validity windows and observed timestamps.
 
-**4. Dùng diff nguyên chuỗi JSON.** Trường tự sinh và danh sách thay thứ tự gây nhiễu. Chuẩn hóa theo ngữ nghĩa, nhưng không lờ đi trường bảo mật.
+**4. Raw JSON string diffs.** Auto-generated fields and reordered lists create noise. Normalize semantically without ignoring security-critical fields.
 
-**5. Auto-remediate mọi thứ.** Sửa cấu hình trong incident có thể gây downtime hoặc mất log điều tra. Chỉ cho phép tự sửa khi phạm vi và rủi ro đã được phê duyệt.
+**5. Auto-remediating everything.** Editing configs during incidents can cause downtime or wipe forensic logs. Allow auto-fix only within pre-approved scope and risk.
 
-**6. Tắt cảnh báo vì có exception.** Exception có thời hạn và điều kiện; raw drift vẫn tồn tại và phải được chứng minh đang được quản lý.
+**6. Silencing alerts due to exceptions.** Exceptions carry expirations and conditions; raw drift still exists and must be proven actively managed.
 
-**7. Mất telemetry nhưng dashboard vẫn xanh.** Collector dừng hoạt động không phải hệ thống compliant. Phân biệt UNKNOWN/COVERAGE_GAP với PASS.
+**7. Losing telemetry while dashboards stay green.** A stopped collector does not make a system compliant. Distinguish UNKNOWN/COVERAGE_GAP from PASS.
 
-**8. Đóng finding sau một snapshot không rõ nguồn.** Chỉ đóng khi có bằng chứng xác minh đủ tin cậy và thuộc đúng tài sản/control.
+**8. Closing findings on an unverified snapshot.** Close only with reliable verification evidence tied to the right asset/control.
 
-**9. Xóa lịch sử khi drift tự sửa.** Điều này làm mất thông tin về rủi ro đã tồn tại, khả năng tái diễn và thời gian phát hiện/khắc phục.
+**9. Deleting history when drift resolves itself.** Erases records of historical exposure, recurrence, and detection/remediation latency.
 
-**10. Đo hiệu suất bằng số cảnh báo đơn lẻ.** Số cảnh báo cao có thể phản ánh giám sát tốt hơn; cần kết hợp coverage, rủi ro thực, recurrence và độ trễ.
+**10. Measuring performance by raw alert count.** High alert counts may reflect better visibility; combine coverage, real risk, recurrence, and latency.
 
-## 16. Bài tập vận dụng
+## 16. Applied Exercise
 
-Một dịch vụ production có policy:
+A production service enforces this policy:
 
-- Chỉ mở cổng quản trị từ mạng VPN của tổ chức.
-- Mọi quyền IAM của workload phải được giới hạn theo resource.
-- Audit logs phải được đẩy về kho tập trung; mất log quá 10 phút phải có cảnh báo.
-- Các ngoại lệ chỉ có hiệu lực khi được phê duyệt, có phạm vi và ngày hết hạn.
+- Open administrative ports only from the organization's VPN network.
+- All workload IAM privileges must be resource-scoped.
+- Audit logs must ship centrally; log loss exceeding 10 minutes must alert.
+- Exceptions are valid only when approved, scoped, and time-bounded.
 
-Ngày 28/11/2026, hệ thống thu được dữ liệu:
+On 2026-11-28, the system captures:
 
-| Tài sản | Hiện trạng | Thông tin bổ sung |
+| Asset | Current State | Additional Info |
 | --- | --- | --- |
-| `SG-A` | Mở SSH từ `0.0.0.0/0` | Có audit event thay đổi lúc 09:00; phát hiện lúc 09:08 |
-| `ROLE-B` | Bổ sung quyền ghi trên tất cả bucket | Có change ticket cho một bucket, không cho toàn bộ bucket |
-| `AGENT-C` | Không gửi log từ 09:10 đến 09:35 | Agent chưa bị báo tắt, nhưng heartbeat mất |
-| `SG-D` | Mở thêm cổng theo đúng exception còn hiệu lực | Exception hết hạn ngày 30/11 và có điều kiện giám sát lưu lượng |
+| `SG-A` | SSH opened from `0.0.0.0/0` | Audit event recorded change at 09:00; detected at 09:08 |
+| `ROLE-B` | Write permission added across all buckets | Change ticket exists for one bucket, not all buckets |
+| `AGENT-C` | No logs sent from 09:10 to 09:35 | Agent not marked disabled, yet heartbeat lost |
+| `SG-D` | Extra port opened matching an active exception | Exception expires 11/30 with traffic-monitoring condition |
 
-**Yêu cầu:** phân loại kết quả, xác định nguồn bằng chứng, người cần cảnh báo và hành động khép vòng assurance cho từng tài sản.
+**Task:** classify each outcome, identify evidence sources, alert recipients, and loop-closing actions per asset.
 
-**Gợi ý lời giải:**
+**Suggested Solution:**
 
-1. **SG-A:** drift kèm policy violation; ưu tiên triage theo mức phơi nhiễm, kiểm tra change và actor, hạn chế rule trái chuẩn, xác minh lại ingress và khả năng truy cập thực tế. Detection latency từ event được ghi là **8 phút**.
-2. **ROLE-B:** drift vượt phạm vi change được phê duyệt; phải so quyền hiệu lực và resource scope, điều tra nguyên nhân mở rộng quyền, thu hồi quyền dư thừa, xác nhận lại theo least privilege.
-3. **AGENT-C:** trạng thái quan sát/kiểm soát cần điều tra; nếu chính sách coi mất log quá 10 phút là vi phạm thì tạo control-health finding. Không tự kết luận log ở hệ thống nguồn bị tắt chỉ từ việc collector không nhận dữ liệu. Kiểm tra pipeline, agent, kết nối và log source để xác định nguyên nhân, bổ sung dữ liệu nếu khả thi.
-4. **SG-D:** vẫn ghi nhận sai khác kỹ thuật; có thể đưa vào nhóm *approved deviation* nếu exception đúng scope, còn hiệu lực và điều kiện bù trừ đạt. Nhắc đánh giá lại/đóng trước 30/11; nếu hết hạn hoặc điều kiện mất hiệu lực, phải xử lý theo chính sách.
+1. **SG-A:** drift with policy violation; prioritize triage by exposure, check change and actor, restrict non-compliant rule, re-verify ingress and actual reachability. Detection latency from recorded event is **8 minutes**.
+2. **ROLE-B:** drift exceeding approved change scope; compare effective privileges and resource scope, investigate why permissions broadened, revoke excess rights, re-verify least privilege.
+3. **AGENT-C:** observation/control health requiring investigation; if policy treats >10-minute log loss as a violation, open a control-health finding. Never conclude source logging was turned off solely because collector received nothing. Check pipeline, agent, connectivity, and log source to find root cause and backfill if feasible.
+4. **SG-D:** still record technical deviation; classify as *approved deviation* if exception matches scope, remains valid, and compensating monitoring holds. Schedule re-evaluation/closure before 11/30; if expired or conditions fail, handle per policy.
 
-Đối với cả bốn trường hợp, báo cáo cuối cần ghi **baseline có hiệu lực, observed evidence, kết quả phân loại, owner, quyết định, remediation hoặc exception, và bằng chứng xác minh**. Không chỉ đánh dấu màu cho từng tài sản.
+For all four cases, the final report must capture **effective baseline, observed evidence, classification, owner, decision, remediation or exception, and verification evidence**—not merely color-coding each asset.
 
 ---
 
-**Ghi nhớ:** Drift monitoring là cơ chế giữ cho Security Assurance trở thành một hoạt động **liên tục và có bằng chứng**. Tổ chức cần biết đâu là baseline được phê duyệt, đâu là thực trạng đáng tin, sai khác nào ảnh hưởng bảo mật, quyết định nào được áp dụng và trạng thái có được kiểm chứng sau xử lý hay không. Khả năng phát hiện drift quan trọng; khả năng **khôi phục kiểm soát và chứng minh toàn bộ vòng đời sai lệch** mới là kết quả assurance hoàn chỉnh.
+**Key Takeaway:** Drift monitoring is the mechanism keeping Security Assurance **continuous and evidence-based**. Organizations must know their approved baseline, trustworthy actual state, which discrepancies affect security, which decisions apply, and whether post-fix state was verified. Detecting drift matters; **restoring controls and proving the full deviation lifecycle** is the complete assurance outcome.

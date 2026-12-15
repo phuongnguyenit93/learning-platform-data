@@ -1,12 +1,12 @@
-# `crit` trong JOSE Header và cách xử lý tham số quan trọng chưa được hỗ trợ
+# `crit` in the JOSE Header and Handling Unsupported Critical Parameters
 
-## 1. Vì sao JOSE cần `crit`?
+## 1. Why Does JOSE Need `crit`?
 
-JSON Web Signature (JWS) và JSON Web Encryption (JWE) cho phép mở rộng JOSE Header bằng các tham số mới. Một bên phát hành có thể sử dụng một tham số mở rộng để thay đổi cách tạo chữ ký, xác minh chữ ký, mã hóa, giải mã hoặc diễn giải nội dung. Nếu bên nhận không hiểu tham số đó nhưng vẫn tiếp tục xử lý token, hai bên có thể hiểu cùng một token theo hai cách khác nhau.
+JSON Web Signature (JWS) and JSON Web Encryption (JWE) allow extending the JOSE Header with new parameters. An issuer may use an extension parameter to alter how signatures are created or verified, how content is encrypted or decrypted, or how the payload is interpreted. If a recipient does not understand that parameter yet continues processing the token, the two parties may interpret the exact same token differently.
 
-Tham số **`crit` (Critical)** giải quyết vấn đề này. Nó liệt kê những JOSE Header Parameter mở rộng mà bên nhận **bắt buộc phải hiểu và xử lý**. Nếu một tham số được đánh dấu là critical nhưng bên nhận không hỗ trợ, đối tượng JOSE phải bị từ chối.
+The **`crit` (Critical)** parameter solves this problem. It lists extension JOSE Header Parameters that the recipient **must understand and process**. If a parameter marked critical is unsupported by the recipient, the JOSE object must be rejected.
 
-Ví dụ, phần protected header của JWS có thể chứa:
+For example, a JWS protected header might contain:
 
 ```json
 {
@@ -16,19 +16,19 @@ Ví dụ, phần protected header của JWS có thể chứa:
 }
 ```
 
-Ở đây, `b64` là phần mở rộng được định nghĩa trong RFC 7797. Giá trị `false` thay đổi cách payload tham gia vào dữ liệu ký. `crit: ["b64"]` yêu cầu bên nhận phải hiểu và áp dụng chính xác quy tắc đó. Nếu bên nhận bỏ qua `b64` và xử lý payload theo cách mặc định, nó có thể xác minh sai dữ liệu hoặc diễn giải sai token.
+Here, `b64` is an extension defined in RFC 7797. The value `false` changes how the payload participates in the signing input. `crit: ["b64"]` requires the recipient to understand and enforce that exact rule. If the recipient ignores `b64` and handles the payload by default rules, it may verify the wrong bytes or misinterpret the token.
 
-Nguyên tắc:
+Principle:
 
-> Khi một JOSE Header Parameter được liệt kê trong `crit`, bên nhận chỉ được tiếp tục nếu nó hỗ trợ và thực thi đúng ngữ nghĩa của tham số đó.
+> When a JOSE Header Parameter is listed in `crit`, the recipient may proceed only if it supports and accurately enforces the semantics of that parameter.
 
-Bài học này áp dụng cho JOSE/JWT nói chung, không phụ thuộc ngôn ngữ lập trình, framework hay nền tảng triển khai.
+This lesson applies to JOSE/JWT in general, independent of programming language, framework, or deployment platform.
 
-## 2. Cấu trúc và quy tắc của `crit`
+## 2. Structure and Rules of `crit`
 
-`crit` là một JOSE Header Parameter có giá trị là **mảng các chuỗi**, mỗi chuỗi là tên một JOSE Header Parameter đang được sử dụng như một phần mở rộng quan trọng.
+`crit` is a JOSE Header Parameter whose value is an **array of strings**, each naming a JOSE Header Parameter used as a critical extension.
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -39,50 +39,50 @@ Ví dụ:
 }
 ```
 
-Ví dụ trên chỉ minh họa cấu trúc. `custom-mode` không phải tham số chuẩn được định nghĩa bởi ví dụ này; một giao thức thực tế phải có đặc tả riêng mô tả chính xác ý nghĩa, cách xác minh và cách xử lý nó.
+This example only illustrates structure. `custom-mode` is not a standard parameter defined by this example; a real protocol must have its own specification detailing its exact meaning, verification, and processing rules.
 
-Các quy tắc cốt lõi theo JWS/JWE:
+Core rules under JWS/JWE:
 
-1. Giá trị `crit` phải là một mảng các chuỗi tên header parameter.
-2. Mảng phải có ít nhất một phần tử; không dùng `crit: []` để biểu thị không có phần mở rộng quan trọng.
-3. Mỗi tên được liệt kê phải là một tham số có mặt trong cùng JOSE Header.
-4. Các tên phải duy nhất trong mảng; không liệt kê một tham số nhiều lần.
-5. Không được liệt kê chính `crit` trong mảng.
-6. `crit` và mọi tham số được liệt kê phải nằm trong **protected header**, tức được bảo vệ toàn vẹn bằng chữ ký JWS hoặc cơ chế xác thực của JWE.
-7. Bên phát hành không được đánh dấu một tham số là critical nếu chính nó không hiểu và hỗ trợ tham số đó.
-8. Bên nhận phải từ chối nếu có tham số critical mà nó không hiểu, không hỗ trợ hoặc không thể xử lý theo đúng đặc tả.
+1. The value of `crit` must be an array of header parameter name strings.
+2. The array must contain at least one element; never use `crit: []` to signify no critical extensions.
+3. Each listed name must be a parameter present in the same JOSE Header.
+4. Names in the array must be unique; never list the same parameter multiple times.
+5. `crit` itself must not be listed in the array.
+6. `crit` and every listed parameter must reside in the **protected header**—that is, integrity-protected by the JWS signature or JWE authentication mechanism.
+7. An issuer must not mark a parameter critical unless the issuer itself understands and supports it.
+8. A recipient must reject the object if any critical parameter is unknown, unsupported, or cannot be processed per its specification.
 
-`crit` không phải danh sách các trường “nên chú ý” hay một ghi chú tùy chọn. Nó là một cam kết tương thích và bảo mật giữa bên tạo và bên xử lý JOSE.
+`crit` is not a list of "fields to pay attention to" or an optional annotation. It is a compatibility and security contract between the JOSE producer and consumer.
 
-## 3. Phạm vi áp dụng trong JWS và JWE
+## 3. Scope in JWS and JWE
 
-`crit` được dùng trong cả JWS và JWE. Cách xử lý có điểm chung là phải hiểu mọi phần mở rộng critical và bảo đảm chúng được bảo vệ toàn vẹn; phần mở rộng cụ thể có thể khác nhau theo loại đối tượng.
+`crit` is used in both JWS and JWE. The common requirement is understanding all critical extensions and ensuring their integrity protection; specific extensions vary by object type.
 
-| Đối tượng | Vai trò của `crit` | Điều kiện bảo vệ |
+| Object | Role of `crit` | Protection Requirement |
 | --- | --- | --- |
-| JWS Compact | Đánh dấu các header extension ảnh hưởng tới cách xử lý chữ ký/payload | Protected header được đưa vào signing input |
-| JWS JSON Serialization | Đánh dấu extension quan trọng trong JOSE Header | `crit` và extension được liệt kê phải nằm trong protected header, không chỉ ở unprotected header |
-| JWE Compact | Đánh dấu extension ảnh hưởng tới quản lý khóa, mã hóa hoặc diễn giải payload | Protected header được xác thực như một phần của AAD |
-| JWE JSON Serialization | Đánh dấu extension quan trọng cho đối tượng JWE/recipient theo quy tắc JOSE | Các tham số critical phải được đặt trong protected header chung và được xác thực toàn vẹn |
+| JWS Compact | Marks header extensions affecting signature or payload processing | Protected header is included in the signing input |
+| JWS JSON Serialization | Marks critical extensions in the JOSE Header | `crit` and listed extensions must reside in the protected header, not solely in the unprotected header |
+| JWE Compact | Marks extensions affecting key management, encryption, or payload interpretation | Protected header is authenticated as part of AAD |
+| JWE JSON Serialization | Marks critical extensions for the JWE/recipient object per JOSE rules | Critical parameters must be placed in the shared protected header and integrity-authenticated |
 
-Trong JSON Serialization, một đối tượng có thể có protected header và unprotected header; JWE còn có thể có header dành cho từng recipient. Nếu một phần mở rộng được liệt kê trong `crit` nhưng chỉ xuất hiện ở vùng không được bảo vệ, bên nhận phải từ chối. Không được lấy một giá trị unprotected rồi coi nó đã được chữ ký hoặc authentication tag bảo vệ.
+In JSON Serialization, an object may have both a protected header and an unprotected header; JWE can also carry per-recipient headers. If an extension listed in `crit` appears only in an unprotected area, the recipient must reject. Never take an unprotected value and treat it as covered by the signature or authentication tag.
 
-Với JWS Compact và JWE Compact, JOSE Header là protected header nên các tham số được liệt kê trong `crit` được bảo vệ cùng lớp tương ứng.
+In JWS Compact and JWE Compact, the JOSE Header is always the protected header, so parameters listed in `crit` are protected by the corresponding layer.
 
-## 4. Phân biệt extension thông thường và extension critical
+## 4. Distinguishing Regular Extensions from Critical Extensions
 
-Không phải mọi tham số mở rộng đều nhất thiết phải được liệt kê trong `crit`. Điểm phân biệt là liệu việc không hiểu tham số đó có làm cho bên nhận xử lý sai đối tượng JOSE hay không.
+Not every extension parameter needs to be listed in `crit`. The distinction is whether failing to understand the parameter causes the recipient to misprocess the JOSE object.
 
-| Trường hợp | Hành vi của bên nhận |
+| Case | Recipient Behavior |
 | --- | --- |
-| Tham số chuẩn mà bên nhận hỗ trợ | Xử lý theo định nghĩa của tham số |
-| Tham số mở rộng không được liệt kê trong `crit` | Theo quy tắc JOSE tổng quát, có thể bỏ qua nếu không hiểu; profile ứng dụng có thể đặt chính sách chặt hơn |
-| Tham số mở rộng được liệt kê trong `crit` và bên nhận hỗ trợ | Bắt buộc áp dụng đúng ngữ nghĩa trước khi chấp nhận đối tượng |
-| Tham số mở rộng được liệt kê trong `crit` nhưng bên nhận không hỗ trợ | Bắt buộc từ chối |
-| Tên được liệt kê trong `crit` không có trong JOSE Header | Bắt buộc từ chối |
-| `crit` hoặc tham số critical chỉ nằm trong header không được bảo vệ | Bắt buộc từ chối |
+| Standard parameter supported by recipient | Process according to the parameter's definition |
+| Extension parameter not listed in `crit` | Per general JOSE rules, may be ignored if not understood; application profiles may impose stricter policies |
+| Extension parameter listed in `crit` and supported by recipient | Must apply its exact semantics before accepting the object |
+| Extension parameter listed in `crit` but unsupported by recipient | Must reject |
+| Name listed in `crit` missing from JOSE Header | Must reject |
+| `crit` or critical parameter located only in unprotected header | Must reject |
 
-Ví dụ, một header có thể chứa tham số mở rộng không critical:
+For instance, a header might contain a non-critical extension parameter:
 
 ```json
 {
@@ -92,19 +92,19 @@ Ví dụ, một header có thể chứa tham số mở rộng không critical:
 }
 ```
 
-Nếu `display-hint` chỉ là gợi ý hiển thị không ảnh hưởng đến xác minh hoặc cách hiểu token, bên nhận không hỗ trợ có thể bỏ qua theo quy tắc JOSE tổng quát. Nếu cùng tham số đó được dùng để thay đổi cách diễn giải payload hoặc quyết định bảo mật, nó cần được định nghĩa đúng cách và đánh dấu critical.
+If `display-hint` is purely a UI hint that does not affect verification or token interpretation, an unsupported recipient may ignore it under general JOSE rules. If that same parameter alters payload interpretation or security decisions, it must be properly specified and marked critical.
 
-Không dùng `crit` để biến một tham số tùy ý thành tiêu chuẩn. Tham số mở rộng phải có đặc tả xác định tên, kiểu dữ liệu, vị trí, ngữ nghĩa, tác động bảo mật, cách tạo và cách xử lý.
+Never use `crit` to turn an ad-hoc parameter into a standard. An extension parameter needs a specification defining its name, data type, location, semantics, security impact, creation, and handling.
 
-## 5. Ví dụ phần mở rộng `b64` trong JWS
+## 5. Example: The `b64` Extension in JWS
 
-RFC 7797 định nghĩa tham số JWS Header `b64` để điều khiển việc Base64URL encode payload trong JWS Signing Input:
+RFC 7797 defines the JWS Header parameter `b64` to control whether the payload is Base64URL-encoded in the JWS Signing Input:
 
-- `b64: true` là hành vi mặc định: payload được Base64URL encode.
-- `b64: false` yêu cầu dùng payload chưa Base64URL encode trong signing input.
-- Khi `b64` có giá trị `false`, nó **phải được liệt kê trong `crit`**.
+- `b64: true` is the default behavior: the payload is Base64URL-encoded.
+- `b64: false` requires using the unencoded payload directly in the signing input.
+- When `b64` is `false`, it **must be listed in `crit`**.
 
-Ví dụ protected header:
+Example protected header:
 
 ```json
 {
@@ -114,15 +114,15 @@ Ví dụ protected header:
 }
 ```
 
-Lý do cần critical marking: một bộ xác minh không hỗ trợ RFC 7797 có thể mặc định Base64URL decode payload trước khi dựng signing input. Khi đó, nó kiểm tra một chuỗi dữ liệu khác với chuỗi mà bên ký đã sử dụng.
+Why critical marking is needed: a verifier that does not support RFC 7797 would Base64URL-decode or encode the payload by default when constructing the signing input. In doing so, it would verify a different byte sequence than the signer used.
 
-Đối với JWS Compact Serialization, việc dùng payload chưa mã hóa còn có ràng buộc định dạng để dấu chấm phân cách không làm mơ hồ cấu trúc Compact; một triển khai phải tuân thủ đầy đủ RFC 7797 thay vì chỉ đọc `b64: false` rồi tự xử lý chuỗi. Với JSON Serialization và detached payload, cũng phải áp dụng đúng các quy tắc tương ứng của RFC.
+For JWS Compact Serialization, using an unencoded payload also imposes formatting constraints so separator dots do not introduce ambiguity into the Compact structure; an implementation must follow RFC 7797 completely rather than merely reading `b64: false` and doing custom string manipulation. For JSON Serialization and detached payloads, the corresponding RFC rules must likewise be followed.
 
-Nếu bên nhận không hỗ trợ `b64` với `false`, nó phải từ chối JWS có `crit: ["b64"]`. Không được âm thầm bỏ qua `crit`, bỏ qua `b64` hoặc tự chuyển về hành vi mặc định.
+If a recipient does not support `b64: false`, it must reject any JWS with `crit: ["b64"]`. Never silently ignore `crit`, ignore `b64`, or fall back to default behavior.
 
-## 6. Vì sao tham số critical phải nằm trong protected header?
+## 6. Why Must Critical Parameters Be in the Protected Header?
 
-Giả sử một JWS JSON Serialization chứa:
+Suppose a JWS JSON Serialization contains:
 
 ```json
 {
@@ -135,9 +135,9 @@ Giả sử một JWS JSON Serialization chứa:
 }
 ```
 
-Trong ví dụ này, `custom-mode` nằm ở unprotected header. Nếu nó ảnh hưởng đến cách xác minh hoặc diễn giải payload, một bên trung gian có thể thay đổi giá trị mà không làm chữ ký JWS mất hiệu lực. Vì thế, nó không đủ điều kiện để được dùng như một critical extension.
+In this example, `custom-mode` is in the unprotected header. If it affects how verification or payload interpretation works, an intermediary could alter its value without invalidating the JWS signature. Therefore, it is ineligible to serve as a critical extension.
 
-Một header đúng nguyên tắc phải đặt cả `crit` và tham số được liệt kê trong protected header. Minh họa JSON dưới đây thể hiện cấu trúc logic; giá trị Base64URL thực tế của `protected` phải được tạo từ JSON header tương ứng:
+A compliant header must put both `crit` and the listed parameter in the protected header. The JSON illustration below shows the logical structure; the actual Base64URL value of `protected` must be generated from the corresponding JSON header:
 
 ```json
 {
@@ -147,54 +147,54 @@ Một header đúng nguyên tắc phải đặt cả `crit` và tham số đư�
 }
 ```
 
-Trong JWE, protected header cũng được đưa vào dữ liệu xác thực của quá trình mã hóa có xác thực. Nếu một phần mở rộng ảnh hưởng tới cách giải mã hoặc diễn giải plaintext, nó phải được bảo vệ theo yêu cầu của JOSE.
+In JWE, the protected header is likewise included in the authenticated data of authenticated encryption. If an extension affects decryption or plaintext interpretation, it must be protected per JOSE requirements.
 
-## 7. Quy trình kiểm tra `crit` an toàn
+## 7. Safe `crit` Validation Flow
 
-Việc kiểm tra critical extension cần được thực hiện như một phần của quy trình xử lý JOSE. Có thể parse header trước khi xác minh để xác định cấu trúc và thuật toán, nhưng mọi giá trị header vẫn là dữ liệu chưa tin cậy cho đến khi chữ ký hoặc authentication tag hợp lệ.
+Critical extension validation must run as part of JOSE processing. Headers may be parsed prior to verification to determine structure and algorithm, yet all header values remain untrusted until the signature or authentication tag is validated.
 
-Quy trình tổng quát:
+General workflow:
 
-1. **Chọn profile tin cậy:** endpoint hoặc ngữ cảnh quyết định nhận JWS hay JWE, loại token và tập thuật toán.
-2. **Parse có giới hạn:** kiểm tra cấu trúc Compact/JSON Serialization, giới hạn kích thước, từ chối JSON có tên thành viên trùng lặp hoặc header mâu thuẫn.
-3. **Kiểm tra `crit`:** nếu có, yêu cầu đúng kiểu mảng chuỗi, không rỗng, tên không trùng, không chứa `crit` và mọi tên đều hiện diện.
-4. **Kiểm tra vị trí bảo vệ:** `crit` và mọi extension được liệt kê phải nằm trong protected header.
-5. **Kiểm tra khả năng hỗ trợ:** từng tên phải nằm trong tập extension mà implementation thực sự hiểu và hỗ trợ.
-6. **Kiểm tra ngữ nghĩa:** xác nhận kiểu dữ liệu, giá trị, điều kiện áp dụng và cách xử lý theo đặc tả của từng extension.
-7. **Xác minh mật mã:** thực hiện JWS signature verification hoặc JWE decryption/authentication với thuật toán và khóa đã được chính sách cho phép.
-8. **Kiểm tra nội dung và mục đích:** sau khi lớp mật mã thành công, kiểm tra issuer, audience, thời hạn, loại token và các claim liên quan.
-9. **Chấp nhận hoặc từ chối:** bất kỳ điều kiện critical nào không đáp ứng đều dẫn đến từ chối toàn bộ đối tượng.
+1. **Select trusted profile:** the endpoint or context determines whether to accept JWS or JWE, token type, and algorithm set.
+2. **Parse with limits:** check Compact/JSON Serialization structure, enforce size bounds, and reject JSON with duplicate member names or conflicting headers.
+3. **Validate `crit`:** if present, require an array of strings, non-empty, unique names, not containing `crit`, and every listed name present in the header.
+4. **Verify protected placement:** `crit` and every listed extension must reside in the protected header.
+5. **Check support:** every listed name must belong to the set of extensions the implementation actually understands and supports.
+6. **Enforce semantics:** verify data type, value, applicability, and processing behavior per each extension's specification.
+7. **Verify cryptography:** perform JWS signature verification or JWE decryption/authentication with policy-allowed algorithms and keys.
+8. **Validate content and purpose:** after the cryptographic layer succeeds, validate issuer, audience, lifetime, token type, and relevant claims.
+9. **Accept or reject:** any unmet critical requirement results in rejecting the entire object.
 
-Sơ đồ quyết định:
+Decision flow:
 
 ```mermaid
 flowchart TD
-    A["Nhận JWS/JWE"] --> B["Chọn profile và parse header có giới hạn"]
-    B --> C{"crit có mặt?"}
-    C -- Không --> D["Xử lý tham số chuẩn; áp dụng chính sách extension không critical"]
-    C -- Có --> E["Kiểm tra kiểu, mảng không rỗng, tên duy nhất"]
-    E --> F{"Tên đều tồn tại và không phải crit?"}
-    F -- Không --> X["Từ chối"]
-    F -- Có --> G{"crit và extension đều protected?"}
-    G -- Không --> X
-    G -- Có --> H{"Hiểu và hỗ trợ mọi extension?"}
-    H -- Không --> X
-    H -- Có --> I["Thực thi quy tắc từng extension"]
-    D --> J["Xác minh chữ ký JWS hoặc xác thực/giải mã JWE"]
+    A["Receive JWS/JWE"] --> B["Select profile and parse header with limits"]
+    B --> C{"crit present?"}
+    C -- No --> D["Process standard parameters; apply non-critical extension policy"]
+    C -- Yes --> E["Check type, non-empty array, unique names"]
+    E --> F{"All names exist and none is crit?"}
+    F -- No --> X["Reject"]
+    F -- Yes --> G{"crit and extensions all protected?"}
+    G -- No --> X
+    G -- Yes --> H{"Understand and support all extensions?"}
+    H -- No --> X
+    H -- Yes --> I["Enforce each extension's rules"]
+    D --> J["Verify JWS signature or authenticate/decrypt JWE"]
     I --> J
-    J --> K{"Bảo vệ mật mã hợp lệ?"}
-    K -- Không --> X
-    K -- Có --> L["Kiểm tra claim và mục đích token"]
-    L --> M{"Profile hợp lệ?"}
-    M -- Không --> X
-    M -- Có --> N["Chấp nhận"]
+    J --> K{"Cryptographic protection valid?"}
+    K -- No --> X
+    K -- Yes --> L["Validate claims and token purpose"]
+    L --> M{"Profile valid?"}
+    M -- No --> X
+    M -- Yes --> N["Accept"]
 ```
 
-Đối với một extension như `b64`, bước thực thi ngữ nghĩa có thể ảnh hưởng trực tiếp đến cách dựng signing input trước khi xác minh chữ ký. Việc áp dụng quy tắc extension trước xác minh chỉ nhằm thực hiện đúng phép kiểm tra mật mã; không được tin payload hoặc thực hiện hành động ứng dụng cho đến khi xác minh thành công.
+For an extension like `b64`, enforcing semantics directly affects how the signing input is constructed before signature verification. Applying extension rules prior to verification serves solely to perform the cryptographic check accurately; never trust the payload or execute application actions until verification succeeds.
 
-## 8. Xử lý khi gặp critical extension chưa hỗ trợ
+## 8. Handling Unsupported Critical Extensions
 
-Giả sử một bên phát hành gửi:
+Suppose an issuer sends:
 
 ```json
 {
@@ -204,108 +204,108 @@ Giả sử một bên phát hành gửi:
 }
 ```
 
-Nếu bên nhận không biết `custom-canonicalization` hoặc không thể thực hiện đúng thuật toán canonicalization được đặc tả, nó phải **từ chối token**. Việc chữ ký có thể được xác minh bằng một thư viện tổng quát không làm cho nội dung trở nên an toàn để sử dụng: bên nhận vẫn chưa biết dữ liệu được tạo hoặc diễn giải theo quy tắc nào.
+If the recipient does not recognize `custom-canonicalization` or cannot execute the specified canonicalization algorithm, it must **reject the token**. The fact that a generic library can verify the signature does not make the content safe to use: the recipient still does not know the rules under which the data was produced or meant to be interpreted.
 
-Các tình huống bắt buộc từ chối:
+Mandatory rejection scenarios:
 
-- `crit` có kiểu không phải mảng chuỗi, chẳng hạn chuỗi, số hoặc object.
-- Mảng `crit` rỗng.
-- Có tên tham số trùng lặp trong mảng.
-- Mảng liệt kê `crit` hoặc một tên không tồn tại trong JOSE Header.
-- Tham số được liệt kê chỉ nằm trong unprotected header hoặc recipient header không được bảo vệ theo yêu cầu.
-- Implementation không hiểu hoặc không hỗ trợ một extension được liệt kê.
-- Giá trị hoặc kiểu dữ liệu của extension vi phạm đặc tả.
-- Extension yêu cầu một tổ hợp thuật toán/serialization mà endpoint không cho phép.
+- `crit` has a non-array-of-strings type, such as a string, number, or object.
+- The `crit` array is empty.
+- Duplicate parameter names appear in the array.
+- The array lists `crit` itself or a name absent from the JOSE Header.
+- A listed parameter appears only in an unprotected header or an unprotected per-recipient header.
+- The implementation does not understand or support a listed extension.
+- An extension's value or data type violates its specification.
+- An extension requires an algorithm/serialization combination disallowed by the endpoint.
 
-Không nên:
+Do not:
 
-- Bỏ qua `crit` vì “chữ ký vẫn hợp lệ”.
-- Xóa tên extension khỏi mảng rồi tiếp tục.
-- Bỏ qua riêng tham số không hiểu nhưng vẫn chấp nhận các tham số còn lại.
-- Tự đoán ngữ nghĩa dựa trên tên extension.
-- Thử cách diễn giải khác cho đến khi một cách cho kết quả hợp lệ.
+- Ignore `crit` because "the signature is still valid."
+- Strip the extension name from the array and continue.
+- Ignore just the unknown parameter while accepting the rest.
+- Guess semantics based on the extension name.
+- Try alternative interpretations until one succeeds.
 
-Chính sách **fail closed** là cần thiết: không thể xử lý đúng một phần mở rộng critical thì không chấp nhận đối tượng JOSE đó.
+A **fail-closed** policy is essential: if a critical extension cannot be processed properly, do not accept that JOSE object.
 
-## 9. Thiết kế và triển khai extension mới
+## 9. Designing and Rolling Out New Extensions
 
-Một extension được đánh dấu critical cần có đặc tả đủ rõ để các bên triển khai độc lập vẫn hiểu giống nhau. Tài liệu của extension nên xác định ít nhất:
+An extension marked critical needs a specification clear enough that independent implementations interpret it identically. Extension documentation should define at least:
 
-| Nội dung | Câu hỏi phải trả lời |
+| Aspect | Question to Answer |
 | --- | --- |
-| Tên tham số | Tên JOSE Header Parameter chính xác là gì? |
-| Kiểu dữ liệu | String, boolean, number, array hay object? Có giới hạn kích thước/giá trị không? |
-| Vị trí | Phải nằm trong protected header nào? Có được dùng trong JWS, JWE hay cả hai? |
-| Ngữ nghĩa | Tham số làm thay đổi bước xử lý hoặc cách hiểu nào? |
-| Quy tắc critical | Khi nào bắt buộc đưa tên vào `crit`? |
-| Xác minh | Bên nhận phải kiểm tra những điều kiện nào trước/sau bước mật mã? |
-| Tương thích | Hành vi với implementation không hỗ trợ là gì? |
-| An toàn | Có nguy cơ downgrade, parser differential, replay hoặc tiêu hao tài nguyên nào? |
-| Kiểm thử | Có vector hợp lệ và không hợp lệ để các implementation đối chiếu không? |
+| Parameter name | What is the exact JOSE Header Parameter name? |
+| Data type | String, boolean, number, array, or object? Are there size/value limits? |
+| Location | Which protected header must it reside in? Used in JWS, JWE, or both? |
+| Semantics | Which processing step or interpretation does the parameter alter? |
+| Critical rule | When is listing the name in `crit` mandatory? |
+| Verification | Which conditions must the recipient check before/after the cryptographic step? |
+| Compatibility | What is the behavior for implementations that do not support it? |
+| Security | Are there downgrade, parser differential, replay, or resource-exhaustion risks? |
+| Testing | Are valid and invalid test vectors provided for cross-implementation verification? |
 
-Nhà phát hành chỉ nên gửi extension critical khi biết bên nhận đã hỗ trợ nó, hoặc chấp nhận rằng các bên cũ sẽ từ chối. Có thể triển khai theo các giai đoạn:
+An issuer should only send a critical extension when it knows the recipient supports it, or accepts that legacy consumers will reject it. Rollout can follow stages:
 
-1. Đặc tả và đăng ký/quản trị tên tham số theo quy trình phù hợp.
-2. Triển khai hỗ trợ ở bên nhận và kiểm thử tương thích.
-3. Cấu hình endpoint/profile để cho phép extension.
-4. Bên phát hành bắt đầu đưa tham số vào protected header và liệt kê trong `crit`.
-5. Theo dõi lỗi từ chối và xử lý phiên bản không tương thích.
+1. Specify and register/govern the parameter name via an appropriate process.
+2. Implement support on the recipient side and run compatibility tests.
+3. Configure endpoints/profiles to allow the extension.
+4. Have the issuer begin placing the parameter in the protected header and listing it in `crit`.
+5. Monitor rejection errors and handle incompatible versions.
 
-Không nên gửi một extension critical đến một nhóm recipient không đồng nhất nếu chưa biết năng lực của họ. Nếu có nhiều profile, mỗi profile cần công bố rõ extension được hỗ trợ.
+Avoid sending a critical extension to a heterogeneous group of recipients without knowing their capabilities. Where multiple profiles exist, each profile must explicitly publish its supported extensions.
 
-## 10. Các lỗi thường gặp
+## 10. Common Mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Remediation |
 | --- | --- | --- |
-| Bỏ qua `crit` | Bên nhận có thể xử lý token với ngữ nghĩa khác bên phát hành | Kiểm tra và xử lý tất cả extension được liệt kê |
-| Chấp nhận extension critical không hiểu | Bỏ qua thay đổi quan trọng đối với xác minh hoặc nội dung | Từ chối nếu không hỗ trợ |
-| `crit` chứa tên không tồn tại | Header tự mâu thuẫn hoặc bị tạo sai | Từ chối |
-| Extension critical nằm trong unprotected header | Giá trị có thể bị thay đổi mà không làm hỏng bảo vệ mật mã | Yêu cầu extension ở protected header |
-| Đưa `crit` vào chính mảng `crit` | Header vi phạm quy tắc của tham số | Từ chối |
-| Cho phép mảng rỗng hoặc tên trùng | Parse và xử lý không nhất quán | Kiểm tra mảng không rỗng và tên duy nhất |
-| Chỉ kiểm tra tên mà không thực thi ngữ nghĩa extension | Token được chấp nhận dù phần mở rộng chưa thực sự được áp dụng | Triển khai đầy đủ quy tắc extension |
-| Dùng `crit` như danh sách mọi header parameter | Tăng lỗi tương thích và làm sai mục đích tham số | Chỉ liệt kê extension mà bên nhận bắt buộc phải hiểu |
-| Dùng một parser khác nhau giữa bước kiểm tra và bước xác minh | Parser differential có thể tạo ra cách hiểu khác nhau | Parse nghiêm ngặt một lần, từ chối duplicate/malformed JSON |
-| Chấp nhận tham số critical từ lớp ngoài nhưng bỏ qua lớp trong | Nested JWT có thể bị xử lý sai | Kiểm tra `crit` độc lập ở từng JOSE object |
+| Ignoring `crit` | Recipient may process the token with different semantics than the issuer | Validate and process all listed extensions |
+| Accepting an unknown critical extension | Skips critical changes to verification or content | Reject if unsupported |
+| `crit` contains a non-existent name | Header is self-contradictory or malformed | Reject |
+| Critical extension placed in unprotected header | Value can be altered without breaking cryptographic protection | Require the extension in the protected header |
+| Listing `crit` inside the `crit` array | Header violates parameter rules | Reject |
+| Allowing empty arrays or duplicate names | Inconsistent parsing and processing | Enforce non-empty array and unique names |
+| Checking names only without enforcing extension semantics | Token accepted even though extension rules were not actually applied | Implement full extension semantics |
+| Using `crit` as a list of all header parameters | Causes compatibility failures and misuses the parameter | List only extensions the recipient must understand |
+| Using different parsers for validation and verification | Parser differentials can yield conflicting interpretations | Parse strictly once; reject duplicate/malformed JSON |
+| Checking critical parameters on the outer layer while ignoring inner layers | Nested JWTs may be mishandled | Validate `crit` independently on each JOSE object |
 
-## 11. Bộ ca kiểm thử cho `crit`
+## 11. Test Suite for `crit`
 
-Giả sử implementation hỗ trợ RFC 7797 `b64` và một extension nội bộ `custom-mode` đã được đặc tả, nhưng không hỗ trợ `future-mode`.
+Suppose an implementation supports RFC 7797 `b64` and a specified internal extension `custom-mode`, but does not support `future-mode`.
 
-| Trường hợp | Kết quả mong đợi |
+| Case | Expected Result |
 | --- | --- |
-| Không có `crit`, chỉ dùng tham số chuẩn được hỗ trợ | Xử lý theo profile bình thường |
-| `crit: ["b64"]`, `b64: false` nằm trong protected header và xử lý đúng RFC 7797 | **Chấp nhận** nếu chữ ký và các điều kiện khác hợp lệ |
-| `crit: ["custom-mode"]`, tham số có mặt và implementation hỗ trợ đúng đặc tả | **Chấp nhận** nếu các bước còn lại hợp lệ |
-| `crit: ["future-mode"]` mà implementation không hỗ trợ | **Từ chối** |
-| `crit` là chuỗi thay vì mảng | **Từ chối** |
-| `crit: []` | **Từ chối** |
-| `crit: ["custom-mode", "custom-mode"]` | **Từ chối** vì tên trùng |
-| `crit: ["crit"]` | **Từ chối** |
-| `crit: ["missing-param"]` nhưng header không có `missing-param` | **Từ chối** |
-| `crit: ["custom-mode"]` nhưng `custom-mode` chỉ nằm trong unprotected header | **Từ chối** |
-| `crit` chỉ nằm trong unprotected header | **Từ chối** |
-| Extension có mặt nhưng giá trị sai kiểu hoặc ngoài miền cho phép | **Từ chối** |
-| Chữ ký đúng nhưng critical extension chưa được hỗ trợ | **Từ chối** |
-| JWE có critical extension chưa hỗ trợ dù authentication tag hợp lệ | **Từ chối** |
-| Nested JWE có `crit` hợp lệ nhưng JWS bên trong có `crit` không hỗ trợ | **Từ chối** khi xử lý lớp JWS bên trong |
+| No `crit`, only supported standard parameters used | Process normally per profile |
+| `crit: ["b64"]`, `b64: false` in protected header, handled per RFC 7797 | **Accept** if signature and other conditions are valid |
+| `crit: ["custom-mode"]`, parameter present and implementation supports specification | **Accept** if remaining steps are valid |
+| `crit: ["future-mode"]` unsupported by implementation | **Reject** |
+| `crit` is a string instead of an array | **Reject** |
+| `crit: []` | **Reject** |
+| `crit: ["custom-mode", "custom-mode"]` | **Reject** (duplicate name) |
+| `crit: ["crit"]` | **Reject** |
+| `crit: ["missing-param"]` when header lacks `missing-param` | **Reject** |
+| `crit: ["custom-mode"]` when `custom-mode` is only in unprotected header | **Reject** |
+| `crit` only in unprotected header | **Reject** |
+| Extension present with wrong type or out-of-range value | **Reject** |
+| Valid signature but unsupported critical extension | **Reject** |
+| JWE with unsupported critical extension despite valid authentication tag | **Reject** |
+| Nested JWE has valid `crit`, but inner JWS has unsupported `crit` | **Reject** when processing inner JWS layer |
 
-Các ca kiểm thử phải kiểm tra cả việc từ chối trước khi ứng dụng sử dụng claims. Một token bị từ chối do critical extension không được tạo authenticated principal, cấp quyền, cập nhật trạng thái phiên hoặc kích hoạt hành động nghiệp vụ.
+Test cases must also ensure rejection occurs before the application uses any claims. A token rejected due to a critical extension must never create an authenticated principal, grant permissions, update session state, or trigger business actions.
 
-## 12. Ghi nhớ
+## 12. Key Takeaways
 
-- `crit` liệt kê các JOSE Header Parameter mở rộng mà bên nhận **bắt buộc phải hiểu và xử lý**.
-- Mảng `crit` phải là mảng chuỗi không rỗng, tên duy nhất, mỗi tên có mặt trong header và không chứa chính `crit`.
-- `crit` cùng mọi extension được liệt kê phải nằm trong protected header.
-- Không hiểu hoặc không hỗ trợ một critical extension thì phải từ chối toàn bộ JWS/JWE.
-- Tham số mở rộng không được liệt kê trong `crit` có thể bị bỏ qua theo quy tắc JOSE tổng quát, trừ khi profile ứng dụng đặt yêu cầu nghiêm ngặt hơn.
-- `crit` không thay thế xác minh chữ ký, authentication tag, thuật toán, khóa, issuer, audience hay claim.
-- Với nested JWT, kiểm tra `crit` độc lập ở từng lớp JOSE; một lớp hợp lệ không làm cho lớp khác tự động hợp lệ.
+- `crit` lists extension JOSE Header Parameters that the recipient **must understand and process**.
+- The `crit` array must be a non-empty array of unique strings, each present in the header, and must not contain `crit` itself.
+- `crit` and every listed extension must reside in the protected header.
+- Failing to understand or support any critical extension requires rejecting the entire JWS/JWE.
+- Extension parameters not listed in `crit` may be ignored under general JOSE rules, unless an application profile sets stricter requirements.
+- `crit` does not replace verifying signatures, authentication tags, algorithms, keys, issuer, audience, or claims.
+- For nested JWTs, check `crit` independently on each JOSE layer; one valid layer does not make another layer automatically valid.
 
-### Tài liệu chuẩn tham khảo
+### Standards References
 
-- [RFC 7515 — JSON Web Signature (JWS), mục 4.1.11 và 5.2](https://www.rfc-editor.org/rfc/rfc7515): Critical Header Parameter và xử lý tham số không được nhận diện.
-- [RFC 7516 — JSON Web Encryption (JWE), mục 4.1.13 và 5.2](https://www.rfc-editor.org/rfc/rfc7516): Critical Header Parameter trong JWE.
-- [RFC 7517 — JSON Web Key (JWK)](https://www.rfc-editor.org/rfc/rfc7517): quy tắc mở rộng và metadata JOSE liên quan.
-- [RFC 7797 — JSON Web Signature (JWS) Unencoded Payload Option](https://www.rfc-editor.org/rfc/rfc7797): tham số `b64` và yêu cầu critical marking.
-- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): xử lý JWT theo profile và tránh khác biệt diễn giải.
+- [RFC 7515 — JSON Web Signature (JWS), Sections 4.1.11 and 5.2](https://www.rfc-editor.org/rfc/rfc7515): Critical Header Parameter and handling unrecognized parameters.
+- [RFC 7516 — JSON Web Encryption (JWE), Sections 4.1.13 and 5.2](https://www.rfc-editor.org/rfc/rfc7516): Critical Header Parameter in JWE.
+- [RFC 7517 — JSON Web Key (JWK)](https://www.rfc-editor.org/rfc/rfc7517): extensibility rules and related JOSE metadata.
+- [RFC 7797 — JSON Web Signature (JWS) Unencoded Payload Option](https://www.rfc-editor.org/rfc/rfc7797): `b64` parameter and critical marking requirement.
+- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): profile-based JWT processing and avoiding interpretation differentials.

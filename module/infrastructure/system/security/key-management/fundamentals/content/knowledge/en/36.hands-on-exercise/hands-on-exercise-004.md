@@ -1,34 +1,34 @@
-# Bọc DEK bằng KEK
+# Wrapping a DEK with a KEK
 
-## Mục tiêu thực hành
+## Exercise Objectives
 
-Trong bài thực hành này, bạn sẽ xây dựng một luồng envelope encryption nhỏ bằng Java 17. Dữ liệu được mã hóa bằng Data Encryption Key (DEK); DEK được bọc bằng Key Encryption Key (KEK). Ứng dụng lưu ciphertext và wrapped DEK cùng metadata để có thể giải mã đúng key version.
+In this hands-on exercise, you will build a small envelope encryption flow in Java 17. Data is encrypted using a Data Encryption Key (DEK); the DEK is wrapped using a Key Encryption Key (KEK). The application stores the ciphertext and wrapped DEK along with metadata so it can decrypt using the exact key version.
 
-Sau khi hoàn thành, bạn có thể:
+Upon completion, you will be able to:
 
-- Giải thích vai trò khác nhau của DEK và KEK.
-- Tạo DEK và KEK bằng `KeyGenerator` với `SecureRandom`.
-- Mã hóa payload bằng AES-GCM và xác thực Additional Authenticated Data (AAD).
-- Bọc và mở DEK bằng AES Key Wrap (AES-KW, RFC 3394) qua Java JCA.
-- Lưu một envelope chỉ chứa wrapped DEK, nonce, ciphertext/tag và key reference.
-- Xử lý sai KEK, wrapped DEK bị sửa, sai AAD và sai key version.
-- Mô tả cách thay KEK bằng rewrap DEK mà không phải mã hóa lại payload.
-- Phân biệt rewrap với re-encryption khi DEK bị lộ.
-- Chuyển mô hình local lab sang KMS/HSM mà không export KEK.
+- Explain the distinct roles of a DEK and a KEK.
+- Generate a DEK and a KEK using `KeyGenerator` with `SecureRandom`.
+- Encrypt a payload with AES-GCM and authenticate Additional Authenticated Data (AAD).
+- Wrap and unwrap a DEK with AES Key Wrap (AES-KW, RFC 3394) via Java JCA.
+- Store an envelope containing only the wrapped DEK, nonce, ciphertext/tag, and key reference.
+- Handle wrong KEK, modified wrapped DEK, wrong AAD, and wrong key version.
+- Describe how to swap a KEK by rewrapping the DEK without re-encrypting the payload.
+- Distinguish rewrap from re-encryption when a DEK is compromised.
+- Transition the local lab model to a KMS/HSM without exporting the KEK.
 
-## 1. Bài toán
+## 1. Problem Statement
 
-Một dịch vụ lưu hóa đơn cần mã hóa dữ liệu trước khi ghi vào object storage. Nếu dùng một key trực tiếp cho mọi record, việc rotation hoặc lộ key có thể ảnh hưởng phạm vi dữ liệu lớn. Nhóm chọn envelope encryption:
+An invoice storage service needs to encrypt data before writing it to object storage. If a single key is used directly for all records, key rotation or key exposure could impact a large scope of data. The team chooses envelope encryption:
 
-- Mỗi record có một DEK ngẫu nhiên.
-- DEK mã hóa payload bằng AES-256-GCM.
-- Một KEK được quản lý riêng dùng để bọc DEK.
-- Object storage chỉ lưu wrapped DEK và ciphertext cùng metadata cần thiết.
-- KEK được tham chiếu bằng key ID/version; trong production, KEK nằm trong KMS/HSM.
+- Each record has a random DEK.
+- The DEK encrypts the payload using AES-256-GCM.
+- A separately managed KEK is used to wrap the DEK.
+- Object storage only stores the wrapped DEK and ciphertext along with necessary metadata.
+- The KEK is referenced by key ID/version; in production, the KEK resides in a KMS/HSM.
 
-Khi đọc record, ứng dụng resolve đúng KEK version, unwrap DEK rồi dùng DEK xác thực và giải mã payload. KEK không cần rời khỏi cryptographic boundary.
+When reading a record, the application resolves the exact KEK version, unwraps the DEK, and then uses the DEK to authenticate and decrypt the payload. The KEK never needs to leave the cryptographic boundary.
 
-## 2. Kiến trúc cần xây dựng
+## 2. Architecture to Build
 
 ```mermaid
 flowchart TD
@@ -44,65 +44,65 @@ flowchart TD
     M[Key ID/version and metadata] --> ENV
 ```
 
-Hai key có nhiệm vụ khác nhau:
+The two keys have distinct responsibilities:
 
-| Thành phần | Nhiệm vụ | Nơi lưu trong production |
+| Component | Responsibility | Storage location in production |
 |---|---|---|
-| DEK | Mã hóa/giải mã payload | Chỉ ở memory trong thời gian cần thiết; bản lưu được wrap |
-| KEK | Wrap/unwrap DEK | KMS/HSM hoặc cryptographic boundary được bảo vệ |
-| Wrapped DEK | Cho phép khôi phục DEK khi có quyền dùng KEK | Database/object metadata |
-| Key reference | Chọn đúng KEK resource/version | Envelope/configuration đã kiểm tra |
-| Nonce và tag | Tham số và bằng chứng xác thực AES-GCM | Lưu cùng ciphertext |
+| DEK | Encrypt/decrypt the payload | In memory only as long as needed; persisted form is wrapped |
+| KEK | Wrap/unwrap the DEK | KMS/HSM or protected cryptographic boundary |
+| Wrapped DEK | Allows recovering the DEK when authorized to use the KEK | Database/object metadata |
+| Key reference | Selects the right KEK resource/version | Verified envelope/configuration |
+| Nonce and tag | AES-GCM parameters and authentication proof | Stored with ciphertext |
 
-## 3. Phân biệt encryption với key wrapping
+## 3. Distinguishing Encryption from Key Wrapping
 
-Trong lab này có hai operation riêng:
+This lab uses two separate operations:
 
-1. `AES/GCM/NoPadding` mã hóa payload bằng DEK. GCM cung cấp confidentiality và integrity/authenticity; tag được xác minh trước khi plaintext được trả về thành công.
-2. `AESWrap` bọc DEK bằng KEK theo AES Key Wrap (RFC 3394). Đây là thuật toán key wrapping có kiểm tra integrity riêng cho wrapped key.
+1. `AES/GCM/NoPadding` encrypts the payload using the DEK. GCM provides confidentiality and integrity/authenticity; the tag is verified before plaintext is returned successfully.
+2. `AESWrap` wraps the DEK using the KEK according to AES Key Wrap (RFC 3394). This is a key wrapping algorithm with a dedicated integrity check for the wrapped key.
 
-Không dùng KEK trực tiếp để mã hóa invoice. Cũng không dùng DEK làm KEK. Tách vai trò giúp rotation và phân quyền rõ ràng.
+Do not use the KEK directly to encrypt invoices. Do not use a DEK as a KEK either. Separating roles keeps rotation and access control clear.
 
-## 4. Chuẩn bị môi trường
+## 4. Environment Setup
 
-Yêu cầu:
+Requirements:
 
-- JDK 17 trở lên.
-- Java Cryptography Architecture (JCA) provider có hỗ trợ `AES/GCM/NoPadding` và `AESWrap`.
-- Một project Java trống hoặc thư mục lab riêng.
-- Nếu dùng JUnit, thêm JUnit Jupiter 5 vào test scope của build tool.
+- JDK 17 or higher.
+- A Java Cryptography Architecture (JCA) provider supporting `AES/GCM/NoPadding` and `AESWrap`.
+- An empty Java project or dedicated lab directory.
+- If using JUnit, add JUnit Jupiter 5 to the build tool's test scope.
 
-Trong lab, KEK được tạo trong memory để dễ quan sát luồng. Đây chỉ là mô phỏng. Production phải tạo hoặc quản lý KEK trong KMS/HSM; không đặt KEK trong source code, `.properties`, environment variable hay object storage.
+In the lab, the KEK is generated in memory to make the flow easy to observe. This is strictly a simulation. Production must create or manage KEKs inside a KMS/HSM; do not place KEKs in source code, `.properties` files, environment variables, or object storage.
 
-Kiểm tra JDK:
+Check the JDK:
 
 ```bash
 java -version
 javac -version
 ```
 
-Không cần tải production secret hoặc dữ liệu thật để làm bài.
+You do not need to load production secrets or real data to complete this exercise.
 
-## 5. Quy tắc dữ liệu và metadata
+## 5. Data and Metadata Rules
 
-Một envelope tối thiểu cần lưu:
+A minimal envelope needs to store:
 
-| Field | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| `formatVersion` | Phiên bản format envelope |
-| `kekId` | Định danh KEK hoặc KMS key reference |
-| `kekVersion` | Version cụ thể được dùng để wrap DEK |
-| `wrappingAlgorithm` | `AES-KW` / RFC 3394 trong lab |
+| `formatVersion` | Envelope format version |
+| `kekId` | KEK identifier or KMS key reference |
+| `kekVersion` | Specific version used to wrap the DEK |
+| `wrappingAlgorithm` | `AES-KW` / RFC 3394 in the lab |
 | `dataAlgorithm` | `AES-256-GCM` |
-| `wrappedDek` | DEK đã được wrap; không phải plaintext DEK |
-| `nonce` | Nonce GCM 96-bit của payload |
-| `ciphertextAndTag` | Ciphertext kèm authentication tag |
+| `wrappedDek` | Wrapped DEK; not a plaintext DEK |
+| `nonce` | 96-bit GCM nonce for the payload |
+| `ciphertextAndTag` | Ciphertext with authentication tag |
 
-AAD thường được tạo từ context tin cậy như tenant ID, record ID, purpose và format version. AAD không cần bí mật, nhưng phải giống byte-for-byte khi decrypt. Trong production, tái tạo AAD từ metadata đã xác thực; không tin mù quáng AAD do client gửi.
+AAD is typically constructed from trusted context such as tenant ID, record ID, purpose, and format version. AAD does not need to be secret, but must be byte-for-byte identical during decryption. In production, reconstruct AAD from verified metadata; do not blindly trust client-supplied AAD.
 
-## 6. Bước 1: tạo KEK và DEK
+## 6. Step 1: Create KEK and DEK
 
-Tạo hai AES key độc lập. KEK dùng cho wrapping; DEK dùng cho data encryption.
+Create two independent AES keys. The KEK is for wrapping; the DEK is for data encryption.
 
 ```java
 import java.security.GeneralSecurityException;
@@ -123,18 +123,18 @@ final class LabKeyFactory {
 }
 ```
 
-Thực hiện:
+Execute:
 
-1. Gọi `LabKeyFactory.newAesKey(256)` để tạo KEK trong lab.
-2. Gọi lại hàm để tạo DEK độc lập.
-3. Không in key bytes hoặc gọi `getEncoded()` để ghi key ra console.
-4. Ghi nhận trong biến lab rằng hai key có purpose khác nhau.
+1. Call `LabKeyFactory.newAesKey(256)` to create a lab KEK.
+2. Call the method again to create an independent DEK.
+3. Do not print key bytes or call `getEncoded()` to log keys to the console.
+4. Note in lab variables that the two keys have different purposes.
 
-Trong production, DEK có thể được sinh bằng KMS `GenerateDataKey` hoặc CSPRNG trong process theo policy. KEK nên được tạo và giữ trong KMS/HSM.
+In production, DEKs may be generated via KMS `GenerateDataKey` or an in-process CSPRNG per policy. KEKs should be generated and kept in a KMS/HSM.
 
-## 7. Bước 2: mã hóa payload bằng AES-GCM
+## 7. Step 2: Encrypt Payload with AES-GCM
 
-GCM dùng nonce 12 byte theo profile thông dụng và tag 128 bit. Không được tái sử dụng nonce dưới cùng một key. Trong bài lab, mỗi envelope có DEK riêng và nonce được sinh ngẫu nhiên bằng `SecureRandom`.
+GCM uses a 12-byte nonce per common profile and a 128-bit tag. Never reuse a nonce under the same key. In this lab, each envelope has its own DEK and the nonce is randomly generated using `SecureRandom`.
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -187,13 +187,13 @@ final class DataEncryption {
 }
 ```
 
-`doFinal` khi decrypt xác minh tag. Nếu tag hoặc AAD sai, provider ném lỗi xác thực như `AEADBadTagException`; ứng dụng không được trả plaintext một phần hoặc fallback sang chế độ không xác thực.
+During decryption, `doFinal` verifies the tag. If the tag or AAD is wrong, the provider throws an authentication error such as `AEADBadTagException`; the application must not return partial plaintext or fall back to an unauthenticated mode.
 
-## 8. Bước 3: tạo AAD từ context
+## 8. Step 3: Build AAD from Context
 
-AAD gắn ciphertext với tenant, record và purpose. Thay đổi một field phải khiến decrypt thất bại.
+AAD binds the ciphertext to the tenant, record, and purpose. Modifying a field must cause decryption to fail.
 
-Ví dụ context của lab:
+Example lab context:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -210,11 +210,11 @@ final class InvoiceContext {
 }
 ```
 
-Lab dùng ID do bài thực hành kiểm soát và không chứa dấu phân cách `|`. Production nên dùng canonical encoding có version và biểu diễn trường không nhập nhằng, chẳng hạn serialization có length-prefix hoặc định dạng canonical đã quy định. Không ghép chuỗi tùy tiện với dữ liệu do user kiểm soát.
+The lab uses controlled IDs that do not contain the `|` delimiter. Production should use versioned canonical encoding with unambiguous field representation, such as length-prefixed serialization or a specified canonical format. Do not arbitrarily concatenate strings containing user-controlled data.
 
-## 9. Bước 4: bọc DEK bằng AES-KW
+## 9. Step 4: Wrap the DEK with AES-KW
 
-Java JCA cung cấp transformation `AESWrap` trên các provider hỗ trợ. `Cipher.WRAP_MODE` nhận KEK và `wrap` nhận DEK. Với AES-KW theo RFC 3394, input phải có độ dài tối thiểu 16 byte và là bội số của 8 byte. DEK AES-256 dài 32 byte nên đáp ứng điều kiện; wrapped output dài 40 byte.
+Java JCA provides the `AESWrap` transformation on supported providers. `Cipher.WRAP_MODE` accepts the KEK and `wrap` accepts the DEK. With AES-KW per RFC 3394, the input must be at least 16 bytes long and a multiple of 8 bytes. An AES-256 DEK is 32 bytes long, satisfying the requirement; the wrapped output is 40 bytes long.
 
 ```java
 import java.security.GeneralSecurityException;
@@ -241,19 +241,19 @@ final class KeyWrapping {
 }
 ```
 
-Thực hiện:
+Execute:
 
-1. Dùng KEK tạo ở bước 1.
-2. Gọi `KeyWrapping.wrapDek(kek, dek)`.
-3. Ghi nhận độ dài wrapped DEK là 40 byte với DEK 32 byte theo RFC 3394.
-4. Không serialize hoặc log plaintext DEK/KEK.
-5. Lưu wrapped DEK như một phần của envelope.
+1. Use the KEK created in step 1.
+2. Call `KeyWrapping.wrapDek(kek, dek)`.
+3. Verify that the wrapped DEK length is 40 bytes for a 32-byte DEK per RFC 3394.
+4. Do not serialize or log plaintext DEK/KEK.
+5. Store the wrapped DEK as part of the envelope.
 
-AES-KW không dùng nonce hoặc AAD như AES-GCM. Nếu cần ràng buộc context ở KMS, dùng encryption context/API policy do KMS hỗ trợ. Trong lab, AAD bảo vệ payload được xác thực ở AES-GCM layer; không nhầm nó với context binding của KMS.
+AES-KW does not use a nonce or AAD like AES-GCM. If context binding is needed in KMS, use the encryption context/API policy supported by the KMS. In this lab, AAD protects the payload authenticated at the AES-GCM layer; do not confuse it with KMS context binding.
 
-## 10. Bước 5: mô hình hóa envelope
+## 10. Step 5: Model the Envelope
 
-Envelope lưu key reference và bytes đã mã hóa. Các array được defensive-copy để caller không thể sửa dữ liệu nội bộ sau khi tạo record.
+The envelope stores key references and encrypted bytes. Arrays are defensively copied so callers cannot mutate internal data after creating the record.
 
 ```java
 import java.util.Objects;
@@ -303,19 +303,19 @@ record Envelope(
 }
 ```
 
-Không đưa KEK hoặc plaintext DEK vào record. `kekId` và `kekVersion` là metadata định tuyến; ứng dụng phải kiểm tra chúng với tenant, purpose và inventory đáng tin trước khi resolve key.
+Do not include KEK or plaintext DEK in the record. `kekId` and `kekVersion` are routing metadata; the application must validate them against tenant, purpose, and a trusted inventory before resolving the key.
 
-## 11. Bước 6: ghép luồng encrypt và wrap
+## 11. Step 6: Combine the Encrypt and Wrap Flow
 
-Thứ tự logic:
+Logical sequence:
 
-1. Sinh DEK mới cho record.
-2. Sinh nonce mới.
-3. Tạo AAD từ tenant/record/purpose đã xác thực.
-4. Mã hóa plaintext bằng DEK và AES-GCM.
-5. Bọc DEK bằng KEK và AES-KW.
-6. Tạo envelope với KEK ID/version, wrapped DEK, nonce và ciphertext/tag.
-7. Persist envelope cùng record ID và metadata nghiệp vụ.
+1. Generate a new DEK for the record.
+2. Generate a new nonce.
+3. Build AAD from verified tenant/record/purpose.
+4. Encrypt the plaintext using the DEK and AES-GCM.
+5. Wrap the DEK using the KEK and AES-KW.
+6. Construct the envelope with KEK ID/version, wrapped DEK, nonce, and ciphertext/tag.
+7. Persist the envelope along with the record ID and business metadata.
 
 ```mermaid
 sequenceDiagram
@@ -329,25 +329,25 @@ sequenceDiagram
     App->>DB: Store envelope metadata and ciphertext
 ```
 
-Trong local lab, `KeyWrapping` nhận `SecretKey kek`. Trong production, thay lời gọi này bằng KMS/HSM `WrapKey` hoặc `Encrypt` theo contract của nhà cung cấp; KEK chỉ được tham chiếu bằng ID và không export về ứng dụng.
+In the local lab, `KeyWrapping` takes `SecretKey kek`. In production, replace this call with KMS/HSM `WrapKey` or `Encrypt` per the provider's contract; the KEK is referenced only by ID and never exported to the application.
 
-## 12. Bước 7: unwrap DEK và giải mã
+## 12. Step 7: Unwrap DEK and Decrypt
 
-Khi đọc record:
+When reading a record:
 
-1. Đọc envelope và lấy key ID/version.
-2. Xác minh key reference thuộc đúng tenant/environment/purpose.
-3. Resolve KEK version chính xác.
-4. Dùng KEK unwrap DEK.
-5. Tái tạo AAD từ context tin cậy.
-6. Dùng DEK, nonce, ciphertext/tag và AAD để decrypt AES-GCM.
-7. Chỉ trả plaintext sau khi tag được xác minh.
+1. Read the envelope and extract key ID/version.
+2. Verify that the key reference belongs to the right tenant/environment/purpose.
+3. Resolve the exact KEK version.
+4. Use the KEK to unwrap the DEK.
+5. Reconstruct AAD from trusted context.
+6. Use the DEK, nonce, ciphertext/tag, and AAD to decrypt with AES-GCM.
+7. Return plaintext only after the tag is verified.
 
-Không fallback sang “current KEK” nếu version trong envelope không tồn tại. Nếu không tìm được key version, trả lỗi có kiểm soát và tạo audit event; fallback có thể làm sai key hoặc vượt tenant boundary.
+Do not fall back to the "current KEK" if the version in the envelope does not exist. If the key version cannot be found, return a controlled error and generate an audit event; falling back could select the wrong key or cross a tenant boundary.
 
-## 13. Bước 8: chương trình lab hoàn chỉnh
+## 13. Step 8: Complete Lab Program
 
-Ghép các class `LabKeyFactory`, `DataEncryption`, `InvoiceContext`, `KeyWrapping` và `Envelope` ở trên. Thêm resolver cho local lab và service sau để thực hiện hai chiều:
+Combine the `LabKeyFactory`, `DataEncryption`, `InvoiceContext`, `KeyWrapping`, and `Envelope` classes above. Add the local lab resolver and the following service to perform bidirectional operations:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -409,11 +409,11 @@ final class InvoiceEnvelopeService {
 }
 ```
 
-Đây là local teaching sample. `LabKekResolver` trả key trong memory chỉ để mô phỏng registry của lab. Trong production, resolver phải kiểm tra tenant/purpose và gọi KMS/HSM unwrap bằng key reference; nó không trả KEK bytes về ứng dụng. `expectedKekId`/version phải đến từ trusted policy chứ không lấy lại từ chính envelope chưa xác minh. Cũng cần giới hạn kích thước input, kiểm tra tenant authorization, audit, timeout/retry và quản lý plaintext trong memory. Java/JVM/provider có thể tạo bản sao key trong memory; không thể khẳng định xóa hoàn toàn chỉ bằng cách ghi đè một array.
+This is a local teaching sample. `LabKekResolver` returns an in-memory key solely to simulate the lab registry. In production, the resolver must validate tenant/purpose and invoke KMS/HSM unwrap by key reference; it does not return KEK bytes to the application. `expectedKekId`/version must come from trusted policy rather than being read back from the unverified envelope itself. You also need input size limits, tenant authorization checks, auditing, timeouts/retries, and in-memory plaintext management. Java/JVM/providers may create copies of keys in memory; you cannot claim complete erasure solely by overwriting a single array.
 
-## 14. Bước 9: chạy thử happy path
+## 14. Step 9: Run the Happy Path
 
-Tạo một KEK trong lab, sau đó:
+Generate a lab KEK, then:
 
 ```java
 import javax.crypto.SecretKey;
@@ -439,11 +439,11 @@ if (!"Hoa don thang 11".equals(recovered)) {
 System.out.println("Envelope round-trip: PASS");
 ```
 
-Kết quả mong đợi là `Envelope round-trip: PASS`. Không in KEK, DEK hoặc plaintext trong log production; dòng in ở đây chỉ là kết quả kiểm thử tổng quát.
+The expected output is `Envelope round-trip: PASS`. Do not print KEKs, DEKs, or plaintext in production logs; the print statement here is only a summary test result.
 
-## 15. Bước 10: kiểm thử sai KEK
+## 15. Step 10: Test Wrong KEK
 
-Tạo một KEK độc lập khác và dùng nó để unwrap envelope. AES-KW integrity check phải từ chối wrapped DEK.
+Create another independent KEK and use it to unwrap the envelope. The AES-KW integrity check must reject the wrapped DEK.
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -464,11 +464,11 @@ void wrongKekCannotUnwrapDek() throws Exception {
 }
 ```
 
-Đặt các method test trong một JUnit 5 test class, ví dụ `EnvelopeCryptoTest`. Nếu test không fail như mong đợi, kiểm tra provider, transformation và cách test lấy đúng KEK độc lập. Không “sửa” test bằng cách bỏ kiểm tra integrity.
+Place the test methods inside a JUnit 5 test class, such as `EnvelopeCryptoTest`. If the test does not fail as expected, check the provider, transformation, and how the test obtains the independent KEK. Do not "fix" the test by removing the integrity check.
 
-## 16. Bước 11: kiểm thử wrapped DEK bị sửa
+## 16. Step 11: Test Modified Wrapped DEK
 
-AES-KW có integrity check. Sửa một byte của wrapped DEK phải khiến unwrap thất bại.
+AES-KW has an integrity check. Modifying one byte of the wrapped DEK must cause unwrapping to fail.
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -488,11 +488,11 @@ void modifiedWrappedDekIsRejected() throws Exception {
 }
 ```
 
-Không nhầm integrity check của AES-KW với authentication tag của AES-GCM. Hai lớp bảo vệ hai đối tượng khác nhau: wrapped DEK và payload.
+Do not confuse the AES-KW integrity check with the AES-GCM authentication tag. The two layers protect two different artifacts: the wrapped DEK and the payload.
 
-## 17. Bước 12: kiểm thử sai AAD và ciphertext
+## 17. Step 12: Test Wrong AAD and Ciphertext
 
-DEK có thể unwrap thành công nhưng payload vẫn phải thất bại nếu AAD hoặc ciphertext sai.
+The DEK may unwrap successfully, yet the payload must still fail if the AAD or ciphertext is wrong.
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -515,22 +515,22 @@ void wrongAadCannotDecryptPayload() throws Exception {
 }
 ```
 
-Tạo thêm test sửa một byte trong ciphertext/tag và test đổi nonce. Cả hai phải bị từ chối bởi GCM authentication. Không trả plaintext khi tag không hợp lệ.
+Create additional tests that modify one byte in the ciphertext/tag and modify the nonce. Both must be rejected by GCM authentication. Never return plaintext when the tag is invalid.
 
-## 18. Bước 13: kiểm tra metadata và tenant isolation
+## 18. Step 13: Check Metadata and Tenant Isolation
 
-Một wrapped DEK hợp lệ vẫn có thể bị gắn nhầm với tenant hoặc record. Hãy kiểm tra:
+A valid wrapped DEK can still be attached to the wrong tenant or record. Verify:
 
-- `kekId` thuộc đúng tenant và environment.
-- `kekVersion` tồn tại và được phép cho recipient usage.
-- `formatVersion`, wrapping algorithm và data algorithm nằm trong allowlist.
-- AAD được tạo từ tenant/record/purpose đã xác thực.
-- Key reference không được caller thay bằng ID tùy ý.
-- Tenant A không thể dùng envelope của tenant B để lấy plaintext.
+- `kekId` belongs to the right tenant and environment.
+- `kekVersion` exists and is allowed for recipient usage.
+- `formatVersion`, wrapping algorithm, and data algorithm are on the allowlist.
+- AAD is constructed from verified tenant/record/purpose.
+- Key reference cannot be replaced by the caller with an arbitrary ID.
+- Tenant A cannot use tenant B's envelope to obtain plaintext.
 
-Thử đổi `expectedKekId`, version, tenant ID và invoice ID. Metadata mismatch phải bị từ chối trước khi unwrap hoặc decrypt.
+Try changing `expectedKekId`, version, tenant ID, and invoice ID. Metadata mismatches must be rejected before unwrapping or decrypting.
 
-Ví dụ test version mismatch phải xác minh resolver chưa được gọi:
+Example test ensuring version mismatch verifies that the resolver was not invoked:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -554,18 +554,18 @@ void wrongKekVersionIsRejectedBeforeResolve() throws Exception {
 }
 ```
 
-## 19. Bước 14: lưu envelope
+## 19. Step 14: Persist the Envelope
 
-Trong lab, có thể serialize envelope thành JSON/Base64 hoặc ghi vào file nhị phân. Lưu ý:
+In the lab, you can serialize the envelope into JSON/Base64 or write it to a binary file. Note:
 
-- Binary fields phải encode nhất quán, ví dụ Base64URL.
-- Không ghi plaintext DEK hoặc KEK.
-- Lưu key ID/version, algorithm và format version.
-- Không dùng alias mutable làm định danh duy nhất.
-- AAD phải được tái tạo từ metadata tin cậy hoặc lưu theo canonical format có integrity binding.
-- Database access và backup của envelope vẫn cần access control.
+- Binary fields must be encoded consistently, such as Base64URL.
+- Do not write plaintext DEKs or KEKs.
+- Store key ID/version, algorithms, and format version.
+- Do not use a mutable alias as the sole identifier.
+- AAD must be reconstructed from trusted metadata or stored in a canonical format with integrity binding.
+- Database access and envelope backups still require access control.
 
-Ví dụ JSON minh họa, các giá trị bytes đã được thay bằng placeholder:
+Illustrative JSON example; byte values have been replaced with placeholders:
 
 ```json
 {
@@ -580,27 +580,27 @@ Ví dụ JSON minh họa, các giá trị bytes đã được thay bằng placeh
 }
 ```
 
-Placeholder không phải dữ liệu có thể decrypt. Không dùng ví dụ này làm cấu hình production.
+Placeholders are not decryptable data. Do not use this example as a production configuration.
 
-## 20. Bước 15: rotation KEK bằng rewrap
+## 20. Step 15: KEK Rotation via Rewrap
 
-Giả sử envelope đang dùng KEK version 1. Khi rotation, tạo KEK version 2. Nếu DEK vẫn đáng tin và không bị lộ, có thể:
+Suppose an envelope is using KEK version 1. Upon rotation, create KEK version 2. If the DEK is still trustworthy and has not been compromised, you can:
 
 1. Resolve KEK version 1.
-2. Unwrap DEK cũ.
-3. Wrap cùng DEK bằng KEK version 2.
-4. Cập nhật `kekId`/`kekVersion` trong envelope atomically.
-5. Giữ ciphertext, nonce và tag không đổi.
-6. Kiểm tra decrypt sau rewrap.
-7. Chỉ retire KEK version 1 khi không còn envelope/backup cần nó.
+2. Unwrap the old DEK.
+3. Wrap the same DEK with KEK version 2.
+4. Update `kekId`/`kekVersion` in the envelope atomically.
+5. Keep ciphertext, nonce, and tag unchanged.
+6. Verify decryption after rewrap.
+7. Retire KEK version 1 only when no envelopes/backups need it.
 
-Rewrap thay lớp bảo vệ DEK; không cần giải mã và mã hóa lại payload. Tuy nhiên, nếu DEK đã bị lộ, rewrap cùng DEK không khôi phục confidentiality. Khi đó phải sinh DEK mới và re-encrypt dữ liệu.
+Rewrapping replaces the protection layer around the DEK; it does not require decrypting and re-encrypting the payload. However, if the DEK has been compromised, rewrapping the same DEK does not restore confidentiality. In that case, a new DEK must be generated and the data re-encrypted.
 
-Để giữ khả năng rewrap mà không re-encrypt payload, AAD của data encryption trong ví dụ ràng buộc tenant, record, purpose và format version, không ràng buộc KEK version. Key ID/version vẫn phải được xác minh bằng trusted resolver/policy; với KMS, có thể dùng encryption context riêng cho thao tác wrap/unwrap.
+To preserve the ability to rewrap without re-encrypting the payload, the data encryption AAD in the example binds tenant, record, purpose, and format version, not KEK version. Key ID/version must still be verified by a trusted resolver/policy; with a KMS, a dedicated encryption context can be used for wrap/unwrap operations.
 
-## 21. Bước 16: KMS/HSM trong production
+## 21. Step 16: KMS/HSM in Production
 
-Trong production, ứng dụng không nên nhận KEK bytes. Một mô hình điển hình:
+In production, the application should not receive KEK bytes. A typical model:
 
 ```mermaid
 sequenceDiagram
@@ -622,195 +622,195 @@ sequenceDiagram
     App->>App: AES-GCM verify and decrypt
 ```
 
-API cụ thể tùy provider. `GenerateDataKey` thường để KMS sinh DEK và trả plaintext DEK cùng bản encrypted DEK; `WrapKey`/`Encrypt` có thể nhận DEK do ứng dụng sinh và trả wrapped bytes. Đây là hai flow thay thế nhau; chọn theo provider và policy. Cần:
+Specific APIs depend on the provider. `GenerateDataKey` typically lets the KMS generate a DEK and return both the plaintext DEK and an encrypted DEK; `WrapKey`/`Encrypt` may accept an application-generated DEK and return wrapped bytes. These are two alternative flows; choose based on provider and policy. Requirements:
 
-- Dùng workload identity ngắn hạn.
-- Cấp quyền `GenerateDataKey`/`Encrypt`/`Decrypt`/`UnwrapKey` đúng key và purpose.
-- Dùng encryption context nếu KMS hỗ trợ để ràng buộc tenant/purpose.
-- Không log plaintext DEK hoặc credential.
-- Giữ KEK non-exportable nếu policy yêu cầu.
-- Audit principal, key ID/version, operation, context và kết quả.
+- Use short-lived workload identities.
+- Grant `GenerateDataKey`/`Encrypt`/`Decrypt`/`UnwrapKey` permissions for the exact key and purpose.
+- Use encryption context if supported by the KMS to bind tenant/purpose.
+- Do not log plaintext DEKs or credentials.
+- Keep KEKs non-exportable if required by policy.
+- Audit principal, key ID/version, operation, context, and outcome.
 
-## 22. Bước 17: kiểm thử failure và retry
+## 22. Step 17: Testing Failures and Retries
 
-Mô phỏng các lỗi:
+Simulate the following failures:
 
-- KMS timeout trước khi xử lý request.
-- KMS xử lý xong nhưng response timeout.
-- Workload identity hết hạn.
-- Key version bị disable hoặc scheduled for deletion.
-- Permission bị revoke giữa một batch.
-- Database ghi envelope thất bại sau khi đã wrap DEK.
-- Audit sink không nhận event.
+- KMS timeout before processing the request.
+- KMS finishes processing but the response times out.
+- Workload identity expires.
+- Key version is disabled or scheduled for deletion.
+- Permission is revoked mid-batch.
+- Database write of the envelope fails after the DEK was wrapped.
+- Audit sink fails to receive events.
 
-Thiết kế idempotency và reconciliation để không tạo orphan envelope hoặc mất wrapped DEK. Không retry vô hạn khi sai key/tag/policy. Khi kết quả operation không rõ, tra cứu theo request ID/idempotency token trước khi thực hiện lại.
+Design idempotency and reconciliation to avoid creating orphan envelopes or losing wrapped DEKs. Do not retry infinitely on wrong key, tag, or policy errors. When an operation's outcome is unknown, look up by request ID/idempotency token before retrying.
 
-## 23. Bước 18: kiểm thử backup và restore
+## 23. Step 18: Testing Backup and Restore
 
-Backup phải giữ được ciphertext, wrapped DEK, nonce, tag, metadata version và key dependency. Một backup thành công chưa chứng minh dữ liệu có thể restore.
+Backups must preserve ciphertext, wrapped DEK, nonce, tag, version metadata, and key dependencies. A successful backup does not prove the data can be restored.
 
-Thực hiện restore vào môi trường test:
+Perform a restore in a test environment:
 
-1. Khôi phục object và metadata.
-2. Resolve đúng KEK version hoặc replica được phê duyệt.
-3. Unwrap DEK.
-4. Tái tạo AAD từ context đã xác thực.
-5. Decrypt và xác minh tag.
-6. So sánh plaintext với fixture hoặc digest đã biết.
-7. Thu hồi quyền recovery tạm sau test.
+1. Restore the object and metadata.
+2. Resolve the exact KEK version or an approved replica.
+3. Unwrap the DEK.
+4. Reconstruct AAD from verified context.
+5. Decrypt and verify the tag.
+6. Compare the plaintext against a known fixture or digest.
+7. Revoke temporary recovery permissions after the test.
 
-Không export KEK ra ngoài HSM chỉ để làm backup dễ hơn. Dùng cơ chế backup/restore của provider và dual control khi cần.
+Do not export a KEK outside the HSM solely to make backups easier. Use the provider's backup/restore mechanisms and dual control when required.
 
-## 24. Lỗi thường gặp
+## 24. Common Errors
 
-| Lỗi | Nguyên nhân | Cách xử lý |
+| Error | Cause | How to handle |
 |---|---|---|
-| `NoSuchAlgorithmException: AESWrap` | Provider không hỗ trợ transformation | Kiểm tra provider/JDK và profile được phép |
-| `InvalidKeyException` khi unwrap | Sai KEK, wrapped DEK bị sửa hoặc integrity check thất bại | Kiểm tra key reference/version và bảo toàn envelope để điều tra |
-| `AEADBadTagException` | Sai DEK, nonce, AAD, ciphertext hoặc tag | Không trả plaintext; kiểm tra metadata/context và nguồn dữ liệu |
-| Decrypt không tìm thấy key | Key ID/version sai hoặc đã retire | Resolve inventory và recovery policy; không fallback ngẫu nhiên |
-| Restore thất bại | Backup thiếu wrapped DEK/metadata hoặc key dependency | Sửa backup manifest và chạy restore drill |
-| Rotation làm mất khả năng đọc | Retire KEK cũ trước khi rewrap/retention hoàn tất | Giữ recipient access có kiểm soát cho dữ liệu cũ |
+| `NoSuchAlgorithmException: AESWrap` | Provider does not support the transformation | Check provider/JDK and allowed profiles |
+| `InvalidKeyException` during unwrap | Wrong KEK, modified wrapped DEK, or integrity check failure | Check key reference/version and preserve envelope for investigation |
+| `AEADBadTagException` | Wrong DEK, nonce, AAD, ciphertext, or tag | Do not return plaintext; inspect metadata/context and data source |
+| Key not found on decrypt | Wrong or retired key ID/version | Resolve inventory and recovery policy; do not fall back randomly |
+| Restore failed | Backup missing wrapped DEK/metadata or key dependency | Fix backup manifest and run a restore drill |
+| Rotation breaks readability | Retired old KEK before rewrap/retention completed | Retain controlled recipient access for old data |
 
-Không ghi stack trace kèm secret hoặc plaintext vào log. Chỉ ghi error category, request ID, key reference và correlation ID phù hợp policy.
+Do not write stack traces containing secrets or plaintext to logs. Log only error category, request ID, key reference, and correlation ID per policy.
 
-## 25. AES-KW và AES-KWP
+## 25. AES-KW and AES-KWP
 
-AES-KW theo RFC 3394 phù hợp với key material có độ dài tối thiểu 16 byte và là bội số của 8 byte. AES-KWP theo RFC 5649 bổ sung padding để hỗ trợ input không thỏa điều kiện độ dài của AES-KW.
+AES-KW per RFC 3394 is suitable for key material with a minimum length of 16 bytes and a multiple of 8 bytes. AES-KWP per RFC 5649 adds padding to support inputs that do not meet AES-KW's length requirements.
 
-Không tự thêm padding vào DEK rồi gọi AES-KW nếu không có format/policy được định nghĩa. Chọn đúng wrapping algorithm và ghi rõ trong metadata. JCA provider có thể đặt tên transformation khác nhau; phải xác minh tài liệu provider và test vector tương ứng.
+Do not manually pad a DEK and call AES-KW without a defined format/policy. Select the proper wrapping algorithm and record it explicitly in metadata. JCA providers may name transformations differently; verify provider documentation and corresponding test vectors.
 
-NIST SP 800-38F mô tả các phương pháp AES Key Wrap và AES Key Wrap with Padding. RFC 3394 và RFC 5649 là tài liệu kỹ thuật cho hai định dạng này.
+NIST SP 800-38F specifies the AES Key Wrap and AES Key Wrap with Padding methods. RFC 3394 and RFC 5649 are the technical specifications for these two formats.
 
-## 26. Checklist hoàn thành lab
+## 26. Lab Completion Checklist
 
-- [ ] Tạo KEK và DEK độc lập bằng `KeyGenerator`/`SecureRandom`.
-- [ ] Dùng DEK AES-256-GCM mã hóa payload.
-- [ ] Dùng nonce mới và tag 128 bit.
-- [ ] Tạo AAD từ tenant, record và purpose.
-- [ ] Dùng `AESWrap` với `Cipher.WRAP_MODE` để bọc DEK.
-- [ ] Dùng `Cipher.UNWRAP_MODE` để khôi phục DEK.
-- [ ] Envelope chỉ lưu wrapped DEK và metadata, không lưu KEK/DEK plaintext.
-- [ ] Round-trip trả lại đúng plaintext fixture.
-- [ ] Sai KEK bị AES-KW integrity check từ chối.
-- [ ] Wrapped DEK bị sửa bị từ chối.
-- [ ] Sai AAD/ciphertext/tag bị AES-GCM từ chối.
-- [ ] Sai key ID/version/tenant bị policy gate từ chối.
-- [ ] Rewrap KEK mới giữ nguyên ciphertext khi DEK vẫn đáng tin.
-- [ ] Re-encrypt bằng DEK mới khi DEK bị lộ.
-- [ ] Backup/restore được kiểm tra với key version phù hợp.
-- [ ] Không có key material hoặc plaintext nhạy cảm trong log/artifact.
+- [ ] Generated independent KEK and DEK using `KeyGenerator`/`SecureRandom`.
+- [ ] Used an AES-256-GCM DEK to encrypt the payload.
+- [ ] Used a fresh nonce and a 128-bit tag.
+- [ ] Constructed AAD from tenant, record, and purpose.
+- [ ] Used `AESWrap` with `Cipher.WRAP_MODE` to wrap the DEK.
+- [ ] Used `Cipher.UNWRAP_MODE` to recover the DEK.
+- [ ] Envelope stores only wrapped DEK and metadata, never plaintext KEK/DEK.
+- [ ] Round-trip returns the exact fixture plaintext.
+- [ ] Wrong KEK is rejected by the AES-KW integrity check.
+- [ ] Modified wrapped DEK is rejected.
+- [ ] Wrong AAD/ciphertext/tag is rejected by AES-GCM.
+- [ ] Wrong key ID/version/tenant is rejected by the policy gate.
+- [ ] Rewrapping with a new KEK keeps ciphertext unchanged when the DEK is still trusted.
+- [ ] Re-encrypted with a new DEK when the DEK is compromised.
+- [ ] Backup/restore verified with the appropriate key version.
+- [ ] No key material or sensitive plaintext in logs/artifacts.
 
-### Sản phẩm cần nộp
+### Deliverables to Submit
 
-1. Source code cho key generation, AES-GCM, AES-KW, envelope và service encrypt/decrypt.
-2. Test report cho happy path, wrong KEK, tampered wrapped DEK, wrong AAD và tampered ciphertext/tag.
-3. Một envelope mẫu chỉ chứa placeholder hoặc test bytes đã mã hóa; không nộp raw key.
-4. Sơ đồ luồng wrap/unwrap và mô tả nơi KEK được giữ trong production.
-5. Ghi chú ngắn giải thích khi nào rewrap đủ và khi nào phải tạo DEK mới để re-encrypt.
+1. Source code for key generation, AES-GCM, AES-KW, envelope, and encrypt/decrypt service.
+2. Test report for happy path, wrong KEK, tampered wrapped DEK, wrong AAD, and tampered ciphertext/tag.
+3. A sample envelope containing only placeholders or encrypted test bytes; do not submit raw keys.
+4. Wrap/unwrap flow diagram and description of where the KEK is held in production.
+5. Short note explaining when rewrapping is sufficient and when a new DEK must be generated to re-encrypt.
 
-### Tiêu chí đạt
+### Passing Criteria
 
-- Có thể khôi phục đúng plaintext fixture sau unwrap và AES-GCM decrypt.
-- Mọi trường hợp sai key/context hoặc dữ liệu bị sửa đều thất bại an toàn.
-- Metadata chọn đúng KEK ID/version và không có fallback sang key tùy ý.
-- Envelope không chứa KEK hoặc plaintext DEK.
-- Người thực hiện giải thích được vì sao KEK ở KMS/HSM và vì sao rewrap không sửa được một DEK đã bị lộ.
+- Able to recover the exact fixture plaintext after unwrap and AES-GCM decrypt.
+- All wrong key/context or modified data cases fail safely.
+- Metadata selects the right KEK ID/version without falling back to an arbitrary key.
+- Envelope contains neither KEK nor plaintext DEK.
+- The participant can explain why KEKs reside in KMS/HSM and why rewrapping does not fix a compromised DEK.
 
-## 27. Bài tập mở rộng
+## 27. Extension Exercises
 
-1. Thay local KEK bằng interface `KekProvider` để có thể dùng local JCA hoặc KMS adapter.
-2. Viết `KeyResolver` kiểm tra tenant, purpose, key ID và version trước khi unwrap.
-3. Thêm format version 2 với metadata canonical encoding.
-4. Viết batch rewrap từ KEK version 1 sang version 2 có checkpoint và idempotency.
-5. Mô phỏng một DEK bị lộ: tạo DEK mới và re-encrypt payload, sau đó so sánh với thao tác rewrap cùng DEK.
-6. Thêm audit event `DataKeyWrapped`, `DataKeyUnwrapped` và `EnvelopeRewrapped` chỉ chứa metadata.
-7. Kiểm thử workload identity không có quyền unwrap key của tenant khác.
+1. Replace the local KEK with a `KekProvider` interface so either local JCA or a KMS adapter can be used.
+2. Write a `KeyResolver` that validates tenant, purpose, key ID, and version before unwrapping.
+3. Add format version 2 with canonical metadata encoding.
+4. Write a batch rewrap from KEK version 1 to version 2 with checkpointing and idempotency.
+5. Simulate a compromised DEK: generate a new DEK and re-encrypt the payload, then compare with rewrapping the same DEK.
+6. Add audit events `DataKeyWrapped`, `DataKeyUnwrapped`, and `EnvelopeRewrapped` containing metadata only.
+7. Test that a workload identity cannot unwrap another tenant's key.
 
-## 28. Câu hỏi tự kiểm tra
+## 28. Self-Check Questions
 
-**1. DEK và KEK khác nhau thế nào?**
+**1. How do a DEK and a KEK differ?**
 
-DEK mã hóa dữ liệu; KEK bọc và bảo vệ DEK.
+A DEK encrypts data; a KEK wraps and protects the DEK.
 
-**2. Vì sao không mã hóa mọi payload trực tiếp bằng KEK?**
+**2. Why not encrypt every payload directly with the KEK?**
 
-Tách data encryption khỏi key protection giúp giới hạn phạm vi, phân quyền và rotation.
+Separating data encryption from key protection helps bound blast radius, manage access control, and simplify rotation.
 
-**3. AES-GCM và AES-KW dùng cho việc gì trong lab?**
+**3. What are AES-GCM and AES-KW used for in the lab?**
 
-AES-GCM mã hóa payload; AES-KW bọc DEK.
+AES-GCM encrypts the payload; AES-KW wraps the DEK.
 
-**4. `Cipher.WRAP_MODE` có ý nghĩa gì?**
+**4. What does `Cipher.WRAP_MODE` mean?**
 
-Khởi tạo cipher để bọc một key bằng wrapping key.
+Initializes the cipher to wrap a key using a wrapping key.
 
-**5. `Cipher.UNWRAP_MODE` có ý nghĩa gì?**
+**5. What does `Cipher.UNWRAP_MODE` mean?**
 
-Khởi tạo cipher để khôi phục key từ wrapped key bytes.
+Initializes the cipher to recover a key from wrapped key bytes.
 
-**6. Vì sao DEK AES-256 phù hợp AES-KW RFC 3394?**
+**6. Why does an AES-256 DEK fit AES-KW RFC 3394?**
 
-DEK dài 32 byte, là bội số của 8 và lớn hơn mức tối thiểu 16 byte.
+The DEK is 32 bytes long, which is a multiple of 8 and greater than the 16-byte minimum.
 
-**7. Wrapped DEK dài bao nhiêu byte trong ví dụ này?**
+**7. How many bytes long is the wrapped DEK in this example?**
 
-40 byte: AES-KW RFC 3394 thêm 8 byte integrity value vào input 32 byte.
+40 bytes: AES-KW RFC 3394 adds an 8-byte integrity value to a 32-byte input.
 
-**8. AES-KW có dùng nonce/AAD không?**
+**8. Does AES-KW use a nonce/AAD?**
 
-Không. Đây là key wrapping mode; context binding cần cơ chế riêng như KMS encryption context hoặc AAD ở data encryption layer.
+No. It is a key wrapping mode; context binding requires a separate mechanism such as KMS encryption context or AAD at the data encryption layer.
 
-**9. Vì sao cần lưu KEK ID/version?**
+**9. Why store KEK ID/version?**
 
-Để resolve đúng key đã bọc DEK; không được đoán hoặc fallback sang key hiện tại.
+To resolve the exact key that wrapped the DEK; you must not guess or fall back to the current key.
 
-**10. Nếu sai KEK thì sao?**
+**10. What happens if the wrong KEK is used?**
 
-Integrity check của AES-KW phải khiến unwrap thất bại.
+The AES-KW integrity check must cause unwrapping to fail.
 
-**11. Nếu wrapped DEK bị sửa thì sao?**
+**11. What happens if the wrapped DEK is modified?**
 
-AES-KW integrity check từ chối wrapped key.
+The AES-KW integrity check rejects the wrapped key.
 
-**12. Nếu AAD sai thì sao?**
+**12. What happens if the AAD is wrong?**
 
-AES-GCM tag verification thất bại và plaintext không được trả về thành công.
+AES-GCM tag verification fails and plaintext is not returned successfully.
 
-**13. Vì sao nonce GCM phải mới?**
+**13. Why must a GCM nonce be fresh?**
 
-Không được tái sử dụng nonce dưới cùng một key vì có thể phá vỡ confidentiality và integrity.
+A nonce must never be reused under the same key because doing so can break confidentiality and integrity.
 
-**14. Rewrap có thay đổi ciphertext không?**
+**14. Does rewrapping change the ciphertext?**
 
-Không. Rewrap chỉ thay wrapped DEK bằng cách dùng KEK mới.
+No. Rewrapping only replaces the wrapped DEK using a new KEK.
 
-**15. Khi nào rewrap không đủ?**
+**15. When is rewrapping insufficient?**
 
-Khi DEK đã bị lộ; cần tạo DEK mới và re-encrypt dữ liệu.
+When the DEK has been compromised; a new DEK must be generated and the data re-encrypted.
 
-**16. KEK có nên nằm trong database không?**
+**16. Should a KEK reside in the database?**
 
-Không. Production nên giữ KEK trong KMS/HSM và lưu key reference.
+No. Production should keep KEKs in a KMS/HSM and store key references.
 
-**17. Envelope có cần lưu plaintext DEK không?**
+**17. Should an envelope store a plaintext DEK?**
 
-Không. Chỉ lưu wrapped DEK.
+No. Store only the wrapped DEK.
 
-**18. Backup envelope cần những gì?**
+**18. What does an envelope backup require?**
 
-Ciphertext, wrapped DEK, nonce, tag, metadata và khả năng resolve key version.
+Ciphertext, wrapped DEK, nonce, tag, metadata, and the ability to resolve the key version.
 
-**19. AES-KWP khác AES-KW thế nào?**
+**19. How does AES-KWP differ from AES-KW?**
 
-AES-KWP hỗ trợ padding cho input không đáp ứng yêu cầu độ dài của AES-KW.
+AES-KWP supports padding for inputs that do not satisfy AES-KW's length requirements.
 
-**20. Vì sao cần tenant binding trong AAD/context?**
+**20. Why is tenant binding needed in AAD/context?**
 
-Để ciphertext không thể bị chuyển sang tenant/record khác mà vẫn xác thực thành công.
+So that ciphertext cannot be moved to another tenant/record and still authenticate successfully.
 
-## 29. Kết luận
+## 29. Conclusion
 
-Envelope encryption dùng DEK để mã hóa dữ liệu và KEK để bảo vệ DEK. Trong lab, AES-GCM cung cấp confidentiality và integrity cho payload; AES-KW theo RFC 3394 bảo vệ DEK khi lưu trữ. Envelope giữ wrapped DEK, nonce, ciphertext/tag cùng key reference/version để có thể khôi phục đúng key.
+Envelope encryption uses a DEK to encrypt data and a KEK to protect the DEK. In the lab, AES-GCM provides confidentiality and integrity for the payload; AES-KW per RFC 3394 protects the DEK at rest. The envelope retains the wrapped DEK, nonce, ciphertext/tag, and key reference/version so the exact key can be recovered.
 
-Khi rotation KEK, có thể unwrap rồi wrap lại DEK bằng KEK mới mà không thay đổi ciphertext nếu DEK vẫn đáng tin. Nếu DEK đã bị lộ, rewrap không khôi phục confidentiality; phải tạo DEK mới và re-encrypt dữ liệu. Trong production, KEK nên ở KMS/HSM, workload identity chỉ có quyền cần thiết, context được ràng buộc, audit không chứa secret và backup/restore phải được kiểm thử.
+Upon KEK rotation, you can unwrap and rewrap the DEK with the new KEK without changing the ciphertext if the DEK remains trustworthy. If the DEK has been compromised, rewrapping does not restore confidentiality; a new DEK must be created and the data re-encrypted. In production, KEKs should stay in a KMS/HSM, workload identities should carry only needed permissions, context should be bound, audits should contain no secrets, and backup/restore must be tested.

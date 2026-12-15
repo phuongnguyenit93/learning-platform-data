@@ -1,188 +1,188 @@
-# Document decision: ghi nhận quyết định xử lý dữ liệu
+# Document decision: recording data processing decisions
 
-**Document decision (ghi nhận quyết định)** là việc lưu lại có cấu trúc **quyết định xử lý dữ liệu**, lý do của quyết định, người chịu trách nhiệm, bằng chứng đã xem xét, những điều kiện được phép thực hiện và thời điểm cần đánh giá lại. Trong bảo vệ dữ liệu, quyết định có thể liên quan đến thu thập một trường, chọn mức phân loại, xác định mục đích và căn cứ xử lý, chia sẻ cho bên nhận, thiết kế masking, retention, xóa hoặc cho phép dùng dữ liệu thật trong môi trường thử nghiệm.
+**Document decision** is the structured recording of a **data processing decision**, its rationale, accountable owners, reviewed evidence, permitted execution conditions, and when it must be re-evaluated. In data protection, decisions may concern collecting a field, choosing a classification tier, determining purpose and processing basis, sharing with recipients, designing masking, retention, deletion, or permitting real data in test environments.
 
-Ví dụ, nhóm sản phẩm đề xuất bổ sung ngày sinh vào biểu mẫu báo lỗi giao hàng. Một hồ sơ quyết định tốt không chỉ ghi “không cho phép”. Nó giải thích rằng mục đích hiện tại là xác định đơn và khắc phục sự cố giao nhận, ngày sinh chưa chứng minh được sự cần thiết; người sở hữu dữ liệu đã xem xét phương án dùng mã đơn và phiên đăng nhập; kết quả là loại trường ngày sinh khỏi schema biểu mẫu. Hồ sơ còn cho biết ai phê duyệt, quyết định có hiệu lực ở phiên bản nào và trường hợp nào phải đánh giá lại.
+For example, the product team proposes adding date of birth to a delivery-issue report form. A solid decision record does not merely write "not allowed". It explains that the current purpose is identifying the order and resolving delivery issues, date of birth lacks demonstrated necessity, the data owner evaluated using order ID and authenticated session instead, and consequently date of birth was removed from the form schema. The record also states who approved it, which version it applies to, and what events require re-evaluation.
 
-Trong module **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**, ghi nhận quyết định là cầu nối giữa **kiểm kê dữ liệu, phân loại nhạy cảm, mục đích xử lý và tối thiểu hóa** với việc thực thi thực tế. Nó giúp chứng minh vì sao hệ thống dùng từng loại dữ liệu, giới hạn ai được đọc và chia sẻ, sử dụng masking khi phù hợp, quản lý retention và xóa, đồng thời bảo vệ log, bản sao và dữ liệu kiểm thử trong toàn bộ vòng đời.
+Within the **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION** module, recording decisions bridges **data inventory, sensitivity classification, processing purpose, and minimization** with actual enforcement. It helps prove why the system uses each data type, restricts who may read and share it, applies masking where suitable, governs retention and deletion, and protects logs, copies, and test data across the entire lifecycle.
 
-> Hồ sơ quyết định là **bằng chứng về quá trình đánh giá và trách nhiệm**. Việc có tài liệu không tự tạo ra căn cứ xử lý hợp lệ, không thay thế kiểm soát kỹ thuật và không mặc nhiên chứng minh rằng tổ chức đã tuân thủ mọi nghĩa vụ áp dụng.
+> A decision record is **evidence of the evaluation process and accountability**. Having documentation does not by itself create a valid lawful basis, replace technical controls, or automatically prove compliance with all applicable obligations.
 
-## 1. Vì sao phải ghi nhận quyết định?
+## 1. Why must decisions be documented?
 
-Nếu chỉ trao đổi miệng hoặc ghi “đã duyệt” trong một tin nhắn rời rạc, sau vài tháng thường khó trả lời tại sao một trường dữ liệu được thu thập, ai cho phép xuất file khách hàng, quyết định đã xét những rủi ro nào và có còn phù hợp với mục đích hiện tại hay không.
+If handled solely through verbal chats or scattered "approved" messages, after a few months it becomes difficult to explain why a field is collected, who allowed exporting customer files, which risks the decision weighed, and whether it still fits current purposes.
 
-Ghi nhận quyết định giúp:
+Documenting decisions makes operations:
 
-- **Giải thích được:** người rà soát biết yêu cầu ban đầu, lựa chọn được cân nhắc, lý do chấp thuận hay từ chối.
-- **Quy trách nhiệm được:** có chủ sở hữu dữ liệu, người đề xuất, người xem xét chuyên môn và người phê duyệt trong phạm vi thẩm quyền.
-- **Triển khai được:** đầu ra quyết định được chuyển thành schema API, phân quyền, giới hạn trường, quy tắc log, retention và xóa.
-- **Kiểm tra được:** biết hệ thống nào phải đáp ứng điều kiện, bằng chứng vận hành nào cho thấy kiểm soát đang hoạt động.
-- **Cập nhật được:** khi mục đích, loại dữ liệu, người nhận, công nghệ hay quy định thay đổi, hồ sơ chỉ ra ai phải đánh giá lại.
-- **Đối soát được:** hỗ trợ giải quyết sự cố, yêu cầu về dữ liệu, kiểm toán hoặc tranh chấp về phạm vi sử dụng.
+- **Explainable:** reviewers see the original request, options weighed, and reasons for approval or rejection.
+- **Accountable:** data owners, proposers, domain reviewers, and approvers are named within their authority.
+- **Implementable:** decision outputs translate into API schemas, permissions, field limits, logging rules, retention, and deletion.
+- **Inspectable:** clear which systems must satisfy conditions and which operational evidence shows controls work.
+- **Maintainable:** when purpose, data types, recipients, technology, or rules change, records show who must re-evaluate.
+- **Reconcilable:** supports handling incidents, data requests, audits, or disputes over usage scope.
 
-Tài liệu hiệu quả nên đủ **cụ thể để người triển khai thực hiện và người kiểm tra đối chiếu**, đồng thời không chứa bản sao dữ liệu nhạy cảm chỉ để minh họa.
+Effective documentation should be **specific enough for implementers to build and auditors to reconcile**, without containing copies of sensitive data purely for illustration.
 
-## 2. Những quyết định nào cần có hồ sơ?
+## 2. Which decisions need a record?
 
-Mức độ chi tiết phụ thuộc rủi ro và chính sách tổ chức. Những thay đổi tác động đến mục đích, dữ liệu, quyền truy cập, người nhận hoặc vòng đời thường đáng ghi nhận.
+Detail scales with risk and organizational policy. Changes affecting purpose, data, access permissions, recipients, or lifecycle are generally worth recording.
 
-| Quyết định | Câu hỏi cần ghi lại | Ví dụ |
+| Decision | Questions to record | Example |
 | --- | --- | --- |
-| **Thu thập** | Tại sao cần trường này, có phương án ít dữ liệu hơn không? | Có cần ngày sinh trên form hỗ trợ hay không? |
-| **Mục đích xử lý** | Kết quả cụ thể là gì, có nằm trong phạm vi đã được phê duyệt? | Dùng email để phản hồi ticket. |
-| **Reuse cho mục đích mới** | Mục đích mới khác gì, có điều kiện xử lý phù hợp không? | Dùng nội dung ticket để huấn luyện mô hình. |
-| **Căn cứ xử lý và nghĩa vụ** | Căn cứ nào áp dụng và bằng chứng kiểm tra điều kiện ở đâu? | Xử lý dữ liệu để hoàn thành dịch vụ hay theo nghĩa vụ cụ thể. |
-| **Classification** | Dữ liệu có thể gây tác động gì nếu bị lộ hoặc bị sửa sai? | Nhãn cho kho file định danh khách hàng. |
-| **Quyền và phạm vi chia sẻ** | Ai cần đọc, trường nào được chuyển, vì sao? | Gửi một phần dữ liệu giao hàng cho đối tác. |
-| **Masking hoặc biến đổi** | Phương án giảm nhạy cảm có đáp ứng mục đích và ngăn tái nhận diện đến đâu? | Hiển thị email đã che một phần trên dashboard. |
-| **Retention và xóa** | Giữ trong bao lâu, dựa vào mục đích/nghĩa vụ nào, xóa ở đâu? | Thời hạn cho file báo cáo trung gian. |
-| **Log và audit** | Sự kiện nào cần ghi, trường nào được phép, ai được đọc? | Không ghi request body chứa thông tin khách hàng. |
-| **Backup và dữ liệu kiểm thử** | Bản sao ở đâu, cần dữ liệu thật không, khi nào kết thúc? | Dùng dữ liệu giả thay cho bản sao production. |
-| **Ngoại lệ** | Tại sao cần ngoại lệ, trong phạm vi nào, bao lâu, ai chấp nhận rủi ro còn lại? | Mở quyền truy cập tạm cho điều tra sự cố. |
+| **Collection** | Why is this field needed; are lower-data options available? | Is date of birth needed on the support form? |
+| **Processing purpose** | What is the concrete outcome; is it within approved scope? | Using email to reply to a ticket. |
+| **Reuse for new purpose** | How does the new purpose differ; are processing conditions suitable? | Using ticket contents to train a model. |
+| **Processing basis and obligations** | Which basis applies and where is condition-check evidence? | Processing data to fulfill a service or under a specific obligation. |
+| **Classification** | What impact could data cause if exposed or altered? | Labeling a customer identity document store. |
+| **Permissions and sharing scope** | Who needs read access, which fields transfer, and why? | Sending a subset of delivery data to a partner. |
+| **Masking or transformation** | How well does sensitivity reduction fit purpose and prevent re-identification? | Displaying partially masked emails on dashboards. |
+| **Retention and deletion** | Kept for how long, based on what purpose/obligation, deleted where? | Lifetime for intermediate report files. |
+| **Logging and auditing** | Which events are logged, which fields permitted, who reads them? | Not logging request bodies containing customer info. |
+| **Backups and test data** | Where are copies, is real data needed, when does it end? | Using synthetic data instead of production copies. |
+| **Exceptions** | Why is an exception needed, in what scope, how long, who accepts residual risk? | Opening temporary access for incident investigation. |
 
-Không nhất thiết tạo một biểu mẫu riêng cho mọi thay đổi nhỏ. Tổ chức có thể chuẩn hóa **một decision record cho mỗi thay đổi đáng kể**, gắn tham chiếu tới data catalog, yêu cầu tính năng, hồ sơ rủi ro, policy và phiên bản triển khai.
+There is no need to invent a separate form for every minor edit. Organizations can standardize **one decision record per material change**, referencing the data catalog, feature tickets, risk records, policies, and deployment versions.
 
-## 3. Phân biệt căn cứ xử lý, mục đích và bằng chứng quyết định
+## 3. Distinguishing processing basis, purpose, and decision evidence
 
-Ba khái niệm thường bị gộp lại:
+Three concepts frequently conflated:
 
-| Thành phần | Trả lời câu hỏi | Điều nó không tự chứng minh |
+| Component | Answers the question | What it does not prove by itself |
 | --- | --- | --- |
-| **Processing purpose – Mục đích** | Dữ liệu dùng để tạo kết quả hoặc thực hiện nghiệp vụ gì? | Một mục đích hữu ích không tự làm hoạt động xử lý hợp lệ. |
-| **Legal basis hoặc điều kiện xử lý áp dụng** | Theo khuôn khổ áp dụng, tổ chức được phép xử lý dựa trên căn cứ/điều kiện nào? | Nêu tên căn cứ không tự chứng minh các điều kiện cụ thể đã thỏa mãn. |
-| **Decision evidence – Bằng chứng quyết định** | Ai đã kiểm tra những điều kiện, nguồn và rủi ro nào để đi đến kết luận? | Hồ sơ đầy đủ không thay thế việc thực thi yêu cầu pháp lý và kỹ thuật. |
+| **Processing purpose** | What outcome or business task is data used to achieve? | A useful purpose does not make processing lawful. |
+| **Legal basis or applicable processing condition** | Under the applicable framework, on what basis/condition is the organization permitted to process? | Naming a basis does not prove concrete conditions were met. |
+| **Decision evidence** | Who inspected which conditions, sources, and risks to reach the conclusion? | Complete paperwork does not replace enforcing legal and technical requirements. |
 
-Ví dụ, “phân tích cải thiện sản phẩm” là mô tả mục đích còn rộng. Hồ sơ cần nêu rõ loại phân tích, dữ liệu và đầu ra. Nếu việc xử lý chịu một khuôn khổ yêu cầu căn cứ hoặc điều kiện riêng, người có chuyên môn phải xác định, đánh giá và ghi nhận **căn cứ theo chính khuôn khổ đó**.
+For instance, "product-improvement analytics" is still a broad purpose description. Records must clarify analysis type, data, and output. If processing falls under a regime requiring a specific basis or condition, qualified specialists must determine, assess, and record **the basis under that exact regime**.
 
-Trong một số chế độ bảo vệ dữ liệu, các nhóm căn cứ có thể được gọi là sự đồng ý, thực hiện hợp đồng, nghĩa vụ pháp lý, lợi ích hợp pháp hoặc các căn cứ khác. **Tên gọi, điều kiện, phạm vi và khả năng áp dụng của chúng không giống nhau giữa các hệ thống pháp luật.** Không lấy danh sách ví dụ này làm kết luận pháp lý cho dự án cụ thể. Dữ liệu thuộc loại đặc biệt, xử lý xuyên biên giới, người chưa thành niên hoặc quyết định tự động có thể phát sinh yêu cầu đánh giá bổ sung tùy bối cảnh.
+In some data protection regimes, basis categories may be termed consent, contract performance, legal obligation, legitimate interests, or other bases. **Their names, conditions, scope, and applicability differ across legal systems.** Do not treat this list of examples as a legal conclusion for a specific project. Special categories of data, cross-border processing, minors, or automated decisions may trigger extra assessment duties depending on context.
 
-### Một quyết định có thể cần nhiều lớp đánh giá
+### One decision may require multiple review layers
 
-Với hoạt động chia sẻ dữ liệu cho đối tác, các lớp thường cần được làm rõ gồm:
+For partner data sharing, layers needing clarification typically include:
 
-1. Mục đích cụ thể và phần việc đối tác thực hiện.
-2. Căn cứ/điều kiện xử lý và chia sẻ theo quy định áp dụng.
-3. Tập trường phù hợp, phạm vi dữ liệu và mức phân loại.
-4. Vai trò và trách nhiệm giữa các bên; điều kiện hợp đồng và địa điểm xử lý khi có liên quan.
-5. Biện pháp bảo vệ khi truyền, lưu, truy cập, ghi log và tạo bản sao.
-6. Thời hạn, cách kết thúc chia sẻ, xử lý yêu cầu sửa/xóa và bằng chứng hoàn tất.
+1. Specific purpose and the portion of work the partner performs.
+2. Processing and sharing basis/conditions under applicable rules.
+3. Appropriate field set, data scope, and classification tier.
+4. Roles and responsibilities between parties; contractual terms and processing locations where relevant.
+5. Safeguards during transmission, storage, access, logging, and copying.
+6. Duration, how sharing terminates, handling rectification/deletion requests, and completion evidence.
 
-Đánh dấu một ô “đã duyệt pháp lý” không thay thế mô tả các điều kiện thực tế mà nhóm triển khai cần áp dụng.
+Checking a "legal approved" box does not replace documenting concrete conditions that the engineering team must enforce.
 
-## 4. Một decision record cần những trường nào?
+## 4. Which fields does a decision record need?
 
-Một hồ sơ có thể dùng cấu trúc sau. Với quyết định rủi ro thấp, tổ chức có thể sử dụng phiên bản rút gọn; với quyết định tác động lớn, cần bằng chứng và xem xét bổ sung.
+A record can follow this structure. For low-risk decisions, organizations may use a streamlined version; for high-impact decisions, deeper evidence and review are needed.
 
-| Nhóm thông tin | Các trường nên có | Mục đích |
+| Info group | Suggested fields | Purpose |
 | --- | --- | --- |
-| **Định danh** | decisionId, phiên bản, trạng thái, thời điểm tạo/có hiệu lực | Tránh nhầm quyết định cũ và mới. |
-| **Bối cảnh** | Yêu cầu nghiệp vụ, hệ thống, dataset, SoR, tác nhân khởi tạo | Biết quyết định áp dụng ở đâu. |
-| **Mục đích** | Mục đích nguồn, mục đích đề xuất, đầu ra cụ thể | Đánh giá sự cần thiết và reuse. |
-| **Dữ liệu** | Loại dữ liệu, trường, nhóm đối tượng, phạm vi bản ghi | Không duyệt chung chung “toàn bộ dữ liệu”. |
-| **Phân loại** | Nhãn, lý do phân loại, rủi ro kết hợp/tái nhận diện | Quy định mức bảo vệ tương ứng. |
-| **Căn cứ/điều kiện áp dụng** | Quy định/chính sách được xác định, đánh giá điều kiện, tham chiếu kiểm tra | Truy vết lý do được phép xử lý. |
-| **Phương án và đánh đổi** | Cách làm ít dữ liệu hơn, phương án bị loại và lý do | Chứng minh đã xem xét minimization. |
-| **Người nhận và luồng** | Vai trò, service, đối tác, môi trường, data map | Biết dữ liệu được chuyển đi đâu. |
-| **Kiểm soát** | Truy cập, masking, mã hóa phù hợp, log, audit, monitoring | Biến kết luận thành yêu cầu thực thi. |
-| **Vòng đời** | Retention policy, bản sao, backup, xóa, thu hồi quyền | Không bỏ sót dữ liệu phát sinh. |
-| **Phê duyệt** | Người đề xuất, owner, reviewer, approver, kết quả/điều kiện | Có trách nhiệm và phạm vi quyền hạn. |
-| **Bằng chứng** | Tham chiếu thiết kế, đánh giá rủi ro, kiểm thử, policy version | Có thể kiểm tra lại mà không chép dữ liệu gốc. |
-| **Rà soát** | Sự kiện kích hoạt, ngày rà soát, người nhận việc, trạng thái mới | Tránh để phê duyệt tồn tại vô hạn. |
+| **Identity** | decisionId, version, status, created/effective timestamp | Avoid confusing old and new decisions. |
+| **Context** | Business request, system, dataset, SoR, initiating actor | Know where the decision applies. |
+| **Purpose** | Source purpose, proposed purpose, concrete output | Evaluate necessity and reuse. |
+| **Data** | Data types, fields, subject groups, record scope | Avoid vague "all data" approvals. |
+| **Classification** | Labels, classification rationale, linkage/re-identification risk | Set matching protection level. |
+| **Applicable basis/conditions** | Identified rules/policies, condition evaluation, check references | Trace why processing is permitted. |
+| **Options and trade-offs** | Lower-data options, rejected options, and reasons | Prove minimization was weighed. |
+| **Recipients and flows** | Roles, services, partners, environments, data map | Know where data travels. |
+| **Controls** | Access, masking, appropriate encryption, logs, audit, monitoring | Turn conclusions into enforceable specs. |
+| **Lifecycle** | Retention policy, copies, backups, deletion, permission revocation | Avoid overlooking generated data. |
+| **Approvals** | Proposer, owner, reviewer, approver, outcome/conditions | Establish accountability and authority scope. |
+| **Evidence** | Links to designs, risk assessments, tests, policy versions | Allow re-checking without copying raw data. |
+| **Review** | Trigger events, review date, assignee, new status | Prevent approvals from lasting forever. |
 
-Tối thiểu, một quyết định phải trả lời được: **ai quyết định, cho mục đích gì, dựa trên căn cứ và thông tin nào, được phép xử lý chính xác dữ liệu nào, trong điều kiện gì và bao giờ xem lại**.
+At minimum, a decision must answer: **who decided, for what purpose, based on which grounds and information, precisely which data is permitted to be processed, under what conditions, and when it is revisited**.
 
-## 5. Trách nhiệm: ai đề xuất, ai đánh giá, ai phê duyệt?
+## 5. Responsibilities: who proposes, who reviews, who approves?
 
-**Accountability (trách nhiệm giải trình)** cần được thể hiện bằng vai trò và bằng chứng thực tế, không chỉ một tên người ở cuối biểu mẫu.
+**Accountability** must be shown through actual roles and evidence, not merely a name at the bottom of a form.
 
-| Vai trò | Trách nhiệm điển hình | Đầu ra cần có |
+| Role | Typical responsibilities | Required output |
 | --- | --- | --- |
-| **Request owner / nhóm đề xuất** | Mô tả kết quả nghiệp vụ, trường dữ liệu và phương án sử dụng | Đề xuất có thể kiểm chứng và lý do cần thiết. |
-| **Data owner** | Xác nhận phạm vi dữ liệu, mục đích, nhãn và người nhận | Quyết định nghiệp vụ trong thẩm quyền. |
-| **Privacy/legal reviewer khi áp dụng** | Đánh giá căn cứ, nghĩa vụ, quyền liên quan và điều kiện hạn chế | Ý kiến có kết luận, điều kiện hoặc vấn đề chưa giải quyết. |
-| **Security reviewer** | Đánh giá rủi ro lộ dữ liệu, quyền truy cập, log, sao lưu, chia sẻ | Biện pháp bảo vệ và tiêu chí kiểm tra. |
-| **Technical owner** | Chuyển điều kiện thành schema, API, query, cấu hình, kiểm thử | Kế hoạch triển khai và bằng chứng kiểm tra. |
-| **Approver được ủy quyền** | Chấp nhận/từ chối hoặc cho phép có điều kiện trong thẩm quyền | Trạng thái, thời điểm, phạm vi phê duyệt. |
-| **Data steward hoặc control owner** | Duy trì catalog, theo dõi phiên bản, rà soát và ngoại lệ | Hồ sơ hiện hành có liên kết tới tài sản và kiểm soát. |
+| **Request owner / proposing team** | Describes business outcome, data fields, and usage plan | Verifiable proposal and necessity rationale. |
+| **Data owner** | Confirms data scope, purpose, labels, and recipients | Business decision within delegated authority. |
+| **Privacy/legal reviewer where applicable** | Assesses basis, obligations, data rights, and restriction conditions | Conclusive opinion, conditions, or open issues. |
+| **Security reviewer** | Evaluates leak risks, access permissions, logs, backups, sharing | Protective measures and test criteria. |
+| **Technical owner** | Translates conditions into schemas, APIs, queries, configs, tests | Implementation plan and test evidence. |
+| **Authorized approver** | Approves/rejects or approves conditionally within authority | Status, timestamp, approved scope. |
+| **Data steward or control owner** | Maintains catalog, tracks versions, reviews, and exceptions | Current record linked to assets and controls. |
 
-Một người có thể giữ nhiều vai trò ở tổ chức nhỏ, nhưng vẫn cần xác định **quyền quyết định**. Người viết code không mặc nhiên được tự duyệt mục đích pháp lý mới; người có trách nhiệm bảo mật cũng không tự động thay data owner quyết định mọi mục tiêu nghiệp vụ.
+One person may hold several roles in a small organization, yet **decision authority** must remain clear. Code authors do not implicitly self-approve new legal purposes; security leads do not automatically replace data owners on all business goals.
 
-Đối với quyết định nhạy cảm, có thể yêu cầu người xem xét độc lập hoặc tách quyền giữa đề xuất và phê duyệt theo chính sách. Nếu có bất đồng, ghi lại kết luận, người chịu trách nhiệm xử lý và các điều kiện chưa hoàn tất; tránh biến sự im lặng thành phê duyệt.
+For sensitive decisions, policy may require an independent reviewer or separation between proposal and approval. When disagreements occur, record conclusions, resolution owners, and unmet conditions; never treat silence as approval.
 
-## 6. Quy trình từ đề xuất đến quyết định có hiệu lực
+## 6. Workflow from proposal to active decision
 
 ~~~mermaid
 flowchart TD
-    A["Đề xuất xử lý hoặc thay đổi dữ liệu"] --> B["Tìm asset, SoR và purpose trong inventory"]
-    B --> C["Xác định dữ liệu, mục đích, người nhận, vòng đời"]
-    C --> D["Đánh giá căn cứ và nghĩa vụ áp dụng"]
-    D --> E["Đánh giá phân loại, minimization và rủi ro"]
-    E --> F{"Có đủ thông tin và điều kiện?"}
-    F -->|Thiếu| G["Yêu cầu làm rõ / thiết kế lại"]
+    A["Proposed data processing or change"] --> B["Locate asset, SoR, and purpose in inventory"]
+    B --> C["Define data, purpose, recipients, lifecycle"]
+    C --> D["Assess applicable basis and obligations"]
+    D --> E["Assess classification, minimization, and risk"]
+    E --> F{"Sufficient info and conditions?"}
+    F -->|Missing| G["Request clarification / redesign"]
     G --> C
-    F -->|Không phù hợp| H["Từ chối và ghi lý do"]
-    F -->|Đủ / có điều kiện| I["Ghi quyết định, reviewer và bằng chứng"]
-    I --> J["Phê duyệt trong thẩm quyền"]
-    J --> K["Triển khai chính sách và kiểm soát kỹ thuật"]
-    K --> L["Kiểm tra hiệu lực và lưu bằng chứng"]
-    L --> M["Giám sát, rà soát, hết hạn hoặc thu hồi"]
-    M -->|Thay đổi đáng kể| C
+    F -->|Unsuitable| H["Reject and record rationale"]
+    F -->|Sufficient / conditional| I["Record decision, reviewers, and evidence"]
+    I --> J["Approve within authority"]
+    J --> K["Deploy policy and technical controls"]
+    K --> L["Verify effectiveness and store evidence"]
+    L --> M["Monitor, review, expire, or revoke"]
+    M -->|Material change| C
 ~~~
 
-### Trạng thái hồ sơ nên có ý nghĩa rõ
+### Record statuses should carry clear meaning
 
-- **DRAFT:** đang soạn hoặc thiếu bằng chứng; không cấp quyền xử lý mới chỉ dựa trên hồ sơ này.
-- **IN_REVIEW:** đã gửi cho các vai trò chuyên môn; còn phải kết luận và phê duyệt.
-- **APPROVED:** được phép trong **phạm vi và điều kiện đã ghi**, sau khi kiểm soát bắt buộc được đáp ứng.
-- **APPROVED_WITH_CONDITIONS:** chỉ được thực hiện khi những điều kiện tiên quyết đã hoàn tất; có người kiểm tra việc hoàn tất.
-- **REJECTED:** không thực hiện đề xuất; ghi lý do và phương án thay thế nếu có.
-- **EXPIRED / REVOKED / SUPERSEDED:** hết hạn, bị thu hồi hoặc được thay bằng quyết định khác; quyền và pipeline liên quan phải được xem xét tương ứng.
+- **DRAFT:** being drafted or missing evidence; grants no new processing rights based on this record alone.
+- **IN_REVIEW:** submitted to specialist roles; awaiting conclusions and approval.
+- **APPROVED:** permitted strictly within **documented scope and conditions**, after mandatory controls are met.
+- **APPROVED_WITH_CONDITIONS:** executable only once prerequisite conditions finish; someone verifies completion.
+- **REJECTED:** do not execute proposal; record reasons and alternatives if any.
+- **EXPIRED / REVOKED / SUPERSEDED:** expired, revoked, or replaced by another decision; related permissions and pipelines must be reviewed accordingly.
 
-Không nên dùng nhãn APPROVED như một quyền vô thời hạn. Hồ sơ cần chứa **phạm vi hiệu lực** và điều kiện làm quyết định không còn phù hợp.
+Never treat an APPROVED label as an indefinite entitlement. Records must include **validity scope** and events rendering the decision stale.
 
-## 7. Ghi bằng chứng mà không tạo thêm dữ liệu nhạy cảm
+## 7. Recording evidence without creating more sensitive data
 
-Tài liệu ra quyết định cũng là một tài sản dữ liệu. Nếu đính kèm email, token, giấy tờ tùy thân, nguyên request body hoặc bảng khách hàng thật để “làm bằng chứng”, tổ chức đang tạo thêm một bản sao cần bảo vệ.
+Decision documents are themselves data assets. Attaching emails, tokens, ID documents, raw request bodies, or real customer tables "as proof" creates another copy needing protection.
 
-Các thực hành hữu ích:
+Helpful practices:
 
-1. **Lưu tham chiếu thay vì dữ liệu nguồn:** decisionId, assetId, schema version, đường dẫn nội bộ có phân quyền đến báo cáo đánh giá.
-2. **Dùng mẫu giả đã kiểm soát:** mô tả các loại trường và cấu trúc thay vì dán hồ sơ người thật.
-3. **Ghi nguồn và phiên bản:** tài liệu yêu cầu, data catalog, chính sách, đánh giá rủi ro, cấu hình triển khai và thời điểm kiểm tra.
-4. **Bảo vệ chính hồ sơ:** quyền xem, quyền sửa, lịch sử phiên bản, phân loại và retention riêng.
-5. **Phân biệt kết luận và bằng chứng:** “đã áp dụng masking” cần liên kết tới cơ chế và kết quả kiểm tra, không chỉ lời khẳng định.
-6. **Không dùng dữ liệu giả để giả lập phê duyệt:** trường owner/approver trong ví dụ chỉ minh họa cấu trúc, còn môi trường thật phải ghi người được ủy quyền thực tế.
+1. **Store references instead of source data:** decisionId, assetId, schema version, permissioned internal links to evaluation reports.
+2. **Use controlled synthetic examples:** describe field types and structures instead of pasting real profiles.
+3. **Record sources and versions:** requirements docs, data catalog, policies, risk assessments, deployed configs, and verification timestamps.
+4. **Protect the record itself:** view permissions, edit rights, version history, classification, and separate retention.
+5. **Distinguish conclusions from evidence:** "masking applied" must link to the mechanism and test outcomes, not merely an assertion.
+6. **Never use fake data to fake approvals:** owner/approver fields in examples illustrate structure; real environments must record actual delegated individuals.
 
-### Thế nào là bằng chứng tốt?
+### What makes strong evidence?
 
-| Khẳng định | Bằng chứng phù hợp | Bằng chứng yếu |
+| Claim | Appropriate evidence | Weak evidence |
 | --- | --- | --- |
-| API chỉ nhận các trường được duyệt | Schema/contract version, test từ chối field thừa | Chú thích “API bảo mật”. |
-| Dataset chỉ phục vụ báo cáo tổng hợp | Query/view được kiểm soát và kiểm tra output | Ảnh chụp dashboard không cho thấy nguồn. |
-| Người không có quyền không xem được dữ liệu | Policy và kết quả kiểm tra phân quyền | Ghi “chỉ team A được xem” trong ticket. |
-| Không ghi token vào log | Log schema, cấu hình và kiểm tra marker giả qua pipeline | Nhận xét “chắc không có token”. |
-| Bản tạm hết hạn đúng chính sách | TTL/lifecycle config, metric, kiểm tra đường lỗi | Chỉ ghi “xóa sau khi dùng”. |
-| Quyết định đã được phê duyệt | Chủ thể, thẩm quyền, timestamp, version và phạm vi | Tin nhắn “OK” không rõ nội dung đang được duyệt. |
+| API accepts only approved fields | Schema/contract version, negative test rejecting excess fields | Comment saying "API is secure". |
+| Dataset serves only aggregated reporting | Controlled query/view and output inspection | Dashboard screenshot not showing source. |
+| Unauthorized users cannot view data | Policy and authorization test results | Writing "only Team A can view" in ticket. |
+| Tokens are not logged | Log schema, config, and synthetic canary test through pipeline | Remark "probably no tokens". |
+| Temp copies expire per policy | TTL/lifecycle config, metrics, crash-path tests | Writing "delete after use" only. |
+| Decision was approved | Actor, authority, timestamp, version, and scope | Chat "OK" unclear what is approved. |
 
-Không nhất thiết phải chụp mọi màn hình hoặc lưu toàn bộ log kiểm thử. Bằng chứng cũng cần được tối thiểu hóa để tránh tăng thêm tập dữ liệu nhạy cảm.
+There is no need to screenshot every screen or save all test logs. Evidence itself must be minimized to avoid expanding sensitive datasets.
 
-## 8. Ví dụ hồ sơ quyết định: báo cáo giao hàng trễ
+## 8. Example decision record: late-delivery report
 
-Một đội phân tích muốn dùng dữ liệu đơn hàng để tính tỷ lệ giao trễ theo tuần. Data owner xác định mục đích báo cáo, nhóm phát triển đề xuất truy vấn tổng hợp, và bộ phận liên quan rà soát căn cứ/điều kiện theo chính sách áp dụng.
+An analytics team wants to use order data to calculate weekly late-delivery rates. The data owner defines the reporting purpose, engineering proposes an aggregated query, and relevant functions review grounds/conditions under applicable policies.
 
-### Bản ghi YAML minh họa
+### Illustrative YAML record
 
-Đây là **mẫu logic** cho hồ sơ quyết định, không phải cấu hình được một hệ thống tự thi hành. Không sử dụng dữ liệu cá nhân thật trong ví dụ.
+This is a **logical template** for a decision record, not an auto-enforced system config. Use no real personal data in examples.
 
 ~~~yaml
 decisionId: DEC-DELIVERY-METRICS-001
 version: 1
 status: IN_REVIEW
-title: "Tổng hợp tỷ lệ đơn giao trễ theo tuần"
+title: "Aggregate weekly late-delivery rate"
 request:
   requesterTeam: analytics
-  businessOutcome: "Tính số đơn và số đơn giao trễ theo tuần"
+  businessOutcome: "Count total orders and late deliveries per week"
 context:
   sourceAssets:
     - orders-sor
@@ -206,7 +206,7 @@ dataScope:
 classification:
   source: CONFIDENTIAL
   output: REVIEW_REQUIRED
-  rationale: "Báo cáo phải được đánh giá rủi ro suy luận nhóm nhỏ"
+  rationale: "Report must be assessed for small-group inference risk"
 legalAssessment:
   applicableFrameworkRef: REQUIRE_REVIEW
   basisOrConditionRef: REQUIRE_REVIEW
@@ -215,7 +215,7 @@ legalAssessment:
 minimization:
   selectedApproach: "Aggregate in approved environment"
   rejectedApproach: "Export full customer records"
-  rationale: "Mục đích không cần danh tính, địa chỉ, nội dung cá nhân"
+  rationale: "Purpose does not need identity, address, or personal content"
 recipients:
   - reporting_dashboard
 controls:
@@ -245,29 +245,29 @@ evidenceRefs:
   - DELIVERY_METRICS_TEST_PLAN
 ~~~
 
-Hồ sơ đang có trạng thái IN_REVIEW và releaseGate BLOCKED vì **chưa có kết luận về căn cứ/điều kiện áp dụng và phê duyệt cần thiết**. Việc xuất hiện một policy ref hoặc tên người rà soát trong YAML không có nghĩa hoạt động được phép thực thi.
+The record currently stands at `IN_REVIEW` with `releaseGate: BLOCKED` because **conclusions on applicable basis/conditions and required approvals are incomplete**. Having a policy ref or reviewer name in YAML does not mean the activity is permitted to execute.
 
-### Cách diễn giải quyết định sau khi đã hoàn tất đánh giá
+### Interpreting the decision once evaluation completes
 
-Một quyết định chỉ có ý nghĩa vận hành khi nêu rõ kết quả, chẳng hạn: được phép tạo báo cáo tổng hợp từ những trường đã định, trong phạm vi kỳ thống kê được duyệt, chỉ gửi tới dashboard đã chỉ định, cấm xuất hồ sơ thô; trước khi triển khai phải kiểm tra quyền, phân loại output, cấu hình retention và đường xử lý bản tạm. Nếu một điều kiện chưa đạt, release gate phải tiếp tục chặn triển khai.
+A decision carries operational meaning only when stating clear results—for instance: permitted to build aggregated reports from defined fields, within the approved statistical window, sent solely to the named dashboard, raw profile exports prohibited; prior to deployment, verify permissions, output classification, retention configs, and temporary-copy handling. If any condition remains unmet, the release gate must stay blocked.
 
-Với quyết định từ chối, cần nêu yêu cầu nào không có cơ sở phù hợp và phương án được đề xuất thay thế. Ghi “không duyệt vì rủi ro” quá chung chung sẽ không đủ hướng dẫn thiết kế lại.
+For rejections, state which requirement lacks suitable grounds and propose alternatives. Writing "rejected due to risk" is too vague to guide redesign.
 
-## 9. Từ decision record tới kiểm soát kỹ thuật
+## 9. From decision record to technical controls
 
-Lý do lớn nhất để chuẩn hóa hồ sơ là **tránh khoảng cách giữa điều được phê duyệt và điều hệ thống thực sự làm**. Sau quyết định, nhóm phát triển phải liên kết từng điều kiện với cấu hình, API, truy vấn, quyền và kiểm tra tương ứng.
+The biggest reason to standardize records is to **eliminate gaps between what was approved and what systems actually do**. After a decision, engineering must link each condition to corresponding configs, APIs, queries, permissions, and checks.
 
-| Điều kiện quyết định | Cơ chế thực thi minh họa | Bằng chứng kiểm tra |
+| Decision condition | Illustrative enforcement mechanism | Verification evidence |
 | --- | --- | --- |
-| Chỉ dùng các trường cần cho báo cáo | View/projection chỉ gồm thời gian và trạng thái | Schema và kiểm thử output |
-| Chỉ nhóm phân tích được duyệt sử dụng | Service account riêng và policy theo purpose | Kiểm thử vai trò có/không có quyền |
-| Không xuất hồ sơ khách hàng thô | API tổng hợp cố định, quyền export giới hạn | Thử yêu cầu export trái phép |
-| Không đưa PII vào log | Event schema và kiểm soát logger/collector | Test marker giả không xuất hiện trong log |
-| Bản staging có vòng đời hữu hạn | TTL, cleanup khi thành công/lỗi, sweeper độc lập | Metric bản quá hạn và test crash |
-| Xử lý yêu cầu sửa/xóa hợp lệ | Data lineage và luồng xử lý từng consumer | Kết quả đối soát các đích |
-| Quyết định hết hiệu lực thì ngừng reuse | Thu hồi quyền, vô hiệu job, chặn request mới | Test trạng thái EXPIRED/REVOKED |
+| Use only report-needed fields | View/projection with timestamp and status only | Schema and output tests |
+| Only approved analytics team uses it | Dedicated service account and purpose-bound policy | Positive/negative role tests |
+| No raw customer profile exports | Fixed aggregation API, restricted export permissions | Attempt unauthorized export tests |
+| No PII in logs | Event schema and logger/collector controls | Synthetic canary markers absent from logs |
+| Staging copies have finite lifecycle | TTL, cleanup on success/failure, independent sweeper | Overdue-copy metrics and crash tests |
+| Handle valid rectification/deletion requests | Data lineage and per-consumer handling flows | Destination reconciliation results |
+| Stop reuse when decision expires | Revoke permissions, disable jobs, block new requests | EXPIRED/REVOKED state tests |
 
-### Mã giả cho cổng kiểm soát mục đích
+### Pseudocode for a purpose-control gateway
 
 ~~~text
 function executeApprovedDataUse(request, principal):
@@ -304,89 +304,89 @@ function executeApprovedDataUse(request, principal):
     return result
 ~~~
 
-Đây là **mã giả**, không phải hệ thống kiểm soát truy cập hoàn chỉnh. Trong thực tế phải xác thực chủ thể, bảo vệ decision registry khỏi sửa trái phép, kiểm tra thẩm quyền phê duyệt, ràng buộc role và tài sản, giới hạn query, xử lý thay đổi chính sách khi job đang chạy và lưu audit log an toàn. Không nên tin purpose ID hoặc trạng thái APPROVED do client tự gửi.
+This is **pseudocode**, not a complete access control system. In production, authenticate subjects, protect the decision registry from unauthorized tampering, verify approval authority, bind roles and assets, bound queries, handle policy shifts during running jobs, and store audit logs securely. Never trust a `purposeId` or `APPROVED` state asserted by the client.
 
-Một hệ thống có thể được kiểm soát bằng policy-as-code hoặc workflow thủ công tùy quy mô. Điều kiện quan trọng là **truy vết được từ decisionId tới phiên bản chính sách và kết quả xác minh thực tế**.
+Systems can enforce via policy-as-code or manual workflows depending on scale. What matters is **traceability from `decisionId` to policy version and live verification outcomes**.
 
-## 10. Ghi nhận lý do tối thiểu hóa và phân loại
+## 10. Documenting minimization and classification rationales
 
-Khi xem một trường dữ liệu, hồ sơ nên thể hiện **vì sao cần** hoặc **vì sao bị loại**, thay vì chỉ liệt kê danh sách.
+When evaluating a data field, records should capture **why it is needed** or **why it was excluded**, rather than just listing columns.
 
-| Trường đề xuất | Mục đích | Quyết định minh họa | Lý do |
+| Proposed field | Purpose | Illustrative decision | Rationale |
 | --- | --- | --- | --- |
-| orderId | Xác định đơn trong luồng hỗ trợ | Cho phép trong phạm vi người được giao | Cần tham chiếu đúng giao dịch; phải kiểm tra quyền trên đơn. |
-| issueType | Phân luồng lỗi | Cho phép | Hỗ trợ phân loại nhóm xử lý. |
-| customerEmail | Liên hệ khi không có kênh sẵn có | Có điều kiện | Chỉ cần trong nhánh phản hồi cụ thể. |
-| dateOfBirth | Báo giao hàng chậm thông thường | Từ chối | Chưa có thao tác nghiệp vụ nào cần trường này. |
-| identityDocument | Xử lý giao chậm thông thường | Từ chối | Thu thập quá mức; nếu có xác minh đặc biệt phải lập quyết định riêng. |
-| requestBody trong log | Chẩn đoán lỗi API | Từ chối ghi mặc định | Có thể chứa nhiều thông tin cá nhân; dùng mã lỗi và correlation ID thay thế. |
+| orderId | Identify order in support flow | Allow within assigned agent scope | Needed to reference exact transaction; check per-order permission. |
+| issueType | Route errors | Allow | Supports routing to handling teams. |
+| customerEmail | Contact when no built-in channel exists | Conditional | Needed strictly in specific response branch. |
+| dateOfBirth | Routine late-delivery report | Reject | No business operation requires this field. |
+| identityDocument | Routine late-delivery handling | Reject | Over-collection; special verification requires a separate decision. |
+| requestBody in logs | API error diagnosis | Reject default logging | May contain lots of personal info; use error codes and correlation IDs instead. |
 
-Một nhãn phân loại như CONFIDENTIAL không tự chứng minh rằng dữ liệu **cần được thu thập**; nó cho biết mức bảo vệ khi dữ liệu tồn tại. Ngược lại, một trường ít nhạy cảm vẫn có thể không phù hợp với mục đích. Hồ sơ phải ghi cả **tính cần thiết** và **rủi ro/mức bảo vệ**.
+A classification label like CONFIDENTIAL does not prove data **needs to be collected**; it dictates protection levels when data exists. Conversely, a low-sensitivity field can still be inappropriate for a purpose. Records must capture both **necessity** and **risk/protection level**.
 
-Khi masking, bút danh hóa hoặc tổng hợp được chọn, ghi rõ:
+When masking, pseudonymization, or aggregation is chosen, specify:
 
-- **Biến đổi ở đâu:** tại nguồn, API, pipeline, dashboard hay bản xuất.
-- **Còn giữ dữ liệu gốc không:** lưu ở đâu, ai có quyền và retention thế nào.
-- **Có thể liên kết lại không:** tồn tại bảng ánh xạ, mã tham chiếu, nguồn phụ hoặc nhóm nhỏ hay không.
-- **Nhãn của bản dẫn xuất:** ai đánh giá và điều kiện nào cho phép thay đổi mức phân loại.
+- **Where transformation occurs:** at source, API, pipeline, dashboard, or export.
+- **Is raw data still retained:** where stored, who holds permissions, and its retention.
+- **Can it be re-linked:** existence of lookup tables, reference IDs, auxiliary sources, or small groups.
+- **Label of derived output:** who assesses it and what conditions allow changing classification tier.
 
-Không nên ghi “đã ẩn danh” chỉ vì xóa trường tên hoặc băm ID. Khả năng tái nhận diện cần được đánh giá trong bối cảnh cụ thể và lưu lại cơ sở của kết luận.
+Never write "anonymized" solely because names were removed or IDs hashed. Re-identification potential must be evaluated in concrete context with the basis for conclusion recorded.
 
-## 11. Document decision cho retention, xóa và bản sao
+## 11. Document decisions for retention, deletion, and copies
 
-Quyết định lưu giữ cần ghi **mục đích, nghĩa vụ, điều kiện hết hạn, nơi áp dụng và quy trình xử lý ngoại lệ**. Không thể suy ra thời hạn lưu chỉ từ mức phân loại. Dữ liệu ít nhạy cảm không mặc nhiên được giữ vô hạn; dữ liệu nhạy cảm có thể có nghĩa vụ phải giữ một số thông tin trong một khoảng thời gian xác định.
+Retention decisions must record **purpose, obligations, expiry conditions, where applied, and exception workflows**. Retention durations cannot be inferred solely from classification levels. Low-sensitivity data is not automatically kept forever; sensitive data may carry obligations requiring retention for a defined period.
 
-| Thành phần | Điều cần ghi | Ví dụ minh họa |
+| Component | What to record | Illustrative example |
 | --- | --- | --- |
-| **Nguồn dữ liệu** | Asset/SoR và dữ liệu thuộc phạm vi | support-tickets-sor |
-| **Mục đích lưu giữ** | Xử lý ticket, hỗ trợ khiếu nại hoặc nghĩa vụ hợp lệ | SUPPORT_RESOLUTION |
-| **Retention policy** | Tham chiếu chính sách được phê duyệt và điều kiện áp dụng | SUPPORT_RETENTION_POLICY |
-| **Sự kiện bắt đầu/kết thúc** | Tạo ticket, đóng ticket, hết thời hạn hoặc yêu cầu hợp lệ | Khi ticket được đóng và hết nghĩa vụ áp dụng |
-| **Các bản sao** | Cache, file xuất, staging, log, backup, đối tác | DATA_MAP_SUPPORT_01 |
-| **Hành động khi kết thúc** | Xóa, ẩn, giảm chi tiết, ngừng chia sẻ hoặc tiếp tục giữ có căn cứ | Xóa bản staging quá hạn |
-| **Bằng chứng** | Job xóa, đối soát, trường hợp lỗi, phạm vi đã xác minh | DELETION_CONTROL_RUN |
+| **Data source** | Asset/SoR and in-scope data | support-tickets-sor |
+| **Retention purpose** | Ticket handling, dispute support, or valid obligation | SUPPORT_RESOLUTION |
+| **Retention policy** | Reference to approved policy and applicability conditions | SUPPORT_RETENTION_POLICY |
+| **Start/end triggers** | Ticket creation, close, expiry, or valid request | When ticket closes and obligations end |
+| **Copies** | Caches, export files, staging, logs, backups, partners | DATA_MAP_SUPPORT_01 |
+| **End-of-life action** | Delete, hide, reduce granularity, stop sharing, or retain with grounds | Delete overdue staging copies |
+| **Evidence** | Deletion jobs, reconciliations, error cases, verified scope | DELETION_CONTROL_RUN |
 
-Khi có yêu cầu xóa hoặc sửa dữ liệu hợp lệ, hồ sơ quyết định giúp xác định **người chịu trách nhiệm và các hệ thống đích**. SoR có thể là nơi thực hiện thay đổi chính thức nhưng không thể mặc định rằng cache, queue, log, bản xuất, archive và backup tự cập nhật cùng lúc.
+When a valid deletion or rectification request arrives, decision records help identify **accountable owners and target systems**. The SoR may execute the primary change, yet one cannot assume caches, queues, logs, exports, archives, and backups update automatically at the same time.
 
-Với backup bất biến hoặc audit log cần giữ theo nghĩa vụ, phải ghi cơ chế hết hạn/luân chuyển và kiểm soát khôi phục phù hợp. Nếu có ngoại lệ tiếp tục giữ dữ liệu, lưu **lý do, phạm vi, người phê duyệt, thời điểm rà soát và biện pháp giới hạn sử dụng**, thay vì tuyên bố đã xóa mọi bản sao khi chưa có bằng chứng.
+For immutable backups or audit logs kept under obligations, document rotation/expiry mechanisms and appropriate restore controls. When a retention exception applies, record **reason, scope, approver, review date, and usage restrictions**, rather than claiming all copies are deleted without proof.
 
-## 12. Quản lý ngoại lệ và thay đổi quyết định
+## 12. Managing exceptions and decision changes
 
-Một hoạt động có thể được duyệt ở thời điểm thiết kế nhưng trở nên không phù hợp khi thêm trường dữ liệu, đổi đối tác hoặc mở rộng mô hình sử dụng. Decision record cần có **sự kiện kích hoạt review** thay vì chỉ dựa vào lịch định kỳ.
+An activity approved at design time may become inappropriate when fields are added, partners change, or usage expands. Decision records need **review triggers** rather than relying solely on periodic calendars.
 
-Các sự kiện thường cần xem xét:
+Common events requiring review:
 
-1. Bổ sung trường hoặc loại dữ liệu nhạy cảm mới.
-2. Sử dụng lại dữ liệu cho một mục đích khác.
-3. Thêm người nhận, đối tác, công cụ AI hoặc vị trí lưu trữ mới.
-4. Mở rộng quyền truy cập, cho phép export hoặc thay đổi cơ chế masking.
-5. Tăng thời hạn retention hoặc tạo bản sao lâu dài từ dữ liệu tạm.
-6. Phát hiện nguồn dữ liệu có khả năng tái nhận diện cao hơn đánh giá ban đầu.
-7. Có thay đổi quy định/hợp đồng/chính sách áp dụng hoặc ý kiến xem xét mới.
-8. Xảy ra sự cố bảo mật, không hoàn thành xóa dữ liệu hoặc vi phạm điều kiện phê duyệt.
+1. Adding new fields or sensitive data categories.
+2. Reusing data for a different purpose.
+3. Adding new recipients, partners, AI tools, or storage locations.
+4. Broadening access permissions, enabling exports, or altering masking.
+5. Extending retention or creating long-lived copies from temporary data.
+6. Discovering a data source carries higher re-identification potential than initially assessed.
+7. Changes to applicable rules/contracts/policies or new review opinions.
+8. Security incidents, failed deletion jobs, or breaches of approval conditions.
 
-### Hồ sơ ngoại lệ có thời hạn
+### Time-bound exception records
 
-Ví dụ đội vận hành cần quyền xem một phần log nhạy cảm để điều tra lỗi production. Hồ sơ ngoại lệ nên ghi:
+Suppose operations needs read access to sensitive logs to debug a production outage. The exception record should state:
 
-- Sự cố hoặc yêu cầu cụ thể, tác vụ cần thực hiện.
-- Dữ liệu và phạm vi truy cập chính xác; có thể dùng log đã redaction không.
-- Người được cấp quyền, người phê duyệt, thời điểm bắt đầu và hết hiệu lực.
-- Kiểm soát bù đắp: giới hạn export, ghi nhật ký truy cập, giám sát thao tác.
-- Điều kiện đóng ngoại lệ: thu hồi quyền, kiểm tra dữ liệu bản xuất, cập nhật decision record nếu phát hiện nhu cầu lâu dài.
+- Specific incident or request and task to perform.
+- Exact data and access scope; whether redacted logs suffice.
+- Grantee, approver, start time, and expiration time.
+- Compensating controls: export restrictions, access logging, action monitoring.
+- Closure conditions: revoke rights, check exported data, update decision record if a lasting need emerges.
 
-Không nên biến ngoại lệ khẩn cấp thành quyền vĩnh viễn sau khi sự cố kết thúc. Nếu ngoại lệ bị gia hạn nhiều lần, cần đánh giá giải pháp kỹ thuật hoặc quy trình gốc.
+Do not turn emergency exceptions into permanent privileges after an incident ends. If an exception is renewed repeatedly, evaluate fixing the underlying technical design or workflow.
 
-### Phiên bản và lịch sử
+### Versioning and history
 
-Không ghi đè toàn bộ một quyết định cũ làm mất lý do lịch sử. Tùy công cụ, có thể lưu phiên bản hoặc bản ghi thay thế có liên kết:
+Never overwrite an old decision in a way that erases historical rationale. Depending on tooling, store versions or linked superseding records:
 
 ~~~yaml
 decisionHistory:
   decisionId: DEC-SUPPORT-LOGGING-001
   revision: 3
   replacesRevision: 2
-  changeReason: "Bổ sung người nhận log mới"
+  changeReason: "Added new log recipient"
   status: IN_REVIEW
   effectiveFrom: null
   reviewRequired:
@@ -395,76 +395,76 @@ decisionHistory:
     - privacy_legal_when_applicable
 ~~~
 
-Phiên bản mới đang IN_REVIEW không tự thay thế quyết định đang có hiệu lực. Cần quy tắc xác định bản hiện hành và cách tạm dừng thay đổi nếu điều kiện chưa đạt.
+A new revision in `IN_REVIEW` does not automatically replace the currently active decision. Rules are needed to identify the active revision and pause changes if conditions are unmet.
 
-## 13. Những sai lầm thường gặp
+## 13. Common mistakes
 
-| Sai lầm | Vì sao chưa đủ | Cách cải thiện |
+| Mistake | Why insufficient | Improvement |
 | --- | --- | --- |
-| “Có ticket APPROVED là đã tuân thủ.” | Không biết ai duyệt, duyệt nội dung nào, kiểm soát nào đã chạy. | Ghi scope, decision version, approver, bằng chứng triển khai. |
-| “Mục đích là để phục vụ kinh doanh.” | Không thể chứng minh từng trường cần thiết. | Mô tả thao tác và đầu ra cụ thể. |
-| “Có người đồng ý là đủ trong mọi trường hợp.” | Điều kiện xử lý khác nhau theo khuôn khổ và loại dữ liệu. | Ghi căn cứ/điều kiện thực sự áp dụng và bằng chứng kiểm tra. |
-| “Dữ liệu được mã hóa nên có thể chia sẻ rộng.” | Mã hóa không tự mở rộng mục đích hoặc giảm quyền truy cập cần thiết. | Đánh giá riêng mục đích, người nhận, khóa, phân loại và retention. |
-| “Đã mask nên là dữ liệu ẩn danh.” | Có thể tái nhận diện qua bảng ánh xạ hoặc dữ liệu khác. | Lưu cơ sở đánh giá, rủi ro còn lại và người phê duyệt. |
-| “Chỉ cần ghi quyết định cho database chính.” | Log, cache, export, backup và test có thể chứa bản sao. | Liên kết với data map và kế hoạch xử lý từng đích. |
-| “Duyệt một lần là mãi mãi.” | Mục đích, người nhận, công nghệ hoặc nghĩa vụ có thể đổi. | Trạng thái có thời hạn và review trigger. |
-| “Lưu cả dữ liệu thật vào ticket để làm chứng.” | Tạo thêm bản sao nhạy cảm với quyền đọc có thể rộng. | Dùng tài sản tham chiếu và dữ liệu giả khi minh họa. |
-| “Ghi policy vào YAML thì hệ thống tự tuân theo.” | Tài liệu không tự chặn truy vấn hoặc xóa dữ liệu. | Gắn điều kiện với enforcement, test, metric và kiểm tra định kỳ. |
+| "Having an APPROVED ticket means compliance." | Unknown who approved, what scope, or which controls ran. | Record scope, decision version, approver, deployment evidence. |
+| "Purpose is to serve the business." | Cannot justify necessity of individual fields. | Describe concrete operations and outputs. |
+| "User consent is enough in all cases." | Processing conditions differ by framework and data type. | Record genuinely applicable basis/conditions and verification evidence. |
+| "Data is encrypted so it can be shared widely." | Encryption does not broaden purpose or reduce needed access controls. | Separately evaluate purpose, recipients, keys, classification, retention. |
+| "Masked means anonymous data." | Re-identifiable via lookup tables or external data. | Record evaluation basis, residual risk, and approver. |
+| "Only record decisions for the primary database." | Logs, caches, exports, backups, and tests may hold copies. | Link to data map and per-destination handling plans. |
+| "Approved once, approved forever." | Purposes, recipients, tech, or obligations change. | Time-bound statuses and review triggers. |
+| "Paste real data into tickets as evidence." | Creates extra sensitive copies with potentially broad read access. | Use asset references and synthetic illustrative examples. |
+| "Write policy in YAML and the system obeys." | Documentation alone does not block queries or delete data. | Wire conditions to enforcement, tests, metrics, and periodic checks. |
 
-## 14. Bài tập tình huống: có nên lưu ảnh giấy tờ khách hàng?
+## 14. Case study exercise: should customer ID photos be stored?
 
-Một nhóm hỗ trợ thương mại điện tử muốn yêu cầu tất cả khách hàng tải ảnh giấy tờ tùy thân khi báo lỗi “đơn giao trễ”. Lý do đưa ra là giảm thời gian xác minh, thuận tiện nếu sau này xảy ra tranh chấp. Hiện biểu mẫu đã có mã đơn hàng, phiên đăng nhập và loại sự cố.
+An e-commerce support team wants to ask all customers to upload an ID photo when reporting "late delivery". The stated reason is to speed up verification and make future disputes easier to handle. Currently the form already includes order ID, authenticated session, and issue type.
 
-### Nhiệm vụ
+### Tasks
 
-1. Mô tả **mục đích xử lý hiện tại** và mục đích mà nhóm đang kỳ vọng trong tương lai.
-2. Xác định những trường có liên quan và phương án thay thế việc thu thập ảnh giấy tờ.
-3. Liệt kê nội dung cần ghi nhận về mức nhạy cảm, căn cứ/điều kiện áp dụng và rủi ro.
-4. Đề xuất quyết định có điều kiện hoặc từ chối; chỉ ra vai trò cần tham gia.
-5. Giả sử có luồng xác minh đặc biệt được duyệt: cần quản lý file upload tạm, log, bản sao và retention ra sao?
+1. Describe the **current processing purpose** and the future purpose the team expects.
+2. Identify relevant fields and alternatives to collecting ID photos.
+3. List items to document on sensitivity, applicable basis/conditions, and risks.
+4. Propose a conditional approval or rejection; specify participating roles.
+5. Suppose an approved special verification flow exists: how must temporary uploads, logs, copies, and retention be governed?
 
-### Gợi ý lời giải
+### Suggested solution
 
-**Bước 1 – Tách hai mục đích.** Mục đích đang xét là nhận diện đúng đơn và xử lý chậm giao. “Có thể xảy ra tranh chấp sau này” cần được mô tả thành tình huống và nghĩa vụ cụ thể, không dùng làm lý do chung để thu thập giấy tờ của toàn bộ khách hàng.
+**Step 1 – Separate the two purposes.** The current purpose is identifying the order and handling late delivery. "Possible future disputes" must be concretized into specific scenarios and obligations, rather than used as a blanket excuse to collect IDs from every customer.
 
-**Bước 2 – Tối thiểu hóa.** Với luồng thông thường, mã đơn và phiên xác thực có thể đủ để xác minh quyền gửi yêu cầu. Nếu cần xác minh bổ sung, thiết kế một nhánh riêng có điều kiện kích hoạt rõ thay vì bắt mọi người tải ảnh.
+**Step 2 – Minimize.** For routine flows, order ID and authenticated session may suffice to verify submission authority. If extra verification is needed, design a separate branch with clear triggers instead of forcing everyone to upload photos.
 
-**Bước 3 – Đánh giá và ghi bằng chứng.** Ảnh giấy tờ có mức nhạy cảm cao theo ngữ cảnh; việc xử lý phải được đánh giá căn cứ/điều kiện phù hợp theo luật và chính sách áp dụng, người truy cập, tác động khi rò rỉ, thời hạn và cơ chế xóa. Decision record phải tham chiếu ý kiến của các vai trò có trách nhiệm.
+**Step 3 – Assess and record evidence.** ID photos carry high contextual sensitivity; processing must be evaluated for appropriate basis/conditions under applicable law and policy, authorized viewers, leak impact, retention, and deletion mechanisms. The decision record must reference opinions from accountable roles.
 
-**Bước 4 – Quyết định minh họa.** Với yêu cầu “thu thập mặc định cho tất cả ticket giao trễ” khi chưa có sự cần thiết được chứng minh, quyết định hợp lý trong tình huống học tập là **từ chối hoặc yêu cầu thiết kế lại**. Data owner và các bộ phận chuyên môn cần xem xét đề xuất về một luồng đặc biệt nếu thực sự có cơ sở.
+**Step 4 – Illustrative decision.** For "default collection on all late-delivery tickets" lacking proven necessity, the sound pedagogical decision is **reject or require redesign**. The data owner and specialist teams should review a dedicated special-flow proposal if genuinely grounded.
 
-**Bước 5 – Nếu có luồng được chấp thuận.** File upload phải dùng nơi lưu giới hạn quyền, kênh truyền bảo vệ, tránh log ảnh hoặc tên file chứa PII, kiểm kê bản staging và backup, thiết lập retention/xóa theo mục đích và kiểm tra đường lỗi, crash, restore. Mức phân loại của bản sao phải phản ánh nội dung thực tế; không tự hạ mức vì đã chuyển vào môi trường thử nghiệm.
+**Step 5 – If a flow is approved.** Uploaded files must use restricted storage, protected transport, avoid logging images or PII filenames, inventory staging and backup copies, set purpose-aligned retention/deletion, and test error, crash, and restore paths. Copy classification must match actual content; never downgrade tiers just because files enter test environments.
 
-### Mẫu tóm tắt quyết định bằng ngôn ngữ nghiệp vụ
+### Business-language decision summary template
 
 ~~~text
 Decision: REJECT_CURRENT_DESIGN
-Scope: Biểu mẫu báo giao hàng trễ thông thường
-Reason: Không chứng minh được ảnh giấy tờ là dữ liệu cần thiết.
-Alternative: Dùng mã đơn + phiên đã xác thực; xác minh bổ sung theo
-             tình huống có quy trình và đánh giá riêng.
-Owner: Data owner của nghiệp vụ hỗ trợ
-Required review: Privacy/legal và security khi đề xuất luồng mới
-Implementation: Loại trường upload khỏi form và API thông thường.
-Verification: Test request có trường thừa bị từ chối; log không
-              ghi ảnh hoặc body chứa nội dung nhạy cảm.
-Review trigger: Thay đổi mục đích, nghĩa vụ hoặc quy trình xác minh.
+Scope: Routine late-delivery report form
+Reason: ID photos are not demonstrated to be necessary data.
+Alternative: Use order ID + authenticated session; case-specific extra
+             verification via a separately governed workflow and review.
+Owner: Support operations data owner
+Required review: Privacy/legal and security when proposing new flow
+Implementation: Remove upload field from routine form and API.
+Verification: Tests rejecting excess fields; logs exclude images or
+              bodies containing sensitive content.
+Review trigger: Change in purpose, obligations, or verification flow.
 ~~~
 
-Đây là bài tập mô phỏng; tên vai trò và kết luận phải được xác định lại theo hệ thống và các quy định thật khi áp dụng.
+This is a simulated exercise; role names and conclusions must be verified against actual systems and regulations when applied.
 
-## 15. Checklist tự đánh giá
+## 15. Self-assessment checklist
 
-- Quyết định có **định danh, phiên bản, phạm vi, trạng thái và thời điểm** rõ ràng?
-- Mục đích xử lý được mô tả bằng **kết quả cụ thể**, phân biệt mục đích ban đầu và mục đích mới?
-- Có ghi **căn cứ/điều kiện áp dụng và bằng chứng đánh giá**, không chỉ tên căn cứ chung chung?
-- Từng trường hoặc nhóm dữ liệu được giải thích **sự cần thiết**, có xét phương án dùng ít dữ liệu hơn?
-- Phân loại có dựa trên **nội dung, tác động và khả năng liên kết**, bao gồm dữ liệu phát sinh?
-- Người nhận, hệ thống, môi trường, quyền truy cập, masking và logging có được giới hạn rõ?
-- Retention, xóa, backup, file xuất và dữ liệu kiểm thử có **owner, chính sách và đường xử lý**?
-- Có **người đề xuất, reviewer, approver** đúng thẩm quyền cùng điều kiện phê duyệt?
-- Có tham chiếu tới **cấu hình, code, schema, kiểm thử hoặc số liệu** xác minh việc thực hiện?
-- Khi mục đích, trường, đối tác hoặc nghĩa vụ thay đổi, có **trigger rà soát, thu hồi và lịch sử phiên bản**?
-- Hồ sơ ra quyết định có được bảo vệ và tối thiểu hóa, tránh chứa dữ liệu cá nhân/bí mật thật?
+- Does the decision have clear **identity, version, scope, status, and timestamps**?
+- Is processing purpose described with **concrete outputs**, separating initial and new purposes?
+- Are **applicable basis/conditions and evaluation evidence** recorded rather than generic basis labels?
+- Is **necessity** explained per field or data group, having considered lower-data options?
+- Is classification based on **content, impact, and linkability**, including derived data?
+- Are recipients, systems, environments, access rights, masking, and logging clearly bounded?
+- Do retention, deletion, backups, export files, and test data have **owners, policies, and handling paths**?
+- Are **proposer, reviewer, and approver** properly authorized alongside approval conditions?
+- Are there references to **configs, code, schemas, tests, or metrics** verifying enforcement?
+- When purpose, fields, partners, or duties change, are **review triggers, revocation, and version history** present?
+- Is the decision record itself protected and minimized, avoiding real personal data/secrets?
 
-**Kết quả học tập mong đợi:** người học có thể lập một decision record tự giải thích cho hoạt động thu thập, phân loại, sử dụng lại hoặc chia sẻ dữ liệu; phân biệt mục đích với căn cứ xử lý và bằng chứng đánh giá; ghi nhận trách nhiệm, phương án tối thiểu hóa, mức bảo vệ, retention và xóa; sau đó ánh xạ quyết định thành kiểm soát kỹ thuật có thể kiểm chứng và cơ chế rà soát xuyên suốt vòng đời dữ liệu.
+**Expected learning outcome:** learners can create a self-explanatory decision record for collecting, classifying, reusing, or sharing data; distinguish purpose from processing basis and evaluation evidence; document accountability, minimization options, protection levels, retention, and deletion; and map decisions into testable technical controls and lifecycle review mechanisms.

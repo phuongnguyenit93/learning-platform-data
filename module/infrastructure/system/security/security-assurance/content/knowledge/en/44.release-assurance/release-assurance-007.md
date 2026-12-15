@@ -1,123 +1,123 @@
-# Deployment verification — Xác minh triển khai trong release assurance
+# Deployment Verification — Verifying Deployments in Release Assurance
 
-## 1. Deployment verification là gì và vì sao cần?
+## 1. What Is Deployment Verification and Why Is It Needed?
 
-Trong quy trình phát hành phần mềm, pipeline có thể báo **deploy succeeded** khi một công cụ triển khai gửi cấu hình thành công tới Kubernetes hoặc nền tảng cloud. Điều đó chưa chứng minh phiên bản đã được phê duyệt thực sự đang phục vụ lưu lượng, ứng dụng hoạt động đúng hoặc các biện pháp kiểm soát bảo mật vẫn còn hiệu lực.
+In a software delivery pipeline, the pipeline may report **deploy succeeded** once a deployment tool successfully submits configurations to Kubernetes or a cloud platform. That alone does not prove the approved version is actually serving traffic, the application is functioning correctly, or security controls remain in effect.
 
-**Deployment verification** (xác minh triển khai) là hoạt động thu thập và đánh giá **bằng chứng sau khi triển khai** để xác nhận rằng một bản phát hành cụ thể đã đến đúng đích, đạt trạng thái mong đợi, đáp ứng các điều kiện chấp nhận về chức năng và bảo mật, đồng thời không xuất hiện tín hiệu rủi ro vượt ngưỡng đã quy định. Kết quả này giúp quyết định tiếp tục rollout, giữ nguyên để quan sát, rollback hoặc mở sự cố.
+**Deployment verification** is the activity of collecting and evaluating **post-deployment evidence** to confirm that a specific release reached the right target, achieved the expected state, satisfied functional and security acceptance criteria, and exhibited no risk signals exceeding defined thresholds. Its outcome informs the decision to continue rollout, hold for observation, roll back, or open an incident.
 
-Trong module **SECURITY_SECURITY_ASSURANCE**, deployment verification nằm ở giao điểm của:
+Within the **SECURITY_SECURITY_ASSURANCE** module, deployment verification sits at the intersection of:
 
-- **Security objectives:** yêu cầu bảo vệ tính bí mật, toàn vẹn, sẵn sàng và các mục tiêu kiểm soát cụ thể.
-- **Risk management:** đánh giá rủi ro phát sinh từ khác biệt môi trường, quyền hạn, cấu hình, dữ liệu và chuỗi cung ứng.
-- **Security controls:** xác nhận những control quan trọng vẫn được bật, áp dụng đúng đối tượng và có hiệu quả sau thay đổi.
-- **Testing và audit:** liên kết phiên bản đã kiểm thử với phiên bản đang chạy; lưu bằng chứng có thể truy xuất lại.
-- **Remediation:** xử lý phát hiện, cô lập, rollback hoặc tạo ngoại lệ có thẩm quyền và thời hạn.
+- **Security objectives:** protecting confidentiality, integrity, availability, and specific control objectives.
+- **Risk management:** assessing risks from differences in environments, privileges, configurations, data, and the supply chain.
+- **Security controls:** confirming critical controls remain enabled, applied to the right subjects, and effective post-change.
+- **Testing and audit:** linking the tested version to the running version; retaining traceable evidence.
+- **Remediation:** handling findings, containing issues, rolling back, or issuing time-bound authorized exceptions.
 
-Một bản phát hành có thể được xem là **đã triển khai** ở góc độ công cụ nhưng **chưa được chấp nhận** ở góc độ assurance nếu bằng chứng sau triển khai còn thiếu hoặc không đạt.
+A release may be considered **deployed** from a tooling perspective yet **not accepted** from an assurance perspective if post-deployment evidence is missing or fails to meet criteria.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt thông báo thành công từ hệ thống triển khai với bằng chứng về trạng thái runtime.
-2. Xây dựng tiêu chí chấp nhận triển khai dựa trên rủi ro, kiểm soát và môi trường.
-3. Kiểm tra được danh tính artifact, cấu hình, trạng thái ứng dụng và các hành vi bảo mật tiêu biểu.
-4. Thiết kế vòng **deploy → verify → decide → observe** có rollback và hậu kiểm.
-5. Tạo hồ sơ chứng cứ phục vụ audit và truy vết từ release đến môi trường thực tế.
+1. Distinguish deployment system success messages from evidence of runtime state.
+2. Build deployment acceptance criteria grounded in risks, controls, and environments.
+3. Verify artifact identity, configuration, application state, and representative security behaviors.
+4. Design a **deploy → verify → decide → observe** loop incorporating rollback and post-checks.
+5. Produce evidence records supporting audits and traceability from release to live environment.
 
-## 2. Cần xác minh điều gì?
+## 2. What Must Be Verified?
 
-Có thể chia việc xác minh thành năm lớp. Mỗi lớp trả lời một câu hỏi riêng và có thể phát hiện thất bại mà những lớp khác bỏ qua.
+Verification can be organized into five layers. Each layer answers a distinct question and can catch failures missed by the others.
 
-| Lớp | Câu hỏi xác minh | Ví dụ bằng chứng |
+| Layer | Verification Question | Example Evidence |
 | --- | --- | --- |
-| 1. **Đúng bản phát hành** | Artifact đang chạy có đúng bản đã được duyệt và kiểm thử? | Artifact digest, commit, build provenance, deployment ID, image ID |
-| 2. **Đúng đích và cấu hình** | Thành phần được đặt vào đúng cluster, namespace, tài khoản, region và có chính sách phù hợp? | Resource spec/runtime snapshot, config revision, policy/IAM diff |
-| 3. **Sẵn sàng vận hành** | Các instance có thể phục vụ đúng khối lượng công việc được kỳ vọng? | Readiness, traffic routing, smoke tests, truy cập dependency, dữ liệu |
-| 4. **Bảo mật hiệu lực** | Authentication, authorization, TLS, secret handling, log/audit và network controls còn đáp ứng yêu cầu? | Positive/negative security probes, cấu hình control, kết quả đọc lại |
-| 5. **An toàn trong vận hành** | Sau rollout có dấu hiệu hồi quy, tấn công hoặc tác động khách hàng không? | Error rate, latency, tín hiệu bảo mật, alerts, canary analysis, trạng thái rollback |
+| 1. **Right release** | Does the running artifact match the approved and tested build? | Artifact digest, commit, build provenance, deployment ID, image ID |
+| 2. **Right target & config** | Are components placed in the right cluster, namespace, account, region, with proper policies? | Resource spec/runtime snapshot, config revision, policy/IAM diff |
+| 3. **Operational readiness** | Can instances serve the expected workload? | Readiness, traffic routing, smoke tests, dependency access, data |
+| 4. **Effective security** | Do authentication, authorization, TLS, secret handling, logging/audit, and network controls meet requirements? | Positive/negative security probes, control configs, readback results |
+| 5. **Operational safety** | Post-rollout, are there signs of regression, attack, or customer impact? | Error rate, latency, security signals, alerts, canary analysis, rollback status |
 
-Không có một tín hiệu đơn lẻ nào thay thế được tất cả: `Pod Ready` không chứng minh phân quyền đúng; kiểm thử bảo mật ở staging không chứng minh cấu hình production giống staging; tỷ lệ lỗi thấp không chứng minh không rò rỉ thông tin.
+No single signal substitutes for all the rest: `Pod Ready` does not prove authorization is right; staging security tests do not prove production configs match staging; low error rates do not prove zero data leakage.
 
-### Ba trạng thái bắt buộc phân biệt
+### Three States That Must Be Distinguished
 
-- **Intended state:** trạng thái đã phê duyệt, ví dụ image digest, policy version, cấu hình đã mã hóa thành tài liệu hoặc manifest.
-- **Deployed state:** trạng thái mà công cụ rollout báo đã áp dụng và lịch sử thao tác cho biết đã thực thi.
-- **Observed runtime state:** những gì hiện đang chạy và thể hiện hành vi thực tế tại môi trường đích.
+- **Intended state:** the approved state—e.g., image digest, policy version, configuration codified in documents or manifests.
+- **Deployed state:** the state the rollout tool reports as applied and action history indicates was executed.
+- **Observed runtime state:** what is actually running and exhibiting live behavior in the target environment.
 
-Assurance đòi hỏi **đối chiếu ba trạng thái**. Chênh lệch giữa intended state và runtime state có thể xuất phát từ drift, deploy dở dang, thay đổi thủ công, sidecar hoặc controller cập nhật tài nguyên sau deploy.
+Assurance requires **reconciling all three states**. Divergence between intended state and runtime state can stem from drift, incomplete rollouts, manual edits, sidecars, or controllers mutating resources post-deploy.
 
-## 3. Chuỗi kiểm chứng và điểm ra quyết định
+## 3. Verification Chain and Decision Points
 
 ```mermaid
 flowchart TD
-    A["Bản phát hành được duyệt\n+ tiêu chí chấp nhận"] --> B["Kiểm tra artifact\n+ môi trường đích"]
-    B --> C{"Đủ điều kiện deploy?"}
-    C -->|Không| X["Chặn / sửa / đánh giá ngoại lệ"]
-    C -->|Có| D["Triển khai có ghi sự kiện"]
-    D --> E["Đọc trạng thái thực tế\n+ kiểm tra phiên bản"]
+    A["Approved release\n+ acceptance criteria"] --> B["Verify artifact\n+ target environment"]
+    B --> C{"Eligible to deploy?"}
+    C -->|No| X["Block / fix / evaluate exception"]
+    C -->|Yes| D["Deploy with event logging"]
+    D --> E["Read actual state\n+ verify version"]
     E --> F["Smoke tests + security probes"]
-    F --> G["Quan sát telemetry\ntrong cửa sổ quy định"]
-    G --> H{"Đạt tiêu chí chấp nhận?"}
-    H -->|Có| I["Chấp nhận / tăng tỷ lệ rollout\n+ lưu bằng chứng"]
-    H -->|Không| J["Dừng rollout, cô lập hoặc rollback"]
-    J --> K["Kiểm chứng sau xử lý\n+ incident/findings"]
-    K --> L["Đóng quyết định khi đủ bằng chứng"]
+    F --> G["Observe telemetry\nwithin defined window"]
+    G --> H{"Acceptance criteria met?"}
+    H -->|Yes| I["Accept / expand rollout\n+ store evidence"]
+    H -->|No| J["Stop rollout, isolate, or roll back"]
+    J --> K["Post-remediation verification\n+ incident/findings"]
+    K --> L["Close decision once evidence suffices"]
 ```
 
-Với triển khai theo từng giai đoạn (canary hoặc blue/green), vòng `E → F → G → H` được lặp lại tại mỗi nấc tăng lưu lượng. Nếu kết quả không rõ ràng vì mất telemetry, điều kiện **không xác định** phải được xử lý riêng; không tự động coi là đạt.
+For staged deployments (canary or blue/green), the `E → F → G → H` loop repeats at each traffic increment. If results are unclear due to telemetry loss, the **unknown** condition must be handled explicitly—never automatically treated as passing.
 
-### Điểm chặn trước và sau deployment
+### Pre- and Post-Deployment Gate Points
 
-**Trước triển khai** cần biết: phạm vi, change/release ID, artifact đã kiểm thử, rủi ro còn lại, quyền triển khai, cấu hình và secret target, chính sách ký/xác minh artifact, kế hoạch rollout/rollback, ngưỡng quan sát và người có trách nhiệm ra quyết định.
+**Pre-deployment** requires knowing: scope, change/release ID, tested artifact, remaining risks, deployment permissions, target configs and secrets, artifact signing/verification policy, rollout/rollback plan, observation thresholds, and accountable decision-makers.
 
-**Sau triển khai** cần xác nhận: phiên bản thực chạy, trạng thái replica/traffic, kiểm tra hành vi nghiệp vụ trọng yếu, kết quả test bảo mật, telemetry trong cửa sổ được định nghĩa, các phát hiện chưa xử lý và quyết định accept/hold/rollback có timestamp.
+**Post-deployment** requires confirming: actual running version, replica/traffic status, key business behavior checks, security test outcomes, telemetry within the defined window, unresolved findings, and timestamped accept/hold/rollback decisions.
 
-Lưu ý: kết quả đạt của một lần kiểm chứng là **có phạm vi và thời điểm**. Cấu hình, lưu lượng và mối đe dọa có thể thay đổi sau đó; vì vậy release assurance cần tích hợp giám sát và kiểm tra drift liên tục.
+Note: a passing verification outcome is **scoped and point-in-time**. Configurations, traffic, and threats can change afterward; hence release assurance must integrate continuous monitoring and drift checks.
 
-## 4. Thiết kế tiêu chí chấp nhận theo rủi ro
+## 4. Designing Risk-Based Acceptance Criteria
 
-Tiêu chí đạt phải cụ thể, kiểm tra được và được xác định **trước khi rollout**. Tránh câu mơ hồ như “ứng dụng ổn định” hay “không có vấn đề bảo mật”.
+Passing criteria must be concrete, testable, and defined **before rollout**. Avoid vague phrasing like “application stable” or “no security issues”.
 
-| Mã | Kiểm soát / mục tiêu | Tiêu chí chấp nhận minh họa | Phản ứng nếu không đạt |
+| Code | Control / Objective | Illustrative Acceptance Criterion | Action If Unmet |
 | --- | --- | --- | --- |
-| `DV-01` | Tính toàn vẹn bản phát hành | Artifact được triển khai truy được đến build đã duyệt; không có khác biệt phiên bản không được cho phép | Chặn promotion hoặc dừng rollout |
-| `DV-02` | Đúng đích | Cluster, tenant/account, namespace, region, service identity và config revision khớp bản chấp thuận | Dừng và điều tra môi trường/định tuyến |
-| `DV-03` | Sẵn sàng | Số instance sẵn sàng đạt mục tiêu; tuyến lưu lượng hoạt động; smoke test nghiệp vụ cốt lõi thành công | Giữ traffic tại bản cũ hoặc rollback |
-| `DV-04` | Authentication / authorization | Người dùng hợp lệ truy cập đúng; người dùng thiếu quyền bị từ chối theo test case | Dừng rollout; đánh giá nghiêm trọng nếu có bypass |
-| `DV-05` | Bảo vệ dữ liệu | Kênh TLS hợp lệ; encryption/config và đường đi dữ liệu tuân control áp dụng | Chặn mở rộng rollout |
-| `DV-06` | Logging / detection | Có event mẫu phù hợp và pipeline xử lý log/alert vận hành đúng | Hold/điều tra, tùy mức ảnh hưởng |
-| `DV-07` | Sức khỏe hệ thống | Chỉ số lỗi/độ trễ/tài nguyên trong ngưỡng đã định cho window và phân khúc traffic | Giữ canary hoặc rollback |
-| `DV-08` | Khả năng phục hồi | Có phương án rollback hoặc forward-fix hợp lệ, nhất là khi thay đổi schema/dữ liệu | Không triển khai nếu thiếu biện pháp kiểm soát đã yêu cầu |
+| `DV-01` | Release integrity | Deployed artifact traces to the approved build; no unauthorized version differences | Block promotion or stop rollout |
+| `DV-02` | Right target | Cluster, tenant/account, namespace, region, service identity, and config revision match approval | Stop and investigate environment/routing |
+| `DV-03` | Readiness | Target ready instances met; traffic routes active; core business smoke tests succeed | Hold traffic on old version or roll back |
+| `DV-04` | Authentication / authorization | Authorized users succeed; unauthorized users denied per test cases | Stop rollout; assess severity if bypass exists |
+| `DV-05` | Data protection | Valid TLS channel; encryption/config and data paths comply with applicable controls | Block rollout expansion |
+| `DV-06` | Logging / detection | Expected sample events present and log/alert pipeline operating properly | Hold/investigate depending on impact |
+| `DV-07` | System health | Error/latency/resource metrics within defined thresholds for window and traffic slice | Hold canary or roll back |
+| `DV-08` | Recoverability | Valid rollback or forward-fix plan exists, especially with schema/data changes | Do not deploy if required controls are missing |
 
-Các giá trị trong bảng là **khung thiết kế**. Ngưỡng cụ thể phải dựa trên SLO, mức độ quan trọng của hệ thống, hành vi lịch sử và lượng lưu lượng đủ để phát hiện hồi quy. Không nên lấy ngưỡng giả định chung áp dụng cho mọi ứng dụng.
+Values in this table are a **design framework**. Exact thresholds must reflect SLOs, system criticality, historical behavior, and sufficient traffic volume to detect regressions. Never copy generic hypothetical thresholds across all applications.
 
-### Ma trận theo cấp độ rủi ro
+### Risk-Tiered Matrix
 
-| Phạm vi thay đổi | Độ sâu kiểm chứng nên cân nhắc |
+| Change Scope | Depth of Verification to Consider |
 | --- | --- |
-| Tài liệu hoặc thành phần tĩnh không ảnh hưởng control | Kiểm tra artifact, routing và smoke test phù hợp |
-| API thông thường | Thêm kiểm tra chức năng, authn/authz ở các đường đi bị ảnh hưởng và telemetry |
-| IAM, secrets, firewall, TLS hoặc luồng dữ liệu nhạy cảm | Kiểm tra quyền hiệu lực, ca từ chối, cấu hình thực tế, sự kiện audit và phê duyệt theo chính sách |
-| Thay đổi schema, migration, lưu trữ hoặc khôi phục | Kiểm tra tương thích dữ liệu, độ toàn vẹn, tính khả hồi và kế hoạch forward-fix |
-| Nền tảng trọng yếu hoặc phát hành diện rộng | Staged rollout, canary analysis, rollback exercise, quan sát lâu hơn hoặc phê duyệt tăng cường |
+| Docs or static components not affecting controls | Check artifact, routing, and appropriate smoke tests |
+| Standard APIs | Add functional, affected-path authn/authz, and telemetry checks |
+| IAM, secrets, firewalls, TLS, or sensitive data flows | Verify effective permissions, deny cases, live config, audit events, and policy approvals |
+| Schema, migration, storage, or recovery changes | Verify data compatibility, integrity, reversibility, and forward-fix plans |
+| Critical platforms or broad releases | Staged rollout, canary analysis, rollback exercise, longer observation, or enhanced approvals |
 
-## 5. Kiểm chứng danh tính artifact và nguồn gốc
+## 5. Verifying Artifact Identity and Provenance
 
-Không nên chỉ kiểm tra tag như `v2.4.1` hoặc `latest` vì tag trong nhiều registry có thể trỏ sang nội dung khác. Khi phát hành container, nên ghi nhận digest bất biến mà pipeline đã cho phép và kiểm tra quan hệ giữa artifact đó với thứ đang thực thi.
+Do not check only tags such as `v2.4.1` or `latest`, because tags in many registries can repoint to different contents. When releasing containers, record the immutable digest authorized by the pipeline and verify the link between that artifact and what is executing.
 
-Các bước kiểm chứng điển hình:
+Typical verification steps:
 
-1. Từ `release_id` tìm commit/revision, CI build run, kết quả test, artifact ID/digest và phê duyệt tương ứng.
-2. Xác minh artifact được lấy từ registry/repository được tin cậy; nếu chính sách yêu cầu thì kiểm chữ ký và attestations đối với trust root đúng.
-3. Đối chiếu manifest được triển khai với bản được chấp thuận; xác nhận cấu hình đích và danh tính triển khai.
-4. Đọc lại workload ở runtime để xác định image/config revision thực sự đang chạy, kể cả container phụ trợ nếu nằm trong phạm vi.
-5. Kiểm tra biến thể triển khai: digest của manifest multi-architecture và digest của image platform cụ thể có thể khác nhau; việc so khớp phải hiểu quan hệ giữa chúng, không kết luận sai chỉ vì hai chuỗi digest khác loại.
+1. From `release_id`, trace commit/revision, CI build run, test results, artifact ID/digest, and corresponding approval.
+2. Verify the artifact came from a trusted registry/repository; if policy requires, validate signatures and attestations against the right trust root.
+3. Reconcile the deployed manifest against the approved version; confirm target config and deployment identity.
+4. Read back the workload at runtime to determine the actual running image/config revision, including sidecar/init containers if in scope.
+5. Account for deployment variants: a multi-architecture manifest list digest and a specific platform image digest can differ; matching logic must understand their relationship rather than misflagging different digest types.
 
-**Integrity**, **provenance** và **runtime correctness** là ba thuộc tính khác nhau. Hash không chứng minh artifact được xây dựng từ nguồn đáng tin; chữ ký không chứng minh không có lỗ hổng; xác minh nguồn gốc không chứng minh cấu hình production đang chạy an toàn. Các bằng chứng cần bổ sung cho nhau.
+**Integrity**, **provenance**, and **runtime correctness** are three distinct properties. A hash does not prove the artifact was built from a trusted source; a signature does not prove zero vulnerabilities; provenance verification does not prove live production configuration is secure. Evidence layers complement one another.
 
-Ví dụ dạng bản ghi chấp thuận phát hành (giá trị định danh chỉ minh họa):
+Example release approval record (identifiers are illustrative only):
 
 ```yaml
 release_id: REL-2026-0112
@@ -128,7 +128,7 @@ approved:
   source_commit: "e1f2a3b4c5d6"
   build_run: "ci-18760"
   artifact: "registry.example.local/payments-api"
-  artifact_digest: "sha256:<digest-that>"
+  artifact_digest: "sha256:<real-digest>"
   configuration_revision: "cfg-73"
   policy_bundle_revision: "sec-policy-18"
 verification_plan:
@@ -138,86 +138,86 @@ verification_plan:
   decision_owner: release-duty-owner
 ```
 
-`<digest-that>` là placeholder, không phải giá trị băm hợp lệ. Hệ thống triển khai thực tế phải ghi digest thật và lưu record có kiểm soát sửa đổi.
+`<real-digest>` is a placeholder, not a valid hash value. Real deployment systems must record real digests and store records with change protection.
 
-### Những lỗi đối chiếu cần phát hiện
+### Reconciliation Failures to Detect
 
-- Test chạy trên commit A, artifact được build từ commit B.
-- Admission policy xác minh artifact X, nhưng runtime đang chạy artifact Y do một lượt cập nhật khác.
-- Bản release đã duyệt target ở namespace A, deployment lại hướng tới namespace B.
-- Secrets/config qua side channel thay đổi sau khi image được kiểm thử mà không có chứng cứ đánh giá tương ứng.
-- Deployment đã thành công nhưng một tập instance cũ hoặc một region chưa chuyển sang phiên bản mong đợi.
+- Tests ran on commit A; artifact was built from commit B.
+- Admission policy verified artifact X, yet runtime executes artifact Y due to another update.
+- Release was approved for namespace A, yet deployment targeted namespace B.
+- Side-channel secrets/configs changed after the image was tested without corresponding re-evaluation evidence.
+- Deployment succeeded, yet a subset of old instances or one region failed to transition to the expected version.
 
-## 6. Ví dụ: xác minh triển khai API trên Kubernetes
+## 6. Example: Verifying an API Deployment on Kubernetes
 
-Giả sử `payments-api` triển khai với Deployment, Service và Ingress/Gateway trong namespace `payments`. Mục tiêu là xác nhận bản có digest đã duyệt chạy trên đúng môi trường, không vô tình mở endpoint quản trị và không làm mất audit logging.
+Suppose `payments-api` deploys via a Deployment, Service, and Ingress/Gateway in namespace `payments`. The goal is to confirm the approved digest runs in the right environment, did not accidentally expose admin endpoints, and preserved audit logging.
 
-Đây là các câu lệnh **đọc trạng thái**, cần dùng kube-context/namespace đã kiểm tra trước. Chúng là một phần kiểm chứng và không tự tạo ra quyết định assurance.
+These are **read-only state inspection** commands; verify kube-context and namespace beforehand. They are part of verification and do not by themselves generate an assurance decision.
 
 ```bash
-# Xác nhận đang thao tác trên cụm mong đợi.
+# Confirm operating against the intended cluster.
 kubectl config current-context
 
-# Xem rollout và trạng thái Deployment/Pod.
+# Inspect rollout and Deployment/Pod status.
 kubectl --context prod-cluster -n payments rollout status   deployment/payments-api --timeout=300s
 
 kubectl --context prod-cluster -n payments get deployment payments-api -o wide
 kubectl --context prod-cluster -n payments get pods -l app=payments-api -o wide
 
-# Đọc manifest đang áp dụng và image của các container trong Pod template.
+# Read applied manifest and container images in the Pod template.
 kubectl --context prod-cluster -n payments get deployment payments-api   -o jsonpath='{.spec.template.spec.containers[*].image}'
 
-# Đọc imageID mà runtime thực sự ghi nhận ở các Pod đã chọn.
+# Read the actual imageID reported by the runtime on selected Pods.
 kubectl --context prod-cluster -n payments get pods -l app=payments-api   -o jsonpath='{range .items[*]}{.metadata.name}{"\t"}{range .status.containerStatuses[*]}{.name}{"="}{.imageID}{" "}{end}{"\n"}{end}'
 ```
 
-`prod-cluster`, namespace, label và tên workload là giả định. Lệnh `rollout status` cho biết tiến triển rollout theo logic controller, **không chứng minh đạt test bảo mật**. Nhãn `app=payments-api` cần được xác nhận là lựa chọn đúng và đầy đủ; nếu thiếu pod ở một zone hoặc một phiên bản cũ, phải khảo sát thêm selector, ReplicaSet và trạng thái Service/EndpointSlice. Các lệnh này cần chạy với danh tính có quyền đọc phù hợp.
+`prod-cluster`, namespace, labels, and workload names are hypothetical. `rollout status` reports controller rollout progress, **not passing security tests**. Confirm that the label `app=payments-api` selects the complete, accurate workload set; if a zone lacks pods or an old version lingers, also check selectors, ReplicaSets, Services, and EndpointSlices. Run these commands using an identity with appropriate read permissions.
 
-### Kiểm tra readiness và tuyến lưu lượng
+### Checking Readiness and Traffic Routing
 
-Trong hệ phân tán, chỉ đọc Pod là chưa đủ. Cần đối chiếu Service selector, EndpointSlice, Gateway/Ingress và thực tế yêu cầu được định tuyến đến phiên bản nào. Nếu triển khai canary, kiểm tra cả nhóm stable và nhóm canary cùng tỷ lệ traffic kỳ vọng.
+In distributed systems, reading Pods alone is insufficient. Cross-check Service selectors, EndpointSlices, Gateway/Ingress, and where requests actually route. For canary deployments, inspect both stable and canary cohorts along with expected traffic splits.
 
-Một ví dụ smoke test bằng HTTPS đến địa chỉ được phép kiểm thử:
+An HTTPS smoke test example targeting an authorized test endpoint:
 
 ```bash
-# Chỉ chạy với endpoint được phép kiểm thử.
+# Run only against authorized test endpoints.
 curl --fail --silent --show-error   --connect-timeout 5 --max-time 15   https://payments.example.test/health/ready
 
-# Kiểm chứng endpoint không tiết lộ nội dung khi chưa được xác thực.
-# Lưu status code; kết quả kỳ vọng phụ thuộc hợp đồng API.
+# Verify endpoint does not disclose content when unauthenticated.
+# Capture status code; expected result depends on API contract.
 curl --silent --show-error --output /dev/null   --write-out '%{http_code}\n'   --connect-timeout 5 --max-time 15   https://payments.example.test/api/internal/reports
 ```
 
-Đường dẫn ví dụ chỉ là placeholder. `/health/ready` thường chỉ phản ánh tập điều kiện readiness được lập trình; cần định nghĩa rõ liệu nó có kiểm tra dependency quan trọng không. Status `401` hay `403` của endpoint nội bộ phụ thuộc cơ chế bảo vệ; nếu một reverse proxy trả lỗi chung, vẫn phải kiểm tra rằng dữ liệu nhạy cảm **không được trả về** và danh tính có quyền vẫn thực hiện đúng hành vi.
+Example URLs are placeholders. `/health/ready` typically reflects only programmed readiness checks; clearly define whether it checks critical dependencies. Returning `401` or `403` on an internal endpoint depends on the protection mechanism; if a reverse proxy returns a generic error, still verify that sensitive data **is not returned** and authorized identities operate properly.
 
-### Kiểm tra security controls sau triển khai
+### Post-Deployment Security Control Checks
 
-| Kiểm soát | Cách xác minh thực tế | Giới hạn cần hiểu |
+| Control | Practical Verification Method | Limitations to Understand |
 | --- | --- | --- |
-| Authn | Thử với token/tài khoản thử nghiệm hợp lệ và không hợp lệ | Không dùng secret hoặc token thật trong bằng chứng công khai |
-| Authz | Với principal thử nghiệm, kiểm tra cả thao tác được phép và bị cấm | Một `403` đơn lẻ không chứng minh tất cả role/tenant |
-| TLS | Kiểm tra hostname, chuỗi chứng chỉ, hiệu lực và chính sách TLS tại endpoint | TLS ở load balancer không chứng minh mã hóa chặng phía sau |
-| Network policy | Đọc lại rule và thử kết nối được phép/bị cấm trong môi trường được cho phép | Rule tồn tại không chứng minh CNI thi hành đúng |
-| Secrets | Xác nhận secret reference/version, quyền gắn secret và lỗi truy cập | Không in giá trị secret vào log hoặc báo cáo |
-| Audit / detection | Sinh sự kiện kiểm thử an toàn, xác nhận ingestion/correlation và cảnh báo | Sự kiện không xuất hiện có thể do độ trễ pipeline; cần timeout rõ |
-| Workload identity | Đọc service account/role thực tế và kiểm tra quyền hiệu lực cần thiết | Tên service account đúng chưa chứng minh không có quyền thừa |
-| Admission/runtime policies | Kiểm tra revision policy đã áp dụng và kết quả đánh giá/ràng buộc | Đã có policy không đồng nghĩa áp dụng được cho mọi workload |
+| Authn | Probe with valid and invalid test tokens/accounts | Never put real secrets or tokens in public evidence |
+| Authz | With test principals, verify both allowed and forbidden actions | A single `403` does not prove all roles/tenants |
+| TLS | Verify hostname, certificate chain, validity, and TLS policy at endpoint | TLS termination at LB does not prove backend-hop encryption |
+| Network policy | Read back rules and test allowed/blocked connections in authorized scope | Rule existence does not prove CNI enforcement |
+| Secrets | Confirm secret reference/version, mount permissions, and access-denied paths | Never print secret values into logs or reports |
+| Audit / detection | Emit safe test event; confirm ingestion/correlation and alerting | Missing event may reflect pipeline lag; set explicit timeouts |
+| Workload identity | Inspect live service account/roles and check effective permissions needed | Right service account name does not guarantee no excess privileges |
+| Admission/runtime policies | Check applied policy revision and evaluation/constraint results | Policy presence does not prove coverage of every workload |
 
-Với hệ thống xử lý thanh toán, cần bảo đảm test không tạo giao dịch tài chính ngoài ý muốn. Có thể dùng synthetic tenant, sandbox account hoặc lệnh kiểm tra chỉ đọc và gắn nhãn rõ ràng; tuyệt đối tránh biến test assurance thành thao tác nghiệp vụ không được phép.
+In payment systems, ensure tests do not generate unintended financial transactions. Use synthetic tenants, sandbox accounts, or clearly tagged read-only probes; never turn assurance testing into unauthorized business operations.
 
-## 7. Quan sát sau triển khai và quyết định canary
+## 7. Post-Deployment Observation and Canary Decisions
 
-Ở hệ thống có lưu lượng cao, lỗi bảo mật hoặc tính sẵn sàng đôi khi chỉ xuất hiện khi một phần traffic thực đi qua phiên bản mới. **Post-deploy observation** bổ sung góc nhìn đó nhưng phải có khung đo được xác định trước.
+In high-traffic systems, security or availability flaws sometimes appear only when live traffic hits the new version. **Post-deploy observation** adds that visibility, provided a pre-defined measurement framework exists.
 
-Theo dõi tối thiểu thường bao gồm:
+Minimum monitoring typically covers:
 
-- **Sức khỏe dịch vụ:** tỷ lệ 5xx, timeout, độ trễ theo percentile phù hợp, saturation và crash/restart.
-- **Chất lượng nghiệp vụ:** tỷ lệ giao dịch thất bại, lỗi validation, mất tính năng chính hoặc chênh lệch kết quả.
-- **Tín hiệu bảo mật:** xác thực thất bại bất thường, tăng lỗi `AccessDenied`, vi phạm policy, sự kiện secret access, lỗi TLS, cảnh báo từ WAF/IDS/SIEM.
-- **Tình trạng giám sát:** logging/metrics/tracing có còn gửi dữ liệu đủ và đúng tag phiên bản, route, môi trường không.
-- **So sánh phiên bản:** canary so với stable trên traffic mix tương đồng, xét cả quy mô mẫu và xu hướng nền.
+- **Service health:** 5xx rate, timeouts, appropriate latency percentiles, saturation, and crashes/restarts.
+- **Business quality:** transaction failure rates, validation errors, loss of key functions, or output discrepancies.
+- **Security signals:** anomalous authentication failures, spikes in `AccessDenied`, policy violations, secret access events, TLS errors, WAF/IDS/SIEM alerts.
+- **Monitoring health:** whether logging/metrics/tracing continue delivering complete data tagged accurately with version, route, and environment.
+- **Version comparison:** canary vs. stable under comparable traffic mixes, accounting for sample size and background trends.
 
-Ví dụ một kế hoạch canary minh họa, **không phải ngưỡng khuyến nghị phổ quát**:
+An illustrative canary plan (**not a universal recommended threshold**):
 
 ```yaml
 rollout:
@@ -241,55 +241,55 @@ rollout:
 on_failed_gate: hold_and_decide
 ```
 
-Ở từng giai đoạn, người hoặc hệ thống có thẩm quyền phải ghi rõ kết quả **pass / fail / unknown**. Nếu traffic canary rất ít, thiếu tín hiệu không nên bị diễn giải thành tỷ lệ lỗi bằng 0. Cửa sổ quan sát phải đủ cho các luồng ít dùng hoặc tác vụ bất đồng bộ; có thể cần synthetic traffic hoặc giám sát kéo dài.
+At each stage, an authorized person or system must record **pass / fail / unknown**. When canary traffic is very low, absence of error signals must not be interpreted as a zero error rate. Observation windows must span infrequent flows or async jobs; synthetic traffic or extended monitoring may be required.
 
-Một quyết định tốt xem đồng thời bằng chứng kỹ thuật và rủi ro: một negative authz test thất bại thường nghiêm trọng hơn một dao động latency nhỏ dù cả hai xuất hiện trong cùng dashboard. Việc tiếp tục triển khai khi một chỉ báo không rõ cần có quy tắc và thẩm quyền rõ ràng, không mặc định chấp nhận.
+Sound decisions weigh both technical evidence and risk: a failing negative authz test is usually far graver than a minor latency blip even if both sit on the same dashboard. Advancing rollout when an indicator is unknown requires explicit rules and authority, never default acceptance.
 
-## 8. Xử lý lỗi, rollback và kiểm chứng sau khôi phục
+## 8. Handling Failures, Rollback, and Post-Recovery Verification
 
-Khi gate không đạt, không nên chỉ ra lệnh `rollback` rồi đóng hồ sơ. Cần giữ log/bằng chứng nguyên trạng, đánh giá phạm vi ảnh hưởng và kiểm tra rằng dịch vụ **đã quay về trạng thái bảo mật chấp nhận được**.
+When a gate fails, do not simply run `rollback` and close the ticket. Preserve logs/evidence intact, assess impact scope, and verify the service **returned to an acceptable security state**.
 
-Các lựa chọn thường có:
+Common options:
 
-| Phát hiện | Hành động phù hợp để xem xét | Kiểm chứng tiếp theo |
+| Finding | Action to Consider | Follow-Up Verification |
 | --- | --- | --- |
-| Digest bản chạy không khớp bản duyệt | Dừng promotion, cô lập phiên bản nghi vấn | Xác minh nguồn artifact, quyền triển khai, trạng thái của từng instance |
-| Positive smoke test thất bại | Giữ traffic ở stable, sửa hoặc rollback | Chạy lại kiểm tra chức năng và phụ thuộc |
-| Negative authz test thất bại, nguy cơ truy cập trái phép | Dừng/giảm traffic, cô lập đường vào, incident theo mức độ | Đọc quyền hiệu lực và xác minh hành vi bị cấm đã được chặn |
-| Logging/security alerts bị gián đoạn | Hold theo policy; khôi phục telemetry | Xác nhận event được ghi và nhận ở pipeline đích |
-| Database migration không tương thích | Áp dụng kế hoạch phục hồi hoặc forward-fix đã chuẩn bị | Kiểm tra tính toàn vẹn, đọc/ghi, phiên bản schema và dữ liệu |
-| Không có dữ liệu observability đáng tin | Hold, khôi phục hệ thống đo lường | Chạy lại cửa sổ quan sát với nguồn telemetry hợp lệ |
+| Running digest mismatches approved build | Stop promotion; isolate suspect version | Verify artifact source, deploy permissions, and every instance's state |
+| Positive smoke test fails | Hold traffic on stable; fix or roll back | Rerun functional and dependency checks |
+| Negative authz test fails; unauthorized access risk | Stop/reduce traffic; isolate entry path; open incident per severity | Read effective permissions and verify prohibited access is blocked |
+| Logging/security alerts disrupted | Hold per policy; restore telemetry | Confirm events are logged and received at target pipeline |
+| Incompatible database migration | Execute prepared recovery or forward-fix plan | Verify integrity, read/write behavior, schema version, and data |
+| No reliable observability data | Hold; restore measurement systems | Re-run observation window with valid telemetry sources |
 
-**Rollback không luôn an toàn hoặc khả thi.** Một ứng dụng có thể quay về image cũ nhưng dữ liệu đã biến đổi, message trong queue đã thay đổi format hoặc schema đã tiến lên. Với migration không đảo ngược, quy trình phải xác định sẵn backward compatibility, khôi phục từ backup/snapshot và khả năng forward-fix. Không thực hiện rollback dữ liệu ngoài kế hoạch phục hồi có phê duyệt.
+**Rollback is not always safe or possible.** An application may revert to an old image while data was mutated, queued messages changed format, or the schema moved forward. For irreversible migrations, processes must define backward compatibility, snapshot/backup restore, and forward-fix paths in advance. Never execute ad-hoc data rollbacks outside an approved recovery plan.
 
-Sau rollback cần kiểm tra: image/config revision thực tế, routing, chức năng chính, authn/authz, trạng thái log/audit và khả năng phục vụ traffic. Tạo liên kết đến incident/finding, quyết định rollback, thời gian bắt đầu–kết thúc, phạm vi khách hàng và lý do chưa chấp nhận release.
+Post-rollback, verify: actual image/config revision, routing, core functionality, authn/authz, log/audit health, and traffic-serving capacity. Link to incident/finding records, rollback decision, start–end timestamps, customer impact, and why the release was not accepted.
 
-### Ví dụ chuỗi xử lý một thất bại
+### Example Failure-Handling Sequence
 
-Phiên bản canary trả `200` cho request không được phép vào endpoint quản trị. Đây là dấu hiệu cần ưu tiên kiểm tra quyền truy cập thực sự, không thể bỏ qua chỉ vì `rollout status` và latency đều tốt.
+A canary returns `200` for an unauthorized request to an admin endpoint. This demands prioritizing live access verification rather than ignoring it because `rollout status` and latency look green.
 
-1. Dừng tăng canary, thu giữ bằng chứng test (không chứa token nhạy cảm), phiên bản và time range.
-2. Giảm hoặc chặn đường traffic tới phiên bản bị ảnh hưởng theo runbook đã phê duyệt.
-3. Kiểm chứng lại đường truy cập từ principal thử nghiệm và trạng thái authz của phiên bản stable.
-4. Điều tra change liên quan: policy, feature flag, gateway config, code path, cache hoặc identity mapping.
-5. Ghi phát hiện, người ra quyết định và yêu cầu xác minh lại trước lần triển khai tiếp theo.
+1. Halt canary expansion; capture test evidence (scrubbing sensitive tokens), version, and time range.
+2. Reduce or block traffic to the affected version per approved runbook.
+3. Re-verify access paths from the test principal and authz behavior on the stable version.
+4. Investigate related changes: policy, feature flags, gateway config, code paths, caches, or identity mappings.
+5. Record the finding, decision-maker, and re-verification requirement before the next deployment attempt.
 
-## 9. Bằng chứng có thể kiểm toán: từ release đến runtime
+## 9. Auditable Evidence: From Release to Runtime
 
-Mỗi lần kiểm chứng nên tạo bản ghi có ngữ cảnh bất biến hoặc có lịch sử sửa đáng tin cậy. Thiếu một trong các định danh quan trọng có thể làm đứt chuỗi chứng cứ khi cần audit.
+Every verification should generate an immutable or reliably version-tracked contextual record. Missing a key identifier breaks the evidence chain during audits.
 
-| Nhóm trường | Nội dung |
+| Field Group | Content |
 | --- | --- |
-| Phạm vi | Release/change ID, service, owner, môi trường, cluster/account, vùng và thời điểm |
-| Bản phát hành | Source commit, build run, artifact digest, SBOM/attestation ID khi áp dụng |
-| Kiểm soát | Control IDs, phiên bản test plan và security policy, rủi ro/ngoại lệ liên quan |
-| Thao tác | Deployment run ID, actor/service identity, sự kiện audit, thời gian từng stage |
-| Trạng thái quan sát | Image/config revision đọc từ đích, số phiên bản đang chạy, trạng thái traffic |
-| Kiểm tra | Test run ID, input phạm vi an toàn, kỳ vọng, kết quả, telemetry links/snapshots |
-| Quyết định | Pass/fail/unknown, gate bị ảnh hưởng, người/phần mềm quyết định, lý do |
-| Hậu kiểm | Thời gian chấp nhận cuối cùng, hold/rollback, incident/finding, người chịu trách nhiệm |
+| Scope | Release/change ID, service, owner, environment, cluster/account, region, and timestamp |
+| Release artifact | Source commit, build run, artifact digest, SBOM/attestation ID when applicable |
+| Controls | Control IDs, test plan and security policy revisions, linked risks/exceptions |
+| Execution | Deployment run ID, actor/service identity, audit events, per-stage timestamps |
+| Observed state | Image/config revision read from target, running instance count, traffic state |
+| Checks | Test run ID, safe-scope inputs, expectations, outcomes, telemetry links/snapshots |
+| Decision | Pass/fail/unknown, impacted gates, human/software decision-maker, rationale |
+| Post-check | Final acceptance time, hold/rollback, incident/finding, accountable owner |
 
-Ví dụ gói kết quả dạng JSON để hệ thống release automation hoặc kiểm toán tiêu thụ:
+Example JSON result bundle for release automation or audit consumption:
 
 ```json
 {
@@ -306,32 +306,32 @@ Ví dụ gói kết quả dạng JSON để hệ thống release automation ho�
     {"id": "DV-06", "result": "unknown", "evidence_id": "audit-ingestion-71"}
   ],
   "decision": "hold",
-  "reason": "Khong du bang chung nhan su kien audit trong cua so quan sat",
+  "reason": "Insufficient evidence of audit event receipt within the observation window",
   "decision_owner": "release-duty-owner"
 }
 ```
 
-Các digest `<approved>` và `<observed>` là placeholder. Để lưu chứng cứ thật, bản ghi phải chứa định danh hiện vật hợp lệ hoặc tham chiếu có kiểm chứng tới chúng. Ví dụ minh họa `DV-06 = unknown` dẫn tới **hold**, không tự động quy thành `pass`.
+Digests `<approved>` and `<observed>` are placeholders. Real evidence records must contain valid artifact identifiers or verifiable references to them. In the example, `DV-06 = unknown` drives **hold**, rather than auto-converting to `pass`.
 
-### Nguyên tắc lưu trữ bằng chứng
+### Evidence Retention Principles
 
-- Ghi timestamp rõ múi giờ (ví dụ UTC), target, loại probe và phạm vi quyền của principal thử nghiệm.
-- Lưu report theo run ID và phiên bản test; tránh chỉ link đến dashboard động không có snapshot/time range.
-- Bảo vệ kết quả khỏi chỉnh sửa trái phép: phân quyền, audit trail, retention và checksum/chữ ký khi chính sách yêu cầu.
-- Không đưa token, secret, nội dung giao dịch thật, dữ liệu cá nhân hoặc dữ liệu nhạy cảm khác vào log tổng hợp.
-- Kết nối bằng chứng từ control/risk → release approval → artifact → deployment → runtime → verification result → quyết định cuối cùng.
+- Record explicit timezone timestamps (e.g., UTC), targets, probe types, and test principal permission scope.
+- Save reports by run ID and test version; avoid linking solely to live dashboards lacking snapshots/time ranges.
+- Protect results against unauthorized edits: access control, audit trails, retention, and checksums/signatures where policy requires.
+- Exclude tokens, secrets, real transaction contents, personal data, or sensitive data from summary logs.
+- Connect evidence from control/risk → release approval → artifact → deployment → runtime → verification outcome → final decision.
 
-Nơi lưu bằng chứng và thời hạn giữ lại phụ thuộc vào phân loại dữ liệu, chính sách nội bộ và nghĩa vụ pháp lý; không áp dụng một thời hạn mặc định cho mọi tổ chức.
+Storage locations and retention periods depend on data classification, internal policy, and legal obligations; do not apply one default retention period across all organizations.
 
-## 10. Tổ chức verification tự động trong pipeline
+## 10. Organizing Automated Verification in the Pipeline
 
-Mục tiêu tự động hóa là giảm việc thu gom chứng cứ bằng tay và áp dụng nhất quán các gate. Cần phân biệt ba nhóm:
+Automation aims to reduce manual evidence gathering and apply gates consistently. Distinguish three groups:
 
-- **Static/pre-deployment:** policy-as-code, signature/provenance verification, SBOM/vulnerability checks, xét duyệt promotion.
-- **Runtime/post-deployment:** đối chiếu image và config đang chạy, smoke/security tests, read-back IAM/network, kiểm tra log ingestion.
-- **Observation/continuous:** canary comparison, SLO indicators, drift detection, cảnh báo audit hoặc cấu hình mới bị thay đổi ngoài quy trình.
+- **Static/pre-deployment:** policy-as-code, signature/provenance verification, SBOM/vulnerability checks, promotion approvals.
+- **Runtime/post-deployment:** live image and config comparison, smoke/security tests, IAM/network readback, log ingestion checks.
+- **Observation/continuous:** canary comparisons, SLO indicators, drift detection, alerts on out-of-band configuration changes.
 
-Giả mã dưới đây tập trung vào logic quyết định; không phụ thuộc một công cụ CI/CD nhất định:
+The pseudocode below focuses on decision logic, independent of any specific CI/CD tool:
 
 ```text
 verify_release(release, target):
@@ -366,76 +366,76 @@ verify_release(release, target):
     return ACCEPTED
 ```
 
-`trusted_artifact`, `approved` và `verify_artifact_mapping` phải được định nghĩa theo chính sách thật; giả mã không tạo chứng cứ nếu các phép kiểm tra chỉ trả một boolean không có ID và dữ liệu nguồn.
+`trusted_artifact`, `approved`, and `verify_artifact_mapping` must be defined per actual policy; pseudocode provides no evidence if checks merely return booleans stripped of IDs and source records.
 
-### Vai trò và trách nhiệm
+### Roles and Responsibilities
 
-| Vai trò | Trách nhiệm điển hình |
+| Role | Typical Responsibility |
 | --- | --- |
-| Release owner | Chịu trách nhiệm phạm vi, quyết định chấp nhận và truyền đạt trạng thái release |
-| Dev / service owner | Xác nhận hành vi nghiệp vụ, test cases, khả năng tương thích và cách khắc phục |
-| SRE / platform | Triển khai, kiểm tra runtime, traffic, telemetry, rollback và khả năng phục hồi |
-| Security assurance | Định nghĩa control-specific gates, xem bằng chứng bảo mật, xử lý ngoại lệ/phát hiện |
-| Independent approver / auditor (khi cần) | Kiểm tra nguồn gốc và mức độ đầy đủ chứng cứ, phân tách trách nhiệm theo rủi ro |
+| Release owner | Owns scope, acceptance decisions, and communicating release status |
+| Dev / service owner | Confirms business behavior, test cases, compatibility, and fixes |
+| SRE / platform | Executes deployment, runtime checks, traffic, telemetry, rollback, and recovery |
+| Security assurance | Defines control-specific gates, reviews security evidence, handles exceptions/findings |
+| Independent approver / auditor (when needed) | Verifies evidence origin and sufficiency; provides risk-appropriate segregation of duties |
 
-Việc phân công chính xác phụ thuộc quy mô tổ chức và mức rủi ro. Với hệ thống trọng yếu, một người tạo thay đổi, tự duyệt, tự triển khai và tự xác nhận có thể không đáp ứng yêu cầu phân tách nhiệm vụ.
+Exact assignments depend on organizational size and risk level. For critical systems, having one person author, approve, deploy, and verify a change fails segregation-of-duties expectations.
 
-## 11. Các lỗi thường gặp
+## 11. Common Mistakes
 
-| Cách làm thiếu chính xác | Rủi ro | Cách khắc phục |
+| Flawed Practice | Risk | Remedy |
 | --- | --- | --- |
-| Dựa duy nhất vào trạng thái pipeline xanh | Không phát hiện traffic chưa chuyển, runtime drift hoặc control lỗi | Đọc lại trạng thái thực và chạy probe theo tiêu chí |
-| So sánh tên tag thay vì đúng artifact | Tag bị thay đổi hoặc triển khai bản khác | Dùng digest/provenance và mapping tới runtime |
-| Chỉ test ở staging rồi coi production tương đương | Quyền, secret, routing hoặc policy production khác | Kiểm tra riêng trạng thái và hành vi ở target |
-| Chỉ chạy happy-path smoke test | Không phát hiện lỗ hổng authz hoặc logging bị tắt | Thêm negative probes, test kiểm soát bảo mật trọng yếu |
-| Tất cả gate chỉ có hai trạng thái pass/fail | Mất telemetry được coi là pass | Có trạng thái unknown và quy tắc hold rõ |
-| Quan sát quá ngắn, dữ liệu canary không đủ | Bỏ sót lỗi tải cao, truy vấn hiếm, task nền | Định nghĩa cửa sổ, cỡ mẫu và synthetic probes phù hợp |
-| Rollback xong mặc định coi là phục hồi | Runtime/traffic/schema có thể chưa trở về an toàn | Chạy hậu kiểm sau khôi phục và ghi quyết định |
-| Evidence chỉ có URL dashboard hiện tại | Không tái dựng được chứng cứ tại thời điểm phát hành | Chốt time range, report run, snapshot và immutable IDs |
+| Relying solely on green pipeline status | Misses unrouted traffic, runtime drift, or failed controls | Read back live state and run criteria-based probes |
+| Comparing tag names instead of exact artifacts | Tag repointed or wrong build deployed | Use digests/provenance mapped to runtime |
+| Testing only in staging and assuming production parity | Production permissions, secrets, routing, or policies differ | Inspect live target state and behavior separately |
+| Running only happy-path smoke tests | Misses authz flaws or disabled logging | Add negative probes and key security-control tests |
+| Making every gate binary pass/fail | Lost telemetry gets treated as pass | Include `unknown` status and explicit hold rules |
+| Too-short observation, insufficient canary data | Misses high-load bugs, rare queries, background tasks | Set suitable windows, sample sizes, and synthetic probes |
+| Assuming rollback completes recovery | Runtime/traffic/schema may not return safely | Run post-recovery checks and record decision |
+| Evidence consists only of a live dashboard URL | Cannot reconstruct point-in-time release proof | Lock time range, report run, snapshots, and immutable IDs |
 
-## 12. Tình huống thực hành và câu hỏi tự đánh giá
+## 12. Practice Scenarios and Self-Assessment Questions
 
-### Bài tập 1 — “Deploy succeeded” nhưng chưa đạt assurance
+### Exercise 1 — “Deploy Succeeded” Yet Assurance Fails
 
-Pipeline báo Deployment `payments-api` thành công, pod Ready 100%. Sau deploy, bài kiểm tra request không có quyền với `/api/internal/reports` lại nhận dữ liệu dù hệ thống đáng lẽ phải trả lỗi từ chối.
+The pipeline reports `payments-api` Deployment succeeded with 100% pods Ready. Post-deploy, an unauthorized probe to `/api/internal/reports` receives data when the system should have denied access.
 
-**Câu hỏi:** Có thể xác nhận release đạt không? Cần làm gì trước tiên và lưu những bằng chứng nào?
+**Question:** Can the release be accepted? What must happen first and which evidence should be preserved?
 
-*Gợi ý:* Không chấp nhận. Dừng promotion/giảm traffic và xử lý theo mức độ rủi ro; lưu release/commit/digest, target, test principal, kết quả truy cập được ẩn dữ liệu nhạy cảm, gateway/authz config, thời điểm, quyết định và hậu kiểm sau xử lý.
+*Hint:* Do not accept. Halt promotion / reduce traffic and respond per severity; save release/commit/digest, target, test principal, redacted access output, gateway/authz config, timestamps, decision, and post-remediation verification.
 
-### Bài tập 2 — Artifact đúng nhưng môi trường lệch
+### Exercise 2 — Right Artifact, Drifted Environment
 
-Artifact digest tại runtime khớp bản được duyệt, nhưng `cfg-73` chỉ được áp dụng ở một vùng; vùng còn lại vẫn dùng `cfg-72`. Các smoke test tổng thể đều pass.
+Runtime artifact digest matches the approved build, yet `cfg-73` applied to only one region while the second region still runs `cfg-72`. Overall smoke tests pass.
 
-**Câu hỏi:** Kiểm chứng đã đủ chưa?
+**Question:** Is verification complete?
 
-*Gợi ý:* Chưa. Cần đánh giá tác động cấu hình, kiểm tra từng vùng và tuyến traffic; so sánh với baseline và test liên quan. Tùy mức rủi ro, giữ rollout, sửa drift hoặc chấp thuận ngoại lệ có hạn trước khi kết luận.
+*Hint:* No. Assess config impact, check each region and traffic route, compare against baseline, and run relevant tests. Depending on risk, hold rollout, fix drift, or approve a time-bound exception before concluding.
 
-### Bài tập 3 — Mất tín hiệu audit khi canary
+### Exercise 3 — Audit Signal Lost During Canary
 
-Canary 5% trong 15 phút có latency ổn định, 5xx không tăng, authz tests đạt nhưng pipeline audit log không hiển thị sự kiện thử nghiệm vì dịch vụ ingestion đang lỗi.
+A 5% canary over 15 minutes shows stable latency, no 5xx increase, and passing authz tests, yet the audit log pipeline misses test events because the ingestion service is down.
 
-**Câu hỏi:** Kết quả gate nên là gì?
+**Question:** What should the gate result be?
 
-*Gợi ý:* Với tiêu chí bắt buộc về logging/detection, kết quả là **unknown** hoặc **fail** theo định nghĩa gate, và rollout cần được giữ; khắc phục telemetry rồi xác nhận sự kiện có mặt trong thời hạn cho phép. Không suy luận log hoạt động chỉ vì ứng dụng không báo lỗi.
+*Hint:* With a mandatory logging/detection criterion, the result is **unknown** or **fail** per gate definition, and rollout must be held; restore telemetry and confirm event arrival within allowed latency. Never infer logging works just because the app threw no errors.
 
-### Bài tập 4 — Rollback và thay đổi dữ liệu
+### Exercise 4 — Rollback and Data Changes
 
-Bản phát hành đã áp dụng migration schema. Sau đó phát hiện hồi quy và muốn đưa binary về phiên bản cũ, nhưng binary cũ không đọc được schema mới.
+A release applied a schema migration. A regression appears and the team wants to revert the binary to the older version, yet the older binary cannot read the new schema.
 
-**Câu hỏi:** Quy trình recovery cần điều chỉnh như thế nào?
+**Question:** How must the recovery process adapt?
 
-*Gợi ý:* Kiểm tra kế hoạch migration/recovery đã duyệt, khả năng backward compatibility, phục hồi dữ liệu/snapshot hoặc forward-fix; xác nhận tính toàn vẹn và hoạt động của ứng dụng sau khắc phục. Không chạy rollback dữ liệu tùy tiện.
+*Hint:* Consult the approved migration/recovery plan for backward compatibility, snapshot/data restoration, or forward-fix options; verify data integrity and application behavior post-remediation. Never run ad-hoc data rollbacks.
 
-### Checklist áp dụng tại dự án
+### Project Application Checklist
 
-- [ ] Release có ID duy nhất, artifact digest và record phê duyệt hợp lệ.
-- [ ] Có tiêu chí kiểm chứng theo rủi ro, được công bố trước khi rollout.
-- [ ] Artifact, config, target và runtime được đối chiếu tại đúng môi trường.
-- [ ] Smoke test chức năng và positive/negative security probes theo control đã chạy.
-- [ ] Telemetry đủ tin cậy trong cửa sổ quan sát; biết xử lý `unknown`.
-- [ ] Mỗi quyết định rollout, hold, rollback hoặc accept có owner và bằng chứng.
-- [ ] Kế hoạch khôi phục và kiểm chứng sau khôi phục đã được xét đến.
-- [ ] Hồ sơ gồm phiên bản, timestamp, test run, trạng thái thực và liên kết control/risk.
+- [ ] Release has a unique ID, artifact digest, and valid approval record.
+- [ ] Risk-based verification criteria are published prior to rollout.
+- [ ] Artifact, config, target, and runtime are reconciled in the exact environment.
+- [ ] Functional smoke tests and control-aligned positive/negative security probes executed.
+- [ ] Telemetry is reliable over the observation window; `unknown` handling is defined.
+- [ ] Every rollout, hold, rollback, or accept decision has an owner and evidence.
+- [ ] Recovery plans and post-recovery checks are accounted for.
+- [ ] Records include versions, timestamps, test runs, observed state, and control/risk links.
 
-**Deployment verification** chỉ có giá trị assurance khi quyết định chấp nhận bản phát hành gắn với bằng chứng của **đúng phiên bản đang chạy, đúng môi trường, đúng hành vi bảo mật và đúng thời điểm**. Làm tốt việc này biến một thông báo triển khai thành một kết luận có thể kiểm tra và phục vụ chương trình security assurance liên tục.
+**Deployment verification** has assurance value only when release acceptance binds to evidence of the **exact running version, exact environment, exact security behavior, and exact timeframe**. Done well, it transforms a deployment notification into an auditable conclusion supporting continuous security assurance.

@@ -1,113 +1,113 @@
-# Đánh dấu entry point
+# Marking Entry Points
 
-Trong module **SECURITY_SECURITY_DESIGN_ATTACK_SURFACE**, bài học này thuộc chương **Thiết kế case study**. Bài học hướng dẫn cách nhận diện và đánh dấu entry point trong kiến trúc, luồng dữ liệu và môi trường vận hành để xác định nơi một tác nhân có thể bắt đầu tương tác với hệ thống. Entry point được mô tả chính xác giúp nhóm lập attack path, đánh giá exposure, xác định trust boundary và chọn vị trí cần kiểm soát hoặc kiểm thử.
+In module **SECURITY_SECURITY_DESIGN_ATTACK_SURFACE**, this lesson belongs to the **Case Study Design** chapter. It teaches how to identify and mark entry points across architectures, data flows, and operating environments to pinpoint where an actor can initiate interaction with a system. Accurately documented entry points help teams build attack paths, assess exposure, identify trust boundaries, and choose where to place controls or tests.
 
-## 1. Entry point là gì?
+## 1. What Is an Entry Point?
 
-**Entry point** là một giao diện, tài sản hoặc cơ chế mà qua đó một người dùng, hệ thống bên ngoài, workload hoặc tác nhân khác có thể gửi dữ liệu, yêu cầu, lệnh hoặc tín hiệu vào một phạm vi hệ thống. Entry point có thể được công khai trên Internet, chỉ truy cập qua mạng nội bộ, dành cho đối tác hoặc chỉ được sử dụng bởi một workload đã xác thực.
+An **entry point** is an interface, asset, or mechanism through which a user, external system, workload, or other actor can send data, requests, commands, or signals into a system boundary. An entry point may be exposed publicly on the Internet, accessible only via internal networks, dedicated to partners, or usable only by an authenticated workload.
 
-Ví dụ về entry point:
+Examples of entry points:
 
-- Website, mobile backend, REST/GraphQL API, WebSocket và endpoint upload.
-- Listener TCP/UDP, SSH, RDP, database port, VPN và remote access gateway.
-- API gateway, reverse proxy, load balancer, ingress controller và CDN origin.
-- Login, SSO, federation endpoint, OAuth callback, identity provider và admin console.
-- Webhook, message broker, queue consumer, event subscription và callback URL.
-- Cloud control plane, serverless trigger, storage endpoint và metadata service.
-- CI/CD runner, source repository, artifact registry, package feed và build webhook.
-- Email gateway, file transfer, partner integration và thiết bị kết nối mạng.
+- Websites, mobile backends, REST/GraphQL APIs, WebSockets, and upload endpoints.
+- TCP/UDP listeners, SSH, RDP, database ports, VPNs, and remote access gateways.
+- API gateways, reverse proxies, load balancers, ingress controllers, and CDN origins.
+- Login, SSO, federation endpoints, OAuth callbacks, identity providers, and admin consoles.
+- Webhooks, message brokers, queue consumers, event subscriptions, and callback URLs.
+- Cloud control plane, serverless triggers, storage endpoints, and metadata services.
+- CI/CD runners, source repositories, artifact registries, package feeds, and build webhooks.
+- Email gateways, file transfers, partner integrations, and network-connected devices.
 
-Entry point không nhất thiết là một lỗ hổng. Nó là vị trí cần hiểu rõ cách truy cập, xác thực, kiểm tra dữ liệu và chuyển tiếp yêu cầu. Một entry point được thiết kế tốt vẫn cần được kiểm kê và giám sát vì cấu hình, phiên bản hoặc phụ thuộc của nó có thể thay đổi.
+An entry point is not necessarily a vulnerability. It is a location whose access method, authentication, input validation, and request forwarding must be clearly understood. A well-designed entry point still requires inventorying and monitoring because its configuration, version, or dependencies can change.
 
-## 2. Phân biệt entry point, attack surface và trust boundary
+## 2. Distinguishing Entry Point, Attack Surface, and Trust Boundary
 
-- **Entry point:** vị trí hoặc cơ chế bắt đầu tương tác với hệ thống.
-- **Attack surface:** tập hợp các entry point cùng tài sản, giao diện, luồng và chức năng có thể bị tác động.
-- **Trust boundary:** ranh giới nơi dữ liệu, danh tính hoặc quyền đi từ một miền tin cậy sang miền khác và cần được xác minh.
-- **Attack path:** chuỗi bước từ một điểm bắt đầu qua các tài sản và điều kiện để đạt mục tiêu.
+- **Entry point:** the location or mechanism where interaction with the system begins.
+- **Attack surface:** the set of entry points along with assets, interfaces, flows, and functions that can be affected.
+- **Trust boundary:** a boundary where data, identity, or privileges cross from one trust domain to another and must be verified.
+- **Attack path:** a sequence of steps from a starting point through assets and conditions to achieve an objective.
 
-Ví dụ, API gateway là entry point; các route, method, header và chức năng phía sau tạo thành một phần attack surface; ranh giới giữa client và gateway là trust boundary; chuỗi từ request công khai đến database có thể là một attack path.
+For example, an API gateway is an entry point; the routes, methods, headers, and functions behind it form part of the attack surface; the boundary between client and gateway is a trust boundary; and a chain from a public request to the database can be an attack path.
 
-Không đánh dấu toàn bộ một hệ thống là một entry point duy nhất nếu nó có nhiều giao diện với mức exposure và cơ chế xác thực khác nhau. Tách theo giao thức, hostname, route, principal hoặc môi trường khi những yếu tố đó làm thay đổi rủi ro.
+Do not mark an entire system as a single entry point if it exposes multiple interfaces with different exposure levels and authentication mechanisms. Separate by protocol, hostname, route, principal, or environment whenever those factors change risk.
 
-## 3. Vì sao cần đánh dấu entry point?
+## 3. Why Mark Entry Points?
 
-Việc đánh dấu tạo một danh sách có thể kiểm tra và liên kết với kiến trúc. Nó giúp nhóm:
+Marking creates a verifiable list linked to the architecture. It helps the team:
 
-- Nhìn thấy các điểm có thể nhận dữ liệu hoặc lệnh từ miền khác.
-- Phân biệt public, partner, internal, management và workload-only access.
-- Xác định nơi cần authentication, authorization, input validation và rate limiting.
-- Theo dõi dữ liệu qua gateway, service, queue và storage.
-- Phát hiện endpoint cũ, route thử nghiệm, cổng quản trị hoặc tài nguyên mồ côi.
-- Xác định vị trí thu thập log, telemetry và bằng chứng kiểm thử.
-- Ưu tiên entry point theo exposure, độ nhạy cảm và đường dẫn đến tài sản quan trọng.
+- See all points capable of receiving data or commands from another domain.
+- Distinguish public, partner, internal, management, and workload-only access.
+- Identify where authentication, authorization, input validation, and rate limiting are needed.
+- Trace data through gateways, services, queues, and storage.
+- Detect old endpoints, test routes, management ports, or orphaned resources.
+- Determine where to collect logs, telemetry, and test evidence.
+- Prioritize entry points by exposure, sensitivity, and paths to critical assets.
 
-Nếu không có inventory entry point, nhóm có thể chỉ kiểm tra các route được ghi trong tài liệu mà bỏ sót listener, webhook, IPv6, API version cũ hoặc endpoint được tạo tự động.
+Without an entry point inventory, teams may test only documented routes while missing listeners, webhooks, IPv6, old API versions, or auto-provisioned endpoints.
 
-## 4. Phân loại entry point theo nguồn truy cập
+## 4. Classifying Entry Points by Access Source
 
-Phân loại theo nguồn truy cập giúp xác định threat và kiểm soát phù hợp:
+Classifying by access source helps determine relevant threats and appropriate controls:
 
-| Loại | Ví dụ | Câu hỏi cần trả lời |
+| Category | Examples | Questions to Answer |
 |---|---|---|
-| Public / Internet-facing | Website, public API, mail gateway, public load balancer | Ai cũng có thể kết nối không? Có authentication và abuse control nào? |
-| Partner-facing | B2B API, VPN, private link, webhook đối tác | Đối tác nào được phép, credential và phạm vi dữ liệu ra sao? |
-| Internal user-facing | Intranet, employee portal, internal API | Danh tính nội bộ được xác minh thế nào? Có thể truy cập từ thiết bị không quản lý không? |
-| Management | Admin console, SSH/RDP, orchestration API | Có tách mạng, MFA, JIT access và audit không? |
-| Workload-to-workload | Service API, database listener, broker | Workload identity và policy east-west có giới hạn không? |
-| Build / supply chain | Git webhook, CI runner, registry, package feed | Ai có thể thay đổi code, artifact hoặc pipeline? |
-| Physical / device | Kiosk, IoT gateway, console thiết bị | Có bảo vệ vật lý, firmware, network và danh tính thiết bị không? |
+| Public / Internet-facing | Website, public API, mail gateway, public load balancer | Can anyone connect? What authentication and abuse controls exist? |
+| Partner-facing | B2B API, VPN, private link, partner webhook | Which partners are allowed, and what are the credentials and data scope? |
+| Internal user-facing | Intranet, employee portal, internal API | How are internal identities verified? Is access possible from unmanaged devices? |
+| Management | Admin console, SSH/RDP, orchestration API | Are network isolation, MFA, JIT access, and auditing enforced? |
+| Workload-to-workload | Service API, database listener, broker | Are workload identities and east-west policies restricted? |
+| Build / supply chain | Git webhook, CI runner, registry, package feed | Who can alter code, artifacts, or pipelines? |
+| Physical / device | Kiosk, IoT gateway, device console | Are physical, firmware, network, and device identity protections in place? |
 
-Một entry point có thể thuộc nhiều loại. Ví dụ, một API vừa public vừa được đối tác sử dụng. Hãy ghi rõ các principal, route và policy khác nhau thay vì gắn một nhãn chung.
+An entry point may span multiple categories. For example, an API may be both public and partner-facing. Explicitly document the distinct principals, routes, and policies rather than applying a single generic label.
 
-## 5. Quy trình nhận diện entry point
+## 5. Entry Point Identification Workflow
 
-Một quy trình thực hành có thể triển khai theo các bước:
+A practical workflow can be executed in these steps:
 
-1. Xác định hệ thống, môi trường, tenant, region và mục tiêu lập inventory.
-2. Thu thập sơ đồ kiến trúc, asset inventory, DNS, route, cloud resource và service catalog.
-3. Liệt kê giao diện mạng, API, identity, event, file transfer và pipeline có thể nhận tương tác.
-4. Đối chiếu cấu hình khai báo với trạng thái runtime để tìm endpoint thực tế.
-5. Xác định nguồn truy cập, principal, giao thức, cổng, hostname và chức năng.
-6. Theo dõi request hoặc dữ liệu đi qua các thành phần trung gian.
-7. Ghi trust boundary, tài sản đích và dependency liên quan.
-8. Xác minh owner, mục đích nghiệp vụ và trạng thái lifecycle.
-9. Đánh giá exposure, dữ liệu, quyền và kiểm soát hiện có.
-10. Gắn ID ổn định, bằng chứng, confidence và ngày review cho từng entry point.
+1. Define the system, environment, tenant, region, and inventory objective.
+2. Gather architecture diagrams, asset inventories, DNS, routes, cloud resources, and the service catalog.
+3. List network, API, identity, event, file transfer, and pipeline interfaces capable of receiving interactions.
+4. Reconcile declarative configs with runtime state to discover actual endpoints.
+5. Identify access sources, principals, protocols, ports, hostnames, and functions.
+6. Trace requests or data through intermediary components.
+7. Record trust boundaries, target assets, and related dependencies.
+8. Verify owner, business purpose, and lifecycle status.
+9. Assess exposure, data, permissions, and existing controls.
+10. Assign a stable ID, evidence, confidence, and review date to each entry point.
 
-Nguồn dữ liệu có thể gồm cloud API, firewall/security group, load balancer, API gateway, DNS zone, ingress, service mesh, flow log, CMDB, source code và trao đổi với owner. Không chỉ dựa vào port scan hoặc tài liệu thiết kế: một nguồn có thể bỏ sót endpoint không hoạt động trong thời gian quan sát hoặc tài sản chỉ xuất hiện theo lịch.
+Data sources can include cloud APIs, firewalls/security groups, load balancers, API gateways, DNS zones, ingress, service meshes, flow logs, CMDB, source code, and owner interviews. Do not rely solely on port scans or design docs: one source may miss endpoints inactive during observation or assets appearing only on schedules.
 
-## 6. Các nhóm entry point cần kiểm kê
+## 6. Entry Point Groups to Inventory
 
-### Web và API
+### Web and API
 
-Ghi hostname, base path, version, route, method, content type, authentication scheme, tenant và loại client. Kiểm tra endpoint public, internal, admin, debug, health, metrics, upload, export, callback và API version cũ. Xác định gateway có chuyển tiếp đến origin trực tiếp hay có đường bypass.
+Record hostname, base path, version, routes, methods, content types, authentication schemes, tenants, and client types. Check public, internal, admin, debug, health, metrics, upload, export, callback, and legacy API version endpoints. Determine whether the gateway forwards to origins or if direct bypass paths exist.
 
-### Network và remote access
+### Network and Remote Access
 
-Ghi IP/CIDR, protocol, port, listener, interface, firewall rule, security group, route, VPN, bastion và nguồn được phép. Kiểm tra IPv4 và IPv6, public IP, NAT, peering và các đường truy cập thay thế. Với SSH/RDP hoặc database listener, ghi rõ nhóm người dùng và phương thức xác thực.
+Record IP/CIDR, protocol, port, listener, interface, firewall rules, security groups, routes, VPNs, bastions, and permitted sources. Inspect IPv4 and IPv6, public IPs, NAT, peering, and alternate access paths. For SSH/RDP or database listeners, record authorized user groups and authentication methods.
 
-### Identity và federation
+### Identity and Federation
 
-Đánh dấu login endpoint, SSO, OAuth/OIDC authorization/token endpoint, SAML assertion consumer, password reset, MFA enrollment, device registration và federation trust. Ghi principal, issuer, audience, redirect URI, scope và nơi thực hiện authorization. Kiểm tra callback hoặc redirect URL có bị mở rộng không cần thiết.
+Mark login endpoints, SSO, OAuth/OIDC authorization/token endpoints, SAML assertion consumers, password reset, MFA enrollment, device registration, and federation trusts. Record principals, issuers, audiences, redirect URIs, scopes, and where authorization is enforced. Check whether callback or redirect URLs are overly permissive.
 
-### Event, queue và webhook
+### Events, Queues, and Webhooks
 
-Ghi producer, consumer, topic/queue, subscription, callback URL, signing method, retry, replay protection và schema version. Message nội bộ vẫn có thể chứa dữ liệu không đáng tin nếu producer nhận input bên ngoài hoặc credential bị chiếm.
+Record producers, consumers, topics/queues, subscriptions, callback URLs, signing methods, retries, replay protection, and schema versions. Internal messages can still carry untrusted data if producers accept external input or credentials are compromised.
 
-### Cloud, storage và control plane
+### Cloud, Storage, and Control Plane
 
-Đánh dấu public storage endpoint, database endpoint, serverless trigger, API quản trị, metadata service, secret endpoint và service discovery. Ghi account/project, region, resource ID, policy, principal và mức public/private. Xác minh quyền truy cập hiệu lực, không chỉ cấu hình ở một lớp.
+Mark public storage endpoints, database endpoints, serverless triggers, management APIs, metadata services, secret endpoints, and service discovery. Record accounts/projects, regions, resource IDs, policies, principals, and public/private exposure. Verify effective permissions, not configuration at a single layer.
 
-### Supply chain và delivery
+### Supply Chain and Delivery
 
-Ghi source repository, pull request webhook, build runner, artifact registry, package repository, signing service và deployment controller. Xác định ai có thể gửi trigger, thay đổi source, xuất bản artifact hoặc kích hoạt deploy.
+Record source repositories, pull request webhooks, build runners, artifact registries, package repositories, signing services, and deployment controllers. Identify who can send triggers, alter source, publish artifacts, or trigger deployments.
 
-## 7. Gắn nhãn entry point trên sơ đồ
+## 7. Labeling Entry Points on Diagrams
 
-Một sơ đồ hữu ích cần thể hiện nguồn truy cập, entry point, thành phần nhận request, trust boundary và tài sản đích. Có thể dùng màu hoặc ký hiệu thống nhất, nhưng nhãn phải đọc được khi in đen trắng và không phụ thuộc riêng vào màu sắc.
+A useful diagram shows access sources, entry points, receiving components, trust boundaries, and target assets. Consistent colors or icons can help, yet labels must remain readable in black-and-white print and never depend solely on color.
 
-Ví dụ sơ đồ:
+Example diagram:
 
 ```mermaid
 flowchart LR
@@ -120,30 +120,30 @@ flowchart LR
     B --> D[(Customer database)]
 ```
 
-Sơ đồ minh họa ba entry point có principal và đường truy cập khác nhau. Trong sơ đồ thực tế, ghi ID, protocol, authentication, owner và trust boundary cạnh mỗi điểm. Không đưa hostname hoặc IP nhạy cảm vào tài liệu chia sẻ rộng nếu không cần thiết.
+The diagram illustrates three entry points with distinct principals and access paths. In actual diagrams, label ID, protocol, authentication, owner, and trust boundaries alongside each point. Avoid putting sensitive hostnames or IPs in broadly shared documents unless necessary.
 
-## 8. Mẫu thông tin cho từng entry point
+## 8. Information Template per Entry Point
 
-Một bản ghi entry point nên có các trường:
+Each entry point record should include these fields:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| Entry point ID | Mã định danh ổn định, ví dụ EP-API-001 |
-| Name / description | Tên và chức năng nghiệp vụ |
-| Asset / environment | Service, resource ID, tenant, region và môi trường |
-| Interface | Hostname, route, port, protocol hoặc event channel |
-| Exposure | Public, partner, internal, management hoặc workload-only |
-| Source / principal | Ai hoặc thành phần nào có thể tương tác |
-| Authentication | Cách xác minh danh tính và credential |
-| Authorization | Quyền, scope, tenant và resource policy |
-| Input / data | Loại dữ liệu nhận, phân loại và validation |
-| Destination / dependency | Service, database, queue hoặc control plane phía sau |
-| Trust boundary | Ranh giới bị đi qua và kiểm soát tại đó |
-| Owner / lifecycle | Người chịu trách nhiệm, trạng thái và ngày review |
-| Evidence / confidence | Nguồn bằng chứng, thời điểm và độ tin cậy |
-| Risk / control | Rủi ro chính, kiểm soát và finding liên quan |
+| Entry point ID | Stable identifier, e.g., EP-API-001 |
+| Name / description | Name and business function |
+| Asset / environment | Service, resource ID, tenant, region, and environment |
+| Interface | Hostname, route, port, protocol, or event channel |
+| Exposure | Public, partner, internal, management, or workload-only |
+| Source / principal | Who or what component can interact |
+| Authentication | How identity and credentials are verified |
+| Authorization | Permissions, scopes, tenant, and resource policies |
+| Input / data | Received data types, classification, and validation |
+| Destination / dependency | Downstream services, databases, queues, or control plane |
+| Trust boundary | Crossed boundaries and controls enforced there |
+| Owner / lifecycle | Responsible person, status, and review date |
+| Evidence / confidence | Evidence source, timestamp, and confidence level |
+| Risk / control | Key risks, controls, and related findings |
 
-Ví dụ bản ghi:
+Example record:
 
 ```yaml
 entry_point_id: EP-API-001
@@ -170,63 +170,63 @@ evidence: gateway-config-and-access-log
 confidence: confirmed
 ```
 
-Đây là ví dụ cấu trúc. Dùng hostname, principal và ID đã được phê duyệt trong inventory thật; không lưu token hoặc secret vào bản ghi.
+This is a structural example. Use approved hostnames, principals, and IDs in real inventories; never store tokens or secrets in the record.
 
-## 9. Đánh giá exposure và mức ưu tiên
+## 9. Assessing Exposure and Priority
 
-Không phải entry point public nào cũng có cùng mức rủi ro, và internal không có nghĩa là an toàn. Đánh giá theo nhiều yếu tố:
+Not all public entry points carry equal risk, and internal does not mean safe. Assess across multiple factors:
 
-- Khả năng tiếp cận: Internet, partner network, corporate network hay chỉ một workload.
-- Authentication: anonymous, credential yếu, federation hay workload identity.
-- Authorization: quyền chức năng, object, tenant và dữ liệu được phép.
-- Input: dữ liệu tùy ý, file, URL, message, command hoặc dữ liệu có schema chặt chẽ.
-- Tài sản phía sau: dữ liệu nhạy cảm, quyền đặc biệt, database, control plane hoặc shared service.
-- Kiểm soát: WAF, rate limit, network policy, validation, monitoring và segmentation.
-- Lifecycle: active, deprecated, temporary, orphaned hoặc pending removal.
-- Threat context: dấu hiệu bị dò quét, abuse, exploit hoặc credential compromise.
+- Reachability: Internet, partner network, corporate network, or a single workload.
+- Authentication: anonymous, weak credentials, federation, or workload identity.
+- Authorization: function, object, tenant permissions, and allowed data.
+- Input: arbitrary data, files, URLs, messages, commands, or strictly schema-validated data.
+- Downstream assets: sensitive data, privileged rights, databases, control plane, or shared services.
+- Controls: WAF, rate limits, network policies, validation, monitoring, and segmentation.
+- Lifecycle: active, deprecated, temporary, orphaned, or pending removal.
+- Threat context: signs of scanning, abuse, exploitation, or credential compromise.
 
-Có thể ưu tiên cao cho entry point công khai dẫn đến dữ liệu quan trọng, endpoint quản trị, callback có quyền cao hoặc trigger pipeline. Entry point nội bộ cũng có thể có rủi ro cao nếu nhiều workload có thể truy cập và policy không ràng buộc danh tính.
+Prioritize public entry points leading to critical data, administrative endpoints, high-privilege callbacks, or pipeline triggers. Internal entry points can also pose high risk if accessible by many workloads without identity-bound policies.
 
-## 10. Xác minh entry point và chất lượng bằng chứng
+## 10. Verifying Entry Points and Evidence Quality
 
-Mỗi bản ghi cần nêu nguồn và mức độ chắc chắn:
+Each record must specify its source and certainty level:
 
-- **Observed:** thấy trong cấu hình hiệu lực, DNS, listener, gateway hoặc log tại thời điểm cụ thể.
-- **Confirmed:** đã xác minh tương tác hoặc luồng bằng phương pháp được phép và có bằng chứng.
-- **Inferred:** suy ra từ kiến trúc, code hoặc dependency nhưng chưa kiểm tra runtime.
-- **Assumed:** giả định để lập mô hình, cần owner hoặc kiểm thử xác nhận.
-- **Unknown:** chưa đủ thông tin để kết luận.
+- **Observed:** seen in effective configuration, DNS, listeners, gateways, or logs at a specific time.
+- **Confirmed:** interaction or flow verified using authorized methods with evidence.
+- **Inferred:** deduced from architecture, code, or dependencies without runtime verification.
+- **Assumed:** assumed for modeling; requires owner or testing confirmation.
+- **Unknown:** insufficient information to conclude.
 
-Một entry point chỉ xuất hiện trong sơ đồ thiết kế chưa chứng minh nó đang hoạt động. Một endpoint không có traffic trong log cũng chưa chứng minh đã bị gỡ. Kiểm tra trạng thái DNS, route, listener, policy và resource ở nguồn có thẩm quyền; ghi rõ thời điểm quan sát và giới hạn của nguồn dữ liệu.
+An entry point appearing only in a design diagram does not prove it is active. An endpoint absent from logs does not prove it was removed. Check DNS, route, listener, policy, and resource status at authoritative sources; record observation timestamps and data source limitations.
 
-Khi xác minh chủ động, chỉ sử dụng phương pháp nằm trong phạm vi được phê duyệt. Không thử truy cập tài sản không rõ owner hoặc của bên thứ ba chỉ vì phát hiện được hostname hay IP.
+When actively verifying, use only methods within approved scope. Never probe assets of unknown ownership or third parties solely because a hostname or IP was discovered.
 
-## 11. Theo dõi thay đổi và entry point lỗi thời
+## 11. Tracking Changes and Stale Entry Points
 
-Entry point thay đổi khi release, migration, thay đổi DNS, cloud resource, identity hoặc tích hợp. Cần có quy trình cập nhật inventory khi:
+Entry points change during releases, migrations, or changes to DNS, cloud resources, identities, or integrations. Update the inventory when:
 
-- Tạo route, listener, hostname, public IP hoặc webhook mới.
-- Thay authentication, scope, role, tenant hoặc trust relationship.
-- Thêm service, queue, event subscription hoặc partner.
-- Chuyển môi trường, region, gateway hoặc nhà cung cấp.
-- Deprecate API, ngừng service hoặc xóa tài nguyên.
-- Phát hiện DNS dangling, endpoint không owner hoặc cổng mở ngoài baseline.
+- Creating new routes, listeners, hostnames, public IPs, or webhooks.
+- Changing authentication, scopes, roles, tenants, or trust relationships.
+- Adding services, queues, event subscriptions, or partners.
+- Changing environments, regions, gateways, or providers.
+- Deprecating APIs, retiring services, or deleting resources.
+- Discovering dangling DNS, ownerless endpoints, or ports open outside baseline.
 
-Rà soát định kỳ và phát hiện drift để tìm entry point ngoài inventory. Khi một entry point không còn cần, xác minh dependency trước khi disable; sau đó thu hồi credential, gỡ DNS/network rule và kiểm tra tài nguyên mồ côi theo quy trình change lifecycle.
+Conduct periodic reviews and drift detection to find entry points outside the inventory. When an entry point is no longer needed, verify dependencies before disabling; then revoke credentials, remove DNS/network rules, and check for orphaned resources per the change lifecycle.
 
-## 12. Ví dụ case study: đánh dấu entry point cho nền tảng SaaS
+## 12. Case Study Example: Marking Entry Points for a SaaS Platform
 
-Một nền tảng SaaS có website khách hàng, API công khai, webhook đối tác, trang quản trị, service nội bộ và pipeline deploy. Mục tiêu là xác định điểm bắt đầu có thể dẫn đến dữ liệu hồ sơ khách hàng hoặc thay đổi production.
+A SaaS platform has a customer website, public API, partner webhook, admin portal, internal services, and deployment pipeline. The goal is to identify starting points that could lead to customer profile data or production changes.
 
-**EP-01 — Public API:** nhận HTTPS từ khách hàng, xác thực bằng OIDC, xử lý path và body do client gửi, gọi profile service. Cần kiểm tra object authorization, tenant binding, input validation và response minimization.
+**EP-01 — Public API:** receives HTTPS from customers, authenticates via OIDC, processes client-supplied paths and bodies, calls the profile service. Requires checking object authorization, tenant binding, input validation, and response minimization.
 
-**EP-02 — Partner webhook:** nhận event từ đối tác qua endpoint riêng, xác minh chữ ký, timestamp và replay protection. Cần kiểm tra schema, quyền event và side effect của consumer.
+**EP-02 — Partner webhook:** receives partner events via a dedicated endpoint, verifying signature, timestamp, and replay protection. Requires checking schema, event permissions, and consumer side effects.
 
-**EP-03 — Admin portal:** chỉ truy cập qua management path, dùng MFA và role quản trị. Cần kiểm tra public exposure, session, privileged action và audit.
+**EP-03 — Admin portal:** accessible only via a management path using MFA and admin roles. Requires checking public exposure, sessions, privileged actions, and auditing.
 
-**EP-04 — CI/CD trigger:** nhận webhook từ repository, kích hoạt build/deploy. Cần xác minh signature, branch protection, runner identity, artifact provenance và quyền deploy.
+**EP-04 — CI/CD trigger:** receives repository webhooks, triggers builds/deployments. Requires verifying signatures, branch protection, runner identity, artifact provenance, and deployment permissions.
 
-Sơ đồ tổng hợp:
+Summary diagram:
 
 ```mermaid
 flowchart TB
@@ -243,38 +243,38 @@ flowchart TB
     B --> CP
 ```
 
-Case study cần lưu owner, principal, policy và bằng chứng riêng cho từng EP. Không gộp public API và admin portal thành một điểm chỉ vì chúng cùng dùng một domain hoặc load balancer.
+The case study must record distinct owners, principals, policies, and evidence for each EP. Do not collapse the public API and admin portal into a single point merely because they share a domain or load balancer.
 
-## 13. Từ entry point đến attack path và test case
+## 13. From Entry Points to Attack Paths and Test Cases
 
-Sau khi đánh dấu, nối entry point với tài sản và trust boundary phía sau để hình thành các giả thuyết attack path. Mỗi giả thuyết cần chỉ ra:
+Once marked, link entry points to downstream assets and trust boundaries to form attack path hypotheses. Each hypothesis should specify:
 
-1. Tác nhân và năng lực ban đầu.
-2. Entry point có thể tiếp cận.
-3. Authentication và authorization tại điểm nhận.
-4. Dữ liệu hoặc hành động được chuyển vào service.
-5. Trust boundary và privilege transition.
-6. Tài sản cuối và tác động nếu đạt mục tiêu.
-7. Kiểm soát ngắt path và bằng chứng cần kiểm tra.
+1. Actor and initial capabilities.
+2. Reachable entry point.
+3. Authentication and authorization at the receiving point.
+4. Data or actions passed into the service.
+5. Trust boundaries and privilege transitions.
+6. Final asset and impact if the goal is achieved.
+7. Controls breaking the path and evidence to inspect.
 
-Từ đó tạo test case có phạm vi: truy cập endpoint bằng principal khác nhau, kiểm tra route cũ, thử input sai schema, xác minh webhook signature, kiểm tra quyền admin và đối chiếu network policy. Mỗi test cần có điều kiện thành công/thất bại, tài khoản thử, môi trường và bằng chứng đã che dữ liệu.
+From there, create scoped test cases: accessing endpoints with different principals, checking old routes, sending schema-invalid inputs, verifying webhook signatures, testing admin permissions, and comparing network policies. Each test needs pass/fail criteria, test accounts, environment, and masked evidence.
 
-## 14. Checklist đánh dấu entry point
+## 14. Entry Point Marking Checklist
 
-- [ ] Hệ thống, môi trường, tenant và phạm vi inventory được xác định.
-- [ ] Web, API, network, identity, event, cloud, storage và supply chain được xem xét.
-- [ ] Mỗi entry point có ID, interface, exposure, owner và lifecycle.
-- [ ] Nguồn truy cập, principal, authentication và authorization được ghi rõ.
-- [ ] Input, dữ liệu, destination và dependency được mô tả.
-- [ ] Trust boundary và privilege transition được đánh dấu trên sơ đồ.
-- [ ] Public, partner, internal, management và workload-only được phân biệt.
-- [ ] IPv4, IPv6, DNS, route phụ và origin trực tiếp được xem xét.
-- [ ] Bằng chứng phân biệt observed, confirmed, inferred, assumed và unknown.
-- [ ] Entry point dùng chung hoặc thuộc bên thứ ba có owner/authorization phù hợp.
-- [ ] Entry point cũ, tạm thời hoặc mồ côi có kế hoạch xử lý.
-- [ ] Inventory được cập nhật khi release, thay đổi cấu hình hoặc decommission.
-- [ ] Entry point quan trọng được liên kết với attack path, control và test case.
+- [ ] System, environment, tenant, and inventory scope are defined.
+- [ ] Web, API, network, identity, event, cloud, storage, and supply chain are covered.
+- [ ] Each entry point has an ID, interface, exposure, owner, and lifecycle.
+- [ ] Access sources, principals, authentication, and authorization are clearly documented.
+- [ ] Inputs, data, destinations, and dependencies are described.
+- [ ] Trust boundaries and privilege transitions are marked on diagrams.
+- [ ] Public, partner, internal, management, and workload-only access are separated.
+- [ ] IPv4, IPv6, DNS, secondary routes, and direct origin paths are checked.
+- [ ] Evidence distinguishes observed, confirmed, inferred, assumed, and unknown.
+- [ ] Shared or third-party entry points have appropriate owners and authorization.
+- [ ] Legacy, temporary, or orphaned entry points have disposition plans.
+- [ ] Inventory is updated on releases, config changes, or decommissions.
+- [ ] Critical entry points are linked to attack paths, controls, and test cases.
 
-## Kết luận
+## Conclusion
 
-Đánh dấu entry point giúp xác định nơi tác nhân có thể bắt đầu tương tác với hệ thống và theo dõi đường đi qua các trust boundary. Bản ghi tốt mô tả interface, nguồn truy cập, principal, dữ liệu, destination, owner và bằng chứng; sơ đồ cần phân biệt public, partner, internal, management và workload access. Duy trì inventory cùng thay đổi kiến trúc giúp nhóm phát hiện điểm vào mới hoặc bị bỏ quên và chuyển chúng thành attack path cùng kiểm thử có mục tiêu.
+Marking entry points pinpoints where actors can initiate interaction with a system and traces paths across trust boundaries. Good records describe interfaces, access sources, principals, data, destinations, owners, and evidence; diagrams should distinguish public, partner, internal, management, and workload access. Maintaining the inventory alongside architectural changes helps teams catch new or forgotten entry points and convert them into attack paths and targeted tests.

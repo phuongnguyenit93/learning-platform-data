@@ -1,136 +1,136 @@
-# Purpose limitation — Giới hạn mục đích sử dụng dữ liệu
+# Purpose limitation
 
-## 1. Mục tiêu học tập và phạm vi
+## 1. Learning objectives and scope
 
-Trong chương **Data protection**, purpose limitation trả lời câu hỏi: **dữ liệu được xử lý để đạt kết quả gì, và hệ thống ngăn việc sử dụng ngoài mục đích đó như thế nào?** Một tổ chức có thể bảo vệ cơ sở dữ liệu bằng mã hóa, xác thực mạnh và phân quyền theo vai trò nhưng vẫn sử dụng dữ liệu sai mục đích. Ví dụ, dịch vụ được quyền đọc email để gửi cảnh báo bảo mật lại chuyển danh sách đó sang hệ thống quảng cáo.
+Within the **Data protection** chapter, purpose limitation answers the question: **to achieve what outcome is data processed, and how does the system prevent use outside that purpose?** An organization might protect its database with encryption, strong authentication, and role-based access control yet still misuse data. For instance, a service granted read access to email addresses to send security alerts transfers that list to an advertising system.
 
-Trong phạm vi module `SECURITY_SECURITY_DESIGN_SECURITY_REQUIREMENTS`, bài học tập trung chuyển mục tiêu bảo vệ dữ liệu và mô hình đe dọa thành yêu cầu bảo mật cụ thể, đo được, có thể kiểm chứng. Sau bài học, người học có thể:
+Within module `SECURITY_SECURITY_DESIGN_SECURITY_REQUIREMENTS`, this lesson focuses on turning data protection goals and threat models into concrete, measurable, verifiable security requirements. After this lesson, learners can:
 
-- Đặc tả mục đích xử lý đủ rõ để xác định dữ liệu, thao tác, chủ thể và bên nhận được phép.
-- Phân biệt quyền truy cập kỹ thuật với quyền sử dụng dữ liệu cho một mục đích cụ thể.
-- Liên kết kịch bản lạm dụng với yêu cầu, vị trí thực thi trong kiến trúc và bằng chứng kiểm thử.
-- Bao phủ API, tác vụ nền, bản xuất, dữ liệu dẫn xuất, logging và phục hồi.
-- Xác định cách thu hồi quyền xử lý, kiểm soát thay đổi mục đích và đo độ bao phủ của kiểm soát.
+- Specify processing purposes clearly enough to define permitted data, operations, principals, and recipients.
+- Distinguish technical access permissions from authorization to use data for a specific purpose.
+- Link abuse scenarios to requirements, architectural enforcement points, and test evidence.
+- Cover APIs, background jobs, exports, derived data, logging, and recovery.
+- Define how to revoke processing permissions, govern purpose changes, and measure control coverage.
 
-Các mã yêu cầu, cấu hình và ngưỡng thời gian trong bài là **thiết kế minh họa cho một hệ thống giả định**, không phải thời hạn hay cấu hình bắt buộc cho mọi tổ chức.
+Requirement IDs, configurations, and time thresholds in this lesson are **illustrative designs for a hypothetical system**, not mandatory deadlines or settings for every organization.
 
-## 2. Hiểu đúng purpose limitation
+## 2. Understanding purpose limitation properly
 
-### 2.1. Mục đích phải nói được kết quả cần đạt
+### 2.1. A purpose must state the outcome to achieve
 
-Mục đích là lý do nghiệp vụ của việc xử lý dữ liệu. Các mô tả như “sử dụng dữ liệu”, “phân tích” hoặc “cải thiện hệ thống” thường quá rộng để kỹ sư xác định thao tác nào cần bị chặn.
+A purpose is the business reason for processing data. Descriptions such as “use data,” “analytics,” or “improve the system” are usually too broad for engineers to identify which operations must be blocked.
 
-| Mô tả chưa đủ rõ | Mô tả có thể chuyển thành yêu cầu | Ranh giới cần thể hiện |
+| Unclear description | Description convertible to requirements | Boundary to express |
 | --- | --- | --- |
-| Gửi email | Gửi thông báo về lần đăng nhập đáng ngờ cho chính chủ tài khoản | Người nhận là chủ tài khoản; nội dung là sự kiện bảo mật |
-| Hỗ trợ người dùng | Xử lý phiếu hỗ trợ đang mở của người học trong tenant được giao | Phải có mã phiếu và quan hệ phụ trách hợp lệ |
-| Phân tích học tập | Tính tỷ lệ hoàn thành theo khóa học và tuần cho báo cáo nội bộ | Không cần email hay nội dung trao đổi riêng tư |
-| Huấn luyện AI | Huấn luyện mô hình phân loại chủ đề bằng tập câu hỏi được phê duyệt riêng | Không mặc định sử dụng toàn bộ phiếu hỗ trợ |
+| Send email | Notify the account owner about a suspicious login | Recipient is the account owner; content is the security event |
+| Support users | Resolve open support tickets of learners in an assigned tenant | Requires valid ticket ID and assignment relationship |
+| Learning analytics | Compute completion rates by course and week for internal reports | Does not need emails or private conversation content |
+| AI training | Train a topic classification model on a separately approved question set | Does not default to using all support tickets |
 
-W3C Privacy Principles nêu nguyên tắc xác định mục đích khi truy cập dữ liệu cá nhân hoặc xin quyền, đồng thời giới hạn việc sử dụng theo mục đích đã nêu. Bài học chuyển nguyên tắc này thành các ràng buộc kỹ thuật của ví dụ. [W3C Privacy Principles, mục 2.10](https://www.w3.org/TR/2025/STMT-privacy-principles-20250515/#purpose-limitation).
+W3C Privacy Principles states the principle of specifying purposes when accessing personal data or requesting permissions, and limiting use to the stated purposes. This lesson turns that principle into technical constraints for the example. [W3C Privacy Principles, section 2.10](https://www.w3.org/TR/2025/STMT-privacy-principles-20250515/#purpose-limitation).
 
-Một mục đích rõ vẫn cần chủ sở hữu, phê duyệt và điều kiện sử dụng phù hợp với bối cảnh. Đặt tên `SECURITY` không tự làm mọi thao tác trở nên cần thiết hoặc được phép.
+A clear purpose still needs an owner, approval, and usage conditions suited to the context. Naming a purpose `SECURITY` does not automatically make every operation necessary or permitted.
 
-### 2.2. Các khái niệm liên quan nhưng không thay thế nhau
+### 2.2. Related concepts that do not replace one another
 
-| Khái niệm | Câu hỏi chính | Ví dụ |
+| Concept | Core question | Example |
 | --- | --- | --- |
-| Purpose limitation | Dùng dữ liệu để làm gì? | Email phục vụ cảnh báo bảo mật không tự động được dùng cho quảng cáo |
-| Data minimization | Cần dữ liệu nào, với độ chi tiết nào? | Báo cáo hoàn thành khóa học không cần địa chỉ email |
-| Storage limitation | Giữ dữ liệu trong bao lâu, theo điều kiện nào? | File tạm của báo cáo bị xóa theo lịch đã phê duyệt |
-| Access control | Ai được thực hiện thao tác nào trên tài nguyên nào? | Chỉ worker cảnh báo được gọi giao diện gửi thông báo bảo mật |
-| Căn cứ cho phép xử lý | Vì sao hoạt động xử lý được cho phép trong bối cảnh áp dụng? | Hồ sơ phê duyệt ghi nhận căn cứ và điều kiện tương ứng |
-| Consent khi áp dụng | Lựa chọn nào của người dùng cho phép hoạt động nào? | Người học đăng ký nhận bản tin tùy chọn |
+| Purpose limitation | What is the data used for? | Email for security alerts is not automatically usable for ads |
+| Data minimization | Which data is needed, at what granularity? | Course completion reports do not need email addresses |
+| Storage limitation | How long is data kept, under what conditions? | Temporary report files are deleted on an approved schedule |
+| Access control | Who may perform which operation on which resource? | Only the alert worker may call the security-notice delivery interface |
+| Authorization basis for processing | Why is the processing activity permitted in the applicable context? | Approval records capture the corresponding basis and conditions |
+| Consent where applicable | Which user choice permits which activity? | Learner subscribes to an optional newsletter |
 
-Không phải mọi mục đích đều dùng consent làm điều kiện. Hệ thống phải biểu diễn điều kiện phù hợp cho từng hoạt động; không được coi một lựa chọn nhận bản tin là quyền sử dụng mọi dữ liệu tài khoản.
+Not every purpose relies on consent as its condition. The system must represent the appropriate condition for each activity; a newsletter opt-in must not be treated as permission to use all account data.
 
-Cách tách “vì sao xử lý”, “dữ liệu gì”, “thao tác nào” và “căn cứ nào” cũng được thể hiện trong mô hình khái niệm của DPV. DPV Primer là báo cáo của Community Group, không phải W3C Standard; bài học tham khảo cách phân tách khái niệm, không yêu cầu triển khai DPV. [DPV Primer, mục 3.1](https://www.w3.org/community/reports/dpvcg/CG-FINAL-primer-20240801/#structure-of-dpv).
+Separating “why process,” “which data,” “which operation,” and “which basis” is also reflected in DPV's conceptual model. The DPV Primer is a Community Group report, not a W3C Standard; this lesson references that conceptual separation without requiring DPV implementation. [DPV Primer, section 3.1](https://www.w3.org/community/reports/dpvcg/CG-FINAL-primer-20240801/#structure-of-dpv).
 
-### 2.3. Có quyền đọc vẫn có thể dùng sai mục đích
+### 2.3. Having read access can still lead to misuse
 
-Tài khoản hỗ trợ có thể đọc email và thông tin khóa học để trả lời phiếu đang được giao. Dùng quyền đó để xuất danh sách người học cho chiến dịch bán hàng là hoạt động khác.
+A support account can read emails and course info to answer assigned tickets. Using that same permission to export a learner list for a sales campaign is a different activity.
 
-RBAC có thể xác nhận người dùng thuộc vai trò `SUPPORT_AGENT`, nhưng chưa chứng minh có phiếu liên quan, dữ liệu được lấy là cần thiết hay bên nhận được phép. Quyết định truy cập cần thêm điều kiện nghiệp vụ.
+RBAC can confirm a user has role `SUPPORT_AGENT`, but it does not prove there is a related ticket, that the fetched data is necessary, or that the recipient is permitted. Access decisions require additional business conditions.
 
-Một policy engine cũng không thể tự hiểu ý định trong đầu con người. Nó kiểm tra tín hiệu đáng tin cậy và ràng buộc hành vi quan sát được: workflow, mã công việc, tập trường, người nhận và đầu ra. Thiết kế cần kết hợp giao diện chuyên biệt, quyền hạn hẹp và giám sát.
+Nor can a policy engine read human intent inside someone's head. It checks trustworthy signals and constrains observable behavior: workflow, job ID, field set, recipients, and outputs. Designs must combine purpose-built interfaces, narrow permissions, and monitoring.
 
-## 3. Tình huống xuyên suốt: nền tảng học tập
+## 3. Running scenario: a learning platform
 
-Một nền tảng học tập phục vụ nhiều tổ chức; mỗi tổ chức là một `tenant`.
+A learning platform serves multiple organizations; each organization is a `tenant`.
 
-| Nhóm dữ liệu | Nội dung điển hình | Mục đích ban đầu trong ví dụ |
+| Data group | Typical content | Initial purpose in the example |
 | --- | --- | --- |
-| Hồ sơ tài khoản | `user_id`, `tenant_id`, email liên hệ | Quản lý tài khoản và thông báo liên quan |
-| Sự kiện bảo mật | Thời điểm đăng nhập, loại sự kiện, tín hiệu thiết bị | Phát hiện và thông báo sự kiện đáng ngờ |
-| Tiến độ học tập | Khóa học, bài học, trạng thái hoàn thành | Hiển thị tiến độ và báo cáo đã phê duyệt |
-| Phiếu hỗ trợ | Mã phiếu, nội dung yêu cầu, người phụ trách | Giải quyết yêu cầu hỗ trợ cụ thể |
+| Account profile | `user_id`, `tenant_id`, contact email | Account management and related notices |
+| Security events | Login timestamp, event type, device signals | Detect and notify suspicious events |
+| Learning progress | Course, lesson, completion status | Display progress and approved reports |
+| Support tickets | Ticket ID, request content, assignee | Resolve specific support requests |
 
-Sản phẩm muốn bổ sung bản tin giới thiệu khóa học và huấn luyện mô hình từ phiếu hỗ trợ. Hai đề xuất này cần được đánh giá như hoạt động xử lý riêng. Dữ liệu đã nằm trong hệ thống không có nghĩa mọi mục đích mới đều được phép.
+Product wants to add a course-promotion newsletter and model training from support tickets. These two proposals must be evaluated as separate processing activities. Data already inside the system does not mean every new purpose is permitted.
 
-Ví dụ sử dụng ba mục đích đã phê duyệt:
+The example uses three approved purposes:
 
-| Mã mục đích | Kết quả nghiệp vụ | Phạm vi được phép | Ngoài phạm vi |
+| Purpose code | Business outcome | Permitted scope | Out of scope |
 | --- | --- | --- | --- |
-| `ACCOUNT_SECURITY_ALERT` | Cảnh báo chủ tài khoản về đăng nhập đáng ngờ | Gửi mẫu cảnh báo được duyệt cho tài khoản có sự kiện hợp lệ | Chèn quảng cáo, xuất danh sách email, gửi cho tenant khác |
-| `SUPPORT_CASE_RESOLUTION` | Giải quyết phiếu hỗ trợ đang mở | Người phụ trách đọc phần dữ liệu cần cho phiếu được giao | Tra cứu hàng loạt, đọc tài khoản không liên quan, dùng để huấn luyện |
-| `COURSE_COMPLETION_REPORT` | Báo cáo tỷ lệ hoàn thành theo khóa học và tuần | Xử lý tiến độ trong tenant để tạo đầu ra tổng hợp đã duyệt | Xuất email, nối dữ liệu quảng cáo, phát hành chi tiết chưa được duyệt |
+| `ACCOUNT_SECURITY_ALERT` | Warn account owner of suspicious logins | Send approved alert template to account with valid event | Inserting ads, exporting email lists, sending to other tenants |
+| `SUPPORT_CASE_RESOLUTION` | Resolve open support tickets | Assignee reads data portion needed for assigned ticket | Bulk lookup, reading unrelated accounts, training use |
+| `COURSE_COMPLETION_REPORT` | Report completion rates by course and week | Process progress within tenant to produce approved aggregate output | Exporting emails, joining ad data, publishing unapproved details |
 
-`NEWSLETTER_DELIVERY` là mục đích được đề xuất nhưng chưa kích hoạt. Dữ liệu không đủ điều kiện sử dụng chỉ vì quản trị viên thêm chuỗi đó vào request.
+`NEWSLETTER_DELIVERY` is a proposed purpose not yet activated. Data does not become eligible simply because an administrator adds that string to a request.
 
-## 4. Từ mô hình đe dọa tới yêu cầu
+## 4. From threat model to requirements
 
-### 4.1. Tài sản và ranh giới tin cậy
+### 4.1. Assets and trust boundaries
 
-Tài sản gồm dữ liệu gốc, dữ liệu dẫn xuất, quyền sử dụng, hồ sơ phê duyệt và bằng chứng quyết định. File CSV, thông điệp trong hàng đợi và log cũng có thể chứa dữ liệu hoặc tạo đường đi vòng.
+Assets include source data, derived data, usage grants, approval records, and decision evidence. CSV files, queue messages, and logs can also hold data or create bypass paths.
 
-Các ranh giới cần xem xét:
+Boundaries to examine:
 
-- Từ trình duyệt hoặc ứng dụng khách vào API.
-- Từ API vào dịch vụ xử lý và kho dữ liệu.
-- Từ bên phát thông điệp qua hàng đợi tới worker.
-- Từ nghiệp vụ sang kho báo cáo, nền tảng hỗ trợ hoặc nhà cung cấp email.
-- Từ bản sao lưu vào hệ thống được khôi phục.
+- From browser or client app to API.
+- From API to processing services and data stores.
+- From message publisher through queue to worker.
+- From business services to reporting stores, support platforms, or email providers.
+- From backups into restored systems.
 
-Không coi đường truyền đáng tin chỉ vì nó nằm trong mạng nội bộ.
+Do not treat a communication path as trusted solely because it is on an internal network.
 
-### 4.2. Kịch bản lạm dụng
+### 4.2. Abuse scenarios
 
-| Rủi ro | Kịch bản | Hậu quả | Hướng đặt yêu cầu |
+| Risk | Scenario | Consequence | Requirement direction |
 | --- | --- | --- | --- |
-| R-01 | Client tự khai báo mục đích bảo mật để gọi API xuất email | Rò rỉ và tái sử dụng ngoài phạm vi | Ràng buộc mục đích với danh tính, workflow và thao tác |
-| R-02 | Job đã xếp hàng vẫn chạy sau khi quyền xử lý bị thu hồi | Tiếp tục dùng dữ liệu dù không còn điều kiện | Kiểm tra trạng thái hiện hành khi thực thi |
-| R-03 | ETL sao chép dữ liệu nhưng làm mất hạn chế sử dụng | Kho phân tích mở quyền cho mục đích mới | Bảo toàn lineage và áp dụng policy ở bên nhận |
-| R-04 | Người hỗ trợ dùng quyền hợp lệ để xuất dữ liệu hàng loạt | Lạm dụng đặc quyền nội bộ | Quyền theo phiếu, giới hạn trường và thao tác |
-| R-05 | Log chứa nội dung phiếu rồi được dùng huấn luyện mô hình | Hình thành kho dữ liệu ngoài kiểm soát | Giới hạn nội dung và quản lý mục đích của log |
-| R-06 | Backup cũ làm sống lại quyền đã thu hồi | Mất hiệu lực thay đổi sau thời điểm backup | Đối soát trạng thái hiện hành trước khi mở xử lý |
-| R-07 | Nhà cung cấp gửi email dùng lại dữ liệu cho sản phẩm riêng | Mất kiểm soát sau chia sẻ | Giới hạn bên nhận, cấu hình, payload và bằng chứng |
+| R-01 | Client self-declares security purpose to call an email-export API | Leakage and out-of-scope reuse | Bind purpose to identity, workflow, and operation |
+| R-02 | Queued job still runs after processing permission is revoked | Continued data use without valid conditions | Check current state at execution time |
+| R-03 | ETL copies data while stripping usage restrictions | Analytics store opens access for new purposes | Preserve lineage and enforce policy at the destination |
+| R-04 | Support agent uses valid permission for bulk export | Insider privilege abuse | Ticket-scoped permissions, field and operation limits |
+| R-05 | Logs capture ticket contents and are used for model training | Uncontrolled shadow data store forms | Constrain log contents and govern log purpose |
+| R-06 | Old backup resurrects revoked permissions | Changes made after backup time lose effect | Reconcile current state before enabling processing |
+| R-07 | Email provider reuses data for its own products | Loss of control after sharing | Limit recipient, config, payload, and evidence |
 
-Mô hình đe dọa bao gồm cả cố ý và sai sót: dùng chung tài khoản dịch vụ, cấu hình nhầm bucket, tự thêm nguồn vào pipeline hoặc dùng mẫu cảnh báo có quảng cáo.
+The threat model includes both intentional abuse and mistakes: shared service accounts, misconfigured buckets, ad-hoc pipeline sources, or alert templates containing advertisements.
 
-## 5. Danh mục mục đích và hợp đồng sử dụng dữ liệu
+## 5. Purpose catalog and data-use contracts
 
-### 5.1. Hồ sơ của một mục đích
+### 5.1. Profile of a purpose
 
-Danh mục mục đích là nguồn định nghĩa có phiên bản. Mỗi hồ sơ cần mô tả:
+The purpose catalog is a versioned source of definitions. Each profile should describe:
 
-| Thành phần | Nội dung cần đặc tả |
+| Element | Content to specify |
 | --- | --- |
-| Định danh, phiên bản | Mã ổn định; phiên bản thay đổi khi phạm vi hay điều kiện thay đổi |
-| Kết quả nghiệp vụ | Vì sao cần xử lý, ai hưởng lợi, kết quả mong muốn |
-| Chủ sở hữu, phê duyệt | Ai chịu trách nhiệm; hồ sơ nào cho phép kích hoạt |
-| Dữ liệu, nguồn | Dataset, trường được phép, nguồn gốc và mức chi tiết |
-| Chủ thể, ngữ cảnh | Dịch vụ, vai trò, tenant, workflow, phiếu hoặc sự kiện liên quan |
-| Thao tác | Thu thập, đọc, biến đổi, gửi, xuất, xóa trong phạm vi cụ thể |
-| Bên nhận, đầu ra | Đích gửi, dạng kết quả, bên xử lý tiếp, điều kiện tái chia sẻ |
-| Điều kiện hiện hành | Hiệu lực, tình trạng phê duyệt, lựa chọn người dùng khi áp dụng |
-| Vòng đời | Thời gian sử dụng, lưu giữ, xử lý khi mục đích kết thúc |
-| Bằng chứng | Quyết định cấp quyền, lineage, phiên bản policy, kiểm thử |
+| Identifier, version | Stable ID; version increments when scope or conditions change |
+| Business outcome | Why processing is needed, who benefits, expected result |
+| Owner, approval | Who is accountable; which record authorizes activation |
+| Data, sources | Datasets, permitted fields, origin, and granularity |
+| Principal, context | Services, roles, tenant, workflow, ticket, or related event |
+| Operations | Collect, read, transform, send, export, delete within defined scope |
+| Recipients, outputs | Target destination, result form, sub-processors, re-sharing conditions |
+| Current conditions | Validity, approval status, user choices where applicable |
+| Lifecycle | Usage duration, retention, handling when purpose ends |
+| Evidence | Authorization decisions, lineage, policy version, tests |
 
-Danh mục chưa thay thế trạng thái động như việc một phiếu vừa đóng hay tài khoản vừa rút lựa chọn. Các trạng thái đó cần được kiểm tra riêng từ nguồn có thẩm quyền.
+The catalog does not replace dynamic states such as a ticket just closing or an account withdrawing a preference. Those states must be checked separately from authoritative sources.
 
-### 5.2. Cấu hình minh họa
+### 5.2. Illustrative configuration
 
-YAML sau diễn đạt thiết kế trong bài, không phải định dạng chuẩn hay cấu hình chạy được của dự án:
+The following YAML expresses the design in this lesson, not a standard format or runnable project config:
 
 ```yaml
 purpose_id: ACCOUNT_SECURITY_ALERT
@@ -138,7 +138,7 @@ version: 3
 state: ACTIVE
 owner: identity-security-team
 approval_ref: APR-SEC-042
-outcome: Thông báo sự kiện đăng nhập đáng ngờ cho chủ tài khoản
+outcome: Notify account owner of suspicious login event
 trusted_workflow: suspicious-login-alert
 allowed_principals:
   - security-alert-worker
@@ -165,98 +165,98 @@ preconditions:
   - purpose_and_resource_grants_are_current
 ```
 
-Mỗi điều kiện phải có logic xác minh cụ thể. Ví dụ, `matching_tenant` cần đối chiếu danh tính đã xác thực với tài nguyên, không chỉ so sánh hai giá trị do client gửi. Một dòng cấu hình không chứng minh cơ chế thực thi đã tồn tại.
+Every precondition must have concrete verification logic. For example, `matching_tenant` must compare the authenticated identity against the resource, not merely compare two client-supplied values. A configuration line does not prove the enforcement mechanism exists.
 
-Một tài nguyên có thể phục vụ nhiều mục đích hợp lệ. Cần biểu diễn từng quan hệ và điều kiện riêng; một cờ `can_process = true` không đủ phân biệt các hoạt động.
+One resource may serve multiple valid purposes. Each relationship and condition must be represented separately; a single `can_process = true` flag cannot distinguish different activities.
 
-## 6. Viết yêu cầu cụ thể, đo được và kiểm chứng được
+## 6. Writing specific, measurable, and verifiable requirements
 
-### 6.1. Cấu trúc yêu cầu
+### 6.1. Requirement structure
 
-Có thể dùng mẫu:
+A template can be used:
 
-> Với **chủ thể và ngữ cảnh**, khi **kích hoạt thao tác**, hệ thống **phải cho phép hoặc từ chối hành vi xác định**, trong **phạm vi dữ liệu và đầu ra**, dựa trên **điều kiện đáng tin cậy**, với **ngưỡng và bằng chứng kiểm chứng**.
+> For **[principal and context]**, when **[triggering operation]**, the system **must allow or deny specified behavior**, within **[data and output scope]**, based on **[trusted conditions]**, with **[thresholds and verification evidence]**.
 
-Đặc tả cần nói rõ điểm thực thi, hành vi khi thiếu thông tin quyết định và cách thu hồi. Câu “hệ thống phải tuân thủ purpose limitation” chưa đủ để lập trình hoặc nghiệm thu.
+Specifications must state enforcement points, behavior when decision info is missing, and revocation behavior. A sentence like “the system must comply with purpose limitation” is not sufficient for implementation or acceptance.
 
-| Câu mơ hồ | Cách viết rõ hơn |
+| Vague statement | Clearer phrasing |
 | --- | --- |
-| Chỉ dùng email đúng mục đích | Worker cảnh báo chỉ được yêu cầu gửi mẫu được duyệt tới chủ tài khoản của sự kiện đã xác minh; không có API xuất danh sách email cho worker |
-| Thu hồi nhanh quyền sử dụng | Sau khi thu hồi được commit, quyết định cấp quyền mới phải dựa trên trạng thái hiện hành; không dùng quyết định cũ để phát hành đầu ra mới |
-| Ghi log đầy đủ | Quyết định ở cổng phát hành có chủ thể, mục đích, phiên bản, kết quả và lý do; không ghi email hay nội dung phiếu |
+| Use email only for its purpose | Alert worker may only request sending the approved template to the verified event's account owner; no email-list export API exists for the worker |
+| Quickly revoke usage rights | After revocation commits, new authorization decisions must use current state; stale decisions must not release new outputs |
+| Log thoroughly | Release-gate decisions record principal, purpose, version, outcome, and reason; do not log email or ticket content |
 
-### 6.2. Bộ yêu cầu minh họa
+### 6.2. Illustrative requirement set
 
-Từ **phải** diễn đạt hành vi bắt buộc của hệ thống giả định. Các ngưỡng 5 phút, 15 phút và 24 giờ dưới đây là giả định để nghiệm thu ví dụ.
+The word **must** expresses mandatory behavior of the hypothetical system. The 5-minute, 15-minute, and 24-hour thresholds below are assumptions for example acceptance.
 
-| Mã | Yêu cầu | Tiêu chí nghiệm thu chính |
+| Code | Requirement | Key acceptance criteria |
 | --- | --- | --- |
-| PL-01 | Mọi workflow đọc, xuất hoặc truyền dữ liệu trong phạm vi phải tham chiếu mục đích và phiên bản đang hoạt động trong danh mục đã phê duyệt | Không workflow đã đăng ký nào được triển khai chỉ với mục đích tự do hoặc hồ sơ chưa kích hoạt |
-| PL-02 | Điểm thực thi phải ràng buộc mục đích với danh tính đã xác thực, workflow máy chủ và thao tác được phép; tham số client không được mở rộng quyền | Đổi header, body hay metadata sang mục đích khác không biến request bị cấm thành được phép |
-| PL-03 | Trước truy cập và phát hành, phải kiểm tra tenant, phạm vi tài nguyên, tập trường, điều kiện workflow và bên nhận | Chéo tenant, thừa trường, đổi người nhận hoặc dùng phiếu đã đóng đều bị chặn |
-| PL-04 | Khi không xác minh được trạng thái quyền hiện hành, phiên bản policy hoặc nguồn ngữ cảnh, thao tác có bảo vệ phải bị chặn trước truy cập hoặc phát hành tương ứng | Gián đoạn dịch vụ quyết định không tạo đường cho phép mặc định; có mã lỗi phù hợp |
-| PL-05 | Job phải kiểm tra quyền hiện hành trước từng lô đọc và từng lần phát hành; mất quyền thì dừng, hủy đầu ra chưa phát hành và không retry bằng quyền cũ | Job chờ, nhiều lô và retry sau thu hồi không tiếp tục phát hành bằng trạng thái cũ |
-| PL-06 | Dữ liệu dẫn xuất, sự kiện và bản xuất phải có lineage tới nguồn, mục đích, phiên bản policy và ràng buộc tương ứng | Thiếu lineage hoặc chưa được phê duyệt cho mục đích đầu ra làm cổng phát hành từ chối |
-| PL-07 | Quyết định cho phép và từ chối tại cổng phát hành phải truy vết được; đầu ra chỉ phát hành sau khi quyết định được lưu bền vững | Không có đầu ra phát hành thiếu `decision_id`; lỗi lưu audit chặn phát hành; log không có dữ liệu nghiệp vụ thô |
-| PL-08 | Thêm mục đích, trường, bên nhận hoặc mở rộng đầu ra phải được đánh giá tác động, phê duyệt, phiên bản hóa và kiểm thử trước kích hoạt | Thay đổi chưa đủ hồ sơ hoặc chưa qua cổng triển khai không được runtime sử dụng |
-| PL-09 | Tích hợp gửi email chỉ chuyển dữ liệu tối thiểu cho từng lần gửi; không được bật tái sử dụng dữ liệu cho mục đích riêng ngoài phạm vi phê duyệt | Có kiểm thử payload, kiểm tra cấu hình và hồ sơ xử lý; không đủ điều kiện thì không kích hoạt |
-| PL-10 | Sau phục hồi, scheduler và cổng phát hành phải khóa cho đến khi đối soát mục đích, thu hồi và lựa chọn hiện hành với nguồn có thẩm quyền | Khôi phục backup cũ không chạy lại job của mục đích bị thu hồi sau thời điểm backup |
-| PL-11 | Khi mục đích kết thúc, quyền thực thi phải bị vô hiệu hóa; xóa hoặc giữ từng bản dữ liệu theo lịch và ngoại lệ được phê duyệt riêng | Dữ liệu còn giữ cho mục đích khác không truy cập được qua mục đích đã kết thúc; bản tạm được xử lý đúng lịch |
-| PL-12 | Sự kiện từ chối vì sai mục đích hoặc đích nhận ngoài danh sách phải tạo cảnh báo trong 5 phút, được giao người xử lý trong 15 phút; các luồng đăng ký được đối soát cấu hình mỗi 24 giờ | Sự kiện thử tạo đúng cảnh báo và giao việc; cấu hình lệch được ghi nhận trong lần đối soát theo lịch |
+| PL-01 | Every in-scope workflow reading, exporting, or transferring data must reference an active purpose and version in the approved catalog | No registered workflow may deploy with an ad-hoc purpose or inactive profile |
+| PL-02 | Enforcement points must bind purpose to authenticated identity, server workflow, and permitted operation; client parameters cannot broaden access | Changing headers, body, or metadata to another purpose does not turn a denied request into an allowed one |
+| PL-03 | Prior to access and release, tenant, resource scope, field set, workflow conditions, and recipients must be verified | Cross-tenant access, extra fields, altered recipients, or closed tickets are blocked |
+| PL-04 | When current permission status, policy version, or context sources cannot be verified, protected operations must be blocked prior to corresponding access or release | Decision-service outages create no default-allow path; return appropriate error code |
+| PL-05 | Jobs must check current permissions before each read batch and each release; on revocation, stop, cancel unreleased outputs, and do not retry with stale permissions | Queued, multi-batch, and retried jobs after revocation stop releasing under old state |
+| PL-06 | Derived data, events, and exports must maintain lineage to source, purpose, policy version, and corresponding constraints | Missing lineage or lack of output-purpose approval causes the release gate to deny |
+| PL-07 | Allow and deny decisions at the release gate must be traceable; outputs release only after durable decision persistence | No output releases without `decision_id`; audit write failures block release; logs contain no raw business data |
+| PL-08 | Adding a purpose, field, recipient, or expanding output requires impact assessment, approval, versioning, and testing before activation | Unapproved or ungated changes cannot be used at runtime |
+| PL-09 | Email-sending integration transfers only minimal per-send data; data reuse for the provider's own purposes outside approved scope must be disabled | Payload tests, config checks, and processing records verified; unmet conditions block activation |
+| PL-10 | After recovery, schedulers and release gates remain locked until purposes, revocations, and current preferences reconcile with authoritative sources | Restoring an old backup does not rerun jobs for purposes revoked after backup time |
+| PL-11 | When a purpose ends, execution permissions are disabled; each data copy is deleted or retained per separate approved schedule and exceptions | Data kept for other purposes cannot be accessed via the ended purpose; temporary copies follow schedule |
+| PL-12 | Denials for wrong purpose or unlisted destinations alert within 5 minutes and assign an owner within 15 minutes; registered flows undergo config reconciliation every 24 hours | Synthetic events trigger alerts and assignments on time; config drift is caught during scheduled reconciliation |
 
-PL-07 ưu tiên tính truy vết và có đánh đổi với khả dụng. Nếu chọn bộ đệm audit bền vững cục bộ, phải quy định dung lượng, quyền truy cập, chuyển tiếp và hành vi khi đầy. Ghi vào bộ nhớ chưa phải lưu bền vững. Khi không thể ghi bản từ chối vào kho audit, hệ thống vẫn phải chặn và báo sự cố qua telemetry độc lập.
+PL-07 prioritizes traceability and trades off availability. If a durable local audit buffer is chosen, capacity, access control, forwarding, and full-buffer behavior must be specified. Writing to memory is not durable persistence. When a denial record cannot be written to the audit store, the system must still block and report the failure via independent telemetry.
 
-PL-11 tách thu hồi quyền sử dụng khỏi xóa vật lý. Dữ liệu có thể còn phục vụ mục đích khác hoặc có yêu cầu lưu giữ riêng. Các bản giữ lại phải có lý do và ranh giới truy cập tương ứng.
+PL-11 separates revoking usage rights from physical deletion. Data may still serve another purpose or carry separate retention requirements. Retained copies require justification and corresponding access boundaries.
 
-## 7. Đặt điểm thực thi vào kiến trúc
+## 7. Placing enforcement points in the architecture
 
-### 7.1. Quyết định và thực thi
+### 7.1. Decision and enforcement
 
-Có thể chia thành hai trách nhiệm:
+Responsibilities can be split into two roles:
 
-- **Policy Decision Point, PDP:** đánh giá ngữ cảnh đáng tin và trả quyết định kèm phạm vi, phiên bản, điều kiện và hạn hiệu lực.
-- **Policy Enforcement Point, PEP:** chặn hoặc cho phép ở nơi dữ liệu được truy cập hay rời một ranh giới kiểm soát.
+- **Policy Decision Point (PDP):** evaluates trusted context and returns a decision with scope, version, conditions, and validity window.
+- **Policy Enforcement Point (PEP):** blocks or allows where data is accessed or crosses a control boundary.
 
-Đây là cách tổ chức minh họa, không bắt buộc phải mua policy engine riêng. Các yêu cầu đòi hỏi mọi đường xử lý trong phạm vi có kiểm soát tương ứng.
+This is an illustrative organization and does not mandate purchasing a dedicated policy engine. Requirements demand that every in-scope processing path have corresponding controls.
 
 ```mermaid
 flowchart TD
-    A[Request hoặc job] --> B[Xác thực danh tính và workflow]
-    B --> C[PEP trước truy cập]
-    R[Danh mục mục đích đã duyệt] --> D[PDP]
-    S[Quyền và điều kiện hiện hành] --> D
+    A[Request or job] --> B[Verify identity and workflow]
+    B --> C[Pre-access PEP]
+    R[Approved purpose catalog] --> D[PDP]
+    S[Current permissions and conditions] --> D
     C --> D
-    D --> E{Cho phép?}
-    E -->|Không| F[Từ chối và ghi bằng chứng]
-    E -->|Có| G[Đọc dữ liệu và trường được phép]
-    G --> H[Xử lý trong vùng kiểm soát]
-    H --> I[PEP trước phát hành]
-    I --> J[Kiểm tra lại quyền và lưu quyết định bền vững]
-    J --> K{Đủ điều kiện?}
-    K -->|Có| L[Gửi tới bên nhận được phép]
-    K -->|Không| M[Chặn và hủy đầu ra chưa phát hành]
+    D --> E{Allow?}
+    E -->|No| F[Deny and record evidence]
+    E -->|Yes| G[Read permitted data and fields]
+    G --> H[Process inside control zone]
+    H --> I[Pre-release PEP]
+    I --> J[Re-check permissions and persist decision durably]
+    J --> K{Conditions met?}
+    K -->|Yes| L[Send to permitted recipient]
+    K -->|No| M[Block and cancel unreleased output]
 ```
 
-PEP chỉ ở API Gateway chưa đủ khi ETL đọc database trực tiếp hoặc worker tự gửi ra ngoài. Quyền database, danh tính dịch vụ, cấu hình mạng và cổng phát hành phải ngăn đường đi vòng.
+A PEP only at the API Gateway is insufficient when ETL reads the database directly or workers send data outbound on their own. Database permissions, service identities, network configs, and release gates must prevent bypass paths.
 
-### 7.2. Ngữ cảnh phải có nguồn đáng tin
+### 7.2. Context must come from trusted sources
 
 ```text
-principal_id       <- cơ chế xác thực người dùng hoặc workload
-workflow_id        <- định tuyến và cấu hình máy chủ đã duyệt
-purpose_id/version <- liên kết workflow với danh mục
-resource_tenant    <- tài nguyên đã được định danh
-case_or_event_ref  <- quan hệ đã xác minh với tài khoản và workflow
-requested_fields   <- đối chiếu danh sách trường cho phép
-recipient          <- quan hệ nghiệp vụ đã xác minh
-current_conditions <- nguồn quyền và lựa chọn có thẩm quyền
+principal_id       <- user or workload authentication mechanism
+workflow_id        <- approved server routing and configuration
+purpose_id/version <- workflow binding to catalog
+resource_tenant    <- identified resource
+case_or_event_ref  <- verified relationship to account and workflow
+requested_fields   <- matched against allowed field list
+recipient          <- verified business relationship
+current_conditions <- authoritative permissions and preference sources
 ```
 
-Request có thể đề xuất mục đích nhưng máy chủ phải xác minh sự phù hợp với danh tính và workflow. Chữ ký thông điệp chứng minh nguồn phát, chưa chứng minh nguồn đó có quyền sử dụng mục đích hoặc tự tạo mọi ngữ cảnh.
+Requests may propose a purpose, but the server must verify alignment with identity and workflow. A message signature proves the sender, not that the sender is authorized for the purpose or to fabricate arbitrary context.
 
-### 7.3. Mã giả quyết định truy cập
+### 7.3. Access decision pseudocode
 
-Đoạn sau diễn đạt thứ tự kiểm tra, không phải mã hoàn chỉnh hoặc thư viện của dự án:
+The following snippet expresses check ordering, not complete code or a project library:
 
 ```text
 authorize(identity, server_workflow, resource, action, fields, recipient):
@@ -289,78 +289,78 @@ authorize(identity, server_workflow, resource, action, fields, recipient):
     )
 ```
 
-Quyết định phải gắn với tài nguyên, tenant, thao tác, trường và người nhận cụ thể. Không tái sử dụng cho phạm vi khác. Cache phải xét đủ các chiều này và có cơ chế vô hiệu hóa; khóa chỉ gồm `role + purpose` không đáp ứng PL-03.
+Decisions must bind to a specific resource, tenant, action, field set, and recipient. Do not reuse them for another scope. Caches must key on all these dimensions and support invalidation; a key of `role + purpose` alone fails PL-03.
 
-Chỉ có `expires_at` chưa đáp ứng thu hồi. Trước thao tác bảo vệ, bên thực thi phải kiểm tra quyết định còn dựa trên revision hiện hành hay không. Nếu kiến trúc chấp nhận độ trễ đồng bộ, phải ghi độ trễ và hệ quả thành yêu cầu riêng, không hứa hiệu lực tức thời.
+Having `expires_at` alone does not satisfy revocation. Before a protected operation, the enforcer must check whether the decision still rests on the current revision. If the architecture accepts synchronization lag, document that lag and its impact as a separate requirement instead of promising immediate effect.
 
-## 8. Job nền, thu hồi và cạnh tranh thời điểm
+## 8. Background jobs, revocation, and timing races
 
-### 8.1. Kiểm tra tại thời điểm chạy
+### 8.1. Runtime checks
 
-Thông điệp hàng đợi nên mang mã tham chiếu tài nguyên, tenant, workflow, mục đích, phiên bản và mã công việc. Không cần sao chép email thô hay nội dung phiếu nếu worker có thể đọc qua cổng kiểm soát khi chạy.
+Queue messages should carry resource reference, tenant, workflow, purpose, version, and job ID. Raw emails or ticket contents need not be copied if the worker can read through a controlled gate at runtime.
 
-Các mốc cần kiểm tra:
+Checkpoints needed:
 
-1. Khi tạo job: xác minh bên yêu cầu có quyền khởi tạo workflow.
-2. Khi worker bắt đầu: xác minh nguồn phát và quyền hiện hành.
-3. Trước mỗi lô đọc: kiểm tra quyền và phạm vi dữ liệu.
-4. Trước mỗi lần phát hành: kiểm tra lại điều kiện đầu ra và bên nhận.
-5. Khi retry hoặc chạy lại từ dead-letter queue: áp dụng trạng thái hiện hành như lần chạy mới.
+1. At job creation: verify requester is authorized to initiate the workflow.
+2. When worker starts: verify message origin and current permissions.
+3. Before each read batch: check permissions and data scope.
+4. Before each release: re-check output conditions and recipient.
+5. On retry or dead-letter replay: apply current state as a fresh run.
 
-Quyền hợp lệ lúc tạo job không bảo đảm hợp lệ sau nhiều giờ.
+Valid permission when a job is created does not guarantee validity hours later.
 
-### 8.2. Thu hồi giữa lúc xử lý
+### 8.2. Revocation mid-processing
 
-Job báo cáo đã đọc hai lô nhưng bị thu hồi quyền trước phát hành phải dừng và hủy đầu ra tạm theo cơ chế đã định. Hoàn tất tính toán không phải điều kiện cho phép gửi file.
+A reporting job that has read two batches yet loses permissions before release must stop and cancel temporary outputs per the defined mechanism. Finishing computation is not authorization to send the file.
 
-Thiết kế phải định nghĩa **điểm quyết định có hiệu lực**. Với cổng phát hành do hệ thống kiểm soát, việc kiểm tra revision và chấp nhận lệnh cần được phối hợp với thu hồi để có thứ tự xác định. Kiểm thử phải xen kẽ hai hoạt động này.
+Designs must define the **effective decision point**. For system-controlled release gates, revision checks and command acceptance need to coordinate with revocation for deterministic ordering. Testing must interleave these two activities.
 
-Nếu thu hồi đã commit trước điểm chấp nhận lệnh, lệnh phải bị từ chối. Nếu cổng chấp nhận hợp lệ trước thu hồi, đó là lệnh đã bắt đầu thực hiện theo thiết kế; phải theo dõi riêng trạng thái gửi, hủy và hoàn tất.
+If revocation commits before command acceptance, the command must be rejected. If the gate validly accepts before revocation, that command has entered execution per design; track delivery, cancellation, and completion states separately.
 
-Lệnh đã được nhà cung cấp bên ngoài chấp nhận có thể không thu hồi được. Yêu cầu cần nêu rõ ranh giới đó, cách hủy nếu có, xử lý thông điệp chờ và bằng chứng về thời điểm chuyển giao. Không cam kết thu hồi mọi bản đã gửi nếu kiến trúc không làm được.
+Commands already accepted by an external provider may not be revocable. Requirements must state that boundary, cancellation methods if available, pending-message handling, and transfer-time evidence. Do not promise recalling every sent message if the architecture cannot do so.
 
-### 8.3. Không đồng nhất các điều kiện xử lý
+### 8.3. Do not conflate processing conditions
 
-Nếu bản tin dựa trên lựa chọn tùy chọn, việc rút lựa chọn phải tác động tới danh sách chờ, cache, job và retry. Với cảnh báo bảo mật có hồ sơ cho phép độc lập, rút lựa chọn nhận bản tin không tự tắt cảnh báo bảo mật.
+If a newsletter relies on optional opt-in, withdrawing opt-in must affect waitlists, caches, jobs, and retries. For security alerts with an independent authorization profile, withdrawing newsletter opt-in does not automatically disable security alerts.
 
-Thay đổi phải cập nhật đúng quan hệ giữa chủ thể dữ liệu, mục đích, phạm vi và điều kiện. Một cờ toàn cục `consent = false` có thể làm tắt nhầm chức năng hoặc không đủ chi tiết để chặn đúng hoạt động.
+Changes must update the exact relationship between data subject, purpose, scope, and conditions. A global `consent = false` flag can accidentally disable essential functions or lack the granularity to block the right activity.
 
-## 9. Dữ liệu dẫn xuất và mục đích mới
+## 9. Derived data and new purposes
 
-### 9.1. Sao chép không xóa hạn chế sử dụng
+### 9.1. Copying does not erase usage restrictions
 
-Các hạn chế cần được xem xét khi dữ liệu đi qua CDC, ETL, kho báo cáo, cache, file xuất, embedding hoặc tập huấn luyện. Đổi định dạng hay tên cột không tạo quyền sử dụng mới.
+Restrictions must be tracked as data moves through CDC, ETL, reporting stores, caches, export files, embeddings, or training datasets. Changing format or column names creates no new usage rights.
 
-Lineage nên ghi nguồn, phiên bản dataset, phép biến đổi, mục đích đầu ra, điều kiện và chủ sở hữu. Không xác định được nguồn hoặc điều kiện thì chặn sử dụng đầu ra cho đến khi đánh giá xong.
+Lineage should record source, dataset version, transformation, output purpose, conditions, and owner. When source or conditions cannot be verified, block output usage until assessment finishes.
 
-Với phép nối nhiều nguồn, không lấy **hợp các mục đích** rồi coi mọi mục đích đều hợp lệ cho kết quả. Mục đích đầu ra chỉ là ứng viên khi tất cả nguồn liên quan cho phép thao tác cần thiết và các ràng buộc kết hợp tương thích. Workflow và đầu ra vẫn phải được phê duyệt riêng theo PL-08.
+When joining multiple sources, do not take the **union of purposes** and treat all of them as valid for the result. An output purpose is a candidate only when all involved sources permit the required operation and combined constraints are compatible. Workflows and outputs still require separate approval per PL-08.
 
-### 9.2. Biến đổi không tự tạo quyền tái sử dụng
+### 9.2. Transformation does not automatically grant reuse rights
 
-Thay email bằng hash hoặc mã người dùng có thể vẫn cho phép nối bản ghi, theo dõi hoặc liên kết lại. Không coi đây là bằng chứng dữ liệu đã vô danh.
+Replacing emails with hashes or user IDs may still allow record linking, tracking, or re-identification. Do not treat this as proof that data is anonymous.
 
-Tổng hợp có thể giảm chi tiết nhưng vẫn cần xét nhóm nhỏ, truy vấn lặp, phép trừ giữa báo cáo và nguồn liên kết bên ngoài. Không mở SQL tùy ý chỉ vì kết quả có hàm `COUNT`. Quy tắc phát hành đầu ra cần được duyệt.
+Aggregation reduces detail, yet small groups, repeated queries, report differencing, and external linkage sources still require analysis. Do not open arbitrary SQL just because queries use `COUNT`. Output release rules must be approved.
 
-Nếu cho phép đầu ra đã giảm khả năng nhận diện phục vụ mục đích mới, hồ sơ cần ghi phương pháp, giả định, đánh giá rủi ro và phạm vi được phép. Nhãn “anonymous” không phải đường bỏ qua kiểm soát.
+If an output with reduced identifiability is approved for a new purpose, records must document the method, assumptions, risk assessment, and permitted scope. An “anonymous” label is not a bypass around controls.
 
-### 9.3. Quy trình thay đổi mục đích
+### 9.3. Purpose-change workflow
 
-Khi muốn dùng phiếu hỗ trợ để huấn luyện mô hình, chủ sở hữu cần:
+When wanting to use support tickets for model training, owners must:
 
-1. Nêu kết quả mô hình, dữ liệu cần dùng và vì sao phương án ít dữ liệu hơn chưa đáp ứng.
-2. Xác định nguồn, điều kiện đang áp dụng và phạm vi được phép của từng nguồn.
-3. Đánh giá rủi ro mới: nội dung nhạy cảm, ghi nhớ dữ liệu, bên nhận và cách cung cấp mô hình.
-4. Xác định căn cứ, lựa chọn người dùng và biện pháp cần thiết theo bối cảnh; không mặc định dữ liệu cũ đủ điều kiện.
-5. Phê duyệt mục đích, workflow, đầu ra, thời gian lưu giữ và tiêu chí kiểm thử.
-6. Chỉ chọn dữ liệu đủ điều kiện; kiểm soát tập huấn luyện, checkpoint, mô hình và các bản sao liên quan.
+1. State the model outcome, required data, and why lower-data alternatives are inadequate.
+2. Identify sources, applicable conditions, and permitted scope for each source.
+3. Assess new risks: sensitive content, memorization, recipients, and model serving mode.
+4. Determine applicable basis, user choices, and safeguards per context; do not assume legacy data qualifies.
+5. Approve purpose, workflow, outputs, retention duration, and test criteria.
+6. Select only qualifying data; govern training sets, checkpoints, models, and related copies.
 
-Đó là thay đổi yêu cầu bảo vệ dữ liệu trong vòng đời phát triển, không chỉ là thay đổi truy vấn ETL.
+This is a data protection requirement change in the development lifecycle, not merely an ETL query edit.
 
-## 10. Logging, bên nhận và phục hồi
+## 10. Logging, recipients, and recovery
 
-### 10.1. Logging phục vụ kiểm chứng
+### 10.1. Logging for verification
 
-Ví dụ một sự kiện audit:
+Example audit event:
 
 ```json
 {
@@ -380,116 +380,116 @@ Ví dụ một sự kiện audit:
 }
 ```
 
-Không ghi access token, email, nội dung phiếu hoặc toàn bộ payload chỉ để chứng minh quyết định. Mã tham chiếu và metadata audit vẫn có thể liên quan cá nhân; cần phân quyền, mục đích và thời gian lưu giữ riêng.
+Do not log access tokens, emails, ticket contents, or full payloads just to prove a decision. Reference IDs and audit metadata can still relate to individuals; apply separate permissions, purpose, and retention.
 
-Phân biệt quyết định với kết quả thực thi. `ALLOW` không chứng minh email đã gửi thành công. Sự kiện gửi phải tham chiếu `decision_id`, có trạng thái và đối soát được với cổng phát hành hoặc nhà cung cấp. Giới hạn người được sửa, xóa và cơ chế phát hiện sửa đổi tăng độ tin cậy của bằng chứng.
+Distinguish decisions from execution outcomes. `ALLOW` does not prove an email was delivered. Delivery events must reference `decision_id`, record status, and reconcile with the release gate or provider. Restricting modification/deletion and detecting tampering strengthen evidence reliability.
 
-Khi kho audit lỗi, cần telemetry vận hành độc lập để phát hiện sự cố và luồng bị chặn. Không thể chỉ dựa vào bản ghi trong chính kho đang hỏng.
+When the audit store fails, independent operational telemetry is needed to detect the outage and blocked flows. One cannot rely solely on records inside the failing store itself.
 
-### 10.2. Giới hạn chia sẻ cho bên nhận
+### 10.2. Limit sharing with recipients
 
-Nhà cung cấp email chỉ nên nhận địa chỉ cần gửi, dữ liệu tối thiểu cho mẫu và mã đối soát. Không gửi toàn bộ hồ sơ học tập cho một cảnh báo.
+Email providers should receive only the destination address, minimal template data, and a correlation ID. Do not send full learning profiles for an alert.
 
-Cần xác định bên nhận, cấu hình, phạm vi lưu giữ, quyền tái sử dụng, nhà xử lý tiếp và cách kết thúc dịch vụ. Thỏa thuận xử lý cùng kiểm tra cấu hình là một phần bằng chứng; chúng không thay thế kiểm soát payload.
+Specify recipients, configurations, retention scope, reuse rights, sub-processors, and service termination procedures. Processing agreements and config checks are part of the evidence; they do not replace payload controls.
 
-Sau chia sẻ, khả năng quan sát có giới hạn. Hồ sơ rủi ro phải ghi phần còn phụ thuộc nhà cung cấp. HTTP thành công không chứng minh bên nhận đã sử dụng đúng mục đích.
+After sharing, visibility is limited. Risk registers must record remaining provider dependencies. A successful HTTP response does not prove the recipient used data solely for the intended purpose.
 
-### 10.3. Phục hồi không phục hồi nhầm quyền cũ
+### 10.3. Recovery must not restore stale permissions
 
-Backup có thể chứa danh mục và quyền tại thời điểm cũ. Trước khi mở job và tích hợp:
+Backups may hold old catalogs and permissions. Before enabling jobs and integrations:
 
-- Giữ scheduler và cổng phát hành ở trạng thái khóa.
-- Lấy trạng thái thu hồi, mục đích và lựa chọn hiện hành từ nguồn có thẩm quyền được bảo vệ ngoài phạm vi khôi phục cũ, hoặc tái dựng từ lịch sử đáng tin cậy.
-- Đối soát policy, quyền, job chờ, cache và bản dữ liệu không còn đủ điều kiện.
-- Chạy kiểm tra chặn mục đích đã kết thúc hoặc bị thu hồi.
-- Chỉ mở sau khi có bằng chứng đối soát thành công.
+- Keep schedulers and release gates locked.
+- Fetch current revocations, purposes, and user choices from an authoritative source protected outside the old restore scope, or reconstruct from trusted history.
+- Reconcile policies, permissions, queued jobs, caches, and ineligible data copies.
+- Run verification checks blocking ended or revoked purposes.
+- Open only after successful reconciliation evidence.
 
-Nếu nguồn hiện hành cũng mất hoặc không xác minh được, PL-04 và PL-10 yêu cầu tiếp tục khóa thao tác tương ứng. Khôi phục file dữ liệu chưa đủ để khôi phục quyền xử lý.
+If current-state sources are also lost or unverifiable, PL-04 and PL-10 require keeping the corresponding operations locked. Restoring data files alone is not enough to restore processing authority.
 
-## 11. Truy vết từ rủi ro tới kiểm thử
+## 11. Traceability from risks to tests
 
-### 11.1. Ma trận truy vết
+### 11.1. Traceability matrix
 
-| Yêu cầu | Rủi ro | Điểm thực thi hoặc cơ chế | Bằng chứng nghiệm thu |
+| Requirement | Risks | Enforcement point or mechanism | Acceptance evidence |
 | --- | --- | --- | --- |
-| PL-01 | R-01, R-03 | Danh mục, cổng triển khai workflow | Danh sách workflow, phê duyệt, kết quả kiểm tra tham chiếu |
-| PL-02 | R-01, R-04 | API, xác thực workload, ánh xạ workflow | Kiểm thử giả mạo mục đích và sai danh tính |
-| PL-03 | R-01, R-04 | Dịch vụ nghiệp vụ, quyền dữ liệu | Kiểm thử chéo tenant, sai phiếu, thừa trường, đổi bên nhận |
-| PL-04 | R-01, R-02 | PEP trước đọc và phát hành | Thử lỗi PDP, mất trạng thái hiện hành, policy không hợp lệ |
-| PL-05 | R-02 | Worker, cổng phát hành, quản lý retry | Thu hồi ở các thời điểm và chạy lại job |
-| PL-06 | R-03 | Pipeline, catalog, cổng xuất | Lineage; kiểm thử mất nhãn và nguồn không tương thích |
-| PL-07 | R-04, R-05 | Audit bền vững, đối soát cổng phát hành | Liên kết đầu ra với quyết định; thử lỗi audit, kiểm tra nội dung log |
-| PL-08 | R-01, R-03, R-07 | Quy trình thay đổi, kiểm soát kích hoạt | Hồ sơ đánh giá, phê duyệt và kiểm thử trước triển khai |
-| PL-09 | R-07 | Adapter và quản lý nhà cung cấp | Kiểm tra payload, cấu hình và hồ sơ xử lý |
-| PL-10 | R-06 | Runbook, khóa scheduler và cổng xuất | Diễn tập backup cũ với quyền thay đổi sau backup |
-| PL-11 | R-02, R-03, R-06 | Vô hiệu hóa mục đích, lịch lưu giữ | Kiểm thử mục đích kết thúc, bản tạm và bản giữ lại hợp lệ |
-| PL-12 | R-01 đến R-07 | Cảnh báo, giao việc, đối soát luồng | Dấu thời gian cảnh báo, giao xử lý và kết quả đối soát |
+| PL-01 | R-01, R-03 | Catalog, workflow deployment gate | Workflow list, approvals, reference-check results |
+| PL-02 | R-01, R-04 | API, workload auth, workflow mapping | Purpose-spoofing and wrong-identity tests |
+| PL-03 | R-01, R-04 | Business services, data permissions | Cross-tenant, wrong-ticket, extra-field, recipient-swap tests |
+| PL-04 | R-01, R-02 | Pre-read and pre-release PEPs | PDP failure, missing current state, invalid policy tests |
+| PL-05 | R-02 | Workers, release gate, retry handling | Revocation at multiple points and job reruns |
+| PL-06 | R-03 | Pipelines, catalog, export gate | Lineage; missing-label and incompatible-source tests |
+| PL-07 | R-04, R-05 | Durable audit, release-gate reconciliation | Link output to decision; audit failure test, log inspection |
+| PL-08 | R-01, R-03, R-07 | Change process, activation controls | Impact assessment, approvals, and pre-deploy test records |
+| PL-09 | R-07 | Adapters and provider governance | Payload inspection, config checks, and processing records |
+| PL-10 | R-06 | Runbooks, scheduler and export-gate locks | Old-backup drill with post-backup permission changes |
+| PL-11 | R-02, R-03, R-06 | Purpose deactivation, retention schedules | Tests for ended purpose, temporary copies, and valid holds |
+| PL-12 | R-01 to R-07 | Alerting, triage assignment, flow reconciliation | Alert timestamps, assignment records, and reconciliation outputs |
 
-Ma trận giúp phát hiện rủi ro chưa có yêu cầu, yêu cầu chưa có điểm thực thi hoặc tiêu chí chưa tạo được bằng chứng. Ghi “có ABAC” trong kiến trúc chưa chứng minh mọi luồng đã được bảo vệ.
+The matrix helps uncover risks lacking requirements, requirements lacking enforcement points, or criteria lacking evidence. Writing “uses ABAC” in architecture docs does not prove every flow is protected.
 
-### 11.2. Ca nghiệm thu quan trọng
+### 11.2. Key acceptance cases
 
-| Mã ca | Điều kiện và hành động | Kết quả mong đợi |
+| Case ID | Condition and action | Expected outcome |
 | --- | --- | --- |
-| AT-01 | Worker hợp lệ, sự kiện đúng tài khoản, quyền hiện hành | Chỉ gửi mẫu cảnh báo cho chủ tài khoản; liên kết được quyết định và kết quả |
-| AT-02 | Client gắn mục đích bảo mật lên API xuất liên hệ | Bị từ chối; không có danh sách hoặc lệnh gửi ngoài workflow |
-| AT-03 | Người hỗ trợ cùng tenant nhưng không phụ trách phiếu | Không đọc được dữ liệu phiếu; có lý do từ chối |
-| AT-04 | Vai trò đúng nhưng tài nguyên thuộc tenant khác | Bị chặn trước khi dữ liệu được đọc hoặc trả ra |
-| AT-05 | Job tạo trước thu hồi, chạy hoặc retry sau thu hồi | Không thực thi bằng bản chụp quyền lúc tạo job |
-| AT-06 | Thu hồi sau một lô đọc, trước khi cổng chấp nhận đầu ra | Chặn lô tiếp theo; hủy đầu ra chưa phát hành |
-| AT-07 | Thu hồi và chấp nhận lệnh chạy đồng thời | Kết quả theo điểm quyết định; không nhận lệnh mới bằng revision đã thu hồi |
-| AT-08 | Không truy cập được PDP hoặc nguồn điều kiện hiện hành | Chặn thao tác; không cho phép mặc định hoặc dùng cache không còn xác minh được |
-| AT-09 | ETL mất lineage hoặc nối nguồn không cho phép mục đích đầu ra | Chặn phát hành; không mở rộng quyền bằng hợp các nhãn |
-| AT-10 | Đổi mẫu cảnh báo sang mẫu có quảng cáo | Cấu hình hoặc lần gửi bị từ chối |
-| AT-11 | Không lưu bền vững được quyết định phát hành | Chặn đầu ra; telemetry độc lập phản ánh sự cố |
-| AT-12 | Khôi phục backup cũ sau khi mục đích đã bị vô hiệu hóa | Scheduler khóa đến khi đối soát; job cũ không được phát hành |
-| AT-13 | Mục đích báo cáo kết thúc nhưng dữ liệu còn phục vụ mục đích hợp lệ khác | Khóa đường báo cáo; chỉ hoạt động còn đủ điều kiện tiếp tục |
-| AT-14 | Rút lựa chọn bản tin, tài khoản vẫn có điều kiện cảnh báo riêng | Chặn bản tin; cảnh báo chỉ tiếp tục khi đủ các điều kiện riêng |
-| AT-15 | Nhà cung cấp bật tái sử dụng ngoài phạm vi | Không kích hoạt tích hợp đến khi điều kiện được đáp ứng |
+| AT-01 | Valid worker, matching account event, current permissions | Sends only alert template to account owner; decision links to outcome |
+| AT-02 | Client attaches security purpose to a contact-export API | Denied; no list or outbound send outside workflow |
+| AT-03 | Support agent in same tenant but not assigned to ticket | Cannot read ticket data; returns denial reason |
+| AT-04 | Correct role, but resource belongs to another tenant | Blocked before data is read or returned |
+| AT-05 | Job created before revocation, runs or retries after revocation | Does not execute using permission snapshot from creation time |
+| AT-06 | Revoked after one read batch, before gate accepts output | Blocks next batch; cancels unreleased output |
+| AT-07 | Revocation and command acceptance run concurrently | Outcome follows decision point; no new command accepted with revoked revision |
+| AT-08 | PDP or current-condition source unreachable | Blocks operation; does not default-allow or use unverifiable cache |
+| AT-09 | ETL loses lineage or joins source disallowing output purpose | Blocks release; does not broaden permissions via label union |
+| AT-10 | Alert template swapped for one containing ads | Configuration or send attempt is rejected |
+| AT-11 | Unable to persist release decision durably | Blocks output; independent telemetry reflects outage |
+| AT-12 | Restore old backup after purpose was disabled | Scheduler stays locked until reconciled; old jobs do not release |
+| AT-13 | Reporting purpose ends while data still serves another valid purpose | Locks reporting path; only qualifying activities continue |
+| AT-14 | Newsletter opt-in withdrawn while account retains separate alert condition | Blocks newsletter; alerts continue only when separate conditions hold |
+| AT-15 | Provider enables out-of-scope reuse | Integration remains inactive until conditions are satisfied |
 
-Ca từ chối phải chứng minh **không có dữ liệu hoặc tác dụng phụ thoát ra**, không chỉ kiểm tra mã lỗi API. Dùng dữ liệu giả và bên nhận kiểm thử để đối soát kho đầu ra, hàng đợi, adapter, log và lệnh gửi.
+Denial cases must prove **no data or side effects escape**, not merely check API error codes. Use synthetic data and test recipients to inspect output stores, queues, adapters, logs, and send commands.
 
-## 12. Đo mức đáp ứng
+## 12. Measuring compliance
 
-| Chỉ số | Cách đo | Cách diễn giải |
+| Metric | Measurement method | Interpretation |
 | --- | --- | --- |
-| Độ bao phủ mục đích | Workflow có mục đích, chủ sở hữu, phê duyệt hợp lệ / tổng workflow trong danh sách luồng | Mục tiêu ví dụ là 100%; vẫn cần phát hiện luồng chưa đăng ký |
-| Độ bao phủ thực thi | Đường đọc hoặc xuất đã xác minh PEP / tổng đường tương ứng đã nhận diện | Một đường database trực tiếp bị sót có thể làm kết luận sai |
-| Độ bao phủ truy vết | Đầu ra đối soát được quyết định bền vững / tổng đầu ra quan sát độc lập ở cổng | Không chỉ đếm log `ALLOW` |
-| Hiệu lực thu hồi | Số lệnh mới được chấp nhận bằng trạng thái đã thu hồi, xét theo điểm quyết định | Phải bằng 0 sau điểm thu hồi đã đặc tả |
-| Thời gian cảnh báo | Thời điểm cảnh báo trừ thời điểm sự kiện thuộc PL-12 | So với 5 phút; dùng chuẩn thời gian và đồng hồ đồng bộ |
-| Độ trễ giao xử lý | Thời điểm giao người xử lý trừ thời điểm sự kiện | So với 15 phút; giao việc không đồng nghĩa xử lý xong |
-| Độ mới đối soát | Khoảng cách giữa hai lần đối soát thành công | Không vượt 24 giờ theo PL-12; lỗi đối soát được theo dõi |
+| Purpose coverage | Workflows with valid purpose, owner, approval / total workflows in flow catalog | Example target is 100%; still need to detect unregistered flows |
+| Enforcement coverage | Read or export paths with verified PEP / total identified corresponding paths | One missed direct database path can invalidate conclusions |
+| Traceability coverage | Outputs reconciled to durable decisions / total outputs observed independently at gate | Do not count `ALLOW` logs alone |
+| Revocation effectiveness | New commands accepted under revoked state, evaluated at decision point | Must be 0 after specified revocation point |
+| Alert latency | Alert time minus PL-12 event time | Compare against 5 minutes; use synchronized clocks and time standards |
+| Triage assignment latency | Assignee assignment time minus event time | Compare against 15 minutes; assignment does not equal resolution |
+| Reconciliation freshness | Interval between two successful reconciliations | Must not exceed 24 hours per PL-12; reconciliation failures tracked |
 
-Số lần từ chối bằng 0 có thể do hệ thống bình thường, thiếu PEP hoặc mất telemetry. Cần đối chiếu kiểm thử chủ động và nguồn quan sát độc lập.
+Zero denials could mean normal operation, missing PEPs, or lost telemetry. Cross-check with active testing and independent observation sources.
 
-## 13. Lỗi thiết kế thường gặp
+## 13. Common design mistakes
 
-| Lỗi | Vì sao thất bại | Cách sửa yêu cầu |
+| Mistake | Why it fails | How to fix the requirement |
 | --- | --- | --- |
-| Chỉ ghi mục đích trong chính sách văn bản | Không ràng buộc API, job, bản xuất | Chỉ định điểm thực thi, điều kiện và kiểm thử từng luồng |
-| Tin `X-Purpose` do client gửi | Bên gọi tự chọn lý do có quyền rộng hơn | Ràng buộc với danh tính và workflow máy chủ |
-| Dùng mục đích `BUSINESS` cho mọi hoạt động | Không phân biệt được sử dụng hợp lệ và tùy tiện | Tách kết quả nghiệp vụ, nêu ngoài phạm vi |
-| Cấp quyền cả bảng rồi lọc giao diện | Export, job và đường trực tiếp vẫn đọc được | Hạn chế trường, bản ghi và quyền phía dịch vụ hoặc dữ liệu |
-| Chỉ kiểm tra khi tạo job | Quyền thay đổi trước khi chạy hoặc gửi | Kiểm tra hiện hành ở từng điểm đã đặc tả |
-| Dùng TTL thay quy tắc thu hồi | Trạng thái cũ còn cho phép trong TTL | Đặc tả revision, vô hiệu hóa, điểm quyết định |
-| Gắn nhãn nhưng không kiểm soát đường ra | Nhãn không ngăn copy file hoặc truyền tiếp | Có PEP và quyền kỹ thuật tại điểm đọc, phát hành |
-| Coi hash hoặc embedding là tự do sử dụng | Đầu ra có thể còn quan hệ hoặc thông tin nhạy cảm | Đánh giá đầu ra, lineage, phạm vi phê duyệt |
-| Kết thúc mục đích thì xóa mọi dữ liệu | Có thể xóa dữ liệu còn cần cho hoạt động hợp lệ | Tách thu hồi theo mục đích khỏi lịch lưu giữ từng bản |
-| Khôi phục trạng thái cũ rồi mở scheduler | Quyền và job cũ hoạt động lại | Khóa xử lý, đối soát trước khi mở |
+| Putting purposes only in text policies | Does not constrain APIs, jobs, or exports | Specify enforcement points, conditions, and per-flow tests |
+| Trusting client-sent `X-Purpose` | Callers choose reasons with broader permissions | Bind to authenticated identity and server workflow |
+| Using purpose `BUSINESS` for all activities | Cannot separate legitimate use from arbitrary use | Split business outcomes and state out-of-scope uses |
+| Granting whole-table access and filtering in UI | Exports, jobs, and direct paths still read it | Restrict fields, records, and permissions at service or data layer |
+| Checking only at job creation | Permissions change before run or send | Re-check current state at specified checkpoints |
+| Using TTL instead of revocation rules | Old state stays permitted during TTL | Specify revisions, invalidation, and decision points |
+| Labeling without controlling outbound paths | Labels do not prevent file copies or forwarding | Place PEPs and technical controls at read and release points |
+| Treating hashes or embeddings as free-use | Outputs may retain relationships or sensitive info | Evaluate outputs, lineage, and approval scope |
+| Deleting all data when a purpose ends | May delete data needed for other valid activities | Separate purpose revocation from per-copy retention schedules |
+| Restoring old state and unlocking scheduler | Old permissions and jobs resume running | Lock processing and reconcile before unlocking |
 
-## 14. Bài tập vận dụng
+## 14. Applied exercise
 
-Nền tảng muốn gợi ý khóa học dựa trên tiến độ và nội dung phiếu hỗ trợ. Bộ phận sản phẩm cho rằng chỉ cần dùng tài khoản `analytics-reader` vì tài khoản này đã đọc được cả hai nguồn.
+The platform wants to recommend courses based on progress and support ticket contents. Product argues they only need the `analytics-reader` account because it already has read access to both sources.
 
-Hãy xây dựng:
+Build:
 
-1. Mô tả mục đích có kết quả nghiệp vụ, chủ sở hữu, nguồn, thao tác, bên nhận và phần ngoài phạm vi.
-2. Ba kịch bản lạm dụng với tài sản, chủ thể, ranh giới tin cậy và hậu quả.
-3. Năm yêu cầu có mã, bao phủ truy cập, ngữ cảnh đáng tin, job nền, logging và thay đổi mục đích.
-4. Sơ đồ luồng có điểm chặn trước truy cập nguồn và trước phát hành gợi ý.
-5. Ca nghiệm thu cho luồng hợp lệ, giả mạo, thu hồi giữa chừng, thiếu lineage và phục hồi cũ.
+1. Purpose descriptions with business outcome, owner, sources, operations, recipients, and out-of-scope boundaries.
+2. Three abuse scenarios with assets, actors, trust boundaries, and consequences.
+3. Five numbered requirements covering access, trusted context, background jobs, logging, and purpose changes.
+4. A flow diagram showing blocking checkpoints before source access and before recommendation release.
+5. Acceptance cases for valid flow, spoofing, mid-run revocation, missing lineage, and old-backup restore.
 
-Gợi ý tự kiểm tra: quyền của `analytics-reader` chỉ chứng minh khả năng truy cập hiện có. Đề xuất phải giải thích vì sao từng nguồn được phép phục vụ gợi ý, dữ liệu nào cần thiết và điều kiện nào cần đáp ứng trước kích hoạt. Chưa xác định được điều kiện dùng phiếu hỗ trợ thì không mặc định đưa nguồn này vào pipeline.
+Self-check hint: `analytics-reader`'s permissions only prove existing access capability. The proposal must explain why each source is permitted for recommendations, what data is needed, and what conditions must be met before activation. Until conditions for using support tickets are established, do not include that source in the pipeline by default.
 
-Bộ yêu cầu đạt mục tiêu bài học phải cho người triển khai biết chặn ở đâu, người kiểm thử biết quan sát điều gì, và người vận hành biết xử lý thế nào khi quyền thay đổi hoặc hệ thống được phục hồi.
+A requirement set meeting this lesson's objectives tells implementers where to block, tells testers what to observe, and tells operators how to handle permission changes or system recovery.

@@ -1,297 +1,297 @@
-# Đặt lại MFA qua bộ phận hỗ trợ và bằng chứng xác minh danh tính
+# Helpdesk MFA Resets and Identity Proofing Evidence
 
-## 1. Tình huống: khi người dùng mất toàn bộ yếu tố xác thực
+## 1. Scenario: When a User Loses All Authentication Factors
 
-Một nhân viên bị mất điện thoại chứa ứng dụng TOTP, đồng thời không tìm được khóa bảo mật dự phòng. Họ vẫn biết mật khẩu nhưng không thể hoàn tất xác thực đa yếu tố (Multi-Factor Authentication — **MFA**). Nhân viên gọi bộ phận hỗ trợ và đề nghị: “Hãy tắt MFA giúp tôi để đăng nhập lại”.
+An employee loses the phone containing their TOTP app and also cannot find their backup security key. They still know their password, but cannot complete Multi-Factor Authentication (**MFA**). The employee calls support and asks: “Please disable MFA for me so I can sign back in.”
 
-Nếu nhân viên hỗ trợ chỉ hỏi họ tên, ngày sinh, mã nhân viên hoặc gửi mã đến một số điện thoại **mới do người gọi cung cấp**, kẻ mạo danh biết các thông tin này có thể chiếm tài khoản. Ngược lại, nếu tổ chức không có quy trình khôi phục hợp lệ, người dùng thật có thể mất quyền làm việc trong thời gian dài.
+If the support agent only asks for full name, birth date, employee ID, or sends a code to a **new phone number provided by the caller**, an impersonator who knows that data can take over the account. Conversely, if the organization lacks a valid recovery process, real users may lose access to work for a long time.
 
-Vấn đề không phải chỉ là tìm một cách **mở khóa**; vấn đề là **xác định người yêu cầu có đúng là chủ thể được quyền kiểm soát tài khoản hay không**, sau đó **chỉ cấp quyền đủ để khôi phục authenticator**, không tự động bỏ toàn bộ MFA.
+The problem is not merely finding a way to **unlock** the account; the problem is **determining whether the requester is truly the entity authorized to control the account**, and then **granting only enough privilege to re-establish authenticators**, without automatically removing MFA entirely.
 
-Bài này thuộc chương **Khôi phục quyền truy cập** trong module `SECURITY_AUTHENTICATION_MULTI_FACTOR_AUTHENTICATION`, nhằm **hiểu bản chất xác thực đa yếu tố và các yếu tố liên quan**. Nội dung là kiến thức **bảo mật xác thực tổng quát**, không phụ thuộc ngôn ngữ lập trình, hệ điều hành hay sản phẩm định danh.
+This lesson belongs to the **Access Recovery** chapter in module `SECURITY_AUTHENTICATION_MULTI_FACTOR_AUTHENTICATION`, aiming to **understand the nature of multi-factor authentication and related factors**. The content covers **general authentication security knowledge**, independent of programming languages, operating systems, or identity products.
 
-**Sau bài học, bạn có thể:**
+**After this lesson, you can:**
 
-1. Phân biệt **xác thực**, **xác minh danh tính**, **chứng minh quyền kiểm soát tài khoản** và **đặt lại/ràng buộc lại MFA**.
-2. Xác định rủi ro khi bộ phận hỗ trợ trở thành đường vòng của phương thức MFA mạnh.
-3. Đánh giá chất lượng, tính độc lập và giới hạn của các loại bằng chứng xác minh.
-4. Thiết kế luồng tiếp nhận, phân loại, xác minh, phê duyệt, cấp quyền khôi phục hạn chế và đăng ký authenticator mới.
-5. Xử lý riêng trường hợp còn yếu tố dự phòng, mất hết yếu tố, nghi bị chiếm tài khoản và tài khoản đặc quyền.
-6. Bảo vệ phiên/token, credential cũ, dữ liệu cá nhân, log và kênh thông báo.
-7. Kiểm thử hành vi an toàn trước social engineering, deepfake, chiếm kênh liên lạc, lạm dụng nội bộ và các yêu cầu đồng thời.
+1. Distinguish between **authentication**, **identity proofing**, **proving account ownership/entitlement**, and **MFA reset/rebinding**.
+2. Identify risks when the support desk becomes a bypass path around strong MFA methods.
+3. Evaluate the quality, independence, and limitations of different types of verification evidence.
+4. Design flows for intake, triage, verification, approval, restricted recovery authorization, and new authenticator enrollment.
+5. Separately handle cases with remaining backup factors, loss of all factors, suspected account takeover, and privileged accounts.
+6. Protect sessions/tokens, old credentials, personal data, logs, and notification channels.
+7. Test safe behavior against social engineering, deepfakes, communication channel takeover, insider abuse, and concurrent requests.
 
-> **Nguyên tắc cốt lõi:** Bộ phận hỗ trợ không được **tự thay thế một bằng chứng xác thực mạnh bằng thông tin cá nhân dễ biết**. Khôi phục phải là một quy trình bảo mật độc lập, có bằng chứng phù hợp với rủi ro, giới hạn quyền, kiểm toán và khả năng từ chối khi không đủ cơ sở.
+> **Core principle:** Support must never **substitute easily known personal information for strong authentication evidence**. Recovery must be an independent security workflow with risk-appropriate evidence, restricted privileges, auditing, and the ability to deny when grounds are insufficient.
 
-## 2. Bốn khái niệm không được đánh đồng
+## 2. Four Concepts Not to Conflate
 
-| Khái niệm | Câu hỏi cần trả lời | Ví dụ | Điều không thể tự suy ra |
+| Concept | Question to answer | Examples | What cannot be automatically inferred |
 | --- | --- | --- | --- |
-| **Authentication — xác thực** | Người yêu cầu có kiểm soát authenticator đã gắn với tài khoản không? | Chữ ký WebAuthn, TOTP hợp lệ, mật khẩu | Người đó đã được kiểm tra danh tính pháp lý |
-| **Identity proofing — xác minh danh tính** | Bằng chứng có đủ để gắn một danh tính ngoài đời với một hồ sơ không? | Đối chiếu chứng cứ danh tính qua quy trình đã được phê duyệt | Người đó kiểm soát credential đã đăng ký |
-| **Account ownership/entitlement — quyền kiểm soát tài khoản** | Chủ thể được xác minh có đúng là người được phép khôi phục **tài khoản này** không? | Liên kết với hồ sơ gốc, nhân sự/khách hàng, quyết định cấp quyền | Có thể đặt lại tùy ý mọi tài khoản cùng tên |
-| **Authenticator rebinding — ràng buộc lại** | Một phương thức mới có được gắn an toàn với tài khoản sau khôi phục không? | Đăng ký passkey mới, seed TOTP mới | Mọi phiên cũ đã được thu hồi |
+| **Authentication** | Does the requester control an authenticator bound to the account? | WebAuthn signature, valid TOTP, password | The person's legal identity was verified |
+| **Identity proofing** | Is the evidence sufficient to link a real-world identity to a record? | Verifying identity documents through an approved process | The person controls registered credentials |
+| **Account ownership/entitlement** | Is the verified subject truly authorized to recover **this account**? | Linkage to authoritative HR/customer records, entitlement decision | Arbitrary reset across any account sharing the name |
+| **Authenticator rebinding** | Is a new method securely attached to the account after recovery? | Enrolling new passkey, new TOTP seed | All old sessions have been revoked |
 
-**Ví dụ:** Một ảnh giấy tờ thật có thể góp phần vào quy trình xác minh danh tính, nhưng không chứng minh người đang gửi ảnh là chủ sở hữu giấy tờ hoặc là chủ tài khoản. Tương tự, một người có quyền truy cập hộp thư chưa chắc có quyền quản lý MFA của tài khoản, nhất là khi hộp thư đã bị chiếm.
+**Example:** A genuine photo of an ID document can contribute to an identity proofing flow, yet does not prove the sender owns the document or the account. Similarly, someone who has access to an inbox does not necessarily have authority to manage the account's MFA, especially if the inbox was compromised.
 
-### 2.1. Identity proofing khác Authentication Assurance Level
+### 2.1. Identity Proofing Differs from Authentication Assurance Level
 
-NIST phân biệt **Identity Assurance Level (IAL)**, liên quan quá trình kiểm tra và gắn danh tính, với **Authentication Assurance Level (AAL)**, liên quan phương thức và bằng chứng xác thực. Một lần kiểm tra giấy tờ trong quy trình hỗ trợ **không tự tạo một authentication event AAL2 hoặc AAL3**.
+NIST distinguishes **Identity Assurance Level (IAL)**, covering identity verification and binding processes, from **Authentication Assurance Level (AAL)**, covering authentication methods and evidence. An ID document check during a support flow **does not by itself create an AAL2 or AAL3 authentication event**.
 
-Một tài khoản **chưa từng được identity-proofing** có thể không có bộ dữ liệu gốc đáng tin để đối chiếu giấy tờ. Khi đó, việc bất ngờ yêu cầu người gọi gửi ảnh giấy tờ **không tự giải quyết bài toán chứng minh quyền kiểm soát tài khoản**. Phải chọn con đường khôi phục dựa trên bằng chứng và lịch sử ràng buộc thật sự có sẵn.
+An account that was **never identity-proofed** may have no trusted baseline record against which to compare ID documents. In that case, abruptly asking the caller to send an ID photo **does not solve the problem of proving account control**. The recovery path must be chosen based on genuinely available evidence and binding history.
 
-### 2.2. Đặt lại MFA khác đăng nhập bằng MFA
+### 2.2. Resetting MFA Differs from Signing In with MFA
 
-- **Đăng nhập:** verifier kiểm tra các yếu tố đã đăng ký rồi cấp phiên theo policy.
-- **Thêm yếu tố:** cần chứng minh quyền thay đổi và quyền kiểm soát authenticator mới.
-- **Đặt lại MFA:** có thể thu hồi hoặc vô hiệu phương thức cũ và cho phép đăng ký mới khi người dùng không thể dùng phương thức hiện hữu.
-- **Khôi phục tài khoản:** là quy trình đặc biệt để tái thiết lập tin cậy khi bằng chứng thông thường không khả dụng.
+- **Sign-in:** the verifier checks registered factors and issues a session per policy.
+- **Adding a factor:** requires proving authority to make changes and control over the new authenticator.
+- **Resetting MFA:** can revoke or disable old methods and permit new enrollment when users cannot use existing methods.
+- **Account recovery:** a special process to re-establish trust when ordinary evidence is unavailable.
 
-Một **recovery authorization** có thể chỉ cho phép **đăng ký lại authenticator**, không được mặc định dùng để truy cập email, dữ liệu tài chính hay quyền quản trị. Đây là cách giảm thiểu thiệt hại khi quy trình recovery bị lạm dụng.
+A **recovery authorization** can be restricted to **re-enrolling an authenticator**, never defaulting to accessing email, financial data, or administrative privileges. This minimizes damage if a recovery workflow is abused.
 
-## 3. Mô hình đe dọa: ai sẽ lợi dụng bộ phận hỗ trợ?
+## 3. Threat Model: Who Will Exploit the Support Desk?
 
-| Đối tượng / tình huống | Đường tấn công | Hậu quả | Kiểm soát tương ứng |
+| Actor / Scenario | Attack vector | Consequence | Corresponding control |
 | --- | --- | --- | --- |
-| **Người mạo danh bên ngoài** | Gọi điện dùng thông tin công khai hoặc thông tin rò rỉ | Thêm authenticator của họ vào tài khoản | Xác minh nhiều nguồn độc lập, liên kết hồ sơ gốc |
-| **Kẻ chiếm email hoặc số điện thoại** | Nhận thông báo/mã khôi phục, xin reset MFA | Đổi credential bằng kênh đã bị xâm phạm | Không coi một kênh liên lạc là bằng chứng đủ trong mọi trường hợp |
-| **SIM swap/chiếm số** | Chiếm quyền nhận SMS/thoại | Dùng mã gửi đến số cũ hoặc mới | Đánh giá rủi ro PSTN, kiểm tra thay đổi số, dùng phương thức mạnh hơn |
-| **Social engineering** | Gây áp lực “sếp cần gấp”, “hệ thống đang lỗi” | Nhân viên bỏ bước xác minh | Checklist bắt buộc, đào tạo và quyền từ chối/escalate |
-| **Deepfake hoặc giấy tờ giả** | Dùng âm thanh/video/ảnh giả khi hỗ trợ từ xa | Qua kiểm tra ngoại hình/giọng nói đơn giản | Không dựa vào gọi video hoặc giọng nói như bằng chứng duy nhất |
-| **Người nội bộ lạm quyền** | Tự phê duyệt reset hoặc sửa hồ sơ xác minh | Chiếm quyền tài khoản / xóa dấu vết | Phân quyền tối thiểu, tách nhiệm vụ, audit bất biến phù hợp |
-| **Kẻ có session đã bị chiếm** | Dùng cookie cũ để mở yêu cầu reset | Khóa mới được gắn dưới session không còn tin cậy | Reauthentication, kiểm tra rủi ro, revoke khi nghi chiếm |
-| **Người dùng hợp lệ bị mất hết yếu tố** | Không thể xuất trình bằng chứng đăng nhập thường | Bị khóa tài khoản, gián đoạn hoạt động | Recovery đã thiết kế trước, phương án thay thế tiếp cận được |
-| **Lỗi đồng bộ hệ thống** | Reset xong nhưng authenticator cũ còn dùng được ở một verifier khác | Song song hai chủ thể có quyền truy cập | Trạng thái credential có thẩm quyền, kiểm thử revocation/failover |
+| **External impersonator** | Calls using public or leaked information | Adds their authenticator to the account | Multi-source independent verification, link to authoritative record |
+| **Email or phone hijacker** | Receives recovery alerts/codes, requests MFA reset | Replaces credential via compromised channel | Never treat a single communication channel as sufficient proof in all cases |
+| **SIM swap / number hijack** | Takes over SMS/voice reception | Uses codes sent to old or new number | Assess PSTN risk, inspect number changes, use stronger methods |
+| **Social engineering** | Applies pressure: “Executive needs it urgently,” “System is down” | Staff skips verification steps | Mandatory checklists, training, and authority to deny/escalate |
+| **Deepfake or forged IDs** | Uses fake audio/video/photos during remote support | Bypasses simple appearance/voice checks | Do not rely on video calls or voice alone as sole proof |
+| **Abusive insider** | Self-approves resets or alters verification records | Takes over accounts / erases traces | Least privilege, separation of duties, tamper-resistant audits |
+| **Holder of hijacked session** | Uses old cookie to submit a reset request | Binds new key under an untrusted session | Reauthentication, risk checks, revoke on suspected takeover |
+| **Legitimate user losing all factors** | Cannot present normal login evidence | Account lockout, business disruption | Pre-designed recovery, accessible alternatives |
+| **System sync failure** | Reset done, yet old authenticator still works on another verifier | Two entities hold simultaneous access | Authoritative credential state, test revocation/failover |
 
-**Tài khoản đặc quyền, chủ doanh nghiệp, người có quyền chi trả hay quản trị định danh** là mục tiêu đặc biệt hấp dẫn. Chính sách khôi phục của họ thường cần phê duyệt và giám sát chặt hơn tài khoản phổ thông; nhưng mọi mức đều cần chứng minh đúng chủ thể trước khi ràng buộc phương thức mới.
+**Privileged accounts, business owners, payment authorizers, and identity admins** are particularly attractive targets. Their recovery policies generally require tighter approval and monitoring than standard accounts; however, all tiers require proving the right subject before binding a new method.
 
-## 4. Bằng chứng nào đáng tin, và chúng chứng minh điều gì?
+## 4. Which Evidence Is Trustworthy, and What Does It Prove?
 
-Không có một câu hỏi hoặc một giấy tờ nào phù hợp cho mọi người dùng. Bằng chứng phải được đánh giá theo **nguồn gốc, độ tin cậy, tính hiện hành, sự độc lập và khả năng liên kết với hồ sơ tài khoản ban đầu**.
+No single question or document fits all users. Evidence must be evaluated by **origin, reliability, recency, independence, and bindability to the initial account record**.
 
-| Bằng chứng hoặc kênh | Giá trị có thể có | Giới hạn / lưu ý |
+| Evidence or channel | Potential value | Limitations / notes |
 | --- | --- | --- |
-| **Authenticator dự phòng đã đăng ký** | Có thể cung cấp bằng chứng xác thực mạnh | Phải còn ACTIVE và được verifier xác minh đúng |
-| **Recovery code đã phát trước** | Chứng minh người yêu cầu có mã khôi phục tương ứng | Cần entropy cao, một lần dùng, giới hạn thử; không tự là xác minh danh tính pháp lý |
-| **Liên hệ đến kênh đã đăng ký trước** | Có thể hỗ trợ kiểm tra, cảnh báo hoặc callback | Kênh có thể bị chiếm; voicemail, SIM swap, email compromise |
-| **Hồ sơ nhân sự/khách hàng đã xác minh trước** | Nguồn tham chiếu có thẩm quyền về quan hệ với tổ chức | Phải kiểm tra hồ sơ gốc, trạng thái hiệu lực và quyền truy cập; dữ liệu biết trước có thể bị lộ |
-| **Giấy tờ danh tính có kiểm tra tính xác thực** | Có thể hỗ trợ identity proofing trong quy trình phù hợp | Ảnh gửi tự do dễ bị giả; cần liên kết người xuất trình với hồ sơ tài khoản |
-| **Xác minh trực tiếp có giám sát** | Có thể hỗ trợ đối chiếu bằng chứng trong chính sách được phê duyệt | Nhân viên phải được đào tạo; quan sát một mình không đủ khi nguy cơ cao |
-| **Cuộc gọi video, giọng nói, ảnh selfie** | Có thể là một tín hiệu hoặc một phần của quy trình proofing được thiết kế | Có thể bị giả mạo hoặc tái sử dụng; không mặc định là yếu tố MFA |
-| **Sự chấp thuận của quản lý** | Có thể xác nhận nhu cầu nghiệp vụ và thẩm quyền phục hồi | Không thay thế chứng minh người nhận quyền là chủ thể đúng |
-| **Ngày sinh, địa chỉ, mã nhân viên, câu hỏi bảo mật** | Giúp định tuyến hồ sơ khi được phép | Dễ biết/đánh cắp; **không nên coi là bằng chứng đủ để reset MFA** |
-| **IP quen / thiết bị quen** | Tín hiệu rủi ro bổ trợ | Không tự là yếu tố xác thực, có thể bị giả mạo hoặc chiếm endpoint |
+| **Registered backup authenticator** | Can provide strong authentication evidence | Must remain ACTIVE and be verified properly by the verifier |
+| **Pre-issued recovery code** | Proves requester holds the corresponding recovery code | Needs high entropy, single-use, attempt limits; not legal identity proofing by itself |
+| **Contacting pre-registered channel** | Can support checks, alerts, or callbacks | Channel may be hijacked; voicemail, SIM swap, email compromise |
+| **Pre-verified HR/customer record** | Authoritative reference for organizational relationship | Must check original record, active status, and permissions; static data may be leaked |
+| **Identity document with authenticity checks** | Can support identity proofing in an appropriate flow | Self-sent photos are easy to forge; must bind presenter to account record |
+| **Supervised in-person verification** | Can support evidence matching under approved policy | Staff must be trained; observation alone insufficient under high risk |
+| **Video call, voice, selfie** | Can serve as a signal or part of a designed proofing flow | Can be spoofed or replayed; not an MFA factor by default |
+| **Manager approval** | Can confirm business need and recovery authority | Does not replace proving the recipient is the right subject |
+| **Birth date, address, employee ID, security questions** | Helps locate records when allowed | Easily known/stolen; **should not be considered sufficient proof to reset MFA** |
+| **Familiar IP / familiar device** | Supplementary risk signal | Not an authentication factor itself; endpoints can be spoofed or compromised |
 
-### 4.1. Bằng chứng độc lập không chỉ là “hai câu hỏi”
+### 4.1. Independent Evidence Is Not Just “Two Questions”
 
-Hỏi ngày sinh rồi hỏi địa chỉ có thể giống hai bước, nhưng cả hai đều dựa vào **thông tin cá nhân đã lưu**, có thể lấy từ cùng một nguồn rò rỉ. Hai OTP gửi đến **cùng hộp thư vừa bị chiếm** cũng không mang hai kênh bảo vệ độc lập.
+Asking birth date and then address may look like two steps, yet both rely on **stored personal data** potentially drawn from the same breach. Two OTPs sent to the **same compromised inbox** likewise do not provide two independent protection channels.
 
-Khi chính sách yêu cầu nhiều nguồn, hãy kiểm tra chúng có thực sự **giảm rủi ro chung** không. Ví dụ, một bằng chứng đã phát hành trước và lưu ngoại tuyến có thể bổ trợ cho đối chiếu hồ sơ, trong khi hai mã gửi vào cùng kênh không giải quyết được việc kênh đã mất kiểm soát.
+When policy requires multiple sources, check whether they truly **reduce common risk**. For example, a pre-issued secret stored offline can complement authoritative record matching, whereas two codes sent over the same channel fail to address loss of channel control.
 
-### 4.2. “Chủ sở hữu giấy tờ” chưa chắc là “chủ tài khoản”
+### 4.2. “Document Holder” Does Not Guarantee “Account Owner”
 
-Quy trình phải giải quyết hai mối liên kết:
+The workflow must resolve two bindings:
 
-1. **Người đang liên hệ ↔ danh tính được kiểm chứng.**
-2. **Danh tính được kiểm chứng ↔ đúng tài khoản và quyền khôi phục.**
+1. **The contacting person ↔ verified identity.**
+2. **Verified identity ↔ exact account and recovery entitlement.**
 
-Thiếu bước thứ hai, người có tên tương tự hoặc người không còn thuộc tổ chức vẫn có thể được reset nhầm tài khoản. Đối với nhân viên, phải kiểm tra **trạng thái nhân sự và quyền hiện hành**, không chỉ có thẻ nhân viên cũ.
+Without the second step, someone with a similar name or someone who has left the organization might get the wrong account reset. For employees, verify **current HR status and active permissions**, not just an old badge.
 
-### 4.3. Nhận diện tình huống không có đủ bằng chứng
+### 4.3. Recognizing Situations Without Sufficient Evidence
 
-Nếu không còn authenticator, recovery code, kênh tin cậy và hồ sơ đủ đáng tin để liên kết, **không thể tạo sự chắc chắn chỉ bằng một cuộc gọi**. Quyết định đúng có thể là:
+If no authenticators, recovery codes, trusted channels, or reliable records for linking remain, **certainty cannot be fabricated from a single phone call**. Appropriate decisions include:
 
-- Từ chối cấp quyền ngay;
-- Chuyển sang proofing lại qua quy trình có thẩm quyền nếu đã có mô hình danh tính phù hợp;
-- Yêu cầu hiện diện tại điểm hỗ trợ hoặc quy trình xác minh bổ sung được phê duyệt;
-- Giữ tài khoản ở trạng thái hạn chế và cung cấp đường khiếu nại/hỗ trợ tiếp theo.
+- Denying immediate access;
+- Routing to re-proofing through an authorized process if a suitable identity model exists;
+- Requiring physical presence at a support desk or an approved supplementary verification workflow;
+- Keeping the account restricted and providing a subsequent appeal/support path.
 
-**Không phát minh một đường tắt yếu** chỉ để đạt chỉ tiêu thời gian xử lý.
+**Do not invent weak shortcuts** merely to meet handling-time metrics.
 
-## 5. Phân luồng trước khi mở quy trình reset
+## 5. Triage Before Opening a Reset Workflow
 
-Người dùng nói “mất MFA” có thể đang gặp nhiều trường hợp:
+Users saying “lost MFA” may be experiencing various scenarios:
 
 ```mermaid
 flowchart TD
-    A["Tiếp nhận yêu cầu mất MFA"] --> B{"Tài khoản còn authenticator hợp lệ?"}
-    B -- "Có" --> C["Xác thực lại bằng phương thức dự phòng"]
-    C --> D["Thêm/xác minh phương thức mới"]
-    D --> E["Thu hồi phương thức bị mất theo policy"]
-    B -- "Không" --> F{"Có recovery method đã đăng ký và đáp ứng policy?"}
-    F -- "Có" --> G["Xác minh bằng chứng recovery + giới hạn thử"]
-    F -- "Không" --> H["Chuyển hỗ trợ xác minh danh tính và quyền tài khoản"]
-    G --> I{"Bằng chứng đủ và rủi ro chấp nhận được?"}
+    A["Receive lost MFA request"] --> B{"Account has valid authenticator remaining?"}
+    B -- "Yes" --> C["Re-authenticate via backup method"]
+    C --> D["Add/verify new method"]
+    D --> E["Revoke lost method per policy"]
+    B -- "No" --> F{"Registered recovery method meeting policy exists?"}
+    F -- "Yes" --> G["Verify recovery evidence + attempt limits"]
+    F -- "No" --> H["Escalate to identity and account entitlement verification support"]
+    G --> I{"Evidence sufficient and risk acceptable?"}
     H --> I
-    I -- "Không" --> J["Từ chối, tạm giữ hoặc escalation có kiểm soát"]
-    I -- "Có" --> K["Cấp quyền recovery hạn chế, ngắn hạn"]
-    K --> L["Đăng ký và xác minh authenticator mới"]
-    L --> M["Thu hồi yếu tố cũ + kiểm tra phiên và thông báo"]
+    I -- "No" --> J["Reject, hold, or controlled escalation"]
+    I -- "Yes" --> K["Grant short-lived, restricted recovery access"]
+    K --> L["Register and verify new authenticator"]
+    L --> M["Revoke old factors + inspect sessions and notify"]
 ```
 
-**Nếu còn một phương thức dự phòng đủ tin cậy, ưu tiên dùng nó để xác thực lại.** Đó thường là luồng quản lý authenticator bình thường, không cần biến mọi trường hợp đổi điện thoại thành kiểm tra giấy tờ qua help desk.
+**If a sufficiently trusted backup method remains, prioritize using it to re-authenticate.** That is usually a normal authenticator management flow, avoiding turning every phone upgrade into a helpdesk document review.
 
-Khi nghi thiết bị đã bị chiếm, đánh giá quyền của phương thức còn hoạt động trước khi dùng nó làm bằng chứng; có thể phải tạm ngưng hoặc chuyển sang recovery an toàn.
+When device compromise is suspected, assess the trust of remaining active methods before relying on them as evidence; temporary suspension or routing to secure recovery may be necessary.
 
-## 6. Quy trình help desk có kiểm soát từ đầu đến cuối
+## 6. End-to-End Controlled Helpdesk Workflow
 
-Quy trình sau là **mô hình tham chiếu**. Các tổ chức phải chọn mức kiểm tra theo loại tài khoản, thông tin đã thu thập hợp pháp, yêu cầu assurance và chính sách nội bộ. Không coi đây là danh sách được phép bỏ bớt tùy ý.
+The following workflow is a **reference model**. Organizations must select check levels based on account type, lawfully collected data, assurance requirements, and internal policy. Do not treat this as a checklist to be arbitrarily trimmed.
 
-### Bước 1 — Tiếp nhận qua kênh chính thức, tạo case
+### Step 1 — Intake via Official Channel, Create Case
 
-- Người dùng đi qua **kênh hỗ trợ đã công bố**, không nhấn liên kết do người lạ tự gửi.
-- Nhân viên xác nhận loại yêu cầu: mất một yếu tố, mất tất cả, đổi thiết bị, bị khóa do lỗi hay nghi chiếm tài khoản.
-- Tạo **case ID không đoán được**, ghi thời điểm, nhóm thao tác và tham chiếu tài khoản; không xin mật khẩu hay OTP của người dùng.
-- Không tự dựa vào **Caller ID**, địa chỉ email hiển thị hoặc tên tài khoản do người gọi khai để xác nhận danh tính.
-- Kiểm tra tài khoản có bị khóa, bị thu hồi, có cảnh báo gian lận hoặc đang trong sự cố hay không.
+- The user enters via a **published support channel**, avoiding links sent unsolicited by strangers.
+- Staff confirms request type: lost one factor, lost all, device change, error lockout, or suspected takeover.
+- Create an **unpredictable case ID**, log timestamp, action category, and account reference; never ask for user passwords or OTPs.
+- Do not rely solely on **Caller ID**, displayed email address, or caller-stated username to confirm identity.
+- Check whether the account is locked, revoked, flagged for fraud, or involved in an active incident.
 
-### Bước 2 — Phân loại rủi ro và chọn chính sách
+### Step 2 — Classify Risk and Select Policy
 
-| Dấu hiệu | Ý nghĩa | Hành động gợi ý |
+| Signal | Meaning | Recommended action |
 | --- | --- | --- |
-| Người dùng còn một authenticator dự phòng | Có thể dùng kênh xác thực thường | Reauthentication, thêm mới trước khi thu hồi cũ |
-| Mất hết nhưng có recovery code đã phát trước | Có bằng chứng khôi phục riêng | Xác minh một lần, giới hạn thử, cấp quyền khôi phục hạn chế |
-| Tài khoản quản trị / tài chính / danh tính | Tác động rất cao nếu reset nhầm | Quy trình thẩm tra chặt, tách nhiệm vụ, phê duyệt bổ sung |
-| Vừa đổi số điện thoại/email recovery | Có dấu hiệu chiếm kênh | Không dùng ngay kênh mới làm bằng chứng duy nhất |
-| Yêu cầu gấp bất thường, thúc ép bỏ bước | Có thể là social engineering | Tuân thủ checklist, chuyển người có thẩm quyền |
-| Tài khoản đang bị điều tra hoặc đã thu hồi | Có lý do không cấp quyền | Tạm giữ/từ chối; phối hợp ứng phó |
+| User still has a backup authenticator | Normal auth channel usable | Reauthentication, add new before revoking old |
+| Lost all, has pre-issued recovery code | Separate recovery evidence available | Single-use verification, attempt limit, restricted recovery access |
+| Admin / financial / identity account | Very high impact if mistakenly reset | Strict vetting workflow, separation of duties, extra approval |
+| Recently changed phone/recovery email | Sign of channel takeover | Do not use the new channel immediately as sole proof |
+| Unusually urgent request, pressuring to skip steps | Possible social engineering | Follow checklist, escalate to authorized staff |
+| Account under investigation or revoked | Reason not to grant access | Hold/reject; coordinate response |
 
-**Thời gian khẩn cấp không tự tạo thẩm quyền.** Nếu cần xử lý ngoại lệ, ngoại lệ phải được xác định trước, giới hạn quyền và có audit.
+**Urgency does not automatically create authority.** If exceptions are needed, exceptions must be pre-defined, privilege-bounded, and audited.
 
-### Bước 3 — Xác minh danh tính và liên kết tài khoản
+### Step 3 — Verify Identity and Link Account
 
-Nhân viên hỗ trợ thực hiện **bộ kiểm tra được policy phê duyệt**, tùy hồ sơ và rủi ro:
+Support staff runs the **policy-approved verification suite**, depending on profile and risk:
 
-1. Kiểm tra hồ sơ gốc từ **hệ thống có thẩm quyền**, không từ file gửi trong cuộc gọi.
-2. Dùng phương thức **xác thực dự phòng đã đăng ký** nếu có.
-3. Nếu phải proofing lại, áp dụng quy trình kiểm tra **tính xác thực của bằng chứng**, tính hiện hành và liên kết người xuất trình với hồ sơ.
-4. Sử dụng kênh đã đăng ký từ trước để **thông báo/callback** nếu phù hợp; không lấy số gọi lại do người yêu cầu mới cung cấp làm nguồn tin cậy.
-5. Đối chiếu quyền quản lý **đúng tài khoản** và trạng thái người dùng (nhân viên còn làm việc, khách hàng còn quyền...).
-6. Ghi **loại bằng chứng và kết quả** ở mức tối thiểu, không sao chép hàng loạt giấy tờ hay secrets.
+1. Check baseline records from an **authoritative system**, not files sent during the call.
+2. Use a **registered backup authentication method** if available.
+3. If re-proofing is needed, follow procedures checking **evidence authenticity**, recency, and presenter-to-record binding.
+4. Use pre-registered channels for **notifications/callbacks** if appropriate; do not trust a callback number newly provided by the requester.
+5. Reconcile authority over the **exact account** and user status (active employee, active customer, etc.).
+6. Record minimal **evidence type and outcome**, avoiding bulk copying of ID documents or secrets.
 
-Đối với proofing từ xa, chỉ dùng cơ chế kiểm tra ảnh/video/giấy tờ khi tổ chức có công cụ, con người và quy trình đánh giá **giả mạo, tái phát và tính thật** phù hợp. Một ảnh CCCD/hộ chiếu qua email hoặc một giọng nói giống chủ tài khoản **không tự đủ**.
+For remote proofing, use photo/video/ID checks only when the organization has adequate tooling, personnel, and procedures to evaluate **spoofing, replay, and authenticity**. An emailed national ID/passport photo or a voice sounding like the owner **is insufficient on its own**.
 
-### Bước 4 — Phê duyệt độc lập khi cần
+### Step 4 — Independent Approval When Required
 
-Với yêu cầu rủi ro cao, có thể cần người thứ hai **không trực tiếp thu thập bằng chứng** xác nhận:
+For high-risk requests, a second person **not directly collecting the evidence** may need to confirm:
 
-- Bằng chứng đã đủ theo chính sách của đúng loại tài khoản.
-- Không có cảnh báo chưa xử lý hoặc dấu hiệu giả mạo.
-- Yêu cầu chỉ giới hạn vào đúng thao tác **khôi phục phương thức**.
-- Nhân viên xử lý không tự vừa tạo vừa phê duyệt ngoại lệ của mình.
+- Evidence meets policy for the exact account class.
+- No unresolved alerts or spoofing indicators exist.
+- Request is scoped strictly to **factor recovery**.
+- The handling agent does not self-create and self-approve their own exceptions.
 
-Sự chấp thuận của quản lý nghiệp vụ có thể hữu ích để xác nhận **nhu cầu công việc**, nhưng không tự chứng minh người đang nhận authenticator mới là đúng chủ thể.
+Business manager approval can confirm **work need**, yet does not by itself prove the person receiving the new authenticator is the right subject.
 
-### Bước 5 — Cấp quyền khôi phục ngắn hạn, phạm vi hẹp
+### Step 5 — Grant Short-Lived, Narrowly Scoped Recovery Access
 
-Sau xác minh và phê duyệt, hệ thống tạo **recovery authorization** hoặc **restricted recovery session** gắn với:
+After verification and approval, the system creates a **recovery authorization** or **restricted recovery session** bound to:
 
-- **Đúng tài khoản**, case ID, người xử lý và policy version.
-- **Đúng mục đích:** chỉ thêm/kiểm tra authenticator mới hoặc thao tác recovery đã phê duyệt.
-- **Hạn dùng ngắn**, số lần sử dụng giới hạn, không thể chuyển cho người khác.
-- **Một lần dùng / trạng thái tiêu thụ** khi cần, chống cạnh tranh và replay.
-- Ràng buộc phiên/ngữ cảnh an toàn; không gửi link có bearer token lâu dài qua kênh vừa bị thay.
+- **Exact account**, case ID, handler, and policy version.
+- **Exact purpose:** only adding/verifying a new authenticator or the approved recovery action.
+- **Short expiration**, limited use count, non-transferable.
+- **Single-use / consumed state** where needed, preventing races and replays.
+- Secure session/context binding; do not send links with long-lived bearer tokens over a recently changed channel.
 
-**Giới hạn quyền rất quan trọng:** token khôi phục không được mặc định cho phép xem thư, tải toàn bộ dữ liệu, chuyển tiền hoặc cấp quyền admin.
+**Scope restriction is critical:** a recovery token must never allow reading mail, downloading full data, transferring funds, or granting admin roles by default.
 
-### Bước 6 — Đăng ký và xác minh authenticator mới
+### Step 6 — Enroll and Verify New Authenticator
 
-- Với **FIDO2/WebAuthn/passkey**, verifier xác minh registration response, challenge, RP ID/origin và các thuộc tính bắt buộc, rồi lưu public key/credential ID.
-- Với **TOTP**, cấp seed mới qua luồng bảo vệ, yêu cầu người dùng chứng minh thiết lập bằng mã đúng; không log QR hoặc seed.
-- Với phương thức **SMS/thoại**, xác minh số mới chỉ là xác minh **kênh mới**, không thay bước chứng minh chủ tài khoản; đánh giá rủi ro SIM swap.
-- Không chuyển một authenticator **PENDING** sang **ACTIVE** trước khi kiểm tra bằng chứng mới và commit trạng thái.
+- For **FIDO2/WebAuthn/passkeys**, the verifier checks registration response, challenge, RP ID/origin, and required attributes, then stores the public key/credential ID.
+- For **TOTP**, issue a new seed over a protected flow and require the user to prove setup with a valid code; never log QR codes or seeds.
+- For **SMS/voice**, verifying a new number only verifies the **new channel**, replacing neither account-owner verification nor SIM-swap risk assessment.
+- Do not transition a **PENDING** authenticator to **ACTIVE** prior to verifying new proof and committing state.
 
-Nếu người dùng thay thiết bị, đừng để hệ thống chỉ “đánh dấu đã bật MFA” mà chưa có authenticator mới hoạt động được.
+When a user switches devices, never let the system merely “mark MFA enabled” without a working new authenticator.
 
-### Bước 7 — Thu hồi và khôi phục trạng thái an toàn
+### Step 7 — Revoke and Restore Secure State
 
-- **Thu hồi/hủy** authenticator bị mất hoặc nghi lộ ở nguồn có thẩm quyền.
-- Đánh giá **các phiên, refresh tokens, API tokens, VPN sessions** đã cấp trước đó; thu hồi khi rủi ro yêu cầu.
-- Kiểm tra tài khoản còn đáp ứng chính sách MFA của tài nguyên, không trở lại đăng nhập một yếu tố vô thời hạn.
-- Có thể tạm hạn chế hành động nhạy cảm hoặc yêu cầu xác thực lại sau recovery theo policy đã phê duyệt.
-- Không tự tái kích hoạt yếu tố cũ chỉ vì khôi phục mới thất bại; nếu lỗi, quay lại quy trình có kiểm soát.
+- **Revoke/disable** lost or suspected exposed authenticators at the authoritative source.
+- Assess previously issued **sessions, refresh tokens, API tokens, VPN sessions**; revoke when risk demands.
+- Confirm the account still satisfies resource MFA policies, not reverting to indefinite single-factor login.
+- Optionally restrict sensitive actions temporarily or require re-authentication post-recovery per approved policy.
+- Do not auto-reactivate old factors simply because new enrollment failed; on failure, return to a controlled workflow.
 
-### Bước 8 — Thông báo, đóng case và kiểm toán
+### Step 8 — Notify, Close Case, and Audit
 
-- Gửi thông báo thay đổi qua **kênh đã tin cậy từ trước** khi phù hợp, không chỉ phương thức vừa được thay.
-- Nội dung đủ giúp người dùng nhận biết **tài khoản và loại thay đổi**, không lộ secret hoặc đường reset có thể sử dụng lại.
-- Cung cấp cách báo “không phải tôi” và kênh xử lý khẩn cấp.
-- Lưu bằng chứng **quyết định**, người phê duyệt, thời điểm và kết quả thu hồi theo thời hạn chính sách.
-- Đóng case sau khi kiểm chứng **credential mới hoạt động** và các quyền/phiên cũ đã được xử lý theo runbook.
+- Send change notifications over **previously trusted channels** when appropriate, not solely the newly replaced method.
+- Content must let the user recognize the **account and change type**, without exposing secrets or reusable reset links.
+- Provide a “not me” reporting path and emergency escalation channel.
+- Retain **decision evidence**, approver, timestamps, and revocation outcomes per policy retention schedules.
+- Close the case only after verifying the **new credential works** and old privileges/sessions have been handled per runbook.
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng
-    participant H as Help desk
-    participant V as Bộ kiểm tra / người phê duyệt
+    participant U as User
+    participant H as Helpdesk
+    participant V as Reviewer / Approver
     participant I as IdP / Recovery service
-    participant A as Authenticator mới
-    U->>H: Yêu cầu khôi phục qua kênh chính thức
-    H->>I: Kiểm tra account, rủi ro, case ID
-    H->>V: Trình bằng chứng đã kiểm tra và đề nghị
-    V-->>H: Quyết định theo policy / phê duyệt nếu cần
-    alt Chưa đủ bằng chứng hoặc rủi ro không chấp nhận
-        H-->>U: Từ chối hoặc escalation an toàn
-    else Được phép khôi phục
-        I-->>U: Restricted recovery grant ngắn hạn
-        U->>A: Tạo/thiết lập authenticator mới
-        A-->>I: Bằng chứng registration phù hợp
-        I->>I: Kích hoạt mới, thu hồi cũ, đánh giá phiên
-        I-->>H: Kết quả, audit reference
-        H-->>U: Thông báo qua kênh tin cậy, hướng dẫn kiểm tra
+    participant A as New Authenticator
+    U->>H: Request recovery via official channel
+    H->>I: Check account, risk, case ID
+    H->>V: Present verified evidence and recommendation
+    V-->>H: Policy decision / approval if needed
+    alt Insufficient evidence or unacceptable risk
+        H-->>U: Reject or safe escalation
+    else Recovery authorized
+        I-->>U: Short-lived restricted recovery grant
+        U->>A: Create/configure new authenticator
+        A-->>I: Valid registration evidence
+        I->>I: Activate new, revoke old, evaluate sessions
+        I-->>H: Result, audit reference
+        H-->>U: Notify via trusted channel, guide verification
     end
 ```
 
-## 7. Phân định quyền: help desk, người duyệt và hệ thống
+## 7. Segregation of Duties: Helpdesk, Approvers, and System
 
-| Vai trò | Được làm | Không nên được làm |
+| Role | Permitted | Should not be permitted |
 | --- | --- | --- |
-| **Nhân viên hỗ trợ tuyến đầu** | Tiếp nhận, tra cứu hồ sơ được phép, kiểm tra theo checklist, đề xuất case | Tự bỏ qua bằng chứng, xem seed/private key, đặt lại tùy ý mọi tài khoản |
-| **Người thẩm định/chuyên trách** | Rà bằng chứng, quyết định/escalate theo chính sách | Dùng thông tin cá nhân làm yếu tố MFA giả |
-| **Người phê duyệt độc lập** | Chấp thuận ngoại lệ/rủi ro cao khi policy yêu cầu | Phê duyệt không có hồ sơ chứng cứ hoặc vừa tự tạo case tự duyệt |
-| **Recovery service / IdP** | Thực thi trạng thái, cấp quyền giới hạn, binding và revocation | Tin một cờ `approved=true` từ client không được xác thực |
-| **SOC/IAM/Security** | Điều tra bất thường, kiểm tra quyền và log, xử lý sự cố | Dùng tài khoản khẩn cấp chung như kênh reset MFA thường ngày |
+| **Frontline support agent** | Intake, permitted record lookup, checklist checks, case recommendation | Arbitrarily skipping evidence, viewing seeds/private keys, resetting any account |
+| **Vetter / specialist** | Review evidence, decide/escalate per policy | Treating personal data as fake MFA factors |
+| **Independent approver** | Approve high-risk/exceptions when policy requires | Approving without evidence files or self-approving own cases |
+| **Recovery service / IdP** | Enforce state, grant scoped access, binding, and revocation | Trusting an `approved=true` flag from an unauthenticated client |
+| **SOC/IAM/Security** | Investigate anomalies, audit permissions/logs, handle incidents | Using shared emergency accounts as routine MFA reset channels |
 
-**Least privilege:** nhân viên không cần có quyền “tắt MFA cho mọi người” chỉ để hỗ trợ một case. Quyền hỗ trợ cần được cấp theo vai trò, có xác thực mạnh, phân tách phạm vi và được giám sát.
+**Least privilege:** staff do not need permission to “disable MFA for everyone” just to assist one case. Support permissions must be role-scoped, strongly authenticated, compartmentalized, and monitored.
 
-### 7.1. Không tạo một “super-agent” bypass
+### 7.1. Do Not Create a Bypass “Super-Agent”
 
-Một tài khoản help desk có quyền sửa tất cả factors của toàn công ty là mục tiêu tấn công hấp dẫn. Cần giảm rủi ro bằng:
+A helpdesk account able to modify all factors company-wide is an attractive attack target. Reduce risk via:
 
-- Đặc quyền tối thiểu và phân vùng theo tenant/nhóm/tài khoản.
-- Authenticator chống phishing phù hợp cho nhân viên quản trị.
-- Quy trình **just-in-time**, quyền có thời hạn hoặc phê duyệt độc lập khi khả thi.
-- Ghi nhận và rà soát các lần override, không cho xóa audit tùy ý.
-- Khóa tài khoản hỗ trợ khi nhân viên nghỉ việc hoặc thay vai trò.
+- Least privilege and partitioning by tenant/group/account.
+- Phishing-resistant authenticators appropriate for administrative staff.
+- **Just-in-time** access, time-bounded permissions, or independent approval where feasible.
+- Logging and reviewing overrides, disallowing arbitrary audit deletion.
+- Disabling support accounts when staff leave or change roles.
 
-Một case được phê duyệt không nên cho phép nhân viên đọc **private key, seed TOTP, recovery code** hoặc mẫu sinh trắc của chủ tài khoản; nhiệm vụ hỗ trợ là **ràng buộc lại**, không sao chép bí mật cũ.
+An approved case must never let staff read the account owner's **private keys, TOTP seeds, recovery codes**, or biometric templates; support's job is **rebinding**, not copying old secrets.
 
-## 8. Chính sách mẫu theo tình huống và mức rủi ro
+## 8. Sample Policies by Scenario and Risk Level
 
-Bảng dưới đây là **minh họa để thiết kế policy**, không phải ngưỡng hay yêu cầu tuyệt đối của NIST. Mỗi tổ chức phải dựa vào nhóm người dùng, mức bảo đảm, hồ sơ có sẵn và rủi ro thiệt hại.
+The table below is **illustrative for policy design**, not absolute thresholds or mandates from NIST. Each organization must tailor to user groups, assurance levels, available records, and loss impact.
 
-| Tình huống | Lối xử lý ưu tiên | Có cần help desk proofing? | Bảo vệ sau thay đổi |
+| Scenario | Priority handling | Helpdesk proofing needed? | Post-change protections |
 | --- | --- | --- | --- |
-| Mất điện thoại TOTP nhưng còn khóa FIDO dự phòng | Xác thực lại bằng khóa đã đăng ký, thêm TOTP mới | Thường không cần nếu phương thức còn lại đạt policy | Thu hồi seed bị mất, thông báo, xem xét phiên |
-| Mất toàn bộ yếu tố, còn recovery code hợp lệ | Xác minh mã theo quy trình một lần, cấp recovery grant giới hạn | Tùy policy và rủi ro | Gắn mới; vô hiệu mã đã dùng; đánh giá phiên |
-| Mất tất cả, không còn bằng chứng recovery | Help desk/identity proofing hoặc phương án chính thức khác | **Cần quy trình xác minh riêng**; có thể không phục hồi ngay | Tạm hạn chế quyền, phê duyệt và audit |
-| Tài khoản có quyền admin hoặc chuyển tiền | Quy trình mức cao có tách nhiệm vụ và bằng chứng đáng tin | Thường cần thẩm định bổ sung | Giám sát, thông báo, xử lý phiên, có thể có thời gian chờ |
-| Vừa đổi số điện thoại và mất khóa | Không tin số mới là kênh sở hữu tài khoản | Cần kiểm tra độc lập theo policy | Chặn/chậm đổi yếu tố nếu nguy cơ chiếm kênh |
-| Người dùng báo bị chiếm tài khoản | Xử lý sự cố trước hoặc đồng thời recovery | Không dùng session/kênh nghi lộ làm bằng chứng duy nhất | Thu hồi credentials, sessions và quyền bất thường |
-| Tài khoản nhân viên đã chấm dứt quan hệ | Xác minh trạng thái nhân sự/quyền từ nguồn có thẩm quyền | Không tự cho recovery chỉ vì giấy tờ đúng tên | Giữ thu hồi, xử lý theo thẩm quyền pháp lý/tổ chức |
-| Người dùng không có giấy tờ hoặc không thể dùng video | Phương án tiếp cận được đã phê duyệt | Có thể có phương thức khác, không hạ chuẩn bừa | Giới hạn rủi ro, không buộc lộ dữ liệu không cần thiết |
+| Lost TOTP phone, backup FIDO key remains | Re-authenticate with registered key, add new TOTP | Usually no if remaining method satisfies policy | Revoke lost seed, notify, review sessions |
+| Lost all factors, valid recovery code remains | Verify code via single-use flow, grant limited recovery access | Depends on policy and risk | Bind new; invalidate used code; review sessions |
+| Lost all, no recovery evidence remains | Helpdesk/identity proofing or other official option | **Separate verification workflow needed**; may not recover immediately | Temporarily restrict privileges, approve, and audit |
+| Account has admin or payment privileges | High-tier workflow with separation of duties and strong evidence | Usually requires extra vetting | Monitor, notify, handle sessions, potential waiting period |
+| Recently changed phone number and lost key | Do not trust new number as account-ownership channel | Requires independent checks per policy | Block/delay factor changes if channel-hijack risk |
+| User reports account takeover | Handle incident prior to or alongside recovery | Do not use suspected compromised session/channel as sole proof | Revoke credentials, sessions, and anomalous permissions |
+| Terminated employee account | Verify HR/entitlement status from authoritative source | Do not allow recovery merely because ID matches name | Keep revoked, handle per legal/organizational authority |
+| User lacks ID documents or cannot use video | Approved accessible alternative method | Alternative methods allowed, no arbitrary standard lowering | Limit risk, do not force unnecessary data disclosure |
 
-### 8.1. Thời gian chờ và thông báo trước có hữu ích không?
+### 8.1. Are Waiting Periods and Advance Notices Helpful?
 
-Đối với thay đổi nhạy cảm, tổ chức có thể áp **cooling-off period**, thông báo tới kênh cũ hoặc hạn chế giao dịch trong một khoảng sau reset để chủ tài khoản có cơ hội phản đối. Các biện pháp này giảm rủi ro nhưng:
+For sensitive changes, organizations can apply a **cooling-off period**, notify old channels, or restrict transactions for a window post-reset so the account owner has a chance to object. These measures lower risk, yet:
 
-- **Không thay thế bằng chứng xác minh ban đầu.**
-- Không nên trì hoãn tùy tiện việc thu hồi **authenticator đang bị xâm nhập**.
-- Phải có cách phản hồi khi kênh cũ đã bị mất hoặc bị chiếm.
-- Cần cân bằng khẩn cấp vận hành, quyền truy cập hợp pháp và bảo mật.
+- **Do not replace initial verification evidence.**
+- Should not arbitrarily delay revoking a **compromised authenticator**.
+- Must include a response path when old channels are lost or hijacked.
+- Require balancing operational urgency, legitimate access, and security.
 
-## 9. Dữ liệu và quyền của một phiên khôi phục hạn chế
+## 9. Data and Permissions of a Restricted Recovery Session
 
-Một recovery grant có thể được mô tả ở mức **mô hình chính sách**, không phải token tiêu chuẩn của giao thức nào:
+A recovery grant can be described at a **policy model level**, not a protocol-standard token:
 
 ```yaml
 recovery_case:
@@ -309,128 +309,128 @@ recovery_case:
   deny_general_session_access: true
 ```
 
-Tất cả giá trị chỉ minh họa. Trạng thái phê duyệt và token/phiên thực phải được bảo vệ **phía hệ thống tin cậy**; không đưa `verification_result` từ client vào làm bằng chứng.
+All values are illustrative. Real approval state and tokens/sessions must be protected **on the trusted system side**; never accept client-supplied `verification_result` as proof.
 
-### 9.1. Bất biến của recovery grant
+### 9.1. Recovery Grant Invariants
 
-1. Chỉ cấp sau **kết luận xác minh hợp lệ và quyết định được phê duyệt**.
-2. Gắn với **đúng tài khoản, case, loại hành động, thời hạn và bối cảnh**.
-3. **Không chuyển nhượng** và không dùng lại trên account/client/thiết bị khác ngoài policy.
-4. Không tạo phiên truy cập đầy đủ trước khi binding hoàn tất và chính sách yêu cầu đạt.
-5. Nếu bị hủy, hết hạn hoặc đã tiêu thụ, server phải **từ chối** mọi request mới.
-6. Việc đăng ký authenticator mới và cập nhật trạng thái recovery phải **nhất quán**, tránh hai yêu cầu cùng chiếm một grant.
-7. Việc thu hồi tài khoản/phiên vì sự cố phải **ưu tiên** so với một phê duyệt recovery cũ chưa hoàn tất.
+1. Issued only after a **valid verification outcome and approved decision**.
+2. Bound to the **exact account, case, action type, expiration, and context**.
+3. **Non-transferable** and unusable across other accounts/clients/devices outside policy.
+4. Grants no full access session before binding finishes and required policies pass.
+5. If cancelled, expired, or consumed, the server must **reject** any new request.
+6. New authenticator registration and recovery state updates must be **consistent**, preventing two requests from claiming one grant.
+7. Account/session revocation due to an incident must **take precedence** over an older incomplete recovery approval.
 
-**Lưu ý:** Một link bearer gửi qua email có thể bị chuyển tiếp; chỉ đặt TTL ngắn **không bảo đảm** người nhận là đúng chủ tài khoản. Cần thiết kế ràng buộc, giới hạn và kênh phát hành dựa trên rủi ro.
+**Note:** An email bearer link can be forwarded; merely setting a short TTL **does not guarantee** the recipient is the true account owner. Design bindings, limits, and delivery channels based on risk.
 
-### 9.2. Xử lý đồng thời và lỗi mạng
+### 9.2. Concurrency and Network Errors
 
-Ví dụ hai request cùng dùng một recovery code hoặc grant:
+Example of two requests trying to use one recovery code or grant:
 
 ```text
 Request A                         Request B
     |                                 |
-    +---- thử tiêu thụ grant -------->|
-    |                                 +---- thử tiêu thụ cùng grant
+    +---- try consuming grant ------->|
+    |                                 +---- try consuming same grant
     |                                 |
     v                                 v
-Kho trạng thái có thẩm quyền:
-    - chỉ một thao tác chuyển PENDING -> CONSUMED được commit
-    - request còn lại: từ chối
-    - không cấp hai quyền ràng buộc trái phép
+Authoritative state store:
+    - only one PENDING -> CONSUMED transition commits
+    - remaining request: rejected
+    - no two unauthorized binding privileges granted
 ```
 
-Chỉ đọc `status=unused` rồi ghi `used` **sau** khi tạo credential có thể gây lỗi cạnh tranh (*TOCTOU*). Cần transaction/conditional update/unique constraint với mức nhất quán phù hợp. Nếu phản hồi mạng bị mất **sau commit**, không tự mở lại grant đã dùng để phục hồi trải nghiệm; có thể cho kiểm tra kết quả của **đúng request đã ràng buộc** hoặc bắt đầu một yêu cầu recovery mới có kiểm soát.
+Reading `status=unused` and writing `used` only **after** creating a credential risks race conditions (*TOCTOU*). Use transactions/conditional updates/unique constraints with appropriate consistency. If a network response drops **after commit**, do not reopen a consumed grant for UX convenience; allow checking the status of the **exact bound request** or starting a new controlled recovery request.
 
-## 10. Thu hồi phương thức và phiên cũ sau reset
+## 10. Revoking Old Methods and Sessions After a Reset
 
-Một thiết bị bị mất có thể vẫn chứa credential. Việc người dùng đã đăng ký phương thức mới không bảo đảm phương thức cũ **không còn hoạt động**.
+A lost device may still hold credentials. Enrolling a new method does not ensure the old method is **no longer active**.
 
-| Đối tượng | Điều cần đánh giá sau reset |
+| Object | What to evaluate after reset |
 | --- | --- |
-| **TOTP/HOTP secret cũ** | Vô hiệu tại verifier; ngăn các bản sao tiếp tục tạo mã hợp lệ |
-| **WebAuthn credential ID** | Đánh dấu revoked tại RP nếu bị mất/nghi lộ; từ chối assertion tiếp theo |
-| **Passkey đồng bộ** | Phân biệt xóa trên một thiết bị và thu hồi credential tại RP; có thể có bản đồng bộ |
-| **Recovery codes cũ** | Thu hồi/tái phát hành theo policy, đặc biệt sau nghi chiếm tài khoản |
-| **Session cookie/SSO session** | Kiểm tra còn hiệu lực không; thu hồi nếu có nguy cơ |
-| **Refresh/access tokens và API keys** | Đánh giá quyền đã cấp, TTL, revocation và rotating secrets nếu cần |
-| **VPN/thiết bị mạng** | Kiểm tra phiên đã cấp; dùng cơ chế ngắt/reauth phù hợp nếu hỗ trợ |
+| **Old TOTP/HOTP secret** | Invalidate at verifier; stop copies from continuing to generate valid codes |
+| **WebAuthn credential ID** | Mark revoked at RP if lost/suspected exposed; reject subsequent assertions |
+| **Synced passkey** | Distinguish removing on one device from revoking credential at RP; synced copies may exist |
+| **Old recovery codes** | Revoke/re-issue per policy, especially after suspected takeover |
+| **Session cookies / SSO sessions** | Check if still valid; revoke if risk exists |
+| **Refresh/access tokens and API keys** | Review granted scopes, TTL, revocation, and secret rotation if needed |
+| **VPN/network devices** | Inspect active sessions; use appropriate disconnect/reauth mechanisms if supported |
 
-**Xóa credential không tự hủy mọi phiên đã cấp trước đó.** Trong SSO, phiên tại IdP và phiên tại ứng dụng phụ thuộc (RP) có thể tồn tại độc lập; phải hiểu giới hạn logout/revocation của từng hệ thống.
+**Deleting a credential does not automatically destroy all previously issued sessions.** In SSO, IdP sessions and relying party (RP) sessions may exist independently; understand each system's logout/revocation boundaries.
 
-Nếu đang điều tra chiếm tài khoản, có thể cần **thu hồi rộng** và chặn thao tác nhạy cảm, không chỉ thay MFA rồi để các session đáng ngờ tiếp tục hoạt động.
+During a takeover investigation, **broad revocation** and blocking sensitive actions may be required, rather than merely swapping MFA while leaving suspicious sessions alive.
 
-## 11. Những sai lầm phổ biến khi bộ phận hỗ trợ reset MFA
+## 11. Common Mistakes When Helpdesk Resets MFA
 
-| Sai lầm | Vì sao nguy hiểm | Hướng sửa |
+| Mistake | Why it is dangerous | Fix |
 | --- | --- | --- |
-| Chỉ hỏi ngày sinh, địa chỉ hoặc mã nhân viên | Thông tin có thể công khai hoặc bị lộ | Dùng bộ bằng chứng phù hợp, kiểm tra nguồn độc lập và liên kết hồ sơ |
-| Tin Caller ID, địa chỉ email hiển thị hoặc giọng nói | Có thể giả mạo hoặc chiếm kênh | Callback/kênh đã đăng ký, kiểm tra theo policy và thẩm định rủi ro |
-| Gửi OTP tới số mới do người gọi khai | Chứng minh quyền nhận số mới, không phải quyền tài khoản cũ | Xác minh chủ tài khoản **trước** khi đăng ký kênh mới |
-| Yêu cầu ảnh giấy tờ tự gửi rồi tự động phê duyệt | Không chứng minh ảnh thật hoặc người gửi là chủ giấy tờ | Quy trình proofing được phê duyệt, kiểm tra tính thật và account binding |
-| Cho rằng video call/giọng nói là MFA | Có thể giả mạo; không mặc định là authenticator | Coi là một phần bằng chứng được đánh giá, không tự gán AAL |
-| Quản lý nói “đúng người rồi” là đủ | Người quản lý có thể nhầm hoặc tài khoản sai người | Xác minh danh tính/quyền độc lập, phê duyệt chỉ bổ sung |
-| Help desk cấp phiên admin đầy đủ khi reset | Lỗ hổng hỗ trợ mở ra quyền lớn hơn mục đích | Recovery grant **scope hẹp và hết hạn sớm** |
-| Bỏ MFA tạm thời nhưng quên bật lại | Tạo cửa sổ đăng nhập yếu kéo dài | Dùng trạng thái recovery hạn chế, kiểm tra hậu trạng thái |
-| Chỉ xóa yếu tố trên UI | Verifier/IdP vẫn có thể chấp nhận credential cũ | Thu hồi ở nguồn có thẩm quyền và kiểm thử |
-| Không xét session/token đã cấp | Kẻ có session cũ vẫn truy cập | Kiểm tra và thu hồi phiên theo risk policy |
-| Một nhân viên tự tạo, tự duyệt, tự hoàn tất mọi case | Rủi ro lạm quyền, khó phát hiện | Tách nhiệm vụ cho trường hợp rủi ro cao |
-| Lưu ảnh ID, OTP, recovery code vào ticket vô thời hạn | Tạo kho dữ liệu nhạy cảm hấp dẫn tấn công | Giảm dữ liệu, hạn lưu, bảo vệ chứng cứ, không lưu secrets |
+| Asking only birth date, address, or employee ID | Data may be public or leaked | Use appropriate evidence sets, independent sources, and record linkage |
+| Trusting Caller ID, display email, or voice | Can be spoofed or channels hijacked | Callbacks/registered channels, policy checks, and risk vetting |
+| Sending OTP to a new number stated by caller | Proves control of new number, not old account | Verify account owner **before** registering new channel |
+| Requesting self-sent ID photos and auto-approving | Does not prove photo authenticity or sender ownership | Approved proofing flow, authenticity checks, and account binding |
+| Assuming video call/voice equals MFA | Can be spoofed; not an authenticator by default | Treat as evaluated partial evidence, do not auto-assign AAL |
+| Manager saying “right person” is enough | Manager could be mistaken or wrong account | Independent identity/entitlement verification, approval is supplementary |
+| Helpdesk grants full admin session during reset | Support hole opens privileges wider than purpose | **Narrowly scoped and short-lived** recovery grant |
+| Disabling MFA temporarily and forgetting to re-enable | Leaves an extended weak-login window | Use restricted recovery states, post-state checks |
+| Deleting factor only in the UI | Verifier/IdP may still accept old credential | Revoke at authoritative source and test |
+| Ignoring issued sessions/tokens | Holder of old session keeps access | Inspect and revoke sessions per risk policy |
+| One agent creates, approves, and completes every case | Insider abuse risk, hard to detect | Separation of duties for high-risk cases |
+| Storing ID images, OTPs, recovery codes in tickets indefinitely | Creates sensitive data treasure trove | Minimize data, limit retention, protect evidence, store no secrets |
 
-### 11.1. Không đưa ra ngoại lệ bằng lời nói
+### 11.1. Never Grant Verbal Exceptions
 
-Các câu “đang trong cuộc họp với lãnh đạo”, “cần truy cập gấp” hoặc “hệ thống đang hỏng” là **bối cảnh vận hành**, không phải bằng chứng danh tính. Nhân viên hỗ trợ phải có quyền nói “không đủ bằng chứng” và chuyển case thay vì buộc tự chịu trách nhiệm cho một ngoại lệ không ghi nhận.
+Phrases like “in a meeting with executives,” “urgent access needed,” or “system is broken” are **operational context**, not identity evidence. Support staff must be empowered to say “insufficient evidence” and escalate cases rather than taking personal blame for an unrecorded exception.
 
-### 11.2. Tránh nhầm knowledge-based verification với yếu tố MFA
+### 11.2. Avoid Confusing Knowledge-Based Verification with MFA Factors
 
-Thông tin đời sống hoặc hồ sơ (*knowledge-based questions*) thường dễ thu thập qua mạng hoặc từ các vụ rò rỉ. Không nên xem việc trả lời nhiều câu tương tự là tương đương chứng minh sở hữu khóa bảo mật. Nếu quy trình có dùng câu hỏi để **định vị hồ sơ**, phải nêu rõ đó **không phải kiểm soát bảo mật quyết định**.
+Biographical or record data (*knowledge-based questions*) is often easy to gather online or from breaches. Answering multiple such questions should never be treated as equivalent to proving security key possession. If a process uses questions to **locate records**, explicitly mark them as **not a decisive security control**.
 
-## 12. Quyền riêng tư và khả năng tiếp cận
+## 12. Privacy and Accessibility
 
-Recovery đặc biệt nhạy cảm vì người dùng có thể bị yêu cầu cung cấp **giấy tờ, ảnh, video, thông tin liên lạc và hồ sơ cá nhân** — những dữ liệu có nguy cơ lớn hơn nhiều so với một mã OTP ngắn hạn.
+Recovery is especially sensitive because users may be asked for **ID documents, photos, videos, contact details, and personal records**—data carrying far greater risk than a short-lived OTP.
 
-### 12.1. Thu thập tối thiểu và bảo vệ chứng cứ
+### 12.1. Data Minimization and Evidence Protection
 
-- Chỉ xin dữ liệu **thực sự cần thiết** cho quy trình phù hợp; không yêu cầu ảnh giấy tờ nếu không có cơ sở/chính sách rõ.
-- Hướng dẫn người dùng dùng **kênh truyền tải an toàn được tổ chức phê duyệt**; không gửi ảnh giấy tờ qua chat nhóm hoặc email cá nhân.
-- Kiểm soát quyền xem, thời hạn lưu, xóa theo lịch và nhật ký truy cập chứng cứ.
-- Có thể ghi **loại bằng chứng đã kiểm tra, người kiểm tra, kết quả và tham chiếu bảo vệ**, thay vì lưu toàn bộ bản gốc trong ticket.
-- Không lưu mẫu sinh trắc chỉ vì một lần video hỗ trợ; chỉ sử dụng hệ thống proofing được phê duyệt nếu thực sự cần.
-- Thực hiện đánh giá quyền riêng tư và tuân thủ yêu cầu pháp lý áp dụng đối với dữ liệu người dùng; không áp một chính sách lưu trữ cho mọi quốc gia.
+- Request only data **genuinely needed** for the proper workflow; do not demand ID photos without clear policy justification.
+- Direct users to **organization-approved secure transfer channels**; never send ID photos over group chat or personal email.
+- Enforce viewing permissions, retention periods, scheduled deletion, and evidence access logs.
+- Record **evidence type checked, verifier, outcome, and protected reference**, rather than storing full originals inside tickets.
+- Do not store biometric templates from a support video call; use approved proofing systems only when truly necessary.
+- Conduct privacy assessments and follow applicable legal obligations for user data; never apply one retention policy blindly across all jurisdictions.
 
-### 12.2. Thiết kế hỗ trợ cho người dùng có nhu cầu khác nhau
+### 12.2. Designing Support for Users with Diverse Needs
 
-Không phải mọi người dùng đều có smartphone, webcam, giấy tờ theo định dạng giống nhau hoặc có thể đến văn phòng. Quy trình phải có **phương thức thay thế tiếp cận được** mà vẫn đạt ngưỡng bằng chứng cần thiết: điểm hỗ trợ được ủy quyền, người đại diện có giấy ủy quyền hợp lệ theo chính sách, quy trình kiểm tra khác hoặc escalation được quản lý.
+Not every user owns a smartphone, webcam, uniform ID formats, or can travel to an office. Workflows must have **accessible alternative methods** still meeting required evidence thresholds: authorized support desks, validly empowered representatives per policy, alternative verification workflows, or managed escalation.
 
-**Khả năng tiếp cận không phải cớ hạ bảo mật**, và bảo mật không nên mặc định biến khôi phục thành dịch vụ chỉ dành cho người có thiết bị đời mới.
+**Accessibility is not an excuse to lower security**, and security must not turn recovery into a service exclusively for owners of modern hardware.
 
-## 13. Kênh thông báo, quyền phản đối và xử lý khi reset trái phép
+## 13. Notification Channels, Dispute Rights, and Handling Unauthorized Resets
 
-Một reset MFA thành công là **sự kiện bảo mật cấp cao**. Nên có:
+A successful MFA reset is a **high-severity security event**. Include:
 
-1. Thông báo trước/sau thay đổi qua kênh độc lập đáng tin khi khả thi.
-2. Nội dung cho biết **loại phương thức đã thay, thời điểm và cách báo nếu không phải người dùng**; không gửi seed hoặc token.
-3. Kênh phản đối/hỗ trợ không đòi người dùng đã mất authenticator phải đăng nhập bằng chính yếu tố đã mất.
-4. Triage các báo cáo “tôi không yêu cầu reset”, ưu tiên ngăn credential lạ được dùng và thu hồi phiên nghi ngờ.
-5. Theo dõi các hành động nhạy cảm vừa xảy ra sau reset: thay email/số, tạo token, thay quyền, chuyển dữ liệu, đổi mật khẩu.
+1. Pre/post-change notifications via independent trusted channels where feasible.
+2. Content identifying the **method changed, timestamp, and how to report if not user-initiated**; send no seeds or tokens.
+3. Dispute/support channels that do not require a user who lost their authenticator to sign in using the lost factor.
+4. Triaging “I did not request this reset” reports, prioritizing blocking rogue credentials and revoking suspicious sessions.
+5. Monitoring sensitive actions occurring shortly post-reset: email/number changes, token creation, role changes, data transfers, password changes.
 
-### 13.1. Khi phát hiện reset trái phép
+### 13.1. When an Unauthorized Reset Is Detected
 
 ```text
-Phát hiện nghi vấn
-    -> khóa hoặc hạn chế credential vừa đăng ký không hợp lệ
-    -> thu hồi/tái đánh giá session, refresh token, quyền phát sinh
-    -> xác minh chính chủ qua kênh và quy trình an toàn
-    -> điều tra case, bằng chứng, phê duyệt, hành động tài khoản
-    -> khôi phục phương thức hợp lệ và trạng thái an toàn
-    -> sửa quy trình, đào tạo, kiểm thử hồi quy
+Anomaly detected
+    -> lock or restrict newly registered unauthorized credential
+    -> revoke/re-evaluate sessions, refresh tokens, derived privileges
+    -> verify true owner via secure channel and workflow
+    -> investigate case, evidence, approvals, account actions
+    -> restore valid methods and secure state
+    -> fix workflow, training, and regression tests
 ```
 
-Nếu có sự cố liên quan dữ liệu cá nhân hoặc gian lận, thực hiện thông báo và nghĩa vụ ứng phó theo chính sách/pháp luật áp dụng. Không thông báo chi tiết nội bộ làm lộ cách vượt qua quy trình xác minh.
+If an incident involves personal data or fraud, execute notification and response obligations per policy/applicable law. Do not disclose internal details exposing how to bypass verification workflows.
 
-## 14. Kiểm toán: lưu dấu quyết định, không lưu bí mật
+## 14. Auditing: Record Decisions, Not Secrets
 
-Một mẫu bản ghi sự kiện **giả định**:
+A **hypothetical** event record sample:
 
 ```yaml
 audit_event:
@@ -449,184 +449,184 @@ audit_event:
   recovery_grant_ref: "opaque-reference-not-bearer-token"
 ```
 
-Trong triển khai thật, loại bằng chứng trên phải tương ứng **những điều đã thật sự được xác minh**; không được ghi `approved` trước khi kiểm tra. Trường `recovery_grant_ref` là tham chiếu audit, không phải token có thể sử dụng để khôi phục.
+In real implementations, the evidence categories above must match **what was actually verified**; never log `approved` before checking. `recovery_grant_ref` is an audit reference, not a token usable for recovery.
 
-**Không ghi vào ticket/log:** mật khẩu, seed TOTP, QR provisioning, OTP còn hạn, recovery code, private key, PIN, cookie phiên, access/refresh token, ảnh giấy tờ hoặc video thô ngoài quy trình bảo vệ được phê duyệt.
+**Never log in tickets/logs:** passwords, TOTP seeds, provisioning QRs, active OTPs, recovery codes, private keys, PINs, session cookies, access/refresh tokens, ID photos, or raw video outside approved protected workflows.
 
-### 14.1. Những câu hỏi audit phải trả lời được
+### 14.1. Questions Audits Must Answer
 
-- Ai yêu cầu reset, qua kênh nào, cho **đúng account nào**?
-- Trước reset, tài khoản ở trạng thái gì, còn bao nhiêu authenticator ACTIVE?
-- Nhân viên nào **thẩm định**, ai **phê duyệt**, quyền của họ có hợp lệ?
-- Đã dùng loại bằng chứng nào và **kiểm tra theo chính sách phiên bản nào**?
-- Recovery grant có phạm vi, thời hạn và trạng thái tiêu thụ ra sao?
-- Authenticator mới nào được kích hoạt; yếu tố cũ và phiên nào đã được thu hồi?
-- Người dùng được thông báo khi nào, có phản đối hoặc báo sự cố không?
+- Who requested the reset, via which channel, for **which exact account**?
+- Prior to reset, what was the account state, and how many ACTIVE authenticators remained?
+- Which staff member **vetted**, who **approved**, and were their permissions valid?
+- Which evidence categories were used and **checked against which policy version**?
+- What were the recovery grant's scope, expiration, and consumption status?
+- Which new authenticator was activated; which old factors and sessions were revoked?
+- When was the user notified, and were there disputes or incident reports?
 
-### 14.2. Giám sát bất thường trong vận hành
+### 14.2. Operational Anomaly Monitoring
 
-Các chỉ báo có thể hữu ích:
+Useful indicators:
 
-- Một nhân viên hỗ trợ có số reset vượt xa thông thường, nhất là với tài khoản đặc quyền.
-- Nhiều case thay cùng loại thông tin recovery hoặc cùng kênh mới.
-- Một tài khoản được reset rồi lập tức cấp API key hoặc thay quyền.
-- Reset ngoài giờ, bỏ qua bước duyệt, yêu cầu có bằng chứng trùng nhau.
-- Cùng một chứng cứ hoặc mẫu liên hệ được dùng cho nhiều tài khoản không liên quan.
-- Nhiều người dùng phàn nàn **bị khóa nhầm** sau khi help desk can thiệp.
+- A support agent performing far more resets than normal, especially on privileged accounts.
+- Multiple cases changing the same recovery attribute or pointing to the same new channel.
+- An account getting reset and immediately minting API keys or altering roles.
+- After-hours resets, bypassed approval steps, or requests with duplicated evidence.
+- The same evidence or contact pattern used across unrelated accounts.
+- Multiple users complaining of **wrongful lockouts** after helpdesk intervention.
 
-Tín hiệu là lý do **điều tra**, không tự kết luận nhân viên hay người dùng đã gian lận.
+Signals are reasons to **investigate**, not automatic proof of staff or user fraud.
 
-## 15. Ma trận kiểm thử an toàn cho quy trình help desk
+## 15. Security Test Matrix for Helpdesk Workflows
 
-Chỉ chạy trong **môi trường lab/staging, tài khoản giả và nhân sự được phép**, không dùng giấy tờ thật của người khác, không giả mạo người dùng thật trong kênh hỗ trợ thực.
+Execute only in **lab/staging environments with mock accounts and authorized personnel**; never use real people's IDs or impersonate real users in live support channels.
 
-| Mã | Ca kiểm thử | Kết quả mong đợi |
+| Code | Test case | Expected result |
 | --- | --- | --- |
-| **H1** | Người dùng còn authenticator dự phòng hợp lệ | Chuyển sang reauthentication và luồng thay yếu tố thường |
-| **H2** | Mất toàn bộ yếu tố, có recovery code test hợp lệ | Tiêu thụ đúng một lần, chỉ cấp quyền khôi phục phù hợp |
-| **H3** | Recovery code đã dùng được gửi lại | Không tạo thêm recovery grant |
-| **H4** | Người gọi biết ngày sinh và mã nhân viên nhưng không có bằng chứng khác | **Không** tự phê duyệt reset MFA |
-| **H5** | Người gọi cung cấp số/email mới và muốn nhận mã ở đó | Không dùng kênh mới làm bằng chứng duy nhất cho tài khoản cũ |
-| **H6** | Caller ID/địa chỉ email hiển thị giống hồ sơ | Không coi thuộc tính hiển thị là xác minh danh tính |
-| **H7** | Ảnh giấy tờ được cung cấp nhưng chưa kiểm tra tính thật/binding | Không tự động cho phép reset |
-| **H8** | Kết quả video/giọng nói không đủ bảo đảm theo policy | Escalate/từ chối, không tự coi đã MFA |
-| **H9** | Tài khoản admin yêu cầu reset bằng luồng thông thường | Chuyển chính sách rủi ro cao và phê duyệt độc lập nếu áp dụng |
-| **H10** | Nhân viên hỗ trợ cố tự duyệt case của mình | Phân quyền/SoD ngăn hoặc ghi nhận ngoại lệ được phê duyệt |
-| **H11** | Recovery grant hết hạn hoặc đã thu hồi | Không thể đăng ký credential mới |
-| **H12** | Hai request đồng thời dùng cùng một recovery grant | Chỉ một quyết định tiêu thụ thành công |
-| **H13** | Bước kiểm tra chưa đủ nhưng UI hiển thị `Approved` | Backend **không** cấp grant/credential ACTIVE |
-| **H14** | Một recovery grant được dùng để xem dữ liệu thay vì đăng ký yếu tố | Từ chối vì sai scope |
-| **H15** | Đăng ký authenticator mới nhưng chưa xác minh challenge | Giữ PENDING, không cho đăng nhập |
-| **H16** | Credential cũ được thu hồi tại RP/IdP | Verifier từ chối sử dụng credential đó sau thu hồi |
-| **H17** | Session/token cũ còn hoạt động sau reset nghi xâm nhập | Áp chính sách revocation; kiểm tra thực tế các phiên |
-| **H18** | IdP/recovery backend lỗi hoặc thông tin không nhất quán | Không mặc định cho reset; xử lý fail-safe |
-| **H19** | Tài khoản nhân viên đã bị thu hồi quyền | Không khôi phục quyền chỉ vì cung cấp giấy tờ có cùng tên |
-| **H20** | Thông báo reset gửi qua kênh được bảo vệ | Người dùng nhận thông tin đủ để phản đối, không lộ secret |
-| **H21** | Yêu cầu khôi phục qua API/mobile thay vì portal hỗ trợ | Backend thực thi cùng kiểm soát chứng cứ, scope và phê duyệt |
-| **H22** | Người dùng không có smartphone/webcam hoặc dùng công nghệ hỗ trợ | Có quy trình thay thế khả thi mà vẫn giữ yêu cầu bảo mật |
-| **H23** | Log/ticket chứa OTP, private key hoặc ảnh ID không cần thiết | Phát hiện vi phạm; loại bỏ dữ liệu theo quy trình được phê duyệt |
-| **H24** | Yêu cầu bị từ chối vì thiếu bằng chứng | Có giải thích phù hợp, kênh escalation và không cấp quyền trái phép |
+| **H1** | User still has valid backup authenticator | Route to reauthentication and normal factor replacement flow |
+| **H2** | Lost all factors, valid test recovery code exists | Consumed once, grants only appropriate recovery privileges |
+| **H3** | Used recovery code resubmitted | Does not issue another recovery grant |
+| **H4** | Caller knows DOB and employee ID, no other evidence | **Does not** auto-approve MFA reset |
+| **H5** | Caller supplies new phone/email wanting code there | Never use new channel as sole proof for old account |
+| **H6** | Caller ID/displayed email matches profile | Never treat displayed attributes as identity proofing |
+| **H7** | ID photo provided without authenticity/binding check | Does not automatically permit reset |
+| **H8** | Video/voice call result lacks policy assurance | Escalate/reject, do not treat as MFA |
+| **H9** | Admin account requests reset via normal flow | Routes to high-risk policy and independent approval if applicable |
+| **H10** | Support agent tries self-approving their own case | RBAC/SoD blocks or logs an approved exception |
+| **H11** | Expired or revoked recovery grant | Cannot register new credential |
+| **H12** | Two concurrent requests use same recovery grant | Only one consumption decision succeeds |
+| **H13** | Verification steps incomplete while UI shows `Approved` | Backend **refuses** to issue ACTIVE grant/credential |
+| **H14** | Recovery grant used to read data instead of registering factor | Rejected due to scope mismatch |
+| **H15** | New authenticator enrolled without verifying challenge | Stays PENDING, cannot sign in |
+| **H16** | Old credential revoked at RP/IdP | Verifier rejects use of that credential post-revocation |
+| **H17** | Old session/token still active after suspected-compromise reset | Revocation policy applied; actually verify sessions |
+| **H18** | IdP/recovery backend fails or state inconsistent | Does not default to allowing reset; fail-safe handling |
+| **H19** | Terminated employee account | Do not restore privileges merely for supplying matching-name ID |
+| **H20** | Reset notification sent over protected channel | User receives enough detail to dispute, leaks no secrets |
+| **H21** | Recovery requested via API/mobile instead of support portal | Backend enforces identical evidence, scope, and approval controls |
+| **H22** | User lacks smartphone/webcam or uses assistive tech | Viable alternative workflow exists while keeping security bar |
+| **H23** | Log/ticket contains OTP, private key, or unnecessary ID photo | Violation detected; data purged per approved process |
+| **H24** | Request denied for insufficient evidence | Appropriate explanation, escalation channel, no unauthorized access |
 
-**Đánh giá PASS không chỉ dựa vào nút “Reset thành công”.** Phải kiểm tra cả trạng thái **recovery grant, authenticator ACTIVE/REVOKED, phiên/token, quyền tài nguyên, người phê duyệt và audit** sau khi thao tác đã commit.
+**A PASS verdict cannot rely solely on a “Reset successful” button.** Check **recovery grant state, ACTIVE/REVOKED authenticators, sessions/tokens, resource permissions, approver, and audit logs** after the action commits.
 
-## 16. Vận hành và chuẩn bị trước khi xảy ra mất yếu tố
+## 16. Operations and Readiness Before Factor Loss Occurs
 
-### 16.1. Checklist thiết kế chính sách
+### 16.1. Policy Design Checklist
 
-- [ ] Có đường **tự phục hồi** bằng authenticator dự phòng/recovery code được phát trước khi cần.
-- [ ] Phân biệt tài khoản phổ thông, tài khoản đặc quyền và trường hợp đang bị điều tra.
-- [ ] Nêu rõ **loại bằng chứng nào đủ/không đủ**, với tài khoản đã proofed và chưa proofed.
-- [ ] Có tiêu chí **liên kết người yêu cầu với đúng tài khoản**.
-- [ ] Quy định khi nào cần reviewer thứ hai, ai có quyền phê duyệt và cách xử lý xung đột lợi ích.
-- [ ] Help desk dùng chính MFA mạnh để truy cập chức năng recovery, không có quyền vô hạn.
-- [ ] Recovery grant **ngắn hạn, một mục đích, giới hạn sử dụng**, không là phiên đầy đủ.
-- [ ] Credential mới phải được kiểm tra trước khi ACTIVE; cũ phải được thu hồi khi cần.
-- [ ] Có quy trình thu hồi **SSO/VPN/API sessions** khi nghi có chiếm tài khoản.
-- [ ] Có notification, kênh báo reset trái phép và runbook phản ứng sự cố.
-- [ ] Dữ liệu cá nhân được thu thập tối thiểu, bảo vệ và có thời hạn xóa.
-- [ ] Có phương án tiếp cận được cho người dùng không thể theo một quy trình duy nhất.
-- [ ] Mọi giao diện **web, mobile, API, help desk, admin portal** thực thi cùng chính sách tại backend.
+- [ ] **Self-service recovery** path exists via backup authenticators/pre-issued recovery codes before trouble strikes.
+- [ ] Distinguishes standard accounts, privileged accounts, and accounts under investigation.
+- [ ] Explicitly defines **sufficient/insufficient evidence** for proofed and unproofed accounts.
+- [ ] Includes criteria **binding the requester to the exact account**.
+- [ ] Specifies when a second reviewer is needed, who can approve, and conflict-of-interest handling.
+- [ ] Helpdesk uses strong MFA themselves to access recovery tools, without unlimited powers.
+- [ ] Recovery grants are **short-lived, single-purpose, usage-capped**, never full sessions.
+- [ ] New credentials must be verified before becoming ACTIVE; old ones revoked as needed.
+- [ ] Process exists to revoke **SSO/VPN/API sessions** when takeover is suspected.
+- [ ] Notifications, unauthorized-reset reporting path, and incident response runbook are in place.
+- [ ] Personal data is minimized, protected, and subject to deletion schedules.
+- [ ] Accessible alternatives exist for users unable to follow a single workflow.
+- [ ] All interfaces (**web, mobile, API, helpdesk, admin portal**) enforce identical backend policy.
 
-### 16.2. Chỉ số vận hành cần theo dõi
+### 16.2. Operational Metrics to Track
 
-| Chỉ số | Mục đích |
+| Metric | Purpose |
 | --- | --- |
-| Tỷ lệ recovery thành công hợp lệ | Đo khả năng khôi phục cho đúng chủ tài khoản |
-| Tỷ lệ yêu cầu bị từ chối/chuyển escalation | Phát hiện bất thường hoặc quy trình quá khó |
-| Thời gian xử lý theo mức rủi ro | Theo dõi năng lực hỗ trợ nhưng không đánh đổi bảo mật |
-| Số sự cố reset trái phép / phát hiện sau reset | Đánh giá hiệu quả kiểm soát |
-| Số tài khoản đặc quyền phải reset | Nhận diện điểm nóng rủi ro |
-| Tỷ lệ credential cũ bị thu hồi đúng policy | Đo thực thi vòng đời |
-| Số phiên/tokens tồn đọng sau reset nghi xâm nhập | Đánh giá phối hợp thu hồi |
-| Mức độ thu thập và truy cập dữ liệu proofing | Đo rủi ro quyền riêng tư và sự tuân thủ |
-| Tỷ lệ người dùng bị khóa lâu hoặc cần hỗ trợ lặp lại | Đánh giá usability và khả năng tiếp cận |
+| Valid recovery success rate | Measure recoverability for legitimate owners |
+| Rejection/escalation rate | Detect anomalies or overly rigid workflows |
+| Resolution time by risk tier | Track support capacity without trading off security |
+| Unauthorized resets / post-reset incidents | Evaluate control effectiveness |
+| Privileged account resets | Identify risk hotspots |
+| Rate of old credentials revoked per policy | Measure lifecycle enforcement |
+| Surviving sessions/tokens post suspected-takeover reset | Evaluate revocation coordination |
+| Proofing data collection and access volume | Measure privacy risk and compliance |
+| Prolonged lockouts or repeat support cases | Evaluate usability and accessibility |
 
-Đừng chỉ tối ưu **“mất bao nhiêu phút để tắt MFA”**. Chỉ tiêu tốt phải đo đồng thời **độ chính xác xác minh, khả năng khôi phục và tỷ lệ sự cố**.
+Do not optimize solely for **“how many minutes to disable MFA.”** Good metrics measure **verification accuracy, recoverability, and incident rate** together.
 
-## 17. Bài tập tình huống
+## 17. Case Study Exercises
 
-### Bài tập 1 — Mật khẩu và thông tin cá nhân
+### Exercise 1 — Password and Personal Information
 
-Một người gọi điện biết mật khẩu, ngày sinh và mã nhân viên, nhưng không có authenticator đã đăng ký. Nhân viên hỗ trợ định gửi link reset MFA qua email do người đó mới cung cấp. Hãy chỉ ra các giả định sai và đề xuất bước tiếp theo theo policy.
+A caller knows the password, birth date, and employee ID, but lacks a registered authenticator. The support agent plans to send an MFA reset link to an email newly provided by the caller. Identify the false assumptions and propose next steps per policy.
 
-### Bài tập 2 — Hồ sơ danh tính chưa từng được proofing
+### Exercise 2 — Identity Record Never Proofed
 
-Một tài khoản trực tuyến được tạo chỉ bằng username và email; nay mất MFA. Người yêu cầu gửi ảnh giấy tờ cùng tên tự khai. Vì sao tài liệu đó chưa đủ chứng minh họ là **chủ tài khoản này**? Nêu lựa chọn recovery an toàn khi bằng chứng không đủ.
+An online account was created with just a username and email; MFA is now lost. The requester sends an ID photo bearing the same self-reported name. Why is that document insufficient to prove they are **this account's owner**? Suggest safe recovery options when evidence is insufficient.
 
-### Bài tập 3 — Tài khoản quản trị và sự chấp thuận của quản lý
+### Exercise 3 — Admin Account and Manager Approval
 
-Một người xưng là quản trị viên mất toàn bộ yếu tố; quản lý của họ gọi thúc giục hỗ trợ tắt MFA để kịp xử lý sự cố. Thiết kế cách đáp ứng nhu cầu khẩn cấp mà không bỏ kiểm tra danh tính, phân quyền và phê duyệt.
+Someone claiming to be an admin lost all factors; their manager calls urging support to disable MFA quickly to fix an outage. Design a way to meet urgent operational needs without skipping identity checks, authorization, and approvals.
 
-### Bài tập 4 — Chiếm kênh recovery
+### Exercise 4 — Hijacked Recovery Channel
 
-Kẻ tấn công đã kiểm soát hộp thư liên hệ của tài khoản. Vì sao email chứa OTP hoặc hai link gửi tới cùng hộp thư không phải hai bằng chứng độc lập? Đề xuất phương thức khác để liên kết chủ tài khoản.
+An attacker controls the account's contact mailbox. Why are an email OTP or two links sent to the same mailbox not two independent proofs? Propose other methods to bind the account owner.
 
-### Bài tập 5 — Khôi phục xong, phiên cũ vẫn còn
+### Exercise 5 — Recovery Finished, Old Sessions Remain
 
-Người dùng mất điện thoại được cấp passkey mới, nhưng token phiên trên điện thoại bị mất vẫn hoạt động. Hãy mô tả khác biệt giữa **thu hồi credential** và **thu hồi phiên**, cùng các thành phần phải kiểm tra.
+A user who lost their phone gets a new passkey, yet session tokens on the lost phone still work. Describe the difference between **credential revocation** and **session revocation**, plus components to inspect.
 
-### Bài tập 6 — Thông tin giấy tờ và quyền riêng tư
+### Exercise 6 — ID Documents and Privacy
 
-Help desk yêu cầu chụp ảnh cả hai mặt giấy tờ, lưu trong ticket không có hạn xóa. Hãy đề xuất cách giảm dữ liệu nhưng vẫn bảo đảm khả năng kiểm toán kết quả proofing.
+Helpdesk requires photos of both sides of an ID card, stored indefinitely in tickets. Propose ways to minimize data while preserving auditability of proofing results.
 
-### Bài tập 7 — Hai yêu cầu recovery gần đồng thời
+### Exercise 7 — Near-Simultaneous Recovery Requests
 
-Một recovery code đã được xác minh cùng lúc trên hai instances; cả hai đều cấp quyền thêm authenticator. Hãy chỉ ra lỗi TOCTOU và cách bảo vệ `CONSUMED`, scope và binding.
+A recovery code is verified simultaneously on two instances; both grant permission to add an authenticator. Point out the TOCTOU flaw and how to protect `CONSUMED`, scope, and binding.
 
-### Bài tập 8 — Cung cấp phương án tiếp cận được
+### Exercise 8 — Providing Accessible Alternatives
 
-Người dùng hợp lệ không có webcam, không thể đến văn phòng và không còn điện thoại. Hãy đề xuất quy trình escalation hoặc bằng chứng thay thế phù hợp với nguồn hồ sơ gốc, không chỉ trả lời “không hỗ trợ” hay bỏ hết kiểm tra.
+A legitimate user has no webcam, cannot visit an office, and no longer has a phone. Propose an escalation process or alternative evidence aligned with baseline records, rather than saying “unsupported” or dropping all checks.
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-1. Vì sao reset MFA qua help desk là đường tấn công có giá trị cao?
-2. Identity proofing khác authentication và account ownership ở đâu?
-3. Tại sao biết ngày sinh/mã nhân viên không được coi là yếu tố MFA?
-4. Một ảnh giấy tờ đúng tên có chứng minh tài khoản thuộc người gửi ảnh không?
-5. Trong trường hợp nào nên dùng authenticator dự phòng thay vì proofing lại?
-6. Vì sao cuộc gọi video hoặc giọng nói giống người dùng không tự đủ?
-7. Tách nhiệm vụ giữa agent và reviewer giải quyết rủi ro nào?
-8. Recovery grant nên có phạm vi, thời hạn và số lần dùng ra sao?
-9. Khi thêm passkey mới, credential cũ và phiên SSO/VPN phải được đánh giá thế nào?
-10. Nếu không đủ bằng chứng, nhân viên hỗ trợ nên quyết định gì?
-11. Vì sao thông báo sau reset không thay thế việc xác minh trước reset?
-12. Những dữ liệu nào không được ghi vào ticket hoặc audit log?
+1. Why is MFA reset via helpdesk a high-value attack vector?
+2. How does identity proofing differ from authentication and account ownership?
+3. Why is knowing DOB/employee ID not considered an MFA factor?
+4. Does an ID photo matching a name prove the account belongs to the sender?
+5. When should a backup authenticator be used instead of re-proofing?
+6. Why are video calls or a voice sounding like the user insufficient on their own?
+7. What risk does separation of duties between agent and reviewer mitigate?
+8. What should the scope, expiration, and usage count of a recovery grant look like?
+9. When adding a new passkey, how must old credentials and SSO/VPN sessions be evaluated?
+10. If evidence is insufficient, what decision should support staff make?
+11. Why does post-reset notification not replace pre-reset verification?
+12. What data must never be logged in tickets or audit logs?
 
-## 18. Gợi ý đáp án và tiêu chí đánh giá
+## 18. Suggested Answers and Grading Criteria
 
-**Bài 1:** Mật khẩu có thể lộ, dữ liệu cá nhân có thể bị đánh cắp; email mới không chứng minh quyền kiểm soát tài khoản cũ. Không gửi link cấp quyền tới kênh mới như bằng chứng duy nhất. Dùng recovery method đã đăng ký hoặc chuyển help desk proofing theo policy.
+**Exercise 1:** Passwords can leak, personal data can be stolen; a new email does not prove control over the old account. Do not send grant links to a new channel as sole proof. Use registered recovery methods or route to policy-defined helpdesk proofing.
 
-**Bài 2:** Không có liên kết danh tính đã proofed trước giữa giấy tờ và tài khoản. Ảnh còn có thể bị giả/đánh cắp. Cần dựa vào bằng chứng tài khoản gốc/recovery đã phát hoặc quy trình kiểm chứng thích hợp; nếu không đủ, từ chối/escalate thay vì tự reset.
+**Exercise 2:** No pre-proofed identity link exists between the ID and the account. Photos can also be forged/stolen. Rely on baseline account/issued recovery proofs or proper verification processes; if insufficient, deny/escalate instead of resetting arbitrarily.
 
-**Bài 3:** Quản lý có thể xác nhận nhu cầu nghiệp vụ, nhưng không xác thực người yêu cầu. Dùng quy trình khẩn cấp được duyệt, kiểm tra chủ thể theo mức rủi ro, tách phê duyệt, phạm vi hạn chế và audit; không bật password-only lâu dài.
+**Exercise 3:** A manager can confirm business need, not authenticate the requester. Use an approved emergency workflow, risk-appropriate subject checks, separated approval, restricted scope, and audit; never leave password-only enabled long-term.
 
-**Bài 4:** Hai link vào cùng hộp thư có **cùng điểm thất bại**. Có thể dùng authenticator dự phòng, recovery code đã phát trước hoặc quy trình identity proofing đáng tin phù hợp để có nguồn bằng chứng độc lập hơn.
+**Exercise 4:** Two links into the same mailbox share a **single point of failure**. Use backup authenticators, pre-issued recovery codes, or trusted identity proofing for more independent evidence sources.
 
-**Bài 5:** Credential dùng tạo bằng chứng lúc xác thực; session/token đã phát có vòng đời riêng. Cần xét revocation của IdP/RP, session cookie, refresh/API tokens và VPN sessions nếu liên quan.
+**Exercise 5:** Credentials generate proof at authentication time; issued sessions/tokens have independent lifecycles. Address revocation across IdP/RP, session cookies, refresh/API tokens, and VPN sessions if relevant.
 
-**Bài 6:** Xác định loại chứng cứ thực sự cần, dùng kênh proofing được phê duyệt và quyền truy cập giới hạn, lưu kết quả/loại kiểm tra cùng audit reference thay vì ảnh thô trong ticket; có thời hạn xóa và kiểm soát truy cập.
+**Exercise 6:** Define truly required evidence types, use approved proofing channels and restricted access, record check outcomes/types with audit references rather than raw photos in tickets; enforce deletion timelines and access controls.
 
-**Bài 7:** Hai requests cùng đọc chưa dùng trước khi ghi, làm cấp hai quyền. Phải có **consume/conditional update nguyên tử**, ràng buộc đúng case/account/purpose, và chỉ cấp quyền sau commit.
+**Exercise 7:** Two requests both read unused before writing, granting two permissions. Enforce **atomic consume/conditional update**, exact case/account/purpose binding, and grant privileges only after commit.
 
-**Bài 8:** Cân nhắc các nguồn chứng cứ thay thế có thẩm quyền và quy trình hỗ trợ từ xa/qua đại diện hợp lệ theo policy, escalation và hạn chế quyền trong thời gian kiểm chứng. Không hạ mức chứng minh danh tính chỉ vì thiếu một loại thiết bị.
+**Exercise 8:** Consider authoritative alternative evidence sources and remote/valid-proxy support workflows per policy, escalation, and restricted privileges during verification. Do not lower identity-proving standards simply for lacking one device type.
 
-**Tiêu chí bài làm đạt yêu cầu:** phân biệt **danh tính, quyền tài khoản và bằng chứng xác thực**; chỉ rõ **nguồn dữ liệu tin cậy**, ai kiểm tra/duyệt, cách cấp **recovery grant có phạm vi**, cách ràng buộc authenticator mới và **thu hồi phương thức/phiên cũ**, đồng thời có phương án khi không đủ bằng chứng và bảo vệ quyền riêng tư.
+**Passing criteria:** distinguish **identity, account entitlement, and authentication evidence**; clearly identify **trusted data sources**, who vets/approves, how to issue a **scoped recovery grant**, how to bind new authenticators and **revoke old methods/sessions**, while providing a fallback when evidence is lacking and protecting privacy.
 
-## 19. Tổng kết
+## 19. Summary
 
-**Đặt lại MFA qua bộ phận hỗ trợ** không phải thao tác hành chính đơn giản. Nó cho phép thay đổi **ai có thể tạo bằng chứng xác thực cho tài khoản trong tương lai**, vì vậy có thể trở thành **đường vòng nguy hiểm nhất** nếu chỉ cần thông tin cá nhân, một cuộc gọi hoặc email vừa được thay đổi để được phê duyệt.
+**Helpdesk MFA resets** are not simple administrative chores. They alter **who can produce authentication proofs for an account in the future**, making them potentially the **most dangerous bypass path** if personal details, a phone call, or a newly changed email suffice for approval.
 
-Quy trình đáng tin phải đi theo chuỗi **tiếp nhận có kiểm soát → phân loại rủi ro → xác minh danh tính và quyền đối với đúng tài khoản → phê duyệt khi cần → cấp quyền khôi phục hạn chế → xác minh authenticator mới → thu hồi credential/phiên cũ → thông báo và kiểm toán**. Khi còn phương thức dự phòng, ưu tiên xác thực lại theo luồng bình thường. Khi mất toàn bộ, recovery phải có bằng chứng riêng; **không đủ bằng chứng thì không cấp quyền**.
+A trustworthy process follows the chain **controlled intake → risk triage → verify identity and entitlement to the right account → approve when needed → grant restricted recovery access → verify new authenticator → revoke old credentials/sessions → notify and audit**. When backup methods remain, prioritize normal reauthentication. When all are lost, recovery requires separate evidence; **insufficient evidence means no access granted**.
 
-Mục tiêu cuối cùng là **khôi phục cho đúng người** mà không biến bộ phận hỗ trợ thành cơ chế **bỏ qua MFA**. Sự an toàn nằm trong cách chứng minh chủ thể, giới hạn thẩm quyền và xử lý hậu trạng thái, không nằm ở việc ticket đã được đánh dấu “hoàn tất”.
+The ultimate objective is **restoring access to the rightful person** without turning the support desk into an **MFA bypass mechanism**. Security resides in how the subject is proved, how authority is bounded, and how post-reset state is handled—not in marking a ticket “resolved.”
 
-### Tài liệu tham khảo
+### References
 
-- [NIST SP 800-63A-4 — Identity Proofing and Enrollment](https://pages.nist.gov/800-63-4/sp800-63a.html): mô hình xác minh danh tính, chất lượng bằng chứng, liên kết danh tính và quyền riêng tư.
-- [NIST SP 800-63B-4 — Authentication and Authenticator Management](https://pages.nist.gov/800-63-4/sp800-63b.html): quản lý authenticator, account recovery, reauthentication và AAL.
-- [NIST SP 800-63B-4 — Authenticator Recovery](https://pages.nist.gov/800-63-4/sp800-63b/): tham khảo mục recovery và binding trong cùng ấn phẩm; đối chiếu theo cấu trúc chính thức của phiên bản đang áp dụng.
-- [OWASP — Multifactor Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html): thay/reset MFA, recovery, yếu tố dự phòng và social engineering.
-- [OWASP — Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html): nguyên tắc khôi phục an toàn, mã/link một lần, giới hạn thử và thông báo.
-- [OWASP — Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html): xác thực lại và bảo vệ tài khoản.
-- [OWASP — Session Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html): quản lý phiên, token, timeout và thu hồi.
-- [W3C — Web Authentication Level 2](https://www.w3.org/TR/webauthn-2/): ràng buộc khóa công khai mới và kiểm tra challenge/origin/RP ID.
+- [NIST SP 800-63A-4 — Identity Proofing and Enrollment](https://pages.nist.gov/800-63-4/sp800-63a.html): identity proofing model, evidence quality, identity binding, and privacy.
+- [NIST SP 800-63B-4 — Authentication and Authenticator Management](https://pages.nist.gov/800-63-4/sp800-63b.html): authenticator management, account recovery, reauthentication, and AAL.
+- [NIST SP 800-63B-4 — Authenticator Recovery](https://pages.nist.gov/800-63-4/sp800-63b/): reference recovery and binding sections in the same publication; align with official structure of the applicable edition.
+- [OWASP — Multifactor Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html): MFA replacement/reset, recovery, backup factors, and social engineering.
+- [OWASP — Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html): secure recovery principles, single-use codes/links, attempt limits, and notifications.
+- [OWASP — Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html): reauthentication and account protection.
+- [OWASP — Session Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html): session/token management, timeouts, and revocation.
+- [W3C — Web Authentication Level 2](https://www.w3.org/TR/webauthn-2/): binding new public keys and checking challenge/origin/RP ID.

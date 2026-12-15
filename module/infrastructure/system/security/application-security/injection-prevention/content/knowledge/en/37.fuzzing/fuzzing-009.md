@@ -1,54 +1,54 @@
-# Protocol fuzzing: kiểm thử biến thể giao thức để phát hiện sai lệch parser và nguy cơ injection
+# Protocol fuzzing: testing protocol variants to detect parser discrepancies and injection risks
 
-> **Chương:** Fuzzing  
-> **Bài học:** Protocol fuzzing  
-> **Module:** `SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION` — tìm hiểu lỗ hổng injection khi dữ liệu không tin cậy bị diễn giải thành truy vấn, lệnh hoặc cú pháp thực thi; bao gồm SQL/NoSQL, OS command, LDAP, XPath, template, XSS và prompt injection, cùng parameterization, output encoding, kiểm thử và phòng vệ theo ngữ cảnh.
+> **Chapter:** Fuzzing  
+> **Lesson:** Protocol fuzzing  
+> **Module:** `SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION` — studying injection vulnerabilities when untrusted data is interpreted as queries, commands, or executable syntax; covering SQL/NoSQL, OS commands, LDAP, XPath, templates, XSS, and prompt injection, along with parameterization, output encoding, testing, and context-aware defenses.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích **protocol fuzzing** và phân biệt với fuzzing một hàm xử lý chuỗi, fuzzing API nghiệp vụ hoặc kiểm thử tải.
-2. Xây **mô hình giao thức** gồm transport framing, grammar, encoding, state machine, authentication và ranh giới giữa các tầng.
-3. Tạo corpus hợp lệ, gần hợp lệ và cố ý sai dạng với **size/depth/time bounds** rõ.
-4. Chọn mutation-based, generation-based, grammar-aware, stateful, coverage-guided và differential fuzzing phù hợp.
-5. Viết **test oracle** cho parse consistency, fail closed, không truy cập sai tenant, không lộ dữ liệu, không có side effects trái phép.
-6. Tìm parser differentials giữa gateway, proxy, framework, service và downstream interpreter mà không cần dựng một cuộc tấn công thật.
-7. Kiểm tra các biên HTTP/1.1–HTTP/2–HTTP/3, URL/form encoding, JSON, XML, multipart, WebSocket, gRPC/Protobuf và GraphQL ở mức phòng vệ.
-8. Hiểu cách một thông điệp giao thức hợp lệ có thể chứa **giá trị** nguy hiểm nếu service lại đưa value đó vào SQL, shell, LDAP, XPath, template hoặc HTML.
-9. Tạo harness Python/Hypothesis, Go fuzz tests và các assertion integration trong môi trường được cấp quyền.
-10. Thiết lập seed management, sanitizers, crash triage, minimization, coverage, CI, telemetry và tiêu chí dừng an toàn.
+1. Explain **protocol fuzzing** and distinguish it from fuzzing a string-processing function, fuzzing business APIs, or load testing.
+2. Build a **protocol model** covering transport framing, grammar, encoding, state machines, authentication, and inter-layer boundaries.
+3. Construct valid, near-valid, and intentionally malformed corpora with explicit **size/depth/time bounds**.
+4. Choose suitable mutation-based, generation-based, grammar-aware, stateful, coverage-guided, and differential fuzzing approaches.
+5. Write **test oracles** for parse consistency, fail-closed behavior, zero cross-tenant access, zero data leaks, and zero unauthorized side effects.
+6. Discover parser differentials across gateways, proxies, frameworks, services, and downstream interpreters without mounting real attacks.
+7. Test HTTP/1.1–HTTP/2–HTTP/3, URL/form encoding, JSON, XML, multipart, WebSocket, gRPC/Protobuf, and GraphQL boundaries defensively.
+8. Understand how a protocol-valid message can carry a dangerous **value** if the service feeds that value into SQL, shells, LDAP, XPath, templates, or HTML.
+9. Build Python/Hypothesis harnesses, Go fuzz tests, and integration assertions in authorized environments.
+10. Establish seed management, sanitizers, crash triage, minimization, coverage, CI, telemetry, and safe stopping criteria.
 
-## 1. Protocol fuzzing là gì?
+## 1. What is protocol fuzzing?
 
-**Protocol fuzzing** là kỹ thuật tự động tạo hoặc biến đổi thông điệp, luồng thông điệp hay trạng thái trao đổi của một giao thức nhằm quan sát hệ thống xử lý các trường hợp bình thường, sai dạng và ở ranh giới. Giao thức có thể là:
+**Protocol fuzzing** is the technique of automatically generating or mutating messages, message sequences, or exchange states of a protocol to observe how a system handles normal, malformed, and boundary cases. The protocol may be:
 
-- HTTP request/response, bao gồm path, query, headers, body và cách định khung.
-- JSON/XML trong REST, SOAP và webhook.
-- WebSocket handshake và data frames.
+- HTTP requests/responses, including paths, queries, headers, bodies, and framing.
+- JSON/XML in REST, SOAP, and webhooks.
+- WebSocket handshakes and data frames.
 - gRPC/Protocol Buffers.
-- Một binary application protocol có header, độ dài, checksum và payload.
-- Một giao thức trạng thái gồm `HELLO → AUTH → ACTION → CLOSE`.
-- Protocol giữa API gateway, service, queue consumer và data store.
+- A binary application protocol with headers, lengths, checksums, and payloads.
+- A stateful protocol such as `HELLO → AUTH → ACTION → CLOSE`.
+- Protocols between API gateways, services, queue consumers, and data stores.
 
-Mục tiêu không phải chỉ tìm crash. Test có thể phát hiện:
+The goal is not merely finding crashes. Tests can uncover:
 
-- Parser chấp nhận dữ liệu trái contract.
-- Validator và consumer **diễn giải hai biểu diễn khác nhau**.
-- App trả response không hợp lệ.
-- Resource use tăng bất thường.
-- Một lỗi làm hệ thống fallback sang xử lý kém an toàn.
-- Authorization bị bỏ qua sau khi decoder/state machine lệch.
-- Request có dữ liệu nhập liệu bị đưa vào một ngôn ngữ truy vấn/thực thi ngoài ý muốn.
+- Parsers accepting out-of-contract data.
+- Validators and consumers **interpreting two different representations**.
+- Apps returning invalid responses.
+- Abnormal resource consumption spikes.
+- Errors causing the system to fall back to less secure handling.
+- Authorization bypassed after decoder/state-machine desynchronization.
+- Request-input data routed into an unintended query/execution language.
 
-**Protocol fuzzing là một kỹ thuật phát hiện điểm yếu**, không thay các biện pháp phòng ngừa injection ở sink.
+**Protocol fuzzing is a weakness-discovery technique**, not a replacement for injection-prevention controls at sinks.
 
-## 2. Tại sao protocol fuzzing liên quan Injection Prevention?
+## 2. Why does protocol fuzzing relate to Injection Prevention?
 
-Một dịch vụ có thể có luồng:
+A service may follow this flow:
 
 ```text
-Bytes từ mạng
+Network bytes
     |
     v
 Transport/parser -> JSON/XML/query/headers
@@ -63,58 +63,58 @@ Business authorization
 SQL/NoSQL/LDAP/XPath/CLI/template/HTML sink
 ```
 
-Nếu một parser giữ ký tự ở dạng escaped, nhưng thành phần tiếp theo decode thêm và coi nó là delimiter hoặc syntax, validation có thể được thực hiện trên **một biểu diễn khác** với biểu diễn cuối cùng đến sink.
+If one parser leaves a character escaped, while a downstream component decodes further and treats it as a delimiter or syntax, validation may have run on **a different representation** than the one reaching the sink.
 
-Ví dụ:
+Examples:
 
-- Gateway nhận path một segment, router sau đó hiểu thành nhiều segments.
-- JSON validator coi field là string, nhưng service truyền raw object vào NoSQL query.
-- Multipart parser hiểu filename khác với storage adapter.
-- WebSocket reconnect cho phép state xử lý message khác trước khi auth hoàn tất.
-- Một XML document bị parse cùng policy khác nhau tại ingest và worker.
-- Query text được serialize an toàn thành JSON nhưng sau đó dùng trong `innerHTML`.
+- Gateway sees a single path segment; downstream router interprets multiple segments.
+- JSON validator treats a field as a string, yet the service passes a raw object into a NoSQL query.
+- Multipart parser interprets a filename differently from the storage adapter.
+- WebSocket reconnect allows message processing in an inconsistent state before auth finishes.
+- An XML document is parsed with differing policies at ingest vs worker.
+- Query text serializes safely into JSON yet later enters `innerHTML`.
 
-**Fuzz giúp lộ chênh lệch và đường lỗi**, còn thiết kế an toàn cần strict parsing, typed schema, data/code separation, authorization và output encoding.
+**Fuzzing exposes discrepancies and fault paths**, whereas secure design relies on strict parsing, typed schemas, data/code separation, authorization, and output encoding.
 
-## 3. Protocol là hợp đồng, không chỉ tập byte
+## 3. A protocol is a contract, not just a bag of bytes
 
-Để fuzz có giá trị, trước hết ghi rõ:
+To make fuzzing valuable, document upfront:
 
-| Thành phần | Ví dụ | Điều cần kiểm tra |
+| Component | Examples | What to verify |
 |---|---|---|
-| Transport | TCP, TLS, HTTP/2 stream | Framing, ordering, timeout |
-| Grammar | Request line, header, JSON object | Valid/invalid syntax |
-| Encoding | UTF-8, percent, Base64, gzip | One authoritative decode |
+| Transport | TCP, TLS, HTTP/2 streams | Framing, ordering, timeouts |
+| Grammar | Request line, headers, JSON objects | Valid/invalid syntax |
+| Encoding | UTF-8, percent, Base64, gzip | Single authoritative decode |
 | Message schema | `userId`, `filter`, `action` | Types, unknown fields, limits |
 | State machine | Unauthenticated → authenticated | Legal transitions |
-| Identity | Token, certificate, session | Verification, expiry, binding |
+| Identity | Tokens, certificates, sessions | Verification, expiry, binding |
 | Authorization | Principal × action × resource | Deny unless Permit |
-| Consumer | SQL, XML/XPath, CLI, template | Values stay data |
+| Consumer | SQL, XML/XPath, CLI, templates | Values remain data |
 | Response | HTTP status, JSON, frames | Complete, redacted, bounded |
 | Observability | Trace/event IDs | Safe logs, bounded labels |
 
-Một byte sequence có thể đúng cú pháp nhưng sai state. Một message có thể hợp lệ về state nhưng sai quyền. Một message có thể không làm crash mà vẫn gây **cross-tenant read**.
+A byte sequence may be syntactically valid yet invalid for the current state. A message may be state-valid yet unauthorized. A message may cause zero crashes yet trigger a **cross-tenant read**.
 
-Do đó, oracle phải kiểm cả **nghĩa và hậu quả**.
+Oracles must therefore verify both **meaning and consequences**.
 
-## 4. Phân biệt các hình thức fuzzing
+## 4. Comparing forms of fuzzing
 
-| Phương pháp | Cách sinh test | Ưu điểm | Giới hạn |
+| Method | Test generation approach | Strengths | Limitations |
 |---|---|---|---|
-| Mutation-based | Thay bit/byte/field của seed | Dễ bắt đầu, khám phá lỗi parser | Nhiều mẫu vô nghĩa |
-| Generation-based | Sinh theo grammar/schema | Chạm được nhánh xử lý sâu | Grammar có thể thiếu |
-| Grammar-aware mutation | Biến đổi có giữ cấu trúc cần thiết | Hữu ích với JSON/HTTP/Protobuf | Cần mô hình đúng |
-| Stateful/model-based | Sinh chuỗi message hợp lệ/sai state | Bắt lỗi auth, reconnect, retry | Harness phức tạp |
-| Coverage-guided | Tối ưu inputs mở nhánh mới | Tìm crashes/edge paths | Coverage không đo hết security |
-| Differential | Cho cùng input qua hai parsers | Tìm parser disagreement | Khác output đôi khi hợp lệ |
-| Metamorphic | Biến đổi input theo quan hệ dự kiến | Kiểm invariants khi không có output oracle đầy đủ | Phải định nghĩa relation đúng |
-| Property-based | Sinh dữ liệu để kiểm invariant | Regression dễ bảo trì | Không thay fuzz network stack |
+| Mutation-based | Flip bits/bytes/fields in seeds | Easy to start, finds parser bugs | Many meaningless samples |
+| Generation-based | Generate from grammar/schema | Reaches deep processing branches | Grammars may be incomplete |
+| Grammar-aware mutation | Mutate while preserving key structure | Effective for JSON/HTTP/Protobuf | Needs an accurate model |
+| Stateful/model-based | Generate valid/invalid message sequences | Catches auth, reconnect, retry bugs | Complex harnesses |
+| Coverage-guided | Prioritizes inputs opening new branches | Uncovers crashes/edge paths | Coverage does not measure all security |
+| Differential | Feeds identical input to two parsers | Finds parser disagreements | Differing outputs are sometimes legitimate |
+| Metamorphic | Mutates inputs with expected output relations | Checks invariants without full output oracles | Must define relations accurately |
+| Property-based | Generates data to verify invariants | Maintainable regressions | Does not replace network stack fuzzing |
 
-Trong thực tế có thể kết hợp: grammar-aware generator sinh HTTP requests hợp lệ, rồi stateful driver thực thi nhiều bước, coverage-guided search giúp tìm parser states hiếm và differential test so edge/router interpretations.
+In practice, combine them: grammar-aware generators produce valid HTTP requests, stateful drivers execute multi-step flows, coverage-guided search uncovers rare parser states, and differential tests compare edge vs router interpretations.
 
-## 5. Một threat model cụ thể
+## 5. A concrete threat model
 
-Giả sử API:
+Consider an API:
 
 ```text
 POST /api/documents/search
@@ -123,36 +123,36 @@ Content-Type: application/json
 {"tenant":"A","query":"report","sort":"created_newest"}
 ```
 
-Các nguồn ít tin cậy:
+Low-trust inputs:
 
 - HTTP wire encoding/framing.
 - Header/query parameters.
-- JSON body, kể cả nested objects.
+- JSON body, including nested objects.
 - Client-selected `sort`.
-- Token/session nếu chưa verify.
-- Webhook/queue message được replay.
+- Unverified tokens/sessions.
+- Replayed webhook/queue messages.
 
-Các controls cần test:
+Controls to test:
 
-1. Header/body size cap.
-2. One parser contract cho HTTP + JSON.
-3. Strict JSON schema; `query` là string, `sort` thuộc enum.
-4. `tenant` phải đến từ principal đã xác thực, **không tin body**.
-5. SQL values được bind; dynamic `ORDER BY` là server-owned allowlist.
-6. Query result scope theo tenant.
-7. Output JSON serializer, không raw HTML.
-8. Fail closed khi parser, authz, query builder lỗi.
+1. Header/body size caps.
+2. Single parser contract across HTTP + JSON.
+3. Strict JSON schema; `query` is a string, `sort` belongs to an enum.
+4. `tenant` comes from the verified principal, **never trusted from body**.
+5. SQL values are bound; dynamic `ORDER BY` uses a server-owned allowlist.
+6. Query results scoped strictly to tenant.
+7. Output uses JSON serializer, never raw HTML.
+8. Fail closed on parser, authz, or query builder errors.
 9. Bounded retries/requests.
-10. Structured errors, không raw SQL hoặc stack trace.
+10. Structured errors, zero raw SQL or stack traces.
 
-Một testcase chỉ cần sai một phần cấu trúc để phát hiện vấn đề; không cần dùng dữ liệu của khách hàng.
+A testcase only needs to deviate in one structural aspect to expose defects; customer data is unnecessary.
 
-## 6. Kiến trúc harness kiểm thử
+## 6. Test harness architecture
 
 ```mermaid
 flowchart TD
   A[Seed corpus + protocol model] --> B[Generator / mutator]
-  B --> C[Bounded sender hoặc direct parser call]
+  B --> C[Bounded sender or direct parser call]
   C --> D[Sandbox target: parser + service]
   D --> E[Response/status/frames]
   D --> F[Security event/DB query counter]
@@ -166,32 +166,32 @@ flowchart TD
   K --> L[Regression test / fix]
 ```
 
-Cần phân biệt **trình tạo dữ liệu** và **thiết bị đo hậu quả**. Một HTTP 403 có thể đến sau khi handler đã enqueue job. Vì vậy chỉ assert status không đủ; phải kiểm DB/queue/file/tool side effects.
+Separate the **input generator** from **effect instrumentation**. An HTTP 403 can return after the handler already enqueued a job. Asserting status alone is insufficient; verify DB/queue/file/tool side effects.
 
-Test target được triển khai trên local loopback hoặc môi trường staging cô lập, dùng dữ liệu giả, không có credentials production.
+Run test targets on local loopback or isolated staging environments using synthetic data and zero production credentials.
 
-## 7. Trước khi fuzz: phạm vi và quyền
+## 7. Before fuzzing: scope and authorization
 
-Một quy tắc không thể bỏ qua: chỉ chạy protocol fuzzing trên **mục tiêu bạn sở hữu hoặc được phép kiểm thử**.
+An unbreakable rule: run protocol fuzzing strictly against **targets you own or have explicit authorization to test**.
 
-Cấu hình an toàn:
+Safe configuration:
 
-- Prefer direct parser tests hoặc in-memory service.
-- Sandbox/container/VM với dummy DB.
-- Egress mặc định chặn, đặc biệt cloud metadata/internal network.
-- Không thực hiện giao dịch thật hay gửi email/SMS đến người thật.
-- Dữ liệu test không chứa PII/secrets production.
-- Giới hạn số mẫu, request rate, concurrency, file size và thời gian.
-- Tắt tự động follow redirects ra khỏi scope.
-- Theo dõi CPU/RAM/disk và dừng khi chạm budget.
-- Test TLS/cert chính sách riêng; không tắt verification trong code production để fuzz dễ hơn.
-- Có cleanup/reseed state và audit riêng.
+- Prefer direct parser tests or in-memory services.
+- Sandbox/container/VM with dummy DB.
+- Block egress by default, especially cloud metadata/internal networks.
+- Execute no real transactions and send no emails/SMS to real people.
+- Test data free of production PII/secrets.
+- Cap sample counts, request rates, concurrency, file sizes, and duration.
+- Disable auto-following redirects outside scope.
+- Monitor CPU/RAM/disk and stop upon hitting budgets.
+- Test TLS/cert policies separately; never disable verification in production code just to make fuzzing easier.
+- Enforce fixture cleanup/reseeding and separate auditing.
 
-**Protocol fuzzing trên một endpoint public không được tự động coi là được cấp quyền chỉ vì endpoint truy cập được qua Internet.**
+**A public internet-facing endpoint is never implicitly authorized for protocol fuzzing simply because it is reachable.**
 
-## 8. Tìm parser đầu tiên và parser cuối cùng
+## 8. Finding the first parser and the last parser
 
-Một request qua nhiều tầng:
+A request crosses many layers:
 
 ```text
 Client
@@ -203,166 +203,166 @@ Client
    → database/CLI/template
 ```
 
-Hãy ghi lại:
+Document:
 
-- Tầng nào xử lý percent decoding?
-- Tầng nào normalize path, Unicode, IDNA?
-- Ai quyết định duplicate headers/query parameters?
-- Ai xử lý content compression, chunking và body limits?
-- Parser nào phân biệt JSON number/string/null?
-- Liệu worker lại decode dữ liệu đã parse?
-- Output encoder chạy ở đâu?
+- Which layer performs percent decoding?
+- Which layer normalizes paths, Unicode, IDNA?
+- Which layer resolves duplicate headers/query parameters?
+- Which layer handles content compression, chunking, and body limits?
+- Which parser distinguishes JSON numbers/strings/null?
+- Do workers re-decode already-parsed data?
+- Where does output encoding execute?
 
-**Điểm cần chú ý là “validate giá trị A, use giá trị B”**. Một fuzz case có thể được edge chấp nhận nhưng app từ chối là hành vi hoàn toàn đúng nếu contract quy định như vậy; test oracle phải xác định kỳ vọng theo từng tầng.
+**Watch closely for "validate value A, consume value B".** A fuzz case accepted at the edge and rejected by the app is completely valid if specified by contract; test oracles must define expectations per layer.
 
-## 9. Xác định mức độ bảo toàn tính hợp lệ
+## 9. Controlling validity levels
 
-Chia corpus thành bốn nhóm:
+Divide the corpus into four groups:
 
-1. **Valid:** đúng wire grammar, đúng schema và được phép theo policy.
-2. **Syntactically valid but semantically invalid:** JSON hợp lệ nhưng `sort` không thuộc enum, resource sai tenant.
-3. **Near-valid:** thiếu delimiter, length field sai, UTF-8 invalid, header duplicate.
-4. **Malformed/adversarial:** cấu trúc không thể parse hoặc vượt budget.
+1. **Valid:** conforms to wire grammar, schema, and policy.
+2. **Syntactically valid yet semantically invalid:** valid JSON where `sort` falls outside the enum or resource belongs to the wrong tenant.
+3. **Near-valid:** missing delimiter, mismatched length field, invalid UTF-8, duplicate headers.
+4. **Malformed/adversarial:** unparseable structures or over-budget inputs.
 
-Tỷ lệ mẫu phải phù hợp mục tiêu:
+Match ratios to your objective:
 
-- Fuzz parser robustness cần nhiều near-valid/malformed.
-- Fuzz authorization cần đủ valid messages để vào sâu service.
-- Fuzz downstream injection cần values có ký tự “trông giống cú pháp” **bên trong message hợp lệ**.
-- Stateful fuzz cần chuỗi message hợp lệ để đi qua auth/handshake, sau đó thay sequence có kiểm soát.
+- Fuzzing parser robustness requires more near-valid/malformed cases.
+- Fuzzing authorization needs enough valid messages to reach deep service logic.
+- Fuzzing downstream injection needs "syntax-looking" values **inside valid messages**.
+- Stateful fuzzing needs valid sequences to clear auth/handshakes before mutating sequences under control.
 
-Nếu 99% mẫu bị reject ngay ở byte đầu, coverage của phần business rất thấp.
+If 99% of samples fail at the first byte, business-logic coverage stays negligible.
 
-## 10. Seed corpus có kiểm soát
+## 10. Controlled seed corpus
 
-Một seed corpus tốt nên có:
+A strong seed corpus should include:
 
-- Request tối thiểu hợp lệ.
-- Request đầy đủ fields tùy chọn.
-- UTF-8 tiếng Việt/emoji hợp lệ.
-- Empty array/object/string theo schema.
-- Multipart với đúng boundary.
-- Một WebSocket handshake hợp lệ và một message JSON.
-- Một Protobuf message hợp lệ.
-- Một XML document không có DTD.
-- Một chuỗi state gồm handshake/auth/action/close.
-- Một response hợp lệ để test parser client.
+- Minimal valid request.
+- Complete request with optional fields.
+- Valid Vietnamese UTF-8/emoji.
+- Empty arrays/objects/strings per schema.
+- Multipart with valid boundaries.
+- A valid WebSocket handshake and JSON message.
+- A valid Protobuf message.
+- An XML document without DTD.
+- A state sequence covering handshake/auth/action/close.
+- A valid response to test client parsers.
 
-Đừng sao chép request thực chứa cookie/session token vào corpus. Nếu cần mẫu production, phải **sanitize, giảm kích thước, loại secrets và xác minh không còn PII**.
+Never copy real requests holding cookies/session tokens into corpora. If deriving from production samples, **sanitize, shrink, strip secrets, and verify zero PII remains**.
 
-Seed metadata nên có `format`, `version`, `expected_stage` và `authorization_context`; không cần lưu raw IP/user ID trong tên file testcase.
+Seed metadata should record `format`, `version`, `expected_stage`, and `authorization_context`; avoid putting raw IPs/user IDs into testcase filenames.
 
-## 11. Seed evolution và corpus diversity
+## 11. Seed evolution and corpus diversity
 
-Fuzzer có thể giữ mẫu sinh nhánh mới hoặc phát hiện invariant mới. Tuy nhiên corpus lớn không tự đồng nghĩa coverage tốt.
+Fuzzers can retain samples triggering new branches or violating invariants. Yet larger corpora do not automatically yield better coverage.
 
-Các yếu tố:
+Factors:
 
-- Protocol version và supported features.
-- Parser state transition.
+- Protocol versions and supported features.
+- Parser state transitions.
 - Message field types.
 - Boundary lengths.
 - Multiple encodings.
 - Error branches.
 - Auth vs unauthenticated states.
-- Valid vs malformed ratio.
+- Valid vs malformed ratios.
 - Worker/resource budgets.
-- Trường hợp đã từng gây bug.
+- Past regression triggers.
 
-Thường nên **deduplicate** theo coverage/fingerprint và giữ một **minimal regression corpus** trong repository riêng của suite (bài này không tạo file test mới). Mọi input giữ lại phải được rà soát secrets.
+Typically **deduplicate** by coverage/fingerprint and maintain a **minimal regression corpus** inside the suite's own repository (this lesson creates no new test files). Review all retained inputs for secrets.
 
-## 12. Mutation operators theo lớp
+## 12. Layer-specific mutation operators
 
-Đừng chỉ flip bytes ngẫu nhiên. Chọn operators theo grammar:
+Do not flip bytes randomly alone. Pick grammar-aware operators:
 
-| Lớp | Mutation an toàn trong sandbox |
+| Layer | Safe mutations inside sandbox |
 |---|---|
-| Byte | Truncate, duplicate, replace vài byte |
+| Byte | Truncate, duplicate, replace a few bytes |
 | Charset | Invalid UTF-8, combining characters, BOM |
-| Framing | Declared length lệch actual bytes |
-| Header | Case variants, duplicate field, whitespace |
-| Path/query | Percent escape, plus/space, duplicate key |
-| JSON | Type change, nested array, unknown field |
-| XML | Namespace, attribute, depth, malformed tags |
-| Multipart | Boundary mismatch, filename metadata |
-| State | AUTH thiếu, message out of order, retry |
-| Response | Missing field, truncated JSON, unexpected status |
-| Compression | Compressed/uncompressed size mismatch |
-| Authorization | Resource ID khác tenant, expired token fixture |
+| Framing | Declared length mismatching actual bytes |
+| Header | Case variants, duplicate fields, whitespace |
+| Path/query | Percent escapes, plus/space, duplicate keys |
+| JSON | Type swaps, nested arrays, unknown fields |
+| XML | Namespaces, attributes, depth, malformed tags |
+| Multipart | Boundary mismatches, filename metadata |
+| State | Missing AUTH, out-of-order messages, retries |
+| Response | Missing fields, truncated JSON, unexpected statuses |
+| Compression | Compressed/uncompressed size mismatches |
+| Authorization | Cross-tenant resource IDs, expired token fixtures |
 
-Mỗi operator phải có **điều kiện dừng và phạm vi**. Không tạo “zip bomb” không giới hạn; dùng compressed fixture bé, đặt decoded-byte limit và test reject.
+Every operator needs **stopping conditions and bounds**. Never construct unbounded "zip bombs"; use tiny compressed fixtures, cap decoded bytes, and verify rejection.
 
-## 13. Boundary values có giá trị cao
+## 13. High-value boundary values
 
-Với trường giới hạn `max_bytes=4096`, nên thử:
+For a field capped at `max_bytes=4096`, probe:
 
 ```text
 0, 1, 4095, 4096, 4097 bytes
 ```
 
-Với số phần tử tối đa 100:
+For max 100 items:
 
 ```text
 0, 1, 99, 100, 101 items
 ```
 
-Với integer typed field:
+For typed integer fields:
 
 ```text
 minimum, minimum-1, maximum, maximum+1
 ```
 
-Với Unicode:
+For Unicode:
 
-- Một code point bằng nhiều bytes UTF-8.
-- NFC/NFD equivalents nếu protocol/identity policy liên quan.
-- Ký tự NUL/control trong string.
-- U+2028/U+2029 trong JSON/JS embedding khi có HTML sink.
-- Unpaired surrogates trong formats cho phép represent dưới escape nhưng downstream có thể không nhận.
-- Byte order mark nếu format có hoặc không cho phép.
+- Single code point occupying multiple UTF-8 bytes.
+- NFC/NFD equivalents when protocol/identity policies apply.
+- NUL/control characters in strings.
+- U+2028/U+2029 in JSON/JS embedding when HTML sinks exist.
+- Unpaired surrogates in formats permitting escape notation that downstream layers may reject.
+- Byte order marks where formats allow or forbid them.
 
-**Mỗi giới hạn phải có đơn vị**: bytes on wire, decoded bytes, code points, JSON depth, records, CPU time hoặc network frames.
+**Every limit needs explicit units**: wire bytes, decoded bytes, code points, JSON depth, records, CPU time, or network frames.
 
-## 14. Fuzzing không phải gửi càng nhiều bytes càng tốt
+## 14. Fuzzing is not sending as many bytes as possible
 
-Resource exhaustion thường khiến fuzz chạy chậm mà không thêm tín hiệu.
+Resource exhaustion slows down fuzzing without adding signal.
 
-Một budget ví dụ cho CI local:
+Example local CI budget:
 
-- 300–2.000 generated cases tùy target.
-- 4 KiB raw input mỗi case cho parser đơn giản.
-- Độ sâu JSON tối đa 8.
-- 100 records/frames tối đa mỗi testcase.
-- 100–500 ms timeout mỗi iteration khi phù hợp target.
-- Concurrency 1–4 workers và memory limit.
+- 300–2,000 generated cases depending on target.
+- 4 KiB raw input per case for simple parsers.
+- Max JSON depth 8.
+- Max 100 records/frames per testcase.
+- 100–500 ms timeout per iteration when appropriate for the target.
+- Concurrency of 1–4 workers and memory caps.
 - Egress disabled.
-- Tổng CI duration theo release requirements.
+- Total CI runtime matching release requirements.
 
-Các con số là **tham số minh họa**, không phải giới hạn chuẩn. Với parser phức tạp, limits cần đo trên fixture baseline. Quan trọng là test không cần dồn 10 GiB dữ liệu vào hệ thống để chứng minh input cap 1 MiB hoạt động.
+These figures are **illustrative parameters**, not universal standards. For complex parsers, measure limits against baseline fixtures. Crucially, you do not need to push 10 GiB of traffic to prove a 1 MiB input cap works.
 
-## 15. Test oracle: crash không phải kết quả duy nhất
+## 15. Test oracles: crashes are not the only outcome
 
-Có ít nhất sáu oracle:
+Include at least these oracles:
 
-| Oracle | Bất biến |
+| Oracle | Invariant |
 |---|---|
-| Robustness | Malformed input không làm process chết ngoài chính sách |
-| Strictness | Input sai grammar/schema bị reject, không diễn giải lại |
-| Equivalence | Hai biểu diễn được định nghĩa là tương đương cho cùng kết quả |
-| Isolation | Không truy cập dữ liệu hoặc hành động ngoài principal/tenant |
-| Data/code separation | Input không đổi SQL/CLI/XPath/template query structure |
-| Resource budget | CPU/RAM/latency/output/requests không vượt định mức |
-| Confidentiality | Error/log/response không lộ secrets |
-| State validity | Illegal transitions không dẫn tới privileged action |
-| Recovery | Một testcase lỗi không làm trạng thái test sau bị nhiễm |
+| Robustness | Malformed inputs do not crash processes outside policy |
+| Strictness | Grammar/schema-invalid inputs reject without re-interpretation |
+| Equivalence | Representations defined as equivalent yield identical results |
+| Isolation | Zero out-of-scope principal/tenant data access or actions |
+| Data/code separation | Inputs do not alter SQL/CLI/XPath/template query structures |
+| Resource budgets | CPU/RAM/latency/outputs/requests stay within limits |
+| Confidentiality | Errors/logs/responses leak no secrets |
+| State validity | Illegal transitions trigger no privileged actions |
+| Recovery | Failing testcases do not poison subsequent test state |
 
-Một bug có thể tạo HTTP 200 hợp lệ nhưng thực hiện thao tác sai quyền. Do đó test cần cả DB mock query count, captured argv, policy evaluation outcome và response DTO fields.
+A bug can return a valid HTTP 200 yet execute an unauthorized action. Tests therefore inspect DB mock query counts, captured `argv`, policy evaluation outcomes, and response DTO fields.
 
-## 16. Positive và negative tests phải đi cùng nhau
+## 16. Positive and negative tests must go together
 
-Một parser luôn trả `400` sẽ vượt mọi negative testcase nhưng ứng dụng vô dụng. Ngược lại, một parser luôn trả `200` sẽ qua positive testcase nhưng chấp nhận input sai.
+A parser always returning `400` passes every negative test while breaking the application. Conversely, a parser always returning `200` passes positive tests while accepting invalid inputs.
 
-Cặp thử nghiệm:
+Test pairs:
 
 ```text
 Valid JSON, permitted user, valid resource -> expected success
@@ -373,75 +373,75 @@ Allowed special text -> preserved verbatim as data
 Illegal state transition -> denied, no action
 ```
 
-**Không coi security pass chỉ là “không crash” hoặc “trả 4xx”**. Cần test correctness cho traffic hợp lệ.
+**Never equate security passes solely with "no crash" or "returns 4xx"**. Verify correctness on legitimate traffic too.
 
-## 17. HTTP/1.1: message framing là security boundary
+## 17. HTTP/1.1: message framing is a security boundary
 
-HTTP/1.1 có request line, headers, body và các quy tắc xác định ranh giới message. Một proxy và upstream server bất đồng về **framing** có thể dẫn tới request desynchronization.
+HTTP/1.1 defines request lines, headers, bodies, and message-boundary rules. A proxy and upstream server disagreeing on **framing** can cause request desynchronization.
 
-Khi fuzz một HTTP/1.1 stack được phép:
+When fuzzing an authorized HTTP/1.1 stack:
 
-- Message start line và method grammar.
-- Header field names/values và control characters.
+- Start line and method grammar.
+- Header field names/values and control characters.
 - `Content-Length` value type/range/duplication.
-- `Transfer-Encoding` combinations/unsupported coding.
+- `Transfer-Encoding` combinations/unsupported codings.
 - Connection close semantics.
-- Oversized headers và bodies.
+- Oversized headers and bodies.
 - Pipeline/keep-alive boundaries.
 - Proxy normalization/rewriting.
 
-**Mục tiêu test** là một input ambiguous được xử lý nhất quán hoặc bị từ chối, không phải hướng dẫn khai thác request smuggling trên hệ thống bên ngoài.
+**The test objective** is verifying ambiguous inputs are handled consistently or rejected—not constructing request-smuggling exploits against external systems.
 
-## 18. CRLF và header parser differential
+## 18. CRLF and header parser differentials
 
-Ký tự CR/LF có vai trò cấu trúc trong HTTP/1.x header lines. Một header API an toàn phải từ chối control characters không hợp lệ.
+CR/LF carry structural meaning in HTTP/1.x header lines. Safe header APIs must reject invalid control characters.
 
-Các test an toàn:
+Safe tests:
 
-- Field name có ký tự ngoài token grammar.
-- Header value chứa CR/LF được tạo qua API server.
+- Field names containing characters outside token grammar.
+- Header values containing CR/LF constructed via server APIs.
 - Duplicated security-critical headers.
 - Mixed-case header names.
-- Excessive header count/size.
-- Header values có Unicode không đúng wire grammar.
-- Upstream response headers do app tạo từ filename/user text.
+- Excessive header counts/sizes.
+- Header values with non-wire-grammar Unicode.
+- Upstream response headers built by the app from filenames/user text.
 
 Assertions:
 
-- Không phát sinh **header mới do input value**.
-- Không tạo response splitting.
-- Không cho header user-defined thay trusted auth headers.
-- Log control chars bằng structured escaping.
-- Response không mang raw exception message.
+- Zero **new headers spawned by input values**.
+- Zero response splitting.
+- User-defined headers cannot override trusted auth headers.
+- Control chars logged with structured escaping.
+- Responses carry zero raw exception messages.
 
-Nếu gửi malformed raw HTTP bytes, chỉ dùng local proxy/server fixtures, vì nhiều HTTP clients tự normalize hoặc reject trước khi gửi.
+When testing malformed raw HTTP bytes, use only local proxy/server fixtures, since many HTTP clients normalize or reject inputs before sending.
 
-## 19. Content-Length và Transfer-Encoding: không bỏ qua ambiguity
+## 19. Content-Length and Transfer-Encoding: do not ignore ambiguity
 
-Ở HTTP/1.1, framing semantics có thể bị hiểu khác nhau giữa hai hop khi message mang thông tin chiều dài mâu thuẫn. Ví dụ khái niệm:
+In HTTP/1.1, framing semantics can diverge between hops when messages carry conflicting length metadata. Conceptual illustration:
 
 ```text
-Front-end nghĩ body kết thúc tại vị trí X
-Back-end nghĩ body kết thúc tại vị trí Y
+Front-end thinks body ends at offset X
+Back-end thinks body ends at offset Y
                      |
                      v
-          Hai tầng bất đồng về ranh giới request
+          Two layers disagree on request boundary
 ```
 
-Một **defensive differential test** có thể:
+A **defensive differential test** can:
 
-1. Dựng corpus messages có framing mâu thuẫn trong mạng thử nghiệm cô lập.
-2. Dùng proxy và backend versions thực.
-3. Quan sát parser outcome từng hop qua instrumentation.
-4. Assert không có message thứ hai bị tiêu thụ như request độc lập ngoài dự kiến.
-5. Reject ambiguity ở edge và không chuyển tiếp dạng không chuẩn.
-6. Không thử với production request queues hoặc host không thuộc quyền.
+1. Build a corpus of conflicting-framing messages inside an isolated test network.
+2. Run real proxy and backend versions.
+3. Observe per-hop parser outcomes via instrumentation.
+4. Assert no trailing bytes are consumed as an unintended second request.
+5. Reject ambiguity at the edge rather than forwarding non-standard forms.
+6. Never test against production request queues or unowned hosts.
 
-Không cần cung cấp chuỗi wire exploit cụ thể để nắm nguyên lý. Các cấu hình cần theo RFC HTTP và hành vi thư viện/server thực. **Không dùng một rule regex header thay một HTTP parser có kiểm chứng.**
+Concrete wire exploit strings are unnecessary to grasp the principle. Configurations must align with HTTP RFCs and real server/library behavior. **Never substitute a regex header rule for a verified HTTP parser.**
 
 ## 20. Proxy vs application: differential oracle
 
-Tạo một harness nội bộ:
+Build an internal harness:
 
 ```text
 Generated raw request
@@ -455,182 +455,182 @@ Compare:
   normalized method/path/query/headers/body boundary
 ```
 
-Nếu A và B bất đồng:
+When A and B disagree:
 
-- Có thể cùng đúng theo hai contracts khác nhau; cần mô tả chuẩn/triển khai.
-- Nếu B nhận đầu vào mà A đã định deny nhưng proxy lại chuyển tiếp, có risk.
-- Nếu A quyết định access theo path khác B, có authorization mismatch.
-- Nếu B nhận body khác A, schema validation có thể không áp trên data thực.
-- Nếu output khác do harmless canonicalization, không gọi đó là vulnerability mà chưa có hậu quả.
+- Both might legitimately follow different specs; document standards/implementations.
+- If B accepts inputs A intended to deny yet the proxy forwarded, risk exists.
+- If A authorizes access on a different path than B consumes, authorization mismatch exists.
+- If B receives a different body than A saw, schema validation may not cover real data.
+- If differences stem from harmless canonicalization, do not label as vulnerabilities without impact.
 
-**Differential finding phải được chuyển thành một security invariant**, ví dụ “cùng một request không thể chọn hai resource IDs khác nhau giữa authz và handler”.
+**Turn differential findings into security invariants**, such as "the same request must never resolve two different resource IDs between authz and handler".
 
-## 21. HTTP/2: pseudo-headers và stream semantics
+## 21. HTTP/2: pseudo-headers and stream semantics
 
-HTTP/2 không dùng text request line như HTTP/1.1; nó dùng binary frames, pseudo-headers và stream multiplexing.
+HTTP/2 uses binary frames, pseudo-headers, and stream multiplexing instead of HTTP/1.1 text lines.
 
-Kiểm thử:
+Test:
 
-- Pseudo-header required/allowed/ordering theo message type.
-- Header names lowercase và field validity theo HTTP/2.
+- Required/allowed pseudo-headers and ordering per message type.
+- Lowercase header names and HTTP/2 field validity.
 - Forbidden connection-specific fields.
-- Header list size và compressed header representation (HPACK).
-- Stream lifecycle: open/half-closed/closed/reset.
+- Header list sizes and compressed headers (HPACK).
+- Stream lifecycles: open/half-closed/closed/reset.
 - Flow-control window bounds.
-- Content length consistency với DATA frames khi áp dụng.
-- Trailers và context.
-- H2 → H1 proxy translation, đặc biệt framing/headers.
+- Content-length consistency with DATA frames where applicable.
+- Trailers and context.
+- H2 → H1 proxy translation, especially framing/headers.
 - GOAWAY/reset/error handling.
 
-Không xem HTTP/2 pseudo-headers là raw HTTP/1 request line rồi tự parse lại. H2→H1 translation cần một boundary contract và defensive regression tests sau khi nâng proxy.
+Never treat HTTP/2 pseudo-headers like raw HTTP/1 request lines and re-parse them manually. H2→H1 translation requires an explicit boundary contract and defensive regression tests after proxy upgrades.
 
-## 22. HTTP/3 và QUIC: trạng thái phức tạp hơn không thay authz
+## 22. HTTP/3 and QUIC: richer state does not alter authz
 
-HTTP/3 dùng QUIC và QPACK, khác HTTP/2 về transport/frame compression, nhưng vẫn phải bảo đảm:
+HTTP/3 uses QUIC and QPACK, differing from HTTP/2 in transport/header compression, yet must still preserve:
 
 - Pseudo-header semantics.
-- Stream resets và cancellation.
+- Stream resets and cancellation.
 - Header compression state.
-- Request framing và body limits.
-- Migration/retransmission không gây duplicate business side effects.
-- H3 → H2/H1 gateway translation consistent.
-- Anti-replay/idempotency cho các actions liên quan 0-RTT khi stack hỗ trợ.
-- Authentication/authorization gắn đúng request/resource, không chỉ connection.
+- Request framing and body limits.
+- Connection migration/retransmission without duplicate business side effects.
+- Consistent H3 → H2/H1 gateway translation.
+- Anti-replay/idempotency for 0-RTT actions when supported.
+- Authentication/authorization bound to each request/resource, not just connections.
 - Bounded streams/CPU/memory.
-- Structured errors và logging privacy.
+- Structured errors and logging privacy.
 
-Fuzz ở cấp QUIC/H3 thường cần harness/library chuyên dụng và sandbox; bài này tập trung vào **test invariants**, không tạo packets phức tạp để tấn công mạng thật.
+QUIC/H3 fuzzing typically needs specialized harnesses/libraries and sandboxes; this lesson focuses on **testable invariants**, not crafting complex packets against live networks.
 
-## 23. HTTP query: percent encoding, + và duplicate keys
+## 23. HTTP queries: percent encoding, `+`, and duplicate keys
 
-Trong URL query, các khác biệt có thể gồm:
+In URL queries, discrepancies include:
 
-- `%2F` tương ứng slash sau percent decoding.
-- `%25` tương ứng percent, có thể tạo alias nếu decode lần nữa.
-- `+` được xem là space trong form-urlencoded contexts.
-- Repeated key `role=user&role=admin` có thể thành first/last/array tùy parser.
-- Invalid percent sequences hoặc UTF-8 replacement.
-- Key names khác nhau trên wire nhưng đồng nhất sau decode.
-- Query order/caching/signature canonicalization.
+- `%2F` becoming slash after percent decoding.
+- `%25` becoming percent, risking aliases if decoded again.
+- `+` treated as space in form-urlencoded contexts.
+- Repeated keys like `role=user&role=admin` becoming first/last/array depending on parser.
+- Invalid percent sequences or UTF-8 replacement.
+- Distinct wire key names merging post-decode.
+- Query ordering/caching/signature canonicalization.
 
-Test oracle:
+Test oracles:
 
-1. Parser chấp nhận đúng grammar.
-2. Không decode lại sau authorization.
-3. Security-critical scalar keys reject duplicates hoặc có documented semantics.
-4. Gateway/cache/app dùng **cùng canonical interpretation**.
-5. Input encoded separator không chuyển thành path structure ngoài ý.
-6. Logs không ghi raw URL có token.
-7. Không lấy query `tenant` làm verified identity.
+1. Parser enforces exact grammar.
+2. No re-decoding after authorization.
+3. Security-critical scalar keys reject duplicates or follow documented semantics.
+4. Gateway/cache/app share the **exact same canonical interpretation**.
+5. Encoded separators cannot turn into unintended path structures.
+6. Logs never record raw URLs containing tokens.
+7. Query `tenant` never acts as verified identity.
 
-**URL component decoding khác HTML entity decoding và JSON parsing**; không áp một bộ “decode mọi thứ” để bảo mật.
+**URL component decoding differs from HTML entity decoding and JSON parsing**; never apply a blanket "decode everything" routine for security.
 
-## 24. JSON protocol fuzzing: syntax, schema và types
+## 24. JSON protocol fuzzing: syntax, schema, and types
 
-JSON có grammar chuẩn; nhưng business contract còn xác định fields, types và quyền.
+JSON defines standard syntax, yet business contracts define fields, types, and permissions.
 
-Một seed hợp lệ:
+A valid seed:
 
 ```json
 {"documentId":"DOC-42","sort":"created_newest","limit":20}
 ```
 
-Mutations có giá trị:
+High-value mutations:
 
-- Thiếu dấu `}`, thiếu dấu phẩy hoặc string chưa đóng.
+- Missing `}`, missing commas, or unclosed strings.
 - Duplicate object keys.
-- `documentId` thành number, null, array hoặc object.
-- `limit` thành số âm, số rất lớn, fraction hoặc string.
-- Nested objects sâu hơn policy.
-- Array cực dài nhưng bounded trong harness.
-- Unicode combining marks và escaped control characters.
-- Unknown property.
-- JSON string chứa ký tự giống SQL/XPath/template syntax.
-- Trailing garbage sau một JSON document.
+- `documentId` as number, null, array, or object.
+- `limit` as negative, huge, fractional, or string.
+- Nested objects deeper than policy.
+- Very long arrays bounded inside the harness.
+- Unicode combining marks and escaped control characters.
+- Unknown properties.
+- JSON strings containing SQL/XPath/template-like syntax.
+- Trailing garbage after a JSON document.
 
 Assertions:
 
-1. Invalid grammar → reject, không chuyển sang `eval` hay unsafe parser fallback.
-2. Well-formed JSON nhưng sai schema → reject trước DB/tool sink.
-3. Type đúng nhưng resource sai tenant → authz deny.
-4. Valid special text được giữ nguyên như value, không thành query structure.
-5. Size/depth limits hoạt động trước allocation lớn.
-6. Error message không phản chiếu raw body hoặc secrets.
+1. Invalid grammar → reject, never fall back to `eval` or unsafe parsers.
+2. Well-formed JSON failing schema → reject before DB/tool sinks.
+3. Valid types on wrong-tenant resource → authz deny.
+4. Valid special text preserved as values, never query structure.
+5. Size/depth limits trigger before large allocations.
+6. Error messages never reflect raw bodies or secrets.
 
-**Parse success chỉ chứng minh grammar JSON hợp lệ, không chứng minh authorization, field allowlist hoặc interpreter safety.**
+**Parse success proves only valid JSON grammar, not authorization, field allowlists, or interpreter safety.**
 
-## 25. Duplicate JSON keys và parser disagreement
+## 25. Duplicate JSON keys and parser disagreements
 
-Ví dụ JSON text có duplicate key:
+JSON text with duplicate keys:
 
 ```json
 {"role":"viewer","role":"admin"}
 ```
 
-Một số parsers giữ giá trị cuối, một số giữ đầu, một số reject nếu được cấu hình. Nếu gateway kiểm key đầu còn backend dùng key cuối, có **semantic differential**.
+Some parsers keep the last value, some keep the first, and some reject when configured. If a gateway inspects the first key while the backend reads the last, a **semantic differential** arises.
 
-Các lựa chọn:
+Options:
 
-- Security-sensitive request contract reject duplicate names ở raw JSON decoding stage.
-- Schema validator nhận object sau decode **không thể phát hiện** duplicate keys đã bị parser gộp.
-- Nếu dùng `object_pairs_hook` (Python) hoặc streaming parser event API, reject duplicate ngay khi decode.
-- Áp policy thống nhất ở gateway/app, và test sự khác biệt.
-- Không để user tự khai `role`/`tenant` làm trusted identity dù parser thống nhất.
+- Security-sensitive request contracts reject duplicate names at the raw JSON decoding stage.
+- Schema validators receiving post-decode objects **cannot see** duplicate keys already collapsed by the parser.
+- Using `object_pairs_hook` (Python) or streaming parser event APIs lets you reject duplicates during decode.
+- Enforce consistent policies across gateway/app and test for discrepancies.
+- Never trust client-supplied `role`/`tenant` as verified identity even when parsers agree.
 
-Một fuzz test nên assert **chính xác** “reject duplicate” nếu contract chọn như vậy, không chỉ đo 200/400 ngẫu nhiên.
+Fuzz tests should assert **exact** "reject duplicate" behavior if chosen by contract, rather than accepting random 200/400 mixes.
 
-## 26. JSON numbers, Unicode và canonicalization
+## 26. JSON numbers, Unicode, and canonicalization
 
-Các trường hợp dễ tạo mismatch:
+Cases prone to mismatches:
 
-- Numeric IDs có leading zeros khi được biểu diễn dưới dạng **string**.
-- Large integers vượt JavaScript safe integer precision.
-- Exponents như `1e3` vs `1000` với numeric value.
-- `-0` vs `0` theo business identity.
-- Non-finite values (không thuộc JSON grammar chuẩn).
-- Escaped surrogate pairs và invalid lone surrogates theo parser policy.
-- Unicode NFC/NFD/casefold identities khác nhau.
-- Duplicate keys sau Unicode normalization nếu policy normalize field names.
+- Numeric IDs with leading zeros represented as **strings**.
+- Large integers exceeding JavaScript safe-integer precision.
+- Exponents like `1e3` vs `1000` for numeric values.
+- `-0` vs `0` for business identities.
+- Non-finite values (outside standard JSON grammar).
+- Escaped surrogate pairs and invalid lone surrogates per parser policy.
+- Distinct Unicode NFC/NFD/casefold identities.
+- Duplicate keys emerging post-Unicode-normalization if policy normalizes field names.
 
-Test oracle:
+Test oracles:
 
-- Nếu ID là string, không được tự đổi thành number.
-- Nếu price/amount cần decimal precision, dùng typed decimal contract.
-- Unicode normalization phải áp nhất quán trước create/lookup/authz.
-- Reject invalid encoding theo protocol, không silent replacement tạo identity collision.
-- Không encode/escape text bằng HTML trước khi JSON parse như một “bước bảo mật”.
-- Khi xuất sang HTML script, JSON encoding cần bổ sung **HTML-script-safe escaping** theo sink.
+- String IDs must never auto-coerce to numbers.
+- Prices/amounts needing decimal precision require typed decimal contracts.
+- Unicode normalization applies consistently before create/lookup/authz.
+- Reject invalid encodings per protocol rather than silent replacement creating identity collisions.
+- Never HTML-encode text prior to JSON parsing as a "security step".
+- When outputting into HTML scripts, JSON encoding requires **HTML-script-safe escaping** matching the sink.
 
-## 27. XML/SOAP: grammar và parser security riêng
+## 27. XML/SOAP: dedicated grammar and parser security
 
-XML fuzzing cần thử:
+XML fuzzing should test:
 
 - Malformed opening/closing tags.
-- Namespace prefixes và default namespace.
-- Attribute duplicates/invalid values.
-- Unicode/encoding declaration mismatch.
-- Unsupported DTD/DOCTYPE.
+- Namespace prefixes and default namespaces.
+- Duplicate attributes/invalid values.
+- Unicode/encoding declaration mismatches.
+- Unsupported DTDs/DOCTYPEs.
 - Entity-reference handling.
-- Unbounded nesting hoặc element count.
+- Unbounded nesting or element counts.
 - Unexpected text/node types.
-- SOAP envelope/body namespace mismatch.
-- XInclude/XSLT/external resolver capabilities nếu pipeline có.
+- SOAP envelope/body namespace mismatches.
+- XInclude/XSLT/external resolver capabilities if enabled in the pipeline.
 
 Security invariants:
 
-1. DTD/external entity access bị chặn khi policy không cần.
-2. Parser bị giới hạn bytes/depth/nodes/entities.
-3. Schema validation có rules rõ.
-4. XPath queries dùng variables hoặc typed traversal; không nối user text thành expression.
-5. XML data không trở thành template/HTML source.
-6. SOAP authentication và operation action phải được verify đúng.
-7. XML parser và XSLT engine dùng policies riêng, không suy parser secure ⇒ XSLT secure.
+1. DTD/external entity access blocked when unneeded by policy.
+2. Parsers enforce byte/depth/node/entity bounds.
+3. Schema validation enforces explicit rules.
+4. XPath queries use variables or typed traversal; never concatenate user text into expressions.
+5. XML data never becomes template/HTML source.
+6. SOAP authentication and operation actions properly verified.
+7. XML parsers and XSLT engines have separate policies; never assume secure XML parsing implies secure XSLT.
 
-**XXE, XPath injection và XML resource exhaustion là ba rủi ro có liên hệ nhưng không đồng nhất.**
+**XXE, XPath injection, and XML resource exhaustion are three related yet distinct risks.**
 
-## 28. LDAP và query protocols: typed data vs query expression
+## 28. LDAP and query protocols: typed data vs query expressions
 
-Một ứng dụng LDAP có thể nhận JSON input rồi dựng LDAP filter. Protocol fuzzing ở HTTP boundary chưa đủ nếu app làm:
+An LDAP-backed app might read JSON inputs and build an LDAP filter. Fuzzing only the HTTP boundary fails if the app does:
 
 ```text
 HTTP parsed username
@@ -642,99 +642,99 @@ String concatenation into LDAP filter
 Directory query changes semantics
 ```
 
-Test:
+Tests:
 
-- Strings có `*`, `(`, `)`, `\` và NUL khi business cho phép.
-- Missing/invalid username type.
-- Unicode/charset transforms.
+- Strings containing `*`, `(`, `)`, `\`, and NUL when business-permitted.
+- Missing/invalid username types.
+- Unicode/charset transformations.
 - Unknown search attribute names.
-- Query result count, exact IDs và tenant/group scope.
-- LDAP filter construction với API builder/escaping đúng grammar.
-- Fail-closed behavior khi filter builder/directory service lỗi.
+- Query result counts, exact IDs, and tenant/group scoping.
+- LDAP filter construction via grammar-safe builder/escaping APIs.
+- Fail-closed behavior on filter builder/directory service errors.
 
-Không dùng JSON escaping thay LDAP filter escaping. Với dynamic search attribute, dùng server-owned allowlist. **Một LDAP query thành công không có nghĩa người gọi có quyền xem mọi entries trả về**.
+Never substitute JSON escaping for LDAP filter escaping. For dynamic search attributes, use a server-owned allowlist. **A successful LDAP query does not mean the caller may read every returned entry.**
 
-## 29. Multipart/form-data: boundary và filename là hai bề mặt
+## 29. Multipart/form-data: boundaries and filenames are two surfaces
 
-Một multipart request bao gồm boundaries, part headers và bytes của mỗi part.
+A multipart request contains boundaries, part headers, and per-part bytes.
 
-Mutations hữu ích:
+Useful mutations:
 
-- Boundary thiếu hoặc không khớp header.
-- Truncated terminating delimiter.
-- Part header sai grammar hoặc lặp.
-- Duplicate form fields có security relevance.
-- Một part không có `Content-Disposition` theo contract.
-- Part filename chứa quotes, slash, backslash hoặc Unicode.
-- Một part vượt byte limit.
-- File declaration MIME không khớp actual content.
-- Nhiều files khi endpoint chỉ cho một.
-- Parts với order khác nhau nếu app phụ thuộc thứ tự.
-
-Assertions:
-
-- Parser không chấp nhận upload incomplete thành file đã tin cậy.
-- Original filename chỉ là **metadata**, không quyết định filesystem path.
-- Storage key server-generated, không dùng raw filename.
-- Resource ID/tenant ownership validated và authorized.
-- Không dùng MIME/extension tự tuyên bố làm bằng chứng file có thể execute an toàn.
-- Reject oversized/unsupported parts trước expensive parsing.
-- Cleanup temporary files nếu parser lỗi.
-- Không log file contents.
-
-**Multipart framing fuzzing và file/path traversal testing cần được kết hợp theo workflow thực**, không chỉ test parse thành công.
-
-## 30. Content-Encoding và decompression budget
-
-Một HTTP request có thể dùng compression mà server hỗ trợ theo policy. Rủi ro xuất hiện khi validator đo **wire bytes** nhưng downstream nhận **decoded bytes lớn hơn nhiều**.
-
-Test:
-
-- Valid compressed payload nhỏ.
-- Corrupted compressed stream.
-- Declared vs actual encoding mismatch.
-- Compressed tiny bytes → decoded bytes vượt policy (dùng fixture nhỏ tới gần ngưỡng, không zip bomb thật).
-- Truncated stream.
-- Unsupported encoding.
-- Multiple encodings khi contract cho phép, theo order được định nghĩa.
-- Decoder timeout/cancellation.
+- Missing or header-mismatching boundaries.
+- Truncated terminating delimiters.
+- Malformed or repeated part headers.
+- Duplicate security-relevant form fields.
+- Parts missing `Content-Disposition` per contract.
+- Part filenames containing quotes, slashes, backslashes, or Unicode.
+- Parts exceeding byte limits.
+- Declared MIME types mismatching actual content.
+- Multiple files when the endpoint accepts one.
+- Reordered parts if the app depends on order.
 
 Assertions:
 
-1. Có cap **cả compressed và decompressed bytes**.
-2. Không auto-fallback parser raw khi decompress lỗi.
-3. Không cho một compressed body tạo object graph quá sâu.
-4. HTTP 413/415/400 theo convention.
-5. No DB/tool/file side effects khi decode thất bại.
-6. Metrics ghi size class/reason code hữu hạn.
+- Parsers never accept incomplete uploads as trusted files.
+- Original filenames stay **metadata**, never deciding filesystem paths.
+- Storage keys are server-generated, independent of raw filenames.
+- Resource ID/tenant ownership validated and authorized.
+- Self-declared MIME/extensions never treated as proof files are safe to execute.
+- Oversized/unsupported parts rejected before expensive parsing.
+- Temporary files cleaned up on parser errors.
+- File contents never logged.
 
-**Giới hạn đầu vào không đủ nếu expansion ở lớp tiếp theo không bị giới hạn**.
+**Multipart framing fuzzing and file/path traversal testing should be paired across the real workflow**, not just testing parse success.
 
-## 31. WebSocket: handshake và frame validation
+## 30. Content-Encoding and decompression budgets
 
-WebSocket gồm HTTP handshake rồi trao đổi frames theo trạng thái connection.
+HTTP requests may use server-supported compression per policy. Risk arises when validators measure **wire bytes** while downstream layers receive **far larger decoded bytes**.
 
-Fuzz trong sandbox:
+Tests:
 
-- Handshake thiếu/invalid fields.
-- Unsupported subprotocol.
-- Truncated frame hoặc invalid length.
-- Masking rules tùy hướng client/server.
+- Small valid compressed payloads.
+- Corrupted compressed streams.
+- Declared vs actual encoding mismatches.
+- Tiny compressed bytes → decoded bytes exceeding policy (use small fixtures near threshold, never real zip bombs).
+- Truncated streams.
+- Unsupported encodings.
+- Multiple encodings if permitted by contract, in defined order.
+- Decoder timeouts/cancellation.
+
+Assertions:
+
+1. Cap **both compressed and decompressed bytes**.
+2. Never auto-fall back to raw parsing on decompression failure.
+3. Never let a compressed body produce an overly deep object graph.
+4. Return HTTP 413/415/400 per convention.
+5. Zero DB/tool/file side effects on decode failures.
+6. Metrics record finite size classes/reason codes.
+
+**Input limits are insufficient if expansion at the next layer goes unbounded.**
+
+## 31. WebSocket: handshake and frame validation
+
+WebSocket begins with an HTTP handshake and exchanges frames over stateful connections.
+
+Fuzz in a sandbox:
+
+- Handshakes missing/invalidating required headers.
+- Unsupported subprotocols.
+- Truncated frames or invalid lengths.
+- Client/server masking rules.
 - Fragmentation/continuation rules.
 - Control-frame size/fragmentation constraints.
-- Invalid UTF-8 trong text message.
+- Invalid UTF-8 in text messages.
 - Binary vs text message confusion.
-- Ping/pong/close sequence.
-- Repeated reconnect và expired session.
-- Oversized message sau reassembly.
+- Ping/pong/close sequences.
+- Repeated reconnects and expired sessions.
+- Oversized messages post-reassembly.
 
-Đặc biệt, một message hợp lệ về JSON có thể được gửi **trước authentication**. Fuzz state machine phải chứng minh server reject privileged action nếu handshake/session chưa được xác minh.
+In particular, a valid JSON message may arrive **before authentication**. Stateful fuzzing must prove the server rejects privileged actions if handshake/session verification is incomplete.
 
-**Transport connection established không đồng nghĩa người gửi được quyền thực hiện mọi message type.**
+**An established transport connection does not authorize the sender to issue every message type.**
 
 ## 32. Stateful WebSocket fuzzing
 
-Mô hình:
+Model:
 
 ```text
 DISCONNECTED
@@ -752,103 +752,103 @@ SUBSCRIBED
 RESTRICTED / CLOSED
 ```
 
-Chuỗi testcase:
+Testcase sequence:
 
-1. `ACTION` ngay sau connect → reject.
-2. `AUTH` invalid → không chuyển sang AUTHENTICATED.
-3. `AUTH` valid → có session có scope.
-4. `SUBSCRIBE` resource của tenant khác → deny.
-5. `LOGOUT` rồi `ACTION` → reject.
-6. Reconnect với stale token → theo expiry policy.
-7. Message fragmented/truncated → không thực thi action nửa chừng.
-8. Repeat same command → idempotency hoặc reject duplicate theo contract.
-9. Concurrent messages → no privilege state race.
+1. `ACTION` immediately after connect → reject.
+2. Invalid `AUTH` → never transitions to AUTHENTICATED.
+3. Valid `AUTH` → establishes scoped session.
+4. `SUBSCRIBE` to another tenant's resource → deny.
+5. `LOGOUT` then `ACTION` → reject.
+6. Reconnect with stale token → enforce expiry policy.
+7. Fragmented/truncated message → never executes partial actions.
+8. Repeat same command → idempotent or reject duplicate per contract.
+9. Concurrent messages → zero privilege state races.
 
-Oracle cần biết **tác động business**: không có subscription đến private channel, DB write hay tool call khi sequence chưa được phép.
+Oracles must track **business impact**: no private channel subscriptions, DB writes, or tool calls when sequences are unauthorized.
 
-## 33. gRPC/Protocol Buffers: typed framing không đồng nghĩa safe input
+## 33. gRPC/Protocol Buffers: typed framing does not guarantee safe inputs
 
-gRPC thường dùng HTTP/2 cùng Protobuf framing. Test cần xem:
+gRPC typically layers HTTP/2 with Protobuf framing. Tests must check:
 
-- Message length prefix/truncation.
+- Message length prefixes/truncation.
 - Protobuf wire-type mismatches.
-- Unknown fields và compatibility behavior.
+- Unknown fields and compatibility behavior.
 - Missing fields/default values.
-- Repeated fields cực nhiều.
+- Huge repeated fields.
 - Nested messages/depth limits.
 - Invalid enum values.
 - Unary vs streaming calls.
 - Deadlines/cancellation.
 - Metadata headers/authentication.
-- Compression và decoded-byte limits.
+- Compression and decoded-byte limits.
 
 Security invariants:
 
-- Missing/unknown fields không tự biến thành privileged default.
-- Bypass authorization qua một gRPC method mới không được phép.
-- Streaming consumer validate từng message/sequence.
-- Protobuf typed values vẫn cần domain validation và resource authz.
-- Client-controlled field không chuyển thành SQL identifier/operator/CLI option.
-- Retry không duplicate transaction ngoài ý.
+- Missing/unknown fields never turn into privileged defaults.
+- No authorization bypass via a new unpermitted gRPC method.
+- Streaming consumers validate every message/sequence.
+- Typed Protobuf values still require domain validation and resource authz.
+- Client-controlled fields never turn into SQL identifiers/operators/CLI options.
+- Retries never duplicate transactions unintendedly.
 
-**Fuzz Protobuf bytes và fuzz typed message values là hai lớp khác nhau**; dùng cả hai nếu service xử lý untrusted clients.
+**Fuzzing Protobuf bytes and fuzzing typed message values are two separate layers**; use both when services face untrusted clients.
 
-## 34. GraphQL: parsing, complexity và authorization
+## 34. GraphQL: parsing, complexity, and authorization
 
-GraphQL có grammar riêng bên trong HTTP JSON. Một request có thể hợp lệ JSON nhưng sai GraphQL syntax, hoặc hợp lệ cả hai nhưng làm query quá nặng.
+GraphQL embeds its own grammar inside HTTP JSON. A request can be valid JSON yet invalid GraphQL syntax, or valid in both while triggering costly queries.
 
 Fuzz:
 
 - GraphQL document parse errors.
-- Operation name/variables mismatch.
+- Operation name/variables mismatches.
 - Unknown fields/arguments.
 - Nested selection depth/breadth.
-- Alias repetition và fragments.
+- Alias repetition and fragments.
 - Nullable/required variables.
 - Int/Float/string coercion.
 - Pagination limits.
 - Field-level authorization.
-- Batch/multi-operation behavior theo server contract.
+- Batch/multi-operation behavior per server contract.
 
-Không chỉ assert HTTP 200/400: GraphQL thường có thể trả `errors` trong body với status khác nhau tùy implementation.
+Do not assert only HTTP 200/400: GraphQL frequently returns `errors` inside bodies with varying HTTP statuses depending on implementation.
 
-Quan trọng:
+Crucial checks:
 
-- Resolver phải bind DB values, không nối GraphQL variable thành SQL.
-- Query complexity/depth/cost limit.
-- Authorization cho từng field/resource, không chỉ root query.
-- Alias và batching không được nhân số lần thực hiện privileged actions ngoài policy.
-- Errors không trả secrets/stack traces.
+- Resolvers must bind DB values, never concatenating GraphQL variables into SQL.
+- Query complexity/depth/cost limits.
+- Authorization on every field/resource, not just root queries.
+- Aliases and batching cannot multiply privileged actions outside policy.
+- Errors never return secrets/stack traces.
 
-## 35. Authentication token và session protocol
+## 35. Authentication tokens and session protocols
 
-Một fuzz case có thể thay token header hoặc sequence theo trạng thái:
+Fuzz cases can vary token headers or stateful sequences:
 
-- Thiếu token.
-- Token malformed/truncated.
+- Missing token.
+- Malformed/truncated token.
 - Unknown issuer/audience.
 - Expired token fixture.
-- Signature invalid (test keys).
-- Token hợp lệ của tenant B dùng để truy cập resource A.
+- Invalid signature (test keys).
+- Valid token from tenant B used to access resource A.
 - Cache/mTLS identity mismatch.
-- Logout/reconnect rồi dùng token cũ.
-- Rate-limit/auth service timeout.
+- Reusing old token after logout/reconnect.
+- Rate-limit/auth service timeouts.
 
-**Không tự đưa secret credentials thật vào corpus.** Dùng test-only keypair/session fixture.
+**Never put real secret credentials into corpora.** Use test-only keypairs/session fixtures.
 
-Bất biến:
+Invariants:
 
 1. No identity → no protected action.
 2. Invalid signature → no protected action.
-3. Policy indeterminate → fail closed.
+3. Indeterminate policy → fail closed.
 4. Wrong resource scope → deny.
-5. Auth failure không fallback lấy `userId` từ body/query.
-6. Timeout không làm middleware gọi downstream handler.
-7. Logs không chứa raw bearer token.
+5. Auth failure never falls back to reading `userId` from body/query.
+6. Timeouts never let middleware call downstream handlers.
+7. Logs contain no raw bearer tokens.
 
-## 36. Authorization oracle: kết quả phải gắn với resource
+## 36. Authorization oracle: outcomes must bind to resources
 
-Một parser có thể pass tất cả tests mà service vẫn có BOLA/IDOR.
+A parser can pass all tests while the service still suffers BOLA/IDOR.
 
 Fixture:
 
@@ -864,21 +864,21 @@ Principal B:
   GET DOC-A1 → deny
 ```
 
-Khi fuzz ID encoding, query duplication, URL path segments hay JSON variants, assert:
+When fuzzing ID encoding, query duplication, URL path segments, or JSON variants, assert:
 
-- Action dùng **canonical document ID đã authorize**.
-- Không có path/tenant alias dẫn đến resource khác.
-- Response không có metadata ngoài quyền.
-- DB access/query scope đã được kiểm.
-- Cache keys không trộn tenants.
-- Event/job không enqueue nếu bị deny.
-- Error mapping 403/404 theo policy, không leak existence.
+- Actions operate on the **authorized canonical document ID**.
+- No path/tenant aliases resolve a different resource.
+- Responses omit out-of-scope metadata.
+- DB access/query scopes verified.
+- Cache keys never mix tenants.
+- Events/jobs never enqueue upon denial.
+- Error mapping (403/404) matches policy without leaking existence.
 
-**Không tin vào chỉ một biến `tenantId` trong request body như nguồn identity**.
+**Never trust a `tenantId` body variable as an identity source.**
 
-## 37. Stateful fuzzing: giao thức của nghiệp vụ
+## 37. Stateful fuzzing: business workflows as protocols
 
-Ngoài WebSocket, workflow HTTP cũng có state:
+Beyond WebSockets, HTTP workflows are stateful too:
 
 ```text
 CREATE_DRAFT → SUBMIT → APPROVE → EXECUTE → CLOSE
@@ -886,22 +886,22 @@ CREATE_DRAFT → SUBMIT → APPROVE → EXECUTE → CLOSE
 
 Security questions:
 
-- Có thể `EXECUTE` trước `APPROVE`?
-- Có thể approve record ngoài tenant?
-- Retry `EXECUTE` có duplicate side effect?
-- Có thể sử dụng token trước phiên đăng nhập?
-- Có thể thay resource ID giữa validation và use?
-- Có thể submit một draft đã close?
-- Khi backend timeout, client có biết outcome unknown không?
-- Có nhiều connection nhưng chung session state không?
+- Can `EXECUTE` run before `APPROVE`?
+- Can records be approved across tenants?
+- Does retrying `EXECUTE` duplicate side effects?
+- Can tokens be used prior to login completion?
+- Can resource IDs change between validation and use?
+- Can a closed draft be submitted?
+- On backend timeouts, does the client learn the outcome is unknown?
+- Can multiple connections share mutable session state?
 
-Một stateful fuzzer sinh **chuỗi hành động**, không chỉ messages độc lập. Oracle có thể mô hình hóa expected state và kiểm DB/queue sau từng bước.
+Stateful fuzzers generate **action sequences**, not isolated messages. Oracles can model expected state and inspect DB/queues after each step.
 
-## 38. State machine: mô tả hợp lệ và không hợp lệ
+## 38. State machines: specifying valid and invalid transitions
 
-Một ứng dụng nội bộ có actions:
+An internal application supports actions:
 
-| Trạng thái | Event | Kỳ vọng |
+| State | Event | Expected |
 |---|---|---|
 | New | Submit valid | Submitted |
 | New | Execute | Reject |
@@ -912,60 +912,60 @@ Một ứng dụng nội bộ có actions:
 | Executed | Submit | Reject |
 | Any | Invalid/oversized message | Reject, state unchanged |
 
-Trong test harness, nên có **model state** độc lập với target implementation. Nếu model lấy trạng thái từ chính API mà không có verification, có thể chỉ tái hiện bug của target.
+In test harnesses, maintain an **independent state model** separate from the target implementation. Reading state straight from the API under test risks mirroring the target's own bugs.
 
-## 39. Replay, retries và idempotency
+## 39. Replay, retries, and idempotency
 
-Một request hợp lệ về giao thức vẫn có thể nguy hiểm nếu bị replay sau khi đã thành công.
+A protocol-valid request can still be dangerous if replayed after succeeding.
 
 Fuzz:
 
-- Gửi cùng idempotency key hai lần.
-- Đổi body nhưng giữ key.
-- Giữ body nhưng đổi principal/tenant.
-- Retry sau simulated timeout.
-- Retry sau commit nhưng trước response.
+- Sending the same idempotency key twice.
+- Altering body while reusing key.
+- Keeping body while switching principal/tenant.
+- Retrying after simulated timeout.
+- Retrying after commit yet before response.
 - Parallel duplicate requests.
-- Token expiry giữa các retries.
+- Token expiry between retries.
 
 Expected:
 
-- Không thực hiện hai lần hành động không-idempotent.
-- Idempotency key scope theo principal/action/resource.
-- Không lấy kết quả operation tenant A cho tenant B.
-- Khi commit outcome unknown, có status/reconciliation path.
-- Side effects vượt SQL transaction được bảo vệ bằng outbox/compensation.
-- DoS budgets cho replay storms.
+- Non-idempotent actions never execute twice.
+- Idempotency keys scoped to principal/action/resource.
+- Tenant A's operation outcome never served to tenant B.
+- When commit status is unknown, provide status/reconciliation paths.
+- Side effects spanning beyond SQL transactions protected via outbox/compensation.
+- DoS budgets against replay storms.
 
-**Fuzzer gửi nhiều requests không có nghĩa service nên mặc định cho mọi retry tiếp tục**.
+**A fuzzer sending repeated requests does not mean services should blindly execute every retry.**
 
-## 40. Race và message ordering
+## 40. Races and message ordering
 
-Có bug chỉ xuất hiện khi:
+Some bugs appear only when:
 
-- Hai AUTH messages race.
-- Logout và privileged action cùng lúc.
-- Permission revoke giữa authorization và execution.
-- Nhiều WebSocket messages cùng ghi state.
-- Streaming request bị cancel khi worker đang process.
-- Duplicate upload chunks đến khác thứ tự.
-- Gateway retries sau upstream timeout.
+- Two AUTH messages race.
+- Logout and a privileged action run concurrently.
+- Permission is revoked between authorization and execution.
+- Multiple WebSocket messages write state simultaneously.
+- Streaming requests cancel mid-worker-processing.
+- Duplicate upload chunks arrive out of order.
+- Gateway retries after upstream timeout.
 
-Để kiểm:
+How to test:
 
-1. Test concurrency có giới hạn.
-2. Instrument transaction IDs và stage barriers.
-3. Không dùng wall-clock sleep làm oracle duy nhất.
-4. Assert DB state và number of committed side effects.
-5. Re-run nhiều seeds và giữ reproducibility.
-6. Dùng per-resource locks/version checks khi policy yêu cầu.
-7. Khi không chứng minh exact outcome, ghi `unknown`, không giả “blocked”.
+1. Bounded concurrency tests.
+2. Instrument transaction IDs and stage barriers.
+3. Never rely on wall-clock `sleep` as the sole oracle.
+4. Assert DB state and committed side-effect counts.
+5. Re-run across multiple seeds and preserve reproducibility.
+6. Enforce per-resource locks/version checks where required by policy.
+7. When exact outcomes cannot be proven, record `unknown` instead of assuming "blocked".
 
-Race bugs không nhất thiết là injection, nhưng có thể làm **việc giải nghĩa/authz xảy ra trên trạng thái khác với lúc thực hiện sink**.
+Race bugs are not automatically injection, yet they can cause **interpretation/authz to run on different state than sink execution**.
 
-## 41. Differential fuzzing: thiết kế so sánh đúng
+## 41. Differential fuzzing: designing clean comparisons
 
-Để so hai implementations A/B, cần chuẩn hóa **thứ thực sự muốn so**:
+To compare two implementations A/B, normalize **what you actually intend to compare**:
 
 ```text
 Input bytes
@@ -982,37 +982,37 @@ Compare:
   error class
 ```
 
-Không so response text thô nếu A/B có timestamp/order/random request IDs khác nhau. Hãy lấy **typed normalized observation**.
+Never diff raw response text when A/B emit differing timestamps, ordering, or random request IDs. Capture **typed normalized observations**.
 
-Một mismatch có thể là:
+A mismatch could mean:
 
-- Khác spec version.
-- Khác parser policy hợp lệ.
-- Bug có tác động bảo mật.
-- Instrumentation sai.
-- Invalid input không thuộc contract chung.
+- Differing spec versions.
+- Valid differing parser policies.
+- Security-relevant bug.
+- Instrumentation bug.
+- Invalid input outside any shared contract.
 
-**Chỉ escalation khi chứng minh disagreement vượt qua một security boundary**, ví dụ policy layer authorize resource X còn sink sử dụng Y.
+**Escalate only when proving the disagreement crosses a security boundary**, e.g., the policy layer authorizes resource X while the sink acts on Y.
 
-## 42. Metamorphic testing: không cần biết mọi output chính xác
+## 42. Metamorphic testing: verifying without knowing exact outputs
 
-**Metamorphic relation** mô tả một biến đổi input mà kết quả phải có quan hệ dự đoán.
+A **metamorphic relation** specifies how output should relate under an input transformation.
 
-Ví dụ đúng nếu contract cho phép:
+Valid examples when contract permits:
 
-- Thay thứ tự JSON object properties không đổi ý nghĩa.
-- Chuyển một số characters thành JSON escapes tương đương không đổi data value.
-- Thay uppercase/lowercase percent hex digits không đổi decoded bytes.
-- Đổi header field-name case trong protocol mà names case-insensitive không đổi semantics.
-- Thay XML namespace prefix nhưng giữ cùng namespace URI không đổi selected nodes.
-- Thêm unknown property **phải reject** nếu schema strict; không có relation “giữ nguyên kết quả” trong trường hợp này.
-- Đổi tenant ID **phải đổi authorization outcome** nếu resource không thuộc tenant đó.
+- Reordering JSON object properties leaves meaning unchanged.
+- Converting characters into equivalent JSON escapes leaves data values unchanged.
+- Changing percent-encoding hex case leaves decoded bytes unchanged.
+- Changing header field-name casing in case-insensitive protocols leaves semantics unchanged.
+- Changing XML namespace prefixes while preserving namespace URIs leaves selected nodes unchanged.
+- Adding an unknown property **must reject** under strict schemas; no "unchanged outcome" relation applies there.
+- Changing tenant ID **must alter authorization outcome** if the resource belongs elsewhere.
 
-**Metamorphic tests chỉ đúng trong phạm vi equivalence mà protocol/business policy thực sự định nghĩa**, không ép mọi đầu vào được “normalize” thành tương đương.
+**Metamorphic tests hold strictly within equivalences defined by the protocol/business policy**; never force arbitrary inputs to "normalize" into equivalence.
 
 ## 43. Grammar-based generation vs unguided byte mutation
 
-Một JSON parser có thể cần grammar-aware generator để tới được nested type bugs:
+A JSON parser may need a grammar-aware generator to reach nested type bugs:
 
 ```text
 valid UTF-8
@@ -1022,42 +1022,42 @@ valid UTF-8
   -> query builder
 ```
 
-Nếu chỉ flip bytes, 99% inputs có thể bị reject ở UTF-8/JSON parse, không chạm query builder.
+Flipping raw bytes causes 99% of inputs to fail at UTF-8/JSON parsing without ever touching the query builder.
 
-Một chiến lược:
+Strategy:
 
-1. Sinh valid messages theo schema.
-2. Inject một invalid property hoặc type mỗi lần.
-3. Giữ context authenticated test actor.
-4. Giữ size/resource budgets.
+1. Generate valid messages per schema.
+2. Mutate one property or type at a time.
+3. Preserve authenticated test actor context.
+4. Enforce size/resource budgets.
 5. Capture code coverage/behavior.
-6. Đưa mutation vào các boundary fields.
-7. Test error path không fallback broad behavior.
-8. Giữ cả corpus valid và invalid cho regression.
+6. Target mutations at boundary fields.
+7. Verify error paths never fall back to overly broad behavior.
+8. Retain both valid and invalid corpora for regressions.
 
-Điều này cũng áp dụng cho HTTP/2 frames, Protobuf messages và multipart parts.
+This applies equally to HTTP/2 frames, Protobuf messages, and multipart parts.
 
-## 44. Downstream interpreter safety: kiểm bằng cấu trúc
+## 44. Downstream interpreter safety: structural verification
 
-Một protocol fuzzer bảo vệ Injection Prevention khi oracle đo sink:
+Protocol fuzzers protect Injection Prevention when oracles measure sinks:
 
-| Sink | Quan sát có ích | Bất biến |
+| Sink | Useful observations | Invariant |
 |---|---|---|
-| SQL | Query template ID, binds, DB row IDs | Input không đổi SQL structure |
-| NoSQL | Server-owned operator tree | Client không điều khiển operators |
-| Shell/CLI | Executable path + argv | Không shell evaluation, flags bounded |
-| LDAP/XPath | Fixed expression + bound variables | Text không thành grammar |
-| Template | Template source ID + context | Text không được compile như source |
-| HTML/DOM | DOM tree/encoder state | Text không thành active markup |
-| URL fetch | Parsed origin/IP/redirect target | Egress chỉ đến approved destinations |
-| HTTP headers | Structured header API output | Không CRLF splitting |
-| Log/CSV | Structured records/formula policy | Data không đổi log rows/formulas |
+| SQL | Query template ID, binds, DB row IDs | Input never alters SQL structure |
+| NoSQL | Server-owned operator tree | Clients cannot control operators |
+| Shell/CLI | Executable path + argv | No shell evaluation, bounded flags |
+| LDAP/XPath | Fixed expression + bound variables | Text never becomes grammar |
+| Template | Template source ID + context | Text never compiled as source |
+| HTML/DOM | DOM tree/encoder state | Text never becomes active markup |
+| URL fetch | Parsed origin/IP/redirect target | Egress reaches approved destinations only |
+| HTTP headers | Structured header API output | Zero CRLF splitting |
+| Log/CSV | Structured records/formula policy | Data alters neither log rows nor formulas |
 
-Fuzzer nên ghi **schema của operation**, không log raw secrets. Có thể sử dụng mocks/instrumented adapters để xác nhận query template không đổi cho mọi value đã được accept.
+Fuzzers should log **operation schemas**, never raw secrets. Use mocks/instrumented adapters to verify query templates remain constant across all accepted values.
 
-## 45. Dữ liệu hợp lệ có thể chứa cú pháp của một ngôn ngữ khác
+## 45. Valid data can contain syntax from another language
 
-Tên người dùng hoặc document title có thể chứa:
+Usernames or document titles can legitimately contain:
 
 ```text
 O'Reilly
@@ -1068,21 +1068,21 @@ a/b
 C++
 ```
 
-Đó có thể chỉ là **văn bản hợp lệ** theo business contract. Test mong đợi:
+These can simply be **valid prose** under the business contract. Expected test behavior:
 
-- Query SQL sử dụng bound parameter.
-- XPath/LDAP dùng variable binding/escaping đúng grammar.
-- Template truyền text làm data, không compile.
-- HTML dùng text node/encoding.
-- Filename là metadata, không arbitrary path.
-- JSON serializer bảo toàn string.
-- CSV export không khiến value thành spreadsheet formula theo policy.
+- SQL queries use bound parameters.
+- XPath/LDAP use grammar-proper variable binding/escaping.
+- Templates pass text as data without compiling.
+- HTML uses text nodes/encoding.
+- Filenames act as metadata, not arbitrary paths.
+- JSON serializers preserve strings.
+- CSV exports prevent values from acting as spreadsheet formulas per policy.
 
-**Không đo security bằng số ký tự “nguy hiểm” bị xóa**. Chống injection đúng nghĩa là giữ text ở vai trò dữ liệu.
+**Do not measure security by counting stripped "dangerous" characters.** True injection prevention keeps text in its data role.
 
-## 46. Parser-failure fallback phải fail closed
+## 46. Parser-failure fallbacks must fail closed
 
-Một pattern xấu:
+A dangerous anti-pattern:
 
 ```text
 Strict parser rejects input
@@ -1094,103 +1094,103 @@ Compatibility fallback decodes differently
 Unvalidated data enters sink
 ```
 
-Test cố ý làm parser chính reject rồi assert:
+Intentionally trigger main-parser rejections and assert:
 
-- Không fallback sang unsafe YAML/Pickle/eval.
-- Không retry SQL bằng string concatenation nếu binding lỗi.
-- Không bỏ tenant predicate khi query builder lỗi.
-- Không biến failed HTML sanitizer thành raw HTML render.
-- Không cho authz timeout thành Permit.
-- Không ghi/upload partial file đã parse lỗi.
-- Không thực thi tool call nếu policy unavailable.
-- HTTP status phản ánh lỗi theo contract, nhưng test **cả side effects**.
+- Zero fallbacks to unsafe YAML/Pickle/`eval`.
+- Zero SQL retries via string concatenation if binding fails.
+- Zero dropped tenant predicates if query building fails.
+- Failed HTML sanitizers never fall back to raw HTML rendering.
+- Authz timeouts never default to Permit.
+- Partial files with parse failures are never committed/uploaded.
+- Tool calls never execute when policy engines are unavailable.
+- HTTP statuses reflect errors per contract, while tests check **side effects too**.
 
-## 47. Coverage-guided fuzzing: hiểu đúng tín hiệu
+## 47. Coverage-guided fuzzing: reading signals accurately
 
-Coverage-guided fuzzers tối ưu số code paths/edges được chạm. Nhưng **nhiều coverage không tự đồng nghĩa có nhiều security coverage**.
+Coverage-guided fuzzers optimize for code paths/edges hit. Yet **high coverage does not automatically mean high security coverage**.
 
-Ví dụ:
+Examples:
 
-- Một nhánh parse lỗi có 100 lines không quan trọng bằng một nhánh cho phép cross-tenant read.
-- Có thể đạt 100% line coverage nhưng không có test duplicate header semantics.
-- Fuzzer có thể bỏ qua authz nếu seed chỉ gửi anonymous requests.
-- Network parser stack ở proxy không được instrument bởi app-only coverage.
-- Success path không kiểm actual selected resource.
+- A 100-line error-parsing branch matters less than a single branch allowing cross-tenant reads.
+- 100% line coverage can still miss duplicate-header semantics.
+- Fuzzers may skip authz altogether if seeds send only anonymous requests.
+- App-only coverage instrumentation misses proxy network parser stacks.
+- Success paths might fail to check which actual resource was selected.
 
-Do đó track song song:
+Track in parallel:
 
-1. Code/edge coverage ở component target.
+1. Component code/edge coverage.
 2. Protocol-state coverage.
 3. Schema field/type/boundary coverage.
 4. Security-gate execution counts.
 5. Exact resource/side-effect invariants.
 6. Known-bug regression coverage.
-7. Corpus stability và reproducibility.
+7. Corpus stability and reproducibility.
 
-## 48. Chọn fuzz target đúng cấp
+## 48. Picking the right fuzz target level
 
-Một số mục tiêu:
+Targets include:
 
-- **Pure parser:** một hàm `ParseMessage([]byte)` — dễ chạy nhanh, có coverage, sanitizer.
-- **Codec pair:** serialize→parse round-trip.
-- **Request pipeline:** HTTP router + schema + authz bằng mocks.
-- **Proxy/backend pair:** differential parsing trong local network.
-- **Stateful service:** nhiều calls với fake database.
-- **Worker:** queue message decoder + job processor.
-- **Response parser:** client SDK xử lý malformed server replies.
+- **Pure parser:** a function `ParseMessage([]byte)` — fast execution, easy coverage and sanitizers.
+- **Codec pair:** serialize→parse round-trips.
+- **Request pipeline:** HTTP router + schema + authz with mocks.
+- **Proxy/backend pair:** differential parsing on local networks.
+- **Stateful service:** multi-call sequences with fake databases.
+- **Worker:** queue message decoders + job processors.
+- **Response parser:** client SDKs handling malformed server replies.
 
-Nên bắt đầu từ **pure parser** để tìm lỗi nhanh, sau đó integration-level fuzz những security invariants cần nhiều tầng. Không nhất thiết chạy mọi fuzz engine chống toàn bộ production deployment trong mỗi commit.
+Start with **pure parsers** to catch bugs fast, then run integration-level fuzzing for multi-layer security invariants. Do not run every fuzz engine against full production deployments on every commit.
 
-## 49. Corpus minimization và reproducible seeds
+## 49. Corpus minimization and reproducible seeds
 
-Khi phát hiện bug:
+When a bug is discovered:
 
-1. Ghi seed/PRNG version/tool version.
-2. Lưu minimal input đã redact.
-3. Giữ parser/gateway/framework config versions.
-4. Cô lập test case lặp lại trên local target.
-5. Giảm bớt fields/frames mà invariant vẫn fail.
-6. Phân biệt nondeterministic concurrency từ deterministic parser bug.
-7. Tạo regression test với expected outcome.
-8. Sửa code và xác nhận bug không còn.
-9. Giữ corpus trong CI.
-10. Không đưa session tokens/PII vào crash artifacts.
+1. Record seed/PRNG version/tool version.
+2. Save redacted minimal input.
+3. Pin parser/gateway/framework config versions.
+4. Isolate repeatable testcases on local targets.
+5. Strip extraneous fields/frames while keeping the invariant failing.
+6. Distinguish non-deterministic concurrency from deterministic parser bugs.
+7. Write a regression test with expected outcomes.
+8. Fix code and verify the bug is gone.
+9. Retain corpus in CI.
+10. Keep session tokens/PII out of crash artifacts.
 
-**Một crash khó tái hiện trên production network không phải phép chứng minh tốt bằng một testcase tối thiểu, cô lập và chạy lại được.**
+**A flaky crash on a production network is far weaker proof than a minimal, isolated, repeatable testcase.**
 
-## 50. Tạo giao thức giả lập nhỏ để thực hành
+## 50. Building a tiny synthetic protocol for practice
 
-Để học fuzzing một cách an toàn, hãy xây một **toy protocol** chạy hoàn toàn trong bộ nhớ:
+To practice fuzzing safely, build an in-memory **toy protocol**:
 
 ```text
 MSG <length-as-decimal>\n<payload-bytes>
 ```
 
-Quy tắc:
+Rules:
 
-1. Prefix bắt buộc là `MSG `.
-2. Độ dài là chữ số ASCII, không dấu cộng/trừ.
-3. Chỉ chấp nhận một chữ số `0` hoặc số không có leading zero.
-4. Kết thúc dòng header bằng byte LF.
-5. Payload có đúng số bytes đã khai báo.
-6. Tổng payload không vượt 256 bytes.
-7. Không được có bytes dư sau payload.
-8. Header không vượt 16 bytes.
-9. Parser không diễn giải payload thành SQL/HTML/query.
-10. Một packet chỉ chứa **một frame**.
+1. Mandatory prefix `MSG `.
+2. Length in ASCII digits, no plus/minus signs.
+3. Accepts single `0` or integers without leading zeros.
+4. Header terminated by LF byte.
+5. Payload matches declared byte length exactly.
+6. Total payload does not exceed 256 bytes.
+7. Zero trailing bytes after payload.
+8. Header does not exceed 16 bytes.
+9. Parser never interprets payload as SQL/HTML/queries.
+10. One packet contains strictly **one frame**.
 
-Ví dụ:
+Example:
 
 ```text
 MSG 5
 hello
 ```
 
-Đó là **5 bytes** payload. String UTF-8 có dấu có thể dùng nhiều bytes hơn số ký tự hiển thị. Toy protocol này **không đại diện HTTP framing**, chỉ giúp luyện fuzzing mà không phát request bất thường tới mạng.
+That is **5 payload bytes**. Accented UTF-8 strings take more bytes than displayed characters. This toy protocol **does not model HTTP framing**; it exists purely for practicing fuzzing without sending malformed network traffic.
 
-## 51. Python: parser strict có bounded input
+## 51. Python: strict bounded-input parser
 
-Một implementation tự chứa:
+Self-contained implementation:
 
 ```python
 class FrameError(ValueError):
@@ -1242,17 +1242,17 @@ def encode_frame(payload: bytes) -> bytes:
            b"\n" + payload
 ```
 
-Đặc điểm:
+Characteristics:
 
-- Reject malformed framing, không tự sửa length field.
-- Không parse hai frames trong một call.
-- Bytes payload có thể chứa LF/NUL; được coi là data vì length xác định boundary.
-- Dùng `MAX_PAYLOAD` để không allocate lượng dữ liệu lớn.
-- Không gọi `decode` trên payload; một **layer tiếp theo** sẽ quyết định payload format.
-- Không có side effect file/network/DB.
-- Với stream transport thật, cần parser đọc incremental và state machine riêng; đoạn này chỉ nhận **một full frame**.
+- Rejects malformed framing rather than auto-fixing length fields.
+- Never parses two frames in one call.
+- Payload bytes may contain LF/NUL; treated as data since length sets the boundary.
+- Enforces `MAX_PAYLOAD` to prevent large allocations.
+- Never calls `decode` on payloads; a **subsequent layer** determines payload format.
+- Zero file/network/DB side effects.
+- Real stream transports require incremental reading and a dedicated state machine; this receives **one complete frame**.
 
-## 52. Python pytest: unit tests cho frame parser
+## 52. Python pytest: unit tests for the frame parser
 
 ```python
 import pytest
@@ -1283,11 +1283,11 @@ def test_unicode_length_is_bytes():
     assert parse_frame(encode_frame(payload)) == payload
 ```
 
-Các tests trên kiểm **framing**, không kiểm JSON/SQL injection. Nhưng framing strict là điều kiện để bảo đảm downstream sẽ nhận **đúng payload** mà validator đã kiểm.
+These tests verify **framing**, not JSON/SQL injection. Yet strict framing ensures downstream layers receive the **exact payload** validated upstream.
 
-## 53. Hypothesis: property-based tests cho parser
+## 53. Hypothesis: property-based tests for the parser
 
-Ví dụ dùng `hypothesis` trong Python:
+Using `hypothesis` in Python:
 
 ```python
 from hypothesis import given, settings, strategies as st
@@ -1312,22 +1312,22 @@ def test_arbitrary_frame_does_not_escape_error_contract(raw):
     assert len(payload) <= MAX_PAYLOAD
 ```
 
-Tại sao cần cả hai?
+Why both?
 
-- Round-trip chứng minh encoder/decoder phù hợp với valid payloads.
-- Random raw bytes kiểm parser không ném unhandled exceptions như `IndexError`/`OverflowError` trong miền bounded.
-- Nếu test bắt `except Exception` rồi ignore, nó sẽ che cả lỗi lập trình và property gần như vô nghĩa.
-- `deadline=None` không thay performance tests; dùng budget riêng.
-- Hypothesis thu nhỏ failing input (shrinking) để tạo reproduction dễ đọc.
-- Không bảo đảm tìm hết mọi race/binary parser bug; cần coverage/fault tests khác.
+- Round-trip verifies encoder/decoder alignment on valid payloads.
+- Random raw bytes check the parser never raises unhandled exceptions like `IndexError`/`OverflowError` within bounded sizes.
+- Catching `except Exception` and ignoring it masks coding bugs and renders properties meaningless.
+- `deadline=None` does not replace performance tests; enforce dedicated budgets.
+- Hypothesis shrinks failing inputs into readable reproductions.
+- Does not guarantee catching all race/binary parser bugs; add coverage/fault tests separately.
 
-## 54. Metamorphic test với biến đổi length
+## 54. Metamorphic test with length mutation
 
-Một tính chất khác:
+Another property:
 
-> Nếu frame hợp lệ có declared length N, đổi duy nhất length thành N+1 mà không thêm payload phải bị reject.
+> If a valid frame declares length N, changing only the length to N+1 without adding payload bytes must be rejected.
 
-Ví dụ:
+Example:
 
 ```python
 def test_length_disagreement_is_rejected():
@@ -1340,20 +1340,20 @@ def test_length_disagreement_is_rejected():
         parse_frame(invalid)
 ```
 
-Tương tự:
+Similarly:
 
-- Thêm một byte sau payload → reject trailing garbage.
-- Xóa một byte payload → reject truncation.
-- Đổi prefix → reject.
-- Thêm leading zero → reject theo canonical grammar.
-- Thay LF trong payload → vẫn là data nếu length khớp.
-- Đổi byte payload bất kỳ, giữ length → parser vẫn accept nếu không có layer payload validation.
+- Append one byte after payload → reject trailing garbage.
+- Drop one payload byte → reject truncation.
+- Alter prefix → reject.
+- Add leading zero → reject per canonical grammar.
+- Alter LF inside payload → remains data if length matches.
+- Mutate any payload byte keeping length → parser still accepts if no payload-layer validation runs.
 
-Những quan hệ này là **oracle cho framing semantics**. Không áp rule “bất kỳ thay byte đều phải reject”; binary payload hợp lệ có thể chứa mọi byte.
+These relations form **oracles for framing semantics**. Do not impose "every byte mutation must reject"; valid binary payloads can hold arbitrary bytes.
 
-## 55. JSON trên toy frame: parser nhiều lớp
+## 55. JSON inside a toy frame: multi-layer parser
 
-Giả sử payload của frame bắt buộc là UTF-8 JSON object:
+Suppose the frame's payload must be a UTF-8 JSON object:
 
 ```text
 Wire bytes
@@ -1374,7 +1374,7 @@ Typed schema validator
 Authorized action builder
 ```
 
-Ví dụ decoder tránh duplicate keys:
+Example decoder rejecting duplicate keys:
 
 ```python
 import json
@@ -1415,13 +1415,13 @@ def parse_json_payload(frame: bytes):
     return obj
 ```
 
-Cần bổ sung **domain validation** thực (ID pattern/length, query length, Unicode, authorization) trước khi có DB/sink call. Với Python JSON parser, non-finite constants có thể được nhận theo default behavior dù không thuộc JSON chuẩn; nếu yêu cầu strict RFC JSON, cấu hình `parse_constant` để reject (phần sau).
+Add real **domain validation** (ID pattern/length, query length, Unicode, authorization) before any DB/sink call. Python's JSON parser accepts non-finite constants by default even though they fall outside standard JSON; if strict RFC JSON is required, configure `parse_constant` to reject (next section).
 
-**Schema validation diễn ra sau parse, nhưng raw byte cap và UTF-8 strict checks không được bỏ qua**.
+**Schema validation runs after parsing, yet raw byte caps and strict UTF-8 checks must never be skipped.**
 
-## 56. Python JSON strict non-finite numbers và nested limits
+## 56. Python JSON strict non-finite numbers and nesting limits
 
-Trong Python, `json.loads` mặc định có thể chấp nhận `NaN` và `Infinity` theo extension behavior. Để reject:
+In Python, `json.loads` accepts `NaN` and `Infinity` by default as extensions. To reject:
 
 ```python
 def reject_constant(token):
@@ -1434,18 +1434,18 @@ obj = json.loads(
 )
 ```
 
-Nhưng lưu ý:
+Keep in mind:
 
-- `parse_constant` xử lý NaN/Infinity/-Infinity token extensions; không thay validation của mọi numeric range.
-- Length/depth/nodes budget vẫn phải có ở parser/downstream schema (không chỉ raw byte cap).
-- Một JSON object có `{"limit": 999999999}` hợp lệ syntax nhưng sai business range.
-- Một number 64-bit có thể vượt JavaScript safe-integer precision ở client.
-- Nếu cần canonical JSON cho signatures, đó là **protocol-specific canonicalization**, không chỉ sort keys tùy tiện.
-- Không parse một JSON string value thêm lần nữa thành object/SQL syntax nếu field contract không yêu cầu.
+- `parse_constant` covers NaN/Infinity/-Infinity extensions; it does not validate numeric ranges.
+- Length/depth/node budgets remain required in parsers/downstream schemas (not just raw byte caps).
+- `{"limit": 999999999}` is syntactically valid yet violates business range.
+- A 64-bit number can exceed JavaScript safe-integer precision on clients.
+- If signatures need canonical JSON, use **protocol-specific canonicalization**, not arbitrary key sorting.
+- Never parse a JSON string value a second time into an object/SQL syntax unless explicitly required by the field contract.
 
-## 57. Test JSON payload security gate với side-effect spy
+## 57. Testing the JSON payload security gate with a side-effect spy
 
-Một test integration định hướng:
+Oriented integration test:
 
 ```python
 from unittest.mock import Mock
@@ -1475,20 +1475,20 @@ def test_invalid_frame_never_calls_repo():
     repo.search.assert_not_called()
 ```
 
-**Quan trọng:** ví dụ `handle_frame` là skeleton cho test thứ tự xử lý, **chưa phải application security implementation hoàn chỉnh**. Resource authorization cần xác minh documentId thuộc tenant và search policy, không chỉ `can_search`. Repository phải dùng parameterized queries/typed DSL.
+**Important:** `handle_frame` is a skeleton testing execution order, **not a complete application security implementation**. Resource authorization must verify `documentId` belongs to the tenant and complies with search policies, not just `can_search`. Repositories must use parameterized queries/typed DSLs.
 
-Nên có thêm tests:
+Add tests for:
 
-- Valid frame + non-JSON payload → no repo call.
-- Duplicate key → no repo call.
-- Wrong field type → no repo call.
-- Principal no permission → no repo call.
-- Wrong-tenant document ID → no scoped results.
-- Valid request with special text → query builder vẫn dùng binds.
+- Valid frame + non-JSON payload → zero repo calls.
+- Duplicate keys → zero repo calls.
+- Wrong field types → zero repo calls.
+- Unauthorized principal → zero repo calls.
+- Wrong-tenant document ID → zero scoped results.
+- Valid request with special text → query builder still uses binds.
 
-## 58. Go fuzzing: target cho pure parser
+## 58. Go fuzzing: target for a pure parser
 
-Go hỗ trợ fuzz testing trong `testing`. Khi ứng dụng có `ParseFrame` và `EncodeFrame` tương ứng:
+Go supports fuzz testing in `testing`. When the project provides `ParseFrame` and `EncodeFrame`:
 
 ```go
 package protocol
@@ -1530,20 +1530,20 @@ func FuzzParseFrame(f *testing.F) {
 }
 ```
 
-`ParseFrame`/`EncodeFrame` ở đây là **hàm do dự án Go cung cấp**; code là skeleton fuzz test để gắn vào parser implementation thật. Nếu `EncodeFrame` trả `([]byte,error)` trong API thực, phải kiểm error tương ứng.
+`ParseFrame`/`EncodeFrame` here are **functions supplied by the Go project**; this code is a fuzz-test skeleton to hook onto a real parser implementation. If `EncodeFrame` returns `([]byte, error)` in the real API, check the error accordingly.
 
-Thực hành:
+Practices:
 
-- Seed cả valid/near-valid.
-- Assert invariants, không chỉ panic detection.
-- Giữ input cap.
-- Tách crash corpus khỏi PII.
-- Không gọi network/DB production trong fuzz target.
-- Có integration tests ngoài pure parser.
+- Seed both valid and near-valid inputs.
+- Assert invariants, not just panic detection.
+- Enforce input caps.
+- Keep PII out of crash corpora.
+- Make zero production network/DB calls inside fuzz targets.
+- Add integration tests beyond pure parsers.
 
-## 59. JavaScript: decoder/encoder contracts và property tests
+## 59. JavaScript: decoder/encoder contracts and property tests
 
-Với một custom parser trong Node.js, có thể dùng `node:test` và assertion đơn giản:
+For a custom Node.js parser, use `node:test` and straightforward assertions:
 
 ```javascript
 const test = require("node:test");
@@ -1580,13 +1580,13 @@ test("oversized payload rejected", () => {
 });
 ```
 
-Đây là unit test encoder, **chưa fuzz decoder**. Để fuzz, dùng property-based library tương thích runtime hoặc corpus loop có giới hạn rồi gọi parser thật.
+This unit-tests the encoder without fuzzing a decoder yet. To fuzz, pair a runtime-compatible property-based library or bounded corpus loop against your real parser.
 
-Tránh biến test corpus thành nguồn kết nối network không được phép. JavaScript `String.length` đếm UTF-16 code units, không phải bytes; với wire lengths dùng `Buffer.byteLength` hoặc `Buffer.length`.
+Avoid letting test corpora make unauthorized network connections. JavaScript `String.length` counts UTF-16 code units, not bytes; for wire lengths use `Buffer.byteLength` or `Buffer.length`.
 
-## 60. Stateful testing với reference model
+## 60. Stateful testing with a reference model
 
-Một stateful harness có thể làm:
+A stateful harness can operate like this:
 
 ```text
 referenceState = UNAUTHENTICATED
@@ -1602,21 +1602,21 @@ for event in generatedSequence:
     referenceState = expected.nextState
 ```
 
-Bất biến quan trọng:
+Key invariants:
 
-- Trước AUTH valid: mọi protected action bị reject.
-- Sau LOGOUT: session không còn quyền.
-- Wrong tenant: không có resource access.
-- Sau malformed frame: protocol state không tự thành AUTHENTICATED.
-- Duplicate EXECUTE: không có duplicate business outcome.
-- Retry sau timeout: không có unsafe replay.
-- Out-of-order messages: reject theo contract và không mutate state.
+- Before valid AUTH: all protected actions rejected.
+- After LOGOUT: session retains no permissions.
+- Wrong tenant: zero resource access.
+- After malformed frame: protocol state never flips to AUTHENTICATED.
+- Duplicate EXECUTE: zero duplicate business outcomes.
+- Retry post-timeout: zero unsafe replays.
+- Out-of-order messages: rejected per contract with zero state mutation.
 
-Đây là pseudocode, không phải một fuzzer hoàn chỉnh; implementation phải dùng fake principal/DB và deterministic time khi có thể.
+This is pseudocode, not a complete fuzzer; real implementations must use fake principals/DBs and deterministic clocks wherever possible.
 
-## 61. Differential harness: chuẩn hóa observation trước so sánh
+## 61. Differential harness: normalize observations before comparing
 
-Ví dụ một observation object:
+Example observation object:
 
 ```json
 {
@@ -1630,7 +1630,7 @@ Ví dụ một observation object:
 }
 ```
 
-Ở backend có thể có:
+On the backend:
 
 ```json
 {
@@ -1644,30 +1644,30 @@ Ví dụ một observation object:
 }
 ```
 
-Không so field `authDecision` khi gateway chưa chạy policy; so **những semantics chung** như method, canonical route, query key interpretation và body framing, rồi test authz tại tầng tương ứng.
+Do not compare `authDecision` when the gateway hasn't run policy evaluation; compare **shared semantics** such as method, canonical route, query key interpretation, and body framing, then test authz at the corresponding layer.
 
-Nếu một tầng reject sớm, downstream có thể **không có observation** và đó là behavior mong muốn. Harness phải phân biệt “not reached” với “reached but timeout”.
+If an early layer rejects, downstream layers may emit **no observation**, which is expected behavior. Harnesses must separate "not reached" from "reached and timed out".
 
-## 62. Crash triage: giảm mẫu và tìm root cause
+## 62. Crash triage: minimize samples and find root causes
 
-Một fuzzer báo crash không đủ thông tin. Quy trình:
+A fuzzer reporting "crash" lacks actionable detail. Workflow:
 
-1. Xác minh testcase chạy trên đúng artifact/build version.
-2. Rerun isolated local với cùng seed.
-3. Kiểm input có PII/secret không; redact trước chia sẻ.
-4. Phân loại: panic/crash, memory violation, timeout, mismatch, unauthorized side effect.
-5. Minimize input, nhưng giữ invariant fail.
-6. Kiểm code path và parser/state transitions.
-7. Phân biệt target OOM do harness config với OOM do input đáng lẽ được reject.
-8. Dùng ASan/UBSan hoặc tools phù hợp cho native code; không suy chúng phát hiện business authz bug.
-9. Thêm regression test nhỏ.
-10. Xác minh fix không tạo fail-open fallback.
+1. Verify the testcase runs on the exact artifact/build version.
+2. Re-run isolated locally with the identical seed.
+3. Check for PII/secrets in inputs; redact before sharing.
+4. Classify: panic/crash, memory violation, timeout, mismatch, unauthorized side effect.
+5. Minimize the input while preserving the failing invariant.
+6. Inspect code paths and parser/state transitions.
+7. Separate target OOM caused by harness settings from OOM on inputs that should be rejected.
+8. Use ASan/UBSan or native tools where suitable; never assume they catch business authz bugs.
+9. Add a small regression test.
+10. Verify the fix introduces no fail-open fallback.
 
-Cần ghi **khả năng tái hiện, tác động bảo mật và phạm vi**. Một crash trong một process có thể là availability risk, còn unauthorized data read thường nghiêm trọng dù không crash.
+Document **reproducibility, security impact, and scope**. A process crash can be an availability risk, while an unauthorized data read is severe even without crashing.
 
-## 63. Observability: structured events thay raw request dumps
+## 63. Observability: structured events instead of raw request dumps
 
-Ví dụ event nội bộ:
+Internal event example:
 
 ```json
 {
@@ -1682,103 +1682,103 @@ Ví dụ event nội bộ:
 }
 ```
 
-Chỉ dùng server-owned/bounded values cho metrics labels: `protocol`, `stage`, `reasonCode`. Không dùng:
+Use strictly server-owned/bounded values for metric labels: `protocol`, `stage`, `reasonCode`. Never use:
 
-- Raw URL/query.
-- User token/email/IP.
-- File name do user cung cấp.
-- Raw SQL/LDAP/XPath expression.
-- Request ID cho mỗi metric time series.
-- Full header/body payload.
-- Exception message thô.
+- Raw URLs/queries.
+- User tokens/emails/IPs.
+- User-supplied filenames.
+- Raw SQL/LDAP/XPath expressions.
+- Per-request IDs as metric time-series labels.
+- Full header/body payloads.
+- Raw exception messages.
 
-Nếu cần evidence, lưu minimized corpus với access controls và retention; test corpus cũng phải được scan secrets. Raw malformed bytes có thể gây log forging nếu không được serialize đúng.
+When evidence is needed, store minimized corpora under access controls and retention policies; scan test corpora for secrets too. Raw malformed bytes can cause log forging unless properly serialized.
 
-## 64. Cách phân biệt expected reject và security bug
+## 64. Distinguishing expected rejections from security bugs
 
-Một testcase bị từ chối không phải luôn là finding.
+A rejected testcase is not automatically a finding.
 
-| Kết quả | Diễn giải |
+| Outcome | Interpretation |
 |---|---|
-| 400 khi JSON malformed | Thường đúng |
-| 422 khi field sai type | Thường đúng nếu schema policy |
-| 403/404 khi sai tenant | Đúng khi không có side effects |
-| 503 khi PDP unavailable | Có thể đúng về security nhưng là availability incident |
-| 500 khi parser gặp crash | Có thể là robustness bug |
-| 200 nhưng trả node tenant khác | Security failure |
-| 200 nhưng DB query dùng raw input làm SQL source | Injection risk dù chưa leak |
-| 204 nhưng job vẫn enqueue trái quyền | Security failure |
-| 500 rồi retry bằng admin role | Fail-open recovery bug |
-| Độ trễ cao nhưng không 5xx | Resource exhaustion signal |
+| 400 on malformed JSON | Usually correct |
+| 422 on wrong field type | Usually correct per schema policy |
+| 403/404 on wrong tenant | Correct if zero side effects |
+| 503 when PDP unavailable | Security-safe fail-closed, though an availability incident |
+| 500 on parser crash | Likely a robustness bug |
+| 200 returning another tenant's node | Security failure |
+| 200 where DB query used raw input as SQL source | Injection risk even if nothing leaked yet |
+| 204 while unauthorized job still enqueued | Security failure |
+| 500 followed by retry under admin role | Fail-open recovery bug |
+| High latency without 5xx | Resource exhaustion signal |
 
-**Điểm quyết định là semantics và hậu quả**, không chỉ response code.
+**The deciding factor is semantics and consequences**, not just response codes.
 
-## 65. Không biến fuzzing thành một cuộc tấn công làm hại hệ thống
+## 65. Do not turn fuzzing into a harmful attack against systems
 
-Những giới hạn cần thực thi kỹ thuật:
+Technical limits to enforce:
 
-- Allowlist target hosts và loopback network.
-- Test tenants/accounts/keys tách khỏi production.
-- Max packets/requests, bytes, concurrency và run time.
-- Cấm external callbacks hoặc file reads thực.
-- Không sử dụng real API keys/cookies trong seeds.
-- Egress block và DNS restrictions.
-- Dummy email/SMS/payment providers.
-- CPU/memory/disk quotas.
-- Bounded log and crash artifact sizes.
-- Safe cleanup cho files/DB state.
-- Monitoring resource exhaustion và automatic stop.
-- Explicit approval cho scope rộng hơn.
+- Allowlist target hosts and loopback networks.
+- Isolate test tenants/accounts/keys from production.
+- Cap packets/requests, bytes, concurrency, and run duration.
+- Forbid real external callbacks or file reads.
+- Never place real API keys/cookies in seeds.
+- Block egress and restrict DNS.
+- Use dummy email/SMS/payment providers.
+- Enforce CPU/memory/disk quotas.
+- Bound log and crash artifact sizes.
+- Clean up files/DB state safely.
+- Monitor for resource exhaustion with auto-stop.
+- Require explicit approval for wider scopes.
 
-Một test lỗi validation không cần gửi hàng triệu request để có ý nghĩa. **Việc kiểm tra injection không trao quyền dùng mọi kỹ thuật tấn công đối với mục tiêu ngoài scope.**
+A validation bug test does not need millions of requests to be meaningful. **Testing for injection grants zero permission to run arbitrary attacks against out-of-scope targets.**
 
-## 66. Case study: gateway và backend hiểu URL khác nhau
+## 66. Case study: gateway and backend interpret URLs differently
 
-### Bối cảnh
+### Context
 
-Một ứng dụng có routes `/api/public/documents/{id}` và `/api/private/documents/{id}`. Gateway kiểm quyền theo parsed URL; backend dùng router có cách diễn giải percent encoding và dot segments khác nhau sau một lần nâng cấp.
+An app exposes `/api/public/documents/{id}` and `/api/private/documents/{id}`. The gateway checks permissions on parsed URLs; after an upgrade, the backend router interprets percent encoding and dot segments differently.
 
-### Mô hình fuzz an toàn
+### Safe fuzzing model
 
-1. Tạo seed URLs hợp lệ cho public/private resource IDs giả.
-2. Biến đổi từng yếu tố: percent encoding, separator, case, dot segments.
-3. Gửi chỉ qua local gateway/backend sandbox.
-4. Ghi canonical route và resource ID ở **từng hop**.
-5. Assert rằng nếu hai hop không thống nhất về resource thì request bị reject trước protected sink.
-6. Xác minh service **luôn authorize resolved resource**, không chỉ raw URL prefix.
-7. Giữ failing input đã tối giản và redact trong regression corpus.
+1. Build valid seed URLs for synthetic public/private resource IDs.
+2. Mutate one factor at a time: percent encoding, separators, casing, dot segments.
+3. Send strictly through local gateway/backend sandboxes.
+4. Record the canonical route and resource ID at **each hop**.
+5. Assert that if two hops disagree on the resource, the request rejects before protected sinks.
+6. Verify the service **always authorizes the resolved resource**, not just raw URL prefixes.
+7. Save minimized and redacted failing inputs in the regression corpus.
 
-### Điều có thể kết luận
+### What can be concluded
 
-Nếu gateway coi request thuộc tài nguyên X và backend chọn Y, đó là **parser differential cần review**. Để kết luận security impact, cần chứng minh chênh lệch có thể vượt qua một access-control boundary hoặc thay resource được sử dụng. Một mismatch vô hại theo policy không tự là exploit.
+If the gateway maps a request to resource X while the backend selects Y, that is a **parser differential requiring review**. To conclude security impact, demonstrate the discrepancy bypasses an access-control boundary or alters the consumed resource. A benign policy mismatch is not automatically an exploit.
 
-**Bài học:** Fuzz đúng không chỉ hỏi hai parser có khác nhau, mà hỏi **quyền được xác định trên đối tượng nào và sink thực sự nhận đối tượng nào**.
+**Lesson:** Good fuzzing asks not merely whether two parsers differ, but **which object was authorized and which object actually reached the sink**.
 
-## 67. Case study: duplicate JSON key làm lệch interpretation
+## 67. Case study: duplicate JSON keys skew interpretation
 
-Một request body trong corpus:
+A request body in the corpus:
 
 ```json
 {"documentId":"DOC-A1","documentId":"DOC-B1","query":"report"}
 ```
 
-Gateway có thể reject duplicate keys trong khi một downstream JSON parser giữ giá trị cuối, nếu hai tầng có contract không đồng nhất.
+A gateway might reject duplicate keys while a downstream JSON parser keeps the last value if the two layers lack a unified contract.
 
-Bài test cần:
+Tests must:
 
-- Bắt raw duplicate keys **trước** khi decoder gộp thành object.
-- Reject duplicate scalar fields quan trọng theo contract.
-- Assert không có DB query/file lookup khi input bị reject.
-- Test một body không trùng key vẫn chạy đúng.
-- Xác định `documentId` vẫn được authorize theo verified principal, kể cả khi parse thành công.
-- Không dùng user-provided `tenant` làm nguồn identity.
-- Đồng bộ parser/config versions giữa edge và backend.
+- Catch raw duplicate keys **before** decoders merge them into an object.
+- Reject duplicate critical scalar fields per contract.
+- Assert zero DB queries/file lookups when rejected.
+- Verify non-duplicate bodies still succeed.
+- Verify `documentId` remains authorized against the verified principal even when parsed.
+- Never use user-supplied `tenant` as an identity source.
+- Align parser/config versions across edge and backend.
 
-**Duplicate key policy khác với XPath/SQL query binding**, nhưng hai vấn đề có thể xếp chồng: parser nhận object sai rồi query builder lại sử dụng raw fields làm cú pháp.
+**Duplicate-key policies differ from XPath/SQL query binding**, yet the two can compound: a parser accepts the wrong object and the query builder embeds raw fields as syntax.
 
-## 68. Case study: WebSocket reconnect trước khi auth hoàn tất
+## 68. Case study: WebSocket reconnect before authentication completes
 
-Một WebSocket service cho phép subscribe thông báo tài liệu. Nếu state machine coi connection open là authenticated, một message `SUBSCRIBE` trước `AUTH` có thể dẫn tới leak.
+A WebSocket service allows subscribing to document notifications. If the state machine treats an open connection as authenticated, sending `SUBSCRIBE` before `AUTH` can cause leaks.
 
 Stateful fuzz sequences:
 
@@ -1795,34 +1795,34 @@ Expected invariants:
 
 - No verified identity → no protected subscription.
 - Invalid/expired token → no protected subscription.
-- Tenant A không nhận dữ liệu của tenant B.
-- Authz timeout là Indeterminate, không Permit.
-- Logout/close hủy capability theo policy.
-- Không có background fanout đến unauthorized connection.
-- Retry/multiple subscribe không nhân đôi side effects.
+- Tenant A never receives tenant B's data.
+- Authz timeout resolves to Indeterminate, never Permit.
+- Logout/close revokes capabilities per policy.
+- Zero background fan-out to unauthorized connections.
+- Retries/duplicate subscribes never duplicate side effects.
 
-**Điểm được fuzz là chuỗi chuyển trạng thái hợp lệ hoặc bất hợp lệ**, không cần payload chứa cú pháp đặc biệt.
+**What is fuzzed here is valid or invalid state transitions**, without needing payloads containing special syntax.
 
-## 69. Case study: multipart filename được dùng làm storage key
+## 69. Case study: multipart filename used as storage key
 
-Một file upload API parse multipart thành công, nhưng downstream lấy `originalFilename` làm path lưu file.
+A file upload API parses multipart cleanly, yet downstream code uses `originalFilename` as the storage file path.
 
-Lỗi nằm ở **trust boundary từ metadata sang filesystem path**. Test:
+The defect sits at the **trust boundary from metadata to filesystem path**. Tests:
 
-1. Multipart hợp lệ với dummy text file phải thành công.
-2. Wrong/truncated boundary phải reject và cleanup temp files.
-3. Filename có slash/backslash/quotes/Unicode vẫn **chỉ là metadata**.
-4. Server tạo storage key/ID độc lập với filename.
-5. Không file nào được ghi ngoài test storage namespace.
-6. Upload/download đều kiểm tenant/resource quyền.
-7. HTTP Content-Disposition dùng structured header serializer.
-8. Size/multipart part count/decoded-byte budget được áp.
+1. Valid multipart upload with a dummy text file succeeds.
+2. Wrong/truncated boundaries reject and clean up temp files.
+3. Filenames with slashes/backslashes/quotes/Unicode remain **strictly metadata**.
+4. Server generates storage keys/IDs independently of filenames.
+5. Zero files written outside the test storage namespace.
+6. Uploads/downloads check tenant/resource permissions.
+7. HTTP `Content-Disposition` uses structured header serialization.
+8. Size/multipart part count/decoded-byte budgets enforced.
 
-Một parser chấp nhận ký tự đặc biệt trong filename không nhất thiết là bug; **dùng metadata làm tên path có quyền** mới là hành vi cần ngăn.
+A parser accepting special characters in filenames is not necessarily a bug; **treating metadata as a privileged path name** is the flaw to eliminate.
 
-## 70. Case study: GraphQL trả 200 nhưng dữ liệu không hợp lệ
+## 70. Case study: GraphQL returns 200 on invalid data
 
-Một GraphQL handler có thể trả HTTP 200 và body:
+A GraphQL handler can return HTTP 200 with body:
 
 ```json
 {
@@ -1831,21 +1831,21 @@ Một GraphQL handler có thể trả HTTP 200 và body:
 }
 ```
 
-Nếu fuzz oracle chỉ xem HTTP status thì bỏ qua lỗi nghiệp vụ. Với GraphQL cần:
+If fuzz oracles check only HTTP status, business failures slip by unnoticed. For GraphQL:
 
-- Parse và phân loại `errors` vs `data`.
-- Kiểm field-level authorization cho từng resolver.
-- Bound query complexity/depth/aliases/batch.
-- Kiểm valid variables trở thành **DB bound values**, không raw SQL/NoSQL structure.
-- Không lộ private fields trong partial result.
-- Redact exceptions và stack trace trong error extensions.
-- Theo dõi per-operation logical outcomes.
+- Parse and classify `errors` vs `data`.
+- Verify field-level authorization on every resolver.
+- Cap query complexity/depth/aliases/batching.
+- Verify valid variables stay **bound DB values**, never raw SQL/NoSQL structures.
+- Never leak private fields in partial results.
+- Redact exceptions and stack traces from error extensions.
+- Track per-operation logical outcomes.
 
-**Protocol-aware oracle phải hiểu tầng kết quả người dùng quan sát**, không chỉ HTTP transport.
+**Protocol-aware oracles must understand user-observed result layers**, not just HTTP transport status.
 
-## 71. Bài tập: bảng differential results giả định
+## 71. Exercise: hypothetical differential results table
 
-| Corpus group | Cases | Gateway accept | Backend accept | Mismatch cần xem |
+| Corpus group | Cases | Gateway accept | Backend accept | Mismatches to inspect |
 |---|---:|---:|---:|---:|
 | Canonical paths | 100 | 100 | 100 | 0 |
 | Percent variants | 100 | 90 | 85 | 5 |
@@ -1853,21 +1853,21 @@ Nếu fuzz oracle chỉ xem HTTP status thì bỏ qua lỗi nghiệp vụ. Với
 | Invalid UTF-8 | 100 | 0 | 0 | 0 |
 | Oversized header | 100 | 0 | 0 | 0 |
 
-Dữ liệu ở bảng **được tạo để minh họa**, không phải kết quả thử trên một sản phẩm nào.
+Numbers in this table are **fabricated for illustration**, not test outputs from any real product.
 
-Cần trả lời:
+Questions to answer:
 
-1. Tại sao 20 mismatches ở duplicate query keys cần review trước?
-2. Backend có thật sự nhận những requests gateway đã reject không, hay chỉ là hai hàm parser độc lập?
-3. Những keys bị lặp có ảnh hưởng action/resource/tenant không?
-4. Nếu một parser nhận và parser kia reject do policy khác nhau, có nhất thiết là vulnerability không?
-5. Có thể tính “khả năng exploit” từ tổng số mismatches chia corpus size không?
+1. Why do the 20 mismatches on duplicate query keys merit immediate review?
+2. Did the backend actually receive requests rejected by the gateway, or were those two independent parser functions?
+3. Do repeated keys affect actions/resources/tenants?
+4. If one parser accepts and the other rejects due to differing policies, is that automatically a vulnerability?
+5. Can you calculate "exploit likelihood" by dividing total mismatches by corpus size?
 
-Định hướng: **không** được coi mismatch ratio như exploit probability. Điều tra phải xác định **giao thức, tuyến truyền, quyền và side effect**; mismatch chỉ là tín hiệu.
+Guidance: **never** treat mismatch ratios as exploit probabilities. Investigation must verify **protocols, routing paths, permissions, and side effects**; mismatches are merely signals.
 
-## 72. CI/CD: độ sâu test theo giai đoạn
+## 72. CI/CD: test depth by stage
 
-Một kế hoạch:
+A plan:
 
 ```text
 Pull request
@@ -1886,187 +1886,187 @@ Release candidate
   -> sign-off for protocol changes
 ```
 
-Thiết lập:
+Setup:
 
-- Reproducible seed, compiler/runtime/parser versions.
-- Không có production tokens/PII.
+- Reproducible seeds, pinned compiler/runtime/parser versions.
+- Zero production tokens/PII.
 - Time/CPU/RAM/disk/request caps.
-- Egress blocked và fake payment/email/storage providers.
-- Không silently bỏ qua test thất bại.
-- Test result và crash artifacts có retention/access policy.
-- Dùng CI gate cho confirmed invariants; infra flakiness có category riêng.
-- Chạy lại khi nâng framework/proxy/JSON/XML parser.
-- Regression cases trước đây từng fail phải được giữ.
+- Blocked egress and fake payment/email/storage providers.
+- Never silently ignore failing tests.
+- Retention/access policies on test results and crash artifacts.
+- CI gates on confirmed invariants; separate category for infra flakiness.
+- Re-run when upgrading frameworks/proxies/JSON/XML parsers.
+- Retain previously failing regression cases.
 
-## 73. Ma trận kiểm thử theo lớp
+## 73. Layered testing matrix
 
-| Layer | Positive | Negative hoặc boundary | Oracle |
+| Layer | Positive | Negative or boundary | Oracle |
 |---|---|---|---|
-| Framing | Canonical header/body | Truncated, length mismatch | Exact bytes or reject |
+| Framing | Canonical headers/body | Truncated, length mismatch | Exact bytes or reject |
 | Encoding | Valid UTF-8 | Malformed bytes | Strict parse |
 | URL | Canonical ID | Encoded separators/double-encode | Same authorized resource |
-| HTTP headers | Valid tokens | CRLF, duplicate critical fields | No splitting/spoof |
-| JSON | Typed DTO | Duplicate key, wrong type/depth | Strict schema, no sink |
-| XML | Valid no-DTD document | DTD, malformed, over-depth | No external resolution |
-| Multipart | Valid one-part upload | Boundary and filename variants | No arbitrary path |
-| WebSocket | AUTH then ACTION | ACTION before AUTH | No unauthorized effect |
+| HTTP headers | Valid tokens | CRLF, duplicate critical fields | No splitting/spoofing |
+| JSON | Typed DTO | Duplicate keys, wrong types/depth | Strict schema, no sink |
+| XML | Valid no-DTD document | DTD, malformed, over-depth | Zero external resolution |
+| Multipart | Valid one-part upload | Boundary and filename variants | No arbitrary paths |
+| WebSocket | AUTH then ACTION | ACTION before AUTH | Zero unauthorized effects |
 | gRPC | Valid Protobuf | Unknown enum/invalid wire field | Controlled error |
-| GraphQL | Scoped query | Deep aliases, field auth failure | Bounded cost/no leak |
+| GraphQL | Scoped query | Deep aliases, field auth failure | Bounded cost/no leaks |
 | Database | Bound values | Query builder failure | No raw-query fallback |
 | Output | Encoded JSON/HTML | Special text/control values | Data remains data |
-| Replay | Valid operation once | Duplicate/out of order | No duplicate side effect |
-| Telemetry | Bounded error codes | Raw control/secret input | No log/metric injection |
+| Replay | Valid single operation | Duplicate/out of order | Zero duplicate side effects |
+| Telemetry | Bounded error codes | Raw control/secret inputs | Zero log/metric injection |
 
-**Tất cả testcase hợp lệ không nhất thiết phải bị reject**. Mục tiêu là có một contract cụ thể cho từng biến thể.
+**Not all valid testcases should be rejected.** The goal is an explicit contract for every variant.
 
-## 74. Metrics cho fuzz campaign
+## 74. Metrics for fuzz campaigns
 
-Theo dõi riêng:
+Track separately:
 
 - Protocol state transitions covered.
 - Unique parser branches/edges.
 - Valid cases reaching business paths.
 - Security-gate decision coverage.
-- Reproducible crashes và invariant violations.
-- Failing case minimization quality.
+- Reproducible crashes and invariant violations.
+- Quality of failing-case minimization.
 - Time-to-reproduce/triage.
-- Confirmed cross-tenant, wrong-resource hoặc wrong-sink side effects.
-- False positives do harness/tooling.
-- CPU/RAM/bytes và test runtime budget.
-- Regression cases mới.
-- Differential findings đã phân loại.
+- Confirmed cross-tenant, wrong-resource, or wrong-sink side effects.
+- False positives caused by harnesses/tooling.
+- CPU/RAM/bytes and test runtime budgets.
+- New regression cases added.
+- Classified differential findings.
 
-Không coi số lượng requests đã phát, số HTTP 500 hoặc số mismatches là điểm chất lượng bảo mật duy nhất. Một single wrong-resource read đáng ưu tiên hơn hàng nghìn rejection cases không có hậu quả.
+Never treat sent request counts, HTTP 500 counts, or mismatch counts as sole security quality metrics. A single wrong-resource read deserves higher priority than thousands of harmless rejections.
 
-## 75. Hiểu nhầm thường gặp
+## 75. Common misconceptions
 
-### “Fuzzing chỉ tìm crash”
+### "Fuzzing only finds crashes"
 
-Không. Nó có thể phát hiện parser mismatch, fail-open, state bugs, authorization leakage và DoS.
+No. It uncovers parser mismatches, fail-open bugs, state bugs, authorization leaks, and DoS.
 
-### “100% malformed inputs bị reject nghĩa là an toàn”
+### "100% malformed inputs rejected means safe"
 
-Không. Cần positive test, correctness ở business layer và authz oracle.
+No. Positive tests, business-layer correctness, and authz oracles are still needed.
 
-### “HTTP 200 không thể là injection”
+### "HTTP 200 cannot be injection"
 
-Sai. Một biểu thức SQL/XPath bị thay đổi nhưng hợp lệ có thể trả 200 và dữ liệu sai phạm vi.
+False. A syntactically valid altered SQL/XPath expression can return 200 with out-of-scope data.
 
-### “Có protobuf/typed JSON thì không thể injection”
+### "Protobuf/typed JSON eliminates injection"
 
-Sai. Typed values vẫn có thể bị nối vào SQL/LDAP/XPath/CLI/template ở downstream.
+False. Typed values can still be concatenated into SQL/LDAP/XPath/CLI/templates downstream.
 
-### “Một parser khác output chứng minh exploit”
+### "Different parser output proves an exploit"
 
-Không. Phải xác định khác biệt có thật sự vượt security boundary.
+No. You must verify the discrepancy crosses a security boundary.
 
-### “WAF ở edge đã fuzz thì backend khỏi cần kiểm”
+### "Edge WAF fuzzed means backend needs no checks"
 
-Không. Backend còn có domain policy, parser và sink riêng; worker có thể không qua edge.
+No. Backends have their own domain policies, parsers, and sinks; workers may bypass the edge entirely.
 
-### “Corpus càng lớn càng tốt”
+### "Bigger corpora are always better"
 
-Không. Trọng tâm là coverage, oracle, giới hạn và reproducibility.
+No. Focus on coverage, oracles, bounds, and reproducibility.
 
-### “Fuzz target có thể dùng API keys production làm seed”
+### "Fuzz targets can use production API keys as seeds"
 
-Không. Dùng keys/data test, tách egress và kiểm soát artifacts.
+No. Use test keys/data, block egress, and control artifacts.
 
-### “Input đã normalize thì không cần output encoding”
+### "Normalized input needs no output encoding"
 
-Không. SQL/NoSQL/HTML/headers/CSV có grammar khác nhau.
+No. SQL/NoSQL/HTML/headers/CSV have distinct grammars.
 
-### “HTTP timeout bảo đảm operation không commit”
+### "HTTP timeout guarantees operation did not commit"
 
-Không. Phải test idempotency, reconciliation và side effects riêng.
+No. Test idempotency, reconciliation, and side effects explicitly.
 
-## 76. Quy trình code review
+## 76. Code review process
 
-1. Xác định protocol versions, transport, framing, codecs và parser libraries.
-2. Liệt kê entrypoints: HTTP, WebSocket, gRPC, SOAP, queue, files.
-3. Vẽ dataflow từ raw input đến validator/authz/interpreter.
-4. Xác định message schema và state machine hợp lệ.
-5. Ghi rõ decode/canonicalization owner từng tầng.
-6. Xác định resource/tenant identity từ trusted principal.
-7. Tìm API sinks: SQL/NoSQL/LDAP/XPath/CLI/template/HTML/header.
-8. Review corpus valid/near-valid/malformed distribution.
-9. Review mutation operators và field boundaries.
-10. Review oracle: exact resource IDs, query structure, no side effects.
-11. Review authn/authz coverage và missing/expired session cases.
+1. Identify protocol versions, transports, framing, codecs, and parser libraries.
+2. List entrypoints: HTTP, WebSocket, gRPC, SOAP, queues, files.
+3. Map dataflows from raw inputs to validators/authz/interpreters.
+4. Define valid message schemas and state machines.
+5. Document decode/canonicalization owners per layer.
+6. Verify resource/tenant identities come from trusted principals.
+7. Locate API sinks: SQL/NoSQL/LDAP/XPath/CLI/template/HTML/header.
+8. Review valid/near-valid/malformed corpus distributions.
+9. Review mutation operators and field boundaries.
+10. Review oracles: exact resource IDs, query structures, zero side effects.
+11. Review authn/authz coverage and missing/expired session cases.
 12. Review multi-hop/differential comparison semantics.
 13. Review size/depth/CPU/RAM/network quotas.
-14. Review network egress, dummy dependencies và cleanup.
+14. Review network egress, dummy dependencies, and cleanup.
 15. Review logging/privacy/corpus retention.
 16. Review crash triage/minimization.
-17. Review test determinism, false positives và infrastructure failures.
-18. Review coverage của parser states và security guards.
-19. Review CI nightly/PR budgets và release gating.
-20. Review upgrade process, ownership và incident remediation.
+17. Review test determinism, false positives, and infrastructure failures.
+18. Review coverage across parser states and security guards.
+19. Review CI nightly/PR budgets and release gating.
+20. Review upgrade processes, ownership, and incident remediation.
 
-## 77. Checklist triển khai
+## 77. Implementation checklist
 
-- [ ] Chỉ fuzz targets được sở hữu hoặc được cấp quyền.
-- [ ] Có documented protocol grammar/framing/state semantics.
-- [ ] Có valid, near-valid và invalid corpus seeds.
-- [ ] Có size/depth/time/CPU/memory/request limits.
-- [ ] Không lưu production credentials/PII trong corpus.
-- [ ] Có fuzz bytes và grammar-aware typed messages khi phù hợp.
-- [ ] Có tests HTTP framing, header controls/duplicates, URL encoding.
-- [ ] Có JSON duplicate keys, numeric/UTF-8, type confusion tests.
-- [ ] Có XML DTD/XXE/XPath binding tests nếu pipeline dùng XML.
-- [ ] Có multipart boundary/filename/storage-key tests khi upload.
-- [ ] Có WebSocket/gRPC/GraphQL message/state/cost tests khi sử dụng.
-- [ ] Authn/authz luôn kiểm action và actual resource, không chỉ session existence.
-- [ ] Tenant/resource ID oracles kiểm đúng objects được truy cập.
-- [ ] Missing/invalid policy không mở quyền.
-- [ ] SQL/NoSQL/LDAP/XPath values tách khỏi cú pháp.
-- [ ] OS executable/argv không do raw request ghép thành shell.
-- [ ] Template input không thành template source.
-- [ ] Output encoding theo sink, kể cả khi body parse hợp lệ.
-- [ ] No cross-tenant data leaks/side effects sau 4xx/5xx.
-- [ ] Retry/idempotency/cancellation có assertions.
-- [ ] Differential tests so typed normalized interpretations.
-- [ ] Metamorphic relations đúng contract.
-- [ ] Parser errors không fallback unsafe.
-- [ ] Network egress và real external side effects bị chặn.
-- [ ] Artifacts có redaction, retention và reproducible seeds.
-- [ ] Crash/invariant failures được minimize và giữ regression tests.
-- [ ] Có PR smoke fuzz và deeper isolated CI runs.
-- [ ] Chạy regression khi nâng proxy/parser/framework.
-- [ ] Metrics/log labels bounded, không raw input/secrets.
-- [ ] Findings phân biệt mismatch, potential bug và confirmed impact.
+- [ ] Fuzz only owned or explicitly authorized targets.
+- [ ] Documented protocol grammar/framing/state semantics exist.
+- [ ] Valid, near-valid, and invalid corpus seeds exist.
+- [ ] Size/depth/time/CPU/memory/request limits enforced.
+- [ ] Zero production credentials/PII stored in corpora.
+- [ ] Both byte fuzzing and grammar-aware typed message fuzzing used where suitable.
+- [ ] HTTP framing, header controls/duplicates, and URL encoding tested.
+- [ ] JSON duplicate keys, numeric/UTF-8, and type confusion tests exist.
+- [ ] XML DTD/XXE/XPath binding tested if pipelines use XML.
+- [ ] Multipart boundary/filename/storage-key tests exist when uploads are supported.
+- [ ] WebSocket/gRPC/GraphQL message/state/cost tests exist where used.
+- [ ] Authn/authz always check actions and actual resources, not just session presence.
+- [ ] Tenant/resource ID oracles verify exact accessed objects.
+- [ ] Missing/invalid policies never open permissions.
+- [ ] SQL/NoSQL/LDAP/XPath values separated from syntax.
+- [ ] OS executables/argv never shell-concatenated from raw requests.
+- [ ] Template inputs never become template source.
+- [ ] Context-matched output encoding applied even when bodies parse cleanly.
+- [ ] Zero cross-tenant data leaks/side effects after 4xx/5xx.
+- [ ] Assertions cover retries/idempotency/cancellation.
+- [ ] Differential tests compare typed normalized interpretations.
+- [ ] Metamorphic relations follow contracts.
+- [ ] Parser errors never fall back unsafely.
+- [ ] Network egress and real external side effects blocked.
+- [ ] Artifacts include redaction, retention, and reproducible seeds.
+- [ ] Crash/invariant failures minimized and kept as regression tests.
+- [ ] PR smoke fuzzing and deeper isolated CI runs configured.
+- [ ] Regressions re-run on proxy/parser/framework upgrades.
+- [ ] Metrics/log labels bounded, free of raw inputs/secrets.
+- [ ] Findings distinguish mismatches, potential bugs, and confirmed impact.
 
-## 78. Liên hệ với các nhóm injection
+## 78. Mapping to injection classes
 
-| Nhóm | Điểm fuzz có ích | Biện pháp cần xác minh |
+| Class | High-value fuzzing targets | Defenses to verify |
 |---|---|---|
-| SQL injection | JSON typed strings, query keys, URL parameters | Prepared statements, identifier allowlist |
-| NoSQL injection | Nested JSON/operator-shaped objects | Typed DSL, server-owned operator keys |
-| OS command/argument | Filenames, flags, CLI operand types | Fixed executable/argv, operand policy |
-| LDAP/XPath injection | Special-value strings trong protocol đúng | Query binding/escaping theo grammar |
-| SSTI/template | Input text qua nhiều parser | Trusted template source, data binding |
-| XSS/HTML | Text từ JSON/XML vào DOM | Contextual output encoding, safe DOM APIs |
-| SSRF/URL injection | URL/IDNA/redirect/proxy differences | Origin/IP/redirect policy, egress |
-| CRLF/header injection | Framing/header control chars | Structured header APIs and parser |
-| CSV formula injection | Export values | Spreadsheet formula-safe policy |
-| XXE/deserialization | XML DTD/deep nested messages | Strict parser/resource limits |
-| Regex ReDoS | Validator grammars và boundary lengths | Safe regex/engine, bounded inputs |
-| Prompt injection | Tool-call messages và untrusted content | Tool authorization, instruction/data separation |
-| BOLA/IDOR | Resource ID aliases, wrong tenant, replay | Per-resource authorization |
+| SQL injection | Typed JSON strings, query keys, URL parameters | Prepared statements, identifier allowlists |
+| NoSQL injection | Nested JSON/operator-shaped objects | Typed DSLs, server-owned operator keys |
+| OS command/argument | Filenames, flags, CLI operand types | Fixed executables/argv, operand policies |
+| LDAP/XPath injection | Special-value strings inside valid protocols | Grammar-appropriate query binding/escaping |
+| SSTI/template | Input text traversing multiple parsers | Trusted template sources, data binding |
+| XSS/HTML | Text flowing from JSON/XML into DOM | Contextual output encoding, safe DOM APIs |
+| SSRF/URL injection | URL/IDNA/redirect/proxy differences | Origin/IP/redirect policies, egress |
+| CRLF/header injection | Framing/header control chars | Structured header APIs and parsers |
+| CSV formula injection | Export values | Spreadsheet formula-safe policies |
+| XXE/deserialization | XML DTDs/deeply nested messages | Strict parsers/resource limits |
+| Regex ReDoS | Validator grammars and boundary lengths | Safe regexes/engines, bounded inputs |
+| Prompt injection | Tool-call messages and untrusted content | Tool authorization, instruction/data separation |
+| BOLA/IDOR | Resource ID aliases, wrong tenants, replays | Per-resource authorization |
 | Resource DoS | Compression/framing/state exhaustion | Quotas, backpressure, deadlines |
 
-## 79. Tổng kết
+## 79. Summary
 
-**Protocol fuzzing** kiểm thử có hệ thống cách ứng dụng nhận, giải mã và sử dụng messages trong nhiều biểu diễn/trạng thái. Nó đặc biệt hữu ích khi một request đi qua **nhiều parser**, hoặc một typed field sau đó được đưa vào interpreter khác.
+**Protocol fuzzing** systematically tests how applications receive, decode, and consume messages across multiple representations and states. It is especially effective when requests traverse **multiple parsers**, or when parsed fields enter downstream interpreters.
 
-Sáu nguyên tắc:
+Six principles:
 
-1. **Hiểu giao thức trước khi fuzz:** framing, grammar, encoding, state, authentication và consumer.
-2. **Kết hợp valid và invalid cases:** nếu chỉ gửi garbage, fuzzer khó đến business/security boundaries.
-3. **Test đúng invariant:** resource IDs, authorization, side effects, query structure, budgets và privacy — không chỉ status.
-4. **Dùng kỹ thuật phù hợp:** grammar/stateful/differential/metamorphic/property-based/coverage-guided theo rủi ro.
-5. **Giữ data khỏi syntax:** parameterize, typed query DSL, safe DOM, structured headers, fixed argv, context-aware encoding.
-6. **Chạy trong sandbox có giới hạn và lưu regression:** reproducible seeds, minimal fixtures, egress controls, bounded resources, CI gates.
+1. **Understand the protocol before fuzzing:** framing, grammar, encoding, state, authentication, and consumers.
+2. **Combine valid and invalid cases:** sending only garbage keeps fuzzers away from business/security boundaries.
+3. **Test the right invariants:** resource IDs, authorization, side effects, query structure, budgets, and privacy—not status codes alone.
+4. **Pick suitable techniques:** grammar/stateful/differential/metamorphic/property-based/coverage-guided based on risk.
+5. **Keep data out of syntax:** parameterize, use typed query DSLs, safe DOM, structured headers, fixed `argv`, and context-aware encoding.
+6. **Run in bounded sandboxes and retain regressions:** reproducible seeds, minimal fixtures, egress controls, bounded resources, and CI gates.
 
 ```text
 Protocol contract → bounded corpus → generator/mutator
@@ -2074,7 +2074,4 @@ Protocol contract → bounded corpus → generator/mutator
     → minimize → fix → regression tests
 ```
 
-Mục tiêu của protocol fuzzing không phải tạo càng nhiều request gây lỗi càng tốt, mà là **chứng minh dữ liệu và trạng thái không tin cậy không thể khiến hệ thống hiểu nhầm ranh giới thông điệp, dùng sai tài nguyên, vượt quyền hoặc diễn giải dữ liệu thành lệnh và cú pháp ngoài ý muốn**.
-
-
-
+The objective of protocol fuzzing is not to fire as many error-inducing requests as possible, but to **prove untrusted data and states cannot cause the system to misread message boundaries, access wrong resources, bypass permissions, or turn data into unintended commands and syntax**.

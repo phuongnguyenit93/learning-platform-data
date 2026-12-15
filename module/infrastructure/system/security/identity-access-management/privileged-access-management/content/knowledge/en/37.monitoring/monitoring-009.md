@@ -1,218 +1,218 @@
 # PAM service health
 
-## 1. Sức khỏe dịch vụ PAM là gì?
+## 1. What is PAM service health?
 
-Sức khỏe dịch vụ PAM là khả năng hệ thống quản lý truy cập đặc quyền thực hiện đúng các chức năng đã cam kết, trong điều kiện tải và sự cố cụ thể. Một dịch vụ PAM khỏe phải hỗ trợ người dùng hợp lệ nhận quyền đúng chính sách, sử dụng quyền trong phạm vi cho phép, hết quyền đúng lúc và để lại bằng chứng cần thiết.
+PAM service health is the ability of a privileged access management system to perform its committed functions accurately under specific load and failure conditions. A healthy PAM service must help legitimate users receive privileges per policy, use privileges within allowed scope, lose privileges on time, and leave the required evidence.
 
-Khái niệm này rộng hơn việc tiến trình còn chạy hay trang đăng nhập trả HTTP 200. Giao diện có thể hoạt động trong khi vault không cấp được credential; broker có thể mở phiên nhưng recorder không lưu được bản ghi; hệ thống có thể trả credential nhanh nhưng không thực thi được việc thu hồi quyền sau thời hạn JIT. Những trường hợp đó đều ảnh hưởng đến sức khỏe PAM.
+This concept is broader than processes still running or a login page returning HTTP 200. The UI may work while the vault cannot issue credentials; a broker may open sessions while the recorder cannot save recordings; the system may return credentials quickly yet fail to enforce privilege revocation after JIT expiration. Those cases all impact PAM health.
 
-Trong module kiểm soát tài khoản quản trị, tài khoản dịch vụ và hạ tầng nhạy cảm, theo dõi PAM service health nhằm bảo vệ đồng thời ba mục tiêu:
+In the module controlling admin accounts, service accounts, and sensitive infrastructure, tracking PAM service health simultaneously protects three goals:
 
-- **Khả dụng:** người dùng và workload hợp lệ tiếp cận được tài nguyên theo nhu cầu đã phê duyệt.
-- **Tính đúng đắn của kiểm soát:** chính sách, thời hạn quyền, danh tính và cơ chế bảo vệ hoạt động đúng.
-- **Khả năng chứng minh:** sự kiện kiểm toán, bản ghi phiên và kết quả thao tác được lưu, truy xuất và liên kết đủ để điều tra.
+- **Availability:** legitimate users and workloads reach resources per approved needs.
+- **Control correctness:** policies, privilege durations, identities, and protective mechanisms work properly.
+- **Provability:** audit events, session recordings, and operation outcomes are stored, retrievable, and sufficiently linked for investigation.
 
-Không thể coi PAM khỏe chỉ vì một trong ba mục tiêu đạt yêu cầu. Mặt khác, mất một chức năng phụ trợ không nhất thiết đồng nghĩa phải ngắt toàn bộ phiên đang chạy. Cần xác định ảnh hưởng theo từng năng lực, tài nguyên và chính sách.
+PAM cannot be considered healthy merely because one of the three goals meets requirements. On the other hand, losing an auxiliary function does not necessarily mean terminating every running session. Impact must be determined by capability, resource, and policy.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt process health, dependency health và end-to-end service health.
-2. Xây dựng ma trận sức khỏe cho vault, broker, connector, recorder và các thành phần liên quan.
-3. Chọn SLI, SLO, health probe và synthetic transaction phù hợp.
-4. Phân loại tình trạng suy giảm và thiết kế cảnh báo có thể hành động.
-5. Điều tra một sự cố sức khỏe PAM mà vẫn bảo toàn kiểm soát truy cập và bằng chứng.
+1. Distinguish process health, dependency health, and end-to-end service health.
+2. Build a health matrix for vaults, brokers, connectors, recorders, and related components.
+3. Choose appropriate SLIs, SLOs, health probes, and synthetic transactions.
+4. Classify degraded states and design actionable alerts.
+5. Investigate a PAM health incident while preserving access controls and evidence.
 
-## 2. Đánh giá sức khỏe theo luồng nghiệp vụ
+## 2. Assessing health by business flow
 
-Một lượt truy cập đặc quyền có thể đi qua chuỗi sau:
+A privileged access request may traverse the following chain:
 
 ~~~text
-Người dùng hoặc workload
+User or workload
         |
         v
-Xác thực danh tính -> kiểm tra chính sách/phê duyệt
+Identity auth -> policy/approval check
         |
         v
-Cấp quyền JIT hoặc cấp credential từ vault
+JIT privilege grant or vault credential issuance
         |
         v
-Broker/connector -> tài nguyên đích
+Broker/connector -> target resource
         |
-        +-> ghi nhận và lưu bằng chứng
+        +-> record and store evidence
         |
         v
-Kết thúc phiên -> thu hồi quyền/credential theo chính sách
+Session end -> revoke privileges/credentials per policy
 ~~~
 
-Đây là mô hình khái niệm. Một triển khai có thể không dùng broker, có thể cấp credential cho ứng dụng qua API, hoặc sử dụng chứng thư ngắn hạn thay cho mật khẩu. Phải lập bản đồ theo kiến trúc thực tế trước khi thiết kế giám sát.
+This is a conceptual model. A deployment might not use a broker, might issue application credentials via API, or might use short-lived certificates instead of passwords. Map it against the real architecture before designing monitoring.
 
-Ví dụ, luồng quản trị máy chủ qua broker cần kiểm tra việc thiết lập phiên và ghi hình. Luồng cấp secret cho ứng dụng cần kiểm tra xác thực workload, chính sách đọc, độ trễ API và tính dùng được của secret. Một kết quả xanh của luồng thứ nhất không chứng minh luồng thứ hai khỏe.
+For example, a server admin flow through a broker requires checking session establishment and recording. An app secret-issuance flow requires checking workload auth, read policies, API latency, and secret usability. A green check on the first flow does not prove the second flow is healthy.
 
-### Bốn lớp kiểm tra bổ sung cho nhau
+### Four complementary inspection layers
 
-| Lớp kiểm tra | Câu hỏi trả lời | Ví dụ | Điều không chứng minh được |
+| Inspection layer | Question answered | Examples | What it does not prove |
 |---|---|---|---|
-| Tiến trình | Thành phần còn thực thi được không? | Tiến trình chạy, event loop phản hồi | Người dùng có truy cập được tài nguyên hay không |
-| Phụ thuộc | Thành phần kết nối và dùng được dịch vụ nền không? | Truy vấn DB, đọc khóa mã hóa, ghi object thử | Toàn bộ luồng cấp quyền có đúng chính sách không |
-| Chức năng | Một năng lực PAM có thực hiện được không? | Kiểm tra policy, cấp chứng thư thử | Các năng lực khác có hoạt động hay không |
-| Đầu cuối | Luồng đại diện có hoàn tất và để lại bằng chứng không? | Phiên thử có kiểm soát, kết thúc, xác nhận audit | Mọi loại tài nguyên và mọi tình huống đều khỏe |
+| Process | Can the component still execute? | Process running, event loop responding | Whether users can access resources |
+| Dependency | Can the component connect to and use backing services? | DB query, reading encryption keys, test object write | Whether the full grant flow follows policy |
+| Functional | Can one PAM capability execute? | Policy check, issuing a test certificate | Whether other capabilities work |
+| End-to-end | Does a representative flow complete and leave evidence? | Controlled test session, termination, audit verification | Whether every resource type and edge case is healthy |
 
-Không có một phép kiểm tra đơn lẻ thay thế được cả bốn lớp. Kết hợp phép kiểm tra bên trong thành phần với phép kiểm tra từ phía người sử dụng giúp phát hiện cả lỗi cục bộ và lỗi trên đường truyền dịch vụ.
+No single check replaces all four layers. Combining internal component checks with consumer-side checks catches both local bugs and failures along the service path.
 
-## 3. Lập danh mục thành phần và phụ thuộc
+## 3. Cataloging components and dependencies
 
-Mỗi thành phần cần có chủ sở hữu vận hành, phạm vi phục vụ, tín hiệu giám sát, mức ảnh hưởng và hướng xử lý khi lỗi. Danh mục này phải phản ánh cả đường cấp quyền và đường thu hồi quyền.
+Every component needs an operational owner, serving scope, monitoring signals, impact severity, and failure handling direction. This catalog must reflect both the privilege-granting path and the privilege-revocation path.
 
-| Thành phần hoặc phụ thuộc | Dấu hiệu cần theo dõi | Ảnh hưởng điển hình khi lỗi |
+| Component or dependency | Signals to monitor | Typical impact on failure |
 |---|---|---|
-| Cổng API/giao diện PAM | Tỷ lệ lỗi, độ trễ, TLS, số kết nối | Yêu cầu mới thất bại hoặc chậm |
-| IdP, MFA và liên kết danh tính | Lỗi xác thực, timeout, metadata/chứng thư hết hạn | Người dùng mới không xác thực được |
-| Policy engine và phê duyệt | Độ trễ quyết định, phiên bản policy, hàng đợi phê duyệt | Cấp quyền bị chặn hoặc quyết định sai lệch |
-| Vault và dịch vụ khóa | Khả năng giải mã, trạng thái seal nếu có, quyền truy cập khóa | Không lấy hoặc cập nhật credential được |
-| Cơ sở dữ liệu/metadata store | Độ trễ, replication lag, dung lượng, khả năng ghi | Mất đồng bộ trạng thái yêu cầu hoặc phiên |
-| Broker/proxy phiên | Phiên mới, phiên đang chạy, ngắt kết nối, giới hạn tài nguyên | Không mở được phiên hoặc phiên bị gián đoạn |
-| Connector tới tài nguyên | Kết nối mạng, xác thực, phiên bản tương thích, timeout | Lỗi tập trung ở một nhóm tài nguyên |
-| Rotation engine | Job trễ, thất bại, tài khoản không đồng bộ | Credential cũ tồn tại hoặc ứng dụng mất truy cập |
-| Recorder và kho bản ghi | Ghi thành công, backlog, dung lượng, khả năng đọc lại | Bằng chứng không đủ hoặc không truy xuất được |
-| Audit pipeline/SIEM | Sự kiện gửi/nhận, hàng đợi, tuổi sự kiện cũ nhất | Phát hiện và điều tra bị chậm |
-| Bộ lập lịch thu hồi JIT | Quyền quá hạn, job trễ, xác nhận thu hồi | Đặc quyền còn tồn tại sau thời gian cho phép |
-| DNS, mạng, thời gian và PKI | Phân giải, mất gói, clock offset, hạn chứng thư | Lỗi liên thành phần hoặc sai xác thực |
-| Dịch vụ backup/restore | Tuổi bản sao tốt cuối cùng, kết quả phục hồi thử | Khả năng khôi phục không đạt yêu cầu |
+| PAM API/UI gateway | Error rate, latency, TLS, connection count | New requests fail or slow down |
+| IdP, MFA, and identity linkage | Auth errors, timeouts, expired metadata/certs | New users cannot authenticate |
+| Policy engine and approvals | Decision latency, policy version, approval queues | Granting blocked or skewed decisions |
+| Vault and key services | Decryption capability, seal status if any, key access rights | Cannot fetch or update credentials |
+| Database/metadata store | Latency, replication lag, capacity, write capability | Request or session state out of sync |
+| Session broker/proxy | New sessions, active sessions, disconnects, resource limits | Cannot open sessions or sessions drop |
+| Target connectors | Network reachability, auth, version compatibility, timeouts | Failures concentrated on a resource group |
+| Rotation engine | Delayed jobs, failures, out-of-sync accounts | Old credentials persist or apps lose access |
+| Recorder and recording storage | Successful writes, backlog, capacity, read-back capability | Evidence insufficient or unretrievable |
+| Audit pipeline/SIEM | Events sent/received, queues, oldest event age | Detection and investigation delayed |
+| JIT revocation scheduler | Overdue privileges, delayed jobs, revocation confirmations | Elevated privileges persist past allowed time |
+| DNS, network, time, and PKI | Resolution, packet loss, clock offset, cert expiration | Cross-component failures or auth errors |
+| Backup/restore services | Age of last good backup, restore drill outcomes | Recovery capability fails requirements |
 
-CPU, RAM và dung lượng là tín hiệu nguyên nhân hoặc nguy cơ. Chúng cần thiết nhưng không trực tiếp thay thế cho tỷ lệ cấp quyền thành công, độ trễ mở phiên hay số quyền quá hạn.
+CPU, RAM, and disk capacity are cause or risk signals. They are necessary yet do not directly replace successful grant rates, session-open latency, or overdue privilege counts.
 
-### Chú ý phạm vi ảnh hưởng
+### Watch the blast radius
 
-Cùng một lỗi connector nhưng kết quả có thể rất khác:
+The exact same connector failure can have very different outcomes:
 
-- Một connector dự phòng lỗi trong khi connector còn lại đủ năng lực: giảm khả năng chịu lỗi.
-- Connector duy nhất của một vùng lỗi: vùng đó mất khả năng mở phiên mới.
-- Connector phục vụ tài khoản phục hồi hạ tầng lỗi: ảnh hưởng đặc biệt nghiêm trọng dù số phiên ít.
+- One redundant connector fails while remaining connectors handle capacity: reduced fault tolerance.
+- The sole connector for a region fails: that region loses the ability to open new sessions.
+- A connector serving infrastructure recovery accounts fails: especially severe impact despite low session count.
 
-Vì vậy, mỗi tín hiệu cần gắn với năng lực và vùng phục vụ. Tỷ lệ thành công gộp toàn hệ thống có thể che khuất một nhóm tài nguyên nhỏ nhưng quan trọng.
+Therefore, tie every signal to a capability and serving region. A system-wide aggregate success rate can hide a small yet critical resource group.
 
-## 4. Mô hình trạng thái sức khỏe
+## 4. Health state model
 
-Có thể sử dụng các trạng thái sau để truyền đạt tình hình vận hành:
+The following states can communicate operational status:
 
-| Trạng thái | Ý nghĩa | Cách diễn giải |
+| State | Meaning | Interpretation |
 |---|---|---|
-| Healthy | Các năng lực trong phạm vi đáp ứng tiêu chí đã định | Tiếp tục phục vụ và theo dõi |
-| Degraded | Vẫn phục vụ được nhưng mất một phần năng lực, hiệu năng hoặc dự phòng | Hiển thị rõ năng lực và phạm vi suy giảm |
-| Unavailable | Không thực hiện được năng lực yêu cầu | Chặn hoặc định tuyến yêu cầu theo chính sách |
-| Unknown | Không có dữ liệu đủ mới hoặc phép đo không đáng tin cậy | Điều tra mất khả năng quan sát |
-| Maintenance | Đang bảo trì có kế hoạch và có phạm vi được xác nhận | Đánh giá ảnh hưởng thực tế trong cửa sổ bảo trì |
+| Healthy | Capabilities in scope meet defined criteria | Continue serving and monitoring |
+| Degraded | Still serving yet lost partial capability, performance, or redundancy | Clearly display degraded capability and scope |
+| Unavailable | Cannot perform required capability | Block or route requests per policy |
+| Unknown | Insufficiently fresh data or unreliable measurements | Investigate loss of observability |
+| Maintenance | Planned maintenance with confirmed scope | Assess actual impact inside maintenance window |
 
-Maintenance là bối cảnh vận hành, không phải bằng chứng dịch vụ khỏe. Trong cửa sổ bảo trì vẫn phải thấy những năng lực bị gián đoạn và các sai lệch ngoài dự kiến.
+Maintenance is operational context, not proof of a healthy service. Inside a maintenance window, interrupted capabilities and unexpected deviations must still remain visible.
 
-### Không lấy trung bình các trạng thái
+### Do not average states
 
-Giả sử chín connector khỏe, một connector lỗi. Hiển thị “90% khỏe” không giúp người quản trị biết tài nguyên mình cần có truy cập được không. Tương tự, việc vault khỏe không bù được recorder mất khả năng lưu bằng chứng bắt buộc.
+Suppose nine connectors are healthy and one fails. Displaying "90% healthy" does not tell administrators whether the resource they need is reachable. Similarly, a healthy vault does not compensate for a recorder unable to save mandatory evidence.
 
-Nên tổng hợp theo quy tắc phụ thuộc:
+Aggregate by dependency rules instead:
 
 ~~~text
-Năng lực mở phiên được ghi lại
-    cần: xác thực + policy + vault phù hợp + broker
-          + connector đích + recording path theo chính sách
+Capability to open a recorded session
+    requires: auth + policy + appropriate vault + broker
+              + target connector + policy-compliant recording path
 ~~~
 
-Nếu thiếu một điều kiện bắt buộc, năng lực đó không đạt yêu cầu dù những thành phần khác vẫn xanh. Dashboard tổng quan nên cho phép đi từ trạng thái năng lực xuống thành phần gây ảnh hưởng.
+If one mandatory condition is missing, that capability fails requirements even if other components stay green. Overview dashboards should allow drilling from capability status down to the impacting component.
 
-### Dữ liệu cũ phải chuyển thành Unknown
+### Stale data must transition to Unknown
 
-Một exporter báo khỏe lúc 10:00 rồi ngừng gửi dữ liệu không thể tiếp tục được hiển thị xanh lúc 10:30. Mỗi kết quả cần có thời điểm quan sát và giới hạn độ mới. Giám sát cần phát hiện riêng tình trạng mất scrape, mất heartbeat và không chạy được synthetic check.
+An exporter reporting healthy at 10:00 then going silent cannot continue showing green at 10:30. Every result needs an observation timestamp and freshness limit. Monitoring must separately detect missed scrapes, missed heartbeats, and unexecuted synthetic checks.
 
-## 5. SLI và SLO cho PAM service health
+## 5. SLIs and SLOs for PAM service health
 
-**SLI** là phép đo thể hiện chất lượng dịch vụ. **SLO** là mục tiêu chất lượng đặt lên SLI trong một khoảng thời gian. Mục tiêu phải gắn với nhu cầu nghiệp vụ, chính sách an toàn và khả năng vận hành.
+An **SLI** is a measurement expressing service quality. An **SLO** is a quality target placed on an SLI over a timeframe. Targets must align with business needs, security policies, and operational capacity.
 
-Các giá trị số trong bài là ví dụ để luyện thiết kế, không phải chuẩn chung cho mọi hệ thống PAM.
+Numerical values in this lesson are examples for design practice, not universal standards for every PAM system.
 
-### 5.1. Tỷ lệ hoàn tất yêu cầu hợp lệ
+### 5.1. Valid request completion rate
 
-Một SLI cấp credential có thể được định nghĩa:
+A credential-issuance SLI can be defined as:
 
 ~~~text
-Tỷ lệ thành công =
-  Số yêu cầu hợp lệ được xử lý đúng và hoàn tất trong ngưỡng thời gian
-  ----------------------------------------------------------------
-  Tổng số yêu cầu hợp lệ trong phạm vi đo
+Success rate =
+  Valid requests processed accurately and completed within time threshold
+  ----------------------------------------------------------------------
+  Total valid requests within measured scope
 ~~~
 
-Cần định nghĩa “hợp lệ” và “xử lý đúng” trước khi đếm:
+Define "valid" and "processed accurately" before counting:
 
-- Yêu cầu sai định dạng hoặc bị từ chối đúng policy không nên tự động được tính là sự cố khả dụng.
-- IdP hoặc policy service timeout làm người dùng hợp lệ không tiếp tục được phải được phản ánh theo phạm vi SLO đã thống nhất.
-- Credential được trả về nhưng không dùng được do trạng thái rotation không đồng bộ không phải kết quả thành công đầu cuối.
-- Việc loại trừ yêu cầu phải có quy tắc minh bạch; không loại trừ lỗi chỉ để cải thiện chỉ số.
+- Malformed requests or requests properly denied by policy should not automatically count as availability incidents.
+- IdP or policy-service timeouts blocking legitimate users must be reflected per the agreed SLO scope.
+- A returned credential unusable due to out-of-sync rotation state is not an end-to-end success.
+- Request exclusions need transparent rules; never exclude errors merely to improve numbers.
 
-Theo dõi riêng tỷ lệ từ chối chính sách, lỗi xác thực, lỗi hạ tầng và lỗi đích. Sự tăng đột ngột của các lần từ chối cũng có thể chỉ ra cấu hình sai hoặc hành vi bất thường, dù không thuộc mẫu số của SLI khả dụng.
+Separately track policy denial rates, auth errors, infrastructure errors, and target errors. A sudden spike in denials can also indicate misconfiguration or anomalous behavior, even outside the availability SLI denominator.
 
-### 5.2. Độ trễ theo từng giai đoạn
+### 5.2. Stage-by-stage latency
 
-Độ trễ toàn luồng giúp mô tả trải nghiệm; độ trễ từng chặng giúp tìm nguyên nhân:
+End-to-end latency describes user experience; per-hop latency pinpoints root cause:
 
 ~~~text
-Thời gian hoàn tất yêu cầu =
-  xác thực + chờ phê duyệt + quyết định policy
-  + cấp quyền/credential + kết nối đích
+Request completion time =
+  authentication + approval wait + policy decision
+  + privilege/credential issuance + target connection
 ~~~
 
-Thời gian chờ người phê duyệt thường có đặc tính khác độ trễ xử lý máy. Nên tách chúng thành chỉ số riêng, đồng thời giữ một góc nhìn toàn luồng. Không báo API nhanh để bỏ qua việc yêu cầu bị kẹt trong hàng đợi phê duyệt.
+Human approval wait times usually have different characteristics from machine processing latency. Separate them into distinct metrics while keeping an end-to-end view. Never report a fast API while ignoring requests stuck in approval queues.
 
-Dùng phân vị như p95 hoặc p99 khi phù hợp, kèm số lượng mẫu. Trung bình thấp có thể che giấu một nhóm yêu cầu rất chậm. Phân vị từ lưu lượng cực thấp cũng có thể thiếu ổn định; synthetic check và số đếm lỗi giúp bổ sung bối cảnh.
+Use percentiles such as p95 or p99 when appropriate alongside sample counts. Low averages can hide a slow subset of requests. Percentiles from very low traffic can also be unstable; synthetic checks and error counts supplement context.
 
-### 5.3. Sức khỏe của kiểm soát và bằng chứng
+### 5.3. Control and evidence health
 
-Một bộ SLI cân bằng có thể gồm:
+A balanced SLI suite might include:
 
-| Năng lực | SLI minh họa | Lưu ý |
+| Capability | Illustrative SLI | Notes |
 |---|---|---|
-| Mở phiên | Tỷ lệ phiên thử mở được trong ngưỡng | Phân tách theo giao thức và vùng |
-| Cấp credential | Tỷ lệ yêu cầu hợp lệ hoàn tất | Không ghi giá trị secret vào telemetry |
-| Thu hồi JIT | Tỷ lệ quyền được xác nhận thu hồi đúng hạn | Xác nhận tại đích khi kiến trúc cho phép |
-| Rotation | Tỷ lệ job đến hạn hoàn tất và được kiểm tra | Theo dõi cả tuổi job quá hạn |
-| Recording | Tỷ lệ phiên thuộc diện bắt buộc có bản ghi dùng được | “Upload thành công” chưa đủ chứng minh bản ghi đọc được |
-| Audit | Tỷ lệ sự kiện tới đích trong ngưỡng | Kiểm tra cả mất sự kiện và độ trễ |
-| Dự phòng | Số miền phục vụ còn đủ điều kiện | Thành công hiện tại không chứng minh còn khả năng failover |
-| Quan sát | Tỷ lệ phép kiểm tra hoàn tất đúng lịch | Phân biệt lỗi dịch vụ với lỗi bộ kiểm tra |
+| Session open | Rate of test sessions opening within threshold | Split by protocol and region |
+| Credential issuance | Rate of valid requests completing | Never write secret values to telemetry |
+| JIT revocation | Rate of privileges confirmed revoked on time | Confirm at target when architecture permits |
+| Rotation | Rate of due jobs completing and verified | Also track age of overdue jobs |
+| Recording | Rate of mandatory-recording sessions with usable recordings | "Upload succeeded" is insufficient to prove readable playback |
+| Audit | Rate of events reaching target within threshold | Check both event loss and latency |
+| Redundancy | Count of serving domains meeting eligibility | Current success does not prove failover capability |
+| Observability | Rate of scheduled checks completing on time | Distinguish service failure from checker failure |
 
-Với các ràng buộc an toàn như cấp sai quyền, không nên coi error budget khả dụng là quyền cho phép vi phạm. Những vi phạm này cần tiêu chí kiểm soát và xử lý riêng.
+For security constraints like mis-granted privileges, availability error budgets must never be treated as permission to violate controls. Such violations require separate control criteria and handling.
 
-### 5.4. Ví dụ cách đặt mục tiêu
+### 5.4. Example target setting
 
-Một đội có thể đặt mục tiêu thử nghiệm: trong 30 ngày, 99,9% yêu cầu cấp credential hợp lệ ở vùng sản xuất hoàn tất trong hai giây. Với SLO theo yêu cầu, error budget là 0,1% số yêu cầu thuộc phạm vi đo; không tự chuyển thành một số phút downtime cố định.
+A team might set an experimental target: over 30 days, 99.9% of valid credential-issuance requests in the production region complete within two seconds. With a request-based SLO, the error budget is 0.1% of measured requests; do not arbitrarily convert it into a fixed number of downtime minutes.
 
-Đội cũng có thể đặt mục tiêu riêng: mọi quyền JIT hết hạn phải được phát hiện nếu chưa có xác nhận thu hồi sau khoảng trễ cho phép. Đây là mục tiêu kiểm soát trạng thái, không nên gộp vào SLO độ trễ API.
+The team can also set a separate target: every expired JIT privilege must be detected if revocation confirmation is absent after the allowed lag. This is a control-state target and should not be lumped into API latency SLOs.
 
-## 6. Thiết kế health endpoint và probe
+## 6. Designing health endpoints and probes
 
-Ba loại phép kiểm tra phổ biến có mục đích khác nhau.
+Three common probe types serve different purposes.
 
-| Probe | Mục đích | Nên kiểm tra | Tránh đưa vào |
+| Probe | Purpose | Should check | Avoid including |
 |---|---|---|---|
-| Liveness | Phát hiện tiến trình không còn tự phục hồi | Khả năng phản hồi nội bộ, deadlock hoặc tình trạng tương đương | Mọi phụ thuộc ngoài mạng |
-| Readiness | Xác định instance có nhận được loại yêu cầu mới không | Các điều kiện bắt buộc để phục vụ đúng năng lực | Phép kiểm tra nặng hoặc gây thay đổi nghiệp vụ |
-| Startup | Cho phép khởi động trong thời gian hợp lý | Hoàn tất nạp cấu hình, khởi tạo và kiểm tra ban đầu | Cơ chế che vô thời hạn lỗi khởi động |
+| Liveness | Detect processes unable to self-recover | Internal responsiveness, deadlocks, or equivalent state | Any external network dependencies |
+| Readiness | Determine whether an instance can accept new request types | Mandatory conditions to serve that capability cleanly | Heavy checks or business-state-mutating checks |
+| Startup | Allow startup within reasonable time | Finished loading config, initialization, and initial checks | Mechanisms masking startup failures indefinitely |
 
-Tên và hành vi cụ thể tùy nền tảng triển khai. Không giả định sản phẩm PAM nào cũng cung cấp sẵn ba endpoint như nhau.
+Exact names and behaviors depend on deployment platforms. Do not assume every PAM product provides all three endpoints identically out of the box.
 
-### 6.1. Tại sao liveness không nên phụ thuộc toàn bộ hạ tầng?
+### 6.1. Why should liveness not depend on all infrastructure?
 
-Nếu IdP gặp sự cố, mọi instance PAM cùng thất bại liveness rồi khởi động lại, sự cố IdP có thể kéo theo gián đoạn broker, mất cache và tăng tải đăng nhập. Việc restart cũng không sửa được IdP.
+If the IdP suffers an outage and every PAM instance fails liveness and restarts, the IdP outage cascades into broker drops, lost caches, and login storms. Restarting also cannot fix the IdP.
 
-Hãy để cảnh báo phụ thuộc thể hiện lỗi IdP. Readiness đánh giá instance có phục vụ an toàn luồng yêu cầu liên quan không. Liveness chỉ kích hoạt restart khi có bằng chứng tiến trình đang hỏng theo cách restart có thể giải quyết.
+Let dependency alerts surface the IdP failure. Readiness evaluates whether an instance can safely serve relevant request flows. Liveness triggers restarts only when evidence shows the process is broken in a way restarting can resolve.
 
-### 6.2. Readiness cần phân biệt loại yêu cầu
+### 6.2. Readiness must distinguish request types
 
-Một instance có thể không nhận phiên mới nhưng vẫn phục vụ phiên hiện có. Đưa instance ra khỏi tập nhận yêu cầu mới không đồng nghĩa phải giết kết nối đang chạy.
+An instance might stop accepting new sessions while still serving existing ones. Removing an instance from new-request pools does not require killing active connections.
 
-Nếu hạ tầng chỉ hỗ trợ một readiness chung, cần hiểu rõ hệ quả của nó đối với từng cổng, loại traffic và kết nối dài. Cơ chế drain phải có giới hạn thời gian, theo dõi phiên còn lại và quy trình xử lý phiên không kết thúc.
+If infrastructure supports only one global readiness probe, understand its consequences for every port, traffic type, and long-lived connection. Draining mechanisms need time caps, tracking of remaining sessions, and procedures for sessions that do not end.
 
-### 6.3. Phản hồi sức khỏe minh họa
+### 6.3. Illustrative health response
 
 ~~~json
 {
@@ -233,69 +233,69 @@ Nếu hạ tầng chỉ hỗ trợ một readiness chung, cần hiểu rõ hệ 
 }
 ~~~
 
-Đây là schema minh họa, không phải API của một sản phẩm cụ thể. Endpoint công khai hoặc do load balancer gọi nên trả thông tin tối thiểu. Chi tiết thành phần, topology, lỗi khóa hoặc định danh tài khoản chỉ nên có trên kênh vận hành được bảo vệ.
+This is an illustrative schema, not a specific product API. Public endpoints or those called by load balancers should return minimal info. Component details, topology, key errors, or account IDs belong only on protected operational channels.
 
-Health check không được trả credential, token, chuỗi kết nối có mật khẩu hay nội dung phiên. Đồng thời, không thể yêu cầu một endpoint liveness phải đi qua toàn bộ IdP đang được chính nó kiểm tra, vì điều đó tạo phụ thuộc vòng.
+Health checks must never return credentials, tokens, connection strings with passwords, or session contents. Furthermore, a liveness endpoint cannot require traversing the very IdP it helps serve, as that creates circular dependencies.
 
-## 7. Synthetic transaction đầu cuối
+## 7. End-to-end synthetic transactions
 
-Synthetic transaction là một luồng thử chủ động, có kiểm soát, đại diện cho hành vi sử dụng thật. Nó giúp phát hiện trường hợp mọi thành phần báo khỏe nhưng luồng thực tế không hoàn tất.
+A synthetic transaction is a proactive, controlled test flow representing real usage. It catches cases where every component reports healthy yet the actual workflow fails to complete.
 
-### 7.1. Một luồng thử có phạm vi rõ ràng
+### 7.1. A clearly scoped test flow
 
-Ví dụ kiểm tra phiên quản trị thử nghiệm:
+Example testing a trial admin session:
 
-1. Dùng danh tính kiểm thử riêng, được quản lý và giới hạn quyền.
-2. Yêu cầu truy cập đúng một tài nguyên canary.
-3. Đi qua policy và cơ chế phê duyệt được thiết kế cho luồng canary.
-4. Mở phiên qua cùng đường dịch vụ cần kiểm tra.
-5. Thực hiện thao tác không phá hủy, chẳng hạn đọc thời gian hoặc một marker vô hại.
-6. Kết thúc phiên.
-7. Kiểm tra có sự kiện audit, bản ghi theo chính sách và xác nhận đóng phiên.
-8. Xác nhận quyền tạm đã được thu hồi nếu bài thử có cấp quyền JIT.
+1. Use a dedicated, managed, privilege-limited test identity.
+2. Request access to one specific canary resource.
+3. Pass through policies and approval mechanisms designed for the canary flow.
+4. Open a session through the exact service path under test.
+5. Perform a non-destructive action, such as reading time or a harmless marker.
+6. End the session.
+7. Verify audit events, policy-compliant recording, and session-close confirmation exist.
+8. Verify temporary privileges were revoked if the test granted JIT access.
 
-Luồng kiểm thử tự động không mặc nhiên chứng minh MFA tương tác hay quy trình phê duyệt của con người khỏe. Nếu canary dùng policy hoặc xác thực khác, phải ghi rõ phần nào được bao phủ và phần nào chưa được kiểm tra.
+Automated test flows do not implicitly prove interactive MFA or human approval workflows are healthy. If the canary uses a different policy or auth method, clearly document what is covered and what remains untested.
 
-### 7.2. Yêu cầu đối với tài nguyên canary
+### 7.2. Requirements for canary resources
 
-Tài nguyên canary cần nằm trên đường dịch vụ đại diện nhưng có phạm vi ảnh hưởng thấp. Tài khoản thử không được có quyền quản trị toàn miền chỉ để thuận tiện. Credential của tài khoản thử vẫn phải chịu cơ chế bảo vệ phù hợp và không xuất hiện trong log của bộ kiểm tra.
+Canary resources should sit on representative service paths while keeping blast radius low. Test accounts must never hold domain-wide admin rights for convenience. Test account credentials remain subject to proper protections and must not appear in checker logs.
 
-Thiết kế phép thử cần có:
+Test design requires:
 
-- Timeout tổng và timeout từng chặng.
-- Mã tương quan để nối kết yêu cầu, phiên, audit và bản ghi.
-- Hạn mức tần suất để không chiếm session slot hoặc gây lockout.
-- Cleanup idempotent và phát hiện tài nguyên/quyền còn sót.
-- Kênh theo dõi chính bộ kiểm tra.
-- Phân tách traffic thử với traffic thật trong phân tích, nhưng không dùng nhãn synthetic làm lý do loại bỏ kết quả bất lợi.
+- Overall and per-hop timeouts.
+- Correlation IDs linking request, session, audit, and recording.
+- Rate limits to avoid exhausting session slots or triggering lockouts.
+- Idempotent cleanup and detection of leftover resources/privileges.
+- A channel monitoring the checker itself.
+- Separating test traffic from real traffic in analytics, without using the synthetic label as an excuse to ignore adverse outcomes.
 
-Không thử rotation trên tài khoản dịch vụ sản xuất tùy tiện. Nếu cần kiểm tra rotation đầu cuối, dùng tài khoản canary chuyên dụng và cơ chế kiểm tra trước/sau được thiết kế riêng.
+Never test rotation arbitrarily on production service accounts. If end-to-end rotation testing is needed, use dedicated canary accounts and specially designed pre/post checks.
 
-### 7.3. Tránh một canary tạo cảm giác bao phủ toàn bộ
+### 7.3. Avoid one canary creating an illusion of total coverage
 
-Một canary ở cùng subnet với broker không phát hiện được mọi lỗi từ văn phòng từ xa. Một canary Linux không chứng minh connector tới database hoạt động.
+A canary in the same subnet as the broker misses errors from remote offices. A Linux canary does not prove database connectors work.
 
-Chọn tập kiểm thử theo các đường dịch vụ quan trọng: vùng mạng, giao thức, nhóm broker, loại tài nguyên và cách xác thực. Không cần nhân mọi tổ hợp một cách vô hạn; ưu tiên những khác biệt tạo ra miền lỗi thực sự.
+Select a test suite covering key service paths: network zones, protocols, broker pools, resource types, and auth methods. No need to multiply every combination indefinitely; prioritize differences creating real failure domains.
 
-## 8. Metrics, log và trace
+## 8. Metrics, logs, and traces
 
-Ba loại telemetry hỗ trợ nhau:
+Three telemetry types support each other:
 
-- **Metrics:** phát hiện xu hướng và vượt ngưỡng với chi phí truy vấn thấp.
-- **Log:** mô tả sự kiện và nguyên nhân cụ thể.
-- **Trace hoặc correlation ID:** nối các chặng của một yêu cầu qua nhiều dịch vụ.
+- **Metrics:** detect trends and threshold breaches with low query cost.
+- **Logs:** describe specific events and root causes.
+- **Traces or correlation IDs:** link hops of one request across services.
 
-Mỗi bản ghi sức khỏe nên có thời gian, thành phần, kết quả, mã lỗi có cấu trúc và định danh tương quan phù hợp. Cần đồng bộ thời gian vì clock lệch làm sai phép đo tuổi sự kiện, hết hạn quyền và thứ tự điều tra.
+Every health record needs timestamps, component, outcome, structured error code, and appropriate correlation IDs. Time synchronization is essential because clock skew distorts event age, privilege expiration, and investigative order.
 
-### 8.1. Kiểm soát cardinality và dữ liệu nhạy cảm
+### 8.1. Controlling cardinality and sensitive data
 
-Không dùng giá trị credential, token, command đầy đủ hay session ID làm nhãn metrics. Không gắn mọi tên tài khoản, hostname và request ID vào chuỗi thời gian vì vừa tăng số lượng series vừa có thể lộ thông tin.
+Never use credential values, tokens, full commands, or session IDs as metric labels. Do not attach every account name, hostname, and request ID to time series, as this both explodes series cardinality and leaks information.
 
-Các chiều thường hữu ích là region, component, capability, protocol và nhóm lỗi có tập giá trị giới hạn. Chi tiết từng tài khoản hoặc phiên nên nằm trong hệ thống sự kiện được phân quyền phù hợp, với chính sách lưu giữ rõ ràng.
+Useful dimensions usually have bounded value sets: region, component, capability, protocol, and error category. Per-account or per-session details belong in an appropriately authorized event system with clear retention policies.
 
-### 8.2. Ví dụ chỉ số và truy vấn
+### 8.2. Example metrics and queries
 
-Các tên metrics dưới đây hoàn toàn minh họa. Cần ánh xạ lại với exporter và ngữ nghĩa thực tế trước khi áp dụng:
+Metric names below are purely illustrative. Map them to actual exporters and semantics before applying:
 
 ~~~text
 pam_requests_total{capability, result, region}
@@ -307,7 +307,7 @@ pam_recording_storage_free_bytes{region}
 pam_synthetic_last_success_timestamp_seconds{check, region}
 ~~~
 
-Với quy ước bộ đếm request chỉ gồm yêu cầu thuộc SLI và result là success hoặc error, tỷ lệ lỗi có thể được biểu diễn:
+Assuming request counters cover only SLI requests and `result` is `success` or `error`, error rate can be expressed as:
 
 ~~~promql
 sum by (region) (
@@ -324,47 +324,47 @@ sum by (region) (
 )
 ~~~
 
-Không có request không đồng nghĩa tỷ lệ lỗi bằng không. Khi mẫu số bằng không hoặc series biến mất, truy vấn có thể không cho kết quả hữu ích. Cần kiểm tra lưu lượng tối thiểu, exporter còn được thu thập và kết quả synthetic riêng; không tự biến dữ liệu thiếu thành trạng thái khỏe.
+Zero requests does not equal zero error rate. When the denominator is zero or series disappear, queries may not yield useful outputs. Check minimum traffic, active exporter scraping, and synthetic results separately; never convert missing data into healthy status.
 
-Ví dụ phát hiện canary đã quá lâu chưa thành công:
+Example detecting a canary that has gone too long without succeeding:
 
 ~~~promql
 time() - pam_synthetic_last_success_timestamp_seconds > 300
 ~~~
 
-Truy vấn này chỉ hữu ích khi series vẫn tồn tại và timestamp có ngữ nghĩa đúng. Phải có cảnh báo riêng cho trường hợp metric biến mất, bộ kiểm tra dừng, hoặc exporter không được thu thập. Ngưỡng 300 giây chỉ minh họa.
+This query works only while the series exists and timestamps have accurate semantics. Add separate alerts for disappearing metrics, stopped checkers, or unscraped exporters. The 300-second threshold is illustrative only.
 
-Nếu sử dụng histogram để tính p95, phải giữ nhãn bucket cần thiết và chỉ gộp các phân phối tương thích. Không lấy trung bình các p95 của từng instance rồi gọi đó là p95 toàn dịch vụ.
+When using histograms to compute p95, retain required bucket labels and aggregate only compatible distributions. Never average per-instance p95s and call the result service-wide p95.
 
-## 9. Cảnh báo có thể hành động
+## 9. Actionable alerts
 
-Một cảnh báo tốt cần trả lời: năng lực nào bị ảnh hưởng, phạm vi ở đâu, bằng chứng gì, ai xử lý và bước đầu tiên là gì.
+A good alert answers: which capability is affected, where the scope is, what the evidence is, who handles it, and what the first step is.
 
-### 9.1. Phân tầng theo ảnh hưởng
+### 9.1. Tiering by impact
 
-| Mức tình huống | Ví dụ | Hành động phù hợp |
+| Situation tier | Examples | Appropriate action |
 |---|---|---|
-| Mất năng lực quan trọng | Mọi yêu cầu mở phiên ở vùng trọng yếu thất bại | Gọi trực vận hành, mở incident |
-| Suy giảm dự phòng | Một broker lỗi nhưng hệ thống còn đủ tải | Xử lý theo mức rủi ro và thời gian chịu lỗi |
-| Nguy cơ tích lũy | Dung lượng recording tăng, dự báo chạm ngưỡng | Lập hành động trước khi hết chỗ |
-| Vi phạm kiểm soát | Quyền JIT quá hạn chưa thu hồi | Chuyển đúng đầu mối an ninh/vận hành |
-| Mất khả năng quan sát | Canary và exporter đều không có dữ liệu mới | Điều tra đường giám sát, không kết luận PAM khỏe |
+| Loss of critical capability | All session-open requests in a critical region fail | Page operations on-call, open incident |
+| Redundancy degradation | One broker fails yet capacity remains sufficient | Handle per risk level and fault-tolerance window |
+| Accumulating hazard | Recording storage usage climbs toward capacity | Act before running out of space |
+| Control violation | Overdue JIT privileges remain unrevoked | Route to right security/operations owner |
+| Loss of observability | Both canaries and exporters lack fresh data | Investigate monitoring path; do not conclude PAM is healthy |
 
-Mức độ nghiêm trọng phụ thuộc tài nguyên và chính sách. Một quyền đặc biệt quá hạn có thể cần xử lý gấp dù chỉ ảnh hưởng một tài khoản.
+Severity depends on resources and policy. A single overdue elevated privilege may demand urgent action even if affecting only one account.
 
-### 9.2. Tách symptom và cause
+### 9.2. Separate symptoms from causes
 
-Cảnh báo symptom mô tả điều người dùng hoặc kiểm soát đang chịu: không mở được phiên, không có bằng chứng, thu hồi trễ. Cảnh báo cause gợi ý nguyên nhân: DB latency tăng, DNS lỗi, storage chậm.
+Symptom alerts describe what users or controls are experiencing: unable to open sessions, missing evidence, delayed revocation. Cause alerts suggest root causes: rising DB latency, DNS failures, slow storage.
 
-Dùng grouping và inhibition phù hợp để tránh hàng trăm thông báo khi một phụ thuộc chung lỗi. Tuy nhiên, phải giữ được các tín hiệu khác bản chất, chẳng hạn mất khả dụng và quyền không thu hồi. Không tắt mọi cảnh báo con nếu điều đó che mất rủi ro kiểm soát.
+Use grouping and inhibition appropriately to avoid hundreds of alerts when a shared dependency fails. However, preserve distinct-nature signals—such as loss of availability vs. unrevoked privileges. Never suppress child alerts if doing so masks control risk.
 
-### 9.3. Tránh ngưỡng gây dao động
+### 9.3. Avoid flapping thresholds
 
-Có thể yêu cầu lỗi liên tiếp hoặc duy trì trong một khoảng thời gian trước khi gửi cảnh báo; đồng thời dùng điều kiện hồi phục ổn định. Với lỗi nghiêm trọng như cấp sai quyền, không nên dùng khoảng chờ dài chỉ để giảm nhiễu.
+You can require consecutive errors or sustained duration before alerting, paired with stable recovery conditions. For severe flaws like mis-granted privileges, avoid long wait periods just to reduce noise.
 
-Đối với error budget, cảnh báo burn rate nhiều cửa sổ giúp nhận biết cả sự cố nhanh và suy giảm kéo dài. Phải chọn cửa sổ và ngưỡng từ SLO cụ thể, không sao chép một công thức chung mà bỏ qua lưu lượng và hậu quả.
+For error budgets, multi-window burn-rate alerts catch both rapid outages and prolonged degradation. Derive windows and thresholds from specific SLOs rather than copying a generic formula ignoring traffic and consequences.
 
-### 9.4. Nội dung một cảnh báo minh họa
+### 9.4. Illustrative alert contents
 
 ~~~yaml
 alert: PAMRecordedSessionUnavailable
@@ -374,205 +374,204 @@ scope:
 evidence:
   synthetic_failures: 3
   failure_stage: recording_finalize
-impact: "Chưa xác nhận được khả năng hoàn tất phiên có bản ghi tại dc-a"
+impact: "Unable to confirm completion of recorded sessions in dc-a"
 owner: pam-oncall
-first_action: "Kiểm tra recorder, hàng đợi và recording storage theo runbook"
+first_action: "Inspect recorder, queues, and recording storage per runbook"
 ~~~
 
-Đây là nội dung mô tả cảnh báo, không phải cấu hình trực tiếp cho một hệ thống giám sát cụ thể. Không nhúng secret hoặc URL quản trị chứa token vào thông báo.
+This describes alert contents, not direct configuration for a specific monitoring tool. Never embed secrets or admin URLs containing tokens inside notifications.
 
-## 10. HA, capacity và trạng thái suy giảm
+## 10. HA, capacity, and degraded states
 
-High availability chỉ có ý nghĩa khi hệ thống còn phục vụ đúng chức năng sau sự cố. Hai instance cùng chạy nhưng dùng chung một phụ thuộc đơn lẻ chưa tạo ra khả năng chịu lỗi toàn luồng.
+High availability matters only when the system continues serving accurately after failure. Two running instances sharing one single-point-of-failure dependency do not provide full-flow fault tolerance.
 
-### 10.1. Theo dõi dự phòng thực tế
+### 10.1. Monitoring actual redundancy
 
-Cần biết instance nào đủ điều kiện nhận traffic, instance nào đang drain và phần năng lực còn lại sau khi mất một miền lỗi. Theo dõi thêm:
+Know which instances are eligible for traffic, which are draining, and what capacity remains after losing one fault domain. Also monitor:
 
-- Số phiên hiện có và tốc độ tăng phiên mới.
-- Giới hạn kết nối, hàng đợi và thread/worker pool.
-- Dung lượng, độ trễ và tốc độ ghi bản ghi phiên.
-- Replication lag và tính mới của trạng thái policy/credential.
-- Khả năng tiếp cận dịch vụ khóa và lưu trữ từ từng miền.
-- Trạng thái quorum hoặc cơ chế bầu chọn nếu sản phẩm sử dụng.
-- Headroom để phục vụ tải khi mất một node hoặc một vùng.
+- Existing sessions and new-session growth rate.
+- Connection limits, queues, and thread/worker pools.
+- Capacity, latency, and write throughput of session recordings.
+- Replication lag and freshness of policy/credential states.
+- Reachability of key services and storage from each domain.
+- Quorum status or election mechanisms if used by the product.
+- Headroom to handle load when losing a node or region.
 
-Cách tính quorum, failover và điều kiện phục vụ phụ thuộc sản phẩm. Không áp dụng quy tắc chung như “luôn chỉ cần hai node” cho mọi kiến trúc.
+Quorum, failover, and serving conditions are product-specific. Never apply a blanket rule like "always need only two nodes" across all architectures.
 
-### 10.2. Không tự động hóa failover một cách mù quáng
+### 10.2. Do not automate failover blindly
 
-Khi mạng phân vùng, việc hai nơi cùng nhận ghi có thể gây xung đột trạng thái credential hoặc quyền. Failover cần cơ chế xác định chủ thể được quyền phục vụ, kiểm soát writer và fencing theo kiến trúc được hỗ trợ.
+During network partitions, two sites accepting writes simultaneously can cause conflicting credential or privilege states. Failover needs mechanisms determining serving authority, writer control, and fencing per supported architecture.
 
-Giám sát phải cho thấy vai trò, điều kiện nhận traffic và tính nhất quán cần thiết. Thấy node còn sống chưa đủ để kết luận node được phép phục vụ.
+Monitoring must display role, traffic eligibility, and required consistency. Seeing a node alive is insufficient to conclude that node is permitted to serve.
 
-### 10.3. Khi hệ thống suy giảm
+### 10.3. When the system is degraded
 
-Trước mỗi tình huống, cần quy định năng lực nào tiếp tục, năng lực nào chặn và điều kiện phục hồi. Ví dụ:
+For each scenario, define in advance which capabilities continue, which block, and recovery criteria. For example:
 
-| Sự cố | Cách ứng xử cần xác định trước |
+| Incident | Behavior to define in advance |
 |---|---|
-| Không truy cập được IdP | Hành vi với đăng nhập mới, phiên hiện có và cơ chế phục hồi đã duyệt |
-| Recording storage lỗi | Quy tắc cho phiên bắt buộc ghi lại; khả năng đệm cục bộ và giới hạn đệm |
-| Rotation lỗi | Khoanh vùng tài khoản, xác định credential đang có hiệu lực, bảo vệ ứng dụng |
-| Audit sink lỗi | Chính sách buffer, cảnh báo tuổi backlog, điều kiện giới hạn yêu cầu mới |
-| Policy không tải được | Có cho dùng bản đã xác minh còn hiệu lực không; hết hiệu lực thì xử lý ra sao |
+| IdP unreachable | Behavior for new logins, existing sessions, and approved recovery mechanisms |
+| Recording storage failure | Rules for mandatory-recording sessions; local buffering capability and buffer limits |
+| Rotation failure | Isolate accounts, identify currently active credentials, protect applications |
+| Audit sink failure | Buffer policy, backlog age alerts, conditions to restrict new requests |
+| Policy failed to load | Whether verified unexpired cached policies may apply; handling when expired |
 
-Không tự biến sự cố PAM thành lý do bỏ MFA, kéo dài quyền JIT vô hạn hoặc cấp mật khẩu quản trị dùng chung. Break-glass, nếu cần, phải theo cơ chế đã phê duyệt, có xác thực, phạm vi và bằng chứng riêng.
+Never turn a PAM outage into an excuse to disable MFA, extend JIT privileges indefinitely, or hand out shared admin passwords. Break-glass, if needed, must follow an approved mechanism with separate authentication, scope, and evidence.
 
-## 11. Runbook điều tra sự cố sức khỏe
+## 11. Health incident investigation runbook
 
-Một runbook hiệu quả cần đủ ngắn để dùng khi có áp lực nhưng đủ cụ thể để tránh thao tác theo cảm tính.
+An effective runbook is concise enough to use under pressure yet specific enough to prevent guesswork.
 
-### Bước 1: Xác nhận ảnh hưởng và độ mới dữ liệu
+### Step 1: Confirm impact and data freshness
 
-Kiểm tra thời điểm lỗi đầu tiên, luồng bị ảnh hưởng, vùng tài nguyên và số người dùng/workload liên quan. Xác nhận exporter và canary còn chạy. Không kết luận dịch vụ đã phục hồi chỉ vì đồ thị ngừng nhận dữ liệu.
+Check time of first error, affected flows, resource regions, and impacted users/workloads. Confirm exporters and canaries are still running. Never conclude the service recovered merely because graphs stopped receiving data.
 
-### Bước 2: Tách lỗi theo chặng
+### Step 2: Isolate failure by hop
 
-Dùng correlation ID hoặc mẫu sự kiện để xác định lỗi ở xác thực, policy, cấp credential, broker, connector, tài nguyên đích hay bằng chứng. Phân biệt lỗi chung với lỗi chỉ trên một loại đích.
+Use correlation IDs or event patterns to determine whether failure sits in auth, policy, credential issuance, broker, connector, target resource, or evidence. Distinguish global failures from failures on a single target type.
 
-Không yêu cầu người dùng gửi mật khẩu hoặc token để tái hiện. Thu thập mã lỗi, thời gian, mã yêu cầu và thông tin đã khử nhạy cảm.
+Never ask users to send passwords or tokens to reproduce errors. Collect error codes, timestamps, request IDs, and sanitized details.
 
-### Bước 3: Kiểm tra thay đổi gần thời điểm sự cố
+### Step 3: Check recent changes around incident time
 
-Đối chiếu triển khai mới, thay chứng thư, chỉnh firewall/DNS, cập nhật policy, rotation tài khoản phụ thuộc và thay đổi lưu trữ. Mối tương quan thời gian là đầu mối điều tra, chưa phải bằng chứng nguyên nhân.
+Cross-check new deployments, certificate swaps, firewall/DNS edits, policy updates, dependent account rotations, and storage changes. Time correlation is an investigative lead, not proof of root cause.
 
-### Bước 4: Khoanh vùng và giảm ảnh hưởng
+### Step 4: Contain and reduce impact
 
-Thực hiện theo runbook: drain instance hỏng, chuyển traffic sang miền đủ điều kiện, tạm dừng một loại job lỗi hoặc giới hạn yêu cầu mới nếu chính sách yêu cầu. Mọi thao tác phải có người chịu trách nhiệm và dấu vết thực hiện.
+Follow the runbook: drain broken instances, shift traffic to healthy domains, pause a failing job type, or throttle new requests if policy requires. Every action needs an accountable owner and execution trail.
 
-Không xóa hàng đợi audit/recording để làm dashboard hết đỏ. Không chạy rotation hàng loạt khi chưa xác định tình trạng credential tại vault và tài nguyên đích.
+Never wipe audit/recording queues to turn dashboards green. Never trigger mass rotations before determining credential state in the vault and on target resources.
 
-### Bước 5: Xác nhận phục hồi đầu cuối
+### Step 5: Confirm end-to-end recovery
 
-Sau khi sửa nguyên nhân, thực hiện synthetic transaction đại diện. Kiểm tra cả việc mở và kết thúc phiên, lưu bằng chứng, xử lý backlog và thu hồi quyền. Một endpoint trở lại HTTP 200 mới chỉ chứng minh một phần.
+After fixing the root cause, run representative synthetic transactions. Check both session open and close, evidence storage, backlog draining, and privilege revocation. An endpoint returning HTTP 200 proves only part of recovery.
 
-### Bước 6: Theo dõi hậu quả còn lại
+### Step 6: Track residual consequences
 
-Hệ thống có thể phục vụ lại trong khi audit backlog vẫn tăng hoặc credential một số tài khoản chưa đồng bộ. Theo dõi cho tới khi các hậu quả này được xử lý hoặc được bàn giao với chủ sở hữu, thời hạn và mức rủi ro rõ ràng.
+The system may resume serving while audit backlogs remain elevated or some accounts have out-of-sync credentials. Monitor until those consequences are resolved or handed off with clear owners, deadlines, and risk levels.
 
-## 12. Tình huống thực hành: dashboard xanh nhưng không có bản ghi dùng được
+## 12. Practice scenario: green dashboard yet no usable recordings
 
-Một tổ chức có hai broker và một recorder dùng chung object storage. Sau thay đổi chính sách truy cập storage, người dùng vẫn mở được phiên nhưng bản ghi không hoàn tất.
+An organization has two brokers and one recorder sharing object storage. After a storage access-policy change, users can still open sessions yet recordings fail to finalize.
 
-Quan sát ban đầu:
+Initial observations:
 
 ~~~text
-API success rate:                 99,98%
+API success rate:                 99.98%
 Broker process liveness:          PASS
-New session establishment:       PASS
-Recording finalize errors:       tăng
-Oldest pending recording age:    tăng từ 20 giây lên 8 phút
-Synthetic recorded session:      FAIL tại bước xác nhận bản ghi
+New session establishment:        PASS
+Recording finalize errors:        increasing
+Oldest pending recording age:     rose from 20 seconds to 8 minutes
+Synthetic recorded session:       FAIL at recording verification step
 ~~~
 
-### 12.1. Vì sao trạng thái xanh ban đầu sai?
+### 12.1. Why was the initial green status wrong?
 
-Dashboard chỉ dựa vào khả năng mở phiên và tiến trình broker. Nó chưa mô hình hóa năng lực “phiên có bằng chứng dùng được”. Recorder có thể ghi tạm nhưng không có quyền hoàn tất object; việc mở phiên thành công không phát hiện lỗi này.
+The dashboard relied only on session-open capability and broker process checks. It had not modeled the capability "session with usable evidence". The recorder could write temporary chunks yet lacked permission to finalize objects; opening sessions successfully missed this failure.
 
-### 12.2. Cách điều tra
+### 12.2. How to investigate
 
-1. Xác nhận synthetic check còn hoạt động và lỗi tập trung ở recording.
-2. Kiểm tra lỗi storage đã khử nhạy cảm cùng thời điểm thay đổi policy.
-3. Xác định bản ghi đang ở đâu, còn bao nhiêu dung lượng buffer và có nguy cơ mất dữ liệu không.
-4. Áp dụng quy tắc nhận phiên mới theo yêu cầu recording của từng nhóm tài nguyên.
-5. Khôi phục quyền storage đúng phạm vi thay vì cấp quyền toàn bộ kho.
-6. Xác nhận một phiên canary có bản ghi mở được, thời lượng hợp lý và sự kiện liên kết đầy đủ.
-7. Theo dõi backlog, kiểm tra những phiên bị ảnh hưởng và lưu bằng chứng xử lý.
+1. Confirm synthetic checks remain active and errors concentrate in recording.
+2. Inspect sanitized storage errors around the policy-change timestamp.
+3. Determine where recordings reside, remaining buffer capacity, and risk of data loss.
+4. Apply new-session acceptance rules per each resource group's recording requirements.
+5. Restore scoped storage permissions rather than granting full repository access.
+6. Verify a canary session has a playable recording, reasonable duration, and complete linked events.
+7. Monitor backlog, inspect affected sessions, and retain remediation evidence.
 
-Nếu storage được khôi phục nhưng một số bản ghi đã mất, trạng thái phục vụ hiện tại có thể đã tốt lên nhưng incident chưa thể coi là không có hậu quả. Cần ghi nhận khoảng trống bằng chứng và chuyển xử lý theo quy trình tương ứng.
+If storage recovers yet some recordings were lost, current serving status may look healthy while the incident still carries consequences. Document the evidence gap and escalate per corresponding processes.
 
-### 12.3. Cải thiện thiết kế giám sát
+### 12.3. Improving monitoring design
 
-Bổ sung health theo năng lực, synthetic check có xác nhận bản ghi, cảnh báo tuổi backlog và theo dõi dung lượng đệm. Dashboard cần thể hiện rõ phạm vi phiên bắt buộc recording và mức ảnh hưởng khi recorder suy giảm.
+Add capability-based health, synthetic checks verifying recording playback, backlog-age alerts, and buffer-capacity tracking. Dashboards must clearly show the scope of mandatory-recording sessions and impact severity when the recorder degrades.
 
-## 13. Kiểm tra sức khỏe định kỳ ngoài giám sát liên tục
+## 13. Periodic health checks beyond continuous monitoring
 
-Không phải mọi năng lực đều phù hợp với kiểm tra mỗi phút. Một chương trình sức khỏe PAM nên có các lớp theo nhịp độ khác nhau:
+Not every capability suits per-minute polling. A PAM health program should layer cadences:
 
-| Nhịp kiểm tra | Nội dung đại diện | Kết quả cần lưu |
+| Check cadence | Representative content | Results to retain |
 |---|---|---|
-| Liên tục | Request, lỗi, tài nguyên, heartbeat, backlog | Chuỗi thời gian và cảnh báo |
-| Theo lịch ngắn | Canary cấp quyền, mở phiên, thu hồi | Kết quả từng chặng và độ bao phủ |
-| Sau thay đổi | Policy, connector, TLS, storage, deployment | Bằng chứng kiểm tra trên phạm vi thay đổi |
-| Định kỳ phục hồi | Failover và restore có kiểm soát | Thời gian phục hồi, dữ liệu phục hồi và sai lệch |
-| Rà soát vận hành | SLO, cảnh báo nhiễu, điểm mù, công suất | Hành động cải tiến có chủ sở hữu |
+| Continuous | Requests, errors, resources, heartbeats, backlogs | Time series and alerts |
+| Short schedule | Granting, session-open, and revocation canaries | Per-hop results and coverage |
+| Post-change | Policies, connectors, TLS, storage, deployments | Test evidence across change scope |
+| Periodic recovery | Controlled failovers and restores | Recovery time, recovered data, and discrepancies |
+| Operational review | SLOs, noisy alerts, blind spots, capacity | Improvement actions with owners |
 
-Backup job báo thành công không chứng minh restore được vault và metadata. Phục hồi thử cần kiểm tra cả dữ liệu, khả năng sử dụng khóa, các phụ thuộc và tính dùng được của hệ thống theo kế hoạch đã phê duyệt.
+A backup job reporting success does not prove the vault and metadata can restore. Restore drills must verify data, key usability, dependencies, and system operability per approved plans.
 
-Thử failover cần có phạm vi và tiêu chí dừng rõ ràng. Không thực hiện thử nghiệm gây gián đoạn trên hệ thống sản xuất chỉ vì bài giám sát yêu cầu “kiểm tra HA”.
+Failover tests need clear scope and stop criteria. Never run disruptive tests on production systems merely because a monitoring checklist says "verify HA".
 
-## 14. Dashboard vận hành tối thiểu
+## 14. Minimal operations dashboard
 
-Một dashboard hữu ích nên cho phép trả lời các câu hỏi sau mà không phải ghép thủ công nhiều màn hình:
+A useful dashboard should answer these questions without manually stitching multiple screens:
 
-1. Năng lực nào đang Healthy, Degraded, Unavailable hoặc Unknown?
-2. Người dùng và workload ở vùng nào bị ảnh hưởng?
-3. Mở phiên, cấp credential, rotation và thu hồi JIT có đáp ứng mục tiêu không?
-4. Audit và recording có đầy đủ, đủ mới và truy xuất được không?
-5. Hệ thống còn bao nhiêu dự phòng và công suất?
-6. Phụ thuộc nào đang lỗi và có thay đổi nào liên quan?
-7. Dữ liệu vừa hiển thị được quan sát lúc nào?
+1. Which capabilities are Healthy, Degraded, Unavailable, or Unknown?
+2. Which regions' users and workloads are affected?
+3. Are session opening, credential issuance, rotation, and JIT revocation meeting targets?
+4. Are audits and recordings complete, fresh enough, and retrievable?
+5. How much redundancy and capacity remain?
+6. Which dependencies are failing and which changes relate?
+7. When was the displayed data observed?
 
-Không nên chỉ dùng một ô xanh/đỏ toàn cục. Tổ chức màn hình theo năng lực, sau đó tới vùng và thành phần. Trên cùng màn hình cần thấy thời điểm cập nhật, cửa sổ đo, số lượng mẫu và liên kết runbook.
+Avoid a single global green/red indicator. Organize screens by capability, then region and component. On the same screen, show update timestamp, measurement window, sample count, and runbook links.
 
-Dashboard cho vận hành PAM có thể chứa thông tin hạ tầng nhạy cảm. Phân quyền xem và che dữ liệu cần đi cùng thiết kế telemetry; không xuất topology hoặc danh sách tài khoản đặc quyền ra màn hình công khai.
+PAM operations dashboards can expose sensitive infrastructure details. View permissions and data masking must accompany telemetry design; never expose topology or privileged account lists on public displays.
 
-## 15. Những lỗi thiết kế thường gặp
+## 15. Common design mistakes
 
-| Sai lầm | Hậu quả | Cách cải thiện |
+| Mistake | Consequence | Improvement |
 |---|---|---|
-| Chỉ theo dõi CPU/RAM | Bỏ sót lỗi policy và luồng nghiệp vụ | Thêm SLI theo năng lực và canary |
-| HTTP 200 là điều kiện khỏe duy nhất | Trang đăng nhập xanh nhưng không dùng được PAM | Xác minh chức năng và kết quả đầu cuối |
-| Liveness gọi mọi phụ thuộc | Restart dây chuyền khi phụ thuộc lỗi | Tách liveness, readiness và dependency check |
-| Dữ liệu mất được chuyển thành số 0 | Mất quan sát bị hiểu là hết lỗi | Hiển thị Unknown và cảnh báo thiếu dữ liệu |
-| Gộp mọi vùng vào một tỷ lệ | Che khuất miền lỗi nhỏ nhưng quan trọng | Phân tách theo miền phục vụ |
-| Canary có quyền quá rộng | Biến công cụ giám sát thành tài khoản đặc quyền nguy hiểm | Dùng quyền tối thiểu và tài nguyên thử riêng |
-| Chỉ xác nhận gửi audit | Không phát hiện mất dữ liệu sau khâu gửi | Theo dõi tiếp nhận, độ trễ và đối soát phù hợp |
-| Bỏ qua thu hồi JIT | Đặc quyền tồn tại quá hạn dù cấp quyền vẫn nhanh | Đo và xác nhận vòng đời quyền |
-| Cảnh báo không có chủ sở hữu | Phát hiện nhưng không có người xử lý | Gắn owner, mức ảnh hưởng và runbook |
-| Tự mở quyền khi PAM lỗi | Tạo đường truy cập không kiểm soát | Dùng cơ chế phục hồi được phê duyệt |
+| Monitoring CPU/RAM only | Misses policy and business-flow bugs | Add capability SLIs and canaries |
+| HTTP 200 as sole health condition | Login page green yet PAM unusable | Verify functions and end-to-end outcomes |
+| Liveness calls all dependencies | Cascading restarts on dependency failure | Separate liveness, readiness, and dependency checks |
+| Converting lost data to zero | Loss of visibility mistaken for zero errors | Display Unknown and alert on missing data |
+| Averaging all regions into one ratio | Hides small yet critical failing domains | Segment by serving domain |
+| Overly privileged canaries | Turns monitor into dangerous privileged account | Use least privilege and dedicated test resources |
+| Confirming only audit send | Misses data loss downstream of sending | Track receipt, lag, and proper reconciliation |
+| Ignoring JIT revocation | Privileges persist past expiration despite fast issuance | Measure and confirm privilege lifecycle |
+| Alerts lacking owners | Detected yet nobody handles them | Attach owner, impact severity, and runbook |
+| Manually bypassing controls on PAM failure | Creates uncontrolled access paths | Use approved recovery mechanisms |
 
-Một điểm quan trọng là phân biệt “phát hiện hoạt động bất thường của người dùng” với “phát hiện PAM không thực thi được kiểm soát”. Hai loại giám sát có thể dùng chung dữ liệu, nhưng mục đích và cách phản ứng khác nhau.
+An important distinction is separating "detecting anomalous user activity" from "detecting PAM failing to enforce controls". Both monitoring types may share data, yet goals and responses differ.
 
-## 16. Bài tập tự kiểm tra
+## 16. Self-check exercises
 
-### Bài tập 1: Xây dựng ma trận sức khỏe
+### Exercise 1: Build a health matrix
 
-Một hệ thống dùng IdP bên ngoài, vault, hai broker, ba connector và kho recording. Hãy lập ma trận cho ba năng lực: cấp credential qua API, mở phiên có ghi lại và thu hồi JIT.
+A system uses an external IdP, a vault, two brokers, three connectors, and a recording store. Create a matrix for three capabilities: issuing credentials via API, opening recorded sessions, and JIT revocation.
 
-Với mỗi năng lực, ghi:
+For each capability, list:
 
-- Phụ thuộc bắt buộc.
-- Tín hiệu kiểm tra bên trong.
-- Phép kiểm tra đầu cuối.
-- Ngưỡng dữ liệu cũ chuyển thành Unknown.
-- Hành vi khi phụ thuộc lỗi.
-- Chủ sở hữu xử lý.
+- Mandatory dependencies.
+- Internal check signals.
+- End-to-end checks.
+- Stale-data threshold to transition to Unknown.
+- Behavior when dependencies fail.
+- Accountable owner.
 
-Đáp án hợp lý phải phân biệt luồng cấp credential với luồng broker và phải có tín hiệu xác nhận kết thúc vòng đời quyền. Không nên kết luận mọi năng lực có cùng một tập phụ thuộc.
+A sound answer must distinguish the credential-issuance flow from the broker flow and include signals confirming the end of the privilege lifecycle. Do not assume all capabilities share the exact same dependency set.
 
-### Bài tập 2: Đánh giá cảnh báo thiếu dữ liệu
+### Exercise 2: Evaluate missing-data alerts
 
-Một canary không gửi kết quả trong mười phút. Dashboard vẫn hiển thị lần thành công cuối cùng màu xanh. Hãy mô tả sai sót và đề xuất sửa.
+A canary sends no results for ten minutes. The dashboard still displays the last successful run in green. Describe the flaw and propose a fix.
 
-Hướng xử lý: tách kết quả lần kiểm tra gần nhất khỏi tuổi của kết quả, thêm trạng thái Unknown khi quá hạn, giám sát lịch chạy và đường gửi telemetry. Không thể chỉ tăng timeout của PAM để giải quyết lỗi này.
+Direction: separate latest check outcome from outcome age, add Unknown status when overdue, monitor run schedules, and monitor telemetry delivery paths. Increasing PAM timeouts alone cannot fix this bug.
 
-### Bài tập 3: Chọn cách xử lý khi vault khỏe nhưng thu hồi JIT lỗi
+### Exercise 3: Choose handling when vault is healthy yet JIT revocation fails
 
-API cấp quyền đạt SLO, nhưng có năm quyền quá hạn chưa được xác nhận thu hồi. Có nên báo dịch vụ hoàn toàn khỏe không?
+The entitlement API meets its SLO, yet five expired privileges lack revocation confirmation. Should the service report completely healthy?
 
-Không. Năng lực cấp quyền có thể khỏe trong khi kiểm soát thu hồi đang suy giảm. Cần xác định quyền nào còn hiệu lực tại đích, mức độ nhạy cảm của chúng và cơ chế xử lý đã duyệt. Không tiếp tục gia hạn quyền một cách mặc định để làm chỉ số quá hạn biến mất.
+No. Issuance capability may be healthy while revocation control is degraded. Identify which privileges remain active on targets, their sensitivity, and approved handling mechanisms. Never extend privileges by default just to make overdue metrics disappear.
 
-### Bài tập 4: Thiết kế điều kiện phục hồi
+### Exercise 4: Design recovery criteria
 
-Sau khi sửa storage, endpoint recorder báo khỏe. Hãy nêu bằng chứng cần có trước khi đóng sự cố recording.
+After fixing storage, the recorder endpoint reports healthy. List the evidence needed before closing the recording incident.
 
-Một phương án đầy đủ gồm phép ghi và đọc lại đại diện, bản ghi canary truy xuất được, liên kết audit đúng, backlog được kiểm soát, phạm vi bản ghi thiếu đã xác định và không còn tác động chưa được giao xử lý.
+A complete plan includes representative write and read-back checks, retrievable canary recordings, accurate audit links, controlled backlogs, identified missing-recording scope, and no un-assigned residual impacts.
 
-## 17. Ghi nhớ
+## 17. Takeaways
 
-Sức khỏe PAM phải được đo bằng khả năng thực hiện trọn vòng đời truy cập đặc quyền: xác thực, quyết định policy, cấp quyền, sử dụng, lưu bằng chứng và thu hồi. Tiến trình còn chạy chỉ là một tín hiệu nền.
+PAM health must be measured by the ability to execute the full privileged access lifecycle: authentication, policy decision, privilege issuance, usage, evidence storage, and revocation. Running processes are only a baseline signal.
 
-Kết hợp health probe nhẹ, telemetry theo năng lực, synthetic transaction có giới hạn và kiểm tra phục hồi định kỳ. Luôn thể hiện phạm vi ảnh hưởng và độ mới dữ liệu. Khi PAM suy giảm, hành động vận hành phải bảo toàn kiểm soát và bằng chứng theo chính sách đã xác định.
-
+Combine lightweight health probes, capability-based telemetry, bounded synthetic transactions, and periodic recovery drills. Always show blast radius and data freshness. When PAM degrades, operational actions must preserve controls and evidence per defined policy.

@@ -1,278 +1,278 @@
-# Mục đích, loại dữ liệu và thời hạn lưu giữ
+# Purpose, Data Categories, and Retention Periods
 
-**Chương:** Thông báo quyền riêng tư  
-**Module:** SECURITY_DATA_PROTECTION_PRIVACY — học bảo vệ quyền riêng tư trong toàn bộ vòng đời dữ liệu cá nhân: xác định mục đích, giảm thu thập, thông báo minh bạch, thực hiện quyền của chủ thể dữ liệu, Privacy by Design, quản lý chia sẻ, lưu giữ, xóa dữ liệu và đánh giá tác động quyền riêng tư.
+**Chapter:** Privacy Notices  
+**Module:** SECURITY_DATA_PROTECTION_PRIVACY — learn privacy protection across the entire personal data lifecycle: purpose specification, collection minimization, transparent notice, exercising data subject rights, Privacy by Design, sharing management, retention, deletion, and privacy impact assessment.
 
-Một học viên đọc thông báo của nền tảng học trực tuyến: “Chúng tôi thu thập thông tin người dùng nhằm cung cấp, nâng cấp và phát triển dịch vụ; thông tin được lưu trong thời gian cần thiết”. Những câu này nghe hợp lý, nhưng học viên vẫn không biết **thông tin nào** được dùng để **làm việc gì**, **được giữ đến lúc nào**, và liệu kết quả học tập có bị chia sẻ cho nhà tuyển dụng hay không. Nhóm kỹ thuật cũng khó từ thông báo ấy quyết định trường nào được phép xuất và khi nào phải xóa.
+A learner reads an online learning platform’s notice: “We collect user information to provide, upgrade, and develop services; information is stored for as long as necessary.” Those sentences sound reasonable, yet the learner still does not know **which information** is used to **do what**, **until when it is kept**, and whether learning results are shared with employers. From that notice, engineering teams also struggle to decide which fields may be exported and when deletion must occur.
 
-Một **thông báo quyền riêng tư (privacy notice)** hữu ích phải tạo được mối liên hệ rõ ràng giữa **mục đích xử lý**, **loại dữ liệu cá nhân** và **thời hạn hoặc tiêu chí lưu giữ**. Đây không phải ba đoạn văn độc lập: **mục đích** giúp giải thích **vì sao cần dữ liệu**; **loại dữ liệu** cho biết **điều gì thực sự bị xử lý**; **thời hạn lưu** cho biết **khi nào nhu cầu hoặc căn cứ giữ phù hợp kết thúc**. Các yếu tố này còn phải nhất quán với hệ thống, bên nhận, quyền của cá nhân và quy tắc xóa dữ liệu.
+A useful **privacy notice** must establish a clear link among **processing purpose**, **personal data categories**, and **retention periods or criteria**. These are not three independent paragraphs: **purpose** explains **why data is needed**; **data categories** show **what is actually processed**; **retention** explains **when the need or appropriate ground to keep it ends**. These elements must also align with systems, recipients, individual rights, and deletion rules.
 
-> **Lưu ý pháp lý:** Thành phần thông báo, thời điểm cung cấp, căn cứ, quyền, ngoại lệ và thời hạn giữ phụ thuộc pháp luật áp dụng, quan hệ giữa các tổ chức và từng loại dữ liệu. Trong một số chế độ như GDPR, việc nêu thời hạn lưu hoặc tiêu chí xác định thời hạn là một nội dung minh bạch quan trọng; không thể suy ra cùng một danh mục hoặc con số thời hạn áp dụng tại mọi quốc gia. Bài học là phương pháp thiết kế và đánh giá, không phải mẫu pháp lý có thể công bố ngay mà không kiểm tra.
+> **Legal Note:** Notice components, timing of delivery, bases, rights, exceptions, and retention periods depend on applicable law, relationships between organizations, and specific data types. Under regimes such as GDPR, stating retention periods or the criteria used to determine them is a key transparency element; one cannot assume the same checklist or retention figures apply in every country. This lesson teaches design and evaluation methodology, not a legal template ready to publish without verification.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt **thông báo quyền riêng tư**, **mục đích xử lý**, **loại dữ liệu**, **thời hạn lưu giữ** và những tài liệu/quy trình liên quan.
-2. Viết một mô tả mục đích **cụ thể, dễ hiểu**, đủ để người dùng biết dữ liệu được sử dụng cho hoạt động nào.
-3. Trình bày **nhóm dữ liệu cá nhân và nguồn phát sinh**, bao gồm dữ liệu quan sát, dữ liệu suy luận, dữ liệu bên thứ ba và log kỹ thuật.
-4. Diễn đạt **thời hạn lưu hoặc tiêu chí xác định thời hạn** theo loại dữ liệu và mục đích, tránh hứa xóa ngay hoặc giữ vô hạn không có lý do.
-5. Xây dựng bảng liên kết **mục đích × dữ liệu × lưu giữ**, gắn với bên nhận, căn cứ, quyền và hành động vòng đời.
-6. Dùng bảng này để kiểm tra thay đổi sản phẩm, luồng dữ liệu, yêu cầu của cá nhân và tính minh bạch trong toàn hệ thống.
+1. Distinguish **privacy notices**, **processing purposes**, **data categories**, **retention periods**, and related documents/processes.
+2. Write a **concrete, understandable** purpose description sufficient for users to know which activities use their data.
+3. Present **personal data categories and origins**, including observed data, inferred data, third-party data, and technical logs.
+4. Articulate **retention periods or criteria for determining retention** by data category and purpose, avoiding promises of instant deletion or unjustified indefinite storage.
+5. Build a **purpose × data × retention** mapping table tied to recipients, bases, rights, and lifecycle actions.
+6. Use that table to review product changes, data flows, individual requests, and system-wide transparency.
 
-## 2. Thông báo quyền riêng tư là gì — và không phải là gì?
+## 2. What a Privacy Notice Is — and What It Is Not
 
-**Thông báo quyền riêng tư** là cách tổ chức giải thích cho cá nhân **ai xử lý dữ liệu của họ, dữ liệu gì, vì mục đích nào, bằng cách nào trong phạm vi đáng kể, trong bao lâu và họ có quyền/lựa chọn gì** theo quy định áp dụng. Nó có thể được trình bày tại màn hình đăng ký, điểm thu thập dữ liệu, cài đặt ứng dụng, biểu mẫu nhân sự hoặc một trang tài liệu dễ tiếp cận.
+A **privacy notice** is how an organization explains to individuals **who processes their data, what data, for which purposes, how within significant scope, for how long, and what rights/choices they have** under applicable regulations. It may be presented on sign-up screens, data collection points, app settings, HR forms, or an easily accessible document page.
 
-Thông báo **khác** với những khái niệm sau:
+A notice **differs** from the following concepts:
 
-| Khái niệm | Chức năng chính | Vì sao không thay thế được thông báo? |
+| Concept | Primary Function | Why It Cannot Replace a Notice |
 |---|---|---|
-| **Điều khoản sử dụng** | Quy định quan hệ sử dụng sản phẩm hoặc dịch vụ. | Chấp nhận điều khoản không đồng nghĩa cá nhân đã được thông tin đầy đủ về mọi hoạt động dữ liệu, càng không tự tạo sự đồng ý hợp lệ. |
-| **Cơ sở xử lý** | Trả lời vì sao một hoạt động được phép theo chế độ pháp luật áp dụng. | Có căn cứ không miễn nghĩa vụ giải thích dữ liệu, mục đích, bên nhận, lưu giữ và quyền. |
-| **Sự đồng ý** | Một lựa chọn/căn cứ có thể được sử dụng với điều kiện hiệu lực riêng. | Nhấn “Đồng ý” không biến một mô tả mơ hồ thành minh bạch hoặc hợp pháp. |
-| **Chính sách bảo mật nội bộ** | Hướng dẫn nhân viên thực thi bảo vệ dữ liệu, phân quyền và xử lý sự cố. | Tài liệu nội bộ không tự cho cá nhân biết điều gì đang xảy ra với dữ liệu của họ. |
-| **Hồ sơ hoạt động xử lý / danh mục dữ liệu** | Giúp tổ chức quản trị hoạt động, luồng, trách nhiệm và bằng chứng. | Thường quá kỹ thuật để công bố trực tiếp, nhưng phải là nguồn đối chiếu cho thông báo. |
-| **Lịch lưu giữ (retention schedule)** | Đặt quy tắc thời hạn, mốc tính và hành động khi đến hạn. | Thông báo cần diễn đạt dễ hiểu các quy tắc phù hợp, không chỉ trỏ tới một mã chính sách người dùng không tiếp cận được. |
+| **Terms of use** | Governs the relationship of using a product or service. | Accepting terms does not mean individuals were fully informed of all data activities, nor does it create valid consent. |
+| **Processing basis** | Answers why an activity is permitted under the applicable legal regime. | Having a basis does not exempt the duty to explain data, purposes, recipients, retention, and rights. |
+| **Consent** | A choice/basis usable under specific validity conditions. | Clicking “Agree” does not turn a vague description into transparency or lawfulness. |
+| **Internal security policy** | Guides staff on executing data protection, access control, and incident response. | Internal documents do not inform individuals of what is happening to their data. |
+| **Records of processing / data catalog** | Helps the organization govern activities, flows, accountability, and evidence. | Usually too technical to publish directly, yet must serve as the source of truth for the notice. |
+| **Retention schedule** | Sets duration rules, trigger milestones, and expiry actions. | Notices must express applicable rules understandably, not merely point to an internal policy code users cannot access. |
 
-Một thông báo tốt **không phải một tấm khiên pháp lý**. Nếu ứng dụng thực sự thu dữ liệu khác những gì thông báo nêu, các câu chữ dù chuẩn cũng không sửa được hành vi xử lý. Privacy by Design yêu cầu **tài liệu và hành vi hệ thống nhất quán**.
+A good notice **is not a legal shield**. If the app actually collects data outside what the notice states, polished wording will not fix the processing behavior. Privacy by Design requires **consistency between documentation and system behavior**.
 
-## 3. Ba thành phần phải được đọc cùng nhau
+## 3. Three Components That Must Be Read Together
 
-Hãy xem ba câu minh họa:
+Look at three illustrative sentences:
 
-- **Mục đích:** “Lưu tiến độ bài học để bạn tiếp tục khóa học khi đăng nhập lại”.
-- **Loại dữ liệu:** “Mã tài khoản, mã khóa, bài học gần nhất và trạng thái hoàn thành”.
-- **Thời hạn/tiêu chí:** “Giữ theo vòng đời sử dụng khóa học và lịch lưu giữ đã được xác định cho hồ sơ tiến độ; khi điều kiện xóa được đáp ứng, dữ liệu sẽ được xử lý theo quy trình tương ứng”.
+- **Purpose:** “Save lesson progress so you can resume your course when logging back in.”
+- **Data categories:** “Account ID, course ID, most recent lesson, and completion status.”
+- **Period/criteria:** “Retained for the course usage lifecycle and the defined retention schedule for progress records; when deletion conditions are met, data is handled per the corresponding workflow.”
 
-Đây là một khung thông tin có liên kết, nhưng **chưa phải bản công bố hoàn chỉnh** nếu thời hạn cụ thể/tiêu chí vẫn chưa được xác định rõ trong thực tế. Tổ chức cần hoàn thiện tiêu chí sao cho người đọc có thể hiểu **điều gì quyết định thời điểm hết hạn** và những ngoại lệ có thể áp dụng.
+This is a linked information frame, yet **not a complete public disclosure** if concrete durations/criteria remain undefined in practice. The organization must finalize criteria so readers understand **what determines expiration** and which exceptions may apply.
 
-### Nếu thiếu một thành phần, sẽ xảy ra gì?
+### What Happens If One Component Is Missing?
 
-| Thiếu thông tin | Hậu quả đối với cá nhân | Hậu quả đối với thiết kế |
+| Missing Information | Consequence for Individuals | Consequence for Design |
 |---|---|---|
-| **Không rõ mục đích** | Không biết tại sao thông tin bị dùng, khó nhận ra cách dùng mới. | Không thể kiểm tra có thu thập hoặc chia sẻ quá mức không. |
-| **Không rõ loại dữ liệu** | Không biết hệ thống có thu log, cookie, vị trí, thông tin suy luận hoặc dữ liệu từ đối tác không. | Kiểm thử API và kiểm kê dữ liệu khó phát hiện chênh lệch so với lời công bố. |
-| **Không rõ thời hạn lưu** | Không biết dữ liệu sẽ tồn tại sau khi đóng tài khoản hoặc hoàn tất giao dịch bao lâu. | Thiếu trigger xóa, trách nhiệm xử lý bản sao và kiểm soát dữ liệu tồn dư. |
+| **Unclear purpose** | Do not know why info is used; hard to spot new uses. | Cannot verify if collection or sharing is excessive. |
+| **Unclear data categories** | Do not know if logs, cookies, location, inferred info, or partner data are collected. | API testing and data audits struggle to spot gaps vs. disclosures. |
+| **Unclear retention period** | Do not know how long data persists after closing an account or completing a transaction. | Lacks deletion triggers, copy-handling duties, and residual data controls. |
 
-**Nguyên tắc:** ghi theo **hoạt động xử lý**, không phải viết một đoạn “chúng tôi thu tên, email, IP, cookie, kết quả học, dữ liệu thanh toán và lưu theo nhu cầu” rồi để người đọc tự đoán dữ liệu nào dùng cho mục đích nào.
+**Principle:** Document **by processing activity**, rather than writing “we collect name, email, IP, cookies, learning results, payment data and store as needed” and leaving readers to guess which data serves which purpose.
 
-## 4. Mô tả mục đích: phải cụ thể đến mức nào?
+## 4. Describing Purpose: How Specific Should It Be?
 
-Mục đích là câu trả lời cho **“để đạt kết quả gì?”**, không phải tên công nghệ hoặc mục tiêu kinh doanh quá rộng.
+Purpose answers **“to achieve what outcome?”**, not a technology name or overly broad business goal.
 
-| Mô tả mơ hồ | Vấn đề | Cách diễn đạt có thể kiểm tra |
+| Vague Description | Issue | Verifiable Wording |
 |---|---|---|
-| “Nâng cao trải nghiệm người dùng”. | Không biết tính năng, dữ liệu, đầu ra. | “Lưu bài học gần nhất để bạn tiếp tục khi quay lại tài khoản”. |
-| “Phân tích hành vi người dùng”. | Có thể bao gồm theo dõi rộng khắp, hồ sơ hóa hoặc quảng cáo. | “Ghi nhận lỗi khi nộp bài, phiên bản ứng dụng và thời điểm để phát hiện, sửa lỗi tính năng nộp bài”. |
-| “Hỗ trợ hoạt động kinh doanh”. | Không giới hạn được cách dùng tiếp theo. | “Lưu thông tin đơn hàng để xử lý mua khóa và hỗ trợ yêu cầu hoàn tiền”. |
-| “Liên hệ khi cần”. | Không rõ nội dung, kênh, tần suất. | “Gửi email về thay đổi bảo mật quan trọng của tài khoản”. |
-| “Cá nhân hóa dịch vụ”. | Không rõ có dùng hồ sơ suy luận hay chia sẻ cho ai. | “Dùng khóa đã hoàn thành và chủ đề học yêu thích để xếp hạng gợi ý khóa tiếp theo trong ứng dụng”. |
-| “Nghiên cứu và AI”. | Không phân biệt thử nghiệm kỹ thuật và đánh giá cá nhân. | “Đánh giá chất lượng bộ gợi ý khóa trên dữ liệu được giới hạn trong phạm vi cụ thể…”, rồi hoàn thiện thông tin đầu ra và rủi ro. |
+| “Improve user experience.” | Unclear feature, data, output. | “Save your most recent lesson so you can resume when returning to your account.” |
+| “Analyze user behavior.” | Could encompass broad tracking, profiling, or ads. | “Record errors on assignment submission, app version, and timestamp to detect and fix submission feature bugs.” |
+| “Support business operations.” | Fails to bound further use. | “Store order details to process course purchases and support refund requests.” |
+| “Contact when necessary.” | Unclear content, channel, frequency. | “Send emails regarding important account security changes.” |
+| “Personalize services.” | Unclear if inferred profiles are used or shared with whom. | “Use completed courses and preferred topics to rank next-course suggestions inside the app.” |
+| “Research and AI.” | Fails to separate technical testing from individual evaluation. | “Evaluate recommendation engine quality on data restricted within specific scope…”, then complete output and risk details. |
 
-**Mô tả mục đích không phải căn cứ xử lý.** Một câu rõ ràng chưa tự tạo quyền xử lý. Tổ chức còn phải đánh giá căn cứ, tính cần thiết, minh bạch, quyền, điều kiện chuyên biệt và trách nhiệm của các bên theo luật áp dụng.
+**Purpose description is not a processing basis.** A clear sentence does not by itself create authority to process. The organization must also assess basis, necessity, transparency, rights, specialized conditions, and party obligations under applicable law.
 
-### Tách mục đích khi có ranh giới đáng kể
+### Splitting Purposes Across Meaningful Boundaries
 
-Một trường email có thể được dùng để:
+One email field might be used to:
 
-1. Đăng nhập và đặt lại mật khẩu.
-2. Gửi chứng từ liên quan đến giao dịch.
-3. Thông báo sự kiện an toàn có liên quan đến tài khoản.
-4. Gửi bản tin giới thiệu khóa học tùy chọn.
+1. Sign in and reset passwords.
+2. Send transaction receipts.
+3. Notify about security events related to the account.
+4. Send optional promotional course newsletters.
 
-Nếu gộp tất cả thành “liên lạc với người dùng”, cá nhân khó phân biệt thông tin dịch vụ với quảng cáo, và hệ thống khó xử lý việc rút đồng ý hay thay đổi lựa chọn tiếp thị. Tuy nhiên, cũng **không cần một mục đích cho mỗi lệnh SQL**. Nên tách các hoạt động khi **mục đích, bên nhận, điều kiện, hệ quả hoặc thời hạn** khác nhau một cách có ý nghĩa.
+Lumping all four into “communicating with users” makes it hard for individuals to separate service notices from ads, and hard for systems to handle consent withdrawal or marketing opt-outs. Still, there is **no need for one purpose per SQL statement**. Split activities when **purpose, recipients, conditions, consequences, or retention** differ meaningfully.
 
-## 5. Phân loại dữ liệu sao cho cá nhân hiểu được
+## 5. Categorizing Data So Individuals Understand
 
-Thông báo cần đủ cụ thể để người đọc biết **những loại thông tin thực tế được xử lý**, không đòi họ hiểu tên cột database hay mã event nội bộ.
+Notices must be specific enough for readers to know **what actual types of information are processed**, without requiring them to understand database column names or internal event codes.
 
-| Nhóm dữ liệu | Ví dụ dễ hiểu | Nguồn phát sinh cần xem |
+| Data Category | Understandable Examples | Origins to Consider |
 |---|---|---|
-| **Định danh và liên hệ** | Tên, địa chỉ email, số điện thoại, mã tài khoản. | Người dùng cung cấp, quản trị viên doanh nghiệp cấp hoặc đối tác chuyển đến. |
-| **Thông tin hồ sơ và quyền truy cập** | Vai trò người học, khóa được phân công, đơn vị/tổ chức liên kết. | Người dùng, quản trị viên tổ chức, hệ thống quyền. |
-| **Giao dịch và thanh toán** | Mã đơn, sản phẩm mua, trạng thái thanh toán, thông tin hóa đơn cần thiết. | Người dùng, hệ thống bán hàng, nhà cung cấp thanh toán. |
-| **Hoạt động học tập** | Khóa học, tiến độ, bài đã mở, kết quả kiểm tra và chứng nhận. | Hệ thống học và hành động của học viên. |
-| **Dữ liệu hỗ trợ** | Nội dung yêu cầu, tệp gửi kèm, thông tin xử lý ticket. | Người gửi yêu cầu, nhân viên hỗ trợ và hệ thống liên quan. |
-| **Dữ liệu kỹ thuật và an toàn** | Địa chỉ IP, loại trình duyệt, log đăng nhập, mã phiên, lỗi ứng dụng. | Thiết bị, website, ứng dụng, dịch vụ bảo mật. |
-| **Tùy chọn và tiếp thị** | Lựa chọn nhận tin, loại khóa quan tâm, lịch sử đăng ký/hủy đăng ký. | Người dùng, nền tảng email và hệ thống quản lý lựa chọn. |
-| **Dữ liệu suy luận** | Khóa được gợi ý, nhãn nguy cơ bỏ học, điểm dự đoán. | Mô hình thống kê/AI từ dữ liệu khác. |
-| **Dữ liệu có thể nhạy cảm** | Những trường thuộc diện bảo vệ đặc biệt theo quy định áp dụng. | Tùy chức năng; cần xem điều kiện và bảo vệ riêng nếu thực sự xử lý. |
-| **Dữ liệu của người thứ ba** | Tên đồng nghiệp trong ticket, thông tin người được mời học. | Có thể do người khác tải lên hoặc cung cấp thay. |
+| **Identifiers and contact** | Name, email address, phone number, account ID. | User-provided, enterprise admin-provisioned, or partner-transferred. |
+| **Profile and access rights** | Learner role, assigned courses, affiliated unit/organization. | User, organizational admin, access system. |
+| **Transactions and billing** | Order ID, purchased product, payment status, necessary invoice info. | User, sales system, payment provider. |
+| **Learning activity** | Courses, progress, opened lessons, quiz results, and certificates. | Learning system and learner actions. |
+| **Support data** | Request content, attached files, ticket handling info. | Requester, support staff, and related systems. |
+| **Technical and security data** | IP address, browser type, login logs, session IDs, app errors. | Device, website, app, security services. |
+| **Preferences and marketing** | Communication choices, topic interests, opt-in/opt-out history. | User, email platform, and preference management system. |
+| **Inferred data** | Recommended courses, dropout risk labels, predicted scores. | Statistical/AI models built from other data. |
+| **Potentially sensitive data** | Fields subject to special protection under applicable rules. | Depends on feature; review conditions and safeguards if actually processed. |
+| **Third-party individuals’ data** | Colleague names in tickets, invitee information. | May be uploaded or supplied by someone else. |
 
-**Đừng coi mã định danh, cookie hoặc IP là “không phải dữ liệu cá nhân” chỉ vì không chứa tên.** Khả năng liên kết trực tiếp hoặc gián tiếp với một người có thể khiến chúng thuộc phạm vi dữ liệu cá nhân. Tương tự, dữ liệu đã băm, mã giả hoặc tổng hợp ở nhóm quá nhỏ vẫn cần đánh giá khả năng tái nhận diện.
+**Do not treat identifiers, cookies, or IPs as “non-personal data” merely because they lack a name.** Direct or indirect linkability to a person can bring them into personal data scope. Similarly, hashed, pseudonymized, or small-group aggregated data still needs re-identification assessment.
 
-### Mức chi tiết của thông báo
+### Level of Detail in a Notice
 
-**Quá chung:** “Chúng tôi thu thập dữ liệu kỹ thuật”.  
-**Rõ hơn:** “Khi bạn truy cập, chúng tôi có thể ghi địa chỉ IP, thời điểm truy cập, loại trình duyệt và mã lỗi để bảo vệ tài khoản và chẩn đoán sự cố”.
+**Too generic:** “We collect technical data.”  
+**Clearer:** “When you access the service, we may record IP address, access time, browser type, and error codes to protect accounts and diagnose incidents.”
 
-**Quá chung:** “Chúng tôi xử lý dữ liệu học tập”.  
-**Rõ hơn:** “Chúng tôi ghi khóa học được phân công, bài đã hoàn thành, điểm kiểm tra và thời điểm hoàn thành để hiển thị tiến độ và cấp chứng nhận theo chương trình”.
+**Too generic:** “We process learning data.”  
+**Clearer:** “We record assigned courses, completed lessons, quiz scores, and completion timestamps to display progress and issue program certificates.”
 
-Mẫu viết rõ hơn vẫn phải **đúng với thu thập thực tế**; không liệt kê nhóm dữ liệu theo kiểu “có thể bao gồm mọi thứ” để phòng mọi hoạt động tương lai.
+Clearer samples must still **match actual collection**; do not list broad categories like “may include everything” to cover all future activities.
 
-## 6. Nguồn dữ liệu và cách thu thập cũng ảnh hưởng thông báo
+## 6. Data Sources and Collection Methods Also Affect the Notice
 
-Hai học viên có cùng địa chỉ email trong hệ thống nhưng cách email đi vào hệ thống có thể khác:
+Two learners can have the same email address in the system yet differ in how it entered:
 
-- **Người học tự cung cấp:** trực tiếp điền biểu mẫu tài khoản.
-- **Khách hàng doanh nghiệp cung cấp:** quản trị viên nhân sự tải danh sách email để cấp tài khoản đào tạo.
-- **Hệ thống tự quan sát:** tạo log IP, thời điểm đăng nhập và hoạt động ứng dụng.
-- **Đối tác chuyển đến:** nền tảng xác thực, thanh toán hoặc hệ thống được tích hợp cung cấp trường dữ liệu trong phạm vi hợp lệ.
-- **Hệ thống suy luận:** một mô hình tạo nhóm quan tâm hoặc điểm rủi ro trên cơ sở dữ liệu đầu vào.
+- **Self-provided by learner:** filled directly into an account form.
+- **Provided by enterprise client:** HR admin uploads an email list to provision training accounts.
+- **Automatically observed by system:** creates IP logs, login timestamps, and app events.
+- **Transferred by partners:** identity, payment, or integrated platforms supply fields within valid scope.
+- **Inferred by system:** a model generates interest groups or risk scores from input data.
 
-Thông báo có thể cần giải thích nguồn và loại thông tin khác nhau theo **thu thập trực tiếp/gián tiếp** và quy định áp dụng. Với dữ liệu do một tổ chức khác cung cấp, cần làm rõ **bên nào chịu trách nhiệm thông tin cho cá nhân, khi nào và bằng phương thức gì**; không nên suy ra “khách hàng doanh nghiệp đã tải lên” nghĩa là nền tảng không cần xem nghĩa vụ minh bạch.
+Notices may need to explain different sources and disclosures depending on **direct vs. indirect collection** and applicable regulations. For data supplied by another organization, clarify **which party is responsible for informing individuals, when, and by what method**; do not assume “the enterprise client uploaded it” means the platform has no transparency duties to consider.
 
-### Từ dữ liệu gốc đến dữ liệu dẫn xuất
+### From Raw Data to Derived Data
 
-Giả sử LearnHub lưu lịch sử học để học viên tiếp tục bài. Sau đó nhóm phân tích tạo nhãn “khả năng bỏ học cao”. Nhãn này là **dữ liệu suy luận mới có thể liên quan đến cá nhân** và phục vụ mục đích khác với chỉ hiển thị tiến độ. Thông báo cần được rà soát về mục đích, loại dữ liệu được tạo, người nhận và hệ quả nếu hoạt động có ảnh hưởng đáng kể, không chỉ mô tả các trường người học trực tiếp nhập.
+Suppose LearnHub stores learning history so learners can resume lessons. Later, an analytics team creates a “high dropout risk” label. That label is **new inferred data potentially relating to an individual** and serves a different purpose than showing progress. The notice must be reviewed for purpose, generated data categories, recipients, and impacts if the activity has significant effects—not just describe fields learners typed directly.
 
-## 7. Thời hạn lưu giữ: con số hay tiêu chí?
+## 7. Retention Periods: Fixed Numbers or Criteria?
 
-Thời hạn lưu giữ không luôn là “X ngày sau khi thu”. Có trường hợp thời gian được xác định bằng **một con số cụ thể**, có trường hợp bằng **tiêu chí hoặc mốc sự kiện**, và có thể có ngoại lệ hợp lệ. Điều quan trọng là người đọc hiểu **điều gì quyết định dữ liệu được giữ trong bao lâu**.
+Retention is not always “X days after collection.” Sometimes duration is defined by **a specific number**, sometimes by **criteria or event milestones**, and valid exceptions may exist. What matters is that readers understand **what determines how long data is kept**.
 
-| Kiểu mô tả | Ví dụ cách viết | Điều phải bảo đảm |
+| Description Style | Example Wording | What Must Be Ensured |
 |---|---|---|
-| **Thời hạn cố định** | “Log chẩn đoán được giữ tối đa [thời hạn theo chính sách đã phê duyệt] từ lúc ghi nhận”. | Phải có thời hạn thật, phương pháp xóa và phạm vi áp dụng. |
-| **Theo sự kiện bắt đầu/kết thúc** | “Giữ dữ liệu tiến độ trong thời gian khóa học còn thuộc tài khoản và [khoảng thời gian] sau sự kiện kết thúc được xác định”. | Làm rõ sự kiện nào, cách tính và ngoại lệ. |
-| **Theo vòng đời quan hệ dịch vụ** | “Giữ hồ sơ tài khoản trong thời gian tài khoản hoạt động, sau đó xử lý theo lịch lưu giữ áp dụng cho từng nhóm dữ liệu”. | Không để “sau đó” thành một thời gian vô hạn chưa chốt. |
-| **Theo nghĩa vụ pháp lý phù hợp** | “Một số chứng từ giao dịch được giữ theo nghĩa vụ lưu hồ sơ áp dụng trong [phạm vi và thời hạn cụ thể/tiêu chí được xác nhận]”. | Xác định nghĩa vụ thực tế; tránh viện dẫn mơ hồ mọi luật. |
-| **Theo ngoại lệ có giới hạn** | “Trong trường hợp phát sinh tranh chấp cần lưu chứng cứ hợp lệ, phạm vi dữ liệu liên quan có thể được giữ thêm trong thời gian ngoại lệ còn hiệu lực”. | Có người quyết định, căn cứ, phạm vi và kỳ rà soát ngoại lệ. |
+| **Fixed period** | “Diagnostic logs are kept for up to [approved policy duration] from recording.” | Must have an actual period, deletion method, and scope. |
+| **Start/end event-based** | “Progress data is kept while the course belongs to the account and for [period] after the defined completion event.” | Clarify which event, calculation method, and exceptions. |
+| **Service relationship lifecycle** | “Account records are kept while the account is active, then handled under the retention schedule applicable to each data group.” | Do not leave “then” as an undecided indefinite duration. |
+| **Appropriate legal obligation** | “Certain transaction records are kept under applicable recordkeeping duties for [confirmed specific scope and duration/criteria].” | Identify real obligations; avoid vaguely citing “all laws.” |
+| **Limited exception** | “Where a dispute requires preserving valid evidence, relevant data scope may be kept longer while the exception remains in effect.” | Designated decision maker, basis, scope, and exception review cadence. |
 
-**Không nên viết duy nhất:** “Lưu trong thời gian cần thiết cho mục đích kinh doanh hoặc theo quyết định của chúng tôi”. Câu này hầu như không cho cá nhân hiểu thời gian hay tiêu chí. Nếu không thể công bố một con số chung vì tùy nhóm dữ liệu, hãy mô tả **tiêu chí cụ thể theo nhóm**, các mốc và ngoại lệ có thể áp dụng.
+**Do not write only:** “Retained as long as necessary for business purposes or at our discretion.” That sentence gives individuals almost no understanding of duration or criteria. If one universal number cannot be published because it varies by data category, describe **specific criteria per category**, milestones, and applicable exceptions.
 
-### Tại sao không tự điền một con số “chuẩn”?
+### Why Not Fill In a “Standard” Number?
 
-Hồ sơ thanh toán, hồ sơ tuyển dụng, log an toàn, chứng nhận đào tạo và dữ liệu tiếp thị có thể chịu những mục đích và nghĩa vụ khác nhau. Không có cơ sở để tự khẳng định mọi dữ liệu phải lưu “30 ngày”, “12 tháng” hay “7 năm”. Thời hạn được công bố phải lấy từ **lịch lưu giữ và đánh giá pháp lý/nghiệp vụ đã phê duyệt**, rồi khớp với cấu hình kỹ thuật. Các con số trong ví dụ đào tạo, nếu có, phải được ghi rõ là **giả định**, không phải yêu cầu pháp luật.
+Payment records, recruiting files, security logs, training certificates, and marketing data may carry different purposes and obligations. There is no basis to assert all data must be kept “30 days,” “12 months,” or “7 years.” Published durations must come from **approved retention schedules and legal/business assessments**, then match technical configs. Any numbers in training examples must be labeled **hypothetical**, not legal requirements.
 
-## 8. Mốc bắt đầu, tiêu chí kết thúc và ngoại lệ lưu giữ
+## 8. Start Triggers, End Criteria, and Retention Exceptions
 
-Một quy tắc tốt có thể trả lời:
+A good rule can answer:
 
-1. **Dữ liệu nào?** Ví dụ ticket hỗ trợ, log đăng nhập, tiến độ học, chứng từ giao dịch.
-2. **Giữ vì mục đích gì?** Cung cấp khóa học, chứng minh giao dịch, an toàn thông tin hay mục đích được xác định khác.
-3. **Bắt đầu tính từ khi nào?** Lúc tạo bản ghi, đóng ticket, hoàn tất khóa, kết thúc hợp đồng hoặc mốc đã phê duyệt.
-4. **Kết thúc khi nào?** Theo số ngày/tháng/năm đã quyết định hoặc tiêu chí rõ ràng.
-5. **Có lý do giữ thêm hợp lệ không?** Ví dụ nghĩa vụ hồ sơ hoặc tình huống tranh chấp cụ thể; không phải mọi bản ghi đều được giữ do một ngoại lệ hẹp.
-6. **Khi hết hạn phải làm gì?** Xóa, hủy, ẩn danh phù hợp hoặc thực hiện cách xử lý khác theo luật và chính sách.
-7. **Ai thực thi, ai xác nhận?** Data Owner, đội vận hành, nhà cung cấp và đầu mối quyền riêng tư nếu cần.
+1. **Which data?** E.g., support tickets, login logs, learning progress, transaction records.
+2. **Kept for what purpose?** Course delivery, transaction proof, information security, or another defined purpose.
+3. **When does the clock start?** Record creation, ticket closure, course completion, contract termination, or approved milestone.
+4. **When does it end?** By decided days/months/years or clear criteria.
+5. **Is there a valid reason to retain longer?** E.g., recordkeeping duty or specific dispute; not all records are held because of a narrow exception.
+6. **What happens upon expiry?** Delete, destroy, appropriately anonymize, or take other actions permitted by law and policy.
+7. **Who executes and who verifies?** Data Owner, operations team, vendors, and privacy contact if needed.
 
-### Tránh “retention = từ ngày tạo bản ghi” cho mọi hoạt động
+### Avoiding “Retention = From Record Creation Date” Everywhere
 
-Ví dụ, hệ thống lưu **ticket hỗ trợ** có thể chốt thời hạn tính từ **ngày đóng ticket**, không phải ngày người dùng gửi yêu cầu; hồ sơ **đào tạo** có thể có mốc hoàn tất chương trình; log **sự cố** có thể có quy tắc riêng khi đang điều tra. Nếu thông báo nói “giữ X tháng sau khi kết thúc” thì hệ thống phải xác định được **kết thúc sự kiện gì**, không để đội kỹ thuật tự hiểu mỗi nơi một cách.
+For instance, a system storing **support tickets** might calculate retention from **ticket closure date**, not submission date; **training** records might use program completion; **incident** logs might have special rules during active investigation. If the notice says “kept X months after ending,” the system must define **ending what event**, rather than leaving engineering teams to interpret inconsistently.
 
-### Ngoại lệ cần đúng phạm vi
+### Scoping Exceptions Properly
 
-Một yêu cầu giữ lại chứng từ cho tranh chấp không phải lý do tự động giữ cả lịch sử duyệt bài hoặc quảng cáo. Cần giới hạn **bản ghi liên quan, căn cứ, thời điểm rà soát và quyền truy cập**. Khi ngoại lệ không còn áp dụng, phải đánh giá việc xóa theo quy tắc gốc hoặc quyết định hợp lệ mới.
+A hold on invoices for a dispute is not automatic justification to retain browsing history or advertising profiles. Limit **affected records, basis, review date, and access controls**. When the exception no longer applies, evaluate deletion per the original rule or a new valid decision.
 
-## 9. Ma trận mẫu: mục đích × dữ liệu × thời hạn
+## 9. Sample Matrix: Purpose × Data × Retention
 
-Giả định **LearnHub** là nền tảng học trực tuyến phục vụ người dùng cá nhân (B2C), khách hàng doanh nghiệp (B2B) và nhân viên hỗ trợ. Bảng dưới minh họa **cấu trúc thông báo** và logic quản trị. Các ô **[cần phê duyệt]** là những việc phải hoàn thành trước khi công bố; đây **không phải thông báo hoặc lịch lưu giữ được phê duyệt**.
+Assume **LearnHub** is an online learning platform serving individual consumers (B2C), enterprise clients (B2B), and support staff. The table below illustrates **notice structure** and governance logic. Cells marked **[approval required]** represent items that must be finalized before publication; this is **not an approved notice or retention schedule**.
 
-| Mục đích | Loại dữ liệu có liên quan | Tiêu chí/thời hạn lưu cần công bố sau phê duyệt | Ranh giới và lưu ý |
+| Purpose | Related Data Categories | Retention Criteria/Period to Publish After Approval | Boundaries and Notes |
 |---|---|---|---|
-| **Tạo và duy trì tài khoản** | Email/mã tài khoản, thông tin xác thực và phiên đăng nhập. | Theo thời gian tài khoản hoạt động và quy tắc xử lý sau đóng tài khoản **[cần phê duyệt]**. | Không gộp tiếp thị vào mục đích đăng nhập. |
-| **Ghi tiến độ và cấp chứng nhận** | Mã khóa, bài hoàn thành, điểm/kết quả, chứng nhận. | Theo chương trình học và chính sách hồ sơ tiến độ/chứng nhận **[cần phê duyệt]**. | Phân biệt khóa B2C và khóa do B2B phân công. |
-| **Xử lý mua khóa và hoàn tiền** | Mã đơn, dịch vụ mua, trạng thái thanh toán, dữ liệu chứng từ cần thiết. | Theo nghĩa vụ và nhu cầu giao dịch hợp lệ, với thời hạn cụ thể **[cần phê duyệt]**. | Không tự giữ toàn bộ hồ sơ người học vì nghĩa vụ chứng từ. |
-| **Gửi thông báo dịch vụ** | Email/thiết bị đích, loại thông báo, trạng thái gửi cần thiết. | Theo vòng đời của thông báo và quy tắc log gửi **[cần phê duyệt]**. | Tách thông báo dịch vụ khỏi bản tin quảng cáo. |
-| **Gửi bản tin tùy chọn** | Email, lựa chọn nhận tin, sự kiện đăng ký/rút lựa chọn. | Theo thời gian mục đích còn phù hợp và quy tắc bằng chứng lựa chọn **[cần phê duyệt]**. | Đáp ứng lựa chọn và kênh dừng gửi theo điều kiện xử lý. |
-| **Hỗ trợ người dùng** | Ticket, liên hệ, nội dung phản ánh, tệp đính kèm nếu có. | Tính theo mốc đóng ticket và mục đích hỗ trợ hoặc nghĩa vụ liên quan **[cần phê duyệt]**. | Ticket có thể chứa dữ liệu người thứ ba; giảm và che dữ liệu không cần. |
-| **Bảo vệ tài khoản, điều tra sự cố** | IP, log đăng nhập, thời điểm, mã lỗi, thao tác quản trị cần thiết. | Theo chính sách log an toàn và ngoại lệ điều tra hợp lệ **[cần phê duyệt]**. | Log cũng có thể là dữ liệu cá nhân; hạn chế truy cập. |
-| **Phân tích hiệu năng sản phẩm** | Mã lỗi, phiên bản ứng dụng, dữ liệu sự kiện tối thiểu. | Theo mục đích chẩn đoán và lịch xóa dữ liệu phân tích **[cần phê duyệt]**. | Kiểm tra SDK, cookie, khả năng định danh và bên nhận. |
-| **Cá nhân hóa/gợi ý khóa nếu triển khai** | Khóa đã hoàn thành, sở thích, đầu ra suy luận. | Theo mục đích gợi ý và thời hạn của dữ liệu đầu vào/đầu ra **[cần phê duyệt]**. | Mục đích và rủi ro mới; không mặc định dùng toàn bộ lịch sử. |
-| **Quản lý nhân viên nội bộ** | Tài khoản công việc, log truy cập; hồ sơ HR khi liên quan. | Theo từng nhóm dữ liệu HR/IT và nghĩa vụ áp dụng **[cần phê duyệt]**. | Không gộp log an toàn với đánh giá hiệu suất mà thiếu đánh giá mục đích riêng. |
+| **Create and maintain accounts** | Email/account ID, authentication data, and login sessions. | During active account period and post-closure handling rules **[approval required]**. | Do not bundle marketing into sign-in purpose. |
+| **Record progress and issue certificates** | Course ID, completed lessons, scores/results, certificates. | Per curriculum and progress/certificate record policy **[approval required]**. | Separate B2C courses from B2B-assigned courses. |
+| **Process course purchases and refunds** | Order ID, purchased service, payment status, required billing data. | Per valid transaction duties and needs, with specific duration **[approval required]**. | Do not keep the entire learner profile solely due to billing duties. |
+| **Send service notifications** | Target email/device, notification type, necessary delivery status. | Per notification lifecycle and delivery log rules **[approval required]**. | Separate service notices from promotional newsletters. |
+| **Send optional newsletters** | Email, newsletter preference, opt-in/withdrawal events. | While purpose remains relevant and per choice-evidence rules **[approval required]**. | Honor choices and opt-out channels under processing conditions. |
+| **User support** | Ticket, contact details, inquiry content, attachments if any. | Calculated from ticket closure milestone and support/related obligations **[approval required]**. | Tickets may contain third-party data; minimize and redact unnecessary data. |
+| **Account security, incident investigation** | IP, login logs, timestamps, error codes, necessary admin actions. | Per security log policy and valid investigation exceptions **[approval required]**. | Logs can also be personal data; restrict access. |
+| **Product performance analytics** | Error codes, app version, minimal event data. | Per diagnostic purpose and analytics deletion schedule **[approval required]**. | Check SDKs, cookies, identifiability, and recipients. |
+| **Course personalization/recommendations if deployed** | Completed courses, preferences, inferred outputs. | Per recommendation purpose and input/output retention **[approval required]**. | New purpose and risk; do not assume using all history by default. |
+| **Internal employee management** | Work accounts, access logs; HR records where relevant. | Per each HR/IT data group and applicable duties **[approval required]**. | Do not repurpose security logs for performance reviews without separate purpose assessment. |
 
-### Đọc một dòng ma trận như thế nào?
+### How to Read a Row of the Matrix?
 
-Với dòng **Hỗ trợ người dùng**:
+For the **User support** row:
 
-- **Mục đích:** tiếp nhận và giải quyết yêu cầu hỗ trợ.
-- **Dữ liệu:** liên hệ, nội dung ticket, log liên quan; không tự thu toàn bộ hồ sơ học viên nếu không cần.
-- **Lưu giữ:** phải xác định mốc đóng ticket, thời hạn/căn cứ giữ sau đó và cách xử lý tệp đính kèm.
-- **Bên nhận:** dịch vụ ticket/nhân viên hỗ trợ có quyền theo nhiệm vụ.
-- **Hành động kết thúc:** xóa hoặc xử lý theo chính sách đã phê duyệt, có kiểm soát đối với bản sao ở nhà cung cấp.
+- **Purpose:** receive and resolve support inquiries.
+- **Data:** contact details, ticket content, relevant logs; do not pull the full learner profile unnecessarily.
+- **Retention:** must define ticket closure milestone, post-closure duration/basis, and attachment handling.
+- **Recipients:** ticketing service / support staff authorized by role.
+- **End-of-life action:** delete or handle per approved policy, including controls over copies at vendors.
 
-Đó là cách liên kết ba nội dung vào một **quyết định thực thi được**, thay vì chỉ liệt kê rời rạc trong thông báo.
+This connects all three elements into an **actionable decision**, rather than scattered bullet points in a notice.
 
-## 10. Viết bằng ngôn ngữ dễ hiểu, có nhiều lớp thông tin
+## 10. Writing in Plain Language With Layered Information
 
-Thông báo đủ nội dung chưa chắc đã dễ đọc. Người dùng thường cần một câu trả lời ngắn đúng lúc, và khả năng xem chi tiết khi muốn.
+A notice with complete content is not necessarily readable. Users often need a short answer at the right moment, plus the ability to view details when desired.
 
-### Cấu trúc nhiều lớp (layered privacy notice)
+### Layered Privacy Notice Structure
 
-**Lớp 1 — tại điểm thu thập:** nêu mục đích trực tiếp, nhóm dữ liệu và điểm quan trọng về lựa chọn hoặc thời hạn khi thích hợp.
+**Layer 1 — at point of collection:** states immediate purpose, data categories, and key points on choices or retention where appropriate.
 
-**Lớp 2 — bảng minh bạch theo hoạt động:** giải thích mục đích, dữ liệu, nguồn, bên nhận, thời hạn/tiêu chí và quyền/lựa chọn tương ứng.
+**Layer 2 — activity transparency table:** explains purpose, data, source, recipients, duration/criteria, and corresponding rights/choices.
 
-**Lớp 3 — thông báo đầy đủ:** bao gồm danh tính và liên hệ bên liên quan, căn cứ xử lý, thông tin chuyển dữ liệu, quyền, cơ chế khiếu nại hay nội dung khác theo quy định áp dụng.
+**Layer 3 — full notice:** includes identities and contacts of relevant parties, processing bases, data transfer info, rights, complaint mechanisms, or other disclosures required under applicable rules.
 
-Một lớp ngắn **không được mâu thuẫn** với thông tin ở lớp dài. Cũng không nên giấu chi tiết quan trọng quá sâu để người dùng không thể biết trước khi quyết định.
+A short layer **must not contradict** the longer layer. Nor should critical details be buried so deep that users cannot learn them before deciding.
 
-### Ví dụ tại màn hình lưu tiến độ
+### Example on the Progress Saving Screen
 
-> Chúng tôi lưu bài học gần nhất và tiến độ hoàn thành để bạn tiếp tục khóa học khi quay lại tài khoản. Xem [Thông tin về dữ liệu và thời gian lưu] để biết loại dữ liệu, thời hạn hoặc tiêu chí lưu, bên nhận và quyền của bạn.
+> We save your most recent lesson and completion progress so you can continue your course when returning to your account. View [Data and Retention Information] for data categories, retention periods or criteria, recipients, and your rights.
 
-Chỉ dùng mẫu nếu chức năng thực tế đúng như mô tả và liên kết dẫn đến **thông tin đã được hoàn thiện**. Một nút “Xem chi tiết” không thể cứu một thông báo dài thiếu thời hạn hoặc dữ liệu đang xử lý.
+Use this sample only if actual behavior matches the description and the link leads to **completed disclosures**. A “Learn more” button cannot rescue a long notice missing retention periods or actual data processed.
 
-### Ví dụ tại biểu mẫu hỗ trợ
+### Example on a Support Form
 
-> Chúng tôi dùng địa chỉ liên hệ, nội dung yêu cầu và thông tin kỹ thuật bạn gửi để xử lý sự cố. Vui lòng không gửi thông tin nhạy cảm không cần thiết. Hồ sơ hỗ trợ được giữ theo [thời hạn và mốc đã được phê duyệt, trình bày rõ tại đây] và có thể được xử lý bởi đơn vị cung cấp công cụ hỗ trợ theo điều kiện áp dụng.
+> We use the contact address, inquiry details, and technical information you submit to resolve issues. Please avoid sending unnecessary sensitive information. Support records are kept per [approved retention period and milestone, stated clearly here] and may be processed by our support tool provider under applicable conditions.
 
-Mẫu minh họa phải được **điền thông tin thực**, không công bố nguyên văn dấu ngoặc vuông. Cần cân nhắc nếu ticket có dữ liệu người khác, dữ liệu nhạy cảm hoặc nghĩa vụ lưu riêng.
+Illustrative samples must be **filled with real information**, never published with square brackets verbatim. Consider whether tickets may contain third-party data, sensitive data, or separate retention obligations.
 
-## 11. Ví dụ một bảng thông báo dễ hiểu với các mục đã chốt
+## 11. Example of a Readable Notice Table With Finalized Items
 
-Một cấu trúc có thể đưa vào trang quyền riêng tư khi doanh nghiệp đã xác định nội dung thực tế:
+A structure suitable for a privacy page once the organization has verified actual facts:
 
-| Chúng tôi làm gì? | Chúng tôi dùng thông tin nào? | Giữ trong bao lâu? |
+| What Do We Do? | What Information Do We Use? | How Long Do We Keep It? |
 |---|---|---|
-| **Giúp bạn tiếp tục bài đang học.** | Mã tài khoản, khóa và bài học gần nhất, trạng thái hoàn thành. | Trong thời gian [khoảng/tiêu chí đã được phê duyệt], tính từ [mốc], sau đó xử lý theo [quy tắc đã xác định]. |
-| **Xử lý đơn hàng và hoàn tiền.** | Thông tin đơn hàng, dịch vụ đã mua, chứng từ và trạng thái thanh toán cần thiết. | Theo [nghĩa vụ/tiêu chí và thời hạn thực tế], có thể khác thời hạn của tài khoản học. |
-| **Giải quyết yêu cầu hỗ trợ.** | Thông tin liên hệ, nội dung ticket và dữ liệu chẩn đoán cần thiết. | [Khoảng thời gian] sau [mốc đóng ticket] trừ trường hợp có lý do lưu hợp lệ được nêu rõ. |
+| **Help you continue your current lesson.** | Account ID, course and last lesson, completion status. | For [approved period/criteria], starting from [milestone], then handled per [defined rule]. |
+| **Process orders and refunds.** | Order details, purchased services, necessary billing records and payment status. | Per [actual obligation/criteria and period], which may differ from learning account retention. |
+| **Resolve support requests.** | Contact info, ticket content, and necessary diagnostic data. | [Duration] after [ticket closure milestone] unless a clearly stated valid retention ground applies. |
 
-Các chỗ đặt trong **ngoặc vuông** là dữ liệu bắt buộc phải xác định trong quy trình triển khai. Bảng này chỉ là **mẫu biên tập**, không dùng làm privacy notice xuất bản khi vẫn còn placeholder.
+Items in **square brackets** are mandatory data to determine during implementation. This table is only an **editorial template**; do not use it as a published privacy notice while placeholders remain.
 
-### Khi không thể nêu một ngày xóa cố định
+### When a Fixed Deletion Date Cannot Be Stated
 
-Có thể công bố **tiêu chí đủ rõ** thay vì một ngày cụ thể, ví dụ “trong thời gian tài khoản đang hoạt động và [khoảng thời gian xác định] sau khi đóng, trừ các thông tin giao dịch phải lưu theo nghĩa vụ liên quan”. Tuy nhiên, nếu câu vẫn chỉ là “giữ miễn là cần”, người đọc chưa có cơ sở biết *cần do điều kiện nào*.
+One can publish **sufficiently clear criteria** instead of a single date, e.g., “while your account is active and for [defined period] after closure, except transaction records required to be retained under relevant obligations.” However, if the sentence only says “kept as long as needed,” readers have no basis to know *needed by what condition*.
 
-## 12. Quy tắc lưu giữ trong hệ thống: dữ liệu gốc, bản sao và backup
+## 12. System Retention Rules: Primary Data, Copies, and Backups
 
-Thông báo có thể trình bày ở cấp nhóm dữ liệu nhưng quy trình vận hành phải đủ khả năng thực hiện tại **các nơi dữ liệu tồn tại**.
+A notice may present information at the data-category level, yet operational processes must execute wherever **data exists**.
 
-~~~mermaid
+~~~~mermaid
 flowchart TD
-    A["Mục đích và loại dữ liệu trong privacy notice"] --> B["Retention rule được phê duyệt"]
-    B --> C["Hệ thống chính"]
-    B --> D["Kho phân tích / dữ liệu dẫn xuất"]
-    B --> E["Cache, search index, file xuất"]
-    B --> F["Đối tác / nhà cung cấp"]
-    B --> G["Backup và quy trình khôi phục"]
-    C --> H["Thực thi và đối soát kết quả"]
+    A["Purposes and data categories in privacy notice"] --> B["Approved retention rule"]
+    B --> C["Primary system"]
+    B --> D["Analytics store / derived data"]
+    B --> E["Caches, search indexes, exported files"]
+    B --> F["Partners / vendors"]
+    B --> G["Backups and recovery workflow"]
+    C --> H["Execute and reconcile results"]
     D --> H
     E --> H
     F --> H
     G --> H
-    H --> I{"Đủ bằng chứng trong phạm vi?"}
-    I -->|"Có"| J["Xác nhận trạng thái theo đúng phạm vi"]
-    I -->|"Chưa"| K["Theo dõi lỗi, ngoại lệ và bản sao còn chờ"]
-~~~
+    H --> I{"Sufficient evidence within scope?"}
+    I -->|"Yes"| J["Confirm status within proper scope"]
+    I -->|"No"| K["Track failures, exceptions, and pending copies"]
+~~~~
 
-### Những khác biệt cần diễn đạt chính xác
+### Distinctions Requiring Accurate Wording
 
-- **Xóa khỏi giao diện:** người dùng không còn thấy dữ liệu nhưng dữ liệu có thể vẫn tồn tại ở backend.
-- **Ẩn hoặc vô hiệu hóa tài khoản:** kiểm soát khả năng truy cập, chưa chắc xóa dữ liệu gốc.
-- **Xóa logic (soft delete):** đánh dấu bản ghi không còn hoạt động, nhưng nội dung có thể vẫn lưu trong cơ sở dữ liệu.
-- **Xóa dữ liệu có thể định danh:** xử lý bản ghi theo phương thức phù hợp; cần xác định phạm vi các bản sao và bằng chứng.
-- **Ẩn danh:** cần đánh giá khả năng tái nhận diện; giả danh hoặc bỏ tên không tự tạo ra ẩn danh thực sự.
-- **Backup:** thường có chu kỳ hết hạn riêng và có nguy cơ tái xuất hiện dữ liệu sau khi khôi phục; cần quy trình bảo vệ, giới hạn sử dụng và tái áp quyết định xóa nếu phù hợp.
+- **Removed from UI:** users no longer see the data, yet it may still persist in the backend.
+- **Hidden or deactivated account:** restricts access, does not necessarily delete source data.
+- **Soft delete:** marks a record inactive, while content may remain in the database.
+- **Deleting identifiable data:** handles records via an appropriate method; scope of copies and evidence must be defined.
+- **Anonymization:** requires evaluating re-identification risk; pseudonymizing or stripping names does not automatically achieve true anonymization.
+- **Backups:** usually have their own expiry cycle and risk reintroducing deleted data upon restore; require protection controls, restricted use, and re-applying deletion decisions where appropriate.
 
-Đừng viết “chúng tôi xóa ngay mọi thông tin khi bạn đóng tài khoản” nếu doanh nghiệp chưa xử lý được dữ liệu trong hóa đơn, log hợp lệ, kho BI, nhà cung cấp hoặc backup. Ngược lại, không nên dùng thực tế có backup để tuyên bố được phép giữ mọi dữ liệu vô thời hạn.
+Do not write “we immediately delete all information when you close your account” if the organization has not addressed invoices, valid logs, BI stores, vendors, or backups. Conversely, do not use the existence of backups as an excuse to claim indefinite retention of all data.
 
-## 13. Mẫu metadata để kết nối thông báo với lịch lưu
+## 13. Metadata Template Linking Notices to Retention Schedules
 
-Một hồ sơ nội bộ có thể giúp đội Privacy, Legal, Product và Engineering thống nhất nội dung công bố. Đây là **mẫu minh họa**, không phải một thời hạn hoặc cơ sở xử lý đã được xác nhận.
+An internal record helps Privacy, Legal, Product, and Engineering align public disclosures. This is an **illustrative sample**, not a confirmed retention period or processing basis.
 
 ~~~yaml
 notice_activity_id: PN-LEARN-02
@@ -281,8 +281,8 @@ subject_group: registered_learners
 purpose:
   name: resume_learning
   public_description: >
-    Luu bai hoc gan nhat va tien do hoan thanh de nguoi hoc
-    tiep tuc khoa dang tham gia khi dang nhap lai.
+    Save the most recent lesson and completion progress so learners
+    can resume their enrolled course when logging back in.
 data_categories:
   - learner_reference
   - course_reference
@@ -310,199 +310,199 @@ review_trigger:
   - retention_change
 ~~~
 
-Thông tin trong hồ sơ **không được công bố khi còn trạng thái nháp**. Trước khi dùng, cần hoàn thiện mô tả công khai, căn cứ và điều kiện áp dụng, thời hạn/tiêu chí, bên nhận và quy trình quyền của chủ thể. Mã tham chiếu học viên cũng có thể là dữ liệu cá nhân nếu truy ra được người cụ thể.
+Information in this record **must not be published while in draft status**. Before use, finalize the public description, applicable basis and conditions, duration/criteria, recipients, and data subject rights workflow. A learner reference code can still be personal data if it traces back to a specific person.
 
-### Vì sao cần phiên bản?
+### Why Is Versioning Needed?
 
-Giả sử tháng 1 nền tảng chỉ lưu trạng thái bài gần nhất, đến tháng 5 bổ sung điểm suy luận “khả năng bỏ học” gửi quản lý doanh nghiệp. Nếu thông báo không có phiên bản và mã mục đích, đội kiểm toán không biết người dùng từng được thông tin điều gì trước khi công cụ mới hoạt động. Phiên bản cần gắn với **nội dung thật đã công bố**, thời điểm có hiệu lực, phạm vi người dùng và thay đổi được phê duyệt.
+Suppose in January the platform stores only last-lesson status, and in May adds an inferred “dropout risk” score sent to enterprise managers. Without notice versions and purpose IDs, auditors cannot tell what users were told before the new tool went live. Versions must tie to **actual published content**, effective timestamps, user scope, and approved changes.
 
-## 14. Gắn thông báo với cơ sở xử lý và bên nhận mà không làm loãng trọng tâm
+## 14. Connecting Notices to Processing Bases and Recipients Without Diluting Focus
 
-Ba nội dung trong tên bài **không đứng một mình**. Người đọc thường cần biết thêm **tổ chức nào xử lý, vì sao được phép, ai nhận dữ liệu và họ có thể làm gì**.
+The three elements in this lesson’s title **do not stand alone**. Readers also often need to know **which organization processes, why it is permitted, who receives data, and what they can do**.
 
-| Câu hỏi | Ví dụ cần giải thích | Lưu ý |
+| Question | Example Needing Explanation | Notes |
 |---|---|---|
-| **Ai quyết định mục đích?** | Nền tảng LearnHub, khách hàng doanh nghiệp hoặc các bên khác tùy hoạt động. | Vai trò controller/processor không thể suy ra chỉ từ tên hợp đồng. |
-| **Căn cứ xử lý là gì?** | Căn cứ phù hợp được xác định theo chế độ pháp luật áp dụng. | Đồng ý chỉ là một cơ chế có thể có, không mặc định cho tất cả dữ liệu. |
-| **Ai nhận dữ liệu?** | Nhân viên hỗ trợ được phân quyền, nhà cung cấp email/ticket, quản trị viên B2B trong phạm vi được xác định. | Không phải đối tác nào cũng được dùng dữ liệu cho mục đích riêng. |
-| **Có chuyển dữ liệu ra ngoài nơi xử lý ban đầu không?** | Dịch vụ đám mây hoặc bên xử lý ở nơi khác nếu có. | Cần xác định yêu cầu chuyển dữ liệu và công bố phù hợp nếu luật áp dụng. |
-| **Quyền của cá nhân?** | Được thông tin, truy cập, chỉnh sửa, xóa, phản đối, rút đồng ý hoặc các quyền tương ứng theo luật. | Điều kiện, ngoại lệ và thời hạn xử lý có thể khác nhau. |
+| **Who decides the purpose?** | LearnHub platform, enterprise clients, or other parties depending on activity. | Controller/processor roles cannot be inferred solely from contract titles. |
+| **What is the processing basis?** | Appropriate basis determined under the applicable legal regime. | Consent is only one possible mechanism, not the default for all data. |
+| **Who receives the data?** | Authorized support staff, email/ticket providers, B2B admins within defined scope. | Not every partner may use data for its own purposes. |
+| **Is data transferred outside the initial processing location?** | Cloud services or processors elsewhere if applicable. | Determine transfer requirements and appropriate disclosures if required by law. |
+| **Individual rights?** | Be informed, access, correct, delete, object, withdraw consent, or corresponding statutory rights. | Conditions, exceptions, and handling timelines may vary. |
 
-**Ví dụ B2B:** doanh nghiệp A phân công nhân viên học khóa bảo mật. Dữ liệu tiến độ của nhân viên có thể được xử lý trong chương trình A, nhưng khóa cá nhân do nhân viên tự mua không tự trở thành dữ liệu được phép xuất cho quản trị viên A. Thông báo và hệ thống phải cùng phân biệt **mục đích, nhóm dữ liệu, bên nhận và phạm vi liên kết danh tính**.
+**B2B Example:** Company A assigns employees a security course. Employee progress data may be processed within Program A, yet personal courses an employee bought independently do not automatically become exportable to Company A’s admins. Both the notice and the system must distinguish **purpose, data group, recipient, and identity-linkage scope**.
 
-## 15. Quyền của chủ thể và lời hứa về thời gian lưu
+## 15. Data Subject Rights and Retention Promises
 
-Một thông báo giải thích thời hạn không có nghĩa người dùng mất mọi quyền trước thời hạn đó. Tùy luật áp dụng, người dùng có thể yêu cầu truy cập, chỉnh sửa, xóa, hạn chế hoặc phản đối một số hoạt động và rút đồng ý cho mục đích tương ứng.
+A notice explaining a retention period does not mean users lose all rights before that period ends. Depending on applicable law, users may request access, correction, deletion, restriction, or objection to certain activities and withdraw consent for corresponding purposes.
 
-### Minh họa những yêu cầu khác nhau
+### Illustrating Different Requests
 
-| Yêu cầu | Cách dùng bảng mục đích–dữ liệu–lưu giữ | Điều không nên làm |
+| Request | Using the Purpose–Data–Retention Table | What Not to Do |
 |---|---|---|
-| **“Cho tôi xem dữ liệu của mình.”** | Tra hoạt động, loại dữ liệu, nguồn và hệ thống giữ để xác định phạm vi yêu cầu. | Chỉ xuất bảng tài khoản, bỏ sót ticket và dữ liệu suy luận khi thuộc phạm vi. |
-| **“Thông tin liên hệ sai.”** | Xác định nguồn dữ liệu và các bản sao đang dùng cho mục đích liên lạc. | Chỉ sửa màn hình nhưng để nhà cung cấp gửi thư còn địa chỉ cũ. |
-| **“Tôi không muốn nhận quảng cáo nữa.”** | Tìm mục đích tiếp thị, trạng thái lựa chọn và các bên nhận. | Xóa nhầm hồ sơ giao dịch thuộc mục đích khác có căn cứ giữ phù hợp. |
-| **“Tôi muốn xóa dữ liệu.”** | Xem từng dòng về mục đích, thời hạn, ngoại lệ và hệ thống liên quan. | Hứa xóa mọi dữ liệu ngay trước khi kiểm tra nghĩa vụ giữ hợp lệ. |
-| **“Vì sao vẫn còn hóa đơn sau khi đóng tài khoản?”** | Giải thích nhóm dữ liệu và tiêu chí lưu chứng từ đã được xác định. | Dùng câu “theo chính sách nội bộ” để né giải thích căn cứ và thời hạn thực tế. |
+| **“Show me my data.”** | Look up activities, data types, sources, and storing systems to determine request scope. | Export only the account table, omitting tickets and inferred data when in scope. |
+| **“My contact info is wrong.”** | Identify data source and copies used for communication purposes. | Update only the UI while leaving an old address at the mail provider. |
+| **“I no longer want marketing.”** | Locate marketing purpose, preference state, and recipients. | Mistakenly delete transaction records belonging to another purpose with valid retention grounds. |
+| **“I want my data deleted.”** | Inspect each row for purpose, duration, exceptions, and related systems. | Promise immediate deletion of everything before checking valid retention duties. |
+| **“Why do invoices remain after closing my account?”** | Explain the data category and defined billing retention criteria. | Use “per internal policy” to dodge explaining the real basis and period. |
 
-Một số dữ liệu có thể được giữ tiếp theo **căn cứ hoặc nghĩa vụ độc lập thực sự**. Việc giữ lại đó cần có phạm vi, mục đích, thời hạn và biện pháp hạn chế; không nên biến ngoại lệ thành lý do chung để không xóa các bản ghi không liên quan.
+Certain data may be retained under a **genuinely independent ground or obligation**. Such retention must have defined scope, purpose, duration, and restriction controls; never turn an exception into a blanket excuse not to delete unrelated records.
 
-## 16. Thông báo đúng thời điểm và cách xử lý thu thập gián tiếp
+## 16. Timely Notice and Handling Indirect Collection
 
-Một trang thông báo hoàn chỉnh nhưng không được người dùng tìm thấy ở thời điểm thích hợp có thể không đạt mục tiêu minh bạch.
+A complete notice page that users fail to encounter at the appropriate moment may fail transparency goals.
 
-~~~mermaid
+~~~~mermaid
 flowchart TD
-    A["Đề xuất thu thập/xử lý dữ liệu"] --> B["Xác định mục đích, loại dữ liệu, nguồn"]
-    B --> C["Xác định căn cứ, người nhận và lưu giữ"]
-    C --> D["Viết thông báo rõ ràng, đúng bối cảnh"]
-    D --> E["Cung cấp ở thời điểm theo yêu cầu áp dụng"]
-    E --> F["Triển khai và kiểm thử hành vi thực tế"]
-    F --> G{"Thay đổi mục đích, dữ liệu, thời hạn, bên nhận?"}
-    G -->|"Có"| H["Đánh giá lại và cập nhật thông báo/quy trình"]
+    A["Proposed data collection/processing"] --> B["Identify purpose, data types, source"]
+    B --> C["Determine basis, recipients, and retention"]
+    C --> D["Draft clear, contextual notice"]
+    D --> E["Deliver at timing required by rules"]
+    E --> F["Deploy and test actual behavior"]
+    F --> G{"Change in purpose, data, retention, recipients?"}
+    G -->|"Yes"| H["Re-assess and update notice/process"]
     H --> C
-    G -->|"Không"| I["Duy trì rà soát định kỳ và xử lý quyền"]
-~~~
+    G -->|"No"| I["Maintain periodic review and rights handling"]
+~~~~
 
-**Thu thập trực tiếp:** thường có điểm tương tác rõ như biểu mẫu tài khoản, ticket, màn hình chọn nhận tin. Nên cung cấp thông tin tại nơi người dùng chuẩn bị gửi dữ liệu và liên kết đến phần chi tiết.
+**Direct collection:** usually has clear touchpoints like account forms, tickets, or newsletter opt-in screens. Provide information where users are about to submit data and link to detailed sections.
 
-**Thu thập gián tiếp:** có thể đến từ khách hàng doanh nghiệp, đối tác xác thực, người mời học hoặc mô hình suy luận. Phải kiểm tra bên nào có trách nhiệm cung cấp thông tin, khi nào, liệu có ngoại lệ và các điều kiện cụ thể theo luật áp dụng. Không được mặc định “người dùng không trực tiếp nhập nên không cần thông báo”.
+**Indirect collection:** may come from enterprise clients, identity partners, course inviters, or inference models. Check which party bears notice obligations, when, whether exceptions exist, and specific conditions under applicable law. Never assume “users didn’t type it directly, so no notice is required.”
 
-**Thay đổi đáng kể:** khi thêm dữ liệu GPS, tạo điểm dự đoán hoặc chia sẻ cho đối tác có mục đích mới, cần đánh giá liệu thông báo cũ còn đúng và điều kiện thông báo/lựa chọn trước khi xử lý được đáp ứng hay không. **Cập nhật âm thầm văn bản sau khi đã xử lý không tự hợp thức hóa cách dùng trước đó**.
+**Material changes:** when adding GPS data, generating predicted scores, or sharing with partners for a new purpose, evaluate whether the old notice remains accurate and whether prior notice/choice conditions are met. **Silently editing text after processing has begun does not legitimize prior use.**
 
-## 17. Áp dụng Privacy by Design cho ba thành phần của thông báo
+## 17. Applying Privacy by Design to the Three Notice Components
 
-Một thông báo không nên được viết chỉ sau khi tính năng đã chạy. Từ lúc thiết kế, nhóm Product và Engineering có thể đặt các điều kiện:
+A notice should not be written only after a feature is already running. From design time, Product and Engineering can set gates:
 
-| Điểm thiết kế | Câu hỏi | Kiểm soát đề xuất |
+| Design Point | Question | Recommended Control |
 |---|---|---|
-| **Biểu mẫu** | Trường nào bắt buộc, vì sao? | Thu tối thiểu, giải thích ngay tại trường quan trọng, tránh trường mặc định không cần. |
-| **API response** | Có trả dữ liệu không thuộc mục đích màn hình? | DTO/view theo quyền và mục đích; kiểm tra payload thực tế. |
-| **Event và SDK** | Có thu clickstream, IP, cookie hay mã thiết bị mà thông báo chưa đề cập? | Data contract, kiểm tra tracker và nguồn dữ liệu. |
-| **Warehouse và AI** | Có tạo dữ liệu dẫn xuất hoặc hồ sơ hành vi mới? | Hồ sơ mục đích riêng, rà soát tính cần thiết, đầu ra và người nhận. |
-| **Đối tác** | Có chuyển dữ liệu/thêm nhà thầu phụ hoặc dùng cho mục đích độc lập? | Rà soát vai trò, hợp đồng, thông báo và kiểm soát việc chia sẻ. |
-| **Retention job** | Có xác định thời hạn, trigger và hành động khi đến hạn? | Lịch lưu giữ liên kết với bảng dữ liệu và hệ thống downstream. |
-| **DSAR/quyền cá nhân** | Có tìm được dữ liệu và bản sao thuộc từng mục đích không? | Data inventory, lineage, workflow xóa và đối soát. |
+| **Forms** | Which fields are mandatory, and why? | Collect minimum, explain right beside key fields, avoid unnecessary pre-checked defaults. |
+| **API responses** | Does it return data outside the screen’s purpose? | DTOs/views scoped by permission and purpose; inspect actual payloads. |
+| **Events and SDKs** | Are clickstreams, IPs, cookies, or device IDs collected without notice coverage? | Data contracts, tracker audits, and source inventories. |
+| **Warehouse and AI** | Are new derived data or behavioral profiles created? | Separate purpose record, review necessity, outputs, and recipients. |
+| **Partners** | Are transfers/subprocessors added or data used for independent purposes? | Review roles, contracts, notices, and sharing controls. |
+| **Retention jobs** | Are durations, triggers, and expiry actions defined? | Retention schedules linked to data tables and downstream systems. |
+| **DSAR / individual rights** | Can data and copies belonging to each purpose be located? | Data inventory, lineage, deletion workflows, and reconciliation. |
 
-### Quy tắc kiểm tra trước phát hành
+### Pre-Release Gate Rules
 
-Một tính năng có thể bị chặn khi:
+A feature can be blocked when:
 
-- Chưa xác định **mục đích cụ thể** của một nhóm dữ liệu mới.
-- API/event chứa trường dữ liệu chưa được đánh giá **cần thiết và minh bạch**.
-- Chưa có **thời hạn/tiêu chí lưu** hoặc Owner chịu trách nhiệm xác định.
-- Thông báo nói không chia sẻ dữ liệu nhưng luồng mới gửi sang nhà cung cấp.
-- Chính sách hứa xóa dữ liệu nhưng không có đường thực thi hoặc xử lý ngoại lệ.
+- No **specific purpose** is defined for a new data group.
+- APIs/events contain fields not evaluated for **necessity and transparency**.
+- No **retention period/criteria** or accountable Owner is defined.
+- The notice says data is not shared while a new flow sends it to a provider.
+- The policy promises deletion without an execution path or exception handling.
 
-Đây là các điểm dừng có thể được tích hợp vào review thiết kế, pull request schema, kiểm thử và phê duyệt nhà cung cấp, tùy mức rủi ro.
+These checkpoints can be integrated into design reviews, schema pull requests, testing, and vendor approvals depending on risk level.
 
-## 18. Tình huống thực hành: cải thiện thông báo của LearnHub
+## 18. Practice Case: Improving LearnHub’s Notice
 
-**Hiện trạng:** LearnHub công bố:
+**Current state:** LearnHub publishes:
 
-> “Chúng tôi có thể thu thập mọi thông tin liên quan tới bạn để vận hành và phát triển dịch vụ. Dữ liệu được lưu cho đến khi không còn cần thiết và có thể được chia sẻ với đối tác.”
+> “We may collect all information relating to you to operate and develop our services. Data is stored until no longer needed and may be shared with partners.”
 
-Trên thực tế, hệ thống có:
+In reality, the system has:
 
-- Tài khoản và hồ sơ thanh toán.
-- Tiến độ và điểm học viên.
-- Nhật ký truy cập, dữ liệu lỗi và SDK phân tích.
-- Tệp hỗ trợ do người dùng tải lên, đôi khi có thông tin người khác.
-- Bản sao tiến độ trong BI và hệ thống báo cáo khách hàng doanh nghiệp.
-- Một tính năng AI dự kiến dự đoán nguy cơ bỏ học.
+- Accounts and billing records.
+- Learner progress and scores.
+- Access logs, error data, and analytics SDKs.
+- User-uploaded support files, sometimes containing third-party info.
+- Copies of progress in BI and enterprise client reporting systems.
+- A planned AI feature predicting dropout risk.
 
-### Bước 1 — Phân rã thành hoạt động
+### Step 1 — Decompose Into Activities
 
-Thay vì một mô tả “vận hành và phát triển”, chia thành các nhóm: đăng nhập; ghi tiến độ; xử lý giao dịch; hỗ trợ; an toàn thông tin; phân tích hiệu năng; báo cáo đào tạo B2B; gợi ý/dự đoán nếu triển khai.
+Instead of one “operate and develop” description, split into groups: sign-in; recording progress; transaction processing; support; information security; performance analytics; B2B training reports; recommendations/predictions if deployed.
 
-### Bước 2 — Ánh xạ dữ liệu, nguồn và bên nhận
+### Step 2 — Map Data, Sources, and Recipients
 
-Với từng nhóm, liệt kê trường thực sự cần, nguồn và nơi nhận. Ví dụ báo cáo B2B có thể chỉ bao gồm học viên thuộc chương trình doanh nghiệp được ủy quyền; không tự đưa lịch sử khóa tự mua của cùng người vào báo cáo. Dữ liệu AI suy luận phải được liệt kê như **đầu ra**, không chỉ thông tin học viên trực tiếp nhập.
+For each group, list truly necessary fields, sources, and destinations. For example, B2B reports may include only learners belonging to authorized enterprise programs; never automatically pull the same person’s self-purchased course history into B2B reports. AI-inferred data must be listed as **outputs**, not just information learners entered directly.
 
-### Bước 3 — Hoàn thiện lịch lưu giữ
+### Step 3 — Finalize the Retention Schedule
 
-Owner của mỗi hoạt động phải xác định **quy tắc đã phê duyệt**: mốc bắt đầu, thời hạn/tiêu chí, căn cứ ngoại lệ, các bản sao và hành động khi hết hạn. Không thể công bố lời hứa xóa “sau khi đóng tài khoản” khi vẫn thiếu phương án với BI hoặc tệp hỗ trợ.
+Each activity’s Owner must determine **approved rules**: start trigger, duration/criteria, exception grounds, copies, and expiry actions. Promises to delete “upon closing account” cannot be published while BI or support files lack a handling plan.
 
-### Bước 4 — Viết lại theo câu hỏi người dùng
+### Step 4 — Rewrite Around User Questions
 
-| Người dùng hỏi | Trả lời cần có trong thông báo |
+| User Question | Answer Needed in the Notice |
 |---|---|
-| “Vì sao cần email?” | Đăng nhập và liên lạc dịch vụ; mục đích tiếp thị nếu có phải được mô tả riêng. |
-| “Doanh nghiệp của tôi xem được gì?” | Nhóm dữ liệu báo cáo, mục đích, phạm vi chương trình, vai trò và người nhận được xác định. |
-| “Ứng dụng thu dữ liệu kỹ thuật gì?” | Các loại sự kiện/log/định danh liên quan, mục đích an toàn hoặc phân tích và bên nhận. |
-| “Dữ liệu điểm học được giữ bao lâu?” | Thời hạn hoặc tiêu chí đã phê duyệt gắn với chương trình, các ngoại lệ và cách xử lý khi hết hạn. |
-| “Đóng tài khoản rồi thì dữ liệu đâu?” | Phân biệt xóa tài khoản, dữ liệu giao dịch có nghĩa vụ giữ, bản sao và thời hạn xử lý phù hợp. |
-| “AI có đánh giá tôi không?” | Mục đích suy luận, dữ liệu đầu vào/đầu ra, người nhận, tác động và quyền/lựa chọn tương ứng nếu tính năng được triển khai. |
+| “Why do you need my email?” | Sign-in and service communications; marketing purposes, if any, must be described separately. |
+| “What can my employer see?” | Reported data categories, purposes, program scope, roles, and defined recipients. |
+| “What technical data does the app collect?” | Relevant event/log/identifier types, security or analytics purposes, and recipients. |
+| “How long are my learning scores kept?” | Approved duration or criteria tied to the program, exceptions, and handling upon expiry. |
+| “Where does my data go after I close my account?” | Distinguish account deletion, transaction data subject to retention duties, copies, and appropriate handling timeframes. |
+| “Does AI evaluate me?” | Inference purpose, input/output data, recipients, impacts, and corresponding rights/choices if the feature is deployed. |
 
-### Bước 5 — Kiểm thử bằng hệ thống thực
+### Step 5 — Verify Against the Live System
 
-- Kiểm tra request/response và event để xác nhận trường dữ liệu.
-- Xem quyền của quản trị viên B2B, nhân viên hỗ trợ và bên nhận.
-- So sánh retention schedule với job dọn dữ liệu, TTL cache và đối tác.
-- Kiểm tra tình huống người dùng yêu cầu truy cập, sửa, rút đồng ý hoặc xóa.
-- Đối chiếu thông báo được hiển thị tại điểm thu thập và phiên bản công bố.
+- Inspect requests/responses and events to verify data fields.
+- Check permissions of B2B admins, support staff, and recipients.
+- Compare retention schedule against cleanup jobs, cache TTLs, and vendors.
+- Test scenarios where users request access, correction, consent withdrawal, or deletion.
+- Reconcile notices displayed at collection points with the published version.
 
-**Kết quả mong muốn:** bất kỳ mô tả nào trong thông báo đều có **Owner và bằng chứng vận hành** tương ứng; bất kỳ hoạt động xử lý thực tế nào cũng có dòng mô tả minh bạch phù hợp.
+**Desired outcome:** every description in the notice has a corresponding **Owner and operational evidence**; every real processing activity has an accurate, transparent disclosure line.
 
-## 19. Những sai sót phổ biến
+## 19. Common Mistakes
 
-1. **“Dùng dữ liệu để cải thiện dịch vụ”.** Quá rộng để hiểu mục đích và kiểm tra cách dùng mới.
-2. **“Có thể thu mọi loại thông tin”.** Không giúp cá nhân biết dữ liệu thực sự được xử lý.
-3. **“Giữ đến khi không cần thiết”.** Thiếu thời hạn hoặc tiêu chí đủ rõ, nhất là khi không xác định mốc kết thúc.
-4. **Một thời hạn cho mọi dữ liệu.** Bỏ qua khác biệt giữa log, chứng từ, tiến độ, ticket và hồ sơ nhân sự.
-5. **Chỉ mô tả dữ liệu người dùng nhập.** Bỏ sót IP, cookie, log, dữ liệu từ B2B và dữ liệu suy luận.
-6. **Đánh đồng xóa trên UI với xóa hoàn toàn.** Bỏ qua BI, cache, file xuất, nhà cung cấp và backup.
-7. **Nêu “đối tác” mà không rõ mục đích của bên nhận.** Có thể che giấu cách dùng độc lập hoặc luồng chuyển dữ liệu đáng kể.
-8. **Hứa xóa ngay dù còn nghĩa vụ giữ hợp lệ.** Tạo lời công bố không đúng thực tế.
-9. **Viện dẫn nghĩa vụ lưu để giữ mọi dữ liệu.** Một ngoại lệ hẹp không mặc nhiên áp dụng cho toàn bộ hồ sơ.
-10. **Mặc định dữ liệu không tên là ẩn danh.** Mã tài khoản hoặc thống kê nhóm nhỏ vẫn có thể liên quan tới cá nhân.
-11. **Cập nhật văn bản nhưng không kiểm tra SDK/API.** Hệ thống vẫn gửi dữ liệu ngoài phạm vi đã công bố.
-12. **Chỉ có thông báo dài, không có thông tin tại điểm thu thập.** Người dùng khó hiểu đúng lúc cần quyết định.
-13. **Không quản lý phiên bản.** Không biết thông tin nào có hiệu lực khi dữ liệu được thu hoặc mục đích thay đổi.
-14. **Đưa thông tin nhạy cảm vào ví dụ công khai.** Mẫu tài liệu nên dùng dữ liệu giả định, tránh làm lộ hồ sơ thực.
-15. **Đánh đồng thông báo với xin đồng ý.** Truyền đạt thông tin không tự tạo căn cứ hay quyền dùng lại dữ liệu.
+1. **“Use data to improve services.”** Too broad to understand purpose or check new uses.
+2. **“May collect any kind of information.”** Fails to tell individuals what data is actually processed.
+3. **“Keep until no longer needed.”** Lacks clear duration or criteria, especially when no end milestone is defined.
+4. **One retention period for all data.** Ignores differences among logs, invoices, progress, tickets, and HR files.
+5. **Describing only user-entered data.** Misses IPs, cookies, logs, B2B-supplied data, and inferred data.
+6. **Equating UI deletion with complete deletion.** Overlooks BI, caches, exports, vendors, and backups.
+7. **Naming “partners” without explaining the recipient’s purpose.** Can conceal independent uses or major data transfers.
+8. **Promising instant deletion despite valid retention duties.** Creates inaccurate public claims.
+9. **Citing a retention duty to keep all data.** A narrow exception does not automatically apply to the entire record.
+10. **Assuming nameless data is anonymous.** Account IDs or small-group statistics can still relate to individuals.
+11. **Updating text without checking SDKs/APIs.** The system keeps sending data outside disclosed scope.
+12. **Long notice only, no point-of-collection info.** Users struggle to understand when making decisions.
+13. **No version management.** Impossible to know which notice was effective when data was collected or purposes changed.
+14. **Putting sensitive real info into public examples.** Document samples should use hypothetical data, avoiding exposing real records.
+15. **Equating notice with obtaining consent.** Communicating info does not create a processing basis or right to reuse data.
 
-## 20. Bài tập tự kiểm và lời giải
+## 20. Self-Check Questions and Answers
 
-**Câu 1.** Thông báo ghi “chúng tôi xử lý dữ liệu để cải thiện trải nghiệm”. Người học cần thêm thông tin gì?
+**Question 1.** A notice states “we process data to improve experience.” What additional details do learners need?
 
-**Gợi ý trả lời:** Hoạt động/tính năng cụ thể, loại dữ liệu, nguồn, kết quả, bên nhận, thời hạn hoặc tiêu chí lưu, căn cứ và quyền/lựa chọn phù hợp. Không thể đánh giá minh bạch chỉ bằng một mục tiêu kinh doanh chung.
+**Suggested Answer:** Specific activity/feature, data categories, sources, outputs, recipients, retention period or criteria, basis, and appropriate rights/choices. Transparency cannot be evaluated from one generic business goal.
 
-**Câu 2.** Trang web không yêu cầu tên, nhưng thu mã cookie, IP và lịch sử truy cập. Có nên liệt kê trong thông báo không?
+**Question 2.** A website does not ask for names, yet collects cookie IDs, IPs, and visit history. Should these be listed in the notice?
 
-**Gợi ý trả lời:** Có thể là dữ liệu cá nhân nếu liên kết được với người; phải kiểm kê và đánh giá theo luật áp dụng. Không nên bỏ qua chỉ vì dữ liệu tự thu hoặc không chứa họ tên.
+**Suggested Answer:** They can be personal data if linkable to a person; inventory and assess under applicable law. Do not omit them simply because data is auto-collected or lacks full names.
 
-**Câu 3.** Có được viết “chúng tôi xóa mọi dữ liệu ngay khi bạn đóng tài khoản” nếu vẫn có chứng từ giao dịch phải giữ hợp lệ?
+**Question 3.** Can we write “we delete all data immediately when you close your account” if valid transaction records must still be retained?
 
-**Gợi ý trả lời:** Không nên. Cần diễn đạt chính xác các nhóm dữ liệu được xóa, ngoại lệ có căn cứ, mục đích và thời hạn/tiêu chí giữ của những bản ghi liên quan, cùng cách thực hiện yêu cầu.
+**Suggested Answer:** No. Accurately state which data groups are deleted, justified exceptions, purposes and durations/criteria of retained records, and how to submit requests.
 
-**Câu 4.** Privacy notice có thể không nêu một ngày xóa cố định cho từng người không?
+**Question 4.** Can a privacy notice omit a fixed deletion date for each person?
 
-**Gợi ý trả lời:** Có thể, nếu chế độ pháp luật cho phép nêu **tiêu chí xác định thời hạn** và tiêu chí đủ cụ thể, có thể hiểu và thực thi. Câu “đến khi cần” không tự đủ rõ. Phải xem luật áp dụng và nội dung được yêu cầu thực tế.
+**Suggested Answer:** Yes, if the legal regime permits stating **criteria for determining the period** and those criteria are sufficiently concrete, understandable, and executable. “As long as needed” is not clear enough on its own. Check applicable law and actual required content.
 
-**Câu 5.** LearnHub có tính năng mới suy luận “nguy cơ bỏ học” và chia sẻ cho khách hàng B2B. Nhân viên Product nói thông báo đã có từ “phân tích”, vậy không cần sửa.
+**Question 5.** LearnHub adds a new feature inferring “dropout risk” and shares it with B2B clients. Product says the notice already includes the word “analytics,” so no update is needed.
 
-**Gợi ý trả lời:** Chưa có cơ sở kết luận. Cần đánh giá mục đích, dữ liệu suy luận, bên nhận, hệ quả, căn cứ, thông báo, quyền và mức rủi ro mới; cập nhật văn bản và quy trình trước khi triển khai theo điều kiện áp dụng.
+**Suggested Answer:** Insufficient basis for that conclusion. Assess the new purpose, inferred data, recipients, consequences, basis, notice, rights, and risk level; update text and processes before deployment per applicable conditions.
 
-**Câu 6.** Xóa dữ liệu trong database chính đã xong, nhưng BI và nhà cung cấp chưa xác nhận. Có được trả lời “đã xóa hoàn toàn” không?
+**Question 6.** Deletion in the primary database is done, yet BI and vendors have not confirmed. Can we reply “completely deleted”?
 
-**Gợi ý trả lời:** Không nên khi chưa có bằng chứng cho phạm vi đó. Cần theo dõi desired/observed state từng hệ thống, xử lý lỗi hoặc ngoại lệ và phản hồi chính xác theo nghĩa vụ áp dụng.
+**Suggested Answer:** No, not without evidence for that scope. Track desired/observed states per system, handle errors or exceptions, and respond accurately per applicable obligations.
 
-## 21. Checklist trước khi công bố hoặc cập nhật thông báo
+## 21. Checklist Before Publishing or Updating a Notice
 
-- [ ] Đã xác định **đúng người/nhóm chủ thể, ngữ cảnh B2B/B2C/nhân viên/đối tác** và bên chịu trách nhiệm?
-- [ ] Mỗi hoạt động có **mục đích cụ thể, dễ hiểu** thay cho câu “cải thiện và phát triển” chung chung?
-- [ ] Có thể chỉ rõ **loại dữ liệu** cho từng mục đích, gồm dữ liệu tự cung cấp, tự động thu, từ bên khác và dữ liệu suy luận?
-- [ ] Đã kiểm tra **trường dữ liệu, độ chi tiết và số lượng** có thật sự cần thiết?
-- [ ] Có **thời hạn lưu hoặc tiêu chí đủ cụ thể**, mốc tính, ngoại lệ và đầu mối quản lý cho từng nhóm dữ liệu?
-- [ ] Những quy tắc đó đã được phê duyệt và phản ánh trong **retention schedule, TTL, job xóa, bản sao và nhà cung cấp**?
-- [ ] Đã phân biệt **xóa, vô hiệu hóa, lưu trữ, ẩn danh, soft delete và backup** khi lời công bố có liên quan?
-- [ ] Đã xem xét **căn cứ xử lý, bên nhận, phạm vi chia sẻ/chuyển dữ liệu**, cùng quyền/lựa chọn của cá nhân theo quy định?
-- [ ] Có thông tin **nhiều lớp và tại điểm thu thập**, dễ đọc và không mâu thuẫn giữa các phiên bản?
-- [ ] Có giải thích đối với **dữ liệu B2B do tổ chức khác cung cấp** và trách nhiệm thông tin cho người học?
-- [ ] Nếu dùng **AI, cookie, SDK hoặc hồ sơ suy luận**, đã xem tác động, minh bạch và nhu cầu PIA/DPIA khi phù hợp?
-- [ ] Có **chủ sở hữu (Owner)** cho từng dòng, phiên bản, ngày có hiệu lực và quy trình cập nhật khi đổi mục đích, trường, bên nhận hoặc thời hạn?
-- [ ] Đã kiểm tra **API, log, dashboard, BI và dữ liệu tại đối tác** so với câu chữ thay vì chỉ duyệt văn bản?
-- [ ] Đã thử tình huống **truy cập, chỉnh sửa, rút đồng ý, xóa và ngoại lệ lưu** để bảo đảm lời công bố có thể được thực thi?
-- [ ] Không còn **placeholder, thời hạn phỏng đoán hoặc tuyên bố không đúng thực tế** trong tài liệu chuẩn bị công bố?
+- [ ] Identified **accurate subjects/groups, B2B/B2C/employee/partner contexts**, and the responsible party?
+- [ ] Does every activity have a **concrete, understandable purpose** instead of generic “improve and develop”?
+- [ ] Can **data categories** be specified for each purpose, including self-provided, auto-collected, third-party, and inferred data?
+- [ ] Verified that **fields, granularity, and volume** are genuinely necessary?
+- [ ] Established **retention periods or sufficiently specific criteria**, start milestones, exceptions, and owners per data category?
+- [ ] Are those rules approved and reflected in **retention schedules, TTLs, cleanup jobs, copies, and vendors**?
+- [ ] Distinguished **deletion, deactivation, archiving, anonymization, soft delete, and backups** where public claims relate to them?
+- [ ] Reviewed **processing bases, recipients, sharing/transfer scope**, and individual rights/choices per regulations?
+- [ ] Provided **layered and point-of-collection** info, readable and consistent across versions?
+- [ ] Explained **B2B data supplied by other organizations** and responsibility to inform learners?
+- [ ] If using **AI, cookies, SDKs, or inferred profiles**, assessed impacts, transparency, and PIA/DPIA needs where appropriate?
+- [ ] Assigned an **Owner** per item, version, effective date, and update workflow when changing purposes, fields, recipients, or retention?
+- [ ] Inspected **APIs, logs, dashboards, BI, and data at partners** against text rather than only reviewing wording?
+- [ ] Tested **access, correction, consent withdrawal, deletion, and retention exception** scenarios to ensure disclosures are executable?
+- [ ] Removed all **placeholders, guessed durations, or inaccurate claims** from publication-ready documentation?
 
-**Ghi nhớ:** Người dùng không cần đọc sơ đồ hệ thống để hiểu chuyện gì xảy ra với dữ liệu của họ. Một thông báo quyền riêng tư có chất lượng phải nối được **mục đích đủ cụ thể**, **những loại dữ liệu thực tế được xử lý** và **thời hạn hoặc tiêu chí lưu giữ có thể hiểu, thực thi và kiểm chứng**. Khi ba phần này thống nhất với hoạt động sản phẩm, luồng chia sẻ, lưu giữ, xóa dữ liệu và thực hiện quyền của chủ thể, thông báo mới trở thành một phần hữu ích của **Privacy by Design**, thay vì chỉ là trang văn bản mang tính hình thức.
+**Takeaway:** Users do not need to read system architecture diagrams to understand what happens to their data. A quality privacy notice must connect **sufficiently specific purposes**, **actual processed data categories**, and **understandable, executable, verifiable retention periods or criteria**. When these three elements align with product behavior, sharing flows, retention, deletion, and data subject rights, the notice becomes a useful component of **Privacy by Design**, rather than a formalistic page of text.

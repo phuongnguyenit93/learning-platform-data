@@ -1,50 +1,50 @@
-# Logging setting: kiểm kê và bảo vệ cấu hình ghi nhật ký
+# Logging setting: inventorying and protecting logging configuration
 
-**Logging setting** là tập hợp cấu hình quyết định ứng dụng ghi nhận sự kiện nào, ở mức chi tiết nào, theo định dạng nào, gửi đến đâu, giữ trong bao lâu và ai được phép xem hoặc thay đổi các bản ghi đó. Các setting thường gồm log level, logger namespace, appender/sink, formatter, field selection, redaction, sampling, retention, rotation, buffering, transport, access policy và dynamic reload.
+**Logging settings** are the collection of configurations determining which events an application records, at what level of detail, in what format, where they are sent, how long they are retained, and who can view or alter those records. Typical settings include log levels, logger namespaces, appenders/sinks, formatters, field selection, redaction, sampling, retention, rotation, buffering, transport, access policies, and dynamic reloading.
 
-Trong quản lý bề mặt tấn công, **logging configuration surface** gồm nguồn cấu hình tĩnh và runtime, API/console quản trị, logger hierarchy, thư viện logging, agent/sidecar, file hoặc stdout, collector, message broker, SIEM, storage, dashboard và quyền truy cập log. Một thay đổi logging có thể làm lộ token/PII, chuyển log đến đích ngoài, tắt dấu vết bảo mật, làm tăng tải hoặc khiến bằng chứng bị mất. Quyền sửa logging setting vì vậy có thể ảnh hưởng trực tiếp đến khả năng phát hiện, điều tra và chứng minh sự kiện.
+In attack surface management, the **logging configuration surface** encompasses static and runtime config sources, admin APIs/consoles, logger hierarchies, logging libraries, agents/sidecars, files or stdout, collectors, message brokers, SIEMs, storage, dashboards, and log access permissions. A change to logging can leak tokens/PII, route logs to external destinations, silence security trails, increase load, or destroy evidence. Authority to modify logging settings can therefore directly impact detection, investigation, and event attribution.
 
-Logging phục vụ nhiều mục đích khác nhau: chẩn đoán vận hành, theo dõi ứng dụng, phát hiện bảo mật, audit và tuân thủ. Không nên gộp tất cả thành một luồng có cùng quyền, retention và nội dung. Debug log có thể chứa payload chi tiết; audit log cần tính toàn vẹn và kiểm soát thay đổi; security event cần khả năng cảnh báo và lưu giữ phù hợp. Một cấu hình tiện lợi cho developer có thể không an toàn trong production.
+Logging serves multiple distinct purposes: operational diagnostics, application monitoring, security detection, auditing, and compliance. Never collapse all of them into a single stream sharing identical permissions, retention, and content. Debug logs can hold detailed payloads; audit logs require integrity and change controls; security events require alerting capability and proper retention. A configuration convenient for developers may be unsafe in production.
 
-## 1. Logging setting trong bề mặt tấn công cấu hình
+## 1. Logging settings in the configuration attack surface
 
-Logging ghi lại sự kiện trong vòng đời ứng dụng và hạ tầng. Cấu hình logging quyết định tín hiệu nào được tạo, mức độ chi tiết, nơi lưu và thời gian tồn tại. Cấu hình sai có thể khiến hệ thống không ghi lại hành vi quan trọng hoặc ghi quá nhiều dữ liệu nhạy cảm.
+Logging records events across the application and infrastructure lifecycle. Logging configuration decides which signals are emitted, their granularity, storage locations, and retention lifetimes. Misconfiguration can omit critical actions or record excessive sensitive data.
 
-Các setting thường gặp:
+Common settings:
 
-- Log level theo ứng dụng, module, package hoặc class.
-- Logger hierarchy, inheritance, filter và category.
-- Output destination: stdout/stderr, file, syslog, collector, broker hoặc cloud logging service.
-- Formatter: plain text, JSON, key-value hoặc schema chuẩn.
-- Field inclusion/exclusion, masking, redaction và tokenization.
-- Sampling, rate limit, deduplication và event aggregation.
-- Rotation, retention, compression, archival và deletion.
-- Buffer size, flush interval, retry, backpressure và disk quota.
-- Transport, TLS, certificate, authentication và endpoint.
-- Access control cho log viewer, export, query và administration.
-- Dynamic reload, remote configuration, emergency debug và temporary override.
+- Log levels by application, module, package, or class.
+- Logger hierarchies, inheritance, filters, and categories.
+- Output destinations: stdout/stderr, files, syslog, collectors, brokers, or cloud logging services.
+- Formatters: plain text, JSON, key-value, or standardized schemas.
+- Field inclusion/exclusion, masking, redaction, and tokenization.
+- Sampling, rate limits, deduplication, and event aggregation.
+- Rotation, retention, compression, archival, and deletion.
+- Buffer sizes, flush intervals, retries, backpressure, and disk quotas.
+- Transport, TLS, certificates, authentication, and endpoints.
+- Access controls for log viewers, exports, queries, and administration.
+- Dynamic reloads, remote configuration, emergency debug, and temporary overrides.
 
-Một attacker có quyền sửa logging setting có thể giảm log level, tắt logger bảo mật, thay collector endpoint, giảm retention, bật payload logging hoặc sửa redaction rule. Ngược lại, cấu hình debug quá rộng có thể ghi password, session cookie, authorization header, dữ liệu cá nhân hoặc nội dung request vào nơi nhiều người có quyền đọc.
+An attacker authorized to modify logging settings can lower log levels, disable security loggers, redirect collector endpoints, shorten retention, enable payload logging, or alter redaction rules. Conversely, overly broad debug settings can record passwords, session cookies, authorization headers, personal data, or request contents where many users have read access.
 
-### 1.1. Logging không chỉ là log level
+### 1.1. Logging is more than log levels
 
-Chỉ kiểm tra `INFO` hay `DEBUG` là chưa đủ. Log level quyết định mức độ sự kiện được phát ra, nhưng destination, field, formatter, redaction, retention và access policy quyết định dữ liệu nào được lưu và ai có thể truy cập. Một ứng dụng ở `INFO` vẫn có thể làm lộ secret nếu logger ghi toàn bộ object; một ứng dụng ở `DEBUG` có thể an toàn hơn trong staging nếu dữ liệu đã được giả lập và redaction đầy đủ.
+Checking merely `INFO` vs. `DEBUG` is insufficient. Log levels govern event verbosity, whereas destinations, fields, formatters, redaction, retention, and access policies dictate which data is stored and who can access it. An application at `INFO` can still expose secrets if loggers serialize full objects; an application at `DEBUG` can be safer in staging when data is synthetic and redaction is complete.
 
-### 1.2. Phân biệt operational log, security event và audit log
+### 1.2. Distinguishing operational logs, security events, and audit logs
 
-| Loại log | Mục đích | Yêu cầu chính |
+| Log type | Purpose | Primary requirements |
 |---|---|---|
-| Operational/application log | Chẩn đoán lỗi, latency, trạng thái xử lý | Tính hữu ích, context, sampling và redaction |
-| Security event | Phát hiện đăng nhập bất thường, policy denial, privilege change | Trường chuẩn hóa, alert, integrity và thời gian gần thực |
-| Audit log | Chứng minh ai thực hiện hành động nào và kết quả | Actor attribution, before/after, retention và chống sửa/xóa |
-| Access log | Ghi nhận request/response metadata | Correlation, minimization và hạn chế payload |
-| Trace/telemetry | Theo dõi luồng qua nhiều service | Trace context, sampling và bảo vệ attribute |
+| Operational/application log | Diagnose errors, latency, processing states | Usefulness, context, sampling, and redaction |
+| Security event | Detect abnormal logins, policy denials, privilege changes | Normalized fields, alerts, integrity, near-real-time delivery |
+| Audit log | Prove who performed which action and outcome | Actor attribution, before/after, retention, tamper resistance |
+| Access log | Record request/response metadata | Correlation, minimization, and payload restriction |
+| Traces/telemetry | Track flows across services | Trace context, sampling, and attribute protection |
 
-Các loại này có thể dùng chung hạ tầng thu thập nhưng cần policy riêng. Không để thao tác đổi log level ứng dụng có thể vô hiệu hóa audit trail bắt buộc. Audit quản trị logging nên được ghi ở control plane hoặc hệ thống độc lập với sink mà operator đang thay đổi.
+These streams can share collection infrastructure yet require separate policies. Never allow application log-level changes to disable mandatory audit trails. Logging administration audits should be recorded on control planes or systems independent of the sink being modified.
 
-## 2. Kiến trúc logging và trust boundary
+## 2. Logging architecture and trust boundaries
 
-Một luồng logging thường bắt đầu từ thư viện logger trong process, đi qua formatter/filter, được ghi vào stdout hoặc file, sau đó agent/sidecar thu thập và chuyển đến collector, broker hoặc dịch vụ log tập trung. Từ đó dữ liệu được parse, enrich, index, lưu trữ, cảnh báo và hiển thị cho người dùng có quyền.
+A logging pipeline typically starts from logger libraries inside processes, flows through formatters/filters, writes to stdout or files, gets collected by agents/sidecars, and ships to collectors, brokers, or centralized logging services. From there, data is parsed, enriched, indexed, stored, alerted on, and displayed to authorized users.
 
 ```mermaid
 flowchart LR
@@ -61,450 +61,450 @@ flowchart LR
     K --> L[Independent config audit]
 ```
 
-Các trust boundary cần xác định:
+Trust boundaries to identify:
 
-- Từ application code và user-controlled input đến logger.
-- Từ logger đến formatter/filter và local output.
-- Từ host/container đến agent/sidecar.
-- Từ agent đến collector qua network.
-- Từ collector đến storage, SIEM và dashboard.
-- Từ operator/config service đến logging setting đang chạy.
-- Từ người xem log đến dữ liệu nhạy cảm và chức năng export.
-- Từ audit system đến người có quyền thay logging configuration.
+- From application code and user-controlled input to loggers.
+- From loggers to formatters/filters and local outputs.
+- From hosts/containers to agents/sidecars.
+- From agents to collectors over networks.
+- From collectors to storage, SIEMs, and dashboards.
+- From operators/config services to active logging settings.
+- From log viewers to sensitive data and export functions.
+- From audit systems to principals authorized to alter logging configuration.
 
-Mỗi boundary cần xác định identity, quyền, encryption, integrity, failure behavior và audit. Không giả định log được bảo vệ chỉ vì collector nằm trong mạng nội bộ; workload, agent, network route hoặc dashboard vẫn có thể bị xâm phạm.
+Every boundary needs defined identity, permissions, encryption, integrity, failure behavior, and auditing. Never assume logs are protected simply because the collector sits on an internal network; workloads, agents, network paths, or dashboards can still be compromised.
 
-## 3. Kiểm kê logging configuration surface
+## 3. Inventorying the logging configuration surface
 
-Inventory cần ghi nhận cả setting của ứng dụng lẫn hệ thống thu thập/lưu trữ. Một service có thể dùng nhiều logger framework, nhiều sink và nhiều override source. Một collector có thể nhận log từ nhiều tenant hoặc môi trường.
+Inventories must capture settings of both applications and collection/storage systems. A single service can use multiple logger frameworks, sinks, and override sources. A single collector can ingest logs from multiple tenants or environments.
 
-| Nhóm | Trường cần ghi nhận | Câu hỏi cần trả lời |
+| Group | Fields to record | Questions to answer |
 |---|---|---|
-| Service | Application, component, environment, owner | Log thuộc workload nào? |
-| Logger | Framework, version, namespace, hierarchy | Logger nào tạo event? |
-| Level | Default, per-package level, dynamic level | Ai có thể tăng/giảm độ chi tiết? |
-| Filter | Include/exclude, sampling, rate limit | Sự kiện nào bị bỏ qua? |
-| Formatter | Text/JSON/schema, timestamp, encoding | Log được serialize thế nào? |
-| Fields | Request ID, user ID, tenant, IP, payload | Field nào được ghi? |
-| Redaction | Secret/PII rules, patterns, coverage | Dữ liệu nào được che? |
-| Sink | stdout, file, syslog, collector, cloud service | Log được gửi đến đâu? |
-| Transport | TLS, identity, certificate, retry | Kênh chuyển log được bảo vệ ra sao? |
-| Buffer | Queue, disk, memory, flush interval | Khi collector lỗi, log được giữ thế nào? |
-| Storage | Index, bucket, region, encryption, backup | Log lưu ở đâu? |
-| Retention | TTL, rotation, archive, legal hold | Log tồn tại bao lâu? |
-| Access | Viewer, query, export, admin roles | Ai đọc hoặc thay đổi log? |
-| Dynamic config | API, remote config, file reload, feature flag | Cấu hình đổi khi nào và bằng cách nào? |
-| Audit | Actor, before/after, revision, approval | Có truy vết thay đổi không? |
-| Lifecycle | Review, expiry, deprecation, owner | Setting còn cần thiết không? |
+| Service | Application, component, environment, owner | Which workload owns these logs? |
+| Logger | Framework, version, namespace, hierarchy | Which logger emits events? |
+| Level | Default, per-package levels, dynamic levels | Who can raise/lower verbosity? |
+| Filter | Include/exclude, sampling, rate limits | Which events are dropped? |
+| Formatter | Text/JSON/schema, timestamps, encoding | How are logs serialized? |
+| Fields | Request ID, user ID, tenant, IP, payload | Which fields are recorded? |
+| Redaction | Secret/PII rules, patterns, coverage | Which data is masked? |
+| Sink | stdout, file, syslog, collector, cloud service | Where are logs sent? |
+| Transport | TLS, identity, certificates, retries | How is the delivery channel protected? |
+| Buffer | Queues, disk, memory, flush intervals | When collectors fail, how are logs retained? |
+| Storage | Indexes, buckets, regions, encryption, backups | Where are logs stored? |
+| Retention | TTL, rotation, archival, legal holds | How long do logs persist? |
+| Access | Viewer, query, export, admin roles | Who reads or alters logs? |
+| Dynamic config | APIs, remote config, file reloads, feature flags | When and how does config change? |
+| Audit | Actor, before/after, revision, approval | Are changes traceable? |
+| Lifecycle | Reviews, expirations, deprecation, owners | Are settings still required? |
 
-### 3.1. Nguồn phát hiện
+### 3.1. Discovery sources
 
-Kết hợp code/config search, logger framework configuration, environment manifest, container entrypoint, deployment chart, ConfigMap, sidecar/agent policy, cloud logging settings, SIEM pipeline, storage lifecycle, IAM, dashboard role và audit log. Kiểm tra cả cấu hình mặc định trong code, file local, environment variable, command-line option và remote override.
+Combine code/config searches, logger framework configurations, environment manifests, container entrypoints, deployment charts, ConfigMaps, sidecar/agent policies, cloud logging settings, SIEM pipelines, storage lifecycles, IAM, dashboard roles, and audit logs. Inspect defaults in code, local files, environment variables, command-line options, and remote overrides.
 
-Không chỉ tìm file `log4j`, `logback`, `logging.yaml` hoặc `serilog`. Logger có thể được cấu hình trong code, framework settings, environment, platform agent, service mesh, cloud console hoặc runtime management API. Cần quan sát effective logging configuration mà process thực sự dùng.
+Do not search only for `log4j`, `logback`, `logging.yaml`, or `serilog` files. Loggers may be configured in code, framework settings, environments, platform agents, service meshes, cloud consoles, or runtime management APIs. Observe the effective logging configuration actually used by processes.
 
-## 4. Log level và logger hierarchy
+## 4. Log levels and logger hierarchies
 
-Log level phân loại mức độ nghiêm trọng hoặc chi tiết của event. Tên và semantics phụ thuộc framework, nhưng thường có các mức như TRACE, DEBUG, INFO, WARN, ERROR và FATAL. Một số logger có hierarchy theo namespace/package; child logger có thể kế thừa parent level hoặc override riêng.
+Log levels classify event severity or detail. Names and semantics vary by framework, typically spanning `TRACE`, `DEBUG`, `INFO`, `WARN`, `ERROR`, and `FATAL`. Many loggers organize hierarchies by namespace/package; child loggers can inherit parent levels or specify overrides.
 
-Các rủi ro:
+Risks:
 
-- Hạ level quá thấp khiến event bảo mật không được ghi hoặc bị filter.
-- Tăng DEBUG/TRACE toàn hệ thống khiến payload, token hoặc dữ liệu cá nhân xuất hiện.
-- Override child logger có thể vô tình bật verbose cho thư viện chứa request/credential.
-- Logger riêng cho authentication/audit bị disable trong khi application log vẫn hoạt động.
-- Mức log khác nhau giữa replica làm điều tra không nhất quán.
+- Lowering levels too far causes security events to go unrecorded or filtered out.
+- Raising `DEBUG`/`TRACE` system-wide exposes payloads, tokens, or personal data.
+- Child logger overrides inadvertently enable verbosity on libraries handling requests/credentials.
+- Dedicated loggers for authentication/auditing get disabled while application logs remain active.
+- Differing log levels across replicas create inconsistent investigative coverage.
 
-### 4.1. Baseline theo môi trường
+### 4.1. Baselines by environment
 
-Dev/test có thể dùng log chi tiết hơn với dữ liệu giả; staging cần gần với production nhưng phải giới hạn dữ liệu; production cần level được owner phê duyệt, không ghi payload nhạy cảm mặc định và giữ security event bắt buộc. Không copy cấu hình debug của staging sang production mà không review.
+Dev/test can use richer logs with synthetic data; staging should mirror production while restricting real data; production requires owner-approved levels, no default sensitive payload logging, and preservation of mandatory security events. Never copy staging debug settings to production unreviewed.
 
-### 4.2. Dynamic log level
+### 4.2. Dynamic log levels
 
-Dynamic level giúp tăng chi tiết cho một component trong thời gian ngắn. Chỉ cho phép operator được phân quyền thay đổi namespace cụ thể; giới hạn scope, thời gian và mức cao nhất; yêu cầu reason/ticket; cảnh báo khi bật; tự động hoàn nguyên; và audit before/after. Không cung cấp endpoint unauthenticated để thay level. Không để một request header hoặc query parameter của người dùng bật debug toàn process.
+Dynamic levels temporarily boost verbosity for a component. Allow only authorized operators to modify specific namespaces; constrain scope, duration, and maximum allowed level; require a reason/ticket; alert on enablement; auto-revert; and audit before/after. Never expose unauthenticated endpoints to change levels. Never let user request headers or query parameters enable process-wide debug.
 
-### 4.3. Security event không phụ thuộc log level tùy ý
+### 4.3. Security events must not depend on arbitrary log levels
 
-Các sự kiện như privilege change, authentication failure, policy denial, secret access và admin action có thể cần ghi qua audit/security channel độc lập. Không để một thay đổi level của application logger làm mất những event bắt buộc. Nếu log pipeline không khả dụng, xác định rõ buffer, fallback hoặc alert; không âm thầm bỏ toàn bộ audit.
+Events such as privilege changes, authentication failures, policy denials, secret accesses, and admin actions may require an independent audit/security channel. Never let an application logger level change silence mandatory events. If log pipelines are unavailable, define buffering, fallbacks, or alerts; never silently discard all audits.
 
-## 5. Logger namespace, module và category
+## 5. Logger namespaces, modules, and categories
 
-Logger hierarchy giúp điều chỉnh chi tiết theo module. Nhưng cấu hình theo wildcard như `com.company.*=DEBUG` có thể mở rộng phạm vi hơn dự kiến, đặc biệt khi thư viện bên thứ ba dùng cùng namespace hoặc khi package được đổi tên.
+Logger hierarchies tune granularity per module. However, wildcard configurations such as `com.company.*=DEBUG` can broaden scope unexpectedly, especially when third-party libraries share prefixes or packages are renamed.
 
-Kiểm soát:
+Controls:
 
-- Dùng allowlist namespace cụ thể cho dynamic override.
-- Giới hạn level tối đa theo môi trường và classification.
-- Kiểm tra inheritance và thứ tự precedence giữa root/child logger.
-- Ghi nhận logger bị disable hoặc additivity bị thay đổi.
-- Không để config key do client tạo quyết định tên logger tùy ý.
-- Review thay đổi namespace khi nâng framework hoặc dependency.
-- Đảm bảo logger security/audit có sink và policy riêng.
+- Maintain explicit namespace allowlists for dynamic overrides.
+- Cap maximum allowed levels by environment and classification.
+- Verify inheritance and precedence orders between root and child loggers.
+- Record disabled loggers or altered additivity settings.
+- Never let client-generated config keys determine arbitrary logger names.
+- Review namespace changes when upgrading frameworks or dependencies.
+- Ensure security/audit loggers have dedicated sinks and policies.
 
-Nếu logger có additivity, một event có thể được gửi đến cả child sink và root sink, gây duplicate hoặc chuyển dữ liệu sang destination ngoài dự kiến. Cần kiểm tra đường truyền thực tế, không chỉ một appender trong file cấu hình.
+When loggers use additivity, an event can flow to both child and root sinks, causing duplicates or leaking data to unintended destinations. Verify actual delivery paths, not merely single appenders in config files.
 
-## 6. Formatter, structured logging và schema
+## 6. Formatters, structured logging, and schemas
 
-Structured logging lưu event dưới dạng các field có kiểu, thường là JSON hoặc key-value. Cách này giúp search, alert và correlation tốt hơn, nhưng cần schema ổn định và kiểm soát field. Plain text dễ đọc nhưng khó parse, dễ gặp log injection và có thể làm mất ranh giới giữa metadata với nội dung user-controlled.
+Structured logging records events as typed fields, typically JSON or key-value pairs. This improves search, alerting, and correlation, yet demands stable schemas and field controls. Plain text is human-readable yet hard to parse, prone to log injection, and risks blurring metadata with user-controlled text.
 
-Một event có thể gồm:
+An event may include:
 
-- Timestamp UTC và clock source.
-- Severity, event name, logger/category và service version.
-- Environment, region, host/container/workload identity.
-- Request ID, trace ID, span ID và correlation ID.
-- Actor/principal ID đã được giảm thiểu dữ liệu.
-- Tenant/project reference theo policy.
-- Action, resource reference, result và reason code.
-- Error class/code, latency và outcome.
+- UTC timestamps and clock sources.
+- Severity, event name, logger/category, and service version.
+- Environment, region, and host/container/workload identity.
+- Request ID, trace ID, span ID, and correlation ID.
+- Data-minimized actor/principal ID.
+- Policy-compliant tenant/project reference.
+- Action, resource reference, outcome, and reason code.
+- Error class/code, latency, and outcome.
 
 ### 6.1. Schema versioning
 
-Định nghĩa schema/version cho event quan trọng. Tránh đổi tên field hoặc kiểu dữ liệu mà không kiểm tra parser, alert và dashboard. Dùng field allowlist thay vì serialize toàn bộ request, response hoặc object. Unknown field cần được xử lý theo policy để tránh log chứa dữ liệu mới ngoài dự kiến.
+Define schemas/versions for critical events. Avoid renaming fields or altering types without checking parsers, alerts, and dashboards. Use field allowlists instead of serializing entire requests, responses, or objects. Handle unknown fields per policy to prevent unexpected data from entering logs.
 
-### 6.2. Timestamp và correlation
+### 6.2. Timestamps and correlation
 
-Dùng timestamp chuẩn hóa, đồng bộ thời gian và ghi rõ event time so với ingestion time nếu pipeline có buffering. Correlation ID giúp nối event giữa nhiều service nhưng không nên chứa token hoặc dữ liệu có thể đoán/giả mạo. Trace context từ client cần được validate và giới hạn kích thước; không dùng trace ID làm identity hoặc authorization evidence.
+Use standardized timestamps, synchronized clocks, and distinguish event time from ingestion time when pipelines buffer. Correlation IDs link events across services yet must not embed tokens or guessable/forgeable identifiers. Client-supplied trace contexts must be validated and bounded; never treat trace IDs as identity or authorization evidence.
 
-### 6.3. Encoding và multiline
+### 6.3. Encoding and multiline handling
 
-Định nghĩa encoding rõ ràng, thường là UTF-8. Với plain text, sanitize CR/LF và control character trong dữ liệu user-controlled để tránh log forging. Với JSON, dùng serializer chuẩn thay vì ghép chuỗi thủ công; đảm bảo escaping và giới hạn kích thước field.
+Define explicit encodings, usually UTF-8. For plain text, sanitize CR/LF and control characters in user-controlled data to prevent log forging. For JSON, use standard serializers instead of manual string concatenation; ensure proper escaping and field size bounds.
 
-## 7. Secret, PII và redaction
+## 7. Secrets, PII, and redaction
 
-Log là một nguồn rò rỉ phổ biến vì nó thường được gửi đến nhiều hệ thống và nhiều nhóm có quyền đọc. Không ghi password, API key, bearer token, session cookie, private key, connection string hoặc secret value. Dữ liệu cá nhân và dữ liệu nghiệp vụ nhạy cảm cần được giảm thiểu theo purpose.
+Logs are a common leakage vector because they flow to many systems and broad reader groups. Never log passwords, API keys, bearer tokens, session cookies, private keys, connection strings, or secret values. Personal and sensitive business data must be minimized by purpose.
 
-Các biện pháp:
+Measures:
 
-- Dùng allowlist field/event thay vì log toàn bộ object.
-- Redact authorization header, cookie, token, password và secret field trước khi serialize.
-- Mask hoặc pseudonymize identifier khi không cần danh tính trực tiếp.
-- Không ghi request/response body mặc định; chỉ bật có kiểm soát trong test với dữ liệu giả.
-- Áp dụng redaction ở application layer trước khi log rời process.
-- Có lớp kiểm tra bổ sung ở collector để phát hiện pattern secret/PII.
-- Kiểm tra cả exception, stack trace, SQL parameters, URL query và diagnostic dump.
-- Giới hạn quyền đọc log và export log theo classification.
-- Test redaction với biến thể encoding, nested JSON, multiline và custom field.
+- Use field/event allowlists instead of logging whole objects.
+- Redact authorization headers, cookies, tokens, passwords, and secret fields prior to serialization.
+- Mask or pseudonymize identifiers when direct identities are unnecessary.
+- Never log request/response bodies by default; enable strictly in controlled tests with synthetic data.
+- Apply redaction at the application layer before logs leave the process.
+- Maintain secondary checks at collectors to detect secret/PII patterns.
+- Inspect exceptions, stack traces, SQL parameters, URL queries, and diagnostic dumps.
+- Restrict log read and export permissions by classification.
+- Test redaction against encoding variants, nested JSON, multiline text, and custom fields.
 
-### 7.1. Redaction không phải chỉ thay chuỗi phổ biến
+### 7.1. Redaction is not merely replacing common strings
 
-Regex đơn giản có thể bỏ sót token ở field mới, header viết hoa/thường khác nhau, nested object hoặc dữ liệu được encode. Dùng schema-aware redaction và secret classification; kiểm thử false negative/false positive. Redaction nên chạy trước khi dữ liệu được ghi ra file/stdout để tránh secret tồn tại trong local disk hoặc container log.
+Simple regexes can miss tokens in new fields, mixed-case headers, nested objects, or encoded values. Use schema-aware redaction and secret classification; test for false negatives and false positives. Redaction must execute before logs write to local files/stdout to keep secrets off local disks or container logs.
 
-### 7.2. Hashing và pseudonymization
+### 7.2. Hashing and pseudonymization
 
-Hash identifier có thể hỗ trợ correlation nhưng hash không tự động làm dữ liệu anonymous, đặc biệt với giá trị có entropy thấp hoặc dễ đoán. Nếu cần ổn định theo tenant, dùng keyed HMAC hoặc tokenization với key được bảo vệ; giới hạn người có thể liên kết lại. Không dùng unsalted hash cho email, số điện thoại hoặc account ID như một biện pháp ẩn danh đủ mạnh.
+Hashing identifiers aids correlation, yet hashing alone does not anonymize data, especially for low-entropy or guessable values. Where tenant-consistent correlation is needed, use keyed HMAC or tokenization with protected keys; limit who can reverse or link values. Never rely on unsalted hashes of emails, phone numbers, or account IDs as strong anonymization.
 
-### 7.3. Exception và stack trace
+### 7.3. Exceptions and stack traces
 
-Exception có thể chứa SQL, URL, file path, request data hoặc credential. Trả error code an toàn cho client; log stack trace ở sink có quyền hạn phù hợp và redaction. Không đưa exception message không kiểm soát vào response hoặc alert công khai.
+Exceptions can contain SQL, URLs, file paths, request data, or credentials. Return safe error codes to clients; log stack traces to sinks with proper permissions and redaction. Never expose unscreened exception messages in responses or public alerts.
 
-## 8. User-controlled input và log injection
+## 8. User-controlled input and log injection
 
-Log thường chứa username, URL, header, filename, search term hoặc nội dung do user gửi. Nếu ghi trực tiếp vào plain text, ký tự CR/LF hoặc control character có thể tạo dòng giả, làm sai parser hoặc che giấu sự kiện.
+Logs frequently contain usernames, URLs, headers, filenames, search terms, or user-submitted content. Written raw into plain text, CR/LF or control characters can inject forged lines, break parsers, or obscure events.
 
-Kiểm soát:
+Controls:
 
-- Dùng structured logger và serializer chuẩn.
-- Escape hoặc encode control character theo format.
-- Giới hạn chiều dài field và tổng event size.
-- Không dùng user input làm logger name, file path hoặc routing key.
-- Tách field user-controlled khỏi metadata tin cậy.
-- Không parse message text bằng regex mong manh để suy ra actor/severity.
-- Kiểm tra downstream parser có xử lý multiline, Unicode và malformed JSON an toàn.
-- Chặn log event chứa nested object hoặc payload quá lớn.
+- Use structured loggers and standard serializers.
+- Escape or encode control characters per format.
+- Bound field lengths and total event sizes.
+- Never use user input as logger names, file paths, or routing keys.
+- Separate user-controlled fields from trusted metadata.
+- Never parse message text with fragile regexes to infer actors or severities.
+- Verify downstream parsers handle multiline values, Unicode, and malformed JSON safely.
+- Block log events containing deeply nested objects or oversized payloads.
 
-Log injection có thể làm giả sự kiện authentication success/failure, chèn nội dung điều khiển terminal hoặc làm parser hiểu sai trường. Structured logging giảm rủi ro nhưng không thay thế giới hạn field và kiểm thử downstream.
+Log injection can spoof authentication success/failure entries, embed terminal control sequences, or confuse field parsers. Structured logging mitigates risk but does not replace field limits and downstream testing.
 
-## 9. Sink, destination và data routing
+## 9. Sinks, destinations, and data routing
 
-Logging sink quyết định log đi đâu. Một service có thể ghi đồng thời ra stdout, file, syslog, collector, cloud logging API và vendor telemetry. Thay sink có thể chuyển dữ liệu ra ngoài hoặc làm mất log khỏi hệ thống giám sát.
+Logging sinks determine where logs go. A single service may emit simultaneously to stdout, files, syslog, collectors, cloud logging APIs, and vendor telemetry. Altering sinks can exfiltrate data or blind monitoring systems.
 
-Inventory destination cần có:
+Destination inventories must include:
 
-- Tên dịch vụ, owner, account/project và region.
-- Data classification và loại event được gửi.
-- Endpoint/domain, port, protocol và network path.
-- Workload identity, API credential hoặc certificate.
-- Encryption in transit/at rest và key ownership.
-- Retention, backup, replication và deletion policy.
-- Access roles, query/export permission và vendor/subprocessor.
-- Failover destination và behavior khi sink lỗi.
+- Service name, owner, account/project, and region.
+- Data classifications and event types transmitted.
+- Endpoints/domains, ports, protocols, and network paths.
+- Workload identities, API credentials, or certificates.
+- Encryption in transit/at rest and key ownership.
+- Retention, backups, replication, and deletion policies.
+- Access roles, query/export permissions, and vendors/subprocessors.
+- Failover destinations and behavior when sinks fail.
 
-### 9.1. Destination allowlist
+### 9.1. Destination allowlists
 
-Không cho runtime setting thay collector URL tùy ý. Dùng allowlist endpoint, TLS hostname verification, egress firewall và policy theo environment. Nếu cần đổi vendor/region, yêu cầu approval, privacy/security review và kiểm tra data residency. Không đưa credential vào URL hoặc query string.
+Never allow runtime settings to point collectors to arbitrary URLs. Enforce endpoint allowlists, TLS hostname verification, egress firewalls, and per-environment policies. Changing vendors/regions requires approvals, privacy/security reviews, and data residency checks. Never place credentials inside URLs or query strings.
 
-### 9.2. Multi-sink và duplicate routing
+### 9.2. Multi-sink and duplicate routing
 
-Kiểm tra logger additivity, fan-out, sidecar routing và collector pipeline. Một event có thể được gửi đến nhiều sink, kể cả sink debug hoặc vendor analytics. Mỗi đường cần được khai báo và phê duyệt; không giả định việc xóa một appender đã ngừng mọi bản sao.
+Inspect logger additivity, fan-out, sidecar routing, and collector pipelines. Events may reach multiple sinks, including debug sinks or vendor analytics. Every path must be declared and approved; never assume removing one appender stops all copies.
 
 ### 9.3. Tenant routing
 
-Trong hệ thống multi-tenant, log có thể được partition theo tenant hoặc chỉ dùng một index chung với access filter. Tenant context phải được lấy từ nguồn xác minh; không tin tenant ID trong log message do client tự gửi. Kiểm tra query isolation, export permission và cache để tránh người dùng tenant này xem log tenant khác.
+In multi-tenant systems, logs may be partitioned per tenant or stored in shared indexes with access filters. Tenant contexts must come from verified sources; never trust client-supplied tenant IDs inside log messages. Verify query isolation, export permissions, and caches so one tenant cannot read another tenant's logs.
 
-## 10. Transport và xác thực log collector
+## 10. Transport and authenticating log collectors
 
-Log có thể đi qua network, message broker hoặc agent. Bảo vệ transport giúp ngăn nghe lén và sửa dữ liệu trên đường truyền, nhưng cần xác thực cả agent lẫn collector.
+Logs travel over networks, message brokers, or agents. Securing transport prevents eavesdropping and tampering in transit, yet requires mutual authentication of agents and collectors.
 
-Các nguyên tắc:
+Principles:
 
-- Dùng TLS với certificate validation và hostname verification.
-- Dùng workload identity, mTLS hoặc token ngắn hạn có scope phù hợp.
-- Tách credential theo application/environment; không dùng shared key toàn tổ chức nếu có thể.
-- Hạn chế egress đến collector/broker đã đăng ký.
-- Xác minh broker topic/queue ACL và tenant binding.
-- Rotate certificate/token và thu hồi identity khi agent bị xâm phạm.
-- Chống replay hoặc duplicate khi pipeline yêu cầu; dùng event ID/sequence phù hợp.
-- Không fallback sang plaintext khi TLS lỗi.
-- Theo dõi certificate expiry, authentication failure và destination drift.
+- Use TLS with certificate validation and hostname verification.
+- Use workload identities, mTLS, or short-lived scoped tokens.
+- Separate credentials per application/environment; avoid org-wide shared keys where possible.
+- Restrict egress to registered collectors/brokers.
+- Verify broker topic/queue ACLs and tenant bindings.
+- Rotate certificates/tokens and revoke identities when agents are compromised.
+- Prevent replay or duplicates where pipelines require it; use appropriate event IDs/sequences.
+- Never fall back to plaintext on TLS errors.
+- Monitor certificate expirations, authentication failures, and destination drift.
 
-## 11. Buffering, retry và failure behavior
+## 11. Buffering, retries, and failure behavior
 
-Collector có thể tạm thời không khả dụng. Agent/logger cần quyết định buffer ở memory hay disk, retry ra sao, giới hạn hàng đợi và xử lý khi đầy. Nếu không có policy, log có thể bị mất, ứng dụng bị treo hoặc disk đầy.
+Collectors can become temporarily unavailable. Agents/loggers must decide whether to buffer in memory or on disk, retry strategies, queue bounds, and full-queue behavior. Without policy, logs may be lost, applications stalled, or disks filled.
 
-Các lựa chọn cần thiết kế:
+Design choices:
 
-- Buffer size, disk quota, flush interval và max event size.
-- Retry/backoff/jitter và connection timeout.
-- Queue overflow: drop, block, sample hoặc spool to disk.
-- Priority giữa audit/security event và debug/operational log.
-- Behavior khi local disk gần đầy hoặc permission lỗi.
-- Dead-letter queue và cách replay event.
-- Duplicate handling và idempotency ở collector.
-- Cảnh báo khi drop count, buffer age hoặc delivery lag vượt ngưỡng.
+- Buffer sizes, disk quotas, flush intervals, and max event sizes.
+- Retry/backoff/jitter and connection timeouts.
+- Queue overflow behavior: drop, block, sample, or spool to disk.
+- Priority between audit/security events and debug/operational logs.
+- Behavior when local disks near capacity or permissions fail.
+- Dead-letter queues and event replay procedures.
+- Duplicate handling and collector idempotency.
+- Alerts when drop counts, buffer age, or delivery lag exceed thresholds.
 
-Không để debug log chiếm hết buffer làm mất security event. Có thể dùng queue/channel riêng hoặc reserved capacity cho audit/security. Không block request path vô thời hạn vì logging sink chậm; nhưng cũng không được âm thầm bỏ audit bắt buộc. Chọn failure mode theo loại event và yêu cầu dịch vụ.
+Never let debug logs fill buffers and drop security events. Use dedicated queues/channels or reserved capacity for audits/security. Do not block request paths indefinitely on slow logging sinks, yet never silently drop mandatory audits. Choose failure modes by event class and service requirements.
 
-## 12. Sampling, rate limit và event filtering
+## 12. Sampling, rate limits, and event filtering
 
-Sampling giảm chi phí và volume nhưng có thể bỏ mất sự kiện quan trọng. Filter sai có thể loại toàn bộ authentication failure, permission denial hoặc admin change.
+Sampling lowers cost and volume yet can discard critical events. Misconfigured filters can strip out all authentication failures, permission denials, or admin changes.
 
-Nguyên tắc:
+Principles:
 
-- Không sample tùy tiện audit/security event bắt buộc.
-- Sampling trace/diagnostic theo policy, có thể ưu tiên error và latency cao.
-- Giới hạn log lặp để tránh flooding nhưng giữ counter/summary.
-- Đặt quota theo service/tenant và theo severity.
-- Ghi metadata cho biết event đã bị sample hoặc drop.
-- Review filter rule và test với event fixture.
-- Cảnh báo khi volume thay đổi đột ngột hoặc một category biến mất.
-- Bảo vệ filter config bằng RBAC/approval tương đương log level.
+- Never arbitrarily sample mandatory audit/security events.
+- Sample traces/diagnostics per policy, optionally prioritizing errors and high latency.
+- Rate-limit repetitive logs to curb flooding while preserving counters/summaries.
+- Enforce quotas per service/tenant and per severity.
+- Record metadata indicating events were sampled or dropped.
+- Review filter rules and test with event fixtures.
+- Alert on abrupt volume swings or disappearing categories.
+- Protect filter configs with RBAC/approvals commensurate with log levels.
 
-Một attacker có thể cố ý tạo log flood để lấp buffer hoặc che sự kiện. Rate limit cần chống abuse nhưng không nên khiến security event từ một principal bị bỏ qua hoàn toàn; có thể dùng aggregation, counter và high-priority channel.
+Attackers can deliberately trigger log floods to fill buffers or bury events. Rate limits must deter abuse without letting a single principal drop all security events; use aggregation, counters, and high-priority channels.
 
-## 13. Retention, rotation, archive và deletion
+## 13. Retention, rotation, archival, and deletion
 
-Retention cân bằng nhu cầu điều tra, chi phí, privacy và yêu cầu lưu giữ. Giữ log quá ngắn làm mất bằng chứng; giữ quá lâu làm tăng phạm vi dữ liệu bị lộ và có thể vi phạm chính sách.
+Retention balances investigative needs, cost, privacy, and compliance mandates. Too-short retention destroys evidence; excessive retention widens exposure and risks policy violations.
 
-Mỗi loại log cần xác định:
+Define for every log type:
 
-- Retention period và cơ sở phê duyệt.
-- Hot/warm/cold storage và archive tier.
-- Rotation theo thời gian hoặc kích thước.
-- Compression và encryption.
-- Backup/replication region và account.
-- Legal hold hoặc investigation hold.
-- Deletion workflow và bằng chứng xóa.
-- Quyền gia hạn retention và audit thay đổi.
+- Retention periods and approval bases.
+- Hot/warm/cold storage and archive tiers.
+- Time- or size-based rotation.
+- Compression and encryption.
+- Backup/replication regions and accounts.
+- Legal holds or investigation holds.
+- Deletion workflows and deletion evidence.
+- Permissions to extend retention and change audits.
 
-### 13.1. Rotation an toàn
+### 13.1. Safe rotation
 
-File rotation cần xử lý atomic rename, file permission, ownership và reopen logger. Không để file mới có quyền rộng hơn file cũ; không để symlink hoặc path override chuyển log sang vị trí không được phép. Kiểm tra logrotate/agent coordination để tránh mất hoặc duplicate event.
+File rotation must handle atomic renames, file permissions, ownership, and logger reopening. Never give rotated files broader permissions than active files; prevent symlinks or path overrides from redirecting logs to unauthorized locations. Verify logrotate/agent coordination to avoid event loss or duplication.
 
-### 13.2. Retention khác nhau theo loại log
+### 13.2. Retention differs by log class
 
-Debug log thường cần retention ngắn; audit/security event có thể cần retention dài hơn theo policy. Không dùng một TTL cho mọi loại. Khi legal hold áp dụng, phải ngăn deletion đúng scope nhưng vẫn giới hạn ai có thể truy cập.
+Debug logs typically need short retention; audit/security events may require longer retention per policy. Never apply a single TTL across every type. Under legal holds, prevent deletion strictly within scope while keeping access restricted.
 
-### 13.3. Deletion và bản sao
+### 13.3. Deletion and copies
 
-Xóa index không nhất thiết xóa archive, backup, replica, local spool hoặc export. Inventory tất cả bản sao và định nghĩa deletion propagation. Nếu không thể xóa ngay do immutable retention/legal hold, ghi rõ lý do, thời điểm hết hạn và quyền truy cập trong thời gian giữ.
+Deleting an index does not automatically purge archives, backups, replicas, local spools, or exports. Inventory all copies and define deletion propagation. When immediate deletion is blocked by immutable retention/legal hold, document reasons, expirations, and access controls during the hold.
 
-## 14. Access control cho log data
+## 14. Access control for log data
 
-Log có thể chứa dữ liệu nhạy cảm và dấu vết hoạt động nội bộ. Quyền xem log cần được giới hạn theo role, service, tenant, classification và purpose. Quyền quản trị logging setting khác quyền đọc log; không cấp cả hai mặc định.
+Logs can contain sensitive data and internal operational traces. Viewing permissions must be restricted by role, service, tenant, classification, and purpose. Administering logging settings differs from reading logs; never grant both by default.
 
-Các vai trò tham khảo:
+Reference roles:
 
-- **Log viewer:** đọc log thuộc service/environment được giao.
-- **Security analyst:** truy vấn security event theo incident scope.
-- **Auditor:** đọc audit record theo nhiệm vụ, không sửa nội dung.
-- **Log operator:** quản lý pipeline, index và retention trong phạm vi.
-- **Logging config editor:** thay level/filter/sink đã được giao.
-- **Platform administrator:** quản lý identity/policy; quyền rất hạn chế.
+- **Log viewer:** reads logs for assigned services/environments.
+- **Security analyst:** queries security events within incident scopes.
+- **Auditor:** reads audit records per mandate without altering contents.
+- **Log operator:** manages pipelines, indexes, and retention within scope.
+- **Logging config editor:** modifies assigned levels/filters/sinks.
+- **Platform administrator:** manages identities/policies; tightly restricted.
 
-Kiểm soát:
+Controls:
 
-- Dùng SSO/MFA cho console và dashboard.
-- Tách quyền search, view, export, delete, retention change và config edit.
-- Giới hạn query theo tenant/service/region và data classification.
-- Mask field nhạy cảm trong UI và API; unmask cần permission riêng.
-- Kiểm soát export log và download archive.
-- Ghi audit cho search nhạy cảm, export, share và permission change.
-- Rà soát service account, vendor access và temporary access.
-- Thu hồi quyền khi user/service offboard.
+- Enforce SSO/MFA on consoles and dashboards.
+- Separate search, view, export, delete, retention change, and config edit permissions.
+- Restrict queries by tenant/service/region and data classification.
+- Mask sensitive fields in UIs and APIs; require separate permissions to unmask.
+- Control log exports and archive downloads.
+- Audit sensitive searches, exports, shares, and permission changes.
+- Review service accounts, vendor access, and temporary access.
+- Revoke permissions upon user/service offboarding.
 
-### 14.1. Search và query authorization
+### 14.1. Search and query authorization
 
-Không chỉ kiểm tra quyền mở dashboard. Query API, saved search, alert rule, export endpoint và direct index access đều phải enforce authorization. Không để người dùng sửa query DSL hoặc index name để vượt tenant filter. Saved query cần owner, visibility và scope rõ.
+Do not guard only dashboard UI access. Query APIs, saved searches, alert rules, export endpoints, and direct index accesses must all enforce authorization. Prevent users from editing query DSLs or index names to bypass tenant filters. Saved queries need clear owners, visibility, and scopes.
 
-### 14.2. Log access là hành động nhạy cảm
+### 14.2. Log access is a sensitive action
 
-Việc xem log có thể tiết lộ ai đăng nhập, hệ thống nào đang lỗi hoặc token bị vô tình ghi. Với investigation đặc biệt, có thể yêu cầu reason/ticket, time-bound elevation và audit truy vấn. Không để người có quyền xóa log cũng có thể xóa audit về chính hành động của họ.
+Reading logs can reveal who logged in, which systems are failing, or accidentally logged tokens. For sensitive investigations, require reasons/tickets, time-bound elevation, and query audits. Never let someone authorized to delete logs delete audit trails of their own actions.
 
-## 15. Integrity, tamper resistance và audit
+## 15. Integrity, tamper resistance, and auditing
 
-Log quan trọng cần có khả năng phát hiện sửa/xóa trái phép. Có thể dùng append-only storage, immutable retention, write-once policy, hash chaining, signed batch hoặc tách quyền giữa writer và administrator. Cơ chế cụ thể phụ thuộc nền tảng và threat model.
+Critical logs need capabilities to detect unauthorized alteration or deletion. Options include append-only storage, immutable retention, write-once policies, hash chaining, signed batches, or separating writer and administrator permissions. Exact mechanisms depend on platforms and threat models.
 
-Nguyên tắc:
+Principles:
 
-- Tách workload write log khỏi quyền delete/retention admin.
-- Chuyển security/audit log đến account hoặc hệ thống độc lập khi phù hợp.
-- Dùng immutable/WORM retention cho bằng chứng cần giữ.
-- Bảo vệ signing key/hash anchor trong KMS/HSM hoặc dịch vụ riêng.
-- Đồng bộ thời gian và ghi sequence/event ID để phát hiện gap.
-- Ghi audit cho thay đổi log level, filter, sink, retention, access role và pipeline.
-- Cảnh báo khi audit source bị disable, volume giảm bất thường hoặc log gap xuất hiện.
-- Kiểm tra restore/verification để bảo đảm bằng chứng có thể sử dụng.
+- Separate workload log-writing rights from delete/retention admin rights.
+- Ship security/audit logs to independent accounts or systems where appropriate.
+- Enforce immutable/WORM retention for evidentiary logs.
+- Protect signing keys/hash anchors in KMS/HSM or isolated services.
+- Synchronize clocks and record sequence/event IDs to detect gaps.
+- Audit changes to log levels, filters, sinks, retention, access roles, and pipelines.
+- Alert when audit sources are disabled, volumes drop abnormally, or log gaps appear.
+- Test restoration/verification to ensure evidence remains usable.
 
-Hash hoặc signature không chứng minh nội dung log đúng nếu application đã bị xâm phạm trước khi tạo event. Integrity bảo vệ dữ liệu sau điểm thu thập; cần kết hợp endpoint security, trusted timestamp, source identity và monitoring.
+Hashes or signatures cannot prove log accuracy if an application was compromised prior to emitting events. Integrity protects data downstream of collection; combine with endpoint security, trusted timestamps, source identities, and monitoring.
 
-## 16. Dynamic logging configuration và runtime override
+## 16. Dynamic logging configuration and runtime overrides
 
-Logging setting có thể được cập nhật qua file reload, remote config, admin API, feature flag hoặc orchestrator. Mỗi đường ghi cần identity, scope, validation, approval, expiry và audit.
+Logging settings can update via file reloads, remote configs, admin APIs, feature flags, or orchestrators. Every write path requires identity, scope, validation, approval, expiration, and auditing.
 
-Các kiểm soát:
+Controls:
 
-- Chỉ định source of truth cho mỗi setting.
-- Tách quyền read, edit, approve và publish.
-- Giới hạn dynamic level theo logger namespace và mức cao nhất được phép.
-- Chặn việc disable security/audit channel qua cấu hình thông thường.
-- Validate sink endpoint, filter expression, retention và formatter schema.
-- Dùng revision/ETag và atomic apply để tránh lost update.
-- Có TTL cho debug override và tự động revert.
-- Theo dõi effective config trên từng instance.
-- Ghi audit độc lập trước/sau khi thay đổi.
-- Kiểm tra lại sau restart, scale-out và redeploy.
+- Designate a source of truth for each setting.
+- Separate read, edit, approve, and publish permissions.
+- Restrict dynamic levels by logger namespace and maximum allowed verbosity.
+- Block disabling security/audit channels via routine configuration.
+- Validate sink endpoints, filter expressions, retention, and formatter schemas.
+- Use revisions/ETags and atomic applies to avoid lost updates.
+- Enforce TTLs on debug overrides with automatic reversion.
+- Monitor effective configs across every instance.
+- Record independent before/after audits on changes.
+- Re-verify after restarts, scale-outs, and redeployments.
 
 ### 16.1. Emergency debug
 
-Emergency debug cần incident/ticket, owner, component scope, mức log tối đa, thời gian hết hạn và người phê duyệt. Trước khi bật, xác nhận redaction và sink có đủ quyền bảo vệ; giới hạn payload; cảnh báo khi bật; tự động hoàn nguyên; sau đó kiểm tra và xóa dữ liệu debug dư thừa theo policy. Không bật TRACE toàn bộ production chỉ để tìm một lỗi cụ thể.
+Emergency debug requires an incident/ticket, owner, component scope, max log level, expiration, and approver. Before enabling, verify redaction and sink protections; restrict payloads; alert on enablement; auto-revert; then inspect and purge surplus debug data per policy. Never enable `TRACE` across all of production merely to diagnose a specific bug.
 
-### 16.2. Security invariant
+### 16.2. Security invariants
 
-Không cho runtime logging setting thông thường tắt audit bắt buộc, xóa log tập trung, thay collector sang destination chưa duyệt hoặc bỏ redaction secret. Nếu có exception hợp lệ, cần policy riêng, dual approval, thời hạn ngắn và kiểm soát bù; một số invariant không nên cho phép override.
+Never let routine runtime logging settings disable mandatory audits, delete centralized logs, redirect collectors to unapproved destinations, or bypass secret redaction. If valid exceptions exist, require dedicated policies, dual approval, short durations, and compensating controls; certain invariants should permit no overrides.
 
-## 17. Logging agent, sidecar và host configuration
+## 17. Logging agents, sidecars, and host configuration
 
-Agent/sidecar có thể đọc file log, container stdout, journald hoặc event stream rồi gửi đến collector. Nó thường có quyền đọc nhiều workload và network egress; nếu bị chiếm, attacker có thể đọc log hoặc gửi dữ liệu đến nơi khác.
+Agents/sidecars read log files, container stdout, journald, or event streams and forward them to collectors. They often hold read access across many workloads and network egress; if compromised, attackers can read logs or exfiltrate data.
 
-Kiểm soát:
+Controls:
 
-- Chạy agent với identity và filesystem permission tối thiểu.
-- Mount read-only log path khi có thể; không mount host root hoặc secret directory không cần.
-- Giới hạn namespace/tenant mà agent có thể đọc.
-- Pin và cập nhật agent image/version; kiểm tra signature/provenance.
-- Bảo vệ config file, endpoint và credential của agent.
-- Dùng TLS/mTLS và egress allowlist.
-- Giới hạn CPU/memory/disk và buffer size.
-- Không để agent có quyền sửa application config hoặc workload spec nếu không cần.
-- Audit agent upgrade, config change và credential rotation.
+- Run agents with minimal identities and filesystem permissions.
+- Mount log paths read-only whenever possible; never mount host roots or unneeded secret directories.
+- Restrict namespaces/tenants an agent may read.
+- Pin and patch agent images/versions; verify signatures/provenance.
+- Protect agent config files, endpoints, and credentials.
+- Enforce TLS/mTLS and egress allowlists.
+- Bound CPU/memory/disk and buffer sizes.
+- Never grant agents permissions to alter application configs or workload specs unnecessarily.
+- Audit agent upgrades, config edits, and credential rotations.
 
-Với Kubernetes, kiểm tra DaemonSet/sidecar service account, hostPath, privileged mode, hostPID/hostNetwork, RBAC và Secret mount. Với VM, kiểm tra systemd unit, file permission, local socket và log directory ownership.
+For Kubernetes, inspect DaemonSet/sidecar service accounts, `hostPath`, privileged modes, `hostPID`/`hostNetwork`, RBAC, and Secret mounts. For VMs, inspect systemd units, file permissions, local sockets, and log directory ownership.
 
-## 18. Performance, cost và log flooding
+## 18. Performance, cost, and log flooding
 
-Logging có thể ảnh hưởng latency, CPU, memory, disk và network. Debug level, stack trace, payload lớn hoặc synchronous sink có thể làm chậm request path. Attacker cũng có thể tạo request lỗi hàng loạt để gây log flood hoặc tăng chi phí ingestion.
+Logging impacts latency, CPU, memory, disk, and networking. Debug levels, stack traces, large payloads, or synchronous sinks can slow request paths. Attackers can also trigger bursts of error requests to cause log floods or inflate ingestion costs.
 
-Các biện pháp:
+Measures:
 
-- Ưu tiên asynchronous logging có queue bounded và backpressure.
-- Giới hạn event size, stack trace length và payload field.
-- Dùng sampling/aggregation có policy để giảm duplicate event.
-- Đặt rate limit theo source/tenant và cảnh báo khi vượt baseline.
-- Giới hạn disk spool và kiểm tra disk pressure.
-- Không chặn request vô thời hạn khi sink chậm.
-- Bảo đảm security event có ưu tiên và không bị debug flood làm mất.
-- Theo dõi ingestion cost, dropped event và delivery lag.
-- Test tải với error burst và collector outage.
+- Prefer asynchronous logging with bounded queues and backpressure.
+- Bound event sizes, stack trace lengths, and payload fields.
+- Apply policy-driven sampling/aggregation to reduce duplicate events.
+- Enforce rate limits per source/tenant and alert when exceeding baselines.
+- Cap disk spools and monitor disk pressure.
+- Never block requests indefinitely on slow sinks.
+- Ensure security events receive priority and are not dropped by debug floods.
+- Monitor ingestion costs, dropped events, and delivery lag.
+- Load-test error bursts and collector outages.
 
-## 19. Logging trong môi trường multi-tenant và nhiều region
+## 19. Logging in multi-tenant and multi-region environments
 
-Log có thể chứa dữ liệu từ nhiều tenant, region và workload. Cần quyết định nơi lưu, ai được truy cập, cách partition và cách xử lý chuyển dữ liệu giữa region.
+Logs can span multiple tenants, regions, and workloads. Decide storage locations, access permissions, partitioning, and cross-region transfer rules.
 
-Nguyên tắc:
+Principles:
 
-- Tenant context phải được xác minh từ workload/principal, không tin message field.
-- Partition/index/namespace theo tenant hoặc áp authorization filter bắt buộc.
-- Kiểm soát query, dashboard và export để tránh cross-tenant search.
-- Chọn region theo data residency và contract.
-- Không replicate log sang region/vendor chưa được phê duyệt.
-- Tách encryption key/access policy theo data domain khi cần.
-- Cân nhắc metadata leakage qua index name, filename và alert title.
-- Rà soát vendor/subprocessor và retention ở mọi replica.
+- Verify tenant context from workloads/principals, never trusting message fields.
+- Partition indexes/namespaces by tenant or enforce mandatory authorization filters.
+- Control queries, dashboards, and exports to prevent cross-tenant searches.
+- Select regions per data residency and contracts.
+- Never replicate logs to unapproved regions/vendors.
+- Separate encryption keys/access policies by data domain when needed.
+- Consider metadata leakage through index names, filenames, and alert titles.
+- Review vendors/subprocessors and retention across all replicas.
 
-## 20. Kiểm thử logging setting có phạm vi
+## 20. Scoped logging setting testing
 
-Kiểm thử cần xác định application, environment, logger, config source, collector, storage, dashboard và principal thuộc phạm vi. Dùng dữ liệu giả và test sink; không bật debug trên production hoặc gửi secret thật vào log để kiểm tra redaction.
+Testing must define in-scope applications, environments, loggers, config sources, collectors, storage, dashboards, and principals. Use synthetic data and test sinks; never enable debug in production or inject real secrets into logs to test redaction.
 
-Các bước xác minh phù hợp:
+Appropriate verification steps:
 
-1. Đối chiếu inventory với effective logger level, namespace, sink và agent config.
-2. Kiểm tra quyền thay log level/filter/sink/retention bằng principal test.
-3. Xác minh security/audit event vẫn được ghi khi application log level thay đổi.
-4. Dùng canary token giả để kiểm tra redaction ở application, agent và collector.
-5. Thử CR/LF, Unicode, control character và payload lớn để kiểm tra log injection/encoding.
-6. Kiểm tra structured schema, timestamp, correlation ID và parser compatibility.
-7. Xác minh TLS, certificate validation, workload identity và egress allowlist.
-8. Kiểm tra tenant partition/query authorization và dashboard/export permission.
-9. Mô phỏng collector outage, buffer full, retry và disk pressure.
-10. Xác minh sampling/filter không loại security event bắt buộc.
-11. Kiểm tra rotation, retention, archive, legal hold và deletion behavior.
-12. Thử dynamic debug override có TTL, approval, alert và auto-revert trong staging.
-13. Kiểm tra audit log của chính thay đổi logging được lưu độc lập.
-14. Xác minh integrity/immutability và khả năng phát hiện log gap hoặc tampering.
-15. Đối chiếu event phát ra, event collector nhận và event được lưu để phát hiện mất dữ liệu.
+1. Reconcile inventories against effective logger levels, namespaces, sinks, and agent configs.
+2. Test permissions to modify log levels/filters/sinks/retention using test principals.
+3. Verify security/audit events continue recording when application log levels change.
+4. Use fake canary tokens to test redaction in applications, agents, and collectors.
+5. Test CR/LF, Unicode, control characters, and oversized payloads for log injection/encoding.
+6. Verify structured schemas, timestamps, correlation IDs, and parser compatibility.
+7. Verify TLS, certificate validation, workload identities, and egress allowlists.
+8. Test tenant partitioning/query authorization and dashboard/export permissions.
+9. Simulate collector outages, full buffers, retries, and disk pressure.
+10. Confirm sampling/filters do not drop mandatory security events.
+11. Test rotation, retention, archival, legal holds, and deletion behavior.
+12. Test dynamic debug overrides with TTLs, approvals, alerts, and auto-reversion in staging.
+13. Verify audit logs of logging configuration changes are stored independently.
+14. Verify integrity/immutability and detection of log gaps or tampering.
+15. Reconcile emitted events, collector-received events, and stored events to detect data loss.
 
-Không đưa credential thật vào log, không chuyển sink production sang endpoint bên ngoài và không xóa audit để chứng minh quyền. Dùng canary data, test tenant, isolated collector và principal trong phạm vi được duyệt.
+Never put real credentials into logs, redirect production sinks to external endpoints, or delete audits to prove permissions. Use canary data, test tenants, isolated collectors, and authorized test principals.
 
-## 21. Attack path thường gặp
+## 21. Common attack paths
 
-| Điểm bắt đầu | Điều kiện yếu | Đường tác động có thể xảy ra |
+| Starting point | Weak condition | Potential impact path |
 |---|---|---|
-| Operator token bị lộ | Có quyền đổi level/filter/sink | Tắt security event hoặc chuyển log sang destination khác |
-| Debug bật toàn production | Không có TTL/redaction | Secret/PII bị ghi vào log và nhiều người có thể đọc |
-| Sink endpoint do client nhập | Không allowlist/TLS validation | Log bị gửi đến attacker-controlled collector |
-| Agent có quyền host rộng | Có thể đọc nhiều file/secret | Agent compromise dẫn đến thu thập dữ liệu vượt scope |
-| Filter rule quá rộng | Không test security event | Authentication failure hoặc audit bị drop |
-| Log access role quá rộng | Không tenant/field authorization | Người dùng xem log hoặc PII của hệ thống khác |
-| Plain text user input | Không escape CR/LF/control character | Log forging và che giấu sự kiện |
-| Buffer đầy do flood | Không priority/backpressure | Security event bị mất hoặc ứng dụng bị chậm |
-| Retention bị giảm trái phép | Không audit/approval | Bằng chứng bị xóa trước khi điều tra |
-| Audit cùng sink bị sửa | Operator có quyền xóa cả log quản trị | Không còn bằng chứng thay đổi logging config |
-| Secret nằm trong exception | Redaction chỉ áp dụng cho message thông thường | Token/password lộ qua stack trace |
-| Multi-tenant index dùng chung | Query filter không enforce | Cross-tenant log disclosure |
+| Compromised operator token | Permitted to alter levels/filters/sinks | Disables security events or redirects logs elsewhere |
+| Debug enabled across production | Lacks TTL/redaction | Secrets/PII written to logs readable by many |
+| Client-supplied sink endpoint | Lacks allowlist/TLS validation | Logs sent to attacker-controlled collector |
+| Agent with broad host rights | Can read many files/secrets | Agent compromise leads to out-of-scope data harvesting |
+| Overly broad filter rule | Security events untested | Authentication failures or audits dropped |
+| Overly broad log access role | Lacks tenant/field authorization | Users read logs or PII of other systems |
+| Plain text user input | Unescaped CR/LF/control chars | Log forging and concealing events |
+| Buffer full from flood | Lacks priority/backpressure | Security events lost or application slowed |
+| Unauthorized retention reduction | Lacks audit/approval | Evidence purged before investigation |
+| Audit modified on same sink | Operator can delete admin logs | No evidence remains of logging config changes |
+| Secrets inside exceptions | Redaction covers only regular messages | Tokens/passwords leak via stack traces |
+| Shared multi-tenant index | Query filter unenforced | Cross-tenant log disclosure |
 
-## 22. Ưu tiên phát hiện và hướng xử lý
+## 22. Finding prioritization and remediation guidance
 
-| Phát hiện | Tác động tiềm tàng | Hướng xử lý ban đầu |
+| Finding | Potential impact | Initial remediation |
 |---|---|---|
-| Security/audit logger có thể bị disable | Mất khả năng phát hiện và bằng chứng | Tách channel, enforce invariant và audit độc lập |
-| Dynamic DEBUG/TRACE không có expiry | Secret/PII bị ghi lâu dài | Scope hẹp, TTL, redaction, alert và auto-revert |
-| Log destination không allowlist | Data exfiltration | Destination registry, TLS verification và egress control |
-| Redaction chỉ dựa regex đơn giản | Secret lọt qua nested field/exception | Schema-aware redaction và canary tests |
-| Formatter ghép chuỗi thủ công | Log injection/parser confusion | Structured serializer và control-character handling |
-| Agent có quyền đọc host rộng | Compromise làm lộ log/secret nhiều workload | Least privilege, read-only mount và identity riêng |
-| Sampling loại event nhạy cảm | Security event không đến SIEM | Protected event class và test filter rules |
-| Retention quá ngắn hoặc không audit | Bằng chứng mất trước điều tra | Policy theo log class, approval và immutable archive |
-| Log viewer có quyền export/delete rộng | Rò rỉ hoặc phá hủy bằng chứng | Tách search/view/export/delete và audit |
-| Tenant filter chỉ ở UI | Cross-tenant log access | Enforce query authorization ở API/storage |
-| Buffer overflow không cảnh báo | Mất log âm thầm | Bounded queue, drop metrics, priority và alert |
-| Không có audit cho logging config | Không xác định actor thay đổi | Independent audit với before/after/revision |
+| Security/audit logger can be disabled | Loss of detection and evidence | Separate channels, enforce invariants, and audit independently |
+| Dynamic `DEBUG`/`TRACE` lacks expiry | Long-term secret/PII logging | Narrow scope, TTL, redaction, alerts, and auto-revert |
+| Log destination not allowlisted | Data exfiltration | Destination registry, TLS verification, and egress controls |
+| Redaction relies on simple regexes | Secrets leak via nested fields/exceptions | Schema-aware redaction and canary tests |
+| Formatter concatenates strings manually | Log injection/parser confusion | Structured serializers and control-character handling |
+| Agent holds broad host read access | Compromise leaks logs/secrets across workloads | Least privilege, read-only mounts, and dedicated identities |
+| Sampling drops sensitive events | Security events miss SIEM | Protected event classes and filter rule tests |
+| Retention too short or unaudited | Evidence lost prior to investigation | Policies per log class, approvals, and immutable archives |
+| Log viewers hold broad export/delete rights | Data leaks or evidence destruction | Separate search/view/export/delete and audit |
+| Tenant filter only in UI | Cross-tenant log access | Enforce query authorization at API/storage |
+| Unalerted buffer overflows | Silent log loss | Bounded queues, drop metrics, priority, and alerts |
+| Missing audits for logging config | Unable to identify actor | Independent audits with before/after/revision |
 
-Ưu tiên cao với quyền tắt security/audit, thay sink, giảm retention, bỏ redaction hoặc cấp quyền đọc/export log nhạy cảm. Debug setting cũng cần ưu tiên cao nếu ứng dụng ghi payload, token hoặc dữ liệu cá nhân.
+Prioritize controls enabling silencing security/audits, redirecting sinks, cutting retention, removing redaction, or broadly reading/exporting sensitive logs. Debug settings also rank high when applications handle payloads, tokens, or personal data.
 
-## 23. Ví dụ logging policy
+## 23. Example logging policy
 
-Ví dụ YAML sau mô tả baseline cho một API production. Các trường chỉ minh họa cấu trúc policy; framework và collector thực tế có schema riêng.
+The following YAML illustrates a baseline for a production API. Fields illustrate policy structure; real frameworks and collectors have their own schemas.
 
 ```yaml
 logging_policy:
@@ -566,11 +566,11 @@ logging_policy:
     audit_channel: independent
 ```
 
-Metadata khai báo không tự chứng minh policy được enforce. Cần xác minh logger framework, runtime override API, collector, egress, storage retention và IAM thực tế. `max_level: DEBUG` là ngoại lệ có giới hạn thời gian; không cho phép bật TRACE hoặc log payload nếu policy không phê duyệt.
+Declared metadata does not prove enforcement. Verify actual logger frameworks, runtime override APIs, collectors, egress, storage retention, and IAM. `max_level: DEBUG` represents a time-bounded exception; never permit `TRACE` or payload logging without policy approval.
 
-## 24. Ví dụ structured event và redaction
+## 24. Example structured event and redaction
 
-Ví dụ JSON sau minh họa event đăng nhập thất bại chỉ chứa metadata cần thiết:
+The following JSON illustrates a failed login event containing only required metadata:
 
 ```json
 {
@@ -590,53 +590,53 @@ Ví dụ JSON sau minh họa event đăng nhập thất bại chỉ chứa metad
 }
 ```
 
-Đây là dữ liệu minh họa. Không log password, token hoặc raw credential; IP và pseudonymous identifier vẫn có thể là dữ liệu cá nhân tùy ngữ cảnh. Chỉ giữ field cần cho detection/investigation và áp dụng retention/access policy tương ứng.
+This is illustrative data. Never log passwords, tokens, or raw credentials; IP addresses and pseudonymous identifiers can still qualify as personal data depending on context. Retain only fields needed for detection/investigation and apply matching retention/access policies.
 
-## 25. Vòng đời và quản lý thay đổi
+## 25. Lifecycle and change management
 
-Logging setting thay đổi khi thêm service, logger namespace, collector, field, dashboard, vendor hoặc yêu cầu điều tra. Một thay đổi nhỏ trong formatter có thể làm hỏng parser; một thay đổi retention có thể ảnh hưởng audit; một thay đổi redaction có thể làm lộ dữ liệu trên toàn hệ thống.
+Logging settings evolve when adding services, logger namespaces, collectors, fields, dashboards, vendors, or investigative needs. A minor formatter change can break parsers; a retention change can affect audits; a redaction change can expose data system-wide.
 
-Một vòng đời tham khảo:
+Reference lifecycle:
 
-1. **Đăng ký:** xác định service, log class, owner và mục đích.
-2. **Phân loại:** xác định dữ liệu có thể xuất hiện và mức nhạy cảm.
-3. **Thiết kế schema:** chọn field allowlist, formatter, timestamp và correlation.
-4. **Thiết kế sink:** đăng ký destination, identity, transport và region.
-5. **Thiết kế protection:** redaction, access, retention, integrity và backup.
-6. **Thiết lập baseline:** log level theo environment và security event bắt buộc.
-7. **Phê duyệt:** review thay đổi level, filter, sink, retention hoặc permission theo impact.
-8. **Triển khai:** publish revision và xác minh từng instance/agent.
-9. **Giám sát:** theo dõi volume, drop, latency, parser failure và data leakage signal.
-10. **Rà soát:** kiểm tra quyền, field, retention, vendor và dynamic override định kỳ.
-11. **Ngừng sử dụng:** thu hồi credential, xóa sink/agent và xử lý archive theo retention.
+1. **Register:** identify service, log classes, owners, and purposes.
+2. **Classify:** identify data that may appear and sensitivity levels.
+3. **Design schemas:** select field allowlists, formatters, timestamps, and correlation.
+4. **Design sinks:** register destinations, identities, transport, and regions.
+5. **Design protections:** redaction, access, retention, integrity, and backups.
+6. **Establish baselines:** log levels per environment and mandatory security events.
+7. **Approve:** review changes to levels, filters, sinks, retention, or permissions by impact.
+8. **Deploy:** publish revisions and verify across instances/agents.
+9. **Monitor:** track volumes, drops, latency, parser failures, and data leakage signals.
+10. **Review:** periodically inspect permissions, fields, retention, vendors, and dynamic overrides.
+11. **Retire:** revoke credentials, remove sinks/agents, and handle archives per retention.
 
-Các thay đổi cần kích hoạt review gồm đổi logger framework, nâng version, thêm field, bật debug, thêm destination, thay redaction, đổi retention, thêm dashboard/export role, đổi agent image hoặc thay region/vendor. Ngoại lệ cần owner, reason, scope, kiểm soát bù và expiry.
+Changes triggering reviews include swapping logger frameworks, upgrading versions, adding fields, enabling debug, adding destinations, altering redaction, shifting retention, adding dashboard/export roles, updating agent images, or changing regions/vendors. Exceptions require owners, reasons, scopes, compensating controls, and expirations.
 
-## 26. Checklist kiểm kê logging setting
+## 26. Logging setting inventory checklist
 
-- [ ] Đã liệt kê logger, framework, namespace, version và owner cho từng service.
-- [ ] Đã xác định effective log level và hierarchy theo environment.
-- [ ] Security event và audit channel được bảo vệ độc lập với log level tùy ý.
-- [ ] Dynamic level change có RBAC, scope, reason, TTL, alert và auto-revert.
-- [ ] Formatter/schema được version hóa; structured logging dùng serializer an toàn.
-- [ ] Field được allowlist; không log raw request/response hoặc object toàn phần mặc định.
-- [ ] Secret, token, cookie, password và PII được redaction trước khi ghi ra local sink.
-- [ ] Exception, stack trace, SQL parameter và URL query được kiểm tra leakage.
-- [ ] User-controlled input được escape/encode; có kiểm tra CR/LF và control character.
-- [ ] Sink/destination có owner, allowlist, TLS validation, identity và egress policy.
-- [ ] Agent/sidecar chạy least privilege, image được pin và mount được giới hạn.
-- [ ] Buffer, retry, backpressure, disk quota và failure behavior được định nghĩa.
-- [ ] Sampling/filter không loại security/audit event bắt buộc.
-- [ ] Retention/rotation/archive/legal hold/deletion được quy định theo log class.
-- [ ] Log storage được mã hóa và có access policy theo service/tenant/classification.
-- [ ] Search, view, export, delete và config edit có quyền tách biệt.
-- [ ] Audit log cho logging config được lưu độc lập và có before/after/revision.
-- [ ] Integrity/immutability và phát hiện log gap/tampering được kiểm tra.
-- [ ] Multi-tenant query/index isolation được enforce ở backend.
-- [ ] Có alert cho debug bật, sink đổi, retention giảm, volume bất thường và drop event.
-- [ ] Kiểm thử dùng canary data, test sink, test principal và môi trường được duyệt.
-- [ ] Logging config, agent, credential và destination được rà soát khi offboard service.
+- [ ] Enumerated loggers, frameworks, namespaces, versions, and owners per service.
+- [ ] Identified effective log levels and hierarchies by environment.
+- [ ] Security event and audit channels protected independently of arbitrary log levels.
+- [ ] Dynamic level changes enforce RBAC, scopes, reasons, TTLs, alerts, and auto-reversion.
+- [ ] Formatters/schemas are versioned; structured logging uses safe serializers.
+- [ ] Fields are allowlisted; raw requests/responses or full objects are not logged by default.
+- [ ] Secrets, tokens, cookies, passwords, and PII are redacted prior to writing local sinks.
+- [ ] Exceptions, stack traces, SQL parameters, and URL queries are checked for leakage.
+- [ ] User-controlled inputs are escaped/encoded; CR/LF and control characters are tested.
+- [ ] Sinks/destinations have owners, allowlists, TLS validation, identities, and egress policies.
+- [ ] Agents/sidecars run with least privilege, pinned images, and restricted mounts.
+- [ ] Buffers, retries, backpressure, disk quotas, and failure behavior are defined.
+- [ ] Sampling/filters never discard mandatory security/audit events.
+- [ ] Retention/rotation/archival/legal holds/deletion are defined per log class.
+- [ ] Log storage is encrypted and enforces access policies per service/tenant/classification.
+- [ ] Search, view, export, delete, and config edit permissions are separated.
+- [ ] Audit logs for logging configs are stored independently with before/after/revisions.
+- [ ] Integrity/immutability and detection of log gaps/tampering are verified.
+- [ ] Multi-tenant query/index isolation is enforced on the backend.
+- [ ] Alerts exist for debug enablement, sink changes, shortened retention, anomalous volumes, and dropped events.
+- [ ] Tests use canary data, test sinks, test principals, and approved environments.
+- [ ] Logging configs, agents, credentials, and destinations are reviewed when services retire.
 
-## Kết luận
+## Conclusion
 
-Logging setting quyết định tín hiệu bảo mật và vận hành nào được tạo, dữ liệu nào được ghi, nơi dữ liệu được gửi, thời gian lưu và ai có thể đọc hoặc thay đổi. Bề mặt tấn công gồm logger hierarchy, dynamic level, formatter, field, redaction, sink, agent, transport, buffer, sampling, retention, storage, dashboard và quyền quản trị. Cần phân tách operational log với security/audit event; dùng field allowlist và structured logging; redaction trước khi ghi; giới hạn destination; bảo vệ agent và transport; định nghĩa buffer/failure behavior; và kiểm soát access/retention/integrity. Dynamic debug phải có scope, approval, TTL và auto-revert; thay đổi logging cần audit độc lập. Khi effective config, event flow và quyền truy cập được kiểm kê xuyên suốt, tổ chức có thể duy trì khả năng quan sát mà không biến logging thành đường rò dữ liệu hoặc điểm mù cho điều tra bảo mật.
+Logging settings determine which security and operational signals are generated, what data is recorded, where it is shipped, how long it persists, and who can read or alter it. Their attack surface spans logger hierarchies, dynamic levels, formatters, fields, redaction, sinks, agents, transport, buffers, sampling, retention, storage, dashboards, and admin permissions. Separate operational logs from security/audit events; enforce field allowlists and structured logging; redact prior to writing; restrict destinations; secure agents and transport; define buffer/failure behavior; and control access/retention/integrity. Dynamic debug requires scopes, approvals, TTLs, and auto-reversion; logging changes require independent auditing. When effective configs, event flows, and access controls are inventoried end-to-end, organizations preserve observability without turning logging into a data leak or an investigative blind spot.

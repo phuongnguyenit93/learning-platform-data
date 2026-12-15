@@ -1,155 +1,155 @@
-# Enumeration security test cho luồng khôi phục tài khoản
+# Enumeration security test for account recovery flows
 
-## 1. Kiểm thử đang tìm loại rò rỉ nào?
+## 1. What kind of leak is the test looking for?
 
-**Account enumeration** xảy ra khi người chưa có quyền biết một thông tin có thể suy ra tài khoản tồn tại, thuộc một tenant hoặc có một trạng thái bảo mật nào đó bằng cách quan sát hệ thống. Luồng khôi phục thường dễ bị dùng cho mục đích này vì người gọi có thể bắt đầu khi chưa đăng nhập.
+**Account enumeration** occurs when an unauthorized party can infer that an account exists, belongs to a specific tenant, or has a particular security state by observing the system. Recovery flows are often vulnerable to this because a caller can initiate them while unauthenticated.
 
-Trong module `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`, người dùng có thể mất mật khẩu, MFA, passkey hoặc thiết bị xác thực. Một endpoint khôi phục không nên vô tình cung cấp danh sách người dùng, phương thức xác thực đã đăng ký hoặc địa chỉ khôi phục của họ trước khi người gọi đạt điều kiện được xem thông tin đó.
+In the `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY` module, users may have lost a password, MFA, passkey, or authenticator device. A recovery endpoint should not inadvertently expose a list of users, their registered authentication methods, or their recovery addresses before the caller meets the conditions to view that information.
 
-Ví dụ, cùng một API trả “Đã gửi hướng dẫn” cho tài khoản tồn tại nhưng “Không tìm thấy email” cho tài khoản không tồn tại. Đây là rò rỉ trực tiếp. Nếu hai nhánh cùng trả một câu nhưng có HTTP status, cookie hoặc thời gian khác nhau ổn định, vẫn có thể hình thành một kênh phân biệt.
+For example, the same API returns "Instructions sent" for an existing account but "Email not found" for a non-existent account. This is a direct leak. Even if both branches return the exact same message, a consistent difference in HTTP status, cookies, or response timing can still form a distinguishing channel.
 
-[OWASP WSTG-IDNT-04](https://github.com/OWASP/wstg/blob/v4.2/document/4-Web_Application_Security_Testing/03-Identity_Management_Testing/04-Testing_for_Account_Enumeration_and_Guessable_User_Account.md) mô tả việc kiểm tra enumeration qua phản hồi, điều hướng và thời gian. Bài học này áp dụng mục tiêu đó vào một kế hoạch kiểm thử khôi phục có fixture, ranh giới quyền và tiêu chí kết luận cụ thể.
+[OWASP WSTG-IDNT-04](https://github.com/OWASP/wstg/blob/v4.2/document/4-Web_Application_Security_Testing/03-Identity_Management_Testing/04-Testing_for_Account_Enumeration_and_Guessable_User_Account.md) describes testing for enumeration via responses, redirects, and timing. This lesson applies that goal to a recovery test plan with specific fixtures, authorization boundaries, and verdict criteria.
 
-Đây là kiểm thử về **thông tin người gọi quan sát được**, không chỉ là kiểm tra câu chữ trong một thông báo. Kết quả cần trả lời được: trước khi chứng minh quyền với tài khoản, người gọi có phân biệt được các nhóm cần giữ kín bằng những dấu hiệu lặp lại hay không?
+This is a test of **information observable by the caller**, not merely a check of the wording in a single message. The result must answer: before proving authority over an account, can a caller distinguish between groups that must remain confidential using repeatable signals?
 
-## 2. Xác định điều cần giữ kín và người được phép biết
+## 2. Define what must stay confidential and who is allowed to know
 
-Không thể đặt một kỳ vọng chung rằng mọi phản hồi ở mọi bước đều giống nhau. Người đã chứng minh quyền với một tài khoản có thể cần thông tin để hoàn tất khôi phục, trong khi một người lạ chỉ biết email không nên nhận cùng mức chi tiết.
+You cannot set a blanket expectation that every response at every step is identical. Someone who has proven authority over an account may need information to complete recovery, whereas a stranger who only knows an email address should not receive the same level of detail.
 
-| Ngữ cảnh người gọi | Ví dụ thông tin có thể hợp lệ | Thông tin cần xem xét giữ kín |
+| Caller context | Examples of potentially valid information | Information to consider keeping confidential |
 | --- | --- | --- |
-| Chưa xác thực, chỉ nhập định danh | Hướng dẫn công khai và lỗi định dạng đầu vào | Tài khoản có tồn tại hoặc thuộc tenant nào |
-| Có một mã theo dõi công khai chưa đủ bằng chứng | Trạng thái tiếp nhận tối thiểu theo contract | Kênh gửi thật, số điện thoại, MFA hoặc passkey của tài khoản |
-| Đã trình bằng chứng hợp lệ cho một bước | Thông tin cần cho đúng bước đã được cấp quyền | Membership khác hoặc khả năng reset ngoài phạm vi bằng chứng |
-| Nhân viên hỗ trợ được phân công | Phần hồ sơ đúng nhiệm vụ và tenant | Danh tính hoặc hồ sơ của tenant khác |
-| Người dùng đã đăng nhập và xác thực tăng cường | Các thiết lập của chính tài khoản theo policy | Thông tin người dùng khác chỉ vì biết định danh của họ |
+| Unauthenticated, identifier submitted only | Public instructions and input format errors | Whether the account exists or which tenant it belongs to |
+| Holds a public tracking ID without sufficient proof | Minimal intake status per contract | Actual delivery channel, phone number, MFA, or passkeys of the account |
+| Presented valid proof for a step | Information required for the exact authorized step | Other memberships or reset capabilities outside the proof's scope |
+| Assigned support staff | Profile portion matching their role and tenant | Identities or profiles of other tenants |
+| Signed-in user with step-up authentication | Settings of their own account per policy | Information about other users merely by knowing their identifier |
 
-Một kế hoạch kiểm thử nên viết giả thuyết trước khi chạy:
+A test plan should state its hypothesis before running:
 
 ```text
-Với người gọi chưa chứng minh quyền sở hữu,
-hai định danh hợp lệ về cú pháp và cùng ngữ cảnh công khai,
-khác nhau ở việc có tài khoản đủ điều kiện khôi phục hay không,
-không được tạo ra tín hiệu phân biệt ngoài phần disclosure đã được chấp nhận.
+For a caller who has not proven ownership,
+two syntactically valid identifiers in the same public context,
+differing only in whether an eligible recovery account exists,
+must not produce distinguishing signals beyond the accepted disclosure.
 ```
 
-“Cùng ngữ cảnh công khai” bao gồm loại endpoint, tenant đang truy cập, ngôn ngữ, trạng thái phiên, mức giới hạn tốc độ và cấu trúc đầu vào. Không so một email sai cú pháp với một email hợp lệ rồi coi mọi khác biệt là enumeration.
+"Same public context" includes the endpoint type, target tenant, locale/language, session state, rate-limit tier, and input structure. Do not compare a syntactically invalid email against a valid email and treat every difference as enumeration.
 
-Nếu sản phẩm chủ ý công khai một danh bạ thành viên hoặc tên nhà cung cấp SSO của tổ chức, cần ghi rõ dữ liệu nào đã công khai. Việc đó không mặc nhiên cho phép tiết lộ tài khoản cụ thể có đăng ký MFA hay có membership trong một tổ chức nhạy cảm.
+If a product intentionally publishes a member directory or an organization's SSO provider name, document clearly what data is already public. That does not automatically permit disclosing whether a specific account has MFA enrolled or holds membership in a sensitive organization.
 
-## 3. Chuẩn bị fixture có nhãn đúng
+## 3. Prepare accurately labeled fixtures
 
-Kiểm thử so sánh cần biết chắc trạng thái của dữ liệu. Một email đoán là không tồn tại có thể thực ra thuộc tài khoản cũ, alias hoặc principal được liên kết, làm kết luận sai.
+Comparative testing requires knowing the exact state of the data with certainty. An email guessed to be non-existent might actually belong to a legacy account, alias, or linked principal, leading to false conclusions.
 
-Trong môi trường kiểm thử được quản lý, có thể chuẩn bị các nhóm sau:
+In a managed test environment, the following groups can be prepared:
 
-| Fixture | Trạng thái đã xác nhận | Mục đích so sánh |
+| Fixture | Confirmed state | Comparison purpose |
 | --- | --- | --- |
-| E1 | Tài khoản hoạt động, có kênh khôi phục hợp lệ | Nhóm tồn tại cơ bản |
-| N1 | Không có tài khoản sau cùng quy tắc tra cứu | Nhóm không tồn tại cơ bản |
-| E2 | Có tài khoản nhưng chưa xác minh email | Rò rỉ trạng thái xác minh |
-| E3 | Có tài khoản bị vô hiệu hóa hoặc đang chờ xử lý | Rò rỉ trạng thái quản trị |
-| E4 | Tài khoản do nhà cung cấp danh tính bên ngoài quản lý | Rò rỉ loại danh tính hoặc phương thức đăng nhập |
-| E5 | Tài khoản có MFA hoặc passkey | Rò rỉ phương thức bảo mật |
-| T1 | Có membership ở tenant A, không có ở B | Rò rỉ membership xuyên tenant |
-| R1 | Tài khoản đang có luồng khôi phục hoặc cooldown | Rò rỉ hoạt động khôi phục đang diễn ra |
+| E1 | Active account with a valid recovery channel | Baseline existing group |
+| N1 | No account exists under the same lookup rules | Baseline non-existent group |
+| E2 | Account exists, email unverified | Verification state leak |
+| E3 | Account is disabled or pending | Administrative state leak |
+| E4 | Account managed by an external identity provider | Identity type or sign-in method leak |
+| E5 | Account has MFA or passkey enrolled | Security method leak |
+| T1 | Has membership in tenant A, not in B | Cross-tenant membership leak |
+| R1 | Account has an active recovery flow or cooldown | Ongoing recovery activity leak |
 
-Tên fixture chỉ là nhãn nội bộ của bài học. Không đưa nhãn như `E1`, `exists=true` hoặc trạng thái fixture vào phản hồi công khai của hệ thống thật.
+Fixture names are only internal labels for this lesson. Never put labels such as `E1`, `exists=true`, or fixture states into public responses of a real system.
 
-Một cặp định danh mẫu:
+A sample identifier pair:
 
 ```text
-member01@recovery-fixture.test   -> tồn tại trong fixture
-absent01@recovery-fixture.test   -> không tồn tại trong fixture
+member01@recovery-fixture.test   -> exists in fixture
+absent01@recovery-fixture.test   -> does not exist in fixture
 ```
 
-Hai địa chỉ có cấu trúc và độ dài giống nhau để giảm nhiễu ở bước đầu. Cần nhiều fixture độc lập trong mỗi nhóm để tránh kết luận dựa vào cache, shard hoặc một tài khoản có cấu hình đặc biệt.
+Both addresses share a similar structure and length to reduce noise in the initial step. Multiple independent fixtures are needed in each group to avoid conclusions skewed by caching, sharding, or a single specially configured account.
 
-Môi trường nên dùng mail sink, SMS sandbox và dữ liệu danh tính giả được quản lý. Kế hoạch xác định ngân sách yêu cầu, mức đồng thời, quyền reset fixture và ngưỡng dừng khi hệ thống bất thường. Đây là điều kiện để kết quả phản ánh hành vi bảo mật thay vì tác dụng phụ do tạo quá nhiều email hoặc làm cạn quota.
+The environment should use a mail sink, SMS sandbox, and managed synthetic identity data. The plan should define the request budget, concurrency level, fixture reset permissions, and abort thresholds when the system behaves abnormally. This ensures results reflect security behavior rather than side effects from generating too many emails or exhausting quotas.
 
-## 4. Lập bản đồ toàn bộ bề mặt khôi phục
+## 4. Map the entire recovery surface
 
-Chỉ kiểm thử trang “quên mật khẩu” chưa đủ. Một bước sau có thể tiết lộ kết quả mà bước đầu đã che.
+Testing only the "forgot password" page is not enough. A later step may reveal a result that the first step hid.
 
-| Bề mặt | Ví dụ câu hỏi kiểm thử |
+| Surface | Example test questions |
 | --- | --- |
-| Bắt đầu khôi phục mật khẩu | HTTP status hoặc nội dung có khác theo tồn tại tài khoản không? |
-| Bắt đầu khôi phục MFA hoặc passkey | Có trả danh sách yếu tố chỉ khi tài khoản tồn tại không? |
-| Chọn phương thức khôi phục | Có lộ số điện thoại, email che một phần hoặc loại kênh quá sớm không? |
-| Gửi lại challenge | Cooldown, bộ đếm hoặc `Retry-After` có tiết lộ trạng thái tài khoản không? |
-| Kiểm tra mã hoặc token sai | Có phân biệt “không có tài khoản” với “mã sai” trước khi đủ quyền không? |
-| Poll trạng thái luồng | ID trả từ bước đầu có cho phép phân biệt luồng thật với nhánh không tồn tại không? |
-| Hủy hoặc tiếp tục luồng | Có thông báo khác nhau làm lộ hồ sơ đã tồn tại không? |
-| Tra cứu hỗ trợ | Nhân viên hoặc client ít quyền có dò được tài khoản ngoài phạm vi không? |
-| Web, mobile, API cũ và giao diện khác ngôn ngữ | Có một đường cũ trả lỗi chi tiết hơn các đường còn lại không? |
+| Password recovery initiation | Do HTTP status or body differ based on account existence? |
+| MFA or passkey recovery initiation | Is a factor list returned only when the account exists? |
+| Recovery method selection | Are phone numbers, partially masked emails, or channel types leaked too early? |
+| Challenge resend | Do cooldowns, counters, or `Retry-After` reveal account state? |
+| Incorrect code or token check | Does it distinguish "no account" from "wrong code" before sufficient authorization? |
+| Flow status polling | Does the ID returned from the first step allow distinguishing a real flow from a non-existent branch? |
+| Flow cancellation or continuation | Do different messages reveal an existing profile? |
+| Support lookup | Can staff or low-privilege clients probe accounts outside their scope? |
+| Web, mobile, legacy APIs, and localized UIs | Does an older path return more detailed errors than the others? |
 
-Một response chung ở `/recovery/start` không đạt mục tiêu nếu `/recovery/status/{id}` sau đó trả `ACCOUNT_NOT_FOUND` cho cùng người gọi. Cần kiểm tra chuỗi thao tác bằng cùng mức quyền, không chỉ từng request riêng lẻ.
+A generic response on `/recovery/start` fails the objective if `/recovery/status/{id}` subsequently returns `ACCOUNT_NOT_FOUND` to the same caller. You must test the sequence of operations at the same privilege level, not just isolated individual requests.
 
-Token hợp lệ mà người kiểm thử lấy từ mail sink của fixture là bằng chứng ở một mức khác. Những thông tin chỉ xuất hiện sau bằng chứng đó phải được đánh giá theo quyền mới; không trộn chúng với tập quan sát của người lạ chỉ biết email.
+A valid token that a tester retrieves from the fixture's mail sink represents proof at a different privilege level. Information that appears only after presenting that proof must be evaluated under the new authorization level; do not mix it with the observation set of a stranger who only knows the email.
 
-## 5. Định nghĩa những gì cần thu thập
+## 5. Define what needs to be collected
 
-Mỗi lần gọi nên giữ bản quan sát đầy đủ trong kho bằng chứng được phân quyền, sau đó tạo một biểu diễn dùng cho so sánh. Tránh bỏ dữ liệu ngay từ lúc thu thập chỉ vì nghĩ rằng trường đó không quan trọng.
+Each invocation should retain a full observation record in an access-controlled evidence store, then produce a representation for comparison. Avoid discarding data at collection time simply because you assume a field is unimportant.
 
-| Thành phần | Dấu hiệu có thể làm lộ thông tin |
+| Component | Signals that can leak information |
 | --- | --- |
-| HTTP status | Một nhóm nhận 202, nhóm khác nhận 404 hoặc 409 |
-| JSON hoặc HTML | Mã lỗi, field thừa, giá trị boolean, title hoặc thông báo khác nhau |
-| Header | `Location`, `Retry-After`, cache header hoặc header debug khác nhánh |
-| Cookie | Chỉ nhóm tồn tại được tạo cookie hay một loại session khác |
-| Điều hướng | Chuỗi 302 dẫn tới trang khác nhau, query string chứa loại lỗi |
-| Kích thước | Độ dài body, cấu trúc cookie hoặc payload có tương quan với nhóm |
-| Thời gian | Nhánh tồn tại phải đợi gửi email, nhánh không tồn tại trả ngay |
-| Bước kế tiếp | Poll, resend hoặc chọn kênh làm lộ kết quả tra cứu |
-| Tín hiệu trình duyệt | Giao diện che thông báo nhưng API hoặc luồng tải tài nguyên vẫn khác |
+| HTTP status | One group receives 202, another receives 404 or 409 |
+| JSON or HTML | Different error codes, extra fields, boolean values, titles, or messages |
+| Headers | `Location`, `Retry-After`, cache headers, or debug headers differing by branch |
+| Cookies | Only the existing group receives a cookie or a different session type |
+| Redirects | 302 chains leading to different pages, query strings containing error types |
+| Size | Body length, cookie structure, or payload size correlating with group |
+| Timing | Existing branch waits to send email, non-existent branch returns immediately |
+| Next steps | Polling, resending, or channel selection reveals the lookup result |
+| Browser signals | UI masks the message, but API calls or asset-loading flows still differ |
 
-Header ngày giờ và request ID thường thay đổi độc lập giữa mọi request. Có thể đối chiếu chúng bằng quy tắc định dạng và cách xuất hiện thay vì đòi giá trị bằng nhau. Tuy nhiên, không xóa một trường khỏi phân tích chỉ vì nó có tên `requestId`: ID có thể mang prefix hoặc độ dài khác nhau giữa nhánh thật và nhánh giả.
+Date headers and request IDs typically vary independently across requests. They can be compared using formatting and presence rules rather than requiring equal values. However, do not strip a field from analysis just because it is named `requestId`: the ID may carry different prefixes or lengths between real and dummy branches.
 
-Khi chuẩn hóa JSON, chỉ bỏ hoặc biến đổi những field đã được contract xác nhận là biến thiên không mang ý nghĩa nhạy cảm. Giữ nguyên và báo mọi field mới chưa được chấp nhận. Một bộ so sánh bỏ tất cả field lạ có thể vô tình che chính lỗi `accountExists` vừa được thêm.
+When normalizing JSON, only drop or transform fields confirmed by the contract as non-sensitive variance. Preserve and report any new unaccepted fields. A comparator that strips all unknown fields might accidentally hide a newly introduced `accountExists` bug.
 
-## 6. Ví dụ kiểm thử khác biệt phản hồi trực tiếp
+## 6. Example of testing direct response differences
 
-Giả sử API minh họa nhận:
+Suppose the illustrative API accepts:
 
 ```http
 POST /api/recovery/start HTTP/1.1
 Host: recovery.staging.example.test
 Content-Type: application/json
-Accept-Language: vi
+Accept-Language: en
 
 {"identifier":"member01@recovery-fixture.test","purpose":"PASSWORD_RESET"}
 ```
 
-Request thứ hai giữ cùng ngữ cảnh, thay định danh bằng fixture `absent01@recovery-fixture.test`. Không đưa field `accountExists` vào request; nhãn tồn tại chỉ thuộc dữ liệu kiểm thử.
+The second request keeps the same context, replacing the identifier with the fixture `absent01@recovery-fixture.test`. Do not include an `accountExists` field in the request; the existence label belongs solely to test data.
 
-Một contract phản hồi công khai minh họa cho cả hai nhánh:
+An illustrative public response contract for both branches:
 
 ```http
 HTTP/1.1 202 Accepted
 Content-Type: application/json
 Cache-Control: no-store
 
-{"code":"RECOVERY_REQUEST_ACCEPTED","message":"Nếu yêu cầu phù hợp, hướng dẫn sẽ được gửi qua kênh đã đăng ký."}
+{"code":"RECOVERY_REQUEST_ACCEPTED","message":"If the request matches, instructions will be sent through the registered channel."}
 ```
 
-202 ở đây mô tả việc tiếp nhận yêu cầu theo contract, không khẳng định tài khoản tồn tại hoặc email đã được gửi. Sản phẩm khác có thể chọn một status phù hợp khác; kiểm thử cần bám contract đã thống nhất.
+Here, 202 describes accepting the request per the contract; it does not assert that the account exists or that an email was sent. Another product may choose a different appropriate status; testing must follow the agreed contract.
 
-Những khác biệt minh họa phải được phát hiện:
+Illustrative differences that must be detected:
 
-| Nhóm tồn tại | Nhóm không tồn tại | Kết luận |
+| Existing group | Non-existent group | Conclusion |
 | --- | --- | --- |
-| 202 | 404 | Lộ qua status dù body giống nhau |
-| Có `recoveryMethods: ["SMS"]` | Không có field đó | Lộ qua cấu trúc và loại phương thức |
-| Có cookie `recovery_context` | Không có cookie | Cần điều tra tín hiệu phân biệt qua cookie |
-| `Retry-After: 60` | Không có header | Có thể lộ cooldown chỉ áp dụng sau khi tìm thấy tài khoản |
-| Redirect tới trang nhập mã | Redirect tới trang trợ giúp | Lộ qua chuỗi điều hướng |
-| Cùng body công khai | Cùng body công khai | Chưa đủ kết luận nếu chưa kiểm tra các kênh khác |
+| 202 | 404 | Leak via status despite identical body |
+| Has `recoveryMethods: ["SMS"]` | Missing that field | Leak via structure and method type |
+| Has `recovery_context` cookie | No cookie | Must investigate distinguishing signal via cookie |
+| `Retry-After: 60` | No header | May leak cooldown applied only after finding an account |
+| Redirects to code-entry page | Redirects to help page | Leak via redirect chain |
+| Same public body | Same public body | Inconclusive without checking other channels |
 
-[OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html) khuyến nghị thông báo phản hồi nhất quán và tránh chênh lệch thời gian làm lộ tài khoản. Response và ma trận fixture trong bài là ví dụ thiết kế để kiểm tra mục tiêu đó, không phải một schema do OWASP quy định.
+[OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html) recommends consistent response messages and avoiding timing differences that reveal account existence. The responses and fixture matrix in this lesson are design examples to test that goal, not a schema mandated by OWASP.
 
-## 7. Mã Java minh họa một kiểm tra contract hẹp
+## 7. Java code illustrating a narrow contract check
 
-Đoạn mã sau kiểm tra một response đã được adapter kiểm thử thu thập. Nó dùng các kiểu Java cơ bản, không gửi request và không đại diện cho một bộ kiểm thử enumeration hoàn chỉnh.
+The following snippet checks a response already collected by a test adapter. It uses basic Java types, sends no requests, and does not represent a complete enumeration test suite.
 
 ```java
 import java.util.Objects;
@@ -167,8 +167,8 @@ record StartRecoveryObservation(
 final class PublicRecoveryContract {
     private static final String EXPECTED_BODY =
             "{\"code\":\"RECOVERY_REQUEST_ACCEPTED\","
-            + "\"message\":\"Nếu yêu cầu phù hợp, hướng dẫn sẽ được gửi "
-            + "qua kênh đã đăng ký.\"}";
+            + "\"message\":\"If the request matches, instructions will be "
+            + "sent through the registered channel.\"}";
 
     static void requireBaseline(StartRecoveryObservation observation) {
         Objects.requireNonNull(observation, "observation");
@@ -186,10 +186,10 @@ final class PublicRecoveryContract {
 }
 ```
 
-Contract của ví dụ chọn không tạo cookie, không redirect và không có `Retry-After` trong kịch bản baseline chưa bị giới hạn. Một hệ thống có cookie chống lạm dụng hoặc một contract khác cần kiểm tra đúng đặc tính của nó; không sao chép những điều kiện này thành quy tắc phổ quát.
+This example's contract chooses not to set cookies, not to redirect, and not to return `Retry-After` in the non-rate-limited baseline scenario. A system with an anti-abuse cookie or a different contract must verify its own exact properties; do not copy these conditions as universal rules.
 
-Adapter cần đọc response trước khi tự theo redirect và thu thập toàn bộ header, cookie cùng timing riêng. `mediaType` trong ví dụ là loại nội dung đã được phân tích từ header, không phải chuỗi header thô có thể chứa tham số charset.
+The adapter must read the response before following redirects automatically and collect all headers, cookies, and timing separately. `mediaType` in the example is the parsed media type from the header, not the raw header string that may contain a charset parameter.
 
-Việc so body nguyên văn giúp ví dụ dễ thấy field thừa, nhưng có thể quá chặt với JSON hợp lệ khác khoảng trắng hoặc thứ tự thuộc tính. Bộ kiểm thử thực tế có thể parse JSON và kiểm schema đóng, giữ đủ bằng chứng thô để điều tra những khác biệt đó.
+Comparing the body verbatim makes extra fields easy to spot in an example, but can be overly brittle for valid JSON with different whitespace or property ordering. A real test suite can parse JSON and validate against a closed schema while retaining sufficient raw evidence to investigate such differences.
 
-Gọi kiểm tra baseline cho cả E1 và N1 chỉ xác nhận các thuộc tính đã liệt kê trong kịch bản này. Nó không kiểm tra thời gian, toàn bộ cookie attribute, bước tiếp theo hoặc hiệu lực của rate limiter. Một kết quả PASS ở đây không được đặt tên là “không thể enumeration”.
+Calling the baseline check for both E1 and N1 only verifies the listed properties in this scenario. It does not test timing, all cookie attributes, subsequent steps, or the effectiveness of the rate limiter. A PASS result here must not be labeled as "enumeration impossible."

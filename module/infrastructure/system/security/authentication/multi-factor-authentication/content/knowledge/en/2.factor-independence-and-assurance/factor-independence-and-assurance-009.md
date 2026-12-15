@@ -1,588 +1,587 @@
-# Mức bảo đảm xác thực AAL và cách đối chiếu yêu cầu bảo mật
+# Authentication Assurance Levels (AAL) and Mapping Security Requirements
 
-> **Chương:** Tính độc lập và mức bảo đảm xác thực  
-> **Phạm vi:** `SECURITY_AUTHENTICATION_MULTI_FACTOR_AUTHENTICATION` — hiểu bản chất xác thực đa yếu tố (MFA), các loại yếu tố và mức bảo đảm của quá trình xác thực. Nội dung thuộc **an toàn thông tin nói chung**, không gắn với bất kỳ ngôn ngữ lập trình, nền tảng hay nhà cung cấp nào.
+> **Chapter:** Factor Independence and Assurance  
+> **Scope:** `SECURITY_AUTHENTICATION_MULTI_FACTOR_AUTHENTICATION` — understanding the nature of multi-factor authentication (MFA), factor types, and authentication process assurance. Content covers **general information security**, independent of any specific programming language, platform, or vendor.
 
-## 1. Vấn đề: “Đã bật MFA” chưa đủ để đánh giá độ tin cậy
+## 1. Problem: "MFA Enabled" Is Insufficient to Judge Trustworthiness
 
-Một tổ chức có ba tình huống:
+An organization faces three scenarios:
 
-- Khách hàng xem các tùy chọn hiển thị không nhạy cảm trong tài khoản.
-- Nhân viên xem hồ sơ có thông tin cá nhân và thay đổi thông tin liên hệ.
-- Quản trị viên có quyền cấp lại tài khoản, đổi chính sách và truy cập dữ liệu nhạy cảm của nhiều người.
+- A customer views non-sensitive display preferences in an account.
+- An employee views records containing personal data and updates contact details.
+- An administrator holds permissions to re-issue accounts, alter policies, and access sensitive data for many people.
 
-Cả ba ứng dụng đều có thể hiện thông báo “MFA enabled”, nhưng **hậu quả khi kẻ tấn công đăng nhập sai người** khác nhau rõ rệt. Hơn nữa, “MFA” có thể là mật khẩu kết hợp SMS OTP, mật khẩu kết hợp TOTP, passkey trên thiết bị cá nhân có xác minh người dùng, hay khóa bảo mật phần cứng với khóa bí mật không thể xuất. Các phương pháp ấy không có cùng sức kháng phishing, tấn công phát lại, chiếm số điện thoại hoặc đánh cắp khóa.
+All three apps may display "MFA enabled," yet **the consequences when an attacker signs in as the wrong person** differ starkly. Moreover, "MFA" might mean password + SMS OTP, password + TOTP, a personal-device passkey with user verification, or a hardware security key with a non-exportable private key. Those methods do not share the same resistance to phishing, replay attacks, phone-number hijacking, or key theft.
 
-Vì thế cần một cách hỏi chính xác hơn:
+Therefore, ask a sharper question:
 
-> **Quá trình xác thực đã thực hiện có mức bảo đảm nào, có đáp ứng rủi ro của hành động đang được yêu cầu không, và có đường vòng nào làm suy giảm mức bảo đảm ấy không?**
+> **What assurance level did the completed authentication achieve, does it match the risk of the requested action, and is there any bypass path lowering that assurance?**
 
-NIST gọi mức này là **Authenticator Assurance Level (AAL)**. Bài học dùng bộ tiêu chuẩn **NIST SP 800-63B-4, bản cuối tháng 7/2025**, kết hợp phương pháp quản trị rủi ro trong NIST SP 800-63-4. Đây là khung tham chiếu kỹ thuật phổ biến; phạm vi yêu cầu bắt buộc của NIST phụ thuộc tổ chức và chế độ áp dụng. Một doanh nghiệp ngoài phạm vi liên bang Hoa Kỳ có thể sử dụng nó làm chuẩn thiết kế nhưng không nên mặc định mọi điều khoản `SHALL` là nghĩa vụ pháp lý của mình.
+NIST terms this **Authenticator Assurance Level (AAL)**. This lesson uses **NIST SP 800-63B-4, final July 2025 edition**, alongside risk management in NIST SP 800-63-4. It is a widely used technical reference framework; mandatory applicability of NIST depends on organization and regulatory regime. An enterprise outside U.S. federal scope may adopt it as a design benchmark without assuming every `SHALL` clause is a statutory obligation.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài học, bạn sẽ:
+After this lesson, you will:
 
-1. Giải thích AAL đánh giá **chất lượng quá trình xác thực**, không phải danh tiếng của phương thức hay số bước xuất hiện trên giao diện.
-2. Phân biệt AAL1, AAL2 và AAL3 theo yêu cầu về yếu tố, mật mã, chống phishing, chống phát lại và đặc tính khóa.
-3. Xác định **hai yếu tố thực sự độc lập** thay vì chỉ đếm hai ô nhập liệu.
-4. Đánh giá TOTP, SMS, thông báo đẩy, passkey đồng bộ và khóa bảo mật phần cứng trong bối cảnh thực tế.
-5. Phân biệt AAL với IAL (bảo đảm kiểm chứng danh tính) và FAL (bảo đảm liên kết/federation).
-6. Đối chiếu AAL với mức độ thiệt hại khi bị chiếm tài khoản, phân quyền và loại giao dịch.
-7. Xây dựng tiêu chí chấp nhận, phương thức dự phòng, quy trình khôi phục và kiểm thử để không hạ cấp xác thực.
-8. Trình bày kết luận đánh giá theo bằng chứng thay vì chỉ gắn nhãn “đã bật MFA”.
+1. Explain how AAL evaluates the **quality of the authentication process**, not a method's reputation or UI step count.
+2. Distinguish AAL1, AAL2, and AAL3 across factor requirements, cryptography, phishing resistance, replay resistance, and key properties.
+3. Identify **two genuinely independent factors** instead of merely counting two input fields.
+4. Evaluate TOTP, SMS, push notifications, synced passkeys, and hardware security keys in real-world contexts.
+5. Distinguish AAL from IAL (identity proofing assurance) and FAL (federation assurance).
+6. Map AAL to account-compromise harm, authorization, and transaction types.
+7. Establish acceptance criteria, fallback methods, recovery workflows, and tests to avoid downgrading authentication.
+8. Present evidence-backed evaluation conclusions instead of merely attaching an "MFA enabled" label.
 
-## 2. Những khái niệm phải tách biệt trước khi chọn AAL
+## 2. Concepts to Separate Before Selecting an AAL
 
-### 2.1. Xác thực, danh tính và phân quyền là ba câu hỏi khác nhau
+### 2.1. Authentication, Identity, and Authorization Are Three Separate Questions
 
-| Khái niệm | Câu hỏi nó trả lời | Ví dụ |
+| Concept | Question It Answers | Examples |
 |---|---|---|
-| **Identity proofing (IAL)** | Ban đầu đã có độ tin cậy nào rằng người đăng ký tương ứng với danh tính được tuyên bố? | Đối chiếu giấy tờ và hồ sơ khi mở tài khoản |
-| **Authentication (AAL)** | Trong **lần truy cập này**, người yêu cầu có chứng minh được quyền kiểm soát authenticator đã liên kết với tài khoản ở mức tin cậy cần thiết? | Password + TOTP hoặc passkey có user verification |
-| **Federation (FAL)** | Bên sử dụng dịch vụ có thể tin thông tin xác thực được chuyển từ nhà cung cấp danh tính qua liên kết hay không? | Ứng dụng nhận assertion bảo vệ mật mã từ IdP |
-| **Authorization** | Tài khoản đã xác thực được phép làm gì? | Người dùng chỉ được xem dữ liệu của mình, quản trị viên được duyệt thao tác |
+| **Identity proofing (IAL)** | What initial confidence exists that the registrant matches the claimed real-world identity? | Verifying ID documents and records when opening an account |
+| **Authentication (AAL)** | During **this access event**, did the requester prove control of the authenticator bound to the account at the required confidence? | Password + TOTP or passkey with user verification |
+| **Federation (FAL)** | Can the relying service trust authentication info transferred from an identity provider over a federation link? | App accepts cryptographically protected assertion from IdP |
+| **Authorization** | What is the authenticated account allowed to do? | Users may view only their own data; admins may approve operations |
 
-Một người có thể **xác thực AAL3** nhưng vẫn không có quyền duyệt giao dịch vì chính sách phân quyền từ chối. Ngược lại, một tài khoản được cấp quyền quản trị cao nhưng chỉ đăng nhập bằng mật khẩu sẽ không vì quyền cao mà tự có AAL cao.
+Someone can **authenticate at AAL3** yet still be denied transaction approval by authorization policy. Conversely, a high-privilege admin account logging in with only a password does not gain high AAL simply because its privileges are high.
 
-**AAL không thay thế IAL hay FAL.** Đăng nhập rất mạnh không chứng minh danh tính pháp lý lúc đăng ký là đúng; assertion liên kết an toàn cũng không tự tạo ra yếu tố xác thực thứ hai.
+**AAL does not replace IAL or FAL.** Very strong login does not prove legal identity at registration was genuine; a secure federated assertion does not automatically supply a second authentication factor.
 
-### 2.2. Mức bảo đảm gắn với giao dịch xác thực, không gắn cố định với nhãn tài khoản
+### 2.2. Assurance Attaches to the Authentication Event, Not Permanently to an Account Label
 
-Tài khoản có thể đăng ký một khóa phần cứng đủ điều kiện cho AAL3, nhưng **phiên vừa tạo** có thể chỉ dùng mật khẩu. Khi đó không thể tự gán phiên là AAL3 vì tài khoản “có hỗ trợ khóa mạnh”.
+An account may have an AAL3-eligible hardware key registered, yet **the session just created** used only a password. You cannot label that session AAL3 simply because the account "supports a strong key."
 
-Khi đánh giá, hãy tách:
+When assessing, separate:
 
-- **Khả năng đã đăng ký:** tài khoản có những authenticator nào?
-- **Phương thức thực tế được sử dụng:** verifier đã xác minh những bằng chứng nào trong lần đăng nhập?
-- **Điều kiện kỹ thuật:** khóa có bảo vệ như yêu cầu, giao thức có chống phishing, có chống replay và có authentication intent không?
-- **Trạng thái phiên:** xác thực diễn ra khi nào, có cần xác thực lại hay nâng mức cho hành động mới không?
-- **Đường dự phòng:** có con đường khác yếu hơn cho phép truy cập cùng tài nguyên không?
+- **Registered capabilities:** which authenticators does the account hold?
+- **Actual method used:** what evidence did the verifier validate during sign-in?
+- **Technical conditions:** is the key protected as required; does the protocol resist phishing, resist replay, and prove authentication intent?
+- **Session state:** when did authentication occur, and is re-authentication or step-up needed for a new action?
+- **Fallback paths:** does a weaker path allow accessing the same resource?
 
-Đó là lý do kiểm thử phải xem **sự kiện/phiên xác thực** chứ không chỉ kiểm tra “MFA = ON” trong hồ sơ.
+That is why testing must inspect **authentication events/sessions**, not merely check "MFA = ON" in a profile.
 
-### 2.3. Từ vựng
+### 2.3. Vocabulary
 
-- **Claimant:** bên đang tuyên bố mình là chủ tài khoản.
-- **Authenticator:** phương tiện/bí mật được dùng để chứng minh kiểm soát tài khoản, ví dụ mật khẩu, phần mềm tạo OTP hoặc khóa bảo mật.
-- **Verifier:** thành phần xác minh bằng chứng xác thực.
-- **Relying Party (RP):** dịch vụ dựa vào kết quả xác thực để quyết định truy cập.
-- **Credential Service Provider (CSP):** đơn vị quản lý tài khoản/đăng ký authenticator theo mô hình NIST.
-- **Authentication intent:** bằng chứng cho thấy người dùng thực sự chủ động tham gia xác thực, không chỉ bị kích hoạt ngầm.
-- **Phishing resistance:** giao thức ngăn kẻ giả mạo verifier lấy được bí mật hoặc đầu ra dùng hợp lệ để đăng nhập, không dựa hoàn toàn vào người dùng nhận biết trang giả.
+- **Claimant:** party claiming to be the account owner.
+- **Authenticator:** medium/secret used to prove control of an account, e.g., password, OTP generator app, or security key.
+- **Verifier:** component validating authentication evidence.
+- **Relying Party (RP):** service relying on authentication outcomes to make access decisions.
+- **Credential Service Provider (CSP):** entity managing accounts/authenticator registration in the NIST model.
+- **Authentication intent:** evidence showing the user actively participated in authentication rather than being triggered silently.
+- **Phishing resistance:** protocol preventing an impersonated verifier from capturing secrets or valid outputs usable to log in, without relying solely on users spotting fake sites.
 
-## 3. Tính độc lập của yếu tố: điều kiện nền tảng để nói về AAL2
+## 3. Factor Independence: Foundational Condition for AAL2
 
-Ba nhóm yếu tố thường gặp:
+Three common factor categories:
 
-| Nhóm | Nghĩa | Ví dụ |
+| Category | Meaning | Examples |
 |---|---|---|
-| **Something you know** | Điều người dùng biết | Mật khẩu, PIN độc lập theo mục đích xác thực |
-| **Something you have** | Điều người dùng sở hữu/kiểm soát | Khóa mật mã, authenticator tạo OTP, thiết bị out-of-band |
-| **Something you are** | Đặc tính sinh trắc | Vân tay, khuôn mặt dùng để kích hoạt authenticator phù hợp |
+| **Something you know** | What the user knows | Password, independent PIN used for authentication |
+| **Something you have** | What the user possesses/controls | Cryptographic key, OTP authenticator, out-of-band device |
+| **Something you are** | Biometric characteristics | Fingerprint, face used to activate a qualifying authenticator |
 
-**Đếm hai thao tác không bằng hai yếu tố.** Mật khẩu và câu hỏi bí mật đều là tri thức; hai mã gửi đến cùng một hộp thư có thể phụ thuộc cùng một phiên đăng nhập; hai ứng dụng trên cùng thiết bị có thể cùng bị ảnh hưởng nếu thiết bị đã bị chiếm quyền điều khiển.
+**Counting two interactions does not equal two factors.** Password and security question are both knowledge; two codes sent to the same mailbox may depend on the same session; two apps on the same device can both fall if that device is compromised.
 
-### 3.1. Những ví dụ dễ nhầm
+### 3.1. Easily Confused Configurations
 
-| Cấu hình | Hai yếu tố độc lập? | Giải thích |
+| Configuration | Two Independent Factors? | Explanation |
 |---|---|---|
-| Mật khẩu + câu hỏi “Tên thú cưng đầu tiên?” | **Không** | Cùng nhóm thông tin người dùng biết; câu hỏi dễ suy đoán |
-| Hai mật khẩu khác nhau | **Không** | Vẫn là hai bí mật tri thức |
-| Mật khẩu + TOTP từ ứng dụng authenticator được liên kết hợp lệ | **Có thể** | Một yếu tố biết và một yếu tố sở hữu; phải bảo vệ seed và quy trình đăng ký |
-| Mật khẩu + SMS OTP | **Có thể** trong cấu hình đáp ứng yêu cầu, nhưng yếu hơn | PSTN là authenticator bị hạn chế, có nguy cơ SIM swap và chuyển số |
-| PIN mở thiết bị + mã từ chính ứng dụng đã không yêu cầu kích hoạt riêng | **Không thể kết luận chỉ từ hai màn hình** | Phải xét PIN có thực sự là activation factor của authenticator không |
-| Khóa bảo mật + chạm xác nhận | **Chưa đủ để kết luận đa yếu tố** | Chạm giúp chứng minh sự hiện diện/intent, không nhất thiết là yếu tố thứ hai |
-| Khóa mật mã + xác minh PIN/sinh trắc để dùng khóa | **Có thể là multi-factor cryptographic authenticator** | Phải xác minh giao thức, user verification và đặc tính khóa |
+| Password + "First pet's name?" | **No** | Same knowledge category; questions are easily guessed |
+| Two different passwords | **No** | Still two knowledge secrets |
+| Password + TOTP from properly bound authenticator app | **Can be** | One knowledge and one possession factor; must protect seed and enrollment |
+| Password + SMS OTP | **Can be** in compliant configs, yet weaker | PSTN is a restricted authenticator; carries SIM swap and port-out risks |
+| Device-unlock PIN + code from app requiring no separate activation | **Cannot conclude from two screens alone** | Must check whether PIN genuinely acts as authenticator activation factor |
+| Security key + confirmation touch | **Insufficient to conclude multi-factor** | Touch proves presence/intent, not necessarily a second factor |
+| Cryptographic key + PIN/biometric verification to use key | **Can be a multi-factor cryptographic authenticator** | Must verify protocol, user verification, and key properties |
 
-**Một yếu tố sinh trắc đơn lẻ không được NIST SP 800-63B-4 coi là authenticator tự đứng riêng**. Nó được dùng kết hợp với authenticator vật lý hoặc làm yếu tố kích hoạt của thiết bị mật mã. Điều này khác với việc nhìn thấy một ô “Face ID” trên giao diện.
+**A single biometric factor alone is not recognized by NIST SP 800-63B-4 as a standalone authenticator.** It is used together with a physical authenticator or as an activation factor for a cryptographic device. This differs from merely seeing a "Face ID" button in the UI.
 
-### 3.2. Độc lập về loại yếu tố vẫn chưa đủ để bảo đảm chống tấn công
+### 3.2. Category Independence Alone Is Not Enough Against Attacks
 
-Một hệ thống có thể sử dụng hai nhóm yếu tố nhưng vẫn tồn tại **điểm phụ thuộc chung**:
+A system may use two factor categories yet still have **shared dependencies**:
 
-- Password và TOTP seed cùng được lưu trong một password manager bị chiếm.
-- Cả password reset và thêm thiết bị MFA mới đều được phê duyệt chỉ bằng email.
-- Thiết bị nhận push notification đồng thời là thiết bị đang bị phần mềm độc hại kiểm soát.
-- Tổng đài hỗ trợ có thể vô hiệu hóa MFA sau khi chỉ hỏi dữ liệu cá nhân công khai.
-- Phiên trình duyệt bị đánh cắp sau khi xác thực mạnh; kẻ tấn công không cần lặp lại hai yếu tố.
+- Password and TOTP seed stored in the same compromised password manager.
+- Both password reset and adding a new MFA device approved solely via email.
+- Device receiving push notifications is itself controlled by malware.
+- Support desk disables MFA after asking only public personal details.
+- Browser session stolen after strong authentication; attacker need not repeat both factors.
 
-Vì thế đánh giá AAL phải kết hợp **yêu cầu giao thức** với **vòng đời thiết bị, liên kết tài khoản, khôi phục, phiên và mô hình đe dọa**.
+Evaluating AAL therefore must combine **protocol requirements** with **device lifecycle, account binding, recovery, sessions, and threat model**.
 
-## 4. AAL1: mức bảo đảm cơ bản
+## 4. AAL1: Basic Assurance
 
-Theo NIST SP 800-63B-4, **AAL1** cung cấp mức tin cậy cơ bản rằng claimant kiểm soát một authenticator đã được liên kết với tài khoản. AAL1 **cho phép xác thực một yếu tố hoặc nhiều yếu tố**. Việc ứng dụng bật MFA là điều được khuyến khích, nhưng không phải điều kiện tối thiểu để đạt AAL1.
+Under NIST SP 800-63B-4, **AAL1** provides basic confidence that the claimant controls an authenticator bound to the account. AAL1 **permits single-factor or multi-factor authentication**. Enabling MFA is encouraged, yet not a minimum condition for AAL1.
 
-Ví dụ khả dĩ ở AAL1:
+Possible AAL1 examples:
 
-- Đăng nhập bằng một mật khẩu đáp ứng chính sách liên quan.
-- Sử dụng single-factor OTP authenticator theo giao thức phù hợp.
-- Sử dụng single-factor cryptographic authenticator.
-- Một cấu hình MFA mạnh hơn cũng có thể thỏa yêu cầu tối thiểu AAL1.
+- Logging in with a password meeting relevant policy.
+- Using a single-factor OTP authenticator under an appropriate protocol.
+- Using a single-factor cryptographic authenticator.
+- Stronger MFA configurations can also satisfy AAL1 minimums.
 
-Điều kiện thực tế còn gồm **giao thức xác thực an toàn và kênh truyền được bảo vệ**, không chỉ trang đăng nhập có ô password.
+Practical conditions also include **secure authentication protocols and protected transport channels**, not merely a login page with a password field.
 
-**AAL1 không có nghĩa “không cần bảo mật”.** Với mật khẩu, vẫn phải thực hiện bảo vệ chống dò đoán trực tuyến, kiểm tra mật khẩu yếu/bị lộ, lưu trữ bảo vệ và các yêu cầu tương ứng của tiêu chuẩn. AAL1 chỉ nói rằng **không bắt buộc hai nhóm yếu tố khác nhau** như AAL2.
+**AAL1 does not mean "no security needed."** For passwords, online guessing protection, weak/breached password checks, protected storage, and related standard rules still apply. AAL1 only specifies that **two distinct factor categories are not mandated** as in AAL2.
 
-### 4.1. Phù hợp với loại rủi ro nào?
+### 4.1. What Risk Levels Fit?
 
-Ví dụ suy luận **minh họa, không phải bảng ánh xạ bắt buộc của NIST**:
+Illustrative reasoning examples **only, not a mandatory NIST mapping table**:
 
-- Xem dữ liệu không nhạy cảm, tùy chọn cá nhân ít tác động.
-- Tài khoản demo không có quyền truy cập dữ liệu nhạy cảm.
-- Tính năng có thiệt hại thấp nếu một người giả mạo được chủ tài khoản.
+- Viewing non-sensitive data, low-impact personal preferences.
+- Demo accounts holding no access to sensitive data.
+- Features causing low harm if someone impersonates the account owner.
 
-Nếu tài khoản đó cũng có chức năng xem thông tin cá nhân, rút tiền hoặc thay đổi quyền, phải **đánh giá riêng chức năng nhạy cảm**, không dùng mức rủi ro thấp của màn hình ban đầu để bao phủ cả hệ thống.
+If that same account also accesses personal data, withdraws funds, or modifies permissions, **assess sensitive functions separately** rather than letting the low risk of an initial screen cover the whole system.
 
-## 5. AAL2: hai yếu tố khác nhóm và quy trình xác thực đáng tin cậy
+## 5. AAL2: Two Distinct Categories and Trustworthy Verification
 
-**AAL2** yêu cầu claimant chứng minh quyền sở hữu/kiểm soát **hai yếu tố xác thực khác nhau** thông qua giao thức an toàn. Có hai cách triển khai chính:
+**AAL2** requires the claimant to prove possession/control of **two distinct authentication factors** through a secure protocol. Two main deployment approaches:
 
-1. **Một authenticator đa yếu tố (multi-factor authenticator):** thiết bị mật mã cần PIN hoặc sinh trắc để kích hoạt khóa trong **chính sự kiện xác thực**.
-2. **Kết hợp hai authenticator một yếu tố:** ví dụ mật khẩu + single-factor TOTP, hoặc mật khẩu + single-factor cryptographic authenticator, nếu đáp ứng toàn bộ yêu cầu kỹ thuật của tiêu chuẩn.
+1. **One multi-factor authenticator:** a cryptographic device requiring PIN or biometrics to activate the key during **that authentication event**.
+2. **Combining two single-factor authenticators:** e.g., password + single-factor TOTP, or password + single-factor cryptographic authenticator, when meeting all technical standard requirements.
 
-### 5.1. Những yêu cầu thường bị bỏ sót
+### 5.1. Commonly Missed Requirements
 
-Ngoài đếm yếu tố, AAL2 đòi hỏi:
+Beyond factor count, AAL2 requires:
 
-- **Approved cryptography** và kênh được xác thực, bảo vệ.
-- **Chống phát lại (replay resistance)** đối với ít nhất một authenticator theo yêu cầu cụ thể.
-- **Phải cung cấp ít nhất một lựa chọn chống phishing** cho người dùng theo NIST SP 800-63B-4; nên khuyến khích sử dụng lựa chọn ấy.
-- **Authentication intent** được khuyến nghị cho ít nhất một authenticator.
-- Quản lý vòng đời authenticator, thử sai, khôi phục và phiên theo các điều khoản liên quan.
+- **Approved cryptography** and an authenticated, protected channel.
+- **Replay resistance** for at least one authenticator per specific rules.
+- **Must offer at least one phishing-resistant option** to users under NIST SP 800-63B-4; encouraging its use is recommended.
+- **Authentication intent** recommended for at least one authenticator.
+- Authenticator lifecycle, throttling, recovery, and session management per relevant clauses.
 
-**Phân biệt quan trọng:** tiêu chuẩn yêu cầu **phải có sẵn lựa chọn chống phishing tại AAL2**, nhưng không nói mọi lượt AAL2 trong mọi ngữ cảnh đều bắt buộc dùng phương thức chống phishing. Riêng nhân sự, nhà thầu và đối tác truy cập hệ thống thông tin liên bang Hoa Kỳ có yêu cầu chặt hơn phải dùng xác thực chống phishing. Tổ chức khác nên cân nhắc quy định riêng theo rủi ro và nghĩa vụ áp dụng.
+**Critical distinction:** the standard requires **offering a phishing-resistant option at AAL2**, without saying every AAL2 login in all contexts must use a phishing-resistant method. Personnel, contractors, and partners accessing U.S. federal systems face stricter mandates requiring phishing-resistant authentication. Other organizations should establish tailored rules based on risk and obligations.
 
-### 5.2. Password + TOTP có thể thuộc AAL2 nhưng không chống phishing
+### 5.2. Password + TOTP Can Qualify for AAL2 Yet Lacks Phishing Resistance
 
-Một người dùng nhập password, rồi mã TOTP 6 chữ số từ ứng dụng. Nếu phương thức, seed, verifier, throttling, replay handling, liên kết tài khoản và kênh truyền đều đúng, cấu hình đó **có thể đạt AAL2**.
+A user enters a password, then a 6-digit TOTP code from an app. If method, seed, verifier, throttling, replay handling, account binding, and channel are sound, that setup **can meet AAL2**.
 
-Tuy nhiên kẻ giả mạo website có thể yêu cầu người dùng nhập ngay mã TOTP và chuyển tiếp nó vào phiên đăng nhập hợp lệ. **Mã OTP nhập tay không có ràng buộc mật mã với website/phiên cụ thể**, nên **không được xem là phishing-resistant**.
+Yet an impersonated website can immediately prompt the user for the TOTP code and relay it into a genuine login session. **Manually typed OTPs have no cryptographic binding to a specific site/session**, and therefore **are not considered phishing-resistant**.
 
-Do đó cần phân biệt:
+Thus distinguish:
 
-> **Đạt AAL2** không đồng nghĩa **kháng phishing**.
+> **Achieving AAL2** does not equal **phishing resistance**.
 
-### 5.3. SMS và voice OTP: phương án bị hạn chế, không phải mức cao mặc định
+### 5.3. SMS and Voice OTP: Restricted Option, Not a Default High Bar
 
-NIST xếp out-of-band qua mạng điện thoại công cộng (**PSTN**, gồm SMS/voice) vào **restricted authenticator**. Khi chấp nhận, tổ chức phải đánh giá và chấp nhận nguy cơ, có lựa chọn thay thế và xem các chỉ báo như SIM swap/chuyển số.
+NIST classifies out-of-band over the public switched telephone network (**PSTN**, covering SMS/voice) as a **restricted authenticator**. When accepted, organizations must assess and accept the risk, provide alternatives, and monitor indicators such as SIM swap / number porting.
 
-Trong triển khai thỏa các điều khoản liên quan, password + SMS OTP **có thể** đóng vai trò AAL2. Nhưng không nên coi nó ngang với khóa mật mã chống phishing về chất lượng phòng thủ.
+In compliant deployments, password + SMS OTP **can** serve at AAL2. Still, do not rank it equal to phishing-resistant cryptographic keys in defensive quality.
 
-**Email OTP không được NIST SP 800-63B-4 chấp nhận làm out-of-band authenticator** cho quá trình đăng nhập theo định nghĩa này. Mã gửi để xác nhận địa chỉ email hoặc phục hồi tài khoản là trường hợp chức năng khác; không nên dùng sự tồn tại của “mã email” để tự tuyên bố đạt AAL2.
+**Email OTP is not accepted by NIST SP 800-63B-4 as an out-of-band authenticator** for login under this definition. Codes sent to confirm email addresses or recover accounts are distinct functional cases; never cite "email codes" to claim AAL2.
 
-## 6. AAL3: chống phishing bắt buộc và khóa riêng không thể xuất
+## 6. AAL3: Mandatory Phishing Resistance and Non-Exportable Private Keys
 
-**AAL3** nhắm đến mức bảo đảm rất cao. Ngoài yêu cầu có hai yếu tố, NIST SP 800-63B-4 yêu cầu một **cryptographic authenticator**:
+**AAL3** targets very high assurance. Beyond requiring two factors, NIST SP 800-63B-4 mandates a **cryptographic authenticator**:
 
-- Sử dụng mật mã khóa công khai.
-- Có **private key không thể xuất (non-exportable)**.
-- Có cơ chế bảo vệ khóa **trong môi trường phần cứng được cô lập** theo yêu cầu tiêu chuẩn.
-- Cung cấp **phishing resistance**, chống replay và authentication intent.
-- Được kích hoạt bằng yếu tố thứ hai hoặc phối hợp với password/biometric comparison như các tổ hợp được cho phép.
+- Uses public-key cryptography.
+- Holds a **non-exportable private key**.
+- Protects the key **within an isolated hardware environment** per standard requirements.
+- Provides **phishing resistance**, replay resistance, and authentication intent.
+- Is activated by a second factor or paired with password/biometric comparison in allowed combinations.
 
-Có hai kiểu tổ hợp chính:
+Two primary combination models:
 
-1. **Multi-factor cryptographic authenticator** đáp ứng đầy đủ các điều kiện nêu trên.
-2. **Single-factor cryptographic authenticator** đáp ứng yêu cầu mật mã tương ứng **kết hợp** password hoặc biometric comparison.
+1. **Multi-factor cryptographic authenticator** meeting all conditions above.
+2. **Single-factor cryptographic authenticator** meeting corresponding cryptographic requirements **paired with** a password or biometric comparison.
 
-Các yêu cầu chi tiết về validation mật mã, khóa và thiết bị phải được đối chiếu với NIST và tiêu chuẩn liên quan; **không gán AAL3 chỉ vì sản phẩm được quảng cáo là “khóa phần cứng”**.
+Detailed cryptographic, key, and device validation rules must be verified against NIST and related standards; **never assign AAL3 just because a product is marketed as a "hardware key."**
 
-### 6.1. Vì sao khóa không thể xuất quan trọng?
+### 6.1. Why Do Non-Exportable Keys Matter?
 
-Nếu private key có thể được sao chép sang dịch vụ đồng bộ hoặc thiết bị khác, kẻ chiếm quyền điều khiển cơ chế đồng bộ/khôi phục có thể có đường tiếp cận khóa, làm thay đổi mô hình sở hữu thiết bị.
+If a private key can be copied to a sync service or another device, anyone hijacking the sync/recovery mechanism gains access to the key, changing the device-possession model.
 
-NIST SP 800-63B-4 cho phép **syncable authenticator** trong những điều kiện nhất định ở **AAL2**, nhưng **không cho phép ở AAL3** vì đồng bộ đòi hỏi khả năng xuất/nhân bản khóa. Một passkey dùng giao thức WebAuthn có thể chống phishing nhưng **không tự đạt AAL3** nếu private key có thể đồng bộ.
+NIST SP 800-63B-4 allows **syncable authenticators** under specific conditions at **AAL2**, yet **forbids them at AAL3** because syncing requires key export/cloning. A passkey using WebAuthn can be phishing-resistant yet **fails AAL3** if its private key can be synced.
 
-### 6.2. Ví dụ ứng viên AAL3
+### 6.2. Example AAL3 Candidate
 
-Một khóa mật mã phần cứng với private key không thể xuất, có bảo vệ phần cứng, chỉ ký challenge của đúng RP, yêu cầu người dùng chủ động xác nhận và có PIN/sinh trắc kích hoạt theo giao thức là **ứng viên** để đánh giá AAL3.
+A hardware cryptographic key with a non-exportable private key, hardware protection, signing challenges only for the genuine RP, requiring active user confirmation, and featuring protocol-enforced PIN/biometric activation is a **candidate** for AAL3 evaluation.
 
-Để kết luận chính thức còn cần **bằng chứng** về các thuộc tính khóa, validation, binding, phiên và cấu hình verifier. “Dùng FIDO2” hoặc “có vân tay” **không đủ** nếu không xác định cách thiết bị và verifier thực sự hoạt động.
+Formal conclusions still require **evidence** of key properties, validation, binding, sessions, and verifier configuration. "Uses FIDO2" or "has fingerprint" **is insufficient** without verifying how the device and verifier actually behave.
 
-### 6.3. Điều kiện phiên chặt hơn
+### 6.3. Stricter Session Conditions
 
-Trong NIST SP 800-63B-4, AAL3 có ngưỡng tái xác thực chặt hơn AAL2: **overall timeout không quá 12 giờ** và **inactivity timeout được khuyến nghị không quá 15 phút**. Khi tái xác thực AAL3, tiêu chuẩn yêu cầu cùng mức bảo đảm như xác thực ban đầu.
+Under NIST SP 800-63B-4, AAL3 imposes tighter re-authentication limits than AAL2: **overall timeout at most 12 hours** and **inactivity timeout recommended at most 15 minutes**. When re-authenticating at AAL3, the standard requires maintaining the same assurance level as initial login.
 
-Đây là chính sách **tái xác thực/phiên**, không đơn thuần là thời gian tồn tại token trên trình duyệt. Ứng dụng phải xem xét hành vi phiên và cách kết quả xác thực được truyền đến RP khi dùng SSO.
+This is a **re-authentication/session policy**, not merely browser token lifetime. Applications must inspect session behavior and how authentication outcomes pass to RPs under SSO.
 
-## 7. So sánh AAL1, AAL2 và AAL3 trên cùng một bảng
+## 7. Comparing AAL1, AAL2, and AAL3 Side by Side
 
-| Tiêu chí | AAL1 | AAL2 | AAL3 |
+| Criterion | AAL1 | AAL2 | AAL3 |
 |---|---|---|---|
-| **Mục tiêu** | Tin cậy cơ bản | Tin cậy cao | Tin cậy rất cao |
-| **Số nhóm yếu tố tối thiểu** | Có thể chỉ một | Hai nhóm yếu tố khác nhau | Hai nhóm yếu tố khác nhau |
-| **Loại phương thức** | Một hoặc nhiều yếu tố đủ điều kiện | MFA authenticator hoặc tổ hợp hai single-factor theo quy định | Mật mã mạnh với non-exportable private key và yếu tố bổ sung |
-| **Chống phishing** | Không bắt buộc | Phải có **lựa chọn**; nên dùng | **Bắt buộc** |
-| **Chống phát lại** | Không bắt buộc ở mức yêu cầu tổng quan | Bắt buộc | Bắt buộc |
-| **Authentication intent** | Không yêu cầu ở mức tổng quan | Khuyến nghị | Bắt buộc |
-| **Private key có thể xuất** | Có thể được phép | Có thể được phép, có điều kiện | **Không được phép** |
-| **Passkey đồng bộ** | Có thể sử dụng nếu phù hợp | Có thể đạt AAL2 khi các điều kiện đáp ứng | Không đạt AAL3 theo yêu cầu non-exportability |
-| **Ví dụ cần đánh giá** | Password riêng | Password + TOTP; passkey có UV | Authenticator phần cứng non-exportable đủ điều kiện |
-| **Reauthentication — overall** | Khuyến nghị không quá 30 ngày | Khuyến nghị không quá 24 giờ | **Bắt buộc** không quá 12 giờ |
-| **Inactivity timeout** | Không bắt buộc riêng ở AAL1 | Khuyến nghị không quá 1 giờ | Khuyến nghị không quá 15 phút |
+| **Goal** | Basic confidence | High confidence | Very high confidence |
+| **Minimum factor categories** | Single permitted | Two distinct categories | Two distinct categories |
+| **Method type** | One or more qualifying factors | MFA authenticator or allowed pair of single-factor authenticators | Strong crypto with non-exportable private key and added factor |
+| **Phishing resistance** | Not required | Must **offer option**; recommended | **Mandatory** |
+| **Replay resistance** | Not required at high-level summary | Mandatory | Mandatory |
+| **Authentication intent** | Not required at high-level summary | Recommended | Mandatory |
+| **Exportable private key** | May be permitted | May be permitted conditionally | **Prohibited** |
+| **Synced passkeys** | Usable if suitable | Can reach AAL2 when conditions met | Fails AAL3 due to non-exportability rule |
+| **Examples to evaluate** | Password alone | Password + TOTP; passkey with UV | Qualifying non-exportable hardware authenticator |
+| **Reauthentication — overall** | Recommended ≤ 30 days | Recommended ≤ 24 hours | **Mandatory** ≤ 12 hours |
+| **Inactivity timeout** | Not separately required at AAL1 | Recommended ≤ 1 hour | Recommended ≤ 15 minutes |
 
-**Ghi chú:** bảng tóm tắt, không thay thế điều khoản của NIST. Chỉ nhìn tên phương thức không cho biết đã đáp ứng toàn bộ yêu cầu verifier, authenticator, đăng ký/khôi phục, phiên và mật mã. Với các hệ thống thuộc phạm vi liên bang Hoa Kỳ, còn cần đối chiếu các yêu cầu FIPS 140 và quy định riêng.
+**Note:** summary table; does not replace NIST clauses. A method name alone never confirms compliance with all verifier, authenticator, enrollment/recovery, session, and cryptographic requirements. For U.S. federal systems, also check FIPS 140 validations and agency-specific mandates.
 
-## 8. Các phương thức MFA thường gặp: nên và không nên kết luận gì?
+## 8. Common MFA Methods: What to Conclude—and What Not To
 
-| Phương thức | Tính chất bảo mật | Điều không được suy luận tự động |
+| Method | Security Properties | What Must Not Be Auto-Inferred |
 |---|---|---|
-| Password | Tri thức; không chống phishing | “Có password mạnh nên đạt AAL2” |
-| Password + câu hỏi bí mật | Hai thử thách cùng loại tri thức | “Hai bước = hai yếu tố” |
-| Password + SMS OTP | Có thể hai nhóm yếu tố, PSTN bị hạn chế | “Chống phishing” hoặc “luôn là phương án chuẩn cho dữ liệu nhạy cảm” |
-| Password + TOTP | Có thể phù hợp AAL2 khi kiểm soát đầy đủ | “Không thể bị relay qua phishing” |
-| Password + push thông thường | Có thể hai nhóm yếu tố, phụ thuộc cách thiết kế OOB | “Chỉ cần bấm Approve là đã chứng minh intent chắc chắn” |
-| Push có number matching/chống MFA fatigue | Giảm một số hình thức phê duyệt nhầm | “Tự động đạt phishing resistance chuẩn NIST” |
-| Passkey/WebAuthn với user verification hợp lệ | Mật mã khóa công khai, ràng buộc RP, có thể đa yếu tố | “Mọi passkey đều đạt AAL3” |
-| Passkey WebAuthn không có user verification | Có thể là single-factor cryptographic authenticator | “Sự hiện diện trên thiết bị đủ thay thế yếu tố thứ hai” |
-| Syncable passkey có UV | Có thể đạt AAL2 khi thỏa yêu cầu về sync và xác thực | “Có khóa đồng bộ nhưng vẫn thỏa non-exportability AAL3” |
-| Khóa bảo mật phần cứng non-exportable, UV/activation và validation đầy đủ | Ứng viên đạt AAL3 | “Cứ cắm USB security key là AAL3” |
+| Password | Knowledge; not phishing-resistant | "Strong password achieves AAL2" |
+| Password + security question | Two knowledge challenges | "Two steps = two factors" |
+| Password + SMS OTP | Can be two factor categories; PSTN restricted | "Phishing-resistant" or "always standard for sensitive data" |
+| Password + TOTP | Can suit AAL2 when fully controlled | "Impossible to relay via phishing" |
+| Password + standard push | Can be two factor categories, depending on OOB design | "Tapping Approve definitively proves intent" |
+| Push with number matching / anti-fatigue | Reduces certain accidental approvals | "Automatically meets NIST phishing resistance" |
+| Passkey/WebAuthn with valid UV | Public-key crypto, RP-bound, can be multi-factor | "Every passkey achieves AAL3" |
+| Passkey/WebAuthn without UV | Can be single-factor cryptographic authenticator | "Presence on device replaces second factor" |
+| Syncable passkey with UV | Can reach AAL2 when sync and auth rules are met | "Synced key still satisfies AAL3 non-exportability" |
+| Non-exportable hardware key, full UV/activation and validation | Candidate for AAL3 | "Plugging in any USB security key equals AAL3" |
 
-### 8.1. User Presence khác User Verification
+### 8.1. User Presence Differs from User Verification
 
-Trong WebAuthn/FIDO:
+In WebAuthn/FIDO:
 
-- **User Presence (UP):** có thao tác thể hiện người dùng hiện diện và tham gia, ví dụ chạm khóa.
-- **User Verification (UV):** authenticator đã kiểm tra thêm người dùng qua PIN, sinh trắc hoặc cơ chế hợp lệ khác ở thiết bị.
+- **User Presence (UP):** action showing the user is present and participating, e.g., touching a key.
+- **User Verification (UV):** authenticator checked the user via PIN, biometrics, or another valid on-device mechanism.
 
-**UP không tự là yếu tố “biết” hoặc “sinh trắc”.** Một lần chạm khóa với UP nhưng không có UV có thể chỉ chứng minh sở hữu authenticator.
+**UP is not automatically a "knowledge" or "biometric" factor.** Touching a key with UP but no UV may prove only authenticator possession.
 
-Ở phía verifier, cần **kiểm tra đúng cờ và bằng chứng nhận được**, thay vì tin rằng giao diện hiển thị hộp thoại PIN nghĩa là sự kiện đã có hai yếu tố. Với syncable passkeys, NIST Appendix B nêu rõ nếu không có UV, authenticator phải được đối xử như single-factor cryptographic authenticator trong ngữ cảnh áp dụng.
+On the verifier side, **verify exact received flags and evidence** instead of assuming a UI PIN dialog implies two factors occurred. For syncable passkeys, NIST Appendix B specifies that without UV, the authenticator must be treated as a single-factor cryptographic authenticator in applicable contexts.
 
-### 8.2. Phishing resistance không đồng nghĩa chống mọi tấn công
+### 8.2. Phishing Resistance Does Not Stop All Attacks
 
-WebAuthn/FIDO2 với kiểm tra RP ID/origin và challenge thích hợp giúp ngăn việc dùng bí mật/đầu ra hợp lệ tại verifier giả. Nhưng vẫn cần bảo vệ trước:
+WebAuthn/FIDO2 with proper RP ID/origin and challenge checks prevents using valid secrets/outputs at a spoofed verifier. Yet you must still defend against:
 
-- Chiếm quyền session token sau xác thực.
-- Cài phần mềm độc hại trên endpoint, điều khiển trình duyệt.
-- Social engineering vào kênh khôi phục và hỗ trợ.
-- Thay đổi trái phép authenticator đã liên kết.
-- Lạm dụng quyền của tài khoản đã được đăng nhập hợp lệ.
+- Post-authentication session token hijacking.
+- Endpoint malware controlling the browser.
+- Social engineering against recovery and support channels.
+- Unauthorized replacement of linked authenticators.
+- Abuse of privileges on a legitimately logged-in account.
 
-Mức AAL cao giảm rủi ro một lớp quan trọng, **không thay thế bảo vệ phiên, endpoint và phân quyền**.
+High AAL mitigates one critical layer; **it does not replace session protection, endpoint defense, and authorization**.
 
-## 9. Đối chiếu AAL với yêu cầu bảo mật: một quy trình theo rủi ro
+## 9. Mapping AAL to Security Requirements: A Risk-Based Process
 
-NIST SP 800-63-4 trình bày quy trình **Digital Identity Risk Management (DIRM)**. Với tổ chức sử dụng NIST làm tham chiếu, có thể vận dụng năm bước:
+NIST SP 800-63-4 sets out **Digital Identity Risk Management (DIRM)**. Organizations using NIST as a reference can apply five steps:
 
-1. **Mô tả dịch vụ:** người dùng nào, thao tác nào, dữ liệu gì, phụ thuộc hệ thống nào.
-2. **Đánh giá tác động ban đầu:** nếu một người giả mạo chiếm tài khoản, thiệt hại đối với người dùng, tổ chức và bên liên quan là gì?
-3. **Chọn mức bảo đảm ban đầu:** chọn IAL, AAL, FAL thích hợp theo loại rủi ro và quy định áp dụng.
-4. **Điều chỉnh có giải trình:** xem xét rủi ro residual, quyền riêng tư, accessibility, usability và các kiểm soát bù đắp.
-5. **Theo dõi và cải tiến:** đánh giá gian lận thực tế, tài khoản bị chiếm, thất bại đăng nhập, sự cố khôi phục và thay đổi đe dọa.
+1. **Describe the service:** which users, operations, data, and system dependencies exist.
+2. **Assess initial impact:** if an imposter takes over an account, what harm befalls users, the organization, and stakeholders?
+3. **Select initial assurance levels:** choose IAL, AAL, FAL suited to risk type and applicable regulations.
+4. **Tailor with justification:** weigh residual risk, privacy, accessibility, usability, and compensating controls.
+5. **Monitor and improve:** track real fraud, takeovers, login failures, recovery incidents, and shifting threats.
 
-### 9.1. Một ma trận ánh xạ minh họa
+### 9.1. An Illustrative Mapping Matrix
 
-Ma trận dưới đây là **ví dụ thiết kế của tổ chức**, **không phải** bảng ấn định AAL cho mọi ứng dụng theo NIST.
+The matrix below is an **organizational design example**, **not** a table dictating AAL for all apps under NIST.
 
-| Tài nguyên/hành động | Hậu quả nếu giả mạo | Điểm xuất phát để đánh giá | Kiểm soát bổ sung cần xét |
+| Resource / Action | Consequence of Impersonation | Starting Point for Evaluation | Additional Controls to Weigh |
 |---|---|---|---|
-| Xem nội dung công khai, không gắn tài khoản | Thấp | Không cần đăng nhập hoặc AAL1 nếu có tài khoản | Chống abuse, quản lý phiên |
-| Xem dữ liệu cá nhân và sửa hồ sơ | Trung bình đến cao | AAL2 là ứng viên hợp lý | Bảo vệ riêng tư, thông báo thay đổi |
-| Thay đổi thông tin nhận tiền hoặc rút giá trị lớn | Cao | Ít nhất xem xét AAL2 mạnh, step-up chống phishing; có thể AAL3 theo rủi ro | Kiểm soát giao dịch, giới hạn, xác nhận ngoài băng theo chính sách |
-| Truy cập dữ liệu nhạy cảm quy mô lớn | Cao đến rất cao | Xem xét AAL3 hoặc chính sách tương đương có giải trình | Phân quyền, giám sát, quản lý thiết bị |
-| Thao tác quản trị danh tính và khôi phục MFA | Rất cao | Xem xét AAL3 cho người được giao quyền đặc biệt | Phân tách nhiệm vụ, phê duyệt kép, audit |
-| Kiosk dùng chung/thiết bị công cộng | Tùy dữ liệu | Xác định AAL theo tính năng | Kết thúc phiên, bảo vệ quyền riêng tư và khả năng tiếp cận |
+| View public, unlinked content | Low | No login needed or AAL1 if accounts exist | Anti-abuse, session management |
+| View personal data and edit profile | Moderate to high | AAL2 is a reasonable candidate | Privacy safeguards, change alerts |
+| Change payout info or large withdrawals | High | Consider at least strong AAL2, phishing-resistant step-up; potentially AAL3 by risk | Transaction checks, limits, out-of-band confirmation per policy |
+| Access large-scale sensitive data | High to very high | Consider AAL3 or justified equivalent policy | Authorization, monitoring, device management |
+| Identity admin and MFA recovery actions | Very high | Consider AAL3 for specially privileged roles | Separation of duties, dual approval, auditing |
+| Shared kiosk / public device | Depends on data | Set AAL by feature | Session termination, privacy, and accessibility protections |
 
-**Không có quy tắc chung “tất cả giao dịch ngân hàng đều bắt buộc AAL3”.** Pháp luật chuyên ngành, mô hình đe dọa, đối tượng người dùng và thiết kế tổng thể có thể yêu cầu chính sách khác. Mọi đề xuất phải được chứng minh bằng đánh giá rủi ro và yêu cầu thực tế.
+**There is no universal rule that "all banking transactions require AAL3."** Sector laws, threat models, user populations, and overall architecture may dictate different policies. Every proposal must be substantiated by risk assessment and real requirements.
 
-### 9.2. Đánh giá tác động theo chức năng, không lấy giá trị trung bình toàn ứng dụng
+### 9.2. Assess Impact by Function, Never Average the Whole Application
 
-Cùng một tài khoản có thể có:
+A single account may include:
 
-- Chức năng A: đọc thông báo không nhạy cảm.
-- Chức năng B: xem hồ sơ riêng tư.
-- Chức năng C: chuyển quyền quản trị hoặc thay đổi cơ chế khôi phục.
+- Function A: reading non-sensitive announcements.
+- Function B: viewing private records.
+- Function C: transferring admin rights or altering recovery settings.
 
-Nếu lấy rủi ro trung bình của cả ứng dụng, nhóm có thể áp AAL quá thấp cho C. Ngược lại, buộc AAL3 cho mọi thao tác A có thể gây bất tiện, loại trừ người dùng và tăng chi phí mà không có lợi ích tương xứng.
+Averaging risk across the whole app risks setting AAL too low for C. Conversely, forcing AAL3 on every action A creates friction, excludes users, and adds cost with little benefit.
 
-**Thiết kế theo tài nguyên, vai trò, hành động và mức tác động**, đồng thời bảo đảm không tồn tại đường truy cập thay thế bỏ qua kiểm tra.
+**Design per resource, role, action, and impact level**, while ensuring no alternative access path bypasses checks.
 
-### 9.3. Flow quyết định cho một lần truy cập
+### 9.3. Decision Flow for an Access Request
 
 ~~~mermaid
 flowchart TD
-    A["Người dùng yêu cầu tài nguyên/hành động"] --> B["Xác định vai trò + tác động nếu bị giả mạo"]
-    B --> C["Tra chính sách AAL mục tiêu"]
-    C --> D["Đọc bằng chứng từ lần xác thực thực tế"]
-    D --> E{"AAL hiện tại và thời gian xác thực đáp ứng?"}
-    E -->|Có| F["Tiếp tục kiểm tra authorization, thiết bị, rủi ro phiên"]
-    E -->|Không| G["Yêu cầu step-up bằng phương thức đủ điều kiện"]
-    G --> H{"Step-up thành công và không hạ cấp?"}
-    H -->|Có| F
-    H -->|Không| I["Từ chối hoặc đưa vào luồng khôi phục an toàn"]
-    F --> J["Cho phép/không cho phép theo quyền và chính sách giao dịch"]
+    A["User requests resource/action"] --> B["Identify role + impact if impersonated"]
+    B --> C["Look up target AAL policy"]
+    C --> D["Read evidence from actual authentication event"]
+    D --> E{"Do current AAL and auth age qualify?"}
+    E -->|Yes| F["Proceed to check authorization, device, session risk"]
+    E -->|No| G["Require step-up with qualifying method"]
+    G --> H{"Step-up succeeded without downgrade?"}
+    H -->|Yes| F
+    H -->|No| I["Deny or route to safe recovery flow"]
+    F --> J["Allow/deny per permissions and transaction policy"]
 ~~~
 
-Mô hình trên là **logic chính sách**, không phải đoạn mã; có thể thực hiện bằng nhiều nền tảng khác nhau. Điểm quan trọng là kiểm tra **trạng thái thực tế của phiên** và **quyền truy cập**, không chỉ thuộc tính người dùng “đã đăng ký MFA”.
+This model expresses **policy logic**, not code; it can be implemented across diverse platforms. The key is inspecting **actual session state** and **permissions**, not merely a user flag "MFA enrolled."
 
-## 10. Nâng mức theo thao tác (step-up) và quản lý phiên
+## 10. Action-Based Step-Up and Session Management
 
-**Step-up authentication** là yêu cầu thêm một lần xác thực đủ mạnh khi người dùng chuyển từ hoạt động rủi ro thấp sang hoạt động rủi ro cao.
+**Step-up authentication** requires an additional sufficiently strong authentication event when a user moves from low-risk activity to high-risk activity.
 
-Ví dụ:
+Example:
 
-1. Người dùng đăng nhập xem thông báo bằng AAL1.
-2. Khi yêu cầu sửa dữ liệu riêng tư, hệ thống yêu cầu chứng minh hai yếu tố phù hợp AAL2.
-3. Khi muốn thay khóa khôi phục của tài khoản quản trị, hệ thống yêu cầu AAL3 theo chính sách được phê duyệt.
-4. Nếu người dùng từ chối hoặc thất bại, **hành động rủi ro cao bị từ chối**, không tự động chuyển sang đường yếu hơn.
+1. User signs in to read announcements at AAL1.
+2. When requesting to edit private data, the system requires proving two factors suitable for AAL2.
+3. When attempting to replace an admin recovery key, the system enforces AAL3 per approved policy.
+4. If the user cancels or fails, **the high-risk action is denied**, never falling back automatically to a weaker path.
 
-**Không áp dụng step-up bằng cách yêu cầu nhập lại cùng mật khẩu** rồi coi đó là yếu tố khác. Một lần nhập lại có thể là reauthentication ở mức hiện tại, không làm xuất hiện nhóm yếu tố mới.
+**Do not implement step-up by prompting for the exact same password again** and treating it as another factor. Re-entering it may count as re-authentication at the current level, not a new factor category.
 
-### 10.1. Timeout và yêu cầu tái xác thực
+### 10.1. Timeouts and Re-Authentication Requirements
 
-Theo NIST SP 800-63B-4:
+Under NIST SP 800-63B-4:
 
-| Mức | Overall timeout | Inactivity timeout | Ghi chú |
+| Level | Overall Timeout | Inactivity Timeout | Notes |
 |---|---|---|---|
-| AAL1 | **SHOULD** không quá 30 ngày | Có thể áp dụng, không bắt buộc riêng ở mức này | Cần có cơ chế tái xác thực định kỳ |
-| AAL2 | **SHOULD** không quá 24 giờ | **SHOULD** không quá 1 giờ | Một số trường hợp reauthentication có thể dùng một yếu tố cùng session secret |
-| AAL3 | **SHALL** không quá 12 giờ | **SHOULD** không quá 15 phút | Reauthentication phải giữ cùng yêu cầu AAL3 |
+| AAL1 | **SHOULD** not exceed 30 days | Optional; not separately required at this level | Needs periodic re-authentication mechanism |
+| AAL2 | **SHOULD** not exceed 24 hours | **SHOULD** not exceed 1 hour | Some re-auth cases allow one factor with session secret |
+| AAL3 | **SHALL** not exceed 12 hours | **SHOULD** not exceed 15 minutes | Re-auth must preserve full AAL3 requirements |
 
-**SHALL** là yêu cầu chuẩn tắc; **SHOULD** là khuyến nghị mạnh trong ngữ cảnh tiêu chuẩn. Khi xây chính sách nội bộ, có thể chọn timeout ngắn hơn tùy rủi ro và khả năng sử dụng.
+**SHALL** denotes a normative requirement; **SHOULD** denotes a strong recommendation in standard terminology. Internal policies may adopt shorter timeouts based on risk and usability.
 
-Một phiên còn sống về mặt cookie/token **không tự chứng minh** lần xác thực mạnh gần nhất còn hiệu lực cho thao tác rủi ro cao. Cần theo dõi thời điểm, phương thức đã dùng và chính sách yêu cầu xác thực lại.
+A cookie/token that is still alive **does not automatically prove** the last strong authentication remains valid for high-risk actions. Track timestamp, method used, and re-authentication policies.
 
-### 10.2. Kết quả xác thực trong SSO/federation
+### 10.2. Authentication Outcomes in SSO/Federation
 
-Với SSO, RP thường không trực tiếp nhìn thấy PIN, sinh trắc hoặc private key; nó dựa vào kết quả do IdP cung cấp. Do đó cần xác minh:
+Under SSO, the RP usually does not observe PINs, biometrics, or private keys directly; it relies on outcomes from the IdP. Therefore verify:
 
-- IdP thực thi chính sách AAL nào cho lần xác thực **thực tế**.
-- Kết quả được ràng buộc với đúng người dùng và được truyền qua assertion/token bảo vệ phù hợp.
-- Bằng chứng thời điểm xác thực còn mới cho hành động được yêu cầu.
-- Không có trường hợp RP chấp nhận sự kiện đăng nhập cũ hoặc phương thức yếu hơn.
-- Các giá trị như `acr`, `amr` và `auth_time` (khi giao thức/IdP hỗ trợ) được **giải thích theo hợp đồng của IdP**, không tự suy luận từ một chuỗi `mfa`.
+- Which AAL policy the IdP enforced for the **actual** authentication event.
+- That outcomes bind to the right user and pass via appropriately protected assertions/tokens.
+- That authentication timestamp evidence is fresh enough for the requested action.
+- That the RP never accepts stale logins or weaker methods.
+- That values like `acr`, `amr`, and `auth_time` (where supported) are **interpreted per the IdP contract**, rather than guessing from a string `"mfa"`.
 
-**FAL vẫn là một chiều bảo đảm riêng.** IdP có thể xác thực mạnh nhưng RP xử lý assertion sai; hoặc giao thức federation rất an toàn nhưng IdP chỉ chứng minh một yếu tố. Phải kiểm tra cả hai chiều tương ứng.
+**FAL remains a separate assurance dimension.** An IdP may authenticate strongly while the RP mishandles assertions; or the federation protocol is tight while the IdP checked only one factor. Both dimensions must be verified.
 
-## 11. Khôi phục và đăng ký authenticator mới: nơi AAL dễ bị hạ cấp
+## 11. Recovery and New Authenticator Enrollment: Where AAL Easily Downgrades
 
-Một thiết kế đăng nhập chính mạnh có thể bị vô hiệu hóa bởi quy trình phụ:
-
-~~~text
-Đăng nhập chính:
-  khóa phần cứng + PIN + challenge chống phishing
-
-Đường vòng yếu:
-  "Quên thiết bị?" → email thường → gỡ MFA → đặt mật khẩu mới
-
-Kết quả:
-  Đường vòng có thể quyết định mức bảo vệ tài khoản thực tế.
-~~~
-
-Đây là ví dụ **anti-pattern**, không phải quy trình được khuyến nghị.
-
-### 11.1. Những chặng phải kiểm tra trong vòng đời
-
-| Chặng | Rủi ro | Câu hỏi kiểm toán |
-|---|---|---|
-| **Đăng ký ban đầu** | Kẻ gian thêm authenticator vào tài khoản của nạn nhân | Ai được phép binding, chứng minh quyền kiểm soát thế nào? |
-| **Thêm thiết bị mới** | Chuyển tài khoản sang thiết bị do kẻ tấn công kiểm soát | Có yêu cầu xác thực thích hợp trước khi bind mới? |
-| **Mất thiết bị** | Hỗ trợ bỏ qua MFA quá dễ | Quy trình recovery theo chuẩn, có xác minh và giám sát? |
-| **Đổi số điện thoại** | SIM swap/number porting | Có xem việc đổi số là thay authenticator và đánh giá rủi ro? |
-| **Dùng recovery codes** | Mã rò rỉ, dùng lại, lưu không an toàn | Mã được cấp/bảo vệ/giới hạn lần dùng/thu hồi ra sao? |
-| **Trợ giúp người dùng** | Social engineering nhân viên support | Có phê duyệt, ghi log và phân quyền chặt chẽ? |
-| **Vô hiệu hóa MFA** | Người dùng/kẻ gian bỏ lớp bảo vệ | Có step-up, thông báo và thời gian trì hoãn phù hợp? |
-
-Không thể đánh giá AAL chỉ từ màn hình login. Phải xem **cả quá trình binding authenticator và recovery** theo điều khoản tương ứng của NIST SP 800-63B-4.
-
-### 11.2. Tính khả dụng và sự công bằng cũng là yêu cầu bảo mật
-
-Một thiết kế bắt buộc duy nhất số điện thoại có thể bỏ rơi người dùng không có sóng hoặc không sở hữu điện thoại cá nhân. Một triển khai chỉ hỗ trợ sinh trắc có thể gây khó khăn cho người dùng khuyết tật hay không thể thực hiện thao tác đó.
-
-Các phương án dự phòng **không nên trở thành lối tắt kém an toàn**, nhưng cũng cần đủ lựa chọn phù hợp để người dùng thật không bị buộc tìm đường vòng rủi ro. Đó là lý do NIST DIRM xem xét cả bảo mật, quyền riêng tư, khả năng tiếp cận và tổn hại do cơ chế danh tính gây ra.
-
-## 12. Case study: chọn yêu cầu AAL theo mức độ thiệt hại
-
-### 12.1. Case A — Cổng thông tin cá nhân
-
-**Dữ liệu:** địa chỉ liên hệ, lịch sử giao dịch nội bộ; không có quyền thay đổi vai trò quản trị.
-
-**Rủi ro:** lộ dữ liệu riêng tư và thay thông tin liên hệ dẫn tới chiếm tài khoản.
-
-**Đề xuất bước đầu:** AAL2 cho xem/sửa dữ liệu riêng tư; ưu tiên WebAuthn/passkey có user verification để chống phishing, có phương thức thay thế đáp ứng chính sách.
-
-**Điều kiện chấp nhận:** khi phiên chỉ có password, truy cập phần nhạy cảm phải bị chặn hoặc step-up; quy trình mất thiết bị không cấp lại tài khoản chỉ bằng email thường. Nếu chỉ sử dụng TOTP, cần hiểu rằng đã giảm rủi ro dùng password bị đánh cắp nhưng còn rủi ro phishing relay.
-
-### 12.2. Case B — Công cụ quản trị danh tính nội bộ
-
-**Dữ liệu và quyền:** cấp/reset authenticator của người khác, gỡ yếu tố thứ hai, thay chính sách tài khoản.
-
-**Rủi ro:** một kẻ giả mạo có thể chiếm nhiều tài khoản và tạo tác động dây chuyền.
-
-**Đề xuất bước đầu:** xem xét AAL3 cho vai trò đặc quyền; sử dụng thiết bị mật mã đáp ứng non-exportability, phishing resistance, authentication intent và những yêu cầu chuẩn tắc khác. Bổ sung phân tách nhiệm vụ, phê duyệt kép và nhật ký kiểm toán.
-
-**Điều kiện chấp nhận:** không thể giảm xuống AAL1/AAL2 qua chức năng hỗ trợ hoặc recovery không được kiểm soát; việc cấp quyền mới vẫn phải đi qua authorization và approval.
-
-**Lưu ý:** đây là **kiến nghị theo rủi ro minh họa**, không phải tuyên bố NIST bắt buộc mọi tài khoản quản trị trên thế giới phải AAL3.
-
-### 12.3. Case C — Người dùng đã có passkey đồng bộ
-
-**Cấu hình:** tài khoản đăng nhập bằng passkey có user verification, private key có thể được đồng bộ giữa nhiều thiết bị.
-
-**Kết luận có điều kiện:** có thể đáp ứng AAL2 khi phù hợp NIST Appendix B và các yêu cầu khác. Không được tự coi là AAL3 vì khóa có thể xuất để đồng bộ. Nếu ứng dụng yêu cầu AAL3 cho giao dịch đặc quyền, cần phương án authenticator khác đủ chuẩn hoặc không cho thực hiện hành động.
-
-**Bằng chứng cần:** tình trạng user verification, binding RP, cơ chế bảo vệ sync fabric, chính sách recovery, cờ/thuộc tính WebAuthn liên quan và công bố đặc tính authenticator.
-
-### 12.4. Case D — Khách hàng chỉ có SMS
-
-**Cấu hình:** mật khẩu + SMS OTP, mạng điện thoại không ổn định, người dùng khó tiếp cận security key.
-
-**Đánh giá:** cần cân nhắc hỗ trợ AAL2 với restricted authenticator theo những điều kiện được phép và đánh giá rủi ro đã chấp nhận; không coi nó chống phishing. Phải cung cấp lựa chọn thay thế và xây dựng lộ trình chuyển sang phương thức mạnh, đồng thời bảo đảm khả năng tiếp cận của nhóm người dùng.
-
-**Sai lầm cần tránh:** âm thầm bỏ MFA cho người dùng gặp khó khăn; hoặc tuyên bố mọi phương án SMS đều chắc chắn không thể đáp ứng bất kỳ mức nào trong mọi bối cảnh.
-
-## 13. Cách lập hồ sơ đối chiếu yêu cầu: từ chính sách tới bằng chứng
-
-Một bản đánh giá AAL không chỉ là ô “Compliant: Yes”. Hãy lưu **hợp đồng kiểm soát** có thể kiểm tra:
-
-| Trường hồ sơ | Nội dung cần ghi |
-|---|---|
-| Tài nguyên/hành động | Ví dụ: sửa thông tin nhận tiền |
-| Nhóm người dùng | Khách hàng thường, nhân viên, quản trị viên |
-| Hậu quả của giả mạo | Mất dữ liệu, tài sản, uy tín, tác động lan truyền |
-| AAL mục tiêu | Mức do đánh giá rủi ro/quy định chọn |
-| Authenticator được phép | Các tổ hợp đáp ứng chính sách, có nêu ngoại lệ |
-| Bằng chứng xác thực | Loại yếu tố thực dùng, thời điểm, phishing resistance, replay resistance |
-| Chính sách step-up/reauth | Thao tác nào yêu cầu xác thực lại và thời hạn |
-| Binding và recovery | Ai có thể thêm/gỡ thiết bị, mã recovery và giám sát |
-| Federation | IdP, assertion, ý nghĩa claim, contract giữa IdP–RP |
-| Biện pháp hỗ trợ | Rate limiting, quản lý session, thiết bị, RBAC, thông báo |
-| Ngoại lệ và chủ sở hữu rủi ro | Lý do, thời hạn, biện pháp bù đắp, người phê duyệt |
-| Kiểm thử và kết quả | Test pass/fail, nhật ký được phép, ngày review, người chịu trách nhiệm |
-
-### 13.1. Một mẫu policy dạng ngôn ngữ tự nhiên
+A strong primary login design can be negated by a secondary workflow:
 
 ~~~text
-Tài nguyên: Thao tác thay đổi quyền quản trị tài khoản
+Primary login:
+  hardware key + PIN + phishing-resistant challenge
 
-AAL mục tiêu: AAL3 (được chọn qua đánh giá rủi ro nội bộ)
-Authenticator: loại mật mã có private key non-exportable, chống phishing,
-               authentication intent và yếu tố bổ sung theo yêu cầu.
-Tái xác thực: tuân thủ giới hạn AAL3.
-Đường dự phòng: không cho phép dùng email/SMS thường để thay thế.
-Khôi phục: quy trình chuyên biệt, có ghi nhận và kiểm soát truy cập.
-Điều kiện cho phép: AAL phiên đạt mục tiêu + đủ quyền + giao dịch được duyệt.
-Ngoại lệ: phải ghi nhận rủi ro, có chủ sở hữu và ngày hết hiệu lực.
+Weak bypass:
+  "Lost device?" → plain email → strip MFA → set new password
+
+Result:
+  The bypass path can dictate actual account protection.
 ~~~
 
-Đây là mẫu **chính sách thiết kế**, không phải chứng nhận rằng hệ thống nào đã đáp ứng NIST.
+This is an **anti-pattern**, not a recommended workflow.
 
-## 14. Kiểm thử nghiệm thu: xác minh mức bảo đảm thực tế
+### 11.1. Lifecycle Stages to Audit
 
-### 14.1. Test tích cực
-
-| Mã | Kịch bản | Kết quả mong đợi |
+| Stage | Risk | Audit Question |
 |---|---|---|
-| T01 | Tài nguyên yêu cầu AAL1, phiên có một authenticator hợp lệ | Truy cập được nếu authorization cũng cho phép |
-| T02 | Tài nguyên yêu cầu AAL2, login bằng hai yếu tố khác nhóm đủ điều kiện | Truy cập được; ghi nhận mức phiên thực tế |
-| T03 | Tài nguyên yêu cầu AAL2, passkey có UV và thỏa chính sách | Không ép nhập thêm mã chỉ để tạo “hai ô”, nếu sự kiện đã đủ điều kiện |
-| T04 | Tài nguyên yêu cầu AAL3, thiết bị mật mã non-exportable đủ chuẩn và yếu tố bổ sung | Truy cập được nếu đáp ứng toàn bộ yêu cầu |
-| T05 | Phiên AAL1 chọn hành động AAL2 | Step-up thành công mới được thực hiện |
-| T06 | Phiên quá hạn theo chính sách | Yêu cầu reauthentication với mức cần thiết |
+| **Initial enrollment** | Adversary binds authenticator to victim's account | Who is permitted to bind, and how is control proven? |
+| **Adding new device** | Moving account to attacker-controlled device | Is appropriate authentication required before binding? |
+| **Lost device** | Support strips MFA too easily | Does recovery meet standards with verification and monitoring? |
+| **Changing phone number** | SIM swap / number porting | Is changing numbers treated as replacing an authenticator and risk-assessed? |
+| **Using recovery codes** | Leaked, reused, insecurely stored codes | How are codes issued, protected, usage-limited, and revoked? |
+| **User support** | Social engineering support staff | Are approvals, logging, and tight RBAC enforced? |
+| **Disabling MFA** | User/attacker removes protection layer | Are step-up, alerts, and waiting delays applied? |
 
-### 14.2. Test âm tính, đường vòng và thất bại
+You cannot evaluate AAL from the login screen alone. Inspect **both authenticator binding and recovery** against relevant clauses of NIST SP 800-63B-4.
 
-| Mã | Kịch bản | Kết quả mong đợi |
-|---|---|---|
-| N01 | Hai mật khẩu thay cho hai nhóm yếu tố | Không được công nhận là MFA/AAL2 chỉ vì có hai bước |
-| N02 | WebAuthn UP có nhưng UV không có, lại tự nhận multi-factor | Bị đánh giá theo đúng loại authenticator và mục tiêu |
-| N03 | Passkey đồng bộ dùng cho chức năng yêu cầu AAL3 | Không chấp nhận như AAL3 |
-| N04 | TOTP gửi tới site giả rồi bị relay | Không tuyên bố TOTP chống phishing |
-| N05 | Thêm authenticator bằng email yếu khi policy yêu cầu mức cao | Bị chặn hoặc đưa vào quy trình recovery đủ chuẩn |
-| N06 | Xác thực thất bại nhưng vẫn còn session cũ được nâng AAL | Không được nâng mức phiên |
-| N07 | Phiên AAL2 cũ đã hết hạn nhưng truy cập hành động mới | Yêu cầu reauthentication thích hợp |
-| N08 | IdP assertion thiếu/không được xác thực hoặc claim không rõ nghĩa | RP từ chối coi claim là bằng chứng AAL mục tiêu |
-| N09 | Đăng nhập AAL3 nhưng tài khoản không có quyền | Authorization vẫn từ chối |
-| N10 | Người dùng mất thiết bị, support cố bypass MFA không có thẩm quyền | Quy trình phải chặn, ghi nhận và escalated review |
+### 11.2. Usability and Fairness Are Also Security Requirements
 
-### 14.3. Đo và giám sát khi vận hành
+Requiring only a phone number excludes users lacking cellular reception or personal phones. Supporting only biometrics burdens users with disabilities or unable to perform that action.
 
-Nên theo dõi các chỉ số theo quyền riêng tư và chính sách lưu dữ liệu:
+Backup options **should not become insecure shortcuts**, yet must offer enough valid choices so real users are not pushed toward risky workarounds. That is why NIST DIRM weighs security, privacy, accessibility, and harms caused by identity mechanisms.
 
-- Tỷ lệ phiên thực sự đạt mức AAL yêu cầu theo nhóm hành động.
-- Tỷ lệ sử dụng phương thức chống phishing, không chỉ tỷ lệ “MFA enabled”.
-- Tỷ lệ khôi phục/đổi authenticator và trường hợp recovery bị từ chối.
-- Tỷ lệ thất bại xác thực, lockout không mong muốn và tác động accessibility.
-- Số vụ nghi vấn chiếm tài khoản hoặc MFA fatigue.
-- Số trường hợp RP/IdP bất đồng về mức xác thực đã thực hiện.
-- Số ngoại lệ chính sách, thời hạn và tình trạng xử lý.
+## 12. Case Studies: Selecting AAL Requirements by Harm Level
 
-**Giám sát rủi ro không phải yếu tố xác thực thứ ba.** Tín hiệu vị trí, thiết bị hoặc IP có thể kích hoạt step-up, nhưng bản thân chúng không làm thay đổi AAL theo định nghĩa NIST.
+### 12.1. Case A — Personal Information Portal
 
-## 15. Lỗi nhận thức thường gặp
+**Data:** contact address, internal transaction history; no admin role-assignment rights.
 
-| Nhận định sai | Sửa lại cho đúng |
+**Risk:** personal data exposure and altering contact details leading to account takeover.
+
+**Initial proposal:** AAL2 for viewing/editing private data; prioritize phishing-resistant WebAuthn/passkey with user verification, alongside a policy-compliant alternative method.
+
+**Acceptance conditions:** when a session holds password only, sensitive sections must be blocked or stepped up; lost-device recovery must not re-issue the account via plain email alone. If TOTP is used, acknowledge it reduces stolen-password risk yet retains phishing-relay risk.
+
+### 12.2. Case B — Internal Identity Administration Tool
+
+**Data and rights:** issue/reset others' authenticators, strip second factors, alter account policies.
+
+**Risk:** an imposter can hijack many accounts and trigger cascading impact.
+
+**Initial proposal:** consider AAL3 for privileged roles; deploy cryptographic devices meeting non-exportability, phishing resistance, authentication intent, and other normative rules. Add separation of duties, dual approval, and audit logging.
+
+**Acceptance conditions:** cannot be downgraded to AAL1/AAL2 through uncontrolled support or recovery functions; granting new privileges still passes through authorization and approvals.
+
+**Note:** this is an **illustrative risk recommendation**, not a claim that NIST mandates AAL3 for every admin account worldwide.
+
+### 12.3. Case C — Users Already Holding Synced Passkeys
+
+**Configuration:** account signs in with passkeys using user verification; private keys can sync across devices.
+
+**Conditional conclusion:** can satisfy AAL2 when aligned with NIST Appendix B and other requirements. Must not be self-labeled AAL3 because keys are exportable for syncing. If the app requires AAL3 for privileged actions, require another qualifying authenticator or block the action.
+
+**Required evidence:** user verification status, RP binding, sync-fabric protections, recovery policy, relevant WebAuthn flags/attributes, and published authenticator properties.
+
+### 12.4. Case D — Customers Who Only Have SMS
+
+**Configuration:** password + SMS OTP, unstable cellular coverage, users struggle to access security keys.
+
+**Assessment:** consider supporting AAL2 with restricted authenticators under permitted conditions and accepted risk assessment; never treat it as phishing-resistant. Must offer an alternative option and build a migration roadmap to stronger methods while preserving accessibility for the user group.
+
+**Mistakes to avoid:** silently dropping MFA for struggling users, or claiming SMS can never meet any level in any context.
+
+## 13. Documenting Requirements Mapping: From Policy to Evidence
+
+An AAL review is never just a box saying "Compliant: Yes." Retain an auditable **control contract**:
+
+| Record Field | Content to Document |
 |---|---|
-| “Có hai lần nhập là MFA.” | Cần hai **nhóm yếu tố khác nhau** hoặc multi-factor authenticator đủ điều kiện |
-| “MFA bật nên tự là AAL2.” | Phải xác minh quá trình thực tế và yêu cầu kỹ thuật verifier/authenticator |
-| “TOTP là chống phishing.” | OTP nhập tay có thể bị relay qua trang giả |
-| “Có passkey là AAL3.” | Syncable key không đạt non-exportability; phải kiểm tra UV và thuộc tính khóa |
-| “Chạm khóa bảo mật nghĩa là hai yếu tố.” | UP/intent khác với UV/activation factor |
-| “Face ID một mình là một authenticator hoàn chỉnh.” | Sinh trắc phải được xem trong tổ hợp với authenticator vật lý theo tiêu chuẩn |
-| “Đã đăng ký AAL3 thì mọi session đều AAL3.” | Mỗi lần xác thực và bước tái xác thực phải đạt mức tương ứng |
-| “SSO claim mfa chắc chắn là AAL2.” | Phải hiểu ngữ nghĩa claim, bằng chứng và hợp đồng IdP–RP |
-| “Có lớp MFA mạnh thì không cần kiểm soát recovery.” | Recovery/binding yếu có thể tạo đường vòng chiếm tài khoản |
-| “Mức AAL càng cao càng tốt cho mọi người.” | Chọn theo rủi ro, usability, privacy, accessibility và yêu cầu thực |
-| “Đạt AAL3 nghĩa là có quyền quản trị.” | Authorization độc lập với authentication |
-| “Tín hiệu IP lạ tự tăng thành AAL2.” | Risk signal có thể yêu cầu step-up, không thay thế yếu tố |
+| Resource / action | Example: editing payout information |
+| User population | Regular customers, staff, administrators |
+| Impersonation harm | Data loss, financial loss, reputation, blast radius |
+| Target AAL | Level chosen via risk assessment / regulations |
+| Permitted authenticators | Policy-compliant combinations, noting exceptions |
+| Authentication evidence | Factor categories actually used, timestamp, phishing resistance, replay resistance |
+| Step-up / reauth policy | Which actions require re-authentication and lifetimes |
+| Binding and recovery | Who can add/remove devices, recovery codes, and monitoring |
+| Federation | IdP, assertions, claim semantics, IdP–RP contract |
+| Supporting controls | Rate limiting, session management, device controls, RBAC, alerts |
+| Exceptions and risk owner | Rationale, expiration, compensating controls, approver |
+| Testing and results | Pass/fail tests, permitted logs, review date, accountable owner |
 
-## 16. Bài tập thực hành tư duy và thảo luận
+### 13.1. Natural-Language Policy Example
 
-**Bối cảnh:** Một dịch vụ có ba nhóm: khách hàng, nhân viên chăm sóc và quản trị viên bảo mật. Khách hàng xem dữ liệu cá nhân; nhân viên có thể đổi thông tin liên lạc; quản trị viên có thể thêm/gỡ authenticator của người khác. Nền tảng đang hỗ trợ password, SMS OTP, TOTP, passkey đồng bộ có UV và khóa phần cứng non-exportable.
+~~~text
+Resource: Account admin-privilege modification operation
 
-### Nhiệm vụ
+Target AAL: AAL3 (selected via internal risk assessment)
+Authenticator: cryptographic type with non-exportable private key, phishing-resistant,
+               authentication intent, and required additional factor.
+Re-authentication: adheres to AAL3 limits.
+Fallback path: plain email/SMS substitution prohibited.
+Recovery: dedicated workflow with logging and access controls.
+Allow condition: session AAL meets target + authorized + transaction approved.
+Exceptions: risk must be logged with an owner and expiration date.
+~~~
 
-1. Liệt kê các tài nguyên/hành động và hậu quả nếu một người giả mạo được truy cập.
-2. Chọn **AAL mục tiêu đề xuất** cho từng hành động theo ma trận rủi ro và nêu đây là quyết định nội bộ hay yêu cầu pháp lý.
-3. Phân loại các tổ hợp: hai mật khẩu, password + SMS, password + TOTP, passkey có UV, khóa phần cứng chỉ UP, khóa phần cứng có UV và non-exportable key.
-4. Với mỗi tổ hợp, ghi rõ: **số nhóm yếu tố**, có chống phishing không, có chống replay không và **bằng chứng còn thiếu**.
-5. Thiết kế step-up khi khách hàng từ xem dữ liệu chuyển sang thay thông tin nhận tiền.
-6. Thiết kế tình huống mất điện thoại nhưng người dùng hợp lệ vẫn có thể phục hồi an toàn.
-7. Đặt một đường kiểm thử bảo đảm support không thể gỡ MFA đặc quyền chỉ bằng email.
-8. Xác định claim/bằng chứng mà RP cần nhận khi sử dụng SSO với IdP bên ngoài.
-9. Đưa ra lý do tại sao passkey đồng bộ có thể phù hợp AAL2 nhưng không AAL3.
-10. Đề xuất phương thức thay thế cho người không có smartphone, vẫn giữ mức bảo đảm của thao tác.
-11. Viết một chính sách phiên bao gồm thời gian overall, inactivity và reauthentication theo AAL mục tiêu.
-12. Lập danh sách bằng chứng cần cho kiểm toán, phân biệt câu “nhà cung cấp hỗ trợ FIDO2” với “Job/session thực tế đạt AAL yêu cầu”.
-13. Đề xuất chỉ số theo dõi tỷ lệ bị chiếm tài khoản và các tác động không mong muốn về khả năng tiếp cận.
+This is a **policy-design template**, not certification that any specific system satisfies NIST.
 
-### Câu hỏi tự kiểm tra
+## 14. Acceptance Testing: Verifying Real Assurance
 
-- AAL khác IAL và FAL ở đâu?
-- Có thể dùng nhiều yếu tố ở AAL1 không?
-- Vì sao password + TOTP có thể đạt AAL2 mà không chống phishing?
-- Ở AAL2, yêu cầu “phải cung cấp một lựa chọn chống phishing” khác gì “mọi lượt login phải chống phishing”?
-- Phishing resistance khác replay resistance ở điểm nào?
-- Tại sao một passkey đồng bộ có thể không đáp ứng AAL3?
-- User Presence và User Verification khác nhau ra sao?
-- Khóa phần cứng có non-exportable key đã tự đủ AAL3 nếu không có yếu tố bổ sung chưa?
-- Tại sao chức năng quên mật khẩu hoặc thêm thiết bị phải nằm trong kiểm toán?
-- Đạt AAL3 có bảo đảm tài khoản được phép truy cập mọi hệ thống không?
-- Vì sao risk signals và danh sách thiết bị không phải những yếu tố MFA mới?
-- Khi chọn AAL, cần xem xét những tác động nào với người dùng không thể tiếp cận một loại authenticator?
+### 14.1. Positive Tests
 
-**Tiêu chí hoàn thành:** người học phân biệt AAL1–AAL3 đúng tiêu chuẩn; không nhầm hai bước với hai yếu tố, TOTP với phishing-resistant, syncable passkey với AAL3; chọn mức cho hành động có giải trình rủi ro; mô tả step-up, recovery, federated assertions và bộ kiểm thử chặn đường vòng.
+| ID | Scenario | Expected Result |
+|---|---|---|
+| T01 | Resource requires AAL1; session holds a valid authenticator | Access granted if authorization also permits |
+| T02 | Resource requires AAL2; login with two qualifying distinct factor categories | Access granted; actual session level recorded |
+| T03 | Resource requires AAL2; passkey with UV meeting policy | Does not force typing an extra code just for "two boxes" if event already qualifies |
+| T04 | Resource requires AAL3; qualifying non-exportable crypto device and added factor | Access granted when all requirements are satisfied |
+| T05 | AAL1 session selects AAL2 action | Succeeds only after step-up completes |
+| T06 | Session exceeds policy timeout | Prompts re-authentication at required level |
 
-## 17. Tổng kết và nguồn tham khảo
+### 14.2. Negative, Bypass, and Failure Tests
 
-**AAL là mức bảo đảm của một quá trình xác thực cụ thể**. AAL1 có thể dùng một yếu tố; AAL2 yêu cầu hai nhóm yếu tố khác nhau, có yêu cầu mật mã và chống replay, đồng thời phải cung cấp lựa chọn chống phishing; AAL3 yêu cầu phương thức mật mã chống phishing với private key không thể xuất, các bảo vệ phần cứng và bằng chứng người dùng tham gia theo chuẩn.
+| ID | Scenario | Expected Result |
+|---|---|---|
+| N01 | Two passwords in place of two factor categories | Not recognized as MFA/AAL2 merely for having two steps |
+| N02 | WebAuthn UP present without UV, claimed multi-factor | Evaluated strictly per actual authenticator type and target |
+| N03 | Synced passkey used for AAL3-required function | Rejected for AAL3 |
+| N04 | TOTP sent to fake site then relayed | Never claim TOTP is phishing-resistant |
+| N05 | Adding authenticator via weak email when policy demands high tier | Blocked or routed to compliant recovery workflow |
+| N06 | Authentication fails yet stale session gets AAL elevated | Session level must not elevate |
+| N07 | Stale AAL2 session accesses new action | Requires appropriate re-authentication |
+| N08 | IdP assertion missing/unverified or ambiguous claims | RP refuses to treat claim as target AAL evidence |
+| N09 | AAL3 login yet account lacks permission | Authorization still denies |
+| N10 | User loses device; support tries unauthorized MFA bypass | Workflow must block, log, and escalate review |
 
-Cách chọn AAL đúng không phải “mọi người phải dùng phương thức mạnh nhất”, mà là:
+### 14.3. Operational Measurement and Monitoring
 
-1. Đánh giá **hậu quả của kẻ giả mạo** theo chức năng và nhóm người dùng.
-2. Chọn yêu cầu ban đầu từ khung tiêu chuẩn và quy định áp dụng.
-3. Xác minh **phương thức thực dùng** đáp ứng yêu cầu, không dựa vào nhãn quảng cáo.
-4. Giữ mức bảo đảm qua **đăng ký, đăng nhập, session, step-up, khôi phục và federation**.
-5. Kiểm thử, ghi bằng chứng và cải tiến theo rủi ro thật, quyền riêng tư và khả năng tiếp cận.
+Track metrics respecting privacy and data-retention policies:
 
-**Tài liệu nguồn chính thức (đối chiếu khi áp dụng):**
+- Percentage of sessions actually meeting required AAL per action tier.
+- Adoption rate of phishing-resistant methods, not merely "MFA enabled" rate.
+- Authenticator recovery/replacement rates and denied recovery cases.
+- Authentication failure rates, unintended lockouts, and accessibility impacts.
+- Suspected account takeovers or MFA fatigue incidents.
+- RP/IdP mismatches regarding authentication level performed.
+- Policy exceptions, expirations, and remediation status.
 
-- [NIST SP 800-63B-4 — Authentication and Authenticator Management (final, 2025)](https://csrc.nist.gov/pubs/sp/800/63/B/4/final): tài liệu chuẩn về các mức AAL và yêu cầu authenticator/verifier.
-- [NIST SP 800-63B-4 — Authentication Assurance Levels](https://pages.nist.gov/800-63-4/sp800-63b/aal/): AAL1–AAL3, phishing resistance, reauthentication và bảng so sánh.
-- [NIST SP 800-63B-4 — Authenticator and Verifier Requirements](https://pages.nist.gov/800-63-4/sp800-63b/authenticators/): password, OTP, out-of-band, cryptographic authenticator, bảo vệ khóa và các hạn chế.
-- [NIST SP 800-63B-4 — Syncable Authenticators](https://pages.nist.gov/800-63-4/sp800-63b/syncable/): passkey đồng bộ, cờ WebAuthn và giới hạn AAL3.
-- [NIST SP 800-63-4 — Digital Identity Risk Management](https://pages.nist.gov/800-63-4/sp800-63/dirm/): đánh giá tác động, chọn assurance levels, điều chỉnh và theo dõi rủi ro.
-- [W3C Web Authentication (WebAuthn)](https://www.w3.org/TR/webauthn-3/): giao thức xác thực bằng khóa công khai, RP ID, challenge và các cờ xác minh.
+**Risk monitoring is not a third authentication factor.** Location, device, or IP signals may trigger step-up, yet by themselves never alter AAL under NIST definitions.
 
+## 15. Common Misconceptions
+
+| Misconception | Accurate Correction |
+| --- | --- |
+| "Two input prompts equal MFA." | Requires two **distinct factor categories** or a qualifying multi-factor authenticator |
+| "MFA enabled automatically means AAL2." | Must verify the actual process and verifier/authenticator technical requirements |
+| "TOTP is phishing-resistant." | Manually entered OTPs can be relayed through fake sites |
+| "Having a passkey means AAL3." | Syncable keys fail non-exportability; must check UV and key properties |
+| "Touching a security key means two factors." | UP/intent differs from UV/activation factor |
+| "Face ID alone is a complete authenticator." | Biometrics must be evaluated paired with a physical authenticator per standard |
+| "Enrolled in AAL3 means every session is AAL3." | Each authentication and re-authentication event must meet corresponding requirements |
+| "SSO claim `mfa` definitely means AAL2." | Must understand claim semantics, evidence, and IdP–RP contract |
+| "Strong MFA removes the need to control recovery." | Weak recovery/binding creates an account-takeover bypass path |
+| "Higher AAL is always better for everyone." | Select by risk, usability, privacy, accessibility, and real requirements |
+| "Achieving AAL3 grants admin privileges." | Authorization is independent of authentication |
+| "Unfamiliar IP signal auto-raises to AAL2." | Risk signals can trigger step-up, never replace factors |
+
+## 16. Applied Reasoning Exercises and Discussion
+
+**Context:** A service has three groups: customers, support staff, and security admins. Customers view personal data; support staff can edit contact info; security admins can add/remove others' authenticators. The platform supports passwords, SMS OTP, TOTP, synced passkeys with UV, and non-exportable hardware keys.
+
+### Tasks
+
+1. List resources/actions and consequences if an imposter gains access.
+2. Select **recommended target AAL** per action from a risk matrix and note whether it is an internal decision or legal requirement.
+3. Classify combinations: two passwords, password + SMS, password + TOTP, passkey with UV, hardware key with UP only, hardware key with UV and non-exportable key.
+4. For each combination, note: **number of factor categories**, phishing-resistant or not, replay-resistant or not, and **missing evidence**.
+5. Design step-up when a customer shifts from viewing data to changing payout info.
+6. Design a lost-phone scenario where legitimate users still recover securely.
+7. Establish a test path ensuring support cannot strip privileged MFA via email alone.
+8. Identify claims/evidence an RP needs when using SSO with an external IdP.
+9. Explain why synced passkeys can suit AAL2 yet not AAL3.
+10. Propose alternatives for users without smartphones while maintaining operation assurance.
+11. Write a session policy covering overall, inactivity, and re-authentication rules per target AAL.
+12. Draft an audit evidence checklist distinguishing "vendor supports FIDO2" from "actual session achieved required AAL."
+13. Propose metrics tracking account-takeover rates and unintended accessibility impacts.
+
+### Self-Check Questions
+
+- Where does AAL differ from IAL and FAL?
+- Can multiple factors be used at AAL1?
+- Why can password + TOTP reach AAL2 without being phishing-resistant?
+- At AAL2, how does "must offer a phishing-resistant option" differ from "every login must be phishing-resistant"?
+- How does phishing resistance differ from replay resistance?
+- Why might a synced passkey fail to satisfy AAL3?
+- How do User Presence and User Verification differ?
+- Is a hardware key with a non-exportable key sufficient for AAL3 without an additional factor?
+- Why must forgot-password or add-device functions be included in audits?
+- Does achieving AAL3 guarantee an account may access every system?
+- Why aren't risk signals and device lists new MFA factors?
+- When choosing AAL, what impacts must be weighed for users unable to access a given authenticator type?
+
+**Completion criteria:** learners accurately distinguish AAL1–AAL3 per standard; never confuse two steps with two factors, TOTP with phishing-resistant, or syncable passkeys with AAL3; select action-level assurance with risk justification; and describe step-up, recovery, federated assertions, and tests blocking bypass paths.
+
+## 17. Summary and Official Sources
+
+**AAL is the assurance level of a specific authentication process.** AAL1 allows single-factor; AAL2 requires two distinct factor categories, cryptographic and replay requirements, plus offering a phishing-resistant option; AAL3 requires phishing-resistant cryptography with non-exportable private keys, hardware protections, and user participation evidence per standard.
+
+Choosing AAL properly does not mean "everyone must use the strongest method," but rather:
+
+1. Assess **imposter consequences** per function and user group.
+2. Select starting requirements from applicable frameworks and rules.
+3. Verify the **actually used method** meets requirements rather than trusting marketing labels.
+4. Preserve assurance across **enrollment, login, sessions, step-up, recovery, and federation**.
+5. Test, retain evidence, and iterate based on real risk, privacy, and accessibility.
+
+**Official source documents (verify when applying):**
+
+- [NIST SP 800-63B-4 — Authentication and Authenticator Management (final, 2025)](https://csrc.nist.gov/pubs/sp/800/63/B/4/final): standard specification for AALs and authenticator/verifier rules.
+- [NIST SP 800-63B-4 — Authentication Assurance Levels](https://pages.nist.gov/800-63-4/sp800-63b/aal/): AAL1–AAL3, phishing resistance, re-authentication, and comparison tables.
+- [NIST SP 800-63B-4 — Authenticator and Verifier Requirements](https://pages.nist.gov/800-63-4/sp800-63b/authenticators/): passwords, OTP, out-of-band, cryptographic authenticators, key protection, and restrictions.
+- [NIST SP 800-63B-4 — Syncable Authenticators](https://pages.nist.gov/800-63-4/sp800-63b/syncable/): synced passkeys, WebAuthn flags, and AAL3 restrictions.
+- [NIST SP 800-63-4 — Digital Identity Risk Management](https://pages.nist.gov/800-63-4/sp800-63/dirm/): impact assessment, selecting assurance levels, tailoring, and risk monitoring.
+- [W3C Web Authentication (WebAuthn)](https://www.w3.org/TR/webauthn-3/): public-key authentication protocol, RP ID, challenges, and verification flags.

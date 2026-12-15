@@ -1,335 +1,335 @@
-# Client secret, khóa ký hoặc token bị lộ
+# Compromised Client Secret, Signing Key, or Token
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and Scope
 
-Một bí mật danh tính bị lộ có thể cho phép kẻ khác xin token, sử dụng phiên hoặc giả mạo thông tin xác thực. Mức ảnh hưởng phụ thuộc loại bí mật, quyền liên quan và cách các hệ thống nhận kiểm tra bằng chứng.
+An exposed identity secret can allow someone else to request tokens, use sessions, or forge authentication material. The impact depends on the secret type, associated permissions, and how receiving systems validate the evidence.
 
-Ba tình huống thường bị xử lý nhầm như nhau:
+Three scenarios are frequently mismanaged as if they were identical:
 
-- **Client secret bị lộ:** Kẻ khác có thể xác thực như client trong những luồng được cấu hình cho client đó.
-- **Khóa ký riêng bị lộ:** Kẻ khác có thể tạo chữ ký có thể được bên nhận tin, trong phạm vi khóa và chính sách chấp nhận liên quan.
-- **Token bị lộ:** Kẻ khác có thể sử dụng quyền hoặc khả năng làm mới mà token đó mang theo, nếu các ràng buộc bổ sung không ngăn được.
+- **Exposed client secret:** Another party can authenticate as the client within the flows configured for that client.
+- **Exposed private signing key:** Another party can create signatures that may be trusted by recipients within the scope of the associated key and acceptance policy.
+- **Exposed token:** Another party can exercise the permissions or refresh capability carried by that token, unless additional constraints prevent it.
 
-Đổi một client secret không tự thu hồi mọi access token. Chuyển sang khóa ký mới không tự làm các bên ngừng tin khóa cũ đã cache. Logout không bảo đảm mọi API kiểm tra JWT cục bộ lập tức từ chối token đã cấp.
+Rotating a client secret does not automatically revoke all access tokens. Switching to a new signing key does not automatically make recipients stop trusting a cached old key. Logging out does not guarantee that every API performing local JWT verification immediately rejects already-issued tokens.
 
-Bài học hướng dẫn phân loại, khoanh vùng, loại bỏ khả năng sử dụng bí mật cũ và phục hồi dịch vụ trong hệ thống sử dụng Keycloak. Nội dung là quy trình IAM chung, không phụ thuộc ngôn ngữ lập trình hoặc framework.
+This lesson guides classification, containment, eliminating the usability of old secrets, and service recovery in systems using Keycloak. The content is a general IAM workflow, independent of programming language or framework.
 
-## 2. Phân loại đúng đối tượng bị lộ
+## 2. Classifying the Exposed Object Accurately
 
-| Đối tượng | Khả năng có thể bị lạm dụng | Phạm vi cần xem xét |
+| Object | Potential Abuse | Scope to Examine |
 |---|---|---|
-| Client secret | Xác thực client, xin token hoặc sử dụng grant được cho phép | Client, service account, luồng cấp token và ứng dụng giữ secret |
-| Khóa ký riêng của issuer | Ký token/assertion giả mạo mà bên nhận có thể chấp nhận | Realm/issuer, mọi bên tin khóa và dữ liệu mà họ bảo vệ |
-| Access token | Gọi tài nguyên trong quyền và điều kiện token | Audience, scope, role, tenant và thời gian chấp nhận |
-| Refresh token | Yêu cầu token mới khi còn đủ điều kiện | Phiên/client/người dùng và chính sách xoay/thu hồi |
-| Offline token | Duy trì khả năng cấp token theo chính sách offline | Offline session, client và quyền được cấp |
-| ID token | Lộ thuộc tính danh tính; có thể bị lạm dụng trong tích hợp xử lý sai hoặc ngữ cảnh cho phép | Client nhận, phiên liên quan và dữ liệu cá nhân |
-| Cookie phiên | Có thể sử dụng phiên theo cơ chế ứng dụng hoặc Keycloak | Phiên, host, ứng dụng và các kiểm soát liên quan |
+| Client secret | Client authentication, token requests, or use of allowed grants | Client, service account, token issuance flows, and apps holding the secret |
+| Issuer private signing key | Signing forged tokens/assertions that recipients may accept | Realm/issuer, all parties trusting the key, and the data they protect |
+| Access token | Calling resources within the token's permissions and constraints | Audience, scope, role, tenant, and acceptance lifetime |
+| Refresh token | Requesting new tokens while still eligible | Session/client/user and rotation/revocation policies |
+| Offline token | Maintaining token issuance capability under offline policy | Offline session, client, and granted permissions |
+| ID token | Exposure of identity attributes; can be abused in mishandled integrations or permissive contexts | Receiving client, related sessions, and personal data |
+| Session cookie | Can reuse the session per the application or Keycloak mechanism | Session, host, application, and related controls |
 
-Public key hoặc chứng chỉ công khai dùng để xác minh chữ ký không phải bí mật cần giữ kín. Phát hiện public key trong JWKS không chứng minh khóa riêng bị lộ.
+A public key or public certificate used to verify signatures is not a secret that must be kept confidential. Discovering a public key in JWKS does not prove the private key was compromised.
 
-Cũng cần phân biệt khóa ký token, khóa ký SAML, khóa ký request của client, khóa giải mã và khóa TLS. Chúng có mục đích, bên tin cậy và quy trình thay thế khác nhau, dù đôi khi cùng được một hệ thống quản lý.
+It is also necessary to distinguish token signing keys, SAML signing keys, client request signing keys, decryption keys, and TLS keys. They have different purposes, trusting parties, and replacement procedures, even though they may sometimes be managed by the same system.
 
-## 3. Xác định mức khẩn cấp bằng khả năng bị lạm dụng
+## 3. Determining Urgency by Potential for Abuse
 
-Đánh giá theo bằng chứng và giả định bảo thủ phù hợp:
+Assess based on evidence and appropriate conservative assumptions:
 
-1. Bí mật có thực sự được công bố hay chỉ xuất hiện dạng đã che?
-2. Ai hoặc hệ thống nào có thể đã đọc được?
-3. Bí mật còn hiệu lực không?
-4. Quyền, client, issuer và tenant liên quan là gì?
-5. Có thể tạo thêm token hoặc quyền bền vững hơn không?
-6. Có bằng chứng sử dụng bất thường hay chưa?
-7. Có ràng buộc possession như mTLS hoặc DPoP được triển khai đúng không, và khóa liên quan có còn an toàn không?
+1. Was the secret genuinely exposed in full or only in masked form?
+2. Who or which systems could have read it?
+3. Is the secret still valid?
+4. What permissions, clients, issuers, and tenants are involved?
+5. Can it be used to mint additional tokens or more durable privileges?
+6. Is there evidence of anomalous usage yet?
+7. Are possession constraints such as mTLS or DPoP properly implemented, and are the associated keys still secure?
 
-Không có dấu hiệu sử dụng chưa đủ chứng minh không có sử dụng. Đặc biệt, token do một kẻ giữ khóa ký bị lộ tự tạo có thể được API chấp nhận mà không xuất hiện trong log cấp token của Keycloak.
+No observed sign of usage is insufficient to prove no usage occurred. In particular, tokens forged by someone holding an exposed signing key can be accepted by APIs without appearing in Keycloak's token issuance logs.
 
-Mặt khác, không phải mọi loại token đều cho phép làm mọi việc. Một ID token không tự trở thành access token hợp lệ cho mọi API. Cần xem hợp đồng kiểm tra của từng bên nhận để xác định ảnh hưởng thực tế.
+On the other hand, not every token type permits doing everything. An ID token does not automatically become a valid access token for every API. Each recipient's validation contract must be checked to determine actual impact.
 
-## 4. Tổ chức xử lý và giữ bằng chứng cần thiết
+## 4. Organizing the Response and Preserving Essential Evidence
 
-Chỉ định người điều phối và các nhóm phụ trách Keycloak, ứng dụng, API, hạ tầng và điều tra. Xác định kênh làm việc mà người không được phép không thể đọc bí mật mới hoặc kế hoạch phục hồi.
+Designate a coordinator and teams responsible for Keycloak, applications, APIs, infrastructure, and investigation. Choose a communication channel where unauthorized parties cannot read new secrets or recovery plans.
 
-Ghi một timeline tối thiểu:
+Record a minimal timeline:
 
 ```text
-T0: Thời điểm sớm nhất có thể đã bị lộ
-T1: Thời điểm phát hiện
-T2: Biện pháp khoanh vùng bắt đầu có hiệu lực
-T3: Credential hoặc trust cũ bị vô hiệu hóa ở các bên liên quan
-T4: Phục hồi dịch vụ và hoàn tất kiểm chứng
+T0: Earliest time exposure could have occurred
+T1: Time of discovery
+T2: Containment measures take effect
+T3: Old credentials or trust disabled across relevant parties
+T4: Service restored and verification completed
 ```
 
-Thời điểm phát hiện không nhất thiết là thời điểm bắt đầu bị lộ. Token có timestamp do kẻ giữ khóa ký tạo cũng không phải bằng chứng tin cậy về lúc token thật sự được tạo.
+Time of discovery is not necessarily the start of exposure. A token timestamp created by someone holding a signing key is also not reliable proof of when the token was actually created.
 
-Bằng chứng hữu ích gồm mã định danh credential/khóa, client, realm, nơi phát hiện, người có thể truy cập, log sự kiện, thay đổi cấu hình và các request liên quan. Không sao chép raw secret/token vào ticket, chat hoặc báo cáo để “làm bằng chứng”.
+Useful evidence includes credential/key identifiers, client, realm, discovery location, who had access, event logs, configuration changes, and related requests. Do not copy raw secrets or tokens into tickets, chats, or reports as “evidence.”
 
-Nếu cần giữ bản gốc phục vụ điều tra, dùng kho bằng chứng có kiểm soát và quy trình truy cập phù hợp. Không trì hoãn khoanh vùng một hành vi đang gây hại chỉ để thu thập mọi chi tiết trước.
+If originals must be retained for investigation, use a controlled evidence repository with appropriate access procedures. Do not delay containing ongoing harmful activity just to gather every detail first.
 
-## 5. Quy trình tổng thể
+## 5. Overall Workflow
 
 ```mermaid
 flowchart TD
-    D[Phát hiện và phân loại] --> S[Xác định phạm vi và giữ bằng chứng cần thiết]
-    S --> C[Khoanh vùng khả năng tiếp tục sử dụng]
-    C --> R[Thay bí mật hoặc loại trust đã bị xâm phạm]
-    R --> E[Loại bỏ nguyên nhân và đường duy trì truy cập]
-    E --> V[Kiểm chứng từ phía Keycloak và bên nhận]
-    V --> P[Phục hồi theo phạm vi]
-    P --> M[Theo dõi và đóng sự cố khi đủ điều kiện]
+    D[Detect and classify] --> S[Determine scope and preserve essential evidence]
+    S --> C[Contain continued usage]
+    C --> R[Replace secret or remove compromised trust]
+    R --> E[Eliminate root cause and persistence paths]
+    E --> V[Verify from Keycloak and recipient sides]
+    V --> P[Recover within scope]
+    P --> M[Monitor and close incident when criteria met]
 ```
 
-Các bước có thể diễn ra song song theo mức độ khẩn cấp. Điều quan trọng là mỗi biện pháp phải có phạm vi, chủ sở hữu và bằng chứng hiệu lực.
+Steps may proceed in parallel depending on urgency. What matters is that every measure has a defined scope, owner, and proof of effectiveness.
 
-Không đánh dấu hoàn tất chỉ vì đã tạo credential mới. Cần chứng minh credential cũ không còn được dùng để đạt quyền ngoài ý muốn, đồng thời dịch vụ hợp lệ đã được phục hồi.
+Do not mark the incident complete merely because a new credential was generated. You must prove the old credential can no longer be used to gain unintended access while legitimate service is restored.
 
-## 6. Khi client secret bị lộ
+## 6. When a Client Secret Is Exposed
 
-### 6.1. Xác định client được phép làm gì
+### 6.1. Determine What the Client Is Allowed to Do
 
-Kiểm tra client type, phương thức client authentication và các grant/luồng được bật. Nếu service account được sử dụng, kiểm tra quyền hiệu lực của nó qua role, group hoặc cơ chế được thiết kế.
+Check the client type, client authentication method, and enabled grants/flows. If a service account is used, inspect its effective permissions through roles, groups, or designed mechanisms.
 
-Client secret bị lộ không tự cho phép kẻ khác đăng nhập thành mọi người dùng. Tuy nhiên, nó có thể giúp xác thực như client, xin token cho service account nếu luồng đó được phép, hoặc sử dụng các grant/bằng chứng khác mà kẻ đó có.
+An exposed client secret does not automatically allow someone to log in as every user. However, it can enable authenticating as the client, requesting tokens for a service account if that flow is permitted, or using other grants/credentials the party possesses.
 
-Đánh giá cả các token đã được cấp cho client trong thời gian bị lộ. Chỉ đổi secret có thể chặn lần xác thực client tiếp theo nhưng không tự làm mọi token trước đó mất hiệu lực tại API.
+Also evaluate tokens already issued to the client during the exposure window. Rotating only the secret can block subsequent client authentications but does not automatically invalidate all prior tokens at APIs.
 
-### 6.2. Khoanh vùng
+### 6.2. Containment
 
-Tùy mức ảnh hưởng, có thể tạm dừng client, hạn chế luồng cấp token, thu hẹp quyền hoặc chặn truy cập tới tài nguyên liên quan. Chọn phạm vi nhỏ nhất vẫn ngăn được hành vi đã xác định.
+Depending on impact, you may pause the client, restrict token issuance flows, narrow permissions, or block access to related resources. Choose the smallest scope that still halts the identified behavior.
 
-Xem xét ảnh hưởng nghiệp vụ trước khi vô hiệu hóa một client dùng chung cho nhiều dịch vụ. Nếu client đang có quyền rộng và bị lạm dụng, việc tiếp tục duy trì toàn bộ khả năng truy cập chỉ để tránh gián đoạn có thể làm tăng thiệt hại.
+Assess business impact before disabling a client shared across multiple services. If a client holds broad permissions and is being abused, keeping full access running solely to avoid disruption can increase damage.
 
-### 6.3. Thay secret và loại bỏ secret cũ
+### 6.3. Rotate the Secret and Remove the Old Secret
 
-1. Tạo secret mới trong môi trường quản trị được tin cậy.
-2. Phân phối qua secret manager hoặc kênh triển khai đã kiểm soát.
-3. Cập nhật mọi instance và job hợp lệ cần sử dụng.
-4. Vô hiệu hóa secret cũ theo cơ chế bản triển khai hỗ trợ.
-5. Kiểm tra bí mật cũ bị từ chối và bí mật mới hoạt động đúng phạm vi.
-6. Xử lý token/phiên có thể đã được tạo bằng secret cũ.
+1. Generate a new secret in a trusted administrative environment.
+2. Distribute it through a secret manager or controlled deployment channel.
+3. Update all legitimate instances and jobs that need to use it.
+4. Disable the old secret using the mechanism supported by the deployment.
+5. Verify the old secret is rejected and the new secret works within the intended scope.
+6. Handle tokens/sessions that may have been created with the old secret.
 
-Một số cơ chế xoay cho phép hai credential cùng hiệu lực trong một khoảng chuyển tiếp. Khi credential cũ đã bị lộ, khoảng chồng lấn đó vẫn là thời gian nó có thể bị lạm dụng. Không áp dụng máy móc kế hoạch xoay định kỳ cho một tình huống xâm phạm.
+Some rotation mechanisms allow two credentials to remain valid simultaneously during a transition period. When the old credential has been compromised, that overlap window remains time during which it can be abused. Do not mechanically apply a routine scheduled-rotation plan to a compromise scenario.
 
-Không gửi secret mới vào cùng repository, log, ticket hoặc kênh đã làm lộ secret cũ. Nếu ứng dụng công khai không thể giữ bí mật, cần sửa mô hình client phù hợp thay vì tiếp tục nhúng secret mới vào mã chạy trên thiết bị người dùng.
+Do not push the new secret into the same repository, logs, tickets, or channel that leaked the old secret. If a public application cannot keep a secret confidential, fix the client model accordingly instead of continuing to embed a new secret in code running on user devices.
 
-## 7. Khi khóa ký riêng bị lộ
+## 7. When a Private Signing Key Is Exposed
 
-### 7.1. Vì sao mức ảnh hưởng có thể rộng hơn token bị lộ?
+### 7.1. Why Can the Impact Be Broader Than an Exposed Token?
 
-Kẻ giữ khóa ký có thể tạo bằng chứng mới với các claim tùy ý trong phạm vi bên nhận không có kiểm soát bổ sung. Họ có thể giả mạo subject, role, audience hoặc thời hạn mà các API chỉ kiểm tra chữ ký và claim chấp nhận.
+Someone holding the signing key can craft new credentials with arbitrary claims wherever recipients lack additional controls. They can forge subjects, roles, audiences, or lifetimes for APIs that only verify signatures and accepted claims.
 
-Bởi vậy, không thể chỉ chờ các token hợp lệ cũ hết hạn theo cấu hình hiện tại. Kẻ tấn công có thể tự đặt thời hạn khác, trừ khi bên nhận có các kiểm soát độc lập ngăn được điều đó.
+Therefore, you cannot simply wait for old legitimate tokens to expire under current settings. An attacker can set arbitrary expiration times unless recipients enforce independent controls that prevent it.
 
-Cần xác định mọi bên tin khóa: API, gateway, ứng dụng SAML, hệ thống liên kết và các bên dùng khóa được ghim cứng trong cấu hình.
+Identify all parties trusting the key: APIs, gateways, SAML applications, federated systems, and parties using hard-pinned keys in configuration.
 
-### 7.2. Tạo khóa mới chưa đủ
+### 7.2. Creating a New Key Is Not Enough
 
-Trong xoay khóa bình thường, một khóa cũ có thể còn được công bố để kiểm tra token đã cấp. Với khóa đã bị xâm phạm, tiếp tục tin khóa cũ đồng nghĩa tiếp tục chấp nhận khả năng giả mạo bằng khóa đó.
+In normal key rotation, an old key may remain published to validate previously issued tokens. For a compromised key, continuing to trust the old key means continuing to accept material forged with it.
 
-Phải phân biệt hai hành động:
+Two actions must be distinguished:
 
 ```text
-Chuyển việc ký mới sang khóa an toàn
+Switching new signing to a safe key
                 ≠
-Mọi bên đã ngừng tin khóa bị lộ
+All parties have stopped trusting the exposed key
 ```
 
-Theo khả năng của phiên bản và cơ chế quản lý khóa, cần ngừng sử dụng khóa cũ để ký, loại bỏ hoặc vô hiệu hóa trust đối với khóa đó, và cập nhật toàn bộ các bên nhận.
+Depending on version capabilities and the key management mechanism, stop using the old key for signing, remove or disable trust in that key, and update all recipients.
 
-Không tùy tiện xóa mọi khóa của realm. Xác định đúng khóa, thuật toán, các giao thức và dữ liệu phụ thuộc trước khi thực hiện biện pháp khẩn cấp có kiểm soát.
+Do not arbitrarily delete all realm keys. Identify the exact key, algorithm, protocols, and dependent data before executing controlled emergency actions.
 
-### 7.3. Cache JWKS và cấu hình ghim khóa
+### 7.3. JWKS Caching and Pinned Key Configurations
 
-Nhiều API giữ cache public key. Nếu khóa bị lộ đã nằm trong cache, việc xóa khóa khỏi JWKS trên server không bảo đảm API lập tức ngừng sử dụng bản cache.
+Many APIs cache public keys. If the exposed key is already cached, removing it from JWKS on the server does not guarantee APIs immediately stop using the cached copy.
 
-Một số bên chỉ tải lại JWKS khi gặp `kid` chưa biết. Token giả dùng `kid` cũ đã biết có thể không kích hoạt việc làm mới. Vì vậy cần:
+Some parties only reload JWKS upon encountering an unknown `kid`. Forged tokens using a known old `kid` may not trigger a refresh. Therefore:
 
-- Kiểm kê nơi cache hoặc ghim khóa.
-- Áp dụng cơ chế làm mới/loại bỏ trust được phần mềm hỗ trợ.
-- Kiểm chứng từ từng nhóm bên nhận quan trọng.
-- Xác nhận khóa mới được tin và khóa cũ bị từ chối.
-- Theo dõi việc sử dụng token còn mang khóa đã bị loại.
+- Inventory where keys are cached or pinned.
+- Apply the trust-refresh/removal mechanism supported by the software.
+- Verify from each critical recipient group.
+- Confirm the new key is trusted and the old key is rejected.
+- Monitor for usage of tokens still bearing the removed key.
 
-Không giải quyết bằng cách cho API tải khóa từ URL tùy ý nằm trong token. Nguồn khóa vẫn phải gắn với issuer và trust configuration được quản trị.
+Do not work around this by letting APIs fetch keys from an arbitrary URL embedded in the token. The key source must remain bound to the governed issuer and trust configuration.
 
-### 7.4. Với SAML
+### 7.4. For SAML
 
-Metadata và chứng chỉ ký có thể được import tĩnh ở đối tác. Cần cập nhật trust tại SP/IdP liên quan theo đúng vai trò và chính sách ký Response/Assertion/request.
+Metadata and signing certificates may be statically imported at partners. Trust must be updated at the relevant SP/IdP according to their exact roles and Response/Assertion/request signing policies.
 
-Thay metadata tại Keycloak chưa chứng minh mọi SP đã nhận bản mới. Xác nhận từng nhóm đối tác và thử message mới theo quy trình được phép. Kế hoạch loại bỏ khóa cũ cũng phải tính đến cache và cấu hình tĩnh bên ngoài quyền quản trị trực tiếp.
+Replacing metadata in Keycloak does not prove every SP has received the new copy. Confirm each partner group and test new messages through authorized workflows. The old-key removal plan must also account for caches and static configurations outside direct administrative control.
 
-## 8. Khi access token bị lộ
+## 8. When an Access Token Is Exposed
 
-Xác định issuer, audience, quyền, tenant, thời hạn và loại ràng buộc của token. Không đưa token vào một công cụ công khai để đọc payload.
+Identify the token's issuer, audience, permissions, tenant, expiration, and binding type. Do not paste the token into a public tool to decode its payload.
 
-Với bearer access token, bên giữ token có thể sử dụng nó trong điều kiện API chấp nhận. Với sender-constrained token, cần đánh giá cả bằng chứng sở hữu khóa và tình trạng khóa liên quan; không chỉ nhìn tên cơ chế rồi coi token chắc chắn vô dụng đối với kẻ khác.
+With a bearer access token, whoever holds the token can use it under the conditions accepted by the API. With a sender-constrained token, evaluate both the proof-of-possession mechanism and the status of the associated key; do not simply look at the mechanism name and assume the token is definitely useless to anyone else.
 
-Các biện pháp có thể gồm:
+Measures may include:
 
-- Chấm dứt phiên hoặc grant liên quan theo khả năng triển khai.
-- Chặn quyền hoặc chủ thể ở tầng API/gateway khi cần hiệu lực sớm.
-- Dùng cơ chế thu hồi/denylist hoặc kiểm tra trạng thái mà bên nhận thực sự hỗ trợ.
-- Giới hạn tác động trong cửa sổ token còn được chấp nhận.
-- Thay credential nguồn nếu nó cũng đã bị lộ.
+- Terminating the related session or grant according to deployment capabilities.
+- Blocking the permissions or subject at the API/gateway layer when early enforcement is required.
+- Using a revocation/denylist mechanism or state lookup actually supported by the recipient.
+- Limiting impact within the remaining token acceptance window.
+- Rotating the source credential if it was also compromised.
 
-Nếu API chỉ xác thực JWT cục bộ, thao tác logout ở Keycloak có thể không khiến token đó bị từ chối ngay. Phải kiểm tra cơ chế thực tế và ghi nhận rủi ro còn lại, không chỉ quan sát phiên biến mất trong trang quản trị.
+If an API only validates JWTs locally, logging out in Keycloak may not cause that token to be rejected immediately. You must check the actual mechanism and document residual risk rather than merely watching the session disappear in the Admin Console.
 
-Không đổi khóa ký toàn realm như phản ứng mặc định cho mọi access token bị lộ. Đó là biện pháp ảnh hưởng rộng, cần có lý do và kế hoạch cho tất cả bên tin khóa.
+Do not rotate the realm-wide signing key as a default reaction to every exposed access token. That is a high-impact measure requiring justification and a coordination plan for all parties trusting the key.
 
-## 9. Khi refresh token hoặc offline token bị lộ
+## 9. When a Refresh Token or Offline Token Is Exposed
 
-Refresh token có thể cho phép duy trì quyền bằng cách xin access token mới. Ngừng sử dụng access token hiện tại chưa đủ nếu kẻ khác vẫn làm mới được.
+A refresh token can allow maintaining privileges by requesting new access tokens. Stopping use of the current access token is insufficient if the other party can still refresh.
 
-Cần xác định phiên, client, người dùng và loại token. Thu hồi hoặc chấm dứt đúng trạng thái liên quan theo cơ chế được phiên bản hỗ trợ, rồi kiểm tra refresh bằng credential cũ bị từ chối trong môi trường xác minh được kiểm soát.
+Identify the session, client, user, and token type. Revoke or terminate the exact associated state using mechanisms supported by the version, then verify in a controlled validation environment that refreshing with the old credential is rejected.
 
-Không giả định chính sách xoay luôn tự phát hiện và thu hồi toàn bộ nhánh token trong mọi tình huống. Cách dùng lại token được xử lý phụ thuộc cấu hình và bản triển khai. Việc người dùng hợp lệ vừa refresh thành công không chứng minh kẻ giữ bản sao cũ đã hết mọi khả năng truy cập.
+Do not assume rotation policies always automatically detect and revoke the entire token family in every scenario. Reuse handling depends on configuration and deployment. A legitimate user successfully refreshing does not prove someone holding an old copy has lost all access capability.
 
-Với offline token, kiểm tra riêng offline session và các tác vụ đang sử dụng. Logout phiên tương tác thông thường có thể không đồng nghĩa loại bỏ toàn bộ khả năng offline; cần hành động và bằng chứng đúng phạm vi.
+For offline tokens, inspect offline sessions and active jobs separately. Regular interactive session logout may not equate to removing all offline capabilities; appropriately scoped actions and evidence are required.
 
-Nếu client secret và refresh token cùng bị lộ, xử lý cả hai. Chỉ xoay secret có thể chưa chặn token ở mọi loại client, còn chỉ thu hồi một phiên có thể không ngăn kẻ giữ secret tiếp tục sử dụng luồng khác được phép.
+If both a client secret and a refresh token are exposed, address both. Rotating only the secret may not block tokens across all client types, while revoking only one session may not stop someone holding the secret from continuing to use another permitted flow.
 
-## 10. Những biện pháp không có hiệu lực đồng đều
+## 10. Measures Without Uniform Effect
 
-| Biện pháp | Điều cần xác minh thêm |
+| Measure | Additional Verification Needed |
 |---|---|
-| Đổi client secret | Token đã cấp còn được API chấp nhận không? Có credential cũ cùng hiệu lực không? |
-| Logout phiên | API có kiểm tra trạng thái hay chỉ kiểm tra JWT cục bộ? |
-| Gọi cơ chế thu hồi token | Loại token nào được xử lý và bên nhận có quan sát thay đổi không? |
-| Thiết lập mốc not-before hoặc tương tự | Bên nhận có thực thi mốc đó không và cập nhật bằng cách nào? |
-| Đổi active signing key | Khóa cũ còn được công bố, cache hoặc ghim ở đâu? |
-| Xóa khóa khỏi nguồn công bố | Những bên đang giữ cache đã ngừng tin chưa? |
-| Giảm tuổi token | Token cũ hoặc token do khóa bị lộ tự ký có bị ảnh hưởng không? |
-| Xóa bí mật khỏi repository/log | Có bản sao, lịch sử, artifact hoặc người đã đọc trước đó không? |
+| Rotate client secret | Are already-issued tokens still accepted by APIs? Is an old credential still valid simultaneously? |
+| Logout session | Do APIs check state or only validate JWTs locally? |
+| Call token revocation endpoint | Which token types are handled and do recipients observe the change? |
+| Set not-before or similar cutoff | Do recipients enforce that cutoff and how do they update? |
+| Change active signing key | Where is the old key still published, cached, or pinned? |
+| Remove key from published source | Have parties holding caches stopped trusting it? |
+| Reduce token lifespan | Are old tokens or tokens self-signed with a compromised key affected? |
+| Delete secret from repository/logs | Are there copies, history, artifacts, or people who read it earlier? |
 
-Các cơ chế có thể hữu ích, nhưng cần hiểu điều kiện hiệu lực. Một verifier JWT thông thường không tự biết trạng thái not-before hoặc logout của Keycloak nếu không có tích hợp tương ứng.
+Mechanisms can be useful, but their conditions of effectiveness must be understood. A typical JWT verifier does not automatically know Keycloak's not-before or logout state without corresponding integration.
 
-## 11. Loại bỏ nguyên nhân và đường duy trì truy cập
+## 11. Eliminating Root Causes and Persistence Paths
 
-Xoay credential mà không sửa nguồn lộ có thể làm bí mật mới bị lộ ngay lập tức.
+Rotating credentials without fixing the leak source can expose the new secret immediately.
 
-Kiểm tra các nguồn phù hợp với bằng chứng:
+Inspect sources consistent with the evidence:
 
-- Repository, lịch sử commit, file cấu hình và image layer.
-- CI output, artifact, secret injection và quyền runner.
-- Log ứng dụng, proxy, APM, HAR và gói hỗ trợ.
-- Secret manager, tài khoản quản trị và quyền truy cập máy chủ.
-- Backup, snapshot, thư mục làm việc và file tạm.
-- Tiện ích, mã ứng dụng hoặc máy trạm có thể thu thập token.
+- Repositories, commit history, configuration files, and image layers.
+- CI output, artifacts, secret injection, and runner permissions.
+- Application, proxy, APM, HAR logs, and support bundles.
+- Secret managers, admin accounts, and host access permissions.
+- Backups, snapshots, working directories, and temporary files.
+- Browser extensions, application code, or workstations capable of harvesting tokens.
 
-Nếu có dấu hiệu control plane hoặc host bị xâm phạm, không coi việc tạo khóa mới trên cùng môi trường chưa được làm sạch là phục hồi đầy đủ. Cần khôi phục ranh giới tin cậy để người không được phép không tiếp tục đọc credential mới.
+If there are signs the control plane or host was compromised, do not treat generating new keys on the same uncleaned environment as complete recovery. Trust boundaries must be restored so unauthorized parties cannot continue reading new credentials.
 
-Trong Keycloak, kiểm tra các thay đổi bền vững có thể duy trì truy cập: tài khoản quản trị mới, role/group bất thường, client mới, redirect URI, credential, Identity Provider, luồng xác thực và thành phần mở rộng liên quan.
+In Keycloak, check for persistent changes that could maintain access: new admin accounts, unusual roles/groups, new clients, redirect URIs, credentials, Identity Providers, authentication flows, and related extensions.
 
-Chỉ thay mật khẩu một tài khoản không loại bỏ một client hoặc nhà cung cấp danh tính trái phép đã được thêm trước đó.
+Merely changing one account's password does not remove an unauthorized client or identity provider added earlier.
 
-## 12. Phạm vi tenant và cụm sẵn sàng cao
+## 12. Tenant Scope and High-Availability Clusters
 
-Một secret thường gắn với client, nhưng client có thể dùng cho nhiều tenant. Một khóa ký có thể phục vụ toàn realm, nên phạm vi ảnh hưởng có thể lớn hơn một ứng dụng.
+A secret is usually bound to a client, yet a client may serve multiple tenants. A signing key may serve an entire realm, so blast radius can extend beyond a single application.
 
-Xác định rõ:
+Clarify:
 
-- Tenant nào có thể bị truy cập bằng quyền bị lộ?
-- Realm/issuer nào dùng khóa bị xâm phạm?
-- Những API dùng chung có phân tách tenant độc lập không?
-- Có client hoặc secret được dùng lại giữa môi trường không?
-- Có đối tác bên ngoài đang tin cùng khóa không?
+- Which tenants can be accessed with the exposed permissions?
+- Which realms/issuers use the compromised key?
+- Do shared APIs enforce independent tenant isolation?
+- Are clients or secrets reused across environments?
+- Are external partners trusting the same key?
 
-Trong cụm nhiều nút, xác nhận mọi nút đã nhận cấu hình và trạng thái thu hồi phù hợp. Một nút cũ, một job chưa cập nhật secret hoặc một gateway giữ khóa cũ có thể làm biện pháp khoanh vùng không hoàn chỉnh.
+In a multi-node cluster, confirm all nodes have received the appropriate configuration and revocation state. One stale node, one job with an unupdated secret, or one gateway holding an old key can leave containment incomplete.
 
-Không chỉ kiểm tra từ vị trí của quản trị viên. Kiểm chứng từ các đường truy cập mà client, người dùng và API thực sự sử dụng.
+Do not test only from the administrator's vantage point. Verify from the actual access paths used by clients, users, and APIs.
 
-## 13. Kiểm chứng trước khi phục hồi rộng
+## 13. Verifying Before Broad Recovery
 
-Lập ma trận bằng chứng theo đối tượng bị lộ:
+Build an evidence matrix based on the exposed object:
 
-| Phép kiểm tra | Kết quả cần đạt |
+| Verification Check | Required Outcome |
 |---|---|
-| Xác thực client bằng secret cũ | Bị từ chối sau thời điểm loại bỏ đã xác định |
-| Xác thực client bằng secret mới | Thành công trong đúng phạm vi cần thiết |
-| Làm mới bằng refresh/offline token đã thu hồi | Bị từ chối theo cơ chế và phạm vi đã chọn |
-| Sử dụng token còn trong cửa sổ hợp lệ | Kết quả khớp cơ chế khoanh vùng và rủi ro được ghi nhận |
-| Kiểm chứng bằng khóa bị loại | Bên nhận quan trọng không còn chấp nhận |
-| Kiểm chứng bằng khóa mới | Luồng hợp lệ hoạt động |
-| Chuyển request qua các nút/gateway | Không còn điểm cấu hình cũ ngoài chủ đích |
-| Tạo token/phiên mới bằng tài khoản hợp lệ | Quyền và tenant đúng với chính sách |
-| Log và kênh triển khai | Không tiếp tục làm lộ credential mới |
+| Client auth with old secret | Rejected after the defined removal timestamp |
+| Client auth with new secret | Succeeds strictly within the required scope |
+| Refresh with revoked refresh/offline token | Rejected according to the chosen mechanism and scope |
+| Use of tokens still within valid window | Result matches containment mechanism and residual risk is documented |
+| Verification with removed key | Critical recipients no longer accept it |
+| Verification with new key | Legitimate flows work |
+| Routing requests across nodes/gateways | No unintended stale configuration points remain |
+| Issuing new tokens/sessions with legitimate accounts | Permissions and tenants match policy |
+| Logs and deployment channels | Do not continue exposing new credentials |
 
-Thực hiện các phép thử bằng dữ liệu và quyền được kiểm soát. Không tạo token giả có quyền quản trị sản xuất để “thử cho chắc”. Có thể chứng minh loại trust bằng fixture, công cụ kiểm chứng hoặc môi trường đại diện, rồi xác nhận cấu hình và hành vi trên các bên nhận trong phạm vi được phép.
+Execute checks using controlled data and permissions. Do not forge tokens with production admin rights “just to be sure.” Removal of trust can be proven using fixtures, verification tools, or representative environments, followed by confirming configuration and behavior across recipients within authorized scope.
 
-Nếu vẫn có một nhóm đối tác chưa cập nhật khóa, ghi rõ phạm vi chưa được khoanh vùng, biện pháp bổ sung và chủ sở hữu. Không đánh dấu toàn bộ sự cố hoàn tất dựa trên kết quả của một API.
+If a group of partners still has not updated the key, clearly record the uncontained scope, compensating controls, and owner. Do not mark the entire incident complete based on results from a single API.
 
-## 14. Theo dõi sau thay đổi
+## 14. Post-Change Monitoring
 
-Theo dõi cả dấu hiệu tấn công lẫn lỗi phục hồi:
+Monitor for both attack indicators and recovery failures:
 
-- Lần sử dụng credential cũ hoặc client bị dừng.
-- Lỗi xác thực client từ instance chưa được cập nhật.
-- Token dùng khóa đã loại hoặc nguồn issuer ngoài dự kiến.
-- Lưu lượng làm mới, cấp token hoặc truy cập API bất thường.
-- Thay đổi quyền, thành viên, client hoặc cấu hình danh tính mới.
-- Tác vụ nền, đối tác và luồng đăng nhập không phục hồi.
+- Attempts to use old credentials or disabled clients.
+- Client authentication errors from unupdated instances.
+- Tokens using removed keys or unexpected issuer sources.
+- Anomalous refresh, token issuance, or API traffic.
+- New changes to permissions, memberships, clients, or identity configurations.
+- Background jobs, partners, and login flows failing to recover.
 
-Log cấp token của Keycloak không đủ để đánh giá ảnh hưởng của khóa ký bị lộ. Cần đối chiếu log tại API, gateway, hệ thống dữ liệu và các thay đổi nghiệp vụ, vì token giả có thể được tạo bên ngoài Keycloak.
+Keycloak token issuance logs are insufficient to assess the impact of an exposed signing key. Correlate logs at APIs, gateways, data systems, and business changes, since forged tokens can be created outside Keycloak.
 
-Không tin mọi claim trong token nghi ngờ như bằng chứng điều tra. Khi khóa ký bị xâm phạm, subject hoặc thời điểm trong token có thể do người tấn công tự đặt; cần đối chiếu với bằng chứng độc lập.
+Do not trust every claim inside a suspicious token as investigative evidence. When a signing key is compromised, the subject or timestamps inside the token may have been set by the attacker; correlate against independent evidence.
 
-## 15. Hồ sơ quyết định và rủi ro còn lại
+## 15. Decision Record and Residual Risk
 
-Ghi rõ mỗi quyết định quan trọng:
+Document every significant decision clearly:
 
 ```text
-Đối tượng bị lộ:
-Phạm vi có thể ảnh hưởng:
-Bằng chứng và giả định:
-Biện pháp đã áp dụng:
-Thời điểm có hiệu lực:
-Những bên đã kiểm chứng:
-Điểm chưa kiểm chứng hoặc rủi ro còn lại:
-Chủ sở hữu và bước tiếp theo:
+Exposed object:
+Potentially affected scope:
+Evidence and assumptions:
+Measures applied:
+Effective timestamp:
+Verified parties:
+Unverified points or residual risk:
+Owner and next steps:
 ```
 
-Ví dụ, một API chỉ kiểm tra access token cục bộ và chưa có cơ chế thu hồi tức thì có thể còn chấp nhận token đến giới hạn đã xác định. Đây phải là một phần của đánh giá và biện pháp hạn chế, không được mô tả thành “đã logout nên token vô hiệu”.
+For example, an API performing only local access token validation without immediate revocation may still accept tokens up to a defined limit. This must be part of the assessment and compensating controls, never described as “logged out so tokens are invalid.”
 
-Với khóa ký bị lộ, không áp dụng giả định tuổi token thông thường để giới hạn rủi ro nếu bên nhận còn tin khóa đó và không có kiểm soát độc lập. Điều kiện kết thúc cần liên quan đến việc loại trust đã bị xâm phạm.
+For an exposed signing key, do not apply standard token-lifetime assumptions to bound risk while recipients still trust that key without independent controls. Closure criteria must tie back to removing the compromised trust.
 
-## 16. Ba tình huống áp dụng
+## 16. Three Applied Scenarios
 
-### 16.1. Client secret xuất hiện trong log CI
+### 16.1. Client Secret Appears in CI Logs
 
-Client dùng cho tác vụ đồng bộ có quyền ghi vào API A. Secret vẫn hoạt động và artifact log có thể đã được nhiều tài khoản đọc.
+A client used for a synchronization job has write permissions to API A. The secret is still active and the log artifact may have been read by multiple accounts.
 
-Hướng xử lý là xác định phạm vi client, khoanh vùng nếu cần, cấp và phân phối secret mới an toàn, loại bỏ secret cũ, kiểm tra token đã được cấp trong thời gian bị lộ và sửa đường log CI. Xóa dòng log không thay thế việc vô hiệu hóa credential.
+The response path is to determine the client's scope, contain if needed, issue and distribute a new secret securely, remove the old secret, check tokens issued during the exposure window, and fix the CI logging path. Deleting the log line does not replace invalidating the credential.
 
-### 16.2. Khóa ký bị lộ nhưng API vẫn có cache
+### 16.2. Signing Key Exposed While API Still Has Cache
 
-Keycloak đã chuyển sang khóa mới. Một API vẫn chấp nhận token ký bằng khóa cũ vì public key còn trong cache.
+Keycloak has switched to a new key. An API continues accepting tokens signed with the old key because the public key remains in cache.
 
-Sự cố chưa được khoanh vùng tại API đó. Cần loại trust cũ theo cơ chế của API, xác nhận metadata/JWKS và cache, rồi kiểm thử từ bên nhận. Chỉ thấy Keycloak ký token mới bằng khóa mới chưa đáp ứng mục tiêu.
+The incident is not yet contained at that API. The old trust must be cleared via the API's supported mechanism, metadata/JWKS and cache state verified, and testing performed from the recipient side. Observing Keycloak sign new tokens with the new key does not satisfy the objective.
 
-### 16.3. Refresh token bị sao chép từ HAR
+### 16.3. Refresh Token Copied from a HAR File
 
-Một HAR chia sẻ để hỗ trợ chứa refresh token. Người dùng vẫn đang đăng nhập và có thể tiếp tục làm mới.
+A HAR file shared for support contains a refresh token. The user is still logged in and able to continue refreshing.
 
-Cần xử lý phiên/grant liên quan theo chính sách, kiểm tra offline session nếu có, xác minh khả năng làm mới cũ bị chặn và xử lý bản HAR đã chia sẻ. Người dùng refresh thành công một lần không tự chứng minh bản sao đã vô dụng trong mọi cấu hình.
+Handle the related session/grant per policy, inspect offline sessions if present, verify old refresh capability is blocked, and handle the shared HAR artifact. A legitimate user refreshing successfully once does not automatically prove the copy is useless in every configuration.
 
-## 17. Bài tập xây dựng phương án ứng phó
+## 17. Exercise: Designing a Response Plan
 
-Một realm phục vụ ba tenant và nhiều API. Khóa ký riêng bị nghi ngờ đã được đọc từ máy chủ. Nhóm vận hành chuyển sang khóa mới và xóa khóa cũ khỏi nguồn công bố. Hai API dùng JWKS cache, một SP SAML import chứng chỉ tĩnh, còn một tác vụ nền có thể giữ refresh token của người dùng.
+A realm serves three tenants and multiple APIs. The private signing key is suspected of having been read from the server. Operations switched to a new key and removed the old key from the published endpoint. Two APIs use JWKS caching, one SAML SP imports a static certificate, and a background job may hold a user's refresh token.
 
-Hãy lập phương án trả lời:
+Design a plan answering:
 
-1. Những bên nào cần cập nhật trust và kiểm chứng?
-2. Vì sao đợi access token thông thường hết hạn chưa đủ?
-3. Cần xử lý thế nào nếu host quản trị vẫn chưa được xác nhận an toàn?
-4. Khóa SAML có thực sự là cùng khóa bị lộ không, và làm sao xác định?
-5. Có cần thu hồi mọi refresh token không, hay phải đánh giá thêm bằng chứng về phạm vi xâm phạm?
-6. Log nào giúp điều tra token giả không qua token endpoint?
-7. Điều kiện nào cho phép tuyên bố khả năng giả mạo bằng khóa cũ đã được chặn trong phạm vi hệ thống?
+1. Which parties need trust updates and verification?
+2. Why is waiting for normal access tokens to expire insufficient?
+3. How should this be handled if the management host is not yet confirmed clean?
+4. Is the SAML key necessarily the same exposed key, and how do you determine that?
+5. Must all refresh tokens be revoked, or is further evidence needed on compromise scope?
+6. Which logs help investigate forged tokens that bypassed the token endpoint?
+7. What criteria allow declaring that forgery with the old key is blocked within system scope?
 
-Một phương án tốt kiểm kê đúng khóa và bên tin cậy, khôi phục môi trường tạo bí mật, loại bỏ trust cũ tại mọi bên liên quan và kiểm chứng hành vi. Các quyết định thu hồi rộng hơn dựa trên khả năng truy cập thực tế của người tấn công, thay vì coi mọi loại credential là một đối tượng duy nhất.
+A sound plan inventories the exact keys and trusting parties, restores the secret-generation environment, removes old trust across all relevant parties, and verifies behavior. Broader revocation decisions are grounded in the attacker's actual reach rather than treating every credential type as a single undifferentiated object.
 
-## 18. Nguyên tắc ghi nhớ
+## 18. Key Principles to Remember
 
-Ứng phó bí mật bị lộ cần chặn cả việc tiếp tục sử dụng bí mật cũ và việc tạo thêm quyền từ nó. Biện pháp phù hợp phụ thuộc client secret, khóa ký hay token bị lộ.
+Responding to an exposed secret requires blocking both continued use of the old secret and generation of further access from it. Appropriate measures depend on whether a client secret, signing key, or token was exposed.
 
-Hãy xác minh từ phía bên nhận, tính đến cache và phiên, sửa nguồn lộ, rồi phục hồi trên môi trường tin cậy. Credential mới chỉ là một phần của kết quả; bằng chứng loại bỏ khả năng truy cập trái phép mới cho phép đánh giá sự cố đã được kiểm soát đến đâu.
+Verify from the recipient side, account for caches and sessions, remediate the leak source, and recover on a trustworthy environment. A new credential is only part of the outcome; proof that unauthorized access paths have been eliminated is what determines how well the incident is controlled.

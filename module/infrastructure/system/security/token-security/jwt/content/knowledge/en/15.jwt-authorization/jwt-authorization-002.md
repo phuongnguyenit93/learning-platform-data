@@ -1,67 +1,67 @@
-# Biểu diễn scope, role và permission theo hợp đồng ứng dụng
+# Representing Scope, Role, and Permission Under an Application Contract
 
-## 1. Bài toán: cùng là thông tin phân quyền, nhưng không cùng ý nghĩa
+## 1. The Problem: All Authorization Info, Yet Not the Same Meaning
 
-Một hệ thống sử dụng JSON Web Token (JWT) thường cần diễn đạt những quyền mà access token được phép yêu cầu. Ba khái niệm hay gặp là **scope**, **role** và **permission**. Chúng đều có thể xuất hiện trong claims của JWT, nhưng **không phải ba cách viết thay thế cho cùng một quyền**.
+A system using JSON Web Tokens (JWT) often needs to express what an access token is allowed to request. Three common concepts are **scope**, **role**, and **permission**. All three can appear in JWT claims, yet **they are not three interchangeable ways of writing the same privilege**.
 
-Giả sử một ứng dụng quản lý hóa đơn có các yêu cầu:
+Suppose an invoice management application has these requirements:
 
-- Cổng thanh toán chỉ được gọi những API nằm trong phạm vi đã cấp cho ứng dụng khách.
-- Nhân viên kế toán có vai trò phù hợp với công việc của họ trong một tổ chức.
-- Người dùng chỉ được xem, sửa hoặc duyệt các hóa đơn cụ thể mà chính sách nghiệp vụ cho phép.
-- Khi quyền của một người bị thu hồi, API phải có cách xử lý rủi ro token còn hiệu lực nhưng chứa quyền cũ.
+- The payment portal may only call APIs within the scope granted to the client application.
+- Accounting staff hold roles suited to their job within an organization.
+- Users may only view, edit, or approve specific invoices permitted by business policy.
+- When a person's permissions are revoked, the API must handle the risk of still-valid tokens carrying stale permissions.
 
-Nếu hệ thống gộp mọi thông tin thành một claim **role = admin**, API rất khó trả lời câu hỏi: admin của **tổ chức nào**, được thực hiện **hành động nào**, trên **tài nguyên nào**, bằng **ứng dụng khách nào**, và theo **chính sách nào**?
+If the system collapses everything into a single claim **role = admin**, the API can barely answer: admin of **which organization**, allowed to perform **which actions**, on **which resources**, via **which client application**, and under **which policy**?
 
-Vì vậy, nội dung quan trọng của phần **JWT và phân quyền** trong lĩnh vực **Security - JSON Web Token (JWT)** là thiết kế **hợp đồng ứng dụng (application contract)**: bên phát hành và bên tiếp nhận token phải thống nhất tên claim, kiểu dữ liệu, ngữ nghĩa, phạm vi áp dụng, nguồn sự thật, cách ra quyết định và cách thay đổi hợp đồng theo thời gian.
+Therefore, a key part of **JWT and Authorization** in **Security - JSON Web Token (JWT)** is designing an **application contract**: the token issuer and consumer must agree on claim names, data types, semantics, applicability scope, sources of truth, decision logic, and how the contract evolves over time.
 
-Các ví dụ trong bài độc lập với ngôn ngữ lập trình, framework, nhà cung cấp danh tính và nền tảng triển khai.
+The examples in this article are independent of programming language, framework, identity provider, and deployment platform.
 
-## 2. Phân biệt scope, role và permission
+## 2. Distinguishing Scope, Role, and Permission
 
-| Thành phần | Câu hỏi chính | Ví dụ trong hệ thống hóa đơn | Phạm vi ý nghĩa |
+| Component | Primary Question | Example in Invoice System | Semantic Scope |
 | --- | --- | --- | --- |
-| **Scope** | Token này được cấp phép **yêu cầu loại thao tác nào** đối với API? | **invoice:read**, **invoice:approve** | Thường gắn với quyền được cấp cho access token, ứng dụng khách, API/audience và luồng ủy quyền. |
-| **Role** | Chủ thể đang đảm nhiệm **vai trò nghiệp vụ nào** trong một phạm vi quản lý? | **billing_reader**, **invoice_approver** | Thường gắn với người dùng/tài khoản dịch vụ, tổ chức, nhóm hoặc ngữ cảnh nghiệp vụ. |
-| **Permission** | Một chủ thể có **khả năng thực hiện hành động cụ thể nào** theo mô hình quyền của ứng dụng? | **invoice.read**, **invoice.approve** | Gần với thao tác nghiệp vụ mà API phải kiểm soát; có thể là quyền trực tiếp hoặc quyền suy ra từ role. |
+| **Scope** | **What categories of operations** is this token authorized to request from the API? | **invoice:read**, **invoice:approve** | Typically tied to privileges granted to the access token, client app, API/audience, and delegation flow. |
+| **Role** | **What business responsibility** does the principal hold within a management boundary? | **billing_reader**, **invoice_approver** | Typically tied to a user/service account, organization, group, or business context. |
+| **Permission** | **What specific actions** can a principal perform under the application's authorization model? | **invoice.read**, **invoice.approve** | Close to the business operations the API enforces; may be assigned directly or derived from roles. |
 
-### 2.1. Scope: giới hạn quyền được cấp cho token
+### 2.1. Scope: Boundary of Privileges Granted to the Token
 
-**Scope** mô tả một tập khả năng mà token được cấp. Trong các luồng OAuth 2.0, scope còn liên quan đến những gì ứng dụng khách yêu cầu và máy chủ cấp quyền chấp thuận; tập scope thực tế được cấp có thể nhỏ hơn tập được yêu cầu.
+**Scope** describes a set of capabilities granted to the token. In OAuth 2.0 flows, scope also relates to what the client requests and what the authorization server approves; the granted scope set may be narrower than what was requested.
 
-Ví dụ:
+Example:
 
 ~~~text
 scope = "invoice:read invoice:approve"
 ~~~
 
-Theo hợp đồng ví dụ, token có thể được dùng để **yêu cầu** đọc hoặc duyệt hóa đơn qua API tương ứng. Tuy nhiên:
+Under the example contract, the token may be used to **request** reading or approving invoices via the corresponding API. However:
 
-- Scope **invoice:read** không nói người dùng được đọc hóa đơn của tất cả công ty.
-- Scope **invoice:approve** không chứng minh người dùng đang giữ chức vụ phê duyệt.
-- Scope thuộc token dành cho API A không tự động có hiệu lực ở API B.
-- Một token có scope phù hợp vẫn có thể bị từ chối vì trạng thái tài nguyên, tổ chức, chủ sở hữu hoặc chính sách hiện hành.
+- The scope **invoice:read** does not say the user can read invoices for every company.
+- The scope **invoice:approve** does not prove the user currently holds an approver position.
+- A scope on a token meant for API A is not automatically valid at API B.
+- A token with a matching scope can still be denied due to resource state, organization, owner, or current policy.
 
-**Scope là giới hạn quyền của token, không thay thế kiểm tra quyền trên tài nguyên.**
+**Scope limits what the token may ask for; it does not replace resource-level authorization.**
 
-### 2.2. Role: gói nhóm trách nhiệm
+### 2.2. Role: Bundling Responsibilities
 
-**Role** gom các trách nhiệm theo công việc. Ví dụ:
+**Roles** group responsibilities by job function. For example:
 
 ~~~text
-billing_reader       -> đọc hóa đơn
-billing_editor       -> đọc, tạo, cập nhật hóa đơn
-invoice_approver     -> đọc, phê duyệt hóa đơn
-billing_auditor      -> kiểm tra hóa đơn theo quy tắc kiểm toán
+billing_reader       -> read invoices
+billing_editor       -> read, create, update invoices
+invoice_approver     -> read, approve invoices
+billing_auditor      -> inspect invoices under audit rules
 ~~~
 
-Role phải có **ngữ cảnh áp dụng**. Một người có thể là **invoice_approver** tại **company-a** nhưng chỉ là **billing_reader** tại **company-b**. Tên role không đủ để suy ra quyền nếu không biết role đó thuộc tổ chức nào, do bên nào định nghĩa và được ánh xạ thành những permission gì.
+A role must have an **applicability context**. One person can be **invoice_approver** at **company-a** while only **billing_reader** at **company-b**. A role name alone is insufficient to infer permissions without knowing which organization it belongs to, who defined it, and which permissions it maps to.
 
-Role có thể xuất hiện trong JWT như một ảnh chụp quyền tại lúc phát hành. Nhưng tên role **không mang ý nghĩa chuẩn giống nhau ở mọi hệ thống**; vai trò **admin** của một ứng dụng không mặc nhiên là admin của ứng dụng khác.
+Roles may appear in a JWT as a snapshot of privileges at issuance time. However, role names **do not carry identical standard meanings across all systems**; the **admin** role in one application is not implicitly admin in another.
 
-### 2.3. Permission: quyền thao tác do ứng dụng định nghĩa
+### 2.3. Permission: Application-Defined Operational Capability
 
-**Permission** thường mô tả một hành động trên một loại tài nguyên:
+**Permissions** typically describe an action on a resource type:
 
 ~~~text
 invoice.read
@@ -71,39 +71,39 @@ invoice.approve
 invoice.export
 ~~~
 
-Permission có thể được:
+Permissions can be:
 
-1. **Gán trực tiếp:** một tài khoản được cấp quyền duyệt hóa đơn.
-2. **Suy ra từ role:** vai trò **invoice_approver** ánh xạ tới permission **invoice.approve**.
-3. **Tính theo chính sách:** khả năng duyệt phụ thuộc trạng thái hóa đơn, giới hạn số tiền, người tạo hóa đơn, tổ chức hoặc thời điểm.
+1. **Directly assigned:** an account is granted permission to approve invoices.
+2. **Derived from roles:** the **invoice_approver** role maps to the **invoice.approve** permission.
+3. **Computed by policy:** approval capability depends on invoice state, amount limits, invoice creator, organization, or time.
 
-Một permission như **invoice.approve** là điều kiện cần cho thao tác phê duyệt trong ví dụ, nhưng chưa đủ nếu chính sách quy định “người lập hóa đơn không được tự duyệt” hoặc “hóa đơn đã thanh toán không được duyệt lại”.
+A permission such as **invoice.approve** is a necessary condition for approval in the example, but not sufficient if policy states "the invoice creator cannot self-approve" or "already-paid invoices cannot be re-approved."
 
-### 2.4. Không suy ra quyền bằng cách ghép tên
+### 2.4. Do Not Infer Permissions by String Rewriting
 
-Trong bài này, **invoice:approve** là scope, còn **invoice.approve** là permission. Hai tên gần giống nhau nhưng thuộc **hai danh mục khác nhau**, do những phần khác nhau của hợp đồng định nghĩa. Chúng chỉ có liên hệ khi hợp đồng có khai báo ánh xạ rõ ràng.
+In this article, **invoice:approve** is a scope, while **invoice.approve** is a permission. The two names look similar but belong to **two distinct catalogs** defined by different parts of the contract. They are linked only when the contract declares an explicit mapping.
 
-Ví dụ:
+Example:
 
-| Scope trong token | Permission tối thiểu mà chính sách có thể yêu cầu |
+| Scope in Token | Minimum Permission Policy May Require |
 | --- | --- |
 | **invoice:read** | **invoice.read** |
 | **invoice:create** | **invoice.create** |
 | **invoice:approve** | **invoice.approve** |
 
-Không viết quy tắc kiểu “thay dấu hai chấm bằng dấu chấm sẽ có permission”. Cách đó khiến API vô tình chấp nhận quyền mới chưa được rà soát. Dùng bảng ánh xạ được kiểm soát và có phiên bản.
+Do not write rules like "replace the colon with a dot to get the permission." That causes the API to accidentally accept newly added permissions that have not been reviewed. Use a controlled, versioned mapping table.
 
-## 3. JWT chứa những claims nào là do hợp đồng quyết định
+## 3. Which Claims a JWT Contains Is Determined by the Contract
 
-JWT định nghĩa một số registered claims phổ biến như **iss**, **sub**, **aud**, **exp**, **iat**, **nbf** và **jti**. Nhưng JWT nói chung **không buộc mọi token phải có roles, permissions hoặc tenant_id**, cũng không định nghĩa một thuật toán phân quyền duy nhất cho chúng.
+JWT defines several common registered claims such as **iss**, **sub**, **aud**, **exp**, **iat**, **nbf**, and **jti**. However, JWT in general **does not require every token to have roles, permissions, or tenant_id**, nor does it define a single authorization algorithm for them.
 
-Trong hệ sinh thái OAuth 2.0, **scope** có quy ước riêng; với profile JWT access token theo RFC 9068, claim **scope** được biểu diễn bằng một chuỗi các scope phân cách bằng dấu cách. Một số hệ thống khác dùng **scp**, mảng chuỗi hoặc cấu trúc riêng. Những biến thể đó **không tương đương tự động**: API phải chọn một hợp đồng cụ thể cho mỗi loại token/issuer.
+In the OAuth 2.0 ecosystem, **scope** follows its own conventions; in the RFC 9068 JWT access token profile, the **scope** claim is represented as a space-delimited string of scopes. Some other systems use **scp**, string arrays, or custom structures. Those variants **are not automatically equivalent**: the API must pick a concrete contract per token type and issuer.
 
-Các tên như **roles**, **permissions**, **tenant_id** và **authz_contract_version** dưới đây là **claims do ứng dụng ví dụ quy định**. Không được suy luận rằng mọi issuer đều tạo chúng với cùng tên hoặc cùng kiểu.
+Names such as **roles**, **permissions**, **tenant_id**, and **authz_contract_version** below are **claims defined by the example application**. Do not assume every issuer generates them with the same names or types.
 
-### 3.1. Ví dụ payload theo hợp đồng của API hóa đơn
+### 3.1. Example Payload Under the Invoice API Contract
 
-Header minh họa:
+Example header:
 
 ~~~json
 {
@@ -113,7 +113,7 @@ Header minh họa:
 }
 ~~~
 
-Payload minh họa:
+Example payload:
 
 ~~~json
 {
@@ -132,27 +132,27 @@ Payload minh họa:
 }
 ~~~
 
-Đây chỉ là ví dụ các trường sau khi giải mã, **không phải JWT hoàn chỉnh có chữ ký thực**. Thời gian được chọn để minh họa, không biểu diễn một token đang sử dụng. Giá trị **typ = at+jwt** mô tả trường hợp issuer áp dụng profile JWT access token tương ứng; hệ thống dùng profile khác cần tuân theo hợp đồng riêng. Không được chấp nhận token chỉ vì header tự khai báo loại token như vậy.
+This is only an example of decoded fields, **not a complete JWT with a real signature**. Timestamps are chosen for illustration and do not represent a live token. The value **typ = at+jwt** illustrates an issuer applying the corresponding JWT access token profile; systems using another profile must follow their own contract. Never accept a token solely because its header self-declares that token type.
 
-Trong ví dụ này:
+In this example:
 
-- **iss** xác định bên phát hành đã được API cấu hình tin cậy.
-- **aud** ràng buộc token với API billing, ngăn chuyển token sang dịch vụ khác ngoài mục đích cấp phát.
-- **sub** định danh chủ thể trong không gian định danh của issuer; cần xét cùng **iss**.
-- **client_id** mô tả ứng dụng khách liên quan theo hợp đồng, không được đồng nhất với **sub**.
-- **scope** đặt giới hạn hành động mà access token được cấp cho phép yêu cầu.
-- **tenant_id** đặt ngữ cảnh tổ chức của những claims phân quyền theo quy ước này.
-- **roles** là ảnh chụp vai trò của chủ thể **trong company-a** tại thời điểm phát hành.
-- **permissions** là ảnh chụp khả năng thao tác đã tính theo chính sách của issuer tại thời điểm phát hành.
-- **authz_contract_version** chỉ rõ quy tắc diễn giải bộ claims tùy chỉnh.
+- **iss** identifies the issuer configured as trusted by the API.
+- **aud** binds the token to the billing API, preventing it from being forwarded to another service outside its issuance purpose.
+- **sub** identifies the principal within the issuer's namespace; must be evaluated together with **iss**.
+- **client_id** describes the associated client application under the contract and must not be conflated with **sub**.
+- **scope** sets the action ceiling the issued access token is allowed to request.
+- **tenant_id** sets the organization context for these authorization claims under this convention.
+- **roles** is a snapshot of the principal's roles **within company-a** at issuance time.
+- **permissions** is a snapshot of operational capabilities computed under the issuer's policy at issuance time.
+- **authz_contract_version** specifies the interpretation rules for the custom claim set.
 
-Điểm quan trọng: **roles và permissions trong ví dụ có thể chứa cùng thông tin ở hai mức trừu tượng**. Hợp đồng phải nói rõ API dựa vào trường nào để quyết định, khi nào cần kiểm tra lại quyền hiện hành, và phải làm gì nếu chúng mâu thuẫn. Nếu không thực sự cần cả hai, nên phát hành ít claims hơn.
+Key point: **roles and permissions in this example may carry the same information at two levels of abstraction**. The contract must state which field the API relies on for decisions, when current permissions must be re-checked, and what to do if they conflict. If both are not truly needed, issue fewer claims.
 
-## 4. Mẫu hợp đồng claims cho một API
+## 4. Sample Claims Contract for an API
 
-Hợp đồng không chỉ là tên trường trong JSON. Nó phải mô tả **ai có quyền phát hành**, **bên nào được tiếp nhận**, **ý nghĩa từng trường**, **nguồn quyết định**, **kiểu dữ liệu**, **cách kiểm tra**, **chính sách lỗi** và **cách nâng phiên bản**.
+A contract is more than JSON field names. It must specify **who is authorized to issue**, **who is allowed to accept**, **field meanings**, **decision sources**, **data types**, **validation rules**, **error policies**, and **how versions are upgraded**.
 
-### 4.1. Đặc tả minh họa phiên bản 1
+### 4.1. Illustrative Specification Version 1
 
 ~~~yaml
 contract_id: billing-access/v1
@@ -197,38 +197,38 @@ authorization:
   on_unsupported_contract_version: deny
 ~~~
 
-Đây là một **tài liệu hợp đồng minh họa**, không phải cú pháp cấu hình chuẩn bắt buộc của JWT, OAuth hoặc bất kỳ sản phẩm cụ thể nào. Trong hợp đồng này, claim **permissions** là **giới hạn quyền đã cấp vào token**. API còn phải xác minh quyền hiện hành bên ngoài token. Quyền thực tế là **phần giao** của nhiều giới hạn; một trường không tự mở rộng quyền của trường khác.
+This is an **illustrative contract document**, not a mandatory standard configuration syntax for JWT, OAuth, or any specific product. Under this contract, the **permissions** claim acts as the **upper bound of privileges granted to the token**. The API still verifies current permissions outside the token. Effective authorization is the **intersection** of multiple constraints; one field never widens the privileges of another.
 
-### 4.2. Quy tắc cho từng trường
+### 4.2. Per-Field Rules
 
-| Claim | Kiểu kỳ vọng | Ngữ nghĩa bắt buộc trong ví dụ | Nếu thiếu hoặc sai kiểu |
+| Claim | Expected Type | Required Semantics in Example | If Missing or Wrong Type |
 | --- | --- | --- | --- |
-| **scope** | Chuỗi | Danh sách scope chính xác, phân tách bằng dấu cách; không tự diễn giải như mảng. | Từ chối hành động có yêu cầu scope. |
-| **tenant_id** | Chuỗi không rỗng | Tổ chức của quyền trong token; API đối chiếu với tổ chức và tài nguyên thực tế. | Từ chối mọi thao tác cần tenant. |
-| **roles** | Mảng chuỗi | Danh sách vai trò tại thời điểm phát hành; chỉ trong tenant đã khai báo. | Không tự tạo role mặc định; các chính sách yêu cầu role phải từ chối. |
-| **permissions** | Mảng chuỗi | Giới hạn thao tác cấp cho token tại thời điểm phát hành. | Từ chối các thao tác yêu cầu permission. |
-| **authz_contract_version** | Số nguyên | Phiên bản hợp đồng mà API đã biết cách diễn giải. | Từ chối nếu không có cơ chế nhận dạng phiên bản an toàn khác. |
+| **scope** | String | Exact scope list, space-delimited; do not interpret as an array. | Deny actions requiring a scope. |
+| **tenant_id** | Non-empty string | Organization of the privileges in the token; API checks against actual organization and resource. | Deny all operations requiring a tenant. |
+| **roles** | Array of strings | Role list at issuance time; scoped only to the declared tenant. | Do not assign default roles; policies requiring a role must deny. |
+| **permissions** | Array of strings | Operation ceiling granted to the token at issuance time. | Deny operations requiring a permission. |
+| **authz_contract_version** | Integer | Contract version the API knows how to interpret. | Deny unless another safe version-identification mechanism exists. |
 
-**Cần tách biệt “optional trong payload” với “optional cho một hành động”.** Ví dụ **roles** có thể không bắt buộc đối với API chỉ kiểm tra permission; nhưng nếu một thao tác đòi role phê duyệt hiện hành, việc thiếu role **không** được biến thành “mọi role đều được phép”.
+**Distinguish "optional in payload" from "optional for an action."** For example, **roles** might be optional for an API that only checks permissions; however, if an operation requires an active approval role, omitting the role **must not** be interpreted as "any role is allowed."
 
-Hợp đồng cũng phải quy định:
+The contract must also specify:
 
-- Tên claim có **phân biệt chữ hoa/chữ thường** hay không; thông thường nên so khớp chính xác.
-- Tên scope, role và permission có thể chứa những ký tự nào; có cho phép khoảng trắng ở đầu/cuối không.
-- Khi gặp phần tử mảng rỗng, sai kiểu, trùng lặp hoặc chưa được hỗ trợ thì xử lý ra sao.
-- Một token có thể chứa nhiều tenant hay chỉ một tenant; nếu đa tenant thì biểu diễn và chọn ngữ cảnh thế nào.
-- Quyền được phát hành cho **người dùng**, **tài khoản dịch vụ**, hay cả hai; có cần claim xác định loại principal không.
-- Có cần coi **roles** và **permissions** là nguồn dữ liệu nhất quán bắt buộc hay chỉ dùng role để hiển thị và kiểm toán.
+- Whether claim names are **case-sensitive**; exact matching is normally recommended.
+- Which characters scope, role, and permission names may contain; whether leading/trailing whitespace is allowed.
+- How empty array elements, wrong types, duplicates, or unsupported values are handled.
+- Whether a token may hold multiple tenants or only one; if multi-tenant, how context is represented and selected.
+- Whether privileges are issued for **users**, **service accounts**, or both; whether a claim identifying principal type is required.
+- Whether **roles** and **permissions** must be treated as strictly consistent sources or roles are only for display and auditing.
 
-Để giảm nhập nhằng, hợp đồng nên quy định rõ các tên claim tùy chỉnh hoặc đặt chúng trong một namespace được tổ chức quản lý, đặc biệt khi API tiếp nhận token từ nhiều issuer.
+To reduce ambiguity, the contract should clearly define custom claim names or place them inside an organization-managed namespace, especially when the API accepts tokens from multiple issuers.
 
-## 5. Thiết kế namespace và quy ước đặt tên
+## 5. Namespace Design and Naming Conventions
 
-Một claim **roles** có thể là mảng role của toàn công ty, role theo tenant, role do client khai báo hoặc role dành cho một API. Nếu không có hợp đồng, các trường này rất dễ bị hiểu nhầm.
+A **roles** claim could mean company-wide roles, per-tenant roles, client-declared roles, or roles for a single API. Without a contract, these fields are easily misunderstood.
 
-### 5.1. Quy ước scope
+### 5.1. Scope Convention
 
-Một quy ước dễ đọc là:
+A readable convention is:
 
 ~~~text
 <resource>:<action>
@@ -240,13 +240,13 @@ invoice:approve
 payment:refund
 ~~~
 
-Đây là **quy ước minh họa**, không phải định dạng bắt buộc trong OAuth. Nhóm phát triển nên hạn chế scope quá rộng kiểu **all**, **superuser**, **admin** nếu các API khác nhau có thể diễn giải chúng khác nhau.
+This is an **illustrative convention**, not a mandatory OAuth format. Engineering teams should avoid overly broad scopes like **all**, **superuser**, or **admin** if different APIs might interpret them differently.
 
-Nếu một scope chỉ có ý nghĩa trong một API, phải ràng buộc nó với **audience** và issuer tương ứng. Tên scope giống nhau ở hai API không bảo đảm hai API trao quyền giống nhau.
+If a scope is only meaningful within one API, it must be bound to the corresponding **audience** and issuer. Identical scope names across two APIs do not guarantee both APIs grant identical privileges.
 
-### 5.2. Quy ước role
+### 5.2. Role Convention
 
-Nên chọn tên role mô tả trách nhiệm:
+Choose role names that describe responsibilities:
 
 ~~~text
 billing_reader
@@ -255,7 +255,7 @@ invoice_approver
 billing_auditor
 ~~~
 
-Role thường gắn với tổ chức hoặc nhóm:
+Roles are typically tied to an organization or group:
 
 ~~~text
 Principal: (issuer, subject) = (identity.example.test, user-514)
@@ -263,11 +263,11 @@ Tenant: company-a
 Roles: [billing_reader, invoice_approver]
 ~~~
 
-Không nên dựa vào những chuỗi role có tính toàn cục như **admin** hoặc **user** mà không xác định **lĩnh vực, tenant và nguồn phát hành**. Nếu hệ thống cho phép nhiều bộ role, cần quy định chúng được gán bởi ai và có quyền tác động vào tài nguyên nào.
+Do not rely on global role strings such as **admin** or **user** without specifying the **domain, tenant, and issuer**. If the system allows multiple role sets, specify who assigns them and which resources they affect.
 
-### 5.3. Quy ước permission
+### 5.3. Permission Convention
 
-Một quy ước có thể là:
+One possible convention is:
 
 ~~~text
 <resource>.<operation>
@@ -279,11 +279,11 @@ invoice.approve
 invoice.export
 ~~~
 
-Permission nên ổn định theo **hành vi API và nghiệp vụ**, không theo tên nút giao diện. Ví dụ đổi nhãn từ “Duyệt hóa đơn” thành “Phê duyệt” không nhất thiết tạo permission mới; nhưng tách thao tác **approve** thành **approve_limit_under_10000** và **approve_limit_over_10000** có thể là thay đổi chính sách thật sự và cần thiết kế lại quyền.
+Permissions should be stable with respect to **API behavior and business logic**, not UI button labels. For example, renaming a button from "Approve Invoice" to "Authorize" does not necessarily require a new permission; however, splitting **approve** into **approve_limit_under_10000** and **approve_limit_over_10000** may represent a real policy change requiring permission redesign.
 
-### 5.4. Namespace cho custom claims
+### 5.4. Namespaces for Custom Claims
 
-Các tên như **tenant_id**, **roles** hay **permissions** thường là private claims theo hợp đồng hệ thống. Nếu nhiều hệ thống phối hợp, có thể sử dụng tên claim trong một namespace do tổ chức kiểm soát, ví dụ:
+Names like **tenant_id**, **roles**, or **permissions** are typically private claims under a system contract. If multiple systems integrate, claims can be placed inside an organization-controlled namespace, for example:
 
 ~~~json
 {
@@ -296,24 +296,24 @@ Các tên như **tenant_id**, **roles** hay **permissions** thường là privat
 }
 ~~~
 
-Đây là **một lựa chọn thiết kế** để hạn chế xung đột tên và định nghĩa ranh giới sở hữu. URL trong tên claim chỉ đóng vai trò tên định danh, không hàm ý API được phép truy cập URL đó hoặc tin dữ liệu từ URL. Bên nhận vẫn phải xác minh chữ ký, issuer, audience và hợp đồng. Nếu chọn cấu trúc lồng nhau này, phải cập nhật bộ kiểm tra schema tương ứng; **không** mặc định nhận đồng thời cả dạng phẳng và dạng lồng nhau.
+This is a **design option** to limit name collisions and define ownership boundaries. A URL in a claim name serves purely as an identifier; it does not imply the API may fetch that URL or trust data from it. The recipient must still verify signature, issuer, audience, and contract. If choosing this nested structure, update the schema validator accordingly; **do not** silently accept both flat and nested formats simultaneously.
 
-## 6. Role ánh xạ sang permission thế nào?
+## 6. How Do Roles Map to Permissions?
 
-Trong mô hình **RBAC**, role là nhóm quyền. Chẳng hạn, ứng dụng hóa đơn có thể thiết kế:
+In **RBAC**, a role groups permissions. For example, the invoice application might define:
 
 | Role | invoice.read | invoice.create | invoice.update | invoice.approve | invoice.export |
 | --- | :---: | :---: | :---: | :---: | :---: |
-| **billing_reader** | Có | Không | Không | Không | Không |
-| **billing_editor** | Có | Có | Có | Không | Không |
-| **invoice_approver** | Có | Không | Không | Có | Không |
-| **billing_auditor** | Có | Không | Không | Không | Có |
+| **billing_reader** | Yes | No | No | No | No |
+| **billing_editor** | Yes | Yes | Yes | No | No |
+| **invoice_approver** | Yes | No | No | Yes | No |
+| **billing_auditor** | Yes | No | No | No | Yes |
 
-Đây chỉ là ma trận mẫu. Các hành vi thật phải được chủ sở hữu nghiệp vụ duyệt và được quản lý theo phiên bản. Ma trận chưa quyết định **đối tượng** nào được thao tác: một **billing_reader** vẫn chỉ được đọc hóa đơn trong phạm vi công ty và chính sách cho phép.
+This is only a sample matrix. Real behaviors must be approved by business owners and version-controlled. The matrix still does not decide **which objects** may be acted upon: a **billing_reader** may still only read invoices within the company and allowed policies.
 
-### 6.1. Hai hợp đồng triển khai phổ biến
+### 6.1. Two Common Implementation Contracts
 
-**Mô hình A — Phát hành role, API tính permission**
+**Model A — Issue roles, API computes permissions**
 
 ~~~json
 {
@@ -324,9 +324,9 @@ Trong mô hình **RBAC**, role là nhóm quyền. Chẳng hạn, ứng dụng h�
 }
 ~~~
 
-API sở hữu bảng ánh xạ role → permission, lấy role đã xác minh rồi tính tập quyền. Nếu role có thể thay đổi trong thời gian token tồn tại, API phải có biện pháp giới hạn độ trễ hoặc kiểm tra quyền hiện hành. Hợp đồng không cần claim **permissions**, tránh trùng dữ liệu.
+The API owns the role → permission mapping table, extracts verified roles, and computes the permission set. If roles can change during a token's lifetime, the API must limit staleness or check current permissions. The contract does not need a **permissions** claim, avoiding duplication.
 
-**Mô hình B — Phát hành permission, API kiểm tra trực tiếp**
+**Model B — Issue permissions, API checks directly**
 
 ~~~json
 {
@@ -337,21 +337,21 @@ API sở hữu bảng ánh xạ role → permission, lấy role đã xác minh r
 }
 ~~~
 
-Bên phát hành chịu trách nhiệm ánh xạ role và chính sách thành tập permission tại thời điểm cấp token. API kiểm tra permission theo hợp đồng và vẫn đánh giá điều kiện trên tài nguyên. Nếu cần thu hồi quyền ngay, phải bổ sung kiểm tra trạng thái hiện hành hoặc cơ chế thu hồi phù hợp.
+The issuer is responsible for resolving roles and policies into a permission set when issuing the token. The API checks permissions under the contract while still evaluating conditions on the resource. If immediate revocation is needed, add live state checks or a suitable revocation mechanism.
 
-Hai mô hình đều có thể hợp lệ. Điều quan trọng là **có một mô tả rõ ai chịu trách nhiệm tính permission**. Nếu phát hành đồng thời cả **roles** và **permissions**, phải chọn một trong các cách hiểu cụ thể:
+Both models can be valid. What matters is **having a clear specification of who is responsible for computing permissions**. If both **roles** and **permissions** are issued simultaneously, choose one explicit interpretation:
 
-- **permissions là quyền hiệu lực đã tính**, roles chỉ dành cho hiển thị, truy vết hoặc chính sách phụ được quy định rõ; hoặc
-- **roles là đầu vào để API tự tính permission**, còn permissions là tập giới hạn được cấp cho token; kết quả phải nằm trong **giao** của hai tập; hoặc
-- **cả hai là các điều kiện cần độc lập** theo một chính sách đã công bố.
+- **permissions are the effective computed privileges**, while roles are only for display, auditing, or explicitly specified secondary policies; or
+- **roles are inputs for the API to compute permissions**, while permissions are the ceiling granted to the token; the result must lie in the **intersection** of both sets; or
+- **both are independent necessary conditions** under a published policy.
 
-Không nên tự động lấy **hợp (union)** của role-derived permissions và token permissions. Ví dụ token có role cho phép đọc và permission cho phép duyệt, phép hợp có thể vô tình cấp cả hai khả năng dù từng nguồn chỉ cho phép một phần.
+Never automatically take the **union** of role-derived permissions and token permissions. For instance, if a token carries a role allowing read and a permission allowing approve, a union could inadvertently grant both capabilities even though each source only intended one.
 
-## 7. Scope, role và permission tham gia quyết định truy cập như thế nào?
+## 7. How Do Scope, Role, and Permission Participate in Access Decisions?
 
-Giả sử một người dùng yêu cầu duyệt hóa đơn **INV-100**. Trong một hợp đồng chặt chẽ, API có thể áp dụng công thức:
+Suppose a user requests to approve invoice **INV-100**. Under a strict contract, the API might apply the formula:
 
-**ALLOW** khi:
+**ALLOW** when:
 
 ~~~text
 TokenValid
@@ -361,55 +361,55 @@ AND CurrentRoleOrPermissionAllows(principal, action, tenant)
 AND ResourcePolicyAllows(principal, action, invoice, context)
 ~~~
 
-Công thức này là một **chính sách ví dụ có nhiều lớp giới hạn**. Nếu hệ thống dùng mô hình A hoặc B khác, phải định nghĩa các điều kiện tương đương một cách rõ ràng; không có quy tắc JWT nào buộc mọi hệ thống phải sử dụng chính xác công thức trên.
+This formula is an **example policy with multiple layers of constraints**. If a system uses a different Model A or B, it must define equivalent conditions explicitly; no JWT rule forces all systems to use this exact formula.
 
-### 7.1. Sơ đồ luồng quyết định
+### 7.1. Decision Flow Diagram
 
 ~~~mermaid
 flowchart TD
-    A["Yêu cầu hành động lên tài nguyên"] --> B{"Xác minh JWT, issuer, audience, thời gian và loại token?"}
-    B -- "Không" --> X["Từ chối xác thực"]
-    B -- "Có" --> C["Đọc claims theo hợp đồng được hỗ trợ"]
-    C --> D{"Scope của token cho phép yêu cầu hành động?"}
-    D -- "Không" --> Y["Từ chối quyền truy cập"]
-    D -- "Có" --> E{"Permission của token cho phép?"}
-    E -- "Không" --> Y
-    E -- "Có" --> F["Tra quyền hiện hành và tài nguyên"]
-    F --> G{"Quyền hiện hành, tenant và chính sách tài nguyên đều phù hợp?"}
-    G -- "Không" --> Y
-    G -- "Có" --> H["Thực thi hành động"]
+    A["Action request on resource"] --> B{"Verify JWT, issuer, audience, timestamps, and token type?"}
+    B -- "No" --> X["Reject authentication"]
+    B -- "Yes" --> C["Read claims per supported contract"]
+    C --> D{"Token scope allows requesting the action?"}
+    D -- "No" --> Y["Deny access"]
+    D -- "Yes" --> E{"Token permission allows it?"}
+    E -- "No" --> Y
+    E -- "Yes" --> F["Look up current permissions and resource"]
+    F --> G{"Current permissions, tenant, and resource policy all match?"}
+    G -- "No" --> Y
+    G -- "Yes" --> H["Execute action"]
 ~~~
 
-Nếu hợp đồng không có claim **permissions**, bước kiểm tra đó được thay bằng việc tính permission từ role theo quy tắc đã thống nhất; **không** được coi claim thiếu là một permission cho phép tất cả.
+If the contract omits the **permissions** claim, that check is replaced by deriving permissions from roles per agreed rules; **never** treat a missing claim as a wildcard permission allowing everything.
 
-### 7.2. Ví dụ quyền bị thu hẹp ở từng lớp
+### 7.2. Examples of Permissions Narrowed at Each Layer
 
-Token có:
+The token contains:
 
 ~~~text
 Scope:       invoice:read invoice:approve
 Permission:  invoice.read invoice.approve
-Role ở lúc phát hành: invoice_approver
+Role at issue time: invoice_approver
 Tenant:      company-a
 ~~~
 
-Các trường hợp:
+Cases:
 
-| Trạng thái hiện tại | Vì sao | Quyết định minh họa |
+| Current State | Why | Example Decision |
 | --- | --- | --- |
-| Người dùng còn role phê duyệt; hóa đơn cùng tenant, đang chờ duyệt, không phải người tự tạo | Tất cả điều kiện đều đạt. | **ALLOW** |
-| Người dùng bị gỡ role **invoice_approver** sau khi token phát hành | Token còn permission cũ nhưng quyền hiện hành không cho phép. | **DENY** |
-| URL yêu cầu hóa đơn thuộc **company-b** | Tenant của tài nguyên nằm ngoài tenant mà quyền được cấp áp dụng. | **DENY** |
-| Hóa đơn đã được thanh toán | Trạng thái tài nguyên cấm duyệt lại. | **DENY** |
-| Hóa đơn do chính người gọi tạo, chính sách yêu cầu người duyệt khác người lập | Vi phạm tách nhiệm vụ (*separation of duties*). | **DENY** |
-| Người dùng có role hiện hành nhưng token chỉ có **invoice:read** | Scope không bao gồm quyền yêu cầu duyệt. | **DENY** |
-| Token có scope duyệt nhưng thiếu **invoice.approve** trong permissions | Giới hạn permission của token không cho phép duyệt. | **DENY** |
+| User still has approver role; invoice in same tenant, pending approval, not self-created | All conditions pass. | **ALLOW** |
+| User lost **invoice_approver** role after token issuance | Token still has stale permission, but current permissions disallow it. | **DENY** |
+| URL requests an invoice belonging to **company-b** | Resource tenant is outside the tenant to which granted privileges apply. | **DENY** |
+| Invoice is already paid | Resource state forbids re-approval. | **DENY** |
+| Invoice created by caller; policy requires approver ≠ creator | Violates *separation of duties*. | **DENY** |
+| User has active role, but token only has **invoice:read** | Scope does not include requesting approval. | **DENY** |
+| Token has approve scope, but **permissions** lacks **invoice.approve** | Token's permission ceiling does not allow approval. | **DENY** |
 
-Tài nguyên thực tế, quyền thành viên hiện hành và chính sách thường nằm **ngoài JWT**. Hợp đồng cần nói rõ có chấp nhận độ trễ của claims hay không. Access token ngắn hạn làm giảm thời gian claims cũ còn hiệu lực, nhưng **không tạo khả năng thu hồi tức thì**.
+Actual resources, current memberships, and policies usually live **outside the JWT**. The contract must state whether claim staleness is acceptable. Short-lived access tokens reduce how long stale claims stay valid, but **do not provide immediate revocation**.
 
-## 8. Pseudocode: một hợp đồng kiểm tra rõ ràng
+## 8. Pseudocode: An Explicit Verification Contract
 
-Ví dụ sử dụng hợp đồng **billing-access/v1** ở mục 4, trong đó **scope** và **permissions** của token là giới hạn, còn quyền hiện hành và dữ liệu hóa đơn lấy từ nguồn tin cậy.
+This example uses the **billing-access/v1** contract from Section 4, where the token's **scope** and **permissions** act as ceilings, while current permissions and invoice data come from trusted sources.
 
 ~~~text
 function authorizeInvoiceRequest(request, action):
@@ -468,24 +468,24 @@ function authorizeInvoiceRequest(request, action):
     return ALLOW
 ~~~
 
-Điểm đáng chú ý:
+Notable points:
 
-- **validateAccessToken** phải thực hiện kiểm tra mật mã và ràng buộc ngữ cảnh đầy đủ; giải mã payload đơn thuần là chưa đủ.
-- **matchesBillingClaimSchema** kiểm tra kiểu và các ràng buộc của hợp đồng **trước khi** diễn giải claims; tránh lỗi “sai kiểu nhưng vẫn gán quyền”.
-- **requiredScope** là bảng ánh xạ tường minh, không ghép chuỗi từ input.
-- **claims.permissions** là giới hạn quyền của token; **currentPermissions** từ quyền hiện hành là lớp giới hạn thứ hai.
-- **loadInvoiceBoundToTenant** chỉ lấy tài nguyên trong tenant được phép; chính sách có thể thêm kiểm tra sở hữu, trạng thái và người duyệt.
-- **DENY_FORBIDDEN** là quyết định nội bộ. HTTP API có thể ánh xạ sang **403 Forbidden** hoặc **404 Not Found** theo chính sách che giấu tài nguyên; token thiếu hoặc không hợp lệ thường tương ứng **401 Unauthorized**.
+- **validateAccessToken** must perform cryptographic verification and full context binding; simply decoding the payload is insufficient.
+- **matchesBillingClaimSchema** validates contract types and constraints **before** interpreting claims, preventing "wrong type yet still granted permission" bugs.
+- **requiredScope** is an explicit lookup map, not constructed by string concatenation from input.
+- **claims.permissions** is the token's permission ceiling; **currentPermissions** from live privileges is the second constraint layer.
+- **loadInvoiceBoundToTenant** only loads resources inside the allowed tenant; policy may add ownership, state, and approver checks.
+- **DENY_FORBIDDEN** is an internal decision. An HTTP API may map it to **403 Forbidden** or **404 Not Found** per its resource-hiding policy; missing or invalid tokens typically correspond to **401 Unauthorized**.
 
-Ở thao tác **tạo hóa đơn**, API cần xử lý riêng trường hợp tài nguyên chưa tồn tại: chính sách dựa vào tenant, dữ liệu tạo và giới hạn nghiệp vụ; không mặc nhiên gọi quy tắc tải hóa đơn đã tồn tại. Pseudocode minh họa tập trung vào các thao tác trên tài nguyên hiện hữu.
+For **create invoice** operations, the API must handle the case where the resource does not yet exist: policy relies on tenant, creation payload, and business limits rather than invoking rules that load an existing invoice. The pseudocode focuses on operations over existing resources.
 
-## 9. Chuẩn hóa dữ liệu claims: chính xác trước khi cho phép
+## 9. Normalizing Claim Data: Precision Before Permission
 
-Một hợp đồng tốt cần nói rõ parser chấp nhận những định dạng nào. Việc “linh hoạt đoán” định dạng của một claim phân quyền có thể tạo lỗ hổng.
+A good contract specifies which formats the parser accepts. "Flexibly guessing" the format of an authorization claim can introduce vulnerabilities.
 
-### 9.1. Chuỗi scope và mảng scope không phải một
+### 9.1. A Scope String and a Scope Array Are Not the Same
 
-Trong profile minh họa:
+In the illustrative profile:
 
 ~~~json
 {
@@ -493,7 +493,7 @@ Trong profile minh họa:
 }
 ~~~
 
-Đây là một **chuỗi**. Parser tách thành các scope đúng quy tắc đã thống nhất rồi kiểm tra **toàn bộ phần tử**:
+This is a **string**. The parser splits it into scopes per the agreed rule and checks **whole tokens**:
 
 ~~~text
 parse("invoice:read invoice:approve")
@@ -503,7 +503,7 @@ containsExact("invoice:read")    -> true
 containsExact("invoice:write")   -> false
 ~~~
 
-Không kiểm tra bằng cách tìm chuỗi con **read**, **admin** hay **invoice**; các giá trị khác có thể chứa cùng đoạn ký tự. Cũng không tự động chấp nhận payload:
+Do not check via substrings like **read**, **admin**, or **invoice**; other values may contain those character sequences. Likewise, do not automatically accept a payload like:
 
 ~~~json
 {
@@ -511,9 +511,9 @@ Không kiểm tra bằng cách tìm chuỗi con **read**, **admin** hay **invoic
 }
 ~~~
 
-...trừ khi **hợp đồng của issuer đó** định nghĩa mảng là kiểu hợp lệ. Nếu hệ thống chuyển sang dùng mảng hoặc claim khác như **scp**, phải tạo phiên bản/adapter cụ thể và kiểm thử, không đoán kiểu trong runtime.
+...unless **that issuer's contract** defines an array as a valid type. If the system switches to an array or another claim such as **scp**, create a dedicated version or adapter and test it rather than guessing types at runtime.
 
-### 9.2. Roles và permissions thường là mảng theo hợp đồng
+### 9.2. Roles and Permissions Are Typically Arrays Under the Contract
 
 ~~~json
 {
@@ -522,7 +522,7 @@ Không kiểm tra bằng cách tìm chuỗi con **read**, **admin** hay **invoic
 }
 ~~~
 
-Với hợp đồng này, các phần tử đều là **chuỗi đã được định nghĩa**. API cần từ chối những kiểu sai nếu chúng ảnh hưởng đến quyết định, chẳng hạn:
+Under this contract, every element is a **defined string**. The API must reject wrong types if they affect authorization decisions, for example:
 
 ~~~json
 {
@@ -531,23 +531,23 @@ Với hợp đồng này, các phần tử đều là **chuỗi đã được đ
 }
 ~~~
 
-Một số quyết định thiết kế nên được ghi thành điều kiện kiểm tra:
+Several design decisions should be codified as validation checks:
 
-- Chỉ nhận tên thuộc danh mục đã hỗ trợ; các quyền lạ **không** tự động được chấp nhận.
-- So khớp chính xác, có quy tắc rõ cho chữ hoa/thường và Unicode.
-- Không tự động chuyển số/boolean/object thành chuỗi tên quyền.
-- Không ngầm biến chuỗi role đơn thành mảng hoặc ngược lại nếu schema không cho phép.
-- Không diễn giải tiền tố như **invoice.*** hay ký tự **\*** thành quyền mọi thao tác trừ khi có một chính sách wildcard được thiết kế và kiểm soát rất rõ ràng; mặc định nên tránh.
-- Nếu có phần tử trùng lặp, có thể chuẩn hóa bằng tập hợp sau khi dữ liệu đã hợp lệ; không để trùng lặp tạo cách diễn giải khác.
-- Giới hạn số lượng và kích thước claims phù hợp để tránh token quá lớn và chi phí xử lý bất thường.
+- Accept only names belonging to the supported catalog; unknown privileges **must not** be automatically accepted.
+- Use exact matching with explicit rules for case sensitivity and Unicode.
+- Never coerce numbers, booleans, or objects into permission name strings.
+- Never implicitly coerce a single role string into an array or vice versa if the schema forbids it.
+- Do not interpret prefixes like **invoice.*** or **\*** as granting all actions unless a very explicit, tightly controlled wildcard policy exists; avoid by default.
+- If duplicate elements exist, normalize into a set after validation; never let duplicates alter interpretation.
+- Bound claim counts and sizes appropriately to prevent oversized tokens and abnormal processing costs.
 
-Nếu nhận JWT từ **nhiều issuer**, cần kiểm tra **issuer → schema và ánh xạ riêng**. Không tự động coi **roles: ["admin"]** của issuer A có cùng sức mạnh với **roles: ["admin"]** của issuer B.
+If accepting JWTs from **multiple issuers**, apply **issuer → schema and separate mapping**. Never assume **roles: ["admin"]** from issuer A carries the same authority as **roles: ["admin"]** from issuer B.
 
-## 10. Ranh giới ủy quyền trong ứng dụng nhiều tổ chức
+## 10. Authorization Boundaries in Multi-Tenant Applications
 
-Tổ chức là ngữ cảnh đặc biệt quan trọng khi biểu diễn role và permission.
+Organization context is especially critical when representing roles and permissions.
 
-Giả sử **user-514** có hai bộ quyền:
+Suppose **user-514** has two sets of privileges:
 
 ~~~text
 company-a:
@@ -559,11 +559,11 @@ company-b:
     permissions = [invoice.read]
 ~~~
 
-Một access token dành cho **company-a** không nên tự động được dùng để duyệt hóa đơn của **company-b**, dù người dùng là cùng một người.
+An access token issued for **company-a** must not automatically be usable to approve invoices in **company-b**, even though it is the same person.
 
-### 10.1. Hai cách biểu diễn tenant
+### 10.1. Two Ways to Represent Tenants
 
-**Cách 1 — Một ngữ cảnh tenant trên mỗi token**
+**Approach 1 — One tenant context per token**
 
 ~~~json
 {
@@ -573,9 +573,9 @@ Một access token dành cho **company-a** không nên tự động được dù
 }
 ~~~
 
-Đây thường là cách đơn giản để hiểu và kiểm tra. Khi đổi tenant, ứng dụng cần lấy token phù hợp với ngữ cảnh quyền mới hoặc sử dụng cơ chế chuyển ngữ cảnh đã được thiết kế.
+This is generally simpler to reason about and verify. When switching tenants, the application acquires a token for the new authorization context or uses a designed context-switching mechanism.
 
-**Cách 2 — Nhiều tenant trong một token**
+**Approach 2 — Multiple tenants in one token**
 
 ~~~json
 {
@@ -586,11 +586,11 @@ Một access token dành cho **company-a** không nên tự động được dù
 }
 ~~~
 
-Nếu chọn cách này, hợp đồng phải định nghĩa cách chọn tenant, định dạng và giới hạn kích thước dữ liệu, nguồn gán quyền và cách chống truy cập chéo. Đây là **custom claim minh họa**, không phải một định dạng JWT chuẩn được áp dụng phổ biến cho mọi hệ thống. Tránh tự hợp nhất quyền từ nhiều tenant thành một danh sách toàn cục rồi bỏ mất phạm vi.
+If this approach is chosen, the contract must define how the active tenant is selected, data formats and size limits, privilege assignment sources, and cross-tenant isolation rules. This is an **illustrative custom claim**, not a universal JWT standard format. Avoid merging permissions across tenants into a single global list and losing scope.
 
-### 10.2. API phải kiểm tra tài nguyên thật
+### 10.2. The API Must Verify the Actual Resource
 
-Một yêu cầu:
+A request:
 
 ~~~http
 GET /tenants/company-b/invoices/INV-100 HTTP/1.1
@@ -598,21 +598,21 @@ Host: api.example.test
 Authorization: Bearer <access-token>
 ~~~
 
-Không có nghĩa rằng tenant được phép là **company-b** chỉ vì client đã gắn tên đó trong URL. API phải đối chiếu:
+Does not mean the authorized tenant is **company-b** merely because the client put that name in the URL. The API must cross-check:
 
-1. Tenant và quyền đã xác minh từ token/hệ thống phân quyền.
-2. Tư cách thành viên hiện hành và loại hành động được phép.
-3. Tenant mà hóa đơn **INV-100** thật sự thuộc về, lấy từ nguồn dữ liệu đáng tin cậy.
+1. The verified tenant and privileges from the token/authorization system.
+2. Active membership and allowed action types.
+3. The tenant to which invoice **INV-100** actually belongs, from a trusted data source.
 
-Điều này còn đúng khi scope, role và permission đều hiện diện và đúng kiểu. **Phân quyền ở mức đối tượng** là bước riêng, không được bỏ qua.
+This remains true even when scope, role, and permission are all present and well-typed. **Object-level authorization** is a separate step that must not be skipped.
 
-## 11. User token, application token và quyền được ủy quyền
+## 11. User Tokens, Application Tokens, and Delegated Privileges
 
-Các claims cần thể hiện rõ **ai đang hành động** và **quyền từ đâu đến**.
+Claims must make clear **who is acting** and **where permissions originate**.
 
-### 11.1. Người dùng truy cập qua ứng dụng khách
+### 11.1. User Accessing Through a Client Application
 
-Ví dụ ứng dụng **billing-portal** thay mặt **user-514** gọi billing API:
+For example, the **billing-portal** app calls the billing API on behalf of **user-514**:
 
 ~~~text
 Issuer: identity.example.test
@@ -622,11 +622,11 @@ Audience: billing API
 Scope: invoice:read
 ~~~
 
-Token có thể đại diện cho một luồng ủy quyền có người dùng. API cần kiểm tra khả năng của **client/token** lẫn quyền của **người dùng** đối với tài nguyên. Việc client được cấp scope đọc không có nghĩa mọi người dùng của client đều được đọc mọi hóa đơn.
+The token may represent a user-delegated authorization flow. The API must check both the **client/token** capabilities and the **user's** permissions on the resource. That the client was granted read scope does not mean every user of that client can read every invoice.
 
-### 11.2. Tài khoản dịch vụ gọi API
+### 11.2. Service Account Calling an API
 
-Một ứng dụng nền có thể nhận token theo luồng **client credentials**. Tùy issuer và profile, chủ thể trong token có thể đại diện cho ứng dụng hoặc tài khoản dịch vụ, không có người dùng cuối.
+A background application may obtain a token via the **client credentials** flow. Depending on the issuer and profile, the token's subject may represent an application or service account with no end user.
 
 ~~~text
 Principal type: service
@@ -635,51 +635,51 @@ Scope: invoice:read
 Business permission: report.generate
 ~~~
 
-Nếu một endpoint yêu cầu người duyệt là **nhân viên được chỉ định**, token của tài khoản dịch vụ không tự động phù hợp chỉ vì có scope. Hợp đồng nên quy định rõ loại principal và các luồng được chấp nhận cho từng thao tác.
+If an endpoint requires the approver to be an **assigned employee**, a service account token is not automatically suitable just because it carries the scope. The contract should specify allowed principal types and accepted flows per operation.
 
-Khi có cơ chế **đại diện/ủy quyền thay mặt** (*on-behalf-of*, delegation), cần mô tả riêng danh tính chủ thể, tác nhân thực hiện và giới hạn quyền. Không tự suy rằng **client_id** là người dùng hoặc **sub** luôn là người dùng. Các chi tiết claim biểu diễn tác nhân phụ thuộc profile token và hợp đồng được lựa chọn.
+When **on-behalf-of / delegation** mechanisms exist, separately describe the subject identity, the acting agent, and the delegated limits. Do not assume **client_id** is the user or **sub** is always a human user. Claim details representing actors depend on the chosen token profile and contract.
 
-## 12. Vấn đề quyền cũ, thu hồi và cache
+## 12. Stale Permissions, Revocation, and Caching
 
-Role hoặc permission được nhúng vào JWT thường phản ánh trạng thái **lúc token được phát hành**. Giả sử:
+Roles or permissions embedded in a JWT typically reflect state **at the time the token was issued**. Suppose:
 
 ~~~text
-09:00  Phát hành token có permissions = [invoice.approve]
-09:10  Quản trị viên thu hồi quyền duyệt của người dùng
-09:30  Token mới hết hạn
+09:00  Token issued with permissions = [invoice.approve]
+09:10  Administrator revokes the user's approval permission
+09:30  Token expires
 ~~~
 
-Nếu API chỉ kiểm tra permission từ JWT, người dùng có thể tiếp tục được duyệt trong khoảng sau 09:10 cho tới khi token không còn được chấp nhận. Đây là độ trễ quyền do thiết kế, cần được đánh giá theo độ nhạy cảm của hành động.
+If the API only checks permissions from the JWT, the user may still be allowed to approve after 09:10 until the token is no longer accepted. This is authorization latency by design and must be evaluated against the action's sensitivity.
 
-Các mô hình xử lý:
+Mitigation patterns:
 
-| Cách xử lý | Ưu điểm | Giới hạn |
+| Approach | Advantage | Limitation |
 | --- | --- | --- |
-| Token ngắn hạn | Hạn chế khoảng thời gian claims cũ tồn tại. | Không thu hồi tức thì. |
-| Kiểm tra role/permission hiện hành ở backend | Phát hiện thay đổi quyền kịp thời theo nguồn dữ liệu. | Thêm độ trễ và phụ thuộc hệ thống quyền. |
-| Danh sách thu hồi/token version/session version | Có thể chặn token hoặc phiên đã mất hiệu lực. | Cần cơ chế tra cứu và duy trì trạng thái chính xác. |
-| Đánh giá chính sách qua dịch vụ chuyên biệt | Tập trung quy tắc phân quyền phức tạp. | Cần xử lý lỗi, độ trễ, cache và tính sẵn sàng. |
-| Token tham chiếu và kiểm tra trạng thái tập trung | Có thể quản lý hiệu lực tập trung. | Thay đổi mô hình token và đường kiểm tra so với JWT tự xác minh. |
+| Short-lived tokens | Limits how long stale claims remain valid. | Not immediate revocation. |
+| Backend live role/permission check | Detects permission changes promptly per data source. | Adds latency and dependency on authorization system. |
+| Revocation list / token version / session version | Can block invalidated tokens or sessions. | Requires lookup mechanism and accurate state maintenance. |
+| Dedicated policy decision service | Centralizes complex authorization rules. | Requires handling errors, latency, caching, and availability. |
+| Reference tokens and centralized state check | Enables centralized validity management. | Changes token model and verification path compared to self-contained JWTs. |
 
-Một chính sách cân bằng có thể xem **scope** và **permissions** trong JWT là **trần quyền**: token cũ không được tự có quyền mới, còn quyền hiện hành có thể bị thu hẹp ngay. Nếu cache kết quả phân quyền, cache key cần có các yếu tố phù hợp như principal, tenant, hành động, tài nguyên và phiên bản quyền; thời gian cache và cơ chế invalidation phải phù hợp yêu cầu thu hồi. Không dùng một kết quả **ALLOW** của tài nguyên A cho tài nguyên B chỉ vì hai yêu cầu có cùng token.
+A balanced policy may treat **scope** and **permissions** in the JWT as a **permission ceiling**: old tokens cannot gain new permissions automatically, while current permissions can be narrowed immediately. If caching authorization decisions, cache keys must include relevant factors such as principal, tenant, action, resource, and permission version; cache TTL and invalidation must satisfy revocation requirements. Never reuse an **ALLOW** decision from resource A for resource B simply because both requests carry the same token.
 
-Khi hệ thống phân quyền tạm thời không truy cập được, cách xử lý an toàn cho thao tác nhạy cảm là **không cấp quyền mới nếu thiếu bằng chứng cho phép**. Chính sách dự phòng phải được định nghĩa rõ thay vì ngầm cho phép.
+When the authorization system is temporarily unreachable, the safe default for sensitive operations is **do not grant new access without positive authorization evidence**. Fallback policies must be explicitly defined rather than implicitly allowing.
 
-## 13. Quản lý thay đổi hợp đồng theo phiên bản
+## 13. Versioning Contract Changes
 
-Phạm vi quyền và ngữ nghĩa của chúng sẽ thay đổi theo sản phẩm. Các thay đổi có thể gây lỗi hoặc mở rộng quyền ngoài ý muốn:
+Permission scopes and their semantics evolve with the product. Changes that can break behavior or unintentionally broaden privileges include:
 
-- Đổi tên scope **invoice:read** thành **billing:invoice:read**.
-- Tách permission **invoice.update** thành **invoice.update_draft** và **invoice.update_final**.
-- Chuyển **roles** từ danh sách role toàn cục sang danh sách role theo tenant.
-- Chuyển định dạng **scope** từ chuỗi sang mảng.
-- Thay đổi ý nghĩa role **billing_editor** để thêm quyền phê duyệt.
+- Renaming scope **invoice:read** to **billing:invoice:read**.
+- Splitting permission **invoice.update** into **invoice.update_draft** and **invoice.update_final**.
+- Changing **roles** from a global list to a per-tenant list.
+- Changing **scope** format from string to array.
+- Changing the meaning of role **billing_editor** to include approval rights.
 
-### 13.1. Khi nào cần phiên bản mới?
+### 13.1. When Is a New Version Needed?
 
-Nếu cách diễn giải thay đổi về **kiểu, cấu trúc, quyền hoặc phạm vi áp dụng**, đây thường là thay đổi phá vỡ hợp đồng. Nên có phiên bản rõ ràng và giới hạn API chỉ chấp nhận những phiên bản nó hiểu.
+If interpretation changes in **type, structure, privileges, or applicability**, that is usually a breaking contract change. Use explicit versioning and restrict APIs to accept only versions they understand.
 
-Ví dụ nâng từ v1 lên v2:
+Example upgrade from v1 to v2:
 
 ~~~text
 v1:
@@ -691,109 +691,109 @@ v2:
     permissions = ["invoice.update_draft", "invoice.update_final"]
 ~~~
 
-Không âm thầm coi **invoice:update** của v1 là quyền cập nhật mọi loại hóa đơn trong v2. Nếu cần hỗ trợ hai phiên bản trong giai đoạn chuyển đổi, dùng **bảng ánh xạ có chủ đích**, giới hạn thời gian và kiểm thử hành vi của từng phiên bản.
+Do not silently treat v1's **invoice:update** as permission to update every invoice type in v2. If supporting two versions during migration, use an **explicit, time-bounded mapping table** and test both versions' behavior.
 
-### 13.2. Quy trình triển khai thay đổi an toàn
+### 13.2. Safe Change Rollout Process
 
-1. Xác định sự thay đổi về dữ liệu và ý nghĩa quyền; đánh giá các API/audience và issuer chịu ảnh hưởng.
-2. Cập nhật tài liệu hợp đồng, ma trận role → permission, danh mục scope và điều kiện tài nguyên.
-3. Triển khai khả năng **đọc an toàn** phiên bản mới ở API trước khi bắt đầu phát hành token theo phiên bản đó, nếu quy trình chuyển đổi yêu cầu.
-4. Dùng dữ liệu thử nghiệm để kiểm tra cả quyền đúng và các trường hợp bị từ chối.
-5. Phát hành token mới, quan sát lỗi bất tương thích và thu hẹp dần hỗ trợ phiên bản cũ.
-6. Chấm dứt phiên bản cũ sau khi bảo đảm vòng đời token/cơ chế thu hồi và các phụ thuộc đã được xử lý.
+1. Identify changes in data and permission semantics; assess impacted APIs/audiences and issuers.
+2. Update contract documentation, role → permission matrices, scope catalogs, and resource constraints.
+3. Deploy **safe reading** of the new version in APIs before issuing tokens under that version, if the migration path requires it.
+4. Use test fixtures to verify both permitted cases and denied cases.
+5. Roll out new token issuance, monitor incompatibility errors, and gradually narrow support for the old version.
+6. Decommission the old version after ensuring token lifetimes, revocation mechanisms, and dependencies are handled.
 
-Nếu API gặp **authz_contract_version** không hỗ trợ, không nên “thử đoán” bằng cách rơi về một hợp đồng chung có quyền rộng hơn.
+If an API encounters an unsupported **authz_contract_version**, it must not "guess" by falling back to a broader generic contract.
 
-## 14. Những lỗi thiết kế hợp đồng thường gặp
+## 14. Common Contract Design Mistakes
 
-| Lỗi | Hệ quả | Cách phòng tránh |
+| Mistake | Consequence | Prevention |
 | --- | --- | --- |
-| Gọi scope, role và permission là cùng một thứ | Quyền token bị nhầm với quyền nghiệp vụ hoặc phạm vi tài nguyên. | Định nghĩa ba lớp và quy tắc kết hợp tường minh. |
-| Dùng role **admin** toàn cục | Role của một tenant/ứng dụng mở rộng sang nơi khác. | Gắn role với issuer, domain và tenant; ánh xạ theo chính sách. |
-| API tự suy permission từ chuỗi scope bằng quy tắc ghép tên | Scope mới có thể vô tình sinh quyền mới. | Dùng bảng ánh xạ cho phép chính xác. |
-| Gặp claim sai kiểu thì cố ép sang kiểu hợp lệ | Giá trị không đáng tin có thể được diễn giải thành quyền. | Validate schema, fail closed cho claim bắt buộc. |
-| Chấp nhận đồng thời **scope** string và array mà không khai báo | Cùng một dữ liệu có nhiều cách hiểu, khó kiểm toán. | Khóa kiểu theo issuer, profile và phiên bản hợp đồng. |
-| Hợp quyền từ **roles** và **permissions** mà không có quy tắc | Có thể cấp quyền quá mức nếu hai nguồn mâu thuẫn. | Xác định nguồn sự thật và quy tắc intersection/precedence. |
-| Dựa hoàn toàn vào claim role cũ khi quyền cần thu hồi ngay | Người bị gỡ quyền tiếp tục thực hiện thao tác. | Giới hạn tuổi token, kiểm tra quyền hiện hành hoặc thu hồi. |
-| Chỉ kiểm tra permission mà không kiểm tra tài nguyên | Người dùng truy cập hóa đơn của người/tổ chức khác. | Đánh giá tenant, chủ sở hữu và chính sách object-level. |
-| Đọc claims trong token chưa xác minh | Client có thể chỉnh sửa payload để tự nhận quyền. | Xác minh token đầy đủ trước khi dùng claims. |
-| Nhận token đúng chữ ký nhưng sai audience/loại token | Token được dùng ngoài mục đích cấp phát, ví dụ ID token dùng cho API. | Kiểm tra issuer, audience, profile, loại token và giới hạn thời gian. |
-| Nhúng toàn bộ cấu trúc tổ chức và dữ liệu nhạy cảm vào token | Token to, dễ cũ và payload có thể bị đọc. | Tối thiểu hóa claims; lấy dữ liệu hiện hành khi cần. |
-| Nâng phiên bản scope/role bằng cách giữ ngữ nghĩa mơ hồ | API cũ và mới cấp quyền khác nhau. | Versioning và migration có kiểm thử từ chối quyền. |
+| Treating scope, role, and permission as the same thing | Token capabilities get confused with business permissions or resource boundaries. | Define all three layers and explicit combination rules. |
+| Using a global **admin** role | A role from one tenant/app leaks into others. | Scope roles to issuer, domain, and tenant; map via policy. |
+| Deriving permissions from scope strings via naming tricks | New scopes can accidentally synthesize new permissions. | Use an exact allowlisted mapping table. |
+| Coercing mistyped claims into valid types | Untrusted values get interpreted as permissions. | Validate schema and fail closed on required claims. |
+| Accepting both string and array **scope** undeclared | Identical data has multiple interpretations, complicating auditing. | Pin types by issuer, profile, and contract version. |
+| Taking the union of **roles** and **permissions** without rules | Can over-grant privileges when two sources conflict. | Define source of truth and intersection/precedence rules. |
+| Relying solely on stale role claims when immediate revocation is needed | Users with revoked rights keep executing actions. | Limit token age, check live permissions, or revoke tokens. |
+| Checking permissions without checking the resource | Users access invoices belonging to other users/orgs. | Evaluate tenant, owner, and object-level policies. |
+| Reading claims from an unverified token | Clients can modify payloads to self-grant permissions. | Fully verify the token before consuming claims. |
+| Accepting valid signatures with wrong audience/token type | Tokens used outside intended purpose, e.g., ID token sent to API. | Verify issuer, audience, profile, token type, and time limits. |
+| Embedding full org trees and sensitive data into tokens | Large, quickly stale tokens whose payloads can be read. | Minimize claims; query live data when needed. |
+| Upgrading scope/role versions with ambiguous semantics | Old and new APIs grant inconsistent permissions. | Version contracts and test negative authorization cases during migration. |
 
-## 15. Kiểm thử hợp đồng và quyết định phân quyền
+## 15. Testing Contracts and Authorization Decisions
 
-Bộ kiểm thử cần chứng minh cả **claim được hiểu đúng** lẫn **quyền trên tài nguyên được áp dụng đúng**.
+The test suite must prove both that **claims are parsed accurately** and that **resource-level permissions are enforced properly**.
 
-### 15.1. Kiểm thử định dạng
+### 15.1. Format Tests
 
 ~~~text
-scope là chuỗi hợp lệ                     -> chấp nhận theo schema
-scope là mảng khi hợp đồng yêu cầu chuỗi  -> từ chối
-roles là chuỗi khi schema yêu cầu mảng    -> từ chối
-permissions chứa phần tử boolean         -> từ chối
-permission không nằm trong danh mục       -> không tự cấp quyền
-contract_version không được hỗ trợ        -> từ chối
-claim tenant_id bị thiếu cho tài nguyên tenant -> từ chối
+valid scope string                          -> accepted per schema
+scope is an array when contract requires string -> rejected
+roles is a string when schema requires array    -> rejected
+permissions contains boolean element            -> rejected
+permission not in catalog                       -> not granted automatically
+unsupported contract_version                    -> rejected
+missing tenant_id claim for tenant resource     -> rejected
 ~~~
 
-### 15.2. Kiểm thử kết hợp quyền
+### 15.2. Permission Combination Tests
 
 ~~~text
-Đúng scope + đúng permission + quyền hiện hành + tài nguyên hợp lệ
+Valid scope + valid permission + live privilege + valid resource
     -> ALLOW
 
-Đúng scope + thiếu permission
+Valid scope + missing permission
     -> DENY
 
-Thiếu scope + có permission
+Missing scope + has permission
     -> DENY
 
-Đúng scope và permission + role hiện hành đã bị thu hồi
-    -> DENY (trong hợp đồng có live permission check)
+Valid scope & permission + live role revoked
+    -> DENY (under contracts with live permission check)
 
-Đúng quyền + sai tenant
+Valid permission + wrong tenant
     -> DENY
 
-Đúng quyền + tài nguyên thuộc người khác và chính sách không cho phép
+Valid permission + resource owned by someone else & policy disallows
     -> DENY
 
-Đúng quyền + hóa đơn không ở trạng thái có thể duyệt
+Valid permission + invoice not in approvable state
     -> DENY
 
-Token sai issuer, audience, mục đích hoặc đã hết hạn
-    -> từ chối token trước khi đánh giá claims phân quyền
+Wrong issuer, audience, purpose, or expired token
+    -> reject token before evaluating authorization claims
 ~~~
 
-### 15.3. Kiểm thử thay đổi và tương tác giữa dịch vụ
+### 15.3. Change and Cross-Service Interaction Tests
 
-Kiểm thử thêm các trường hợp: token v1 trên API v2, hai issuer cùng tên role khác nghĩa, token được cấp cho API A gửi sang API B, token của tài khoản dịch vụ gọi endpoint chỉ dành cho người dùng, quyền đổi giữa lúc phát hành và lúc gọi API, cũng như thay đổi trạng thái tài nguyên trước khi thao tác ghi.
+Also test: v1 tokens against v2 APIs, two issuers with identical role names meaning different things, tokens issued for API A sent to API B, service-account tokens calling user-only endpoints, permissions changing between issuance and API call, and resource state changing right before a write operation.
 
-Đối với endpoint cập nhật dữ liệu, nên kiểm thử quyền **tại thời điểm thao tác thực sự được thực thi**, tránh tình huống kiểm tra quyền từ bản ghi cũ rồi dữ liệu/chính sách thay đổi trước khi ghi. Tùy mức độ nhạy cảm, có thể cần giao dịch, điều kiện cập nhật, khóa dữ liệu hoặc cơ chế kiểm tra lại phù hợp.
+For data-mutating endpoints, test authorization **at the time the operation is actually executed** to avoid checking permissions against stale records before data or policy changes prior to commit. Depending on sensitivity, transactions, conditional updates, locks, or appropriate re-verification mechanisms may be required.
 
-## 16. Checklist thiết kế cho đội phát hành token và đội xây dựng API
+## 16. Design Checklist for Token Issuers and API Teams
 
-Trước khi đưa một contract vào sử dụng, các bên cần thống nhất:
+Before putting a contract into production, all parties should agree on:
 
-1. **Mục đích token:** token là access token dành cho API nào; issuer, audience, profile và thuật toán được chấp nhận là gì?
-2. **Định danh chủ thể:** ánh xạ **(iss, sub)** vào user/service nào; có cần phân biệt client và người dùng không?
-3. **Scope:** danh mục, cách đặt tên, kiểu dữ liệu, cú pháp, ánh xạ sang hành động và quyền cấp tối đa.
-4. **Role:** ai quản lý role, role gắn với tenant hay phạm vi nào, bảng role → permission được kiểm soát ở đâu?
-5. **Permission:** tên thao tác, nguồn tính quyền, thời điểm tính, vai trò của claim permission nếu nó được phát hành.
-6. **Nguồn sự thật:** claim nào là giới hạn tại thời điểm phát hành; quyền hiện hành cần lấy từ nguồn nào?
-7. **Chính sách tài nguyên:** kiểm tra tenant, ownership, trạng thái, điều kiện theo thuộc tính và chính sách tách nhiệm vụ ra sao?
-8. **Xử lý bất thường:** làm gì khi claim thiếu/sai kiểu, quyền xung đột, version không hỗ trợ, dữ liệu quyền tạm không khả dụng?
-9. **Vòng đời:** thời hạn token, thu hồi, cache, phiên bản contract và lộ trình thay đổi quyền?
-10. **Giám sát:** ghi audit gồm chủ thể, hành động, tài nguyên, kết quả và lý do ở mức cần thiết; tránh ghi nguyên access token hoặc dữ liệu nhạy cảm.
+1. **Token purpose:** which API is the token an access token for; what are the accepted issuer, audience, profile, and algorithms?
+2. **Principal identity:** how does **(iss, sub)** map to a user or service; must client and user be distinguished?
+3. **Scope:** catalog, naming, data type, syntax, action mappings, and maximum grantable privileges.
+4. **Role:** who manages roles, whether roles bind to tenants or other scopes, and where the role → permission table is controlled.
+5. **Permission:** operation names, computation source, computation time, and the role of the permission claim if issued.
+6. **Source of truth:** which claims are issuance-time ceilings; which sources supply live privileges?
+7. **Resource policy:** how are tenant, ownership, state, attribute conditions, and separation-of-duties rules checked?
+8. **Anomaly handling:** what happens on missing/mistyped claims, conflicting privileges, unsupported versions, or unavailable authorization data?
+9. **Lifecycle:** token TTL, revocation, caching, contract versioning, and permission migration path?
+10. **Monitoring:** audit logging covering principal, action, resource, outcome, and necessary reason without logging raw access tokens or sensitive data.
 
-## 17. Tổng kết
+## 17. Summary
 
-**Scope**, **role** và **permission** có quan hệ nhưng giữ vai trò khác nhau:
+**Scope**, **role**, and **permission** are related but play distinct roles:
 
-- **Scope** là giới hạn khả năng mà **access token** được cấp để yêu cầu.
-- **Role** nhóm trách nhiệm của **chủ thể** trong một phạm vi quản lý như tổ chức hoặc nghiệp vụ.
-- **Permission** mô tả những **thao tác** ứng dụng cho phép và có thể được gán trực tiếp, suy ra từ role hoặc xác định bằng chính sách.
+- **Scope** bounds the capabilities an **access token** is authorized to request.
+- **Role** groups responsibilities of a **principal** within a management boundary such as an organization or business domain.
+- **Permission** describes the **operations** allowed by the application and may be assigned directly, derived from roles, or determined by policy.
 
-JWT chỉ là phương tiện mang những claims đã được xác minh theo một **hợp đồng**. Muốn phân quyền đúng, hệ thống phải quy định tên và kiểu claim, nguồn quyền, ánh xạ rõ ràng, audience, ngữ cảnh tenant, phiên bản, kiểm tra quyền hiện hành khi cần và điều kiện trên từng tài nguyên. Một access token có cả scope, role và permission vẫn **không tự tạo ra quyết định ALLOW** nếu chính sách tài nguyên chưa cho phép.
+A JWT is merely a vehicle carrying verified claims under a **contract**. To authorize properly, the system must define claim names and types, privilege sources, explicit mappings, audience, tenant context, versioning, live permission checks where needed, and per-resource constraints. An access token carrying scope, roles, and permissions still **does not produce an ALLOW decision** if the resource policy does not permit it.
 
-**Tài liệu tham khảo kỹ thuật:** RFC 7519 (JSON Web Token); RFC 8725 (JWT Best Current Practices); RFC 6749 (OAuth 2.0 Authorization Framework, bao gồm khái niệm scope); RFC 6750 (Bearer Token Usage); RFC 9068 (JWT Profile for OAuth 2.0 Access Tokens). Các chuẩn mô tả token và giao thức; **hợp đồng quyền nghiệp vụ của từng ứng dụng vẫn phải được thiết kế và tài liệu hóa riêng**.
+**Technical references:** RFC 7519 (JSON Web Token); RFC 8725 (JWT Best Current Practices); RFC 6749 (OAuth 2.0 Authorization Framework, including the scope concept); RFC 6750 (Bearer Token Usage); RFC 9068 (JWT Profile for OAuth 2.0 Access Tokens). Standards specify tokens and protocols; **each application's business authorization contract must still be designed and documented separately**.

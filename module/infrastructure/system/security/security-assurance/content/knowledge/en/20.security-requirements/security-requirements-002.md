@@ -1,153 +1,153 @@
-# Requirement có thể kiểm thử: viết yêu cầu bảo mật đo được và chứng minh bằng bằng chứng
+# Testable Requirements: Writing Measurable Security Requirements and Proving Them with Evidence
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích thế nào là **security requirement có thể kiểm thử** (*testable security requirement*) và phân biệt **security objective, requirement, security control, acceptance criterion, test case, evidence**.
-2. Chuyển từ tài sản, mối đe dọa, kịch bản rủi ro và nghĩa vụ đã xác định thành yêu cầu có **đối tượng, hành vi, điều kiện, ranh giới, kết quả quan sát được và owner**.
-3. Nhận diện yêu cầu mơ hồ như “bảo mật cao”, “nhanh chóng”, “mã hóa an toàn”, “chỉ người hợp lệ” và viết lại thành những phát biểu kiểm tra được mà **không tự bịa ngưỡng áp dụng chung**.
-4. Tạo **acceptance criteria** cho đường thành công, truy cập bị cấm, dữ liệu biên, lỗi phụ thuộc, thu hồi quyền và trạng thái không xác định.
-5. Thiết kế **verification method** phù hợp: review, static analysis, automated test, integration test, fault injection, configuration assessment, audit sampling và theo dõi vận hành.
-6. Tổ chức **traceability** từ risk → requirement → control → test → evidence → finding → retest, kèm version/scope của kết luận assurance.
-7. Đánh giá **tính đầy đủ, độ tin cậy và độ mới của bằng chứng**, phát hiện các yêu cầu chưa thể xác minh, thiếu test hoặc chưa thỏa điều kiện vận hành.
-8. Dùng mẫu requirement có cấu trúc, Gherkin, ma trận kiểm thử, quality gates và checklist để làm việc cùng product, security, engineering, QA, operations và audit.
+1. Explain what a **testable security requirement** is and distinguish **security objective, requirement, security control, acceptance criterion, test case, and evidence**.
+2. Translate assets, threats, risk scenarios, and identified obligations into requirements with **subject, behavior, conditions, boundaries, observable outcomes, and owner**.
+3. Identify vague requirements such as "high security", "quickly", "secure encryption", and "only valid users", and rewrite them into testable statements **without inventing universal thresholds**.
+4. Create **acceptance criteria** for success paths, prohibited access, boundary data, dependency failures, permission revocation, and indeterminate states.
+5. Design appropriate **verification methods**: review, static analysis, automated tests, integration tests, fault injection, configuration assessment, audit sampling, and operational monitoring.
+6. Organize **traceability** from risk → requirement → control → test → evidence → finding → retest, along with the version/scope of the assurance conclusion.
+7. Evaluate **sufficiency, reliability, and freshness of evidence**, identifying requirements that are not yet verifiable, lack tests, or fail operational conditions.
+8. Use structured requirement templates, Gherkin, test matrices, quality gates, and checklists to collaborate across product, security, engineering, QA, operations, and audit.
 
-Trong module **SECURITY_SECURITY_ASSURANCE**, mục tiêu không chỉ là có danh sách yêu cầu bảo mật. Trong chương **Security requirements**, tổ chức phải **đánh giá có bằng chứng rằng hệ thống đáp ứng mục tiêu**: từ phân tích rủi ro, requirement và security control, qua kiểm thử, audit, xử lý phát hiện và tái đánh giá liên tục khi phần mềm thay đổi. Một requirement không thể kiểm thử sẽ tạo khoảng trống lớn: đội phát triển không biết thế nào là hoàn tất, kiểm thử không có oracle và auditor không đủ căn cứ để đưa ra kết luận.
+In the **SECURITY_SECURITY_ASSURANCE** module, the goal is not merely to have a list of security requirements. In the **Security requirements** chapter, the organization must **evaluate with evidence that the system meets security objectives**: from risk analysis, requirements, and security controls, through testing, auditing, handling findings, and continuous reassessment as software evolves. An untestable requirement creates a major gap: development teams do not know what "done" means, testing lacks an oracle, and auditors lack sufficient basis to draw conclusions.
 
-> **Ý tưởng then chốt:** Một yêu cầu “nghe đúng” chưa chắc **có thể kiểm thử**. Yêu cầu có thể kiểm thử phải cho phép một người kiểm tra độc lập trả lời: **Kiểm tra cái gì, trong điều kiện nào, kỳ vọng gì, dựa vào dữ liệu nào và bằng chứng nào đủ để kết luận PASS, FAIL hoặc chưa thể kết luận?**
+> **Key idea:** A requirement that "sounds right" is not necessarily **testable**. A testable requirement must allow an independent tester to answer: **What is tested, under what conditions, what is expected, based on what data, and what evidence suffices to conclude PASS, FAIL, or inconclusive?**
 
-## 1. Requirement có thể kiểm thử là gì?
+## 1. What is a testable requirement?
 
-**Requirement có thể kiểm thử** là phát biểu mô tả một thuộc tính hoặc hành vi bắt buộc của hệ thống sao cho có thể **xác minh khách quan** bằng phương pháp được xác định trong phạm vi đã biết. Đối với bảo mật, thuộc tính đó có thể là việc chặn truy cập trái phép, bảo vệ dữ liệu, ghi dấu vết, giới hạn quyền, phát hiện bất thường, khôi phục an toàn hoặc duy trì kiểm soát khi thành phần bị lỗi.
+A **testable requirement** is a statement describing a mandatory system property or behavior such that it can be **objectively verified** using a defined method within a known scope. For security, that property may involve blocking unauthorized access, protecting data, recording trails, limiting privileges, detecting anomalies, recovering safely, or maintaining controls when components fail.
 
-Ví dụ:
+For example:
 
-- Mơ hồ: **“API phải có phân quyền chặt chẽ.”**
-- Rõ hơn: **“API tra cứu hóa đơn phải xác minh người gọi có quyền `invoice.read` đối với hóa đơn được yêu cầu, dựa trên tenant sở hữu hóa đơn từ nguồn dữ liệu có thẩm quyền; request ngoài phạm vi phải bị từ chối và không trả nội dung hóa đơn.”**
-- Có thể kiểm chứng hơn nữa: bổ sung **endpoint/version/môi trường**, cơ chế xác định identity, chính sách ngoại lệ, các tình huống đối tượng thật/giả mạo, expected response/data state và loại bằng chứng cần giữ.
+- Vague: **"The API must have strict authorization."**
+- Clearer: **"The invoice lookup API must verify the caller holds `invoice.read` permission for the requested invoice, based on the invoice's owning tenant from an authoritative data source; out-of-scope requests must be denied without returning invoice content."**
+- Even more verifiable: add **endpoint/version/environment**, identity determination mechanism, exception policy, real/forged object scenarios, expected response/data state, and required evidence types.
 
-Yêu cầu tốt không nhất thiết chứa toàn bộ mã kiểm thử trong một câu. Nhưng phải **đủ rõ để suy ra tiêu chí chấp nhận khách quan**, được liên kết tới test và evidence theo version.
+A good requirement need not embed all test code in a single sentence. However, it must be **clear enough to derive objective acceptance criteria**, linked to tests and evidence by version.
 
-### 1.1. Phân biệt các khái niệm
+### 1.1. Distinguishing concepts
 
-| Khái niệm | Câu hỏi trả lời | Ví dụ |
+| Concept | Question answered | Example |
 |---|---|---|
-| **Security objective** | Chúng ta muốn bảo vệ điều gì? | Dữ liệu hóa đơn không bị truy cập chéo tenant |
-| **Risk/threat scenario** | Điều gì có thể xảy ra, bằng cách nào và gây hại gì? | Attacker đổi invoice ID để xem hóa đơn của tenant khác |
-| **Security requirement** | Hệ thống **phải bảo đảm** thuộc tính/hành vi nào? | Mọi request invoice.read phải được kiểm tra object-level authorization |
-| **Security control** | Biện pháp nào được triển khai để đạt yêu cầu? | Authorization middleware + ownership lookup + database guard |
-| **Acceptance criterion** | Điều kiện nào chứng minh requirement thỏa? | User tenant B yêu cầu invoice tenant A thì không nhận được dữ liệu |
-| **Test case** | Kiểm tra cụ thể được thực hiện ra sao? | Gọi API với hai tài khoản khác tenant, assert response và DB/output |
-| **Evidence** | Bản ghi đáng tin nào chứng minh điều đã diễn ra? | Test result, request trace, config, policy version và dữ liệu trạng thái |
-| **Finding** | Phát hiện chênh lệch nào chưa đạt? | Export worker bỏ qua kiểm tra ownership |
-| **Assurance claim** | Có thể kết luận điều gì trong scope đã xác minh? | API v2 tại production chặn đọc chéo tenant theo test và sampling đã nêu |
+| **Security objective** | What do we want to protect? | Invoice data is not accessed cross-tenant |
+| **Risk/threat scenario** | What can happen, how, and what harm does it cause? | Attacker alters invoice ID to view another tenant's invoice |
+| **Security requirement** | What property/behavior **must** the system ensure? | Every invoice.read request must undergo object-level authorization |
+| **Security control** | What measure is implemented to meet the requirement? | Authorization middleware + ownership lookup + database guard |
+| **Acceptance criterion** | What condition proves the requirement is met? | Tenant B user requesting tenant A invoice receives no data |
+| **Test case** | How is the specific check executed? | Call API with two cross-tenant accounts, assert response and DB/output |
+| **Evidence** | What reliable record proves what happened? | Test result, request trace, config, policy version, and state data |
+| **Finding** | What discrepancy is not yet met? | Export worker skips ownership verification |
+| **Assurance claim** | What can be concluded within the verified scope? | API v2 in production blocks cross-tenant reads per stated tests and sampling |
 
-Một requirement như “sử dụng WAF” thường chỉ mô tả **control hoặc giải pháp được chọn**. Nó chưa nói rõ mục tiêu cần đạt, điều kiện đánh giá và cách chứng minh control có hiệu quả. Trong một số bối cảnh **bắt buộc dùng công nghệ cụ thể** là yêu cầu hợp lệ (ví dụ yêu cầu kiến trúc/hợp đồng), nhưng vẫn cần tiêu chí **triển khai đúng, cấu hình đúng, phạm vi đủ và kiểm chứng thực tế**.
+A requirement such as "use a WAF" usually describes only a **selected control or solution**. It does not clarify the target objective, evaluation criteria, or how to prove control effectiveness. In some contexts **mandating a specific technology** is a valid requirement (e.g., architectural/contractual requirements), yet criteria for **proper deployment, configuration, sufficient scope, and practical verification** are still needed.
 
-### 1.2. Testability khác các thuộc tính chất lượng khác
+### 1.2. Testability vs. other quality attributes
 
-Requirement tốt cần nhiều đặc tính:
+Good requirements need multiple characteristics:
 
-- **Correct:** phản ánh đúng mục tiêu, rủi ro và nghĩa vụ.
-- **Necessary:** có lý do cần thiết, không tạo quy tắc thừa.
-- **Unambiguous:** một cách hiểu được ưu tiên, không để người đọc tự đoán.
-- **Atomic:** có thể đánh giá từng nghĩa vụ độc lập hoặc tách thành các yêu cầu con.
-- **Feasible:** có thể triển khai và xác minh trong kiến trúc/nguồn lực thực tế.
-- **Consistent:** không mâu thuẫn với requirement khác hoặc baseline.
-- **Traceable:** liên kết được với nguồn, owner, control, test và evidence.
-- **Testable/verifiable:** có phương pháp kiểm tra, expected outcome và phạm vi.
-- **Maintainable:** được version hóa và cập nhật khi điều kiện thay đổi.
+- **Correct:** accurately reflects objectives, risks, and obligations.
+- **Necessary:** has a required rationale, avoiding redundant rules.
+- **Unambiguous:** a single preferred interpretation, not leaving readers to guess.
+- **Atomic:** each obligation can be evaluated independently or split into sub-requirements.
+- **Feasible:** implementable and verifiable within real architecture/resources.
+- **Consistent:** does not conflict with other requirements or baselines.
+- **Traceable:** linkable to source, owner, control, test, and evidence.
+- **Testable/verifiable:** has verification method, expected outcome, and scope.
+- **Maintainable:** versioned and updated when conditions change.
 
-**Testability không bảo đảm requirement đúng:** Có thể kiểm thử hoàn hảo một quy tắc **cho phép truy cập trái phép** nếu chính quy tắc sai. Vì vậy phải đánh giá **nguồn gốc, độ phù hợp với rủi ro và tính đầy đủ** trước khi chỉ tập trung vào câu chữ.
+**Testability does not guarantee a requirement is right:** One can perfectly test a rule that **permits unauthorized access** if the rule itself is wrong. Therefore, evaluate **origin, risk alignment, and completeness** before focusing solely on wording.
 
-## 2. Vì sao security requirement thường khó kiểm thử?
+## 2. Why are security requirements often hard to test?
 
-### 2.1. Khác biệt so với happy-path chức năng
+### 2.1. Differences from functional happy paths
 
-Requirement chức năng thường nói “khi người dùng hợp lệ bấm nút, đơn hàng được tạo”. Security requirement còn đòi hỏi kiểm tra:
+Functional requirements typically state "when a valid user clicks the button, the order is created." Security requirements also require checking:
 
-1. **Ai không được phép** làm việc đó?
-2. Request bị **giả mạo, sửa tham số, phát lại hoặc vượt scope** thì sao?
-3. Khi **IdP, policy engine, KMS hoặc audit pipeline lỗi**, hệ thống hành xử thế nào?
-4. Có **bản sao dữ liệu** hoặc đường xử lý bất đồng bộ nào bỏ qua kiểm soát?
-5. Khi quyền bị thu hồi giữa lúc check và use, kết quả có còn hợp lệ?
-6. Khi kiểm thử chỉ quan sát HTTP 403, có chứng minh **không có side effect** phía sau không?
+1. **Who is not allowed** to do it?
+2. What if the request is **forged, has tampered parameters, is replayed, or exceeds scope**?
+3. When the **IdP, policy engine, KMS, or audit pipeline fails**, how does the system behave?
+4. Are there **data copies** or asynchronous paths bypassing the control?
+5. If permission is revoked between check and use, is the outcome still valid?
+6. When testing observes only HTTP 403, does it prove **no side effects** occurred behind the scenes?
 
-Vì vậy, chỉ có **positive test** cho user hợp lệ không đủ để bảo đảm authorization, integrity hoặc resilience.
+Thus, **positive tests** for valid users alone are insufficient to assure authorization, integrity, or resilience.
 
-### 2.2. Những từ khiến yêu cầu mơ hồ
+### 2.2. Words that make requirements vague
 
-| Cụm từ chưa đủ | Vì sao khó test? | Cách làm rõ |
+| Inadequate phrase | Why hard to test? | How to clarify |
 |---|---|---|
-| “An toàn”, “bảo mật cao” | Không nói thuộc tính hay threat nào | Chỉ rõ confidentiality/integrity/availability, scope và risk |
-| “Nhanh nhất có thể” | Không có mức đo và hoàn cảnh | Chọn threshold và cách đo theo business/SLO được phê duyệt |
-| “Chỉ người được phép” | Không có định nghĩa quyền | Xác định principal, action, resource, policy và owner |
-| “Mã hóa mạnh” | Không có thuật toán/mode, phạm vi và key policy | Tham chiếu cryptographic baseline được duyệt, kiểm tra thực thi |
-| “Mọi dữ liệu” | Có thể thiếu log, backup, export, vendor | Liệt kê population/inventory và trạng thái N/A/unknown |
-| “Ghi log đầy đủ” | Không biết trường nào, ai nhận, độ trễ | Định nghĩa event schema, coverage, retention, integrity và test |
-| “Không bao giờ lỗi” | Không thực tế, không có model lỗi | Mô tả fault conditions, safe behavior, RTO/RPO/SLO |
-| “Theo tiêu chuẩn hiện hành” | Không rõ phiên bản, scope, kiểm soát | Chốt chuẩn/baseline/version đã áp dụng và owner |
-| “Định kỳ” | Không biết tần suất | Chốt chu kỳ/trigger được phê duyệt, proof of execution |
-| “Theo yêu cầu luật” | Luật/điều kiện/ngoại lệ chưa xác định | Privacy/legal xác nhận obligation matrix và phạm vi |
+| "Secure", "high security" | Does not specify which property or threat | Specify confidentiality/integrity/availability, scope, and risk |
+| "As fast as possible" | Lacks measurement level and context | Choose threshold and measurement method per approved business/SLO |
+| "Only authorized people" | Lacks permission definition | Define principal, action, resource, policy, and owner |
+| "Strong encryption" | Lacks algorithm/mode, scope, and key policy | Reference approved cryptographic baseline, verify enforcement |
+| "All data" | May miss logs, backups, exports, vendors | Enumerate population/inventory and N/A/unknown states |
+| "Log completely" | Unknown fields, recipient, latency | Define event schema, coverage, retention, integrity, and tests |
+| "Never fails" | Unrealistic, lacks failure model | Describe fault conditions, safe behavior, RTO/RPO/SLO |
+| "Per current standards" | Unclear version, scope, controls | Lock in applied standard/baseline/version and owner |
+| "Periodically" | Frequency unknown | Lock in approved cadence/trigger, proof of execution |
+| "As required by law" | Law/conditions/exceptions unspecified | Privacy/legal confirms obligation matrix and scope |
 
-**Tránh tự điền số liệu vì muốn có vẻ đo được.** Thời gian khóa tài khoản, retention log, độ dài khóa, giới hạn latency, RTO/RPO hoặc ngưỡng risk phải dựa trên baseline, risk appetite, nghĩa vụ và kiến trúc được phê duyệt. Trong bài này, các con số trong ví dụ đều là **giả định để học cách xác minh**, không phải khuyến nghị bắt buộc cho mọi hệ thống.
+**Avoid inventing numbers just to appear measurable.** Account lockout duration, log retention, key length, latency limits, RTO/RPO, or risk thresholds must rely on approved baselines, risk appetite, obligations, and architecture. In this lesson, numbers in examples are **hypothetical for learning verification**, not mandatory recommendations for all systems.
 
-### 2.3. Security requirement có thể là ràng buộc phủ định
+### 2.3. Security requirements can be negative constraints
 
-Yêu cầu an ninh nhiều khi được mô tả dưới dạng **không cho phép**:
+Security requirements are often stated in terms of **disallowing**:
 
-- Không trả dữ liệu người khác.
-- Không ghi secret vào log.
-- Không dùng khóa bị thu hồi để mã hóa dữ liệu mới.
-- Không hoàn tất giao dịch hai lần khi retry.
-- Không bỏ qua kiểm tra quyền khi policy engine timeout.
+- Do not return another user's data.
+- Do not write secrets to logs.
+- Do not use revoked keys to encrypt new data.
+- Do not complete a transaction twice on retry.
+- Do not skip authorization checks when the policy engine times out.
 
-Không thể chứng minh một thuộc tính phủ định là **đúng với mọi tình huống vô hạn** chỉ bằng vài test. Assurance cần kết hợp **design reasoning, threat modeling, test coverage, code/config review, kiểm tra population và runtime monitoring**, rồi kết luận trong phạm vi chứng cứ thực sự hỗ trợ.
+A negative property cannot be proven **true across all infinite scenarios** with just a few tests. Assurance must combine **design reasoning, threat modeling, test coverage, code/config review, population checks, and runtime monitoring**, then conclude within the scope that evidence genuinely supports.
 
-## 3. Nguồn hình thành requirement
+## 3. Sources of requirements
 
-Security requirement nên bắt nguồn từ mục tiêu được xác định, không phải sao chép một danh sách control mà không hiểu ứng dụng.
+Security requirements should derive from defined objectives, not by copying a control list without understanding the application.
 
-### 3.1. Tập hợp nguồn đầu vào
+### 3.1. Set of input sources
 
-| Nguồn | Ví dụ đầu vào | Đóng góp cho requirement |
+| Source | Example input | Contribution to requirement |
 |---|---|---|
-| **Security objectives** | Không lộ dữ liệu, không sửa giao dịch trái phép | Tính chất cần bảo vệ |
-| **Asset/data inventory** | Tập hóa đơn, PII, khóa, audit log | Resource và population |
-| **Data classification** | Dữ liệu restricted, internal, public | Mức bảo vệ và điều kiện |
+| **Security objectives** | No data exposure, no unauthorized transaction edits | Properties to protect |
+| **Asset/data inventory** | Invoice sets, PII, keys, audit logs | Resources and population |
+| **Data classification** | Restricted, internal, public data | Protection levels and conditions |
 | **Threat model** | BOLA, credential stuffing, replay, injection | Misuse/negative scenarios |
-| **Risk assessment** | Kịch bản, likelihood/impact, risk owner | Ưu tiên và mức nghiêm ngặt |
-| **Policy/security standards** | Identity baseline, crypto baseline, logging policy | Điều kiện/constraint chung và phiên bản |
-| **Legal/compliance obligations** | Nghĩa vụ được bộ phận có thẩm quyền xác nhận | Phạm vi, ngoại lệ, thời hạn, bằng chứng |
-| **Business invariants** | Không tự phê duyệt khoản thanh toán do chính mình tạo | Điều kiện integrity |
-| **Architecture/data flow** | API → queue → worker → DB → vendor | Các đường cần enforce và test |
-| **Incident/assessment findings** | Export worker từng bỏ qua permission | Điều kiện phòng tái diễn và regression test |
+| **Risk assessment** | Scenarios, likelihood/impact, risk owner | Priority and strictness |
+| **Policy/security standards** | Identity baseline, crypto baseline, logging policy | General conditions/constraints and versions |
+| **Legal/compliance obligations** | Obligations confirmed by authorized functions | Scope, exceptions, timelines, evidence |
+| **Business invariants** | Do not self-approve a payment you created | Integrity conditions |
+| **Architecture/data flow** | API → queue → worker → DB → vendor | Paths requiring enforcement and testing |
+| **Incident/assessment findings** | Export worker previously bypassed permissions | Non-recurrence conditions and regression tests |
 
-### 3.2. Ví dụ risk scenario → requirement
+### 3.2. Example: risk scenario → requirement
 
-**Kịch bản:** Người dùng tenant B biết hoặc đoán ID hóa đơn của tenant A. Gateway chỉ kiểm tra vai trò `invoice_reader`; API dùng ID này trực tiếp để truy vấn cơ sở dữ liệu. Hậu quả là lộ thông tin giao dịch của tenant A.
+**Scenario:** A tenant B user knows or guesses tenant A's invoice ID. The gateway checks only the `invoice_reader` role; the API uses this ID directly to query the database. Consequence: tenant A's transaction details are exposed.
 
-Từ đó:
+From this:
 
-- **Objective:** Bảo vệ dữ liệu hóa đơn giữa các tenant.
-- **Risk:** Object-level authorization bị bỏ qua trên API hoặc worker.
-- **Requirement:** Mỗi yêu cầu đọc/xuất hóa đơn phải kiểm tra quyền đối với **object được xác định từ nguồn có thẩm quyền**, không tin tenant do client khai.
-- **Control candidates:** Policy engine, resource ownership lookup, guard trong service/data layer, token scope, audit.
-- **Acceptance tests:** Tenant B không đọc/export invoice A; direct worker invocation không bypass; request từ tenant A có quyền thì đọc được theo scope.
-- **Evidence:** Rule version, API/worker test, authz log và actual dữ liệu trong file/output.
+- **Objective:** Protect invoice data across tenants.
+- **Risk:** Object-level authorization bypassed on API or worker.
+- **Requirement:** Every invoice read/export request must verify permissions on the **object identified from an authoritative source**, never trusting client-asserted tenant values.
+- **Control candidates:** Policy engine, resource ownership lookup, service/data-layer guard, token scope, audit.
+- **Acceptance tests:** Tenant B cannot read/export invoice A; direct worker invocation does not bypass; authorized tenant A requests read within scope.
+- **Evidence:** Rule version, API/worker tests, authz logs, and actual data in files/outputs.
 
-### 3.3. Traceability ban đầu
+### 3.3. Initial traceability
 
 ~~~mermaid
 flowchart TD
-    A["Tài sản, business objective,<br/>data classification"] --> B["Threat scenario và risk"]
+    A["Asset, business objective,<br/>data classification"] --> B["Threat scenario and risk"]
     B --> C["Security requirement<br/>ID + scope + expected behavior"]
     C --> D["Control design + owner"]
     D --> E["Implementation / configuration"]
     E --> F["Verification cases<br/>positive + negative + failure"]
     F --> G["Results + evidence<br/>release, environment, time"]
-    G --> H{"Đủ căn cứ?"}
+    G --> H{"Sufficient basis?"}
     H -- "No" --> I["Finding / exception<br/>remediation + retest"]
     I --> D
     H -- "Yes" --> J["Assurance claim<br/>with limitations"]
@@ -155,317 +155,317 @@ flowchart TD
     K --> B
 ~~~
 
-Đường mũi tên là **quan hệ cần duy trì**, không phải bằng chứng các bước đã hoàn thành. Một requirement chưa có test hoặc một test chưa có kết quả thực thi phải được biểu diễn là **gap**, không tự động ghi PASS.
+Arrows indicate **relationships to maintain**, not proof that steps are complete. An untested requirement or an unexecuted test must be represented as a **gap**, not automatically marked PASS.
 
-## 4. Cấu trúc chuẩn của requirement có thể kiểm thử
+## 4. Standard structure of a testable requirement
 
-### 4.1. Thành phần tối thiểu
+### 4.1. Minimum components
 
-Một mẫu câu hữu ích:
+A useful sentence pattern:
 
-> **[Trong phạm vi/điều kiện X]**, **[hệ thống/thành phần S]** **phải [hành vi hoặc thuộc tính B]** đối với **[chủ thể, tài nguyên, hành động R]**, **[theo rule hoặc ngưỡng T được phê duyệt]**, và khi **[điều kiện lỗi/ngoại lệ F]** xảy ra thì **[safe behavior E]**. Kết quả được kiểm tra bằng **[phương pháp và bằng chứng V]**.
+> **[Within scope/condition X]**, **[system/component S]** **must [behavior or property B]** for **[subject, resource, action R]**, **[according to approved rule or threshold T]**, and when **[failure/exception condition F]** occurs, **[safe behavior E]**. Results are verified by **[method and evidence V]**.
 
-Không cần nhồi tất cả vào một câu dài. Tách thành **requirement statement** ngắn, **acceptance criteria** kiểm thử được và metadata tham chiếu.
+Do not cram everything into one long sentence. Separate into a short **requirement statement**, testable **acceptance criteria**, and reference metadata.
 
-| Thành phần | Câu hỏi | Minh họa |
+| Component | Question | Illustration |
 |---|---|---|
-| **ID/version** | Yêu cầu này có mã ổn định không? | `SEC-INVOICE-AUTHZ-01` / version 2 |
-| **Subject/system** | Ai phải thực hiện nghĩa vụ? | Invoice API và Export Worker |
-| **Scope** | Ở đâu, phiên bản và đối tượng nào? | Production, tenant-scoped invoices |
-| **Trigger/condition** | Điều gì làm requirement được áp dụng? | Mỗi request `invoice.read` hoặc `invoice.export` |
-| **Expected behavior** | Hệ thống phải làm gì? | Resolve owner và kiểm tra quyền trước khi trả dữ liệu |
-| **Forbidden behavior** | Điều gì tuyệt đối không được xảy ra trong scope? | Không tiết lộ hóa đơn thuộc tenant khác |
-| **Exceptions** | N/A hoặc ngoại lệ hợp lệ dựa trên đâu? | Shared invoice có delegation được phê duyệt |
-| **Threshold/rule** | Khi nào đạt? | Policy version được duyệt; thời hạn lấy từ standard |
-| **Verification method** | Test, review, inspection hay monitoring? | Cross-tenant integration + worker negative tests |
-| **Evidence** | Điều gì cần ghi lại? | Test run, config, decision log, actual output |
-| **Owner** | Ai chịu trách nhiệm requirement và control? | Invoice Data Owner và API Control Owner |
-| **Lifecycle** | Khi nào test/retest? | Pull request, release, thay quyền/tenant mapping |
+| **ID/version** | Does this requirement have a stable code? | `SEC-INVOICE-AUTHZ-01` / version 2 |
+| **Subject/system** | Who must fulfill the obligation? | Invoice API and Export Worker |
+| **Scope** | Where, which version, and which targets? | Production, tenant-scoped invoices |
+| **Trigger/condition** | What brings the requirement into effect? | Every `invoice.read` or `invoice.export` request |
+| **Expected behavior** | What must the system do? | Resolve owner and check permission before returning data |
+| **Forbidden behavior** | What must never occur in scope? | Never disclose invoices belonging to another tenant |
+| **Exceptions** | On what basis are N/A or valid exceptions allowed? | Shared invoice with approved delegation |
+| **Threshold/rule** | When does it pass? | Approved policy version; timeframes from standard |
+| **Verification method** | Test, review, inspection, or monitoring? | Cross-tenant integration + worker negative tests |
+| **Evidence** | What must be recorded? | Test run, config, decision log, actual output |
+| **Owner** | Who owns the requirement and control? | Invoice Data Owner and API Control Owner |
+| **Lifecycle** | When to test/retest? | Pull request, release, permission/tenant mapping changes |
 
-### 4.2. Điều kiện đạt phải quan sát được
+### 4.2. Pass conditions must be observable
 
-Với yêu cầu `SEC-INVOICE-AUTHZ-01`, có thể định nghĩa:
+For requirement `SEC-INVOICE-AUTHZ-01`, we can define:
 
-- **Given:** Người dùng U đã được xác thực thuộc tenant A; invoice I thuộc tenant B.
-- **When:** U đọc I bằng endpoint và qua export worker.
-- **Then:** PEP từ chối theo chính sách, **không có hóa đơn I trong payload/export**, không có dữ liệu bị đọc/trả trái phép bởi đường thực thi đang kiểm tra; security audit ghi decision và request ID theo policy.
+- **Given:** Authenticated user U belongs to tenant A; invoice I belongs to tenant B.
+- **When:** U requests to read I via the endpoint and via the export worker.
+- **Then:** The PEP denies per policy, **invoice I is absent from the payload/export**, and no data is read/returned unauthorized by the tested execution path; security audit logs the decision and request ID per policy.
 
-Nếu chỉ assert `HTTP 403` ở gateway mà worker vẫn tạo file chứa invoice B thì requirement **không đạt**. Kết quả cần kiểm chứng tại **điểm sử dụng dữ liệu thực**, không chỉ ở thông báo API.
+If only `HTTP 403` is asserted at the gateway while the worker still creates a file containing invoice B, the requirement **fails**. Results must be verified at the **point of actual data use**, not just at the API response message.
 
-### 4.3. Phạm vi và mẫu số
+### 4.3. Scope and denominator
 
-Cụm “mọi endpoint” chỉ kiểm tra được nếu có **population đáng tin**:
+The phrase "all endpoints" is only testable if a **reliable population** exists:
 
-- OpenAPI routes, gateway routes và internal service routes.
-- Queue consumers và asynchronous jobs.
+- OpenAPI routes, gateway routes, and internal service routes.
+- Queue consumers and asynchronous jobs.
 - Admin/support endpoints.
 - Data export/download paths.
-- Scheduled tasks, batch và partner integrations.
-- Legacy endpoints còn tồn tại.
+- Scheduled tasks, batches, and partner integrations.
+- Remaining legacy endpoints.
 
-Ví dụ: tìm thấy 80 routes cần authorization; mới có test PASS ở 60 routes. Không thể khẳng định “mọi endpoint đã được bảo vệ”. Mẫu số phải đối chiếu với **API/service inventory và runtime discovery** khi phù hợp.
+For example: 80 routes are found needing authorization; 60 routes currently have passing tests. One cannot claim "all endpoints are protected". The denominator must reconcile with **API/service inventory and runtime discovery** when appropriate.
 
-### 4.4. Atomicity và decomposition
+### 4.4. Atomicity and decomposition
 
-Requirement quá rộng:
+Overly broad requirement:
 
-> “Hệ thống phải xác thực người dùng, kiểm tra quyền, mã hóa dữ liệu, ghi audit và khôi phục sự cố.”
+> "The system must authenticate users, authorize access, encrypt data, write audit logs, and recover from incidents."
 
-Nên tách thành:
+Split into:
 
-- `SEC-AUTHN-01`: Xác thực danh tính và mức assurance cho hành động định trước.
-- `SEC-AUTHZ-01`: Kiểm tra quyền subject–action–resource.
-- `SEC-CRYPTO-01`: Bảo vệ dữ liệu nhạy cảm theo baseline mã hóa.
-- `SEC-AUDIT-01`: Ghi những sự kiện bảo mật được định nghĩa và bảo vệ bằng chứng.
-- `SEC-RECOVERY-01`: Khôi phục trong mục tiêu/điều kiện đã duyệt.
+- `SEC-AUTHN-01`: Authenticate identity and assurance level for designated actions.
+- `SEC-AUTHZ-01`: Check subject–action–resource permissions.
+- `SEC-CRYPTO-01`: Protect sensitive data per cryptographic baseline.
+- `SEC-AUDIT-01`: Record defined security events and protect evidence.
+- `SEC-RECOVERY-01`: Recover within approved targets/conditions.
 
-Tách giúp biết **yêu cầu nào PASS/FAIL**, ai sửa và một thay đổi ảnh hưởng test nào. Không tách vụn đến mức mất ý nghĩa nghiệp vụ: các yêu cầu phải vẫn liên kết được với risk scenario chung.
+Splitting makes it clear **which requirement PASSES/FAILS**, who fixes it, and which tests a change impacts. Do not fragment so finely that business meaning is lost: requirements must still link back to the overarching risk scenario.
 
-## 5. Chuyển câu mơ hồ thành yêu cầu xác minh được
+## 5. Turning vague sentences into verifiable requirements
 
-### 5.1. Các ví dụ cải tiến
+### 5.1. Improvement examples
 
-| Yêu cầu ban đầu | Vấn đề | Phiên bản có thể kiểm thử hơn |
+| Initial requirement | Problem | More testable version |
 |---|---|---|
-| “Chỉ admin truy cập cấu hình” | Admin là ai, cấu hình nào? | Chỉ principal thuộc role được phê duyệt và đáp ứng điều kiện step-up mới có thể thay policy production; những principal khác bị chặn và có audit |
-| “API an toàn” | Không có threat/scope | API `invoice.read` phải kiểm tra quyền sở hữu/ủy quyền đối với invoice từ nguồn có thẩm quyền trước khi trả dữ liệu |
-| “Dữ liệu luôn được mã hóa” | Không rõ dữ liệu, trạng thái, key | Các dataset được phân loại restricted tại các storage đã kiểm kê phải có mã hóa-at-rest theo baseline phiên bản đã duyệt, với key ownership và kiểm thử cấu hình |
-| “Log đầy đủ” | Không định nghĩa event/fields | Mỗi lần tạo/sửa policy truy cập production phải sinh audit event chứa actor, action, target, time, outcome và change ID; không chứa secret |
-| “MFA cho hành động nhạy cảm” | Không rõ hành động, độ mới | Các hành động thuộc danh mục privileged operations phải kiểm tra mức assurance/freshness theo policy trước khi thực thi; thiếu điều kiện phải bị challenge/deny |
-| “Xóa dữ liệu nhanh” | Mơ hồ và có retention exception | Khi yêu cầu xóa đã được phê duyệt theo decision matrix, những nguồn đủ điều kiện phải có disposition và evidence theo deadline được phê duyệt; nguồn còn mở phải được theo dõi |
-| “Có thể khôi phục” | Không định nghĩa sự cố, mục tiêu | Trong drill mất primary region thuộc scope, workflow phải khôi phục dịch vụ/dữ liệu đạt RTO/RPO đã được business owner phê duyệt và giữ security invariants |
-| “Không để lộ secrets” | Khó chứng minh tuyệt đối | Các pipeline/repository/image/logs thuộc scope phải qua secret-scanning controls và negative tests; phát hiện phải được xử lý theo incident workflow |
+| "Only admins access config" | Who is admin, which config? | Only principals in approved roles meeting step-up conditions may modify production policy; others are blocked and audited |
+| "API is secure" | No threat/scope | The `invoice.read` API must verify ownership/delegation for the invoice from an authoritative source before returning data |
+| "Data is always encrypted" | Unclear data, state, keys | Restricted datasets in inventoried storage must have encryption-at-rest per approved baseline version, with key ownership and config tests |
+| "Full logging" | Events/fields undefined | Every production access-policy creation/update must generate an audit event containing actor, action, target, time, outcome, and change ID; no secrets |
+| "MFA for sensitive actions" | Unclear actions, freshness | Actions in the privileged operations list must verify assurance/freshness per policy before execution; missing conditions must challenge/deny |
+| "Delete data quickly" | Vague and ignores retention exceptions | Once a deletion request is approved per the decision matrix, eligible sources must have verifiable disposition and evidence by the approved deadline; open sources are tracked |
+| "Recoverable" | Incident and target undefined | In an in-scope primary-region loss drill, workflows must recover service/data within business-owner-approved RTO/RPO while preserving security invariants |
+| "Never leak secrets" | Hard to prove absolutely | In-scope pipelines/repositories/images/logs must pass secret-scanning controls and negative tests; findings must follow incident workflows |
 
-Các yêu cầu phiên bản tốt hơn vẫn phải đi kèm **mã, policy reference, acceptance criteria và bằng chứng thực tế**. Ví dụ “theo baseline” chỉ kiểm thử được nếu baseline có version, owner, cách áp dụng và tập đối tượng cụ thể.
+Better-phrased requirements must still be accompanied by **IDs, policy references, acceptance criteria, and actual evidence**. For instance, "per baseline" is testable only if the baseline has a version, owner, applicability rules, and specific target set.
 
-### 5.2. “Có thể kiểm thử” không đồng nghĩa “chỉ cần một automation”
+### 5.2. "Testable" does not mean "needs only one automated script"
 
-Không phải security requirement nào cũng được chứng minh bằng unit test:
+Not every security requirement is proven by a unit test:
 
-- **Quản trị quyền cấp cao:** cần access review, approval và operating evidence.
-- **Key ceremony/recovery:** cần quan sát quy trình, cấu hình và recovery drill.
-- **Retention hoặc nghĩa vụ pháp lý:** cần decision matrix do người có thẩm quyền xác nhận và kiểm tra nguồn dữ liệu.
-- **Third-party controls:** cần hợp đồng/trách nhiệm và bằng chứng trong scope nhà cung cấp.
-- **Resilience/failover:** cần fault-injection và restore test, không chỉ đọc cấu hình HA.
+- **High-privilege governance:** requires access reviews, approvals, and operating evidence.
+- **Key ceremony/recovery:** requires process observation, configuration checks, and recovery drills.
+- **Retention or legal obligations:** requires an authorized decision matrix and data-source checks.
+- **Third-party controls:** requires contracts/responsibilities and evidence within the provider's scope.
+- **Resilience/failover:** requires fault injection and restore tests, not just reading HA config.
 
-Phương pháp thích hợp có thể là **test, analysis, inspection, demonstration, review hoặc monitoring**, nhưng phải nói rõ **kết quả quan sát nào chấp nhận được**.
+Appropriate methods can be **test, analysis, inspection, demonstration, review, or monitoring**, but they must specify **which observed results are acceptable**.
 
-## 6. Acceptance criteria: định nghĩa PASS, FAIL và UNKNOWN
+## 6. Acceptance criteria: defining PASS, FAIL, and UNKNOWN
 
-### 6.1. Các hướng kiểm tra bắt buộc
+### 6.1. Required verification angles
 
-| Hướng | Mục đích | Ví dụ invoice export |
+| Angle | Purpose | Invoice export example |
 |---|---|---|
-| **Positive/happy path** | Không chặn sai người hợp lệ | Exporter tenant A xuất invoice được phép |
-| **Negative authorization** | Chặn người không có quyền | Viewer không được export |
-| **Cross-boundary** | Chặn vượt tenant/object/role | Tenant B không export invoice A |
-| **Input/misuse** | Chặn giả mạo và dữ liệu không hợp lệ | Header tenant tự khai không làm đổi owner |
-| **Boundary values** | Kiểm tra giới hạn được duyệt | Export trên/dưới limit, session vừa hết hạn |
-| **Failure path** | Xử lý khi dependency lỗi | PDP timeout không tạo unverified permit |
-| **Revocation/TOCTOU** | Quyền thay đổi khi job chờ/chạy | Export job bị recheck theo policy |
-| **End-to-end effects** | Chứng minh không có side effect sai | File tải không chứa dữ liệu tenant khác |
-| **Recovery/replay** | Không tái tạo hành động sai | Retry cùng job ID không tạo export trái policy |
-| **Audit/evidence** | Có traceable result không tiết lộ bí mật | Decision ID, outcome, actual scope và version |
+| **Positive/happy path** | Do not wrongly block valid users | Tenant A exporter exports allowed invoices |
+| **Negative authorization** | Block unauthorized users | Viewer cannot export |
+| **Cross-boundary** | Block crossing tenant/object/role | Tenant B cannot export tenant A invoice |
+| **Input/misuse** | Block forgery and invalid data | Self-asserted tenant header does not change owner |
+| **Boundary values** | Test approved limits | Exports above/below limit, just-expired session |
+| **Failure path** | Behavior when dependency fails | PDP timeout does not issue an unverified permit |
+| **Revocation/TOCTOU** | Permissions change while job waits/runs | Export job is rechecked against policy |
+| **End-to-end effects** | Prove no improper side effects | Downloaded file contains no other tenant's data |
+| **Recovery/replay** | Do not recreate invalid actions | Retrying same job ID does not create policy-violating export |
+| **Audit/evidence** | Traceable result without leaking secrets | Decision ID, outcome, actual scope, and version |
 
-Không phải mọi yêu cầu đều cần mười loại test trên. Hãy **chọn theo risk scenario**, ghi rõ vì sao loại nào cần hoặc không áp dụng. Ví dụ quy tắc mã hóa-at-rest cần configuration inspection, data-flow review và key access tests hơn là UI test.
+Not every requirement needs all ten test types. **Select based on risk scenarios**, documenting why each type is needed or not applicable. For instance, an encryption-at-rest rule relies more on configuration inspection, data-flow review, and key access tests than UI tests.
 
-### 6.2. Test oracle phải độc lập và đúng lớp
+### 6.2. Test oracles must be independent and at the right layer
 
-**Test oracle** là căn cứ xác định kết quả mong đợi. Một lỗi thường gặp là kiểm thử so sánh hệ thống với chính output của policy engine rồi kết luận đúng:
+A **test oracle** is the basis for determining the expected result. A common mistake is testing by comparing the system against the policy engine's own output and concluding it is correct:
 
-- Engine trả **PERMIT**.
-- Test kỳ vọng dựa vào **PERMIT do engine trả**.
-- Test PASS dù policy cho phép sai người.
+- Engine returns **PERMIT**.
+- Test expects based on **PERMIT returned by the engine**.
+- Test PASSES even if the policy permits the wrong person.
 
-Oracle cần xuất phát từ **requirement/approved policy/business invariant**, độc lập với đường implement đang thử. Với cross-tenant test, dùng **tenant ownership được thiết lập trong fixture tin cậy** và kiểm tra thực tế rằng không có dữ liệu nào bị lộ.
+The oracle must originate from **requirements/approved policy/business invariants**, independent of the implementation path under test. For cross-tenant tests, use **tenant ownership established in trusted fixtures** and verify directly that no data is disclosed.
 
-### 6.3. Trạng thái xác minh
+### 6.3. Verification statuses
 
-| Trạng thái | Nghĩa | Có được tính PASS? |
+| Status | Meaning | Counted as PASS? |
 |---|---|---|
-| **NOT_ASSESSED** | Chưa có test/review đủ | Không |
-| **IN_PROGRESS** | Đang triển khai hoặc kiểm chứng | Không |
-| **PASS** | Bằng chứng cho thấy tiêu chí đạt trong scope/version/kỳ xác định | Có, trong scope đó |
-| **FAIL** | Có bằng chứng điều kiện không đạt | Không |
-| **BLOCKED/UNKNOWN** | Thiếu môi trường, nguồn, permission, dữ liệu hoặc evidence đáng tin | Không |
-| **EXCEPTION_ACTIVE** | Có quyết định ngoại lệ được phép và còn hiệu lực | Không đồng nghĩa control PASS |
-| **NOT_APPLICABLE** | Có căn cứ chính thức loại khỏi phạm vi | Không tính là PASS; loại khỏi mẫu số phù hợp |
-| **EXPIRED_EVIDENCE** | Test/config đã cũ so với scope hoặc release | Không tính PASS cho trạng thái hiện tại |
+| **NOT_ASSESSED** | Insufficient tests/reviews yet | No |
+| **IN_PROGRESS** | Currently implementing or verifying | No |
+| **PASS** | Evidence shows criteria met within defined scope/version/period | Yes, within that scope |
+| **FAIL** | Evidence shows conditions are not met | No |
+| **BLOCKED/UNKNOWN** | Missing environment, source, permissions, data, or reliable evidence | No |
+| **EXCEPTION_ACTIVE** | Authorized and valid exception decision exists | Does not mean control PASS |
+| **NOT_APPLICABLE** | Formal justification excluding from scope | Not counted as PASS; excluded from applicable denominator |
+| **EXPIRED_EVIDENCE** | Test/config is stale relative to current scope or release | Not counted as PASS for current state |
 
-**Không gộp** `UNKNOWN`, `EXCEPTION_ACTIVE` và `NOT_APPLICABLE` thành “đã xử lý”. Một kết luận assurance đáng tin phải hiển thị **những nơi còn thiếu bằng chứng hoặc còn rủi ro**.
+**Do not lump** `UNKNOWN`, `EXCEPTION_ACTIVE`, and `NOT_APPLICABLE` together as "handled". A credible assurance conclusion must surface **where evidence is missing or risk remains**.
 
-### 6.4. Tránh kiểm thử quá chặt vào chi tiết triển khai
+### 6.4. Avoid testing implementation details too tightly
 
-Một requirement có thể quy định **người ngoài tenant không được truy cập** mà không bắt buộc HTTP status chính xác trong mọi trường hợp, trừ khi API contract/security policy đã chọn status để tránh enumeration. Acceptance criteria nên kiểm tra:
+A requirement may stipulate **out-of-tenant users must not gain access** without mandating an exact HTTP status in every case, unless the API contract/security policy chose a status to prevent enumeration. Acceptance criteria should verify:
 
-- Không có protected data được trả.
-- Không có side effect trái phép.
-- Trạng thái phản hồi và thông điệp không gây lộ thông tin theo contract.
-- Audit và error handling phù hợp.
+- No protected data is returned.
+- No unauthorized side effects occur.
+- Response status and message do not leak information per contract.
+- Appropriate audit and error handling.
 
-Nếu requirement chỉ test “HTTP 403” thì một ứng dụng có thể trả 403 nhưng **đã gửi dữ liệu nhạy cảm trong response body** hoặc đã tạo export file trước khi chặn. Kiểm tra kết quả **nghiệp vụ và bảo mật** quan trọng hơn so khớp một status code.
+If a requirement tests only "HTTP 403", an application might return 403 yet **have already sent sensitive data in the response body** or created an export file before blocking. Verifying **business and security outcomes** matters more than matching a single status code.
 
-## 7. Các mẫu requirement theo nhóm security control
+## 7. Requirement templates by security control domain
 
-Những ví dụ dưới đây dùng ID và hệ thống **giả định**, được viết để minh họa kỹ thuật. Khi dùng thật cần thay bằng **baseline được phê duyệt, risk decision, owner, version và scope thực tế**.
+The examples below use **hypothetical** IDs and systems, written to illustrate technique. In real usage, replace them with **approved baselines, risk decisions, owners, versions, and actual scope**.
 
-### 7.1. Authentication và session assurance
+### 7.1. Authentication and session assurance
 
-**SEC-AUTHN-01 — Xác thực cho thao tác nhạy cảm**
+**SEC-AUTHN-01 — Authentication for sensitive operations**
 
-> Trước khi cho phép người dùng thực hiện thao tác nằm trong danh mục `SENSITIVE_ACTIONS`, hệ thống phải xác minh session và mức assurance/freshness theo chính sách `AUTHN-BASELINE` đang có hiệu lực; nếu thiếu hoặc hết hiệu lực, thao tác phải bị chặn hoặc yêu cầu step-up theo quy trình đã định.
-
-**Acceptance criteria:**
-
-1. Session hợp lệ, assurance đáp ứng chính sách → thao tác tiếp tục **nếu authorization cũng cho phép**.
-2. Session hết hạn hoặc signature không hợp lệ → không thực hiện thao tác.
-3. Session hợp lệ nhưng chưa đạt fresh assurance → challenge/deny theo policy, không có side effect trước khi hoàn tất.
-4. Khi IdP unavailable → không mặc định allow sensitive action.
-5. Bằng chứng: policy version, step-up/session events, negative integration tests và actual data state.
-
-**Không tự suy** MFA thành công thì user được làm mọi việc: AuthN và AuthZ là hai điều kiện riêng.
-
-### 7.2. Authorization và tenant isolation
-
-**SEC-AUTHZ-02 — Quyền trên object**
-
-> Mỗi yêu cầu `invoice.read`, `invoice.update` và `invoice.export` qua các entry point đã kiểm kê phải xác minh quyền subject–action–resource với tenant/ownership từ nguồn authoritative; mọi yêu cầu thiếu quyền phải không truy cập hoặc thay đổi dữ liệu ngoài phạm vi được cấp.
+> Before allowing a user to perform an operation listed in `SENSITIVE_ACTIONS`, the system must verify session and assurance/freshness levels under the effective `AUTHN-BASELINE` policy; if missing or expired, the operation must be blocked or require step-up per the defined workflow.
 
 **Acceptance criteria:**
 
-1. Read-only user không thể update/export.
-2. Tenant B không đọc, sửa hoặc export invoice tenant A.
-3. Thay ID, header hoặc gọi worker trực tiếp không bypass.
-4. Nếu resource ownership không tra được, không tự cấp quyền.
-5. Audit outcome đủ liên kết request–decision–actual execution, không log raw PII không cần thiết.
+1. Valid session, assurance satisfies policy → operation proceeds **if authorization also permits**.
+2. Expired session or invalid signature → operation is not executed.
+3. Valid session lacking fresh assurance → challenge/deny per policy, with no side effects before completion.
+4. When IdP is unavailable → do not default-allow sensitive actions.
+5. Evidence: policy version, step-up/session events, negative integration tests, and actual data state.
 
-### 7.3. Cryptography và key management
+**Do not assume** successful MFA lets a user do everything: AuthN and AuthZ are two separate conditions.
 
-**SEC-CRYPTO-03 — Bảo vệ dataset nhạy cảm**
+### 7.2. Authorization and tenant isolation
 
-> Các dataset được phân loại restricted trong inventory version áp dụng phải được mã hóa khi lưu theo `APPROVED-CRYPTO-BASELINE`, với key management được phân quyền theo ứng dụng và môi trường; khi mã hóa/key service không khả dụng, hệ thống không được ghi plaintext như một đường fallback không được phê duyệt.
+**SEC-AUTHZ-02 — Object-level permissions**
 
-**Acceptance criteria:**
-
-- Inventory có đầy đủ storage, bản sao/export/backup thuộc phạm vi hoặc trạng thái unknown được ghi.
-- Kiểm tra cấu hình và test xác nhận đường ghi dùng crypto baseline.
-- KMS policy chặn workload không có quyền decrypt/unwrap theo scope.
-- Test KMS outage xác minh không ghi plaintext fallback.
-- Evidence gồm dataset map, config, key/version, test results và change ID.
-
-**Không đồng nhất** bật database encryption với bảo vệ mọi file xuất ra. Và **không đưa raw key vào evidence**.
-
-### 7.4. Logging và audit integrity
-
-**SEC-AUDIT-04 — Ghi sự kiện thay đổi chính sách**
-
-> Mọi thay đổi effective access policy trong production thuộc phạm vi phải tạo một audit event có actor identity, thời điểm, target policy ID/version, action, outcome và change reference; event phải được chuyển tới audit store có giới hạn quyền sửa/xóa theo `AUDIT-RETENTION-POLICY`.
+> Every `invoice.read`, `invoice.update`, and `invoice.export` request across inventoried entry points must verify subject–action–resource permissions with tenant/ownership from an authoritative source; any unauthorized request must neither access nor modify data outside granted scope.
 
 **Acceptance criteria:**
 
-- Update thành công/thất bại ở đúng các đường thay policy đều tạo event phù hợp.
-- Event không chứa secret, password, token hoặc dữ liệu không cần thiết.
-- Người thay policy không có quyền tùy ý xóa bằng chứng.
-- Audit pipeline outage kích hoạt buffer/controlled stop và alert theo policy.
-- Kiểm tra event completeness với population thay đổi thực trong kỳ.
+1. Read-only users cannot update/export.
+2. Tenant B cannot read, edit, or export tenant A's invoices.
+3. Changing IDs, headers, or calling the worker directly does not bypass.
+4. If resource ownership cannot be resolved, do not auto-grant access.
+5. Audit outcomes sufficiently link request–decision–actual execution, without logging unnecessary raw PII.
 
-### 7.5. Secure deployment và supply-chain integrity
+### 7.3. Cryptography and key management
 
-**SEC-DEPLOY-05 — Chỉ triển khai artifact được phê duyệt**
+**SEC-CRYPTO-03 — Protecting sensitive datasets**
 
-> Đường production deployment phải chỉ chấp nhận artifact có provenance, integrity verification và approval theo `RELEASE-SECURITY-POLICY`; artifact sai digest, không thuộc build được phép hoặc thiếu phê duyệt phải bị chặn trước khi chạy.
-
-**Acceptance criteria:**
-
-- Artifact hợp lệ theo chain đã kiểm tra được deploy.
-- Artifact bị sửa một byte hoặc tag bị thay không được coi là hợp lệ chỉ vì tên version giống.
-- Bypass qua manual deployment/internal runner bị chặn hoặc có quy trình riêng kiểm tra được.
-- Log liên kết source revision, build ID, digest, policy version, approver và deployment outcome.
-
-### 7.6. Recovery và resilience
-
-**SEC-RECOVERY-06 — Phục hồi và bảo toàn kiểm soát**
-
-> Khi xảy ra kịch bản mất primary region đã được xác định trong DR plan, hệ thống phải phục hồi theo RTO/RPO được business owner phê duyệt; sau failover phải tiếp tục enforce tenant authorization, bảo vệ khóa, audit và đối soát trạng thái nghiệp vụ.
+> Datasets classified as restricted in the applicable inventory version must be encrypted at rest under `APPROVED-CRYPTO-BASELINE`, with key management authorized per application and environment; when encryption/key service is unavailable, the system must not write plaintext as an unapproved fallback path.
 
 **Acceptance criteria:**
 
-- Recovery exercise có fault scenario, điều kiện kích hoạt và giới hạn được phê duyệt.
-- Đo thực tế RTO và RPO so với mục tiêu đã xác nhận.
-- Kiểm tra authorization/tenant isolation, key access, log pipeline và data integrity sau restore.
-- Không chỉ PASS vì standby region đã khởi động; phải kiểm tra workload và dữ liệu.
+- Inventory covers in-scope storage, copies/exports/backups, or unknown status is recorded.
+- Configuration checks and tests confirm write paths use the crypto baseline.
+- KMS policy blocks workloads lacking decrypt/unwrap permissions within scope.
+- KMS outage test verifies no plaintext fallback writes occur.
+- Evidence includes dataset map, config, key/version, test results, and change ID.
 
-### 7.7. Privacy và vòng đời dữ liệu
+**Do not equate** enabling database encryption with protecting every exported file. And **never include raw keys in evidence**.
 
-**SEC-PRIVACY-07 — Xử lý yêu cầu xóa trong scope**
+### 7.4. Logging and audit integrity
 
-> Với yêu cầu xóa dữ liệu đã được thẩm định theo policy/quy định thực sự áp dụng, các nguồn dữ liệu đủ điều kiện trong data inventory phải có quyết định, hành động và disposition có thể kiểm chứng; dữ liệu thuộc retention/legal hold phải được đánh giá và phản hồi phù hợp thay vì xóa hoặc từ chối tùy tiện.
+**SEC-AUDIT-04 — Recording policy change events**
 
-**Acceptance criteria:**
-
-- Xác minh đúng chủ thể và quyền đại diện.
-- Có data inventory/lineage chỉ ra primary, exports, logs, vendor và backup cần xem xét.
-- Mỗi source có status được xác minh hoặc gap/escalation rõ.
-- Không đánh dấu full PASS nếu vendor connector lỗi hoặc bản sao chưa đánh giá.
-- Case có decision, evidence, limitations và thông báo qua kênh phù hợp.
-
-### 7.8. Secure configuration và drift
-
-**SEC-CONFIG-08 — Cấu hình bảo mật không trôi khỏi baseline**
-
-> Với những tài nguyên production thuộc inventory được phê duyệt, các security-sensitive settings phải được so sánh với baseline version hiện hành theo lịch/trigger đã duyệt; drift ngoài ngoại lệ hợp lệ phải tạo finding/alert và được theo dõi đến khi xử lý.
+> Every modification to effective access policies in production within scope must generate an audit event containing actor identity, timestamp, target policy ID/version, action, outcome, and change reference; events must be delivered to an audit store with restricted modify/delete permissions per `AUDIT-RETENTION-POLICY`.
 
 **Acceptance criteria:**
 
-- Reconcile inventory production với population scanner.
-- Config drift có resource ID, baseline, actual config, owner và thời điểm.
-- Unknown/unscanned không tính compliant.
-- Test cấu hình sai có phép gây detection và action theo policy.
+- Successful/failed updates across valid policy change paths produce appropriate events.
+- Events do not contain secrets, passwords, tokens, or unnecessary data.
+- Personnel changing policies lack arbitrary permissions to delete evidence.
+- Audit pipeline outages trigger buffering/controlled stops and alerts per policy.
+- Reconcile event completeness against actual changes during the period.
+
+### 7.5. Secure deployment and supply-chain integrity
+
+**SEC-DEPLOY-05 — Deploying only approved artifacts**
+
+> Production deployment paths must accept only artifacts with provenance, integrity verification, and approval per `RELEASE-SECURITY-POLICY`; artifacts with mismatched digests, from unauthorized builds, or lacking approval must be blocked prior to execution.
+
+**Acceptance criteria:**
+
+- Valid artifacts matching verified chains deploy.
+- Artifacts modified by one byte or retagged are not accepted merely because the version name matches.
+- Bypass via manual deployment/internal runners is blocked or governed by a separate verifiable process.
+- Logs link source revision, build ID, digest, policy version, approver, and deployment outcome.
+
+### 7.6. Recovery and resilience
+
+**SEC-RECOVERY-06 — Recovery and preserving controls**
+
+> When a primary-region loss scenario defined in the DR plan occurs, the system must recover within RTO/RPO approved by the business owner; after failover, it must continue enforcing tenant authorization, key protection, audit, and business state reconciliation.
+
+**Acceptance criteria:**
+
+- Recovery exercise has approved fault scenario, triggers, and bounds.
+- Measure actual RTO and RPO against confirmed targets.
+- Verify authorization/tenant isolation, key access, log pipeline, and data integrity post-restore.
+- Do not mark PASS solely because the standby region booted; verify workloads and data.
+
+### 7.7. Privacy and data lifecycle
+
+**SEC-PRIVACY-07 — Handling in-scope deletion requests**
+
+> For deletion requests validated under applicable policies/regulations, eligible data sources in the data inventory must have verifiable decisions, actions, and disposition; data under retention/legal hold must be evaluated and responded to appropriately rather than deleted or rejected arbitrarily.
+
+**Acceptance criteria:**
+
+- Verify data subject identity and representative authority.
+- Data inventory/lineage indicates primary stores, exports, logs, vendors, and backups to review.
+- Each source has a verified status or clear gap/escalation.
+- Do not mark full PASS if vendor connectors fail or copies remain unassessed.
+- Cases have decisions, evidence, limitations, and notifications via appropriate channels.
+
+### 7.8. Secure configuration and drift
+
+**SEC-CONFIG-08 — Preventing security configuration drift**
+
+> For production resources in the approved inventory, security-sensitive settings must be compared against the current baseline version on the approved schedule/triggers; drift outside valid exceptions must raise findings/alerts and be tracked to resolution.
+
+**Acceptance criteria:**
+
+- Reconcile production inventory with scanner population.
+- Config drift includes resource ID, baseline, actual config, owner, and timestamp.
+- Unknown/unscanned does not count as compliant.
+- Authorized misconfiguration tests trigger detection and action per policy.
 
 ### 7.9. Third-party dependencies
 
-**SEC-VENDOR-09 — Kiểm chứng kiểm soát thuê ngoài**
+**SEC-VENDOR-09 — Verifying outsourced controls**
 
-> Những controls giao cho processor/provider trong scope phải có responsibility mapping và bằng chứng từ nguồn phù hợp về cách thực hiện, hiệu lực và giới hạn; phần khách hàng chịu trách nhiệm vẫn phải được kiểm tra ở cấu hình và workload thực tế.
-
-**Acceptance criteria:**
-
-- Có vendor/control inventory, contract boundary và owner.
-- Báo cáo provider có scope, thời gian, hệ thống và limitation.
-- Evidence customer-side cho policy, encryption key choice, IAM và log integrations.
-- Không kết luận toàn hệ thống compliant chỉ vì provider có chứng nhận.
-
-### 7.10. Security monitoring và response
-
-**SEC-DETECT-10 — Phát hiện bất thường có thể hành động**
-
-> Những tín hiệu nguy cơ đã định nghĩa trong detection catalog phải được giám sát theo nguồn và độ trễ đã phê duyệt; khi điều kiện kích hoạt đạt, hệ thống phải tạo alert chứa thông tin đủ triage và route tới owner/on-call phù hợp, kể cả ghi nhận khi nguồn telemetry bị mất.
+> Controls delegated to in-scope processors/providers must have responsibility mapping and evidence from appropriate sources regarding implementation, effectiveness, and limitations; customer-responsible portions must still be verified on actual configuration and workloads.
 
 **Acceptance criteria:**
 
-- Synthetic event có phép gây alert trong giới hạn được phê duyệt.
-- Alert có subject/resource/time/rule version và không lộ secret.
-- Missing telemetry có trạng thái degraded và thông báo phù hợp.
-- False positives/false negatives được review qua sampling và tuning.
+- Vendor/control inventory, contract boundary, and owner exist.
+- Provider reports state scope, period, systems, and limitations.
+- Customer-side evidence covers policies, encryption key choices, IAM, and log integrations.
+- Do not conclude the entire system is compliant merely because the provider holds certifications.
 
-Các ví dụ cho thấy **đường test và evidence phải tương ứng với mục tiêu**: requirement authorization cần test object-level; requirement backup cần restore drill; requirement audit cần population reconciliation; requirement key management cần policy và operation tests.
+### 7.10. Security monitoring and response
 
-## 8. Biểu diễn requirement bằng YAML có cấu trúc
+**SEC-DETECT-10 — Actionable anomaly detection**
 
-### 8.1. Vì sao cần metadata?
+> Threat signals defined in the detection catalog must be monitored against approved sources and latency; when trigger conditions are met, the system must generate alerts with sufficient triage information and route them to the proper owner/on-call, including recording when telemetry sources drop.
 
-Một dòng requirement trong tài liệu Word có thể dễ hiểu nhưng khó quản lý khi hệ thống có hàng trăm requirements, nhiều releases, tenants và environments. Một bản ghi có cấu trúc giúp:
+**Acceptance criteria:**
 
-- Tra theo **ID ổn định**.
-- Liên kết risk, asset, control, implementation và test.
-- Ghi rõ **accepted criteria** và phương pháp xác minh.
-- Phát hiện requirement không có owner/test hoặc evidence hết hiệu lực.
-- Đánh giá tác động khi policy, schema, API hoặc dependency thay đổi.
-- Tạo báo cáo coverage có **mẫu số giải thích được**.
+- Authorized synthetic events trigger alerts within approved limits.
+- Alerts include subject/resource/time/rule version without leaking secrets.
+- Missing telemetry enters a degraded state and generates appropriate notification.
+- False positives/false negatives are reviewed via sampling and tuning.
 
-### 8.2. YAML minh họa hoàn chỉnh
+These examples show that **test paths and evidence must match the objective**: authorization requirements need object-level tests; backup requirements need restore drills; audit requirements need population reconciliation; key management requirements need policy and operational tests.
 
-Đây là **mẫu học tập** cho yêu cầu `SEC-INVOICE-AUTHZ-01`, không phải schema chính thức của công cụ ALM/test management:
+## 8. Representing requirements in structured YAML
+
+### 8.1. Why is metadata needed?
+
+A requirement line in a Word document may be easy to read, yet hard to manage when a system has hundreds of requirements, multiple releases, tenants, and environments. A structured record helps:
+
+- Look up by **stable ID**.
+- Link risks, assets, controls, implementations, and tests.
+- Clearly document **accepted criteria** and verification methods.
+- Detect requirements lacking owners/tests or having expired evidence.
+- Assess impact when policies, schemas, APIs, or dependencies change.
+- Produce coverage reports with an **explainable denominator**.
+
+### 8.2. Complete illustrative YAML
+
+This is a **learning template** for requirement `SEC-INVOICE-AUTHZ-01`, not an official schema of an ALM/test management tool:
 
 ~~~yaml
 securityRequirement:
@@ -500,10 +500,10 @@ securityRequirement:
     excludedWithRationale: []
 
   statement: >-
-    Mỗi yêu cầu đọc hoặc xuất hóa đơn phải được kiểm tra quyền
-    của chủ thể đối với hành động và hóa đơn cụ thể, dựa trên
-    tenant/ownership lấy từ nguồn dữ liệu có thẩm quyền.
-    Yêu cầu ngoài phạm vi phải bị chặn trước khi dữ liệu được tiết lộ.
+    Every request to read or export an invoice must be checked for the
+    subject's permission for the action and specific invoice, based on
+    tenant/ownership retrieved from an authoritative data source.
+    Out-of-scope requests must be blocked before data is disclosed.
 
   inputs:
     identitySource: VERIFIED-IDP
@@ -572,42 +572,42 @@ securityRequirement:
     openFindingIds: []
 ~~~
 
-**Lưu ý học thuật:**
+**Academic notes:**
 
-- Giá trị `assessment.status: NOT_ASSESSED` là có chủ ý: requirement mới được **định nghĩa**, chưa thể tự đánh dấu PASS.
-- `evidenceRequired` ghi **loại bằng chứng cần có**, không phải bằng chứng đã thu được.
-- Các IDs phải tham chiếu tài liệu/test thực và có owner khi triển khai.
-- `excludedWithRationale` chỉ là danh sách rỗng minh họa; nếu một đường legacy không được kiểm tra, phải ghi exclusion/gap có lý do và risk owner.
-- Không chép danh tính khách hàng, token hoặc nội dung hóa đơn thật vào requirement metadata.
+- The value `assessment.status: NOT_ASSESSED` is intentional: the requirement is newly **defined** and cannot automatically mark itself PASS.
+- `evidenceRequired` lists **required evidence types**, not evidence already collected.
+- IDs must reference real documents/tests and have owners upon deployment.
+- `excludedWithRationale` is an illustrative empty list; if a legacy path goes untested, record the exclusion/gap with rationale and risk owner.
+- Do not copy real customer identities, tokens, or invoice contents into requirement metadata.
 
-### 8.3. Lưu statement và test riêng
+### 8.3. Store statements and tests separately
 
-Không nên nhúng vài trăm dòng Gherkin hay tất cả test scripts vào một field statement. Duy trì:
+Do not embed hundreds of Gherkin lines or all test scripts inside a single statement field. Maintain:
 
-1. **Requirement statement** mô tả điều hệ thống phải bảo đảm.
-2. **Acceptance criteria** mô tả hành vi quan sát được.
-3. **Test specification** mô tả fixtures, dữ liệu, preconditions và steps.
-4. **Evidence records** mô tả run, release, environment, output và kết luận.
+1. **Requirement statement** describing what the system must ensure.
+2. **Acceptance criteria** describing observable behavior.
+3. **Test specification** describing fixtures, data, preconditions, and steps.
+4. **Evidence records** describing runs, releases, environments, outputs, and conclusions.
 
-Tách các lớp này giúp refactor test mà không làm biến đổi mục tiêu an ninh; hoặc đổi implementation từ middleware sang service authorization mà vẫn giữ cùng điều kiện bảo vệ.
+Separating these layers lets tests be refactored without altering the security objective, or implementations switched from middleware to service authorization while preserving the same protection conditions.
 
-### 8.4. Versioning và stable IDs
+### 8.4. Versioning and stable IDs
 
-Một ID ổn định không nên bị tái sử dụng cho mục tiêu khác:
+A stable ID must not be reused for a different objective:
 
-- **Minor editorial change:** Làm rõ câu chữ, test logic có thể không thay nếu ngữ nghĩa giữ nguyên.
-- **Material requirement change:** Đổi scope, security invariant, threshold hoặc exception → version mới, impact review và test cập nhật.
-- **Deprecated requirement:** Giữ history, lý do thay thế, mapping tới requirement mới.
-- **Split requirement:** Giữ link nguồn và migration của evidence/test IDs.
-- **Deleted requirement:** Không xóa dấu vết để che gap; cần quyết định scope và lý do.
+- **Minor editorial change:** clarifying wording; test logic may remain unchanged if semantics stay intact.
+- **Material requirement change:** changing scope, security invariants, thresholds, or exceptions → new version, impact review, and updated tests.
+- **Deprecated requirement:** preserve history, replacement rationale, and mapping to the new requirement.
+- **Split requirement:** preserve source links and migration of evidence/test IDs.
+- **Deleted requirement:** do not erase history to hide gaps; document scope and rationale.
 
-Evidence cần gắn với **version requirement và effective policy/release**, tránh nhầm test PASS cho yêu cầu cũ là bằng chứng cho yêu cầu mới.
+Evidence must be tied to the **requirement version and effective policy/release**, avoiding mistaking a test PASS for an old requirement as evidence for a new requirement.
 
-## 9. Gherkin: biến acceptance criteria thành hành vi kiểm thử
+## 9. Gherkin: turning acceptance criteria into testable behavior
 
-Gherkin (*Given–When–Then*) giúp chuyển điều kiện thành ví dụ kiểm chứng rõ ràng. Nó hữu ích khi security, product và QA cùng review, nhưng **viết Gherkin không tự sinh bằng chứng**; cần thực thi với fixtures và assertions đáng tin.
+Gherkin (*Given–When–Then*) turns conditions into clear verification examples. It helps when security, product, and QA review together, yet **writing Gherkin does not automatically produce evidence**; it must be executed with reliable fixtures and assertions.
 
-### 9.1. Kịch bản cho object-level authorization
+### 9.1. Scenarios for object-level authorization
 
 ~~~gherkin
 Feature: Testable security requirement for invoice authorization
@@ -665,9 +665,9 @@ Feature: Testable security requirement for invoice authorization
     And no T1 invoice must be exported
 ~~~
 
-**Dữ liệu kiểm thử cần được kiểm soát**: tạo tenant T1/T2, invoices và principals giả định trong môi trường được phép, không lợi dụng dữ liệu khách hàng thật. Những test có tính phá hủy phải có approval và rollback.
+**Test data must be controlled**: create synthetic tenants T1/T2, invoices, and principals in authorized environments rather than exploiting real customer data. Destructive tests require approval and rollback plans.
 
-### 9.2. Kịch bản cho audit và mã hóa
+### 9.2. Scenarios for audit and cryptography
 
 ~~~gherkin
 Feature: Testable security requirements for audit and cryptography
@@ -694,95 +694,95 @@ Feature: Testable security requirements for audit and cryptography
     And the failure must be handled according to the documented policy
 ~~~
 
-### 9.3. Giới hạn của Gherkin
+### 9.3. Limitations of Gherkin
 
-Gherkin thường **không đủ một mình** để chứng minh:
+Gherkin is usually **insufficient on its own** to prove:
 
-- Đúng thuật toán/parameter trong cryptographic module.
-- Phạm vi PEP trên **mọi entry point**.
-- Retention và audit integrity trong thời gian dài.
-- Khả năng khôi phục hệ thống sau mất region.
-- Tuân thủ nghĩa vụ áp dụng và ngoại lệ.
+- Proper algorithms/parameters inside cryptographic modules.
+- PEP coverage across **every entry point**.
+- Long-term retention and audit integrity.
+- System recoverability after a regional outage.
+- Compliance with applicable obligations and exceptions.
 
-Đối với những thuộc tính này, bổ sung **inspection, configuration validation, recovery drills, runtime sampling, architecture review và operational evidence**.
+For these properties, supplement with **inspection, configuration validation, recovery drills, runtime sampling, architecture review, and operational evidence**.
 
-## 10. Chọn verification method đúng cho từng requirement
+## 10. Choosing the right verification method for each requirement
 
-### 10.1. Ma trận phương pháp
+### 10.1. Method matrix
 
-| Phương pháp | Phù hợp với | Không nên kết luận quá mức |
+| Method | Suitable for | Avoid overclaiming |
 |---|---|---|
-| **Document/design review** | Policy, risk linkage, owner, architecture | Không chứng minh control đã triển khai |
-| **Static analysis** | Patterns mã nguồn, insecure API, hard-coded secrets | Không chứng minh runtime không có bypass |
-| **Unit/property-based test** | Hàm quyết định, validation, edge conditions | Không thay integration và mapping dữ liệu thật |
-| **Integration test** | API–PDP–DB, KMS, queue, policy enforcement | Không đại diện mọi môi trường/release |
-| **End-to-end test** | Workflow và business effect nhiều service | Có thể bỏ sót failure conditions và legacy paths |
-| **Fuzzing/negative test** | Malformed input, authz boundary, unexpected values | Không chứng minh mọi đầu vào vô hạn |
-| **Configuration inspection** | IAM, TLS, crypto, logging, network controls | Cấu hình đúng không bảo đảm operation đúng |
-| **Fault injection** | Timeout, stale policy, queue failure, failover | Môi trường test có thể khác production |
-| **Performance/load test** | Rate limit, saturation, SLO theo điều kiện tải | Không tự chứng minh confidentiality/integrity |
-| **Recovery drill** | RTO/RPO, restore/key recovery, failover integrity | Một drill không bao quát mọi sự cố |
-| **Production evidence sampling** | Operating effectiveness trong kỳ | Phụ thuộc population, sample và log completeness |
-| **Independent audit/assessment** | Kiểm tra độc lập governance, evidence, scope | Kết luận chỉ trong scope và kỳ được đánh giá |
+| **Document/design review** | Policy, risk linkage, owner, architecture | Does not prove the control is implemented |
+| **Static analysis** | Source patterns, insecure APIs, hard-coded secrets | Does not prove runtime has no bypass |
+| **Unit/property-based test** | Decision functions, validation, edge conditions | Does not replace integration and real data mappings |
+| **Integration test** | API–PDP–DB, KMS, queue, policy enforcement | Does not represent all environments/releases |
+| **End-to-end test** | Multi-service workflows and business effects | May miss failure conditions and legacy paths |
+| **Fuzzing/negative test** | Malformed input, authz boundaries, unexpected values | Does not prove all infinite inputs |
+| **Configuration inspection** | IAM, TLS, crypto, logging, network controls | Correct config does not guarantee correct operation |
+| **Fault injection** | Timeouts, stale policy, queue failures, failover | Test environment may differ from production |
+| **Performance/load test** | Rate limits, saturation, SLO under load | Does not automatically prove confidentiality/integrity |
+| **Recovery drill** | RTO/RPO, restore/key recovery, failover integrity | One drill does not cover every incident |
+| **Production evidence sampling** | Operating effectiveness over a period | Depends on population, sample, and log completeness |
+| **Independent audit/assessment** | Independent check of governance, evidence, scope | Conclusions apply only within assessed scope and period |
 
-Một requirement có thể cần **nhiều phương pháp**. Ví dụ least privilege KMS:
+One requirement may need **multiple methods**. For example, KMS least privilege:
 
-1. Review quyền thiết kế và threat scenario.
-2. Inspection effective IAM/KMS policies.
-3. Negative test cho identity không được phép.
-4. Sampling operation logs và access review.
-5. Test impact khi role/key bị thu hồi.
+1. Review design permissions and threat scenarios.
+2. Inspect effective IAM/KMS policies.
+3. Run negative tests for unauthorized identities.
+4. Sample operation logs and access reviews.
+5. Test impact when roles/keys are revoked.
 
-### 10.2. Verification plan tối thiểu
+### 10.2. Minimum verification plan
 
-| Trường | Nội dung phải ghi |
+| Field | Required content |
 |---|---|
-| Requirement ID/version | Yêu cầu nào đang được chứng minh |
-| Verification owner | Ai chạy, ai review độc lập nếu cần |
+| Requirement ID/version | Which requirement is being proven |
+| Verification owner | Who executes, who independently reviews if needed |
 | Method | Test, inspection, analysis, drill, sampling |
-| Test environment | Staging/prod có phép, topology, release |
-| Preconditions | Accounts, data fixtures, policy, key, network |
-| Steps/input | Tác nhân, request, thời điểm, fault injection |
-| Expected | Hành vi/metric theo acceptance criteria |
-| Actual | Trạng thái, output, side effects và telemetry |
-| Population/sample | Mẫu số endpoint/tenant/key/record/case; sample selection |
-| Result | PASS/FAIL/UNKNOWN/exception với lý do |
+| Test environment | Authorized staging/prod, topology, release |
+| Preconditions | Accounts, data fixtures, policy, keys, network |
+| Steps/input | Actor, request, timing, fault injection |
+| Expected | Behavior/metrics per acceptance criteria |
+| Actual | Status, output, side effects, and telemetry |
+| Population/sample | Denominator of endpoints/tenants/keys/records/cases; sample selection |
+| Result | PASS/FAIL/UNKNOWN/exception with rationale |
 | Evidence reference | Artifact, log, config, hash, retention |
-| Limitations | Scope chưa kiểm tra hoặc kết quả không đại diện |
-| Retest trigger | Khi policy/release/architecture thay đổi |
+| Limitations | Untested scope or non-representative results |
+| Retest trigger | When policy/release/architecture changes |
 
-### 10.3. Negative test là yêu cầu cơ bản, không phải phụ lục tùy hứng
+### 10.3. Negative tests are fundamental, not optional add-ons
 
-Với authorization, positive test chỉ chứng minh một user hợp lệ **có thể truy cập**. Để chứng minh kiểm soát ngăn truy cập trái phép cần các negative test:
+For authorization, positive tests prove only that a valid user **can access**. To prove the control blocks unauthorized access, negative tests are needed:
 
 - Unauthenticated user.
-- Authenticated user không có role.
-- User đúng role nhưng **sai tenant/object**.
-- Session/token bị hết hạn hoặc sửa.
-- Resource ownership không rõ.
+- Authenticated user lacking the role.
+- User with right role but **wrong tenant/object**.
+- Expired or tampered session/token.
+- Unclear resource ownership.
 - Direct internal API/worker.
-- Permission bị revoke sau khi submit.
-- Mandatory condition bị thiếu/không thể xác minh.
+- Permission revoked after submission.
+- Mandatory condition missing/unverifiable.
 
-Tương tự, với audit requirement cần negative tests cho pipeline outage, missing event và unauthorized log deletion. Với key management cần tests cho quyền decrypt ngoài scope, export raw key không được phép và destruction khi còn dependency.
+Similarly, audit requirements need negative tests for pipeline outages, missing events, and unauthorized log deletion. Key management needs tests for out-of-scope decryption, unauthorized raw key export, and destruction while dependencies remain.
 
-### 10.4. Kiểm tra tính đầy đủ của test population
+### 10.4. Checking test population completeness
 
-Giả sử hệ thống có 50 endpoints, trong đó 40 qua gateway và 10 nội bộ:
+Suppose a system has 50 endpoints, 40 via gateway and 10 internal:
 
-- Test 40 gateway endpoints PASS.
-- 10 internal endpoints chưa được đánh giá.
+- 40 gateway endpoints test PASS.
+- 10 internal endpoints are unassessed.
 
-Kết quả là **40/50 đường đã biết có evidence PASS (80%)**, không phải 100%. Nếu còn batch jobs hoặc storage downloads chưa có trong inventory, **mẫu số 50 chưa đầy đủ**. Đây là hai vấn đề khác nhau:
+The result is **40/50 known paths have PASS evidence (80%)**, not 100%. If batch jobs or storage downloads are missing from the inventory, **the denominator of 50 is incomplete**. These are two distinct problems:
 
-1. **Coverage of known population**: Có bao nhiêu đối tượng đã biết được xác minh?
-2. **Completeness of population**: Có phát hiện đủ những đối tượng trong scope hay chưa?
+1. **Coverage of known population:** How many known subjects have been verified?
+2. **Completeness of population:** Have all in-scope subjects been discovered?
 
-Một báo cáo assurance cần ghi cả hai.
+An assurance report must document both.
 
-## 11. Requirement traceability và ma trận bằng chứng
+## 11. Requirement traceability and evidence matrices
 
-### 11.1. Chuỗi liên kết
+### 11.1. Linkage chain
 
 ~~~mermaid
 flowchart LR
@@ -798,93 +798,93 @@ flowchart LR
     F --> I
 ~~~
 
-**Traceability hai chiều** giúp:
+**Bidirectional traceability** helps:
 
-- Từ risk tìm requirements/controls nào đang bảo vệ nó.
-- Từ requirement tìm tests và evidence.
-- Từ test failure tìm requirement/risk owner.
-- Từ implementation change tìm requirements cần retest.
-- Từ audit claim tìm đúng bằng chứng và limitations.
+- From risk, find which requirements/controls protect against it.
+- From requirement, find tests and evidence.
+- From test failure, find requirement/risk owner.
+- From implementation change, find requirements needing retest.
+- From audit claim, find exact evidence and limitations.
 
-### 11.2. Ma trận minh họa
+### 11.2. Illustrative matrix
 
-| Risk / objective | Requirement | Control | Test / phương pháp | Evidence | Trạng thái |
+| Risk / objective | Requirement | Control | Test / method | Evidence | Status |
 |---|---|---|---|---|---|
-| Cross-tenant disclosure | `SEC-AUTHZ-02` | Object authz + worker guard | API/worker negative E2E | Policy, test, actual export | PASS nếu đủ scope |
-| Privileged operation without fresh assurance | `SEC-AUTHN-01` | Reauth/step-up policy | Expired session, step-up test | AuthN events và side-effect | UNKNOWN nếu IdP evidence thiếu |
-| Plaintext fallback | `SEC-CRYPTO-03` | KMS encrypt + safe failure | KMS fault injection | KMS result + storage check | PASS/FAIL theo thực tế |
-| Audit loss | `SEC-AUDIT-04` | Protected pipeline + buffer | Missing telemetry simulation | Expected/received events | FAIL nếu silent drop |
-| Release tampering | `SEC-DEPLOY-05` | Provenance validation | Wrong digest negative test | CI/CD gate logs | PASS nếu đúng đường |
-| DR with insecure failover | `SEC-RECOVERY-06` | Recovery + security recheck | Failover drill | RTO/RPO và policy retest | UNKNOWN nếu chưa diễn tập |
+| Cross-tenant disclosure | `SEC-AUTHZ-02` | Object authz + worker guard | API/worker negative E2E | Policy, test, actual export | PASS if sufficient scope |
+| Privileged operation without fresh assurance | `SEC-AUTHN-01` | Reauth/step-up policy | Expired session, step-up test | AuthN events and side effects | UNKNOWN if IdP evidence missing |
+| Plaintext fallback | `SEC-CRYPTO-03` | KMS encrypt + safe failure | KMS fault injection | KMS result + storage check | PASS/FAIL per actuals |
+| Audit loss | `SEC-AUDIT-04` | Protected pipeline + buffer | Missing telemetry simulation | Expected/received events | FAIL if silent drop |
+| Release tampering | `SEC-DEPLOY-05` | Provenance validation | Wrong digest negative test | CI/CD gate logs | PASS if right path |
+| DR with insecure failover | `SEC-RECOVERY-06` | Recovery + security recheck | Failover drill | RTO/RPO and policy retest | UNKNOWN if unexercised |
 
-Đây là **ví dụ cách trình bày**, không phải kết quả thực thi. Cột trạng thái phải được lấy từ verification runs thực tế và quyết định reviewer, không được tô PASS vì test case đã được viết.
+This is a **presentation example**, not real execution results. The status column must come from actual verification runs and reviewer decisions, never painted PASS merely because a test case was written.
 
-### 11.3. Orphan requirements và orphan tests
+### 11.3. Orphan requirements and orphan tests
 
-- **Orphan requirement:** Có requirement nhưng không có control owner, test hoặc evidence.
-- **Orphan test:** Có test nhưng không liên kết requirement/risk; có thể là regression test hữu ích nhưng mục tiêu không rõ.
-- **Orphan control:** Đã cài một biện pháp mà không có mục tiêu/rủi ro hoặc phạm vi đánh giá.
-- **Uncovered risk:** Risk được xác định nhưng không có requirement/control hợp lý hoặc quyết định risk treatment.
-- **Stale evidence:** Có evidence nhưng không khớp release/policy hiện tại.
+- **Orphan requirement:** Requirement exists without control owner, test, or evidence.
+- **Orphan test:** Test exists without linking to a requirement/risk; may be a useful regression test, yet its objective is unclear.
+- **Orphan control:** A measure is deployed without an objective/risk or assessment scope.
+- **Uncovered risk:** Risk is identified without reasonable requirements/controls or a risk treatment decision.
+- **Stale evidence:** Evidence exists but no longer matches the current release/policy.
 
-Các loại orphan cần được review để xác định **thiếu liên kết thực** hay tài liệu chỉ chưa cập nhật; không xóa test hoặc risk record chỉ để làm số liệu đẹp.
+Orphans must be reviewed to determine whether there is a **real missing link** or merely outdated documentation; do not delete tests or risk records just to make metrics look clean.
 
-### 11.4. Tách verified, implemented và specified
+### 11.4. Separating verified, implemented, and specified
 
-Một lộ trình:
+A progression:
 
 ~~~text
-DEFINED       Requirement đã được xác định và review
-APPROVED      Có owner và acceptance criteria được chấp thuận
-IMPLEMENTED   Control đã được triển khai theo scope
-TESTED        Đã có test/review run
-VERIFIED      Evidence đủ để kết luận requirement đạt trong scope
-MONITORED     Có cơ chế theo dõi drift/failure sau release
+DEFINED       Requirement has been defined and reviewed
+APPROVED      Has owner and approved acceptance criteria
+IMPLEMENTED   Control has been deployed within scope
+TESTED        Test/review run has been executed
+VERIFIED      Evidence suffices to conclude requirement is met in scope
+MONITORED     Mechanisms monitor post-release drift/failure
 ~~~
 
-Không phải trạng thái sau **tự suy** từ trạng thái trước. `IMPLEMENTED` không đồng nghĩa `VERIFIED`; `TESTED` không đồng nghĩa `PASS`; `VERIFIED` không đồng nghĩa **mãi mãi tuân thủ** khi release hoặc ngữ cảnh thay đổi.
+Later states are **not automatically inferred** from earlier ones. `IMPLEMENTED` does not mean `VERIFIED`; `TESTED` does not mean `PASS`; `VERIFIED` does not mean **compliant forever** when releases or contexts change.
 
-## 12. Quality gates cho requirements trong vòng đời phát triển
+## 12. Quality gates for requirements in the development lifecycle
 
 ### 12.1. Definition of Ready (DoR)
 
-Trước khi triển khai một security requirement, yêu cầu nên có:
+Before implementing a security requirement, it should have:
 
-- Risk/objective và nguồn nghĩa vụ rõ.
-- Statement không mơ hồ, có scope/action/resource.
-- Acceptance criteria cho đường hợp lệ và ít nhất những failure/abuse paths cần thiết.
-- Threshold/baseline reference có **owner và version**.
-- Control owner, verification owner và risk owner.
-- Phương pháp test/evidence và dữ liệu/môi trường cần chuẩn bị.
-- Dependency, ngoại lệ/assumptions và điều kiện ngoài scope.
+- Clear risk/objective and obligation source.
+- Unambiguous statement with scope/action/resource.
+- Acceptance criteria for valid paths and at least necessary failure/abuse paths.
+- Threshold/baseline reference with **owner and version**.
+- Control owner, verification owner, and risk owner.
+- Test/evidence methods and required data/environment preparation.
+- Dependencies, exceptions/assumptions, and out-of-scope conditions.
 
-Nếu thiếu, yêu cầu có thể được đánh dấu **NEEDS_CLARIFICATION**, không nên để engineering đoán rồi kiểm thử theo chính giả định của mình.
+If missing, mark the requirement **NEEDS_CLARIFICATION** instead of letting engineering guess and test against its own assumptions.
 
 ### 12.2. Definition of Done (DoD)
 
-Một requirement chỉ có thể coi là hoàn thành trong phạm vi được thỏa thuận khi:
+A requirement can be considered done within the agreed scope only when:
 
-1. Implementation đã được review và chạy ở release/environment mục tiêu.
-2. Acceptance tests **đủ coverage theo risk** và không còn lỗi nghiêm trọng chưa được xử lý.
-3. Config/effective policy được xác minh, không chỉ đọc template.
-4. Results cho **positive/negative/failure** có expected/actual rõ.
-5. Audit/evidence được lưu đúng nơi và có owner/reviewer.
-6. Những exception/risk decisions được ghi đúng thẩm quyền, không gộp vào PASS.
-7. Có runtime monitoring và revalidation triggers nếu requirement cần operating assurance.
+1. Implementation has been reviewed and executed in the target release/environment.
+2. Acceptance tests have **sufficient coverage per risk** and no unresolved critical defects remain.
+3. Config/effective policy is verified, not just reading templates.
+4. Results for **positive/negative/failure** clearly show expected/actual outcomes.
+5. Audit/evidence is stored in the proper place with owner/reviewer.
+6. Exceptions/risk decisions are recorded under proper authority, not folded into PASS.
+7. Runtime monitoring and revalidation triggers exist if the requirement needs operating assurance.
 
-Không tự động dùng cùng DoD cho mọi yêu cầu. Key recovery có thể cần drill theo chu kỳ; system design có thể yêu cầu review trước coding; data retention có thể cần sampling sau vận hành.
+Do not blindly apply the same DoD to every requirement. Key recovery may need periodic drills; system design may require pre-coding review; data retention may need post-operation sampling.
 
-### 12.3. Quy trình triển khai theo release
+### 12.3. Release deployment workflow
 
 ~~~mermaid
 flowchart TD
     A["Risk / obligation review"] --> B["Requirement drafting<br/>+ IDs + acceptance criteria"]
-    B --> C{"Quality gate:<br/>testable và approved?"}
+    B --> C{"Quality gate:<br/>testable and approved?"}
     C -- "No" --> D["Clarify scope/rule/owner<br/>and revise requirement"]
     D --> B
     C -- "Yes" --> E["Control implementation<br/>and code/config review"]
     E --> F["Static + unit + integration<br/>+ negative tests"]
-    F --> G{"Test/evidence đạt?"}
+    F --> G{"Tests/evidence pass?"}
     G -- "No" --> H["Finding + remediation<br/>or authorized exception"]
     H --> E
     G -- "Yes" --> I["Release gate / deployment"]
@@ -894,45 +894,45 @@ flowchart TD
     L --> B
 ~~~
 
-### 12.4. CI/CD automation và manual assurance
+### 12.4. CI/CD automation vs. manual assurance
 
-Có thể tự động:
+Can be automated:
 
-- Kiểm tra requirement YAML bắt buộc có ID/owner/acceptance criteria.
-- Phát hiện duplicate IDs, reference bị hỏng và tests thiếu mapping.
-- Chạy SAST/SCA/secret scanning, unit/property tests, integration tests.
-- Áp policy-as-code checks và negative authorization scenarios.
-- Lưu release/config hash, test reports và artifacts.
-- Gate deploy theo severity/scope được tổ chức phê duyệt.
+- Validate requirement YAML has mandatory ID/owner/acceptance criteria.
+- Detect duplicate IDs, broken references, and unmapped tests.
+- Run SAST/SCA/secret scanning, unit/property tests, and integration tests.
+- Apply policy-as-code checks and negative authorization scenarios.
+- Store release/config hashes, test reports, and artifacts.
+- Gate deployments by organization-approved severity/scope.
 
-Không nên tự động hóa một kết luận quá mức như **“mọi security requirement đều PASS vì CI pipeline xanh”**. CI thường không kiểm tra đủ vendor, production policy drift, recovery, human approval và audit completeness. Các yêu cầu cần **manual review hoặc operational sampling** phải còn trạng thái riêng.
+Do not automate an overbroad conclusion like **"all security requirements PASS because the CI pipeline is green"**. CI often does not sufficiently verify vendors, production policy drift, recovery, human approvals, and audit completeness. Requirements needing **manual review or operational sampling** must retain their own status.
 
-### 12.5. Trạng thái exception không xóa nghĩa vụ
+### 12.5. Exception status does not erase obligation
 
-Nếu một requirement chưa đạt nhưng hệ thống vẫn cần release:
+If a requirement is unmet yet the system still needs to release:
 
-- Ghi finding, affected scope, impact và risk.
-- Đưa ra compensating controls nếu phù hợp.
-- Đưa ra **expiry, owner, điều kiện giám sát và remediation timeline**.
-- Có người có thẩm quyền quyết định risk acceptance/exception.
-- Giữ status kỹ thuật **FAIL/EXCEPTION_ACTIVE** theo mô hình đã duyệt, không đổi thành PASS.
-- Retest khi hoàn tất remediation hoặc exception hết hiệu lực.
+- Record the finding, affected scope, impact, and risk.
+- Introduce compensating controls where appropriate.
+- Specify **expiry, owner, monitoring conditions, and remediation timeline**.
+- Obtain risk acceptance/exception decision from an authorized person.
+- Keep technical status **FAIL/EXCEPTION_ACTIVE** per the approved model; do not change to PASS.
+- Retest upon remediation completion or exception expiry.
 
-Ngoại lệ không thể hợp pháp hóa một hành vi trái nghĩa vụ bắt buộc nếu người phê duyệt không có thẩm quyền hoặc điều kiện pháp lý không cho phép.
+An exception cannot legitimize behavior violating a mandatory obligation if the approver lacks authority or legal conditions disallow it.
 
-## 13. Chỉ số coverage và cách diễn giải không sai
+## 13. Coverage metrics and avoiding misinterpretation
 
-### 13.1. Ví dụ phân bổ 30 requirements
+### 13.1. Example breakdown of 30 requirements
 
-Giả sử trong một phạm vi đánh giá có **30 yêu cầu** được nhận diện:
+Suppose an assessment scope identifies **30 requirements**:
 
-- **19 PASS:** bằng chứng đủ theo tiêu chí.
-- **4 FAIL:** đã phát hiện không đạt.
-- **3 NOT_ASSESSED:** chưa có kết quả.
-- **2 EXCEPTION_ACTIVE:** có ngoại lệ còn hiệu lực, không đồng nghĩa control đạt.
-- **2 NOT_APPLICABLE:** có căn cứ loại khỏi phạm vi áp dụng.
+- **19 PASS:** sufficient evidence per criteria.
+- **4 FAIL:** non-compliance detected.
+- **3 NOT_ASSESSED:** no results yet.
+- **2 EXCEPTION_ACTIVE:** valid exception active, not equivalent to control passing.
+- **2 NOT_APPLICABLE:** justified exclusion from applicable scope.
 
-Tổng là 19 + 4 + 3 + 2 + 2 = 30. Với mẫu số **các yêu cầu áp dụng = 30 − 2 = 28**:
+Total is 19 + 4 + 3 + 2 + 2 = 30. With denominator **applicable requirements = 30 − 2 = 28**:
 
 ~~~text
 Applicable requirement count = 30 - 2 = 28
@@ -943,66 +943,66 @@ Exception active count = 2
 Not applicable with approved rationale = 2
 ~~~
 
-**Không báo 21/28 PASS bằng cách cộng ngoại lệ**, cũng không loại bỏ 4 FAIL để làm tăng tỷ lệ. Quan trọng hơn, các con số này còn phụ thuộc **requirement inventory** có đầy đủ không và bằng chứng PASS còn phù hợp release/environment đang đánh giá hay không.
+**Do not report 21/28 PASS by adding exceptions**, nor drop the 4 FAILs to inflate the rate. More importantly, these numbers still depend on whether the **requirement inventory** is complete and whether PASS evidence remains valid for the assessed release/environment.
 
-### 13.2. Các metric cần theo dõi
+### 13.2. Metrics to track
 
-| Metric | Cách hiểu | Cảnh báo |
+| Metric | How to interpret | Caveat |
 |---|---|---|
-| **Requirement testability coverage** | Bao nhiêu yêu cầu có statement, acceptance criteria, method và owner? | Có trường metadata chưa chứng minh nội dung rõ |
-| **Test mapping coverage** | Bao nhiêu requirements có test/evidence plan? | Test tồn tại chưa chắc đã chạy |
-| **Verification coverage** | Bao nhiêu yêu cầu có kết quả đủ scope? | Đừng gộp UNKNOWN/exception |
-| **Population completeness** | Inventory resources/endpoints/keys/flows đầy đủ tới đâu? | Mẫu số thường bị thiếu |
-| **Negative-path coverage** | Những risk/misuse cases quan trọng được test? | Đếm test case không thay risk coverage |
-| **Evidence freshness** | Test/config còn khớp release/policy? | PASS cũ có thể expired |
-| **Open findings** | Yêu cầu FAIL/unknown và remediation | Ticket closed chưa chắc retest PASS |
-| **Exception exposure** | Ngoại lệ theo rủi ro/expiry/owner | Ngoại lệ không phải compliance |
-| **Change-triggered retest** | Release/policy change có kích hoạt tests? | Test vào ngày khác có thể không đại diện |
-| **Traceability completeness** | Risk↔requirement↔control↔test↔evidence? | Liên kết không hợp lệ hoặc stale |
+| **Requirement testability coverage** | How many requirements have statement, acceptance criteria, method, and owner? | Having metadata fields does not prove clarity of content |
+| **Test mapping coverage** | How many requirements have a test/evidence plan? | Existing tests may not have run |
+| **Verification coverage** | How many requirements have sufficiently scoped results? | Do not merge UNKNOWN/exceptions |
+| **Population completeness** | How complete is the inventory of resources/endpoints/keys/flows? | Denominator is frequently incomplete |
+| **Negative-path coverage** | Are key risk/misuse cases tested? | Counting test cases does not replace risk coverage |
+| **Evidence freshness** | Do tests/configs match current release/policy? | Old PASS may be expired |
+| **Open findings** | FAIL/unknown requirements and remediation | Closed ticket does not guarantee retest PASS |
+| **Exception exposure** | Exceptions by risk/expiry/owner | Exceptions are not compliance |
+| **Change-triggered retest** | Do release/policy changes trigger tests? | Tests from another day may not be representative |
+| **Traceability completeness** | Risk↔requirement↔control↔test↔evidence? | Invalid or stale links |
 
-### 13.3. Không so sánh số PASS thô giữa các đội
+### 13.3. Do not compare raw PASS counts across teams
 
-Một đội có 5 requirement đơn giản và một đội có 5 requirement critical khác nhau có thể cùng 80% PASS nhưng **rủi ro còn lại rất khác**.
+One team with 5 simple requirements and another with 5 critical requirements might both report 80% PASS, yet have **very different residual risk**.
 
-Để diễn giải cần:
+To interpret properly:
 
-- Phân loại requirement theo criticality/risk.
-- Có mẫu số và scope tương đương.
-- Tách **chất lượng evidence** và trạng thái kỹ thuật.
-- Nêu các gaps trên controls trọng yếu thay vì chỉ báo tổng.
-- Tránh dùng metric làm mục tiêu khiến đội **viết requirements dễ PASS** hoặc bỏ qua risk scenarios phức tạp.
+- Classify requirements by criticality/risk.
+- Ensure comparable denominators and scopes.
+- Separate **evidence quality** from technical status.
+- Surface gaps in critical controls instead of reporting only totals.
+- Avoid making the metric a target that incentivizes teams to **write easy-to-PASS requirements** or omit complex risk scenarios.
 
-## 14. Bằng chứng assurance: từ một test PASS tới kết luận có căn cứ
+## 14. Assurance evidence: from one PASS test to a grounded conclusion
 
-### 14.1. Một kết quả PASS có thể đáng tin đến đâu?
+### 14.1. How trustworthy is a PASS result?
 
-So sánh ba tình huống:
+Compare three situations:
 
-**Tình huống A — Test tồn tại:** Repository có test `testTenantAccess()` nhưng chưa xác nhận test chạy ở release nào.
+**Situation A — Test exists:** Repository has `testTenantAccess()`, yet it is unconfirmed which release ran it.
 
-**Tình huống B — Test chạy và PASS:** Pipeline cho thấy test chạy thành công trên commit X tại staging; chưa biết staging có cùng authorization policy với production không.
+**Situation B — Test ran and PASSED:** Pipeline shows the test succeeded on commit X in staging; unknown whether staging shares production's authorization policy.
 
-**Tình huống C — Bằng chứng đầy đủ hơn:** Có test run và fixture rõ, effective policy, mapping resource ownership, triển khai cùng release, kết quả actual từ API/worker, đối chiếu runtime cấu hình production, evidence review và giới hạn được ghi.
+**Situation C — More complete evidence:** Test run and clear fixtures exist, effective policy, resource ownership mapping, same release deployed, actual API/worker results, production runtime configuration reconciled, evidence reviewed, and limitations documented.
 
-Chỉ tình huống C hỗ trợ mạnh hơn cho một claim trong scope tương ứng. Vẫn không thể khẳng định **không bao giờ có lỗi** vì chưa kiểm tra mọi thời điểm, đường truy cập hoặc biến thể tấn công.
+Only Situation C strongly supports a claim within the corresponding scope. Even then, one cannot claim **there will never be bugs**, since not every moment, access path, or attack variant has been tested.
 
-### 14.2. Thuộc tính của bằng chứng tốt
+### 14.2. Attributes of good evidence
 
-| Thuộc tính | Câu hỏi đánh giá |
+| Attribute | Evaluation question |
 |---|---|
-| **Relevant** | Có chứng minh đúng requirement và acceptance criterion không? |
-| **Authentic** | Có nguồn gốc đáng tin, liên kết run/config/owner không? |
-| **Complete enough** | Có đủ population, paths, trạng thái lỗi/unknown không? |
-| **Timely/fresh** | Có khớp release, policy, môi trường và thời điểm đánh giá không? |
-| **Accurate** | Expected/actual và method có được ghi đúng không? |
-| **Reproducible** | Người kiểm tra độc lập có thể lặp lại trong điều kiện phù hợp? |
-| **Protected** | Evidence có chống sửa/xóa trái phép và hạn chế dữ liệu nhạy cảm? |
-| **Traceable** | Liên kết được risk, requirement, test, finding và conclusion? |
-| **Scoped** | Rõ môi trường, component, tenant/sample, time window và limitations? |
+| **Relevant** | Does it prove the exact requirement and acceptance criterion? |
+| **Authentic** | Does it have a trusted source linked to run/config/owner? |
+| **Complete enough** | Does it cover populations, paths, and error/unknown states? |
+| **Timely/fresh** | Does it match the assessed release, policy, environment, and time? |
+| **Accurate** | Are expected/actual and method accurately recorded? |
+| **Reproducible** | Can an independent assessor repeat it under suitable conditions? |
+| **Protected** | Is evidence protected from unauthorized edits/deletion and restricted against sensitive data? |
+| **Traceable** | Linkable to risk, requirement, test, finding, and conclusion? |
+| **Scoped** | Clear environment, component, tenant/sample, time window, and limitations? |
 
-Ảnh chụp screenshot UI thường **không đủ** nếu thiếu policy/config thật, actual data state, test methodology và version. Ngược lại, rất nhiều log không chọn lọc cũng không tự tạo evidence có chất lượng nếu không biết log nào chứng minh tiêu chí nào.
+UI screenshots are typically **insufficient** without actual policy/config, real data state, test methodology, and version. Conversely, dumping massive unfiltered logs does not automatically produce quality evidence if no one knows which log proves which criterion.
 
-### 14.3. Mẫu verification record
+### 14.3. Verification record template
 
 ~~~yaml
 verificationRecord:
@@ -1033,328 +1033,328 @@ verificationRecord:
   retestReference: null
 ~~~
 
-**Điểm đáng chú ý:** Một verification record có evidence rõ vẫn có thể có kết luận **FAIL**. Mục đích của assurance là phản ánh đúng sự thật để khắc phục, không phải tạo tỷ lệ PASS đẹp.
+**Notable point:** A verification record with clear evidence can still conclude **FAIL**. Assurance aims to reflect truth for remediation, not manufacture pretty PASS percentages.
 
 ### 14.4. Claim–Argument–Evidence–Limitations
 
-Mô hình lập luận:
+Reasoning model:
 
-- **Claim:** Điều muốn khẳng định, có scope rõ.
-- **Argument:** Lý do kiến trúc, control và test liên quan chứng minh claim.
-- **Evidence:** Bản ghi cụ thể có thể kiểm tra lại.
-- **Limitations:** Những thành phần, dữ liệu, trường hợp lỗi và khoảng thời gian chưa được kiểm chứng.
+- **Claim:** What is being asserted, with clear scope.
+- **Argument:** Architectural, control, and test rationale proving the claim.
+- **Evidence:** Specific records that can be re-inspected.
+- **Limitations:** Components, data, failure cases, and timeframes not yet verified.
 
-Ví dụ:
+For example:
 
-> **Claim:** Trong phạm vi Partner Invoice API v2 và Export Worker bản 2.8.1 ở môi trường kiểm thử đã đối chiếu cấu hình, các request đọc/xuất hóa đơn sai tenant bị từ chối theo chính sách object-level authorization đã phê duyệt.
+> **Claim:** Within Partner Invoice API v2 and Export Worker version 2.8.1 in the configuration-reconciled test environment, cross-tenant invoice read/export requests are denied per the approved object-level authorization policy.
 >
-> **Argument:** Chính sách so sánh subject tenant với owner của invoice từ nguồn authoritative; PEP ở API và worker enforce quyền trước khi trả dữ liệu hoặc tạo file.
+> **Argument:** The policy compares subject tenant against invoice owner from an authoritative source; PEPs at the API and worker enforce permissions before returning data or creating files.
 >
-> **Evidence:** Approved requirement/policy versions, test fixture tenant A/B, API và worker negative test results, decision logs và kiểm tra actual output files.
+> **Evidence:** Approved requirement/policy versions, tenant A/B test fixtures, API and worker negative test results, decision logs, and inspection of actual output files.
 >
-> **Limitations:** Chưa có production sampling đầy đủ và một đường support export legacy chưa được xác minh; kết luận không bao trùm những đường này.
+> **Limitations:** Full production sampling has not yet been performed and a legacy support export path remains unverified; the conclusion does not cover those paths.
 
-Một claim như “hệ thống đã tuân thủ tất cả yêu cầu bảo mật” phải có **coverage và evidence đủ rộng**, điều hiếm khi được hỗ trợ chỉ bằng một bộ test CI.
+A claim such as "the system complies with all security requirements" requires **broad coverage and evidence**, which is rarely supported by a single CI test suite alone.
 
-## 15. Review chất lượng requirement trước khi lập test
+## 15. Reviewing requirement quality before writing tests
 
-### 15.1. Bộ câu hỏi review
+### 15.1. Review question set
 
-Một reviewer độc lập có thể hỏi:
+An independent reviewer can ask:
 
-1. **Vì sao tồn tại requirement?** Có liên kết mục tiêu/rủi ro/nghĩa vụ?
-2. **Nghĩa vụ thuộc về thành phần nào?** Không dùng “hệ thống” chung chung nếu nhiều team cùng tham gia.
-3. **Đối tượng nào thuộc phạm vi?** API, data flow, cloud account, source, tenant, key hoặc job?
-4. **Khi nào áp dụng?** Trigger/event, precondition, release, environment?
-5. **Hành vi có quan sát được không?** Có output, denied operation, record state, log hay metric?
-6. **Mức chấp nhận lấy từ đâu?** Threshold/baseline version và người phê duyệt?
-7. **Trường hợp bị cấm và dependency lỗi thế nào?** Negative/failure paths?
-8. **Có trường hợp ngoại lệ không?** Ai quyết định, căn cứ, thời hạn và ảnh hưởng?
-9. **Verification method đủ chưa?** Chỉ unit test hay cần end-to-end/drill/sampling?
-10. **Có ai sở hữu?** Requirement owner, control owner, tester, risk owner?
-11. **Có thể truy vết bằng chứng không?** Test ID, policy/config version, evidence retention?
-12. **Khi hệ thống thay đổi, khi nào cần retest?** Policy, architecture, data source, vendor, incident?
+1. **Why does the requirement exist?** Is it linked to an objective/risk/obligation?
+2. **Which component holds the obligation?** Do not say "the system" generically when multiple teams participate.
+3. **Which targets are in scope?** APIs, data flows, cloud accounts, sources, tenants, keys, or jobs?
+4. **When does it apply?** Triggers/events, preconditions, releases, environments?
+5. **Is the behavior observable?** Are there outputs, denied operations, record states, logs, or metrics?
+6. **Where does the acceptance level come from?** Threshold/baseline version and approver?
+7. **How are prohibited cases and dependency failures handled?** Negative/failure paths?
+8. **Are there exceptions?** Who decides, on what basis, expiry, and impact?
+9. **Is the verification method sufficient?** Unit test alone or does it need end-to-end/drill/sampling?
+10. **Who owns it?** Requirement owner, control owner, tester, risk owner?
+11. **Can evidence be traced?** Test IDs, policy/config versions, evidence retention?
+12. **When the system changes, when is retesting needed?** Policy, architecture, data source, vendor, incident?
 
-Một yêu cầu có rất nhiều từ kỹ thuật vẫn có thể thiếu câu trả lời cho các điểm trên.
+A requirement packed with technical jargon may still lack answers to the questions above.
 
-### 15.2. Ví dụ review sai lệch giữa hai yêu cầu
+### 15.2. Example review of misalignment between two requirements
 
-Giả sử có:
+Suppose we have:
 
-> **REQ-A:** Khi IdP không phản hồi, tất cả user đang đăng nhập phải tiếp tục truy cập mọi thao tác để duy trì availability.
+> **REQ-A:** When the IdP is unresponsive, all logged-in users must retain access to all operations to preserve availability.
 >
-> **REQ-B:** Mọi thay đổi người nhận thanh toán phải có authorization và step-up còn hiệu lực ở thời điểm thực hiện.
+> **REQ-B:** Every payment recipient change must have valid authorization and step-up at execution time.
 
-Hai yêu cầu có thể **mâu thuẫn** khi IdP lỗi. Đừng giải bằng cách ngẫu nhiên chọn một rule. Cần:
+The two requirements can **conflict** when the IdP fails. Do not resolve this by randomly picking one rule. You need to:
 
-- Phân loại các hành động theo criticality.
-- Xác định **degraded-mode policy** được business/security/risk owner phê duyệt.
-- Định nghĩa phạm vi action có thể dùng session đã xác thực trước đó và tuổi cache tối đa.
-- Với thao tác thay người nhận, **không bỏ qua điều kiện cần** khi không thể xác minh.
-- Test scenario IdP outage và xác nhận không có side effect trái phép.
+- Classify actions by criticality.
+- Define a **degraded-mode policy** approved by business/security/risk owners.
+- Define which actions may use previously authenticated sessions and maximum cache age.
+- For recipient-change operations, **do not bypass required conditions** when verification is impossible.
+- Test the IdP outage scenario and confirm no unauthorized side effects occur.
 
-Như vậy có thể tách REQ-A thành các yêu cầu **read-only ít rủi ro**, **privileged state-change** và **emergency access** khác nhau. Điều này làm hệ thống có thể kiểm thử và tránh xung đột mục tiêu.
+Thus REQ-A can be split into distinct requirements for **low-risk read-only**, **privileged state-change**, and **emergency access**. This makes the system testable and prevents conflicting goals.
 
-### 15.3. Ví dụ một threshold chưa có cơ sở
+### 15.3. Example of an ungrounded threshold
 
-> “Hệ thống phải thu hồi mọi quyền truy cập trong 5 giây.”
+> "The system must revoke all access permissions within 5 seconds."
 
-Câu có vẻ đo được, nhưng cần hỏi:
+The sentence looks measurable, yet one must ask:
 
-- Tất cả quyền nào? User session, privileged roles, API tokens, database grants hay vendor access?
-- Mốc bắt đầu là khi người dùng bấm revoke, khi IdP commit hay khi PEP nhận event?
-- Mốc kết thúc là PEP từ chối request tiếp theo hay mọi kết nối đã đóng?
-- Trường hợp offline clients, network partition và long-running jobs?
-- Tại sao **5 giây** là mức chấp nhận? Theo risk, SLO, hợp đồng hay tiêu chuẩn?
-- Có đủ telemetry để đo từ trigger tới actual deny không?
+- Which "all permissions"? User sessions, privileged roles, API tokens, database grants, or vendor access?
+- Does measurement start when the user clicks revoke, when the IdP commits, or when the PEP receives the event?
+- Does measurement end when the PEP rejects the next request or when all open connections close?
+- What about offline clients, network partitions, and long-running jobs?
+- Why is **5 seconds** acceptable? By risk, SLO, contract, or standard?
+- Is telemetry sufficient to measure from trigger to actual denial?
 
-Viết lại:
+Rewrite:
 
-> Đối với những actions thuộc danh mục `PRIVILEGED_ACTIONS`, sau khi revocation được xác nhận tại identity authority, các PEP thuộc scope phải từ chối những request mới sử dụng quyền đã thu hồi trong **giới hạn thời gian được phê duyệt trong `PRIVILEGE-REVOCATION-BASELINE`**; phép đo dùng timestamps đã đồng bộ và test gồm cả cache/network degradation.
+> For actions in `PRIVILEGED_ACTIONS`, once revocation is confirmed at the identity authority, in-scope PEPs must reject new requests using the revoked permission within the **time limit approved in `PRIVILEGE-REVOCATION-BASELINE`**; measurement uses synchronized timestamps and tests include cache/network degradation.
 
-Mẫu này **chưa nêu số cụ thể** cho tới khi baseline thực tế đã được thông qua. Khi có số, test plan phải khóa cách đo và error tolerance phù hợp.
+This template **withholds concrete numbers** until the actual baseline is approved. Once numbers exist, the test plan must lock in measurement methods and appropriate error tolerances.
 
-## 16. Case study: từ “API bảo mật” tới tập requirement kiểm chứng được
+## 16. Case study: from "secure API" to a verifiable requirement set
 
-### 16.1. Bối cảnh
+### 16.1. Context
 
-Một nền tảng **Partner Invoice Platform** có:
+A **Partner Invoice Platform** has:
 
-- **Invoice API:** người dùng xem và sửa hóa đơn.
-- **Export Worker:** tạo file CSV/PDF bất đồng bộ.
-- **Object Storage:** lưu file xuất và cung cấp download link.
-- **Identity Provider:** xác thực người dùng và tổ chức.
-- **Payment Service:** truy vấn giao dịch liên quan.
-- **Audit Pipeline:** ghi những thao tác xem/xuất/sửa.
-- **Backup/DR:** lưu dữ liệu qua nhiều phiên bản.
+- **Invoice API:** users view and edit invoices.
+- **Export Worker:** asynchronously creates CSV/PDF files.
+- **Object Storage:** stores exported files and provides download links.
+- **Identity Provider:** authenticates users and organizations.
+- **Payment Service:** queries related transactions.
+- **Audit Pipeline:** records view/export/edit operations.
+- **Backup/DR:** retains data across versions.
 
-Đội sản phẩm yêu cầu:
+The product team requests:
 
-> “API phải bảo mật, chỉ người có quyền mới xem được hóa đơn, dữ liệu phải được mã hóa, log đầy đủ và hệ thống phải ổn định.”
+> "The API must be secure, only authorized users may view invoices, data must be encrypted, logs must be complete, and the system must be reliable."
 
-Đây là **security objective/ý định ở mức cao**, không đủ để QA xác nhận hoàn tất.
+This is a **high-level security objective/intent**, insufficient for QA to confirm completion.
 
-### 16.2. Xây risk scenarios
+### 16.2. Building risk scenarios
 
-| Risk ID | Tình huống | Tác động |
+| Risk ID | Scenario | Impact |
 |---|---|---|
-| **R-01** | User tenant B đổi invoice ID để đọc tenant A | Lộ dữ liệu |
-| **R-02** | Export worker đọc mọi tenant bằng service account | Confused deputy, dữ liệu bị xuất sai |
-| **R-03** | Role bị thu hồi nhưng job trong queue vẫn chạy | Stale authorization |
-| **R-04** | Object storage link không kiểm tra recipient | Disclosure sau khi export |
-| **R-05** | KMS lỗi khiến worker ghi file plaintext | Lộ dữ liệu khi degraded |
-| **R-06** | Audit pipeline down và request vẫn xử lý không có evidence | Mất accountability |
-| **R-07** | Retry export/payment tạo duplicated side effects | Sai integrity nghiệp vụ |
-| **R-08** | Backup restore làm sống lại trạng thái không còn hợp lệ | Mất consistency/privacy |
+| **R-01** | Tenant B user changes invoice ID to read tenant A | Data exposure |
+| **R-02** | Export worker reads all tenants via service account | Confused deputy, wrong data exported |
+| **R-03** | Role revoked, yet queued job still runs | Stale authorization |
+| **R-04** | Object storage link does not check recipient | Post-export disclosure |
+| **R-05** | KMS failure causes worker to write plaintext file | Data exposure during degradation |
+| **R-06** | Audit pipeline down and requests proceed without evidence | Loss of accountability |
+| **R-07** | Export/payment retries create duplicated side effects | Broken business integrity |
+| **R-08** | Backup restore resurrects invalid state | Loss of consistency/privacy |
 
-### 16.3. Chuyển thành các yêu cầu có mã
+### 16.3. Translating into coded requirements
 
-| Requirement ID | Phát biểu kiểm chứng được | Verification focus |
+| Requirement ID | Verifiable statement | Verification focus |
 |---|---|---|
-| **INV-REQ-01** | API read/update phải kiểm tra object ownership và action permission từ nguồn tin cậy | Cross-tenant + role negative tests |
-| **INV-REQ-02** | Worker chỉ được xử lý những invoice thuộc scope của request được duyệt | Direct worker call, subject/tenant binding |
-| **INV-REQ-03** | Job export phải kiểm tra quyền theo policy tại điểm thực thi được xác định | Revocation + queued job test |
-| **INV-REQ-04** | File export phải chỉ chứa trường và record được phép; download cần kiểm tra quyền/kênh | Output inspection, expiry và wrong recipient |
-| **INV-REQ-05** | Dữ liệu restricted trên storage thuộc inventory phải được mã hóa theo baseline; không plaintext fallback | Config/key tests + KMS outage |
-| **INV-REQ-06** | Các thao tác nhạy cảm cần audit đúng schema và safe failure khi pipeline lỗi | Event population + fault injection |
-| **INV-REQ-07** | Retry một job/transaction theo cùng idempotency identity không tạo side effect trùng | Timeout/retry + actual DB/provider reconciliation |
-| **INV-REQ-08** | Restore/failover phải giữ quyền, tính toàn vẹn và dữ liệu được phép trong RTO/RPO phê duyệt | Recovery drill + post-restore checks |
+| **INV-REQ-01** | API read/update must verify object ownership and action permission from a trusted source | Cross-tenant + role negative tests |
+| **INV-REQ-02** | Worker may process only invoices within scope of an approved request | Direct worker call, subject/tenant binding |
+| **INV-REQ-03** | Export jobs must verify permissions per policy at the defined execution point | Revocation + queued job test |
+| **INV-REQ-04** | Export files must contain only permitted fields and records; downloads require permission/channel checks | Output inspection, expiry, and wrong recipient |
+| **INV-REQ-05** | Restricted data on inventoried storage must be encrypted per baseline; no plaintext fallback | Config/key tests + KMS outage |
+| **INV-REQ-06** | Sensitive operations require schema-compliant audit and safe failure on pipeline error | Event population + fault injection |
+| **INV-REQ-07** | Retrying a job/transaction with the same idempotency identity creates no duplicate side effects | Timeout/retry + actual DB/provider reconciliation |
+| **INV-REQ-08** | Restore/failover must preserve permissions, integrity, and allowed data within approved RTO/RPO | Recovery drill + post-restore checks |
 
-**Lưu ý:** Tên gọi “theo policy” chỉ có thể kiểm thử khi policy **được phê duyệt, có version, có nguồn dữ liệu đáng tin và có quy tắc hành xử khi lỗi**.
+**Note:** Wording like "per policy" is testable only when the policy **is approved, versioned, backed by trusted data sources, and defines failure behavior**.
 
-### 16.4. Chi tiết cho INV-REQ-02
+### 16.4. Details for INV-REQ-02
 
 **Statement:**
 
-> Export Worker phải xác minh một job được tạo từ request đã được ủy quyền cho đúng chủ thể, tenant, action và resource set. Trước khi đọc dữ liệu hoặc tạo output, worker phải enforce scope của job theo chính sách đang áp dụng; yêu cầu không có quyền, sai tenant hoặc context không xác minh được phải không tạo ra file chứa dữ liệu được bảo vệ.
+> The Export Worker must verify that a job originated from an authorized request for the exact subject, tenant, action, and resource set. Before reading data or generating output, the worker must enforce the job scope under the active policy; unauthorized requests, wrong tenants, or unverifiable contexts must produce no file containing protected data.
 
 **Acceptance criteria:**
 
-1. Job hợp lệ tenant A đọc đúng tập hóa đơn A theo điều kiện.
-2. Caller có service token nhưng thiếu **business authorization context** không tạo được export A.
-3. Job tenant B có invoice ID của A bị từ chối ở điểm worker, dù gateway đã bị bypass.
-4. Quyền user bị revoke trước thời điểm execution thì worker áp hành vi theo revocation policy.
-5. Nếu authorization dependency unavailable, worker không mặc định cho phép.
-6. Kết quả xác minh gồm decision ID, input job scope, output file content/scope, worker version và policy version.
+1. Valid tenant A job reads the correct set of tenant A invoices under specified criteria.
+2. A caller with a service token lacking **business authorization context** cannot create export A.
+3. A tenant B job with A's invoice ID is denied at the worker point, even if the gateway is bypassed.
+4. If user permission is revoked before execution time, the worker applies behavior per revocation policy.
+5. If the authorization dependency is unavailable, the worker does not default-allow.
+6. Verification results include decision ID, input job scope, output file content/scope, worker version, and policy version.
 
-**Verification methods:** Integration tests cho API → queue → worker → object storage; negative direct-worker test; kiểm tra effective service-account privilege; runtime sampling có phép.
+**Verification methods:** Integration tests for API → queue → worker → object storage; negative direct-worker test; check effective service-account privileges; authorized runtime sampling.
 
-**Boundaries:** Những connector ngoại bộ hoặc legacy worker chưa nằm trong test scope phải được ghi là **gap**, không tự suy đã được bảo vệ.
+**Boundaries:** External connectors or legacy workers outside test scope must be recorded as **gaps**, not assumed protected.
 
-### 16.5. Phát hiện thực tế trong một lần test giả định
+### 16.5. Actual findings in a hypothetical test run
 
-Trong môi trường kiểm thử có dữ liệu tổng hợp:
+In a test environment with synthetic data:
 
 - 10 negative API cases PASS.
-- 3 worker authorization tests: 2 PASS, 1 FAIL vì worker chấp nhận job có tenant do caller tự khai.
-- KMS outage test PASS: không lưu plaintext.
-- Audit event schema test PASS, nhưng **audit pipeline outage** chưa được kiểm thử.
-- Download link test phát hiện token không bị thu hồi sau khi quyền user bị revoke.
+- 3 worker authorization tests: 2 PASS, 1 FAIL because the worker accepted a job with a caller-asserted tenant.
+- KMS outage test PASS: no plaintext stored.
+- Audit event schema test PASS, yet **audit pipeline outage** was not tested.
+- Download link test discovered tokens were not revoked after user permission revocation.
 
-**Không báo toàn bộ security requirements PASS.** Cần ít nhất:
+**Do not report all security requirements PASS.** At minimum, record:
 
-| ID | Tình trạng | Xử lý |
+| ID | Status | Action |
 |---|---|---|
-| INV-REQ-01 | PASS trong API scope đã test | Lưu kết quả và theo dõi các route mới |
-| INV-REQ-02 | FAIL | Sửa trusted tenant context, worker authz, negative retest |
-| INV-REQ-05 | PASS trong phạm vi KMS/storage thử | Đánh giá môi trường production và export khác |
-| INV-REQ-06 | UNKNOWN cho outage behavior | Bổ sung fault-injection và đánh giá audit completeness |
-| INV-REQ-04 | FAIL phần revocation/download | Sửa delivery authorization, thu hồi link và retest |
+| INV-REQ-01 | PASS within tested API scope | Store results and monitor new routes |
+| INV-REQ-02 | FAIL | Fix trusted tenant context, worker authz, negative retest |
+| INV-REQ-05 | PASS within tested KMS/storage scope | Assess production environment and other exports |
+| INV-REQ-06 | UNKNOWN for outage behavior | Add fault-injection and assess audit completeness |
+| INV-REQ-04 | FAIL on revocation/download part | Fix delivery authorization, revoke links, and retest |
 
-**Risk owner và engineering owner** cần phân tích tác động và ưu tiên remediation; không gộp các trạng thái này thành một tỷ lệ “95% secure” vô căn cứ.
+**Risk owners and engineering owners** must analyze impact and prioritize remediation; do not collapse these statuses into an unfounded "95% secure" metric.
 
-### 16.6. Kết luận assurance hợp lệ
+### 16.6. Valid assurance conclusion
 
-> **Claim:** Trong bản thử nghiệm Partner Invoice Platform v2 ở môi trường được chỉ định, Invoice API đã chặn các tình huống đọc chéo tenant được kiểm tra; KMS outage test đã ngăn plaintext fallback tại đường lưu dữ liệu nằm trong scope.
+> **Claim:** In the tested build of Partner Invoice Platform v2 within the specified environment, Invoice API blocked the tested cross-tenant read scenarios; KMS outage tests prevented plaintext fallback on in-scope storage paths.
 >
-> **Argument:** Object authorization và key failure handling được triển khai và quan sát qua negative/integration tests, đối chiếu actual output.
+> **Argument:** Object authorization and key failure handling were implemented and observed through negative/integration tests checking actual outputs.
 >
-> **Evidence:** Requirement versions, approved policy/config, synthetic fixtures, API negative tests, KMS fault-injection logs và storage checks.
+> **Evidence:** Requirement versions, approved policy/config, synthetic fixtures, API negative tests, KMS fault-injection logs, and storage checks.
 >
-> **Limitations:** Export Worker có lỗ hổng trusted tenant scope; download link revocation không đạt; audit outage chưa được xác minh; chưa đủ bằng chứng kết luận toàn hệ thống.
+> **Limitations:** Export Worker has a trusted tenant scope flaw; download link revocation failed; audit outage remains unverified; evidence is insufficient to conclude for the entire system.
 >
-> **Follow-up:** Gán findings, owner, risk impact và retest; chỉ mở rộng claim sau khi các đường worker/download/audit được kiểm chứng.
+> **Follow-up:** Assign findings, owners, risk impact, and retests; expand the claim only after worker/download/audit paths are verified.
 
-Đây là cách sử dụng **requirement có thể kiểm thử** để biến một phát biểu chung thành **đánh giá có bằng chứng** thay vì kết luận cảm tính.
+This is how **testable requirements** turn a generic statement into an **evidence-based assessment** instead of a gut-feeling conclusion.
 
-## 17. Những sai lầm thường gặp
+## 17. Common mistakes
 
-| Sai lầm | Vì sao nguy hiểm? | Cách khắc phục |
+| Mistake | Why dangerous? | How to fix |
 |---|---|---|
-| Viết “secure”, “strong”, “fast” không có định nghĩa | Reviewer hiểu khác nhau, không có oracle | Xác định thuộc tính, scope, baseline, threshold |
-| Sao chép control mà không có risk/objective | Kiểm tra công nghệ thay vì hiệu quả bảo vệ | Liên kết requirement tới risk/asset |
-| Gộp nhiều nghĩa vụ vào một requirement | Khó quy trách nhiệm và xác định FAIL | Tách atomic requirements liên kết nhau |
-| Chỉ test happy path | Không phát hiện misuse hoặc bypass | Negative, boundary, failure-path tests |
-| Chỉ assert HTTP code | Có thể đã lộ dữ liệu/tạo side effect | Kiểm tra actual resource/output state |
-| Test oracle dựa vào chính output implement | Policy sai vẫn PASS | Oracle từ approved requirement/business invariant |
-| “Mọi endpoint” nhưng inventory không đủ | Mẫu số coverage đẹp giả | Endpoint/worker/storage discovery và reconciliation |
-| Mã hóa-at-rest được hiểu là bảo vệ mọi bản sao | Export/log/cache có thể plaintext | Data inventory và scope từng copy |
-| Baseline không có version hoặc owner | “Đáp ứng tiêu chuẩn” không xác minh được | Policy reference, approval, version |
-| Số lượng ngưỡng được bịa để có vẻ SMART | Test đo được nhưng không phù hợp risk | Risk-based threshold approval |
-| Tập trung implementation detail thay mục tiêu | Khó đổi thiết kế, quên security property | Behavioral outcome + constraint khi bắt buộc |
-| Không mô tả behavior khi dependency lỗi | Fail-open, mất audit hoặc plaintext fallback | Failure criteria và safe behavior |
-| Không có requirement owner | Gap không ai chịu trách nhiệm | Gán business/control/verification/risk owner |
-| Đánh dấu PASS ngay khi code merge | Chưa có runtime evidence | Test/effective config và review |
-| Cộng exception vào PASS | Che rủi ro còn tồn tại | Separate statuses, expiry và risk acceptance |
-| Không lưu evidence version/environment | PASS cũ không áp cho release mới | Release/policy/requirement version binding |
-| Log thật chứa PII hoặc secrets | Evidence trở thành rò rỉ | Data minimization, access control và references |
-| Coi provider certification là đủ | Không chứng minh customer-side configuration | Shared-responsibility assessment |
-| Đổi requirement nhưng giữ test cũ | Test không còn đúng expected behavior | Impact analysis, update oracle và retest |
-| Chỉ đo percent PASS | Che severity và critical gaps | Risk-weighted analysis kèm findings |
-| Đóng finding mà không retest | Sửa trên giấy không chứng minh hiệu quả | Actual retest và evidence |
+| Writing "secure", "strong", "fast" without definitions | Reviewers interpret differently, no oracle | Specify property, scope, baseline, threshold |
+| Copying controls without risk/objective | Tests technology instead of protection effectiveness | Link requirement to risk/asset |
+| Merging multiple obligations into one requirement | Hard to assign accountability and pinpoint FAIL | Split into linked atomic requirements |
+| Testing only the happy path | Misses misuse or bypasses | Negative, boundary, failure-path tests |
+| Asserting only HTTP codes | Data may still leak or side effects occur | Verify actual resource/output state |
+| Test oracle relies on implementation's own output | Wrong policy still PASSES | Oracle from approved requirement/business invariant |
+| "All endpoints" with incomplete inventory | Artificially pretty coverage denominator | Endpoint/worker/storage discovery and reconciliation |
+| Treating encryption-at-rest as protecting all copies | Exports/logs/caches may be plaintext | Data inventory and per-copy scope |
+| Baseline lacks version or owner | "Meets standard" is unverifiable | Policy reference, approval, version |
+| Inventing thresholds just to look SMART | Test is measurable yet misaligned with risk | Risk-based threshold approval |
+| Focusing on implementation details over goals | Hard to change design, overlooks security properties | Behavioral outcome + constraint when mandatory |
+| Omitting dependency failure behavior | Fail-open, lost audit, or plaintext fallback | Failure criteria and safe behavior |
+| Lacking a requirement owner | Gaps have no accountable owner | Assign business/control/verification/risk owners |
+| Marking PASS immediately upon code merge | Lacks runtime evidence | Test/effective config and review |
+| Adding exceptions into PASS | Hides remaining risk | Separate statuses, expiry, and risk acceptance |
+| Not recording evidence version/environment | Old PASS does not apply to new release | Release/policy/requirement version binding |
+| Real logs contain PII or secrets | Evidence becomes a leak | Data minimization, access control, and references |
+| Treating provider certification as sufficient | Does not prove customer-side configuration | Shared-responsibility assessment |
+| Changing requirement while keeping old tests | Tests no longer check right expected behavior | Impact analysis, update oracle, and retest |
+| Measuring only PASS percentage | Hides severity and critical gaps | Risk-weighted analysis alongside findings |
+| Closing findings without retesting | Paper fixes do not prove effectiveness | Actual retest and evidence |
 
-## 18. Bài tập thực hành
+## 18. Practice exercises
 
-### Bài tập 1 — Sửa các câu mơ hồ
+### Exercise 1 — Fixing vague statements
 
-Bạn nhận được năm câu:
+You receive five sentences:
 
-- “Ứng dụng phải bảo mật dữ liệu.”
-- “Admin phải dùng xác thực mạnh.”
-- “Các API phải có phân quyền đầy đủ.”
-- “Hệ thống phải phục hồi nhanh.”
-- “Ghi log mọi thứ quan trọng.”
+- "The application must protect data."
+- "Admins must use strong authentication."
+- "APIs must have full authorization."
+- "The system must recover quickly."
+- "Log everything important."
 
-**Yêu cầu:** Viết lại mỗi câu thành một hoặc nhiều security requirements có **scope, trigger, subject/resource/action, expected outcome, baseline/threshold reference và owner**. Đề xuất ít nhất một positive test, một negative/failure test khi phù hợp và loại evidence cần có. Những ngưỡng chưa được phê duyệt phải ghi là **cần quyết định**, không tự sáng tác.
+**Task:** Rewrite each sentence into one or more security requirements with **scope, trigger, subject/resource/action, expected outcome, baseline/threshold reference, and owner**. Propose at least one positive test, one negative/failure test where applicable, and required evidence types. Any unapproved thresholds must be marked **decision needed**, not fabricated.
 
-### Bài tập 2 — Từ threat model tới requirements
+### Exercise 2 — From threat model to requirements
 
-Một hệ thống bán vé có Account API, Payment API, Reservation DB, Redis, webhook và bên gửi email. Threat model phát hiện **IDOR, replay payment webhook, stale role và log thiếu**.
+A ticketing system has Account API, Payment API, Reservation DB, Redis, webhooks, and an email sender. The threat model identifies **IDOR, payment webhook replay, stale roles, and missing logs**.
 
-**Yêu cầu:** Lập bảng **risk scenario → security objective → atomic requirement → control owner → test → evidence** cho bốn nguy cơ trên. Chỉ ra ít nhất hai trust boundaries, một failure path và một trường hợp phải đối soát trạng thái nghiệp vụ.
+**Task:** Create a table of **risk scenario → security objective → atomic requirement → control owner → test → evidence** for the four threats above. Indicate at least two trust boundaries, one failure path, and one case requiring business state reconciliation.
 
-### Bài tập 3 — Phân biệt requirement và implementation
+### Exercise 3 — Distinguishing requirement from implementation
 
-Đội phát triển viết:
+The development team writes:
 
-> “Phải dùng một library X để kiểm tra JWT trước gateway, dùng WAF Y, bật cloud KMS Z và lưu log 90 ngày.”
+> "Must use library X to validate JWTs before the gateway, use WAF Y, enable cloud KMS Z, and retain logs for 90 days."
 
-**Yêu cầu:** Phân loại từng câu là **technology constraint, control decision hay security property**. Chuyển thành những yêu cầu có thể kiểm thử về token validation, object authorization, mã hóa/key access và audit retention. Nêu điều kiện khi việc quy định chính xác công nghệ là bắt buộc hợp lệ.
+**Task:** Classify each clause as a **technology constraint, control decision, or security property**. Convert them into testable requirements for token validation, object authorization, encryption/key access, and audit retention. State conditions under which mandating an exact technology is valid and required.
 
-### Bài tập 4 — Viết Gherkin với oracle độc lập
+### Exercise 4 — Writing Gherkin with an independent oracle
 
-Một user có quyền đọc invoice tenant A nhưng không có quyền export. API trả 403 cho export, song worker vẫn tạo một file CSV.
+A user has permission to read tenant A invoices but lacks export permission. The API returns 403 for export, yet the worker still generates a CSV file.
 
-**Yêu cầu:** Viết ba scenario Gherkin cho **positive read, negative export và direct worker bypass**. Từng scenario phải xác minh không chỉ response code mà còn **file/output/data state**. Mô tả fixtures để oracle không phụ thuộc vào policy engine trả về gì.
+**Task:** Write three Gherkin scenarios for **positive read, negative export, and direct worker bypass**. Each scenario must verify not just the response code, but also **file/output/data state**. Describe fixtures so the oracle does not depend on what the policy engine returns.
 
-### Bài tập 5 — Lập verification plan cho key management
+### Exercise 5 — Creating a verification plan for key management
 
-Một dataset restricted dùng envelope encryption, KEK trong cloud KMS, DEKs ở object metadata và backup. Nhóm chỉ cung cấp screenshot “Encryption enabled”.
+A restricted dataset uses envelope encryption, KEK in cloud KMS, DEKs in object metadata, and backups. The team provides only an "Encryption enabled" screenshot.
 
-**Yêu cầu:** Viết requirement có thể test cho **encryption coverage, KMS least privilege, key rotation dependency và no-plaintext fallback**, cùng phương pháp config inspection, negative KMS test, dependency scan và recovery drill. Viết giới hạn của screenshot.
+**Task:** Write testable requirements for **encryption coverage, KMS least privilege, key rotation dependencies, and no-plaintext fallback**, along with config inspection, negative KMS tests, dependency scans, and recovery drills. State the limitations of the screenshot.
 
-### Bài tập 6 — Tính coverage không gian dối
+### Exercise 6 — Calculating coverage honestly
 
-Trong kỳ có 30 requirements: 19 PASS, 4 FAIL, 3 NOT_ASSESSED, 2 EXCEPTION_ACTIVE và 2 NOT_APPLICABLE có căn cứ. Một legacy service chưa vào inventory.
+In the period, there are 30 requirements: 19 PASS, 4 FAIL, 3 NOT_ASSESSED, 2 EXCEPTION_ACTIVE, and 2 justified NOT_APPLICABLE. One legacy service is not yet in the inventory.
 
-**Yêu cầu:** Tính tỷ lệ PASS trên số requirement áp dụng, nêu các nhóm chưa đạt và giải thích tại sao kết quả **không đại diện đầy đủ** khi service legacy chưa được kiểm kê. Đề xuất cách báo cáo theo risk criticality và evidence freshness.
+**Task:** Calculate the PASS rate over applicable requirements, state the non-passing groups, and explain why the result **is not fully representative** while the legacy service remains uninventoried. Propose reporting by risk criticality and evidence freshness.
 
-### Bài tập 7 — Phân tích mâu thuẫn và degraded behavior
+### Exercise 7 — Analyzing conflict and degraded behavior
 
-Requirement A yêu cầu “mọi request tiếp tục hoạt động khi IdP không khả dụng”; requirement B yêu cầu “thao tác thay người nhận thanh toán phải được xác thực và ủy quyền còn hiệu lực”.
+Requirement A demands "all requests continue operating when the IdP is unavailable"; requirement B demands "changing payment recipients must have valid authentication and authorization".
 
-**Yêu cầu:** Chỉ ra mâu thuẫn, xây ma trận **public read, authenticated read, sensitive state change, emergency admin access** với hành vi fail-open/closed được đánh giá theo risk. Định nghĩa test khi IdP timeout, token hết hạn và quyền đã bị thu hồi.
+**Task:** Point out the conflict, build a matrix for **public read, authenticated read, sensitive state change, and emergency admin access** with risk-evaluated fail-open/closed behavior. Define tests for IdP timeout, expired tokens, and revoked permissions.
 
-### Bài tập 8 — Review và kết luận assurance
+### Exercise 8 — Review and assurance conclusion
 
-Một nhóm đã có 12 requirements, 12 test script, dashboard “100% tests exist”. Tuy nhiên chỉ 7 test đã chạy trên staging, 2 test FAIL, 3 chưa chạy và một API mới xuất hiện sau lần scan.
+A team has 12 requirements, 12 test scripts, and a dashboard showing "100% tests exist". However, only 7 tests ran in staging, 2 tests FAILED, 3 have not run, and a new API appeared after the last scan.
 
-**Yêu cầu:** Viết **Claim–Argument–Evidence–Limitations** đúng với dữ liệu hiện có, không suy “100% compliant”. Xác định những thông tin còn cần về **test results, population, release/policy version, expected/actual, PEP paths và owners**. Lập danh sách findings và retest triggers.
+**Task:** Write a **Claim–Argument–Evidence–Limitations** matching current facts, without inferring "100% compliant". Identify missing information regarding **test results, population, release/policy version, expected/actual, PEP paths, and owners**. List findings and retest triggers.
 
-### Bài tập 9 — Thiết kế requirement review gate
+### Exercise 9 — Designing a requirement review gate
 
-Team product thường chuyển câu “tăng bảo mật login” thẳng cho developer, không có security reviewer hay definition of ready.
+The product team regularly passes "improve login security" straight to developers without a security reviewer or definition of ready.
 
-**Yêu cầu:** Thiết kế một checklist review/approval trước implementation, một pipeline kiểm tra requirement metadata/test mapping và tiêu chí khi nào có thể release. Phân biệt phần có thể tự động với **quyết định risk/requirement validity** cần người có thẩm quyền.
+**Task:** Design a pre-implementation review/approval checklist, a pipeline checking requirement metadata/test mapping, and release criteria. Distinguish what can be automated from **risk/requirement validity decisions** requiring authorized humans.
 
-### Bài tập 10 — Chuyển đổi một requirement đã thay đổi
+### Exercise 10 — Transitioning a changed requirement
 
-Phiên bản 1 của yêu cầu chỉ bảo vệ `invoice.read`; phiên bản 2 bổ sung `invoice.export`, async worker và download gateway. Test cũ cho `invoice.read` vẫn PASS.
+Version 1 of a requirement protected only `invoice.read`; version 2 adds `invoice.export`, async worker, and download gateway. Old tests for `invoice.read` still PASS.
 
-**Yêu cầu:** Thiết kế version/impact analysis, liệt kê tests/evidence mới, cách đánh dấu **expired hoặc partial evidence** và cách không để kết quả PASS của version 1 được hiểu thành PASS version 2.
+**Task:** Design a version/impact analysis, list new tests/evidence, describe how to mark **expired or partial evidence**, and prevent version 1 PASS results from being interpreted as version 2 PASS.
 
-## 19. Checklist đánh giá “Requirement có thể kiểm thử”
+## 19. Checklist for evaluating a "testable requirement"
 
-### 19.1. Review trước khi triển khai
+### 19.1. Pre-implementation review
 
-- **Nguồn gốc:** Requirement có link tới security objective, risk scenario hoặc nghĩa vụ đã xác định?
-- **Mục tiêu:** Có rõ đang bảo vệ confidentiality, integrity, availability, accountability hay thuộc tính nào?
-- **Scope:** Hệ thống, môi trường, tenant, resource, action, dữ liệu và luồng liên quan đã được định danh?
-- **Chủ thể:** Principal/workload/service cần làm gì, được phép hoặc bị cấm?
-- **Trigger:** Điều kiện nào làm requirement áp dụng; có boundary cases?
-- **Quan sát được:** Có kết quả về response, state, event, time hoặc metric mà tester có thể kiểm tra?
-- **Mức chấp nhận:** Threshold/cryptographic baseline/deadline lấy từ nguồn có phê duyệt và version?
-- **Ngôn ngữ:** Có loại bỏ “mạnh”, “tốt”, “nhanh”, “đầy đủ” không định nghĩa?
-- **Atomicity:** Có tách các nghĩa vụ độc lập mà vẫn giữ liên kết mục tiêu?
-- **Tính đúng:** Có xung đột với requirement khác, business invariant hoặc nghĩa vụ bắt buộc không?
-- **Ownership:** Có requirement owner, control owner, verification owner và risk owner?
-- **Exceptions:** Có điều kiện N/A, ngoại lệ và authority rõ, không tự suy?
+- **Origin:** Does the requirement link to a security objective, risk scenario, or defined obligation?
+- **Goal:** Is it clear whether it protects confidentiality, integrity, availability, accountability, or another property?
+- **Scope:** Are the system, environment, tenants, resources, actions, data, and flows identified?
+- **Subject:** What must the principal/workload/service do, and what is permitted or prohibited?
+- **Trigger:** Which conditions activate the requirement; are boundary cases covered?
+- **Observable:** Is there an output, denied operation, state, event, timing, or metric a tester can verify?
+- **Acceptance level:** Do thresholds/cryptographic baselines/deadlines come from approved, versioned sources?
+- **Language:** Have undefined terms like "strong", "good", "fast", "sufficient" been removed?
+- **Atomicity:** Are independent obligations separated while preserving objective links?
+- **Correctness:** Does it conflict with other requirements, business invariants, or mandatory obligations?
+- **Ownership:** Are requirement owner, control owner, verification owner, and risk owner assigned?
+- **Exceptions:** Are N/A conditions, exceptions, and authority clear rather than assumed?
 
-### 19.2. Review verification plan và evidence
+### 19.2. Verification plan and evidence review
 
-- **Acceptance criteria:** Có positive, negative, misuse và failure-path criteria phù hợp risk?
-- **Oracle:** Expected behavior từ approved requirement, độc lập với implementation?
-- **Method:** Chọn unit/integration/E2E/static/config/drill/sampling đúng loại thuộc tính?
-- **Population:** Biết đầy đủ API, worker, object store, tenant, key, vendor hoặc case thuộc scope?
-- **Test fixtures:** Dữ liệu kiểm thử có hợp pháp/an toàn, tách tenant và đủ edge cases?
-- **Execution:** Có actual test result, environment, release và policy version?
-- **Side effects:** Đã kiểm tra dữ liệu thực, job/file/DB state và log, không chỉ HTTP code?
-- **Enforcement:** Có kiểm tra đường bypass và các control ở data plane?
-- **Failure behavior:** Khi nguồn phụ thuộc lỗi, có không tạo allow/plaintext/duplicate/silent audit gap?
-- **Evidence quality:** Log/config/run có provenance, integrity, freshness và được bảo vệ?
-- **Negative outcomes:** FAIL, UNKNOWN, N/A và EXCEPTION được phân biệt với PASS?
-- **Traceability:** Risk → requirement → control → test → evidence → finding/retest được liên kết?
-- **Reviewer:** Có người xem xét độc lập theo mức rủi ro và lưu kết luận có giới hạn?
+- **Acceptance criteria:** Are positive, negative, misuse, and failure-path criteria risk-appropriate?
+- **Oracle:** Is expected behavior derived from the approved requirement, independent of implementation?
+- **Method:** Are unit/integration/E2E/static/config/drill/sampling matched to the property type?
+- **Population:** Are all in-scope APIs, workers, object stores, tenants, keys, vendors, or cases known?
+- **Test fixtures:** Is test data lawful/safe, tenant-separated, and covering edge cases?
+- **Execution:** Are actual test results, environment, release, and policy version captured?
+- **Side effects:** Were actual data, job/file/DB state, and logs checked, not just HTTP codes?
+- **Enforcement:** Were bypass paths and data-plane controls tested?
+- **Failure behavior:** When dependencies fail, are unauthorized permits/plaintext/duplicates/silent audit gaps prevented?
+- **Evidence quality:** Do logs/configs/runs have provenance, integrity, freshness, and protection?
+- **Negative outcomes:** Are FAIL, UNKNOWN, N/A, and EXCEPTION kept distinct from PASS?
+- **Traceability:** Is Risk → requirement → control → test → evidence → finding/retest linked?
+- **Reviewer:** Is there risk-appropriate independent review recording bounded conclusions?
 
-### 19.3. Review trong vận hành và khi thay đổi
+### 19.3. Operational and change review
 
-- **Drift:** Có so effective policy/config/runtime với baseline đang áp dụng?
-- **Triggers:** Thêm endpoint, đổi data flow, IdP, KMS, vendor, policy hoặc incident có kích hoạt reassessment?
-- **Retest:** Sau remediation hoặc release mới, kết quả có được cập nhật?
-- **Metrics:** Có mẫu số yêu cầu và resource population đủ, báo coverage trung thực?
-- **Findings:** Những yêu cầu chưa đạt có owner, risk, hạn xử lý và evidence đóng?
-- **Exceptions:** Ngoại lệ có thẩm quyền, phạm vi, expiry và monitoring; không tính là PASS?
-- **Claims:** Kết luận assurance có scope, time window, assumptions và limitations?
-- **Continuous assurance:** Có chương trình theo dõi lâu dài thay vì chỉ có checklist trước go-live?
+- **Drift:** Is effective policy/config/runtime compared against the active baseline?
+- **Triggers:** Do new endpoints or changes in data flows, IdP, KMS, vendors, policies, or incidents trigger reassessment?
+- **Retest:** After remediation or new releases, are results updated?
+- **Metrics:** Are requirement denominators and resource populations complete, with honest coverage reporting?
+- **Findings:** Do unmet requirements have owners, risks, due dates, and closure evidence?
+- **Exceptions:** Do exceptions have authority, scope, expiry, and monitoring, without being counted as PASS?
+- **Claims:** Do assurance conclusions state scope, time window, assumptions, and limitations?
+- **Continuous assurance:** Is there an ongoing monitoring program rather than just a pre-go-live checklist?
 
-**Điều cần ghi nhớ:** Một **requirement có thể kiểm thử** không phải câu có nhiều từ kỹ thuật hoặc một con số bất kỳ. Nó là cam kết bảo mật **đúng mục tiêu và có căn cứ**, mô tả rõ **ai, làm gì, trên tài nguyên nào, khi nào, theo điều kiện nào và kết quả nào chấp nhận được**; được liên kết với **control, phương pháp kiểm tra, bằng chứng, owner và hành động khi FAIL/UNKNOWN**. Trong **security assurance**, điều quan trọng không phải làm sao cho tất cả các ô chuyển sang PASS mà là **biết chắc điều gì được chứng minh, phần nào chưa thể kết luận, rủi ro còn lại do ai xử lý và khi nào phải kiểm tra lại**.
+**Remember:** A **testable requirement** is not a sentence stuffed with technical terms or arbitrary numbers. It is a **well-targeted, grounded security commitment** clearly describing **who, does what, on which resource, when, under what conditions, and what outcomes are acceptable**; linked to **controls, verification methods, evidence, owners, and actions upon FAIL/UNKNOWN**. In **security assurance**, what matters is not turning every cell green to PASS, but **knowing for certain what is proven, what remains inconclusive, who owns residual risk, and when to re-verify**.

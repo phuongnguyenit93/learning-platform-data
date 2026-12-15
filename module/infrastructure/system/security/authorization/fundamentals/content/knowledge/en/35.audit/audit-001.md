@@ -1,14 +1,14 @@
-# Audit permission change: kiểm toán mọi thay đổi quyền truy cập
+# Auditing Permission Changes: Auditing Every Access Control Modification
 
-Khi một thành viên được nâng từ **reader** lên **admin**, hệ thống vừa thay đổi phạm vi dữ liệu và hành động mà người đó có thể truy cập. Nếu sau này xuất hiện sự cố, câu hỏi cần trả lời không chỉ là “Ai đang có quyền admin?” mà còn là **ai đã cấp quyền đó, khi nào, trong tenant nào, dựa trên quyền hạn nào, quyền trước và sau khác nhau ra sao, thao tác có được áp dụng thành công hay không**.
+When a member is promoted from **reader** to **admin**, the system has just changed the scope of data and actions that person can access. If an incident occurs later, the question that needs to be answered is not only “Who currently has admin permissions?” but also **who granted those permissions, when, in which tenant, based on what authority, how the permissions differed before and after, and whether the operation was successfully applied**.
 
-**Audit permission change** là cơ chế ghi nhận những sự kiện thay đổi quyền ở dạng có cấu trúc, đáng tin cậy và có khả năng đối chiếu. Đây là nội dung chương **Audit** thuộc module **SECURITY_AUTHORIZATION_FUNDAMENTALS**. Bài tập trung vào RBAC, ABAC, quyền cấp đối tượng, giới hạn tenant, việc kiểm tra quyền tại server, bảo vệ lịch sử kiểm toán và kiểm thử các lỗi truy cập như leo thang đặc quyền hoặc thay đổi quyền chéo tenant.
+**Auditing permission changes** is the mechanism for recording permission change events in a structured, trustworthy, and reconcilable form. This is part of the **Audit** chapter in the **SECURITY_AUTHORIZATION_FUNDAMENTALS** module. The lesson focuses on RBAC, ABAC, object-level permissions, tenant boundaries, server-side authorization checks, protecting audit history, and testing access flaws such as privilege escalation or cross-tenant permission changes.
 
-## 1. Vì sao thay đổi quyền cần audit chuyên biệt?
+## 1. Why Do Permission Changes Need Dedicated Auditing?
 
-Giả sử doanh nghiệp có hai tổ chức độc lập, **Tenant A** và **Tenant B**. Tại Tenant A, người dùng An có vai trò `owner`, Bình có vai trò `reader`.
+Suppose an enterprise has two independent organizations, **Tenant A** and **Tenant B**. In Tenant A, user An has the `owner` role, and Binh has the `reader` role.
 
-An thực hiện:
+An performs:
 
 ~~~http
 PATCH /tenants/tenant-A/members/user-Binh
@@ -20,82 +20,82 @@ Content-Type: application/json
 }
 ~~~
 
-Một audit event hữu ích cần trả lời:
+A useful audit event needs to answer:
 
-- **Ai thực hiện?** `actor=user-An`, được xác thực và có quyền tại thời điểm thay đổi.
-- **Thay đổi quyền của ai?** `target=user-Binh`, không nhầm với người thực hiện.
-- **Trong phạm vi nào?** `tenant=tenant-A`; quyền ở Tenant B không bị tác động.
-- **Thay đổi gì?** `role: reader → admin`, tương ứng action `membership.role.update`.
-- **Dựa vào điều gì?** Policy, phiên bản chính sách, quyền owner đang active và dữ liệu đối tượng được kiểm tra.
-- **Khi nào và kết quả gì?** Thời điểm từ server, transaction thành công, mã tương quan với request.
-- **Vì sao có thay đổi?** Mã yêu cầu/ticket hoặc thông tin phê duyệt nếu quy trình tổ chức yêu cầu.
+- **Who performed it?** `actor=user-An`, authenticated and authorized at the time of the change.
+- **Whose permissions were changed?** `target=user-Binh`, never confused with the actor.
+- **Within what scope?** `tenant=tenant-A`; permissions in Tenant B are unaffected.
+- **What changed?** `role: reader → admin`, corresponding to the action `membership.role.update`.
+- **Based on what?** Policy, policy version, active owner permissions, and the target resource data evaluated.
+- **When and with what outcome?** Server timestamp, successful transaction, and request correlation ID.
+- **Why was the change made?** Request/ticket ID or approval information if organizational process requires it.
 
-Log HTTP `PATCH 200` không trả lời đầy đủ các câu hỏi đó; một bản ghi `current_role=admin` trong cơ sở dữ liệu cũng không cho biết quá trình hình thành quyền.
+An HTTP `PATCH 200` log does not fully answer those questions; a `current_role=admin` record in the database also does not show how that permission came to be.
 
-### Phân biệt audit và log vận hành
+### Distinguishing Audits from Operational Logs
 
-| Loại bản ghi | Mục đích chính | Ví dụ |
+| Record type | Primary purpose | Example |
 |---|---|---|
-| **Operational log** | Chẩn đoán trạng thái ứng dụng, độ trễ, lỗi | `PATCH /members took 82ms` |
-| **Authorization decision log** | Giải thích một yêu cầu được cho phép/từ chối | `DENY: actor lacks membership.manage` |
-| **Permission change audit** | Bảo toàn lịch sử **thay đổi quyền đã thực sự xảy ra** | `reader → admin`, actor/target/tenant, event và phiên bản |
-| **Authentication log** | Ghi nhận phiên, đăng nhập, xác thực lại | `step-up succeeded for actor` |
+| **Operational log** | Diagnosing application state, latency, errors | `PATCH /members took 82ms` |
+| **Authorization decision log** | Explaining why a request was allowed/denied | `DENY: actor lacks membership.manage` |
+| **Permission change audit** | Preserving the history of **permission changes that actually occurred** | `reader → admin`, actor/target/tenant, event and version |
+| **Authentication log** | Recording sessions, logins, re-authentication | `step-up succeeded for actor` |
 
-Có thể nối chúng bằng `requestId`, `traceId`, `decisionId` và `operationId`. Không nên coi một event `authorization.ALLOW` là bằng chứng rằng quyền **đã** thay đổi: thao tác cập nhật vẫn có thể thất bại hoặc rollback.
+They can be correlated using `requestId`, `traceId`, `decisionId`, and `operationId`. An `authorization.ALLOW` event must not be treated as proof that permissions **actually** changed: the update operation can still fail or roll back.
 
-## 2. Phạm vi các thay đổi cần kiểm toán
+## 2. Scope of Changes That Need Auditing
 
-Thay đổi quyền không chỉ là sửa một cột `role`. Cần xác định các thao tác **có khả năng làm thay đổi effective permissions** trong mô hình của hệ thống.
+Changing permissions is not just updating a `role` column. It is necessary to identify all operations **capable of altering effective permissions** in the system's model.
 
-| Nhóm | Ví dụ | Điều cần lưu lại |
+| Category | Example | What needs to be recorded |
 |---|---|---|
-| **Role assignment (RBAC)** | Gán, đổi, thu hồi `reader/editor/admin` | Role trước/sau; actor, target, tenant |
-| **Membership** | Mời, kích hoạt, đình chỉ, loại thành viên khỏi tenant | Trạng thái trước/sau; tổ chức và đối tượng |
-| **Object-level permission** | Chia sẻ file cho user/nhóm; thu hồi quyền sửa | Resource ID, loại quyền, subject được cấp, phạm vi |
-| **Policy / role definition** | Thêm permission `billing.refund` vào role `support` | ID/version của policy, phần rule/permission đổi, approval |
-| **Nhóm và quan hệ** | Thêm user vào nhóm có quyền xem báo cáo | ID nhóm, quan hệ trước/sau, nguồn phê duyệt |
-| **ABAC attribute** | Đổi phân loại tài liệu từ confidential sang internal | Thuộc tính bảo mật trước/sau, version của resource |
-| **Delegation / temporary grant** | Cấp quyền tạm trong 2 giờ | Hiệu lực bắt đầu/kết thúc, người ủy quyền, đối tượng, điều kiện |
-| **Service account / API access** | Thay scope của service principal | Phạm vi quyền, owner chịu trách nhiệm, hạn sử dụng |
+| **Role assignment (RBAC)** | Assigning, changing, revoking `reader/editor/admin` | Before/after role; actor, target, tenant |
+| **Membership** | Inviting, activating, suspending, removing a member from a tenant | Before/after status; organization and target |
+| **Object-level permission** | Sharing a file with a user/group; revoking edit access | Resource ID, permission type, granted subject, scope |
+| **Policy / role definition** | Adding permission `billing.refund` to role `support` | Policy ID/version, changed rule/permission, approval |
+| **Groups and relationships** | Adding a user to a group with report-viewing permissions | Group ID, before/after membership relation, approval source |
+| **ABAC attribute** | Changing document classification from confidential to internal | Before/after security attribute, resource version |
+| **Delegation / temporary grant** | Granting temporary access for 2 hours | Start/end validity, delegator, target, conditions |
+| **Service account / API access** | Changing the scopes of a service principal | Permission scopes, responsible owner, expiration |
 
-Các thao tác liên quan *permission boundary* như thay owner, tắt cơ chế bắt buộc step-up, thay cấu hình tenant isolation hoặc kích hoạt tài khoản đặc quyền cũng cần audit theo mức ảnh hưởng.
+Operations involving a *permission boundary* such as changing the owner, disabling mandatory step-up enforcement, changing tenant isolation configuration, or activating privileged accounts also need to be audited according to their impact.
 
-Một số thay đổi **gián tiếp** mở rộng quyền cho nhiều người. Chẳng hạn thêm `invoice.approve` vào định nghĩa role `manager` có thể ảnh hưởng mọi thành viên đang giữ role đó. Audit cần ghi rõ **policy version và thay đổi rule**; không nhất thiết sao chép hàng nghìn user bị ảnh hưởng vào cùng event. Nếu cần phân tích tác động, có thể tính report riêng với snapshot/version đáng tin cậy.
+Some changes **indirectly** expand permissions for many people. For instance, adding `invoice.approve` to the `manager` role definition can affect every member holding that role. The audit needs to record the **policy version and rule change** clearly; it does not necessarily have to copy thousands of affected users into the same event. If impact analysis is needed, a separate report can be computed against a trustworthy snapshot/version.
 
-## 3. Chủ thể, đối tượng và phạm vi phải tách biệt
+## 3. Subject, Target, and Scope Must Be Separated
 
-Một thao tác cấp quyền có ít nhất hai danh tính:
+A permission-granting operation involves at least two identities:
 
-- **Actor:** người hoặc dịch vụ thực hiện thao tác (ví dụ An).
-- **Target / grantee:** người, nhóm, service account hoặc đối tượng nhận hay mất quyền (ví dụ Bình).
+- **Actor:** the user or service performing the operation (e.g., An).
+- **Target / grantee:** the user, group, service account, or entity receiving or losing permissions (e.g., Binh).
 
-Nếu thay role của chính mình, actor và target có thể giống nhau. Chính sách có thể cấm việc này hoặc yêu cầu phê duyệt độc lập, nhưng audit phải giữ nguyên cả hai vai trò để không diễn giải sai.
+If changing one's own role, the actor and target may be the same. Policy may forbid this or require independent approval, but the audit must preserve both roles so it is not misinterpreted.
 
-Cấu trúc quyết định quyền trước khi cập nhật gồm:
+The structure of an authorization decision before updating includes:
 
-| Thành phần | Ví dụ | Kiểm tra bắt buộc |
+| Component | Example | Mandatory checks |
 |---|---|---|
-| **Subject** | An, `actorId=user-An` | Được xác thực tại server; trạng thái account hợp lệ |
-| **Action** | `membership.role.update` | Chính sách có cấp quyền thao tác này? |
-| **Resource** | Membership của Bình | Thuộc tenant nào, active không, role hiện tại? |
-| **Context** | Tenant A, xác thực gần đây, policy version | Actor là owner của chính Tenant A; step-up/approval nếu yêu cầu |
+| **Subject** | An, `actorId=user-An` | Authenticated at the server; valid account status |
+| **Action** | `membership.role.update` | Does policy grant permission for this operation? |
+| **Resource** | Binh's membership | Which tenant does it belong to, is it active, what is the current role? |
+| **Context** | Tenant A, recent authentication, policy version | Is the actor an owner of Tenant A itself; step-up/approval if required |
 
-Một `tenantId` trong URL hoặc body chỉ là **tenant được yêu cầu**. Server phải xác minh actor có membership/quyền tương ứng và target cũng thuộc cùng tenant. Không cho client tự gửi `actorId`, `actorRole` hay `approved: true` rồi coi chúng là dữ liệu đáng tin.
+A `tenantId` in the URL or body is only the **requested tenant**. The server must verify that the actor has corresponding membership/permissions and that the target also belongs to the same tenant. Never let the client submit `actorId`, `actorRole`, or `approved: true` and treat them as trusted data.
 
-### Khi có ủy quyền, mạo danh hoặc job nền
+### When Delegation, Impersonation, or Background Jobs Are Involved
 
-Nếu một quản trị viên hỗ trợ thao tác **on behalf of** người khác, hoặc một job tự động sửa quyền:
+If a support administrator acts **on behalf of** someone else, or an automated job modifies permissions:
 
-- Ghi **actor kỹ thuật thực sự** (service principal, phiên thao tác).
-- Ghi **initiator** là người khởi tạo nếu có bằng chứng đáng tin cậy.
-- Ghi **delegation/impersonation context** và approval source được server xác minh.
-- Tránh lấy user cuối cùng làm actor khi lệnh thực thi bởi tài khoản hệ thống mà không thể chứng minh quan hệ đại diện.
+- Record the **actual technical actor** (service principal, operation session).
+- Record the **initiator** who triggered it if trustworthy evidence exists.
+- Record the **delegation/impersonation context** and server-verified approval source.
+- Avoid listing the end user as the actor when the command is executed by a system account without provable representation.
 
-Ví dụ: `actor.type=service`, `actor.id=provisioning-worker`, `initiatedBy=user-HR-17`, `approvalId=approval-2026-42`. Các thuộc tính này có thể bị khai thác nếu hệ thống tin vào header `X-User-Id` do client tùy ý đặt; phải đến từ kênh được xác thực và ủy quyền.
+For example: `actor.type=service`, `actor.id=provisioning-worker`, `initiatedBy=user-HR-17`, `approvalId=approval-2026-42`. These attributes can be exploited if the system trusts an arbitrary client-supplied `X-User-Id` header; they must come from an authenticated and authorized channel.
 
-## 4. Schema cho một permission change audit event
+## 4. Schema for a Permission Change Audit Event
 
-Đặt event ở dạng append-only theo schema có phiên bản. Ví dụ dưới đây ghi việc nâng quyền thành viên đã **commit** thành công:
+Store events in append-only form with a versioned schema. The example below records a member promotion that has **committed** successfully:
 
 ~~~json
 {
@@ -135,86 +135,86 @@ Ví dụ: `actor.type=service`, `actor.id=provisioning-worker`, `initiatedBy=use
 }
 ~~~
 
-Các ID và thời điểm chỉ nhằm minh họa; không phải cấu trúc ID bắt buộc. Một event phải nói đúng **thay đổi đã commit**. Nếu API gửi yêu cầu thành công về tầng handler nhưng database rollback, không được phát ra event với `outcome=committed`.
+The IDs and timestamps are illustrative only; they are not mandatory ID formats. An event must accurately reflect a **committed change**. If the API accepts the request at the handler layer but the database rolls back, an event with `outcome=committed` must not be emitted.
 
-| Trường | Ý nghĩa | Nguyên tắc |
+| Field | Meaning | Principle |
 |---|---|---|
-| `eventId`, `schemaVersion` | Nhận diện và tương thích schema | Duy nhất, phát hiện event trùng |
-| `occurredAt` | Thời điểm server ghi nhận sự kiện | UTC, không tin thời gian từ client; không suy là thời điểm commit tuyệt đối nếu lấy trước commit |
-| `operationId`, `requestId`, `traceId` | Liên kết yêu cầu, retry, trace | Chọn giá trị đáng tin, giảm PII |
-| `actor` và `target` | Phân biệt người thay đổi và người được cấp/thu hồi | Không hoán đổi, không bỏ qua actor kỹ thuật |
-| `tenantId`, `resource` | Phạm vi quyền thực sự thay đổi | Dùng giá trị server đã xác minh |
-| `action` | Lệnh nghiệp vụ | Tên ổn định, không dùng mỗi HTTP method |
-| `before`, `after` | Hiệu lực và quyền trực tiếp trước/sau | Ghi đúng thuộc tính đã đổi; không chứa bí mật |
-| `policyId`, `policyVersion` | Chính sách làm căn cứ | Gắn với bản policy thực sự dùng để quyết định |
-| `authorizationDecisionId` | Liên kết quyết định ALLOW trước thay đổi | ALLOW không thay thế sự kiện thay đổi |
-| `approvalId` | Chứng cứ phê duyệt khi cần | Xác minh được, không tin client khai |
-| `outcome` | Phân biệt commit và tình huống khác | Event `permission.changed` thường dành cho thay đổi đã commit |
+| `eventId`, `schemaVersion` | Event identification and schema compatibility | Unique, detects duplicate events |
+| `occurredAt` | Server-recorded timestamp of the event | UTC, do not trust client time; do not assume exact commit time if captured before commit |
+| `operationId`, `requestId`, `traceId` | Correlates requests, retries, traces | Choose trusted values, minimize PII |
+| `actor` and `target` | Distinguishes who made the change from who received/lost access | Never swap, never omit technical actors |
+| `tenantId`, `resource` | Scope where permissions actually changed | Use server-verified values |
+| `action` | Business command | Stable name, do not rely solely on HTTP method |
+| `before`, `after` | Effective state and direct permissions before/after | Record exact changed attributes; do not include secrets |
+| `policyId`, `policyVersion` | Policy serving as basis | Tied to the policy version actually used for the decision |
+| `authorizationDecisionId` | Links to the prior ALLOW decision | ALLOW does not replace the change event |
+| `approvalId` | Approval evidence when required | Verifiable, do not trust client claims |
+| `outcome` | Distinguishes commit from other outcomes | `permission.changed` is generally reserved for committed changes |
 
-Có thể bổ sung `reason` hoặc `ticketId` nếu tổ chức có quy trình quản trị quyền. Không bắt buộc lưu nguyên văn comment của người yêu cầu vì có thể chứa dữ liệu cá nhân, tên khách hàng hoặc dữ liệu nhạy cảm. Ưu tiên mã tham chiếu được kiểm soát.
+You can add `reason` or `ticketId` if the organization has a permission governance process. It is not required to store the requester's verbatim comment because it may contain personal data, customer names, or sensitive information. Prefer controlled reference codes.
 
-**Before/after cần mô tả mức phù hợp.** Với role assignment, role và version là đủ cho bản ghi thay đổi trực tiếp. Với định nghĩa policy, có thể lưu ID, version, tập permission được thêm/bớt hoặc một tham chiếu an toàn tới bản diff có bảo vệ. Việc suy ra toàn bộ quyền hiệu lực có thể phụ thuộc nhóm, role inheritance, ABAC và policy khác; không tuyên bố snapshot `role: reader → admin` bao quát mọi quyền hiệu lực.
+**Before/after must capture the appropriate level of detail.** For role assignments, role and version suffice for direct change records. For policy definitions, you can store ID, version, added/removed permissions, or a secure reference to a protected diff. Deriving full effective permissions may depend on groups, role inheritance, ABAC, and other policies; do not claim that a `role: reader → admin` snapshot covers every effective permission.
 
-## 5. Luồng thay đổi quyền có audit đáng tin cậy
+## 5. Permission Change Flow with Reliable Auditing
 
 ~~~mermaid
 sequenceDiagram
-    participant U as Người quản trị
+    participant U as Administrator
     participant API as API / PEP
     participant P as Policy / service
     participant DB as Database
     participant A as Audit pipeline
 
-    U->>API: Gửi yêu cầu đổi role
-    API->>API: Xác thực, chuẩn hóa tham số
+    U->>API: Send role change request
+    API->>API: Authenticate, normalize parameters
     API->>DB: BEGIN transaction
-    API->>P: Kiểm tra actor/action/target/tenant
-    P->>DB: Đọc và khóa membership liên quan
-    P-->>API: ALLOW hoặc DENY
+    API->>P: Check actor/action/target/tenant
+    P->>DB: Read and lock relevant memberships
+    P-->>API: ALLOW or DENY
     alt DENY
-        API->>DB: ROLLBACK / không cập nhật
-        API->>A: Ghi event từ chối riêng
-        API-->>U: 403 / 404 phù hợp
+        API->>DB: ROLLBACK / no update
+        API->>A: Record separate denial event
+        API-->>U: Appropriate 403 or 404
     else ALLOW
-        API->>DB: UPDATE role với version precondition
+        API->>DB: UPDATE role with version precondition
         API->>DB: INSERT permission change audit + outbox
         API->>DB: COMMIT
-        DB-->>API: Commit thành công
-        API-->>U: Kết quả và operationId
-        DB->>A: Consumer chuyển event đã commit
+        DB-->>API: Commit succeeded
+        API-->>U: Result and operationId
+        DB->>A: Consumer delivers committed event
     end
 ~~~
 
-Các nguyên tắc cốt lõi:
+Core principles:
 
-1. **Kiểm tra trước khi sửa:** xác định đúng actor, tenant, action, target và các ràng buộc như role owner, trạng thái tenant, approval/step-up nếu bắt buộc.
-2. **Đọc giá trị before tin cậy:** lấy từ database trong transaction được bảo vệ bằng khóa hàng hoặc phiên bản, không lấy từ body hay snapshot quá cũ.
-3. **Áp dụng thay đổi có điều kiện:** kiểm tra lại version và scope ngay lúc ghi, chặn TOCTOU.
-4. **Lưu audit cùng transaction:** update quyền và insert event/outbox thành một đơn vị commit hoặc cùng rollback.
-5. **Phát hành sau commit:** khi event phải gửi sang hệ thống khác, dùng outbox và consumer để tránh thông báo một thay đổi đã rollback.
-6. **Ghi nhận quyết định DENY riêng:** một yêu cầu bị từ chối **không tạo** `permission.changed`, nhưng có thể tạo `authorization.decision=DENY` theo quy định audit.
+1. **Check before modifying:** accurately determine actor, tenant, action, target, and constraints such as owner role, tenant status, and mandatory approval/step-up.
+2. **Read trusted before-values:** fetch from the database inside a transaction protected by row locks or versions, not from the request body or a stale snapshot.
+3. **Apply conditional changes:** re-verify version and scope at write time to prevent TOCTOU.
+4. **Persist audit in the same transaction:** update permissions and insert the audit event/outbox as one unit that commits or rolls back together.
+5. **Publish after commit:** when events must be sent to external systems, use an outbox and consumer to avoid announcing a rolled-back change.
+6. **Record DENY decisions separately:** a denied request **does not generate** `permission.changed`, though it may emit `authorization.decision=DENY` per audit policy.
 
-Không có cơ chế chung nào chỉ dựa vào UI để bảo đảm các điểm trên. Giao diện có thể ẩn nút chỉnh quyền, nhưng người dùng vẫn gọi API trực tiếp; backend phải thực thi policy trên mọi đường thay đổi quyền.
+No UI-only mechanism can guarantee these points. A UI can hide the edit button, yet users can still call the API directly; the backend must enforce policy on every permission-mutation path.
 
-## 6. Ví dụ TypeScript: cập nhật role và audit trong một giao dịch
+## 6. TypeScript Example: Updating a Role and Auditing in One Transaction
 
-Giả sử bảng `tenant_memberships` có các cột `tenant_id`, `user_id`, `role`, `status`, `version`. Ví dụ chính sách này cho phép **owner đang active** của tenant A gán role `reader/editor/admin` cho **một thành viên active khác**, không được thay role của `owner` hoặc tự thay quyền.
+Suppose the `tenant_memberships` table has columns `tenant_id`, `user_id`, `role`, `status`, and `version`. This example policy allows an **active owner** of Tenant A to assign `reader/editor/admin` to **another active member**, while forbidding changing an `owner`'s role or changing one's own permissions.
 
-Đây là **mã giả TypeScript dùng interface nghiệp vụ**; các method `tx.*` là hợp đồng mà dự án cần triển khai trên PostgreSQL hoặc database phù hợp.
+This is **TypeScript pseudocode using business interfaces**; the `tx.*` methods represent contracts the project needs to implement on PostgreSQL or a suitable database.
 
 ~~~typescript
 type Principal = {
-  userId: string; // Được lấy từ phiên đã xác thực
+  userId: string; // Obtained from the authenticated session
 };
 
 type Role = "reader" | "editor" | "admin" | "owner";
 
 type ChangeRole = {
-  tenantId: string;           // Tenant được yêu cầu từ URL
+  tenantId: string;           // Requested tenant from URL
   targetUserId: string;
   newRole: "reader" | "editor" | "admin";
-  expectedVersion: number;    // Phiên bản target client đã xem
-  operationId: string;        // Idempotency key theo một ý định
+  expectedVersion: number;    // Target version seen by client
+  operationId: string;        // Idempotency key for one intent
 };
 
 async function changeMemberRole(
@@ -231,8 +231,8 @@ async function changeMemberRole(
   }
 
   return db.transaction(async (tx) => {
-    // Khóa membership theo thứ tự cố định trong triển khai thật
-    // để hạn chế deadlock giữa các yêu cầu đồng thời.
+    // Lock memberships in a fixed order in real implementations
+    // to reduce deadlocks between concurrent requests.
     const memberships = await tx.memberships.lockPair(
       input.tenantId,
       actor.userId,
@@ -254,11 +254,11 @@ async function changeMemberRole(
     }
 
     if (target.role === input.newRole) {
-      // Theo hợp đồng API, đây có thể là no-op có kiểm soát.
+      // Depending on the API contract, this can be a controlled no-op.
       return { changed: false, version: target.version };
     }
 
-    // Phải áp dụng lại điều kiện tenant, user, role/version trên UPDATE.
+    // Re-apply tenant, user, and role/version conditions on UPDATE.
     const result = await tx.memberships.updateRoleIfVersion({
       tenantId: input.tenantId,
       userId: input.targetUserId,
@@ -299,19 +299,19 @@ async function changeMemberRole(
       outcome: "committed"
     });
 
-    // Nếu cần xuất event ra hệ thống ngoài, ghi outbox
-    // trong transaction này rồi publish sau commit.
+    // If events must be exported to external systems, write to outbox
+    // in this transaction and publish after commit.
     await tx.outbox.appendPermissionAuditReference(input.operationId);
     return { changed: true, version: result.newVersion };
   });
 }
 ~~~
 
-Các hàm `isValidId`, `newUuid`, `lockPair`, `updateRoleIfVersion`, `permissionAudit.append` và `outbox.appendPermissionAuditReference` là ví dụ cần được triển khai cụ thể. Trong sản phẩm thật còn phải xác minh `operationId` là khóa idempotency hợp lệ và xử lý replay theo chính sách, không chỉ lưu chuỗi do client gửi.
+Functions such as `isValidId`, `newUuid`, `lockPair`, `updateRoleIfVersion`, `permissionAudit.append`, and `outbox.appendPermissionAuditReference` are examples that require concrete implementation. In production, you must also verify that `operationId` is a valid idempotency key and handle replays according to policy, rather than merely storing a client-supplied string.
 
-### Điều kiện UPDATE và version
+### UPDATE Conditions and Versioning
 
-Ví dụ SQL cho `updateRoleIfVersion` (tham số do server bind, không nối chuỗi):
+Example SQL for `updateRoleIfVersion` (parameters bound by the server, never string-concatenated):
 
 ~~~sql
 UPDATE tenant_memberships
@@ -326,84 +326,84 @@ WHERE tenant_id = $2
 RETURNING version;
 ~~~
 
-Các tham số tương ứng lần lượt là `newRole`, `tenantId`, `targetUserId`, `expectedVersion`. Kết quả không có hàng là xung đột hoặc không thỏa chính sách; không tuyên bố việc cập nhật đã thành công, không tạo event `permission.changed`.
+The parameters correspond respectively to `newRole`, `tenantId`, `targetUserId`, and `expectedVersion`. Returning zero rows indicates a conflict or policy violation; do not claim the update succeeded and do not emit a `permission.changed` event.
 
-Hàm `lockPair` cần khóa các membership liên quan trong transaction, đồng thời đảm bảo điều kiện actor là owner **vẫn đúng khi commit**. Nếu có code path khác thay owner/role mà bỏ qua cùng cơ chế khóa/chính sách, tính nhất quán không còn được bảo đảm. Cần thống nhất tất cả đường ghi quyền và áp dụng constraint của database khi có thể.
+The `lockPair` function must lock the relevant memberships within the transaction while ensuring the condition that the actor is an owner **still holds at commit time**. If another code path modifies owners or roles while bypassing the same locking/policy mechanism, consistency is no longer guaranteed. All permission write paths must be unified, and database constraints applied wherever possible.
 
-### Vì sao audit phải cùng transaction?
+### Why Must Auditing Be in the Same Transaction?
 
-Nếu thao tác cập nhật thành công nhưng ghi event lỗi, lịch sử sẽ thiếu một thay đổi quyền có thật. Nếu event được ghi trước rồi UPDATE rollback, lịch sử lại báo có một thay đổi chưa từng commit.
+If the update operation succeeds but writing the event fails, history will miss a real permission change. If the event is written beforehand and the UPDATE rolls back, history will falsely report a change that never committed.
 
-Đối với database hỗ trợ transaction:
+For databases supporting transactions:
 
 ~~~sql
 BEGIN;
 
--- 1. Kiểm tra và khóa bản ghi chủ thể/đích.
--- 2. UPDATE role với precondition, xác nhận số hàng thay đổi.
--- 3. INSERT audit event có before/after và operationId.
--- 4. INSERT outbox event nếu cần tích hợp ngoài DB.
+-- 1. Check and lock subject/target records.
+-- 2. UPDATE role with precondition, verify affected row count.
+-- 3. INSERT audit event with before/after and operationId.
+-- 4. INSERT outbox event if integration outside DB is needed.
 
 COMMIT;
 ~~~
 
-Nếu bước INSERT audit thất bại, transaction phải **rollback cả UPDATE** đối với loại thay đổi yêu cầu audit bắt buộc. Với luồng có external side effect như cập nhật IAM của nhà cung cấp khác, một transaction SQL không thể rollback hệ thống bên ngoài. Cần thiết kế workflow/saga, event trạng thái `requested/applied/failed`, cơ chế đối soát, retry idempotent và sự kiện audit riêng cho việc áp dụng thực tế; không gắn `committed` cho thay đổi ở hệ thống ngoài trước khi có bằng chứng thành công.
+If the audit INSERT step fails, the transaction must **roll back the UPDATE as well** for change types requiring mandatory auditing. For flows with external side effects such as updating another provider's IAM, a single SQL transaction cannot roll back the external system. You must design a workflow/saga, `requested/applied/failed` state events, reconciliation mechanisms, idempotent retries, and a dedicated audit event for actual application; do not mark an external system change as `committed` before receiving proof of success.
 
-## 7. Replay, retry và cạnh tranh đồng thời
+## 7. Replays, Retries, and Concurrency
 
-Một người quản trị bấm “Lưu” hai lần, hoặc client gửi lại request sau timeout. Nếu hệ thống thực thi hai lần, có thể tạo hai audit event giống nhau, hoặc thực hiện action khác do trạng thái đã đổi.
+An administrator clicks “Save” twice, or a client retries a request after a timeout. If the system executes it twice, it may create two identical audit events, or execute a different action because state has changed.
 
-Các phòng vệ bổ sung:
+Additional defenses:
 
-- **Optimistic locking:** `expectedVersion` từ lần xem bản ghi trước; khi dữ liệu đổi, trả `409 Conflict` hoặc `412 Precondition Failed` tùy cơ chế HTTP.
-- **Idempotency key:** `operationId` duy nhất trong phạm vi actor/tenant/action; server lưu dấu vân tay payload đã chuẩn hóa, trạng thái và kết quả. Retry cùng key + cùng payload chỉ trả lại kết quả đã xử lý, không tạo thêm thay đổi.
-- **Khóa dữ liệu và precondition:** khi nhiều admin cùng sửa một membership, kiểm tra role/version ở lúc UPDATE.
-- **Unique constraint:** ví dụ ràng buộc duy nhất trên `(tenant_id, actor_id, operation_id)` trong bảng tiếp nhận lệnh, và event gắn với operation đó.
-- **Xử lý outbox trùng:** consumer sử dụng `eventId` để deduplicate vì mô hình chuyển giao thực tế thường *at least once*.
+- **Optimistic locking:** `expectedVersion` from the previously viewed record; when data has changed, return `409 Conflict` or `412 Precondition Failed` depending on HTTP convention.
+- **Idempotency key:** `operationId` unique within the actor/tenant/action scope; the server stores a normalized payload fingerprint, status, and result. Retrying with the same key and same payload simply returns the processed result without creating further changes.
+- **Data locking and preconditions:** when multiple admins edit the same membership concurrently, check role/version at UPDATE time.
+- **Unique constraints:** e.g., a unique constraint on `(tenant_id, actor_id, operation_id)` in the command intake table, with events tied to that operation.
+- **Duplicate outbox handling:** consumers use `eventId` to deduplicate because real-world delivery is typically *at-least-once*.
 
-Lưu ý: mã giả ở mục 6 minh họa lưu `operationId` vào audit, **chưa hoàn thiện toàn bộ cơ chế idempotency**. Triển khai production cần có bảng tiếp nhận lệnh và cơ chế claim unique key **trong transaction**, đối chiếu payload digest để từ chối cùng key nhưng nội dung khác, và trả lại kết quả một cách nhất quán. Không dùng `operationId` từ client làm căn cứ cấp quyền.
+Note: the pseudocode in section 6 illustrates storing `operationId` in the audit record; it **does not implement the full idempotency mechanism**. Production implementations need a command intake table and a unique key claim mechanism **within the transaction**, comparing payload digests to reject the same key with different content and returning results consistently. Never use a client-supplied `operationId` as authorization grounds.
 
-Với thay đổi role không có sự khác biệt (reader → reader), xác định rõ chính sách: có thể ghi `permission.change_noop` ở dòng sự kiện riêng để biết thao tác đã được yêu cầu; không ghi `permission.changed` nếu trạng thái thực tế không đổi.
+For role changes with no difference (reader → reader), define policy clearly: you may emit `permission.change_noop` in a separate event stream to record that the operation was requested; do not emit `permission.changed` if actual state did not change.
 
-## 8. Audit trail phải khó sửa, có thể đối chiếu và được phân quyền
+## 8. Audit Trails Must Be Tamper-Resistant, Reconcilable, and Access-Controlled
 
-Một lịch sử chỉ có ích khi người bị kiểm toán **không dễ dàng sửa hoặc xóa dấu vết**. Những biện pháp có thể kết hợp:
+A history is only useful if the audited party **cannot easily alter or delete the trail**. Measures that can be combined:
 
-| Biện pháp | Mục đích |
+| Measure | Purpose |
 |---|---|
-| **Append-only interface** | Chỉ cho ghi thêm; API không cung cấp sửa/xóa audit event |
-| **Phân tách tài khoản database** | Role ứng dụng có quyền INSERT phù hợp nhưng không UPDATE/DELETE audit |
-| **Kho log/audit hạn chế quyền** | Chỉ người được ủy quyền có thể đọc/xuất, tách khỏi quyền admin thông thường |
-| **Mã hóa và đường truyền bảo mật** | Hạn chế lộ dữ liệu khi chuyển/lưu |
-| **Checksum/chữ ký/chaining** | Hỗ trợ phát hiện sửa đổi hoặc mất sự kiện khi triển khai và bảo vệ khóa đúng cách |
-| **WORM/retention policy** | Giảm khả năng sửa/xóa trong thời hạn cần giữ |
-| **Sao lưu và đối soát** | Phục hồi, phát hiện khoảng trống khi database/pipeline gặp sự cố |
-| **Monitoring pipeline** | Cảnh báo event mất, trễ, gửi trùng, lỗi append |
+| **Append-only interface** | Only allows appending; API provides no edit/delete for audit events |
+| **Database account separation** | Application role has appropriate INSERT privileges but no UPDATE/DELETE on audit tables |
+| **Restricted audit store** | Only authorized personnel can read/export, separate from regular admin privileges |
+| **Encryption and secure transport** | Reduces data exposure in transit and at rest |
+| **Checksums/signatures/chaining** | Helps detect tampering or missing events when keys are properly implemented and protected |
+| **WORM/retention policy** | Reduces ability to alter/delete during the required retention period |
+| **Backups and reconciliation** | Recovery and gap detection when databases/pipelines fail |
+| **Pipeline monitoring** | Alerts on lost, delayed, duplicated events, or append failures |
 
-“Append-only” ở mức API hoặc table privilege **không tự đồng nghĩa bất biến tuyệt đối**: superuser/DBA hoặc người kiểm soát hạ tầng vẫn có thể tác động nếu không có biện pháp độc lập. Chọn bảo đảm phù hợp mức rủi ro: tách chủ quản audit, snapshot có chữ ký, kho chỉ ghi, hoặc công nghệ chống sửa đổi khi cần.
+“Append-only” at the API or table-privilege level **does not automatically mean absolute immutability**: a superuser/DBA or infrastructure controller can still interfere without independent controls. Choose guarantees commensurate with risk: separating audit ownership, signed snapshots, write-only stores, or tamper-evident storage where needed.
 
-Một hệ thống audit cũng cần bảo vệ **việc đọc audit**. Admin của Tenant A không tự có quyền đọc lịch sử Tenant B. Audit về sự thay đổi role, nhóm, policy có thể làm lộ cấu trúc quyền nội bộ; kết quả tìm kiếm, count và export audit cũng phải có tenant scope và chính sách xem riêng.
+An audit system must also protect **audit reads**. An admin of Tenant A does not automatically have permission to read Tenant B's history. Audits of role, group, and policy changes can leak internal permission structures; audit search, counts, and exports must also enforce tenant scoping and dedicated read policies.
 
-**Không ghi bí mật:** raw access token, refresh token, OTP, cookie, private key, thông tin ngân hàng hoặc payload thô không cần thiết. Nếu cần định danh khó suy đoán mà vẫn nối sự kiện, dùng mã đại diện/tokenization hoặc HMAC có quản lý khóa, và kiểm soát nguy cơ tái định danh. Các chuỗi tự do như `reason`, User-Agent hay ticket title phải được escape, giới hạn độ dài và chống log injection.
+**Do not log secrets:** raw access tokens, refresh tokens, OTPs, cookies, private keys, banking details, or unnecessary raw payloads. If hard-to-guess identifiers are needed while still correlating events, use surrogate tokens/tokenization or key-managed HMACs, and control re-identification risk. Free-text strings such as `reason`, User-Agent, or ticket titles must be escaped, length-bounded, and protected against log injection.
 
-### Retention và quyền riêng tư
+### Retention and Privacy
 
-Không có một thời gian lưu giữ phù hợp cho mọi tổ chức. Chính sách cần xác định loại event, thời gian lưu, mục đích, yêu cầu pháp luật/hợp đồng áp dụng, khả năng cung cấp bằng chứng và quy trình xóa/hạn chế truy cập theo yêu cầu chính đáng. Tránh đưa dữ liệu cá nhân không cần thiết vào bản ghi bất biến để giảm xung đột giữa bảo toàn kiểm toán và quản trị dữ liệu.
+No single retention period fits every organization. Policy must define event types, retention duration, purpose, applicable legal/contractual requirements, evidentiary availability, and procedures for deletion or access restriction upon valid requests. Avoid putting unnecessary personal data into immutable records to reduce friction between audit preservation and data governance.
 
-## 9. Đối soát quyền hiện tại với lịch sử audit
+## 9. Reconciling Current Permissions Against Audit History
 
-Audit không chỉ để điều tra sau sự cố; nó còn giúp phát hiện sai khác giữa **quyền hiện tại** và **lịch sử thay đổi**.
+Audits are not only for post-incident investigation; they also help detect discrepancies between **current permissions** and **change history**.
 
-Một số quy trình hữu ích:
+Useful practices include:
 
-1. **Reconciliation định kỳ:** đối chiếu trạng thái membership/role hiện tại với chuỗi thay đổi đã commit, có xét trạng thái ban đầu, migration và các trường hợp điều chỉnh hợp lệ.
-2. **Quyền cao bất thường:** tìm các lần cấp owner/admin ngoài quy trình, ngoài khung giờ thông thường hoặc thiếu approval khi policy bắt buộc.
-3. **Privilege churn:** cấp rồi thu hồi quyền cao trong thời gian ngắn; tìm hiểu nguyên nhân trước khi kết luận vi phạm.
-4. **Cross-tenant anomaly:** actor có yêu cầu thay quyền ở nhiều tenant không thuộc phạm vi được giao, hoặc event có tenantId không nhất quán.
-5. **Sự kiện thiếu:** permission thay đổi nhưng không tìm thấy audit event tương ứng; kiểm tra đường bypass, migration, job nền và pipeline audit.
-6. **Policy drift:** một role giữ nguyên tên nhưng tập permission bên dưới đã thay đổi; đối chiếu version của định nghĩa role/policy.
+1. **Periodic reconciliation:** compare current membership/role state against the chain of committed changes, accounting for initial state, migrations, and valid adjustments.
+2. **Unusual high-privilege grants:** look for owner/admin grants outside normal workflows, outside business hours, or missing required approvals.
+3. **Privilege churn:** granting and revoking high privileges within a short window; investigate causes before concluding a violation.
+4. **Cross-tenant anomalies:** an actor attempting permission changes across multiple tenants outside assigned scope, or events with inconsistent `tenantId`s.
+5. **Missing events:** permissions changed without a corresponding audit event; check bypass paths, migrations, background jobs, and the audit pipeline.
+6. **Policy drift:** a role retains its name while underlying permissions changed; reconcile role/policy definition versions.
 
-Một truy vấn minh họa để tìm lịch sử đổi quyền của một user trong một tenant (chỉ chạy trong công cụ audit đã xác thực và **phân quyền xem tenant**):
+An illustrative query to fetch a user's role-change history within a tenant (run only in an authenticated audit tool with **tenant-level read authorization**):
 
 ~~~sql
 SELECT occurred_at, actor_id, target_user_id,
@@ -415,77 +415,77 @@ ORDER BY occurred_at DESC, event_id DESC
 LIMIT 100;
 ~~~
 
-Trong ứng dụng thật, không đưa quyền truy vấn bảng audit thô cho người dùng cuối. Kết quả phải qua policy bảo vệ dữ liệu audit. Dữ liệu có thể lưu theo schema JSON của mục 4 hoặc các cột đã chuẩn hóa như truy vấn minh họa; hai cách đều cần index, retention và quyền truy cập phù hợp.
+In real applications, never grant end users raw query access to audit tables. Results must pass through an audit data protection policy. Data can be stored using the JSON schema in section 4 or normalized columns as in the sample query; both require appropriate indexes, retention, and access controls.
 
-## 10. Những sai sót thường gặp
+## 10. Common Pitfalls
 
-| Sai sót | Hậu quả | Cách phòng tránh |
+| Pitfall | Consequence | Prevention |
 |---|---|---|
-| Chỉ lưu role hiện tại, không lưu before/after | Không khôi phục được lịch sử cấp/thu hồi | Event permission.changed có thay đổi trước/sau |
-| Actor lấy từ body `changedBy` | Có thể mạo danh người cấp quyền | Lấy actor từ phiên/service principal đã xác thực |
-| Bỏ tenantId hoặc chỉ dùng tenantId URL | Không truy được phạm vi thực, rò quyền chéo tenant | Kiểm tra actor/target/tenant tại server, lưu scope đã xác minh |
-| Ghi `ALLOW` thành `permission.changed` | Báo thay đổi dù UPDATE rollback | Chỉ ghi event thay đổi trong transaction cập nhật thành công |
-| UPDATE rồi ghi audit riêng biệt | UPDATE có thể thành công nhưng audit mất | Cùng transaction hoặc workflow đáng tin cậy cho hệ ngoài |
-| Ghi audit trước UPDATE rồi không rollback | Audit giả về thay đổi chưa xảy ra | Kiểm soát outcome và tính nguyên tử |
-| Copy toàn bộ user/profile vào event | Nhân bản dữ liệu nhạy cảm, khó retention | Allowlist field cần thiết |
-| Ghi event cho retry cùng operation nhiều lần | Sai số lần cấp quyền, khó đối soát | Idempotency + unique constraint + eventId |
-| Ghi role mới nhưng không lưu policy version | Không giải thích được hiệu lực lúc thay đổi | Lưu policy/role definition version phù hợp |
-| Cho tenant admin xem mọi audit trong hệ thống | Rò thông tin quyền của tenant khác | Audit read authorization và tenant scope |
-| Cho sửa/xóa audit không giám sát | Không còn độ tin cậy điều tra | Append-only, phân quyền ghi, kho độc lập, integrity verification |
-| Thay role bằng script trực tiếp bỏ qua service | Không được kiểm toán, bypass policy | Bắt buộc đường mutation có audit, kiểm soát migration/DB privilege |
+| Storing only current role, omitting before/after | Cannot reconstruct grant/revocation history | `permission.changed` events with before/after states |
+| Taking actor from body `changedBy` | Allows impersonating the granter | Derive actor from authenticated session/service principal |
+| Omitting `tenantId` or trusting URL `tenantId` alone | Cannot trace actual scope, cross-tenant leakage | Verify actor/target/tenant server-side, store verified scope |
+| Logging `ALLOW` as `permission.changed` | Reports a change even if UPDATE rolled back | Emit change event only inside a successful update transaction |
+| UPDATE then write audit separately | UPDATE may succeed while audit is lost | Same transaction or reliable workflow for external systems |
+| Write audit before UPDATE without rollback | False audit of a change that never happened | Control outcome and atomicity |
+| Copying full user/profile into events | Duplicates sensitive data, complicates retention | Allowlist necessary fields |
+| Emitting events repeatedly on operation retries | Inflates grant counts, breaks reconciliation | Idempotency + unique constraint + `eventId` |
+| Recording new role without policy version | Cannot explain effective permissions at change time | Store appropriate policy/role definition version |
+| Letting tenant admins view all system audits | Leaks other tenants' permission structures | Audit read authorization and tenant scoping |
+| Allowing unmonitored audit edits/deletes | Destroys investigative trust | Append-only, write separation, independent store, integrity verification |
+| Changing roles via direct scripts bypassing service | Unaudited, bypasses policy | Enforce audited mutation paths, restrict migration/DB privileges |
 
-## 11. Ma trận kiểm thử audit permission change
+## 11. Permission Change Audit Test Matrix
 
-Tạo ít nhất hai tenant, nhiều user và role, phiên bản membership, chính sách có/không yêu cầu approval hoặc step-up. Thử cả endpoint và thao tác database; so sánh **quyền sau xử lý** với **audit event đã commit**.
+Create at least two tenants, multiple users and roles, membership versions, and policies with/without approval or step-up requirements. Test both endpoints and database operations; compare **post-processing permissions** against **committed audit events**.
 
-| Tình huống | Kết quả thao tác | Kết quả audit |
+| Scenario | Operation outcome | Audit outcome |
 |---|---|---|
-| Owner A đổi Bình từ reader sang admin ở A | Thành công, version tăng một lần | Một `permission.changed` đúng actor/target/tenant/before/after |
-| Reader A cố cấp admin ở A | 403, không đổi role | Không có `permission.changed`; có thể ghi `authorization.DENY` |
-| Owner A cố thay role thành viên tenant B | Từ chối / 404 che đối tượng | Không tạo event thay đổi quyền của B |
-| Người chưa xác thực gửi yêu cầu | 401 | `authentication.failed` nếu có logging; không bịa actor |
-| Owner A cố tự nâng hoặc sửa owner | Từ chối theo policy ví dụ | Không tạo event thay đổi thành công |
-| Target bị đổi version từ lúc client xem | 409/412, không áp dụng update lỗi thời | Không ghi thay đổi đã commit |
-| Hai owner cùng sửa một thành viên | Chỉ thay đổi theo quy tắc concurrency | Audit khớp thứ tự commit và before/after thật |
-| Client retry cùng operationId và payload | Không áp dụng thay đổi lặp | Không trùng event `permission.changed` |
-| Cùng operationId nhưng payload khác | Từ chối conflict | Không dùng event cũ để hợp thức hóa action mới |
-| UPDATE thành công trong transaction nhưng INSERT audit lỗi | Rollback toàn transaction | Không có quyền mới thiếu lịch sử |
-| Transaction rollback sau khi ghi outbox | Không có permission change | Không publish event sai `committed` |
-| Job nền sửa scope của service account | Chính sách được thực thi | Actor service, initiator/approval nếu có và có thể xác minh |
-| Thay định nghĩa role ảnh hưởng nhiều user | Thay đổi policy hợp lệ | Ghi rule/permission diff và policy version |
-| Audit reader ở tenant A truy vấn tenant B | Từ chối truy cập audit | Không lộ audit của B, kể cả count/export |
-| Nhập reason có newline/JSON control chars | Thao tác xử lý an toàn | Event serializer escape, không log injection |
-| Collector audit ngoài bị mất kết nối | Transaction/outbox hoạt động theo thiết kế | Có retry/cảnh báo, không báo applied bên ngoài khi chưa có bằng chứng |
+| Owner A promotes Binh from reader to admin in A | Succeeds, version increments once | One `permission.changed` with accurate actor/target/tenant/before/after |
+| Reader A tries to grant admin in A | 403, role unchanged | No `permission.changed`; may record `authorization.DENY` |
+| Owner A tries to change role of Tenant B member | Denied / 404 masking target | No permission change event emitted for B |
+| Unauthenticated caller sends request | 401 | `authentication.failed` if logged; never fabricate an actor |
+| Owner A tries to self-promote or modify an owner | Denied per example policy | No successful change event emitted |
+| Target's version changed since client read it | 409/412, stale update rejected | No committed change recorded |
+| Two owners edit the same member concurrently | Only changes per concurrency rules | Audit matches commit order and real before/after |
+| Client retries with same `operationId` and payload | No duplicate change applied | No duplicate `permission.changed` event |
+| Same `operationId` with different payload | Rejected as conflict | Do not reuse prior event to validate new action |
+| UPDATE succeeds in transaction but audit INSERT fails | Entire transaction rolls back | No new permission without history |
+| Transaction rolls back after writing outbox | No permission change | Do not publish false `committed` event |
+| Background job updates service account scope | Policy enforced | Service actor, initiator/approval if present and verifiable |
+| Changing role definition affecting many users | Valid policy change | Record rule/permission diff and policy version |
+| Audit reader in Tenant A queries Tenant B | Audit access denied | No leak of B's audits, including counts/exports |
+| Submitting `reason` with newlines/JSON control chars | Operation handled safely | Event serializer escapes, no log injection |
+| External audit collector disconnects | Transaction/outbox behaves per design | Retries/alerts, never reports applied externally without proof |
 
-Ngoài ra cần kiểm tra:
+Additionally, verify:
 
-- **Cạnh tranh đồng thời:** kiểm tra DB isolation và khóa hàng bằng test integration; không chỉ mock hàm policy.
-- **Tính bất biến:** tài khoản ứng dụng không có API/quyền UPDATE/DELETE audit, thử thao tác trái phép phải bị từ chối.
-- **Tính đầy đủ:** so khớp số thay đổi role đã commit với số operation audit tương ứng qua một cửa sổ xác định; nhận biết migration có cơ chế ghi audit riêng.
-- **Tính đúng nguồn:** actor, tenant, target, policy version và approval đến từ dữ liệu đã kiểm chứng phía server, không được giả mạo qua client.
-- **Bảo vệ dữ liệu:** không lộ raw token, OTP, cookie, session secret hay payload PII không cần thiết trong audit, trace, dead-letter queue hoặc export.
-- **Độ bền:** kiểm tra retry outbox, duplicate consumer, crash sau commit và phục hồi để bảo đảm sự kiện vẫn có thể được đối soát.
+- **Concurrency:** test DB isolation and row locking via integration tests; do not only mock policy functions.
+- **Immutability:** application account lacks API/privileges to UPDATE/DELETE audits; unauthorized attempts must be denied.
+- **Completeness:** reconcile committed role change counts against corresponding audit operations over a defined window; account for migrations with their own audit mechanism.
+- **Source integrity:** actor, tenant, target, policy version, and approval come from server-verified data, never spoofable via client.
+- **Data protection:** no exposure of raw tokens, OTPs, cookies, session secrets, or unnecessary PII payloads in audits, traces, dead-letter queues, or exports.
+- **Durability:** test outbox retries, duplicate consumers, post-commit crashes, and recovery to ensure events remain reconcilable.
 
-## 12. Checklist triển khai
+## 12. Implementation Checklist
 
-- [ ] Liệt kê các hành động **có thể thay đổi quyền hiệu lực** (role, membership, group, resource ACL, policy, ABAC, service account).
-- [ ] Xác thực actor, phân biệt actor và target, kiểm tra action/resource/tenant/context tại server.
-- [ ] Đánh giá RBAC/ABAC, quyền đối tượng và điều kiện high-risk như step-up/approval ở thời điểm cập nhật.
-- [ ] Ghi quyền **trước và sau** cùng policy/role version, action, scope, actor, target, timestamp, requestId/operationId.
-- [ ] Cập nhật quyền và insert audit/outbox nguyên tử khi cùng database; với hệ ngoài có workflow và outcome thật.
-- [ ] Chống race bằng lock/version, chống retry bằng idempotency, không ghi `permission.changed` cho no-op hoặc rollback.
-- [ ] Bảo vệ audit theo chế độ append-only, quyền truy cập hạn chế, retention và giám sát mất sự kiện.
-- [ ] Kiểm tra mọi đường ghi quyền từ API, background job, migration và quản trị nội bộ; thực hiện reconciliation.
-- [ ] Tạo ma trận test cho role không đủ, target khác tenant, dữ liệu stale, lỗi audit, retry, PII và quyền đọc log.
+- [ ] Enumerate actions **capable of changing effective permissions** (roles, memberships, groups, resource ACLs, policies, ABAC, service accounts).
+- [ ] Authenticate actor, separate actor and target, and verify action/resource/tenant/context on the server.
+- [ ] Evaluate RBAC/ABAC, object permissions, and high-risk conditions like step-up/approval at update time.
+- [ ] Record **before and after** permissions along with policy/role version, action, scope, actor, target, timestamp, and `requestId`/`operationId`.
+- [ ] Update permissions and insert audit/outbox atomically when in the same database; use workflows and real outcomes for external systems.
+- [ ] Prevent races with locks/versions, prevent retries with idempotency, and never emit `permission.changed` for no-ops or rollbacks.
+- [ ] Protect audits with append-only mode, restricted access controls, retention, and missing-event monitoring.
+- [ ] Verify every permission write path from APIs, background jobs, migrations, and internal admin tools; perform reconciliation.
+- [ ] Build a test matrix for insufficient roles, cross-tenant targets, stale data, audit failures, retries, PII, and log read permissions.
 
-### Tự kiểm tra
+### Self-Check
 
-1. Trong sự kiện thay role của Bình do An thực hiện, `actor` và `target` phải có giá trị nào? Vì sao không thể chỉ lưu `userId`?
-2. Vì sao một `authorization.ALLOW` hoặc HTTP 200 ở handler không thay thế được audit `permission.changed`?
-3. Điều gì xảy ra nếu ghi audit và update role trong hai transaction khác nhau?
-4. Vì sao cần lưu before/after và policy version, đặc biệt khi role `manager` có tập quyền thay đổi theo thời gian?
-5. Khi thao tác hoàn tất nhưng phản hồi bị mất, làm sao trả lời request retry mà không ghi hai lần cấp quyền?
-6. Một service chạy thay người quản trị cần ghi những danh tính và bằng chứng ủy quyền nào?
-7. Quyền truy cập bảng audit có cần authorization riêng theo tenant không? Vì sao?
+1. In the event where An changes Binh's role, what values must `actor` and `target` have? Why can't we store just a single `userId`?
+2. Why does an `authorization.ALLOW` or HTTP 200 at a handler not replace a `permission.changed` audit?
+3. What happens if writing the audit and updating the role occur in two separate transactions?
+4. Why must before/after and policy version be stored, especially when a `manager` role's permission set evolves over time?
+5. When an operation completes but the response is lost, how do we answer a retry request without recording two permission grants?
+6. What identities and delegation evidence must be recorded when a service runs on behalf of an administrator?
+7. Does access to the audit table require its own tenant-scoped authorization? Why?
 
-**Ghi nhớ:** Audit permission change phải trở thành lịch sử đáng tin của **các thay đổi quyền thực sự đã được áp dụng**, với đủ actor–action–target–tenant–before/after–policy và bằng chứng phê duyệt khi cần. Ghi event cùng cập nhật, kiểm soát tính toàn vẹn và phân quyền xem audit giúp tổ chức truy vết sai phạm, phát hiện leo thang quyền và chứng minh rằng những quyết định bảo mật đã được thực thi đúng.
+**Takeaway:** Auditing permission changes must serve as a trustworthy history of **permission changes that were actually applied**, complete with actor–action–target–tenant–before/after–policy and approval evidence when required. Writing events alongside updates, enforcing integrity, and controlling audit read access enable organizations to trace misconduct, detect privilege escalation, and prove that security decisions were properly enforced.

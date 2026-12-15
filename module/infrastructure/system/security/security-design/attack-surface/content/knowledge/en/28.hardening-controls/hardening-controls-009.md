@@ -1,72 +1,72 @@
-# Encryption in transit
+# Encryption in Transit
 
-Encryption in transit là việc bảo vệ dữ liệu trong lúc truyền giữa các thành phần, thiết bị, service, network zone hoặc tổ chức. Mục tiêu là ngăn bên không được phép đọc nội dung, phát hiện sửa đổi trên đường truyền và xác minh endpoint theo trust model đã chọn. Các kênh cần xem xét gồm browser tới web server, API client tới gateway, service-to-service, database connection, message broker, remote administration, file transfer, email, backup transfer, cloud management API và kết nối giữa site.
+Encryption in transit protects data while it travels between components, devices, services, network zones, or organizations. The objective is to prevent unauthorized parties from reading contents, detect tampering on the wire, and verify endpoints under the chosen trust model. Channels to inspect include browser to web server, API client to gateway, service-to-service, database connections, message brokers, remote administration, file transfers, email, backup transfers, cloud management APIs, and site-to-site links.
 
-Trong attack surface, dữ liệu có thể đi qua nhiều hop và nhiều ranh giới tin cậy. Một kết nối HTTPS ở edge không chứng minh traffic phía sau proxy cũng được mã hóa; VPN không tự bảo đảm application xác minh server; private network không ngăn được người có quyền trên network đọc traffic plaintext. Cần xác định toàn bộ đường đi, nơi dữ liệu được giải mã, protocol thực tế, endpoint identity, key lifecycle và các đường fallback.
+Within the attack surface, data may traverse multiple hops and trust boundaries. HTTPS at the edge does not prove traffic behind a proxy is encrypted; a VPN does not guarantee applications verify servers; a private network does not stop privileged network insiders from reading plaintext traffic. Identify the entire path, where data is decrypted, actual protocols, endpoint identities, key lifecycles, and fallback paths.
 
-Mục tiêu là chọn cơ chế mã hóa phù hợp cho từng luồng, yêu cầu xác thực peer, loại bỏ protocol yếu, quản lý certificate/key, bảo vệ mọi hop cần thiết và kiểm thử trạng thái runtime. Encryption in transit phải được áp dụng cùng authentication, authorization, data minimization, logging và network segmentation.
+The goal is to choose appropriate encryption mechanisms per flow, enforce peer authentication, eliminate weak protocols, manage certificates/keys, protect every necessary hop, and test runtime state. Encryption in transit must be paired with authentication, authorization, data minimization, logging, and network segmentation.
 
-## 1. Encryption in transit là gì?
+## 1. What Is Encryption in Transit?
 
-Encryption in transit bảo vệ dữ liệu khi nó đang di chuyển qua network hoặc channel truyền thông. Cơ chế có thể nằm ở transport layer như TLS, ở network layer như IPsec, hoặc ở application layer bằng payload encryption. Mỗi lớp có phạm vi bảo vệ và trust boundary khác nhau.
+Encryption in transit protects data moving across networks or communication channels. Mechanisms can reside at the transport layer like TLS, the network layer like IPsec, or the application layer via payload encryption. Each layer carries different protection scope and trust boundaries.
 
-Một luồng cần trả lời:
+Every flow should answer:
 
-- Dữ liệu nào được truyền và mức độ nhạy cảm?
-- Source và destination là những endpoint nào?
-- Có bao nhiêu hop, proxy, gateway hoặc broker?
-- Protocol nào bảo vệ từng hop?
-- Client có xác minh danh tính server không?
-- Server có cần xác minh client không?
-- Key/certificate được cấp và rotate thế nào?
-- Dữ liệu được giải mã ở đâu?
-- Có fallback plaintext hoặc legacy protocol không?
-- Log, trace và error handler có thể lưu payload sau giải mã không?
+- What data is transmitted and what is its sensitivity?
+- Which endpoints are source and destination?
+- How many hops, proxies, gateways, or brokers exist?
+- Which protocol protects each hop?
+- Does the client verify the server's identity?
+- Does the server need to verify the client?
+- How are keys/certificates issued and rotated?
+- Where is data decrypted?
+- Are there plaintext fallbacks or legacy protocols?
+- Can logs, traces, and error handlers store payloads after decryption?
 
-Encryption bảo vệ channel trong phạm vi protocol và implementation. Nó không bảo vệ dữ liệu sau khi endpoint hợp lệ đã giải mã, cũng không tự quyết định principal được phép đọc hoặc thay đổi dữ liệu.
+Encryption protects the channel within the bounds of the protocol and implementation. It does not protect data once a legitimate endpoint decrypts it, nor does it decide which principals may read or alter the data.
 
-## 2. Threat model của dữ liệu trên đường truyền
+## 2. Threat Model for Data in Transit
 
-Các mối đe dọa phổ biến:
+Common threats:
 
-- Passive eavesdropping: bên thứ ba nghe lén traffic.
-- Active interception: attacker đứng giữa hai endpoint.
-- Tampering: sửa payload hoặc metadata.
-- Impersonation: giả mạo server, client hoặc service.
-- Downgrade: ép hai bên dùng protocol/cipher yếu hoặc plaintext.
-- Replay: phát lại message hoặc request cũ.
-- Misrouting: chuyển traffic tới endpoint sai.
-- Key compromise: lấy private key, session key hoặc credential.
-- Plaintext exposure: dữ liệu bị giải mã tại proxy, log hoặc intermediate service.
+- Passive eavesdropping: third parties intercepting traffic.
+- Active interception: attackers sitting between two endpoints.
+- Tampering: modifying payloads or metadata.
+- Impersonation: spoofing servers, clients, or services.
+- Downgrade: forcing peers onto weak protocols/ciphers or plaintext.
+- Replay: replaying old messages or requests.
+- Misrouting: redirecting traffic to wrong endpoints.
+- Key compromise: stealing private keys, session keys, or credentials.
+- Plaintext exposure: data decrypted at proxies, logs, or intermediate services.
 
-Threat model phải tính đến network nội bộ, Wi-Fi, ISP, cloud provider network, shared cluster, partner connection, VPN endpoint, support access và các service trung gian. Không mặc định traffic private là an toàn.
+The threat model must account for internal networks, Wi-Fi, ISPs, cloud provider networks, shared clusters, partner links, VPN endpoints, support access, and intermediate services. Never assume private traffic is safe.
 
-## 3. Encryption, integrity và authentication
+## 3. Encryption, Integrity, and Authentication
 
-Ba thuộc tính thường đi cùng nhưng giải quyết các vấn đề khác nhau:
+Three properties often travel together yet address distinct problems:
 
-| Thuộc tính | Mục tiêu | Cơ chế thường gặp |
+| Property | Goal | Common Mechanisms |
 |---|---|---|
-| Confidentiality | Người không có quyền không đọc được nội dung | TLS, IPsec, payload encryption |
-| Integrity | Phát hiện dữ liệu bị sửa | AEAD, MAC, signature |
-| Authentication | Xác minh peer hoặc sender | Certificate, PSK, token, signature |
+| Confidentiality | Unauthorized parties cannot read contents | TLS, IPsec, payload encryption |
+| Integrity | Detect data modification | AEAD, MAC, signatures |
+| Authentication | Verify peer or sender | Certificates, PSKs, tokens, signatures |
 
-Một tunnel được mã hóa nhưng không xác minh endpoint có thể tạo kênh bí mật tới attacker. Một chữ ký hợp lệ không nhất thiết che nội dung. Một kết nối TLS server-auth xác minh server nhưng không tự xác thực user cuối hoặc cấp quyền nghiệp vụ.
+An encrypted tunnel without endpoint verification can create a secret channel straight to an attacker. A valid signature does not necessarily hide contents. Server-authenticated TLS verifies the server yet does not authenticate the end user or grant business permissions.
 
-## 4. Transport, network và application-layer encryption
+## 4. Transport, Network, and Application-Layer Encryption
 
-| Lớp | Ví dụ | Phạm vi |
+| Layer | Examples | Scope |
 |---|---|---|
-| Transport | TLS, QUIC với TLS 1.3 | Bảo vệ kết nối giữa hai endpoint |
-| Network | IPsec tunnel | Bảo vệ IP traffic giữa gateway/host |
-| Application | Payload encryption, message-level encryption | Bảo vệ nội dung qua nhiều intermediate hop |
-| Link | Wi-Fi WPA3, link encryption | Bảo vệ một đoạn liên kết cụ thể |
+| Transport | TLS, QUIC with TLS 1.3 | Protects connection between two endpoints |
+| Network | IPsec tunnel | Protects IP traffic between gateways/hosts |
+| Application | Payload encryption, message-level encryption | Protects content across multiple intermediate hops |
+| Link | Wi-Fi WPA3, link encryption | Protects a specific physical/link segment |
 
-Có thể kết hợp nhiều lớp. Ví dụ IPsec bảo vệ site-to-site, TLS bảo vệ API, và application-level encryption bảo vệ một field mà proxy không cần đọc. Cần xác định lớp nào chịu trách nhiệm xác thực peer và nơi giữ key.
+Layers can be combined. For instance, IPsec protects site-to-site, TLS protects APIs, and application-level encryption protects a field proxies should not read. Define which layer handles peer authentication and where keys live.
 
-## 5. Vẽ data path và encryption boundary
+## 5. Mapping Data Paths and Encryption Boundaries
 
-Một hệ thống thường có nhiều điểm kết thúc mã hóa:
+A system typically has multiple encryption termination points:
 
 ```mermaid
 flowchart LR
@@ -80,426 +80,426 @@ flowchart LR
     A -. audit .-> L
 ```
 
-Ở mỗi hop, ghi protocol, endpoint identity, trust store, key owner, termination point và liệu payload có plaintext tại intermediate process hay không. Ghi cả replication, backup, retry queue, archive, connector, admin connection và failover path.
+At each hop, record protocol, endpoint identity, trust store, key owner, termination point, and whether payloads exist in plaintext at intermediate processes. Include replication, backups, retry queues, archives, connectors, admin connections, and failover paths.
 
-Không dùng sơ đồ chỉ có client-to-server nếu gateway, service mesh hoặc broker thực sự giải mã rồi mã hóa lại. Mỗi lần terminate TLS là một điểm trust cần đánh giá.
+Do not draw only a client-to-server diagram if a gateway, service mesh, or broker actually decrypts and re-encrypts traffic. Every TLS termination point is a trust boundary requiring assessment.
 
-## 6. TLS cho web và API
+## 6. TLS for Web and APIs
 
-Browser, mobile app và API client thường dùng HTTPS. Cần bảo đảm client xác minh certificate chain và hostname, server dùng protocol/cipher hiện đại và mọi endpoint có cùng policy tối thiểu.
+Browsers, mobile apps, and API clients typically use HTTPS. Ensure clients validate certificate chains and hostnames, servers enforce modern protocols/ciphers, and all endpoints share the same minimum policy.
 
-Rà soát:
+Review:
 
-- TLS 1.3 được ưu tiên; TLS 1.2 giữ cho tương thích có kiểm soát.
-- SSL, TLS 1.0 và TLS 1.1 bị tắt trên endpoint thông thường.
-- Certificate SAN khớp hostname client truy cập.
-- Client không tắt certificate hoặc hostname verification.
-- HTTP plaintext được redirect hoặc từ chối theo policy.
-- Không có API endpoint phụ dùng HTTP.
-- HSTS được áp dụng cho browser domain khi phù hợp.
-- API gateway, origin server và health endpoint đều được xem xét.
+- TLS 1.3 preferred; TLS 1.2 retained only for controlled compatibility.
+- SSL, TLS 1.0, and TLS 1.1 disabled on standard endpoints.
+- Certificate SAN matches the hostname clients connect to.
+- Clients do not disable certificate or hostname verification.
+- Plaintext HTTP is redirected or rejected per policy.
+- No secondary API endpoints run over HTTP.
+- HSTS applied to browser domains when appropriate.
+- API gateways, origin servers, and health endpoints are all included.
 
-HTTPS không ngăn XSS, SQL injection hoặc application logging lộ dữ liệu sau giải mã. Cần kết hợp bảo vệ endpoint và authorization.
+HTTPS does not prevent XSS, SQL injection, or application logging leaks after decryption. Combine channel protection with endpoint security and authorization.
 
-## 7. TLS cho service-to-service
+## 7. TLS for Service-to-Service
 
-Traffic east-west có thể đi qua cluster multi-tenant, node dùng chung, VPC peering hoặc network được nhiều team quản trị. TLS server-auth hoặc mTLS giúp bảo vệ kênh và xác minh workload theo trust policy.
+East-west traffic can traverse multi-tenant clusters, shared nodes, VPC peering, or networks managed by multiple teams. Server-authenticated TLS or mTLS protects channels and verifies workloads against trust policies.
 
-Kiểm soát:
+Controls:
 
-- Identity riêng cho từng workload hoặc trust boundary.
-- Certificate SAN/URI SAN ánh xạ đúng service identity.
-- Client xác minh server certificate và hostname.
-- mTLS khi cần xác thực hai chiều.
-- Authorization vẫn được kiểm tra sau handshake.
-- Tách trust domain giữa dev, staging và production.
-- Kiểm tra traffic bypass service mesh hoặc sidecar.
-- Rotate certificate và trust bundle tự động.
+- Distinct identities per workload or trust boundary.
+- Certificate SAN/URI SAN maps accurately to service identity.
+- Clients verify server certificates and hostnames.
+- mTLS when mutual authentication is needed.
+- Authorization still enforced after handshake.
+- Separate trust domains across dev, staging, and production.
+- Check for traffic bypassing the service mesh or sidecars.
+- Automate certificate and trust bundle rotation.
 
-Không dùng một certificate hoặc private key chung cho mọi service. Không coi mTLS thành authorization; một workload hợp lệ vẫn chỉ nên được gọi API và resource trong scope.
+Do not share one certificate or private key across all services. Never treat mTLS as authorization; a valid workload must still be limited to scoped APIs and resources.
 
-## 8. TLS termination và re-encryption
+## 8. TLS Termination and Re-Encryption
 
-TLS termination xảy ra khi load balancer, reverse proxy, ingress hoặc API gateway giải mã traffic. Từ điểm đó, dữ liệu có thể được xử lý plaintext trước khi mã hóa lại.
+TLS termination occurs when a load balancer, reverse proxy, ingress, or API gateway decrypts traffic. From that point, data may be handled in plaintext before re-encryption.
 
-Các mô hình:
+Models:
 
-- End-to-end TLS tới application endpoint.
-- Edge termination với backend plaintext.
-- Termination rồi re-encryption tới backend.
-- TLS passthrough không giải mã application data tại proxy.
+- End-to-end TLS all the way to the application endpoint.
+- Edge termination with plaintext backend.
+- Termination followed by re-encryption to the backend.
+- TLS passthrough without decrypting application data at the proxy.
 
-Rà soát:
+Review:
 
-- Proxy có được phép đọc payload không?
-- Backend hop có dữ liệu nhạy cảm không?
-- Nếu re-encrypt, backend certificate có được verify không?
-- Proxy có log request/response body không?
-- Header identity/forwarded có được đặt bởi proxy tin cậy không?
-- Có thể gọi backend trực tiếp và bỏ qua edge policy không?
+- Is the proxy permitted to read payloads?
+- Do backend hops carry sensitive data?
+- If re-encrypting, is the backend certificate verified?
+- Does the proxy log request/response bodies?
+- Are identity/forwarded headers set only by trusted proxies?
+- Can backends be called directly, bypassing edge policies?
 
-Nếu plaintext hop được chấp nhận, ghi rõ trust boundary, network segmentation, access control và lý do. Không gọi edge termination là end-to-end encryption.
+If a plaintext hop is accepted, document the trust boundary, network segmentation, access controls, and justification. Never label edge termination as end-to-end encryption.
 
-## 9. Certificate chain và hostname verification
+## 9. Certificate Chains and Hostname Verification
 
-Certificate xác nhận danh tính endpoint trong một trust model. Client phải kiểm tra chain tới trust anchor được chấp nhận, validity, purpose và hostname.
+Certificates attest endpoint identity within a trust model. Clients must validate the chain to an accepted trust anchor, validity dates, purpose, and hostname.
 
-Yêu cầu:
+Requirements:
 
-- SAN chứa đúng DNS name hoặc IP đích.
-- Intermediate certificate được cung cấp đầy đủ.
-- Trust store có nguồn quản trị và review.
-- EKU/key usage phù hợp với server hoặc client authentication.
-- Certificate không hết hạn hoặc bị thu hồi theo policy.
-- Private CA chỉ được tin trong phạm vi cần thiết.
-- Không dùng trust-all callback hoặc bỏ hostname verification.
-- Không thêm CA root tùy ý chỉ để bỏ lỗi handshake.
+- SAN includes the exact target DNS name or IP.
+- Intermediate certificates are served completely.
+- Trust stores have managed, reviewed sources.
+- EKU/key usage matches server or client authentication.
+- Certificates are neither expired nor revoked per policy.
+- Private CAs are trusted only within necessary scopes.
+- Never use trust-all callbacks or skip hostname verification.
+- Never arbitrarily add root CAs simply to silence handshake errors.
 
-Certificate hợp lệ về chữ ký nhưng sai hostname vẫn phải bị từ chối. Client cần xác minh hostname thực tế dùng để kết nối, kể cả khi có proxy hoặc service discovery.
+A certificate with a valid signature yet wrong hostname must still be rejected. Clients must verify the actual hostname used to connect, even behind proxies or service discovery.
 
-## 10. Private key, session key và key lifecycle
+## 10. Private Keys, Session Keys, and Key Lifecycle
 
-Private key dùng để xác thực hoặc ký; session key bảo vệ traffic sau handshake. Cả hai đều nhạy cảm nhưng có lifecycle khác nhau.
+Private keys authenticate or sign; session keys protect traffic post-handshake. Both are sensitive yet follow different lifecycles.
 
-Kiểm soát:
+Controls:
 
-- Lưu private key trong secret manager, KMS hoặc HSM phù hợp.
-- Hạn chế export/read và tách key theo service/environment.
-- Dùng non-exportable key khi có thể.
-- Không commit key vào source hoặc container image.
-- Bảo vệ certificate issuance và renewal account.
-- Rotate key khi có dấu hiệu compromise hoặc theo policy.
-- Hạn chế thời gian sống của session và ticket.
-- Có quy trình revoke certificate và cập nhật trust bundle.
+- Store private keys in appropriate secret managers, KMS, or HSMs.
+- Restrict export/read access and separate keys by service/environment.
+- Use non-exportable keys whenever possible.
+- Never commit keys to source control or bake them into container images.
+- Protect certificate issuance and renewal accounts.
+- Rotate keys on signs of compromise or per policy.
+- Limit session and session-ticket lifetimes.
+- Maintain procedures to revoke certificates and update trust bundles.
 
-Không log private key, session secret hoặc token. Nếu key compromise, cần xem xét traffic đã ghi lại, certificate đã phát hành và mọi replica/backup có chứa key.
+Never log private keys, session secrets, or tokens. If a key is compromised, examine captured traffic, issued certificates, and all replicas/backups holding the key.
 
-## 11. Mutual TLS và client authentication
+## 11. Mutual TLS and Client Authentication
 
-mTLS yêu cầu cả client và server xác minh certificate của nhau. Nó phù hợp với service-to-service, partner API, device identity và một số môi trường quản trị.
+mTLS requires both client and server to verify each other's certificates. It fits service-to-service, partner APIs, device identities, and some administrative environments.
 
-Thiết kế:
+Design:
 
-- CA client được quản lý và giới hạn scope.
-- Client certificate có identity mapping rõ ràng.
-- Server kiểm tra chain, validity, EKU và revocation theo policy.
-- Certificate identity được ánh xạ sang principal.
-- Authorization giới hạn theo action/resource.
-- Rotation có overlap và kiểm tra consumer.
-- Trust domain và CA tách biệt khi cần.
+- Client CAs are managed and scoped tightly.
+- Client certificates have clear identity mappings.
+- Servers check chain, validity, EKU, and revocation per policy.
+- Certificate identities map to principals.
+- Authorization restricts actions/resources.
+- Rotation includes overlap windows and consumer verification.
+- Separate trust domains and CAs when required.
 
-Không cấp quyền giống nhau cho mọi certificate từ một CA rộng. Một certificate hợp lệ chỉ chứng minh identity theo trust policy; authorization vẫn cần policy riêng.
+Do not grant identical permissions to every certificate issued by a broad CA. A valid certificate proves identity under trust policy only; authorization still requires its own policy.
 
-## 12. IPsec, VPN và private connectivity
+## 12. IPsec, VPNs, and Private Connectivity
 
-IPsec VPN hoặc private connectivity bảo vệ traffic giữa site, host hoặc network gateway. Chúng hữu ích cho kết nối chi nhánh, data center, cloud và partner.
+IPsec VPNs or private connectivity protect traffic between sites, hosts, or network gateways. They serve branch links, data centers, cloud interconnects, and partners.
 
-Rà soát:
+Review:
 
-- Peer identity và authentication method.
-- IKE/IPsec version, cipher và key exchange.
-- Tunnel route và traffic selector có giới hạn không?
-- Split tunnel có được phê duyệt không?
-- Route propagation có mở rộng network ngoài dự kiến không?
-- Key/certificate rotation và failover hoạt động thế nào?
-- Tunnel log và rekey failure có được giám sát không?
+- Peer identity and authentication methods.
+- IKE/IPsec versions, ciphers, and key exchange.
+- Are tunnel routes and traffic selectors constrained?
+- Is split tunneling approved?
+- Does route propagation expand network reachability beyond intent?
+- How do key/certificate rotation and failover operate?
+- Are tunnel logs and rekey failures monitored?
 
-VPN chỉ bảo vệ traffic trong tunnel; nó không tự xác thực application server hoặc user. Khi tunnel kết thúc tại gateway, traffic phía sau gateway cần được bảo vệ theo threat model riêng.
+VPNs protect traffic inside the tunnel only; they do not authenticate application servers or end users. When a tunnel terminates at a gateway, traffic behind the gateway must be protected under its own threat model.
 
-## 13. SSH và remote administration
+## 13. SSH and Remote Administration
 
-SSH bảo vệ remote shell, file transfer và tunnel quản trị. Cần xác minh host key và quản lý user key.
+SSH secures remote shells, file transfers, and administrative tunnels. Host keys must be verified and user keys managed.
 
-Kiểm soát:
+Controls:
 
-- Dùng SSH version và algorithm được duy trì.
-- Ưu tiên key/certificate authentication và MFA khi phù hợp.
-- Bảo vệ private key và agent forwarding.
-- Hạn chế root login và shared account.
-- Dùng bastion/jump host có audit.
-- Giới hạn source network và command capability.
-- Rotate/revoke key khi user hoặc device rời tổ chức.
-- Quản lý known-hosts/host certificate để phát hiện server giả.
+- Use maintained SSH versions and algorithms.
+- Prefer key/certificate authentication with MFA where applicable.
+- Protect private keys and restrict agent forwarding.
+- Restrict root login and shared accounts.
+- Use audited bastion/jump hosts.
+- Limit source networks and command capabilities.
+- Rotate/revoke keys when users or devices leave the organization.
+- Manage `known_hosts`/host certificates to detect spoofed servers.
 
-SSH encryption không đảm bảo operator có quyền đúng. Cần named identity, authorization, session recording theo policy và access review.
+SSH encryption does not ensure an operator holds proper authorization. Require named identities, authorization, policy-compliant session recording, and access reviews.
 
-## 14. Database, cache và storage connection
+## 14. Database, Cache, and Storage Connections
 
-Database, cache, search engine, object storage và replication endpoint thường chứa dữ liệu nhạy cảm. Cần mã hóa cả client connection, replication và administrative access.
+Databases, caches, search engines, object storage, and replication endpoints routinely hold sensitive data. Encrypt client connections, replication, and administrative access alike.
 
-Rà soát:
+Review:
 
-- TLS được bật và bắt buộc ở server khi cần.
-- Driver xác minh CA chain và hostname.
-- Không dùng tùy chọn trust-all hoặc bỏ certificate validation.
-- Replication, backup, restore và admin connection được bảo vệ.
-- Client credential không nằm trong connection string bị log.
-- Connection pool xử lý certificate/key rotation.
-- Legacy client không âm thầm fallback plaintext.
+- TLS enabled and enforced on the server where required.
+- Drivers verify CA chains and hostnames.
+- Never use trust-all options or skip certificate validation.
+- Replication, backup, restore, and admin connections are protected.
+- Client credentials are excluded from logged connection strings.
+- Connection pools handle certificate/key rotation gracefully.
+- Legacy clients do not silently fall back to plaintext.
 
-Một kết nối tới database private IP vẫn cần TLS nếu threat model yêu cầu. Private subnet không thay thế encryption.
+Connecting to a database over a private IP still requires TLS if the threat model calls for it. Private subnets do not replace encryption.
 
-## 15. Message broker và event streaming
+## 15. Message Brokers and Event Streaming
 
-Producer, broker và consumer tạo nhiều hop; message có thể được lưu, retry, replicate hoặc replay. Bảo vệ cần bao phủ cả network và storage.
+Producers, brokers, and consumers span multiple hops; messages may be persisted, retried, replicated, or replayed. Protection must cover both network and storage.
 
-Kiểm soát:
+Controls:
 
-- TLS/mTLS trên producer-to-broker, broker-to-consumer và replication link.
-- Authentication và ACL theo principal/topic.
-- Encryption at rest cho log segment, queue, DLQ và archive.
-- End-to-end payload encryption nếu broker không cần đọc nội dung.
-- Không đưa secret vào header, topic name hoặc payload không cần thiết.
-- Kiểm tra connector và bridge qua trust domain khác.
-- Rotation không làm consumer cũ mất khả năng giải mã message còn retention.
+- TLS/mTLS on producer-to-broker, broker-to-consumer, and replication links.
+- Authentication and ACLs by principal/topic.
+- Encryption at rest for log segments, queues, DLQs, and archives.
+- End-to-end payload encryption if brokers should not read contents.
+- Avoid putting secrets unnecessarily in headers, topic names, or payloads.
+- Inspect connectors and bridges crossing trust domains.
+- Rotation must not break existing consumers reading retained messages.
 
-TLS hop không ngăn broker operator đọc message sau khi broker giải mã. Nếu broker không được phép xem payload, dùng application/message-level encryption và quản lý key ở consumer.
+Hop-level TLS does not stop broker operators from reading messages once decrypted by the broker. If brokers must not inspect payloads, use application/message-level encryption with keys managed by consumers.
 
-## 16. Email, file transfer và document exchange
+## 16. Email, File Transfers, and Document Exchange
 
-Email và file transfer có thể đi qua nhiều mail relay, gateway, storage và đối tác. Cần phân biệt mã hóa transport với mã hóa nội dung.
+Email and file transfers traverse multiple mail relays, gateways, storage systems, and partners. Distinguish transport encryption from content encryption.
 
-Rà soát:
+Review:
 
-- SMTP/IMAP/POP3 dùng TLS/STARTTLS theo policy.
-- Không fallback plaintext cho kết nối nhạy cảm.
-- MTA-STS hoặc DANE khi phù hợp với email domain.
-- SFTP/HTTPS hoặc managed transfer thay cho FTP plaintext.
-- Certificate/host key của đối tác được xác minh.
-- File encryption hoặc secure portal cho dữ liệu cần bảo vệ end-to-end.
-- Link tải có expiry, authentication và audit.
+- SMTP/IMAP/POP3 use TLS/STARTTLS per policy.
+- No plaintext fallback for sensitive connections.
+- MTA-STS or DANE where appropriate for email domains.
+- SFTP/HTTPS or managed transfers instead of plaintext FTP.
+- Partner certificates/host keys are verified.
+- File encryption or secure portals for data needing end-to-end protection.
+- Download links carry expirations, authentication, and auditing.
 
-TLS giữa hai mail server không có nghĩa email được mã hóa end-to-end tới mailbox người nhận. Đối với nội dung rất nhạy cảm, cân nhắc encryption ở cấp message/document.
+TLS between two mail servers does not mean email is encrypted end-to-end to the recipient's mailbox. For highly sensitive content, consider message/document-level encryption.
 
-## 17. Webhook và partner integration
+## 17. Webhooks and Partner Integrations
 
-Webhook thường đi qua Internet tới endpoint của tổ chức hoặc đối tác. HTTPS bảo vệ channel nhưng cần xác minh sender và chống replay.
+Webhooks frequently traverse the Internet to organizational or partner endpoints. HTTPS protects the channel, yet sender verification and replay protection are still required.
 
-Kiểm soát:
+Controls:
 
-- Yêu cầu HTTPS và certificate validation.
-- Xác minh signature/HMAC hoặc cơ chế xác thực được provider hỗ trợ.
-- Kiểm tra timestamp và event ID để chống replay.
-- Rotate signing secret và xác minh key ID.
-- Giới hạn payload size và request rate.
-- Không log signing secret hoặc toàn bộ payload nhạy cảm.
-- Không fetch callback URL do payload điều khiển nếu chưa có SSRF protection.
-- Kiểm tra outbound webhook tới partner cũng xác minh TLS peer.
+- Require HTTPS and certificate validation.
+- Verify signatures/HMACs or provider-supported authentication mechanisms.
+- Validate timestamps and event IDs to prevent replay.
+- Rotate signing secrets and verify key IDs.
+- Limit payload sizes and request rates.
+- Never log signing secrets or full sensitive payloads.
+- Never fetch payload-controlled callback URLs without SSRF protections.
+- Ensure outbound webhooks to partners also verify TLS peers.
 
-IP allowlist có thể là lớp bổ sung nhưng không thay signature và authentication. Không tắt certificate verification khi tích hợp partner gặp lỗi chain.
+IP allowlists can serve as a supplementary layer, not a replacement for signatures and authentication. Never disable certificate verification when a partner integration hits a chain error.
 
-## 18. Cloud private endpoint và service connectivity
+## 18. Cloud Private Endpoints and Service Connectivity
 
-Cloud cung cấp private endpoint, service endpoint, private link hoặc peering để giảm exposure Internet. Chúng kiểm soát đường mạng nhưng không nhất thiết mã hóa mọi hop hoặc xác minh application identity.
+Clouds offer private endpoints, service endpoints, private links, or peering to reduce Internet exposure. They constrain network paths, yet do not necessarily encrypt every hop or verify application identities.
 
-Rà soát:
+Review:
 
-- Private endpoint có đúng service/account/region không?
-- DNS mapping có thể bị thay đổi hoặc split-horizon sai không?
-- TLS vẫn được dùng trên application protocol không?
-- Client có verify service certificate/hostname không?
-- Cross-account/private service trust có owner và policy không?
-- Traffic qua peering hoặc transit gateway có route ngoài scope không?
-- Management endpoint có bị public fallback không?
+- Does the private endpoint point to the right service/account/region?
+- Can DNS mappings be altered or misconfigured via split-horizon?
+- Is TLS still used at the application protocol?
+- Do clients verify service certificates/hostnames?
+- Do cross-account/private service trusts have owners and policies?
+- Does peering or transit gateway traffic route outside intended scope?
+- Do management endpoints have public fallbacks?
 
-Private connectivity và TLS thường bổ sung cho nhau. Không coi private IP hoặc private DNS là bằng chứng endpoint đáng tin.
+Private connectivity and TLS complement each other. Never treat private IPs or private DNS as proof of a trusted endpoint.
 
-## 19. IoT, edge và constrained device
+## 19. IoT, Edge, and Constrained Devices
 
-Thiết bị hạn chế tài nguyên có thể dùng TLS/DTLS, certificate, PSK hoặc protocol riêng. Rủi ro gồm key dùng chung, certificate pin cứng không rotate được và firmware cũ không hỗ trợ thuật toán hiện đại.
+Resource-constrained devices may use TLS/DTLS, certificates, PSKs, or custom protocols. Risks include shared keys, hardcoded unrotatable certificates, and outdated firmware lacking modern algorithms.
 
-Kiểm soát:
+Controls:
 
-- Identity riêng cho thiết bị hoặc nhóm nhỏ có trust boundary rõ.
-- Bảo vệ private key/PSK trong secure element khi có thể.
-- TLS/DTLS version và cipher được vendor hỗ trợ an toàn.
-- Certificate renewal và device decommission.
-- Secure boot và firmware update verification.
-- Không dùng credential mặc định chung.
-- Tách device network và hạn chế egress.
-- Có quy trình thay thế thiết bị không còn hỗ trợ.
+- Unique identities per device or small groups with clear trust boundaries.
+- Protect private keys/PSKs inside secure elements where possible.
+- Vendor-supported secure TLS/DTLS versions and ciphers.
+- Certificate renewal and device decommissioning.
+- Secure boot and firmware update verification.
+- No shared default credentials.
+- Segmented device networks and restricted egress.
+- Replacement plans for unsupported devices.
 
-Nếu thiết bị không hỗ trợ encryption phù hợp, cô lập network, giới hạn dữ liệu và kết nối, dùng gateway bảo vệ và lập kế hoạch thay thế có thời hạn.
+If a device cannot support adequate encryption, isolate its network, limit data and connectivity, place a protective gateway in front, and schedule a time-bound replacement plan.
 
-## 20. STARTTLS và downgrade protection
+## 20. STARTTLS and Downgrade Protection
 
-STARTTLS nâng một kết nối plaintext ban đầu lên TLS. Nếu client tiếp tục plaintext khi upgrade thất bại, attacker có thể thử downgrade.
+STARTTLS upgrades an initially plaintext connection to TLS. If a client continues in plaintext when the upgrade fails, attackers can force a downgrade.
 
-Kiểm soát:
+Controls:
 
-- Bắt buộc TLS cho kết nối nhạy cảm.
-- Xác minh certificate/hostname sau khi upgrade.
-- Không fallback plaintext khi validation thất bại.
-- Theo dõi TLS upgrade failure và plaintext session.
-- Dùng policy theo domain/peer cho email và directory.
-- Kiểm tra semantics của từng protocol và client implementation.
+- Mandate TLS for sensitive connections.
+- Verify certificates/hostnames after upgrading.
+- Never fall back to plaintext upon validation failure.
+- Monitor TLS upgrade failures and plaintext sessions.
+- Apply domain/peer policies for email and directories.
+- Inspect semantics of each protocol and client implementation.
 
-Không phải mọi STARTTLS client có cùng hành vi. Kiểm tra cấu hình runtime và log thực tế thay vì chỉ xác nhận server quảng bá STARTTLS.
+Not all STARTTLS clients behave identically. Check runtime configurations and actual logs instead of only confirming the server advertises STARTTLS.
 
-## 21. Application-level encryption và end-to-end protection
+## 21. Application-Level Encryption and End-to-End Protection
 
-Application-level encryption bảo vệ payload trước khi đưa vào broker, proxy hoặc storage trung gian. Nó hữu ích khi intermediate service không cần đọc nội dung.
+Application-level encryption protects payloads before entering intermediate brokers, proxies, or storage. It helps when intermediate services do not need to read contents.
 
-Thiết kế:
+Design:
 
-- Xác định field/payload cần mã hóa.
-- Dùng authenticated encryption như AEAD.
-- Quản lý key riêng theo tenant, data class hoặc purpose.
-- Gắn context như tenant, message ID và schema version vào authenticated data khi phù hợp.
-- Chỉ consumer được phép mới có quyền decrypt.
-- Có key rotation và re-encryption strategy.
-- Không dùng encryption tự chế hoặc mode không xác thực.
+- Identify fields/payloads needing encryption.
+- Use authenticated encryption such as AEAD.
+- Manage separate keys by tenant, data class, or purpose.
+- Bind context such as tenant, message ID, and schema version into authenticated data where appropriate.
+- Grant decrypt permissions only to authorized consumers.
+- Maintain key rotation and re-encryption strategies.
+- Never use homegrown encryption or unauthenticated modes.
 
-Payload encryption làm phức tạp search, filtering và incident recovery. Chọn phạm vi theo threat model; không mã hóa mù quáng khiến hệ thống không thể kiểm soát quyền hoặc xóa dữ liệu.
+Payload encryption complicates search, filtering, and incident recovery. Choose scope per threat model; avoid blind encryption that breaks access governance or data deletion.
 
-## 22. Protocol và cipher policy
+## 22. Protocol and Cipher Policies
 
-Policy cần dựa trên protocol version, cipher suite, key exchange và thư viện thực tế.
+Policies must reflect actual protocol versions, cipher suites, key exchanges, and libraries.
 
-Nguyên tắc:
+Principles:
 
-- Ưu tiên TLS 1.3; giữ TLS 1.2 cho compatibility có kiểm soát.
-- Tắt SSL, TLS 1.0 và TLS 1.1 trên endpoint thông thường.
-- Dùng AEAD và key exchange hiện đại.
-- Tránh NULL, EXPORT, RC4, DES/3DES và cấu hình yếu.
-- Bảo đảm forward secrecy khi protocol hỗ trợ.
-- Tắt TLS compression.
-- Cập nhật thư viện TLS và firmware được duy trì.
-- Có exception với owner, compensating control và expiry cho thiết bị legacy.
+- Prefer TLS 1.3; retain TLS 1.2 for controlled compatibility.
+- Disable SSL, TLS 1.0, and TLS 1.1 on standard endpoints.
+- Use AEAD and modern key exchanges.
+- Avoid NULL, EXPORT, RC4, DES/3DES, and weak configurations.
+- Ensure forward secrecy when supported by the protocol.
+- Disable TLS compression.
+- Keep TLS libraries and firmware maintained and patched.
+- Require exceptions with owner, compensating controls, and expiry for legacy devices.
 
-Không copy một cipher string cho mọi nền tảng. Kiểm tra semantics và hỗ trợ của web server, JVM, OS, database driver, appliance và managed service.
+Do not copy one cipher string across every platform. Verify semantics and support across web servers, JVMs, OSes, database drivers, appliances, and managed services.
 
-## 23. Certificate issuance, renewal và trust store
+## 23. Certificate Issuance, Renewal, and Trust Stores
 
-Certificate lifecycle cần bao gồm issuance, distribution, deployment, renewal, rotation, revocation và retirement.
+The certificate lifecycle covers issuance, distribution, deployment, renewal, rotation, revocation, and retirement.
 
-Rà soát:
+Review:
 
-- Ai có quyền yêu cầu và phê duyệt certificate?
-- SAN, EKU và key usage có đúng purpose?
-- CA account và signing key được bảo vệ ra sao?
-- ACME/DNS credential có scope hẹp không?
-- Trust store được cập nhật và phân phối thế nào?
-- Renewal có alert khi thất bại không?
-- Mọi replica đã nạp certificate mới chưa?
-- Certificate cũ và trust anchor cũ được thu hồi thế nào?
+- Who can request and approve certificates?
+- Do SAN, EKU, and key usage match the intended purpose?
+- How are CA accounts and signing keys protected?
+- Are ACME/DNS credentials narrowly scoped?
+- How are trust stores updated and distributed?
+- Do renewal failures trigger alerts?
+- Have all replicas loaded the new certificate?
+- How are old certificates and trust anchors revoked?
 
-Certificate expiry có thể gây outage; certificate sai issuer hoặc SAN có thể gây impersonation. Theo dõi runtime certificate, không chỉ file mới được tạo.
+Expired certificates cause outages; wrong issuers or SANs enable impersonation. Monitor runtime certificates rather than just newly generated files.
 
-## 24. Key rotation và compromise
+## 24. Key Rotation and Compromise
 
-Key rotation phải tương thích với session, message còn retention, client cũ và các replica đang chạy.
+Key rotation must remain compatible with active sessions, retained messages, older clients, and running replicas.
 
-Kế hoạch cần:
+Plans require:
 
-- Key owner và consumer inventory.
-- Rotation trigger, overlap window và deployment order.
-- Cách phân phối trust/key mới.
-- Cách xác minh mọi endpoint đã chuyển.
-- Revocation/disable key cũ.
-- Xử lý cache, session ticket và connection pool.
-- Recovery nếu rollout thất bại.
+- Key owner and consumer inventory.
+- Rotation triggers, overlap windows, and deployment order.
+- Distribution mechanisms for new trusts/keys.
+- Verification that all endpoints switched over.
+- Revocation/disabling of old keys.
+- Handling of caches, session tickets, and connection pools.
+- Recovery steps if rollout fails.
 
-Khi key compromise, không chỉ tạo key mới. Cần xác định certificate/token đã phát hành, traffic capture, backup, artifact và mọi bản sao key có thể bị sử dụng.
+On key compromise, do not merely generate a new key. Identify issued certificates/tokens, captured traffic, backups, artifacts, and every copy of the key that could have been used.
 
-## 25. Downgrade, fallback và legacy compatibility
+## 25. Downgrades, Fallbacks, and Legacy Compatibility
 
-Fallback có thể biến một kết nối dự kiến được mã hóa thành plaintext hoặc protocol yếu khi negotiation thất bại.
+Fallbacks can turn an expected encrypted connection into plaintext or a weak protocol when negotiation fails.
 
-Rà soát:
+Review:
 
-- Client có retry qua HTTP/FTP/plaintext sau lỗi TLS không?
-- Có listener legacy mở song song không?
-- Proxy có chuyển backend sang HTTP khi health check lỗi không?
-- Protocol version có bị hạ theo client không?
-- Exception legacy có expiry và owner không?
-- Có alert khi negotiated version thay đổi không?
+- Do clients retry over HTTP/FTP/plaintext after TLS errors?
+- Are legacy listeners left running in parallel?
+- Do proxies switch backends to HTTP when health checks fail?
+- Can protocol versions be downgraded by clients?
+- Do legacy exceptions have expirations and owners?
+- Are alerts triggered when negotiated versions change?
 
-Fail closed phù hợp với nhiều luồng nhạy cảm, nhưng cần thiết kế availability và recovery. Không âm thầm giảm bảo vệ để giữ dịch vụ hoạt động.
+Failing closed suits many sensitive flows, yet availability and recovery must still be designed. Never silently degrade security protections just to keep a service up.
 
-## 26. Logging, telemetry và plaintext exposure
+## 26. Logging, Telemetry, and Plaintext Exposure
 
-Encryption kết thúc tại endpoint, nơi dữ liệu có thể xuất hiện trong memory, log, trace, crash dump, WAF, APM hoặc support bundle.
+Encryption terminates at endpoints where data can appear in memory, logs, traces, crash dumps, WAFs, APMs, or support bundles.
 
-Kiểm soát:
+Controls:
 
-- Redact credential, token, cookie và dữ liệu nhạy cảm.
-- Không log request/response body mặc định.
-- Bảo vệ crash dump và diagnostic file.
-- Hạn chế ai có thể xem plaintext tại proxy/gateway.
-- Theo dõi negotiated protocol, cipher, peer identity và handshake failure.
-- Alert certificate expiry, issuer change và plaintext fallback.
-- Audit ai có quyền TLS inspection hoặc export traffic.
+- Redact credentials, tokens, cookies, and sensitive data.
+- Do not log request/response bodies by default.
+- Protect crash dumps and diagnostic files.
+- Restrict who can view plaintext at proxies/gateways.
+- Monitor negotiated protocols, ciphers, peer identities, and handshake failures.
+- Alert on certificate expiry, issuer changes, and plaintext fallbacks.
+- Audit who has TLS inspection or traffic export privileges.
 
-Telemetry nên lưu metadata cần cho điều tra, không lưu secret hoặc payload đầy đủ nếu không có mục đích được phê duyệt.
+Telemetry should capture metadata needed for investigation without storing secrets or full payloads unless for an explicitly approved purpose.
 
-## 27. Encryption in transit cho control plane
+## 27. Encryption in Transit for the Control Plane
 
-Management API, identity endpoint, orchestration API, secret manager, KMS, CI/CD và admin console thường có quyền cao. Bảo vệ control plane cần đặc biệt chú ý.
+Management APIs, identity endpoints, orchestration APIs, secret managers, KMS, CI/CD, and admin consoles typically carry high privileges. Protecting the control plane requires special care.
 
-Rà soát:
+Review:
 
-- Admin client xác minh TLS peer.
-- Management endpoint không có HTTP/plaintext fallback.
-- mTLS hoặc strong client authentication khi phù hợp.
-- Federation/token endpoint dùng issuer và audience đúng.
-- Kết nối giữa control plane và controller được mã hóa.
-- Audit sink và log export được bảo vệ.
-- Support/vendor connection có scope và thời hạn.
+- Admin clients verify TLS peers.
+- Management endpoints have no HTTP/plaintext fallback.
+- mTLS or strong client authentication where applicable.
+- Federation/token endpoints enforce exact issuers and audiences.
+- Connections between control planes and controllers are encrypted.
+- Audit sinks and log exports are protected.
+- Support/vendor connections are scoped and time-bound.
 
-Một control plane có TLS nhưng credential bị gửi qua URL hoặc log vẫn có thể bị compromise. Kết hợp channel protection với identity và access control.
+A control plane running TLS can still be compromised if credentials leak via URLs or logs. Pair channel protection with identity and access controls.
 
-## 28. Network segmentation và encryption
+## 28. Network Segmentation and Encryption
 
-Segmentation giới hạn đường đi; encryption bảo vệ nội dung trên đường đó. Hai biện pháp giải quyết các rủi ro khác nhau.
+Segmentation restricts paths; encryption protects contents traveling those paths. Both address different risks.
 
-Thiết kế:
+Design:
 
-- Tách management, workload, data và user network.
-- Hạn chế route và egress tới destination cần thiết.
-- Dùng TLS/mTLS trên traffic qua boundary có rủi ro.
-- Dùng IPsec/VPN cho site link theo threat model.
-- Hạn chế lateral movement giữa subnet/cluster.
-- Xác minh certificate ngay cả khi traffic đi qua private link.
-- Giám sát plaintext flow còn tồn tại.
+- Separate management, workload, data, and user networks.
+- Restrict routes and egress to necessary destinations.
+- Use TLS/mTLS on traffic crossing risky boundaries.
+- Use IPsec/VPNs for site links per threat model.
+- Restrict lateral movement between subnets/clusters.
+- Verify certificates even when traffic traverses private links.
+- Monitor for remaining plaintext flows.
 
-Không dùng VPN như lý do bỏ TLS cho API hoặc database. Nếu gateway giải mã tunnel, traffic sau gateway cần policy riêng.
+Never cite a VPN as a reason to skip TLS for APIs or databases. If a gateway decrypts a tunnel, traffic behind the gateway requires its own policies.
 
-## 29. Legacy system và compensating controls
+## 29. Legacy Systems and Compensating Controls
 
-Thiết bị hoặc phần mềm cũ có thể không hỗ trợ protocol hiện đại, certificate validation hoặc key rotation.
+Older devices or software may lack support for modern protocols, certificate validation, or key rotation.
 
-Nếu chưa thể thay:
+When immediate replacement is impossible:
 
-- Cô lập network và chỉ cho phép peer cần thiết.
-- Dùng gateway/proxy bảo vệ ở ranh giới.
-- Hạn chế loại dữ liệu và quyền truy cập.
-- Không cho truy cập từ Internet hoặc user subnet.
-- Giám sát traffic và authentication.
-- Có owner, exception expiry và replacement plan.
-- Kiểm thử gateway không tạo plaintext bypass.
+- Isolate the network and allow only necessary peers.
+- Place a protective gateway/proxy at the boundary.
+- Restrict data types and access privileges.
+- Block access from the Internet or general user subnets.
+- Monitor traffic and authentication.
+- Assign an owner, exception expiration, and replacement plan.
+- Test that gateways do not introduce plaintext bypasses.
 
-Compensating control không biến protocol yếu thành an toàn. Ghi rõ rủi ro còn lại và thời hạn xử lý.
+Compensating controls do not turn weak protocols into secure ones. Document residual risk and remediation deadlines.
 
-## 30. Inventory cho encryption in transit
+## 30. Encryption-in-Transit Inventory
 
-Inventory cần liên kết data flow với protocol, endpoint identity, key và termination point.
+Inventories must link data flows with protocols, endpoint identities, keys, and termination points.
 
-| Nhóm trường | Trường gợi ý | Mục đích |
+| Field Group | Suggested Fields | Purpose |
 |---|---|---|
-| Flow | Flow ID, purpose, owner, classification | Nhận diện luồng |
-| Source/destination | Service, hostname, port, environment | Xác định endpoint |
-| Path | Proxy, gateway, broker, tunnel, backend hop | Xác định mọi hop |
-| Protocol | TLS/IPsec/SSH/STARTTLS/application encryption | Cơ chế bảo vệ |
+| Flow | Flow ID, purpose, owner, classification | Identify flow |
+| Source/destination | Service, hostname, port, environment | Identify endpoints |
+| Path | Proxy, gateway, broker, tunnel, backend hops | Identify every hop |
+| Protocol | TLS/IPsec/SSH/STARTTLS/application encryption | Protection mechanism |
 | Policy | Version, cipher profile, fallback | Baseline |
-| Identity | Certificate, issuer, SAN, mTLS principal | Xác minh peer |
-| Key | Key reference, owner, storage, rotation | Quản lý bí mật |
+| Identity | Certificate, issuer, SAN, mTLS principal | Peer verification |
+| Key | Key reference, owner, storage, rotation | Secret management |
 | Termination | TLS endpoint, plaintext processing point | Trust boundary |
-| Lifecycle | Renewal, expiry, revocation, exception | Vòng đời |
-| Monitoring | Handshake, protocol, expiry, alert | Phát hiện |
-| Evidence | Last scan, test, observed_at | Xác minh |
+| Lifecycle | Renewal, expiry, revocation, exception | Lifecycle |
+| Monitoring | Handshake, protocol, expiry, alerts | Detection |
+| Evidence | Last scan, test, observed_at | Verification |
 
-Ví dụ bản ghi:
+Example record:
 
 ```yaml
 flow_id: orders-api-to-database
@@ -533,159 +533,159 @@ monitoring:
   expiry_alert: enabled
 ```
 
-Các giá trị chỉ minh họa. Không lưu private key hoặc secret value trong inventory; chỉ lưu reference, metadata certificate và policy evidence.
+Values are illustrative only. Never store private keys or secret values in inventories; store references, certificate metadata, and policy evidence only.
 
-## 31. Kiểm thử encryption in transit có phạm vi
+## 31. Scoped Testing of Encryption in Transit
 
-Kiểm thử cần xác định source, destination, mọi hop, protocol, client và hành động được phép. Dùng endpoint thử nghiệm hoặc kiểm tra read-only trên luồng được ủy quyền.
+Testing must specify source, destination, all hops, protocols, clients, and permitted actions. Use test endpoints or read-only checks on authorized flows.
 
-Kế hoạch nên ghi:
+Plans should document:
 
-- Flow ID, source/destination, port và owner.
-- Data classification và trust boundary.
-- Protocol/version/cipher policy dự kiến.
-- Certificate/CA identity và hostname.
-- TLS termination và backend hop.
-- Read-only test hay thay đổi trong sandbox/maintenance window.
-- Không capture payload nhạy cảm hoặc key production.
-- Giới hạn request, thời gian và handshake rate.
-- Điều kiện dừng, rollback và contact.
-- Evidence lưu metadata, không lưu plaintext.
+- Flow ID, source/destination, port, and owner.
+- Data classification and trust boundaries.
+- Expected protocol/version/cipher policies.
+- Certificate/CA identities and hostnames.
+- TLS termination and backend hops.
+- Whether read-only checks or sandbox/maintenance-window changes apply.
+- Prohibition on capturing sensitive payloads or production keys.
+- Limits on requests, duration, and handshake rates.
+- Stop conditions, rollback, and contacts.
+- Evidence recording metadata without plaintext.
 
-Các bước xác minh:
+Verification steps:
 
-1. Đối chiếu flow và topology với inventory.
-2. Kiểm tra protocol/version/cipher negotiated trên từng hop.
-3. Xác minh certificate chain, SAN, hostname và trust anchor.
-4. Kiểm tra mTLS/client authentication nếu áp dụng.
-5. Xác nhận TLS termination và re-encryption backend.
-6. Kiểm tra không có plaintext listener hoặc fallback ngoài policy.
-7. Kiểm tra STARTTLS, VPN hoặc SSH peer validation theo protocol.
-8. Kiểm tra log/trace không chứa payload hoặc credential.
-9. Kiểm tra certificate expiry, renewal và rotation trong staging.
-10. Xác minh private endpoint không làm mất yêu cầu TLS.
-11. Sau khắc phục, lặp lại test và cập nhật inventory.
+1. Reconcile flows and topology with inventory.
+2. Check negotiated protocol/version/cipher on each hop.
+3. Verify certificate chains, SANs, hostnames, and trust anchors.
+4. Check mTLS/client authentication where applicable.
+5. Confirm TLS termination and backend re-encryption.
+6. Confirm no plaintext listeners or out-of-policy fallbacks exist.
+7. Test STARTTLS, VPN, or SSH peer validation per protocol.
+8. Verify logs/traces exclude payloads or credentials.
+9. Test certificate expiry, renewal, and rotation in staging.
+10. Verify private endpoints do not drop TLS requirements.
+11. After remediation, repeat tests and update the inventory.
 
-Không dùng packet capture để thu thập payload thật ngoài scope, không tắt certificate verification để làm test pass và không thử downgrade gây gián đoạn production.
+Never use packet captures to collect real payloads out of scope, disable certificate verification to make tests pass, or test downgrades that disrupt production.
 
-## 32. Ứng phó khi encryption in transit bị suy yếu hoặc key bị lộ
+## 32. Responding to Weakened Encryption in Transit or Compromised Keys
 
-Khi phát hiện plaintext flow, certificate sai, key compromise hoặc downgrade, cần xác định luồng và thời gian bị ảnh hưởng.
+When discovering plaintext flows, wrong certificates, key compromises, or downgrades, identify affected flows and timeframes.
 
-Quy trình:
+Procedure:
 
-1. Xác định flow, endpoint, protocol, certificate/key reference và thời điểm.
-2. Bảo toàn handshake telemetry, config history, network log và change record.
-3. Xác định payload/data class đã truyền và các hop có thể đọc plaintext.
-4. Chặn plaintext/fallback hoặc cô lập endpoint theo runbook.
-5. Revoke certificate/key hoặc trust relationship bị compromise.
-6. Cấp key/certificate mới và triển khai trên mọi replica/client.
-7. Kiểm tra proxy, gateway, broker, backup, log và capture có thể chứa dữ liệu.
-8. Rotate credential/application secret nếu có thể đã bị quan sát.
-9. Xác minh client/server chỉ chấp nhận policy mới.
-10. Kiểm tra downstream data access và incident notification theo policy.
-11. Cập nhật inventory, alert, exception và replacement plan.
+1. Identify flow, endpoint, protocol, certificate/key reference, and timestamp.
+2. Preserve handshake telemetry, config history, network logs, and change records.
+3. Determine transmitted payload/data classes and hops capable of reading plaintext.
+4. Block plaintext/fallbacks or isolate endpoints per runbook.
+5. Revoke compromised certificates/keys or trust relationships.
+6. Issue new keys/certificates and deploy across all replicas/clients.
+7. Check proxies, gateways, brokers, backups, logs, and captures that may hold data.
+8. Rotate credentials/application secrets if they could have been observed.
+9. Verify clients/servers accept only the new policy.
+10. Check downstream data access and handle incident notifications per policy.
+11. Update inventory, alerts, exceptions, and replacement plans.
 
-Không chỉ đổi certificate nếu private key còn trong image, backup hoặc log. Cần tìm bản sao, thu hồi trust và xác minh runtime endpoint đang dùng key mới.
+Do not merely swap a certificate if the private key remains inside images, backups, or logs. Hunt down copies, revoke trust, and verify runtime endpoints use the new key.
 
-## 33. Ưu tiên rủi ro và chỉ số quản lý
+## 33. Risk Prioritization and Governance Metrics
 
-Ưu tiên theo độ nhạy dữ liệu, exposure của network, số hop, điểm plaintext, trust validation và khả năng key bị compromise.
+Prioritize by data sensitivity, network exposure, hop count, plaintext points, trust validation, and key compromise likelihood.
 
-| Yếu tố | Câu hỏi đánh giá |
+| Factor | Assessment Question |
 |---|---|
-| Data sensitivity | Payload có credential, PII, financial hoặc security data không? |
-| Exposure | Flow đi qua Internet, shared network hay partner không? |
-| Protocol | Có plaintext, TLS cũ hoặc fallback không? |
-| Peer validation | Client/server có xác minh đúng identity không? |
-| Topology | Có hop giải mã hoặc backend plaintext không? |
-| Key protection | Key có exportable, shared hoặc hardcoded không? |
-| Lifecycle | Renewal, rotation và revocation có hoạt động không? |
-| Legacy | Exception có owner, scope và expiry không? |
-| Observability | Có phát hiện downgrade, expiry và handshake failure không? |
-| Recovery | Có thể thay key/cert và xác minh mọi consumer không? |
+| Data sensitivity | Do payloads carry credentials, PII, financial, or security data? |
+| Exposure | Does the flow cross the Internet, shared networks, or partners? |
+| Protocol | Is there plaintext, legacy TLS, or fallback? |
+| Peer validation | Do clients/servers verify exact identity? |
+| Topology | Are there decrypting hops or plaintext backends? |
+| Key protection | Are keys exportable, shared, or hardcoded? |
+| Lifecycle | Do renewal, rotation, and revocation work? |
+| Legacy | Do exceptions have owners, scopes, and expirations? |
+| Observability | Are downgrades, expirations, and handshake failures detected? |
+| Recovery | Can keys/certs be replaced and all consumers verified? |
 
-Các trường hợp cần ưu tiên cao:
+High-priority findings:
 
-- Public hoặc shared-network flow truyền dữ liệu nhạy cảm bằng plaintext.
-- Client bỏ hostname/certificate validation.
-- Backend hop plaintext sau TLS termination.
-- Private key dùng chung hoặc nằm trong image/repository.
-- Database, broker hoặc admin endpoint cho phép TLS optional.
-- STARTTLS fallback plaintext cho kết nối nhạy cảm.
-- Legacy exception không owner hoặc không expiry.
-- Không thể xác định nơi TLS kết thúc và payload được giải mã.
+- Public or shared-network flows transmitting sensitive data in plaintext.
+- Clients skipping hostname/certificate validation.
+- Plaintext backend hops after TLS termination.
+- Shared private keys or keys inside images/repositories.
+- Databases, brokers, or admin endpoints allowing optional TLS.
+- STARTTLS falling back to plaintext on sensitive connections.
+- Legacy exceptions lacking owners or expirations.
+- Inability to identify where TLS terminates and payloads become plaintext.
 
-Chỉ số có thể theo dõi:
+Metrics to track:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Tỷ lệ flow có encryption policy inventory | Đo coverage |
-| Tỷ lệ hop đáp ứng minimum protocol | Đo protocol compliance |
-| Số plaintext flow còn lại | Theo dõi exposure |
-| Tỷ lệ client verify hostname/chain | Đo peer validation |
-| Tỷ lệ backend hop dùng TLS khi yêu cầu | Đo path protection |
-| Số certificate/key sắp hết hạn hoặc quá hạn | Theo dõi lifecycle |
-| Số key có quyền export/read rộng | Đo key exposure |
-| Số downgrade/fallback event | Phát hiện policy regression |
-| Tỷ lệ flow có owner và test evidence | Đo governance |
-| Thời gian revoke/rotate sau compromise | Đo containment |
+| Percentage of flows with encryption policy inventory | Measures coverage |
+| Percentage of hops meeting minimum protocol | Measures protocol compliance |
+| Count of remaining plaintext flows | Tracks exposure |
+| Percentage of clients verifying hostname/chain | Measures peer validation |
+| Percentage of backend hops using TLS when required | Measures path protection |
+| Count of expiring or overdue certificates/keys | Tracks lifecycle |
+| Count of keys with broad export/read permissions | Measures key exposure |
+| Count of downgrade/fallback events | Detects policy regression |
+| Percentage of flows with owner and test evidence | Measures governance |
+| Time to revoke/rotate after compromise | Measures containment |
 
-Mỗi chỉ số cần định nghĩa phạm vi, mẫu số, nguồn dữ liệu và chu kỳ. Không dùng số endpoint HTTPS làm thước đo duy nhất; cần kiểm tra mọi hop, peer validation và nơi plaintext xuất hiện.
+Each metric needs a defined scope, denominator, data source, and cadence. Do not use HTTPS endpoint counts as the sole measure; inspect every hop, peer validation, and where plaintext appears.
 
-## 34. Ví dụ thực hành: bảo vệ kết nối giữa API gateway và database
+## 34. Practical Example: Securing Connections Between an API Gateway and Database
 
-Một ứng dụng đặt sau cloud API gateway. Client kết nối HTTPS tới gateway, nhưng gateway chuyển tiếp request tới application qua HTTP trong subnet dùng chung. Application kết nối database bằng TLS nhưng driver tắt hostname verification để chấp nhận certificate cũ. Một file cấu hình dùng chung chứa client certificate private key cho nhiều môi trường.
+An application sits behind a cloud API gateway. Clients connect via HTTPS to the gateway, yet the gateway forwards requests to the application over HTTP within a shared subnet. The application connects to the database with TLS, yet the driver disables hostname verification to accept an old certificate. A shared config file holds the client certificate private key for multiple environments.
 
-| Quan sát | Rủi ro | Hướng xử lý |
+| Observation | Risk | Remediation |
 |---|---|---|
-| Gateway-to-app dùng HTTP | Payload nhạy cảm đi plaintext | Bật TLS re-encryption và verify backend |
-| Database driver bỏ hostname verification | Có thể kết nối tới server giả | Cấu hình CA và hostname đúng |
-| Private key dùng chung | Một key lộ ảnh hưởng nhiều môi trường | Tách key theo service/environment |
-| Không có expiry alert | Certificate hết hạn gây outage | Tự động renewal và rollout verification |
-| Log gateway có request body | Plaintext tồn tại sau termination | Redact và hạn chế body logging |
+| Gateway-to-app uses HTTP | Sensitive payloads travel in plaintext | Enable TLS re-encryption and verify backend |
+| Database driver skips hostname verification | Could connect to a spoofed server | Configure CA and exact hostname verification |
+| Shared private key | Single key leak impacts multiple environments | Separate keys per service/environment |
+| No expiry alerts | Expired certificates cause outages | Automate renewal and rollout verification |
+| Gateway logs contain request bodies | Plaintext persists after termination | Redact and restrict body logging |
 
-Nhóm bật TLS trên backend hop, cấp certificate riêng cho application, cấu hình database driver xác minh chain và hostname, chuyển private key vào secret manager và bật expiry/handshake alert. Kiểm thử staging xác nhận hostname sai bị từ chối, backend không nhận HTTP và log không lưu credential.
+The team enables TLS on the backend hop, issues dedicated certificates for the application, configures the database driver to validate chain and hostname, moves private keys to a secret manager, and enables expiry/handshake alerts. Staging tests confirm wrong hostnames are rejected, the backend refuses HTTP, and logs exclude credentials.
 
-Ví dụ cho thấy HTTPS ở edge không đủ. Encryption in transit cần theo toàn bộ data path và quản lý nơi giải mã, key và telemetry.
+This example shows HTTPS at the edge is not enough. Encryption in transit must follow the entire data path and control decryption points, keys, and telemetry.
 
-## 35. Sai lầm thường gặp
+## 35. Common Mistakes
 
-- **Chỉ bật HTTPS ở edge:** bỏ sót backend, replication và admin connection.
-- **Coi private network là encryption:** traffic vẫn có thể bị nghe lén hoặc sửa đổi.
-- **Dùng VPN thay TLS:** tunnel không xác minh application peer ở mọi hop.
-- **Tắt hostname verification:** cho phép kết nối tới server sai danh tính.
-- **Coi TLS là authorization:** peer hợp lệ vẫn có thể có quyền quá rộng.
-- **Không bảo vệ private key:** certificate có thể bị mạo danh.
-- **Bỏ qua broker, DLQ và archive:** message còn được lưu hoặc copy ở nơi khác.
-- **Cho STARTTLS fallback plaintext:** tạo downgrade path.
-- **Không inventory TLS termination:** không biết nơi payload thành plaintext.
-- **Dùng chung key/certificate:** tăng blast radius khi compromise.
-- **Không kiểm tra client cũ:** client có thể âm thầm fallback protocol yếu.
-- **Log toàn payload sau giải mã:** telemetry trở thành điểm rò rỉ.
-- **Không có rotation/recovery plan:** key/certificate mới không được nạp đồng đều.
+- **Enabling HTTPS only at the edge:** misses backend, replication, and admin connections.
+- **Treating private networks as encryption:** traffic can still be sniffed or modified.
+- **Using VPNs instead of TLS:** tunnels do not verify application peers at each hop.
+- **Disabling hostname verification:** permits connecting to servers with wrong identities.
+- **Treating TLS as authorization:** valid peers can still hold overly broad privileges.
+- **Failing to protect private keys:** certificates can be impersonated.
+- **Ignoring brokers, DLQs, and archives:** messages persist or get copied elsewhere.
+- **Allowing STARTTLS plaintext fallback:** creates downgrade paths.
+- **Not inventorying TLS termination:** unknown where payloads turn plaintext.
+- **Sharing keys/certificates:** increases blast radius upon compromise.
+- **Ignoring old clients:** older clients may silently fall back to weak protocols.
+- **Logging full payloads after decryption:** telemetry becomes a leak vector.
+- **Lacking rotation/recovery plans:** new keys/certificates fail to load consistently.
 
-## 36. Checklist quản lý encryption in transit
+## 36. Encryption-in-Transit Management Checklist
 
-- [ ] Đã inventory source, destination, owner, data classification và mọi hop.
-- [ ] Protocol được chọn theo threat model và policy hiện hành.
-- [ ] TLS 1.3 được ưu tiên; TLS 1.2 chỉ giữ cho tương thích có kiểm soát.
-- [ ] SSL, TLS 1.0/1.1 và protocol plaintext bị loại bỏ trên endpoint thông thường.
-- [ ] Cipher policy dùng AEAD và key exchange hiện đại.
-- [ ] Client xác minh certificate chain, SAN và hostname.
-- [ ] mTLS/client authentication được áp dụng khi cần.
-- [ ] TLS termination và mọi backend hop được ghi rõ.
-- [ ] Database, broker, replication, backup, admin và connector được kiểm tra.
-- [ ] SSH, IPsec/VPN, STARTTLS, webhook và file transfer có peer validation.
-- [ ] Private key được bảo vệ, tách theo workload và không commit/bake vào image.
-- [ ] Certificate issuance, renewal, rotation và revocation có owner.
-- [ ] Application-level encryption được dùng khi intermediate không nên đọc payload.
-- [ ] Private connectivity không thay thế TLS hoặc authentication.
-- [ ] Legacy exception có owner, compensating control và expiry.
-- [ ] Logging/trace không chứa payload hoặc credential không cần thiết.
-- [ ] Monitoring phát hiện downgrade, plaintext, expiry và handshake failure.
-- [ ] Kiểm thử có scope, xác minh mọi hop và không thu thập plaintext ngoài phép.
-- [ ] Incident response bao gồm key revoke, credential rotation và downstream review.
-- [ ] Inventory có evidence, review date, exception và lifecycle status.
+- [ ] Sources, destinations, owners, data classifications, and all hops are inventoried.
+- [ ] Protocols are chosen per threat model and current policy.
+- [ ] TLS 1.3 is preferred; TLS 1.2 retained only for controlled compatibility.
+- [ ] SSL, TLS 1.0/1.1, and plaintext protocols are eliminated on standard endpoints.
+- [ ] Cipher policies mandate AEAD and modern key exchanges.
+- [ ] Clients verify certificate chains, SANs, and hostnames.
+- [ ] mTLS/client authentication is enforced where required.
+- [ ] TLS termination and all backend hops are explicitly documented.
+- [ ] Databases, brokers, replication, backups, admin links, and connectors are checked.
+- [ ] SSH, IPsec/VPN, STARTTLS, webhooks, and file transfers enforce peer validation.
+- [ ] Private keys are protected, separated per workload, and never committed/baked into images.
+- [ ] Certificate issuance, renewal, rotation, and revocation have owners.
+- [ ] Application-level encryption is used when intermediaries should not read payloads.
+- [ ] Private connectivity does not substitute for TLS or authentication.
+- [ ] Legacy exceptions have owners, compensating controls, and expirations.
+- [ ] Logging/tracing excludes unnecessary payloads or credentials.
+- [ ] Monitoring detects downgrades, plaintext, expirations, and handshake failures.
+- [ ] Testing is scoped, verifies all hops, and avoids unauthorized plaintext capture.
+- [ ] Incident response covers key revocation, credential rotation, and downstream review.
+- [ ] Inventories track evidence, review dates, exceptions, and lifecycle status.
 
-Encryption in transit bảo vệ dữ liệu khi nó đi qua network, nhưng chỉ hiệu quả khi mọi hop cần thiết được mã hóa, peer được xác minh, key được quản lý và plaintext boundary được kiểm soát. Khi tổ chức lập bản đồ luồng, chọn protocol phù hợp, loại bỏ fallback yếu, kiểm tra backend path và duy trì vòng đời certificate/key, dữ liệu được bảo vệ nhất quán từ nguồn tới đích và có thể kiểm chứng bằng evidence.
+Encryption in transit protects data crossing networks, yet succeeds only when every required hop is encrypted, peers are verified, keys are managed, and plaintext boundaries are controlled. When organizations map flows, select sound protocols, eliminate weak fallbacks, inspect backend paths, and maintain certificate/key lifecycles, data stays protected consistently from source to destination with verifiable evidence.

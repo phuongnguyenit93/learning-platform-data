@@ -1,65 +1,65 @@
-# Test timing: phát hiện rò rỉ thời gian trong password verification
+# Test timing: detecting timing leaks in password verification
 
-Một API đăng nhập trả lời rất nhanh khi username không tồn tại, nhưng mất vài trăm mili giây khi username có thật và password sai. Người ngoài có thể gửi nhiều request, đo thời gian phản hồi và suy ra tài khoản nào đang được đăng ký. Dù response body luôn ghi “Thông tin đăng nhập không hợp lệ”, khác biệt thời gian vẫn có thể tiết lộ thông tin.
+A login API responds very quickly when a username does not exist, yet takes several hundred milliseconds when the username exists and the password is wrong. An outsider can send multiple requests, measure response times, and infer which accounts are registered. Even if the response body always says "Invalid credentials", timing differences can still leak information.
 
-**Timing side-channel** là kênh rò rỉ thông tin qua thời gian thực hiện một thao tác. Với password hashing, thời gian có thể phụ thuộc vào nhánh xử lý, thuật toán, work factor, trạng thái account, database/cache, pepper/KMS, MFA hoặc việc rehash. **Test timing** là hoạt động đo, so sánh và phân tích những khác biệt này để tìm đường xử lý có thể tiết lộ bí mật hoặc trạng thái xác thực.
+A **timing side-channel** is an information leak through the time taken to execute an operation. For password hashing, execution time can depend on code branches, algorithms, work factors, account state, database/cache hits, pepper/KMS calls, MFA, or rehashing. **Timing testing** is the practice of measuring, comparing, and analyzing these differences to locate execution paths that could reveal secrets or authentication states.
 
-Module **Security Cryptography Password Hashing** hướng dẫn lưu và xác minh mật khẩu an toàn trước nguy cơ dò đoán ngoại tuyến, phân biệt password hashing với mã hóa thông thường, so sánh Argon2id, bcrypt, scrypt và PBKDF2; thực hành salt, điều chỉnh chi phí, nâng cấp hash và bảo vệ luồng đăng nhập. Bài **“Test timing”** thuộc chương **Kiểm thử bảo mật**, tập trung vào cách kiểm tra timing side-channel trong password verification và các endpoint liên quan.
+The **Security Cryptography Password Hashing** module covers storing and verifying passwords securely against offline guessing risks, distinguishing password hashing from standard encryption, and comparing Argon2id, bcrypt, scrypt, and PBKDF2; along with practicing salting, cost tuning, hash upgrades, and login-flow protection. This **"Test timing"** lesson belongs to the **Security Testing** chapter and focuses on testing timing side-channels in password verification and related endpoints.
 
-Nguyên tắc trung tâm: **không để thời gian phản hồi tiết lộ account tồn tại, trạng thái nhạy cảm hoặc nhánh xác minh không được phép biết**. Dùng API verify được thiết kế đúng, thực hiện công việc tương đương cho các nhánh cần che giấu, kiểm tra phân bố thời gian bằng phương pháp thống kê và giữ nguyên các biện pháp rate limiting để bài test không trở thành nguồn gây quá tải.
+Core principle: **do not let response time disclose account existence, sensitive state, or unauthorized verification branches**. Use properly designed verification APIs, perform equivalent work across branches that must be hidden, inspect timing distributions statistically, and preserve rate-limiting controls so testing does not cause overload.
 
-## 1. Timing side-channel là gì?
+## 1. What is a timing side-channel?
 
-Trong một hệ thống, hai request có thể trả cùng status code và cùng thông điệp nhưng mất thời gian khác nhau:
+In a system, two requests can return the exact same status code and message while taking different amounts of time:
 
-| Request | Luồng xử lý | Thời gian minh họa |
+| Request | Execution flow | Illustrative duration |
 | --- | --- | ---: |
-| Username không tồn tại | Lookup không có row, trả lỗi ngay | 4 ms |
-| Username tồn tại, password sai | Lookup row, chạy Argon2id rồi trả lỗi | 180 ms |
+| Non-existent username | Lookup returns no row, returns error immediately | 4 ms |
+| Existing username, wrong password | Lookup finds row, runs Argon2id, then returns error | 180 ms |
 
-Nếu khác biệt này ổn định, attacker có thể thử nhiều username và phân loại account dựa trên thời gian. Các con số trên chỉ minh họa; timing thực tế chịu ảnh hưởng của network, CPU, database, cache và tải đồng thời.
+If this difference is consistent, an attacker can probe many usernames and classify accounts based on timing. The numbers above are purely illustrative; actual timing depends on network, CPU, database, cache, and concurrent load.
 
-Timing side-channel không chỉ xuất hiện ở password verification. Nó có thể xuất hiện trong:
+Timing side-channels are not limited to password verification. They can appear in:
 
-- Login: account tồn tại/không tồn tại, password đúng/sai, account locked/disabled.
-- Password reset: email đã đăng ký hay chưa.
-- MFA: mã hợp lệ, sai hoặc factor chưa được đăng ký.
-- API key lookup: key ID tồn tại, key bị revoke hoặc không hợp lệ.
-- Pepper lookup: key version có sẵn hay KMS đang lỗi.
-- Rehash: verifier legacy cần tạo hash mới hay đã đạt policy.
-- Recovery: token tồn tại, hết hạn, đã dùng hoặc thuộc account khác.
+- Login: account exists/does not exist, password correct/incorrect, account locked/disabled.
+- Password reset: whether an email is registered.
+- MFA: valid code, wrong code, or factor not enrolled.
+- API key lookup: key ID exists, revoked, or invalid.
+- Pepper lookup: key version cached vs. KMS error.
+- Rehash: legacy verifier needing a new hash vs. already compliant with policy.
+- Recovery: token exists, expired, already used, or belongs to another account.
 
-**Không phải mọi khác biệt thời gian đều là lỗ hổng.** Cần xác định attacker quan sát được gì, giá trị nào cần bảo vệ, khác biệt có lặp lại được không và liệu có thể khai thác từ xa trong điều kiện thực tế.
+**Not every timing difference is a vulnerability.** You must determine what an attacker can observe, which values need protection, whether the difference is repeatable, and whether it is remotely exploitable under realistic conditions.
 
-## 2. Threat model cho timing test
+## 2. Threat model for timing tests
 
-Trước khi đo, xác định:
+Before measuring, establish:
 
-1. **Attacker** có thể gửi request từ Internet, mạng nội bộ hay chỉ từ một service đã xác thực?
-2. **Quan sát được** status, response body, headers, connection behavior, latency hoặc số lần retry nào?
-3. **Thông tin cần bảo vệ** là account existence, password match, account state, MFA enrollment, algorithm/cost hay key version?
-4. **Số lần đo** attacker có thể thực hiện trước rate limit hoặc account protection?
-5. **Noise** từ CDN, proxy, mobile network, autoscaling, DB cache và CPU scheduling lớn đến mức nào?
-6. **Tác động** nếu thông tin bị lộ: account enumeration, targeted phishing, credential stuffing, phân loại tài khoản đặc quyền hoặc suy luận trạng thái bảo mật?
+1. **Attacker:** Can requests be sent from the Internet, an internal network, or only from an authenticated service?
+2. **Observables:** Status codes, response bodies, headers, connection behavior, latency, or retry counts?
+3. **Protected information:** Account existence, password match, account state, MFA enrollment, algorithm/cost, or key version?
+4. **Measurement budget:** How many measurements can an attacker take before rate limits or account protections trigger?
+5. **Noise:** How large is the jitter from CDN, proxy, mobile networks, autoscaling, DB caches, and CPU scheduling?
+6. **Impact:** If leaked, does it enable account enumeration, targeted phishing, credential stuffing, privileged account identification, or security posture inference?
 
-Một timing test tốt không chỉ ghi “request A chậm hơn request B”. Nó nêu rõ **hai nhóm request khác nhau ở đúng yếu tố nào**, các yếu tố khác được kiểm soát ra sao và kết quả có ý nghĩa bảo mật gì.
+A good timing test does not merely report "request A is slower than request B". It specifies **the exact factor differing between the two request groups**, how other variables were controlled, and the security significance of the finding.
 
-### Ví dụ threat model
+### Threat model example
 
-| Thuộc tính | Ví dụ |
+| Attribute | Example |
 | --- | --- |
-| Asset | Danh sách tài khoản hợp lệ |
+| Asset | List of valid accounts |
 | Entry point | Public POST /login |
-| Attacker capability | Gửi username tùy chọn và password sai, đo response latency |
-| Observable | Status, body, header và thời gian đến response |
-| Security objective | Không phân biệt account tồn tại qua response thất bại |
-| Primary risk | Account enumeration hỗ trợ phishing/credential stuffing |
-| Control | Generic response, dummy KDF, rate limit và monitoring |
-| Test | So sánh timing của account thử nghiệm có thật với username không tồn tại |
+| Attacker capability | Send chosen usernames with wrong passwords and measure response latency |
+| Observable | Status, body, headers, and time to response |
+| Security objective | Do not distinguish account existence across failed responses |
+| Primary risk | Account enumeration aiding phishing/credential stuffing |
+| Control | Generic responses, dummy KDF, rate limiting, and monitoring |
+| Test | Compare timing of existing synthetic test accounts vs. non-existent usernames |
 
-## 3. Những nhánh xử lý có thể làm lộ thông tin
+## 3. Code branches that can leak information
 
-Một flow đăng nhập có thể rẽ nhánh ở nhiều nơi:
+A login flow can branch at many points:
 
 ```mermaid
 flowchart TD
@@ -80,20 +80,20 @@ flowchart TD
     L --> N[Authenticated or MFA challenge]
 ```
 
-Những đường thất bại được trả cùng một thông điệp vẫn có thể khác thời gian:
+Failure paths returning the exact same message can still differ in execution time:
 
-- Account không tồn tại: không chạy KDF.
-- Account tồn tại: chạy KDF theo verifier lưu trong database.
-- Account bị khóa: có thể return trước KDF.
-- Account disabled: có thể gọi service khác hoặc bỏ qua MFA.
-- Verifier malformed: parser fail trước KDF.
-- Pepper không truy cập được: chờ KMS rồi trả lỗi.
+- Non-existent account: skips KDF execution.
+- Existing account: runs KDF based on the verifier stored in the database.
+- Locked account: may return early before KDF.
+- Disabled account: may call another service or skip MFA.
+- Malformed verifier: parser fails before KDF.
+- Unreachable pepper: waits on KMS timeout before failing.
 
-**Mục tiêu không phải ép tất cả mọi request trong ứng dụng mất đúng cùng số mili giây.** Mục tiêu là giảm các khác biệt có thể tiết lộ dữ liệu nhạy cảm ở những ranh giới mà attacker có thể quan sát.
+**The goal is not to force every request in the application to take the exact same number of milliseconds.** The goal is to reduce differences that reveal sensitive information across attacker-observable boundaries.
 
-## 4. Account enumeration qua thời gian phản hồi
+## 4. Account enumeration via response time
 
-Một lỗi phổ biến là chỉ làm response body giống nhau:
+A common mistake is matching only the response body:
 
 ```text
 Unknown account:
@@ -103,45 +103,45 @@ Known account + wrong password:
   lookup -> read verifier -> Argon2id verify -> return 401
 ```
 
-Response đều là 401, nhưng đường thứ hai thực hiện một phép KDF tốn tài nguyên. Nếu timing distributions tách biệt rõ, attacker có thể phân loại account.
+Both return HTTP 401, yet the second path runs an expensive KDF computation. If the timing distributions separate clearly, an attacker can classify accounts.
 
-### Những nhóm cần so sánh
+### Pairs to compare
 
-| Nhóm A | Nhóm B | Câu hỏi bảo mật |
+| Group A | Group B | Security question |
 | --- | --- | --- |
-| Account tồn tại + password sai | Account không tồn tại | Có thể enumerate username không? |
-| Account disabled | Account không tồn tại | Có thể suy ra account đã từng tồn tại không? |
-| Account locked | Account tồn tại + password sai | Có thể suy ra trạng thái lock không? |
-| Account có MFA | Account không có MFA, cùng password sai | Có thể suy ra MFA enrollment không? |
-| Reset email đã đăng ký | Reset email chưa đăng ký | Có thể enumerate email không? |
-| Token reset hợp lệ | Token sai/hết hạn | Có thể suy ra token state không? |
+| Existing account + wrong password | Non-existent account | Can usernames be enumerated? |
+| Disabled account | Non-existent account | Can an attacker infer an account once existed? |
+| Locked account | Existing account + wrong password | Can lock status be inferred? |
+| MFA-enrolled account | Non-MFA account, both wrong password | Can MFA enrollment be inferred? |
+| Registered reset email | Unregistered reset email | Can emails be enumerated? |
+| Valid reset token | Wrong/expired token | Can token state be inferred? |
 
-Chỉ test các nhóm phù hợp với threat model và response contract. Ví dụ password đúng thường dẫn tới MFA challenge hoặc session creation, nên thời gian khác với password sai có thể là hành vi nghiệp vụ dự kiến. Không nên ép hai kết quả khác nhau về quyền truy cập thành cùng response chỉ để đạt con số timing bằng nhau.
+Only test pairs relevant to your threat model and response contract. For example, a correct password leads to an MFA challenge or session creation, so timing differences relative to a wrong password can be expected business behavior. Do not force distinct authorization outcomes into identical responses solely to equalize timing numbers.
 
-## 5. KDF timing và constant-time comparison
+## 5. KDF timing and constant-time comparison
 
-Password KDF được thiết kế để làm cho mỗi lần thử password có chi phí đáng kể. Trong điều kiện cùng thuật toán và cùng tham số, thời gian verify password đúng và sai thường gần nhau vì cả hai đều phải tính KDF. Tuy nhiên:
+Password KDFs are designed to make every password attempt computationally expensive. Under the same algorithm and parameters, verification time for correct vs. wrong passwords is usually similar because both execute the KDF. However:
 
-- Implementation có thể xử lý parsing/format trước khi chạy KDF.
-- Một số API có thể ném exception cho mismatch, nhưng không nên giả định mọi exception path có cùng timing.
-- Hash khác algorithm hoặc cost sẽ có thời gian khác nhau.
-- Password input dài/ngắn có thể ảnh hưởng một phần chi phí.
-- Thành công có thể kích hoạt rehash, MFA, session hoặc audit.
-- Native library, CPU throttling và memory pressure tạo biến thiên.
+- Implementations may parse/validate formats before running the KDF.
+- Some APIs throw exceptions on mismatch, and exception paths should not be assumed to have identical timing.
+- Hashes using different algorithms or costs will take different times.
+- Very long or short password inputs can slightly affect preprocessing cost.
+- A successful match may trigger rehashing, MFA, session creation, or auditing.
+- Native libraries, CPU throttling, and memory pressure introduce variance.
 
-### Dùng API verify của thư viện
+### Using the library's verify API
 
-Ưu tiên API verify của thư viện password hashing được duy trì và đã được đánh giá. API này thường đảm nhận việc parse format, chạy KDF với salt/cost đã lưu và so sánh kết quả theo cách phù hợp.
+Prefer the `verify` API from a maintained, reviewed password hashing library. This API typically handles format parsing, running the KDF with the stored salt/cost, and comparing results appropriately.
 
-Không tự viết:
+Do not write your own:
 
 ```python
-# Không an toàn: tự tạo digest rồi so sánh bằng toán tử chuỗi.
+# Unsafe: computing a digest manually and comparing with a string operator.
 if computed_hash == stored_hash:
     allow_login()
 ```
 
-Thay vào đó, dùng hàm verify chuyên dụng:
+Instead, use the dedicated verification function:
 
 ```python
 from argon2 import PasswordHasher
@@ -157,11 +157,11 @@ def password_matches(candidate: str, stored_verifier: str) -> bool:
         return False
 ```
 
-Đây chỉ là ví dụ tối giản. Production vẫn cần validate format/cost allowlist, giới hạn input bytes, KDF admission control và xử lý lỗi unavailable riêng. Không biến mọi exception thành mismatch.
+This is a minimal example. Production still requires format/cost allowlist validation, input byte limits, KDF admission control, and separate handling for unavailable errors. Never collapse every exception into a mismatch.
 
 ### Constant-time comparison
 
-Nếu ứng dụng tự so sánh hai MAC hoặc digest có độ dài cố định, dùng hàm constant-time compare của thư viện chuẩn thay cho so sánh byte/string thông thường:
+When an application compares two fixed-length MACs or digests directly, use the standard library's constant-time comparison function rather than normal byte/string equality:
 
 ```python
 import hmac
@@ -172,32 +172,32 @@ def compare_fixed_length_mac(expected: bytes, supplied: bytes) -> bool:
     return hmac.compare_digest(expected, supplied)
 ```
 
-compare_digest giúp giảm rò rỉ theo vị trí byte khác nhau khi so sánh dữ liệu phù hợp. Nó **không biến toàn bộ endpoint thành constant-time**, không che thời gian database lookup/KDF/MFA và không thay thế password KDF verify API.
+`compare_digest` reduces byte-position leaks when comparing appropriate values. It **does not make the entire endpoint constant-time**, does not mask database lookup/KDF/MFA timing, and does not replace a password KDF verify API.
 
-Không dùng phép so sánh chuỗi thông thường để tự so digest, không dùng timing test như bằng chứng duy nhất rằng một thư viện có constant-time implementation. Hãy dựa vào API và tài liệu của implementation đã được chọn.
+Do not use standard string comparisons for digests, and do not rely on a timing test as sole proof that a library is constant-time. Rely on the documented API and guarantees of the chosen implementation.
 
-## 6. Dummy KDF cho account không tồn tại
+## 6. Dummy KDF for non-existent accounts
 
-Một biện pháp thường dùng để giảm account enumeration:
+A common mitigation against account enumeration:
 
-1. Nếu account tồn tại, đọc verifier và chạy password KDF verify bình thường.
-2. Nếu account không tồn tại, chạy một phép verify với **dummy verifier** được tạo sẵn bằng profile KDF hiện hành.
-3. Trả cùng response thất bại tổng quát cho cả hai nhánh.
+1. If the account exists, read the verifier and run normal password KDF verification.
+2. If the account does not exist, run verification against a pre-generated **dummy verifier** using the current KDF profile.
+3. Return the same generic failure response for both branches.
 
-Dummy verifier là hash của một secret ngẫu nhiên dùng riêng cho mục đích này. Ứng dụng không cần biết secret đó khi verify; candidate do attacker gửi sẽ hầu như luôn mismatch. Dummy verifier không phải password của một account thật và không được dùng để cấp session.
+A dummy verifier is the hash of a random secret created solely for this purpose. The application does not need to know that secret at verification time; any candidate sent by an attacker will virtually always mismatch. The dummy verifier is not a real account password and must never be used to grant a session.
 
 ```python
 from argon2 import PasswordHasher
 from argon2.exceptions import VerifyMismatchError
 
 hasher = PasswordHasher(
-    memory_cost=65536,  # KiB: ví dụ, phải benchmark
+    memory_cost=65536,  # KiB: example only, must be benchmarked
     time_cost=3,
     parallelism=1,
 )
 
-# Sinh bằng secret ngẫu nhiên trong bước provisioning/startup an toàn.
-# Không dùng chuỗi dễ đoán hoặc password mặc định.
+# Generated from a random secret during secure provisioning/startup.
+# Never use a guessable string or default password.
 DUMMY_SECRET = secrets.token_urlsafe(32)
 DUMMY_VERIFIER = hasher.hash(DUMMY_SECRET)
 
@@ -209,179 +209,179 @@ def run_dummy_verification(candidate: str) -> None:
         pass
 ```
 
-Đây là minh họa cơ chế, không phải triển khai production hoàn chỉnh. Trong hệ thống thật, dummy verifier nên được tạo bằng CSPRNG và quản lý vòng đời rõ ràng; không ghi secret dùng để tạo nó vào log/config công khai. Ứng dụng phải bỏ kết quả match của dummy path và **không bao giờ** coi dummy match là xác thực thành công.
+This illustrates the mechanism, not a complete production deployment. In real systems, the dummy verifier should be generated with a CSPRNG under clear lifecycle management; never write the secret used to generate it to logs or public configs. The application must discard any match result from the dummy path and **never** treat a dummy match as successful authentication.
 
-### Dummy KDF không bảo đảm timing giống hệt
+### Dummy KDF does not guarantee identical timing
 
-Nó chỉ giúp loại bỏ khác biệt lớn kiểu “không account thì không chạy KDF”. Vẫn có thể còn khác biệt do:
+It only eliminates the glaring "no account means no KDF" disparity. Differences can still arise from:
 
-- Database hit/miss, index/cache và connection pool.
-- Verifier legacy dùng bcrypt, PBKDF2 hoặc scrypt với cost khác.
-- Account locked/disabled có thể rẽ nhánh sớm.
-- Pepper/KMS key lookup và cache.
-- Rehash, MFA, risk engine và session store.
-- Request validation, rate limiting và network scheduling.
+- Database hits/misses, index/cache state, and connection pooling.
+- Legacy verifiers using bcrypt, PBKDF2, or scrypt with different costs.
+- Locked/disabled accounts branching early.
+- Pepper/KMS key lookups and caches.
+- Rehashing, MFA, risk engines, and session stores.
+- Request validation, rate limiting, and network scheduling.
 
-Không tuyên bố dummy KDF làm endpoint constant-time tuyệt đối. Cần đo distributions end-to-end và đánh giá khả năng phân biệt trong threat model.
+Never claim a dummy KDF makes an endpoint strictly constant-time. Measure end-to-end distributions and evaluate distinguishability under your threat model.
 
-### Account locked/disabled
+### Locked and disabled accounts
 
-Nếu policy yêu cầu không tiết lộ account đang bị khóa hoặc disabled, không nên return ngay một response khác biệt trước khi chạy KDF trong khi password sai của account bình thường phải chạy KDF. Có thể dùng dummy verifier cho nhánh bị khóa/disabled rồi trả cùng response thất bại tổng quát. Cần kiểm soát KDF concurrency và rate limit vì attacker có thể cố tình nhắm vào các account này để tiêu tốn tài nguyên.
+If policy requires hiding whether an account is locked or disabled, do not return early with a distinct response before the KDF while valid active accounts run the KDF on wrong passwords. You can execute the dummy verifier for the locked/disabled path and return the same generic failure response. Enforce KDF concurrency caps and rate limits, as attackers may deliberately target such accounts to exhaust resources.
 
-Nếu có yêu cầu nghiệp vụ phải thông báo rõ cho người dùng sau khi họ đã chứng minh quyền sở hữu account, hãy thực hiện ở một bước đã xác thực (ví dụ sau password và MFA đúng), không tiết lộ trạng thái qua lần thử password sai.
+If business requirements mandate notifying the user after they prove account ownership, do so at an authenticated step (for example, after valid password and MFA), rather than leaking status during a failed password attempt.
 
-### Chi phí và DoS
+### Cost and DoS
 
-Dummy KDF tiêu tốn CPU/RAM giống KDF thật. Attacker có thể gửi nhiều username ngẫu nhiên để buộc server chạy dummy KDF hàng loạt. Vì vậy phải:
+A dummy KDF consumes CPU and RAM just like a real KDF. An attacker can send thousands of random usernames to force the server to run dummy KDFs at scale. Therefore, you must:
 
-- Rate limit theo nguồn và global capacity.
-- Giới hạn concurrency KDF.
-- Validate kích thước input trước KDF.
-- Dùng bounded queue hoặc reject sớm.
-- Theo dõi tỷ lệ unknown-account requests và dummy KDF utilization.
-- Không giảm cost dummy xuống thấp hơn đáng kể chỉ để tiết kiệm tài nguyên.
+- Rate limit by source and global capacity.
+- Cap KDF concurrency.
+- Validate input size before the KDF.
+- Use a bounded queue or fail fast.
+- Monitor unknown-account request ratios and dummy KDF utilization.
+- Avoid slashing dummy cost drastically just to save resources.
 
-Nếu hệ thống đang quá tải, từ chối có kiểm soát bằng 429/503 theo policy; không bỏ dummy KDF rồi âm thầm mở lại timing leak mà không đánh giá.
+When overloaded, reject cleanly with 429/503 per policy; do not disable the dummy KDF and silently reopen a timing leak without review.
 
-## 7. Heterogeneous hashes: legacy algorithm có thể làm lộ trạng thái
+## 7. Heterogeneous hashes: legacy algorithms can leak state
 
-Trong quá trình migration, database có thể chứa:
+During migration, a database may hold mixed verifier cohorts:
 
-| Account cohort | Verifier | Thời gian tương đối |
+| Account cohort | Verifier | Relative timing |
 | --- | --- | --- |
-| Account mới | Argon2id profile hiện hành | Memory-hard, theo profile mới |
-| Account legacy | bcrypt cost cũ | CPU cost theo bcrypt |
-| Account legacy khác | PBKDF2 iterations cũ | CPU cost theo số vòng |
-| Account migrated | scrypt profile mới | Memory-hard, theo N/r/p |
+| New accounts | Current Argon2id profile | Memory-hard, matches current profile |
+| Legacy accounts | Old bcrypt cost | CPU cost per bcrypt factor |
+| Other legacy accounts | Old PBKDF2 iterations | CPU cost per iteration count |
+| Migrated accounts | Newer scrypt profile | Memory-hard, per N/r/p |
 
-Nếu timing của các nhóm khác nhau đáng kể, attacker có thể suy ra **cohort thuật toán hoặc trạng thái migration**, ngay cả khi không biết password. Đôi khi thông tin này không nhạy cảm; đôi khi nó tiết lộ account cũ, tài khoản đặc quyền hoặc mức bảo vệ khác nhau.
+If cohort timings differ significantly, an attacker can infer the **algorithm cohort or migration status** even without knowing any password. Sometimes this is benign; other times it reveals older accounts, privileged accounts, or weaker protection tiers.
 
-### Giảm khác biệt giữa các cohort
+### Reducing differences across cohorts
 
-- Đặt kế hoạch migration có thời hạn, dùng rehash-on-login sau password verify đúng.
-- Không để verifier legacy yếu bị hỗ trợ vô thời hạn.
-- Với account không tồn tại, dùng dummy verifier theo policy đã chọn.
-- Kiểm thử timing của từng cohort với cùng endpoint/network.
-- Cân nhắc response normalization hoặc minimum-work strategy nếu threat model yêu cầu và capacity cho phép.
-- Không tạo dummy KDF cho mỗi cohort một cách mù quáng; tổng chi phí có thể làm tăng DoS.
+- Establish a time-bound migration plan using rehash-on-login after successful password verification.
+- Do not support weak legacy verifiers indefinitely.
+- For non-existent accounts, run a dummy verifier matching the chosen policy.
+- Test timing for each cohort across the same endpoint and network path.
+- Consider response normalization or a minimum-work strategy if required by the threat model and supported by capacity.
+- Do not blindly run dummy KDFs for every cohort; cumulative cost can amplify DoS risk.
 
-### Không thể chỉ chọn hash chậm nhất cho mọi nhánh
+### You cannot simply pick the slowest hash for every branch
 
-Chạy một KDF rất đắt cho account không tồn tại có thể làm nhánh unknown chậm hơn mọi account thật, tạo một tín hiệu khác và mở rộng DoS. Nếu có nhiều cost profile, phải thiết kế theo dữ liệu thực, đo distributions và tính ngân sách toàn hệ thống.
+Running an extremely expensive KDF for non-existent accounts can make the unknown branch slower than real accounts, creating a new distinguishing signal and widening the DoS surface. When multiple cost profiles coexist, design around real metrics, measure distributions, and budget overall system capacity.
 
-Một hướng dài hạn là giảm số profile được hỗ trợ, chuyển dần về một baseline hiện hành và đặt deadline cho legacy. Khi còn nhiều profile, phải chấp nhận rằng timing equalization có giới hạn và dùng thêm các kiểm soát khác.
+A long-term strategy is reducing the number of supported profiles, converging on one current baseline, and enforcing a legacy retirement deadline. While multiple profiles remain active, accept that timing equalization has limits and layer additional controls.
 
-## 8. Response normalization và minimum response time
+## 8. Response normalization and minimum response time
 
-Ngoài công việc KDF tương đương, có thể chuẩn hóa một số khía cạnh của response:
+Beyond equivalent KDF work, normalize other response dimensions:
 
-- Status code và error code chung cho password mismatch/unknown account.
-- Body không cho biết username có tồn tại hay account bị khóa.
-- Header và redirect nhất quán.
-- Không hiển thị thông tin chi tiết từ database, KMS hoặc verifier parser.
-- Reset request luôn trả thông điệp chung dù email có đăng ký hay không.
+- Shared status code and generic error code for password mismatch and unknown accounts.
+- Response body that never reveals whether a username exists or is locked.
+- Consistent headers and redirects.
+- No internal details from database, KMS, or verifier parsers.
+- Password reset requests always returning a generic message regardless of email registration.
 
-### Có nên sleep để mọi response mất cùng thời gian?
+### Should you sleep so all responses take the same time?
 
-Một số hệ thống đặt thời gian phản hồi tối thiểu, ví dụ chờ tới mốc đã chọn rồi mới trả response. Cách này có hạn chế:
+Some systems enforce a minimum response floor by waiting until a fixed deadline before replying. This approach has drawbacks:
 
-- Attacker có thể gửi nhiều request và làm thread/connection bị giữ lâu.
-- Network jitter và queueing vẫn làm phân bố khác nhau.
-- Nếu thời gian KDF vượt mốc, request vẫn chậm hơn.
-- Mốc cố định có thể bị suy ra và đo tương đối.
-- sleep không thay thế việc chạy đúng KDF hoặc response normalization.
+- Attackers can flood requests and tie up threads/connections longer.
+- Network jitter and queueing still cause distribution differences.
+- If KDF execution exceeds the floor, the request is still slower.
+- A fixed threshold can be inferred and measured relatively.
+- Sleeping is no substitute for proper KDF work or response normalization.
 
-**Không dùng sleep làm control chính.** Ưu tiên cùng cấu trúc response, công việc tương đương ở nhánh cần che giấu, rate limit và test timing. Nếu áp dụng minimum response time, phải benchmark, giới hạn số request đang chờ và đánh giá nguy cơ DoS.
+**Do not use sleep as a primary control.** Prefer consistent response structures, equivalent work on hidden branches, rate limiting, and timing tests. If a minimum response floor is used, benchmark it, cap concurrent waiting requests, and evaluate DoS exposure.
 
-## 9. Password length và timing
+## 9. Password length and timing
 
-KDF nhận password bytes làm input. Độ dài input có thể ảnh hưởng thời gian ở một mức nhất định, đặc biệt với password rất dài hoặc các bước tiền xử lý.
+A KDF accepts password bytes as input. Input length can influence timing to some degree, especially with huge passwords or preprocessing steps.
 
-Một chính sách input an toàn cần:
+A safe input policy should:
 
-- Giới hạn số byte tối đa trước KDF để bảo vệ tài nguyên.
-- Không cắt password để ép vào giới hạn.
-- Không tự trim hoặc thay đổi Unicode normalization.
-- Giữ cùng input semantics giữa đăng ký, login, change và reset.
-- Kiểm thử boundary values và Unicode.
-- Xem xét giới hạn bcrypt 72 byte của nhiều implementation legacy; đó là input behavior, không phải độ dài verifier.
+- Cap maximum bytes before invoking the KDF to protect resources.
+- Never truncate passwords to fit a limit.
+- Never silently trim or alter Unicode normalization.
+- Maintain identical input semantics across registration, login, change, and reset.
+- Test boundary values and Unicode inputs.
+- Account for the 72-byte bcrypt limit in legacy implementations; that is an input behavior, not verifier length.
 
-Nếu request vượt input cap, endpoint có thể từ chối sớm. Cần bảo đảm thông báo không tiết lộ account existence và test hành vi nhất quán giữa known/unknown account. Không cố chạy KDF với chuỗi hàng trăm megabyte chỉ để làm timing bằng nhau.
+If a request exceeds the input cap, the endpoint may reject early. Ensure the error does not disclose account existence and test consistent behavior for known and unknown accounts. Never attempt to run a KDF over hundreds of megabytes just to equalize timing.
 
-## 10. Những loại timing test cần thực hiện
+## 10. Types of timing tests to perform
 
-Không có một bài test duy nhất bao quát tất cả. Có thể chia:
+No single test covers everything. Break them down by layer:
 
-| Loại test | Đo gì? | Mục tiêu |
+| Test type | What it measures | Objective |
 | --- | --- | --- |
-| **Unit/microbenchmark** | Thời gian API verify, compare hoặc parser | Phát hiện nhánh code bất thường trong môi trường kiểm soát |
-| **Integration timing** | Database lookup, KMS và KDF cùng service | Tìm chênh lệch giữa các cohort/nhánh |
-| **Black-box endpoint timing** | Latency từ client đến response | Đánh giá khả năng attacker quan sát từ xa |
-| **Load/concurrency timing** | Latency dưới tải và khi hết KDF slot | Kiểm tra admission control, queue và retry |
-| **Regression timing** | So sánh trước/sau release hoặc policy change | Phát hiện thay đổi timing không mong muốn |
-| **Cross-region/network timing** | Khác biệt qua CDN, proxy hoặc region | Xem kết quả có tồn tại trong môi trường triển khai |
+| **Unit/microbenchmark** | Verify API, compare, or parser timing | Detect abnormal code branches in a controlled setup |
+| **Integration timing** | DB lookup, KMS, and KDF inside the service | Spot disparities across cohorts or branches |
+| **Black-box endpoint timing** | Client-to-response latency | Assess remote distinguishability by an attacker |
+| **Load/concurrency timing** | Latency under load and KDF slot exhaustion | Verify admission control, queues, and retries |
+| **Regression timing** | Before/after release or policy changes | Catch unintended timing shifts |
+| **Cross-region/network timing** | Differences across CDN, proxies, or regions | Confirm findings persist in deployed topologies |
 
-### Unit test không thay black-box test
+### Unit tests cannot replace black-box tests
 
-Một unit test có thể cho thấy API verify đúng/sai có thời gian tương tự trên máy phát triển, nhưng không thấy database cache hit/miss hoặc response khác nhau ở API gateway. Ngược lại, black-box test có thể bị network noise che mất một nhánh code timing-sensitive.
+A unit test may show matching vs. mismatching verify calls take similar time on a developer laptop while missing a DB cache hit/miss or API gateway discrepancy. Conversely, network noise in black-box tests can obscure a subtle timing-sensitive code branch.
 
-Nên dùng nhiều tầng: unit/integration để tìm nguyên nhân, black-box để đánh giá khả năng quan sát thực tế và load test để đánh giá tác động khi có nhiều request.
+Use multiple layers: unit/integration tests to pinpoint root causes, black-box tests to evaluate realistic observability, and load tests to evaluate behavior under traffic pressure.
 
-## 11. Thiết kế phép đo có thể lặp lại
+## 11. Designing repeatable measurements
 
-Một phép đo timing nên có protocol rõ:
+A timing measurement should follow a strict protocol:
 
-1. Dùng môi trường staging cô lập, cấu hình gần production.
-2. Tạo account thử nghiệm và password synthetic; không dùng credential thật.
-3. Xác định hai nhóm chỉ khác yếu tố đang kiểm tra.
-4. Giữ cùng client, region, TLS path, connection reuse và payload size nếu phù hợp.
-5. Warm up ứng dụng, runtime, DB connection pool và cache.
-6. Randomize thứ tự request để tránh nhóm A luôn chạy trước nhóm B.
-7. Thu thập đủ mẫu qua nhiều batch; không kết luận từ một hoặc vài request.
-8. Ghi latency bằng monotonic high-resolution clock.
-9. Phân tích median, p90/p95, spread và effect size; xem cả histogram/distribution.
-10. Lặp lại vào thời điểm và tải khác nhau; lưu phiên bản code/config.
+1. Use an isolated staging environment configured closely to production.
+2. Create synthetic test accounts and synthetic passwords; never use real credentials.
+3. Define two groups differing strictly on the factor under test.
+4. Keep client, region, TLS path, connection reuse, and payload sizes consistent where appropriate.
+5. Warm up the application, runtime, DB connection pools, and caches.
+6. Randomize request order so Group A does not always run before Group B.
+7. Collect sufficient samples across multiple batches; never conclude from one or a few requests.
+8. Record latency with a monotonic high-resolution clock.
+9. Analyze median, p90/p95, spread, and effect size; inspect histograms/distributions.
+10. Repeat at different times and load levels; record code and config versions.
 
-### Các yếu tố cần kiểm soát
+### Variables to control
 
-| Yếu tố | Vì sao ảnh hưởng? | Cách kiểm soát |
+| Factor | Why it matters | How to control |
 | --- | --- | --- |
-| CPU frequency/throttling | KDF CPU-bound có thể chậm hơn | Dùng node/pod ổn định, ghi CPU quota |
-| RAM pressure | Argon2id/scrypt có thể chịu ảnh hưởng allocator/swap | Theo dõi RSS, memory pressure, swap |
-| Database cache | Known/unknown lookup có thể khác | Warm-up và test cache-cold/cache-warm riêng |
-| Connection pool | Request đầu tiên có thể chờ connection | Dùng cùng client và pool ổn định |
-| TLS handshake | Tạo connection mới làm tăng latency | Reuse connection hoặc test handshake riêng |
-| CDN/proxy | Có thể cache/rate limit hoặc thêm queue | Dùng cùng route và ghi nhận headers |
-| GC/runtime | Pause tạo outlier | Thu nhiều batch, không bỏ outlier tùy tiện |
-| Background jobs | Cạnh tranh CPU/RAM/DB | Ghi tải nền và lặp lại nhiều lần |
-| Rate limiter | Có thể làm nhóm request bị delay khác nhau | Dùng test quota được phê duyệt, không tắt control production |
-| Autoscaling | Cold start và pod placement khác nhau | Ghi pod/region version, warm-up trước |
+| CPU frequency/throttling | CPU-bound KDFs can slow down | Use stable nodes/pods, record CPU quotas |
+| RAM pressure | Argon2id/scrypt can suffer from allocator/swap contention | Monitor RSS, memory pressure, and swap |
+| Database cache | Known vs. unknown lookups may differ | Warm up and test cache-cold/cache-warm separately |
+| Connection pool | Initial requests may wait on pool connections | Use consistent client and warmed pools |
+| TLS handshake | Fresh connections add latency | Reuse connections or test handshakes separately |
+| CDN/proxy | May cache, rate limit, or queue requests | Use the same route and log headers |
+| GC/runtime | Pauses create outliers | Collect multiple batches; do not discard outliers arbitrarily |
+| Background jobs | Compete for CPU/RAM/DB | Record background load and repeat runs |
+| Rate limiter | May delay request groups unevenly | Use approved test quotas; do not disable production controls |
+| Autoscaling | Cold starts and pod placement vary | Record pod/region versions and warm up beforehand |
 
-## 12. Thống kê timing: median, percentile và phân bố
+## 12. Timing statistics: median, percentiles, and distributions
 
-Latency là biến ngẫu nhiên. Một lần đo không thể chứng minh hai nhánh bằng thời gian. Cần xem toàn bộ phân bố:
+Latency is a random variable. A single measurement cannot prove two branches take equal time. Examine the full distribution:
 
-- **Median (p50):** trung tâm của mẫu, ít nhạy với outlier hơn mean.
-- **p90/p95/p99:** phần đuôi; hữu ích khi hệ thống có queueing hoặc tải biến thiên.
-- **Spread/IQR:** độ phân tán của dữ liệu.
-- **Effect size:** độ lớn khác biệt giữa hai nhóm so với biến thiên.
-- **Confidence interval:** mức bất định của ước lượng.
+- **Median (p50):** center of the sample, less sensitive to outliers than the mean.
+- **p90/p95/p99:** tail latency; essential when queueing or variable load is present.
+- **Spread/IQR:** dispersion of the measurements.
+- **Effect size:** magnitude of difference between groups relative to variance.
+- **Confidence interval:** uncertainty bounds on the estimate.
 
-Không chỉ so sánh mean. Một nhóm có thể có median gần nhau nhưng p95 khác đáng kể do cache miss hoặc queue.
+Never compare means alone. Two groups can share a close median while diverging sharply at p95 due to cache misses or queueing.
 
-### Cẩn trọng với p-value
+### Be careful with p-values
 
-Kiểm định thống kê có thể phát hiện khác biệt nhỏ khi số mẫu lớn, nhưng **khác biệt có ý nghĩa thống kê chưa chắc có ý nghĩa khai thác bảo mật**. Ngược lại, không tìm thấy ý nghĩa thống kê không chứng minh timing bằng nhau; có thể mẫu quá ít hoặc noise quá lớn.
+Statistical tests can flag tiny differences as "significant" when sample sizes are large, yet **statistically significant does not automatically mean security-exploitable**. Conversely, failing to reach statistical significance does not prove equal timing; sample size may be too small or noise too high.
 
-Khi cần, dùng Mann–Whitney U, permutation test hoặc bootstrap confidence interval để đánh giá phân bố. Xác định trước số mẫu, effect size cần phát hiện và tiêu chí dừng. Tránh chạy kiểm định lặp lại rồi chỉ chọn kết quả có lợi.
+When appropriate, use Mann–Whitney U, permutation tests, or bootstrap confidence intervals to evaluate distributions. Pre-register sample size, minimum effect size of interest, and stopping criteria. Avoid p-hacking by re-running tests until a favorable result appears.
 
-### Không đặt ngưỡng mili giây tùy tiện
+### Do not set arbitrary millisecond thresholds
 
-Không có quy tắc phổ quát kiểu “chênh dưới 5 ms là an toàn”. Một attacker có thể lấy nhiều mẫu, giảm noise hoặc đo trong cùng datacenter. Đánh giá phải dựa trên threat model, khả năng lặp lại, số request khả dụng và độ lớn effect.
+There is no universal rule like "under 5 ms difference is safe." An attacker can collect many samples, reduce noise, or measure from a nearby datacenter. Evaluate findings against the threat model, repeatability, available request budget, and effect size.
 
-## 13. Python: đo latency endpoint theo thứ tự ngẫu nhiên
+## 13. Python: measuring endpoint latency in randomized order
 
-Ví dụ dùng thư viện HTTP client để so sánh **account thử nghiệm tồn tại + password sai** với **username thử nghiệm không tồn tại**. Chỉ chạy trên staging hoặc môi trường được phép; cấu hình rate limit test riêng nhưng vẫn giữ giới hạn an toàn. Không dùng tài khoản hoặc mật khẩu production.
+Example using an HTTP client library to compare **existing test account + wrong password** against **non-existent test username**. Run only against staging or authorized environments; configure dedicated test rate limits while preserving safe bounds. Never use production accounts or passwords.
 
 ```python
 import random
@@ -412,7 +412,7 @@ def send_login(session, username):
     )
     elapsed_ms = (time.perf_counter_ns() - started) / 1_000_000
 
-    # Chỉ giữ response metadata tổng quát; không lưu body/header thô.
+    # Keep only generic response metadata; never store raw bodies or headers.
     try:
         public_code = response.json().get("code")
     except (ValueError, AttributeError):
@@ -437,7 +437,7 @@ def summarize(values):
 
 
 with requests.Session() as session:
-    # Warm-up cả hai nhóm trước khi thu mẫu.
+    # Warm up both groups before collecting samples.
     for _ in range(WARMUP_PER_GROUP):
         send_login(session, KNOWN_TEST_USER)
         send_login(session, UNKNOWN_TEST_USER)
@@ -469,23 +469,23 @@ with requests.Session() as session:
     )
 ```
 
-### Cách đọc kết quả
+### Interpreting the results
 
-- same_public_result kiểm tra status/code tổng quát, không chứng minh toàn bộ response giống nhau.
-- So sánh p50/p95/p99 và phân bố hai nhóm; không kết luận chỉ từ một lần chạy.
-- Chạy nhiều batch, đổi thứ tự, giữ cùng network path và xem outlier.
-- Nếu status/body/header khác nhau, đó có thể là enumeration leak độc lập với timing.
-- Không in username thật, password, verifier, cookie hoặc authorization header vào báo cáo.
+- `same_public_result` checks generic status/code only; it does not prove the entire response is identical.
+- Compare p50/p95/p99 and distributions across both groups; never conclude from a single run.
+- Run multiple batches, vary order, maintain the same network path, and inspect outliers.
+- If status, body, or headers differ, that may be an enumeration leak independent of timing.
+- Never print real usernames, passwords, verifiers, cookies, or authorization headers into reports.
 
-Đo endpoint cần tránh giữ response body hoặc headers thô trong dataset nếu chúng có thể chứa dữ liệu nhạy cảm. Dùng account synthetic và chỉ xuất metadata đã chọn.
+Endpoint measurements should avoid storing raw response bodies or headers in datasets if they could contain sensitive fields. Use synthetic accounts and export only selected metadata.
 
-## 14. Python: kiểm tra response contract
+## 14. Python: verifying the response contract
 
-Timing chỉ là một phần. Response thất bại cho known/unknown account cũng cần được kiểm tra:
+Timing is only part of the picture. Failure responses for known vs. unknown accounts must also be checked:
 
 ```python
 def assert_generic_login_failure(known_result, unknown_result):
-    # Kết quả đã được chuẩn hóa trước khi đưa vào test.
+    # Results are normalized before entering the assertion.
     assert known_result.status_code == unknown_result.status_code
     assert known_result.public_error_code == unknown_result.public_error_code
     assert known_result.redirect_target == unknown_result.redirect_target
@@ -503,264 +503,264 @@ def assert_no_secret_fields(event):
     assert forbidden.isdisjoint(event.keys())
 ```
 
-Đây là pseudocode cho test contract; field cụ thể phụ thuộc API. Không nên so sánh cookie/session header một cách máy móc nếu response success/failure khác nghiệp vụ. Test đúng cặp **thất bại cần che giấu** và xác nhận các khác biệt công khai có chủ đích được tài liệu hóa.
+This is pseudocode for contract testing; exact fields depend on your API. Do not mechanically compare cookies/session headers when success and failure responses differ by business logic. Test the exact **failure pair that must remain indistinguishable** and document any intentional public differences.
 
-## 15. Kiểm thử timing của password reset
+## 15. Timing testing for password reset
 
-Password reset là một điểm account enumeration thường gặp:
+Password reset is a frequent account enumeration vector:
 
 ```text
 POST /password-reset
-  email đã đăng ký     -> lookup -> tạo token -> gửi email -> response
-  email chưa đăng ký   -> lookup -> response ngay
+  registered email     -> lookup -> generate token -> send email -> respond
+  unregistered email   -> lookup -> respond immediately
 ```
 
-Nếu email đã đăng ký khiến API chờ mail provider hoặc tạo token, thời gian có thể khác rõ rệt.
+If a registered email causes the API to wait on a mail provider or token generation, latency can differ dramatically.
 
-### Biện pháp
+### Controls
 
-- Trả thông điệp chung: “Nếu thông tin phù hợp, hướng dẫn khôi phục sẽ được gửi”.
-- Tạo response path có cấu trúc tương tự cho account tồn tại/không tồn tại.
-- Đưa gửi email vào outbox/queue sau khi ghi trạng thái cần thiết; không chờ provider trong request nếu thiết kế cho phép.
-- Giới hạn request theo source và account key; tránh email/SMS flooding.
-- Không log email/token hoặc đưa chúng vào trace baggage.
-- Không để token bị consume bởi GET hoặc email scanner.
-- Test latency known/unknown cùng response contract và cùng network path.
+- Return a generic message: "If the information matches an account, recovery instructions will be sent."
+- Keep response paths structurally similar for existing and non-existing accounts.
+- Offload email delivery to an outbox/queue after writing required state; avoid blocking the HTTP request on the mail provider when architecture permits.
+- Rate limit by source and account key; prevent email/SMS flooding.
+- Never log emails/tokens or put them in trace baggage.
+- Ensure tokens cannot be consumed by GET requests or email link scanners.
+- Test known/unknown latency alongside response contracts over the same network path.
 
-Không được tạo reset token cho account không tồn tại rồi lưu vào một account giả chỉ để cân bằng timing. Nếu dùng dummy work, phải bảo đảm không tạo side effect có thể cấp quyền hoặc gửi thông báo sai.
+Never generate a reset token for a non-existent account and store it in a fake account just to balance timing. Any dummy work must produce zero side effects that could grant access or trigger erroneous notifications.
 
-## 16. Timing của account state và MFA
+## 16. Timing of account states and MFA
 
-Một số trạng thái account nhạy cảm:
+Sensitive account states include:
 
-- Disabled bởi quản trị viên.
-- Locked do risk policy.
-- Chưa đăng ký MFA.
-- Bị yêu cầu password reset.
-- Đang bị điều tra hoặc hạn chế đăng nhập.
+- Disabled by an administrator.
+- Locked by risk policy.
+- MFA not enrolled.
+- Forced password reset required.
+- Under investigation or login-restricted.
 
-Nếu từng trạng thái trả lỗi hoặc timing khác nhau, có thể làm lộ trạng thái nội bộ. Cần xác định trạng thái nào được phép công khai và trạng thái nào phải gộp.
+Returning distinct errors or timings per state can leak internal posture. Decide which states may be surfaced publicly and which must be consolidated.
 
-### Không đồng nhất mọi trạng thái nghiệp vụ
+### Do not homogenize every business state
 
-Một user nhập đúng password có thể nhận MFA challenge; một user nhập sai password nhận failure. Khác biệt đó là cần thiết để thực hiện xác thực đa yếu tố. Nhưng với password sai, không nên tiết lộ account có MFA hay không.
+A user submitting the correct password may receive an MFA challenge; a user submitting a wrong password receives a failure. That distinction is required for multi-factor authentication. However, on a wrong password, never reveal whether the account has MFA enrolled.
 
-Tương tự, account bị disabled có thể cần xử lý khác về audit hoặc recovery, nhưng response công khai có thể vẫn là lỗi đăng nhập chung. Nội bộ cần ghi audit event phân loại an toàn; không buộc public API tiết lộ lý do.
+Similarly, a disabled account may require distinct internal audit or recovery handling, while the public response remains a generic login error. Record categorized internal audit events without forcing the public API to disclose the reason.
 
-## 17. Timing trong algorithm migration và parameter upgrade
+## 17. Timing during algorithm migration and parameter upgrades
 
-Khi database chứa nhiều loại verifier, thời gian verify có thể phản ánh scheme/cost:
+When a database holds multiple verifier types, verification time can reflect the scheme or cost:
 
-- bcrypt cost 10 và cost 14 có thời gian khác nhau.
-- PBKDF2 iterations khác nhau có chi phí CPU khác nhau.
-- Argon2id memory/time/parallelism khác nhau ảnh hưởng latency và RAM.
-- scrypt N/r/p khác nhau ảnh hưởng memory/CPU.
+- bcrypt cost 10 vs. cost 14 takes different time.
+- Different PBKDF2 iteration counts incur different CPU cost.
+- Different Argon2id memory/time/parallelism parameters affect latency and RAM.
+- Different scrypt N/r/p values affect memory and CPU.
 
-Điều này có thể làm lộ trạng thái migration hoặc policy cohort. Nhưng cố chạy một KDF bổ sung cho mọi account có thể làm tăng gấp đôi tải và tạo DoS.
+This can disclose migration state or policy cohort. However, running an extra KDF for every account can double load and create a DoS vector.
 
-### Chiến lược
+### Strategy
 
-1. Inventory scheme/profile ở mức tổng hợp, không xuất full verifier.
-2. Duy trì allowlist read có thời hạn; writer chỉ dùng profile hiện hành.
-3. Rehash-on-login sau verify đúng và CAS update.
-4. Dùng dummy verifier cho unknown account theo policy đã chọn.
-5. Kiểm thử các cohort thực tế và đo effect size.
-6. Đặt deadline reset/recovery cho account dormant nếu cần loại bỏ legacy.
-7. Không tự downgrade verifier mạnh hơn sau rollback.
+1. Inventory schemes/profiles in aggregate without exporting full verifiers.
+2. Maintain a time-bounded read allowlist; writers use only the current profile.
+3. Rehash-on-login after valid verification using a CAS update.
+4. Use a dummy verifier for unknown accounts matching the chosen policy.
+5. Test actual cohorts and measure effect sizes.
+6. Set reset/recovery deadlines for dormant accounts to retire legacy profiles.
+7. Never silently downgrade a stronger verifier after a rollback.
 
-Timing test không quyết định profile nào an toàn; đó là bài toán cryptographic policy và capacity benchmark. Timing chỉ cho biết các profile có tạo ra tín hiệu quan sát được trong endpoint hay không.
+Timing tests do not decide which profile is cryptographically safe; that is a cryptographic policy and capacity benchmarking problem. Timing merely tells you whether profiles produce observable endpoint signals.
 
-## 18. Side-channel khác ngoài thời gian KDF
+## 18. Side-channels beyond KDF timing
 
-Timing test nên quan sát toàn endpoint, nhưng không được bỏ qua các kênh khác:
+Timing tests should observe the entire endpoint without neglecting other channels:
 
-| Kênh | Ví dụ | Cách kiểm tra |
+| Channel | Example | How to check |
 | --- | --- | --- |
-| Response body | “Email không tồn tại” vs “Đã gửi link” | So sánh error code/schema/message |
-| HTTP status | 404 vs 200/202 | Kiểm tra contract giữa known/unknown |
-| Header | Retry-After, redirect, cookie khác nhau | So sánh allowlist header |
-| Connection | Đóng socket hoặc keep-alive khác nhau | Test cùng client/network |
-| Retry behavior | Known account bị delay/lock khác | Đo nhiều lần và xem rate-limit policy |
-| Resource usage | Unknown path bỏ KDF, known path chạy KDF | Metrics và internal span đã lọc |
-| Error detail | Verifier malformed khác password mismatch | Không trả parser detail ra ngoài |
-| Cache behavior | Account lookup hit/miss | Test cache warm/cold riêng |
+| Response body | "Email not found" vs. "Link sent" | Compare error codes, schemas, and messages |
+| HTTP status | 404 vs. 200/202 | Check contract parity between known/unknown |
+| Headers | Different Retry-After, redirects, cookies | Compare allowlisted headers |
+| Connection | Different socket close or keep-alive behavior | Test with identical client/network |
+| Retry behavior | Known account delayed/locked differently | Measure repeated attempts and review rate-limit policy |
+| Resource usage | Unknown skips KDF, known runs KDF | Inspect filtered metrics and internal spans |
+| Error detail | Malformed verifier differs from mismatch | Never expose parser details externally |
+| Cache behavior | Account lookup hit vs. miss | Test cache-warm and cache-cold paths separately |
 
-Một response có thể không rò timing nhưng vẫn lộ account qua status code hoặc body. Test timing phải kết hợp response contract, header review và log/trace redaction.
+A response may leak zero timing information yet still disclose accounts via status codes or bodies. Combine timing tests with response contract checks, header reviews, and log/trace redaction.
 
-## 19. Kiểm thử dưới tải và chống DoS
+## 19. Testing under load and DoS resilience
 
-Timing behavior thay đổi dưới tải. Khi CPU/RAM gần ngưỡng:
+Timing behavior shifts under load. Near CPU/RAM limits:
 
-- Argon2id/scrypt có thể tăng latency do memory pressure.
-- bcrypt/PBKDF2 có thể tăng queue wait do CPU saturation.
-- Unknown-account dummy KDF có thể chiếm capacity.
-- Rate limiter có thể thêm delay khác nhau.
-- Retry storm làm cả hai nhóm request biến động mạnh.
+- Argon2id/scrypt latency can spike due to memory pressure.
+- bcrypt/PBKDF2 queue wait can climb under CPU saturation.
+- Unknown-account dummy KDFs can consume scarce capacity.
+- Rate limiters may introduce asymmetric delays.
+- Retry storms cause sharp fluctuations across both groups.
 
-Load test cần đo:
+Load tests should measure:
 
-- KDF active operations và admission rejects.
-- Queue wait, p50/p95/p99.
-- CPU throttling, RSS, memory pressure.
-- Known/unknown timing distributions.
-- Tỷ lệ 429/503 và retry.
-- DB pool wait, KMS latency và session store errors.
+- Active KDF operations and admission rejections.
+- Queue wait times and p50/p95/p99 latency.
+- CPU throttling, RSS, and memory pressure.
+- Known vs. unknown timing distributions.
+- 429/503 rates and retry volume.
+- DB pool wait, KMS latency, and session store errors.
 
-**Không tắt rate limit hoặc tăng KDF concurrency vô hạn để thu đủ mẫu.** Dùng staging có ngân sách rõ và tải tổng hợp; nếu pool đầy, kiểm tra response behavior khi admission reject. Không để timing test tự tạo outage.
+**Never disable rate limits or raise KDF concurrency unboundedly just to gather samples.** Use staging with explicit budgets and synthetic load; when pools saturate, verify admission rejection behavior. Never let a timing test cause an outage.
 
-## 20. Timing regression trong CI/CD
+## 20. Timing regressions in CI/CD
 
-Timing test trong CI cần phân biệt hai nhóm:
+Timing tests in CI fall into two categories:
 
-- **Deterministic contract tests:** kiểm tra status/body/header/error code, không phụ thuộc timing chính xác.
-- **Performance/security timing tests:** chạy trong runner ổn định hoặc staging, thu mẫu nhiều lần và so sánh distribution với baseline.
+- **Deterministic contract tests:** verify status/body/headers/error codes without depending on exact timing.
+- **Performance/security timing tests:** run on stable runners or staging, collect multiple samples, and compare distributions against baselines.
 
-Không nên fail mọi pull request chỉ vì một lần đo lệch vài mili giây trên shared CI runner. Thay vào đó:
+Do not fail every pull request over a few milliseconds of jitter on a shared CI runner. Instead:
 
-1. Dùng runner hoặc environment có cấu hình tương đương.
-2. Warm-up và lặp nhiều batch.
-3. So sánh với baseline cùng hardware/runtime.
-4. Theo dõi effect size và confidence interval.
-5. Dùng ngưỡng cảnh báo có lý do, không phải con số tùy tiện.
-6. Review thủ công khi có khác biệt lặp lại và có thể khai thác.
-7. Giữ test response contract ở CI thường xuyên; chạy black-box timing suite ở pipeline bảo mật hoặc staging định kỳ.
+1. Use dedicated runners or environments with comparable specs.
+2. Warm up and run multiple batches.
+3. Compare against a baseline on matching hardware/runtime.
+4. Track effect sizes and confidence intervals.
+5. Set justified alert thresholds rather than arbitrary numbers.
+6. Manually review repeatable, potentially exploitable shifts.
+7. Run response contract tests in regular CI; run black-box timing suites in security pipelines or scheduled staging jobs.
 
-Một thay đổi code có thể cải thiện hiệu năng hợp lệ nhưng làm khác biệt known/unknown tăng lên. CI timing regression giúp phát hiện; threat model quyết định mức độ nghiêm trọng.
+A valid code optimization can widen the gap between known and unknown paths. CI timing regressions detect the shift; the threat model determines severity.
 
-## 21. Những sai lầm thường gặp
+## 21. Common pitfalls
 
-| Sai lầm | Hậu quả | Cách khắc phục |
+| Pitfall | Consequence | Fix |
 | --- | --- | --- |
-| Chỉ làm response body giống nhau | Timing vẫn tiết lộ account existence | So sánh cả thời gian và các observable khác |
-| Return ngay khi account không tồn tại | Nhánh unknown nhanh hơn KDF thật | Dummy KDF hoặc chiến lược equalization có đánh giá |
-| Cho rằng dummy KDF tạo constant-time tuyệt đối | Bỏ sót DB/cache/cohort/MFA differences | Đo end-to-end và nêu giới hạn |
-| Dùng phép so sánh thông thường để so digest | Có thể lộ vị trí byte khác nhau | Dùng verify API hoặc constant-time compare |
-| Tự viết password verification | Dễ sai parser, salt, cost và compare | Dùng thư viện chuyên dụng |
-| Sleep cố định để cân bằng | Tăng DoS, noise và queueing | Ưu tiên công việc tương đương và bounded capacity |
-| Dùng hash chậm nhất cho mọi unknown account | Unknown path có thể chậm hơn, tăng DoS | Chọn dummy policy có benchmark và test |
-| Bỏ rate limit khi test | Test tạo hành vi không đại diện và có thể gây outage | Staging, test quota được phê duyệt |
-| Đo một request rồi kết luận | Network noise/outlier gây kết luận sai | Randomized samples, nhiều batch và thống kê |
-| Chỉ so sánh mean | Bỏ qua tail latency và phân bố lệch | Median, percentiles, spread và effect size |
-| Coi không significant là an toàn | Có thể thiếu power hoặc mẫu | Confidence interval và power-aware design |
-| Trộn account cohort | Khác scheme/cost bị hiểu nhầm là account enumeration | Phân tầng theo profile và test riêng |
-| Gộp unavailable thành mismatch | Che lỗi KMS/KDF và làm sai lockout | Phân loại kết quả nội bộ |
-| Đưa password vào trace để debug | Tạo kênh rò rỉ nghiêm trọng | Chỉ ghi enum và timing |
-| Test bằng tài khoản thật | Rủi ro lộ credential và ảnh hưởng người dùng | Synthetic fixtures trong môi trường được phép |
+| Matching only response bodies | Timing still reveals account existence | Compare both timing and all other observables |
+| Returning immediately on unknown account | Unknown branch is faster than real KDF | Use dummy KDF or evaluated equalization strategy |
+| Assuming dummy KDF gives absolute constant time | Misses DB/cache/cohort/MFA differences | Measure end-to-end and state limitations |
+| Using ordinary equality to compare digests | May leak differing byte position | Use verify API or constant-time compare |
+| Hand-rolling password verification | Prone to parser, salt, cost, and compare bugs | Use a dedicated library |
+| Fixed sleep for equalization | Amplifies DoS, noise, and queueing | Prefer equivalent work and bounded capacity |
+| Using the slowest hash for all unknown accounts | Unknown path can become slower, increasing DoS | Benchmark and test dummy policy choice |
+| Disabling rate limits while testing | Produces unrepresentative behavior and outage risk | Use staging with approved test quotas |
+| Concluding from a single request | Network noise/outliers cause false conclusions | Use randomized samples, multiple batches, and statistics |
+| Comparing means only | Misses tail latency and skewed distributions | Inspect median, percentiles, spread, and effect size |
+| Treating non-significant as safe | May simply lack statistical power or samples | Use confidence intervals and power-aware design |
+| Mixing account cohorts | Scheme/cost differences mistaken for enumeration | Stratify by profile and test separately |
+| Treating unavailable as mismatch | Masks KMS/KDF errors and corrupts lockouts | Classify outcomes separately internally |
+| Logging passwords in traces for debugging | Creates severe secret leakage | Record only enums and timings |
+| Testing with real accounts | Risks credential exposure and user impact | Use synthetic fixtures in authorized environments |
 
-## 22. Ma trận kiểm thử Test timing
+## 22. Timing test matrix
 
-| Ca kiểm thử | So sánh | Kỳ vọng |
+| Test case | Comparison | Expected behavior |
 | --- | --- | --- |
-| Account tồn tại, password sai vs account không tồn tại | Latency và response contract | Không có khác biệt dễ khai thác; cùng error contract |
-| Account locked vs unknown | Timing/status/body/header | Không tiết lộ trạng thái lock nếu policy yêu cầu che giấu |
-| Account disabled vs unknown | Timing và response | Không lộ account state |
-| Reset email tồn tại vs không tồn tại | Latency và body/status | Thông điệp chung, timing được đánh giá |
-| MFA enrolled vs not enrolled, password sai | Timing/response | Không lộ MFA enrollment trước khi password đúng |
-| Password đúng vs sai | Flow nghiệp vụ | Success/MFA có thể khác; không có bypass hoặc compare leak |
-| Verifier Argon2id profile cũ vs mới | Timing cohort | Khác biệt được biết, có kế hoạch migration |
-| bcrypt cost khác nhau | Latency và CPU | Profile đúng; không có downgrade/fallback |
-| PBKDF2 iterations khác nhau | Latency và CPU | Profile đúng, cohort được theo dõi |
-| scrypt N/r/p khác nhau | Latency và RSS | Không vượt capacity hoặc gây OOM |
-| Verifier malformed | Response và timing | Không leak parser detail; không fail-open |
-| Pepper/KMS unavailable | Response/error class | Unavailable, không giả thành mismatch hoặc bỏ pepper |
-| Dummy verifier path | Known wrong vs unknown | Giảm chênh lệch fast-path; không cấp quyền từ dummy match |
-| Password input ngắn/dài trong giới hạn | Timing và semantics | Không cắt/normalize; giới hạn nhất quán |
-| Input vượt byte cap | Known vs unknown | Reject an toàn, không tiết lộ account |
-| Rate limit đạt ngưỡng | 429, Retry-After, latency | Có quota rõ, không account enumeration |
-| KDF capacity đầy | 503/queue behavior | Reject có kiểm soát, không downgrade |
-| Rehash sau login | p50/p95/p99 | Không làm lộ cohort ngoài threat model; CAS đúng |
-| Cache warm vs cold | Endpoint timing | Khác biệt được hiểu và kiểm soát |
-| Load đồng thời | KDF active, RSS, queue, p99 | Không OOM hoặc retry storm |
-| Regression sau release | Distribution so baseline | Phát hiện chênh lệch lặp lại |
-| Log/trace/metrics | Secret scanning trên dữ liệu giả | Không có password, verifier, pepper hoặc token |
+| Existing account, wrong password vs. unknown account | Latency and response contract | No easily exploitable difference; identical error contract |
+| Locked account vs. unknown | Timing/status/body/headers | Lock state hidden if required by policy |
+| Disabled account vs. unknown | Timing and response | Account state not disclosed |
+| Existing vs. non-existent reset email | Latency and body/status | Generic message; timing evaluated |
+| MFA enrolled vs. not enrolled, wrong password | Timing/response | MFA enrollment hidden prior to valid password |
+| Correct vs. wrong password | Business flow | Success/MFA may differ; no bypass or comparison leak |
+| Old vs. new Argon2id verifier profile | Cohort timing | Difference understood with active migration plan |
+| Different bcrypt costs | Latency and CPU | Expected profile; no downgrade/fallback |
+| Different PBKDF2 iterations | Latency and CPU | Expected profile; cohorts tracked |
+| Different scrypt N/r/p | Latency and RSS | Stays within capacity without OOM |
+| Malformed verifier | Response and timing | No parser detail leak; no fail-open |
+| Pepper/KMS unavailable | Response/error class | Classified unavailable; never treated as mismatch or pepperless |
+| Dummy verifier path | Known wrong vs. unknown | Reduces fast-path gap; dummy match never grants access |
+| Short/long passwords within limit | Timing and semantics | No truncation/normalization; consistent bounds |
+| Input exceeding byte cap | Known vs. unknown | Safe rejection without disclosing account |
+| Rate limit reached | 429, Retry-After, latency | Clear quota without account enumeration |
+| KDF capacity saturated | 503/queue behavior | Controlled rejection without downgrade |
+| Rehash after login | p50/p95/p99 | Does not leak cohort outside threat model; safe CAS |
+| Warm vs. cold cache | Endpoint timing | Difference understood and controlled |
+| Concurrent load | Active KDFs, RSS, queue, p99 | No OOM or retry storm |
+| Post-release regression | Distribution vs. baseline | Detects repeatable divergence |
+| Logs/traces/metrics | Secret scanning on synthetic data | Zero passwords, verifiers, peppers, or tokens |
 
-## 23. Tình huống tự đánh giá
+## 23. Self-assessment scenarios
 
-### Tình huống A — Username không tồn tại nhanh hơn
+### Scenario A — Non-existent username is faster
 
-API trả 401 trong 5 ms cho username không tồn tại và 180 ms cho username có thật nhưng password sai.
+The API returns 401 in 5 ms for a non-existent username and 180 ms for a real username with a wrong password.
 
-**Câu hỏi:** Có thể khai thác gì?
+**Question:** What can be exploited?
 
-**Gợi ý trả lời:** Account enumeration. Attacker có thể phân loại username/email hợp lệ bằng timing. Cần generic response, dummy KDF hoặc công việc tương đương có kiểm soát, rate limiting và test distributions.
+**Suggested answer:** Account enumeration. An attacker can classify valid usernames/emails via timing. Add a generic response, dummy KDF or controlled equivalent work, rate limiting, and distribution testing.
 
-### Tình huống B — Dummy KDF gây OOM
+### Scenario B — Dummy KDF causes OOM
 
-Nhóm thêm Argon2id dummy verifier cho mọi username không tồn tại. Bot gửi hàng nghìn username ngẫu nhiên làm server hết RAM.
+The team adds an Argon2id dummy verifier for every non-existent username. Bots send thousands of random usernames, exhausting server RAM.
 
-**Câu hỏi:** Biện pháp nào cần đi kèm?
+**Question:** What accompanying controls are needed?
 
-**Gợi ý trả lời:** Rate limit, global/per-pod KDF concurrency cap, bounded queue, request-size limit, monitoring và reject sớm. Không hạ cost dummy tùy tiện.
+**Suggested answer:** Rate limiting, global/per-pod KDF concurrency caps, bounded queues, request-size limits, monitoring, and early rejection. Do not arbitrarily lower dummy cost.
 
-### Tình huống C — Legacy bcrypt và Argon2id
+### Scenario C — Legacy bcrypt and Argon2id
 
-Account mới dùng Argon2id 64 MiB; account cũ dùng bcrypt. Timing khác nhau rõ dù response body giống nhau.
+New accounts use 64 MiB Argon2id; old accounts use bcrypt. Timing differs clearly despite identical response bodies.
 
-**Câu hỏi:** Dummy verifier cho unknown account đã giải quyết hết chưa?
+**Question:** Does a dummy verifier for unknown accounts solve everything?
 
-**Gợi ý trả lời:** Chưa. Nó giảm fast-path unknown nhưng không che cohort legacy. Cần đo theo scheme/cost, migration có thời hạn, rehash-on-login và đánh giá threat model.
+**Suggested answer:** No. It closes the unknown fast-path gap but does not mask legacy cohorts. Measure per scheme/cost, enforce a time-bound migration, rehash on login, and assess under the threat model.
 
-### Tình huống D — compare_digest được dùng sai phạm vi
+### Scenario D — compare_digest used at the wrong scope
 
-Nhóm dùng hmac.compare_digest cho digest nhưng kết luận endpoint đã constant-time.
+A team uses `hmac.compare_digest` for digests and concludes the endpoint is constant-time.
 
-**Câu hỏi:** Kết luận thiếu gì?
+**Question:** What is missing from that conclusion?
 
-**Gợi ý trả lời:** Constant-time compare chỉ áp dụng cho phép so sánh dữ liệu phù hợp; endpoint còn DB lookup, parser, KDF, KMS, MFA và response branching. Cần test end-to-end và dùng password verify API.
+**Suggested answer:** Constant-time comparison only covers comparing suitable values; the endpoint still includes DB lookup, parsing, KDF, KMS, MFA, and response branching. Perform end-to-end testing and use the password verify API.
 
-### Tình huống E — Fixed sleep
+### Scenario E — Fixed sleep
 
-Một endpoint sleep 200 ms cho mọi response thất bại. Trong tải cao, worker bị giữ và server quá tải.
+An endpoint sleeps 200 ms on every failed response. Under heavy load, workers stay blocked and the server saturates.
 
-**Câu hỏi:** Vì sao đây là control yếu?
+**Question:** Why is this a weak control?
 
-**Gợi ý trả lời:** Sleep không làm KDF path tương đương, network jitter vẫn còn và giữ connection/thread tạo DoS. Ưu tiên equal-work, bounded capacity và response normalization.
+**Suggested answer:** Sleeping does not equalize KDF paths, network jitter persists, and holding connections/threads enables DoS. Prefer equal work, bounded capacity, and response normalization.
 
-### Tình huống F — Test chỉ có 10 mẫu
+### Scenario F — Test with only 10 samples
 
-Nhóm đo 10 request mỗi loại, thấy median gần nhau và kết luận an toàn.
+A team measures 10 requests per group, sees similar medians, and declares the endpoint safe.
 
-**Câu hỏi:** Thiếu gì?
+**Question:** What is lacking?
 
-**Gợi ý trả lời:** Mẫu quá ít để đánh giá distribution/tail và effect size. Cần warm-up, randomize, nhiều batch, cùng network path, confidence interval và kiểm thử dưới tải đại diện.
+**Suggested answer:** Sample size is too small to assess distribution/tails and effect size. Use warm-ups, randomization, multiple batches, consistent network paths, confidence intervals, and representative load testing.
 
-### Tình huống G — Reset API trả thông điệp chung
+### Scenario G — Reset API returns generic message
 
-Body giống nhau nhưng email tồn tại chờ mail provider 300 ms, email không tồn tại trả trong 3 ms.
+Bodies are identical, yet registered emails wait 300 ms for the mail provider while unregistered emails return in 3 ms.
 
-**Câu hỏi:** Cần thay đổi gì?
+**Question:** What needs to change?
 
-**Gợi ý trả lời:** Không chờ gửi email trong request; dùng outbox/queue, giữ response contract và kiểm thử latency known/unknown. Không tạo side effect cho account giả chỉ để cân bằng.
+**Suggested answer:** Avoid blocking the request on mail delivery; use an outbox/queue, preserve the response contract, and test known/unknown latency. Never create side effects for fake accounts solely to equalize timing.
 
-### Tình huống H — KMS lỗi bị ghi là password sai
+### Scenario H — KMS error recorded as wrong password
 
-Pepper KMS timeout khiến endpoint trả cùng 401 với password mismatch và tăng failed-login counter.
+A pepper KMS timeout makes the endpoint return the same 401 as a password mismatch and increments the failed-login counter.
 
-**Câu hỏi:** Vấn đề là gì?
+**Question:** What is the issue?
 
-**Gợi ý trả lời:** Không thể kết luận password sai nếu KDF không chạy đúng. Nội bộ phải phân loại unavailable, không lockout account sai lý do; response công khai có thể dùng lỗi dịch vụ chung theo contract.
+**Suggested answer:** You cannot conclude a password is wrong if the KDF could not run properly. Classify dependency unavailability internally and avoid wrongful lockouts; public responses can return a generic service error per contract.
 
-## 24. Checklist triển khai timing test
+## 24. Timing test implementation checklist
 
-1. **Threat model:** xác định attacker, observable, asset và tác động của account/state enumeration.
-2. **Chọn cặp so sánh:** chỉ thay một yếu tố mỗi lần, ví dụ known-wrong và unknown.
-3. **Synthetic fixtures:** không dùng account/password production.
-4. **Response contract:** status, body, redirect và header không tiết lộ trạng thái ngoài policy.
-5. **Verify API:** dùng thư viện KDF chuyên dụng, không tự so hash bằng phép so sánh chuỗi.
-6. **Constant-time compare:** dùng API constant-time cho MAC/digest fixed-length khi cần.
-7. **Dummy KDF:** đánh giá cho unknown account, profile được benchmark và kết quả dummy không thể cấp session.
-8. **Heterogeneous cohort:** đo bcrypt/PBKDF2/scrypt/Argon2id theo profile, có kế hoạch loại bỏ legacy.
-9. **Input policy:** giới hạn bytes, Unicode và bcrypt legacy semantics; không truncate.
-10. **Measurement design:** warm-up, randomize, monotonic clock và nhiều batch.
-11. **Statistics:** median, p95/p99, spread, effect size và confidence interval; không chỉ mean/p-value.
-12. **Network realism:** cùng region/proxy/TLS path; test cache warm/cold và tải nền riêng.
-13. **Rate limiting:** giữ control, dùng staging quota có phê duyệt; không tạo DoS.
-14. **KDF admission:** bounded concurrency, queue hữu hạn và resource budget.
-15. **Reset/MFA/state:** kiểm tra enumeration qua reset, lock, disabled và MFA enrollment.
-16. **Failure taxonomy:** mismatch khác malformed, KMS unavailable, rate-limited và capacity error.
-17. **Regression:** so distribution với baseline sau release/policy change.
-18. **Observability:** không ghi password, verifier, pepper, token hoặc PII vào log/trace.
-19. **Tài liệu hóa:** lưu environment, version, profile, số mẫu và giới hạn kết luận.
-20. **Remediation:** ưu tiên sửa nguyên nhân nhánh nhanh/chậm; retest sau khi sửa.
+1. **Threat model:** identify attacker, observables, assets, and impact of account/state enumeration.
+2. **Comparison pairs:** vary one factor at a time, e.g., known-wrong vs. unknown.
+3. **Synthetic fixtures:** never use production accounts or passwords.
+4. **Response contract:** status, body, redirects, and headers do not leak state outside policy.
+5. **Verify API:** use dedicated KDF libraries rather than string comparisons on hashes.
+6. **Constant-time compare:** use constant-time APIs for fixed-length MACs/digests when needed.
+7. **Dummy KDF:** evaluate for unknown accounts, benchmark the profile, and ensure dummy results never grant sessions.
+8. **Heterogeneous cohorts:** measure bcrypt/PBKDF2/scrypt/Argon2id per profile and schedule legacy retirement.
+9. **Input policy:** cap bytes, handle Unicode and legacy bcrypt semantics consistently; never truncate.
+10. **Measurement design:** warm-up, randomization, monotonic clocks, and multiple batches.
+11. **Statistics:** median, p95/p99, spread, effect size, and confidence intervals; never mean or p-value alone.
+12. **Network realism:** same region/proxy/TLS path; test cache warm/cold and background load separately.
+13. **Rate limiting:** keep controls active, use approved staging quotas; never cause DoS.
+14. **KDF admission:** bounded concurrency, finite queues, and resource budgets.
+15. **Reset/MFA/state:** check enumeration across reset, lock, disabled, and MFA enrollment paths.
+16. **Failure taxonomy:** separate mismatch from malformed, KMS unavailable, rate-limited, and capacity errors.
+17. **Regression:** compare distributions to baselines after releases or policy changes.
+18. **Observability:** never write passwords, verifiers, peppers, tokens, or PII to logs/traces.
+19. **Documentation:** record environment, versions, profiles, sample sizes, and conclusion limits.
+20. **Remediation:** fix fast/slow branch root causes first; retest after fixes.
 
-**Test timing là kiểm thử một kênh quan sát, không phải cuộc thi làm mọi request có cùng số mili giây.** Với password hashing, hãy tập trung vào account enumeration, nhánh verify, profile KDF legacy, reset và trạng thái xác thực; dùng thư viện verify đúng, dummy work có kiểm soát, response contract nhất quán và đo nhiều mẫu theo phương pháp thống kê. Kết hợp rate limiting, KDF admission control, migration có thời hạn và telemetry không chứa bí mật sẽ giảm khả năng attacker suy ra thông tin từ thời gian mà vẫn giữ được khả năng vận hành của hệ thống.
+**Timing testing is testing an observation channel, not a contest to make every request take the exact same number of milliseconds.** For password hashing, focus on account enumeration, verification branches, legacy KDF profiles, password resets, and auth states; use proper verification libraries, controlled dummy work, consistent response contracts, and multi-sample statistical measurement. Combining rate limiting, KDF admission control, time-bound migrations, and secret-free telemetry reduces what an attacker can infer from timing while keeping the system operable.

@@ -1,50 +1,50 @@
-# NDR và behavior analytics: phát hiện và phản ứng với bất thường trên mạng
+# NDR and Behavior Analytics: Detecting and Responding to Network Anomalies
 
-Một máy chủ ứng dụng trước đây chủ yếu gọi database và dịch vụ giám sát. Trong một đêm, máy bắt đầu kết nối định kỳ tới một địa chỉ chưa từng liên hệ, đồng thời truyền nhiều dữ liệu ra ngoài hơn mức thông thường. Firewall có thể vẫn cho phép TCP `443`, và IDS dựa trên chữ ký có thể chưa nhận diện được mẫu tấn công nào. Làm thế nào để nhận ra **hành vi đã thay đổi**, xác minh có dấu hiệu xâm nhập hay không, rồi phản ứng mà không vô tình làm gián đoạn dịch vụ hợp lệ?
+An application server previously contacted only its database and monitoring service. Overnight, it begins making periodic connections to an unseen external address while transmitting far more outbound data than usual. The firewall may still permit TCP `443`, and a signature-based IDS may find no known exploit pattern. How do you spot that **behavior changed**, verify whether an intrusion occurred, and respond without breaking legitimate services?
 
-Đó là một trong những bài toán của **Network Detection and Response (NDR)** kết hợp **behavior analytics** (phân tích hành vi). NDR thu thập và tương quan tín hiệu mạng để phát hiện hoạt động đáng ngờ, hỗ trợ điều tra và điều phối phản ứng. Phân tích hành vi xây dựng bối cảnh về những gì bình thường đối với một tài sản, nhóm tài sản hoặc luồng nghiệp vụ, rồi tìm sự khác biệt có ý nghĩa. **Bất thường không tự động đồng nghĩa với tấn công**: bản cập nhật phần mềm, backup, kiểm thử tải hoặc thay đổi định tuyến cũng có thể làm lưu lượng thay đổi mạnh.
+That is the domain of **Network Detection and Response (NDR)** combined with **behavior analytics**. NDR gathers and correlates network signals to spot suspicious activity, aid investigations, and coordinate responses. Behavior analytics builds context around what is normal for an asset, peer group, or business flow, then flags meaningful deviations. **Anomalous does not automatically mean malicious**: software updates, backups, load tests, or routing shifts can also alter traffic dramatically.
 
-Trong phạm vi module **SECURITY_NETWORK_SECURITY**, NDR giúp kết nối các lớp phòng vệ gồm VLAN/phân đoạn, firewall, VPN, IDS/IPS, DNS security, mạng không dây và cloud. Nó trả lời những câu hỏi mà một rule cho phép/chặn đơn lẻ không đủ giải đáp: *workload nào đang liên hệ ai, có thay đổi theo thời gian không, có dấu hiệu di chuyển ngang hoặc rò rỉ dữ liệu không, và nên xác minh hay chặn tại đâu?*
+Within the **SECURITY_NETWORK_SECURITY** module, NDR bridges defensive layers spanning VLANs/segmentation, firewalls, VPNs, IDS/IPS, DNS security, wireless networks, and cloud. It answers questions single allow/deny firewall rules cannot: *which workload talks to whom, has it changed over time, are there signs of lateral movement or data exfiltration, and where should we verify or block?*
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt NDR với IDS, IPS, EDR, SIEM, UEBA và kiểm soát mạng truyền thống.
-- Mô tả nguồn telemetry và giới hạn của packet capture, flow record, DNS, TLS metadata, cloud flow logs.
-- Xây dựng baseline, nhận diện bất thường bằng luật, thống kê hoặc mô hình học máy mà không đánh đồng điểm bất thường với mức độ nguy hiểm.
-- Điều tra các giả thuyết như beaconing, lateral movement, truy vấn DNS khác thường hoặc truyền dữ liệu ra ngoài.
-- Thiết kế pipeline thu thập → phân tích → cảnh báo → triage → phản ứng có kiểm soát.
-- Đánh giá false positive, độ bao phủ sensor, chất lượng dữ liệu, quyền riêng tư và hiệu quả của quy trình phản ứng.
+- Distinguish NDR from IDS, IPS, EDR, SIEM, UEBA, and traditional network controls.
+- Describe telemetry sources and limits across packet capture, flow records, DNS, TLS metadata, and cloud flow logs.
+- Build baselines and flag anomalies using rules, statistics, or machine learning without equating anomaly scores with threat severity.
+- Investigate hypotheses like beaconing, lateral movement, unusual DNS queries, or anomalous outbound transfers.
+- Design a controlled pipeline: collection → analysis → alerting → triage → response.
+- Assess false positives, sensor coverage, data quality, privacy, and response effectiveness.
 
-## 1. NDR là gì và khác IDS/IPS ở điểm nào?
+## 1. What Is NDR and How Does It Differ from IDS/IPS?
 
-**NDR** là nhóm năng lực phát hiện, điều tra và hỗ trợ phản ứng với các dấu hiệu đe dọa dựa trên **quan sát mạng**. Nó có thể sử dụng packet, flow, metadata giao thức, threat intelligence, thống kê hành vi, mối quan hệ giữa tài sản và tích hợp từ hệ thống bảo mật khác.
+**NDR** encompasses capabilities for detecting, investigating, and assisting responses to threat indicators based on **network observation**. It can leverage packets, flows, protocol metadata, threat intelligence, behavioral statistics, asset relationship graphs, and integrations with other security controls.
 
-Tên gọi NDR **không phải một tiêu chuẩn kỹ thuật quy định mọi sản phẩm phải hoạt động giống nhau**. Một triển khai NDR có thể dùng sensor thụ động, network telemetry do cloud cung cấp, thuật toán phân tích, hoặc phối hợp nhiều công cụ. Phản ứng có thể chỉ là cảnh báo và cung cấp bằng chứng, hoặc gửi yêu cầu cô lập/chặn tới firewall, NAC, EDR hay nền tảng điều phối nếu được tích hợp và cấp quyền.
+The label NDR **is not a rigid technical standard forcing all products to work identically**. An NDR deployment may rely on passive sensors, cloud-native telemetry, analytics engines, or multiple tools combined. Responses may stay within alerting/evidence gathering or push isolation/blocking commands to firewalls, NAC, EDR, or orchestrators where integrated and authorized.
 
-### 1.1. So sánh các thành phần
+### 1.1. Comparing Components
 
-| Thành phần | Nguồn quan sát chính | Chức năng tiêu biểu | Điều không nên mặc định |
+| Component | Primary Observation Source | Typical Function | What Never to Assume |
 |---|---|---|---|
-| **NIDS** (Network IDS) | Packet/metadata tại điểm cảm biến | Nhận diện dấu hiệu đáng ngờ, thường theo chữ ký và quy tắc giao thức | Một alert không chứng minh xâm nhập thành công. |
-| **NIPS** (Network IPS) | Lưu lượng đi **qua** điểm cưỡng chế inline | Có thể chủ động drop/reset theo chính sách | Không chặn được traffic không đi qua IPS. |
-| **NDR** | Flow, packet, metadata và hành vi theo thời gian | Phát hiện, tương quan, triage, truy vết và hỗ trợ phản ứng | Không nhất thiết triển khai inline hay tự động chặn. |
-| **EDR** | Endpoint: process, file, user, network connection | Điều tra và ứng phó tại thiết bị đầu cuối | Không phải mọi tài sản đều cài được agent (IoT, thiết bị mạng). |
-| **SIEM** | Log/sự kiện đa nguồn | Tập trung sự kiện, tìm kiếm, tương quan, quản lý alert | Không tự có khả năng quan sát mạng nếu chưa thu telemetry. |
-| **UEBA** | Hành vi user/entity qua log và các nguồn khác | Baseline, phát hiện thay đổi ở tài khoản và thực thể | Không phải chỉ tập trung vào packet. |
-| **Firewall/WAF** | Gói tin/flow hoặc request HTTP theo vị trí | Thực thi allow/deny, lọc lưu lượng | Rule allow không chứng minh traffic an toàn. |
-| **SOAR** | Cảnh báo, playbook và tích hợp điều khiển | Điều phối triage và thao tác phản ứng | Tự động hóa không thay cho chính sách phê duyệt và kiểm chứng. |
+| **NIDS** (Network IDS) | Packets/metadata at sensor point | Flags suspicious indicators, typically via signatures & protocol rules | One alert does not prove successful intrusion. |
+| **NIPS** (Network IPS) | Traffic passing **through** inline enforcement | Actively drops/resets per policy | Cannot block traffic that bypasses the IPS. |
+| **NDR** | Flows, packets, metadata, and behavior over time | Detects, correlates, triages, traces, and supports responses | Not necessarily deployed inline or auto-blocking. |
+| **EDR** | Endpoint: processes, files, users, sockets | Endpoint investigation and containment | Not all assets support agents (IoT, network gear). |
+| **SIEM** | Multi-source logs/events | Centralizes, searches, correlates, manages alerts | Lacks network visibility unless telemetry is ingested. |
+| **UEBA** | User/entity behavior across logs and feeds | Baselines and spots account/entity shifts | Not focused exclusively on network packets. |
+| **Firewall/WAF** | Packets/flows or HTTP requests at boundary | Enforces allow/deny and traffic filtering | Allow rules do not prove traffic is safe. |
+| **SOAR** | Alerts, playbooks, control integrations | Orchestrates triage and response actions | Automation never replaces approval and verification policies. |
 
-Một hệ thống thực tế có thể dùng cùng telemetry cho NIDS, NDR và SIEM. Sự khác nhau nằm ở **mục tiêu, phương pháp phân tích và quy trình phản ứng**, không phải một ranh giới tuyệt đối giữa sản phẩm.
+Real deployments often feed the same telemetry into NIDS, NDR, and SIEM. Differences lie in **goals, analytical techniques, and response workflows**, not rigid product boundaries.
 
-### 1.2. Tình huống NDR bổ sung IDS dựa trên chữ ký
+### 1.2. When NDR Complements Signature-Based IDS
 
-Giả sử API server vốn chỉ kết nối `db.internal:5432` và `metrics.internal:443`, nay bắt đầu liên hệ định kỳ một endpoint bên ngoài trên TCP `443`. Rule firewall vẫn cho phép; gói TLS có thể được mã hóa nên signature IDS không thấy nội dung ứng dụng. NDR có thể nhận ra **đích mới, tính chu kỳ, lượng byte khác thường, tương quan với thay đổi hệ thống** và tạo một hypothesis để điều tra.
+Suppose an API server normally calls only `db.internal:5432` and `metrics.internal:443`, then starts contacting an external endpoint periodically on TCP `443`. Firewall rules allow it, and TLS encrypts payloads away from IDS signatures. NDR spots the **new destination, periodicity, odd byte volume, and correlation with system changes**, raising an investigative hypothesis.
 
-Điều này không có nghĩa một kết nối mới chắc chắn là **command-and-control (C2)**. Trước khi kết luận, cần kiểm tra deployment mới, nhà cung cấp dịch vụ, job backup, process trên host, danh tính workload và các sự kiện khác.
+This does not prove the new link is **command-and-control (C2)**. Check recent deployments, service vendors, backup jobs, host processes, workload identity, and surrounding events first.
 
-## 2. NDR quan sát mạng từ đâu?
+## 2. Where Does NDR Observe the Network?
 
-Khả năng phát hiện phụ thuộc vào **điểm đặt sensor** và **chất lượng dữ liệu**. Một cảm biến không thể suy luận chắc chắn về packet mà nó chưa từng quan sát.
+Detection depends on **sensor placement** and **data quality**. A sensor cannot make reliable claims about packets it never observed.
 
 ```text
                       Internet / SaaS
@@ -61,32 +61,32 @@ Khả năng phát hiện phụ thuộc vào **điểm đặt sensor** và **ch�
                               \
                              Cloud VPC
 
-Nguồn quan sát có thể kết hợp:
-  - TAP/SPAN hoặc sensor tại uplink, core, DMZ
-  - NetFlow/IPFIX/sFlow và log firewall
-  - DNS resolver, proxy/WAF, VPN, DHCP, NAC
-  - VPC/cloud flow logs hoặc packet mirroring
-  - EDR/identity/CMDB để xác định tài sản và ngữ cảnh
+Observable sources to combine:
+  - TAP/SPAN or sensors at uplinks, core, DMZ
+  - NetFlow/IPFIX/sFlow and firewall logs
+  - DNS resolvers, proxies/WAF, VPN, DHCP, NAC
+  - VPC/cloud flow logs or packet mirroring
+  - EDR/identity/CMDB for asset attribution and context
 ```
 
-### 2.1. Packet capture (PCAP) và phân tích giao thức
+### 2.1. Packet Capture (PCAP) and Protocol Analysis
 
-**Full packet capture** có thể cung cấp Ethernet/IP/TCP/UDP headers, thứ tự packet, một phần nội dung giao thức không mã hóa và bằng chứng kỹ thuật để xác minh sự kiện. Sensor như Zeek hoặc Suricata có thể trích xuất thông tin giao thức và tạo log hoặc cảnh báo tùy khả năng triển khai.
+**Full packet capture** supplies Ethernet/IP/TCP/UDP headers, packet ordering, unencrypted protocol fields, and forensic verification evidence. Sensors like Zeek or Suricata extract protocol metadata and generate logs or alerts per configuration.
 
-Điểm mạnh: điều tra chi tiết handshake, DNS không mã hóa, lỗi giao thức và tương quan packet theo thời gian.
+Strengths: deep inspection of handshakes, plain DNS, protocol errors, and sub-second packet timing.
 
-Hạn chế:
+Limitations:
 
-- Dữ liệu rất lớn ở liên kết tốc độ cao; mất packet khi mirror/capture quá tải.
-- TLS 1.3, QUIC, DNS-over-HTTPS và các giao thức mã hóa che phần lớn payload ứng dụng.
-- NIC offload, packet truncation, asymmetric routing và vị trí capture có thể làm một flow bị thiếu một chiều.
-- PCAP chứa dữ liệu nhạy cảm, cần quyền truy cập và thời hạn lưu trữ rõ ràng.
+- Huge data volume on high-speed links; packets drop if mirrors/captures saturate.
+- TLS 1.3, QUIC, DNS-over-HTTPS, and encryption hide most application payloads.
+- NIC offloads, packet truncation, asymmetric routing, and vantage points can drop one direction of a flow.
+- PCAPs hold sensitive data, requiring strict access controls and retention bounds.
 
-### 2.2. Flow telemetry: nhìn quan hệ mà không cần toàn bộ payload
+### 2.2. Flow Telemetry: Seeing Relationships Without Full Payloads
 
-**NetFlow, IPFIX, sFlow, VPC Flow Logs** và các dạng flow telemetry cung cấp những trường tùy nguồn như IP/port nguồn–đích, protocol, thời gian bắt đầu/kết thúc, số byte/packet, interface, action hoặc TCP flags.
+**NetFlow, IPFIX, sFlow, VPC Flow Logs**, and related telemetry provide fields (varying by source) such as source/destination IP/port, protocol, start/end timestamps, bytes/packets, interface, action, or TCP flags.
 
-Ví dụ một bản ghi logic:
+Normalized logical record example:
 
 ```json
 {
@@ -103,150 +103,150 @@ Ví dụ một bản ghi logic:
 }
 ```
 
-Đây là bản ghi **minh họa đã chuẩn hóa**, không phải schema mặc định của NetFlow hay AWS. Tên trường, cách đếm byte, chiều lưu lượng và khoảng tổng hợp khác nhau theo exporter; nhiều nguồn **không có** dữ liệu `bytes_out`/`bytes_in` như ví dụ. Địa chỉ `198.51.100.27` thuộc dải dành cho tài liệu, không phải chỉ báo tấn công.
+This is an **illustrative normalized record**, not the native NetFlow or AWS schema. Field names, byte accounting, flow direction, and aggregation intervals vary by exporter; many sources **omit** separate `bytes_out`/`bytes_in` fields. Address `198.51.100.27` is a documentation range, not an attack indicator.
 
-**Flow thường trả lời “ai liên hệ ai, bao lâu, bao nhiêu?” nhưng không khẳng định được payload chứa gì.** Sampling có thể làm thiếu những kết nối rất ngắn hoặc hiếm; byte counts và thời gian phải được chuẩn hóa trước khi so sánh giữa nguồn.
+**Flows answer "who contacted whom, for how long, and how much?" without revealing payload contents.** Sampling misses brief or rare flows; byte counts and timestamps must be normalized before cross-source comparisons.
 
-### 2.3. DNS, TLS và HTTP metadata
+### 2.3. DNS, TLS, and HTTP Metadata
 
-| Nguồn | Dấu hiệu có thể hữu ích | Giới hạn |
+| Source | Useful Signals | Limitations |
 |---|---|---|
-| DNS resolver log | QNAME, QTYPE, RCODE, nguồn truy vấn, thời gian, câu trả lời | DNS-over-HTTPS/TLS không đi qua resolver được quản lý có thể nằm ngoài tầm nhìn. |
-| TLS handshake/metadata | Phiên bản TLS, SNI nếu có thể quan sát, ALPN, đặc tính kết nối | ECH có thể che SNI; TLS 1.3 mã hóa nhiều handshake fields; không đọc HTTP plaintext. |
-| HTTP proxy/WAF log | Host/path, method, status, rule, request ID theo cấu hình | Chỉ thấy traffic thật sự qua proxy/WAF; body có thể bị giới hạn/masking. |
-| VPN/NAC/identity | Người dùng được xác thực, thiết bị, phiên VPN, thay đổi truy cập | NAT, tài khoản chia sẻ và thiết bị không quản lý gây khó gắn danh tính. |
-| Cloud/virtual network | Flow ở ENI/NIC/subnet, security decision, một số metadata | Độ trễ, tính tổng hợp, giới hạn theo dịch vụ; không phải packet-level truth. |
-| EDR/host telemetry | Process tạo socket, user, DNS cache, parent process | Phải có agent/quyền phù hợp; endpoint có thể offline hoặc bị can thiệp. |
+| DNS resolver logs | QNAME, QTYPE, RCODE, client source, timestamp, answers | DoH/DoT bypassing managed resolvers may remain invisible. |
+| TLS handshake/metadata | TLS version, visible SNI, ALPN, connection traits | ECH hides SNI; TLS 1.3 encrypts many handshake fields; no plaintext HTTP. |
+| HTTP proxy/WAF logs | Host/path, method, status, rule, request ID per config | Sees only traffic traversing proxy/WAF; bodies often masked/truncated. |
+| VPN/NAC/identity | Authenticated user, device, VPN session, access shifts | NAT, shared accounts, and unmanaged devices complicate attribution. |
+| Cloud/virtual network | Flows at ENI/NIC/subnet, security verdicts, metadata | Latency, aggregation, service caps; not packet-level truth. |
+| EDR/host telemetry | Socket-opening process, user, DNS cache, parent process | Needs agent/rights; endpoints can go offline or be tampered with. |
 
-Thông tin như **TLS fingerprint** (ví dụ những đặc trưng được một số hệ thống gọi là JA3/JA4) có thể giúp so sánh client implementations theo telemetry được hỗ trợ, nhưng **không phải danh tính chắc chắn của phần mềm hay bằng chứng mã độc**. Nhiều ứng dụng dùng cùng TLS library, và đặc trưng có thể thay đổi theo version, network path, ECH hoặc QUIC.
+Artifacts like **TLS fingerprints** (e.g., traits some tools label JA3/JA4) aid client-implementation comparisons where supported, yet **are neither definitive software IDs nor malware proof**. Many apps share TLS libraries, and traits shift across versions, network paths, ECH, or QUIC.
 
-### 2.4. NAT, proxy và đường đi bất đối xứng
+### 2.4. NAT, Proxies, and Asymmetric Paths
 
-Trước NAT, một flow có thể có `src_ip=10.20.4.12`; sau NAT, sensor thấy một public IP chia sẻ cho nhiều workload. Sau reverse proxy, nguồn kết nối backend có thể là proxy. Một thiết bị có thể **chỉ nhìn chiều request** vì đường về khác tuyến.
+Pre-NAT, a flow shows `src_ip=10.20.4.12`; post-NAT, sensors see a public IP shared by many workloads. Behind a reverse proxy, the backend connection source is the proxy IP. Devices may **see only request packets** when return traffic takes another route.
 
-Để xác định ai thực sự liên hệ đích, hãy dùng NAT/conntrack logs, địa chỉ/port dịch, thời gian đồng bộ, bảng asset/IPAM và log proxy. Không nên lấy một public IP NAT rồi quy mọi lưu lượng cho đúng một máy.
+To identify true originators, join NAT/conntrack logs, translated ports, synced timestamps, IPAM/asset tables, and proxy logs. Never attribute all traffic behind a shared NAT IP to a single host.
 
-## 3. Kiến trúc triển khai NDR: từ cảm biến đến hành động
+## 3. NDR Deployment Architecture: From Sensor to Action
 
-Một kiến trúc mẫu gồm các chức năng tách biệt để có thể kiểm tra, mở rộng và giới hạn quyền:
+A reference pipeline separates functions for auditability, scaling, and least privilege:
 
 ```mermaid
 flowchart TD
-    A["Traffic TAP/SPAN / packet mirror"] --> E["Collector và parser"]
+    A["TAP/SPAN traffic / packet mirror"] --> E["Collector and parser"]
     B["NetFlow/IPFIX / cloud flow logs"] --> E
     C["DNS/VPN/WAF/firewall logs"] --> E
-    D["CMDB / asset identity / EDR"] --> F["Enrichment / định danh tài sản"]
-    E --> G["Chuẩn hóa, timestamp, deduplicate, lưu telemetry"]
+    D["CMDB / asset identity / EDR"] --> F["Enrichment / asset attribution"]
+    E --> G["Normalize, timestamp, deduplicate, store telemetry"]
     G --> F
-    F --> H["Rule, signatures, anomaly/behavior analytics"]
-    H --> I["Tương quan và chấm mức ưu tiên"]
-    I --> J["Triage với bằng chứng"]
-    J --> K{"Đã xác minh đủ và được phép phản ứng?"}
-    K -- Chưa --> L["Theo dõi, điều tra, bổ sung dữ liệu"]
-    K -- Có --> M["Playbook qua SIEM/SOAR/EDR/firewall/NAC"]
-    M --> N["Đo tác động, khôi phục, cải thiện detection"]
+    F --> H["Rules, signatures, anomaly/behavior analytics"]
+    H --> I["Correlate and prioritize"]
+    I --> J["Triage with evidence"]
+    J --> K{"Sufficiently verified & authorized to act?"}
+    K -- No --> L["Monitor, investigate, gather more data"]
+    K -- Yes --> M["Playbook via SIEM/SOAR/EDR/firewall/NAC"]
+    M --> N["Measure impact, recover, improve detection"]
 ```
 
-### 3.1. Collection và normalization
+### 3.1. Collection and Normalization
 
-Pipeline cần ghi rõ:
+The pipeline must track:
 
-- **Timestamp:** UTC hoặc định dạng có timezone, sai số đồng hồ, thời điểm event xảy ra và lúc collector nhận event.
-- **Định danh sensor:** thiết bị, interface, VLAN/VPC/namespace và vị trí trước/sau NAT.
-- **Schema:** IP, port, protocol, flow start/end, bytes/packets, action, nguồn log, mức tin cậy của trường.
-- **Xử lý trùng:** cùng một flow có thể xuất hiện ở nhiều điểm quan sát, trong hai chiều hoặc nhiều lần export.
-- **Dữ liệu thiếu:** không coi field không có là giá trị `0`; không tự suy source identity từ IP mà không có mapping.
-- **Chu kỳ lưu giữ:** metadata dài hạn phục vụ baseline, PCAP chi tiết ngắn hạn theo chính sách bảo mật.
+- **Timestamps:** UTC or offset formats, clock skew, event time vs. collector ingest time.
+- **Sensor ID:** device, interface, VLAN/VPC/namespace, and pre/post-NAT position.
+- **Schema:** IP, port, protocol, flow start/end, bytes/packets, action, log source, field confidence.
+- **Deduplication:** one flow can appear at multiple sensors, in both directions, or across multiple exports.
+- **Missing data:** never treat missing fields as `0`; never guess source identity from IP without mapping.
+- **Retention tiers:** longer retention for metadata baselines, short controlled retention for detailed PCAPs.
 
-Một hồ sơ tài sản thường gồm role (`workstation`, `API`, `DB`, `DNS resolver`), owner, môi trường (`prod`/`staging`), độ quan trọng, subnet/segment, service được phép, thay đổi gần đây và lịch sử hành vi.
+Asset profiles typically track role (`workstation`, `API`, `DB`, `DNS resolver`), owner, environment (`prod`/`staging`), criticality, subnet/segment, allowed services, recent changes, and historical behavior.
 
-### 3.2. NDR không nhất thiết chạy inline
+### 3.2. NDR Need Not Run Inline
 
-Sensor trên SPAN/TAP thường **quan sát thụ động**. Nó có thể báo cho firewall/NAC/EDR cô lập thiết bị nhưng không tự chặn packet đang đi qua nếu không sở hữu điểm enforcement.
+SPAN/TAP sensors **observe passively**. They can request firewalls/NAC/EDR to quarantine endpoints without directly dropping live wire packets unless owning an enforcement hop.
 
-Một NIPS inline có thể drop packet ở nơi traffic thực sự đi qua. NDR dùng flow logs có độ trễ vài phút có thể phát hiện một chuỗi hành vi sau khi nó đã xảy ra. Do đó, phải thống nhất mục tiêu **phát hiện gần thời gian thực**, thời gian phản ứng chấp nhận được và vị trí có thể chặn, thay vì tuyên bố mọi cảnh báo đều ngăn chặn tức thì.
+An inline NIPS drops packets right in the path. NDR consuming delayed flow logs may spot a sequence minutes after completion. Align expectations on **near-real-time detection**, acceptable response latency, and actual enforcement points instead of claiming every alert triggers instant blocking.
 
-## 4. Behavior analytics: thế nào là “bình thường”?
+## 4. Behavior Analytics: What Is "Normal"?
 
-**Baseline** là hình dung định lượng hoặc định tính về hành vi điển hình đối với **một thực thể và bối cảnh cụ thể**. Baseline có thể được thiết lập cho host, user, service account, subnet, loại workload, nhóm thiết bị tương đồng hoặc mối quan hệ giữa hai ứng dụng.
+A **baseline** is a quantitative or qualitative profile of typical behavior for a **specific entity and context**. Baselines can model hosts, users, service accounts, subnets, workload classes, peer device groups, or service-to-service relationships.
 
-Các yếu tố thay đổi baseline:
+Factors shifting baselines:
 
-- Giờ làm việc, cuối tuần, ngày lễ, batch jobs đêm và kỳ backup.
-- Chu kỳ deploy, scale-out, autoscaling, firmware update và kiểm thử tải.
-- Khác biệt giữa máy lập trình, máy in, camera, DNS resolver và database.
-- Sự thay đổi đường Internet/VPN, NAT, proxy, endpoint cloud và tên miền phụ thuộc nhà cung cấp.
-- Lượng dữ liệu quan sát và độ ổn định của mapping IP → tài sản.
+- Business hours, weekends, holidays, nightly batch jobs, and backup windows.
+- Deployment cycles, scale-outs, autoscaling, firmware updates, and load tests.
+- Differences across developer laptops, printers, cameras, DNS resolvers, and databases.
+- Shifts in Internet/VPN paths, NAT, proxies, cloud endpoints, and vendor domains.
+- Data completeness and stability of IP → asset mappings.
 
-**Không nên so một database chỉ gọi backend nội bộ với laptop của nhân viên thường xuyên truy cập website công khai.** Cả hai đều dùng TCP `443`, nhưng “đích mới” có ý nghĩa khác nhau.
+**Never compare an internal-only database against an employee laptop browsing public websites.** Both use TCP `443`, yet a "new external destination" means something radically different.
 
-### 4.1. Một số feature hay dùng
+### 4.1. Common Behavioral Features
 
-| Nhóm feature | Ví dụ đo lường | Câu hỏi điều tra |
+| Feature Group | Example Measurement | Investigative Question |
 |---|---|---|
-| **Volume** | Bytes gửi/nhận theo cửa sổ thời gian, tỷ lệ upload/download | Có tăng truyền dữ liệu ra ngoài không? |
-| **Frequency** | Số flow/connection tới một đích trong 5 phút | Có kết nối lặp đều hoặc tăng đột biến? |
-| **Destination novelty** | Số domain/IP/ASN mới so với lịch sử hoặc nhóm tương đồng | Tại sao workload liên hệ đích chưa từng xuất hiện? |
-| **Protocol/port** | Port/giao thức mới, UDP/443, DNS query rate | Có thay đổi cách ứng dụng giao tiếp? |
-| **Fan-out** | Số đích nội bộ khác nhau từ một nguồn | Có dấu hiệu discovery hoặc quét ngang mạng? |
-| **Fan-in** | Số nguồn thử một dịch vụ/port | Có tăng kết nối tới dịch vụ nhạy cảm? |
-| **Timing** | Độ đều giữa các kết nối, giờ xuất hiện, burstiness | Có nhịp bất thường không? |
-| **DNS** | NXDOMAIN rate, nhãn tên dài, entropy, tên mới, query type | Có thay đổi resolver hoặc truy vấn đáng ngờ? |
-| **Direction** | Inbound/outbound, qua VPN, giữa VLAN/VPC | Luồng có vượt trust boundary dự kiến? |
-| **Context** | Asset criticality, người dùng, process, thay đổi cấu hình | Hành vi có giải thích nghiệp vụ hợp lệ không? |
+| **Volume** | Bytes sent/received per window, upload/download ratio | Did outbound data transfer surge? |
+| **Frequency** | Flows/connections to a target per 5 min | Are connections periodic or bursting? |
+| **Destination novelty** | Unseen domains/IPs/ASNs vs. history or peer group | Why did the workload contact an unfamiliar target? |
+| **Protocol/port** | New port/protocol, UDP/443, DNS query rate | Did application communication patterns change? |
+| **Fan-out** | Distinct internal destinations from one source | Signs of discovery or lateral scanning? |
+| **Fan-in** | Distinct sources hitting one service/port | Surge in connections to sensitive services? |
+| **Timing** | Inter-arrival regularity, time of day, burstiness | Is timing suspiciously uniform or off-hours? |
+| **DNS** | NXDOMAIN rate, long labels, entropy, new names, query types | Resolver switch or suspicious queries? |
+| **Direction** | Inbound/outbound, via VPN, inter-VLAN/VPC | Did flows cross unexpected trust boundaries? |
+| **Context** | Asset criticality, user, process, config changes | Is there a valid business explanation? |
 
-Các feature này giúp **đặt giả thuyết**. Ví dụ “domain có nhiều nhãn dài” cũng xuất hiện ở CDN hoặc telemetry hợp lệ; “nhiều kết nối” có thể là health check.
+Features generate **hypotheses**. "Long multi-label domains" occur in CDNs and telemetry too; "frequent connections" can simply be health checks.
 
-### 4.2. Baseline theo thời gian và nhóm tương đồng
+### 4.2. Time-Based and Peer-Group Baselines
 
-Hai chiến lược bổ sung:
+Two complementary strategies:
 
-1. **Historical baseline:** so hành vi của một asset hôm nay với chính nó trong các khoảng tương đương. Ví dụ so lưu lượng thứ Hai 9:00 với các thứ Hai gần đây, không so với nửa đêm.
-2. **Peer-group baseline:** so một asset với các asset cùng role và môi trường. Ví dụ API server production nên có lưu lượng tương tự các API server cùng pool, nhưng khác workstation hoặc backup server.
+1. **Historical baseline:** compares an asset today against itself over matching windows (e.g., Monday 9 AM vs. recent Mondays, not midnight).
+2. **Peer-group baseline:** compares an asset against peers sharing role and environment (e.g., production API servers within the same pool vs. workstations or backup servers).
 
-Khi không đủ lịch sử (**cold start**), nên dùng asset inventory, cấu hình mạng được phê duyệt và tín hiệu từ peer group, giảm mức tự tin của kết luận. Không tự đánh dấu mọi đích mới là malicious.
+When history is scarce (**cold start**), rely on asset inventory, approved network maps, and peer groups while lowering conclusion confidence. Never flag every new destination as malicious automatically.
 
-### 4.3. Minh họa điểm bất thường bằng thống kê bền vững
+### 4.3. Illustrating Anomaly Scoring with Robust Statistics
 
-Giả sử theo dõi `flows_per_10m` của một host trong các khung thời gian cùng loại. Một cách minh họa là dùng trung vị và **Median Absolute Deviation (MAD)** thay vì chỉ dùng trung bình/độ lệch chuẩn:
+Suppose we track `flows_per_10m` across comparable windows for a host. One illustrative approach uses median and **Median Absolute Deviation (MAD)** rather than mean/standard deviation alone:
 
 \[
 m=\operatorname{median}(x_i),\qquad
 \operatorname{MAD}=\operatorname{median}(|x_i-m|)
 \]
 
-Một điểm lệch chuẩn hóa có thể biểu diễn:
+A normalized deviation score can be expressed as:
 
 \[
 z_\mathrm{robust}=\frac{|x-m|}{1.4826\cdot\operatorname{MAD}}
 \]
 
-Hệ số `1.4826` giúp MAD gần tương thích với độ lệch chuẩn trong một số điều kiện phân phối chuẩn. Công thức **không dùng trực tiếp khi MAD bằng 0**; khi đó phải có chiến lược cho dữ liệu hằng/ít mẫu (ví dụ ngưỡng tối thiểu, mô hình đếm, so peer group hoặc yêu cầu thêm dữ liệu) thay vì chia cho 0.
+The factor `1.4826` aligns MAD roughly with standard deviation under normal distribution assumptions. **Do not apply directly when MAD equals 0**; handle constant or sparse series via minimum floors, count models, peer comparisons, or waiting for more samples rather than dividing by zero.
 
-Một ngưỡng như `z > 5` chỉ là **ví dụ kỹ thuật**, không phải ngưỡng chuẩn toàn ngành. Nên chọn ngưỡng theo dữ liệu thật, tỷ lệ báo sai, phân phối lệch, mùa vụ, yêu cầu phát hiện và khả năng SOC xử lý. Biến động có ý nghĩa thống kê vẫn chưa khẳng định có tấn công.
+A threshold like `z > 5` is strictly an **engineering example**, not an industry standard. Tune thresholds against real data, FP rates, skewed distributions, seasonality, detection requirements, and SOC capacity. Statistical significance never proves an attack.
 
-### 4.4. Dùng nhiều tín hiệu để tăng độ tin cậy
+### 4.4. Combining Signals for Confidence
 
-Giả sử một application server:
+Suppose an application server exhibits:
 
-- Có **đích Internet chưa từng xuất hiện** trước đó.
-- Kết nối tới đích này **lặp theo khoảng thời gian tương đối đều**.
-- Bắt đầu gửi nhiều byte hơn bình thường.
-- EDR ghi nhận tiến trình không thuộc danh sách deploy đã phê duyệt.
+- A **never-before-seen Internet destination**.
+- **Regularly spaced** repeat connections to that destination.
+- **Elevated outbound bytes** compared to history.
+- An **EDR record of an unapproved process** outside deployment lists.
 
-Kết hợp các bằng chứng này thường đáng ưu tiên điều tra hơn một cảnh báo đơn lẻ “new destination”. Tuy nhiên vẫn phải xác minh tiến trình, package, deployment, job vận hành và uy tín thông tin đích.
+Combining these signals warrants higher triage priority than a lone "new destination" alert. Still verify the process, package, deployment history, ops jobs, and target reputation.
 
-Không nên cộng điểm một cách máy móc nếu các feature **phụ thuộc nhau**: nhiều connections và nhiều packets có thể cùng phản ánh một sự kiện; tương tự đích mới và ASN mới thường đi cùng nhau.
+Avoid naively adding scores from **correlated features**: high connection counts and high packet counts reflect the same burst; new IP and new ASN often co-occur.
 
-## 5. Các phương pháp phát hiện trong NDR
+## 5. Detection Methods in NDR
 
-Không có thuật toán duy nhất phù hợp mọi mạng. Một hệ thống có thể kết hợp:
+No single algorithm fits every network. Systems typically combine:
 
-### 5.1. Signature và rule-based detection
+### 5.1. Signature and Rule-Based Detection
 
-So khớp hành vi/giao thức với các quy tắc đã biết: dịch vụ trái policy, mẫu quét, thay đổi DNS đáng ngờ hoặc chỉ báo đe dọa đã kiểm chứng. Ưu điểm là **có thể giải thích**; hạn chế là khó nhận diện hoạt động mới chưa có rule.
+Matches traffic/behavior against known conditions: policy-violating services, scanning patterns, suspicious DNS edits, or verified threat indicators. Advantage: **explainable**; limitation: misses novel patterns lacking rules.
 
-Ví dụ policy một database production:
+Production database policy example:
 
 ```text
 Asset role: production-database
@@ -255,83 +255,83 @@ Observed: new inbound connection attempt from guest VLAN
 Action: investigate route/segmentation violation and source identity
 ```
 
-Không nhất thiết kết luận “máy khách bị xâm nhập”: thiết bị có thể cấu hình sai, đội vận hành thử kết nối hoặc kẻ tấn công đang thăm dò. Context quyết định mức ưu tiên.
+Do not immediately declare "client compromised": misconfigurations, ops testing, or adversary probing are all possibilities. Context dictates priority.
 
-### 5.2. Anomaly detection
+### 5.2. Anomaly Detection
 
-Dùng ngưỡng động, phân phối, clustering hoặc mô hình theo chuỗi thời gian để tìm hành vi khác baseline. Hệ thống có thể đánh giá số flow, tỷ lệ byte, độ mới của đích hoặc kết nối trái lịch hoạt động. Ưu điểm là phát hiện mẫu ít biết trước; nhược điểm là **false positive**, trôi dữ liệu (*data drift*) và khó giải thích nếu model quá phức tạp.
+Uses dynamic thresholds, distributions, clustering, or time-series models to spot deviations from baselines across flows, byte ratios, target novelty, or off-schedule connections. Pros: surfaces unknown behaviors; cons: **false positives**, *data drift*, and poor explainability in opaque models.
 
-### 5.3. Relationship/graph analytics
+### 5.3. Relationship/Graph Analytics
 
-Biểu diễn mạng thành đồ thị: node có thể là host, user, process, subnet, domain hoặc service; edge là kết nối có timestamp, protocol và volume. Khi thấy một workstation liên hệ nhiều host nội bộ chưa từng gặp, phân tích đồ thị có thể giúp tìm **fan-out bất thường**, đường lan truyền hoặc một nhóm tài sản cùng truy cập endpoint mới.
+Models the network as a graph: nodes represent hosts, users, processes, subnets, domains, or services; edges represent timestamped, protocol-tagged, volume-measured links. When a workstation hits many unfamiliar internal hosts, graph analytics highlights **abnormal fan-out**, propagation paths, or peer clusters contacting new endpoints.
 
-Đồ thị phải được chuẩn hóa theo proxy/NAT và asset identity để không nhầm một NAT gateway thành một siêu-node “giao tiếp với toàn Internet”.
+Normalize graphs across proxies/NAT and asset identities so a NAT gateway isn't misread as a super-node "talking to the entire Internet."
 
-### 5.4. Supervised learning và threat intelligence
+### 5.4. Supervised Learning and Threat Intelligence
 
-Mô hình có nhãn có thể phân loại một số hành vi với điều kiện nhãn đủ chất lượng và môi trường triển khai tương đồng tập huấn luyện. Threat intelligence hỗ trợ ưu tiên đích có liên quan tới hoạt động độc hại, nhưng **IP/domain có thể thay đổi chủ sở hữu hoặc dùng chung hạ tầng**. Không nên tự động cô lập hệ thống chỉ vì trùng một IOC thiếu bối cảnh và độ mới.
+Labeled models can classify known classes provided labels are clean and live networks resemble training data. Threat intelligence prioritizes targets tied to malice, yet **IPs/domains change hands or share infrastructure**. Never auto-isolate systems from one stale, context-free IOC hit.
 
-**Lựa chọn thực dụng:** khởi đầu với rule dễ hiểu cho những trust boundary quan trọng, bổ sung baseline theo role/time, dùng multi-signal correlation rồi mới tăng mức tự động hóa khi đã đo được false positive.
+**Pragmatic path:** start with transparent rules on key trust boundaries, add role/time baselines, layer multi-signal correlation, and automate responses only after measuring false positives.
 
-## 6. Những hành vi NDR thường tìm kiếm
+## 6. Behaviors NDR Commonly Hunts
 
-### 6.1. Discovery và quét trong mạng nội bộ
+### 6.1. Internal Discovery and Scanning
 
-Một host truy cập nhiều đích hoặc nhiều port chưa từng dùng có thể gợi ý discovery, inventory scan hoặc bước chuẩn bị di chuyển ngang. Nhưng đội vận hành, vulnerability scanner hoặc hệ thống monitoring cũng có thể làm điều đó.
+A host probing many unseen targets or ports suggests discovery, inventory scans, or lateral movement prep. Ops teams, vulnerability scanners, and monitoring systems also do this.
 
-**Bằng chứng nên đối chiếu:** danh tính nguồn, asset role, danh sách scanner được phê duyệt, lịch scan, số đích, tỷ lệ lỗi, log firewall và EDR process. Không khẳng định “port scan tấn công” chỉ từ số lượng SYN.
+**Evidence to check:** source identity, asset role, approved scanner registry, scan schedule, target count, failure ratio, firewall logs, and EDR process. Never claim "malicious port scan" from SYN counts alone.
 
-### 6.2. Lateral movement
+### 6.2. Lateral Movement
 
-Kẻ tấn công sau khi kiểm soát một workstation có thể tìm cách dùng tài khoản hoặc dịch vụ quản trị để truy cập host khác. Dấu hiệu có thể gồm kết nối SMB/RDP/SSH/WinRM bất thường tới nhiều máy, thay đổi tài khoản hoặc lần đầu giao tiếp với subnet nhạy cảm.
+After compromising a workstation, attackers try credentials or admin services (SMB/RDP/SSH/WinRM) across other hosts, switch accounts, or touch sensitive subnets for the first time.
 
-NDR nhìn thấy **đường mạng và thời gian**; việc đăng nhập thành công, lệnh chạy hoặc quyền bị lạm dụng cần xác minh thêm bằng log identity/AD, host và EDR.
+NDR sees **network paths and timing**; confirming successful logins, executed commands, or abused privileges requires identity/AD, host, and EDR logs.
 
-### 6.3. Beaconing và liên lạc định kỳ
+### 6.3. Beaconing and Periodic Callbacks
 
-Một thiết bị có kết nối outbound lặp đều tới một đích mới có thể gợi ý beaconing. Tuy nhiên **health check, agent cập nhật, dịch vụ đồng bộ và keepalive** cũng có tính chu kỳ.
+Repeated outbound connections at regular intervals to a new target suggest beaconing. However, **health checks, update agents, sync daemons, and keepalives** also run periodically.
 
-Xem đồng thời tính đều của khoảng cách thời gian, lượng byte, đích, lifetime của flow, process tạo socket, certificate/TLS metadata và thời điểm cài phần mềm. Mã hóa TLS **không làm mất toàn bộ metadata**, nhưng NDR cũng không tự đọc được nội dung C2 từ traffic mã hóa.
+Examine interval regularity, byte symmetry, destination, flow lifetimes, originating process, observable TLS/cert metadata, and software install timestamps. TLS encryption **preserves timing and flow metadata** while keeping inner C2 commands unreadable.
 
-### 6.4. DNS bất thường
+### 6.4. Unusual DNS
 
-Các biểu hiện cần xem xét:
+Signals to review:
 
-- Nhiều truy vấn tới các subdomain dài hoặc ít gặp.
-- Tỷ lệ `NXDOMAIN` tăng đột biến.
-- Các truy vấn rất đều theo thời gian hoặc lượng byte bất thường tới resolver.
-- Workload đột ngột chuyển sang một resolver khác ngoài chính sách.
+- Heavy queries to long or rare subdomains.
+- Sudden `NXDOMAIN` spikes.
+- Highly periodic queries or unusual byte volume to resolvers.
+- Workloads suddenly switching to unauthorized resolvers.
 
-Giả thuyết có thể gồm sai cấu hình, một SDK sinh domain động, chương trình thử kết nối hoặc **DNS tunneling/exfiltration**. Không thể kết luận rò rỉ dữ liệu chỉ vì độ dài QNAME hoặc entropy cao. Với DoH/DoT, NDR có thể cần log tại resolver/endpoint để phân tích tên miền.
+Hypotheses include misconfigurations, SDKs generating dynamic hostnames, connectivity probes, or **DNS tunneling/exfiltration**. QNAME length or high entropy alone never proves exfiltration. Under DoH/DoT, NDR often needs resolver/endpoint logs for domain inspection.
 
-### 6.5. Truyền dữ liệu ra ngoài bất thường
+### 6.5. Unusual Outbound Data Transfers
 
-Một ứng dụng bình thường tải xuống nhiều nhưng đột nhiên **upload** đáng kể tới đích mới cần điều tra. Phân biệt:
+An app that usually downloads heavily suddenly **uploading** large volumes to a new target warrants review. Distinguish:
 
-- Backup hợp lệ, release artifact, telemetry, đồng bộ dữ liệu.
-- Truyền dữ liệu nhạy cảm ra ngoài trái chính sách.
-- Một proxy/NAT gộp nhiều nguồn khiến một host bị “đội” byte count.
+- Valid backups, release artifacts, telemetry, data syncs.
+- Policy-violating sensitive data exfiltration.
+- A proxy/NAT aggregating sources and inflating one host's apparent byte count.
 
-Flow chỉ cho biết hướng và khối lượng theo khả năng exporter; **không xác nhận loại dữ liệu đã truyền**. Muốn kiểm chứng cần kết hợp app logs, process, DLP hoặc các bằng chứng có thẩm quyền phù hợp.
+Flows show direction and volume per exporter capability; **they never confirm data classification**. Corroborate with app logs, processes, DLP, or authorized evidence.
 
-### 6.6. Bảng tổng hợp use case
+### 6.6. Use-Case Summary Table
 
-| Use case | Tín hiệu mạng | Giải thích hợp lệ có thể có | Nguồn xác minh bổ sung |
+| Use Case | Network Signal | Possible Benign Explanation | Corroborating Verification |
 |---|---|---|---|
-| Beaconing nghi vấn | Kết nối định kỳ tới đích mới | Monitoring, update agent, keepalive | EDR process, change log, asset owner. |
-| Discovery nội bộ | Một nguồn thử nhiều host/port | Vulnerability scan được phép | Lịch scan, SOC ticket, account identity. |
-| Lateral movement | Dịch vụ quản trị tới host chưa từng liên hệ | Vận hành, hỗ trợ kỹ thuật | Authentication logs, EDR, change ticket. |
-| DNS tunneling nghi vấn | QNAME dài, nhiều subdomain lạ, query rate khác thường | CDN, telemetry, SDK định danh | Resolver logs, app behavior, domain context. |
-| Exfiltration nghi vấn | Outbound bytes lớn tới đích mới | Backup/sync/export nghiệp vụ | DLP, storage/access logs, owner xác minh. |
-| Policy deviation | Guest/IoT tới server nhạy cảm | Lỗi VLAN/route/rule | Firewall/NAC, CMDB, topology. |
-| Dịch vụ mới không mong đợi | Workload đột nhiên lắng nghe hoặc kết nối qua port khác | Deploy dịch vụ mới | IaC/change log, host listening sockets. |
-| Cloud lateral movement | Flow giữa VPC/pod/ENI mới so với baseline | Autoscaling/service discovery | Cloud inventory, Kubernetes metadata, audit log. |
+| Suspected beaconing | Periodic connections to new target | Monitoring, update agent, keepalive | EDR process, change log, asset owner. |
+| Internal discovery | Single source probes many hosts/ports | Authorized vulnerability scan | Scan calendar, SOC ticket, account identity. |
+| Lateral movement | Admin services hitting unseen hosts | Ops work, tech support | Auth logs, EDR, change tickets. |
+| Suspected DNS tunneling | Long QNAMEs, odd subdomains, unusual rates | CDN, telemetry, SDK identifiers | Resolver logs, app behavior, domain context. |
+| Suspected exfiltration | Heavy outbound bytes to new target | Business backup/sync/export | DLP, storage/access logs, owner check. |
+| Policy deviation | Guest/IoT reaching sensitive server | VLAN/route/rule error | Firewall/NAC, CMDB, topology. |
+| Unexpected new service | Workload suddenly listens or calls odd port | New service deployment | IaC/change logs, host listening sockets. |
+| Cloud lateral movement | New inter-VPC/pod/ENI flows vs. baseline | Autoscaling/service discovery | Cloud inventory, K8s metadata, audit logs. |
 
-**Mục tiêu của detection là tạo giả thuyết đáng điều tra**, không phải luôn gán nhãn hành vi là độc hại tại thời điểm đầu tiên xuất hiện.
+**Detection's goal is generating investigable hypotheses**, not immediately branding every novel behavior malicious.
 
-## 7. Ví dụ hành vi: từ flow bất thường tới một kết luận có bằng chứng
+## 7. Behavioral Example: From Flow Anomaly to Evidence-Backed Conclusion
 
-Giả sử máy `10.20.4.12` có role `api-prod` và được phép gọi `db.internal:5432`, `metrics.internal:443`. Trong một khung thời gian, NDR thấy:
+Suppose `10.20.4.12` has role `api-prod` and is permitted to call `db.internal:5432` and `metrics.internal:443`. During one window, NDR logs:
 
 ```text
 02:00 UTC   10.20.4.12:54010 -> 198.51.100.27:443   8 KB out, 1 KB in
@@ -339,100 +339,100 @@ Giả sử máy `10.20.4.12` có role `api-prod` và được phép gọi `db.in
 02:10 UTC   10.20.4.12:54033 -> 198.51.100.27:443   8 KB out, 1 KB in
 02:15 UTC   10.20.4.12:54047 -> 198.51.100.27:443  10 KB out, 1 KB in
 
-Baseline: api-prod hiếm khi gọi Internet trực tiếp trong khoảng giờ này.
-Thay đổi gần đây: chưa tìm thấy trong CMDB ở thời điểm triage ban đầu.
+Baseline: api-prod rarely calls the Internet directly at this hour.
+Recent changes: none found in CMDB during initial triage.
 ```
 
-Các địa chỉ và giá trị trên **hoàn toàn giả lập**, dùng dải dành cho tài liệu, không đại diện IOC thực.
+Addresses and figures are **entirely simulated** using documentation ranges, representing no real IOCs.
 
-### 7.1. Quan sát được
+### 7.1. What Is Observed
 
-- Một asset mang role API đã gửi nhiều flow ra đích Internet mới.
-- Các flow xuất hiện vào khoảng cách thời gian gần đều nhau trong ví dụ.
-- Có dữ liệu gửi/nhận theo record, nhưng không biết payload chứa gì.
+- An API-role asset sent multiple flows to a new Internet target.
+- Flows occurred at roughly uniform ~5-minute intervals in the sample.
+- Byte counts are recorded, though payload contents are unknown.
 
-### 7.2. Điều chưa được chứng minh
+### 7.2. What Remains Unproven
 
-- Chưa biết đây là C2, telemetry được phê duyệt hay tác vụ hợp lệ.
-- Chưa xác nhận quy trình nào trên API tạo socket.
-- Chưa chắc flow record quan sát trước hay sau NAT, hoặc liệu có ghi thiếu flow.
-- Chưa biết dữ liệu được truyền có nhạy cảm hay không.
+- Whether this is C2, approved telemetry, or a valid job.
+- Which process on the API host opened the socket.
+- Whether records reflect pre- or post-NAT views, or whether flows were missed.
+- Whether transmitted data is sensitive.
 
-### 7.3. Quy trình điều tra
+### 7.3. Investigation Steps
 
-1. **Xác nhận tài sản:** tra mapping `10.20.4.12` tại đúng thời điểm, owner, environment, container/pod/VM và các kết nối qua proxy/NAT.
-2. **Kiểm tra thay đổi:** deploy mới, secret rotation, backup, agent monitoring, scheduled jobs và thay đổi chính sách egress.
-3. **Đối chiếu endpoint:** EDR/host telemetry cho biết process, user, parent process hoặc chương trình thực hiện kết nối khi có dữ liệu.
-4. **Kiểm tra destination context:** hostname và DNS ở thời điểm kết nối, certificate context có thể quan sát, chủ sở hữu dịch vụ và threat intelligence với độ mới phù hợp.
-5. **Tìm dấu hiệu liên quan:** các host khác cùng gọi đích, tăng outbound bytes, alert identity bất thường hoặc truy cập tài nguyên nhạy cảm ngay trước đó.
-6. **Xác minh ứng dụng:** owner xác nhận job hợp lệ hay không; SOC đánh giá chuỗi bằng chứng và mức độ ảnh hưởng.
-7. **Quyết định phản ứng:** nếu có bằng chứng hợp lý về xâm nhập, xử lý theo playbook được phê duyệt. Nếu là hoạt động hợp lệ, cập nhật inventory/baseline và cân nhắc rule egress theo nhu cầu.
+1. **Confirm asset:** map `10.20.4.12` at that exact timestamp—owner, environment, container/pod/VM, proxy/NAT hops.
+2. **Check changes:** recent deploys, secret rotations, backups, monitoring agents, cron jobs, egress rule edits.
+3. **Correlate endpoint:** check EDR/host telemetry for originating process, user, parent process, and binary.
+4. **Inspect destination context:** hostname/DNS at connection time, visible TLS cert metadata, domain owner, fresh threat intel.
+5. **Hunt related signals:** peer hosts calling the same target, egress spikes, odd identity alerts, or sensitive resource access just prior.
+6. **Verify with app owner:** confirm job legitimacy; SOC weighs corroborated evidence and impact.
+7. **Decide response:** if credible intrusion evidence exists, act per approved playbook. If benign, update inventory/baseline and tighten egress rules if unnecessary.
 
-Kết luận mẫu đúng mức:
+Balanced wording:
 
-> “NDR phát hiện các kết nối TCP/443 định kỳ từ `api-prod` tới một đích Internet mới trong khoảng `02:00–02:15 UTC`. Hiện chưa có bằng chứng xác nhận tấn công. Đang đối chiếu deployment, EDR process và DNS/proxy log để xác định mục đích trước khi quyết định cô lập.”
+> "NDR observed periodic TCP/443 connections from `api-prod` to a new Internet destination between `02:00–02:15 UTC`. Attack is currently unconfirmed. Correlating deployments, EDR processes, and DNS/proxy logs to determine purpose prior to considering isolation."
 
-## 8. Tương quan hành vi theo nhiều giai đoạn
+## 8. Correlating Multi-Stage Behavior
 
-Một cảnh báo riêng lẻ có thể có độ tin cậy thấp. Khi kết hợp nhiều nguồn theo **trục thời gian**, SOC có thể dựng chuỗi giả thuyết:
+Single alerts often carry low confidence. Linking multiple sources along a **timeline** builds an investigative chain:
 
 ```mermaid
 flowchart LR
-    A["Tài khoản VPN đăng nhập lạ"] --> B["Workstation truy cập nhiều host nội bộ"]
-    B --> C["Thử dịch vụ quản trị ở subnet khác"]
-    C --> D["Một máy ứng dụng gửi dữ liệu ra đích mới"]
-    D --> E["Triage: danh tính, route, flow, endpoint, change logs"]
-    E --> F["Xác minh hoặc bác bỏ giả thuyết xâm nhập"]
+    A["Unusual VPN account login"] --> B["Workstation probes multiple internal hosts"]
+    B --> C["Attempts admin service on another subnet"]
+    C --> D["App server sends data to new target"]
+    D --> E["Triage: identity, routes, flows, endpoint, change logs"]
+    E --> F["Confirm or refute intrusion hypothesis"]
 ```
 
-Đây là **chuỗi ví dụ để điều tra**, không khẳng định các hành động luôn xảy ra theo thứ tự ấy. Mỗi mắt xích cần có bằng chứng, đặc biệt khi IP NAT, host được dùng chung hoặc đồng hồ của các log lệch nhau.
+This is an **investigative example**, not a fixed sequence attacks always follow. Every link needs verified evidence—especially across NATs, shared hosts, or clock-skewed logs.
 
-### 8.1. Chuyển từ signal sang case có ngữ cảnh
+### 8.1. Turning Signals into Contextual Cases
 
-Một case triage nên lưu:
+A triage case should capture:
 
-| Trường | Ví dụ |
+| Field | Example |
 |---|---|
 | Case ID | `ndr-case-2026-001` |
 | Asset | `api-prod-02`, role `api`, owner `team-app` |
-| Thời gian | `2026-11-28T02:00:00Z` đến `02:15:00Z` |
-| Dấu hiệu | 4 outbound flows tới đích mới, khoảng cách ~5 phút |
-| Nguồn dữ liệu | Flow exporter A, DNS resolver log, EDR telemetry |
-| Mức tin cậy | Trung bình; chưa gắn được process và chưa loại trừ deployment |
-| Giả thuyết | Agent hợp lệ / thay đổi cấu hình / liên lạc bất thường cần điều tra |
-| Hành động đang làm | Xác nhận owner, so change history, kiểm tra endpoint |
-| Quyết định phản ứng | Chờ xác minh; chưa có phê duyệt cách ly |
+| Timeframe | `2026-11-28T02:00:00Z` to `02:15:00Z` |
+| Indicators | 4 outbound flows to new target, ~5-min interval |
+| Data sources | Flow exporter A, DNS resolver logs, EDR telemetry |
+| Confidence | Medium; process not yet linked and deployment not ruled out |
+| Hypothesis | Valid agent / misconfiguration / anomalous callback needing review |
+| Current action | Contacting owner, checking change history, inspecting endpoint |
+| Response verdict | Pending verification; isolation not yet approved |
 
-**Độ ưu tiên** còn phụ thuộc giá trị tài sản, độ nhạy cảm dữ liệu, khả năng ảnh hưởng hệ thống và mức độ liên quan của các tín hiệu khác — không chỉ dựa vào điểm bất thường.
+**Priority** also depends on asset value, data sensitivity, blast radius, and corroborating signals—not anomaly scores alone.
 
-## 9. Minh họa luật phát hiện có thể giải thích
+## 9. Illustrative Explainable Detection Logic
 
-Ví dụ sau là **pseudocode**, không phụ thuộc syntax của một sản phẩm. Mục đích là chỉ ra các điều kiện kiểm tra và dữ liệu cần có, không đưa ra ngưỡng chuẩn áp dụng cho mọi mạng.
+The snippet below is product-independent **pseudocode** illustrating checks and data inputs, not universal thresholds.
 
 ```text
-Mỗi 10 phút:
-    với từng asset đã xác định danh tính:
-        flows = các flow outbound đã chuẩn hóa
-        compare_to = baseline theo role + khung giờ + ngày trong tuần
+Every 10 minutes:
+    for each identity-resolved asset:
+        flows = normalized outbound flows
+        compare_to = baseline by role + hour + day of week
 
-        new_destination_count = số đích chưa thấy trong lịch sử phù hợp
-        outbound_bytes = tổng byte gửi theo chiều đã xác minh
-        periodicity = độ đều của các kết nối lặp tới từng đích
+        new_destination_count = targets unseen in matching history
+        outbound_bytes = total sent bytes in verified direction
+        periodicity = timing regularity across repeated target calls
 
-        if sensor_coverage thấp:
-            đánh dấu bằng chứng thiếu, không nâng mức kết luận
+        if sensor_coverage is low:
+            tag missing evidence; do not escalate conclusion
 
-        if đích mới AND lịch sử ít khi có outbound AND periodicity đáng chú ý:
-            tạo detection "unexpected periodic egress"
-            bổ sung asset role, deployment changes và DNS/EDR context
+        if new destination AND rare historical outbound AND notable periodicity:
+            create detection "unexpected periodic egress"
+            attach asset role, deployment changes, and DNS/EDR context
 
-        if đích đã được chủ sở hữu xác nhận là hợp lệ:
-            ghi nhận xác minh, xem xét tune baseline/rule có phạm vi hẹp
+        if owner verifies destination as legitimate:
+            log verification, consider narrowly scoped baseline/rule tuning
 ```
 
-### 9.1. Ví dụ SQL phân tích flow theo cửa sổ
+### 9.1. Windowed Flow SQL Example
 
-Giả sử một bảng **đã được chuẩn hóa** có các trường `event_time`, `asset_id`, `dst_ip`, `dst_port`, `protocol`, `bytes_out`. Query dạng ANSI SQL minh họa cho một cửa sổ đã chọn:
+Assume a **normalized** table with `event_time`, `asset_id`, `dst_ip`, `dst_port`, `protocol`, `bytes_out`. Illustrative ANSI SQL over a target window:
 
 ```sql
 SELECT
@@ -451,110 +451,110 @@ GROUP BY asset_id, dst_ip, dst_port, protocol
 ORDER BY flow_count DESC;
 ```
 
-Đây chỉ là **bước tổng hợp dữ liệu** để người phân tích quan sát những đích thường gặp trong khung thời gian. Nó **chưa tính baseline, chưa kiểm tra đích mới và chưa phát hiện C2**. Cần chú ý timezone của dữ liệu, dấu hiệu sampling, khả năng trùng flow hai chiều, khác biệt vendor exporter, và IP có thể đổi qua NAT/động IP.
+This is strictly an **aggregation step** highlighting top destinations in a window. It **does not compute baselines, test novelty, or detect C2**. Account for timezones, sampling flags, duplicate bidirectional flow exports, exporter differences, and NAT/dynamic IP shifts.
 
-### 9.2. Khi nào nên dùng truy vấn thay vì mô hình học máy?
+### 9.2. When to Use Deterministic Queries vs. Machine Learning
 
-Nếu câu hỏi là “có host nào trong VLAN khách gửi TCP tới database ngoài policy?”, một rule dựa trên segment, source/destination và port thường rõ ràng hơn mô hình học máy. Nếu câu hỏi là “máy nào đang thay đổi hành vi so với nhóm cùng vai trò trong nhiều tuần?”, baseline thống kê có thể hữu ích. NDR tốt **kết hợp cả hai**, với mức giải thích được và khả năng kiểm chứng bằng log/packet.
+To answer "did any guest VLAN host send TCP to a restricted database?", a deterministic segment/source/destination/port rule is far clearer than ML. To answer "which host drifted away from its peer group over weeks?", statistical baselines shine. Strong NDR **combines both**, retaining explainability and log/packet verifiability.
 
-## 10. Phân tích traffic mã hóa và những gì NDR không nhìn thấy
+## 10. Encrypted Traffic Analysis and What NDR Cannot See
 
-Ngày càng nhiều luồng dùng TLS 1.3, HTTP/2 qua TLS, HTTP/3 qua QUIC, DNS-over-HTTPS/TLS và mã hóa ở tầng ứng dụng. NDR vẫn có thể quan sát một số thông tin của đường mạng, nhưng không nên suy luận trực tiếp payload từ kích thước gói hay một fingerprint.
+More flows use TLS 1.3, HTTP/2 over TLS, HTTP/3 over QUIC, DoH/DoT, and app-layer encryption. NDR still observes network traits while avoiding direct payload claims from packet sizes or fingerprints.
 
-| Câu hỏi | Có thể trả lời bằng metadata? | Khi nào cần dữ liệu bổ sung? |
+| Question | Answerable from Metadata? | When Extra Data Is Needed |
 |---|---|---|
-| Máy A có kết nối tới IP B không? | Thường có tại điểm sensor phù hợp | NAT/proxy hoặc đường bất đối xứng có thể làm sai mapping. |
-| Kết nối dùng TCP/443 hay UDP/443? | Có thể xem transport/protocol | Không thể mặc định mọi traffic TCP/443 là HTTPS hợp lệ. |
-| Một host gửi bao nhiêu byte? | Có thể ước lượng từ flow hoặc capture | Flow sampling, offload, exporter semantics và nhiều điểm đo ảnh hưởng số liệu. |
-| HTTP request truy cập path nào? | Không nếu chỉ thấy TLS ciphertext | Cần log WAF/proxy/endpoint tại nơi giải mã, khi được phép. |
-| DNS QNAME là gì? | Có với DNS không mã hóa đi qua sensor | Với DoH/DoT cần resolver/endpoint logs nếu được thu. |
-| Payload có dữ liệu bí mật không? | Không thể xác minh chỉ từ volume/timing | Cần app/storage/DLP evidence và quyền điều tra thích hợp. |
-| Host bị nhiễm mã độc chưa? | Không thể chứng minh chỉ từ anomaly | Cần endpoint, forensic evidence, identity và ngữ cảnh hệ thống. |
+| Did Host A connect to IP B? | Usually yes at suitable sensor | NAT/proxy or asymmetric paths distort mapping. |
+| Did it use TCP/443 or UDP/443? | Transport/protocol visible | Never assume all TCP/443 is valid HTTPS. |
+| How many bytes did a host send? | Estimable from flows/captures | Sampling, offloads, exporter semantics, and multi-tap counting skew totals. |
+| Which HTTP path was accessed? | No if seeing TLS ciphertext | Requires authorized WAF/proxy/endpoint logs at decryption. |
+| What was the DNS QNAME? | Yes for plain DNS crossing sensor | DoH/DoT needs collected resolver/endpoint logs. |
+| Did the payload hold secrets? | Cannot verify from volume/timing | Needs app/storage/DLP evidence and proper investigative authority. |
+| Is the host malware-infected? | Cannot prove from anomaly alone | Needs endpoint, forensic, identity, and system context. |
 
-**Encrypted traffic analytics** có thể dùng chiều dài packet, timing, hướng bytes, protocol negotiation, đích mới, hành vi lặp lại. Kết luận phải phản ánh giới hạn: “hành vi tương đồng với một nhóm mẫu” là khác “đã giải mã được nội dung tấn công”.
+**Encrypted traffic analytics** examines packet lengths, timing, byte direction, protocol negotiation, destination novelty, and repetition. Phrasing must reflect limits: "behavior resembles a cluster" differs from "decrypted attack payload."
 
-Trong môi trường TLS proxy/WAF, đôi khi log ứng dụng có thể cung cấp URL/request ID, nhưng NDR thụ động ở ngoài TLS termination **không tự có quyền đọc dữ liệu đó**. Quyền truy cập log và việc giải mã cần tuân thủ chính sách bảo vệ dữ liệu.
+In TLS proxy/WAF setups, app logs may supply URLs/request IDs, though passive NDR outside TLS termination **lacks inherent rights to read them**. Log access and decryption remain bound by data protection policies.
 
-## 11. NDR trong mạng phân đoạn, VPN, Wi-Fi và cloud
+## 11. NDR Across Segmented, VPN, Wi-Fi, and Cloud Networks
 
-### 11.1. VLAN và east–west visibility
+### 11.1. VLANs and East–West Visibility
 
-Một sensor chỉ đặt ở Internet edge có thể bỏ sót traffic **giữa hai host cùng VLAN**, vì lưu lượng không đi qua router/firewall biên. Để phát hiện lateral movement, cần bố trí sensor hoặc telemetry tại uplink, switch core, vùng server, host hoặc mạng ảo theo đường thực tế.
+An Internet-edge sensor misses **same-VLAN host-to-host traffic** that never hits perimeter routers/firewalls. Catching lateral movement requires sensors or telemetry at uplinks, core switches, server zones, hosts, or virtual networks matching real datapaths.
 
-**VLAN không tự thực thi mọi chính sách xuyên vùng**. Nếu inter-VLAN routing diễn ra trên L3 switch, NDR/IPS đặt ở firewall Internet có thể không thấy traffic đó. Cần bản đồ datapath và điểm mirror/telemetry phù hợp thay vì chỉ dựa vào sơ đồ subnet.
+**VLANs do not enforce cross-zone rules by themselves.** If inter-VLAN routing happens on an L3 switch, Internet-firewall NDR/IPS misses it. Map true datapaths and place mirrors/telemetry accordingly rather than trusting logical subnet diagrams.
 
-### 11.2. VPN và truy cập từ xa
+### 11.2. VPN and Remote Access
 
-Trên đường VPN, trước khi giải mã ta có thể chỉ thấy **outer tunnel** giữa client và gateway; bên trong tunnel chứa inner IP/flows. NDR cần kết hợp log gateway, danh tính VPN và telemetry phía sau điểm giải mã nếu muốn nhận diện dịch vụ nội bộ mà người dùng đã truy cập.
+On VPN paths, pre-decryption views show only **outer tunnels** between clients and gateways; inner IPs/flows ride inside. NDR needs gateway logs, VPN identities, and post-decryption telemetry to track which internal services users accessed.
 
-Một NAT gateway có thể khiến nhiều user cùng xuất hiện dưới một IP nguồn; cần mapping theo thời gian để tránh nhầm danh tính.
+A NAT gateway can collapse multiple VPN users under one source IP; use time-aligned session mapping to avoid misattribution.
 
-### 11.3. Wi-Fi và IoT
+### 11.3. Wi-Fi and IoT
 
-Thiết bị IoT/OT hoặc camera thường không cài được EDR, vì vậy quan sát mạng qua NDR có giá trị đặc biệt. Baseline cần theo **loại thiết bị và lịch hoạt động**: camera truyền stream liên tục khác máy in thỉnh thoảng kết nối; cảm biến gửi telemetry định kỳ có thể giống mẫu beaconing nếu không có ngữ cảnh.
+IoT/OT gear and cameras rarely run EDR, making network-level NDR especially valuable. Tailor baselines by **device class and schedule**: streaming cameras differ from sporadic printers; sensors emitting periodic telemetry mimic beaconing without context.
 
-Chất lượng sóng Wi-Fi, roam, loss ở lớp 2 có thể làm thay đổi frequency/connection counts; đôi khi cần log AP/NAC để phân biệt lỗi mạng với hoạt động nguy hiểm.
+Wi-Fi signal quality, roaming, and L2 drops distort flow frequency/counts; pair AP/NAC logs to tell RF glitches apart from threats.
 
-### 11.4. Cloud, container và service mesh
+### 11.4. Cloud, Containers, and Service Meshes
 
-Trong VPC/VNet hay Kubernetes, sensor vật lý có thể không thấy toàn bộ traffic giữa ENI, node, Pod hoặc overlay. Các lựa chọn gồm cloud flow logs, traffic mirroring (nếu hỗ trợ), eBPF/host telemetry, proxy/service mesh logs và audit của orchestrator.
+In VPCs/VNets or Kubernetes, physical sensors miss ENI, node, pod, and overlay traffic. Options include cloud flow logs, traffic mirroring (where supported), eBPF/host telemetry, proxy/service mesh logs, and orchestrator audits.
 
-Cần đồng nhất **identity của workload** theo thời điểm: IP pod có thể tái sử dụng, instance scale-out làm đích mới tăng, service mesh tạo kết nối TLS khác. Một flow từ Envoy/sidecar có thể đại diện cho ứng dụng phía sau, nhưng không nên mặc định source IP của proxy chính là danh tính tác nhân.
+Track **workload identity over time**: pod IPs recycle, autoscaling adds new targets, and service meshes add mTLS hops. Flows from an Envoy/sidecar represent backed workloads, so never mistake the proxy's source IP for the originating actor.
 
-## 12. Từ cảnh báo tới phản ứng: playbook có kiểm soát
+## 12. From Alert to Response: Controlled Playbooks
 
-**Response** là phần phân biệt NDR với một hệ thống chỉ hiển thị dashboard. Tuy nhiên phản ứng cần phụ thuộc vào mức độ chắc chắn, mức quan trọng của tài sản và tác động có thể gây ra.
+**Response** separates NDR from passive dashboards. Responses must scale with confidence, asset value, and outage risk.
 
-### 12.1. Các mức phản ứng
+### 12.1. Response Tiers
 
-| Mức | Ví dụ | Khi nào phù hợp? |
+| Tier | Example | When Appropriate |
 |---|---|---|
-| **Quan sát** | Tạo alert, gắn tag case, lưu flow/PCAP trong phạm vi cho phép | Tín hiệu còn yếu hoặc đang thu baseline. |
-| **Triage** | Kéo DNS/EDR/identity logs, đối chiếu change ticket, xác minh owner | Cần loại trừ hoạt động hợp lệ trước khi kết luận. |
-| **Tăng giám sát** | Tạm tăng capture trong cửa sổ ngắn, log thêm egress theo quyền | Có dấu hiệu cần xác minh nhưng chưa đủ để chặn. |
-| **Hạn chế có chọn lọc** | Chặn đích cụ thể qua firewall/proxy, tắt session nghi vấn | Có bằng chứng và policy cho phép; tránh chặn cả subnet rộng. |
-| **Cô lập endpoint** | EDR/NAC đưa thiết bị vào vùng quarantine, hạn chế mạng | Sự cố nguy cơ cao, đã xét tới tác động nghiệp vụ và cách phục hồi. |
-| **Ứng phó sự cố** | Kích hoạt IR, bảo toàn bằng chứng, xác định phạm vi ảnh hưởng | Có dấu hiệu xâm nhập đáng tin cậy hoặc sự cố cần escalations. |
+| **Observe** | Emit alert, tag case, keep scoped flow/PCAP | Weak signals or active baselining. |
+| **Triage** | Pull DNS/EDR/identity logs, check change tickets, verify owner | Must rule out valid ops before acting. |
+| **Escalate monitoring** | Temporarily widen scoped capture or egress logging | Suspicious leads lacking blocking certainty. |
+| **Selective restriction** | Block specific target via firewall/proxy; kill suspicious session | Verified evidence & policy support; avoid wide subnet blocks. |
+| **Endpoint isolation** | EDR/NAC quarantines device | High-risk event with weighed business impact & recovery plan. |
+| **Incident response** | Activate IR, preserve evidence, scope blast radius | Credible intrusion indicators or escalating incident. |
 
-Một NDR thụ động chỉ có thể **đề xuất/điều phối** chặn nếu được nối với hệ thống enforcement. Không được tự mô tả việc đã ngăn một kết nối nếu sensor chỉ thu flow và phát cảnh báo sau đó.
+Passive NDR can only **propose/orchestrate** blocks via connected enforcement tools. Never claim a flow was stopped if the sensor only collects flows and alerts afterward.
 
-### 12.2. Playbook mẫu cho “unexpected periodic egress”
+### 12.2. Sample Playbook for "Unexpected Periodic Egress"
 
-1. Xác nhận cảnh báo không do sensor trùng dữ liệu hoặc mapping IP sai.
-2. Kiểm tra asset role, độ nhạy cảm, thời gian và baseline tương ứng.
-3. Liên kết DNS, proxy/WAF, EDR process, tài khoản và lịch thay đổi.
-4. Kiểm tra destination context và những tài sản khác cùng hành vi.
-5. Chấm mức độ ưu tiên; đánh giá rủi ro nếu kết nối tiếp tục diễn ra.
-6. Với bằng chứng đủ mạnh, yêu cầu phê duyệt hoặc áp chính sách ứng phó đã ủy quyền để chặn đích/cô lập asset.
-7. Giữ bằng chứng cần thiết, xác minh hành động hiệu lực và giám sát các luồng thay thế.
-8. Kiểm tra hoạt động dịch vụ sau phản ứng; có kế hoạch rollback và khôi phục.
-9. Đóng case với kết luận được hỗ trợ, cải thiện rule/baseline và cập nhật playbook.
+1. Confirm the alert is not duplicate sensor noise or an IP mapping error.
+2. Check asset role, sensitivity, timing, and matching baseline.
+3. Join DNS, proxy/WAF, EDR process, accounts, and change calendars.
+4. Inspect destination context and peer assets exhibiting similar traffic.
+5. Score priority; weigh risk if connections persist.
+6. With strong evidence, obtain approval or invoke authorized policy to block destination/isolate asset.
+7. Preserve required evidence, verify enforcement took effect, and watch for fallback paths.
+8. Verify business service health post-action; keep rollback and recovery ready.
+9. Close case with supported verdict, update rules/baselines, and refine playbooks.
 
-### 12.3. Giảm rủi ro do phản ứng tự động
+### 12.3. Curb Risks of Automated Response
 
-Nếu tự động chặn mọi đích mới, một lần deploy hoặc backup có thể gây **outage diện rộng**. Nên:
+Auto-blocking every new target during a deployment or backup can trigger **widespread outages**. Best practices:
 
-- Thử playbook ở chế độ alert-only/simulation trước khi bật enforcement.
-- Giới hạn phạm vi quyền API: chỉ được sửa rule cụ thể, đích cụ thể, thời gian cụ thể.
-- Dùng TTL cho block tạm và lưu lại người/automation tạo thay đổi.
-- Yêu cầu phê duyệt con người với tài sản trọng yếu hoặc hành động không dễ rollback.
-- Kiểm tra các thao tác phản ứng có thành công thật không; cảnh báo “action sent” chưa đồng nghĩa firewall đã áp rule.
-- Ghi log và audit đầy đủ, đo tác động lên luồng hợp lệ.
+- Test playbooks in alert-only/simulation mode before enabling enforcement.
+- Scope API permissions tightly: edit only specific rules, targets, and durations.
+- Enforce TTLs on temporary blocks and log the person/automation behind every edit.
+- Require human approval for critical assets or hard-to-reverse actions.
+- Verify enforcement actually succeeded; "API call sent" does not prove the firewall applied the rule.
+- Maintain complete audit logs and track impacts on legitimate flows.
 
-## 13. Đo độ hiệu quả của NDR và behavior analytics
+## 13. Measuring NDR and Behavior Analytics Effectiveness
 
-Một hệ thống tạo nhiều alert không chắc là hệ thống phát hiện tốt. Cần đo **chất lượng cảnh báo, độ bao phủ và khả năng phản ứng**.
+High alert volume does not equal strong detection. Measure **alert quality, coverage, and response outcomes**.
 
-### 13.1. Precision, recall và false positives
+### 13.1. Precision, Recall, and False Positives
 
-Đối với những sự kiện đã có ground truth phù hợp:
+For events with reliable ground truth:
 
-- **True Positive (TP):** cảnh báo phát hiện đúng hoạt động cần phát hiện.
-- **False Positive (FP):** cảnh báo nhưng không có hoạt động mục tiêu theo đánh giá.
-- **False Negative (FN):** hoạt động mục tiêu xảy ra nhưng không được phát hiện.
-- **True Negative (TN):** trường hợp bình thường được phân loại bình thường theo tập đánh giá.
+- **True Positive (TP):** alert accurately catches target activity.
+- **False Positive (FP):** alert fires without target activity per rubric.
+- **False Negative (FN):** target activity occurs undetected.
+- **True Negative (TN):** benign traffic accurately left unflagged in evaluation set.
 
-Hai chỉ số thường dùng:
+Two core metrics:
 
 \[
 \mathrm{Precision}=\frac{TP}{TP+FP}
@@ -564,105 +564,105 @@ Hai chỉ số thường dùng:
 \mathrm{Recall}=\frac{TP}{TP+FN}
 \]
 
-Với dữ liệu an ninh mất cân bằng lớn, chỉ nhìn **accuracy tổng thể** dễ gây hiểu nhầm. Ground truth cũng thường không đầy đủ: không phải mọi alert đã đóng là “sạch”, và không phải mọi tấn công bị bỏ sót đều có nhãn. Cần báo cáo phương pháp chọn mẫu, đánh nhãn và độ tin cậy của kết quả.
+In heavily imbalanced security data, **overall accuracy** misleads. Ground truth is often partial: closed alerts aren't guaranteed clean, and missed attacks rarely come labeled. Document sampling methods, labeling criteria, and metric uncertainty.
 
-### 13.2. Chỉ số vận hành
+### 13.2. Operational Metrics
 
-| Chỉ số | Ý nghĩa | Cạm bẫy |
+| Metric | Meaning | Pitfalls |
 |---|---|---|
-| **Alert volume** theo ngày/asset | Tải xử lý SOC và thay đổi policy/model | Nhiều alert không đồng nghĩa phát hiện tốt. |
-| **False positive rate** theo use case | Mức nhiễu khi vận hành | Cần mẫu xác minh đủ đại diện. |
-| **Time to detect / triage / respond** | Độ trễ từ hành vi tới hành động | Phải rõ mốc thời gian; log cloud có độ trễ riêng. |
-| **Sensor coverage** | % segment/workload quan trọng có telemetry phù hợp | “Có sensor trong VPC” không bảo đảm mọi east–west path. |
-| **Packet/flow drop, ingest lag** | Chất lượng pipeline | Dữ liệu thiếu làm báo cáo sai. |
-| **Use-case coverage** | Những hành vi rủi ro có quy tắc và dữ liệu quan sát | Không nên chỉ đếm số rule được cấu hình. |
-| **Time to validate** | Công sức triage mỗi alert | Tăng quá mức có thể gây alert fatigue. |
-| **Playbook success/rollback** | Hành động phản ứng hiệu lực và an toàn | “Gọi API thành công” không chắc đã cô lập đúng máy. |
-| **Model drift** | Baseline thay đổi theo môi trường | Relearn liên tục có thể hấp thụ hành vi xấu thành “bình thường”. |
+| **Alert volume** by day/asset | SOC workload and policy/model shifts | High volume does not equal good detection. |
+| **False positive rate** by use case | Operational noise level | Needs representative verified samples. |
+| **Time to detect / triage / respond** | Latency from behavior to action | Clarify start/end clocks; cloud logs add lag. |
+| **Sensor coverage** | % of critical segments/workloads with needed telemetry | "Sensor in VPC" does not ensure all east–west paths. |
+| **Packet/flow drops, ingest lag** | Pipeline quality | Incomplete data invalidates trends. |
+| **Use-case coverage** | Risk behaviors backed by rules & visible telemetry | Never just count configured rules. |
+| **Time to validate** | Analyst effort per alert | Excessive effort drives alert fatigue. |
+| **Playbook success/rollback** | Safe, effective response execution | "API HTTP 200" does not prove host isolation worked. |
+| **Model drift** | Environment shifts altering baselines | Continuous unvetted retraining absorbs bad behavior as "normal." |
 
-### 13.3. Kiểm thử detection có kiểm soát
+### 13.3. Controlled Detection Testing
 
-Tập kiểm thử nên bao gồm:
+Test suites should include:
 
-1. Traffic bình thường của từng nhóm tài sản và thời điểm khác nhau.
-2. Những thay đổi hợp lệ nhưng bất thường: backup lớn, deploy mới, cập nhật agent, vulnerability scan đã phê duyệt.
-3. Kịch bản mô phỏng an toàn trong lab: đích mới, thay đổi tần suất flow, nhiều kết nối nội bộ từ máy thử nghiệm.
-4. Dữ liệu bị thiếu/mất chiều hoặc lệch thời gian để kiểm tra độ tin cậy của kết quả.
-5. Việc phát hiện và phản ứng đúng policy, không ảnh hưởng các workload bên ngoài phạm vi thử nghiệm.
+1. Normal traffic per asset class and schedule.
+2. Legitimate anomalies: large backups, new deploys, agent updates, approved vulnerability scans.
+3. Safe lab simulations: unseen destinations, altered flow cadence, multi-host internal probes from test boxes.
+4. Degraded inputs: dropped directions or skewed clocks to test uncertainty handling.
+5. Policy-accurate detection and response without harming out-of-scope workloads.
 
-**Không cần và không nên phát tán mã độc hay tạo traffic tấn công vào mạng không được phép** để kiểm thử NDR. Sử dụng dữ liệu tổng hợp, lab cô lập hoặc kịch bản được đội bảo mật phê duyệt.
+**Never deploy live malware or attack traffic against unauthorized networks** to test NDR. Use synthetic data, isolated labs, or security-approved exercises.
 
-## 14. Sai lầm phổ biến và cách khắc phục
+## 14. Common Mistakes and Fixes
 
-| Hiểu lầm/sai lầm | Vì sao sai? | Cách làm đúng |
+| Mistake/Misconception | Why It Fails | Correct Practice |
 |---|---|---|
-| “Bất thường là xâm nhập.” | Backup, patch, deploy, monitoring đều làm traffic khác baseline. | Gắn bối cảnh asset, change log và bằng chứng từ nhiều nguồn. |
-| “Không có signature IDS thì không có sự cố.” | Hành vi mới hoặc mã hóa có thể không match chữ ký. | Bổ sung behavior analytics và threat hunting. |
-| “NDR nhìn được mọi HTTP request trong TLS.” | TLS/QUIC mã hóa payload; sensor chỉ thấy phần metadata phù hợp. | Kết hợp log tại proxy/WAF/endpoint được quyền. |
-| “Một sensor ở Internet edge đủ cho cả lateral movement.” | East–west traffic có thể không đi qua edge. | Đo đường đi thực, triển khai telemetry tại segment quan trọng. |
-| “Cùng IP nghĩa là cùng máy/người dùng.” | NAT, DHCP, VPN, proxy, container IP reuse làm mapping thay đổi. | Dùng identity/lease/NAT logs gắn thời gian. |
-| “Điểm anomaly cao thì nên block ngay.” | Model có false positive và sai lệch bối cảnh. | Multi-signal triage, hạn chế phạm vi, phê duyệt/rollback. |
-| “Cảnh báo trùng IOC là bằng chứng chắc chắn.” | IOC có thể cũ hoặc dịch vụ dùng chung. | Kiểm tra thời gian, provenance và ngữ cảnh. |
-| “Nhiều alert nghĩa là SOC hiệu quả.” | Alert fatigue có thể che incident quan trọng. | Đo precision, thời gian triage và chất lượng phản ứng. |
-| “Flow logs giống packet capture.” | Flow là dữ liệu tổng hợp/lấy mẫu theo nguồn. | Biết schema và giới hạn; dùng PCAP khi cần packet-level evidence. |
-| “Baseline chỉ cần tạo một lần.” | Mạng thay đổi theo role, cloud autoscaling, mùa vụ. | Quản lý version, drift, đánh giá lại ngưỡng và ngoại lệ. |
-| “NDR thay firewall/EDR/zero trust.” | Mỗi thành phần quan sát và enforcement ở điểm khác nhau. | Kết hợp nhiều lớp phòng vệ và identity-aware policy. |
-| “Block IP là chấm dứt sự cố.” | Có thể có nhiều đích, kết nối khác hoặc host đã bị chiếm quyền. | Điều tra phạm vi, kiểm tra endpoint/identity và IR. |
+| "Anomaly equals intrusion." | Backups, patches, deploys, monitoring alter baselines. | Attach asset context, change logs, multi-source evidence. |
+| "Zero IDS signatures means zero incidents." | Novel behavior or encryption evades signatures. | Add behavior analytics and threat hunting. |
+| "NDR reads every HTTP request in TLS." | TLS/QUIC hides payloads; sensors see partial metadata. | Pair authorized proxy/WAF/endpoint logs. |
+| "One edge sensor catches lateral movement." | East–west traffic often bypasses the edge. | Trace live paths; instrument key segments. |
+| "Same IP means same machine/user." | NAT, DHCP, VPN, proxies, pod churn rotate IPs. | Use time-aligned identity/lease/NAT mappings. |
+| "High anomaly score means block immediately." | Models produce FPs and lack business context. | Multi-signal triage, tight scope, approvals/rollback. |
+| "IOC match is absolute proof." | IOCs go stale or hit shared CDNs/infra. | Check age, provenance, and context. |
+| "More alerts means better SOC." | Alert fatigue hides critical incidents. | Track precision, triage time, and response quality. |
+| "Flow logs equal packet capture." | Flows summarize/sample per exporter rules. | Know schema limits; use PCAP for packet proof. |
+| "Build baselines once and forget." | Networks evolve via roles, autoscaling, seasonality. | Version models, track drift, review thresholds/exceptions. |
+| "NDR replaces firewalls/EDR/Zero Trust." | Each controls and sees different layers. | Layer defense with identity-aware policies. |
+| "Blocking an IP ends the incident." | Attackers use alternate targets/paths or compromised hosts. | Scope full blast radius, check endpoints/identities, run IR. |
 
-## 15. Bài tập thực hành có đáp án định hướng
+## 15. Practical Exercises with Guided Answers
 
-### Bài 1: phân biệt baseline thật và cảnh báo sai
+### Exercise 1: Separating True Baselines from False Alerts
 
-Một nhóm `backup-server` truyền dữ liệu lớn mỗi đêm lúc 02:00; hệ thống NDR đặt ngưỡng chung “outbound > 1 GB/giờ” và báo liên tục. Nên làm gì?
+A `backup-server` group transfers huge nightly volumes at 02:00; NDR enforces a global "outbound > 1 GB/hr" alert and fires nonstop. What should you do?
 
-**Gợi ý:** Xây baseline theo **role**, lịch backup và đích được phê duyệt; kiểm tra nguồn thật sự của traffic và loại dữ liệu được phép. Không nên tắt mọi alert outbound từ backup server, vì đích lạ hoặc truyền sai thời điểm vẫn có thể đáng ngờ.
+**Hint:** build baselines per **role**, backup schedule, and approved destinations; verify true traffic sources and allowed data types. Never disable all outbound alerts on backup servers—unexpected destinations or off-schedule transfers remain suspicious.
 
-### Bài 2: lateral movement hay kiểm thử bảo mật?
+### Exercise 2: Lateral Movement or Security Test?
 
-Workstation `10.10.10.25` kết nối TCP `445` tới nhiều server trong 5 phút. Cùng thời điểm có ticket scan nội bộ đã được phê duyệt. Có thể đóng alert ngay không?
+Workstation `10.10.10.25` hits TCP `445` across many servers in 5 minutes during an approved internal scan ticket window. Close the alert immediately?
 
-**Gợi ý:** Đối chiếu nguồn cụ thể, chủ sở hữu, lịch scan, scope, tool/process và thời gian; không lấy một ticket scan chung để cho phép mọi hành vi. Nếu khớp đầy đủ, có thể gắn nhãn hoạt động hợp lệ và tune detection theo đúng nguồn/cửa sổ thay vì loại bỏ use case.
+**Hint:** verify exact source, owner, scan schedule, target scope, tool/process, and timestamps; never treat a generic scan ticket as a blank check. If fully aligned, tag benign and tune detection narrowly for that source/window without disabling the use case.
 
-### Bài 3: cloud flow log báo nhiều kết nối từ một public IP
+### Exercise 3: Cloud Flow Logs Show Heavy Connections from One Public IP
 
-Sensor ở Internet gateway thấy một public IP kết nối tới nhiều domain. Điều đó có đủ để kết luận một host đã bị nhiễm mã độc?
+An Internet-gateway sensor sees a public IP contacting numerous domains. Enough to conclude a host is malware-infected?
 
-**Gợi ý:** Không. Có thể là NAT gateway dùng chung. Cần mapping NAT/conntrack, cloud inventory, ENI/pod logs và thời gian để xác định workload nguồn.
+**Hint:** no. It may be a shared NAT gateway. Correlate NAT/conntrack mappings, cloud inventory, ENI/pod logs, and timestamps to isolate the originating workload.
 
-### Bài 4: nghi DNS tunneling nhưng DNS đã mã hóa
+### Exercise 4: Suspected DNS Tunneling Over Encrypted DNS
 
-NDR thấy workstation gửi nhiều kết nối tới một resolver DoH, nhưng không có QNAME trong PCAP. Cách điều tra đúng?
+NDR sees a workstation making heavy connections to a DoH resolver without QNAMEs visible in PCAP. Proper investigation steps?
 
-**Gợi ý:** Không thể tự suy domain từ ciphertext. Kiểm tra chính sách resolver, endpoint DNS logs, EDR/browser configuration, mạng egress và mục đích dùng DoH theo quyền; đo traffic volume/timing nhưng chỉ kết luận khi có bằng chứng bổ sung.
+**Hint:** cannot guess domains from ciphertext. Inspect resolver policies, endpoint DNS logs, EDR/browser configs, network egress, and authorized DoH usage; measure traffic volume/timing while reserving conclusions for corroborating evidence.
 
-### Bài 5: có nên tự động cách ly một database production?
+### Exercise 5: Should You Auto-Isolate a Production Database?
 
-NDR báo database gửi dữ liệu đến một đích mới, điểm anomaly cao. Cô lập ngay có thể gây mất dịch vụ lớn. Chọn bước tiếp theo?
+NDR flags a database sending data to a new target with a high anomaly score. Immediate isolation risks a severe outage. Next steps?
 
-**Gợi ý:** Ưu tiên xác minh mapping, owner, job backup, tiến trình và dữ liệu liên quan; tăng giám sát, kiểm tra nguy cơ hiện tại, escalations theo playbook. Nếu có dấu hiệu sự cố nghiêm trọng cần can thiệp khẩn cấp, thực hiện theo quyền và quy trình được ủy quyền với kế hoạch phục hồi. Không để thuật toán một mình quyết định hành động khó đảo ngược.
+**Hint:** prioritize verifying IP mapping, owner, backup jobs, host processes, and touched data; tighten monitoring, assess live risk, and escalate per playbook. If severe compromise triggers emergency intervention, act under authorized procedures with recovery plans—never let an algorithm act alone on high-blast-radius moves.
 
-### Bài 6: đo lường hiệu quả
+### Exercise 6: Measuring Effectiveness
 
-Một hệ thống triển khai thêm rule mới làm số alert tăng gấp nhiều lần nhưng SOC vẫn xác nhận rất ít vụ việc. Những chỉ số nào cần nhìn?
+Adding new rules multiplied alerts while confirmed SOC cases barely budged. Which metrics matter?
 
-**Gợi ý:** Precision/false positives theo use case, tỷ lệ xác minh, time-to-triage, độ bao phủ sensor, ingest loss, mức độ nghiêm trọng và số trường hợp bị bỏ sót qua kiểm thử có kiểm soát; không dùng alert volume làm thước đo duy nhất.
+**Hint:** precision/FPs per use case, verification rate, time-to-triage, sensor coverage, ingest loss, severity mix, and missed events via controlled testing—never alert volume alone.
 
-## 16. Checklist triển khai NDR và behavior analytics an toàn
+## 16. Safe NDR and Behavior Analytics Checklist
 
-- [ ] Đã xác định tài sản quan trọng, ranh giới tin cậy, hướng east–west và north–south cần quan sát.
-- [ ] Bản đồ sensor/flow log đúng với mạng thực tế: VLAN, firewall, VPN, WAF, VPC, Kubernetes và đường proxy.
-- [ ] Telemetry có timestamp, source, schema, điểm capture, khả năng deduplicate và theo dõi dữ liệu bị mất.
-- [ ] Mapping IP → tài sản/owner/user/process được cập nhật theo thời gian; NAT/DHCP/proxy/cloud autoscaling đã được xét.
-- [ ] Baseline theo role, thời điểm, lịch vận hành và peer group, có xử lý cold start và model drift.
-- [ ] Detection dùng nhiều tín hiệu, có giải thích rõ điều quan sát được và giả thuyết chưa xác minh.
-- [ ] Có use case cho scanning, lateral movement, beaconing, DNS bất thường, egress lệch và vi phạm phân đoạn.
-- [ ] Những giới hạn của traffic mã hóa, TLS 1.3, QUIC, DoH/DoT và dữ liệu lấy mẫu được ghi rõ.
-- [ ] NDR liên kết được với SIEM, EDR, identity, DNS, WAF/proxy và firewall logs theo quyền cần thiết.
-- [ ] Cảnh báo có severity/context, case ID, evidence, owner, quyết định triage và thời hạn xử lý.
-- [ ] Phản ứng tự động được thử nghiệm, có giới hạn quyền, approval phù hợp, TTL và cơ chế rollback.
-- [ ] Đã đo precision, recall theo mẫu kiểm thử phù hợp, false positives, độ trễ phát hiện và độ bao phủ.
-- [ ] Dữ liệu nhạy cảm được tối thiểu hóa, phân quyền, mã hóa khi lưu/chuyển và có chính sách retention.
-- [ ] Có kịch bản giả lập an toàn, kiểm tra cả hoạt động hợp lệ lẫn tình huống phải phát hiện và theo dõi sau tuning.
-- [ ] Không coi NDR thay thế segmentation, firewall, TLS/mTLS, xác thực, bảo vệ endpoint hay giám sát ứng dụng.
+- [ ] Identified critical assets, trust boundaries, east–west and north–south paths to monitor.
+- [ ] Aligned sensor/flow-log maps with live topology: VLANs, firewalls, VPNs, WAFs, VPCs, Kubernetes, proxies.
+- [ ] Enforced timestamps, sources, schemas, vantage points, deduplication, and drop tracking in telemetry.
+- [ ] Kept IP → asset/owner/user/process mappings time-accurate across NAT/DHCP/proxies/cloud autoscaling.
+- [ ] Built baselines by role, schedule, ops calendar, and peer group, handling cold starts and model drift.
+- [ ] Required multi-signal detections clearly separating observed facts from unverified hypotheses.
+- [ ] Covered scanning, lateral movement, beaconing, DNS anomalies, odd egress, and segmentation violations.
+- [ ] Documented limits around encrypted traffic, TLS 1.3, QUIC, DoH/DoT, and sampled flows.
+- [ ] Integrated NDR with SIEM, EDR, identity, DNS, WAF/proxy, and firewall logs per least privilege.
+- [ ] Included severity/context, case ID, evidence, owner, triage disposition, and SLA in alerts.
+- [ ] Tested automated responses with scoped permissions, approvals, TTLs, and rollback mechanisms.
+- [ ] Measured precision, test-set recall, false positives, detection latency, and coverage.
+- [ ] Applied data minimization, RBAC, encryption in transit/at rest, and retention bounds for sensitive telemetry.
+- [ ] Built safe synthetic exercises testing both valid shifts and target detections, plus post-tuning monitoring.
+- [ ] Maintained segmentation, firewalls, TLS/mTLS, authentication, endpoint security, and app monitoring alongside NDR.
 
-**Ghi nhớ:** NDR không đơn thuần hỏi “packet này có khớp chữ ký nguy hiểm không?”, mà hỏi **“hành vi giao tiếp của thực thể này có khác kỳ vọng, có liên quan các dấu hiệu khác, và chúng ta có đủ bằng chứng để hành động không?”**. Để đạt giá trị thực tế, cần kết hợp telemetry đúng vị trí, baseline có ngữ cảnh, xác minh trên nhiều nguồn, phản ứng phù hợp mức rủi ro và đo lường liên tục — không biến mọi bất thường thành một kết luận xâm nhập.
+**Remember:** NDR does not simply ask "does this packet match a bad signature?", it asks **"does this entity's communication behavior diverge from expectation, correlate with other signals, and provide enough evidence for safe action?"** Real value comes from well-placed telemetry, contextual baselines, multi-source verification, risk-proportional responses, and continuous measurement—never jumping from anomaly straight to intrusion verdict.

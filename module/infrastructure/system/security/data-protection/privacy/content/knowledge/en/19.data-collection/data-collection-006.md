@@ -1,504 +1,504 @@
-# Thông báo ngay tại biểu mẫu
+# Just-in-Time Notice at the Form
 
-Một người học đang đăng ký tài khoản trên nền tảng đào tạo. Biểu mẫu yêu cầu email, tên hiển thị, đơn vị công tác, số điện thoại và một ô chọn “Tôi đồng ý với chính sách”. Nút **Đăng ký** nằm ngay dưới biểu mẫu. Nếu muốn biết vì sao hệ thống hỏi số điện thoại, dữ liệu có gửi cho nhà cung cấp AI hay được dùng để quảng cáo không, người học phải mở một trang chính sách dài nhiều màn hình rồi tự tìm câu trả lời.
+A learner is registering an account on a training platform. The form requests email, display name, workplace, phone number, and a checkbox "I agree to the policy." The **Register** button sits right below. To learn why the system asks for a phone number, whether data is sent to AI providers, or whether it is used for ads, the learner must open a multi-screen policy page and hunt for answers.
 
-Trường hợp này có thể khiến người dùng **cung cấp thông tin mà chưa hiểu mục đích, mức cần thiết hoặc các cách dùng quan trọng của dữ liệu ngay tại thời điểm thu**. Đặt một đường dẫn ở chân trang chưa chắc giúp họ có thông tin hữu ích khi quyết định nhập một trường cụ thể.
+This situation can cause users to **provide info without understanding the purpose, necessity, or key uses of the data right at the time of collection**. Placing a link in the footer does not reliably give them useful info when deciding whether to enter a specific field.
 
-**Thông báo ngay tại biểu mẫu** (*just-in-time privacy notice*, *contextual collection notice* hoặc *inline privacy explanation*) là cách cung cấp thông tin ngắn gọn, chính xác, dễ nhận thấy **ở đúng điểm và đúng thời điểm dữ liệu được yêu cầu hoặc bắt đầu được thu**, đồng thời dẫn tới thông báo đầy đủ khi cần. Cách làm này kết nối **minh bạch** với **thiết kế thu thập tối thiểu và kiểm soát mục đích**.
+**Just-in-time notice at the form** (*just-in-time privacy notice*, *contextual collection notice*, or *inline privacy explanation*) means providing concise, accurate, noticeable information **at the exact place and time data is requested or collection begins**, while linking to the full notice when needed. This approach connects **transparency** with **data minimization design and purpose control**.
 
-Bài thuộc chương **Thu thập dữ liệu** của module **SECURITY_DATA_PROTECTION_PRIVACY**. Trong phạm vi bảo vệ quyền riêng tư suốt vòng đời dữ liệu — từ xác định mục đích, giảm thu thập, thông báo minh bạch, quyền của chủ thể dữ liệu, *Privacy by Design*, chia sẻ, lưu giữ, xóa đến đánh giá tác động quyền riêng tư — thông báo tại biểu mẫu phải phản ánh đúng cách hệ thống xử lý dữ liệu thật, không chỉ là một đoạn văn trang trí cho UX.
+This lesson belongs to the **Data Collection** chapter of the **SECURITY_DATA_PROTECTION_PRIVACY** module. Within lifecycle privacy protection—from purpose definition, minimization, transparency, and subject rights to *Privacy by Design*, sharing, retention, deletion, and impact assessments—form notices must reflect how the system actually processes data, not merely serve as UX decoration.
 
-> **Lưu ý pháp lý:** Thông tin nào bắt buộc, lúc nào phải cung cấp, hình thức ra sao, có cần thông báo riêng khi thu gián tiếp hoặc thu dữ liệu nhạy cảm hay không phụ thuộc vào pháp luật, hoạt động và nhóm người dùng áp dụng. Ví dụ về cách viết trong bài là **mẫu tham khảo**, không thay thế việc xác định căn cứ xử lý, nghĩa vụ thông báo, điều kiện xin sự đồng ý và các quyền theo quy định hiện hành. Không tự suy rằng một checkbox hoặc một đoạn notice làm mọi hoạt động xử lý trở nên hợp pháp.
+> **Legal Note:** Which information is mandatory, when it must be delivered, in what form, and whether separate notices apply to indirect collection or sensitive data depend on applicable law, activity, and user group. Phrasing examples in this lesson are **reference templates** and do not replace identifying processing bases, statutory notice duties, consent conditions, and rights under current law. Never assume a checkbox or notice snippet makes every processing activity lawful.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích vì sao **thông báo tại điểm thu** khác với việc chỉ đặt link chính sách ở footer.
-2. Xác định **khi nào, ở đâu và cho ai** cần hiển thị lời giải thích liên quan đến một trường hoặc thao tác thu thập.
-3. Phân biệt **thông báo**, **căn cứ xử lý**, **sự đồng ý**, **lựa chọn tùy chọn** và **điều kiện bắt buộc để dùng dịch vụ**.
-4. Viết microcopy chính xác cho những trường thường gặp: email, số điện thoại, vị trí, tài liệu tải lên, lịch sử học và dữ liệu dùng cho gợi ý.
-5. Thiết kế thông báo theo nhiều lớp: câu giải thích ngắn tại trường, phần mở rộng đúng ngữ cảnh và nguồn thông tin đầy đủ.
-6. Xử lý biểu mẫu nhiều bước, mobile, upload dữ liệu của người khác, trẻ em/người đại diện, SDK và luồng thu gián tiếp.
-7. Gắn lời thông báo với **mã mục đích, schema/API, nhà cung cấp, thời hạn, các quyền và phiên bản** để tránh lệch giữa UI và backend.
-8. Kiểm tra khả năng đọc hiểu, hỗ trợ tiếp cận, lỗi tương tác và đo hiệu quả mà không thu thêm dữ liệu cá nhân thừa.
-9. Áp dụng kiến thức vào một biểu mẫu đăng ký và nộp bài tập của nền tảng học tập.
+1. Explain why **point-of-collection notice** differs from merely putting a policy link in the footer.
+2. Determine **when, where, and to whom** explanations relating to a field or collection action must be shown.
+3. Distinguish **notice**, **processing basis**, **consent**, **optional product preferences**, and **mandatory conditions to use a service**.
+4. Write accurate microcopy for common fields: email, phone number, location, uploaded files, learning history, and recommendation data.
+5. Design layered notices: short field-level explanation, contextual expansion, and full information source.
+6. Handle multi-step forms, mobile, uploads containing others' data, children/representatives, SDKs, and indirect flows.
+7. Bind notice wording to **purpose IDs, schemas/APIs, providers, retention, rights, and versions** to prevent UI–backend drift.
+8. Test readability, accessibility, interaction errors, and measure effectiveness without collecting extra personal data.
+9. Apply these practices to a learning platform's registration and assignment-submission forms.
 
-## 2. Vì sao phải thông báo **ngay tại biểu mẫu**?
+## 2. Why Deliver Notice **Right at the Form**?
 
-### 2.1. Đúng lúc người dùng cần quyết định
+### 2.1. At the Exact Moment Users Need to Decide
 
-Một trang chính sách đầy đủ vẫn có giá trị, nhưng thường nằm xa thời điểm cá nhân nhập dữ liệu. Khi ô “Số điện thoại” xuất hiện, người dùng cần hiểu **nó dùng để làm gì và có bắt buộc không**, thay vì phải đọc mọi phần của chính sách để đoán ý nghĩa.
+A full policy page still has value, yet sits far removed from when an individual types data. When the "Phone number" box appears, users need to know **what it is used for and whether it is required**, rather than reading an entire policy to guess.
 
-Ví dụ tốt hơn cho một trường **thực sự tùy chọn**:
+Better example for a **genuinely optional** field:
 
-> **Số điện thoại (không bắt buộc)** — Chỉ dùng để liên hệ về buổi học khi bạn chọn nhận thông báo qua điện thoại. Bạn có thể bỏ trống.
+> **Phone number (optional)** — Used only to contact you about class sessions if you choose phone notifications. You can leave this blank.
 
-Câu này chỉ phù hợp nếu hệ thống **thật sự không thu khi bỏ trống, không sử dụng số cho mục đích khác và có điều kiện xử lý phù hợp**.
+This wording is appropriate only if the system **genuinely collects nothing when left blank, uses the number for no other purpose, and has valid processing conditions**.
 
-### 2.2. Giảm bất ngờ và chênh lệch thông tin
+### 2.2. Reducing Surprise and Information Asymmetry
 
-Cá nhân không biết toàn bộ luồng dữ liệu bên trong sản phẩm. Họ có thể kỳ vọng rằng một file bài tập chỉ được giảng viên xem, trong khi thực tế file đi qua dịch vụ lưu trữ, công cụ chấm điểm hoặc một nhà cung cấp AI.
+Individuals cannot see internal product data flows. They might expect an assignment file to be viewed solely by instructors, while in reality it passes through storage providers, grading tools, or an AI vendor.
 
-Một thông báo hữu ích tại nút **Tải bài** có thể nói rõ **ai sử dụng, dùng để làm gì, có chuyển tới dịch vụ ngoài hay không và nơi xem thêm**. Đặc biệt chú ý các hoạt động người dùng khó tự dự đoán.
+A helpful notice near the **Upload Assignment** button can state clearly **who uses it, for what purpose, whether it goes to external services, and where to read more**—especially highlighting activities users would not expect.
 
-### 2.3. Hỗ trợ thu thập tối thiểu
+### 2.3. Supporting Data Minimization
 
-Để viết rõ “Vì sao cần số điện thoại?”, nhóm sản phẩm phải trả lời liệu trường đó thực sự cần hay chỉ thu vì thói quen. Nếu không có lời giải thích đáng tin cậy về mục đích, giải pháp tốt có thể là **bỏ trường** chứ không phải viết dài hơn.
+To write clearly "Why is phone number needed?", the product team must answer whether the field is truly needed or kept out of habit. Without a credible purpose explanation, the better solution may be **dropping the field** rather than writing longer text.
 
-### 2.4. Giảm rủi ro thông báo “chỉ để hoàn thành biểu mẫu”
+### 2.4. Avoiding "Check-the-Box" Notices
 
-Một notice đặt ở vị trí không ai thấy, bị thu gọn mặc định sau nhiều thao tác, hoặc viết “chúng tôi có thể dùng dữ liệu vì nhiều mục đích khác nhau” khó giúp cá nhân hiểu các cách dùng quan trọng. Mục đích của thông báo tại biểu mẫu không phải chỉ tạo **bằng chứng đã hiển thị một câu**, mà là giúp người dùng **nắm được thông tin cần thiết để lựa chọn và thực hiện quyền trong bối cảnh thật**.
+A notice placed out of sight, collapsed by default behind multiple taps, or saying "we may use data for various purposes" fails to help individuals grasp material uses. The goal of form notices is not merely creating **proof that a sentence rendered**, but helping users **obtain info needed to choose and exercise rights in real context**.
 
-## 3. Phân biệt năm khái niệm dễ bị gộp làm một
+## 3. Distinguishing Five Commonly Conflated Concepts
 
-| Khái niệm | Câu hỏi nó trả lời | Ví dụ | Lỗi cần tránh |
+| Concept | Question It Answers | Example | Mistake to Avoid |
 | --- | --- | --- | --- |
-| **Thông báo quyền riêng tư** | Dữ liệu được thu/dùng thế nào, vì sao, ai nhận và quyền nào áp dụng? | “Email dùng để tạo tài khoản và gửi thông tin truy cập.” | Coi việc đọc một đoạn văn là sự đồng ý cho mọi xử lý. |
-| **Cơ sở xử lý** | Tổ chức dựa trên căn cứ/điều kiện nào theo luật áp dụng? | Hồ sơ căn cứ riêng cho đăng nhập, marketing và nghiên cứu. | Chọn căn cứ tùy tiện sau khi đã thu dữ liệu. |
-| **Sự đồng ý** | Trong hoạt động thực sự dựa vào đồng ý, cá nhân có thực hiện một lựa chọn đáp ứng điều kiện không? | Ô chọn tùy chọn nhận bản tin nếu khung áp dụng yêu cầu/cho phép cách đó. | Checkbox được chọn sẵn hoặc gộp với điều kiện không liên quan. |
-| **Tùy chọn sản phẩm** | Người dùng muốn bật tính năng/kênh nào? | Bật hoặc tắt nhắc lịch qua SMS. | Nói nút tắt thay đổi xử lý backend nhưng thực tế chỉ ẩn UI. |
-| **Điều kiện sử dụng dịch vụ** | Điều kiện nào cần để thực hiện chức năng thật sự? | Email dùng cho đăng nhập nếu đây là cách hệ thống được thiết kế. | Gắn marketing không cần thiết thành điều kiện bắt buộc để học. |
+| **Privacy notice** | How is data collected/used, why, who receives it, and what rights apply? | "Email is used to create your account and send access info." | Treating reading a paragraph as consent for all processing. |
+| **Processing basis** | On which statutory basis/condition does the organization rely? | Separate basis records for login, marketing, and research. | Picking a basis arbitrarily after collecting data. |
+| **Consent** | Where an activity genuinely relies on consent, did the person make a compliant choice? | Optional newsletter checkbox if applicable framework requires/permits that method. | Pre-checked boxes or bundling with unrelated conditions. |
+| **Product preference** | Which feature/channel does the user want enabled? | Toggling SMS reminders on or off. | Claiming a toggle changes backend behavior when it only hides UI. |
+| **Service conditions** | What is genuinely required to perform the function? | Email for login if the system is designed that way. | Making unneeded marketing a mandatory condition to learn. |
 
-### 3.1. “Tôi đã đọc” không tự bằng “Tôi đồng ý”
+### 3.1. "I Have Read" Does Not Automatically Equal "I Consent"
 
-Nút hoặc checkbox “Tôi đã đọc chính sách quyền riêng tư” có thể ghi nhận một hành động giao diện, nhưng **không tự tạo sự đồng ý hợp lệ** cho mọi mục đích. Ngược lại, không phải mọi hoạt động xử lý đều cần checkbox đồng ý: phải đánh giá **đúng căn cứ và điều kiện** cho mỗi hoạt động.
+A button or checkbox saying "I have read the privacy policy" may record a UI action, yet **does not create valid consent** for every purpose. Conversely, not every processing activity needs a consent checkbox: assess **the right basis and conditions** for each activity.
 
-### 3.2. Notice không hợp thức hóa thu thập thừa
+### 3.2. Notice Does Not Legitimize Excess Collection
 
-Câu “Chúng tôi sẽ thu vị trí chính xác để cải thiện trải nghiệm” **không tự chứng minh việc thu GPS là cần thiết, hợp pháp hoặc tương xứng**. Phải xem chức năng, mục đích, căn cứ, rủi ro, biện pháp và quyền.
+Writing "We collect precise location to improve experience" **does not prove GPS collection is necessary, lawful, or proportionate**. Examine function, purpose, basis, risks, safeguards, and rights.
 
-### 3.3. Chấp nhận điều khoản dịch vụ không tự bao phủ marketing
+### 3.3. Accepting Terms of Service Does Not Automatically Cover Marketing
 
-Điều khoản dịch vụ, thông báo quyền riêng tư và lựa chọn marketing có thể liên quan nhau nhưng **không nên gộp thành một ô** khiến người dùng không phân biệt được dịch vụ chính với hoạt động tùy chọn.
+Terms of service, privacy notices, and marketing choices may relate, yet **should not be merged into one box** obscuring core service conditions from optional activities.
 
-## 4. Thông báo tại biểu mẫu phải chứa thông tin gì?
+## 4. What Must a Form Notice Contain?
 
-Không có một đoạn văn cố định cho mọi form. Hãy bắt đầu từ **hoạt động xử lý thực tế** và những thông tin quan trọng ngay tại điểm thu.
+There is no fixed paragraph for every form. Start from **actual processing activities** and info vital at the point of collection.
 
-### 4.1. Sáu câu hỏi nền tảng
+### 4.1. Six Foundational Questions
 
-1. **Thu thông tin gì?** Ví dụ email, tên, vị trí, ảnh, kết quả bài học, dữ liệu từ thiết bị.
-2. **Để làm gì?** Diễn đạt mục đích cụ thể, không chỉ “nâng cao dịch vụ”.
-3. **Bắt buộc hay tùy chọn?** Nếu không cung cấp thì chức năng nào không thực hiện được?
-4. **Ai có thể nhận hoặc sử dụng?** Bên trong tổ chức, giảng viên, người quản lý, nhà cung cấp hoặc bên nhận khác trong phạm vi phù hợp.
-5. **Lưu trong bao lâu hoặc theo tiêu chí nào?** Khi thông tin này quan trọng tại điểm thu, giải thích ngắn và dẫn tới phần đầy đủ.
-6. **Người dùng có quyền/lựa chọn nào và tìm ở đâu?** Kênh thực hiện quyền, quản lý tùy chọn, liên hệ và chính sách đầy đủ.
+1. **What info is collected?** E.g., email, name, location, photos, lesson results, device data.
+2. **For what purpose?** Articulate concrete purposes, not just "improve service."
+3. **Required or optional?** If omitted, which function cannot run?
+4. **Who may receive or use it?** Internal staff, instructors, managers, vendors, or other scoped recipients.
+5. **How long is it kept or by what criteria?** When important at collection time, summarize briefly and link to details.
+6. **What rights/choices exist and where to find them?** Rights channels, preference management, contacts, and full policy.
 
-Còn phải xác định **những nội dung bắt buộc khác theo luật áp dụng** như chủ thể chịu trách nhiệm, căn cứ, chi tiết chuyển dữ liệu, quyền cụ thể hoặc thông tin liên hệ; lời giải thích ngắn tại trường **không nhất thiết chứa đủ mọi nghĩa vụ**.
+Also determine **other mandatory disclosures under applicable law** such as controller identity, basis, transfer details, specific rights, or contact info; short field explanations **do not necessarily replace full statutory notices**.
 
-### 4.2. Ma trận thông tin theo ngữ cảnh
+### 4.2. Contextual Information Matrix
 
-| Bối cảnh | Điều người dùng cần biết ngay | Nơi giải thích sâu hơn |
+| Context | What Users Need to Know Immediately | Where to Explain Deeper |
 | --- | --- | --- |
-| Đăng ký bằng email | Mục đích tạo tài khoản, thông báo cần thiết, có dùng marketing riêng không. | Chính sách đầy đủ về căn cứ, quyền, lưu giữ và bên nhận. |
-| Số điện thoại tùy chọn | Dùng cho cuộc gọi/SMS nào, có bắt buộc không, thay đổi được không. | Chi tiết nhà cung cấp liên lạc và lựa chọn nếu có. |
-| Tải ảnh hoặc bài tập | Ai xem, nội dung có thông tin người khác không, có dùng AI/chấm tự động không khi áp dụng. | Quy định dữ liệu tải lên, quyền, thời hạn và bên nhận. |
-| Chia sẻ vị trí | Chính xác hay gần đúng, có thu nền không, dùng một lần hay thường xuyên. | Mục đích, quyền hệ điều hành, lịch sử và các cách dùng khác. |
-| Trắc nghiệm năng lực | Kết quả phục vụ phản hồi học tập hay được gửi tới quản lý/HR. | Điều kiện xử lý, giải thích đánh giá, quyền liên quan. |
-| Đăng ký nhận bản tin | Nội dung được gửi và cách dừng. | Thông tin tiếp thị, lựa chọn, đối tác theo phạm vi. |
-| Bật gợi ý AI | Dữ liệu nào làm đầu vào, ai xử lý và tính năng ảnh hưởng thế nào. | Giải thích nhà cung cấp, dữ liệu dẫn xuất, thời hạn và quyền. |
+| Email signup | Account creation purpose, essential notices, whether separate marketing applies. | Full policy on basis, rights, retention, and recipients. |
+| Optional phone number | Which calls/SMS it serves, whether mandatory, whether changeable. | Comms vendor details and preferences if any. |
+| Upload photo or assignment | Who views it, whether others' info is inside, whether AI/auto-grading runs if applicable. | Upload rules, rights, retention, and recipients. |
+| Location sharing | Precise or approximate, background collection or one-time/frequent. | Purpose, OS permissions, history, and other uses. |
+| Competency quiz | Whether results serve study feedback or go to managers/HR. | Processing conditions, evaluation explanations, relevant rights. |
+| Newsletter signup | Content sent and how to stop. | Marketing info, choices, scoped partners. |
+| Enable AI recommendations | Which input data, who processes, how feature impacts user. | Vendor explanation, derived data, retention, and rights. |
 
-### 4.3. Thông tin “bất ngờ” cần được ưu tiên
+### 4.3. Prioritize "Surprising" Uses
 
-Một form chỉ thu email để đăng nhập có thể không cần kể hết mọi chi tiết trong dòng helper. Nhưng nếu trường email còn dùng để tạo hồ sơ marketing, hoặc bài làm còn dùng để chấm điểm nhân viên, đó là **những cách dùng quan trọng không nên che trong link ở cuối**.
+A form collecting email strictly for login may not need every detail in helper text. Yet if that email also builds marketing profiles, or assignments feed employee scoring, those are **material uses that must not be buried in a footer link**.
 
-**Thông báo theo ngữ cảnh không có nghĩa được bỏ qua thông tin bắt buộc**; nó giúp chọn nơi và mức chi tiết để cá nhân dễ thấy và hiểu.
+**Contextual notice does not mean omitting required disclosures**; it determines placement and detail level so people easily see and understand.
 
-## 5. Kiến trúc thông báo nhiều lớp
+## 5. Layered Notice Architecture
 
-Một mô hình hữu ích là **progressive disclosure** — cung cấp thông tin từng lớp, nhưng không giấu các điểm quan trọng ở nơi khó tiếp cận.
+A useful model is **progressive disclosure**—delivering info in layers without hiding crucial points where hard to reach.
 
-| Lớp | Vị trí | Nội dung | Điều kiện chất lượng |
+| Layer | Placement | Content | Quality Criteria |
 | --- | --- | --- | --- |
-| **Lớp 1 — tại trường/hành động** | Cạnh nhãn, ngay trước upload, cạnh checkbox hoặc nút bật tính năng. | Mục đích, bắt buộc/tùy chọn, điểm quan trọng hoặc khác kỳ vọng. | Ngắn, rõ, hiện khi cần; không dựa vào hover duy nhất. |
-| **Lớp 2 — giải thích theo ngữ cảnh** | Expand/collapse, liên kết “Tìm hiểu cách dữ liệu được dùng”, panel phù hợp. | Bên nhận, loại dữ liệu, thời hạn, quyền, hệ quả và ví dụ. | Dễ mở trên mobile, hỗ trợ bàn phím/screen reader. |
-| **Lớp 3 — thông báo đầy đủ** | Trang/chức năng chính sách có địa chỉ ổn định. | Toàn bộ thông tin bắt buộc theo quy định và hoạt động. | Chính xác, tìm được, có phiên bản và ngôn ngữ phù hợp. |
+| **Layer 1 — at field/action** | Next to label, right before upload, beside checkbox or toggle. | Purpose, required/optional, material or unexpected points. | Short, clear, visible when needed; never hover-only. |
+| **Layer 2 — contextual expansion** | Expand/collapse, "Learn how data is used" link, appropriate panel. | Recipients, data types, retention, rights, consequences, examples. | Easy on mobile, keyboard/screen-reader accessible. |
+| **Layer 3 — full notice** | Policy page/section at a stable URL. | Complete disclosures required by regulation and operations. | Accurate, findable, versioned, appropriate language. |
 
-### 5.1. Ba lớp không phải giấy phép giấu thông tin
+### 5.1. Three Layers Are Not a License to Hide Information
 
-Nếu một form chuyển bài tập sang AI của bên thứ ba, việc này có thể quan trọng đến mức **phải được nêu tại lớp 1 hoặc lớp 2 đủ rõ** theo điều kiện áp dụng. Không thể chỉ ẩn dòng “có thể dùng bên thứ ba” ở cuối chính sách rồi nói rằng đã thông báo theo nhiều lớp.
+If a form sends assignments to third-party AI, that may be material enough to **state clearly in Layer 1 or Layer 2** under applicable conditions. You cannot hide "may use third parties" at the bottom of a policy and claim layered transparency.
 
-### 5.2. Vị trí đặt
+### 5.2. Placement Rules
 
-Các nguyên tắc thực hành:
+Practical guidelines:
 
-- Helper text sát với trường cần giải thích, **trước khi người dùng nhập dữ liệu** nếu có ý nghĩa quyết định.
-- Thông báo cho upload nên ở **trước nút chọn tệp**, không chỉ sau khi tải lên thành công.
-- Với các tính năng nhạy cảm, lời giải thích nên gần nút **Bật/Đồng ý/Gửi**, không phải một trang trước đó không được nhắc lại.
-- Link đầy đủ không nên mở một luồng làm mất dữ liệu đang nhập.
-- Nội dung quan trọng không chỉ hiện trong tooltip khi rê chuột; mobile và người dùng bàn phím có thể không thấy.
-- Không đặt dưới vùng bị bàn phím ảo che hoặc giữa nhiều nhãn không liên quan.
-- Phải đủ tương phản, kích thước và khoảng cách để người dùng đọc được.
+- Helper text sits adjacent to the field, **before the user enters data** if decision-relevant.
+- Upload notices appear **before the file-picker button**, not only after successful upload.
+- For sensitive features, explanations sit near the **Enable/Agree/Submit** control, not unrepeated from an earlier page.
+- Links to full notices should not wipe form input.
+- Critical info must not appear only in hover tooltips; mobile and keyboard users may miss them.
+- Avoid placing text under virtual keyboards or between unrelated labels.
+- Ensure sufficient contrast, font size, and spacing for readability.
 
-## 6. Viết lời thông báo theo công thức ngắn, đúng thực tế
+## 6. Writing Concise, Realistic Notice Copy
 
-Một công thức cho lớp 1 là:
+One formula for Layer 1:
 
-> **[Trường dữ liệu]** — Chúng tôi dùng [dữ liệu] để [mục đích cụ thể]. [Bắt buộc/tùy chọn và hệ quả]. [Thông tin cần chú ý, cách thay đổi hoặc liên kết].
+> **[Data field]** — We use [data] to [specific purpose]. [Required/optional and consequence]. [Key info, how to change, or link].
 
-Nhưng công thức **không thay thế việc hiểu luồng backend**. Nếu hệ thống còn mục đích khác, cần phân lớp thông tin đầy đủ hoặc thay đổi thiết kế.
+Still, a formula **cannot substitute for understanding backend flows**. If systems serve extra purposes, disclose across layers accurately or change the design.
 
-### 6.1. Trước và sau
+### 6.1. Before and After
 
-| Cách viết chưa tốt | Cách viết có ích hơn — chỉ sử dụng khi đúng với hệ thống |
+| Poor Copy | More Helpful Copy — Use Only When True for Your System |
 | --- | --- |
-| “Chúng tôi thu thập dữ liệu để nâng cao trải nghiệm.” | “Chúng tôi lưu bài đang học để bạn tiếp tục đúng vị trí khi đăng nhập lại.” |
-| “Số điện thoại của bạn sẽ được xử lý phù hợp.” | “Số điện thoại không bắt buộc. Nếu cung cấp, chúng tôi dùng để gửi nhắc lịch học qua SMS theo lựa chọn của bạn.” |
-| “Đồng ý cho chúng tôi và đối tác sử dụng mọi thông tin.” | “Nhận bản tin giới thiệu khóa học (tùy chọn). Bạn có thể đổi lựa chọn qua cài đặt hoặc đường dẫn trong email.” |
-| “Hình ảnh có thể được lưu và phân tích.” | “Ảnh bài tập được giảng viên được phân quyền xem để phản hồi; xem thêm thời hạn lưu và bên cung cấp lưu trữ.” |
-| “Dữ liệu dùng cho phân tích hiệu năng.” | “Chúng tôi thu mã lỗi và loại thiết bị để tìm nguyên nhân video không phát; không cần nội dung bài tập cho mục đích này.” |
-| “Chúng tôi có thể chia sẻ dữ liệu với bên thứ ba.” | “Dịch vụ [loại nhà cung cấp] hỗ trợ lưu tệp bạn tải lên; xem thông tin bên nhận và điều kiện xử lý.” |
-| “Kết quả dùng cho các mục đích thích hợp.” | “Kết quả bài kiểm tra được hiển thị cho bạn và [nhóm người nhận thực tế]; nếu dùng cho đánh giá lao động, phải giải thích đúng mục đích đó.” |
-| “Dữ liệu được giữ khi cần.” | “Dữ liệu được giữ theo [tiêu chí cụ thể] trong chính sách; sau mốc đó chúng tôi xử lý theo các nghĩa vụ/ngoại lệ áp dụng.” |
+| "We collect data to improve experience." | "We save your current lesson so you can resume at the exact spot when logging back in." |
+| "Your phone number will be processed appropriately." | "Phone number is optional. If provided, we use it to send SMS study reminders per your choice." |
+| "Agree to let us and partners use all info." | "Receive new course newsletters (optional). You can change your choice in settings or via email links." |
+| "Images may be stored and analyzed." | "Assignment images are viewed by authorized instructors for feedback; see retention limits and storage provider details." |
+| "Data used for performance analytics." | "We collect error codes and device types to diagnose video playback failures; assignment content is not needed for this." |
+| "We may share data with third parties." | "[Provider category] helps store files you upload; see recipient details and processing conditions." |
+| "Results used for appropriate purposes." | "Quiz results are shown to you and [actual recipient group]; if used for employment evaluation, explain that exact purpose." |
+| "Data kept as needed." | "Data is kept per [specific criteria] in the policy; thereafter we handle it under applicable obligations/exceptions." |
 
-Các câu sau **không phải xác nhận** rằng nền tảng cụ thể chỉ làm những việc được nêu. Nếu thông tin thực tế khác, phải sửa câu hoặc hệ thống.
+The improved sentences **do not assert** any specific platform does only what is stated. If actual operations differ, fix either the copy or the system.
 
-### 6.2. Tránh các từ làm rỗng ý nghĩa
+### 6.2. Avoid Meaningless Weasel Words
 
-Các cụm như **“có thể”, “đôi khi”, “cho các lợi ích phù hợp”, “vì trải nghiệm tốt hơn”, “bao gồm nhưng không giới hạn”, “bên thứ ba đáng tin cậy”** có thể khiến cá nhân không biết hoạt động nào thực sự xảy ra.
+Phrases like **"may", "sometimes", "for appropriate benefits", "for a better experience", "including but not limited to", "trusted third parties"** leave individuals guessing which activities actually occur.
 
-Không phải mọi từ “có thể” đều sai — có những hoạt động có điều kiện. Khi dùng, phải giải thích **điều kiện nào kích hoạt, dữ liệu gì và mục đích gì**.
+Not every "may" is wrong—conditional activities exist. When using it, explain **which condition triggers it, what data, and what purpose**.
 
-### 6.3. Không hứa tuyệt đối
+### 6.3. Avoid Absolute Promises
 
-Không viết:
+Never write:
 
-- “Chúng tôi không bao giờ chia sẻ dữ liệu” khi có nhà cung cấp hạ tầng nhận dữ liệu trong vai trò xử lý.
-- “Xóa hoàn toàn mọi nơi ngay lập tức” khi backup có vòng đời riêng và nghĩa vụ giữ hợp lệ.
-- “Bạn kiểm soát tất cả dữ liệu” khi một số quyền có điều kiện hoặc ngoại lệ.
-- “Chỉ bạn xem bài làm” nếu giảng viên hoặc bộ phận hỗ trợ được phép truy cập.
-- “AI không bao giờ lưu” khi chưa kiểm tra sản phẩm, cấu hình và điều kiện nhà cung cấp.
+- "We never share data" when infrastructure vendors receive data as processors.
+- "Permanently deleted everywhere immediately" when backups have separate cycles and valid retention duties apply.
+- "You control all data" when some rights carry conditions or exceptions.
+- "Only you view your submissions" if instructors or support have access permissions.
+- "AI never stores anything" without verifying product, config, and vendor terms.
 
-**Câu ngắn mà sai có thể gây hại hơn câu dài nhưng chính xác.**
+**A short inaccurate sentence causes more harm than a longer accurate one.**
 
-## 7. Trường bắt buộc và trường tùy chọn
+## 7. Required vs. Optional Fields
 
-### 7.1. Dấu sao không đủ
+### 7.1. An Asterisk Is Not Enough
 
-Một dấu `*` cạnh nhãn chỉ cho biết có thể là trường bắt buộc, nhưng không giải thích **vì sao cần** hoặc điều gì xảy ra nếu không cung cấp.
+An asterisk `*` beside a label indicates a field may be mandatory, yet fails to explain **why it is needed** or what happens if omitted.
 
-Ví dụ:
+Example:
 
 ~~~text
-Địa chỉ email *
-Dùng để đăng nhập và nhận liên kết xác thực tài khoản.
+Email address *
+Used to log in and receive account verification links.
 
-Tên hiển thị *
-Dùng trên chứng nhận và trang học của bạn.
+Display name *
+Shown on your certificates and learning profile.
 
-Số điện thoại (không bắt buộc)
-Chỉ dùng cho thông báo qua điện thoại khi bạn bật kênh này.
+Phone number (optional)
+Used only for phone notifications when you enable this channel.
 ~~~
 
-Các câu này chỉ hợp lý nếu mục đích thật khớp với từng trường. Nếu chứng nhận không cần tên hiển thị, yêu cầu bắt buộc tên có thể cần xem lại.
+These lines make sense only if actual purposes match each field. If certificates do not need display names, requiring a name needs review.
 
-### 7.2. Bắt buộc để làm gì?
+### 7.2. Required for What?
 
-Phân biệt:
+Distinguish:
 
-- **Bắt buộc kỹ thuật:** hệ thống hiện tại không hoạt động nếu thiếu.
-- **Cần thiết cho chức năng:** trường có lý do nghiệp vụ thực sự.
-- **Bắt buộc pháp lý/hợp đồng:** nghĩa vụ thực tế có thể yêu cầu một số thông tin.
-- **Tùy chọn:** không cần cho dịch vụ chính; không được thiết kế gây nhầm lẫn như điều kiện bắt buộc.
+- **Technically required:** current system fails without it.
+- **Functionally necessary:** field has genuine business rationale.
+- **Legally/contractually mandatory:** real obligations require certain info.
+- **Optional:** unneeded for core service; must not be designed to mislead users as mandatory.
 
-**“Database đặt NOT NULL” không phải lập luận đủ để coi dữ liệu là cần thiết theo nguyên tắc tối thiểu hóa.** Có thể phải thay schema hoặc quy trình.
+**"Database column is NOT NULL" is insufficient to deem data necessary under minimization.** Schema or workflow changes may be warranted.
 
-### 7.3. Nếu bỏ trống trường tùy chọn
+### 7.3. Leaving Optional Fields Blank
 
-Kiểm tra:
+Verify:
 
-- Form có cho gửi không?
-- API có mặc định thêm dữ liệu từ hồ sơ khác không?
-- SDK có vẫn đọc giá trị từ thiết bị không?
-- Hệ thống có tiếp tục gửi thông báo qua kênh người dùng không chọn không?
-- Chức năng chính có bị giảm một cách không liên quan không?
+- Does the form submit?
+- Does the API secretly backfill values from another profile?
+- Does an SDK still read device values?
+- Does the system still message through an unselected channel?
+- Does the core function degrade irrelevantly?
 
-Lời “không bắt buộc” phải **phù hợp cả frontend lẫn backend**.
+The word "optional" must **hold true on both frontend and backend**.
 
-## 8. Thông báo và lựa chọn cho marketing
+## 8. Notice and Choice for Marketing
 
-### 8.1. Tách mục đích quảng bá khỏi cung cấp dịch vụ
+### 8.1. Separate Promotional Purposes from Service Delivery
 
-Nếu email dùng cho đăng nhập đồng thời có thể dùng cho marketing, không nên ẩn mục đích marketing trong cùng câu với tạo tài khoản.
+If login email can also serve marketing, do not hide marketing inside the account-creation sentence.
 
-Minh họa giao diện:
+UI illustration:
 
 ~~~text
 EMAIL *
 [______________________________________]
-Dùng để tạo tài khoản, xác thực và gửi thông tin cần thiết về khóa học.
+Used to create your account, verify access, and send essential course info.
 
-[ ] Nhận bản tin giới thiệu khóa học mới (tùy chọn)
-Nếu chọn, bạn sẽ nhận thông tin quảng bá theo phạm vi được giải thích.
-Bạn có thể thay đổi lựa chọn hoặc ngừng nhận theo cách được cung cấp.
+[ ] Receive newsletters about new courses (optional)
+If selected, you will receive promotional info within the explained scope.
+You can change your choice or unsubscribe anytime via provided controls.
 
-[Đọc thông tin chi tiết về dữ liệu và quyền của bạn]
-[Tạo tài khoản]
+[Read full details on your data and rights]
+[Create account]
 ~~~
 
-Chỉ dùng checkbox nếu đây là **cơ chế lựa chọn phù hợp với căn cứ/điều kiện thực sự áp dụng**. Không suy rằng mọi nơi bắt buộc có cùng loại checkbox. Với xử lý marketing có quy định riêng, phải xem điều kiện và quyền theo từng thị trường, kênh và hoạt động.
+Use a checkbox only if it is an **appropriate choice mechanism for the truly applicable basis/conditions**. Never assume every jurisdiction requires the exact same checkbox. Marketing regulations carry specific rules; inspect conditions and rights by market, channel, and activity.
 
-### 8.2. Không dùng dark patterns
+### 8.2. Avoid Dark Patterns
 
-Tránh:
+Avoid:
 
-- Tích sẵn lựa chọn mà không đáp ứng điều kiện pháp lý tương ứng.
-- Nút đồng ý lớn, nút từ chối mờ hoặc nằm xa không cần thiết.
-- “Bạn có chắc muốn bỏ lỡ cơ hội?” lặp nhiều lần để gây áp lực.
-- Gộp marketing với điều khoản dùng nền tảng.
-- Buộc cung cấp số điện thoại để bật một chức năng không cần điện thoại.
-- Sau khi người dùng từ chối vẫn hỏi lại qua nhiều màn hình mà không có lý do phù hợp.
+- Pre-checking options without meeting corresponding legal conditions.
+- Giant Accept buttons vs. faint or inconveniently distant Reject buttons.
+- Repeated nagging ("Sure you want to miss out?") to pressure users.
+- Bundling marketing with platform terms of service.
+- Forcing phone numbers to toggle a non-phone feature.
+- Re-prompting repeatedly across screens after refusal without valid reason.
 
-Thiết kế nên **thẳng thắn, có thể kiểm chứng và không trừng phạt lựa chọn hợp lệ**.
+Design should be **straightforward, verifiable, and never penalize valid choices**.
 
-### 8.3. Notice cần đi cùng cơ chế thực thi
+### 8.3. Notices Need Technical Enforcement
 
-Nếu người dùng không chọn bản tin:
+If a user does not select newsletters:
 
-- Trạng thái lựa chọn phải được gửi/ghi nhận đúng.
-- Backend không đưa người dùng vào danh sách gửi cho mục đích phụ thuộc lựa chọn đó.
-- Job đã xếp hàng và bên nhận được điều phối theo yêu cầu áp dụng.
-- Khi người dùng thay đổi lựa chọn hoặc phản đối, hệ thống cập nhật toàn tuyến cần thiết.
-- Không đổi nhãn “newsletter” thành “service update” để tiếp tục gửi quảng bá.
+- Choice state must be accurately transmitted and recorded.
+- Backend must exclude the user from mailing lists dependent on that choice.
+- Queued jobs and recipients coordinate per applicable requirements.
+- When users change choices or object, systems update across all required pipelines.
+- Never relabel "newsletter" as "service update" to keep sending promotions.
 
-## 9. Thời điểm xuất hiện thông báo
+## 9. Timing of Notice Appearance
 
-Một sản phẩm có thể thu dữ liệu **trước khi người dùng nhấn Submit**, vì SDK, tính năng autocomplete, tải tệp xem trước hoặc request kiểm tra trường chạy ngay khi nhập.
+Products can collect data **before users click Submit**, via SDKs, autocomplete, file previews, or live field-validation requests.
 
-### 9.1. Những mốc có thể phát sinh xử lý
+### 9.1. Milestones Where Processing Can Occur
 
-| Mốc | Dữ liệu nào có thể đã được xử lý? | Yêu cầu thiết kế |
+| Milestone | What Data May Already Be Processed? | Design Requirement |
 | --- | --- | --- |
-| Mở màn hình form | Analytics, SDK, ID thiết bị, event page view. | Đánh giá thông báo/căn cứ và điều kiện trước sự kiện thu tương ứng. |
-| Focus vào trường | Event focus/blur, nội dung autocomplete. | Không thu dữ liệu không cần chỉ vì theo dõi UX. |
-| Đang gõ | Kiểm tra trùng email, search suggestion, autosave. | Thông báo đúng lúc, giảm gửi dữ liệu từng ký tự. |
-| Chọn file | Metadata, thumbnail, preview tại client. | Giải thích trước việc file được upload, có người khác trong file không. |
-| Tải file lên tự động | File có thể đã tới server trước khi người dùng nhấn Gửi. | Không đặt notice chỉ sau nút Submit. |
-| Nhấn Submit | Toàn bộ payload gửi backend và có thể tới đối tác. | Mục đích, lựa chọn và giới hạn phải đã rõ, được thực thi. |
-| Sau Submit | Email, báo cáo, profiling, pipeline phân tích. | Notice phải phản ánh cách dùng tiếp thực tế; thay đổi mục đích cần đánh giá riêng. |
+| Form screen opens | Analytics, SDKs, device IDs, page-view events. | Assess notice/basis and conditions prior to respective collection events. |
+| Field focus | Focus/blur events, autofill content. | Avoid collecting unneeded data solely for UX tracking. |
+| While typing | Duplicate-email checks, search suggestions, autosave. | Timely notice; minimize keystroke-by-keystroke transmission. |
+| Selecting file | Metadata, thumbnails, client previews. | Explain file upload beforehand, including third-party presence. |
+| Auto-uploading file | File may reach server before user clicks Submit. | Never place notice solely after Submit button. |
+| Clicking Submit | Full payload hits backend and potentially partners. | Purpose, choices, and limits must already be clear and enforced. |
+| Post-Submit | Emails, reports, profiling, analytics pipelines. | Notice must reflect real downstream use; purpose changes need separate review. |
 
-### 9.2. Đừng chỉ nghĩ tới form HTML
+### 9.2. Think Beyond HTML Forms
 
-Điểm thu còn có thể là:
+Collection points also include:
 
-- Ứng dụng mobile: cảm biến, camera, microphone, thông tin thiết bị.
-- Chatbot: nội dung người dùng gõ, file đính kèm.
-- Import CSV của doanh nghiệp: dữ liệu người được nhập, có thể không trực tiếp tương tác.
-- API công khai: khách hàng gửi dữ liệu người dùng cuối.
-- SDK hoặc cookie: theo dõi trước khi người dùng mở form.
-- Webcam hoặc nhận diện tài liệu: dữ liệu hình ảnh/âm thanh có rủi ro riêng.
-- AI assistant: prompt và context gửi từ sản phẩm tới công cụ xử lý.
+- Mobile apps: sensors, camera, microphone, device info.
+- Chatbots: typed prompts, attached files.
+- Enterprise CSV imports: individuals imported without direct interaction.
+- Public APIs: clients submitting end-user data.
+- SDKs or cookies: tracking before users ever open a form.
+- Webcams or document scanners: image/audio data with unique risks.
+- AI assistants: prompts and context sent from product to processing tools.
 
-**Thông báo tại biểu mẫu là một phần trong thiết kế thu thập minh bạch, không phải giải pháp duy nhất cho mọi luồng thu.**
+**Form notices are part of transparent collection design, not the sole solution for every collection flow.**
 
-## 10. Form nhiều bước và wizard
+## 10. Multi-Step Forms and Wizards
 
-Một form đăng ký có thể gồm:
+A registration wizard might include:
 
-1. Tạo tài khoản.
-2. Thiết lập hồ sơ.
-3. Chọn cách nhận thông báo.
-4. Tải giấy tờ/chứng nhận.
-5. Bật gợi ý cá nhân hóa.
+1. Create account.
+2. Set up profile.
+3. Choose notifications.
+4. Upload IDs/certificates.
+5. Enable personalized recommendations.
 
-Không nên chỉ hiện một notice ở bước 1 với giả định người dùng sẽ nhớ mọi cách dùng ở các bước sau. Mỗi khi phát sinh **loại dữ liệu, mục đích hoặc tác động mới**, nên đưa thông tin theo ngữ cảnh ở bước tương ứng.
+Do not show one notice at Step 1 assuming users remember every use at later steps. Whenever **new data types, purposes, or significant impacts** arise, place contextual info at the corresponding step.
 
-### 10.1. Nguyên tắc thiết kế
+### 10.1. Design Principles
 
-- Notice chung ngắn ở đầu; giải thích riêng cạnh trường/nhóm trường đặc biệt.
-- Khi form đổi nhánh, notice phải cập nhật cho **nhánh thực sự được hiển thị**.
-- Không để một lựa chọn ở bước trước tự bật hoạt động mới ở bước sau mà không có cơ sở phù hợp.
-- Nếu thay đổi ý định, người dùng có thể quay lại sửa lựa chọn theo điều kiện.
-- Khi lưu bản nháp, giải thích **dữ liệu nào đã được lưu trước khi gửi hoàn tất** nếu đây là điểm quan trọng.
-- Khi hết phiên, có quy tắc xử lý dữ liệu nháp, file tạm và request chưa hoàn tất.
+- Short general notice upfront; dedicated explanations beside special fields/groups.
+- When form branches, notice updates for **the branch actually displayed**.
+- Never let an earlier choice silently activate a new activity later without proper basis.
+- Allow users to go back and revise choices where appropriate.
+- When saving drafts, explain **what data is stored prior to final submission** if material.
+- On session timeout, enforce rules for drafts, temp files, and incomplete requests.
 
-### 10.2. Lời thông báo ở bước tải tệp
-
-~~~text
-BƯỚC 4/5 — Tải chứng nhận đào tạo
-
-[Chọn tệp]
-Chỉ tải tài liệu cần để xác minh kết quả đào tạo.
-Tệp có thể chứa dữ liệu cá nhân của bạn hoặc người khác.
-Hãy che thông tin không liên quan trước khi tải lên khi phù hợp.
-
-Tài liệu được dùng cho [mục đích xác minh cụ thể] và được
-[nhóm có thẩm quyền] truy cập trong phạm vi được nêu.
-[Xem thời hạn lưu, bên cung cấp lưu trữ và quyền liên quan]
-~~~
-
-Các chỗ trong ngoặc vuông phải được điền bằng **thực tế đã xác minh**. Nếu giảng viên, bộ phận HR hoặc AI cùng xử lý, cần giải thích đúng những bên/mục đích quan trọng.
-
-## 11. Dữ liệu nhạy cảm và bối cảnh tác động cao
-
-Một biểu mẫu có thể yêu cầu thông tin sức khỏe, sinh trắc, hoàn cảnh gia đình, giấy tờ nhận diện, đánh giá hiệu suất hoặc dữ liệu có tác động đáng kể trong bối cảnh. Độ nhạy cảm và điều kiện pháp lý cần được **đánh giá theo luật áp dụng**, không suy từ tên trường.
-
-### 11.1. Những câu hỏi bắt buộc phải hỏi trước khi viết microcopy
-
-1. Chức năng có thật sự cần trường đó không?
-2. Có phương án ít dữ liệu hơn, ví dụ xác nhận đủ điều kiện thay vì thu toàn bộ hồ sơ không?
-3. Ai là chủ thể dữ liệu và có người đại diện hợp lệ không?
-4. Các điều kiện xử lý tăng cường hoặc giới hạn riêng theo luật nào?
-5. Có ai khác nhận, kiểm tra hoặc đưa dữ liệu vào mô hình không?
-6. Có chính sách lưu giữ/xóa riêng cho bản gốc và bản sao không?
-7. Người dùng có thể thực hiện quyền gì và ở đâu?
-8. Có cần đánh giá tác động quyền riêng tư hoặc quyết định chuyên môn trước triển khai không?
-
-### 11.2. Không giải quyết bằng một dòng “dữ liệu của bạn được bảo mật”
-
-Bảo mật là điều kiện quan trọng nhưng **không tự giải quyết mục đích, căn cứ, minimization, quyền, chia sẻ hoặc thời hạn**. Khi form thu dữ liệu tác động cao, lời giải thích phải sát mục đích, đồng thời hệ thống phải có kiểm soát thực tế.
-
-### 11.3. Giảm chi tiết của dữ liệu đầu vào
-
-Ví dụ nếu mục tiêu chỉ xác định người học có đủ điều kiện tham gia một chương trình, không nên mặc định yêu cầu upload toàn bộ hồ sơ nhạy cảm nếu có cách xác minh ít thông tin hơn và phù hợp nghĩa vụ.
-
-## 12. Trẻ em, người đại diện và khả năng đọc hiểu
-
-Thông báo dành cho người lớn không tự phù hợp với trẻ em hoặc người có nhu cầu tiếp cận khác.
-
-### 12.1. Viết theo người thực sự sử dụng
-
-Nếu có trẻ em, có thể cần cách diễn đạt dễ hiểu hơn, phân biệt nội dung cho trẻ và người có thẩm quyền đại diện theo khung áp dụng. Ví dụ:
-
-> “Chúng mình lưu bài bạn đã học để lần sau bạn học tiếp. Người được phân quyền hỗ trợ lớp học có thể xem phần tiến độ cần thiết. Bạn có thể hỏi [kênh hỗ trợ phù hợp] nếu muốn biết thêm.”
-
-Câu này chỉ dùng nếu **đúng người nhận và mục đích thực tế**. Không tự chọn ngưỡng tuổi hoặc coi người lớn bất kỳ có tài khoản “phụ huynh” luôn có toàn quyền đối với dữ liệu trẻ.
-
-### 12.2. Xác minh đại diện không nên thu thừa
-
-Nếu một form cần xác định quan hệ đại diện, đừng mặc định yêu cầu ảnh giấy tờ đầy đủ của mọi người. Cần đánh giá thẩm quyền, mức xác minh cần thiết và phương án ít dữ liệu hơn.
-
-### 12.3. Ngôn ngữ và khả năng đọc
-
-- Dùng từ thông thường và ví dụ gần bối cảnh.
-- Giải nghĩa thuật ngữ hiếm; không ép người dùng hiểu `processor`, `profiling` hoặc `legitimate interest` trong một ô nhỏ.
-- Không dùng câu quá dài, nhiều phủ định.
-- Có bản dịch phù hợp nhóm người được phục vụ khi cần.
-- Kiểm thử bằng người có trình độ và nhu cầu khác nhau.
-- Không dựa duy nhất vào màu hoặc biểu tượng để truyền đạt “tùy chọn” và “bắt buộc”.
-
-## 13. Dữ liệu của người khác trong đầu vào
-
-Một điểm khó là **người thao tác biểu mẫu không nhất thiết là chủ thể của toàn bộ dữ liệu bên trong**.
-
-Ví dụ:
-
-- Người học tải ảnh màn hình có tên và tin nhắn của bạn học.
-- Quản lý nhập danh sách nhân viên để tạo lớp học.
-- Phụ huynh nhập thông tin của trẻ.
-- Nhân viên hỗ trợ dán nội dung email khách hàng vào ticket.
-- Người dùng đưa nội dung hồ sơ cá nhân của bên thứ ba vào prompt AI.
-
-### 13.1. Không dựa vào checkbox của người gửi để hợp thức hóa toàn bộ
-
-Một câu như “Tôi đồng ý thay mặt mọi người có trong tài liệu” **không tự chứng minh người gửi có thẩm quyền**, cũng không giải quyết mọi nghĩa vụ về thu gián tiếp hoặc dữ liệu bên thứ ba.
-
-### 13.2. Lời nhắc thu tối thiểu trước upload
+### 10.2. Notice at File Upload Step
 
 ~~~text
-Trước khi gửi:
-- Chỉ tải lên thông tin cần để xử lý bài tập/yêu cầu này.
-- Che tên, số điện thoại, mã định danh hoặc nội dung của người khác
-  nếu không cần cho mục đích.
-- Không tải giấy tờ nhạy cảm ngoài phạm vi được yêu cầu.
-- Nếu bạn gửi thông tin thay mặt người khác, hãy bảo đảm có
-  thẩm quyền và đáp ứng các điều kiện áp dụng.
-[Xem cách chúng tôi xử lý dữ liệu trong tài liệu]
+STEP 4/5 — Upload Training Certificate
+
+[Choose file]
+Upload only documents needed to verify training completion.
+Files may contain personal data of you or others.
+Mask unrelated info before uploading when appropriate.
+
+Documents are used for [specific verification purpose] and accessed
+by [authorized team] within stated scope.
+[View retention, storage provider, and related rights]
 ~~~
 
-Đây là **hướng dẫn giảm dữ liệu**, không thay cho đánh giá căn cứ, thông báo thu gián tiếp hoặc điều kiện về người đại diện.
+Bracketed items must hold **verified reality**. If instructors, HR, or AI process it too, accurately explain those material parties/purposes.
 
-### 13.3. Cần kiểm soát kỹ thuật
+## 11. Sensitive Data and High-Impact Contexts
 
-Ngoài microcopy:
+Forms may ask for health info, biometrics, family situation, ID docs, performance evaluations, or contextually impactful data. Sensitivity and legal conditions must be **assessed under applicable law**, not guessed from field names.
 
-- Giới hạn loại tệp, kích thước, trường được nhập và nơi gửi.
-- Tránh tự động lưu ảnh chụp vào log/debug.
-- Có bước kiểm tra hoặc che dữ liệu không cần khi phù hợp.
-- Phân quyền người được xem nội dung.
-- Quản lý tệp tạm, bản xem trước, bản xuất và thời hạn.
-- Đánh giá vendor lưu trữ hoặc AI nếu có tích hợp.
+### 11.1. Mandatory Questions Before Writing Microcopy
 
-## 14. Mobile, SDK, cảm biến và quyền hệ điều hành
+1. Does the feature truly need that field?
+2. Is there a lower-data option, like eligibility confirmation instead of full records?
+3. Who is the data subject and is there a valid representative?
+4. Which heightened processing conditions or statutory limits apply?
+5. Will anyone else receive, review, or feed data into models?
+6. Are dedicated retention/deletion policies in place for originals and copies?
+7. Which rights can users exercise and where?
+8. Is a privacy impact assessment or specialist sign-off needed pre-launch?
 
-Trong ứng dụng mobile, lời nhắc của hệ điều hành xin quyền camera, vị trí hoặc micro **không tự thay cho thông báo quyền riêng tư của ứng dụng**.
+### 11.2. Do Not Settle for "Your Data Is Secure"
 
-### 14.1. Giải thích trước lời nhắc hệ điều hành
+Security is vital, yet **does not resolve purpose, basis, minimization, rights, sharing, or retention**. On high-impact forms, explanations must fit the exact purpose while real technical controls enforce limits.
 
-Ví dụ với tính năng **quét QR để điểm danh lớp học**:
+### 11.3. Reduce Input Granularity
 
-> “Chúng tôi cần camera để đọc mã QR khi bạn bấm quét. Ứng dụng không cần gửi hình ảnh liên tục cho mục đích này. [Xem thêm]”
+For instance, if the goal is solely confirming a learner qualifies for a program, do not demand uploading full sensitive dossiers if a lower-data verification satisfies obligations.
 
-Chỉ dùng nếu đúng với việc xử lý thực tế. Nếu ảnh được tải lên server hoặc phân tích thêm, phải giải thích đúng.
+## 12. Children, Representatives, and Readability
 
-### 14.2. Location: phân biệt một lần và liên tục
+Notices written for adults do not automatically suit children or users with diverse accessibility needs.
 
-“Dùng vị trí để tìm lớp gần bạn” chưa đủ nếu app còn thu nền hoặc lưu lịch sử vị trí chính xác. Cần giải thích:
+### 12.1. Write for the Actual Audience
 
-- Vị trí chính xác hay gần đúng.
-- Thu một lần, khi dùng tính năng hay khi app chạy nền.
-- Dùng cho gợi ý, điểm danh, chống gian lận hoặc mục đích khác.
-- Có lưu lịch sử và chia sẻ với bên nhận không.
-- Cách thay đổi quyền hệ điều hành hoặc lựa chọn phù hợp.
+Where children participate, clearer phrasing may be required, distinguishing content for children from authorized representatives per applicable frameworks. Example:
 
-### 14.3. SDK có thể thu trước màn hình đăng ký
+> "We save the lessons you finish so you can continue next time. Authorized classroom helpers can see needed progress. Ask [appropriate support channel] if you want to know more."
 
-Một SDK phân tích được khởi tạo khi mở app có thể gửi định danh thiết bị, sự kiện hoặc metadata. Nếu lời thông báo chỉ xuất hiện tại bước đăng ký thứ ba, cần kiểm tra **dữ liệu đã được thu trước đó dưới điều kiện nào**. Đôi khi giải pháp là thay thứ tự khởi tạo SDK hoặc cấu hình thu tối thiểu, không phải chỉ chuyển notice lên cao hơn.
+Use only when **matching actual recipients and purposes**. Never invent age thresholds or assume any adult with a "parent" account holds unrestricted rights over children's data.
 
-## 15. Form theo ngữ cảnh với AI và xử lý suy luận
+### 12.2. Representative Verification Should Not Over-Collect
 
-Một trường nhập “Bạn muốn học gì?” có thể được dùng chỉ để tìm khóa học, hoặc được dùng làm prompt gửi tới AI, lưu lịch sử và tạo hồ sơ sở thích. Những luồng đó không giống nhau.
+If a form must verify representation, do not default to demanding full ID photos of everyone. Assess authority, necessary assurance level, and lower-data alternatives.
 
-### 15.1. Các lớp xử lý cần phân biệt
+### 12.3. Language and Readability
 
-| Thành phần | Câu hỏi cần xác định |
+- Use everyday words and context-relevant examples.
+- Explain rare terms; avoid forcing users to parse `processor`, `profiling`, or `legitimate interest` inside a tiny box.
+- Avoid long, multi-negative sentences.
+- Provide translations matching served audiences when needed.
+- Test with users of varying literacy and needs.
+- Never rely solely on color or icons to convey "optional" vs. "required."
+
+## 13. Other People's Data in Inputs
+
+A tricky case is when **the person filling the form is not the subject of all data inside**.
+
+Examples:
+
+- Learner uploads screenshots showing classmates' names and messages.
+- Manager imports an employee roster to create classes.
+- Parent enters a child's details.
+- Support agent pastes customer email threads into a ticket.
+- User pastes third-party profile content into an AI prompt.
+
+### 13.1. Do Not Rely on a Submitter Checkbox to Legitimize Everything
+
+A line like "I consent on behalf of everyone in this document" **does not prove submitter authority**, nor resolve indirect collection or third-party data duties.
+
+### 13.2. Pre-Upload Minimization Prompt
+
+~~~text
+Before submitting:
+- Upload only info needed for this assignment/request.
+- Mask others' names, phone numbers, IDs, or content
+  if unneeded for the purpose.
+- Do not upload out-of-scope sensitive documents.
+- If submitting info on someone else's behalf, ensure you have
+  authority and meet applicable conditions.
+[See how we handle data in documents]
+~~~
+
+This is **data-minimization guidance**, not a substitute for basis assessment, indirect collection notices, or representative conditions.
+
+### 13.3. Technical Controls Still Needed
+
+Beyond microcopy:
+
+- Restrict file types, sizes, input fields, and destinations.
+- Keep screenshots out of automatic debug logs.
+- Add review or masking steps for unneeded data when appropriate.
+- Restrict who can view content.
+- Manage temp files, previews, exports, and retention.
+- Vet storage or AI vendors if integrated.
+
+## 14. Mobile, SDKs, Sensors, and OS Permissions
+
+In mobile apps, OS permission prompts for camera, location, or microphone **do not replace the app's privacy notice**.
+
+### 14.1. Explain Before the OS Prompt
+
+Example for **QR scanning for class attendance**:
+
+> "We need camera access to read QR codes when you tap Scan. The app does not need to transmit continuous video for this purpose. [Learn more]"
+
+Use only if true to actual processing. If images upload to servers or undergo further analysis, explain accurately.
+
+### 14.2. Location: Distinguish One-Time vs. Continuous
+
+"Use location to find nearby classes" is insufficient if the app collects in the background or stores precise location history. Explain:
+
+- Precise or approximate location.
+- Collected once, while using the feature, or in the background.
+- Used for suggestions, attendance, anti-fraud, or other purposes.
+- Whether history is stored or shared with recipients.
+- How to change OS permissions or applicable preferences.
+
+### 14.3. SDKs Can Collect Before Signup Screens
+
+An analytics SDK initialized at app launch may transmit device IDs, events, or metadata. If notices appear only on Step 3 of signup, check **under what conditions earlier data was collected**. Sometimes the fix is delaying SDK initialization or minimizing default capture—not merely moving text higher.
+
+## 15. Contextual Forms with AI and Inferred Processing
+
+An input box asking "What do you want to learn?" might just run a course search—or feed an AI prompt, store chat logs, and build an interest profile. Those flows are not the same.
+
+### 15.1. Processing Layers to Distinguish
+
+| Component | Questions to Clarify |
 | --- | --- |
-| Input người dùng | Có lưu nguyên văn, trong bao lâu và cho mục đích nào? |
-| Thông tin ngữ cảnh | Có gửi thêm lịch sử học, email, nhóm nhân sự hoặc tài liệu không? |
-| Nhà cung cấp AI | Bên nhận nào, vai trò gì, dùng dữ liệu tiếp theo điều kiện nào? |
-| Log/prompt history | Có giữ prompt, output, metadata và ID người học không? |
-| Embedding/nhãn suy luận | Có tạo thuộc tính hoặc hồ sơ có thể liên kết về cá nhân không? |
-| Kết quả | Ai được xem, có dùng để đánh giá người học hoặc quyết định quan trọng không? |
-| Quyền/lưu/xóa | Có cách truy cập, sửa, phản đối/xóa trong điều kiện áp dụng không? |
+| User input | Stored verbatim, for how long, and for what purpose? |
+| Context info | Also sending learning history, email, HR group, or documents? |
+| AI provider | Which recipient, what role, under what conditions may they reuse data? |
+| Logs/prompt history | Retaining prompts, outputs, metadata, and learner IDs? |
+| Embeddings/inferred labels | Creating attributes or profiles linkable to individuals? |
+| Outputs | Who sees them; used to evaluate learners or make consequential decisions? |
+| Rights/retention/erasure | Can users access, correct, object/delete under applicable conditions? |
 
-### 15.2. Ví dụ thông báo ở ô gợi ý
+### 15.2. Notice Example in a Recommendation Box
 
 ~~~text
-Bạn muốn cải thiện kỹ năng nào?
+Which skills do you want to improve?
 [______________________________________]
 
-Nếu bật "Gợi ý theo hồ sơ học", hệ thống sẽ sử dụng chủ đề
-bạn nhập cùng [những dữ liệu học tập đã được xác định] để
-đề xuất nội dung. [Xem dữ liệu, bên xử lý và cách quản lý lựa chọn]
+If "Profile-based recommendations" is on, the system uses topics
+you enter plus [identified learning data] to
+suggest content. [View data, processors, and how to manage choice]
 
-[ ] Bật gợi ý cá nhân hóa (nếu là lựa chọn tùy chọn phù hợp)
+[ ] Enable personalized recommendations (if an appropriate optional choice)
 
-[Tiếp tục]
+[Continue]
 ~~~
 
-Một checkbox chỉ có ý nghĩa nếu **đúng cơ chế pháp lý và được backend thực thi**. Nếu tính năng sử dụng căn cứ khác, phải thiết kế lời thông báo và quyền cho phù hợp, không giả vờ rằng mọi hoạt động AI đều dựa trên consent.
+A checkbox is meaningful only if it matches **the right legal mechanism and backend enforcement**. If a feature relies on another basis, design notice and rights accordingly rather than pretending all AI relies on consent.
 
-### 15.3. Không gọi dữ liệu suy luận là “phi cá nhân” tùy tiện
+### 15.3. Do Not Arbitrarily Call Inferred Data "Non-Personal"
 
-Một nhãn “quan tâm khóa bảo mật” gắn mã tài khoản có thể vẫn là dữ liệu cá nhân dù không xuất hiện trực tiếp trong form. Việc thông báo ngay điểm thu nên làm rõ **mục đích suy luận quan trọng** thay vì chỉ nói “chúng tôi thu các thông tin bạn nhập”.
+A "security-course interest" label tied to an account ID can still be personal data even though the user never typed it into a form. Point-of-collection notices should clarify **material inference purposes** rather than merely saying "we collect info you type."
 
-## 16. Bản đồ dữ liệu làm nền cho nội dung thông báo
+## 16. Data Map as the Foundation for Notice Copy
 
-Muốn viết đúng câu “dữ liệu được dùng để...”, cần hiểu **field-to-purpose mapping**.
+Writing an accurate "data is used to..." statement requires understanding **field-to-purpose mapping**.
 
-### 16.1. Từ trường biểu mẫu đến hệ thống xử lý
+### 16.1. From Form Fields to Processing Systems
 
 ~~~mermaid
 flowchart LR
-    A["Người học mở biểu mẫu"] --> B["Trường email / tên / tùy chọn"]
-    B --> C["Frontend validation và autosave nếu có"]
-    C --> D["API thu dữ liệu"]
-    D --> E["Tài khoản / hồ sơ học"]
-    D --> F["Event và log"]
-    E --> G["Thông báo dịch vụ"]
-    E --> H["Kho phân tích theo mục đích"]
-    E --> I["Bên xử lý ngoài nếu có"]
+    A["Learner opens form"] --> B["Email / Name / Optional fields"]
+    B --> C["Frontend validation and autosave if any"]
+    C --> D["Collection API"]
+    D --> E["Account / Learning profile"]
+    D --> F["Events and logs"]
+    E --> G["Service notifications"]
+    E --> H["Purpose-scoped analytics store"]
+    E --> I["External processors if any"]
     J["Purpose + Lawful basis + Notice registry"] -.-> B
     J -.-> D
     J -.-> G
@@ -506,31 +506,31 @@ flowchart LR
     J -.-> I
 ~~~
 
-Những mũi tên là **luồng tham khảo cần được xác minh**, không phải khẳng định mọi nền tảng học tập dùng dữ liệu như nhau. Với mỗi đường đi thực tế, cần xác định mục đích, căn cứ, bên nhận, thời hạn và quyền để viết notice chính xác.
+Arrows are **reference flows requiring verification**, not assertions that every learning platform uses data identically. For each real path, establish purpose, basis, recipients, retention, and rights to write accurate notices.
 
-### 16.2. Bảng field-to-purpose
+### 16.2. Field-to-Purpose Table
 
-| Trường/nguồn | Mục đích ứng viên | Bắt buộc? | Phải xác minh trước khi viết notice |
+| Field/Source | Candidate Purposes | Mandatory? | Must Verify Before Writing Notice |
 | --- | --- | --- | --- |
-| Email | Tài khoản, liên hệ thiết yếu, marketing tùy điều kiện. | Theo nhu cầu từng mục đích. | Có thêm vào CRM/marketing tự động không? |
-| Tên hiển thị | Hồ sơ, chứng nhận, danh sách lớp. | Theo chức năng thật. | Giảng viên/HR có xem không; có bị công khai không? |
-| Số điện thoại | Liên hệ khẩn cấp hoặc nhắc lịch nếu thực sự có. | Có thể tùy chọn. | Những người nhận và bên gửi SMS nào? |
-| Lịch sử học | Tiếp tục bài, báo cáo, gợi ý. | Không nhất thiết người dùng nhập trực tiếp. | Có dùng cho chấm điểm lao động hoặc AI không? |
-| File bài tập | Chấm/nhận phản hồi. | Theo hoạt động. | Có dữ liệu của người khác, AI, đối tác lưu trữ? |
-| Vị trí | Tìm lớp gần, điểm danh. | Theo tính năng. | Có thu nền, lưu lịch sử hoặc dùng chống gian lận không? |
-| Event SDK | Phân tích lỗi, đo hành vi. | Có thể thu tự động. | Khởi tạo lúc nào, ID nào, bên nhận và căn cứ gì? |
+| Email | Account, essential contact, conditional marketing. | Per purpose need. | Auto-added to CRM/marketing? |
+| Display name | Profile, certificates, class roster. | Per real function. | Viewed by instructors/HR; made public? |
+| Phone number | Emergency contact or reminders if genuinely offered. | Can be optional. | Which recipients and SMS vendors? |
+| Learning history | Resume lesson, reports, suggestions. | Not necessarily directly typed. | Used for employee grading or AI? |
+| Assignment file | Grading/feedback. | Per activity. | Contains others' data, AI, storage partners? |
+| Location | Nearby classes, attendance. | Per feature. | Background capture, history storage, or anti-fraud? |
+| SDK events | Error diagnostics, behavioral measurement. | Potentially auto-collected. | Init timing, IDs, recipients, and basis? |
 
-### 16.3. Quy tắc quan trọng: cùng trường, nhiều mục đích
+### 16.3. Key Rule: Same Field, Multiple Purposes
 
-Một email được giữ để đăng nhập **không tự được dùng cho quảng cáo** chỉ vì nó ở cùng database. Thông báo có thể tách mục đích tại lớp 1 hoặc lớp 2, và hệ thống phải hỗ trợ giới hạn sử dụng theo mục đích.
+An email kept for login **cannot automatically be used for ads** just because it sits in the same database. Notices can separate purposes at Layer 1 or Layer 2, and systems must enforce purpose-based usage limits.
 
-Nếu một dữ liệu dùng cho mục đích A và B, việc kết thúc B không nhất thiết buộc xóa email dùng cho A có căn cứ phù hợp, nhưng **luồng B phải được xem xét và dừng/hạn chế đúng điều kiện**.
+If data serves Purpose A and Purpose B, ending B does not necessarily force deleting login emails validly held for A—yet **Flow B must be reviewed and halted/restricted per conditions**.
 
-## 17. Từ bản đồ mục đích đến schema notice
+## 17. From Purpose Map to Notice Schema
 
-Để giảm lệch giữa pháp lý, UX và kỹ thuật, có thể quản lý metadata cho mỗi nhóm trường.
+To reduce drift between legal, UX, and engineering, manage metadata per field group.
 
-### 17.1. Mẫu YAML chính sách tại điểm thu
+### 17.1. Sample Point-of-Collection Policy YAML
 
 ~~~yaml
 form_id: learner-registration-v1
@@ -546,22 +546,22 @@ fields:
       - purpose_id: learner-account-access
         review_ref: pending
     inline_text: >-
-      Dùng để tạo và xác thực tài khoản học.
+      Used to create and authenticate your learning account.
     details_ref: privacy/account-access
   - field_id: phone
-    label: "Số điện thoại"
+    label: "Phone number"
     required: false
     purposes:
       - purpose_id: optional-phone-notifications
         review_ref: pending
     inline_text: >-
-      Không bắt buộc. Chỉ dùng cho thông báo qua điện thoại
-      theo lựa chọn và điều kiện áp dụng.
+      Optional. Used only for phone notifications
+      per your choice and applicable conditions.
     details_ref: privacy/phone-notifications
 separate_optional_purposes:
   - purpose_id: course-marketing
     control_ref: pending_applicable_choice_design
-    inline_text: "Nhận bản tin về khóa học mới nếu đủ điều kiện áp dụng."
+    inline_text: "Receive newsletters about new courses where conditions apply."
 data_flow_review:
   api_schema_ref: pending
   sdk_inventory_ref: pending
@@ -571,41 +571,41 @@ data_flow_review:
 release_gate: not_approved
 ~~~
 
-Mẫu cố ý có nhiều giá trị `pending`; **không dùng như cấu hình sản xuất** khi chưa xác minh mục đích, căn cứ, nội dung và hành vi hệ thống thực tế.
+This template intentionally includes `pending` values; **never use as production config** before verifying purposes, bases, wording, and actual system behavior.
 
-### 17.2. Trường metadata không nên thiếu
+### 17.2. Essential Metadata Fields
 
-- `field_id` khớp schema/API.
-- `purpose_id` mô tả mục đích cụ thể.
-- `required` phản ánh nhu cầu thật của chức năng.
-- `inline_text` và `details_ref` có nội dung đúng ngữ cảnh.
-- `data_recipient_ref` hoặc danh mục bên nhận khi áp dụng.
-- `retention_policy_ref` và logic dữ liệu nháp/tạm.
-- `rights_channel_ref` cho những quyền tương ứng.
-- `notice_version` và người phê duyệt/cách quản lý ngôn ngữ.
-- `source_systems` để phát hiện SDK/log hoặc thu ngoài form.
-- `change_triggers` để yêu cầu rà soát khi hệ thống biến đổi.
+- `field_id` matching schema/API.
+- `purpose_id` describing the specific purpose.
+- `required` reflecting real functional need.
+- `inline_text` and `details_ref` with accurate contextual wording.
+- `data_recipient_ref` or recipient categories where applicable.
+- `retention_policy_ref` and draft/temp data logic.
+- `rights_channel_ref` for corresponding rights.
+- `notice_version` and approver/language governance.
+- `source_systems` to detect SDKs/logs or off-form collection.
+- `change_triggers` requiring re-review when systems evolve.
 
-### 17.3. Nguồn sự thật phải liên kết thực tế
+### 17.3. Source of Truth Must Match Reality
 
-Một file YAML đẹp không có nghĩa backend tuân thủ. Cần kiểm tra **API contract, network request, server logs, marketing automation, vendor, thời hạn lưu và quyền chủ thể**. Một thay đổi ở SDK hoặc pipeline có thể khiến notice sai dù trang form không đổi một ký tự.
+A tidy YAML file does not mean the backend complies. Inspect **API contracts, network requests, server logs, marketing automation, vendors, retention limits, and subject rights**. An SDK or pipeline change can invalidate a notice even when the form UI stays unchanged.
 
-## 18. Thiết kế kỹ thuật để notice xuất hiện đúng lúc
+## 18. Engineering Notices to Appear at the Right Time
 
-### 18.1. Thời điểm hiển thị như một điều kiện sản phẩm
+### 18.1. Display Timing as a Product State
 
-Có thể có các trạng thái:
+Possible states:
 
-- `notice_loading`: nội dung cần thiết chưa sẵn sàng.
-- `notice_ready`: hiển thị đầy đủ nội dung phù hợp.
-- `user_choosing`: người dùng tương tác với lựa chọn nếu áp dụng.
-- `form_submitting`: frontend đang gửi dữ liệu.
-- `submitted`: hệ thống xác nhận tiếp nhận.
-- `notice_changed`: nội dung hoặc mục đích đã được thay đổi trong phiên.
+- `notice_loading`: required info not yet ready.
+- `notice_ready`: full appropriate content displayed.
+- `user_choosing`: user interacting with choices where applicable.
+- `form_submitting`: frontend transmitting data.
+- `submitted`: system confirms receipt.
+- `notice_changed`: content or purpose changed mid-session.
 
-Không cần phức tạp hóa mọi biểu mẫu đơn giản; mục tiêu là tránh tình trạng **thu dữ liệu hoặc bật một xử lý cần điều kiện trước khi người dùng nhận thông tin/được đưa ra lựa chọn phù hợp**.
+Do not over-complicate simple forms; the goal is preventing **collection or conditional processing before users receive info or make applicable choices**.
 
-### 18.2. Pseudocode về cổng gửi form
+### 18.2. Form Submission Gate Pseudocode
 
 ~~~typescript
 type SubmissionDecision =
@@ -620,9 +620,9 @@ function evaluateFormSubmission(input: {
   optionalChoiceConditionMet: boolean;
   processingPolicyApproved: boolean;
 }): SubmissionDecision {
-  // Đây chỉ là kiểm tra trạng thái vận hành minh họa.
-  // Căn cứ pháp lý, điều kiện consent và quyền phải được
-  // đánh giá ở nguồn tin cậy, không suy từ một boolean client.
+  // Illustrative operational state check only.
+  // Legal basis, consent conditions, and rights must be
+  // evaluated at trusted sources, not inferred from client booleans.
   if (!input.processingPolicyApproved) {
     return { action: "block", reason: "Processing scope not approved" };
   }
@@ -639,46 +639,46 @@ function evaluateFormSubmission(input: {
 }
 ~~~
 
-Hàm không giải quyết mọi tình huống: **backend phải xác thực, phân quyền, lọc trường, áp dụng căn cứ và giới hạn mục đích, và không tin các cờ do client tự gửi**. Các hoạt động thu xảy ra **trước submit** cũng phải được quản trị riêng.
+This function does not solve everything: **the backend must authenticate, authorize, filter fields, enforce basis and purpose limits, and distrust client-sent flags**. Collection happening **before submit** also needs separate governance.
 
-### 18.3. Khi notice chưa tải được
+### 18.3. When Notice Fails to Load
 
-Nếu thông báo quan trọng không hiển thị vì lỗi mạng nhưng form vẫn cho thu dữ liệu, người dùng có thể không được thông tin đúng thời điểm. Cách xử lý phù hợp tùy nghĩa vụ và chức năng: có thể giữ nội dung cần thiết được phân phối cùng app, trì hoãn hoạt động tùy chọn hoặc thiết kế fallback đã kiểm chứng.
+If key notice content fails to load over the network yet the form allows submission, users may lack timely information. Proper handling depends on obligations and function: bundle essential text with the app, defer optional processing, or design verified fallbacks.
 
-Không nên để hệ thống **mặc định bật marketing hoặc chia sẻ SDK** chỉ vì dịch vụ notice gặp lỗi.
+Never let the system **default marketing or SDK sharing to ON** simply because the notice service failed.
 
-### 18.4. Khi người dùng quay lại form cũ
+### 18.4. Returning to a Stale Form
 
-Một người mở form, để tab qua đêm rồi gửi khi mục đích hoặc thông báo đã thay đổi. Hệ thống cần xét khả năng:
+Someone opens a form, leaves the tab overnight, and submits after purposes or notices changed. Consider:
 
-- Nội dung có còn đúng với xử lý hiện tại?
-- Có một hoạt động mới cần thông tin/lựa chọn bổ sung không?
-- Có cần reload hoặc hiện lại phần thay đổi quan trọng trước khi gửi không?
-- Ghi được phiên bản notice phù hợp với hành động thực tế không?
+- Does the wording still match current processing?
+- Is there a new activity needing extra notice/choice?
+- Should the page reload or re-present material changes before submission?
+- Does the logged notice version match the actual action?
 
-Không tự suy rằng một lần mở form cách đây nhiều tháng cho phép xử lý theo mục đích hoàn toàn mới.
+Never assume opening a form months ago authorizes processing for an entirely new purpose.
 
-## 19. Accessibility: thông báo dễ thấy với nhiều cách tương tác
+## 19. Accessibility: Notice Must Be Perceivable Across Interaction Modes
 
-### 19.1. Cạnh trường, không chỉ dựa vào màu sắc
+### 19.1. Adjacent to Fields, Not Color-Only
 
-Một đoạn helper text màu xám nhạt nhỏ dưới trường có thể không đọc được. Cần kiểm tra **tương phản, kích thước, thứ tự đọc, zoom, reflow và chế độ tối** khi sản phẩm hỗ trợ.
+Tiny light-gray helper text below an input can be unreadable. Test **contrast, font size, reading order, zoom, reflow, and dark mode** if supported.
 
-### 19.2. Screen reader và bàn phím
+### 19.2. Screen Readers and Keyboards
 
-Nguyên tắc kỹ thuật:
+Engineering guidelines:
 
-- Nhãn có liên kết với input đúng cách.
-- Nội dung helper quan trọng có quan hệ mô tả với input qua cơ chế accessibility phù hợp, ví dụ `aria-describedby` trong web khi thích hợp.
-- Nút mở rộng thông báo dùng thành phần điều khiển có thể focus bằng bàn phím.
-- Nội dung mở rộng có trạng thái và được thông báo hợp lý, không chỉ bật CSS.
-- Khi có lỗi, lời giải thích quyền riêng tư không biến mất hoặc bị che.
-- Không dựa vào tooltip chỉ hiện khi hover.
+- Labels properly associated with inputs.
+- Important helper text linked to inputs via appropriate accessibility attributes, such as `aria-describedby` on the web.
+- Expandable notice controls use keyboard-focusable elements.
+- Expanded content updates state and announces properly—not just CSS toggles.
+- Validation errors must not hide or displace privacy explanations.
+- Never rely on hover-only tooltips.
 
-### 19.3. Ví dụ HTML có định hướng accessibility
+### 19.3. Accessibility-Oriented HTML Example
 
 ~~~html
-<label for="phone">Số điện thoại (không bắt buộc)</label>
+<label for="phone">Phone number (optional)</label>
 <input
   id="phone"
   name="phone"
@@ -686,30 +686,30 @@ Nguyên tắc kỹ thuật:
   aria-describedby="phone-help"
 />
 <p id="phone-help">
-  Chỉ dùng để gửi nhắc lịch qua điện thoại khi bạn chọn kênh này.
-  Bạn có thể bỏ trống.
+  Used only for phone reminders when you choose this channel.
+  You can leave this blank.
 </p>
 <a href="/privacy/phone-notifications">
-  Xem cách sử dụng dữ liệu và quyền liên quan
+  See how data is used and related rights
 </a>
 ~~~
 
-HTML chỉ minh họa cách liên kết nhãn/helper text. Việc dùng điện thoại phải **đúng nghiệp vụ, căn cứ và cơ chế lựa chọn**; cần kiểm thử bằng công nghệ hỗ trợ, không coi có `aria-describedby` là tự động đáp ứng mọi tiêu chuẩn accessibility.
+This HTML only illustrates label/helper linkage. Using phone numbers must still match **business need, basis, and choice mechanisms**; test with assistive tech rather than assuming `aria-describedby` alone satisfies all accessibility standards.
 
-## 20. Quản lý phiên bản và bằng chứng thông báo
+## 20. Versioning and Notice Evidence
 
-Một câu hỏi thường gặp khi có yêu cầu quyền hoặc kiểm tra: **Người dùng đã được hiển thị thông tin nào ở thời điểm gửi?**
+A common question during rights requests or audits: **Which exact information was shown to the user at submission time?**
 
-### 20.1. Phân biệt bằng chứng hiển thị và bằng chứng đồng ý
+### 20.1. Distinguish Display Evidence from Consent Evidence
 
-- **Bằng chứng notice:** phiên bản nội dung được phân phối, màn hình/flow, ngôn ngữ, thời điểm và cách hiển thị trong bối cảnh tương ứng.
-- **Bằng chứng sự đồng ý khi áp dụng:** hoạt động lựa chọn, phạm vi mục đích, phiên bản thông tin liên quan, thời điểm và khả năng rút lại theo yêu cầu của khung pháp lý.
+- **Notice evidence:** delivered text version, screen/flow, language, timestamp, and display manner in context.
+- **Consent evidence where applicable:** choice action, purpose scope, linked notice version, timestamp, and withdrawal support per legal framework.
 
-Không dùng `notice_shown=true` thay `consent_valid=true`. Ngược lại, có bằng chứng lựa chọn cũng không chứng minh mọi thông tin bắt buộc đã rõ hoặc backend đã giới hạn xử lý.
+Never use `notice_shown=true` in place of `consent_valid=true`. Conversely, choice evidence does not prove all mandatory disclosures were clear or that the backend bounded processing.
 
-### 20.2. Nhật ký tối thiểu
+### 20.2. Minimal Audit Record
 
-Ví dụ JSON giả lập:
+Synthetic JSON example:
 
 ~~~json
 {
@@ -727,447 +727,447 @@ Ví dụ JSON giả lập:
 }
 ~~~
 
-Đây là dữ liệu giả, không gợi ý phải lưu event “đã hiển thị” cho mọi field hoặc giữ lâu vô hạn. **Bằng chứng cần tương xứng**, hạn chế định danh, phân quyền và có thời hạn riêng. Các trường lưu cũng không nên tự khẳng định nội dung đã được đọc/hiểu chỉ vì UI render thành công.
+This is synthetic data and does not suggest storing "rendered" events for every field or keeping them indefinitely. **Evidence must be proportionate**, minimize identifiers, enforce access controls, and carry its own retention. Stored events also cannot assert the user actually read or understood the text just because UI rendering succeeded.
 
-### 20.3. Tránh tracking quyền riêng tư theo cách xâm lấn
+### 20.3. Avoid Intrusive Privacy-Notice Tracking
 
-Nếu nhóm UX muốn đo người dùng đọc notice trong bao nhiêu giây, hãy cân nhắc có thực sự cần tracking từng cá nhân không. Có thể đo **tỷ lệ hoàn thành task, hiểu nội dung trong nghiên cứu người dùng hoặc số lỗi hỗ trợ** bằng cách giảm nhận diện, thay vì ghi từng hover, click và thời gian xem với ID.
+If UX wants to measure how many seconds users spend reading notices, question whether individual-level tracking is needed. Measure **task completion, comprehension in user studies, or support ticket counts** via low-identifiability methods rather than logging every hover, click, and dwell time tied to user IDs.
 
-## 21. Đánh giá nội dung bằng sự kiện thay đổi
+## 21. Event-Driven Content Reviews
 
-Một thông báo có thể đúng ngày phát hành và sai sau ba tháng vì sản phẩm thay đổi.
+A notice accurate at launch can become wrong three months later when the product changes.
 
-### 21.1. Trigger bắt buộc rà soát theo quy trình
+### 21.1. Mandatory Review Triggers
 
-- Thêm trường form hoặc đổi trường từ tùy chọn thành bắt buộc.
-- Thêm mục đích marketing, phân tích, chấm điểm hoặc gợi ý AI.
-- Thay nguồn thu, thêm SDK hoặc autosave.
-- Thêm nhóm người có dữ liệu: trẻ em, nhân viên, người không có tài khoản.
-- Đổi đối tác, bên xử lý phụ, vị trí xử lý hoặc mục đích dùng tiếp.
-- Thay thời hạn lưu, rule xóa hoặc backup.
-- Bổ sung quyết định tự động hoặc dữ liệu suy luận.
-- Thay cơ chế xác minh, quyền hoặc điều kiện lựa chọn.
-- Mở thêm thị trường/ngôn ngữ hoặc khu vực pháp lý mới.
-- Phát hiện form có payload khác với lời giải thích.
-- Có khiếu nại hoặc kiểm thử cho thấy người dùng hiểu sai mục đích.
+- Adding form fields or turning optional fields mandatory.
+- Adding marketing, analytics, scoring, or AI recommendation purposes.
+- Changing collection sources, adding SDKs or autosave.
+- Adding new subject groups: children, employees, non-account users.
+- Changing partners, subprocessors, processing regions, or downstream uses.
+- Changing retention limits, purge rules, or backups.
+- Adding automated decisions or inferred data.
+- Changing verification, rights mechanisms, or choice conditions.
+- Launching new markets/languages or jurisdictions.
+- Detecting form payloads diverging from explanations.
+- Complaints or tests showing users misunderstand purposes.
 
-### 21.2. Quy trình rà soát
+### 21.2. Review Workflow
 
 ~~~mermaid
 flowchart TD
-    A["Product đề xuất form hoặc data flow mới"] --> B["Xác định field, purpose, basis, recipient và lifecycle"]
-    B --> C["Legal/Privacy kiểm tra nghĩa vụ và điều kiện"]
-    C --> D["UX viết notice nhiều lớp theo đúng bối cảnh"]
-    D --> E["Engineering ràng buộc API, SDK và kiểm soát mục đích"]
-    E --> F["QA kiểm tra network, form state, a11y và lỗi"]
-    F --> G{"Notice khớp xử lý thật?"}
-    G -- "Chưa" --> H["Sửa text, giảm dữ liệu hoặc thay luồng"]
+    A["Product proposes new form or data flow"] --> B["Identify fields, purposes, basis, recipients, and lifecycle"]
+    B --> C["Legal/Privacy checks obligations and conditions"]
+    C --> D["UX writes layered contextual notice"]
+    D --> E["Engineering binds API, SDK, and purpose controls"]
+    E --> F["QA tests network, form states, a11y, and errors"]
+    F --> G{"Notice matches real processing?"}
+    G -- "Not yet" --> H["Fix copy, reduce data, or change flow"]
     H --> B
-    G -- "Có" --> I["Phê duyệt theo thẩm quyền, phát hành phiên bản"]
-    I --> J["Theo dõi thay đổi và đánh giá lại"]
+    G -- "Yes" --> I["Approve per authority, release version"]
+    I --> J["Monitor changes and re-evaluate"]
     J --> A
 ~~~
 
-Những tên bước chỉ là mẫu quản trị. **Không thể phê duyệt một nội dung chỉ vì người viết là pháp chế hoặc UI có một liên kết policy**; điều quan trọng là nội dung và hành vi hệ thống khớp nhau.
+Step names are governance templates. **Text cannot be approved merely because Legal wrote it or UI has a policy link**; what matters is that wording and live system behavior match.
 
-## 22. Quy trình biên tập thông báo tại điểm thu
+## 22. Editorial Process for Point-of-Collection Notices
 
-### 22.1. Từ metadata kỹ thuật tới câu người dùng hiểu
+### 22.1. From Technical Metadata to User-Friendly Sentences
 
-Một quy trình tốt gồm:
+A solid workflow:
 
-1. Product mô tả **việc người dùng đang làm**.
-2. Data/backend liệt kê **trường thật, dữ liệu tự thu, bên nhận và mục đích tiếp theo**.
-3. Legal/privacy xác định **nội dung bắt buộc và những điều kiện/lựa chọn cần phản ánh**.
-4. UX/content viết bản ngắn **đúng ngôn ngữ người dùng**.
-5. Kiểm thử xem câu ngắn có khiến người dùng hiểu sai điều quan trọng không.
-6. Kỹ thuật đối chiếu **form và request thực tế**.
-7. Người có thẩm quyền duyệt phiên bản; compliance quản lý bằng chứng và trigger cập nhật.
-8. Sau phát hành, theo dõi phản ánh, luồng mới và sai lệch để sửa.
+1. Product describes **what the user is doing**.
+2. Data/backend lists **actual fields, auto-captured data, recipients, and downstream uses**.
+3. Legal/privacy identifies **mandatory disclosures and conditions/choices to reflect**.
+4. UX/content drafts short copy **in the user's language**.
+5. Test whether short sentences mislead users about key points.
+6. Engineering reconciles **actual forms and requests**.
+7. Authorized approver signs off version; compliance tracks evidence and update triggers.
+8. Post-release, monitor feedback, new flows, and drift to fix promptly.
 
-### 22.2. Cách review từng câu
+### 22.2. Sentence-by-Sentence Review Method
 
-Với câu “Chúng tôi chỉ dùng email để tạo tài khoản”:
+For "We only use your email to create your account":
 
-- **“Chỉ”** có đúng không? Hệ thống có gửi thông báo, marketing hoặc dùng cho analytics không?
-- **“Email”** được đọc từ form hay cũng tự lấy từ nhà cung cấp đăng nhập?
-- **“Tạo tài khoản”** bao gồm những hoạt động nào, có sự khác biệt đáng kể cần giải thích?
-- **Bên nhận nào** tham gia gửi xác thực hoặc lưu trữ?
-- **Lưu bao lâu** và những quy tắc liên quan?
-- Người dùng có cần biết kênh quyền hoặc lựa chọn nào ngay tại đây không?
+- Is **"only"** accurate? Does the system send notifications, marketing, or feed analytics?
+- Is **"email"** read from the form or also pulled from an external login provider?
+- What does **"create your account"** encompass; are there notable differences needing explanation?
+- **Which recipients** send verification emails or store records?
+- **How long is it kept** and under what rules?
+- Do users need to know any rights channel or choice right here?
 
-Nếu không thể xác minh, **đừng viết “chỉ”** hoặc các từ tuyệt đối. Có thể cần phân tách mục đích hoặc thay hệ thống để câu trở thành sự thật.
+If unverifiable, **do not write "only"** or absolute words. You may need to split purposes or alter the system to make the sentence true.
 
-### 22.3. Dùng nội dung mẫu có điều kiện
+### 22.3. Reuse Template Copy Conditionally
 
-Một thư viện microcopy giúp thống nhất cách viết, nhưng mỗi mẫu phải ghi **điều kiện được phép tái sử dụng**. Không tự copy câu “Không chia sẻ với ai” sang một form có nhà cung cấp lưu tệp bên ngoài.
+A microcopy library keeps tone consistent, yet every template must state **conditions under which reuse is permitted**. Never copy "Not shared with anyone" onto a form backed by an external file storage vendor.
 
-## 23. Tình huống xuyên suốt: thiết kế lại biểu mẫu đăng ký học
+## 23. End-to-End Scenario: Redesigning a Course Signup Form
 
-### 23.1. Form ban đầu
+### 23.1. Initial Form
 
-Một nền tảng học tập có form:
+A learning platform has a form:
 
 ~~~text
-Đăng ký học
-Họ và tên *                 [________________]
+Course Signup
+Full name *                 [________________]
 Email *                     [________________]
-Số điện thoại *             [________________]
-Đơn vị công tác *           [________________]
-Ngày sinh *                 [________________]
+Phone number *              [________________]
+Workplace *                 [________________]
+Date of birth *             [________________]
 
-[✓] Tôi đồng ý với điều khoản và chính sách.
-[Đăng ký]
+[✓] I agree to the terms and policy.
+[Register]
 ~~~
 
-Trong backend:
+In the backend:
 
-- Email dùng cho tài khoản và **tự động thêm vào danh sách marketing**.
-- Số điện thoại chỉ dùng khi người học chọn nhận SMS, nhưng form lại bắt buộc.
-- Ngày sinh được lưu mặc dù không có chức năng nào cần, theo khảo sát sơ bộ.
-- Đơn vị công tác dùng cho báo cáo từng người gửi quản lý trong chương trình doanh nghiệp.
-- SDK analytics thu event chi tiết từ lúc form mở.
-- Tài liệu quyền riêng tư chỉ có link ở footer, chưa đối chiếu với những cách dùng này.
+- Email serves account creation and is **automatically added to marketing lists**.
+- Phone number is used only if the learner opts into SMS, yet the form marks it mandatory.
+- Date of birth is saved despite no feature needing it, per initial audit.
+- Workplace goes into per-person manager reports in enterprise programs.
+- Analytics SDK logs detailed events as soon as the form opens.
+- Privacy policy sits solely at a footer link, unreconciled with these uses.
 
-Đây là **dữ liệu tình huống giả định**, không phải kết luận về một sản phẩm có thật.
+This is **hypothetical scenario data**, not a finding about any real product.
 
-### 23.2. Những câu hỏi nhóm đánh giá phải giải quyết
+### 23.2. Questions the Review Team Must Resolve
 
-| Vấn đề | Câu hỏi | Hướng xử lý |
+| Issue | Question | Resolution Direction |
 | --- | --- | --- |
-| Ngày sinh | Có mục đích hợp lệ và thực sự cần không? | Xem bỏ trường, không chỉ thêm notice. |
-| Số điện thoại | Có cần để dùng nền tảng không? | Nếu thực sự tùy chọn, thay schema và UI thành tùy chọn. |
-| Email marketing | Có căn cứ/điều kiện xử lý và lựa chọn phù hợp không? | Tách mục đích; không tự thêm danh sách ngoài điều kiện. |
-| Đơn vị công tác | Có ai nhận báo cáo cá nhân, người học biết không? | Xác định mục đích, bên nhận, quyền và thông tin đúng điểm thu. |
-| SDK analytics | Có thu trước thông báo, loại dữ liệu gì? | Kiểm tra và thay luồng/notice/cấu hình theo quy định. |
-| Link footer | Người dùng biết gì tại thời điểm nhập? | Đặt nội dung lớp 1/2 tại trường và link đầy đủ dễ tìm. |
-| Lưu giữ | Có TTL, điều kiện xóa và ngoại lệ theo mục đích? | Gắn retention policy, không hứa “giữ ít” khi chưa có quy tắc. |
-| Quyền chủ thể | Kênh nào để truy cập/sửa/xóa/phản đối khi phù hợp? | Liên kết rõ và đảm bảo backend thực thi. |
+| Date of birth | Valid purpose and genuine need? | Consider removing the field, not just adding notice. |
+| Phone number | Required to use platform? | If genuinely optional, change schema and UI to optional. |
+| Email marketing | Valid processing basis/conditions and proper choice? | Separate purpose; stop auto-adding to lists outside conditions. |
+| Workplace | Who receives individual reports; do learners know? | Define purpose, recipients, rights, and point-of-collection notice. |
+| Analytics SDK | Collecting prior to notice; what data? | Inspect and align flow/notice/config with regulations. |
+| Footer link | What do users know at entry time? | Add Layer 1/2 notices at fields plus findable full link. |
+| Retention | Defined TTL, erasure rules, exceptions per purpose? | Attach retention policies; avoid promising "minimal retention" without rules. |
+| Subject rights | Clear channel to access/rectify/erase/object where fit? | Link clearly and ensure backend execution. |
 
-### 23.3. Thiết kế lại bước đầu
+### 23.3. Initial Redesign
 
-Sau khi nhóm **đánh giá và điều chỉnh thực tế các luồng**, một bản wireframe minh họa có thể là:
+After **reviewing and genuinely adjusting backend flows**, an illustrative wireframe might look like:
 
 ~~~text
-TẠO TÀI KHOẢN HỌC
+CREATE LEARNING ACCOUNT
 
-Tên hiển thị *
+Display name *
 [________________________________]
-Dùng trên hồ sơ học và chứng nhận.
-[Xem ai có thể xem thông tin hồ sơ]
+Used on your learning profile and certificates.
+[See who can view profile details]
 
 Email *
 [________________________________]
-Dùng để đăng nhập và gửi thông tin cần thiết về tài khoản.
+Used to log in and send essential account information.
 
-Đơn vị công tác (chỉ hiện nếu chương trình thực sự cần)
+Workplace (shown only if program genuinely requires)
 [________________________________]
-Dùng để [mục đích đã được xác định].
-[Giải thích phạm vi báo cáo và người nhận]
+Used for [identified purpose].
+[Explain reporting scope and recipients]
 
-Số điện thoại (không bắt buộc)
+Phone number (optional)
 [________________________________]
-Chỉ dùng cho nhắc lịch qua SMS khi bạn bật lựa chọn này.
-[Bật/tắt kênh nhắc lịch theo cơ chế phù hợp]
+Used only for SMS reminders when you enable this option.
+[Enable/disable reminder channel via appropriate mechanism]
 
-[ ] Nhận bản tin giới thiệu khóa học (tùy chọn nếu phù hợp)
-[Xem cách chúng tôi dùng dữ liệu để gửi thông tin quảng bá]
+[ ] Receive course newsletters (optional if applicable)
+[See how we use data for promotional messages]
 
-Chúng tôi xử lý dữ liệu theo từng mục đích đã nêu.
-[Xem thông báo quyền riêng tư đầy đủ và cách thực hiện quyền]
+We process data according to each stated purpose.
+[View full privacy notice and how to exercise rights]
 
-[Tạo tài khoản]
+[Create account]
 ~~~
 
-Mọi đoạn trong ngoặc vuông cần điền **thông tin đã xác minh**. Ví dụ này không cho phép tự xác định căn cứ hoặc cơ chế đồng ý cho một sản phẩm chưa được đánh giá.
+All bracketed items require **verified specifics**. This example does not grant permission to assume a basis or consent mechanism for an unassessed product.
 
-### 23.4. Kiểm tra không chỉ ở UI
+### 23.4. Test Beyond UI
 
-Nhóm QA dùng dữ liệu thử và kiểm tra:
+QA uses synthetic data to verify:
 
-1. Khi không nhập số điện thoại, backend có chấp nhận tài khoản không?
-2. Khi không chọn marketing, email có còn được thêm vào danh sách quảng bá không?
-3. Ngày sinh có thực sự không được thu từ form, SDK hoặc import phụ không?
-4. Đơn vị công tác có đi đến người nhận nào khác lời giải thích không?
-5. Trước khi hiện notice, SDK có gửi dữ liệu bị điều kiện hóa bởi notice/lựa chọn không?
-6. Lời “chỉ dùng để đăng nhập” có đúng với email xác thực và thông báo giao dịch không?
-7. Form có chức năng autosave/submit từng bước khiến dữ liệu được thu trước nút Gửi không?
-8. Trên mobile, notice và link có thể focus/đọc bằng screen reader không?
-9. Bản ghi thông báo và lựa chọn theo phiên bản được quản trị phù hợp không?
-10. Khi tài khoản đóng, dữ liệu ở các mục đích đã kết thúc được xử lý theo policy và quyền áp dụng như thế nào?
+1. Without a phone number, does the backend create the account?
+2. Without selecting marketing, is the email kept off promotional lists?
+3. Is birth date genuinely uncollected from forms, SDKs, or secondary imports?
+4. Does workplace reach any recipients beyond the explanation?
+5. Before notices appear, does the SDK send data conditioned on notice/choice?
+6. Does "used only for login" accurately reflect verification emails and transactional alerts?
+7. Does form autosave/step-submit collect data prior to the Register button?
+8. On mobile, are notices and links focusable/readable by screen readers?
+9. Are versioned notice and choice records governed appropriately?
+10. When accounts close, is data from ended purposes handled per policy and applicable rights?
 
-### 23.5. Thêm chức năng AI sau ba tháng
+### 23.5. Adding an AI Feature Three Months Later
 
-Nhóm muốn dùng tiến độ học và đơn vị công tác để tạo hồ sơ gợi ý khóa học bằng AI. Form cũ **không tự bao phủ hoạt động mới chỉ vì đã có link chính sách**.
+The team wants to use learning progress and workplace to generate AI course recommendations. The old form **does not automatically cover the new activity just because a policy link existed**.
 
-Cần đánh giá mục đích mới, căn cứ/điều kiện, sự cần thiết, nhà cung cấp, dữ liệu dẫn xuất, thời hạn, quyền và tác động; sau đó quyết định **có triển khai hay không và nơi nào cần cập nhật thông báo/lựa chọn**.
+Assess the new purpose, basis/conditions, necessity, vendors, derived data, retention, rights, and impacts; then decide **whether to deploy and where notices/choices must update**.
 
-### 23.6. Kết quả đạt yêu cầu là gì?
+### 23.6. What Constitutes a Satisfactory Outcome?
 
-Một form tốt không chỉ đẹp hơn. Đầu ra mong muốn:
+A good form does not just look nicer. Desired outcomes:
 
-- Những trường không cần thiết đã được bỏ hoặc giảm.
-- Từng mục đích và cách dùng quan trọng được thông tin rõ.
-- Trường tùy chọn là **tùy chọn thật**.
-- Hoạt động phụ thuộc lựa chọn/quyền được backend thực thi đúng.
-- Có thông báo nhiều lớp và đường liên hệ quyền rõ ràng.
-- Nội dung được phiên bản hóa và gắn với luồng xử lý.
-- Có bằng chứng kiểm thử và trigger rà soát khi sản phẩm thay đổi.
+- Unneeded fields removed or minimized.
+- Each purpose and material use clearly informed.
+- Optional fields are **genuinely optional**.
+- Choice/permission-dependent activities enforced by backend.
+- Layered notices and clear rights contacts exist.
+- Copy versioned and bound to real processing flows.
+- Test evidence and change-review triggers established.
 
-## 24. Những tình huống khó thường bị bỏ qua
+## 24. Tricky Situations Frequently Overlooked
 
-### 24.1. Form được nhúng trên website đối tác
+### 24.1. Form Embedded on a Partner Website
 
-Biểu mẫu đăng ký học có thể nằm trong iframe hoặc widget trên website doanh nghiệp. Cần xác định **ai thu, ai quyết định mục đích, ai chịu trách nhiệm thông báo và người dùng nhìn thấy nội dung ở đâu**. Không tự suy rằng công ty chủ website đã thông báo đầy đủ cho mọi hoạt động trong iframe.
+A course registration form may live in an iframe or widget on a corporate site. Determine **who collects, who decides purposes, who bears notice duties, and where users see disclosures**. Never assume the host website gave sufficient notice for everything inside the iframe.
 
-### 24.2. Người dùng đăng nhập bằng tài khoản bên ngoài
+### 24.2. Social / External Identity Sign-In
 
-Khi “Đăng nhập bằng tài khoản khác”, có thể có dữ liệu được nhận từ bên cung cấp định danh. Cần giải thích **những loại thông tin thực sự nhận, mục đích, liên kết tài khoản và quyền liên quan**, không coi màn hình cấp quyền bên ngoài tự thay mọi nghĩa vụ của ứng dụng.
+With "Sign in with another account," data may arrive from an identity provider. Explain **which data types are actually received, purposes, account linking, and related rights**, rather than treating the external consent screen as covering all app obligations.
 
-### 24.3. Khách hàng doanh nghiệp import danh sách nhân viên
+### 24.3. Enterprise Customers Importing Employee Lists
 
-Nhân viên có thể bị thêm vào lớp học mà chưa từng mở biểu mẫu. **Thông báo tại biểu mẫu nhập CSV của quản trị viên không tự thay thông báo hoặc nghĩa vụ với những người có dữ liệu được nhập**. Cần xem vai trò tổ chức, nguồn thu gián tiếp, căn cứ và kênh thông tin theo luật áp dụng.
+Employees may be enrolled in courses without ever opening a form. **Notices on an admin CSV import screen do not replace notices or obligations owed to the individuals imported.** Assess organizational roles, indirect collection, basis, and communication channels per applicable law.
 
-### 24.4. Tự lưu bản nháp khi người dùng chưa hoàn tất
+### 24.4. Autosaving Drafts Before Completion
 
-Một form hỗ trợ autosave có thể gửi nội dung từng trường lên server. Cần thông tin đúng thời điểm, giới hạn dữ liệu nháp và thời hạn hết hạn. Đừng tuyên bố “chỉ thu sau khi bấm Gửi” nếu autosave chạy ngay lúc nhập.
+An autosave form may push field values to the server mid-typing. Disclose timing accurately, limit draft data, and enforce expiration. Never claim "collected only upon clicking Submit" if autosave runs live.
 
-### 24.5. Trang lỗi và validation từ bên thứ ba
+### 24.5. Error Pages and Third-Party Validation
 
-Dịch vụ chống bot, kiểm tra email hoặc phân tích lỗi có thể nhận dữ liệu khi người dùng đang nhập. Cần xác định dữ liệu thật, bên nhận, mục đích và cách thiết kế notice/điều kiện phù hợp. Không đẩy toàn bộ email và nội dung form vào hệ thống log chỉ vì cần mã lỗi.
+Anti-bot, email-verification, or error-monitoring tools may receive user input as they type. Determine real data sent, recipients, purposes, and design matching notices/conditions. Never dump full emails and form inputs into logs just to get error codes.
 
-### 24.6. Trường được thêm qua feature flag
+### 24.6. Fields Added via Feature Flags
 
-Form có thể hiển thị “Số điện thoại (tùy chọn)” cho một nhóm nhưng bắt buộc với nhóm khác. Notice và schema phải **khớp nhánh tính năng hiện tại**. Một feature flag mới phải kích hoạt rà soát thông báo nếu thay loại dữ liệu hoặc mục đích.
+A form might show "Phone number (optional)" to one cohort and require it for another. Notice and schema must **match the active feature branch**. Enabling a flag introducing new data or purposes must trigger notice review.
 
-### 24.7. Link chính sách hỏng hoặc mất kết nối
+### 24.7. Broken Policy Links or Offline Failures
 
-Nếu không tải được phần chi tiết, người dùng có thể không có cách xem thông tin cần thiết trước khi cung cấp dữ liệu. Cần thiết kế fallback, kiểm thử link, bản ngôn ngữ và trạng thái lỗi; những hoạt động phụ thuộc điều kiện chưa được đáp ứng không nên mặc định được bật.
+If detailed notices fail to load, users may lack access to key info before submitting data. Design fallbacks, link checks, localized versions, and error states; activities conditioned on unmet prerequisites should not default to active.
 
-### 24.8. Form công khai kết quả của người dùng
+### 24.8. Forms Publishing User Submissions
 
-Một bài khảo sát có thể thông báo “dùng để cải thiện khóa học” nhưng sau đó công bố câu trả lời cá nhân lên bảng xếp hạng. Phải nêu cách dùng quan trọng đó, đánh giá cần thiết và quyền/giới hạn; không chỉ đổi nhãn nút từ “Gửi” thành “Gửi công khai” khi nội dung chưa rõ.
+A survey might state "used to improve the course" yet publish individual responses on a leaderboard. Disclose that material use, assess necessity and rights/limits; never merely rename the button from "Submit" to "Submit publicly" when unclear.
 
-## 25. Kiểm thử khả năng hiểu và chất lượng thông báo
+## 25. Testing Notice Comprehension and Quality
 
-### 25.1. Đừng chỉ hỏi người dùng “Bạn có thích giao diện không?”
+### 25.1. Do Not Just Ask Users "Do You Like the Design?"
 
-Một cuộc kiểm thử có thể hỏi họ thực hiện thao tác mà không gợi ý đáp án:
+Comprehension testing can ask users to perform tasks without leading answers:
 
-- “Theo bạn, số điện thoại có bắt buộc không?”
-- “Nếu không chọn bản tin, bạn còn đăng ký khóa học được không?”
-- “Ai có thể xem bài tập bạn tải lên?”
-- “Nếu hệ thống dùng bài làm để tạo gợi ý AI, bạn biết điều đó từ đâu?”
-- “Bạn tìm cách thay đổi lựa chọn hoặc thực hiện quyền ở đâu?”
-- “Sau khi đóng tài khoản, bạn kỳ vọng dữ liệu nào có thể còn được giữ vì lý do phù hợp?”
+- "In your view, is phone number required?"
+- "If you skip the newsletter, can you still register for the course?"
+- "Who can see the assignments you upload?"
+- "If the system uses your work for AI suggestions, where did you learn that?"
+- "Where would you go to change choices or exercise rights?"
+- "After closing your account, which data might still be kept for valid reasons?"
 
-Câu trả lời sai có thể xuất phát từ **nội dung chưa rõ, vị trí đặt sai hoặc hành vi giao diện đánh lừa**; không nên mặc định lỗi do người dùng thiếu kiến thức.
+Wrong answers may stem from **unclear wording, poor placement, or deceptive UI**; never blame users' lack of knowledge by default.
 
-### 25.2. Ma trận kiểm thử
+### 25.2. Test Matrix
 
-| Test | Kết quả mong đợi |
+| Test | Expected Result |
 | --- | --- |
-| Người dùng lần đầu mở form | Mục đích và bắt buộc/tùy chọn dễ nhận thấy tại điểm thu. |
-| Trường tùy chọn bỏ trống | Form hoạt động đúng, không lén lấy dữ liệu thay thế. |
-| Không chọn marketing | Luồng phụ thuộc lựa chọn không được bật khi thiếu điều kiện. |
-| Form nhiều bước | Mỗi mục đích/loại dữ liệu mới có thông tin đúng ngữ cảnh. |
-| Autosave đang bật | Thông báo phản ánh thời điểm server thực sự nhận dữ liệu. |
-| Upload file người khác | Có hướng dẫn giảm dữ liệu và kiểm soát phù hợp. |
-| Người dùng mobile | Nội dung không bị bàn phím hoặc lớp phủ che, link thao tác được. |
-| Screen reader / keyboard | Label/helper/expand control có thể truy cập và đúng thứ tự. |
-| Nội dung notice chưa tải | Không mặc định thực hiện hoạt động cần điều kiện chưa đáp ứng. |
-| Backend bổ sung trường API | Bị chặn hoặc được đánh giá/notice cập nhật trước khi thu. |
-| SDK gửi sự kiện | Dữ liệu thu, thời điểm và căn cứ phù hợp với thông báo thực tế. |
-| Đổi nhà cung cấp/AI | Có trigger review và đánh giá tác động khi cần. |
-| Người dùng thực hiện quyền | Kênh và xử lý thực tế khớp thông tin đã cung cấp. |
-| Form bị mở lâu trước khi gửi | Notice phiên bản/flow vẫn đúng hoặc được cập nhật phù hợp. |
-| Link thông báo đầy đủ | Không lỗi, có phiên bản/ngôn ngữ và không mất form đã nhập. |
+| First-time form open | Purpose and required/optional easily noticed at collection point. |
+| Optional field left blank | Form works properly without pulling substitute data elsewhere. |
+| Marketing unselected | Choice-dependent flow stays off when conditions unmet. |
+| Multi-step form | Each new purpose/data category has contextual notice. |
+| Autosave active | Notice matches actual server receipt timing. |
+| Uploading others' files | Minimization guidance and appropriate controls present. |
+| Mobile users | Copy unobstructed by keyboards/overlays; links usable. |
+| Screen reader / keyboard | Labels/helpers/expand controls accessible in proper order. |
+| Notice content failed to load | Conditional activities do not default to active. |
+| Backend adds API field | Blocked or reviewed/notice updated before collection. |
+| SDK sends events | Collected data, timing, and basis match real notices. |
+| Provider/AI change | Triggers review and impact assessment when needed. |
+| User exercises rights | Channels and real execution match disclosed promises. |
+| Form left open long before submit | Notice version/flow stays accurate or updates properly. |
+| Full notice link | Works, right version/language, preserves entered form data. |
 
-### 25.3. Kiểm tra nội dung với luồng dữ liệu
+### 25.3. Reconcile Copy Against Data Flows
 
-Một test “notice hiển thị đúng” chưa chứng minh việc xử lý hợp lệ. Cần kết hợp:
+A test checking "notice rendered correctly" does not prove compliant processing. Combine:
 
-- **UX test:** người dùng thấy và hiểu.
-- **Network test:** trường và event thực sự gửi đi.
-- **Backend test:** schema, purpose gate và lựa chọn được thực thi.
-- **Data inventory test:** bản sao, nhà cung cấp và lưu giữ phù hợp.
-- **DSAR test:** kênh quyền và xử lý có thể hoạt động trong phạm vi.
-- **Change control test:** thay data flow kích hoạt cập nhật notice.
+- **UX test:** users notice and understand.
+- **Network test:** actual fields and events transmitted.
+- **Backend test:** schema, purpose gates, and choice enforcement.
+- **Data inventory test:** copies, vendors, and retention align.
+- **DSAR test:** rights channels and execution work within scope.
+- **Change control test:** data-flow changes trigger notice updates.
 
-## 26. Trách nhiệm và cổng phê duyệt trước phát hành
+## 26. Accountabilities and Pre-Release Approval Gates
 
-| Vai trò | Trách nhiệm chính | Bằng chứng có ích |
+| Role | Primary Responsibility | Useful Evidence |
 | --- | --- | --- |
-| **Product owner** | Xác định mục đích, trường cần thiết, nhánh form và trải nghiệm mong muốn. | Requirement, decision về việc bỏ/giữ trường, tiêu chí bắt buộc. |
-| **Legal/Privacy/DPO theo vai trò** | Xác định luật/căn cứ, điều kiện thông báo/lựa chọn, quyền và đánh giá tác động khi cần. | Ý kiến có phạm vi, điều kiện, hồ sơ mục đích/căn cứ. |
-| **UX/Content** | Viết lời giải thích rõ, không gây hiểu nhầm, kiểm thử người dùng. | Microcopy, wireframe, kết quả đọc hiểu. |
-| **Frontend/Mobile** | Hiển thị đúng thời điểm, điều kiện, accessibility, hoạt động SDK. | Test màn hình, network, trạng thái lựa chọn. |
-| **Backend/Data** | Thu trường cần thiết, giới hạn mục đích, ghi trạng thái và xử lý dữ liệu. | API schema, allowlist, data flow, test backend. |
-| **Security** | Bảo vệ dữ liệu khi thu/chuyển/lưu; log tối thiểu và quyền. | Rà soát bảo mật, kiểm tra kiểm soát và quyền. |
-| **Vendor manager** | Bên nhận, vai trò, điều kiện xử lý và dùng tiếp. | Danh mục/đánh giá nhà cung cấp, thay đổi điều kiện. |
-| **Compliance/QA** | Theo dõi phiên bản, cổng phát hành, kiểm chứng hiệu lực và sai lệch. | Traceability, test, review, báo cáo khắc phục. |
-| **DSAR/support** | Kênh người dùng và khả năng thực hiện quyền. | Thử quy trình tiếp nhận, phản hồi và thực thi. |
+| **Product owner** | Define purposes, needed fields, form branches, desired UX. | Requirements, keep/drop field decisions, mandatory criteria. |
+| **Legal/Privacy/DPO by role** | Identify laws/bases, notice/choice conditions, rights, impact assessments when needed. | Scoped opinions, conditions, purpose/basis records. |
+| **UX/Content** | Write clear non-misleading copy, run user tests. | Microcopy, wireframes, comprehension test outcomes. |
+| **Frontend/Mobile** | Timely display, conditions, accessibility, SDK gating. | Screen tests, network traces, choice-state tests. |
+| **Backend/Data** | Collect needed fields, enforce purpose limits, record states, process data. | API schemas, allowlists, data flows, backend tests. |
+| **Security** | Secure collection/transfer/storage; minimal logs and access control. | Security reviews, control and permission checks. |
+| **Vendor manager** | Recipients, roles, processing conditions, onward use. | Vendor inventory/assessments, terms changes. |
+| **Compliance/QA** | Track versions, release gates, verify effectiveness and drift. | Traceability, tests, reviews, remediation reports. |
+| **DSAR/support** | User channels and rights execution capability. | Trial runs of intake, response, and execution workflows. |
 
-### 26.1. Ai có quyền quyết định?
+### 26.1. Who Decides?
 
-Người có thẩm quyền duyệt hoạt động phải dựa trên **mô hình quản trị, vai trò pháp lý và mức rủi ro**. Pháp chế đánh giá nghĩa vụ; product chịu trách nhiệm yêu cầu; kỹ thuật kiểm tra data flow; QA/compliance kiểm chứng. **Không một nhóm nào có thể chỉ bằng một checkbox tự bảo đảm toàn bộ vòng đời xử lý**.
+Approval authority must match **governance models, legal roles, and risk levels**. Legal evaluates obligations; Product owns requirements; Engineering verifies data flows; QA/Compliance verifies implementation. **No single team can guarantee lifecycle compliance with one checkbox.**
 
-### 26.2. Khi nào nên chưa phát hành?
+### 26.2. Hold-Release Criteria
 
-- Chưa xác định được mục đích hoặc căn cứ cho một loại dữ liệu đang thu.
-- Lời giải thích quan trọng mâu thuẫn với network request hoặc bên nhận thật.
-- Form thu dữ liệu nhạy cảm không cần thiết hoặc không đủ điều kiện áp dụng.
-- Marketing/tính năng tùy chọn vẫn được bật khi người dùng không chọn và điều kiện chưa đáp ứng.
-- Không biết nhà cung cấp AI có dùng tiếp dữ liệu hay không.
-- Không có cách xử lý quyền và retention cần thiết cho hoạt động.
-- Một nghĩa vụ thông báo quan trọng chưa được đáp ứng.
-- Kiểm thử cho thấy người dùng thường xuyên hiểu sai hệ quả có tác động đáng kể.
+- Unclear purpose or basis for any collected data type.
+- Key explanation contradicts actual network requests or recipients.
+- Form collects unneeded sensitive data or lacks valid conditions.
+- Marketing/optional features still run when unselected and conditions unmet.
+- Unknown whether AI vendor reuses submitted data.
+- Missing mechanisms for required rights and retention.
+- Unmet material statutory notice obligation.
+- Testing shows users frequently misunderstand high-impact consequences.
 
-Có thể **giảm phạm vi, bỏ trường, hoãn luồng phụ hoặc thay thiết kế**, thay vì cố viết một câu thông báo mơ hồ để kịp lịch.
+Consider **reducing scope, dropping fields, deferring secondary flows, or redesigning**, rather than writing vague copy just to hit launch dates.
 
-## 27. Các lỗi và ngộ nhận thường gặp
+## 27. Common Mistakes and Misconceptions
 
-| Ngộ nhận | Vì sao sai | Cách khắc phục |
+| Misconception | Why Wrong | Remediation |
 | --- | --- | --- |
-| “Có link chính sách ở footer là đủ.” | Người dùng có thể không thấy thông tin quan trọng tại điểm thu. | Notice nhiều lớp theo ngữ cảnh, đúng thời điểm. |
-| “Bấm Gửi đồng nghĩa đồng ý mọi xử lý.” | Submit không tự là consent cho mọi mục đích. | Tách thông báo, căn cứ và lựa chọn theo điều kiện. |
-| “Chỉ cần một checkbox chung.” | Không phân biệt dịch vụ và mục đích tùy chọn. | Xem từng mục đích, thiết kế lựa chọn phù hợp. |
-| “Thông báo dài thì càng minh bạch.” | Có thể khiến người dùng bỏ qua điểm cần biết. | Viết ngắn đúng ngữ cảnh, mở lớp chi tiết dễ truy cập. |
-| “Nói ‘cải thiện trải nghiệm’ là đủ.” | Không cho biết mục đích thật hoặc cách dùng bất ngờ. | Nêu hành động cụ thể và bên nhận quan trọng. |
-| “Một field required thì chắc chắn cần thiết.” | Có thể chỉ là ràng buộc cũ của database. | Đánh giá minimization và thay schema khi phù hợp. |
-| “Field optional chỉ cần thêm chữ ‘tùy chọn’.” | Backend vẫn có thể đòi hoặc tự thu dữ liệu. | Kiểm thử end-to-end. |
-| “Notice chỉ cần hiện trước Submit.” | Dữ liệu có thể được thu khi mở form, gõ hoặc autosave. | Xác định mốc thu thật của SDK/API/file. |
-| “Có popup quyền camera của OS là đủ.” | Không giải thích mục đích và xử lý của ứng dụng. | Context notice trước khi xin quyền khi phù hợp. |
-| “Đã bỏ tên nên upload không có dữ liệu cá nhân.” | Metadata, nội dung hoặc khóa nối còn nhận diện. | Xem khả năng liên kết, giảm dữ liệu và quyền. |
-| “Checkbox người gửi giải quyết quyền của người trong ảnh.” | Người gửi không tự đại diện hợp lệ cho mọi người. | Xem thẩm quyền, nguồn thu và dữ liệu người thứ ba. |
-| “AI chỉ xử lý, không tạo dữ liệu mới.” | Có thể sinh embedding, nhãn suy luận và hồ sơ. | Đánh giá input/output, nhà cung cấp và quyền. |
-| “Chỉ cần cập nhật notice khi đổi giao diện.” | SDK, backend và vendor có thể đổi mà UI không đổi. | Trigger theo data flow, purpose và bên nhận. |
-| “Đã hiển thị thì chắc người dùng đã hiểu.” | Render event không đo mức hiểu. | Kiểm thử đọc hiểu, UX và phản ánh hỗ trợ. |
-| “Người dùng đồng ý là không cần xóa.” | Quy tắc lưu/xóa và quyền khác vẫn có thể áp dụng. | Tách căn cứ, mục đích và vòng đời dữ liệu. |
-| “Pháp chế đã duyệt văn bản nên backend đúng.” | Review text không chứng minh API/SDK đúng. | Kiểm chứng kỹ thuật, QA và monitoring. |
+| "A policy link in the footer is enough." | Users may miss key info at point of entry. | Contextual layered notices at the right time. |
+| "Clicking Submit means consenting to everything." | Submit is not consent for all purposes. | Separate notice, basis, and conditional choices. |
+| "One blanket checkbox is enough." | Fails to separate service from optional purposes. | Review each purpose; design suitable choices. |
+| "Longer notices mean more transparency." | Can cause users to skip crucial points. | Short contextual text with accessible detail layers. |
+| "Saying 'improve experience' suffices." | Obscures real purposes and surprising uses. | Name concrete actions and material recipients. |
+| "A required field is definitely necessary." | May just be legacy DB debt. | Assess minimization and update schema where fit. |
+| "Optional fields just need the word 'optional'." | Backend may still require or auto-collect. | End-to-end testing. |
+| "Notice only needs to appear before Submit." | Data can be collected on open, typing, or autosave. | Identify actual SDK/API/file collection moments. |
+| "OS camera popup suffices." | Fails to explain app purposes and processing. | Contextual notice before permission prompt where appropriate. |
+| "Removed names so uploads aren't personal." | Metadata, contents, or linkable IDs remain. | Assess linkability, minimize data, restrict access. |
+| "Sender's checkbox settles rights for people in photos." | Sender cannot automatically represent everyone. | Check authority, collection source, third-party data. |
+| "AI just processes, creates no new data." | Generates embeddings, inferred labels, profiles. | Assess inputs/outputs, vendors, and rights. |
+| "Only update notice when UI changes." | SDKs, backends, and vendors change without UI shifts. | Trigger reviews on data-flow, purpose, and recipient changes. |
+| "Displayed means user understood." | Render events do not measure comprehension. | Comprehension testing, UX checks, support feedback. |
+| "User consented so no deletion needed." | Retention/deletion rules and other rights still apply. | Separate basis, purpose, and data lifecycle. |
+| "Legal approved the text so backend is compliant." | Text review does not verify APIs/SDKs. | Technical verification, QA, and monitoring. |
 
-## 28. Câu hỏi tự kiểm tra
+## 28. Self-Check Questions
 
-**Câu 1.** Vì sao đường dẫn chính sách ở cuối trang không luôn đủ để thông báo ngay tại biểu mẫu?
+**Q1.** Why is a footer policy link not always sufficient for point-of-collection notice?
 
-**Gợi ý:** Người dùng cần biết những thông tin quan trọng ở thời điểm nhập dữ liệu; phải xem nghĩa vụ theo bối cảnh và thiết kế nhiều lớp phù hợp.
+**Hint:** Users need key info right when entering data; evaluate contextual obligations and design appropriate layers.
 
-**Câu 2.** Người dùng nhấn “Đăng ký” có tự động tạo sự đồng ý cho mọi cách dùng email không?
+**Q2.** Does clicking "Register" automatically grant consent for all email uses?
 
-**Gợi ý:** Không. Phân biệt submit, notice, căn cứ và consent với từng điều kiện áp dụng.
+**Hint:** No. Distinguish submission, notice, basis, and consent under each applicable condition.
 
-**Câu 3.** Một trường số điện thoại được đánh dấu tùy chọn nhưng API từ chối khi thiếu. Cần xử lý gì?
+**Q3.** A phone number field is labeled optional yet the API rejects requests missing it. What must be done?
 
-**Gợi ý:** Notice đang lệch hành vi. Phải xác định nhu cầu thật, sửa backend/form hoặc điều kiện phù hợp, không chỉ sửa câu chữ.
+**Hint:** Notice contradicts behavior. Determine true need and fix backend/form or conditions—not just wording.
 
-**Câu 4.** Nếu SDK analytics gửi ID thiết bị khi người dùng mở form, vì sao notice ngay trước nút Gửi có thể quá muộn?
+**Q4.** If an analytics SDK sends device IDs on form open, why can a notice right above Submit be too late?
 
-**Gợi ý:** Dữ liệu đã được xử lý trước đó; cần xem điểm thu, căn cứ/điều kiện và thông báo đúng thời điểm.
+**Hint:** Data was already processed earlier; review collection point, basis/conditions, and timely notice.
 
-**Câu 5.** Có thể dùng một câu “chúng tôi cải thiện trải nghiệm” để giải thích việc dùng lịch sử học làm điểm đánh giá lao động không?
+**Q5.** Can "we improve experience" explain using learning history to score employee performance?
 
-**Gợi ý:** Không. Đây là cách dùng có thể tác động đáng kể; cần đánh giá mục đích/căn cứ, minh bạch, người nhận, quyền và rủi ro.
+**Hint:** No. That use can have significant impact; assess purpose/basis, transparency, recipients, rights, and risks.
 
-**Câu 6.** Một checkbox “Tôi đồng ý chính sách” có thể thay thế việc xác định căn cứ xử lý không?
+**Q6.** Can an "I agree to policy" checkbox replace identifying a processing basis?
 
-**Gợi ý:** Không. Căn cứ phải được xác định từ hoạt động và điều kiện; notice/checkbox không tự hợp thức hóa xử lý.
+**Hint:** No. Bases derive from activities and conditions; notices/checkboxes never self-legitimize processing.
 
-**Câu 7.** Người học upload ảnh có tên và tin nhắn của bạn. Vì sao notice cần chú ý dữ liệu người khác?
+**Q7.** A learner uploads screenshots with classmates' names and messages. Why must notices address others' data?
 
-**Gợi ý:** Người thao tác không nhất thiết có thẩm quyền thay mặt mọi người; cần giảm thu, nguồn gián tiếp, quyền và điều kiện phù hợp.
+**Hint:** Submitters do not necessarily hold authority for everyone; address minimization, indirect sources, rights, and conditions.
 
-**Câu 8.** Khi bật gợi ý AI, ngoài văn bản prompt cần xem loại dữ liệu nào?
+**Q8.** When enabling AI suggestions, besides prompt text, what data types must be reviewed?
 
-**Gợi ý:** Context gửi kèm, log, embedding, nhãn suy luận, đầu ra, vendor, thời hạn và quyền.
+**Hint:** Attached context, logs, embeddings, inferred labels, outputs, vendors, retention, and rights.
 
-**Câu 9.** Vì sao cần phân biệt lớp 1, lớp 2 và thông báo đầy đủ?
+**Q9.** Why distinguish Layer 1, Layer 2, and full notices?
 
-**Gợi ý:** Cân bằng thông tin đúng thời điểm với chi tiết đầy đủ; lớp ngắn không được che thông tin quan trọng hoặc nghĩa vụ bắt buộc.
+**Hint:** Balances timely clarity with full detail; short layers must never hide material info or mandatory disclosures.
 
-**Câu 10.** Có thể kết luận người dùng hiểu chính sách vì event `notice_rendered` được ghi không?
+**Q10.** Can we conclude users understood the policy because a `notice_rendered` event logged?
 
-**Gợi ý:** Không. Event chỉ chứng minh một thao tác hệ thống trong điều kiện nhất định; cần kiểm thử hiểu và khả năng thấy thực tế.
+**Hint:** No. The event proves only a system action under given conditions; test comprehension and real visibility.
 
-**Câu 11.** Nếu form được nhúng trên website đối tác, ai phải thông báo dữ liệu đang được thu?
+**Q11.** If a form is embedded on a partner website, who must give notice that data is collected?
 
-**Gợi ý:** Cần xác định vai trò các bên và nghĩa vụ áp dụng; không mặc định một website đã làm thay mọi thông báo cho widget.
+**Hint:** Determine party roles and applicable duties; never assume the host site fulfilled all notices for the widget.
 
-**Câu 12.** Form có autosave; người dùng chưa nhấn Submit. Dữ liệu có thể đã được thu chưa?
+**Q12.** Form has autosave; user hasn't clicked Submit. Could data already be collected?
 
-**Gợi ý:** Có. Phải xem request và thời điểm dữ liệu được lưu/chuyển thực tế.
+**Hint:** Yes. Inspect actual requests and timing when data is stored/transferred.
 
-**Câu 13.** Khi nhà cung cấp SDK thay điều kiện hoặc mở rộng loại dữ liệu, điều gì cần thực hiện?
+**Q13.** When an SDK vendor updates terms or expands collected data types, what must happen?
 
-**Gợi ý:** Rà data flow, mục đích, căn cứ, bên nhận, notice, lựa chọn và kiểm thử; không chỉ cập nhật footer.
+**Hint:** Audit data flow, purpose, basis, recipients, notice, choice, and tests—never just patch the footer.
 
-**Câu 14.** Vì sao thiết kế “required” có thể là vấn đề minimization chứ không chỉ UX?
+**Q14.** Why can "required" design be a minimization issue, not merely UX?
 
-**Gợi ý:** Nếu chức năng không cần trường, ép cung cấp gây thu thập thừa dù đã có thông báo.
+**Hint:** If the function doesn't need the field, forcing entry causes excess collection despite notice.
 
-**Câu 15.** Khi nào lời giải thích “Chỉ bạn có thể xem tệp này” là nguy hiểm?
+**Q15.** When is "Only you can view this file" dangerous?
 
-**Gợi ý:** Khi giảng viên, support, nhà cung cấp hoặc nhóm khác có quyền; câu tuyệt đối có thể sai với thực tế.
+**Hint:** When instructors, support, vendors, or others hold access; absolute statements can contradict reality.
 
-**Câu 16.** Tại sao thông báo tại biểu mẫu không thay thế quy trình quyền chủ thể dữ liệu?
+**Q16.** Why does a form notice not replace data subject rights workflows?
 
-**Gợi ý:** Thông báo giúp biết; quyền truy cập, sửa, xóa, phản đối hoặc thay đổi lựa chọn theo luật cần workflow thực thi và kiểm chứng.
+**Hint:** Notice informs; access, rectification, erasure, objection, or preference changes under law require functioning workflows and verification.
 
-## 29. Checklist thiết kế thông báo ngay tại biểu mẫu
+## 29. Just-in-Time Form Notice Design Checklist
 
-### A. Trước khi viết nội dung
+### A. Before Writing Copy
 
-- [ ] Đã xác định tất cả điểm thu: form, autosave, SDK, API, upload, mobile, nguồn nhập gián tiếp.
-- [ ] Đã xác định người có dữ liệu và người thao tác, có dữ liệu trẻ em/người thứ ba khi liên quan.
-- [ ] Đã xem từng field có thật sự cần cho mục đích hay nên bỏ/giảm.
-- [ ] Đã xác định mục đích xử lý cụ thể, căn cứ và điều kiện theo luật áp dụng.
-- [ ] Đã phân biệt mục đích dịch vụ chính, mục đích phụ, marketing và phân tích/suy luận.
-- [ ] Đã xác định bên nhận, nhà cung cấp, AI và người được xem kết quả khi có.
-- [ ] Có quy tắc lưu giữ, dữ liệu tạm, bản sao và xử lý quyền liên quan.
-- [ ] Không dùng lời “chúng tôi chỉ…” khi chưa kiểm tra các luồng tiếp theo.
+- [ ] Identified all collection points: forms, autosave, SDKs, APIs, uploads, mobile, indirect imports.
+- [ ] Identified data subjects and operators, including children/third-party data if relevant.
+- [ ] Verified each field is genuinely needed for the purpose or should be dropped/reduced.
+- [ ] Defined specific processing purposes, basis, and conditions under applicable law.
+- [ ] Separated primary service purposes, secondary purposes, marketing, and analytics/inference.
+- [ ] Identified recipients, vendors, AI tools, and viewers of outputs where applicable.
+- [ ] Rules exist for retention, temp data, copies, and handling related rights.
+- [ ] Avoided "we only..." phrasing until all downstream flows were checked.
 
-### B. Nội dung tại điểm thu
+### B. Point-of-Collection Content
 
-- [ ] Những mục đích quan trọng được giải thích bằng từ thông thường.
-- [ ] Nội dung hiển thị **trước hoặc đúng lúc thu**, không chỉ sau Submit nếu dữ liệu đã gửi trước đó.
-- [ ] Trường bắt buộc và tùy chọn được phân biệt theo đúng hành vi backend.
-- [ ] Hệ quả không cung cấp trường được nêu khi có ý nghĩa với quyết định.
-- [ ] Các hoạt động ngoài kỳ vọng, bên nhận hoặc suy luận tác động cao không bị giấu trong link khó tìm.
-- [ ] Có liên kết đến nội dung chi tiết đầy đủ, đúng ngôn ngữ/phiên bản.
-- [ ] Nội dung tuân thủ nghĩa vụ cụ thể theo luật, không mặc định mẫu ngắn đã đủ.
-- [ ] Không dùng thuật ngữ rỗng, mơ hồ hoặc lời hứa tuyệt đối không có bằng chứng.
-- [ ] Thông báo được tách khỏi sự đồng ý/lựa chọn khi cần; checkbox phản ánh đúng điều kiện.
-- [ ] Người dùng không bị ép chọn một mục đích tùy chọn để sử dụng chức năng không liên quan.
+- [ ] Material purposes explained in plain, everyday language.
+- [ ] Info shown **before or at time of collection**, not only post-Submit if sent earlier.
+- [ ] Required and optional fields match actual backend behavior.
+- [ ] Consequences of omitting fields stated when decision-relevant.
+- [ ] Unexpected uses, recipients, or high-impact inferences not buried behind hard-to-find links.
+- [ ] Link provided to full detailed disclosures in right language/version.
+- [ ] Copy meets specific statutory duties rather than assuming short templates suffice.
+- [ ] Avoided empty jargon, vagueness, or unverified absolute promises.
+- [ ] Notice separated from consent/choice when needed; checkboxes match actual conditions.
+- [ ] Users never forced to accept an optional purpose to use unrelated functions.
 
-### C. UX và khả năng tiếp cận
+### C. UX and Accessibility
 
-- [ ] Helper text nằm sát trường, không bị che trên mobile hoặc khi bật bàn phím.
-- [ ] Không phụ thuộc vào hover, màu sắc hoặc biểu tượng một mình.
-- [ ] Label, mô tả, lỗi và nút mở rộng hoạt động với bàn phím/screen reader.
-- [ ] Form nhiều bước có notice cho loại dữ liệu hoặc mục đích mới ở bước tương ứng.
-- [ ] Link chi tiết không làm mất dữ liệu đã nhập và có phương án khi lỗi.
-- [ ] Nội dung được kiểm thử khả năng hiểu với nhóm người dùng phù hợp.
-- [ ] Với trẻ em/người đại diện, ngôn ngữ và quyền được thiết kế theo quy định, không tự suy thẩm quyền.
+- [ ] Helper text placed near fields, unobstructed on mobile or with virtual keyboards.
+- [ ] Not reliant solely on hover, color, or icons.
+- [ ] Labels, descriptions, errors, and expand controls work with keyboards/screen readers.
+- [ ] Multi-step forms provide notices for new data types or purposes at respective steps.
+- [ ] Detail links preserve entered form data and handle load failures.
+- [ ] Copy tested for comprehension with representative user groups.
+- [ ] For children/representatives, language and rights designed per rules without guessing authority.
 
-### D. Thực thi kỹ thuật và quản trị
+### D. Technical Enforcement and Governance
 
-- [ ] API schema/allowlist từ chối hoặc xử lý đúng trường ngoài phạm vi.
-- [ ] SDK và request thực tế khớp mục đích, thời điểm và nội dung notice.
-- [ ] Backend thực thi đúng lựa chọn, điều kiện và quyền; không tin cờ từ client.
-- [ ] Dữ liệu bên thứ ba trong upload có biện pháp giảm thu và bảo vệ phù hợp.
-- [ ] Các luồng AI, dữ liệu dẫn xuất, log và đối tác được kiểm tra theo mục đích.
-- [ ] Có quản lý phiên bản notice và bằng chứng phù hợp, không thu tracking thừa.
-- [ ] Có trigger rà soát khi thêm field, purpose, SDK, vendor, AI, thị trường, thời hạn hoặc quyền.
-- [ ] Đã kiểm thử trường optional, không chọn marketing, autosave, upload, mobile và case lỗi.
-- [ ] Quy trình DSAR, lưu giữ/xóa, backup và bên nhận không mâu thuẫn với lời giải thích.
-- [ ] Điều kiện chưa xác định được đánh dấu cần review, không tự bật một luồng xử lý.
-- [ ] Có người chịu trách nhiệm cập nhật microcopy, backend và kiểm chứng sau phát hành.
+- [ ] API schema/allowlists reject or properly handle out-of-scope fields.
+- [ ] SDKs and actual requests match disclosed purposes, timing, and notice content.
+- [ ] Backend enforces choices, conditions, and rights; distrusts client flags.
+- [ ] Third-party data in uploads has minimization guidance and safeguards.
+- [ ] AI flows, derived data, logs, and partners reviewed per purpose.
+- [ ] Notice versioning and proportionate evidence managed without excess tracking.
+- [ ] Review triggers set for new fields, purposes, SDKs, vendors, AI, markets, retention, or rights.
+- [ ] Tested optional fields, unselected marketing, autosave, uploads, mobile, and error cases.
+- [ ] DSAR, retention/deletion, backup, and recipient workflows do not contradict explanations.
+- [ ] Unverified conditions flagged for review; never auto-enable processing.
+- [ ] Accountable owners assigned for updating copy, backend, and post-release verification.
 
-Checklist chỉ là công cụ thiết kế và đánh giá nội bộ; **không phải bằng chứng rằng một biểu mẫu đã đáp ứng mọi nghĩa vụ pháp lý hoặc hoạt động đúng trong mọi tình huống**.
+Checklists are internal design and review tools; **not proof that a form meets all legal obligations or operates properly in every situation**.
 
-## 30. Kết luận
+## 30. Conclusion
 
-**Thông báo ngay tại biểu mẫu giúp người dùng hiểu việc thu dữ liệu trong chính bối cảnh họ đang cung cấp thông tin.** Một lời giải thích tốt phải ngắn nhưng đủ chính xác: cho biết mục đích thực, tính bắt buộc/tùy chọn, cách dùng quan trọng, bên nhận hoặc quyền liên quan khi cần, và có đường tới thông báo đầy đủ.
+**Just-in-time notices at the form help users understand data collection within the exact context where they provide information.** Good explanations are concise yet accurate: stating real purposes, required/optional status, material uses, relevant recipients or rights when needed, and linking to the full notice.
 
-Trong module **SECURITY_DATA_PROTECTION_PRIVACY**, thông báo tại điểm thu không đứng riêng lẻ. Nó chỉ đáng tin cậy khi gắn với **giảm thu thập, giới hạn mục đích, căn cứ xử lý, sự đồng ý/lựa chọn đúng điều kiện, Privacy by Design, quyền chủ thể, quản lý chia sẻ, lưu giữ, xóa và đánh giá tác động**. Đôi khi cách cải thiện thông báo tốt nhất không phải viết thêm, mà là **bỏ một trường không cần, ngừng một luồng không đủ căn cứ hoặc sửa API để sản phẩm làm đúng điều đã nói**.
+Within the **SECURITY_DATA_PROTECTION_PRIVACY** module, point-of-collection notice never stands alone. It is credible only when tied to **data minimization, purpose limitation, valid processing basis, compliant consent/choice, Privacy by Design, subject rights, sharing governance, retention, erasure, and impact assessment**. Often the best way to improve a notice is not writing more text, but **removing an unneeded field, halting an unsubstantiated flow, or fixing the API so the product does what it says**.
 
-**Trước khi thêm một trường hoặc nút tải tệp vào biểu mẫu, hãy hỏi: “Người dùng cần biết điều gì ngay lúc này, dữ liệu thực sự sẽ đi đâu, chức năng có thể làm với ít thông tin hơn không và chúng ta có chứng minh được lời giải thích trên màn hình khớp với hành vi hệ thống không?”**
+**Before adding a field or upload button to a form, ask: "What does the user need to know right now, where will the data actually go, can the feature work with less info, and can we prove the on-screen explanation matches real system behavior?"**

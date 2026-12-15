@@ -1,68 +1,68 @@
-# Bằng chứng recertification trong quản lý vòng đời danh tính IAM
+# Recertification Evidence in IAM Identity Lifecycle Management
 
-## 1. Bằng chứng recertification là gì?
+## 1. What Is Recertification Evidence?
 
-**Bằng chứng recertification** (*access recertification evidence*) là tập thông tin có thể kiểm tra và truy nguyên, chứng minh rằng **quyền truy cập đã được đưa vào phạm vi rà soát, giao đúng người có thẩm quyền đánh giá, nhận quyết định hợp lệ và được xử lý đến trạng thái mong muốn**. Trong nhiều hệ thống, recertification còn được gọi là **access certification**, **periodic access review** hoặc **user access review**.
+**Recertification evidence** (*access recertification evidence*) is an inspectable, traceable collection of records proving that **access rights were brought into review scope, routed to an authorized evaluator, received a valid decision, and were processed to the desired state**. In many systems, recertification is also called **access certification**, **periodic access review**, or **user access review**.
 
-Một bằng chứng tốt phải trả lời được các câu hỏi: **quyền nào**, của **chủ thể nào**, trên **tài nguyên nào**, **tại thời điểm nào**, do **ai và với thẩm quyền gì** xác nhận, căn cứ vào **dữ liệu nguồn nào**, kết quả là **KEEP, REVOKE, MODIFY hay ngoại lệ**, và sau đó **quyền thực tế đã thay đổi ra sao**.
+Sound evidence must answer: **which access**, for **which subject**, on **which resource**, **at what time**, certified by **whom and under what authority**, based on **which source data**, resulting in **KEEP, REVOKE, MODIFY, or an exception**, and **how actual permissions changed afterwards**.
 
-Ví dụ: một nhân viên vừa chuyển từ Sales sang Finance. Manager chọn `REVOKE` cho quyền `customer:export` trong chiến dịch quý. Hệ thống ghi `decision=REVOKE` là **bằng chứng quyết định**; nhưng để chứng minh rủi ro đã được xử lý, còn cần bằng chứng **connector thực thi**, **SCIM Group hoặc direct grant được gỡ**, và **API ứng dụng không còn cho phép xuất dữ liệu** theo chính sách. Nếu mục cuối chưa được xác minh, kết luận phải là **remediation chưa hoàn tất**, dù chiến dịch đã có đủ chữ ký.
+Example: an employee recently transferred from Sales to Finance. The manager selects `REVOKE` for `customer:export` in the quarterly campaign. Recording `decision=REVOKE` is **decision evidence**; yet proving risk was resolved also requires evidence of **connector execution**, **SCIM Group or direct grant removal**, and **the application API no longer permitting data export** per policy. If the final piece is unverified, the conclusion must be **remediation incomplete**, even if the campaign collected all sign-offs.
 
-Trong module **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE**, bằng chứng recertification liên quan trực tiếp đến quản lý danh tính theo **Joiner–Mover–Leaver (JML)**: xác minh, tạo tài khoản, cấp quyền, rà soát khi đổi vai trò và thu hồi khi nghỉ việc hoặc hết quan hệ. Hệ thống có thể liên kết **HRIS, IdP, SSO, SCIM, RBAC/ABAC, IAM/IGA, PAM, tài khoản dịch vụ, dữ liệu kiểm toán** và mục tiêu giảm **quyền truy cập tồn dư**.
+In module **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE**, recertification evidence ties directly to **Joiner–Mover–Leaver (JML)** identity management: verification, account creation, access provisioning, review on role change, and revocation on departure or relationship end. Systems can link **HRIS, IdP, SSO, SCIM, RBAC/ABAC, IAM/IGA, PAM, service accounts, and audit logs** toward reducing **residual access**.
 
-Sau bài này, người đọc có thể thiết kế **chuỗi bằng chứng đầu-cuối**, phân biệt quyết định với thực thi, thu thập snapshot đúng và đủ, kiểm chứng reviewer và SoD, bảo vệ tính toàn vẹn/tính riêng tư, tổ chức hồ sơ để kiểm toán và đo việc thu hồi đã **thật sự có hiệu lực**.
+After this lesson, readers will be able to design **end-to-end evidence chains**, separate decisions from execution, collect accurate and complete snapshots, verify reviewers and SoD, protect integrity and privacy, assemble audit-ready packages, and measure whether revocations **genuinely took effect**.
 
-> **Nguyên tắc:** mục đích không phải tạo nhiều ảnh chụp màn hình; mục đích là tạo **bằng chứng đáng tin, đúng phạm vi, có nguồn gốc, có thời điểm, liên kết được với quyết định và đủ để tái kiểm tra kết luận**.
+> **Principle:** the aim is not producing piles of screenshots; the aim is producing **trustworthy, properly scoped, sourced, timestamped evidence linked to decisions and sufficient to re-verify conclusions**.
 
-## 2. Phân biệt evidence, log, report và lời xác nhận
+## 2. Distinguishing Evidence, Logs, Reports, and Attestations
 
-Nhiều chương trình access review gặp vấn đề vì sử dụng các khái niệm khác nhau như thể tương đương.
+Many access review programs stumble by treating distinct concepts as interchangeable.
 
-| Loại thông tin | Ví dụ | Giá trị | Giới hạn |
+| Information Type | Example | Value | Limitation |
 | --- | --- | --- | --- |
-| **Source record** | HRIS xác nhận nhân viên đã Mover, contract hết hạn | Chứng minh căn cứ vòng đời | Không chứng minh ứng dụng đã đổi quyền |
-| **Inventory/snapshot** | Danh sách User/Group/role tại `observedAt` | Chứng minh tập quyền tại mốc thu thập | Có thể thiếu direct grant hoặc chứa dữ liệu cũ |
-| **Reviewer assignment** | Task giao cho data owner hợp lệ | Chứng minh ai được yêu cầu đánh giá | Không chứng minh người đó đã quyết định |
-| **Reviewer decision** | `REVOKE`, lý do và chữ ký/identity reviewer | Chứng minh kết luận quản trị | Không chứng minh target đã thu hồi |
-| **Execution log** | Connector gửi SCIM PATCH, nhận HTTP `204` | Chứng minh có thao tác và phản hồi | Không chứng minh mọi quyền hiệu lực đã hết |
-| **Readback/observation** | GET Group/role tại target cho thấy membership đã mất | Chứng minh một nguồn trạng thái thực tế | Có thể chưa bao gồm phiên/token hoặc đường cấp khác |
-| **Runtime authorization test** | API từ chối thao tác đã thu hồi | Chứng minh hành vi chặn tại điểm thực thi | Chỉ trong scope và thời điểm kiểm thử |
-| **Campaign summary** | 99% review items có quyết định | Hữu ích quản trị tiến độ | Dễ che 1% item có rủi ro rất cao |
-| **Screenshot** | Hình trang phê duyệt hoặc thành viên nhóm | Dễ xem bằng mắt | Khó chứng minh tính đầy đủ, thời gian và nguồn |
-| **Audit evidence package** | Bộ record + liên kết + phiên bản + kiểm tra toàn vẹn | Có thể truy nguyên nhiều lớp | Phải bảo vệ dữ liệu và xác minh nguồn |
+| **Source record** | HRIS confirms Mover or contract expiry | Proves lifecycle basis | Does not prove application updated rights |
+| **Inventory/snapshot** | User/Group/role roster at `observedAt` | Proves access set at collection time | May miss direct grants or hold stale data |
+| **Reviewer assignment** | Task routed to valid data owner | Proves who was asked to evaluate | Does not prove they decided |
+| **Reviewer decision** | `REVOKE`, rationale, and reviewer signature/ID | Proves governance conclusion | Does not prove target revoked access |
+| **Execution log** | Connector sent SCIM PATCH, received HTTP `204` | Proves action attempt and response | Does not prove all effective rights ceased |
+| **Readback/observation** | Target GET Group/role shows membership absent | Proves one actual state source | May omit sessions/tokens or other grant paths |
+| **Runtime authorization test** | API denies the revoked operation | Proves enforcement block at runtime | Scoped only to tested paths and instant |
+| **Campaign summary** | 99% of review items decided | Useful for progress tracking | Easily hides 1% very high-risk items |
+| **Screenshot** | Image of approval page or group members | Easy for humans to view | Hard to prove completeness, time, and source |
+| **Audit evidence package** | Linked records + versions + integrity checks | Multi-layer traceability | Must protect data and verify sources |
 
-**Một log không tự là bằng chứng đầy đủ.** Nó trở thành một phần của evidence khi có **ngữ cảnh, danh tính hệ thống sinh, chính sách, mốc thời gian, tính toàn vẹn và mối liên kết với mục tiêu kiểm soát**.
+**A single log is not complete evidence by itself.** It becomes part of evidence when paired with **context, originating system identity, policy, timestamps, integrity, and linkage to control objectives**.
 
-Ví dụ `request succeeded` không đủ để chứng minh `finance-admin` đã bị gỡ; cần biết request nào, actor/target nào, version nào và quyền có thể tiếp tục xuất hiện từ nguồn nào khác.
+For example, `request succeeded` is not enough to prove `finance-admin` was removed; we need to know which request, which actor/target, which version, and whether access could still arrive from another source.
 
-## 3. Mục tiêu kiểm soát cần được chứng minh
+## 3. Control Objectives That Must Be Proven
 
-Trước khi chọn trường dữ liệu, cần định nghĩa **control objective**. Không nên thu thập dữ liệu vì “auditor có thể sẽ cần”, rồi mới tìm cách giải thích sau.
+Before picking data fields, define the **control objective**. Do not gather arbitrary fields “just in case auditors ask” and try to justify them later.
 
-| Mục tiêu | Câu hỏi kiểm toán | Bằng chứng cốt lõi |
+| Objective | Audit Question | Core Evidence |
 | --- | --- | --- |
-| **Completeness** | Mọi account/entitlement thuộc phạm vi đã được đưa vào review chưa? | Scope, inventory nguồn, kiểm kê direct grants và kết quả reconciliation |
-| **Accuracy** | Danh tính, role, scope và dữ liệu owner có đúng không? | Identity correlation, version/snapshot, target IDs |
-| **Authorization** | Người quyết định có thẩm quyền ở thời điểm quyết định không? | Reviewer assignment, authority source, SoD và delegation |
-| **Timeliness** | Review và remediation có đúng deadline/SLA không? | Mốc hiệu lực, due date, timestamps, exception |
-| **Least privilege** | Quyền được giữ có phù hợp nhu cầu và mức tối thiểu không? | Role catalog, scope, business justification, risk assessment |
-| **SoD compliance** | Có xung đột hoặc self-review trái policy không? | SoD findings, reviewer independence, quyết định ngoại lệ |
-| **Execution** | Quyết định REVOKE/MODIFY đã được thực thi chưa? | Operation IDs, connector response, readback |
-| **Effective access** | Quyền tại ứng dụng/PEP còn hay đã bị chặn? | Runtime check và quyền có hiệu lực từ các đường cấp |
-| **Traceability** | Có thể nối từ sự kiện nguồn đến kết luận cuối không? | Stable IDs, correlation IDs, policy/source versions |
-| **Integrity/privacy** | Bằng chứng có bị sửa, mất hoặc lộ dữ liệu không? | Access controls, checksums/signatures, retention/audit |
+| **Completeness** | Were all in-scope accounts/entitlements included in the review? | Scope, source inventory, direct-grant discovery, reconciliation results |
+| **Accuracy** | Are identities, roles, scopes, and owner metadata right? | Identity correlation, versions/snapshots, target IDs |
+| **Authorization** | Did the decision maker hold authority at decision time? | Reviewer assignment, authority source, SoD, and delegation |
+| **Timeliness** | Did review and remediation meet deadlines/SLAs? | Effective dates, due dates, timestamps, exceptions |
+| **Least privilege** | Is retained access aligned with duties and minimal level? | Role catalog, scope, business justification, risk assessment |
+| **SoD compliance** | Are there policy-violating conflicts or self-reviews? | SoD findings, reviewer independence, exception approvals |
+| **Execution** | Were REVOKE/MODIFY decisions carried out? | Operation IDs, connector responses, readback |
+| **Effective access** | Is access at the app/PEP still active or blocked? | Runtime checks and effective access across grant paths |
+| **Traceability** | Can we trace from source event to final outcome? | Stable IDs, correlation IDs, policy/source versions |
+| **Integrity/privacy** | Was evidence protected from tampering, loss, or leaks? | Access controls, checksums/signatures, retention/audits |
 
-Một bộ dữ liệu có thể đáp ứng **completeness của danh sách nhóm IdP** nhưng chưa đủ **completeness của quyền ứng dụng** nếu role được cấp trực tiếp trong SaaS. Cần viết chính xác **phạm vi mà từng bằng chứng hỗ trợ**.
+A dataset may satisfy **completeness of IdP group rosters** while failing **completeness of application privileges** if SaaS roles are granted directly. State precisely **the exact scope each piece of evidence supports**.
 
-**Tính kịp thời** cũng không có một con số mặc định cho mọi tổ chức. Review quyền đọc thông thường có chu kỳ khác quyền cloud admin, tài chính hoặc tài khoản người đã Leaver; deadline/SLA phải đến từ policy nội bộ và nghĩa vụ tuân thủ thực tế.
+**Timeliness** also has no single default number across all organizations. Standard read rights follow different cadences than cloud admin, finance, or Leaver accounts; deadlines/SLAs must derive from internal policy and actual compliance obligations.
 
-## 4. Chuỗi bằng chứng đầu-cuối: source → decision → enforcement
+## 4. End-to-End Evidence Chain: Source → Decision → Enforcement
 
-Một access recertification đáng tin gồm nhiều lớp dữ liệu; mỗi lớp phải có **mốc thời gian, nguồn, identity/resource ID và ID tương quan**.
+Trustworthy access recertification consists of multiple data layers; each must carry **timestamps, sources, identity/resource IDs, and correlation IDs**.
 
 ```mermaid
 flowchart TD
-    S["HRIS / Contract / Service registry\nSự kiện và trạng thái JML"] --> I["Identity registry\nIdentity ↔ Target account"]
+    S["HRIS / Contract / Service registry\nJML events and states"] --> I["Identity registry\nIdentity ↔ Target account"]
     I --> V["Inventory + snapshot\nRoles, groups, direct grants"]
     O["Role / App / Data owners"] --> V
     V --> R["Reviewer routing\nAuthority + SoD + delegation"]
@@ -77,84 +77,84 @@ flowchart TD
     D --> A
     P --> A
     A --> C{"Control objective met?"}
-    C -->|Có| Z["VERIFIED / CERTIFIED"]
-    C -->|Chưa| E["PARTIAL / EVIDENCE_GAP / ESCALATION"]
+    C -->|Yes| Z["VERIFIED / CERTIFIED"]
+    C -->|No| E["PARTIAL / EVIDENCE_GAP / ESCALATION"]
     E --> P
 ```
 
-**Phân biệt hai cách dùng từ “Certified”:** một số công cụ coi `CERTIFIED` là *reviewer đã xác nhận quyền nên giữ*, trong khi chương trình quản trị có thể dùng `VERIFIED` cho việc thu hồi đã thành công. Tổ chức phải định nghĩa enum và báo cáo riêng, không dùng một trạng thái chung để che quyết định và remediation.
+**Distinguish two meanings of “Certified”:** some tools use `CERTIFIED` to mean *the reviewer confirmed retention*, whereas governance programs may use `VERIFIED` for *confirmed revocation*. Organizations must define distinct enums and reports rather than hiding decision and remediation under one shared state.
 
-### Ba liên kết không được đứt
+### Three Links That Must Never Break
 
-1. **Identity linkage:** `identityId` chuẩn → `accountId` đích → `User/Group/role` thực tế.
-2. **Authority linkage:** `reviewItemId` → reviewer được giao → source thẩm quyền → quyết định/ngoại lệ.
-3. **Execution linkage:** quyết định `REVOKE/MODIFY` → job/connector → target resource → readback/runtime result.
+1. **Identity linkage:** canonical `identityId` → target `accountId` → actual `User/Group/role`.
+2. **Authority linkage:** `reviewItemId` → assigned reviewer → authority source → decision/exception.
+3. **Execution linkage:** `REVOKE/MODIFY` decision → job/connector → target resource → readback/runtime outcome.
 
-Nếu chỉ có hình chụp từng màn hình mà không nối được các khóa này, khó chứng minh rằng ảnh “đã gỡ quyền” thực sự thuộc **đúng tài khoản của quyết định**.
+Without these keys tying screenshots together, it is hard to prove a “removed” screenshot actually corresponds to the **exact account from the decision**.
 
-## 5. Phạm vi recertification và bằng chứng tính đầy đủ
+## 5. Recertification Scope and Completeness Evidence
 
-Trước khi review, phải nêu rõ **đối tượng nào được bao phủ**: ứng dụng, tenant, vai trò, nhóm, loại tài khoản, quyền đặc quyền, tài nguyên nhạy cảm, địa bàn/pháp nhân, thời gian và ngoại lệ.
+Before reviewing, explicitly state **what is covered**: applications, tenants, roles, groups, account types, privileged access, sensitive resources, geographies/legal entities, timeframes, and exceptions.
 
-Một **scope manifest** có thể bao gồm:
+A **scope manifest** may contain:
 
-- `campaignId`, `scopeVersion`, `policyVersion`, người duyệt phạm vi và ngày hiệu lực.
-- Danh sách `targetSystemIds`, tenant/subscription/project được thu thập.
-- Các `identityTypes`: employee, contractor, guest, privileged account, service/workload.
-- Danh mục entitlement: RBAC roles, group memberships, direct grants, cloud IAM, PAM eligibility/activation, tài khoản local.
-- Các loại trừ **có lý do** như tài khoản máy không thuộc hệ thống đó, thay vì loại trừ mơ hồ “other”.
-- Phạm vi các resource/data classifications và SoD constraints.
-- Điểm cắt snapshot, SLA chốt review và SLA thu hồi sau quyết định.
-- Chủ sở hữu nguồn dữ liệu, connector version và tình trạng các nguồn.
+- `campaignId`, `scopeVersion`, `policyVersion`, scope approver, and effective date.
+- List of `targetSystemIds` and collected tenants/subscriptions/projects.
+- Included `identityTypes`: employee, contractor, guest, privileged account, service/workload.
+- Entitlement categories: RBAC roles, group memberships, direct grants, cloud IAM, PAM eligibility/activations, local accounts.
+- **Justified exclusions** such as machine accounts outside that system's boundary, rather than vague “other” exclusions.
+- Resource/data classifications and SoD constraints in scope.
+- Snapshot cutoff, review SLA, and post-decision revocation SLA.
+- Data-source owners, connector versions, and source health status.
 
-### Tính đầy đủ không chỉ là số lượng dòng
+### Completeness Is More Than Row Counts
 
-Giả sử IAM phát hiện 4.000 group memberships, nhưng ứng dụng có thêm 160 direct grants. Nếu campaign chỉ thu group, tỷ lệ `4.000/4.000 = 100%` **không chứng minh đủ entitlement**. Phải so với **tập quyền có hiệu lực hoặc tập các nguồn cấp đã xác định**, và ghi rõ hệ thống chưa thể quan sát nếu tồn tại.
+Suppose IAM finds 4,000 group memberships, while the app holds 160 direct grants. If the campaign collects only groups, `4,000/4,000 = 100%` **does not prove entitlement completeness**. Compare against **effective privileges or all identified grant sources**, explicitly documenting unobservable systems if any exist.
 
-| Dữ liệu cần đối chiếu | Bằng chứng hữu ích | Cách diễn giải |
+| Data to Reconcile | Useful Evidence | Interpretation |
 | --- | --- | --- |
-| Identity registry vs target accounts | Account discovery + stable identity mapping | Account orphan/duplicate có được vào scope? |
-| IdP groups vs SaaS role assignments | Group sync output + API inventory | Có direct role không đi qua IdP? |
-| HRIS Leavers vs active accounts | Leaver list tại mốc + IdP/SaaS states | Người nghỉ vẫn còn quyền không? |
-| PAM registry vs cloud admin roles | PAM eligible/active + cloud IAM inventory | Admin trực tiếp ngoài PAM có được phát hiện? |
-| Role catalog vs effective entitlements | Role mapping version và target observed | Role đã retired nhưng còn member/quyền không? |
+| Identity registry vs. target accounts | Account discovery + stable identity mapping | Were orphan/duplicate accounts brought into scope? |
+| IdP groups vs. SaaS role assignments | Group sync output + API inventory | Are there direct roles bypassing IdP? |
+| HRIS Leavers vs. active accounts | Leaver roster at cutoff + IdP/SaaS states | Do departed staff still hold access? |
+| PAM registry vs. cloud admin roles | PAM eligible/active + cloud IAM inventory | Were direct admins outside PAM detected? |
+| Role catalog vs. effective entitlements | Role mapping version and observed target | Are retired roles still holding members/rights? |
 
-Một **reconciliation report** giải thích được các chênh lệch quan trọng thường có giá trị hơn việc xuất một tập CSV lớn không biết đã bỏ sót nguồn nào.
+A **reconciliation report** explaining material discrepancies is usually far more valuable than exporting massive CSVs without knowing which sources were missed.
 
-## 6. Bằng chứng snapshot: lấy đúng lúc và chứng minh nguồn
+## 6. Snapshot Evidence: Timely Capture and Source Proof
 
-**Snapshot** là ảnh chụp logic của trạng thái quyền tại một thời điểm hoặc cửa sổ thu thập. Nó là điểm khởi đầu cho review, không phải một lời cam kết quyền sẽ không đổi suốt chiến dịch.
+A **snapshot** is a logical capture of access state at a point in time or collection window. It is the starting point for review, not a guarantee that permissions stay frozen throughout the campaign.
 
-Một snapshot có thể cần:
+A snapshot may need:
 
-| Trường | Mục đích |
+| Field | Purpose |
 | --- | --- |
-| `snapshotId`, `campaignId` | Gắn dữ liệu với đúng lần thu thập |
-| `sourceSystemId`, `tenantId` | Chứng minh phạm vi đọc |
-| `collectionStartedAt`, `collectedAt` | Biết thời gian thực tế lấy dữ liệu |
-| `sourceRevision` hoặc cursor | So sánh phiên bản/cửa sổ biến đổi khi hệ thống hỗ trợ |
-| `connectorVersion`, `queryParameters` | Có thể tái kiểm tra logic lấy quyền |
-| `identityId`, `providerAccountId` | Tương quan người và account |
-| `entitlementId`, `scope`, `grantSource` | Biết quyền gì, từ đâu |
-| `totalDiscovered`, `totalIncluded`, `excludedCount` | Kiểm tra population completeness |
-| `collectionStatus`, `limitations` | Ghi nhận nguồn lỗi/partial |
-| `artifactHash`, `storageRef` | Kiểm chứng tính toàn vẹn bản snapshot |
+| `snapshotId`, `campaignId` | Binds data to the exact collection run |
+| `sourceSystemId`, `tenantId` | Proves read scope |
+| `collectionStartedAt`, `collectedAt` | Records actual extraction window |
+| `sourceRevision` or cursor | Compares versions/deltas where supported |
+| `connectorVersion`, `queryParameters` | Allows re-verifying extraction logic |
+| `identityId`, `providerAccountId` | Correlates person and account |
+| `entitlementId`, `scope`, `grantSource` | Identifies exact access and provenance |
+| `totalDiscovered`, `totalIncluded`, `excludedCount` | Checks population completeness |
+| `collectionStatus`, `limitations` | Flags failed or partial sources |
+| `artifactHash`, `storageRef` | Verifies snapshot artifact integrity |
 
-**Không tự coi snapshot nhiều trang là nhất quán tuyệt đối.** Khi API dùng pagination và dữ liệu thay đổi giữa các lần gọi, danh sách có thể bị bỏ sót/trùng. Cần dùng snapshot isolation/cursor nếu provider hỗ trợ, hoặc cơ chế reconciliation sau thu thập; nếu không thể, ghi độ lệch thời gian và giới hạn.
+**Never assume multi-page snapshots are strictly consistent.** When paginated APIs read data changing mid-extraction, items can drop or duplicate. Use snapshot isolation/cursors if supported, or post-collection reconciliation; otherwise record time skew and limitations.
 
-### Ví dụ chênh lệch ngày
+### Date-Drift Example
 
-- `2026-11-01`: snapshot thấy User A thuộc `sales-exporters`.
-- `2026-11-05`: HRIS phát Mover sang Finance và IAM gỡ quyền.
-- `2026-11-23`: reviewer mở item từ snapshot cũ.
+- `2026-11-01`: snapshot sees User A in `sales-exporters`.
+- `2026-11-05`: HRIS emits Mover to Finance and IAM revokes access.
+- `2026-11-23`: reviewer opens the item from the stale snapshot.
 
-Reviewer có thể xác nhận **quyền đã bị thu hồi** dựa trên readback, không nên bấm KEEP chỉ vì ảnh snapshot còn quyền. Nếu cần đánh giá nhu cầu hiện tại, phải làm mới nguồn nghiệp vụ và effective access.
+The reviewer can confirm **access is already revoked** via readback rather than clicking KEEP just because the snapshot showed it. If current need must be re-assessed, refresh business context and effective access.
 
-## 7. Bằng chứng định danh: đúng chủ thể, đúng tài khoản
+## 7. Identity Evidence: Right Subject, Right Account
 
-Một quyết định review chỉ hữu ích khi đối tượng được review chính xác. **Email, displayName, username hoặc DN có thể đổi hoặc tái sử dụng**, do đó không nên dùng làm khóa chứng minh duy nhất.
+A review decision is useful only if it targets the right entity. **Email, `displayName`, username, or DN can change or be reused**, so never rely on them as sole identifying keys.
 
-Một **identity binding** tốt liên kết:
+Strong **identity binding** connects:
 
 ```text
 Canonical identityId: id-518
@@ -166,26 +166,26 @@ Canonical identityId: id-518
   └─ CRM local account ID: crm-account-991
 ```
 
-Các giá trị là **dữ liệu minh họa**. `externalId` trong SCIM thường do client cung cấp cho mục tiêu tương quan, trong khi `id` của SCIM resource do provider quản lý. **Không giả định mọi hệ thống đích có cùng identity ID** hoặc uniqueness toàn cầu.
+Values are **illustrative**. In SCIM, `externalId` is typically client-supplied for correlation, while SCIM resource `id` is service-provider-managed. **Do not assume every target shares the same identity ID** or global uniqueness.
 
-### Những trường hợp phải lưu bằng chứng liên kết đặc biệt
+### Cases Requiring Special Linkage Evidence
 
-- Người dùng đổi tên, email hoặc username.
-- Một người có account thường và account đặc quyền.
-- Contractor chuyển sang employee hoặc rehire.
-- Guest từ IdP bên ngoài có local account ở tổ chức tiếp nhận.
-- Một service account đổi owner hoặc tên service.
-- Hai account cùng email nhưng khác tenant hoặc khác thời kỳ quan hệ.
+- User changes name, email, or username.
+- One person holds a standard account and a privileged account.
+- Contractor converts to employee or is rehired.
+- Guest from an external IdP holds a local account at the host org.
+- Service account changes owner or service name.
+- Two accounts share an email in different tenants or employment eras.
 
-Nếu mapping **không rõ hoặc mâu thuẫn**, đừng chọn account đầu tiên rồi báo review PASS. Chuyển `IDENTITY_CORRELATION_UNRESOLVED` và điều tra trước khi quyết định/thu hồi.
+If mapping is **unclear or conflicting**, do not pick the first account and report PASS. Route to `IDENTITY_CORRELATION_UNRESOLVED` and investigate before deciding/revoking.
 
-## 8. Bằng chứng quyền có hiệu lực: role, group và direct grant
+## 8. Effective Access Evidence: Roles, Groups, and Direct Grants
 
-**Effective access** là quyền thực sự có thể được sử dụng sau khi tính cả role, nhóm lồng nhau, direct grants, resource-based policy, ABAC conditions, deny rules, PAM sessions và những đường truy cập khác.
+**Effective access** is what can actually be used after accounting for roles, nested groups, direct grants, resource-based policies, ABAC conditions, deny rules, PAM sessions, and other paths.
 
-Một bản ghi `User A ∈ Group B` không đủ để kết luận A có quyền gì, hoặc khi gỡ Group B A sẽ mất hoàn toàn quyền ấy.
+A record `User A ∈ Group B` is insufficient to prove what A can do, or that removing Group B eliminates that capability.
 
-Ví dụ:
+Example:
 
 ```text
 Observed assignment at campaign snapshot:
@@ -205,161 +205,161 @@ Review findings:
   PROD_SUPPORT_ADMIN = no longer job-related
 ```
 
-### Chứng minh provenance
+### Proving Provenance
 
-Mỗi entitlement nên có thông tin **grant source**, ví dụ `IGA_ROLE_MAPPING`, `IDP_GROUP_SYNC`, `DIRECT_ADMIN`, `PAM_ELIGIBILITY`, `CLOUD_POLICY` hoặc `LOCAL_ACCOUNT`.
+Each entitlement should carry **grant source**, such as `IGA_ROLE_MAPPING`, `IDP_GROUP_SYNC`, `DIRECT_ADMIN`, `PAM_ELIGIBILITY`, `CLOUD_POLICY`, or `LOCAL_ACCOUNT`.
 
-Khi reviewer chọn `REVOKE`, connector phải biết **nguồn thực sự cấp quyền**. Gỡ một nhóm không xử lý được direct grant; xóa một direct grant có thể vô tình làm mất quyền đang có căn cứ từ chính sách khác nếu mapping được thiết kế không đúng.
+When a reviewer selects `REVOKE`, the connector must know the **true grant source**. Removing a group misses a direct grant; removing a direct grant could accidentally strip access justified by another policy if mappings are poorly designed.
 
-### Bằng chứng từ ABAC/PBAC
+### Evidence from ABAC/PBAC
 
-Một role `report-reader` chỉ cho phép dữ liệu pháp nhân `VN` nếu policy ABAC kiểm tra `resource.legalEntity=VN`. Bằng chứng cần ghi **scope và policy version**, không chỉ role name. Với authorization theo điều kiện, có thể cần **policy evaluation trace hoặc test kết quả** trên tài nguyên đại diện, theo quyền được phép quan sát.
+A `report-reader` role may permit only `VN` legal-entity data if ABAC checks `resource.legalEntity=VN`. Evidence must record **scope and policy version**, not just role name. For conditional authorization, a **policy evaluation trace or outcome check** on representative resources may be needed within permitted bounds.
 
-**Không công khai nguyên văn mọi policy nhạy cảm** cho tất cả reviewer; cung cấp mức giải thích đủ quyết định và lưu bản đầy đủ ở kho chứng cứ có kiểm soát.
+**Do not expose raw sensitive policies verbatim** to every reviewer; provide enough explanation to decide while storing full details in a controlled evidence store.
 
-## 9. Bằng chứng phân công reviewer và thẩm quyền phê duyệt
+## 9. Reviewer Assignment and Approval Authority Evidence
 
-Một người bấm `KEEP` chưa đủ chứng minh quyết định hợp lệ nếu người đó **không phải reviewer có thẩm quyền**.
+Clicking `KEEP` does not prove a valid decision if the person **lacked review authority**.
 
-Hồ sơ reviewer assignment nên lưu:
+Reviewer assignment records should store:
 
 - `assignmentId`, `reviewItemId`, `campaignId`, review stage.
-- Reviewer được giao ban đầu và reviewer thực sự đưa quyết định.
-- Loại thẩm quyền: manager, role owner, data owner, app owner, sponsor, service owner, Security/SoD authority.
-- `authoritySource`: HRIS, role catalog, app catalog, contract registry hay delegation registry.
-- `authorityScope`: tenant, app, resource class, role hoặc pháp nhân.
-- `assignmentPolicyVersion`, nguồn dữ liệu và thời điểm hiệu lực.
-- Kết quả kiểm tra **ACTIVE**, mối quan hệ quản lý, độc lập và conflict.
-- Delegation chain, người duyệt delegation, hạn và phạm vi khi có.
-- Thời điểm phân công, reassign, hết hạn, escalation và lịch sử task.
+- Initially assigned reviewer and actual deciding reviewer.
+- Authority type: manager, role owner, data owner, app owner, sponsor, service owner, Security/SoD authority.
+- `authoritySource`: HRIS, role catalog, app catalog, contract registry, or delegation registry.
+- `authorityScope`: tenant, app, resource class, role, or legal entity.
+- `assignmentPolicyVersion`, data source, and effective timestamp.
+- Checks for **ACTIVE**, reporting relationship, independence, and conflicts.
+- Delegation chain, delegation approver, expiry, and scope if applicable.
+- Timestamps for assignment, reassignment, expiry, escalation, and task history.
 
-### Authority tại hai thời điểm
+### Authority at Two Points in Time
 
-**Lúc giao task:** reviewer có thẩm quyền được chọn từ dữ liệu đáng tin.
+**At task assignment:** an authorized reviewer is picked from trusted data.
 
-**Lúc ký quyết định:** phải kiểm tra lại reviewer **vẫn có thẩm quyền** trong phạm vi đó. Trong thời gian campaign diễn ra, reviewer có thể bị Leaver hoặc đổi phòng ban; quyết định từ link email cũ không được chấp nhận chỉ vì assignment trước đó từng hợp lệ.
+**At decision signing:** re-verify that the reviewer **still holds authority** in that scope. Mid-campaign, a reviewer might become Leaver or change teams; decisions submitted via old email links must not be accepted merely because the prior assignment was once valid.
 
-**Không dùng một shared reviewer account** để đóng hàng trăm item nếu không thể truy nguyên actor. Một nhóm reviewer có thể nhận task, nhưng **effective reviewer identity** vẫn cần được ghi nhận khi có người thực sự quyết định.
+**Never use a shared reviewer account** to close hundreds of items without attributing the actor. A reviewer group may receive the task, yet the **effective reviewer identity** must still be recorded when someone actually decides.
 
-## 10. Bằng chứng về quyết định: KEEP, REVOKE, MODIFY, ESCALATE
+## 10. Decision Evidence: KEEP, REVOKE, MODIFY, ESCALATE
 
-Một quyết định cần rõ **đối tượng, kết quả, căn cứ và phạm vi**, đồng thời phân biệt quyết định với trạng thái thực thi.
+Decisions need exact **subject/object, outcome, rationale, and scope**, separate from execution state.
 
-| Decision | Ý nghĩa bằng chứng | Bước tiếp theo |
+| Decision | Evidence Meaning | Next Step |
 | --- | --- | --- |
-| **KEEP/CERTIFY** | Reviewer có thẩm quyền xác nhận quyền đang có còn cần và phù hợp | Lưu căn cứ, scope, hạn; không tự tạo quyền mới |
-| **REVOKE** | Quyền không còn cần hoặc không được phép | Điều phối thu hồi và xác minh target |
-| **MODIFY** | Cần quyền nhưng role/scope/TTL hiện tại quá rộng hoặc sai | Tạo kế hoạch thay đổi theo chính sách |
-| **ESCALATE** | Không đủ thẩm quyền hoặc tồn tại rủi ro/xung đột | Giao reviewer/control owner có authority |
-| **NEEDS_INFO** | Thiếu dữ liệu để đưa kết luận | Bổ sung bằng chứng, chưa certify |
-| **EXCEPTION** | Chấp nhận rủi ro/ngoại lệ có điều kiện theo policy | Owner, biện pháp bù, thời hạn và tái duyệt |
-| **NO_DECISION/OVERDUE** | Chưa có quyết định hợp lệ | Nhắc/escalate; không mặc định KEEP |
+| **KEEP/CERTIFY** | Authorized reviewer confirms existing access remains needed and appropriate | Record rationale, scope, term; create nothing new |
+| **REVOKE** | Access no longer needed or allowed | Orchestrate revocation and target verification |
+| **MODIFY** | Access needed yet current role/scope/TTL is too broad or wrong | Generate change plan per policy |
+| **ESCALATE** | Insufficient authority or risk/conflict present | Route to authorized reviewer/control owner |
+| **NEEDS_INFO** | Insufficient data to conclude | Supplement evidence, do not certify |
+| **EXCEPTION** | Conditional risk/exception acceptance per policy | Owner, compensating controls, expiry, re-approval |
+| **NO_DECISION/OVERDUE** | No valid decision yet | Remind/escalate; never default to KEEP |
 
-### Lý do quyết định phải có nội dung
+### Decision Rationale Must Have Substance
 
-Một `KEEP` cho quyền đọc báo cáo chung có thể chỉ cần reason code và business role phù hợp. Nhưng một `KEEP` cho `production-admin` hoặc `payment-release` thường cần **justification có liên hệ nhiệm vụ, scope, thời hạn, owner và kiểm soát bổ sung**.
+A `KEEP` for general report reading might need only a reason code and matching business role. Yet a `KEEP` for `production-admin` or `payment-release` typically requires **job-linked justification, scope, term, owner, and supplemental controls**.
 
-Bằng chứng tốt nêu:
+Good evidence states:
 
-- Reviewer xác nhận **người đó cần làm công việc gì**.
-- Entitlement/role nào đáp ứng việc đó và **ở phạm vi nào**.
-- Có SoD conflict hoặc yêu cầu phê duyệt độc lập không.
-- Có thể dùng quyền ít hơn/JIT thay vì standing access không.
-- Decision có hiệu lực theo chính sách nào và cần xem lại vào thời điểm nào.
+- Which **job duties** the reviewer confirms the user performs.
+- Which entitlement/role satisfies them and **within what scope**.
+- Whether SoD conflicts or independent approvals apply.
+- Whether lesser access/JIT can replace standing access.
+- Which policy governs the decision and when it must be reviewed next.
 
-**Không cho `KEEP` phát sinh grant khi quyền hiện tại chưa có.** Access recertification chứng nhận quyền đang tồn tại; việc cấp mới cần đi qua access request/approval/provisioning tương ứng.
+**Never let `KEEP` generate a grant when access does not currently exist.** Access recertification certifies existing access; new grants belong in access request/approval/provisioning workflows.
 
-## 11. Bằng chứng quyết định nhiều cấp và xử lý xung đột
+## 11. Multi-Stage Decision and Conflict-Resolution Evidence
 
-Với quyền rủi ro cao, một chiến dịch có thể yêu cầu **manager xác nhận business need**, **data owner xác nhận scope**, và **Security/PAM owner xác nhận privilege/SoD**.
+For high-risk access, campaigns may require **manager confirming business need**, **data owner confirming scope**, and **Security/PAM owner confirming privilege/SoD**.
 
-Ví dụ:
+Example:
 
 ```text
 Review item: id-518 -> payment:approve -> tenant-vn
 
-Stage 1 (Manager): KEEP — nhiệm vụ còn cần
-Stage 2 (Finance control owner): MODIFY — chỉ pháp nhân VN
-Stage 3 (SoD reviewer): ESCALATE — xung đột với payment:create
+Stage 1 (Manager): KEEP — duty still needed
+Stage 2 (Finance control owner): MODIFY — VN legal entity only
+Stage 3 (SoD reviewer): ESCALATE — conflicts with payment:create
 
 Final item status:
   PENDING_CONFLICT_RESOLUTION
   Not "KEEP by latest reviewer"
 ```
 
-Nếu policy yêu cầu cả ba stage, **thiếu một stage không được coi là quorum thành công**. Nếu policy cho phép quorum, bằng chứng phải nêu rõ quy tắc, số lượng, loại reviewer bắt buộc, tính độc lập và cách xử lý **Deny/REVOKE**.
+If policy mandates all three stages, **missing one stage cannot count as quorum met**. Where policy allows quorums, evidence must document the exact rule, count, required reviewer types, independence, and **Deny/REVOKE** handling.
 
-Không được dùng “đại đa số chọn KEEP” để tự vượt quyết định bắt buộc của data owner hoặc cảnh báo SoD. Ngoại lệ phải đi qua **cấp có thẩm quyền theo policy**, lưu lý do, thời hạn và kiểm soát bù.
+Never let “majority KEEP” override a mandatory data-owner decision or SoD block. Exceptions must pass through an **authorized policy tier**, recording rationale, term, and compensating controls.
 
-### Tính hợp lệ khi reviewer thay đổi
+### Validity When Reviewers Change
 
-Khi manager Mover hoặc role owner chuyển quyền quản lý, phải giữ lịch sử decision hợp lệ trước đó và ghi rõ lần reassign/re-review. **Không sửa ngược audit** để biến người mới thành người đã ký quyết định cũ. Nếu quyết định ban đầu không hợp lệ do thiếu thẩm quyền, đánh dấu `INVALIDATED` cùng nguyên nhân và tổ chức review lại.
+When a manager Movers or a role owner hands over stewardship, preserve earlier valid decision history and explicitly log reassignment/re-review. **Never rewrite audit history** to make the new owner appear to have signed old decisions. If an initial decision was invalid for lack of authority, mark it `INVALIDATED` with cause and run a fresh review.
 
-## 12. SoD và self-review: bằng chứng kiểm soát độc lập
+## 12. SoD and Self-Review: Evidence of Independent Control
 
-**Segregation of Duties (SoD)** là yêu cầu tránh để một chủ thể kiểm soát quá nhiều bước nhạy cảm hoặc tự phê duyệt quyền của chính mình.
+**Segregation of Duties (SoD)** prevents one subject from controlling too many sensitive steps or self-approving their own privileges.
 
-Bằng chứng SoD nên gồm:
+SoD evidence should include:
 
-| Thành phần | Điều cần chứng minh |
+| Component | What to Prove |
 | --- | --- |
-| Rule ID/version | Quy tắc nào đang áp dụng? |
-| Entitlement graph | Những quyền nào tạo xung đột, kể cả kế thừa/direct grants? |
-| Actors | Requester, beneficiary, approver, reviewer, executor có trùng identity không? |
-| Evaluation timestamp | Kiểm tra tại thời điểm gán task và lúc ký quyết định? |
-| SoD outcome | PASS, CONFLICT, EXCEPTION hay UNVERIFIED? |
-| Exception authority | Ai được phép chấp nhận và trong phạm vi nào? |
-| Compensating controls | Dual control, giám sát giao dịch, review độc lập… |
-| Expiration/remediation | Hạn ngoại lệ và trạng thái thu hồi quyền xung đột |
+| Rule ID/version | Which rule is in effect? |
+| Entitlement graph | Which rights conflict, including inherited/direct grants? |
+| Actors | Do requester, beneficiary, approver, reviewer, and executor share an identity? |
+| Evaluation timestamp | Checked both at task assignment and decision sign-off? |
+| SoD outcome | PASS, CONFLICT, EXCEPTION, or UNVERIFIED? |
+| Exception authority | Who may accept and within what scope? |
+| Compensating controls | Dual control, transaction monitoring, independent review... |
+| Expiration/remediation | Exception deadline and removal state of conflicting access |
 
-**Không chỉ so sánh tên account.** Một người có thể có `user-518` và `adm-518`; nếu reviewer ở account thứ hai đang xác nhận quyền của chính identity đó, vẫn có thể là **self-review**.
+**Do not compare account names alone.** Someone might hold `user-518` and `adm-518`; if the reviewer on the second account certifies privileges of the same identity, that can still be **self-review**.
 
-### SoD tĩnh, động và theo giao dịch
+### Static, Dynamic, and Transaction-Level SoD
 
-- **Static SoD:** không được được gán đồng thời hai role xung đột.
-- **Dynamic SoD:** có thể có role nhưng không được kích hoạt trong cùng phiên/ngữ cảnh.
-- **Transaction-level SoD:** người lập và người duyệt phải khác nhau **trên chính giao dịch**.
+- **Static SoD:** prohibits holding two conflicting roles concurrently.
+- **Dynamic SoD:** allows holding roles yet forbids activating both in the same session/context.
+- **Transaction-level SoD:** creator and approver must differ **on the exact transaction**.
 
-Bằng chứng chiến dịch về role assignment **không thay được** bằng chứng kiểm soát theo từng giao dịch nếu chính sách tài chính yêu cầu. Cần phân biệt control được recertification chứng minh với control được hệ thống nghiệp vụ áp dụng.
+Campaign role-assignment evidence **cannot substitute for** per-transaction control evidence where financial policy demands it. Distinguish controls proven by recertification from controls enforced by business apps.
 
-## 13. Ngoại lệ và quyết định chấp nhận rủi ro
+## 13. Exceptions and Risk-Acceptance Decisions
 
-Một exception hợp lệ **không phải lỗ hổng để bỏ qua review**, mà là quyết định rõ ràng về việc tạm duy trì quyền lệch với rule chuẩn dưới điều kiện được phê duyệt.
+A valid exception is **not a loophole to skip reviews**, but an explicit decision to temporarily keep out-of-policy access under approved conditions.
 
-Ví dụ kỹ sư cần truy cập production thêm 48 giờ để bàn giao sau Mover. Hồ sơ ngoại lệ cần:
+For example, an engineer needs 48 more hours of production access for post-Mover handover. Exception records need:
 
-1. **Exception ID**, chủ thể, resource, entitlement và scope chính xác.
-2. **Lý do nghiệp vụ**, mô tả rủi ro và những lựa chọn quyền ít hơn đã xem xét.
-3. **Approver có thẩm quyền**, độc lập khi policy yêu cầu.
-4. **Ngày bắt đầu/kết thúc**, giới hạn quyền hoặc JIT session.
-5. **Compensating controls**: MFA mạnh, session recording, dual control, alert, kiểm tra sau sử dụng.
-6. **Liên kết JML event** và quyết định review liên quan.
-7. **Kế hoạch expiry/revoke**, owner và trạng thái thực thi.
-8. **Bằng chứng kết thúc ngoại lệ**: role/credential đã bị thu hồi, runtime không còn cho phép.
+1. **Exception ID**, subject, resource, entitlement, and exact scope.
+2. **Business rationale**, risk description, and narrower options evaluated.
+3. **Authorized approver**, independent when policy requires.
+4. **Start/end dates**, access bounds, or JIT session.
+5. **Compensating controls**: strong MFA, session recording, dual control, alerts, post-use audit.
+6. **Linked JML event** and associated review decision.
+7. **Expiry/revoke plan**, owner, and execution state.
+8. **Exception-closure evidence**: role/credential revoked, runtime access denied.
 
-**Không biến `EXCEPTION` thành `KEEP` vĩnh viễn**. Khi đến hạn, hệ thống phải tạo nhắc, kiểm tra lại điều kiện hoặc tự thu hồi theo policy và xác minh. Một danh sách exception không có owner và expiry là dấu hiệu kiểm soát yếu.
+**Never turn `EXCEPTION` into permanent `KEEP`.** At expiry, remind, re-check conditions, or auto-revoke per policy and verify. An exception list lacking owners and expiries signals weak control.
 
-## 14. Chứng minh remediation: từ quyết định đến target
+## 14. Proving Remediation: From Decision to Target
 
-Đây là phần dễ thiếu nhất trong bằng chứng access recertification. **Decision `REVOKE`** là điểm khởi đầu, không phải điểm kết thúc.
+This is the piece most frequently missing in access recertification evidence. **Decision `REVOKE`** is the starting point, not the finish line.
 
-Một remediation ledger nên mô tả:
+A remediation ledger should capture:
 
-| Trường | Nội dung |
+| Field | Contents |
 | --- | --- |
-| `remediationId`, `reviewItemId` | Tương quan quyết định tới action |
-| `targetSystem`, `tenantId`, `providerId` | Gỡ đúng tài nguyên đích |
-| `action` | Remove Group, disable User, revoke direct role, terminate session… |
-| `grantSource` | Nguồn đã cấp quyền để tránh gỡ sai |
-| `policy/sourceVersion` | Không áp quyết định từ snapshot cũ |
-| `operationId`, `attemptId` | Retry/idempotency và điều tra lỗi |
-| `requestedAt`, `completedAt` | Xác định SLA thực thi |
-| `transportResult` | HTTP code/error/timeout, không phải trạng thái cuối |
-| `observedAt`, `observedState` | Readback từ target hoặc nguồn đáng tin |
-| `verificationMethod` | GET, effective-access query, API test hoặc kiểm chứng PAM |
+| `remediationId`, `reviewItemId` | Correlates decision to action |
+| `targetSystem`, `tenantId`, `providerId` | Targets exact destination resource |
+| `action` | Remove Group, disable User, revoke direct role, terminate session... |
+| `grantSource` | Granting source to avoid removing the wrong path |
+| `policy/sourceVersion` | Prevents acting on stale snapshots |
+| `operationId`, `attemptId` | Retry/idempotency and failure investigation |
+| `requestedAt`, `completedAt` | Measures execution SLA |
+| `transportResult` | HTTP code/error/timeout, not final state |
+| `observedAt`, `observedState` | Readback from target or trusted source |
+| `verificationMethod` | GET, effective-access query, API test, or PAM check |
 | `finalOutcome` | VERIFIED/PARTIAL/UNKNOWN/BLOCKED |
 
-### Các trạng thái không nên trộn
+### States That Must Not Be Mixed
 
 ```text
 Reviewer decision: REVOKE
@@ -369,39 +369,39 @@ Group readback: membership absent
 Application direct grant: still active
 Runtime authorization: export allowed
 
-Kết luận:
+Conclusion:
   Review decision recorded = YES
   SCIM Group removal = VERIFIED
   Effective access fully revoked = NO
   Remediation state = PARTIAL
 ```
 
-**Không lấy HTTP 2xx làm bằng chứng tuyệt đối.** Một số provider đồng bộ bất đồng bộ; một response `204` có thể chưa thể hiện quyền ở toàn bộ ứng dụng. Cần theo dõi **desired vs observed** và các đường cấp quyền còn lại.
+**Do not treat HTTP 2xx as absolute proof.** Providers may sync asynchronously; a `204` response may not reflect permissions across the whole application. Track **desired vs. observed** and all remaining grant paths.
 
-## 15. Bằng chứng readback và runtime authorization
+## 15. Readback and Runtime Authorization Evidence
 
-**Readback** là đọc trạng thái sau thay đổi tại hệ thống đích, thường bằng API hoặc inventory chính thức. **Runtime verification** là kiểm tra hành vi thực sự cho phép/từ chối action, khi việc thử nghiệm an toàn và được phép.
+**Readback** queries post-change state at the target system, typically via APIs or official inventories. **Runtime verification** checks actual allow/deny behavior when safe, authorized testing is possible.
 
-| Phạm vi | Ví dụ kiểm tra | Bằng chứng tạo ra |
+| Scope | Example Check | Evidence Produced |
 | --- | --- | --- |
-| SCIM User | `GET /Users/{id}`, kiểm tra `active` | Trạng thái User theo provider |
-| SCIM Group | `GET /Groups/{id}`, kiểm tra `members` | Membership đích theo thời điểm |
-| SaaS direct role | API entitlement/role assignment | Grant trực tiếp còn hay đã gỡ |
-| IdP/Directory | Account disabled, nhóm và phiên liên quan | Một phần identity/account state |
-| Cloud IAM | Policy/role bindings trên resource | Entitlement tại control plane |
-| PAM/PIM | Eligible/active role, privileged session | Đặc quyền còn được kích hoạt không |
-| Resource API | Actor thử hành động đã bị thu hồi theo test được phép | Permit/Deny tại điểm thực thi |
-| DB/data layer | Scope row/column/tenant áp tại query | Đường dữ liệu có bị hạn chế đúng không |
+| SCIM User | `GET /Users/{id}`, check `active` | User status per provider |
+| SCIM Group | `GET /Groups/{id}`, check `members` | Target membership at timestamp |
+| SaaS direct role | Entitlement/role assignment API | Direct grant present or absent |
+| IdP/Directory | Account disabled, groups, related sessions | Partial identity/account state |
+| Cloud IAM | Resource policy/role bindings | Control-plane entitlements |
+| PAM/PIM | Eligible/active roles, privileged sessions | Whether privilege can still activate |
+| Resource API | Actor attempts revoked action in allowed test | Permit/Deny at enforcement point |
+| DB/data layer | Row/column/tenant scope enforced on query | Data path properly constrained |
 
-Một `GET` đọc từ replica có thể **trễ so với cập nhật**; cần biết consistency model và cửa sổ đối soát. Nếu chưa đủ dữ liệu tại mốc deadline, ghi `UNVERIFIED` hoặc `PARTIAL` với owner, không điền `verifiedAt` giả.
+A `GET` hitting a replica may **lag updates**; understand consistency models and reconciliation windows. If data is incomplete by deadline, log `UNVERIFIED` or `PARTIAL` with an owner—never fabricate `verifiedAt`.
 
-### Runtime test phải có giới hạn
+### Runtime Tests Must Have Boundaries
 
-Không dùng tài khoản sản xuất hoặc dữ liệu khách hàng thật để thử hành vi phá hoại chỉ nhằm lấy bằng chứng. Có thể dùng **test identity được ủy quyền**, hành động read-only phù hợp, mock/staging hoặc kiểm tra quyền có hiệu lực ở API quản trị. Ghi rõ **phương pháp và phạm vi**; một test từ chối một endpoint không chứng minh tất cả endpoint đã an toàn.
+Never use production user accounts or real customer data to try destructive actions merely to gather evidence. Use **authorized test identities**, safe read-only operations, mock/staging, or administrative effective-access queries. Record **method and scope**; denying one endpoint does not prove every endpoint is locked.
 
-## 16. IdP, SSO, SCIM và phiên: bằng chứng không thể thay thế nhau
+## 16. IdP, SSO, SCIM, and Sessions: Non-Interchangeable Evidence
 
-**IdP/SSO** thường bảo đảm xác thực, còn **SCIM** hỗ trợ quản lý User/Group và **ứng dụng đích** quyết định entitlement/runtime authorization. Chúng liên quan nhưng không đồng nghĩa.
+**IdP/SSO** handles authentication, **SCIM** manages User/Group lifecycle, and the **target application** governs entitlements/runtime authorization. They relate yet are not synonymous.
 
 ```mermaid
 sequenceDiagram
@@ -411,23 +411,23 @@ sequenceDiagram
     participant I as IdP/SSO
     participant C as SCIM Connector
     participant A as SaaS / API
-    H->>G: JML event, version và effectiveAt
-    G->>G: Snapshot, reviewer và decision
-    G->>I: Update account/group nếu thuộc phạm vi
+    H->>G: JML event, version, and effectiveAt
+    G->>G: Snapshot, reviewer, and decision
+    G->>I: Update account/group if in scope
     G->>C: Revoke/modify User/Group
-    C->>A: SCIM PATCH/PUT/DELETE nếu hỗ trợ
+    C->>A: SCIM PATCH/PUT/DELETE if supported
     A-->>C: HTTP response
     C-->>G: Execution evidence
-    G->>A: Readback entitlement và kiểm tra runtime
+    G->>A: Readback entitlement and check runtime
     A-->>G: Observed state/effective access
-    G->>G: Đóng evidence hoặc mở PARTIAL
+    G->>G: Close evidence or open PARTIAL
 ```
 
-### SCIM chứng minh được gì?
+### What Can SCIM Prove?
 
-Nếu service provider hỗ trợ, SCIM có thể giúp xác nhận **User active**, group membership, resource ID và những thuộc tính quản lý qua SCIM. Nhưng **không có SCIM API chuẩn chung để chứng minh mọi local admin role, direct grant, OAuth token hoặc SSO session đã biến mất**.
+If supported by the service provider, SCIM confirms **User `active`**, group membership, resource IDs, and SCIM-managed attributes. However, **there is no universal SCIM API proving every local admin role, direct grant, OAuth token, or SSO session is gone**.
 
-Ví dụ gỡ một User khỏi Group theo SCIM PATCH (chỉ minh họa, phải xác minh provider hỗ trợ PATCH/valuePath):
+Example removing a User from a Group via SCIM PATCH (illustrative; verify provider supports PATCH/valuePath):
 
 ```http
 PATCH /scim/v2/Groups/sp-group-sales HTTP/1.1
@@ -442,28 +442,28 @@ Content-Type: application/scim+json
 }
 ```
 
-Bộ evidence nên giữ **request ID, target IDs, sanitized payload/reference, response và readback**. Nếu một direct grant vẫn tồn tại, SCIM membership removal có thể PASS nhưng **recertification remediation** vẫn FAIL/PARTIAL.
+The evidence package should retain **request ID, target IDs, sanitized payload/reference, response, and readback**. If a direct grant remains, SCIM membership removal may PASS while **recertification remediation** stays FAIL/PARTIAL.
 
-### Session/token còn tồn dư
+### Residual Sessions and Tokens
 
-Một access token JWT có thể còn hiệu lực đến `exp` nếu resource server chỉ kiểm chữ ký và không đánh giá lại trạng thái. Vì vậy Leaver hoặc thu hồi quyền cao có thể cần **session termination, refresh-token revocation, token introspection/short TTL hoặc kiểm tra quyền runtime**, tùy khả năng nền tảng. Evidence cần nói rõ **đã xử lý đường nào**, không hứa “logout một nơi là xóa mọi token”.
+A JWT access token can remain valid until `exp` if the resource server checks only its signature without re-evaluating state. Thus Leaver or high-privilege revocation may need **session termination, refresh-token revocation, token introspection/short TTL, or runtime permission checks**, depending on platform capabilities. Evidence must specify **which paths were addressed**, never promising “one logout clears every token.”
 
-## 17. JML: các bằng chứng cần có cho Joiner, Mover, Leaver
+## 17. JML: Evidence Needed for Joiner, Mover, Leaver
 
-Recertification là kiểm soát **định kỳ hoặc theo sự kiện**; nó không thay thế vòng đời JML. Từng trạng thái đặt ra yêu cầu bằng chứng riêng.
+Recertification is a **periodic or event-driven** control; it does not replace the JML lifecycle. Each stage imposes distinct evidence requirements.
 
-| Giai đoạn | Căn cứ nghiệp vụ | Bằng chứng quyền cần xem | Điều không được bỏ sót |
+| Stage | Business Basis | Access Evidence to Inspect | What Must Not Be Missed |
 | --- | --- | --- | --- |
-| **Joiner** | HRIS/sponsor xác nhận bắt đầu | Quyền birthright và quyền đã duyệt, đúng ngày hiệu lực | Tạo account/role sớm ngoài policy |
-| **Mover** | Đổi job, bộ phận, dự án, pháp nhân | `toKeep`, `toGrant`, `toRevoke`, SoD và readback | Quyền cũ còn tồn dư, grant trực tiếp, token cũ |
-| **Leaver** | Nghỉ việc/hết hợp đồng, effectiveAt | Disable account, revoke groups/roles/credentials và runtime deny | Chỉ đóng review mà chưa chặn truy cập |
-| **Rehire** | Quan hệ mới được xác nhận | Identity linkage, lifecycle generation, role policy mới | Tái cấp toàn bộ quyền lịch sử |
-| **Guest expiry** | Contract/sponsor hết hiệu lực | Local guest, resource access và quyền phía tổ chức tiếp nhận | Home IdP vẫn xác thực được |
-| **Service offboarding** | Workload ngừng hoặc owner đổi | Trust, cloud role, tokens/secrets và dependency | Service account mồ côi vẫn giữ admin |
+| **Joiner** | HRIS/sponsor confirms start | Birthright and approved access matching effective date | Premature account/role creation outside policy |
+| **Mover** | Job, unit, project, entity change | `toKeep`, `toGrant`, `toRevoke`, SoD, and readback | Old residual rights, direct grants, stale tokens |
+| **Leaver** | Departure/contract end, `effectiveAt` | Disabled accounts, revoked groups/roles/credentials, runtime deny | Closing review without blocking access |
+| **Rehire** | New relationship confirmed | Identity linkage, lifecycle generation, new role policy | Re-granting full historical access |
+| **Guest expiry** | Contract/sponsor ended | Local guest, resource access, host-org privileges | Home IdP still able to authenticate |
+| **Service offboarding** | Workload retired or owner changed | Trusts, cloud roles, tokens/secrets, dependencies | Orphaned service account still holding admin |
 
-### Mover: minh chứng tránh privilege creep
+### Mover: Proving Privilege Creep Was Avoided
 
-Với Mover, bộ bằng chứng có thể thể hiện **before/after** theo cùng một identity ID:
+For Movers, evidence can show **before/after** under the same identity ID:
 
 ```text
 Before:
@@ -489,60 +489,60 @@ Evidence:
   runtime verification and source/observation timestamps
 ```
 
-Một báo cáo chỉ ghi “Finance role đã được thêm” không chứng minh **Sales role cũ đã bị gỡ**. Mover cần xem cả hai chiều cấp và thu hồi.
+A report saying only “Finance role added” does not prove **old Sales roles were removed**. Mover requires evidence for both granting and revoking sides.
 
-### Leaver: không đợi chiến dịch kết thúc
+### Leaver: Do Not Wait for Campaign Completion
 
-Nếu HRIS đã xác nhận Leaver, **không chờ manager bấm REVOKE trong campaign** mới deprovision account. Hệ thống thực thi theo JML và SLA; campaign cần ghi nhận event, trạng thái quyền và bằng chứng thu hồi, đồng thời **vô hiệu hóa quyết định KEEP cũ** nếu không còn phù hợp.
+When HRIS confirms Leaver, **never wait for a manager to click REVOKE in a campaign** to deprovision the account. Execute per JML and SLA; the campaign should record the event, access state, and revocation evidence while **invalidating old KEEP decisions** that no longer apply.
 
-## 18. Service account, workload identity và guest: bằng chứng riêng
+## 18. Service Accounts, Workload Identities, and Guests: Specific Evidence
 
-**Non-human identities** có owner và vòng đời khác người dùng. Không thể dùng `managerId` của người tạo service account làm bằng chứng đầy đủ rằng workload vẫn cần quyền.
+**Non-human identities** have owners and lifecycles distinct from human employees. You cannot rely on the `managerId` of whoever created the service account as full evidence that a workload still needs access.
 
-### Evidence cho service/workload
+### Evidence for Services/Workloads
 
-- `serviceId`, workload identity ID, environment, namespace, issuer và owner hiện tại.
-- Service registry xác nhận workload **còn sử dụng hay đã retired**.
-- Những role/permissions/API scopes cần cho chức năng thực tế.
-- Trust policy cho federation: issuer, audience, subject, repo, branch, environment khi phù hợp.
-- Credential/certificate/secret lifecycle và ngày rotation/revocation.
-- Quyết định của **service owner** về nhu cầu và **platform/data owner** về scope.
-- SoD/privileged risk và liệu có thể dùng managed identity/JIT token hay không.
-- Evidence về gỡ role/trust/credential khi workload offboard, không chỉ ticket đóng.
+- `serviceId`, workload identity ID, environment, namespace, issuer, and current owner.
+- Service registry confirming the workload is **still in use vs. retired**.
+- Roles/permissions/API scopes required for actual functionality.
+- Federation trust policy: issuer, audience, subject, repo, branch, environment where relevant.
+- Credential/certificate/secret lifecycle and rotation/revocation dates.
+- **Service owner** decision on business need and **platform/data owner** decision on scope.
+- SoD/privileged risk and whether managed identities/JIT tokens can be used.
+- Evidence of removing roles/trusts/credentials upon workload offboarding, not just a closed ticket.
 
-**Leaver của nhân viên sở hữu service account không tự là Leaver của workload.** Thường cần chuyển ownership và rà soát quyền/credential. Ngược lại, workload ngừng mà vẫn giữ quyền admin là một rủi ro **orphaned privileged identity**.
+**Leaver of an employee owning a service account is not automatically Leaver of the workload.** Normally transfer ownership and review permissions/credentials. Conversely, a retired workload retaining admin access is an **orphaned privileged identity** risk.
 
-### Evidence cho guest/B2B
+### Evidence for Guests/B2B
 
-Guest có thể được xác thực bằng home IdP của đối tác. Tổ chức **sở hữu tài nguyên** cần bằng chứng từ **internal sponsor/contract owner**, hợp đồng còn hiệu lực, target account/entitlement và việc revoke khi hết hạn. Một quyết định KEEP của home IdP không thay thế quyền quyết định của data owner bên tiếp nhận.
+Guests may authenticate via a partner's home IdP. The **resource-owning organization** needs evidence from the **internal sponsor/contract owner**, active contract, target accounts/entitlements, and revocation upon expiry. A KEEP decision from a partner's home IdP does not override the host data owner's authority.
 
-## 19. Quyền đặc quyền, PAM và break-glass: bằng chứng bổ sung
+## 19. Privileged Access, PAM, and Break-Glass: Supplemental Evidence
 
-Với privileged access, chỉ xác nhận role name hoặc group membership thường là chưa đủ.
+For privileged access, confirming a role name or group membership alone is usually insufficient.
 
-| Loại bằng chứng | Nội dung |
+| Evidence Type | Contents |
 | --- | --- |
-| **Privileged role catalog** | Permission, scope, owner, risk tier, role version, blast radius |
-| **Eligibility** | Ai đủ điều kiện xin/kích hoạt role, từ ngày nào tới ngày nào |
-| **Activation** | Ai kích hoạt, yêu cầu gì, phê duyệt/step-up/MFA, TTL |
-| **Standing assignment** | Quyền cao tồn tại liên tục và lý do cần thiết |
-| **Session** | PAM session ID, thời điểm bắt đầu/kết thúc, scope, audit |
-| **Direct grants** | Role cloud/SaaS không qua PAM/IdP, provenance |
-| **SoD review** | Quyền cấp role/đổi audit/security policy có xung đột không |
-| **Termination** | Gỡ eligible/active assignment, kết thúc session/token khi cần |
-| **Break-glass** | Owner, credential custody, test readiness, sử dụng khẩn và hậu kiểm |
+| **Privileged role catalog** | Permissions, scope, owner, risk tier, role version, blast radius |
+| **Eligibility** | Who is eligible to request/activate the role, from when to when |
+| **Activation** | Who activated, what request, approval/step-up/MFA, TTL |
+| **Standing assignment** | Continuous high privilege and why required |
+| **Session** | PAM session ID, start/end timestamps, scope, audit |
+| **Direct grants** | Cloud/SaaS roles outside PAM/IdP, provenance |
+| **SoD review** | Do role-grant or audit/security-policy changes conflict? |
+| **Termination** | Removal of eligible/active assignments, termination of sessions/tokens if needed |
+| **Break-glass** | Owner, credential custody, readiness tests, emergency usage, and post-audit |
 
-**Break-glass không dùng trong nhiều tháng không tự là quyền cần xóa.** Nó có mục đích phục hồi khẩn cấp; bằng chứng cần cho thấy owner, kiểm soát credential, phạm vi, báo động khi dùng, thử nghiệm và review sau sử dụng. Việc review chỉ dựa trên **last login** có thể dẫn đến quyết định sai.
+**Unused break-glass over months does not automatically warrant deletion.** It serves emergency recovery; evidence must show ownership, credential custody, scope, usage alerting, readiness tests, and post-use review. Reviewing based solely on **last login** leads to bad decisions.
 
-### JIT khác standing privilege
+### JIT vs. Standing Privilege
 
-Một kỹ sư có thể đủ điều kiện nhận `PROD_DEPLOY_OPERATOR` trong một tháng nhưng chỉ activate 30 phút khi có ticket. Bằng chứng nên ghi **eligible assignment** và **active session** riêng. Nếu campaign chỉ cho thấy “role eligible”, không được khẳng định người đó **đang có active admin access** tại mọi thời điểm; ngược lại, nếu active session còn sau revoke eligibility, phải xử lý session tồn dư.
+An engineer may be eligible for `PROD_DEPLOY_OPERATOR` for a month yet activate it for 30 minutes per ticket. Evidence should record **eligible assignment** and **active sessions** separately. Seeing only “role eligible” in a campaign does not mean the person holds **active admin access** continuously; conversely, if an active session outlives eligibility revocation, remediate the residual session.
 
-## 20. Thiết kế gói bằng chứng: evidence bundle
+## 20. Designing an Evidence Bundle
 
-Một **evidence bundle** là một tập record và tham chiếu có cấu trúc, đủ để tái kiểm tra một item mà không cần tin một màn hình UI.
+An **evidence bundle** is a structured set of records and references sufficient to re-verify an item without trusting a single UI screen.
 
-Ví dụ **JSON nghiệp vụ giả định**, không phải schema chuẩn SCIM/IGA hay yêu cầu của một nhà cung cấp:
+Hypothetical **business JSON example**, not a SCIM/IGA standard or vendor requirement:
 
 ```json
 {
@@ -602,17 +602,17 @@ Ví dụ **JSON nghiệp vụ giả định**, không phải schema chuẩn SCIM
 }
 ```
 
-Các `evidence://` là **tham chiếu minh họa**, không phải URL có thể truy cập. `artifactDigest` ở ví dụ cũng là **placeholder**; hệ thống thật phải **tính digest từ bytes đã chuẩn hóa** và không được ghi placeholder như bằng chứng hợp lệ.
+`evidence://` URIs are **illustrative references**, not reachable URLs. `artifactDigest` here is a **placeholder**; real systems must **compute digests from canonicalized bytes** and never record placeholders as valid evidence.
 
-### Vì sao không nhúng tất cả dữ liệu thô?
+### Why Not Embed All Raw Data?
 
-Một bundle nên chứa **metadata xác minh được và tham chiếu** tới tài liệu chi tiết có phân quyền. Không nên đưa token, dữ liệu khách hàng, danh bạ nhân sự đầy đủ hoặc nội dung nhạy cảm vào mọi record. Khi auditor cần mở artifact, hệ thống kiểm tra quyền đọc và ghi lại hành động truy cập.
+Bundles should hold **verifiable metadata and references** to permission-controlled detail records. Never embed tokens, customer records, full HR directories, or sensitive payloads in every record. When an auditor opens an artifact, check read authorization and log access.
 
-## 21. Event timeline và causal chain
+## 21. Event Timelines and Causal Chains
 
-Khi một reviewer nói “tôi đã yêu cầu gỡ quyền nhưng vẫn thấy trong ứng dụng”, **timeline** phải cho biết thứ tự thực tế các sự kiện, không chỉ trạng thái cuối của ticket.
+When a reviewer asks “I asked to remove access yet still see it in the app,” the **timeline** must reveal actual event ordering, not just final ticket status.
 
-Ví dụ:
+Example:
 
 ```text
 2026-11-23T01:00:00Z  SNAPSHOT_CAPTURED (id-518 / PAYMENT_APPROVER)
@@ -626,111 +626,111 @@ Ví dụ:
 2026-11-23T02:18:05Z  REMEDIATION_VERIFIED
 ```
 
-**Timeout không chứng minh request thất bại.** Target có thể đã gỡ role trước khi response bị mất. Readback và trạng thái hiện hành giúp xác định kết quả; retry mù quáng có thể gây lỗi hoặc ảnh hưởng entitlement khác.
+**A timeout does not prove the request failed.** The target may have removed the role before the response dropped. Readback and current state reveal true outcomes; blind retries can error or disturb other entitlements.
 
-### Thời gian và thứ tự
+### Time and Ordering
 
-Thời gian từ các hệ thống có thể lệch clock; cần đồng bộ thời gian theo quy trình và ghi nguồn timestamp. Thứ tự nghiệp vụ của HRIS event còn nên dựa vào **source version, event sequence hoặc lifecycle generation** thay vì chỉ so wall-clock time.
+System clocks may drift; synchronize time operationally and log timestamp sources. Business ordering of HRIS events should also rely on **source version, event sequence, or lifecycle generation** rather than comparing wall-clock times alone.
 
-Với một hệ thống message queue có **at-least-once delivery**, bằng chứng nên lưu event ID, version, idempotency key và trạng thái consumer để không đếm hai lần một grant/revoke phát lại.
+With message queues delivering **at-least-once**, evidence should store event IDs, versions, idempotency keys, and consumer states so replayed grant/revoke messages are not double-counted.
 
-## 22. Thu thập evidence tự động và provenance
+## 22. Automated Evidence Collection and Provenance
 
-Bằng chứng nên được sinh **gần nơi sự kiện xảy ra**, có định danh và quy tắc bảo vệ ngay từ đầu, thay vì cuối quý mới chụp ảnh thủ công.
+Evidence should be generated **close to where events occur**, with stable identifiers and protection rules upfront, rather than taking manual screenshots at quarter-end.
 
-Một pipeline khả thi:
+A viable pipeline:
 
-1. **Inventory collector** đọc User/Group/role/direct grant theo API được ủy quyền, lưu snapshot ID và nguồn.
-2. **Identity correlation** gắn các provider IDs với identity registry; đánh dấu trường hợp mơ hồ.
-3. **Policy/owner snapshot** ghi role catalog version, manager/sponsor/data owner và SoD policy.
-4. **Reviewer engine** tạo assignment có policy, authority, source/effective time và dấu vết delegation.
-5. **Decision service** lưu quyết định có actor xác thực, lý do và concurrency version.
-6. **Remediation orchestrator** tạo operation ledger, execution result và retry/partial state.
-7. **Target observer** độc lập hoặc tách quyền hợp lý đọc lại entitlements/runtime khi có khả năng.
-8. **Evidence assembler** liên kết theo IDs, kiểm tra completeness và integrity, gán trạng thái.
-9. **Secure archive** lưu bundle và artifacts theo retention, quyền đọc và lịch sử truy cập.
-10. **Continuous reconciliation** phát hiện quyền tái xuất hiện sau khi đã marked verified.
+1. **Inventory collector** reads Users/Groups/roles/direct grants via authorized APIs, saving snapshot IDs and sources.
+2. **Identity correlation** binds provider IDs to the identity registry, flagging ambiguities.
+3. **Policy/owner snapshot** captures role catalog versions, manager/sponsor/data owners, and SoD policies.
+4. **Reviewer engine** creates assignments with policy, authority, source/effective times, and delegation trails.
+5. **Decision service** stores decisions with authenticated actor, rationale, and concurrency version.
+6. **Remediation orchestrator** records the operation ledger, execution outcomes, and retry/partial states.
+7. **Target observer** (independent or properly privilege-separated) reads back entitlements/runtime where feasible.
+8. **Evidence assembler** joins by IDs, checks completeness and integrity, and assigns status.
+9. **Secure archive** stores bundles and artifacts under retention, read permissions, and access logs.
+10. **Continuous reconciliation** detects privileges reappearing after being marked verified.
 
-### Ai tạo bằng chứng?
+### Who Generates Evidence?
 
-**Một hệ thống tự ghi “tôi đã thành công” không đủ cho mọi control.** Với quyền rủi ro cao, có thể cần quan sát từ **nguồn đích đáng tin hoặc một bộ kiểm tra độc lập**. Tuy nhiên không nên yêu cầu “độc lập tuyệt đối” khi hạ tầng không hỗ trợ; ghi **nguồn chứng cứ, mức tin cậy và giới hạn** một cách minh bạch.
+**A system self-reporting “I succeeded” is insufficient for every control.** High-risk access may require observation from **trusted targets or an independent checker**. Yet do not demand “absolute independence” where infrastructure cannot support it; transparently state **evidence source, confidence level, and limitations**.
 
-### Thông báo không phải evidence cốt lõi
+### Notifications Are Not Core Evidence
 
-Email “Review complete” hữu ích cho vận hành, nhưng có thể bị gửi sớm hoặc hiển thị kết quả từ cache. Cần giữ **record quyết định và observed state** tại nguồn thay vì coi email hoặc screenshot inbox là bằng chứng chính.
+“Review complete” emails help operations, yet can fire early or show cached data. Keep **source decision records and observed state** rather than treating emails or inbox screenshots as primary evidence.
 
-## 23. Kiểm tra tính toàn vẹn và khả năng truy nguyên
+## 23. Integrity Verification and Traceability
 
-Bằng chứng điện tử có thể bị sửa sau khi xuất hoặc bị thay bằng artifact khác. Vì thế cần thiết kế **integrity controls**.
+Electronic evidence can be altered post-export or swapped with different artifacts. Design **integrity controls**.
 
-| Cơ chế | Điều có thể chứng minh | Điều không tự chứng minh |
+| Mechanism | What It Can Prove | What It Cannot Prove Alone |
 | --- | --- | --- |
-| **SHA-256 digest** | Bytes không thay đổi so với digest được tin cậy | Dữ liệu gốc đúng sự thật hay không |
-| **Digital signature** | Một bên giữ khóa đã ký đúng dữ liệu, nếu xác minh khóa/chuỗi tin cậy | Reviewer có thẩm quyền nếu ký sai policy |
-| **Append-only/immutable storage** | Hạn chế thay hoặc xóa artifact sau khi ghi | Artifact đã đầy đủ và đúng scope |
-| **Audit log có bảo vệ** | Ai truy cập/thay đổi và khi nào theo hệ thống | Không thay kiểm tra quyền thực tế |
-| **Time synchronization/timestamp source** | Giảm mơ hồ thứ tự sự kiện | Không đảm bảo mọi sự kiện nằm trong cùng transaction |
-| **Stable IDs và correlation** | Nối record cùng item/target/effectivity | Không tự loại mapping sai danh tính |
-| **Versioned policy** | Tái kiểm tra rule áp dụng tại mốc review | Không chứng minh target đã thực thi |
+| **SHA-256 digest** | Bytes match a trusted digest without alteration | Whether source data was truthful |
+| **Digital signature** | A key holder signed exact data, given verified key/trust chain | Whether reviewer held authority under bad policy |
+| **Append-only/immutable storage** | Prevents modifying or deleting artifacts post-write | Whether artifacts are complete and scoped right |
+| **Protected audit logs** | Who accessed/changed what and when in the system | Does not replace checking actual permissions |
+| **Time sync/timestamp source** | Reduces ambiguity in event order | Does not make cross-system events atomic |
+| **Stable IDs and correlation** | Links records across items/targets/effectivity | Does not eliminate bad identity mappings |
+| **Versioned policies** | Re-evaluates rules active at review time | Does not prove target enforced changes |
 
-### Tránh "hash rồi là bằng chứng đúng"
+### Avoid “Hashed Means True Evidence”
 
-Hash chỉ cho phép kiểm tra **tính toàn vẹn của bytes** so với một giá trị digest được bảo vệ. Nếu collector ngay từ đầu bỏ sót direct grants, một file thiếu dữ liệu vẫn có hash hợp lệ. Vì vậy **integrity ≠ completeness ≠ correctness**; ba tính chất cần được kiểm soát riêng.
+Hashing verifies only **byte integrity** against a protected digest. If a collector missed direct grants from the start, an incomplete file still carries a valid hash. Thus **integrity ≠ completeness ≠ correctness**; control all three separately.
 
-### Canonicalization và chữ ký
+### Canonicalization and Signatures
 
-Nếu ký JSON, hệ thống phải định nghĩa **dạng bytes chuẩn hóa** hoặc ký artifact gốc cố định; thay thứ tự field, ký tự xuống dòng hay encoding có thể tạo hash khác dù dữ liệu ngữ nghĩa giống. Khi lưu/chuyển giao cần ghi thuật toán, key ID/certificate reference, phiên bản chuẩn hóa và kết quả verify, nhưng **không đưa private key vào bundle**.
+When signing JSON, define a **canonical byte representation** or sign fixed raw artifacts; altering field order, line endings, or encoding changes hashes even for identical semantic data. When storing/exporting, record algorithm, key ID/certificate reference, canonicalization version, and verification result—**never include private keys in bundles**.
 
-## 24. Quyền riêng tư, bảo mật và lưu giữ bằng chứng
+## 24. Privacy, Security, and Evidence Retention
 
-Evidence recertification có thể tiết lộ **danh tính nhân viên, sơ đồ quyền đặc biệt, dữ liệu công việc, hợp đồng đối tác, nhóm admin và thậm chí đường tiếp cận thông tin nhạy cảm**. Cần quản trị evidence như tài sản bảo mật.
+Recertification evidence can expose **employee identities, privileged access maps, job data, partner contracts, admin groups, and pathways to sensitive information**. Govern evidence as a security asset.
 
-**Các nguyên tắc:**
+**Principles:**
 
-- **Data minimization:** chỉ thu thuộc tính phục vụ mục tiêu kiểm soát; không sao chép toàn bộ HR profile hoặc dữ liệu cá nhân.
-- **Least privilege:** reviewer thấy item mình phụ trách; auditor thấy phạm vi được cấp; evidence admin không tự được đọc mọi tài nguyên nghiệp vụ.
-- **Separation of duties:** người cấp quyền không có toàn quyền tùy ý xóa/sửa log chứng minh việc cấp.
-- **Redaction:** không lưu raw password, bearer/access token, cookie, private key, secret hoặc reset link.
-- **Encryption:** bảo vệ trong truyền và lưu theo yêu cầu môi trường, quản lý khóa độc lập khi phù hợp.
-- **Retention:** lưu theo chính sách, nghĩa vụ pháp lý và phân loại dữ liệu, không tự đặt số năm dùng cho mọi tổ chức.
-- **Legal hold:** ngăn xóa artifact thuộc phạm vi cần giữ khi được yêu cầu hợp lệ.
-- **Access logging:** ai xem/export/download evidence bundle, thời gian và phạm vi.
-- **Deletion/archival:** hết hạn lưu giữ thì xử lý theo policy và khả năng pháp lý, không xóa vội chỉ để tiết kiệm dung lượng.
+- **Data minimization:** collect only attributes serving the control objective; do not copy entire HR profiles or personal files.
+- **Least privilege:** reviewers see assigned items; auditors see granted scope; evidence admins do not automatically gain read access to business resources.
+- **Separation of duties:** access granters must not have arbitrary rights to delete/alter logs proving what they granted.
+- **Redaction:** never store raw passwords, bearer/access tokens, cookies, private keys, secrets, or reset links.
+- **Encryption:** protect in transit and at rest per environment requirements, with independent key management where appropriate.
+- **Retention:** retain per policy, legal obligations, and data classification rather than inventing one universal year count.
+- **Legal hold:** prevent deletion of artifacts under valid hold orders.
+- **Access logging:** track who viewed/exported/downloaded evidence bundles, when, and in what scope.
+- **Deletion/archival:** at retention end, dispose per policy and legal requirements rather than hasty deletion to save disk.
 
-### Bằng chứng vẫn có thể dùng mà không lộ PII
+### Usable Evidence Without Exposing PII
 
-Thay vì lưu cả bản scan chứng minh danh tính hoặc lịch sử nhân sự chi tiết, có thể lưu `identityProofingRef`, trạng thái xác minh, tổ chức phát hành và thời gian phù hợp. Với quyền ứng dụng, có thể lưu `identityId`, `targetAccountId` và entitlement IDs; dữ liệu cá nhân chi tiết chỉ mở theo quyền đặc biệt nếu thực sự cần.
+Instead of storing ID document scans or detailed employment history, store `identityProofingRef`, verification status, issuing authority, and relevant timestamps. For app access, store `identityId`, `targetAccountId`, and entitlement IDs; open detailed personal data only under elevated authorization when genuinely needed.
 
-**Không biến bản export evidence thành "shadow identity database"** không có vòng đời, phân quyền và retention riêng.
+**Never turn evidence exports into a “shadow identity database”** lacking its own lifecycle, access control, and retention.
 
-## 25. Kiểm toán nội bộ và xuất hồ sơ kiểm toán
+## 25. Internal Audits and Audit Package Exports
 
-Khi kiểm toán hỏi “hãy chứng minh quyền admin đã được rà soát và các quyết định thu hồi đã hoàn tất”, gói trả lời nên **nhất quán và kiểm chứng được**, không phải một tập ảnh rời.
+When auditors ask “prove admin access was reviewed and revocation decisions completed,” the response package must be **consistent and verifiable**, not loose screenshots.
 
-Một bộ hồ sơ có thể gồm:
+A package may include:
 
-1. **Control description:** mục tiêu rà soát, policy, hệ thống/đối tượng và mức rủi ro.
-2. **Population/scope evidence:** danh mục trong scope và báo cáo completeness của nguồn.
-3. **Campaign settings:** kỳ review, snapshot cutoff, reviewer routing, deadlines và trạng thái campaign.
-4. **Sampled review items:** beneficiary, entitlement, source, reviewer authority, decision và reason.
-5. **SoD/exception log:** conflict, người chấp thuận, kiểm soát bù và expiry.
-6. **Remediation evidence:** operation IDs, target readback, runtime check và trạng thái cuối.
-7. **Open findings:** các item PARTIAL/BLOCKED/UNKNOWN, owner, deadline, risk treatment.
-8. **Integrity/access evidence:** kho lưu, hash/signature khi áp dụng, audit access và retention.
-9. **Change management:** role/policy/catalog versions, thay đổi reviewer/owner khi campaign đang chạy.
-10. **Limitations statement:** ứng dụng không có API đối soát, dữ liệu eventual consistency, những kiểm tra không được phép thực hiện.
+1. **Control description:** review objective, policy, systems/subjects, and risk tiers.
+2. **Population/scope evidence:** in-scope inventory and source completeness report.
+3. **Campaign settings:** review period, snapshot cutoff, reviewer routing, deadlines, campaign state.
+4. **Sampled review items:** beneficiary, entitlement, source, reviewer authority, decision, rationale.
+5. **SoD/exception log:** conflicts, approvers, compensating controls, expiries.
+6. **Remediation evidence:** operation IDs, target readbacks, runtime checks, final states.
+7. **Open findings:** PARTIAL/BLOCKED/UNKNOWN items, owners, deadlines, risk treatment.
+8. **Integrity/access evidence:** storage, hashes/signatures where used, access audits, retention.
+9. **Change management:** role/policy/catalog versions, mid-campaign reviewer/owner updates.
+10. **Limitations statement:** apps lacking reconciliation APIs, eventual consistency, disallowed tests.
 
-### Sampling không thay toàn bộ population reconciliation
+### Sampling Does Not Replace Full Population Reconciliation
 
-Auditor có thể chọn mẫu **risk-based** hoặc theo phương pháp của họ. Nhưng một số lỗ hổng **completeness** là vấn đề population-level: nếu collector bỏ qua toàn bộ direct grants của một app, việc chọn mẫu từ chính danh sách đã thiếu **không phát hiện được nhóm bị bỏ sót**. Phải kiểm tra **population definition, extraction controls và đối soát với nguồn độc lập** khi khả thi.
+Auditors may sample **risk-based** or via statistical methods. Yet **completeness** gaps are population-level bugs: if a collector skipped all direct grants in an app, sampling from the incomplete list **never spots the missing group**. Check **population definition, extraction controls, and reconciliation against independent sources** where feasible.
 
-### Kết luận chính xác
+### Accurate Conclusions
 
-Một report có thể nói: “95% item trong scope có quyết định reviewer, 92% quyết định REVOKE được xác minh, 8% còn remediation”, thay vì ghi chung “Campaign complete” mà không cho thấy phần quyền còn tồn dư.
+A report may state: “95% of in-scope items have reviewer decisions, 92% of REVOKE decisions are verified, 8% remain in remediation,” rather than writing “Campaign complete” while hiding residual access.
 
-## 26. Giả mã đánh giá chất lượng evidence bundle
+## 26. Pseudocode to Evaluate Evidence Bundle Quality
 
-Một hệ thống có thể tự động kiểm tra tính đầy đủ/kết nối của bằng chứng trước khi đóng item.
+Systems can automatically validate evidence completeness and linkage before item closure.
 
 ```text
 validateRecertificationEvidence(bundle, approvedControl):
@@ -774,114 +774,114 @@ validateRecertificationEvidence(bundle, approvedControl):
     return ESCALATION_OR_MORE_INFORMATION
 ```
 
-**Đây là pseudocode**, không phải thư viện hay API IGA. Hàm `wasValidAtDecisionTime` phải sử dụng **lịch sử authority có thời điểm hiệu lực**, không chỉ nhìn owner hiện tại; một reviewer có thể hợp lệ khi ký nhưng đã chuyển đội sau đó.
+**This is pseudocode**, not an IGA library or API. `wasValidAtDecisionTime` must consult **effective-dated authority history**, not just the current owner; a reviewer may have been valid at signing yet transferred teams later.
 
-### Tách hai loại kết luận
+### Separating Two Conclusions
 
-- **Decision attestation valid:** reviewer thực sự có authority, quyết định có căn cứ và policy phù hợp.
-- **Remediation verified:** thay đổi được thực thi ở target và quyền hiệu lực đạt desired state theo phạm vi kiểm chứng.
+- **Decision attestation valid:** reviewer genuinely held authority, decision is justified, and policy aligns.
+- **Remediation verified:** change executed at target and effective access meets desired state within verification scope.
 
-Một `KEEP` hợp lệ có thể **không cần chạy revoke**, nhưng vẫn cần kiểm tra quyền đang có hợp lệ về scope và SoD. Một `REVOKE` có quyết định hợp lệ nhưng không có target evidence **không được gán trạng thái VERIFIED**.
+A valid `KEEP` may **not require running a revoke**, yet still needs scope and SoD checks on current access. A valid `REVOKE` decision lacking target evidence **must never be marked VERIFIED**.
 
-## 27. Các lỗi chất lượng bằng chứng thường gặp
+## 27. Common Evidence Quality Errors
 
-| Lỗi | Vì sao không đủ? | Cách cải thiện |
+| Error | Why Insufficient? | Improvement |
 | --- | --- | --- |
-| **Ảnh "100% Complete"** | Không biết population và kết quả target | Xuất report chi tiết + population reconciliation |
-| **Chỉ có email Approve** | Không chứng minh reviewer authority tại thời điểm ký | Assignment/authority snapshot và identity xác thực |
-| **Dùng username/email làm khóa** | Có thể đổi, tái sử dụng, trùng tenant | Stable identity/provider ID binding |
-| **Chỉ xuất IdP groups** | Bỏ sót direct grants, SaaS local roles | Inventory nhiều nguồn và effective access |
-| **Snapshot không timestamp** | Không biết quyền thuộc ngày nào | ObservedAt, source version và collection window |
-| **Reviewer tự xác nhận admin role** | Xung đột lợi ích/SoD | Kiểm tra identity correlation và independent reviewer |
-| **Kết luận KEEP thiếu lý do** | Không chứng minh quyền cần cho công việc | Reason code và scope/owner/expiry theo risk tier |
-| **Exception không hết hạn** | Quyền lệch chính sách có thể tồn tại mãi | Hạn, owner, compensating controls |
-| **Chỉ có HTTP 200/204** | Chưa chắc ứng dụng hết quyền | Readback, runtime access và direct-grant checks |
-| **Request timeout bị coi là fail** | Có thể đã áp side effect | UNKNOWN, retry an toàn và readback |
-| **Log thay đổi không có operation ID** | Không nối được quyết định với target | Correlation ID và execution ledger |
-| **Hash nhưng không kiểm phạm vi** | File thiếu dữ liệu vẫn hash hợp lệ | Completeness và accuracy checks độc lập |
-| **Sửa report cũ tại chỗ** | Mất lịch sử và dấu vết kiểm toán | Version/append-only, invalidation reason |
-| **Dữ liệu thô chứa token/PII** | Tạo nguồn lộ bí mật | Redaction, references và access control |
-| **Leaver chờ manager KEEP/REVOKE** | Chặn quyền muộn | JML event-driven deprovision và audit |
-| **Campaign đóng khi PARTIAL** | Quyền thừa vẫn hiệu lực | Tách review completion và remediation verified |
+| **Screenshot “100% Complete”** | Hides population and target outcomes | Export detailed report + population reconciliation |
+| **Only an Approve email** | Does not prove reviewer authority at signing time | Assignment/authority snapshot and authenticated identity |
+| **Using username/email as key** | Mutable, reusable, collides across tenants | Stable identity/provider ID binding |
+| **Exporting only IdP groups** | Misses direct grants, SaaS local roles | Multi-source inventory and effective access |
+| **Snapshots lacking timestamps** | Unknown which day's rights were captured | `observedAt`, source version, and collection window |
+| **Reviewer self-certifies admin role** | Conflict of interest/SoD | Identity correlation checks and independent reviewer |
+| **KEEP missing rationale** | Does not prove business need | Reason codes and scope/owner/expiry per risk tier |
+| **Non-expiring exceptions** | Out-of-policy access can persist forever | Expiry, owner, compensating controls |
+| **HTTP 200/204 alone** | App access may still persist | Readback, runtime access, and direct-grant checks |
+| **Timeout treated as failure** | Side effects may already have applied | UNKNOWN, safe retry, and readback |
+| **Change logs lacking operation IDs** | Cannot link decision to target | Correlation IDs and execution ledger |
+| **Hashing without scope checks** | Incomplete files still pass hash checks | Independent completeness and accuracy checks |
+| **In-place editing of old reports** | Destroys history and audit trails | Versioned/append-only storage, invalidation reasons |
+| **Raw data exposing tokens/PII** | Creates secret leakage vector | Redaction, references, and access controls |
+| **Leaver waiting for manager KEEP/REVOKE** | Delays access blocking | Event-driven JML deprovisioning and audits |
+| **Closing campaign while PARTIAL** | Excess access stays active | Separate review completion and remediation verified |
 
-### Evidence gap là một kết quả có giá trị
+### An Evidence Gap Is a Valuable Finding
 
-Khi không thể đọc lại một ứng dụng legacy hoặc không có API kiểm tra quyền, **nói rõ không xác minh được** là kết quả chính xác và giúp ưu tiên cải tiến. Không gắn `VERIFIED` chỉ vì “đội vận hành xác nhận bằng miệng”; có thể bổ sung attestation thủ công có người chịu trách nhiệm và giới hạn, nhưng phân loại **mức độ tin cậy và rủi ro tồn dư**.
+When a legacy app cannot be read back or lacks a permission-check API, **explicitly stating unverifiable** is accurate and helps prioritize engineering fixes. Never mark `VERIFIED` merely on “ops verbally confirmed”; you may record a manual attestation with accountable owner and caveats, clearly classifying **confidence level and residual risk**.
 
-## 28. Ma trận kiểm thử tính đáng tin của bằng chứng
+## 28. Test Matrix for Evidence Reliability
 
-Các ca sau được thiết kế cho sandbox/dữ liệu tổng hợp hoặc kiểm thử không phá hoại. Không nên tự disable account sản xuất để "lấy bằng chứng".
+These cases are designed for sandboxes/synthetic data or non-destructive testing. Never disable production accounts just to “collect evidence.”
 
-| ID | Kịch bản | Tiêu chí đạt |
+| ID | Scenario | Pass Criteria |
 | --- | --- | --- |
-| EV-01 | Snapshot có source, timestamp, scope | Có đầy đủ metadata và đúng campaign |
-| EV-02 | Collector bỏ sót một tenant | Completeness check phát hiện |
-| EV-03 | Snapshot nhiều trang có dữ liệu trùng | Reconciliation phát hiện/chống đếm hai lần |
-| EV-04 | Target có direct grant ngoài IdP | Được phát hiện hoặc đánh dấu evidence gap |
-| EV-05 | Hai account trùng email khác tenant | Binding không gán sai identity |
-| EV-06 | Reviewer đã Leaver lúc ký | Decision bị từ chối/invalidated |
-| EV-07 | Reviewer là beneficiary qua account admin khác | SoD/self-review phát hiện |
-| EV-08 | Delegation hết hạn trước lúc quyết định | Không coi decision hợp lệ |
-| EV-09 | Manager thay đổi giữa campaign | Ghi reassign hoặc kiểm tra authority theo policy |
-| EV-10 | Multi-stage quorum thiếu owner bắt buộc | Không đánh dấu certified |
-| EV-11 | Manager KEEP, data owner REVOKE | Conflict/escalation đúng rule |
-| EV-12 | Quyền admin KEEP nhưng không có lý do | Không chốt attestation hợp lệ |
-| EV-13 | Exception hết hạn | Cảnh báo và remediation theo policy |
-| EV-14 | REVOKE có HTTP 204 nhưng membership vẫn còn | Không verified |
-| EV-15 | Group đã gỡ nhưng direct grant còn | Effective access review báo PARTIAL |
-| EV-16 | SCIM PATCH timeout sau khi đã áp | Readback nhận biết thành công, tránh retry sai |
-| EV-17 | Runtime vẫn Permit sau revoke | Remediation không verified |
-| EV-18 | JWT cũ còn quyền đến hết TTL | Ghi giới hạn và xử lý theo policy |
-| EV-19 | Leaver event mới hơn decision KEEP | Không tái cấp quyền |
-| EV-20 | Rehire cùng email, generation mới | Không dùng quyết định cũ cấp lại |
-| EV-21 | Guest hợp đồng hết hạn, home IdP active | Resource organization vẫn revoke |
-| EV-22 | Service account owner Leaver | Reassign ownership, review workload riêng |
-| EV-23 | PAM eligible gỡ nhưng session active | Phát hiện residual privileged access |
-| EV-24 | Break-glass ít dùng | Review owner/kiểm soát, không tự xóa |
-| EV-25 | Sửa một byte trong archive evidence | Integrity check báo thay đổi |
-| EV-26 | Digest được tính trên file thiếu population | Completeness check vẫn FAIL |
-| EV-27 | Người dùng không có quyền mở evidence tenant khác | API từ chối và không lộ dữ liệu |
-| EV-28 | Log chứa raw bearer token | Kiểm tra DLP/redaction phát hiện |
-| EV-29 | Cùng event được phát lại hai lần | Ledger/idempotency không nhân đôi kết quả |
-| EV-30 | Item REVOKE còn một target lỗi | Campaign report nêu PARTIAL, owner/SLA |
-| EV-31 | Evidence exporter lỗi giữa chừng | Không publish "complete package" |
-| EV-32 | Audit sample từ một population bị thiếu | Population control phát hiện giới hạn |
+| EV-01 | Snapshot carries source, timestamp, scope | Complete metadata matching campaign |
+| EV-02 | Collector omits one tenant | Completeness check catches gap |
+| EV-03 | Multi-page snapshot duplicates records | Reconciliation catches/prevents double counting |
+| EV-04 | Target holds direct grant outside IdP | Detected or flagged as evidence gap |
+| EV-05 | Two accounts share email in different tenants | Binding does not mislink identity |
+| EV-06 | Reviewer became Leaver before signing | Decision rejected/invalidated |
+| EV-07 | Reviewer is beneficiary via secondary admin account | SoD/self-review detected |
+| EV-08 | Delegation expired prior to decision | Decision treated as invalid |
+| EV-09 | Manager changes mid-campaign | Reassignment logged or authority checked per policy |
+| EV-10 | Multi-stage quorum missing mandatory owner | Not marked certified |
+| EV-11 | Manager KEEP, data owner REVOKE | Conflict/escalation follows rules |
+| EV-12 | Admin access KEEP without rationale | Valid attestation blocked |
+| EV-13 | Exception expires | Alert and remediation per policy |
+| EV-14 | REVOKE returns HTTP 204 yet membership remains | Not verified |
+| EV-15 | Group removed yet direct grant remains | Effective access review reports PARTIAL |
+| EV-16 | SCIM PATCH times out after applying | Readback detects success, avoids faulty retry |
+| EV-17 | Runtime still returns Permit post-revoke | Remediation not verified |
+| EV-18 | Old JWT retains access until TTL | Limitation documented and handled per policy |
+| EV-19 | Leaver event newer than KEEP decision | No re-provisioning |
+| EV-20 | Rehire same email, new generation | Old decisions not reused to grant |
+| EV-21 | Guest contract expired while home IdP active | Host resource organization still revokes |
+| EV-22 | Service account owner Leaver | Reassign ownership, review workload separately |
+| EV-23 | PAM eligible removed yet session active | Residual privileged access detected |
+| EV-24 | Rarely used break-glass | Review owner/controls, do not auto-delete |
+| EV-25 | One byte altered in evidence archive | Integrity check flags tampering |
+| EV-26 | Digest computed on incomplete population file | Completeness check still FAILS |
+| EV-27 | Unauthorized user attempts opening another tenant's evidence | API denies without leaking data |
+| EV-28 | Log contains raw bearer token | DLP/redaction test catches it |
+| EV-29 | Same event replayed twice | Ledger/idempotency avoids doubling results |
+| EV-30 | REVOKE item has one failing target | Campaign report notes PARTIAL, owner/SLA |
+| EV-31 | Evidence exporter fails mid-run | Does not publish “complete package” |
+| EV-32 | Audit sampled from incomplete population | Population control flags limitation |
 
-**Kết luận test phải tách:** `PASS`, `FAIL`, `SKIPPED_UNSUPPORTED`, `BLOCKED_ENVIRONMENT` hoặc trạng thái tương đương. Một test bỏ qua do vendor không hỗ trợ runtime query **không nên được đổi thành PASS**. Ghi rõ giới hạn và phương án kiểm tra bổ sung.
+**Separate test verdicts:** `PASS`, `FAIL`, `SKIPPED_UNSUPPORTED`, `BLOCKED_ENVIRONMENT`, or equivalents. A test skipped because a vendor lacks runtime query support **must never be turned into PASS**. Document limits and supplemental test plans.
 
-## 29. Chỉ số chất lượng evidence recertification
+## 29. Recertification Evidence Quality Metrics
 
-Chỉ số nên phản ánh **khả năng kiểm chứng và hiệu quả giảm rủi ro**, không chỉ số lượt người bấm duyệt.
+Metrics should reflect **verifiability and risk-reduction impact**, not just approval click counts.
 
-| KPI | Định nghĩa cần thống nhất |
+| KPI | Definition Requiring Alignment |
 | --- | --- |
-| **Population coverage** | Phần trăm target/accounts/entitlements trong scope có dữ liệu quan sát hợp lệ |
-| **Identity correlation completeness** | Tỷ lệ account liên kết được đúng identity/owner |
-| **Reviewer authority verified rate** | Tỷ lệ quyết định có thẩm quyền reviewer được chứng minh |
-| **Decision completion rate** | Tỷ lệ review items có quyết định hợp lệ |
-| **Decision with justification rate** | Tỷ lệ quyền nhạy cảm KEEP có lý do và scope |
-| **SoD exception overdue** | Số ngoại lệ đã quá hạn, phân theo rủi ro |
-| **Remediation verified rate** | Tỷ lệ quyết định REVOKE/MODIFY có target evidence phù hợp |
-| **Residual privileged access** | Quyền admin/phiên còn sau khi có quyết định revoke |
-| **Leaver active access** | Số chủ thể Leaver còn đường truy cập không hợp lệ |
-| **Evidence integrity verification rate** | Tỷ lệ artifact kiểm tra hash/chữ ký và nguồn thành công |
-| **Evidence gap backlog** | Số item thiếu nguồn, mapping, decision hoặc readback |
-| **Evidence freshness** | Thời gian từ observation đến decision/verification |
-| **Reconciliation drift rate** | Phần quyền observed khác desired state |
-| **Auditor sample reproducibility** | Mẫu được tái kiểm tra bằng cùng ID, nguồn và phiên bản |
-| **Time to produce audit package** | Tốc độ xuất hồ sơ có kiểm soát mà không làm lộ PII |
+| **Population coverage** | Percentage of in-scope targets/accounts/entitlements with valid observation data |
+| **Identity correlation completeness** | Share of accounts accurately bound to identities/owners |
+| **Reviewer authority verified rate** | Share of decisions with proven reviewer authority |
+| **Decision completion rate** | Share of review items with valid decisions |
+| **Decision with justification rate** | Share of sensitive KEEP items with rationale and scope |
+| **SoD exception overdue** | Overdue exceptions, stratified by risk |
+| **Remediation verified rate** | Share of REVOKE/MODIFY decisions with valid target evidence |
+| **Residual privileged access** | Admin privileges/sessions remaining post-revoke decision |
+| **Leaver active access** | Leaver subjects retaining invalid access paths |
+| **Evidence integrity verification rate** | Share of artifacts passing hash/signature and source checks |
+| **Evidence gap backlog** | Items missing sources, mappings, decisions, or readbacks |
+| **Evidence freshness** | Elapsed time from observation to decision/verification |
+| **Reconciliation drift rate** | Share of observed rights differing from desired state |
+| **Auditor sample reproducibility** | Samples reproducible using identical IDs, sources, and versions |
+| **Time to produce audit package** | Speed of controlled package export without exposing PII |
 
-### Diễn giải chỉ số
+### Interpreting Metrics
 
-**100% decision completion** không đồng nghĩa **100% remediation verified**. Nếu 200 item được chọn REVOKE nhưng chỉ 180 được xác minh, còn 20 item chưa chắc đã gỡ quyền, phải báo **90% verified** trong phạm vi đó, kèm rủi ro của 20 item còn lại. Không gộp quyền thông thường và quyền admin rủi ro cao theo một tỷ lệ duy nhất mà mất bối cảnh.
+**100% decision completion** does not mean **100% remediation verified**. If 200 items received REVOKE yet only 180 are verified, 20 remain uncertain—report **90% verified** in that scope alongside the risk of the 20 remaining items. Never collapse routine and high-risk admin rights into a single number that hides context.
 
-## 30. Tình huống end-to-end: recertification của nhân viên chuyển sang Finance
+## 30. End-to-End Scenario: Recertification for an Employee Moving to Finance
 
-Giả sử một công ty có HRIS, IAM/IGA, IdP SSO, CRM, Finance SaaS và PAM. Nhân viên **Mai** có `identityId=id-518`, từng làm Sales và vừa chuyển sang Finance. CRM còn grant `customer-export` và một role cloud production đã không còn cần.
+Suppose a company uses HRIS, IAM/IGA, IdP SSO, CRM, Finance SaaS, and PAM. Employee **Mai** (`identityId=id-518`) used to work in Sales and just transferred to Finance. CRM still holds direct grant `customer-export` and an unneeded cloud production role.
 
-### Giai đoạn A — Chọn phạm vi và chụp nguồn
+### Phase A — Define Scope and Capture Sources
 
-Campaign `access-recert-2026q4` bao gồm CRM, Finance, cloud admin và những account của nhân viên Mover trong kỳ. Snapshot ngày 23/11 phát hiện:
+Campaign `access-recert-2026q4` covers CRM, Finance, cloud admins, and accounts of in-period Mover employees. The Nov 23 snapshot discovers:
 
 ```text
 identityId: id-518
@@ -892,81 +892,81 @@ Cloud standing role: PROD_SUPPORT_ADMIN
 HR sourceVersion: 42
 ```
 
-Collector ghi scope manifest, timestamp, provider IDs và tình trạng API. Nếu cloud grant không nằm trong IGA role catalog, nó vẫn phải được đưa vào **direct-grant inventory** hoặc ghi evidence gap, không bỏ khỏi scope vì “không do chúng ta cấp”.
+Collectors log the scope manifest, timestamps, provider IDs, and API statuses. Even if the cloud grant is outside the IGA role catalog, it must enter **direct-grant inventory** or be flagged as an evidence gap rather than omitted as “not granted by us.”
 
-### Giai đoạn B — Reviewer có thẩm quyền
+### Phase B — Authorized Reviewers
 
-Manager mới của Mai xác nhận Mai cần đọc báo cáo Finance. Data owner CRM đánh giá `customer-export` không còn căn cứ. PAM/platform owner xác nhận `PROD_SUPPORT_ADMIN` cần bị thu hồi. Engine ghi reviewer assignment, policy version, trạng thái ACTIVE và SoD check cho từng item; không dùng một manager duyệt cả ba quyền.
+Mai's new manager confirms Mai needs to read Finance reports. The CRM data owner evaluates `customer-export` as unjustified. The PAM/platform owner confirms `PROD_SUPPORT_ADMIN` must be revoked. The engine records reviewer assignments, policy versions, ACTIVE statuses, and SoD checks per item rather than letting one manager approve all three.
 
-### Giai đoạn C — Quyết định
+### Phase C — Decisions
 
-- `finance-report-readers`: KEEP với phạm vi pháp nhân VN, lý do cụ thể.
-- `customer-export`: REVOKE vì không còn nhiệm vụ Sales.
-- `PROD_SUPPORT_ADMIN`: REVOKE vì Mover khỏi đội vận hành.
+- `finance-report-readers`: KEEP scoped to VN legal entity with explicit rationale.
+- `customer-export`: REVOKE because Sales duties ended.
+- `PROD_SUPPORT_ADMIN`: REVOKE due to Mover out of operations.
 
-Nếu manager chọn KEEP một quyền admin còn data owner/Security chọn REVOKE, workflow xử lý conflict theo chính sách, không lấy người bấm cuối làm kết luận.
+If the manager selects KEEP on an admin right while the data owner/Security selects REVOKE, workflow resolves the conflict per policy rather than letting the last click win.
 
-### Giai đoạn D — Execution và readback
+### Phase D — Execution and Readback
 
-IAM gỡ direct grant `customer-export` qua CRM API và gỡ cloud role qua connector/PAM tương ứng. CRM trả success, nhưng cloud API timeout sau khi nhận revoke. Thay vì gửi lệnh grant/rollback, hệ thống đọc trạng thái hiện tại:
+IAM removes direct grant `customer-export` via CRM API and removes the cloud role via the corresponding connector/PAM. CRM returns success, whereas the cloud API times out after accepting the revoke. Rather than issuing a grant/rollback, the system reads current state:
 
-- CRM: `customer-export` không còn trong direct grants.
-- Cloud: standing role đã bị gỡ nhưng một privileged session còn đang mở.
-- Finance: role `report-reader` còn, scope được phép đúng.
+- CRM: `customer-export` absent from direct grants.
+- Cloud: standing role removed, yet an active privileged session remains open.
+- Finance: `report-reader` role present with accurate permitted scope.
 
-Trạng thái remediation cloud là **PARTIAL** cho đến khi phiên được xử lý hoặc hết hiệu lực theo SLA/chính sách; **không đánh dấu hoàn tất chỉ vì cloud role mapping đã đúng**.
+Cloud remediation stays **PARTIAL** until the session is closed or expires per SLA/policy; **never mark complete merely because the cloud role mapping looks clean**.
 
-### Giai đoạn E — Bằng chứng hoàn tất
+### Phase E — Complete Evidence
 
-Evidence bundle của mỗi item chứa:
+Each item's evidence bundle contains:
 
-1. HRIS Mover event và source version.
-2. Identity/account mapping và snapshot entitlement.
-3. Reviewer assignment, authority, SoD, quyết định, lý do.
-4. Connector operation IDs, response và readback.
-5. Runtime verification theo quyền thích hợp hoặc giới hạn kiểm chứng được ghi rõ.
-6. Kết quả final, owner của item PARTIAL, deadline và escalation.
-7. Integrity metadata và nơi lưu artifact theo retention.
+1. HRIS Mover event and source version.
+2. Identity/account mapping and entitlement snapshot.
+3. Reviewer assignment, authority, SoD, decision, rationale.
+4. Connector operation IDs, responses, and readbacks.
+5. Appropriate runtime verification or documented verification limits.
+6. Final result, owner of PARTIAL items, deadline, and escalation.
+7. Integrity metadata and artifact storage location per retention.
 
-Khi privileged session đã được chấm dứt và kiểm chứng, item cloud có thể chuyển `REMEDIATION_VERIFIED`; lịch sử PARTIAL vẫn được giữ.
+Once the privileged session terminates and is verified, the cloud item transitions to `REMEDIATION_VERIFIED`; the `PARTIAL` history stays preserved.
 
-### Giai đoạn F — Leaver phát sinh sau đó
+### Phase F — Subsequent Leaver
 
-Nếu Mai nghỉ việc vào kỳ tiếp theo, HRIS Leaver phải kích hoạt deprovisioning độc lập; **không dùng quyết định KEEP Finance ở chiến dịch cũ để mở lại quyền**. Audit ghi thêm sự kiện Leaver, target state, các phiên/token và timestamp xác minh. Nếu Mai được tái tuyển, mọi quyền phải được tính theo lifecycle generation và role policy mới.
+If Mai leaves in the next period, HRIS Leaver must trigger independent deprovisioning; **never use the Finance KEEP decision from the earlier campaign to reopen access**. Audits append the Leaver event, target states, sessions/tokens, and verification timestamps. If Mai is rehired later, all privileges recompute under the new lifecycle generation and role policy.
 
-**Bài học:** evidence recertification có giá trị khi chứng minh **một chuỗi nhân quả từ nguồn có thẩm quyền đến hành động được phép hoặc bị chặn**, cùng rủi ro và khoảng trống chưa xử lý, chứ không chỉ tập phiếu duyệt.
+**Lesson:** recertification evidence has value when proving **a causal chain from authoritative source to permitted or blocked actions**, including unresolved risks and gaps—not merely a stack of approval tickets.
 
-## 31. Checklist xây dựng bằng chứng recertification có thể kiểm toán
+## 31. Checklist for Building Auditable Recertification Evidence
 
-1. **Control objective:** có định nghĩa rõ quyền nào cần được rà soát, vì mục đích gì và tiêu chí kết luận nào không?
-2. **Scope:** campaign có manifest ứng dụng/tenant/account/role/direct grant/privileged access và loại trừ có lý do không?
-3. **Population completeness:** có so inventory với nguồn khác và phát hiện account/entitlement bị bỏ sót không?
-4. **Snapshot:** có source, timestamp, collection window, version, pagination/consistency limitations và artifact reference không?
-5. **Identity mapping:** `identityId` liên kết chính xác với `provider account ID`, không dựa email đơn lẻ không?
-6. **Effective access:** đã tính groups, nested roles, direct grants, cloud/PAM permissions và ABAC scope chưa?
-7. **Source of truth:** HRIS/contract/service registry, role catalog và app/data owner có authority rõ không?
-8. **Reviewer assignment:** ai được giao, thẩm quyền từ đâu, scope/risk tier, delegation, expiry và lịch sử reassignment có rõ không?
-9. **Independent review:** có phát hiện self-review, SoD và xung đột ở cấp giao dịch khi yêu cầu không?
-10. **Decision:** KEEP/REVOKE/MODIFY/ESCALATE có actor, reason, scope, policy version và effective time không?
-11. **Multi-reviewer:** quorum/stages bắt buộc, trường hợp disagreement và exception đã có chứng cứ chưa?
-12. **Exception:** có owner, lý do, compensating controls, expiry và bằng chứng xử lý khi hết hạn không?
-13. **Execution:** quyết định REVOKE/MODIFY có operation IDs, target IDs, kết quả retry và trạng thái phân tán không?
-14. **SCIM/IdP:** đã phân biệt group/account update với quyền ứng dụng và session/token còn tồn dư chưa?
-15. **Target readback:** có dữ liệu observed từ target và kiểm soát eventual consistency/replica lag chưa?
-16. **Runtime:** có kiểm chứng hành vi cho phép/từ chối trong phạm vi được phép, hoặc ghi giới hạn nếu không thể không?
-17. **Joiner:** quyền mặc định và quyền được duyệt có đúng ngày hiệu lực, không tạo trùng account không?
-18. **Mover:** có so quyền trước/sau, xóa quyền cũ và xử lý SoD/exception bàn giao không?
-19. **Leaver:** deprovisioning chạy theo nguồn có thẩm quyền, không chờ campaign, có bằng chứng chặn quyền không?
-20. **Rehire/guest:** có lifecycle generation, contract/sponsor và owner phía sở hữu tài nguyên không?
-21. **Service account:** có service owner, workload lifecycle, credential/trust và review quyền máy riêng không?
-22. **Privileged/PAM:** đã chứng minh eligible/active/standing role, session, break-glass và audit/expiry phù hợp chưa?
-23. **Integrity:** artifact có nguồn, phiên bản, hash/chữ ký hoặc kho lưu chống sửa theo mức rủi ro không?
-24. **Privacy:** có minimization, redaction, quyền xem/export, retention và legal hold khi cần không?
-25. **Traceability:** auditor có nối từ JML event → review item → reviewer → decision → connector → observed state không?
-26. **Status semantics:** có tách `DECIDED`, `REMEDIATION_PARTIAL`, `VERIFIED` và `EVIDENCE_GAP` rõ không?
-27. **Failure handling:** timeout/unknown/duplicate events có retry an toàn và không tạo grant sai không?
-28. **Open findings:** mọi item chưa verified có owner, due date, risk tier và escalation không?
-29. **Metrics:** có báo decision completion khác remediation verified, completeness và residual access không?
-30. **Audit readiness:** có thể xuất mẫu hồ sơ với population/scope, limitations và bằng chứng toàn vẹn mà không lộ secret không?
+1. **Control objective:** are the privileges to review, purpose, and closure criteria clearly defined?
+2. **Scope:** does the campaign manifest list apps/tenants/accounts/roles/direct grants/privileged access and justified exclusions?
+3. **Population completeness:** was inventory reconciled against other sources to spot missing accounts/entitlements?
+4. **Snapshot:** are source, timestamp, collection window, version, pagination/consistency limits, and artifact reference logged?
+5. **Identity mapping:** does `identityId` accurately bind to `provider account ID` without relying on email alone?
+6. **Effective access:** are groups, nested roles, direct grants, cloud/PAM permissions, and ABAC scopes accounted for?
+7. **Source of truth:** do HRIS/contract/service registries, role catalogs, and app/data owners hold clear authority?
+8. **Reviewer assignment:** are assignee, authority source, scope/risk tier, delegation, expiry, and reassignment history clear?
+9. **Independent review:** are self-reviews, SoD, and transaction-level conflicts detected where required?
+10. **Decision:** do KEEP/REVOKE/MODIFY/ESCALATE include actor, reason, scope, policy version, and effective time?
+11. **Multi-reviewer:** are mandatory quorums/stages, disagreements, and exceptions evidenced?
+12. **Exception:** are owner, rationale, compensating controls, expiry, and expiry-closure evidence present?
+13. **Execution:** do REVOKE/MODIFY actions have operation IDs, target IDs, retry outcomes, and distributed status?
+14. **SCIM/IdP:** are group/account updates distinguished from app privileges and residual sessions/tokens?
+15. **Target readback:** is observed data captured from targets while accounting for eventual consistency/replica lag?
+16. **Runtime:** are allow/deny behaviors verified within permitted scope, or limits documented if impossible?
+17. **Joiner:** do default and approved rights follow effective dates without duplicate accounts?
+18. **Mover:** are before/after rights compared, old access removed, and SoD/handover exceptions managed?
+19. **Leaver:** does deprovisioning run from authoritative sources without waiting for campaigns, with access-blocking proof?
+20. **Rehire/guest:** are lifecycle generation, contracts/sponsors, and host-org owners tracked?
+21. **Service account:** are service owners, workload lifecycles, credentials/trusts, and machine access reviewed separately?
+22. **Privileged/PAM:** are eligible/active/standing roles, sessions, break-glass, and audits/expiries proven?
+23. **Integrity:** do artifacts have sources, versions, hashes/signatures, or tamper-resistant storage per risk?
+24. **Privacy:** are minimization, redaction, view/export access controls, retention, and legal holds enforced?
+25. **Traceability:** can an auditor trace JML event → review item → reviewer → decision → connector → observed state?
+26. **Status semantics:** are `DECIDED`, `REMEDIATION_PARTIAL`, `VERIFIED`, and `EVIDENCE_GAP` clearly separated?
+27. **Failure handling:** do timeouts/unknowns/duplicate events retry safely without creating bad grants?
+28. **Open findings:** do all unverified items have owners, due dates, risk tiers, and escalations?
+29. **Metrics:** are decision completion, remediation verified, completeness, and residual access reported separately?
+30. **Audit readiness:** can sample packages with population/scope, limitations, and integrity proof export without leaking secrets?
 
-**Bằng chứng recertification không chỉ là dấu tích “đã duyệt”, mà là hồ sơ chứng minh quyền đã được đánh giá có thẩm quyền và kết quả được kiểm chứng.** Khi gắn nguồn danh tính, snapshot quyền, reviewer, quyết định, SoD, remediation, readback và hành vi ứng dụng bằng các định danh/phiên bản đáng tin, tổ chức có thể chứng minh quyền được giữ đúng căn cứ và **quyền không còn cần thiết đã thực sự bị thu hồi**. Tích hợp với Joiner–Mover–Leaver, IdP/SSO, SCIM, RBAC/ABAC, PAM, service identities và kiểm toán giúp chuyển mục tiêu từ “hoàn thành chiến dịch” sang **giảm quyền truy cập tồn dư có thể đo lường và kiểm tra lại**.
+**Recertification evidence is not merely an “approved” checkmark, but a record proving access was evaluated with authority and outcomes were verified.** Linking identity sources, access snapshots, reviewers, decisions, SoD, remediation, readbacks, and application behavior via trustworthy IDs and versions proves retained access has sound basis and **unneeded access was genuinely revoked**. Integrating Joiner–Mover–Leaver, IdP/SSO, SCIM, RBAC/ABAC, PAM, service identities, and auditing shifts the goal from “finishing campaigns” to **measurably and verifiably reducing residual access**.

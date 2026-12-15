@@ -1,18 +1,18 @@
 # Subject attribute
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Định nghĩa **subject attribute (thuộc tính chủ thể)** trong ABAC, phân biệt với danh tính, role, thuộc tính action, resource và environment.
-2. Nhận diện những thuộc tính chủ thể thường dùng: `subjectId`, loại principal, trạng thái tài khoản, phòng ban, cấp độ truy cập, nhóm, membership, tenant scope, trạng thái ủy quyền.
-3. Xác minh **nguồn gốc, phạm vi, độ mới và tính toàn vẹn** của dữ liệu chủ thể; tránh tin role, phòng ban hoặc clearance do client tự khai.
-4. Viết chính sách kết hợp **RBAC + ABAC + quyền đối tượng/ACL + tenant**, có hành vi từ chối an toàn khi thiếu dữ kiện quan trọng.
-5. Xây dựng ví dụ TypeScript cho PDP và PEP ở server, kiểm toán quyết định và kiểm thử các tình huống giả mạo, thay đổi thuộc tính, thu hồi quyền và truy cập vượt tenant.
+1. Define a **subject attribute** in ABAC, distinguishing it from identity, role, action, resource, and environment attributes.
+2. Identify commonly used subject attributes: `subjectId`, principal type, account status, department, access clearance level, groups, membership, tenant scope, and delegation status.
+3. Verify the **provenance, scope, freshness, and integrity** of subject data; avoid trusting roles, departments, or clearances self-declared by the client.
+4. Write policies combining **RBAC + ABAC + object permissions/ACL + tenant**, with safe denial behavior when critical facts are missing.
+5. Build TypeScript examples for server-side PDP and PEP, audit decisions, and test scenarios involving spoofing, attribute changes, permission revocation, and cross-tenant access.
 
-## 1. Subject attribute là gì?
+## 1. What is a subject attribute?
 
-Trong **Attribute-Based Access Control (ABAC)**, quyết định cấp quyền được đưa ra dựa trên **các thuộc tính đã được xác minh** của chủ thể, hành động, tài nguyên và ngữ cảnh thực thi. Một biểu thức tổng quát:
+In **Attribute-Based Access Control (ABAC)**, authorization decisions are made based on **verified attributes** of the subject, action, resource, and execution context. A general expression:
 
 ```text
 decision = evaluatePolicy(
@@ -23,9 +23,9 @@ decision = evaluatePolicy(
 )
 ```
 
-**Subject attribute** là một dữ kiện mô tả **chủ thể đang yêu cầu thực hiện hành động**. Chủ thể (subject/principal) có thể là người dùng, service, workload, job chạy nền hoặc một thực thể đã được hệ thống xác thực.
+A **subject attribute** is a fact describing the **subject requesting to perform an action**. A subject/principal can be a user, service, workload, background job, or an entity authenticated by the system.
 
-Ví dụ, Lan đăng nhập vào hệ thống quản lý tài liệu của tenant North. Các thông tin về Lan có thể bao gồm:
+For example, Lan logs into the document management system of tenant North. Information about Lan may include:
 
 ```json
 {
@@ -41,96 +41,96 @@ Ví dụ, Lan đăng nhập vào hệ thống quản lý tài liệu của tenan
 }
 ```
 
-Đây là **ví dụ mô hình dữ kiện bên trong server**, không phải payload mà client có thể tự gửi để được cấp quyền. `subjectId` phải đến từ xác thực hợp lệ; `clearance`, `departmentId`, `role` và trạng thái membership phải đến từ các nguồn dữ liệu được quản lý có thẩm quyền.
+This is an **example internal server data model**, not a payload that a client can send itself to obtain permissions. `subjectId` must come from valid authentication; `clearance`, `departmentId`, `role`, and membership status must come from authoritative managed data sources.
 
-Những thuộc tính này giúp trả lời câu hỏi: **“Ai đang yêu cầu và chủ thể đó có những đặc điểm đáng tin nào liên quan đến chính sách?”** Chúng **không thể tự trả lời** rằng Lan được xem một tài liệu bất kỳ. Cần kết hợp action thật, tenant, trạng thái, phân loại, chủ sở hữu/ACL của tài liệu và điều kiện ngữ cảnh.
+These attributes help answer the question: **"Who is requesting, and what trustworthy policy-relevant characteristics does that subject have?"** They **cannot answer on their own** whether Lan may view an arbitrary document. You must combine the actual action, tenant, state, classification, document owner/ACL, and context conditions.
 
-## 2. Subject, subject ID và subject attributes không đồng nghĩa
+## 2. Subject, subject ID, and subject attributes are not synonymous
 
-Một principal có **danh tính**, còn ABAC sử dụng **thuộc tính** liên kết với principal ấy. Một số thuộc tính có thể thay đổi theo thời gian hoặc theo tenant.
+A principal has an **identity**, whereas ABAC uses **attributes** associated with that principal. Some attributes may change over time or across tenants.
 
-| Khái niệm | Câu hỏi | Ví dụ | Cảnh báo |
+| Concept | Question | Example | Warning |
 | --- | --- | --- | --- |
-| **Principal/subject** | Thực thể nào gửi yêu cầu? | User Lan hoặc service export | Không chỉ dựa vào tên hiển thị |
-| **Subject identifier** | Định danh ổn định đã xác thực? | `user:lan` | Header `X-User-ID` do client gửi không phải bằng chứng |
-| **Subject attribute** | Chủ thể có đặc điểm/quyền liên quan nào? | `accountEnabled`, `clearance`, `departmentId` | Cần nguồn, phạm vi và thời điểm hợp lệ |
-| **Role assignment** | Được cấp role nào trong phạm vi nào? | `editor@North` | Role ở North không dùng ở South |
-| **Active role** | Session/ngữ cảnh hiện kích hoạt role nào? | `editor` active | Assignment không nhất thiết đồng nghĩa activation |
-| **Resource attribute** | Đối tượng được tác động có đặc điểm gì? | `document.classification`, `ownerId` | Không lấy phân loại/owner từ body client |
-| **Environment attribute** | Yêu cầu diễn ra trong điều kiện gì? | MFA vừa xác minh, thời gian server | Không coi timestamp hoặc MFA do client tự khai là đáng tin |
+| **Principal/subject** | Which entity is sending the request? | User Lan or export service | Do not rely solely on display name |
+| **Subject identifier** | Authenticated stable identifier? | `user:lan` | Client-sent `X-User-ID` header is not proof |
+| **Subject attribute** | What relevant traits/privileges does the subject have? | `accountEnabled`, `clearance`, `departmentId` | Requires valid source, scope, and point in time |
+| **Role assignment** | Which role was granted in which scope? | `editor@North` | Role at North does not apply at South |
+| **Active role** | Which role is currently activated in the session/context? | active `editor` | Assignment does not necessarily mean activation |
+| **Resource attribute** | What traits does the target object have? | `document.classification`, `ownerId` | Do not take classification/owner from client body |
+| **Environment attribute** | Under what conditions does the request occur? | MFA just verified, server time | Do not treat client-declared timestamp or MFA as trustworthy |
 
-Ví dụ, `departmentId="finance"` là thuộc tính gắn với chủ thể hoặc membership của chủ thể; `document.departmentId="finance"` là thuộc tính của **tài nguyên**. Chính sách có thể so sánh hai giá trị. Nếu chỉ tồn tại một trong hai giá trị, việc kiểm tra “cùng phòng ban” **chưa đủ dữ kiện** để cho phép.
+For example, `departmentId="finance"` is an attribute attached to the subject or the subject's membership; `document.departmentId="finance"` is an attribute of the **resource**. A policy can compare the two values. If only one of the two exists, checking "same department" **lacks sufficient facts** to allow.
 
-Tương tự, `clearance="confidential"` mô tả **mức được phép truy cập của chủ thể**; `classification="confidential"` mô tả **độ nhạy của tài liệu**. Hai giá trị cùng cách viết nhưng mang **vai trò khác nhau** trong công thức quyết định.
+Similarly, `clearance="confidential"` describes the **subject's permitted access level**; `classification="confidential"` describes the **document's sensitivity**. The two values are written identically but play **different roles** in the decision formula.
 
-## 3. Các nhóm subject attribute thường gặp
+## 3. Common groups of subject attributes
 
-| Nhóm | Thuộc tính minh họa | Cách sử dụng thích hợp |
+| Group | Illustrative attributes | Appropriate usage |
 | --- | --- | --- |
-| **Định danh** | `subjectId`, `principalType` | Gắn request, kiểm tra ACL, phân biệt user/service |
-| **Tình trạng tài khoản** | `accountEnabled`, `locked`, `employmentStatus` | Từ chối người dùng không còn hoạt động |
-| **Cơ cấu tổ chức** | `departmentId`, `costCenter`, `teamId` | Giới hạn tài liệu theo phòng ban/dự án |
-| **Vai trò và nhóm** | `roleAtTenant`, `groupIds` | Kết hợp RBAC/group policy với ABAC |
-| **Phạm vi tổ chức** | `tenantMembership`, `orgId`, `projectMembership` | Chống dùng quyền từ tenant khác |
-| **Cấp quyền dữ liệu** | `clearance`, `dataAccessTier` | So sánh với phân loại tài nguyên |
-| **Cấp phê duyệt** | `approvalLimit`, `spendingAuthority` | Kiểm tra hạn mức trên đúng action và đơn vị |
-| **Trạng thái ủy quyền** | `delegationScope`, `delegationExpiresAt` | Giới hạn service/job thực hiện thay actor |
-| **Thuộc tính workload** | `serviceId`, `serviceEnvironment`, `allowedTaskType` | Giới hạn nhiệm vụ của service và tác vụ nền |
+| **Identity** | `subjectId`, `principalType` | Bind requests, check ACLs, distinguish user/service |
+| **Account status** | `accountEnabled`, `locked`, `employmentStatus` | Deny users who are no longer active |
+| **Organizational structure** | `departmentId`, `costCenter`, `teamId` | Restrict documents by department/project |
+| **Roles and groups** | `roleAtTenant`, `groupIds` | Combine RBAC/group policy with ABAC |
+| **Organizational scope** | `tenantMembership`, `orgId`, `projectMembership` | Prevent using permissions from another tenant |
+| **Data access tier** | `clearance`, `dataAccessTier` | Compare against resource classification |
+| **Approval authority** | `approvalLimit`, `spendingAuthority` | Check limits on the right action and unit |
+| **Delegation status** | `delegationScope`, `delegationExpiresAt` | Constrain services/jobs acting on behalf of an actor |
+| **Workload attributes** | `serviceId`, `serviceEnvironment`, `allowedTaskType` | Constrain tasks of services and background jobs |
 
-Các tên thuộc tính trên chỉ là **minh họa**. Mỗi tổ chức cần định nghĩa **schema, kiểu, nguồn và ngữ nghĩa**. Chẳng hạn, `approvalLimit=50000000` không an toàn nếu không rõ đơn vị tiền, tenant và loại khoản chi áp dụng.
+The attribute names above are **illustrative only**. Each organization must define its own **schema, types, sources, and semantics**. For instance, `approvalLimit=50000000` is unsafe without knowing the currency, tenant, and applicable expense type.
 
-### Thuộc tính tương đối ổn định và thuộc tính biến động
+### Relatively stable vs. volatile attributes
 
-Một số thuộc tính đổi ít, như mã định danh nhân viên; số khác đổi nhanh, như membership còn hiệu lực, khóa tài khoản, trạng thái người được ủy quyền. Không nên cho tất cả cùng một TTL cache.
+Some attributes change rarely, such as employee identifier; others change rapidly, such as active membership, account lock, or delegated status. Do not give all of them the same cache TTL.
 
-- **Tương đối ổn định:** principal type, mã nhân viên đã được cấp; vẫn cần xác minh nguồn và vòng đời.
-- **Biến động theo quản trị:** phòng ban, role, group, clearance, hạn mức. Cần phương án đồng bộ, phát hiện cập nhật và thu hồi.
-- **Biến động theo phiên/ngữ cảnh:** active role, session strength, delegation đang dùng. Những yếu tố này có thể được mô hình hóa như subject/session/context attributes tùy engine.
+- **Relatively stable:** principal type, issued employee ID; still require source and lifecycle verification.
+- **Administratively volatile:** department, role, group, clearance, limits. Require synchronization, update detection, and revocation strategies.
+- **Session/context volatile:** active role, session strength, active delegation. These may be modeled as subject/session/context attributes depending on the engine.
 
-**Ranh giới phân loại không tuyệt đối.** Một ABAC engine có thể coi xác thực đa yếu tố là thuộc tính ngữ cảnh, engine khác đặt nó trong thuộc tính phiên của subject. Quan trọng là policy hiểu **ai phát hành, áp dụng vào principal/session nào và còn mới hay không**, chứ không chỉ chọn tên trường.
+**Classification boundaries are not absolute.** One ABAC engine may treat multi-factor authentication as a context attribute, while another places it in the subject's session attributes. What matters is that the policy knows **who issued it, which principal/session it applies to, and whether it is still fresh**, not merely which field name was chosen.
 
-## 4. Nguồn dữ liệu đáng tin cho subject attributes
+## 4. Trusted data sources for subject attributes
 
-Một thuộc tính chỉ có giá trị bảo mật khi hệ thống có thể chứng minh nguồn cung cấp và phạm vi áp dụng. Luồng thường gặp:
+An attribute only has security value when the system can prove its provisioning source and applicable scope. A common flow:
 
 ```mermaid
 flowchart TD
-    C[Client gửi request] --> PEP[PEP: xác thực request và xác định action]
+    C[Client sends request] --> PEP[PEP: authenticate request and identify action]
     PEP --> ID[Identity provider / session]
-    PEP --> PIP[PIP: HR, membership, role và grant store]
-    PEP --> DB[DB nghiệp vụ: resource thật]
-    ID --> A[Subject ID đã xác minh]
-    PIP --> B[Subject attributes có nguồn tin cậy]
+    PEP --> PIP[PIP: HR, membership, role, and grant store]
+    PEP --> DB[Business DB: actual resource]
+    ID --> A[Verified Subject ID]
+    PIP --> B[Subject attributes with trusted source]
     DB --> D[Resource attributes]
-    A --> PDP[PDP đánh giá policy]
+    A --> PDP[PDP evaluates policy]
     B --> PDP
     D --> PDP
     PEP --> PDP
-    PDP --> DEC{Quyết định cuối PERMIT?}
-    DEC -->|Không| DENY[PEP từ chối, audit]
-    DEC -->|Có| ALLOW[PEP thực thi với guard ở server]
+    PDP --> DEC{Final decision PERMIT?}
+    DEC -->|No| DENY[PEP denies, audits]
+    DEC -->|Yes| ALLOW[PEP executes with server guards]
 ```
 
-**PIP (Policy Information Point)** có thể là hệ thống danh tính, kho membership/role, HR directory hoặc service quản lý grant. PIP cung cấp dữ kiện; **PDP (Policy Decision Point)** đánh giá chính sách; **PEP (Policy Enforcement Point)** phải cưỡng chế kết quả; **PAP (Policy Administration Point)** quản trị cấu hình và vòng đời policy.
+The **PIP (Policy Information Point)** may be an identity system, membership/role store, HR directory, or grant management service. The PIP provides facts; the **PDP (Policy Decision Point)** evaluates policies; the **PEP (Policy Enforcement Point)** must enforce the outcome; the **PAP (Policy Administration Point)** manages policy configuration and lifecycle.
 
-| Thuộc tính | Nguồn nên dùng | Điều cần kiểm tra |
+| Attribute | Recommended source | What to verify |
 | --- | --- | --- |
-| `subjectId` | Session/token được xác minh bởi server | Chữ ký/phiên, issuer, audience, expiry, identity gắn đúng request |
-| `accountEnabled` | Identity directory hoặc account service | Trạng thái hiện tại và thời điểm có hiệu lực |
-| `departmentId` | HR directory hoặc membership store được quản trị | Thuộc cùng actor, tenant và namespace của tổ chức |
-| `roleAtTenant` | Role binding/membership đã xác minh | Đúng `subjectId + tenantId`, còn active, không bị revoke |
-| `clearance` | Hệ thống phê duyệt cấp truy cập | Thuộc actor, cấp độ hợp lệ, phiên bản và độ mới |
-| `groupIds` | Directory/group service có thẩm quyền | Quy tắc nhóm lồng nhau, thu hồi, phạm vi tenant |
-| `serviceEnvironment` | Workload identity và deployment metadata tin cậy | Không lấy từ query/header của caller |
-| `delegationScope` | Delegation/job record do server phát hành | Đúng người khởi tạo, action, tenant, resource và hạn dùng |
+| `subjectId` | Server-verified session/token | Signature/session, issuer, audience, expiry, identity bound to request |
+| `accountEnabled` | Identity directory or account service | Current status and effective timestamp |
+| `departmentId` | Managed HR directory or membership store | Belongs to same actor, tenant, and organization namespace |
+| `roleAtTenant` | Verified role binding/membership | Exact `subjectId + tenantId`, still active, not revoked |
+| `clearance` | Access-level approval system | Belongs to actor, valid tier, version, and freshness |
+| `groupIds` | Authoritative directory/group service | Nested group rules, revocation, tenant scope |
+| `serviceEnvironment` | Workload identity and trusted deployment metadata | Do not take from caller query/headers |
+| `delegationScope` | Server-issued delegation/job record | Exact initiator, action, tenant, resource, and expiration |
 
-**JWT được ký hợp lệ không tự chứng minh claim quyền còn mới.** Token có thể hợp lệ về chữ ký nhưng role đã bị thu hồi, hoặc `audience` của token dành cho dịch vụ khác. Với quyền nhạy cảm cần yêu cầu về độ mới, introspection, permission epoch hoặc tra cứu lại nguồn có thẩm quyền.
+**A validly signed JWT does not by itself prove permission claims are still fresh.** A token may have a valid signature while a role has been revoked, or the token's `audience` is intended for a different service. Sensitive permissions require freshness requirements, introspection, permission epochs, or re-querying an authoritative source.
 
-Một cờ `trusted=true` do client gửi cũng không chứng minh được gì. Tin cậy phải là **thuộc tính của quá trình xác minh**, không phải lời tự khai của request.
+A `trusted=true` flag sent by the client proves nothing either. Trust must be a **property of the verification process**, not a self-declaration in the request.
 
-## 5. Thuộc tính chủ thể phải có phạm vi (scope)
+## 5. Subject attributes must be scoped
 
-Ví dụ Lan thuộc hai tenant:
+For example, Lan belongs to two tenants:
 
 ```text
 principalId = user:lan
@@ -146,46 +146,46 @@ tenant South:
   membership = active
 ```
 
-Nếu ứng dụng lưu một trường toàn cục `subject.role = "editor"` rồi dùng ở mọi tenant, Lan có thể vô tình được sửa dữ liệu ở South dù tại đây Lan chỉ là viewer.
+If the application stores a global `subject.role = "editor"` field and uses it across all tenants, Lan could accidentally be allowed to edit data in South even though Lan is only a viewer there.
 
-**Thuộc tính hiệu lực** khi xét yêu cầu North phải được xác định từ **đúng assignment và membership North**; request South cần dữ kiện South riêng. Ngay cả `clearance` toàn cục cũng phải được policy đối chiếu xem có áp dụng tại tenant/resource cụ thể không.
+**Effective attributes** when evaluating a North request must be determined from the **exact North assignment and membership**; South requests need separate South facts. Even a global `clearance` must be checked by the policy to see whether it applies to the specific tenant/resource.
 
-| Yêu cầu | Subject attribute cần kiểm tra | Kết luận |
+| Request | Subject attributes to check | Conclusion |
 | --- | --- | --- |
-| `document:update` tại North | `roleAtNorth=editor`, department North và ACL | Có thể cho phép nếu các điều kiện khác đạt |
-| `document:update` tại South | `roleAtSouth=viewer` | Không dùng role editor của North để cấp quyền |
-| `document:read` tài liệu D42 của North | Membership North, clearance và quyền cấp D42 | Role chỉ là một thành phần của policy |
-| `invoice:approve` hóa đơn I17 của North | Role approver, hạn mức, trạng thái và người lập | Có thể cần cấm tự phê duyệt |
-| Worker đọc tài liệu North thay Lan | Service principal, delegated actor, tenant và job scope | Quyền service không được mở rộng quyền của Lan |
+| `document:update` at North | `roleAtNorth=editor`, North department, and ACL | May allow if other conditions pass |
+| `document:update` at South | `roleAtSouth=viewer` | Must not use North's editor role to grant permission |
+| `document:read` document D42 of North | North membership, clearance, and D42 grant | Role is only one component of the policy |
+| `invoice:approve` invoice I17 of North | Approver role, limit, state, and creator | May need to forbid self-approval |
+| Worker reads North document on behalf of Lan | Service principal, delegated actor, tenant, and job scope | Service privileges must not expand Lan's permissions |
 
-Tenant trong URL/body chỉ là **đích mà caller yêu cầu**. Server phải đối chiếu `resource.tenantId` từ DB, `membership.tenantId` từ PIP và tenant đang được xử lý. Không coi client đã gửi cùng một chuỗi `tenantId` ở hai vị trí là bằng chứng hợp lệ.
+The tenant in the URL/body is only the **target the caller is requesting**. The server must cross-check `resource.tenantId` from the DB, `membership.tenantId` from the PIP, and the tenant being processed. Never treat the client sending the same `tenantId` string in two places as valid proof.
 
-## 6. Kết hợp subject attributes với action, resource và environment
+## 6. Combining subject attributes with action, resource, and environment
 
-Một policy ABAC không chỉ kiểm tra “Lan ở phòng Finance”. Ví dụ quy định khi xem/xuất tài liệu:
+An ABAC policy does not merely check "Lan is in Finance." Example rules when viewing/exporting a document:
 
-1. Actor đã xác thực, tài khoản còn hoạt động.
-2. Actor có membership tại đúng tenant tài liệu.
-3. Active role của actor cho phép action `document:read` hoặc `document:export`.
-4. `membership.departmentId` phải trùng `document.departmentId`.
-5. `subject.clearance` đủ cao so với `document.classification`.
-6. Actor là owner, có ACL chia sẻ, hoặc tài liệu được đánh dấu `visibility=department`.
-7. Tài liệu còn `active` và các thuộc tính quyền bắt buộc lấy được từ nguồn tin cậy.
-8. Với `document:export` hoặc tài liệu `confidential`, policy ví dụ yêu cầu MFA được xác minh trong **5 phút gần nhất**.
+1. The actor is authenticated and the account is active.
+2. The actor has membership in the exact tenant of the document.
+3. The actor's active role permits the `document:read` or `document:export` action.
+4. `membership.departmentId` must match `document.departmentId`.
+5. `subject.clearance` is high enough relative to `document.classification`.
+6. The actor is the owner, has a share ACL, or the document is marked `visibility=department`.
+7. The document is still `active` and mandatory authorization attributes are obtained from trusted sources.
+8. For `document:export` or `confidential` documents, the example policy requires MFA verified within the **last 5 minutes**.
 
-**Đây là chính sách minh họa**, không phải quy định phổ quát rằng mọi tổ chức đều cần kiểm tra cùng phòng ban hay MFA cho tất cả tài liệu confidential.
+**This is an illustrative policy**, not a universal rule that every organization must check same-department or MFA for all confidential documents.
 
-| Thành phần ABAC | Ví dụ | Vai trò |
+| ABAC component | Example | Role |
 | --- | --- | --- |
-| **Subject** | Lan active, clearance confidential, membership editor tại North, department finance | Khả năng và tình trạng của actor |
-| **Action** | `document:read` hoặc `document:export` | Hành động nghiệp vụ mà server thực sự xử lý |
-| **Resource** | D42 thuộc North, department finance, classification confidential, owner Lan, active | Đối tượng được yêu cầu |
-| **Environment/context** | MFA được xác minh 2 phút trước, thời gian server | Điều kiện bổ sung |
+| **Subject** | Lan active, clearance confidential, editor membership at North, department finance | Capabilities and status of the actor |
+| **Action** | `document:read` or `document:export` | Business operation actually processed by the server |
+| **Resource** | D42 in North, department finance, classification confidential, owner Lan, active | Target object requested |
+| **Environment/context** | MFA verified 2 minutes ago, server time | Additional conditions |
 
-Các điều kiện thường được kết hợp bằng logic **AND**:
+Conditions are typically combined with **AND** logic:
 
 ```text
-PERMIT nếu:
+PERMIT if:
   authenticated(subject)
   AND subject.accountEnabled
   AND membership.activeFor(subject, tenant)
@@ -196,62 +196,62 @@ PERMIT nếu:
       >= classificationRank(resource.classification)
   AND (owner OR objectACL OR resource.visibility == department)
   AND resource.status == active
-  AND (nếu policy yêu cầu MFA thì recentVerifiedMFA)
+  AND (if policy requires MFA then recentVerifiedMFA)
 
-Mọi trường hợp còn lại: KHÔNG cấp PERMIT.
+All other cases: DO NOT grant PERMIT.
 ```
 
-**Không có một điều kiện duy nhất nào bảo đảm đủ quyền.** Role editor không được vượt clearance; clearance confidential không được vượt tenant; thuộc cùng phòng ban không được vượt ACL của tài liệu private; MFA hợp lệ không thay thế quyền nghiệp vụ.
+**No single condition guarantees sufficient permission.** The editor role cannot bypass clearance; confidential clearance cannot bypass tenant; belonging to the same department cannot bypass a private document's ACL; valid MFA does not replace business permissions.
 
-### Ma trận ví dụ
+### Example matrix
 
-Giả sử D42 ở North/Finance, phân loại `confidential`, do Lan sở hữu, đang `active`.
+Assume D42 is in North/Finance, classified `confidential`, owned by Lan, and `active`.
 
-| Actor và tình huống | Action | Kỳ vọng |
+| Actor and scenario | Action | Expected |
 | --- | --- | --- |
-| Lan active, editor North, Finance, clearance confidential, MFA mới | `document:export` | `PERMIT` |
-| Lan cùng dữ kiện nhưng MFA cách đây 2 giờ | `document:export` | `DENY` |
-| Minh viewer North, Finance, clearance internal, có ACL | `document:read` D42 | `DENY` do clearance |
-| Hòa editor South, Finance, clearance confidential | `document:read` D42 | `DENY` do tenant |
-| Bình viewer North, Sales, clearance confidential, được share D42 | `document:read` D42 | `DENY` do chính sách phòng ban |
-| Mai viewer North, Finance, clearance confidential nhưng D42 private và không có ACL | `document:read` D42 | `DENY` |
+| Lan active, editor North, Finance, confidential clearance, fresh MFA | `document:export` | `PERMIT` |
+| Lan with same facts but MFA was 2 hours ago | `document:export` | `DENY` |
+| Minh viewer North, Finance, internal clearance, has ACL | `document:read` D42 | `DENY` due to clearance |
+| Hoa editor South, Finance, confidential clearance | `document:read` D42 | `DENY` due to tenant |
+| Binh viewer North, Sales, confidential clearance, shared D42 | `document:read` D42 | `DENY` due to department policy |
+| Mai viewer North, Finance, confidential clearance, but D42 is private with no ACL | `document:read` D42 | `DENY` |
 
-Nếu nghiệp vụ muốn người được share khác phòng ban vẫn đọc được, cần **thay chính sách minh bạch** (ví dụ thêm ngoại lệ có phê duyệt), không âm thầm xóa điều kiện phòng ban khi triển khai.
+If the business wants cross-department share recipients to be able to read, the **policy must be changed transparently** (e.g., adding an approved exception), rather than silently deleting the department condition during implementation.
 
-## 7. ABAC không đồng nghĩa RBAC; role cũng có thể là subject attribute
+## 7. ABAC is not synonymous with RBAC; roles can also be subject attributes
 
-**RBAC** thường cấp permission thông qua các role như editor/viewer. **ABAC** sử dụng biểu thức từ nhiều thuộc tính, ví dụ department, classification, tenant, status và thời gian. Hai mô hình có thể **kết hợp**, không cần thay thế nhau.
+**RBAC** typically grants permissions via roles like editor/viewer. **ABAC** uses expressions across many attributes, such as department, classification, tenant, status, and time. The two models can be **combined**, without one needing to replace the other.
 
-| Điều kiện | RBAC thuần | Kết hợp ABAC |
+| Condition | Pure RBAC | Combined with ABAC |
 | --- | --- | --- |
-| `editor` có `document:export`? | Có theo permission mapping | Có thể, **nếu** tenant, clearance, ACL, trạng thái và MFA hợp lệ |
-| `viewer` có `document:read`? | Có theo role | Chỉ trên những đối tượng đúng phạm vi và phân loại |
-| Actor làm việc ở Finance | Không nhất thiết được xét | `subject.departmentId == resource.departmentId` |
-| Actor clearance internal | Không có sẵn trong role cơ bản | Không đọc resource phân loại confidential |
-| Role North dùng ở South | Dễ lỗi nếu role toàn cục | Buộc so membership tenant và tenant resource |
+| `editor` has `document:export`? | Yes per permission mapping | Possible, **if** tenant, clearance, ACL, state, and MFA are valid |
+| `viewer` has `document:read`? | Yes per role | Only on objects matching scope and classification |
+| Actor works in Finance | Not necessarily considered | `subject.departmentId == resource.departmentId` |
+| Actor has internal clearance | Not built into basic roles | Cannot read confidential-classified resources |
+| North role used in South | Bug-prone if roles are global | Forces matching tenant membership and resource tenant |
 
-Một số engine ABAC biểu diễn `roles` như một tập subject attributes, nhưng việc **được gán role** và việc **kích hoạt role** (nếu hệ thống có role activation) vẫn phải được phân biệt. Không truyền tất cả assigned roles vào PDP như thể chúng đều đang active khi policy yêu cầu role activation.
+Some ABAC engines represent `roles` as a set of subject attributes, but **being assigned a role** and **activating a role** (if the system has role activation) must still be distinguished. Do not pass all assigned roles to the PDP as if they were all active when the policy requires role activation.
 
-Thêm thuộc tính cũng làm tăng độ phức tạp: cần quản trị nguồn dữ liệu, cách kết hợp điều kiện, loại dữ liệu, fallback và kiểm thử. **Càng nhiều attribute không có nguồn tin cậy, nguy cơ quyết định sai càng cao.**
+Adding attributes also increases complexity: you must govern data sources, condition combinations, data types, fallbacks, and testing. **The more attributes without trusted sources, the higher the risk of erroneous decisions.**
 
-## 8. Thiết kế schema và vòng đời subject attributes
+## 8. Designing subject attribute schemas and lifecycles
 
-Một bảng kiểm thiết kế cho từng thuộc tính:
+A design checklist for each attribute:
 
-| Câu hỏi | Ví dụ câu trả lời tốt |
+| Question | Example good answer |
 | --- | --- |
-| **Tên và kiểu?** | `clearance: "public" \| "internal" \| "confidential"` |
-| **Được quản lý ở đâu?** | Kho clearance do nhóm an ninh dữ liệu phê duyệt |
-| **Gắn với ai?** | `subjectId` ổn định từ IdP, không theo tên hiển thị |
-| **Phạm vi?** | `roleAtTenant` ràng buộc subject và tenant |
-| **Có thời hạn?** | Grant expiresAt hoặc membershipVersion có hiệu lực |
-| **Độ mới?** | Max age theo rủi ro; quyền nhạy cảm cần tra cứu mới hơn |
-| **Ai có quyền thay?** | Workflow quản lý riêng có audit và phê duyệt |
-| **Thiếu/sai/mâu thuẫn thì sao?** | Không cấp quyền; lỗi đánh giá hoặc deny rõ lý do |
-| **Có cần tối thiểu dữ liệu?** | PDP chỉ nhận trường thực sự cần cho action/resource |
-| **Kiểm thử ra sao?** | Các tổ hợp role, tenant, clearance, ACL và revoke |
+| **Name and type?** | `clearance: "public" \| "internal" \| "confidential"` |
+| **Where is it managed?** | Clearance store approved by data security team |
+| **Who is it bound to?** | Stable `subjectId` from IdP, not display name |
+| **Scope?** | `roleAtTenant` binds subject and tenant |
+| **Expiration?** | Grant `expiresAt` or effective `membershipVersion` |
+| **Freshness?** | Max age by risk; sensitive permissions require fresher lookups |
+| **Who can change it?** | Separate management workflow with audit and approval |
+| **What if missing/invalid/conflicting?** | Do not grant permission; evaluation error or deny with clear reason |
+| **Data minimization needed?** | PDP receives only fields actually needed for the action/resource |
+| **How is it tested?** | Combinations of role, tenant, clearance, ACL, and revocation |
 
-Ví dụ, chuỗi `"Confidential"` khác `"confidential"`. Nếu code tự đoán giá trị hoặc so sánh thứ tự chuỗi để xác định clearance, nó có thể cấp quyền sai. Hãy dùng enum/allowlist và một **bảng thứ bậc rõ ràng**.
+For example, the string `"Confidential"` differs from `"confidential"`. If code guesses values or compares strings lexicographically to determine clearance, it can grant permissions erroneously. Use an enum/allowlist and an **explicit precedence table**.
 
 ```ts
 type Classification = "public" | "internal" | "confidential";
@@ -262,8 +262,8 @@ const clearanceRank: Record<Classification, number> = {
   confidential: 2,
 };
 
-// Đầu vào là các giá trị đã được runtime validation và PIP xác minh;
-// bản thân annotation TypeScript không thay cho bước kiểm chứng đó.
+// Inputs are values already verified by runtime validation and the PIP;
+// TypeScript annotations alone do not replace that verification step.
 function hasSufficientClearance(
   subjectClearance: Classification,
   documentClassification: Classification
@@ -273,19 +273,19 @@ function hasSufficientClearance(
 }
 ```
 
-Đoạn trên là biểu thức minh họa dùng biến đã được xác minh ở phạm vi chứa nó. Trong hệ thống thật, sự so sánh cấp độ không phải lúc nào cũng là thứ tự tuyến tính: một số nhãn dữ liệu đòi **category/compartment**, consent hoặc quyền dự án riêng; role “confidential” không tự mở tất cả dữ liệu confidential.
+The snippet above is an illustrative expression using variables already verified in its enclosing scope. In real systems, tier comparisons are not always a linear order: some data labels require **categories/compartments**, consent, or separate project permissions; a "confidential" role does not automatically unlock all confidential data.
 
-## 9. Xây dựng facts tin cậy và đánh giá quyền
+## 9. Building trusted facts and evaluating permissions
 
-Trước khi PDP so sánh các thuộc tính, PEP và PIP cần bảo đảm:
+Before the PDP compares attributes, the PEP and PIP must ensure:
 
-1. **Principal đã xác thực:** Session/token thực sự gắn với actor; xác minh issuer, audience và thời hạn khi dùng token.
-2. **Action từ server:** `document:export` được ánh xạ bởi handler, không dùng giá trị `action=document:read` do client tự gửi.
-3. **Resource từ DB:** Tài liệu thật đúng `id + tenantId`, cùng classification, department, owner, ACL và status chính xác.
-4. **Subject attributes từ PIP:** Account, clearance, membership, department được tra cứu bằng `subjectId` đã xác thực, không bằng ID do client tự khai.
-5. **Độ mới và tính toàn vẹn:** Không dùng membership hoặc clearance đã bị revoke/expiry theo yêu cầu nhất quán; xử lý mâu thuẫn/thiếu dữ liệu an toàn.
-6. **Context từ server/IdP:** Đồng hồ server, thời điểm MFA đã xác minh và các điều kiện environment khác có nguồn tin cậy.
-7. **PEP cưỡng chế:** Chỉ quyết định cuối `PERMIT` mới được tiếp tục đọc/ghi, áp dụng obligation và bảo vệ bất biến khi thực thi.
+1. **Authenticated principal:** Session/token is genuinely bound to the actor; verify issuer, audience, and expiration when using tokens.
+2. **Server-determined action:** `document:export` is mapped by the handler, never using a client-supplied `action=document:read` value.
+3. **Resource from DB:** Actual document matching `id + tenantId`, along with accurate classification, department, owner, ACL, and status.
+4. **Subject attributes from PIP:** Account, clearance, membership, and department are looked up by the authenticated `subjectId`, not by a client-declared ID.
+5. **Freshness and integrity:** Do not use memberships or clearances that have been revoked/expired under consistency requirements; handle conflicts/missing data safely.
+6. **Context from server/IdP:** Server clock, verified MFA timestamp, and other environment conditions have trusted sources.
+7. **PEP enforcement:** Only a final `PERMIT` decision may proceed to read/write, apply obligations, and protect invariants at execution time.
 
 ```mermaid
 sequenceDiagram
@@ -296,29 +296,29 @@ sequenceDiagram
     participant DB as Document DB
     participant PDP as Policy Decision
     U->>PEP: POST /tenants/North/documents/D42/export
-    PEP->>ID: Xác minh token/phiên và MFA
+    PEP->>ID: Verify token/session and MFA
     ID-->>PEP: Verified principal user:lan
-    PEP->>PIP: Load subject + membership tại North
+    PEP->>PIP: Load subject + membership at North
     PIP-->>PEP: enabled, clearance, department, role
-    PEP->>DB: Load D42 trong tenant North
-    DB-->>PEP: Resource facts đã được xác minh
+    PEP->>DB: Load D42 in tenant North
+    DB-->>PEP: Verified resource facts
     PEP->>PDP: subject, action, resource, context
     PDP-->>PEP: PERMIT/DENY + reason, policyVersion
-    alt Quyết định cuối PERMIT
-        PEP->>DB: Tạo export có kiểm tra scope/phiên bản
-        PEP-->>U: Kết quả hợp lệ
-    else Không có PERMIT
-        PEP-->>U: Từ chối, không xuất dữ liệu
+    alt Final decision PERMIT
+        PEP->>DB: Create export with scope/version checks
+        PEP-->>U: Valid result
+    else Not PERMIT
+        PEP-->>U: Reject, do not export data
     end
 ```
 
-**Điểm quan trọng:** Attribute là **dữ liệu đầu vào** của policy; PDP không thể cứu một hệ thống nếu PEP truyền thuộc tính giả. Ngược lại, PDP trả `DENY` đúng mà đường export khác không gọi PEP vẫn có thể gây rò rỉ. Cần cả **nguồn dữ kiện đúng** lẫn **điểm cưỡng chế trên mọi đường truy cập**.
+**Key point:** Attributes are **policy inputs**; the PDP cannot save a system if the PEP passes spoofed attributes. Conversely, a PDP returning `DENY` properly while another export path skips the PEP can still cause leaks. Both **accurate fact sources** and **enforcement points on every access path** are required.
 
-## 10. Ví dụ TypeScript: PDP dùng subject attributes
+## 10. TypeScript example: PDP using subject attributes
 
-Chính sách ví dụ sau xét `document:read` và `document:export`. Subject có `clearance`; membership chứa department và role theo tenant. Resource có phân loại, department, owner/ACL, trạng thái. Với export hoặc tài liệu confidential, policy yêu cầu MFA trong 5 phút.
+The following example policy evaluates `document:read` and `document:export`. Subject has `clearance`; membership contains department and role per tenant. Resource has classification, department, owner/ACL, status. For export or confidential documents, the policy requires MFA within 5 minutes.
 
-### 10.1. Hợp đồng dữ liệu
+### 10.1. Data contract
 
 ```ts
 type Classification = "public" | "internal" | "confidential";
@@ -327,11 +327,11 @@ type DocumentAction = "document:read" | "document:export";
 type Effect = "PERMIT" | "DENY";
 
 type SubjectAttributes = {
-  id: string;                   // Chủ thể đã xác thực.
+  id: string;                   // Authenticated subject.
   kind: "user";
   accountEnabled: boolean;
-  clearance: Classification;   // Nguồn quản lý clearance.
-  fetchedAtMs: number;         // Thời điểm PIP lấy dữ kiện đáng tin.
+  clearance: Classification;   // Managed clearance source.
+  fetchedAtMs: number;         // Time PIP fetched trusted facts.
 };
 
 type TenantMembership = {
@@ -339,7 +339,7 @@ type TenantMembership = {
   tenantId: string;
   active: boolean;
   role: TenantRole;
-  departmentId: string;        // Thuộc tính chủ thể tại tenant.
+  departmentId: string;        // Subject attribute at tenant.
   fetchedAtMs: number;
 };
 
@@ -358,8 +358,8 @@ type DocumentResource = {
 type VerifiedContext = {
   verifiedPrincipalId: string;
   activeTenantId: string;
-  nowMs: number;               // Đồng hồ server.
-  verifiedMfaAtMs: number | null; // Từ IdP/session đáng tin.
+  nowMs: number;               // Server clock.
+  verifiedMfaAtMs: number | null; // From trusted IdP/session.
 };
 
 type Facts = {
@@ -404,7 +404,7 @@ function result(effect: Effect, reason: string): Decision {
 }
 ```
 
-### 10.2. Chính sách đọc/xuất tài liệu
+### 10.2. Document read/export policy
 
 ```ts
 function evaluateDocumentAccess(facts: Facts): Decision {
@@ -473,7 +473,7 @@ function evaluateDocumentAccess(facts: Facts): Decision {
   if (!hasObjectAccess) {
     return result("DENY", "NO_OBJECT_ACCESS");
   }
-  // Viewer được read theo policy minh họa; export cần role editor.
+  // Viewer may read per illustrative policy; export requires editor role.
   if (action === "document:export" &&
       membership.role !== "editor") {
     return result("DENY", "EXPORT_REQUIRES_EDITOR");
@@ -496,18 +496,18 @@ function evaluateDocumentAccess(facts: Facts): Decision {
 }
 ```
 
-**Cách đọc code:** `subject.clearance` và `membership.departmentId` là **subject attributes**; `resource.classification` và `resource.departmentId` là **resource attributes**. Role `viewer/editor` thể hiện phần RBAC; so sánh clearance/department là ABAC; owner/`sharedWith` là quyền cấp đối tượng; `tenantId` và MFA là các điều kiện phạm vi/ngữ cảnh.
+**How to read the code:** `subject.clearance` and `membership.departmentId` are **subject attributes**; `resource.classification` and `resource.departmentId` are **resource attributes**. The `viewer/editor` role represents the RBAC part; comparing clearance/department is ABAC; owner/`sharedWith` is object-level permission; `tenantId` and MFA are scope/context conditions.
 
-Đây là **PDP thuần**. Nó nhận facts nội bộ để tính kết quả, **không tự xác thực JWT, không đọc database, không thực hiện export**. TypeScript union không tự kiểm tra JSON runtime: ví dụ vẫn cần **schema validation hoàn chỉnh ở PEP/PIP**. Các timestamp freshness chỉ có ý nghĩa nếu do hệ thống đáng tin gán; client tự gửi `fetchedAtMs=Date.now()` không làm dữ liệu trở nên đáng tin.
+This is a **pure PDP**. It receives internal facts to compute an outcome; **it does not authenticate JWTs, read the database, or perform exports itself**. TypeScript unions do not automatically validate runtime JSON: **complete schema validation at the PEP/PIP** is still required. Freshness timestamps are only meaningful if assigned by a trusted system; a client sending `fetchedAtMs=Date.now()` does not make data trustworthy.
 
-Để đơn giản, code trả `DENY` khi facts không hợp lệ. Engine policy đầy đủ có thể phân biệt `INDETERMINATE` khi PIP lỗi và `NOT_APPLICABLE` khi rule ngoài phạm vi; **PEP vẫn không được thực thi nếu không có quyết định cuối `PERMIT`**.
+For simplicity, the code returns `DENY` when facts are invalid. A full policy engine may distinguish `INDETERMINATE` when the PIP fails and `NOT_APPLICABLE` when rules are out of scope; **the PEP must still not execute without a final `PERMIT` decision**.
 
-## 11. PEP: nạp subject attributes từ nguồn tin cậy
+## 11. PEP: loading subject attributes from trusted sources
 
-Endpoint minh họa sau buộc action `document:export` tại server và truy vấn dữ liệu theo tenant thật. **Không** nhận role, department, clearance hoặc ACL từ body.
+The illustrative endpoint below enforces the `document:export` action on the server and queries data by the real tenant. **Never** accept role, department, clearance, or ACL from the body.
 
 ```ts
-// PSEUDOCODE: helper và database là giao diện minh họa.
+// PSEUDOCODE: helpers and database are illustrative interfaces.
 async function exportDocumentHandler(request) {
   const identity = await verifyUserSession(request);
   if (!identity) return http(401);
@@ -516,7 +516,7 @@ async function exportDocumentHandler(request) {
   if (!path.ok) return http(422);
   const { tenantId, documentId } = path.value;
 
-  // Những trường này phải do server/PIP tạo sau xác minh actor.
+  // These fields must be produced by server/PIP after verifying actor.
   let subject: SubjectAttributes | null;
   let membership: TenantMembership | null;
   let resource: DocumentResource | null;
@@ -528,14 +528,14 @@ async function exportDocumentHandler(request) {
     });
   } catch (error) {
     auditAttributeLoadFailure({ actorId: identity.subjectId, tenantId });
-    return http(503); // PIP lỗi: không cho export.
+    return http(503); // PIP error: disallow export.
   }
   if (!resource) return http(404);
 
   const facts: Facts = {
     subject,
     membership,
-    action: "document:export", // Không cho client tự chọn read.
+    action: "document:export", // Do not let client pick read.
     resource,
     context: {
       verifiedPrincipalId: identity.subjectId,
@@ -550,7 +550,7 @@ async function exportDocumentHandler(request) {
     decision = evaluateDocumentAccess(facts);
   } catch (error) {
     auditPolicyFailure({ actorId: identity.subjectId, documentId });
-    return http(503); // Không có PERMIT hợp lệ.
+    return http(503); // No valid PERMIT.
   }
 
   auditAuthorizationDecision({
@@ -561,8 +561,8 @@ async function exportDocumentHandler(request) {
   });
   if (decision.effect !== "PERMIT") return http(403);
 
-  // Hàm thực thi phải bảo vệ lại tenant, clearance/permission,
-  // ACL và version theo hợp đồng thu hồi tại điểm đọc/xuất.
+  // Execution function must re-guard tenant, clearance/permission,
+  // ACL, and version per revocation contract at read/export time.
   return exportWithRevalidatedGuards({
     actorId: identity.subjectId,
     tenantId,
@@ -572,134 +572,134 @@ async function exportDocumentHandler(request) {
 }
 ```
 
-**Đây là pseudocode, không phải endpoint chạy độc lập.** `verifyUserSession` phải xác minh session/issuer/audience phù hợp; PIP phải truy vấn **theo principal ID đã xác thực**, không theo `subjectId` client khai. `loadTenantMembership` phải trả grant ở **đúng tenant**. `exportWithRevalidatedGuards` cần xử lý TOCTOU khi account bị khóa, clearance/membership bị thay đổi hoặc tài liệu đổi classification/owner trước khi export.
+**This is pseudocode, not a standalone runnable endpoint.** `verifyUserSession` must verify session/issuer/audience properly; the PIP must query **by the authenticated principal ID**, not by a client-declared `subjectId`. `loadTenantMembership` must return grants in the **exact tenant**. `exportWithRevalidatedGuards` must handle TOCTOU when the account is locked, clearance/membership changes, or the document changes classification/owner before export.
 
-Với export lớn hoặc job chạy nền, phải thiết kế rõ **thời điểm quyền có hiệu lực**: tại lúc yêu cầu, lúc worker bắt đầu đọc, và/hoặc trong suốt quá trình đọc tùy rủi ro. Không được để `service:export-worker` dùng đặc quyền rộng để xuất tài liệu ngoài phạm vi actor đã được ủy quyền.
+For large exports or background jobs, you must clearly design **when permissions are valid**: at request time, when the worker starts reading, and/or throughout reading depending on risk. Never allow `service:export-worker` to use broad privileges to export documents outside the actor's authorized scope.
 
-## 12. Vấn đề độ mới, cache và thu hồi thuộc tính
+## 12. Freshness, caching, and attribute revocation
 
-Subject attributes **không bất biến**. Chúng có thể thay đổi ngay giữa hai request, hoặc trong một request dài.
+Subject attributes are **not immutable**. They can change right between two requests, or during a long request.
 
-| Thay đổi | Nguy cơ | Biện pháp |
+| Change | Risk | Mitigation |
 | --- | --- | --- |
-| Tài khoản Lan bị khóa | Dùng token còn hạn để truy cập | Kiểm tra account status với độ mới phù hợp |
-| Lan chuyển từ Finance sang Sales | Cache department cũ vẫn khớp tài liệu Finance | Invalidate/reload attributes và đánh giá lại |
-| Clearance giảm từ confidential xuống internal | Tiếp tục đọc tài liệu confidential | Thu hồi quyền/cache; policy xét version hoặc nguồn cập nhật |
-| Role editor ở North bị thu hồi | Permission từ JWT/role cache cũ vẫn dùng được | Kiểm tra membership version/epoch hoặc TTL phù hợp |
-| Tenant membership bị xóa | Vẫn truy cập dữ liệu tenant cũ | Xác minh đúng tenant lúc dùng quyền |
-| Document đổi phân loại hoặc owner | Quyết định `PERMIT` từ bản ghi cũ | Conditional query, version/revalidation ở điểm thực thi |
-| Policy thay đổi | Cache quyết định áp policy cũ | Đưa policy version vào cơ chế quản lý cache và hiệu lực |
+| Lan's account is locked | Unexpired token used to access | Check account status with appropriate freshness |
+| Lan transfers from Finance to Sales | Old department cache still matches Finance docs | Invalidate/reload attributes and re-evaluate |
+| Clearance downgraded from confidential to internal | Continues reading confidential documents | Revoke permissions/cache; policy checks version or updated source |
+| Editor role at North is revoked | Permissions from old JWT/role cache still work | Check membership version/epoch or appropriate TTL |
+| Tenant membership is deleted | Still accesses old tenant's data | Verify exact tenant when exercising permission |
+| Document changes classification or owner | `PERMIT` decision from old record | Conditional query, version/revalidation at execution point |
+| Policy changes | Decision cache applies old policy | Include policy version in cache and validity management |
 
-Ví dụ `ATTRIBUTE_MAX_AGE_MS=60_000` trong code là **giả định minh họa**, không phải bảo đảm thu hồi tức thời. Nếu nghiệp vụ cần chặn ngay sau khi clearance giảm, phải có giao thức revoke/invalidation mạnh hơn, hoặc tái xác minh ở nguồn quyền có thẩm quyền tại lúc truy cập. Không có một TTL cố định phù hợp cho mọi dữ liệu và mức độ rủi ro.
+The `ATTRIBUTE_MAX_AGE_MS=60_000` example in code is an **illustrative assumption**, not a guarantee of immediate revocation. If the business requires blocking immediately upon clearance downgrade, there must be a stronger revocation/invalidation protocol, or re-verification at the authoritative permission source at access time. There is no single fixed TTL suitable for all data and risk levels.
 
-**Cache key phải bao gồm các chiều quyết định:** subject, tenant, action, resource, policy/grant version và thuộc tính phụ thuộc. Cache `PERMIT` chỉ theo `userId` có thể mở quyền sai khi actor chuyển tenant, đổi action hoặc tài nguyên.
+**Cache keys must include decision dimensions:** subject, tenant, action, resource, policy/grant version, and dependent attributes. Caching `PERMIT` only by `userId` can erroneously open permissions when the actor switches tenants, actions, or resources.
 
-## 13. Các lỗ hổng liên quan subject attributes
+## 13. Vulnerabilities related to subject attributes
 
-| Sai lầm | Hậu quả | Cách ngăn chặn |
+| Mistake | Consequence | Prevention |
 | --- | --- | --- |
-| API tin `{"clearance":"confidential"}` trong body | Client tự nâng cấp truy cập | Nạp clearance từ PIP đáng tin |
-| Tin `X-Department: finance` không xác minh | Vượt điều kiện cùng phòng ban | Chỉ dùng attribute qua nguồn server quản trị |
-| Dùng role global tại mọi tenant | Leo thang quyền xuyên tenant | Membership và active role gắn tenant |
-| Token ký đúng nhưng quyền đã revoke | Truy cập sau thu hồi | TTL/epoch/introspection/revalidation đúng hợp đồng |
-| Thiếu subject attribute mà dùng giá trị mặc định cao | `clearance=confidential` khi PIP lỗi | Deny/fail closed; không suy giá trị thuận lợi |
-| So sánh `clearance` bằng chuỗi/kiểu động | Quyết định cấp độ sai | Schema enum, bảng thứ bậc và kiểm thử |
-| Dùng tên hiển thị làm `subjectId` | Nhầm người, chiếm quyền do trùng/đổi tên | ID ổn định từ identity system |
-| Chỉ kiểm tra department, không kiểm tra ACL | Truy cập tài liệu private cùng phòng ban | Kết hợp điều kiện cấp đối tượng |
-| Chỉ kiểm tra owner, không kiểm tra classification | Xem dữ liệu vượt clearance | Áp mọi điều kiện bắt buộc |
-| Kiểm tra tài liệu D42 nhưng đọc D43 | BOLA/IDOR dù PDP đúng | Gắn resource ID từ policy đến thao tác thật |
-| Gộp subject và service identity khi làm thay user | Confused deputy, export vượt quyền actor | Tách actor, executor, delegation scope |
-| Chỉ chặn trong UI, không có PEP server | API vẫn bị gọi trực tiếp | Enforcement ở mọi đường REST/gRPC/worker |
-| Ghi logs đầy đủ claim/HR profile | Lộ thông tin nhân sự, ACL | Chỉ log dữ kiện cần thiết, giới hạn truy cập |
+| API trusts `{"clearance":"confidential"}` in body | Client self-escalates access | Load clearance from trusted PIP |
+| Trusts unverified `X-Department: finance` | Bypasses same-department condition | Only use attributes from server-managed sources |
+| Uses global role across all tenants | Cross-tenant privilege escalation | Membership and active role scoped to tenant |
+| Validly signed token with revoked permissions | Post-revocation access | TTL/epoch/introspection/revalidation per contract |
+| Missing subject attribute defaults high | `clearance=confidential` when PIP fails | Deny/fail closed; never infer favorable values |
+| Comparing `clearance` via string/dynamic types | Erroneous tier decisions | Enum schema, precedence table, and testing |
+| Using display name as `subjectId` | Person confusion, takeover via duplicate/rename | Stable ID from identity system |
+| Checking only department, not ACL | Accesses private documents in same department | Combine object-level conditions |
+| Checking only owner, not classification | Views data above clearance | Apply all mandatory conditions |
+| Checking document D42 but reading D43 | BOLA/IDOR despite correct PDP | Bind resource ID from policy to actual operation |
+| Conflating subject and service identity when acting for user | Confused deputy, export beyond actor's rights | Separate actor, executor, delegation scope |
+| Blocking only in UI, no server PEP | API can still be called directly | Enforcement on all REST/gRPC/worker paths |
+| Logging full claims/HR profile | Leaks HR info, ACLs | Log only needed facts, restrict access |
 
-**Điểm cốt lõi:** ABAC thất bại không chỉ vì điều kiện logic sai mà còn vì **thuộc tính đầu vào sai nguồn hoặc sai phạm vi**. Một rule so sánh department đúng toán học vẫn nguy hiểm nếu department được lấy từ request body.
+**Core point:** ABAC fails not only because of wrong conditional logic, but also because **input attributes come from the wrong source or wrong scope**. A mathematically sound department comparison rule is still dangerous if the department comes from the request body.
 
-## 14. Audit, quyền riêng tư và vận hành policy
+## 14. Auditing, privacy, and policy operations
 
-Khi PDP ra quyết định, log nên giúp trả lời được ai yêu cầu, hành động gì, tài nguyên nào và phiên bản chính sách nào, **không cần sao chép toàn bộ hồ sơ cá nhân**.
+When the PDP makes a decision, logs should help answer who requested, what action, which resource, and which policy version, **without copying the entire personal profile**.
 
-| Trường audit | Ví dụ | Mục đích |
+| Audit field | Example | Purpose |
 | --- | --- | --- |
-| `timestamp`, `requestId` | ID tương quan | Liên kết PEP, PDP, PIP và thao tác thực |
-| `subjectId`, `principalType` | `user:lan`, `user` | Định danh đã xác thực |
-| `tenantId`, `action`, `resourceId` | `North`, `document:export`, `D42` | Phạm vi được kiểm tra |
-| `decision`, `reason` | `DENY`, `INSUFFICIENT_CLEARANCE` | Giải thích quyết định |
-| `policyVersion`, `attributeSnapshotVersion` | `v1`, version có thẩm quyền nếu có | Truy nguyên thay đổi policy/facts |
-| `attributeProvenance`/`freshnessOutcome` | `membership-store`, `fresh` | Xác định lỗi nguồn hay lỗi policy |
-| `executionOutcome` | `blocked`, `committed`, `failed` | Tách quyết định với kết quả thực thi |
+| `timestamp`, `requestId` | Correlation ID | Link PEP, PDP, PIP, and actual operation |
+| `subjectId`, `principalType` | `user:lan`, `user` | Authenticated identifier |
+| `tenantId`, `action`, `resourceId` | `North`, `document:export`, `D42` | Scope evaluated |
+| `decision`, `reason` | `DENY`, `INSUFFICIENT_CLEARANCE` | Explain decision |
+| `policyVersion`, `attributeSnapshotVersion` | `v1`, authoritative version if any | Trace policy/fact changes |
+| `attributeProvenance`/`freshnessOutcome` | `membership-store`, `fresh` | Distinguish source errors from policy errors |
+| `executionOutcome` | `blocked`, `committed`, `failed` | Separate decision from execution outcome |
 
-Không log secret, raw access token, cookie, thông tin sức khỏe/nhân sự không cần thiết hoặc toàn bộ danh sách group. Nếu hệ thống dùng clearance/department mang tính nhạy cảm, mã lý do nội bộ cần được bảo vệ; phản hồi public có thể dùng thông báo `403` chung để không tiết lộ tổ chức/ACL.
+Do not log secrets, raw access tokens, cookies, unnecessary health/HR data, or full group lists. If the system uses sensitive clearances/departments, internal reason codes must be protected; public responses can return a generic `403` message so organizational structure/ACLs are not exposed.
 
-**Quản trị lifecycle:** Mỗi attribute nên có người chịu trách nhiệm, quy trình cập nhật/phê duyệt, định nghĩa nguồn sự thật, phiên bản schema, TTL hoặc yêu cầu cập nhật, chính sách xóa và quyền truy cập. Một policy mới cần được kiểm thử với dữ liệu thiếu, lỗi PIP, thay đổi department và điều kiện tenant trước khi triển khai. PAP nên quản lý thay đổi policy, còn hệ thống danh tính/HR/membership quản lý thuộc tính theo quy trình phù hợp.
+**Lifecycle governance:** Each attribute should have an owner, update/approval workflow, defined source of truth, schema version, TTL or freshness requirement, deletion policy, and access control. A new policy must be tested with missing data, PIP errors, department changes, and tenant conditions before rollout. The PAP should manage policy changes, while identity/HR/membership systems manage attributes under appropriate workflows.
 
-## 15. Ma trận kiểm thử subject attributes
+## 15. Subject attributes test matrix
 
-Fixture: Lan có danh tính đã xác thực, `accountEnabled=true`, `clearance=confidential`. Membership tại **North** là `editor`, department `finance` và active. Tài liệu D42 thuộc North, department finance, phân loại confidential, do Lan sở hữu, `private`, `active`, version 7. PIP cung cấp subject/membership snapshot mới (10 giây trước). MFA đã xác minh 2 phút trước; server time hợp lệ. Policy là mẫu ở mục 6.
+Fixture: Lan has an authenticated identity, `accountEnabled=true`, `clearance=confidential`. Membership at **North** is `editor`, department `finance`, and active. Document D42 belongs to North, department finance, classification confidential, owned by Lan, `private`, `active`, version 7. The PIP provides a fresh subject/membership snapshot (10 seconds ago). MFA was verified 2 minutes ago; server time is valid. Policy is the sample in section 6.
 
-| Ca | Tình huống | PDP mong đợi | PEP/hệ thống mong đợi |
+| Case | Scenario | Expected PDP | Expected PEP/system |
 | --- | --- | --- | --- |
-| 1 | Lan export D42 với đầy đủ facts | `PERMIT` | Có thể xuất nếu guard đọc/ghi còn hợp lệ |
-| 2 | Lan đọc D42 với đầy đủ facts | `PERMIT` | Chỉ trả dữ liệu đúng tài nguyên |
-| 3 | Lan có clearance internal thay vì confidential | `DENY` | Không đọc/xuất D42 |
-| 4 | Lan chuyển sang department sales | `DENY` | Không dùng attribute finance đã cũ |
-| 5 | Membership editor của Lan bị thu hồi | `DENY` | Không xuất sau mốc hiệu lực thu hồi |
-| 6 | Lan chỉ có membership South, request D42 North | `DENY` | Không dùng quyền khác tenant |
-| 7 | Actor là Minh nhưng PIP trả attributes của Lan | `DENY` | Gắn ID chủ thể đúng phiên |
-| 8 | Body request gửi `clearance=confidential` nhưng PIP trả internal | `DENY` | Không tin body |
-| 9 | Header `X-Role: editor` nhưng membership là viewer | `DENY` cho export | Không nâng quyền |
-| 10 | Lan không còn `accountEnabled` | `DENY` | Không cấp quyền |
-| 11 | PIP không tải được clearance | Không có `PERMIT` | Fail closed, log lỗi nguồn |
-| 12 | PIP trả clearance giá trị lạ `"super"` | `DENY` | Reject dữ liệu sai schema |
-| 13 | Snapshot subject đã quá TTL minh họa | `DENY` | Nạp lại facts; không tự cho qua |
-| 14 | MFA đã 2 giờ | `DENY` | Không export/xem confidential; có thể step-up |
-| 15 | Thời điểm MFA ở tương lai so với server | `DENY` | Không cho dùng timestamp bất hợp lệ |
-| 16 | D42 đổi sang tenant South nhưng request vẫn North | `DENY`/không tìm thấy | Không đọc chéo tenant |
-| 17 | D42 chuyển `archived` | `DENY` | Không xuất nếu policy chỉ cho active |
-| 18 | Tài liệu private không do Lan sở hữu và chưa share | `DENY` | Không bỏ kiểm tra ACL |
-| 19 | D42 thành `visibility=department`, thuộc Finance, viewer có clearance đủ và MFA mới | `PERMIT` cho read | Chỉ action read, không mặc định export |
-| 20 | Viewer tại North yêu cầu export tài liệu department | `DENY` | Cần role editor theo policy |
-| 21 | PDP/PIP timeout/exception | Không có `PERMIT` hợp lệ | Không xuất, không fail-open |
-| 22 | D42 đổi classification trước khi export thực thi | Quyết định cũ có thể `PERMIT` | Revalidate theo hợp đồng nhất quán |
-| 23 | Client thay `documentId=D43` sau khi check D42 | Không được dùng `PERMIT` của D42 | Ngăn BOLA/IDOR |
-| 24 | Worker tự thực hiện export thay Lan với service token | Phải xét service principal và delegation riêng | Không dùng quyền rộng của service để bỏ qua actor |
+| 1 | Lan exports D42 with complete facts | `PERMIT` | May export if read/write guards remain valid |
+| 2 | Lan reads D42 with complete facts | `PERMIT` | Returns only data for exact resource |
+| 3 | Lan has internal clearance instead of confidential | `DENY` | Cannot read/export D42 |
+| 4 | Lan transfers to department sales | `DENY` | Does not use stale finance attribute |
+| 5 | Lan's editor membership is revoked | `DENY` | Cannot export after revocation effective point |
+| 6 | Lan only has South membership, requests North D42 | `DENY` | Does not use other-tenant permission |
+| 7 | Actor is Minh but PIP returns Lan's attributes | `DENY` | Binds subject ID to exact session |
+| 8 | Request body sends `clearance=confidential` while PIP returns internal | `DENY` | Does not trust body |
+| 9 | Header `X-Role: editor` while membership is viewer | `DENY` for export | Does not escalate privileges |
+| 10 | Lan is no longer `accountEnabled` | `DENY` | Does not grant permission |
+| 11 | PIP fails to load clearance | No `PERMIT` | Fail closed, log source error |
+| 12 | PIP returns unknown clearance `"super"` | `DENY` | Reject invalid schema data |
+| 13 | Subject snapshot exceeds illustrative TTL | `DENY` | Reload facts; do not pass through |
+| 14 | MFA was 2 hours ago | `DENY` | Cannot export/view confidential; may step-up |
+| 15 | MFA timestamp is in the future relative to server | `DENY` | Disallow invalid timestamp |
+| 16 | D42 moves to tenant South while request is still North | `DENY`/not found | No cross-tenant read |
+| 17 | D42 becomes `archived` | `DENY` | Cannot export if policy only allows active |
+| 18 | Private document not owned by Lan and not shared | `DENY` | Do not skip ACL check |
+| 19 | D42 becomes `visibility=department`, Finance, viewer has sufficient clearance and fresh MFA | `PERMIT` for read | Only read action, not export by default |
+| 20 | Viewer at North requests export of department document | `DENY` | Requires editor role per policy |
+| 21 | PDP/PIP timeout/exception | No valid `PERMIT` | Do not export, do not fail-open |
+| 22 | D42 changes classification before export executes | Old decision might be `PERMIT` | Revalidate per consistency contract |
+| 23 | Client changes `documentId=D43` after checking D42 | Cannot use D42's `PERMIT` | Prevent BOLA/IDOR |
+| 24 | Worker runs export on Lan's behalf with service token | Must evaluate service principal and delegation separately | Do not use broad service rights to bypass actor |
 
-**Các lớp kiểm thử:**
+**Testing layers:**
 
-1. **Unit test PDP:** kiểm tra role, clearance, department, tenant, trạng thái, owner/ACL, MFA, giá trị thiếu, giá trị sai kiểu và ranh giới TTL.
-2. **Contract test PIP–PDP:** giả lập snapshot hợp lệ, stale, lỗi, mismatch actor/tenant, revoke; xác nhận dữ liệu không đáng tin không tạo `PERMIT`.
-3. **Integration test API/DB:** gửi role/clearance giả trong body/header, đổi tenant và resource ID; kiểm chứng không rò rỉ dữ liệu và không có side effect trái phép.
-4. **Concurrency/revocation test:** giảm clearance, chuyển department, khóa tài khoản hoặc đổi classification giữa lúc check và lúc đọc/xuất; bảo vệ theo hợp đồng quyền.
-5. **Property-based tests:** nếu không có membership cùng tenant, nếu subject disabled hoặc nếu clearance thấp hơn classification, thì **không được `PERMIT`** cho action trong policy ví dụ.
-6. **Các đường vào khác:** GraphQL, gRPC, export worker, batch và API nội bộ đều phải có PEP tương đương, không chỉ endpoint REST.
+1. **PDP unit tests:** test role, clearance, department, tenant, state, owner/ACL, MFA, missing values, wrong types, and TTL boundaries.
+2. **PIP–PDP contract tests:** simulate valid, stale, failed snapshots, actor/tenant mismatch, revocation; confirm untrusted data never produces `PERMIT`.
+3. **API/DB integration tests:** send spoofed role/clearance in body/headers, swap tenant and resource IDs; verify zero data leakage and zero unauthorized side effects.
+4. **Concurrency/revocation tests:** downgrade clearance, switch department, lock account, or change classification between check and read/export; protect per authorization contract.
+5. **Property-based tests:** if there is no same-tenant membership, if subject is disabled, or if clearance is lower than classification, **never `PERMIT`** for actions in the example policy.
+6. **Other entry points:** GraphQL, gRPC, export workers, batch jobs, and internal APIs must all have equivalent PEPs, not just REST endpoints.
 
-Không chỉ kiểm tra status code: với yêu cầu bị từ chối, cần xác nhận dữ liệu không bị trả về, export job không được tạo trái phép, permission không bị nâng và nhật ký audit có mã lý do phù hợp.
+Do not only check status codes: for denied requests, verify data is not returned, export jobs are not created unauthorized, permissions are not escalated, and audit logs have appropriate reason codes.
 
-## 16. Bài tập vận dụng
+## 16. Practice exercise
 
-Một doanh nghiệp quản lý dữ liệu hai tenant North và South. Quy tắc đơn giản: người dùng phải active, có membership đúng tenant, department của subject và document trùng nhau, clearance đủ, có quyền cấp đối tượng; `document:export` cần role editor và MFA gần đây.
+An enterprise manages data across two tenants North and South. Simple rules: users must be active, have membership in the right tenant, subject and document departments must match, clearance must be sufficient, and object-level permission must exist; `document:export` requires the editor role and recent MFA.
 
-Hãy giải thích từng yêu cầu:
+Explain each request:
 
-1. An có clearance confidential, editor North/Finance, MFA mới; muốn export tài liệu X thuộc North/Finance, classification confidential, do An sở hữu.
-2. Bình có clearance public, editor North/Finance, MFA mới; muốn export X.
-3. Hòa có clearance confidential và editor South/Finance; muốn đọc X thuộc North.
-4. An gửi body `{"clearance":"confidential","departmentId":"finance"}` nhưng PIP cho biết An đã chuyển sang Sales.
-5. Mai có role viewer North, department Finance, clearance confidential, tài liệu X được chia sẻ cho Mai; Mai muốn export X.
-6. Sau khi PDP `PERMIT` cho An, quản trị viên hạ clearance của An xuống internal trước khi worker thực hiện export.
-7. Một service account export có quyền đọc storage North và nhận job chứa `actorId=An`, `tenant=South` tự khai; service có được tự chạy không?
+1. An has confidential clearance, editor North/Finance, fresh MFA; wants to export document X in North/Finance, classification confidential, owned by An.
+2. Binh has public clearance, editor North/Finance, fresh MFA; wants to export X.
+3. Hoa has confidential clearance and editor South/Finance; wants to read X in North.
+4. An sends body `{"clearance":"confidential","departmentId":"finance"}` while PIP indicates An transferred to Sales.
+5. Mai has viewer role North, Finance department, confidential clearance, document X is shared with Mai; Mai wants to export X.
+6. After PDP returns `PERMIT` for An, an administrator downgrades An's clearance to internal before the worker runs the export.
+7. An export service account has permission to read North storage and receives a job containing self-declared `actorId=An`, `tenant=South`; should the service run automatically?
 
-**Đáp án tham khảo:**
+**Reference answers:**
 
-| Câu | Quyết định/hành vi | Lý do |
+| Item | Decision/behavior | Reason |
 | --- | --- | --- |
-| 1 | **Có thể `PERMIT`** nếu tài liệu active và các điều kiện khác còn hợp lệ | Subject, tenant, action, ACL, clearance và MFA cùng đạt |
-| 2 | **`DENY`** | Role editor không vượt classification; clearance public thiếu |
-| 3 | **`DENY`** | Role South không có hiệu lực với tài liệu North |
-| 4 | **`DENY`** | Giá trị trong body không thay thế department do PIP quản lý |
-| 5 | **`DENY`** cho export; có thể `PERMIT` cho read nếu MFA hợp lệ | ACL không thay role editor cho action export |
-| 6 | Không thực thi export khi clearance mới phải có hiệu lực ngay | Quyết định trước đó có thể stale; cần revalidation/guard |
-| 7 | **Không** nếu chưa có job/delegation hợp lệ được xác minh | Quyền service và quyền người khởi tạo là hai điều kiện riêng |
+| 1 | **May `PERMIT`** if document is active and remaining conditions hold | Subject, tenant, action, ACL, clearance, and MFA all pass |
+| 2 | **`DENY`** | Editor role does not override classification; public clearance is insufficient |
+| 3 | **`DENY`** | South role has no effect on North documents |
+| 4 | **`DENY`** | Values in body do not replace department managed by PIP |
+| 5 | **`DENY`** for export; may `PERMIT` for read if MFA is valid | ACL does not replace editor role for export action |
+| 6 | Do not execute export when new clearance must take effect immediately | Previous decision may be stale; revalidation/guard needed |
+| 7 | **No** without a valid verified job/delegation | Service privileges and initiator privileges are two separate conditions |
 
-## 17. Ghi nhớ
+## 17. Key takeaways
 
-**Subject attribute là dữ kiện mô tả chủ thể đã xác thực, không phải lời tự khai của client.** Một thuộc tính chỉ hữu ích cho ABAC khi có **nguồn tin cậy, phạm vi chính xác, kiểu/ngữ nghĩa rõ, độ mới và cơ chế thu hồi**. Hãy luôn gắn role, department, group, clearance hoặc service grant với đúng **principal và tenant**; phân biệt chúng với action, resource và environment attributes. PDP kết hợp **RBAC, ABAC, ACL/quyền đối tượng và tenant**, còn PEP ở server chỉ cho thao tác đi tiếp khi có **quyết định cuối `PERMIT`** và các điều kiện thực thi còn hợp lệ. Thiếu dữ kiện, dữ kiện sai nguồn, stale hoặc mâu thuẫn phải **fail closed**, được ghi kiểm toán và kiểm thử bằng các tình huống giả mạo, BOLA/IDOR, truy cập xuyên tenant và thu hồi quyền.
+**Subject attributes are facts describing an authenticated subject, not self-declarations from the client.** An attribute is only useful for ABAC when it has a **trusted source, exact scope, clear type/semantics, freshness, and revocation mechanism**. Always bind roles, departments, groups, clearances, or service grants to the exact **principal and tenant**; distinguish them from action, resource, and environment attributes. The PDP combines **RBAC, ABAC, ACL/object permissions, and tenant**, while the server-side PEP only lets an operation proceed when there is a **final `PERMIT` decision** and execution conditions remain valid. Missing facts, wrong-source facts, stale facts, or conflicting facts must **fail closed**, be audited, and be tested with spoofing, BOLA/IDOR, cross-tenant access, and revocation scenarios.

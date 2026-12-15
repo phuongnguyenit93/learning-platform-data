@@ -1,110 +1,110 @@
-# Xử lý finding
+# Handling findings
 
-**Finding** trong **dynamic testing** là một quan sát hoặc phát hiện có khả năng liên quan đến vấn đề bảo mật, được tạo ra khi công cụ hoặc người kiểm thử tương tác với **ứng dụng, API, dịch vụ, thiết bị hoặc cấu hình đang chạy**. Finding có thể xuất phát từ DAST (Dynamic Application Security Testing), kiểm thử API có xác thực, fuzzing có kiểm soát, kiểm thử phân quyền theo vai trò/tenant, quét TLS và cấu hình dịch vụ, kiểm thử hệ thống bất đồng bộ, hoặc một đợt security assessment thủ công. Một finding chưa tự động đồng nghĩa một vulnerability đã được xác nhận.
+A **finding** in **dynamic testing** is a security-relevant observation or potential issue generated when a tool or tester interacts with a **running application, API, service, device, or configuration**. Findings can originate from DAST (Dynamic Application Security Testing), authenticated API tests, controlled fuzzing, role/tenant authorization tests, TLS and service configuration scans, asynchronous workflow tests, or authorized manual assessments. A finding does not automatically equate to a confirmed vulnerability.
 
-Ví dụ, DAST báo **Broken Object Level Authorization (BOLA)** khi giáo viên có thể đổi mã lớp trong URL và nhận thông tin của lớp không thuộc quyền. Đội phát triển không nên chỉ sửa HTTP status cho thành **403** rồi đóng ticket: hệ thống vẫn có thể tạo công việc xuất báo cáo trong queue, worker ghi tệp lên object storage và signed URL vẫn có thể được tải. Muốn kết luận đã xử lý, cần kiểm chứng **security decision, dữ liệu trả về, side effects, phiên bản đã triển khai và đường thực thi khác**. Ngược lại, một scanner có thể báo SQL injection do diễn giải sai response hoặc vì không đủ thông tin; trường hợp này cần phân loại bằng bằng chứng, không sửa code vô nghĩa.
+For example, DAST flags **Broken Object Level Authorization (BOLA)** when an instructor swaps a class ID in a URL and receives data from an unassigned class. Engineering should not merely tweak the HTTP status to **403** and close the ticket: the system might still enqueue an export job, have a worker write to object storage, and leave a signed URL downloadable. Confirming remediation requires verifying the **security decision, returned payload, side effects, deployed artifact version, and alternate execution paths**. Conversely, a scanner might flag SQL injection by misreading a response or lacking context; that requires evidence-backed classification rather than pointless code edits.
 
-Trong module **SECURITY_SECURITY_ASSURANCE**, mục tiêu là *xây dựng cách đánh giá có bằng chứng rằng hệ thống đáp ứng các mục tiêu bảo mật, từ phân tích rủi ro, yêu cầu và security controls đến kiểm thử, audit và khắc phục phát hiện; học tổ chức chương trình security assurance liên tục trong phát triển và vận hành*. Vì vậy bài **“Xử lý finding”** thuộc chương **Dynamic testing** tập trung vào khả năng **tiếp nhận, tái hiện an toàn, kiểm chứng, ưu tiên, khắc phục, retest và lưu hồ sơ assurance**, chứ không chỉ thao tác trên một dashboard scanner.
+Within **SECURITY_SECURITY_ASSURANCE**, the goal is *building evidence-backed evaluations that systems meet security objectives—from risk analysis, requirements, and controls to testing, audits, and finding remediation—and organizing continuous security assurance across development and operations*. Accordingly, this **"Handling findings"** lesson in **Dynamic testing** focuses on **intake, safe reproduction, verification, prioritization, remediation, retesting, and assurance recordkeeping**, rather than merely clicking through a scanner UI.
 
-**Chuỗi tư duy:** *Observation → finding record → scope/evidence validation → technical triage → risk/exposure assessment → response owner → remediation/mitigation → independent verification → closure decision → continuous monitoring and reopening.*
+**Reasoning chain:** *Observation → finding record → scope/evidence validation → technical triage → risk/exposure assessment → response owner → remediation/mitigation → independent verification → closure decision → continuous monitoring and reopening.*
 
-> **Nguyên tắc:** **“Scanner không báo nữa” không đồng nghĩa “đã sửa”, “không khai thác thành công trong một lần thử” không đồng nghĩa “false positive”, và “risk accepted” không đồng nghĩa “vulnerability đã biến mất”.**
+> **Principle:** **"Scanner stopped alerting" does not mean "fixed," "failed to exploit once" does not mean "false positive," and "risk accepted" does not mean "the vulnerability disappeared."**
 
-## 1. Kết quả học tập
+## 1. Learning objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích observation, candidate finding, confirmed finding, vulnerability, risk, mitigation, remediation, retest, risk acceptance và evidence gap.
-2. Phân biệt kết quả scanner, hành vi thực tế của target, tác động nghiệp vụ và trạng thái xử lý.
-3. Xây một workflow nhất quán từ DAST/API scan đến finding được xác minh và đóng có điều kiện.
-4. Xác định preflight của phép thử: authorization, rules of engagement, target identity, scanner health, authentication, coverage và phiên bản ứng dụng.
-5. Thu evidence có thể tái hiện mà không làm rò dữ liệu học viên, credential, session hoặc hệ thống nhạy cảm.
-6. Phân loại true positive, false positive, duplicate, not applicable, insufficient evidence, partially fixed và accepted risk.
-7. Đánh giá severity theo exploit conditions, confidence, exposed asset, data classification, business impact và compensating controls.
-8. Thiết kế kiểm thử có quyền và an toàn cho API/logic nghiệp vụ, authentication, authorization, SSRF, XSS, injection, session, file upload, cloud access.
-9. Phân biệt HTTP response với business outcome, đặc biệt tại queue/worker/cache/storage và luồng bất đồng bộ.
-10. Viết yêu cầu khắc phục theo root cause thay vì chỉ chặn một request/payload.
-11. Gắn finding với source revision, image/build digest, effective config, deployment population và owner.
-12. Thiết kế positive/negative/regression/side-effect/temporal tests để revalidate remediation.
-13. Lập hồ sơ Claim–Argument–Evidence cho kết quả xử lý và giới hạn kết luận.
-14. Xây scan/retest failure behavior, CI/CD gates và trigger đánh giá lại.
-15. Theo dõi SLA, tồn đọng, reopened findings, unknowns và khả năng vận hành của scanner.
-16. Diễn giải một case study về data export đa tenant trong hệ thống học Java/Spring và đề xuất response có bằng chứng.
+1. Explain observation, candidate finding, confirmed finding, vulnerability, risk, mitigation, remediation, retest, risk acceptance, and evidence gaps.
+2. Distinguish scanner outputs, actual target behavior, business impact, and workflow handling states.
+3. Build a consistent workflow from DAST/API scans to verified and conditionally closed findings.
+4. Define test preflight checks: authorization, rules of engagement, target identity, scanner health, authentication, coverage, and app versions.
+5. Collect reproducible evidence without leaking learner data, credentials, sessions, or sensitive internals.
+6. Classify true positive, false positive, duplicate, not applicable, insufficient evidence, partially fixed, and accepted risk.
+7. Assess severity using exploit conditions, confidence, exposed assets, data classification, business impact, and compensating controls.
+8. Design authorized, safe tests for APIs/business logic, authentication, authorization, SSRF, XSS, injection, sessions, file uploads, and cloud access.
+9. Separate HTTP responses from business outcomes, especially across queues, workers, caches, storage, and async flows.
+10. Write root-cause remediation requirements rather than blocking single requests/payloads.
+11. Bind findings to source revisions, image/build digests, effective configs, deployment fleets, and owners.
+12. Design positive, negative, regression, side-effect, and temporal tests to revalidate remediation.
+13. Document Claim–Argument–Evidence packages for remediation outcomes and conclusion bounds.
+14. Establish scan/retest failure behaviors, CI/CD gates, and re-evaluation triggers.
+15. Track SLAs, backlogs, reopened findings, unknowns, and scanner operational health.
+16. Analyze a multi-tenant data export case study in Java/Spring and propose evidence-backed responses.
 
-## 2. “Finding” trong dynamic testing là gì?
+## 2. What is a "finding" in dynamic testing?
 
-### 2.1. Observation chưa chắc là vulnerability
+### 2.1. An observation is not necessarily a vulnerability
 
-Một response bất thường như **HTTP 500**, header bảo mật thiếu hoặc thời gian phản hồi tăng có thể tạo một **observation**. Để gọi đó là vulnerability, cần đánh giá:
-- Yêu cầu bảo mật nào bị vi phạm?
-- Điều kiện, input, actor, resource và trạng thái hệ thống nào gây ra kết quả?
-- Có thể tái hiện không, hoặc có cơ sở kỹ thuật độc lập hỗ trợ?
-- Kết quả có trái security policy hay chỉ là chức năng được phép?
-- Input nào attacker kiểm soát? Cần quyền gì?
-- Exposure/impact thực tế thuộc hệ thống và dữ liệu nào?
-- Có alternate explanation (proxy error, WAF page, test data, rate limiting, staging misconfiguration) không?
+An anomalous response such as **HTTP 500**, a missing security header, or elevated latency generates an **observation**. Calling it a vulnerability requires evaluating:
+- Which security requirement is violated?
+- Which conditions, inputs, actors, resources, and states triggered it?
+- Is it reproducible or corroborated by independent technical evidence?
+- Does it violate security policy or reflect intended functionality?
+- Which inputs are attacker-controlled, and what privileges are required?
+- What is the real exposure and impact across systems and data?
+- Could another explanation apply (proxy error, WAF page, bad test fixture, rate limit, staging misconfiguration)?
 
-Ví dụ DAST thấy server trả lỗi khi ký tự đặc biệt xuất hiện. Điều đó có thể chỉ ra error handling yếu, nhưng **chưa đủ chứng minh SQL injection** nếu không có evidence cho thấy input đã thay cấu trúc SQL hoặc tạo hành vi vượt policy.
+For instance, DAST observing errors on special characters may indicate weak error handling, yet **does not prove SQL injection** without evidence that input altered SQL structure or bypassed policy.
 
-### 2.2. Các lớp thông tin
+### 2.2. Layers of information
 
-| Lớp | Câu hỏi | Ví dụ |
+| Layer | Question | Example |
 |---|---|---|
-| **Observation** | Công cụ/người kiểm thử nhìn thấy gì? | Một request trả dữ liệu lớp khác |
-| **Finding hypothesis** | Vì sao kết quả có thể là vấn đề? | Có thể thiếu object-level authorization |
-| **Validated weakness** | Rule/security requirement nào bị vi phạm? | Teacher A không có quan hệ với lớp B nhưng API cho xem |
-| **Risk scenario** | Ai khai thác, nhằm vào gì, hậu quả thế nào? | Lộ điểm học viên giữa tenants |
-| **Remediation** | Thay đổi gì để loại nguyên nhân? | Enforce relation-aware policy ở service/data access |
-| **Verification** | Bằng chứng gì cho thấy fix đúng nơi và đúng phạm vi? | Negative tests, no side effects, deployed digest |
-| **Closure/monitoring** | Ai quyết định, cần theo dõi gì? | Reviewer phê duyệt, trigger reopen khi rollback |
+| **Observation** | What did the tool/tester see? | One request returned another class's data |
+| **Finding hypothesis** | Why might this be a defect? | Possible missing object-level authorization |
+| **Validated weakness** | Which rule/security requirement failed? | Teacher A lacks relation to class B yet API returns grades |
+| **Risk scenario** | Who exploits it, targeting what, with what consequence? | Cross-tenant learner grade disclosure |
+| **Remediation** | What removes the root cause? | Enforce relation-aware policy in service/data-access layer |
+| **Verification** | What proves the fix works in the right place and scope? | Negative tests, zero side effects, deployed digest match |
+| **Closure/monitoring** | Who decides, and what must be watched? | Reviewer sign-off, reopen trigger on rollback |
 
-Một finding có thể bị kết luận **False Positive** hoặc **Insufficient Evidence**, nhưng không nên tự ghi nó đã sửa khi thực ra chưa biết thực trạng.
+A finding may resolve as **False Positive** or **Insufficient Evidence**, but must never be marked fixed when reality remains unverified.
 
-### 2.3. Phạm vi của dynamic testing
+### 2.3. Scope of dynamic testing
 
-**Dynamic testing** quan sát ứng dụng/hệ thống đang hoạt động: request, response, state changes, timings, browser behavior, network/TLS, storage access và service interactions. Các công cụ thường gồm:
-- DAST browser/web application scanner.
-- API scanner dựa trên OpenAPI/GraphQL/gRPC contract.
-- Authenticated negative tests theo actor, role, tenant và resource.
-- Fuzzing/protocol robustness tests trong phạm vi có kiểm soát.
+**Dynamic testing** observes running applications/systems: requests, responses, state changes, timings, browser behavior, network/TLS, storage access, and service interactions. Common mechanisms include:
+- DAST browser/web application scanners.
+- OpenAPI/GraphQL/gRPC contract-driven API scanners.
+- Authenticated negative tests across actors, roles, tenants, and resources.
+- Controlled fuzzing and protocol robustness tests.
 - Manual exploratory security testing.
-- Runtime cloud/network/service configuration checks.
-- End-to-end workflow tests tích hợp queue và storage.
-- Security regression tests chạy trong CI/staging.
-- Synthetic attack-simulation thuộc phạm vi đã được cho phép.
+- Runtime cloud, network, and service configuration checks.
+- End-to-end workflow tests spanning queues and storage.
+- CI/staging security regression suites.
+- Authorized synthetic attack simulations.
 
-SAST xem code, SCA xem component inventory/advisory; chúng **bổ trợ**, không thay dynamic reproduction/behavior evidence.
+SAST inspects code and SCA checks component advisories; they **complement** rather than replace dynamic reproduction and behavioral evidence.
 
-## 3. Các trạng thái finding cần phân biệt
+## 3. Finding states to keep distinct
 
-| Trạng thái | Khi nào dùng? | Ý nghĩa đối với assurance |
+| State | When used? | Meaning for assurance |
 |---|---|---|
-| **NEW / UNTRIAGED** | Vừa có observation hoặc scanner alert | Chưa xác minh |
-| **NEEDS_VALIDATION** | Thiếu nguyên nhân/đường tái hiện/scope | Chưa kết luận là vulnerability |
-| **CONFIRMED / TRUE_POSITIVE** | Vi phạm security requirement có evidence | Cần xử lý risk |
-| **FALSE_POSITIVE** | Tool/test kết luận sai theo rule và scope đã xác minh | Lưu rationale; không xem là một fix |
-| **DUPLICATE** | Trùng root cause hoặc cùng record đã theo dõi | Link finding gốc, không xóa visibility |
-| **NOT_APPLICABLE** | Requirement hoặc path không thuộc sản phẩm/điều kiện được đánh giá | Ghi scope/source/config |
-| **REMEDIATION_IN_PROGRESS** | Có fix/mitigation plan và owner | Chưa verified |
-| **FIX_DEPLOYED_PENDING_VERIFICATION** | Có triển khai nhưng chưa retest đủ | Không tính Verified Fixed |
-| **PARTIALLY_FIXED** | Một số affected paths/assets đã sửa, số khác còn | Không full-close |
-| **MITIGATED** | Control bù trừ giảm rủi ro, weakness có thể còn | Có residual risk và review trigger |
-| **RISK_ACCEPTED** | Risk owner chấp nhận rủi ro có thời hạn và thẩm quyền | Không phải kỹ thuật fixed |
-| **INSUFFICIENT_EVIDENCE** | Scanner lỗi, coverage yếu hoặc chưa xác minh | Không thành Pass/FP |
-| **VERIFIED_FIXED** | Fix vượt qua acceptance criteria trong scope cụ thể | Có evidence và reviewer |
-| **CLOSED** | Quyết định workflow hoàn tất với reason code | Phải phân biệt fixed/FP/accepted |
-| **REOPENED** | Regression, rollback, finding mới hoặc giả định cũ mất hiệu lực | Quay về điều tra/khắc phục |
+| **NEW / UNTRIAGED** | Fresh observation or scanner alert | Unverified |
+| **NEEDS_VALIDATION** | Missing root cause, repro path, or scope | Not yet confirmed as a vulnerability |
+| **CONFIRMED / TRUE_POSITIVE** | Evidence-backed violation of security requirement | Risk requires handling |
+| **FALSE_POSITIVE** | Tool/test misfired against verified rule and scope | Record rationale; not a fix |
+| **DUPLICATE** | Shares root cause/scope with existing tracked item | Link to primary finding; preserve visibility |
+| **NOT_APPLICABLE** | Requirement/path absent from evaluated product/conditions | Document scope, source, and config |
+| **REMEDIATION_IN_PROGRESS** | Fix/mitigation plan and owner assigned | Unverified |
+| **FIX_DEPLOYED_PENDING_VERIFICATION** | Deployed, awaiting adequate retesting | Never counted as Verified Fixed |
+| **PARTIALLY_FIXED** | Some affected paths/assets patched, others remain | Cannot fully close |
+| **MITIGATED** | Compensating control reduces risk; weakness may persist | Carries residual risk and review triggers |
+| **RISK_ACCEPTED** | Authorized risk owner grants time-bound risk acceptance | Not a technical fix |
+| **INSUFFICIENT_EVIDENCE** | Scanner failed, coverage weak, or unverified | Never treated as Pass or FP |
+| **VERIFIED_FIXED** | Patch passed acceptance criteria in explicit scope | Backed by evidence and reviewer |
+| **CLOSED** | Workflow concluded with explicit reason code | Must separate fixed / FP / accepted |
+| **REOPENED** | Regression, rollback, new finding, or broken assumption | Returns to investigation/remediation |
 
-Tổ chức có thể chọn tên trạng thái khác, nhưng ý nghĩa **technical validity** và **risk decision** phải được lưu riêng. “Closed” trên công cụ ticket **không tự nói lỗ hổng đã biến mất** nếu reason là risk acceptance.
+Organizations may name states differently, provided **technical validity** and **risk governance decisions** stay distinct. "Closed" in a ticket tracker **never means the flaw vanished** if the reason is risk acceptance.
 
-## 4. Quy trình end-to-end xử lý finding
+## 4. End-to-end finding handling workflow
 
 ~~~mermaid
 flowchart TD
     A["Scan / tester observation"] --> B["Log event + scan provenance"]
-    B --> C{"Target, tool, test có hợp lệ?"}
-    C -->|"Không"| U["Unknown / coverage gap / rerun"]
-    C -->|"Có"| D["Triage + safe reproduction"]
+    B --> C{"Are target, tool, and test valid?"}
+    C -->|"No"| U["Unknown / coverage gap / rerun"]
+    C -->|"Yes"| D["Triage + safe reproduction"]
     D --> E{"Technical verdict"}
     E -->|"False positive"| FP["Rationale + reviewer + reassess trigger"]
     E -->|"Unclear"| U
@@ -112,396 +112,396 @@ flowchart TD
     R --> O["Owner + action + deadline"]
     O --> M["Fix root cause / mitigate"]
     M --> V["Build/deploy identity + retest"]
-    V --> X{"Acceptance criteria đạt?"}
-    X -->|"Không"| O
-    X -->|"Chưa đủ evidence"| U
-    X -->|"Đạt"| Z["Verified + closure review"]
+    V --> X{"Acceptance criteria met?"}
+    X -->|"No"| O
+    X -->|"Insufficient evidence"| U
+    X -->|"Met"| Z["Verified + closure review"]
     Z --> P["Continuous monitoring + reopen"]
     FP --> P
     U --> D
 ~~~
 
-**Các điểm kiểm soát:**
-1. **Intake:** finding record có owner, nguồn và identity.
-2. **Preflight:** scan/test hợp lệ, không vi phạm rules of engagement.
-3. **Technical triage:** phân biệt lỗi thật, tool error, duplicate, FP, not applicable.
-4. **Risk prioritization:** ảnh hưởng nghiệp vụ và khả năng khai thác theo context.
-5. **Remediation ownership:** fix root cause ở đúng lớp, thẩm quyền quyết định exception rõ.
-6. **Retest:** dùng test oracle và tool/coverage phù hợp.
-7. **Release/runtime validation:** xác nhận fix thực tế có trong artifact đang chạy.
-8. **Independent review:** kết luận có bằng chứng, không overclaim.
-9. **Monitoring:** rollback, code/config change hoặc incident trigger mở lại.
+**Control checkpoints:**
+1. **Intake:** finding records capture owner, source, and identity.
+2. **Preflight:** scan/test valid and compliant with rules of engagement.
+3. **Technical triage:** separate real flaws, tool errors, duplicates, FPs, and N/As.
+4. **Risk prioritization:** business impact and exploitability in context.
+5. **Remediation ownership:** patch root cause at the right layer; clear exception authority.
+6. **Retest:** use proper test oracles, tools, and coverage.
+7. **Release/runtime validation:** confirm the fix exists in the running artifact.
+8. **Independent review:** evidence-backed verdict without overclaiming.
+9. **Monitoring:** rollbacks, code/config edits, or incidents trigger reopening.
 
-Không nên tự động đưa candidate finding vào CLOSED chỉ vì scanner báo “0 findings” ở đợt sau.
+Never auto-close candidate findings simply because a later scan reports "0 findings."
 
-## 5. Preflight: phép thử có hợp lệ và đủ dữ liệu không?
+## 5. Preflight: is the test valid and well-founded?
 
-### 5.1. Kiểm tra rules of engagement
+### 5.1. Check rules of engagement
 
-Trước khi tái hiện, cần xác định:
-- Chủ tài sản đã cho phép phép thử nào, trên host/IP/tenant/endpoint nào?
-- Môi trường: lab, staging tương đương production hay production có phê duyệt?
-- Có giới hạn về rate, concurrency, payload size, thời gian, destructive tests?
-- Dữ liệu dùng là synthetic hay dữ liệu thật? Có data minimization?
-- Có on-call/contact, stop conditions và rollback plan?
-- Có vendor APIs, email, payment, export job hoặc external side effects không?
-- Có thể vô tình kích hoạt security monitoring, khóa user hoặc làm tràn queue?
-- Có cách cleanup test assets và lưu evidence an toàn không?
+Before reproducing, confirm:
+- Which tests did the asset owner authorize, and on which hosts, IPs, tenants, and endpoints?
+- Environment: lab, production-like staging, or approved production?
+- Limits on rates, concurrency, payload sizes, time windows, and destructive actions?
+- Synthetic vs. real data? Data minimization enforced?
+- On-call contacts, stop conditions, and rollback plan ready?
+- Any vendor APIs, emails, payments, export jobs, or external side effects?
+- Could testing trip security alerts, lock out users, or flood queues?
+- Are test-asset cleanup and secure evidence storage ready?
 
-**Không triển khai quét phá hoại hoặc kiểm thử gây gián đoạn vào production không được ủy quyền.** Với SSRF, file upload, fuzzing hoặc concurrency, nên dùng đích giả lập và giới hạn tài nguyên.
+**Never launch disruptive scans or intrusive tests against unauthorized production.** For SSRF, file uploads, fuzzing, or concurrency, use synthetic targets and bounded resources.
 
-### 5.2. Kiểm tra scanner health
+### 5.2. Check scanner health
 
-Một scan run đáng dùng phải ghi:
-- Job/run ID, started/finished time và outcome.
-- Scanner/engine/plugin/ruleset version; advisory feed khi liên quan.
+A trustworthy scan run records:
+- Job/run ID, start/finish timestamps, and outcome.
+- Scanner/engine/plugin/ruleset versions and advisory feed where applicable.
 - Target identity, environment, host/URL, build/config.
-- Network reachability, response code distribution và redirect behavior.
-- Crawl/API endpoint coverage; requests phát thật, không chỉ discovered.
-- Authenticated identity, role, tenant và session validity.
-- WAF/rate-limit/429/503, timeouts, skipped endpoints.
-- Scan policy, include/exclude rules, rate limits, scope.
-- Error summary, partial results và output artifact refs.
+- Network reachability, status code distribution, and redirect behavior.
+- Crawl/API endpoint coverage; actually exercised requests, not merely discovered links.
+- Authenticated identities, roles, tenants, and session validity.
+- WAF blocks, rate limits (`429`/`503`), timeouts, and skipped endpoints.
+- Scan policy, include/exclude rules, rate caps, and scope.
+- Error summaries, partial results, and output artifact references.
 
-Một scanner báo **“no vulnerabilities detected”** sau khi mọi protected routes trả 401 là **coverage gap**, không phải bằng chứng an toàn.
+A scanner reporting **"no vulnerabilities detected"** after every protected route returned `401` is a **coverage gap**, not proof of security.
 
-### 5.3. Baseline và thời điểm
+### 5.3. Baseline and timestamps
 
-Giữ snapshot **trước remediation**:
-- Vulnerability/finding ID, initial observation.
-- Actors, permissions, fixture state, object IDs đã tổng hợp an toàn.
-- Request sequence và relevant headers/cookies đã redact.
-- Response body fragment đã minimization.
-- Server/audit logs theo request ID.
+Preserve a **pre-remediation** snapshot:
+- Vulnerability/finding ID and initial observation.
+- Actors, permissions, fixture states, and safely synthetic object IDs.
+- Request sequence with redacted headers and cookies.
+- Minimized response body snippets.
+- Server/audit logs matched by request ID.
 - Affected build/deployment identity.
-- Initial scanner version/rules.
-- Expected security behavior và actual deviation.
-- Incident/exposure period nếu đã biết.
+- Initial scanner version and rules.
+- Expected security behavior and observed deviation.
+- Known incident or exposure window, if any.
 
-Không lưu raw access token/password của người dùng thật vào finding ticket. Test identities và tokens chỉ dùng trong môi trường có quyền, có thời hạn/thu hồi theo policy.
+Never store raw user access tokens or passwords inside finding tickets. Test identities and tokens belong solely in authorized environments with policy-enforced TTLs and revocation.
 
-### 5.4. Cần đủ bối cảnh mới đánh giá được
+### 5.4. Context is required to evaluate
 
-Ví dụ dynamic scanner báo **403** ở một endpoint nhưng không biết actor có quyền gì. Chỉ nhìn status không đủ xác định lỗi. Với business logic, phải biết **ngữ cảnh quyền**: user–tenant–class–role–state và expected policy tại thời điểm action.
+For instance, a dynamic scanner flags **403** on an endpoint without knowing what privileges the actor held. Status alone cannot judge correctness. Business logic requires **permission context**: `user–tenant–class–role–state` and expected policy at action time.
 
-## 6. Evidence chuẩn cho một finding
+## 6. Standard evidence for a finding
 
-### 6.1. “Reproducible” nghĩa là gì?
+### 6.1. What does "reproducible" mean?
 
-Một báo cáo hữu ích phải giúp reviewer **thực hiện lại phép thử trong môi trường được phép** và hiểu chính xác kết quả. Tối thiểu nên có:
-- **Given:** actor/role/tenant, dữ liệu thử, preconditions, target build/config.
-- **When:** request/action/sequence, method/route, relevant parameters được ẩn thông tin nhạy cảm.
-- **Then:** expected policy và actual behavior trái policy.
+A useful report lets a reviewer **re-run the test in an authorized environment** and understand the outcome clearly. Include at minimum:
+- **Given:** actor/role/tenant, test data, preconditions, target build/config.
+- **When:** request/action sequence, method/route, sanitized parameters.
+- **Then:** expected policy vs. policy-violating observed behavior.
 - **Also verify:** DB/cache/queue/storage/email/vendor side effects.
-- **Trace:** request ID, event/job ID, timestamps, logs liên quan.
-- **Impact:** loại dữ liệu/action bị ảnh hưởng; không phóng đại.
-- **Limits:** phần chưa kiểm tra và uncertainty.
+- **Trace:** request IDs, event/job IDs, timestamps, relevant logs.
+- **Impact:** affected data/actions without exaggeration.
+- **Limits:** untested areas and remaining uncertainty.
 
-### 6.2. Một bằng chứng tốt không nhất thiết là exploit đầy đủ
+### 6.2. Good evidence does not require full exploitation
 
-Với một finding có thể chứng minh bằng response khác biệt, policy matrix và data lineage, không cần tìm cách lấy nhiều dữ liệu hoặc làm tăng thiệt hại. **Minimal proof** có chủ đích thường an toàn hơn mass export.
+When response diffs, policy matrices, and data lineage already prove a flaw, avoid extracting bulk records or escalating damage. Deliberate **minimal proof** is safer than mass exports.
 
-Báo cáo không nên chứa:
-- Cookies/session secrets nguyên bản.
-- Real passwords/API keys.
-- Full bảng điểm/hồ sơ cá nhân học viên.
-- Payload phá hoại không cần thiết.
-- Dữ liệu của tenant ngoài phạm vi cho phép.
-- URL signed với token còn hạn.
-- Full diagnostic dump chứa PII.
+Reports should exclude:
+- Raw session secrets and cookies.
+- Real passwords and API keys.
+- Full gradebooks or personal learner records.
+- Unnecessary destructive payloads.
+- Data from tenants outside authorized scope.
+- Unexpired signed URLs.
+- Full diagnostic dumps containing PII.
 
-### 6.3. Đánh giá chất lượng evidence
+### 6.3. Evaluating evidence quality
 
-| Chiều | Câu hỏi |
+| Dimension | Question |
 |---|---|
-| **Relevance** | Evidence có hỗ trợ đúng finding/security requirement không? |
-| **Authenticity** | Nó đến từ source/test run nào, có đáng tin không? |
-| **Integrity** | Có bị chỉnh sửa ngoài kiểm soát? |
-| **Completeness** | Có thiếu response, request sequence, side effects hoặc regions? |
-| **Freshness** | Có đúng build/config/kỳ cần đánh giá? |
-| **Reproducibility** | Có đủ fixture, role, policy version và bước để retest? |
-| **Traceability** | Có link tới finding, test, asset, owner, artifact? |
-| **Confidentiality** | Evidence được bảo vệ theo data classification? |
-| **Limitations** | Những điều không thể khẳng định được nêu rõ? |
+| **Relevance** | Does the evidence directly support the finding/security requirement? |
+| **Authenticity** | Which source/run produced it, and is it trustworthy? |
+| **Integrity** | Was it protected from unauthorized alteration? |
+| **Completeness** | Are responses, request sequences, side effects, or regions missing? |
+| **Freshness** | Does it match the build, config, and period under review? |
+| **Reproducibility** | Are fixtures, roles, policy versions, and steps sufficient to retest? |
+| **Traceability** | Does it link to finding, test, asset, owner, and artifact? |
+| **Confidentiality** | Is evidence protected according to data classification? |
+| **Limitations** | Are unprovable boundaries stated explicitly? |
 
-### 6.4. Bản gốc và bản chia sẻ
+### 6.4. Originals vs. shared copies
 
-Giữ original tool output/raw event trong kho có kiểm soát theo policy; chia sẻ **redacted excerpt** với reviewer/engineering. Khi cần chain of custody, ghi source/query/time/filter, person, digest, transformations, access/transfer records. Hash của report chứng minh một khía cạnh integrity của file, **không chứng minh scanner đã kiểm tra đúng target**.
+Store original tool outputs/raw events in restricted policy-compliant repositories; share **redacted excerpts** with reviewers and engineering. Where chain of custody applies, track source/query/time/filters, handler, digest, transformations, and access/transfer logs. File hashes verify **file consistency**, **not that the scanner tested the right target**.
 
-## 7. Technical triage: xác nhận finding và tránh overclaim
+## 7. Technical triage: confirming findings and avoiding overclaims
 
-### 7.1. Câu hỏi triage
+### 7.1. Triage questions
 
-1. Rule/weakness chính xác là gì? CWE/advisory ID nếu áp dụng?
-2. Request/test có đến đúng vulnerable path?
-3. Actor có xác thực và quyền/trạng thái như expected?
-4. Input nào do attacker kiểm soát?
-5. Điều kiện khai thác được thỏa mãn trong scope?
-6. Hành vi quan sát có trái policy hay là expected?
-7. Có lý do khác giải thích response không (cache, proxy, WAF, lỗi dữ liệu)?
-8. Có tái hiện trong lab/staging có quyền không?
-9. Có code/config review nào hỗ trợ hoặc bác bỏ?
-10. Có unauthorized side effect hay chỉ status body khác?
-11. Có instance/region/service khác affected?
-12. Evidence còn thiếu hoặc risk chưa xác định là gì?
+1. What is the exact rule/weakness? Applicable CWE/advisory ID?
+2. Did the request/test reach the actual vulnerable path?
+3. Did the actor hold expected authentication, privileges, and state?
+4. Which inputs are attacker-controlled?
+5. Are exploitation preconditions met within scope?
+6. Does observed behavior violate policy or reflect expected functionality?
+7. Could caching, proxies, WAFs, or bad fixture data explain the response?
+8. Is it reproducible in an authorized lab/staging environment?
+9. Do code or config reviews support or refute it?
+10. Were unauthorized side effects triggered beyond body/status differences?
+11. Are other instances, regions, or services affected?
+12. What evidence is still missing or uncertain?
 
-### 7.2. True positive vs false positive vs unknown
+### 7.2. True positive vs. false positive vs. unknown
 
-**True positive:** Phép thử và analysis chứng minh violation trong đúng điều kiện. Ví dụ user không có quan hệ với lớp B nhưng API cho lấy dữ liệu bảng điểm B.
+**True positive:** tests and analysis prove a violation under valid conditions—for example, a user unrelated to class B retrieves class B's grade data.
 
-**False positive:** Scanner suy ra vulnerability từ response/heuristic, nhưng technical analysis chứng minh điều kiện rule nói đến **không tồn tại trong target/scope đã kiểm tra**. Ví dụ reflection heuristic hiểu sai response để kết luận SQL syntax đã bị điều khiển, trong khi actual request bị bind vào query constant và negative behavior test/call-site review xác nhận.
+**False positive:** the scanner inferred a flaw from heuristics/responses, yet technical analysis proves the rule's condition **does not exist in the tested target/scope**—for instance, a reflection heuristic misread output as SQL syntax control when parameters bound safely as constants, confirmed by negative tests and call-site review.
 
-**Unknown/Insufficient evidence:** Không đủ quyền vào route, scan error, test fixture sai, không rõ build, vulnerability khó tái hiện hoặc need more context. Không được gọi FP chỉ vì “test không khai thác được một lần”.
+**Unknown / Insufficient evidence:** missing route access, scan errors, broken fixtures, unknown builds, non-reproducible flaws, or missing context. Never label FP merely because "one exploit attempt failed."
 
-### 7.3. Triage có thể cần độc lập với tác giả fix
+### 7.3. High-impact triage may require independence from the fix author
 
-Với high-impact finding, developer có thể cung cấp code/context, nhưng reviewer/Assurance cần xác minh behavior và closure theo policy. Nếu nhóm nhỏ không có independent security team, tối thiểu nên có peer review và decision trail, không tự phê duyệt tất cả ngoại lệ.
+For high-impact findings, developers can supply code/context, while reviewers/Assurance independently verify behavior and closure per policy. Small teams lacking dedicated security teams should enforce peer review and decision trails rather than letting authors self-approve exceptions.
 
-### 7.4. Duplicate vs similar
+### 7.4. Duplicate vs. similar
 
-Hai scanner findings trên GET grades và POST export có thể cùng root cause “thiếu per-class authorization”, nhưng là **hai affected paths cần verification**. Nếu gộp vào ticket gốc, phải giữ từng endpoint và test outcome. Đừng đánh DUPLICATE để mất coverage.
+Two scanner findings on `GET` grades and `POST` export may share the root cause "missing per-class authorization," yet represent **two distinct affected paths requiring verification**. If merged under one parent ticket, preserve every endpoint and test outcome rather than dropping coverage via `DUPLICATE`.
 
-### 7.5. “Không applicable” phải có chứng minh
+### 7.5. "Not applicable" requires proof
 
-Một finding trên code chỉ tồn tại ở test harness không deploy có thể là NOT_APPLICABLE với **production runtime**; nhưng nếu build/test runner có untrusted inputs, vẫn có risk ở **build environment**. Không dùng “test-only” như lời phủ nhận mọi supply-chain risk.
+A flaw in an undeployed test harness may be `NOT_APPLICABLE` to **production runtime**, yet if build/test runners process untrusted inputs, **build environment** risk persists. Never use "test-only" to dismiss supply-chain exposure.
 
-## 8. Risk assessment: severity không chỉ là nhãn scanner
+## 8. Risk assessment: severity goes beyond scanner labels
 
-### 8.1. Yếu tố chính
+### 8.1. Primary factors
 
-Đánh giá theo:
+Evaluate across:
 - Security impact: confidentiality, integrity, availability, accountability.
-- Business/data impact: điểm, dữ liệu học viên, chứng chỉ, tài khoản admin.
-- Attacker preconditions: unauthenticated, normal user, privileged, internal.
+- Business/data impact: grades, learner records, certificates, admin accounts.
+- Attacker preconditions: unauthenticated, standard user, privileged, internal.
 - Exposure: Internet-facing, tenant boundary, worker/internal API, management plane.
-- Exploitability/ease/reliability; threat intelligence khi có.
-- Blast radius và data volume/cross-tenant impact.
-- Asset criticality và compensating controls đã **được kiểm chứng**.
-- Uncertainty: scanner confidence/limited evidence.
-- Remediation availability và operational trade-offs.
-- Security objective và nghĩa vụ pháp lý/hợp đồng nếu áp dụng.
+- Exploitability, ease, reliability, and threat intelligence where available.
+- Blast radius, data volume, and cross-tenant reach.
+- Asset criticality and **verified** compensating controls.
+- Uncertainty: scanner confidence and evidence limits.
+- Remediation feasibility and operational trade-offs.
+- Applicable security objectives and legal/contractual obligations.
 
-**CVSS** hỗ trợ mô tả severity theo vector, nhưng không tự quyết định priority cho một tổ chức. Có thể dùng risk matrix hoặc cơ chế nội bộ có lý giải.
+**CVSS** captures technical severity vectors, not organizational priority alone. Use risk matrices or documented internal models.
 
-### 8.2. Cùng weakness, khác impact
+### 8.2. Same weakness, different impact
 
 | Finding | Context | Risk considerations |
 |---|---|---|
-| BOLA trong grade export | Exposes cross-tenant learner grades | High confidentiality/business impact |
-| XSS trong trang test nội bộ | Isolated synthetic users, no production route | Phải xác minh scope và actual exposure |
-| API thiếu header | Browser behavior và sensitive resource context | Có thể ít risk hơn logic authz |
-| SSRF trong worker | Có egress tới metadata/management plane? | Cần xem network/cloud identity |
-| SQLi vào DB read-only | Vẫn có thể đọc dữ liệu không có quyền | “Read-only” không xóa confidentiality risk |
-| Dependency advisory | Component present nhưng vulnerable path/config chưa rõ | SBOM/SCA/VEX/exposure evidence |
-| TLS weak protocol | Edge internet vs isolated legacy segment | Cần scope và policy compliance |
+| BOLA in grade export | Exposes cross-tenant learner grades | High confidentiality and business impact |
+| XSS on internal test page | Isolated synthetic users, no prod route | Verify scope and actual exposure |
+| API missing header | Browser context and resource sensitivity | Often lower risk than broken authZ logic |
+| SSRF in worker | Egress reachability to metadata/control plane? | Inspect network and cloud workload identity |
+| SQLi on read-only DB | Still reads unauthorized data | "Read-only" does not erase confidentiality risk |
+| Dependency advisory | Component present, vulnerable path unclear | Gather SBOM/SCA/VEX/exposure evidence |
+| Weak TLS protocol | Internet edge vs. isolated legacy segment | Assess scope and policy compliance |
 
-### 8.3. Mitigation vs remediation
+### 8.3. Mitigation vs. remediation
 
-- **Remediation:** xử lý root cause (ví dụ object-level policy ở service, parameterized query).
-- **Mitigation:** giảm risk bằng control tạm/khác (WAF rule, network segregation, feature off, rate limit, credential restriction).
-- **Containment:** giới hạn tác động khẩn cấp khi incident/active exploitation.
-- **Risk acceptance:** phê duyệt residual risk; không làm weakness biến mất.
+- **Remediation:** eliminates the root cause (e.g., service-layer object policy, parameterized queries).
+- **Mitigation:** reduces risk via interim/layered controls (WAF rules, network segmentation, feature toggles, rate limits, credential restrictions).
+- **Containment:** emergency action limiting blast radius during active exploitation.
+- **Risk acceptance:** formal approval of residual risk; does not remove the weakness.
 
-Một finding được WAF chặn có thể chuyển trạng thái MITIGATED, **không tự thành FALSE_POSITIVE/VERIFIED_FIXED**.
+A finding blocked by a WAF moves to `MITIGATED`, **never directly to `FALSE_POSITIVE` or `VERIFIED_FIXED`**.
 
-### 8.4. Ưu tiên với uncertainty cao
+### 8.4. Prioritizing under high uncertainty
 
-Nếu có dấu hiệu lộ điểm liên tenant nhưng chưa xác minh đủ, không tự kết luận “low” vì confidence thấp. Có thể:
-- Tạm hạn chế feature theo thẩm quyền.
-- Tăng monitoring.
-- Tăng quyền ưu tiên cho việc thu evidence.
-- Giới hạn data access trong lúc điều tra.
-- Ghi rõ trạng thái UNDER_INVESTIGATION và deadline.
+If signals suggest cross-tenant grade exposure without full confirmation yet, never default to "Low" due to low confidence. Options include:
+- Temporarily restricting the feature under proper authority.
+- Increasing monitoring.
+- Prioritizing evidence collection.
+- Constraining data access during investigation.
+- Tracking explicitly as `UNDER_INVESTIGATION` with a deadline.
 
-## 9. Phân công owner, SLA và điều phối
+## 9. Ownership, SLAs, and coordination
 
-### 9.1. Các trách nhiệm
+### 9.1. Responsibilities
 
-- **Finder/tester:** mô tả observation, evidence, scope, safe reproduction.
-- **Triage owner/AppSec:** xác minh technical validity, severity, affected paths.
-- **Product/Service Owner:** nhận risk context, accountable với component/business path.
-- **Developer/Tech Lead:** phân tích root cause và implement remediation.
-- **Platform/SRE:** xác nhận build/deployment, IAM, container, region, runtime controls.
-- **QA/Security Tester:** xây positive/negative/regression/retest tests.
-- **SOC/Incident Response:** điều tra exploitation, log impact và containment khi cần.
-- **Privacy/Legal:** tham gia nếu có dữ liệu cá nhân/hợp đồng/notification obligations.
-- **Authorized Risk Owner:** quyết định acceptance/exception trong thẩm quyền.
-- **Assurance Reviewer:** xác minh Claim–Argument–Evidence và giới hạn closure.
+- **Finder/tester:** documents observations, evidence, scope, and safe reproduction.
+- **Triage owner / AppSec:** verifies technical validity, severity, and affected paths.
+- **Product/Service Owner:** owns business risk context and component accountability.
+- **Developer / Tech Lead:** investigates root cause and implements remediation.
+- **Platform / SRE:** confirms builds, deployments, IAM, containers, regions, and runtime controls.
+- **QA / Security Tester:** builds positive, negative, regression, and retest suites.
+- **SOC / Incident Response:** investigates active exploitation, log impact, and containment.
+- **Privacy / Legal:** engages when personal data, contracts, or breach notifications apply.
+- **Authorized Risk Owner:** approves acceptances/exceptions within delegated authority.
+- **Assurance Reviewer:** verifies Claim–Argument–Evidence and closure bounds.
 
-Một người có thể kiêm nhiều vai trò ở nhóm nhỏ, nhưng **separation of duties** và approval cần tương xứng risk.
+In small teams one person may wear multiple hats, yet **separation of duties** and approvals should scale with risk.
 
-### 9.2. Các mốc SLA
+### 9.2. SLA milestones
 
-Tùy chính sách tổ chức:
+Defined by organizational policy:
 - Time to acknowledge.
 - Time to validate/triage.
-- Time to contain (khi cần).
+- Time to contain (when needed).
 - Time to fix ready.
 - Time to deploy fixed artifact.
 - Time to retest/verify.
 - Time to closure review.
-- Time to respond to re-open.
+- Time to respond on reopen.
 - Exception expiry/review deadline.
 
-Không có một thời hạn chung đúng cho mọi weakness. Nên ghi risk tier, trigger bắt đầu đếm SLA, paused states có lý do, escalation và owner.
+No single SLA fits every weakness. Document risk tiers, clock-start triggers, justified pause states, escalation paths, and owners.
 
-### 9.3. Finding không có owner là finding governance
+### 9.3. Ownerless findings are governance findings
 
-Nếu không tìm ra owner:
-1. Gắn tạm với asset/platform registry owner.
-2. Escalate theo service inventory.
-3. Ghi thời điểm/việc đã làm và risk.
-4. Có containment nếu high impact.
-5. Sửa asset inventory và ownership mapping.
-6. Không đóng finding vì “không biết ai sửa”.
+When ownership is unclear:
+1. Assign temporarily to the asset/platform registry owner.
+2. Escalate through the service inventory.
+3. Log actions, timestamps, and risk.
+4. Apply containment if high-impact.
+5. Fix the asset inventory and ownership mapping.
+6. Never close a finding simply because "nobody knows who owns it."
 
-## 10. Chuyển observation thành ticket có thể hành động
+## 10. Turning observations into actionable tickets
 
-### 10.1. Cấu trúc ticket
+### 10.1. Ticket structure
 
-Một ticket tốt nên có:
-- Unique finding ID/fingerprint, source test run.
-- Vulnerability/weakness class, affected asset/entry points.
-- Evidence đã redact, safe reproduction, expected/actual.
-- Severity/priority và risk rationale.
-- Affected build/config/environment/tenant scope.
-- Root cause hypothesis (tách với đã chứng minh).
-- Owner, due date, communication.
-- Mitigation/containment khi cần.
-- Remediation requirement/acceptance criteria.
-- Verification plan và retest owner.
-- Related/duplicate findings và affected paths.
-- Status/reviewer/approval, residual risk.
-- Exclusions, evidence gaps, timestamps.
+A well-structured ticket captures:
+- Unique finding ID/fingerprint and source test run.
+- Vulnerability/weakness class and affected assets/entry points.
+- Redacted evidence, safe reproduction, expected vs. actual.
+- Severity/priority and risk rationale.
+- Affected build, config, environment, and tenant scope.
+- Root-cause hypothesis (kept distinct from proven root cause).
+- Owner, due date, and communication channel.
+- Interim mitigation/containment if required.
+- Verifiable remediation acceptance criteria.
+- Verification plan and retest owner.
+- Related/duplicate findings and sibling affected paths.
+- Status, reviewer, approvals, and residual risk.
+- Exclusions, evidence gaps, and timestamps.
 
-### 10.2. Ví dụ finding cho Learning API
+### 10.2. Example finding for Learning API
 
-> **ID:** DYN-FND-042 (minh họa)  
+> **ID:** DYN-FND-042 (illustrative)  
 > **Type:** Broken Object Level Authorization – grade export  
-> **Asset:** Learning API + report queue/worker; release/build cần điền chính xác  
-> **Observation:** Teacher A không thuộc lớp B vẫn tạo được export job cho class B trong synthetic tenant fixture.  
-> **Expected:** Deny và không tạo job/file/notification trái quyền.  
-> **Actual:** Request được accept, job tạo theo class B.  
-> **Evidence:** redacted request IDs, authorization context, job/storage assertions, scan/test run và timestamps.  
-> **Risk:** confidentiality của điểm học viên/cross-tenant exposure; cần xác minh actual population.  
-> **Owner:** Learning Backend và Report Worker owners.  
-> **Remediation:** per-object/tenant policy tại request và worker; scoped repository access; tests.  
-> **Verification:** cross-tenant negative tests, positive teacher flow, async side effects, deployed digests và audit.
+> **Asset:** Learning API + report queue/worker; populate exact release/build  
+> **Observation:** Teacher A outside class B successfully created an export job for class B in synthetic tenant fixtures.  
+> **Expected:** Deny and create zero unauthorized jobs, files, or notifications.  
+> **Actual:** Request accepted; job created for class B.  
+> **Evidence:** redacted request IDs, authorization context, job/storage assertions, scan/test run, and timestamps.  
+> **Risk:** student grade confidentiality / cross-tenant disclosure; verify affected live population.  
+> **Owner:** Learning Backend and Report Worker owners.  
+> **Remediation:** per-object/tenant policy in API and worker; scoped repository queries; automated tests.  
+> **Verification:** cross-tenant negative tests, positive teacher flows, async side effects, deployed digests, and audits.
 
-Các trường **build/release thực tế** phải được thu tại môi trường đánh giá, không bịa thành giá trị đã kiểm chứng.
+Actual **build/release** fields must be pulled from the evaluated environment, never fabricated to look verified.
 
-### 10.3. Viết remediation acceptance thay vì hướng dẫn chung chung
+### 10.3. Write testable remediation criteria instead of vague advice
 
-Thay vì “Fix BOLA”, hãy viết:
-- Mỗi teacher chỉ được xuất report cho lớp có quan hệ được xác minh trong tenant thích hợp.
-- Unauthenticated/learner/teacher ngoài scope bị deny theo policy.
-- Worker xác minh job authorization theo delegated/recheck model được phê duyệt.
-- No unauthorized DB/queue/file/email side effects.
-- Download áp quyền tenant/resource đúng.
-- Positive flow vẫn hoạt động.
-- Audit actor/resource/decision đúng và không lộ raw grades.
-- Production affected digests được cập nhật và retest.
+Instead of "Fix BOLA," specify:
+- Teachers may export reports only for verified assigned classes inside their tenant.
+- Unauthenticated, learner, and out-of-scope teacher callers are denied per policy.
+- Workers verify job authorization under the approved delegation/re-check model.
+- Zero unauthorized DB, queue, file, or email side effects.
+- Downloads enforce matching tenant and resource permissions.
+- Positive authorized flows continue working.
+- Audits log actor, resource, and decision without exposing raw grades.
+- Affected production digests are updated and retested.
 
-Điều kiện này giúp developer biết **khi nào việc sửa thực sự hoàn tất** và reviewer có test oracle.
+Clear criteria tell developers **when work is truly done** and give reviewers an objective test oracle.
 
-## 11. Dynamic findings về authentication và session
+## 11. Dynamic findings on authentication and sessions
 
-### 11.1. Authentication không phải authorization
+### 11.1. Authentication is not authorization
 
-Một scanner có thể phát hiện:
-- Login có cơ chế xác thực yếu hoặc bypass.
-- Session token bị chấp nhận khi hết hạn/revoked.
-- Cookie thiếu thuộc tính bảo vệ theo security policy.
-- Sensitive state change không yêu cầu step-up.
-- Password reset hoặc account recovery không xác minh đúng chủ tài khoản.
-- Token acceptance không kiểm tra issuer/audience/signature theo policy.
-- Multi-factor flow bỏ qua một bước được yêu cầu.
+Scanners commonly flag:
+- Weak authentication or login bypasses.
+- Expired or revoked session tokens still accepted.
+- Cookies missing policy-mandated protective attributes.
+- Sensitive state changes lacking step-up verification.
+- Password resets or recovery flows failing to verify account ownership.
+- Tokens accepted without enforcing issuer, audience, or signature checks.
+- MFA flows permitting skipped steps.
 
-**Authentication** trả lời “actor là ai/được chứng thực ra sao”, **authorization** trả lời “actor được làm gì trên resource nào”. Một kiểm thử login pass không chứng minh resource permissions.
+**Authentication** answers "who is the actor and how were they verified," while **authorization** answers "what may this actor do to which resource." Passing login tests proves nothing about resource permissions.
 
-### 11.2. Triage một session finding
+### 11.2. Triaging a session finding
 
-Cần:
-1. Ghi cookie/token **type và properties**, không copy raw secret.
-2. Xác định session lifecycle: login, refresh, revoke, logout, expiry.
-3. Phân biệt browser cookie session với bearer token API.
-4. Kiểm tra endpoint và trust boundary thực tế.
-5. Test trên synthetic identities và temporary sessions.
-6. Xem config ở gateway, API, IdP và downstream services.
-7. Phân biệt status code với actual action/side effects.
-8. Kiểm tra active deployment config/feature flags.
-9. Ghi scope giới hạn nếu external IdP không cho xem đầy đủ.
-10. Link incident/abuse signals nếu có.
+Steps:
+1. Record cookie/token **type and attributes**, without copying raw secrets.
+2. Map the full session lifecycle: login, refresh, revoke, logout, expiry.
+3. Distinguish browser cookie sessions from bearer-token APIs.
+4. Identify the real endpoint and trust boundary.
+5. Test using synthetic identities and short-lived test sessions.
+6. Inspect configurations across gateway, API, IdP, and downstreams.
+7. Separate HTTP status codes from actual actions and side effects.
+8. Check active deployment configs and feature flags.
+9. Document scope bounds if external IdPs limit visibility.
+10. Link incident or abuse signals if observed.
 
-### 11.3. Một số giả định nguy hiểm
+### 11.3. Dangerous assumptions
 
-- “Có JWT nên hệ thống đã xác thực” — **decode** không đồng nghĩa **verify**.
-- “Cookie Secure đủ bảo vệ mọi session” — còn HttpOnly/SameSite/CSRF/session binding và chính sách.
-- “Logout trả 200 nghĩa token cũ không dùng được” — cần kiểm tra revocation semantics và thời hạn token.
-- “MFA được bật ở IdP” — không tự chứng minh recovery/admin paths đều yêu cầu MFA.
-- “Người dùng có role Teacher nên đọc mọi lớp” — phải test object-level authorization.
+- "It uses JWTs so it's authenticated" — **decoding** is not **verifying**.
+- "`Secure` cookie protects every session" — `HttpOnly`, `SameSite`, CSRF, session binding, and policy still apply.
+- "Logout returned `200` so old tokens are dead" — check revocation semantics and token TTLs.
+- "MFA is enabled at the IdP" — does not guarantee recovery or admin paths enforce MFA.
+- "Role Teacher can read every class" — always test object-level authorization.
 
-### 11.4. Test oracle cho session revocation
+### 11.4. Test oracle for session revocation
 
-Ví dụ:
-- User đăng nhập hợp lệ và đọc resource thuộc quyền.
-- Thu hồi quyền/trạng thái session theo policy.
-- Dùng session/token cũ yêu cầu resource nhạy cảm.
-- Kỳ vọng denial hoặc scope/expiry behavior đúng thiết kế (không tự áp một semantics cho mọi token).
-- Kiểm tra cache/gateway/worker có còn chấp nhận authority cũ trái policy.
-- Audit và monitoring ghi event đúng.
-- Positive control: user vẫn có thể đăng nhập lại khi được phép.
+Example:
+- User logs in legitimately and reads an owned resource.
+- Revoke privileges or session state per policy.
+- Replay the prior session/token against a sensitive resource.
+- Assert denial or scope/expiry behavior matching design (never force one revocation model onto every token architecture).
+- Verify caches, gateways, and workers do not honor stale privileges beyond policy.
+- Confirm audits and monitoring record events properly.
+- Positive control: user can log back in cleanly when authorized.
 
-Nếu một hệ thống dùng short-lived JWT tự chứa và không lập tức revoke mọi token, việc xác minh phải dựa trên **yêu cầu đã được phê duyệt**; không tự xem mọi token tiếp tục valid đến expiry là bypass.
+If a system uses stateless short-lived JWTs without immediate per-token revocation, test against **approved architectural requirements** rather than blindly labeling valid-until-expiry behavior a bypass.
 
-## 12. Finding authorization: BOLA/BFLA và tenant isolation
+## 12. Authorization findings: BOLA/BFLA and tenant isolation
 
-### 12.1. Đường tấn công phổ biến
+### 12.1. Common attack paths
 
-- **BOLA/IDOR:** Actor sửa object identifier để truy cập resource người khác.
-- **Broken Function Level Authorization:** Role không đúng nhưng gọi được admin action.
-- **Property-level authorization:** Actor được đọc object nhưng không được đọc một số fields nhạy cảm.
-- **Workflow-level authorization:** Actor thực hiện state transition ngoài thứ tự hoặc thiếu approval.
-- **Cross-tenant authorization:** Identity ở tenant A truy vấn object tenant B.
-- **Confused deputy:** Worker/service identity có quyền cao thực thi thay actor mà không kiểm tra scope.
-- **Stale delegated authority:** Job đang chạy sau khi quyền đổi và vẫn cấp access ngoài policy.
+- **BOLA/IDOR:** actor alters object IDs to access others' resources.
+- **Broken Function Level Authorization:** unauthorized role invokes privileged/admin operations.
+- **Property-level authorization:** actor may read an object yet should not see or write specific sensitive fields.
+- **Workflow-level authorization:** actor skips steps or executes out-of-order state transitions without approval.
+- **Cross-tenant authorization:** tenant A identity accesses tenant B objects.
+- **Confused deputy:** privileged worker/service identity executes on an actor's behalf without checking scope.
+- **Stale delegated authority:** queued job runs after privilege changes and grants out-of-policy access.
 
-DAST scanner black-box thường không biết **quan hệ actor–object**. Nhiều phát hiện quan trọng chỉ được xác nhận bởi **domain-aware test fixtures**.
+Black-box DAST tools typically lack **actor–object relationship context**. Many critical findings surface only with **domain-aware test fixtures**.
 
-### 12.2. Ma trận test role–resource
+### 12.2. Role–resource test matrix
 
 | Actor | Resource | Expected security outcome |
 |---|---|---|
-| Teacher A, assigned to class A | Grades A | Allow theo policy |
-| Teacher A | Grades B, same tenant but unassigned | Deny |
-| Teacher A, tenant A | Grades tenant B | Deny/no cross-tenant disclosure |
+| Teacher A, assigned to class A | Grades A | Allow per policy |
+| Teacher A | Grades B, same tenant, unassigned | Deny |
+| Teacher A, tenant A | Grades tenant B | Deny / zero cross-tenant disclosure |
 | Learner A | Teacher-only export endpoint | Deny |
-| Unauthenticated client | Protected grade API | Authentication reject |
-| Revoked admin | Privileged report action | Theo revocation/session policy |
-| Worker identity | Scoped job B | Chỉ khi source/job/authority hợp lệ |
-| External support actor | Bulk export | Giới hạn theo approved support access |
+| Unauthenticated client | Protected grade API | Authentication rejection |
+| Revoked admin | Privileged report action | Enforced per revocation/session policy |
+| Worker identity | Scoped job B | Allowed only if source, job, and authority are valid |
+| External support actor | Bulk export | Bounded to approved support access |
 
-Cần bảo đảm fixtures **không vô tình gán role ADMIN cho cả hai accounts**, nếu không test có thể pass mà không kiểm tra được boundary.
+Ensure fixtures **do not accidentally grant ADMIN to both test accounts**, which hides authorization boundaries behind passing tests.
 
-### 12.3. Xem response và side effect
+### 12.3. Inspecting responses and side effects
 
-Một permission denial có thể trả **403**, hoặc **404** để không tiết lộ sự tồn tại object. Điều đó tùy policy. Quan trọng:
-- Không trả data unauthorized.
-- Không thay đổi DB state.
-- Không phát queue/job/file trái quyền.
-- Không tạo signed URL có quyền tải tệp.
-- Không rò metadata qua cache/status/errors.
-- Không gửi external notification tiết lộ thông tin.
-- Audit ghi rõ action/decision trong quyền xem cho phép.
+Access denials may return **403** or **404** (to hide existence) depending on policy. Ensure:
+- Zero unauthorized data returned.
+- Zero DB state changes.
+- Zero unauthorized queue messages, jobs, or files created.
+- Zero unauthorized signed download URLs generated.
+- Zero metadata leaked through caches, statuses, or errors.
+- Zero disclosing external notifications dispatched.
+- Audits record actions/decisions within permitted visibility.
 
-Một **GET** có thể dùng chung code path với export/cache update; phải kiểm chứng side effects thực thay vì giả định HTTP method an toàn tuyệt đối.
+A **`GET`** endpoint may share code paths with exports or cache writes; verify real side effects instead of assuming HTTP methods are safe.
 
-## 13. Java/Spring: ví dụ finding và remediation
+## 13. Java/Spring: example finding and remediation
 
 ### 13.1. Vulnerable implementation: role-only check
 
 ~~~java
-// Mẫu cố ý thiếu object-level authorization.
+// Intentionally omits object-level authorization.
 public GradeReport exportGrades(
         AuthenticatedPrincipal principal,
         long classId) {
@@ -514,9 +514,9 @@ public GradeReport exportGrades(
 }
 ~~~
 
-Nếu role TEACHER có thể xuất mọi lớp theo classId, hệ thống có thể vi phạm quy tắc **chỉ giáo viên được phân công lớp mới được xuất điểm**.
+If any `TEACHER` can export any `classId`, the system violates the rule that **only the assigned instructor may export a class's grades**.
 
-### 13.2. Thiết kế service policy có quan hệ
+### 13.2. Relationship-aware service policy design
 
 ~~~java
 public GradeReport exportGrades(
@@ -543,18 +543,18 @@ public GradeReport exportGrades(
 }
 ~~~
 
-Đây là **mã ý tưởng**, chưa phải implementation có thể sao chép nguyên vào production. Còn cần xét:
-- **Principal trust:** lấy từ authentication context đã verify.
-- **Policy source:** quan hệ giáo viên–lớp được xác thực, không lấy tùy ý từ request.
-- **TOCTOU:** quyền có đổi giữa check và hành động không?
-- **DB isolation:** query không bỏ tenant scope, field-level rules.
-- **Async path:** worker có quyền riêng và job reference được kiểm soát.
-- **Audit reliability:** audit không làm mất event trọng yếu theo policy.
-- **Exceptions/error paths:** không trả dữ liệu nhạy cảm qua messages/logs.
-- **Cache:** key bao gồm identity/tenant/scope khi cần.
-- **Deployment:** fix có trong image/runtime đã kiểm tra.
+This is **conceptual code**, not production-ready copy-paste code. Also address:
+- **Principal trust:** sourced from server-verified authentication context.
+- **Policy source:** verified teacher–class assignments, never client request claims.
+- **TOCTOU:** can privileges change between check and execution?
+- **DB isolation:** queries preserve tenant scoping and field rules.
+- **Async paths:** workers enforce separate permissions and validated job refs.
+- **Audit reliability:** critical audit events cannot drop silently against policy.
+- **Exceptions/error paths:** messages and logs disclose no sensitive data.
+- **Caching:** cache keys include identity/tenant/scope where needed.
+- **Deployment:** patch verified inside running images/runtimes.
 
-### 13.3. Integration negative test minh họa
+### 13.3. Illustrative negative integration tests
 
 ~~~java
 @Test
@@ -585,32 +585,32 @@ void assignedTeacherCanReadOwnClassGrades() {
 }
 ~~~
 
-Các APIs/fixtures được **giả định** cho bài học. Unit test gọi service chưa thay thế full HTTP/auth-filter, worker, cache, signed download và storage tests. Cần thực thi trên môi trường có quyền với fixture/expected policy rõ.
+APIs and fixtures here are **assumed for learning**. Service-level unit tests do not replace HTTP/auth-filter, worker, cache, signed-download, and storage tests. Run them in authorized environments with clear fixtures and policies.
 
-### 13.4. Kiểm tra không làm mất chức năng hợp lệ
+### 13.4. Verify legitimate functionality remains intact
 
-Một fix có thể deny mọi request vì policy không load được. Negative test sẽ “pass”, nhưng hệ thống không usable. Luôn có **positive controls**: actor được phép thực hiện đúng action và nhận dữ liệu hợp lệ, các service dependencies vẫn hoạt động, không có lỗi 5xx ẩn dưới trạng thái deny.
+A broken fix might deny every request because a policy failed to load. Negative tests would "pass," yet the product becomes unusable. Always include **positive controls**: authorized actors complete legitimate actions, dependencies stay healthy, and no 5xx errors masquerade as denials.
 
-## 14. Xử lý finding về SQL injection
+## 14. Handling SQL injection findings
 
-### 14.1. Một 500 error chưa chứng minh SQLi
+### 14.1. HTTP 500 alone does not prove SQLi
 
-Một scanner có thể ghi SQLi warning khi query parameter gây 500 hoặc response time thay đổi. Triage cần phân biệt:
-- Parser/input validation lỗi.
-- Database timeout do tải hệ thống.
-- WAF/proxy behavior.
-- Query syntax manipulation thực.
-- DB-level error/unsafe concatenation.
-- Input đã được bind như data.
-- Time-based result bị nhiễu bởi network.
-- Endpoint không thực hiện query như scanner suy luận.
+A scanner may raise a SQLi warning when query inputs cause `500`s or latency shifts. Triage must distinguish:
+- Input parsing or validation failures.
+- Database timeouts under load.
+- WAF/proxy interference.
+- True query syntax manipulation.
+- DB-level errors from unsafe concatenation.
+- Inputs safely bound as data values.
+- Timing jitter caused by network load.
+- Endpoints that never execute the inferred query.
 
-Nên dùng **safe synthetic inputs và non-destructive assertions** trong lab/staging khi có thể; không cần extract data production để chứng minh.
+Prefer **safe synthetic inputs and non-destructive assertions** in lab/staging; never extract production data to prove a bug.
 
-### 14.2. Anti-pattern trong Java
+### 14.2. Anti-pattern in Java
 
 ~~~java
-// Không an toàn: user input tham gia tạo SQL syntax.
+// Unsafe: user input constructs SQL syntax directly.
 String query =
         "SELECT id, grade FROM grades WHERE class_id = "
         + request.getParameter("classId");
@@ -619,7 +619,7 @@ ResultSet results = connection.createStatement()
         .executeQuery(query);
 ~~~
 
-Remediation ưu tiên **parameter binding** đối với values:
+Remediation favors **parameter binding** for values:
 
 ~~~java
 String query = """
@@ -635,140 +635,140 @@ try (PreparedStatement statement =
     statement.setLong(2, classId);
 
     try (ResultSet results = statement.executeQuery()) {
-        // Mapping fields theo mục đích/authorization.
+        // Map fields per purpose and authorization.
     }
 }
 ~~~
 
-**Cảnh báo:** một prepared statement vẫn có thể unsafe nếu raw SQL fragment như **ORDER BY + client sort field** bị nối trực tiếp; identifiers cần allowlist mapping. Query cũng phải enforce tenant/object authorization riêng.
+**Warning:** even prepared statements become unsafe if raw SQL fragments like **`ORDER BY` + client sort field** are concatenated directly; identifiers require strict server-side allowlists. Queries must also enforce tenant/object authorization.
 
-### 14.3. Verification cho finding SQLi
+### 14.3. Verification checklist for SQLi findings
 
-- Original sink/source path được tìm và sửa.
-- Dynamic SQL syntax không còn nhận raw untrusted fragments.
-- Positive data query đúng.
-- Inputs chứa quote/special characters được xử lý như values.
-- Dynamic identifiers/field names có server-side allowlist.
-- Related query builders/sibling paths được review.
-- DB role least privilege và query timeouts phù hợp.
-- Không lộ SQL/PII/credentials qua error messages.
-- Re-scan SAST/DAST phù hợp, scan coverage/target được xác nhận.
-- Deploy đúng artifact và có regression test.
+- Original source-to-sink path located and fixed.
+- Dynamic SQL syntax no longer concatenates raw untrusted fragments.
+- Positive data queries return expected results.
+- Special characters and quotes are treated strictly as data values.
+- Dynamic identifiers/column names enforce server-side allowlists.
+- Sibling query builders and related paths reviewed.
+- DB roles enforce least privilege and appropriate query timeouts.
+- Errors never leak SQL, PII, or credentials.
+- SAST/DAST re-scans pass with verified coverage and target.
+- Deployed on target artifact with automated regression tests.
 
-Không dùng **HTTP 200/500** đơn lẻ làm test oracle.
+Never rely solely on **HTTP 200/500** as a test oracle.
 
-## 15. Xử lý finding về XSS, CSRF và browser behavior
+## 15. Handling XSS, CSRF, and browser findings
 
-### 15.1. XSS cần đúng output context
+### 15.1. XSS depends on output context
 
-Một input xuất hiện trong response không đồng nghĩa script đã chạy. Cần kiểm tra:
-- Render context: HTML text, attribute, JavaScript, CSS, URL hoặc DOM sink.
-- Template auto-escaping tại engine/version cụ thể.
-- Stored vs reflected vs DOM-based behavior.
-- Browser constraints và data flow từ source tới sink.
-- Context-specific output encoding hoặc approved sanitizer.
-- CSP và browser isolation như defense in depth, không thay encoding.
-- Views khác của cùng dữ liệu: email/admin dashboard/preview.
-- Sensitive session/data impact.
+An input echoed in a response does not prove script execution. Check:
+- Render context: HTML text, attributes, JavaScript, CSS, URLs, or DOM sinks.
+- Auto-escaping behavior in the specific template engine and version.
+- Stored vs. reflected vs. DOM-based execution paths.
+- Browser constraints and full source-to-sink data flows.
+- Context-appropriate output encoding or vetted sanitizers.
+- CSP and browser isolation as defense-in-depth, never a replacement for encoding.
+- Alternate views rendering the same data (emails, admin panels, previews).
+- Sensitive session/data exposure impact.
 
-Một payload trong text được HTML-escaped đúng có thể là **false positive** theo rule XSS, nhưng raw interpolation trong inline script có thể vẫn là TP. Phải review **từng context**, không suppress toàn template.
+A payload HTML-escaped inside text may be a **false positive**, while raw interpolation in inline JS remains a true positive. Review **each context individually** rather than suppressing an entire template.
 
-### 15.2. CSRF: nhìn vào authentication model
+### 15.2. CSRF: examine the authentication model
 
-CSRF chủ yếu liên quan **browser-automated credentials** và state-changing requests. Với cookie-authenticated browser sessions, cần test token/origin/SameSite và contract của framework. Với API dùng bearer token chỉ do JS chủ động thêm qua Authorization header, attack preconditions có thể khác. Không gọi mọi POST “CSRF vulnerability” hoặc mọi SameSite cookie “đã an toàn” mà không xác định auth/session behavior.
+CSRF mainly threatens **browser-automatically-attached credentials** on state-changing requests. For cookie-authenticated browser sessions, test tokens, origin checks, `SameSite`, and framework policies. For APIs relying strictly on JS-attached bearer `Authorization` headers, preconditions differ. Never call every `POST` a "CSRF vulnerability" or every `SameSite` cookie "fully safe" without checking actual auth/session mechanics.
 
 ### 15.3. Regression tests
 
-- Legitimate form/API action hoạt động khi có token/authorization hợp lệ.
-- Cross-site/cross-origin request không tạo mutation trái policy.
-- Session cookies/CSRF settings áp đúng paths.
-- Không có bypass do content type, method override, exception route hoặc redirect.
-- XSS synthetic strings không thực thi ở các views trong scope.
-- Positive control kiểm tra page không bị disable toàn bộ để “pass”.
+- Legitimate forms/APIs work with valid tokens and authorization.
+- Cross-site/cross-origin requests cause zero out-of-policy mutations.
+- Session cookies and CSRF rules apply across all relevant routes.
+- No bypasses via content-type swaps, method overrides, error routes, or redirects.
+- Synthetic XSS strings fail to execute across in-scope views.
+- Positive controls confirm pages were not simply disabled to "pass."
 
-## 16. Xử lý SSRF, URL fetch và network-boundary findings
+## 16. Handling SSRF, URL fetch, and network-boundary findings
 
-### 16.1. Phân biệt request parameter và đích thực
+### 16.1. Distinguish user parameters from true destinations
 
-SSRF warning có thể đến từ user-provided URL đi vào HTTP client. Cần xét:
-- Client kiểm soát host, scheme, port, path, DNS resolution hay chỉ một server-approved resource ID?
-- Có redirect tự động tới địa chỉ ngoài allowlist không?
-- DNS rebinding/IPv4/IPv6/private/link-local destinations được xử lý?
-- Egress network policy thật có giới hạn?
-- Client có đính kèm Authorization/metadata headers không?
-- Cloud workload identity có quyền truy cập metadata/management plane?
-- Parser/canonicalization có thống nhất?
-- Proxy/gateway có đường bypass?
-- URL từ database/config có thể do tenant/admin sửa không?
-- Tài sản và authorization scope của URL fetch có đúng không?
+SSRF alerts often stem from user-supplied URLs reaching HTTP clients. Assess:
+- Does the client control host, scheme, port, path, DNS resolution, or only a server-mapped resource ID?
+- Does the client follow redirects automatically outside allowlists?
+- Are DNS rebinding, IPv4/IPv6, private, and link-local destinations handled?
+- Do network egress policies actually restrict outbound connections?
+- Does the client attach internal `Authorization` or metadata headers?
+- Can the cloud workload identity access metadata or management planes?
+- Are URL parsers and canonicalization consistent?
+- Can proxies or gateways be bypassed?
+- Could tenant/admin configs alter stored target URLs?
+- Do asset scope and authorization fit the URL fetch feature?
 
-### 16.2. Remediation theo trust boundary
+### 16.2. Remediation at trust boundaries
 
-Ví dụ:
-- Server chọn đích từ mapping **được phê duyệt, không do user sửa**.
-- Giới hạn protocol/destination/redirect policy.
-- Kiểm tra resolved IP/hostname và policy ở đúng thời điểm.
-- Defense in depth bằng network egress restrictions và workload least privilege.
-- Resource limits, timeout, response size bounds.
-- Không forward sensitive headers tới đích không đáng tin.
-- Có audit/network monitoring phù hợp.
+Examples:
+- Server selects targets from **approved mappings uneditable by users**.
+- Restrict allowed protocols, destinations, and redirects.
+- Validate resolved IPs/hostnames and policies at connection time.
+- Layer network egress restrictions and least-privilege workload identities.
+- Enforce resource caps, timeouts, and max response sizes.
+- Never forward sensitive headers to untrusted destinations.
+- Maintain network auditing and monitoring.
 
-Một allowlist thiếu kiểm tra redirect/DNS hoặc network egress chưa được áp vẫn có thể bị bypass. “Chỉ chặn localhost” không đủ là thiết kế chống SSRF toàn diện.
+Allowlists missing redirect/DNS validation or lacking egress enforcement remain bypassable. "Blocking `localhost`" alone is not comprehensive SSRF defense.
 
-### 16.3. Retest an toàn
+### 16.3. Safe retesting
 
-Dùng controlled endpoints trong lab, DNS/service fixtures do nhóm sở hữu, quan sát egress destinations và HTTP client behavior. Không yêu cầu scanner truy cập metadata nội bộ, partner API thật hoặc scan cloud tenant ngoài thẩm quyền. Test có positive allowed partner URL và negative disallowed synthetic URL theo policy.
+Stand up controlled lab endpoints and team-owned DNS/service fixtures while monitoring egress destinations and HTTP client calls. Never ask scanners to hit live internal metadata, real partner APIs, or unauthorized cloud tenants. Test both an allowed partner URL (positive) and a denied synthetic URL (negative) per policy.
 
-## 17. Xử lý file upload, traversal và resource exhaustion
+## 17. Handling file upload, path traversal, and resource exhaustion
 
-### 17.1. File upload finding
+### 17.1. File upload findings
 
-Các lớp risk:
-- Chấp nhận file ngoài type/policy.
-- Raw filename ảnh hưởng đường dẫn lưu.
-- File/zip decompress gây resource exhaustion.
-- Upload được public serve với content-type/content-disposition sai.
-- Malware content không có quarantine hoặc scan control theo risk.
-- Object access thiếu tenant permissions.
-- File path traversal/symlink/race.
-- Worker converter có native library vulnerability.
-- Metadata/exif/filename làm lộ PII/paths.
+Risk classes:
+- Accepting disallowed file types/policies.
+- Raw filenames influencing storage paths.
+- Decompression bombs (zip/file) exhausting resources.
+- Uploaded files served publicly with dangerous `Content-Type`/`Content-Disposition`.
+- Malware lacking quarantine or risk-appropriate scanning.
+- Object retrieval missing tenant permissions.
+- Path traversal, symlinks, and file races.
+- Worker converters exposing vulnerable native libraries.
+- Metadata/EXIF/filenames exposing PII or internal paths.
 
-### 17.2. Những kiểm tra cần trong triage
+### 17.2. Triage verification checks
 
-- Allowed file types/MIME/magic bytes theo mục đích.
-- Size/count/decompression-depth/processing time limits.
-- Streaming và bounded memory.
-- Unique opaque object IDs thay raw filenames.
-- Object storage private by default và scoped download authorization.
-- Processing isolation/sandbox của converter.
-- Quarantine/scan workflow nếu policy yêu cầu.
-- Antivirus/scanner unavailability có fail behavior được định.
-- Retention, cleanup và quota.
-- Audit allow/deny/failed upload, không ghi raw file contents.
+- Allowed file types, MIME types, and magic bytes per purpose.
+- Size, file count, decompression-depth, and processing-time limits.
+- Streaming ingestion and bounded memory.
+- Unique opaque object IDs replacing raw client filenames.
+- Private-by-default object storage with scoped download authorization.
+- Isolated/sandboxed worker converters.
+- Quarantine/scanning workflows if required by policy.
+- Defined fail behavior when AV/scanners are unavailable.
+- Retention, cleanup, and quotas.
+- Auditing of allow/deny/failed uploads without logging raw file bytes.
 
-### 17.3. Negative test không gây phá hoại
+### 17.3. Non-destructive negative tests
 
-Dùng controlled oversized files, malformed file fixtures, known harmless test string và synthetic IDs trong sandbox, theo resource budget. Không upload malware thật hoặc làm quá tải dịch vụ ngoài phạm vi được cho phép.
+Use controlled oversized fixtures, malformed test files, benign marker strings, and synthetic IDs in a sandbox within resource budgets. Never upload live malware or exhaust shared/production services.
 
-### 17.4. Path traversal không hết chỉ vì normalize()
+### 17.4. Path traversal is not cured by `normalize()` alone
 
-Một cách kiểm tra directory boundary có thể xử lý **..**, nhưng symlink, TOCTOU và file permissions vẫn quan trọng. Sau sửa cần review semantics của storage layer và thử negative scenarios phù hợp; không đánh false positive chỉ khi nhìn thấy một lệnh normalize().
+Directory boundary checks may handle `..`, yet symlinks, TOCTOU races, and filesystem permissions still matter. After patching, inspect storage-layer semantics and run negative scenarios; never mark false positive merely upon seeing a `normalize()` call.
 
-## 18. Xử lý lỗi async: queue, worker và “denied nhưng vẫn xử lý”
+## 18. Handling async defects: queues, workers, and "denied yet processed"
 
-### 18.1. Vì sao dynamic test cần nhìn xa hơn HTTP?
+### 18.1. Why dynamic tests must look beyond HTTP
 
-Nhiều hệ thống dùng:
-- HTTP endpoint tạo job.
-- Transactional outbox hoặc queue.
-- Background report worker.
+Many architectures span:
+- HTTP job-creation endpoints.
+- Transactional outboxes or queues.
+- Background report workers.
 - Object storage.
-- Notification vendor.
-- CDN/download.
-- Retry và reconciliation.
+- Notification vendors.
+- CDNs and downloads.
+- Retries and reconciliation.
 
-Một API trả **202 Accepted** không có nghĩa export đã hoàn thành. Một API trả **403** cũng không bảo đảm job/file chưa được tạo nếu authorize xảy ra quá muộn.
+An API returning **`202 Accepted`** does not prove an export succeeded securely. Even an API returning **`403`** does not prove no job/file was created if authorization fired too late.
 
 ### 18.2. End-to-end flow
 
@@ -786,249 +786,249 @@ flowchart LR
     DL --> AU
 ~~~
 
-### 18.3. Finding triage theo workflow
+### 18.3. Workflow-based finding triage
 
-| Bước | Quan sát cần có | Side effect/permission concern |
+| Step | What to observe | Side-effect / permission concern |
 |---|---|---|
-| Request | Actor, class/tenant, action | Input/client claims không được tin làm identity |
-| Authorization | Policy decision/version | Object/tenant relationship, deny-by-default |
-| Job accepted | Job ID, trusted scoped context | Job record không được tạo khi deny |
-| Queue processing | Worker identity và job provenance | User không tự publish job có quyền cao |
-| Worker authorization | Scope/recheck/delegation TTL | Quyền stale, duplicate/replay |
-| Storage write | Object key và tenant scope | Không ghi file ngoài quyền hoặc public |
-| Download | Actor/resource/file authorization | Signed URL TTL/revocation theo policy |
-| Notification | Recipient/purpose | Không gửi thông báo tiết lộ grade data |
-| Audit | Event correlation | Không ghi raw grades/tokens; monitoring health |
+| Request | Actor, class/tenant, action | Client inputs/claims never trusted as identity |
+| Authorization | Policy decision and version | Object/tenant relation, deny-by-default |
+| Job accepted | Job ID, trusted scoped context | Zero job records created on denial |
+| Queue processing | Worker identity and job provenance | Users cannot self-publish privileged jobs |
+| Worker authorization | Scope, re-checks, delegation TTL | Stale privileges, duplicates, replays |
+| Storage write | Object key and tenant scope | No out-of-scope or public file writes |
+| Download | Actor/resource/file authorization | Signed URL TTL and revocation per policy |
+| Notification | Recipient and purpose | Notifications never leak grade data |
+| Audit | Event correlation | Zero raw grades/tokens; pipeline health |
 
-### 18.4. Test temporal và replay
+### 18.4. Temporal and replay tests
 
-Trong môi trường test được ủy quyền:
-- User tạo request hợp lệ, sau đó bị thu hồi quyền trước khi worker thực thi.
-- Queue gửi lặp job do at-least-once semantics.
-- Worker restart sau khi tạo file nhưng trước khi ack.
-- Job bị cancel hoặc tenant status thay đổi.
-- File được tải sau khi actor mất quyền.
-- Client giả job ID/tenantId.
-- Load balancer trả response từ instance có policy cũ.
+In an authorized test environment:
+- User submits a valid request, then loses privileges before worker execution.
+- Queue delivers duplicate messages under at-least-once semantics.
+- Worker restarts after writing a file before acking the message.
+- Job is cancelled or tenant status changes.
+- File download attempted after actor loses access.
+- Client spoofs job ID or `tenantId`.
+- Load balancer routes to an instance holding an older policy.
 
-Expected behavior phụ thuộc **delegated authority model** được phê duyệt: có hệ thống cho phép job đã được phê duyệt hoàn thành; hệ thống khác yêu cầu recheck quyền tại execution. Không tự áp một quy tắc cho mọi sản phẩm; phải test đúng policy và ghi assumptions.
+Expected behavior follows the approved **delegated authority model**: some designs allow already-approved jobs to finish, while others require execution-time re-checks. Never force one assumption across all products; test against policy and document assumptions.
 
-### 18.5. “No side effects” phải có observation window
+### 18.5. "No side effects" requires an observation window
 
-Nếu kiểm tra job table ngay sau HTTP response, worker có thể thực hiện muộn. Test cần bounded timeout hoặc stable completion condition, đối chiếu DB/queue/storage/notification và cleanup. Bằng chứng “không thấy job trong 50 ms” không chứng minh không có side effect trong hệ thống async có eventual consistency.
+Checking the jobs table immediately after the HTTP response may miss delayed worker execution. Use bounded timeouts or terminal-state assertions across DB, queues, storage, and notifications with cleanup. "No job seen within 50 ms" proves little in an eventually consistent async system.
 
-## 19. False positives trong dynamic testing
+## 19. False positives in dynamic testing
 
-### 19.1. Nguyên nhân phổ biến
+### 19.1. Common causes
 
-- DAST diễn giải lỗi HTTP 500 là SQL injection dù parser chỉ có lỗi input.
-- Scanner xác định reflected value là XSS dù template encode đúng.
-- Header thiếu trên một response 302/404 nhưng policy chỉ yêu cầu trên resource nhạy cảm (cần kiểm tra definition).
-- Time-based response khác do network load.
-- Dynamic login khiến tool chưa authenticated.
-- WAF/challenge page trả content khác và bị xem là exploit result.
-- Scanner quét route cũ hoặc host/virtual service không đúng.
-- Vulnerability đã được fix ở một build mới nhưng report là stale.
-- Response echo test string mà không có unsafe browser execution.
-- Rate limiting tạo status/response khác khiến heuristic nhầm.
+- DAST misreads an HTTP `500` from a benign parser validation error as SQL injection.
+- Scanner flags reflected values as XSS despite proper template encoding.
+- Missing header on `302`/`404` when policy applies only to sensitive HTML responses (verify exact policy wording).
+- Time-based response variance caused by network load.
+- Dynamic login expired, leaving the tool unauthenticated.
+- WAF/challenge page content misread as exploit output.
+- Scanner hit an outdated route or wrong virtual host.
+- Vulnerability already fixed in a newer build, making the report stale.
+- Echoed test strings lacking unsafe browser execution.
+- Rate limits altering status/body and confusing heuristics.
 
-### 19.2. Rationale FP có căn cứ
+### 19.2. Evidence-backed FP rationale
 
-Một technical FP decision nên nói:
-- **Rule/threat:** Scanner cáo buộc điều gì.
-- **Observation:** Payload/response nào dẫn tới kết luận.
-- **Alternate cause:** Vì sao observation không chứng minh weakness.
-- **Verified behavior:** Code/config/runtime test nào bác bỏ path.
-- **Scope:** Target build/endpoint/role/config.
-- **Known limitations:** Chưa kiểm tra đường nào.
-- **Reviewer và trigger:** Ai xác nhận, khi nào reassess.
+A solid technical FP verdict states:
+- **Rule/threat:** what the scanner alleged.
+- **Observation:** payload and response triggering the alert.
+- **Alternate cause:** why the signal does not prove the weakness.
+- **Verified behavior:** code, config, or runtime test refuting the path.
+- **Scope:** target build, endpoint, role, and config.
+- **Known limitations:** paths left untested.
+- **Reviewer and trigger:** who verified and when to reassess.
 
-Ví dụ, “XSS marker được phản chiếu trong HTML text nhưng đã được entity-escaped bởi template version V; browser test synthetic payload không tạo script execution trong context này, code/template review xác nhận không có raw render tại call site. Các views khác chưa nằm trong quyết định.”
+Example: "XSS marker reflects in HTML text but is entity-encoded by template version V; browser tests with synthetic payloads produce zero script execution in this context, and template review confirms no raw rendering at this call site. Other views remain outside this verdict."
 
-### 19.3. Không được che vulnerability còn thật
+### 19.3. Never conceal real vulnerabilities
 
-WAF chặn SQLi payload nhưng code ghép query vẫn unsafe là **mitigated true positive**, không phải FP. Hệ thống không reachable từ Internet nhưng attacker nội bộ có access vẫn có thể khai thác theo threat model; **network isolation** không tự biến weakness thành false alarm.
+A SQLi payload blocked by a WAF while backend code still concatenates strings is a **mitigated true positive**, not an FP. A service unreachable from the Internet yet exploitable by insiders per the threat model remains valid; **network isolation** alone does not turn a weakness into a false alarm.
 
-## 20. Finding liên quan tool coverage và health
+## 20. Findings involving tool coverage and health
 
-### 20.1. “No findings” khi scan failed
+### 20.1. "No findings" when a scan failed
 
-Một scanner có thể:
-- Timeout/abort trước khi test API.
-- Quên load OpenAPI schema.
-- Mất quyền login/session.
-- Crawl chỉ được landing page.
-- Bị rate limit/WAF chặn.
-- Gửi request tới deprecated host.
-- Dùng scan profile loại security rules quan trọng.
-- Không upload report thành công.
-- Có lỗi parser khiến events không vào dashboard.
-- Bị rollback tool version hoặc stale policy.
+A scanner might:
+- Time out or abort before testing APIs.
+- Fail to load the OpenAPI schema.
+- Lose login/session state.
+- Crawl only the landing page.
+- Get blocked by rate limits or WAFs.
+- Target a deprecated host.
+- Run a profile disabling key security rules.
+- Fail to upload reports.
+- Hit parser errors dropping events before dashboard ingestion.
+- Run a rolled-back tool version or stale policy.
 
-Kết quả này phải là **INSUFFICIENT_EVIDENCE/SCAN_FAILURE**, không phải ZERO FINDINGS.
+Report such runs as **`INSUFFICIENT_EVIDENCE` / `SCAN_FAILURE`**, never `ZERO FINDINGS`.
 
-### 20.2. Health metrics tối thiểu
+### 20.2. Minimum health metrics
 
-- Scan run started, completed, failed, skipped.
-- Target reachability và identity.
-- Auth/login success và protected route coverage.
-- Number of routes/operations attempted.
-- Response status mix, 401/403/429/5xx trends.
-- Rule/plugin enabled count, config version.
+- Scan runs started, completed, failed, and skipped.
+- Target reachability and identity.
+- Auth/login success and protected route coverage.
+- Count of routes/operations actually attempted.
+- Status code mix and `401`/`403`/`429`/`5xx` trends.
+- Enabled rule/plugin counts and config versions.
 - Expected test fixtures triggered.
-- Tool engine/reporter ingestion errors.
-- Scan freshness và next due date.
-- Credential expiration và approvals.
+- Tool engine and reporter ingestion errors.
+- Scan freshness and next due date.
+- Credential expirations and approvals.
 - Evidence link availability.
 
-### 20.3. Dashboard phải tách security và telemetry health
+### 20.3. Dashboards must separate security posture from telemetry health
 
-**Không có security findings** chỉ có ý nghĩa khi tool chạy, target đúng, coverage đạt. Nếu không, hiển thị **UNKNOWN / UNHEALTHY / NOT ASSESSED**. Không dùng một màu xanh cho cả “scan không thấy lỗi” và “scan chưa chạy”.
+**"No security findings"** means something only when tools ran cleanly on the right target with verified coverage. Otherwise display **`UNKNOWN` / `UNHEALTHY` / `NOT ASSESSED`**. Never paint "clean scan" and "scan never ran" with the same green indicator.
 
-## 21. Root-cause analysis: sửa nguyên nhân, không chỉ triệu chứng
+## 21. Root-cause analysis: fix the cause, not just the symptom
 
-### 21.1. Từ observed behavior tới nơi cần sửa
+### 21.1. Tracing observed boundary behavior back to root cause
 
-Dynamic test thường nhìn thấy **triệu chứng ở ranh giới**: dữ liệu lộ, quyền được cấp sai, response không đúng, hệ thống chậm hoặc network request đi ngoài policy. Root cause có thể nằm ở:
-- Gateway/security filter chưa áp đúng.
-- Service thiếu object authorization.
-- Repository query không có tenant scope.
-- Cache key/routing làm trộn tenants.
-- Queue worker tin message không đáng tin.
-- Network/IAM/cloud policy quá rộng.
-- Serialization/template chưa encode đúng context.
-- Query builder ghép raw identifiers.
-- File converter không có resource limit.
-- Identity lifecycle/session invalidation chưa áp.
-- Error handling/logging tiết lộ thông tin.
-- Shared library/framework config ở nhiều services.
+Dynamic tests observe **boundary symptoms**: leaked data, wrong access grants, malformed responses, slowdowns, or out-of-policy egress. Root causes may live in:
+- Missing gateway/security filters.
+- Services lacking object authorization.
+- Repository queries missing tenant scope.
+- Cache keys or routing mixing tenants.
+- Queue workers trusting untrusted messages.
+- Overly permissive network/IAM/cloud policies.
+- Serializers or templates encoding for the wrong context.
+- Query builders concatenating raw identifiers.
+- File converters lacking resource bounds.
+- Unimplemented identity/session invalidation lifecycles.
+- Verbose error handlers and loggers leaking secrets.
+- Shared library or framework configs spanning many services.
 
-### 21.2. Bảng symptom → root cause → fix → proof
+### 21.2. Symptom → root cause → fix → proof table
 
-| Dynamic symptom | Root cause cần kiểm tra | Remediation gợi ý | Verification |
+| Dynamic symptom | Root cause to inspect | Suggested remediation | Verification |
 |---|---|---|---|
-| User A xem điểm lớp B | Role-only check, missing tenant relation | Object-level policy + data scoping | Cross-tenant negatives, DB/queue side effects |
-| SQLi-like behavior | Raw SQL concatenation | Bind values + allowlist identifiers | Code review, safe input, DAST/SAST |
-| Stored XSS | Raw HTML/DOM sink | Context-aware encoding/sanitization | Browser rendering across views |
-| SSRF | Arbitrary destination/redirect | Approved destination + egress policy | Controlled endpoints, redirect/egress checks |
-| Public report object | Storage policy/signed URL scope | Private storage + authorized download | Anonymous/cross-tenant denial |
-| Old token vẫn làm privileged action | Session/permission revocation semantics | Enforce lifecycle policy | Pre/post revocation workflow |
-| API trả 403 nhưng worker vẫn export | Authorization sau enqueue hoặc worker tin queue data | Check before durable action + worker-side policy | Job/storage/notification assertions |
-| File upload gây tải cao | Bounded processing thiếu | Quota, streaming, isolation, timeout | Safe resilience fixtures |
-| Diagnostic log lộ token | Raw request logging | Structured allowlist/redaction + rotate | Synthetic secret canaries, sink inspection |
-| Missing audit event | Emission/delivery pipeline gap | Durable audit and monitoring | Synthetic end-to-end event, outage test |
+| User A reads class B grades | Role-only check, missing tenant/class relation | Object-level policy + scoped data access | Cross-tenant negatives, DB/queue side effects |
+| SQLi-like behavior | Raw SQL concatenation | Bind parameters + allowlist identifiers | Code review, safe inputs, DAST/SAST |
+| Stored XSS | Raw HTML/DOM sink | Context-aware encoding/sanitization | Browser rendering across all views |
+| SSRF | Arbitrary destination/redirect | Approved mapping + egress policy | Controlled endpoints, redirect/egress checks |
+| Public report object | Storage policy / signed URL scope | Private storage + authorized download | Anonymous and cross-tenant denials |
+| Old token still executes privileged calls | Missing session/privilege revocation semantics | Enforce lifecycle policy | Pre/post-revocation workflow |
+| API returns `403` yet worker exports | Authorization checked post-enqueue or worker trusts queue | Authorize pre-enqueue + worker policy | Job/storage/notification assertions |
+| File upload spikes CPU/memory | Unbounded processing | Quotas, streaming, isolation, timeouts | Safe resilience fixtures |
+| Diagnostic log leaks tokens | Raw request logging | Structured allowlist/redaction + rotate | Synthetic secret canaries, sink review |
+| Missing audit event | Broken emission/delivery pipeline | Durable auditing and monitoring | Synthetic end-to-end event, outage tests |
 
-Không dùng “đã đổi một dòng” như căn cứ đóng mọi instances. Hãy liên kết **root-cause class** tới mọi code paths/assets thuộc population.
+Never close an entire defect class based on "changed one line." Map the **root-cause class** across every related code path and asset in scope.
 
-### 21.3. Fix có thể làm nảy sinh vulnerability khác
+### 21.3. Fixes can introduce new vulnerabilities
 
-Một bản vá nóng có thể:
-- Tắt authentication trên health/admin endpoint.
-- Chặn mọi request hợp lệ vì deny-by-default không có exception hợp lệ.
-- Tạo race mới khi authorize và mutate tách biệt.
-- Ghi raw request vào audit log.
-- Tăng database load do extra authorization query.
-- Dùng signed URL dài hạn không thu hồi.
-- Nâng dependency kéo vulnerable transitive package khác.
-- Dẫn tới rollback dùng image cũ.
+A rushed patch can:
+- Disable authentication on health/admin endpoints.
+- Block all valid traffic via broken deny-by-default logic.
+- Introduce race conditions by separating authZ from mutation.
+- Dump raw requests into audit logs.
+- Overload databases with unindexed authZ lookups.
+- Issue long-lived unrevocable signed URLs.
+- Upgrade a dependency and pull in another vulnerable transitive package.
+- Trigger a rollback to an older vulnerable image.
 
-Vì vậy remediation phải có **functional regression + security regression + non-functional tests** theo risk.
+Every remediation therefore requires **functional regression + security regression + risk-aligned non-functional tests**.
 
-### 21.4. Kết luận chính xác khi chỉ có mitigation
+### 21.4. Accurate status when only mitigated
 
-Nếu root cause chưa sửa nhưng chặn ingress bằng WAF, cần ghi MITIGATED, operational monitoring, ownership, expiry và residual risk. Có thể giảm priority nhưng không nên thay technical verdict thành FP/Fixed. Nếu nghĩa vụ pháp lý/hợp đồng yêu cầu sửa, risk acceptance cũng không tự làm nghĩa vụ biến mất.
+If root cause remains open while a WAF blocks ingress exploits, mark **`MITIGATED`** with operational monitoring, an owner, expiry, and residual risk. Priority may drop, yet technical status never becomes `FP` or `Fixed`. Where laws or contracts mandate remediation, internal risk acceptance does not waive those obligations.
 
-## 22. Remediation workflow có kiểm soát thay đổi
+## 22. Change-controlled remediation workflow
 
-### 22.1. Phân loại loại thay đổi
+### 22.1. Classifying change types
 
-- **Code fix:** sửa service/controller, template, query, parser.
+- **Code fix:** updates to services, controllers, templates, queries, parsers.
 - **Configuration fix:** security headers, TLS, CORS, cloud IAM, storage.
-- **Dependency fix:** version upgrade, backport, rebuild artifact.
+- **Dependency fix:** version upgrades, backports, artifact rebuilds.
 - **Architecture fix:** privilege separation, scoped queue workers, network segmentation.
-- **Operational mitigation:** disable feature, rotate key, revoke access, rate limit.
-- **Incident containment:** tạm ngắt compromised path, preserve evidence.
-- **Process fix:** thêm regression rule, owner, change approval hoặc monitoring.
+- **Operational mitigation:** disabling features, key rotation, access revocation, rate limits.
+- **Incident containment:** isolating compromised paths and preserving evidence.
+- **Process fix:** adding regression rules, owners, change gates, or monitoring.
 
-### 22.2. Change record cho finding
+### 22.2. Minimum change record for a finding
 
-Một change record tối thiểu:
-- Finding IDs, risk, affected assets.
-- Root-cause hypothesis/validated cause.
-- Remediation design và reviewer.
-- Source revision, PR/change ID.
-- Tests expected trước release.
-- Migration/configuration/feature flag requirements.
-- Backout/rollback và security consequences.
-- Build artifact/version/digest.
-- Deployment plan và affected population.
-- Re-scan plan, acceptance criteria, owner.
-- Monitoring/alert changes.
-- Residual risk/exception nếu chưa fix đủ.
+Capture at minimum:
+- Finding IDs, risk, and affected assets.
+- Root-cause hypothesis vs. validated cause.
+- Remediation design and reviewer.
+- Source revision and PR/change ID.
+- Pre-release expected tests.
+- Migration, configuration, and feature-flag steps.
+- Rollback plan and security impact of rolling back.
+- Build artifact, version, and digest.
+- Deployment plan and affected fleet population.
+- Re-scan plan, acceptance criteria, and owner.
+- Monitoring/alerting updates.
+- Residual risk or exception if partially fixed.
 
 ### 22.3. Emergency fixes
 
-Với active exploitation, response có thể cần **containment trước full verification**. Nhưng cần:
-1. Quyền phê duyệt incident/feature shutdown.
-2. Đánh giá side effects/availability.
-3. Ghi evidence và initial scope trước khi thay đổi nếu an toàn.
-4. Áp mitigation và kiểm tra quick negative control.
-5. Chuẩn bị root-cause fix.
-6. Deploy kiểm soát và test.
-7. Retest toàn scope có thời hạn.
-8. Hủy exception tạm khi fix hoàn tất.
-9. Post-incident review và tracking remaining risk.
+During active exploitation, **containment may precede full verification**. Still enforce:
+1. Proper approval for incident/feature shutdowns.
+2. Impact/availability assessment.
+3. Preserving initial evidence and scope safely before mutating state.
+4. Applying mitigation and verifying quick negative controls.
+5. Developing the root-cause fix.
+6. Controlled deployment and testing.
+7. Time-bound full-scope retesting.
+8. Revoking temporary exceptions once fixed.
+9. Post-incident review and tracking residual risk.
 
-Không khẳng định “verified fixed” khi mới có evidence mitigated.
+Never claim "verified fixed" when holding only mitigation evidence.
 
-## 23. Re-test sau remediation: những tầng cần chứng minh
+## 23. Re-testing post-remediation: four layers to prove
 
-### 23.1. Tầng thứ nhất: original finding
+### 23.1. Layer 1: original finding
 
-Đưa hệ thống về precondition đã tạo lỗi, chạy lại **test tối thiểu có thẩm quyền**, so expected/actual. Nếu scanner dùng cookie cũ và mọi request giờ trả 401, test gốc **chưa kiểm tra**. Cần authenticated context tương đương.
+Restore preconditions that triggered the flaw, run the **minimal authorized test**, and compare expected vs. actual. If the scanner held stale cookies and received `401` everywhere, the original flaw **was never retested**. Restore equivalent authenticated context.
 
-### 23.2. Tầng thứ hai: positive và negative controls
+### 23.2. Layer 2: positive and negative controls
 
-- **Positive:** user hợp lệ vẫn thực hiện được business action.
-- **Negative:** user ngoài quyền không thực hiện được.
-- **Boundary:** input invalid, extreme nhưng trong resource budget, session expired, tenant mismatch.
-- **Sibling path:** cùng weakness tại endpoints liên quan.
-- **Temporal:** revoke, delayed queue, rollback, expiry.
-- **Side effects:** DB, queue, storage, emails, logs.
+- **Positive:** authorized users still complete business workflows.
+- **Negative:** unauthorized users are denied.
+- **Boundary:** invalid inputs, extreme bounded inputs, expired sessions, tenant mismatches.
+- **Sibling paths:** same weakness class across related endpoints.
+- **Temporal:** revocation, delayed queues, rollbacks, expirations.
+- **Side effects:** DB, queues, storage, emails, logs.
 
-### 23.3. Tầng thứ ba: deployment identity
+### 23.3. Layer 3: deployment identity
 
-Một test pass ở staging không tự chứng minh production đang chạy fix. Cần source commit → build ID → artifact/image digest → release approval → deployed digest → runtime config mapping. Nếu không thể test xâm lấn production an toàn, có thể sử dụng **production-equivalent tests + deployed config/digest evidence + limited non-destructive probes**, nêu giới hạn.
+Passing in staging does not prove production runs the fix. Trace `source commit → build ID → artifact/image digest → release approval → deployed digest → runtime config`. Where intrusive production probes are unsafe, combine **production-equivalent tests + deployed config/digest evidence + bounded non-destructive checks**, stating limitations explicitly.
 
-### 23.4. Tầng thứ tư: monitoring/operating period
+### 23.4. Layer 4: monitoring and operating period
 
-Đối với high-risk issues, closure có thể cần quan sát sau rollout:
-- Số instance cũ còn chạy.
-- Security denial/abuse signals.
-- Application/worker error rate.
-- Queue lag và duplicate jobs.
+For high-risk issues, closure may require post-rollout observation of:
+- Any remaining older instances.
+- Security denial and abuse telemetry.
+- App and worker error rates.
+- Queue lag and duplicate jobs.
 - Audit event delivery.
 - API response anomalies.
-- Config drift/rollback events.
+- Config drift or rollback events.
 
-Đừng suy “không có incidents trong tuần” là proof không còn vulnerability nếu logs/detection coverage chưa được chứng minh.
+Never infer "zero incidents this week means the vulnerability is gone" without verified logging and detection coverage.
 
-### 23.5. Test outcome không chỉ Pass/Fail
+### 23.5. Test outcomes go beyond Pass/Fail
 
-| Outcome | Định nghĩa |
+| Outcome | Definition |
 |---|---|
-| **PASS** | Test thực thi, đúng target, expected behavior đạt, evidence đủ trong scope |
-| **FAIL** | Behavior trái acceptance criteria |
-| **BLOCKED** | Precondition/dependency không thỏa, test không thể chạy |
-| **NOT_RUN** | Chưa thực thi |
-| **ERROR** | Test tool/lab/permission hỏng |
-| **INCONCLUSIVE** | Kết quả không đủ chứng minh do nhiễu hoặc limits |
-| **NOT_APPLICABLE** | Có lý do rõ kiểm tra không áp dụng |
-| **EXCEPTION** | Có quyết định phê duyệt deviation; không tự là PASS |
+| **PASS** | Test ran on right target; expected behavior met; sufficient evidence in scope |
+| **FAIL** | Behavior violates acceptance criteria |
+| **BLOCKED** | Unmet preconditions/dependencies prevented execution |
+| **NOT_RUN** | Not executed |
+| **ERROR** | Test tool, lab, or permission failure |
+| **INCONCLUSIVE** | Insufficient proof due to noise or limits |
+| **NOT_APPLICABLE** | Documented rationale proves check inapplicable |
+| **EXCEPTION** | Approved deviation decision; never counts as PASS |
 
-Không tính BLOCKED/NOT_RUN/ERROR thành PASS chỉ để tăng verification coverage.
+Never count `BLOCKED`, `NOT_RUN`, or `ERROR` as `PASS` to inflate verification metrics.
 
-## 24. Bản sửa có hiện diện trong production không?
+## 24. Is the fix actually running in production?
 
 ### 24.1. Build-to-runtime chain
 
@@ -1042,129 +1042,129 @@ flowchart LR
     T --> E["Closure evidence"]
 ~~~
 
-Một mutable image tag như latest/prod có thể được thay mà không đổi tên. Với container cần đối chiếu **image digest**; với JAR/VM có thể dùng **artifact checksum/build ID** phù hợp. Nhận diện phải gắn target trong scan report, không suy từ tên môi trường.
+Mutable image tags like `latest` or `prod` can shift silently. Verify **image digests** for containers and **artifact checksums / build IDs** for JARs or VMs—bound directly to the scanned target, never assumed from environment names.
 
 ### 24.2. Fleet-level coverage
 
-Một hệ thống có:
-- Nhiều clusters/regions.
-- Canary và blue/green deployments.
-- Old pods/VM instances.
-- Scheduled jobs/cronjobs.
-- DR standby.
-- Sidecars và agents.
-- Worker với image khác API.
-- Rollback reference tới release cũ.
+Production fleets span:
+- Multiple clusters and regions.
+- Canary and blue/green deployments.
+- Legacy pods or VM instances.
+- Scheduled jobs and cronjobs.
+- DR standby environments.
+- Sidecars and agents.
+- Workers running separate images from APIs.
+- Rollback targets pointing to old releases.
 
-Re-scan một endpoint dễ trúng instance mới trong khi service khác còn vulnerable. **Affected population** và **actual deployed versions** là phần của closure claim.
+Re-scanning one endpoint can hit an updated pod while another service or region remains vulnerable. **Affected population** and **live deployed versions** belong inside closure claims.
 
-### 24.3. Rollback cũng là một security change
+### 24.3. Rollbacks are security changes
 
-Khi rollback về image cũ vì availability issue:
-- Xác định image cũ từng có confirmed findings nào.
-- Risk owner/incident leader quyết định phù hợp.
-- Áp controls tạm nếu cần.
-- Reopen technical findings đã quay trở lại.
-- Ghi incident/change timeline.
-- Deploy fixed stable image rồi retest.
-- Update inventory và reports.
+When rolling back to an older image for availability:
+- Identify which confirmed findings existed in that older image.
+- Engage risk owner / incident commander for risk decisions.
+- Apply interim controls if needed.
+- Reopen reintroduced technical findings.
+- Document the incident and change timeline.
+- Redeploy a fixed stable image and retest.
+- Update inventories and reports.
 
-**Finding closed không đồng nghĩa vulnerability không thể tái xuất.**
+**Closing a finding never means the vulnerability cannot return.**
 
-## 25. Re-scan policy, scanner changes và coverage
+## 25. Re-scan policies, scanner updates, and coverage
 
-### 25.1. Cùng điều kiện test để so trước/sau
+### 25.1. Hold conditions comparable for before/after checks
 
-So sánh result chỉ có giá trị khi biết:
-- Original/retest scanner engine và rule changes.
-- API spec/crawl scope.
-- Authentication roles/tenant fixtures.
+Comparing runs requires knowing:
+- Engine and rule changes between original and retest scanners.
+- API spec and crawl scope.
+- Auth roles and tenant fixtures.
 - Request payload classes.
-- Target environment/build.
-- Browser/network/proxy configuration.
-- Policy version/include-exclude rules.
-- Rate limits, WAF behavior.
-- Tool errors và sampling.
-- Start/end timestamps.
+- Target environment and build.
+- Browser, network, and proxy configs.
+- Policy versions and include/exclude lists.
+- Rate limits and WAF behavior.
+- Tool errors and sampling.
+- Start and end timestamps.
 
-### 25.2. Dùng cả baseline reproduction và scan hiện hành
+### 25.2. Pair baseline reproduction with current scans
 
-Một cách tốt:
-1. **Reproduce finding cũ** bằng điều kiện tương đương (hoặc giải thích vì sao không thể).
-2. **Run updated scan** để kiểm tra variants/new issues với current ruleset.
-3. **Review delta**: original finding, new findings, missing rules, changed asset scope.
-4. **Manual/domain tests** cho logic nghiệp vụ mà generic scanner khó thấy.
-5. **Report limitations** nếu scan coverage khác trước.
+Strong practice:
+1. **Reproduce the original finding** under equivalent preconditions (or explain why infeasible).
+2. **Run updated scans** to catch variants and new bugs under current rulesets.
+3. **Review deltas:** original finding, new findings, removed rules, changed asset scope.
+4. **Run manual/domain tests** for business logic missed by generic scanners.
+5. **Report limitations** whenever scan coverage shifts.
 
-Nếu finding ID biến mất do rule renaming, phải map stable fingerprint hoặc giữ evidence, không auto-close.
+If a finding ID vanishes after a rule rename, map stable fingerprints or retain evidence instead of auto-closing.
 
-### 25.3. Failure modes của pipeline
+### 25.3. Pipeline failure modes
 
-| Failure | Không nên kết luận | Việc cần làm |
+| Failure | Do not conclude | Required action |
 |---|---|---|
-| Scanner job timeout | “0 vulnerabilities” | Rerun, fix tool health |
-| Session hết hạn | “Authz fixed” | Reauthenticate, verify route coverage |
-| API URL đổi | “Finding disappeared” | Remap target, check legacy/bypass |
-| WAF chặn mọi payload | “Source code fixed” | Separate mitigation from remediation |
-| Scanner rule disabled | “No finding” | Restore controls/approval |
-| SCA database stale | “No CVE” | Update feed, note time |
-| Target 503/unavailable | “Exploit prevented” | Availability regression/Unknown |
-| Partial report upload | “Scan passed” | Fix ingestion, integrity check |
-| Old image region missed | “Fleet fixed” | Deploy/reconcile, partial finding |
+| Scanner job timeout | "0 vulnerabilities" | Rerun and restore tool health |
+| Session expired | "AuthZ fixed" | Re-authenticate and verify route coverage |
+| API URL changed | "Finding disappeared" | Remap targets and inspect legacy/bypass routes |
+| WAF blocked all payloads | "Source code fixed" | Separate mitigation from remediation |
+| Scanner rule disabled | "No findings" | Restore controls/approvals |
+| Stale SCA database | "No CVEs" | Refresh feed and record timestamp |
+| Target `503` / unavailable | "Exploit prevented" | Flag availability regression / Unknown |
+| Partial report upload | "Scan passed" | Fix ingestion and integrity checks |
+| Old image missed in one region | "Fleet fixed" | Deploy/reconcile; mark partial |
 
-### 25.4. Scan history và historical claims
+### 25.4. Scan history and historical claims
 
-Store original/retest report refs, scan policy versions và artifact IDs. Khi mới có advisory/rule, cần có khả năng rà lại **old release**; không overwrite toàn bộ lịch sử bằng “latest scan”.
+Store original/retest report references, scan policy versions, and artifact IDs. When new advisories or rules land, re-evaluate **older active releases** rather than overwriting history with "latest scan."
 
-## 26. Claim–Argument–Evidence (CAE) cho finding closure
+## 26. Claim–Argument–Evidence (CAE) for finding closure
 
-### 26.1. Claim phải hẹp và có điều kiện
+### 26.1. Claims must be narrow and conditional
 
-**Claim minh họa:**
+**Illustrative claim:**
 
-> Trong phạm vi các API export, report worker và download paths đã inventoried ở release R, môi trường E và kỳ T, finding F về cross-tenant grade export không còn tái hiện theo các negative/positive/temporal tests đã xác định. Fixed artifact digests được xác nhận tại targets trong scope, và không xuất hiện unauthorized DB/queue/storage/email side effects trong điều kiện kiểm thử. Các legacy paths chưa được kiểm tra được ghi riêng, không thuộc claim này.
+> Across inventoried export APIs, report workers, and download paths on release R, environment E, and period T, finding F regarding cross-tenant grade export no longer reproduces under defined negative, positive, and temporal tests. Fixed artifact digests are verified on in-scope targets with zero unauthorized DB/queue/storage/email side effects during testing. Unchecked legacy paths are tracked separately outside this claim.
 
-Đây là **mẫu cách viết**, không phải kết quả kiểm thử sản phẩm thật.
+This is a **writing template**, not real product test evidence.
 
 ### 26.2. Argument
 
-1. Finding F đã được xác minh với original reproduction.
-2. Threat/security objective và actor–resource policy rõ.
-3. Root-cause fix giải quyết sai sót tại đúng control point.
-4. Approved code/config/digests được triển khai trong affected population.
-5. Re-scan đúng tool/identity/coverage và thành công.
-6. Negative tests không tái hiện unauthorized access.
-7. Positive tests xác minh business flow hợp lệ.
-8. Async/side effects và alternate routes được test theo risk.
-9. Evidence bảo toàn provenance/time và không lộ sensitive data.
-10. Unknowns/exceptions được tách, reviewer kết luận theo policy.
+1. Finding F was confirmed with an original reproduction.
+2. Threats, security objectives, and actor–resource policies are clear.
+3. Root-cause fix enforces controls at the right boundary.
+4. Approved code, configs, and digests are deployed across affected targets.
+5. Re-scans ran cleanly with valid tools, identities, and coverage.
+6. Negative tests no longer reproduce unauthorized access.
+7. Positive tests confirm valid business flows still operate.
+8. Async side effects and alternate routes were checked per risk.
+9. Evidence preserves provenance/time without exposing sensitive data.
+10. Unknowns/exceptions remain separate; reviewer signed off per policy.
 
-### 26.3. Evidence cần gắn
+### 26.3. Evidence to attach
 
-- Initial finding/test run và redacted reproduction.
-- Risk/asset classification, accepted policy requirements.
-- Fix PR/commit/build/deployment records.
-- Authenticated API scanner report và coverage metadata.
-- Synthetic test cases và results.
-- DB/queue/file/audit event evidence.
-- IAM/config scope khi có.
-- Release/region/image inventory.
-- Independent reviewer/closure reason.
-- Known limitations, linked findings, residual risk.
+- Initial finding/run and redacted reproduction.
+- Risk/asset classifications and approved policy requirements.
+- Fix PR, commit, build, and deployment records.
+- Authenticated API scan reports and coverage metadata.
+- Synthetic test cases and execution outcomes.
+- DB, queue, file, and audit event logs.
+- IAM/config scope where relevant.
+- Release, region, and image inventories.
+- Independent reviewer decision and closure reason.
+- Known limitations, linked findings, and residual risk.
 
-### 26.4. Ba cấp effectiveness
+### 26.4. Three levels of effectiveness
 
-| Lớp | Câu hỏi | Evidence |
+| Layer | Question | Evidence |
 |---|---|---|
-| **Design effectiveness** | Fix thiết kế có ngăn root cause trong threat model không? | Requirements, architecture/policy review |
-| **Implementation effectiveness** | Code/config và các tests trên artifact đã build đúng không? | PR, unit/integration/DAST, scan/binary results |
-| **Operating effectiveness** | Fix đã chạy ở environment/kỳ/asset population được công bố và duy trì không? | Runtime digests, safe probes, monitoring/drift records |
+| **Design effectiveness** | Does the fix design eliminate the root cause under the threat model? | Requirements, architecture/policy reviews |
+| **Implementation effectiveness** | Do code, configs, and tests on built artifacts implement the fix accurately? | PRs, unit/integration/DAST, scan/binary checks |
+| **Operating effectiveness** | Is the fix running and sustained across the stated environment, window, and fleet? | Runtime digests, safe probes, monitoring/drift records |
 
-Một DAST scan pass trên staging chứng minh **một phần implementation**, không chứng minh production operating effectiveness trên mọi regions.
+Passing DAST in staging demonstrates **partial implementation effectiveness**, not production operating effectiveness across every region.
 
-## 27. Mẫu YAML hồ sơ xử lý finding
+## 27. YAML template for a finding handling record
 
-Mẫu dưới chứa **dữ liệu hư cấu và placeholders**; không dùng làm evidence thật hoặc tự hiểu là đã xác minh. Nó là schema nội bộ minh họa, không phải một format DAST chuẩn.
+The template below uses **synthetic values and placeholders**; never use it as real evidence or imply verification occurred. It is an illustrative internal schema, not a standard DAST exchange format.
 
 ~~~yaml
 finding_id: "DYN-FND-LEARNING-EXAMPLE-042"
@@ -1239,337 +1239,337 @@ reassessment_triggers:
   - "Incident or finding recurrence"
 ~~~
 
-### 27.1. Giữ technical và governance fields riêng
+### 27.1. Keep technical and governance fields separate
 
-**technical_status=CONFIRMED** nói finding ban đầu có thật; **verification.re_scan_status=PENDING** nói chưa kiểm tra bản sửa; **assessment.decision=INSUFFICIENT_EVIDENCE** nói chưa đủ kết luận đóng. Đừng dùng một boolean **fixed=true** để che sự khác biệt này.
+`technical_status=CONFIRMED` records that the initial flaw was real; `verification.re_scan_status=PENDING` states the fix awaits verification; `assessment.decision=INSUFFICIENT_EVIDENCE` blocks closure until proven. Never collapse these distinctions into a single `fixed=true` boolean.
 
-### 27.2. Xử lý linked finding/duplicates
+### 27.2. Managing linked findings and duplicates
 
-Một root cause có thể gắn nhiều URLs/roles/services. Dù gộp vào cùng parent ticket, giữ **affected variants** và tests. Khi một variant chưa fix, parent status có thể PARTIALLY_FIXED hoặc needs review; không xóa row đó khỏi population để báo full closure.
+One root cause can span multiple URLs, roles, or services. Even when consolidated into a parent ticket, track **all affected variants** and tests. If one variant remains unpatched, mark the parent `PARTIALLY_FIXED` or needs-review instead of deleting the variant to report full closure.
 
-## 28. Catalog yêu cầu xử lý finding có thể kiểm chứng
+## 28. Verifiable finding handling requirements catalog
 
-Các mã **DYN-REQ-001…DYN-REQ-030** là **quy ước nội bộ minh họa của bài**, không phải standard/control ID được ban hành bởi OWASP, NIST hay một công cụ DAST.
+Codes **`DYN-REQ-001`…`DYN-REQ-030`** are **illustrative internal lesson conventions**, not official control IDs published by OWASP, NIST, or any DAST vendor.
 
 | ID | Requirement | Acceptance criteria |
 |---|---|---|
-| **DYN-REQ-001** | Mọi dynamic finding có unique ID và scan/test source | Run ID, target, tool/timestamp, owner |
-| **DYN-REQ-002** | Kiểm tra tool health trước triage | Failure/partial reports không thành Pass |
-| **DYN-REQ-003** | Dynamic scan có authorization/ROE | Approved target, rate/stop/cleanup records |
-| **DYN-REQ-004** | Target identity và build/config rõ | Service/environment/digest/version links |
-| **DYN-REQ-005** | Authenticated scan có coverage proof | Actor/session/role/tenant và protected routes |
-| **DYN-REQ-006** | Findings có expected vs actual behavior | Reproduction/technical rationale |
-| **DYN-REQ-007** | Evidence được redact và lưu có kiểm soát | No raw tokens/grades; provenance/access |
-| **DYN-REQ-008** | FP và unknown không trộn với verified | Reviewer/taxonomy tests |
-| **DYN-REQ-009** | Severity dựa on contextual risk | Impact/exposure/preconditions/controls |
-| **DYN-REQ-010** | Confirmed findings có owner và timeline | SLA, escalation/ack tracking |
-| **DYN-REQ-011** | Các affected paths và assets được inventoried | Route/service/region/tenant population |
-| **DYN-REQ-012** | Root-cause remediation được review | Requirement, code/config/change evidence |
-| **DYN-REQ-013** | Positive control có trong retest plan | Legitimate business action vẫn hoạt động |
-| **DYN-REQ-014** | Negative tests cho resource/tenant/role | Unauthorized actor denied/no disclosure |
-| **DYN-REQ-015** | Side effects được kiểm tra khi phù hợp | DB/queue/storage/vendor/audit outcomes |
-| **DYN-REQ-016** | Async/replay/revocation behavior được đánh giá | Worker/job/TTL/recheck tests theo policy |
-| **DYN-REQ-017** | DAST/SAST/SCA/cloud methods đúng weakness | Method selection justification |
-| **DYN-REQ-018** | Scanner policy/ruleset/delta có provenance | Tool/config/current scan vs baseline |
-| **DYN-REQ-019** | Fix gắn đúng source/build/deployment | Commit/build/image digest/runtime |
-| **DYN-REQ-020** | Fleet rollout không còn affected instance | Actual inventory/reconciliation |
-| **DYN-REQ-021** | Scan timeout/401/WAF block không thành zero findings | Unknown/error/coverage gate |
-| **DYN-REQ-022** | Regression test kiểm tra sibling paths | Root-cause class coverage |
-| **DYN-REQ-023** | Mitigation/acceptance giữ technical verdict | Risk approval/expiry/compensation |
-| **DYN-REQ-024** | Closure phải có evidence và reviewer | Verified vs accepted/FP reason codes |
-| **DYN-REQ-025** | Finding reopens khi rollback/regression | Trigger/event tests |
-| **DYN-REQ-026** | Exception và limits được report | Ownership, scope, action/deadline |
-| **DYN-REQ-027** | Scan reports có retention/confidentiality | IAM/backup/evidence reference |
-| **DYN-REQ-028** | Scan platform health được monitor | Credentials, coverage, job errors, rule drift |
-| **DYN-REQ-029** | Metrics dùng đúng populations và states | Reopened/partial/unknown không tính Fixed |
-| **DYN-REQ-030** | Continuous assurance được thực hiện | Change/advisory/incident reassessment records |
+| **DYN-REQ-001** | Every dynamic finding has a unique ID and scan/test source | Run ID, target, tool/timestamp, owner |
+| **DYN-REQ-002** | Verify tool health prior to triage | Failed/partial runs never mark Pass |
+| **DYN-REQ-003** | Dynamic scans hold explicit authorization/ROE | Approved targets, rate/stop/cleanup records |
+| **DYN-REQ-004** | Target identity and build/config clearly captured | Service/env/digest/version links |
+| **DYN-REQ-005** | Authenticated scans include coverage proof | Actors/sessions/roles/tenants and protected routes |
+| **DYN-REQ-006** | Findings capture expected vs. actual behavior | Safe reproduction and technical rationale |
+| **DYN-REQ-007** | Evidence is redacted and stored under access controls | Zero raw tokens/grades; provenance/ACLs |
+| **DYN-REQ-008** | FPs and unknowns kept separate from verified items | Reviewer sign-off and taxonomy tests |
+| **DYN-REQ-009** | Severity reflects contextual risk | Impact/exposure/preconditions/controls |
+| **DYN-REQ-010** | Confirmed findings carry owners and timelines | SLAs, escalation/ack tracking |
+| **DYN-REQ-011** | Affected paths and assets inventoried | Route/service/region/tenant population |
+| **DYN-REQ-012** | Root-cause remediation reviewed | Requirement and code/config/change evidence |
+| **DYN-REQ-013** | Retest plans include positive controls | Legitimate business actions continue working |
+| **DYN-REQ-014** | Negative tests cover resource, tenant, and role boundaries | Unauthorized actors denied with zero disclosure |
+| **DYN-REQ-015** | Side effects inspected where relevant | DB/queue/storage/vendor/audit outcomes |
+| **DYN-REQ-016** | Async, replay, and revocation behaviors verified | Worker/job/TTL/re-check tests per policy |
+| **DYN-REQ-017** | DAST/SAST/SCA/cloud methods matched to weakness class | Method selection rationale |
+| **DYN-REQ-018** | Scanner policies, rulesets, and deltas carry provenance | Tool/config/current scan vs. baseline |
+| **DYN-REQ-019** | Fixes bind to source, build, and deployment | Commit/build/image digest/runtime |
+| **DYN-REQ-020** | Fleet rollout leaves zero affected instances | Actual inventory reconciliation |
+| **DYN-REQ-021** | Scan timeouts, `401`s, and WAF blocks never yield zero-findings Pass | Unknown/error/coverage gates |
+| **DYN-REQ-022** | Regression tests verify sibling paths | Root-cause class coverage |
+| **DYN-REQ-023** | Mitigations/acceptances preserve underlying technical verdict | Risk approval/expiry/compensating controls |
+| **DYN-REQ-024** | Closures require evidence and reviewer sign-off | Verified vs. accepted/FP reason codes |
+| **DYN-REQ-025** | Findings reopen on rollbacks or regressions | Trigger/event tests |
+| **DYN-REQ-026** | Exceptions and limits transparently reported | Ownership, scope, action/deadlines |
+| **DYN-REQ-027** | Scan reports enforce retention and confidentiality | IAM/backup/evidence references |
+| **DYN-REQ-028** | Scan platform health monitored continuously | Credentials, coverage, job errors, rule drift |
+| **DYN-REQ-029** | Metrics use accurate populations and states | Reopened/partial/unknown never counted Fixed |
+| **DYN-REQ-030** | Continuous assurance sustained over time | Change/advisory/incident reassessment records |
 
-### 28.1. Một requirement cụ thể
+### 28.1. A concrete requirement example
 
-**DYN-REQ-024 — Closure evidence và reviewer**
+**DYN-REQ-024 — Closure evidence and reviewer**
 
-- **Risk:** kỹ thuật chưa fix nhưng ticket bị đóng do tool báo zero findings.
-- **Population:** confirmed high-impact findings thuộc critical services.
-- **Trigger:** owner đề nghị Verified Fixed hoặc close.
-- **Required:** root-cause fix/change, deployed artifact identity, re-scan/test results with coverage, positive/negative tests, side effects/variants theo finding, known limits.
-- **Failure behavior:** missing/failed scan → INSUFFICIENT_EVIDENCE; retest reproduced → STILL_PRESENT; incomplete fleet → PARTIALLY_FIXED.
-- **Approval:** reviewer đúng thẩm quyền; risk acceptance là quyết định riêng.
+- **Risk:** technical defect unpatched while ticket closes because a tool reported zero findings.
+- **Population:** confirmed high-impact findings in critical services.
+- **Trigger:** owner requests `Verified Fixed` or closure.
+- **Required:** root-cause fix/change, deployed artifact identity, valid re-scan/test coverage, positive/negative tests, finding-appropriate side effects/variants, and known limits.
+- **Failure behavior:** missing/failed scan → `INSUFFICIENT_EVIDENCE`; retest reproduces → `STILL_PRESENT`; incomplete fleet → `PARTIALLY_FIXED`.
+- **Approval:** independent/authorized reviewer; risk acceptance tracked separately.
 - **Evidence:** immutable run refs, source/deploy versions, actual results, assessment date, owner.
-- **Reopen:** rollback/new affected path/security change hoặc incident.
+- **Reopen:** rollback, newly discovered affected path, security regression, or incident.
 
-### 28.2. Áp requirements theo risk, không máy móc
+### 28.2. Apply requirements by risk, not mechanically
 
-Không bắt mọi TLS header finding phải test queue side effects; không dùng SCA để kết luận object authz. Requirements cần được **chọn theo weakness, threat model, relevant trust boundaries và business criticality**.
+Do not force every TLS header finding to test queue side effects, and never use SCA to verify object authZ. Select requirements according to **weakness class, threat model, relevant trust boundaries, and business criticality**.
 
-## 29. Ma trận 40 phép kiểm thử cho finding lifecycle
+## 29. Matrix of 40 tests for the finding lifecycle
 
-Các mã **DYN-T01…DYN-T40** là catalog minh họa, không phải bộ test bắt buộc cho mọi finding. Một số test cần dữ liệu giả, sandbox, phạm vi được ủy quyền hoặc phê duyệt riêng. **Test oracle** phải lấy từ requirement/business policy và baseline evidence, không chỉ từ kết quả của scanner.
+Codes **`DYN-T01`…`DYN-T40`** form an illustrative catalog, not a mandatory suite for every finding. Several require synthetic fixtures, sandboxes, explicit authorization, or separate approvals. **Test oracles** must derive from requirements, business policies, and baseline evidence—never solely from scanner outputs.
 
-| Test ID | Scenario | Expected/verification |
+| Test ID | Scenario | Expected / verification |
 |---|---|---|
-| **DYN-T01** | Scan API đúng target/build | Report gắn service/environment/digest |
-| **DYN-T02** | Scanner token hết hạn | Coverage gap, không Pass |
-| **DYN-T03** | Cross-tenant read actor A/resource B | Deny/no data exposure |
-| **DYN-T04** | Assigned teacher đọc lớp thuộc quyền | Positive control pass |
-| **DYN-T05** | Role TEACHER không được sửa admin permissions | BFLA negative test deny |
-| **DYN-T06** | Unauthenticated actor gọi protected API | Reject theo authn policy |
-| **DYN-T07** | Token bị revoke trước privileged action | Behavior đúng lifecycle policy |
-| **DYN-T08** | Forged tenant/role header | Server không tin unchecked claims |
-| **DYN-T09** | SQL input chứa ký tự đặc biệt | Không điều khiển SQL syntax, chức năng đúng |
-| **DYN-T10** | Dynamic ORDER BY raw identifier | Reject/untrusted field mapped server-side |
-| **DYN-T11** | Stored text render ở HTML context | Không thực thi script ngoài policy |
-| **DYN-T12** | Stored data hiển thị trong admin/email view | Encoding/sanitization theo từng sink |
-| **DYN-T13** | CSRF trên cookie-authenticated mutation | State không thay đổi trái policy |
-| **DYN-T14** | Denied export request | Không unauthorized job/file/notification |
-| **DYN-T15** | Worker nhận job ngoài scope | Không thực thi với quyền service quá mức |
-| **DYN-T16** | Queue message replay/duplicate | Idempotency/authorization semantics đúng |
-| **DYN-T17** | Revoke assignment trước worker execution | Kết quả theo approved delegated/recheck model |
-| **DYN-T18** | Private report download bởi tenant khác | Deny, không lộ nội dung/file metadata |
-| **DYN-T19** | SSRF request tới synthetic disallowed destination | HTTP client/network policy chặn |
-| **DYN-T20** | SSRF redirect ngoài allowlist trong sandbox | Redirect policy/egress test đạt |
-| **DYN-T21** | Path traversal/file ID giả | Không truy cập files ngoài scope |
-| **DYN-T22** | Valid report export | Positive business flow và audit đạt |
-| **DYN-T23** | File upload quá size/độ sâu cho phép | Bounded reject, không DoS trong lab |
-| **DYN-T24** | Synthetic secret canary trong error path | Không lộ vào sinks thuộc scope |
-| **DYN-T25** | Scanner timeout/job aborted | FAILED/UNKNOWN, không zero findings |
-| **DYN-T26** | Scanner tất cả protected routes 401 | Auth/coverage alert và retest |
-| **DYN-T27** | API crawl thiếu route nhạy cảm | Coverage gap được báo |
-| **DYN-T28** | Scanner rule disabled không được duyệt | Policy deviation detected |
-| **DYN-T29** | Tool update đổi finding ID | Stable mapping/review, không auto-close |
-| **DYN-T30** | WAF chặn request nhưng source weakness còn | MITIGATED TP, không FP |
-| **DYN-T31** | Patch có ở repo nhưng runtime image cũ | Closure bị chặn |
-| **DYN-T32** | Một cluster/region còn vulnerable image | PARTIALLY_FIXED / fleet gap |
-| **DYN-T33** | Rollback về vulnerable version | Reopen/alert và risk review |
-| **DYN-T34** | Negative test pass nhưng positive requests toàn 503 | Fail/inconclusive, không fixed |
-| **DYN-T35** | Scanner report có raw token/cookie | Redaction/access policy kiểm soát |
-| **DYN-T36** | Finding technical TP có accepted risk | Risk decision riêng, không ghi FP |
-| **DYN-T37** | Reporter thiếu build/role/test IDs | Insufficient evidence |
-| **DYN-T38** | Fix một endpoint nhưng sibling bypass còn | Partial remediation, retest |
-| **DYN-T39** | Critical finding đóng thiếu independent review | Closure governance gate reject |
-| **DYN-T40** | New service/API thay access policy | Reassessment trigger/ticket đúng |
+| **DYN-T01** | Scan API on right target/build | Report binds to service/environment/digest |
+| **DYN-T02** | Scanner token expires | Coverage gap flagged; never Pass |
+| **DYN-T03** | Cross-tenant read by actor A on resource B | Denied / zero data disclosure |
+| **DYN-T04** | Assigned teacher reads own class | Positive control passes |
+| **DYN-T05** | `TEACHER` role tries modifying admin permissions | BFLA negative test denies |
+| **DYN-T06** | Unauthenticated caller hits protected API | Rejected per authN policy |
+| **DYN-T07** | Token revoked before privileged action | Enforces lifecycle policy |
+| **DYN-T08** | Spoofed tenant/role header | Server ignores unchecked client claims |
+| **DYN-T09** | SQL input with special characters | Never alters SQL syntax; feature works |
+| **DYN-T10** | Dynamic `ORDER BY` raw identifier | Rejected / mapped via server allowlist |
+| **DYN-T11** | Stored text rendered in HTML context | No out-of-policy script execution |
+| **DYN-T12** | Stored data displayed in admin/email views | Context-appropriate encoding/sanitization |
+| **DYN-T13** | CSRF on cookie-authenticated mutation | Zero out-of-policy state change |
+| **DYN-T14** | Denied export request | Zero unauthorized jobs, files, or notifications |
+| **DYN-T15** | Worker receives out-of-scope job | Refuses execution under broad service IAM |
+| **DYN-T16** | Queue message replay/duplicate | Enforces idempotency and authZ semantics |
+| **DYN-T17** | Assignment revoked before worker executes | Outcome matches approved delegation/re-check model |
+| **DYN-T18** | Private report downloaded by foreign tenant | Denied; leaks neither content nor metadata |
+| **DYN-T19** | SSRF targeting disallowed synthetic host | Blocked by HTTP client / network policy |
+| **DYN-T20** | SSRF redirect outside sandbox allowlist | Redirect/egress policy blocks |
+| **DYN-T21** | Synthetic path traversal / file ID probe | Cannot reach out-of-scope files |
+| **DYN-T22** | Valid report export | Positive flow and audit succeed |
+| **DYN-T23** | Oversized / deeply nested file upload | Bounded rejection; zero lab DoS |
+| **DYN-T24** | Synthetic secret canary on error paths | Never leaks into in-scope sinks |
+| **DYN-T25** | Scanner times out or aborts | `FAILED`/`UNKNOWN`, never zero findings |
+| **DYN-T26** | Scanner receives `401` on all protected routes | Auth/coverage alert and retest required |
+| **DYN-T27** | API crawl misses sensitive route | Coverage gap surfaced |
+| **DYN-T28** | Scanner rule disabled without approval | Policy deviation flagged |
+| **DYN-T29** | Tool update renames finding ID | Stable mapping/review; no auto-close |
+| **DYN-T30** | WAF blocks probe while source remains flawed | `MITIGATED` TP, not FP |
+| **DYN-T31** | Patch committed in repo while runtime image stays old | Closure blocked |
+| **DYN-T32** | One cluster/region still runs vulnerable image | `PARTIALLY_FIXED` / fleet gap |
+| **DYN-T33** | Rollback to vulnerable version | Reopen/alert and risk review |
+| **DYN-T34** | Negative tests pass while positives return `503` | Fail/inconclusive, not fixed |
+| **DYN-T35** | Scanner report stores raw tokens/cookies | Redaction/access controls enforce hygiene |
+| **DYN-T36** | Technical TP has accepted risk | Separate risk decision; never marked FP |
+| **DYN-T37** | Report lacks build/role/test IDs | `INSUFFICIENT_EVIDENCE` |
+| **DYN-T38** | One endpoint patched while sibling bypass remains | Partial remediation; retest |
+| **DYN-T39** | Critical finding closed without independent review | Closure gate rejects |
+| **DYN-T40** | New service/API alters access policy | Reassessment trigger/ticket generated |
 
-### 29.1. Phân loại test theo đối tượng
+### 29.1. Grouping tests by target
 
 - **Tool QA:** DYN-T01, T02, T25–T29, T35, T37.
 - **Security behavior:** T03–T24, T34, T38.
 - **Fix/deployment:** T31–T33.
 - **Governance/risk:** T30, T36, T39, T40.
 
-Một phép thử có thể thuộc nhiều nhóm. Không tuyên bố “40/40 pass” nếu nhiều tests không liên quan và chưa từng chạy. Để báo coverage, nêu rõ **selected tests, N/A reasons, actual outcomes và test population**.
+A single test can serve multiple groups. Never report "40/40 passed" when unrelated tests never ran. Report **selected tests, N/A rationales, actual outcomes, and test populations**.
 
-### 29.2. Không chỉ kiểm tra response status
+### 29.2. Check beyond response statuses
 
-Khi finding liên quan data access/transaction, expected results phải gồm:
-- HTTP/API response đúng security semantics.
-- Không có sensitive data trong response/error.
-- Không có unauthorized durable DB mutation.
-- Không có job/outbox/file phát sinh trái quyền.
-- Không có notification gửi sai người.
-- Audit event phù hợp, không lộ secrets.
-- Legitimate action vẫn hoạt động.
-- Test environment/runtime versions và time window được biết.
+When findings affect data access or transactions, expected outcomes include:
+- HTTP/API responses matching security semantics.
+- Zero sensitive data in responses or errors.
+- Zero unauthorized durable DB mutations.
+- Zero unauthorized jobs, outbox rows, or files generated.
+- Zero misdirected notifications.
+- Compliant audit events free of secrets.
+- Legitimate actions functioning normally.
+- Known environment/runtime versions and observation windows.
 
-### 29.3. Tại sao scanner test và business test tách nhau?
+### 29.3. Why scanner tests and business tests stay distinct
 
-DAST có thể thấy response 403 nhưng không biết report worker vẫn chạy. API/domain test có thể biết job state nhưng không kiểm tra security headers/TLS. Cần kết hợp **scanner findings, behavioral tests và runtime evidence**; mỗi nguồn hỗ trợ một claim khác nhau.
+DAST may observe `403` while remaining blind to a worker running asynchronously. Domain tests track job states while ignoring HTTP security headers or TLS. Combine **scanner findings, behavioral tests, and runtime evidence**, as each proves a different claim.
 
-## 30. Case study tổng hợp: xuất bảng điểm đa tenant
+## 30. Comprehensive case study: multi-tenant grade export
 
-### 30.1. Kiến trúc và mục tiêu
+### 30.1. Architecture and objectives
 
-Hệ thống học Java có:
-- Browser giảng viên.
-- API gateway với authentication.
-- Learning API/Spring service.
-- PostgreSQL lưu lớp/học viên/điểm.
-- Queue với export jobs.
-- Report worker đóng gói file.
+A Java learning system includes:
+- Instructor browser client.
+- Authenticated API gateway.
+- Learning API Spring service.
+- PostgreSQL storing classes, learners, and grades.
+- Export job queue.
+- Report worker packaging files.
 - Private object storage.
-- Download endpoint hoặc signed URL.
-- Security audit và monitoring.
+- Download endpoints or signed URLs.
+- Security auditing and monitoring.
 
-**Mục tiêu:** chỉ actor được phân công có quyền xuất điểm lớp tương ứng; luồng deny không tạo side effects; download vẫn phải được kiểm soát.
+**Objective:** only instructors assigned to a class may export its grades; denials trigger zero side effects; downloads remain access-controlled.
 
-### 30.2. Timeline phát hiện giả định
+### 30.2. Hypothetical finding timeline
 
-| Thời điểm | Sự kiện | Evidence cần |
+| Time | Event | Evidence needed |
 |---|---|---|
-| T1 | DAST/API test thấy teacher A tạo job cho class B | Actor/context, request, job ID |
-| T2 | Test owner xác minh A không có assignment B | Business policy, DB fixture |
-| T3 | AppSec xác nhận BOLA ở export endpoint | Reproduction, trace, impacts |
-| T4 | Nhóm API thêm per-class policy | Code/PR/change record |
-| T5 | Staging API trả deny đúng | Negative/positive tests |
-| T6 | Worker vẫn xử lý replay job B | Queue/storage evidence |
-| T7 | Worker-side policy và job signature được sửa | New build/config/digest |
-| T8 | Re-scan + end-to-end tests pass theo scope | Test result, scanner metadata |
-| T9 | Rollout mọi API/worker images | Actual runtime digests |
-| T10 | Reviewer đánh giá evidence và residual gaps | Assessment and decision |
+| T1 | DAST/API test sees teacher A submit a job for class B | Actor/context, request, job ID |
+| T2 | Test owner confirms A lacks assignment to B | Business policy, DB fixture |
+| T3 | AppSec confirms BOLA on export endpoint | Reproduction, trace, impact |
+| T4 | API team adds per-class policy | Code/PR/change record |
+| T5 | Staging API denies properly | Negative/positive tests |
+| T6 | Worker still processes replayed job B | Queue/storage evidence |
+| T7 | Worker-side policy and job signatures fixed | New build/config/digest |
+| T8 | Re-scans and E2E tests pass in scope | Test outcomes, scanner metadata |
+| T9 | All API/worker images rolled out | Live runtime digests |
+| T10 | Reviewer evaluates evidence and residual gaps | Assessment and decision |
 
-Thời điểm và dữ liệu là **giả định**; không khẳng định một hệ thống cụ thể đã bị khai thác.
+Timestamps and data are **hypothetical** and assert no breach of any real system.
 
-### 30.3. Hai finding hay một finding?
+### 30.3. Two findings or one?
 
-Có thể ghi một parent **Cross-tenant grade export** với affected paths API và worker, hoặc tách findings theo technical root cause. Quyết định tùy tracker/policy, nhưng phải giữ:
-- API role-only check.
-- Worker trust of unverified job/authority.
+Teams can track one parent **Cross-tenant grade export** covering API and worker paths, or split findings by technical root cause. Either works per tracker policy, provided you retain:
+- API role-only flaw.
+- Worker trusting unverified jobs/authority.
 - Storage download authorization.
-- Bằng chứng/test riêng.
-- Owners và remediation riêng.
-- Claim không mở rộng quá đã kiểm chứng.
+- Distinct evidence and tests.
+- Distinct owners and fixes.
+- Claims strictly bounded to verified scope.
 
-Nếu API đã fix nhưng worker chưa, overall finding có thể là **PARTIALLY_FIXED**; không đóng toàn bộ vì HTTP path sạch.
+If the API is fixed while the worker remains vulnerable, keep overall status at **`PARTIALLY_FIXED`**—never close globally because HTTP looks clean.
 
 ### 30.4. Negative test plan
 
-| Actor/action | Expected API | Expected downstream |
+| Actor / action | Expected API | Expected downstream |
 |---|---|---|
-| Teacher A export unassigned class B | Deny | No job, file, email |
-| Teacher A export class A | Allow/Accepted | Valid scoped job, private file |
-| Tenant A actor tải file tenant B | Deny | No data disclosure |
-| Forged client tenant header | No authority change | Worker ignores client-supplied scope |
-| Unauthorized queue producer sends fake job | Reject per service policy | No worker data access |
-| Permission revoked before execution | Defined outcome per approved delegation model | No behavior outside agreed policy |
-| Replay same valid job message | Idempotent result | No duplicate unauthorized side effects |
-| Worker image old vs new | Detect wrong release | Closure blocked if affected image remains |
+| Teacher A exports unassigned class B | Deny | Zero jobs, files, or emails |
+| Teacher A exports assigned class A | Allow/Accepted | Valid scoped job, private file |
+| Tenant A actor downloads tenant B file | Deny | Zero data disclosure |
+| Spoofed client tenant header | No privilege change | Worker ignores client scope |
+| Unauthorized queue producer sends forged job | Rejected per service policy | Zero worker data access |
+| Privileges revoked pre-execution | Matches approved delegation model | Zero out-of-policy behavior |
+| Replay same valid job message | Idempotent outcome | Zero duplicate unauthorized effects |
+| Old vs. new worker image | Mismatch detected | Closure blocked if old image remains |
 
-### 30.5. Incident/exposure assessment song song
+### 30.5. Parallel incident/exposure assessment
 
-Nếu finding đã dẫn tới lộ dữ liệu thật, root-cause remediation và retest **không tự hoàn thành**:
-- Investigate previous unauthorized exports.
-- Preserve audit logs/job/file access evidence.
-- Identify affected users/tenants and time windows.
-- Contain/revoke leaked signed URLs khi cần.
-- Privacy/Legal review theo nghĩa vụ áp dụng.
-- Mitigate vendor notification/retrieval consequences.
+If a flaw caused live data exposure, root-cause fixes and retests **do not complete the response**:
+- Investigate prior unauthorized exports.
+- Preserve audit logs and job/file access records.
+- Identify affected users, tenants, and time windows.
+- Contain or revoke leaked signed URLs where needed.
+- Engage Privacy/Legal on applicable duties.
+- Mitigate vendor notification or retrieval impact.
 - Document residual uncertainty.
 
-Không lưu full bảng điểm trong evidence hoặc issue tracker chỉ để chứng minh finding.
+Never paste full gradebooks into evidence stores or issue trackers merely to prove a finding.
 
-### 30.6. Kết luận assurance mẫu
+### 30.6. Sample assurance conclusion
 
-> **Đã xác minh trong scope:** các API, queue worker và download paths được liệt kê ở release image digests đã kiểm tra không còn tái hiện cross-tenant export với synthetic actor–resource fixtures; denied requests không tạo unauthorized downstream side effects trong observation window; positive authorized export flow vẫn hoạt động.  
-> **Giới hạn:** legacy batch export và các vendor-managed flows chưa có evidence đầy đủ, được ghi thành gaps riêng.  
-> **Hành động:** hoàn tất kiểm thử các paths còn lại, duy trì runtime digest reconciliation, theo dõi role/policy drift và mở lại finding khi có regression.
+> **Verified in scope:** Inventoried APIs, queue workers, and download paths running the inspected release digests no longer reproduce cross-tenant exports with synthetic actor–resource fixtures; denied requests produce zero unauthorized downstream side effects within the observation window; positive authorized export flows operate properly.  
+> **Limitations:** Legacy batch exports and vendor-managed flows lack full evidence and remain tracked as separate gaps.  
+> **Actions:** Complete testing on remaining paths, sustain runtime digest reconciliation, monitor role/policy drift, and reopen findings on regression.
 
-Đây là **mẫu cách viết kết luận**, không phải evidence về production.
+This is a **conclusion template**, not live production evidence.
 
-## 31. Case study 2: scanner báo SQL injection nhưng tool bị nhiễu
+## 31. Case study 2: noisy scanner flags SQL injection
 
-### 31.1. Quan sát
+### 31.1. Observation
 
-DAST cho rằng tham số query gây SQLi vì request đôi khi trả HTTP 500 và timing chênh lệch. Developer nói “không có SQLi vì ứng dụng dùng ORM”. AppSec chưa có code path và DB logs đầy đủ.
+DAST suspects SQL injection on a query parameter after sporadic HTTP `500`s and timing variance. Engineering replies "SQLi is impossible because we use an ORM." AppSec lacks full code paths and DB logs.
 
-### 31.2. Những câu hỏi quan trọng
+### 31.2. Key questions
 
-- Endpoint thực sự dùng ORM query parameterization hay raw native query?
-- Input có tham gia SQL identifiers/sort fragments?
-- HTTP 500 đến từ input parser, connection pool, WAF hay DB?
-- Network load có tạo chênh timing?
-- Scanner có đúng actor/target, test data và version?
-- Có response hay behavior khác chứng minh injection không?
-- DB permissions và data classification?
-- Có sibling route dùng raw query builder?
-- Có thể tái hiện an toàn với synthetic data trong lab?
+- Does the endpoint truly use parameterized ORM queries or raw native SQL?
+- Do inputs enter SQL identifiers or sort fragments?
+- Did `500`s originate from input parsers, connection pools, WAFs, or the DB?
+- Did network load skew timings?
+- Did the scanner use valid actors, targets, test data, and versions?
+- Do other responses or behaviors corroborate injection?
+- What are DB privileges and data classifications?
+- Do sibling routes use raw query builders?
+- Is safe reproduction with synthetic data feasible in the lab?
 
-### 31.3. Hành động hợp lý
+### 31.3. Reasonable next steps
 
-1. Phân loại **NEEDS_VALIDATION** cho đến khi evidence đủ.
-2. Thu request/response và error correlation đã redact.
-3. Review source/ORM/native query construction.
-4. Run safe integration tests kiểm tra input được bind, không đổi query structure.
-5. Test generic scanner theo scope đã duyệt nếu cần.
-6. Phân biệt tool FP với một error-handling issue thật.
-7. Nếu code raw concatenation có thật, remediation + retest.
-8. Nếu query parameterized đúng và heuristic bị nhiễu, FP có rationale/context.
-9. Đánh giá BOLA/tenant scoping riêng; SQLi FP không chứng minh cả endpoint an toàn.
+1. Hold at **`NEEDS_VALIDATION`** until evidence suffices.
+2. Gather redacted requests/responses and error correlation IDs.
+3. Review source ORM/native query construction.
+4. Run safe integration tests confirming inputs bind as values without altering syntax.
+5. Run scoped generic scanner probes if needed.
+6. Separate tool FPs from real error-handling bugs.
+7. If raw concatenation exists, remediate and retest.
+8. If queries parameterize safely and heuristics misfired, record FP with rationale/context.
+9. Evaluate BOLA/tenant scoping separately; a SQLi FP never proves the endpoint is secure.
 
-### 31.4. Tránh hai cực đoan
+### 31.4. Avoid both extremes
 
-- **Auto-FP:** vì scanner thiếu precision nên bác bỏ trước khi kiểm tra.
-- **Auto-TP:** vì scanner thấy 500 nên cho rằng attacker đọc được database.
+- **Auto-FP:** dismissing alerts pre-verification due to scanner imprecision.
+- **Auto-TP:** assuming attackers can dump the DB solely from a `500`.
 
-Security assurance yêu cầu evidence đủ để đưa kết luận tương xứng với claim và risk.
+Security assurance demands evidence proportional to the claim and risk.
 
-## 32. Case study 3: finding đã “sửa” nhưng production chưa đổi
+## 32. Case study 3: finding "fixed" while production lags
 
-### 32.1. Tình huống
+### 32.1. Scenario
 
-Scanner ở staging xác nhận object storage đã private, nhưng production còn object policy cho public read ở một bucket/region phụ. IaC trên main đã cập nhật; runtime resource tồn tại do manual override.
+Staging scans confirm object storage is private, yet production retains a public-read bucket policy in a secondary region due to a manual override despite updated IaC on `main`.
 
-### 32.2. Triage và closure
+### 32.2. Triage and closure
 
 - **Design/code evidence:** updated IaC.
-- **Implementation test:** staging policy và negative access test pass.
-- **Operating evidence:** production effective IAM/bucket policy còn public exposure ở một target.
-- **Technical status:** PARTIALLY_FIXED hoặc STILL_PRESENT theo scope, không VERIFIED_FIXED.
-- **Actions:** sửa drift/effective policy, rà alternate account/region, verify anonymous and unauthorized access deny, log change/incident impact khi cần.
-- **Residual risk:** xử lý theo data sensitivity và thời gian exposure.
+- **Implementation test:** staging policy and negative access tests pass.
+- **Operating evidence:** live effective IAM/bucket policy remains public in one target.
+- **Technical status:** `PARTIALLY_FIXED` or `STILL_PRESENT` per scope—never `VERIFIED_FIXED`.
+- **Actions:** remediate drift/effective policy, audit alternate accounts/regions, verify anonymous and unauthorized access denials, log change/incident impact where warranted.
+- **Residual risk:** evaluate based on data sensitivity and exposure window.
 
-Một dashboard CI “green” không thay effective cloud state.
+A green CI dashboard cannot override live cloud state.
 
-## 33. Case study 4: secret đã xóa khỏi code nhưng còn hiệu lực
+## 33. Case study 4: secret removed from code yet still active
 
-### 33.1. Tình huống
+### 33.1. Scenario
 
-Dynamic test/error report phát hiện bearer token trong response/log. Developer bỏ dòng debug, DAST sau sửa không còn thấy token. Nhưng credential cũ vẫn valid và từng được log nhiều ngày.
+Dynamic testing/error logs caught a bearer token in responses/logs. Engineering removed the debug log line, and re-running DAST found no token. Yet the old credential remained valid after sitting in logs for days.
 
-### 33.2. Việc phải kiểm chứng
+### 33.2. Verification steps required
 
-- Token/credential đã revoke/rotate theo policy.
-- Mọi affected services dùng secret mới an toàn.
-- Raw logging bị bỏ ở source, gateway và clients.
-- Synthetic canary tests không thấy leak trong sinks thuộc scope.
-- Logs/artifacts/history/caches được xem theo retention/incident policy.
-- Quyền đọc log và khả năng lạm dụng token được đánh giá.
-- Incident impact/notification obligations được xem khi áp dụng.
-- Negative/positive tests không để application mất chức năng.
-- Closure và exposure uncertainty được báo riêng.
+- Token/credential revoked or rotated per policy.
+- All affected services updated securely to new credentials.
+- Raw logging removed across source, gateways, and clients.
+- Synthetic canary tests show zero leaks across in-scope sinks.
+- Logs, artifacts, histories, and caches reviewed per retention/incident policy.
+- Log readers and potential token abuse assessed.
+- Incident impact and notification obligations evaluated where applicable.
+- Positive/negative tests confirm zero service breakage.
+- Closure and exposure uncertainty reported separately.
 
-**Không còn thấy token ở response mới chưa đủ chứng minh credential cũ không gây rủi ro.**
+**Seeing no token in fresh responses does not eliminate risk from the exposed credential.**
 
-## 34. Findings remediation và xử lý sai lệch
+## 34. Remediation outcomes and handling deviations
 
-### 34.1. Phân loại kết quả kiểm chứng
+### 34.1. Classifying post-fix observations
 
-| Observation sau fix | Technical state | Next action |
+| Post-fix observation | Technical state | Next action |
 |---|---|---|
-| Original weakness tái hiện | STILL_PRESENT | Reopen root-cause fix |
-| API fix nhưng worker bypass | PARTIALLY_FIXED | Expand scope, fix worker |
-| Scanner mất authentication | INSUFFICIENT_EVIDENCE | Repair credentials, retest |
-| Tool error/timeout | INSUFFICIENT_EVIDENCE | Fix pipeline, rerun |
-| New build pass nhưng prod old digest | DEPLOYMENT_GAP/PARTIAL | Rollout/reconcile |
-| WAF blocks nhưng source vulnerable | MITIGATED | Risk/controls review, plan fix |
-| Finding hypothesis bác bỏ bằng evidence | FALSE_POSITIVE | Rationale, review/trigger |
-| Security requirement không áp dụng trong stated scope | NOT_APPLICABLE | Document scope |
-| Root cause fixed, tests/deploy verified | VERIFIED_FIXED | Independent closure decision |
-| Vi phạm có thật, risk được duyệt giữ lại | RISK_ACCEPTED | Deadline, compensating controls, monitoring |
-| Lỗ hổng tái xuất sau release | REOPENED | Incident/finding lifecycle |
+| Original weakness reproduces | `STILL_PRESENT` | Reopen root-cause fix |
+| API patched yet worker bypasses | `PARTIALLY_FIXED` | Expand scope; patch worker |
+| Scanner lost authentication | `INSUFFICIENT_EVIDENCE` | Repair credentials; retest |
+| Tool error/timeout | `INSUFFICIENT_EVIDENCE` | Fix pipeline; rerun |
+| New build passes while prod runs old digest | `DEPLOYMENT_GAP` / `PARTIAL` | Roll out and reconcile |
+| WAF blocks while source stays vulnerable | `MITIGATED` | Review risk/controls; plan permanent fix |
+| Finding hypothesis refuted by evidence | `FALSE_POSITIVE` | Record rationale, review/trigger |
+| Requirement inapplicable in stated scope | `NOT_APPLICABLE` | Document scope |
+| Root cause fixed; tests and deploy verified | `VERIFIED_FIXED` | Independent closure decision |
+| Real violation formally accepted | `RISK_ACCEPTED` | Deadline, compensating controls, monitoring |
+| Flaw recurs post-release | `REOPENED` | Incident/finding lifecycle |
 
-### 34.2. Root-cause remediation hơn “fix scanner”
+### 34.2. Root-cause remediation beats "fixing the scanner"
 
-Một tool báo XSS ở HTML text; developer đổi response để không có payload marker, scanner không báo nữa. Nhưng nếu UI vẫn dùng unsafe innerHTML ở route khác, underlying XSS risk chưa được xử lý. Bản sửa phải giải quyết **unsafe sink/encoding** và được kiểm chứng bởi context-specific tests, không chỉ làm signature không match.
+A tool flags XSS in HTML text; a developer alters one response to suppress the marker so the scanner quiets down. If the UI still feeds `innerHTML` unsafely on another route, underlying XSS persists. Patch the **unsafe sink/encoding** and verify with context-specific tests instead of dodging scanner signatures.
 
-### 34.3. Finding closure checklist riêng cho reviewer
+### 34.3. Reviewer closure checklist
 
-Reviewer nên xác nhận:
-1. Technical verdict và affected population có căn cứ.
-2. Remediation/mitigation model đúng security requirement.
-3. Fix code/config/build identity hiện diện.
-4. Re-scan targeted và current scan hợp lệ.
-5. Positive/negative/side-effect tests phù hợp risk.
-6. Không có blocker/unknown bị tính Pass.
-7. Limitations/exceptions có owner.
-8. Business/incident impact đã được xử lý hoặc workstream riêng.
-9. Evidence bảo vệ và truy xuất được.
-10. Reopen/monitoring triggers đã ghi.
+Reviewers should confirm:
+1. Technical verdict and affected population are well-founded.
+2. Remediation/mitigation aligns with security requirements.
+3. Fix code, configs, and build identities are verified present.
+4. Targeted re-scans and current scans are valid.
+5. Positive, negative, and side-effect tests match risk.
+6. Zero blockers or unknowns were counted as Pass.
+7. Limitations and exceptions have assigned owners.
+8. Business/incident impacts were handled or tracked separately.
+9. Evidence is protected and traceable.
+10. Reopen and monitoring triggers are recorded.
 
-### 34.4. Closure không phải xóa rủi ro lịch sử
+### 34.4. Closure does not erase historical exposure
 
-Đã khắc phục lỗ hổng hiện tại không chứng minh **không ai từng khai thác trước đó**. Một vụ việc có dữ liệu bị lộ cần incident/privacy processes và exposure investigation riêng. Giữ history của findings theo retention policy để phục vụ audit/incident và học cách ngăn recurrence.
+Patching a bug today does not prove **nobody exploited it previously**. Data-exposure incidents require separate incident/privacy workflows and exposure investigations. Retain finding histories per policy for audits, incidents, and recurrence prevention.
 
-## 35. Continuous dynamic testing và finding monitoring
+## 35. Continuous dynamic testing and finding monitoring
 
-### 35.1. Vòng lặp assurance
+### 35.1. Assurance loop
 
 ~~~mermaid
 flowchart TD
@@ -1581,351 +1581,341 @@ flowchart TD
     V --> C["Closure review"]
     C --> O["Monitor scanner health + controls"]
     O --> H{"System, threat, config changes?"}
-    H -->|"Có"| R
-    H -->|"Không"| O
+    H -->|"Yes"| R
+    H -->|"No"| O
 ~~~
 
-### 35.2. Trigger tái đánh giá
+### 35.2. Reassessment triggers
 
-- Thêm API endpoint, GraphQL/gRPC operation hoặc admin route.
-- Identity provider/token/session/role/tenant model thay đổi.
-- Gateway/WAF/CORS/CSRF/auth policy thay.
-- Cache key, queue, worker hoặc file download path đổi.
-- Dependency/framework/template/serializer upgrade.
-- Database permissions/tenancy/storage policy thay.
-- Multi-region deployment/rollout/rollback.
-- New data classification/sensitivity hoặc business workflow.
-- Vulnerability advisory hoặc penetration testing finding mới.
-- Security incident, detection signal hoặc bug bounty report.
-- Scanner tool/ruleset/credentials/API schema thay.
-- Test scope/discovered assets thay, unknown components tăng.
-- Risk acceptance đến hạn, exception expired, SLA quá hạn.
+- New API endpoints, GraphQL/gRPC operations, or admin routes.
+- Changes to identity providers, tokens, sessions, roles, or tenant models.
+- Changes to gateways, WAFs, CORS, CSRF, or auth policies.
+- Changes to cache keys, queues, workers, or file download paths.
+- Dependency, framework, template, or serializer upgrades.
+- Database permission, tenancy, or storage policy updates.
+- Multi-region deployments, rollouts, or rollbacks.
+- New data sensitivity classifications or business workflows.
+- Fresh vulnerability advisories or penetration test findings.
+- Security incidents, detection alerts, or bug bounty reports.
+- Scanner tool, ruleset, credential, or API schema changes.
+- Scope/asset-discovery shifts or growing unknown components.
+- Approaching risk-acceptance deadlines, expired exceptions, or SLA breaches.
 
-### 35.3. Vai trò của automation
+### 35.3. Role of automation
 
-Automation có thể:
-- Mở finding từ scanner report.
-- Deduplicate bằng stable fingerprints.
-- Gắn service owners từ asset registry.
-- Route tickets theo severity.
-- Chạy scan/retest khi release/change.
-- Check missing evidence/expired exceptions.
-- Verify image/config drift và reopen.
-- Cảnh báo scanner auth/crawl failures.
-- Tạo dashboard coverage và SLA.
+Automation can:
+- Open findings from scanner reports.
+- Deduplicate via stable fingerprints.
+- Assign service owners from asset registries.
+- Route tickets by severity.
+- Trigger scans/retests on releases or changes.
+- Flag missing evidence and expired exceptions.
+- Detect image/config drift and reopen findings.
+- Alert on scanner auth/crawl failures.
+- Render coverage and SLA dashboards.
 
-Nhưng **automation không tự tạo hiểu biết về business authorization**. Nó cần policy definitions và test fixtures đúng; với high-impact findings vẫn phải có review và risk decision theo thẩm quyền.
+However, **automation cannot invent business authorization understanding**. It depends on accurate policy definitions and fixtures; high-impact findings still require human review and authorized risk decisions.
 
-### 35.4. Lịch chạy không là một bằng chứng đầy đủ
+### 35.4. Running on a schedule is not full evidence
 
-Một scanner chạy mỗi ngày nhưng chỉ crawl landing page không có giá trị assurance cao. Đo **target population, authenticated route coverage, rule health, actual tests, evidence freshness và fix deployment** chứ không chỉ số lượng scan jobs.
+A daily scanner crawling only the landing page yields weak assurance. Measure **target population, authenticated route coverage, rule health, executed tests, evidence freshness, and fix deployments**—not scan job counts.
 
-## 36. Metrics: đo hiệu quả xử lý finding một cách trung thực
+## 36. Metrics: measuring finding handling honestly
 
-### 36.1. Những số đo hữu ích
+### 36.1. Useful metrics
 
-| Metric | Mục đích | Điều cần cảnh giác |
+| Metric | Purpose | Caution |
 |---|---|---|
-| **Valid scan coverage** | % targets/routes trong population có scan hợp lệ | Scanner chạy không đồng nghĩa route được test |
-| **Authenticated route coverage** | Số protected operations được truy cập với đúng role | HTTP 200 login page không đủ |
-| **Time to triage** | Từ finding đến technical verdict có evidence | False positive có thể cần nghiên cứu lâu hơn |
-| **Confirmed high-risk open findings** | Remaining security exposure | Số lượng không đo được blast radius |
-| **Time to contain** | Từ phát hiện đến giảm tác động khẩn | Contained không là fixed |
-| **Time to fix deployed** | Bản sửa chạy trên affected assets | Repo merged không đủ |
-| **Time to verified closure** | Fix deployed đến retest/reviewer decision | Closure nhanh không đồng nghĩa đúng |
-| **% confirmed findings có targeted retest** | Độ phủ behavior verification | Phải có positive/negative/side-effect testing |
-| **% verified closures có runtime digest proof** | Traceability build→deploy | Một digest chưa đại diện toàn fleet |
-| **% findings PARTIALLY_FIXED** | Scope chưa được xử lý | Không gộp vào fixed |
-| **% INSUFFICIENT_EVIDENCE** | Các unknowns/evidence debt | Cần định nghĩa status nhất quán |
-| **Reopened findings** | Regression/rollback/drift | Tăng có thể do detection tốt hơn |
-| **Scan tool error rate** | Reliability của nguồn evidence | Không đo error thì “0” không đáng tin |
-| **High-risk finding SLA breaches** | Khả năng phản ứng theo policy | Exception có owner khác fixed |
-| **Exceptions expired** | Governance debt | Risk accepted không làm lỗ hổng hết hạn |
-| **Missing asset/owner rate** | Inventory/ownership quality | Mẫu số cần fleet/repo/asset source độc lập |
-| **False-positive reversal rate** | Chất lượng triage | Gắn evidence cho lý do đổi verdict |
-| **Remediation regression rate** | Tính bền vững của fix | Cần theo version và affected path |
-| **% critical findings có evidence redacted/protected** | Privacy/evidence quality | Redaction không thay provenance |
-| **Mean time to verify scanner outage** | Assurance availability | Không nhầm tool uptime với coverage |
+| **Valid scan coverage** | % of target/route population validly scanned | Running a scanner does not mean routes were tested |
+| **Authenticated route coverage** | Protected operations reached under valid roles | HTTP `200` login pages do not count |
+| **Time to triage** | Lag from finding to evidence-backed verdict | False positives may require deeper analysis |
+| **Confirmed high-risk open findings** | Remaining active security exposure | Counts do not express blast radius |
+| **Time to contain** | Lag from discovery to emergency impact reduction | Contained is not fixed |
+| **Time to fix deployed** | Fixes running on affected live assets | Repo merge is insufficient |
+| **Time to verified closure** | Deployed fix to retest/reviewer decision | Fast closure does not guarantee correctness |
+| **% confirmed findings with targeted retest** | Behavioral verification breadth | Must span positive, negative, and side-effect checks |
+| **% verified closures with runtime digest proof** | Build→deploy traceability | One digest may miss fleetwide drift |
+| **% findings `PARTIALLY_FIXED`** | Remaining unpatched scope | Never fold into fixed |
+| **% `INSUFFICIENT_EVIDENCE`** | Unknowns and evidence debt | Enforce consistent status definitions |
+| **Reopened findings** | Regressions, rollbacks, drift | Increases may reflect sharper detection |
+| **Scan tool error rate** | Evidence source reliability | Without error tracking, "0" is untrustworthy |
+| **High-risk finding SLA breaches** | Policy responsiveness | Accepted exceptions differ from fixed |
+| **Expired exceptions** | Governance debt | Accepted risk does not expire away the bug |
+| **Missing asset/owner rate** | Inventory/ownership hygiene | Denominator requires an independent asset/fleet source |
+| **False-positive reversal rate** | Triage accuracy | Preserve evidence justifying verdict flips |
+| **Remediation regression rate** | Fix durability | Track by version and affected path |
+| **% critical findings with redacted/protected evidence** | Privacy and evidence hygiene | Redaction does not replace provenance |
+| **Mean time to verify scanner outage** | Assurance availability | Never confuse tool uptime with coverage |
 
-### 36.2. Mẫu số phải được công bố
+### 36.2. Always publish the denominator
 
-Ví dụ “95% findings đã xử lý” chưa đủ vì:
-- Đếm candidate alerts hay confirmed vulnerabilities?
-- Một lỗi trên 100 hosts tính 1 finding hay 100 affected instances?
-- “Xử lý” nghĩa developer fixed, deployed, retested, accepted risk hay false positive?
-- Số scanner failed/unknown là bao nhiêu?
-- Có missing tenants/regions/services không?
-- Có hết hạn SLA/exception không?
-- Có reopened findings đã chuyển status nhưng dashboard vẫn tính closed không?
+Saying "95% of findings resolved" means little unless you specify:
+- Are you counting candidate alerts or confirmed vulnerabilities?
+- Does one flaw across 100 hosts count as 1 finding or 100 instances?
+- Does "resolved" mean fixed in code, deployed, retested, risk-accepted, or false positive?
+- How many scans failed or remain unknown?
+- Are tenants, regions, or services missing?
+- Are SLAs or exceptions expired?
+- Are reopened findings still counted closed on dashboards?
 
-Các metric phải nói **time window, source, numerator, denominator, state definitions và exclusions**.
+Metrics must state **time windows, sources, numerators, denominators, state definitions, and exclusions**.
 
-### 36.3. KPI không nên khuyến khích thao túng
+### 36.3. Avoid KPIs that incentivize gaming
 
-Một mục tiêu “0 critical findings” có thể khiến team:
-- Tắt rule.
-- Giảm severity không có rationale.
-- Chuyển TP thành FP.
-- Đóng ticket trước retest.
-- Không đưa scanner lỗi vào dashboard.
-- Loại legacy systems khỏi inventory.
+A "0 critical findings" target pushes teams to:
+- Disable rules.
+- Downgrade severities without rationale.
+- Relabel TPs as FPs.
+- Close tickets prior to retesting.
+- Hide scanner errors from dashboards.
+- Drop legacy systems from inventories.
 
-Nên phối hợp **risk-weighted open TP, time-to-verify, coverage quality, scanner health, retriage/reopen và exception governance**; review sample quality định kỳ.
+Combine **risk-weighted open TPs, time-to-verify, coverage quality, scanner health, retriage/reopen counts, and exception governance**, auditing samples periodically.
 
-## 37. RACI: phân quyền trách nhiệm và review
+## 37. RACI: dividing accountability and review
 
-R = Responsible, A = Accountable, C = Consulted, I = Informed. Bảng sau là **mô hình tham khảo**, cần điều chỉnh theo tổ chức.
+R = Responsible, A = Accountable, C = Consulted, I = Informed. This table is a **reference model** to adapt to your organization.
 
-| Hoạt động | Developer/Tech Lead | AppSec/Assurance | QA/Tester | Platform/SRE | Product/Risk Owner |
+| Activity | Developer / Tech Lead | AppSec / Assurance | QA / Tester | Platform / SRE | Product / Risk Owner |
 |---|---|---|---|---|---|
-| Tiếp nhận finding, kiểm tra source | C | A/R | R | C | I |
-| Safe reproduction/scan authorization | C | A | R | R hỗ trợ | C |
-| Technical verdict TP/FP/Unknown | C | A/R | R | C | C |
-| Business impact/priority | C | R | C | C | A |
-| Containment khi có incident | R | R | C | R | A theo thẩm quyền |
-| Remediation root cause | A/R | C | R test | R config/deploy | C |
+| Finding intake & source check | C | A/R | R | C | I |
+| Safe repro / scan authorization | C | A | R | R (support) | C |
+| Technical verdict (TP/FP/Unknown) | C | A/R | R | C | C |
+| Business impact / priority | C | R | C | C | A |
+| Incident containment | R | R | C | R | A (per authority) |
+| Root-cause remediation | A/R | C | R (tests) | R (config/deploy) | C |
 | Build/release artifact mapping | C | C | C | A/R | I |
-| Positive/negative/async retest | R | A/R review | R | R verify runtime | C policy |
-| Scan tooling/ruleset health | C | A policy | R | R operation | I |
+| Positive/negative/async retest | R | A/R (review) | R | R (runtime verify) | C (policy) |
+| Scan tooling/ruleset health | C | A (policy) | R | R (ops) | I |
 | Closure evidence/approval | C | A/R | R | R | C |
-| Risk acceptance/exception | C | C | C | C | A/R theo thẩm quyền |
-| Continuous monitoring/reopen | R code | A/R security | R tests | R runtime | C |
-| Privacy/legal incident handling | C | C | I | C | A khi được ủy quyền |
+| Risk acceptance/exception | C | C | C | C | A/R (per authority) |
+| Continuous monitoring/reopen | R (code) | A/R (security) | R (tests) | R (runtime) | C |
+| Privacy/legal incident handling | C | C | I | C | A (when delegated) |
 
-### 37.1. Reviewer độc lập
+### 37.1. Independent reviewers
 
-Đối với high-impact findings, reviewer cần:
-- Không chỉ tin developer self-attestation.
-- Hiểu business policy và attack preconditions.
-- Có quyền kiểm tra evidence/target identity.
-- Review negative/positive/side-effect tests.
-- Xác nhận exclusions và uncertainty.
-- Biết ai được quyền chấp nhận residual risk.
+For high-impact findings, reviewers should:
+- Not rely solely on developer self-attestation.
+- Understand business policies and attack preconditions.
+- Hold access to inspect evidence and target identities.
+- Review negative, positive, and side-effect tests.
+- Confirm exclusions and remaining uncertainty.
+- Know who holds authority to accept residual risk.
 
-Nếu một người kiêm cả developer và security reviewer trong nhóm nhỏ, có thể dùng peer approval, recorded justification và periodic independent review theo risk để giảm xung đột lợi ích.
+When one person serves as both developer and security reviewer in a small team, mitigate conflicts via peer approval, recorded rationale, and periodic independent risk reviews.
 
-### 37.2. Vendor và third-party findings
+### 37.2. Vendor and third-party findings
 
-Với hệ thống managed SaaS, bên mua có thể không có quyền chạy intrusive test. Cần:
-- Supplier report/attestation đúng product/version/period.
-- Incident/advisory notification process.
-- Test API boundaries do mình kiểm soát.
-- Các contractual access/audit rights khi áp dụng.
-- Compensating controls ở tenant/customer side.
-- Evidence gaps và residual risk owner.
-- Không tự khẳng định đã fix một vendor issue chỉ dựa trên “support ticket closed”.
+For managed SaaS, buyers often lack permission for intrusive testing. Require:
+- Supplier reports/attestations matching exact product, version, and period.
+- Incident and advisory notification workflows.
+- Testing across API boundaries you control.
+- Contractual audit/access rights where applicable.
+- Tenant/customer-side compensating controls.
+- Explicit evidence gaps and residual-risk owners.
+- Never claim a vendor bug is fixed solely because a "support ticket closed."
 
-## 38. Những sai lầm thường gặp
+## 38. Common mistakes
 
-**“Scanner báo finding nghĩa chắc chắn có lỗ hổng.”** Cần verify rule, target, reproduction, expected security policy và false-positive possibilities.
+**"Scanner reported a finding so a vulnerability definitely exists."** Verify rules, targets, reproduction, expected policy, and false-positive possibilities.
 
-**“Scanner không báo sau sửa nghĩa đã fixed.”** Có thể scanner mất auth/coverage hoặc target khác.
+**"Scanner stopped alerting post-fix so it's fixed."** The scanner may have lost auth, dropped coverage, or hit a different target.
 
-**“HTTP 403 chứng minh không lộ dữ liệu.”** Queue/file/cache/notification vẫn có thể có side effects.
+**"HTTP 403 proves zero data leaked."** Queues, files, caches, and notifications can still trigger side effects.
 
-**“Chỉ cần test URL ban đầu.”** Root cause có thể có sibling paths/worker/direct APIs.
+**"Testing only the original URL suffices."** Root causes often affect sibling paths, workers, and direct APIs.
 
-**“Không tái hiện một lần nghĩa false positive.”** Preconditions, role, timing, WAF, config và data state có thể khác.
+**"One failed repro proves false positive."** Preconditions, roles, timings, WAFs, configs, and data states may differ.
 
-**“Một unit test pass chứng minh production.”** Cần artifact, runtime config, deployment/fleet mapping.
+**"A passing unit test proves production."** Require artifact, runtime config, and deployment/fleet verification.
 
-**“WAF chặn attack nghĩa vulnerability đã bị loại.”** Đây có thể là mitigation với residual risk.
+**"WAF blocks attacks so the vulnerability is gone."** That is mitigation carrying residual risk.
 
-**“Đã merge PR là finding được khắc phục.”** Build, rollout, old images và worker chưa chắc đã cập nhật.
+**"PR merged means finding resolved."** Builds, rollouts, old images, and workers may lag behind.
 
-**“Scan được mỗi ngày nghĩa coverage tốt.”** Nếu chỉ crawl landing page, confidence thấp.
+**"Daily scans ensure high coverage."** Crawling only the landing page gives low confidence.
 
-**“403/429/503 từ scanner đều giống deny đúng.”** Đây có thể là auth/crawl failure hoặc availability issue.
+**"403/429/503 from the scanner mean proper denial."** They often reflect auth/crawl failures or availability problems.
 
-**“No alert nghĩa không có exploitation.”** Logging/detection/source coverage có thể thiếu.
+**"No alerts means zero exploitation."** Logging, detection, and source coverage may have gaps.
 
-**“Secret không còn trong log mới nên an toàn.”** Credential cũ còn valid có thể cần revoke/rotate và incident review.
+**"Secret gone from fresh logs means safe."** Exposed credentials still valid may need revocation, rotation, and incident review.
 
-**“Một high severity scanner rating đủ ra priority.”** Cần business impact, exposure, preconditions và controls.
+**"A High scanner rating determines priority alone."** Factor in business impact, exposure, preconditions, and controls.
 
-**“Một finding duplicate có thể xóa path phụ.”** Duplicate vẫn phải giữ affected cases và verification.
+**"Duplicate findings can drop secondary paths."** Duplicates must still retain affected cases and verification.
 
-**“False positive và not applicable là một.”** Technical rule invalid và outside-scope có thể cần chứng cứ khác.
+**"False positive and not applicable are identical."** Invalid technical rules vs. out-of-scope targets require different proof.
 
-**“Risk accepted là fixed.”** Acceptance là governance decision, không thay technical status.
+**"Risk accepted means fixed."** Acceptance is a governance decision, not a technical state change.
 
-**“Một region sạch nghĩa cả fleet sạch.”** Cần population và runtime image/config reconciliation.
+**"One clean region means the whole fleet is clean."** Reconcile populations and live image/config versions.
 
-**“Rollback không ảnh hưởng finding đã đóng.”** Old version có thể đưa vulnerability trở lại.
+**"Rollbacks do not affect closed findings."** Older versions can reintroduce patched flaws.
 
-**“Không cần positive control nếu negative test deny.”** Service outage 503 có thể làm test trông sạch.
+**"No positive control needed if negative tests deny."** A `503` service outage makes negative tests look clean.
 
-**“DAST trả 0 findings là zero vulnerabilities.”** DAST có blind spots về business logic, unsupported routes, native dependencies, runtime.
+**"DAST returning 0 findings means zero vulnerabilities."** DAST has blind spots across business logic, unvisited routes, native dependencies, and runtime layers.
 
-**“Raw logs càng đầy đủ càng tốt.”** Scans/reports có thể chứa PII/tokens; cần data minimization và confidentiality.
+**"More raw logs is always better."** Scans/reports capture PII and tokens; enforce data minimization and confidentiality.
 
-**“Risk acceptance xóa obligation.”** Nghĩa vụ pháp lý/hợp đồng không tự hết do exception nội bộ.
+**"Risk acceptance erases legal duties."** Regulatory and contractual obligations persist despite internal exceptions.
 
-**“Chỉ làm remediation khi exploit chứng minh thành công.”** Một weakness có evidence đáng tin vẫn cần triage/risk response, không nên thử destructive exploit để xác nhận.
+**"Remediate only after proving full exploitation."** Credible vulnerability evidence justifies triage and risk response without risky destructive exploits.
 
-**“Không cần theo dõi sau closure.”** Changes và rollback có thể làm assumptions/controls lỗi thời.
+**"No monitoring needed after closure."** Code edits and rollbacks invalidate prior assumptions and controls.
 
-## 39. Bài tập thực hành
+## 39. Hands-on exercises
 
-### Bài tập A — Finding hay chỉ observation?
+### Exercise A — Finding or mere observation?
 
-DAST gửi một ký tự đặc biệt vào endpoint và nhận HTTP 500; tool gắn SQL injection Critical. Thiết kế triage plan để phân biệt parser error, WAF, DB error và query syntax manipulation. Nêu điều kiện TP/FP/Unknown và dữ liệu không nên thu từ production.
+DAST sends a special character, gets HTTP `500`, and flags Critical SQL injection. Design a triage plan separating parser errors, WAFs, DB errors, and query syntax manipulation. State TP/FP/Unknown criteria and data never to pull from production.
 
-### Bài tập B — Authorization đa tenant
+### Exercise B — Multi-tenant authorization
 
-Teacher A có thể gọi GET grades của tenant B. Viết actor/resource matrix, expected policy, safe reproduction, impacted assets, risk và closure tests. Bổ sung positive control cho teacher đúng lớp.
+Teacher A can call `GET` grades for tenant B. Write the actor/resource matrix, expected policy, safe reproduction, affected assets, risk, and closure tests, including positive controls for the assigned instructor.
 
-### Bài tập C — API 403 nhưng worker vẫn tạo file
+### Exercise C — API returns 403 yet worker creates files
 
-Sau fix, API trả 403 với request sai quyền. Job record vẫn được tạo và worker xử lý sau 3 giây. Viết finding root cause, observation window, DB/queue/storage/audit assertions và tiêu chí đóng.
+Post-fix, the API returns `403` on unauthorized calls, yet a job record is inserted and the worker runs 3 seconds later. Document root cause, observation windows, DB/queue/storage/audit assertions, and closure criteria.
 
-### Bài tập D — Scanner mất session
+### Exercise D — Scanner loses session
 
-Scanner kết thúc “0 findings”, nhưng 80% protected routes trả 401 và OAuth token hết hạn giữa chừng. Phân loại kết quả scan, cách khôi phục profile, đo coverage và policy không được đánh dấu Pass.
+A scanner finishes with "0 findings," yet 80% of protected routes returned `401` after its OAuth token expired mid-run. Classify the scan outcome, fix the profile, measure coverage, and define policies preventing a Pass mark.
 
-### Bài tập E — XSS contexts
+### Exercise E — XSS contexts
 
-Một input hiển thị an toàn trong HTML text, nhưng raw-injected ở inline JavaScript tại trang admin. Hãy phân loại hai findings, thiết kế context-specific tests và remediation, tránh suppress cả template.
+An input renders safely in HTML text yet injects raw into inline JavaScript on an admin page. Classify both findings, design context-specific tests and remediation, and avoid suppressing the whole template.
 
-### Bài tập F — SQL injection qua ORDER BY
+### Exercise F — SQL injection via ORDER BY
 
-Ứng dụng đã dùng PreparedStatement cho WHERE nhưng nối query param sort vào SQL syntax. Đề xuất remediation bằng server-side allowlist, negative/positive tests và SAST/DAST evidence.
+An app uses `PreparedStatement` for `WHERE` clauses yet concatenates a `sort` query param into SQL syntax. Propose remediation via server-side allowlists, negative/positive tests, and SAST/DAST evidence.
 
-### Bài tập G — SSRF
+### Exercise G — SSRF
 
-Một API import chỉ cho chọn partner ID, nhưng đối tác có HTTP redirect. Xác định actor nào điều khiển destination và trust boundaries, thiết kế allowed/disallowed synthetic endpoints, egress monitoring, redirect policy tests. Không thử truy cập tài nguyên ngoài quyền.
+An import API accepts only partner IDs, yet a partner endpoint issues HTTP redirects. Identify who controls destinations and trust boundaries; design allowed/disallowed synthetic endpoints, egress monitoring, and redirect policy tests without probing out-of-scope resources.
 
-### Bài tập H — Session và recovery
+### Exercise H — Sessions and recovery
 
-Người dùng logout, API vẫn nhận token cũ trong một số điều kiện. Xác định thiết kế token lifecycle được phê duyệt (self-contained vs revocation), test expected expiry/revoke, gateway/backend consistency và evidence.
-
-### Bài tập I — Secret trong DAST report
-
-Scanner lưu raw Authorization header vào report. Token cũ còn valid; report được chia sẻ rộng. Đề xuất containment, revoke/rotate, evidence handling, scanner configuration fix, retest và incident review.
-
-### Bài tập J — Rollback
-
-Release mới khắc phục BOLA nhưng vì outage, production rollback về vulnerable image. Viết reopen trigger, emergency risk approval/mitigation, monitoring, safe retest, deployment timeline và closure plan sau đó.
-
-### Bài tập K — Cloud storage public access
-
-DAST phát hiện object có thể anonymous read. IaC đã khóa public access nhưng một region vẫn public do drift. Xây technical status, affected population, effective policy tests, containment và evidence.
-
-### Bài tập L — File upload và resource budget
-
-Một scanner phát hiện server chậm khi xử lý file lớn. Thiết kế kiểm thử an toàn trong lab với size/depth/time bounds, monitoring CPU/memory, stop conditions và positive/negative tests. Không tạo DoS ngoài môi trường được cấp phép.
-
-### Bài tập M — SLA và technical states
-
-Có 20 confirmed findings: 8 Fixed Deployed, nhưng chỉ 5 retested; 4 mitigated bằng WAF, 3 risk accepted, 2 partially fixed và 3 scanner jobs failed. Các nhóm có thể giao nhau. Thiết kế dashboard không đếm trùng và không tự coi Fixed Deployed là Verified.
-
-### Bài tập N — Evidence record
-
-Viết YAML finding cho một API issue gồm tool/version, route, actor/role/tenant, original observation, risk, owner, fix, tests, deployed image digest, reviewer và limitations. Không dùng PII/tokens thật.
-
-### Bài tập O — Claim–Argument–Evidence
-
-Một DAST report pass trên staging nhưng production chưa có digest inventory; worker và download chưa được test. Viết claim tối đa có thể bảo vệ, argument/evidence, gaps và next actions, không khẳng định end-to-end fixed.
-
-### Bài tập P — 90-day program
-
-Thiết kế chương trình 90 ngày cho nhóm Java:
-1. Chuẩn hóa taxonomy và finding schema.
-2. Inventory critical endpoints/services/tenants và owners.
-3. Xác định rules of engagement cho DAST/fuzzing.
-4. Tạo synthetic actors/role matrices.
-5. Tích hợp scan health/coverage dashboard.
-6. Viết targeted regression tests cho BOLA/SQLi/XSS.
-7. Đưa retest/build/deploy identity vào CI/release workflow.
-8. Thiết lập reviewer/exception/risk acceptance.
-9. Chuẩn hóa evidence handling và privacy.
-10. Diễn tập rollback và finding reopen.
-11. Đo false positives, unknowns, verification time và coverage.
-12. Xuất báo cáo assurance với scope, limitations và action owners.
-
-### Bài tập Q — Case study hỗn hợp
-
-Một nền tảng có:
-- 500 dynamic scanner alerts, 150 đã được xác nhận là TP.
-- 130 alerts là FP với rationale có reviewer.
-- 80 alerts chưa triage, còn lại duplicates/not applicable/khác.
-- Một scan “0 vulnerabilities” thực tế chỉ truy cập login page.
-- 30 findings được developer đóng vì PR merged, trong đó 10 regions vẫn chạy old image.
-- 4 findings đã mitigated bằng WAF nhưng chưa sửa root cause.
-- 6 exceptions hết hạn.
-- Một legacy batch worker có quyền đọc mọi bảng điểm.
-
-Hãy:
-1. Xây taxonomy/status report và nêu những phép cộng không thể thực hiện từ dữ liệu thiếu.
-2. Xác định top 5 risk scenarios cần xử lý.
-3. Đưa ra target/identity/coverage checks trước khi tin scanner.
-4. Viết remediation plan cho API và worker.
-5. Thiết kế positive/negative/side-effect tests.
-6. Xác định evidence cần để close từng loại finding.
-7. Phân biệt mitigation, accepted risk, FP và verified fix.
-8. Đề xuất metrics và next review triggers.
-
-## 40. Checklist xử lý finding trong dynamic testing
-
-Checklist là công cụ kiểm tra quy trình, **không phải tuyên bố rằng tất cả vulnerabilities đã được loại bỏ**.
-
-- [ ] Test/scanner có authorization và rules of engagement rõ.
-- [ ] Target asset, environment, endpoint, build/config/version và thời điểm được ghi.
-- [ ] Tool/ruleset/scan policy/credentials/coverage được kiểm chứng.
-- [ ] Scanner errors, partial runs, auth failures, timeouts được hiển thị riêng.
-- [ ] Finding có unique ID, root-cause hypothesis, affected asset và owner.
-- [ ] Original observation/expected/actual/reproduction có evidence đã redact.
-- [ ] Business policy, trust boundary và actor/resource relationship rõ.
-- [ ] Technical validity phân biệt TP/FP/Unknown/Not applicable/Duplicate.
-- [ ] Không tự xem failure to exploit hoặc low risk là false positive.
-- [ ] Severity/priority dựa vào impact, exposure, conditions, controls và uncertainty.
-- [ ] High-risk findings được triage và escalate theo policy.
-- [ ] Mitigation/containment khác permanent root-cause fix.
-- [ ] Remediation acceptance criteria có thể kiểm thử, không chỉ “fix code”.
-- [ ] Fix commit/build/artifact digest và actual deployed versions được đối chiếu.
-- [ ] Affected paths/services/roles/tenants/regions/worker jobs được inventoried.
-- [ ] Positive controls chứng minh legitimate business actions còn hoạt động.
-- [ ] Negative controls cho cross-role/tenant/object, invalid inputs và bypass.
-- [ ] Async DB/queue/cache/file/vendor side effects được xem khi liên quan.
-- [ ] Temporal/replay/revocation/rollback được kiểm tra theo risk.
-- [ ] DAST/SAST/SCA/cloud/config methods được chọn đúng loại weakness.
-- [ ] Original reproduction được kiểm tra lại với preconditions phù hợp.
-- [ ] New tool/ruleset và scanner drift được ghi, không auto-close finding ID biến mất.
-- [ ] Scan “0 findings” chỉ được dùng khi tool healthy và coverage đạt.
-- [ ] Re-scan report có run IDs, actual results, warnings và evidence references.
-- [ ] Report/ticket không chứa raw session tokens/PII hoặc uncontrolled exports.
-- [ ] Unverified legacy/vendor/region paths được ghi exclusions và owners.
-- [ ] PARTIALLY_FIXED/MITIGATED/ACCEPTED không tự thành VERIFIED_FIXED.
-- [ ] Reviewer phù hợp thẩm quyền và độc lập theo risk phê duyệt closure.
-- [ ] Exceptions có scope, residual risk, compensating controls và expiry.
-- [ ] Incident/privacy impacts từ vulnerability đã xảy ra được xử lý song song khi cần.
-- [ ] Reopen triggers có rollback, code/config/role/threat changes.
-- [ ] Scan health, source coverage, tool errors và SLA được monitor liên tục.
-- [ ] Dashboard metrics có time window, population và state definitions.
-- [ ] Claim–Argument–Evidence nêu rõ điều đã chứng minh và còn chưa biết.
-- [ ] Không đưa một status “Closed” thành khẳng định hệ thống không có vulnerability.
-
-## 41. Ghi nhớ
-
-1. **Finding trong dynamic testing là một quan sát cần kiểm chứng** theo security requirement, context và evidence; không phải bản án scanner đưa ra.
-2. Chuỗi xử lý là **intake → scan/target validation → technical triage → risk prioritization → ownership → remediation → retest → deployment verification → evidence review → monitoring**.
-3. **True Positive, False Positive, Not Applicable, Duplicate và Insufficient Evidence** khác nhau; risk acceptance/mitigation cũng không phải technical fix.
-4. **Tái hiện an toàn và có thẩm quyền** giúp xác minh đúng threat mà không làm tổn hại hệ thống, tài khoản hoặc dữ liệu thật.
-5. **Authenticated DAST cần coverage**: biết actor/role, tenant, route, scan rules và trạng thái tool; “0 findings” khi scanner thất bại là không có cơ sở.
-6. **Root-cause remediation** phải giải quyết các trust boundaries và sibling paths, không chỉ sửa một status code hoặc né payload của scanner.
-7. Với BOLA/logic nghiệp vụ, **positive/negative tests và kiểm tra DB/queue/storage side effects** quan trọng hơn một HTTP 403 đơn lẻ.
-8. **Fix commit → build/artifact digest → runtime deployed state → targeted retest** là chuỗi evidence để kết luận bản sửa đã thực sự hoạt động.
-9. **Mitigated hoặc Risk Accepted** có thể giảm exposure nhưng không đồng nghĩa **Verified Fixed**; những trường hợp đó cần owner, controls và review period.
-10. **Scanner failures, missing assets và incomplete evidence** phải báo Unknown/Unhealthy, không được tính Pass.
-11. **Claim–Argument–Evidence** tạo kết luận có giới hạn về target, release, policy, thời gian, tests, risk và những điều chưa đánh giá.
-12. Sau closure, **continuous assurance** cần monitoring, regression tests, scan coverage, deployment reconciliation, SLA, reassessment và khả năng mở lại khi assumptions thay đổi.
-
-
-
-
-
-
-
-
-
-
+After logout, the API still accepts old tokens under certain conditions. Identify the approved token lifecycle (stateless vs. revocable), test expected expiry/revocation, gateway/backend parity, and evidence.
+
+### Exercise I — Secrets in DAST reports
+
+A scanner saved raw `Authorization` headers into a widely shared report while the token remained valid. Outline containment, revocation/rotation, evidence hygiene, scanner config fixes, retesting, and incident review.
+
+### Exercise J — Rollback
+
+A new release fixed BOLA, yet an outage forced a production rollback to the vulnerable image. Define reopen triggers, interim risk approvals/mitigations, monitoring, safe retests, deployment timelines, and subsequent closure.
+
+### Exercise K — Public cloud storage access
+
+DAST finds an anonymously readable object. IaC blocks public access, yet one region stays public via drift. Establish technical status, affected population, effective policy tests, containment, and evidence.
+
+### Exercise L — File uploads and resource budgets
+
+A scanner observes server slowdowns on large files. Design safe lab tests with size/depth/time bounds, CPU/memory telemetry, stop conditions, and positive/negative cases without causing out-of-scope DoS.
+
+### Exercise M — SLAs and technical states
+
+Across 20 confirmed findings: 8 are Fixed Deployed (only 5 retested), 4 mitigated by WAF, 3 risk accepted, 2 partially fixed, and 3 scanner jobs failed (categories may overlap). Design a non-double-counting dashboard that never conflates Fixed Deployed with Verified.
+
+### Exercise N — Evidence record
+
+Author a YAML finding record for an API issue capturing tool/version, route, actor/role/tenant, original observation, risk, owner, fix, tests, deployed image digest, reviewer, and limitations—using zero real PII or tokens.
+
+### Exercise O — Claim–Argument–Evidence
+
+A staging DAST report passes, yet production lacks a digest inventory and worker/download paths went untested. Draft the strongest defensible claim, argument/evidence, gaps, and next steps without claiming end-to-end remediation.
+
+### Exercise P — 90-day program
+
+Design a 90-day plan for a Java engineering team:
+1. Standardize finding taxonomy and schemas.
+2. Inventory critical endpoints, services, tenants, and owners.
+3. Define rules of engagement for DAST/fuzzing.
+4. Build synthetic actors and role matrices.
+5. Integrate scan health and coverage dashboards.
+6. Write targeted regression tests for BOLA/SQLi/XSS.
+7. Bind retests and build/deploy identities into CI/release flows.
+8. Establish reviewer, exception, and risk-acceptance governance.
+9. Standardize evidence privacy and handling.
+10. Drill rollbacks and finding reopening.
+11. Track false positives, unknowns, verification time, and coverage.
+12. Publish assurance reports with scope, limitations, and action owners.
+
+### Exercise Q — Mixed case study
+
+A platform reports:
+- 500 dynamic scanner alerts, 150 confirmed TP.
+- 130 FP alerts with reviewer rationale.
+- 80 untriaged alerts, remainder duplicates/N/A/other.
+- One "0 vulnerabilities" scan actually hit only the login page.
+- 30 findings closed by developers on PR merge while 10 regions run old images.
+- 4 findings WAF-mitigated without root-cause fixes.
+- 6 expired exceptions.
+- One legacy batch worker able to read all gradebooks.
+
+Tasks:
+1. Build a taxonomy/status report noting calculations blocked by missing data.
+2. Identify the top 5 risk scenarios needing action.
+3. Specify target/identity/coverage gates before trusting scanner output.
+4. Write a remediation plan spanning APIs and workers.
+5. Design positive, negative, and side-effect tests.
+6. Define closure evidence per finding category.
+7. Separate mitigations, accepted risks, FPs, and verified fixes.
+8. Propose metrics and upcoming review triggers.
+
+## 40. Finding handling checklist for dynamic testing
+
+Checklists verify process discipline, **never claiming all vulnerabilities are eliminated**.
+
+- [ ] Tests/scanners hold clear authorization and rules of engagement.
+- [ ] Target assets, environments, endpoints, builds/configs/versions, and timestamps recorded.
+- [ ] Tools, rulesets, scan policies, credentials, and coverage verified.
+- [ ] Scanner errors, partial runs, auth failures, and timeouts surfaced distinctly.
+- [ ] Findings carry unique IDs, root-cause hypotheses, affected assets, and owners.
+- [ ] Original observations, expected/actual behaviors, and reproductions preserve redacted evidence.
+- [ ] Business policies, trust boundaries, and actor/resource relations are clear.
+- [ ] Technical validity separates TP, FP, Unknown, Not Applicable, and Duplicate.
+- [ ] Failed exploitation or low risk is never automatically marked FP.
+- [ ] Severity/priority weighs impact, exposure, preconditions, controls, and uncertainty.
+- [ ] High-risk findings are triaged and escalated per policy.
+- [ ] Mitigations/containment kept distinct from permanent root-cause fixes.
+- [ ] Remediation acceptance criteria are testable rather than vague ("fix code").
+- [ ] Fix commits, builds, artifact digests, and live deployed versions reconciled.
+- [ ] Affected paths, services, roles, tenants, regions, and workers inventoried.
+- [ ] Positive controls confirm legitimate actions keep working.
+- [ ] Negative controls cover cross-role/tenant/object access, malformed inputs, and bypasses.
+- [ ] Async DB, queue, cache, file, and vendor side effects verified where applicable.
+- [ ] Temporal, replay, revocation, and rollback scenarios tested per risk.
+- [ ] DAST/SAST/SCA/cloud/config methods matched to weakness classes.
+- [ ] Original reproductions retested under accurate preconditions.
+- [ ] Tool/ruleset upgrades and scanner drift tracked without auto-closing vanished IDs.
+- [ ] "0 findings" accepted only when tools are healthy and coverage is proven.
+- [ ] Re-scan reports record run IDs, actual results, warnings, and evidence refs.
+- [ ] Reports/tickets omit raw session tokens, PII, and uncontrolled exports.
+- [ ] Unverified legacy, vendor, and regional paths logged as exclusions with owners.
+- [ ] `PARTIALLY_FIXED`, `MITIGATED`, and `ACCEPTED` never promoted to `VERIFIED_FIXED`.
+- [ ] Appropriately authorized, independent reviewers approve high-risk closures.
+- [ ] Exceptions capture scope, residual risk, compensating controls, and expiry.
+- [ ] Incident/privacy impacts from live exposures handled in parallel when warranted.
+- [ ] Reopen triggers track rollbacks and code/config/role/threat changes.
+- [ ] Scan health, source coverage, tool errors, and SLAs monitored continuously.
+- [ ] Dashboard metrics disclose time windows, populations, and state definitions.
+- [ ] Claim–Argument–Evidence clearly states what is proven vs. unknown.
+- [ ] "Closed" status never presented as proof the system has zero vulnerabilities.
+
+## 41. Key takeaways
+
+1. **A dynamic testing finding is an observation requiring verification** against security requirements, context, and evidence—never a final verdict from a scanner.
+2. The workflow spans **intake → scan/target validation → technical triage → risk prioritization → ownership → remediation → retest → deployment verification → evidence review → monitoring**.
+3. **True Positive, False Positive, Not Applicable, Duplicate, and Insufficient Evidence** are distinct; risk acceptance and mitigation are not technical fixes.
+4. **Safe, authorized reproduction** validates real threats without harming live systems, accounts, or customer data.
+5. **Authenticated DAST requires proven coverage**: know actors/roles, tenants, routes, scan rules, and tool health; "0 findings" from a broken scan carries zero weight.
+6. **Root-cause remediation** must secure trust boundaries and sibling paths, not merely patch status codes or dodge scanner payloads.
+7. For BOLA and business logic, **positive/negative tests and DB/queue/storage side-effect checks** matter far more than a single HTTP `403`.
+8. **Fix commit → build/artifact digest → live deployed state → targeted retest** forms the evidence chain proving a patch truly operates.
+9. **Mitigated or Risk Accepted** lowers exposure without equating to **Verified Fixed**; both require owners, controls, and review cadences.
+10. **Scanner failures, missing assets, and incomplete evidence** must surface as Unknown/Unhealthy, never Pass.
+11. **Claim–Argument–Evidence** bounds conclusions to tested targets, releases, policies, windows, tests, risks, and unassessed gaps.
+12. Post-closure, **continuous assurance** sustains monitoring, regression tests, coverage tracking, deployment reconciliation, SLAs, reassessments, and reopening when assumptions shift.

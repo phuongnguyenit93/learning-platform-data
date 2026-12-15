@@ -1,153 +1,153 @@
 # Elevation by hash
 
-## 1. Mục tiêu và tình huống sử dụng
+## 1. Goal and use cases
 
-Elevation by hash là cách nhận diện chính xác một tệp đã được phê duyệt bằng giá trị băm, rồi dùng nhận diện đó làm điều kiện cho phép tiến trình chạy với quyền cao hơn. Trong Endpoint PAM, cơ chế này giúp người dùng giữ tài khoản tiêu chuẩn nhưng vẫn thực hiện được một tác vụ quản trị cụ thể, chẳng hạn sửa cấu hình thiết bị hoặc chạy công cụ bảo trì.
+Elevation by hash is a method of precisely identifying an approved file by its hash value, and using that identification as a condition to permit a process to run with higher privileges. In Endpoint PAM, this mechanism lets users remain standard accounts while still performing a specific administrative task, such as fixing a device configuration or running a maintenance tool.
 
-Giả sử nhóm hỗ trợ cần dùng công cụ nội bộ AcmeDeviceRepair phiên bản 2.4.1 để sửa dịch vụ của một thiết bị. Công việc chỉ phát sinh vài lần mỗi tháng. Thay vì cấp local administrator lâu dài cho cả nhóm, tổ chức có thể phê duyệt đúng bản công cụ, đúng nhóm hỗ trợ, đúng các máy được quản lý và đúng cách sử dụng đã kiểm thử.
+Suppose a support team needs to use an internal tool, `AcmeDeviceRepair` version 2.4.1, to repair a device service. The task arises only a few times a month. Instead of granting long-term local administrator privileges to the whole team, the organization can approve the exact tool build, exact support group, exact managed machines, and exact tested usage.
 
-Tên công cụ, nhóm người dùng, rule và mã thay đổi trong bài đều là dữ liệu minh họa. Chúng không đại diện cho một sản phẩm hoặc gói phần mềm có thật.
+Tool names, user groups, rules, and change IDs in this lesson are illustrative data. They do not represent any real product or software package.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt nhận diện tệp bằng hash với quyết định cho phép nâng quyền.
-- Thu thập SHA-256 từ bản phần mềm có nguồn gốc được kiểm chứng.
-- Thiết kế rule có phạm vi người dùng, thiết bị và hành vi rõ ràng.
-- Phân tích giới hạn của hash trước tham số, thư viện, plugin và tiến trình con.
-- Cập nhật, thu hồi và lưu bằng chứng cho một rule theo vòng đời phần mềm.
-- Thiết lập thử nghiệm cho cả trường hợp được phép lẫn trường hợp phải bị chặn.
+- Distinguish file identification by hash from an elevation authorization decision.
+- Collect SHA-256 digests from software builds of verified origin.
+- Design rules with clear user, device, and behavioral scope.
+- Analyze limitations of hashes regarding parameters, libraries, plugins, and child processes.
+- Update, revoke, and retain evidence for a rule across the software lifecycle.
+- Set up tests for both permitted cases and cases that must be blocked.
 
-## 2. Hash giải quyết câu hỏi nào?
+## 2. Which question does a hash answer?
 
-Một hàm băm mật mã nhận nội dung đầu vào và tạo ra một giá trị có độ dài cố định. Với SHA-256, kết quả có 256 bit, thường biểu diễn bằng 64 ký tự thập lục phân.
-
-~~~text
-H = SHA256(các byte của tệp)
-~~~
-
-Trong rule dựa trên hash, quản trị viên lưu giá trị băm của bản đã được duyệt. Khi có yêu cầu nâng quyền, cơ chế thực thi kiểm tra tệp đích theo cách mà sản phẩm hỗ trợ và đối chiếu với điều kiện của rule.
+A cryptographic hash function takes input content and produces a fixed-length value. For SHA-256, the output is 256 bits, typically represented as 64 hexadecimal characters.
 
 ~~~text
-Tệp được phê duyệt ── SHA-256 ──> hash chuẩn trong rule
-Tệp được yêu cầu   ── SHA-256 ──> hash quan sát
-
-Hash trùng + các điều kiện còn lại đạt → có thể cho phép nâng quyền
-Hash khác hoặc điều kiện không đạt    → không cấp quyền theo rule này
+H = SHA256(bytes of the file)
 ~~~
 
-Hash trả lời câu hỏi: “Nội dung được kiểm tra có khớp với bản đã được phê duyệt hay không?”. Nó không tự trả lời: “Bản đó có đáng tin không?”, “Ai được dùng?” hay “Công cụ sẽ làm gì sau khi chạy?”.
-
-### 2.1. Hash gắn với nội dung
-
-Với phép băm SHA-256 toàn bộ tệp:
-
-- Đổi tên hoặc di chuyển tệp mà không đổi nội dung không làm đổi hash.
-- Thay đổi nội dung làm kết quả băm gần như chắc chắn thay đổi.
-- Hai tệp có cùng tên và cùng chuỗi phiên bản vẫn có thể có hash khác nhau.
-- Các bản x86, x64 hoặc các gói được đóng lại có thể là những artifact khác nhau.
-
-Đổi tên một tệp thành tên ứng dụng được phép không đủ để vượt qua kiểm tra hash. Ngược lại, nếu rule chỉ xét hash, bản sao nguyên vẹn của tệp đã duyệt vẫn có thể thỏa điều kiện nội dung ở vị trí khác.
-
-Một số cơ chế nhận diện hoặc chữ ký có quy tắc tính digest riêng. Không mặc định mọi trường “hash” đều tương đương phép băm toàn bộ byte của Get-FileHash. Khi triển khai, cần kiểm tra thuật toán, đối tượng được băm và định dạng mà chính agent yêu cầu.
-
-### 2.2. Chọn thuật toán và định dạng phù hợp
-
-Trong thiết kế mới của bài này, dùng SHA-256 và lưu tên thuật toán cùng digest. Không rút ngắn hash khi đưa vào rule hoặc so sánh. Có thể chuẩn hóa chữ hoa, chữ thường trong biểu diễn hex; không bỏ bớt ký tự hoặc so khớp theo tiền tố.
-
-PowerShell cung cấp Get-FileHash để tính digest. Tài liệu Microsoft nêu SHA-256 là mặc định và khuyến cáo không dùng MD5, SHA-1 cho việc bảo vệ tệp trước tấn công hoặc sửa đổi có chủ ý. [Tài liệu Get-FileHash](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.utility/get-filehash?view=powershell-7.5).
-
-Giá trị băm là định danh nội dung có độ tin cậy thực tế cao khi dùng thuật toán phù hợp, không phải bảo đảm toán học rằng không thể tồn tại va chạm. Trong vận hành PAM, sai nguồn artifact hoặc sai phạm vi cấp quyền thường là vấn đề trực tiếp hơn việc tạo được va chạm SHA-256.
-
-### 2.3. Không nhầm với pass-the-hash
-
-Elevation by hash trong bài này liên quan đến hash của tệp thực thi hoặc artifact được quản lý. Pass-the-hash liên quan đến lạm dụng vật liệu xác thực để truy cập dưới danh tính khác. Hai khái niệm khác đối tượng, mục đích và biện pháp kiểm soát.
-
-Không đưa password hash, credential hay bí mật xác thực vào rule nhận diện ứng dụng. Digest của tệp không phải mật khẩu quản trị.
-
-## 3. Nhận diện đúng chưa đồng nghĩa cấp quyền đúng
-
-Có thể diễn đạt yêu cầu cấp quyền bằng mô hình:
+In a hash-based rule, administrators store the digest of an approved build. When an elevation request occurs, the enforcement mechanism inspects the target file as supported by the product and compares it against the rule condition.
 
 ~~~text
-Cho phép nâng quyền =
-    artifact khớp bản đã duyệt
-    AND người yêu cầu thuộc phạm vi được phép
-    AND thiết bị thuộc phạm vi được phép
-    AND rule còn hiệu lực và đã được áp dụng
-    AND ngữ cảnh thực thi đáp ứng điều kiện
-    AND phương thức xác nhận/phê duyệt đã hoàn thành
+Approved file  ── SHA-256 ──> expected hash in rule
+Requested file ── SHA-256 ──> observed hash
+
+Hash matches + remaining conditions met → may permit elevation
+Hash differs or conditions not met      → do not grant privilege under this rule
 ~~~
 
-Đây là mô hình yêu cầu, không phải cú pháp hoặc thứ tự xử lý chung của mọi sản phẩm. Từng điều kiện phải được ánh xạ vào khả năng thực tế của giải pháp Endpoint PAM. Nếu một điều kiện quan trọng không thực thi được, cần đổi cách cung cấp tác vụ thay vì chỉ ghi nó trong tài liệu.
+A hash answers the question: "Does the inspected content match the approved build?" It does not by itself answer: "Is that build trustworthy?", "Who may use it?", or "What will the tool do after running?"
 
-| Câu hỏi | Bằng chứng minh họa | Sai lầm thường gặp |
+### 2.1. Hashes bind to content
+
+With whole-file SHA-256 hashing:
+
+- Renaming or moving a file without altering content does not change the hash.
+- Changing content almost certainly changes the hash result.
+- Two files with the same name and same version string can still have different hashes.
+- x86 builds, x64 builds, or repackaged installers can be distinct artifacts.
+
+Renaming a file to match an allowed application name is not enough to bypass a hash check. Conversely, if a rule checks only the hash, an intact copy of the approved file can still satisfy the content condition in another location.
+
+Some identification or signing mechanisms have their own digest calculation rules. Do not assume every "hash" field equals whole-byte hashing via `Get-FileHash`. During implementation, verify the algorithm, hashed object, and format required by the agent itself.
+
+### 2.2. Choosing an appropriate algorithm and format
+
+In new designs for this lesson, use SHA-256 and store the algorithm name alongside the digest. Do not truncate hashes when placing them in rules or comparing. Hexadecimal casing may be normalized; do not drop characters or match by prefix.
+
+PowerShell provides `Get-FileHash` to compute digests. Microsoft documentation notes SHA-256 as the default and advises against MD5 and SHA-1 for protecting files against attacks or intentional modification. [Get-FileHash documentation](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.utility/get-filehash?view=powershell-7.5).
+
+A hash value is a content identifier with high practical reliability when using an appropriate algorithm, not a mathematical guarantee that collisions cannot exist. In PAM operations, wrong artifact origin or wrong grant scope are usually more direct issues than generating a SHA-256 collision.
+
+### 2.3. Do not confuse with pass-the-hash
+
+Elevation by hash in this lesson concerns hashes of managed executables or artifacts. Pass-the-hash concerns abusing authentication material to access systems under another identity. The two concepts differ in target, purpose, and controls.
+
+Do not place password hashes, credentials, or authentication secrets into application identification rules. A file digest is not an administrative password.
+
+## 3. Accurate identification does not mean proper authorization
+
+Authorization requirements can be expressed with the model:
+
+~~~text
+Permit elevation =
+    artifact matches approved build
+    AND requester is within permitted scope
+    AND device is within permitted scope
+    AND rule is active and applied
+    AND execution context meets conditions
+    AND confirmation/approval method completed
+~~~
+
+This is a requirements model, not universal syntax or processing order across all products. Each condition must be mapped to actual capabilities of the Endpoint PAM solution. If an important condition cannot be enforced, change how the task is delivered instead of merely writing it in documentation.
+
+| Question | Illustrative evidence | Common mistake |
 |---|---|---|
-| Đây là tệp nào? | SHA-256 và artifact chuẩn | Chỉ nhìn tên tệp |
-| Vì sao tệp được tin cậy cho tác vụ? | Nguồn phát hành, kiểm thử, người duyệt | Có hash thì cho là an toàn |
-| Ai được nâng quyền, ở đâu? | Nhóm hỗ trợ, nhóm thiết bị, thời hạn | Cấp rule cho toàn bộ người dùng |
-| Quyền được dùng để làm gì? | Chức năng, đầu vào, thành phần phụ thuộc | Chỉ kiểm tra tiến trình mở được |
+| Which file is this? | SHA-256 and baseline artifact | Looking only at filename |
+| Why is the file trusted for the task? | Release origin, testing, approver | Assuming having a hash makes it safe |
+| Who gets elevated, and where? | Support group, device group, expiration | Granting the rule to all users |
+| What are the privileges used for? | Features, inputs, dependent components | Checking only which process opens |
 
-Hash không biến chương trình thành sandbox. Công cụ có quyền quản trị và có chức năng tùy ý sửa hệ thống vẫn có thể thực hiện thay đổi ngoài mục tiêu ban đầu. Để áp dụng least privilege, phải đánh giá năng lực thực tế của chương trình.
+A hash does not turn a program into a sandbox. A tool with administrative privileges and features to arbitrarily modify the system can still make changes beyond the original objective. To apply least privilege, assess the program's actual capabilities.
 
-Cũng không mặc định nâng quyền tương đương thêm người dùng vào nhóm Administrators. Giải pháp có thể dùng một ngữ cảnh hoặc tài khoản thực thi khác. Bằng chứng kiểm toán cần nối được người yêu cầu với tiến trình nhận quyền, kể cả khi danh tính yêu cầu và danh tính thực thi không giống nhau.
+Nor should you assume elevation equals adding the user to the Administrators group. The solution may use a different execution context or account. Audit evidence must link the requester to the privileged process, even when request identity and execution identity differ.
 
-## 4. Khi nào nên dùng rule dựa trên hash?
+## 4. When should hash-based rules be used?
 
-Hash phù hợp khi cần gắn sự cho phép với một artifact cụ thể và tổ chức có khả năng quản lý từng lần cập nhật.
+Hashes fit when authorization must bind to a specific artifact and the organization can manage each update.
 
-| Tình huống | Mức phù hợp | Điểm cần xử lý |
+| Scenario | Suitability | Point to address |
 |---|---|---|
-| Công cụ nội bộ ít thay đổi, tác vụ hẹp | Tốt | Lưu bản phát hành và owner |
-| Bản vá cần dùng trong thời gian ngắn | Tốt | Có thời hạn và thu hồi sau tác vụ |
-| Ứng dụng cập nhật thường xuyên | Có thể dùng | Tự động hóa tiếp nhận và duyệt hash mới |
-| Bộ cài tải thêm payload | Cần phân tích | Hash bootstrapper chưa bao phủ mọi thành phần |
-| Shell, trình thông dịch, công cụ quản trị đa năng | Rủi ro cao | Tệp đúng vẫn có thể chạy nội dung tùy ý |
-| Công cụ lạ do người dùng gửi | Chưa đủ điều kiện | Xác minh nguồn và nhu cầu trước |
+| Internal tool changing rarely, narrow task | Good | Store release build and owner |
+| Patch needed for a short window | Good | Set expiration and revoke after task |
+| Frequently updated application | Usable | Automate intake and approval of new hashes |
+| Installer downloading extra payloads | Needs analysis | Bootstrapper hash does not cover all components |
+| Shell, interpreter, general admin tool | High risk | Right file can still run arbitrary content |
+| Unknown tool sent by user | Insufficient | Verify origin and business need first |
 
-Rule theo publisher hoặc chữ ký có thể giảm công việc cập nhật khi phần mềm đổi phiên bản, nhưng phạm vi tin cậy cũng thay đổi. Chuyển từ một artifact cụ thể sang một tập phần mềm rộng hơn là quyết định cấp quyền mới cần được đánh giá.
+Publisher- or signature-based rules can reduce update work when software changes versions, but the trust boundary changes as well. Shifting from one specific artifact to a broader set of software is a new authorization decision requiring evaluation.
 
-Microsoft Intune EPM là một ví dụ có rule nhận diện bằng hash và thiết lập riêng cho tiến trình con. Tài liệu sản phẩm khuyến nghị dùng thuộc tính nhận diện mạnh và tránh rule quá rộng cho ứng dụng có thể khởi chạy chương trình khác. [Tạo elevation rule trong Intune EPM](https://learn.microsoft.com/en-us/intune/epm/create-elevation-rules).
+Microsoft Intune EPM is one example offering hash-based identification rules and separate settings for child processes. Product documentation recommends strong identification attributes and avoiding overly broad rules for apps capable of launching other programs. [Create elevation rules in Intune EPM](https://learn.microsoft.com/en-us/intune/epm/create-elevation-rules).
 
-Các phần tiếp theo là quy trình thiết kế và tình huống minh họa cho Endpoint PAM. Không giả định mọi sản phẩm có cùng trường cấu hình, khả năng giới hạn hay cách xử lý xung đột.
+The following sections present design workflows and illustrative scenarios for Endpoint PAM. Do not assume every product shares the same configuration fields, restriction capabilities, or conflict resolution behavior.
 
-## 5. Xây dựng chuỗi tin cậy cho hash chuẩn
+## 5. Building a trust chain for the baseline hash
 
-### 5.1. Hash do người yêu cầu gửi chưa phải hash đã phê duyệt
+### 5.1. A hash sent by a requester is not an approved hash
 
-Người dùng có thể gửi tên tệp, hash và lý do sử dụng để mở yêu cầu. Thông tin đó giúp định vị sự việc nhưng chưa chứng minh artifact đáng tin.
+Users may submit filename, hash, and usage justification when opening a request. That information helps locate the case, but does not prove the artifact is trustworthy.
 
-Nếu ai cũng có thể gửi hash của một chương trình rồi được cấp quyền, hệ thống chỉ thay thao tác “cho chạy tệp” bằng “cho chạy hash của tệp”. Tính digest không bổ sung một nguồn tin cậy độc lập.
+If anyone can submit a program's hash and be granted privileges, the system merely replaces "let file run" with "let file's hash run." Computing a digest adds no independent trust source.
 
-Trong ví dụ, nhóm quản lý phần mềm lấy AcmeDeviceRepair 2.4.1 từ kho phát hành nội bộ đã xác minh, thay vì trực tiếp dùng bản đính kèm do người yêu cầu cung cấp. Sau đó mới tính hash và kiểm thử.
+In the example, the software management team retrieves `AcmeDeviceRepair` 2.4.1 from a verified internal release repository rather than directly using an attachment supplied by the requester. Only then do they compute the hash and test.
 
-### 5.2. Hồ sơ phê duyệt artifact
+### 5.2. Artifact approval record
 
-Hồ sơ nên nối được:
+The record should link:
 
-1. Tác vụ cần thực hiện và lý do cần quyền cao.
-2. Chủ sở hữu nghiệp vụ và người chịu trách nhiệm kỹ thuật.
-3. Nguồn phát hành, phiên bản, kiến trúc, thời điểm tiếp nhận.
-4. Artifact được lưu tại kho có kiểm soát thay đổi.
-5. Thuật toán và hash tính từ chính artifact đó.
-6. Kết quả kiểm tra chữ ký, quét mã độc và kiểm thử, nếu áp dụng.
-7. Người duyệt, ticket thay đổi và phạm vi cấp quyền.
-8. Kế hoạch cập nhật, thu hồi và xử lý sự cố.
+1. Task to perform and reason high privileges are required.
+2. Business owner and technically accountable person.
+3. Release source, version, architecture, and intake timestamp.
+4. Artifact stored in a change-controlled repository.
+5. Algorithm and hash computed from that exact artifact.
+6. Signature verification, malware scan, and testing results, if applicable.
+7. Approver, change ticket, and grant scope.
+8. Update, revocation, and incident handling plan.
 
-Chữ ký hợp lệ không đồng nghĩa mọi chức năng của phần mềm đều phù hợp để được nâng quyền. Tệp không có chữ ký cũng không thể được cho phép chỉ vì hash rất cụ thể. Tổ chức cần xác lập lý do tin cậy và chấp nhận rủi ro của chính artifact đó.
+A valid signature does not mean every feature of the software is fit for elevation. An unsigned file also cannot be allowed solely because its hash is very specific. The organization must establish why that specific artifact is trusted and accept its risks.
 
-Artifact và bản ghi hash cùng nằm ở vị trí mà người yêu cầu có quyền sửa không tạo thành hai nguồn kiểm chứng độc lập. Phải bảo vệ cả bản phần mềm chuẩn lẫn hồ sơ phê duyệt.
+Storing the artifact and the hash record in a location the requester can modify does not establish two independent verification sources. Protect both the baseline software build and the approval record.
 
-### 5.3. Tách quyền đề xuất và quyền phát hành
+### 5.3. Separating proposal and release authority
 
-Người yêu cầu dùng công cụ không nên tự duyệt việc nâng quyền của mình. Với tác vụ nhạy cảm, có thể tách người xác minh artifact khỏi người phát hành chính sách.
+The person requesting to use the tool should not self-approve their own elevation. For sensitive tasks, separate the person verifying the artifact from the person publishing the policy.
 
-Nhóm phần mềm xác nhận bản phát hành, chủ hệ thống xác nhận nhu cầu, người quản trị PAM triển khai đúng phạm vi. Khi tổ chức nhỏ không thể tách mọi vai trò, vẫn cần lưu dấu người thực hiện và một bước rà soát độc lập phù hợp.
+The software team confirms the release, the system owner confirms the need, and the PAM administrator deploys the exact scope. When small organizations cannot separate every role, still retain a record of who acted and an appropriate independent review step.
 
-## 6. Thu thập SHA-256 bằng PowerShell
+## 6. Collecting SHA-256 with PowerShell
 
-Các lệnh dưới đây minh họa việc đọc thuộc tính và tính hash trên máy thí nghiệm hoặc máy chuẩn bị artifact. Chúng không tạo rule, không cấp quyền và không chạy công cụ đích.
+The commands below illustrate reading attributes and computing a hash on a lab or artifact-staging machine. They do not create rules, grant privileges, or run the target tool.
 
-Giả sử artifact đã được tiếp nhận vào thư mục được bảo vệ:
+Assuming the artifact has been ingested into a protected folder:
 
 ~~~powershell
 $artifactPath = 'C:\PAM-Lab\Approved\AcmeDeviceRepair-2.4.1.exe'
@@ -164,20 +164,20 @@ $digest = Get-FileHash -LiteralPath $artifactPath -Algorithm SHA256 -ErrorAction
 }
 ~~~
 
-LiteralPath xử lý đường dẫn như giá trị nguyên văn. Chỉ định SHA256 rõ ràng giúp hồ sơ không phụ thuộc vào việc người đọc nhớ thuật toán mặc định.
+`LiteralPath` treats the path as a verbatim value. Specifying `SHA256` explicitly prevents the record from relying on readers remembering the default algorithm.
 
-Có thể rút gọn digest khi trình bày trên sơ đồ. Trong rule chính thức phải dùng đủ 64 ký tự hex. Các ký hiệu H1, H2 trong bài chỉ phục vụ diễn giải.
+Digests may be abbreviated when presented on diagrams. Official rules must use all 64 hex characters. Labels like H1 and H2 in this lesson serve only for explanation.
 
-### 6.1. So sánh với digest được duyệt
+### 6.1. Comparing against an approved digest
 
-Ví dụ tiếp theo yêu cầu nhập digest chuẩn từ hồ sơ phê duyệt độc lập. Giá trị vừa tính từ artifact không tự trở thành giá trị chuẩn.
+The next example requires entering the baseline digest from an independent approval record. The value just computed from the artifact does not automatically become the baseline value.
 
 ~~~powershell
 $artifactPath = 'C:\PAM-Lab\Approved\AcmeDeviceRepair-2.4.1.exe'
-$expectedHash = (Read-Host 'Nhap SHA-256 tu ho so da duyet').Trim()
+$expectedHash = (Read-Host 'Enter SHA-256 from approved record').Trim()
 
 if ($expectedHash -notmatch '\A[0-9A-Fa-f]{64}\z') {
-    throw 'Digest chuan phai gom dung 64 ky tu hex.'
+    throw 'Baseline digest must consist of exactly 64 hex characters.'
 }
 
 $actualHash = (Get-FileHash -LiteralPath $artifactPath -Algorithm SHA256 -ErrorAction Stop).Hash
@@ -187,7 +187,7 @@ if (-not [string]::Equals(
     $actualHash,
     [System.StringComparison]::OrdinalIgnoreCase
 )) {
-    throw 'Hash khong khop. Dung quy trinh, khong tu thay digest chuan.'
+    throw 'Hash mismatch. Stop workflow, do not overwrite baseline digest.'
 }
 
 [pscustomobject]@{
@@ -197,348 +197,348 @@ if (-not [string]::Equals(
 }
 ~~~
 
-Match bằng true chỉ xác nhận phép đối chiếu trong lần đọc này. Nó không chứng minh nguồn artifact, không thay bước duyệt và không bảo vệ khoảng thời gian từ kiểm tra đến thực thi.
+`Match` equaling `true` only confirms the comparison during this read. It does not prove artifact origin, replace approval, or protect the interval between check and execution.
 
-Không dùng mô hình “tính hash rồi Start-Process -Verb RunAs” như một cơ chế Endpoint PAM tự xây. Quyết định phải gắn với tệp thực sự được thực thi qua thành phần tin cậy của giải pháp. Script trong ngữ cảnh người dùng không thay thế được ranh giới bảo vệ đó.
+Do not use a "compute hash then `Start-Process -Verb RunAs`" pattern as a homegrown Endpoint PAM mechanism. Decisions must bind to the actual file executed via the solution's trusted component. Scripts in user context cannot substitute for that protection boundary.
 
-### 6.2. Xử lý kết quả không khớp
+### 6.2. Handling mismatches
 
-Hash khác bản chuẩn có thể do chọn sai bản, tự cập nhật, đóng gói lại, tệp bị hỏng hoặc thay đổi trái phép.
+A hash differing from baseline may result from choosing the wrong build, auto-updating, repackaging, file corruption, or unauthorized tampering.
 
-Hash mismatch là lý do không cấp quyền theo rule cũ, chưa đủ để kết luận có mã độc. Cần giữ bằng chứng và xác minh nguyên nhân. Không tự động lấy hash mới thay cho hash đã được duyệt.
+A hash mismatch is grounds to deny privilege under the old rule, not by itself proof of malware. Preserve evidence and verify the cause. Never automatically adopt the new hash in place of the approved one.
 
-## 7. Thiết kế rule cho tác vụ cụ thể
+## 7. Designing rules for a specific task
 
-Trước hết thử tác vụ bằng tài khoản tiêu chuẩn để xác định phần nào thực sự cần quyền cao. Nếu ứng dụng chỉ ghi vào thư mục dữ liệu bị cấu hình sai quyền, sửa thiết kế lưu trữ có thể thích hợp hơn việc nâng toàn bộ ứng dụng.
+First test the task with a standard account to identify which part actually needs high privileges. If the application merely writes to a data folder with misconfigured permissions, fixing storage design may be better than elevating the entire application.
 
-Giả sử AcmeDeviceRepair thực sự cần sửa một dịch vụ máy. Nhóm quản trị lập bản thiết kế:
+Suppose `AcmeDeviceRepair` genuinely needs to repair a machine service. The admin team builds a design sheet:
 
-| Thành phần | Giá trị minh họa | Mục đích |
+| Component | Illustrative value | Purpose |
 |---|---|---|
-| Artifact | AcmeDeviceRepair 2.4.1 x64 | Chốt đúng bản kiểm thử |
-| Nhận diện | SHA-256 H1, theo cách agent yêu cầu | Gắn rule với artifact chuẩn |
-| Người được dùng | Endpoint-Support-L2 | Thu hẹp đối tượng |
-| Thiết bị | Workstation-Repair-Pilot | Triển khai ban đầu có giới hạn |
-| Vị trí | Thư mục có ACL bảo vệ | Giảm khả năng sửa thành phần |
-| Cách nâng quyền | Người dùng khởi tạo, có lý do | Ghi nhận nhu cầu |
-| Tiến trình con | Chỉ thành phần đã duyệt nếu cần | Kiểm soát quyền lan truyền |
-| Thời hạn | Theo vòng đời bản phát hành và lịch rà soát | Tránh quyền tồn đọng |
-| Thu hồi | Có owner và cách xác minh | Dừng sử dụng khi cần |
+| Artifact | AcmeDeviceRepair 2.4.1 x64 | Lock exact tested build |
+| Identification | SHA-256 H1, as required by agent | Bind rule to baseline artifact |
+| Permitted users | Endpoint-Support-L2 | Narrow audience |
+| Devices | Workstation-Repair-Pilot | Limited initial rollout |
+| Location | Folder with protected ACL | Reduce ability to modify components |
+| Elevation mode | User-initiated, with justification | Record demand |
+| Child processes | Only approved components if needed | Control privilege propagation |
+| Duration | Tied to release lifecycle and review schedule | Avoid leftover privileges |
+| Revocation | Has owner and verification method | Stop usage when needed |
 
-Bảng này mô tả yêu cầu của tổ chức. Trước khi phát hành phải chỉ ra từng dòng được thực thi bởi agent, cơ chế quản lý thiết bị hay quy trình hỗ trợ. Không coi điều kiện đã được bảo vệ chỉ vì nó xuất hiện trong ticket.
+This table describes organizational requirements. Before release, verify which component enforces each row: the agent, device management, or support workflow. Do not treat a condition as protected merely because it appears in a ticket.
 
-### 7.1. Phối hợp điều kiện nhận diện
+### 7.1. Combining identification conditions
 
-Có thể kết hợp hash với vị trí bảo vệ, chữ ký hoặc thuộc tính khác nếu giải pháp hỗ trợ đúng quan hệ logic mong muốn.
+Hashes can be combined with protected location, signature, or other attributes if the solution supports the desired logical relationship.
 
-Nếu yêu cầu đồng thời hash và đường dẫn, cần xác minh sản phẩm thực sự dùng quan hệ AND. Hai rule độc lập có thể cho phép một tập rộng hơn điều kiện kết hợp trong một rule.
+If both hash and path are required simultaneously, verify the product actually uses an AND relationship. Two independent rules can permit a broader set than combined conditions inside one rule.
 
-Không tự giả định “deny luôn thắng” hoặc “rule cụ thể nhất luôn thắng”. Cần thử cách giải pháp xử lý rule trùng, kế thừa, thứ tự ưu tiên và chính sách cache. Rule hash hẹp chưa đủ nếu thiết bị còn một đường nâng quyền rộng hơn.
+Do not assume "deny always wins" or "most specific rule always wins." Test how the solution handles duplicate rules, inheritance, precedence, and policy caching. A narrow hash rule is insufficient if the device still has a broader elevation path.
 
-### 7.2. Thời hạn rule khác thời hạn tiến trình
+### 7.2. Rule expiration differs from process expiration
 
-Phân biệt ba mốc:
+Distinguish three milestones:
 
-- Thời hạn người dùng được phép yêu cầu nâng quyền.
-- Thời điểm chính sách ngừng cho phép những lần chạy mới.
-- Thời gian tiến trình đã nhận quyền tiếp tục tồn tại.
+- The period during which users may request elevation.
+- The point at which policy stops permitting new runs.
+- How long an already-elevated process continues existing.
 
-Thu hồi rule không tự bảo đảm tiến trình đang chạy mất quyền hoặc bị dừng. Với công cụ chạy lâu, cần theo dõi tiến trình, xử lý công việc còn lại và kết thúc phiên theo khả năng của nền tảng.
+Revoking a rule does not automatically guarantee running processes lose privileges or stop. For long-running tools, track processes, handle remaining work, and terminate sessions per platform capabilities.
 
-Nếu sản phẩm không có thời hạn trên từng rule, dùng quản lý thay đổi để gỡ rule vào thời điểm đã định và xác minh endpoint nhận chính sách. Nếu yêu cầu là tự hết hạn ngay cả khi máy offline, lịch gỡ ở máy chủ chưa đáp ứng yêu cầu đó.
+If the product lacks per-rule expiration, use change management to remove the rule at the designated time and verify endpoints receive the policy. If the requirement is automatic expiration even while offline, server-side removal schedules do not satisfy that requirement.
 
-## 8. Giới hạn: hash không bao phủ toàn bộ hành vi
+## 8. Limitation: hash does not cover all behavior
 
-### 8.1. Tham số dòng lệnh
+### 8.1. Command-line parameters
 
-Một tệp có thể cung cấp cả thao tác hẹp lẫn thao tác mạnh. Hash không đổi khi người dùng đổi tham số.
+One file can offer both narrow operations and powerful operations. Its hash does not change when the user changes parameters.
 
 ~~~text
 AcmeDeviceRepair.exe --repair-managed-service
-AcmeDeviceRepair.exe --load-plugin <duong-dan-do-nguoi-dung-chon>
+AcmeDeviceRepair.exe --load-plugin <user-chosen-path>
 ~~~
 
-Nếu chương trình có chức năng thứ hai và nạp mã tùy ý, duyệt hash của tệp khởi chạy chưa giới hạn quyền vào tác vụ sửa dịch vụ.
+If the program has the second feature and loads arbitrary code, approving the launcher file's hash does not restrict privilege to the service-repair task.
 
-Cần kiểm thử tham số, cấu hình và đường dẫn đầu vào. Khi sản phẩm có kiểm soát tham số, xác minh cách so khớp, xử lý dấu ngoặc, đường dẫn tương đương và tùy chọn bổ sung. “Tham số được phép” trong tài liệu không tự trở thành cơ chế cưỡng chế.
+Test parameters, configurations, and input paths. When the product has parameter controls, verify matching logic, quote handling, equivalent paths, and extra options. "Allowed parameters" in documentation does not automatically become enforcement.
 
-Nếu không thể giới hạn đủ hẹp, có thể cung cấp thao tác qua công cụ chuyên dụng hoặc dịch vụ quản trị có giao diện kiểm tra đầu vào. Thành phần đó cũng phải được đánh giá; thêm wrapper không tự làm chương trình gốc an toàn.
+If it cannot be narrowed sufficiently, deliver the operation via a dedicated tool or administrative service with an input-validating interface. That component must also be assessed; adding a wrapper does not inherently make the underlying program safe.
 
-### 8.2. DLL, plugin và cấu hình
+### 8.2. DLLs, plugins, and configurations
 
-Hash của EXE không tự đo lường mọi thư viện và plugin được nạp. Nếu thành phần phụ thuộc nằm trong thư mục người dùng có thể sửa, EXE vẫn đúng hash nhưng hành vi có thể bị ảnh hưởng.
+The EXE's hash does not measure every loaded library and plugin. If dependencies reside in user-modifiable folders, the EXE still has the right hash yet behavior can be affected.
 
-Microsoft mô tả nguy cơ ứng dụng nạp DLL từ vị trí mà kẻ tấn công kiểm soát, đặc biệt khi ứng dụng đang chạy với quyền quản trị. [Bảo mật thư viện động trên Windows](https://learn.microsoft.com/en-us/windows/win32/dlls/dynamic-link-library-security).
+Microsoft describes the risk of applications loading DLLs from attacker-controlled locations, especially when running with administrative privileges. [Dynamic-Link Library Security on Windows](https://learn.microsoft.com/en-us/windows/win32/dlls/dynamic-link-library-security).
 
-Cần khảo sát:
+Inspect:
 
-- Thư mục chứa EXE và DLL phụ thuộc.
-- Thư mục làm việc hiện tại.
-- Cấu hình, plugin trong hồ sơ người dùng.
-- Đường dẫn do biến môi trường hoặc tham số quyết định.
-- File tạm và các giai đoạn giải nén của bộ cài.
+- Folder containing the EXE and dependent DLLs.
+- Current working directory.
+- Configurations and plugins in the user profile.
+- Paths determined by environment variables or parameters.
+- Temporary files and installer extraction stages.
 
-Tên đường dẫn giống thư mục hệ thống không chứng minh vị trí được bảo vệ. Phải kiểm tra quyền ghi thực tế và những cách có thể thay đối tượng tại vị trí đó.
+A path name resembling a system folder does not prove the location is protected. Check actual write permissions and ways objects at that location could be replaced.
 
-### 8.3. Script và trình thông dịch
+### 8.3. Scripts and interpreters
 
-Nếu chỉ duyệt hash của trình thông dịch, nội dung nó thực thi có thể vẫn do người dùng kiểm soát. Rule cho một chương trình hợp lệ khi đó có thể trở thành quyền chạy mã tùy ý.
+If only the interpreter's hash is approved, the content it executes may still be user-controlled. A rule for a legitimate program can then become permission to run arbitrary code.
 
-Nếu sản phẩm hỗ trợ nhận diện script, cần biết nó kiểm tra script nào và có kiểm soát nội dung tải hoặc gọi tiếp hay không. Script đã duyệt nhưng đọc lệnh từ file cấu hình có thể sửa vẫn có ranh giới tin cậy rộng hơn chính script.
+If the product supports script identification, determine which scripts it checks and whether it controls subsequently loaded or invoked content. An approved script that reads commands from a modifiable configuration file still has a trust boundary broader than the script itself.
 
-Không diễn giải “một tệp script có hash hợp lệ” thành “mọi lệnh của trình thông dịch được phép chạy với quyền cao”.
+Do not interpret "one script file has a valid hash" as "all commands of the interpreter are allowed to run with high privileges."
 
-### 8.4. Bộ cài và payload tải về sau
+### 8.4. Installers and subsequently downloaded payloads
 
-Hash của bootstrapper nhận diện tệp khởi động đó, không tự phê duyệt mọi gói nó sẽ tải trong tương lai.
+A bootstrapper's hash identifies that launcher file; it does not approve every package it downloads in the future.
 
-Tác vụ cài đặt có thể gồm nhiều tệp và nhiều tiến trình. Cần kiểm soát nguồn payload, manifest hoặc chữ ký gói, vị trí giải nén và hành vi thành phần con. Triển khai qua kênh quản lý phần mềm tập trung có thể phù hợp hơn việc nâng quyền một downloader.
+Installation tasks can involve multiple files and multiple processes. Control payload sources, package manifests or signatures, extraction locations, and child component behavior. Deploying via a central software management channel may be more suitable than elevating a downloader.
 
-Nếu hồ sơ ghi hash của gói đóng ngoài nhưng agent đánh giá một tệp đã giải nén, hai đối tượng có thể khác hash. Phải ghi rõ rule áp dụng cho đối tượng nào.
+If the record logs the outer package's hash while the agent evaluates an extracted file, the two objects can have different hashes. Clarify exactly which object the rule applies to.
 
-## 9. Kiểm soát tiến trình con và quyền liên quan
+## 9. Controlling child processes and related privileges
 
-Tiến trình đã nâng quyền có thể tạo tiến trình con. Cách kế thừa quyền phụ thuộc vào hệ điều hành và cơ chế quản lý của sản phẩm.
+An elevated process can create child processes. How privileges are inherited depends on the operating system and the product's management mechanism.
 
-Không giả định mỗi tiến trình con đều được kiểm tra bằng hash vì tiến trình cha dùng rule hash. Chế độ cho mọi tiến trình con kế thừa quyền có thể mở rộng đáng kể phạm vi. Trong Intune EPM, tài liệu nêu tùy chọn cho tiến trình con chạy nâng quyền có thể bỏ qua đánh giá rule của tiến trình con. [Hành vi tiến trình con trong elevation rule](https://learn.microsoft.com/en-us/intune/epm/create-elevation-rules).
+Do not assume every child process is checked by hash simply because the parent used a hash rule. Modes letting all child processes inherit privileges can significantly broaden scope. In Intune EPM, documentation notes that options allowing child processes to run elevated may bypass child-process rule evaluation. [Child process behavior in elevation rules](https://learn.microsoft.com/en-us/intune/epm/create-elevation-rules).
 
-Với công cụ minh họa, cần xác định:
+For the illustrative tool, determine:
 
-1. Tác vụ có cần tạo tiến trình con không?
-2. Nếu có, tiến trình nào, từ artifact nào và với đầu vào nào?
-3. Người dùng có thể khiến công cụ mở shell, trình duyệt hoặc editor không?
-4. Chức năng mở log, trợ giúp hoặc liên kết có gọi chương trình ngoài không?
-5. Sau tác vụ có tiến trình hoặc thành phần đặc quyền nào tiếp tục hoạt động không?
+1. Does the task need to spawn child processes?
+2. If yes, which processes, from which artifacts, and with which inputs?
+3. Can the user cause the tool to open a shell, browser, or editor?
+4. Do features for opening logs, help, or links invoke external programs?
+5. After the task, do any privileged processes or components keep running?
 
-Chỉ chọn mode sau khi biết kết quả. Cấm kế thừa quyền có thể ảnh hưởng chức năng, nhưng cho cả cây tiến trình quyền cao để “chạy cho được” là mở rộng cấp quyền.
+Choose a mode only after knowing the answers. Blocking inheritance can affect functionality, yet giving the entire process tree high privileges just to "make it work" expands authorization.
 
-Ngoài cây tiến trình, ứng dụng còn có thể gửi yêu cầu tới dịch vụ hoặc tác vụ đã có quyền cao. Quan hệ đặc quyền khi đó không thể hiện đầy đủ qua parent-child process. Phải đánh giá giao diện dịch vụ, quyền gọi và kiểm tra đầu vào.
+Beyond the process tree, an application can also send requests to an already-privileged service or task. Privilege relationships then do not appear fully in parent-child processes. Assess service interfaces, calling permissions, and input validation.
 
-Hash cũng không tách quyền cục bộ khỏi quyền truy cập từ xa. Nếu công cụ dùng token, chứng chỉ hoặc credential để truy cập hệ thống khác, cần đánh giá riêng đường đó. Không nhúng mật khẩu quản trị dùng chung vào công cụ để tránh hỏi người dùng.
+Hashes also do not separate local privileges from remote access privileges. If the tool uses tokens, certificates, or credentials to reach other systems, evaluate that path separately. Never embed shared administrative passwords inside a tool to avoid prompting users.
 
-## 10. Khoảng thời gian từ kiểm tra đến sử dụng
+## 10. The gap between check time and use time
 
-Một thiết kế thiếu bảo vệ có thể:
+An unprotected design might do:
 
 ~~~text
-1. Script tính hash ở đường dẫn X.
-2. Đối tượng tại X bị thay sau khi kiểm tra.
-3. Thành phần khác chạy đường dẫn X với quyền cao.
+1. Script computes hash at path X.
+2. Object at X is replaced after check.
+3. Another component runs path X with high privileges.
 ~~~
 
-Tệp đã kiểm tra và tệp thực sự chạy có thể không phải cùng đối tượng. Đây là vấn đề kiểm tra trước, sử dụng sau, thường gọi là TOCTOU.
+The checked file and the file actually run might not be the same object. This is the time-of-check to time-of-use problem, commonly called TOCTOU.
 
-Quyết định cấp quyền phải gắn với đúng artifact được thực thi qua thành phần tin cậy của giải pháp. Một lần tính hash trong script hoặc màn hình hiển thị tên tệp không đủ chứng minh yêu cầu này.
+Authorization decisions must bind to the exact artifact executed via the solution's trusted component. Computing a hash in a script or displaying a filename on screen does not prove this requirement.
 
-Cần xác minh:
+Verify:
 
-- Agent đánh giá tệp ở thời điểm nào?
-- Khi không đọc được tệp hoặc không kiểm tra được toàn vẹn, hành vi là gì?
-- Vị trí triển khai có cho phép thay tệp, thư mục hoặc liên kết không?
-- Agent và kho chính sách cục bộ có được bảo vệ khỏi sửa đổi không?
-- Sự kiện ghi nhận đối tượng đã đánh giá hay chỉ đường dẫn yêu cầu?
+- When does the agent evaluate the file?
+- When the file cannot be read or integrity cannot be checked, what is the behavior?
+- Does the deployment location allow swapping files, folders, or links?
+- Are the agent and local policy store protected from modification?
+- Do events record the evaluated target or only the requested path?
 
-Thử nghiệm ranh giới này trong môi trường được phép với artifact vô hại. Không suy từ một lệnh Get-FileHash thành bảo đảm rằng cơ chế thực thi không có khoảng trống.
+Test this boundary in an authorized environment with benign artifacts. Do not infer from one `Get-FileHash` command that the execution mechanism has no gaps.
 
-## 11. Cập nhật phiên bản và quản lý nhiều hash
+## 11. Version updates and managing multiple hashes
 
-Giả sử bản 2.4.1 có hash H1 và bản 2.4.2 có hash H2. Hash đổi là điều bình thường khi nội dung đổi. Rule H1 không nên tự chấp nhận H2 chỉ vì tên tệp hoặc nhà phát hành giống nhau.
+Suppose build 2.4.1 has hash H1 and build 2.4.2 has hash H2. A hash changing when content changes is normal. Rule H1 should not automatically accept H2 merely because the filename or publisher matches.
 
 ~~~mermaid
 flowchart TD
-    A[Tiếp nhận artifact mới] --> B[Xác minh nguồn và tính hash]
-    B --> C[Đánh giá thay đổi và kiểm thử]
-    C --> D{Được phê duyệt?}
-    D -- Không --> E[Giữ bản được phép hiện hành hoặc dừng sử dụng]
-    D -- Có --> F[Phát hành rule mới cho nhóm thử nghiệm]
-    F --> G[Đo kết quả và kiểm tra phạm vi]
-    G --> H[Triển khai artifact mới và rule tương ứng]
-    H --> I[Gỡ rule cũ theo kế hoạch]
-    I --> J[Xác minh thiết bị nhận chính sách]
+    A[Receive new artifact] --> B[Verify origin and compute hash]
+    B --> C[Assess changes and test]
+    C --> D{Approved?}
+    D -- No --> E[Keep current permitted build or stop usage]
+    D -- Yes --> F[Release new rule to test group]
+    F --> G[Measure results and verify scope]
+    G --> H[Deploy new artifact and matching rule]
+    H --> I[Retire old rule per plan]
+    I --> J[Verify devices received policy]
 ~~~
 
-Trong chuyển đổi có thể cho phép cả H1 và H2, nhưng cần lý do, phạm vi và thời hạn. Mỗi hash thêm vào tương ứng một artifact được cấp quyền.
+During transition, both H1 and H2 can be permitted, but require justification, scope, and expiration. Each added hash corresponds to an authorized artifact.
 
-Nếu H1 có lỗ hổng nghiêm trọng, không tự giữ H1 để thuận tiện rollback. Có thể cần dừng chức năng, dùng bản sửa khác hoặc chuyển tác vụ sang quy trình hỗ trợ kiểm soát được.
+If H1 has a severe vulnerability, do not keep H1 solely for convenient rollback. It may be necessary to stop the feature, use another fixed build, or shift the task to a controllable support workflow.
 
-Với phần mềm cập nhật thường xuyên, có thể tự động tiếp nhận artifact, tính hash và tạo đề xuất thay đổi. Không để trình tự cập nhật trên endpoint tự gửi hash mới rồi được tin ngay. Phải giữ ranh giới giữa thu thập thông tin và phê duyệt quyền.
+For frequently updated software, artifact intake, hash calculation, and change proposals can be automated. Do not let an update sequence on an endpoint submit a new hash and immediately be trusted. Preserve the boundary between gathering information and approving privileges.
 
-### 11.1. Quản lý biến thể artifact
+### 11.1. Managing artifact variants
 
-Một phiên bản có thể có nhiều bản theo kiến trúc, ngôn ngữ, kênh phát hành hoặc gói đóng lại. Không suy “cùng phiên bản” thành “cùng hash”.
+A single version may have multiple builds by architecture, language, release channel, or repackaging. Do not infer "same version" means "same hash."
 
 ~~~text
-Sản phẩm + phiên bản + kiến trúc + biến thể
-    → artifact chuẩn
-    → thuật toán/hash
-    → rule đang cấp quyền
-    → nhóm thiết bị nhận bản đó
+Product + version + architecture + variant
+    → baseline artifact
+    → algorithm/hash
+    → active authorizing rule
+    → device group receiving that build
 ~~~
 
-Ánh xạ giúp giải thích từ chối sau cập nhật mà không phải cho phép mọi tệp cùng tên.
+This mapping helps explain post-update denials without having to permit every file of the same name.
 
-## 12. Thu hồi và thiết bị offline
+## 12. Revocation and offline devices
 
-Thu hồi gồm ít nhất ba lớp: bỏ quyết định cho phép ở trung tâm, endpoint nhận và áp dụng chính sách mới, rồi xác minh tình trạng các tiến trình đã chạy.
+Revocation involves at least three layers: removing central authorization, the endpoint receiving and applying the new policy, and verifying the status of already-running processes.
 
-Ticket “đã đóng” không chứng minh cả ba lớp đã hoàn thành.
+A "closed" ticket does not prove all three layers are complete.
 
-Khi H1 không còn phù hợp để nâng quyền:
+When H1 is no longer appropriate for elevation:
 
-1. Xác định rule và mọi nhóm nhận rule H1.
-2. Phát hành thu hồi theo cơ chế sản phẩm.
-3. Theo dõi thiết bị chưa đồng bộ hoặc offline.
-4. Kiểm tra bằng tài khoản tiêu chuẩn rằng lần chạy mới không còn được rule đó cấp quyền.
-5. Xử lý tiến trình đang chạy hoặc thay đổi đã thực hiện nếu cần.
-6. Lưu bằng chứng revision có hiệu lực trên các nhóm thiết bị.
+1. Identify rules and all groups receiving rule H1.
+2. Issue revocation per product mechanism.
+3. Track unsynced or offline devices.
+4. Verify with a standard account that new runs are no longer granted privileges by that rule.
+5. Handle running processes or already-applied changes if needed.
+6. Retain evidence of active policy revisions across device groups.
 
-Không giả định endpoint offline tự mất quyền ngay khi quản trị viên gỡ rule trên máy chủ. Hành vi phụ thuộc cache, thời hạn, đồng bộ và thiết kế thực thi.
+Do not assume an offline endpoint automatically loses privileges the moment an administrator removes the rule on the server. Behavior depends on caching, expiration, synchronization, and enforcement design.
 
-Tổ chức phải quyết định trước có chấp nhận nâng quyền offline hay không, điều kiện hết hạn cục bộ và bằng chứng đồng bộ lại. Nếu sản phẩm không đáp ứng thời hạn bắt buộc, chọn cách cung cấp tác vụ khác.
+Organizations must decide upfront whether offline elevation is accepted, local expiration conditions, and resynchronization evidence. If the product cannot meet mandatory deadlines, choose another way to deliver the task.
 
-Rule hash chỉ quản lý một đường cấp quyền. Người dùng còn local admin, credential quản trị hoặc công cụ hỗ trợ cấp quyền rộng vẫn có thể nâng quyền bằng đường khác. Gỡ H1 không tự loại bỏ các đường đó.
+A hash rule governs only one privilege path. Users who still have local admin, admin credentials, or broad support tools can still elevate via another path. Removing H1 does not automatically eliminate those paths.
 
-## 13. Bằng chứng kiểm toán và giám sát
+## 13. Audit evidence and monitoring
 
-Mục tiêu là trả lời: ai yêu cầu, trên máy nào, artifact nào được đánh giá, rule nào cho phép, ai duyệt và tiến trình nào nhận quyền.
+The goal is answering: who requested, on which machine, which artifact was evaluated, which rule permitted it, who approved, and which process received privileges.
 
-| Nhóm dữ liệu | Trường minh họa | Giá trị sử dụng |
+| Data group | Illustrative fields | Analytical value |
 |---|---|---|
-| Danh tính | Người yêu cầu, nhóm được xét, người duyệt | Quy trách nhiệm |
-| Thiết bị | Device ID, nhóm quản lý, trạng thái agent | Xác định phạm vi |
-| Artifact | Thuật toán, hash đầy đủ, tên, phiên bản, vị trí | Đối chiếu bản chuẩn |
-| Chính sách | Rule ID, revision, bản đã áp dụng | Giải thích quyết định |
-| Yêu cầu | Thời gian, lý do, ticket, kết quả | Dựng lại chuỗi sự kiện |
-| Thực thi | Process ID, thời gian bắt đầu, ngữ cảnh quyền, cây tiến trình | Nối yêu cầu với hành vi |
-| Vòng đời | Ngày duyệt, hết hạn, thu hồi, rà soát | Phát hiện quyền tồn đọng |
+| Identity | Requester, evaluated group, approver | Accountability |
+| Device | Device ID, managed group, agent status | Scope determination |
+| Artifact | Algorithm, full hash, name, version, location | Reconciliation with baseline |
+| Policy | Rule ID, revision, applied version | Explaining decisions |
+| Request | Timestamp, reason, ticket, outcome | Reconstructing event chain |
+| Execution | Process ID, start time, privilege context, process tree | Linking request to behavior |
+| Lifecycle | Approval date, expiration, revocation, review | Detecting leftover privileges |
 
-Không phải agent nào cũng xuất mọi trường. Nếu một trường quan trọng không có, phải nêu giới hạn và cách liên kết thêm, chẳng hạn request ID với log chính sách hoặc dữ liệu EDR. Không báo rằng một tín hiệu đã được thu thập nếu hệ thống không cung cấp nó.
+Not every agent emits every field. If an important field is missing, document the limitation and correlation methods, such as linking request IDs with policy logs or EDR data. Do not claim a signal is collected if the system does not provide it.
 
-Dòng lệnh có thể chứa dữ liệu nhạy cảm. Cần loại bỏ bí mật trước khi ghi log, giới hạn người đọc và đặt thời hạn lưu. Hash của tệp không phải bí mật xác thực nhưng có thể tiết lộ danh mục phần mềm nội bộ.
+Command lines can contain sensitive data. Strip secrets before logging, restrict readers, and set retention periods. A file hash is not an authentication secret, though it can reveal the internal software catalog.
 
-Tín hiệu giám sát hữu ích gồm:
+Useful monitoring signals include:
 
-- Lượt nâng quyền tăng đột biến trên một thiết bị hoặc tài khoản.
-- Công cụ chạy ngoài phạm vi hoặc thời điểm dự kiến.
-- Hash mismatch trên nhiều máy ngay sau cập nhật.
-- Rule cũ vẫn được dùng sau thời hạn thu hồi.
-- Tiến trình con hoặc hành vi khác mẫu kiểm thử.
-- Endpoint giữ revision cũ quá thời gian đồng bộ cho phép.
+- Spikes in elevation counts on a device or account.
+- Tools running outside expected scope or timing.
+- Hash mismatches across many machines right after an update.
+- Old rules still being used past revocation deadlines.
+- Child processes or behaviors differing from test baselines.
+- Endpoints holding stale revisions past allowed synchronization windows.
 
-Mỗi tín hiệu cần ngữ cảnh. Cập nhật hợp lệ có thể gây nhiều mismatch; một yêu cầu hiếm vẫn đáng chú ý nếu người yêu cầu không đúng vai trò.
+Every signal needs context. A legitimate update can cause many mismatches; a rare request still merits attention if the requester lacks the appropriate role.
 
-## 14. Ma trận kiểm thử trước phát hành
+## 14. Pre-release test matrix
 
-Dùng tài khoản tiêu chuẩn và endpoint đã nhận đúng revision. Chạy thử bằng tài khoản có quyền quản trị độc lập chưa chứng minh rule PAM hoạt động.
+Use a standard account and an endpoint that has received the exact revision. Testing with an independently privileged admin account does not prove the PAM rule works.
 
-| Ca | Điều kiện | Kết quả mong đợi |
+| Case | Condition | Expected outcome |
 |---|---|---|
-| T1 | H1, đúng người, đúng máy, đủ điều kiện | Tác vụ nhận quyền theo rule |
-| T2 | H1, người ngoài nhóm | Không cấp quyền theo rule |
-| T3 | H1, máy ngoài phạm vi | Không cấp quyền theo rule |
-| T4 | Tệp vô hại cùng tên, hash khác | Không khớp H1 |
-| T5 | H2 chưa được duyệt | Không cấp quyền theo rule H1 |
-| T6 | H1 sao chép sang vị trí khác | Phản ánh đúng điều kiện vị trí đã thiết kế |
-| T7 | H1 với đầu vào ngoài tác vụ | Bị giới hạn; nếu quyền vẫn rộng thì chưa đạt |
-| T8 | H1 gọi thành phần con chưa duyệt | Không nhận quyền ngoài thiết kế |
-| T9 | Thu hồi H1, máy đã nhận revision mới | Lần yêu cầu mới không được rule cũ cấp quyền |
-| T10 | Máy offline hoặc agent không đáp ứng | Theo chính sách đã duyệt, có thể kiểm chứng |
+| T1 | H1, right user, right machine, conditions met | Task receives privileges under rule |
+| T2 | H1, out-of-group user | Not granted privileges under rule |
+| T3 | H1, out-of-scope machine | Not granted privileges under rule |
+| T4 | Benign file with same name, different hash | Does not match H1 |
+| T5 | Unapproved H2 | Not granted privileges under rule H1 |
+| T6 | H1 copied to another location | Reflects designed location conditions |
+| T7 | H1 with out-of-task inputs | Restricted; fails if privileges remain broad |
+| T8 | H1 invokes unapproved child component | Does not receive out-of-design privileges |
+| T9 | H1 revoked, machine received new revision | New requests no longer elevated by old rule |
+| T10 | Offline machine or unresponsive agent | Follows approved policy, verifiable |
 
-Với T6, nếu rule chỉ dựa trên hash thì bản sao nguyên vẹn vẫn khớp nội dung. Muốn chỉ chạy ở vị trí bảo vệ phải có điều kiện cưỡng chế được và kiểm thử lại.
+For T6, if the rule relies solely on hash, an intact copy still matches content. To run only from a protected location, an enforceable condition must exist and be re-tested.
 
-Với T7, thông báo “không đúng tham số” ở giao diện chưa đủ nếu người dùng có thể gọi trực tiếp EXE theo cách khác. Phải kiểm tra đường thực thi thực tế.
+For T7, a UI message saying "invalid parameter" is insufficient if users can invoke the EXE directly another way. Test actual execution paths.
 
-Với T8, phân biệt: không tạo tiến trình con; tạo với quyền tiêu chuẩn; hoặc nhận quyền cao theo rule riêng. Không gộp cả ba thành nhãn “blocked”.
+For T8, distinguish: no child process spawned; spawned with standard privileges; or elevated under its own rule. Do not lump all three under a `"blocked"` label.
 
-Lưu người chạy, thời gian, policy revision, đầu vào vô hại, quyết định agent và bằng chứng ngữ cảnh quyền. Việc cửa sổ không xuất hiện chưa đủ chứng minh tác vụ bị chặn đúng chính sách.
+Record runner, timestamp, policy revision, benign inputs, agent decision, and privilege context evidence. A window failing to appear is insufficient proof that the task was blocked by policy.
 
-## 15. Chẩn đoán khi hành vi khác dự kiến
+## 15. Diagnosing unexpected behavior
 
-### 15.1. Hash đúng nhưng vẫn bị từ chối
+### 15.1. Hash matches yet still denied
 
-Kiểm tra theo thứ tự:
+Check in order:
 
-1. Người dùng có yêu cầu nâng quyền bằng đúng cơ chế của giải pháp không?
-2. Endpoint đã nhận đúng revision và agent hoạt động không?
-3. Artifact thực tế có đúng hash, thuật toán và loại đối tượng được đánh giá không?
-4. Điều kiện tên, vị trí, chữ ký hoặc thuộc tính khác có đạt không?
-5. Người và thiết bị có đúng phạm vi không?
-6. Có rule xung đột hoặc bước duyệt chưa hoàn thành không?
-7. Tệp chính đã chạy nhưng thao tác con bị chặn hay chưa?
+1. Did the user request elevation through the solution's proper mechanism?
+2. Did the endpoint receive the exact revision and is the agent healthy?
+3. Does the actual artifact match the hash, algorithm, and evaluated object type?
+4. Do name, location, signature, or other attribute conditions pass?
+5. Are user and device in scope?
+6. Is there a conflicting rule or incomplete approval step?
+7. Did the main file run while a child operation was blocked?
 
-Ứng dụng không hoàn thành công việc không đồng nghĩa nâng quyền ban đầu bị từ chối. Ví dụ, công cụ chạy được nhưng helper chưa được duyệt không nhận quyền. Phải đọc sự kiện từng giai đoạn.
+An application failing to finish work does not mean initial elevation was denied. For example, the tool ran but an unapproved helper did not receive privileges. Read events stage by stage.
 
-### 15.2. Tệp khác hash vẫn chạy với quyền cao
+### 15.2. File with different hash still runs elevated
 
-Không vội kết luận kiểm tra hash đã bị vượt qua. Có thể lần chạy dùng rule rộng hơn, tài khoản có quyền sẵn, một đường cấp quyền khác hoặc quyền từ tiến trình cha.
+Do not jump to concluding the hash check was bypassed. The run may have used a broader rule, an already-privileged account, another privilege path, or privileges from a parent process.
 
 ~~~text
-Lần chạy nào?
-    → người yêu cầu và tài khoản thực thi
-    → tiến trình cha và tệp thực tế
-    → chính sách tại endpoint
-    → rule hoặc đường cấp quyền đã cho phép
+Which run?
+    → requester and execution account
+    → parent process and actual file
+    → policy on the endpoint
+    → rule or privilege path that permitted it
 ~~~
 
-Kết quả “chạy được” có ý nghĩa khi đã xác định ngữ cảnh quyền và nguồn cấp quyền thực tế.
+A "worked" outcome is meaningful only after identifying the actual privilege context and grant source.
 
-### 15.3. Sự cố sau cập nhật
+### 15.3. Breakage after an update
 
-Khi nội dung đổi, rule hash cũ có thể không còn khớp. Không sửa ngay thành rule theo tên hoặc wildcard rộng để giảm cuộc gọi hỗ trợ.
+When content changes, the old hash rule may stop matching. Do not immediately switch to a name rule or broad wildcard just to reduce support calls.
 
-Tiếp nhận bản mới, xác định thay đổi, kiểm thử, duyệt và phát hành rule tương ứng. Nếu cần xử lý khẩn cấp, dùng ngoại lệ có thời hạn, phạm vi và hồ sơ rủi ro rõ ràng.
+Intake the new build, identify changes, test, approve, and release the corresponding rule. If urgent handling is needed, use an exception with clear expiration, scope, and risk record.
 
-## 16. Bài tập tình huống
+## 16. Scenario exercises
 
-### Tình huống A: cùng hash, thư mục khác
+### Scenario A: same hash, different folder
 
-H1 được duyệt cho công cụ trong thư mục bảo vệ. Người dùng sao chép đúng tệp sang Downloads. Rule chỉ xét hash và phạm vi người dùng.
+H1 is approved for a tool in a protected folder. A user copies the exact file to Downloads. The rule checks only hash and user scope.
 
-Câu hỏi: bản ở Downloads có tự mất tính hợp lệ về hash không?
+Question: does the copy in Downloads automatically lose hash validity?
 
-Gợi ý: không. Nội dung không đổi nên hash vẫn khớp. Nếu yêu cầu chỉ chạy ở vị trí bảo vệ, rule hiện tại chưa thực thi đủ. Cần kiểm soát vị trí và thành phần phụ thuộc theo khả năng thực tế của giải pháp.
+Hint: no. Content did not change, so the hash still matches. If the requirement is to run only in the protected location, the current rule does not enforce enough. Control location and dependencies according to the solution's actual capabilities.
 
-### Tình huống B: bản vá cùng publisher
+### Scenario B: patch from same publisher
 
-Bản 2.4.2 giữ tên tệp và publisher nhưng có hash H2. Người dùng muốn thêm H2 vì “chỉ sửa lỗi nhỏ”.
+Version 2.4.2 keeps filename and publisher but has hash H2. A user asks to add H2 because it is "just a minor bug fix."
 
-Câu hỏi: có thể bỏ duyệt vì H1 đã được cho phép không?
+Question: can approval be skipped because H1 was already allowed?
 
-Gợi ý: không. H2 là artifact khác. Có thể tái sử dụng ngữ cảnh và tự động hóa bước kỹ thuật, nhưng vẫn cần xác minh nguồn, thay đổi hành vi và quyết định cấp quyền cho bản mới.
+Hint: no. H2 is a different artifact. Context can be reused and technical steps automated, but origin verification, behavioral changes, and an authorization decision are still required for the new build.
 
-### Tình huống C: plugin từ thư mục cá nhân
+### Scenario C: plugin from personal folder
 
-EXE khớp H1 nhưng cho chọn plugin do người dùng cung cấp. Plugin chạy trong tiến trình đã nâng quyền.
+The EXE matches H1 yet lets users choose a user-supplied plugin. The plugin runs inside the elevated process.
 
-Câu hỏi: kiểm tra hash EXE đã đủ chưa?
+Question: is checking the EXE's hash enough?
 
-Gợi ý: chưa. Phạm vi mã được chạy lớn hơn EXE. Phải kiểm soát plugin, quyền sửa và vị trí hoặc đổi cách cung cấp tác vụ nếu không tạo được ranh giới đủ hẹp.
+Hint: no. The scope of executed code is larger than the EXE. Control plugins, modification rights, and locations, or change how the task is delivered if a sufficiently narrow boundary cannot be built.
 
-### Tình huống D: gỡ rule nhưng tiến trình vẫn tồn tại
+### Scenario D: rule removed but process still persists
 
-Quản trị viên thu hồi H1 lúc 10:00. Tiến trình chạy từ 09:55 vẫn hoạt động lúc 10:05.
+An administrator revokes H1 at 10:00. A process running since 09:55 is still active at 10:05.
 
-Câu hỏi: có tự chứng minh thu hồi thất bại không?
+Question: does that automatically prove revocation failed?
 
-Gợi ý: chưa. Phân biệt chặn yêu cầu mới với kết thúc tiến trình cũ. Kiểm tra revision, thử lần yêu cầu mới và xem cơ chế xử lý phiên hiện hữu.
+Hint: not yet. Distinguish blocking new requests from terminating existing processes. Check policy revision, test a new request, and examine handling for existing sessions.
 
-### Tình huống E: hash của công cụ chưa rõ nguồn
+### Scenario E: hash of a tool of unknown origin
 
-Người dùng gửi SHA-256 đầy đủ, ảnh quét không phát hiện mã độc và đề nghị chạy “một lần duy nhất”.
+A user sends a full SHA-256, malware scans detect nothing, and asks to run it "just once."
 
-Câu hỏi: còn thiếu gì?
+Question: what is missing?
 
-Gợi ý: nguồn artifact có thể kiểm chứng, nhu cầu nghiệp vụ, owner, phạm vi hành vi, kiểm thử và người có thẩm quyền duyệt. Một lần chạy với quyền cao vẫn có thể tạo thay đổi lâu dài; thời gian ngắn không thay bước đánh giá quyền.
+Hint: verifiable artifact origin, business need, owner, behavioral scope, testing, and authorized approval. Even a single run with high privileges can create lasting changes; short duration does not replace privilege assessment.
 
-## 17. Tiêu chí đưa vào vận hành
+## 17. Readiness criteria for operations
 
-Một rule có thể vận hành khi chứng minh được liên hệ từ nhu cầu đến artifact, quyết định cấp quyền và kết quả thực thi.
+A rule is ready for operations when it proves traceability from need to artifact, authorization decision, and execution outcome.
 
-- Artifact chuẩn có nguồn gốc, owner và hash tính từ đúng bản được duyệt.
-- Người dùng giữ tài khoản tiêu chuẩn; phạm vi người và thiết bị đã xác minh.
-- Đầu vào, thành phần phụ thuộc và tiến trình con không mở rộng quyền vượt tác vụ được chấp nhận.
-- Có thử cả trường hợp cho phép và từ chối trong đúng ngữ cảnh.
-- Cập nhật, thu hồi có người chịu trách nhiệm và bằng chứng chính sách đã áp dụng.
-- Log nối được yêu cầu, artifact, revision và tiến trình; giới hạn quan sát được ghi rõ.
+- Baseline artifact has verified origin, owner, and hash computed from the exact approved build.
+- Users remain standard accounts; user and device scopes are verified.
+- Inputs, dependencies, and child processes do not expand privileges beyond the accepted task.
+- Both allow and deny cases were tested in the right context.
+- Updates and revocation have accountable owners and evidence of applied policy.
+- Logs correlate request, artifact, revision, and process; observation limits are explicitly noted.
 
-Elevation by hash đem lại độ chính xác khi nhận diện một bản phần mềm. Giá trị kiểm soát PAM xuất hiện khi kết hợp nhận diện đó với nguồn tin cậy, phạm vi quyền hẹp, thành phần thực thi bảo vệ được quyết định và vòng đời có thể kiểm toán.
+Elevation by hash provides precision when identifying a software build. Its PAM control value emerges when combining that identification with trusted origin, narrow privilege scope, decision-protecting enforcement components, and an auditable lifecycle.

@@ -1,37 +1,37 @@
-# InvalidKeyException trong JCA Mac API: Nguyên nhân, xử lý và xác minh HMAC request
+# InvalidKeyException in the JCA Mac API: Causes, Handling, and HMAC Request Verification
 
-Trong Java Cryptography Architecture (JCA), `java.security.InvalidKeyException` là ngoại lệ **checked** cho biết một khóa mật mã **không phù hợp với thao tác mật mã đang được khởi tạo**. Khi dùng `javax.crypto.Mac` để ký hoặc xác minh HTTP request bằng HMAC, ngoại lệ này đặc biệt liên quan đến lệnh `mac.init(key)`: bộ cung cấp thuật toán (*provider*) kiểm tra liệu `Key` được truyền vào có thể dùng với thuật toán MAC đã chọn hay không.
+In the Java Cryptography Architecture (JCA), `java.security.InvalidKeyException` is a **checked** exception indicating that a cryptographic key **is unsuitable for the cryptographic operation being initialized**. When using `javax.crypto.Mac` to sign or verify HTTP requests with HMAC, this exception is specifically tied to `mac.init(key)`: the algorithm provider checks whether the supplied `Key` can be used with the selected MAC algorithm.
 
-Đây là bài học về **InvalidKeyException** trong chương **JCA Mac API** của module `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`. Bối cảnh ứng dụng là HMAC request authentication với shared secret, canonical request (phương thức HTTP, URI, các header hoặc body theo hợp đồng ký), timestamp/nonce chống replay, key rotation, thử nghiệm qua proxy/gateway và phân biệt **authentication** với **authorization**.
+This lesson covers **InvalidKeyException** in the **JCA Mac API** chapter of module `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`. The application context is HMAC request authentication using a shared secret, canonical requests (HTTP method, URI, headers, or body per a signing contract), timestamp/nonce replay protection, key rotation, testing through proxies/gateways, and distinguishing **authentication** from **authorization**.
 
-Lỗi quan trọng cần nhớ ngay: **“Chữ ký HMAC của client không khớp” không đồng nghĩa “JCA ném InvalidKeyException”.** Sai chữ ký thường chỉ là hai mảng byte MAC khác nhau. `InvalidKeyException` xuất hiện khi hệ thống **không thể khởi tạo thuật toán với khóa đang dùng**, thường là dấu hiệu credential/provider/cấu hình cần được kiểm tra.
+Critical misconception to clear up immediately: **“The client's HMAC signature does not match” does NOT mean “JCA throws InvalidKeyException.”** A signature mismatch is usually just two different MAC byte arrays. `InvalidKeyException` occurs when the system **cannot even initialize the algorithm with the given key**, typically signaling a credential, provider, or configuration issue that needs investigation.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Chỉ ra chính xác bước `Mac.init(Key)` có thể ném `InvalidKeyException`, phân biệt với các lỗi `Mac.getInstance`, `SecretKeySpec` và `Mac.doFinal`.
-2. Phân tích các nguyên nhân do dạng khóa, thuật toán, provider, khóa rỗng/hỏng hoặc chính sách sử dụng khóa; không gán mọi trường hợp chữ ký sai cho InvalidKeyException.
-3. Xây dựng phương thức HMAC-SHA256 trong Java 17, kiểm soát lỗi khởi tạo khóa và so sánh MAC output an toàn.
-4. Thiết kế cách ánh xạ lỗi: request không hợp lệ, credential bị thu hồi, lỗi cấu hình key và lỗi hạ tầng mật mã phải được xử lý đúng bản chất.
-5. Viết các tình huống kiểm thử cho key rotation, timestamp/nonce, canonical request và gateway mà không làm lộ shared secret.
+1. Pinpoint `Mac.init(Key)` as the exact step that throws `InvalidKeyException`, distinguishing it from errors in `Mac.getInstance`, `SecretKeySpec`, and `Mac.doFinal`.
+2. Analyze root causes involving key format, algorithm, provider, empty/corrupted keys, or key-usage policies without blaming every bad signature on `InvalidKeyException`.
+3. Implement an HMAC-SHA256 helper in Java 17 with controlled key-initialization error handling and secure MAC output comparison.
+4. Design error mapping so invalid requests, revoked credentials, key configuration errors, and cryptographic infrastructure failures are handled according to their true nature.
+5. Write test cases for key rotation, timestamp/nonce, canonical requests, and gateways without exposing shared secrets.
 
-## 2. Vị trí của InvalidKeyException trong vòng đời JCA Mac
+## 2. Where InvalidKeyException Sits in the JCA Mac Lifecycle
 
-Java cung cấp các API liên quan:
+Java provides the following related APIs:
 
-| API | Vai trò | Ngoại lệ cần phân biệt |
+| API | Role | Exceptions to Distinguish |
 | --- | --- | --- |
-| `Mac.getInstance("HmacSHA256")` | Tìm triển khai thuật toán MAC theo cấu hình/provider JCA. | `NoSuchAlgorithmException` nếu thuật toán không khả dụng. |
-| `new SecretKeySpec(secretBytes, "HmacSHA256")` | Tạo đối tượng `SecretKey` từ byte secret thô; **chưa** xác minh khóa có được provider chấp nhận. | `IllegalArgumentException` khi tham số constructor không hợp lệ, ví dụ mảng key rỗng. |
-| `mac.init(secretKey)` | Khởi tạo `Mac` bằng khóa; provider kiểm tra khả năng sử dụng khóa. | **`InvalidKeyException`** nếu khóa không hợp lệ cho `Mac` cụ thể. |
-| `mac.init(secretKey, params)` | Khởi tạo khóa cùng tham số thuật toán, chỉ khi thuật toán/provider hỗ trợ. | `InvalidKeyException` hoặc `InvalidAlgorithmParameterException`. |
-| `mac.update(messageBytes)` | Nạp dần byte dữ liệu cần ký. | Có thể ném `IllegalStateException` nếu chưa khởi tạo. |
-| `mac.doFinal()` / `mac.doFinal(messageBytes)` | Hoàn tất HMAC và trả `byte[]` MAC output. | Có thể ném `IllegalStateException` nếu chưa `init`; không dùng ngoại lệ này để biểu diễn chữ ký sai. |
+| `Mac.getInstance("HmacSHA256")` | Finds a MAC algorithm implementation per JCA provider config. | `NoSuchAlgorithmException` if the algorithm is unavailable. |
+| `new SecretKeySpec(secretBytes, "HmacSHA256")` | Creates a `SecretKey` object from raw secret bytes; does **not** yet verify provider acceptance. | `IllegalArgumentException` on invalid constructor arguments, e.g., an empty key array. |
+| `mac.init(secretKey)` | Initializes `Mac` with a key; provider checks key usability. | **`InvalidKeyException`** if the key is invalid for that specific `Mac`. |
+| `mac.init(secretKey, params)` | Initializes key with algorithm parameters, only when supported by algorithm/provider. | `InvalidKeyException` or `InvalidAlgorithmParameterException`. |
+| `mac.update(messageBytes)` | Incrementally feeds bytes to be signed. | May throw `IllegalStateException` if uninitialized. |
+| `mac.doFinal()` / `mac.doFinal(messageBytes)` | Completes HMAC and returns `byte[]` MAC output. | May throw `IllegalStateException` if uninitialized; never throws to indicate a mismatched signature. |
 
-`InvalidKeyException` thuộc họ `java.security.GeneralSecurityException` thông qua `KeyException`. Vì là checked exception, Java yêu cầu caller bắt hoặc khai báo `throws`. Trong ứng dụng HMAC, việc bắt ngoại lệ cần giữ được ngữ cảnh để phân loại chính xác **lỗi vận hành/credential** và **request không hợp lệ**.
+`InvalidKeyException` extends `java.security.GeneralSecurityException` via `KeyException`. Because it is a checked exception, Java requires callers to catch it or declare `throws`. In HMAC applications, catching it should preserve context so **operational/credential errors** are clearly separated from **invalid requests**.
 
-### Đường đi tối thiểu
+### Minimal Path
 
 ```java
 import java.security.InvalidKeyException;
@@ -43,55 +43,55 @@ public class MacInitExample {
     public static byte[] calculate(byte[] secret, byte[] message)
             throws InvalidKeyException, NoSuchAlgorithmException {
 
-        Mac mac = Mac.getInstance("HmacSHA256");          // Có thể NoSuchAlgorithmException
+        Mac mac = Mac.getInstance("HmacSHA256");          // May throw NoSuchAlgorithmException
         SecretKeySpec key = new SecretKeySpec(
-                secret, "HmacSHA256");                     // Có thể IllegalArgumentException
-        mac.init(key);                                    // Có thể InvalidKeyException
-        return mac.doFinal(message);                      // Raw MAC output 32 byte
+                secret, "HmacSHA256");                     // May throw IllegalArgumentException
+        mac.init(key);                                    // May throw InvalidKeyException
+        return mac.doFinal(message);                      // Raw 32-byte MAC output
     }
 }
 ```
 
-Đoạn ngắn này minh họa vị trí phát sinh lỗi, chưa có validation cho `secret`, `message`, đăng ký client hoặc xử lý HTTP. Nếu `secret` là mảng rỗng, `SecretKeySpec` **có thể ném IllegalArgumentException trước khi đến `mac.init`**. Vì vậy không thể khẳng định rằng “mọi secret rỗng đều tự động tạo InvalidKeyException”.
+This short snippet illustrates where errors originate, without validation for `secret`, `message`, client registration, or HTTP handling. If `secret` is an empty array, `SecretKeySpec` **may throw `IllegalArgumentException` before ever reaching `mac.init`**. Therefore, you cannot assume “every empty secret automatically produces `InvalidKeyException`.”
 
-## 3. Khi nào Mac.init(Key) có thể ném InvalidKeyException?
+## 3. When Can Mac.init(Key) Throw InvalidKeyException?
 
-`mac.init(key)` ủy quyền cho provider triển khai HMAC. Provider có quyền từ chối một `Key` mà nó không hiểu, không hỗ trợ hoặc không được phép sử dụng cho thuật toán đang chọn.
+`mac.init(key)` delegates to the provider implementing HMAC. The provider is entitled to reject any `Key` it does not recognize, support, or permit for the selected algorithm.
 
-| Nhóm nguyên nhân | Ví dụ | Cách suy luận đúng |
+| Cause Category | Example | Proper Reasoning |
 | --- | --- | --- |
-| Sai loại khóa / không tương thích thuật toán | Truyền một đối tượng khóa dành cho thuật toán khác; truyền `Key` mà provider không chấp nhận cho `HmacSHA256`. | Có thể bị `InvalidKeyException` tại `init`; hành vi cụ thể phụ thuộc provider. |
-| Sai định dạng hoặc không thể truy xuất vật liệu khóa | Dùng khóa HSM/keystore không xuất được bytes với provider chỉ hỗ trợ raw key, hoặc khóa bị provider đánh giá là không hợp lệ. | Chọn provider đúng với loại `SecretKey`; không tự gọi `getEncoded()` rồi suy đoán khóa luôn có bytes. |
-| Khóa bị provider/chính sách từ chối | Provider yêu cầu giới hạn độ dài, mục đích sử dụng hoặc loại khóa nhất định. | Kiểm tra quy tắc của provider/thiết bị, trạng thái credential và sự tương thích của khóa. |
-| Thiếu secret trong dữ liệu cấu hình | Kho credential trả `null`, secret chưa được nạp hoặc chuỗi Base64 decode thành mảng rỗng. | **Xác minh và phân loại trước `init`**; tùy vị trí lỗi có thể ném ngoại lệ validation hoặc `InvalidKeyException` chủ động. |
-| Key đã hủy hiệu lực về mặt nghiệp vụ | Registry đánh dấu `REVOKED` hoặc hết hạn. | Thường phải từ chối **trước** khi gọi `Mac.init`; đây là quyết định chính sách, không đợi provider ném ngoại lệ. |
+| Wrong key type / algorithm mismatch | Passing a key object intended for another algorithm; passing a `Key` the provider rejects for `HmacSHA256`. | May throw `InvalidKeyException` at `init`; exact behavior depends on provider. |
+| Wrong format or inaccessible key material | Passing a non-exportable HSM/keystore key to a provider that only handles raw bytes, or a key deemed malformed by the provider. | Pick the provider matching the `SecretKey` type; never call `getEncoded()` assuming all keys expose raw bytes. |
+| Key rejected by provider/policy | Provider enforces specific length limits, key usage flags, or key classes. | Check provider/hardware rules, credential status, and key compatibility. |
+| Missing secret in configuration data | Credential store returns `null`, secret failed to load, or Base64 decodes to an empty array. | **Validate and classify before `init`**; depending on the boundary, throw a validation exception or proactively raise `InvalidKeyException`. |
+| Key revoked in business state | Registry marks the key `REVOKED` or expired. | Must be rejected **before** calling `Mac.init`; this is a policy decision, not something to leave to provider exceptions. |
 
-Các provider và môi trường (JDK thông thường, FIPS, PKCS#11, HSM...) có thể đưa ra **loại lỗi và thông điệp khác nhau**. Không viết kiểm soát luồng dựa vào chuỗi như `"Invalid key length"` hoặc `"Bad key"` từ provider. Hãy dùng loại ngoại lệ, bản ghi credential và thông tin vận hành được kiểm soát.
+Different providers and environments (standard JDK, FIPS, PKCS#11, HSM, etc.) can produce **different exception details and messages**. Never drive control flow by parsing provider error strings like `"Invalid key length"` or `"Bad key"`. Rely on exception types, credential records, and controlled operational telemetry.
 
-### Những tình huống KHÔNG phải InvalidKeyException
+### Scenarios That Are NOT InvalidKeyException
 
-- **MAC output do client gửi sai**: `expectedMac` và `suppliedMac` khác nhau; phương thức xác minh trả `false`. Không khởi tạo lại `Mac` bằng “chữ ký của client” làm khóa.
-- **Sai raw URI, thứ tự query, byte body hoặc newline**: hai phía dựng canonical request khác byte → kết quả HMAC khác → chữ ký không khớp. `Mac.init` vẫn có thể hoàn toàn thành công.
-- **Key ID không tồn tại**: credential registry không tìm thấy `keyId`. Từ chối xác thực ở lớp registry, không tạo `SecretKeySpec` với mảng rỗng.
-- **Header signature Base64 sai định dạng**: giải mã Base64 có thể ném `IllegalArgumentException`, không phải `InvalidKeyException`.
-- **Thuật toán JCA không có**: `Mac.getInstance` ném `NoSuchAlgorithmException`.
-- **Thiếu nonce, timestamp quá hạn hoặc nonce đã được dùng**: request thất bại vì chính sách freshness/replay, ngay cả khi khóa và MAC đều hợp lệ.
-- **Đã xác thực nhưng thiếu quyền**: quyết định authorization, thường được phân biệt với thất bại authentication.
+- **Client-supplied MAC output is wrong:** `expectedMac` and `suppliedMac` differ; verification returns `false`. Never re-initialize `Mac` using the “client's signature” as the key.
+- **Wrong raw URI, query order, body bytes, or newline:** both sides build different canonical request bytes → different HMAC output → signature mismatch. `Mac.init` itself succeeds completely.
+- **Nonexistent key ID:** the credential registry cannot find `keyId`. Reject authentication at the registry layer rather than passing an empty array into `SecretKeySpec`.
+- **Malformed Base64 signature header:** Base64 decoding throws `IllegalArgumentException`, not `InvalidKeyException`.
+- **Missing JCA algorithm:** `Mac.getInstance` throws `NoSuchAlgorithmException`.
+- **Missing nonce, expired timestamp, or reused nonce:** the request fails freshness/replay policy even when both the key and MAC are valid.
+- **Authenticated but lacking permission:** an authorization decision, normally distinct from authentication failures.
 
-Một lỗi phổ biến là catch `GeneralSecurityException` rồi trả HTTP 401 cho **mọi** nguyên nhân. Điều đó làm lỗi cấu hình mã hóa của server bị hiểu nhầm là client ký sai, khiến giám sát và xử lý sự cố khó khăn.
+A common mistake is catching `GeneralSecurityException` and returning HTTP 401 for **every** cause. That turns a server cryptographic configuration failure into an apparent client signing error, complicating monitoring and incident response.
 
-## 4. Cấu trúc dữ liệu và luồng HTTP để xác minh HMAC
+## 4. Data Structures and HTTP Flow for HMAC Verification
 
-Giả sử API đặt hàng cấp cho ứng dụng client A:
+Suppose an orders API provisions client application A:
 
-| Trường | Ví dụ | Ý nghĩa |
+| Field | Example | Meaning |
 | --- | --- | --- |
-| `clientId` | `partner-a-orders` | Danh tính logic, chỉ được tin sau xác minh. |
-| `keyId` | `partner-a-hmac-202611` | Định danh công khai trỏ tới đúng một phiên bản khóa. |
-| `secretRef` | `secret-manager://prod/hmac/partner-a/202611` | Tham chiếu đến shared secret, không phải secret được gửi qua HTTP. |
-| `algorithm` | `HmacSHA256` | Thuật toán được cấu hình bởi server, client không tự chọn tùy ý. |
-| `audience` | `orders-api-prod` | Phạm vi dịch vụ/môi trường của credential. |
-| `status` | `ACTIVE` | Trạng thái quyết định có thể dùng để xác minh hay không. |
+| `clientId` | `partner-a-orders` | Logical identity, trusted only after verification. |
+| `keyId` | `partner-a-hmac-202611` | Public identifier pointing to a single key version. |
+| `secretRef` | `secret-manager://prod/hmac/partner-a/202611` | Reference to the shared secret, never sent over HTTP. |
+| `algorithm` | `HmacSHA256` | Server-configured algorithm; clients cannot choose arbitrarily. |
+| `audience` | `orders-api-prod` | Service/environment scope of the credential. |
+| `status` | `ACTIVE` | Status determining whether the key can be used for verification. |
 
 ```mermaid
 sequenceDiagram
@@ -100,30 +100,30 @@ sequenceDiagram
     participant R as Credential Registry
     participant N as Nonce Store
     participant B as Business API
-    C->>C: Tạo canonical request, HMAC(secret)
+    C->>C: Build canonical request, HMAC(secret)
     C->>G: HTTPS + keyId + timestamp + nonce + signature
-    G->>R: Tra đúng keyId + audience + trạng thái
-    R-->>G: SecretKey hoặc secret bytes + clientId
-    G->>G: Mac.getInstance rồi Mac.init(key)
-    alt Khóa/provider hợp lệ
-        G->>G: Tính expected MAC, so sánh an toàn
-        G->>N: Claim (keyId, nonce) nguyên tử sau xác minh
-        N-->>G: Mới hoặc đã tồn tại
-        G->>B: Principal clientId nếu hợp lệ toàn bộ
-        B->>B: Authorization và quy tắc nghiệp vụ
+    G->>R: Lookup exact keyId + audience + status
+    R-->>G: SecretKey or secret bytes + clientId
+    G->>G: Mac.getInstance then Mac.init(key)
+    alt Valid key/provider
+        G->>G: Compute expected MAC, compare safely
+        G->>N: Atomically claim (keyId, nonce) after verification
+        N-->>G: Fresh or already exists
+        G->>B: Principal clientId if all checks pass
+        B->>B: Authorization and business rules
     else InvalidKeyException
-        G->>G: Fail closed, ghi sự kiện cấu hình an toàn
-        G-->>C: Lỗi dịch vụ chung, không lộ secret/provider
+        G->>G: Fail closed, record security config event
+        G-->>C: Generic service error, leak no secret/provider info
     end
 ```
 
-**Thứ tự quyết định:** Đọc `X-Key-Id` chưa đáng tin → tìm bản ghi credential → kiểm tra chính sách key/audience → tạo canonical bytes từ request thật → dùng `Mac.init(key)` và `doFinal` → so sánh tag → kiểm tra freshness và claim nonce → gắn `clientId` → xét phân quyền.
+**Order of decisions:** Read untrusted `X-Key-Id` → locate credential record → enforce key/audience policy → construct canonical bytes from actual request → call `Mac.init(key)` and `doFinal` → compare tag → check freshness and claim nonce → bind `clientId` → evaluate authorization.
 
-Nếu một record credential không tồn tại hoặc đã revoke, server từ chối **trước** phép tính HMAC. Nếu record được đánh dấu ACTIVE nhưng secret trong kho bị lỗi, `InvalidKeyException` là một khả năng ở `init` và cần được coi là sự cố credential/hạ tầng thay vì tự suy thành “client gửi sai MAC”.
+If a credential record does not exist or is revoked, the server rejects **before** computing HMAC. If the record is marked `ACTIVE` yet the secret in the vault is corrupted, `InvalidKeyException` at `init` is a real possibility and must be treated as a credential/infrastructure incident rather than defaulting to “client sent a bad MAC.”
 
-## 5. Java 17: tính HMAC-SHA256 với xử lý InvalidKeyException rõ ràng
+## 5. Java 17: Computing HMAC-SHA256 with Explicit InvalidKeyException Handling
 
-Đoạn Java dưới đây tạo một lớp **cốt lõi** cho việc tính và xác minh MAC output. Nó không phụ thuộc framework HTTP và sử dụng **test vector RFC 4231** để người học tự kiểm tra. Ở production, bên gọi phải lấy secret từ registry đã xác minh `keyId` và dựng canonical bytes từ request thật.
+The Java code below implements a **core** class for computing and verifying MAC outputs. It has no HTTP framework dependencies and uses the **RFC 4231 test vector** for self-verification. In production, the caller must retrieve the secret from a registry after verifying `keyId` and construct canonical bytes from the actual request.
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -144,13 +144,13 @@ public final class HmacInvalidKeyExample {
     private HmacInvalidKeyExample() {}
 
     /**
-     * Tạo raw MAC bytes cho thông điệp đã canonicalize.
-     * Caller cần kiểm tra keyId, trạng thái và audience trước khi gọi.
+     * Computes raw MAC bytes for a canonicalized message.
+     * Caller must validate keyId, status, and audience beforehand.
      */
     public static byte[] calculate(byte[] secretBytes, byte[] canonicalBytes)
             throws InvalidKeyException {
         if (secretBytes == null || secretBytes.length == 0) {
-            // Lỗi validation ở biên do ứng dụng tự chuyển thành checked exception.
+            // Boundary validation raised explicitly as checked exception.
             throw new InvalidKeyException("HMAC key material is missing");
         }
         if (canonicalBytes == null) {
@@ -161,17 +161,17 @@ public final class HmacInvalidKeyExample {
         try {
             mac = Mac.getInstance(ALGORITHM);
         } catch (NoSuchAlgorithmException ex) {
-            // HmacSHA256 không khả dụng là lỗi cấu hình JVM/provider.
+            // Unavailable HmacSHA256 is a JVM/provider configuration error.
             throw new IllegalStateException(
                     "Configured HMAC algorithm is unavailable", ex);
         }
 
         SecretKeySpec key = new SecretKeySpec(secretBytes, ALGORITHM);
-        mac.init(key); // Điểm provider có thể ném InvalidKeyException.
-        return mac.doFinal(canonicalBytes); // 32 bytes với HmacSHA256.
+        mac.init(key); // Point where the provider can throw InvalidKeyException.
+        return mac.doFinal(canonicalBytes); // 32 bytes for HmacSHA256.
     }
 
-    /** Định dạng header của hợp đồng V1: Base64 chuẩn có padding. */
+    /** V1 contract header format: standard padded Base64. */
     public static String toSignatureHeader(byte[] rawMac) {
         if (rawMac == null || rawMac.length != FULL_MAC_BYTES) {
             throw new IllegalArgumentException("Invalid MAC output length");
@@ -181,8 +181,8 @@ public final class HmacInvalidKeyExample {
     }
 
     /**
-     * Mismatch / header sai trả false.
-     * Key/provider lỗi vẫn ném InvalidKeyException cho lớp dịch vụ xử lý.
+     * Mismatch / malformed header returns false.
+     * Key/provider errors propagate InvalidKeyException to the service layer.
      */
     public static boolean verify(
             byte[] activeSecret,
@@ -204,7 +204,7 @@ public final class HmacInvalidKeyExample {
             return false;
         }
 
-        // Hợp đồng V1 yêu cầu full 32-byte tag và canonical Base64.
+        // V1 contract requires full 32-byte tag and canonical Base64.
         if (supplied.length != FULL_MAC_BYTES
                 || !Base64.getEncoder().encodeToString(supplied)
                          .equals(encoded)) {
@@ -215,7 +215,7 @@ public final class HmacInvalidKeyExample {
         return MessageDigest.isEqual(expected, supplied);
     }
 
-    /** Không chứa credential thật; sử dụng RFC 4231 test case 1. */
+    /** Contains no real credentials; uses RFC 4231 test case 1. */
     public static void main(String[] args) throws Exception {
         byte[] testKey = new byte[20];
         Arrays.fill(testKey, (byte) 0x0b);
@@ -240,28 +240,28 @@ public final class HmacInvalidKeyExample {
             throw new AssertionError("Modified message was accepted");
         }
 
-        // Thử validation chủ động. Không phụ thuộc thông báo của provider.
+        // Test proactive validation. Do not rely on provider message text.
         try {
             calculate(new byte[0], testMessage);
             throw new AssertionError("Empty key was accepted");
         } catch (InvalidKeyException expected) {
-            // Trong luồng HTTP: báo lỗi credential/configuration an toàn.
+            // In HTTP flow: report credential/configuration error safely.
         }
         System.out.println("RFC 4231 and invalid-key checks passed.");
     }
 }
 ```
 
-**Làm rõ ranh giới ngoại lệ trong ví dụ:** nhánh `secretBytes.length == 0` tự ném `InvalidKeyException` do **quy tắc validation của ứng dụng**, còn `mac.init(key)` có thể ném ngoại lệ **do provider**. Đây là hai nguồn khác nhau, dù cùng loại ngoại lệ. Nếu bỏ kiểm tra đầu vào và truyền mảng rỗng vào `SecretKeySpec`, thường sẽ gặp `IllegalArgumentException` tại constructor.
+**Clarifying exception boundaries in the example:** the `secretBytes.length == 0` branch proactively throws `InvalidKeyException` due to **application validation rules**, whereas `mac.init(key)` may throw it **from the provider**. These are two distinct sources despite sharing the same exception type. If input validation were omitted and an empty array were passed to `SecretKeySpec`, it would typically throw `IllegalArgumentException` at the constructor instead.
 
-Test vector RFC 4231 cố ý dùng khóa `0x0b` lặp 20 byte. Khóa này là dữ liệu kiểm thử công khai và không được dùng để ký request production. Hệ thống production nên cấp secret riêng cho mỗi client/môi trường bằng nguồn ngẫu nhiên mật mã, chẳng hạn **32 byte ngẫu nhiên**; độ dài tối thiểu thực tế có thể được áp dụng theo chính sách trước khi khởi tạo `Mac`. Không suy luận rằng mọi khóa HMAC dưới 32 byte đều tự động bị JCA từ chối: tiêu chí chấp nhận của provider và chính sách bảo mật ứng dụng là hai việc khác nhau.
+The RFC 4231 test vector intentionally uses a 20-byte `0x0b` key. That key is public test data and must never be used to sign production requests. Production systems should provision a separate secret per client/environment from a cryptographic randomness source, such as **32 random bytes**; practical minimum lengths can be enforced by policy prior to `Mac` initialization. Do not assume every HMAC key shorter than 32 bytes is automatically rejected by JCA: provider acceptance criteria and application security policy are two separate things.
 
-### Vì sao ví dụ không bắt InvalidKeyException để trả false?
+### Why Does the Example Not Catch InvalidKeyException and Return false?
 
-`verify` trả `false` khi **chữ ký không khớp hoặc header signature không đúng giao thức**. Nếu provider không khởi tạo được với khóa server đã chọn, lỗi phải **nổi lên** để lớp service ghi nhận là lỗi hệ thống hoặc credential. Catch rồi trả `false` làm mất khả năng phân biệt:
+`verify` returns `false` when **the signature mismatches or the signature header violates protocol formatting**. If the provider fails to initialize with the server-selected key, the failure must **surface** so the service layer records a system or credential error. Catching and returning `false` destroys observability:
 
 ```java
-// Không nên: mọi lỗi khóa nội bộ bị biến thành "client ký sai".
+// Avoid: all internal key errors get disguised as "client signed badly".
 try {
     return HmacInvalidKeyExample.verify(secret, canonical, signature);
 } catch (InvalidKeyException ex) {
@@ -269,21 +269,21 @@ try {
 }
 ```
 
-Trong production, lớp xử lý HTTP có thể đặt policy trả lỗi chung phù hợp và không tiết lộ chi tiết cho client, nhưng vẫn **tách mã lỗi nội bộ**, đẩy cảnh báo và bảo đảm không có request đi tiếp khi HMAC chưa được xác minh.
+In production, the HTTP layer can apply a policy returning an appropriate generic error without leaking details to the client, while still **separating internal error codes**, emitting alerts, and ensuring no request proceeds when the HMAC has not been verified.
 
-## 6. Đọc khóa đúng cách: raw bytes, Base64 và HSM
+## 6. Reading Keys Properly: Raw Bytes, Base64, and HSMs
 
-Shared secret dùng trong JCA là một chuỗi byte. Giá trị thường được chuyển tới hệ thống dưới dạng chuỗi Base64 hoặc tham chiếu trong secret manager. Không được nhầm **chuỗi biểu diễn** với **bytes mật mã gốc**.
+A shared secret in JCA is a byte sequence. The value is often delivered to systems as a Base64 string or a reference inside a secret manager. Never confuse the **string representation** with the **original cryptographic bytes**.
 
-### Trường hợp secret lưu bằng Base64
+### When the Secret Is Stored as Base64
 
-Giả sử provisioning sinh 32 byte secret ngẫu nhiên và hiển thị Base64 cho ứng dụng client. Khi nạp lại:
+Suppose provisioning generates a 32-byte random secret and renders it as Base64 for the client application. When loading it back:
 
 ```java
 import java.util.Base64;
 import javax.crypto.spec.SecretKeySpec;
 
-// encodedSecret lấy từ secret manager đáng tin cậy, không phải header client.
+// encodedSecret comes from a trusted secret manager, never a client header.
 byte[] keyBytes = Base64.getDecoder().decode(encodedSecret);
 if (keyBytes.length != 32) {
     throw new IllegalStateException("Credential does not satisfy key policy");
@@ -291,38 +291,38 @@ if (keyBytes.length != 32) {
 SecretKeySpec key = new SecretKeySpec(keyBytes, "HmacSHA256");
 ```
 
-Không dùng `encodedSecret.getBytes(UTF_8)` làm key nếu credential được quy định là **Base64 của raw secret**. Hai cách đó tạo hai mảng byte khác nhau và từ đó tạo hai kết quả HMAC khác nhau; đôi khi cả hai đều được `Mac.init` chấp nhận, nên lỗi sẽ bộc lộ thành **signature mismatch**, không phải InvalidKeyException.
+Never use `encodedSecret.getBytes(UTF_8)` as the key if the credential is defined as **Base64 of the raw secret**. Both produce two different byte arrays and thus two different HMAC outputs; sometimes both are accepted by `Mac.init`, so the bug surfaces as a **signature mismatch** rather than `InvalidKeyException`.
 
-Khi kiểm tra dữ liệu nạp từ secret manager, cần:
+When validating data loaded from a secret manager:
 
-- Xác minh bản ghi `keyId` thuộc đúng client, audience và environment; còn ACTIVE, chưa hết hạn, chưa bị revoke.
-- Giải mã theo **đúng định dạng** provisioning đã công bố: Base64 chuẩn, Base64URL hoặc raw bytes, không đoán bằng thử nhiều cách.
-- Kiểm tra secret không rỗng và đáp ứng chính sách entropy/độ dài; chuẩn hóa lỗi nạp secret ở lớp cấu hình trước JCA.
-- Dùng secret manager/KMS có phân quyền; không đặt credential vào source code, Git, URL, báo cáo lỗi, trace hay log.
-- Không sử dụng secret giả để tiếp tục xử lý khi dữ liệu key thiếu hoặc lỗi; khi mất kho khóa cần từ chối an toàn (*fail closed*).
+- Verify that the `keyId` record belongs to the right client, audience, and environment; is `ACTIVE`; and is neither expired nor revoked.
+- Decode using the **exact published provisioning format** (standard Base64, Base64URL, or raw bytes) without guessing via trial-and-error.
+- Ensure the secret is non-empty and satisfies entropy/length policy; standardize secret-loading errors at the configuration layer before JCA.
+- Use a secret manager/KMS with access controls; keep credentials out of source code, Git, URLs, error reports, traces, and logs.
+- Never substitute a dummy secret to keep processing when key data is missing or broken; when the key store is unavailable, **fail closed**.
 
-### Khóa HSM / non-extractable
+### HSM / Non-Extractable Keys
 
-Một số môi trường lưu key trong hardware security module hoặc keystore và trả về đối tượng `SecretKey` có `getEncoded() == null` vì không cho xuất vật liệu khóa. **Điều này không tự động chứng minh khóa vô hiệu.** Cách dùng đúng có thể là chọn provider nhận diện và thao tác với đối tượng khóa đó; provider khác có thể ném `InvalidKeyException`.
+Some environments store keys inside a hardware security module or keystore and return a `SecretKey` whose `getEncoded() == null` because key material cannot be exported. **This does not automatically mean the key is invalid.** The proper usage may be selecting a provider that recognizes and operates directly on that key object; another provider may throw `InvalidKeyException`.
 
-Không cố ép `getEncoded()` thành bytes hoặc copy secret ra khỏi HSM để “sửa nhanh”. Hãy xác định provider dùng cho `Mac`, loại khóa mà provider hỗ trợ, quyền sử dụng khóa, trạng thái và quy tắc FIPS/PKCS#11 nếu có. Với `Mac.getInstance(algorithm)`, cơ chế chọn provider có thể phụ thuộc key lúc khởi tạo; cấu hình chỉ định provider/hardware phải được kiểm thử tương ứng.
+Never force `getEncoded()` into bytes or copy secrets out of an HSM as a “quick fix.” Identify the provider used for `Mac`, the key classes it supports, key permissions, status, and any FIPS/PKCS#11 rules. With `Mac.getInstance(algorithm)`, provider selection can depend on the key at `init` time; configurations pinning a specific provider/hardware must be tested accordingly.
 
-## 7. Xử lý ngoại lệ ở lớp HTTP: không đánh đồng 401 và lỗi hệ thống
+## 7. Exception Handling at the HTTP Layer: Do Not Conflate 401 and System Errors
 
-Lớp xác thực request cần phân biệt **nguyên nhân** và giữ hành vi quan sát được từ client ở mức an toàn:
+The request authentication layer must distinguish **root causes** while keeping client-visible behavior safe:
 
-| Tình huống | Ở tầng nào? | Phản ứng phù hợp |
+| Scenario | Which Layer? | Appropriate Response |
 | --- | --- | --- |
-| Thiếu `X-Key-Id`, sai định dạng signature, MAC không trùng | Request/client protocol | Từ chối xác thực, thường HTTP `401`; phản hồi chung, không lộ thông tin về key. |
-| `keyId` không tồn tại, credential bị revoke/hết hạn, audience không phù hợp | Registry/chính sách xác thực | Từ chối xác thực, thường `401`; không thử key khác. |
-| Timestamp nằm ngoài cửa sổ hoặc nonce đã dùng | Freshness/replay policy | Từ chối request; dùng mã lỗi xác thực thích hợp và bảo vệ chi tiết giám sát. |
-| `Mac.getInstance` không hỗ trợ thuật toán đã cấu hình | Cấu hình ứng dụng/provider | Lỗi hệ thống; fail closed, cảnh báo vận hành, thường phản hồi `5xx` chung. |
-| `Mac.init` ném `InvalidKeyException` cho credential được coi ACTIVE | Credential/secret/provider của server | Fail closed; ghi sự kiện nội bộ an toàn và xử lý như lỗi server/credential, không mặc định quy tội client. |
-| `SecretKeySpec` ném `IllegalArgumentException` do secret rỗng | Validation/configuration secret | Khắc phục provisioning/nạp key; không xây key rỗng thay thế. |
-| Bộ lưu nonce dùng chung hỏng | Hạ tầng chống replay | Fail closed với các API yêu cầu chống replay; tránh xác thực một phần. |
-| HMAC hợp lệ nhưng client không được phép sửa đơn hàng | Authorization | Thường HTTP `403`, không phải `InvalidKeyException`. |
+| Missing `X-Key-Id`, malformed signature format, MAC mismatch | Request/client protocol | Reject authentication, usually HTTP `401`; generic response exposing no key info. |
+| Nonexistent `keyId`, revoked/expired credential, wrong audience | Registry/authentication policy | Reject authentication, usually `401`; do not try other keys. |
+| Timestamp outside window or nonce already used | Freshness/replay policy | Reject request; use appropriate auth error code and protect monitoring details. |
+| `Mac.getInstance` does not support configured algorithm | App/provider configuration | System error; fail closed, alert ops, typically generic `5xx`. |
+| `Mac.init` throws `InvalidKeyException` for an `ACTIVE` credential | Server credential/secret/provider | Fail closed; log secure internal event and treat as server/credential error, not automatically client fault. |
+| `SecretKeySpec` throws `IllegalArgumentException` due to empty secret | Secret validation/configuration | Fix provisioning/key loading; never synthesize an empty fallback key. |
+| Shared nonce store down | Anti-replay infrastructure | Fail closed on endpoints requiring replay protection; avoid partial auth. |
+| Valid HMAC but client lacks permission to modify order | Authorization | Usually HTTP `403`, not `InvalidKeyException`. |
 
-Chẳng hạn, một middleware có thể chuyển lỗi nội bộ thành exception tầng service riêng:
+For instance, middleware might translate internal failures into distinct service-layer exceptions:
 
 ```java
 try {
@@ -332,42 +332,42 @@ try {
         throw new AuthenticationRejectedException("Invalid request signature");
     }
 } catch (InvalidKeyException ex) {
-    // Lỗi key/provider từ credential đang ACTIVE.
-    // Ghi metric + mã keyId/requestId đã được làm sạch, tuyệt đối không log secret.
+    // Key/provider failure for an ACTIVE credential.
+    // Record metric + sanitized keyId/requestId; never log the secret.
     throw new HmacInfrastructureException(
             "Unable to initialize HMAC verification", ex);
 }
 ```
 
-`AuthenticationRejectedException` và `HmacInfrastructureException` ở đây là **tên kiểu minh họa** của ứng dụng, không phải class dựng sẵn trong JDK. Lớp HTTP controller/filter xử lý hai nhóm khác nhau: request không hợp lệ có thể là `401`; verifier không khởi tạo được do cấu hình hoặc kho khóa là sự cố hạ tầng cần `5xx` phù hợp, có giám sát và không lộ chi tiết nhạy cảm.
+`AuthenticationRejectedException` and `HmacInfrastructureException` here are **illustrative application type names**, not built-in JDK classes. The HTTP controller/filter handles the two groups differently: invalid requests may receive `401`; a verifier unable to initialize due to configuration or key-store issues is an infrastructure failure requiring an appropriate `5xx` with monitoring and zero sensitive detail leakage.
 
-**Lưu ý:** Không phản hồi ra ngoài `InvalidKeyException.getMessage()` hoặc chuỗi provider/secret. Một số thông báo có thể chứa thông tin khóa, cấu hình hoặc hạ tầng; chỉ lưu log đã lọc dữ liệu và được kiểm soát quyền.
+**Note:** Never return `InvalidKeyException.getMessage()` or provider/secret strings externally. Some messages can disclose key metadata, configuration, or infrastructure details; store only redacted, access-controlled logs.
 
-## 8. Key rotation: vì sao đổi keyId giúp chẩn đoán chính xác?
+## 8. Key Rotation: Why Does Changing keyId Enable Accurate Diagnostics?
 
-Credential pair gồm `keyId` (định danh công khai) và shared secret (dữ liệu bí mật). Khi xoay vòng khóa, cấp **keyId mới đi với secret mới**, trong khi `clientId` có thể giữ nguyên:
+A credential pair consists of `keyId` (public identifier) and a shared secret (confidential material). During key rotation, provision a **new `keyId` paired with a new secret**, while `clientId` may remain unchanged:
 
-| keyId | clientId | Trạng thái | Kết quả khi xác minh |
+| keyId | clientId | Status | Verification Outcome |
 | --- | --- | --- | --- |
-| `partner-a-hmac-202611` | `partner-a-orders` | ACTIVE trong khoảng overlap | Dùng **secret cũ** để tính MAC, không thử secret mới. |
-| `partner-a-hmac-202702` | `partner-a-orders` | ACTIVE mới | Dùng **secret mới** cho mọi request khai key ID này. |
-| `partner-a-hmac-202608` | `partner-a-orders` | REVOKED | Từ chối trước `Mac.init`. |
+| `partner-a-hmac-202611` | `partner-a-orders` | ACTIVE during overlap | Uses **old secret** to compute MAC; does not try new secret. |
+| `partner-a-hmac-202702` | `partner-a-orders` | New ACTIVE | Uses **new secret** for all requests declaring this key ID. |
+| `partner-a-hmac-202608` | `partner-a-orders` | REVOKED | Rejected before `Mac.init`. |
 
-Khi client chuyển sang key mới nhưng vô tình vẫn ký bằng secret cũ, **Mac.init vẫn có thể thành công** với secret mới server đã tra; lỗi thực tế là **MAC mismatch**, không nhất thiết là InvalidKeyException. Trái lại, nếu registry trả key có trạng thái ACTIVE nhưng secret mới bị nạp hỏng, `Mac.init` có thể từ chối và tạo InvalidKeyException.
+When a client switches to the new key ID yet accidentally still signs with the old secret, **`Mac.init` can still succeed** with the new secret fetched by the server; the actual failure is a **MAC mismatch**, not necessarily `InvalidKeyException`. Conversely, if the registry returns an `ACTIVE` key whose newly loaded secret is malformed, `Mac.init` may reject it and raise `InvalidKeyException`.
 
-Nếu trong thời gian overlap có sự cố, hãy kiểm tra riêng:
+If issues arise during overlap, check individually:
 
-1. Header `keyId` thực nhận; mapping `keyId → secret → clientId` và thời gian hiệu lực.
-2. Secret ở client tương ứng đúng phiên bản keyId, đã giải mã đúng định dạng và chưa bị thừa khoảng trắng.
-3. Registry/cache ở gateway và các node đã cập nhật trạng thái activation/retirement/revocation.
-4. Provider có hỗ trợ key/version mới không; nếu `InvalidKeyException` phát sinh, kiểm tra policy và quyền của secret.
-5. Canonical bytes, signature version, timestamp/nonce có đồng nhất hay không.
+1. Actual received `keyId` header; `keyId → secret → clientId` mapping and validity window.
+2. Whether the client's secret matches the `keyId` version, was decoded per the right format, and has no stray whitespace.
+3. Whether gateway and node registries/caches have picked up activation/retirement/revocation state.
+4. Whether the provider supports the new key/version; if `InvalidKeyException` occurs, check secret policy and permissions.
+5. Whether canonical bytes, signature version, and timestamp/nonce align.
 
-Không “sửa” mismatch bằng cách thử tất cả secret của một client đến khi có tag trùng. Điều đó phá vỡ ranh giới giữa phiên bản khóa, làm khó thu hồi và tăng nguy cơ chấp nhận credential ngoài chính sách. Nếu một secret bị lộ, phải **thu hồi nó**, phát hành secret mới và kiểm toán request liên quan; chỉ thay keyId trong khi giữ secret cũ không giải quyết được vấn đề.
+Never “fix” mismatches by trying all of a client's secrets until one matches. That breaks version boundaries, complicates revocation, and increases the risk of accepting non-compliant credentials. If a secret is compromised, **revoke it**, issue a new secret, and audit related requests; changing `keyId` alone while keeping the old secret solves nothing.
 
-## 9. InvalidKeyException trong bài toán canonical request và proxy/gateway
+## 9. InvalidKeyException in Canonical Requests and Proxy/Gateway Scenarios
 
-Trong HTTP, HMAC thường ký một canonical request gồm method, raw URI/query, header lựa chọn, timestamp, nonce và SHA-256 của body raw bytes. Ví dụ hợp đồng `HMAC-SHA256-V1` sử dụng UTF-8, nối bằng LF và không thêm LF cuối:
+In HTTP, HMAC typically signs a canonical request containing method, raw URI/query, selected headers, timestamp, nonce, and SHA-256 of the raw body bytes. An illustrative `HMAC-SHA256-V1` contract using UTF-8, LF delimiters, and no trailing LF:
 
 ```text
 HMAC-SHA256-V1
@@ -381,95 +381,95 @@ x-nonce:KA4W2z1f1AW4YEbYHzpL7w
 sha256:<LOWERCASE_HEX_SHA256_OF_RAW_BODY>
 ```
 
-Đây là **hợp đồng minh họa**, không phải định dạng chuẩn của mọi API. Giá trị trong `<...>` phải được thay bằng digest thật từ raw body. Server tự dựng canonical bytes từ HTTP request nhận được; không tin chuỗi canonical mà client gửi sẵn.
+This is an **illustrative contract**, not a universal API standard. `<...>` values must be replaced with the actual digest of the raw body. The server builds canonical bytes itself from the received HTTP request; never trust a pre-built canonical string sent by the client.
 
-Nếu một reverse proxy chuyển `/public/v1/orders` thành `/v1/orders`, decode `%2F`, thay thứ tự query, chuẩn hóa header hoặc parse/serialize lại body JSON, client và nơi xác minh có thể nhìn thấy **khác bytes**. Trong trường hợp đó:
+If a reverse proxy rewrites `/public/v1/orders` to `/v1/orders`, decodes `%2F`, reorders query parameters, normalizes headers, or parses/re-serializes a JSON body, client and verifier may observe **different bytes**. In that case:
 
-- `Mac.getInstance("HmacSHA256")` vẫn tìm được thuật toán;
-- `Mac.init(validKey)` vẫn thành công;
-- `mac.doFinal(serverCanonicalBytes)` vẫn tạo tag bình thường;
-- nhưng tag khác tag client gửi → **signature mismatch**, chứ không phát sinh `InvalidKeyException`.
+- `Mac.getInstance("HmacSHA256")` still finds the algorithm;
+- `Mac.init(validKey)` still succeeds;
+- `mac.doFinal(serverCanonicalBytes)` still computes a tag normally;
+- yet the tag differs from the client's tag → **signature mismatch**, not `InvalidKeyException`.
 
-Vì vậy cách debug phải bắt đầu bằng **phân loại điểm thất bại**, không chỉ nhìn dòng “HMAC validation failed”. Xác minh tại gateway trước rewrite thường đơn giản hơn; nếu backend kiểm tra sau rewrite, cần cơ chế truyền các trường raw gốc đáng tin, không chấp nhận header `X-Original-URI` hoặc `X-Forwarded-*` do client bên ngoài tự giả mạo. Gateway phải xóa header principal do client tự đặt trước khi chuyển danh tính đã xác minh cho backend qua kênh nội bộ được bảo vệ.
+Debugging must therefore begin by **pinpointing where the failure occurs**, rather than just reading “HMAC validation failed.” Verifying at the gateway before rewrites is often simpler; if the backend verifies post-rewrite, use a trusted mechanism to preserve the original raw fields, never trusting unverified `X-Original-URI` or `X-Forwarded-*` headers from external clients. The gateway must strip client-supplied principal headers before forwarding verified identity to the backend over a protected internal channel.
 
-## 10. Timestamp, nonce và quyền nghiệp vụ không do JCA Mac quyết định
+## 10. Timestamp, Nonce, and Business Permissions Are Not Decided by JCA Mac
 
-`Mac.init` chỉ kiểm tra việc sử dụng khóa cho thuật toán MAC. Nó **không** kiểm tra timestamp, nonce, key expiration trong registry, client principal, HTTP method, audience hoặc quyền đối với đơn hàng.
+`Mac.init` only checks key usability for the MAC algorithm. It does **not** check timestamps, nonces, registry key expiration, client principal, HTTP method, audience, or order permissions.
 
-Một luồng xác thực đầy đủ nên có:
+A complete authentication flow should:
 
-1. Kiểm tra cấu trúc request, kích thước body/header, phương thức và phiên bản ký.
-2. Tra `keyId` và chính sách credential, từ chối các key không hoạt động hoặc sai audience.
-3. Dựng canonical request từ **method, URI, header, body thực nhận** theo hợp đồng cố định; bao gồm timestamp và nonce đã ký.
-4. Khởi tạo HMAC bằng secret hợp lệ, so sánh tag byte với `MessageDigest.isEqual` sau kiểm tra kích thước/định dạng.
-5. Chỉ chấp nhận timestamp trong cửa sổ định trước và **claim nonce nguyên tử** trong kho dùng chung trước khi xử lý nghiệp vụ.
-6. Gắn principal `clientId` và áp dụng authorization theo scope, tenant và tài nguyên; cuối cùng mới thực thi nghiệp vụ.
+1. Validate request structure, body/header sizes, method, and signing version.
+2. Look up `keyId` and credential policy, rejecting inactive keys or wrong audiences.
+3. Build the canonical request from **actual received method, URI, headers, and body** per a fixed contract, including signed timestamp and nonce.
+4. Initialize HMAC with a valid secret, and compare tag bytes with `MessageDigest.isEqual` after size/format validation.
+5. Accept only timestamps within the configured window and **atomically claim the nonce** in a shared store before business processing.
+6. Attach the `clientId` principal and enforce authorization by scope, tenant, and resource; only then execute business logic.
 
-Ví dụ cửa sổ thời gian ±5 phút: timestamp ở tương lai 5 phút có thể được chấp nhận từ rất sớm và có hiệu lực tổng cộng đến khoảng 10 phút. Do đó, nonce phải tồn tại đến khi `timestamp + window` hết hiệu lực, cộng biên an toàn; TTL nonce chỉ 5 phút từ lần nhận sớm nhất có thể không đủ. Nếu kho nonce gặp lỗi, API yêu cầu chống replay nên **fail closed**.
+For example, with a ±5-minute time window: a timestamp 5 minutes in the future can be accepted early and remain valid for roughly 10 minutes total. Hence, the nonce must persist until `timestamp + window` expires plus a safety margin; a nonce TTL of just 5 minutes from first receipt may be insufficient. If the nonce store fails, endpoints requiring replay protection should **fail closed**.
 
-Request retry hợp lệ cần timestamp và nonce mới, nhưng **idempotency** ở nghiệp vụ vẫn cần để tránh tạo hai đơn giống nhau. Cuối cùng, **authentication** chỉ chứng minh request được ký đúng secret gắn với client; **authorization** kiểm tra client có quyền hủy/sửa/tạo đơn hay không. `InvalidKeyException` không biểu diễn bất kỳ kết luận phân quyền nào.
+Valid request retries need a fresh timestamp and nonce, while business-level **idempotency** is still required to avoid creating duplicate orders. Finally, **authentication** only proves the request was signed with the client's secret; **authorization** determines whether the client has permission to cancel/modify/create an order. `InvalidKeyException` expresses no authorization decision whatsoever.
 
-## 11. Bảng chẩn đoán và ma trận kiểm thử
+## 11. Diagnostic Table and Test Matrix
 
-| Tình huống kiểm thử | Kỳ vọng tại JCA Mac | Kỳ vọng ở ứng dụng |
+| Test Scenario | Expected at JCA Mac | Expected at Application |
 | --- | --- | --- |
-| Khóa thử RFC 4231, message `Hi There`, HmacSHA256 | `init` thành công; MAC hex đúng vector. | Xác minh vector qua ví dụ Java 17. |
-| Secret là mảng byte rỗng | `SecretKeySpec` có thể ném `IllegalArgumentException` nếu không kiểm tra; code ví dụ chủ động ném `InvalidKeyException`. | Ghi lỗi provisioning/nạp secret, không chấp nhận request. |
-| Key object/provider không tương thích | `mac.init` có thể ném `InvalidKeyException`. | Lỗi cấu hình/hạ tầng, fail closed và cảnh báo. |
-| `keyId` không tồn tại | Không cần gọi `Mac.init`. | Từ chối authentication, thông báo chung. |
-| Credential REVOKED hoặc hết hạn | Không nên gọi `Mac.init`. | Từ chối theo registry policy. |
-| Client ký bằng secret A nhưng khai key ID dùng secret B | `Mac.init(secret B)` vẫn có thể thành công. | MAC mismatch; từ chối chữ ký. |
-| Header Base64 không hợp lệ | `Mac.init` không liên quan đến giải mã header. | Từ chối header sai, không ném InvalidKeyException như lỗi khóa. |
-| Thay một byte body/raw URI/header đã ký | `Mac.init` thành công nếu key hợp lệ. | MAC mismatch; kiểm tra canonicalization. |
-| Proxy rewrite URI trước lúc backend xác minh | `Mac.init` bình thường. | End-to-end test phát hiện canonical bytes khác nhau. |
-| Hai request cùng `keyId + nonce` đến hai gateway | `Mac.init` thành công cả hai nếu key tốt. | Kho nonce nguyên tử chỉ cho phép một request đi tiếp. |
-| Timestamp quá cũ hoặc quá xa tương lai | JCA không kiểm tra thời gian. | Từ chối theo freshness policy. |
-| Key mới chưa được propagate đến một số node | Node thiếu key từ registry có thể không gọi `Mac.init`; node có secret hỏng có thể gặp lỗi. | Phân biệt lỗi registry/cache và lỗi provider/key. |
-| Chữ ký hợp lệ nhưng client không có quyền `orders:cancel` | MAC đúng; không liên quan InvalidKeyException. | Authorization từ chối, thường `403`. |
+| RFC 4231 test key, message `Hi There`, HmacSHA256 | `init` succeeds; hex MAC matches vector. | Verified via Java 17 example. |
+| Empty byte array secret | `SecretKeySpec` may throw `IllegalArgumentException` if unchecked; example code proactively throws `InvalidKeyException`. | Log provisioning/key-load error; reject request. |
+| Incompatible key object/provider | `mac.init` may throw `InvalidKeyException`. | Config/infrastructure error; fail closed and alert. |
+| Nonexistent `keyId` | Never reaches `Mac.init`. | Reject authentication with generic response. |
+| `REVOKED` or expired credential | Should not reach `Mac.init`. | Reject per registry policy. |
+| Client signs with secret A while declaring key ID for secret B | `Mac.init(secret B)` can still succeed. | MAC mismatch; reject signature. |
+| Malformed Base64 signature header | `Mac.init` uninvolved in header decoding. | Reject bad header; do not raise `InvalidKeyException` as a key error. |
+| Flip one byte in signed body/raw URI/header | `Mac.init` succeeds if key is valid. | MAC mismatch; check canonicalization. |
+| Proxy rewrites URI before backend verifies | `Mac.init` behaves normally. | End-to-end test catches differing canonical bytes. |
+| Two requests with same `keyId + nonce` hit two gateways | `Mac.init` succeeds on both if key is good. | Atomic nonce store lets only one request proceed. |
+| Timestamp too old or too far in future | JCA does not check time. | Reject per freshness policy. |
+| New key not yet propagated to some nodes | Nodes missing key from registry stop before `Mac.init`; nodes with corrupt secret may fail. | Distinguish registry/cache lag from provider/key error. |
+| Valid signature but client lacks `orders:cancel` permission | MAC succeeds; unrelated to `InvalidKeyException`. | Authorization rejects, typically `403`. |
 
-### Checklist điều tra sự cố
+### Incident Investigation Checklist
 
-- Bước nào thất bại: lookup key, decode secret, tạo `SecretKeySpec`, `Mac.getInstance`, `Mac.init`, tính/so sánh MAC, hay nonce/authorization?
-- Nếu có `InvalidKeyException`, xác định loại `Key`, thuật toán, provider, trạng thái credential và chính sách khóa; tránh dựa vào nội dung chuỗi lỗi provider để điều hướng.
-- Nếu chỉ có MAC mismatch, đối chiếu **test vector không nhạy cảm** gồm raw method/URI/query, selected headers, body digest, canonical UTF-8 bytes, phiên bản thuật toán và Base64 signature.
-- Kiểm tra proxy/gateway có làm rewrite, thay header, decode query hoặc body hay không; test xuyên suốt hạ tầng chứ không chỉ unit test ở một lớp.
-- Kiểm tra quá trình rotation, cache key, audience, clock skew, nonce store và đường đi principal đã xác thực tới backend.
-- Log `requestId`, mã lỗi nội bộ, `keyId` phù hợp, client ID sau xác thực, provider/algorithm dạng metadata khi được phép; **không** ghi raw secret, canonical request có dữ liệu nhạy cảm hoặc MAC production đầy đủ.
+- Which step failed: key lookup, secret decoding, `SecretKeySpec` creation, `Mac.getInstance`, `Mac.init`, MAC calculation/comparison, or nonce/authorization?
+- If `InvalidKeyException` occurred, identify `Key` type, algorithm, provider, credential status, and key policy; avoid branching on provider error string text.
+- If only MAC mismatch occurred, compare **non-sensitive test vectors** covering raw method/URI/query, selected headers, body digest, canonical UTF-8 bytes, algorithm version, and Base64 signature.
+- Check whether any proxy/gateway rewrote paths, modified headers, or decoded queries/bodies; test end-to-end across infrastructure rather than only unit-testing one layer.
+- Inspect rotation state, key caches, audience, clock skew, nonce store, and how the authenticated principal propagates to the backend.
+- Log `requestId`, internal error code, appropriate `keyId`, post-auth client ID, and non-sensitive provider/algorithm metadata; **never** log raw secrets, canonical requests containing sensitive data, or full production MACs.
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-Check Questions
 
-### Câu 1. Sai signature nhưng key hợp lệ
+### Question 1. Signature Failure with a Valid Key
 
-Client và server dùng cùng key, nhưng server tính HMAC trên URI sau khi gateway rewrite. Có nên catch `InvalidKeyException` và trả “khóa không hợp lệ”?
+Client and server hold the same key, yet the server computes HMAC on a URI rewritten by a gateway. Should you catch `InvalidKeyException` and return “invalid key”?
 
-**Đáp án:** Không. `Mac.init` có thể thành công với key hợp lệ; canonical bytes khác nhau khiến MAC output khác, và kết quả xác minh chữ ký là `false`. Phải kiểm thử hợp đồng canonical URI và vị trí xác minh so với điểm rewrite.
+**Answer:** No. `Mac.init` will succeed with the valid key; differing canonical bytes make the MAC output differ, so verification returns `false`. Audit the canonical URI contract and verification placement relative to the rewrite point.
 
-### Câu 2. Secret Base64 bị hiểu sai
+### Question 2. Misinterpreted Base64 Secret
 
-Secret thật dài 32 byte, được biểu diễn bằng Base64. Một client dùng `base64String.getBytes(UTF_8)` làm secret, trong khi server decode Base64 đúng quy định. Hai phía có thể cùng khởi tạo `Mac` thành công không?
+The real secret is 32 bytes encoded in Base64. A client uses `base64String.getBytes(UTF_8)` as its key, while the server properly Base64-decodes it. Can both initialize `Mac` successfully?
 
-**Đáp án:** Có. Cả hai mảng byte có thể được provider nhận, nhưng chúng **khác nhau**, nên MAC output khác. Đây là lỗi diễn giải credential; không nhất thiết tạo `InvalidKeyException`.
+**Answer:** Yes. Both byte arrays may be accepted by the provider, yet they are **different bytes**, so their MAC outputs differ. This is a credential-parsing bug and does not necessarily trigger `InvalidKeyException`.
 
-### Câu 3. Khóa HSM không cho xuất dữ liệu
+### Question 3. Non-Exportable HSM Key
 
-`secretKey.getEncoded()` trả `null`. Có thể khẳng định key hỏng và thay bằng mảng byte rỗng?
+`secretKey.getEncoded()` returns `null`. Can you conclude the key is broken and replace it with an empty byte array?
 
-**Đáp án:** Không. Với khóa không cho trích xuất, việc `getEncoded() == null` có thể là hành vi có chủ đích. Phải dùng provider hỗ trợ đối tượng key của HSM. Không thay key bằng dữ liệu rỗng hoặc dùng secret giả để bỏ qua lỗi.
+**Answer:** No. For non-extractable keys, `getEncoded() == null` is often intentional. Use a provider that supports the HSM key object. Never substitute an empty key or a dummy secret to bypass errors.
 
-### Câu 4. Secret từ registry bị lỗi
+### Question 4. Corrupted Secret from Registry
 
-Server xác định `keyId` ACTIVE nhưng `Mac.init` ném `InvalidKeyException`. Có nên luôn trả `401 Invalid signature`?
+The server finds an `ACTIVE` `keyId`, yet `Mac.init` throws `InvalidKeyException`. Should you always return `401 Invalid signature`?
 
-**Đáp án:** Không nên quy kết mặc định cho client. Đây có thể là lỗi nạp credential/provider hay cấu hình phía server. Server phải fail closed, phát sinh cảnh báo và phản hồi lỗi hạ tầng chung phù hợp, đồng thời tránh tiết lộ secret hoặc thông tin nội bộ cho bên gửi.
+**Answer:** Do not blame the client by default. This can indicate a server-side credential-loading, provider, or configuration error. The server must fail closed, raise alerts, and return an appropriate generic infrastructure error without exposing secrets or internal details to the caller.
 
-### Câu 5. HMAC đúng và quyền không đủ
+### Question 5. Valid HMAC with Insufficient Permissions
 
-`Mac.init` thành công, tag trùng, nonce chưa dùng nhưng client thiếu quyền hủy đơn. Request có được thực hiện không?
+`Mac.init` succeeds, tags match, the nonce is fresh, yet the client lacks permission to cancel orders. Should the request be executed?
 
-**Đáp án:** Không. MAC hợp lệ chỉ giúp xác thực request với credential; phân quyền là bước riêng và có thể từ chối bằng `403`.
+**Answer:** No. A valid MAC only authenticates the request to a credential; authorization is a separate step and should reject, e.g., with `403`.
 
-## 13. Ghi nhớ
+## 13. Key Takeaways
 
-**`InvalidKeyException` trong JCA Mac API là tín hiệu rằng một khóa không thể được dùng cho bước khởi tạo MAC cụ thể, đặc biệt tại `Mac.init(Key)`.** Còn **signature mismatch** là kết quả so sánh các MAC output khác nhau sau khi thuật toán đã khởi tạo thành công. Hai tình huống cần được phân loại, quan sát và xử lý khác nhau.
+**`InvalidKeyException` in the JCA Mac API signals that a key cannot be used for a specific MAC initialization step, specifically `Mac.init(Key)`.** By contrast, a **signature mismatch** is the result of comparing two different MAC outputs after the algorithm initialized successfully. The two cases must be classified, observed, and handled differently.
 
-Để xác thực HTTP request bằng HMAC an toàn: kiểm tra credential trước `Mac.init`; sử dụng shared secret đúng dạng byte và đúng provider; dựng canonical request thống nhất từ dữ liệu thực nhận; so sánh MAC bytes an toàn; chặn replay bằng timestamp/nonce; xử lý key rotation rõ phiên bản; kiểm thử proxy/gateway và quyết định phân quyền **sau** khi xác thực thành công. Không che giấu lỗi hệ thống bằng một câu trả lời “chữ ký sai”, cũng không để lỗi khóa dẫn đến bỏ qua kiểm tra HMAC.
+To authenticate HTTP requests securely with HMAC: validate credentials before `Mac.init`; use shared secrets in exact raw byte form with the right provider; build a consistent canonical request from actual received data; compare MAC bytes safely; prevent replay via timestamp/nonce; manage versioned key rotation; test across proxies/gateways; and enforce authorization **after** successful authentication. Never mask system errors as “bad signature,” and never let key errors bypass HMAC verification.

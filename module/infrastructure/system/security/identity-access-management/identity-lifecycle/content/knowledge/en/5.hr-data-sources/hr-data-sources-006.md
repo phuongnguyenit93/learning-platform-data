@@ -1,55 +1,55 @@
-# Job title trong nguồn dữ liệu nhân sự và vòng đời danh tính IAM
+# Job title in HR data sources and the IAM identity lifecycle
 
-**Job title** là tên chức danh công việc gắn với một cá nhân trong tổ chức, ví dụ “Chuyên viên hỗ trợ khách hàng”, “Kế toán tổng hợp”, “Kỹ sư nền tảng” hoặc “Trưởng nhóm vận hành”. Trong hệ thống **Identity and Access Management (IAM)**, job title là một thuộc tính nhân sự có ích để hiểu công việc và hỗ trợ quyết định cấp quyền. Tuy nhiên, **chức danh không tự nó là quyền truy cập**: quyền phải được xác định từ nhiệm vụ thực tế, phạm vi trách nhiệm, chính sách phê duyệt và các điều kiện hiện hành.
+**Job title** is the job title name associated with an individual in an organization, such as "Customer Support Specialist," "General Accountant," "Platform Engineer," or "Operations Team Lead." In **Identity and Access Management (IAM)** systems, job title is a useful HR attribute for understanding work duties and assisting access-granting decisions. However, **a job title is not itself an access right**: permissions must be determined from actual duties, scope of responsibility, approval policies, and active conditions.
 
-Trong quản lý vòng đời danh tính **Joiner–Mover–Leaver (JML)**, thông tin job title có thể thay đổi khi nhân viên được tuyển dụng, thăng chức, luân chuyển hoặc chấm dứt quan hệ làm việc. Nếu dữ liệu chức danh từ hệ thống nhân sự được đồng bộ sang IdP, ứng dụng và nền tảng phân quyền mà không có quy tắc rõ ràng, người dùng có thể bị cấp nhầm quyền hoặc giữ quyền của vị trí cũ.
+In **Joiner–Mover–Leaver (JML)** identity lifecycle management, job title data can change when an employee is hired, promoted, transferred, or ends employment. If job title data from the HR system is synchronized to the IdP, applications, and authorization platforms without clear rules, users may be granted wrong permissions or retain permissions from a former position.
 
-## 1. Job title là dữ liệu gì và khác những khái niệm nào?
+## 1. What data is Job title and how does it differ from other concepts?
 
-| Khái niệm | Ý nghĩa | Ví dụ | Vai trò trong IAM |
+| Concept | Meaning | Example | Role in IAM |
 | --- | --- | --- | --- |
-| **Job title** | Tên chức danh công việc của cá nhân | Chuyên viên chăm sóc khách hàng | Bối cảnh nghiệp vụ, thuộc tính dùng trong quy tắc được kiểm soát |
-| **Position** | Vị trí công việc hoặc suất biên chế cụ thể trong cơ cấu tổ chức | Vị trí CS-042 thuộc Chi nhánh Hà Nội | Liên kết với bộ phận, đơn vị, người quản lý và phạm vi công việc |
-| **Job code / job profile** | Mã hoặc nhóm công việc được chuẩn hóa | `CS_AGENT_L2` | Đầu vào ổn định hơn cho quy tắc gán quyền khi được quản trị tốt |
-| **Department** | Bộ phận người đó trực thuộc | Customer Support | Xác định phạm vi tổ chức, không đủ để kết luận quyền riêng lẻ |
-| **IAM role** | Vai trò chứa tập quyền theo chính sách | `ticket-reader` | Đầu vào trực tiếp của RBAC |
-| **Entitlement** | Quyền cụ thể trên ứng dụng hoặc tài nguyên | Đọc ticket của nhóm Hà Nội | Quyền cần cấp, giám sát và thu hồi |
+| **Job title** | Individual's job title name | Customer Care Specialist | Business context, attribute used in controlled rules |
+| **Position** | Specific job seat or headcount slot in the org structure | Position CS-042 at Hanoi Branch | Links to department, unit, manager, and work scope |
+| **Job code / job profile** | Standardized job code or job family | `CS_AGENT_L2` | More stable input for access-assignment rules when well governed |
+| **Department** | Unit to which the person belongs | Customer Support | Defines organizational scope, insufficient alone to conclude permissions |
+| **IAM role** | Role containing a set of permissions per policy | `ticket-reader` | Direct input to RBAC |
+| **Entitlement** | Specific permission on an application or resource | Read Hanoi team tickets | Permission to provision, monitor, and revoke |
 
-Ví dụ hai nhân viên đều có job title “Chuyên viên hỗ trợ khách hàng”, nhưng một người xử lý khách hàng miền Bắc và người còn lại xử lý miền Nam. Họ có thể cùng vai trò `support-agent` nhưng phải có **phạm vi dữ liệu khác nhau**. Một chức danh bằng nhau không đồng nghĩa được xem cùng một hồ sơ khách hàng.
+For example, two employees both hold the job title "Customer Support Specialist," yet one handles Northern customers and the other handles Southern customers. They may share the `support-agent` role while requiring **different data scopes**. Having the same job title does not mean permission to view the same customer records.
 
-Ngược lại, tên chức danh có thể được thay đổi vì chuẩn hóa ngôn ngữ hay thương hiệu nội bộ, trong khi nhiệm vụ và quyền truy cập không đổi. Vì vậy, **không nên xây chính sách quan trọng bằng so khớp chuỗi job title tự do** mà thiếu mã chuẩn, nguồn có thẩm quyền và quy trình quản lý thay đổi.
+Conversely, a job title may change due to language standardization or internal rebranding while duties and access rights remain unchanged. Therefore, **do not build critical policies by matching free-text job title strings** without standard codes, authoritative sources, and change management processes.
 
-## 2. Job title xuất phát từ đâu?
+## 2. Where does Job title come from?
 
-Trong hệ sinh thái IAM, **HRIS/HCM** (hệ thống thông tin hoặc quản lý nhân sự) thường là nguồn có thẩm quyền cho chức danh của nhân viên. Đối với nhà thầu hoặc đối tác, nguồn thông tin có thể là hệ thống quản lý nhà thầu hoặc nhà cung cấp; không nên giả định HRIS nội bộ bao phủ tất cả chủ thể.
+In the IAM ecosystem, **HRIS/HCM** (Human Resources Information or Management System) is typically the authoritative source for employee job titles. For contractors or partners, the data source may be a contractor or vendor management system; never assume the internal HRIS covers all subjects.
 
-Một luồng dữ liệu điển hình:
+A typical data flow:
 
 ```mermaid
 flowchart TD
-    HR[HRIS/HCM: job title, job code, ngày hiệu lực] --> EVT[Sự kiện Joiner / Mover / Leaver]
-    EVT --> IGA[IGA/IAM: chuẩn hóa và đánh giá chính sách]
-    IGA --> IDP[IdP: cập nhật hồ sơ, nhóm hoặc thuộc tính]
+    HR[HRIS/HCM: job title, job code, effective date] --> EVT[Joiner / Mover / Leaver events]
+    EVT --> IGA[IGA/IAM: normalize and evaluate policy]
+    IGA --> IDP[IdP: update profile, groups, or attributes]
     IGA --> PROV[Provisioning / SCIM / connector]
-    PROV --> APP[Ứng dụng và entitlement thực tế]
-    IDP --> SSO[SSO và thông tin danh tính]
+    PROV --> APP[Applications and actual entitlements]
+    IDP --> SSO[SSO and identity info]
     SSO --> APP
-    APP --> AUTHZ[Kiểm tra quyền trên từng hành động]
+    APP --> AUTHZ[Check permissions on each action]
 ```
 
-Luồng trên là mô hình minh họa, không bắt buộc mọi triển khai phải đi qua đúng các thành phần. **SCIM** hỗ trợ đồng bộ tài khoản, nhóm và những thuộc tính mà hai phía hỗ trợ; không nên mặc định một trường `jobTitle` tùy ý luôn tồn tại trong schema hay mọi ứng dụng đều dùng nó để phân quyền. Chẳng hạn SCIM User có thuộc tính chuẩn `title` để biểu diễn chức danh; việc ánh xạ từ HRIS sang thuộc tính này và cách ứng dụng sử dụng vẫn phụ thuộc hợp đồng tích hợp.
+The flow above is an illustrative model; not every deployment is required to pass through the exact same components. **SCIM** supports syncing accounts, groups, and attributes supported by both sides; never assume an arbitrary `jobTitle` field always exists in the schema or that every application uses it for authorization. For instance, SCIM User has a standard `title` attribute to represent job title; mapping from HRIS to this attribute and how the application consumes it still depend on the integration contract.
 
-**IdP** có thể dùng job title làm claim hoặc thuộc tính hồ sơ; **SSO** giúp đăng nhập liên kết. Dù vậy, xác thực thành công và nhận được claim chức danh chưa chứng minh người dùng được phép thực hiện mọi hành động thuộc chức danh đó.
+The **IdP** can use job title as a claim or profile attribute; **SSO** enables federated login. Even so, successful authentication and receiving a job title claim do not prove the user is permitted to perform every action associated with that title.
 
-## 3. Thiết kế dữ liệu job title đáng tin cậy
+## 3. Designing reliable job title data
 
-Một bản ghi nhân sự hữu ích cho IAM nên phân biệt **mã vị trí**, **mã nhóm công việc**, **tên hiển thị** và **thời điểm có hiệu lực**. Ví dụ:
+An HR record useful for IAM should distinguish **position code**, **job family code**, **display name**, and **effective time**. For example:
 
 ```json
 {
   "personId": "E02491",
   "employmentStatus": "active",
-  "jobTitle": "Chuyên viên hỗ trợ khách hàng",
+  "jobTitle": "Customer Support Specialist",
   "jobCode": "CS_AGENT_L2",
   "positionId": "POS-HN-042",
   "departmentId": "CUSTOMER_SUPPORT",
@@ -59,33 +59,33 @@ Một bản ghi nhân sự hữu ích cho IAM nên phân biệt **mã vị trí*
 }
 ```
 
-Đây là **schema minh họa**, không phải schema chính thức của một sản phẩm IAM. Mỗi thuộc tính cần có chủ sở hữu dữ liệu, định nghĩa nghiệp vụ, cách kiểm tra tính hợp lệ và phương thức xử lý khi thiếu hoặc mâu thuẫn.
+This is an **illustrative schema**, not an official schema of any IAM product. Every attribute needs a data owner, business definition, validation check, and handling method when missing or conflicting.
 
-Các nguyên tắc quan trọng:
+Key principles:
 
-1. **Định danh ổn định:** dùng `personId`, `positionId` hoặc `jobCode` khi thích hợp; không dùng tên chức danh làm khóa định danh cá nhân.
-2. **Danh mục chức danh được quản lý:** tránh hàng loạt cách viết khác nhau cho cùng nhóm công việc, như “CS Agent”, “NV CSKH” hay “Customer Support Executive”.
-3. **Ngày hiệu lực rõ ràng:** phân biệt ngày nhập liệu với ngày chính thức chuyển vị trí; không tự kích hoạt quyền của chức danh mới quá sớm.
-4. **Nguồn có thẩm quyền cho từng trường:** HR quản lý chức danh nhân viên; IAM quản lý ánh xạ role/entitlement; ứng dụng đích xác nhận hiệu lực quyền.
-5. **Lịch sử thay đổi:** ghi lại chức danh trước/sau, thời điểm thay đổi, căn cứ và kết quả cập nhật để phục vụ kiểm toán.
-6. **Bảo vệ dữ liệu:** chỉ phân phối thuộc tính job title tới hệ thống thực sự cần; áp dụng giới hạn quyền xem và thời hạn lưu theo chính sách.
+1. **Stable identifiers:** use `personId`, `positionId`, or `jobCode` as appropriate; never use job title names as personal identity keys.
+2. **Governed job title catalog:** avoid numerous spelling variants for the same job family, such as "CS Agent," "NV CSKH," or "Customer Support Executive."
+3. **Clear effective dates:** distinguish record entry date from official position transition date; never activate permissions of a new title prematurely.
+4. **Authoritative source per field:** HR manages employee job titles; IAM manages role/entitlement mappings; target applications confirm permission effectiveness.
+5. **Change history:** record before/after titles, change timestamp, justification, and update outcomes for auditing.
+6. **Data protection:** distribute the job title attribute only to systems that genuinely need it; apply view restrictions and retention limits per policy.
 
-## 4. Từ job title đến quyền truy cập: không đồng nhất chức danh với role
+## 4. From job title to access rights: do not equate title with role
 
-Một số tổ chức dùng job code làm một **đầu vào** của mô hình cấp quyền theo vai trò (**Role-Based Access Control — RBAC**). Tuy nhiên, phép ánh xạ cần qua chính sách rõ ràng, kết hợp các yếu tố như đơn vị, phạm vi công việc, tình trạng hợp đồng và mức nhạy cảm tài nguyên.
+Some organizations use job codes as an **input** to a **Role-Based Access Control (RBAC)** model. However, the mapping must pass through explicit policies combining factors such as unit, work scope, contract status, and resource sensitivity.
 
-Ví dụ bảng ánh xạ được quản trị:
+Example governed mapping table:
 
-| Job code | Role cơ bản đề xuất | Phạm vi bổ sung | Điều kiện |
+| Job code | Suggested baseline role | Additional scope | Condition |
 | --- | --- | --- | --- |
-| `CS_AGENT_L2` | `ticket-reader`, `ticket-editor` | Chỉ ticket của nhóm được phân công | Nhân sự đang hoạt động |
-| `FIN_ACCOUNTANT` | `invoice-preparer` | Pháp nhân được giao | Không tự phê duyệt chứng từ do mình lập |
-| `OPS_ENGINEER` | `monitoring-reader` | Môi trường được giao | Quyền quản trị production yêu cầu phê duyệt riêng |
-| `DATA_ANALYST` | `analytics-reader` | Bộ dữ liệu được duyệt | Giới hạn dữ liệu nhạy cảm theo chính sách |
+| `CS_AGENT_L2` | `ticket-reader`, `ticket-editor` | Only tickets of assigned team | Worker is active |
+| `FIN_ACCOUNTANT` | `invoice-preparer` | Assigned legal entity | Cannot self-approve vouchers they prepared |
+| `OPS_ENGINEER` | `monitoring-reader` | Assigned environment | Production admin access requires separate approval |
+| `DATA_ANALYST` | `analytics-reader` | Approved datasets | Restrict sensitive data per policy |
 
-Các role và job code trong bảng chỉ để minh họa. Không nên cho rằng mọi người có job code `OPS_ENGINEER` đều cần quyền `production-admin`. Quyền đặc biệt nên dựa vào yêu cầu công việc cụ thể, phê duyệt, thời hạn và kiểm toán.
+Roles and job codes in the table are illustrative only. Never assume everyone with job code `OPS_ENGINEER` needs `production-admin` rights. Special privileges should rely on specific work requirements, approvals, expiration, and auditing.
 
-**Attribute-Based Access Control (ABAC)** giúp bổ sung điều kiện động. Ví dụ:
+**Attribute-Based Access Control (ABAC)** helps add dynamic conditions. For example:
 
 ```text
 ALLOW read_ticket IF
@@ -97,72 +97,72 @@ ALLOW read_ticket IF
 ELSE DENY
 ```
 
-Đây là giả mã chính sách. Trong thực tế, role được cấp và các thuộc tính cần đến từ nguồn đủ tin cậy, cập nhật đúng hạn và được ứng dụng kiểm tra tại điểm thực thi. Nếu `job_code` thay đổi nhưng quyền cũ vẫn còn ở ứng dụng, việc đánh giá theo vai trò hoặc thuộc tính cũ có thể gây **quyền truy cập tồn dư**.
+This is policy pseudocode. In practice, granted roles and attributes must come from sufficiently trusted sources, be updated on time, and be checked by the application at the enforcement point. If `job_code` changes while old permissions remain in the application, evaluating against stale roles or attributes can cause **residual access**.
 
-## 5. Job title trong Joiner–Mover–Leaver
+## 5. Job title in Joiner–Mover–Leaver
 
-### Joiner: chức danh đầu vào khi cấp quyền
+### Joiner: job title as an input during provisioning
 
-Khi tuyển một nhân viên mới, HRIS ghi nhận chức danh, mã công việc, bộ phận, ngày bắt đầu và người quản lý. IAM xác minh dữ liệu, xác định bộ quyền khởi tạo và provisioning tài khoản đến các hệ thống cần thiết.
+When hiring a new employee, HRIS records job title, job code, department, start date, and manager. IAM verifies the data, determines the initial permission set, and provisions accounts to necessary systems.
 
-Ví dụ một người bắt đầu công việc “Chuyên viên kế toán” từ ngày 1/12. IAM có thể chuẩn bị tài khoản trước ngày bắt đầu nhưng chỉ kích hoạt quyền nghiệp vụ theo thời điểm được phê duyệt. Chức danh hỗ trợ lựa chọn role cơ bản, còn quyền phê duyệt thanh toán phải dựa vào trách nhiệm thực tế và kiểm soát phân tách nhiệm vụ (**Segregation of Duties — SoD**).
+For example, someone starts work as an "Accounting Specialist" on 1/12. IAM can prepare accounts before the start date while activating business permissions only at the approved time. The job title helps select baseline roles, whereas payment approval authority must rely on actual duties and **Segregation of Duties (SoD)** controls.
 
-### Mover: đổi chức danh và thay đổi quyền
+### Mover: changing job title and modifying permissions
 
-Giả sử Minh chuyển từ `FIN_ACCOUNTANT` sang `DATA_ANALYST`:
+Suppose Minh transfers from `FIN_ACCOUNTANT` to `DATA_ANALYST`:
 
-1. HRIS phát hành sự kiện thay đổi có **ngày hiệu lực** và job code mới.
-2. IAM đánh giá quyền hiện tại so với quyền cần cho vị trí mới.
-3. Quyền kế toán không còn cần thiết được thu hồi; quyền phân tích được cấp theo chính sách và phê duyệt.
-4. IdP và ứng dụng đích được cập nhật qua provisioning/SCIM hoặc connector thích hợp.
-5. IAM đối soát kết quả, kiểm tra phiên/token cũ và các quyền ứng dụng không quản lý tập trung.
-6. Sự kiện thay đổi, người phê duyệt và bằng chứng thu hồi được ghi để kiểm toán.
+1. HRIS emits a change event with an **effective date** and new job code.
+2. IAM evaluates current permissions against those required for the new position.
+3. Accounting permissions no longer needed are revoked; analytics permissions are granted per policy and approvals.
+4. The IdP and target applications are updated via provisioning/SCIM or appropriate connectors.
+5. IAM reconciles results, checking stale sessions/tokens and application permissions not centrally managed.
+6. The change event, approver, and revocation evidence are logged for audit.
 
-Không nên chỉ **cộng thêm** quyền của chức danh mới mà giữ nguyên mọi quyền cũ. Đây là nguồn gốc phổ biến của hiện tượng *privilege accumulation* (tích lũy đặc quyền).
+Never just **add** the new job title's permissions while keeping all old permissions. This is a common root cause of *privilege accumulation*.
 
-Một thay đổi job title mang tính hình thức, ví dụ đổi “Kỹ sư hệ thống” thành “Kỹ sư nền tảng” nhưng phạm vi nhiệm vụ không đổi, cần được phân loại phù hợp để tránh thu hồi/cấp lại quyền không cần thiết. Căn cứ quyết định nên là **thay đổi trách nhiệm và thuộc tính công việc**, thay vì phản ứng máy móc với mọi thay đổi chuỗi tên.
+A purely cosmetic job title change, such as renaming "System Engineer" to "Platform Engineer" while duties stay identical, should be classified appropriately to avoid unnecessary permission revocations and re-grants. Decisions should be grounded in **changes to responsibilities and job attributes**, rather than reacting mechanically to every name-string change.
 
-### Leaver: trạng thái nghỉ việc quan trọng hơn chức danh cuối cùng
+### Leaver: termination status matters more than the final title
 
-Khi nhân viên nghỉ việc, job title cuối cùng chỉ hữu ích để truy vết lịch sử và các hệ thống từng được cấp quyền. Tín hiệu chấm dứt phải dựa trên **employment status/relationship end date** hoặc sự kiện có thẩm quyền, không suy đoán từ việc trường job title bị xóa.
+When an employee leaves, the final job title is useful only for historical tracing and identifying systems previously provisioned. Termination signals must rely on **employment status / relationship end date** or an authoritative event, never inferred from the job title field being cleared.
 
-IAM cần vô hiệu hóa tài khoản, thu hồi role và entitlement, xử lý session/token/credential, đối soát quyền tại ứng dụng đích và lưu bằng chứng thực thi. Một số token có thể tiếp tục hợp lệ cho đến khi hết hạn nếu dịch vụ không hỗ trợ thu hồi tức thì; vì vậy phải kiểm chứng thời điểm quyền thực sự mất hiệu lực.
+IAM must disable accounts, revoke roles and entitlements, handle sessions/tokens/credentials, reconcile access at target apps, and store execution evidence. Some tokens may remain valid until expiry if a service lacks instant revocation; therefore, verify when permissions actually lose validity.
 
-## 6. Những lỗi thường gặp khi dùng job title
+## 6. Common mistakes when using job title
 
-| Lỗi | Hậu quả | Hướng xử lý |
+| Mistake | Consequence | Remediation |
 | --- | --- | --- |
-| So khớp tên chức danh tự do | Đổi cách viết làm hỏng mapping hoặc cấp sai quyền | Dùng danh mục và job code có quản trị |
-| Coi chức danh là quyền | Người cùng title xem dữ liệu vượt phạm vi | Kết hợp role, tổ chức, thuộc tính tài nguyên và phê duyệt |
-| Đồng bộ chức danh chậm | Hệ thống đích ra quyết định theo thông tin cũ | Theo dõi độ trễ, tái đối soát và giới hạn token/phiên |
-| Mover chỉ cấp quyền mới | Tích lũy quyền từ chức danh cũ | Tính chênh lệch quyền, thu hồi và xác minh |
-| Chỉ cập nhật IdP | Ứng dụng cũ vẫn giữ role cục bộ | Đối soát entitlement thực tế ở ứng dụng đích |
-| Thiếu ngày hiệu lực | Quyền thay đổi quá sớm hoặc quá muộn | Xử lý sự kiện theo thời điểm nghiệp vụ |
-| Nhầm job title với trạng thái làm việc | Không khóa quyền khi Leaver | Dùng trường trạng thái và ngày kết thúc có thẩm quyền |
+| Free-text job title matching | Spelling variants break mappings or grant wrong access | Use governed catalogs and job codes |
+| Treating job title as permission | People with the same title view data beyond their scope | Combine roles, org unit, resource attributes, and approvals |
+| Slow job title sync | Target systems decide using stale info | Monitor latency, re-reconcile, and limit token/session lifetimes |
+| Mover only grants new access | Accumulates permissions from old titles | Compute permission diffs, revoke, and verify |
+| Updating only the IdP | Legacy apps retain local roles | Reconcile effective entitlements at target apps |
+| Missing effective dates | Permissions change too early or too late | Process events by business effective time |
+| Confusing job title with work status | Failure to lock access on Leaver | Use authoritative status fields and end dates |
 
-Một hệ thống nên phát hiện khi job code không có trong danh mục, khi mapping quyền xung đột hoặc khi dữ liệu HRIS thiếu trường quan trọng. Với quyền nhạy cảm, tình trạng thiếu thông tin cần dẫn đến xử lý an toàn theo chính sách và yêu cầu rà soát, không mặc định mở rộng quyền.
+Systems should detect when a job code is missing from the catalog, when permission mappings conflict, or when HRIS data lacks critical fields. For sensitive access, missing information should lead to safe handling per policy and review requests, never expanding permissions by default.
 
-## 7. Rà soát, kiểm toán và đo lường
+## 7. Reviews, auditing, and measurement
 
-Job title giúp tạo **ngữ cảnh** cho kiểm toán quyền, nhưng kết quả cuối cùng phải phản ánh entitlement thực tế. Các hoạt động hữu ích gồm:
+Job title provides **context** for access audits, yet final results must reflect actual entitlements. Useful activities include:
 
-- **Đối soát:** so sánh chức danh/job code ở HRIS với bản sao thuộc tính tại IdP, nhóm và quyền tại ứng dụng.
-- **Rà soát theo sự kiện:** đánh giá quyền khi thay chức danh, bộ phận, vị trí, nhiệm vụ hoặc trạng thái làm việc.
-- **Kiểm soát quyền ngoại lệ:** yêu cầu lý do, người phê duyệt và thời hạn cho quyền vượt bộ quyền cơ bản của job code.
-- **SoD:** phát hiện vai trò xung đột, như vừa lập vừa tự phê duyệt cùng loại chứng từ.
-- **Audit trail:** lưu `personId`, job code cũ/mới, ngày hiệu lực, chính sách, yêu cầu/phê duyệt, thay đổi quyền và kết quả trên hệ thống đích; không ghi token hoặc bí mật.
-- **Chỉ số:** theo dõi tỷ lệ mapping không hợp lệ, độ trễ cập nhật, số quyền cũ tồn dư sau Mover, tỷ lệ thu hồi thành công và thời gian khắc phục lỗi provisioning.
+- **Reconciliation:** compare job titles/job codes in HRIS against attribute copies in the IdP, groups, and application permissions.
+- **Event-driven reviews:** evaluate access when title, department, position, duties, or employment status change.
+- **Exception access control:** require justification, approver, and expiration for permissions exceeding a job code's baseline set.
+- **SoD:** detect conflicting roles, such as both preparing and self-approving the same voucher type.
+- **Audit trail:** record `personId`, old/new job codes, effective date, policy, requests/approvals, access changes, and target system outcomes; never log tokens or secrets.
+- **Metrics:** track invalid mapping rate, update latency, post-Mover residual old permissions, revocation success rate, and provisioning error resolution time.
 
-## 8. Tình huống thực hành
+## 8. Practical scenarios
 
-**Tình huống A — Đổi tên chức danh:** HR đổi “Nhân viên hỗ trợ” thành “Chuyên viên hỗ trợ” nhưng mã công việc và trách nhiệm giữ nguyên. Có cần cấp lại tất cả quyền? **Không mặc nhiên.** Cần xem quyền được gắn với mã công việc và phạm vi trách nhiệm nào; thay đổi tên hiển thị không nhất thiết làm thay đổi entitlement.
+**Scenario A — Renaming a job title:** HR renames "Support Staff" to "Support Specialist" while job code and responsibilities stay unchanged. Should all permissions be re-provisioned? **Not by default.** Check which permissions are tied to the job code and scope of responsibility; display-name changes do not necessarily alter entitlements.
 
-**Tình huống B — Thăng chức:** Một nhân viên trở thành trưởng nhóm nhưng chưa được duyệt quyền duyệt chi phí. Có được tự động cấp quyền phê duyệt chỉ dựa trên title “Trưởng nhóm” không? **Không.** Phải đánh giá nhiệm vụ, hạn mức, phê duyệt và phân tách nhiệm vụ.
+**Scenario B — Promotion:** An employee becomes a team lead but has not been approved for expense approval authority. Can approval permissions be auto-granted solely from the "Team Lead" title? **No.** Evaluate duties, limits, approvals, and Segregation of Duties.
 
-**Tình huống C — Luân chuyển:** Nhân viên chuyển từ kế toán sang phân tích dữ liệu; role mới đã cấp thành công nhưng role kế toán ở ứng dụng cũ vẫn còn. Mover đã hoàn tất chưa? **Chưa.** Phải kiểm chứng thu hồi tại hệ thống đích và xử lý phiên hoặc token liên quan.
+**Scenario C — Transfer:** An employee transfers from accounting to data analytics; the new role was provisioned successfully, yet the accounting role in an old app remains. Is the Mover complete? **No.** Verify revocation at the target system and handle related sessions or tokens.
 
-**Tình huống D — Nghỉ việc:** HR đã xóa job title nhưng employment status vẫn là `active`. Có thể lấy trường title rỗng làm tín hiệu Leaver không? **Không.** Cần sự kiện hoặc trạng thái kết thúc quan hệ từ nguồn có thẩm quyền; đồng thời làm rõ dữ liệu HR đang bất nhất.
+**Scenario D — Departure:** HR cleared the job title while employment status remains `active`. Can an empty title field be treated as a Leaver signal? **No.** Require a termination event or status from an authoritative source, while clarifying the inconsistent HR data.
 
-## Ghi nhớ
+## Key points to remember
 
-**Job title** là một thuộc tính nghiệp vụ của nhân sự, hữu ích để hiểu nhiệm vụ và định hướng cấp quyền, nhưng **không phải IAM role hay entitlement**. Trong quản lý vòng đời danh tính, hãy dùng dữ liệu HR có thẩm quyền, job code và ngày hiệu lực rõ ràng; chuyển đổi thành quyền qua chính sách **RBAC/ABAC**, đồng bộ bằng **IdP/SSO/SCIM** khi phù hợp, và kiểm chứng quyền thực tế khi **Joiner–Mover–Leaver**. Như vậy, tổ chức vừa cấp đúng quyền theo công việc vừa hạn chế quyền truy cập tồn dư sau thay đổi vị trí hoặc nghỉ việc.
+**Job title** is a business HR attribute useful for understanding duties and guiding provisioning, but it is **not an IAM role or entitlement**. In identity lifecycle management, use authoritative HR data, job codes, and clear effective dates; translate them into access via **RBAC/ABAC** policies, synchronize via **IdP/SSO/SCIM** where appropriate, and verify actual permissions during **Joiner–Mover–Leaver**. Doing so lets organizations provision accurate role-based access while limiting residual access after position changes or departures.

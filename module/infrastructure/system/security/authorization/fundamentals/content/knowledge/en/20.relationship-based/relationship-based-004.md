@@ -1,70 +1,70 @@
-# Manager relationship — Phân quyền theo quan hệ quản lý trong ReBAC
+# Manager relationship — Manager-relationship authorization in ReBAC
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích **manager relationship** là một **quan hệ giữa các chủ thể** trong mô hình Relationship-Based Access Control (ReBAC), khác với role `manager` trong RBAC.
-2. Phân biệt **quản lý trực tiếp**, **quản lý gián tiếp qua chuỗi báo cáo**, **quản lý theo chức năng** và **người được ủy quyền**, đồng thời biết vì sao không nên mặc định mọi quan hệ đều có thể kế thừa.
-3. Xây dựng policy từ **subject – action – resource – context** kết hợp vai trò, quan hệ quản lý, tenant, trạng thái đối tượng, hạn mức và **separation of duties (SoD)**.
-4. Biểu diễn quan hệ quản lý dưới dạng dữ liệu có hiệu lực/thời hạn, tra cứu tại server, tránh **cross-tenant access**, vòng lặp cây tổ chức, cache lỗi thời và **BOLA/BFLA**.
-5. Thiết kế điểm thực thi PEP, truy vấn SQL, ví dụ TypeScript, audit và kiểm thử cho yêu cầu đọc/duyệt tài nguyên của nhân viên thuộc phạm vi quản lý.
+1. Explain the **manager relationship** as a **subject-to-subject relationship** in Relationship-Based Access Control (ReBAC), distinct from the `manager` role in RBAC.
+2. Distinguish **direct manager**, **indirect manager across a reporting chain**, **functional manager**, and **acting/delegated manager**, and understand why not all relationships should be inherited by default.
+3. Build policies from **subject – action – resource – context** combining roles, management relationships, tenant, object state, limits, and **separation of duties (SoD)**.
+4. Represent management relationships as data with validity/expiration, look them up server-side, and prevent **cross-tenant access**, org-tree cycles, stale caches, and **BOLA/BFLA**.
+5. Design server-side PEP enforcement, SQL queries, TypeScript examples, auditing, and tests for reading/approving resources of employees within a management scope.
 
-## 1. Manager relationship là gì?
+## 1. What is a manager relationship?
 
-Trong hệ thống nhân sự hoặc quản lý chi phí, **manager relationship** cho biết **ai đang quản lý ai** hoặc **ai được giao quyền quản lý một phạm vi cụ thể**. Quan hệ này là một phần của dữ liệu tổ chức, không đơn thuần là một nhãn role.
+In HR or expense management systems, a **manager relationship** indicates **who manages whom** or **who is assigned management authority over a specific scope**. This relationship is part of organizational data, not merely a role label.
 
-Giả sử tenant `T-A` có:
+Suppose tenant `T-A` has:
 
 ~~~text
-Giám đốc Hà
-└── Trưởng nhóm Lan
-    ├── Nhân viên Minh
-    └── Nhân viên An
+Director Hà
+└── Team Lead Lan
+    ├── Employee Minh
+    └── Employee An
 
 Tenant T-B:
-└── Trưởng nhóm Bình
-    └── Nhân viên Hoa
+└── Team Lead Bình
+    └── Employee Hoa
 ~~~
 
-Tại `T-A`, Lan là **manager trực tiếp** của Minh và An; Hà là **manager trực tiếp** của Lan và **manager gián tiếp** của Minh, An. Bình ở `T-B` không có quan hệ quyền gì trên người hoặc tài liệu của `T-A` chỉ vì cũng có chức danh trưởng nhóm.
+In `T-A`, Lan is the **direct manager** of Minh and An; Hà is the **direct manager** of Lan and the **indirect manager** of Minh and An. Bình in `T-B` holds no authorization relationship over people or documents in `T-A` merely for also carrying a team lead title.
 
-Một rule có thể cho phép:
+One rule may allow:
 
-> Manager được xem yêu cầu nghỉ phép của **nhân viên báo cáo trực tiếp** trong đúng tenant.
+> A manager may view leave requests of **direct-report employees** in the matching tenant.
 
-Nhưng rule khác có thể yêu cầu:
+Yet another rule may require:
 
-> Giám đốc được xem thống kê tổng hợp từ các cấp dưới gián tiếp, **không được tự duyệt tất cả đơn của cấp dưới mọi cấp**.
+> A director may view aggregated statistics from indirect reports, **without automatically approving all requests of subordinate employees at every level**.
 
-Hai rule dùng **các quan hệ khác nhau**. Do đó, cần mô tả quan hệ chính xác trước khi viết policy.
+The two rules use **different relationships**. Therefore, describe the exact relationship before writing policy.
 
-### Quan hệ không đồng nghĩa cấp mọi permission
+### A relationship does not equal granting all permissions
 
-Một bản ghi `managerOf(Lan, Minh)` có thể là **điều kiện** để Lan:
+A record `managerOf(Lan, Minh)` can be a **condition** for Lan to:
 
-- Xem tiến độ công việc của Minh.
-- Duyệt đơn nghỉ phép nếu Lan có role/permission `leave.approve`.
-- Xem một số dữ liệu nhân sự của Minh khi mục đích và role đáp ứng policy.
+- View Minh's work progress.
+- Approve leave requests if Lan holds the `leave.approve` role/permission.
+- View certain HR data of Minh when purpose and role satisfy policy.
 
-Nó **không tự động** cho Lan đọc lương, đổi tài khoản ngân hàng, chuyển tenant, cấp role quản trị hoặc xem mọi tài liệu cá nhân của Minh.
+It **does not automatically** let Lan read salaries, change bank accounts, switch tenants, assign admin roles, or view all of Minh's personal documents.
 
-Trong module `SECURITY_AUTHORIZATION_FUNDAMENTALS`, trọng tâm luôn là: **xác thực ai đang gọi** trước; sau đó **quyết định được làm action nào trên resource nào trong context nào**; cuối cùng **PEP tại server phải thực thi quyết định**.
+In module `SECURITY_AUTHORIZATION_FUNDAMENTALS`, the focus is always: **authenticate who is calling** first; then **decide which action is permitted on which resource in which context**; finally **a server-side PEP must enforce the decision**.
 
-## 2. Manager relationship khác role “manager” ở điểm nào?
+## 2. How does a manager relationship differ from the "manager" role?
 
-| Khía cạnh | Role `manager` (RBAC) | Quan hệ `managerOf` (ReBAC) |
+| Aspect | `manager` role (RBAC) | `managerOf` relationship (ReBAC) |
 | --- | --- | --- |
-| Trả lời câu hỏi | Người dùng được yêu cầu loại action gì? | Người dùng quản lý **người hoặc phạm vi nào**? |
-| Ví dụ | Lan có permission `expense.managerApprove` | Lan quản lý trực tiếp Minh tại `T-A` |
-| Phạm vi | Định nghĩa chức năng, gán theo tenant/scope | Cạnh/quan hệ cụ thể, có tenant và thời hạn |
-| Dữ liệu thay đổi | Đổi role/permission/assignment | Nhân viên chuyển bộ phận, manager nghỉ việc, thay sơ đồ tổ chức |
-| Rủi ro nếu chỉ dùng một mình | Manager có thể duyệt mọi đơn cùng tenant | Người là manager nhưng chưa được cấp permission action vẫn gọi được chức năng |
-| Cách kết hợp | Điều kiện cần cho action | Điều kiện đối tượng phải thuộc phạm vi quản lý |
+| Question answered | What type of action is the user allowed to request? | **Which people or scope** does the user manage? |
+| Example | Lan has permission `expense.managerApprove` | Lan directly manages Minh in `T-A` |
+| Scope | Functional definition, assigned per tenant/scope | Specific edge/relationship, with tenant and expiration |
+| Data changes | Changing roles/permissions/assignments | Employee transfers departments, manager leaves, org chart updates |
+| Risk if used alone | A manager could approve every request in the tenant | A manager without an assigned action permission could invoke the function |
+| How they combine | Necessary condition for the action | Condition that the target belongs to the management scope |
 
-Ví dụ Lan có role `manager` tại `T-A`, còn Bình có role `manager` tại `T-B`. Cả hai cùng sở hữu permission `expense.managerApprove`, nhưng **Lan chỉ có thể duyệt đơn nằm trong quan hệ quản lý mà policy cho phép**. Nếu cùng tenant có hai nhóm độc lập, Lan cũng không thể mặc nhiên duyệt đơn của nhóm kia.
+For example, Lan has the `manager` role in `T-A`, and Bình has the `manager` role in `T-B`. Both hold the `expense.managerApprove` permission, yet **Lan can approve only requests falling within the management relationship permitted by policy**. If the same tenant has two independent teams, Lan cannot approve the other team's requests by default either.
 
-Một policy thường biểu diễn:
+A policy is commonly expressed as:
 
 ~~~text
 canManagerApprove(expense, actor) =
@@ -78,20 +78,20 @@ canManagerApprove(expense, actor) =
   AND obligationsSatisfied
 ~~~
 
-**Có cùng chức danh trong tổ chức không chứng minh có quan hệ trực tiếp với resource.** Ngược lại, một quan hệ quản lý được lưu trong HRIS không tự cấp permission `expense.managerApprove` nếu người quản lý bị suspended hoặc permission này chưa được gán.
+**Having the same title in an organization does not prove a direct relationship to a resource.** Conversely, a management relationship stored in an HRIS does not automatically grant `expense.managerApprove` if the manager is suspended or that permission has not been assigned.
 
-## 3. Những loại quan hệ quản lý thường gặp
+## 3. Common types of management relationships
 
-| Loại quan hệ | Ngữ nghĩa | Ví dụ policy thích hợp |
+| Relationship type | Semantics | Suitable policy example |
 | --- | --- | --- |
-| **Direct/line manager** | Người báo cáo trực tiếp cho một manager | Duyệt nghỉ phép cấp một |
-| **Indirect/ancestor manager** | Manager nằm ở cấp trên trong chuỗi báo cáo | Xem dashboard tổng hợp của đơn vị |
-| **Functional/dotted-line manager** | Quản lý về chuyên môn hoặc dự án, không nhất thiết là người báo cáo hành chính | Review tiến độ công việc chuyên môn |
-| **Project lead** | Dẫn dắt một project mà subject tham gia | Sửa task trong project, không tự đọc hồ sơ nhân sự |
-| **Acting/delegated manager** | Được ủy quyền thay manager khác trong phạm vi/thời gian cụ thể | Duyệt một số yêu cầu khi manager đi vắng |
-| **Organizational administrator** | Quản trị tổ chức/quy trình, không nhất thiết là line manager | Sửa sơ đồ quan hệ theo policy riêng |
+| **Direct/line manager** | Person reporting directly to a manager | First-level leave approval |
+| **Indirect/ancestor manager** | Higher-level manager in the reporting chain | Viewing unit-level summary dashboards |
+| **Functional/dotted-line manager** | Functional or project manager, not necessarily administrative reporting | Reviewing professional task progress |
+| **Project lead** | Leads a project in which the subject participates | Editing project tasks; does not automatically read HR records |
+| **Acting/delegated manager** | Authorized to cover for another manager in a specific scope/period | Approving certain requests while the manager is away |
+| **Organizational administrator** | Administers org/workflows, not necessarily a line manager | Editing relationship charts per dedicated policy |
 
-### Direct và indirect phải được phân biệt
+### Direct and indirect must be distinguished
 
 ~~~mermaid
 flowchart TD
@@ -101,23 +101,23 @@ flowchart TD
     B["Bình — manager, T-B"] -->|direct manager| O["Hoa — employee, T-B"]
 ~~~
 
-Nếu policy chỉ cấp cho **direct manager**, Hà **không tự động được duyệt** đơn của Minh. Hà chỉ được duyệt khi có rule cụ thể cho indirect manager, delegation hoặc permission đặc biệt với giới hạn hợp lệ.
+If the policy grants access only to a **direct manager**, Hà **is not automatically permitted to approve** Minh's requests. Hà is permitted to approve only when there is a specific rule for indirect managers, delegation, or a special permission with valid limits.
 
-**Transitive relationship** (tính bắc cầu) là lựa chọn của policy, không phải thuộc tính tự động của mọi quan hệ. Có thể cho hierarchy access ở dashboard nhưng cấm ở function approve.
+**Transitive relationship** is a policy choice, not an automatic property of every relation. You may allow hierarchical access for dashboards while forbidding it for approve functions.
 
-### Một người có nhiều tuyến quản lý
+### One person can have multiple reporting lines
 
-Một nhân viên có thể:
+An employee may:
 
-- Báo cáo hành chính cho Lan.
-- Báo cáo chuyên môn cho Hà.
-- Thuộc project do một quản lý khác phụ trách.
+- Report administratively to Lan.
+- Report functionally to Hà.
+- Belong to a project led by another manager.
 
-Khi có nhiều cạnh, cần đặt **tên quan hệ** như `line_manager`, `functional_manager`, `project_lead`; policy `leave.approve` có thể chỉ chấp nhận `line_manager`, còn `task.review` có thể chấp nhận `project_lead`. Nếu dùng một nhãn `manager` chung cho tất cả, có nguy cơ mở quyền quá rộng.
+When multiple edges exist, use explicit **relation names** such as `line_manager`, `functional_manager`, `project_lead`; the `leave.approve` policy may accept only `line_manager`, while `task.review` accepts `project_lead`. Using a single generic `manager` label for all of them risks granting overly broad permissions.
 
-## 4. Biểu diễn quan hệ quản lý dưới dạng graph
+## 4. Representing management relationships as a graph
 
-ReBAC mô hình hóa quyền dựa trên **các cạnh quan hệ** giữa subject và object (có thể là user, team, project hoặc tài liệu). Với quan hệ manager, một tuple minh họa:
+ReBAC models permissions based on **relationship edges** between subjects and objects (which can be users, teams, projects, or documents). For a manager relationship, an illustrative tuple is:
 
 ~~~text
 tenant:       T-A
@@ -126,12 +126,12 @@ relation:     line_manager_of
 object:       user:minh
 effective:    2026-11-01 -> 2026-12-31
 status:       active
-source:       HRIS / workflow được ủy quyền
+source:       HRIS / authorized workflow
 ~~~
 
-**Cạnh quan hệ là dữ liệu có vòng đời**, không phải lời khẳng định do người gọi API tự gửi. Một manager có thể thay đổi trong ngày, một nhân viên bị chuyển tenant hoặc một delegation hết hạn.
+**Relationship edges are data with a lifecycle**, not assertions self-submitted by an API caller. A manager can change mid-day, an employee can transfer tenants, or a delegation can expire.
 
-Ví dụ quan hệ khác:
+Other relationship examples:
 
 ~~~text
 user:lan --line_manager_of--> user:minh
@@ -142,58 +142,58 @@ expense:E-101 --submitted_by-> user:minh
 expense:E-101 --belongs_to----> tenant:T-A
 ~~~
 
-Từ graph trên, policy có thể suy ra Lan là direct manager của nhân viên gửi expense `E-101` **nếu edge và tenant còn hiệu lực**. Nhưng không thể suy từ việc Minh ở team Alpha rằng Hà có permission `expense.managerApprove` nếu policy cấm quản lý gián tiếp duyệt.
+From this graph, the policy can deduce Lan is the direct manager of the employee who submitted expense `E-101` **if the edge and tenant are still valid**. However, it cannot deduce from Minh being in team Alpha that Hà holds `expense.managerApprove` if the policy forbids indirect managers from approving.
 
-### Resource thực cần gắn đúng nhân viên đích
+### The real resource must bind to the actual target employee
 
-Một request `POST /expenses/E-101/manager-approve` không được lấy `employeeId=minh` từ body rồi dùng để chứng minh Lan là manager. Server phải resolve `E-101.employeeId` từ database, rồi so với edge quản lý được xác minh.
+A request `POST /expenses/E-101/manager-approve` must not read `employeeId=minh` from the body and use it to prove Lan is the manager. The server must resolve `E-101.employeeId` from the database, then compare against the verified management edge.
 
 ~~~text
-Sai:
-  Client gửi { employeeId: "minh", managerId: "lan" }
-  Server tin rằng Lan quản lý expense E-101.
+Wrong:
+  Client sends { employeeId: "minh", managerId: "lan" }
+  Server trusts that Lan manages expense E-101.
 
-Đúng:
-  Server resolve E-101 -> employeeId thật từ DB.
-  PIP resolve line_manager_of(Lan, employee thật) đúng tenant.
-  PDP xét role, quan hệ, trạng thái, SoD và context.
+Right:
+  Server resolves E-101 -> real employeeId from DB.
+  PIP resolves line_manager_of(Lan, real employee) in matching tenant.
+  PDP evaluates role, relationship, state, SoD, and context.
 ~~~
 
-## 5. Định nghĩa policy theo subject – action – resource – context
+## 5. Defining policy by subject – action – resource – context
 
-Giả sử một hệ thống chi phí nhiều tenant có yêu cầu nghiệp vụ:
+Suppose a multi-tenant expense system has these business requirements:
 
-1. Nhân viên có thể đọc expense của chính mình khi được cấp `expense.readOwn`.
-2. Manager có `expense.readTeam` chỉ được đọc expense của **nhân viên trực tiếp**.
-3. Manager có `expense.managerApprove` chỉ duyệt expense `pending` của nhân viên trực tiếp trong hạn mức và **không do chính manager tạo**.
-4. Giám đốc có `expense.readOrgSummary` có thể xem dữ liệu **tổng hợp** của cấp dưới gián tiếp; không mặc định được đọc `bankAccount` hoặc duyệt đơn.
-5. Admin nhân sự có thể cập nhật quan hệ manager qua `orgRelationship.manage` được kiểm soát, nhưng không vì thế tự được duyệt mọi expense.
+1. Employees can read their own expenses when granted `expense.readOwn`.
+2. Managers with `expense.readTeam` can read expenses only of **direct reports**.
+3. Managers with `expense.managerApprove` can approve `pending` expenses of direct reports within limits and **not created by the manager themselves**.
+4. Directors with `expense.readOrgSummary` can view **aggregated** data of indirect reports; they do not automatically read `bankAccount` or approve requests.
+5. HR admins can update manager relationships via a controlled `orgRelationship.manage`, yet do not thereby gain permission to approve any expense.
 
-### Permission và điều kiện bổ sung
+### Permissions and additional conditions
 
-| Action | Permission từ role | Relation bắt buộc | Context/ABAC |
+| Action | Role permission | Required relation | Context/ABAC |
 | --- | --- | --- | --- |
-| `expense.readOwn` | employee | `expense.employeeId == subject.id` | Đúng tenant, field masking |
-| `expense.readTeam` | manager | `line_manager_of(actor, expense.employeeId)` | Chỉ trường được phép |
-| `expense.managerApprove` | manager | Direct manager của nhân viên | Pending, không tự duyệt, hạn mức |
-| `expense.readOrgSummary` | director | Có đường ancestor manager được cho phép | Chỉ số liệu tổng hợp, scope tenant |
-| `expense.exportTeam` | manager có quyền export | Tập nhân viên thuộc phạm vi được phép | Chỉ cột và khoảng thời gian được duyệt |
-| `orgRelationship.manage` | HR admin được ủy quyền | Quản trị edge cho đúng tenant | Approval, audit, SoD |
+| `expense.readOwn` | employee | `expense.employeeId == subject.id` | Matching tenant, field masking |
+| `expense.readTeam` | manager | `line_manager_of(actor, expense.employeeId)` | Allowed fields only |
+| `expense.managerApprove` | manager | Direct manager of the employee | Pending, no self-approval, within limit |
+| `expense.readOrgSummary` | director | Allowed ancestor manager path | Aggregated metrics only, tenant scope |
+| `expense.exportTeam` | manager with export right | Employees within allowed scope | Approved columns and date range only |
+| `orgRelationship.manage` | authorized HR admin | Manage edges for exact tenant | Approval, audit, SoD |
 
-### Điều kiện nào phải áp cho mọi nhánh?
+### Which conditions must apply to every branch?
 
-Một biểu thức nguy hiểm:
+A dangerous expression:
 
 ~~~text
-SAI:
+WRONG:
   isLineManager(subject, employee)
   OR hasGlobalManagerRole(subject)
   OR expense.tenantId == subject.selectedTenant
 ~~~
 
-Nó tạo các nhánh `OR` có thể bỏ qua tenant, object ownership hoặc permission action.
+It creates `OR` branches that can bypass tenant, object ownership, or action permissions.
 
-Biểu thức đúng của policy minh họa:
+Correct expression for the illustrative policy:
 
 ~~~text
 PERMIT expense.managerApprove IF
@@ -211,36 +211,36 @@ AND expense.createdBy != actor.id
 AND expense.amountMinor <= verifiedApprovalLimit(actor, expense.currency)
 AND allMandatoryObligationsSatisfied
 
-ELSE: không thực thi.
+ELSE: do not execute.
 ~~~
 
-Mọi thuộc tính cần thiết, kể cả `expense.tenantId`, `employeeId`, `amountMinor`, currency và trạng thái edge phải đến từ **nguồn tin cậy**. Nếu PIP không trả edge hoặc role, không được tự mặc định Permit.
+Every required attribute, including `expense.tenantId`, `employeeId`, `amountMinor`, currency, and edge status, must come from a **trusted source**. If the PIP fails to return an edge or role, never default to Permit.
 
-### Quản lý trực tiếp không đồng nghĩa quyền truy cập dữ liệu nhạy cảm
+### Direct management does not equal access to sensitive data
 
-Một manager đọc expense trong phạm vi nhóm có thể chỉ thấy `amount`, `merchant` và `status`, nhưng không được xem tài khoản ngân hàng hoặc ghi chú điều tra. **Field-level authorization** vẫn cần áp khi build response. Role/relationship đủ cho object không tự cấp tất cả các field.
+A manager reading team expenses may see only `amount`, `merchant`, and `status`, without viewing bank account details or investigation notes. **Field-level authorization** must still be applied when building responses. A role/relationship sufficient for the object does not grant every field.
 
-## 6. Relationship dữ liệu phải có độ tin cậy và hiệu lực
+## 6. Relationship data must be trustworthy and valid
 
-Một cạnh `line_manager_of` nên có những thuộc tính:
+A `line_manager_of` edge should carry these attributes:
 
-| Thuộc tính | Ý nghĩa |
+| Attribute | Meaning |
 | --- | --- |
-| `tenantId` | Tenant chứa quan hệ |
-| `managerUserId` | Subject là người quản lý |
-| `reportUserId` | Nhân viên được quản lý |
+| `tenantId` | Tenant containing the relationship |
+| `managerUserId` | Subject acting as manager |
+| `reportUserId` | Managed employee |
 | `relationType` | Line manager, functional manager, acting manager... |
-| `validFrom` / `validUntil` | Khoảng thời gian quan hệ có hiệu lực |
+| `validFrom` / `validUntil` | Effective time interval of the relationship |
 | `status` | Active, revoked, pending... |
-| `source` | HRIS, quy trình phê duyệt hoặc admin được ủy quyền |
-| `version` | Phiên bản để kiểm soát thay đổi và cache |
-| `createdBy` / `approvedBy` | Ai thay đổi quan hệ và ai phê duyệt |
+| `source` | HRIS, approval workflow, or authorized admin |
+| `version` | Version for change control and caching |
+| `createdBy` / `approvedBy` | Who modified the relationship and who approved |
 
-**Ghi chú:** một HRIS hoặc hệ thống tổ chức có thể là nguồn sự thật cho line manager; nhưng đối với acting manager có thể phải đọc từ **delegation service** riêng. Không dùng trường `managerId` trong form hoặc header không được xác minh làm căn cứ cấp quyền.
+**Note:** an HRIS or org system may be the source of truth for line managers; however, acting managers might need to be read from a separate **delegation service**. Never use a `managerId` field from a form or unverified header as authorization evidence.
 
-### Kiểm tra thời hạn
+### Checking validity periods
 
-Một quan hệ được tạo trong quá khứ chưa chắc còn hợp lệ:
+A relationship created in the past is not guaranteed to remain valid:
 
 ~~~text
 line_manager_of(Lan, Minh, T-A)
@@ -248,27 +248,27 @@ validFrom = 2026-11-01
 validUntil = 2026-12-01
 status = active
 
-Nếu now >= validUntil:
-  quan hệ đã hết hiệu lực,
-  không được Permit dựa trên cạnh này.
+If now >= validUntil:
+  the relationship has expired,
+  do not Permit based on this edge.
 ~~~
 
-Nếu `validUntil` có thể null để biểu thị không ghi ngày kết thúc, vẫn phải kiểm tra `status=active`, thành viên còn thuộc tenant, tín hiệu thu hồi và policy freshness. *Không có ngày kết thúc* không có nghĩa cạnh được phép tồn tại vĩnh viễn sau khi người quản lý chuyển bộ phận.
+If `validUntil` can be null to represent an open-ended assignment, you must still verify `status=active`, active tenant membership, revocation signals, and policy freshness. *Having no end date* does not mean an edge is permitted to persist forever after a manager switches departments.
 
-### Quan hệ do ai được phép thay đổi?
+### Who is permitted to modify relationships?
 
-Chỉnh sửa tuyến báo cáo có thể **gián tiếp cấp quyền xem/duyệt rất nhiều tài nguyên**. Vì thế `orgRelationship.manage` là một action nhạy cảm:
+Editing reporting lines can **indirectly grant read/approve access to vast numbers of resources**. Hence `orgRelationship.manage` is a sensitive action:
 
-- Không cho user tự POST `managerUserId=attacker` để nhận quyền.
-- Giới hạn admin được đổi edge **trong tenant và phạm vi tổ chức được ủy quyền**.
-- Dùng approval/SoD khi thay đổi manager của bộ phận nhạy cảm.
-- Kiểm tra người quản lý và nhân viên đều thuộc tenant và không vi phạm constraints.
-- Ghi audit old/new manager, lý do, thời điểm, actor thực và phê duyệt.
-- Invalidate cache/decision phụ thuộc edge đã thay đổi.
+- Never allow a user to POST `managerUserId=attacker` to gain privileges.
+- Restrict admins to modifying edges **within their authorized tenant and organizational scope**.
+- Require approvals/SoD when changing managers of sensitive departments.
+- Verify both manager and employee belong to the tenant and satisfy constraints.
+- Audit old/new manager, reason, timestamp, real actor, and approval.
+- Invalidate caches/decisions depending on the modified edge.
 
-Đây là cách ngăn **privilege escalation qua sửa dữ liệu quan hệ**, ngay cả khi endpoint approve đã có kiểm tra ReBAC.
+This prevents **privilege escalation via modifying relationship data**, even when the approve endpoint already enforces ReBAC checks.
 
-## 7. Sơ đồ luồng PEP – PDP – PIP cho manager relationship
+## 7. PEP – PDP – PIP flow diagram for manager relationships
 
 ~~~mermaid
 sequenceDiagram
@@ -278,34 +278,34 @@ sequenceDiagram
     participant I as Membership + Manager PIP
     participant D as PDP
     C->>E: POST /expenses/E-101/manager-approve
-    E->>E: Authenticate actor, action từ route
+    E->>E: Authenticate actor, action from route
     E->>R: Resolve E-101 + tenant + employee + status
-    R-->>E: Expense thật và version
-    E->>I: Membership + direct manager edge trong tenant
-    I-->>E: Roles + edge còn hiệu lực
+    R-->>E: Real expense and version
+    E->>I: Membership + direct manager edge in tenant
+    I-->>E: Roles + active edge
     E->>D: Actor/action/expense/context
     D-->>E: Permit/Deny/Indeterminate + obligations
-    alt Permit cuối cùng đáng tin
+    alt Trusted final Permit
         E->>R: Conditional update + audit/outbox
-        R-->>E: Succeeded hoặc Conflict
-        E-->>C: Kết quả an toàn
-    else Không có Permit hợp lệ
-        E-->>C: Không thực thi action
+        R-->>E: Succeeded or Conflict
+        E-->>C: Safe result
+    else No valid Permit
+        E-->>C: Do not execute action
     end
 ~~~
 
-### Trách nhiệm của từng thành phần
+### Responsibilities of each component
 
-- **PEP:** server/API hoặc command handler chặn action, không chỉ ẩn nút UI.
-- **PDP:** kết hợp permission RBAC, ReBAC, tenant, ABAC, SoD và quyết định cuối cùng.
-- **PIP:** nạp membership, reporting edges, trạng thái expense, hạn mức và context từ nguồn có thẩm quyền.
-- **PAP:** quản lý policy, phiên bản, quyền quản trị edge và rollout.
+- **PEP:** server/API or command handler blocking the action, not merely hiding UI buttons.
+- **PDP:** combines RBAC permissions, ReBAC, tenant, ABAC, SoD, and makes the final decision.
+- **PIP:** loads memberships, reporting edges, expense state, limits, and context from authoritative sources.
+- **PAP:** manages policies, versions, edge administration rights, and rollouts.
 
-Không cho frontend tự quyết định `isManager=true` rồi gửi PEP như một khẳng định tin cậy. Nếu dữ liệu từ HRIS chậm hoặc nguồn manager PIP lỗi, action nhạy cảm cần **fail closed**; có thể trả 503 hoặc lỗi phù hợp thay vì tự suy diễn manager bằng tên phòng ban.
+Do not let the frontend decide `isManager=true` and send it to the PEP as a trusted assertion. If HRIS data is delayed or the manager PIP fails, sensitive actions must **fail closed**; return 503 or an appropriate error rather than guessing the manager from department names.
 
-## 8. SQL: mô hình quan hệ manager theo tenant
+## 8. SQL: modeling manager relationships by tenant
 
-Ví dụ PostgreSQL đơn giản dùng **một dòng cho một quan hệ**. Đây là cấu trúc để học; cần điều chỉnh với schema, transaction và yêu cầu doanh nghiệp thực.
+A simple PostgreSQL example using **one row per relationship**. This structure is for learning and must be adapted to real schemas, transactions, and enterprise requirements.
 
 ~~~sql
 CREATE TABLE tenant_memberships (
@@ -343,9 +343,9 @@ ON manager_relationships
      report_user_id, status, valid_from, valid_until);
 ~~~
 
-Hai khóa ngoại ghép giúp cả manager và report **được tham chiếu trong cùng tenant**. Nhưng khóa ngoại **không bảo đảm membership đang active**, không chống chu trình quản lý và không ngăn nhiều dòng active trùng thời hạn. Cần bổ sung constraint/quy trình kiểm soát hoặc mô hình dùng current-edge và history riêng tùy nghiệp vụ.
+The two composite foreign keys ensure both manager and report **are referenced within the same tenant**. However, foreign keys **do not guarantee memberships are active**, do not prevent management cycles, and do not prevent overlapping active intervals. Add constraints/controls or separate current-edge and history tables as needed by the business.
 
-### Kiểm tra quản lý trực tiếp
+### Checking direct management
 
 ~~~sql
 SELECT 1
@@ -369,37 +369,37 @@ WHERE rel.tenant_id = :verified_expense_tenant_id
 LIMIT 1;
 ~~~
 
-Kết quả này chứng minh **quan hệ trực tiếp** đang hợp lệ theo database. Nó **chưa cấp Permit** vì thiếu role/permission, trạng thái expense, SoD, hạn mức và obligations.
+This result proves the **direct relationship** is valid in the database. It **does not yet grant Permit** because role/permission, expense state, SoD, limits, and obligations are still absent.
 
-### Query nào dễ tạo lỗ hổng?
+### Which queries easily create vulnerabilities?
 
 ~~~sql
--- SAI: chỉ kiểm actor có một report ở bất kỳ đâu.
+-- WRONG: checks only whether the actor has any report anywhere.
 SELECT 1
 FROM manager_relationships
 WHERE manager_user_id = :actor_id
 LIMIT 1;
 
--- SAI: tin tenant được client khai thay vì tenant resource.
+-- WRONG: trusts client-supplied tenant instead of the resource's tenant.
 SELECT 1
 FROM manager_relationships
 WHERE manager_user_id = :actor_id
   AND tenant_id = :client_supplied_tenant_id;
 ~~~
 
-Một trong hai query này có thể cho manager được duyệt expense của **người không thuộc đội mình hoặc tenant khác**. Hãy lấy `expense.employeeId` và `expense.tenantId` từ bản ghi expense đã resolve, rồi liên kết đúng cạnh.
+Either query can let a manager approve expenses of **someone outside their team or in another tenant**. Extract `expense.employeeId` and `expense.tenantId` from the resolved expense record, then match the exact edge.
 
-## 9. Quản lý gián tiếp: recursive query có chính sách rõ
+## 9. Indirect management: recursive queries with clear policies
 
-Nếu nghiệp vụ cho phép director đọc **summary** của nhân viên cấp dưới nhiều tầng, cần tìm **ancestor manager** trong cây báo cáo. Đừng mặc định sử dụng kết quả này cho action `expense.managerApprove`.
+If business rules allow directors to read **summaries** of multi-level subordinates, you need to find **ancestor managers** in the reporting tree. Never reuse this result by default for `expense.managerApprove`.
 
-### Ví dụ recursive CTE theo PostgreSQL
+### PostgreSQL recursive CTE example
 
-Đoạn sau lấy các cấp dưới theo **line manager**, trong đúng tenant, theo cạnh có hiệu lực. Mảng đường đi chống lặp và giới hạn cấp bảo vệ khỏi vòng lặp/cây sâu bất thường.
+The snippet below retrieves subordinates along **line manager** within the exact tenant across active edges. A path array prevents cycles and a depth bound protects against abnormally deep trees.
 
 ~~~sql
 WITH RECURSIVE reports AS (
-  -- Cấp báo cáo trực tiếp của người xem.
+  -- Direct reports of the viewer.
   SELECT rel.report_user_id AS employee_id,
          ARRAY[:authenticated_manager_id, rel.report_user_id]::text[]
            AS path,
@@ -419,7 +419,7 @@ WITH RECURSIVE reports AS (
 
   UNION ALL
 
-  -- Mở rộng xuống một cấp; không đi qua node đã nằm trên path.
+  -- Expand one level down; skip nodes already in path.
   SELECT rel.report_user_id,
          reports.path || rel.report_user_id,
          reports.depth + 1
@@ -442,21 +442,21 @@ SELECT DISTINCT employee_id
 FROM reports;
 ~~~
 
-**Giới hạn của ví dụ:** cần xác minh **manager khởi đầu** có membership active và role/permission thích hợp **ở bên ngoài CTE**, đồng thời thiết kế rõ cách xử lý nếu dữ liệu có chu trình, nhiều parent, quan hệ theo thời điểm khác nhau hoặc độ sâu vượt giới hạn. Không dùng trực tiếp danh sách này để trả hồ sơ nhạy cảm hoặc duyệt expense; PDP vẫn phải xét action và classification.
+**Limitations of the example:** verify **the starting manager** holds active membership and the appropriate role/permission **outside the CTE**, and define how to handle data containing cycles, multiple parents, time-varying relations, or depths exceeding the bound. Never use this list directly to return sensitive records or approve expenses; the PDP must still evaluate action and classification.
 
-### Ba chính sách khác nhau dùng một reporting graph
+### Three different policies using one reporting graph
 
-| Action | Có dùng transitive relation? | Giới hạn |
+| Action | Uses transitive relation? | Limits |
 | --- | --- | --- |
-| `expense.managerApprove` | **Không** trong ví dụ | Chỉ direct manager, pending, SoD, hạn mức |
-| `expense.readTeam` | Theo policy, thường direct | Chỉ row và field thuộc quyền |
-| `org.readSummary` | **Có thể có** | Chỉ aggregate đã được ủy quyền, không tự lộ salary/account |
+| `expense.managerApprove` | **No** in this example | Direct manager only, pending, SoD, limit |
+| `expense.readTeam` | Per policy, typically direct | Rows and fields within scope only |
+| `org.readSummary` | **Possibly yes** | Authorized aggregates only; never expose salaries/accounts automatically |
 
-Một hệ thống có thể dùng **depth = 1** cho approval và cho summary ở độ sâu **tối đa N** theo role. Phải test chính xác thuật toán, không chỉ hỏi “người này có nằm trong cây hay không”.
+A system might use **depth = 1** for approvals and allow summaries up to depth **max N** by role. Test the exact algorithm, rather than simply asking "is this person in the tree?".
 
-## 10. TypeScript: xét quyền manager trên expense
+## 10. TypeScript: evaluating manager permissions on expenses
 
-Hàm policy dưới đây mô phỏng một quy tắc **chỉ manager trực tiếp được duyệt**, có role được cấp tại tenant và hạn mức theo loại tiền. Dữ liệu đã được xác thực và nạp từ PIP/DB đáng tin trước khi vào policy.
+The policy function below models a rule where **only the direct manager can approve**, holding a tenant-assigned role and a per-currency limit. Inputs are authenticated and loaded from a trusted PIP/DB before entering the policy.
 
 ~~~ts
 type Action =
@@ -473,7 +473,7 @@ type ManagerMembership = {
   tenantId: string;
   active: boolean;
   roles: readonly ("employee" | "manager" | "director")[];
-  // Hạn mức được tính theo đơn vị nhỏ nhất của từng tiền tệ.
+  // Limits are expressed in the smallest unit of each currency.
   approvalLimitMinorByCurrency: Readonly<Record<string, number>>;
 };
 
@@ -488,8 +488,8 @@ type Expense = {
   version: number;
 };
 
-// Chỉ adapter PIP tin cậy được tạo đối tượng kiểu này sau
-// khi kiểm tra nguồn, tenant, quan hệ và thời hạn ở runtime.
+// Only a trusted PIP adapter may instantiate this type after
+// validating source, tenant, relationship, and validity at runtime.
 type VerifiedManagerLink = {
   managerId: string;
   reportId: string;
@@ -572,7 +572,7 @@ function decideExpenseManagerAction(input: {
     if (expense.status !== "pending") return deny("NOT_PENDING");
     if (expense.createdBy === actor.id) return deny("SELF_APPROVAL");
 
-    // Kiểm tiền tệ và giá trị số nguyên trước khi so hạn mức.
+    // Validate currency and integer values before comparing limits.
     const limit = membership.approvalLimitMinorByCurrency[expense.currency];
     if (!Number.isSafeInteger(expense.amountMinor) ||
         expense.amountMinor < 0 ||
@@ -588,21 +588,21 @@ function decideExpenseManagerAction(input: {
 }
 ~~~
 
-**Lưu ý bảo mật:** kiểu `VerifiedManagerLink` không tự làm JSON đáng tin. Adapter PIP phải xác minh nguồn (HRIS/quy trình được phê duyệt), quan hệ, tenant, mốc thời gian và trạng thái tại runtime, rồi mới truyền vào hàm. Nếu PIP trả dữ liệu thiếu/malformed/timeout, không được tạo cạnh giả để cấp Permit.
+**Security note:** the `VerifiedManagerLink` type does not make JSON trustworthy by itself. The PIP adapter must verify the source (HRIS/approved workflow), relationship, tenant, timestamps, and status at runtime before passing it into the function. If the PIP returns missing/malformed data or times out, never synthesize a fake edge to grant Permit.
 
-Đoạn code giả định role `manager` có permission `expense.readTeam` và `expense.managerApprove` theo policy ví dụ. Trong production, tốt hơn là lấy **role–permission mapping** từ catalog/version đã review, không hard-code một role có quyền duyệt vô hạn.
+The code assumes the `manager` role has `expense.readTeam` and `expense.managerApprove` permissions under the example policy. In production, it is better to fetch **role–permission mappings** from a reviewed catalog/version rather than hard-coding a role with unbounded approval authority.
 
-### Vì sao hạn mức phải gắn với currency?
+### Why must limits be bound to currency?
 
-So sánh `amount <= 1000000` mà không có tiền tệ có thể sai: một triệu VND khác một triệu USD. Hạn mức nên được cung cấp từ nguồn tin cậy ở **đơn vị nhỏ nhất của tiền tệ** hoặc một kiểu tiền chính xác, áp dụng quy tắc tỷ giá và thời điểm định giá nếu cần. Mã TypeScript trên dùng integer minor units cho ví dụ đơn giản; không dùng floating point không kiểm soát để ra quyết định tài chính.
+Comparing `amount <= 1000000` without a currency can be wrong: one million VND differs from one million USD. Limits should be supplied from a trusted source in **minor currency units** or an exact monetary type, applying exchange-rate and valuation-time rules if needed. The TypeScript code above uses integer minor units for a simple example; never use unchecked floating point for financial decisions.
 
-## 11. PEP tại server cho function duyệt chi phí
+## 11. Server-side PEP for the expense approval function
 
-Quyền manager phải được enforce tại API/service; không dựa vào dữ liệu `managerId` được render trên giao diện.
+Manager permissions must be enforced at the API/service; never rely on `managerId` data rendered in the UI.
 
 ~~~ts
 async function managerApproveExpense(request: Request, expenseId: string) {
-  // auth, db, managerPip, audit và response là interface minh họa.
+  // auth, db, managerPip, audit, and response are illustrative interfaces.
   const actor = await requireAuthenticatedActor(request);
 
   let expense: Expense | null;
@@ -612,7 +612,7 @@ async function managerApproveExpense(request: Request, expenseId: string) {
     expense = await db.findExpenseById(expenseId);
     if (!expense) return notFound();
 
-    // Luôn dùng tenant/employee thật từ expense trong DB.
+    // Always use real tenant/employee from the expense in DB.
     membership = await db.loadManagerMembership({
       actorId: actor.id,
       tenantId: expense.tenantId
@@ -623,13 +623,13 @@ async function managerApproveExpense(request: Request, expenseId: string) {
       reportId: expense.employeeId
     });
   } catch {
-    // Không có dữ liệu PIP đáng tin => không duyệt.
+    // Without trusted PIP data => do not approve.
     return serviceUnavailable();
   }
 
   const decision = decideExpenseManagerAction({
     actor: { id: actor.id, authenticated: true },
-    action: "expense.managerApprove", // Server ánh xạ từ route.
+    action: "expense.managerApprove", // Server maps from route.
     expense,
     membership,
     context: {
@@ -649,7 +649,7 @@ async function managerApproveExpense(request: Request, expenseId: string) {
     return forbidden();
   }
 
-  // Không cho client PATCH status tùy ý hoặc đổi employeeId/tenantId.
+  // Do not let client PATCH status arbitrarily or change employeeId/tenantId.
   try {
     return await db.transaction(async tx => {
       const updated = await tx.approveExpenseIfCurrentlyAuthorized({
@@ -684,25 +684,25 @@ async function managerApproveExpense(request: Request, expenseId: string) {
 }
 ~~~
 
-Đây là **pseudocode minh họa**: `approveExpenseIfCurrentlyAuthorized` bắt buộc phải kiểm tra lại các điều kiện ràng buộc đúng tenant, employee, quan hệ manager, role/permission, SoD, trạng thái, hạn mức và version theo cơ chế nhất quán phù hợp. Không được viết repository chỉ update `WHERE id = ...` rồi cho rằng Permit trước đó đủ an toàn.
+This is **illustrative pseudocode**: `approveExpenseIfCurrentlyAuthorized` must re-check the constraints for matching tenant, employee, manager relationship, role/permission, SoD, state, limit, and version using an appropriate consistency mechanism. Never write a repository that only updates `WHERE id = ...` and assume the earlier Permit suffices.
 
-Nếu audit là obligation bắt buộc, phải ghi audit trong cùng transaction hoặc thiết kế tin cậy tương đương. `Permit` có nghĩa action **có thể** thực thi, **không bảo đảm đã commit thành công**.
+If auditing is a mandatory obligation, write the audit record in the same transaction or an equivalently reliable design. `Permit` means the action **may** execute; **it does not guarantee the commit succeeded**.
 
-## 12. Chống TOCTOU khi thay đổi quan hệ manager
+## 12. Preventing TOCTOU when manager relationships change
 
-Rủi ro **time-of-check/time-of-use** rất rõ khi manager relationship đổi:
+**Time-of-check/time-of-use** risk is clear when manager relationships change:
 
 ~~~text
-T1: Lan đang là manager trực tiếp của Minh -> PDP Permit duyệt E-101.
-T2: HR thay manager của Minh từ Lan sang An, thu hồi edge cũ.
-T3: Request của Lan chạy UPDATE E-101 theo Permit tại T1.
+T1: Lan is currently Minh's direct manager -> PDP Permits approving E-101.
+T2: HR changes Minh's manager from Lan to An, revoking the old edge.
+T3: Lan's request runs UPDATE E-101 using the Permit from T1.
 
-Nếu không kiểm tra ở điểm ghi, Lan có thể duyệt sau khi hết quyền.
+Without checking at the write point, Lan could approve after losing permission.
 ~~~
 
-### SQL UPDATE có điều kiện
+### Conditional SQL UPDATE
 
-Ví dụ minh họa query tại điểm ghi. Các bảng `expenses`, `roles`, `role_permissions` và `tenant_role_assignments` ở đây là thành phần giả định đã được định nghĩa phù hợp trong hệ thống.
+Illustrative query at the write point. Tables `expenses`, `roles`, `role_permissions`, and `tenant_role_assignments` here are assumed components properly defined in the system.
 
 ~~~sql
 UPDATE expenses AS e
@@ -749,16 +749,16 @@ WHERE e.id = :expense_id
 RETURNING e.id, e.status, e.version;
 ~~~
 
-**Cảnh báo quan trọng:**
+**Important warnings:**
 
-1. `:verified_limit_minor` và `:verified_limit_currency` phải được lấy từ nguồn hạn mức có thẩm quyền; không lấy trực tiếp từ request. Nếu hạn mức thay đổi đồng thời, cần kiểm soát freshness/transaction tương ứng.
-2. Ví dụ giả định bảng assignment có cột `status`, còn `manager_relationships` có cấu trúc ở mục 8. Không nên copy nguyên câu SQL vào một schema chưa tương thích.
-3. Việc kiểm tra các bảng trong câu SQL **không tự chứng minh chống được mọi race** với transaction thu hồi quan hệ đang chạy. Cần xác định isolation level, locking, version hoặc transaction boundary theo yêu cầu nhất quán.
-4. Nếu UPDATE trả 0 row, không được báo đã duyệt; có thể trả `409 Conflict` hoặc phản hồi an toàn theo hợp đồng API.
+1. `:verified_limit_minor` and `:verified_limit_currency` must come from an authoritative limit source, never directly from the request. If limits change concurrently, manage freshness/transactions accordingly.
+2. The example assumes the assignment table has a `status` column and `manager_relationships` has the structure from section 8. Do not copy this SQL verbatim into an incompatible schema.
+3. Checking tables inside the SQL statement **does not prove immunity to all races** with a concurrent relationship-revocation transaction. Specify isolation levels, locking, versions, or transaction boundaries per consistency requirements.
+4. If the UPDATE returns 0 rows, never report approved; return `409 Conflict` or a safe response per API contract.
 
-### Cách tiếp cận khác: phiên bản quan hệ
+### Another approach: relationship versioning
 
-Nếu hệ thống có `relationshipVersion`, có thể ràng buộc quyết định với phiên bản dữ liệu quản lý đã đọc:
+If the system has a `relationshipVersion`, decisions can be bound to the version of management data read:
 
 ~~~text
 PDP evaluation:
@@ -766,52 +766,52 @@ PDP evaluation:
   relationVersion = 12
 
 Commit:
-  chỉ ghi khi relation vẫn active và version == 12
-  cùng tất cả điều kiện role/tenant/expense khác.
+  write only when relation is still active and version == 12
+  along with all other role/tenant/expense conditions.
 ~~~
 
-Version giúp phát hiện edge stale, nhưng phải kiểm tra trên **nguồn có thẩm quyền** và xử lý giao dịch đúng; một version trong token cũ không tự bảo đảm quyền còn hiệu lực.
+Versioning detects stale edges, yet must be checked against the **authoritative source** with proper transaction handling; a version inside an old token does not guarantee the permission is still valid.
 
-## 13. Cẩn thận với vòng lặp, nhiều manager và cấu trúc tổ chức phức tạp
+## 13. Beware of cycles, multiple managers, and complex org structures
 
-### Chu trình reporting
+### Reporting cycles
 
 ~~~text
 Lan -> Minh
 Minh -> An
-An -> Lan   (vòng lặp bất thường)
+An -> Lan   (abnormal cycle)
 ~~~
 
-Nếu policy tính ancestor manager bằng graph traversal không có kiểm tra chu trình, nó có thể truy vấn vô hạn hoặc cấp quyền gián tiếp không được mong đợi.
+If a policy computes ancestor managers via graph traversal without cycle checks, it can query infinitely or grant unexpected indirect access.
 
-Thiết kế cần:
+The design needs to:
 
-- Phòng ngừa **self-manager**.
-- Phát hiện chu trình khi tạo/sửa edge.
-- Giới hạn độ sâu traversal và visited nodes.
-- Có quy tắc khi dữ liệu tổ chức không hợp lệ hoặc chưa đồng bộ.
-- Không tự chọn một manager “bất kỳ” khi có hai direct manager mâu thuẫn.
+- Prevent **self-manager**.
+- Detect cycles when creating/updating edges.
+- Bound traversal depth and visited nodes.
+- Define rules when org data is invalid or out of sync.
+- Never pick an "arbitrary" manager when two conflicting direct managers exist.
 
 ### Multiple reporting lines
 
-Nếu Minh vừa có line manager Lan, vừa có functional manager Hà:
+If Minh has both line manager Lan and functional manager Hà:
 
 ~~~text
-line_manager_of(Lan, Minh)      -> có thể duyệt leave/expense.
-functional_manager_of(Hà, Minh) -> có thể review kỹ thuật.
+line_manager_of(Lan, Minh)      -> may approve leave/expenses.
+functional_manager_of(Hà, Minh) -> may perform technical reviews.
 ~~~
 
-Hà **không mặc nhiên có** `expense.managerApprove` từ functional edge. Nếu nghiệp vụ muốn cho functional manager tham gia, hãy định nghĩa rule/action rõ và review rủi ro.
+Hà **does not inherently hold** `expense.managerApprove` from a functional edge. If the business wants functional managers to participate, define explicit rules/actions and review risks.
 
-### Khi manager có thể quản lý chính mình qua đường gián tiếp
+### When a manager can manage themselves indirectly
 
-Ngay cả khi `managerId != reportId` ở mỗi cạnh, một chu trình dài có thể khiến user trở thành ancestor của chính mình. Policy cho phép indirect manager cần đặc biệt chặn đường vòng dẫn tới actor và kiểm tra SoD trên expense `createdBy`, người thụ hưởng và các quan hệ tài chính liên quan.
+Even when `managerId != reportId` on every edge, a long cycle can make a user an ancestor of themselves. Policies allowing indirect managers must specifically block paths looping back to the actor and enforce SoD on expense `createdBy`, beneficiaries, and related financial ties.
 
-## 14. Ủy quyền và người quản lý tạm quyền
+## 14. Delegation and acting managers
 
-Một line manager có thể nghỉ phép và muốn cấp quyền duyệt trong thời hạn ngắn cho người thay thế. **Delegation không được biểu diễn bằng cách sửa hẳn cấu trúc báo cáo** nếu nghiệp vụ chỉ là quyền tạm thời.
+A line manager may go on leave and wish to grant short-term approval rights to a backup. **Delegation must not be modeled by permanently rewriting reporting lines** when the business need is merely temporary authority.
 
-Ví dụ tuple ủy quyền:
+Example delegation tuple:
 
 ~~~json
 {
@@ -829,34 +829,34 @@ Ví dụ tuple ủy quyền:
 }
 ~~~
 
-**Hợp đồng delegation phải nêu rõ:**
+**A delegation contract must specify:**
 
-1. Ai có quyền tạo, phê duyệt và thu hồi delegation.
-2. Delegate có cần role/permission nền nào để thực thi action không.
-3. Scope tenant, nhân viên, action, thời hạn và hạn mức có bị thu hẹp không.
-4. Delegation có được truyền tiếp (re-delegation) không; mặc định không nên tự mở.
-5. SoD có vẫn cấm delegate tự duyệt chi phí của mình không (thường có).
-6. Audit ghi **actor thực** là Hà, **delegator** là Lan và resource/tenant liên quan.
+1. Who is allowed to create, approve, and revoke delegations.
+2. Whether the delegate requires baseline roles/permissions to execute the action.
+3. Whether tenant, employee, action, duration, and limit scopes are narrowed.
+4. Whether delegation can be re-delegated; by default it should remain disallowed.
+5. Whether SoD still forbids the delegate from approving their own expenses (typically yes).
+6. Auditing records the **actual actor** as Hà, **delegator** as Lan, and the relevant resource/tenant.
 
-**Không đánh đồng delegation với impersonation.** Nếu có cơ chế hành động thay mặt, cần xác minh quyền actor được đại diện, bảo vệ token/credential và ghi hai danh tính riêng; không chỉ đổi `subjectId` theo header client.
+**Do not equate delegation with impersonation.** If an act-on-behalf mechanism exists, verify the actor's right to act on behalf, protect tokens/credentials, and record both identities separately; never just swap `subjectId` based on a client header.
 
-### Thu hồi delegation trong khi job đang chạy
+### Revoking delegation while a job is running
 
-Một job được chấp nhận khi delegation còn hiệu lực có thể chạy sau khi quan hệ bị thu hồi. Phải xác định lúc nào permission được chốt, lúc nào tái đánh giá, cache TTL và cách hủy job nếu không còn quyền. Với action tài chính, việc dùng grant cũ vô thời hạn thường không phù hợp.
+A job accepted while a delegation was valid might execute after the relationship is revoked. Define when permissions are finalized, when re-evaluation occurs, cache TTLs, and how jobs are canceled if permissions lapse. For financial actions, relying indefinitely on a past grant is usually inappropriate.
 
-## 15. Manager relationship trong read, list, search và export
+## 15. Manager relationships in read, list, search, and export
 
-### Chỉ đọc tài nguyên của direct reports
+### Reading only direct reports' resources
 
-Một endpoint danh sách expense theo nhóm không nên:
+A team expense list endpoint must never do:
 
 ~~~sql
--- SAI: trả mọi expense của tenant vì actor có role manager.
+-- WRONG: returns every expense in the tenant because the actor holds the manager role.
 SELECT * FROM expenses
 WHERE tenant_id = :tenant_id;
 ~~~
 
-Thay vào đó, query phải giới hạn nhân viên nằm trong quan hệ được phép:
+Instead, the query must restrict to employees within authorized relationships:
 
 ~~~sql
 SELECT e.id, e.employee_id, e.amount_minor, e.currency, e.status
@@ -879,43 +879,43 @@ ORDER BY e.id
 LIMIT :page_size OFFSET :offset;
 ~~~
 
-**Đây chưa là full policy**: cần kiểm tra actor có permission `expense.readTeam` và bảo vệ các field như account, health/medical reasons hoặc nhận xét nhạy cảm. Nếu có nhiều edge trùng hợp lệ, query có thể lặp row; trong production nên dùng `EXISTS` hoặc giải quyết uniqueness để count/pagination nhất quán.
+**This is not yet a full policy**: verify the actor holds `expense.readTeam` and protect fields like bank accounts, medical/health reasons, or sensitive comments. If multiple valid overlapping edges exist, the query can duplicate rows; in production use `EXISTS` or enforce uniqueness so counts/pagination stay consistent.
 
-### Đếm và tổng hợp
+### Counts and aggregations
 
-`COUNT(*)` trên toàn tenant có thể làm lộ quy mô dữ liệu của nhóm khác. Trước khi tính aggregate hoặc phân trang, phải lọc **tập row có quyền** theo tenant/relation. Với org summary cho indirect reports, cần thêm permission summary và quy tắc chống suy luận các nhóm rất nhỏ nếu nghiệp vụ yêu cầu.
+`COUNT(*)` across the entire tenant can leak data sizes of other teams. Before computing aggregates or pagination, filter to **the authorized row set** by tenant/relation. For org summaries across indirect reports, add summary permissions and small-group inference protections if required by the business.
 
-### Export và job nền
+### Exports and background jobs
 
-`expense.exportTeam` không tự suy từ `expense.readTeam`. File xuất có thể chứa nhiều field hoặc lượng dữ liệu lớn; phải:
+`expense.exportTeam` is not automatically implied by `expense.readTeam`. Exported files may contain many fields or large volumes of data; you must:
 
-- Đánh giá permission export riêng.
-- Xác định tập nhân viên đúng direct/indirect scope đã được phép.
-- Chỉ xuất field được cấp, không tự thêm `bankAccount`/`riskNote`.
-- Giữ actor, tenant, scope, thời điểm và phiên bản policy trong job.
-- Kiểm soát quyền khi worker chạy và khi người dùng tải file theo chính sách.
-- Không dùng service account có DB privilege rộng để xuất ngoài quyền của user.
+- Evaluate export permission separately.
+- Determine the employee set in the exact permitted direct/indirect scope.
+- Export only permitted fields, never adding `bankAccount`/`riskNote` automatically.
+- Preserve actor, tenant, scope, timestamp, and policy version in the job.
+- Enforce permissions when the worker runs and when the user downloads the file per policy.
+- Never use a service account with broad DB privileges to export outside the user's scope.
 
-### Tài nguyên không gắn trực tiếp với employee
+### Resources not tied directly to an employee
 
-Với task/document thuộc project, quan hệ manager nhân sự **chưa chắc** được dùng để phân quyền task. Nếu policy dựa vào `project_lead` hoặc `team_editor`, phải tìm quan hệ đúng loại và đúng resource cha, không suy chung “manager luôn có quyền”.
+For tasks/documents belonging to a project, HR manager relationships **may not** govern task authorization. If policy relies on `project_lead` or `team_editor`, query the exact relation type and parent resource instead of assuming "a manager always has access".
 
-## 16. Response, audit và vận hành khi quan hệ thay đổi
+## 16. Responses, auditing, and operations when relationships change
 
-### HTTP status và hạn chế lộ sự tồn tại tài nguyên
+### HTTP status codes and limiting resource existence disclosure
 
-| Tình huống | Phản hồi có thể dùng | Điều quan trọng |
+| Scenario | Possible response | Key point |
 | --- | --- | --- |
-| Chưa xác thực actor | `401` | Không chạy function |
-| Không phải direct manager hoặc thiếu role | `403` hoặc `404` | Không lộ dữ liệu của employee ngoài quyền |
-| Resource không tồn tại | `404` | Không suy ra quan hệ của người khác |
-| PIP/PDP timeout hoặc edge không xác minh được | `503`/lỗi thích hợp | Fail closed, không tự gán manager |
-| Permit nhưng edge/status/version đổi trước commit | `409`/response phù hợp | Không cập nhật |
-| Permit và approve thành công | `200`/`204` | Audit và side effect nhất quán |
+| Unauthenticated actor | `401` | Do not execute function |
+| Not direct manager or missing role | `403` or `404` | Do not leak data of out-of-scope employees |
+| Resource does not exist | `404` | Do not reveal another person's relationships |
+| PIP/PDP timeout or unverifiable edge | `503`/appropriate error | Fail closed, never assume manager |
+| Permit but edge/status/version changed before commit | `409`/appropriate response | Do not update |
+| Permit and approval succeeded | `200`/`204` | Consistent audit and side effects |
 
-Các mã là gợi ý thiết kế, không phải quy tắc bắt buộc duy nhất. Với API đa tenant, `404` thường được dùng để che sự tồn tại của object ngoài quyền; vẫn phải bảo vệ response metadata, log có thể xem và timing side channel khi phù hợp.
+Status codes are design suggestions, not a single mandatory rule. In multi-tenant APIs, `404` is often used to conceal existence of out-of-scope objects; still protect response metadata, viewable logs, and timing side channels where appropriate.
 
-### Audit một quyết định ReBAC
+### Auditing a ReBAC decision
 
 ~~~json
 {
@@ -935,55 +935,55 @@ Các mã là gợi ý thiết kế, không phải quy tắc bắt buộc duy nh�
 }
 ~~~
 
-Đây là dữ liệu minh họa, không chứa thông tin khoản chi hoặc ghi chú cá nhân. Với delegation, ghi thêm delegator và scope đã xác minh. Audit **decision** và **execution outcome** phải tách rời: Permit tại T1 nhưng UPDATE 0 row tại T2 là **Permit + Conflict**, không phải “đã duyệt”.
+This is illustrative data, excluding expense amounts or personal notes. For delegations, also record the delegator and verified scope. Audit **decisions** and **execution outcomes** separately: Permit at T1 followed by 0 rows updated at T2 is **Permit + Conflict**, not "approved".
 
-### Theo dõi vận hành
+### Operational monitoring
 
-- Số cạnh manager active bị trùng, sai tenant, chu trình hoặc mồ côi.
-- Độ trễ đồng bộ HRIS/graph service và tuổi dữ liệu PIP.
-- Tỷ lệ Deny theo action, relation type và tenant; bất thường sau thay sơ đồ tổ chức.
-- Số permission cache chưa được invalidate sau revoke.
-- Số request không có Permit nhưng vẫn tạo update, export hoặc side effect — **phải bằng 0**.
+- Counts of duplicate active manager edges, cross-tenant edges, cycles, or orphans.
+- HRIS/graph service sync lag and PIP data staleness.
+- Deny rates by action, relation type, and tenant; spikes after org-chart changes.
+- Permission caches not yet invalidated after revocation.
+- Requests lacking Permit that still produced an update, export, or side effect — **must be 0**.
 
-### Bảo vệ quyền riêng tư
+### Protecting privacy
 
-Manager relationship tiết lộ cơ cấu tổ chức và có thể gián tiếp lộ thông tin nhân sự. Không cho API tùy ý liệt kê toàn bộ graph nếu caller chỉ có quyền xem đội mình. Audit/log nên giới hạn ID và metadata cần thiết, có retention và quyền xem phù hợp.
+Manager relationships reveal organizational structure and can indirectly expose HR details. Never allow an API to list the entire graph arbitrarily if a caller only has permission to view their team. Audits/logs should limit fields to required IDs and metadata with appropriate retention and access controls.
 
-## 17. Ma trận kiểm thử manager relationship
+## 17. Manager relationship test matrix
 
-**Dữ liệu bài test:**
+**Test dataset:**
 
-- `T-A`: Hà (director), Lan (manager), Minh và An (employee), Phúc (manager nhóm khác).
+- `T-A`: Hà (director), Lan (manager), Minh and An (employees), Phúc (manager of another team).
 - `T-B`: Bình (manager), Hoa (employee).
-- Quan hệ **line manager active**: `Hà → Lan`, `Lan → Minh`, `Lan → An`, `Bình → Hoa`.
-- `E-101`: tenant `T-A`, employee Minh, creator Minh, status pending, amount 500.000 VND.
-- `E-102`: tenant `T-A`, employee An, creator An, status pending, amount 5.000.000 VND.
+- Active **line manager** relationships: `Hà → Lan`, `Lan → Minh`, `Lan → An`, `Bình → Hoa`.
+- `E-101`: tenant `T-A`, employee Minh, creator Minh, status pending, amount 500,000 VND.
+- `E-102`: tenant `T-A`, employee An, creator An, status pending, amount 5,000,000 VND.
 - `E-201`: tenant `T-B`, employee Hoa, creator Hoa, status pending.
-- Lan có role manager active tại `T-A` và hạn mức 1.000.000 VND; Phúc cũng là manager active `T-A` nhưng không quản lý Minh/An.
-- Hà có role director, chỉ có quyền `expense.readOrgSummary` qua transitive relation; không có permission `expense.managerApprove` trong ví dụ.
+- Lan has active manager role in `T-A` and limit 1,000,000 VND; Phúc is also an active manager in `T-A` but does not manage Minh/An.
+- Hà has director role, with only `expense.readOrgSummary` via transitive relation; no `expense.managerApprove` permission in the example.
 
-| Request | Kỳ vọng | Giải thích |
+| Request | Expected | Explanation |
 | --- | --- | --- |
-| Lan duyệt `E-101` | **Permit** | Direct manager, đúng tenant, pending, trong hạn mức |
-| Phúc duyệt `E-101` | **Deny** | Cùng role và tenant nhưng không có manager relation |
-| Bình duyệt `E-101` | **Deny** | Manager tại tenant khác |
-| Hà duyệt `E-101` | **Deny** | Chỉ indirect manager, không có permission approve |
-| Hà đọc org summary của Minh | Có thể **Permit** | Director + transitive relation + policy summary |
-| Lan duyệt `E-102` | **Deny** | Vượt hạn mức được cấp |
-| Lan đọc expense `E-101` | Có thể **Permit** | Direct report + permission readTeam |
-| Lan đọc bankAccount của Minh | **Deny** nếu không có policy field riêng | Manager relation không mở dữ liệu nhạy cảm |
-| Lan duyệt expense do chính Lan tạo | **Deny** | SoD cấm tự duyệt |
-| Lan có role manager nhưng edge với Minh hết hạn | **Deny** | Quan hệ không còn hiệu lực |
-| Lan có functional edge với Minh nhưng không có line edge | **Deny** đối với approve | Sai loại quan hệ |
-| Lan không còn membership active tại `T-A` | **Deny** | Role/tenant không còn hợp lệ |
-| Client gửi `managerId=lan` và `employeeId=minh` giả | **Deny** nếu resource/edge thật không khớp | Không tin client |
-| HR chuyển Minh sang manager mới giữa check và commit | **Không commit** | Chống TOCTOU |
-| PIP timeout hoặc edge malformed | **Không thực thi** | Fail closed |
-| Export chứa expense của nhân viên `T-B` | **Deny/loại khỏi tập** | Tenant isolation |
+| Lan approves `E-101` | **Permit** | Direct manager, matching tenant, pending, within limit |
+| Phúc approves `E-101` | **Deny** | Same role and tenant but no manager relation |
+| Bình approves `E-101` | **Deny** | Manager in another tenant |
+| Hà approves `E-101` | **Deny** | Indirect manager only, lacks approve permission |
+| Hà reads org summary for Minh | Can **Permit** | Director + transitive relation + summary policy |
+| Lan approves `E-102` | **Deny** | Exceeds granted limit |
+| Lan reads expense `E-101` | Can **Permit** | Direct report + `readTeam` permission |
+| Lan reads Minh's `bankAccount` | **Deny** without dedicated field policy | Manager relation does not expose sensitive data |
+| Lan approves expense Lan created | **Deny** | SoD forbids self-approval |
+| Lan has manager role but edge to Minh expired | **Deny** | Relationship no longer valid |
+| Lan has functional edge to Minh but no line edge | **Deny** for approval | Wrong relationship type |
+| Lan no longer has active membership in `T-A` | **Deny** | Role/tenant no longer valid |
+| Client sends fake `managerId=lan` and `employeeId=minh` | **Deny** if real resource/edge mismatches | Never trust client |
+| HR transfers Minh to new manager between check and commit | **Do not commit** | Prevents TOCTOU |
+| PIP timeout or malformed edge | **Do not execute** | Fail closed |
+| Export includes expenses of `T-B` employees | **Deny/exclude from set** | Tenant isolation |
 
-### Unit test TypeScript bằng `node:test`
+### TypeScript unit tests with `node:test`
 
-Giả định import kiểu/hàm ở mục 10:
+Assuming types/functions imported from section 10:
 
 ~~~ts
 import test from "node:test";
@@ -1042,11 +1042,11 @@ function effect(overrides: {
   }).effect;
 }
 
-test("direct manager đúng role/tenant/hạn mức được Permit", () => {
+test("direct manager with valid role/tenant/limit is Permitted", () => {
   assert.equal(effect(), "Permit");
 });
 
-test("không phải manager trực tiếp thì Deny", () => {
+test("non-direct manager is Denied", () => {
   assert.equal(effect({
     context: { ...context, managerLink: null }
   }), "Deny");
@@ -1058,7 +1058,7 @@ test("không phải manager trực tiếp thì Deny", () => {
   }), "Deny");
 });
 
-test("sai tenant hoặc edge không khớp report bị Deny", () => {
+test("wrong tenant or non-matching report edge is Denied", () => {
   assert.equal(effect({
     expense: { ...expense, tenantId: "T-B" }
   }), "Deny");
@@ -1070,7 +1070,7 @@ test("sai tenant hoặc edge không khớp report bị Deny", () => {
   }), "Deny");
 });
 
-test("đã thu hồi hoặc hết hạn quan hệ thì Deny", () => {
+test("revoked or expired relationship is Denied", () => {
   assert.equal(effect({
     context: {
       ...context,
@@ -1085,7 +1085,7 @@ test("đã thu hồi hoặc hết hạn quan hệ thì Deny", () => {
   }), "Deny");
 });
 
-test("self-approval và pending constraint", () => {
+test("self-approval and pending constraint", () => {
   assert.equal(effect({
     expense: { ...expense, createdBy: "lan" }
   }), "Deny");
@@ -1094,7 +1094,7 @@ test("self-approval và pending constraint", () => {
   }), "Deny");
 });
 
-test("quá hạn mức hoặc sai tiền tệ thì Deny", () => {
+test("over limit or wrong currency is Denied", () => {
   assert.equal(effect({
     expense: { ...expense, amountMinor: 2_000_000 }
   }), "Deny");
@@ -1103,7 +1103,7 @@ test("quá hạn mức hoặc sai tiền tệ thì Deny", () => {
   }), "Deny");
 });
 
-test("role bị thu hồi, action khác hoặc obligation lỗi thì Deny", () => {
+test("revoked role, different action, or failed obligation is Denied", () => {
   assert.equal(effect({
     membership: { ...membership, active: false }
   }), "Deny");
@@ -1114,83 +1114,83 @@ test("role bị thu hồi, action khác hoặc obligation lỗi thì Deny", () =
 });
 ~~~
 
-**Unit test không thay thế integration test.** Test API thật phải kiểm **database row/version, queue event, export file và audit** sau khi Deny hoặc gặp lỗi. Khi một user gửi URL/ID của expense ngoài quyền, cả nội dung lẫn metadata nhạy cảm đều không được trả ra.
+**Unit tests do not replace integration tests.** Real API tests must verify **database rows/versions, queue events, export files, and audits** after Deny or error. When a user submits a URL/ID of an out-of-scope expense, neither content nor sensitive metadata may be returned.
 
-### Những integration test cần thiết
+### Essential integration tests
 
-1. **Đổi manager giữa PDP và UPDATE:** mô phỏng đồng thời, bảo đảm transaction không commit trái quyền.
-2. **Sai resource employee:** body tự khai `employeeId` khác dữ liệu thật phải bị bỏ qua hoặc từ chối.
-3. **Role tại tenant khác:** role không được truyền xuyên tenant.
-4. **Chu trình reporting:** import edge tạo cycle phải bị phát hiện/khống chế, traversal không vô hạn.
-5. **Đường REST/GraphQL/gRPC:** mọi entry point của approve đều gọi enforcement tương đương.
-6. **Bulk approve:** một ID thuộc employee khác không được đi qua vì phần tử đầu tiên có Permit.
-7. **Export/query:** lọc row trước count, limit và CSV; không xuất sensitive field.
-8. **Delegation:** hết hạn, vượt scope, tự duyệt và re-delegate trái chính sách đều Deny.
-9. **PIP unavailable/stale cache:** không mặc định user là manager; quyết định đáp ứng độ mới.
-10. **Audit/side effect:** không phát webhook hoặc cập nhật trạng thái khi Deny/Indeterminate.
+1. **Manager changes between PDP and UPDATE:** simulate concurrency, ensuring the transaction does not commit unauthorized changes.
+2. **Wrong resource employee:** client-claimed `employeeId` differing from actual data must be ignored or rejected.
+3. **Role in another tenant:** roles must not carry across tenants.
+4. **Reporting cycle:** importing an edge that creates a cycle must be detected/blocked; traversal must not hang.
+5. **REST/GraphQL/gRPC paths:** every entry point for approval invokes equivalent enforcement.
+6. **Bulk approve:** an ID belonging to another employee must not pass just because the first element had Permit.
+7. **Export/query:** filter rows before counts, limits, and CSV generation; do not export sensitive fields.
+8. **Delegation:** expired, out-of-scope, self-approval, and unauthorized re-delegation all Deny.
+9. **PIP unavailable/stale cache:** never assume the user is manager; decisions meet freshness requirements.
+10. **Audit/side effects:** do not emit webhooks or update state on Deny/Indeterminate.
 
-## 18. Bài tập tình huống: chuyển quản lý giữa tháng
+## 18. Case study: mid-month manager change
 
-Một doanh nghiệp có:
+An enterprise has:
 
 ~~~text
 Tenant T-A:
   Manager Lan -> Minh
   Manager Phúc -> An
 
-Ngày 01/12, Minh chuyển nhóm:
-  Manager mới: Phúc
-  Manager cũ: Lan
+On 01/12, Minh transfers teams:
+  New manager: Phúc
+  Former manager: Lan
 ~~~
 
-Minh gửi expense `E-500` ngày 28/11, khi vẫn thuộc nhóm Lan. Ngày 02/12, Phúc nhận yêu cầu duyệt. Policy nghiệp vụ nói “chỉ manager **hiện tại** của nhân viên tại thời điểm duyệt mới được approve”, trừ khi có delegation được phê duyệt.
+Minh submits expense `E-500` on 28/11, while still in Lan's team. On 02/12, Phúc receives the approval request. Business policy states "only the employee's **current** manager at approval time may approve", unless an approved delegation exists.
 
-### Câu hỏi
+### Questions
 
-1. Ngày 02/12, Lan có thể duyệt `E-500` chỉ vì là manager lúc tạo expense không?
-2. Phúc có thể duyệt `E-500` nếu có role manager active và direct edge hiện tại?
-3. Nếu hệ thống dùng manager **tại thời điểm phát sinh expense** thay vì hiện tại, cần lưu và xác minh thông tin nào?
-4. Nếu Lan và Phúc cùng xuất hiện là direct manager active vì đồng bộ lỗi, nên xử lý thế nào?
-5. Trường hợp Hà là director của Phúc, có thể tự approve `E-500` qua quan hệ gián tiếp không?
-6. Làm sao bảo vệ một request Lan gửi ngày 30/11 nhưng chỉ commit vào ngày 02/12?
-7. Audit cần ghi những gì khi quyết định Permit ở thời điểm cũ nhưng không còn hợp lệ tại lúc commit?
+1. On 02/12, can Lan approve `E-500` merely because she was manager when the expense was created?
+2. Can Phúc approve `E-500` if he holds an active manager role and a current direct edge?
+3. If the system used the manager **at the time the expense was incurred** instead of the current one, what data would need to be stored and verified?
+4. If both Lan and Phúc appear as active direct managers due to a sync bug, how should the system behave?
+5. If Hà is Phúc's director, can Hà self-approve `E-500` via the indirect relationship?
+6. How can you protect a request Lan submitted on 30/11 that only commits on 02/12?
+7. What must the audit record when a decision was Permit at the earlier time but is no longer valid at commit time?
 
-### Gợi ý trả lời
+### Suggested answers
 
-1. **Không** theo policy “manager hiện tại”: quan hệ cũ đã hết hạn, không thể dùng để Permit tại 02/12.
-2. **Có thể**, nếu Phúc đáp ứng đầy đủ permission, tenant, direct relation, hạn mức, trạng thái pending, SoD và obligations.
-3. Cần một **snapshot/quan hệ lịch sử có hiệu lực theo thời gian** và policy định nghĩa thời điểm chốt quyền; không tự suy từ thời gian tạo expense mà bỏ kiểm tra tenant/role.
-4. Nếu nghiệp vụ chỉ cho một line manager, cần phát hiện conflict và **không tùy chọn một người một cách ngẫu nhiên** để cấp quyền. Thực hiện quy trình khắc phục và xử lý lỗi an toàn.
-5. **Không**, nếu action approve chỉ cho direct manager. Vai trò director hoặc đường bắc cầu không tự cấp permission đó.
-6. Dùng conditional update/transaction xác minh edge còn active ở lúc ghi, phiên bản và những điều kiện còn hiệu lực; nếu không khớp thì không commit.
-7. Ghi actor, action, resource, tenant, relation/policy version và phân biệt **authorization decision Permit** với **execution outcome Conflict/NotExecuted**, không ghi sai rằng khoản chi đã được duyệt.
+1. **No** under the "current manager" policy: the old relationship has expired and cannot Permit on 02/12.
+2. **Yes**, provided Phúc satisfies all permissions, tenant, direct relation, limit, pending state, SoD, and obligations.
+3. Needs a **time-valid historical snapshot/relationship** and a policy defining when authority is anchored; never infer solely from expense creation time while skipping tenant/role checks.
+4. If the business allows only one line manager, detect the conflict and **never pick one person randomly** to grant permission. Run remediation and fail safely.
+5. **No**, if the approve action is restricted to direct managers. A director role or transitive path does not automatically grant that permission.
+6. Use conditional updates/transactions verifying the edge is still active at write time, along with version and still-valid conditions; if mismatched, do not commit.
+7. Record actor, action, resource, tenant, relation/policy version, and distinguish **authorization decision Permit** from **execution outcome Conflict/NotExecuted**, never falsely logging that the expense was approved.
 
-### Bài thực hành
+### Practical exercise
 
-Hãy viết một policy `leave.approve` có thể lựa chọn *direct manager hiện tại* hoặc *acting manager được ủy quyền*. Chỉ rõ hai nhánh đều phải áp các điều kiện chung: membership active cùng tenant, permission approve, leave pending, không tự duyệt, delegation còn hạn và không vượt scope. Viết test cho việc delegation hết hạn giữa request, role bị thu hồi và employee chuyển tenant.
+Write a `leave.approve` policy allowing either *current direct manager* or *delegated acting manager*. Specify that both branches enforce common conditions: active membership in the same tenant, approve permission, pending leave, no self-approval, valid unexpired delegation, and within scope. Write tests for delegation expiring mid-request, revoked roles, and employee tenant transfer.
 
-## 19. Checklist triển khai manager relationship
+## 19. Manager relationship implementation checklist
 
-- [ ] Phân biệt role manager (được yêu cầu action) với direct/indirect/functional manager relationship (quản lý ai).
-- [ ] Định nghĩa rõ relation type cho từng action; không tự kế thừa quyền approve qua ancestor.
-- [ ] Manager edge gắn tenant, manager, report, trạng thái, thời hạn và nguồn tin cậy.
-- [ ] Mỗi quan hệ có quy trình cấp/sửa/thu hồi, review, audit và cơ chế invalidate cache.
-- [ ] Không tin `managerId`, `employeeId`, `tenantId` hoặc `isManager` do client tự khai.
-- [ ] Resource thật phải được resolve từ server; cạnh relationship đối chiếu với `resource.employeeId`.
-- [ ] Membership/role của actor được kiểm tra ở tenant của resource, không phải tenant tùy ý.
-- [ ] Policy kết hợp RBAC, direct manager relation, status, SoD, hạn mức và obligations.
-- [ ] Người quản lý không mặc nhiên đọc salary, bankAccount hoặc mọi field nhạy cảm.
-- [ ] Graph traversal có cycle detection, độ sâu và cơ chế xử lý multi-manager/edge sai.
-- [ ] Delegation tách biệt với permanent reporting line, có action/scope/thời hạn/approval.
-- [ ] PEP thực thi tại server/service cho REST, GraphQL, worker, list, bulk và export.
-- [ ] Không có Permit hợp lệ, thiếu edge hoặc PIP/PDP lỗi thì **fail closed**.
-- [ ] Conditional write/transaction bảo vệ quyền khi manager/role/resource đổi giữa check và commit.
-- [ ] Cache decision và role/edge version có scope đầy đủ, TTL và quy trình thu hồi.
-- [ ] Audit lưu actor/effective subject, relation, tenant, policy và execution outcome, không lộ dữ liệu dư thừa.
-- [ ] Test cùng tenant khác team, chéo tenant, indirect-only, functional-only, expired/revoked edge.
-- [ ] Test self-approval, over-limit, job/export, lỗi đồng bộ và TOCTOU.
-- [ ] Kiểm tra **không có database update hoặc side effect** khi không có Permit.
+- [ ] Distinguish the manager role (allowed to request actions) from direct/indirect/functional manager relationships (who is managed).
+- [ ] Explicitly define relation types per action; do not inherit approve permissions via ancestors automatically.
+- [ ] Bind manager edges to tenant, manager, report, status, validity window, and trusted source.
+- [ ] Provide grant/modify/revoke workflows, reviews, auditing, and cache invalidation for every relationship.
+- [ ] Never trust client-claimed `managerId`, `employeeId`, `tenantId`, or `isManager`.
+- [ ] Resolve the real resource server-side; match relationship edges against `resource.employeeId`.
+- [ ] Verify actor's membership/roles in the resource's tenant, not an arbitrary tenant.
+- [ ] Combine RBAC, direct manager relation, state, SoD, limits, and obligations in policy.
+- [ ] Managers do not inherently read salaries, `bankAccount`, or all sensitive fields.
+- [ ] Graph traversal enforces cycle detection, depth limits, and safe handling of multi-manager/bad edges.
+- [ ] Keep delegation separate from permanent reporting lines, with action/scope/duration/approval.
+- [ ] PEP enforces server-side across REST, GraphQL, workers, lists, bulk, and exports.
+- [ ] Without a valid Permit, on missing edges, or on PIP/PDP failure, **fail closed**.
+- [ ] Conditional writes/transactions protect permissions if manager/role/resource changes between check and commit.
+- [ ] Decision caches and role/edge versions have full scope, TTL, and revocation handling.
+- [ ] Audits store actor/effective subject, relation, tenant, policy, and execution outcome without leaking excess data.
+- [ ] Test same-tenant cross-team, cross-tenant, indirect-only, functional-only, and expired/revoked edges.
+- [ ] Test self-approval, over-limit, jobs/exports, sync errors, and TOCTOU.
+- [ ] Verify **zero database updates or side effects** occur without Permit.
 
-## 20. Ghi nhớ
+## 20. Key takeaways
 
-**Manager relationship** là quan hệ cụ thể giữa người quản lý và người được quản lý, không phải tấm vé toàn quyền gắn với role `manager`. ReBAC dùng cạnh quan hệ để xác định **đúng nhân viên hoặc tài nguyên thuộc phạm vi quản lý**, còn RBAC cho biết subject được yêu cầu **loại action** nào. Để có Permit, hệ thống phải kết hợp **subject – action – resource – context**, quan hệ direct/indirect đúng ngữ nghĩa, tenant, membership, trạng thái, hạn mức và separation of duties. Quan hệ phải đến từ nguồn đáng tin, có thời hạn/thu hồi và xử lý an toàn khi graph sai hoặc stale. PEP tại server phải **deny by default**, chỉ thực thi Permit cuối cùng hợp lệ và kiểm tra lại tại điểm ghi chống TOCTOU; audit cùng kiểm thử phải chứng minh **không có hành động, dữ liệu hay side effect nào vượt phạm vi quản lý được cấp**.
+**Manager relationship** is a concrete relationship between a manager and a subordinate, not an all-access pass attached to the `manager` role. ReBAC uses relationship edges to determine **the exact employees or resources within management scope**, while RBAC states **which types of actions** the subject may request. To achieve Permit, the system must combine **subject – action – resource – context**, semantically accurate direct/indirect relations, tenant, membership, state, limits, and separation of duties. Relationships must come from trusted sources, carry validity/revocation, and handle malformed or stale graphs safely. Server-side PEPs must **deny by default**, execute only valid final Permits, and re-check at write time against TOCTOU; audits and tests must prove **no action, data, or side effect exceeds the granted management scope**.

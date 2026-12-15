@@ -1,8 +1,8 @@
-# Giới hạn kích thước header
+# Header size limits
 
-## 1. Tình huống: token hợp lệ nhưng API vẫn từ chối
+## 1. Scenario: valid token, yet the API rejects it
 
-Một hệ thống bán hàng dùng OAuth 2.0/OIDC. Khi phát hành access token lần đầu, authorization server (AS) gắn các claims cơ bản như `iss`, `sub`, `aud`, `exp` và `scope`. Orders API nhận token qua HTTP:
+A sales system uses OAuth 2.0/OIDC. When issuing initial access tokens, the authorization server (AS) attaches basic claims such as `iss`, `sub`, `aud`, `exp`, and `scope`. The Orders API receives the token over HTTP:
 
 ```http
 GET /orders HTTP/1.1
@@ -10,31 +10,31 @@ Host: orders-api.example.com
 Authorization: Bearer <access_token>
 ```
 
-Ban đầu mọi thứ hoạt động. Sau đó, nhóm phát triển nhúng thêm danh sách hàng trăm groups, roles và quyền theo tenant vào JWT. Tại môi trường local, request vẫn thành công; tại production, một số request bị từ chối trước khi đến ứng dụng, có thể xuất hiện lỗi **431 Request Header Fields Too Large** hoặc lỗi proxy khác.
+Initially, everything works. Later, the development team embeds lists of hundreds of groups, roles, and per-tenant permissions into the JWT. Locally, requests still succeed; in production, some requests are rejected before reaching the application, potentially surfacing as **431 Request Header Fields Too Large** or other proxy errors.
 
-Điều đáng chú ý: **token có thể chưa hết hạn, chữ ký hoàn toàn đúng, audience phù hợp**, nhưng request vẫn không thể đi qua lớp truyền tải do kích thước header vượt giới hạn của một thành phần HTTP.
+Notice: **the token may be unexpired, validly signed, and have the right audience**, yet the request still fails in the transport layer because header sizes exceed an HTTP component's limit.
 
-Cũng có tình huống ngược lại: header vừa đủ nhỏ để đi qua proxy nhưng token sai `aud` hoặc thiếu scope. **Giới hạn kích thước và xác minh token là hai lớp kiểm soát khác nhau**.
+The opposite also happens: headers are small enough to pass the proxy, yet the token has the wrong `aud` or lacks scope. **Size limits and token verification are two distinct control layers.**
 
-> **Nguyên tắc:** Token được gửi trong HTTP header phải nằm trong ngân sách kích thước **của toàn bộ đường request**, không chỉ giới hạn của một server. Không được tăng quyền, chia nhỏ credential tùy ý hoặc chuyển access token sang URL để “né” lỗi header quá lớn.
+> **Principle:** A token sent in an HTTP header must fit within the size budget **of the entire request path**, not just a single server's limit. Never escalate privileges, arbitrarily split credentials, or move access tokens into URLs to "bypass" header-size errors.
 
-Bài **Giới hạn kích thước header** thuộc chương **Token transport** của module `SECURITY_TOKEN_SECURITY_FUNDAMENTALS`. Chủ đề kết nối phương thức truyền token với JWT/opaque token, access/refresh token, claims, scope, audience, OAuth 2.0/OIDC, lưu trữ, thu hồi và chống đánh cắp hoặc replay.
+The **Header size limits** lesson belongs to the **Token transport** chapter of the `SECURITY_TOKEN_SECURITY_FUNDAMENTALS` module. It connects token transport mechanisms with JWT/opaque tokens, access/refresh tokens, claims, scopes, audiences, OAuth 2.0/OIDC, storage, revocation, and protection against theft or replay.
 
-## 2. Mục tiêu bài học
+## 2. Lesson Objectives
 
-Sau bài này, bạn cần:
+After this lesson, you should be able to:
 
-1. Phân biệt **kích thước chuỗi token**, **giá trị header**, **một header field** và **tổng HTTP field section**.
-2. Hiểu vì sao JWT chứa nhiều claims, chuỗi Cookie dài hoặc gateway thêm metadata làm request vượt ngưỡng.
-3. Biết giới hạn header **không có một con số cố định cho mọi server/HTTP version**.
-4. Phân tích luồng qua **browser → CDN/WAF → reverse proxy → API gateway → backend**, xác định thành phần thực sự từ chối.
-5. Phân biệt lỗi `431`, `400`, `413`, `414` và những lỗi proxy phát sinh gián tiếp.
-6. Thiết kế **ngân sách header**, giới hạn đầu vào, log/metrics an toàn, kiểm thử ngưỡng và xử lý lỗi.
-7. Giảm kích thước credential theo cách an toàn thay vì làm suy yếu xác minh token hoặc lộ bí mật.
+1. Distinguish **raw token size**, **header value**, **single header field**, and **total HTTP field section**.
+2. Understand why claim-heavy JWTs, long `Cookie` strings, or gateway-added metadata push requests over thresholds.
+3. Recognize that header limits **have no single fixed number across all servers or HTTP versions**.
+4. Trace traffic across **browser → CDN/WAF → reverse proxy → API gateway → backend** to pinpoint which component actually rejects.
+5. Distinguish `431`, `400`, `413`, `414`, and indirect proxy errors.
+6. Design a **header budget**, input limits, safe logs/metrics, threshold tests, and error handling.
+7. Shrink credentials safely instead of weakening token validation or leaking secrets.
 
-## 3. “Kích thước header” thực ra là kích thước nào?
+## 3. Which "header size" are we actually measuring?
 
-Trong HTTP, request có thể mang nhiều header fields:
+In HTTP, a request can carry multiple header fields:
 
 ```http
 GET /orders?status=pending HTTP/1.1
@@ -46,105 +46,105 @@ User-Agent: <browser_or_client>
 Traceparent: <trace_context>
 ```
 
-Cần phân biệt các đại lượng:
+Distinguish these quantities:
 
-| Đại lượng | Phạm vi đo | Vì sao quan trọng? |
+| Metric | Measurement Scope | Why Does It Matter? |
 | --- | --- | --- |
-| **Token bytes** | Chuỗi `<access_token>` thực tế được trình | Độ dài access token có thể thay đổi theo format/claims |
-| **Header field value** | Chẳng hạn toàn bộ `Bearer <token>` | Có thêm tiền tố scheme, dấu cách |
-| **Header field** | Tên `Authorization` và giá trị, cộng phần biểu diễn giao thức | Một tầng có thể áp dụng giới hạn **mỗi field** |
-| **Header field section/list** | Tất cả header fields (và pseudo-headers khi áp dụng) | Nhiều tầng giới hạn **tổng kích thước** |
-| **HTTP request line / request target** | Method, path và query trong HTTP/1.1 | Có giới hạn riêng; token trong URL là thiết kế rủi ro |
-| **Request body** | Payload JSON/form/multipart | Không phải header; có giới hạn và chính sách riêng |
-| **Response headers** | `Set-Cookie`, `WWW-Authenticate`, metadata... | Phản hồi cũng có thể gặp ngưỡng tại các hop |
+| **Token bytes** | Actual `<access_token>` string presented | Access token length varies by format and claims |
+| **Header field value** | E.g., full `Bearer <token>` | Adds scheme prefix and whitespace |
+| **Header field** | Field name `Authorization` plus value and protocol framing | A layer may enforce a **per-field** limit |
+| **Header field section/list** | All header fields (and pseudo-headers where applicable) | Many layers limit the **aggregate size** |
+| **HTTP request line / request target** | Method, path, and query in HTTP/1.1 | Has its own limit; tokens in URLs are risky design |
+| **Request body** | JSON/form/multipart payload | Not a header; governed by separate limits and policies |
+| **Response headers** | `Set-Cookie`, `WWW-Authenticate`, metadata, etc. | Responses can also hit hop limits |
 
-**Không phải mọi giới hạn đều được tính bằng cùng công thức.** Một HTTP/1.1 server có thể áp dụng giới hạn trên từng dòng header hoặc tổng request headers; HTTP/2 và HTTP/3 mô tả field section với cơ chế nén và cách giới hạn riêng.
+**Not all limits are calculated with the same formula.** An HTTP/1.1 server may enforce limits per header line or across total request headers; HTTP/2 and HTTP/3 define field sections with compression and separate accounting rules.
 
-### 3.1. Ví dụ về chi phí của Bearer token
+### 3.1. Example overhead of a Bearer token
 
-Với access token có **4.500 ký tự ASCII**, giá trị header:
+For an access token of **4,500 ASCII characters**, the header value:
 
 ```text
 Bearer <4500 ASCII characters>
 ```
 
-có độ dài khoảng **4.507 byte** ở phần value: 7 byte cho `Bearer ` cộng 4.500 byte token. Khi tính một HTTP/1.1 header line còn có tên field `Authorization`, dấu `: ` và kết thúc dòng; trong HTTP/2/3, cách tính theo field section có quy tắc khác.
+has a value length of roughly **4,507 bytes**: 7 bytes for `Bearer ` plus 4,500 token bytes. An HTTP/1.1 header line also adds the `Authorization` field name, `: `, and line termination; HTTP/2 and HTTP/3 account for field sections using different rules.
 
-**Token length khác total headers length.** Cookie, User-Agent, tracing metadata và các header do proxy thêm có thể khiến tổng request vượt ngưỡng ngay cả khi mỗi `Authorization` riêng lẻ nhỏ hơn giới hạn.
+**Token length differs from total headers length.** Cookies, `User-Agent`, tracing metadata, and proxy-injected headers can push the aggregate request past the limit even when `Authorization` alone fits comfortably.
 
-### 3.2. Byte và ký tự không phải lúc nào cũng bằng nhau
+### 3.2. Bytes and characters are not always equal
 
-JWT compact và phần lớn opaque bearer tokens được truyền bằng tập ký tự ASCII phù hợp cú pháp; khi đó số ký tự thường trùng số byte của **giá trị token** trong biểu diễn HTTP tương ứng.
+Compact JWTs and most opaque bearer tokens use syntax-safe ASCII characters; in those cases, character count typically matches byte count for the **token value** in the HTTP representation.
 
-Nhưng các header khác có thể có quy tắc biểu diễn riêng; không được dùng `String.length()` của mọi chuỗi Unicode như phép đo byte chính xác ở tất cả các protocol. **Ngưỡng cấu hình của sản phẩm cần được hiểu theo tài liệu của chính sản phẩm**, kể cả cách nó tính tổng field section hay overhead.
+Other headers, however, may follow different encoding rules; never treat `String.length()` of arbitrary Unicode strings as an exact byte measurement across all protocols. **Product-configured thresholds must be interpreted according to that product's own documentation**, including how it counts field-section totals and overhead.
 
-## 4. Giới hạn HTTP không phải một con số toàn cầu
+## 4. HTTP limits are not a single global constant
 
-Không có quy tắc kiểu **“mọi Authorization header luôn tối đa 8 KB”** áp dụng phổ quát cho mọi ứng dụng HTTP.
+There is no universal rule like **"every Authorization header is always allowed up to 8 KB"** across all HTTP deployments.
 
-Các chuẩn HTTP đặt ra cú pháp và cơ chế vận hành; **server, proxy, framework, CDN, WAF và HTTP client có thể áp dụng giới hạn khác nhau**. Con số 8 KiB, 16 KiB hoặc 32 KiB thường gặp trong các cấu hình hoặc ví dụ triển khai, nhưng phải coi là **giá trị triển khai**, không phải một quyền truyền tải được chuẩn bảo đảm.
+HTTP standards define syntax and operational mechanics; **servers, proxies, frameworks, CDNs, WAFs, and HTTP clients enforce different limits**. Values like 8 KiB, 16 KiB, or 32 KiB appear frequently in configurations and examples, yet must be treated as **implementation values**, never a standard-guaranteed transport allowance.
 
 ### 4.1. HTTP/1.1
 
-HTTP/1.1 sử dụng request line và các header lines trước body. Một server có thể giới hạn:
+HTTP/1.1 transmits a request line and header lines prior to the body. A server may limit:
 
-- Độ dài từng header line.
-- Tổng byte trong header section.
-- Số lượng fields.
-- Độ dài request target.
-- Thời gian nhận headers, đặc biệt để giảm slow-header/DoS.
+- Length of each individual header line.
+- Total bytes in the header section.
+- Total number of header fields.
+- Request-target length.
+- Time allowed to receive headers, particularly to mitigate slow-header DoS.
 
-Giả sử request gồm:
+Suppose a request contains:
 
 ```text
 Authorization: 4.5 KiB
 Cookie:        2.3 KiB
 Other headers: 1.8 KiB
 ---------------------
-Tổng gần:      8.6 KiB (+ framing/overhead)
+Total approx.: 8.6 KiB (+ framing/overhead)
 ```
 
-Một hop có ngân sách tổng **8 KiB** có thể từ chối dù `Authorization` riêng lẻ chỉ khoảng 4.5 KiB. Đây là ví dụ phép tính, **không phải ngưỡng mặc định của Nginx, Tomcat hay một sản phẩm cụ thể**.
+A hop with an **8 KiB** aggregate budget may reject it even though `Authorization` alone is around 4.5 KiB. This is an arithmetic illustration, **not the default threshold of Nginx, Tomcat, or any specific product**.
 
 ### 4.2. HTTP/2
 
-HTTP/2 biểu diễn headers bằng **field section** và sử dụng HPACK để nén trên đường truyền. Header names thường ở dạng chữ thường, ví dụ `authorization`, và có các pseudo-headers như `:method`, `:scheme`, `:authority`, `:path`.
+HTTP/2 represents headers as a **field section** and uses HPACK for wire compression. Header names are typically lowercase, such as `authorization`, alongside pseudo-headers like `:method`, `:scheme`, `:authority`, and `:path`.
 
-**Không lấy số byte HPACK sau nén làm kích thước logic của header để quyết định có vượt giới hạn hay không.** Trong HTTP/2, cơ chế cấu hình/trao đổi giới hạn header list (chẳng hạn `SETTINGS_MAX_HEADER_LIST_SIZE`) liên quan tới **kích thước field list đã giải mã**, gồm chi phí tên/giá trị và overhead được chuẩn quy định.
+**Never use compressed HPACK wire bytes as the logical header size for limit checks.** In HTTP/2, header-list limit negotiation/configuration (such as `SETTINGS_MAX_HEADER_LIST_SIZE`) applies to the **uncompressed size of the field list**, including name/value lengths and protocol-defined per-entry overhead.
 
-Nói cách khác, nếu một chuỗi token lặp lại và HPACK nén nó tốt trên wire, điều đó **không đồng nghĩa** application hoặc HTTP/2 endpoint phải chấp nhận một decoded header quá lớn.
+In other words, if a repetitive token compresses well on the wire under HPACK, that **does not mean** the application or HTTP/2 endpoint must accept an oversized decoded header.
 
 ### 4.3. HTTP/3
 
-HTTP/3 sử dụng QPACK và có setting `SETTINGS_MAX_FIELD_SECTION_SIZE` để thông báo giới hạn kích thước field section theo cơ chế HTTP/3.
+HTTP/3 uses QPACK and exposes `SETTINGS_MAX_FIELD_SECTION_SIZE` to advertise field-section size limits under HTTP/3 rules.
 
-Tương tự HTTP/2, không đánh đồng:
+As with HTTP/2, never conflate:
 
-- Số byte nén trên đường truyền.
-- Kích thước field section sau giải mã.
-- Bộ nhớ/parser limits của server/gateway/backend.
+- Compressed bytes on the wire.
+- Decoded field-section size.
+- Memory/parser limits of servers, gateways, and backends.
 
-Một deployment có thể nhận request tại CDN bằng HTTP/3, chuyển tiếp qua HTTP/2 và cuối cùng giao tiếp backend bằng HTTP/1.1. **Mọi đoạn kết nối có thể có giới hạn khác nhau**.
+A deployment might receive requests at a CDN over HTTP/3, forward them over HTTP/2, and finally reach the backend over HTTP/1.1. **Each leg can enforce different limits.**
 
-### 4.4. Nén header không phải giải pháp “lách” giới hạn
+### 4.4. Header compression is not a workaround for limits
 
 ```mermaid
 flowchart TD
-    A["Chuỗi Authorization và Cookie lớn"] --> B["HTTP/2 HPACK hoặc HTTP/3 QPACK"]
-    B --> C["Header bytes trên wire có thể được nén"]
-    C --> D["Proxy/server giải mã thành field section"]
-    D --> E{"Decoded fields nằm trong giới hạn?"}
-    E -- "Không" --> F["Từ chối / lỗi giao thức theo implementation"]
-    E -- "Có" --> G["Tiếp tục xác minh access token"]
+    A["Large Authorization and Cookie strings"] --> B["HTTP/2 HPACK or HTTP/3 QPACK"]
+    B --> C["Wire header bytes may compress"]
+    C --> D["Proxy/server decodes back into field section"]
+    D --> E{"Decoded fields within limit?"}
+    E -- "No" --> F["Reject / protocol error per implementation"]
+    E -- "Yes" --> G["Proceed to verify access token"]
 ```
 
-Không tăng vô hạn kích thước header chỉ vì “HTTP/2 đã nén”. Field-size controls còn phục vụ **bảo vệ tài nguyên, parser và khả năng tương tác**.
+Never let header sizes grow unbounded assuming "HTTP/2 compresses it." Field-size limits also serve **resource protection, parser safety, and interoperability**.
 
-## 5. JWT vì sao dễ lớn hơn dự tính?
+## 5. Why do JWTs grow larger than expected?
 
-### 5.1. JWT compact và Base64url
+### 5.1. Compact JWTs and Base64url
 
-JWT thường gặp ở dạng **JWS Compact Serialization**:
+JWTs commonly appear in **JWS Compact Serialization**:
 
 ```text
 BASE64URL(UTF8(protected_header_json)).
@@ -152,58 +152,58 @@ BASE64URL(UTF8(claims_json)).
 BASE64URL(signature_bytes)
 ```
 
-Ba phần được nối bằng hai dấu chấm. Với Base64url không padding, kích thước chuỗi biểu diễn một lượng byte thường tăng gần **4/3 lần** so với raw bytes, chưa kể header/segment separators.
+Three segments are joined by two dots. With unpadded Base64url, encoding raw bytes expands length by roughly **4/3×**, before adding header/segment separators.
 
-Ví dụ đơn giản:
+Simple example:
 
-- JSON payload khoảng **3.000 byte** sau serialize UTF-8.
-- Phần Base64url của payload dài khoảng **4.000 ký tự**.
-- Protected header và signature tạo thêm các segment.
-- Giá trị HTTP `Authorization` còn có `Bearer `.
+- JSON payload is roughly **3,000 bytes** after UTF-8 serialization.
+- The Base64url payload segment is roughly **4,000 characters**.
+- Protected header and signature add further segments.
+- The HTTP `Authorization` value also adds `Bearer `.
 
-Vì vậy **3 KB JSON không đồng nghĩa 3 KB Authorization header**.
+Therefore, **3 KB of JSON does not equal a 3 KB Authorization header**.
 
-### 5.2. Chữ ký ảnh hưởng kích thước
+### 5.2. Signatures add size
 
-Chữ ký còn tùy thuật toán và kích thước khóa. Ví dụ đối với JWS chuẩn:
+Signature length varies with algorithm and key size. Example for standard JWS:
 
-| Loại chữ ký minh họa | Số byte signature điển hình | Base64url không padding |
+| Illustrative Signature Type | Typical Signature Bytes | Unpadded Base64url Length |
 | --- | ---: | ---: |
-| ECDSA P-256 / ES256 (JWS signature dạng `R || S`) | 64 byte | 86 ký tự |
-| RSA 2048-bit / RS256 | 256 byte | 342 ký tự |
+| ECDSA P-256 / ES256 (JWS `R \|\| S` format) | 64 bytes | 86 chars |
+| RSA 2048-bit / RS256 | 256 bytes | 342 chars |
 
-Đây là phép minh họa **kích thước**, không phải đề xuất chọn thuật toán chỉ vì ngắn hơn. Thuật toán phải theo **chính sách mật mã, khóa và profile tin cậy**, có validation đúng. Không được đổi sang `alg: none` hoặc thuật toán yếu để giảm header.
+This is purely a **size illustration**, not advice to pick algorithms solely for brevity. Algorithms must comply with **cryptographic policy, key management, and trusted profiles** with proper validation. Never switch to `alg: none` or weak algorithms to shrink headers.
 
-### 5.3. JWE và định dạng opaque
+### 5.3. JWE and opaque formats
 
-JWT mã hóa dạng **JWE Compact** thường có **năm segment**; kích thước còn phụ thuộc header, ciphertext, initialization vector, tag và encrypted key (tùy thuật toán).
+Encrypted JWTs in **JWE Compact** format typically have **five segments**; total size depends on header, ciphertext, initialization vector, authentication tag, and encrypted key (by algorithm).
 
-Một **opaque access token** có thể là chuỗi bí mật ngẫu nhiên ngắn hơn JWT tự chứa, nhưng **không bắt buộc**: độ dài do AS và profile định nghĩa. Opaque token thường cần introspection/tra cứu metadata tại nguồn có thẩm quyền, làm thay đổi đánh đổi về độ trễ/độ mới/khả năng thu hồi.
+An **opaque access token** can be a shorter random secret string than a self-contained JWT, though **not necessarily**: length is defined by the AS and profile. Opaque tokens normally require introspection or authoritative lookup, shifting trade-offs toward latency, freshness, and revocation control.
 
-**Không coi opaque token mặc định an toàn hơn chỉ vì ngắn**. Nó vẫn cần entropy cao, TTL, audience binding, bảo vệ vận chuyển và xác minh trạng thái.
+**Never assume an opaque token is inherently safer merely because it is shorter.** It still requires high entropy, TTLs, audience binding, transport security, and state verification.
 
-### 5.4. Claims phình to thường là gốc vấn đề
+### 5.4. Claim bloat is usually the root cause
 
-Các nguyên nhân:
+Common culprits:
 
-| Nội dung trong token | Vì sao dễ lớn? | Rủi ro ngoài kích thước |
+| Token Content | Why Does It Bloat? | Risks Beyond Size |
 | --- | --- | --- |
-| `groups` chứa hàng trăm nhóm | Mảng string lặp lại | Quyền cũ, lộ cấu trúc tổ chức |
-| `roles` của mọi tenant | Sao chép nhiều tập vai trò | Token có thể được dùng sai ngữ cảnh tenant |
-| `permissions` từng đối tượng | Danh sách ACL rất lớn | Không còn mới khi quyền thay đổi |
-| `profile` đầy đủ | Tên, email, địa chỉ, metadata | Rò rỉ dữ liệu cá nhân qua JWT có thể đọc |
-| `aud` chứa mọi API | Nhiều định danh resource | Mở rộng nơi token bị đánh cắp có thể sử dụng |
-| `authorization_details` mở rộng | Quyền giao dịch có cấu trúc chi tiết | Claim thừa/nhầm profile nếu nhúng không kiểm soát |
-| `x5c` hoặc metadata khóa trong JOSE header | Dữ liệu chứng chỉ/khóa dài | Tăng kích thước header và bề mặt parser nếu không kiểm soát |
-| Tên claim và giá trị quá dài | JSON chứa chuỗi dài lặp | Độ trễ parse và log overflow |
+| `groups` with hundreds of entries | Repeated string array | Stale permissions, leaks org structure |
+| `roles` across every tenant | Duplicates multiple role sets | Token may be misused across tenant boundaries |
+| Per-object `permissions` | Huge ACL lists | Goes stale immediately when permissions change |
+| Full `profile` | Name, email, address, metadata | Leaks personal data in readable JWTs |
+| `aud` listing every API | Numerous resource identifiers | Expands blast radius if token is stolen |
+| Expanded `authorization_details` | Detailed structured transaction rights | Bloated or mismatched profile claims when stuffed carelessly |
+| `x5c` or key metadata in JOSE header | Long certificate/key chains | Increases header size and parser attack surface |
+| Verbose claim names and values | Repeated long JSON strings | Parsing latency and log overflows |
 
-Giải pháp ưu tiên là **data minimization và least privilege**: resource server cần claims nào để xác minh token và ra quyết định? Đừng nhúng toàn bộ hồ sơ/quyền “để khỏi gọi database” mà không đánh giá size, freshness và privacy.
+The primary fix is **data minimization and least privilege**: which claims does the resource server genuinely need to validate the token and make a decision? Never embed entire user profiles or permission directories "to avoid calling a database" without evaluating size, freshness, and privacy.
 
-## 6. Authorization, Cookie, body và URL không thể hoán đổi tùy tiện
+## 6. Authorization, Cookie, body, and URL are not interchangeable
 
 ### 6.1. `Authorization: Bearer`
 
-Cách trình access token phổ biến tại API theo OAuth 2.0 Bearer Token Usage (RFC 6750):
+The standard way to present an access token to an API under OAuth 2.0 Bearer Token Usage (RFC 6750):
 
 ```http
 GET /orders HTTP/1.1
@@ -211,25 +211,25 @@ Host: orders-api.example.com
 Authorization: Bearer <access_token>
 ```
 
-Dùng HTTPS/TLS, giữ nguyên giá trị token và kiểm tra tại resource server. Header này phải được coi là **sensitive** trong log/tracing. Nếu token lớn vượt ngưỡng, cần **giảm kích thước token hoặc điều chỉnh kiến trúc/config có kiểm soát**, không cắt chuỗi.
+Use HTTPS/TLS, preserve the exact token value, and validate it at the resource server. Treat this header as **sensitive** in logs and traces. If a token exceeds thresholds, **shrink the token or adjust architecture/config deliberately**—never truncate the string.
 
-### 6.2. Cookie và session
+### 6.2. Cookies and sessions
 
-Trong ứng dụng web có BFF, browser có thể gửi session cookie thay vì trực tiếp giữ OAuth access token:
+In web apps using a BFF, browsers can send a session cookie instead of holding OAuth access tokens directly:
 
 ```http
 Cookie: __Host-session=<opaque_session_id>; locale=vi
 ```
 
-BFF giữ access/refresh token tại backend và gọi API theo mô hình đã thiết kế. Session ID có thể ngắn hơn một JWT chứa nhiều claims, nhưng đây là **đánh đổi kiến trúc**, không phải việc “đặt JWT trong cookie” đơn giản.
+The BFF holds access/refresh tokens server-side and calls APIs per architecture. A session ID can be much shorter than a claim-heavy JWT, yet this is an **architectural trade-off**, not simply "shoving the JWT into a cookie."
 
-Cookie có giới hạn do **trình duyệt và server** áp dụng; nhiều cookie cùng được gửi có thể làm `Cookie` header rất lớn. Thuộc tính `HttpOnly`, `Secure`, `SameSite` giúp kiểm soát các rủi ro khác nhau nhưng **không tăng ngân sách header**.
+Cookies face limits from both **browsers and servers**; sending many cookies together can swell the `Cookie` header. `HttpOnly`, `Secure`, and `SameSite` mitigate distinct threats, yet **do not increase header budgets**.
 
-Một phản hồi có nhiều `Set-Cookie` fields hoặc cookie value lớn còn có thể gặp giới hạn **response** hoặc giới hạn lưu trữ của trình duyệt.
+Responses emitting multiple `Set-Cookie` headers or large cookie values can also hit **response** or browser storage limits.
 
-### 6.3. Request body
+### 6.3. Request bodies
 
-Refresh token theo OAuth thường gửi trong **form body** của request tới token endpoint, ví dụ:
+Under OAuth, refresh tokens are typically sent in the **form body** of requests to the token endpoint, e.g.:
 
 ```http
 POST /token HTTP/1.1
@@ -239,39 +239,39 @@ Content-Type: application/x-www-form-urlencoded
 grant_type=refresh_token&refresh_token=<encoded_refresh_token>
 ```
 
-Lưu ý:
+Note:
 
-- Đây là **giao thức token endpoint**, không phải cách thay access token của Orders API.
-- Form body có quy tắc percent/form-encoding riêng; không tự dùng parser URL cho `Authorization` header.
-- Đưa credential vào body **không xóa rủi ro lộ**; body cũng cần TLS, log masking, giới hạn và policy.
+- This is the **token endpoint protocol**, not a substitute for sending access tokens to the Orders API.
+- Form bodies follow dedicated percent/form-encoding rules; never apply URL parsers blindly to `Authorization` headers.
+- Moving credentials into the body **does not eliminate leakage risk**; bodies also require TLS, log masking, size limits, and policies.
 
-RFC 6750 có mô tả form-encoded body như một phương thức trình bearer token với các ràng buộc cụ thể, nhưng **không nên tự thay đổi contract của API chỉ để né header limit**. Ưu tiên phương thức Authorization header khi có thể.
+RFC 6750 describes a form-encoded body method for presenting bearer tokens under strict conditions, yet **you should not alter an API's contract merely to dodge header limits**. Prefer the `Authorization` header whenever possible.
 
-### 6.4. URL/query string: không phải cách chữa lỗi
+### 6.4. URL/query string: not a fix
 
-**Không** chuyển access token từ header sang query:
+**Never** move access tokens from headers to queries:
 
 ```text
-KHÔNG NÊN:
+DO NOT DO THIS:
 https://orders-api.example.com/orders?access_token=<secret>
 ```
 
-Token trong URL có nguy cơ xuất hiện ở:
+Tokens in URLs risk exposure in:
 
-- Browser history và clipboard.
+- Browser history and clipboards.
 - Reverse proxy/CDN/access logs.
-- Telemetry, analytics, screenshot, issue tracker.
-- Hệ thống giám sát, cache và một số ngữ cảnh lộ referer.
+- Telemetry, analytics, screenshots, and issue trackers.
+- Monitoring systems, caches, and certain `Referer` contexts.
 
-URL cũng có **giới hạn độ dài riêng**, có thể gây `414 URI Too Long`. Percent-encoding hay Base64url không làm URL trở thành bí mật.
+URLs also have **their own length limits**, risking `414 URI Too Long`. Percent-encoding or Base64url never turns a URL into a secret.
 
-### 6.5. Cookie, Authorization và token trùng lặp
+### 6.5. Cookies, Authorization, and duplicate tokens
 
-Không cho phép các cơ chế xác thực mơ hồ bị trộn tùy ý: một request có `Authorization` của user A nhưng cookie của user B cần được xử lý theo **chính sách xác thực rõ ràng**. Tránh tự “ghép” các token/chunks từ nhiều headers hoặc cookie fragments ngoài profile được định nghĩa và bảo vệ.
+Never allow ambiguous authentication inputs to be mixed arbitrarily: a request carrying User A's `Authorization` alongside User B's cookie requires an **explicit authentication policy**. Avoid custom schemes that "stitch together" tokens or chunks from multiple headers or cookie fragments outside well-defined, secured profiles.
 
-## 7. Giới hạn thực tế là **hop yếu nhất** trên đường đi
+## 7. The effective limit is the **weakest hop** on the path
 
-Một request production thường đi qua nhiều thành phần:
+A production request typically traverses multiple components:
 
 ```mermaid
 flowchart LR
@@ -282,34 +282,34 @@ flowchart LR
     A --> V["Token validator / Introspection"]
 ```
 
-Mỗi hop có thể:
+Each hop may:
 
-- Giới hạn tổng header bytes.
-- Giới hạn một field hoặc số lượng fields.
-- Thêm `Forwarded`, tracing, correlation ID hoặc metadata nội bộ.
-- Chuyển HTTP/3 ↔ HTTP/2 ↔ HTTP/1.1.
-- Loại bỏ/hợp nhất/chuẩn hóa một số trường theo policy.
-- Trả lỗi trước khi request tới ứng dụng.
+- Cap total header bytes.
+- Cap a single field or field count.
+- Inject `Forwarded`, tracing, correlation IDs, or internal metadata.
+- Translate HTTP/3 ↔ HTTP/2 ↔ HTTP/1.1.
+- Strip, merge, or normalize fields per policy.
+- Reject requests before they reach the application.
 
-**Ngân sách truyền tải hiệu quả không lớn hơn giới hạn chặt nhất của các hop** sau khi trừ phần header và overhead thực tế.
+**The effective transport budget cannot exceed the tightest hop limit** minus actual accompanying headers and overhead.
 
-### 7.1. Ví dụ minh họa nhiều tầng
+### 7.1. Multi-layer illustrative example
 
-Giả sử triển khai có các mức **giả định**:
+Suppose a deployment has these **hypothetical** thresholds:
 
-| Thành phần | Giới hạn tổng request headers (minh họa) |
+| Component | Total Request Header Limit (Illustrative) |
 | --- | ---: |
 | CDN/WAF | 16 KiB |
 | API gateway | 8 KiB |
 | Backend HTTP server | 12 KiB |
 
-Trong đường này, gateway có mức **8 KiB** và có thể là điểm từ chối đầu tiên. Tuy nhiên, cần biết giới hạn có tính các bytes/fields giống nhau không, và **gateway hoặc proxy có thêm headers trước khi gửi backend** không. Những con số trên **không phải mặc định của sản phẩm nào**.
+Along this path, the gateway has an **8 KiB** ceiling and may reject first. Still, verify whether each layer counts bytes/fields identically, and whether **the gateway or proxy injects extra headers before forwarding to the backend**. These numbers **are not defaults of any specific product**.
 
-Nếu chỉ tăng backend từ 12 KiB lên 32 KiB, request vẫn có thể bị gateway từ chối ở 8 KiB.
+Raising only the backend from 12 KiB to 32 KiB leaves requests failing at the gateway's 8 KiB limit.
 
-### 7.2. Gateway thêm metadata cũng tốn ngân sách
+### 7.2. Gateway-added metadata consumes budget too
 
-Ví dụ gateway thêm các header:
+For instance, a gateway injects:
 
 ```http
 X-Request-Id: <correlation_id>
@@ -318,21 +318,21 @@ Forwarded: for=<client_identifier>;proto=https
 X-Internal-Policy-Context: <signed_metadata>
 ```
 
-Phần bổ sung giúp quan sát/chuyển thông tin nhưng vẫn chiếm không gian. Nếu header tự khai từ Internet có tên giống header nội bộ, gateway phải **loại bỏ hoặc xác thực nguồn** trước khi tạo context đáng tin; vấn đề này vừa liên quan tới header size, vừa liên quan đến **giả mạo danh tính/ủy quyền**.
+These additions aid observability and routing while still consuming header space. If an external internet caller sends headers matching internal names, the gateway must **strip or authenticate origin** before minting trusted context; this touches both header size and **identity/authorization spoofing**.
 
-Tránh đẩy bản sao toàn bộ JWT claims thành hàng chục header `X-User-*` hoặc một header JSON rất lớn. Ngoài tăng kích thước, điều này tạo **nguy cơ tin header do caller giả mạo** và làm tăng diện lộ dữ liệu.
+Avoid exploding JWT claims into dozens of `X-User-*` headers or a huge JSON header. Besides inflating size, that introduces **spoofed-header trust risks** and widens data exposure.
 
-### 7.3. Vì sao local chạy được còn production lỗi?
+### 7.3. Why does it pass locally yet fail in production?
 
-Local có thể chạy trực tiếp backend và bỏ qua CDN/WAF/gateway. Một test chỉ kiểm tra Servlet/Spring handler **không đánh giá** được giới hạn của các tầng phía trước.
+Local testing often hits the backend directly, bypassing CDNs, WAFs, and gateways. A test targeting only a Servlet or Spring handler **cannot measure** upstream layer limits.
 
-Một request bị proxy từ chối có thể **không xuất hiện trong access log của backend**, nên debug chỉ ở controller hoặc JWT validator sẽ không tìm thấy nguyên nhân.
+A request rejected by a proxy may **never appear in backend access logs**, so debugging solely inside controllers or JWT validators will miss the root cause.
 
-## 8. Thiết lập ngân sách header trước khi tối ưu
+## 8. Establish a header budget before optimizing
 
-### 8.1. Công thức gần đúng
+### 8.1. Approximate formula
 
-Với request ASCII/Bearer qua HTTP/1.1:
+For ASCII/Bearer requests over HTTP/1.1:
 
 ```text
 Total request-header bytes
@@ -347,9 +347,9 @@ Authorization value bytes
   ≈ 7 + token bytes
 ```
 
-Ở HTTP/2/3, cần dùng **cách đo field section tương ứng**, không áp nguyên công thức HTTP/1.1 vào wire-compressed bytes.
+In HTTP/2 and HTTP/3, apply the **corresponding field-section accounting rules**, never applying HTTP/1.1 line math to wire-compressed bytes.
 
-Một cách lập kế hoạch:
+Planning approach:
 
 ```text
 Allowable token size
@@ -360,39 +360,39 @@ Allowable token size
      - safety_margin
 ```
 
-Đây là **ngân sách vận hành**, không phải chuẩn RFC tính toán chung. Ngưỡng thực phải được đo và kiểm thử trong deployment.
+This is an **operational budget**, not a universal RFC formula. Measure and test actual thresholds in your concrete deployment.
 
-### 8.2. Ví dụ với ngưỡng 8 KiB
+### 8.2. Example with an 8 KiB threshold
 
-Giả sử một gateway **giới hạn tổng decoded request header khoảng 8 KiB (8.192 byte)**. Nhóm dự kiến:
+Suppose a gateway **caps total decoded request headers around 8 KiB (8,192 bytes)**. The team budgets:
 
-| Thành phần | Ngân sách ví dụ |
+| Component | Example Budget |
 | --- | ---: |
-| Cookie và session headers | 2.200 byte |
-| Header thông thường (Accept, User-Agent, Origin...) | 900 byte |
-| Tracing và metadata gateway | 600 byte |
-| Reserve cho biến thiên/overhead | 1.000 byte |
-| **Còn lại cho Authorization** | **3.492 byte** |
+| Cookies and session headers | 2,200 bytes |
+| Standard headers (Accept, User-Agent, Origin, etc.) | 900 bytes |
+| Tracing and gateway metadata | 600 bytes |
+| Reserve for variance/overhead | 1,000 bytes |
+| **Remaining for Authorization** | **3,492 bytes** |
 
-Tính đơn giản: `8.192 - 2.200 - 900 - 600 - 1.000 = 3.492` byte.
+Simple arithmetic: `8,192 - 2,200 - 900 - 600 - 1,000 = 3,492` bytes.
 
-Nếu field Authorization gồm tên, ký tự phân cách và `Bearer `, phần token **phải nhỏ hơn 3.492 byte** một khoảng phù hợp, không thể dùng trọn 3.492 byte cho token.
+Because the `Authorization` field includes its name, delimiters, and `Bearer `, the token itself **must stay comfortably below 3,492 bytes**—you cannot fill all 3,492 bytes with the token alone.
 
-Tuy nhiên, nếu trình duyệt gửi thêm cookies hoặc gateway tăng metadata, ngân sách thay đổi. Một số implementation còn tính overhead riêng cho mỗi field. **Hãy đo worst-case thực tế**, đừng lấy ví dụ trên làm một chuẩn cấu hình production.
+Moreover, if browsers send extra cookies or gateways add metadata, the budget shrinks. Some implementations also add fixed per-field overhead. **Measure actual worst cases** rather than treating this example as a production standard.
 
-### 8.3. Đơn vị KB, KiB và byte
+### 8.3. KB, KiB, and byte units
 
-- `1 KB` thường chỉ 1.000 byte trong cách ghi thập phân.
-- `1 KiB` = 1.024 byte.
-- `8 KiB` = 8.192 byte.
+- `1 KB` typically denotes 1,000 bytes in decimal notation.
+- `1 KiB` = 1,024 bytes.
+- `8 KiB` = 8,192 bytes.
 
-Tài liệu cấu hình của từng sản phẩm có thể dùng `k`/`K` theo quy ước riêng. Khi vận hành, nên ghi **byte chính xác** và cách đo để tránh lệch ngưỡng.
+Product documentation uses `k`/`K` according to each vendor's convention. In operations, specify **exact bytes** and measurement rules to avoid off-by-unit surprises.
 
-## 9. Giảm JWT size theo đúng ưu tiên bảo mật
+## 9. Shrinking JWT size with security priorities intact
 
-### 9.1. Chỉ đưa claims cần thiết cho resource server
+### 9.1. Include only claims the resource server needs
 
-Một payload có thể quá rộng:
+An overly broad payload:
 
 ```json
 {
@@ -407,7 +407,7 @@ Một payload có thể quá rộng:
 }
 ```
 
-Ví dụ không phải token thật; các chuỗi mô tả được rút gọn. Về nguyên tắc, Orders API có thể chỉ cần:
+Not a real token; descriptive strings are abbreviated. In principle, the Orders API may only need:
 
 ```json
 {
@@ -420,35 +420,35 @@ Ví dụ không phải token thật; các chuỗi mô tả được rút gọn. 
 }
 ```
 
-**Nhắc lại:** Ví dụ trên chỉ để minh họa giảm claims; JWT access token theo RFC 9068 còn có các yêu cầu profile cần tuân thủ. Không xóa `iss`, `aud`, `exp` hay thông tin bắt buộc chỉ để tiết kiệm byte.
+**Reminder:** This only illustrates claim reduction; JWT access tokens under RFC 9068 carry additional profile requirements that must be honored. Never strip `iss`, `aud`, `exp`, or mandatory fields just to save bytes.
 
-### 9.2. Không nhúng toàn bộ danh sách nhóm/quyền
+### 9.2. Do not embed complete group/permission lists
 
-Thay vì đưa hàng trăm group/role:
+Instead of embedding hundreds of groups/roles:
 
-1. Xác định **scope tối thiểu** cho access token và audience cụ thể.
-2. Dùng định danh chủ thể ổn định như `(iss, sub)` để resource server ánh xạ với dữ liệu khi cần.
-3. Tra cứu quyền nghiệp vụ từ **nguồn có thẩm quyền** hoặc policy service với cache có TTL/invalidation phù hợp.
-4. Dùng claim nhóm/role **chỉ nếu thật sự cần**, có định nghĩa và không vượt ngân sách đã kiểm thử.
-5. Giảm dữ liệu nhạy cảm không phục vụ quyết định API.
+1. Define **minimal scopes** for the access token and specific audience.
+2. Use a stable subject identifier such as `(iss, sub)` so the resource server maps to data when needed.
+3. Look up business permissions from an **authoritative source** or policy service backed by caching with proper TTL/invalidation.
+4. Include group/role claims **only when genuinely needed**, well-defined, and within tested budgets.
+5. Strip sensitive attributes that do not serve API authorization decisions.
 
-Bỏ một claim role khỏi token chỉ là cải thiện nếu **API vẫn thực hiện authorization đúng**. Không giảm JWT bằng cách bỏ luôn kiểm tra quyền.
+Removing a role claim from a token is an improvement only if **the API still performs proper authorization**. Never shrink JWTs by omitting permission checks.
 
-### 9.3. Cân nhắc opaque access token
+### 9.3. Consider opaque access tokens
 
-Với kiến trúc có introspection phù hợp, opaque token có thể:
+In architectures with suitable introspection, opaque tokens can:
 
-- Giữ chuỗi access token ngắn.
-- Đưa claims/metadata ra khỏi HTTP request.
-- Cho phép AS quản lý trạng thái token tập trung.
+- Keep the access token string short.
+- Move claims and metadata out of HTTP requests.
+- Let the AS manage token state centrally.
 
-Nhưng RS sẽ phải dựa trên **introspection/tra cứu được xác thực**, kiểm tra audience, scope, active, thời hạn và chính sách hiện hành. Cache introspection có thể tạo độ trễ thu hồi và thêm độ phức tạp.
+However, the RS must rely on **authenticated introspection/lookup**, checking audience, scope, `active` status, lifetime, and current policy. Introspection caching can introduce revocation lag and added complexity.
 
-JWT tự chứa có lợi thế xác minh cục bộ; opaque có lợi thế ẩn cấu trúc claims khỏi client và có thể rút ngắn transport. Chọn theo **security model và vận hành**, không chỉ theo số ký tự.
+Self-contained JWTs excel at local verification; opaque tokens hide claim structure from clients and can shorten transport strings. Choose based on **security model and operations**, not character count alone.
 
-### 9.4. BFF và server-side session
+### 9.4. BFF and server-side sessions
 
-Trong browser app, BFF có thể giữ OAuth access/refresh tokens **trên server**. Browser chỉ gửi cookie phiên với giá trị opaque đủ entropy:
+In browser apps, a BFF can keep OAuth access and refresh tokens **on the server**. The browser sends only an opaque session cookie with sufficient entropy:
 
 ```mermaid
 sequenceDiagram
@@ -456,35 +456,35 @@ sequenceDiagram
     participant BFF
     participant API as Orders API
     Browser->>BFF: Cookie: session=<short_opaque_id>
-    BFF->>BFF: Tra session và token OAuth phía server
+    BFF->>BFF: Look up session and OAuth token server-side
     BFF->>API: Authorization: Bearer <access_token>
-    API->>API: Verify token, aud, exp, scope và quyền
-    API-->>BFF: Kết quả
-    BFF-->>Browser: Dữ liệu
+    API->>API: Verify token, aud, exp, scope, and permissions
+    API-->>BFF: Result
+    BFF-->>Browser: Data
 ```
 
-BFF có thể giảm kích thước credential **trên đường browser → BFF**, nhưng BFF → Orders API vẫn cần bảo đảm `Authorization` vừa giới hạn của **đường backend**. BFF không phải cách làm biến mất giới hạn HTTP.
+A BFF can shrink credentials **on the browser → BFF leg**, yet BFF → Orders API must still fit `Authorization` within **backend path** limits. A BFF does not magically erase HTTP limits.
 
-Cookie phiên phải có bảo vệ `Secure`, `HttpOnly`, `SameSite` phù hợp, chống CSRF và quản lý phiên/thu hồi. Không chuyển access token dài vào cookie để nghĩ rằng vấn đề đã biến mất.
+Session cookies require proper `Secure`, `HttpOnly`, `SameSite`, CSRF defense, and session/revocation controls. Never move a huge access token into a cookie assuming the problem vanished.
 
-### 9.5. Có nên nén JWT/claim cho nhỏ đi?
+### 9.5. Should JWTs or claims be compressed?
 
-Không tự xây “JWT nén” rồi yêu cầu RS giải nén sau khi nhận:
+Do not invent a "compressed JWT" expecting the RS to decompress upon receipt:
 
-- Interoperability với các thư viện/token profiles có thể hỏng.
-- Decompression có thể tạo thêm nguy cơ tài nguyên/parser DoS.
-- Nén dữ liệu có yếu tố bí mật trong một số bối cảnh còn có rủi ro rò rỉ theo side-channel.
-- Việc nén trên HTTP/2/3 **không xóa giới hạn decoded field section**.
+- Interoperability with standard libraries and token profiles breaks.
+- Decompression introduces resource/parser DoS vectors.
+- Compressing data alongside secrets carries side-channel leakage risks in certain contexts.
+- Wire compression in HTTP/2 and HTTP/3 **does not bypass decoded field-section limits**.
 
-Một số chuẩn token có cơ chế nén ở profile cụ thể, nhưng **không nên tự thêm thuật toán nén tùy tiện** như một “bản vá” cho token quá lớn. Ưu tiên **giảm claims, đổi profile/token format có kiểm chứng hoặc đánh giá lại kiến trúc**.
+Certain token standards define profile-specific compression, yet **you should never tack on ad-hoc compression** as a "patch" for bloated tokens. Prefer **claim minimization, vetted token profiles/formats, or architectural refactoring**.
 
-## 10. Phản ứng HTTP khi header quá lớn
+## 10. HTTP responses when headers are too large
 
 ### 10.1. `431 Request Header Fields Too Large`
 
-HTTP status **431** được định nghĩa cho trường hợp server từ chối xử lý request vì **header fields quá lớn**, có thể do **một field** hoặc tổng các fields.
+HTTP status **431** indicates the server refuses to process the request because **header fields are too large**, whether due to **a single field** or the aggregate of fields.
 
-Ví dụ response chung:
+Generic response example:
 
 ```http
 HTTP/1.1 431 Request Header Fields Too Large
@@ -493,29 +493,29 @@ Cache-Control: no-store
 
 {
   "error": "request_header_too_large",
-  "message": "Yêu cầu vượt giới hạn header."
+  "message": "Request exceeded header limits."
 }
 ```
 
-Response minh họa; server/proxy có thể tự sinh HTML/plaintext/empty response hoặc xử lý ở tầng giao thức. Đừng giả định mọi hop luôn trả JSON hoặc `431`. Với lỗi kích thước, request **có thể chưa bao giờ tới mã ứng dụng**.
+Illustrative response; servers or proxies may emit HTML, plaintext, empty responses, or protocol-level resets. Never assume every hop returns JSON or `431`. With size failures, the request **may never even reach application code**.
 
-### 10.2. Các lỗi dễ nhầm
+### 10.2. Easily confused status codes
 
-| Mã/tình huống | Ý nghĩa điển hình | Phân biệt |
+| Code / Situation | Typical Meaning | Distinction |
 | --- | --- | --- |
-| **431** | Request header fields quá lớn | Phù hợp nhất với giới hạn header |
-| **400** | Bad Request | Có thể do header sai cú pháp hoặc giới hạn bị sản phẩm ánh xạ thành 400 |
-| **413** | Content Too Large | Thường là request **content/body**, không phải giải pháp diễn đạt mọi header overflow |
-| **414** | URI Too Long | Request target/URL dài, ví dụ query quá mức |
-| **401** với `invalid_token` | API xác thực token không hợp lệ | Token sai chữ ký, audience, hạn... sau khi đã nhận và kiểm tra |
-| **403** với `insufficient_scope` | Token hợp lệ nhưng thiếu quyền được cấp | Không phải lỗi kích thước |
-| **5xx** từ proxy | Có thể là failure ở đường upstream/cấu hình | Không đủ bằng chứng để kết luận header overflow; cần trace/gateway logs |
+| **431** | Request header fields too large | Most accurate for header limits |
+| **400** | Bad Request | May reflect header syntax errors or product-specific mapping of size limits |
+| **413** | Content Too Large | Normally request **content/body**, not for general header overflows |
+| **414** | URI Too Long | Request target/URL too long, e.g., bloated query string |
+| **401** with `invalid_token` | API rejected invalid token | Bad signature, audience, expiry, etc., after receipt and validation |
+| **403** with `insufficient_scope` | Valid token lacking granted permission | Not a size error |
+| **5xx** from proxy | Upstream or configuration failure | Insufficient proof of header overflow; inspect traces/gateway logs |
 
-Một ứng dụng nhận `431` **không nên tự refresh token vô hạn**. Nếu token mới vẫn chứa claims lớn, lỗi sẽ lặp. Một response `431` cũng **không phải dấu hiệu** token đã bị thu hồi hay cần nâng scope.
+An application receiving `431` **must not enter an infinite token-refresh loop**. If new tokens still carry bloated claims, the error simply repeats. Nor is `431` a signal that the token was revoked or needs broader scopes.
 
-### 10.3. Bảo mật response và logs
+### 10.3. Securing error responses and logs
 
-Không phản hồi:
+Never respond with:
 
 ```json
 {
@@ -524,65 +524,65 @@ Không phản hồi:
 }
 ```
 
-Đưa token vào body lỗi hoặc log để “debug” sẽ làm lộ credential. Thay vào đó, ghi **kích thước**, tên nhóm field nếu cần, request ID và hop trả lỗi theo quyền truy cập nội bộ; không ghi raw Authorization/Cookie/refresh token.
+Echoing tokens into error bodies or logs for "debugging" leaks credentials. Instead, record **byte sizes**, field group names if needed, request ID, and rejecting hop under internal access controls; never log raw `Authorization`, `Cookie`, or refresh tokens.
 
-Nếu cần hỗ trợ client, thông báo chung “request headers vượt giới hạn” và chỉ ra cách cập nhật phiên/ứng dụng **mà không gửi token** cho bộ phận hỗ trợ.
+When guiding clients, return a generic "request headers exceeded limit" message and advise updating sessions/apps **without asking users to send tokens** to support.
 
-## 11. Đặt giới hạn như một lớp chống DoS
+## 11. Enforcing limits as a DoS defense layer
 
-Giới hạn header không chỉ là lỗi tương thích. Nó còn bảo vệ hệ thống khỏi:
+Header limits are not merely compatibility quirks. They protect systems against:
 
-- Request có **hàng nghìn header fields** gây tốn CPU/bộ nhớ parser.
-- Header field cực dài làm tăng chi phí phân bổ bộ nhớ.
-- JWT lớn hoặc malformed khiến decoder/crypto/JSON parser sử dụng tài nguyên đáng kể.
-- Nhiều kết nối gửi headers chậm gây chiếm connection slots.
-- Header nén nhỏ trên wire nhưng nở lớn khi giải mã.
-- Tracing/logging vô tình lưu payload lớn và credential nhạy cảm.
+- Requests carrying **thousands of header fields** exhausting parser CPU/memory.
+- Extremely long header fields driving excessive memory allocations.
+- Oversized or malformed JWTs forcing decoders, crypto routines, and JSON parsers into heavy work.
+- Many connections dripping headers slowly to tie up connection slots.
+- Headers small on the wire under compression that expand dramatically upon decoding.
+- Tracing/logging pipelines inadvertently persisting huge payloads and sensitive credentials.
 
-Các lớp bảo vệ phối hợp:
+Coordinated defense layers:
 
-1. **Limit ở edge/proxy:** tổng kích thước, từng field, số fields, timeouts.
-2. **Limit ở backend HTTP parser:** không tin rằng edge luôn là đường duy nhất.
-3. **Limit ở auth middleware:** nhận chỉ đúng scheme/profile, một credential hợp lệ, giới hạn độ dài token trước khi parse/verify.
-4. **JWT/JSON parser:** giới hạn cấu trúc, kích thước, thuật toán, số claims/độ sâu khi phù hợp.
-5. **Rate limits và resource quotas:** không để request malformed làm cạn CPU/crypto.
-6. **WAF/caching/logging policy:** bảo vệ bí mật, tránh cache phản hồi cá nhân sai ngữ cảnh.
+1. **Edge/proxy limits:** aggregate size, per-field size, field count, and timeouts.
+2. **Backend HTTP parser limits:** never assume the edge is the sole entry path.
+3. **Auth middleware limits:** accept only the expected scheme/profile and a single valid credential, enforcing token length caps before parsing/verification.
+4. **JWT/JSON parser limits:** bound structure, size, algorithms, claim counts, and nesting depth where supported.
+5. **Rate limits and resource quotas:** prevent malformed requests from exhausting CPU or crypto budgets.
+6. **WAF/caching/logging policies:** protect secrets and prevent caching private responses out of context.
 
-**Không cấu hình giới hạn vô hạn để “cho mọi token đi qua”.** Việc nâng limit cần threat model, khả năng tài nguyên và kiểm thử tải.
+**Never configure unlimited thresholds just to "let every token pass."** Any limit increase requires threat modeling, capacity planning, and load testing.
 
-### 11.1. Truncate header là cách xử lý sai
+### 11.1. Truncating headers is the wrong handling
 
-Nếu token bị cắt ngắn trước khi tới validator, chữ ký hoặc so khớp opaque có thể không hợp lệ. Nhưng điều nguy hiểm hơn là tạo sự khác biệt parsing:
+If a token is truncated before reaching the validator, signature verification or opaque matching fails. Worse, it creates parser differentials:
 
-- Proxy thấy một giá trị, backend thấy giá trị khác.
-- Một tầng chọn header `Authorization` đầu tiên, tầng khác chọn field cuối hoặc ghép lại.
-- Kết quả cache hoặc identity context bị nhầm.
+- Proxy sees one value; backend sees another.
+- One layer picks the first `Authorization` header; another picks the last or concatenates them.
+- Cache keys or identity contexts become corrupted.
 
-**Không tự động cắt `Authorization` hay `Cookie` để vừa bộ đệm.** Khi header vượt ngưỡng đã công bố, **từ chối rõ ràng** trước khi đi vào xử lý nghiệp vụ.
+**Never silently truncate `Authorization` or `Cookie` to fit a buffer.** When headers exceed published thresholds, **reject explicitly** before business processing.
 
 ### 11.2. Duplicate Authorization headers
 
-Ví dụ request sai/mơ hồ:
+Malicious/ambiguous request example:
 
 ```http
 Authorization: Bearer <token_A>
 Authorization: Bearer <token_B>
 ```
 
-Không viết logic “lấy token đầu tiên nếu token thứ hai quá lớn” hoặc “nối hai trường thành token duy nhất”. Các tầng HTTP có thể xử lý trường trùng khác nhau; với Authorization, nên dùng middleware chuẩn và **từ chối các request credential mơ hồ** theo chính sách, tránh nhầm lẫn giữa gateway và backend.
+Never write logic that "takes the first token if the second is too large" or "joins two fields into one token." HTTP layers handle duplicate fields differently; for `Authorization`, use standard middleware and **reject ambiguous credential requests** per policy to prevent gateway–backend confusion.
 
-Cookie cũng có thể gặp các trường hoặc giá trị trùng tên, làm phát sinh nhầm phiên nếu parser khác nhau. Security review cần bao gồm **ambiguous fields và parser differentials**, không chỉ độ dài.
+Cookies can also have duplicate names or values, causing session confusion across differing parsers. Security reviews must cover **ambiguous fields and parser differentials**, not merely length.
 
-## 12. Giới hạn ở ứng dụng Java: lớp cuối, không thay cho edge
+## 12. Application-level limits in Java: last line of defense, not a substitute for edge controls
 
-Ví dụ khái niệm với Java Servlet:
+Conceptual Java Servlet example:
 
 ```java
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.Enumeration;
 
 public final class HeaderBudgetExample {
-    // Giá trị này là CHÍNH SÁCH VÍ DỤ, không phải giới hạn HTTP chuẩn.
+    // EXAMPLE POLICY VALUE only, not a universal HTTP limit.
     private static final int MAX_AUTH_VALUE_ASCII_BYTES = 4096;
 
     private HeaderBudgetExample() {}
@@ -607,7 +607,7 @@ public final class HeaderBudgetExample {
             return false;
         }
 
-        // Minh họa đo chuỗi ASCII; từ chối ký tự không thuộc ASCII.
+        // Illustrative ASCII check; rejects non-ASCII characters.
         for (int i = 0; i < value.length(); i++) {
             char c = value.charAt(i);
             if (c < 0x20 || c > 0x7e) {
@@ -620,19 +620,19 @@ public final class HeaderBudgetExample {
 }
 ```
 
-**Giới hạn của đoạn mã:**
+**Limitations of this snippet:**
 
-- Chỉ đo và kiểm tra **một header value giả định ASCII**, chưa phải toàn bộ field section hay parser Bearer hoàn chỉnh.
-- Không tự thực hiện chữ ký JWT, issuer/audience/expiry/scope validation.
-- Không cho biết headers có bị **proxy/CDN từ chối trước khi vào Servlet** hay không.
-- Không thay thế HTTP server/parser giới hạn **tổng fields**.
-- `4096` chỉ là con số giả định; ứng dụng phải cấu hình theo ngân sách thực và chuẩn token của mình.
+- Measures and checks **only one header value assuming ASCII**, not the entire field section or a full Bearer parser.
+- Does not verify JWT signatures, issuer, audience, expiry, or scope.
+- Cannot reveal whether headers were **rejected by a proxy/CDN before reaching the Servlet**.
+- Does not replace HTTP server/parser **aggregate field** limits.
+- `4096` is purely illustrative; applications must configure limits aligned with their real budget and token standards.
 
-Ở production, nên dùng **authentication middleware/JWT validator có hỗ trợ giới hạn đầu vào**, kết hợp cấu hình edge/server. Không tự parse Bearer token bằng phép tách chuỗi không tuân chuẩn.
+In production, use **authentication middleware/JWT validators supporting bounded input sizes**, paired with edge/server configuration. Never parse Bearer tokens via non-compliant manual string splitting.
 
-### 12.1. Chặn token quá lớn trước decoder
+### 12.1. Reject oversized tokens before the decoder
 
-Luồng bảo vệ nên là:
+Defense sequence should be:
 
 ```text
 Receive request
@@ -645,50 +645,50 @@ Receive request
   -> business operation
 ```
 
-Nếu một token đã vượt mức cho phép, **không cần mất CPU để Base64url-decode, parse JSON hoặc verify chữ ký** trước khi từ chối. Tuy nhiên, **không bao giờ dùng kích thước hợp lệ làm bằng chứng token đáng tin**: token nhỏ vẫn có thể giả mạo hoặc sai quyền.
+If a token already exceeds the maximum allowed size, **never spend CPU Base64url-decoding, parsing JSON, or verifying signatures** before rejecting. However, **never treat a small/valid size as proof of trustworthiness**: a compact token can still be forged or unauthorized.
 
-### 12.2. Kiểm tra tất cả đường vào
+### 12.2. Audit every entry path
 
-Một số deployment có:
+Deployments often expose:
 
-- Public ingress tới service.
-- Kênh internal service-to-service.
-- Cron/batch jobs gọi trực tiếp backend.
+- Public ingress to services.
+- Internal service-to-service channels.
+- Cron/batch jobs calling backends directly.
 - Health/admin endpoints.
-- HTTP/2 gRPC gateway hoặc protocol adapter.
+- HTTP/2 gRPC gateways or protocol adapters.
 
-Nếu giới hạn chỉ nằm ở một ingress, đường vào khác có thể không được bảo vệ. Với service nội bộ, có thể dùng HTTP metadata nhưng vẫn cần chính sách kích thước và xác thực riêng. Không chuyển access token sang một metadata field tùy tiện chỉ để tránh kiểm tra tiêu chuẩn.
+If limits exist only at one ingress, alternate paths remain exposed. Internal service calls using HTTP metadata still need dedicated size and authentication policies. Never move access tokens into arbitrary metadata fields just to evade standard checks.
 
-## 13. Chẩn đoán lỗi header lớn mà không làm lộ token
+## 13. Diagnosing oversized-header errors without leaking tokens
 
-### 13.1. Quy trình điều tra
+### 13.1. Investigation workflow
 
-Giả sử client báo lỗi 431 khi tải đơn hàng:
+Suppose a client reports HTTP `431` while loading orders:
 
-1. **Tìm hop trả lỗi:** CDN/WAF, gateway, backend HTTP server hay application? Dùng request ID và logs của từng hop.
-2. **Xem protocol:** HTTP/1.1, HTTP/2 hay HTTP/3 tại từng đoạn. Có bước chuyển protocol không?
-3. **Đo tổng headers** theo cách giới hạn của hop đang từ chối; phân biệt per-field và aggregate.
-4. **So sánh độ dài Authorization** trước/sau thay đổi token issuer/profile; không lưu raw token.
-5. **Kiểm tra Cookie**: số cookie, kích thước session/preference/tracking cookies, domain/path có khiến browser gửi dư không?
-6. **Kiểm tra headers do gateway thêm**: tracing, forwarded, identity context, policy metadata.
-7. **Đối chiếu AS token issuance**: có thêm roles/groups/claims hoặc thay đổi thuật toán/profile làm token dài hơn không?
-8. **Thử lại qua đường production-like** bằng test tokens có độ dài được điều khiển.
-9. **Khắc phục nguyên nhân gốc** bằng tối giản claims/cookies hoặc cấu hình các hop có kiểm soát.
-10. **Theo dõi regression** bằng metrics về kích thước và tỷ lệ 431.
+1. **Locate the rejecting hop:** CDN/WAF, gateway, backend HTTP server, or application? Check request IDs and hop logs.
+2. **Identify the protocol:** HTTP/1.1, HTTP/2, or HTTP/3 on each leg. Is there protocol translation?
+3. **Measure total headers** using the rejecting hop's accounting rules; distinguish per-field vs. aggregate limits.
+4. **Compare `Authorization` length** before/after issuer or token-profile changes without saving raw tokens.
+5. **Inspect `Cookie`:** number of cookies, size of session/preference/tracking cookies, and whether domain/path scope makes browsers send excess cookies.
+6. **Inspect gateway-injected headers:** tracing, forwarded, identity context, and policy metadata.
+7. **Check AS token issuance:** were roles/groups/claims added, or did algorithm/profile changes lengthen tokens?
+8. **Reproduce across a production-like path** using test tokens of controlled byte lengths.
+9. **Fix the root cause** by minimizing claims/cookies or tuning hop configs deliberately.
+10. **Monitor regressions** via header-size and `431`-rate metrics.
 
-Nếu lỗi chỉ xảy ra với user thuộc nhiều groups, nguyên nhân có thể là **JWT chứa group membership quá lớn**. Nếu lỗi chỉ xảy ra sau khi trình duyệt lưu nhiều preferences/cookies, hãy kiểm tra **Cookie header** trước khi kết luận JWT quá lớn.
+If the failure hits only users belonging to many groups, the culprit is likely a **JWT bloated by group memberships**. If it triggers after browsers accumulate preferences/cookies, inspect the **`Cookie` header** before blaming JWT size.
 
-### 13.2. Không nhờ người dùng dán token thật để debug
+### 13.2. Never ask users to paste live tokens for debugging
 
-Không yêu cầu gửi:
+Never ask for:
 
-- Raw JWT/opaque access token.
-- Refresh token.
-- Toàn bộ header `Authorization`.
-- Session cookie hoặc browser network HAR chưa được ẩn bí mật.
-- Private key, client secret hoặc DPoP proof nguyên vẹn.
+- Raw JWT or opaque access tokens.
+- Refresh tokens.
+- Complete `Authorization` headers.
+- Session cookies or unredacted browser HAR captures.
+- Private keys, client secrets, or intact DPoP proofs.
 
-Thay vào đó, có thể thu thập:
+Instead, collect safe metadata:
 
 ```json
 {
@@ -702,42 +702,42 @@ Thay vào đó, có thể thu thập:
 }
 ```
 
-Đây là **metadata minh họa**. Chỉ ghi những trường thật sự cần thiết và kiểm soát truy cập, retention, không coi mọi giá trị telemetry đều công khai.
+This is **illustrative metadata**. Record only strictly necessary fields with controlled access and retention, never treating telemetry as public data.
 
-### 13.3. Khi một token tăng kích thước đột biến
+### 13.3. When a token suddenly spikes in size
 
-Cần kiểm tra thay đổi ở AS:
+Audit AS changes:
 
-- Thêm `groups`, `roles`, `permissions` hoặc danh sách tenant.
-- Thay signature algorithm làm segment dài hơn.
-- Thay JOSE header có `kid`/certificate chain hoặc custom metadata.
-- Thêm audiences hoặc trường authorization details.
-- Trả token khác loại/nhầm **ID token** vào `Authorization`.
-- Thay đổi claim serialization và ký tự Unicode ảnh hưởng byte length.
+- Added `groups`, `roles`, `permissions`, or tenant lists.
+- Changed signature algorithms producing longer segments.
+- Altered JOSE headers adding `kid`/certificate chains or custom metadata.
+- Added audiences or `authorization_details`.
+- Returned a different token type, e.g., sending an **ID token** in `Authorization` by mistake.
+- Changed claim serialization or Unicode characters affecting byte lengths.
 
-**Tuyệt đối không sửa payload JWT thủ công để rút ngắn rồi dùng lại token**: chữ ký sẽ không còn hợp lệ. Muốn token ngắn hơn phải sửa **chính sách phát hành tại AS** hoặc chọn token profile phù hợp.
+**Never manually edit a JWT payload to shorten and reuse it**: its signature will fail validation. To shrink tokens, update **AS issuance policy** or adopt a more suitable token profile.
 
-## 14. Làm gì khi cần tăng giới hạn header?
+## 14. What to do when header limits must be raised?
 
-Đôi khi tăng giới hạn là hợp lý, nhất là khi có header metadata cần thiết và đã tối ưu token. Nhưng phải làm có kiểm soát.
+Sometimes raising limits is justified, particularly when legitimate metadata is needed after token optimization. Do so in a controlled way.
 
-### 14.1. Checklist thay đổi cấu hình
+### 14.1. Configuration change checklist
 
-1. Xác định **hop nào đang từ chối** và cơ chế tính kích thước.
-2. Thống kê kích thước thực tế theo percentile/worst-case trong dữ liệu **không chứa bí mật**.
-3. Ước lượng tăng RAM/CPU/parser trên mỗi connection/request khi nâng ngưỡng.
-4. Đặt giới hạn **per-field, tổng fields, số fields và timeout** theo khả năng của sản phẩm.
-5. Đồng bộ CDN/WAF/proxy/gateway/backend; tránh chỗ cho 32 KiB, chỗ chỉ cho 8 KiB.
-6. Cập nhật WAF, rate limit và logging để ngăn header-bombing.
-7. Kiểm thử cả HTTP/1.1, HTTP/2, HTTP/3 và các đường chuyển protocol đang dùng.
-8. Theo dõi sau rollout; nếu 431/400 bất thường, biết cách rollback.
-9. Tài liệu hóa ngân sách tối đa dành cho `Authorization` và `Cookie`.
-10. Không nới ngưỡng chỉ vì một user có 2.000 roles mà chưa xét data minimization.
+1. Identify **which hop is rejecting** and how it accounts for size.
+2. Profile real-world sizes by percentiles/worst-case using **secret-free** telemetry.
+3. Estimate per-connection/per-request RAM, CPU, and parser impact of raising thresholds.
+4. Configure **per-field, aggregate, field-count, and timeout limits** within product capabilities.
+5. Align CDN, WAF, proxy, gateway, and backend; avoid mismatches like 32 KiB at one layer and 8 KiB at another.
+6. Update WAF rules, rate limits, and logging to guard against header-bombing.
+7. Test HTTP/1.1, HTTP/2, HTTP/3, and active protocol transitions.
+8. Monitor post-rollout and prepare rollback steps if `431`/`400` rates spike unexpectedly.
+9. Document maximum allocated budgets for `Authorization` and `Cookie`.
+10. Never raise limits solely because one user holds 2,000 roles without first applying data minimization.
 
-### 14.2. Cấu hình minh họa không gắn với sản phẩm
+### 14.2. Product-agnostic illustrative configuration
 
 ```yaml
-# Pseudo-config để mô tả ngân sách hệ thống, KHÔNG chạy trực tiếp.
+# Pseudo-config illustrating system budget; DO NOT run verbatim.
 http_request_policy:
   max_total_decoded_header_bytes: 16384
   max_authorization_value_bytes: 6144
@@ -750,15 +750,15 @@ http_request_policy:
     - proxy-authorization
 ```
 
-Tên thuộc tính và con số **chỉ minh họa tư duy thiết kế**. Để triển khai cần đọc tài liệu của CDN/WAF/reverse proxy/HTTP server thực tế, chọn các setting tương ứng và kiểm tra chúng tính byte ra sao.
+Property names and numbers **illustrate design thinking only**. To implement, consult the documentation of your actual CDN, WAF, reverse proxy, and HTTP server, select matching settings, and verify how each counts bytes.
 
-Không coi tính năng “max Authorization length” ở ứng dụng là đủ khi CDN/backend vẫn áp các ngưỡng khác. Nhiều sản phẩm còn có giới hạn response headers và HTTP/2/3 riêng.
+Never assume an application-level "max Authorization length" suffices when CDNs or backends enforce different ceilings. Many products also enforce separate limits on response headers and HTTP/2/3.
 
-## 15. Kiểm soát cookie và response headers
+## 15. Controlling cookies and response headers
 
-### 15.1. Cookie lớn có thể làm request vượt ngưỡng
+### 15.1. Large cookies can push requests over budget
 
-Browser thường gửi các cookies phù hợp domain/path/same-site policy. Một ứng dụng có:
+Browsers attach cookies matching domain/path/`SameSite` policies. An app setting:
 
 ```text
 session=...
@@ -768,28 +768,28 @@ analytics=...
 legacy_identity=...
 ```
 
-sẽ gửi tổng các cặp cookie trong `Cookie` header khi request thỏa điều kiện. Khi cookie tiếp tục lớn dần hoặc được nhân bản từ nhiều subdomains, **tổng Cookie** có thể lấn át Authorization.
+sends the sum of all matching pairs in `Cookie`. As cookies accumulate or duplicate across subdomains, **total `Cookie` size** can crowd out `Authorization`.
 
-Các cách cải thiện:
+Improvements:
 
-- Dùng **session ID opaque ngắn**, lưu state lớn phía server.
-- Không đưa toàn bộ profile, roles hoặc JSON dung lượng lớn vào session cookie.
-- Giới hạn cookie domain/path để tránh gửi không cần thiết.
-- Xóa cookie legacy đúng `Name/Domain/Path`, tránh hai phiên bản trùng tên gây ambiguity.
-- Quản lý số lượng cookies và bộ phận tạo cookies trong ứng dụng.
-- Không chuyển token từ Authorization sang Cookie chỉ để né ngưỡng: nó vẫn là header.
+- Use a **short opaque session ID**, storing bulky state server-side.
+- Never cram full profiles, roles, or large JSON blobs into session cookies.
+- Restrict cookie domain/path scope to prevent unnecessary transmission.
+- Expire legacy cookies with matching `Name/Domain/Path` to avoid duplicate names causing ambiguity.
+- Govern cookie count and which teams/scripts may create cookies.
+- Never move tokens from `Authorization` into `Cookie` just to dodge limits: it is still a header.
 
-### 15.2. Response headers và Set-Cookie
+### 15.2. Response headers and `Set-Cookie`
 
-Nếu response có nhiều `Set-Cookie`, proxy/browser có thể áp giới hạn phản hồi hoặc từng cookie. Một số cookie có thể bị bỏ qua/reject do limit của browser.
+If responses emit many `Set-Cookie` headers, proxies or browsers may hit response or per-cookie limits. Oversized or excessive cookies may be dropped or rejected by browsers.
 
-Vì thế, kiểm thử cả **đường phản hồi OAuth/BFF/session** chứ không chỉ request tới API. Một authorization server phát JWT/ID token qua JSON response sẽ chịu **body limits** của client/AS, nhưng khi client trình access token vào header tới RS, giới hạn header mới xuất hiện.
+Therefore, test the **OAuth/BFF/session response path**, not just API requests. An authorization server returning JWTs/ID tokens in a JSON response is governed by client/AS **body limits**, whereas header limits surface when the client presents the access token in a header to the RS.
 
-## 16. Liên hệ với scope, audience, refresh token và replay
+## 16. Connection to scope, audience, refresh tokens, and replay
 
-### 16.1. Token nhỏ nhưng thiếu phân quyền vẫn nguy hiểm
+### 16.1. A compact token without authorization checks is still dangerous
 
-Chẳng hạn access token nhỏ có:
+Suppose a compact access token contains:
 
 ```json
 {
@@ -801,163 +801,163 @@ Chẳng hạn access token nhỏ có:
 }
 ```
 
-API vẫn phải kiểm tra:
+The API must still verify:
 
-- Issuer và chữ ký/introspection.
-- Audience của đúng Orders API.
-- Hạn dùng và trạng thái thu hồi khi cần.
-- Scope của hành động.
-- Quyền hiện hành trên tenant, đơn hàng hoặc bản ghi.
-- Proof DPoP/mTLS nếu token sender-constrained.
+- Issuer and signature/introspection.
+- Audience matching Orders API specifically.
+- Expiration and revocation status when required.
+- Scope required for the action.
+- Current permissions on the tenant, order, or record.
+- DPoP/mTLS proof if the token is sender-constrained.
 
-**Giảm kích thước JWT không được đồng nghĩa bỏ các kiểm tra bảo mật bắt buộc**. Nếu bỏ nhóm/role khỏi token, có thể cần policy lookup hiện hành tại RS.
+**Shrinking a JWT must never mean skipping mandatory security checks.** Removing groups/roles from the token may require live policy lookups at the RS.
 
-### 16.2. Access token và refresh token có đường đi khác nhau
+### 16.2. Access tokens and refresh tokens take different paths
 
-Refresh token thường được trình đến **AS token endpoint** qua request body theo OAuth 2.0; không phải credential cho Orders API. Không giải quyết header overflow ở RS bằng cách gửi **refresh token** thay access token.
+Refresh tokens are normally presented to the **AS token endpoint** in the request body per OAuth 2.0; they are not credentials for the Orders API. Never solve a header overflow at the RS by sending a **refresh token** instead of an access token.
 
-Refresh token có thể áp dụng **rotation, reuse detection và family revocation**. Những biện pháp đó bảo vệ vòng đời refresh, nhưng không làm `Authorization` của access token đã phát hành tự ngắn lại.
+Refresh tokens may enforce **rotation, reuse detection, and family revocation**. Those protect the refresh lifecycle, yet do not shorten the `Authorization` header of an already-issued access token.
 
-### 16.3. Chống đánh cắp và phát lại
+### 16.3. Preventing theft and replay
 
-Header size limit giúp giảm một số kiểu DoS nhưng **không ngăn bearer token bị đánh cắp**. Các lớp khác vẫn cần:
+Header size limits help mitigate certain DoS vectors, yet **do not prevent bearer token theft**. Other layers remain mandatory:
 
-- HTTPS/TLS cho request mang token.
-- Không đặt token ở URL, log hoặc telemetry.
-- Access token đúng audience/scope và thời hạn phù hợp.
-- Thu hồi hoặc kiểm tra trạng thái khi cần.
-- Sender-constraining như **DPoP (RFC 9449)** hoặc **mTLS-bound token (RFC 8705)** khi profile hỗ trợ.
-- Kiểm tra replay proof/nonce, thời gian và khóa đúng quy tắc của cơ chế PoP.
+- HTTPS/TLS for requests carrying tokens.
+- Keeping tokens out of URLs, logs, and telemetry.
+- Access tokens with tight audience/scope and appropriate lifetimes.
+- Revocation or state checks when needed.
+- Sender-constraining such as **DPoP (RFC 9449)** or **mTLS-bound tokens (RFC 8705)** where supported by the profile.
+- Validating proof/nonce replay protection, timestamps, and keys per PoP rules.
 
-Một JWT ngắn hơn nhưng được trình qua HTTP không mã hóa hoặc bị ghi trong access log **không trở nên an toàn hơn**.
+A shorter JWT sent over unencrypted HTTP or logged in access logs **is no safer**.
 
-## 17. Ma trận kiểm thử header-size và token transport
+## 17. Header-size and token transport test matrix
 
-Dùng **test tokens**, không sử dụng credential production. Các giới hạn dưới đây là thông số của **deployment kiểm thử**, không phải tiêu chuẩn toàn Internet.
+Use **test tokens only**, never production credentials. Limits below illustrate a **test deployment**, not Internet-wide standards.
 
-| Ca kiểm thử | Kết quả mong đợi | Điều được kiểm chứng |
+| Test Case | Expected Result | What It Verifies |
 | --- | --- | --- |
-| JWT nhỏ, `iss/aud/exp/scope` hợp lệ | Request đến validator rồi qua bước quyền | Đường truyền và token validation |
-| JWT nhỏ nhưng sai `aud` | RS từ chối xác thực | Kích thước hợp lệ không đồng nghĩa token hợp lệ |
-| JWT lớn hơn giới hạn riêng Authorization | Từ chối rõ ràng, không truncate | Per-field limit |
-| Authorization vừa ngưỡng nhưng nhiều cookies | Có thể bị từ chối theo aggregate limit | Tổng request headers |
-| Một field rất dài | Từ chối trước parser/token crypto khi vượt limit | Bảo vệ tài nguyên |
-| Nhiều fields nhỏ làm vượt tổng | Từ chối theo field-section limit | Aggregate field section |
-| Hàng nghìn header fields | Từ chối theo count/size policy | Header-bombing |
-| HTTP/1.1 header line vừa/dư ngưỡng | Ứng xử theo cấu hình sản phẩm | Per-line vs total |
-| HTTP/2 HPACK nén tốt nhưng decoded fields quá lớn | Không được lách decoded field-size limit | Compression không thay validation |
-| HTTP/3 QPACK có decoded field section quá ngưỡng | Từ chối theo HTTP/3 policy | Field-section size |
-| CDN limit nhỏ hơn backend | CDN từ chối; backend không có request log | Xác định hop yếu nhất |
-| Gateway bổ sung tracing làm vượt backend limit | Backend hoặc upstream từ chối | Budget có tính headers được thêm |
-| Cookie legacy tăng kích thước | Có cảnh báo/giảm cookie đúng cách | Cookie budget |
-| `Authorization` lặp 2 lần với token khác | Từ chối theo policy | Tránh ambiguous credentials |
-| Có header điều khiển/ký tự xuống dòng | Từ chối malformed request | Header injection/parser hardening |
-| Token bị cắt ngắn bởi một lớp cấu hình sai | Không cho phép truy cập, có cảnh báo | Không sử dụng token truncate |
-| JWT payload có hàng trăm groups | Đo độ tăng bytes; ưu tiên minimization | Claim bloat |
-| JWS profile đổi signature algorithm | Kích thước được đo lại; crypto policy vẫn đúng | Signing-size budget |
-| Thay access JWT bằng opaque theo thiết kế | RS dùng introspection đáng tin và đúng audience | Đánh đổi format |
-| API trả `431` | Client không refresh vòng lặp vô hạn | Error handling |
-| API trả `401 invalid_token` | Client phân biệt lỗi xác thực | Không nhầm 401 và 431 |
-| API trả `403 insufficient_scope` | Không thay token bằng refresh token ở RS | Đúng phân quyền |
-| Token trong query thay vì header | Test chính sách phát hiện/từ chối | Không dùng URL workaround |
-| BFF cookie phiên ngắn nhưng access token backend lớn | Test cả Browser→BFF và BFF→API | Không bỏ sót hop |
-| Response `Set-Cookie` lớn | Quan sát giới hạn response/browser | Giới hạn hai chiều |
-| Error handler có token thật trong response/log | Test **thất bại** | Không tiết lộ credential |
-| Client gửi header rất lớn và chậm | Timeouts/rate limits chặn hợp lý | Resource exhaustion |
-| Request qua alternate internal path | Vẫn áp giới hạn và xác thực | Không đi vòng edge |
-| Thay gateway limit từ 8 lên 16 KiB | Kiểm thử đầy đủ mọi hop và load | Change management |
-| Mất kết nối khi request đã bị edge từ chối | Client xử lý lỗi theo loại, không gửi bí mật để debug | Safe client fallback |
+| Compact JWT with valid `iss/aud/exp/scope` | Request reaches validator and passes authz | Transport and token validation |
+| Compact JWT with wrong `aud` | RS rejects authentication | Valid size does not imply valid token |
+| JWT exceeding per-Authorization limit | Rejected cleanly without truncation | Per-field limit |
+| Authorization within limit combined with many cookies | May be rejected by aggregate limit | Total request headers |
+| Single ultra-long field | Rejected before parser/token crypto | Resource protection |
+| Many small fields exceeding aggregate limit | Rejected by field-section limit | Aggregate field section |
+| Thousands of header fields | Rejected by count/size policy | Header-bombing |
+| HTTP/1.1 header line near/above limit | Matches product config | Per-line vs. total |
+| HTTP/2 HPACK compresses well yet decoded fields exceed limit | Cannot bypass decoded field-size limit | Compression does not bypass validation |
+| HTTP/3 QPACK with decoded field section over limit | Rejected per HTTP/3 policy | Field-section size |
+| CDN limit smaller than backend limit | CDN rejects; backend logs nothing | Identifying weakest hop |
+| Gateway adds tracing pushing request over backend limit | Backend or upstream rejects | Budget accounts for added headers |
+| Legacy cookies growing in size | Alert/cleanup functions properly | Cookie budget |
+| Duplicate `Authorization` with two different tokens | Rejected per policy | Avoiding ambiguous credentials |
+| Control characters / newlines in headers | Malformed request rejected | Header injection / parser hardening |
+| Token truncated by misconfigured layer | Access denied, alert raised | No truncated tokens accepted |
+| JWT payload with hundreds of groups | Byte growth measured; minimization prioritized | Claim bloat |
+| JWS profile changes signature algorithm | Size re-measured; crypto policy intact | Signing-size budget |
+| Switching JWT access tokens to opaque by design | RS uses trusted introspection and verifies audience | Format trade-off |
+| API returns `431` | Client avoids infinite refresh loops | Error handling |
+| API returns `401 invalid_token` | Client distinguishes auth failure | No confusion between 401 and 431 |
+| API returns `403 insufficient_scope` | Client does not substitute refresh token at RS | Proper authorization |
+| Token in query instead of header | Policy detects/rejects | No URL workarounds |
+| Short BFF session cookie with large backend access token | Both Browser→BFF and BFF→API tested | No overlooked hops |
+| Large `Set-Cookie` response | Response/browser limits observed | Bidirectional limits |
+| Error handler exposes live token in response/log | Test **fails** | Zero credential leakage |
+| Client trickles oversized headers slowly | Timeouts/rate limits block cleanly | Resource exhaustion |
+| Request over alternate internal path | Limits and auth still enforced | No edge bypass |
+| Raising gateway limit from 8 to 16 KiB | All hops and load re-tested | Change management |
+| Connection dropped after edge rejection | Client handles error by category without sending secrets to debug | Safe client fallback |
 
-### 17.1. Kiểm thử boundary
+### 17.1. Boundary testing
 
-Giả sử một hop áp giới hạn **L** byte theo cách tính của nó. Dùng requests **đã được sinh bằng test data** tại các mức:
-
-```text
-L - 2 bytes:  kiểm tra đường thành công nếu các điều kiện khác đạt
-L - 1 bytes:  kiểm tra sát ngưỡng
-L bytes:      kiểm tra ranh giới theo policy thực
-L + 1 bytes:  kiểm tra từ chối
-L + 2 bytes:  kiểm tra từ chối và log an toàn
-```
-
-Cần lưu ý **các lớp HTTP có cách tính khác nhau**, nên dựng request bằng công cụ test có thể đo bytes trước và sau chuyển protocol. Với JWT chữ ký hợp lệ, không thể chỉ thêm ký tự vào token; cần cho **issuer thử nghiệm phát hành token thật với payload/claims được điều khiển** hoặc tách test giới hạn HTTP khỏi test chữ ký.
-
-### 17.2. Test tích hợp cần bao phủ cả nhiều hop
-
-Không chỉ kiểm thử handler Java với MockMvc hay unit test trên chuỗi `Authorization`. Phải kiểm thử trên đường có CDN/proxy/gateway như production hoặc một staging có cấu hình tương đương, cả request có Cookie và metadata tracing.
-
-Với HTTP/2/3, kiểm tra cả **decoded field section limits** và những ngưỡng chuyển protocol. Một request bị từ chối trước khi vào JVM không thể được phát hiện chỉ bằng Java middleware logs.
-
-## 18. Tình huống thực tế: nhóm người dùng khiến token vượt ngưỡng
-
-Một nhân viên thuộc 20 nhóm khi đăng nhập:
+Suppose a hop enforces a limit of **L** bytes under its accounting rules. Issue requests **generated with test data** at:
 
 ```text
-JWT payload:     nhỏ
-Authorization:   nhỏ
-Cookie:          ổn định
-Kết quả:         200 nếu được quyền
+L - 2 bytes:  verify success path when other checks pass
+L - 1 bytes:  verify just below threshold
+L bytes:      verify exact boundary per actual policy
+L + 1 bytes:  verify rejection
+L + 2 bytes:  verify rejection and safe logging
 ```
 
-Một quản trị viên được gắn 500 nhóm vì cấu trúc tổ chức:
+Note that **HTTP layers count bytes differently**, so generate requests with test harnesses capable of measuring bytes before and after protocol translation. For validly signed JWTs, you cannot simply pad arbitrary characters onto a token; have a **test issuer mint real tokens with controlled claims**, or separate HTTP-limit tests from signature tests.
+
+### 17.2. Integration tests must span multiple hops
+
+Do not rely solely on MockMvc Java handler tests or unit tests on an `Authorization` string. Test through a production-like CDN/proxy/gateway chain (or equivalent staging) including `Cookie` headers and tracing metadata.
+
+For HTTP/2 and HTTP/3, test **decoded field-section limits** and protocol transitions as well. Requests rejected before reaching the JVM will never show up in Java middleware logs.
+
+## 18. Real-world scenario: user groups push tokens over the limit
+
+An employee belongs to 20 groups at login:
 
 ```text
-JWT payload:     lớn do groups[]
-Authorization:   tăng đáng kể sau Base64url
-Cookie:          không đổi
-Kết quả:         431 tại gateway (trong giả định cấu hình)
+JWT payload:     small
+Authorization:   small
+Cookie:          stable
+Outcome:         200 if authorized
 ```
 
-Nhóm phát triển có thể muốn tăng limit toàn hệ thống. Nhưng cách phân tích tốt hơn:
+An administrator is assigned 500 organizational groups:
 
-1. Orders API có thật sự cần 500 group names để xác định `orders:read` không?
-2. Có thể phát access token **đúng audience và scope**, không nhúng group directory đầy đủ?
-3. Có thể giữ group membership tại policy service với cache/thu hồi phù hợp?
-4. ID token và access token có bị nhầm mục đích; có đang đưa thông tin profile vào AT không?
-5. Có cookie/session thừa làm giảm ngân sách không?
-6. Nếu cần tăng limit, đã thống nhất CDN/gateway/backend, kiểm thử bảo mật và tải chưa?
+```text
+JWT payload:     large due to groups[]
+Authorization:   grows significantly after Base64url
+Cookie:          unchanged
+Outcome:         431 at gateway (under illustrative config)
+```
 
-**Kết quả kỳ vọng:** Token ngắn hơn, ít dữ liệu nhạy cảm hơn, phù hợp least privilege; API vẫn thực hiện quyền chính xác trên dữ liệu. Nếu resource server cần thêm thông tin hiện hành, dùng nguồn quyền được bảo vệ thay vì sao chép tất cả vào token.
+The team might feel tempted to raise limits system-wide. Better analysis asks:
 
-## 19. Checklist khi vận hành
+1. Does the Orders API genuinely need 500 group names to evaluate `orders:read`?
+2. Can the AS issue access tokens with **exact audience and scopes**, omitting the full group directory?
+3. Can group memberships live in a policy service with proper caching and revocation?
+4. Are ID tokens and access tokens being mixed up, or is profile data leaking into ATs?
+5. Are unneeded cookies/sessions eating into the budget?
+6. If limits truly must rise, are CDN/gateway/backend aligned and security/load-tested?
 
-1. **Đúng token:** API chỉ nhận access token đúng profile; không nhận ID token/refresh token để né lỗi header.
-2. **Đúng vị trí:** Dùng Authorization header hoặc contract tiêu chuẩn phù hợp; không đưa access token vào URL.
-3. **Đúng kích thước:** Có ngân sách per-field, aggregate headers, field count và safety margin không?
-4. **Đúng protocol:** Đã kiểm tra HTTP/1.1, HTTP/2, HTTP/3 và các bước chuyển đổi thực tế chưa?
-5. **Đúng hop:** Giới hạn CDN/WAF/proxy/gateway/backend có được ghi nhận và phối hợp không?
-6. **JWT tối thiểu:** AS có tránh nhúng đầy đủ group/role/profile không cần thiết không?
-7. **Claims bắt buộc:** Việc tối ưu có giữ issuer, audience, hạn dùng, token type/profile và quyền cần xác minh không?
-8. **Cookie:** Có tránh session/cookie JSON dài, legacy cookies và domain/path quá rộng không?
-9. **Chống DoS:** Giới hạn header có kết hợp parser size limits, timeouts và rate limits không?
-10. **Không truncate:** Request vượt limit được từ chối rõ ràng, không cắt/ghép Authorization tùy ý?
-11. **Header mơ hồ:** Credential trùng lặp hoặc nhầm giữa Cookie/Authorization có bị chặn theo policy không?
-12. **Bảo vệ bí mật:** Log/traces/errors không chứa token, cookie hoặc Authorization header nguyên vẹn?
-13. **HTTP errors:** Client có phân biệt 431/400/414 với 401/403 và tránh retry refresh vô hạn không?
-14. **Đổi limit:** Có đánh giá CPU/RAM/WAF và test tải trước khi nâng ngưỡng không?
-15. **Least privilege:** Access token giới hạn scope/audience/TTL và API kiểm tra quyền tài nguyên hiện hành không?
-16. **Quan sát:** Có metrics phân phối header sizes, lỗi per hop, thay đổi JWT claims và alert regression không?
-17. **End-to-end tests:** Đã thử user nhiều nhóm, nhiều cookies, proxy-added headers và đường internal bypass chưa?
+**Expected outcome:** Shorter tokens carrying less sensitive data, aligned with least privilege, while the API continues enforcing accurate data permissions. When the resource server needs live membership data, query a protected authority rather than stuffing everything into the token.
 
-## 20. Tổng kết
+## 19. Operational checklist
 
-**Giới hạn kích thước header là một ràng buộc an toàn và khả năng tương tác của HTTP**, không phải lỗi ngẫu nhiên của JWT. Khi access token/JWT chứa nhiều claims, giá trị `Authorization: Bearer ...` có thể lớn hơn dự tính do Base64url, chữ ký và metadata. Đồng thời, `Cookie`, tracing và headers do gateway thêm cũng chiếm ngân sách. Giới hạn hiệu quả phụ thuộc **hop chặt nhất**, khác nhau theo HTTP/1.1, HTTP/2, HTTP/3 và theo cấu hình triển khai.
+1. **Right token:** Does the API accept only profile-compliant access tokens, rejecting ID/refresh tokens used to dodge header issues?
+2. **Right location:** Are tokens sent in the Authorization header or standards-compliant contract, never in URLs?
+3. **Right size:** Are per-field, aggregate headers, field count, and safety margins budgeted?
+4. **Right protocols:** Have HTTP/1.1, HTTP/2, HTTP/3, and actual translations been tested?
+5. **Right hops:** Are CDN/WAF/proxy/gateway/backend limits documented and coordinated?
+6. **Minimal JWT:** Does the AS avoid embedding unnecessary full group/role/profile lists?
+7. **Mandatory claims:** Does optimization preserve issuer, audience, expiry, token type/profile, and verifiable permissions?
+8. **Cookies:** Are bloated session/cookie JSON blobs, legacy cookies, and wide domain/path scopes eliminated?
+9. **DoS protection:** Are header limits paired with parser bounds, timeouts, and rate limits?
+10. **No truncation:** Are oversized requests rejected cleanly rather than arbitrarily truncating/splitting `Authorization`?
+11. **Ambiguous headers:** Are duplicate credentials or Cookie/Authorization conflicts blocked per policy?
+12. **Secret safety:** Are logs, traces, and errors free of raw tokens, cookies, and `Authorization` headers?
+13. **HTTP errors:** Do clients distinguish `431`/`400`/`414` from `401`/`403` without infinite refresh loops?
+14. **Limit changes:** Are CPU/RAM/WAF impacts and load tests evaluated before raising thresholds?
+15. **Least privilege:** Are access tokens scoped tightly in scope/audience/TTL while the API enforces live resource permissions?
+16. **Observability:** Are header-size distributions, per-hop errors, JWT claim changes, and regression alerts monitored?
+17. **End-to-end tests:** Have multi-group users, multi-cookie requests, proxy-injected headers, and internal bypass paths been tested?
 
-Biện pháp bền vững là **thiết kế token tối thiểu, đo byte ở đúng lớp, kiểm thử toàn đường request và cấu hình giới hạn có kiểm soát**. Không cắt token, không chuyển credential vào URL, không nén JWT tùy tiện và không bỏ issuer/audience/scope validation để token ngắn hơn. Nếu cần, sử dụng **opaque token, policy lookup hoặc BFF/session server-side** theo threat model.
+## 20. Summary
 
-Cuối cùng, token **đi qua header thành công** mới chỉ hoàn thành lớp truyền tải. Resource server vẫn phải xác minh nguồn phát hành, chữ ký hoặc introspection, audience, thời hạn, scope, quyền hiện hành và cơ chế chống sử dụng token bị đánh cắp theo chính sách.
+**Header size limits are an HTTP security and interoperability constraint**, not a random JWT quirk. When JWT access tokens carry bloated claims, `Authorization: Bearer ...` grows faster than expected due to Base64url, signatures, and metadata. Simultaneously, `Cookie`, tracing, and gateway-injected headers consume the same budget. The effective ceiling is set by the **tightest hop**, varying across HTTP/1.1, HTTP/2, HTTP/3, and specific deployments.
 
-## Tài liệu chuẩn để tìm hiểu thêm
+The durable solution is **minimal token design, byte measurement at the right layer, full-path testing, and controlled limit configuration**. Never truncate tokens, move credentials into URLs, add ad-hoc JWT compression, or drop issuer/audience/scope validation to save bytes. Where appropriate, adopt **opaque tokens, policy lookups, or server-side BFF sessions** aligned with your threat model.
 
-- **RFC 9110 — HTTP Semantics:** HTTP field semantics, giới hạn thực thi và response code.
-- **RFC 9112 — HTTP/1.1:** framing, request line và cách biểu diễn header fields.
-- **RFC 9113 — HTTP/2:** field sections, HPACK và `SETTINGS_MAX_HEADER_LIST_SIZE`.
-- **RFC 9114 — HTTP/3:** QPACK và `SETTINGS_MAX_FIELD_SECTION_SIZE`.
+Finally, **fitting cleanly inside a header** only completes the transport layer. The resource server must still validate the issuer, signature or introspection, audience, expiration, scope, live permissions, and controls against stolen-token replay per policy.
+
+## Standards for further reading
+
+- **RFC 9110 — HTTP Semantics:** HTTP field semantics, operational limits, and response codes.
+- **RFC 9112 — HTTP/1.1:** framing, request line, and header field representation.
+- **RFC 9113 — HTTP/2:** field sections, HPACK, and `SETTINGS_MAX_HEADER_LIST_SIZE`.
+- **RFC 9114 — HTTP/3:** QPACK and `SETTINGS_MAX_FIELD_SECTION_SIZE`.
 - **RFC 6585 — Additional HTTP Status Codes:** `431 Request Header Fields Too Large`.
-- **RFC 6750 — OAuth 2.0 Bearer Token Usage:** cách trình access token bằng HTTP Authorization và các rủi ro.
-- **RFC 7515 — JSON Web Signature (JWS):** Base64url/JWS Compact Serialization và chữ ký.
+- **RFC 6750 — OAuth 2.0 Bearer Token Usage:** presenting access tokens via HTTP Authorization and associated risks.
+- **RFC 7515 — JSON Web Signature (JWS):** Base64url/JWS Compact Serialization and signatures.
 - **RFC 7519 — JSON Web Token (JWT):** JWT claims, `iss`, `aud`, `exp`.
-- **RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens:** claims/profile phù hợp cho access token JWT.
-- **RFC 7662 — OAuth 2.0 Token Introspection:** lựa chọn xác minh metadata token opaque.
-- **RFC 6265 — HTTP State Management Mechanism:** cookies và quy tắc xử lý Cookie/Set-Cookie.
-- **RFC 9700 — Best Current Practice for OAuth 2.0 Security:** bảo vệ access/refresh tokens, giảm lạm dụng OAuth.
+- **RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens:** appropriate claims/profile for JWT access tokens.
+- **RFC 7662 — OAuth 2.0 Token Introspection:** verifying metadata for opaque tokens.
+- **RFC 6265 — HTTP State Management Mechanism:** cookies and Cookie/Set-Cookie handling rules.
+- **RFC 9700 — Best Current Practice for OAuth 2.0 Security:** protecting access/refresh tokens and preventing OAuth abuse.

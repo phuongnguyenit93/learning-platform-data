@@ -1,64 +1,64 @@
-# Rule và condition: Viết quy tắc và điều kiện trong policy language
+# Rules and Conditions: Writing Rules and Conditions in a Policy Language
 
-## 1. Rule và condition giải quyết vấn đề gì?
+## 1. What Problems Do Rules and Conditions Solve?
 
-Trong hệ thống phân quyền, việc một người dùng đã đăng nhập không đồng nghĩa người đó được phép thực hiện mọi hành động. Mỗi quyết định cần xét **chủ thể (subject)**, **hành động (action)**, **tài nguyên (resource)** và **ngữ cảnh (context)**.
+In an authorization system, the fact that a user is logged in does not mean that the user is allowed to perform every action. Each decision must evaluate the **subject**, **action**, **resource**, and **context**.
 
-Ví dụ, An thuộc tenant Acme, giữ role `EDITOR` và muốn sửa tài liệu `doc-41`. Chính sách có thể yêu cầu tài liệu nằm trong tenant Acme, An còn membership, tài liệu đang là bản nháp, An là chủ sở hữu hoặc có ACL sửa và tài khoản An không bị khóa. Chỉ kiểm tra role `EDITOR` là không đủ.
+For example, Alice belongs to the Acme tenant, holds the `EDITOR` role, and wants to edit document `doc-41`. The policy may require that the document belongs to the Acme tenant, Alice still has an active membership, the document is a draft, Alice is the owner or has an edit ACL, and Alice's account is not locked. Checking only the `EDITOR` role is not sufficient.
 
-Một mô hình tổng quát:
+A general model:
 
 ~~~text
 authorize(subject, action, resource, context) -> ALLOW | DENY | ERROR
 ~~~
 
-**Policy language** là cách diễn đạt các quyết định này bằng cấu trúc có thể đọc, kiểm tra, đánh phiên bản và thực thi nhất quán. Hai khái niệm trung tâm:
+A **policy language** is a way to express these decisions using structures that can be read, tested, versioned, and enforced consistently. Two central concepts:
 
-- **Rule (quy tắc):** mô tả khi nào một trường hợp được cho phép hoặc từ chối, thường có phạm vi áp dụng, hiệu lực (`allow` hoặc `deny`) và một điều kiện.
-- **Condition (điều kiện):** biểu thức logic dựa trên dữ liệu của subject, action, resource và context, xác định rule có phù hợp tình huống hiện tại hay không.
+- **Rule:** describes when a case is allowed or denied, typically having an applicability scope, an effect (`allow` or `deny`), and a condition.
+- **Condition:** a logical expression based on data about the subject, action, resource, and context, determining whether the rule matches the current situation.
 
-Bài học thuộc chương **Policy language** của module `SECURITY_AUTHORIZATION_FUNDAMENTALS`, kết nối RBAC, ABAC, quyền cấp đối tượng, tenant, thực thi quyền tại server, quản lý policy, kiểm toán và kiểm thử các lỗ hổng truy cập.
+This lesson belongs to the **Policy language** chapter of the `SECURITY_AUTHORIZATION_FUNDAMENTALS` module, connecting RBAC, ABAC, object-level permissions, tenants, server-side permission enforcement, policy management, auditing, and testing for access vulnerabilities.
 
-**Mục tiêu học tập:** Phân biệt policy/rule/condition; sử dụng toán tử logic và so sánh an toàn; phối hợp RBAC, ABAC, ACL, tenant; hiểu `default deny` và cơ chế kết hợp nhiều rule; xử lý thuộc tính thiếu và lỗi PDP; thiết kế policy có version, audit và bộ kiểm thử.
+**Learning objectives:** Distinguish policy/rule/condition; use logical operators and type-safe comparisons; combine RBAC, ABAC, ACL, and tenant; understand `default deny` and multi-rule combining mechanisms; handle missing attributes and PDP errors; design versioned, audited policies with a test suite.
 
-## 2. Policy, rule, target, effect và condition
+## 2. Policy, Rule, Target, Effect, and Condition
 
-Một **policy** là tập hợp các rule có chung phạm vi và ngữ nghĩa. Mỗi rule thường gồm:
+A **policy** is a collection of rules sharing a common scope and semantics. Each rule typically consists of:
 
-| Thành phần | Vai trò | Ví dụ |
+| Component | Role | Example |
 | --- | --- | --- |
-| Policy ID | Định danh bộ chính sách | `document-access` |
-| Rule ID | Định danh quy tắc để test và audit | `ALLOW_READ_SHARED` |
-| Target | Loại tài nguyên và hành động cần áp dụng | `document.read` trên `document` |
-| Effect | Kết luận nếu rule phù hợp và condition đúng | `allow` hoặc `deny` |
-| Condition | Biểu thức kiểm tra dữ kiện đáng tin cậy | Cùng tenant và có quyền đọc |
-| Combining algorithm | Cách kết hợp kết quả của các rule | `deny-overrides` |
-| Default | Kết quả khi không có rule cho phép | `deny` |
-| Metadata | Version, owner, ticket và thời điểm có hiệu lực | `v12`, `SEC-42` |
+| Policy ID | Identifier for the policy set | `document-access` |
+| Rule ID | Identifier for the rule for testing and auditing | `ALLOW_READ_SHARED` |
+| Target | Resource type and action to which the rule applies | `document.read` on `document` |
+| Effect | Outcome if the rule applies and the condition is true | `allow` or `deny` |
+| Condition | Expression checking trusted facts | Same tenant and has read permission |
+| Combining algorithm | How results of multiple rules are combined | `deny-overrides` |
+| Default | Result when no rule permits | `deny` |
+| Metadata | Version, owner, ticket, and effective timestamp | `v12`, `SEC-42` |
 
-Mô hình đánh giá một rule:
+Evaluation model for a single rule:
 
 ~~~text
-Nếu target không phù hợp:
+If target does not match:
   NOT_APPLICABLE
 
-Nếu target phù hợp và condition = TRUE:
-  Trả effect của rule (ALLOW hoặc DENY)
+If target matches and condition = TRUE:
+  Return the rule's effect (ALLOW or DENY)
 
-Nếu target phù hợp và condition = FALSE:
+If target matches and condition = FALSE:
   NOT_APPLICABLE
 
-Nếu dữ kiện bắt buộc thiếu, sai kiểu hoặc PDP/PIP bị lỗi:
+If required facts are missing, have wrong types, or PDP/PIP fails:
   ERROR / INDETERMINATE
 ~~~
 
-Lưu ý, một rule `allow` không phù hợp **không tự tạo DENY cuối cùng** nếu policy còn các rule khác có thể cho phép. Quyết định cuối phải dựa vào cơ chế kết hợp và default. Đồng thời, một engine cụ thể có thể dùng những trạng thái chi tiết hơn; cần đặc tả ngữ nghĩa trước khi sử dụng.
+Note that a non-matching `allow` rule **does not automatically produce a final DENY** if the policy has other rules that may allow the request. The final decision must rely on the combining mechanism and default. At the same time, a specific engine may use more detailed statuses; its semantics must be specified before use.
 
-## 3. Rule khác permission, role và condition
+## 3. How a Rule Differs from a Permission, Role, and Condition
 
-**Permission** mô tả khả năng như `document.read` hoặc `payment.approve`. **Role** gom những permission, ví dụ `VIEWER` hoặc `FINANCE_APPROVER`. **Rule** là cấu trúc quyết định có áp dụng permission vào tình huống cụ thể hay không. **Condition** chỉ là phần biểu thức bên trong rule.
+A **permission** describes a capability such as `document.read` or `payment.approve`. A **role** groups permissions, for example `VIEWER` or `FINANCE_APPROVER`. A **rule** is the structure that decides whether to apply a permission in a specific situation. A **condition** is only the expression part inside a rule.
 
-Ví dụ cùng một permission `document.read`:
+Example with the same `document.read` permission:
 
 ~~~text
 RBAC:
@@ -67,13 +67,13 @@ RBAC:
 ABAC:
   subject.clearance_rank >= document.classification_rank
 
-ACL cấp đối tượng:
+Object-level ACL:
   subject.id in document.acl.reader_ids
 
 Tenant:
   activeMembership(subject, document.tenant_id)
 
-Rule tổng hợp:
+Combined rule:
   allowRead =
       activeMembership
       AND sameTenant
@@ -85,7 +85,7 @@ Rule tổng hợp:
       )
 ~~~
 
-Rule tổng hợp trên **chủ ý** cho owner hoặc grant ACL quyền đọc ngay cả khi role không cho phép. Nếu chính sách nghiệp vụ yêu cầu role permission là điều kiện bắt buộc, phải đặt nó **ngoài nhóm OR**:
+The combined rule above **intentionally** grants read access to the owner or an ACL grant even when the role does not allow it. If business policy requires the role permission as a mandatory condition, it must be placed **outside the OR group**:
 
 ~~~text
 allowRead =
@@ -99,18 +99,18 @@ allowRead =
     )
 ~~~
 
-Chỉ thay vị trí ngoặc có thể mở hoặc thu hẹp quyền đáng kể. Cần review rule như một phần logic bảo mật, không chỉ một chuỗi cấu hình.
+Simply moving parentheses can significantly widen or narrow permissions. Rules must be reviewed as part of security logic, not merely as a configuration string.
 
-## 4. Subject, action, resource và context là dữ kiện chính sách
+## 4. Subject, Action, Resource, and Context Are Policy Facts
 
-| Nhóm dữ kiện | Ví dụ | Nguồn có thẩm quyền |
+| Fact Group | Examples | Authoritative Source |
 | --- | --- | --- |
 | Subject | `id`, `roles`, `groups`, `clearance_rank`, `account_state` | Auth service, directory, IAM, PIP |
-| Action | `document.read`, `document.update`, `role.grant` | Tên action do server/handler định nghĩa |
-| Resource | `id`, `tenant_id`, `owner_id`, `state`, `classification`, `acl` | Database/repository của đối tượng |
-| Context | `verified_tenant`, `request_time`, `device_trust`, `session_assurance` | Ngữ cảnh do server xác minh |
+| Action | `document.read`, `document.update`, `role.grant` | Action name defined by the server/handler |
+| Resource | `id`, `tenant_id`, `owner_id`, `state`, `classification`, `acl` | Object's database/repository |
+| Context | `verified_tenant`, `request_time`, `device_trust`, `session_assurance` | Server-verified context |
 
-Không tin `userId`, `isOwner`, `isAdmin`, `role`, `tenantId` hoặc `approvalLimit` do client tự gửi. Server có thể nhận những giá trị này như **ý định** của request, nhưng phải đối chiếu với nguồn quyền trước khi đưa vào PDP.
+Do not trust `userId`, `isOwner`, `isAdmin`, `role`, `tenantId`, or `approvalLimit` self-asserted by the client. The server may accept these values as the **intent** of the request, but must verify them against authoritative sources before passing them to the PDP.
 
 ~~~text
 Request JSON:
@@ -118,73 +118,73 @@ Request JSON:
   role: "ADMIN"
   isOwner: true
 
-PDP facts đáng tin cậy:
-  subject.id         = lấy từ phiên/token đã xác minh
-  subject.roles      = lấy từ membership/role mapping hiện hành
-  resource.tenant_id = lấy từ resource repository
-  resource.owner_id  = lấy từ resource repository
-  action             = lấy từ endpoint/service thực thi
+Trusted PDP facts:
+  subject.id         = retrieved from verified session/token
+  subject.roles      = retrieved from current membership/role mapping
+  resource.tenant_id = retrieved from resource repository
+  resource.owner_id  = retrieved from resource repository
+  action             = retrieved from executing endpoint/service
 ~~~
 
-Nếu một thuộc tính cần được tra cứu từ PIP nhưng PIP đang lỗi, không được xem dữ liệu client cung cấp là fallback tin cậy. Một policy engine phải biết nguồn dữ kiện và mức độ mới cần thiết của từng condition.
+If an attribute must be looked up from a PIP but the PIP is failing, client-supplied data must not be treated as a trusted fallback. A policy engine must know the source of facts and the required freshness for each condition.
 
-## 5. Toán tử logic: AND, OR, NOT
+## 5. Logical Operators: AND, OR, NOT
 
-Những toán tử phổ biến:
+Common operators:
 
-| Biểu thức | Ngữ nghĩa | Ví dụ |
+| Expression | Semantics | Example |
 | --- | --- | --- |
-| `AND` hoặc `all` | Tất cả điều kiện đúng | Membership active **và** cùng tenant |
-| `OR` hoặc `any` | Ít nhất một điều kiện đúng | Owner **hoặc** được chia sẻ qua ACL |
-| `NOT` | Phủ định một điều kiện | Không ở trạng thái blocked |
-| `eq` / `ne` | Bằng / khác nhau theo kiểu | Tenant của subject bằng tenant resource |
-| `in` / `contains` | Phần tử nằm trong tập hợp | Permission nằm trong tập permissions |
-| `gte` / `lte` | So sánh thứ tự | Clearance đủ cao; số tiền trong hạn mức |
-| `before` / `after` | So sánh thời gian | Grant còn hạn |
+| `AND` or `all` | All conditions are true | Active membership **and** same tenant |
+| `OR` or `any` | At least one condition is true | Owner **or** shared via ACL |
+| `NOT` | Negates a condition | Not in blocked state |
+| `eq` / `ne` | Typed equality / inequality | Subject's tenant equals resource's tenant |
+| `in` / `contains` | Element is in a set | Permission is in permissions set |
+| `gte` / `lte` | Order comparison | Clearance is high enough; amount is within limit |
+| `before` / `after` | Time comparison | Grant has not expired |
 
-Lỗi về thứ tự ưu tiên:
+Operator precedence error:
 
 ~~~text
 allow = isOwner OR isEditor AND sameTenant
 ~~~
 
-Thông thường biểu thức này được hiểu là:
+Typically this expression is evaluated as:
 
 ~~~text
 allow = isOwner OR (isEditor AND sameTenant)
 ~~~
 
-Nếu `isOwner` đúng trên object của tenant Beta, người dùng Acme có thể được cấp quyền vượt tenant. Ý định chính xác phải là:
+If `isOwner` is true on a Beta tenant object, an Acme user could be granted cross-tenant access. The correct intent must be:
 
 ~~~text
 allow = sameTenant AND (isOwner OR isEditor)
 ~~~
 
-**Nguyên tắc:** đặt điều kiện bắt buộc như cùng tenant, membership active, account active và mức phân loại bên ngoài những nhánh `OR` có thể bypass chúng.
+**Principle:** place mandatory conditions such as same tenant, active membership, active account, and classification level outside `OR` branches that could bypass them.
 
-### Phủ định và dữ kiện thiếu
+### Negation and Missing Facts
 
-Một rule như `NOT subject.isSuspended` dễ sai nếu `isSuspended` không có hoặc null, đặc biệt khi engine coi missing như false. Ưu tiên viết:
+A rule like `NOT subject.isSuspended` is error-prone if `isSuspended` is missing or null, especially when the engine treats missing as false. Prefer writing:
 
 ~~~text
 subject.account_state == "ACTIVE"
 AND subject.membership_state == "ACTIVE"
 ~~~
 
-và coi dữ liệu bắt buộc thiếu/sai kiểu là lỗi đánh giá, thay vì mặc định nó sẽ được cho phép.
+and treat missing or wrong-typed required data as an evaluation error, rather than defaulting to allowing it.
 
-## 6. So sánh phải tuân theo kiểu dữ liệu
+## 6. Comparisons Must Respect Data Types
 
-Một policy language không thể xem mọi dữ liệu là chuỗi:
+A policy language cannot treat all data as strings:
 
-- `"100" > "20"` có thể cho kết quả ngược khi so lexicographic.
-- Thứ tự chữ cái `HIGH` và `MEDIUM` không phải thứ tự mức nhạy cảm.
-- `"ADMIN"` xuất hiện như substring trong `"NOT_ADMIN"` không chứng minh có role ADMIN.
-- `null`, chuỗi rỗng, mảng rỗng và field không tồn tại không đồng nghĩa.
-- So sánh số tiền khác đơn vị tiền tệ hoặc khác đơn vị nhỏ nhất có thể tạo quyết định sai.
-- Timestamp lấy từ client không có cùng mức tin cậy với thời gian phía server.
+- `"100" > "20"` can produce the opposite result under lexicographic comparison.
+- Alphabetical order of `HIGH` and `MEDIUM` is not sensitivity order.
+- `"ADMIN"` appearing as a substring in `"NOT_ADMIN"` does not prove the ADMIN role.
+- `null`, empty string, empty array, and missing fields are not equivalent.
+- Comparing monetary amounts in different currencies or different minor units can yield wrong decisions.
+- A timestamp taken from the client does not have the same trust level as server-side time.
 
-Ví dụ với hạn mức:
+Example with approval limits:
 
 ~~~text
 payment.amount_minor_units = 25000000
@@ -198,13 +198,13 @@ allow =
     AND payment.amount_minor_units <= approver.limit_minor_units
 ~~~
 
-Nên biểu diễn tiền bằng số nguyên theo đơn vị nhỏ nhất thích hợp và quy định cách chuyển đổi tiền tệ nếu cần. Mức độ phân loại có thể dùng rank số được ánh xạ rõ, ví dụ PUBLIC=0, INTERNAL=1, CONFIDENTIAL=2, RESTRICTED=3. Không so sánh trực tiếp string label.
+Represent money as integers in the appropriate minor unit and specify currency conversion rules if needed. Classification levels can use explicitly mapped numeric ranks, e.g., PUBLIC=0, INTERNAL=1, CONFIDENTIAL=2, RESTRICTED=3. Do not compare string labels directly.
 
-Một DSL tốt có type checker, schema validator, quy định giá trị mặc định và cách xử lý các toán tử được hỗ trợ. Không cho thực thi biểu thức hoặc code tùy ý từ client trong condition.
+A good DSL has a type checker, schema validator, defined defaults, and defined handling for supported operators. Never allow arbitrary expressions or code from the client to execute inside conditions.
 
-## 7. Ví dụ DSL: rule và condition cho tài liệu
+## 7. DSL Example: Rules and Conditions for Documents
 
-Đoạn YAML sau là **DSL minh họa riêng cho bài học**, không phải cú pháp chuẩn của OPA, Cedar hoặc ngôn ngữ policy cụ thể. Theo quy ước, chuỗi có tiền tố `$` tham chiếu vào dữ kiện đã được server xác minh. Chuỗi không có tiền tố là literal. Engine chỉ cho phép các toán tử đã đăng ký và kiểm tra kiểu.
+The following YAML snippet is an **illustrative DSL specific to this lesson**, not standard syntax of OPA, Cedar, or a specific policy language. By convention, strings prefixed with `$` reference server-verified facts. Unprefixed strings are literals. The engine only permits registered operators and performs type checking.
 
 ~~~yaml
 policy_id: document-access
@@ -263,32 +263,32 @@ rules:
             - contains: ["$resource.acl_editor_ids", "$subject.id"]
 ~~~
 
-Cách hiểu:
+How to interpret this:
 
-1. Rule `DENY_CROSS_TENANT` chặn rõ ràng các request sai tenant.
-2. Rule `DENY_INACTIVE_ACCOUNT` chặn tài khoản không ở trạng thái ACTIVE.
-3. Đọc tài liệu yêu cầu cùng tenant, membership hợp lệ, account active và clearance đủ; quyền đọc có thể đến từ role permission, owner hoặc ACL.
-4. Sửa tài liệu yêu cầu permission `document.update`, bản nháp và owner/ACL editor.
-5. Không rule nào cho phép thì áp dụng `default: deny`.
-6. Nếu deny rule và allow rule cùng phù hợp thì `deny-overrides` chọn DENY.
+1. Rule `DENY_CROSS_TENANT` explicitly blocks requests with a mismatched tenant.
+2. Rule `DENY_INACTIVE_ACCOUNT` blocks accounts not in ACTIVE state.
+3. Reading a document requires same tenant, valid membership, active account, and sufficient clearance; read permission may come from a role permission, ownership, or ACL.
+4. Updating a document requires the `document.update` permission, draft state, and owner or ACL editor status.
+5. If no rule permits, `default: deny` applies.
+6. If both a deny rule and an allow rule match, `deny-overrides` selects DENY.
 
-Trong production, **điều kiện tenant phải dựa vào active membership được kiểm chứng**, không chỉ so hai chuỗi tenant. Hệ thống có nhiều tenant cho một user cần xác minh tenant hiện hành thực sự thuộc danh sách membership còn hiệu lực.
+In production, **the tenant condition must rely on verified active membership**, not merely comparing two tenant strings. Multi-tenant systems for a single user must verify that the current tenant actually belongs to the list of active memberships.
 
-Nếu nghiệp vụ bắt buộc có `document.read` theo role, hãy chuyển điều kiện permission ra ngoài nhóm `any`, và chỉ dùng `any` cho owner/ACL/visibility. Việc ownership tự cấp quyền hay không là một phần của hợp đồng phân quyền cần được chấp thuận.
+If business rules mandate `document.read` via role, move the permission condition outside the `any` group, and use `any` only for owner/ACL/visibility. Whether ownership automatically grants permission is part of the authorization contract that must be approved.
 
-## 8. Điều kiện với nhiều rule: cách kết hợp kết quả
+## 8. Conditions Across Multiple Rules: Combining Results
 
-Khi các rule cùng áp dụng, kết quả cuối phụ thuộc thuật toán:
+When multiple rules apply together, the final outcome depends on the combining algorithm:
 
-| Chiến lược | Ý nghĩa khái quát | Lưu ý |
+| Strategy | General Meaning | Notes |
 | --- | --- | --- |
-| Deny-overrides | Explicit DENY thắng ALLOW | Cần tránh rule deny quá rộng |
-| Permit-overrides | Một ALLOW có thể thắng DENY theo engine | Có nguy cơ mở quyền ngoài ý định |
-| First-applicable | Kết quả của rule đầu tiên phù hợp | Thứ tự rule thành yếu tố bảo mật |
-| Only-one-applicable | Chỉ một rule được phù hợp | Nhiều rule match có thể là lỗi |
-| Custom | Logic nghiệp vụ riêng | Phải đặc tả chính xác và test đầy đủ |
+| Deny-overrides | Explicit DENY beats ALLOW | Avoid overly broad deny rules |
+| Permit-overrides | An ALLOW can beat DENY depending on engine | Risk of unintended privilege expansion |
+| First-applicable | Result of the first matching rule | Rule ordering becomes a security factor |
+| Only-one-applicable | Only one rule may match | Multiple matching rules may be an error |
+| Custom | Domain-specific logic | Must be precisely specified and thoroughly tested |
 
-Trong ví dụ trên:
+In the example above:
 
 ~~~text
 if explicit_DENY_matches:
@@ -299,32 +299,32 @@ else:
     return DENY
 ~~~
 
-Cách diễn đạt này giả định các condition đều đã được đánh giá đầy đủ. Với lỗi/thuộc tính không xác định, cần ngữ nghĩa bổ sung, không mặc định rằng một ALLOW khác được phép bỏ qua lỗi xác minh một deny condition.
+This expression assumes all conditions were fully evaluated. For errors or unknown attributes, additional semantics are needed; do not assume another ALLOW is permitted to ignore a failure to verify a deny condition.
 
-Ví dụ:
+Example:
 
 ~~~text
-Rule A: ALLOW khi role=EDITOR và document.state=DRAFT
-Rule B: DENY khi document.locked=true
+Rule A: ALLOW when role=EDITOR and document.state=DRAFT
+Rule B: DENY when document.locked=true
 
-Tình huống A và B cùng đúng:
+Case where both A and B are true:
   deny-overrides      -> DENY
-  first-applicable A -> ALLOW (nguy hiểm nếu chưa chủ ý)
+  first-applicable A  -> ALLOW (dangerous if unintended)
 ~~~
 
-Vì vậy, **thứ tự rule** không nên âm thầm quyết định quyền nếu đặc tả của hệ thống mong muốn deny-overrides.
+Therefore, **rule ordering** should not silently determine permissions if the system specification expects deny-overrides.
 
-## 9. Missing attribute, lỗi kiểu và indeterminate
+## 9. Missing Attributes, Type Errors, and Indeterminate
 
-Condition cần có ít nhất ba trạng thái phân biệt:
+Conditions should have at least three distinct states:
 
-- **TRUE:** biểu thức đã được đánh giá hợp lệ và đúng.
-- **FALSE:** biểu thức đã được đánh giá hợp lệ và sai.
-- **ERROR/INDETERMINATE:** giá trị cần thiết không có, sai kiểu, PIP timeout hoặc engine không đánh giá được.
+- **TRUE:** the expression was validly evaluated and is true.
+- **FALSE:** the expression was validly evaluated and is false.
+- **ERROR/INDETERMINATE:** a required value is missing, has the wrong type, PIP times out, or the engine cannot evaluate it.
 
-Giả sử rule yêu cầu `subject.clearance_rank >= resource.classification_rank`. Nếu resource chưa có classification vì dữ liệu migration lỗi, không được giả sử classification=0 rồi cấp quyền.
+Suppose a rule requires `subject.clearance_rank >= resource.classification_rank`. If the resource lacks a classification due to a faulty data migration, the engine must not assume classification=0 and grant access.
 
-Một thuật toán bảo thủ có thể là:
+A conservative algorithm might be:
 
 ~~~text
 evaluate(policy, trustedInput):
@@ -347,15 +347,15 @@ evaluate(policy, trustedInput):
     return ALLOW if foundAllow else DENY
 ~~~
 
-Đây là **ngữ nghĩa minh họa cho một DSL đơn giản**. Các engine thực tế có thể có nhiều trạng thái indeterminate hoặc cách kết hợp khác. Trong mọi trường hợp, PEP không thực thi hành động khi kết quả là DENY hoặc ERROR; đây là nguyên tắc `fail closed`.
+This is **illustrative semantics for a simple DSL**. Real engines may have multiple indeterminate states or different combining rules. In all cases, the PEP does not execute the action when the result is DENY or ERROR; this is the `fail closed` principle.
 
-Lỗi policy service không nhất thiết phải được trả HTTP 403. Nếu hệ thống không thể đưa ra quyết định vì PDP hoặc PIP gặp lỗi, phản hồi 503/5xx chung phù hợp và ghi audit về sự cố thường rõ hơn việc giả thành policy DENY.
+A policy service error does not necessarily have to return HTTP 403. If the system cannot make a decision because the PDP or PIP failed, an appropriate generic 503/5xx response along with an incident audit record is usually clearer than disguising it as a policy DENY.
 
-## 10. Tenant phải là ranh giới của mọi allow rule
+## 10. Tenant Must Be the Boundary of Every Allow Rule
 
-Role `TENANT_ADMIN` trong Acme không tự động cấp quyền trên tài nguyên Beta hoặc policy toàn hệ thống. Điều kiện tenant phải được thực thi trên **mọi nhánh có thể ALLOW**, hoặc qua một guard bắt buộc trước khi đánh giá các rule khác.
+The `TENANT_ADMIN` role in Acme does not automatically grant permissions over Beta resources or system-wide policies. The tenant condition must be enforced on **every branch that can ALLOW**, or through a mandatory guard prior to evaluating other rules.
 
-Bất biến nên có:
+Recommended invariant:
 
 ~~~text
 ALLOW request IMPLIES:
@@ -365,13 +365,13 @@ ALLOW request IMPLIES:
     AND authorizedFor(subject, action, resource, context)
 ~~~
 
-Tránh dùng một flag `isAdmin` chung cho global admin, tenant admin và project admin. Thay vào đó, định nghĩa scope và action cụ thể như `tenant.user.manage` trên tenant Acme so với `platform.policy.publish` trên chính sách toàn hệ thống.
+Avoid using a single generic `isAdmin` flag for global admin, tenant admin, and project admin. Instead, define specific scopes and actions such as `tenant.user.manage` on the Acme tenant versus `platform.policy.publish` on system-wide policies.
 
-Nếu cần truy cập xuyên tenant để hỗ trợ khẩn cấp, hãy dùng policy chuyên biệt có phạm vi, hạn dùng, người phê duyệt, xác thực tăng cường và audit. Không chữa một lỗi tenant bằng cách cấp wildcard `tenant=*` không có kiểm soát.
+If cross-tenant access is needed for emergency support, use a dedicated policy with scope, expiration, approver, step-up authentication, and auditing. Do not fix a tenant bug by granting an uncontrolled wildcard `tenant=*`.
 
-## 11. Điều kiện ABAC và quyền cấp đối tượng trong giao dịch nhạy cảm
+## 11. ABAC Conditions and Object-Level Permissions in Sensitive Transactions
 
-Hành động `payment.approve` có thể cần kiểm tra nhiều loại quyền đồng thời:
+The `payment.approve` action may require checking multiple permission dimensions simultaneously:
 
 ~~~text
 canApprovePayment(subject, payment, context) =
@@ -388,32 +388,32 @@ canApprovePayment(subject, payment, context) =
     AND context.session_assurance >= payment.required_assurance
 ~~~
 
-Giải thích:
+Explanation:
 
-- RBAC kiểm tra permission approve.
-- ABAC xét hạn mức, trạng thái payment và mức bảo đảm của session.
-- Group/object permission giới hạn payment mà approver được duyệt.
-- Tenant tránh vượt phạm vi tổ chức.
-- Maker-checker ngăn người tạo tự phê duyệt.
+- RBAC checks the approve permission.
+- ABAC checks the limit, payment state, and session assurance level.
+- Group/object permission restricts which payments the approver may approve.
+- Tenant prevents cross-organization access.
+- Maker-checker prevents the creator from self-approving.
 
-Xác thực tăng cường (step-up/MFA) **không tự cấp quyền**. Hoàn tất MFA chỉ thỏa một điều kiện; role, tenant, hạn mức và trạng thái vẫn phải được kiểm tra.
+Step-up authentication / MFA **does not grant permissions on its own**. Completing MFA only satisfies one condition; role, tenant, limit, and state must still be verified.
 
-Với giao dịch quan trọng, approval cần gắn với phiên bản/digest của nội dung; quyền phải được đánh giá tại thời điểm thích hợp trước khi commit. Một quyết định ALLOW lúc khởi tạo không bảo đảm payment vẫn hợp lệ sau khi bị sửa.
+For critical transactions, approval must be bound to a version/digest of the payload; permissions must be evaluated at the appropriate time before commit. An ALLOW decision at initiation does not guarantee the payment remains valid after being modified.
 
-## 12. Rule trên collection, search và resource đang được tạo
+## 12. Rules on Collections, Search, and Newly Created Resources
 
-Không phải action nào cũng có object sẵn:
+Not every action has a pre-existing object:
 
-| Action | Resource cần kiểm tra | Cạm bẫy |
+| Action | Resource to Check | Pitfall |
 | --- | --- | --- |
-| `document.create` | Tenant đích, folder/project cha, classification dự kiến | Tin owner/tenant do client tự khai |
-| `document.list` | Collection và từng item được trả | Chỉ kiểm tra quyền list nhưng không lọc item |
-| `document.search` | Collection, hit, snippet, facet/count | Tổng số kết quả làm lộ tài liệu bị cấm |
-| `document.export` | Tập document, job và phạm vi xuất | Có quyền export collection nhưng không có quyền từng record |
-| `role.assign` | Role được cấp, target user, tenant | Tenant admin tự cấp global privilege |
-| `document.delete` | Object hiện tại cùng trạng thái và ACL | Quyết định cache stale sau khi ACL đổi |
+| `document.create` | Target tenant, parent folder/project, intended classification | Trusting client-claimed owner/tenant |
+| `document.list` | Collection and each returned item | Checking list permission without filtering items |
+| `document.search` | Collection, hits, snippets, facets/counts | Total result count leaks forbidden documents |
+| `document.export` | Document set, job, and export scope | Having collection export permission without per-record permission |
+| `role.assign` | Assigned role, target user, tenant | Tenant admin granting themselves global privilege |
+| `document.delete` | Existing object along with state and ACL | Stale cached decision after ACL change |
 
-Ví dụ tìm kiếm:
+Search example:
 
 ~~~text
 canSearchCollection(subject, collection) = ...
@@ -426,41 +426,41 @@ visibleHits =
 visibleTotal = count(visibleHits)
 ~~~
 
-Trong production nên kết hợp **security pre-filter** theo tenant và visibility với kiểm tra bổ sung theo object khi cần, đồng thời chỉ tính count/facet/ranking trên kết quả được phép. Không để query phía client vượt bộ lọc tenant bắt buộc.
+In production, combine a **security pre-filter** by tenant and visibility with per-object checks as needed, and compute counts/facets/rankings only over permitted results. Do not let client-side queries bypass mandatory tenant filters.
 
-Với tạo mới, owner chưa có trong database; chính sách phải xét quyền tạo trong parent/scope rồi server gán owner và tenant theo quy tắc, không coi `ownerId` do client gửi là bằng chứng sở hữu.
+For creation, the owner does not yet exist in the database; the policy must check creation permission in the parent/scope, and the server assigns owner and tenant according to rules—never treating a client-sent `ownerId` as proof of ownership.
 
-## 13. PEP, PDP, PIP và điểm thực thi rule
+## 13. PEP, PDP, PIP, and Rule Enforcement Points
 
-Policy language chỉ an toàn nếu mọi hành động được kiểm soát ở phía server:
+A policy language is only safe if every action is controlled on the server side:
 
-- **PEP (Policy Enforcement Point):** chặn hoặc cho phép action tại API/service/repository.
-- **PDP (Policy Decision Point):** đánh giá rule/condition trên input đáng tin cậy.
-- **PIP (Policy Information Point):** cung cấp role, membership, ACL, thuộc tính resource, phiên bản policy.
-- **Policy administration:** nơi người có thẩm quyền đề xuất, kiểm thử, duyệt và publish policy.
+- **PEP (Policy Enforcement Point):** blocks or permits the action at the API/service/repository.
+- **PDP (Policy Decision Point):** evaluates rules/conditions over trusted inputs.
+- **PIP (Policy Information Point):** provides roles, memberships, ACLs, resource attributes, and policy versions.
+- **Policy administration:** where authorized users propose, test, approve, and publish policies.
 
 ~~~mermaid
 flowchart TD
-  A[Request đến server] --> B[Authentication và context]
-  B --> C[Resolve tenant và resource]
-  C --> D[PIP lấy role ACL attributes]
-  D --> E[PDP chọn rule theo target và condition]
+  A[Request arrives at server] --> B[Authentication and context]
+  B --> C[Resolve tenant and resource]
+  C --> D[PIP fetches role ACL attributes]
+  D --> E[PDP selects rules by target and condition]
   E --> F{Decision}
-  F -- ALLOW --> G[PEP thực thi]
-  F -- DENY --> H[PEP từ chối]
-  F -- ERROR --> I[PEP fail closed]
-  G --> J[Audit kết quả]
+  F -- ALLOW --> G[PEP executes]
+  F -- DENY --> H[PEP denies]
+  F -- ERROR --> I[PEP fails closed]
+  G --> J[Audit result]
   H --> J
   I --> J
 ~~~
 
-Không để client gửi một kết quả `authorized=true` và server tin theo. Việc UI ẩn nút Delete cũng không thay thế kiểm tra `document.delete`. Nếu gateway đã kiểm tra quyền nhưng một job nền hoặc internal service có đường gọi bypass, vẫn có thể xảy ra lỗ hổng.
+Never let a client send `authorized=true` and have the server trust it. Hiding a Delete button in the UI also does not replace checking `document.delete`. If a gateway checks permissions but a background job or internal service has a bypass path, a vulnerability still exists.
 
-Một quyết định `document.read = ALLOW` không thể dùng làm quyền `document.export` hoặc `document.delete`. Cache decision cũng cần key theo action, resource và context.
+A `document.read = ALLOW` decision cannot be reused as permission for `document.export` or `document.delete`. Decision caches must also be keyed by action, resource, and context.
 
-## 14. Condition có thể trả thêm nghĩa vụ thực thi
+## 14. Conditions Can Return Enforcement Obligations
 
-Một số engine cho phép quyết định kèm **obligation** (nghĩa vụ bắt buộc) hoặc **advice** (gợi ý), ví dụ:
+Some engines allow decisions to include **obligations** (mandatory duties) or **advice** (recommendations), for example:
 
 ~~~text
 decision: ALLOW
@@ -469,41 +469,41 @@ obligations:
   audit_level: "HIGH"
 ~~~
 
-Nếu một obligation bắt buộc phải che trường dữ liệu, PEP không được bỏ qua rồi trả nguyên object. Cần chỉ định rõ ai thực thi, bước nào trong pipeline, cách xử lý nếu không thể thực hiện và cách audit kết quả. Nếu engine không hỗ trợ obligations, nên dùng chính sách field-level access riêng hoặc bước hậu xử lý có contract rõ ràng.
+If a mandatory obligation requires redacting fields, the PEP must not ignore it and return the raw object. It is necessary to specify who enforces it, which pipeline step handles it, how failures are handled, and how the outcome is audited. If the engine does not support obligations, use a separate field-level access policy or a post-processing step with an explicit contract.
 
-Không nên dùng ALLOW đi kèm “lọc cho an toàn” nếu việc lọc đó chỉ là ý định mà không có code kiểm chứng thực thi.
+Do not use ALLOW with "filter to stay safe" if that filtering is only an intention without verified enforcement code.
 
-## 15. Các lỗi rule và condition phổ biến
+## 15. Common Rule and Condition Mistakes
 
-| Lỗi | Ví dụ | Tác hại |
+| Mistake | Example | Impact |
 | --- | --- | --- |
-| OR vượt ranh giới tenant | `isOwner OR (hasRole AND sameTenant)` | Owner có thể truy cập tenant khác |
-| Thiếu `default deny` | Không có rule match thì allow | Mở quyền với action mới chưa khai báo |
-| Rule wildcard quá rộng | `action=*`, `resource=*` | Cho phép thao tác không được review |
-| Role chung không có scope | `isAdmin` áp dụng mọi tenant | Vượt quyền tenant/global |
-| Thuộc tính không tin cậy | `role` lấy từ request body | Client tự khai role |
-| Logic phủ định sai | `NOT isSuspended` khi field thiếu | Missing value có thể thành allow |
-| So sánh chuỗi thay vì số | `"100" > "20"` | Sai hạn mức |
-| So role bằng substring | `contains("ADMIN")` | Nhầm `NOT_ADMIN` thành admin |
-| Sai combining algorithm | Allow ở rule đầu thắng deny phía sau | Vượt rule chặn |
-| Điều kiện không có type check | Clearance null, role list sai kiểu | Kết quả không dự đoán được |
-| Chỉ kiểm tra ở UI | Ẩn nút Delete | Gọi API trực tiếp vẫn xóa được |
-| Dùng ALLOW cũ sau khi quyền đổi | Cache không invalidated | Tiếp tục quyền đã thu hồi |
+| OR crosses tenant boundary | `isOwner OR (hasRole AND sameTenant)` | Owner can access another tenant |
+| Missing `default deny` | No matching rule results in allow | Opens access to newly added undeclared actions |
+| Overly broad wildcard rule | `action=*`, `resource=*` | Permits unreviewed operations |
+| Generic unscoped role | `isAdmin` applies to all tenants | Cross-tenant/global privilege escalation |
+| Untrusted attributes | `role` taken from request body | Client self-asserts role |
+| Broken negation logic | `NOT isSuspended` when field is missing | Missing value can become allow |
+| String comparison instead of numeric | `"100" > "20"` | Wrong limit enforcement |
+| Substring role matching | `contains("ADMIN")` | Misidentifies `NOT_ADMIN` as admin |
+| Wrong combining algorithm | Early allow rule beats later deny | Bypasses blocking rule |
+| Untyped conditions | Null clearance, wrong-typed role list | Unpredictable outcomes |
+| UI-only enforcement | Hiding the Delete button | Direct API call still deletes |
+| Stale ALLOW after permission change | Cache not invalidated | Continues revoked access |
 
-Đặc biệt, permission theo action nên dùng hằng số/enum có kiểm soát. Đừng viết rule một lần `admin=true` rồi áp dụng cho mọi yêu cầu, nhất là `role.grant`, `payment.approve`, `policy.publish` hoặc `audit.delete`.
+In particular, action-based permissions should use controlled constants/enums. Do not write a one-size-fits-all `admin=true` rule and apply it to every request, especially `role.grant`, `payment.approve`, `policy.publish`, or `audit.delete`.
 
-## 16. Caching condition và phiên bản policy
+## 16. Condition Caching and Policy Versioning
 
-Các điều kiện RBAC/ABAC/ACL có thể thay đổi trong khi cache còn hiệu lực:
+RBAC/ABAC/ACL conditions can change while a cache entry is still live:
 
-- User bị thu hồi role hoặc rời tenant.
-- Role definition đổi mapping permission.
-- ACL, owner hoặc classification của resource đổi.
-- Payment trạng thái nháp chuyển sang locked/cancelled.
-- Policy version được cập nhật.
-- Session assurance, risk score hoặc hạn step-up hết hiệu lực.
+- A user has a role revoked or leaves a tenant.
+- A role definition changes its permission mapping.
+- A resource's ACL, owner, or classification changes.
+- A payment transitions from draft to locked/cancelled.
+- A policy version is updated.
+- Session assurance, risk score, or step-up window expires.
 
-Một cache key logic nên bao phủ:
+A logical cache key should cover:
 
 ~~~text
 fingerprint(
@@ -520,24 +520,24 @@ fingerprint(
 )
 ~~~
 
-Nếu không thể biết revision của một dependency quan trọng, cân nhắc không cache quyết định đó. TTL là biện pháp quản lý thời gian sống nhưng **không đảm bảo thu hồi quyền tức thời**. Với hành động nhạy cảm, kiểm tra lại quyền tại commit theo chính sách nhất quán đã đặt ra.
+If the revision of a critical dependency cannot be known, consider not caching that decision. TTL manages entry lifetime but **does not guarantee immediate revocation**. For sensitive actions, re-check permissions at commit time according to the established consistency policy.
 
-Không nhúng token, email, ID nhạy cảm hoặc nội dung tài liệu vào raw cache key/metrics khi không cần thiết. Dùng fingerprint an toàn và hạn chế quyền truy cập kho cache.
+Do not embed tokens, emails, sensitive IDs, or document contents in raw cache keys/metrics unnecessarily. Use safe fingerprints and restrict access to the cache store.
 
-## 17. Policy version, review và kiểm toán
+## 17. Policy Versioning, Review, and Auditing
 
-Vì rule là code bảo mật, mọi thay đổi có tác động quyền cần được kiểm soát:
+Because rules are security code, every permission-impacting change must be controlled:
 
-1. Tạo đề xuất với `policy_id`, `base_version`, lý do và người đề xuất.
-2. Parse và validate syntax/schema/type, action và resource types có tồn tại.
-3. Chạy unit test của predicate, decision test, integration test và impact analysis.
-4. Phê duyệt độc lập cho rule nhạy cảm hoặc mở rộng quyền.
-5. Tạo snapshot/bundle bất biến với digest, đánh version rõ.
-6. Publish, rollout và xác nhận version đang chạy ở từng PDP/PEP.
-7. Ghi audit cho thay đổi, approver, diff, scope tenant và thời điểm hiệu lực.
-8. Khi rollback, tạo version và audit event mới; không xóa dấu vết version cũ.
+1. Create a proposal with `policy_id`, `base_version`, rationale, and proposer.
+2. Parse and validate syntax/schema/types, ensuring actions and resource types exist.
+3. Run predicate unit tests, decision tests, integration tests, and impact analysis.
+4. Require independent approval for sensitive rules or permission expansions.
+5. Produce an immutable snapshot/bundle with a digest and explicit version.
+6. Publish, roll out, and confirm the running version at each PDP/PEP.
+7. Audit the change, approver, diff, tenant scope, and effective timestamp.
+8. When rolling back, create a new version and audit event; do not erase the trail of old versions.
 
-Một log quyết định có cấu trúc:
+A structured decision log:
 
 ~~~json
 {
@@ -554,55 +554,55 @@ Một log quyết định có cấu trúc:
 }
 ~~~
 
-`reason_code` chỉ nên đi vào log nội bộ được phân quyền. API có thể trả lỗi 403 chung, hoặc 404 khi cần che giấu sự tồn tại của tài nguyên. Không trả biểu thức policy bí mật, danh sách ACL hoặc token cho client.
+`reason_code` should only go into access-controlled internal logs. The API may return a generic 403 error, or 404 when hiding resource existence. Do not return secret policy expressions, ACL lists, or tokens to the client.
 
-Policy đã được approve chưa chắc đã được kích hoạt trên mọi node. Decision log cần ghi phiên bản **thực sự dùng tại thời điểm đánh giá** để điều tra chính xác.
+An approved policy is not necessarily active on all nodes yet. Decision logs must record the version **actually used at evaluation time** for accurate investigation.
 
-## 18. Thiết kế DSL có khả năng kiểm thử và bảo trì
+## 18. Designing a Testable and Maintainable DSL
 
-Một policy language dùng trong production nên có:
+A policy language used in production should have:
 
-- **Grammar/schema cố định:** từ vựng rõ, phiên bản hợp đồng và thông báo lỗi phân tích cú pháp có ích.
-- **Type checking:** enum, number, timestamp, money, set, ID, null/missing được xử lý tường minh.
-- **Nguồn thuộc tính:** chỉ nhận input do PEP/PIP kiểm chứng, không tự chạy query hoặc code client cung cấp.
-- **Tính xác định:** cùng snapshot input và policy version phải cho cùng quyết định; dữ kiện động được đưa vào context.
-- **Giới hạn chi phí:** giới hạn độ sâu biểu thức, số phần tử list, regex, thời gian PIP và bước tính.
-- **Rule ID và mô tả:** đủ để kiểm toán, review và liên kết test.
-- **Lint/analyzer:** phát hiện rule không bao giờ áp dụng, trùng lặp, mâu thuẫn, wildcard nguy hiểm, thiếu tenant.
-- **Kiểm thử hồi quy:** cùng tập request mẫu, so kết quả policy cũ và mới trước publish.
-- **Cơ chế rollout:** canary/shadow evaluation có kiểm soát, theo dõi version và rollback.
-- **Audit và monitoring:** đếm ALLOW/DENY/ERROR theo action và resource type, không lộ dữ liệu bí mật.
+- **Fixed grammar/schema:** clear vocabulary, versioned contract, and helpful parse error messages.
+- **Type checking:** enum, number, timestamp, money, set, ID, and null/missing handled explicitly.
+- **Attribute provenance:** accepts only PEP/PIP-verified inputs, without running client-supplied queries or code.
+- **Determinism:** the same input snapshot and policy version must yield the same decision; dynamic facts are passed via context.
+- **Cost limits:** bounds on expression depth, list sizes, regexes, PIP latency, and evaluation steps.
+- **Rule IDs and descriptions:** sufficient for auditing, review, and linking tests.
+- **Linter/analyzer:** detects unreachable rules, duplicates, conflicts, dangerous wildcards, and missing tenant checks.
+- **Regression testing:** on a sample request suite, compares old and new policy outcomes before publish.
+- **Rollout mechanism:** controlled canary/shadow evaluation, version tracking, and rollback.
+- **Auditing and monitoring:** counts ALLOW/DENY/ERROR by action and resource type without leaking secrets.
 
-Một DSL quá linh hoạt có thể khó chứng minh an toàn. Ưu tiên toán tử giới hạn, input có schema và các điều kiện được kiểm thử hơn là cho policy thực thi code tùy ý.
+An overly flexible DSL can be hard to prove safe. Prefer bounded operators, schema-validated inputs, and tested conditions over letting policies execute arbitrary code.
 
-## 19. Ma trận kiểm thử rule và condition
+## 19. Rule and Condition Test Matrix
 
-Tạo fixture hai tenant Acme/Beta, user viewer/editor, owner, tài liệu cùng tenant và tenant khác, ACL reader/editor, classification cao/thấp, trạng thái DRAFT/LOCKED và role bị thu hồi.
+Prepare fixtures with two tenants Acme/Beta, viewer/editor users, owners, same-tenant and cross-tenant documents, reader/editor ACLs, high/low classifications, DRAFT/LOCKED states, and revoked roles.
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected Result |
 | --- | --- |
-| Viewer đọc tài liệu cùng tenant, đủ quyền và clearance | ALLOW |
-| Editor Acme đọc tài liệu Beta | DENY |
-| Owner ở tenant khác | DENY, ownership không vượt tenant |
-| Account SUSPENDED nhưng có role ADMIN | DENY |
-| Không rule nào phù hợp | DENY mặc định |
-| Permission thiếu, không phải owner, không có ACL | DENY |
-| Role không cho đọc nhưng ACL cho và policy hỗ trợ ACL độc lập | ALLOW nếu các guard khác đúng |
-| Classification cao hơn clearance | DENY |
-| Editor sửa DRAFT và có ACL editor | ALLOW |
-| Editor sửa LOCKED | DENY |
-| Allow rule và explicit deny cùng match | DENY trong deny-overrides |
-| `clearance_rank` thiếu hoặc sai kiểu | ERROR, không thực thi |
-| PIP timeout khi lấy membership | ERROR, fail closed |
-| Token client tự gửi role ADMIN hoặc tenant Beta | Không thay đổi nguồn tin cậy |
-| `NOT_ADMIN` được kiểm tra bằng phép set membership chuẩn | Không bị nhận nhầm ADMIN |
-| Hạn mức nhập dạng chuỗi | Bị validation từ chối |
-| Role bị thu hồi nhưng cache ALLOW chưa xóa | Không được dùng quyết định stale vượt yêu cầu |
-| Payment approver cũng là người tạo | DENY theo maker-checker |
-| Admin tenant Acme sửa global policy | DENY |
-| Worker/export API bỏ qua PEP | Integration test phát hiện bypass |
+| Viewer reads same-tenant document with sufficient permission and clearance | ALLOW |
+| Acme editor reads Beta document | DENY |
+| Owner in another tenant | DENY; ownership does not cross tenants |
+| SUSPENDED account with ADMIN role | DENY |
+| No rule matches | Default DENY |
+| Missing permission, not owner, no ACL | DENY |
+| Role does not grant read, but ACL does and policy supports independent ACL | ALLOW if other guards pass |
+| Classification higher than clearance | DENY |
+| Editor updates DRAFT with editor ACL | ALLOW |
+| Editor updates LOCKED | DENY |
+| Both allow rule and explicit deny match | DENY under deny-overrides |
+| `clearance_rank` missing or wrong type | ERROR, do not execute |
+| PIP timeout when fetching membership | ERROR, fail closed |
+| Client token self-asserts ADMIN role or Beta tenant | Does not alter trusted source |
+| `NOT_ADMIN` checked via standard set membership | Not misidentified as ADMIN |
+| Limit entered as a string | Rejected by validation |
+| Role revoked while ALLOW cache not yet cleared | Stale decision must not bypass requirements |
+| Payment approver is also the creator | DENY per maker-checker |
+| Acme tenant admin modifies global policy | DENY |
+| Worker/export API bypasses PEP | Integration test detects bypass |
 
-Bất biến mẫu:
+Sample invariants:
 
 ~~~text
 assert ALLOW implies authenticated(subject)
@@ -615,33 +615,33 @@ assert missingRequiredAttribute_neverBecomesAllow
 assert tenantAdmin_doesNotImply_globalAdmin
 ~~~
 
-Đừng chỉ kiểm thử parser. Cần **unit test** cho predicate, **policy decision test** cho combining, **integration test** qua API thật và **concurrency test** khi resource/role thay đổi giữa lúc kiểm tra và commit.
+Do not test only the parser. You need **unit tests** for predicates, **policy decision tests** for combining, **integration tests** through real APIs, and **concurrency tests** when resources/roles change between check and commit.
 
-## 20. Bài tập thực hành và checklist
+## 20. Hands-on Exercise and Checklist
 
-**Bài tập:** Thiết kế policy cho `GET /documents/{id}` và `PATCH /documents/{id}`. Mỗi document có `tenant_id`, `owner_id`, `state`, `classification_rank`, `acl_readers` và `acl_editors`. User có role, membership tenant và clearance. Cho phép đọc nếu policy cấp quyền từ role/owner/ACL phù hợp; chỉ cho sửa khi có `document.update`, document là DRAFT và user là owner hoặc editor được cấp ACL.
+**Exercise:** Design a policy for `GET /documents/{id}` and `PATCH /documents/{id}`. Each document has `tenant_id`, `owner_id`, `state`, `classification_rank`, `acl_readers`, and `acl_editors`. Users have roles, tenant memberships, and clearance. Allow reading if the policy grants access via appropriate role/owner/ACL; allow updating only when `document.update` is held, the document is DRAFT, and the user is the owner or an ACL-granted editor.
 
-Hãy thực hiện:
+Perform the following:
 
-1. Định nghĩa target, effect, condition cho các rule đọc, sửa và explicit deny.
-2. Áp dụng `default deny` và `deny-overrides`, viết rõ ngữ nghĩa với dữ kiện thiếu.
-3. Đảm bảo tenant/membership/account active là guard không thể bypass qua OR.
-4. Tạo schema kiểu cho permission list, ID, classification rank và document state.
-5. Viết evaluator trả ALLOW/DENY/ERROR và PEP không thực thi khi kết quả khác ALLOW.
-6. Chạy test cross-tenant, account suspended, ACL thiếu, owner tenant khác, classification, deny/allow xung đột và PIP timeout.
-7. Thêm policy version, audit record và phương án invalidation cache khi role/ACL thay đổi.
+1. Define targets, effects, and conditions for read, update, and explicit deny rules.
+2. Apply `default deny` and `deny-overrides`, explicitly specifying semantics for missing facts.
+3. Ensure tenant/membership/active account are guards that cannot be bypassed via OR.
+4. Create typed schemas for permission lists, IDs, classification ranks, and document states.
+5. Write an evaluator returning ALLOW/DENY/ERROR and a PEP that does not execute when the result is anything other than ALLOW.
+6. Run tests for cross-tenant, suspended account, missing ACL, cross-tenant owner, classification, deny/allow conflict, and PIP timeout.
+7. Add policy versioning, audit records, and a cache invalidation strategy when roles/ACLs change.
 
-**Checklist trước khi triển khai:**
+**Pre-deployment checklist:**
 
-- Rule có target chính xác theo action/resource/scope không?
-- Có ranh giới tenant và membership trong mọi đường có thể ALLOW không?
-- Phân biệt role, permission, ownership, ACL và thuộc tính ABAC đúng cách chưa?
-- AND/OR/NOT có ngoặc hoặc cây biểu thức rõ ràng, không phụ thuộc trực giác?
-- Field thiếu, null, sai kiểu, PIP/PDP timeout có fail closed?
-- Hạn mức, thời gian, enum, membership set được so sánh đúng kiểu?
-- Default deny và combining algorithm được định nghĩa bằng contract và test?
-- Cache có đủ revision để tránh dùng kết quả khi role/ACL/policy thay đổi?
-- Mọi endpoint, worker, export và service thực thi quyền tại server?
-- Có version, review, audit, kiểm thử vượt tenant và rollback không?
+- Do rules have accurate targets by action/resource/scope?
+- Are tenant and membership boundaries present on every path that can ALLOW?
+- Are role, permission, ownership, ACL, and ABAC attributes properly distinguished?
+- Do AND/OR/NOT have explicit parentheses or expression trees rather than relying on intuition?
+- Do missing fields, nulls, type mismatches, and PIP/PDP timeouts fail closed?
+- Are limits, timestamps, enums, and membership sets compared with the right types?
+- Are default deny and the combining algorithm defined by contract and tested?
+- Do caches include sufficient revisions to avoid serving stale results when roles/ACLs/policies change?
+- Do all endpoints, workers, exports, and services enforce permissions on the server?
+- Are versioning, review, auditing, cross-tenant tests, and rollback in place?
 
-**Ghi nhớ:** **Rule** mô tả trường hợp cho phép hoặc từ chối, còn **condition** quyết định khi nào trường hợp đó đúng trên dữ kiện có thẩm quyền. Một policy an toàn cần target đúng, toán tử logic chặt chẽ, kết hợp rule có đặc tả, mặc định từ chối, fail closed khi không đánh giá được và thực thi nhất quán tại server. RBAC, ABAC, ACL và tenant phải được kết nối trong quyết định theo subject–action–resource–context, đồng thời được kiểm thử, đánh phiên bản và kiểm toán.
+**Key takeaway:** A **rule** describes when a case is allowed or denied, while a **condition** determines when that case holds over authoritative facts. A secure policy requires accurate targets, strict logical operators, specified rule combining, default deny, fail-closed handling when unable to evaluate, and consistent server-side enforcement. RBAC, ABAC, ACL, and tenant must be connected in decisions over subject–action–resource–context, while being tested, versioned, and audited.

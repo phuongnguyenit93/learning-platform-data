@@ -1,116 +1,116 @@
 # Secret lease
 
-## 1. Secret lease là gì?
+## 1. What is a secret lease?
 
-Trong tích hợp secrets với Privileged Access Management (PAM), **secret lease** là quyền sử dụng một credential hoặc một tập credential trong khoảng thời gian do hệ thống cấp phát kiểm soát. Lease thường đi kèm định danh để theo dõi, thời hạn hiệu lực và khả năng gia hạn hoặc thu hồi. Credential có thể là tên đăng nhập/mật khẩu cơ sở dữ liệu, thông tin truy cập hạ tầng hoặc một credential ngắn hạn khác.
+In secrets integration with Privileged Access Management (PAM), a **secret lease** is the authorization to use a credential or set of credentials for a time window controlled by the issuing system. A lease typically includes an identifier for tracking, a validity duration, and the ability to renew or revoke. The credential may be a database username/password, infrastructure access information, or another short-lived credential.
 
-Ví dụ: dịch vụ đối soát cần đọc một số bảng nghiệp vụ trong 15 phút. Dịch vụ xác thực bằng danh tính workload; bộ cấp phát tạo tài khoản có đúng quyền đọc và trả về credential cùng metadata lease. Dịch vụ phải ngừng sử dụng credential khi lease hết hạn, bị thu hồi hoặc bị thay thế.
+For example, a reconciliation service needs to read several business tables for 15 minutes. The service authenticates with its workload identity; the issuer creates an account with read-only permissions and returns the credential alongside lease metadata. The service must stop using the credential when the lease expires, is revoked, or is replaced.
 
-Lease trả lời ba câu hỏi:
+A lease answers three questions:
 
-- Credential này được cấp cho ai, để làm công việc gì và trên tài nguyên nào?
-- Quyền sử dụng được cấp đến khi nào, trong điều kiện nào có thể tiếp tục?
-- Khi không còn được phép sử dụng, hệ thống vô hiệu hóa quyền tại đâu và xác nhận bằng chứng nào?
+- Who was this credential issued to, for what job, and on which resource?
+- Until when is usage authorized, and under what conditions can it continue?
+- Once usage is no longer permitted, where does the system invalidate the right and what evidence confirms it?
 
-Thời hạn lease là một phần của kiểm soát truy cập; nó không thay thế least privilege, phân tách môi trường, xác thực workload hay giám sát hành vi.
+Lease duration is part of access control; it does not replace least privilege, environment isolation, workload authentication, or behavioral monitoring.
 
-### 1.1. Lease không đồng nghĩa với bản thân secret
+### 1.1. A lease is not synonymous with the secret itself
 
-Một secret là dữ liệu nhạy cảm được dùng để xác thực. Lease là thông tin và cơ chế quản lý vòng đời quyền sử dụng dữ liệu đó. Một phản hồi cấp phát có thể chứa cả hai, nhưng chúng cần được xử lý khác nhau.
+A secret is sensitive data used to authenticate. A lease is the metadata and mechanism managing the lifecycle of the right to use that data. An issuance response may contain both, yet they must be handled differently.
 
-| Thành phần | Ý nghĩa | Cách xử lý trong tích hợp |
+| Component | Meaning | How to handle in integration |
 | --- | --- | --- |
-| Credential | Giá trị dùng để xác thực vào hệ thống đích | Chỉ chuyển đến thành phần thực sự cần; không ghi log hoặc đưa vào ticket |
-| Lease ID | Định danh lần cấp để renew, revoke và đối chiếu audit | Bảo vệ theo thiết kế; không giả định ID luôn vô hại hoặc tự nó đủ để gia hạn |
-| TTL | Khoảng thời gian hiệu lực được cấp trong một phản hồi | Sử dụng giá trị thực tế được trả về, không chỉ TTL đã yêu cầu |
-| Thời điểm hết hạn | Mốc kết thúc hiệu lực được xác định theo hợp đồng cấp phát | Dùng để lập lịch thay thế và dừng sử dụng trước hạn |
-| Thuộc tính renewable | Cho biết lease có thể được xem xét gia hạn | Không xem đây là cam kết mọi lần gia hạn sẽ thành công |
-| Version của secret | Phiên bản dữ liệu secret | Không tự chứng minh credential đã có thời hạn hoặc phiên bản cũ đã bị vô hiệu hóa |
+| Credential | Value used to authenticate to the target system | Deliver only to components that genuinely need it; do not log or place in tickets |
+| Lease ID | Grant identifier to renew, revoke, and correlate audits | Protect per design; do not assume the ID is always harmless or sufficient by itself to renew |
+| TTL | Validity duration granted in a response | Use the actual returned value, not only the requested TTL |
+| Expiration timestamp | End-of-validity boundary defined by the issuance contract | Use to schedule replacement and stop usage ahead of expiry |
+| Renewable attribute | Indicates the lease may be considered for renewal | Do not treat as a guarantee that every renewal will succeed |
+| Secret version | Version of the secret data | Does not by itself prove the credential is time-bound or old versions are disabled |
 
-Nếu ứng dụng được phép đọc một mật khẩu tĩnh trong 15 phút nhưng mật khẩu vẫn có hiệu lực tại hệ thống đích sau đó, việc hết hạn quyền đọc **không xóa bản sao mật khẩu đã đọc**. Muốn giới hạn khả năng dùng lại, cần cơ chế vô hiệu hóa hoặc thay đổi credential tại đích.
+If an application is allowed to read a static password for 15 minutes while the password remains valid on the target system afterward, expiring the read permission **does not erase the password copy already read**. Limiting reuse requires invalidating or changing the credential at the target.
 
-### 1.2. Quan hệ với PAM, JIT và JEA
+### 1.2. Relationship with PAM, JIT, and JEA
 
-Just-in-time (JIT) giới hạn khoảng thời gian được cấp quyền. Just-enough-administration (JEA) giới hạn tập thao tác được phép thực hiện. Lease có thể hỗ trợ khoảng thời gian JIT, còn phạm vi quyền phải được thực thi bằng role, policy và quyền tại hệ thống đích.
+Just-in-time (JIT) restricts the time window during which privileges are granted. Just-enough-administration (JEA) restricts the set of permitted operations. A lease can support the JIT duration, while privilege scope must be enforced via roles, policies, and permissions on the target system.
 
-Một tài khoản quản trị toàn quyền với TTL ngắn vẫn có thể gây thiệt hại lớn trong thời gian còn hiệu lực. Ngược lại, một tài khoản chỉ có quyền phù hợp nhưng tồn tại vô thời hạn vẫn để lại quyền thường trực. Thiết kế PAM cần kiểm soát đồng thời **danh tính, phạm vi quyền và thời gian**.
+A full-privilege admin account with a short TTL can still cause severe damage while active. Conversely, a properly scoped account that exists indefinitely still leaves standing privilege. PAM design must control **identity, privilege scope, and time** simultaneously.
 
-Với tài khoản người dùng, lease nên liên kết được với phê duyệt, yêu cầu công việc hoặc phiên quản trị. Với tài khoản dịch vụ, lease nên liên kết với danh tính workload, chủ sở hữu, môi trường và mục đích sử dụng.
+For human accounts, leases should link to approvals, work requests, or administrative sessions. For service accounts, leases should link to workload identity, owner, environment, and intended purpose.
 
-## 2. Xác định đối tượng thực sự được lease quản lý
+## 2. Identifying what the lease actually manages
 
-Trước khi xây dựng client, cần biết lease kết thúc ở lớp nào.
+Before building a client, determine which layer the lease terminates at.
 
-### 2.1. Credential động
+### 2.1. Dynamic credentials
 
-Bộ cấp phát tạo credential riêng cho một lần cấp hoặc một chủ thể, thường có quyền được ràng buộc bởi role. Cơ chế hết hạn và thu hồi có thể dựa vào khả năng native của hệ thống đích, thao tác của bộ cấp phát, hoặc kết hợp cả hai.
+The issuer creates a dedicated credential for a grant or principal, typically with permissions bound by a role. Expiration and revocation may rely on native target capabilities, issuer actions, or a combination of both.
 
-Ví dụ, tài khoản cơ sở dữ liệu được tạo riêng cho một instance dịch vụ. Khi tài khoản đó bị thu hồi, instance khác không bị ảnh hưởng nếu chúng sử dụng credential riêng và cấu hình không có tài nguyên phụ thuộc dùng chung.
+For instance, a database account created specifically for one service instance. When that account is revoked, other instances are unaffected if they use separate credentials and configurations share no dependent resources.
 
-Cần kiểm chứng rõ:
+Verify clearly:
 
-- Hệ thống đích có tự từ chối đăng nhập sau hạn hay cần tác vụ từ bộ cấp phát?
-- Xóa hoặc khóa tài khoản có làm mất hiệu lực kết nối đã mở không?
-- Giao dịch đang chạy được hoàn tất hay phải hủy?
-- Nếu đích không truy cập được lúc thu hồi, yêu cầu được lưu và xử lý lại như thế nào?
+- Does the target system automatically deny logins after expiration or does it require an action from the issuer?
+- Does deleting or locking the account invalidate already-open connections?
+- Are in-flight transactions completed or aborted?
+- If the target is unreachable during revocation, how is the request persisted and retried?
 
-Không thể suy ra các câu trả lời này chỉ từ việc API có trường TTL.
+These answers cannot be inferred solely from an API having a TTL field.
 
-### 2.2. Credential tĩnh được checkout
+### 2.2. Checked-out static credentials
 
-Một số mô hình PAM cấp quyền checkout mật khẩu dùng chung trong một cửa sổ thời gian. Checkout hết hạn không đồng nghĩa mật khẩu cũ mất hiệu lực. Cần quy trình trả quyền, rotation và xác nhận hệ thống đích đã chấp nhận credential mới.
+Some PAM models grant checkout access to a shared password for a time window. Checkout expiration does not mean the old password loses validity. You need check-in workflows, rotation, and verification that the target system has accepted the new credential.
 
-Nếu nhiều consumer dùng cùng một mật khẩu, rotation có thể ảnh hưởng tất cả consumer. Vì vậy, checkout lease và lease cho credential động có mức cô lập khác nhau; không nên áp dụng cùng giả định về thu hồi.
+If multiple consumers share one password, rotation can impact all consumers. Therefore, checkout leases and dynamic credential leases have different isolation levels; do not apply the same revocation assumptions.
 
-### 2.3. Lease của quyền gọi bộ cấp phát
+### 2.3. Lease of permission to call the issuer
 
-Workload thường cần một token hoặc phiên xác thực để xin secret, renew và revoke. Vòng đời của quyền gọi bộ cấp phát và vòng đời của credential đích có thể khác nhau.
+Workloads often need a token or authenticated session to request secrets, renew, and revoke. The lifecycle of permission to call the issuer and the lifecycle of the target credential can differ.
 
-Token xác thực hết hạn có thể khiến workload không renew được lease. Việc thu hồi token có tự thu hồi các lease đã cấp hay không phụ thuộc mô hình quan hệ và cơ chế của nền tảng. Thiết kế phải xác nhận điều đó, không mặc định một trong hai hành vi.
+An expired authentication token can prevent a workload from renewing its lease. Whether revoking the token automatically revokes already-issued leases depends on the platform's relationship model and mechanisms. The design must verify this behavior rather than assuming either way.
 
-## 3. Vòng đời lease và các bất biến cần giữ
+## 3. Lease lifecycle and invariants to maintain
 
-Có thể mô hình hóa vòng đời tích hợp như sau:
+The integration lifecycle can be modeled as follows:
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> Requesting
-    Requesting --> Active: Cấp credential và lease thành công
-    Requesting --> Denied: Không đủ quyền hoặc cấp phát thất bại
-    Active --> Active: Gia hạn được chấp nhận
-    Active --> Replacing: Chuẩn bị credential thay thế
-    Replacing --> Active: Chuyển sang lease mới
-    Active --> StopUse: Hết hạn hoặc có quyết định thu hồi
-    Replacing --> StopUse: Không còn lease hợp lệ
-    StopUse --> RevocationPending: Gửi yêu cầu vô hiệu hóa tại đích
-    RevocationPending --> Closed: Xác nhận kết quả theo chính sách
-    RevocationPending --> RevocationPending: Thử lại và đối soát có giới hạn
+    Requesting --> Active: Credential and lease granted
+    Requesting --> Denied: Unauthorized or issuance failed
+    Active --> Active: Renewal accepted
+    Active --> Replacing: Preparing replacement credential
+    Replacing --> Active: Switched to new lease
+    Active --> StopUse: Expired or revocation decided
+    Replacing --> StopUse: No valid lease remains
+    StopUse --> RevocationPending: Send target invalidation request
+    RevocationPending --> Closed: Outcome confirmed per policy
+    RevocationPending --> RevocationPending: Bounded retries and reconciliation
     Denied --> [*]
     Closed --> [*]
 ~~~
 
-Sơ đồ thể hiện trạng thái quản lý của tích hợp, không khẳng định mọi nền tảng cung cấp đúng các tên trạng thái này. Thời điểm consumer dừng sử dụng, thời điểm control plane ghi nhận thu hồi và thời điểm hệ thống đích thực sự vô hiệu hóa credential có thể khác nhau.
+The diagram depicts the integration's management states, without asserting every platform provides these exact state names. When the consumer stops usage, when the control plane records revocation, and when the target system actually invalidates the credential can occur at different times.
 
-Các bất biến nên được thiết kế từ đầu:
+Invariants that should be designed from the start:
 
-1. Consumer không tiếp tục dùng một lease mà nó đã biết là hết hạn hoặc bị thu hồi.
-2. Gia hạn thất bại không tự kéo dài thời hạn hiện có.
-3. Credential mới chỉ được kích hoạt sau khi đã kiểm tra đúng đích và đúng mức quyền cần thiết.
-4. Thu hồi lease cũ chỉ tác động credential cũ; nếu rotation dùng chung identity hoặc password thì phải tính ảnh hưởng trước khi cutover.
-5. Không đánh dấu thu hồi hoàn tất chỉ vì đã gửi request.
-6. Mọi lần cấp, gia hạn, thay thế và thu hồi đều liên kết được với chủ thể và mục đích sử dụng mà không ghi giá trị secret.
+1. Consumers do not continue using a lease known to be expired or revoked.
+2. Failed renewals do not automatically extend existing deadlines.
+3. New credentials are activated only after verifying the right target and required privilege level.
+4. Revoking an old lease affects only the old credential; if rotation shares an identity or password, assess impact before cutover.
+5. Never mark revocation complete simply because a request was sent.
+6. Every issuance, renewal, replacement, and revocation can be linked to the principal and purpose without logging secret values.
 
-Hết hạn quyền sử dụng và xóa bản sao credential trong ứng dụng đều cần thiết nhưng chưa đủ để chứng minh credential mất hiệu lực tại đích. Ngược lại, đích đã khóa credential cũng không tự chứng minh ứng dụng đã xóa toàn bộ bản sao.
+Expiring usage rights and clearing credential copies inside the application are necessary yet insufficient to prove the credential is invalid at the target. Conversely, the target locking a credential does not by itself prove the application deleted all copies.
 
-## 4. TTL, gia hạn và giới hạn thời gian tối đa
+## 4. TTL, renewal, and maximum lifetime limits
 
-### 4.1. TTL yêu cầu khác TTL được cấp
+### 4.1. Requested TTL differs from granted TTL
 
-Giả sử consumer yêu cầu TTL 30 phút, nhưng policy của role chỉ cho phép 15 phút. Consumer phải chấp nhận hoặc từ chối kết quả dựa trên TTL được cấp; không được lập lịch như thể đã nhận 30 phút.
+Suppose a consumer requests a 30-minute TTL, while the role policy allows only 15 minutes. The consumer must accept or reject the outcome based on the granted TTL; it must not schedule as though it received 30 minutes.
 
-Thời hạn thực tế còn có thể bị ràng buộc bởi cửa sổ phê duyệt, giới hạn của hệ thống đích, giới hạn của danh tính cấp phát và chính sách riêng của backend. Đây là các điểm cần xác nhận khi tích hợp, không phải mọi backend đều áp dụng giống nhau.
+Actual lifetime may also be bounded by approval windows, target system limits, issuer identity limits, and backend-specific policies. These must be verified during integration, as not all backends apply them identically.
 
-Một phản hồi minh họa, không phải schema API của sản phẩm cụ thể:
+An illustrative response, not an API schema for a specific product:
 
 ~~~json
 {
@@ -128,98 +128,98 @@ Một phản hồi minh họa, không phải schema API của sản phẩm cụ 
 }
 ~~~
 
-Các giá trị trong ví dụ chỉ mô tả ý nghĩa. Tên field, mốc tính TTL và cách biểu diễn credential phải theo hợp đồng thực tế. Không in toàn bộ phản hồi API trong log để “tiện debug”.
+Example values illustrate meaning only. Field names, TTL anchor points, and credential representation must follow the actual contract. Do not print full API responses in logs for "easy debugging."
 
-### 4.2. Gia hạn không có nghĩa là cộng TTL vô hạn
+### 4.2. Renewal does not mean adding TTL infinitely
 
-Với một mô hình có giới hạn tuổi thọ tuyệt đối, gọi:
+In a model with an absolute lifetime cap, let:
 
-- \(t_0\): thời điểm cấp ban đầu.
-- \(T_{max}\): tuổi thọ tối đa được phép kể từ lần cấp đó.
-- \(t\): thời điểm backend xử lý gia hạn.
-- \(\Delta\): thời lượng được đề nghị cho lần gia hạn.
+- \(t_0\): initial issuance timestamp.
+- \(T_{max}\): maximum lifetime allowed from that initial issuance.
+- \(t\): timestamp when the backend processes the renewal.
+- \(\Delta\): duration requested for the renewal.
 
-Mốc hết hạn mới trong mô hình minh họa phải thỏa:
+The new expiration timestamp in this illustrative model must satisfy:
 
 \[
 t_{expiry,new} \leq \min(t + \Delta,\ t_0 + T_{max})
 \]
 
-Đây là ràng buộc thiết kế cho ví dụ, không phải công thức API chung. Backend có thể từ chối gia hạn hoặc cấp thời hạn ngắn hơn. Phản hồi đã được backend xác nhận mới là căn cứ cập nhật deadline.
+This is a design constraint for the example, not a universal API formula. The backend may reject renewals or grant shorter durations. Only the backend-confirmed response is the authoritative basis for updating deadlines.
 
-Ví dụ lease được cấp lúc phút 0, TTL ban đầu 15 phút, tuổi thọ tối đa 45 phút:
+Example of a lease issued at minute 0, initial TTL 15 minutes, max lifetime 45 minutes:
 
-| Thời điểm xử lý | Thao tác | Mốc hết hạn được cấp trong ví dụ |
+| Processing time | Action | Expiration granted in example |
 | --- | --- | --- |
-| Phút 0 | Cấp lease mới | Phút 15 |
-| Phút 10 | Xin gia hạn thêm thời lượng 15 phút từ hiện tại | Phút 25 |
-| Phút 20 | Gia hạn được chấp nhận | Phút 35 |
-| Phút 30 | Gia hạn được chấp nhận nhưng bị chặn bởi giới hạn tuyệt đối | Phút 45 |
-| Phút 40 | Xin 15 phút nhưng không thể vượt giới hạn | Không vượt phút 45; cần chuyển sang lease mới |
+| Minute 0 | Issue new lease | Minute 15 |
+| Minute 10 | Request 15-minute renewal from now | Minute 25 |
+| Minute 20 | Renewal accepted | Minute 35 |
+| Minute 30 | Renewal accepted but capped by absolute limit | Minute 45 |
+| Minute 40 | Request 15 minutes but cannot exceed limit | Cannot pass minute 45; must switch to new lease |
 
-Không diễn giải “gia hạn 15 phút” thành “cộng 15 phút vào hạn cũ” nếu API không quy định như vậy. Không giả định mọi nền tảng đều có giới hạn tuổi thọ tuyệt đối giống ví dụ; cơ chế lease định kỳ hoặc mô hình khác phải được xử lý theo hợp đồng riêng.
+Do not interpret "renew by 15 minutes" as "add 15 minutes to the old deadline" unless the API specifies that. Do not assume every platform has an absolute lifetime cap like this example; periodic leases or other models must follow their respective contracts.
 
-Ngay cả khi **renewable=true**, backend vẫn có thể từ chối vì policy thay đổi, identity không còn quyền, lease đã kết thúc hoặc hệ thống đích không đáp ứng. Consumer cần cả luồng renew và luồng thay thế credential.
+Even when **renewable=true**, the backend may still deny due to policy changes, revoked identity permissions, ended lease, or target system unavailability. Consumers need both a renewal flow and a credential replacement flow.
 
-### 4.3. Lập lịch trước hạn và quản lý sai lệch đồng hồ
+### 4.3. Scheduling ahead of expiration and managing clock skew
 
-Không đợi sát thời điểm hết hạn mới renew. Cần dành thời gian cho độ trễ, retry, lấy lease thay thế và chuyển connection pool.
+Do not wait until right before expiration to renew. Reserve time for latency, retries, obtaining a replacement lease, and switching connection pools.
 
-Một mô hình lập lịch đơn giản:
+A simple scheduling model:
 
 ~~~text
 usableDeadline = expiryDeadline - safetyMargin
-renewAt = thời điểm nằm đủ sớm trước usableDeadline
+renewAt = timestamp sufficiently early before usableDeadline
 retryBudget <= usableDeadline - now
 ~~~
 
-Nếu tính theo TTL còn lại, có thể chọn một khoảng trước hạn, chẳng hạn khi đã dùng khoảng một nửa TTL, rồi thêm jitter có giới hạn để nhiều instance không renew đồng thời. Đây là tham số vận hành cần đo và điều chỉnh, không phải hằng số bảo mật áp dụng cho mọi workload.
+If calculating from remaining TTL, you may choose an advance threshold—such as after roughly half the TTL elapses—and add bounded jitter so multiple instances do not renew simultaneously. These are operational parameters to measure and tune, not security constants applicable to all workloads.
 
-Các nguyên tắc về thời gian:
+Time-handling principles:
 
-- Lưu mốc UTC cho audit, đối chiếu sự kiện và điều tra.
-- Dùng đồng hồ đơn điệu để đo khoảng chờ trong tiến trình, tránh timer bị ảnh hưởng bởi việc chỉnh đồng hồ hệ thống.
-- Khi chuyển TTL hoặc mốc hết hạn thành deadline nội bộ, tính cả ý nghĩa TTL trong API, thời gian request và sai số đồng hồ.
-- Không mặc định TTL bắt đầu từ lúc client nhận phản hồi nếu nó được tính từ lúc server cấp.
-- Sau restart, không khôi phục deadline đơn điệu cũ; phải xác minh hoặc lấy lại lease theo cơ chế được phép.
+- Record UTC timestamps for auditing, event correlation, and investigation.
+- Use monotonic clocks to measure wait intervals inside processes, avoiding timers distorted by system clock adjustments.
+- When converting TTL or expiration timestamps into internal deadlines, account for the API's TTL semantics, request latency, and clock skew.
+- Do not assume TTL starts when the client receives the response if it is measured from when the server issued it.
+- After a restart, do not restore old monotonic deadlines; verify or re-acquire leases via permitted mechanisms.
 
-Nếu thời gian hữu dụng còn lại không đủ cho một lần retry an toàn, chuyển sang phương án thay thế hoặc dừng sử dụng theo chính sách.
+If remaining usable time is insufficient for a safe retry, switch to the replacement path or stop usage per policy.
 
-## 5. Tích hợp lease vào ứng dụng và connection pool
+## 5. Integrating leases into applications and connection pools
 
-### 5.1. Phân công trách nhiệm rõ ràng
+### 5.1. Clear division of responsibility
 
-Có hai cách triển khai phổ biến ở mức kiến trúc:
+There are two common architectural approaches:
 
-| Cách tích hợp | Trách nhiệm chính | Điểm cần thiết kế |
+| Integration approach | Primary responsibility | Design considerations |
 | --- | --- | --- |
-| Ứng dụng quản lý lease | Client trong ứng dụng xác thực, cấp, renew, thay thế và revoke | Đồng bộ giữa luồng xử lý, tránh renew trùng, phân loại lỗi |
-| Agent hoặc thành phần trung gian quản lý lease | Thành phần trung gian lấy và duy trì credential, thông báo thay đổi cho ứng dụng | Kênh bàn giao secret, tính nhất quán khi cập nhật, reload và xác nhận ứng dụng đã sử dụng phiên bản mới |
+| Application manages lease | Client in app authenticates, acquires, renews, replaces, and revokes | Thread synchronization, avoiding duplicate renewals, error classification |
+| Agent or intermediary manages lease | Intermediary obtains and maintains credentials, notifying the app of changes | Secret handoff channel, update consistency, reload, and confirmation that app uses new version |
 
-Có agent không đồng nghĩa ứng dụng không cần xử lý hết hạn. Nếu ứng dụng chỉ đọc file một lần khi khởi động, agent có thể đã thay credential trên đĩa nhưng pool vẫn giữ credential cũ trong bộ nhớ.
+Having an agent does not mean the application can ignore expiration. If the application only reads a file once at startup, the agent may have updated credentials on disk while the pool still retains old credentials in memory.
 
-Cần quy định rõ ai là owner của lease, ai được renew, ai được revoke, ai phát tín hiệu thay đổi và ai xác nhận cutover. Khi có nhiều bản sao ứng dụng, không để mọi bản sao tự quản lý một lease dùng chung nếu chưa có cơ chế phối hợp.
+Explicitly define who owns the lease, who may renew, who may revoke, who emits change signals, and who confirms cutover. With multiple application replicas, do not let every replica independently manage a shared lease without a coordination mechanism.
 
-### 5.2. Quy trình thay credential có kiểm soát
+### 5.2. Controlled credential replacement workflow
 
-Với credential động độc lập cho từng thế hệ, một quy trình thay thế có thể gồm:
+For dynamic credentials independent per generation, a replacement flow may include:
 
-1. Lấy lease B trong khi lease A vẫn còn đủ thời gian hữu dụng.
-2. Kiểm tra B có thể xác thực vào đúng hệ thống đích và thực hiện phép thử tối thiểu, không gây thay đổi nghiệp vụ.
-3. Tạo pool hoặc thế hệ kết nối mới dùng B.
-4. Chuyển yêu cầu mới sang thế hệ B bằng cơ chế đồng bộ hoặc cập nhật tham chiếu nguyên tử.
-5. Cho kết nối cũ của A hoàn tất trong thời gian drain giới hạn; không nhận yêu cầu mới vào A.
-6. Đóng kết nối A còn lại theo chính sách khi hết thời gian drain.
-7. Yêu cầu thu hồi A và xác nhận kết quả theo khả năng của backend.
-8. Giải phóng tham chiếu tới credential A; tránh tạo thêm bản sao trong bộ nhớ, log hoặc file tạm.
+1. Acquire lease B while lease A still has sufficient usable time.
+2. Verify B can authenticate to the exact target system and execute a minimal, non-mutating check.
+3. Build a new pool or connection generation using B.
+4. Route new requests to generation B via synchronization or atomic reference swap.
+5. Let old connections of A finish within a bounded drain window; stop admitting new requests to A.
+6. Close remaining A connections per policy when the drain window expires.
+7. Request revocation of A and verify results per backend capabilities.
+8. Release references to credential A; avoid creating extra copies in memory, logs, or temp files.
 
-Thời gian chồng lấn giữa A và B phải đủ cho chuyển đổi nhưng được giới hạn. Nếu cấp B làm thay đổi mật khẩu của cùng một tài khoản A, quy trình song song này có thể không phù hợp: cần thiết kế rotation và reload theo đúng tính chất tài khoản dùng chung.
+The overlap window between A and B must be long enough for transition yet bounded. If issuing B changes the password of the same account A, this parallel flow may not fit: design rotation and reload to match shared-account behavior.
 
-Khi phát hiện nghi ngờ lộ credential, ưu tiên ứng phó sự cố có thể yêu cầu thu hồi ngay, đóng phiên hoặc chấp nhận gián đoạn thay vì drain như thay thế định kỳ.
+When suspected credential compromise occurs, incident response priorities may demand immediate revocation, session termination, or accepting disruption rather than draining as in routine replacement.
 
-### 5.3. Giả mã điều phối vòng đời
+### 5.3. Lifecycle orchestration pseudocode
 
-Giả mã sau mô tả luồng quyết định, không phải SDK hoặc chương trình có thể chạy trực tiếp:
+The following pseudocode illustrates the decision flow, not a runnable SDK or program:
 
 ~~~text
 current = acquireLease(workloadIdentity, approvedRole)
@@ -267,110 +267,110 @@ onShutdown():
     attemptOwnedLeaseRevocationWithinShutdownBudget()
 ~~~
 
-Trong triển khai thật, cần chống xử lý phản hồi cũ: một renew đang chờ cho lease A có thể trả về sau khi ứng dụng đã chuyển sang B. Phản hồi của A không được ghi đè trạng thái của B.
+In real implementations, guard against stale responses: a pending renewal for lease A might return after the application already switched to B. A's response must not overwrite B's state.
 
-Chỉ một tác vụ nên quyết định renew hoặc replace cho một lease trong cùng owner tại một thời điểm. Nếu không, nhiều luồng có thể đồng thời cấp lease mới, để lại tài khoản dư và làm mất dấu quan hệ giữa lease với consumer.
+Only one task should decide renewals or replacements for a lease within the same owner at a time. Otherwise, multiple threads might concurrently issue new leases, leaving orphaned accounts and losing track of lease-to-consumer mappings.
 
-Shutdown hook chỉ hỗ trợ thu hồi chủ động; nó có thể không chạy khi tiến trình bị kill, máy mất điện hoặc mạng đứt. Cơ chế hết hạn, thu hồi phía cấp phát và đối soát vẫn phải hoạt động độc lập.
+Shutdown hooks only assist proactive revocation; they may not run if the process is killed, power fails, or the network drops. Expiration, issuer-side revocation, and reconciliation mechanisms must still operate independently.
 
-## 6. Xử lý lỗi và trạng thái không chắc chắn
+## 6. Handling errors and uncertain states
 
-### 6.1. Phân loại lỗi theo hậu quả
+### 6.1. Classifying errors by consequence
 
-| Tình huống | Diễn giải | Hành động cần thiết |
+| Scenario | Interpretation | Required action |
 | --- | --- | --- |
-| Timeout khi renew | Chưa biết server có nhận và chấp nhận hay không | Không tự kéo dài deadline; kiểm tra trạng thái hoặc retry theo hợp đồng API |
-| Backend tạm thời không truy cập được | Có thể còn lease hợp lệ trong một khoảng hữu hạn | Tiếp tục trong hạn nếu policy cho phép; retry có giới hạn và chuẩn bị thay thế |
-| Lease không renewable hoặc bị từ chối dứt khoát | Renew không thể tiếp tục theo yêu cầu hiện tại | Lấy lease mới nếu vẫn được phép; không lặp renew vô hạn |
-| Lease được xác nhận revoked | Credential không còn được phép sử dụng | Dừng dùng và xử lý kết nối liên quan ngay theo chính sách |
-| Hết hạn mà chưa có credential thay thế | Không còn cơ sở cho quyền truy cập hiện tại | Dừng truy cập bằng credential đó; báo trạng thái suy giảm hoặc không sẵn sàng |
-| Revoke không tới được hệ thống đích | Quyết định thu hồi đã có nhưng thực thi chưa được xác nhận | Giữ trạng thái pending, cảnh báo, đối soát và thử lại có kiểm soát |
-| Timeout khi acquire | Có thể credential đã được tạo dù client chưa nhận được | Dùng idempotency hoặc cơ chế truy vết nếu backend hỗ trợ; theo dõi lease mồ côi |
+| Timeout on renew | Unknown whether server received and accepted | Do not extend deadline yourself; check status or retry per API contract |
+| Backend temporarily unreachable | A valid lease may remain for a bounded interval | Continue within bounds if policy allows; bounded retry and prepare replacement |
+| Lease non-renewable or permanently denied | Renewal cannot continue under current request | Acquire a new lease if still allowed; do not loop renewals infinitely |
+| Lease confirmed revoked | Credential is no longer permitted for use | Stop usage and handle related connections immediately per policy |
+| Expired without replacement credential | No valid basis remains for current access | Stop accessing with that credential; report degraded or unavailable state |
+| Revocation cannot reach target system | Revocation decision exists but execution is unconfirmed | Keep pending state, alert, reconcile, and retry under control |
+| Timeout on acquire | Credential may have been created even though client received no response | Use idempotency or tracing if backend supports it; monitor orphaned leases |
 
-Không đồng nhất mọi lỗi HTTP thành “thử lại sau”. Mã lỗi cụ thể và tính an toàn của retry phải được ánh xạ theo API thực tế.
+Do not treat every HTTP error identically as "retry later." Specific error codes and retry safety must map to the actual API.
 
-Nếu acquire có thể tạo tác dụng phụ, retry mù có thể tạo nhiều tài khoản. Một request ID do client sinh giúp đối chiếu audit nhưng **không tự làm thao tác trở thành idempotent**; backend phải có cơ chế tương ứng.
+If `acquire` can produce side effects, blind retries can create multiple accounts. A client-generated request ID helps correlate audits but **does not automatically make the operation idempotent**; the backend must provide corresponding support.
 
-### 6.2. Fail closed phải thể hiện bằng hành vi
+### 6.2. Fail closed must be reflected in behavior
 
-Khi hết thời hạn được phép, ứng dụng cần ngừng tạo thao tác mới bằng credential đó. Tùy loại workload, nó có thể từ chối yêu cầu phụ thuộc tài nguyên, dừng nhận job mới hoặc chuyển sang trạng thái chờ có giới hạn.
+Once the permitted deadline expires, the application must stop initiating new operations with that credential. Depending on the workload type, it may reject requests needing that resource, stop pulling new jobs, or enter a bounded waiting state.
 
-Không triển khai “dự phòng” bằng cách:
+Do not implement a "fallback" by:
 
-- Chuyển sang tài khoản quản trị lâu dài được nhúng trong cấu hình.
-- Bỏ qua deadline vì kết nối cũ vẫn chạy.
-- Nới quyền cho role để renew dễ hơn.
-- Coi lỗi xác thực là lý do ghi password ra log.
+- Switching to a long-lived administrative account embedded in configuration.
+- Ignoring deadlines because old connections still run.
+- Broadening role permissions to make renewals easier.
+- Treating authentication failures as a reason to write passwords to logs.
 
-Quyền truy cập khẩn cấp cần một quy trình break-glass riêng với phê duyệt, giới hạn thời gian, giám sát và kiểm tra sau sử dụng. Nó không nên là nhánh tự động âm thầm trong client quản lý lease.
+Emergency access needs a dedicated break-glass workflow with approvals, time bounds, monitoring, and post-use review. It should not be a silent automatic branch inside the lease-management client.
 
-### 6.3. Không biến lỗi thành đợt cấp phát hàng loạt
+### 6.3. Do not turn errors into a thundering herd of grants
 
-Khi bộ cấp phát phục hồi sau sự cố, nhiều instance có thể cùng renew hoặc xin lease mới. Cần jitter, backoff có giới hạn, giới hạn concurrency và cơ chế hạn chế tốc độ.
+When the issuer recovers after an outage, many instances may renew or request new leases simultaneously. Use jitter, bounded backoff, concurrency limits, and rate limiting.
 
-Backoff không được vượt quá deadline sử dụng. Nếu thời gian retry theo backoff đã lớn hơn phần thời gian an toàn còn lại, ứng dụng cần chuyển trạng thái thay vì tiếp tục chờ trong khi dùng credential hết hạn.
+Backoff must not exceed the usable deadline. If backoff retry delay exceeds remaining safe time, the application must transition state rather than keeping wait loops while using an expired credential.
 
-## 7. Thu hồi lease và xác nhận tại hệ thống đích
+## 7. Revoking leases and confirming at the target system
 
-Có ít nhất ba mốc cần phân biệt:
+At least three milestones must be distinguished:
 
-1. **Quyết định dừng quyền:** policy, người vận hành hoặc workflow xác định lease không còn được phép sử dụng.
-2. **Ghi nhận ở control plane:** hệ thống cấp phát nhận yêu cầu và quản lý trạng thái thu hồi.
-3. **Thực thi ở đích:** credential bị vô hiệu hóa và các phiên liên quan được xử lý theo yêu cầu.
+1. **Decision to stop access:** policy, operator, or workflow determines the lease is no longer permitted.
+2. **Control-plane recording:** issuing system receives the request and tracks revocation status.
+3. **Target execution:** credential is invalidated and related sessions are handled as required.
 
-Một API trả “accepted” có thể chỉ xác nhận nhận công việc bất đồng bộ. Cần xác định “revocation completed” có nghĩa gì trong hợp đồng: đã cập nhật metadata, đã thay đổi tài khoản tại đích, hay còn bao gồm đóng phiên.
+An API returning "accepted" may only confirm receipt of asynchronous work. Define what "revocation completed" means in the contract: metadata updated, target account modified, or sessions also terminated.
 
-### 7.1. Kết nối hiện hữu là một đối tượng kiểm soát riêng
+### 7.1. Existing connections are a separate control object
 
-Một phiên đã xác thực có thể có vòng đời khác credential tạo phiên. Không nên giả định đổi password, xóa lease hoặc khóa tài khoản luôn chấm dứt mọi kết nối hiện hữu.
+An authenticated session may have a different lifecycle from the credential that created it. Do not assume changing a password, deleting a lease, or locking an account always terminates all existing connections.
 
-Nếu yêu cầu an ninh là “sau thu hồi không còn thao tác đặc quyền”, phải kiểm chứng cả:
+If the security requirement is "no privileged operations after revocation," verify all of:
 
-- Đăng nhập mới bằng credential cũ bị từ chối.
-- Kết nối đã mở trước đó còn chạy được câu lệnh hay không.
-- Transaction dài, phiên bị treo hoặc tác vụ nền được xử lý thế nào.
-- Có cần cơ chế terminate session riêng ở đích không.
-- Thời gian từ quyết định thu hồi đến khi hành vi truy cập thực sự chấm dứt.
+- New logins with the old credential are rejected.
+- Previously opened connections can still execute statements or not.
+- How long transactions, idle sessions, or background tasks are handled.
+- Whether a separate session termination mechanism is needed at the target.
+- Latency from the revocation decision until access behavior actually ceases.
 
-Tính năng đóng phiên, quyền cần để thực hiện và ảnh hưởng giao dịch phụ thuộc hệ thống đích. Phép thử nên được thực hiện trên môi trường kiểm thử được cấp quyền.
+Session-killing capabilities, permissions needed to perform them, and transaction impacts depend on the target system. Tests should run in an authorized testing environment.
 
-### 7.2. Revoke pending phải quan sát được
+### 7.2. Pending revocations must be observable
 
-Nếu backend không thể kết nối tới đích, ghi nhận lease ở trạng thái cần xử lý; không chỉ xóa bản ghi quản lý để làm báo cáo “sạch”.
+If the backend cannot reach the target, record the lease as needing attention; do not merely delete the management record to keep reports "clean."
 
-Quy trình đối soát cần tìm được lease đến hạn nhưng chưa xác nhận vô hiệu hóa, credential tồn tại tại đích mà thiếu owner hợp lệ và lease không còn consumer sử dụng. Tùy kiến trúc, TTL native tại đích có thể giảm phụ thuộc vào control plane, nhưng cần kiểm chứng hành vi thực tế.
+Reconciliation processes must locate leases past due without confirmed invalidation, credentials existing at the target lacking valid owners, and leases with no remaining consumers. Depending on architecture, native target TTLs can reduce control-plane reliance, yet actual behavior must be verified.
 
-Trong ứng phó sự cố, thu hồi credential và điều tra hành vi là hai phần bổ sung cho nhau. Thu hồi không đảo ngược dữ liệu đã đọc, thay đổi đã thực hiện hoặc bí mật khác đã bị lấy trong thời gian credential còn hiệu lực.
+In incident response, credential revocation and activity investigation complement one another. Revocation does not undo data already read, changes already applied, or other secrets taken while the credential was valid.
 
-## 8. Chọn thời hạn và quyền quản lý lease theo rủi ro
+## 8. Choosing lease durations and management permissions by risk
 
-TTL nên xuất phát từ công việc và khả năng vận hành, không chỉ từ mong muốn “càng ngắn càng tốt”.
+TTL should derive from the job and operational capability, not merely a desire for "as short as possible."
 
-| Yếu tố | Câu hỏi cần trả lời | Ảnh hưởng đến thiết kế |
+| Factor | Question to answer | Impact on design |
 | --- | --- | --- |
-| Độ nhạy cảm của quyền | Credential có thể tác động đến dữ liệu hoặc hạ tầng nào? | Quyền càng mạnh càng cần hạn chế thời gian, phạm vi và giám sát |
-| Độ dài công việc | Job kéo dài bao lâu, có điểm dừng an toàn không? | Quyết định renew, thay credential giữa chừng và xử lý transaction |
-| Năng lực backend | Có chịu được tần suất cấp và renew của toàn fleet không? | TTL quá ngắn có thể làm tăng tải và nguy cơ gián đoạn |
-| Tốc độ chuyển credential | Ứng dụng reload hoặc thay pool mất bao lâu? | Cần đủ biên an toàn trước hạn |
-| Phụ thuộc mạng | Mất kết nối tới bộ cấp phát trong bao lâu là kịch bản cần xử lý? | Xác định ngân sách retry và chế độ suy giảm trong thời hạn còn hiệu lực |
-| Khả năng thu hồi tại đích | Có khóa credential và kết thúc phiên đáng tin cậy không? | Quyết định biện pháp bổ sung và cách đo thời gian thu hồi |
-| Phê duyệt JIT | Cửa sổ cho phép kết thúc vào lúc nào? | Lease và renew không được vượt phạm vi đã được phê duyệt |
+| Privilege sensitivity | What data or infrastructure can the credential affect? | Stronger permissions require tighter duration, scope, and monitoring |
+| Job duration | How long does the job run, and are there safe stopping points? | Determines renewal, mid-job credential replacement, and transaction handling |
+| Backend capacity | Can it sustain issuance and renewal frequency across the whole fleet? | Overly short TTLs can increase load and disruption risk |
+| Credential cutover speed | How long does app reload or pool replacement take? | Requires adequate safety margin ahead of expiry |
+| Network dependency | How long of an issuer disconnect must be tolerated? | Determines retry budget and degraded mode within valid duration |
+| Target revocation capability | Can credentials be locked and sessions reliably ended? | Determines compensating controls and how revocation time is measured |
+| JIT approval | When does the approved window close? | Leases and renewals must not exceed approved scope |
 
-Các quyền trên hệ thống cấp phát cũng cần least privilege:
+Permissions on the issuing system also require least privilege:
 
-- Consumer chỉ được xin credential của role và môi trường được giao.
-- Quyền renew hoặc revoke được ràng buộc theo cơ chế sở hữu của nền tảng.
-- Không cấp quyền quản trị lease toàn hệ thống chỉ để consumer thu hồi lease của chính nó.
-- Quyền gia hạn không được trở thành cách né phê duyệt lại.
-- Danh tính dùng để tạo hoặc thu hồi tài khoản tại đích cần được bảo vệ, kiểm kê và giám sát riêng.
+- Consumers may request credentials only for assigned roles and environments.
+- Renewal or revocation permissions are bound via the platform's ownership mechanism.
+- Do not grant system-wide lease admin permissions just so a consumer can revoke its own lease.
+- Renewal permissions must not become a way to bypass re-approval.
+- Identities used to create or revoke accounts on targets must be protected, inventoried, and monitored separately.
 
-Trong môi trường nhiều tenant hoặc nhiều mức tin cậy, không chia sẻ lease giữa các phạm vi đó chỉ để giảm số lần gọi API.
+In multi-tenant or multi-trust-tier environments, do not share leases across boundaries merely to reduce API call volume.
 
-## 9. Audit và chỉ số vận hành
+## 9. Audit and operational metrics
 
-Một sự kiện lease hữu ích nên cho phép trả lời “ai đã dùng quyền nào, vào lúc nào, vì lý do gì” mà không lộ credential.
+A useful lease event should answer "who used which privilege, when, and why" without exposing credentials.
 
-Ví dụ sự kiện minh họa:
+Illustrative event example:
 
 ~~~json
 {
@@ -386,88 +386,88 @@ Ví dụ sự kiện minh họa:
 }
 ~~~
 
-Tên workload, role và lease reference cũng có thể tiết lộ cấu trúc hệ thống; áp dụng phân quyền, che dữ liệu và thời gian lưu phù hợp. Tham chiếu lease trong log cần đủ để đối chiếu nhưng không nhất thiết phải là ID đầy đủ.
+Workload names, roles, and lease references can also reveal system structure; apply appropriate authorization, redaction, and retention. Lease references in logs should suffice for correlation without necessarily being full raw IDs.
 
-Các chỉ số nên quan sát:
+Metrics to observe:
 
-- Số lease đang hoạt động theo owner, role và môi trường.
-- Thời gian hữu dụng còn lại của lease đang phục vụ.
-- Tỷ lệ renew thành công, thất bại dứt khoát và lỗi tạm thời.
-- Thời gian acquire, renew và chuyển sang credential mới.
-- Số lần ứng dụng phải dừng truy cập vì không còn lease hợp lệ.
-- Số lease thu hồi pending và tuổi của yêu cầu pending lâu nhất.
-- Độ trễ từ quyết định thu hồi đến xác nhận thực thi ở đích.
-- Số credential mồ côi phát hiện qua đối soát.
+- Active leases by owner, role, and environment.
+- Remaining usable time of serving leases.
+- Renewal success, terminal failure, and transient error rates.
+- Time to acquire, renew, and cut over to new credentials.
+- Count of times applications had to stop access due to no valid lease remaining.
+- Count of pending revocations and age of the oldest pending request.
+- Latency from revocation decision to confirmed target execution.
+- Number of orphaned credentials detected via reconciliation.
 
-Ngưỡng cảnh báo cần gắn với thời gian còn lại để phục hồi. Cảnh báo khi credential đã hết hạn thường quá muộn để chuyển đổi êm.
+Alert thresholds should tie to remaining time to recover. Alerting only after a credential expires is usually too late for smooth transition.
 
-Không dùng lease ID duy nhất của từng lần cấp làm nhãn metric có số lượng giá trị không giới hạn. Dùng nhãn ổn định cho tổng hợp; để chi tiết truy vết trong log hoặc kho audit được kiểm soát.
+Do not use per-grant unique lease IDs as unbounded-cardinality metric labels. Use stable labels for aggregation; keep tracing details in controlled logs or audit stores.
 
-## 10. Bài thực hành: lease cho dịch vụ đối soát
+## 10. Practice lab: leases for a reconciliation service
 
-### 10.1. Bối cảnh
+### 10.1. Context
 
-Trong môi trường kiểm thử, dịch vụ đối soát cần đọc dữ liệu đơn hàng. Thiết kế minh họa có các điều kiện:
+In a test environment, the reconciliation service needs to read order data. The illustrative design specifies:
 
-- Danh tính workload riêng cho dịch vụ và môi trường.
-- Role chỉ được đọc tập dữ liệu cần cho đối soát; không có quyền DDL hoặc quản trị.
-- Credential động riêng cho mỗi instance hoặc mỗi job tùy mô hình sở hữu đã chọn.
-- TTL ban đầu 15 phút, tuổi thọ tối đa 45 phút theo policy của bài thực hành.
-- Tác vụ bảo trì lease chạy đủ sớm để còn ngân sách retry và chuyển pool.
-- Có kênh audit cho cấp phát, renew, thay thế và revoke.
-- Không sử dụng dữ liệu thật hoặc credential production.
+- Dedicated workload identity per service and environment.
+- Role restricted to reading the dataset needed for reconciliation; no DDL or admin privileges.
+- Separate dynamic credentials per instance or per job depending on the chosen ownership model.
+- Initial TTL of 15 minutes, maximum lifetime of 45 minutes per lab policy.
+- Lease maintenance task runs early enough to leave budget for retries and pool cutover.
+- Audit channel covering issuance, renewal, replacement, and revocation.
+- No real data or production credentials used.
 
-Các thời lượng trên chỉ là tham số lab. Hệ thống thật phải chọn theo rủi ro và số đo vận hành.
+These durations are lab parameters only. Real systems must choose values based on risk and operational measurements.
 
-### 10.2. Các tình huống cần thực hiện
+### 10.2. Scenarios to execute
 
-| Tình huống | Kết quả cần quan sát |
+| Scenario | Outcome to observe |
 | --- | --- |
-| Cấp lease và truy cập đúng phạm vi | Đọc dữ liệu cho phép thành công; thao tác vượt quyền bị từ chối |
-| Xin TTL lớn hơn policy | Consumer sử dụng TTL thực tế backend cấp và lập lại lịch đúng |
-| Gia hạn bình thường | Deadline được cập nhật từ phản hồi thành công, không làm đổi phạm vi quyền ngoài chính sách |
-| Tiến gần tuổi thọ tối đa | Consumer chuẩn bị credential mới trước khi lease cũ không thể gia hạn đủ thời gian |
-| Mất kết nối trong cửa sổ renew | Retry có giới hạn, có jitter, không vượt deadline hữu dụng |
-| Mất kết nối đến sau khi lease hết hạn | Không phát sinh truy cập mới bằng credential hết hạn |
-| Thu hồi chủ động | Có bằng chứng tại control plane và kiểm tra hành vi xác thực tại đích |
-| Giữ một kết nối cũ khi revoke | Xác định rõ kết nối còn hoạt động hay đã kết thúc; áp dụng cơ chế bổ sung nếu cần |
-| Ứng dụng restart | Không sử dụng mù credential cache và deadline cũ |
-| Timeout khi acquire | Có đối soát lease có thể đã được tạo; không che giấu credential mồ côi |
-| Tắt tiến trình đột ngột | Cơ chế hết hạn và xử lý phía cấp phát vẫn làm việc dù không có shutdown hook |
+| Acquire lease and access within scope | Permitted data reads succeed; out-of-scope actions denied |
+| Request TTL larger than policy | Consumer uses actual TTL granted by backend and reschedules properly |
+| Normal renewal | Deadline updates from successful response without expanding privilege scope |
+| Approaching maximum lifetime | Consumer prepares new credential before old lease can no longer renew enough time |
+| Connectivity loss in renewal window | Bounded retries with jitter, not exceeding usable deadline |
+| Connectivity loss past lease expiry | No new access occurs using expired credential |
+| Proactive revocation | Control-plane evidence recorded and target-side authentication behavior checked |
+| Hold an old connection during revocation | Clearly determine if connection stays alive or terminates; apply supplementary mechanism if needed |
+| Application restart | Do not blindly reuse cached credentials and old deadlines |
+| Timeout on acquire | Reconciliation checks potentially created leases; do not hide orphaned credentials |
+| Abrupt process termination | Expiration and issuer-side cleanup still work even without shutdown hooks |
 
-Tách riêng phép thử “hết hạn” khỏi phép thử “thu hồi chủ động”; hai đường thực thi có thể khác nhau. Với thu hồi bất đồng bộ, đo cả thời điểm request được chấp nhận và thời điểm hệ thống đích từ chối quyền thực sự.
+Separate "expiration" tests from "proactive revocation" tests; the two execution paths can differ. For asynchronous revocation, measure both when the request is accepted and when the target system actually rejects access.
 
-### 10.3. Bằng chứng hoàn thành
+### 10.3. Completion evidence
 
-Lưu lại timeline cấp, renew, thay thế, dừng sử dụng và xác nhận thu hồi. Ghi rõ sai lệch giữa mốc dự kiến với mốc quan sát, cách xử lý kết nối đang mở và trạng thái lease sau khi job kết thúc.
+Record timestamps of issuance, renewal, replacement, usage halt, and revocation confirmation. Note discrepancies between expected and observed times, handling of open connections, and lease status after the job finishes.
 
-Bằng chứng không chứa password, bearer token, phản hồi API nguyên vẹn hoặc file dump bộ nhớ. Khi cần chứng minh credential cũ bị từ chối, chỉ lưu kết quả và định danh truy vết đã được bảo vệ.
+Evidence must not contain passwords, bearer tokens, raw API responses, or memory dump files. When proving old credentials are rejected, save only outcomes and protected trace identifiers.
 
-## 11. Những hiểu nhầm cần tránh
+## 11. Misconceptions to avoid
 
-**“Lease hết hạn thì secret tự biến mất ở mọi nơi.”** Lease không thể xóa ngược mọi bản sao đã được consumer lấy. Cần giảm việc sao chép, vô hiệu hóa tại đích và quản lý bản sao cục bộ.
+**"When a lease expires, the secret vanishes everywhere."** Leases cannot retroactively erase all copies retrieved by consumers. Minimize copying, invalidate at the target, and manage local copies.
 
-**“Renewable nghĩa là có thể dùng mãi.”** Khả năng renew phụ thuộc policy, danh tính, trạng thái lease và khả năng backend. Consumer vẫn cần đường thay thế.
+**"Renewable means it can be used forever."** Renewal depends on policy, identity, lease state, and backend availability. Consumers still need a replacement path.
 
-**“Revoke API thành công nghĩa là mọi phiên đã bị cắt.”** Phải biết response xác nhận đến lớp nào và kiểm tra hành vi của phiên hiện hữu.
+**"A successful Revoke API call means all sessions are cut."** Know which layer the response confirms and check the behavior of existing sessions.
 
-**“TTL ngắn thay thế được least privilege.”** Credential quyền lớn vẫn nguy hiểm trong toàn bộ thời gian hiệu lực. Cần giới hạn cả quyền lẫn thời gian.
+**"Short TTL replaces least privilege."** Broadly privileged credentials remain dangerous for their entire validity window. Restrict both permissions and time.
 
-**“Lưu lease ID là đã có đủ quyền renew.”** Quyền gọi API renew phụ thuộc cơ chế xác thực và phân quyền; ID chỉ định danh đối tượng theo hợp đồng tương ứng.
+**"Storing the lease ID gives enough authority to renew."** Permission to call the renew API depends on authentication and authorization mechanisms; the ID only identifies the object per the contract.
 
-**“Ứng dụng có agent nên không cần reload credential.”** Thành phần cấp phát và thành phần sử dụng phải phối hợp. Credential được cập nhật nhưng pool không reload vẫn gây lỗi hoặc giữ phiên cũ.
+**"The app has an agent, so it doesn't need credential reload."** Issuer and consumer must coordinate. Updated credentials on disk without pool reload still cause errors or retain old sessions.
 
-**“Retry càng lâu càng tốt.”** Retry cần phù hợp loại lỗi và thời gian hữu dụng còn lại. Không kéo dài quyền bằng cách bỏ qua hạn khi hệ thống gặp sự cố.
+**"Retry for as long as possible."** Retries must match error types and remaining usable time. Never extend access by ignoring deadlines during system failures.
 
-## 12. Tự kiểm tra kiến thức
+## 12. Knowledge check
 
-1. Một mật khẩu tĩnh được đọc qua quyền truy cập có TTL 10 phút. Vì sao bản sao mật khẩu đó vẫn có thể là rủi ro sau phút thứ 10?
-2. Consumer yêu cầu TTL 30 phút nhưng nhận 12 phút. Deadline nào phải điều khiển lịch renew và dừng sử dụng?
-3. Renew bị timeout. Vì sao consumer không được tự cộng thêm thời gian vào deadline?
-4. Một lease còn renewable nhưng đã gần giới hạn tuổi thọ tối đa. Ứng dụng cần chuẩn bị điều gì?
-5. Khi chuyển từ credential A sang B, làm thế nào ngăn phản hồi renew muộn của A ghi đè trạng thái B?
-6. Làm sao chứng minh thu hồi đã ngăn đăng nhập mới và đã xử lý các phiên tồn tại?
-7. Vì sao shutdown hook không đủ để bảo đảm không còn credential mồ côi?
-8. Cần những trường audit nào để đối chiếu lease với workload và yêu cầu JIT mà không lộ secret?
+1. A static password is read under a 10-minute access grant. Why can a copy of that password still pose a risk after minute 10?
+2. A consumer requests a 30-minute TTL but receives 12 minutes. Which deadline must govern renewal scheduling and usage halt?
+3. A renewal times out. Why must the consumer not add extra time to its deadline on its own?
+4. A lease is still renewable yet nearing its maximum lifetime cap. What must the application prepare?
+5. When switching from credential A to B, how do you prevent a late renewal response for A from overwriting B's state?
+6. How do you prove revocation blocked new logins and handled existing sessions?
+7. Why are shutdown hooks insufficient to guarantee no orphaned credentials remain?
+8. Which audit fields are needed to correlate a lease with a workload and a JIT request without exposing secrets?
 
-Một tích hợp secret lease hoàn chỉnh phải quản lý được quyền từ lúc cấp đến khi kết thúc: consumer biết deadline, có đường gia hạn và thay thế, dừng sử dụng đúng lúc, còn hệ thống cấp phát theo dõi được kết quả vô hiệu hóa tại đích. Đây là nền tảng để PAM giảm quyền thường trực và giữ được bằng chứng vận hành cho tài khoản dịch vụ cũng như các truy cập đặc quyền.
+A complete secret lease integration must govern access from issuance to termination: consumers know deadlines, have renewal and replacement paths, halt usage on time, and the issuing system tracks target-side invalidation outcomes. This is the foundation for PAM to reduce standing privilege and maintain operational evidence for service accounts as well as privileged access.

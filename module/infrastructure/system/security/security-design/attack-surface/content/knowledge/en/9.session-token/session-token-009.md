@@ -1,37 +1,37 @@
-# Token introspection: kiểm tra trạng thái và quyền hiệu lực của token
+# Token Introspection: Checking Token Status and Effective Permissions
 
-**Token introspection** là cơ chế để một hệ thống đang bảo vệ tài nguyên hỏi nhà cung cấp ủy quyền xem một token có còn hợp lệ và được phép sử dụng trong ngữ cảnh hiện tại hay không. Trong OAuth 2.0, cơ chế này được mô tả trong RFC 7662. Một resource server gửi token đến introspection endpoint của authorization server; endpoint trả về thông tin trạng thái, trong đó trường `active` cho biết token có được xem là đang hoạt động theo chính sách của authorization server hay không.
+**Token introspection** is a mechanism allowing a resource-protecting system to ask an authorization provider whether a token is still valid and permitted in the current context. In OAuth 2.0, this mechanism is specified in RFC 7662. A resource server sends a token to the authorization server's introspection endpoint; the endpoint returns status information, where the `active` field indicates whether the token is considered active under the authorization server's policy.
 
-Introspection thường được dùng với opaque access token, vì resource server không thể tự đọc nội dung token. Nó cũng có thể được dùng với một số loại token khác nếu authorization server hỗ trợ. Với JWT access token, resource server có thể xác minh chữ ký và các claim tại chỗ, hoặc kết hợp xác minh cục bộ với introspection tùy yêu cầu về thu hồi, độ trễ và kiến trúc. Không phải mọi JWT đều cần introspection.
+Introspection is commonly used with opaque access tokens because resource servers cannot inspect token contents themselves. It can also be used with other token types if supported by the authorization server. For JWT access tokens, resource servers may validate signatures and claims locally, or combine local verification with introspection depending on revocation, latency, and architectural requirements. Not every JWT requires introspection.
 
-Trong quản lý bề mặt tấn công, introspection endpoint là một giao diện đặc quyền giữa resource server và authorization server. Nó nhận thông tin xác thực có giá trị cao, tiết lộ trạng thái token và có thể trở thành điểm nghẽn hoặc điểm bị lạm dụng nếu không được giới hạn. Kiểm kê cần ghi nhận ai được gọi endpoint, token nào được kiểm tra, dữ liệu nào được trả về, cách cache kết quả, cách xử lý khi endpoint không sẵn sàng và cách bảo vệ log.
+In attack surface management, the introspection endpoint is a privileged interface between resource servers and the authorization server. It receives high-value credentials, reveals token states, and can become a bottleneck or abuse target if unrestricted. The inventory must document who is permitted to call the endpoint, which tokens are checked, what data is returned, how results are cached, how unavailability is handled, and how logs are protected.
 
-## 1. Token introspection giải quyết vấn đề gì?
+## 1. What Problem Does Token Introspection Solve?
 
-Access token thường được cấp cho client để truy cập một API hoặc tài nguyên. Resource server cần biết token có hợp lệ, còn hạn, đúng issuer, đúng audience và có quyền phù hợp với thao tác hay không. Với opaque token, giá trị token thường không mang cấu trúc claim có thể giải mã tại resource server. Vì vậy, resource server cần hỏi authorization server hoặc một dịch vụ tin cậy để biết trạng thái token.
+Access tokens are typically issued to clients to access an API or resource. Resource servers need to know whether a token is valid, unexpired, from the right issuer, for the right audience, and holds sufficient permissions for the operation. With opaque tokens, the token value typically carries no claims decodable at the resource server. Thus, the resource server must query the authorization server or a trusted service to learn the token's status.
 
-Introspection cho phép authorization server áp dụng quyết định tập trung. Nó có thể đánh giá token dựa trên thời hạn, trạng thái thu hồi, client, grant, session, chính sách hoặc các điều kiện nội bộ khác. Resource server nhận kết quả để quyết định có tiếp tục xử lý request hay không.
+Introspection lets the authorization server enforce centralized decisions. It can evaluate tokens based on lifetime, revocation status, client, grant, session, policies, or other internal conditions. The resource server receives the result to decide whether to continue processing the request.
 
-Introspection giúp:
+Introspection helps:
 
-- Kiểm tra token có còn hoạt động theo trạng thái mà authorization server công bố.
-- Hỗ trợ thu hồi tập trung mà không phải chờ token tự hết hạn trong mọi trường hợp.
-- Lấy các thuộc tính cần thiết như subject, client, scope, audience và thời hạn.
-- Giảm nhu cầu để resource server hiểu định dạng hoặc cơ chế nội bộ của token opaque.
-- Áp dụng quyết định nhất quán cho nhiều API khi các API dùng chung authorization server.
-- Tạo điểm quan sát để phát hiện token bất thường, client lạ hoặc hành vi gọi introspection không bình thường.
+- Check whether a token remains active according to status published by the authorization server.
+- Support centralized revocation without always waiting for tokens to expire naturally.
+- Retrieve necessary attributes such as subject, client, scope, audience, and lifetimes.
+- Eliminate the need for resource servers to understand internal formats or mechanics of opaque tokens.
+- Apply consistent decisions across multiple APIs sharing an authorization server.
+- Provide an observation point to detect anomalous tokens, unknown clients, or abnormal introspection patterns.
 
-Introspection không thay thế toàn bộ bước authorization. `active: true` chỉ cho biết authorization server xem token là đang hoạt động; resource server vẫn phải kiểm tra token có dành cho API này, có scope hoặc quyền phù hợp, có đúng tenant và có đáp ứng chính sách nghiệp vụ hay không.
+Introspection does not replace the full authorization step. `active: true` only indicates that the authorization server considers the token active; the resource server must still verify that the token is intended for this API, carries suitable scopes or permissions, matches the tenant, and meets business policies.
 
-## 2. Các thành phần trong luồng introspection
+## 2. Components in the Introspection Flow
 
-Một luồng cơ bản có ba vai trò:
+A basic flow involves three roles:
 
-- **Client:** ứng dụng hoặc workload nhận access token và gửi request đến API.
-- **Authorization server:** cấp token và cung cấp introspection endpoint.
-- **Resource server:** API hoặc dịch vụ bảo vệ tài nguyên, xác minh token trước khi xử lý request.
+- **Client:** application or workload obtaining an access token and sending requests to an API.
+- **Authorization server:** issues tokens and exposes the introspection endpoint.
+- **Resource server:** API or service protecting resources, verifying tokens before processing requests.
 
-Resource server thường xác thực chính nó với introspection endpoint bằng thông tin xác thực của client được đăng ký, ví dụ HTTP Basic authentication hoặc phương thức khác được authorization server hỗ trợ. Token đang được kiểm tra được gửi trong request theo định dạng mà endpoint yêu cầu. Kênh kết nối cần được bảo vệ bằng TLS.
+The resource server typically authenticates itself to the introspection endpoint using registered client credentials, such as HTTP Basic authentication or another method supported by the authorization server. The token under inspection is sent in the request formatted as required by the endpoint. The transport channel must be protected with TLS.
 
 ```mermaid
 sequenceDiagram
@@ -40,24 +40,24 @@ sequenceDiagram
     participant A as Authorization server
     C->>R: API request + access token
     R->>A: POST introspection (token)
-    Note over R,A: TLS và xác thực resource server
-    A->>A: Kiểm tra trạng thái và chính sách token
-    A-->>R: active + claims được phép công bố
-    R->>R: Kiểm tra audience, scope và quyền nghiệp vụ
-    alt Token hợp lệ và đủ quyền
-        R-->>C: Xử lý API request
-    else Token không hợp lệ hoặc thiếu quyền
-        R-->>C: 401 hoặc 403 theo ngữ nghĩa
+    Note over R,A: TLS and resource server authentication
+    A->>A: Check token status and policy
+    A-->>R: active + permitted claims
+    R->>R: Verify audience, scope, and business permissions
+    alt Token valid and authorized
+        R-->>C: Process API request
+    else Token invalid or unauthorized
+        R-->>C: 401 or 403 per semantics
     end
 ```
 
-Trong thực tế, API gateway hoặc service mesh có thể thực hiện introspection thay cho từng backend. Khi đó cần ghi rõ nơi kiểm tra token, cách chuyển kết quả đáng tin cậy đến backend và cách ngăn client giả mạo header danh tính hoặc scope. Nếu backend vẫn có thể được gọi trực tiếp, phải bảo đảm nó không tin các header do client tự đặt để bỏ qua xác minh.
+In practice, an API gateway or service mesh may perform introspection on behalf of individual backends. When doing so, document where tokens are checked, how results are securely passed to backends, and how clients are prevented from spoofing identity or scope headers. If backends can still be reached directly, ensure they do not trust client-set headers to bypass verification.
 
-## 3. RFC 7662 và cấu trúc request/response
+## 3. RFC 7662 and Request/Response Structure
 
-RFC 7662 định nghĩa một HTTP endpoint nhận request introspection. Request thường dùng phương thức `POST` với dữ liệu form-encoded, gồm tham số `token` và tùy chọn `token_type_hint`. Resource server phải được xác thực theo chính sách của authorization server. Endpoint có thể hỗ trợ thêm phương thức xác thực client tùy cấu hình.
+RFC 7662 defines an HTTP endpoint accepting introspection requests. Requests typically use `POST` with form-encoded data, including the `token` parameter and optional `token_type_hint`. Resource servers must authenticate per authorization server policy. Endpoints may support additional client authentication methods depending on configuration.
 
-Ví dụ minh họa request bằng `curl`:
+Illustrative `curl` request example:
 
 ```bash
 curl --request POST \
@@ -68,38 +68,38 @@ curl --request POST \
   https://auth.example.com/oauth2/introspect
 ```
 
-Đây là ví dụ cấu trúc. Không ghi secret hoặc token thật vào shell history, tài liệu, ticket hay log. Trong môi trường thực tế, lấy thông tin xác thực từ secret manager hoặc cơ chế credential an toàn của runtime; xác minh chứng thư TLS và dùng endpoint chính thức của authorization server.
+This is a structural example. Never record real secrets or tokens in shell history, documentation, tickets, or logs. In real environments, retrieve credentials from a secret manager or secure runtime credential mechanism; verify TLS certificates and use the authorization server's official endpoint.
 
-### 3.1. Trường `active`
+### 3.1. The `active` Field
 
-Response introspection có trường Boolean `active`. Đây là trường bắt buộc theo RFC 7662. Nếu `active` là `true`, authorization server cho biết token đang hoạt động theo chính sách của nó. Nếu `false`, resource server không được chấp nhận token như một credential đang hoạt động.
+The introspection response contains a Boolean `active` field. This is mandatory under RFC 7662. If `active` is `true`, the authorization server indicates the token is active per its policy. If `false`, the resource server must not accept the token as an active credential.
 
-`active: false` có thể được trả về khi token không tồn tại, đã hết hạn, bị thu hồi, không được phát hành bởi server đó hoặc không được server công nhận trong ngữ cảnh kiểm tra. Resource server không nên dựa vào response để phân biệt các lý do nhạy cảm nếu authorization server không công bố chúng.
+`active: false` may be returned when the token does not exist, has expired, was revoked, was not issued by that server, or is not recognized in the inspection context. Resource servers should not rely on the response to distinguish sensitive reasons if the authorization server does not disclose them.
 
-`active: true` không tự động cấp quyền cho mọi API. Resource server phải tiếp tục kiểm tra audience, scope, client, subject, tenant, token type và các điều kiện riêng của tài nguyên.
+`active: true` does not automatically authorize every API. The resource server must still check audience, scope, client, subject, tenant, token type, and resource-specific conditions.
 
-### 3.2. Các thuộc tính có thể xuất hiện
+### 3.2. Attributes That May Appear
 
-RFC 7662 cho phép response chứa thêm thông tin token. Tùy authorization server và chính sách công bố, các trường thường gặp gồm:
+RFC 7662 permits the response to contain additional token metadata. Depending on the authorization server and disclosure policy, common fields include:
 
-| Trường | Ý nghĩa thường dùng | Cách resource server nên sử dụng |
+| Field | Common Meaning | How Resource Server Should Use It |
 |---|---|---|
-| `scope` | Các scope được cấp cho token | So sánh với scope cần cho endpoint và thao tác |
-| `client_id` | Client được cấp token | Kiểm tra client có được phép dùng API hoặc luồng này không |
-| `username` | Tên người dùng liên quan, nếu có | Chỉ dùng khi cần; không coi là định danh ổn định duy nhất |
-| `token_type` | Loại token | Xác minh phù hợp với loại credential mà API chấp nhận |
-| `exp` | Thời điểm hết hạn dạng Unix timestamp | Không sử dụng token sau thời điểm hết hạn |
-| `iat` | Thời điểm token được cấp | Hỗ trợ kiểm tra tuổi token và điều tra |
-| `nbf` | Thời điểm token bắt đầu có hiệu lực | Không chấp nhận token trước thời điểm này |
-| `sub` | Subject của token | Liên kết với danh tính hoặc chủ thể theo chính sách |
-| `aud` | Đối tượng nhận token | Xác nhận token được cấp cho resource server hiện tại |
-| `iss` | Issuer của token | Xác nhận nguồn phát hành tin cậy |
-| `jti` | Định danh token, nếu được cấp | Hỗ trợ truy vết hoặc đối chiếu thu hồi theo chính sách |
-| `cnf` | Thông tin ràng buộc credential trong một số profile | Xác minh sender-constrained token khi áp dụng |
+| `scope` | Scopes granted to the token | Compare against scopes required for the endpoint and operation |
+| `client_id` | Client issued the token | Verify whether the client is permitted to use this API or flow |
+| `username` | Associated username, if present | Use only when needed; do not treat as sole stable identifier |
+| `token_type` | Token type | Verify alignment with credential types accepted by the API |
+| `exp` | Expiration time as Unix timestamp | Reject token use after expiration timestamp |
+| `iat` | Time token was issued | Aids token age checks and investigation |
+| `nbf` | Time token becomes valid | Do not accept token before this timestamp |
+| `sub` | Subject of the token | Correlate with identity or principal per policy |
+| `aud` | Intended audience | Confirm token was issued for the current resource server |
+| `iss` | Token issuer | Confirm trusted issuance source |
+| `jti` | Token identifier, if issued | Aids tracing or revocation correlation per policy |
+| `cnf` | Credential binding info in certain profiles | Verify sender-constrained tokens when applicable |
 
-Không phải response nào cũng chứa mọi trường. Inventory cần ghi nhận schema thực tế do authorization server cung cấp và chỉ sử dụng thuộc tính cần thiết. Nếu một trường quan trọng vắng mặt, resource server cần có chính sách rõ ràng: từ chối, dùng nguồn tin cậy khác hoặc áp dụng quy tắc được phê duyệt. Không tự suy diễn giá trị thiếu.
+Not every response includes all fields. The inventory must document the actual schema provided by the authorization server and use only needed attributes. If a critical field is absent, the resource server needs an explicit policy: reject, consult another trusted source, or apply an approved rule. Never infer missing values automatically.
 
-### 3.3. Ví dụ response
+### 3.3. Example Response
 
 ```json
 {
@@ -115,184 +115,184 @@ Không phải response nào cũng chứa mọi trường. Inventory cần ghi nh
 }
 ```
 
-Các giá trị trên chỉ minh họa. Resource server cần kiểm tra `aud` có bao gồm API hiện tại, `scope` có đủ cho method, thời hạn còn hiệu lực và `iss` nằm trong danh sách nguồn tin cậy. Nếu API yêu cầu token gắn với một client hoặc tenant cụ thể, cần xác minh thêm `client_id`, subject và thuộc tính tương ứng.
+The values above are illustrative only. The resource server must check that `aud` includes the current API, `scope` suffices for the method, timestamps remain valid, and `iss` is in the trusted issuer list. If the API requires tokens bound to a specific client or tenant, also verify `client_id`, subject, and corresponding attributes.
 
-## 4. Phân biệt introspection, JWT validation và token revocation
+## 4. Distinguishing Introspection, JWT Validation, and Token Revocation
 
-Các cơ chế này có liên quan nhưng không thay thế nhau hoàn toàn:
+These mechanisms are related yet do not fully substitute for one another:
 
-| Cơ chế | Mục đích | Đặc điểm |
+| Mechanism | Purpose | Characteristics |
 |---|---|---|
-| Token introspection | Hỏi authorization server về trạng thái và thuộc tính token | Có request mạng đến endpoint tin cậy; hỗ trợ opaque token và trạng thái tập trung |
-| JWT validation | Resource server tự xác minh chữ ký và claim của JWT | Có thể xử lý cục bộ, nhưng trạng thái thu hồi có thể khó cập nhật tức thời nếu không có cơ chế bổ sung |
-| Token revocation | Yêu cầu authorization server thu hồi token hoặc grant theo cơ chế hỗ trợ | Thay đổi trạng thái phía phát hành; resource server cần biết hoặc kiểm tra trạng thái mới |
-| Session termination | Kết thúc phiên đăng nhập hoặc phiên ứng dụng | Có thể ảnh hưởng nhiều token/session tùy kiến trúc và chính sách |
+| Token introspection | Query authorization server about token status and attributes | Requires network request to trusted endpoint; supports opaque tokens and centralized state |
+| JWT validation | Resource server locally verifies JWT signature and claims | Can execute locally, yet revocation state may be hard to update instantaneously without extra mechanisms |
+| Token revocation | Request authorization server to revoke a token or grant per supported mechanism | Updates state on issuance side; resource servers must learn or check the updated state |
+| Session termination | End a login session or application session | May affect multiple tokens/sessions depending on architecture and policy |
 
-Với JWT, xác minh chữ ký là điều kiện cần nhưng chưa đủ. Resource server vẫn cần kiểm tra issuer, audience, thời hạn, thuật toán được phép, loại token và quyền. Nếu yêu cầu phát hiện thu hồi nhanh, có thể kết hợp danh sách thu hồi, introspection, sự kiện cập nhật hoặc thời hạn token ngắn.
+For JWTs, verifying the signature is necessary but insufficient. Resource servers must still check issuer, audience, lifetimes, allowed algorithms, token type, and permissions. If fast revocation detection is needed, combine revocation lists, introspection, update events, or short token lifetimes.
 
-Với opaque token, introspection là cách phổ biến để resource server biết trạng thái token. Tuy nhiên, resource server cần thiết kế cache và hành vi khi authorization server không sẵn sàng. Việc gọi introspection cho từng request có thể tăng độ trễ và tải; cache quá lâu lại làm chậm khả năng phản ánh thu hồi.
+For opaque tokens, introspection is the common way for resource servers to check token status. However, resource servers must design caching and behavior when the authorization server is unavailable. Calling introspection on every request can increase latency and load; caching too long delays reflecting revocations.
 
-## 5. Xác thực resource server với introspection endpoint
+## 5. Authenticating Resource Servers to the Introspection Endpoint
 
-Introspection endpoint tiết lộ thông tin về token nên không được để bất kỳ client Internet nào tùy ý truy vấn. Authorization server cần xác thực resource server và giới hạn quyền truy vấn theo đăng ký, phạm vi hoặc chính sách.
+The introspection endpoint reveals information about tokens and must not be exposed to arbitrary Internet clients for querying. The authorization server must authenticate resource servers and restrict query permissions by registration, scope, or policy.
 
-Các biện pháp cần xem xét:
+Measures to consider:
 
-- Cấp credential riêng cho từng resource server hoặc workload; tránh dùng chung secret giữa nhiều API.
-- Ưu tiên cơ chế xác thực client mạnh được nền tảng hỗ trợ, như private-key JWT hoặc mutual TLS khi phù hợp.
-- Lưu secret và private key trong hệ thống quản lý bí mật; không hard-code hoặc ghi log.
-- Giới hạn resource server được gọi introspection và loại token mà nó được phép kiểm tra.
-- Dùng TLS, xác minh hostname và chứng thư của authorization server.
-- Xoay vòng và thu hồi credential; có quy trình xử lý khi credential bị lộ.
-- Giới hạn mạng hoặc private connectivity khi kiến trúc hỗ trợ, nhưng vẫn yêu cầu xác thực ở lớp ứng dụng.
-- Áp dụng rate limit và giám sát theo client để ngăn lạm dụng hoặc dò trạng thái token.
-- Tránh trả thông tin chi tiết cho caller không được xác thực.
+- Issue separate credentials per resource server or workload; avoid sharing secrets across multiple APIs.
+- Prefer strong platform-supported client authentication, such as private-key JWT or mutual TLS where appropriate.
+- Store secrets and private keys in secret management systems; never hardcode or log them.
+- Restrict which resource servers can call introspection and which token types they may inspect.
+- Use TLS and verify the authorization server's hostname and certificate.
+- Rotate and revoke credentials; establish procedures for exposed credentials.
+- Restrict networks or use private connectivity where supported, while still requiring application-layer authentication.
+- Enforce per-client rate limits and monitoring to prevent abuse or token-status probing.
+- Avoid returning detailed error info to unauthenticated callers.
 
-Không gửi token của người dùng đến một introspection endpoint chỉ dựa trên URL nhận từ request hoặc cấu hình không được xác minh. Resource server phải dùng endpoint tin cậy gắn với issuer đã cấu hình.
+Never send user tokens to an introspection endpoint based solely on a URL from a request or unverified configuration. Resource servers must use the trusted endpoint tied to the configured issuer.
 
-## 6. Kiểm tra kết quả introspection trước khi cho phép truy cập
+## 6. Validating Introspection Results Before Granting Access
 
-Sau khi nhận response, resource server cần áp dụng một chuỗi kiểm tra nhất quán. Không nên chỉ kiểm tra `active` rồi cho phép mọi thao tác.
+After receiving a response, the resource server must apply a consistent validation sequence. Never check `active` alone and permit all operations.
 
-### 6.1. Kiểm tra trạng thái và thời gian
+### 6.1. Status and Time Checks
 
-- Response có định dạng hợp lệ và đến từ endpoint tin cậy không?
-- `active` có phải Boolean và có giá trị `true` không?
-- Token có còn trong thời hạn `exp` không?
-- Nếu có `nbf`, thời điểm hiện tại đã đạt điều kiện chưa?
-- Có chính sách giới hạn tuổi token hoặc thời gian lệch đồng hồ không?
+- Is the response properly formatted and from the trusted endpoint?
+- Is `active` a Boolean equal to `true`?
+- Is the token within its `exp` lifetime?
+- If `nbf` is present, has the current time reached the validity window?
+- Is there a policy limiting token age or acceptable clock skew?
 
-### 6.2. Kiểm tra issuer, audience và loại token
+### 6.2. Issuer, Audience, and Token Type Checks
 
-`iss` cần khớp issuer tin cậy; `aud` cần bao gồm resource server hoặc API đang xử lý. Không chấp nhận token chỉ vì nó hoạt động ở một API khác. Xác minh `token_type` hoặc profile token phù hợp, tránh dùng ID token như access token. ID token được thiết kế để client xác nhận thông tin đăng nhập; nó không tự động là credential để gọi API.
+`iss` must match a trusted issuer; `aud` must include the handling resource server or API. Do not accept a token merely because it works on a different API. Verify `token_type` or token profile matches, avoiding using ID tokens as access tokens. ID tokens are designed for clients to confirm login details; they are not automatically credentials for calling APIs.
 
-### 6.3. Kiểm tra scope, client và subject
+### 6.3. Scope, Client, and Subject Checks
 
-Scope phải đáp ứng quyền tối thiểu cho endpoint và method. Một token có `orders.read` không nên được dùng cho thao tác ghi. Nếu API dùng quyền theo đối tượng hoặc tenant, cần xác minh subject được phép truy cập đúng tài nguyên; scope rộng không thay thế kiểm tra quyền theo từng bản ghi.
+Scopes must meet the minimum permissions for the endpoint and HTTP method. A token with `orders.read` must not be accepted for write operations. If the API enforces object-level or tenant-level permissions, verify the subject is allowed to access that specific resource; broad scopes do not replace per-record authorization checks.
 
-`client_id` có thể được dùng để giới hạn loại client được phép gọi API. `sub` cần được diễn giải theo issuer và loại grant; không giả định mọi subject đều là người dùng con người. Với client credentials, subject có thể đại diện cho client hoặc principal khác tùy authorization server.
+`client_id` can be used to restrict which client types may call the API. `sub` must be interpreted according to issuer and grant type; do not assume every subject is a human user. With client credentials, `sub` may represent the client or another principal depending on the authorization server.
 
-### 6.4. Kiểm tra sender constraint khi áp dụng
+### 6.4. Sender-Constraint Checks When Applicable
 
-Bearer token có thể được sử dụng bởi bất kỳ bên nào sở hữu token. Với token được ràng buộc vào client hoặc khóa, resource server cần xác minh bằng chứng tương ứng, ví dụ mTLS certificate binding hoặc DPoP proof theo profile được triển khai. Không coi trường `cnf` xuất hiện trong response là đủ nếu chưa kiểm tra bằng chứng từ request và quy tắc của profile.
+Bearer tokens can be used by any party holding the token. For tokens bound to a client or key, the resource server must verify the corresponding proof, such as mTLS certificate binding or DPoP proof per the deployed profile. Do not treat the mere presence of `cnf` in the response as sufficient without verifying proof from the request and profile rules.
 
-## 7. Cache introspection và cân bằng độ trễ với thu hồi
+## 7. Introspection Caching: Balancing Latency and Revocation
 
-Gọi authorization server ở mọi request giúp nhận trạng thái mới nhất theo thời điểm truy vấn, nhưng làm tăng độ trễ, tải và phụ thuộc mạng. Cache response có thể giảm chi phí, nhưng tạo khoảng thời gian mà resource server tiếp tục chấp nhận token sau khi token bị thu hồi.
+Calling the authorization server on every request yields the freshest status at query time, yet increases latency, load, and network dependency. Caching responses reduces cost, but creates a window where resource servers continue accepting a token after it is revoked.
 
-Khi thiết kế cache, cần xác định:
+When designing caches, define:
 
-- **TTL tối đa:** thời gian cache không được vượt quá thời gian còn lại của token và giới hạn do chính sách bảo mật đặt ra.
-- **Loại token:** token có quyền cao hoặc thao tác nhạy cảm có thể cần TTL ngắn hơn hoặc introspection thường xuyên hơn.
-- **Kết quả inactive:** có thể cache ngắn để giảm truy vấn lặp, nhưng cần cân nhắc trường hợp token vừa được cấp hoặc trạng thái thay đổi.
-- **Invalidation:** có cơ chế xóa cache khi nhận sự kiện thu hồi hoặc thay đổi trạng thái nếu nền tảng hỗ trợ.
-- **Key cache:** không lưu token thô làm key dễ quan sát; dùng digest an toàn và giới hạn nơi lưu.
-- **Phạm vi cache:** không chia sẻ kết quả giữa issuer, audience, tenant hoặc resource server khác nhau nếu chính sách khác nhau.
-- **Bảo vệ dữ liệu:** cache cần giới hạn quyền truy cập, thời gian lưu và không ghi token/claims nhạy cảm ra log.
+- **Maximum TTL:** cache duration must not exceed the remaining token lifetime or security policy limits.
+- **Token sensitivity:** high-privilege tokens or sensitive actions may require shorter TTLs or more frequent introspection.
+- **Inactive results:** may be cached briefly to curb repeated lookups, though consider newly issued tokens or status transitions.
+- **Invalidation:** provide cache eviction upon receiving revocation or status-change events if supported by the platform.
+- **Cache keys:** do not store raw tokens as observable keys; use secure digests and restrict storage access.
+- **Cache scope:** do not share results across different issuers, audiences, tenants, or resource servers if policies differ.
+- **Data protection:** caches need restricted access permissions, retention limits, and must not log tokens or sensitive claims.
 
-TTL cần được tính theo thời điểm hết hạn. Ví dụ, nếu token chỉ còn 20 giây, cache không thể giữ kết quả active thêm 60 giây. Cần xử lý clock skew có giới hạn và không để giá trị cache kéo dài vượt `exp`.
+TTL must be calculated against the expiration timestamp. For instance, if a token has only 20 seconds remaining, the cache cannot retain an active result for 60 seconds. Account for bounded clock skew and never let cached entries outlive `exp`.
 
-### 7.1. Cache theo mức độ rủi ro
+### 7.1. Risk-Based Caching
 
-Một API đọc nội dung ít nhạy cảm có thể chấp nhận cache ngắn theo chính sách chung. API quản trị, thay đổi quyền, thanh toán hoặc xuất dữ liệu hàng loạt thường cần kiểm tra trạng thái gần thời gian thực hơn. Quyết định cần dựa trên tác động nếu token bị thu hồi nhưng vẫn được chấp nhận trong thời gian cache.
+An API reading low-sensitivity content may accept short caching under general policy. Administrative, permission-changing, payment, or bulk data-export APIs typically require near-real-time status checks. Decisions must weigh the impact of a revoked token remaining accepted during the cache window.
 
-### 7.2. Thu hồi và tính nhất quán
+### 7.2. Revocation and Consistency
 
-Nếu authorization server hỗ trợ sự kiện thu hồi hoặc kênh thông báo, resource server có thể dùng chúng để vô hiệu hóa cache sớm. Tuy nhiên, cần xác minh tính xác thực, thứ tự, khả năng mất sự kiện và cơ chế reconciliation. Nếu sự kiện bị mất, cache có thể giữ trạng thái cũ cho đến khi TTL hết hạn.
+If the authorization server supports revocation events or notification channels, resource servers can use them to invalidate caches early. However, verify authenticity, ordering, event loss possibilities, and reconciliation mechanisms. If an event is lost, caches may hold stale state until TTL expires.
 
-Không tuyên bố thu hồi tức thời nếu hệ thống còn cache hoặc có resource server chưa nhận cập nhật. Hãy ghi rõ giới hạn thời gian thu hồi thực tế trong kiến trúc và SLA.
+Never claim immediate revocation if caches remain or resource servers have not received updates. Document realistic revocation time bounds in the architecture and SLA.
 
-## 8. Xử lý lỗi khi introspection endpoint không sẵn sàng
+## 8. Handling Errors When the Introspection Endpoint Is Unavailable
 
-Authorization server có thể không truy cập được do mạng, DNS, TLS, timeout, rate limit, sự cố dịch vụ hoặc credential của resource server hết hạn. Cách resource server xử lý lỗi ảnh hưởng trực tiếp đến tính bảo mật và khả dụng.
+The authorization server may become unreachable due to network, DNS, TLS, timeouts, rate limits, service outages, or expired resource server credentials. How the resource server handles errors directly impacts security and availability.
 
-| Tình huống | Hành vi cần xem xét |
+| Scenario | Behavior to Consider |
 |---|---|
-| Token inactive | Từ chối request theo chính sách xác thực; không coi là lỗi tạm thời |
-| Introspection trả response sai định dạng | Không chấp nhận token dựa trên dữ liệu không xác minh được; ghi nhận lỗi vận hành |
-| Timeout hoặc kết nối thất bại | Áp dụng chính sách fail-closed hoặc cơ chế dự phòng đã được phê duyệt |
-| HTTP `429` | Tôn trọng giới hạn, backoff và tránh retry dồn dập |
-| HTTP `5xx` | Retry có giới hạn nếu an toàn; theo dõi availability và circuit breaker |
-| Credential resource server không hợp lệ | Cảnh báo vận hành, không thử credential tùy tiện hoặc fallback bỏ xác thực |
-| Cache active còn hiệu lực | Chỉ dùng nếu chính sách cho phép và TTL chưa hết, token chưa hết hạn |
+| Inactive token | Reject request per authentication policy; do not treat as transient error |
+| Malformed introspection response | Do not accept token based on unverifiable data; log operational error |
+| Timeout or connection failure | Apply fail-closed policy or pre-approved fallback mechanism |
+| HTTP `429` | Respect limits, back off, and avoid aggressive retries |
+| HTTP `5xx` | Bounded retries if safe; monitor availability and circuit breakers |
+| Invalid resource server credential | Alert operations; do not try arbitrary credentials or fall back to skipping auth |
+| Valid cached active entry | Use only if policy permits, cache TTL is unexpired, and token is unexpired |
 
-Với fail-closed, resource server từ chối hoặc tạm ngừng xử lý khi không thể xác minh token. Cách này bảo vệ quyền nhưng có thể làm gián đoạn dịch vụ. Fail-open có thể duy trì khả dụng nhưng có nguy cơ chấp nhận token đã bị thu hồi hoặc không hợp lệ. Không nên dùng fail-open chung cho mọi API; nếu có ngoại lệ, cần giới hạn endpoint, thời gian, loại token và người phê duyệt.
+With fail-closed, the resource server rejects or pauses processing when unable to verify tokens. This protects privileges yet can disrupt service during authorization server or state-store outages. Fail-open maintains availability at the risk of accepting revoked or invalid tokens. Do not apply fail-open broadly across all APIs; any exception must be bounded by endpoint, duration, token type, and designated approver.
 
-Retry phải có giới hạn, exponential backoff và jitter phù hợp. Không retry vô hạn hoặc làm tăng tải lên authorization server khi đang có sự cố. Circuit breaker có thể ngăn hệ thống tiếp tục gọi một endpoint đang lỗi; khi mở circuit, hành vi với request mới phải tuân theo chính sách đã định.
+Retries must be bounded with exponential backoff and jitter. Never retry indefinitely or amplify load on a struggling authorization server. Circuit breakers can prevent repeated calls to a failing endpoint; while open, handling of new requests must adhere to defined policy.
 
-## 9. Bảo vệ dữ liệu, log và quyền riêng tư
+## 9. Data Protection, Logging, and Privacy
 
-Token là credential có thể cho phép truy cập tài nguyên. Không ghi token thô vào log, trace, metric label, ticket, URL hoặc thông báo lỗi. Response introspection có thể chứa subject, username, scope, audience và dữ liệu định danh; chỉ thu thập trường cần thiết và bảo vệ tương tự dữ liệu bảo mật khác.
+Tokens are credentials capable of granting resource access. Never write raw tokens into logs, traces, metric labels, tickets, URLs, or error messages. Introspection responses can contain subject, username, scope, audience, and identity attributes; collect only necessary fields and protect them like other security data.
 
-Log vận hành có thể ghi nhận:
+Operational logs may record:
 
-- Resource server/client ID thực hiện truy vấn.
-- Issuer hoặc tenant đã cấu hình.
-- Kết quả active/inactive và loại lỗi ở mức cần thiết.
-- Request ID, latency, status HTTP và thời điểm.
-- Loại token hoặc scope đã được chuẩn hóa nếu cần điều tra.
-- Kết quả kiểm tra audience/authorization mà không lưu token hoặc payload đầy đủ.
+- Resource server/client ID performing the query.
+- Configured issuer or tenant.
+- Active/inactive outcome and error category at necessary detail.
+- Request ID, latency, HTTP status, and timestamp.
+- Token type or normalized scopes if needed for investigation.
+- Audience/authorization check results without storing full tokens or payloads.
 
-Nếu cần liên kết các lần kiểm tra cùng một token, dùng fingerprint hoặc digest được thiết kế phù hợp, không dùng token thô. Cần đánh giá khả năng suy ra token từ digest, quyền truy cập log, thời hạn lưu giữ và nguy cơ liên kết dữ liệu giữa các hệ thống.
+If correlating checks for the same token is necessary, use an appropriately designed fingerprint or digest rather than raw tokens. Assess the risk of inferring tokens from digests, log read permissions, retention limits, and cross-system correlation risks.
 
-Authorization server cũng cần giới hạn response theo resource server được xác thực. Không trả mọi claim hoặc thông tin hồ sơ nếu API chỉ cần biết trạng thái, scope và audience. Nguyên tắc tối thiểu dữ liệu giúp giảm hậu quả nếu log hoặc resource server bị xâm phạm.
+Authorization servers must also scope responses per authenticated resource server. Do not return all claims or profile details when an API only needs status, scopes, and audience. Data minimization reduces blast radius if logs or a resource server are compromised.
 
-## 10. Introspection endpoint như một tài sản cần bảo vệ
+## 10. Introspection Endpoint as a Protected Asset
 
-Introspection endpoint có thể bị lạm dụng để dò trạng thái token, gây tải hoặc lấy thông tin claim. Do đó, endpoint cần được quản lý như API nhạy cảm.
+The introspection endpoint can be abused to probe token statuses, generate load, or harvest claim details. Therefore, the endpoint must be governed as a sensitive API.
 
-Các kiểm soát nên có:
+Controls to have:
 
-- Chỉ chấp nhận request từ resource server được đăng ký và xác thực.
-- Xác minh token được gửi theo đúng định dạng và giới hạn kích thước request.
-- Áp dụng rate limit theo resource server, client và nguồn truy cập.
-- Không trả chi tiết lý do token inactive cho caller nếu không cần thiết.
-- Giới hạn claim trả về theo quyền và mục đích của resource server.
-- Bảo vệ credential introspection và hỗ trợ xoay vòng.
-- Dùng TLS và quản lý chứng thư, hostname, endpoint discovery đáng tin cậy.
-- Ghi audit cho thay đổi cấu hình, client registration và chính sách endpoint.
-- Giám sát số lượng token được kiểm tra, tỷ lệ inactive, lỗi xác thực và nguồn gọi bất thường.
-- Có kế hoạch mở rộng, cache và phục hồi để endpoint không trở thành điểm nghẽn.
+- Accept requests only from registered and authenticated resource servers.
+- Validate submitted token formatting and bound request sizes.
+- Apply rate limiting by resource server, client, and calling source.
+- Avoid returning detailed reasons why a token is inactive unless necessary.
+- Restrict returned claims based on the resource server's permissions and purpose.
+- Protect introspection credentials and support rotation.
+- Use TLS and manage certificates, hostnames, and trusted endpoint discovery.
+- Log audit events for configuration changes, client registrations, and endpoint policies.
+- Monitor inspected token volume, inactive rates, authentication failures, and anomalous callers.
+- Plan scaling, caching, and resilience so the endpoint does not become a single point of failure.
 
-Nếu nhiều resource server dùng chung một credential, việc thu hồi hoặc điều tra trở nên khó hơn. Nên tách credential theo workload hoặc miền tin cậy khi khả thi và giới hạn quyền theo nhu cầu.
+If multiple resource servers share a single credential, revocation and investigation become harder. Separate credentials by workload or trust domain when feasible and scope permissions to need.
 
-## 11. Kiểm kê và đánh giá rủi ro
+## 11. Inventory and Risk Assessment
 
-Mỗi luồng introspection nên có bản ghi riêng. Nếu một resource server dùng nhiều authorization server hoặc nhiều issuer, ghi nhận từng endpoint và chính sách riêng.
+Each introspection flow should have its own record. If a resource server uses multiple authorization servers or issuers, document each endpoint and policy separately.
 
-| Nhóm | Trường cần ghi nhận | Câu hỏi cần trả lời |
+| Category | Fields to Record | Questions to Answer |
 |---|---|---|
-| Định danh | Introspection ID, endpoint URL, issuer | Đây là endpoint của authorization server nào? |
-| Caller | Resource server ID, client registration, workload identity | Ai được phép truy vấn? |
-| Token | Token type, issuer, audience, profile | Loại token nào được introspect? |
-| Giao thức | HTTP method, content type, TLS, client authentication | Request được bảo vệ ra sao? |
-| Response | Active, claim được trả về, schema/version | Resource server nhận thông tin nào? |
-| Authorization | Audience, scope, subject, client, tenant checks | Kết quả được dùng để cho phép hành động nào? |
-| Cache | TTL, key strategy, invalidation, cache scope | Thu hồi có thể bị trễ bao lâu? |
-| Availability | Timeout, retry, circuit breaker, fail policy | Điều gì xảy ra khi endpoint lỗi? |
-| Logging | Redaction, request ID, retention, access control | Có thể điều tra mà không lộ credential không? |
-| Ownership | Owner team, security contact, operator | Ai xử lý thay đổi và sự cố? |
-| Lifecycle | Active, deprecated, last review, credential rotation | Endpoint và credential còn cần thiết không? |
+| Identification | Introspection ID, endpoint URL, issuer | Which authorization server owns this endpoint? |
+| Caller | Resource server ID, client registration, workload identity | Who is allowed to query? |
+| Token | Token type, issuer, audience, profile | Which token types are introspected? |
+| Protocol | HTTP method, content type, TLS, client authentication | How are requests protected? |
+| Response | Active, returned claims, schema/version | What info does the resource server receive? |
+| Authorization | Audience, scope, subject, client, tenant checks | What actions do results authorize? |
+| Cache | TTL, key strategy, invalidation, cache scope | How long can revocation be delayed? |
+| Availability | Timeout, retry, circuit breaker, fail policy | What happens when the endpoint fails? |
+| Logging | Redaction, request ID, retention, access control | Can incidents be investigated without leaking credentials? |
+| Ownership | Owner team, security contact, operator | Who handles changes and incidents? |
+| Lifecycle | Active, deprecated, last review, credential rotation | Are the endpoint and credentials still needed? |
 
-Các phát hiện thường cần ưu tiên gồm:
+Findings typically warranting priority include:
 
-| Phát hiện | Tác động tiềm tàng | Hướng xử lý ban đầu |
+| Finding | Potential Impact | Initial Remediation Direction |
 |---|---|---|
-| Introspection endpoint không yêu cầu xác thực resource server | Người ngoài có thể dò trạng thái hoặc thuộc tính token | Bắt buộc client authentication và giới hạn caller |
-| Nhiều API dùng chung một credential mạnh | Một lần lộ credential ảnh hưởng nhiều resource server | Tách credential và thu hẹp quyền |
-| Chỉ kiểm tra `active` | Token hợp lệ ở issuer khác hoặc API khác có thể bị dùng sai ngữ cảnh | Kiểm tra issuer, audience, scope, token type và quyền nghiệp vụ |
-| Cache active quá lâu | Token bị thu hồi vẫn được chấp nhận | Giới hạn TTL theo exp và mức rủi ro; hỗ trợ invalidation |
-| Fail-open không giới hạn | Token không thể xác minh vẫn có thể được chấp nhận | Xác định fail policy theo endpoint và loại thao tác |
-| Token hoặc response đầy đủ được ghi log | Credential và dữ liệu định danh bị lộ | Redact, giảm thiểu dữ liệu và rà soát log hiện có |
-| Không giám sát lỗi hoặc độ trễ introspection | Sự cố xác thực kéo dài mà không được phát hiện | Theo dõi availability, latency và tỷ lệ lỗi |
-| Resource server tin header do client tự gửi | Có thể bỏ qua kiểm tra token ở backend | Xác thực tại trusted edge và bảo vệ đường backend |
-| Endpoint discovery hoặc issuer không được xác minh | Token có thể bị gửi đến endpoint giả mạo | Gắn endpoint với issuer cấu hình tin cậy và xác minh TLS |
+| Introspection endpoint requires no resource server authentication | Outsiders can probe token states or attributes | Enforce client authentication and restrict callers |
+| Multiple APIs share one powerful credential | Single credential exposure impacts multiple resource servers | Separate credentials and narrow permissions |
+| Checking only `active` | Tokens valid at another issuer or API could be misused out of context | Verify issuer, audience, scope, token type, and business permissions |
+| Active results cached too long | Revoked tokens remain accepted | Bound TTL by `exp` and risk level; support invalidation |
+| Unbounded fail-open | Unverifiable tokens may still be accepted | Define fail policy by endpoint and action type |
+| Full tokens or responses logged | Credentials and identity data exposed | Redact, minimize data, and scrub existing logs |
+| No monitoring on introspection errors or latency | Prolonged auth disruptions go undetected | Monitor availability, latency, and error rates |
+| Resource server trusts client-sent headers | Backend token checks can be bypassed | Authenticate at trusted edge and protect backend paths |
+| Unverified endpoint discovery or issuer | Tokens could be sent to a spoofed endpoint | Bind endpoint to trusted issuer config and verify TLS |
 
-Đánh giá mức độ ưu tiên theo quyền của token, mức nhạy cảm của API, số resource server phụ thuộc, độ dài cache, khả năng fail-open và mức dữ liệu introspection tiết lộ.
+Assess priority by token privileges, API sensitivity, number of dependent resource servers, cache duration, fail-open exposure, and data revealed by introspection.
 
-## 12. Ví dụ bản ghi token introspection
+## 12. Example Token Introspection Record
 
-Ví dụ dưới đây mô tả một resource server kiểm tra opaque access token trước khi cho phép đọc đơn hàng. Các giá trị chỉ minh họa cấu trúc inventory.
+The example below describes a resource server checking opaque access tokens before permitting order reads. Values only illustrate inventory structure.
 
 ```yaml
 token_introspection:
@@ -339,46 +339,46 @@ token_introspection:
     credential_rotation: scheduled
 ```
 
-Khi xác minh bản ghi, cần kiểm tra endpoint đúng issuer, credential chỉ thuộc orders-api, audience thực tế khớp API, scope được kiểm tra theo method và cache không vượt thời hạn token. Cần thử cả trường hợp token inactive, response thiếu claim bắt buộc, authorization server timeout và credential resource server hết hạn trong môi trường kiểm thử.
+When verifying the record, check that the endpoint matches the issuer, credentials belong exclusively to `orders-api`, actual audience matches the API, scopes are checked per method, and cache duration never exceeds token lifetime. Also test inactive tokens, responses missing required claims, authorization server timeouts, and expired resource server credentials in test environments.
 
-## 13. Kiểm thử có phạm vi
+## 13. Scoped Testing
 
-Kiểm thử introspection có thể tác động đến xác thực của nhiều API. Trước khi thực hiện, xác nhận authorization server, resource server, issuer, loại token, tenant, môi trường, giới hạn request và người phê duyệt. Ưu tiên môi trường staging, token thử nghiệm và client registration dành riêng cho kiểm thử.
+Introspection testing can affect authentication across multiple APIs. Before starting, confirm the authorization server, resource server, issuer, token types, tenants, environments, request limits, and approver. Prefer staging environments, test tokens, and dedicated test client registrations.
 
-Các bước xác minh phù hợp gồm:
+Suitable verification steps include:
 
-1. Đối chiếu endpoint với issuer và metadata cấu hình tin cậy.
-2. Kiểm tra resource server được xác thực trước khi gọi introspection.
-3. Dùng token thử nghiệm hợp lệ, hết hạn, bị thu hồi và không đúng audience để xác minh kết quả.
-4. Xác minh `active: true` chưa đủ nếu scope hoặc audience không phù hợp.
-5. Kiểm tra response thiếu claim, sai kiểu dữ liệu hoặc không đúng schema được xử lý an toàn.
-6. Kiểm tra cache TTL, giới hạn theo `exp` và khả năng invalidation sau thu hồi.
-7. Mô phỏng timeout, `429`, `5xx` và credential lỗi trong môi trường thử nghiệm.
-8. Xác minh fail policy không tự động chấp nhận token khi không thể kiểm tra.
-9. Kiểm tra log, trace và metric không chứa token hoặc secret.
-10. Xác nhận các API backend không tin header danh tính do client bên ngoài tự đặt.
+1. Cross-check the endpoint against the issuer and trusted configuration metadata.
+2. Verify the resource server authenticates before calling introspection.
+3. Use valid, expired, revoked, and wrong-audience test tokens to verify outcomes.
+4. Confirm `active: true` is insufficient if scopes or audiences do not match.
+5. Verify responses missing claims, having wrong data types, or violating schema are handled safely.
+6. Verify cache TTLs, capping against `exp`, and post-revocation invalidation.
+7. Simulate timeouts, `429`, `5xx`, and bad credentials in test environments.
+8. Verify fail policies do not automatically accept tokens when checks cannot complete.
+9. Inspect logs, traces, and metrics to ensure no tokens or secrets appear.
+10. Confirm backend APIs do not trust identity headers set by external clients.
 
-Không dùng token của người dùng thật hoặc token production để thử nghiệm. Không gửi token đến endpoint không được xác minh và không tạo lượng lớn request làm ảnh hưởng authorization server. Nếu cần kiểm tra thu hồi production, phải dùng token thử nghiệm, phạm vi hẹp và quy trình được phê duyệt.
+Never use real user tokens or production tokens for testing. Never send tokens to unverified endpoints or generate request floods impacting the authorization server. If testing revocation in production is necessary, use test tokens, narrow scope, and an approved procedure.
 
-## 14. Checklist token introspection
+## 14. Token Introspection Checklist
 
-- [ ] Đã xác định issuer, introspection endpoint và resource server được phép gọi.
-- [ ] Resource server được xác thực bằng credential riêng và được bảo vệ bằng TLS.
-- [ ] Credential được lưu an toàn, xoay vòng và thu hồi theo quy trình.
-- [ ] Loại token và định dạng token được ghi nhận rõ.
-- [ ] Response `active` được kiểm tra như điều kiện cần, không phải điều kiện đủ.
-- [ ] Issuer, audience, expiry, token type, scope, client và subject được xác minh theo nhu cầu.
-- [ ] Quyền theo tenant, đối tượng và hành động được kiểm tra tại resource server.
-- [ ] Claim trả về được giới hạn theo mục đích và quyền của resource server.
-- [ ] Cache TTL không vượt thời gian hết hạn token và giới hạn rủi ro.
-- [ ] Có chính sách invalidation hoặc reconciliation khi token bị thu hồi.
-- [ ] Timeout, retry, circuit breaker và fail-open/fail-closed được xác định.
-- [ ] Introspection endpoint có rate limit và giám sát caller bất thường.
-- [ ] Token, secret và claim nhạy cảm không bị ghi log ngoài nhu cầu.
-- [ ] Gateway và backend có ranh giới tin cậy rõ ràng; header giả mạo bị loại bỏ.
-- [ ] Kiểm thử dùng token, client và môi trường được phê duyệt.
-- [ ] Thay đổi issuer, endpoint, credential, claim và cache policy được rà soát định kỳ.
+- [ ] Identified issuer, introspection endpoint, and authorized resource servers.
+- [ ] Resource servers authenticate with distinct credentials and are protected by TLS.
+- [ ] Credentials are stored securely, rotated, and revoked per procedure.
+- [ ] Token types and formats are clearly documented.
+- [ ] `active` response is treated as necessary, not sufficient.
+- [ ] Issuer, audience, expiry, token type, scope, client, and subject are verified as required.
+- [ ] Tenant, object, and action permissions are enforced at the resource server.
+- [ ] Returned claims are scoped to the resource server's purpose and permissions.
+- [ ] Cache TTL never exceeds token expiration and limits risk.
+- [ ] Invalidation or reconciliation policies exist when tokens are revoked.
+- [ ] Timeouts, retries, circuit breakers, and fail-open/fail-closed policies are defined.
+- [ ] Introspection endpoint enforces rate limits and monitors anomalous callers.
+- [ ] Tokens, secrets, and sensitive claims are kept out of logs beyond necessity.
+- [ ] Gateways and backends maintain clear trust boundaries; spoofed headers are stripped.
+- [ ] Testing uses approved tokens, clients, and environments.
+- [ ] Changes to issuers, endpoints, credentials, claims, and cache policies are reviewed periodically.
 
-## Kết luận
+## Conclusion
 
-Token introspection cho phép resource server hỏi authorization server về trạng thái và thuộc tính của token, đặc biệt hữu ích với opaque access token và các kiến trúc cần quyết định thu hồi tập trung. Để sử dụng an toàn, cần xác thực resource server, bảo vệ kênh TLS, kiểm tra `active` cùng issuer, audience, thời hạn, scope và quyền nghiệp vụ, đồng thời thiết kế cache theo giới hạn thu hồi. Introspection endpoint cũng cần được kiểm kê như một API nhạy cảm với quyền truy cập, rate limit, logging và giám sát riêng. Khi luồng được xác minh, có owner và được kiểm thử trong phạm vi rõ ràng, tổ chức có thể duy trì quyết định truy cập nhất quán mà vẫn kiểm soát độ trễ, khả dụng và rủi ro lộ token.
+Token introspection lets resource servers query an authorization server about token status and attributes, which is especially valuable for opaque access tokens and architectures requiring centralized revocation decisions. Using it safely requires authenticating resource servers, protecting channels with TLS, validating `active` alongside issuer, audience, lifetimes, scopes, and business permissions, and designing caches within revocation bounds. The introspection endpoint itself must also be inventoried as a sensitive API with dedicated access controls, rate limits, logging, and monitoring. When the flow is verified, owned, and tested within a clear scope, organizations can maintain consistent access decisions while controlling latency, availability, and token exposure risks.

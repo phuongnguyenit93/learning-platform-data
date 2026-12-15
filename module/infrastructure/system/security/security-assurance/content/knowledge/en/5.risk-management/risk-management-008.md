@@ -1,235 +1,235 @@
-# Risk appetite
+# Risk Appetite
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích **risk appetite (khẩu vị rủi ro)** là gì và tại sao đây là quyết định quản trị gắn với mục tiêu kinh doanh, không đơn thuần là điểm số từ công cụ quét bảo mật.
-- Phân biệt **risk appetite**, **risk capacity**, **risk tolerance**, **risk limit**, ngưỡng cảnh báo và **risk acceptance**.
-- Chuyển khẩu vị rủi ro của tổ chức thành tiêu chí vận hành, yêu cầu security, mức ưu tiên kiểm soát, quy tắc phát hành và chuyển cấp.
-- Đánh giá sự phù hợp của **rủi ro còn lại (residual risk)** với các giới hạn đã phê duyệt, nêu rõ độ không chắc chắn và khoảng trống bằng chứng.
-- Xây dựng chuỗi **claim – argument – evidence** để chứng minh các rủi ro trọng yếu được đánh giá, xử lý và báo cáo phù hợp với khẩu vị rủi ro.
-- Áp dụng vào tình huống dịch vụ Java/Spring Boot và thiết kế cơ chế theo dõi liên tục trong phát triển, vận hành và audit.
+- Explain what **risk appetite** is and why it is a governance decision tied to business objectives—not merely a score from a security scanner.
+- Distinguish **risk appetite**, **risk capacity**, **risk tolerance**, **risk limit**, alert triggers, and **risk acceptance**.
+- Translate organizational risk appetite into operational criteria, security requirements, control priorities, release rules, and escalations.
+- Evaluate alignment of **residual risk** against approved limits while explicitly stating uncertainty and evidence gaps.
+- Build a **claim – argument – evidence** chain demonstrating critical risks are assessed, treated, and reported consistently with risk appetite.
+- Apply these concepts to a Java/Spring Boot service scenario and design continuous monitoring across development, operations, and audits.
 
-## 1. Risk appetite là gì?
+## 1. What Is Risk Appetite?
 
-**Risk appetite** là **loại và mức rủi ro mà tổ chức sẵn sàng theo đuổi hoặc giữ lại khi thực hiện các mục tiêu của mình**, trong một phạm vi và khoảng thời gian xác định. Nó thể hiện sự lựa chọn giữa cơ hội, lợi ích, chi phí kiểm soát và hậu quả có thể xảy ra. Quyết định này thuộc quản trị tổ chức và phải phù hợp với nghĩa vụ bắt buộc, nguồn lực, năng lực chịu đựng rủi ro và cam kết đối với người dùng.
+**Risk appetite** is the **types and levels of risk an organization is willing to pursue or retain in achieving its objectives**, within a defined scope and timeframe. It expresses choices among opportunities, benefits, control costs, and plausible consequences. This decision belongs to organizational governance and must align with mandatory obligations, resources, risk-bearing capacity, and user commitments.
 
-Trong **security assurance**, risk appetite trả lời câu hỏi:
+In **security assurance**, risk appetite answers:
 
-> Mức rủi ro bảo mật nào nằm trong giới hạn tổ chức chấp nhận để đạt mục tiêu, và bằng chứng nào cho thấy hệ thống vẫn đang ở trong những giới hạn đó?
+> What level of security risk falls within the limits the organization accepts to meet its objectives, and what evidence shows the system remains within those limits?
 
-Ví dụ, một nền tảng học tập có thể lựa chọn thử nghiệm giao diện mới với phạm vi người dùng nhỏ và chấp nhận một số lỗi không trọng yếu, nhưng **không cho phép phát hành** một API có lỗi phân quyền đã xác nhận khiến người học đọc dữ liệu cá nhân của người khác. Hai loại rủi ro này khác nhau về hậu quả, khả năng kiểm soát và tác động đến niềm tin của người dùng.
+For example, a learning platform might pilot a new UI with a small user cohort and accept minor non-critical bugs, yet **block releasing** an API with a confirmed authorization flaw allowing learners to read others' personal data. These two risks differ in consequences, controllability, and impact on user trust.
 
-Khẩu vị rủi ro **không có nghĩa** “được phép bỏ qua bảo mật”, “có thể chấp nhận mọi rủi ro đã gán nhãn Medium” hoặc “đã đạt vì không có sự cố được báo cáo”. Nó phải dẫn đến các quyết định có căn cứ: loại rủi ro nào được cân nhắc, mức nào cần giảm, mức nào buộc chuyển cấp và ai có thẩm quyền quyết định.
+Risk appetite **does not mean** "permission to ignore security," "automatically accepting every risk labeled Medium," or "passing because no incidents were reported." It must drive grounded decisions: which risks are entertained, which must be reduced, which require escalation, and who holds decision authority.
 
-### 1.1. Tại sao security assurance cần risk appetite?
+### 1.1. Why Does Security Assurance Need Risk Appetite?
 
-Không thể kiểm tra mọi thành phần với cùng chiều sâu hoặc xử lý mọi phát hiện với cùng thời hạn. Nếu không có tiêu chí ưu tiên rõ ràng, đội phát triển có thể dành nhiều nguồn lực cho lỗi ít ảnh hưởng, trong khi một lỗ hổng quyền truy cập dữ liệu trọng yếu bị hoãn vì thiếu người quyết định.
+Not every component can be tested at identical depth, nor can every finding share identical SLAs. Without clear prioritization criteria, engineering teams risk spending effort on low-impact issues while a critical data-access flaw stalls for lack of a decision-maker.
 
-Risk appetite giúp:
+Risk appetite helps:
 
-1. **Ưu tiên nguồn lực:** tập trung vào tài sản, chức năng và kịch bản tấn công vượt mức rủi ro có thể chấp nhận.
-2. **Chuyển mục tiêu thành yêu cầu:** xác định các security controls bắt buộc và các phép kiểm phải đạt.
-3. **Ra quyết định phát hành:** xác định điều kiện dừng, yêu cầu biện pháp giảm thiểu hoặc chuyển cấp trước khi đưa thay đổi vào production.
-4. **Quản lý ngoại lệ:** kiểm soát ai có thể duyệt việc tạm chấp nhận rủi ro, trong bao lâu và với bằng chứng nào.
-5. **Báo cáo quản trị:** cho lãnh đạo thấy trạng thái rủi ro thực tế so với ngưỡng đã phê duyệt, kèm những điều chưa được kiểm chứng.
-6. **Điều chỉnh theo thay đổi:** nhận biết khi môi trường, đe dọa, dữ liệu và nghĩa vụ thay đổi khiến mức chấp nhận trước đây không còn phù hợp.
+1. **Prioritize resources:** focus on assets, functions, and attack scenarios exceeding acceptable risk levels.
+2. **Translate objectives into requirements:** define mandatory security controls and required checks.
+3. **Make release decisions:** establish stop conditions, required mitigations, or escalations prior to production rollout.
+4. **Govern exceptions:** control who may approve temporary risk acceptance, for how long, and with what evidence.
+5. **Governance reporting:** show leadership actual risk posture versus approved thresholds, including unverified areas.
+6. **Adapt to change:** recognize when shifting environments, threats, data, and obligations render prior acceptance levels invalid.
 
-## 2. Phân biệt các khái niệm quản trị rủi ro
+## 2. Distinguishing Risk Governance Concepts
 
-Những thuật ngữ gần nhau nhưng phục vụ các quyết định khác nhau:
+Closely related terms serve distinct governance decisions:
 
-| Khái niệm | Câu hỏi chính | Ví dụ minh họa |
+| Concept | Core Question | Illustrative Example |
 | --- | --- | --- |
-| **Risk capacity – năng lực chịu đựng rủi ro** | Tổ chức tối đa có thể chịu mức tổn thất/gián đoạn bao nhiêu trước khi mục tiêu sống còn bị đe dọa? | Dịch vụ không thể chịu mất dữ liệu điểm học kỳ mà không có khả năng phục hồi. |
-| **Risk appetite – khẩu vị rủi ro** | Tổ chức chủ động sẵn sàng giữ hoặc theo đuổi loại và mức rủi ro nào? | Chỉ thử nghiệm tính năng mới trên dữ liệu giả lập khi chưa hoàn tất đánh giá luồng xử lý dữ liệu thật. |
-| **Risk tolerance – mức dung sai** | Một mức dao động hoặc chênh lệch cụ thể so với mục tiêu/khẩu vị có thể chịu trong phạm vi hoạt động là bao nhiêu? | Mục tiêu hoàn tất rà soát quyền hằng tháng; có điều kiện chuyển cấp nếu vượt số ngày chậm được quy định. |
-| **Risk limit – giới hạn rủi ro** | Ngưỡng định lượng/định tính nào được đặt cho một hoạt động, tài sản hoặc loại rủi ro? | Không triển khai thay đổi với phát hiện Critical chưa xử lý hoặc chưa có phương án phù hợp với chính sách. |
-| **Trigger/threshold – ngưỡng kích hoạt** | Khi nào phải cảnh báo, dừng, kiểm tra lại hoặc chuyển cấp? | Xuất hiện bằng chứng truy cập trái phép dữ liệu giữa hai tài khoản thì kích hoạt ứng phó ngay. |
-| **Risk acceptance – quyết định chấp nhận rủi ro** | Ai chấp nhận một **rủi ro cụ thể còn lại**, với lý do, phạm vi, điều kiện và thời hạn nào? | Risk owner chấp nhận tạm thời một giới hạn thấp sau khi có biện pháp giảm thiểu, kế hoạch sửa và ngày xem xét lại. |
+| **Risk capacity** | What maximum loss/disruption can the organization withstand before survival/core goals are threatened? | The service cannot survive unrecoverable loss of semester grade data. |
+| **Risk appetite** | What types and levels of risk is the organization proactively willing to hold or pursue? | Pilot new features on synthetic data only until real-data flow reviews finish. |
+| **Risk tolerance** | What specific variation or deviation around an objective/appetite can be tolerated operationally? | Target monthly access reviews; escalation triggered if delayed past defined days. |
+| **Risk limit** | What quantitative/qualitative cap is placed on an activity, asset, or risk type? | Do not deploy changes with unresolved Critical findings lacking policy-compliant treatment. |
+| **Trigger/threshold** | When must alerts, stops, re-checks, or escalations fire? | Evidence of unauthorized cross-account data access triggers immediate response. |
+| **Risk acceptance** | Who accepts a **specific residual risk**, with what rationale, scope, conditions, and expiration? | Risk owner temporarily accepts a low limit after mitigations, fix plan, and review date. |
 
-Một điểm quan trọng là **capacity không phải appetite**. Tổ chức có thể *có khả năng* chịu gián đoạn nhiều giờ nhưng *chủ động lựa chọn* ngưỡng chịu đựng thấp hơn để bảo vệ người dùng. Tương tự, **ngưỡng cảnh báo** có thể đặt sớm hơn ngưỡng vi phạm giới hạn để tạo thời gian ứng phó.
+Crucially, **capacity is not appetite**. An organization may *be able* to survive multi-hour outages yet *deliberately choose* a lower threshold to protect users. Similarly, **alert thresholds** can be set tighter than hard limit breaches to create response lead time.
 
-Những giới hạn pháp lý, hợp đồng hoặc nghĩa vụ bắt buộc phải được xem xét riêng. Một tuyên bố risk appetite hoặc quyết định chấp nhận nội bộ **không thể tự hợp thức hóa** hành vi trái nghĩa vụ áp dụng. Quy trình cần mời bộ phận pháp chế/tuân thủ khi thích hợp.
+Legal, contractual, or mandatory obligations must be evaluated separately. An internal risk appetite statement or acceptance decision **cannot legitimize** violations of applicable duties. Processes should involve legal/compliance when appropriate.
 
-### 2.1. Không nên dùng “zero risk” như một số đo
+### 2.1. Do Not Use "Zero Risk" as a Metric
 
-Có thể có lập trường **“không chấp nhận việc cố ý bỏ qua xác thực”** hoặc **“không phê duyệt đưa lỗ hổng nghiêm trọng đã xác nhận vào production”**. Đây là các **quy tắc quyết định** hữu ích. Nhưng nói “tổ chức có risk appetite bằng 0 với mọi tấn công mạng” không có nghĩa xác suất tấn công thực tế bằng 0 hoặc toàn bộ rủi ro đã được loại bỏ.
+An organization can adopt stances like **"zero tolerance for intentionally bypassing authentication"** or **"never approve shipping confirmed critical vulnerabilities to production."** These are useful **decision rules**. However, claiming "the organization has zero risk appetite for all cyberattacks" does not mean real attack probability is zero or all risk is eliminated.
 
-Nếu sử dụng ngôn ngữ “zero tolerance”, cần chỉ rõ **hành vi, trạng thái hoặc vi phạm nào bị cấm**, cách phát hiện, quyền đình chỉ và quy trình ứng phó. Đừng hứa một mức an toàn tuyệt đối không thể kiểm chứng.
+If using "zero tolerance" language, specify **which behaviors, states, or violations are prohibited**, how they are detected, authority to halt, and response procedures. Never promise unverifiable absolute security.
 
-## 3. Risk appetite bắt đầu từ mục tiêu và bối cảnh
+## 3. Risk Appetite Starts from Objectives and Context
 
-Mỗi ngưỡng rủi ro nên có **chủ thể, mục tiêu, tài sản và phạm vi**. Đánh giá một hệ thống giáo dục cần quan tâm dữ liệu cá nhân, tính toàn vẹn điểm số, tính sẵn sàng khi thi, quyền của giáo viên, khả năng khôi phục và rủi ro nhà cung cấp.
+Every risk threshold needs a **subject, objective, asset, and scope**. Assessing an educational system requires attention to personal data, grade integrity, exam availability, instructor permissions, recoverability, and vendor risk.
 
-Các câu hỏi định hình khẩu vị rủi ro:
+Questions shaping risk appetite:
 
-- **Mục tiêu:** Hệ thống phải đạt kết quả kinh doanh/nghiệp vụ nào, trong thời gian nào?
-- **Tài sản quan trọng:** Dữ liệu, dịch vụ, quyền truy cập hoặc chức năng nào cần bảo vệ nhất?
-- **Bên bị ảnh hưởng:** Sự cố có thể gây thiệt hại cho học viên, giáo viên, tổ chức hoặc đối tác như thế nào?
-- **Kịch bản:** Điều gì có thể xảy ra do tấn công, lỗi cấu hình, con người, nhà cung cấp hay thay đổi nghiệp vụ?
-- **Nghĩa vụ:** Có cam kết bảo vệ dữ liệu, yêu cầu pháp lý, hợp đồng, chính sách và ngưỡng bắt buộc nào?
-- **Năng lực:** Tổ chức có nguồn lực, thời gian phát hiện, khả năng phản ứng và dự phòng như thế nào?
-- **Mức tin cậy cần có:** Rủi ro nào cần test độc lập, review thiết kế, bằng chứng runtime hay audit?
+- **Objectives:** What business/operational outcomes must the system achieve, and when?
+- **Critical assets:** Which data, services, access rights, or functions most require protection?
+- **Affected parties:** How could incidents harm learners, instructors, the organization, or partners?
+- **Scenarios:** What could happen from attacks, misconfigurations, human errors, vendors, or business shifts?
+- **Obligations:** What data protection commitments, legal/contractual rules, policies, and mandatory thresholds apply?
+- **Capabilities:** What resources, detection speed, response capacity, and fallbacks does the organization hold?
+- **Required confidence:** Which risks demand independent testing, design reviews, runtime evidence, or audits?
 
-Ví dụ, một đợt thi trực tuyến có mức quan trọng cao về **availability** và **integrity** trong thời gian diễn ra; cơ chế đăng nhập thường ngày lại đặc biệt cần **confidentiality** và **authorization**. Đánh giá chỉ bằng một ngưỡng điểm “vulnerability severity” duy nhất có thể bỏ sót những khác biệt đó.
+For instance, an online exam window prioritizes **availability** and **integrity**; daily authentication emphasizes **confidentiality** and **authorization**. Relying solely on a single "vulnerability severity" threshold misses these distinctions.
 
-### 3.1. Phân chia rủi ro thành nhóm có thể quản trị
+### 3.1. Grouping Risks into Manageable Categories
 
-| Nhóm rủi ro | Tình huống | Quan ngại khi xây appetite |
+| Risk Category | Situation | Considerations When Setting Appetite |
 | --- | --- | --- |
-| **Lộ dữ liệu/quyền riêng tư** | Người dùng xem hồ sơ, điểm, dữ liệu hỗ trợ của người khác. | Mức ảnh hưởng tới cá nhân, quy mô bản ghi, nghĩa vụ liên quan và phạm vi truy cập. |
-| **Sai lệch tính toàn vẹn** | Điểm số bị sửa trái phép; chứng chỉ bị giả mạo. | Quyền quyết định, khả năng phát hiện và khôi phục dữ liệu đúng. |
-| **Gián đoạn dịch vụ** | Hệ thống thi ngừng phục vụ, lỗi hạ tầng hoặc DDoS. | Mục tiêu khả dụng, khả năng khôi phục, thời điểm nghiệp vụ nhạy cảm. |
-| **Truy cập đặc quyền** | Lộ token quản trị, cấu hình IAM quá rộng. | Phạm vi quyền, thời gian tồn tại, khả năng kiểm tra và thu hồi. |
-| **Thành phần bên thứ ba** | Thư viện hoặc nhà cung cấp cloud có điểm yếu. | Khả năng bị khai thác, mức phụ thuộc và phương án giảm thiểu. |
-| **Lỗi phát hành/thay đổi** | Tắt audit log, mở API mới nhưng thiếu test phân quyền. | Chất lượng quy trình thay đổi, test trước/sau triển khai và phát hiện drift. |
-| **Rủi ro bằng chứng** | Có control nhưng không xác minh được rằng nó đang hoạt động. | Mức tin cậy trong báo cáo; yêu cầu kiểm chứng trước quyết định. |
+| **Data exposure/privacy** | Users view others' profiles, grades, or support records. | Impact on individuals, record volume, applicable duties, access scope. |
+| **Integrity corruption** | Grades altered without authorization; certificates forged. | Decision authority, detectability, and ability to restore valid data. |
+| **Service disruption** | Exam platform goes down, infra failure, or DDoS. | Availability targets, recovery capability, sensitive business windows. |
+| **Privileged access** | Admin token leaked, overly broad IAM configuration. | Privilege scope, token lifetime, auditability, revocation speed. |
+| **Third-party components** | Library or cloud vendor has a weakness. | Exploitability, dependency depth, mitigation options. |
+| **Release/change errors** | Audit logging disabled, new API launched without authz tests. | Change process quality, pre/post-deploy tests, drift detection. |
+| **Evidence risk** | Control exists, but operating effectiveness is unverified. | Reporting confidence; verification required prior to decisions. |
 
-## 4. Inherent risk, controls và residual risk
+## 4. Inherent Risk, Controls, and Residual Risk
 
-Để biết một rủi ro nằm trong khẩu vị hay không, cần hiểu **rủi ro trước và sau biện pháp kiểm soát**:
+To know whether a risk sits within appetite, understand **risk before and after controls**:
 
-- **Inherent risk (rủi ro vốn có):** mức rủi ro của kịch bản khi chưa xét hiệu lực của các controls đang đánh giá, theo phương pháp tổ chức lựa chọn.
-- **Security controls:** biện pháp phòng ngừa, phát hiện, hạn chế tác động hoặc phục hồi. Ví dụ: xác thực, phân quyền theo bản ghi, mã hóa, backup, logging, giám sát và quy trình thay đổi.
-- **Control effectiveness:** bằng chứng về việc control được thiết kế phù hợp **và thực sự vận hành** trong môi trường có liên quan.
-- **Residual risk (rủi ro còn lại):** mức rủi ro sau khi tính đến hiệu lực thực tế của các controls và những biện pháp ứng phó đang có.
+- **Inherent risk:** scenario risk level before accounting for the effectiveness of controls under evaluation, per organizational methodology.
+- **Security controls:** preventive, detective, impact-limiting, or recovery measures—e.g., authentication, record-level authorization, encryption, backups, logging, monitoring, and change controls.
+- **Control effectiveness:** evidence that controls are both suitably designed **and actually operating** in relevant environments.
+- **Residual risk:** risk level after accounting for the actual effectiveness of existing controls and response measures.
 
 ```mermaid
 flowchart TD
-    A["Mục tiêu và tài sản"] --> B["Kịch bản đe dọa và tác động"]
-    B --> C["Đánh giá inherent risk"]
-    C --> D["Chọn/thiết kế security controls"]
-    D --> E["Triển khai + kiểm thử + evidence"]
-    E --> F["Đánh giá control effectiveness"]
-    F --> G["Ước lượng residual risk + uncertainty"]
-    G --> H{"Có nằm trong appetite/limits?"}
-    H -->|Có, bằng chứng đủ| I["Theo dõi; báo cáo và tái đánh giá"]
-    H -->|Vượt giới hạn| J["Giảm, tránh, chuyển giao phù hợp hoặc chuyển cấp quyết định"]
-    H -->|Thiếu bằng chứng| K["Bổ sung kiểm tra; chưa kết luận đạt"]
+    A["Objectives and assets"] --> B["Threat scenario and impact"]
+    B --> C["Assess inherent risk"]
+    C --> D["Select/design security controls"]
+    D --> E["Implement + test + evidence"]
+    E --> F["Evaluate control effectiveness"]
+    F --> G["Estimate residual risk + uncertainty"]
+    G --> H{"Within appetite/limits?"}
+    H -->|Yes, sufficient evidence| I["Monitor; report and reassess"]
+    H -->|Exceeds limits| J["Reduce, avoid, transfer appropriately, or escalate"]
+    H -->|Insufficient evidence| K["Add checks; do not conclude pass"]
     J --> D
     K --> E
-    I --> L["Thay đổi/đe dọa mới"] --> B
+    I --> L["Changes/new threats"] --> B
 ```
 
-**Không nên trừ cơ học một con số “độ mạnh control” khỏi điểm inherent risk** khi chưa có phương pháp định nghĩa và kiểm chứng phép tính. Nếu chỉ có danh sách controls “đã cài đặt”, nhưng không biết còn hoạt động hay không, mức residual risk phải thể hiện độ không chắc chắn thay vì mặc định đã giảm.
+**Never mechanically subtract a "control strength" number from inherent risk** without a defined, verified calculation method. If controls are merely listed as "installed" without confirming operation, residual risk must reflect uncertainty rather than assuming reduction.
 
-### 4.1. Tình huống xuyên suốt: đọc trộm tiến độ học viên
+### 4.1. End-to-End Scenario: Snooping on Learner Progress
 
-Một endpoint `GET /api/learners/{learnerId}/progress` trả điểm và tiến độ học tập. Người đã đăng nhập có thể thay `learnerId` để thử đọc thông tin của người khác.
+An endpoint `GET /api/learners/{learnerId}/progress` returns grades and learning progress. Logged-in users can swap `learnerId` to attempt reading someone else's data.
 
-| Thành phần | Phân tích |
+| Component | Analysis |
 | --- | --- |
-| Mục tiêu | Chỉ chủ dữ liệu và giáo viên được phân công được phép xem tiến độ. |
-| Kịch bản | Người dùng hợp lệ thay ID để truy xuất đối tượng khác (BOLA/IDOR). |
-| Inherent risk | Nguy cơ lộ dữ liệu cá nhân trên nhiều bản ghi nếu không kiểm tra quyền theo đối tượng. |
-| Control | Kiểm tra quyền phía server trên mọi đường đọc, test phân quyền tích cực/tiêu cực, giám sát sự kiện truy cập bất thường. |
-| Evidence | Review đường gọi service, integration test quyền theo đối tượng, kết quả trên build phát hành, cấu hình và giám sát production. |
-| Residual risk | Có thể còn endpoint phụ hoặc luồng export chưa được bao phủ; cần đánh giá phạm vi thật. |
-| Appetite minh họa | Không phê duyệt phát hành khi đã xác nhận người dùng không có quyền vẫn đọc được hồ sơ khác. |
-| Quyết định | Chặn phát hành, sửa logic phân quyền, bổ sung test và kiểm chứng lại trước khi xét phát hành. |
+| Objective | Only the data subject and assigned instructors may view progress. |
+| Scenario | Valid user alters ID to access another subject's object (BOLA/IDOR). |
+| Inherent risk | Risk of exposing personal data across many records without object-level checks. |
+| Controls | Server-side authorization across all read paths, positive/negative authz tests, anomalous access monitoring. |
+| Evidence | Service call-path reviews, object-level integration tests, release-build results, production configs and monitoring. |
+| Residual risk | Secondary endpoints or export flows may remain uncovered; actual scope requires evaluation. |
+| Illustrative appetite | Never approve releasing when unauthorized users are confirmed able to read other profiles. |
+| Decision | Block release, fix authorization logic, add tests, and re-verify before considering release. |
 
-Tuyên bố appetite trên tập trung vào **hành vi không được chấp nhận**; nó dễ chuyển thành test và quyết định hơn câu chung chung “bảo mật phải ở mức cao”.
+This appetite statement targets **unacceptable behavior**; it translates far more easily into tests and decisions than vague phrases like "security must be high."
 
-## 5. Cách biểu đạt và lượng hóa risk appetite
+## 5. Expressing and Quantifying Risk Appetite
 
-Risk appetite có thể được mô tả bằng **ngôn ngữ định tính**, **thước đo định lượng** hoặc kết hợp cả hai. Hình thức phụ thuộc độ trưởng thành quản trị, dữ liệu lịch sử, khả năng ước lượng và mức rủi ro.
+Risk appetite can be stated in **qualitative language**, **quantitative thresholds**, or both. Format depends on governance maturity, historical data, estimation capability, and risk magnitude.
 
-### 5.1. Định tính: phát biểu dễ ra quyết định
+### 5.1. Qualitative: Actionable Statements
 
-Ví dụ một **risk appetite statement giả định** cho nền tảng học tập:
+Example of a **hypothetical risk appetite statement** for a learning platform:
 
-> Tổ chức ưu tiên bảo vệ dữ liệu cá nhân và tính toàn vẹn kết quả học tập; không phê duyệt triển khai các chức năng có lỗi phân quyền cấp đối tượng đã được xác nhận và chưa có biện pháp giải quyết được phê duyệt theo chính sách. Đối với các rủi ro vận hành có tác động thấp và phạm vi giới hạn, tổ chức có thể chấp nhận tạm thời khi đã ghi rõ chủ rủi ro, biện pháp giảm thiểu, thời hạn xử lý và bằng chứng theo dõi.
+> The organization prioritizes protecting personal data and the integrity of learning outcomes; it will not approve deploying features with confirmed, unresolved object-level authorization flaws lacking policy-approved remediation. For low-impact operational risks within bounded scope, the organization may grant temporary acceptance once the risk owner, mitigations, remediation deadline, and monitoring evidence are recorded.
 
-Một phát biểu tốt nên trả lời **loại rủi ro nào**, **đối với mục tiêu/tài sản nào**, **hành vi/giới hạn nào là không phù hợp**, **ai quyết định ngoại lệ**, và **khi nào cần xem xét lại**.
+A strong statement answers **which risk types**, **for which objectives/assets**, **which behaviors/limits are unacceptable**, **who decides exceptions**, and **when reviews occur**.
 
-### 5.2. Định lượng: dùng ngưỡng rõ và thừa nhận hạn chế
+### 5.2. Quantitative: Clear Thresholds While Acknowledging Limits
 
-Ví dụ các **ngưỡng minh họa**, do một tổ chức giả định tự thiết lập:
+Examples of **illustrative thresholds** set by a hypothetical organization:
 
-| Chỉ tiêu | Ngưỡng/nguyên tắc giả định | Hành động khi vượt ngưỡng |
+| Metric | Hypothetical Threshold/Rule | Action When Breached |
 | --- | --- | --- |
-| Lỗ hổng Critical **đã xác nhận và có thể khai thác** trên đường public quan trọng | Không đưa bản release mới vào production nếu chưa có phương án xử lý đáp ứng chính sách. | Chặn release, trình security lead và chủ dịch vụ, xử lý/kiểm chứng. |
-| Endpoint xử lý dữ liệu cá nhân thiếu test phân quyền bắt buộc | Không coi assurance gate đã đạt. | Bổ sung test, yêu cầu review phạm vi và kết quả chạy. |
-| Tỷ lệ security control trọng yếu có evidence runtime còn hiệu lực | Mục tiêu **100%** theo tập controls đã phê duyệt. | Báo cáo thiếu evidence, phân công bổ sung, đánh giá rủi ro trước thay đổi nhạy cảm. |
-| Bản vá rủi ro High trên dịch vụ internet-facing | Mục tiêu xử lý trong **7 ngày** với các điều kiện do tổ chức quy định. | Cảnh báo trước hạn, chuyển cấp khi quá hạn, xem xét biện pháp giảm thiểu tạm thời. |
-| Ngoại lệ bảo mật có thời hạn | Tối đa **30 ngày** cho một loại ngoại lệ theo phân quyền minh họa; hết hạn phải tái đánh giá. | Đưa ra quyết định mới hoặc khôi phục control trước hạn, không tự gia hạn. |
-| Sự cố ảnh hưởng tính toàn vẹn điểm số | Kích hoạt phản ứng khẩn theo playbook khi có chỉ dấu đáng tin. | Điều tra, giới hạn ảnh hưởng, lưu bằng chứng, thông báo các vai trò cần thiết. |
+| **Confirmed, exploitable** Critical flaws on vital public paths | No new release to production without a policy-compliant treatment plan. | Block release, escalate to security lead and service owner, remediate/verify. |
+| Endpoints handling PII lacking mandatory authz tests | Assurance gate cannot pass. | Add tests, require scope and run-result review. |
+| Percentage of critical security controls with valid runtime evidence | Target **100%** across approved control set. | Report missing evidence, assign remediation, assess risk before sensitive changes. |
+| High-risk patches on Internet-facing services | Target remediation within **7 days** under organizationally defined terms. | Pre-deadline warnings, escalate when overdue, consider interim mitigations. |
+| Time-bound security exceptions | Maximum **30 days** for an illustrative authz exception class; must reassess on expiry. | Issue new decision or restore control before deadline; no auto-renewal. |
+| Incidents impacting grade integrity | Trigger emergency playbook upon credible indicators. | Investigate, contain impact, preserve evidence, notify required roles. |
 
-Các con số **100%, 7 ngày, 30 ngày** ở trên là **ví dụ học thuật, không phải chuẩn ngành hoặc yêu cầu pháp lý mặc định**. Các ngưỡng phải được phê duyệt theo bối cảnh, được đo đúng tập mẫu và có quy định khi bằng chứng thiếu.
+The **100%, 7 days, 30 days** figures above are **pedagogical examples, not default industry standards or legal requirements**. Thresholds must be contextually approved, measured on accurate samples, and paired with rules for missing evidence.
 
-### 5.3. Thang đánh giá rủi ro không thay thế quyết định quản trị
+### 5.3. Risk Scoring Scales Do Not Replace Governance Decisions
 
-Một tổ chức có thể dùng thang `Likelihood` (khả năng xảy ra) và `Impact` (mức ảnh hưởng) từ 1 đến 5, rồi dùng ma trận để sắp xếp thứ tự xử lý. Ví dụ:
+An organization may use 1–5 `Likelihood` and `Impact` scales and a matrix to prioritize handling. Example:
 
-| Ảnh hưởng ↓ / Khả năng → | 1 – Hiếm | 2 – Ít | 3 – Có thể | 4 – Cao | 5 – Rất cao |
+| Impact ↓ / Likelihood → | 1 – Rare | 2 – Unlikely | 3 – Possible | 4 – High | 5 – Very High |
 | --- | --- | --- | --- | --- | --- |
-| **5 – Rất nghiêm trọng** | 5 | 10 | 15 | 20 | 25 |
-| **4 – Nghiêm trọng** | 4 | 8 | 12 | 16 | 20 |
-| **3 – Đáng kể** | 3 | 6 | 9 | 12 | 15 |
-| **2 – Nhỏ** | 2 | 4 | 6 | 8 | 10 |
-| **1 – Không đáng kể** | 1 | 2 | 3 | 4 | 5 |
+| **5 – Catastrophic** | 5 | 10 | 15 | 20 | 25 |
+| **4 – Severe** | 4 | 8 | 12 | 16 | 20 |
+| **3 – Significant** | 3 | 6 | 9 | 12 | 15 |
+| **2 – Minor** | 2 | 4 | 6 | 8 | 10 |
+| **1 – Negligible** | 1 | 2 | 3 | 4 | 5 |
 
-Điểm `Impact × Likelihood` là **chỉ số ưu tiên có tính quy ước** khi mỗi mức là một thang bậc định tính. Nó **không phải xác suất, không phải tổn thất tiền tệ và không có độ chính xác toán học như số đo liên tục**. Cần định nghĩa thế nào là `Impact=5`, `Likelihood=3`, và các tình huống đặc biệt bắt buộc chuyển cấp dù điểm tổng hợp thấp.
+The `Impact × Likelihood` score is a **conventional priority index** when levels are qualitative ordinal ranks. It is **not a probability, not monetary loss, and lacks continuous mathematical precision**. Define what `Impact=5` and `Likelihood=3` mean, along with special cases requiring mandatory escalation despite a low composite score.
 
-Ví dụ, một sự kiện hiếm nhưng có thể gây mất toàn vẹn toàn bộ chứng chỉ có thể cần quyết định quản trị cấp cao, ngay cả khi điểm trung bình không lớn. Một ma trận không được dùng để “làm chìm” các tác động thảm họa hoặc vi phạm nghĩa vụ bắt buộc.
+For example, a rare event capable of corrupting all certificates' integrity may demand executive governance even if the average score looks modest. Matrices must never "bury" catastrophic impacts or mandatory obligation breaches.
 
-### 5.4. Phương pháp định lượng bằng tổn thất kỳ vọng
+### 5.4. Quantitative Expected Loss Methods
 
-Khi có dữ liệu phù hợp, có thể mô tả rủi ro bằng **tần suất sự kiện**, **phân phối tổn thất**, **khoảng tin cậy/độ không chắc chắn** và **mức tổn thất trong các kịch bản xấu**.
+Where appropriate data exists, risk can be expressed via **event frequency**, **loss distribution**, **confidence intervals/uncertainty**, and **worst-case scenario losses**.
 
-Ví dụ minh họa rất đơn giản: nếu xác suất sự cố trong một năm được **ước tính** là `2%` và mỗi sự cố gây thiệt hại `2 tỉ đồng`, tổn thất kỳ vọng theo mô hình đơn giản là:
+Very simple illustration: if annual incident probability is **estimated** at `2%` and each incident costs `2 billion VND`, simple expected annual loss is:
 
 ```text
-Expected annual loss = 0,02 × 2.000.000.000 = 40.000.000 đồng/năm
+Expected annual loss = 0.02 × 2,000,000,000 = 40,000,000 VND/year
 ```
 
-Đây chỉ là phép minh họa cho **kỳ vọng toán học theo giả định**. Nó không dự báo tổn thất thực tế trong năm, bỏ qua phân phối hậu quả, phụ thuộc giữa các biến cố, tác động danh tiếng và khả năng các kịch bản nghiêm trọng ít gặp. Không nên chấp nhận một rủi ro rất lớn chỉ vì tổn thất trung bình được ước tính thấp.
+This illustrates **mathematical expectation under assumptions** only. It does not predict actual yearly loss and ignores consequence distributions, event correlation, reputational effects, and rare severe scenarios. Never accept a massive risk merely because estimated average loss looks low.
 
-## 6. Từ khẩu vị rủi ro đến chính sách, yêu cầu và security controls
+## 6. From Risk Appetite to Policies, Requirements, and Security Controls
 
-Một khẩu vị rủi ro có ích phải được **triển khai xuống các cấp**: chiến lược → chính sách → mục tiêu kiểm soát → yêu cầu kỹ thuật → test/gate → giám sát → báo cáo và xử lý ngoại lệ.
+A useful risk appetite must **cascade down levels**: strategy → policy → control objectives → technical requirements → tests/gates → monitoring → reporting and exception handling.
 
 ```mermaid
 flowchart TD
-    A["Mục tiêu nghiệp vụ và nghĩa vụ áp dụng"]
-    B["Risk appetite được phê duyệt"]
-    C["Limits / tolerances / trigger theo loại rủi ro"]
-    D["Security requirements có tiêu chí chấp nhận"]
-    E["Security controls và ownership"]
-    F["Kiểm thử, audit, runtime evidence"]
-    G{"Rủi ro còn lại và bằng chứng có trong giới hạn?"}
-    H["Theo dõi và tiếp tục theo quy trình"]
-    I["Dừng/chuyển cấp, khắc phục hoặc quyết định ngoại lệ hợp lệ"]
+    A["Business objectives and applicable obligations"]
+    B["Approved risk appetite"]
+    C["Limits / tolerances / triggers by risk type"]
+    D["Security requirements with acceptance criteria"]
+    E["Security controls and ownership"]
+    F["Testing, audits, runtime evidence"]
+    G{"Residual risk and evidence within limits?"}
+    H["Monitor and proceed per workflow"]
+    I["Halt/escalate, remediate, or valid exception decision"]
     A --> B --> C --> D --> E --> F --> G
-    G -->|Có| H
-    G -->|Vượt giới hạn hoặc thiếu chứng cứ| I
+    G -->|Yes| H
+    G -->|Exceeds limits or missing evidence| I
     I --> F
 ```
 
-Ví dụ chuyển đổi cho dịch vụ tiến độ học tập:
+Example cascade for the learning progress service:
 
-| Cấp | Phát biểu triển khai |
+| Tier | Operationalized Statement |
 | --- | --- |
-| **Risk appetite** | Không phê duyệt rủi ro đã biết về đọc dữ liệu học tập giữa các tài khoản không có quyền. |
-| **Risk limit** | Bản phát hành không được có lỗi phân quyền cấp đối tượng đã xác nhận và chưa được xử lý theo chính sách. |
-| **Requirement `SEC-AUTHZ-01`** | Mọi API đọc tiến độ phải kiểm tra quyền với từng `learnerId` theo chủ sở hữu hoặc quan hệ giáo viên được phân công. |
-| **Control** | Kiểm tra quyền tại service/server; không tin ID, role hoặc trạng thái quyền do client gửi. |
-| **Verification** | Integration test cho chủ sở hữu, giáo viên hợp lệ, người không được phân công, người chưa đăng nhập và endpoint export. |
-| **Evidence** | Review logic, test result theo commit/build, cấu hình môi trường, kết quả kiểm tra sau triển khai. |
-| **Release gate** | Nếu có test bắt buộc fail hoặc evidence quan trọng không tồn tại, trạng thái là blocked/pending review; owner có thẩm quyền quyết định theo chính sách. |
-| **Monitoring** | Theo dõi các thay đổi trong mô hình quyền, API mới, sự kiện truy cập trái phép và bằng chứng cũ hết hiệu lực. |
+| **Risk appetite** | Never approve known risks of unauthorized cross-account reading of learning records. |
+| **Risk limit** | Releases must contain zero confirmed, untreated object-level authorization flaws per policy. |
+| **Requirement `SEC-AUTHZ-01`** | Every progress-read API must verify authorization per `learnerId` for owner or assigned instructor. |
+| **Control** | Server/service-layer authorization checks; never trust client-supplied IDs, roles, or auth states. |
+| **Verification** | Integration tests for owners, assigned instructors, unassigned users, unauthenticated users, and export endpoints. |
+| **Evidence** | Logic reviews, commit/build-linked test results, environment configs, post-deploy verification results. |
+| **Release gate** | If mandatory tests fail or critical evidence is missing, status is blocked/pending review; authorized owner decides per policy. |
+| **Monitoring** | Track permission model changes, new APIs, unauthorized access events, and expired evidence. |
 
-### 6.1. Ví dụ cấu hình quy tắc quản trị có thể đọc được
+### 6.1. Example Machine-Readable Governance Rules
 
-Dưới đây là một **mẫu diễn giải chính sách** bằng YAML cho ứng dụng nội bộ; đây **không phải định dạng chuẩn** và không tự có hiệu lực nếu tổ chức chưa thiết kế quy trình và hệ thống sử dụng:
+Below is a **YAML policy representation example** for an internal application; it is **not a standard format** and holds no force unless the organization builds supporting workflows and tooling:
 
 ```yaml
 risk_appetite_profile: "learning-platform-example"
 scope:
-  - "API chứa dữ liệu học viên"
-  - "Chức năng quản trị kết quả học tập"
+  - "APIs containing learner data"
+  - "Learning outcome administration features"
 priority_objectives:
   - "Confidentiality of learner records"
   - "Integrity of grades and certificates"
@@ -258,24 +258,24 @@ review_on:
   - "Material change in business obligations"
 ```
 
-Không nên dùng file trên để tự động chấp nhận rủi ro chỉ từ severity. Phân loại từ scanner có thể sai hoặc chưa có ngữ cảnh; **risk owner** phải xem xét tác động, evidence, nghĩa vụ và khả năng giảm thiểu trước khi phê duyệt quyết định nằm trong thẩm quyền.
+Do not use such files to auto-accept risks based purely on scanner severity. Scanner classifications can be wrong or contextless; **risk owners** must review impact, evidence, obligations, and mitigations before approving decisions within their authority.
 
-## 7. Kiểm thử và assurance gate theo risk appetite
+## 7. Testing and Assurance Gates Driven by Risk Appetite
 
-**Assurance gate** là điểm quyết định dựa trên bằng chứng: có đủ điều kiện cho hoạt động tiếp theo không? Tùy hệ thống, gate có thể đặt ở review kiến trúc, pull request, CI/CD, phát hành production, kiểm tra theo lịch hoặc khi xuất hiện sự kiện rủi ro trọng yếu.
+An **assurance gate** is an evidence-based decision point: do conditions allow proceeding to the next activity? Depending on the system, gates sit at architecture review, pull requests, CI/CD, production release, periodic checks, or major risk events.
 
-Một gate tốt phải định nghĩa:
+A strong gate must define:
 
-- **Phạm vi:** áp dụng cho repo, API, dữ liệu, môi trường và lớp hệ thống nào.
-- **Điều kiện bắt buộc:** security requirements và ca kiểm tra nào phải có.
-- **Kết quả:** `PASS`, `FAIL` hoặc `INSUFFICIENT_EVIDENCE`; không coi thiếu kết quả là đạt.
-- **Người sở hữu:** ai điều hành gate, ai xử lý lỗi, ai được quyền cấp ngoại lệ trong chính sách.
-- **Đầu ra:** báo cáo gắn với commit/build, phiên bản rule, môi trường, thời gian và liên kết artifact.
-- **Ứng phó:** cách dừng release, thay đổi ưu tiên, chuyển cấp, theo dõi và kiểm chứng lại.
+- **Scope:** which repos, APIs, data, environments, and system layers it covers.
+- **Mandatory criteria:** which security requirements and test checks must hold.
+- **Outcomes:** `PASS`, `FAIL`, or `INSUFFICIENT_EVIDENCE`; never treat missing results as passing.
+- **Ownership:** who operates the gate, who fixes failures, who is authorized to grant policy exceptions.
+- **Outputs:** reports bound to commits/builds, rule versions, environments, timestamps, and artifact links.
+- **Response:** how to halt releases, reprioritize, escalate, track, and re-verify.
 
-### 7.1. Ví dụ Java/Spring Boot: assurance test cho chính sách không truy cập chéo
+### 7.1. Java/Spring Boot Example: Assurance Test for Non-Cross-Access Policy
 
-Giả sử bộ dữ liệu kiểm thử đã thiết lập `learnerId=42` thuộc tài khoản `bob`; `alice` không phải chủ sở hữu và không được phân công. Cấu hình bảo mật thực của API được bật trong integration test. Các test có thể trông như sau:
+Suppose test fixtures set `learnerId=42` belonging to `bob`; `alice` is neither owner nor assigned instructor. Actual API security config is enabled in the integration test. Tests might look like:
 
 ```java
 @SpringBootTest
@@ -300,123 +300,123 @@ class ProgressAuthorizationIT {
 }
 ```
 
-Đây là **minh họa**, chưa phải bộ test đầy đủ để chứng minh đạt khẩu vị rủi ro: còn cần test chưa xác thực, giáo viên được và không được phân công, thay đổi quyền, nhiều ID và các luồng export hoặc đường truy cập phụ. Fixture phải khớp với quan hệ quyền mà ứng dụng kiểm tra; không mock bỏ qua chính phần kiểm soát đang cần đánh giá.
+This is an **illustration**, not an exhaustive suite proving appetite compliance: you still need unauthenticated tests, assigned vs. unassigned instructor tests, permission-revocation tests, multiple IDs, and export or secondary access flows. Fixtures must reflect real permission relations checked by the app; never mock away the exact controls under evaluation.
 
-Khi ca `crossAccountAccessMustBeDenied` thất bại, điều đó tạo bằng chứng cho thấy **control chưa đáp ứng requirement** trong điều kiện đã thử. Theo giả định appetite, bản phát hành không được tự chuyển trạng thái `PASS`. Cần điều tra và sửa, chạy lại test, cập nhật đánh giá rủi ro. Khi test đạt, **chỉ có thể kết luận trong phạm vi đã kiểm chứng**, không đồng nghĩa toàn bộ API đã không còn lỗ hổng.
+When `crossAccountAccessMustBeDenied` fails, it provides evidence that **the control fails to meet the requirement** under tested conditions. Per the assumed appetite, the release cannot transition to `PASS`. Investigate, fix, re-run tests, and update risk assessments. When tests pass, **conclusions apply only within verified scope**, never meaning the entire API is bug-free.
 
-### 7.2. Nếu thiếu bằng chứng thì quyết định thế nào?
+### 7.2. How to Decide When Evidence Is Missing?
 
-Trạng thái **`INSUFFICIENT_EVIDENCE`** có thể xuất hiện khi CI không chạy, test môi trường bị lỗi, thiếu dữ liệu kiểm thử hoặc không biết phiên bản production. Nó khác với `FAIL` do control thực sự không đáp ứng, nhưng **không đủ** để tuyên bố “đã đạt”.
+**`INSUFFICIENT_EVIDENCE`** arises when CI did not run, test environments broke, test data is missing, or the production version is unknown. It differs from `FAIL` (where controls demonstrably fail), yet is **insufficient** to declare "passed."
 
-Nhóm assurance cần quy tắc rõ cho trường hợp này: bổ sung bằng chứng, chạy lại kiểm tra, giảm phạm vi phát hành hoặc chuyển cấp xin quyết định có thẩm quyền theo chính sách. Không tự chuyển thành `PASS` chỉ vì thời hạn phát hành gần đến.
+Assurance teams need clear rules here: gather missing evidence, re-run checks, narrow release scope, or escalate for an authorized policy decision. Never flip to `PASS` simply because release deadlines loom.
 
-## 8. Ai xây dựng, phê duyệt và giám sát khẩu vị rủi ro?
+## 8. Who Builds, Approves, and Monitors Risk Appetite?
 
-Risk appetite có giá trị khi **thẩm quyền quyết định** tách biệt với **trách nhiệm triển khai** và **quyền đánh giá độc lập**. Sơ đồ tổ chức thực tế có thể khác nhau, nhưng các vai trò cần được xác định bằng văn bản.
+Risk appetite works when **decision authority** is separated from **implementation duty** and **independent evaluation**. Actual org charts vary, yet roles should be documented.
 
-| Vai trò | Trách nhiệm điển hình |
+| Role | Typical Responsibilities |
 | --- | --- |
-| **Lãnh đạo/ban quản trị có thẩm quyền** | Phê duyệt định hướng và mức risk appetite, bảo đảm phù hợp chiến lược và nghĩa vụ, phân bổ nguồn lực, xem lại khi bối cảnh thay đổi đáng kể. |
-| **Risk owner** | Chịu trách nhiệm về rủi ro cụ thể, quyết định phương án xử lý hoặc chấp nhận rủi ro còn lại trong phạm vi được ủy quyền. |
-| **Security/Risk/Compliance** | Đề xuất tiêu chí, mô hình phân loại, ngưỡng, quy trình exception và cơ chế báo cáo; tư vấn về nghĩa vụ, giám sát sai lệch. |
-| **Service/product owner** | Xác định tác động nghiệp vụ, chịu trách nhiệm kế hoạch khắc phục và ưu tiên tài nguyên cho dịch vụ. |
-| **Developer/Operator** | Xây, vận hành, kiểm thử control; ghi kết quả thực tế và báo cáo phát hiện vượt ngưỡng. |
-| **Assurance reviewer** | Kiểm tra claim, tính đầy đủ và chất lượng evidence, xác định yêu cầu/control chưa được chứng minh. |
-| **Internal audit/đánh giá độc lập** | Đánh giá cách vận hành khung quản trị rủi ro và kiểm soát trong phạm vi được giao; báo cáo độc lập theo tuyến phù hợp. |
+| **Authorized leadership/governance board** | Approves risk appetite direction and levels, ensures alignment with strategy and obligations, allocates resources, reviews upon material shifts. |
+| **Risk owner** | Accountable for specific risks, decides treatment or accepts residual risk within delegated scope. |
+| **Security/Risk/Compliance** | Proposes criteria, taxonomies, thresholds, exception workflows, and reporting; advises on obligations, monitors drift. |
+| **Service/product owner** | Defines business impact, owns remediation plans and resource prioritization for the service. |
+| **Developer/Operator** | Builds, operates, tests controls; records real outcomes and reports threshold breaches. |
+| **Assurance reviewer** | Inspects claims, evidence completeness and quality, flags unproven requirements/controls. |
+| **Internal audit/independent assessor** | Evaluates governance framework and control operation within mandate; reports independently via proper channels. |
 
-### 8.1. Ma trận RACI minh họa
+### 8.1. Illustrative RACI Matrix
 
-Trong RACI, `R` là người thực hiện, `A` là người chịu trách nhiệm cuối cùng đối với hoạt động, `C` được tham vấn và `I` được thông báo. Ma trận bên dưới **chỉ là mô hình tham khảo**:
+In RACI, `R` is Responsible (executes), `A` is Accountable (final accountability), `C` is Consulted, and `I` is Informed. The matrix below is **strictly a reference model**:
 
-| Hoạt động | Lãnh đạo có thẩm quyền | Risk owner | Security/Risk team | Service owner | Assurance reviewer |
+| Activity | Authorized Leadership | Risk Owner | Security/Risk Team | Service Owner | Assurance Reviewer |
 | --- | --- | --- | --- | --- | --- |
-| Phê duyệt khẩu vị rủi ro toàn tổ chức | **A** | C | **R** | C | I |
-| Chuyển thành ngưỡng và yêu cầu security | I | C | **A/R** | C | C |
-| Đánh giá rủi ro một thay đổi dịch vụ | I (khi cần) | **A** | C | **R** | C |
-| Khắc phục finding trên dịch vụ | I | I | C | **A/R** | C |
-| Kiểm chứng lại evidence cho finding trọng yếu | I | I | C | R (cung cấp evidence) | **A/R** |
-| Chấp nhận residual risk trong thẩm quyền | I hoặc A khi vượt cấp | **A/R** | C | C | I |
-| Báo cáo ngoại lệ vượt ngưỡng cho lãnh đạo | **A** (xét quyết định) | C | **R** | C | C |
+| Approve enterprise risk appetite | **A** | C | **R** | C | I |
+| Translate into thresholds & security requirements | I | C | **A/R** | C | C |
+| Assess risk of a service change | I (as needed) | **A** | C | **R** | C |
+| Remediate service findings | I | I | C | **A/R** | C |
+| Re-verify evidence for critical findings | I | I | C | R (supplies evidence) | **A/R** |
+| Accept residual risk within authority | I or A when escalated | **A/R** | C | C | I |
+| Report threshold-breaching exceptions to leadership | **A** (considers decision) | C | **R** | C | C |
 
-Hàng “chấp nhận residual risk” giả định risk owner **đang ở trong thẩm quyền được ủy quyền**; trường hợp vượt thẩm quyền phải chuyển lên đúng cấp, không được tự phê duyệt. Khi một nhóm vừa thiết kế control, vừa vận hành, vừa đánh giá, cần có kiểm soát bù trừ để giảm nguy cơ thiên lệch hoặc xung đột lợi ích.
+The "accept residual risk" row assumes the risk owner is **acting within delegated authority**; cases exceeding authority must escalate rather than being self-approved. Whenever one team designs, operates, and evaluates controls, add compensating controls to mitigate bias or conflicts of interest.
 
-## 9. Chấp nhận rủi ro và quản lý ngoại lệ
+## 9. Risk Acceptance and Exception Management
 
-**Risk acceptance** là một **quyết định có hồ sơ đối với rủi ro còn lại cụ thể**, không phải một nút bỏ qua kiểm thử. Risk appetite định hướng khả năng ra quyết định; không có nghĩa mọi rủi ro dưới ngưỡng định tính đều tự động được chấp nhận.
+**Risk acceptance** is a **documented decision regarding a specific residual risk**, not a button to skip testing. Risk appetite guides decision-making; it does not mean every risk below a qualitative line is automatically accepted.
 
-Trước một quyết định chấp nhận, cần có tối thiểu:
+Before an acceptance decision, include at least:
 
-1. **Mô tả rủi ro:** tài sản, kịch bản, nguyên nhân, hậu quả, hệ thống và đối tượng bị ảnh hưởng.
-2. **Đánh giá:** inherent risk, controls, hiệu lực đã chứng minh, residual risk và độ không chắc chắn.
-3. **Đối chiếu giới hạn:** yêu cầu, risk appetite/limit liên quan và nghĩa vụ bắt buộc.
-4. **Lựa chọn xử lý:** sửa, loại bỏ nguyên nhân, thay đổi phạm vi, chuyển giao phù hợp hoặc cân nhắc giữ lại rủi ro.
-5. **Biện pháp tạm thời:** controls bù trừ, giảm khả năng khai thác, tăng giám sát, giảm diện triển khai khi thích hợp.
-6. **Thẩm quyền:** risk owner/người có quyền phê duyệt, các ý kiến bắt buộc từ security/pháp chế khi áp dụng.
-7. **Thời hạn và trigger:** ngày hết hạn, điều kiện phải xét lại và yêu cầu kiểm chứng lại.
-8. **Bằng chứng và dấu vết:** quyết định, lý do, artifact, người tham gia và liên kết finding/risk register.
+1. **Risk description:** assets, scenario, cause, consequences, affected systems and subjects.
+2. **Assessment:** inherent risk, controls, proven effectiveness, residual risk, and uncertainty.
+3. **Limit comparison:** requirements, relevant risk appetite/limits, and mandatory obligations.
+4. **Treatment options:** fixing, removing causes, narrowing scope, appropriate transfer, or considering retention.
+5. **Interim measures:** compensating controls, exploitability reduction, heightened monitoring, narrowed rollout where appropriate.
+6. **Authority:** risk owner/approver, mandatory security/legal input where applicable.
+7. **Duration and triggers:** expiration date, review triggers, and re-verification requirements.
+8. **Evidence and audit trail:** decision, rationale, artifacts, participants, and links to findings/risk register.
 
-Một rủi ro **vượt appetite** thường cần giảm xuống, tránh hoạt động tạo rủi ro hoặc trình cấp có thẩm quyền theo chính sách. Không được coi việc trình lãnh đạo là cơ chế cho phép bỏ mọi giới hạn. Một số điều kiện sẽ **không có ngoại lệ** nếu nghĩa vụ hoặc chính sách đã quy định như vậy.
+Risks **exceeding appetite** generally must be reduced, avoided, or escalated per policy. Escalation to leadership must not serve as a mechanism to bypass all limits. Certain conditions allow **no exceptions** if obligations or policy dictate.
 
-### 9.1. Tình huống hai finding có mức ưu tiên khác nhau
+### 9.1. Scenario: Two Findings with Different Priorities
 
-| Phát hiện | Bối cảnh | Cách xử lý phù hợp với appetite giả định |
+| Finding | Context | Handling Aligned with Assumed Appetite |
 | --- | --- | --- |
-| **Finding A:** người học có thể xem điểm của tài khoản khác bằng thay ID. | Lỗi phân quyền đã được tái hiện trên API xử lý dữ liệu cá nhân. | Dừng release bị ảnh hưởng, khắc phục và kiểm chứng quyền; không “accept” chỉ vì sửa mất thời gian. |
-| **Finding B:** header ít nhạy cảm thiếu ở một trang nội bộ không chứa dữ liệu cá nhân. | Có biện pháp khác, mức ảnh hưởng hạn chế, đã đánh giá phạm vi. | Có thể cân nhắc lịch sửa và ngoại lệ có thời hạn nếu ngưỡng chính sách cho phép, có owner và bằng chứng giảm thiểu. |
+| **Finding A:** learners can view others' grades by altering IDs. | Authorization bug reproduced on API processing PII. | Halt affected release, fix and verify authorization; do not "accept" merely because fixing takes time. |
+| **Finding B:** minor non-sensitive header missing on an internal page lacking PII. | Other safeguards exist, impact bounded, scope evaluated. | May consider scheduled fix and time-bound exception if policy allows, with owner and mitigation evidence. |
 
-Không nên mặc định Finding B luôn “Low”; severity thực tế phụ thuộc cấu hình, môi trường và loại header. Sự khác biệt quan trọng là **quyết định dựa trên hậu quả và evidence**, không chỉ số lượng findings.
+Do not assume Finding B is always "Low"; real severity depends on config, environment, and header type. The key distinction is **basing decisions on consequences and evidence**, not mere finding counts.
 
-## 10. Theo dõi liên tục bằng KRI và báo cáo assurance
+## 10. Continuous Monitoring with KRIs and Assurance Reporting
 
-**Key Risk Indicator (KRI)** là chỉ báo giúp phát hiện mức rủi ro đang tăng hoặc vượt giới hạn; một số KRI phản ánh rủi ro tiềm tàng, một số phản ánh kết quả đã xảy ra. Chỉ báo phải gắn với **loại rủi ro và ngưỡng hành động**.
+A **Key Risk Indicator (KRI)** signals rising risk or approaching limit breaches; some KRIs reflect leading exposures while others reflect realized outcomes. Indicators must tie to **risk categories and action thresholds**.
 
-| KRI/chỉ số | Ý nghĩa | Ngưỡng hành động minh họa |
+| KRI/Metric | Meaning | Illustrative Action Threshold |
 | --- | --- | --- |
-| Số finding Critical chưa xử lý trên dịch vụ public | Rủi ro có thể vượt giới hạn an toàn của tổ chức. | Có finding xác nhận phù hợp trigger → chuyển cấp, đánh giá chặn release hoặc cô lập. |
-| Tỷ lệ yêu cầu phân quyền trọng yếu thiếu test | Khoảng trống assurance trước phát hành. | Bất kỳ yêu cầu bắt buộc nào thiếu evidence → `INSUFFICIENT_EVIDENCE` cho gate liên quan. |
-| Tuổi của ngoại lệ rủi ro | Nguy cơ ngoại lệ hết hạn nhưng chưa sửa hoặc xét lại. | Gần hết hạn → cảnh báo; quá hạn → chuyển cấp, không âm thầm gia hạn. |
-| Số lần cấu hình production drift khỏi baseline | Kiểm soát vận hành có thể không còn hiệu lực. | Drift ở control trọng yếu → tạo finding, phân loại, điều tra. |
-| Thời gian xác nhận và xử lý sự cố | Khả năng phản ứng với rủi ro đang xảy ra. | Quá mục tiêu của mức severity → chuyển cấp on-call/incident commander. |
-| Tỷ lệ security controls trọng yếu có evidence mới | Mức độ kiểm chứng hiện trạng, không chỉ sự tồn tại của control. | Mất evidence do đổi release/config → kiểm tra lại và đánh giá trước quyết định. |
-| Số thay đổi quan trọng chưa được security review | Nguy cơ mở luồng mới ngoài mô hình rủi ro đã duyệt. | Thay đổi ảnh hưởng dữ liệu, quyền hoặc trust boundary → đánh giá rủi ro lại. |
+| Unresolved Critical findings on public services | Risk may exceed organizational safety limits. | Any confirmed finding matching trigger → escalate, consider blocking release or isolating. |
+| % of critical authz requirements missing tests | Pre-release assurance gap. | Any mandatory requirement lacking evidence → `INSUFFICIENT_EVIDENCE` at gate. |
+| Age of risk exceptions | Risk of expired exceptions remaining unfixed/unreviewed. | Nearing expiry → warn; overdue → escalate, no silent extensions. |
+| Production config drift incidents from baseline | Operational controls may no longer be effective. | Drift on critical control → log finding, triage, investigate. |
+| Incident acknowledgment and resolution time | Ability to respond to active risk. | Exceeds severity SLA → escalate to on-call/incident commander. |
+| % of critical controls with fresh evidence | Verifies current operational state, not just existence. | Evidence invalidated by release/config change → re-verify before decisions. |
+| Major changes lacking security review | Risk of opening flows outside approved risk models. | Changes affecting data, permissions, or trust boundaries → reassess risk. |
 
-### 10.1. Nhịp cập nhật khác nhau
+### 10.1. Different Update Cadences
 
-- **Ngay khi phát hiện:** sự cố, lộ secrets, mất quyền kiểm soát đặc quyền, bypass phân quyền hoặc trạng thái vượt limit nghiêm trọng phải được chuyển cấp theo playbook.
-- **Trong chu kỳ phát triển:** mỗi pull request/release quan trọng cần phản ánh thay đổi rủi ro và kết quả gate theo phạm vi.
-- **Theo lịch quản trị:** tổng hợp rủi ro còn lại, xu hướng KRI, findings quá hạn, ngoại lệ và evidence thiếu để lãnh đạo quyết định.
-- **Sau thay đổi lớn:** xem lại appetite/limits khi đổi nghiệp vụ, dữ liệu, kiến trúc, nhà cung cấp, quy định hoặc khả năng vận hành.
+- **Upon detection:** incidents, leaked secrets, lost privileged control, authz bypasses, or severe limit breaches must escalate immediately per playbooks.
+- **Development cycles:** major pull requests/releases must reflect risk changes and scoped gate outcomes.
+- **Governance cadence:** aggregate residual risk, KRI trends, overdue findings, exceptions, and missing evidence for leadership decisions.
+- **After major changes:** revisit appetite/limits when business, data, architecture, vendors, regulations, or operational capacity shift.
 
-Một dashboard có nhiều biểu đồ màu xanh **không chứng minh** risk appetite đang được đáp ứng nếu có controls trọng yếu chưa được kiểm tra hoặc các ngưỡng được đo trên dữ liệu thiếu. Nên thể hiện riêng **số liệu không có**, **mức không chắc chắn** và **ngoại lệ có hiệu lực**.
+A dashboard full of green charts **proves nothing** about meeting risk appetite if critical controls went untested or thresholds rely on incomplete data. Display **missing metrics**, **uncertainty**, and **active exceptions** separately.
 
-## 11. Chứng minh quản trị risk appetite bằng Claim – Argument – Evidence
+## 11. Demonstrating Risk Appetite Governance via Claim – Argument – Evidence
 
-Chương trình security assurance cần phân biệt **“đã ban hành khẩu vị rủi ro”** với **“khẩu vị rủi ro được thực thi trong quyết định thực tế”**. Có thể tổ chức lập luận theo mô hình **Claim – Argument – Evidence (CAE)**:
+Security assurance must distinguish **"published a risk appetite"** from **"enforced risk appetite in real decisions."** Structure reasoning via **Claim – Argument – Evidence (CAE)**:
 
-**Claim:** “Đối với các API dữ liệu học viên trong phạm vi bản phát hành R, không có lỗ hổng phân quyền cấp đối tượng đã xác nhận và chưa xử lý được phép vượt qua gate phát hành theo chính sách `APPETITE-AUTHZ-01`.”
+**Claim:** "For learner data APIs within release R, no confirmed, unresolved object-level authorization vulnerabilities are permitted past the release gate under policy `APPETITE-AUTHZ-01`."
 
 **Argument:**
 
-1. Mọi API thuộc phạm vi đã được kiểm kê và liên kết với yêu cầu `SEC-AUTHZ-01`.
-2. CI, review và kiểm thử thủ công có phạm vi phù hợp phát hiện các lỗi phân quyền đã biết.
-3. Gate phát hành dùng kết quả kiểm thử và danh sách findings, phân biệt `PASS`, `FAIL`, `INSUFFICIENT_EVIDENCE`.
-4. Mọi thay đổi trạng thái và ngoại lệ đều có thẩm quyền, lý do và lịch sử; reviewer xác minh bằng chứng khắc phục.
-5. Sau triển khai, thay đổi đường truy cập hoặc quyền dẫn tới tái đánh giá claim.
+1. All in-scope APIs are inventoried and mapped to `SEC-AUTHZ-01`.
+2. Appropriately scoped CI, reviews, and manual testing detect known authorization flaws.
+3. Release gates consume test outcomes and finding lists, distinguishing `PASS`, `FAIL`, and `INSUFFICIENT_EVIDENCE`.
+4. All status changes and exceptions carry authority, rationale, and history; reviewers verify remediation evidence.
+5. Post-deployment, access-path or permission changes trigger claim reassessment.
 
-**Evidence có thể kiểm tra:**
+**Verifiable Evidence:**
 
-| Bằng chứng | Nó hỗ trợ phần nào của lập luận? |
+| Evidence | Which Part of the Argument Does It Support? |
 | --- | --- |
-| Danh mục endpoint và yêu cầu security có chủ sở hữu | Kiểm soát được phạm vi đánh giá. |
-| Thiết kế/kiểm tra phân quyền và bộ test cho phép/từ chối | Control được đặt và kiểm chứng trên những kịch bản đã chọn. |
-| CI run và release gate log gắn với build | Kết quả thực thi và quyết định phát hành có thể đối chiếu. |
-| Risk register và finding tracker | Rủi ro mở, mức ảnh hưởng, chủ xử lý và trạng thái được ghi nhận. |
-| Hồ sơ ngoại lệ/phê duyệt khi có | Kiểm tra thẩm quyền, lý do, giới hạn và ngày hết hạn. |
-| Kết quả kiểm tra trên môi trường deploy | Trạng thái thực tế tương ứng với phiên bản được đưa vào sử dụng. |
+| Endpoint inventory and owned security requirements | Controls assessment scope. |
+| Authz design/checks and allow/deny test suites | Controls exist and are verified across selected scenarios. |
+| Build-linked CI runs and release gate logs | Execution results and release decisions are reconcilable. |
+| Risk register and finding tracker | Open risks, impacts, assignees, and states are recorded. |
+| Exception/approval records (where present) | Audits authority, rationale, constraints, and expiration dates. |
+| Deployed environment check results | Real runtime state matches the released version. |
 
-**Giới hạn của claim:** đánh giá không chứng minh hệ thống không có lỗ hổng chưa biết; nó chỉ nói về **rủi ro đã được xác nhận trong phạm vi, phương pháp và thời điểm** nhất định. Bằng chứng phải thể hiện sai số, phần API chưa bao phủ và yêu cầu cần kiểm chứng bổ sung.
+**Claim limitations:** assessment does not prove absence of unknown flaws; it addresses **confirmed risks within a given scope, methodology, and time**. Evidence must disclose margins of error, uncovered APIs, and items needing further verification.
 
-### 11.1. Mẫu hồ sơ quyết định có thể truy vết
+### 11.1. Traceable Decision Record Template
 
 ```yaml
 risk_id: "RISK-AUTHZ-024"
@@ -424,78 +424,78 @@ system: "learning-progress-api"
 scenario: "Cross-account access to learner progress"
 asset: "personal learning records"
 appetite_rule: "APPETITE-AUTHZ-01"
-inherent_risk: "HIGH"         # Kết quả theo phương pháp của tổ chức
+inherent_risk: "HIGH"         # Result per organizational methodology
 controls:
   - "Object-level authorization in service layer"
   - "Mandatory authorization regression tests"
 control_effectiveness: "PARTIALLY_VERIFIED"
-residual_risk: "UNDER_REVIEW"  # Chưa đủ bằng chứng, chưa kết luận đạt
+residual_risk: "UNDER_REVIEW"  # Insufficient evidence, cannot conclude pass yet
 uncertainties:
-  - "Luồng export chưa được kiểm tra đầy đủ"
+  - "Export flow not yet fully tested"
 finding_ref: "SEC-FIND-024"
 decision: "BLOCK_RELEASE_PENDING_VERIFICATION"
 decision_owner_role: "authorized-service-risk-owner"
 required_actions:
-  - "Hoàn thiện test đường export"
-  - "Kiểm chứng runtime của bản sửa"
+  - "Complete export path tests"
+  - "Verify runtime state of the fix"
 evidence_refs:
   - "secure-artifacts/build-example/security-tests"
-review_trigger: "Khi hoàn tất re-test hoặc thay đổi mô hình phân quyền"
+review_trigger: "Upon retest completion or permission model change"
 ```
 
-Mẫu trên **không phải đánh giá hệ thống thật**. Trạng thái `UNDER_REVIEW` cho thấy chưa đủ chứng cứ, không được tự chuyển sang “residual risk thấp”. Artifact phải gắn với bản build, thời gian, môi trường và người xác minh; tránh ghi dữ liệu khách hàng hoặc bí mật vào hồ sơ được chia sẻ rộng.
+This template **is not an assessment of a real system**. `UNDER_REVIEW` signals insufficient evidence—never flip arbitrarily to "low residual risk." Bind artifacts to builds, timestamps, environments, and verifiers; avoid placing customer data or secrets in broadly shared records.
 
-## 12. Kiểm tra lại khi bối cảnh thay đổi
+## 12. Re-Checking When Context Changes
 
-Risk appetite có thể giữ nguyên một thời gian, nhưng **việc áp dụng vào một rủi ro** phải được kiểm tra lại khi:
+Risk appetite may remain steady for a period, yet **its application to a risk** must be re-checked when:
 
-- Thêm API mới, quyền mới hoặc cách chia sẻ dữ liệu mới làm thay đổi trust boundary.
-- Thay đổi số lượng người dùng, loại dữ liệu, đối tác, khu vực cung cấp dịch vụ hoặc mục đích xử lý.
-- Có lỗ hổng mới trong thư viện Java, Spring Boot, hệ thống xác thực hoặc hạ tầng.
-- Phát hiện control không hoạt động, log thiếu, backup phục hồi thất bại hoặc test regression không đạt.
-- Xảy ra incident, thay đổi threat landscape hoặc mất khả năng phát hiện/ứng phó như giả định.
-- Ngoại lệ sắp hết hạn, biện pháp giảm thiểu tạm thời mất hiệu lực hoặc người chịu trách nhiệm đổi.
-- Mục tiêu kinh doanh, giới hạn chịu đựng rủi ro, nghĩa vụ hoặc nguồn lực tổ chức thay đổi.
+- Adding APIs, permissions, or data sharing that alters trust boundaries.
+- Changing user counts, data types, partners, service regions, or processing purposes.
+- New vulnerabilities emerge in Java libraries, Spring Boot, auth systems, or infrastructure.
+- Controls fail, logs drop out, backup restores fail, or regression tests fail.
+- Incidents occur, threat landscapes shift, or assumed detection/response capability degrades.
+- Exceptions near expiration, interim mitigations fail, or accountable owners change.
+- Business goals, risk limits, obligations, or resources change.
 
-Ví dụ, quyết định chấp nhận tạm thời một thiếu sót logging trên hệ thống thử nghiệm **không tự mở rộng** sang production. Nếu dữ liệu thật được đưa vào môi trường đó, loại tài sản và hậu quả đã thay đổi; phải mở lại đánh giá và quyết định.
+For instance, temporary acceptance of a logging gap on a test system **does not extend** to production. If live data enters that environment, asset type and consequences change—requiring fresh assessment and decision.
 
-Một quy trình trưởng thành ghi rõ **ai phát hiện trigger, ai phải được thông báo, bao lâu cần đánh giá lại và bằng chứng nào hết hiệu lực**. Điều này giữ cho risk appetite là công cụ quản trị đang hoạt động, thay vì tài liệu chỉ xuất hiện trong kỳ audit.
+A mature process specifies **who detects triggers, who must be notified, how fast reassessment occurs, and which evidence expires**. This keeps risk appetite an active governance tool rather than an audit-only artifact.
 
-## 13. Những ngộ nhận thường gặp
+## 13. Common Misconceptions
 
-| Ngộ nhận | Cách hiểu đúng |
+| Misconception | Correct Understanding |
 | --- | --- |
-| “Risk appetite chính là số điểm rủi ro tối đa.” | Điểm số chỉ là một công cụ; khẩu vị còn thể hiện loại rủi ro, hậu quả, giới hạn và thẩm quyền quyết định. |
-| “Nếu còn nằm trong appetite thì không cần control.” | Rủi ro được đánh giá là phù hợp có thể **nhờ** controls đang hoạt động và phải tiếp tục kiểm chứng. |
-| “Cấp quản lý có thể chấp nhận mọi rủi ro.” | Quyết định bị giới hạn bởi thẩm quyền, chính sách và nghĩa vụ bắt buộc. |
-| “Risk appetite bằng 0 nghĩa là không thể có sự cố.” | Quy tắc không chấp nhận một hành vi không bảo đảm xác suất sự cố bằng 0. |
-| “Scanner báo Low thì risk owner phải chấp nhận.” | Severity của scanner thiếu ngữ cảnh nghiệp vụ, khả năng khai thác và tác động dây chuyền. |
-| “Đã có test pass thì residual risk chắc chắn thấp.” | Cần biết test bao phủ gì, chạy trên bản nào và còn thiếu đường truy cập/điều kiện nào. |
-| “Thiếu bằng chứng nghĩa là không có rủi ro.” | Thiếu bằng chứng làm giảm độ tin cậy của kết luận, thường cần bổ sung kiểm tra hoặc chuyển cấp. |
-| “Risk acceptance là đóng finding vĩnh viễn.” | Quyết định có phạm vi, điều kiện, thẩm quyền, thời hạn và trigger xem lại; finding cần được liên kết minh bạch. |
-| “Appetite do đội security tự quyết.” | Security tư vấn và hỗ trợ thực thi; khẩu vị rủi ro cần được cấp quản trị có thẩm quyền phê duyệt. |
-| “Một bộ ngưỡng đủ dùng mãi mãi.” | Mục tiêu, hệ thống, đe dọa, dữ liệu và nghĩa vụ thay đổi thì cần xem xét lại. |
+| "Risk appetite is just the maximum risk score." | Scores are merely tools; appetite also expresses risk types, consequences, limits, and decision authority. |
+| "If it is within appetite, no controls are needed." | Risk may be acceptable *because* active controls are running and must remain verified. |
+| "Management can accept any risk." | Decisions are bounded by delegated authority, policy, and mandatory obligations. |
+| "Zero risk appetite means zero incidents." | A policy rule against certain behaviors does not guarantee zero incident probability. |
+| "Scanner says Low, so the risk owner must accept it." | Scanner severity lacks business context, exploitability, and cascading impact. |
+| "Tests passed, so residual risk is definitely low." | Must know what tests covered, which build ran, and which paths/conditions were missed. |
+| "Missing evidence means zero risk." | Missing evidence lowers confidence and usually demands extra checks or escalation. |
+| "Risk acceptance closes findings permanently." | Decisions have scope, conditions, authority, expiry, and review triggers; findings stay transparently linked. |
+| "Security decides risk appetite alone." | Security advises and supports execution; appetite requires approval from authorized governance leadership. |
+| "One threshold set lasts forever." | When objectives, systems, threats, data, or obligations change, revisit thresholds. |
 
-## 14. Bài tập tình huống
+## 14. Case Study Exercise
 
-**Bối cảnh:** Nền tảng học trực tuyến có hai thay đổi chuẩn bị phát hành cùng ngày:
+**Context:** An online learning platform has two changes scheduled to ship the same day:
 
-- **Thay đổi A:** API `/api/certificates/{id}/download` được thêm chức năng tải chứng chỉ. Test phát hiện một tài khoản đã đăng nhập có thể tải chứng chỉ của tài khoản khác nếu biết `id`. Developer đã mở pull request sửa nhưng chưa chạy lại integration test.
-- **Thay đổi B:** Một màn hình quản trị nội bộ phát sinh một phát hiện về cấu hình header chưa đạt chuẩn. Màn hình chỉ truy cập được từ vùng quản trị, có cơ chế bảo vệ khác; nhóm chưa hoàn tất đánh giá tác động.
+- **Change A:** API `/api/certificates/{id}/download` adds certificate download. Testing reveals an authenticated account can download another account's certificate if `id` is known. A developer opened a fix PR but has not re-run integration tests.
+- **Change B:** An internal admin screen has a non-compliant header configuration finding. The screen is reachable only from the admin zone with other safeguards active; the team has not finished impact assessment.
 
-Tổ chức giả định có khẩu vị rủi ro **rất thấp với lộ dữ liệu người học**, đồng thời cho phép cân nhắc ngoại lệ có thời hạn đối với một số sai lệch tác động thấp sau khi có đánh giá và phê duyệt hợp lệ.
+Assume the organization has a **very low appetite for learner data exposure**, while allowing time-bound exceptions for certain low-impact deviations after valid review and approval.
 
-Hãy thực hiện:
+Complete the following:
 
-1. Viết một **risk appetite statement** rõ về dữ liệu chứng chỉ, kèm một **risk limit** có thể áp dụng ở release gate.
-2. Đối với A, phân biệt hiện trạng **finding**, **trạng thái khắc phục** và **bằng chứng assurance còn thiếu**. Release có thể tự động đạt gate không? Vì sao?
-3. Với B, hãy liệt kê dữ liệu cần có để đánh giá **residual risk**. Ai có quyền quyết định ngoại lệ, và những điều kiện tối thiểu nào cần ghi?
-4. Chọn ít nhất **ba KRI** để giám sát rủi ro phân quyền và ngoại lệ trong những lần phát hành sau.
-5. Viết một **claim**, lập luận hỗ trợ và ít nhất **bốn loại evidence** để chứng minh API chứng chỉ đáp ứng requirement theo phạm vi đã xác định.
-6. Nếu một bản phát hành sau chuyển dữ liệu chứng chỉ cho đối tác mới, hãy nêu những đánh giá hoặc bằng chứng cần xem lại, kể cả khi endpoint download cũ vẫn pass test.
+1. Draft a clear **risk appetite statement** for certificate data, paired with an enforceable **risk limit** at the release gate.
+2. For A, separate current **finding status**, **remediation state**, and **missing assurance evidence**. Can the release pass the gate automatically? Why?
+3. For B, list data needed to assess **residual risk**. Who holds exception decision authority, and what minimum terms must be recorded?
+4. Select at least **three KRIs** to monitor authorization risks and exceptions across future releases.
+5. Write a **claim**, supporting argument, and at least **four evidence types** proving the certificate API meets requirements within defined scope.
+6. If a later release shares certificate data with a new partner, identify which assessments or evidence must be revisited even if the old download endpoint still passes tests.
 
-**Gợi ý đối chiếu:** Với A, việc merge PR chưa chứng minh control được sửa trong bản phát hành; tối thiểu cần test chặn truy cập chéo, test chủ sở hữu, review tất cả đường tải/export, kết quả trên build phù hợp và kiểm tra triển khai. Khi A vẫn có lỗi đã xác nhận hoặc thiếu bằng chứng bắt buộc, gate cần ở trạng thái bị chặn/chờ xác minh theo appetite giả định. Với B, không thể kết luận “Low” chỉ từ tên finding; cần xem tác động, khả năng truy cập, control bù trừ và môi trường. Quyết định exception phải thuộc người được ủy quyền, có lý do, điều kiện, thời hạn, người chịu trách nhiệm và lịch đánh giá lại.
+**Reference hints:** For A, merging a PR does not prove controls are fixed in the release; minimum needs include cross-access denial tests, owner tests, review of all download/export paths, build-matched results, and deployment checks. While A has a confirmed flaw or missing mandatory evidence, the gate must block/hold pending verification per assumed appetite. For B, do not assume "Low" from the finding title alone; check impact, reachability, compensating controls, and environment. Exceptions require an authorized approver, rationale, conditions, expiry, owner, and reassessment schedule.
 
-## Tổng kết
+## Summary
 
-**Risk appetite** chuyển mục tiêu và năng lực chịu đựng rủi ro của tổ chức thành **giới hạn quyết định** đối với các kịch bản security cụ thể. Trong chương trình **security assurance**, khẩu vị rủi ro phải nối được **tài sản và rủi ro → yêu cầu → controls → bằng chứng hiệu lực → residual risk → so sánh với giới hạn → xử lý, chuyển cấp hoặc chấp nhận đúng thẩm quyền → giám sát liên tục**. Một khẩu vị rủi ro chỉ có giá trị thực tế khi người ra quyết định nhìn thấy bằng chứng, giới hạn, khoảng trống thông tin và trách nhiệm tương ứng trong từng bản phát hành và hoạt động vận hành.
+**Risk appetite** translates organizational objectives and risk-bearing capacity into **decision boundaries** for specific security scenarios. Within **security assurance**, risk appetite must connect **assets and risks → requirements → controls → effectiveness evidence → residual risk → comparison against limits → treat, escalate, or accept under proper authority → continuous monitoring**. A risk appetite holds practical value only when decision-makers see actual evidence, limits, information gaps, and accountabilities across every release and operational activity.

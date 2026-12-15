@@ -1,52 +1,52 @@
-# Audit delegation: kiểm toán vòng đời và việc sử dụng quyền được ủy quyền
+# Auditing Delegation: Auditing the Lifecycle and Usage of Delegated Permissions
 
-Một trưởng bộ phận có quyền phê duyệt chi phí cho **Tenant A** và tạm ủy quyền việc này cho nhân viên trong thời gian nghỉ phép. Khi phát hiện một khoản chi được duyệt sai, hệ thống cần trả lời không chỉ **ai đã bấm phê duyệt**, mà còn **người đó hành động bằng quyền của ai, quyền nào đã được chuyển giao, trong phạm vi nào, ai cấp và ai thu hồi, bằng chứng nào chứng minh quyền còn hiệu lực tại thời điểm sử dụng**.
+A department head has permission to approve expenses for **Tenant A** and temporarily delegates this ability to a staff member while on leave. When an improperly approved expense is discovered, the system must answer not only **who clicked approve**, but also **under whose authority that person acted, which permissions were transferred, within what scope, who granted and who revoked them, and what evidence proves the delegation was still valid at use time**.
 
-**Audit delegation** là việc lưu lại có thể kiểm chứng **vòng đời ủy quyền** và **những lần sử dụng quyền ủy quyền**. Nó khác với việc chỉ ghi quyền hiện tại của một người hoặc một dòng access log. Trong chương **Audit** của module **SECURITY_AUTHORIZATION_FUNDAMENTALS**, ta sẽ kết hợp subject–action–resource–context, RBAC, ABAC, quyền cấp đối tượng và tenant, thực thi phân quyền tại server, kiểm toán và kiểm thử các lỗ hổng như confused deputy, leo thang quyền hoặc truy cập chéo tenant.
+**Auditing delegation** is the verifiable recording of the **delegation lifecycle** and **uses of delegated permissions**. It differs from logging only a person's current permissions or a single access log line. In the **Audit** chapter of the **SECURITY_AUTHORIZATION_FUNDAMENTALS** module, we combine subject–action–resource–context, RBAC, ABAC, object-level and tenant permissions, server-side authorization enforcement, auditing, and testing vulnerabilities such as confused deputy, privilege escalation, or cross-tenant access.
 
-## 1. Delegation là gì và vì sao phải audit riêng?
+## 1. What Is Delegation and Why Must It Be Audited Separately?
 
-**Delegation (ủy quyền)** cho phép một chủ thể (**delegator**, người ủy quyền) trao cho một chủ thể khác (**delegatee**, người nhận ủy quyền) khả năng thực hiện **một tập hành động có giới hạn** trong phạm vi và thời hạn được quy định.
+**Delegation** allows one subject (**delegator**, the grantor) to confer upon another subject (**delegatee**, the recipient) the ability to perform **a bounded set of actions** within defined scopes and durations.
 
-Ví dụ:
+Example:
 
-- Mai có quyền `expense.approve` đối với các yêu cầu chi phí dưới 50 triệu đồng thuộc dự án `project-8` trong Tenant A.
-- Mai được **chính sách** cho phép ủy quyền hành động này cho thành viên khác.
-- Mai cấp cho Nam quyền phê duyệt chi phí **tối đa 20 triệu đồng**, trong `project-8`, từ ngày 01 đến 07/12, không được ủy quyền lại.
-- Nam đăng nhập bằng tài khoản **của Nam**, gọi API phê duyệt khoản chi `expense-314` với `delegationId` đã cấp.
-- Server kiểm tra grant, chính sách, bản ghi chi phí và quyết định ALLOW hoặc DENY. Event audit liên kết **Nam (actor thực thi)** với **Mai (nguồn quyền)**.
+- Mai holds `expense.approve` for expense requests under 50 million VND belonging to `project-8` in Tenant A.
+- Mai is permitted by **policy** to delegate this action to another member.
+- Mai grants Nam permission to approve expenses **up to 20 million VND**, within `project-8`, from December 1 to 7, without re-delegation rights.
+- Nam logs in with **Nam's own account** and calls the API to approve expense `expense-314` referencing the issued `delegationId`.
+- The server checks the grant, policy, and expense record and decides ALLOW or DENY. The audit event links **Nam (executing actor)** with **Mai (source of authority)**.
 
-Một bản ghi chỉ lưu `approved_by=Mai` sẽ gây hiểu nhầm Nam là Mai; chỉ lưu `approved_by=Nam` lại không giải thích Nam có quyền gì để duyệt. Audit đúng cần **hai danh tính và mối quan hệ ủy quyền**.
+A record storing only `approved_by=Mai` misrepresents Nam as Mai; storing only `approved_by=Nam` fails to explain what authority allowed Nam to approve. Proper auditing needs **both identities and the delegation relationship**.
 
-### Phân biệt các cơ chế dễ nhầm
+### Distinguishing Easily Confused Mechanisms
 
-| Cơ chế | Ý nghĩa | Điểm cần ghi trong audit |
+| Mechanism | Meaning | What to record in audits |
 |---|---|---|
-| **Direct permission** | Actor có quyền trực tiếp qua role/policy | Actor, action, resource, policy/role được dùng |
-| **Delegation** | Actor sử dụng quyền nhận từ delegator trong phạm vi đã cấp | Actor thực tế, delegator, grantId, scope, nguồn quyền |
-| **Impersonation** | Người/hệ thống được phép hành động trong ngữ cảnh của chủ thể khác | **Danh tính thật** của người vận hành, danh tính bị mạo danh có phép, lý do/phiên |
-| **On-behalf-of (OBO)** | Service hoặc người được xác thực hành động thay chủ thể theo luồng ủy quyền cụ thể | Caller/service, chủ thể ủy quyền, chain/token context được xác minh |
-| **Role assignment** | Thay đổi vai trò thường trực hoặc có hiệu lực đến khi thu hồi | Role trước/sau, actor cấp quyền, target, tenant |
+| **Direct permission** | Actor holds permission directly via role/policy | Actor, action, resource, policy/role used |
+| **Delegation** | Actor exercises permissions received from delegator within granted scope | Actual actor, delegator, `grantId`, scope, authority source |
+| **Impersonation** | User/system is permitted to act in another subject's context | **Real identity** of operator, permitted impersonated identity, rationale/session |
+| **On-behalf-of (OBO)** | Authenticated service or user acts for a subject per a specific delegation flow | Caller/service, authorizing subject, verified chain/token context |
+| **Role assignment** | Changes permanent or ongoing roles until revoked | Before/after role, granting actor, target, tenant |
 
-Trong kiến trúc OAuth, token exchange/OBO có thể thể hiện quan hệ này qua thông tin do **authorization server đáng tin cậy** phát hành. Không coi một header `X-On-Behalf-Of` hoặc `delegatorId` do client tùy ý gửi là bằng chứng ủy quyền.
+In OAuth architectures, token exchange/OBO can express this relationship via claims issued by a **trusted authorization server**. Never treat an arbitrary client-sent `X-On-Behalf-Of` header or `delegatorId` as proof of delegation.
 
-## 2. Mô hình quyền: người cấp quyền không được tùy ý mở rộng quyền
+## 2. Permission Model: Granters Cannot Arbitrarily Expand Access
 
-Một grant ủy quyền không có nghĩa “Nam được làm mọi điều Mai có thể làm”. Cần định nghĩa **phạm vi được cấp (delegated scope)** và **quyền được phép ủy quyền**.
+A delegation grant does not mean “Nam can do everything Mai can do.” You must define the **delegated scope** and **delegable permissions**.
 
-| Thành phần | Ví dụ | Phải xác minh từ đâu |
+| Component | Example | Where it must be verified |
 |---|---|---|
-| **Delegator** | Mai | Identity từ phiên của người cấp, membership và quyền thực tế |
-| **Delegatee** | Nam | ID đích được kiểm tra tồn tại/active trong tenant |
-| **Tenant** | Tenant A | Tenant đang yêu cầu và membership được xác minh phía server |
-| **Action** | `expense.approve` | Policy server cho phép action này được ủy quyền |
-| **Resource scope** | `project-8` | Resource và quan hệ với tenant trong database |
-| **Constraint** | `amount <= 20_000_000` | Policy đã chuẩn hóa, được thực thi ở use-time |
-| **Validity** | Từ `validFrom` đến `expiresAt` | Server time, giới hạn TTL tối đa |
-| **Re-delegation** | `false` | Chính sách; mặc định cấm nếu chưa có nhu cầu |
-| **Approval/step-up** | Xác thực lại hoặc hai người duyệt nếu rủi ro cao | Bằng chứng do server kiểm tra và liên kết đúng grant |
+| **Delegator** | Mai | Identity from grantor's session, membership, and actual permissions |
+| **Delegatee** | Nam | Target ID verified active/existing in the tenant |
+| **Tenant** | Tenant A | Requested tenant and server-verified memberships |
+| **Action** | `expense.approve` | Server policy permits delegating this action |
+| **Resource scope** | `project-8` | Resource and tenant relation in the database |
+| **Constraint** | `amount <= 20_000_000` | Normalized policy, enforced at use-time |
+| **Validity** | From `validFrom` to `expiresAt` | Server clock, maximum TTL ceiling |
+| **Re-delegation** | `false` | Policy; forbidden by default unless explicitly needed |
+| **Approval/step-up** | Re-authentication or two-person approval if high risk | Server-verified evidence bound to the exact grant |
 
-Chính sách mẫu:
+Sample policy:
 
 ~~~text
 canCreateDelegation =
@@ -70,33 +70,33 @@ canUseDelegation =
   AND policyAllowsDelegatedExecution(grant, requestedAction, resource, context)
 ~~~
 
-Trong ví dụ bài này, `policyAllowsDelegatedExecution` còn yêu cầu **Mai vẫn giữ quyền nguồn và vẫn là thành viên active lúc Nam sử dụng**. Đây là lựa chọn có chủ đích: khi Mai mất quyền, các ủy quyền phát sinh từ quyền đó không còn được sử dụng. Một sản phẩm có thể dùng quy tắc khác (ví dụ một grant đã được phê duyệt độc lập còn hiệu lực đến khi hết hạn), nhưng phải mô tả chính xác và kiểm thử; không được suy diễn từ tên role.
+In this lesson's example, `policyAllowsDelegatedExecution` also requires **Mai still retains the source permission and active membership when Nam uses it**. This is an intentional choice: once Mai loses authority, delegations derived from it cease to work. A product might adopt a different rule (e.g., an independently approved grant remains valid until expiry), which must be explicitly documented and tested—never inferred from a role name.
 
-**Nguyên tắc giới hạn quyền (attenuation):** tập quyền được cấp phải là tập con có điều kiện của quyền có thể ủy quyền. Chỉ kiểm tra Mai là `admin` mà bỏ giới hạn dự án, số tiền hoặc tenant sẽ tạo đường leo thang quyền. Quyền **được thực hiện action** cũng chưa chắc đồng nghĩa **được ủy quyền action đó**; đây thường là hai permission khác nhau.
+**Principle of attenuation:** the granted permission set must be a constrained subset of delegable permissions. Checking only that Mai is `admin` while ignoring project, amount, or tenant ceilings creates an escalation vector. Permission to **perform an action** also does not automatically imply permission to **delegate that action**; those are typically two separate permissions.
 
-## 3. Vòng đời nào cần được kiểm toán?
+## 3. Which Lifecycle Events Must Be Audited?
 
-Audit delegation nên theo dõi ít nhất các sự kiện sau:
+Delegation auditing should track at least these events:
 
-| Sự kiện | Khi nào ghi | Dữ liệu quan trọng |
+| Event | When recorded | Key data |
 |---|---|---|
-| `delegation.requested` | Có đề nghị tạo ủy quyền theo quy trình | Người yêu cầu, delegatee dự kiến, scope, requestId |
-| `delegation.granted` | Grant đã được **commit** và có hiệu lực theo chính sách | GrantId, delegator, delegatee, tenant, scope, thời hạn, approval |
-| `delegation.denied` | Tạo/sử dụng/thu hồi bị policy từ chối | Actor, action, reasonCode đã xác minh, decisionId |
-| `delegation.used` | Thực hiện một action thông qua grant và xác nhận outcome | GrantId, actor thực tế, resource, action, kết quả nghiệp vụ |
-| `delegation.revoked` | Thu hồi grant được **commit** | Người thu hồi, thời điểm, grantId, trạng thái trước/sau |
-| `delegation.expired` | Grant được chuyển trạng thái hết hạn qua quy trình xử lý | GrantId, thời điểm, nguyên nhân |
-| `delegation.updated` | Nếu sản phẩm cho thay scope/TTL có kiểm soát | Before/after, version, actor, approval |
+| `delegation.requested` | Delegation creation proposed per workflow | Requester, intended delegatee, scope, `requestId` |
+| `delegation.granted` | Grant **committed** and effective per policy | `grantId`, delegator, delegatee, tenant, scope, validity, approval |
+| `delegation.denied` | Creation/use/revocation rejected by policy | Actor, action, verified `reasonCode`, `decisionId` |
+| `delegation.used` | Action executed via grant with confirmed outcome | `grantId`, actual actor, resource, action, business outcome |
+| `delegation.revoked` | Grant revocation **committed** | Revoker, timestamp, `grantId`, before/after status |
+| `delegation.expired` | Grant transitioned to expired by processing workflow | `grantId`, timestamp, cause |
+| `delegation.updated` | If product allows controlled scope/TTL updates | Before/after, version, actor, approval |
 
-**Phân biệt thời hạn và event hết hạn:** một grant đã vượt `expiresAt` phải bị từ chối **ngay cả khi chưa có job nền chuyển trạng thái sang expired**. Không được đợi `delegation.expired` mới chặn sử dụng; event này chỉ được ghi khi quá trình thực tế đánh dấu hoặc xử lý hết hạn, không tự bịa rằng một job đã chạy.
+**Distinguish expiration from the expiration event:** a grant past `expiresAt` must be denied **even if no background job has flipped its status to expired yet**. Never wait for `delegation.expired` to block usage; emit that event only when an actual process marks or handles expiration, never fabricating that a job ran.
 
-Nếu muốn thay scope/TTL, thường an toàn và dễ truy vết hơn khi **thu hồi grant cũ rồi tạo grant mới**. Nếu cho phép UPDATE grant, phải lưu before/after và version, làm rõ tác động đến các lượt sử dụng đang chạy và không được âm thầm mở rộng scope.
+When changing scope or TTL, it is usually safer and more traceable to **revoke the old grant and create a new one**. If grant UPDATEs are allowed, store before/after and version, clarify impact on in-flight uses, and never silently widen scope.
 
-Event `delegation.granted` không chứng minh rằng Nam đã dùng quyền. Event `delegation.used` mới là dấu vết của lần thực thi, và cần phân biệt **đã cho phép**, **đã thử thực thi**, **đã commit nghiệp vụ**. Với hành động rủi ro cao, ghi chi tiết outcome chính xác rất quan trọng.
+A `delegation.granted` event does not prove Nam used the permission. `delegation.used` traces actual execution, and must separate **permitted**, **attempted**, and **business-committed**. For high-risk actions, recording exact outcomes is essential.
 
-## 4. Audit event cần mang những trường nào?
+## 4. Which Fields Must Audit Events Carry?
 
-Bản ghi sự kiện nên có schema ổn định, định danh duy nhất và ngữ cảnh đáng tin cậy. Ví dụ grant:
+Event records should have a stable schema, unique IDs, and trusted context. Grant example:
 
 ~~~json
 {
@@ -130,9 +130,9 @@ Bản ghi sự kiện nên có schema ổn định, định danh duy nhất và 
 }
 ~~~
 
-Giờ trong ví dụ tính theo **UTC**; hệ thống phải thống nhất múi giờ khi người dùng nhìn lịch ở Việt Nam, không trộn giờ địa phương với UTC trong dữ liệu. Dữ liệu minh họa không phải yêu cầu sử dụng các ID cụ thể.
+Timestamps in the example are in **UTC**; systems must normalize time zones when users view schedules in Vietnam rather than mixing local times with UTC in stored data. Illustrative data does not require adopting those exact ID formats.
 
-Một event **sử dụng grant** cần bảo toàn danh tính thật và nguồn quyền:
+A **grant usage** event must preserve real identity and authority origin:
 
 ~~~json
 {
@@ -157,24 +157,24 @@ Một event **sử dụng grant** cần bảo toàn danh tính thật và nguồ
 }
 ~~~
 
-**Không đồng nhất `actor` với `onBehalfOf`**: Nam đã thực thi action; Mai là chủ thể mà quyền được ủy quyền bắt nguồn từ đó. Nếu hệ thống có service chạy thay Nam, event cần ghi thêm caller/service principal thực sự và chuỗi đại diện đã được xác minh, tránh thay thế actor kỹ thuật bằng một ID người dùng không có bằng chứng.
+**Never conflate `actor` with `onBehalfOf`**: Nam executed the action; Mai is the subject from whom delegated authority originated. If a service runs on Nam's behalf, the event must also record the actual caller/service principal and verified representation chain, avoiding replacing technical actors with an unverified user ID.
 
-| Trường | Ý nghĩa kiểm toán | Ghi chú bảo mật |
+| Field | Audit significance | Security note |
 |---|---|---|
-| `eventId`, `schemaVersion`, `eventType` | Nhận diện, deduplicate, nâng cấp schema | Tránh tạo event ID từ dữ liệu bí mật |
-| `occurredAt`, `operationId`, `requestId`, `traceId` | Thứ tự và tương quan với lần thao tác | Timestamp lấy từ server; định nghĩa rõ thời điểm ghi |
-| `actor`, `delegator`, `delegatee`, `onBehalfOf` | Xác định ai đã làm và quyền đến từ đâu | Chỉ lưu ID đã xác minh; không dùng header client tùy ý |
-| `tenantId` | Giới hạn tổ chức | Dựa vào ranh giới tenant đã được server kiểm tra |
-| `grantId`, `grantVersion`, `parentGrantId` | Truy xuất lịch sử grant và chain | Grant ID không được dùng làm credential vượt quyền |
-| `scope`, `validFrom`, `expiresAt` | Xác định quyền đã trao | Allowlist các thuộc tính cần thiết; tránh PII |
-| `action`, `resource` | Hành động thực tế đã thực hiện | ID resource có thể nhạy cảm; kiểm soát quyền đọc |
-| `policyId`, `policyVersion`, `authorizationDecisionId` | Giải thích kết quả cấp quyền | Ghi version thực tế được sử dụng |
-| `approvalId`, `stepUpReference` | Chứng cứ kiểm soát cấp quyền rủi ro cao | Chỉ lưu tham chiếu, không lưu OTP hay secret |
-| `outcome`, `reasonCode` | Phân biệt commit, deny, rollback, hết hạn | Không phát event committed trước khi commit thành công |
+| `eventId`, `schemaVersion`, `eventType` | Identification, deduplication, schema upgrades | Avoid deriving event IDs from secret data |
+| `occurredAt`, `operationId`, `requestId`, `traceId` | Ordering and operation correlation | Take timestamps from server; define exact capture point |
+| `actor`, `delegator`, `delegatee`, `onBehalfOf` | Determines who acted and where authority came from | Store only verified IDs; ignore arbitrary client headers |
+| `tenantId` | Organizational boundary | Based on server-checked tenant boundaries |
+| `grantId`, `grantVersion`, `parentGrantId` | Trace grant history and chains | Grant IDs must never act as privilege-bypassing credentials |
+| `scope`, `validFrom`, `expiresAt` | Defines conferred permissions | Allowlist required attributes; avoid PII |
+| `action`, `resource` | Actual action performed | Resource IDs may be sensitive; control read access |
+| `policyId`, `policyVersion`, `authorizationDecisionId` | Explains authorization result | Record actual version evaluated |
+| `approvalId`, `stepUpReference` | Evidence of high-risk access controls | Store references only, never OTPs or secrets |
+| `outcome`, `reasonCode` | Distinguishes commit, deny, rollback, expiration | Never emit committed events before commit succeeds |
 
-Nếu cần chứng minh chính sách thời điểm sử dụng, phải giữ được tham chiếu policy version và **nội dung policy** tương ứng ở kho có quyền phù hợp. Chỉ lưu role `manager` hôm nay sẽ không giải thích đúng một quyết định trong quá khứ khi role definition đã đổi.
+To prove policy state at use-time, retain policy version references and corresponding **policy definitions** in an appropriately protected store. Knowing someone holds the `manager` role today will not accurately explain a past decision if the role definition changed later.
 
-## 5. Luồng cấp, sử dụng và thu hồi quyền
+## 5. Granting, Using, and Revoking Flow
 
 ~~~mermaid
 sequenceDiagram
@@ -184,39 +184,39 @@ sequenceDiagram
     participant DB as Database
     participant A as Audit pipeline
 
-    M->>API: Tạo grant cho Nam
-    API->>DB: Check actor, tenant, scope, quyền delegate
+    M->>API: Create grant for Nam
+    API->>DB: Check actor, tenant, scope, delegation rights
     API->>DB: BEGIN; INSERT grant + audit + outbox; COMMIT
-    DB-->>API: grantId đã commit
-    API-->>M: Xác nhận đã cấp
-    DB->>A: Consumer chuyển delegation.granted
-    N->>API: Phê duyệt expense bằng grantId
-    API->>DB: Kiểm tra phiên Nam, grant, tenant, scope, TTL
-    API->>DB: Kiểm tra policy và trạng thái expense
-    API->>DB: BEGIN; thực thi + audit/outbox; COMMIT
-    API-->>N: Kết quả
-    DB->>A: Consumer chuyển delegation.used
-    M->>API: Thu hồi grant
-    API->>DB: BEGIN; khóa grant; revoke + audit/outbox; COMMIT
-    DB->>A: Consumer chuyển delegation.revoked
-    API-->>M: Xác nhận thu hồi
+    DB-->>API: grantId committed
+    API-->>M: Grant confirmation
+    DB->>A: Consumer delivers delegation.granted
+    N->>API: Approve expense using grantId
+    API->>DB: Verify Nam session, grant, tenant, scope, TTL
+    API->>DB: Verify policy and expense state
+    API->>DB: BEGIN; execute + audit/outbox; COMMIT
+    API-->>N: Result
+    DB->>A: Consumer delivers delegation.used
+    M->>API: Revoke grant
+    API->>DB: BEGIN; lock grant; revoke + audit/outbox; COMMIT
+    DB->>A: Consumer delivers delegation.revoked
+    API-->>M: Revocation confirmation
 ~~~
 
-Trong triển khai thực tế, **kiểm tra grant và thực thi phải phối hợp trong transaction hoặc ràng buộc tương đương**. Sơ đồ rút gọn tách các bước để dễ đọc; không có nghĩa ta được phép xác minh grant ở một snapshot cũ rồi cập nhật dữ liệu bất chấp grant đã bị thu hồi.
+In real implementations, **grant checks and execution must coordinate within a transaction or equivalent constraint**. The simplified diagram splits steps for readability; never verify a grant against a stale snapshot and mutate data after the grant was revoked.
 
-Để giải thích timeline, luôn phân biệt:
+To clarify timelines, always distinguish:
 
-- **Grant created:** bản ghi được tạo; có thể chưa đến `validFrom`.
-- **Grant active:** status và thời gian đều hợp lệ, các điều kiện policy thỏa mãn.
-- **Grant used:** một request đã thực sự sử dụng quyền ủy quyền.
-- **Grant revoked:** một thay đổi trạng thái đã commit; không được sử dụng tiếp.
-- **Grant expired:** đã vượt thời hạn bất kể job dọn dẹp đã chạy hay chưa.
+- **Grant created:** record created; may not yet have reached `validFrom`.
+- **Grant active:** status and time window are valid, policy conditions satisfied.
+- **Grant used:** a request actually exercised the delegated permission.
+- **Grant revoked:** a committed status change; must not be used further.
+- **Grant expired:** past expiration regardless of whether cleanup jobs have run.
 
-Nếu nghiệp vụ cho phép **chỉ sử dụng một lần**, grant còn phải có `usesRemaining` hoặc dấu consumed được cập nhật **nguyên tử** cùng nghiệp vụ. Nếu grant dùng nhiều lần, mỗi action thực thi có `operationId` riêng, có cơ chế chống replay ở nơi cần.
+If business rules allow **single-use** grants, the grant must track `usesRemaining` or a consumed flag updated **atomically** with the operation. For multi-use grants, each execution carries its own `operationId` with replay protection where needed.
 
-## 6. Ví dụ dữ liệu và API cho delegation
+## 6. Data and API Example for Delegation
 
-Dưới đây là một thiết kế minh họa với PostgreSQL. Tên bảng và API có thể thay đổi theo stack, nhưng các ranh giới cấp quyền phải giữ nguyên.
+Below is an illustrative PostgreSQL design. Table and API names may vary by stack, but authorization boundaries must remain intact.
 
 ~~~sql
 CREATE TABLE delegation_grants (
@@ -251,9 +251,9 @@ CREATE TABLE delegation_audit (
 );
 ~~~
 
-Bảng `delegation_audit` chỉ là mô hình lưu trữ đơn giản: hệ thống thật cần **ràng buộc quyền INSERT, không UPDATE/DELETE theo vai trò ứng dụng**, chỉ mục phù hợp, và outbox nếu phải chuyển event ra hệ thống khác. Nếu sử dụng UUID thì các ID ví dụ API phải là UUID hợp lệ trong triển khai thực tế; ID dạng `grant-514` ở phần diễn giải chỉ là nhãn dễ đọc.
+The `delegation_audit` table is a minimal storage model: real systems need **INSERT-only privilege restrictions without UPDATE/DELETE for the app role**, appropriate indexes, and an outbox if shipping events elsewhere. When using UUIDs, API examples must use valid UUIDs in production; labels like `grant-514` in explanations are for readability.
 
-### Tạo grant
+### Creating a Grant
 
 ~~~http
 POST /tenants/{tenantId}/delegations
@@ -269,11 +269,11 @@ Content-Type: application/json
 }
 ~~~
 
-`delegatorId` **không** lấy từ body: dùng chủ thể đã đăng nhập, trừ khi có một cơ chế admin/proxy riêng được cấp phép và audit rõ. Server tính toán scope được phép, giới hạn TTL, xác minh delegatee và project thuộc cùng tenant, bảo đảm quyền `delegation.create` và quyền nguồn đang có.
+`delegatorId` is **not** read from the body: use the authenticated subject, unless a dedicated admin/proxy mechanism is authorized and explicitly audited. The server computes permitted scope, enforces TTL limits, confirms delegatee and project belong to the same tenant, and verifies `delegation.create` and active source permissions.
 
-API cần kiểm tra người nhận **không tự nâng quyền** bằng cách sửa ID/grant trong request. Với delegation nhạy cảm, yêu cầu step-up hoặc approval có thể gắn với một intent chứa đầy đủ scope/tenant/delegatee và không cho thay đổi payload sau khi xác nhận.
+The API must prevent recipients from **self-escalating** by modifying IDs/grants in requests. For sensitive delegations, step-up or approval can bind to an intent holding full scope/tenant/delegatee details, prohibiting payload alterations after confirmation.
 
-### Dùng grant
+### Using a Grant
 
 ~~~http
 POST /tenants/{tenantId}/expenses/{expenseId}/approve
@@ -285,16 +285,16 @@ Content-Type: application/json
 }
 ~~~
 
-Actor của request là **Nam**, được xác thực bằng credential của Nam. Server tra grant từ database, xác minh `delegatee_id = Nam`, tenant, action, resource scope, thời hạn, trạng thái, membership và policy hiện tại. ID grant dù bị lộ cũng **không** cho phép người khác tự trở thành Nam hoặc phê duyệt ngoài scope.
+The request actor is **Nam**, authenticated via Nam's credentials. The server loads the grant from the database, verifying `delegatee_id = Nam`, tenant, action, resource scope, validity window, status, memberships, and active policy. Even if a grant ID leaks, it **never** allows someone else to become Nam or approve out-of-scope items.
 
-Một nguyên tắc cần áp dụng cho API: không cho client gởi `approvedAs: "Mai"` để bỏ qua kiểm tra delegation. Tên người ủy quyền trong UI chỉ để người dùng hiểu hành động đang thực hiện thay cho ai; quyền truy cập phải do server xác minh.
+One API rule to enforce: never allow clients to pass `approvedAs: "Mai"` to skip delegation checks. Showing the delegator's name in the UI only informs users whom they act for; access control must be server-verified.
 
-## 7. Ví dụ TypeScript: cấp grant và ghi audit nguyên tử
+## 7. TypeScript Example: Issuing Grants and Auditing Atomically
 
-Đoạn mã sau dùng các interface nghiệp vụ giả định. Nó minh họa cách phân biệt actor và delegatee, kiểm tra quyền theo tenant, rồi ghi cả grant và audit trong cùng transaction.
+The snippet below uses hypothetical business interfaces. It demonstrates separating actor from delegatee, enforcing tenant-scoped checks, and writing both grant and audit in one transaction.
 
 ~~~typescript
-type Principal = { userId: string }; // Xác thực từ session/token
+type Principal = { userId: string }; // Verified from session/token
 
 type DelegationInput = {
   tenantId: string;
@@ -318,7 +318,7 @@ async function grantExpenseApproval(
     const now = await tx.clock.now();
     const policy = await tx.policies.currentForTenant(input.tenantId);
 
-    // Membership, policy và resource lấy từ nguồn phía server.
+    // Membership, policy, and resource come from server-side sources.
     const delegator = await tx.memberships.lock(
       input.tenantId,
       actor.userId
@@ -352,7 +352,7 @@ async function grantExpenseApproval(
 
     if (!allowed) throw new ForbiddenError();
 
-    // Khóa idempotency claim cùng transaction nếu API hỗ trợ retry.
+    // Claim idempotency lock in the same transaction if API supports retries.
     const grant = await tx.delegations.insert({
       id: newUuid(),
       tenantId: input.tenantId,
@@ -399,24 +399,24 @@ async function grantExpenseApproval(
 }
 ~~~
 
-Các hàm `validateInputShapeAndLimits`, `canDelegate`, `newUuid` và `tx.*` cần được triển khai thực tế; ví dụ chỉ thể hiện vị trí kiểm tra. `canDelegate` **phải** bảo đảm đủ các điều kiện ở mục 2, trong đó quyền nguồn, quyền cho phép delegate, mức tiền tối đa, thời hạn, đối tượng và tenant không vượt scope.
+`validateInputShapeAndLimits`, `canDelegate`, `newUuid`, and `tx.*` require real implementations; the example shows where checks belong. `canDelegate` **must** satisfy all conditions in section 2, including source authority, delegation right, monetary cap, duration, target, and tenant containment.
 
-Nếu INSERT audit hoặc outbox thất bại, transaction phải rollback cả INSERT grant. Audit chỉ ghi `delegation.granted` cho grant đã được commit; trường `outcome="committed"` trong row thuộc transaction không được phát ra ngoài trước khi COMMIT thành công. Nếu sử dụng hàng đợi ngoài DB, outbox worker chỉ chuyển event **sau** commit.
+If audit or outbox INSERT fails, the transaction must roll back the grant INSERT too. Audits emit `delegation.granted` only for committed grants; the `outcome="committed"` field inside the transaction row must not leak externally before COMMIT succeeds. When using an external queue, outbox workers forward events only **after** commit.
 
-## 8. Thực thi quyền ủy quyền và chống thu hồi trễ
+## 8. Enforcing Delegated Rights and Preventing Stale Access After Revocation
 
-Phần dễ sai nhất là **use-time authorization**. Server không được kết luận “grantId tồn tại” là đã được phép. Mỗi lần dùng grant cần kiểm tra:
+The most error-prone part is **use-time authorization**. The server must never conclude “`grantId` exists” means permitted. Every use of a grant must verify:
 
-1. Actor thực tế đã được xác thực và bằng `delegatee_id`.
-2. `tenant_id` của grant, actor và tài nguyên khớp với tenant được phép.
-3. Grant còn trạng thái active, chưa đến hạn hoặc chưa hết hạn và không bị thu hồi.
-4. Action, project, amount và các thuộc tính ABAC của yêu cầu thuộc scope đã cấp.
-5. Delegator vẫn đủ quyền theo chính sách bài này; cả delegator và delegatee còn membership active.
-6. Tài nguyên hiện tại thỏa điều kiện nghiệp vụ; không chuyển sang trạng thái cấm sau khi prepare.
-7. Nếu cần step-up cho action rủi ro cao, kiểm tra bằng chứng được gắn với đúng action và payload.
-8. Các ràng buộc một lần/idempotency và giới hạn số lần sử dụng được áp dụng nguyên tử.
+1. Actual actor is authenticated and equals `delegatee_id`.
+2. `tenant_id` of the grant, actor, and resource match the authorized tenant.
+3. Grant status is active, within its validity window, and unrevoked.
+4. Action, project, amount, and ABAC attributes of the request fall within the granted scope.
+5. Delegator still holds source authority under this lesson's policy; both delegator and delegatee have active memberships.
+6. The target resource currently satisfies business rules and did not transition to a forbidden state after preparation.
+7. If step-up is needed for high-risk actions, verify proof bound to the exact action and payload.
+8. Single-use/idempotency constraints and usage caps apply atomically.
 
-Mã giả phần kiểm soát:
+Enforcement pseudocode:
 
 ~~~typescript
 async function approveExpenseAsDelegate(
@@ -431,8 +431,8 @@ async function approveExpenseAsDelegate(
   ctx: { requestId: string }
 ) {
   return db.transaction(async (tx) => {
-    // Cùng chiến lược khóa cho revoke và use; không tái dùng
-    // grant đã đọc từ cache ngoài transaction làm căn cứ.
+    // Use the same locking strategy for revoke and use; never rely
+    // on a cached grant read outside the transaction.
     const grant = await tx.delegations.lockById(input.delegationId);
     const now = await tx.clock.now();
 
@@ -476,8 +476,8 @@ async function approveExpenseAsDelegate(
     });
     if (decision.effect !== "ALLOW") throw new ForbiddenError();
 
-    // Hàm này phải bảo đảm expense chưa được duyệt, điều kiện
-    // nghiệp vụ còn hợp lệ, và dùng idempotency key của operation.
+    // This must ensure the expense is not already approved, business
+    // conditions still hold, and operation idempotency key is enforced.
     const changed = await tx.expenses.approveOnce({
       expenseId: expense.id,
       tenantId: grant.tenantId,
@@ -509,19 +509,19 @@ async function approveExpenseAsDelegate(
 }
 ~~~
 
-Đoạn mã dùng các phương thức trừu tượng, không phải chương trình chạy nguyên vẹn. Ở production, cần **thiết kế thứ tự lấy khóa nhất quán** giữa cấp quyền, thu hồi, đổi membership và phê duyệt để tránh deadlock; kiểm tra SQL update bằng precondition/affected rows; ràng buộc idempotency key với actor, tenant, grant, target và payload; và chuẩn hóa cách xử lý retry sau timeout.
+This snippet uses abstract methods, not a complete program. In production, design a **consistent lock acquisition order** across grant creation, revocation, membership changes, and approvals to avoid deadlocks; check SQL updates via preconditions/affected rows; bind idempotency keys to actor, tenant, grant, target, and payload; and standardize timeout retry handling.
 
-### Thu hồi quyền và yêu cầu đang chạy đồng thời
+### Revocation vs. Concurrent In-Flight Requests
 
-Giả sử Mai thu hồi grant trong lúc Nam bắt đầu phê duyệt. Cần chọn quy tắc nhất quán:
+Suppose Mai revokes a grant just as Nam starts approving. Choose a consistent rule:
 
-- Nếu thao tác **thu hồi commit trước**, những lần sử dụng bắt đầu đánh giá sau đó phải bị từ chối.
-- Nếu một lần sử dụng đã khóa grant và transaction **commit trước khi thu hồi**, có thể chấp nhận đó là action hợp lệ tại thời điểm thực thi theo mô hình tuần tự hóa đã chọn.
-- Không dựa vào cache grant với TTL dài mà bỏ qua trạng thái revoked. Nếu có cache, phải có phiên bản/invalidation và bảo đảm phù hợp với mức rủi ro.
+- If **revocation commits first**, any usage evaluated afterward must be denied.
+- If a usage locked the grant and **committed before revocation**, it may stand as valid at execution time under the chosen serialization model.
+- Never rely on long-TTL grant caches ignoring revoked status. If caching is used, enforce versioning/invalidation commensurate with risk.
 
-Một cách triển khai là `SELECT ... FOR UPDATE` trên grant trong cả luồng use và revoke, đi kèm transaction/lock phù hợp với bảng nghiệp vụ. Điều này sắp thứ tự hai thao tác đối với một grant; cần kiểm tra cả quyền nguồn, membership và resource hiện tại.
+One approach is `SELECT ... FOR UPDATE` on the grant in both use and revoke flows, paired with appropriate locks on business tables. That serializes both operations on a grant; still re-verify source authority, memberships, and current resource state.
 
-Ví dụ thu hồi có điều kiện:
+Conditional revocation example:
 
 ~~~sql
 UPDATE delegation_grants
@@ -534,122 +534,122 @@ WHERE id = $1
 RETURNING id, delegator_id, delegatee_id, version, revoked_at;
 ~~~
 
-SQL này **chỉ thể hiện cập nhật trạng thái**, chưa kiểm tra người thu hồi có quyền; chính sách revoke phải xác minh actor (delegator, admin được phép hoặc dịch vụ được ủy quyền) **trước khi gọi**. Ghi `delegation.revoked` trong cùng transaction với UPDATE; nếu không có hàng được cập nhật, đừng tự tạo event thành công.
+This SQL **only illustrates the status update**, without checking whether the revoker is authorized; revocation policy must verify the actor (delegator, authorized admin, or authorized service) **before calling**. Record `delegation.revoked` inside the same transaction as the UPDATE; if zero rows are updated, never emit a success event.
 
-## 9. Chuỗi ủy quyền nhiều cấp và nguy cơ confused deputy
+## 9. Multi-Hop Delegation Chains and Confused Deputy Risks
 
-Một người có thể đề nghị Nam ủy quyền tiếp cho Hòa. Nếu không giới hạn, chuỗi `Mai → Nam → Hòa` làm mất khả năng xác định **nguồn quyền thực** và có thể vượt quá ý định của Mai.
+Someone may ask Nam to re-delegate to Hoa. Unbounded `Mai → Nam → Hoa` chains obscure the **true origin of authority** and can exceed Mai's intent.
 
-**Mặc định nên cấm re-delegation**, chỉ bật khi có yêu cầu nghiệp vụ rõ ràng và policy cho phép. Nếu cho phép, mỗi grant con cần có:
+**Prohibit re-delegation by default**, enabling it only with clear business requirements and policy authorization. When allowed, every child grant needs:
 
-- `parentGrantId` trỏ tới grant cha và mối quan hệ không tạo vòng lặp.
-- Scope con là tập con của scope cha; TTL con không dài hơn thời hạn grant cha.
-- `tenantId` nhất quán trên toàn chuỗi; tất cả mắt xích có hiệu lực theo policy.
-- Quyền redelegate được cấp **riêng**; giới hạn độ sâu, đối tượng nhận và phạm vi.
-- Trace đầy đủ `rootDelegator`, `immediateDelegator`, `delegatee`, chuỗi grant ID và policy version.
-- Thu hồi/expiry grant cha ảnh hưởng grant con theo quy tắc được xác định; nếu bài này dùng chính sách quyền nguồn phải còn hiệu lực, không được bỏ qua cha khi dùng con.
+- `parentGrantId` pointing to the parent grant with acyclic chains.
+- Child scope strictly a subset of parent scope; child TTL never outliving parent expiration.
+- Consistent `tenantId` across the entire chain; every link valid under policy.
+- Dedicated `redelegate` permission; bounded depth, eligible recipients, and scope.
+- Full trace of `rootDelegator`, `immediateDelegator`, `delegatee`, grant ID chain, and policy version.
+- Parent grant revocation/expiry cascades to child grants per defined rules; under this lesson's policy requiring live source authority, using a child grant must never skip checking the parent.
 
-**Confused deputy** xảy ra khi một service có quyền mạnh bị đánh lừa làm việc thay chủ thể không được phép. Ví dụ: worker phê duyệt hóa đơn có tài khoản service đủ quyền; một client gửi `onBehalfOf=Mai` rồi worker dùng quyền của chính mình để approve. Cách phòng tránh là worker xác thực request và delegation token/grant, kiểm tra audience/purpose và action/resource/tenant, đồng thời ghi lại **service caller thực tế** cùng identity chain được chứng minh.
+**Confused deputy** arises when a privileged service is tricked into acting on behalf of an unauthorized subject. Example: an invoice-approval worker holds broad service credentials; a client sends `onBehalfOf=Mai`, and the worker approves using its own authority. Prevent this by having the worker verify the request and delegation token/grant, validate audience/purpose and action/resource/tenant, and log the **actual service caller** alongside the proven identity chain.
 
-Với token OBO hoặc delegation token do authorization server phát hành, server vẫn phải kiểm tra chữ ký, issuer, audience, expiry, scopes, trạng thái thu hồi nếu áp dụng và quan hệ người thực thi–người ủy quyền. Một claim `act` hoặc trường on-behalf-of phải được hiểu theo **hợp đồng token đáng tin cậy**; không tự cho rằng mọi token có trường này đều đã đủ quyền.
+For OBO or delegation tokens issued by an authorization server, the server must still validate signature, issuer, audience, expiry, scopes, revocation status where applicable, and actor–delegator relation. An `act` claim or on-behalf-of field must follow a **trusted token contract**; never assume any token carrying such a field is already authorized.
 
-## 10. Bảo vệ audit trail khỏi sửa đổi và rò rỉ thông tin
+## 10. Protecting Audit Trails from Tampering and Information Leaks
 
-Lịch sử ủy quyền có thể cho biết ai có quyền mạnh, ai vắng mặt, dự án nào nhạy cảm và quy trình phê duyệt nội bộ. Nó cần **authorization riêng** khi đọc, tìm kiếm, đếm hoặc xuất dữ liệu audit.
+Delegation history reveals who holds strong authority, who is away, which projects are sensitive, and internal approval workflows. It requires **dedicated authorization** for reading, searching, counting, or exporting audit data.
 
-| Rủi ro | Biện pháp |
+| Risk | Mitigation |
 |---|---|
-| Người bị kiểm toán tự sửa/xóa event | Kho append-only, tách quyền ghi và đọc, hạn chế UPDATE/DELETE |
-| Event đã commit không được chuyển đến audit sink | Transactional outbox, retry, đo backlog/drop, reconciliation |
-| Consumer nhận trùng event | Dùng `eventId`/operationId để deduplicate; giữ dấu vết retry |
-| Tenant A đọc lịch sử ủy quyền của B | Tenant scope và kiểm tra người có quyền audit.read tại server |
-| Lưu token, OTP, cookie hoặc approval secret | Chỉ lưu ID tham chiếu/proof status cần thiết; loại secret |
-| Log injection qua note/reason/resourceId | JSON serializer, schema validation, escape, giới hạn độ dài |
-| Cố che sửa đổi audit trong nội bộ | Quyền tách biệt, integrity verification, kho độc lập hoặc WORM theo nhu cầu |
-| Dòng log có quá nhiều PII | Dùng định danh tối thiểu, retention, phân loại dữ liệu, hạn chế quyền export |
+| Audited party alters/deletes events | Append-only store, separate write and read privileges, restrict UPDATE/DELETE |
+| Committed events fail to reach audit sink | Transactional outbox, retries, backlog/drop metrics, reconciliation |
+| Consumers receive duplicate events | Deduplicate via `eventId`/`operationId`; preserve retry visibility |
+| Tenant A reads B's delegation history | Tenant scoping and server-side `audit.read` authorization |
+| Storing tokens, OTPs, cookies, or approval secrets | Store only reference IDs/proof status needed; exclude secrets |
+| Log injection via note/reason/`resourceId` | JSON serializer, schema validation, escaping, length bounds |
+| Insider attempts to hide audit tampering | Separated privileges, integrity verification, independent store or WORM as needed |
+| Log lines carry excessive PII | Minimal identifiers, retention, data classification, restricted export permissions |
 
-**Không ghi raw access token, refresh token, session cookie, OTP, khóa ký hoặc toàn bộ body của yêu cầu nghiệp vụ.** Nên có `requestId`, `grantId`, `operationId` và ID được kiểm soát; đối với tài nguyên đặc biệt nhạy cảm, có thể token hóa định danh ở kho log phổ thông và lưu tham chiếu có bảo vệ tại audit store.
+**Never log raw access tokens, refresh tokens, session cookies, OTPs, signing keys, or full business request bodies.** Keep `requestId`, `grantId`, `operationId`, and controlled IDs; for highly sensitive resources, tokenize identifiers in general logs while retaining protected references in the audit store.
 
-Lưu event bằng transaction bảo đảm với thay đổi **trong cùng database**. Nếu thực thi quyền qua hệ thống bên ngoài (cloud IAM, SaaS, tài khoản của nhà cung cấp), không thể dùng transaction SQL để chứng minh thay đổi đã áp dụng ở hệ đó. Cần workflow trạng thái `requested → applied/failed`, xác minh phản hồi/đối soát, idempotency và event audit đúng outcome đã xảy ra.
+Persist events within a transaction alongside mutations **in the same database**. When applying permissions to external systems (cloud IAM, SaaS, vendor accounts), SQL transactions cannot prove the external system applied the change. Design a `requested → applied/failed` state workflow, response/reconciliation checks, idempotency, and audit events reflecting the actual outcome.
 
-Append-only ở mức API **không bảo đảm tuyệt đối chống sửa** nếu người có quyền quản trị hạ tầng có thể thay trực tiếp dữ liệu. Cân nhắc tách quyền sở hữu audit, chữ ký/chuỗi hash có bảo vệ khóa, lưu trữ chống sửa và đối chiếu độc lập theo mức rủi ro.
+API-level append-only **does not guarantee absolute tamper resistance** if infrastructure admins can modify storage directly. Consider separating audit ownership, key-protected signatures/hash chains, tamper-resistant storage, and independent reconciliation commensurate with risk.
 
-## 11. Điều tra và cảnh báo từ lịch sử ủy quyền
+## 11. Investigating and Alerting from Delegation History
 
-Một số truy vấn kiểm toán hữu ích:
+Useful audit queries include:
 
-1. **Ai đã cấp quyền?** Liệt kê `delegation.granted` của một tenant theo delegator, delegatee, scope và thời hạn.
-2. **Ai thực sự sử dụng?** Nối `delegation.used` với `grantId`, tìm actor, resource, policy version và kết quả.
-3. **Quyền bị thu hồi còn được dùng?** Đối chiếu thời điểm `delegation.revoked`, `used` và thứ tự commit/transaction; điều tra hành động commit sau khi thu hồi theo policy.
-4. **Quyền hết hạn hoặc vượt phạm vi?** Tìm `delegation.denied` với `EXPIRED`, `ACTION_OUT_OF_SCOPE`, `RESOURCE_OUT_OF_SCOPE`, `DELEGATOR_NO_LONGER_AUTHORIZED`.
-5. **Ủy quyền quyền cao bất thường?** Grant scope quá rộng, TTL sát trần, sử dụng ở tenant khác hoặc có re-delegation không được phép.
-6. **Thay đổi dây chuyền?** Khi role/policy/membership nguồn đổi, rà soát grant phụ thuộc theo chính sách và kiểm tra các sự kiện dùng grant sau đó.
+1. **Who delegated access?** List `delegation.granted` within a tenant by delegator, delegatee, scope, and duration.
+2. **Who actually used it?** Join `delegation.used` with `grantId` to inspect actor, resource, policy version, and outcome.
+3. **Was a revoked grant still used?** Compare timestamps and commit/transaction ordering of `delegation.revoked` vs. `used`; investigate post-revocation commits per policy.
+4. **Expired or out-of-scope attempts?** Query `delegation.denied` with `EXPIRED`, `ACTION_OUT_OF_SCOPE`, `RESOURCE_OUT_OF_SCOPE`, `DELEGATOR_NO_LONGER_AUTHORIZED`.
+5. **Unusual high-privilege delegations?** Overbroad grant scopes, TTLs near ceiling, cross-tenant attempts, or unauthorized re-delegation.
+6. **Cascading changes?** When a source role/policy/membership changes, review dependent grants per policy and inspect subsequent usage events.
 
-Một event `delegation.denied` cần reason code trung tính khi chưa thể biết tài nguyên có tồn tại. Query có scope trả 0 hàng **không chứng minh** đây là truy cập chéo tenant. Không bypass quyền truy cập chỉ để ghi log chi tiết. Client có thể nhận **403** hoặc **404** để che sự tồn tại; kho audit được phân quyền có thể lưu reason đáng tin cậy theo chính sách.
+A `delegation.denied` event needs a neutral reason code when resource existence cannot be verified safely. A scoped query returning 0 rows **does not prove** cross-tenant access. Never bypass access controls merely to log detailed reasons. Clients can receive **403** or **404** to mask existence; the authorized audit store can record reliable reasons per policy.
 
-Cần phân biệt với **401** khi không có credential hợp lệ: đó là lỗi authentication, không tự biến thành một decision của delegation policy đã đánh giá. Truy vấn audit chỉ được dùng dữ liệu mà người vận hành có quyền xem, kể cả count/export và các bản ghi ở tenant khác.
+Distinguish from **401** when credentials are invalid: that is an authentication failure, never converted into an evaluated delegation policy decision. Audit queries must return only data the operator is authorized to view, including counts/exports and cross-tenant records.
 
-## 12. Ma trận kiểm thử Audit delegation
+## 12. Audit Delegation Test Matrix
 
-Tạo hai tenant A/B, ba người Mai/Nam/Hòa, tài nguyên ở các project khác nhau, grant còn hạn/hết hạn/bị thu hồi và hệ thống policy có khả năng mô phỏng thay đổi membership. Kiểm tra **trạng thái nghiệp vụ, response, audit event và idempotency**, không chỉ mock một hàm `canUseDelegation`.
+Create two tenants A/B, three users Mai/Nam/Hoa, resources in different projects, active/expired/revoked grants, and policies capable of simulating membership changes. Verify **business state, responses, audit events, and idempotency**, rather than merely mocking a `canUseDelegation` helper.
 
-| Kịch bản | Kết quả truy cập/ủy quyền | Audit mong đợi |
+| Scenario | Access / delegation outcome | Expected audit |
 |---|---|---|
-| Mai đủ quyền cấp cho Nam action/project/amount trong A | Tạo grant hợp lệ | Một `delegation.granted` đúng Mai–Nam–scope–tenant |
-| Mai chỉ được approve, không có quyền delegation.create | 403, không tạo grant | `delegation.denied` với reason quyền cấp không đủ |
-| Mai đề nghị amount > mức được ủy quyền | Từ chối | Không có event `granted` |
-| Mai cố cấp grant ở Tenant B | Từ chối, không lộ resource của B | Không tạo grant B; event deny an toàn nếu có |
-| Nam dùng grant đúng action, project, amount và TTL | Approve hợp lệ | `delegation.used` đúng actor Nam và onBehalfOf Mai |
-| Hòa lấy được `delegationId` của Nam | 403/404, không approve | Deny, không giả mạo actor là Nam |
-| Nam dùng grant của A để approve ở B | Từ chối | Deny/cross-tenant nếu xác minh được; không lộ B |
-| Nam approve resource thuộc project khác | Từ chối | Reason `RESOURCE_OUT_OF_SCOPE` nếu được xác minh an toàn |
-| Nam approve khoản lớn hơn giới hạn grant | Từ chối | Reason `CONSTRAINT_NOT_SATISFIED` |
-| Nam dùng sau `expiresAt` khi job expiry chưa chạy | Từ chối ngay | Deny do hết hạn, không yêu cầu đã có event `expired` |
-| Mai thu hồi grant rồi Nam thử dùng | Từ chối | `delegation.revoked` và deny của use, không có `used committed` |
-| Mai mất quyền nguồn hoặc bị thu hồi membership | Theo chính sách bài này: từ chối | Deny với reason chính sách nếu đủ bằng chứng |
-| Nam bị vô hiệu hóa membership | Từ chối | Deny, không có `used committed` |
-| Nam cố ủy quyền tiếp cho Hòa | Từ chối theo `canRedelegate=false` | Không có grant con, có deny nếu ghi |
-| Hai use request và một revoke chạy đồng thời | Không có lần dùng sau revoke đã commit theo thứ tự tuyến tính | Event khớp kết quả thực tế và thứ tự commit |
-| Request approve retry cùng operationId/payload | Không approve lần hai | Không tạo event `used committed` trùng |
-| Retry cùng operationId nhưng payload khác | Conflict / từ chối | Không lấy event cũ hợp thức hóa hành động mới |
-| INSERT audit thất bại trong transaction cấp grant | Toàn bộ grant rollback | Không có quyền đã cấp mà thiếu audit |
-| INSERT audit thất bại trong transaction approve | Toàn bộ approve rollback theo chính sách audit bắt buộc | Không có outcome committed giả |
-| Pipeline outbox chuyển event hai lần | Nghiệp vụ không bị thực thi lặp | Consumer dedupe eventId, giữ khả năng điều tra |
-| Worker/service OBO dùng header giả mạo Mai | Từ chối khi thiếu bằng chứng hợp lệ | Lưu caller thật và reason an toàn |
-| Reader audit tenant A truy vấn event tenant B | 403/404 theo chính sách | Không lộ event hoặc count của B |
-| Trường note chứa newline/control chars | Không log injection | Schema serializer escape và giới hạn input |
+| Authorized Mai grants Nam action/project/amount in A | Valid grant created | One `delegation.granted` with accurate Mai–Nam–scope–tenant |
+| Mai can approve only, lacks `delegation.create` | 403, no grant created | `delegation.denied` with insufficient-creation-privilege reason |
+| Mai proposes amount > delegable ceiling | Denied | No `granted` event |
+| Mai attempts to create grant in Tenant B | Denied, leaks no B resources | No B grant created; safe deny event if logged |
+| Nam uses grant within action, project, amount, TTL | Valid approval | `delegation.used` with actor Nam and `onBehalfOf` Mai |
+| Hoa learns Nam's `delegationId` | 403/404, no approval | Denied, never spoofs actor as Nam |
+| Nam uses A's grant to approve in B | Denied | Deny/cross-tenant if safely verified; leaks no B details |
+| Nam approves resource in another project | Denied | `RESOURCE_OUT_OF_SCOPE` if safely verified |
+| Nam approves amount exceeding grant cap | Denied | `CONSTRAINT_NOT_SATISFIED` |
+| Nam uses grant past `expiresAt` before expiry job runs | Denied immediately | Denied due to expiry, without requiring prior `expired` event |
+| Mai revokes grant, then Nam tries to use it | Denied | `delegation.revoked` and use denied, no `used committed` |
+| Mai loses source permission or active membership | Denied per lesson policy | Denied with policy reason if sufficient evidence |
+| Nam's membership is disabled | Denied | Denied, no `used committed` |
+| Nam attempts to re-delegate to Hoa | Denied per `canRedelegate=false` | No child grant, deny logged if configured |
+| Two use requests and one revoke execute concurrently | Zero uses after committed revoke under linear order | Events match actual outcomes and commit order |
+| Approval request retried with same `operationId`/payload | Not approved twice | No duplicate `used committed` event |
+| Retry with same `operationId` but different payload | Conflict / rejected | Old event never legitimizes new action |
+| Audit INSERT fails in grant creation transaction | Entire grant rolls back | No granted access lacking audit |
+| Audit INSERT fails in approval transaction | Entire approval rolls back per mandatory audit policy | No fake committed outcome |
+| Outbox pipeline delivers event twice | Business action executes once | Consumer deduplicates `eventId`, preserves investigation trace |
+| Worker/OBO service uses spoofed Mai header | Denied when valid proof missing | Logs real caller and safe reason |
+| Tenant A audit reader queries Tenant B events | 403/404 per policy | Leaks neither B events nor counts |
+| Note field contains newlines/control chars | No log injection | Schema serializer escapes and bounds input |
 
-### Những kiểm tra bổ sung
+### Additional Verifications
 
-- **Đúng nguồn dữ liệu:** actor, tenant, role, policy, scope và delegator được xác minh phía server; không dựa vào client-supplied `actAs`/role.
-- **Đúng before/after:** event grant/update/revoke nêu được trạng thái và version khi có thay đổi; không ghi `committed` cho rollback.
-- **Đúng thời gian:** kiểm tra boundary `validFrom`, `expiresAt`, timezone, thay đổi đồng hồ và độ trễ giữa các service.
-- **Đúng concurrency:** sử dụng cơ sở dữ liệu và transaction thật để kiểm chứng khóa, version, revoke và idempotency.
-- **Đúng policy:** thử các biến thể RBAC, ABAC, quyền đối tượng, tenant, bước xác thực tăng cường và thay policy sau khi cấp.
-- **Đúng audit read:** danh sách, count, tìm kiếm, export, quyền quản trị của tenant khác đều có scope và quyền kiểm toán phù hợp.
+- **Source integrity:** actor, tenant, role, policy, scope, and delegator verified server-side; never rely on client-supplied `actAs`/roles.
+- **Accurate before/after:** grant/update/revoke events record states and versions on mutations; never emit `committed` on rollbacks.
+- **Accurate timing:** test boundaries at `validFrom`, `expiresAt`, time zones, clock shifts, and cross-service lag.
+- **Accurate concurrency:** use real databases and transactions to verify locks, versions, revocation, and idempotency.
+- **Accurate policy:** test RBAC, ABAC, object permissions, tenants, step-up checks, and policy updates post-grant.
+- **Accurate audit reads:** lists, counts, searches, exports, and cross-tenant admin views all enforce scoping and read authorization.
 
-## 13. Checklist triển khai
+## 13. Implementation Checklist
 
-- [ ] Phân biệt **actor thật**, **delegator**, **delegatee**, **onBehalfOf/service caller** và mối quan hệ được chứng minh.
-- [ ] Grant chứa **action, resource/tenant scope, ràng buộc ABAC, TTL**, cờ redelegate và định danh duy nhất.
-- [ ] Kiểm tra quyền tạo delegation **riêng** với quyền thực hiện action; chỉ cho ủy quyền trong scope được cấp.
-- [ ] Tại **mỗi lần sử dụng**, xác minh actor–grant–action–resource–context, trạng thái, expiry, revoke, quyền nguồn theo policy.
-- [ ] Ghi `granted`, `used`, `revoked`, `denied`, `expired` theo **sự kiện thực sự xảy ra**; phân biệt allow decision với commit nghiệp vụ.
-- [ ] Cập nhật grant/nghiệp vụ và audit/outbox **nguyên tử** nếu cùng DB; có workflow đối soát khi tác động hệ ngoài.
-- [ ] Chống race, idempotency và replay; test revoke đồng thời với use, TTL boundary và grant cha/con.
-- [ ] Giữ `policyVersion`, `grantVersion`, `requestId`/`decisionId`/`operationId` để tái dựng lịch sử.
-- [ ] Bảo vệ audit khỏi sửa/xóa và xem vượt quyền; không ghi secret, PII dư thừa hoặc raw request.
-- [ ] Kiểm thử trực tiếp HTTP, service, repository, background worker và OBO với các tenant và principal khác nhau.
+- [ ] Distinguish **real actor**, **delegator**, **delegatee**, **`onBehalfOf`/service caller**, and proven relationships.
+- [ ] Grants include **action, resource/tenant scope, ABAC constraints, TTL**, re-delegation flag, and unique identifiers.
+- [ ] Check permission to create delegations **separately** from permission to perform the action; allow delegating only within granted scope.
+- [ ] On **every use**, verify actor–grant–action–resource–context, status, expiration, revocation, and source authority per policy.
+- [ ] Emit `granted`, `used`, `revoked`, `denied`, and `expired` for **events that actually occurred**; separate allow decisions from business commits.
+- [ ] Mutate grants/business state and write audit/outbox **atomically** in the same DB; use reconciliation workflows for external systems.
+- [ ] Defend against races, retries, and replays; test concurrent revoke vs. use, TTL boundaries, and parent/child grants.
+- [ ] Retain `policyVersion`, `grantVersion`, and `requestId`/`decisionId`/`operationId` for historical reconstruction.
+- [ ] Protect audits against tampering/deletion and unauthorized reads; omit secrets, excess PII, and raw requests.
+- [ ] Test HTTP, service, repository, background worker, and OBO paths directly across different tenants and principals.
 
-### Tự kiểm tra
+### Self-Check
 
-1. Nếu Nam phê duyệt thay Mai, trong audit `actor` và `onBehalfOf` là ai? Điều gì mất đi nếu chỉ lưu một trường `userId`?
-2. Vì sao một grant còn `status=active` trong database chưa đủ chứng minh có quyền dùng nó?
-3. Việc Mai có quyền `expense.approve` có đồng nghĩa Mai được phép cấp `expense.approve` cho mọi người không?
-4. Vì sao không được tự tạo event `delegation.expired` chỉ vì `expiresAt` đã qua mà chưa có quy trình đánh dấu hết hạn?
-5. Khi Mai thu hồi grant cùng lúc Nam phê duyệt, cần tổ chức khóa/giao dịch như thế nào?
-6. Tại sao `delegation.used` với `outcome=committed` không được ghi khi nghiệp vụ vẫn có thể rollback?
-7. Nếu service có quyền hệ thống thực thi theo một header `X-On-Behalf-Of`, nguy cơ confused deputy xuất hiện ở đâu?
-8. Muốn kiểm toán chuỗi ủy quyền Mai → Nam → Hòa, cần lưu những mối quan hệ, phiên bản và giới hạn gì?
+1. When Nam approves on Mai's behalf, who are `actor` and `onBehalfOf` in the audit? What is lost if only a single `userId` field is stored?
+2. Why is a grant having `status=active` in the database insufficient to prove permission to use it?
+3. Does Mai holding `expense.approve` automatically mean Mai is permitted to delegate `expense.approve` to anyone?
+4. Why shouldn't you emit a `delegation.expired` event merely because `expiresAt` passed without an expiration-marking process having run?
+5. When Mai revokes a grant at the same moment Nam approves, how should locking/transactions be structured?
+6. Why must `delegation.used` with `outcome=committed` not be emitted while the business operation can still roll back?
+7. If a system-privileged service acts based on an `X-On-Behalf-Of` header, where does the confused deputy risk arise?
+8. To audit the delegation chain Mai → Nam → Hoa, what relationships, versions, and constraints must be stored?
 
-**Ghi nhớ:** Audit delegation phải chứng minh được **quyền bắt nguồn từ đâu, đã được trao trong phạm vi nào, ai thực sự sử dụng, việc sử dụng có hợp lệ khi diễn ra và hậu quả nào đã commit**. Một hệ thống chỉ lưu grantId hoặc role hiện tại chưa đủ; cần chính sách thực thi theo chủ thể–hành động–tài nguyên–ngữ cảnh, lịch sử sự kiện có tương quan và lớp bảo vệ audit độc lập với quyền được ủy quyền.
+**Takeaway:** Auditing delegation must prove **where authority originated, within what scope it was conferred, who actually exercised it, whether usage was valid at execution time, and what effects committed**. Storing only `grantId` or current roles is insufficient; you need server-enforced subject–action–resource–context policies, correlated event histories, and audit protection independent of delegated privileges.

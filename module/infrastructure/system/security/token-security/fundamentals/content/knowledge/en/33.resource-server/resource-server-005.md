@@ -1,24 +1,24 @@
-# AuthenticationManagerResolver trong Spring Security Resource Server
+# AuthenticationManagerResolver in Spring Security Resource Server
 
-## 1. Bài toán: một API nhưng có nhiều cách xác thực access token
+## 1. The Problem: One API, Multiple Ways to Validate Access Tokens
 
-Giả sử một hệ thống cung cấp các API cho khách hàng, đối tác và dịch vụ nội bộ:
+Suppose a system exposes APIs for customers, partners, and internal services:
 
-- Khách hàng A đăng nhập qua Authorization Server A, nhận **JWT access token**.
-- Khách hàng B đăng nhập qua Authorization Server B, cũng nhận JWT nhưng dùng issuer, khóa ký và quyền truy cập riêng.
-- Đối tác cũ dùng **opaque access token**; API phải gọi introspection endpoint để xác nhận token còn hiệu lực.
+- Customer A signs in via Authorization Server A and receives a **JWT access token**.
+- Customer B signs in via Authorization Server B and also receives a JWT, but with its own issuer, signing keys, and permissions.
+- A legacy partner uses **opaque access tokens**; the API must call an introspection endpoint to verify that the token is still active.
 
-Cả ba nhóm đều có thể gọi đến một **OAuth 2.0 Resource Server**. Nếu chỉ cấu hình một `JwtDecoder` hoặc một `OpaqueTokenIntrospector` cho toàn bộ ứng dụng, Resource Server có thể không xử lý được mọi token theo chính sách tương ứng.
+All three groups may call a single **OAuth 2.0 Resource Server**. If you configure only one `JwtDecoder` or one `OpaqueTokenIntrospector` for the entire application, the Resource Server may be unable to process every token according to its respective policy.
 
-**`AuthenticationManagerResolver` giải quyết việc chọn đúng `AuthenticationManager` cho từng request.** Nó là cơ chế định tuyến xác thực ở thời điểm nhận request, không phải thành phần phát hành token và không tự động cấp quyền truy cập.
+**`AuthenticationManagerResolver` solves selecting the right `AuthenticationManager` for each request.** It is a request-time authentication routing mechanism, not a token-issuing component, and it does not automatically grant access.
 
-Trong module **`SECURITY_TOKEN_SECURITY_FUNDAMENTALS`**, cơ chế này kết nối trực tiếp với mô hình tin cậy và vòng đời token: Resource Server phải xác định **bên phát hành được tin cậy**, dùng **cách kiểm chứng tương ứng**, kiểm tra **claims/active status**, **audience**, **scope** và chỉ sau đó mới cho phép truy cập tài nguyên. Việc lựa chọn sai AuthenticationManager có thể dẫn đến chấp nhận nhầm token từ một hệ thống không phù hợp.
+In the **`SECURITY_TOKEN_SECURITY_FUNDAMENTALS`** module, this mechanism connects directly to the trust model and token lifecycle: the Resource Server must identify the **trusted issuer**, use the **corresponding verification method**, check **claims/active status**, **audience**, and **scope**, and only then allow resource access. Choosing the wrong `AuthenticationManager` can lead to mistakenly accepting a token from an inappropriate system.
 
-> **Mục tiêu bài học:** hiểu vị trí của `AuthenticationManagerResolver` trong Spring Security, phân biệt nó với `AuthenticationManager` và `AuthenticationProvider`; cấu hình được multi-issuer JWT và JWT/opaque token; biết cách hạn chế issuer confusion, token substitution, SSRF và sai sót phân quyền.
+> **Lesson goals:** understand the role of `AuthenticationManagerResolver` in Spring Security and distinguish it from `AuthenticationManager` and `AuthenticationProvider`; configure multi-issuer JWTs and mixed JWT/opaque tokens; and learn how to mitigate issuer confusion, token substitution, SSRF, and authorization mistakes.
 
-## 2. Vai trò của AuthenticationManagerResolver
+## 2. Role of AuthenticationManagerResolver
 
-Trong Spring Security Servlet, interface có ý nghĩa:
+In Spring Security Servlet, the interface means:
 
 ```java
 @FunctionalInterface
@@ -27,27 +27,27 @@ public interface AuthenticationManagerResolver<C> {
 }
 ```
 
-Với OAuth 2.0 Resource Server nhận HTTP request, kiểu thường gặp là:
+For an OAuth 2.0 Resource Server handling HTTP requests, the typical parameterization is:
 
 ```java
 AuthenticationManagerResolver<HttpServletRequest>
 ```
 
-Một `AuthenticationManager` nhận một đối tượng `Authentication` chưa xác thực, ví dụ `BearerTokenAuthenticationToken`, rồi thực hiện xác thực và trả về kết quả hoặc ném ngoại lệ xác thực. `AuthenticationManagerResolver` nhận **ngữ cảnh request**, chọn **manager nào sẽ làm việc đó**. Nó không thay thế bước xác minh token.
+An `AuthenticationManager` receives an unauthenticated `Authentication` object—for example, `BearerTokenAuthenticationToken`—then performs authentication and returns the result or throws an authentication exception. `AuthenticationManagerResolver` takes the **request context** and picks **which manager will do that work**. It does not replace the token verification step.
 
-| Thành phần | Trả lời câu hỏi | Ví dụ |
+| Component | Question it answers | Example |
 | --- | --- | --- |
-| `BearerTokenResolver` | Lấy chuỗi bearer token từ đâu trong HTTP request? | Đọc `Authorization: Bearer ...`. |
-| `AuthenticationManagerResolver<HttpServletRequest>` | Request này phải sử dụng bộ xác thực nào? | Issuer A → manager A; issuer B → manager B. |
-| `AuthenticationManager` | Đối tượng `Authentication` này có xác thực được không? | `ProviderManager` chuyển cho provider phù hợp. |
-| `AuthenticationProvider` | Xác thực token theo cơ chế cụ thể nào? | `JwtAuthenticationProvider` hoặc `OpaqueTokenAuthenticationProvider`. |
-| `JwtDecoder` | Kiểm tra JWT ra sao? | Kiểm tra chữ ký, thuật toán và claims theo validator đã cấu hình. |
-| `OpaqueTokenIntrospector` | Opaque token còn hợp lệ và có thuộc tính gì? | Gọi introspection endpoint, đọc `active`, `scope` và các thuộc tính khác. |
-| Authorization rules | Người dùng/token đã xác thực có quyền gọi endpoint không? | `hasAuthority("SCOPE_orders.read")`. |
+| `BearerTokenResolver` | Where in the HTTP request is the bearer token string extracted from? | Reads `Authorization: Bearer ...`. |
+| `AuthenticationManagerResolver<HttpServletRequest>` | Which authenticator should this request use? | Issuer A → manager A; issuer B → manager B. |
+| `AuthenticationManager` | Can this `Authentication` object be authenticated? | `ProviderManager` delegates to an appropriate provider. |
+| `AuthenticationProvider` | By which specific mechanism is the token authenticated? | `JwtAuthenticationProvider` or `OpaqueTokenAuthenticationProvider`. |
+| `JwtDecoder` | How is a JWT checked? | Verifies signature, algorithm, and claims using configured validators. |
+| `OpaqueTokenIntrospector` | Is the opaque token still valid and what attributes does it have? | Calls the introspection endpoint and reads `active`, `scope`, and other attributes. |
+| Authorization rules | Does the authenticated user/token have permission to call the endpoint? | `hasAuthority("SCOPE_orders.read")`. |
 
-**Cần phân biệt:** Trong Java, phương thức `AuthenticationManagerResolver.resolve(request)` quyết định **người xác thực**; phương thức `AuthenticationManager.authenticate(authentication)` mới thực hiện **xác thực**. Sau đó `authorizeHttpRequests` và/hoặc method security mới quyết định **phân quyền**.
+**Distinction to keep clear:** In Java, `AuthenticationManagerResolver.resolve(request)` decides **who authenticates**; `AuthenticationManager.authenticate(authentication)` performs **authentication**. Afterward, `authorizeHttpRequests` and/or method security decides **authorization**.
 
-### Dòng xử lý request
+### Request Processing Flow
 
 ```mermaid
 sequenceDiagram
@@ -59,20 +59,20 @@ sequenceDiagram
     participant A as Authorization
 
     C->>F: GET /api/orders + Authorization: Bearer TOKEN
-    F->>F: BearerTokenResolver đọc token
+    F->>F: BearerTokenResolver extracts token
     F->>R: resolve(HttpServletRequest)
-    R-->>F: Manager phù hợp
+    R-->>F: Appropriate manager
     F->>M: authenticate(BearerTokenAuthenticationToken)
-    M->>V: Kiểm tra token, issuer/claims hoặc introspection
-    V-->>M: Kết quả xác minh
-    M-->>F: Authentication đã xác thực
+    M->>V: Validate token, issuer/claims or introspection
+    V-->>M: Verification result
+    M-->>F: Authenticated Authentication
     F->>A: SecurityContext + authorities
-    A-->>C: Cho phép truy cập hoặc từ chối
+    A-->>C: Allow access or deny
 ```
 
-Khi không có bearer token, cách xử lý còn phụ thuộc cấu hình filter và endpoint có cho phép anonymous hay không. Khi có token nhưng không hợp lệ, Resource Server thường trả **401 Unauthorized** với thông tin `WWW-Authenticate: Bearer` phù hợp. Khi token hợp lệ nhưng thiếu quyền cần thiết, kết quả thường là **403 Forbidden**. Không nên ghi nguyên token vào log khi điều tra.
+When no bearer token is present, handling depends on filter configuration and whether the endpoint allows anonymous access. When a token is present but invalid, the Resource Server typically returns **401 Unauthorized** with appropriate `WWW-Authenticate: Bearer` details. When a token is valid but lacks required permissions, the result is typically **403 Forbidden**. Do not log the full token during troubleshooting.
 
-### Ví dụ tư duy
+### Mental Model Example
 
 ```text
 GET /api/orders/7
@@ -82,29 +82,29 @@ Authorization: Bearer eyJhbGciOiJSUzI1NiIs...
 AuthenticationManagerResolver
         ├── issuer = https://idp-a.example.com  → JWT manager A
         ├── issuer = https://idp-b.example.com  → JWT manager B
-        └── issuer khác                      → reject
+        └── any other issuer                  → reject
 ```
 
-Sơ đồ chỉ mô tả **chọn manager**. Việc đọc được `iss` để chọn nhánh chưa có nghĩa token đã được ký hợp lệ; manager được chọn vẫn phải kiểm tra chữ ký, claim issuer và các điều kiện tin cậy khác.
+This diagram illustrates only **selecting the manager**. Being able to read `iss` to pick a branch does not mean the token is validly signed; the selected manager must still verify the signature, issuer claim, and other trust conditions.
 
-## 3. Khi nào nên dùng Resolver?
+## 3. When Should You Use a Resolver?
 
-| Tình huống | Cách tiếp cận thường hợp lý |
+| Scenario | Usually appropriate approach |
 | --- | --- |
-| Một Resource Server chỉ chấp nhận JWT từ **một issuer** | Cấu hình `oauth2ResourceServer().jwt()` và một `JwtDecoder`; thông thường chưa cần resolver. |
-| Một Resource Server chỉ chấp nhận opaque token từ **một nơi introspection** | Cấu hình `opaqueToken()` và một `OpaqueTokenIntrospector`. |
-| Một API nhận JWT từ **nhiều issuer tin cậy** | `JwtIssuerAuthenticationManagerResolver` chọn manager theo issuer. |
-| Một ứng dụng nhận cả JWT và opaque token tùy vùng API | Tự cung cấp `AuthenticationManagerResolver<HttpServletRequest>` dựa trên quy tắc route đáng tin cậy. |
-| Nhiều tenant được thêm/bớt trong khi hệ thống chạy | Repository các manager theo issuer và resolver tra cứu repository. |
-| Các API có đường dẫn tách biệt và chính sách bảo mật độc lập | Có thể cân nhắc **nhiều `SecurityFilterChain`** với `securityMatcher`; không phải trường hợp nào cũng cần resolver chung. |
+| A Resource Server accepts JWTs from only **one issuer** | Configure `oauth2ResourceServer().jwt()` and a single `JwtDecoder`; a resolver is usually unnecessary. |
+| A Resource Server accepts opaque tokens from only **one introspection endpoint** | Configure `opaqueToken()` and a single `OpaqueTokenIntrospector`. |
+| An API receives JWTs from **multiple trusted issuers** | `JwtIssuerAuthenticationManagerResolver` selects a manager per issuer. |
+| An application accepts both JWTs and opaque tokens depending on API area | Provide a custom `AuthenticationManagerResolver<HttpServletRequest>` based on trusted route rules. |
+| Multiple tenants are added/removed at runtime | Maintain a repository of managers per issuer and have the resolver look up from that repository. |
+| APIs have separate paths and independent security policies | Consider **multiple `SecurityFilterChain` beans** with `securityMatcher`; not every case needs a shared resolver. |
 
-Khái niệm multi-tenancy trong Resource Server là có nhiều chiến lược **kiểm chứng bearer token** tương ứng với tenant/issuer. Việc tenant A và B cùng dùng một hệ thống không đồng nghĩa token của A được phép truy cập tài nguyên B. **Xác thực issuer** và **kiểm soát tenant ở nghiệp vụ** là hai lớp cần đồng bộ.
+Multi-tenancy in a Resource Server means having multiple **bearer token verification** strategies corresponding to tenants or issuers. The fact that tenants A and B share one system does not mean a token from A may access B's resources. **Issuer authentication** and **business-level tenant isolation** are two layers that must stay aligned.
 
-## 4. Trường hợp phổ biến: JWT từ nhiều issuer tin cậy
+## 4. Common Case: JWTs from Multiple Trusted Issuers
 
-### 4.1. Ví dụ Spring Security Servlet
+### 4.1. Spring Security Servlet Example
 
-Với Spring Security **6.2 trở lên** và ứng dụng Servlet (Spring Boot 3 / các phiên bản tương thích), có thể dùng `JwtIssuerAuthenticationManagerResolver.fromTrustedIssuers(...)`:
+With Spring Security **6.2 or later** and a Servlet application (Spring Boot 3 / compatible versions), you can use `JwtIssuerAuthenticationManagerResolver.fromTrustedIssuers(...)`:
 
 ```java
 import jakarta.servlet.http.HttpServletRequest;
@@ -146,11 +146,11 @@ public class ApiSecurityConfig {
 }
 ```
 
-Ví dụ giả định ứng dụng đã thêm starter/dependencies Resource Server cần thiết và các issuer demo có metadata/JWK endpoint hợp lệ. Cấu hình này tập trung vào resolver; dự án thật còn cần thiết kế rule cho phương thức HTTP, CSRF nếu dùng cookie, CORS nếu có browser client, logging và các endpoint khác.
+This example assumes the application already includes the necessary Resource Server starter/dependencies and that the demo issuers expose valid metadata/JWK endpoints. The configuration focuses on the resolver; a real project also needs rules for HTTP methods, CSRF if cookies are used, CORS if browser clients exist, logging, and other endpoints.
 
-### 4.2. Tại sao phải dùng danh sách issuer tin cậy?
+### 4.2. Why Must You Use a Trusted Issuer Allowlist?
 
-Mỗi JWT có thể mang claim:
+Every JWT can carry claims such as:
 
 ```json
 {
@@ -162,29 +162,29 @@ Mỗi JWT có thể mang claim:
 }
 ```
 
-Khi nhận token, resolver có thể **đọc** `iss` từ JWT để biết cần chọn manager nào. Nhưng trước khi kiểm chứng chữ ký, mọi claim trong token đều **chưa đáng tin cậy**. Quy trình đúng là:
+Upon receiving a token, the resolver may **read** `iss` from the JWT to determine which manager to choose. However, before signature verification, every claim in the token is **untrusted**. The right flow is:
 
-1. Trích xuất issuer theo cơ chế resolver.
-2. Đối chiếu issuer với **danh sách cho phép** do hệ thống quản lý.
-3. Chỉ chọn manager/JWK configuration thuộc issuer được cho phép.
-4. Manager kiểm tra chữ ký JWT và các claims tương ứng, trong đó phải có issuer phù hợp.
-5. Sau khi xác thực mới dùng claims đã kiểm chứng để ra quyết định phân quyền và tenant nghiệp vụ.
+1. Extract the issuer per the resolver mechanism.
+2. Match the issuer against a system-managed **allowlist**.
+3. Select only the manager/JWK configuration belonging to an allowed issuer.
+4. Have the manager verify the JWT signature and corresponding claims, including the expected issuer.
+5. Only after authentication use the verified claims to make authorization and business-tenant decisions.
 
-**Tuyệt đối không biến `iss` bất kỳ trong token thành endpoint để tải JWK hoặc discovery.** Kẻ tấn công có thể tự dựng issuer, phát hành token do chính họ ký, hoặc khiến server gọi URL không được phép (SSRF). Một JWT có chữ ký hợp lệ từ một issuer bất kỳ **không phải** là JWT được hệ thống tin cậy.
+**Never turn an arbitrary `iss` from a token into an endpoint for fetching JWKs or discovery metadata.** An attacker can stand up their own issuer, issue tokens signed by themselves, or make the server fetch disallowed URLs (SSRF). A JWT with a valid signature from an arbitrary issuer is **not** a JWT trusted by your system.
 
-`JwtIssuerAuthenticationManagerResolver.fromTrustedIssuers(...)` giúp biểu diễn ranh giới tin cậy đó. Issuer phải được so sánh **đúng giá trị**, lưu ý scheme, host, path và dấu `/` ở cuối.
+`JwtIssuerAuthenticationManagerResolver.fromTrustedIssuers(...)` helps express that trust boundary. Issuers must be compared by **exact value**, paying attention to scheme, host, path, and trailing `/`.
 
-### 4.3. Khởi tạo lười (lazy initialization)
+### 4.3. Lazy Initialization
 
-Với cách cấu hình issuer tin cậy, các thành phần xác thực cho một issuer có thể chỉ được tạo khi request đầu tiên từ issuer đó xuất hiện. Điều này giúp ứng dụng có thể khởi động mà chưa cần phụ thuộc ngay vào khả năng truy cập tất cả issuer.
+With trusted-issuer configuration, authentication components for an issuer may be instantiated only when the first request from that issuer arrives. This allows the application to start without immediately depending on the reachability of every issuer.
 
-Đổi lại, **request đầu tiên** đến một issuer có thể phải chờ discovery/JWK retrieval; cần tính đến timeout, giám sát kết nối và cách xử lý issuer tạm thời không sẵn sàng. Không nên dùng mạng động để tin cậy một issuer do client tự khai.
+In exchange, the **first request** for an issuer may have to wait for discovery/JWK retrieval; account for timeouts, connection monitoring, and handling temporarily unavailable issuers. Never use dynamic network calls to establish trust in an issuer self-asserted by a client.
 
-## 5. Đưa issuer vào AuthenticationManager tùy biến
+## 5. Placing Issuers into a Custom AuthenticationManager
 
-Trong hệ thống cần cấu hình riêng mỗi issuer (khác `aud`, converter scope/role, decoder hoặc tenant policy), ta có thể đưa các manager đã cấu hình vào một registry.
+In systems requiring per-issuer configuration (different `aud`, scope/role converters, decoders, or tenant policies), you can register preconfigured managers in a registry.
 
-### 5.1. Registry cố định với manager tách biệt
+### 5.1. Static Registry with Separate Managers
 
 ```java
 import jakarta.servlet.http.HttpServletRequest;
@@ -220,26 +220,26 @@ AuthenticationManagerResolver<HttpServletRequest> tenantManagers(
 }
 ```
 
-Trong ví dụ này:
+In this example:
 
-- `allowed` đóng vai trò **allowlist**: chỉ có hai issuer được map tới manager.
-- Mỗi `JwtDecoder` phải được cấu hình **độc lập và đúng issuer**, thuật toán, khóa và audience được tin cậy cho tenant đó.
-- `allowed::get` trả về manager theo issuer đã đọc từ token; issuer không có trong bản đồ không được tự tạo manager mới.
-- Đoạn code minh họa một bean được đặt trong lớp cấu hình Spring và giả định hai `JwtDecoder` được định danh/tiêm đúng cách (ví dụ qua `@Qualifier`). Nếu ứng dụng có nhiều bean cùng kiểu `JwtDecoder`, cần phân biệt rõ chúng.
+- `allowed` acts as an **allowlist**: only the two issuers map to managers.
+- Each `JwtDecoder` must be configured **independently with the exact issuer**, algorithms, keys, and audience trusted for that tenant.
+- `allowed::get` returns a manager for the issuer read from the token; issuers absent from the map never have new managers created automatically.
+- The snippet illustrates a bean placed in a Spring configuration class and assumes the two `JwtDecoder` beans are properly disambiguated and injected (for example via `@Qualifier`). If an application defines multiple beans of type `JwtDecoder`, distinguish them explicitly.
 
-Đây là mô hình hỗ trợ cấu hình chi tiết hơn `fromTrustedIssuers`. Nếu không có yêu cầu đặc thù, cách dùng allowlist trực tiếp ở phần 4 thường gọn và dễ bảo trì hơn.
+This pattern supports finer-grained customization than `fromTrustedIssuers`. Without special requirements, the direct allowlist approach in Section 4 is usually more concise and easier to maintain.
 
-### 5.2. Tenant động
+### 5.2. Dynamic Tenants
 
-Khi tenant xuất hiện hoặc bị thu hồi sau khi deploy, có thể dùng registry mutable:
+When tenants are added or revoked after deployment, a mutable registry can be used:
 
 ```java
-// Mã minh họa bên trong một service quản trị registry.
+// Illustrative code inside a registry management service.
 private final Map<String, AuthenticationManager> managers =
         new ConcurrentHashMap<>();
 
 public void registerTrustedIssuer(String issuer, JwtDecoder validatedDecoder) {
-    // Chỉ được gọi sau khi backend xác minh issuer qua nguồn cấu hình tin cậy.
+    // Must only be called after the backend verifies the issuer via a trusted config source.
     managers.put(
         issuer,
         new ProviderManager(new JwtAuthenticationProvider(validatedDecoder))
@@ -255,38 +255,38 @@ public AuthenticationManagerResolver<HttpServletRequest> resolver() {
 }
 ```
 
-Đoạn này là **mẫu triển khai ý tưởng**, không phải một service hoàn chỉnh có kiểm soát quản trị. Trong hệ thống thật, cần xác thực quyền của người được phép đăng ký issuer, kiểm duyệt cấu hình discovery/JWKS, chặn SSRF, điều khiển thay đổi tập trung giữa nhiều node và đánh giá hành vi của các request đang xử lý khi tenant bị gỡ.
+This snippet is a **conceptual implementation pattern**, not a complete service with administrative controls. In a real system, you must authenticate the authority of anyone registering an issuer, vet discovery/JWKS configurations, block SSRF, coordinate centralized changes across multiple nodes, and evaluate in-flight requests when a tenant is removed.
 
-Một số yêu cầu vận hành:
+Operational requirements include:
 
-- **Không thêm issuer theo `iss` của request lạ**. Đăng ký issuer phải xuất phát từ dữ liệu cấu hình/tenant repository được kiểm soát.
-- Kiểm tra rõ thuật toán ký, metadata endpoint, `jwks_uri`; giới hạn URL outbound, timeout và kích thước phản hồi.
-- Bảo đảm decoder/validator của issuer được cập nhật khi thay đổi khóa ký, audience hoặc chính sách; đăng ký lại manager phải có quy trình.
-- Có cơ chế loại bỏ tenant, giám sát cache và thất bại xác thực. Registry phân tán cần cách đồng bộ nhất quán.
-- Tránh tạo manager/decoder mới **trên mỗi request**; điều đó gây tốn tài nguyên và tạo rủi ro phụ thuộc mạng ngoài ý muốn.
+- **Never add an issuer based on the `iss` of an arbitrary request.** Issuer registration must originate from controlled configuration data or a tenant repository.
+- Explicitly validate signing algorithms, metadata endpoints, and `jwks_uri`; restrict outbound URLs, timeouts, and response sizes.
+- Ensure an issuer's decoder/validator is updated when signing keys, audiences, or policies change; re-registering managers must follow a defined process.
+- Provide tenant eviction, cache monitoring, and authentication failure monitoring. Distributed registries require consistent synchronization.
+- Avoid creating new managers/decoders **per request**; doing so wastes resources and introduces unintended network dependencies.
 
-## 6. Kết hợp JWT và opaque token trong cùng một Resource Server
+## 6. Combining JWT and Opaque Tokens in the Same Resource Server
 
-### 6.1. Khác nhau về xác thực
+### 6.1. Verification Differences
 
-| Tiêu chí | JWT access token | Opaque access token |
+| Criterion | JWT access token | Opaque access token |
 | --- | --- | --- |
-| Hình thức | Thường là token dạng JWS với header.payload.signature. | Chuỗi không biểu lộ claims theo cách Resource Server đọc trực tiếp. |
-| Kiểm chứng | `JwtDecoder` kiểm tra chữ ký/thuật toán/claims theo khóa tin cậy. | `OpaqueTokenIntrospector` gọi endpoint để biết token có `active` và thông tin quyền không. |
-| Phụ thuộc mạng mỗi request | Thường không cần nếu có JWK trong cache; vẫn có lúc phải tải/làm mới khóa. | Thường cần gọi introspection endpoint, trừ khi có thiết kế cache riêng với đánh đổi độ trễ thu hồi. |
-| Thu hồi | Chữ ký hợp lệ có thể tiếp tục được chấp nhận đến `exp` nếu không có revocation/replay check bổ sung. | Introspection có thể phản ánh `active=false` nhanh hơn, tùy server và cache. |
-| Phân quyền | Map scope/claims sang `GrantedAuthority` sau khi xác minh. | Map scope/attributes của kết quả introspection sang authorities. |
+| Format | Typically a JWS token with `header.payload.signature`. | A string that does not expose claims in a way the Resource Server can read directly. |
+| Verification | `JwtDecoder` checks signature, algorithm, and claims using trusted keys. | `OpaqueTokenIntrospector` calls an endpoint to determine whether the token is `active` and retrieve permission info. |
+| Per-request network dependency | Usually not needed when JWKs are cached; still needs periodic key loading/refresh. | Usually needs to call the introspection endpoint, unless a dedicated cache is designed with revocation-lag trade-offs. |
+| Revocation | Valid signatures may still be accepted until `exp` without additional revocation/replay checks. | Introspection can reflect `active=false` sooner, depending on the server and caching. |
+| Authorization | Map scopes/claims to `GrantedAuthority` after verification. | Map scopes/attributes from the introspection result to authorities. |
 
-**JWT hay opaque chỉ nói đến cách biểu diễn/kiểm chứng token.** Access token mới là credential Resource Server dùng để truy cập API. **Refresh token** dùng để xin access token mới ở Authorization Server và **ID token** trong OIDC dành cho client xác minh phiên đăng nhập; không được mặc nhiên coi hai loại đó là access token hợp lệ cho API.
+**JWT vs. opaque refers only to how a token is represented and verified.** An access token is the credential a Resource Server uses for API access. A **refresh token** is used to request new access tokens at the Authorization Server, and an OIDC **ID token** is for the client to verify a sign-in session; neither may be treated automatically as a valid access token for an API.
 
-### 6.2. Chọn manager theo đường dẫn API
+### 6.2. Selecting a Manager by API Path
 
-Giả sử hợp đồng API quy định:
+Suppose the API contract specifies:
 
-- `/api/**`: chấp nhận JWT access token của hệ thống chính.
-- `/legacy/**`: chấp nhận opaque access token của đối tác cũ.
+- `/api/**`: accepts JWT access tokens from the primary system.
+- `/legacy/**`: accepts opaque access tokens from a legacy partner.
 
-Có thể biểu diễn lựa chọn bằng request path:
+You can express this selection using the request path:
 
 ```java
 import jakarta.servlet.http.HttpServletRequest;
@@ -309,14 +309,14 @@ AuthenticationManagerResolver<HttpServletRequest> mixedTokenResolver(
     AuthenticationManager opaqueManager =
         new ProviderManager(new OpaqueTokenAuthenticationProvider(introspector));
 
-    // /legacy/** có chính sách opaque; các đường dẫn còn lại chọn JWT.
+    // /legacy/** uses the opaque policy; remaining paths choose JWT.
     return request -> request.getServletPath().startsWith("/legacy/")
         ? opaqueManager
         : jwtManager;
 }
 ```
 
-Đăng ký bean resolver này bằng DSL:
+Register this resolver bean via the DSL:
 
 ```java
 @Bean
@@ -339,24 +339,24 @@ SecurityFilterChain apiChain(
 }
 ```
 
-Mỗi snippet `@Bean` được đặt trong lớp `@Configuration` có các import Spring tương ứng; hai snippet minh họa một cấu hình liên kết. Trong ứng dụng thật, có thể chọn cấu trúc `SecurityFilterChain` riêng cho `/legacy/**` và `/api/**` nếu quy tắc hoàn toàn độc lập.
+Each `@Bean` snippet resides in a `@Configuration` class with the appropriate Spring imports; the two snippets illustrate one connected configuration. In a real application, you may choose separate `SecurityFilterChain` beans for `/legacy/**` and `/api/**` if their rules are completely independent.
 
-**Tại sao không chọn bằng cách nhìn token có ba phần ngăn bởi dấu chấm?** Một chuỗi trông giống JWT chưa được xác minh và một opaque token không bắt buộc phải tránh ký tự `.`. Phân loại bằng hình thức token có thể đưa request vào sai trust policy. Nếu cần xử lý cùng endpoint với nhiều định dạng, phải thiết kế **quy tắc nguồn token có thể kiểm chứng**, danh sách issuer/client tin cậy và kiểm tra chặt bên trong từng manager; không chấp nhận kiểu “thử xác thực JWT thất bại thì tự động cho chạy opaque” nếu không kiểm soát được sự nhập nhằng.
+**Why not choose by inspecting whether the token has three dot-separated parts?** A string that looks like a JWT is unverified, and an opaque token is not forbidden from containing `.` characters. Routing by token appearance can send a request down the wrong trust policy. If an endpoint must handle multiple formats, design a **verifiable token-source rule**, a trusted issuer/client allowlist, and strict checks inside each manager; avoid "try JWT validation, and if it fails fall back to opaque" unless ambiguity is strictly controlled.
 
-## 7. Resolver không thay thế việc kiểm tra claims và phân quyền
+## 7. A Resolver Does Not Replace Claims Validation and Authorization
 
-Một lỗi dễ gặp là đã chọn được manager từ issuer A và kết luận token đó được phép gọi mọi API. Thực tế:
+A common mistake is selecting a manager for issuer A and assuming the token is allowed to call every API. In reality:
 
-1. Token phải được phát hành bởi issuer **được cho phép**.
-2. JWT phải được kiểm tra chữ ký, thuật toán, `exp`, `nbf`, `iss`; opaque token phải được introspect và có trạng thái hợp lệ.
-3. `aud` phải ràng buộc token với **Resource Server này**. Access token phát hành cho API khác không tự nhiên có quyền dùng ở đây.
-4. `scope`, role/authorities và policy endpoint phải cho phép thao tác đang gọi.
-5. Ứng dụng đa tenant phải kiểm tra **quan hệ giữa principal/tenant đã xác thực và tài nguyên**. Một `tenant_id`/`X-Tenant-Id` do client tùy ý gửi không được dùng làm quyền truy cập.
-6. Khi hệ thống cần thu hồi tức thời, chống phát lại, chặn token bị đánh cắp hoặc phát hiện sử dụng bất thường, phải bổ sung cơ chế tương ứng. Lựa chọn manager không làm các việc đó.
+1. The token must be issued by an **allowed** issuer.
+2. JWTs must pass signature, algorithm, `exp`, `nbf`, and `iss` checks; opaque tokens must be introspected and have a valid status.
+3. `aud` must bind the token to **this Resource Server**. Access tokens issued for another API must not be accepted here.
+4. `scope`, roles/authorities, and endpoint policies must permit the invoked operation.
+5. Multi-tenant applications must check the **relationship between the authenticated principal/tenant and the resource**. An arbitrary `tenant_id`/`X-Tenant-Id` sent by the client must never grant access.
+6. When the system requires immediate revocation, replay protection, blocking stolen tokens, or anomaly detection, corresponding mechanisms must be added. Manager selection does not perform those tasks.
 
-### Ví dụ thêm audience validator cho JWT
+### Example: Adding an Audience Validator for JWTs
 
-`JwtDecoder` trong từng manager có thể có validator riêng. Đoạn ví dụ dưới đây yêu cầu cả issuer `idp-a` và audience `orders-api`:
+The `JwtDecoder` inside each manager can have its own validators. The example below requires both issuer `idp-a` and audience `orders-api`:
 
 ```java
 import org.springframework.security.oauth2.core.OAuth2Error;
@@ -391,11 +391,11 @@ public JwtDecoder ordersDecoder() {
 }
 ```
 
-Đây là hàm tạo decoder minh họa để sử dụng trong cấu hình riêng của issuer; không thay thế `@Bean` resolver ở trên. Với Resource Server xử lý nhiều issuer, **mỗi issuer/manager** cần có validator thích hợp. Cần đối chiếu phiên bản Spring Security và kiểu token để cấu hình chính xác các kiểm tra `typ`, algorithm và các claims riêng của Authorization Server.
+This is an illustrative decoder factory helper for per-issuer configuration; it does not replace the `@Bean` resolver above. For a Resource Server handling multiple issuers, **each issuer/manager** needs appropriate validators. Check your exact Spring Security version and token type to properly configure `typ`, algorithm, and Authorization Server–specific claim validations.
 
-### Authentication khác authorization
+### Authentication vs. Authorization
 
-Giả sử JWT đã được xác minh có:
+Suppose a verified JWT contains:
 
 ```json
 {
@@ -406,20 +406,20 @@ Giả sử JWT đã được xác minh có:
 }
 ```
 
-Mặc định, Resource Server có thể ánh xạ scope `orders.read` thành authority `SCOPE_orders.read`. Điều này giải thích rule:
+By default, the Resource Server can map the `orders.read` scope to authority `SCOPE_orders.read`. This matches the rule:
 
 ```java
 .requestMatchers("/api/orders/**")
     .hasAuthority("SCOPE_orders.read")
 ```
 
-Tuy nhiên, nếu người dùng mang `SCOPE_orders.read` truy cập `/api/orders/999` thuộc khách hàng khác, ứng dụng vẫn cần kiểm tra **quyền trên order 999**. Scope thường mô tả loại thao tác được phép, không mặc nhiên quyết định chủ sở hữu của mọi object.
+However, if a user carrying `SCOPE_orders.read` accesses `/api/orders/999` belonging to another customer, the application must still check **permissions on order 999**. Scope usually describes the type of operation allowed, not automatic ownership of every object.
 
-## 8. Thiết kế tin cậy và các tình huống tấn công
+## 8. Trust Design and Attack Scenarios
 
-### 8.1. Unknown issuer / giả mạo issuer
+### 8.1. Unknown Issuer / Issuer Spoofing
 
-Kẻ tấn công phát hành JWT với:
+An attacker issues a JWT with:
 
 ```json
 {
@@ -429,154 +429,154 @@ Kẻ tấn công phát hành JWT với:
 }
 ```
 
-Nếu Resource Server tự lấy JWK từ `iss` mà không kiểm tra danh sách cho phép, bên tấn công có thể làm token “có chữ ký hợp lệ” theo khóa của chính họ. Resolver phải **fail closed** khi issuer không được tin cậy, dù token decode được.
+If the Resource Server fetches JWKs from `iss` without checking an allowlist, the attacker can produce a token with a "valid signature" under their own keys. The resolver must **fail closed** when the issuer is untrusted, even if the token decodes cleanly.
 
-### 8.2. Nhầm audience / token substitution
+### 8.2. Audience Mismatch / Token Substitution
 
-Một user hợp lệ có JWT do issuer A ký, nhưng `aud` là `profile-api`. Nếu manager A chỉ kiểm tra chữ ký và issuer mà bỏ qua audience, token có thể bị gửi nhầm hoặc cố ý dùng với `orders-api`. Đây là lý do phải kiểm tra `aud` theo Resource Server, độc lập với bước resolve manager.
+A legitimate user holds a JWT signed by issuer A, but `aud` is `profile-api`. If manager A checks only the signature and issuer while ignoring audience, the token can be sent accidentally or intentionally to `orders-api`. That is why `aud` must be checked per Resource Server, independently of resolving the manager.
 
-### 8.3. Chọn tenant theo request header tự khai
+### 8.3. Selecting a Tenant from a Self-Asserted Request Header
 
 ```http
 GET /api/orders/777 HTTP/1.1
 Host: api.example.com
 X-Tenant-Id: tenant-b
-Authorization: Bearer <ACCESS_TOKEN_CUA_TENANT_A>
+Authorization: Bearer <TENANT_A_ACCESS_TOKEN>
 ```
 
-Header `X-Tenant-Id` chưa được xác thực có thể được thay bởi client. Nếu dùng nó để định tuyến manager, vẫn phải kiểm tra thông tin tenant đó **khớp với claims/subject/issuer đã xác thực** và chính sách truy cập tài nguyên. Không được cho phép truy cập dữ liệu B chỉ nhờ client gắn header B.
+An unauthenticated `X-Tenant-Id` header can be altered by the client. Even if used as a routing hint for selecting a manager, the tenant must still be verified to **match the authenticated claims/subject/issuer** and resource access policy. Access to tenant B's data must never be granted merely because the client supplied header B.
 
-### 8.4. JWKS key rotation và outage
+### 8.4. JWKS Key Rotation and Outages
 
-Khi Authorization Server thay khóa, decoder có thể cần làm mới JWK cache. Khi introspection endpoint mất kết nối, xác thực opaque token có thể thất bại. Các yêu cầu cần cân nhắc:
+When an Authorization Server rotates keys, the decoder may need to refresh its JWK cache. When an introspection endpoint loses connectivity, opaque token authentication may fail. Considerations include:
 
-- timeout hợp lý, TLS và chính sách retry/backoff; tránh để request treo kéo dài;
-- không “tạm cho qua” token khi issuer/JWK/introspection không kiểm tra được;
-- giám sát lỗi theo issuer/tenant mà không log token nguyên vẹn;
-- chính sách cache đi kèm yêu cầu thu hồi/độ tươi của token;
-- giới hạn số issuer/decoder được đăng ký và quyền thay đổi registry.
+- Reasonable timeouts, TLS, and retry/backoff policies; avoid hanging requests indefinitely.
+- Never "temporarily allow" tokens through when the issuer, JWKs, or introspection cannot be verified.
+- Monitor errors per issuer/tenant without logging raw tokens.
+- Align caching policies with revocation/freshness requirements.
+- Limit the number of registered issuers/decoders and restrict who can modify the registry.
 
-### 8.5. JWT parser trước khi xác thực
+### 8.5. Pre-Authentication JWT Parsing
 
-`JwtIssuerAuthenticationManagerResolver` cần đọc claim `iss` để chọn manager, nên JWT có thể được **phân tích ở mức cấu trúc trước khi xác thực chữ ký**. Điều này chỉ phục vụ định tuyến; không được dùng những claims chưa xác thực để cấp quyền, chọn khóa từ URL tùy ý hoặc quyết định chủ sở hữu tài nguyên. Sau khi chọn manager, `JwtDecoder` phải xác thực lại token.
+`JwtIssuerAuthenticationManagerResolver` needs to read the `iss` claim to select a manager, so the JWT may be **structurally parsed prior to signature verification**. This is strictly for routing; unverified claims must never be used to grant permissions, fetch keys from arbitrary URLs, or determine resource ownership. After selecting the manager, `JwtDecoder` must fully validate the token.
 
-Theo tài liệu Spring Security, cách resolve theo claim rồi decode thường khiến JWT được parse hai lần. Có kỹ thuật tích hợp sâu với Nimbus `JWTClaimsSetAwareJWSKeySelector` để giảm lần parse, nhưng độ phức tạp lớn hơn và cần validator issuer/tenant riêng. Chỉ nên tối ưu sau khi đo đạc và vẫn giữ được allowlist, kiểm tra chữ ký và issuer.
+Per Spring Security documentation, resolving by claim and then decoding typically parses the JWT twice. Advanced techniques integrate with Nimbus `JWTClaimsSetAwareJWSKeySelector` to avoid double parsing, at the cost of higher complexity and the need for separate issuer/tenant validators. Optimize only after measuring, and preserve the allowlist, signature check, and issuer check.
 
-## 9. 401, 403 và cách phân tích lỗi
+## 9. 401, 403, and Error Analysis
 
-| Tình huống | Kết quả điển hình | Cần kiểm tra |
+| Scenario | Typical result | What to check |
 | --- | --- | --- |
-| Thiếu token khi gọi endpoint yêu cầu authentication | 401 | Client có gửi `Authorization: Bearer ...` không? |
-| Token sai cú pháp hoặc chữ ký không hợp lệ | 401 | Định dạng token, JWK, algorithm, cấu hình decoder. |
-| `iss` không thuộc danh sách được phép | 401 | Giá trị issuer chính xác, allowlist, cấu hình issuer trên token. |
-| JWT hết hạn hoặc `aud` không hợp lệ | 401 | `exp`, đồng hồ server, audience validator. |
-| Opaque token bị thu hồi, introspection `active=false` | 401 | Endpoint introspection và trạng thái token; tránh in token ra log. |
-| Token hợp lệ nhưng thiếu scope | 403 | Mapping `SCOPE_*`, rule authorization và quyền của client. |
-| Scope hợp lệ nhưng user không sở hữu tài nguyên | 403 hoặc 404 theo thiết kế API | Kiểm tra object-level authorization và quy tắc giấu tồn tại tài nguyên. |
-| Issuer/JWKS/introspection tạm thời lỗi | Phụ thuộc loại lỗi và cách xử lý | Kiểm tra log an toàn, timeout, kết nối, metric và cấu hình fallback. |
+| Missing token on a route requiring authentication | 401 | Did the client send `Authorization: Bearer ...`? |
+| Malformed token or invalid signature | 401 | Token format, JWK, algorithm, decoder configuration. |
+| `iss` not in the allowed list | 401 | Exact issuer value, allowlist, issuer configuration on the token. |
+| Expired JWT or invalid `aud` | 401 | `exp`, server clock, audience validator. |
+| Revoked opaque token, introspection `active=false` | 401 | Introspection endpoint and token state; avoid printing tokens to logs. |
+| Valid token lacking scope | 403 | `SCOPE_*` mapping, authorization rules, and client permissions. |
+| Valid scope, but user does not own the resource | 403 or 404 per API design | Object-level authorization checks and resource-existence concealment rules. |
+| Temporary issuer/JWKS/introspection failure | Depends on error type and handling | Safe logs, timeouts, connectivity, metrics, and fallback configuration. |
 
-Các status trên mô tả hành vi điển hình; chính xác còn tùy cấu hình `AuthenticationEntryPoint`, `AccessDeniedHandler` và xử lý lỗi ứng dụng. Không đổi lỗi mạng thành “token hợp lệ” và không tiết lộ thông tin nhạy cảm trong thông báo lỗi trả về client.
+These statuses describe typical behavior; exact responses depend on `AuthenticationEntryPoint`, `AccessDeniedHandler`, and application error handling. Never convert network failures into "valid token," and never disclose sensitive information in client-facing error messages.
 
-### Kiểm tra thủ công với token giả lập
+### Manual Testing with Placeholder Tokens
 
 ```bash
-# Không có token: endpoint cần xác thực thường trả 401
+# Missing token: authenticated endpoints typically return 401
 curl -i https://api.example.com/api/orders
 
-# Token hợp lệ từ issuer được phép và có scope phù hợp
+# Valid token from an allowed issuer with the required scope
 curl -i https://api.example.com/api/orders \
   -H "Authorization: Bearer ACCESS_TOKEN_VALID"
 
-# Token từ issuer chưa được cấu hình: mong đợi từ chối
+# Token from an unconfigured issuer: expected to be rejected
 curl -i https://api.example.com/api/orders \
   -H "Authorization: Bearer ACCESS_TOKEN_UNKNOWN_ISSUER"
 
-# Endpoint opaque token dùng chính sách /legacy/**
+# Opaque-token endpoint using the /legacy/** policy
 curl -i https://api.example.com/legacy/reports \
   -H "Authorization: Bearer OPAQUE_ACCESS_TOKEN_VALID"
 ```
 
-Các chuỗi token trên là placeholder, **không phải token chạy được**. Trong kiểm thử tích hợp, cần token thử nghiệm do issuer kiểm thử phát hành hoặc mock bộ xác minh đúng cách; không đặt access token thật trong commit, log CI/CD hoặc ảnh chụp màn hình.
+The token strings above are placeholders, **not runnable tokens**. In integration tests, use test tokens issued by a test issuer or properly mock the verifier; never commit real access tokens, put them in CI/CD logs, or capture them in screenshots.
 
-### Ma trận kiểm thử nên có
+### Recommended Test Matrix
 
-| Test case | Đường dẫn | Đặc điểm token | Kỳ vọng |
+| Test case | Path | Token characteristics | Expected result |
 | --- | --- | --- | --- |
-| JWT A hợp lệ | `/api/orders` | `iss=A`, `aud=orders-api`, có `orders.read` | Qua xác thực và được cấp quyền nếu đúng owner. |
-| JWT B hợp lệ | `/api/orders` | `iss=B`, audience/scope đúng chính sách B | Được xử lý bởi manager B. |
-| Issuer ngoài allowlist | `/api/orders` | `iss=attacker`, chữ ký tự tạo | Từ chối xác thực. |
-| Audience sai | `/api/orders` | Được A ký nhưng `aud=other-api` | Từ chối xác thực. |
-| Scope thiếu | `/api/orders` | Chữ ký/claims hợp lệ, chỉ có `orders.write` | Từ chối phân quyền đọc. |
-| JWT hết hạn | `/api/orders` | `exp` đã qua | Từ chối xác thực. |
-| Opaque token hợp lệ | `/legacy/reports` | `active=true`, scope đúng | Được xác thực qua introspection. |
-| Opaque token bị thu hồi | `/legacy/reports` | `active=false` | Từ chối xác thực. |
-| Token đúng nhưng sai tenant | `/api/orders/777` | Chủ thể tenant A đọc order tenant B | Từ chối cấp quyền đối tượng. |
-| Issuer hoặc introspection endpoint lỗi | Tuyến liên quan | Không thể kiểm tra token | Không bỏ qua bước xác minh; phát hiện/ghi nhận lỗi phù hợp. |
+| Valid JWT A | `/api/orders` | `iss=A`, `aud=orders-api`, has `orders.read` | Authenticated and authorized if owner matches. |
+| Valid JWT B | `/api/orders` | `iss=B`, audience/scope match policy B | Processed by manager B. |
+| Issuer outside allowlist | `/api/orders` | `iss=attacker`, self-signed | Authentication rejected. |
+| Wrong audience | `/api/orders` | Signed by A, but `aud=other-api` | Authentication rejected. |
+| Missing scope | `/api/orders` | Valid signature/claims, only `orders.write` | Read authorization rejected. |
+| Expired JWT | `/api/orders` | `exp` in the past | Authentication rejected. |
+| Valid opaque token | `/legacy/reports` | `active=true`, right scope | Authenticated via introspection. |
+| Revoked opaque token | `/legacy/reports` | `active=false` | Authentication rejected. |
+| Valid token, wrong tenant | `/api/orders/777` | Tenant A principal reading tenant B order | Object authorization rejected. |
+| Issuer or introspection endpoint failure | Relevant route | Unable to verify token | Verification not bypassed; error properly detected/recorded. |
 
-## 10. Những lỗi thiết kế thường gặp
+## 10. Common Design Mistakes
 
-**Lỗi 1 — Tưởng resolver là nơi kiểm tra chữ ký.** Resolver chọn manager; decoder/provider mới xác minh token. Nếu manager có decoder yếu, resolver đúng vẫn không an toàn.
+**Mistake 1 — Assuming the resolver verifies signatures.** The resolver selects a manager; the decoder/provider verifies the token. If a manager has a weak decoder, a correct resolver is still insecure.
 
-**Lỗi 2 — Đưa mọi URL trong `iss` vào discovery/JWKS.** Điều này phá ranh giới tin cậy và mở đường cho token giả mạo hoặc SSRF. Chỉ chấp nhận issuer đã đăng ký từ nguồn đáng tin cậy.
+**Mistake 2 — Feeding any URL from `iss` into discovery/JWKS.** This breaks the trust boundary and opens the door to forged tokens or SSRF. Accept only issuers registered from trusted sources.
 
-**Lỗi 3 — Xem `aud` là tùy chọn.** Token phát hành cho một API khác không được mặc nhiên chấp nhận. Cấu hình validator audience riêng cho từng nhóm Resource Server/tenant khi thích hợp.
+**Mistake 3 — Treating `aud` as optional.** Tokens issued for another API must never be accepted implicitly. Configure per-Resource-Server/tenant audience validators as appropriate.
 
-**Lỗi 4 — Tin `X-Tenant-Id` hoặc JWT claims trước xác thực.** Các dữ liệu do client kiểm soát chỉ có thể dùng làm hint định tuyến dưới ràng buộc chặt; quyền tenant thực tế phải dựa trên thông tin đã xác thực và kiểm tra nghiệp vụ.
+**Mistake 4 — Trusting `X-Tenant-Id` or unverified JWT claims.** Client-controlled data may be used at most as a tightly constrained routing hint; actual tenant authorization must rely on verified information and business checks.
 
-**Lỗi 5 — Đoán định dạng token rồi fallback giữa JWT và opaque.** Token “trông giống JWT” không phải bằng chứng đáng tin. Quy tắc chọn manager cần nhất quán với hợp đồng API và trust policy.
+**Mistake 5 — Guessing token format and falling back between JWT and opaque.** A token "looking like a JWT" is not reliable evidence. Manager selection rules must align with the API contract and trust policy.
 
-**Lỗi 6 — Coi `SCOPE_orders.read` là quyền đọc mọi order.** Scope là một phần authorization, cần kiểm tra thêm quyền đối với đối tượng theo tenant/principal.
+**Mistake 6 — Treating `SCOPE_orders.read` as permission to read all orders.** Scope is one part of authorization; object-level permissions by tenant and principal must still be checked.
 
-**Lỗi 7 — Dùng refresh token hoặc OIDC ID token để gọi API.** Resource Server thường phải chấp nhận **access token** có audience/scope dành cho nó; các loại token khác có mục đích và vòng đời khác.
+**Mistake 7 — Using refresh tokens or OIDC ID tokens to call APIs.** Resource Servers must generally accept **access tokens** whose audience/scope target them; other token types have different purposes and lifecycles.
 
-**Lỗi 8 — Tạo decoder, truy xuất metadata hoặc register issuer mới trên mỗi request.** Dễ tạo độ trễ, rủi ro SSRF và quá tải. Nên xây registry tin cậy, cache có kiểm soát và chiến lược refresh rõ ràng.
+**Mistake 8 — Creating decoders, fetching metadata, or registering new issuers on every request.** This adds latency, SSRF risk, and overload. Build a trusted registry with controlled caching and clear refresh strategies.
 
-**Lỗi 9 — Xử lý lỗi “fail open”.** Khi token không xác minh được do network hoặc cấu hình, không được mặc định cho truy cập. Chọn cách trả lỗi có kiểm soát và giám sát nguyên nhân.
+**Mistake 9 — Failing open on errors.** When a token cannot be verified due to network or configuration issues, never default to granting access. Return controlled errors and monitor the root cause.
 
-**Lỗi 10 — Quên kiểm thử toàn bộ đường đi thực.** Một số request có thể đi qua filter chain khác, proxy khác hoặc route bypass. Cần xác minh thực tế bằng integration test và quan sát response của từng endpoint.
+**Mistake 10 — Failing to test all real paths.** Some requests may traverse a different filter chain, proxy, or route bypass. Verify actual behavior with integration tests and inspect every endpoint's responses.
 
-## 11. Bài tập tình huống
+## 11. Practice Scenarios
 
-### Tình huống A: hai issuer, cùng một endpoint
+### Scenario A: Two Issuers, One Shared Endpoint
 
-API `/api/orders` phục vụ khách hàng A và B. Cả hai Authorization Server phát JWT với `scope=orders.read`. Bạn thiết kế thế nào?
+The `/api/orders` API serves customers A and B. Both Authorization Servers issue JWTs with `scope=orders.read`. How should you design this?
 
-**Hướng giải:** Dùng allowlist cho hai issuer và `JwtIssuerAuthenticationManagerResolver`; mỗi issuer phải được xác minh chữ ký, `iss`, `aud`, expiry. Sau authentication, rule scope cho phép thao tác đọc nhưng service phải kiểm tra user A không đọc dữ liệu B.
+**Approach:** Use an allowlist for the two issuers with `JwtIssuerAuthenticationManagerResolver`; each issuer must verify signatures, `iss`, `aud`, and expiration. After authentication, scope rules permit the read operation, while the service ensures user A cannot read B's data.
 
-### Tình huống B: JWT có chữ ký hợp lệ nhưng không được chấp nhận
+### Scenario B: Validly Signed JWT That Must Still Be Rejected
 
-Một JWT từ issuer A được ký đúng khóa của A, `exp` còn hiệu lực, có scope `orders.read`. Tuy nhiên `aud=["billing-api"]`. Tại sao Resource Server orders phải từ chối?
+A JWT from issuer A is signed with A's real key, `exp` is valid, and it has scope `orders.read`. However, `aud=["billing-api"]`. Why must the orders Resource Server reject it?
 
-**Hướng giải:** Token được phát hành cho `billing-api`, không dành cho `orders-api`. Chỉ xác thực chữ ký và issuer là chưa đủ; `aud` chặn token substitution giữa các Resource Server.
+**Approach:** The token was issued for `billing-api`, not `orders-api`. Verifying only the signature and issuer is insufficient; `aud` prevents token substitution across Resource Servers.
 
-### Tình huống C: onboard tenant động
+### Scenario C: Dynamic Tenant Onboarding
 
-Một admin muốn thêm tenant C trong khi ứng dụng chạy. Client C gửi request đầu tiên chứa `iss=https://new-idp.example`. Có nên tự tạo decoder từ `iss` không?
+An administrator wants to add tenant C at runtime. Client C sends an initial request containing `iss=https://new-idp.example`. Should a decoder be created automatically from `iss`?
 
-**Hướng giải:** Không. Admin phải được cấp quyền và xác minh issuer/metadata/JWK trước; đưa C vào registry tin cậy rồi mới cho resolver chọn manager. Token chưa xác thực không được phép quyết định mở kết nối đến issuer mới.
+**Approach:** No. An authorized administrator must vet the issuer, metadata, and JWKs first; add C to the trusted registry, and only then let the resolver select its manager. An unverified token must never trigger outbound connections to a new issuer.
 
-### Tình huống D: đối tác chuyển từ opaque sang JWT
+### Scenario D: Partner Migrating from Opaque to JWT
 
-`/legacy/**` đang dùng introspection. Đối tác thông báo sẽ chuyển dần sang JWT. Có thể viết `tryJwtOrOpaque`, thử JWT thất bại rồi gọi introspection không?
+`/legacy/**` currently uses introspection. A partner announces a gradual migration to JWTs. Can you write `tryJwtOrOpaque` that tries JWT first and falls back to introspection on failure?
 
-**Hướng giải:** Cần làm rõ lộ trình và **quy tắc phân loại có thể kiểm soát**, ví dụ tách đường dẫn hoặc một định danh issuer/client đã đăng ký; cấu hình manager tương ứng, kiểm tra audience/scope và loại bỏ dần đường cũ. Fallback không ràng buộc có thể dẫn đến nhầm trust boundary và khó kiểm soát lỗi.
+**Approach:** Define a clear migration path and **controllable classification rules**, such as separating paths or using a registered issuer/client identifier; configure the corresponding managers, check audience and scope, and phase out the old path. Unbounded fallbacks blur trust boundaries and complicate error handling.
 
-## 12. Tổng kết và checklist áp dụng
+## 12. Summary and Application Checklist
 
-1. **Phân định vai trò:** `BearerTokenResolver` đọc token; `AuthenticationManagerResolver` chọn bộ xác thực; provider/decoder/introspector xác minh; authorization quyết định quyền.
-2. **Thiết lập ranh giới tin cậy:** allowlist issuer, cấu hình keys/algorithms và endpoints; không tự tin issuer hoặc claims chưa được xác thực.
-3. **Xác thực đủ ngữ nghĩa:** chữ ký hoặc `active`, `iss`, `exp`, `nbf`, `aud`, scope và loại token phù hợp.
-4. **Phân tách tenant:** định tuyến tenant và kiểm tra quyền đối với đối tượng là hai bước khác nhau.
-5. **Bảo vệ vòng đời token:** không coi ID/refresh token là access token; thiết kế TTL, rotation/revocation, phát hiện token bị đánh cắp hoặc phát lại theo mức rủi ro.
-6. **Vận hành và kiểm thử:** logging không chứa token, kiểm thử issuer giả/audience sai/scope thiếu, xử lý endpoint ngoài hệ thống bị lỗi và registry tenant động.
+1. **Separate responsibilities:** `BearerTokenResolver` reads the token; `AuthenticationManagerResolver` picks the authenticator; providers/decoders/introspectors verify; authorization decides access.
+2. **Establish trust boundaries:** allowlist issuers, configure keys/algorithms and endpoints; never trust unverified issuers or claims.
+3. **Validate full semantics:** signature or `active`, `iss`, `exp`, `nbf`, `aud`, scope, and appropriate token type.
+4. **Isolate tenants:** tenant routing and object-level permission checks are two distinct steps.
+5. **Protect the token lifecycle:** never treat ID/refresh tokens as access tokens; design TTLs, rotation/revocation, and theft/replay detection based on risk.
+6. **Operate and test:** keep tokens out of logs, test spoofed issuers/wrong audiences/missing scopes, and verify external-endpoint failures and dynamic tenant registries.
 
-`AuthenticationManagerResolver` rất hữu ích khi **một Resource Server có nhiều chiến lược kiểm chứng access token**. Giá trị của nó nằm ở việc chọn đúng trust policy trước mỗi lần xác thực, trong khi quyết định token có thực sự hợp lệ và được phép làm gì vẫn do các lớp xác thực/phân quyền đảm nhiệm.
+`AuthenticationManagerResolver` is highly useful when **a Resource Server supports multiple access-token verification strategies**. Its value lies in selecting the right trust policy before each authentication attempt, while deciding whether the token is truly valid and what it may do remains the job of the authentication and authorization layers.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring Security — OAuth 2.0 Resource Server Multi-tenancy](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/multitenancy.html): ví dụ `AuthenticationManagerResolver`, JWT/opaque, multi-issuer và quản lý tenant.
-- [Spring Security API — JwtIssuerAuthenticationManagerResolver](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/oauth2/server/resource/authentication/JwtIssuerAuthenticationManagerResolver.html): constructor, `fromTrustedIssuers` và phương thức `resolve`.
-- [Spring Security — OAuth 2.0 Resource Server JWT](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/jwt.html): JWT decoder, claims, validator và authority mapping.
-- [Spring Security — OAuth 2.0 Resource Server Opaque Token](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/opaque-token.html): introspection, kiểm tra trạng thái token và scope.
-- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068.html): cấu trúc và xác minh JWT access token theo OAuth 2.0.
-- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662.html): giao thức introspection của access token.
+- [Spring Security — OAuth 2.0 Resource Server Multi-tenancy](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/multitenancy.html): examples of `AuthenticationManagerResolver`, JWT/opaque, multi-issuer, and tenant management.
+- [Spring Security API — JwtIssuerAuthenticationManagerResolver](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/oauth2/server/resource/authentication/JwtIssuerAuthenticationManagerResolver.html): constructors, `fromTrustedIssuers`, and `resolve`.
+- [Spring Security — OAuth 2.0 Resource Server JWT](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/jwt.html): JWT decoders, claims, validators, and authority mapping.
+- [Spring Security — OAuth 2.0 Resource Server Opaque Token](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/opaque-token.html): introspection, token status verification, and scopes.
+- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068.html): structure and verification of OAuth 2.0 JWT access tokens.
+- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662.html): access token introspection protocol.

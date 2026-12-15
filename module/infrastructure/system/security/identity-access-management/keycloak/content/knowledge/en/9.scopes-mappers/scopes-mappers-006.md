@@ -1,48 +1,48 @@
-# Kiểu dữ liệu, tên claim và vị trí xuất hiện
+# Data types, claim names, and emission targets
 
-Một mapper có thể lấy đúng thuộc tính nhưng vẫn tạo ra một hợp đồng tích hợp sai: mã nhân viên bị mất số 0 đầu, chuỗi `"false"` bị ứng dụng hiểu là đúng, danh sách tenant biến thành chuỗi phân cách bằng dấu phẩy hoặc claim chỉ xuất hiện trong ID token trong khi API đang đọc access token.
+A mapper can fetch the right attribute yet still produce a broken integration contract: employee codes lose leading zeros, the string `"false"` is evaluated as true by an application, a list of tenants turns into a comma-separated string, or a claim appears only in the ID token while the API reads the access token.
 
-Trong Keycloak, thiết kế mapper phải xác định đồng thời ba yếu tố: **claim tên gì, có kiểu dữ liệu nào và được phát hành ở đâu**. Bên nhận còn phải biết nguồn dữ liệu, cách xử lý giá trị thiếu và thời điểm dữ liệu có thể thay đổi.
+In Keycloak, mapper design must specify three aspects simultaneously: **what the claim is named, what data type it has, and where it is emitted**. The recipient must also know the data source, how missing values are handled, and when the data can change.
 
-Bài này dùng OIDC/JWT làm ví dụ chính. Các nguyên tắc về hợp đồng dữ liệu cũng áp dụng cho SAML, nhưng kiểu biểu diễn, tên attribute và vị trí phát hành phải được thiết kế theo đúng giao thức.
+This lesson uses OIDC/JWT as its primary example. Data contract principles also apply to SAML, though representations, attribute names, and emission locations must be designed according to that protocol.
 
-## 1. Claim là hợp đồng giữa bên phát hành và bên nhận
+## 1. A claim is a contract between issuer and recipient
 
-Claim là một thông tin được phát hành về chủ thể hoặc ngữ cảnh token. Nó không chỉ là một field được thêm vào JSON để ứng dụng tiện sử dụng.
+A claim is an assertion emitted about a subject or token context. It is not merely an extra field added to JSON for application convenience.
 
-Một hợp đồng claim cần trả lời:
+A claim contract should answer:
 
-| Thành phần | Câu hỏi |
+| Component | Question |
 |---|---|
-| Tên và đường dẫn | Bên nhận đọc field nào, có phân biệt hoa thường không? |
-| Kiểu dữ liệu | Chuỗi, boolean, số, mảng hay object? |
-| Số lượng giá trị | Không có, một hay nhiều? |
-| Nguồn | User attribute, group, role, session hay nguồn được quản trị khác? |
-| Thẩm quyền | Ai được sửa dữ liệu nguồn? |
-| Vị trí | Access token, ID token, UserInfo hoặc nơi hỗ trợ khác? |
-| Chủ thể nhận | Client/API nào thực sự cần thông tin? |
-| Giá trị thiếu/sai | Bỏ claim, từ chối hay áp dụng mặc định nào? |
-| Độ mới | Bản chụp tại lúc phát hành hay cần truy vấn dữ liệu hiện tại? |
-| Giới hạn | Kích thước, số phần tử và tập giá trị hợp lệ là gì? |
+| Name and path | Which field does the recipient read, and is it case-sensitive? |
+| Data type | String, boolean, number, array, or object? |
+| Multiplicity | Zero, one, or many values? |
+| Source | User attribute, group, role, session, or another governed source? |
+| Authority | Who is allowed to edit the source data? |
+| Target | Access token, ID token, UserInfo, or another supported location? |
+| Recipients | Which clients/APIs truly need the information? |
+| Missing/invalid values | Omit claim, reject, or apply which default? |
+| Freshness | Snapshot at issuance or needs live lookup? |
+| Constraints | What are size limits, element counts, and valid value sets? |
 
-Ví dụ một đặc tả ngắn:
+Example brief specification:
 
 ```text
 claim: platform.tenant_ids
-kiểu: array<string>
-nguồn: danh sách tenant được cấp từ quy trình quản trị tin cậy
-vị trí: access token cho API cần kiểm tra tenant
-khi thiếu: không được suy ra quyền truy cập toàn bộ tenant
-thay đổi dữ liệu: có thể chưa phản ánh trong token đã phát hành
+type: array<string>
+source: list of tenants granted via a trusted governance workflow
+target: access token for APIs needing tenant checks
+when missing: must not infer access to all tenants
+data changes: may not yet be reflected in already issued tokens
 ```
 
-Tên đúng và chữ ký hợp lệ chưa đủ để chứng minh dữ liệu đúng với nghiệp vụ. Nếu người dùng tự sửa được thuộc tính dùng làm `tenant_ids`, mapper có thể ký và phát hành chính dữ liệu không đáng được tin cho mục đích đó.
+Having the right name and a valid signature is insufficient to prove data is business-valid. If users can edit the attribute backing `tenant_ids`, the mapper can sign and emit data that cannot be trusted for that purpose.
 
-## 2. Phân biệt nguồn dữ liệu và kiểu dữ liệu phát hành
+## 2. Distinguishing data sources from emitted data types
 
-Nhiều thuộc tính người dùng/nhóm trong mô hình quản trị Keycloak được biểu diễn như key với danh sách các giá trị chuỗi. Mapper có thể chuyển đổi những chuỗi đó thành kiểu JSON khác nếu loại mapper và cấu hình hỗ trợ.
+Many user/group attributes in Keycloak's administrative model are represented as keys mapped to lists of string values. Mappers can convert those strings into other JSON types if supported by the mapper type and configuration.
 
-Ví dụ nguồn quản trị:
+Example administrative source:
 
 ```json
 {
@@ -55,7 +55,7 @@ Ví dụ nguồn quản trị:
 }
 ```
 
-Payload đích theo hợp đồng có thể là:
+Target payload per contract might be:
 
 ```json
 {
@@ -68,24 +68,24 @@ Payload đích theo hợp đồng có thể là:
 }
 ```
 
-Ví dụ này mô tả kết quả mong muốn khi cấu hình mapper phù hợp, không phải hành vi tự xảy ra chỉ vì tên thuộc tính giống tên claim.
+This example describes the intended outcome when mappers are configured properly, not behavior that happens automatically just because attribute names match claim names.
 
-Cần phân biệt:
+Distinguish:
 
 ```text
-kiểu lưu tại nguồn
-    -> cách mapper chuyển đổi
-    -> kiểu JSON được phát hành
-    -> kiểu mà ứng dụng xác minh và sử dụng
+stored type at source
+    -> how the mapper converts it
+    -> emitted JSON type
+    -> type verified and consumed by the application
 ```
 
-Không dùng kiểu dữ liệu trong một hệ thống làm bằng chứng rằng mọi bước còn lại đều hiểu giống nhau.
+Do not use the data type in one system as proof that all remaining steps interpret it identically.
 
-## 3. Chọn chuỗi, boolean hoặc số
+## 3. Choosing string, boolean, or number
 
-### Chuỗi cho định danh và mã
+### Strings for identifiers and codes
 
-Những giá trị như mã nhân viên, số tài khoản nội bộ, mã tenant hoặc mã vùng thường là định danh, không phải số để tính toán.
+Values such as employee codes, internal account numbers, tenant codes, or region codes are identifiers, not numbers for arithmetic.
 
 ```json
 {
@@ -93,7 +93,7 @@ Những giá trị như mã nhân viên, số tài khoản nội bộ, mã tenan
 }
 ```
 
-Nếu chuyển thành số:
+If converted to a number:
 
 ```json
 {
@@ -101,13 +101,13 @@ Nếu chuyển thành số:
 }
 ```
 
-thì số 0 đầu bị mất. Một số định danh lớn cũng có thể bị làm tròn ở consumer không biểu diễn chính xác mọi số nguyên lớn.
+leading zeros are lost. Large identifiers can also be rounded in consumers that cannot represent all large integers accurately.
 
-Không dùng kiểu số chỉ vì dữ liệu hiện tại chỉ có chữ số. Hỏi xem giá trị có cần thực hiện phép tính hay không và số 0 đầu có ý nghĩa không.
+Do not use a numeric type merely because current data consists only of digits. Ask whether arithmetic operations will be performed on the value and whether leading zeros are meaningful.
 
-### Boolean phải là boolean theo hợp đồng
+### Booleans must be booleans per contract
 
-Hai giá trị này khác nhau:
+These two values differ:
 
 ```json
 {
@@ -121,19 +121,19 @@ Hai giá trị này khác nhau:
 }
 ```
 
-Ở một số ngôn ngữ, chuỗi không rỗng có thể được coi là đúng trong điều kiện. Ví dụ JavaScript:
+In some languages, non-empty strings evaluate as true in conditionals. For example, in JavaScript:
 
 ```javascript
 Boolean("false") // true
 ```
 
-Nếu `support_enabled` là đầu vào cho một quyết định có tác động, consumer không nên dựa vào truthiness. Nó cần yêu cầu kiểu boolean và so sánh rõ ràng theo hợp đồng.
+If `support_enabled` is an input to an impactful decision, the consumer must not rely on truthiness. It must require boolean type and perform explicit comparisons per contract.
 
-Cách mapper xử lý chuỗi nguồn không hợp lệ như `"yes"`, `"0"` hoặc chuỗi rỗng phải được kiểm tra. Không giả định mọi loại mapper đều chuyển đổi giống nhau.
+Check how the mapper handles invalid source strings like `"yes"`, `"0"`, or empty strings. Do not assume all mapper types convert identically.
 
-### Số cho đại lượng có phạm vi rõ ràng
+### Numbers for quantities with clear bounds
 
-Một giá trị như số tác vụ tối đa có thể dùng số nguyên:
+A value like maximum active jobs can use an integer:
 
 ```json
 {
@@ -141,35 +141,35 @@ Một giá trị như số tác vụ tối đa có thể dùng số nguyên:
 }
 ```
 
-Hợp đồng vẫn phải quy định:
+The contract must still specify:
 
-- Có chấp nhận số âm hoặc bằng 0 không?
-- Giới hạn lớn nhất là bao nhiêu?
-- Có bắt buộc số nguyên không?
-- Giá trị thiếu có làm mất quyền hay dùng một mức nền đã xác định?
+- Are negative numbers or zero accepted?
+- What is the upper limit?
+- Is an integer strictly required?
+- Does a missing value deny permission or apply a defined baseline?
 
-Keycloak có các lựa chọn kiểu JSON cho những mapper hỗ trợ, chẳng hạn chuỗi, boolean và một số dạng số nguyên. Tập lựa chọn chính xác phụ thuộc mapper/phiên bản. Không suy ra mọi kiểu của một ngôn ngữ lập trình đều có một lựa chọn tương ứng trên giao diện.
+Keycloak offers JSON type choices on supported mappers, such as string, boolean, and certain integer forms. The exact options depend on the mapper/version. Do not infer every type in a programming language has a corresponding UI dropdown option.
 
-Với số nguyên lớn, cần kiểm tra độ chính xác ở tất cả consumer. JavaScript Number chẳng hạn không biểu diễn chính xác mọi số nguyên vượt phạm vi an toàn của nó. Định danh dài nên được giữ dưới dạng chuỗi.
+For large integers, check precision across all consumers. JavaScript `Number`, for instance, cannot accurately represent all integers beyond its safe range. Long identifiers should remain strings.
 
-## 4. Đơn trị và đa trị là một quyết định độc lập
+## 4. Single-valued vs. multivalued is an independent decision
 
-Kiểu phần tử và số lượng phần tử là hai chiều khác nhau.
+Element type and element count are two separate dimensions.
 
 ```text
-string                 -> một chuỗi
-array<string>          -> danh sách chuỗi
-integer                -> một số nguyên
-array<integer>         -> danh sách số nguyên
-object                 -> một cấu trúc
-array<object>          -> danh sách cấu trúc
+string                 -> one string
+array<string>          -> list of strings
+integer                -> one integer
+array<integer>         -> list of integers
+object                 -> one structure
+array<object>          -> list of structures
 ```
 
-Một mapper có tùy chọn multivalued thường ảnh hưởng cách biểu diễn mảng. Không bật/tắt chỉ dựa vào số giá trị đang có ở một tài khoản thử nghiệm.
+A mapper's multivalued option usually controls array representation. Do not toggle it solely based on how many values happen to exist on one test account.
 
-### Giữ hình thức ổn định khi chỉ có một giá trị
+### Keep representation stable when only one value exists
 
-Nếu hợp đồng là danh sách tenant, nên giữ:
+If the contract is a list of tenants, keep:
 
 ```json
 {
@@ -177,7 +177,7 @@ Nếu hợp đồng là danh sách tenant, nên giữ:
 }
 ```
 
-thay vì lúc một giá trị thì chuỗi, lúc nhiều giá trị thì mảng:
+rather than emitting a string when there is one value and an array when there are many:
 
 ```json
 {
@@ -185,11 +185,11 @@ thay vì lúc một giá trị thì chuỗi, lúc nhiều giá trị thì mảng
 }
 ```
 
-Việc biến đổi theo số phần tử làm consumer phải đoán kiểu và dễ tạo lỗi phân quyền.
+Shape-shifting based on element count forces consumers to guess types and easily introduces authorization bugs.
 
-### Chuỗi phân cách không tự là mảng
+### Delimited strings are not arrays
 
-Hai giá trị sau không tương đương:
+These two values are not equivalent:
 
 ```json
 {
@@ -203,17 +203,17 @@ Hai giá trị sau không tương đương:
 }
 ```
 
-Nếu nguồn lưu cả danh sách thành một chuỗi có dấu phẩy, bật multivalued không nhất thiết tự tách chuỗi theo ý muốn. Cần chuyển đổi được định nghĩa rõ ràng hoặc sửa cách quản lý dữ liệu nguồn.
+If the source stores an entire list as one comma-separated string, enabling multivalued will not necessarily split it as desired. Either implement a well-defined transformation or fix how source data is managed.
 
-### Không chọn phần tử đầu tiên làm chính sách
+### Do not pick the first element as policy
 
-Nếu nguồn có nhiều giá trị nhưng mapper được cấu hình đơn trị, hành vi chọn giá trị cần được xác nhận. Không dựa vào một thứ tự ngẫu nhiên hoặc không được bảo đảm để xác định tenant chính, vùng hoạt động hay mức quyền.
+If the source holds multiple values but the mapper is configured as single-valued, selection behavior must be verified. Do not rely on arbitrary or unguaranteed ordering to determine primary tenant, active region, or permission level.
 
-Nếu nghiệp vụ chỉ cho phép một giá trị, phải kiểm tra ràng buộc đó tại nguồn và xác định hành vi khi có xung đột. Nếu nghiệp vụ cho phép nhiều giá trị, dùng cấu trúc đa trị và để ứng dụng xác minh lựa chọn hiện tại thuộc tập được phép.
+If business logic permits only one value, enforce that constraint at the source and define conflict behavior. If business logic permits multiple values, use a multivalued structure and have the application verify the current selection belongs to the permitted set.
 
-## 5. Object và dữ liệu JSON có cấu trúc
+## 5. Objects and structured JSON data
 
-Một số mapper/cấu hình hỗ trợ kiểu JSON hoặc tạo object lồng nhau. Cấu trúc có thể hữu ích khi nhiều claim cùng thuộc một miền ứng dụng:
+Some mappers/configurations support JSON types or nested object creation. Structuring can be helpful when multiple claims belong to one application domain:
 
 ```json
 {
@@ -225,7 +225,7 @@ Một số mapper/cấu hình hỗ trợ kiểu JSON hoặc tạo object lồng 
 }
 ```
 
-Không coi một chuỗi chứa dấu ngoặc nhọn tự là object:
+Do not treat a string containing braces as an object:
 
 ```json
 {
@@ -233,23 +233,23 @@ Không coi một chuỗi chứa dấu ngoặc nhọn tự là object:
 }
 ```
 
-Ở ví dụ thứ hai, `platform` vẫn là một chuỗi JSON theo hợp đồng ngoài cùng. Consumer phải parse thêm mới có object, làm tăng độ phức tạp và nguy cơ xử lý không thống nhất.
+In the second example, `platform` is still a JSON string in the outer contract. The consumer must parse an extra layer to get an object, increasing complexity and the risk of inconsistent handling.
 
-Nếu dùng dữ liệu JSON từ thuộc tính nguồn, cần kiểm tra:
+If using JSON data from a source attribute, verify:
 
-- JSON có hợp lệ không.
-- Field nào được cho phép và có bắt buộc không.
-- Kiểu dữ liệu và giới hạn độ sâu/kích thước.
-- Người sửa nguồn có thể chèn những field mang ý nghĩa quyền hay không.
-- Giá trị lỗi làm phát hành thất bại, bị bỏ qua hay được xử lý thế nào.
+- Is the JSON valid?
+- Which fields are allowed and which are required?
+- Data types and depth/size limits.
+- Whether anyone editing the source can inject fields carrying authorization semantics.
+- Whether invalid values fail issuance, are skipped, or are handled in a defined way.
 
-Không đưa một object tự do do người dùng khai báo vào token rồi tin mọi field bên trong là quyền do tổ chức cấp. Chữ ký bảo vệ dữ liệu sau khi phát hành, không thay quy trình xác thực tính đúng của nguồn.
+Do not put a free-form object entered by a user into a token and trust every nested field as an organization-granted permission. Signatures protect data after issuance; they do not replace verifying source validity.
 
-## 6. Thiết kế tên claim và namespace
+## 6. Designing claim names and namespaces
 
-Tên claim là một phần của hợp đồng, phân biệt chính xác theo quy tắc JSON/JWT và consumer. `tenant_id`, `tenantId` và `TenantId` không nên được coi là cùng một key.
+Claim names are part of the contract, matched strictly per JSON/JWT and consumer rules. `tenant_id`, `tenantId`, and `TenantId` must not be treated as the same key.
 
-Một quy ước tổ chức có thể chọn:
+An organizational convention might pick:
 
 ```text
 user_code
@@ -257,7 +257,7 @@ tenant_ids
 support_enabled
 ```
 
-hoặc gom dưới namespace:
+or group under a namespace:
 
 ```text
 platform.user_code
@@ -265,17 +265,17 @@ platform.tenant_ids
 platform.support_enabled
 ```
 
-Quy ước cần nhất quán với cách mapper diễn giải tên.
+Conventions must align with how the mapper interprets names.
 
-### Dấu chấm có thể biểu diễn đường dẫn lồng nhau
+### Dots can represent nested paths
 
-Với những mapper Keycloak hỗ trợ đường dẫn claim, cấu hình:
+With Keycloak mappers supporting claim paths, configuring:
 
 ```text
 Token Claim Name = platform.tenant_ids
 ```
 
-có thể tạo:
+can produce:
 
 ```json
 {
@@ -285,7 +285,7 @@ có thể tạo:
 }
 ```
 
-Nó khác một key literal chứa dấu chấm:
+This differs from a literal key containing a dot:
 
 ```json
 {
@@ -293,91 +293,91 @@ Nó khác một key literal chứa dấu chấm:
 }
 ```
 
-Cách escape dấu chấm hoặc xử lý tên đặc biệt phụ thuộc mapper. Nếu muốn key literal, kể cả tên dạng URI có dấu chấm trong host, phải kiểm tra quy tắc đặt tên/escape và payload thật. Không chỉ nhìn chuỗi trong màn hình cấu hình để kết luận cấu trúc JSON.
+How dots are escaped or how special names are handled depends on the mapper. If you need a literal key—including URI-style names with dots in hostnames—check naming/escaping rules and inspect the actual payload. Do not look only at the string in the config screen to deduce JSON structure.
 
-### Tránh xung đột giữa object và scalar
+### Avoid conflicts between objects and scalars
 
-Nếu một mapper ghi `platform` dưới dạng chuỗi, còn mapper khác ghi `platform.tenant_ids`, hai cấu hình đang tranh chấp cấu trúc.
+If one mapper writes `platform` as a string while another writes `platform.tenant_ids`, the two configurations are competing over structure.
 
-Tương tự, hai mapper cùng ghi một claim có thể tạo hành vi ghi đè hoặc tổng hợp tùy implementation. Không dùng thứ tự hiển thị như một cam kết ưu tiên.
+Similarly, two mappers writing the same claim can cause overriding or merging behavior depending on implementation. Do not treat UI display order as a priority guarantee.
 
-Mỗi claim hoặc nhánh object nên có chủ sở hữu rõ ràng. Nếu cần hợp nhất, phải thiết kế và kiểm chứng cách hợp nhất, không để nó là kết quả tình cờ của nhiều mapper.
+Each claim or object branch should have one clear owner. If merging is needed, design and verify the merge behavior rather than leaving it to accidental interactions of multiple mappers.
 
-## 7. Không ghi tùy tiện lên claim giao thức
+## 7. Do not arbitrarily overwrite protocol claims
 
-Những claim như `iss`, `sub`, `aud`, `exp`, `iat`, `nbf`, `azp`, `nonce`, `auth_time`, `acr`, `amr` hoặc `cnf` có ý nghĩa trong giao thức hoặc hồ sơ bảo mật tương ứng.
+Claims such as `iss`, `sub`, `aud`, `exp`, `iat`, `nbf`, `azp`, `nonce`, `auth_time`, `acr`, `amr`, or `cnf` carry meaning in their respective protocols or security profiles.
 
-Không lấy một user attribute cùng tên rồi phát hành để thay giá trị mà cơ chế giao thức đang quản lý. Ví dụ:
+Do not take a user attribute with the same name and emit it to replace values managed by protocol mechanisms. For example:
 
-- `aud` phải phản ánh bên nhận được cấu hình đúng, không phải chuỗi user tự chọn.
-- `sub` nhận diện chủ thể theo hợp đồng issuer, không phải tên hiển thị.
-- `exp` là thời điểm hết hiệu lực token, không phải ngày hết hạn hợp đồng lao động.
-- `amr`/`acr` không nên được khai báo tùy ý để tạo cảm giác người dùng đã hoàn thành MFA.
-- `cnf` không có tác dụng ràng buộc token nếu bên nhận không kiểm tra bằng chứng tương ứng.
+- `aud` must reflect properly configured recipients, not a user-selected string.
+- `sub` identifies the subject per the issuer contract, not a display name.
+- `exp` is the token expiration timestamp, not an employment contract end date.
+- `amr`/`acr` must not be arbitrarily asserted to create the impression a user completed MFA.
+- `cnf` provides no token binding if recipients do not verify the corresponding proof.
 
-Khi cần thay đổi audience hoặc một giá trị giao thức, dùng cơ chế chuyên biệt được hỗ trợ và kiểm tra toàn bộ bên nhận. Giữ thông tin nghiệp vụ riêng dưới một tên không gây nhầm lẫn, chẳng hạn `platform.contract_end_date`.
+When needing to modify audience or a protocol value, use dedicated supported mechanisms and test all recipients. Keep business data under unambiguous names, such as `platform.contract_end_date`.
 
-Các claim chuẩn thời gian như `exp` và `iat` sử dụng quy ước NumericDate tương ứng, thường là giây chứ không phải mili giây. Không dùng đơn vị của hệ thống khác để ghi đè chúng.
+Standard time claims such as `exp` and `iat` use NumericDate conventions, typically seconds rather than milliseconds. Do not overwrite them using units from another system.
 
-## 8. Chọn đúng vị trí phát hành
+## 8. Choosing the right emission target
 
-Một mapper có thể có các lựa chọn thêm vào những loại token/response khác nhau. Tập cờ thực tế phụ thuộc mapper và phiên bản.
+A mapper may have options to include claims in different token/response types. The actual set of flags depends on the mapper and version.
 
-| Vị trí | Bên nhận và mục đích | Điều cần tránh |
+| Target | Recipient and purpose | What to avoid |
 |---|---|---|
-| ID token | Client OIDC xác nhận kết quả đăng nhập và nhận thông tin cần thiết | Dùng thay access token gọi API |
-| Access token | API/resource server theo audience | Nhồi toàn bộ hồ sơ chỉ vì tiện truy cập |
-| UserInfo | Client gọi endpoint theo luồng và scope phù hợp | Coi là API trả mọi thuộc tính user |
-| Introspection khi có hỗ trợ cấu hình tương ứng | Bên nhận được phép hỏi trạng thái và metadata token | Coi response giống hệt JWT payload |
-| Biến thể token giảm claim khi deployment sử dụng | Theo hợp đồng riêng của hệ thống | Giả định mọi cờ access token tác động giống nhau tới mọi biến thể |
+| ID token | OIDC client confirming login result and receiving needed info | Using instead of access token to call APIs |
+| Access token | API/resource server per audience | Stuffing full profile just for convenient access |
+| UserInfo | Client calling endpoint per valid flow and scope | Treating as an API returning all user attributes |
+| Introspection when corresponding config is supported | Authorized recipient querying token state and metadata | Assuming response mirrors JWT payload identically |
+| Reduced-claim token variants when used by deployment | Per system's own contract | Assuming every access token flag affects all variants equally |
 
 ### ID token
 
-ID token phục vụ client xác nhận thông tin đăng nhập. Một claim tên hiển thị có thể cần ở đây nếu client có nhu cầu và chính sách cho phép.
+The ID token serves the client confirming login details. A display name claim may belong here if the client needs it and policy permits.
 
-Một API không được chấp nhận ID token chỉ vì nó chứa role hoặc tenant. Audience và mục đích của token phải phù hợp API.
+An API must not accept an ID token merely because it contains roles or tenants. The token's audience and purpose must fit the API.
 
 ### Access token
 
-Access token dành cho bên nhận được xác định theo audience và cấu hình. Những claim phục vụ phân quyền phải có nguồn đáng tin, kiểu ổn định và được API xác minh cùng token.
+The access token is intended for recipients identified by audience and configuration. Claims used for authorization must come from trustworthy sources, have stable types, and be verified by the API alongside the token.
 
-Không yêu cầu backend dùng một claim chỉ có trong ID token rồi chữa bằng cách gửi thêm ID token thay bằng chứng truy cập phù hợp. Cần sửa hợp đồng phát hành hoặc thiết kế truy xuất dữ liệu.
+Do not ask a backend to rely on a claim present only in the ID token and then patch around it by sending the ID token instead of proper access credentials. Fix the issuance contract or data retrieval design.
 
 ### UserInfo
 
-UserInfo có thể trả claim theo scope và mapper. Bên nhận phải xử lý response từ endpoint tin cậy theo luồng OIDC, bao gồm kiểm tra sự phù hợp của subject với danh tính đăng nhập theo yêu cầu giao thức.
+UserInfo can return claims per scope and mapper. Recipients must handle responses from the trusted endpoint per OIDC flow, including checking that subject matches the login identity as required by protocol.
 
-Không coi việc gọi UserInfo là cách tự động có dữ liệu mới nhất của mọi hệ thống nguồn. Độ mới còn phụ thuộc đồng bộ, lưu trữ và cách triển khai.
+Do not treat calling UserInfo as automatically fetching live data from every source system. Freshness still depends on synchronization, storage, and deployment architecture.
 
 ### Introspection
 
-Introspection có kiểm soát truy cập riêng. Nếu token không active, không sử dụng các field phụ như một bằng chứng quyền hợp lệ.
+Introspection has its own access control. If a token is not active, do not use auxiliary fields as valid permission evidence.
 
-Một claim bật vào access token không mặc định được trả trong introspection hoặc ngược lại. Cần kiểm tra các tùy chọn mapper và response thực tế của phiên bản.
+A claim enabled for access tokens is not automatically returned in introspection or vice versa. Inspect mapper options and actual responses for your version.
 
-## 9. Tối thiểu hóa dữ liệu theo từng bên nhận
+## 9. Minimizing data per recipient
 
-JWT có chữ ký không đồng nghĩa nội dung được mã hóa. Bên có token thường có thể đọc payload. Token còn có thể xuất hiện tại client, gateway, API hoặc công cụ quan sát nếu vận hành không đúng.
+A signed JWT does not mean encrypted content. Any party holding the token can usually read the payload. Tokens can also appear in clients, gateways, APIs, or observability tools if misoperated.
 
-Trước khi bật một claim ở nhiều vị trí, cần hỏi:
+Before enabling a claim across multiple targets, ask:
 
 ```text
-bên nhận nào cần?
-cần để hiển thị hay ra quyết định quyền?
-có thể dùng định danh thay thông tin cá nhân không?
-có cần đưa vào mọi request không?
-client scope nào phân phối nó?
+which recipient needs it?
+is it needed for display or for authorization decisions?
+can an identifier be used instead of personal details?
+does it need to ride in every request?
+which client scope distributes it?
 ```
 
-Ví dụ, mã trung tâm chi phí có thể cần cho một ứng dụng nội bộ nhưng không cần cho mọi API. Danh sách đầy đủ group có thể tiết lộ dự án, tổ chức hoặc tenant không liên quan.
+For example, a cost center code may be needed by one internal app but not by every API. A full group list can reveal unrelated projects, departments, or tenants.
 
-Một scope dùng chung chứa mapper mới có thể mở rộng dữ liệu cho nhiều client đang liên kết. Vì vậy thay đổi vị trí phát hành là thay đổi quyền phân phối thông tin, không chỉ là bật thêm một checkbox.
+A shared scope containing a new mapper can expose data to many linked clients. Changing an emission target is therefore a change in information distribution rights, not just toggling another checkbox.
 
-Không thêm secret, private key, cookie hoặc credential hệ thống khác vào claim để ứng dụng tiện sử dụng. Token không phải kho bí mật được phân phối an toàn cho mọi consumer.
+Do not add secrets, private keys, cookies, or other system credentials into claims for application convenience. Tokens are not secure secret vaults distributed to every consumer.
 
-## 10. Giá trị thiếu, rỗng và null cần được phân biệt
+## 10. Missing, empty, and null values must be distinguished
 
-Các trường hợp sau khác nhau:
+These cases differ:
 
 ```json
 {}
@@ -395,19 +395,19 @@ Các trường hợp sau khác nhau:
 {"tenant_ids": ""}
 ```
 
-Không mặc định mapper sẽ phát hành `null` khi thiếu nguồn; nó có thể bỏ claim hoặc có hành vi khác theo loại mapper. Hợp đồng phải chọn cách xử lý mà hai phía có thể kiểm chứng.
+Do not assume a mapper emits `null` when source data is absent; it may omit the claim or behave differently depending on mapper type. The contract must specify handling that both sides can verify.
 
-Với dữ liệu phân quyền, một nguyên tắc phù hợp thường là thiếu hoặc sai kiểu không được mở rộng quyền. Ví dụ danh sách tenant thiếu không có nghĩa “mọi tenant”.
+For authorization data, a sound principle is that missing or mistyped values must never widen permissions. For example, a missing tenant list does not mean "all tenants."
 
-Nếu dùng giá trị mặc định, phải chứng minh nó không tạo quyền ngoài ý muốn. Một fallback như `role = admin` khi thiếu claim rõ ràng là nguy hiểm; một quota nền cũng phải được chủ nghiệp vụ xác định, không tự suy đoán trong code.
+If using defaults, prove they cannot grant unintended permissions. A fallback like `role = admin` when a claim is missing is obviously dangerous; even a baseline quota must be defined by business owners, not guessed in code.
 
-Nguồn có dữ liệu lỗi có thể làm quá trình phát hành thất bại, làm claim bị bỏ hoặc tạo giá trị không mong muốn tùy mapper. Cần chuẩn bị cách phát hiện và sửa dữ liệu nguồn thay vì chỉ thêm fallback ở consumer.
+Faulty source data can cause issuance to fail, omit the claim, or yield unexpected values depending on the mapper. Establish ways to detect and fix source data rather than piling fallbacks into consumers.
 
-## 11. Consumer phải xác minh schema sau khi xác minh token
+## 11. Consumers must validate schema after verifying the token
 
-Giải mã payload không phải xác minh token. API cần kiểm tra chữ ký, issuer, audience, thời hạn và các điều kiện theo hồ sơ trước khi sử dụng claim.
+Decoding payload is not token verification. APIs must check signature, issuer, audience, expiration, and profile-required conditions before using claims.
 
-Sau đó vẫn cần kiểm tra kiểu và giá trị. Mã giả:
+Even then, types and values must be validated. Pseudocode:
 
 ```text
 claims = verifyAccessToken(request.token)
@@ -423,111 +423,111 @@ if action requires support mode:
 apply resource and business rules
 ```
 
-Mã giả không phải API của một thư viện. Nó thể hiện hai bước độc lập: xác minh bằng chứng và xác minh hợp đồng dữ liệu.
+This pseudocode is not a specific library API. It illustrates two independent steps: verifying cryptographic evidence and validating the data contract.
 
-Không ép mọi thứ sang chuỗi rồi so sánh bằng tiền tố. Không tự tách mảng từ một chuỗi nếu hợp đồng yêu cầu mảng. Nếu cần hỗ trợ schema cũ trong migration, việc chuẩn hóa phải được định nghĩa rõ ràng và có thời hạn.
+Do not cast everything to string and compare prefixes. Do not split an array from a string if the contract specifies an array. If legacy schemas must be supported during a migration, normalization rules must be explicit and time-bounded.
 
-API cũng không nên chỉ dựa vào việc claim tồn tại. Một mảng rỗng, một chuỗi rỗng hoặc giá trị ngoài tập cho phép cần hành vi xác định.
+APIs should also not rely solely on claim presence. Empty arrays, empty strings, or out-of-range values need deterministic handling.
 
-## 12. Quy trình cấu hình mapper có thể kiểm chứng
+## 12. Verifiable mapper configuration workflow
 
-### Bước 1: Viết hợp đồng ngắn
+### Step 1: Write a brief contract
 
-Ví dụ:
+For example:
 
-| Field | Giá trị |
+| Field | Value |
 |---|---|
-| Nguồn | Thuộc tính `tenant_ids` từ quy trình quản trị |
-| Claim | `platform.tenant_ids` dạng object lồng |
-| Kiểu | Danh sách chuỗi |
-| Vị trí | Access token cho API có nhu cầu |
-| Thiếu/xung đột | Không cấp phạm vi tenant ngoài bằng chứng hợp lệ |
+| Source | `tenant_ids` attribute from governance workflow |
+| Claim | `platform.tenant_ids` as nested object |
+| Type | List of strings |
+| Target | Access token for APIs requiring it |
+| Missing/conflict | Grant no tenant scope beyond valid evidence |
 | Consumer | Billing API |
 
-### Bước 2: Chọn đúng nơi chứa mapper
+### Step 2: Choose the right home for the mapper
 
-Dùng dedicated scope/cấu hình riêng nếu chỉ một client cần. Dùng client scope chia sẻ nếu nhiều client dùng cùng hợp đồng và có quản trị phạm vi thay đổi.
+Use a dedicated scope/client-specific config if only one client needs it. Use a shared client scope if multiple clients share the same contract with change governance.
 
-Xem những mapper đã tồn tại để tránh ghi trùng claim. Xác nhận client scope được liên kết đúng kiểu default/optional và request thực tế có áp dụng nó.
+Inspect existing mappers to avoid duplicate writes to the same claim. Confirm the client scope is linked properly as default/optional and actually applies in real requests.
 
-### Bước 3: Cấu hình kiểu và số lượng giá trị
+### Step 3: Configure type and multiplicity
 
-Chọn JSON type được mapper hỗ trợ, cấu hình multivalued nếu cần và đặt tên claim đúng quy tắc đường dẫn. Nếu lấy dữ liệu từ group/ancestor hoặc nhiều nguồn, kiểm tra cách tổng hợp và ưu tiên thực tế.
+Select a mapper-supported JSON type, configure multivalued if needed, and set the claim name per path rules. If pulling from groups/ancestors or multiple sources, verify actual aggregation and precedence behavior.
 
-### Bước 4: Chọn vị trí phát hành tối thiểu
+### Step 4: Select minimal emission targets
 
-Bật đúng access token, ID token, UserInfo hoặc vị trí hỗ trợ cần thiết. Không bật tất cả để tránh phải quyết định.
+Enable only the needed access token, ID token, UserInfo, or supported locations. Do not enable everything to avoid deciding.
 
-### Bước 5: Phát hành và quan sát dữ liệu thực
+### Step 5: Issue and inspect real output
 
-Dùng tài khoản có dữ liệu đại diện và token mới. Kiểm tra hình thức JSON thật, không chỉ xem màn hình cấu hình hoặc kiểu lưu ở user attributes.
+Use an account with representative data and a fresh token. Inspect the actual JSON shape rather than looking only at config screens or user attribute storage formats.
 
-Nếu môi trường có công cụ đánh giá mapper/token, dùng để hỗ trợ chẩn đoán rồi kiểm chứng lại bằng luồng ứng dụng thật.
+If the environment offers mapper/token evaluation tools, use them to assist troubleshooting, then re-verify with real application flows.
 
-### Bước 6: Kiểm tra tại bên nhận
+### Step 6: Verify at the recipient
 
-Chứng minh consumer đọc đúng key, kiểm tra đúng kiểu và xử lý thiếu/sai theo hợp đồng. Với claim bảo mật, thử cả request phải bị từ chối.
+Prove the consumer reads the right key, validates the right type, and handles missing/invalid cases per contract. For security-relevant claims, also test requests that must be denied.
 
-Không dùng công cụ giải mã token công khai để phân phối token production cho bên ngoài. Quan sát payload bằng công cụ nội bộ phù hợp và tránh lưu credential vào bằng chứng.
+Do not use public token decoders to expose production tokens externally. Inspect payloads with appropriate internal tools and avoid storing credentials in evidence.
 
-## 13. Thay đổi schema mà không mở rộng quyền vô tình
+## 13. Evolving schemas without accidentally widening permissions
 
-Những thay đổi sau có thể phá vỡ consumer:
+The following changes can break consumers:
 
-- Đổi `tenant_id` từ chuỗi thành `tenant_ids` dạng mảng.
-- Đổi boolean thành chuỗi.
-- Chuyển claim từ top-level vào object lồng nhau.
-- Đổi đơn vị số hoặc đơn vị thời gian.
-- Chỉ phát hành trong ID token thay vì access token.
-- Thêm mapper khác ghi lên cùng key.
+- Changing `tenant_id` from a string to an array `tenant_ids`.
+- Changing a boolean to a string.
+- Moving a claim from top-level into a nested object.
+- Changing numeric units or time units.
+- Emitting only in the ID token instead of the access token.
+- Adding another mapper writing to the same key.
 
-Có thể dùng version hợp đồng, chẳng hạn `platform.schema_version`, nếu các bên thực sự quản lý và kiểm tra nó. Một số version trong token tự nó không bảo đảm tương thích.
+A contract version such as `platform.schema_version` can be used if both sides actively manage and check it. A version number inside a token alone does not guarantee compatibility.
 
-Một kế hoạch migration cần:
+A migration plan needs to:
 
-1. Kiểm kê client scope, mapper và consumer đang dùng schema cũ.
-2. Chuẩn bị consumer hiểu schema mới theo quy tắc rõ ràng.
-3. Xác định giai đoạn phát hành song song nếu cần, tránh hợp quyền cũ/mới ngoài dự kiến.
-4. Kiểm tra token cũ, phiên và cache trong thời gian chuyển tiếp.
-5. Dừng schema cũ sau thời hạn và xác minh không còn phụ thuộc.
+1. Inventory client scopes, mappers, and consumers using the old schema.
+2. Prepare consumers to understand the new schema under clear rules.
+3. Define a parallel-issuance window if needed, avoiding unintended union of old and new permissions.
+4. Account for old tokens, sessions, and caches during transition.
+5. Retire the old schema after the deadline and verify no remaining dependencies.
 
-Không sửa claim dùng chung để đáp ứng một ứng dụng mà chưa đánh giá các client khác. Không dựa vào “JSON dễ thêm field” để coi mọi thay đổi là không phá vỡ hợp đồng.
+Do not modify a shared claim to satisfy one application without evaluating all other clients. Do not rely on "JSON makes adding fields easy" to assume changes are non-breaking.
 
-Token đã ký vẫn mang dữ liệu tại thời điểm phát hành. Thay thuộc tính hoặc mapper không sửa payload token cũ. Với điều kiện thay đổi nhanh và nhạy cảm, cần đánh giá liệu claim là nguồn quyết định phù hợp hay phải tra cứu trạng thái hiện tại.
+Signed tokens still carry data as of issuance time. Changing attributes or mappers does not alter old token payloads. For rapidly changing and sensitive conditions, evaluate whether a claim is an appropriate decision source or whether live state lookup is needed.
 
-## 14. Ranh giới với SAML
+## 14. Boundaries with SAML
 
-SAML truyền thông tin qua assertion và các attribute, không qua cùng cấu trúc JSON như JWT.
+SAML transmits information through assertions and attributes, not via the same JSON structures as JWT.
 
-| Yêu cầu | OIDC/JWT | SAML |
+| Requirement | OIDC/JWT | SAML |
 |---|---|---|
-| Tên dữ liệu | Claim name/JSON path theo mapper | Attribute Name và cấu hình liên quan |
-| Nhiều giá trị | JSON array | Nhiều AttributeValue theo hợp đồng |
-| Kiểu dữ liệu | JSON string/boolean/number/object | Biểu diễn và kiểu theo assertion/parser |
-| Vị trí | ID token, access token, UserInfo... | Assertion/attribute theo luồng |
+| Data name | Claim name/JSON path per mapper | Attribute Name and related config |
+| Multiple values | JSON array | Multiple AttributeValues per contract |
+| Data type | JSON string/boolean/number/object | Representation and type per assertion/parser |
+| Target | ID token, access token, UserInfo... | Assertion/attribute per flow |
 
-Không coi dấu chấm trong tên SAML attribute tự tạo object lồng như một mapper JSON. Cũng không giả định chuỗi `"false"` trong assertion sẽ được mọi thư viện trả về boolean.
+Do not assume a dot in a SAML attribute name automatically creates a nested object like a JSON mapper. Also do not assume the string `"false"` in an assertion will be returned as a boolean by every library.
 
-Mỗi tích hợp cần hợp đồng và kiểm chứng parser thực tế. Subject, audience, chữ ký và thời hạn assertion vẫn phải được xác minh trước khi sử dụng attribute.
+Each integration requires a contract and real parser testing. Subject, audience, signature, and assertion validity window must still be verified before using attributes.
 
-## 15. Ma trận kiểm chứng kiểu, tên và vị trí
+## 15. Verification matrix for types, names, and targets
 
-| Trường hợp | Điều cần xác nhận |
+| Case | What to confirm |
 |---|---|
-| Mã `001245` | Giữ dạng chuỗi và không mất số 0 |
-| Giá trị nguồn `false` | Đầu ra là boolean nếu hợp đồng yêu cầu |
-| Boolean bị phát hành thành chuỗi | Consumer không coi chuỗi không rỗng là quyền được bật |
-| Một và nhiều tenant | Cùng một hình thức mảng ổn định |
-| Nguồn nhiều giá trị nhưng cấu hình đơn trị | Không chọn một giá trị ngoài chính sách |
-| Object JSON và chuỗi chứa JSON | Không bị nhầm thành cùng một kiểu |
-| Claim dùng dấu chấm | Payload lồng/literal đúng với hợp đồng |
-| Mapper tranh chấp cùng key | Có một kết quả chủ đích, không phụ thuộc thứ tự mơ hồ |
-| Dữ liệu thiếu, null, rỗng hoặc sai kiểu | Không mở rộng quyền ngoài bằng chứng |
-| Claim chỉ bật vào ID token | API không tự có claim trong access token |
-| UserInfo/introspection | Response được kiểm tra riêng, không suy từ JWT payload |
-| Shared scope được sửa | Consumer khác không nhận dữ liệu hoặc schema ngoài dự kiến |
-| Thuộc tính bảo mật do user tự sửa | Không được tin để cấp quyền nếu nguồn không có thẩm quyền |
-| Token trước và sau thay đổi | Độ mới và hiệu lực được hiểu rõ |
-| Consumer SAML | Kiểu và số lượng giá trị đúng với assertion/parser |
+| Code `001245` | Preserved as string without dropping leading zeros |
+| Source value `false` | Output is boolean if contract requires |
+| Boolean emitted as string | Consumer does not treat non-empty string as enabled permission |
+| One and multiple tenants | Consistent, stable array shape |
+| Multivalued source with single-valued config | Does not pick a value outside policy |
+| JSON object vs. string containing JSON | Not confused as the same type |
+| Claim using dots | Nested/literal payload matches contract |
+| Mappers competing for same key | One intentional outcome, no ambiguous order dependency |
+| Missing, null, empty, or wrong-type data | Does not widen permissions beyond evidence |
+| Claim enabled only for ID token | API does not expect claim in access token |
+| UserInfo/introspection | Responses checked separately, not inferred from JWT payload |
+| Shared scope edited | Other consumers do not receive unexpected data or schema |
+| Security attribute self-edited by user | Not trusted to grant permissions if source lacks authority |
+| Tokens before and after change | Freshness and validity understood |
+| SAML consumers | Types and element counts match assertion/parser |
 
-Mapper đạt yêu cầu khi bên phát hành và bên nhận cùng hiểu một cấu trúc, một ý nghĩa và một phạm vi sử dụng. Kiểu dữ liệu, tên claim và vị trí xuất hiện phải được thiết kế như hợp đồng bảo mật có vòng đời, thay vì các tùy chọn chỉ cần bật cho token có thêm thông tin.
+A mapper meets requirements when issuer and recipient agree on one structure, one meaning, and one usage scope. Data types, claim names, and emission targets must be designed as security contracts with a lifecycle, rather than options toggled just to put extra info in a token.

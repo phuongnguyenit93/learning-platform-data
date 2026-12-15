@@ -1,238 +1,238 @@
-# Khôi phục bản sao lưu và kiểm tra nâng cấp trên môi trường thử
+# Rehearsing Backup Restoration and Upgrade Verification in a Test Environment
 
-## Mục tiêu thực hành
+## Lab Objectives
 
-Một bản sao lưu chỉ có giá trị phục hồi khi có thể khôi phục và dùng được. Tương tự, một bản nâng cấp Keycloak chỉ đủ điều kiện triển khai khi đã kiểm tra dữ liệu, đăng nhập, phân quyền, các tích hợp và phương án quay lui với đúng phiên bản dự kiến.
+A backup holds recovery value only when it can be restored and operated. Likewise, a Keycloak upgrade is ready for rollout only after verifying data, logins, authorization, integrations, and rollback procedures against the exact target release.
 
-Bài này kết hợp hai diễn tập trên môi trường cô lập:
+This lab combines two rehearsals in an isolated environment:
 
-1. Khôi phục một bộ backup bằng phiên bản Keycloak tương ứng và xác minh trạng thái đã phục hồi.
-2. Nâng cấp bản khôi phục lên phiên bản đích, kiểm tra hành vi, rồi diễn tập quay lui bằng bộ ứng dụng và database trước nâng cấp.
+1. Restore a backup set using the matching Keycloak release and verify restored state.
+2. Upgrade the restored instance to the target release, verify behavior, and rehearse rollback using the pre-upgrade application and database.
 
-Ví dụ lệnh database sử dụng PostgreSQL. Nếu triển khai dùng hệ quản trị khác, giữ nguyên các cổng kiểm chứng nhưng dùng công cụ backup/restore được nhà cung cấp database hỗ trợ. Các kiểm tra Keycloak áp dụng cho OIDC, SAML, MFA, role, group, IdP ngoài và hệ thống nhiều tenant; không phụ thuộc Java hoặc Spring Security.
+Database command examples use PostgreSQL. When deploying another database engine, preserve the exact verification gates while using vendor-supported backup/restore tools. Keycloak checks cover OIDC, SAML, MFA, roles, groups, external IdPs, and multi-tenant systems, independent of Java or Spring Security.
 
-## 1. Định nghĩa kết quả cần chứng minh
+## 1. Defining What Must Be Proven
 
-Có ít nhất ba kết luận độc lập:
+Establish at least three independent conclusions:
 
-| Kết luận | Bằng chứng cần có |
+| Conclusion | Required Evidence |
 | --- | --- |
-| Bộ backup khôi phục được | Database được dựng lại, cấu hình/secret cần thiết có đủ, phiên bản cũ hoạt động |
-| Phiên bản mới tương thích | Migration hoàn tất và các hành vi chức năng/an ninh trọng yếu đạt |
-| Có thể quay lui | Dựng lại được phiên bản cũ cùng database trước nâng cấp trong thời gian đã đo |
+| Backup set is restorable | Database rebuilt, required configs/secrets intact, old release operates |
+| New release is compatible | Migration completes and critical functional/security behaviors pass |
+| Rollback is viable | Old release and pre-upgrade database rebuild within measured time |
 
-Một lệnh restore trả exit code 0 không đủ để chứng minh người dùng đăng nhập được. Một trang login mở được không đủ để chứng minh role/group hoặc chính sách tenant còn đúng. Một image cũ vẫn còn trong registry không đủ để chứng minh có thể chạy nó trên schema đã được phiên bản mới thay đổi.
+A restore command exiting with code 0 does not prove users can log in. A rendering login page does not prove roles, groups, or tenant policies survived intact. Keeping an old image in a registry does not prove it can run against a database schema altered by a newer release.
 
-Theo [hướng dẫn nâng cấp Keycloak](https://www.keycloak.org/docs/latest/upgrading/), không được coi database đã migration là có thể dùng lại an toàn với phiên bản server cũ. Khi cần quay lui sau thay đổi schema, phải khôi phục bộ cài/cấu hình cũ cùng database từ backup phù hợp.
+Per the [Keycloak upgrading guide](https://www.keycloak.org/docs/latest/upgrading/), a migrated database must never be assumed safe to reuse with an older server version. When rolling back after schema changes, restore the older software/config alongside an appropriate pre-upgrade database backup.
 
-## 2. Chốt phiên bản và phạm vi thay đổi
+## 2. Pinning Versions and Change Scope
 
-Dùng hai ký hiệu trong toàn bài:
+Use two symbols throughout the lab:
 
 ```text
-V0 = phiên bản Keycloak đang có, đã tạo dữ liệu nguồn
-V1 = phiên bản Keycloak dự kiến nâng cấp
+V0 = current Keycloak version that produced source data
+V1 = target Keycloak version planned for upgrade
 ```
 
-Trước khi chạy, thay chúng bằng phiên bản đầy đủ và digest image hoặc checksum bộ cài thật. Không dùng tag `latest` cho diễn tập vì kết quả sẽ không còn gắn với một hiện vật cụ thể.
+Before running, substitute exact versions and image digests or installer checksums. Never use mutable `latest` tags in rehearsals, as results would no longer tie to concrete artifacts.
 
-Ghi lại:
+Document:
 
-- Phiên bản Keycloak, image digest, các feature được bật/tắt.
-- Phiên bản database, công cụ dump/restore và driver được dùng theo cấu hình hỗ trợ.
-- Custom provider, theme và checksum từng artifact.
-- Các tùy chọn build, runtime, hostname, proxy, cache và cấu hình cụm.
-- Tham chiếu secret, keystore, trust store, vault hoặc HSM cần thiết.
-- Những thay đổi dự kiến về cấu hình và hành vi khi chuyển từ V0 sang V1.
+- Keycloak versions, image digests, and enabled/disabled features.
+- Database version, dump/restore tools, and supported JDBC drivers.
+- Custom providers, themes, and artifact checksums.
+- Build options, runtime flags, hostnames, proxies, caches, and clustering settings.
+- Required secrets, keystores, trust stores, vault paths, or HSM references.
+- Expected configuration and behavioral changes moving from V0 to V1.
 
-Đọc migration note cho toàn bộ khoảng phiên bản đi qua, không chỉ trang giới thiệu của V1. Kiểm tra ma trận database được cả hai phiên bản hỗ trợ. Database mới nhất trên thị trường chưa chắc thuộc tập Keycloak hỗ trợ; đối chiếu [hướng dẫn database của Keycloak](https://www.keycloak.org/server/db) cho đúng release đang dùng.
+Read migration notes across the entire version span traversed, not merely V1's highlight page. Verify database support matrices for both releases. The newest database version on the market is not automatically Keycloak-supported; check the [Keycloak database guide](https://www.keycloak.org/server/db) for each release.
 
-Bài cơ bản giữ nguyên major version database và chỉ thay Keycloak. Nếu đồng thời đổi database engine/major version, hệ điều hành, proxy và nhiều provider, bạn sẽ khó xác định nguyên nhân khi có lỗi. Các thay đổi bổ sung cần được tách thành pha hoặc ghi rõ trong ma trận biến đổi.
+The baseline lab keeps the database major version constant and changes only Keycloak. Changing database major versions, OS, proxies, and multiple providers simultaneously obscures root causes on failure. Separate unrelated changes into phases or record them in a change matrix.
 
-## 3. Tạo môi trường diễn tập có ranh giới rõ ràng
+## 3. Building an Isolated Rehearsal Environment
 
-### 3.1. Các nhánh dữ liệu
+### 3.1. Data Branches
 
-Chuẩn bị các database thử riêng:
+Prepare separate test databases:
 
 ```mermaid
 flowchart TD
-    S[Nguồn lab chạy V0] --> B0[Backup B0]
-    B0 --> R[Database R: khôi phục V0]
-    R --> D[Áp dụng lại thay đổi an ninh cần thiết]
-    D --> B1[Backup B1 trước nâng cấp]
-    B1 --> U[Database U: thử nâng cấp V1]
-    B1 --> RB[Database RB: diễn tập quay lui V0]
+    S[Lab source running V0] --> B0[Backup B0]
+    B0 --> R[Database R: restore V0]
+    R --> D[Reapply required security changes]
+    D --> B1[Pre-upgrade Backup B1]
+    B1 --> U[Database U: test upgrade V1]
+    B1 --> RB[Database RB: rollback drill V0]
 ```
 
-Ví dụ tên:
+Example names:
 
-| Nhánh | Database | Server dùng dữ liệu |
+| Branch | Database | Server Using Data |
 | --- | --- | --- |
-| Nguồn lab | `kc_lab_source` | V0 |
-| Khôi phục | `kc_rehearsal_restore` | V0 |
-| Nâng cấp | `kc_rehearsal_upgrade` | V1 sau migration |
-| Quay lui | `kc_rehearsal_rollback` | V0 từ B1 |
+| Lab source | `kc_lab_source` | V0 |
+| Restore | `kc_rehearsal_restore` | V0 |
+| Upgrade | `kc_rehearsal_upgrade` | V1 post-migration |
+| Rollback | `kc_rehearsal_rollback` | V0 from B1 |
 
-Không chạy các phiên bản cũ/mới lên cùng database một cách tùy ý. Các nhánh phải có quyền truy cập database, cấu hình cluster discovery và cache riêng để tránh vô tình gia nhập cùng cụm.
+Never point old and new versions arbitrarily at the same database. Branches need isolated database permissions, cluster discovery settings, and caches so nodes never accidentally join the same cluster.
 
-### 3.2. Cô lập trước khi khởi động clone
+### 3.2. Isolating Before Booting Clones
 
-Clone Keycloak có thể chứa client secret, khóa ký, thông tin MFA, thông tin kết nối LDAP/SMTP/IdP và các cấu hình tích hợp khác. Dù mang tên “test”, nó vẫn có thể phát hành token hoặc gửi request tới hệ thống thật nếu không được cô lập.
+A Keycloak clone can hold client secrets, signing keys, MFA secrets, LDAP/SMTP/IdP credentials, and integration hooks. Even if labeled "test," it can still mint tokens or send requests to live systems if left unisolated.
 
-Trước lần boot đầu tiên:
+Before initial boot:
 
-- Dùng network/namespace/database riêng; chỉ cho người kiểm thử truy cập.
-- Chặn egress tới database, SMTP, LDAP, IdP, webhook, client logout URL và hệ thống production ngoài phạm vi được duyệt.
-- Dùng SMTP sink, IdP thử và dữ liệu liên kết thử khi cần kiểm tra tích hợp.
-- Tách cache/discovery, storage và secret identity khỏi production.
-- Xác nhận không có node hoặc cơ chế tự khởi động nào đang trỏ nhầm tới database đích.
-- Bảo vệ kho backup và khóa giải mã với mức kiểm soát phù hợp dữ liệu bên trong.
+- Use isolated networks, namespaces, and databases accessible only to testers.
+- Block egress to production databases, SMTP, LDAP, IdPs, webhooks, client logout URLs, and out-of-scope systems.
+- Use SMTP sinks, test IdPs, and test federated data for integration checks.
+- Isolate cache/discovery, storage, and secret identities from production.
+- Confirm no node or auto-restart daemon points inadvertently at target databases.
+- Protect backup archives and decryption keys commensurately with contained data.
 
-Lab mặc định dùng dữ liệu tổng hợp từ nguồn lab. Nếu dùng bản sao production, phải có phạm vi sử dụng được phép, kiểm soát dữ liệu cá nhân và quy trình xử lý secret. Việc đổi nhãn môi trường không làm giảm độ nhạy của dữ liệu.
+By default, the lab uses synthetic data from a lab source. When rehearsing against production copies, obtain authorization, apply PII controls, and enforce secret sanitization. Renaming an environment does not reduce data sensitivity.
 
-### 3.3. URL và issuer trong diễn tập
+### 3.3. URLs and Issuers in Rehearsals
 
-Có thể dùng một hostname thử ổn định, ví dụ `https://sso-rehearsal.lab.example`, cho các pha chạy nối tiếp. Client thử được đăng ký với redirect URI của môi trường thử.
+You may use a stable test hostname, such as `https://sso-rehearsal.lab.example`, across sequential phases. Register test clients with the rehearsal environment's redirect URIs.
 
-Issuer sẽ khác production nếu hostname khác. Điều này phải xuất hiện trong kỳ vọng kiểm thử. Không tắt kiểm tra issuer ở ứng dụng chỉ để token của clone được chấp nhận.
+The issuer will differ from production if the hostname differs. Reflect that in test expectations. Never disable issuer checks in applications just to accept clone tokens.
 
-Những thay đổi bắt buộc để cô lập, chẳng hạn hostname, SMTP, IdP thử hoặc logout URL, cần có danh sách rõ ràng. Giữ các thay đổi này nhất quán khi so sánh V0 và V1; nếu không, bạn có thể nhầm khác biệt môi trường với lỗi nâng cấp.
+Keep a clear list of mandatory isolation overrides (hostname, SMTP, test IdP, logout URLs). Maintain identical overrides when comparing V0 and V1 so environmental differences are never mistaken for upgrade regressions.
 
-## 4. Xác định một bộ backup đủ để phục hồi
+## 4. Defining a Complete Recoverable Backup Set
 
-Một bộ backup nên được quản lý như một tập hiện vật có cùng điểm phục hồi:
+Manage a backup as an atomic bundle sharing a single recovery point:
 
-| Thành phần | Vì sao cần? |
-| --- | --- |
-| Backup database | Lưu dữ liệu realm, client, user và các dữ liệu bền vững thuộc database |
-| Image/bộ cài V0 | Tái tạo đúng runtime trước nâng cấp |
-| Cấu hình build/runtime | Tái tạo hostname, database, feature, proxy và cơ chế vận hành |
-| Provider và theme | Tránh boot được nhưng mất flow, mapper hoặc giao diện quan trọng |
-| Secret/keystore/vault reference | Có thể giải mã, xác thực và ký theo cấu hình đã phục hồi |
-| Cấu hình hạ tầng | Tái tạo TLS, routing, DNS, quyền database và cluster |
-| Manifest và checksum | Gắn các hiện vật đúng bộ và kiểm tra tính toàn vẹn |
-| Điểm phục hồi và nhật ký thay đổi | Biết backup chứa trạng thái nào, phần nào cần áp dụng lại |
+| Component | Why Needed |
+|---|---|
+| Database backup | Stores realms, clients, users, and persistent database state |
+| V0 image/package | Reproduces exact pre-upgrade runtime |
+| Build/runtime config | Reproduces hostnames, database settings, features, proxies, and ops flags |
+| Providers and themes | Avoids booting cleanly while missing critical flows, mappers, or UI |
+| Secret/keystore/vault references | Enables decrypting, authenticating, and signing per restored state |
+| Infrastructure config | Reproduces TLS, routing, DNS, DB permissions, and clustering |
+| Manifest and checksums | Binds artifacts together and verifies integrity |
+| Recovery point and change log | Clarifies captured state and deltas needing reapplication |
 
-Nếu khóa nằm ngoài database, backup database không tự sao lưu được khóa đó. Nếu dữ liệu user nằm trong LDAP, dump Keycloak cũng không tự phục hồi LDAP. Nếu log/audit được chuyển sang hệ thống ngoài, cần biết nguồn nào giữ bằng chứng đó.
+If keys reside outside the database, a database dump does not back up those keys. If users live in LDAP, a Keycloak dump does not restore LDAP. If audit logs ship externally, know which system holds that evidence.
 
-Realm export hữu ích cho chuyển cấu hình hoặc một số tình huống import, nhưng không mặc nhiên là bản backup đầy đủ. Tài liệu [import/export của Keycloak](https://www.keycloak.org/server/importExport) nêu các giới hạn về tính nhất quán và dữ liệu không được export như một số trạng thái phiên/sự kiện. Trong bài này, dùng backup database cùng hiện vật vận hành để kiểm thử khôi phục.
+Realm exports are helpful for config migration or selective imports, yet are not automatically complete backups. The [Keycloak import/export guide](https://www.keycloak.org/server/importExport) notes consistency limits and unexported runtime data like certain sessions and events. This lab uses database backups paired with operational artifacts to test restoration.
 
-Không sao chép một thư mục dữ liệu database đang chạy như thể đó là snapshot nhất quán. Dùng phương thức backup của database và bảo đảm các storage/snapshot liên quan có quan hệ nhất quán theo tài liệu nhà cung cấp.
+Never copy a live running database data directory as if it were a consistent snapshot. Use supported database backup methods and ensure storage snapshots respect vendor consistency guarantees.
 
-## 5. Tạo dữ liệu chuẩn và điểm phục hồi B0
+## 5. Creating Baseline Data and Recovery Point B0
 
-### 5.1. Bộ dữ liệu tối thiểu
+### 5.1. Minimum Dataset
 
-Trong nguồn lab V0, chuẩn bị:
+In the V0 lab source, prepare:
 
-| Dữ liệu | Kiểm tra sau khôi phục |
-| --- | --- |
-| Một realm thử | Tên, thiết lập đăng nhập và vòng đời phiên |
-| Public client OIDC | Authorization Code + PKCE, redirect và scope |
-| Client/API thử | Audience và quyền được thực thi |
-| Confidential client/service account | Credential thử và quyền tối thiểu |
-| User thường | Đăng nhập, thuộc tính và group đúng |
-| User có role nghiệp vụ thử | Tác vụ được phép và tác vụ phải từ chối |
-| User bị Disabled trước backup | Không tạo phiên mới |
-| User có MFA | Đăng nhập bằng yếu tố đã đăng ký |
-| IdP/SAML thử nếu có | Mapping, trust và phiên theo cơ chế tích hợp |
+| Data | Post-Restore Check |
+|---|---|
+| One test realm | Name, login settings, and session lifespans |
+| Public OIDC client | Authorization Code + PKCE, redirects, and scopes |
+| Test API client | Audience and enforced permissions |
+| Confidential client / service account | Test credentials and least-privilege access |
+| Standard user | Login, attributes, and groups intact |
+| User with test business roles | Permitted actions succeed; forbidden actions denied |
+| User Disabled prior to backup | Cannot create new sessions |
+| MFA-enrolled user | Authenticates with enrolled factor |
+| Test IdP/SAML/LDAP if present | Mappings, trust, and sessions per integration model |
 
-Lưu baseline bằng giao diện hoặc Admin REST API được phép. Ưu tiên định danh ổn định của đối tượng, cấu hình đã duyệt và kết quả giao dịch; không chỉ ghi tổng số user/client.
+Capture the baseline via UI or authorized Admin REST API. Favor stable object IDs, approved configs, and transaction outcomes over raw user/client counts.
 
-Đồng thời tạo user `revoked-after-backup`, hiện đang Enabled. User này phục vụ ca thử RPO và việc áp dụng lại thay đổi an ninh.
+Also create user `revoked-after-backup`, initially Enabled. This user exercises RPO awareness and reapplying security deltas.
 
-### 5.2. Đóng băng ghi cho lab
+### 5.2. Write Freeze for Lab Consistency
 
-Đối với lần diễn tập đơn giản:
+For a clean rehearsal:
 
-1. Hoàn tất giao dịch thử đang chạy.
-2. Dừng mọi node Keycloak nguồn lab và các công cụ quản trị có thể ghi dữ liệu.
-3. Ghi thời điểm điểm phục hồi và danh sách hiện vật V0 đi kèm.
-4. Thực hiện backup database.
+1. Finish active test transactions.
+2. Stop all V0 lab source nodes and admin tools capable of writing.
+3. Record the recovery point timestamp and matching V0 artifacts.
+4. Execute the database backup.
 
-PostgreSQL `pg_dump` có thể tạo snapshot nhất quán của một database đang được sử dụng; dừng ghi trong lab giúp dễ đồng bộ database với bộ cấu hình và xác định baseline. Chính sách backup production có thể dùng phương thức khác, như physical backup và WAL/PITR; phải kiểm thử đúng phương thức mà tổ chức sẽ dùng khi có sự cố.
+PostgreSQL `pg_dump` can snapshot a live database consistently; halting writes in the lab simplifies aligning database state with config artifacts and baselines. Production backups may use physical backups and WAL/PITR; test the exact method your organization relies on during incidents.
 
-### 5.3. Ví dụ pg_dump
+### 5.3. `pg_dump` Example
 
-Chuẩn bị connection service `kc_lab_source` và cơ chế cấp credential an toàn của PostgreSQL. Không đặt password trực tiếp vào command line hoặc chuỗi được chia sẻ.
+Prepare PostgreSQL connection service `kc_lab_source` and secure credential delivery. Never pass plaintext passwords directly on command lines or in shared scripts.
 
-Ví dụ PowerShell:
+PowerShell example:
 
 ```powershell
 $archivePath = 'D:\restore-drill\B0-keycloak.dump'
 pg_dump --dbname='service=kc_lab_source' --format=custom --file=$archivePath
 if ($LASTEXITCODE -ne 0) {
-    throw 'Tạo backup B0 thất bại.'
+    throw 'Creating backup B0 failed.'
 }
 Get-FileHash -LiteralPath $archivePath -Algorithm SHA256
 ```
 
-Thư mục đích phải được chuẩn bị và có quyền phù hợp trước đó. Lưu checksum, thời điểm, phiên bản công cụ, phiên bản database và exit code vào manifest của bộ backup. Checksum giúp phát hiện thay đổi hiện vật; nó không tự chứng minh nội dung có thể phục hồi hoặc nguồn backup đáng tin cậy.
+Ensure the destination directory exists with proper permissions beforehand. Record checksums, timestamps, tool versions, database versions, and exit codes in the backup manifest. Checksums detect artifact tampering; they do not guarantee restorability or source trustworthiness.
 
-`pg_dump` chỉ sao lưu một database; global object như role/tablespace và file cài extension cần có kế hoạch riêng. Dùng công cụ tương thích với database nguồn, chẳng hạn cùng major version trong lab. Tham khảo [pg_dump](https://www.postgresql.org/docs/current/app-pgdump.html) và [connection service file](https://www.postgresql.org/docs/current/libpq-pgservice.html).
+`pg_dump` backs up a single database; global objects like roles/tablespaces and extension packages require separate planning. Use tools compatible with the source database, e.g. matching major versions in the lab. See [pg_dump](https://www.postgresql.org/docs/current/app-pgdump.html) and [connection service files](https://www.postgresql.org/docs/current/libpq-pgservice.html).
 
-### 5.4. Tạo thay đổi sau backup
+### 5.4. Creating Post-Backup Changes
 
-Khởi động lại nguồn lab V0, vô hiệu hóa `revoked-after-backup` và ghi sự kiện thay đổi vào danh sách delta an ninh. Có thể bổ sung một lần thu hồi quyền hoặc đổi secret của một client chỉ dùng cho lab.
+Restart V0 lab source, disable `revoked-after-backup`, and log the event in a security delta list. You may also revoke a permission or rotate a lab-only client secret.
 
-Mục đích là có dữ liệu phân biệt:
+This creates an explicit distinction:
 
 ```text
-Tại B0: revoked-after-backup còn Enabled
-Sau B0: tài khoản đã bị Disabled
+At B0:    revoked-after-backup was Enabled
+After B0: account was Disabled
 ```
 
-Không sửa B0 để che khác biệt này. Ta cần quan sát chính xác hệ quả của việc quay về một điểm cũ.
+Do not modify B0 to hide this difference. You want to observe the exact security consequence of rolling back to an older point in time.
 
-## 6. Khôi phục B0 vào database R
+## 6. Restoring B0 into Database R
 
-### 6.1. Chuẩn bị đích rỗng
+### 6.1. Preparing an Empty Target
 
-Yêu cầu người vận hành database chuẩn bị `kc_rehearsal_restore` rỗng trên hệ thống thử, cùng role sở hữu phù hợp. Connection service `kc_rehearsal_restore` phải trỏ đúng database đó.
+Have the database operator create an empty `kc_rehearsal_restore` database on the test server with an appropriate owner role. Ensure connection service `kc_rehearsal_restore` points strictly there.
 
-Trước khi restore, xác minh cả tên database, địa chỉ server và user đang kết nối. Chứng thư/TLS hoặc cơ chế xác thực server phải phù hợp; chỉ tên service trong file không đủ chứng minh không trỏ nhầm môi trường.
+Before restoring, verify database name, server address, and connected user. TLS certificates or server auth must validate; a service name in a config file alone does not prove you are not pointing at the wrong environment.
 
-Ví dụ truy vấn đọc:
+Read-only verification query:
 
 ```powershell
 $targetService = 'kc_rehearsal_restore'
 psql --dbname="service=$targetService" --no-psqlrc --command="SELECT current_database(), inet_server_addr(), current_user;"
 if ($LASTEXITCODE -ne 0) {
-    throw 'Không xác minh được database đích.'
+    throw 'Could not verify target database.'
 }
 ```
 
-Đối chiếu kết quả với đích đã được duyệt trước khi thực hiện lệnh ghi. Xác nhận database không có dữ liệu cần giữ và mọi Keycloak đích đang dừng.
+Match output against the approved target before running write commands. Confirm the target holds no data needing preservation and no Keycloak instances are running against it.
 
-### 6.2. Đọc danh mục và restore
+### 6.2. Inspecting Archive Contents and Restoring
 
 ```powershell
 $archivePath = 'D:\restore-drill\B0-keycloak.dump'
 pg_restore --list $archivePath
 if ($LASTEXITCODE -ne 0) {
-    throw 'Không đọc được archive B0.'
+    throw 'Could not read archive B0.'
 }
 
 pg_restore --dbname='service=kc_rehearsal_restore' --no-owner --no-acl --role=keycloak_rehearsal --exit-on-error --single-transaction $archivePath
 if ($LASTEXITCODE -ne 0) {
-    throw 'Khôi phục B0 thất bại; chưa được khởi động Keycloak.'
+    throw 'Restoring B0 failed; do not start Keycloak.'
 }
 ```
 
-Trong ví dụ, `keycloak_rehearsal` là role đã tạo riêng cho môi trường thử; tài khoản chạy restore phải được phép chuyển sang role đó. Các tùy chọn `--no-owner` và `--no-acl` nhằm không mang nguyên owner/quyền database của nguồn sang lab; chúng không loại bỏ role và quyền nghiệp vụ nằm trong dữ liệu Keycloak.
+In this example, `keycloak_rehearsal` is a dedicated rehearsal role; the restoring user must be allowed to switch to it. `--no-owner` and `--no-acl` avoid carrying source database roles/ACLs verbatim into the lab; they do not strip business roles and permissions inside Keycloak's tables.
 
-Lệnh không dùng `--clean` hoặc `--create` vì đích đã được chuẩn bị riêng. Nếu restore báo lỗi, tìm nguyên nhân; không bỏ `--exit-on-error` để biến ca thử thành thành công hình thức.
+`--clean` and `--create` are omitted because the target database was prepared separately. If restore errors occur, investigate root causes; never drop `--exit-on-error` to manufacture a superficial pass.
 
-`--single-transaction` phù hợp minh họa và giúp tránh để lại một phần restore đã commit khi có lỗi. Với database lớn, lựa chọn transaction, tài nguyên và restore song song cần được thiết kế theo tài liệu database; không ghép tùy ý `--jobs` với tùy chọn không tương thích. Xem [pg_restore](https://www.postgresql.org/docs/current/app-pgrestore.html).
+`--single-transaction` fits the lab and prevents partial commits on failure. For large databases, design transaction boundaries, memory, and parallel restore (`--jobs`) carefully per database docs; never combine `--jobs` arbitrarily with incompatible flags. See [pg_restore](https://www.postgresql.org/docs/current/app-pgrestore.html).
 
-Đọc được danh mục archive chỉ là một phép kiểm tra sơ bộ. Restore hoàn chỉnh và giao dịch Keycloak sau đó mới cung cấp bằng chứng phục hồi.
+Listing the archive is only a preliminary check. A clean restore followed by real Keycloak transactions provides proof of recovery.
 
-## 7. Khởi động V0 và xác minh trạng thái B0
+## 7. Starting V0 and Verifying B0 State
 
-Dùng đúng image/bộ cài V0 cùng cấu hình tương ứng đã phục hồi. Chỉ thay những giá trị đã ghi trong danh sách cô lập.
+Use the exact restored V0 image/package and matching config. Change only parameters listed in your isolation overrides.
 
-Ví dụ cấu hình runtime về mặt ý nghĩa:
+Conceptual runtime configuration example:
 
 ```text
 KC_DB=postgres
@@ -241,226 +241,226 @@ KC_DB_USERNAME=keycloak_rehearsal
 KC_HOSTNAME=https://sso-rehearsal.lab.example
 ```
 
-Cấp password database qua cơ chế secret của môi trường. Nếu dùng optimized image, các tùy chọn build, provider và health/metrics cần được dựng đúng trước khi start. Không lấy một image khác rồi kỳ vọng các biến runtime bù lại mọi khác biệt build.
+Supply the database password via your environment's secret mechanism. If using an optimized image, build options, providers, and health/metrics must be built properly prior to startup. Never take a mismatched image and expect runtime flags to compensate for build-time differences.
 
-Trên bản phân phối đã chuẩn bị đúng, lệnh khởi động có thể là:
+On a properly prepared distribution, startup may look like:
 
 ```text
 bin/kc.sh start --optimized
 ```
 
-Trên Windows dùng entry point `kc.bat` tương ứng; trong container dùng entry point của image. Cách chạy thực tế phải khớp hiện vật mà bạn sẽ triển khai, không trộn cấu hình `start-dev` vào một diễn tập production.
+On Windows, use `kc.bat`; in containers, use the image entrypoint. Actual execution must match the artifact you deploy in practice—never substitute `start-dev` into a production rehearsal.
 
-### 7.1. Cổng xác minh ban đầu
+### 7.1. Initial Verification Gates
 
-Kiểm tra theo thứ tự:
+Verify in order:
 
-1. Log boot không có lỗi schema, provider, khóa, trust hoặc kết nối database.
-2. Health/startup/readiness theo cấu hình vận hành đạt.
-3. Discovery trả issuer và endpoint đúng hostname thử.
-4. Admin Console truy cập được bằng tài khoản quản trị lab được phép.
-5. Realm/client/user/group/role trọng yếu khớp baseline tại B0.
-6. Giao dịch đăng nhập và API thực tế đạt.
+1. Boot logs show zero schema, provider, key, truststore, or database connection errors.
+2. Startup/readiness/health checks pass per operational config.
+3. Discovery returns issuer and endpoints using the test hostname.
+4. Admin Console opens for authorized lab admin accounts.
+5. Key realms, clients, users, groups, and roles match the B0 baseline.
+6. Real login and API transactions succeed.
 
-Không sửa bảng nội bộ Keycloak bằng SQL để làm server boot qua. Một lỗi schema hoặc migration phải được xử lý theo quy trình hỗ trợ của phiên bản và database.
+Never edit Keycloak internal tables with SQL to force a server to boot. Schema or migration failures must follow release- and database-supported procedures.
 
-### 7.2. Ma trận chức năng và an ninh
+### 7.2. Functional and Security Matrix
 
-| Mã | Ca thử trên bản phục hồi V0 | Kỳ vọng |
+| ID | Test Case on Restored V0 | Expectation |
 | --- | --- | --- |
-| R01 | Đăng nhập OIDC Code + PKCE | Đúng user, đúng issuer/audience theo cấu hình thử |
-| R02 | Redirect URI ngoài danh sách | Bị từ chối |
-| R03 | User MFA đăng nhập mới | Hoàn tất yếu tố theo chính sách |
-| R04 | User bị Disabled trước B0 | Không tạo phiên mới |
-| R05 | User thường gọi tác vụ đặc quyền thử | Bị từ chối |
-| R06 | User có quyền gọi đúng tác vụ | Thành công trong phạm vi được phép |
-| R07 | User tenant A truy cập đối tượng tenant B | Bị từ chối, không rò dữ liệu |
-| R08 | Service account thử | Lấy token và có đúng quyền tối thiểu |
-| R09 | Logout rồi refresh phiên bị kết thúc | Theo đúng hợp đồng phiên đã chốt |
-| R10 | IdP/SAML/LDAP thử thuộc phạm vi | Mapping, trust và trạng thái user đúng |
+| R01 | OIDC Code + PKCE login | Right user, right issuer/audience per test config |
+| R02 | Unregistered Redirect URI | Rejected |
+| R03 | MFA user fresh login | Completes factor per policy |
+| R04 | User Disabled prior to B0 | Cannot establish new session |
+| R05 | Standard user attempts privileged action | Denied |
+| R06 | Authorized user invokes permitted action | Succeeds within scope |
+| R07 | Tenant A user accesses Tenant B object | Denied; zero data leakage |
+| R08 | Test service account | Obtains token with exact least privilege |
+| R09 | Logout then refresh terminated session | Matches locked-down session contract |
+| R10 | Test IdP/SAML/LDAP if in scope | Mappings, trust, and user states accurate |
 
-Nếu một tích hợp không tồn tại trong triển khai, đánh dấu không áp dụng và nêu lý do. Nếu có tích hợp nhưng lab chưa dựng được phụ thuộc, đánh dấu chưa kiểm chứng; không tự chuyển thành PASS.
+If an integration does not exist in your deployment, mark Not Applicable with a clear reason. If an integration exists yet the lab lacked dependencies to test it, mark Untested rather than converting it to PASS.
 
-### 7.3. Phiên và khóa sau restore
+### 7.3. Sessions and Keys Post-Restore
 
-Không giả định mọi phiên đều được giữ, hoặc mọi phiên đều mất. Kết quả phụ thuộc dữ liệu đã backup, phiên bản và cấu hình lưu phiên, cache cùng phụ thuộc bên ngoài.
+Never assume all sessions survive or all sessions vanish. Outcomes depend on backed-up tables, release version, session storage config, caches, and external dependencies.
 
-Đối với loại phiên cần duy trì, dùng hiện vật thử được quản lý an toàn và kiểm tra khả năng refresh hoặc tái xác thực theo chính sách. Với loại phiên chấp nhận mất sau khôi phục, xác minh người dùng có thể đăng nhập lại và không bị nhận nhầm quyền.
+For sessions expected to persist, use safely managed test artifacts to check refresh or re-authentication per policy. For sessions expected to reset on restore, verify users can log back in without misattributed permissions.
 
-Kiểm tra khóa ký, client secret, credential MFA và vault/keystore bằng giao dịch tương ứng. Thấy cùng số lượng bản ghi không chứng minh một credential có thể được sử dụng hoặc giải mã đúng.
+Verify signing keys, client secrets, MFA credentials, and vaults/keystores via real transactions. Matching row counts alone do not prove encrypted credentials can still be decrypted or used.
 
-## 8. Ca quan trọng: restore có thể phục hồi trạng thái an ninh đã cũ
+## 8. Critical Case: Restoration Can Revive Stale Security State
 
-Trên bản R phục hồi từ B0, kiểm tra `revoked-after-backup`. Nó có thể trở lại Enabled vì tại điểm B0 tài khoản chưa bị vô hiệu hóa.
+On R restored from B0, inspect `revoked-after-backup`. It may revert to Enabled because at B0 the account had not yet been disabled.
 
-Đây không nhất thiết là lỗi restore. Nó chứng minh backup đang đưa hệ thống về đúng điểm thời gian cũ, đồng thời cho thấy hệ thống chưa đủ điều kiện mở phục vụ theo trạng thái an ninh hiện tại.
+This is not necessarily a restore bug. It proves the backup faithfully reverted state to an earlier timestamp, while proving the restored instance is not yet fit to serve traffic under current security policy.
 
-Tách hai kết quả:
+Separate two distinct outcomes:
 
 ```text
-Khôi phục trạng thái B0:           Có thể PASS
-Đủ điều kiện phục vụ hiện tại:     Chưa PASS nếu chưa áp dụng lại thu hồi
+Restored B0 state:              May PASS
+Fit to serve current traffic:   FAILS until revocations are reapplied
 ```
 
-Thực hiện:
+Execute:
 
-1. Đối chiếu nhật ký thay đổi sau điểm backup.
-2. Áp dụng lại thao tác Disabled cho user thử.
-3. Áp dụng lại các thu hồi quyền, thay đổi credential hoặc khóa thử nằm trong phạm vi đã mô phỏng.
-4. Kiểm tra tài khoản/credential cũ không còn tạo phiên hoặc token mới trái mục tiêu.
-5. Ghi thời điểm và bằng chứng delta đã được tái áp dụng.
+1. Cross-check change logs recorded after the backup timestamp.
+2. Reapply Disabled status to the test user.
+3. Reapply simulated permission revocations, credential rotations, or key retirements within scope.
+4. Confirm old accounts/credentials can no longer mint unauthorized sessions or tokens.
+5. Record timestamps and evidence of reapplied security deltas.
 
-Trong một sự cố thật, các thay đổi này có thể gồm khóa tài khoản bị xâm nhập, gỡ role, thu hồi secret hoặc loại khóa đã lộ. Không mở phục vụ chỉ vì server đã boot, trong khi backup làm sống lại một đường truy cập đã bị chặn.
+In a real incident, these deltas may include locking compromised accounts, stripping roles, revoking secrets, or retiring leaked keys. Never open production traffic solely because the server booted while a restore resurrected a previously blocked access path.
 
-Không coi việc áp dụng delta là đã tự thu hồi mọi JWT đã phát hành. Nếu yêu cầu bao gồm token cũ, phải kiểm chứng cơ chế thu hồi ở các điểm thực thi tương ứng.
+Do not treat reapplying deltas as automatically revoking all previously issued JWTs. Where existing tokens matter, verify revocation at the relevant enforcement points.
 
-## 9. Tạo B1 và chuẩn bị nâng cấp
+## 9. Creating B1 and Preparing for Upgrade
 
-Sau khi R đã được xác minh và áp dụng delta an ninh:
+Once R is verified and security deltas are reapplied:
 
-1. Dừng toàn bộ node V0 của nhánh R.
-2. Tạo backup B1 của database R bằng phương thức đã kiểm chứng.
-3. Lưu bộ image/cấu hình/provider V0 tương ứng với B1.
-4. Khôi phục B1 vào database U rỗng, không dùng trực tiếp database R.
-5. Xác nhận V0 không còn tiến trình hoặc cơ chế tự khởi động trỏ vào U.
-6. Chuẩn bị image/cấu hình V1 đã ghim phiên bản và provider/theme tương thích.
+1. Stop all V0 nodes attached to branch R.
+2. Create backup B1 of database R using the verified procedure.
+3. Archive the matching V0 image, configs, and providers alongside B1.
+4. Restore B1 into empty database U; do not upgrade database R directly.
+5. Confirm no V0 process or daemon still points at U.
+6. Prepare pinned V1 image/configs and compatible providers/themes.
 
-B1 là mốc trước nâng cấp cho các pha tiếp theo. Manifest phải phân biệt B0 và B1; không chỉ dùng một file tên `backup.dump` bị ghi đè qua nhiều lần.
+B1 serves as the pre-upgrade checkpoint for subsequent phases. Manifests must distinguish B0 and B1; never overwrite a single `backup.dump` file across phases.
 
-### 9.1. Chọn recreate hay rolling
+### 9.1. Choosing Recreate vs. Rolling Upgrade
 
-Lab cơ bản dùng chiến lược recreate: các node phiên bản cũ của nhánh cần nâng cấp được dừng trước khi khởi động phiên bản mới. Điều này tránh tự suy ra rằng mọi cặp V0/V1 có thể chạy đồng thời.
+The baseline lab uses a recreate strategy: old-version nodes in the target branch stop before new-version nodes start. This avoids falsely assuming every V0/V1 pair can run concurrently.
 
-Nếu mục tiêu production có rolling update, phải có diễn tập riêng theo chính cặp phiên bản, feature, cấu hình và provider đó. Những bản Keycloak hỗ trợ công cụ `update-compatibility` có thể dùng nó theo hướng dẫn release để đánh giá khả năng rolling.
+If production requires rolling updates, run a dedicated rehearsal matching that exact release pair, features, configs, and providers. Releases supporting `update-compatibility` can run it per release notes to evaluate rolling feasibility.
 
-Dạng lệnh được tài liệu công bố:
+Documented command form:
 
 ```text
 bin/kc.sh update-compatibility metadata --file=/rehearsal/old-metadata.json
 bin/kc.sh update-compatibility check --file=/rehearsal/old-metadata.json
 ```
 
-Lệnh đầu dùng V0 cùng cấu hình cũ; lệnh sau dùng V1 cùng cấu hình mới. Chạy trong hiện vật/môi trường thử riêng và đưa đủ tùy chọn cấu hình; không chạy tùy tiện trên bộ cài đang phục vụ vì một số lệnh có thể ảnh hưởng optimized build.
+The first command runs under V0 with old config; the second runs under V1 with new config. Execute inside isolated test artifacts/environments passing complete configuration flags; never run arbitrarily against live serving installations as certain commands can affect optimized builds.
 
-Không tự phân tích cấu trúc metadata thay cho kết quả công cụ và migration note. Công cụ không có ở mọi phiên bản và một kết quả compatibility không thay thế kiểm thử hành vi. Tham khảo [update compatibility của Keycloak](https://www.keycloak.org/server/update-compatibility).
+Never parse raw metadata JSON manually instead of relying on the tool output and migration notes. The tool is not present in every version, and a compatibility pass does not replace behavioral testing. See [Keycloak update compatibility](https://www.keycloak.org/server/update-compatibility).
 
-## 10. Khởi động V1 trên U và theo dõi migration
+## 10. Starting V1 on U and Monitoring Migration
 
-Bắt đầu với một node V1 theo kế hoạch migration đã đọc cho release. Theo dõi log và trạng thái database theo công cụ vận hành được hỗ trợ. Chờ migration hoàn tất và node sẵn sàng trước khi mở thêm node thử hoặc bắt đầu giao dịch kiểm chứng.
+Start a single V1 node following the migration plan for the release. Monitor logs and database status using supported operational tooling. Wait until migration completes and the node reaches readiness before starting additional test nodes or verification traffic.
 
-Không khởi động V0 lên U sau khi V1 đã thay đổi schema để “thử xem có chạy không”. Khi có lỗi:
+Never start V0 against U after V1 has altered the schema just to "see if it boots." On failure:
 
-- Dừng việc mở thêm lưu lượng hoặc node.
-- Ghi log, thời điểm, cấu hình và hiện vật chính xác.
-- Xác định migration đã thay đổi database tới đâu bằng quy trình được hỗ trợ.
-- Chọn dựng lại U từ B1 để thử lại hoặc chuyển sang diễn tập rollback, không vá tay bảng nội bộ.
+- Stop opening traffic or additional nodes.
+- Capture logs, timestamps, configs, and exact artifact references.
+- Determine how far migration altered the database using supported procedures.
+- Either rebuild U cleanly from B1 to retry or proceed to the rollback drill; never hand-patch internal tables.
 
-Nếu release yêu cầu migration SQL thủ công hoặc có giới hạn với dữ liệu lớn, làm theo hướng dẫn đúng release. Không sao chép một flag migration từ phiên bản khác và coi đó là tùy chọn ổn định cho mọi bản Keycloak.
+If a release requires manual SQL migrations or carries large-dataset caveats, follow that exact release's instructions. Never copy a migration flag from another version assuming it is universally valid.
 
-## 11. So sánh hành vi trước và sau nâng cấp
+## 11. Comparing Behavior Before and After Upgrade
 
-Chạy lại cùng ma trận R01–R10 trên V1 với cùng danh tính thử, client thử và dữ liệu đối tượng. Điều chỉnh kỳ vọng chỉ khi migration note nêu thay đổi hành vi đã được đánh giá và phê duyệt trong phạm vi lab.
+Re-run the exact R01–R10 matrix on V1 with identical test identities, clients, and target data. Adjust expected results only where migration notes document intentional changes reviewed and approved within lab scope.
 
-Bổ sung các kiểm tra:
+Additional comparison areas:
 
-| Nhóm | Điều cần so sánh |
-| --- | --- |
-| Authentication flow | MFA, required action, điều kiện xác thực và nhánh lỗi |
-| Authorization | Quyền hiệu lực qua role/group/composite và chính sách đối tượng |
-| Protocol | Claim, audience, issuer, redirect, discovery, refresh và logout |
-| Identity broker | Link user có sẵn, user ngoài mới, mapping và chống ghép nhầm |
-| Federation | Tìm user, đăng nhập, trạng thái vô hiệu hóa và đồng bộ trong phạm vi thử |
-| Credential/khóa | Secret client, khóa ký, JWKS và trust ở bên nhận |
-| Giao diện | Login/theme, Account Console và Admin Console theo tác vụ thực tế |
-| Quan sát | Log, event listener, metrics, health và cảnh báo cần dùng |
-| Cụm | Khởi động node, đổi node, drain và tình trạng cache theo topology thử |
-| Hiệu năng | Độ trễ, lỗi, DB connection và tài nguyên với tải đại diện |
+| Area | What to Compare |
+|---|---|
+| Authentication flows | MFA, required actions, conditions, and error branches |
+| Authorization | Effective permissions via roles/groups/composites and object policies |
+| Protocols | Claims, audience, issuer, redirects, discovery, refresh, and logout |
+| Identity brokering | Linking existing users, new external users, mappers, anti-hijack protections |
+| Federation | User lookups, login, disabled status, and sync within test scope |
+| Credentials/keys | Client secrets, signing keys, JWKS, and consumer trust |
+| User interfaces | Login/themes, Account Console, and Admin Console for real tasks |
+| Observability | Logs, event listeners, metrics, health, and active alerts |
+| Clustering | Node startup, failover, drain, and cache behavior per test topology |
+| Performance | Latency, error rates, DB connections, and resource usage under representative load |
 
-Đối với custom provider và theme, “không lỗi boot” chỉ là một cổng. Phải đi qua đúng execution/mapper/trang giao diện đó để biết nó còn hoạt động.
+For custom providers and themes, "boots without errors" is only a starting gate. Exercise every custom execution, mapper, and UI page to confirm it still functions.
 
-Một claim mới hoặc cách chuẩn hóa thuộc tính thay đổi có thể làm ứng dụng downstream xử lý khác. Kiểm tra qua ứng dụng/API thật của lab; không chỉ so sánh payload bằng mắt rồi bỏ qua điểm thực thi.
+A new claim or altered attribute normalization can change how downstream apps behave. Verify through real lab apps and APIs rather than eyeballing payloads and skipping enforcement points.
 
-### 11.1. Kiểm tra phiên qua restart/nâng cấp
+### 11.1. Testing Sessions Across Restarts/Upgrades
 
-Nếu duy trì phiên là yêu cầu, lập ca riêng:
+If session preservation is required, add a dedicated test case:
 
-1. Tạo phiên thử ở V0 trước điểm backup tương ứng.
-2. Ghi loại phiên và kỳ vọng theo tài liệu V0/V1.
-3. Thực hiện diễn tập với dữ liệu phiên phù hợp.
-4. Kiểm tra refresh hoặc tương tác sau nâng cấp.
-5. Kiểm tra logout/thu hồi tiếp tục hoạt động.
+1. Establish test sessions on V0 before the corresponding backup/upgrade step.
+2. Document session types and expectations per V0/V1 documentation.
+3. Execute the rehearsal with matching session stores.
+4. Test refreshes or interactive requests post-upgrade.
+5. Verify logout and revocation continue functioning.
 
-Nếu cấu hình hoặc đường nâng cấp không giữ loại phiên đó, yêu cầu người dùng đăng nhập lại có thể là hành vi dự kiến. Kết luận phải gắn với hợp đồng được chấp nhận, không tự gọi mọi lần tái đăng nhập là lỗi hoặc mọi phiên còn dùng được là thành công an ninh.
+If the configuration or upgrade path does not preserve that session type, requiring users to re-authenticate may be expected behavior. Judge against the accepted contract rather than calling every re-login a bug or every surviving session a security win.
 
-### 11.2. So sánh tải có ý nghĩa
+### 11.2. Meaningful Load Comparisons
 
-Dùng cùng bộ giao dịch, mức song song và thời gian làm nóng cho V0/V1. Ghi tài nguyên môi trường thử và chênh lệch so với production.
+Use identical transaction mixes, concurrency, and warm-up periods for V0 and V1. Record test environment resources and differences relative to production.
 
-Một lần đăng nhập bằng tay không chứng minh hệ thống đáp ứng được tải production. Ngược lại, không cần tuyên bố benchmark quy mô lớn nếu mục tiêu của buổi thực hành chỉ là restore và kiểm tra tương thích chức năng. Ghi rõ phần hiệu năng nào đã được kiểm chứng.
+A single manual login does not prove production capacity. Conversely, do not claim full-scale benchmarking if the session only tested restoration and functional compatibility. State clearly which performance aspects were actually verified.
 
-## 12. Diễn tập quay lui bằng database RB
+## 12. Rehearsing Rollback Using Database RB
 
-Sau khi kiểm tra V1, tạo một dấu mốc chỉ có sau nâng cấp, chẳng hạn một user thử `created-after-upgrade`. Ghi thời điểm; không sử dụng tài khoản này cho nghiệp vụ thật.
+After testing V1, create a post-upgrade marker, such as test user `created-after-upgrade`. Record the timestamp; never use this account for real business operations.
 
-Sau đó diễn tập:
+Then rehearse:
 
-1. Dừng mọi node V1 đang dùng U và ngăn tự khởi động lại.
-2. Chuẩn bị database RB rỗng trên hạ tầng thử.
-3. Khôi phục B1 vào RB bằng quy trình đã kiểm chứng.
-4. Khôi phục image/bộ cài, cấu hình, provider và secret tương ứng V0/B1.
-5. Đổi cấu hình nhánh rollback để trỏ đúng RB, không phải U đã migration.
-6. Khởi động V0 và chờ các cổng vận hành đạt.
-7. Chạy lại ma trận chức năng/an ninh trọng yếu.
+1. Stop all V1 nodes pointing at U and disable auto-restart.
+2. Prepare empty database RB on test infrastructure.
+3. Restore B1 into RB using the verified procedure.
+4. Restore the matching V0 image/package, configs, providers, and secrets from B1.
+5. Point the rollback branch config strictly at RB, never migrated U.
+6. Start V0 and wait for operational readiness gates.
+7. Re-run the critical functional and security matrix.
 
-Điều kiện đạt:
+Passing criteria:
 
-- V0 hoạt động trên dữ liệu trước nâng cấp phù hợp.
-- Những thay đổi an ninh đã nằm trong B1 vẫn còn hiệu lực.
-- `created-after-upgrade` không xuất hiện vì nó được tạo sau điểm phục hồi B1.
-- Có thời gian đo cho cả restore, cấu hình, boot và xác minh.
-- Không có tiến trình V1 vô tình kết nối rồi migration lại RB.
+- V0 operates cleanly on pre-upgrade data.
+- Security deltas captured in B1 remain effective.
+- `created-after-upgrade` is absent because it was created after recovery point B1.
+- Timings are measured across restore, configuration, boot, and verification.
+- Zero V1 processes accidentally connect and re-migrate RB.
 
-Việc user tạo sau B1 bị mất là hệ quả điểm phục hồi, không phải lỗi ngẫu nhiên của restore. Khi lập kế hoạch production, phải xác định xử lý thay đổi phát sinh sau cutover và các thu hồi an ninh mới. Không tự hứa rằng rollback giữ nguyên mọi thay đổi của hệ thống mới.
+Losing a user created after B1 is an inherent consequence of point-in-time recovery, not a random restore defect. When planning production cutovers, specify how post-cutover changes and newly issued security revocations will be reconciled. Never promise rollback retains every new-system mutation.
 
-Giữ U ở trạng thái cô lập nếu cần phân tích nguyên nhân. Không dùng một database đã bị nhiều phiên bản thử ghi chồng làm bằng chứng rằng phương án rollback có thể tái hiện.
+Preserve U in isolation if post-mortem analysis is needed. Never use a database overwritten by multiple test versions as proof that rollback is reproducible.
 
-## 13. Đo RPO, RTO và thời gian nâng cấp
+## 13. Measuring RPO, RTO, and Upgrade Duration
 
-Các mốc cần phân biệt:
-
-```text
-T_point     = điểm dữ liệu mà backup phục hồi được
-T_incident  = thời điểm giả định sự cố hoặc bắt đầu yêu cầu khôi phục
-T_start     = thời điểm bắt đầu thao tác khôi phục
-T_ready     = thời điểm chức năng và chính sách cần thiết đạt điều kiện phục vụ
-```
-
-Có thể dùng:
+Distinguish these timestamps:
 
 ```text
-RPO quan sát = T_incident - T_point
-RTO quan sát = T_ready - T_incident
-Thời gian thao tác = T_ready - T_start
+T_point    = data point recoverable by the backup
+T_incident = simulated incident or restore request start time
+T_start    = start of restoration execution
+T_ready    = time required functionality and security policy become serviceable
 ```
 
-Không lấy thời điểm file dump ghi xong làm điểm phục hồi một cách máy móc. Với snapshot/dump hoặc PITR, ý nghĩa điểm dữ liệu cần được xác định theo phương thức backup thực tế.
+Compute:
 
-RTO bao gồm lấy hiện vật, giải mã, restore, cấu hình phụ thuộc, migration nếu có, boot và xác minh cần thiết. Chỉ báo thời gian chạy `pg_restore` sẽ bỏ qua phần đáng kể của quy trình.
+```text
+Observed RPO       = T_incident - T_point
+Observed RTO       = T_ready - T_incident
+Execution duration = T_ready - T_start
+```
 
-Khi so sánh với mục tiêu, ghi kích thước dữ liệu, băng thông lấy backup, I/O, số node và mức tải. Một database lab nhỏ không đủ để cam kết thời gian cho database production lớn.
+Never mechanically equate the dump file's finish time with the recovery point. For snapshots, dumps, or PITR, determine exact data-point semantics from your backup method.
 
-## 14. Bằng chứng và tiêu chí chấp nhận
+RTO encompasses fetching artifacts, decryption, restoration, dependency configuration, migrations if any, server boot, and required verification. Reporting only `pg_restore` runtime omits major portions of recovery.
 
-Mẫu manifest báo cáo:
+When comparing against targets, record dataset size, backup transfer bandwidth, I/O, node counts, and load. A tiny lab database cannot substantiate SLA commitments for a large production database.
+
+## 14. Evidence and Acceptance Criteria
+
+Sample report manifest:
 
 ```yaml
 drillId: KC-RESTORE-UPGRADE-LAB
-sourceVersion: <V0-thuc-te>
-targetVersion: <V1-thuc-te>
-sourceArtifactDigest: <digest-da-ghim>
-targetArtifactDigest: <digest-da-ghim>
-backupB0: <dinh-danh-bo-backup>
-backupB1: <dinh-danh-truoc-nang-cap>
+sourceVersion: <actual-V0>
+targetVersion: <actual-V1>
+sourceArtifactDigest: <pinned-digest>
+targetArtifactDigest: <pinned-digest>
+backupB0: <backup-set-identifier>
+backupB1: <pre-upgrade-identifier>
 backupIntegrity: PASS
 restoreV0: PASS
 securityDeltaReapplied: PASS
@@ -469,40 +469,40 @@ rollbackV0FromB1: PASS
 productionPublished: false
 ```
 
-Các giá trị là mẫu minh họa, chỉ điền PASS sau khi có bằng chứng. Không đặt password, private key, OTP seed hoặc token vào manifest.
+Values are illustrative; mark PASS only after gathering evidence. Never store passwords, private keys, OTP seeds, or tokens in manifests.
 
-Ma trận quyết định:
+Decision matrix:
 
-| Kết quả | Kết luận được phép |
+| Result | Permitted Conclusion |
 | --- | --- |
-| Archive đọc được nhưng chưa restore | Mới xác minh sơ bộ hiện vật |
-| Restore thành công, chưa chạy giao dịch | Database dựng lại được, chưa chứng minh phục vụ |
-| V0 hoạt động nhưng delta thu hồi chưa áp dụng | Đã phục hồi điểm cũ, chưa sẵn sàng theo trạng thái an ninh hiện tại |
-| V1 boot nhưng ca nghiệp vụ/an ninh thất bại | Chưa đạt kiểm thử nâng cấp |
-| V1 đạt, rollback chưa chạy | Nâng cấp có bằng chứng, phương án quay lui chưa được chứng minh |
-| Restore, nâng cấp và rollback đều đạt trong phạm vi đã chốt | Đủ bằng chứng diễn tập cho phạm vi đó, cần đối chiếu điều kiện production trước triển khai |
+| Archive readable but not restored | Preliminary artifact check only |
+| Restore succeeds, no transactions run | Database rebuilt; serviceability unproven |
+| V0 runs but revocation deltas unapplied | Old point restored; unfit for current security state |
+| V1 boots but business/security tests fail | Upgrade verification failed |
+| V1 passes, rollback untested | Upgrade evidenced; rollback remains unproven |
+| Restore, upgrade, and rollback pass within defined scope | Rehearsal evidenced for scope; evaluate production gaps before rollout |
 
-Bộ bàn giao nên chứa log đã loại dữ liệu nhạy cảm, thời gian đo, checklist tích hợp, cấu hình thay đổi, digest/checksum và các giới hạn chưa kiểm chứng. Không cần lưu toàn bộ payload token hoặc dump dữ liệu user trong báo cáo kiểm thử.
+Deliverables should include sanitized logs, measured timings, integration checklists, config diffs, digests/checksums, and untested boundaries. Do not store full token payloads or user data dumps in test reports.
 
-## 15. Lỗi thường gặp và hướng xử lý
+## 15. Common Pitfalls and Resolutions
 
-| Hiện tượng | Điều cần kiểm tra |
+| Symptom | What to Check |
 | --- | --- |
-| Restore thiếu owner/role/extension | Phạm vi backup database, global object và thành phần ngoài archive |
-| Boot lỗi giải mã/credential/keystore | Secret hoặc khóa ngoài database chưa được phục hồi đúng |
-| Issuer sai, client từ chối token | Hostname/proxy và kỳ vọng client thử chưa đồng bộ |
-| Login được nhưng quyền sai | Role/group/composite, mapper, default role và dữ liệu điểm phục hồi |
-| IdP/LDAP không hoạt động | Cô lập egress có chủ ý hay thiếu phụ thuộc thử? |
-| Provider/theme lỗi chỉ khi dùng | Tương thích artifact và đường chức năng chưa đi qua |
-| Database bị migration lại ngoài ý muốn | Node/Operator/service tự restart hoặc connection string còn trỏ nhầm |
-| V0 không chạy sau V1 | Đã dùng nhầm database U thay vì restore lại B1 |
-| Tài khoản đã thu hồi lại dùng được | Backup cũ đã phục hồi trạng thái trước thay đổi; cần delta an ninh |
-| Diễn tập nhanh nhưng production dự kiến chậm | Khác kích thước dữ liệu, I/O, mạng hoặc tải |
+| Restore lacks owners/roles/extensions | Database backup scope, global objects, external archive dependencies |
+| Boot fails decryption/credentials/keystore | External secrets or keys not restored alongside DB |
+| Wrong issuer; clients reject tokens | Hostname/proxy settings and test client expectations out of sync |
+| Login works but permissions wrong | Roles/groups/composites, mappers, default roles, and recovery-point data |
+| IdP/LDAP fails | Intentional egress isolation or missing test dependencies? |
+| Provider/theme errors only when exercised | Artifact compatibility and untested code paths |
+| Database re-migrated unintentionally | Auto-restarting node/operator or mispointed connection string |
+| V0 fails after V1 | Accidentally reused U instead of restoring B1 |
+| Revoked account works again | Old backup resurrected pre-revocation state; apply security deltas |
+| Fast drill yet production expected slow | Differences in dataset size, I/O, network, or traffic |
 
-Khi một pha thất bại, ghi kết quả đó và quay về điểm đã xác định. Không xóa log, bỏ qua lỗi restore hay chỉnh dữ liệu nội bộ chỉ để có một bảng PASS.
+When a phase fails, log the failure and revert to a known checkpoint. Never delete logs, ignore restore warnings, or patch internal tables manually just to produce a green PASS table.
 
-## 16. Kết thúc diễn tập
+## 16. Concluding the Drill
 
-Sau khi đã thu đủ bằng chứng, dừng các instance thử, thu hồi credential diễn tập và xử lý database/backup theo thời hạn lưu trữ được phép. Nếu cần giữ dữ liệu để điều tra lỗi nâng cấp, tiếp tục bảo vệ nó như dữ liệu có secret và thông tin danh tính.
+After gathering evidence, shut down rehearsal instances, revoke rehearsal credentials, and dispose of test databases and backups per permitted retention policies. If keeping data to debug upgrade failures, continue protecting it as sensitive secret- and PII-bearing material.
 
-Khôi phục mọi cấu hình tạm trên nguồn lab, xác nhận các thay đổi an ninh sau B0 vẫn đúng và cập nhật runbook bằng những bước đã thực sự kiểm chứng. Kết quả diễn tập cần nêu rõ cặp V0/V1, bộ backup, topology và phạm vi test; nó không tự động là phê duyệt triển khai production.
+Restore any temporary lab source adjustments, confirm post-B0 security changes remain intact, and update runbooks using strictly verified steps. Drill results must specify the exact V0/V1 pair, backup set, topology, and test scope; a drill pass is not automatically production deployment approval.

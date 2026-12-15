@@ -1,292 +1,292 @@
-# Admin roles và nguyên tắc quyền tối thiểu
+# Admin Roles and the Principle of Least Privilege
 
-Quyền quản trị Keycloak có thể thay đổi cách người dùng đăng nhập, quyền mà ứng dụng nhận được và những nguồn danh tính được tin cậy. Vì vậy, một tài khoản chỉ cần hỗ trợ người dùng không nên được cấp quyền sửa toàn bộ realm; một job đồng bộ một client không nên trở thành quản trị viên của cả hệ thống.
+Keycloak administrative permissions can change how users log in, which permissions applications receive, and which identity sources are trusted. Therefore, an account that only needs to support users should not be granted permission to modify an entire realm; a job syncing a single client should not become an administrator of the whole system.
 
-**Nguyên tắc quyền tối thiểu** yêu cầu chỉ cấp những khả năng cần cho nhiệm vụ, trên đúng tài nguyên, trong đúng phạm vi và khoảng thời gian cần thiết. Để áp dụng nguyên tắc này trong Keycloak, cần hiểu cả admin role rộng, quyền được thừa kế và cơ chế phân quyền quản trị chi tiết.
+The **principle of least privilege** requires granting only the capabilities needed for the task, on the right resources, within the right scope and duration. Applying this principle in Keycloak requires understanding broad admin roles, inherited permissions, and fine-grained administrative authorization mechanisms.
 
-Bài học tham chiếu Keycloak 26.8.2, áp dụng cho Admin Console, Admin REST API, CLI và automation đa nền tảng. Nội dung không phụ thuộc Java hoặc Spring.
+This lesson references Keycloak 26.8.2 and applies to the Admin Console, Admin REST API, CLI, and cross-platform automation. The content does not depend on Java or Spring.
 
-## 1. Quyền quản trị khác quyền sử dụng ứng dụng
+## 1. Administrative Permissions Differ from Application Usage Permissions
 
-Một role nghiệp vụ như `course-manager` có thể cho phép quản lý khóa học trong sản phẩm. Nó không tự cho phép sửa user, client hoặc cấu hình Keycloak.
+A business role such as `course-manager` may allow managing courses in a product. It does not automatically grant permission to modify users, clients, or Keycloak configuration.
 
-Ngược lại, một admin role Keycloak có thể tác động đến nền tảng danh tính dù người đó không có quyền nghiệp vụ trong ứng dụng. Ví dụ sửa client mapper hoặc identity provider có thể làm thay đổi token hoặc nguồn xác thực mà ứng dụng tin.
+Conversely, a Keycloak admin role can affect the identity platform even when the holder has no business permissions in the application. For example, modifying a client mapper or identity provider can alter the tokens or authentication sources that the application trusts.
 
-| Loại quyền | Tài nguyên được tác động | Ví dụ |
+| Permission type | Affected resources | Examples |
 |---|---|---|
-| Role ứng dụng | Chức năng hoặc dữ liệu sản phẩm | Duyệt nội dung khóa học |
-| Admin role Keycloak | Tài nguyên quản trị danh tính | Xem user, sửa client, cấu hình realm |
-| Fine-grained admin permission | Phạm vi tài nguyên/thao tác quản trị đã được giới hạn | Chỉ quản lý một client hoặc một nhóm user |
-| Quyền hạ tầng | Máy chủ, database, secret, deployment | Đổi cấu hình chạy hoặc đọc dữ liệu nền |
+| Application role | Product features or data | Approving course content |
+| Keycloak admin role | Identity administration resources | Viewing users, editing clients, configuring realms |
+| Fine-grained admin permission | Restricted scope of administrative resources/operations | Managing only one client or one group of users |
+| Infrastructure permission | Servers, databases, secrets, deployments | Changing runtime configuration or reading underlying data |
 
-Tên role `admin` trong một ứng dụng không đồng nghĩa với `admin` ở master realm. Khi ghi tài liệu cấp quyền, phải nêu rõ realm, client chứa role và đối tượng nhận quyền.
+The role name `admin` in an application is not synonymous with `admin` in the `master` realm. When documenting permission grants, explicitly specify the realm, the client containing the role, and the recipient principal.
 
-## 2. Ba mức quản trị cần phân biệt
+## 2. Three Administrative Levels to Distinguish
 
-Theo tài liệu Keycloak, các mức quan trọng gồm:
+According to Keycloak documentation, the key levels include:
 
-| Mức | Quyền tiêu biểu | Phạm vi |
+| Level | Typical permission | Scope |
 |---|---|---|
-| Server administrator | `admin` ở master realm | Quản trị nhiều realm trên server theo quyền cấp này |
-| Realm administrator | `realm-admin` của realm đích | Quản trị đầy đủ tài nguyên và thao tác của realm đó |
-| Delegated administrator | Quyền quản trị chi tiết phù hợp | Chỉ những tài nguyên và thao tác được cho phép |
+| Server administrator | `admin` in the `master` realm | Administers multiple realms on the server per this grant |
+| Realm administrator | `realm-admin` of the target realm | Full administration of resources and operations in that realm |
+| Delegated administrator | Appropriate fine-grained administrative permissions | Only the permitted resources and operations |
 
-Server administrator và realm administrator không bị thu hẹp bởi những fine-grained permission được tạo cho delegated admin. Mô hình được mô tả trong [Managing access to realm resources](https://www.keycloak.org/docs/26.8.2/server_admin/index.html#_realm_management).
+Server administrators and realm administrators are not restricted by fine-grained permissions created for delegated admins. This model is described in [Managing access to realm resources](https://www.keycloak.org/docs/26.8.2/server_admin/index.html#_realm_management).
 
-### 2.1. Master realm là phạm vi cần giữ chặt
+### 2.1. The `master` Realm Is a Scope to Keep Tight
 
-Master realm có các khả năng quản trị cấp server và cơ chế cấp quyền quản trị tới các realm cụ thể. Không dùng tài khoản quản trị toàn server làm tài khoản automation mặc định chỉ vì nó đã hoạt động trong thử nghiệm ban đầu.
+The `master` realm has server-level administrative capabilities and mechanisms for granting administrative access to specific realms. Do not use a server-wide admin account as the default automation account merely because it worked during initial testing.
 
-Một tác vụ chỉ phục vụ `learning-prod` cần quyền được xác định cho realm đó. Chạy API với đường dẫn realm đích không tự làm giảm quyền của một token có đặc quyền rộng hơn.
+A task serving only `learning-prod` needs permissions scoped to that realm. Calling an API with a target realm path does not automatically reduce the privileges of a more privileged token.
 
-### 2.2. Realm riêng không loại bỏ mọi rủi ro dùng chung
+### 2.2. Separate Realms Do Not Eliminate All Shared Risks
 
-Quyền quản trị realm A không nên tự trở thành quyền realm B theo cấu hình thông thường. Nhưng nếu hai realm cùng một deployment, quyền hạ tầng hoặc đặc quyền server vẫn là ranh giới khác cần quản lý.
+Administrative permissions for realm A should not automatically become permissions for realm B under normal configuration. However, if two realms share a deployment, infrastructure permissions or server privileges remain another boundary that must be governed.
 
-Không dùng kiểm soát role trong Admin Console như bằng chứng rằng người có quyền đọc database hoặc quản lý toàn bộ secret đã bị giới hạn tương tự.
+Do not use role controls in the Admin Console as proof that someone with permission to read the database or manage all secrets is similarly restricted.
 
-## 3. Những role quản trị thường gặp
+## 3. Common Administrative Roles
 
-Mỗi realm có client tích hợp `realm-management`, chứa các client role phục vụ quản trị realm. Danh sách và cách dùng được trình bày trong [Dedicated realm admin consoles](https://www.keycloak.org/docs/26.8.2/server_admin/index.html#_per_realm_admin_permissions).
+Each realm has a built-in `realm-management` client containing client roles for realm administration. The list and usage are covered in [Dedicated realm admin consoles](https://www.keycloak.org/docs/26.8.2/server_admin/index.html#_per_realm_admin_permissions).
 
-| Nhóm role | Mục đích tổng quát | Điều cần xem trước khi cấp |
+| Role group | General purpose | What to check before granting |
 |---|---|---|
-| `query-users`, `query-groups`, `query-clients`, `query-organizations` | Khả năng truy vấn/khu vực tương ứng trong giao diện quản trị | Không đồng nhất với quyền xem mọi dữ liệu; kết quả còn phụ thuộc cơ chế quyền và phiên bản |
-| `view-users`, `view-clients`, `view-realm` | Khả năng xem tài nguyên tương ứng | Phạm vi xem có thể rộng hơn một nhóm hoặc một tenant |
-| `manage-users` | Quản lý user | Có thể vượt xa một nhu cầu đọc hoặc hỗ trợ hẹp |
-| `manage-clients` | Quản lý client | Cấu hình client có thể tác động redirect, token, credential và tích hợp |
-| `manage-identity-providers` | Quản lý nguồn danh tính ngoài | Tác động tới trust, broker và mapping danh tính |
-| `manage-organizations` | Quản lý tổ chức theo phạm vi role | Không mặc định chỉ organization mà admin đang là thành viên |
-| `manage-realm` | Quản lý cấu hình realm | Cần rà tác động đến xác thực và chính sách dùng chung |
-| `view-events`, `manage-events` | Xem/quản lý sự kiện theo khả năng tương ứng | Audit có dữ liệu nhạy cảm và cần được bảo toàn |
-| `impersonation` | Khả năng hoạt động dưới danh tính người dùng theo cơ chế sản phẩm | Phạm vi và truy vết cần được xác định riêng |
-| `realm-admin` | Tập quyền quản trị realm rất rộng | Không phải lựa chọn mặc định để sửa lỗi thiếu quyền |
+| `query-users`, `query-groups`, `query-clients`, `query-organizations` | Corresponding query/section capabilities in the admin UI | Not identical to permission to view all data; results still depend on permission mechanisms and version |
+| `view-users`, `view-clients`, `view-realm` | Ability to view corresponding resources | Viewing scope may be broader than a single group or tenant |
+| `manage-users` | Manage users | May go far beyond a narrow read or support need |
+| `manage-clients` | Manage clients | Client configuration can affect redirects, tokens, credentials, and integrations |
+| `manage-identity-providers` | Manage external identity sources | Affects trust, brokering, and identity mapping |
+| `manage-organizations` | Manage organizations per role scope | Not restricted by default to organizations the admin is a member of |
+| `manage-realm` | Manage realm configuration | Must review impact on authentication and shared policies |
+| `view-events`, `manage-events` | View/manage events per corresponding capability | Audit data contains sensitive information and must be preserved |
+| `impersonation` | Ability to act under a user's identity per product mechanism | Scope and attribution must be defined separately |
+| `realm-admin` | Very broad set of realm administrative permissions | Not the default fix for a missing-permission error |
 
-Bảng mô tả mục đích, không phải danh sách quyền tối thiểu cho mọi endpoint. Một thao tác cụ thể có thể yêu cầu kết hợp quyền và điều kiện; cần đối chiếu API cùng phiên bản đang dùng.
+This table describes purposes, not a minimal permission list for every endpoint. A specific operation may require a combination of permissions and conditions; verify against the API of the exact version in use.
 
-`view` cũng không đồng nghĩa không có rủi ro. Xem user hoặc event có thể làm lộ thuộc tính cá nhân, liên kết danh tính hoặc dữ liệu hoạt động mà một vai trò hỗ trợ không cần đọc trên toàn realm.
+`view` does not mean zero risk either. Viewing users or events can expose personal attributes, identity links, or activity data that a support role does not need to read across the entire realm.
 
-## 4. Quyền thực tế có thể đến từ nhiều đường
+## 4. Effective Permissions Can Come from Multiple Paths
 
-Một user hoặc service account có thể nhận quyền qua:
+A user or service account can receive permissions via:
 
 ```text
-Role gán trực tiếp
-    + Role từ group và quan hệ group được áp dụng
-    + Role được bao hàm qua composite role
-    + Mapping từ nguồn danh tính theo cấu hình
-    -> Tập quyền cần được đánh giá cùng client/token và endpoint
+Directly assigned roles
+    + Roles from groups and applied group relationships
+    + Roles implied via composite roles
+    + Mappings from identity sources per configuration
+    -> Effective permission set to evaluate alongside client/token and endpoint
 ```
 
-Đây là sơ đồ đường cấp quyền, không phải công thức thay thế toàn bộ cơ chế kiểm tra của Keycloak.
+This is a diagram of permission-granting paths, not a formula replacing all of Keycloak's verification mechanisms.
 
-### 4.1. Composite role làm gọn cấu hình nhưng có thể giấu đặc quyền
+### 4.1. Composite Roles Simplify Configuration but Can Hide Privileges
 
-Một composite tên `support-team` có thể chứa `view-users`, nhưng cũng có thể vô tình chứa `manage-users` hoặc một composite quản trị khác. Đánh giá theo tên hiển thị của composite là chưa đủ; cần mở rộng các role con.
+A composite named `support-team` might contain `view-users`, yet accidentally also contain `manage-users` or another administrative composite. Evaluating by a composite's display name is insufficient; child roles must be expanded.
 
-Khi thay đổi một composite dùng chung, mọi đối tượng nhận composite có thể bị ảnh hưởng. Việc thêm một role mạnh vào composite để hỗ trợ một người có thể mở rộng quyền cho cả nhóm.
+When modifying a shared composite, every principal receiving that composite can be affected. Adding a powerful role to a composite to help one person can expand privileges for an entire group.
 
-### 4.2. Gỡ một role trực tiếp chưa chắc đã thu hồi được quyền
+### 4.2. Removing a Direct Role Does Not Guarantee Revocation
 
-Nếu user vẫn nhận role đó qua group hoặc composite, quyền còn tồn tại. Quy trình thu hồi cần tìm nguồn gán thực sự và kiểm chứng bằng khả năng API sau khi xử lý token/session phù hợp.
+If the user still receives that role via a group or composite, the permission persists. Revocation procedures must trace the actual assignment source and verify via API capabilities after appropriate token/session handling.
 
-Cũng cần rà role mặc định hoặc các mapper có thể cấp lại quyền ở lần đăng nhập/sync tiếp theo. Một thao tác xóa role hôm nay không có tác dụng lâu dài nếu nguồn có thẩm quyền vẫn tái gán nó ngày mai.
+Default roles or mappers that may re-grant permissions on the next login/sync must also be reviewed. Removing a role today has no lasting effect if an authoritative source re-assigns it tomorrow.
 
-### 4.3. Client scope và loại token cũng liên quan
+### 4.3. Client Scopes and Token Types Also Matter
 
-Role được gán cho user/service account chưa tự chứng minh mọi token xin từ mọi client đều được dùng để thực hiện quyền đó. Client scope, role scope mapping và cơ chế đánh giá tương ứng có thể giới hạn ngữ cảnh sử dụng.
+A role assigned to a user/service account does not automatically prove that every token requested from every client can exercise that permission. Client scopes, role scope mappings, and corresponding evaluation mechanisms can restrict the usage context.
 
-Ngược lại, đừng kết luận không có quyền chỉ vì một token không hiện claim theo hình dạng quen thuộc; phiên bản hoặc client có thể dùng loại token và cơ chế tra quyền khác. Token là dữ liệu chẩn đoán trong đúng hợp đồng; phép kiểm tra quyết định vẫn là hành vi của endpoint theo cấu hình thực tế.
+Conversely, do not conclude a lack of permission merely because a token does not display a claim in a familiar shape; the version or client may use a different token type and authorization lookup mechanism. Tokens are diagnostic data within their contract; the decisive check remains endpoint behavior under the actual configuration.
 
-Không sửa payload JWT hoặc thêm chuỗi role vào request để cấp quyền. Role mapping và policy phải được thay đổi bằng giao diện quản trị được phép.
+Never edit JWT payloads or inject role strings into requests to grant permissions. Role mappings and policies must be modified through authorized administrative interfaces.
 
-## 5. Fine-grained admin permissions giúp giới hạn tài nguyên
+## 5. Fine-Grained Admin Permissions Help Restrict Resources
 
-Admin role rộng thuận tiện cho phân công theo loại công việc nhưng thường chưa đủ khi cần “chỉ quản lý user của nhóm A” hoặc “chỉ cập nhật client X”. Fine-grained admin permissions — FGAP — cho phép biểu diễn điều kiện theo tài nguyên và thao tác mà phiên bản hỗ trợ.
+Broad admin roles are convenient for dividing work by job type, but are often insufficient when you need "manage only users in group A" or "update only client X". Fine-grained admin permissions — FGAP — allow expressing conditions by resource and operation as supported by the version.
 
-FGAP phục vụ thao tác quản trị Keycloak qua Admin Console và Admin API. Nó không tự tạo quyền trên khóa học, hóa đơn hoặc dữ liệu riêng của ứng dụng.
+FGAP serves Keycloak administrative operations via the Admin Console and Admin API. It does not automatically create permissions on courses, invoices, or application-specific data.
 
-### 5.1. Không cấp role rộng rồi kỳ vọng FGAP thu hẹp nó
+### 5.1. Do Not Grant a Broad Role Expecting FGAP to Narrow It
 
-Một lỗi thiết kế thường gặp:
+A common design mistake:
 
 ```text
-Mục tiêu: chỉ quản lý client learning-portal
-Cấu hình:
-    - cấp manage-clients trên realm
-    - thêm permission chỉ cho learning-portal
-Kỳ vọng sai: permission chi tiết sẽ tự chặn mọi client khác
+Goal: manage only client learning-portal
+Configuration:
+    - grant manage-clients at realm level
+    - add permission only for learning-portal
+False expectation: fine-grained permission will automatically block all other clients
 ```
 
-Theo tài liệu Keycloak, các admin role rộng liên quan có thể bỏ qua cơ chế FGAP đối với tài nguyên đó. Vì vậy phải rà và loại những đường cấp quyền rộng không cần thiết trước khi dựa vào permission chi tiết. Xem [Delegating realm administration using permissions](https://www.keycloak.org/docs/26.8.2/server_admin/index.html#_fine_grain_permissions).
+According to Keycloak documentation, the relevant broad admin roles can bypass the FGAP mechanism for those resources. Therefore, unnecessary broad permission-granting paths must be reviewed and removed before relying on fine-grained permissions. See [Delegating realm administration using permissions](https://www.keycloak.org/docs/26.8.2/server_admin/index.html#_fine_grain_permissions).
 
-Không mặc định có một quy tắc “deny chi tiết luôn thắng mọi admin role”. Server/realm admin đặc quyền không phải đối tượng mà các giới hạn delegated permission sẽ tự thu hẹp.
+Do not assume a rule that "a fine-grained deny always overrides every admin role". Privileged server/realm admins are not targets that delegated permission restrictions automatically narrow.
 
-### 5.2. View, manage và các scope chuyên biệt không đồng nghĩa nhau
+### 5.2. View, Manage, and Specialized Scopes Are Not Synonymous
 
-Trong mô hình FGAP hiện hành được tham chiếu, các scope quản trị có tính độc lập; `manage` không tự kéo theo `view` theo một quan hệ bắc cầu chung. Một số loại tài nguyên còn có scope riêng cho role mapping, group membership, reset password hoặc impersonation.
+In the referenced current FGAP model, administrative scopes are independent; `manage` does not automatically imply `view` by a general transitive rule. Some resource types also have dedicated scopes for role mapping, group membership, password reset, or impersonation.
 
-Cần chọn đúng khả năng cho nhu cầu thực tế và kiểm tra các quan hệ giữa hai đầu của thao tác. Chẳng hạn thay đổi group membership có thể liên quan cả user lẫn group đích. Không sửa bằng cách cấp thêm toàn bộ quyền quản trị chỉ vì UI chưa hiện đủ mục.
+Select the exact capability for the actual requirement and inspect relationships at both ends of an operation. For example, changing group membership may involve both the user and the target group. Do not fix a UI display issue by granting full administrative permissions just because items did not appear in the UI.
 
-Các phiên bản FGAP có khác biệt đáng kể. Cấu hình phải được đối chiếu với bản Keycloak đang chạy, không lấy một ví dụ FGAP cũ rồi giả định policy và scope còn nguyên ngữ nghĩa.
+FGAP versions differ significantly. Configurations must be checked against the running Keycloak version rather than taking an old FGAP example and assuming policies and scopes retain the same semantics.
 
-## 6. Bắt đầu từ nhiệm vụ, không bắt đầu từ danh sách role
+## 6. Start from the Task, Not from the Role List
 
-Một yêu cầu cấp quyền nên có dạng:
+A permission grant request should look like:
 
 ```text
-Chủ thể: helpdesk-lan
-Nhiệm vụ: xem thông tin hỗ trợ và xử lý mật khẩu cho user thuộc nhóm được giao
-Tài nguyên: tập user đã xác định trong learning-prod
-Không gian: realm learning-prod
-Nguồn quyền: role/FGAP đã thiết kế
-Thời hạn và chủ sở hữu: được ghi nhận trong quy trình quản trị
+Principal: helpdesk-lan
+Task: view support details and handle passwords for users in assigned group
+Resources: identified user set in learning-prod
+Scope space: realm learning-prod
+Permission source: designed roles/FGAP
+Duration and owner: recorded in governance process
 ```
 
-Các giới hạn là một phần của nhiệm vụ, không phải phần bổ sung sau khi đã cấp quyền mạnh.
+Constraints are part of the task, not an afterthought added after powerful privileges have already been granted.
 
 ### 6.1. Helpdesk
 
-Nếu nhu cầu chỉ là hỗ trợ một tập user, cần đánh giá quyền xem phù hợp và khả năng reset tương ứng, giới hạn theo tài nguyên nếu có yêu cầu. Không tự thêm impersonation, quản lý client hoặc sửa realm.
+If the need is only to support a subset of users, evaluate appropriate viewing permissions and corresponding reset capabilities, restricted by resource if required. Do not automatically add impersonation, client management, or realm modification.
 
-Reset credential là thao tác mạnh vì có thể ảnh hưởng khả năng truy cập tài khoản. Phải xác định user nhạy cảm nào không thuộc phạm vi hỗ trợ thường ngày và cách kiểm chứng chính sách đó.
+Resetting credentials is a powerful operation because it affects account access. Identify which sensitive users fall outside routine support scope and how that policy is verified.
 
-### 6.2. Automation deployment
+### 6.2. Deployment Automation
 
-Nếu pipeline chỉ cần cập nhật một client đã được giao, dùng danh tính máy riêng và phạm vi phù hợp client đó. Không cho pipeline quản lý user hoặc identity provider nếu nhiệm vụ không yêu cầu.
+If a pipeline only needs to update an assigned client, use a dedicated machine identity and scope matching that client. Do not let the pipeline manage users or identity providers if the task does not require it.
 
-Việc sửa redirect URI, mapper hoặc client scope có thể làm thay đổi ranh giới bảo mật của ứng dụng. “Chỉ sửa client” vẫn là một quyền quản trị cần được đánh giá, không phải thao tác cấu hình ít ảnh hưởng mặc định.
+Modifying redirect URIs, mappers, or client scopes can alter application security boundaries. "Edit client only" is still an administrative permission that must be evaluated, not a low-impact configuration task by default.
 
-### 6.3. Audit và quan sát
+### 6.3. Audit and Observability
 
-Một danh tính đọc sự kiện cần phạm vi và dữ liệu phù hợp, không cần quyền xóa sự kiện hoặc thay đổi cấu hình logging chỉ để xuất báo cáo.
+An event-reading identity needs appropriate scope and data access; it does not need permission to delete events or change logging configuration merely to generate reports.
 
-Nếu cần dữ liệu đã lọc theo tenant, phải xác nhận API/quyền thực tế có cung cấp đúng giới hạn đó. Không cấp đọc toàn realm rồi trông cậy vào giao diện báo cáo để che dữ liệu không thuộc phạm vi.
+If tenant-filtered data is required, confirm that the actual API/permissions enforce that exact boundary. Do not grant realm-wide read access and rely on a reporting UI to hide out-of-scope data.
 
-## 7. Những đường leo thang quyền cần xem khi phân công
+## 7. Privilege Escalation Paths to Review During Delegation
 
-Đánh giá khả năng theo kết quả cuối cùng, không chỉ tên endpoint.
+Evaluate capabilities by their end outcome, not just the endpoint name.
 
-| Khả năng được cấp | Điều cần phân tích |
+| Granted capability | What must be analyzed |
 |---|---|
-| Gán role cho user hoặc group | Có thể gán role mạnh hơn nhu cầu hoặc gán cho chính mình không? |
-| Sửa composite role | Có thể làm nhiều tài khoản nhận thêm quyền qua composite không? |
-| Quản lý group membership | Group đích có chứa quyền quản trị hoặc quyền nhạy cảm không? |
-| Reset credential/impersonation | Có thể kiểm soát hoặc truy cập danh tính ngoài phạm vi không? |
-| Sửa client/mapper | Có thể thay đổi nơi trả token hoặc claim quyền không? |
-| Sửa IdP | Có thể thay nguồn danh tính, mapping hoặc đích nhận credential không? |
-| Sửa chính sách quản trị | Có thể tự mở rộng tập tài nguyên được phép không? |
+| Assign roles to users or groups | Can they assign a stronger role than needed or assign to themselves? |
+| Edit composite roles | Could this cause multiple accounts to gain extra permissions via the composite? |
+| Manage group membership | Does the target group carry administrative or sensitive permissions? |
+| Reset credentials/impersonation | Can they take control of or access identities outside scope? |
+| Edit clients/mappers | Can they change where tokens are returned or alter permission claims? |
+| Edit IdPs | Can they alter identity sources, mappings, or credential destinations? |
+| Edit administrative policies | Can they expand the set of permitted resources for themselves? |
 
-Các bản Keycloak có những kiểm soát bảo vệ riêng cho thao tác nhạy cảm. Tuy nhiên, đội triển khai vẫn cần kiểm chứng phạm vi được cấp trên đúng phiên bản và không bỏ qua một đường gián tiếp chỉ vì quyền ban đầu nghe có vẻ hẹp.
+Keycloak versions have dedicated protective controls for sensitive operations. However, deployment teams still need to verify the granted scope on the exact version and avoid overlooking an indirect path merely because the initial permission sounds narrow.
 
-Nếu một delegated admin được quản lý thành viên group, nhưng group đó mang role quản trị mạnh, thao tác thêm thành viên có thể trở thành thao tác cấp đặc quyền. Quyền ở hai lớp phải được thiết kế cùng nhau.
+If a delegated admin is permitted to manage group members, yet that group holds strong admin roles, adding members becomes a privilege-granting operation. Permissions at both layers must be designed together.
 
-Không cấp khả năng sửa chính policy đang dùng để giới hạn chính chủ thể đó nếu chưa có mô hình kiểm soát riêng. Việc tách người quản lý policy khỏi người thực hiện công việc thường giúp ranh giới dễ kiểm tra hơn.
+Do not grant ability to modify the very policy used to constrain that principal without a dedicated control model. Separating policy managers from task executors generally makes boundaries easier to verify.
 
-## 8. Danh tính con người và automation cần cách quản lý khác nhau
+## 8. Human and Automation Identities Require Different Management
 
-### 8.1. Người quản trị
+### 8.1. Human Administrators
 
-Dùng tài khoản có thể quy trách nhiệm cho từng người và bảo vệ xác thực phù hợp, như MFA theo chính sách. Không dùng chung một tài khoản quản trị giữa cả đội nếu cần biết ai đã thay đổi cấu hình.
+Use individually accountable accounts with appropriate authentication protections, such as policy-required MFA. Do not share a single admin account across a team when you need to know who modified configuration.
 
-Tách công việc thường ngày khỏi quyền khẩn cấp khi yêu cầu vận hành cần điều đó. Một tài khoản break-glass cần được bảo vệ, giám sát và chỉ dùng theo quy trình đã xác định; nó không nên trở thành lựa chọn tiện lợi hằng ngày.
+Separate daily work from emergency privileges when operational requirements call for it. A break-glass account must be protected, monitored, and used only under a defined procedure; it should not become an everyday convenience.
 
-Quyền tạm thời cần một cơ chế nâng/hạ quyền thật sự. Không giả định role Keycloak tự hết hạn chỉ vì tài liệu yêu cầu ghi “cấp trong hai giờ” mà chưa có cơ chế thực thi hoặc quy trình thu hồi.
+Temporary permissions need a real elevation/revocation mechanism. Do not assume a Keycloak role expires automatically just because a ticket says "grant for two hours" without an enforcement mechanism or revocation workflow.
 
-### 8.2. Service account
+### 8.2. Service Accounts
 
-Mỗi nhóm automation có phạm vi khác nhau nên có danh tính phù hợp để cấp quyền, rotation và audit độc lập. Không dùng tài khoản admin cá nhân cùng mật khẩu để chạy cron hoặc pipeline.
+Each automation group with a distinct scope should have an appropriate identity for independent authorization, rotation, and auditing. Do not use a personal admin account and password to run cron jobs or pipelines.
 
-Khi dùng service account gọi Admin REST API, role quản trị được gán cho service-account user theo cơ chế của client. Client credential và quyền quản trị là hai phần cần quản lý: có credential hợp lệ chưa có nghĩa được phép quản trị, còn credential lộ của client có quyền rộng có thể gây ảnh hưởng lớn.
+When using a service account to call the Admin REST API, administrative roles are assigned to the client's service-account user per Keycloak's mechanism. Client credentials and administrative permissions are two separate aspects to manage: having valid credentials does not imply administrative authorization, while leaked credentials for an overly privileged client can cause massive impact.
 
-Không đưa token quản trị hoặc credential của service account vào frontend. Backend đại diện nhiều tenant cũng phải kiểm tra quyền caller trước khi dùng danh tính quản trị mạnh của mình để thao tác thay.
+Do not place administrative tokens or service account credentials in a frontend. A multi-tenant backend must also verify caller permissions before using its own strong administrative identity to act on their behalf.
 
-## 9. Quy trình cấp và rà quyền có thể kiểm chứng
+## 9. A Verifiable Permission Granting and Review Process
 
-Một quy trình tham khảo:
+A reference process:
 
-1. Liệt kê những thao tác cần thực hiện cùng tài nguyên đích.
-2. Chọn danh tính người hoặc service account phù hợp.
-3. Kiểm tra quyền đã có qua mọi nguồn trước khi thêm quyền mới.
-4. Chọn role/FGAP đúng phiên bản và đúng phạm vi; tránh role rộng không cần thiết.
-5. Rà client, token scope và cách truy cập UI/API tương ứng.
-6. Kiểm chứng các thao tác được phép và những thao tác bắt buộc bị từ chối.
-7. Ghi chủ sở hữu, lý do, thời hạn rà soát và cách thu hồi.
-8. Theo dõi audit sau khi quyền được dùng thật.
+1. List the operations to be performed along with target resources.
+2. Select the appropriate human or service account identity.
+3. Inspect existing permissions across all sources before adding new ones.
+4. Select version- and scope-accurate roles/FGAP; avoid unnecessary broad roles.
+5. Review clients, token scopes, and corresponding UI/API access paths.
+6. Verify both allowed operations and operations that must be denied.
+7. Record the owner, justification, review deadline, and revocation method.
+8. Monitor audit logs after permissions enter real use.
 
-Khi UI báo thiếu quyền, đừng lặp theo vòng “thêm role cho đến khi hết lỗi”. Xác định request bị từ chối và capability cụ thể còn thiếu. Một role query để hiển thị khu vực, quyền view để thấy tài nguyên và quyền thay đổi tài nguyên có thể là những lớp khác nhau.
+When the UI reports insufficient permissions, do not iterate in a loop of "add roles until the error goes away." Identify the rejected request and the exact missing capability. A query role to show a section, view permission to see resources, and permission to modify resources may be separate layers.
 
-### 9.1. Ghi quyết định bằng capability
+### 9.1. Record Decisions by Capability
 
-Một bản ghi cấu hình khái niệm có thể là:
+A conceptual configuration record might look like:
 
 ```json
 {
   "principal": "client-sync-learning-portal",
   "realm": "learning-prod",
-  "purpose": "dong-bo-cau-hinh-client-duoc-giao",
+  "purpose": "sync-assigned-client-configuration",
   "target_clients": ["learning-portal"],
   "approved_capabilities": ["view-target-client", "update-approved-settings"],
   "owner": "identity-platform-team",
-  "review_policy": "theo-chu-ky-cua-to-chuc"
+  "review_policy": "per-organization-cycle"
 }
 ```
 
-Các capability trong ví dụ là ngôn ngữ thiết kế, không phải role hoặc scope Keycloak có thể tạo bằng cách gửi nguyên JSON này. Khi triển khai, chúng phải được ánh xạ sang quyền thật và kiểm chứng endpoint.
+The capabilities in the example are design language, not Keycloak roles or scopes that can be created by submitting this JSON as-is. During implementation, they must be mapped to real permissions and verified at the endpoints.
 
-## 10. Kiểm chứng cả trường hợp cho phép và từ chối
+## 10. Verify Both Allowed and Denied Cases
 
-Không chỉ đăng nhập được Admin Console rồi coi việc cấp quyền đã đúng. Cần gọi đường thao tác thực tế bằng chính danh tính đã được giới hạn và token được cấp theo luồng dự kiến.
+Merely being able to log into the Admin Console does not prove permissions are configured correctly. Exercise the actual execution path using the restricted identity itself and a token issued via the intended flow.
 
-Ví dụ một yêu cầu đọc minh họa:
+Example illustrative read request:
 
 ```http
 GET /admin/realms/learning-prod/users/{user-id}
-Authorization: Bearer <ACCESS_TOKEN_CUA_DANH_TINH_DUOC_KIEM_TRA>
+Authorization: Bearer <ACCESS_TOKEN_OF_TESTED_IDENTITY>
 ```
 
-Đối chiếu hợp đồng endpoint và quyền với [Keycloak Admin REST API](https://www.keycloak.org/docs-api/26.8.1/rest-api/). Không dùng token của tài khoản toàn quyền để thử thay cho tài khoản delegated.
+Verify endpoint contracts and permissions against the [Keycloak Admin REST API](https://www.keycloak.org/docs-api/26.8.1/rest-api/). Do not use a fully privileged account's token to test in place of the delegated account.
 
-Một ma trận kiểm chứng cho helpdesk có thể gồm:
+A verification matrix for helpdesk might include:
 
-| Trường hợp | Kết quả mong muốn theo thiết kế |
+| Case | Expected outcome per design |
 |---|---|
-| Xem user thuộc phạm vi hỗ trợ | Được phép với đúng dữ liệu cần thiết |
-| Xem user ngoài phạm vi | Không lộ dữ liệu ngoài hợp đồng |
-| Reset credential trong phạm vi và điều kiện được giao | Được phép |
-| Gán role quản trị cho chính mình | Bị từ chối |
-| Thêm mình vào group có đặc quyền | Bị từ chối nếu ngoài nhiệm vụ |
-| Sửa client hoặc authentication flow | Bị từ chối |
-| Đổi target realm trên request | Không trở thành quyền ở realm khác |
-| Gọi API trực tiếp thay vì bấm UI | Vẫn giữ đúng kiểm soát |
+| View user within support scope | Permitted with exact needed data |
+| View user outside scope | No out-of-contract data exposed |
+| Reset credentials within assigned scope and conditions | Permitted |
+| Assign administrative role to self | Denied |
+| Add self to privileged group | Denied if outside task |
+| Edit client or authentication flow | Denied |
+| Change target realm in request | Does not grant permissions in another realm |
+| Call API directly instead of clicking UI | Same controls enforced |
 
-Cần kiểm tra API search/list cùng dữ liệu chi tiết. Một màn hình không hiển thị user chưa chứng minh endpoint tìm kiếm hoặc endpoint khác không thể trả thông tin đó.
+Also test search/list APIs alongside detail endpoints. A screen not displaying a user does not prove a search endpoint or another endpoint cannot return that information.
 
-Nếu quyền phụ thuộc group/composite, thử cả thay đổi các quan hệ thừa kế. Nếu có nhiều client dùng để lấy token quản trị, thử đúng client có scope hạn chế và client của luồng vận hành thực tế.
+If permissions depend on groups/composites, test changes to inheritance relationships as well. If multiple clients are used to obtain admin tokens, test with the exact scope-restricted client and the actual operational flow's client.
 
-## 11. Thu hồi quyền và quan sát sau thay đổi
+## 11. Permission Revocation and Post-Change Observation
 
-Thu hồi cần xử lý nguồn gán thực sự: role trực tiếp, group, composite, mapper hoặc nguồn đồng bộ. Sau đó xem cơ chế token/session và thời gian phản ánh thay đổi của tích hợp.
+Revocation must address the real assignment source: direct roles, groups, composites, mappers, or sync sources. Then examine token/session mechanisms and how long it takes integrations to reflect changes.
 
-Không mặc định thao tác gỡ role làm mọi token đã cấp và mọi kết quả cache của thành phần khác thay đổi ngay. Với nhu cầu khóa khẩn cấp, cần quy trình được thiết kế và kiểm chứng ở những điểm thực thi liên quan.
+Do not assume removing a role immediately invalidates all issued tokens and all cached results in other components. For emergency lockdown needs, a designed and tested procedure is required at all relevant enforcement points.
 
-Bật audit phù hợp để theo dõi actor, tài nguyên, thao tác, thời gian và kết quả. Thay đổi role mapping, membership group đặc quyền, client, IdP hoặc policy quản trị là những sự kiện cần khả năng điều tra.
+Enable appropriate auditing to track actor, resource, operation, timestamp, and outcome. Changes to role mappings, privileged group memberships, clients, IdPs, or administrative policies are events requiring investigative visibility.
 
-Không ghi bearer token, client secret hoặc credential vào log. Nếu lưu representation của admin operation, đánh giá dữ liệu nhạy cảm có thể đi kèm và giới hạn quyền xem.
+Do not log bearer tokens, client secrets, or credentials. If storing representations of admin operations, evaluate what sensitive data may accompany them and restrict read access.
 
-Rà định kỳ những danh tính không còn chủ sở hữu, service account không còn dùng, role tạm chưa thu hồi và composite đã thay đổi nội dung. Một cấu hình quyền tối thiểu tại thời điểm tạo có thể trở nên quá rộng sau nhiều lần chỉnh sửa.
+Periodically review ownerless identities, unused service accounts, unrevoked temporary roles, and composites whose contents have changed. A permission configuration that was minimal at creation can become overly broad after multiple edits.
 
-## 12. Các sai lầm cần tránh
+## 12. Mistakes to Avoid
 
-| Sai lầm | Hệ quả |
+| Mistake | Consequence |
 |---|---|
-| Dùng master admin cho mọi script | Một credential bị lộ có thể ảnh hưởng nhiều realm |
-| Cấp realm-admin để sửa nhanh lỗi 403 | Mở rộng quyền vượt nhiệm vụ và làm mất ý nghĩa giới hạn delegated |
-| Cấp role rộng rồi thêm FGAP hẹp | Có thể giữ đường bypass qua role rộng |
-| Chỉ xem role gán trực tiếp | Bỏ sót group, composite hoặc mapper cấp lại quyền |
-| Đồng nhất read-only với không nhạy cảm | Dữ liệu user/audit bị đọc ngoài nhu cầu |
-| Chỉ thử bằng UI | Bỏ sót API hoặc đường tìm kiếm trực tiếp |
-| Bỏ qua group đích khi cấp quyền membership | Có thể mở đường nhận đặc quyền qua group |
-| Dùng một service account cho nhiều nhiệm vụ | Khó giới hạn, luân chuyển và quy trách nhiệm |
+| Using `master` admin for every script | One leaked credential can compromise multiple realms |
+| Granting `realm-admin` as a quick fix for 403 | Expands privileges beyond the task and defeats delegated boundaries |
+| Granting a broad role then adding narrow FGAP | May leave a bypass path via the broad role |
+| Inspecting only directly assigned roles | Misses groups, composites, or mappers re-granting permissions |
+| Equating read-only with non-sensitive | User/audit data gets read beyond operational need |
+| Testing only through the UI | Misses direct API or search endpoints |
+| Ignoring the target group when granting membership permissions | Can open a privilege acquisition path via groups |
+| Using one service account for many tasks | Hard to scope, rotate, and attribute accountability |
 
-Quyền tối thiểu đạt được khi đội vận hành giải thích được chủ thể nào được làm thao tác nào, trên tài nguyên nào, vì nhiệm vụ gì và thu hồi bằng cách nào. Trong Keycloak, điều đó đòi hỏi hiểu đúng phạm vi admin role, các đường thừa kế và FGAP, rồi kiểm chứng bằng hành vi thật của API và giao diện quản trị.
+Least privilege is achieved when operations teams can explain which principal can perform which operation, on which resource, for what task, and how it is revoked. In Keycloak, that requires understanding admin role scopes, inheritance paths, and FGAP, then verifying them against actual API and admin console behavior.

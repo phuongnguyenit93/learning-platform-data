@@ -1,23 +1,23 @@
-# JSON number limits: giới hạn giá trị, độ chính xác và chi phí xử lý số trong API
+# JSON number limits: bounding numeric values, precision, and processing cost in APIs
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học này, người học có thể:
+After completing this lesson, readers will be able to:
 
-1. Phân biệt **cú pháp số JSON**, giá trị toán học và kiểu số thực tế mà parser/runtime tạo ra.
-2. Giải thích vì sao `9007199254740993`, `1e400`, `0.1`, `-0` và một numeric token rất dài có thể gây những vấn đề **khác nhau** dù đều liên quan đến JSON numbers.
-3. Đặt **JSON number limits** theo từng chiều: kích thước token, chữ số có nghĩa, số chữ số phần thập phân, độ lớn exponent, miền giá trị, dấu và ngân sách cho toàn request.
-4. Áp dụng **kiểm kiểu nghiêm ngặt**, ranh giới `min/max`, `safe integer`, decimal chính xác, cùng quy tắc không âm, không bằng 0 hoặc số trang tối đa theo nghiệp vụ.
-5. Phân biệt hành vi của JavaScript/Node.js, Python, Go và Java đối với overflow, underflow, precision, `NaN`/`Infinity` và số nguyên lớn.
-6. Biết khi nào phải thiết kế API dùng **chuỗi decimal có schema** cho tiền, định danh hoặc giá trị lớn thay vì JSON number.
-7. Hiểu giới hạn số là một lớp phòng vệ chống **resource exhaustion, business logic abuse và lỗi chuyển đổi kiểu**, nhưng không thay authorization, SQL parameterization hoặc kiểm quyền khi dùng số như tham số của parser khác.
-8. Viết unit/integration tests bao phủ boundary values, numeric representation, pagination, số tiền, số lượng, parser behavior và dữ liệu đã lưu từ hệ thống khác.
+1. Distinguish **JSON numeric syntax**, mathematical values, and the actual numeric types created by parsers and runtimes.
+2. Explain why `9007199254740993`, `1e400`, `0.1`, `-0`, and a very long numeric token cause **distinct problems** even though all involve JSON numbers.
+3. Define **JSON number limits** across dimensions: token length, significant digits, fractional digits, exponent magnitude, value range, sign, and per-request budgets.
+4. Apply **strict type checking**, `min/max` bounds, `safe integer` checks, exact decimals, and business rules for non-negativity, non-zero values, or maximum page sizes.
+5. Distinguish how JavaScript/Node.js, Python, Go, and Java behave with overflow, underflow, precision, `NaN`/`Infinity`, and large integers.
+6. Know when to design APIs using **schema-validated decimal strings** for money, identifiers, or large values instead of JSON numbers.
+7. Understand that numeric limits defend against **resource exhaustion, business logic abuse, and type-conversion bugs**, without replacing authorization, SQL parameterization, or permission checks when numbers serve as parameters to other parsers.
+8. Write unit/integration tests covering boundary values, numeric representation, pagination, monetary amounts, quantities, parser behavior, and persisted data from external systems.
 
-Bài thuộc chương **API và JSON** của module **SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION**. Module nghiên cứu injection khi dữ liệu không tin cậy bị diễn giải như lệnh, truy vấn hoặc cú pháp thực thi, bao quát SQL/NoSQL, OS command, LDAP, XPath, template, XSS và prompt injection, cùng các kỹ thuật tham số hóa, output encoding, kiểm thử và phòng vệ theo ngữ cảnh. Trọng tâm trực tiếp ở đây là **JSON number limits**: kiểm soát giá trị số khi chuyển qua ranh giới parser, kiểu dữ liệu, nghiệp vụ và tài nguyên; không biến các giả định về kiểu số thành cơ hội lạm dụng API.
+This lesson belongs to the **APIs and JSON** chapter of the **SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION** module. The module investigates injection when untrusted data is interpreted as commands, queries, or executable syntax, spanning SQL/NoSQL, OS command, LDAP, XPath, template, XSS, and prompt injection, along with parameterization, output encoding, testing, and context-aware defenses. The direct focus here is **JSON number limits**: controlling numeric values across parser, data-type, business, and resource boundaries rather than letting assumptions about numeric types enable API abuse.
 
-## 1. Vì sao một số JSON có thể là vấn đề bảo mật?
+## 1. Why can a JSON number be a security issue?
 
-Một API nhận request:
+An API receives a request:
 
 ~~~http
 POST /api/reports/export HTTP/1.1
@@ -26,15 +26,15 @@ Content-Type: application/json
 {"reportId":"report-42","pageSize":20,"copies":1}
 ~~~
 
-Mục đích hợp lệ: chỉ xuất dữ liệu mà người dùng có quyền, với kích thước trang và số bản sao giới hạn. Nếu backend không ràng buộc `pageSize` hay `copies`, một input có thể tạo hàng triệu truy vấn/bản sao, làm quá tải DB, CPU, disk hoặc queue.
+Intended purpose: export only data the user is authorized to access, with bounded page size and copy count. If the backend fails to constrain `pageSize` or `copies`, an input can generate millions of queries or copies, overloading the DB, CPU, disk, or queue.
 
-Một loại lỗi khác: người dùng gửi số có magnitude/precision vượt khả năng biểu diễn của runtime, backend làm tròn hoặc đổi kiểu rồi dùng nó như ID, đơn giá hoặc số dư. Khi đó vấn đề không nhất thiết là **injection vào cú pháp**: nó có thể là **integer precision loss, overflow, authorization mismatch hoặc business logic abuse**.
+Another failure class: a user sends a number whose magnitude or precision exceeds what the runtime can represent; the backend rounds or casts it, then uses it as an ID, unit price, or balance. Here the issue is not necessarily **syntax injection**: it may be **integer precision loss, overflow, authorization mismatch, or business logic abuse**.
 
-### Ranh giới tổng quát
+### Overall boundaries
 
 ~~~mermaid
 flowchart TD
-    A["HTTP/JSON bytes"] --> B["Giới hạn body bytes/depth"]
+    A["HTTP/JSON bytes"] --> B["Body byte/depth limits"]
     B --> C["JSON lexical parsing"]
     C --> D["Runtime numbers / decimal representation"]
     D --> E["Schema: type + precision + range"]
@@ -43,11 +43,11 @@ flowchart TD
     G --> H["Bounded execution + safe serialization"]
 ~~~
 
-Mỗi tầng có câu hỏi riêng. Một chuỗi là **JSON hợp lệ** không đồng nghĩa giá trị đã **được biểu diễn chính xác**, không đồng nghĩa nằm trong **miền nghiệp vụ cho phép**, cũng không đồng nghĩa user được cấp quyền thực hiện thao tác tương ứng.
+Each layer asks a different question. A string being **valid JSON** does not mean the value is **represented accurately**, falls within the **permitted business domain**, or that the user is authorized to perform the corresponding action.
 
-## 2. JSON number là một dạng token trong ngữ pháp
+## 2. A JSON number is a grammar token
 
-JSON mô tả một `number` với một phần integer, optional fractional part và optional exponent. Dạng khái niệm:
+JSON describes a `number` with an integer part, optional fractional part, and optional exponent. Conceptual grammar:
 
 ~~~text
 number = [ "-" ] int [ frac ] [ exp ]
@@ -56,40 +56,40 @@ frac   = "." 1*digit
 exp    = ("e" | "E") ["+" | "-"] 1*digit
 ~~~
 
-Ví dụ:
+Examples:
 
-| Numeric token | JSON lexical syntax | Ghi chú |
+| Numeric token | JSON lexical syntax | Notes |
 |---|---|---|
-| `0` | Hợp lệ | Số 0 |
-| `-0` | Hợp lệ | Có dấu âm ở dạng text; hậu quả runtime tùy parser |
-| `17` | Hợp lệ | Số nguyên |
-| `-17` | Hợp lệ | Số âm |
-| `0.125` | Hợp lệ | Thập phân |
-| `2e3` | Hợp lệ | Dạng exponent, giá trị toán học 2000 |
-| `1E-6` | Hợp lệ | Exponent âm |
-| `1e400` | Hợp lệ về cú pháp | Có thể vượt floating-point range runtime |
-| `01` | Không hợp lệ | Leading zero |
-| `+1` | Không hợp lệ | Dấu `+` đầu token không thuộc JSON number grammar |
-| `.5` | Không hợp lệ | Thiếu phần nguyên trước dấu chấm |
-| `1.` | Không hợp lệ | Thiếu chữ số sau dấu chấm |
-| `1e` | Không hợp lệ | Exponent thiếu chữ số |
-| `NaN` | Không hợp lệ | Không phải literal JSON number |
-| `Infinity` | Không hợp lệ | Không thuộc JSON |
-| `0x10` | Không hợp lệ | JSON không dùng hexadecimal literal |
+| `0` | Valid | Zero |
+| `-0` | Valid | Negative sign in text; runtime effect depends on parser |
+| `17` | Valid | Integer |
+| `-17` | Valid | Negative number |
+| `0.125` | Valid | Decimal |
+| `2e3` | Valid | Exponent form, mathematical value 2000 |
+| `1E-6` | Valid | Negative exponent |
+| `1e400` | Syntactically valid | May exceed runtime floating-point range |
+| `01` | Invalid | Leading zero |
+| `+1` | Invalid | Leading `+` sign is outside JSON number grammar |
+| `.5` | Invalid | Missing integer part before decimal point |
+| `1.` | Invalid | Missing digits after decimal point |
+| `1e` | Invalid | Exponent missing digits |
+| `NaN` | Invalid | Not a standard JSON number literal |
+| `Infinity` | Invalid | Not part of JSON |
+| `0x10` | Invalid | JSON does not use hexadecimal literals |
 
-**Phân biệt định dạng trước parse và giá trị sau parse:** `1`, `1.0`, `1e0` có cùng giá trị toán học nhưng biểu diễn text khác nhau. Sau khi parser đã tạo một kiểu số, dạng text ban đầu có thể **không được giữ lại**.
+**Distinguish pre-parse lexical form from post-parse value:** `1`, `1.0`, and `1e0` share the same mathematical value yet have distinct text representations. Once a parser builds a numeric type, the original text form may **not be preserved**.
 
-## 3. JSON không có kiểu `BigInt`, `Decimal` hay `int64` trong cú pháp gốc
+## 3. JSON has no native `BigInt`, `Decimal`, or `int64` syntax
 
-JSON chuẩn có một **number syntax**, nhưng không bắt mọi implementation phải dùng cùng kiểu số máy. Các runtimes có thể chọn:
+Standard JSON defines one **number syntax**, without mandating that every implementation use the same machine numeric type. Runtimes may choose:
 
 - IEEE-754 binary64 floating point;
-- signed/unsigned integers trong giới hạn máy;
+- signed/unsigned machine-bounded integers;
 - arbitrary-precision integers;
-- decimal/big-decimal với precision do thư viện quản lý;
-- một raw numeric token được giữ dạng text rồi parse theo schema.
+- library-managed decimals/big-decimals;
+- a raw numeric token preserved as text and parsed per schema.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -99,13 +99,13 @@ Ví dụ:
 }
 ~~~
 
-Ở một số runtimes, `referenceId` có thể bị làm tròn **trước** khi validation business chạy. `unitPrice` có thể không biểu diễn chính xác bằng nhị phân. `count` có thể ổn nếu schema chỉ cho một khoảng nhỏ.
+In some runtimes, `referenceId` may be rounded **before** business validation runs. `unitPrice` may not be represented exactly in binary. `count` may be fine if the schema restricts it to a small range.
 
-**Hợp đồng API phải định nghĩa hơn một chữ `number`:** miền giá trị, đơn vị, precision, scale, nguyên hay thập phân, có âm/0 hay không, rounding rule và cách truyền/serialize. Không nên coi khả năng parse được của một thư viện là đặc tả nghiệp vụ.
+**An API contract must define more than the word `number`:** value range, units, precision, scale, integer vs. decimal, whether negative/zero are allowed, rounding rules, and transmission/serialization format. Never treat a library's ability to parse a token as a business specification.
 
-## 4. JavaScript Number và ranh giới số nguyên an toàn
+## 4. JavaScript `Number` and the safe integer boundary
 
-JavaScript `Number` là IEEE-754 binary64. Với số nguyên, miền bảo đảm biểu diễn và so sánh chính xác mọi số nguyên liên tiếp là:
+JavaScript `Number` is IEEE-754 binary64. For integers, the range guaranteed to represent and compare every consecutive integer accurately is:
 
 ~~~text
 Number.MIN_SAFE_INTEGER = -9007199254740991
@@ -113,7 +113,7 @@ Number.MAX_SAFE_INTEGER =  9007199254740991
                      = ±(2^53 - 1)
 ~~~
 
-Ví dụ minh họa trong Node.js/browser:
+Illustrative example in Node.js/browser:
 
 ~~~javascript
 console.log(Number.MAX_SAFE_INTEGER);           // 9007199254740991
@@ -121,17 +121,17 @@ console.log(Number.isSafeInteger(42));           // true
 console.log(Number.isSafeInteger(9007199254740992)); // false
 
 const parsed = JSON.parse('{"id":9007199254740993}');
-console.log(parsed.id);                         // có thể là 9007199254740992
+console.log(parsed.id);                         // may be 9007199254740992
 console.log(Number.isSafeInteger(parsed.id));    // false
 ~~~
 
-`9007199254740993` không phải “JSON sai cú pháp”. Vấn đề là **JavaScript JSON.parse tạo Number và precision đã mất**. Một khi parser làm tròn, không thể khôi phục con số gốc chỉ bằng `Number.isSafeInteger(parsed.id)`.
+`9007199254740993` is not "invalid JSON syntax". The issue is that **JavaScript `JSON.parse` produces a `Number` and precision is already lost**. Once the parser rounds it, calling `Number.isSafeInteger(parsed.id)` cannot recover the original number.
 
-### Nguy cơ với ID và authorization
+### Risk for IDs and authorization
 
-Một ID lớn nhận dạng object A nhưng bị làm tròn thành ID của object B có thể tạo sai lệch khi tra cứu, ghi audit, ký/checksum hoặc so sánh quyền. Thậm chí nếu backend từ chối giá trị không safe sau parse, **phải tránh truyền numeric IDs lớn như JSON numbers ngay từ đầu**.
+A large ID identifying Object A that rounds to Object B's ID can cause mismatches during lookups, audit logging, signing/checksums, or permission checks. Even if the backend rejects unsafe values after parsing, **avoid sending large numeric IDs as JSON numbers in the first place**.
 
-Thiết kế tốt hơn:
+Better design:
 
 ~~~json
 {
@@ -139,25 +139,25 @@ Thiết kế tốt hơn:
 }
 ~~~
 
-Client/Server coi `invoiceId` là **opaque string**, kiểm định dạng, chiều dài và quyền. Nếu ID cần phép toán integer64, có thể dùng thư viện BigInt/BigInteger ở tầng service sau khi kiểm string decimal — nhưng không đưa nó qua JSON Number với giả định mọi bên đều giữ chính xác.
+Client and server treat `invoiceId` as an **opaque string**, validating format, length, and permissions. If an ID requires 64-bit integer arithmetic, convert with BigInt/BigInteger in the service layer after validating the decimal string—never pass it through a JSON Number expecting every hop to preserve precision.
 
-## 5. Decimal không đồng nghĩa chính xác nếu dùng binary float
+## 5. Decimals are not exact when using binary floats
 
-Nhiều số thập phân như `0.1` và `0.2` không biểu diễn chính xác bằng binary64. Trong JavaScript:
+Many decimal numbers like `0.1` and `0.2` have no exact binary64 representation. In JavaScript:
 
 ~~~javascript
 console.log(0.1 + 0.2 === 0.3); // false
-console.log(0.1 + 0.2);         // thường hiển thị 0.30000000000000004
+console.log(0.1 + 0.2);         // typically displays 0.30000000000000004
 ~~~
 
-Đây là **sai số biểu diễn floating point**, không phải injection và cũng không phải lỗi JSON parser về mặt cú pháp. Nhưng khi dùng số cho thanh toán, quota, lãi suất hoặc giá, rounding sai có thể dẫn đến sai số nghiệp vụ hoặc tranh chấp.
+This is **floating-point representation error**, not injection and not a JSON syntax parser bug. Yet when numbers represent payments, quotas, interest rates, or prices, rounding drift causes business errors or disputes.
 
-### Hai mô hình thường dùng
+### Two common models
 
-1. **Đơn vị nhỏ nhất ở dạng integer có giới hạn**: ví dụ số xu, millicents hoặc số units rời rạc; kiểm miền integer an toàn của mỗi runtime. Cần xác định currency/exponent và giới hạn tổng phép toán.
-2. **Chuỗi decimal + thư viện decimal chính xác**: API nhận `"19.99"`, validate precision/scale/miền giá trị rồi chuyển sang kiểu Decimal ở service/DB.
+1. **Bounded integer minor units**: e.g., cents, millicents, or discrete units; verify the safe integer range of every runtime. Specify currency/exponent and bound cumulative arithmetic.
+2. **Decimal string + exact decimal library**: the API accepts `"19.99"`, validates precision/scale/range, then converts to a Decimal type in the service/DB.
 
-Ví dụ hợp đồng cho một giá trị tiền:
+Example contract for a monetary amount:
 
 ~~~json
 {
@@ -166,81 +166,81 @@ Ví dụ hợp đồng cho một giá trị tiền:
 }
 ~~~
 
-Một JSON string không còn là numeric token, nhưng **đó là lựa chọn schema có chủ đích** để tránh parser làm tròn số trước khi validate. Không có nghĩa mọi string bất kỳ đều được chấp nhận: phải ràng buộc regex lexical format, số chữ số, tối đa decimal places, range, currency và authorization.
+A JSON string is no longer a numeric token, but **that is an intentional schema choice** to prevent parsers from rounding numbers before validation. It does not mean any arbitrary string is accepted: constrain lexical regex format, digit count, max decimal places, range, currency, and authorization.
 
-## 6. Các dạng số dễ tạo nhầm lẫn: `-0`, exponent, underflow và overflow
+## 6. Confusing numeric forms: `-0`, exponents, underflow, and overflow
 
-| Đầu vào | Có thể xảy ra sau parse | Rủi ro |
+| Input | Possible post-parse result | Risk |
 |---|---|---|
-| `-0` | Một số runtime phân biệt âm zero; nơi khác không giữ dấu | Logic so sánh/serialize khác kỳ vọng |
-| `-0.0` | IEEE-754 negative zero | Hành vi đặc biệt khi chia hoặc stringify |
-| `1e400` | Runtime binary64 có thể tạo `Infinity` | Giá trị không hữu hạn vào business logic |
-| `-1e400` | Có thể thành `-Infinity` | Range calculation, downstream serialization |
-| `1e-9999` | Có thể underflow thành `0` | Input dương cực nhỏ bị hiểu thành zero |
-| `9.999999999999999e17` | Có thể mất chữ số thấp | Precision loss |
-| `999999999999999999999` | Parse thành float hoặc big integer tùy runtime | Mismatch giữa services |
+| `-0` | Some runtimes distinguish negative zero; others drop the sign | Comparison/serialization diverges from expectations |
+| `-0.0` | IEEE-754 negative zero | Special behavior during division or stringification |
+| `1e400` | Binary64 runtimes may produce `Infinity` | Non-finite value enters business logic |
+| `-1e400` | May become `-Infinity` | Range calculations, downstream serialization |
+| `1e-9999` | May underflow to `0` | Tiny positive input interpreted as zero |
+| `9.999999999999999e17` | Low digits may be lost | Precision loss |
+| `999999999999999999999` | Parsed as float or big integer depending on runtime | Cross-service mismatch |
 
-Một ví dụ JavaScript:
+JavaScript example:
 
 ~~~javascript
 const tooLarge = JSON.parse("1e400");
-console.log(tooLarge === Infinity); // true ở JS Number
+console.log(tooLarge === Infinity); // true in JS Number
 console.log(Number.isFinite(tooLarge)); // false
 
 console.log(JSON.stringify({ value: Infinity })); // {"value":null}
 console.log(JSON.stringify({ value: NaN }));      // {"value":null}
 ~~~
 
-Với JavaScript, `NaN` và `Infinity` **không phải tokens JSON hợp lệ**, nhưng **có thể xuất hiện bên trong runtime** do parse overflow hoặc phép tính. Khi stringify trong object, các giá trị không hữu hạn trở thành `null` theo semantics của JSON.stringify; đây có thể là sự biến đổi dữ liệu nguy hiểm nếu ứng dụng coi `null` là một trạng thái nghiệp vụ khác.
+In JavaScript, `NaN` and `Infinity` **are not valid JSON tokens**, yet **they can appear at runtime** from parse overflow or arithmetic. When stringified inside an object, non-finite values become `null` per `JSON.stringify` semantics—a dangerous mutation if the application gives `null` a distinct business meaning.
 
-**Không được nhận `Number.isInteger(value)` là đủ**: `Number.isInteger(9007199254740992)` có thể là `true` mặc dù không còn safe integer. Cần `Number.isSafeInteger` khi hợp đồng là integer nhỏ/được biểu diễn chính xác.
+**Never treat `Number.isInteger(value)` as sufficient**: `Number.isInteger(9007199254740992)` returns `true` even though it is no longer a safe integer. Use `Number.isSafeInteger` when contracts expect small/exact integers.
 
-## 7. JSON number length khác value range và khác precision
+## 7. JSON number length vs. value range vs. precision
 
-Một validation policy thường cần nhiều ngưỡng độc lập:
+A validation policy typically requires several independent thresholds:
 
-| Giới hạn | Ví dụ | Mục tiêu |
+| Limit | Example | Goal |
 |---|---|---|
-| **Raw numeric token bytes** | Tối đa 32 hoặc 64 ký tự ASCII | Giảm parser/CPU/memory cost |
-| **Significant digits** | Không quá 18 chữ số | Tránh integer/decimal precision quá lớn |
-| **Fraction digits/scale** | 2 decimal places cho một currency cụ thể | Đúng precision nghiệp vụ |
-| **Exponent magnitude** | Không cho scientific notation hoặc giới hạn \|exp\| | Tránh overflow/underflow và xử lý quá lớn |
-| **Min/max value** | `1 <= pageSize <= 100` | Chặn business abuse |
-| **Finite only** | Không nhận `NaN`/`Infinity` sau parse | Ngăn invalid arithmetic/serialization |
-| **Integer only** | `Number.isSafeInteger` | Không nhận 1.5 / int không safe |
-| **Total request bytes** | 8 KiB cho endpoint tương ứng | Chặn nhiều tokens nhỏ cộng dồn |
-| **Array/object element count** | Tối đa N items/batch | Chặn fan-out |
-| **Work budget** | Tối đa N rows/queries/jobs | Chặn quá tải downstream |
+| **Raw numeric token bytes** | Max 32 or 64 ASCII characters | Reduce parser/CPU/memory cost |
+| **Significant digits** | No more than 18 digits | Avoid excessive integer/decimal precision |
+| **Fraction digits/scale** | 2 decimal places for a given currency | Match business precision |
+| **Exponent magnitude** | Disallow scientific notation or cap \|exp\| | Prevent overflow/underflow and oversized work |
+| **Min/max value** | `1 <= pageSize <= 100` | Block business abuse |
+| **Finite only** | Reject `NaN`/`Infinity` after parsing | Prevent invalid arithmetic/serialization |
+| **Integer only** | `Number.isSafeInteger` | Reject `1.5` / unsafe ints |
+| **Total request bytes** | 8 KiB for that endpoint | Stop many small tokens from accumulating |
+| **Array/object element count** | Max N items/batch | Limit fan-out |
+| **Work budget** | Max N rows/queries/jobs | Prevent downstream overload |
 
-Các ngưỡng ở bảng là **ví dụ** chứ không phải chuẩn chung. Một API ngân hàng, báo cáo, IoT hay khoa học sẽ có các miền/độ chính xác khác nhau.
+The thresholds in the table are **examples**, not universal standards. Banking, reporting, IoT, and scientific APIs require different ranges and precisions.
 
-### Vì sao chỉ kiểm `min`/`max` sau parse chưa đủ?
+### Why checking `min`/`max` only after parsing is not enough
 
-Nếu numeric token rất dài hoặc exponent khổng lồ, parser đã phải xử lý nó **trước** khi application validate. Nếu parser làm tròn giá trị tới `0` hoặc `Infinity`, validation chỉ thấy kết quả bị biến đổi chứ không thấy biểu diễn gốc. Do đó cần kết hợp **giới hạn HTTP body / parser numeric token** và **schema nghiệp vụ trên giá trị đúng**.
+If a numeric token is very long or has a huge exponent, the parser already spent resources processing it **before** application validation. If the parser rounds the value to `0` or `Infinity`, validation sees only the altered result rather than the original representation. Therefore, combine **HTTP body / parser numeric token limits** with **business schema checks on accurate values**.
 
-## 8. Độ dài numeric token có thể là vấn đề denial-of-service
+## 8. Numeric token length can be a denial-of-service vector
 
-Một request có thể chứa một numeric token gồm rất nhiều chữ số:
+A request can contain a numeric token made of huge numbers of digits:
 
 ~~~text
-{"value": [một dãy chữ số rất dài]}
+{"value": [a very long sequence of digits]}
 ~~~
 
-Mục đích của ví dụ là phân tích **chi phí parser**, không cung cấp payload làm nghẽn hệ thống. Nếu parser tạo arbitrary-precision integer hoặc decimal, chi phí chuyển đổi/nhân/chia/serialize có thể tăng theo độ dài. Nếu parser chỉ tạo binary64, vẫn có chi phí đọc token, kiểm cú pháp và xử lý body.
+This example illustrates **parser cost**, not a payload to stall systems. If a parser constructs an arbitrary-precision integer or decimal, conversion/multiplication/division/serialization cost can grow with length. Even if a parser produces binary64, scanning tokens, validating syntax, and buffering the body still carry cost.
 
-### Biện pháp theo thứ tự
+### Layered controls in order
 
-1. **Giới hạn HTTP body bytes trước khi parse**: là lớp thô giúp ngăn request khổng lồ.
-2. Khi framework/parser hỗ trợ, **giới hạn numeric token length** hoặc các **stream parser constraints**.
-3. Validate schema và numeric values trước khi gọi DB, calculation, report generation hoặc queue.
-4. Không cho phép hàng chục nghìn số nhỏ trong một array chỉ vì từng token nằm dưới max.
-5. Giới hạn concurrency, rate, total work và memory ở worker.
+1. **Cap HTTP body bytes before parsing**: a coarse layer preventing huge requests.
+2. When supported by the framework/parser, **cap numeric token length** or apply **stream parser constraints**.
+3. Validate schemas and numeric values before invoking DB queries, calculations, report generation, or queues.
+4. Reject tens of thousands of small numbers inside an array merely because each individual token is under max.
+5. Enforce concurrency, rate, total-work, and worker memory quotas.
 
-Không viết một regex dài trên raw request text và gọi đó là JSON parser: dấu `1e400` có thể xuất hiện **bên trong một JSON string** hoặc trong escaping/whitespace. Nếu cần ràng buộc lexical number thật, dùng một **parser hỗ trợ token-level limits** hoặc nhận decimal dưới dạng string có schema, không tự dò bằng regex trên toàn body.
+Never run a long regex over raw request text and call it a JSON parser: tokens like `1e400` can appear **inside a JSON string** or amid escapes/whitespace. If true lexical number constraints are needed, use a **parser supporting token-level limits** or accept decimals as schema-validated strings instead of scanning whole bodies with regex.
 
-## 9. Một số hợp lệ về cú pháp chưa chắc hợp lệ về miền nghiệp vụ
+## 9. Syntactically valid numbers may still be business-invalid
 
-Ví dụ API phân trang, đặt hàng và điều chỉnh hạn mức:
+Example pagination, ordering, and rate-tuning API:
 
 ~~~json
 {
@@ -250,26 +250,26 @@ Ví dụ API phân trang, đặt hàng và điều chỉnh hạn mức:
 }
 ~~~
 
-Các quy tắc phù hợp có thể là:
+Appropriate rules might be:
 
-- `pageSize`: **integer, 1–100**, không cho 0 hoặc số âm.
-- `quantity`: **integer, 1–999** và không vượt inventory.
-- `retryAfterSeconds`: **integer, 0–300** hoặc do server tự quyết định.
-- `year`: dải năm phục vụ nghiệp vụ, không tùy ý 1e9.
-- `latitude`: hữu hạn, -90 đến 90; `longitude`: hữu hạn, -180 đến 180.
-- `percentage`: miền theo contract, ví dụ 0–100, precision nếu cần.
-- `money`: tránh binary float nếu cần decimal chính xác; dùng schema decimal string hoặc integer minor units.
-- `resourceId`: thường nên là **string ID**, không phải số cần tính toán.
+- `pageSize`: **integer, 1–100**, disallow 0 or negatives.
+- `quantity`: **integer, 1–999**, and not exceeding inventory.
+- `retryAfterSeconds`: **integer, 0–300**, or server-determined.
+- `year`: business-relevant year range, not an arbitrary `1e9`.
+- `latitude`: finite, -90 to 90; `longitude`: finite, -180 to 180.
+- `percentage`: contract-defined range, e.g., 0–100, with scale if needed.
+- `money`: avoid binary float when exact decimals matter; use decimal-string schemas or integer minor units.
+- `resourceId`: usually a **string ID**, not a number meant for arithmetic.
 
-Một JSON numeric token như `0` hợp lệ cú pháp nhưng không phù hợp `quantity` tối thiểu 1. Ngược lại, `0` có thể hợp lệ cho `retryAfterSeconds`. **Không dùng một validator “số dương chung” cho mọi business fields**.
+A JSON numeric token like `0` is syntactically valid yet invalid for `quantity` requiring at least 1. Conversely, `0` may be valid for `retryAfterSeconds`. **Never apply one generic "positive number" validator across all business fields.**
 
-### Rule phải gắn với thao tác thực tế
+### Rules must match actual execution
 
-Nếu `pageSize=100` hợp lệ, backend vẫn phải query có `LIMIT 100` (hoặc API tương ứng) **ngay ở data access**, không tải một triệu rows rồi cắt array sau đó. Nếu `quantity=999` hợp lệ về schema nhưng tồn kho chỉ 50, transaction phải kiểm inventory/capability tại thời điểm ghi.
+If `pageSize=100` is valid, the backend must still query with `LIMIT 100` (or equivalent API) **right at data access**, rather than loading a million rows and slicing an array afterward. If `quantity=999` is schema-valid while inventory is 50, the transaction must enforce inventory/capability checks at write time.
 
-## 10. JavaScript: kiểm số nguyên nhỏ bằng kiểu và miền chặt chẽ
+## 10. JavaScript: enforcing small integers via strict types and ranges
 
-Một hàm dùng cho `pageSize`:
+A helper for `pageSize`:
 
 ~~~javascript
 function requirePageSize(raw) {
@@ -285,19 +285,19 @@ function requirePageSize(raw) {
 console.log(requirePageSize(20)); // 20
 ~~~
 
-Hàm này từ chối:
+This function rejects:
 
-- `"20"`: JSON **string**, không phải number theo contract.
+- `"20"`: JSON **string**, not a number per contract.
 - `null`, `true`, arrays, objects.
 - `1.5`, `0`, `-1`, `101`.
-- `Infinity`, `NaN`, các giá trị integer không safe.
+- `Infinity`, `NaN`, unsafe integers.
 
-Đây là một **validation cho giá trị sau parse**. Nó **không** phân biệt text `20`, `20.0` hay `2e1` nếu parser đều tạo cùng `Number(20)`. Nếu product thực sự yêu cầu **cấm scientific notation ở lexical layer**, dùng decimal string có grammar riêng hoặc parser hỗ trợ raw number tokens.
+This validates **post-parse values**. It does **not** distinguish text `20`, `20.0`, and `2e1` if the parser turns all three into `Number(20)`. If the product genuinely requires **forbidding scientific notation at the lexical layer**, use a decimal string with its own grammar or a parser exposing raw number tokens.
 
-### Không viết `parseInt` để “sanitization”
+### Never use `parseInt` for "sanitization"
 
 ~~~javascript
-// SAI: parseInt chấp nhận prefix và có thể bỏ qua phần không mong muốn.
+// WRONG: parseInt accepts prefixes and silently drops trailing junk.
 const pageSize = parseInt(raw, 10);
 
 console.log(parseInt("20garbage", 10)); // 20
@@ -306,11 +306,11 @@ console.log(Number(""));               // 0
 console.log(Number(true));             // 1
 ~~~
 
-Nếu schema yêu cầu JSON number, **đừng ép string/object/bool thành number để qua kiểm tra**. Nếu client được phép gửi numeric string, thiết kế một parser string có kiểm tra toàn bộ biểu diễn trước chuyển đổi.
+If the schema requires a JSON number, **never coerce strings/objects/booleans into numbers to pass checks**. If legacy clients may send numeric strings, build a string parser that validates the entire representation before conversion.
 
-## 11. Node.js/Express: phân trang đúng với JSON input
+## 11. Node.js/Express: bounded pagination with JSON input
 
-Ví dụ endpoint nhận JSON body và lấy danh sách reports:
+Example endpoint reading a JSON body to list reports:
 
 ~~~javascript
 import express from "express";
@@ -325,7 +325,7 @@ app.use(express.json({
 app.post("/api/reports/search", async (req, res, next) => {
   let pageSize;
   try {
-    // Hợp đồng: không thiếu pageSize; phải là number.
+    // Contract: pageSize must be present and a number.
     pageSize = requirePageSize(req.body?.pageSize);
   } catch {
     return res.status(400).json({
@@ -334,7 +334,7 @@ app.post("/api/reports/search", async (req, res, next) => {
   }
 
   try {
-    // Context authentication/authorization do middleware xác thực.
+    // Authentication/authorization context is verified by middleware.
     const reports = await listVisibleReports({
       principal: req.auth,
       limit: pageSize
@@ -346,17 +346,17 @@ app.post("/api/reports/search", async (req, res, next) => {
 });
 ~~~
 
-`listVisibleReports` là service giả định, phải thực sự **scope theo principal/tenant** và áp dụng `LIMIT`/pagination trong database query. `req.auth` phải đến từ authentication middleware, không lấy `tenantId` từ JSON.
+`listVisibleReports` is a hypothetical service that must actually **scope by principal/tenant** and enforce `LIMIT`/pagination in the database query. `req.auth` must come from authentication middleware, never from `tenantId` in JSON.
 
-### Giới hạn của `express.json`
+### Limitations of `express.json`
 
-`limit: "8kb"` áp dụng cho **HTTP request body**; không chứng minh từng numeric token có tối đa 32 ký tự hoặc parser sẽ giữ precision khi đọc số lớn. Mặc định `JSON.parse`/Node number representation có thể làm tròn integer lớn **trước** khi `requirePageSize` chạy.
+`limit: "8kb"` bounds the **HTTP request body**; it does not ensure individual numeric tokens are at most 32 characters or that the parser preserves precision on huge numbers. Default `JSON.parse`/Node number representation can round large integers **before** `requirePageSize` runs.
 
-Với `pageSize` chỉ 1–100, validator loại các giá trị quá lớn. Với các field cần chính xác như `invoiceId` hoặc `amount`, đừng dựa vào việc parse qua binary64 rồi mới mong khôi phục text ban đầu.
+For `pageSize` bounded to 1–100, the validator rejects huge values. For precision-sensitive fields like `invoiceId` or `amount`, never parse via binary64 and expect to recover the original text.
 
-## 12. Decimal amount: dùng chuỗi có format chặt và BigInt minor units
+## 12. Decimal amounts: strictly formatted strings and BigInt minor units
 
-Giả sử API thanh toán chỉ hỗ trợ một currency có **2 chữ số thập phân** và amount không âm, lớn hơn 0. Chọn contract:
+Suppose a payment API supports a currency with **2 decimal places** and positive non-zero amounts. Choose contract:
 
 ~~~json
 {
@@ -365,18 +365,18 @@ Giả sử API thanh toán chỉ hỗ trợ một currency có **2 chữ số th
 }
 ~~~
 
-Điều kiện minh họa:
+Illustrative conditions:
 
-1. `amount` phải là string, không chấp nhận JSON number.
-2. Chỉ digit ASCII `0–9` và optional dấu chấm, tối đa 2 chữ số sau dấu chấm.
-3. Không có dấu `+`, `-`, exponent, dấu phẩy hoặc whitespace.
-4. Không leading zeros trừ số `0`.
-5. Tối đa 7 chữ số phần nguyên, tối đa 100.000.000 minor units theo business policy của ví dụ.
-6. Phải lớn hơn zero.
-7. Không dựa vào binary64 để chuyển giá sang cents.
+1. `amount` must be a string; reject JSON numbers.
+2. Only ASCII digits `0–9` and an optional dot, at most 2 fractional digits.
+3. No `+`, `-`, exponent, commas, or whitespace.
+4. No leading zeros except `0`.
+5. Up to 7 integer digits, max 100,000,000 minor units per this example's business policy.
+6. Strictly greater than zero.
+7. Never convert prices to cents through binary64.
 
 ~~~javascript
-// Chỉ là policy ví dụ cho currency 2 decimal places.
+// Example policy only for currencies with 2 decimal places.
 const MONEY_LITERAL =
   /^(0|[1-9][0-9]{0,6})(?:\.([0-9]{1,2}))?$/;
 
@@ -408,15 +408,15 @@ console.log(parseAmountToMinorUnits("1234.50")); // 123450n
 console.log(parseAmountToMinorUnits("0.01"));    // 1n
 ~~~
 
-**Lưu ý:** `"1000000.00"` bằng đúng maximum và được chấp nhận; `"1000000.01"` có format hợp lệ nhưng vượt max minor units nên bị từ chối. Giới hạn chữ số khiến `BigInt` chỉ được tạo sau khi parser đã kiểm kích thước và grammar. Nếu phải hỗ trợ nhiều currencies, xác định **scale, min/max và rounding policy riêng**; không giả định mọi currency có hai decimal places.
+**Note:** `"1000000.00"` equals the exact maximum and is accepted; `"1000000.01"` is validly formatted yet exceeds max minor units and is rejected. Bounding digits ensures `BigInt` is constructed only after size and grammar checks pass. To support multiple currencies, specify **per-currency scale, min/max, and rounding policies** rather than assuming every currency uses two decimal places.
 
-### Truyền kết quả qua JSON
+### Passing results across JSON
 
 ~~~javascript
 const amountMinor = parseAmountToMinorUnits("1234.50");
 
-// JSON không tự có BigInt literal.
-// JSON.stringify({ amountMinor }) sẽ ném TypeError trong JS chuẩn.
+// JSON has no native BigInt literal.
+// JSON.stringify({ amountMinor }) throws TypeError in standard JS.
 
 const response = JSON.stringify({
   amountMinor: amountMinor.toString()
@@ -424,11 +424,11 @@ const response = JSON.stringify({
 console.log(response); // {"amountMinor":"123450"}
 ~~~
 
-Không để một service tự serialize BigInt thành JSON number nếu client là JavaScript và cần giữ toàn bộ độ chính xác. Hợp đồng về **chuỗi decimal** cần được ghi rõ ở API docs và nhất quán giữa services.
+Never let a service serialize BigInt as a JSON number if clients include JavaScript needing full precision. **Decimal string** contracts must be documented clearly and kept consistent across services.
 
-## 13. Số lượng và phép toán: kiểm cả phép nhân trước khi dùng
+## 13. Quantities and arithmetic: check multiplication before using results
 
-Giả sử `quantity` và `unitPriceMinor` đã được validate:
+Suppose `quantity` and `unitPriceMinor` are validated:
 
 ~~~javascript
 function parseQuantity(raw) {
@@ -457,15 +457,15 @@ function calculateTotalMinorUnits(rawQuantity, unitPriceMinor) {
 }
 ~~~
 
-Nếu dùng các kiểu integer cố định như Java `long` hoặc Go `int64`, **kiểm overflow trước hoặc dùng checked arithmetic**. Với JavaScript BigInt, phép nhân không mất precision theo fixed-width integer overflow, nhưng giá trị có thể tăng rất lớn, nên vẫn cần giới hạn operands và tổng.
+With fixed-width integer types like Java `long` or Go `int64`, **check for overflow beforehand or use checked arithmetic**. With JavaScript `BigInt`, multiplication does not wrap like fixed-width integers, yet values can grow huge, so operands and totals still need bounds.
 
-### Validation không thay transaction
+### Validation does not replace transactions
 
-Một request có `quantity: 2` đúng schema không chứng minh user có đủ số dư hoặc inventory. Số lượng, giá, discount và currency phải được **kiểm trong transaction/dịch vụ được ủy quyền**, đặc biệt khi client có thể sửa giá hoặc gửi lại request. Không lấy `totalPrice` client tính sẵn làm sự thật nếu backend phải tự tính.
+A request with schema-valid `quantity: 2` does not prove the user has enough balance or inventory exists. Quantities, prices, discounts, and currencies must be **verified inside an authorized transaction/service**, especially when clients could modify prices or replay requests. Never trust a client-computed `totalPrice` when the backend owns pricing.
 
-## 14. Decimal string khác raw numeric string tùy tiện
+## 14. Decimal strings vs. arbitrary raw numeric strings
 
-Các biểu diễn sau không nên tự động được chấp nhận cho một trường tiền:
+These representations should not be accepted blindly for a monetary field:
 
 ~~~text
 "01.20"
@@ -480,17 +480,17 @@ Các biểu diễn sau không nên tự động được chấp nhận cho một
 ""
 ~~~
 
-Một số biểu diễn có thể có nghĩa trong **những quốc gia, hệ đo hoặc ứng dụng khác**, nhưng nếu hợp đồng API quy định **ASCII decimal với dấu chấm và scale 2**, chúng phải bị từ chối hoặc đi qua một bước **chuyển đổi có hợp đồng** ở UI, trước khi gửi.
+Some of these make sense in **other locales, measurement systems, or applications**, yet if the API contract mandates **ASCII decimal with a dot and scale 2**, reject them or run a **contracted conversion** in the UI before sending.
 
-Nếu UI nhận số theo locale (ví dụ dấu phẩy thập phân), chuyển sang representation chuẩn ở **client display layer** và backend vẫn validate input đã chuẩn hóa theo API schema. Không để backend đoán locale từ một string vừa có dấu chấm vừa có dấu phẩy.
+If the UI accepts localized numbers (e.g., decimal commas), convert to canonical format at the **client display layer** while the backend still validates canonical input against the API schema. Never let the backend guess locales from strings mixing dots and commas.
 
-### Giới hạn digits trước khi gọi numeric library
+### Cap digits before calling numeric libraries
 
-Điểm quan trọng là không gọi `BigInt(raw)`, `Decimal(raw)` hoặc `BigDecimal(raw)` với một string cực dài rồi **sau đó** mới kiểm length. Phải giới hạn chiều dài và grammar **trước** khi cấp tài nguyên cho numeric parser.
+Crucially, never call `BigInt(raw)`, `Decimal(raw)`, or `BigDecimal(raw)` on a gigantic string and **only then** check length. Enforce length and grammar **before** allocating resources in a numeric parser.
 
-## 15. Numeric field dùng làm index, offset hoặc array size
+## 15. Numeric fields used as indexes, offsets, or array sizes
 
-Một API có thể nhận:
+An API may accept:
 
 ~~~json
 {
@@ -499,9 +499,9 @@ Một API có thể nhận:
 }
 ~~~
 
-Nếu `offset` hoặc `limit` không bị giới hạn, hệ thống có thể quét/sắp xếp nhiều records rồi bỏ đi, tạo mảng hoặc buffer quá lớn, gọi chương trình ngoài với quá nhiều threads/pages hoặc yêu cầu nhiều background jobs hơn quota.
+If `offset` or `limit` goes unbounded, the system may scan/sort vast numbers of rows only to discard them, allocate huge arrays or buffers, spawn external tools with excessive threads/pages, or enqueue more background jobs than quota allows.
 
-### Kiểm cả hai fields và tổng
+### Bound both fields and their sum
 
 ~~~javascript
 function parseWindow(rawOffset, rawLimit) {
@@ -524,11 +524,11 @@ function parseWindow(rawOffset, rawLimit) {
 }
 ~~~
 
-Với cả hai operands đều có maximum nhỏ, phép cộng vẫn nằm trong `Number` safe range. Nếu domain có integers lớn, phải kiểm overflow/precision theo kiểu runtime. Với database lớn, **cursor-based pagination** thường tránh một số chi phí của offset rất lớn, nhưng cursor vẫn cần xác thực, độ dài và quyền scope.
+Because both operands have small maxima, addition stays within `Number`'s safe range. In domains using large integers, check overflow/precision per runtime types. For large databases, **cursor-based pagination** often avoids high offset scan costs, though cursors still need authentication, length bounds, and scoping.
 
-## 16. JSON Schema: `minimum`, `maximum`, `multipleOf` và `integer`
+## 16. JSON Schema: `minimum`, `maximum`, `multipleOf`, and `integer`
 
-JSON Schema có các keywords mô tả numeric constraints:
+JSON Schema provides keywords for numeric constraints:
 
 ~~~json
 {
@@ -552,28 +552,28 @@ JSON Schema có các keywords mô tả numeric constraints:
 }
 ~~~
 
-Theo ngữ nghĩa JSON Schema, một instance như `1.0` hoặc `1e0` có **giá trị toán học nguyên** và có thể đáp ứng `type: "integer"` theo validator phù hợp spec, dù token có dấu chấm hoặc exponent. Một số implementation/runtime có khác biệt do biểu diễn số và thư viện.
+Under JSON Schema semantics, instances like `1.0` or `1e0` have **integral mathematical values** and can satisfy `type: "integer"` in spec-compliant validators despite having a decimal point or exponent. Implementations and runtimes vary depending on number representation and libraries.
 
-### Điều cần chú ý với `multipleOf`
+### Caveats with `multipleOf`
 
-Với **binary floating point**, kiểm `multipleOf: 0.01` có thể gặp vấn đề rounding trong một vài thư viện nếu implementation dùng phép chia floating-point và so sánh thiếu tolerance. Với tiền có yêu cầu chính xác cao, **decimal string + decimal/arbitrary-precision library** hoặc integer minor units thường dễ chứng minh hơn.
+With **binary floating point**, `multipleOf: 0.01` can suffer rounding issues in libraries implementing it via floating-point division without tolerances. When high precision is required for money, **decimal strings + decimal/arbitrary-precision libraries** or integer minor units are easier to reason about.
 
-**JSON Schema validator không tự giới hạn raw numeric token trước parse JSON.** Nếu parser đã mất integer precision, validator nhận được giá trị đã thay đổi. Hãy kiểm cấu hình validator thực tế: type coercion, defaulting, removeAdditional, mode strict, custom formats và version; không đánh đồng schema declaration với enforcement.
+**JSON Schema validators do not limit raw numeric tokens before JSON parsing.** If the parser already lost integer precision, the validator receives the altered value. Verify your actual validator settings—type coercion, defaults, removeAdditional, strict mode, custom formats, and version—never equating a schema declaration with enforcement.
 
-## 17. Kiểm `NaN`, `Infinity` và numeric coercion ở JavaScript
+## 17. Checking `NaN`, `Infinity`, and numeric coercion in JavaScript
 
-Một số cách kiểm có hành vi bất ngờ:
+Certain checks behave surprisingly:
 
 ~~~javascript
 console.log(typeof NaN);                  // "number"
 console.log(Number.isInteger(Infinity));  // false
 console.log(Number.isSafeInteger(NaN));   // false
-console.log(isNaN("not-a-number"));       // true do coercion
+console.log(isNaN("not-a-number"));       // true due to coercion
 console.log(Number.isNaN("not-a-number"));// false
 console.log(Number.isFinite("10"));       // false
 ~~~
 
-Nên dùng `Number.isFinite`/`Number.isSafeInteger` sau kiểm `typeof raw === "number"`, không dùng global `isFinite`/`isNaN` cho dữ liệu kiểu bất kỳ nếu contract yêu cầu strict type.
+Use `Number.isFinite`/`Number.isSafeInteger` after checking `typeof raw === "number"`, rather than global `isFinite`/`isNaN` on arbitrary types when the contract demands strict types.
 
 ~~~javascript
 function requireFinitePercentage(raw) {
@@ -587,14 +587,14 @@ function requireFinitePercentage(raw) {
 }
 ~~~
 
-Với field yêu cầu không có negative zero, thêm điều kiện `Object.is(raw, -0)` để **từ chối đúng giá trị -0**. Nhưng không áp đặt tùy ý: đối với nhiều phép đo, `-0` có thể có nghĩa; với business fields thông thường `0` và `-0` có thể được xử lý như nhau theo contract.
+When negative zero must be excluded, add `Object.is(raw, -0)` to **reject -0 specifically**. Do not apply that arbitrarily: in some measurements `-0` carries meaning, while in typical business fields `0` and `-0` may be treated equivalently per contract.
 
-## 18. `parseFloat`, `Number` và toán tử `+` không phải schema validator
+## 18. `parseFloat`, `Number`, and unary `+` are not schema validators
 
-Một số conversion routines:
+Common conversion routines:
 
 ~~~javascript
-parseFloat("12.5garbage"); // 12.5, bỏ qua hậu tố
+parseFloat("12.5garbage"); // 12.5, ignores suffix
 Number("  ");             // 0
 Number(null);             // 0
 Number(true);             // 1
@@ -602,43 +602,43 @@ Number(true);             // 1
 4 + 1;                   // 5
 ~~~
 
-Hàm chuyển đổi số có thể hữu ích trong **code nội bộ** khi input format đã được xác minh. Nhưng không dùng trực tiếp trên dữ liệu JSON chưa kiểm kiểu chỉ để “được một số”.
+Number-parsing helpers are fine in **internal code** once input format is already verified. Never run them directly on untyped JSON data just to "get a number".
 
-### Nguyên tắc kiểm JSON body
+### Rules for checking JSON bodies
 
-1. Kiểm `typeof` hoặc schema type **trước**.
-2. Kiểm finite và integer/precision/range theo field.
-3. Nếu field được thiết kế là string decimal, **kiểm full string grammar** rồi parse bằng thư viện phù hợp.
-4. Không coi `null`, `false`, `""` hay `"10x"` là số hợp lệ chỉ vì conversion tạo được một con số.
-5. Giữ semantics nhất quán giữa frontend, API, DB, worker và response serialization.
+1. Check `typeof` or schema type **first**.
+2. Check finiteness and integer/precision/range per field.
+3. When a field is designed as a decimal string, **check full-string grammar** before parsing with the proper library.
+4. Never treat `null`, `false`, `""`, or `"10x"` as valid numbers merely because coercion yields a number.
+5. Keep semantics aligned across frontend, API, DB, workers, and response serialization.
 
-## 19. Cảnh giác với số dưới dạng JSON object/array và type coercion
+## 19. Watch out for numbers disguised as JSON objects/arrays and type coercion
 
-Không nên dùng:
+Avoid:
 
 ~~~javascript
-// SAI: có thể biến string, boolean, null thành Number.
+// WRONG: converts strings, booleans, and null into Numbers.
 const quantity = Number(req.body.quantity);
 if (quantity > 0) {
-  // xử lý...
+  // process...
 }
 ~~~
 
-Một số công cụ schema validation hỗ trợ **coercion mode** để biến `"20"` thành `20`, hoặc điền default nếu thiếu field. Đây có thể là tính năng hữu ích cho UI forms, nhưng nếu API contract dùng JSON types nghiêm ngặt thì phải **tắt hoặc cấu hình thật rõ**. Đặc biệt không được:
+Some schema validators offer **coercion modes** that convert `"20"` into `20`, or fill defaults when fields are absent. While convenient for UI forms, if the API contract relies on strict JSON types, **disable or tightly configure coercion**. In particular, never:
 
-- Xem JSON array `[20]` như số 20 chỉ vì một hàm chuyển đổi của runtime.
-- Xem boolean `true` như số 1.
-- Biến `null` thành số 0.
-- Chuyển `"1e400"` thành `Infinity` rồi xử lý như một số thông thường.
-- Chấp nhận object có field `value` tùy ý rồi cho thư viện toán học hoặc database tự cast.
+- Treat a JSON array `[20]` as the number 20 due to runtime coercion.
+- Treat boolean `true` as the number 1.
+- Turn `null` into 0.
+- Turn `"1e400"` into `Infinity` and treat it as a normal number.
+- Accept an arbitrary object with a `value` field and let math or database libraries cast it.
 
-### Một trường hợp giao tiếp giữa services
+### Cross-service communication case
 
-Service A viết JavaScript, Service B viết Python. A chuyển `9007199254740993` thành Number không chính xác; B có arbitrary-precision `int` nhưng **chỉ nhận được con số đã bị A làm tròn**. Kiểu đích mạnh hơn **không sửa được** lỗi precision ở nguồn. Hợp đồng dùng decimal string hoặc integer minor units qua định dạng bảo toàn chính xác phải được thống nhất từ đầu.
+Service A is JavaScript, Service B is Python. A converts `9007199254740993` into an imprecise `Number`; B has arbitrary-precision `int`, yet **receives only the rounded value from A**. A stronger target type **cannot repair** precision already lost at the source. Contracts using decimal strings or precision-preserving minor units must be agreed upon upfront.
 
-## 20. Python: `json.loads`, arbitrary-precision integer và float overflow
+## 20. Python: `json.loads`, arbitrary-precision integers, and float overflow
 
-Python 3 có kiểu `int` hỗ trợ giá trị rất lớn (trong giới hạn tài nguyên và các ràng buộc implementation), còn `float` thường dựa trên binary64.
+Python 3's `int` supports very large values (within resource limits and implementation constraints), whereas `float` is typically binary64.
 
 ~~~python
 import json
@@ -653,28 +653,28 @@ assert isinstance(large_float, float)
 assert math.isinf(large_float)
 ~~~
 
-**Khác biệt quan trọng với JavaScript:** Python có thể giữ chính xác số nguyên lớn trong `int`, nhưng `1e400` được parse thành `float` không hữu hạn theo implementation phổ biến. Ngoài ra, Python `json` mặc định **cho phép các non-standard constants** `NaN`, `Infinity`, `-Infinity` dù chúng không thuộc JSON grammar chuẩn.
+**Key difference from JavaScript:** Python can keep large integers exact in `int`, yet `1e400` parses as a non-finite `float` in standard implementations. Moreover, Python `json` by default **allows non-standard constants** `NaN`, `Infinity`, and `-Infinity` even though they are outside standard JSON grammar.
 
 ~~~python
-assert math.isnan(json.loads("NaN"))   # Mặc định Python json chấp nhận.
+assert math.isnan(json.loads("NaN"))   # Accepted by Python json by default.
 assert math.isinf(json.loads("Infinity"))
 
 print(json.dumps({"value": math.inf}))
-# Mặc định có thể sinh {"value": Infinity}, không chuẩn JSON.
+# By default may emit {"value": Infinity}, non-standard JSON.
 ~~~
 
-Để serialize JSON đúng chuẩn hơn:
+To serialize compliant JSON:
 
 ~~~python
 json.dumps({"value": math.inf}, allow_nan=False)
-# Raise ValueError, thay vì phát ra token Infinity.
+# Raises ValueError instead of emitting Infinity.
 ~~~
 
-**Không đánh đồng “Python parse được” với “JSON hợp lệ theo RFC”.** Với một API nghiêm ngặt, cần loại non-standard constants và kiểm số hữu hạn sau parsing.
+**Never equate "Python can parse it" with "RFC-valid JSON".** Strict APIs must reject non-standard constants and check finiteness after parsing.
 
-## 21. Python: `parse_int`, `parse_float` và `parse_constant` để kiểm token
+## 21. Python: `parse_int`, `parse_float`, and `parse_constant` to inspect tokens
 
-Python `json.loads` cho phép callback nhận **chuỗi numeric token trước khi tạo số**:
+Python's `json.loads` provides callbacks receiving the **raw numeric token string before number creation**:
 
 ~~~python
 import json
@@ -706,7 +706,7 @@ def checked_decimal_token(source: str) -> Decimal:
     suffix = EXP_SUFFIX.search(source)
     if suffix:
         exp_digits = suffix.group(2)
-        # Chặn exponent trước khi chuyển sang số nguyên.
+        # Bound exponent before converting to integer.
         if len(exp_digits) > 2:
             raise ValueError("Exponent outside policy")
         exponent = int(exp_digits)
@@ -714,7 +714,7 @@ def checked_decimal_token(source: str) -> Decimal:
             exponent = -exponent
         if abs(exponent) > MAX_EXPONENT_ABS:
             raise ValueError("Exponent outside policy")
-    # json parser đã xác nhận lexical JSON number trước hook này.
+    # json parser already verified lexical JSON number before this hook.
     return Decimal(source)
 
 
@@ -735,43 +735,43 @@ def strict_json_loads(raw_text: str):
     )
 ~~~
 
-Hàm trên là một **cấu hình parser minh họa**, chưa là toàn bộ giới hạn API: giới hạn body bytes, nesting depth, object member count, array count, concurrent requests và business ranges vẫn cần thêm ở ingress/schema. Nếu dữ liệu nhập thẳng từ HTTP bytes, cần giới hạn **raw bytes trước khi decode UTF-8** để tránh tốn bộ nhớ giải mã một body quá lớn.
+This function is an **illustrative parser configuration**, not a complete API limit set: body byte caps, nesting depth, object member counts, array counts, concurrent requests, and business ranges are still needed at ingress/schema. When reading raw HTTP bytes, bound **raw bytes before UTF-8 decoding** to avoid wasting memory decoding oversized bodies.
 
-### Hành vi các hooks
+### Hook behavior
 
-- `parse_int` nhận token thuộc dạng integer của JSON parser.
-- `parse_float` nhận token có fractional part hoặc exponent.
-- `parse_constant` được gọi cho `NaN`, `Infinity`, `-Infinity` trong implementation Python JSON; callback từ chối chúng.
-- `Decimal(source)` giữ giá trị thập phân theo base 10 mà không tự làm tròn sang float.
+- `parse_int` receives tokens formatted as JSON integers.
+- `parse_float` receives tokens containing a fractional part or exponent.
+- `parse_constant` is called for `NaN`, `Infinity`, and `-Infinity` in Python's JSON implementation; the callback rejects them.
+- `Decimal(source)` preserves base-10 decimal values without silently rounding to float.
 
-Trong Python một số phiên bản có **giới hạn chữ số khi chuyển `int`** ở cấu hình mặc định; không nên dựa duy nhất vào limit runtime đó. `MAX_INT_DIGITS` và body-size policy là hợp đồng ứng dụng có thể kiểm thử và triển khai nhất quán.
+Recent Python versions include a default **digit limit on `int` string conversion**; never rely solely on that runtime limit. `MAX_INT_DIGITS` and body-size policies are testable, consistent application contracts.
 
-### Chống exponent abuse tiếp theo
+### Preventing subsequent exponent abuse
 
-Giới hạn exponent ở mức parser không tự giới hạn tổng chi phí **mọi phép tính Decimal**. Nếu sau đó code thực hiện `quantize`, `10 ** exponent` hoặc xuất ra hàng triệu chữ số, phải kiểm **precision/scale, range và operation budget** trước. Một `Decimal` hợp lệ không phải giấy phép tính toán không giới hạn.
+Capping exponents at the parser does not automatically bound **all `Decimal` arithmetic**. If subsequent code runs `quantize`, `10 ** exponent`, or formats millions of digits, check **precision/scale, range, and operation budgets** first. A valid `Decimal` is not a license for unbounded computation.
 
-## 22. Python: phân biệt bool với int và không dùng `float` cho tiền
+## 22. Python: distinguishing bool from int and avoiding `float` for money
 
-Trong Python, `bool` là subclass của `int`:
+In Python, `bool` subclasses `int`:
 
 ~~~python
 assert isinstance(True, int) is True
 assert isinstance(True, bool) is True
 ~~~
 
-Do đó:
+Therefore:
 
 ~~~python
 def parse_page_size(raw):
-    # type(...) is int từ chối True/False.
+    # type(...) is int rejects True/False.
     if type(raw) is not int or not 1 <= raw <= 100:
         raise ValueError("page_size must be an integer from 1 to 100")
     return raw
 ~~~
 
-Nếu hợp đồng thực sự cho phép `Decimal("20")` sau khi dùng `parse_float=Decimal`, phải định nghĩa logic riêng (ví dụ decimal integral value) thay vì âm thầm cast `int(raw)` rồi mất phần thập phân. Với `strict_json_loads` ở mục 21, token `20.0` tạo `Decimal` chứ không phải `int`, vì vậy hàm trên chủ ý **chỉ nhận integer token** theo representation trong Python.
+If the contract genuinely permits `Decimal("20")` after using `parse_float=Decimal`, write explicit logic (e.g., checking for an integral decimal value) instead of silently calling `int(raw)` and truncating fractions. With `strict_json_loads` in Section 21, token `20.0` yields `Decimal` rather than `int`, so the function above intentionally **accepts only integer tokens** per Python representation.
 
-### Decimal string cho amount
+### Decimal strings for amounts
 
 ~~~python
 import re
@@ -794,11 +794,11 @@ def parse_amount(raw: str) -> Decimal:
     return amount
 ~~~
 
-`Decimal("0.1")` lưu decimal representation chính xác; `Decimal(0.1)` tạo decimal từ **binary floating-point value vốn đã sai khác**, vì thế với dữ liệu tiền nên nhận **string** và khởi tạo `Decimal` trực tiếp từ string đã validate. Ngưỡng của ví dụ tương ứng 1.000.000 đơn vị tiền, nhưng phải điều chỉnh theo nghiệp vụ/currency.
+`Decimal("0.1")` stores an exact decimal representation; `Decimal(0.1)` constructs a decimal from an **already imprecise binary float**, so monetary inputs should arrive as **strings** and initialize `Decimal` directly from validated strings. The example ceiling corresponds to 1,000,000 currency units and must be tuned to your business/currency.
 
-## 23. Go: `encoding/json` với float64, int64 và `UseNumber`
+## 23. Go: `encoding/json` with float64, int64, and `UseNumber`
 
-Trong Go, khi unmarshal JSON vào `interface{}`/map có values không định kiểu và không dùng `UseNumber`, JSON numeric values thường thành `float64`. Điều này có cùng rủi ro precision với JavaScript khi số nguyên lớn.
+In Go, unmarshaling JSON into `interface{}` / untyped maps without `UseNumber` turns JSON numeric values into `float64`. This introduces the same precision risk as JavaScript for large integers.
 
 ~~~go
 package main
@@ -823,9 +823,9 @@ func demonstrateNumber() error {
 }
 ~~~
 
-Ngược lại, nếu biết schema có trường integer trong miền `int64`, decode thẳng vào **typed struct** thay vì map tùy ý. Nếu cần giữ raw numeric representation hoặc chọn big integer/decimal về sau, dùng `Decoder.UseNumber()` để nhận `json.Number`.
+Conversely, when the schema specifies integer fields within `int64`, decode directly into a **typed struct** instead of an arbitrary map. When you need to preserve the raw numeric representation or parse big integers/decimals afterward, call `Decoder.UseNumber()` to obtain `json.Number`.
 
-### Một ví dụ `UseNumber`
+### A `UseNumber` example
 
 ~~~go
 import (
@@ -846,16 +846,16 @@ func parseUntypedWithoutFloatLoss() error {
 
     rawNumber := data["id"].(json.Number)
     _ = rawNumber.String() // "9007199254740993"
-    // Sau đó mới parse theo contract, ví dụ big.Int và range.
+    // Next, parse per contract, e.g., big.Int and range check.
     return nil
 }
 ~~~
 
-`json.Number` giữ **chuỗi số trong JSON token** ở đường decode này; không có nghĩa nó đã được kiểm quyền, giới hạn length, range hoặc precision. Đừng gọi `Float64()` nếu mục tiêu là giữ integer ID lớn chính xác. Với ID trong API mới, **string type** thường đơn giản và dễ liên thông hơn.
+`json.Number` preserves the **numeric token string from JSON** along this decode path; it does not mean the value has passed authorization, length limits, ranges, or precision checks. Never call `Float64()` if the goal is preserving large integer IDs accurately. For IDs in new APIs, **string types** are simpler and more interoperable.
 
-## 24. Go: body-size limit, typed struct và exact range
+## 24. Go: body-size limits, typed structs, and exact ranges
 
-Ví dụ Go HTTP handler chỉ nhận JSON object có `pageSize` là number integer:
+Example Go HTTP handler accepting only a JSON object with integer `pageSize`:
 
 ~~~go
 package main
@@ -876,7 +876,7 @@ func decodePageRequest(r *http.Request) (PageRequest, error) {
     const maxBodyBytes = 8192
     var req PageRequest
 
-    // Đọc max+1 byte để phát hiện body vượt giới hạn.
+    // Read max+1 bytes to detect oversized bodies.
     raw, err := io.ReadAll(
         io.LimitReader(r.Body, maxBodyBytes+1),
     )
@@ -892,7 +892,7 @@ func decodePageRequest(r *http.Request) (PageRequest, error) {
     if err := decoder.Decode(&req); err != nil {
         return req, err
     }
-    // Từ chối JSON thứ hai hoặc ký tự ngoài JSON document.
+    // Reject a second JSON document or trailing tokens.
     var extra any
     if err := decoder.Decode(&extra); err != io.EOF {
         return req, errors.New("trailing JSON content")
@@ -905,21 +905,21 @@ func decodePageRequest(r *http.Request) (PageRequest, error) {
 }
 ~~~
 
-Typed field `int64` từ chối nhiều trường hợp sai kiểu hoặc overflow khi decode. `DisallowUnknownFields` chặn fields ngoài struct. **Nó không tự chặn duplicate JSON object keys**: khi dự án cần cấm duplicate keys để tránh parser inconsistency giữa services, dùng một parser/token layer hoặc validation có khả năng phát hiện duplicates.
+Typed field `int64` rejects many type mismatches and overflows during decoding. `DisallowUnknownFields` blocks fields outside the struct. **It does not block duplicate JSON object keys**: if the project must forbid duplicates to avoid cross-service parser inconsistency, add a duplicate-capable parser/token validation pass.
 
-### Điểm cần cải thiện cho production
+### Production improvements
 
-- Kiểm `Content-Type` và authentication trước nghiệp vụ.
-- Có thể dùng `http.MaxBytesReader` ở HTTP layer để chống oversized request trước hoặc ngay khi stream; phải xử lý lỗi đúng.
-- Đặt rate/concurrency limits bên cạnh body max.
-- Xác định bắt buộc field presence: struct có zero value `0`, ví dụ range 1–100 đã gián tiếp từ chối missing field; với field cho phép zero cần dùng pointer hoặc custom presence validation.
-- Không chỉ trả status: bảo đảm DB query thực thi `LIMIT` được kiểm quyền.
+- Verify `Content-Type` and authentication before business processing.
+- Use `http.MaxBytesReader` at the HTTP layer to bound oversized streams early; handle errors properly.
+- Pair rate/concurrency limits with body caps.
+- Enforce explicit field presence: structs initialize missing ints to zero value `0`; here range 1–100 indirectly rejects missing fields, whereas fields allowing zero require pointers or custom presence validation.
+- Do not just return HTTP status: ensure the DB query enforces the authorized `LIMIT`.
 
-## 25. Java/Jackson: giới hạn numeric token trước khi mapping
+## 25. Java/Jackson: bounding numeric tokens before mapping
 
-Java có nhiều kiểu số: `int`, `long`, `double`, `BigInteger`, `BigDecimal`. Những kiểu này **không có cùng range/precision**. Một JSON parser có thể chuyển number vào các kiểu khác nhau tùy target DTO, configuration và format token.
+Java has several numeric types: `int`, `long`, `double`, `BigInteger`, and `BigDecimal`. These types **do not share the same range or precision**. A JSON parser maps numbers into different types depending on target DTO, configuration, and token format.
 
-Với Jackson versions hỗ trợ `StreamReadConstraints`, có thể đặt giới hạn **numeric token length** ở streaming parser:
+On Jackson versions supporting `StreamReadConstraints`, cap **numeric token length** right in the streaming parser:
 
 ~~~java
 import com.fasterxml.jackson.core.JsonFactory;
@@ -979,21 +979,21 @@ public final class SafeJsonNumbers {
 }
 ~~~
 
-**Phạm vi ví dụ:** các APIs này có ở những phiên bản Jackson hiện đại, nhưng version, default constraints và chi tiết coercion thay đổi. Cần đối chiếu version hiện được cài trong dự án và thử nghiệm trên parser thật. `readPageSize` minh họa **integer token** cho pagination; nếu API muốn chấp nhận giá trị toán học 1.0, phải thiết kế conversion/contract riêng thay vì tin `intValue()` sẽ tự xử lý an toàn.
+**Scope of example:** these APIs exist in modern Jackson versions, though version defaults and coercion details change. Check the exact version installed in your project and test against the real parser. `readPageSize` illustrates an **integer token** for pagination; if an API must accept mathematical integers like `1.0`, design an explicit conversion/contract rather than assuming `intValue()` handles everything safely.
 
-### Khác biệt các lớp giới hạn
+### Differences across limit layers
 
-- `jsonBody.length` kiểm **body bytes** sau khi dữ liệu được nạp: HTTP ingress vẫn phải có giới hạn trước khi cấp bộ nhớ.
-- `maxNumberLength` là ràng buộc của **Jackson streaming parser**, không phải business range.
-- `isIntegralNumber()` từ chối các giá trị node không thuộc kiểu số nguyên của Jackson.
-- `canConvertToInt()` ngăn trường hợp integer node vượt miền `int`.
-- `1–100` là rule cuối cùng của nghiệp vụ.
+- `jsonBody.length` checks **body bytes** already loaded: HTTP ingress must still cap bytes before allocation.
+- `maxNumberLength` is a **Jackson streaming parser** limit, not a business range.
+- `isIntegralNumber()` rejects JSON nodes that are not Jackson integral number types.
+- `canConvertToInt()` prevents integral nodes beyond `int` bounds.
+- `1–100` is the final business rule.
 
-Một hàm `get("pageSize").asInt()` không nên là nguồn xác thực kiểu số duy nhất: các convenience methods có thể cho ra default/coercion theo API, che lỗi type mismatch.
+Calling `get("pageSize").asInt()` should never be the sole numeric check: convenience methods may return defaults or perform coercion depending on the API, masking type mismatches.
 
-## 26. Java BigDecimal: giữ precision nhưng vẫn ràng buộc scale/range
+## 26. Java BigDecimal: preserving precision while bounding scale and range
 
-Khi một endpoint tiền tệ nhận `amount` dưới dạng JSON string, có thể dùng `BigDecimal` sau khi kiểm **toàn bộ biểu diễn và độ dài**.
+When a currency endpoint receives `amount` as a JSON string, you can use `BigDecimal` after validating **the full representation and length**.
 
 ~~~java
 import java.math.BigDecimal;
@@ -1032,46 +1032,46 @@ public final class MoneyPolicy {
 }
 ~~~
 
-Ví dụ `"12.5"` trở thành `1250` minor units, `"0.01"` thành `1`. Với `"1.234"`, regex từ chối trước BigDecimal vì contract chỉ cho tối đa hai decimal places. Không có rounding ngầm; khi business **cho phép rounding**, phải định nghĩa rõ rounding mode, scale và thời điểm thực hiện.
+For instance, `"12.5"` becomes `1250` minor units, `"0.01"` becomes `1`. With `"1.234"`, the regex rejects it before `BigDecimal` because the contract permits at most two decimal places. No implicit rounding happens; when business logic **permits rounding**, specify exact rounding mode, scale, and timing.
 
-Java `BigDecimal` không đồng nghĩa một phép tính lớn bất kỳ sẽ rẻ. Cần giới hạn digits, exponent (nếu cho scientific notation), range và chi phí của aggregation/serialization.
+Java `BigDecimal` does not mean arbitrary calculations are cheap. Bound digits, exponents (if scientific notation is allowed), ranges, and aggregation/serialization cost.
 
-## 27. `1e400` hợp lệ về JSON syntax, nhưng JSON interoperability có giới hạn
+## 27. `1e400` is syntactically valid JSON, yet JSON interoperability has limits
 
-Đặc tả JSON cho phép các numeric tokens có exponent. Tuy vậy, các implementation không nhất thiết chấp nhận hoặc biểu diễn chính xác mọi magnitude/precision, và thực tế interoperable thường giả định một miền số đủ gần với binary64.
+The JSON specification allows numeric tokens with exponents. However, implementations are not required to accept or represent arbitrary magnitudes or precisions accurately, and interoperable usage typically assumes numbers close to binary64 limits.
 
-Khi thiết kế API:
+When designing an API:
 
 ~~~text
 JSON number token
- -> parser theo runtime
+ -> runtime parser
  -> representation (int/float/decimal/number token)
  -> schema / business operation
 ~~~
 
-Cần quyết định:
+Decide explicitly:
 
-- Có cho **scientific notation** không?
-- Max exponent magnitude là bao nhiêu?
-- Có cho số **subnormal** hoặc giá trị cực nhỏ không?
-- `-0` có được xem là 0 hay phải từ chối?
-- Nếu parser tạo `Infinity` hoặc `0` do overflow/underflow, ứng dụng sẽ làm gì?
-- Có cần giữ đúng **representation gốc** hay chỉ mathematical value?
-- Có cần định dạng decimal fixed-scale cho money/tax?
+- Is **scientific notation** allowed?
+- What is the maximum exponent magnitude?
+- Are **subnormal** or tiny numbers allowed?
+- Is `-0` treated as 0 or rejected?
+- If the parser yields `Infinity` or `0` from overflow/underflow, how does the app respond?
+- Must the **original representation** be preserved or only the mathematical value?
+- Is a fixed-scale decimal format required for money or taxes?
 
-### Ví dụ mất thông tin do underflow
+### Example of silent underflow data loss
 
 ~~~javascript
 const nearZero = JSON.parse("1e-9999");
-console.log(nearZero);            // 0 trong binary64 thông thường
+console.log(nearZero);            // 0 in ordinary binary64
 console.log(nearZero > 0);        // false
 ~~~
 
-Nếu một field là **lãi suất thực sự khác 0**, việc underflow thành zero có thể làm thay đổi logic. Kiểm magnitude/representation theo policy, không âm thầm coi `0` là giá trị gốc chính xác.
+If a field is a **non-zero interest rate**, underflowing to zero alters business behavior. Validate magnitude/representation per policy rather than silently accepting `0` as faithful.
 
-## 28. Duplicate keys, parser mismatch và numeric fields
+## 28. Duplicate keys, parser mismatches, and numeric fields
 
-JSON object có thể chứa cùng một member name nhiều lần. Ví dụ:
+A JSON object can repeat the same member name. Example:
 
 ~~~json
 {
@@ -1080,33 +1080,33 @@ JSON object có thể chứa cùng một member name nhiều lần. Ví dụ:
 }
 ~~~
 
-Trong thực tế, nhiều parser nhận input như vậy nhưng chọn **giá trị cuối**, trong khi một parser hoặc chữ ký/validation layer khác có thể chọn **giá trị đầu** hoặc xử lý khác. Tình huống parser disagreement đặc biệt nguy hiểm khi:
+In practice, many parsers accept such inputs and take the **last value**, whereas another parser or signature/validation layer may pick the **first value** or behave differently. Parser disagreement is particularly dangerous when:
 
-- Gateway/WAF validate một representation.
-- Backend parser nhận representation khác.
-- Một chữ ký được tính trên một bản chuẩn hóa, còn service thực thi bản khác.
-- Authentication/authorization dựa trên một bản của field, nhưng job dùng bản kia.
+- The gateway/WAF validates one representation.
+- The backend parser receives another representation.
+- A signature is computed on one canonicalized view while the service executes another.
+- Authentication/authorization checks one copy of a field while a background job uses the other.
 
-### Chính sách khuyến nghị
+### Recommended policy
 
-1. **Từ chối duplicate JSON object keys** ở lớp nhập nếu các service có khả năng hiểu khác nhau.
-2. Chỉ sau bước này mới chuyển thành DTO/typed object.
-3. Không xem việc overwrite “last wins” là một cách hợp lệ để xử lý input không rõ.
-4. Không tự tạo JSON bằng string concatenation (kể cả khi giá trị là số).
-5. Chuẩn hóa/canonicalization cho chữ ký nếu sản phẩm ký JSON; dùng chuẩn và thư viện được chọn rõ, không tự sort keys theo cảm giác.
+1. **Reject duplicate JSON object keys** at ingress if services could interpret them differently.
+2. Convert to DTOs/typed objects only after this step.
+3. Never treat "last wins" overwriting as valid resolution for ambiguous input.
+4. Never build JSON via string concatenation (even for numbers).
+5. When signing JSON, use a chosen canonicalization spec and vetted library rather than ad-hoc key sorting.
 
-Việc cấm duplicate keys là **policy bổ sung**, không phải tính năng được bảo đảm tự động bởi mọi parser. Cần kiểm framework/version hoặc một parser có chế độ strict tương ứng.
+Forbidding duplicate keys is an **additional policy**, not automatically guaranteed by every parser. Verify your framework/version or deploy a strict parser mode.
 
-## 29. Number values trong SQL/NoSQL: validation không thay parameterization
+## 29. Numeric values in SQL/NoSQL: validation does not replace parameterization
 
-Một API có thể viết:
+An API might write:
 
 ~~~javascript
-// SAI: raw JSON text được ghép vào SQL source.
+// WRONG: raw JSON text concatenated into SQL source.
 const sql = "SELECT * FROM reports LIMIT " + rawLimit;
 ~~~
 
-Nếu `rawLimit` thực sự là một string chưa kiểm, dữ liệu có cơ hội tham gia **SQL grammar**. Nếu `rawLimit` đã được parse thành safe integer 1–100 và backend tạo SQL phù hợp, bề mặt syntax injection nhỏ hơn nhiều; tuy nhiên vẫn nên dùng **bind params / query builder** khi driver hỗ trợ.
+If `rawLimit` is actually an unchecked string, data enters **SQL grammar**. If `rawLimit` was parsed into a safe integer 1–100 and formatted safely, syntax exposure drops sharply; even so, always use **bind parameters / query builders** wherever drivers support them.
 
 ~~~javascript
 async function listVisibleReports(ctx, rawLimit) {
@@ -1121,22 +1121,22 @@ async function listVisibleReports(ctx, rawLimit) {
 }
 ~~~
 
-**Hai chính sách độc lập:** parameterization bảo vệ SQL grammar; `1–100` giảm resource abuse. Còn `tenant_id` phải được lấy từ principal đã xác thực để bảo vệ quyền, không tin client gửi raw tenant ID.
+**Two independent policies:** parameterization protects SQL grammar; `1–100` mitigates resource abuse. Meanwhile, `tenant_id` must come from the authenticated principal to protect permissions, never trusting a client-sent raw tenant ID.
 
 ### NoSQL operators
 
-GraphQL/REST JSON input `{"limit": {"$gt": 0}}` là **object**, không phải JSON number. Nếu backend truyền nguyên field object vào NoSQL filter/operator, có thể tạo **NoSQL operator injection**. Validator số nghiêm ngặt từ chối object, sau đó service tạo query structure từ code. Không phải mọi NoSQL client/driver dùng cùng operator syntax; áp dụng theo API thực tế.
+GraphQL/REST JSON input `{"limit": {"$gt": 0}}` is an **object**, not a JSON number. Passing that field object straight into a NoSQL filter/operator can cause **NoSQL operator injection**. Strict numeric validators reject the object, and the service constructs query structures in code. Not all NoSQL clients/drivers share identical operator syntax; enforce defenses matching your actual API.
 
-## 30. Numeric values đưa tới OS commands hoặc config files
+## 30. Numeric values passed to OS commands or config files
 
-Một API quản trị có thể cho phép chạy một converter với `workerCount`:
+An admin API might launch a converter with `workerCount`:
 
 ~~~javascript
-// SAI: raw value được nối vào command string.
+// WRONG: raw value concatenated into a command string.
 exec("converter --threads " + rawWorkerCount + " input.bin");
 ~~~
 
-Thiết kế đúng:
+Proper design:
 
 ~~~javascript
 import { execFile } from "node:child_process";
@@ -1153,7 +1153,7 @@ function requireWorkerCount(raw) {
 
 function startAuthorizedConversion(rawWorkerCount, safeInputPath) {
   const count = requireWorkerCount(rawWorkerCount);
-  // safeInputPath phải từ server-owned storage sau authorization.
+  // safeInputPath must come from server-owned storage after authorization.
   return execFile("/usr/local/bin/converter", [
     "--threads",
     String(count),
@@ -1166,11 +1166,11 @@ function startAuthorizedConversion(rawWorkerCount, safeInputPath) {
 }
 ~~~
 
-Đây là ví dụ **cấu trúc arguments**; binary và flags chỉ minh họa, không phải một tool/version được kiểm chứng trong môi trường cụ thể. Phải kiểm CLI grammar và OS process isolation riêng. Số nguyên hợp lệ không cho người dùng quyền chọn executable, output path hoặc số process con vô hạn.
+This illustrates **argument structuring**; the binary and flags are illustrative rather than verified for a specific tool/version. Enforce CLI grammar checks and OS process isolation separately. A valid integer must never let users choose arbitrary executables, output paths, or unlimited child processes.
 
-## 31. Number limits và tính nhất quán đơn vị đo
+## 31. Number limits and unit consistency
 
-Một field cùng tên `timeout` có thể mang nhiều đơn vị:
+A field generically named `timeout` can imply multiple units:
 
 ~~~json
 {
@@ -1179,70 +1179,70 @@ Một field cùng tên `timeout` có thể mang nhiều đơn vị:
 }
 ~~~
 
-Nếu backend hiểu nhầm 500 milliseconds thành 500 seconds, có thể giữ job quá lâu. Nếu database lưu milliseconds trong `int32` nhưng frontend gửi một số lớn, có thể overflow/đổi dấu khi cast.
+If the backend mistakes 500 milliseconds for 500 seconds, jobs stay locked far too long. If the database stores milliseconds in an `int32` while the frontend sends a huge value, casting can overflow or flip sign.
 
-### Quy tắc
+### Rules
 
-1. Ghi **đơn vị trong tên/schema** (`timeoutMs`, `durationSeconds`, `amountMinor`).
-2. Kiểm type/range **trước chuyển đơn vị**.
-3. Tính toán với kiểu có đủ precision hoặc checked arithmetic.
-4. Kiểm giá trị **sau khi chuyển** vẫn nằm trong miền đích.
-5. Không tự suy độ lớn `1700000000000` là timestamp milliseconds hay seconds: contract phải nói rõ.
-6. Với timestamps, cân nhắc dùng ISO 8601 string theo chuẩn được xác định, hoặc integer đơn vị thời gian trong miền an toàn phù hợp.
+1. Put **units in field names/schemas** (`timeoutMs`, `durationSeconds`, `amountMinor`).
+2. Check type/range **before unit conversion**.
+3. Perform arithmetic in a type with sufficient precision or checked arithmetic.
+4. Check values **after conversion** stay inside the target range.
+5. Never guess whether `1700000000000` is epoch milliseconds or seconds: the contract must specify it.
+6. For timestamps, consider standardized ISO 8601 strings or time-unit integers within safe bounds.
 
-### Ví dụ overflow tại ranh giới kiểu
+### Type-boundary overflow example
 
-Một số có giá trị hợp lệ trong JSON và `long` có thể vượt miền `int32`. Nếu downstream library dùng `int`, phải reject hoặc áp dụng conversion có kiểm soát; không cast im lặng. Các test phải đi qua **tầng nhận và tầng thực thi**, không dừng ở parser.
+A number valid in JSON and `long` may exceed `int32` bounds. If a downstream library takes `int`, reject or convert under explicit bounds rather than silently casting. Tests must cover **both ingress and execution**, not stop at the parser.
 
-## 32. Resource budgets: giới hạn số không thay quota tổng
+## 32. Resource budgets: per-field limits do not replace aggregate quotas
 
-Một endpoint cho phép `copies` 1–10, `itemsPerBatch` 1–100, và mỗi job tốn 5 giây. Một user có thể gửi nhiều requests hợp lệ cùng lúc:
+An endpoint permits `copies` 1–10, `itemsPerBatch` 1–100, and each job takes 5 seconds. A user can send many valid requests concurrently:
 
 ~~~text
 10 copies/request
  × 100 items/request
  × N concurrent requests
- -> tổng công việc tăng theo N
+ -> total work scales by N
 ~~~
 
-Vì vậy cần:
+Hence you need:
 
-- Giới hạn **per-field** (`copies`, `pageSize`, `threads`).
-- Giới hạn **per-request** (tổng phần tử, numeric tokens, body bytes).
-- **Rate limit** theo user/API key/tenant.
-- **Concurrency limit** cho DB jobs/workers.
-- **Total work budget** theo tenant hoặc job.
-- Quotas cho CPU, RAM, output bytes và thời gian.
-- Chống race/counter overflow khi nhiều requests cùng cập nhật hạn mức.
+- **Per-field** limits (`copies`, `pageSize`, `threads`).
+- **Per-request** limits (total elements, numeric tokens, body bytes).
+- **Rate limits** per user/API key/tenant.
+- **Concurrency limits** on DB jobs/workers.
+- **Total work budgets** per tenant or job.
+- CPU, RAM, output-byte, and time quotas.
+- Race/counter-overflow protection when concurrent requests update quotas.
 
-Một giá trị nhỏ không tự an toàn nếu bị lặp hàng triệu lần. **Value limits** và **total-work limits** cần được thiết kế cùng nhau.
+A small number is not safe if repeated millions of times. **Value limits** and **total-work limits** must be designed together.
 
-## 33. Vùng nguy hiểm khi dùng số để phân quyền hoặc tính hạn mức
+## 33. Danger zones when numbers drive authorization or quotas
 
-Các trường hợp có thể gây sai logic dù không có ký tự injection:
+Cases that cause logic bugs even with zero injection characters:
 
-| Trường hợp | Nguy cơ |
+| Case | Risk |
 |---|---|
-| ID lớn bị làm tròn | Truy xuất/ghi sai bản ghi, audit mismatch |
-| `quantity=-1` | Trừ hoặc hoàn tiền ngoài ý định nếu logic cộng/trừ sai |
-| `discountPercent=1000` | Chiết khấu vượt policy, số âm |
-| `amount=0.0000001` bị làm tròn 0 | Bỏ qua giao dịch/limit không mong muốn |
-| `retryCount=2147483648` cast sang int32 | Overflow/logic phân nhánh sai |
-| `timeout=1e400` | Infinity/deadline bất thường |
-| `pageSize=0` | Có thể đi vào default fallback, không đúng ý định |
-| `limit=null` bị ép thành 0 | Thay đổi điều kiện tìm kiếm |
-| `balance=-0` | Có thể khác behavior khi chia/serialize |
-| `arraySize` rất lớn | Cạn bộ nhớ |
+| Large ID rounded | Wrong record fetched/updated, audit mismatch |
+| `quantity=-1` | Unintended subtraction or refund if +/- logic is flawed |
+| `discountPercent=1000` | Over-policy discount, negative totals |
+| `amount=0.0000001` rounded to 0 | Bypassing transaction/limit thresholds |
+| `retryCount=2147483648` cast to int32 | Overflow/wrong branching |
+| `timeout=1e400` | Infinity / abnormal deadlines |
+| `pageSize=0` | May trigger unintended default fallback |
+| `limit=null` coerced to 0 | Alters search predicate |
+| `balance=-0` | Different division/serialization behavior |
+| Huge `arraySize` | Memory exhaustion |
 
-### Phòng vệ theo quyền
+### Authorization defenses
 
-`accountId`, `resourceId`, `tenantId` nên là **opaque identifiers** với validation định dạng và **authorization**; không phải chỉ là các numbers trong một khoảng. Một account có ID hợp lệ nhưng không thuộc principal vẫn phải bị từ chối trước khi thao tác.
+`accountId`, `resourceId`, and `tenantId` should be **opaque identifiers** with format validation and **authorization**, never merely numbers inside a range. A validly numbered account ID belonging to another principal must still be rejected before acting.
 
-Số dùng cho quota hoặc lãi suất cần được **xác thực bởi service có thẩm quyền**, không lấy toàn bộ hạn mức hay đơn giá từ client rồi tin vì chúng nằm trong `min/max`.
+Numbers governing quotas or rates must be **sourced/validated by authoritative services**, never trusting client-supplied unit prices or caps simply because they fall within `min/max`.
 
-## 34. Giữ hợp đồng số nhất quán giữa các services và database
+## 34. Keeping numeric contracts consistent across services and databases
 
-Một luồng có thể đi qua:
+A flow may traverse:
 
 ~~~text
 Browser JavaScript
@@ -1254,33 +1254,33 @@ Browser JavaScript
  -> dashboard
 ~~~
 
-Nếu API dùng JSON number cho một ID 64-bit, một hop JavaScript có thể làm tròn trước khi chuyển cho worker. Nếu dùng number cho tiền, một service có thể làm tròn binary64, service khác dùng Decimal, DB lưu DECIMAL với scale riêng và UI dùng fixed decimal string. Dữ liệu có thể không còn nhất quán dù **mọi service đều parse JSON thành công**.
+If the API uses a JSON number for a 64-bit ID, a JavaScript hop may round it before reaching the worker. If money uses JSON numbers, one service rounds binary64, another uses Decimal, the DB stores DECIMAL with its own scale, and the UI displays fixed decimal strings. Data diverges even though **every service parsed JSON without error**.
 
-### Contract đề xuất
+### Recommended contract
 
-| Dữ liệu | Dạng JSON | Quy tắc |
+| Data | JSON form | Rules |
 |---|---|---|
 | `pageSize` | Number | Integer, 1–100 |
 | `quantity` | Number | Integer, 1–999 |
 | `invoiceId` | String | Opaque ID, schema, authz |
-| `amount` | String | Decimal canonical format + currency scale |
-| `amountMinor` rất lớn | String | Base-10 integer, bounded digits/range |
+| `amount` | String | Canonical decimal format + currency scale |
+| `very large amountMinor` | String | Base-10 integer, bounded digits/range |
 | `timeoutMs` | Number | Safe integer, 0–specified max |
-| `percentage` | Number hoặc decimal string | Quy định precision/rounding cụ thể |
-| `timestamp` | ISO string hoặc bounded epoch | Rõ timezone/đơn vị, không tùy tiện cast |
+| `percentage` | Number or decimal string | Explicit precision/rounding rules |
+| `timestamp` | ISO string or bounded epoch | Clear timezone/units, no implicit casts |
 
-Với những APIs công khai, cần mô tả **JSON type** của từng field, không chỉ ghi “integer 64-bit” rồi phát numeric literals khiến JavaScript clients mất precision.
+For public APIs, document the **JSON type** of each field rather than writing only "64-bit integer" and emitting numeric literals that lose precision in JavaScript clients.
 
-### Database phải đồng bộ kiểu
+### Database types must align
 
-- Dùng `DECIMAL(p, s)`/numeric type phù hợp cho tiền chính xác thay vì binary floating point khi cần.
-- Nếu DB cột là signed `BIGINT`, kiểm miền giá trị ở API **trước** khi bind, không đợi DB overflow exception.
-- Nếu số nhỏ theo API nhưng DB schema nhận giá trị lớn, enforce giới hạn **business** ở service, không coi DB type là policy.
-- Khi migrate dữ liệu/serializer, kiểm các giá trị vượt `2^53 - 1`, negative zero, decimal scale và exponent.
+- Use `DECIMAL(p, s)` or equivalent exact numeric types for money instead of binary floating point.
+- If a DB column is signed `BIGINT`, check bounds in the API **before** binding rather than waiting for a DB overflow exception.
+- If API numbers are smaller than the DB column supports, enforce **business** limits in the service rather than relying on DB column types as policy.
+- When migrating data/serializers, test values past `2^53 - 1`, negative zero, decimal scale, and exponents.
 
-## 35. JSON Schema và OpenAPI: hợp đồng tài liệu phải phù hợp runtime
+## 35. JSON Schema and OpenAPI: documentation contracts must match runtime
 
-Một tài liệu API có thể khai báo:
+An API spec may declare:
 
 ~~~yaml
 pageSize:
@@ -1298,20 +1298,20 @@ amount:
   pattern: '^(0|[1-9][0-9]{0,6})(\.[0-9]{1,2})?$'
 ~~~
 
-Đây là **trích đoạn mô tả schema**, không phải toàn bộ OpenAPI document. Các tool generators/validators có thể khác nhau về `format: int64`, decimal handling, `multipleOf` và type coercion. Nếu một OpenAPI generator sinh JavaScript `number` cho ID 64-bit, **mô tả schema đúng trên giấy chưa ngăn precision loss** trong client.
+This is a **schema excerpt**, not a full OpenAPI document. Code generators and validators differ on `format: int64`, decimal handling, `multipleOf`, and type coercion. If an OpenAPI generator emits a JavaScript `number` for a 64-bit ID, **a valid schema on paper will not stop precision loss** in the client.
 
-### Thiết kế tương thích
+### Compatibility design
 
-1. Chọn representation phù hợp với **client yếu nhất** trong hệ thống (ví dụ JS Number).
-2. Quy định khi nào một giá trị có thể nhận **scientific notation**.
-3. Định nghĩa max integer digits/decimal scale và canonical text form.
-4. Test encode/decode across languages.
-5. Không thay đổi numeric representation của API đã dùng mà thiếu migration/versioning.
-6. Với `amount`, mô tả đơn vị/currency/rounding rules; validation ở service phải bám đúng.
+1. Choose representations safe for the **weakest client** in the ecosystem (e.g., JS `Number`).
+2. Specify when a field may accept **scientific notation**.
+3. Define max integer digits, decimal scale, and canonical text form.
+4. Test encoding/decoding across languages.
+5. Never alter the numeric representation of an active API without migration/versioning.
+6. For `amount`, document units/currency/rounding rules; service validation must match.
 
-## 36. Không giải quyết vấn đề precision bằng JSON.parse reviver thông thường
+## 36. Do not fix precision with a standard `JSON.parse` reviver
 
-Trong JavaScript:
+In JavaScript:
 
 ~~~javascript
 const value = JSON.parse(
@@ -1320,9 +1320,9 @@ const value = JSON.parse(
 );
 ~~~
 
-Callback `reviver` thông thường nhận **giá trị đã được parser biến thành `Number`**. Nếu precision đã mất, chỉ kiểm `parsedValue` hoặc chuyển thành BigInt ở callback không khôi phục được token gốc. Một số phiên bản/runtime hiện đại có mở rộng callback hoặc raw-number facilities, nhưng không được **mặc định** mọi JS engine/framework đều hỗ trợ hay tất cả middleware đều giữ token source.
+A standard `reviver` callback receives **values already converted into `Number` by the parser**. Once precision is lost, checking `parsedValue` or converting to BigInt inside the callback cannot recover the original token. Some modern engines/versions add extended reviver context or raw-number facilities, yet you cannot **assume** every JS engine/framework supports them or every middleware preserves raw token sources.
 
-Phương án ổn định cho API liên thông:
+Stable choice for interoperable APIs:
 
 ~~~json
 {
@@ -1330,11 +1330,11 @@ Phương án ổn định cho API liên thông:
 }
 ~~~
 
-Hoặc chọn một **JSON parser chuyên dụng** có khả năng giữ raw numeric lexemes cùng byte/token limits, được thẩm định trên các clients/servers trong hệ thống. Không tự viết regex global thay `JSON.parse` để chuyển mọi number thành string, vì nó có thể vô tình thay đổi nội dung string, escaped characters hoặc JSON structure.
+Alternatively, choose a **dedicated JSON parser** preserving raw numeric lexemes alongside byte/token limits, vetted across all participating clients and servers. Never replace `JSON.parse` with global regexes rewriting every number to a string, as that can corrupt string contents, escapes, or JSON structure.
 
-## 37. Numeric parsing là một tài nguyên cần quản lý ở cả đầu vào và đầu ra
+## 37. Numeric parsing is a resource to manage on both input and output
 
-Ứng dụng thường chỉ kiểm inbound JSON nhưng quên outbound:
+Applications often guard inbound JSON while forgetting outbound:
 
 ~~~text
 Incoming numeric token
@@ -1345,20 +1345,20 @@ Incoming numeric token
  -> client parser
 ~~~
 
-Những điểm cần ngân sách:
+Items to budget:
 
 - Input body bytes, numeric token length, array length.
-- Big integer arithmetic bit/digit length.
-- Decimal precision, scale, exponent, số phép tính.
-- Số records trong phép tổng hợp và concurrency.
-- Output numeric string length/response bytes.
-- Khả năng parse của client đích (đặc biệt JS).
+- Big-integer arithmetic bit/digit length.
+- Decimal precision, scale, exponent, operation counts.
+- Record counts in aggregations and concurrency.
+- Output numeric string length and response bytes.
+- Target client parsing limits (especially JS).
 
-Một API không nên tạo chuỗi decimal hàng trăm MB chỉ vì đầu vào là một số hợp lệ về cú pháp. Nếu cho phép scientific computation với giá trị thực sự lớn, thực thi trong **quota/process isolation** riêng và trả representation/file output theo hợp đồng, không đẩy toàn bộ vào JSON response thường.
+An API should not generate hundred-megabyte decimal strings merely because the input was syntactically valid. If supporting scientific computation over genuinely large numbers, run it within **isolated quotas/processes** and return file/representation outputs per contract rather than pushing them into ordinary JSON responses.
 
-## 38. Unit tests Node.js: boundary, type và safe integer
+## 38. Node.js unit tests: boundary, type, and safe integer
 
-Các hàm `requirePageSize`, `parseQuantity`, `parseWindow`, `parseAmountToMinorUnits` được định nghĩa ở các mục trước; khi dùng thực tế hãy import từ module ứng dụng.
+`requirePageSize`, `parseQuantity`, `parseWindow`, and `parseAmountToMinorUnits` were defined earlier; import them from your application module in real suites.
 
 ~~~javascript
 import test from "node:test";
@@ -1396,7 +1396,7 @@ test("overflow to Infinity must not pass finite validation", () => {
 test("scientific notation may be erased by parsing", () => {
   assert.equal(JSON.parse("1e2"), 100);
   assert.equal(requirePageSize(JSON.parse("1e2")), 100);
-  // Muốn reject notation e/E phải kiểm raw numeric token hoặc string schema.
+  // Rejecting e/E notation requires checking raw numeric tokens or string schemas.
 });
 
 test("window offsets and limits are separately bounded", () => {
@@ -1417,9 +1417,9 @@ test("quantity is strictly typed", () => {
 });
 ~~~
 
-Các test này xác minh **hợp đồng ở tầng application**. Chúng không đo raw token byte count trước `JSON.parse` và không chứng minh query DB đã đặt `LIMIT` đúng; hai lớp đó cần integration/parser tests riêng.
+These verify the **application-layer contract**. They do not measure raw token byte count before `JSON.parse` and do not prove DB queries apply `LIMIT` properly; those two layers require separate parser/integration tests.
 
-## 39. Unit tests Node.js: decimal format, scale và BigInt
+## 39. Node.js unit tests: decimal format, scale, and BigInt
 
 ~~~javascript
 import test from "node:test";
@@ -1468,11 +1468,11 @@ test("total is bounded after multiplication", () => {
 });
 ~~~
 
-Một con số ngoài giới hạn có thể bị từ chối do **format** trước khi tới range; test không nên phụ thuộc vào việc luôn ném đúng loại exception nếu contract chỉ yêu cầu reject. Với tiền, có thể bổ sung tests đa currency, rounding và DB DECIMAL để chứng minh end-to-end precision.
+An out-of-bounds number may be rejected by **format** checks before reaching range checks; tests should not depend on throwing a specific exception subclass when the contract only requires rejection. For money, add multi-currency, rounding, and DB `DECIMAL` tests to prove end-to-end precision.
 
-## 40. Unit tests Python: parser token policy và Decimal
+## 40. Python unit tests: parser token policy and Decimal
 
-Giả định các hàm `strict_json_loads`, `parse_page_size`, `parse_amount` đã được import từ module ở mục 21–22:
+Assuming `strict_json_loads`, `parse_page_size`, and `parse_amount` are imported from Sections 21–22:
 
 ~~~python
 import unittest
@@ -1523,11 +1523,11 @@ if __name__ == "__main__":
     unittest.main()
 ~~~
 
-Test `strict_json_loads('{"n":0.1}')` xác minh `parse_float=Decimal` chứ không thay đổi behavior của mọi JSON parsers. Nếu ứng dụng dùng framework tự parse request body từ trước, các hooks ở ví dụ phải được kết nối vào **parser thực sự nhận HTTP data**, không chỉ một hàm chạy trong unit test.
+`strict_json_loads('{"n":0.1}')` verifies `parse_float=Decimal` rather than altering all JSON parsers globally. If the application uses a framework that parses request bodies automatically, wire these hooks into the **actual parser receiving HTTP data**, not solely a unit-tested helper.
 
-## 41. Go tests: typed JSON number, overflow và body limit
+## 41. Go tests: typed JSON numbers, overflow, and body limits
 
-Với `decodePageRequest` ở mục 24, dùng `net/http/httptest` để kiểm hành vi thực tế của `encoding/json`.
+For `decodePageRequest` from Section 24, use `net/http/httptest` to verify real `encoding/json` behavior.
 
 ~~~go
 package main
@@ -1590,11 +1590,11 @@ func TestRejectTooLargeBody(t *testing.T) {
 }
 ~~~
 
-Các tests trên cần đặt cùng package với `PageRequest` và `decodePageRequest`. Chúng không giả định `encoding/json` tự cấm duplicate keys; với yêu cầu chống duplicate keys, bổ sung parser-level enforcement/test riêng.
+Place these tests in the same package as `PageRequest` and `decodePageRequest`. They do not assume `encoding/json` blocks duplicate keys; if duplicate rejection is required, add dedicated parser-level enforcement and tests.
 
-## 42. Java JUnit: Jackson stream constraints và BigDecimal
+## 42. Java JUnit: Jackson stream constraints and BigDecimal
 
-Ví dụ JUnit 5 cho các hàm `SafeJsonNumbers.readPageSize` và `MoneyPolicy.toMinorUnits`:
+JUnit 5 example for `SafeJsonNumbers.readPageSize` and `MoneyPolicy.toMinorUnits`:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -1671,22 +1671,22 @@ class NumericBoundaryTest {
 }
 ~~~
 
-Test Jackson token length nên chạy trên version thực tế có `StreamReadConstraints` support. Đối với những fields có `BigDecimal`, xác minh cả cách serializer/DB driver xử lý scale/precision, không chỉ một helper.
+Test Jackson token lengths on an actual version supporting `StreamReadConstraints`. For fields using `BigDecimal`, also verify how serializers and DB drivers handle scale and precision rather than testing a helper alone.
 
-## 43. Integration tests: reject trước DB, worker và side effects
+## 43. Integration tests: rejecting before DB, workers, and side effects
 
-Một API `POST /api/reports/search` nên được test theo pipeline:
+An API `POST /api/reports/search` should be tested along the full pipeline:
 
 ~~~text
 Raw HTTP/JSON request
  -> Body-size/JSON parsing
  -> Typed validation
  -> Authentication/tenant authorization
- -> DB query có LIMIT/tenant scope
+ -> DB query with LIMIT/tenant scope
  -> Bounded JSON response
 ~~~
 
-Ví dụ với `supertest` và Express app mô phỏng, test **service có được gọi hay không**:
+Example with `supertest` and a simulated Express app verifying **whether the service was invoked**:
 
 ~~~javascript
 import express from "express";
@@ -1707,7 +1707,7 @@ test("invalid numbers are rejected before DB query", async () => {
       return res.status(400).json({ error: "INVALID_PAGE_SIZE" });
     }
 
-    // Test service stub: trả về dữ liệu rỗng và ghi đúng LIMIT.
+    // Test service stub: returns empty data and records LIMIT.
     called.push(pageSize);
     return res.json({ reports: [] });
   });
@@ -1740,170 +1740,170 @@ test("invalid numbers are rejected before DB query", async () => {
 });
 ~~~
 
-`supertest` là một dependency test được cài riêng; không nằm trong Node.js built-in. Test này kiểm đúng **input range và không gọi service stub khi sai**. Một integration test đầy đủ còn phải có authenticated user/tenant, test DB query thực sự có limit, test parser response với body quá lớn, duplicate keys, token length limits (nếu parser hỗ trợ), worker quotas và output serialization.
+`supertest` is an external test dependency, not a Node.js built-in. This test checks **input range and ensures the service stub is not invoked on invalid input**. Full integration tests must also cover authenticated users/tenants, actual DB query limits, oversized bodies, duplicate keys, token-length caps (where supported), worker quotas, and output serialization.
 
-### Test “numeric precision chưa mất trước khi vào API”
+### Test "numeric precision is not lost before reaching the API"
 
-Một integration test nên gửi raw JSON token `9007199254740993` qua HTTP và assert hợp đồng **không nhận nó như một ID kiểu Number**. Nếu API đã chuyển ID sang string thì gửi `"9007199254740993"` và xác minh DB lookup dùng đúng chuỗi; không suy từ kết quả `Number(rawId)`.
+An integration test should send the raw JSON token `9007199254740993` over HTTP and assert the contract **rejects it as a `Number`-typed ID**. If the API migrated IDs to strings, send `"9007199254740993"` and verify the DB lookup uses the exact string rather than deriving from `Number(rawId)`.
 
-### Không kiểm bằng tải gây hại trên production
+### Never run destructive load tests against production
 
-Khi kiểm numeric token length, chỉ cần `max-1`, `max`, `max+1` với một fixture có kích thước nhỏ. Không cần gửi chuỗi hàng triệu chữ số vào production để chứng minh parser cần token limit. Load/timeout tests nên chạy với tài nguyên giới hạn trong môi trường được phép.
+When testing numeric token length, testing `max-1`, `max`, and `max+1` with small fixtures is sufficient. Never send millions of digits into production just to prove a parser needs token limits. Run load/timeout tests with bounded resources in authorized environments.
 
-## 44. Ma trận kiểm thử JSON number limits
+## 44. JSON number limits test matrix
 
-Giả sử API có ba fields: `pageSize` là JSON number integer 1–100; `quantity` là JSON number integer 1–999; `amount` là string decimal dương tối đa 1.000.000, với tối đa hai chữ số phần thập phân. Parser có body-size cap 8 KiB và numeric token length cap khi runtime hỗ trợ. Các ngưỡng chỉ dùng để minh họa bài học.
+Suppose an API has three fields: `pageSize` is a JSON integer number 1–100; `quantity` is a JSON integer number 1–999; `amount` is a positive decimal string up to 1,000,000 with at most two fractional digits. The parser has an 8 KiB body-size cap and numeric token length cap where supported. Thresholds are illustrative only.
 
-| ID | Input/điều kiện | Kỳ vọng |
+| ID | Input/condition | Expected |
 |---|---|---|
-| JN-01 | `pageSize: 1` | Chấp nhận |
-| JN-02 | `pageSize: 100` | Chấp nhận |
-| JN-03 | `pageSize: 0` | Từ chối |
-| JN-04 | `pageSize: -1` | Từ chối |
-| JN-05 | `pageSize: 101` | Từ chối |
-| JN-06 | `pageSize: 1.5` | Từ chối vì không phải integer |
-| JN-07 | `pageSize: "20"` | Từ chối kiểu string |
-| JN-08 | `pageSize: true` | Từ chối boolean/coercion |
-| JN-09 | `pageSize: null` | Từ chối nếu required |
-| JN-10 | `pageSize: []` hoặc `{}` | Từ chối type mismatch |
-| JN-11 | Không có `pageSize` | Từ chối hoặc dùng default được **định nghĩa công khai** |
-| JN-12 | `pageSize: 1e2` | Có thể tương đương 100 sau parse; nếu cấm exponent, cần token policy |
-| JN-13 | `pageSize: 100.0` | Theo representation contract; tránh giả định parser giữ raw lexeme |
-| JN-14 | `pageSize: -0` | Từ chối vì ngoài min |
-| JN-15 | `pageSize: NaN` | Từ chối: không phải JSON syntax chuẩn |
-| JN-16 | `pageSize: Infinity` | Từ chối: không phải JSON syntax chuẩn |
-| JN-17 | `pageSize: 1e400` | Từ chối dù lexical JSON hợp lệ |
-| JN-18 | `pageSize: 1e-9999` | Từ chối nếu underflow thành 0; cần contract exponent |
-| JN-19 | `pageSize: 9007199254740993` | Từ chối giá trị không safe/out of range |
-| JN-20 | `invoiceId: 9007199254740993` | Không dùng như exact JS numeric ID |
-| JN-21 | `invoiceId: "9007199254740993"` | Kiểm format và authz, không cast sang Number |
-| JN-22 | JSON numeric token dài hơn parser limit | Từ chối **trước mapping** |
-| JN-23 | Numeric token đúng limit | Qua lexical guard, sau đó schema/range |
-| JN-24 | Một request body lớn hơn max bytes | HTTP layer từ chối |
-| JN-25 | Hàng nghìn numeric array items nhỏ | Bị chặn bởi array/body/work budget |
-| JN-26 | Duplicate key `pageSize` với hai giá trị | Từ chối nếu strict duplicate-key policy |
-| JN-27 | `+1` | JSON syntax invalid |
-| JN-28 | `01` | JSON syntax invalid |
-| JN-29 | `1.` hoặc `1e` | JSON syntax invalid |
-| JN-30 | `0x10` | JSON syntax invalid |
+| JN-01 | `pageSize: 1` | Accept |
+| JN-02 | `pageSize: 100` | Accept |
+| JN-03 | `pageSize: 0` | Reject |
+| JN-04 | `pageSize: -1` | Reject |
+| JN-05 | `pageSize: 101` | Reject |
+| JN-06 | `pageSize: 1.5` | Reject because not an integer |
+| JN-07 | `pageSize: "20"` | Reject string type |
+| JN-08 | `pageSize: true` | Reject boolean/coercion |
+| JN-09 | `pageSize: null` | Reject if required |
+| JN-10 | `pageSize: []` or `{}` | Reject type mismatch |
+| JN-11 | Omitted `pageSize` | Reject or use **explicitly documented** default |
+| JN-12 | `pageSize: 1e2` | May equal 100 post-parse; if exponents forbidden, enforce token policy |
+| JN-13 | `pageSize: 100.0` | Per representation contract; avoid assuming parser keeps raw lexeme |
+| JN-14 | `pageSize: -0` | Reject as below min |
+| JN-15 | `pageSize: NaN` | Reject: not standard JSON syntax |
+| JN-16 | `pageSize: Infinity` | Reject: not standard JSON syntax |
+| JN-17 | `pageSize: 1e400` | Reject even though lexically valid JSON |
+| JN-18 | `pageSize: 1e-9999` | Reject if underflowing to 0; explicit exponent contract needed |
+| JN-19 | `pageSize: 9007199254740993` | Reject unsafe/out-of-range value |
+| JN-20 | `invoiceId: 9007199254740993` | Never use as exact JS numeric ID |
+| JN-21 | `invoiceId: "9007199254740993"` | Validate format and authz; never cast to Number |
+| JN-22 | JSON numeric token longer than parser limit | Reject **before mapping** |
+| JN-23 | Numeric token right at limit | Passes lexical guard, then schema/range |
+| JN-24 | Request body larger than max bytes | Rejected at HTTP layer |
+| JN-25 | Thousands of small numeric array items | Blocked by array/body/work budget |
+| JN-26 | Duplicate key `pageSize` with two values | Reject under strict duplicate-key policy |
+| JN-27 | `+1` | Invalid JSON syntax |
+| JN-28 | `01` | Invalid JSON syntax |
+| JN-29 | `1.` or `1e` | Invalid JSON syntax |
+| JN-30 | `0x10` | Invalid JSON syntax |
 | JN-31 | `amount: "0.01"` | 1 minor unit |
 | JN-32 | `amount: "1.2"` | 120 minor units |
-| JN-33 | `amount: "1000000.00"` | 100.000.000 minor units, đúng max |
-| JN-34 | `amount: "1000000.01"` | Từ chối vì vượt max |
-| JN-35 | `amount: "01.20"` | Từ chối leading zero theo contract |
-| JN-36 | `amount: "1.234"` | Từ chối vượt scale 2 |
-| JN-37 | `amount: "1e3"` | Từ chối scientific text theo contract |
-| JN-38 | `amount: "-0.00"` | Từ chối dấu âm theo contract |
-| JN-39 | `amount: 1.23` (number) | Từ chối type, cần string |
-| JN-40 | `amount: "1,23"` | Từ chối locale formatting ở API |
-| JN-41 | `amount: " 1.23 "` | Từ chối whitespace nếu không có normalize contract |
-| JN-42 | `amount: "Infinity"` | Từ chối decimal grammar |
-| JN-43 | BigInt trực tiếp trong JS `JSON.stringify` | Ném lỗi; serialize theo string contract |
-| JN-44 | Python `json.loads("NaN")` mặc định | Custom strict parser từ chối |
-| JN-45 | Python `json.dumps(math.inf)` mặc định | `allow_nan=False` phải từ chối non-standard |
-| JN-46 | Go `map[string]any` không `UseNumber` | Có nguy cơ float64 precision loss |
-| JN-47 | Go typed `int64` overflow | Decoder/business schema từ chối |
-| JN-48 | Java Jackson numeric token > cap | Streaming constraint từ chối |
-| JN-49 | DB cột signed int32 nhận số trong int64 nhưng vượt int32 | Từ chối trước cast/DB write |
-| JN-50 | `quantity=999` nhưng inventory còn 2 | Transaction/business logic từ chối |
-| JN-51 | `pageSize=100` mà backend vẫn quét mọi record | Integration test phải phát hiện limit chưa thực thi |
-| JN-52 | Worker count đúng kiểu nhưng ngoài 1–4 | Từ chối trước process creation |
-| JN-53 | `retryDelayMs` bị hiểu là giây | Test đơn vị và chuyển đổi rõ |
-| JN-54 | User đoán đúng numeric account ID của tenant khác | Authorization từ chối |
-| JN-55 | N requests hợp lệ đồng thời vượt quota | Per-tenant rate/concurrency budget giới hạn |
-| JN-56 | Service A làm tròn ID rồi gửi service B | Cross-language compatibility test bắt lỗi |
-| JN-57 | JSON body nhiều fields không mong muốn | Schema unknown-field policy |
-| JN-58 | Trường `discountRate` với `NaN` phát sinh nội bộ | Reject trước tính tiền/serialize |
-| JN-59 | Numeric `-0.0` từ parser | Xử lý theo hợp đồng negative-zero cụ thể |
-| JN-60 | Job tạo output số rất dài | Giới hạn result representation/response bytes |
+| JN-33 | `amount: "1000000.00"` | 100,000,000 minor units, exact max |
+| JN-34 | `amount: "1000000.01"` | Reject as exceeding max |
+| JN-35 | `amount: "01.20"` | Reject leading zero per contract |
+| JN-36 | `amount: "1.234"` | Reject beyond scale 2 |
+| JN-37 | `amount: "1e3"` | Reject scientific text per contract |
+| JN-38 | `amount: "-0.00"` | Reject negative sign per contract |
+| JN-39 | `amount: 1.23` (number) | Reject type, string required |
+| JN-40 | `amount: "1,23"` | Reject locale formatting in API |
+| JN-41 | `amount: " 1.23 "` | Reject whitespace unless normalization contracted |
+| JN-42 | `amount: "Infinity"` | Reject per decimal grammar |
+| JN-43 | BigInt directly in JS `JSON.stringify` | Throws TypeError; serialize per string contract |
+| JN-44 | Python default `json.loads("NaN")` | Custom strict parser rejects |
+| JN-45 | Python default `json.dumps(math.inf)` | `allow_nan=False` must reject non-standard |
+| JN-46 | Go `map[string]any` without `UseNumber` | Risks float64 precision loss |
+| JN-47 | Go typed `int64` overflow | Decoder/business schema rejects |
+| JN-48 | Java Jackson numeric token > cap | Streaming constraint rejects |
+| JN-49 | DB signed int32 column receives value fitting int64 but exceeding int32 | Reject before cast/DB write |
+| JN-50 | `quantity=999` while inventory has 2 | Transaction/business logic rejects |
+| JN-51 | `pageSize=100` yet backend scans every row | Integration test detects unforced limit |
+| JN-52 | Valid-type worker count outside 1–4 | Reject before process creation |
+| JN-53 | `retryDelayMs` interpreted as seconds | Unit tests and explicit conversions |
+| JN-54 | User guesses valid numeric account ID of another tenant | Authorization rejects |
+| JN-55 | N concurrent valid requests exceed quota | Per-tenant rate/concurrency budget caps |
+| JN-56 | Service A rounds ID before sending to Service B | Cross-language compatibility test catches bug |
+| JN-57 | JSON body with unexpected extra fields | Schema unknown-field policy |
+| JN-58 | Internally produced `NaN` in `discountRate` | Reject before billing/serialization |
+| JN-59 | Numeric `-0.0` from parser | Handled per explicit negative-zero contract |
+| JN-60 | Job produces huge numeric output | Cap result representation and response bytes |
 
-### Những assertions không nên bỏ qua
+### Assertions you must not skip
 
-1. **Không có DB/worker/process calls** khi type, token, range hoặc authz không hợp lệ.
-2. Một số được chấp nhận phải giữ đúng **giá trị mong muốn qua mọi service**, không bị làm tròn trước khi sử dụng.
-3. Nếu amount dùng decimal string, response/DB phải giữ đúng **minor units, scale và currency**.
-4. `LIMIT`, tenant scope và quota phải được thực thi **tại nơi truy cập tài nguyên**.
-5. Dữ liệu JSON malformed/non-standard phải bị parser hoặc strict policy từ chối, không sửa tự động.
-6. Error response không phản chiếu raw input dài hoặc dữ liệu bí mật; logging phải bounded và structured.
+1. **Zero DB/worker/process calls** when type, token, range, or authz fails.
+2. Accepted numbers preserve **exact intended values across every service**, without pre-use rounding.
+3. For decimal-string amounts, responses and DB preserve exact **minor units, scale, and currency**.
+4. `LIMIT`, tenant scoping, and quotas are enforced **at the resource access layer**.
+5. Malformed/non-standard JSON is rejected by the parser or strict policy, never auto-repaired.
+6. Error responses never echo long raw inputs or secrets; logs stay bounded and structured.
 
-## 45. Checklist code review cho JSON number limits
+## 45. Code review checklist for JSON number limits
 
-1. Field là JSON `number` hay `string` chứa decimal? Hợp đồng có ghi rõ không?
-2. Có phân biệt JSON lexical validity và runtime numeric representation không?
-3. Client/runtime nào có thể mất precision với integer vượt `2^53-1`?
-4. ID 64-bit/opaque IDs có được truyền như string khi cần không mất precision không?
-5. Amount/currency có dùng decimal string/minor units thay vì binary floating point nếu cần chính xác không?
-6. Có giới hạn raw HTTP body bytes **trước JSON parsing** không?
-7. Parser có cơ chế giới hạn **numeric token length** không?
-8. Có cần giới hạn exponent magnitude/fraction digits/significant digits không?
-9. Nếu parser không giữ raw token, có field nào yêu cầu cấm exponent lexical syntax không?
-10. Có tránh coi JSON Schema `minimum`/`maximum` là token-length guard không?
-11. Có kiểm integer bằng `Number.isSafeInteger` hoặc typed integer thích hợp không?
-12. Có phân biệt `Number.isInteger` với safe integer không?
-13. Có từ chối `NaN` và `Infinity` cả ở parser và giá trị phát sinh nội bộ không?
-14. Có xử lý `-0`/negative zero theo business semantics không?
-15. Có xác định cách xử lý underflow rất nhỏ thành zero không?
-16. Có tránh `parseInt`, `parseFloat`, `Number` coercion như validation không?
-17. Có từ chối boolean, null, string, array và object khi schema yêu cầu number không?
-18. Có khai báo min/max và inclusive/exclusive bounds theo từng field không?
-19. Có bảo đảm `pageSize`/offset/limit thực thi ngay trong DB query không?
-20. Có ngăn huge array/buffer allocation bằng numeric field không?
-21. Có kiểm bounds của operands **trước** cộng/nhân/chuyển đơn vị không?
-22. Có checked arithmetic/BigInt/BigDecimal cho phép tính lớn/quan trọng không?
-23. Có giới hạn phép toán BigInt/Decimal và output digits không?
-24. Có validate decimal string đầy đủ trước khi khởi tạo numeric library không?
-25. Regex decimal format có reject exponent, leading zeros và invalid scale đúng contract không?
-26. Có currency-specific scale, min/max và rounding rules không?
-27. Có kiểm full amount do server tính thay vì tin client total không?
-28. Có xác định thời điểm inventory/balance validation trong transaction không?
-29. Có kiểm database type range (int32/int64/decimal) trước cast/bind không?
-30. Có dùng SQL bind parameters/query builder bên cạnh number range validation không?
-31. NoSQL filter có được xây từ validated scalar thay vì raw operator object không?
-32. CLI args numeric có được tạo từ bounded integer và argv thay vì shell string không?
-33. Timestamp/duration có ghi rõ units và timezone không?
-34. Có xử lý JSON duplicate keys theo policy phù hợp giữa gateway/backend không?
-35. `JSON.stringify`/serializer có thể đổi `Infinity` thành `null` hoặc phát non-standard token không?
-36. Có kiểm Go `UseNumber`/typed DTO, Python `parse_float`/Decimal và Java Jackson constraints thực tế không?
-37. Có đảm bảo library/framework không **coerce type âm thầm** không?
-38. Có cross-language round-trip tests cho amount, ID và extrema không?
-39. Dữ liệu cũ từ DB/queue/webhook có được **revalidate lúc dùng** không?
-40. Có per-request, per-user, per-tenant rate, work và concurrency quotas không?
-41. Có timeout/CPU/memory/result byte budgets cho reports/worker không?
-42. Unit tests có `min-1/min/max/max+1`, fractional, overflow và exponent không?
-43. Tests có kiểm value bị từ chối **trước side effects** không?
-44. Logs có tránh raw huge numeric tokens, PII và metric labels cardinality cao không?
-45. Khi một validation thất bại, có fail closed thay vì auto-truncate/clamp để thực hiện action không?
+1. Is the field a JSON `number` or a `string` holding a decimal? Is the contract explicit?
+2. Are JSON lexical validity and runtime numeric representation distinguished?
+3. Which clients/runtimes could lose precision on integers above `2^53-1`?
+4. Are 64-bit/opaque IDs transmitted as strings when exactness is required?
+5. Do monetary amounts/currencies use decimal strings/minor units instead of binary floats where precision matters?
+6. Are raw HTTP body bytes capped **before JSON parsing**?
+7. Does the parser provide a mechanism to bound **numeric token length**?
+8. Should exponent magnitude, fractional digits, or significant digits be capped?
+9. If the parser discards raw tokens, do any fields require forbidding exponent lexical syntax?
+10. Do you avoid treating JSON Schema `minimum`/`maximum` as token-length guards?
+11. Are integers checked via `Number.isSafeInteger` or proper typed integers?
+12. Is `Number.isInteger` distinguished from safe integer checks?
+13. Are `NaN` and `Infinity` rejected both in the parser and on internally computed values?
+14. Is `-0`/negative zero handled per business semantics?
+15. Is tiny-value underflow to zero accounted for?
+16. Do you avoid using `parseInt`, `parseFloat`, or `Number` coercion as validation?
+17. Are booleans, nulls, strings, arrays, and objects rejected when schemas expect numbers?
+18. Are min/max and inclusive/exclusive bounds declared per field?
+19. Are `pageSize`/offset/limit enforced directly inside DB queries?
+20. Are huge array/buffer allocations driven by numeric fields prevented?
+21. Are operand bounds checked **before** addition, multiplication, or unit conversion?
+22. Is checked arithmetic/`BigInt`/`BigDecimal` used for critical or large calculations?
+23. Are `BigInt`/`Decimal` operations and output digits bounded?
+24. Are decimal strings fully validated before instantiating numeric libraries?
+25. Do decimal format regexes reject exponents, leading zeros, and invalid scales per contract?
+26. Are currency-specific scales, min/max, and rounding rules defined?
+27. Are full totals computed server-side rather than trusting client totals?
+28. Are inventory/balance checks properly placed inside transactions?
+29. Are target DB type ranges (`int32`/`int64`/`decimal`) checked before casting/binding?
+30. Are SQL bind parameters/query builders used alongside range validation?
+31. Are NoSQL filters built from validated scalars rather than raw operator objects?
+32. Are numeric CLI args built from bounded integers and `argv`, never shell strings?
+33. Do timestamps and durations specify explicit units and timezones?
+34. Are duplicate JSON keys handled consistently across gateway and backend?
+35. Could `JSON.stringify`/serializers turn `Infinity` into `null` or emit non-standard tokens?
+36. Are Go `UseNumber`/typed DTOs, Python `parse_float`/Decimal, and Java Jackson constraints tested in practice?
+37. Have you confirmed libraries/frameworks do not **silently coerce types**?
+38. Are cross-language round-trip tests in place for amounts, IDs, and extrema?
+39. Is older data from DBs/queues/webhooks **revalidated at point of use**?
+40. Are per-request, per-user, and per-tenant rate, work, and concurrency quotas enforced?
+41. Do reports/workers enforce timeout, CPU, memory, and result-byte budgets?
+42. Do unit tests cover `min-1`/`min`/`max`/`max+1`, fractionals, overflow, and exponents?
+43. Do tests verify invalid values fail **before side effects**?
+44. Do logs avoid raw huge numeric tokens, PII, and high-cardinality metric labels?
+45. On validation failure, does the system fail closed rather than auto-truncating or clamping to proceed?
 
-### Anti-patterns cần nhận diện nhanh
+### Anti-patterns to spot quickly
 
-| Phản mẫu | Vì sao sai | Cách đúng hơn |
+| Anti-pattern | Why it is wrong | Better approach |
 |---|---|---|
-| `if (value)` để xác thực số | 0 và NaN có truthiness khác các giá trị khác; không kiểm miền | Strict type + finite + range |
-| `parseInt(raw, 10)` cho JSON field | Chấp nhận prefix, mất phần sau | Validate JSON number type hoặc strict numeric string |
-| `Number(raw)` trước validation | Ép bool/null/string sang number | Reject type mismatch |
-| `JSON.parse` rồi đổi số lớn thành BigInt | Precision có thể đã mất | String ID/number-token-preserving parser |
-| `Number.isInteger` cho ID lớn | Không chứng minh safe integer | `Number.isSafeInteger` hoặc string ID |
-| `amount = 0.1 + 0.2` cho tiền | Decimal precision không chắc | Decimal/minor units |
-| `JSON.stringify({amount: Infinity})` | Có thể tạo `null` | Finite-only trước serialize |
-| `maxLength` trên frontend | HTTP client khác bỏ qua | Server parser/schema limits |
-| Regex trên toàn raw JSON để chặn exponent | Có thể match string, bỏ qua escape/context | Parser token limits hoặc decimal string |
-| Cho `pageSize` tự chọn mọi số dương | DoS/DB scan | Giới hạn 1–100 + DB LIMIT |
-| Chỉ kiểm `limit` nhưng không kiểm `offset` | DB scan vẫn đắt | Window bounds/cursor budget |
-| SQL string concat `"LIMIT " + raw` | Trộn value với SQL grammar | Bind/ORM + range |
-| Cast integer64 sang int32 tự động | Overflow/sign change | Check target type range |
-| `parse_float=float` cho tiền chính xác | Sai số nhị phân | Decimal từ string hợp lệ |
-| Dùng Python `json.loads` mặc định và tin strict | Cho non-standard NaN/Infinity | `parse_constant` reject và serializer strict |
-| Dùng Go untyped map cho ID lớn | Mất precision `float64` | Typed ID string/`UseNumber` |
-| Tin object key đầu trong gateway, cuối trong backend | Parser disagreement | Strict duplicate-key policy |
-| Số hợp lệ thì bỏ qua tenant authorization | Value không phải quyền | Resource authz ở data layer |
+| `if (value)` to validate a number | 0 and NaN have special truthiness; no range check | Strict type + finite + range |
+| `parseInt(raw, 10)` on a JSON field | Accepts prefixes and drops suffixes | Validate JSON number type or strict numeric string |
+| `Number(raw)` before validation | Coerces bool/null/string to number | Reject type mismatches |
+| `JSON.parse` then converting large numbers to BigInt | Precision may already be lost | String IDs / token-preserving parser |
+| `Number.isInteger` for large IDs | Does not prove safe integer | `Number.isSafeInteger` or string ID |
+| `amount = 0.1 + 0.2` for money | Inexact decimal precision | Decimal / minor units |
+| `JSON.stringify({amount: Infinity})` | Can emit `null` | Finite-only check before serialization |
+| `maxLength` only on the frontend | HTTP clients bypass it | Server parser/schema limits |
+| Regex across raw JSON to block exponents | Can match inside strings or miss escapes | Parser token limits or decimal strings |
+| Allowing any positive `pageSize` | DoS / full-table DB scan | Cap 1–100 + DB `LIMIT` |
+| Checking `limit` without checking `offset` | DB scan still expensive | Window bounds / cursor budgets |
+| SQL string concat `"LIMIT " + raw` | Mixes values with SQL grammar | Bind/ORM + range check |
+| Silent `int64` to `int32` cast | Overflow / sign flip | Check target type range |
+| `parse_float=float` for exact money | Binary float error | `Decimal` from valid strings |
+| Default Python `json.loads` assumed strict | Permits non-standard NaN/Infinity | `parse_constant` rejection and strict serialization |
+| Go untyped map for large IDs | `float64` precision loss | Typed string ID / `UseNumber` |
+| Gateway takes first key, backend takes last | Parser disagreement | Strict duplicate-key policy |
+| Valid number skips tenant authorization | Values do not confer permissions | Resource authz at data layer |
 
-## 46. Bài tập tình huống: export hóa đơn và thanh toán trong SaaS đa tenant
+## 46. Case study: invoice export and billing in a multi-tenant SaaS
 
-Một nền tảng SaaS hỗ trợ nhiều tenants. Người dùng có thể tìm kiếm hóa đơn, tạo báo cáo, xuất file và mua thêm lượt export. Browser dùng JavaScript; BFF dùng Node.js; worker dùng Python; billing service dùng Java và database dùng `BIGINT` cho IDs, `DECIMAL` cho tiền.
+A SaaS platform supports multiple tenants. Users search invoices, generate reports, export files, and purchase extra export credits. The browser runs JavaScript; the BFF runs Node.js; workers run Python; the billing service runs Java; and the database uses `BIGINT` for IDs and `DECIMAL` for money.
 
-### Thiết kế cũ
+### Legacy design
 
-API nhận:
+The API accepts:
 
 ~~~json
 {
@@ -1915,10 +1915,10 @@ API nhận:
 }
 ~~~
 
-Backend từng thực hiện:
+The backend used to execute:
 
 ~~~javascript
-// SAI: minh họa nhiều lỗi cùng lúc.
+// WRONG: illustrates multiple bugs together.
 async function handleExport(body, db, worker) {
   const id = Number(body.invoiceId);
   const limit = parseInt(body.pageSize, 10);
@@ -1937,20 +1937,20 @@ async function handleExport(body, db, worker) {
 }
 ~~~
 
-Ở đây có nhiều lỗi khác nhau:
+Multiple flaws occur here:
 
-1. `invoiceId` có thể mất precision trong JavaScript trước khi truy vấn.
-2. `tenantId` từ request có thể chọn tenant không thuộc quyền.
-3. `pageSize` không giới hạn làm DB quét hoặc trả nhiều records.
-4. `copies=-1` có thể làm sai quota hoặc logic hoàn tiền.
-5. `price: 0.1` không bảo đảm decimal precision và còn được tin trực tiếp từ client.
-6. Raw SQL string concatenation biến client data thành SQL grammar.
-7. Worker có thể chạy nhiều jobs hoặc xuất output ngoài quota.
-8. Nếu Python worker nhận lại JSON number đã bị Node làm tròn, arbitrary-precision Python `int` không thể phục hồi ID gốc.
+1. `invoiceId` can lose precision in JavaScript before querying.
+2. `tenantId` from the request can select an unauthorized tenant.
+3. Unbounded `pageSize` makes the DB scan or return massive row sets.
+4. `copies=-1` corrupts quotas or refund math.
+5. `price: 0.1` lacks decimal precision and is trusted directly from the client.
+6. Raw SQL string concatenation turns client data into SQL grammar.
+7. Workers can spawn excessive jobs or output beyond quotas.
+8. If the Python worker receives a JSON number already rounded by Node, Python's arbitrary-precision `int` cannot recover the original ID.
 
-### Thiết kế lại hợp đồng API
+### Redesigned API contract
 
-Request được phép:
+Allowed request:
 
 ~~~json
 {
@@ -1960,20 +1960,20 @@ Request được phép:
 }
 ~~~
 
-**Không** nhận `tenantId` hay `price` từ client cho thao tác này. Principal/tenant đến từ authentication; đơn giá và hạn mức được lấy từ billing service/trusted configuration.
+**Do not** accept `tenantId` or `price` from the client for this operation. Principal/tenant come from authentication; unit prices and quotas come from the billing service and trusted configuration.
 
-Định nghĩa:
+Contract definition:
 
-| Field | JSON representation | Quy tắc |
+| Field | JSON representation | Rules |
 |---|---|---|
-| `invoiceId` | String | 1–64 ký tự theo ID format, kiểm quyền tenant |
+| `invoiceId` | String | 1–64 chars matching ID format, tenant-authorized |
 | `pageSize` | Number | Safe integer 1–100 |
 | `copies` | Number | Safe integer 1–4 |
-| `tenantId` | Không có trong body | Lấy từ authenticated context |
-| `unitPriceMinor` | Không có trong body | Server-side pricing, exact integer/decimal |
-| `jobId` response | String | Server-generated, không phải numeric count |
+| `tenantId` | Omitted from body | Derived from authenticated context |
+| `unitPriceMinor` | Omitted from body | Server-side pricing, exact integer/decimal |
+| `jobId` response | String | Server-generated, not a numeric count |
 
-### Validator riêng cho DTO
+### Dedicated DTO validator
 
 ~~~javascript
 const ALLOWED_EXPORT_KEYS = new Set([
@@ -2013,9 +2013,9 @@ function parseExportRequest(rawBody) {
 }
 ~~~
 
-Đoạn code kiểm exact keys trong object **sau `JSON.parse`**. Nếu raw JSON chứa duplicate keys cùng tên, lúc vào function parser có thể đã collapse chúng; phải có **strict duplicate-key enforcement ở parser** nếu contract cần bảo vệ trường hợp này.
+This checks exact object keys **after `JSON.parse`**. If raw JSON had duplicate keys, parsing may already have collapsed them; enforce **strict duplicate-key detection at the parser** when the contract requires protecting against duplicates.
 
-### Service execution theo quyền và quota
+### Service execution with authorization and quotas
 
 ~~~javascript
 async function createExportJob(req, res, next) {
@@ -2036,7 +2036,7 @@ async function createExportJob(req, res, next) {
   }
 
   try {
-    // Các service dưới đây là abstractions cần triển khai thật.
+    // Services below are abstractions to implement in full.
     const invoice = await invoiceRepo.findVisible({
       principal,
       invoiceId: command.invoiceId
@@ -2045,7 +2045,7 @@ async function createExportJob(req, res, next) {
       return res.status(404).json({ error: "NOT_FOUND" });
     }
 
-    // Reserve quota phải atomic/concurrency-safe theo tenant.
+    // Quota reservation must be atomic/concurrency-safe per tenant.
     const quotaReservation = await quota.reserve({
       tenantId: principal.tenantId,
       copies: command.copies,
@@ -2071,86 +2071,86 @@ async function createExportJob(req, res, next) {
 }
 ~~~
 
-Đây là **kiến trúc minh họa, không phải endpoint hoàn chỉnh**. Một hệ thống production cần xử lý transaction/outbox/idempotency khi quota đã reserve nhưng enqueue thất bại, release reservation nếu cần, không dùng quyền rộng hơn của worker để bỏ qua resource authorization lúc chạy. Billing amount phải được lấy và tính ở service được ủy quyền, không từ một `price` trong request.
+This is an **illustrative architecture, not a complete endpoint**. Production systems need transactions/outbox/idempotency when quota reservation succeeds but enqueueing fails, releasing reservations on failure, and never using broad worker privileges to bypass runtime resource authorization. Billing amounts must be fetched and calculated by authorized services, never taken from a `price` field in the request.
 
-### Worker Python phải revalidate
+### Python worker must revalidate
 
 ~~~text
-Queue nhận jobId/invoiceId dạng string + bounded pageSize/copies
- -> xác minh job owner/tenant và trạng thái quota
- -> kiểm pageSize/copies theo policy hiện hành
- -> lấy invoice theo tenant scope
- -> thực thi DB query có LIMIT + bounded output
- -> publish outputFileId đã cấp quyền
+Queue receives string jobId/invoiceId + bounded pageSize/copies
+ -> verify job owner/tenant and quota status
+ -> validate pageSize/copies against current policy
+ -> fetch invoice scoped by tenant
+ -> execute DB query with LIMIT + bounded output
+ -> publish authorized outputFileId
 ~~~
 
-Đừng mặc định dữ liệu queue là trusted chỉ vì worker nhận từ BFF. Job có thể tồn tại lâu, bị retry, tạo từ phiên bản cũ hoặc được tái phát qua hệ thống khác. **Giữ ID là string** khi chuyển giữa Node.js, Python và Java; không ép sang `float`/binary64 ở một hop trung gian.
+Do not assume queue data is trusted merely because it came from the BFF. Jobs may linger, be retried, originate from older versions, or be replayed via other systems. **Keep IDs as strings** across Node.js, Python, and Java; never coerce them through `float`/binary64 at an intermediate hop.
 
-### Kịch bản kiểm thử cho bài tập
+### Exercise test scenarios
 
-1. `invoiceId` là số JSON lớn: reject type; không chuyển sang Number.
-2. `invoiceId` là chuỗi đúng format nhưng thuộc tenant khác: fail authorization.
-3. `pageSize=1`, `100` hợp lệ; `0`, `101`, `1.5` sai.
-4. `pageSize=1e400` sai; không gọi DB trước khi reject.
-5. `copies=1`, `4` hợp lệ; `0`, `-1`, `5`, `"2"` sai.
-6. Body có `tenantId` hoặc `price` bất ngờ: reject unknown-field policy.
-7. Request chứa duplicate `pageSize`: parser strict từ chối trước DTO validation.
-8. Quota của tenant còn 3 copies, hai requests đồng thời mỗi request 2 copies: tối đa một reservation thành công.
-9. Worker retry dùng đúng string ID và đúng tenant; không truy cập tenant B.
-10. Billing service tính tiền qua decimal/minor units, không lấy binary float hoặc client total.
-11. DB query thật sự có limit được bind và tenant scope, không scan toàn bộ dữ liệu.
-12. Khi quota reservation/enqueue thất bại, hệ thống có cleanup/recovery và không phát sinh job trùng.
-13. Output PDF/CSV có giới hạn số pages, bytes, thời gian và đúng authorization.
-14. Client JavaScript đọc `jobId`/invoiceId như string và không làm tròn.
-15. Metrics ghi `INVALID_EXPORT_REQUEST`/quota-denied theo category, không log raw body/ID nhạy cảm.
+1. `invoiceId` is a large JSON number: reject type; never convert to Number.
+2. `invoiceId` is a format-valid string belonging to another tenant: fail authorization.
+3. `pageSize=1`, `100` valid; `0`, `101`, `1.5` invalid.
+4. `pageSize=1e400` invalid; DB not called before rejection.
+5. `copies=1`, `4` valid; `0`, `-1`, `5`, `"2"` invalid.
+6. Body includes unexpected `tenantId` or `price`: reject under unknown-field policy.
+7. Request contains duplicate `pageSize`: strict parser rejects before DTO validation.
+8. Tenant has 3 copies of quota left, two concurrent requests each ask for 2 copies: at most one reservation succeeds.
+9. Retried worker uses the exact string ID and tenant; cannot access Tenant B.
+10. Billing service computes totals via decimal/minor units, never binary float or client totals.
+11. DB query actually binds `LIMIT` and tenant scope rather than scanning all rows.
+12. When quota reservation/enqueueing fails, cleanup/recovery prevents duplicate jobs.
+13. Output PDF/CSV caps pages, bytes, execution time, and enforces authorization.
+14. JavaScript client treats `jobId`/`invoiceId` as strings without rounding.
+15. Metrics log `INVALID_EXPORT_REQUEST`/quota-denied by category without logging raw bodies or sensitive IDs.
 
-### Tiêu chí đánh giá
+### Evaluation criteria
 
-Một lời giải đạt yêu cầu phải phân biệt rõ **tính đúng của JSON number**, **độ chính xác representation**, **min/max theo nghiệp vụ** và **quyền tài nguyên**. Chỉ sửa SQL parameterization hoặc chỉ thêm `if (pageSize < 100)` là chưa đủ; phải giữ exact IDs, kiểm copies/total-work quotas và duy trì contract qua mọi runtime.
+A passing solution clearly separates **JSON number validity**, **representation precision**, **business min/max bounds**, and **resource authorization**. Fixing SQL parameterization alone or adding only `if (pageSize < 100)` is insufficient; exact IDs, copy/total-work quotas, and consistent cross-runtime contracts must all hold.
 
-## 47. Câu hỏi tự kiểm tra
+## 47. Self-check questions
 
-1. JSON number syntax có hỗ trợ dấu `+` ở đầu không?
-2. Vì sao `01` không hợp lệ nhưng `0` và `-0` có thể hợp lệ?
-3. `1`, `1.0`, `1e0` có những khác biệt gì trước và sau parse?
-4. `NaN` và `Infinity` có thuộc JSON number grammar chuẩn không?
-5. Vì sao `1e400` có thể hợp lệ cú pháp JSON nhưng gây lỗi runtime?
-6. Trong JS, `JSON.parse("1e400")` thường tạo giá trị gì?
-7. Binary64 giữ số nguyên liên tiếp chính xác tới giới hạn nào?
-8. Vì sao `Number.isInteger` chưa đủ cho một ID lớn?
-9. Tại sao `JSON.parse` reviver thông thường không khôi phục một integer đã bị làm tròn?
-10. Khi nào nên dùng string ID thay JSON number?
-11. Vì sao `0.1+0.2` có thể khác `0.3` trong binary64?
-12. Vì sao tiền thường cần integer minor units hoặc decimal string?
-13. `BigInt` có tự được `JSON.stringify` serialize như number không?
-14. Cần validate những gì trước khi gọi `BigInt(raw)`?
-15. `Decimal("0.1")` khác `Decimal(0.1)` ở đâu trong Python?
-16. `maxTokenLength` khác `maximum` của business schema như thế nào?
-17. Giới hạn body-size có thay thế numeric token limit không?
-18. Vì sao numeric exponent khổng lồ có thể dẫn đến overflow/underflow?
-19. Nếu parser đã biến `1e-9999` thành `0`, điều gì bị mất?
-20. `-0` có luôn tương đương `0` trong tất cả nghiệp vụ/runtime không?
-21. Tại sao một `pageSize: 100` vẫn có thể gây quá tải DB?
-22. Vì sao `parseInt("20garbage")` là một cách kiểm input nguy hiểm?
-23. Vì sao `Number(true)` không phù hợp để xác thực JSON numeric field?
-24. Python `json.loads` có mặc định chấp nhận `NaN`/`Infinity` không?
-25. `parse_int`, `parse_float`, `parse_constant` của Python giúp kiểm bước nào?
-26. Python `bool` có phải subclass của `int` không? Validation cần chú ý gì?
-27. Go decode JSON vào `map[string]any` có thể biến number thành kiểu gì?
-28. `UseNumber` trong Go giúp điều gì, và chưa giải quyết điều gì?
-29. Java Jackson `maxNumberLength` bảo vệ ranh giới nào?
-30. `BigDecimal` có thay cho scale/range/quota policy không?
-31. JSON Schema `multipleOf` có thể gặp precision concerns thế nào?
-32. Vì sao một API gateway và backend dùng quy tắc duplicate-key khác nhau có thể nguy hiểm?
-33. SQL parameterization và number range validation giải quyết hai vấn đề độc lập nào?
-34. Vì sao số hợp lệ vẫn phải kiểm resource/tenant authorization?
-35. Tại sao output paths/worker counts lấy từ JSON numbers cần bounds riêng?
-36. Các trường `timeoutMs` và `timeoutSeconds` giúp tránh lỗi gì?
-37. Làm thế nào tránh overflow khi chuyển từ `long` sang `int32`?
-38. Những tests nào chứng minh invalid numbers bị chặn trước DB/worker side effects?
-39. Vì sao API body nhiều values nhỏ vẫn cần tổng quota và concurrency limits?
-40. Cần thử những trường hợp nào trước khi thay đổi số tiền hoặc numeric IDs giữa các services?
+1. Does JSON number syntax support a leading `+` sign?
+2. Why is `01` invalid while `0` and `-0` can be valid?
+3. How do `1`, `1.0`, and `1e0` differ before and after parsing?
+4. Are `NaN` and `Infinity` part of standard JSON number grammar?
+5. Why can `1e400` be syntactically valid JSON yet cause runtime failures?
+6. In JS, what value does `JSON.parse("1e400")` typically produce?
+7. Up to what limit does binary64 represent every consecutive integer accurately?
+8. Why is `Number.isInteger` insufficient for large IDs?
+9. Why can't a standard `JSON.parse` reviver recover an already rounded integer?
+10. When should string IDs be chosen over JSON numbers?
+11. Why can `0.1+0.2` differ from `0.3` in binary64?
+12. Why does money usually require integer minor units or decimal strings?
+13. Does `JSON.stringify` serialize `BigInt` automatically as a number?
+14. What must be validated before calling `BigInt(raw)`?
+15. How does `Decimal("0.1")` differ from `Decimal(0.1)` in Python?
+16. How does `maxTokenLength` differ from `maximum` in a business schema?
+17. Does a body-size limit replace a numeric token limit?
+18. Why can huge numeric exponents lead to overflow or underflow?
+19. If a parser turns `1e-9999` into `0`, what information is lost?
+20. Is `-0` always equivalent to `0` across all business rules and runtimes?
+21. Why can `pageSize: 100` still overload a database?
+22. Why is `parseInt("20garbage")` a dangerous input check?
+23. Why is `Number(true)` unsuitable for validating JSON numeric fields?
+24. Does Python's `json.loads` accept `NaN`/`Infinity` by default?
+25. Which stage do Python's `parse_int`, `parse_float`, and `parse_constant` inspect?
+26. Is Python `bool` a subclass of `int`? What must validation watch out for?
+27. What type does Go turn JSON numbers into when decoding into `map[string]any`?
+28. What does Go's `UseNumber` solve, and what does it leave unsolved?
+29. Which boundary does Java Jackson's `maxNumberLength` protect?
+30. Does `BigDecimal` replace scale, range, and quota policies?
+31. What precision concerns can JSON Schema `multipleOf` encounter?
+32. Why is it dangerous when an API gateway and backend use different duplicate-key rules?
+33. Which two independent problems do SQL parameterization and number range validation solve?
+34. Why must valid numbers still undergo resource/tenant authorization?
+35. Why do output paths or worker counts derived from JSON numbers need separate bounds?
+36. What errors do explicit field names like `timeoutMs` and `timeoutSeconds` prevent?
+37. How do you avoid overflow when narrowing from `long` to `int32`?
+38. Which tests prove invalid numbers are blocked before DB/worker side effects?
+39. Why do API bodies with many small values still need aggregate quotas and concurrency limits?
+40. What cases must be tested before changing monetary or numeric ID formats across services?
 
-## Kết luận
+## Conclusion
 
-**JSON number limits** không phải một điều kiện “số lớn hơn 0” duy nhất. Một số JSON cần đi qua nhiều ranh giới: **ngữ pháp token, parser/runtime representation, precision, business schema, authorization và tài nguyên thực thi**. Những giá trị như `9007199254740993`, `1e400`, `0.1` và `-0` cho thấy một number có thể **hợp lệ về cú pháp nhưng bị làm tròn, overflow/underflow hoặc có semantics khác** trong runtime. Do đó, hãy giới hạn **body bytes, numeric token length, exponent/digits, giá trị min/max, tổng số phần tử và khối lượng công việc**; kiểm kiểu nghiêm ngặt, không ép số tùy tiện bằng `parseInt`/`Number`, và dùng **string IDs/decimal strings hoặc minor units** khi cần bảo toàn chính xác. Việc một number đáp ứng schema **không thay thế SQL/NoSQL parameterization, authorization theo tenant hay quota** tại downstream. Kiểm thử từ raw JSON qua từng service đến DB/worker/output là cách chứng minh hệ thống giữ được **giá trị chính xác, quyền phù hợp và chi phí được kiểm soát**, thay vì chỉ xác nhận JSON parse thành công.
+**JSON number limits** are not a single "greater than 0" check. A JSON number traverses multiple boundaries: **token grammar, parser/runtime representation, precision, business schema, authorization, and execution resources**. Values such as `9007199254740993`, `1e400`, `0.1`, and `-0` demonstrate how numbers can be **syntactically valid yet rounded, overflowed/underflowed, or semantically altered** by a runtime. Accordingly, bound **body bytes, numeric token length, exponents/digits, min/max values, total element counts, and aggregate workload**; enforce strict typing rather than coercing with `parseInt`/`Number`; and use **string IDs, decimal strings, or minor units** whenever precision must be preserved. A schema-compliant number **never replaces SQL/NoSQL parameterization, tenant authorization, or downstream quotas**. Testing from raw JSON across every service down to the DB/worker/output proves your system preserves **exact values, proper permissions, and bounded cost**, rather than merely confirming JSON parsed successfully.

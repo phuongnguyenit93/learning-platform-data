@@ -1,199 +1,199 @@
-# Step-up authentication: tăng mức xác thực khi thao tác có rủi ro
+# Step-up Authentication: Raising Assurance Levels for Risky Operations
 
-## 1. Bối cảnh: đã đăng nhập không có nghĩa mọi hành động đều được phép ngay
+## 1. Context: Being Logged In Does Not Mean Every Action Is Immediately Permitted
 
-Một học viên đăng nhập vào nền tảng học tập bằng mật khẩu từ sáng. Đến chiều, người đó muốn xem bài học; đây có thể là hành động rủi ro thấp. Nhưng nếu cùng phiên ấy yêu cầu **đổi email khôi phục, tắt MFA, thay mật khẩu hoặc xuất dữ liệu nhạy cảm**, việc chỉ kiểm tra cookie phiên có thể chưa đủ.
+A learner logs into a learning platform using a password in the morning. In the afternoon, they want to view a lesson; that may be a low-risk action. However, if the same session requests to **change the recovery email, disable MFA, change the password, or export sensitive data**, checking only the session cookie may not be enough.
 
-Một ví dụ khác: người dùng đã hoàn tất MFA khi đăng nhập, nhưng 12 giờ sau phiên vẫn còn hiệu lực. Nếu kẻ tấn công chiếm được cookie, họ có thể lợi dụng phiên lâu đời để thực hiện thay đổi đặc quyền. Cơ chế **step-up authentication** yêu cầu xác thực lại **với độ mới hoặc mức bảo đảm cao hơn** ở thời điểm thực hiện hành động đáng quan tâm.
+Another example: a user completed MFA at sign-in, yet 12 hours later the session is still valid. If an attacker steals the cookie, they could exploit that long-lived session to perform privileged changes. **Step-up authentication** requires re-authenticating **with higher freshness or stronger assurance** at the time a sensitive action is performed.
 
-Step-up authentication (*xác thực tăng cường theo ngữ cảnh*) là việc yêu cầu **bằng chứng xác thực bổ sung hoặc mới hơn** khi rủi ro, loại thao tác hoặc chính sách cần mức tin cậy cao hơn mức hiện tại của phiên. Nó không có nghĩa “bắt nhập OTP cho mọi lần bấm nút”, và cũng không đồng nghĩa với việc chạy lại password hashing.
+Step-up authentication (*context-aware elevated authentication*) means requiring **additional or fresher authentication evidence** when risk, operation type, or policy demands greater trust than the session's current state provides. It does not mean "prompt for an OTP on every button click," nor is it synonymous with rerunning password hashing.
 
-Bài **“Step-up authentication”** thuộc chương **MFA và password** của mô-đun **SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING**. Trong toàn mô-đun, mật khẩu cần được lưu và xác minh bằng Argon2id, scrypt, bcrypt hoặc PBKDF2 với salt và work factor phù hợp nhằm chống dò đoán ngoại tuyến. Step-up bổ sung một lớp bảo vệ ở **luồng đăng nhập, phiên và thao tác nhạy cảm** khi mật khẩu đúng hoặc session hợp lệ vẫn chưa đủ chắc chắn.
+The lesson **"Step-up authentication"** belongs to the **MFA and passwords** chapter of the **SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING** module. Throughout this module, passwords must be stored and verified using Argon2id, scrypt, bcrypt, or PBKDF2 with proper salts and work factors to resist offline guessing. Step-up adds a layer of protection across **login flows, sessions, and sensitive operations** when a valid password or session alone is not certain enough.
 
-Sau bài này, người học cần:
+After this lesson, learners should be able to:
 
-1. Phân biệt **đăng nhập ban đầu, MFA, reauthentication và step-up**.
-2. Xác định khi nào cần tăng mức xác thực theo **hành động, độ mới, rủi ro và chính sách**.
-3. Ưu tiên phương thức **chống phishing** như WebAuthn/passkey khi phù hợp, không đánh đồng mọi OTP với mức bảo đảm như nhau.
-4. Thiết kế **step-up challenge** và **quyền thực hiện hành động có phạm vi/thời hạn rõ ràng**, chống dùng lại, đổi tham số hoặc dùng nhầm tài khoản.
-5. Tích hợp rate limiting, bảo vệ session, khôi phục tài khoản và kiểm thử mà không tạo đường vòng bỏ MFA.
+1. Distinguish **initial login, MFA, reauthentication, and step-up**.
+2. Determine when to raise authentication requirements based on **action, freshness, risk, and policy**.
+3. Prefer **phishing-resistant** methods like WebAuthn/passkeys when appropriate, without equating all OTPs to the same assurance level.
+4. Design **step-up challenges** and **scoped/time-bound action grants**, preventing reuse, parameter tampering, or cross-account misuse.
+5. Integrate rate limiting, session protection, account recovery, and testing without introducing MFA-bypass paths.
 
-**Thông điệp chính:** cấp quyền cho một thao tác nhạy cảm phải phụ thuộc cả **đúng chủ thể, đúng quyền hạn, bằng chứng xác thực phù hợp, đủ mới và đúng hành động** — không chỉ vào một cờ `logged_in = true`.
+**Key message:** authorizing a sensitive operation must depend on **the right subject, right permissions, appropriate authentication evidence, sufficient freshness, and the exact action** — not merely a `logged_in = true` flag.
 
-## 2. Khác nhau giữa password verification, MFA, reauthentication và step-up
+## 2. Differences Between Password Verification, MFA, Reauthentication, and Step-up
 
-| Khái niệm | Trả lời câu hỏi gì? | Ví dụ |
+| Concept | What Question Does It Answer? | Example |
 | --- | --- | --- |
-| **Password verification** | Mật khẩu ứng viên có đúng với hash đã lưu? | Thư viện Argon2id `verify(stored_hash, candidate)` |
-| **MFA** | Có đủ bằng chứng từ các yếu tố khác nhau theo chính sách? | Mật khẩu + authenticator OTP hoặc khóa bảo mật |
-| **Reauthentication** | Chủ thể của phiên còn có thể xác thực lại ngay bây giờ không? | Yêu cầu dùng lại passkey khi đổi mật khẩu |
-| **Step-up authentication** | Mức và độ mới xác thực hiện tại có đủ cho hành động/rủi ro này không; nếu chưa, cần gì thêm? | Tài khoản đang xem nội dung bình thường nhưng phải xác thực tăng cường trước khi tắt MFA |
-| **Authorization** | Tài khoản này có quyền thực hiện hành động trên tài nguyên đó không? | Người dùng A không được xuất dữ liệu của người dùng B dù A vừa step-up |
+| **Password verification** | Does the candidate password match the stored hash? | Argon2id library `verify(stored_hash, candidate)` |
+| **MFA** | Is there sufficient evidence from distinct factors per policy? | Password + authenticator OTP or security key |
+| **Reauthentication** | Can the session's subject authenticate again right now? | Requiring passkey use again when changing password |
+| **Step-up authentication** | Are the current authentication level and freshness sufficient for this action/risk; if not, what more is needed? | An account browsing normal content must complete elevated auth before disabling MFA |
+| **Authorization** | Does this account have permission to perform the action on that resource? | User A cannot export User B's data even right after User A steps up |
 
-Step-up thường **bao gồm một lần reauthentication hoặc MFA challenge**, nhưng chính sách có thể yêu cầu một yếu tố có khả năng chống phishing, một authenticator độc lập, hoặc sự kết hợp phù hợp với loại tài khoản. Không thể kết luận “đã step-up” chỉ vì backend gọi lại hàm so hash.
+Step-up typically **includes a reauthentication or MFA challenge**, though policy may mandate a phishing-resistant factor, an independent authenticator, or a combination suited to the account type. One cannot declare "step-up complete" simply because the backend called the hash comparison function again.
 
-### Ví dụ phân tách ba quyết định
+### Example Separating Three Decisions
 
 ```text
 1. Authentication:
-   User A đã đăng nhập, session vẫn hợp lệ?
+   Is User A logged in with a still-valid session?
 
 2. Authorization:
-   User A có quyền đổi email khôi phục của account A?
+   Does User A have permission to change Account A's recovery email?
 
 3. Step-up policy:
-   Lần xác thực đủ mạnh gần nhất còn mới?
-   Yếu tố đã dùng có đáp ứng chính sách của hành động này?
-   Nếu chưa: thực hiện challenge và kiểm tra lại trước khi commit.
+   Is the most recent sufficiently strong authentication still fresh?
+   Does the factor used satisfy this action's policy?
+   If not: issue a challenge and re-verify before committing.
 ```
 
-Không dùng step-up để vá lỗi authorization. Một phiên vừa xác thực bằng passkey **vẫn không có quyền** sửa tài khoản khác, nâng vai trò quản trị hoặc bỏ qua quy tắc phê duyệt.
+Never use step-up to patch authorization flaws. A session that just authenticated via passkey **still has no authority** to edit another account, escalate admin roles, or bypass approval rules.
 
-## 3. Khi nào nên yêu cầu step-up?
+## 3. When Should Step-up Be Required?
 
-Quyết định không nhất thiết dựa trên một điểm rủi ro duy nhất. Một số hành động có tính nhạy cảm **theo bản chất**; số khác chỉ cần step-up khi bối cảnh thay đổi đáng kể.
+The decision does not have to rest on a single risk score. Some actions are **inherently** sensitive; others only require step-up when context shifts significantly.
 
-| Hành động/bối cảnh | Nguy cơ | Chính sách có thể cân nhắc |
+| Action / Context | Risk | Policy to Consider |
 | --- | --- | --- |
-| Xem nội dung học tập thông thường | Thấp | Phiên hợp lệ và authorization tương ứng |
-| Xem thông tin cá nhân nhạy cảm hoặc xuất dữ liệu | Trung bình–cao | Yêu cầu MFA/reauthentication đủ mới tùy dữ liệu |
-| Đổi mật khẩu | Cao | Xác thực lại đủ mạnh, xử lý phiên và thông báo |
-| Thêm/xóa authenticator MFA hoặc passkey | Cao | Step-up mạnh; không cho chính phương thức vừa thêm tự chứng minh thao tác ban đầu |
-| Tắt MFA hoặc thay recovery codes | Rất cao | Phương thức mạnh, mới, có thể cần kiểm tra bổ sung và thời gian chờ |
-| Đổi email/số điện thoại khôi phục | Cao | Step-up và thông báo qua kênh tin cậy cũ khi phù hợp |
-| Thêm người quản trị hoặc cấp quyền rộng | Cao | Step-up + authorization/approval riêng, ghi audit |
-| Đăng nhập từ thiết bị mới, tín hiệu session theft | Phụ thuộc tín hiệu | Step-up có thể phù hợp; trường hợp rủi ro rất cao nên từ chối/điều tra |
-| Phiên đã hoạt động nhiều giờ | Độ mới giảm | Thử lại bằng authenticator phù hợp trước thao tác nhạy cảm |
+| Viewing standard learning content | Low | Valid session and corresponding authorization |
+| Viewing sensitive personal data or exporting data | Medium–high | Sufficiently fresh MFA/reauthentication depending on data |
+| Changing password | High | Sufficiently strong reauthentication, session handling, and alerts |
+| Adding/removing an MFA authenticator or passkey | High | Strong step-up; do not let the newly added method self-authorize the initial action |
+| Disabling MFA or rotating recovery codes | Very high | Strong, fresh method; possibly additional checks and cooldown |
+| Changing recovery email/phone number | High | Step-up and alert via old trusted channel when appropriate |
+| Adding an administrator or granting broad roles | High | Step-up + separate authorization/approval, audit logged |
+| Sign-in from new device, session-theft signals | Signal-dependent | Step-up may fit; very high-risk cases should deny/investigate |
+| Session active for many hours | Freshness decays | Re-challenge with appropriate authenticator before sensitive actions |
 
-**Không nên lấy số phút trong ví dụ làm chuẩn bắt buộc.** Cửa sổ độ mới có thể khác nhau giữa xem hồ sơ, đổi mật khẩu và thao tác quản trị. Xác định theo threat model, yêu cầu nghiệp vụ, mức bảo đảm và khuyến nghị/chuẩn được áp dụng.
+**Do not treat minute counts in examples as mandatory standards.** Freshness windows can differ between viewing a profile, changing a password, and admin actions. Define them per threat model, business needs, assurance level, and applicable standards/recommendations.
 
-### 3.1. Các tín hiệu rủi ro thường hữu ích
+### 3.1. Typically Useful Risk Signals
 
-- Thiết bị mới, phiên không có lịch sử tin cậy hoặc sự kiện bất thường ngay trước đó.
-- Thay đổi IP/ASN/vùng địa lý không giải thích được bằng bối cảnh thông thường.
-- Dấu hiệu credential stuffing, nhiều lần sai mật khẩu hoặc MFA, cookie/session bị nghi đánh cắp.
-- Người dùng yêu cầu thay yếu tố khôi phục ngay sau đăng nhập từ thiết bị lạ.
-- Mức độ nhạy cảm của tài nguyên, vai trò tài khoản và quyền của thao tác.
-- Tuổi của lần xác thực mạnh nhất, không chỉ thời gian tạo cookie.
+- New device, session lacking trusted history, or immediately preceding anomalous events.
+- Unexplained IP/ASN/geographic shifts relative to normal context.
+- Credential stuffing indicators, repeated password or MFA failures, suspected cookie/session theft.
+- User requesting recovery-factor changes immediately after logging in from an unfamiliar device.
+- Sensitivity of the target resource, account role, and action privilege.
+- Age of the strongest authentication event, not merely cookie creation time.
 
-IP và GeoIP **không chứng minh được danh tính**: VPN, NAT, mạng công ty và nhà mạng di động có thể làm bối cảnh thay đổi hợp lệ. Step-up chỉ từ một tín hiệu yếu có thể tạo nhiều cảnh báo nhầm; với sự cố nghiêm trọng, step-up đơn lẻ cũng có thể **chưa đủ**.
+IP and GeoIP **do not prove identity**: VPNs, NATs, corporate networks, and mobile carriers can cause legitimate context changes. Triggering step-up on a single weak signal can generate false positives; for severe incidents, step-up alone may also be **insufficient**.
 
-## 4. Chọn phương thức step-up phù hợp với mức bảo đảm cần đạt
+## 4. Choosing Step-up Methods Matching the Target Assurance Level
 
-MFA không phải một nhãn bảo mật đồng nhất. Một challenge có thể bị phishing, chuyển tiếp hoặc chiếm kênh; phương thức mạnh hơn có thể ràng buộc việc xác thực với domain/challenge của dịch vụ.
+MFA is not a uniform security label. A challenge may be phished, relayed, or channel-hijacked; stronger methods bind authentication to the service's domain and challenge.
 
-| Phương thức | Ưu điểm | Điểm cần lưu ý cho step-up |
+| Method | Advantages | Considerations for Step-up |
 | --- | --- | --- |
-| **WebAuthn/FIDO2/passkey** | Xác thực mật mã khóa công khai, ràng buộc với RP/origin; hỗ trợ chống phishing | Thư viện phải xác thực challenge, origin, RP ID, user presence/verification; mức bảo đảm còn tùy đặc tính authenticator và chính sách |
-| **Khóa bảo mật phần cứng** | Có thể nâng mức bảo đảm, giảm phụ thuộc mật khẩu | Cần đăng ký sẵn và có phương án dự phòng; không mặc nhiên tương đương mọi AAL |
-| **TOTP từ ứng dụng** | Phổ biến, không cần SMS | Mã có thể bị phishing/realtime relay; giới hạn thử, kiểm soát replay và secret |
-| **Push notification** | Thuận tiện nếu có xác minh số/transaction | Nguy cơ *MFA fatigue*, phê duyệt nhầm; không dựa vào push “Approve” mơ hồ |
-| **SMS/voice OTP** | Dễ triển khai trong một số sản phẩm | Phụ thuộc số điện thoại và mạng, có rủi ro SIM swap; không phải lựa chọn chống phishing mạnh |
-| **Nhập lại mật khẩu** | Có thể tăng độ mới của yếu tố “biết” | Không tự tạo thêm một yếu tố độc lập, đặc biệt khi mật khẩu đã bị lộ |
-| **Mã khôi phục dự phòng** | Giúp khi mất authenticator | Thường dành cho **recovery**, không mặc định là step-up bình thường |
+| **WebAuthn/FIDO2/passkey** | Public-key cryptography bound to RP/origin; supports phishing resistance | Library must verify challenge, origin, RP ID, and user presence/verification; assurance also depends on authenticator traits and policy |
+| **Hardware security key** | Can raise assurance and reduce password reliance | Requires prior enrollment and backup plans; not automatically equivalent to every AAL |
+| **Authenticator app TOTP** | Widely adopted, avoids SMS | Codes can be phished/relayed in real time; enforce attempt limits, replay checks, and secret protection |
+| **Push notification** | Convenient with number/transaction verification | *MFA fatigue* and accidental approval risks; avoid ambiguous "Approve" pushes |
+| **SMS/voice OTP** | Easy to deploy across some products | Phone number/network dependencies and SIM swap risks; not a strong phishing-resistant choice |
+| **Re-entering password** | Can refresh the "knowledge" factor | Does not create an independent factor, especially if the password is compromised |
+| **Backup recovery codes** | Helps when an authenticator is lost | Intended for **recovery**, not routine default step-up |
 
-### 4.1. Phishing-resistant không đồng nghĩa “có OTP”
+### 4.1. Phishing-Resistant Does Not Equal "Uses OTP"
 
-Với TOTP, người dùng có thể bị lừa nhập mã trên trang giả và kẻ tấn công chuyển mã ngay sang trang thật. Với WebAuthn, thông điệp xác thực ràng buộc với relying party và challenge của trình duyệt; điều này giảm một lớp tấn công phishing phổ biến.
+With TOTP, a user can be tricked into typing the code on a fake site, and the attacker immediately relays it to the real site. With WebAuthn, the authentication message binds to the relying party and browser challenge, mitigating a major class of common phishing attacks.
 
-Tuy nhiên, **không phải mọi “passkey” đều tự động thỏa mọi yêu cầu MFA/AAL**. Phải xét liệu user verification có được yêu cầu/thực sự đạt, loại authenticator, chính sách tổ chức, khả năng đồng bộ và yêu cầu phần cứng. Khi dùng thuật ngữ mức bảo đảm **AAL** của NIST, cần đối chiếu đúng yêu cầu phiên bản chuẩn áp dụng, không gắn nhãn AAL2/AAL3 chỉ dựa trên tên thư viện.
+However, **not every "passkey" automatically meets every MFA/AAL requirement**. You must check whether user verification is required/actually satisfied, the authenticator type, organizational policy, sync behavior, and hardware requirements. When referencing NIST **AAL** levels, verify against the exact applicable standard version rather than labeling AAL2/AAL3 based solely on a library name.
 
-### 4.2. Tránh biến challenge thành bước biểu diễn
+### 4.2. Avoid Turning Challenges into Theater
 
-Không được coi những trạng thái sau là bằng chứng step-up hợp lệ:
+Never treat the following as valid step-up evidence:
 
 ```text
-client gửi {"mfa_completed": true}
-client gửi {"auth_time": "2026-11-29T10:00:00Z"}
-client gửi {"risk": "low"}
-client gửi một OTP đúng định dạng nhưng chưa được kiểm tra bởi server
-server thấy người dùng đã click "Confirm"
+client sends {"mfa_completed": true}
+client sends {"auth_time": "2026-11-29T10:00:00Z"}
+client sends {"risk": "low"}
+client sends a properly formatted OTP that has not been verified by the server
+server observes the user clicked "Confirm"
 ```
 
-Chỉ backend/IdP tin cậy, sau khi **xác minh mật mã và chính sách**, mới được cập nhật trạng thái xác thực. Thời gian và phương thức xác thực phải có nguồn gốc rõ ràng, không dựa vào dữ liệu JSON do client tự khai.
+Only the trusted backend/IdP, after **cryptographic and policy verification**, may update authentication state. Authentication timestamps and methods must come from an authoritative source, never client-asserted JSON.
 
-## 5. Độ mới của xác thực (freshness) và trạng thái phiên
+## 5. Authentication Freshness and Session State
 
-Một session có thể còn hiệu lực sau khi người dùng trải qua MFA vài giờ trước. Vì vậy cần tách:
+A session may remain valid hours after a user passed MFA. Therefore, separate:
 
-1. **Session lifetime:** cookie/token còn sống tới khi nào?
-2. **Authentication time:** lần xác thực gần nhất diễn ra khi nào?
-3. **Authentication methods:** dùng mật khẩu, TOTP, passkey hay yếu tố nào?
-4. **Assurance đạt được:** có đáp ứng chính sách của hành động này không?
-5. **Step-up grant:** đã được cho phép làm đúng thao tác nào, trong bao lâu?
+1. **Session lifetime:** until when does the cookie/token stay active?
+2. **Authentication time:** when did the most recent authentication occur?
+3. **Authentication methods:** were password, TOTP, passkey, or other factors used?
+4. **Achieved assurance:** does it satisfy the policy for this specific action?
+5. **Step-up grant:** which exact operation was authorized, and for how long?
 
-Một mô hình trạng thái nội bộ:
+An internal state model:
 
 ```text
-session_id            = ngẫu nhiên, bí mật, quản lý ở server
-subject_id            = account được xác minh
-tenant_id             = tổ chức/vùng truy cập
-auth_time             = thời gian backend xác thực
-method_evidence       = đã kiểm chứng những loại authenticator nào
-strong_auth_time      = lúc đạt mức đủ mạnh gần nhất
-session_version       = phiên bản dùng cho thu hồi
-risk_state            = tín hiệu/phiên bị nghi ngờ
+session_id            = random, secret, server-managed
+subject_id            = verified account
+tenant_id             = organization/access scope
+auth_time             = backend verification timestamp
+method_evidence       = which authenticator types were verified
+strong_auth_time      = time when sufficiently strong level was last reached
+session_version       = version used for revocation
+risk_state            = suspected signals/session state
 ```
 
-**Không nên chỉ dùng `last_seen_at`** làm tuổi xác thực: mỗi request bình thường có thể cập nhật thời gian hoạt động và giữ phiên “trẻ” mãi dù người dùng không xác thực lại.
+**Do not use `last_seen_at` alone** as authentication age: routine requests update activity time and keep the session artificially "fresh" forever without reauthentication.
 
-### 5.1. Fresh authentication không phải fresh session cookie
+### 5.1. Fresh Authentication Is Not a Fresh Session Cookie
 
-Tạo cookie mới sau mỗi request hoặc sau refresh token **không chứng minh** người dùng đã nhập lại mật khẩu hay dùng authenticator mới. Nguồn thời gian cần được lấy từ một **sự kiện xác thực đã được xác nhận**, không phải từ hành động gia hạn phiên.
+Issuing a new cookie on every request or via a refresh token **does not prove** the user re-entered a password or used a new authenticator. Timestamps must derive from a **verified authentication event**, not session renewal.
 
-Khi kết thúc step-up, có thể rotate session identifier hoặc sử dụng một elevation grant riêng. Dù chọn cách nào, phải chống session fixation, buộc grant với session và account hiện hành, có TTL ngắn và tránh nâng quyền vô thời hạn.
+Upon completing step-up, you can rotate the session identifier or issue a separate elevation grant. Either way, prevent session fixation, bind the grant to the current session and account, enforce a short TTL, and avoid indefinite privilege elevation.
 
-## 6. Kiến trúc: xác định hành động rồi step-up trước khi commit
+## 6. Architecture: Identify the Action, Then Step-up Before Commit
 
-Một lỗi thường gặp: frontend hỏi MFA, sau đó backend lưu cờ `mfa_ok = true` chung cho mọi hành động trong 30 phút. Nếu kẻ tấn công đổi request từ “xem dữ liệu” thành “xóa MFA”, cờ chung có thể cấp quá nhiều quyền.
+A common bug: the frontend prompts for MFA, then the backend stores a generic `mfa_ok = true` flag valid for 30 minutes across all actions. If an attacker alters a request from "view data" to "delete MFA," that generic flag grants excessive privilege.
 
-Một thiết kế chặt hơn ràng buộc việc tăng cường với:
+A tighter design binds elevation to:
 
-- **Chủ thể:** `subject_id`, tenant và session đang được kiểm tra.
-- **Hành động:** ví dụ `change_recovery_email` hay `disable_mfa`.
-- **Tài nguyên:** ID tài khoản/tài liệu/quyền được thao tác.
-- **Dữ liệu đích:** ví dụ địa chỉ email mới hoặc cấu hình MFA cần thay.
-- **Độ mới và phương thức:** xác thực nào đã được kiểm chứng, còn trong hạn không.
-- **Số lần sử dụng:** quyền được tiêu thụ một lần hoặc theo policy chặt.
+- **Subject:** `subject_id`, tenant, and active session under inspection.
+- **Action:** e.g., `change_recovery_email` or `disable_mfa`.
+- **Resource:** target account/document/permission ID.
+- **Target payload:** e.g., the new email address or MFA configuration to change.
+- **Freshness and method:** which authentication was verified and whether it is still within window.
+- **Usage count:** single-use or strictly policy-bounded privilege.
 
-### 6.1. Sơ đồ luồng
+### 6.1. Flow Diagram
 
 ```mermaid
 flowchart TD
-    A["Client yêu cầu thao tác nhạy cảm"] --> B["Backend kiểm tra session + authorization"]
-    B --> C["Đánh giá rủi ro, loại action, độ mới và phương thức"]
-    C --> D{"Bằng chứng đủ mạnh, còn mới?"}
-    D -->|Không| E["Tạo step-up challenge giới hạn cho action/payload"]
-    E --> F["User thực hiện WebAuthn/MFA phù hợp"]
-    F --> G["Backend xác minh challenge, origin, proof, anti-replay"]
-    G --> H{"Xác minh đạt policy?"}
-    H -->|Không| I["Từ chối/giới hạn thử, không cấp quyền"]
-    H -->|Có| J["Phát hành grant scope hẹp, TTL ngắn"]
-    D -->|Có| K["Tiếp tục đánh giá quyền thực thi"]
+    A["Client requests sensitive action"] --> B["Backend checks session + authorization"]
+    B --> C["Evaluate risk, action type, freshness, and method"]
+    C --> D{"Evidence strong and fresh enough?"}
+    D -->|No| E["Create step-up challenge scoped to action/payload"]
+    E --> F["User completes WebAuthn/MFA appropriately"]
+    F --> G["Backend verifies challenge, origin, proof, anti-replay"]
+    G --> H{"Verification meets policy?"}
+    H -->|No| I["Reject/rate-limit, do not grant privilege"]
+    H -->|Yes| J["Issue narrow-scope, short-TTL grant"]
+    D -->|Yes| K["Proceed to execution authorization check"]
     J --> K
-    K --> L["Kiểm tra lại session, quyền, dữ liệu đích, trạng thái"]
-    L --> M["Commit action + tiêu thụ grant nguyên tử"]
-    M --> N["Audit, thông báo, thu hồi phiên khi cần"]
+    K --> L["Re-verify session, permissions, target data, state"]
+    L --> M["Commit action + atomically consume grant"]
+    M --> N["Audit, notify, revoke sessions when needed"]
 ```
 
-Sơ đồ tách **challenge** khỏi **thực hiện hành động**. Thành công ở bước challenge chỉ làm thay đổi **trạng thái xác thực**, không tự động bỏ qua authorization, kiểm soát dữ liệu đầu vào hoặc xác nhận giao dịch.
+The diagram separates the **challenge** from **action execution**. Passing the challenge updates only **authentication state**; it never automatically bypasses authorization, input validation, or transaction confirmation.
 
-### 6.2. Bảo vệ khỏi TOCTOU và đổi tham số
+### 6.2. Defending Against TOCTOU and Parameter Tampering
 
-*Time-of-check to time-of-use* (**TOCTOU**) xảy ra khi dữ liệu đã kiểm tra ở bước đầu khác dữ liệu dùng khi commit. Ví dụ:
+*Time-of-check to time-of-use* (**TOCTOU**) occurs when data checked initially differs from data used at commit time. For example:
 
 ```text
-Step-up cho việc đổi email thành: hocvien@example.org
-Kẻ tấn công sửa POST cuối thành: attacker@example.org
+Step-up for changing email to: hocvien@example.org
+Attacker modifies final POST to: attacker@example.org
 ```
 
-Nếu grant chỉ gắn `action="change_email"`, backend có thể chấp nhận dữ liệu đích không được người dùng chứng kiến. Với hành động nhạy cảm, ràng buộc grant vào **các tham số quan trọng đã chuẩn hóa**, phiên bản bản ghi và đối tượng được thay đổi. Trước commit, xác minh lại cùng dữ liệu và quyền hiện tại.
+If the grant binds only `action="change_email"`, the backend might accept target data the user never approved. For sensitive actions, bind the grant to **canonicalized critical parameters**, record version, and target object. Before committing, re-verify the identical data and current permissions.
 
-Với giao dịch tài chính hoặc các nghiệp vụ đòi hỏi chứng nhận nội dung cụ thể, việc **transaction authorization** có thể yêu cầu hiển thị/đồng ý chi tiết giao dịch, không được đồng nhất đơn thuần với “MFA vừa hoàn tất”.
+For financial transactions or workflows requiring explicit content approval, **transaction authorization** may require displaying and confirming transaction details directly, rather than equating it with "MFA just completed."
 
-## 7. Ví dụ Python: quyết định có cần step-up hay không
+## 7. Python Example: Deciding Whether Step-up Is Needed
 
-Đoạn mã này minh họa **bộ policy ở phía server**, không phải thư viện xác thực hoàn chỉnh. Thời điểm MFA và WebAuthn phải do backend ghi nhận **sau khi xác minh thực sự**, không lấy từ yêu cầu client.
+This snippet illustrates a **server-side policy engine**, not a full authentication library. MFA and WebAuthn timestamps must be recorded by the backend **after genuine verification**, never read from client requests.
 
 ```python
 from dataclasses import dataclass
@@ -245,7 +245,7 @@ def step_up_policy(
     evidence: TrustedSessionEvidence,
     now: datetime,
 ) -> Decision:
-    # now được lấy từ clock backend, không lấy từ body request.
+    # now comes from the backend clock, never from the request body.
     if not evidence.session_active or evidence.risk_compromised:
         return Decision.DENY_AND_REVIEW
 
@@ -262,11 +262,11 @@ def step_up_policy(
     if action in ORDINARY_ACTIONS:
         return Decision.ALLOW_TO_AUTHORIZATION_CHECK
 
-    # Fail closed cho action chưa được policy định nghĩa.
+    # Fail closed for actions not yet defined in policy.
     return Decision.DENY_AND_REVIEW
 ```
 
-Ví dụ sử dụng:
+Usage example:
 
 ```python
 now = datetime.now(timezone.utc)
@@ -292,39 +292,39 @@ assert step_up_policy(
 ) == Decision.REQUIRE_MFA
 ```
 
-**Các giới hạn quan trọng của ví dụ:**
+**Important limitations of this example:**
 
-1. Ngưỡng **5 phút** và **10 phút** chỉ để minh họa, không phải chính sách chuẩn áp dụng cho mọi sản phẩm.
-2. `ALLOW_TO_AUTHORIZATION_CHECK` không có nghĩa được thực hiện thao tác: backend **vẫn phải** kiểm tra quyền sở hữu đối tượng, role/tenant, session và dữ liệu đích ở thời điểm commit.
-3. Mã không xác minh mật khẩu, TOTP hoặc WebAuthn; chỉ tin các **bằng chứng đã được backend xác minh** và đóng gói trong `TrustedSessionEvidence`.
-4. Cờ `risk_compromised` là tín hiệu đã được đánh giá đáng tin; trong hệ thống thật có thể cần nhiều cấp rủi ro và hành động khác nhau.
-5. Các hành động chưa được phân loại trả `DENY_AND_REVIEW` để tránh việc thêm endpoint mới mà quên policy.
-6. Với tài khoản yêu cầu mức bảo đảm đặc biệt, cần thêm thông tin về **kiểu authenticator, user verification và chính sách áp dụng**. Dấu thời gian đơn lẻ không tự chứng minh một phương thức đạt AAL mong muốn.
+1. The **5-minute** and **10-minute** thresholds are illustrative only, not universal standards for all products.
+2. `ALLOW_TO_AUTHORIZATION_CHECK` does not authorize execution by itself: the backend **must still** check object ownership, role/tenant, session, and target payload at commit time.
+3. The code does not verify passwords, TOTP, or WebAuthn; it only trusts **backend-verified evidence** packaged into `TrustedSessionEvidence`.
+4. `risk_compromised` represents a trusted evaluated signal; real systems may require multiple risk tiers and responses.
+5. Unclassified actions return `DENY_AND_REVIEW` so newly added endpoints cannot accidentally skip policy.
+6. Accounts requiring specific assurance levels need extra metadata on **authenticator type, user verification, and policy rules**. A timestamp alone does not prove a method meets a target AAL.
 
-## 8. Thực thi bằng step-up grant ngắn hạn và phạm vi hẹp
+## 8. Enforcing via Short-Lived, Narrow-Scope Step-up Grants
 
-Để tránh cờ `recent_mfa = true` dùng vô hạn, backend có thể phát hành một **step-up grant** sau khi xác thực tăng cường thành công.
+To avoid an infinitely reusable `recent_mfa = true` flag, the backend can issue a **step-up grant** after elevated authentication succeeds.
 
-Một grant phía server có thể lưu:
+A server-side grant can store:
 
-| Trường | Mục đích |
+| Field | Purpose |
 | --- | --- |
-| `grant_id` hoặc digest của token ngẫu nhiên | Tham chiếu quyền nâng mức; không lưu token bearer rõ nếu không cần |
-| `subject_id`, `tenant_id`, `session_id` | Ràng buộc đúng người dùng và phiên |
-| `action` | Chỉ định chính xác thao tác đã được chấp thuận |
-| `resource_id` | Đối tượng được phép thao tác |
-| `payload_digest` | Dấu vết của tham số quan trọng đã chuẩn hóa |
-| `verified_method`, `verified_at` | Bằng chứng xác thực mạnh đã kiểm chứng và độ mới |
-| `expires_at` | Quyền hết hạn nhanh theo policy |
-| `used_at`, `revoked_at` | Chống replay, hỗ trợ thu hồi |
-| `session_version`, `resource_version` | Phát hiện phiên bị thu hồi hoặc dữ liệu thay đổi sau khi step-up |
+| `grant_id` or digest of random token | Reference to elevated privilege; avoid storing raw bearer tokens if unnecessary |
+| `subject_id`, `tenant_id`, `session_id` | Binds to the exact user and session |
+| `action` | Specifies the exact approved operation |
+| `resource_id` | Target object permitted for manipulation |
+| `payload_digest` | Digest of canonicalized critical parameters |
+| `verified_method`, `verified_at` | Strong authentication proof verified and its freshness |
+| `expires_at` | Rapid expiration per policy |
+| `used_at`, `revoked_at` | Anti-replay and revocation support |
+| `session_version`, `resource_version` | Detects session revocation or data mutations after step-up |
 
-Grant phải được sinh/quản lý **ở backend tin cậy**. Nếu truyền dạng bearer token, dùng CSPRNG đủ mạnh và giữ bí mật như session credential; có thể chỉ lưu digest SHA-256/HMAC của token entropy cao theo threat model. Không đưa grant vào URL query nếu có nguy cơ log hoặc Referer. Không chấp nhận `scope`, `verified_method` hoặc `expires_at` do client tự khai.
+Grants must be generated and managed **on the trusted backend**. If passed as a bearer token, use a strong CSPRNG and protect it like a session credential; storing only a SHA-256/HMAC digest of a high-entropy token may fit the threat model. Never put grants in URL queries where logs or Referer headers might leak them. Never accept client-supplied `scope`, `verified_method`, or `expires_at`.
 
-### 8.1. Claim một lần trong giao dịch
+### 8.1. Single-Use Claim Within a Transaction
 
 ```sql
--- Pseudocode SQL minh họa (cú pháp tùy DB).
+-- Illustrative SQL pseudocode (syntax varies by DB).
 BEGIN;
 
 UPDATE step_up_grants
@@ -341,150 +341,149 @@ WHERE grant_id = :grant_id
   AND revoked_at IS NULL
 RETURNING grant_id;
 
--- Nếu không có hàng: ROLLBACK và từ chối.
--- Nếu có: kiểm tra lại current authorization, session_version,
--- resource_version và mọi điều kiện nghiệp vụ trong transaction.
--- Sau đó thực hiện đúng thao tác đã được bảo vệ rồi COMMIT.
+-- If no row returned: ROLLBACK and reject.
+-- If returned: re-check current authorization, session_version,
+-- resource_version, and all business invariants within the transaction.
+-- Then execute the protected operation and COMMIT.
 
 COMMIT;
 ```
 
-Nếu chỉ `SELECT grant WHERE used_at IS NULL` rồi cập nhật ở bước riêng, hai request song song có thể cùng dùng một grant. Conditional update hoặc primitive transaction tương đương phải bảo đảm **tối đa một thao tác hợp lệ** cho grant dùng một lần.
+If you only `SELECT grant WHERE used_at IS NULL` and update in a separate step, two parallel requests can consume the same grant. A conditional update or equivalent transactional primitive must ensure **at most one valid execution** for a single-use grant.
 
-Không nhất thiết mọi hành động đều dùng grant một lần. Ví dụ một phiên hỗ trợ xem nhóm dữ liệu trong thời gian ngắn có thể được policy cho phép nhiều lần, nhưng phải định nghĩa **phạm vi, độ mới, đối tượng và quyền** rõ ràng. Một khi đổi mật khẩu/MFA hoặc có dấu hiệu chiếm phiên, cần vô hiệu các elevation grant liên quan.
+Not every action requires a single-use grant. For example, a short support session viewing a group of records may be permitted multiple reads by policy, provided **scope, freshness, target, and permissions** are strictly defined. Upon password/MFA changes or session-theft alerts, invalidate related elevation grants.
 
-### 8.2. Chống CSRF, XSS và session fixation
+### 8.2. Preventing CSRF, XSS, and Session Fixation
 
-Step-up không thay thế bảo vệ web:
+Step-up does not replace web security controls:
 
-- Nếu dùng cookie để mang session/grant, các endpoint thay đổi trạng thái phải có **CSRF protection** phù hợp (SameSite, token CSRF và kiểm tra origin theo thiết kế).
-- XSS có thể gọi API thay người dùng và lợi dụng session đã step-up. Cần kiểm soát script, chống XSS, CSP phù hợp và tránh để grant lâu trong JavaScript storage.
-- Xoay ID phiên hoặc cấp elevation grant ràng buộc chặt để tránh **session fixation** và nâng quyền nhầm giữa các tab/người dùng.
-- Không tự động dùng thành công step-up trên tài khoản A để cho phép thao tác với tài khoản B, kể cả khi trình duyệt đổi tài khoản ngay sau đó.
+- If cookies carry sessions/grants, state-changing endpoints require proper **CSRF protection** (`SameSite`, CSRF tokens, and origin checks per design).
+- XSS can invoke APIs on the user's behalf and exploit an elevated session. Enforce script controls, XSS defenses, suitable CSP, and avoid leaving grants accessible long-term in JavaScript storage.
+- Rotate session IDs or bind elevation grants tightly to prevent **session fixation** and cross-tab/cross-user privilege confusion.
+- Never allow a successful step-up on Account A to authorize actions on Account B, even if the browser switches accounts immediately afterward.
 
-## 9. Step-up qua IdP/SSO và API: không tin dữ liệu tự công bố
+## 9. Step-up via IdP/SSO and APIs: Never Trust Unverified Claims
 
-Trong hệ thống có **OpenID Connect (OIDC)**, ứng dụng có thể dựa vào IdP để thực hiện xác thực tăng cường. Các khái niệm thường gặp:
+In systems using **OpenID Connect (OIDC)**, applications may rely on an IdP for elevated authentication. Common concepts include:
 
-| Khái niệm | Ý nghĩa | Lưu ý |
+| Concept | Meaning | Notes |
 | --- | --- | --- |
-| `auth_time` | Thời điểm xác thực được IdP khẳng định | Khác với thời điểm token được cấp mới; phải verify token trước khi tin |
-| `acr` | Ngữ cảnh/lớp xác thực được IdP công bố | Ý nghĩa phụ thuộc hợp đồng chính sách giữa RP và IdP; không tự suy AAL chỉ từ chuỗi |
-| `amr` | Các phương thức xác thực được IdP công bố | Không đủ để kết luận mức bảo đảm nếu thiếu quy tắc IdP và thông tin kết hợp |
-| `max_age` | Yêu cầu giới hạn độ cũ của xác thực khi khởi tạo luồng OIDC | RP cần xác minh kết quả thực tế (ví dụ `auth_time`) theo policy |
-| `acr_values` | Gợi ý/yêu cầu ngữ cảnh xác thực mong muốn | Không tự chứng minh IdP đã đáp ứng; cần kiểm tra claims được bảo đảm |
+| `auth_time` | Authentication timestamp asserted by the IdP | Differs from token issuance time; verify the token before trusting |
+| `acr` | Authentication context class asserted by the IdP | Meaning depends on the policy contract between RP and IdP; do not infer AAL from the string alone |
+| `amr` | Authentication methods asserted by the IdP | Insufficient to determine assurance without IdP rules and combination semantics |
+| `max_age` | Request parameter bounding authentication age when initiating OIDC | RP must verify the actual outcome (e.g., `auth_time`) against policy |
+| `acr_values` | Requested/hinted authentication context | Does not prove the IdP complied; verify guaranteed claims |
 
-Ví dụ khái niệm:
+Conceptual flow:
 
 ```text
-Ứng dụng yêu cầu IdP xác thực mới/đạt ngữ cảnh phù hợp.
-IdP thực hiện chính sách xác thực của họ.
-Ứng dụng nhận response và:
-  - validate issuer, audience, signature, nonce/state, expiry;
-  - kiểm tra auth_time/acr/amr theo hợp đồng với IdP;
-  - gắn kết kết quả với đúng phiên và yêu cầu step-up;
-  - kiểm tra lại authorization trước khi commit thao tác.
+Application requests fresh authentication / matching context from IdP.
+IdP enforces its authentication policy.
+Application receives response and:
+  - validates issuer, audience, signature, nonce/state, expiry;
+  - checks auth_time/acr/amr against the IdP contract;
+  - binds the outcome to the exact session and step-up request;
+  - re-verifies authorization before committing the operation.
 ```
 
-Chỉ yêu cầu `prompt=login` hoặc nhận access token mới **không tự bảo đảm** người dùng đã hoàn tất MFA mạnh hơn. Đặc biệt, nếu ứng dụng có refresh token, việc làm mới token không chứng minh có một lần xác thực người dùng mới.
+Merely passing `prompt=login` or receiving a new access token **does not guarantee** the user completed stronger MFA. In particular, if the application holds a refresh token, refreshing the token does not prove a fresh user authentication occurred.
 
-Với OAuth 2.0, **RFC 9470** mô tả cơ chế step-up authentication challenge để tài nguyên thông báo yêu cầu tăng mức xác thực phù hợp. Việc áp dụng phụ thuộc hỗ trợ của authorization server/client và chính sách hệ thống; không tự nghĩ ra chuỗi `acr` rồi coi là tiêu chuẩn phổ quát.
+For OAuth 2.0, **RFC 9470** defines the step-up authentication challenge protocol so resource servers can signal requirements for elevated authentication. Adoption depends on authorization server/client support and system policy; do not invent custom `acr` strings and treat them as universal standards.
 
-### 9.1. Microservice và kiểm tra tại điểm thực thi
+### 9.1. Microservices and Verification at the Point of Execution
 
-Frontend hoặc API gateway có thể hiển thị challenge, nhưng **service sở hữu dữ liệu nhạy cảm** phải xác minh bằng chứng, grant và quyền trước khi commit. Không đặt toàn bộ kiểm tra ở UI, không cho phép gọi trực tiếp endpoint nội bộ để bỏ qua step-up. Nếu giao quyền xác nhận từ gateway sang backend, dùng cơ chế truyền thuộc tính đã được xác thực và kiểm soát ranh giới tin cậy.
+The frontend or API gateway may prompt the challenge, but the **service owning the sensitive data** must verify the evidence, grant, and permissions before committing. Do not place checks solely in the UI, and never leave internal endpoints callable directly to bypass step-up. If delegating verification from a gateway to a backend, pass authenticated attributes securely and strictly control trust boundaries.
 
-## 10. Step-up gắn với password hashing như thế nào?
+## 10. How Does Step-up Relate to Password Hashing?
 
-Password hashing và step-up xử lý **những rủi ro khác nhau**.
+Password hashing and step-up address **different risks**.
 
-| Thành phần | Giúp giải quyết | Không giải quyết |
+| Component | Helps Mitigate | Does Not Mitigate |
 | --- | --- | --- |
-| **Argon2id/scrypt** | Tăng chi phí CPU/RAM khi thử password hash ngoại tuyến | Không tự ngăn session cookie bị chiếm |
-| **bcrypt/PBKDF2** | Password hashing với cost và salt phù hợp trong môi trường cần thiết | Không tự xác nhận hành động nhạy cảm mới được chủ tài khoản chấp thuận |
-| **Salt riêng** | Giảm reuse bảng hash tính sẵn và lộ trùng mật khẩu | Không tự tăng độ mới của session |
-| **Step-up** | Yêu cầu bằng chứng mới/mạnh hơn trước thao tác rủi ro | Không thể thay KDF khi database bị lộ |
-| **Rate limit/MFA** | Giảm đoán mật khẩu trực tuyến và xác thực trái phép | Không tự sửa authorization sai tài nguyên |
-| **Session management** | Bảo vệ cookie, vòng đời và thu hồi phiên | Không thay thế xác thực mạnh theo hành động |
+| **Argon2id/scrypt** | Raises CPU/RAM cost for offline password guessing | Does not stop session cookie theft |
+| **bcrypt/PBKDF2** | Password hashing with appropriate cost and salts where required | Does not confirm a new sensitive action was approved by the owner |
+| **Unique salts** | Mitigates precomputed rainbow tables and identical-password detection | Does not refresh session age |
+| **Step-up** | Demands fresher/stronger proof before risky operations | Cannot replace a KDF when the database leaks |
+| **Rate limiting/MFA** | Reduces online guessing and unauthorized logins | Does not fix broken resource authorization |
+| **Session management** | Protects cookies, lifecycle, and revocation | Does not replace per-action strong authentication |
 
-### 10.1. Nếu step-up yêu cầu nhập lại mật khẩu
+### 10.1. When Step-up Requires Re-Entering the Password
 
-Ứng dụng phải lấy **mật khẩu ứng viên** rồi dùng API password hashing `verify()` với hash đã lưu, không giải mã hash hoặc tự băm SHA-256 một lần để so. Tham số salt/cost lịch sử nằm trong verifier hoặc metadata tương ứng. Nếu mật khẩu đã cũ và cần rehash, chỉ tạo hash mới với salt/cost hiện tại **sau khi verify thành công**, cập nhật có điều kiện.
+The application must take the **candidate password** and call the password-hashing library's `verify()` against the stored hash, never decrypting a hash or computing a single SHA-256 pass to compare. Historical salt/cost parameters live in the stored record or metadata. If the hash is outdated and needs rehashing, generate the new hash with current salt/cost **only after successful verification**, using a conditional update.
 
-Việc bắt người dùng nhập lại **cùng mật khẩu** thường tăng độ mới cho yếu tố biết, nhưng **không tạo yếu tố độc lập** nếu mật khẩu đã bị phishing hoặc lộ. Với thao tác tắt MFA/đổi thông tin khôi phục, chính sách có thể yêu cầu thêm một authenticator đáng tin cậy hoặc quy trình khôi phục có kiểm soát.
+Asking the user to re-enter the **same password** increases freshness of the knowledge factor, but **does not create an independent factor** if the password was phished or leaked. For disabling MFA or changing recovery info, policy may require an additional trusted authenticator or controlled recovery flow.
 
-### 10.2. Chi phí KDF khi step-up
+### 10.2. KDF Cost During Step-up
 
-Nếu mọi thao tác nhạy cảm lại yêu cầu password verify, bot hoặc kẻ có phiên bị đánh cắp có thể gây tải Argon2id/scrypt. Cần:
+If every sensitive action triggers password verification, bots or attackers holding stolen sessions could trigger Argon2id/scrypt load. Therefore:
 
-- Giới hạn số phép KDF đồng thời và hạn mức theo account/session/nguồn.
-- Giới hạn độ dài mật khẩu đầu vào, không cho client chọn cost.
-- Theo dõi CPU/RAM, p95/p99 và yêu cầu verify lặp lại.
-- Không giảm cost một cách âm thầm lúc quá tải; thay bằng điều tiết và backpressure.
-- Phân biệt lỗi sai mật khẩu, hết hạn challenge và sự cố KMS/IdP; không tự động bypass nếu dịch vụ xác thực bổ sung lỗi.
+- Limit concurrent KDF operations and enforce per-account/session/source quotas.
+- Cap password input length and never allow clients to specify cost.
+- Monitor CPU/RAM, p95/p99 latency, and repeated verification requests.
+- Never silently lower cost under overload; apply throttling and backpressure instead.
+- Distinguish wrong passwords, expired challenges, and KMS/IdP failures; never auto-bypass if additional verification services error out.
 
-## 11. Những lỗi thiết kế step-up thường gặp
+## 11. Common Step-up Design Flaws
 
-| Lỗi | Vì sao rủi ro | Cách phòng tránh |
+| Flaw | Why Is It Risky? | Prevention |
 | --- | --- | --- |
-| `if session.logged_in: allow_disable_mfa()` | Bỏ qua mức bảo đảm/độ mới của phiên | Policy step-up riêng trước hành động nhạy cảm |
-| Tin `"mfa_ok": true` do client gửi | Client có thể tự giả lập | Chỉ dùng kết quả server/IdP đã xác minh |
-| Xác thực một lần rồi đặt `is_elevated=true` vĩnh viễn | Quyền tăng mức không hết hạn | TTL ngắn, phạm vi hẹp, ràng buộc phiên |
-| Challenge cho hành động A, dùng grant cho hành động B | Bị lợi dụng đổi đích/TOCTOU | Bind action/resource/payload; kiểm tra lại ở commit |
-| Cho tài khoản A dùng grant ở tài khoản B | Cross-account escalation | Bind subject/tenant/session, kiểm tra quyền |
-| MFA thành công nhưng skip authorization | Vẫn có thể sửa dữ liệu của người khác | Authorization độc lập ở service sở hữu dữ liệu |
-| Dùng lại OTP/recovery grant nhiều lần | Replay và tăng quyền trái phép | Single-use/anti-replay, update atomic khi phù hợp |
-| Push “Approve” không có thông tin | MFA fatigue, phê duyệt nhầm | Number matching, bối cảnh rõ và phương thức chống phishing khi cần |
-| Step-up chỉ ở frontend | API trực tiếp bypass | Kiểm tra bắt buộc tại backend |
-| Thất bại KMS/IdP thì bỏ MFA | Mở đường bypass lúc hạ tầng lỗi | Từ chối/khôi phục có kiểm soát, không tự hạ chính sách |
-| Reset password đồng thời xóa MFA | Recovery trở thành đường vòng | Quy trình thay MFA độc lập, có kiểm tra phù hợp |
-| Token mới nhưng `auth_time` vẫn cũ | Lẫn token freshness với authentication freshness | Kiểm tra đúng thời gian xác thực và claims |
-| Quá nhiều challenge cho thao tác vô hại | Mệt mỏi, người dùng tìm cách né | Risk-based policy có đo false positive |
+| `if session.logged_in: allow_disable_mfa()` | Ignores session assurance level and freshness | Dedicated step-up policy before sensitive actions |
+| Trusting client-supplied `"mfa_ok": true` | Client can trivially spoof it | Use only server/IdP-verified outcomes |
+| Authenticating once and setting `is_elevated=true` permanently | Elevated privilege never expires | Short TTL, narrow scope, session binding |
+| Challenging for Action A, using grant for Action B | Vulnerable to target swapping / TOCTOU | Bind action/resource/payload; re-verify at commit |
+| Using Account A's grant on Account B | Cross-account escalation | Bind subject/tenant/session, verify permissions |
+| Reusing an OTP or recovery grant multiple times | Replay and unauthorized escalation | Single-use/anti-replay, atomic updates where needed |
+| Uninformative "Approve" push prompt | MFA fatigue, accidental approvals | Number matching, clear context, phishing-resistant methods where needed |
+| Frontend-only step-up | Direct API calls bypass it | Mandatory backend enforcement |
+| Bypassing MFA when KMS/IdP fails | Creates a bypass during infrastructure outages | Controlled denial/recovery, never auto-downgrade policy |
+| Password reset simultaneously deleting MFA | Recovery becomes an MFA bypass | Independent MFA replacement workflow with proper checks |
+| Fresh token with stale `auth_time` | Conflates token freshness with authentication freshness | Verify actual authentication time and claims |
+| Too many challenges for harmless actions | Friction causes users to seek workarounds | Risk-based policies measuring false positives |
 
-## 12. Trường hợp khôi phục khi mất yếu tố MFA
+## 12. Recovery When an MFA Factor Is Lost
 
-Người dùng muốn tắt TOTP vì đã mất điện thoại. Có thể còn mật khẩu nhưng không có yếu tố bổ sung. **Không được chỉ vì không thể hoàn thành step-up mà cung cấp nút “Bỏ qua MFA” vô điều kiện.**
+A user wants to disable TOTP because they lost their phone. They may still know their password, yet lack the additional factor. **Never provide an unconditional "Skip MFA" button merely because step-up cannot be completed.**
 
-Quy trình phù hợp cần có **đường khôi phục được thiết kế trước**:
+A proper workflow requires a **pre-designed recovery path**:
 
-1. Ưu tiên authenticator khác hoặc passkey/khóa dự phòng đã đăng ký.
-2. Nếu có recovery code đủ entropy, kiểm tra mục đích, tài khoản và tiêu thụ **một lần** theo policy.
-3. Nếu mất mọi bằng chứng, dùng thủ tục phục hồi có mức xác minh tương xứng, có thể cần kiểm tra thủ công và kênh tin cậy độc lập.
-4. Cấp **recovery grant scope hẹp** để đăng ký authenticator mới, **không cấp session ứng dụng đầy đủ**.
-5. Yêu cầu chứng minh kiểm soát authenticator mới, lưu audit, thông báo và xem xét thu hồi phiên rủi ro.
+1. Prioritize another registered authenticator or backup passkey/security key.
+2. If high-entropy recovery codes exist, verify purpose and account, and consume them **once** per policy.
+3. If all proofs are lost, use a recovery procedure with commensurate verification, potentially requiring manual review and an independent trusted channel.
+4. Issue a **narrow-scope recovery grant** to enroll a new authenticator — **never a full application session**.
+5. Require proof of possession for the new authenticator, write audit logs, send notifications, and review/revoke risky sessions.
 
-Mã OTP sáu chữ số không tương đương recovery code 128–256 bit được sinh bằng CSPRNG. Đừng lấy `SHA256(OTP_sau_chu_so)` rồi nghĩ nó đã có 256 bit entropy. Đồng thời, **mất mật khẩu** và **mất MFA** là hai vấn đề khác nhau; reset mật khẩu không mặc nhiên xác nhận quyền tắt MFA.
+A six-digit OTP is not equivalent to a 128–256-bit CSPRNG recovery code. Do not compute `SHA256(six_digit_otp)` and pretend it has 256 bits of entropy. Likewise, **a lost password** and **lost MFA** are two separate problems; resetting a password does not automatically authorize disabling MFA.
 
-## 13. Kiểm thử chức năng, bảo mật và trải nghiệm
+## 13. Functional, Security, and UX Testing
 
-Một bài test “MFA nhập đúng thì hiện màn hình thành công” chưa đủ. Cần kiểm tra **điều kiện quyết định, ranh giới phiên, giao dịch, tình huống cạnh tranh và khả năng phục hồi**.
+A test saying "valid MFA shows success screen" is insufficient. You must test **decision conditions, session boundaries, transactions, race conditions, and recoverability**.
 
-| ID | Tình huống | Kết quả kỳ vọng |
+| ID | Scenario | Expected Outcome |
 | --- | --- | --- |
-| SU-01 | Phiên hợp lệ xem nội dung thông thường | Được qua tầng step-up nhưng vẫn kiểm tra authorization |
-| SU-02 | Phiên chỉ xác thực mật khẩu yêu cầu tắt MFA | Phải xác thực tăng cường/khôi phục theo policy |
-| SU-03 | Phiên có MFA nhưng bằng chứng quá cũ | Challenge lại trước hành động nhạy cảm |
-| SU-04 | Authenticator chống phishing vừa được xác minh đúng | Có thể đạt điều kiện freshness tương ứng, vẫn kiểm tra authorization |
-| SU-05 | Client tự gửi `mfa_completed=true` | Không được tin, không nâng trạng thái |
-| SU-06 | Client sửa `auth_time`/`acr` trong body | Không tác dụng; chỉ tin bằng chứng server/IdP đã verify |
-| SU-07 | Grant cấp để đổi email A, POST cuối đổi thành email B | Bị từ chối do payload mismatch |
-| SU-08 | Grant tài khoản A được dùng trên tài khoản B | Không thể thực thi |
-| SU-09 | Grant đã hết hạn/thu hồi | Không thực hiện hành động |
-| SU-10 | Hai request cùng tiêu một grant một lần | Tối đa một thao tác commit thành công |
-| SU-11 | Mật khẩu đúng nhưng quyền trên tài nguyên không có | Authorization từ chối sau step-up |
-| SU-12 | MFA đúng nhưng session bị thu hồi giữa challenge và commit | Không thực hiện hành động |
-| SU-13 | IdP trả token mới nhưng `auth_time` không thay đổi | Không suy ra xác thực mới nếu policy yêu cầu freshness |
-| SU-14 | WebAuthn sai challenge, origin hoặc RP ID | Backend từ chối; không nâng mức |
-| SU-15 | Người dùng mất TOTP nhưng còn passkey dự phòng | Khôi phục theo chính sách, không tự vô hiệu toàn bộ MFA |
-| SU-16 | Người dùng mất toàn bộ authenticator | Quy trình recovery riêng, không có bypass tự động |
-| SU-17 | Dùng cookie bị đánh cắp để đổi mật khẩu | Step-up mới hạn chế rủi ro, nhưng cần đánh giá XSS/session theft |
-| SU-18 | KMS hoặc IdP không khả dụng | Không fail-open bước MFA; phản hồi an toàn và giám sát |
-| SU-19 | Bot gửi nhiều challenge/OTP sai | Rate limit, quota và anti-replay có hiệu lực |
-| SU-20 | Rehash sau xác minh mật khẩu đúng trong step-up | Salt/cost mới, update có điều kiện, không ghi đè password change đồng thời |
-| SU-21 | Đổi tenant hoặc đăng nhập tài khoản khác giữa các bước | Grant cũ không còn hợp lệ cho ngữ cảnh mới |
-| SU-22 | Người dùng bình thường bị hỏi MFA quá nhiều | Metrics phản ánh user friction, có đường UX phù hợp mà không hạ an toàn |
+| SU-01 | Valid session views standard content | Passes step-up layer, still undergoes authorization check |
+| SU-02 | Password-only session requests disabling MFA | Must complete elevated auth/recovery per policy |
+| SU-03 | Session has MFA, but evidence is too stale | Re-challenged before sensitive action |
+| SU-04 | Phishing-resistant authenticator just verified validly | Satisfies freshness criteria; still undergoes authorization check |
+| SU-05 | Client injects `mfa_completed=true` | Ignored; privilege not elevated |
+| SU-06 | Client tampers with `auth_time`/`acr` in request body | No effect; trusts only verified server/IdP evidence |
+| SU-07 | Grant issued for changing email A; final POST submits email B | Rejected due to payload mismatch |
+| SU-08 | Account A's grant submitted for Account B | Execution prevented |
+| SU-09 | Expired or revoked grant | Action denied |
+| SU-10 | Two requests race to consume one single-use grant | At most one operation commits successfully |
+| SU-11 | Valid password, lacking permission on target resource | Authorization denies after step-up |
+| SU-12 | Valid MFA, but session revoked between challenge and commit | Action denied |
+| SU-13 | IdP returns new token, but `auth_time` is unchanged | Does not count as fresh auth when policy requires freshness |
+| SU-14 | WebAuthn wrong challenge, origin, or RP ID | Backend rejects; privilege not elevated |
+| SU-15 | User loses TOTP, still has backup passkey | Recovers per policy without disabling all MFA |
+| SU-16 | User loses all authenticators | Dedicated recovery flow; no automatic bypass |
+| SU-17 | Stolen cookie used to change password | Fresh step-up limits risk, though XSS/session theft must also be investigated |
+| SU-18 | KMS or IdP unavailable | Does not fail open on MFA; safe error handling and monitoring |
+| SU-19 | Bot sends repeated bad challenges/OTPs | Rate limits, quotas, and anti-replay take effect |
+| SU-20 | Rehash after valid password verification in step-up | Fresh salt/cost, conditional update, does not overwrite concurrent password change |
+| SU-21 | Switching tenant or logging into another account mid-flow | Prior grant invalidated for the new context |
+| SU-22 | Legitimate users over-prompted for MFA | Metrics reflect user friction; UX tuned without weakening security |
 
-### Các test cho hàm policy minh họa
+### Tests for the Illustrative Policy Function
 
 ```python
 def test_step_up_freshness_and_risk():
@@ -516,78 +515,78 @@ def test_step_up_freshness_and_risk():
     ) == Decision.DENY_AND_REVIEW
 ```
 
-Đoạn test chứng minh vài nhánh policy hoạt động theo thiết kế, **không chứng minh WebAuthn/OTP được xác thực đúng**. Cần integration test với thư viện authenticator/IdP, DB, concurrency, logout, session revocation và các ranh giới quyền.
+This test proves several policy branches behave as designed; it **does not prove WebAuthn/OTP verification itself is correct**. Integration tests with real authenticator/IdP libraries, DBs, concurrency, logout, session revocation, and permission boundaries remain essential.
 
-### Theo dõi chất lượng khi triển khai
+### Operational Quality Monitoring
 
-- Tỷ lệ hành động nhạy cảm yêu cầu challenge và hoàn tất thành công.
-- Số challenge bị từ chối/timeout, tỷ lệ retry, lỗi người dùng bỏ dở.
-- Lượng request bị ngăn vì grant sai account/action/expiry/replay.
-- Tỷ lệ nghi account takeover hoặc thay đổi MFA bất thường sau step-up.
-- Ảnh hưởng tới người dùng không có thiết bị dự phòng, phương pháp hỗ trợ hợp lệ và dương tính giả.
-- Tải CPU/RAM của password verification, độ trễ IdP/WebAuthn và số yêu cầu KDF đồng thời.
+- Rate of sensitive actions triggering challenges and succeeding.
+- Rejected/timed-out challenges, retry rates, and user drop-off.
+- Requests blocked for invalid account/action/expiry/replay on grants.
+- Suspected account takeovers or abnormal MFA changes post-step-up.
+- Impact on users without backup devices, accessibility methods, and false positives.
+- Password verification CPU/RAM load, IdP/WebAuthn latency, and concurrent KDF counts.
 
-Audit log chỉ nên chứa ID sự kiện, account/action/method/decision và ngữ cảnh tối thiểu; **không chứa mật khẩu, TOTP seed, mã OTP, recovery code, pepper, reset token hoặc cookie**.
+Audit logs should record only event IDs, account/action/method/decision, and minimal context; **never log passwords, TOTP seeds, OTP codes, recovery codes, peppers, reset tokens, or cookies**.
 
-## 14. Case study: thay email khôi phục sau khi đăng nhập
+## 14. Case Study: Changing Recovery Email After Sign-In
 
-Một nền tảng có ba trạng thái:
+A platform has three states:
 
-**Tài khoản A:** đăng nhập bằng password + TOTP cách đây 3 giờ, vẫn có session hợp lệ.
+**Account A:** signed in via password + TOTP 3 hours ago, session still valid.
 
-**Tài khoản B:** đăng nhập bằng passkey gần đây và backend đã xác minh challenge, RP ID, origin cùng yêu cầu user verification theo chính sách.
+**Account B:** signed in recently via passkey, and the backend verified challenge, RP ID, origin, and user verification per policy.
 
-**Tài khoản C:** đang có session hợp lệ nhưng vừa xuất hiện tín hiệu cookie bị đánh cắp.
+**Account C:** holds a valid session, but cookie-theft signals just appeared.
 
-Cả ba gửi yêu cầu đổi email khôi phục.
+All three submit a request to change their recovery email.
 
-### Đánh giá
+### Assessment
 
-**A:** session còn sống không làm xác thực TOTP từ ba giờ trước trở thành “vừa mới”. Với chính sách yêu cầu step-up mới, cần challenge phù hợp. Nếu chỉ nhập lại mật khẩu, hệ thống vẫn có thể thiếu yếu tố độc lập.
+**A:** an active session does not make a three-hour-old TOTP verification "fresh." Under a policy demanding fresh step-up, an appropriate challenge is required. Simply re-entering the password may still lack an independent factor.
 
-**B:** bằng chứng có thể đáp ứng điều kiện độ mới và phương thức nếu passkey thực sự đạt yêu cầu của dịch vụ. Tuy nhiên vẫn phải kiểm tra đúng tài khoản, quyền, email mới và ràng buộc grant trước commit.
+**B:** evidence may satisfy freshness and method criteria if the passkey truly meets service requirements. Nevertheless, the backend must still verify the right account, permissions, new email, and grant binding before commit.
 
-**C:** dù có thể có MFA từng được xác minh, dấu hiệu session theft đáng tin có thể khiến hệ thống **từ chối hoặc chuyển quy trình bảo vệ/điều tra**, thay vì luôn cho step-up đơn giản rồi làm tiếp.
+**C:** even if MFA was verified earlier, credible session-theft signals should cause the system to **deny or route to protective/investigative workflows**, rather than always permitting a simple step-up to proceed.
 
-### Bài tập thảo luận
+### Discussion Exercises
 
-1. Vì sao `session_expires_at` chưa đủ để đánh giá tuổi xác thực?
-2. “MFA vừa xong” khác “step-up có thể dùng cho mọi thao tác” ở đâu?
-3. Grant cho `change_recovery_email` nên ràng buộc những trường nào?
-4. Nếu hai POST đổi email cạnh tranh dùng chung grant, database nên đảm bảo điều gì?
-5. Vì sao tài khoản B vẫn cần authorization dù vừa dùng passkey?
-6. Khi IdP trả ID token mới sau refresh, tại sao phải kiểm tra `auth_time`?
-7. Nếu người dùng mất hết yếu tố MFA, tại sao reset mật khẩu không tự cho phép xóa MFA?
-8. Nếu Argon2id đã dùng salt/work factor mạnh, vì sao vẫn cần step-up trước đổi email?
+1. Why is `session_expires_at` insufficient for evaluating authentication age?
+2. How does "just completed MFA" differ from "step-up usable for any action"?
+3. Which fields should a grant for `change_recovery_email` bind?
+4. If two concurrent POST requests to change email share one grant, what must the database guarantee?
+5. Why does Account B still need authorization checks despite just using a passkey?
+6. When an IdP returns a new ID token after a refresh, why must `auth_time` be checked?
+7. If a user loses all MFA factors, why should a password reset not automatically allow deleting MFA?
+8. If Argon2id already uses strong salts/work factors, why is step-up still required before changing email?
 
-## 15. Checklist triển khai và kết luận
+## 15. Implementation Checklist and Conclusion
 
-- [ ] Phân loại hành động cần step-up theo mức nhạy cảm và bối cảnh rủi ro.
-- [ ] Phân biệt authentication, authorization, MFA, reauthentication và step-up trong policy.
-- [ ] Độ mới được tính từ sự kiện **xác thực đã kiểm chứng**, không phải lần refresh cookie/token.
-- [ ] Phương thức step-up đáp ứng yêu cầu thực tế; ưu tiên chống phishing khi cần, không coi OTP/SMS như nhau.
-- [ ] Thông tin `auth_time/acr/amr` từ IdP được **xác thực và ánh xạ theo chính sách**, không tin body client.
-- [ ] Backend/service dữ liệu kiểm tra step-up và authorization tại **điểm thực thi**, không chỉ frontend.
-- [ ] Grant scope hẹp, TTL ngắn, bind subject/tenant/session/action/resource/payload và có anti-replay.
-- [ ] Kiểm tra lại quyền và tham số trước commit; claim grant dùng một lần bằng transaction/nguyên tử.
-- [ ] Ngăn TOCTOU, CSRF, XSS, session fixation và cross-account/tenant escalation.
-- [ ] Khi mật khẩu được yêu cầu lại, verify đúng Argon2id/scrypt/bcrypt/PBKDF2 với salt/cost đã lưu; không giải mã hash.
-- [ ] Rehash chỉ sau verify thành công, dùng salt/cost hiện tại và cập nhật có điều kiện.
-- [ ] Có rate limit, giới hạn CPU/RAM KDF và chính sách khi MFA/IdP/KMS không khả dụng.
-- [ ] Recovery khi mất MFA là luồng riêng có kiểm soát, không tự bỏ qua yếu tố còn thiếu.
-- [ ] Có audit/log tối thiểu, thông báo nhạy cảm, thu hồi grant/session và theo dõi false positive.
-- [ ] Có test permission, freshness, replay, race condition, transaction binding và IdP integration.
+- [ ] Classify actions requiring step-up by sensitivity and risk context.
+- [ ] Distinguish authentication, authorization, MFA, reauthentication, and step-up in policy.
+- [ ] Calculate freshness from **verified authentication events**, not cookie/token refreshes.
+- [ ] Ensure step-up methods meet real policy requirements; prefer phishing-resistant where needed, never treating OTP/SMS identically.
+- [ ] **Verify and map** IdP `auth_time/acr/amr` claims per policy; never trust client bodies.
+- [ ] Enforce step-up and authorization in the backend/data service at the **point of execution**, not only the frontend.
+- [ ] Issue narrow-scope, short-TTL grants bound to subject/tenant/session/action/resource/payload with anti-replay.
+- [ ] Re-verify permissions and parameters before commit; claim single-use grants atomically/transactionally.
+- [ ] Prevent TOCTOU, CSRF, XSS, session fixation, and cross-account/tenant escalation.
+- [ ] When password re-entry is required, verify properly with Argon2id/scrypt/bcrypt/PBKDF2 against stored salt/cost; never decrypt hashes.
+- [ ] Rehash only after valid verification, using current salt/cost and conditional updates.
+- [ ] Enforce rate limits, KDF CPU/RAM bounds, and fail-closed policies when MFA/IdP/KMS are unavailable.
+- [ ] Make lost-MFA recovery a separate controlled workflow without auto-skipping missing factors.
+- [ ] Emit minimal audit logs, sensitive-action alerts, grant/session revocations, and false-positive telemetry.
+- [ ] Test permissions, freshness, replay, race conditions, transaction binding, and IdP integration.
 
-**Điểm cần nhớ:** **step-up authentication** yêu cầu bằng chứng **phù hợp, đủ mới và gắn đúng hành động** trước thao tác có rủi ro. Nó không phải một cờ MFA chung hay phép thay thế authorization; cần thực thi ở backend, ràng buộc scope/phiên/tài nguyên, tiêu thụ quyền đúng cách và bảo vệ đường khôi phục. Step-up bổ sung cho **password hashing an toàn với salt, work factor**, MFA mạnh, rate limiting và quản lý session trong hệ thống đăng nhập hoàn chỉnh.
+**Key takeaway:** **step-up authentication** demands evidence that is **appropriate, sufficiently fresh, and bound to the exact action** before risky operations. It is neither a blanket MFA flag nor a replacement for authorization; it must be enforced server-side, scoped to session/resource, consumed properly, and backed by protected recovery paths. Step-up complements **secure password hashing with salts and work factors**, strong MFA, rate limiting, and session management across a complete login architecture.
 
-### Tài liệu tham khảo
+### References
 
-- OWASP, [Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html) — reauthentication, adaptive/risk-based authentication và bảo vệ thao tác nhạy cảm.
-- OWASP, [Multifactor Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html) — MFA, thay đổi authenticator, phục hồi và kiểm soát rủi ro.
-- OWASP, [Transaction Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Transaction_Authorization_Cheat_Sheet.html) — ràng buộc thao tác và chống thay đổi dữ liệu sau khi phê duyệt.
-- OWASP, [Session Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html) — phiên, cookie, gia hạn và bảo vệ nâng quyền.
-- NIST, [SP 800-63B — Authentication and Authenticator Management](https://pages.nist.gov/800-63-4/sp800-63b.html) — xác thực lại, mức bảo đảm và quản lý authenticator.
-- IETF, [RFC 9470 — OAuth 2.0 Step Up Authentication Challenge Protocol](https://www.rfc-editor.org/rfc/rfc9470.html) — yêu cầu tăng mức xác thực trong hệ sinh thái OAuth 2.0.
-- OpenID Foundation, [OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html) — `auth_time`, `acr`, `amr`, `max_age` và các tham số xác thực.
-- W3C, [Web Authentication (WebAuthn)](https://www.w3.org/TR/webauthn-3/) — xác thực khóa công khai, challenge, origin và relying party.
-- OWASP, [Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html) — Argon2id, scrypt, bcrypt, PBKDF2, salt, pepper và work factor.
+- OWASP, [Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html) — reauthentication, adaptive/risk-based authentication, and protecting sensitive operations.
+- OWASP, [Multifactor Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html) — MFA, changing authenticators, recovery, and risk controls.
+- OWASP, [Transaction Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Transaction_Authorization_Cheat_Sheet.html) — operation binding and preventing post-approval data tampering.
+- OWASP, [Session Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html) — sessions, cookies, renewal, and escalation defenses.
+- NIST, [SP 800-63B — Authentication and Authenticator Management](https://pages.nist.gov/800-63-4/sp800-63b.html) — reauthentication, assurance levels, and authenticator management.
+- IETF, [RFC 9470 — OAuth 2.0 Step Up Authentication Challenge Protocol](https://www.rfc-editor.org/rfc/rfc9470.html) — requesting elevated authentication levels in the OAuth 2.0 ecosystem.
+- OpenID Foundation, [OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html) — `auth_time`, `acr`, `amr`, `max_age`, and authentication parameters.
+- W3C, [Web Authentication (WebAuthn)](https://www.w3.org/TR/webauthn-3/) — public-key authentication, challenges, origins, and relying parties.
+- OWASP, [Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html) — Argon2id, scrypt, bcrypt, PBKDF2, salts, peppers, and work factors.

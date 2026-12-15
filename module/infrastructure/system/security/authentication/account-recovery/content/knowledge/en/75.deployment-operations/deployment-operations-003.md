@@ -1,63 +1,63 @@
-# Luân chuyển credential của nhà cung cấp trong hệ thống khôi phục tài khoản
+# Provider Credential Rotation in Account Recovery Systems
 
-## 1. Vì sao rotation là một phần của độ an toàn recovery?
+## 1. Why is rotation part of recovery security?
 
-Một luồng khôi phục tài khoản thường phụ thuộc vào các dịch vụ bên ngoài: gửi email đặt lại mật khẩu, gửi SMS hoặc mã xác minh, kiểm tra danh tính, lấy access token cho API hoặc nhận callback về kết quả gửi. Ứng dụng cần credential để sử dụng những dịch vụ này.
+An account recovery flow commonly depends on external services: sending password-reset emails, sending SMS or verification codes, performing identity checks, obtaining API access tokens, or receiving delivery callbacks. The application needs credentials to call these services.
 
-Trong module `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`, provider credential rotation là quá trình thay credential của ứng dụng đối với nhà cung cấp, đưa credential mới vào sử dụng và loại bỏ quyền sử dụng credential cũ. Đây là một hoạt động vận hành có ảnh hưởng trực tiếp tới khả năng người dùng lấy lại quyền kiểm soát tài khoản khi mất mật khẩu, MFA, passkey hoặc thiết bị xác thực.
+In the `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY` module, provider credential rotation is the process of replacing the application's credential with a provider, bringing the new credential into service, and eliminating usability of the old credential. This is an operational activity that directly impacts users' ability to regain account control when they lose their password, MFA, passkey, or authentication device.
 
-Nếu rotate sai, email recovery có thể ngừng gửi trong khi API vẫn trả thông báo chung như bình thường. Nếu credential cũ không được thu hồi, người có bản sao vẫn có thể sử dụng dịch vụ dù mọi replica của ứng dụng đã chuyển sang credential mới. Nếu vận hành xử lý sự cố bằng cách bỏ qua bước xác minh, một lỗi triển khai có thể trở thành lỗ hổng chiếm đoạt tài khoản.
+If rotated improperly, recovery emails may stop sending while the API still returns generic messages as usual. If the old credential is not revoked, anyone holding a copy can continue using the service even after every application replica has switched to the new credential. If operations responds to an outage by skipping verification steps, a deployment mistake can become an account takeover vulnerability.
 
-Mục tiêu của một đợt rotation gồm ba kết quả riêng biệt:
+A rotation cycle targets three distinct outcomes:
 
-- Credential mới có đúng phạm vi quyền và thực hiện được thao tác mà recovery cần.
-- Mọi thành phần liên quan đã chuyển sang cấu hình phù hợp, kể cả worker, replica ít traffic và môi trường dự phòng.
-- Credential cũ không còn được chấp nhận ở nhà cung cấp và không còn là lựa chọn hợp lệ cho rollback hoặc restart.
+- The new credential has the exact required permission scope and can execute the operations recovery needs.
+- Every relevant component has switched to the proper configuration, including workers, low-traffic replicas, and standby environments.
+- The old credential is no longer accepted by the provider and is no longer a valid option for rollback or restart.
 
-Bài học trình bày một thiết kế vận hành độc lập với nhà cung cấp, kèm những khác biệt cần kiểm tra ở AWS, Twilio và SendGrid. Các cấu hình và kiểu Java minh họa là hợp đồng của ứng dụng, không phải một API rotation chung có sẵn cho mọi dịch vụ.
+This lesson presents a provider-agnostic operational design, alongside specific differences to verify for AWS, Twilio, and SendGrid. The configurations and Java types shown are application contracts, not a universal rotation API built into every service.
 
-## 2. Xác định chính xác thứ đang được rotate
+## 2. Identifying exactly what is being rotated
 
-### 2.1. Credential của ứng dụng khác với bằng chứng recovery của người dùng
+### 2.1. Application credentials differ from user recovery evidence
 
-Một API key dùng để gửi SMS cho phép ứng dụng gọi nhà cung cấp. Một recovery code cho phép người dùng chứng minh quyền tiếp tục một giao dịch recovery. Hai loại dữ liệu này có chủ thể, phạm vi và vòng đời khác nhau.
+An API key used to send SMS lets the application call the provider. A recovery code lets a user prove eligibility to continue a recovery transaction. These two data types differ in subject, scope, and lifecycle.
 
-Thay API key gửi email không đương nhiên làm các link reset đã phát hành mất hiệu lực. Ngược lại, vô hiệu hóa reset token của một người dùng không thu hồi API key bị lộ của hệ thống. Nếu một sự cố ảnh hưởng cả hai, cần hai kế hoạch xử lý tương ứng.
+Replacing an email-sending API key does not automatically invalidate already-issued reset links. Conversely, invalidating a user's reset token does not revoke an exposed system API key. If an incident affects both, two corresponding response plans are required.
 
-| Loại dữ liệu | Ví dụ | Hệ quả cần đánh giá khi thay đổi |
+| Data type | Examples | Impact to assess upon change |
 |---|---|---|
-| Credential gọi provider | API key gửi email, username/password SMTP | Khả năng gửi và phạm vi thao tác tại provider |
-| Credential OAuth của client | Client secret hoặc khóa client authentication | Khả năng lấy token mới; token đã phát hành cần đánh giá riêng |
-| Secret xác minh callback | Shared secret hoặc vật liệu xác minh chữ ký | Khả năng chấp nhận callback hợp lệ và từ chối callback giả |
-| Bằng chứng recovery | Reset token, recovery code, challenge | Quyền của một người dùng đối với giao dịch recovery |
-| Khóa mật mã nội bộ | Khóa ký token, khóa mã hóa, pepper | Hiệu lực và khả năng kiểm tra dữ liệu nội bộ theo thiết kế |
-| Credential quản trị rotation | Quyền tạo, xóa hoặc thay key ở provider | Khả năng điều khiển credential khác và phạm vi thiệt hại |
+| Provider-calling credential | Email API key, SMTP username/password | Sending capability and permitted scope at provider |
+| OAuth client credential | Client secret or client authentication key | Ability to mint new tokens; already-issued tokens need separate review |
+| Callback verification secret | Shared secret or signature verification material | Ability to accept valid callbacks and reject forged ones |
+| Recovery evidence | Reset token, recovery code, challenge | A user's authorization within a recovery transaction |
+| Internal cryptographic key | Token signing key, encryption key, pepper | Validity and verifiability of internal data per design |
+| Rotation admin credential | Privilege to create, delete, or replace keys at provider | Ability to control other credentials and blast radius |
 
-Một tên cấu hình như `RECOVERY_SECRET` quá mơ hồ để vận hành an toàn. Inventory nên nêu rõ secret dùng cho chiều gửi request, chiều nhận callback hay quyết định quyền recovery nội bộ.
+A configuration name like `RECOVERY_SECRET` is too ambiguous for safe operations. Inventories should specify whether a secret is used for outbound requests, inbound callbacks, or internal recovery authorization decisions.
 
-### 2.2. Một credential có thể phục vụ nhiều chiều giao tiếp
+### 2.2. A single credential may serve multiple communication directions
 
-Không giả định secret dùng để gọi API chỉ ảnh hưởng outbound. Một provider có thể dùng cùng secret để ký webhook. Rotate credential đó có thể khiến gửi request thành công nhưng xác minh callback thất bại.
+Do not assume a secret used to call an API affects only outbound traffic. A provider may use the same secret to sign webhooks. Rotating that credential can leave outbound requests succeeding while callback verification fails.
 
-Ví dụ, tài liệu Twilio mô tả việc xác minh chữ ký request bằng primary Auth Token. Khi mới tạo secondary Auth Token, việc xác minh webhook vẫn phải theo primary hiện tại cho tới bước promote tương ứng. Xem [Twilio: Security](https://www.twilio.com/docs/usage/security).
+For example, Twilio documentation describes verifying request signatures using the primary Auth Token. When a secondary Auth Token is newly created, webhook verification still relies on the current primary until the corresponding promotion step. See [Twilio: Security](https://www.twilio.com/docs/usage/security).
 
-Vì vậy, trước rotation phải có bản đồ phụ thuộc: thành phần nào gửi, thành phần nào nhận, SDK nào giữ secret trong bộ nhớ và thao tác nào ở provider làm thay đổi hiệu lực của từng secret.
+Therefore, before rotating, build a dependency map: which components send, which receive, which SDKs hold secrets in memory, and which provider operations alter each secret's validity.
 
-### 2.3. Đổi nơi lưu không đồng nghĩa đổi quyền tại provider
+### 2.3. Changing storage does not change provider authorization
 
-Ghi một giá trị mới vào secret manager chỉ thay đổi dữ liệu tại kho đó. Giá trị mới phải được provider cấp hoặc được cập nhật vào cơ chế xác thực của provider. Tự sinh một chuỗi ngẫu nhiên rồi lưu thành API key không khiến provider chấp nhận chuỗi ấy.
+Writing a new value into a secret manager changes data only in that store. The new value must be issued by the provider or updated in the provider's authentication mechanism. Generating a random string yourself and storing it as an API key will not make the provider accept it.
 
-Ngược lại, tạo key tại provider rồi quên lưu và phân phối cũng chưa hoàn tất rotation. Trạng thái ở provider, secret store và các process sử dụng phải cùng được theo dõi.
+Conversely, creating a key at the provider and forgetting to store and distribute it leaves rotation incomplete. State at the provider, the secret store, and consuming processes must all be tracked together.
 
-## 3. Chuẩn bị inventory và giới hạn phạm vi thiệt hại
+## 3. Preparing an inventory and bounding blast radius
 
-### 3.1. Inventory theo provider, môi trường và mục đích
+### 3.1. Inventory by provider, environment, and purpose
 
-Với mỗi credential, cần biết chủ sở hữu, provider account hoặc subaccount, region, endpoint, môi trường, scope, sender hoặc service được phép dùng, ngày hết hạn nếu có và nơi lưu giá trị bí mật.
+For each credential, know the owner, provider account or subaccount, region, endpoint, environment, scope, permitted sender or service, expiration date if any, and where the secret value is stored.
 
-Danh sách consumer phải bao gồm API server, worker gửi thông báo, scheduled job, retry worker, công cụ hỗ trợ, canary, deployment dự phòng và những process có thể được autoscale sau này. Một replica không có traffic trong đợt quan sát vẫn có thể trở lại hoạt động ngay sau khi key cũ bị thu hồi.
+The consumer list must include API servers, notification workers, scheduled jobs, retry workers, support tools, canaries, standby deployments, and processes that may autoscale later. A replica receiving zero traffic during an observation window can still spin up right after the old key is revoked.
 
-Ví dụ inventory dưới đây chỉ chứa tham chiếu và metadata, không chứa credential:
+The sample inventory below contains only references and metadata, no credentials:
 
 ```yaml
 purpose: account-recovery-email
@@ -76,53 +76,53 @@ consumers:
 owner: identity-platform
 ```
 
-Đây là schema minh họa. Đường dẫn secret không được dùng như một thông tin có thể công khai tùy ý, nhưng nó khác với chính giá trị có quyền xác thực.
+This is an illustrative schema. Secret paths must not be treated as freely public information, yet they remain distinct from the authenticating secret values themselves.
 
-### 3.2. Tách runtime khỏi quyền quản trị credential
+### 3.2. Separating runtime from credential administration privileges
 
-Worker gửi recovery email thường chỉ cần đọc đúng credential được phép và thực hiện thao tác gửi. Nó không nên có quyền tạo key mới, đọc mọi secret trong tổ chức hoặc xóa credential của provider account khác.
+A worker sending recovery emails normally needs only to read its authorized credential and perform sending operations. It should not hold permissions to mint new keys, read every secret across the organization, or delete credentials belonging to other provider accounts.
 
-Thành phần rotation có quyền cao hơn, nên cần giới hạn đích được quản lý và kiểm tra binding giữa secret, provider account, region và mục đích. Nếu nó nhận một secret reference tùy ý từ request rồi dùng quyền quản trị để thay credential, nó có thể trở thành một công cụ thay đổi tài nguyên ngoài phạm vi.
+The rotation component holds elevated privileges, so constrain its managed targets and validate bindings among secret, provider account, region, and purpose. If it accepts an arbitrary secret reference from a request and uses admin rights to overwrite credentials, it can become an out-of-scope resource-modification gadget.
 
-Tài liệu AWS Secrets Manager đề cập các biện pháp như giới hạn truy cập, bảo vệ secret và tránh lộ qua công cụ dòng lệnh. Chúng là nền tảng lưu trữ, còn quyền của ứng dụng đối với provider vẫn cần thiết kế riêng. Xem [AWS Secrets Manager best practices](https://docs.aws.amazon.com/secretsmanager/latest/userguide/best-practices.html).
+AWS Secrets Manager documentation covers measures such as restricting access, protecting secrets, and avoiding exposure via CLI tools. These are storage foundations, while application privileges toward providers still require dedicated design. See [AWS Secrets Manager best practices](https://docs.aws.amazon.com/secretsmanager/latest/userguide/best-practices.html).
 
-### 3.3. Scope mới không được rộng hơn chỉ để kiểm thử dễ hơn
+### 3.3. New scopes must not be broader just for easier testing
 
-Credential mới nên có đủ quyền cho thao tác recovery đã xác định. Một key full-access có thể vượt qua canary gửi email nhưng đồng thời mở quyền quản trị không cần thiết.
+A new credential should carry only the privileges required for the defined recovery operation. A full-access key might pass an email-sending canary while simultaneously opening unnecessary administrative privileges.
 
-Ví dụ, SendGrid cho phép chỉ định scopes khi tạo API key; tài liệu hiện nêu rằng bỏ trường scopes có thể tạo key Full Access theo mặc định của endpoint đó. Vì vậy, tạo credential mới cần kiểm tra scope tường minh thay vì dựa vào tên hiển thị như “recovery-mail”. Xem [SendGrid: Create API keys](https://www.twilio.com/docs/sendgrid/api-reference/api-keys/create-api-keys).
+For example, SendGrid lets you specify scopes when creating an API key; current documentation notes that omitting the scopes field can create a Full Access key by that endpoint's default. Therefore, creating a new credential requires explicit scope verification rather than relying on a display name like “recovery-mail”. See [SendGrid: Create API keys](https://www.twilio.com/docs/sendgrid/api-reference/api-keys/create-api-keys).
 
-## 4. Chọn chiến lược rotation theo khả năng của provider
+## 4. Choosing a rotation strategy matching provider capabilities
 
-### 4.1. Hai credential có thời gian cùng hiệu lực
+### 4.1. Two credentials with overlapping validity
 
-Nếu provider hỗ trợ hai credential hoạt động song song, có thể tạo K2 trong khi K1 còn hợp lệ, kiểm thử K2, chuyển consumer sang K2 rồi thu hồi K1. Khoảng cùng hiệu lực hỗ trợ chuyển đổi nhưng cũng là khoảng tồn tại hai đường truy cập, nên phải có giới hạn và điều kiện kết thúc.
+If the provider supports two concurrent active credentials, you can create K2 while K1 remains valid, test K2, migrate consumers to K2, and then revoke K1. Overlap eases transition but also creates a window with two active access paths, so it must have bounds and termination conditions.
 
-AWS IAM là một ví dụ có giới hạn số access key trên mỗi user. AWS cũng khuyến nghị ưu tiên temporary credentials khi phù hợp thay vì tạo long-term access key. Xem [Manage access keys for IAM users](https://docs.aws.amazon.com/IAM/latest/UserGuide/id_credentials_access-keys.html).
+AWS IAM is an example with a per-user limit on access keys. AWS also recommends preferring temporary credentials where appropriate rather than creating long-term access keys. See [Manage access keys for IAM users](https://docs.aws.amazon.com/IAM/latest/UserGuide/id_credentials_access-keys.html).
 
-Không áp dụng mô hình hai key cho provider chỉ cho một password hiện hành. Cũng không tự xóa một key đang tồn tại để lấy chỗ tạo candidate nếu chưa xác minh key đó thuộc consumer nào.
+Do not apply a two-key pattern to a provider that allows only a single active password. Nor should you delete an existing key to make room for a candidate without first confirming which consumers depend on it.
 
-### 4.2. Chỉ một credential hiện hành
+### 4.2. Only one active credential
 
-Nếu đổi secret làm secret cũ mất hiệu lực ngay, phải phối hợp thời điểm đổi ở provider với việc đưa cấu hình mới vào process. Khi không có cách phân phối nguyên tử tới mọi consumer, không thể hứa không gián đoạn chỉ bằng rolling deployment thông thường.
+If changing a secret immediately invalidates the old secret, you must coordinate the provider change timing with delivering the new configuration to processes. Without atomic distribution to all consumers, zero downtime cannot be promised from ordinary rolling deployments alone.
 
-Có thể cần tạm dừng dispatch, giữ job trong queue theo deadline, đổi credential, cập nhật các consumer rồi tiếp tục. Khả năng chuyển sang một provider khác chỉ được dùng nếu provider đó đã được chuẩn bị và chính sách recovery cho phép.
+You may need to pause dispatch, hold jobs in queues within deadlines, rotate the credential, update consumers, and resume. Failing over to another provider may be used only if that provider is pre-staged and recovery policy permits it.
 
-Không giải quyết khoảng gián đoạn bằng cách chấp nhận một challenge chưa được xác minh. Khả năng gửi tạm thời giảm và điều kiện chứng minh danh tính là hai vấn đề khác nhau.
+Never bridge an outage window by accepting an unverified challenge. Temporarily degraded sending capacity and identity-proofing conditions are two separate problems.
 
-### 4.3. Credential ngắn hạn hoặc workload identity
+### 4.3. Short-lived credentials or workload identity
 
-Nếu provider và giao thức hỗ trợ, dùng danh tính workload hoặc credential ngắn hạn có thể giảm nhu cầu phân phối secret dài hạn. Tuy vậy, vẫn cần quản lý quyền, refresh, thời hạn, lỗi lấy credential và thu hồi nguồn danh tính.
+Where providers and protocols support them, workload identity or short-lived credentials can reduce the need to distribute long-lived secrets. Even so, you must manage permissions, refreshes, lifetimes, credential-fetch failures, and identity-source revocation.
 
-Giao thức là một ràng buộc thực tế. Chẳng hạn, SES SMTP credential khác với AWS secret access key và phụ thuộc region; tài liệu SES không hỗ trợ việc suy ra SMTP credential từ temporary security credentials. Không lấy quy trình của AWS SDK rồi mặc định áp dụng cho SMTP. Xem [Obtaining Amazon SES SMTP credentials](https://docs.aws.amazon.com/ses/latest/dg/smtp-credentials.html).
+Protocol specifics are real constraints. For instance, SES SMTP credentials differ from AWS secret access keys and are region-dependent; SES documentation does not support deriving SMTP credentials from temporary security credentials. Do not take an AWS SDK workflow and assume it applies to SMTP. See [Obtaining Amazon SES SMTP credentials](https://docs.aws.amazon.com/ses/latest/dg/smtp-credentials.html).
 
-### 4.4. Rotation định kỳ và rotation do nghi lộ
+### 4.4. Planned rotation vs. suspected compromise rotation
 
-Rotation theo kế hoạch có thể dùng khoảng overlap và canary đủ dài. Khi nghi credential bị lộ, kéo dài hiệu lực K1 để chờ mọi consumer thuận tiện chuyển đổi có thể duy trì quyền của kẻ tấn công.
+Planned rotation can use generous overlap and canary windows. When credential exposure is suspected, keeping K1 alive so consumers can transition conveniently may sustain attacker access.
 
-Luồng khẩn cấp cần xác định mức ưu tiên thu hồi, khả năng ngừng gửi có kiểm soát và cách duy trì các kênh recovery đã được cho phép. Credential đã được coi là không an toàn không còn là phương án rollback bình thường.
+Emergency flows must define revocation priority, controlled sending halts, and how permitted recovery channels are maintained. A credential deemed unsafe is no longer a normal rollback option.
 
-## 5. Mô hình trạng thái cho một đợt rotation có overlap
+## 5. State model for a rotation with overlap
 
 ```mermaid
 stateDiagram-v2
@@ -135,82 +135,82 @@ stateDiagram-v2
     ConsumersConverged --> OldCredentialRevoked
     OldCredentialRevoked --> VerifiedClosed
     VerifiedClosed --> [*]
-    CandidateValidated --> CandidateRejected: Kiểm thử không đạt
-    Canary --> CandidateRejected: Canary không đạt
-    CandidateRejected --> Inventoried: Xử lý candidate và lập lại kế hoạch
+    CandidateValidated --> CandidateRejected: Validation failed
+    Canary --> CandidateRejected: Canary failed
+    CandidateRejected --> Inventoried: Clean up candidate and replan
 ```
 
-Các trạng thái trong sơ đồ là ví dụ orchestration của ứng dụng. Mỗi chuyển trạng thái phải gắn với bằng chứng quan sát được, không chỉ với việc một lệnh đã được gửi.
+The states in the diagram illustrate application orchestration. Every state transition must tie to observable evidence, not merely the dispatch of a command.
 
-| Trạng thái | Bằng chứng tối thiểu | Sai lầm thường gặp |
+| State | Minimum evidence | Common mistake |
 |---|---|---|
-| Đã kiểm kê | Đúng provider account, mục đích và consumer | Chỉ biết tên secret |
-| Candidate đã tạo | Provider cấp K2 và giá trị được lưu đúng đích | Chỉ cập nhật secret store |
-| Candidate đã kiểm tra | Đúng account, scope, endpoint và thao tác cần thiết | Chỉ gọi API đọc profile |
-| Canary đạt | Consumer giới hạn dùng K2 với kết quả đã xác định | Tất cả request vẫn âm thầm dùng K1 |
-| Đã promote | Cấu hình generation mới trở thành lựa chọn cho dispatch mới | Chỉ đổi nhãn trong dashboard |
-| Consumer đã hội tụ | Consumer và đường restart đều dùng generation phù hợp | Chỉ nhìn các pod đang có traffic |
-| K1 đã thu hồi | Provider xác nhận và phép kiểm tra thích hợp từ chối K1 | Chỉ xóa bản sao trong secret store |
-| Đã đóng đợt | Restart, DR và retry không khôi phục K1 | Giữ cấu hình rollback trỏ tới K1 |
+| Inventoried | Correct provider account, purpose, and consumers | Knowing only the secret name |
+| Candidate created | Provider issued K2 and value saved to target | Updating only the secret store |
+| Candidate validated | Correct account, scope, endpoint, and required operation | Calling only a profile-read API |
+| Canary passed | Scoped consumer uses K2 with verified outcome | All requests still silently use K1 |
+| Promoted | New generation config becomes choice for new dispatches | Changing only a dashboard label |
+| Consumers converged | Consumers and restart paths use proper generation | Checking only active-traffic pods |
+| K1 revoked | Provider confirms and appropriate check rejects K1 | Deleting only the copy in the secret store |
+| Cycle closed | Restarts, DR, and retries do not restore K1 | Leaving rollback config pointing to K1 |
 
-Nếu cần retry một bước, run phải nhận ra candidate hoặc version đã được tạo trước đó. Một timeout lúc tạo key có thể xảy ra sau khi provider đã tạo thành công. Tạo lại vô điều kiện có thể sinh nhiều key hoặc chạm giới hạn số key.
+If a step must be retried, the run must recognize a previously created candidate or version. A timeout during key creation can happen after the provider has already succeeded. Blindly retrying creation can spawn multiple keys or hit key-count quotas.
 
-## 6. Tạo và xác minh candidate
+## 6. Creating and verifying the candidate
 
-### 6.1. Tạo K2 ở đúng nguồn thẩm quyền
+### 6.1. Creating K2 at the authoritative source
 
-Một rotation run nên có ID, provider account đích, credential ID cũ, tham chiếu version candidate, phạm vi quyền dự kiến và trạng thái từng bước. Run không lưu giá trị credential trong báo cáo, ticket hoặc log.
+A rotation run should carry an ID, target provider account, old credential ID, candidate version reference, expected privilege scope, and per-step state. Runs must not store credential values in reports, tickets, or logs.
 
-Nếu provider chỉ trả secret tại lúc tạo, công việc tạo và lưu cần được thiết kế để xử lý trường hợp lưu thất bại. Có thể phải xóa candidate chưa sử dụng rồi tạo lại theo quy trình đã xác minh; không để một credential có quyền nhưng không được quản lý tồn tại mãi vì bước lưu bị lỗi.
+If the provider returns the secret only at creation time, the creation and persistence steps must handle persistence failures. You may need to delete the unused candidate and recreate it via a verified procedure; never leave a privileged unmanaged credential lying around because persistence failed.
 
-Một khóa tự động hóa cũng cần idempotency hoặc khả năng đối soát kết quả. Nếu API tạo key không có idempotency phù hợp, phải dùng inventory và trạng thái phía provider để xử lý kết quả chưa rõ, không tự suy ra rằng timeout nghĩa là chưa có key.
+Automation also requires idempotency or outcome reconciliation. If the key-creation API lacks suitable idempotency, use inventory and provider-side state to resolve ambiguous outcomes rather than assuming a timeout means no key was created.
 
-### 6.2. Kiểm thử quyền thực tế của K2
+### 6.2. Testing K2's actual privileges
 
-Candidate phải được kiểm tra theo thao tác recovery thật, với tài khoản và nơi nhận kiểm thử được kiểm soát. Kiểm tra thành công của một API quản trị không chứng minh key có quyền gửi từ sender cần dùng hoặc có quyền tạo challenge tại service xác minh.
+The candidate must be tested against real recovery operations using controlled test accounts and recipients. A successful administrative API call does not prove the key can send from the required sender or create challenges at a verification service.
 
-Cần phân biệt các mốc:
+Distinguish these milestones:
 
 ```text
-Đọc được secret
-    -> Khởi tạo được client
-    -> Provider xác thực request
-    -> Provider chấp nhận thao tác
-    -> Kết quả tới nơi nhận kiểm thử hoặc trạng thái cuối đã xác minh
+Secret readable
+    -> Client initialized
+    -> Provider authenticates request
+    -> Provider accepts operation
+    -> Outcome reaches test destination or verified final state
 ```
 
-Một response chấp nhận gửi chưa chứng minh email đã tới inbox hoặc SMS đã tới thiết bị. Tùy provider và yêu cầu của hệ thống, cần quan sát callback, delivery status hoặc phép kiểm tra đầu cuối được kiểm soát.
+An accepted-for-delivery response does not prove an email reached an inbox or an SMS reached a device. Depending on the provider and system requirements, observe callbacks, delivery statuses, or controlled end-to-end tests.
 
-Canary không được gửi recovery link thật của người dùng bất kỳ tới một địa chỉ thử nghiệm. Dùng tài khoản tổng hợp, dữ liệu thử và cơ chế dọn challenge phù hợp. Giới hạn tần suất để chính canary không tạo chi phí hoặc tiêu thụ quota quá mức.
+Canaries must never send real users' recovery links to a test address. Use synthetic accounts, test data, and proper challenge cleanup. Rate-limit canaries so they do not drive excessive cost or quota consumption.
 
-### 6.3. Giữ binding của toàn bộ cấu hình
+### 6.3. Preserving full-configuration binding
 
-Key đúng nhưng endpoint, account, region hoặc sender sai vẫn có thể làm luồng recovery thất bại. Nên coi chúng là một bộ cấu hình nhất quán, không cập nhật từng trường độc lập giữa các thread.
+A valid key paired with the wrong endpoint, account, region, or sender can still break recovery. Treat them as one consistent configuration bundle rather than updating individual fields across threads.
 
 ```text
 Provider route generation 43
   providerAccountRef = mail-account-main
   region = region-a
-  endpoint = endpoint đã được cho phép
+  endpoint = approved endpoint
   senderProfileRef = recovery-sender
-  secretVersionRef = version của K2
+  secretVersionRef = version of K2
 ```
 
-Đích gọi provider phải đến từ cấu hình tin cậy và allowlist tương ứng. Không để một cấu hình candidate tùy ý đổi endpoint rồi khiến rotation worker gửi secret tới máy chủ khác.
+Provider target destinations must come from trusted configuration and corresponding allowlists. Do not let an arbitrary candidate configuration alter an endpoint and cause a rotation worker to send secrets to another server.
 
-## 7. Phân phối credential và cập nhật Java client
+## 7. Distributing credentials and updating Java clients
 
-### 7.1. Secret store không tự thay client đã được tạo
+### 7.1. Secret stores do not automatically swap already-created clients
 
-Một bean Java có thể đã đọc secret tại startup rồi giữ một SDK client hoặc một HTTP header cố định. Secret manager đã có K2 không có nghĩa client đó tự chuyển khỏi K1.
+A Java bean may read a secret at startup and retain an SDK client or a fixed HTTP header. Having K2 in the secret manager does not mean that client automatically switches off K1.
 
-Tương tự, cơ chế cache secret có chính sách refresh riêng. Ví dụ, thư viện Java caching của AWS Secrets Manager có thời gian refresh cấu hình được; việc lấy secret qua cache không nên được hiểu là mọi lần đọc đều nhận ngay version mới. Xem [Java client-side caching for Secrets Manager](https://docs.aws.amazon.com/secretsmanager/latest/userguide/retrieving-secrets_cache-java.html).
+Similarly, secret caches have their own refresh policies. For example, the AWS Secrets Manager Java caching library has a configurable refresh interval; fetching a secret via cache should not be assumed to reflect new versions on every read. See [Java client-side caching for Secrets Manager](https://docs.aws.amazon.com/secretsmanager/latest/userguide/retrieving-secrets_cache-java.html).
 
-Cần mô tả riêng thời điểm secret cache đổi, thời điểm client được xây lại và thời điểm client mới được dùng cho dispatch. Nếu một trong các bước không có giới hạn thời gian, không thể tính một thời điểm thu hồi K1 đáng tin cậy chỉ từ TTL của cache.
+Separately model when the secret cache updates, when clients are rebuilt, and when the new client serves dispatches. If any step lacks a time bound, you cannot compute a reliable K1 revocation timestamp from cache TTL alone.
 
-### 7.2. Chọn nguyên bộ route cho mỗi lần gửi
+### 7.2. Selecting the full route per dispatch
 
-Ví dụ sau chỉ lưu metadata trong route. Giá trị secret được client factory lấy qua kênh được kiểm soát khi cần tạo client. Record này không chứa API key để tránh việc `toString()` mặc định làm lộ secret.
+The following example stores only metadata in the route. Secret values are fetched by the client factory through a controlled channel when building a client. This record omits the API key so default `toString()` cannot leak secrets.
 
 ```java
 import java.net.URI;
@@ -250,7 +250,7 @@ final class ProviderRouteRegistry {
 }
 ```
 
-Một lần gửi chọn route một lần rồi dùng client tương ứng:
+A single send selects the route once and uses the matching client:
 
 ```java
 ProviderRoute selected = routeRegistry.select();
@@ -258,41 +258,41 @@ ProviderClient client = clientFactory.forRoute(selected);
 ProviderSendResult result = client.send(deliveryCommand);
 ```
 
-`ProviderClient`, factory, command và result là interface ứng dụng cần triển khai. Factory phải giữ binding theo toàn bộ route cần thiết; không cache client chỉ theo tên provider rồi bỏ qua account hoặc secret version.
+`ProviderClient`, the factory, command, and result are application interfaces to implement. The factory must key its bindings by all required route fields; do not cache clients solely by provider name while ignoring account or secret version.
 
-`AtomicReference` chỉ tạo chuyển đổi nguyên tử trong một JVM. Nó không bảo đảm các replica đã hội tụ, candidate có scope đúng hoặc K1 đã bị thu hồi. Việc kiểm tra endpoint, version bị cấm và kết quả canary nằm ở ranh giới nạp cấu hình và orchestration.
+`AtomicReference` only provides atomic switching within a single JVM. It does not guarantee replicas have converged, the candidate has proper scope, or K1 has been revoked. Checking endpoints, banned versions, and canary outcomes belongs at configuration loading and orchestration boundaries.
 
-### 7.3. Request đang chạy và vòng đời client cũ
+### 7.3. In-flight requests and old client lifecycles
 
-Một request đã chọn route K1 trước promote có thể vẫn đang gửi. Không đóng connection pool hoặc xóa vật liệu mà client đang dùng chỉ vì reference hiện hành vừa chuyển sang K2.
+A request that selected route K1 prior to promotion may still be sending. Do not tear down connection pools or purge material used by an active client simply because the current reference just switched to K2.
 
-Nếu SDK cần quản lý tài nguyên, cần cơ chế drain hoặc reference counting phù hợp để client cũ kết thúc các tác vụ được phép trong thời hạn đã định. Nếu không hỗ trợ thay client động an toàn, rolling restart có kiểm soát có thể dễ kiểm chứng hơn.
+If the SDK requires resource management, use draining or reference counting so old clients complete permitted tasks within a defined deadline. If safe dynamic client replacement is unsupported, controlled rolling restarts may be easier to verify.
 
-Trường hợp K1 bị nghi lộ có thể yêu cầu ngắt sử dụng ngay thay vì drain bình thường. Những tác vụ bị gián đoạn phải trở lại chính sách đối soát và retry, không được coi là gửi thành công.
+Suspected K1 compromise may require immediate cutoff instead of graceful draining. Interrupted tasks must return to reconciliation and retry policies rather than being treated as sent successfully.
 
-### 7.4. Khả năng restart quan trọng ngang hot reload
+### 7.4. Restartability matters as much as hot reload
 
-Một process có thể đang dùng K2 trong bộ nhớ nhưng deployment manifest hoặc cấu hình startup vẫn trỏ K1. Khi autoscale hoặc restart, lỗi quay trở lại dù canary trước đó đã đạt.
+A process may use K2 in memory while deployment manifests or startup config still point to K1. When autoscaling or restarting occurs, failures return even though the earlier canary passed.
 
-Kiểm chứng hội tụ phải bao gồm nguồn cấu hình khi khởi động, một instance mới và đường khởi động của môi trường dự phòng. Không chỉ đọc version từ vài process hiện hành.
+Convergence verification must include startup configuration sources, fresh instances, and standby environment boot paths—not just reading versions from a few live processes.
 
-## 8. Container, Kubernetes và các bản sao ít được quan sát
+## 8. Containers, Kubernetes, and rarely observed replicas
 
-Kubernetes cập nhật dữ liệu Secret trong volume theo mô hình eventual consistency; mount bằng `subPath` không nhận cập nhật Secret tự động. Việc ứng dụng có đọc lại file hay không vẫn là trách nhiệm tích hợp. Với secret được đưa thành environment variable, một process đang chạy không nhận giá trị mới chỉ vì đối tượng Secret đã được sửa. Xem [Kubernetes Secrets](https://kubernetes.io/docs/concepts/configuration/secret/).
+Kubernetes updates Secret data in mounted volumes via eventual consistency; mounts using `subPath` do not receive automatic Secret updates. Whether the application re-reads files remains an integration responsibility. For secrets injected as environment variables, a running process does not receive new values merely because the Secret object changed. See [Kubernetes Secrets](https://kubernetes.io/docs/concepts/configuration/secret/).
 
-Vì vậy, kế hoạch cần nêu rõ ứng dụng dùng environment variable, projected volume, CSI integration, agent hay gọi secret store trực tiếp. Mỗi cách có điều kiện refresh và restart khác nhau.
+Therefore, plans must state explicitly whether the application uses environment variables, projected volumes, CSI integration, agents, or direct secret-store calls. Each has distinct refresh and restart conditions.
 
-Các consumer thường bị bỏ sót gồm worker được scale về 0, job chạy hàng tuần, retry job bị trì hoãn, deployment ở region dự phòng và image hoặc manifest cũ dùng khi rollback. Chúng có thể không phát sinh lần dùng K1 nào trong cửa sổ quan sát ngắn.
+Commonly overlooked consumers include workers scaled to zero, weekly jobs, delayed retry jobs, standby-region deployments, and old images or manifests used during rollback. They may generate zero K1 calls during a short observation window.
 
-Một lần cập nhật Secret thành công trong cluster không chứng minh mọi workload đọc nó đã thay đổi. Cần bằng chứng generation đang dùng ở từng nhóm consumer, kèm việc vô hiệu hóa cấu hình cũ tại đường restart.
+A successful Secret update in the cluster does not prove every consuming workload changed. Require generation evidence from every consumer group alongside invalidating old configs along restart paths.
 
-Không dùng readiness probe gửi SMS thật hoặc gửi recovery email liên tục. Kiểm tra readiness cần có chi phí và tác động được kiểm soát. Nếu provider bị lỗi, restart process liên tục thường không giải quyết được vấn đề và có thể làm mất khả năng xử lý queue đang chờ.
+Do not use readiness probes to send real SMS messages or recovery emails continuously. Readiness checks must have bounded cost and impact. If a provider fails, continuously restarting processes usually fixes nothing and can cripple processing of queued work.
 
-## 9. Queue, retry và thời hạn của challenge
+## 9. Queues, retries, and challenge lifetimes
 
-### 9.1. Không đóng gói API key trong mỗi job
+### 9.1. Do not embed API keys inside every job
 
-Một job gửi recovery nên mang định danh công việc và tham chiếu trạng thái cần thiết, thay vì mang bản sao credential của provider:
+A recovery delivery job should carry job identifiers and required state references rather than a copy of a provider credential:
 
 ```java
 import java.time.Instant;
@@ -306,223 +306,223 @@ record RecoveryDeliveryJob(
 }
 ```
 
-Khi worker xử lý, nó xác minh challenge vẫn còn phù hợp để gửi, lấy nội dung theo chính sách bảo vệ dữ liệu và chọn route đang được phép. Việc giữ credential trong job sẽ kéo dài phụ thuộc vào K1 theo toàn bộ thời gian queue và làm secret xuất hiện trong backup, dead-letter queue hoặc công cụ hỗ trợ.
+When a worker processes it, it verifies the challenge is still eligible to send, retrieves contents under data-protection policy, and selects a currently permitted route. Storing credentials inside jobs extends K1 dependency across the entire queue backlog and leaks secrets into backups, dead-letter queues, or support tools.
 
-Một số hệ thống cần pin provider để liên kết trạng thái hoặc tuân thủ ràng buộc. Nếu vậy, pin tham chiếu route và quy tắc chuyển đổi, không sao chép raw secret. Credential version bị thu hồi không được tiếp tục dùng chỉ vì job được tạo từ trước.
+Some systems must pin a provider for state correlation or compliance constraints. If so, pin route references and transition rules, not raw secrets. Revoked credential versions must not stay in use merely because a job was queued earlier.
 
-### 9.2. Rotation không gia hạn proof
+### 9.2. Rotation does not extend proofs
 
-Nếu queue bị dừng trong lúc rotation, một challenge có thể hết hạn trước khi thông điệp được gửi. Worker cần kiểm tra thời hạn và trạng thái tại lúc dispatch. Không gửi một link đã hết hạn rồi âm thầm kéo dài TTL của nó để sửa trải nghiệm.
+If queues pause during rotation, a challenge may expire before its message is sent. Workers must check expiration and state at dispatch time. Never send an expired link and silently extend its TTL to smooth over UX.
 
-Việc phát hành challenge mới phải đi qua chính sách cấp challenge, rate limit và ràng buộc với người dùng. Rotation của provider không làm tăng số lần thử proof, không đổi mục đích token và không biến một proof đã tiêu thụ thành dùng lại được.
+Issuing a new challenge must pass through challenge-issuance policy, rate limits, and user bindings. Provider rotation does not increase proof attempt budgets, alter token purposes, or make consumed proofs reusable.
 
-### 9.3. Lỗi xác thực khác với kết quả gửi chưa rõ
+### 9.3. Authentication failures differ from ambiguous delivery outcomes
 
-Một phản hồi được tài liệu provider xác định là từ chối xác thực có thể cho thấy credential đang dùng không hợp lệ. Một timeout sau khi gửi request có thể xảy ra sau khi provider đã chấp nhận thao tác. Hai tình huống không có cùng chiến lược retry.
-
-```text
-Xác định chưa được chấp nhận
-    -> Có thể lập retry theo chính sách và deadline.
-
-Chưa rõ đã được chấp nhận hay chưa
-    -> Đối soát hoặc dùng idempotency được provider hỗ trợ.
-
-Đã được chấp nhận
-    -> Theo dõi delivery; không gửi lại chỉ vì callback đến chậm.
-```
-
-Một dispatch ID nội bộ giúp theo dõi nhưng không tự làm API của provider trở nên idempotent. Chỉ dựa vào một header như `Idempotency-Key` nếu đúng endpoint của provider có hợp đồng hỗ trợ nó.
-
-### 9.4. Không thử mọi credential khi gặp bất kỳ lỗi nào
-
-Fallback tự động K2 rồi K1 cho mọi lỗi có thể che giấu việc K2 sai scope, kéo dài sử dụng K1 hoặc gửi trùng khi kết quả request đầu chưa rõ. Nó còn làm khó chứng minh canary thực sự dùng key mới.
-
-Nếu cho phép retry sau khi refresh credential, cần giới hạn số lần, kiểm tra version đang được phép, phân loại lỗi theo provider và tôn trọng trạng thái dispatch. K1 đã bị thu hồi hoặc bị nghi lộ phải nằm ngoài tập lựa chọn, kể cả khi nó còn trong cache.
-
-## 10. Webhook và credential có nhiều vai trò
-
-### 10.1. Outbound thành công chưa đủ để đóng rotation
-
-Callback có thể báo trạng thái gửi, kết quả xác minh hoặc sự kiện nghi ngờ lạm dụng. Nếu validator vẫn dùng key sai sau rotation, hệ thống có thể mất khả năng nhận biết thông điệp đã đến hoặc từ chối kết quả hợp lệ của nhà cung cấp danh tính.
-
-Ở những giao thức cho phép nhiều khóa xác minh trong thời gian chuyển tiếp, có thể triển khai tập khóa được phép gồm current và previous theo cửa sổ đã kiểm soát. Tập khóa phải giới hạn theo provider account, tenant hoặc endpoint phù hợp; không thử toàn bộ secret của mọi tenant cho một callback chưa xác thực.
-
-Không tắt xác minh chữ ký để giải quyết callback thất bại trong thời gian rotation. Delivery callback cũng không được xem là bằng chứng người dùng đã sở hữu địa chỉ hoặc nhập đúng mã; nó chỉ có ý nghĩa theo loại sự kiện được provider mô tả.
-
-### 10.2. Ví dụ khác biệt của Twilio Auth Token
-
-Twilio có endpoint tạo secondary Auth Token và endpoint promote. Theo tài liệu, promote xóa primary token hiện tại và đưa secondary lên primary. Vì thế, thao tác promote không chỉ là đổi một nhãn nội bộ của ứng dụng. Xem [Twilio: Secondary Auth Token](https://www.twilio.com/docs/iam/api/secondary_authtoken) và [Twilio: Auth Token promotion](https://www.twilio.com/docs/iam/api/authtoken).
-
-Kế hoạch cho trường hợp này cần xét cả client gọi API và validator webhook dùng primary token. Không suy ra rằng vì secondary đã gọi API được nên mọi validator phải lập tức ngừng dùng primary cũ trước promote.
-
-Đây là ví dụ về Auth Token cụ thể, không phải tuyên bố rằng mọi API key hoặc mọi sản phẩm Twilio có cùng vòng đời. Phải kiểm tra đúng credential, account/subaccount và sản phẩm đang tích hợp.
-
-### 10.3. Cửa sổ nhận khóa cũ phải có mục đích và giới hạn
-
-Nếu cần chấp nhận một chữ ký được tạo trước thay đổi, phải hiểu provider ký lúc nào, có retry không, khóa nào được dùng khi retry và giao thức có timestamp hay ID chống replay hay không.
-
-Không giả định mọi webhook đều có timestamp được ký. Nếu giao thức không cung cấp tính mới của thông điệp theo cách đó, dedup event ID và kiểm tra chuyển trạng thái vẫn cần thiết nhưng không được mô tả như thể đã có bằng chứng thời gian mật mã.
-
-Khi key cũ bị nghi lộ, tiếp tục chấp nhận chữ ký bằng key đó cũng tiếp tục chấp nhận khả năng giả mạo tương ứng. Có thể cần từ chối, cách ly kết quả và đối soát qua API tin cậy thay vì kéo dài grace period thông thường.
-
-## 11. Điều kiện để thu hồi credential cũ
-
-### 11.1. Dựa vào hội tụ, không chỉ dựa vào đồng hồ
-
-Một cửa sổ chuyển đổi cần tính tới thời gian phân phối cấu hình, refresh cache, thay client, request đang chạy, worker bị trì hoãn và truyền trạng thái ở provider.
-
-Có thể dùng một mô hình bảo thủ để lập kế hoạch:
+A response documented by the provider as authentication rejection indicates the credential in use is invalid. A timeout after sending a request may happen after the provider already accepted the operation. These two situations require different retry strategies.
 
 ```text
-Thời gian chờ dự kiến
-    = giới hạn hội tụ của các consumer
-    + giới hạn drain của tác vụ cũ
-    + biên truyền trạng thái và quan sát
+Confirmed not accepted
+    -> May schedule retry per policy and deadline.
+
+Unclear whether accepted
+    -> Reconcile or use provider-supported idempotency.
+
+Confirmed accepted
+    -> Track delivery; do not resend merely because callbacks arrive slowly.
 ```
 
-Đây là mô hình kế hoạch, không phải bằng chứng đầy đủ để revoke. Các giới hạn phải được định nghĩa và đo được. Nếu consumer có thể dùng cache cũ vô thời hạn khi lỗi refresh, giới hạn hội tụ không còn hữu hạn và chỉ chờ thêm vài phút không giải quyết được vấn đề.
+An internal dispatch ID aids tracking but does not automatically make a provider's API idempotent. Rely on headers like `Idempotency-Key` only if that exact provider endpoint contracts to support it.
 
-Với hệ thống đã chọn route mới tại lúc dispatch, không cần giữ K1 cho mọi job nằm trong queue. Với hệ thống pin credential version trong job, phải giải quyết phụ thuộc đó hoặc chuyển job theo quy tắc an toàn trước khi đóng đợt rotation.
+### 9.4. Do not try every credential on arbitrary errors
 
-### 11.2. Bộ bằng chứng trước revoke
+Automatic fallback from K2 to K1 on any error can mask mis-scoped K2 credentials, prolong K1 usage, or cause duplicate sends when the first request's outcome was ambiguous. It also makes proving that a canary genuinely used the new key difficult.
 
-- K2 đã được kiểm tra đúng account, region, scope và thao tác cần thiết.
-- Các nhóm consumer dự kiến đều xác nhận generation mới hoặc đã bị ngừng có kiểm soát.
-- Đường tạo instance mới, autoscale, restart và DR không còn trỏ K1.
-- Không còn công việc được phép yêu cầu K1 ngoài thời hạn đã thiết kế.
-- Kết quả canary và chỉ số lỗi không bị che bởi fallback sang K1.
-- Callback và nguồn kiểm tra trạng thái đã theo cấu hình xác minh phù hợp.
-- Có phương án xử lý sau revoke không phụ thuộc vào việc lấy lại K1.
+If retries after credential refresh are allowed, bound retry counts, check permitted versions, classify provider errors, and respect dispatch state. Revoked or suspected-compromised K1 must be excluded from candidate choices, even if still cached.
 
-Log “last used” của provider có thể trễ hoặc chỉ bao phủ một số thao tác. Không thấy K1 được dùng trong vài phút là một tín hiệu, không chứng minh một job ít chạy đã được cập nhật.
+## 10. Webhooks and multi-role credentials
 
-### 11.3. Revoke ở provider và xác minh chiều từ chối
+### 10.1. Outbound success is not enough to close rotation
 
-Nếu provider hỗ trợ deactivate trước khi delete, có thể dùng giai đoạn đó theo kế hoạch đã xác minh. Tài liệu AWS IAM mô tả quy trình tạo key thứ hai, chuyển ứng dụng, ngừng key cũ rồi mới xóa sau khi kiểm tra. Xem [AWS: Update access keys](https://docs.aws.amazon.com/IAM/latest/UserGuide/id-credentials-access-keys-update.html).
+Callbacks can report delivery status, verification results, or abuse alerts. If validators still hold the wrong key after rotation, the system can lose visibility into delivered messages or reject valid identity-provider outcomes.
 
-Sau thu hồi, cần xác nhận credential ID cũ đã ở trạng thái phù hợp tại provider và thực hiện phép kiểm tra từ chối an toàn khi hợp đồng provider cho phép. Không gửi một thông điệp recovery thật chỉ để chứng minh old key không dùng được.
+In protocols supporting multiple verification keys during a transition, you can deploy a bounded allowed key set containing current and previous keys for a controlled window. Scope key sets by provider account, tenant, or endpoint; never test every tenant's secret against an unauthenticated callback.
 
-Phép kiểm tra âm tính phải phân biệt lỗi xác thực với lỗi network, endpoint hoặc permission khác. Một request timeout bằng K1 không chứng minh K1 bị thu hồi. Đồng thời kiểm tra K2 vẫn thực hiện được thao tác cần thiết để phát hiện việc thu hồi nhầm account hoặc credential.
+Never disable signature verification to fix failing callbacks during rotation. Nor should a delivery callback be treated as proof that the user owns the address or entered the right code; it means only what the provider documents for that event type.
 
-## 12. Rollback và xử lý sự cố
+### 10.2. Example differences with Twilio Auth Tokens
 
-### 12.1. Rollback cấu hình khác với khôi phục credential
+Twilio provides an endpoint to create a secondary Auth Token and an endpoint to promote it. According to documentation, promoting deletes the current primary token and elevates the secondary to primary. Thus, promotion is more than flipping an internal application label. See [Twilio: Secondary Auth Token](https://www.twilio.com/docs/iam/api/secondary_authtoken) and [Twilio: Auth Token promotion](https://www.twilio.com/docs/iam/api/authtoken).
 
-Trước khi K1 bị thu hồi và khi K1 vẫn được coi là an toàn, có thể chuyển consumer về route cũ theo chính sách. Nên thực hiện bằng một generation cấu hình mới trỏ tới version được phép, thay vì làm lùi generation và phá cơ chế ngăn cấu hình cũ ghi đè cấu hình mới.
+Plans for this case must cover both outbound API clients and webhook validators using the primary token. Do not assume that because secondary can call APIs, all validators must immediately drop the old primary before promotion.
 
-Sau khi K1 bị xóa hoặc bị coi là lộ, rollback application image không làm K1 hợp lệ trở lại. Cần sửa tiến tới một credential hoặc cấu hình được phép. Việc đưa label của secret store về version trước cũng không tự thay đổi trạng thái tại provider.
+This illustrates a specific Auth Token lifecycle, not a claim that all Twilio API keys or products behave identically. Inspect the exact credential, account/subaccount, and integrated product.
 
-| Tình huống | Hướng xử lý phù hợp |
+### 10.3. Old-key acceptance windows must be purposeful and bounded
+
+If signatures created prior to a change must be accepted, understand when the provider signs, whether it retries, which key retries use, and whether the protocol includes replay-preventing timestamps or IDs.
+
+Do not assume every webhook carries a signed timestamp. If the protocol does not guarantee message freshness that way, event ID deduplication and state-transition checks remain vital, though they must not be mischaracterized as cryptographic proof of recency.
+
+When an old key is suspected compromised, continuing to accept signatures under it continues accepting forgery exposure. You may need to reject, quarantine results, and reconcile through trusted APIs instead of extending a normal grace period.
+
+## 11. Conditions for revoking the old credential
+
+### 11.1. Rely on convergence, not just the clock
+
+A transition window must account for config distribution time, cache refreshes, client swaps, in-flight requests, delayed workers, and provider-side state propagation.
+
+A conservative planning model can be used:
+
+```text
+Expected wait time
+    = consumer convergence bound
+    + old-task drain bound
+    + state propagation and observation margin
+```
+
+This is a planning model, not sufficient proof to revoke. Bounds must be defined and measurable. If consumers can serve stale caches indefinitely during refresh failures, the convergence bound is no longer finite, and waiting a few extra minutes solves nothing.
+
+Systems selecting new routes at dispatch time need not keep K1 alive for queued jobs. Systems pinning credential versions inside jobs must drain or safely transition those dependencies before closing the rotation.
+
+### 11.2. Pre-revocation evidence checklist
+
+- K2 has been verified with the right account, region, scope, and required operations.
+- Intended consumer groups confirm the new generation or are cleanly stopped.
+- New-instance, autoscale, restart, and DR paths no longer point to K1.
+- No permitted work requires K1 beyond the designed deadline.
+- Canary results and error metrics are not masked by fallbacks to K1.
+- Callbacks and status-check sources match the proper verification config.
+- Post-revocation remediation plans do not depend on bringing K1 back.
+
+Provider “last used” logs may lag or cover only certain operations. Observing zero K1 activity for a few minutes is a signal, not proof that an infrequently run job has updated.
+
+### 11.3. Revoking at the provider and verifying rejection
+
+If the provider supports deactivation prior to deletion, use that phase according to a verified plan. AWS IAM documentation describes creating a second key, migrating applications, deactivating the old key, and deleting it only after verification. See [AWS: Update access keys](https://docs.aws.amazon.com/IAM/latest/UserGuide/id_credentials_access-keys-update.html).
+
+After revocation, confirm the old credential ID shows the expected state at the provider and run a safe negative test where the provider contract permits. Never send a real recovery message just to prove an old key fails.
+
+Negative tests must distinguish authentication failure from network, endpoint, or unrelated permission errors. A request timeout using K1 does not prove K1 was revoked. Simultaneously verify K2 still executes required operations to catch accidental revocation of the wrong account or credential.
+
+## 12. Rollback and incident handling
+
+### 12.1. Configuration rollback differs from credential restoration
+
+Before K1 is revoked and while K1 remains safe, consumers can switch back to the old route per policy. Perform this by publishing a new configuration generation pointing to the permitted version rather than decrementing generations and breaking anti-downgrade guards.
+
+Once K1 is deleted or deemed compromised, rolling back an application image does not make K1 valid again. Roll forward to a permitted credential or configuration. Reverting a secret-store label to a previous version also does not automatically alter provider state.
+
+| Situation | Appropriate handling |
 |---|---|
-| Candidate chưa được promote và kiểm thử thất bại | Giữ route đang hoạt động, xử lý candidate và điều tra |
-| K2 lỗi, K1 còn hiệu lực và an toàn | Có thể promote một cấu hình mới về route K1 theo kế hoạch |
-| K1 đã bị thu hồi | Sửa K2 hoặc cấp credential mới; không dựa vào rollback image |
-| K1 nghi bị lộ | Thu hồi và loại K1 khỏi lựa chọn; xử lý gián đoạn có kiểm soát |
-| Secret store lỗi nhưng cache hiện tại còn được phép | Áp dụng chính sách cache có giới hạn đã thiết kế |
-| Không xác định credential còn được phép hay không | Dừng thao tác cần credential đó hoặc chuyển sang đường đã được cho phép |
+| Candidate unpromoted and tests fail | Keep active route, remediate candidate, and investigate |
+| K2 fails while K1 is still valid and safe | Promote a new configuration back to route K1 per plan |
+| K1 already revoked | Fix K2 or issue a new credential; do not rely on image rollback |
+| K1 suspected compromised | Revoke and remove K1 from selection; manage controlled disruption |
+| Secret store fails while current cache is still allowed | Apply bounded cache policy as designed |
+| Cannot determine if credential is still allowed | Halt operations needing it or switch to an approved path |
 
-### 12.2. Luồng khẩn cấp khi phát hiện lộ credential
+### 12.2. Emergency flow upon credential exposure
 
-Đầu tiên cần xác định credential và phạm vi quyền bị ảnh hưởng, sau đó ngăn việc sử dụng trái phép bằng cơ chế thu hồi phù hợp. Đồng thời kiểm tra nguồn lộ như log, CI artifact, support bundle, manifest hoặc máy vận hành.
+First identify the affected credential and permission scope, then stop unauthorized use via appropriate revocation mechanisms. Simultaneously inspect exposure vectors such as logs, CI artifacts, support bundles, manifests, or operator hosts.
 
-Cấp K2 không đủ nếu cùng một đường rò vẫn làm lộ K2. Phải xử lý quyền truy cập, nơi xuất secret và những phiên hoặc credential quản trị có thể đã bị ảnh hưởng.
+Issuing K2 is insufficient if the same leak vector immediately exposes K2. Fix access controls, secret outputs, and potentially affected sessions or admin credentials.
 
-Nếu provider credential cho phép gửi thông điệp mang danh hệ thống, cần đánh giá khả năng đã có email hoặc SMS giả mạo. Nếu provider còn giữ challenge hoặc kết quả xác minh mà attacker có thể thay đổi, phạm vi sự cố có thể rộng hơn việc gửi spam. Đừng tự suy ra rằng phải reset mọi tài khoản, nhưng cũng không giới hạn điều tra vào uptime của dịch vụ gửi.
+If the provider credential allows sending messages on the system's behalf, assess whether spoofed emails or SMS messages may have been sent. If the provider also holds challenges or verification outcomes an attacker could alter, incident scope goes beyond spam. Do not blindly assume every account needs resetting, yet do not confine investigation to delivery uptime either.
 
-### 12.3. Giảm khả năng hoạt động theo cách giữ nguyên điều kiện xác minh
+### 12.3. Degrading availability while preserving verification conditions
 
-Khi một kênh không dùng được, có thể tạm dừng phát challenge mới, giữ hàng đợi trong deadline hoặc chuyển sang một kênh đã được người dùng đăng ký và được chính sách chấp nhận.
+When a channel is unavailable, pause new challenge issuance, hold queues within deadlines, or switch to another user-enrolled, policy-approved channel.
 
-Không chuyển mã tới email hay số điện thoại vừa được khai báo mà chưa xác minh chỉ vì kênh chính bị lỗi. Không bỏ qua bước MFA hoặc xác minh danh tính để duy trì tỷ lệ recovery hoàn tất. Cần cho người dùng thông tin phù hợp mà không làm lộ tài khoản có tồn tại hay không.
+Never send codes to an unverified, freshly submitted email or phone number just because the primary channel failed. Never bypass MFA or identity verification to maintain recovery completion rates. Give users appropriate guidance without disclosing whether an account exists.
 
-## 13. Tự động hóa rotation với secret manager
+## 13. Automating rotation with a secret manager
 
-Một nền tảng quản lý secret có thể điều phối tạo version, cập nhật nguồn đích, kiểm thử và promote. Ví dụ, AWS Secrets Manager mô tả lifecycle rotation qua các bước `createSecret`, `setSecret`, `testSecret` và `finishSecret`; khi dùng API key do provider cấp, logic gọi provider phải phù hợp với loại secret. Xem [Lambda rotation functions](https://docs.aws.amazon.com/secretsmanager/latest/userguide/rotate-secrets_lambda-functions.html).
+A secret management platform can orchestrate version creation, target updates, testing, and promotion. For instance, AWS Secrets Manager models rotation lifecycles across `createSecret`, `setSecret`, `testSecret`, and `finishSecret`; when using provider-issued API keys, provider-calling logic must match the secret type. See [Lambda rotation functions](https://docs.aws.amazon.com/secretsmanager/latest/userguide/rotate-secrets_lambda-functions.html).
 
-Không dùng một script chỉ tạo giá trị ngẫu nhiên làm rotation function cho mọi provider. Nơi cấp credential có thể cần một API riêng, một account có quyền quản trị và một quy trình thu hồi riêng. Template cho database password không tự triển khai được vòng đời của API key gửi email.
+Never use a script that just generates random bytes as a universal rotation function for every provider. Credential issuers may need dedicated APIs, admin-scoped accounts, and specific revocation workflows. A database password template does not implement an email API key's lifecycle.
 
-Mỗi bước tự động hóa cần chịu được retry. Trước khi promote, phải xác minh candidate gắn đúng resource và đã qua kiểm thử. Trước khi revoke, phải kiểm tra đúng credential ID cũ và trạng thái hiện tại của run; một run cũ không được xóa credential mà run mới đang dùng.
+Every automation step must be retry-safe. Before promoting, verify the candidate maps to the right resource and passed testing. Before revoking, verify the exact old credential ID and current run state; a stale run must never delete a credential actively used by a newer run.
 
-Nếu dùng các nhãn như current, pending và previous, ứng dụng phải hiểu chúng là cơ chế chọn version tại secret store. Nhãn previous không chứng minh credential phía provider còn hoạt động, còn an toàn hoặc còn được phép dùng làm fallback.
+If labels like current, pending, and previous are used, the application must recognize them as secret-store version selectors. A `previous` label does not prove the provider-side credential is active, safe, or permitted as a fallback.
 
-Khóa hoặc compare-and-set cho rotation state giúp ngăn hai run thao tác đồng thời trên cùng credential. Với nhiều môi trường hoặc tenant, khóa phải theo đúng tài nguyên; không gom mọi rotation vào một vùng quyền quá rộng chỉ để đơn giản hóa triển khai.
+Locking or compare-and-set on rotation state prevents concurrent runs from mutating the same credential. Across multiple environments or tenants, scope locks to the exact resource; do not lump all rotations under overly broad privileges just to simplify deployment.
 
-## 14. Quan sát và tiêu chí hoàn thành
+## 14. Observability and completion criteria
 
-### 14.1. Quan sát theo version, không theo giá trị secret
+### 14.1. Observing by version, not secret values
 
-Các tín hiệu có ích gồm generation được consumer sử dụng, credential ID đã được cho phép hiển thị, kết quả xác thực provider, lỗi permission, lỗi quota, độ trễ dispatch, tuổi công việc đang chờ, kết quả callback và delivery của canary.
+Useful signals include consumer-reported generation, display-permitted credential IDs, provider auth outcomes, permission errors, quota errors, dispatch latency, pending job age, callback outcomes, and canary delivery.
 
-Không ghi Authorization header, API key, SMTP password, request body chứa OTP hoặc URL reset. ID credential và secret reference cũng cần chính sách truy cập phù hợp; chỉ log metadata cần cho vận hành.
+Never log Authorization headers, API keys, SMTP passwords, request bodies containing OTPs, or reset URLs. Credential IDs and secret references also require appropriate access policies; log only metadata needed for operations.
 
-Không dùng giá trị secret hoặc một phần secret làm nhãn metric. Định danh version không bí mật do hệ thống tạo là lựa chọn rõ ràng hơn việc tự cắt chuỗi secret để nhận diện.
+Never use secret values or secret substrings as metric labels. Non-secret system-generated version identifiers are far clearer than truncating secret strings for recognition.
 
-### 14.2. Phân biệt nhóm lỗi
+### 14.2. Distinguishing failure classes
 
-Lỗi xác thực tăng sau promote có thể do credential chưa được nạp, sai account hoặc K2 chưa có hiệu lực. Lỗi permission có thể do scope thiếu. Rate limit, hết ngân sách, sender chưa được phép và độ trễ giao nhận có thể là các nguyên nhân khác.
+Elevated authentication failures after promotion may stem from unloaded credentials, wrong accounts, or K2 not yet taking effect. Permission errors may mean missing scopes. Rate limits, exhausted budgets, unapproved senders, and delivery delays are other causes.
 
-Mã HTTP phải được diễn giải theo hợp đồng provider, không áp dụng một quy tắc chung “mọi 403 đều là key sai”. Theo dõi theo route và generation giúp xác định vấn đề, nhưng không được để thông tin đó trở thành lý do thử lại vô hạn với nhiều key.
+Interpret HTTP status codes against the provider contract rather than applying a blanket rule like “every 403 means bad key”. Tracking by route and generation pinpoints issues, but must never justify infinitely retrying across multiple keys.
 
-### 14.3. Gate đóng rotation
+### 14.3. Rotation closure gate
 
-Một run có thể được coi là hoàn tất khi K2 hoạt động trong phạm vi cần thiết, các consumer và đường restart đã hội tụ, K1 được thu hồi tại provider, đường gọi bằng K1 bị từ chối theo phép kiểm tra phù hợp và trạng thái rollback/DR không đưa K1 trở lại.
+A run can be marked complete once K2 operates within required scope, consumers and restart paths have converged, K1 is revoked at the provider, K1 calls are rejected per appropriate negative checks, and rollback/DR state cannot reintroduce K1.
 
-Tài liệu vận hành cần ghi trạng thái, thời điểm, người hoặc service thực hiện, credential ID, generation và bằng chứng kiểm chứng. Báo cáo không cần chứa secret để có thể kiểm toán được.
+Operational records should capture status, timestamps, human or service actor, credential IDs, generations, and verification evidence. Reports need not contain secrets to be auditable.
 
-## 15. Kiểm thử trước khi áp dụng vào production
+## 15. Testing before production adoption
 
-Các kịch bản dưới đây là tiêu chí kiểm thử cho một triển khai rotation. Chúng không có nghĩa các cơ chế đã tồn tại chỉ từ code minh họa trong bài.
+The scenarios below are test criteria for a rotation implementation. They do not imply those mechanisms already exist solely from the illustrative code in this lesson.
 
-| Kịch bản | Kết quả cần chứng minh |
+| Scenario | Result to prove |
 |---|---|
-| Candidate sai scope | Không được promote chỉ vì đọc secret thành công |
-| Candidate đúng key nhưng sai region hoặc account | Kiểm tra binding phát hiện sai đích |
-| Một replica không reload | Gate hội tụ phát hiện trước khi đóng run |
-| Worker scale từ 0 sau revoke | Khởi động bằng version được phép, không lấy K1 từ manifest cũ |
-| SDK giữ client cũ | Có cách chuyển hoặc restart trong thời hạn đã định |
-| Request đang chạy lúc promote | Không bị coi là thành công nếu thực tế bị gián đoạn |
-| Job retry được tạo trước rotation | Không mang raw credential và vẫn tuân thủ deadline |
-| Timeout sau khi provider nhận request | Có đối soát hoặc idempotency phù hợp, không gửi trùng vô điều kiện |
-| Secret store tạm không truy cập được | Cache và hành vi dừng hoạt động khớp chính sách giới hạn |
-| Callback dùng khóa theo thời điểm chuyển đổi | Validator chấp nhận hoặc cách ly đúng chính sách, không tắt chữ ký |
-| Credential cũ bị thu hồi | Phép kiểm tra âm tính cho kết quả đúng lý do |
-| Rollback application sau revoke | Không khôi phục lựa chọn K1 |
-| Hai rotation run trùng nhau | Không revoke nhầm credential đang được run khác dùng |
-| Restore môi trường dự phòng | Cấu hình phục hồi tuân thủ version bị cấm và generation được phép |
-| Credential bị đánh dấu compromised | Không có fallback hoặc grace period vô điều kiện về credential đó |
+| Candidate has wrong scope | Not promoted merely because secret read succeeded |
+| Candidate valid key, wrong region or account | Binding check catches target mismatch |
+| One replica fails to reload | Convergence gate detects it before closing run |
+| Worker scales from 0 after revoke | Starts with permitted version, not K1 from stale manifest |
+| SDK retains old client | Replaced or restarted within defined deadline |
+| Request in flight during promotion | Never marked successful if actually interrupted |
+| Retry job queued before rotation | Carries no raw credential and respects deadline |
+| Timeout after provider accepts request | Reconciled or idempotent, no blind duplicate sending |
+| Secret store temporarily unreachable | Cache and halt behavior match bounded policy |
+| Callback uses transition-time key | Validator accepts or quarantines per policy, never disables signatures |
+| Old credential revoked | Negative test fails for the exact expected reason |
+| Application rollback after revoke | Does not restore selection of K1 |
+| Two overlapping rotation runs | Neither revokes a credential actively used by the other |
+| Standby environment restore | Restored config respects banned versions and allowed generations |
+| Credential marked compromised | No unconditional fallback or grace period to that credential |
 
-Phép thử đầu cuối cần quan sát cả outbound và inbound nếu hệ thống có callback. Một lần gọi API thành công bằng K2 chỉ chứng minh một bước trong chuỗi.
+End-to-end tests must observe both outbound and inbound flows when callbacks exist. One successful API call with K2 proves only one link in the chain.
 
-Đối với môi trường thử có mô phỏng provider, cần mô phỏng được việc hai key cùng hiệu lực, key bị revoke, kết quả gửi chưa rõ, callback trễ và kiểm tra permission. Sau đó dùng canary giới hạn với provider thật để kiểm chứng những phần hợp đồng mà mock không thể chứng minh.
+In test environments mocking providers, simulate dual-key validity, revoked keys, ambiguous delivery outcomes, delayed callbacks, and permission checks. Follow with bounded canaries against real providers to verify contract behavior mocks cannot prove.
 
-## 16. Ví dụ xuyên suốt: chuyển credential gửi recovery email
+## 16. End-to-end example: rotating a recovery email credential
 
-Giả sử notification worker đang dùng K1 qua route generation 42. Provider cho phép tạo thêm K2 mà chưa thu hồi K1. Hệ thống chọn route tại lúc dispatch và job không chứa API key.
+Suppose notification workers use K1 via route generation 42. The provider allows creating K2 without revoking K1. The system selects routes at dispatch time, and jobs contain no API keys.
 
-1. Kiểm kê các API, worker, retry worker và môi trường DR dùng route 42. Xác định credential có chỉ dùng outbound hay còn liên quan callback.
-2. Tạo K2 với scope gửi cần thiết tại đúng provider account. Lưu giá trị vào secret version mới bằng kênh an toàn và lưu metadata của run.
-3. Tạo route candidate generation 43 với account, endpoint, region và sender đúng. Dùng tài khoản tổng hợp để kiểm chứng request được chấp nhận và kết quả đầu cuối cần thiết.
-4. Cho một nhóm worker sử dụng route 43. Theo dõi lỗi và bảo đảm nhóm này không fallback sang K1 che mất lỗi của K2.
-5. Promote route 43 cho dispatch mới. Các request đã chọn route 42 được xử lý hoặc drain theo giới hạn của kế hoạch.
-6. Xác nhận mọi nhóm consumer đã hội tụ. Khởi động một instance mới và kiểm tra cấu hình DR, autoscale, retry cùng đường rollback.
-7. Thu hồi K1 tại provider. Kiểm chứng K1 bị từ chối theo phép thử phù hợp, đồng thời K2 vẫn gửi được qua canary được kiểm soát.
-8. Loại route dùng K1 khỏi tập lựa chọn được phép. Giữ metadata kiểm toán cần thiết, dọn bản sao tạm của secret theo chính sách và đóng run sau khi readback trạng thái đạt yêu cầu.
+1. Inventory APIs, workers, retry workers, and DR environments using route 42. Determine whether the credential is outbound-only or also involved in callbacks.
+2. Create K2 with the required sending scope in the right provider account. Save its value in a new secret version via a secure channel and record run metadata.
+3. Create candidate route generation 43 with matching account, endpoint, region, and sender. Use synthetic accounts to verify request acceptance and required end-to-end outcomes.
+4. Assign a subset of workers to route 43. Monitor errors and ensure this group does not fall back to K1 and mask K2 failures.
+5. Promote route 43 for new dispatches. Requests that already selected route 42 finish or drain within plan bounds.
+6. Confirm all consumer groups have converged. Boot a fresh instance and inspect DR, autoscale, retry, and rollback configurations.
+7. Revoke K1 at the provider. Verify K1 is rejected by appropriate negative tests while K2 continues sending via controlled canaries.
+8. Remove routes using K1 from allowed selections. Retain required audit metadata, purge temporary secret copies per policy, and close the run after state readbacks pass.
 
-Các link recovery đã phát hành vẫn chịu thời hạn, mục đích và trạng thái sử dụng của chính chúng. Việc đổi credential gửi không tự gia hạn link, không tiêu thụ link thay người dùng và không thay yêu cầu MFA của tài khoản.
+Already-issued recovery links remain bound by their own lifetimes, purposes, and usage states. Rotating sending credentials never extends links, consumes links on users' behalf, or alters account MFA requirements.
 
-Nếu ở bước 4 K2 không gửi được vì thiếu scope, run dừng promote và xử lý candidate. Nếu ở bước 7 phát hiện một worker ít chạy vẫn dùng K1, đó là thiếu sót hội tụ cần sửa bằng cấu hình được phép; không tự khôi phục một key đã được xác định bị lộ để làm dashboard trở lại xanh.
+If at step 4 K2 fails to send due to missing scopes, halt promotion and remediate the candidate. If at step 7 a rarely run worker turns up still using K1, that is a convergence gap to fix via permitted configuration; never restore a compromised key just to turn a dashboard green.
 
-## 17. Những câu hỏi phải trả lời trong runbook
+## 17. Questions every runbook must answer
 
-- Ai là nguồn cấp và nguồn thu hồi credential, và quyền quản trị đó nằm ở thành phần nào?
-- Provider có hỗ trợ overlap không; giới hạn số key và tác động của thao tác promote là gì?
-- Account, tenant, region, endpoint, sender và scope nào phải đi cùng credential?
-- Consumer nạp secret lúc nào; cache, client và process được cập nhật bằng cơ chế nào?
-- Worker ít chạy, autoscale, restart và DR có thể khôi phục cấu hình cũ từ đâu?
-- Công việc đang chờ có pin credential không; request gửi chưa rõ kết quả được đối soát thế nào?
-- Callback dùng secret nào và thời điểm đổi validator có phù hợp với provider không?
-- Bằng chứng nào cho phép revoke và bằng chứng nào xác nhận credential cũ đã bị từ chối?
-- Trước và sau revoke có những phương án rollback nào thực sự còn hợp lệ?
-- Nếu credential bị lộ, làm thế nào thu hồi nhanh mà vẫn giữ điều kiện xác minh tài khoản?
+- Who is the authority for issuing and revoking credentials, and which component holds those admin privileges?
+- Does the provider support overlap; what are the key limits and the side effects of promotion?
+- Which account, tenant, region, endpoint, sender, and scope must travel with the credential?
+- When do consumers load secrets; what mechanism refreshes caches, clients, and processes?
+- Where might rarely run workers, autoscale events, restarts, and DR pull old configurations?
+- Do queued jobs pin credentials; how are ambiguous send outcomes reconciled?
+- Which secret do callbacks use, and does validator switchover timing match the provider?
+- What evidence authorizes revocation, and what evidence proves the old credential is rejected?
+- Which rollback paths remain genuinely valid before and after revocation?
+- If a credential is exposed, how is it rapidly revoked while preserving account verification requirements?
 
-Provider credential rotation hoàn tất khi cả quyền truy cập ở nhà cung cấp lẫn cấu hình sử dụng trong hệ thống đã chuyển sang trạng thái được kiểm chứng. Lưu secret mới là một bước; kiểm soát consumer, retry, callback, thu hồi và khả năng restart mới làm quá trình đó trở thành một phần đáng tin cậy của luồng khôi phục tài khoản.
+Provider credential rotation is complete only when both access at the provider and active configuration across the system have moved to a verified state. Storing a new secret is one step; governing consumers, retries, callbacks, revocation, and restartability is what makes the process a reliable part of account recovery.

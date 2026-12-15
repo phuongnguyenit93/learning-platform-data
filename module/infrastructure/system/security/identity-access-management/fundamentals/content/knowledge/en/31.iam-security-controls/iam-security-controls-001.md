@@ -1,44 +1,44 @@
-# Deny by default: mặc định từ chối truy cập trong IAM
+# Deny by default: denying access by default in IAM
 
-## 1. Chỉ cho phép khi có căn cứ cấp quyền rõ ràng
+## 1. Allowing access only when there is an explicit authorization basis
 
-**Deny by default** là nguyên tắc mặc định từ chối một yêu cầu truy cập nếu hệ thống chưa xác lập được một quyết định cho phép hợp lệ cho yêu cầu đó.
+**Deny by default** is the principle of denying an access request by default if the system has not established a valid allow decision for that request.
 
-Nguyên tắc này đặt trách nhiệm chứng minh ở phía cấp quyền: phải có căn cứ để cho phép chủ thể thực hiện hành động trên tài nguyên trong phạm vi tương ứng. Việc không tìm thấy một quy tắc cấm không đủ để cho phép.
+This principle places the burden of proof on the authorization side: there must be a basis to allow a subject to perform an action on a resource within the corresponding scope. Failing to find a deny rule is not sufficient to grant access.
 
-Ví dụ, Lan đã đăng nhập vào ứng dụng quản lý hợp đồng của An Bình. Lan được cấp quyền đọc hợp đồng của dự án 27, nhưng chưa được cấp quyền xuất dữ liệu. Nếu API xuất dữ liệu không tìm thấy một chính sách phù hợp, kết quả phải là từ chối; không phải “người dùng đã đăng nhập nên cứ cho chạy”.
+For example, Lan has signed in to An Binh's contract management application. Lan is granted read permission for contracts in project 27, but has not been granted permission to export data. If the data export API does not find a matching policy, the result must be deny; not "the user is signed in, so let it run".
 
-Có thể mô tả quy tắc nền tảng:
+The foundational rule can be described as:
 
 ```text
-Nếu có quyết định cho phép hợp lệ
-    VÀ đáp ứng các ràng buộc bắt buộc
-    VÀ thực thi được đầy đủ giới hạn của quyết định:
-        cho phép trong phạm vi đã xác định
-Ngược lại:
-        từ chối
+If there is a valid allow decision
+    AND mandatory constraints are satisfied
+    AND the full restrictions of the decision can be enforced:
+        allow within the defined scope
+Otherwise:
+        deny
 ```
 
-“Cho phép hợp lệ” bao gồm việc đánh giá đúng chủ thể, hành động, tài nguyên, phạm vi, điều kiện và hiệu lực. Một quyền tồn tại ở tenant khác hoặc một grant đã hết hạn không phải căn cứ để cho phép request hiện tại.
+"Valid allow" includes properly evaluating the subject, action, resource, scope, conditions, and validity. A permission existing in another tenant or an expired grant is not a basis to allow the current request.
 
-## 2. Phân biệt với các nguyên tắc liên quan
+## 2. Distinguishing from related principles
 
-| Khái niệm | Câu hỏi chính | Quan hệ với deny by default |
+| Concept | Core question | Relationship to deny by default |
 | --- | --- | --- |
-| Xác thực | Chủ thể là ai? | Danh tính hợp lệ chưa đủ để được cấp quyền |
-| Phân quyền | Chủ thể có được làm việc này không? | Quyết định phải có kết quả cho phép rõ ràng |
-| Least privilege | Nên cấp quyền rộng đến mức nào? | Giới hạn những quyền được cấp tường minh |
-| Explicit deny | Có quy tắc từ chối cụ thể không? | Là một loại quy tắc, khác với việc mặc định từ chối khi không được cho phép |
-| Fail closed | Điều gì xảy ra khi không thể kiểm tra điều kiện bắt buộc? | Lỗi không được tự biến thành quyền truy cập |
-| Kiểm soát truy cập công khai | Truy cập nào không cần danh tính cá nhân? | Vẫn là lựa chọn chính sách tường minh cho một tài nguyên và hành động |
+| Authentication | Who is the subject? | A valid identity is not enough to grant authorization |
+| Authorization | Is the subject allowed to do this? | The decision must produce an explicit allow result |
+| Least privilege | How broad should granted permissions be? | Limits permissions that are explicitly granted |
+| Explicit deny | Is there a specific prohibition rule? | A type of rule, distinct from denying by default when no allow exists |
+| Fail closed | What happens when a mandatory condition cannot be verified? | An error must not automatically become access permission |
+| Public access control | Which access does not require a personal identity? | Still an explicit policy choice for a resource and action |
 
-Deny by default không có nghĩa chặn mọi người vĩnh viễn. Hệ thống vẫn cần cho phép các nhiệm vụ hợp lệ. Điểm khác biệt là quyền được mở ra bằng chính sách có chủ đích, thay vì tồn tại mặc nhiên cho đến khi ai đó viết thêm một quy tắc cấm.
+Deny by default does not mean blocking everyone permanently. The system still needs to allow legitimate tasks. The difference is that access is opened by an intentional policy, rather than existing implicitly until someone adds a deny rule.
 
-Một chính sách chặn hết request có thể an toàn theo nghĩa không ai đọc được dữ liệu, nhưng không đáp ứng được mục tiêu vận hành. Vì vậy, kiểm thử cần chứng minh cả truy cập hợp lệ được thực hiện và truy cập thiếu quyền bị từ chối.
+A policy that blocks every request may be safe in the sense that nobody can read data, but it fails to meet operational objectives. Therefore, testing must demonstrate both that legitimate access succeeds and that unauthorized access is denied.
 
-## 3. Vì sao mặc định cho phép dễ tạo lỗ hổng?
+## 3. Why does allow by default easily create vulnerabilities?
 
-Xét một cách triển khai theo danh sách cấm:
+Consider a denylist-based implementation:
 
 ```text
 if action == "contract:delete" and user is not administrator:
@@ -47,9 +47,9 @@ if action == "contract:delete" and user is not administrator:
 allow()
 ```
 
-Đoạn mã chỉ chặn một trường hợp đã biết. Khi có thêm hành động `contract:export`, `contract:share` hoặc `contract:grant-access`, những hành động này có thể rơi xuống nhánh cho phép dù chưa được đánh giá.
+This snippet only blocks one known case. When actions such as `contract:export`, `contract:share`, or `contract:grant-access` are added, those actions can fall through to the allow branch even though they have never been evaluated.
 
-Một hướng tổ chức phù hợp hơn:
+A more appropriate organization is:
 
 ```text
 decision = evaluateKnownPolicy(subject, action, resource, context)
@@ -60,19 +60,19 @@ else:
     deny()
 ```
 
-Khác biệt thể hiện rõ khi hệ thống thay đổi:
+The difference becomes clear when the system changes:
 
-- Thêm endpoint mới nhưng chưa gắn chính sách.
-- Thêm loại tài nguyên mà bộ máy phân quyền chưa nhận diện.
-- Thêm vai trò nhưng chưa định nghĩa quyền.
-- Nhận một giá trị hành động không được hỗ trợ.
-- Gặp dữ liệu thành viên hoặc chính sách bị thiếu.
+- Adding a new endpoint without attaching a policy yet.
+- Adding a resource type that the authorization engine does not recognize yet.
+- Adding a role without defining permissions yet.
+- Receiving an unsupported action value.
+- Encountering missing membership or policy data.
 
-Với mặc định từ chối, các khoảng trống đó không tự mở quyền. Chúng cần được xử lý trước khi tính năng mới phục vụ truy cập được bảo vệ.
+With deny by default, those gaps do not automatically open access. They must be addressed before the new feature can serve protected access.
 
-## 4. Định nghĩa đầy đủ một yêu cầu cần cấp quyền
+## 4. Fully defining an access request requiring authorization
 
-Muốn quyết định cho phép, hệ thống cần hiểu chính xác yêu cầu:
+To decide whether to allow access, the system must accurately understand the request:
 
 ```text
 AccessRequest
@@ -84,7 +84,7 @@ AccessRequest
   relevantContext
 ```
 
-Ví dụ:
+For example:
 
 ```text
 subject = user-lan
@@ -94,56 +94,56 @@ tenant = tenant-an-binh
 environment = production
 ```
 
-Nếu Lan có `contract:read` trong tenant Minh Hải, quyền đó không đáp ứng request trên. Nếu Lan chỉ có quyền đọc một dự án khác của An Bình, kết quả cũng không tự trở thành cho phép.
+If Lan has `contract:read` in the Minh Hai tenant, that permission does not satisfy the request above. If Lan only has read permission for a different project in An Binh, the result does not automatically become allow either.
 
-Các thành phần dùng để quyết định cần có nguồn đáng tin:
+The components used to make decisions must come from trusted sources:
 
-- Danh tính lấy từ quá trình xác thực đã được kiểm tra.
-- Tenant được xác lập cùng quan hệ truy cập hợp lệ.
-- Chủ sở hữu tài nguyên lấy từ dữ liệu có thẩm quyền.
-- Vai trò và quan hệ lấy từ nguồn quản lý quyền.
-- Ngữ cảnh bổ sung được xác minh theo chính sách.
+- Identity is obtained from a verified authentication process.
+- The tenant is established together with a valid access relationship.
+- Resource ownership is retrieved from authoritative data.
+- Roles and relationships come from the permission management source.
+- Additional context is verified according to policy.
 
-Không nên cho client tự khai `isAdmin=true`, `resourceOwnerId` hoặc `policyPassed=true` rồi dùng trực tiếp để quyết định.
+Clients should not be allowed to self-declare `isAdmin=true`, `resourceOwnerId`, or `policyPassed=true` and have those values used directly to make decisions.
 
-Nếu thiếu một trường bắt buộc để xác định phạm vi, hệ thống không nên bỏ điều kiện đó ra khỏi kiểm tra. Ví dụ, thiếu tenant không có nghĩa chuyển sang truy vấn mọi tenant.
+If a mandatory field required to determine scope is missing, the system should not drop that condition from the check. For example, a missing tenant must not mean falling back to querying all tenants.
 
-## 5. Không khớp chính sách, bị cấm và lỗi đánh giá là các tình huống khác nhau
+## 5. Policy non-match, explicit denial, and evaluation errors are different situations
 
-Trong nội bộ, bộ máy phân quyền nên phân biệt lý do quyết định để vận hành và điều tra. Một mô hình khái niệm có thể gồm:
+Internally, the authorization engine should distinguish decision reasons for operations and investigation. A conceptual model might include:
 
-| Tình huống | Ý nghĩa | Hành vi với tài nguyên được bảo vệ |
+| Situation | Meaning | Behavior toward the protected resource |
 | --- | --- | --- |
-| Cho phép áp dụng được | Có chính sách phù hợp và đủ điều kiện | Thực thi trong phạm vi được cho phép |
-| Từ chối tường minh | Có quy tắc cấm áp dụng | Từ chối theo cơ chế kết hợp chính sách |
-| Không có chính sách phù hợp | Chưa tìm được căn cứ cấp quyền | Từ chối |
-| Thiếu thuộc tính bắt buộc | Không thể xác nhận điều kiện | Từ chối hoặc yêu cầu bổ sung qua luồng đã định |
-| Lỗi đánh giá | Không đọc được dữ liệu, chính sách sai hoặc phụ thuộc lỗi | Không tự cho phép |
-| Có điều kiện chưa hoàn tất | Ví dụ cần xác thực tăng cường | Chưa thực hiện hành động |
+| Applicable allow | Matching policy exists and conditions are met | Execute within the allowed scope |
+| Explicit deny | An applicable prohibition rule exists | Deny according to the policy combining mechanism |
+| No matching policy | No authorization basis has been found | Deny |
+| Missing required attribute | Condition cannot be verified | Deny or prompt for additional input through a defined flow |
+| Evaluation error | Cannot read data, malformed policy, or dependency failure | Do not automatically allow |
+| Unmet pending condition | For example, step-up authentication required | Do not execute the action yet |
 
-Đây là cách phân loại để thiết kế, không phải tập trạng thái bắt buộc của mọi sản phẩm IAM.
+This is a taxonomy for design purposes, not a mandatory set of states for every IAM product.
 
-Deny by default không tự quy định toàn bộ thứ tự ưu tiên giữa nhiều chính sách. Một hệ thống có quy tắc từ chối tường minh cần định nghĩa cách kết hợp với các quy tắc cho phép, điều kiện và giới hạn tổ chức.
+Deny by default does not by itself define the entire precedence order across multiple policies. A system with explicit deny rules must define how they combine with allow rules, conditions, and organizational guardrails.
 
-Ví dụ, nếu chính sách tổ chức cấm xuất dữ liệu khi tenant bị tạm dừng, việc một vai trò cấp `contract:export` không được âm thầm bỏ qua lệnh cấm đó. Cơ chế kết hợp phải phản ánh đúng ý nghĩa này.
+For example, if an organizational policy prohibits data export while a tenant is suspended, a role granting `contract:export` must not silently override that prohibition. The combining mechanism must accurately reflect this semantics.
 
-Cũng cần tránh suy luận rằng điều kiện của một grant không thỏa mãn luôn tương đương một lệnh cấm toàn cục. Nó có thể chỉ có nghĩa grant đó không cấp quyền; quyền từ nguồn khác còn phải được đánh giá theo mô hình đã định.
+It is also important to avoid inferring that an unsatisfied condition on one grant always equals a global prohibition. It may simply mean that grant does not confer permission; permissions from other sources must still be evaluated according to the defined model.
 
-## 6. Thiết lập điểm thực thi bao phủ các đường truy cập
+## 6. Establishing enforcement points covering all access paths
 
-### 6.1. Bảo vệ phía server
+### 6.1. Server-side protection
 
-Ẩn nút xuất dữ liệu trên giao diện không bảo vệ API xuất. Client có thể gọi API trực tiếp.
+Hiding an export button in the UI does not protect the export API. Clients can call the API directly.
 
-Điểm thực thi cần đứng trước nơi dữ liệu được trả về hoặc tác động nghiệp vụ được tạo ra. Nó phải kiểm tra hành động thực tế, không chỉ sự hiện diện của một phiên đăng nhập.
+The enforcement point must sit before where data is returned or business side effects are created. It must check the actual action, not merely the presence of a login session.
 
-Các đường đọc, ghi, tải tệp, xuất báo cáo, thao tác hàng loạt và chạy job nền đều có thể cần kiểm tra tương ứng.
+Read, write, file download, report export, bulk operation, and background job execution paths may all require corresponding checks.
 
-### 6.2. Endpoint mới phải có chính sách
+### 6.2. New endpoints must have policies
 
-Một hệ thống có thể áp dụng cơ chế chặn toàn bộ endpoint được bảo vệ, sau đó khai báo những endpoint được phép và điều kiện của chúng.
+A system can apply a mechanism that blocks all protected endpoints by default, then declares which endpoints are allowed and under what conditions.
 
-Ví dụ danh mục minh họa:
+Illustrative catalog example:
 
 ```text
 GET  /contracts/{id}        -> action contract:read
@@ -151,25 +151,25 @@ POST /contracts/{id}/close -> action contract:close
 POST /contract-exports     -> action contract:export
 ```
 
-Nếu xuất hiện `POST /contracts/{id}/share` nhưng chưa có ánh xạ hoặc chính sách, request không được tự bỏ qua kiểm tra.
+If `POST /contracts/{id}/share` is introduced without a mapping or policy yet, the request must not automatically bypass checks.
 
-Cần tính cả method, phiên bản API và đường dẫn thay thế. Bảo vệ một đường `GET` không tự bảo vệ mọi đường `POST` hoặc API nội bộ có cùng dữ liệu.
+HTTP methods, API versions, and alternative paths must all be accounted for. Protecting a `GET` path does not automatically protect every `POST` path or internal API exposing the same data.
 
-### 6.3. Không có đường đi vòng
+### 6.3. No bypass paths
 
-Nếu gateway đã kiểm tra quyền nhưng backend có thể được gọi qua một đường không được bảo vệ, kiểm soát chưa bao phủ đầy đủ.
+If a gateway checks permissions but the backend can be called through an unprotected path, control coverage is incomplete.
 
-Các tầng có thể chia sẻ trách nhiệm, nhưng phải biết tầng nào xác thực danh tính, tầng nào đánh giá quyền tài nguyên và tầng nào ngăn đường gọi trực tiếp vượt kiểm tra.
+Layers can share responsibility, but it must be clear which layer authenticates identity, which layer evaluates resource permissions, and which layer prevents direct calls from bypassing checks.
 
-CORS, vị trí mạng hoặc một header có tên “internal” không thay thế quyết định phân quyền cho bên gọi.
+CORS, network location, or a header named "internal" does not replace an authorization decision for the caller.
 
-## 7. Tài nguyên công khai cũng phải được khai báo rõ
+## 7. Public resources must also be explicitly declared
 
-Deny by default không loại trừ nội dung công khai. Nó yêu cầu lựa chọn công khai phải có chủ đích.
+Deny by default does not exclude public content. It requires that making something public be an intentional choice.
 
-Ví dụ, một trang giới thiệu sản phẩm có thể cho phép người chưa đăng nhập thực hiện hành động đọc. Điều này không có nghĩa mọi tài nguyên trong cùng ứng dụng đều trở thành công khai.
+For example, a product landing page may allow unauthenticated users to perform a read action. This does not mean every resource in the same application becomes public.
 
-Một khai báo khái niệm:
+Conceptual declaration:
 
 ```text
 subjectClass = anonymous
@@ -178,23 +178,23 @@ resourceScope = published-public-pages
 effect = ALLOW
 ```
 
-Các giới hạn vẫn quan trọng:
+Boundaries remain important:
 
-- Chỉ nội dung đã được đánh dấu công khai.
-- Chỉ hành động cần thiết, chẳng hạn đọc.
-- Không trả trường nội bộ hoặc dữ liệu riêng của tenant.
-- Không cho phép cập nhật hoặc quản trị qua cùng ngoại lệ.
-- Không dùng wildcard rộng khiến endpoint mới vô tình được mở.
+- Only content explicitly marked as public.
+- Only necessary actions, such as read.
+- Do not return internal fields or tenant-private data.
+- Do not allow updates or administration through the same exception.
+- Do not use broad wildcards that accidentally expose new endpoints.
 
-Endpoint kiểm tra tình trạng hệ thống cũng cần đánh giá nội dung được trả về và đối tượng được phép xem. Một endpoint được dùng cho vận hành không mặc nhiên nên công khai cấu hình, kết nối hoặc thông tin nhạy cảm.
+Health check endpoints must also be evaluated for what content they return and who is permitted to view them. An endpoint used for operations should not implicitly expose configuration, connections, or sensitive information.
 
-## 8. Thực thi theo tài nguyên và tenant
+## 8. Enforcing by resource and tenant
 
-### 8.1. Không chỉ kiểm tra tên quyền
+### 8.1. Do not check only the permission name
 
-Nếu Lan có `contract:read`, hệ thống vẫn phải biết quyền đọc áp dụng cho những hợp đồng nào.
+If Lan has `contract:read`, the system still needs to know which contracts that read permission applies to.
 
-Mã giả:
+Pseudocode:
 
 ```text
 function readContract(request, credential):
@@ -224,27 +224,27 @@ function readContract(request, credential):
     return applyAuthorizedView(contract, decision)
 ```
 
-Một ID tài nguyên khó đoán không thay cho kiểm tra. Một request hợp lệ về định dạng cũng không chứng minh quyền sở hữu.
+An unpredictable resource ID does not substitute for a check. A syntactically valid request does not prove ownership either.
 
-### 8.2. Tạo tài nguyên phải có phạm vi hợp lệ
+### 8.2. Resource creation must have a valid scope
 
-Với tạo mới, tài nguyên chưa tồn tại để kiểm tra chủ sở hữu. Hệ thống cần xác lập tenant hoặc vùng chứa mà chủ thể được phép tạo trong đó, rồi gán quyền sở hữu từ ngữ cảnh được chấp nhận.
+For creation, the resource does not yet exist to check an owner. The system must establish the tenant or container in which the subject is allowed to create it, then assign ownership from the accepted context.
 
-Không cho phép payload lựa chọn tùy ý tenant đích hoặc người sở hữu để tạo đối tượng ngoài phạm vi của bên gọi.
+Do not allow the payload to arbitrarily select a target tenant or owner to create objects outside the caller's scope.
 
-### 8.3. Thao tác hàng loạt
+### 8.3. Bulk operations
 
-Với danh sách tài nguyên, cần đánh giá phạm vi cho mọi phần tử.
+For a list of resources, scope must be evaluated for every element.
 
-Nếu hợp đồng API là xử lý toàn bộ hoặc không xử lý gì, mọi điều kiện quyền cần được xác nhận trước khi tạo các tác động không được phép xảy ra từng phần.
+If the API contract is all-or-nothing, all permission conditions must be verified before allowing partial unauthorized effects to occur.
 
-Nếu API cho phép kết quả từng phần, cách trả kết quả phải được thiết kế tường minh, chỉ xử lý các đối tượng được cấp quyền và không tiết lộ dữ liệu ngoài phạm vi. Không mặc định phần tử đầu tiên hợp lệ nghĩa là cả danh sách hợp lệ.
+If the API allows partial results, the response format must be explicitly designed, processing only authorized objects and disclosing no out-of-scope data. Do not assume that the first element being valid means the entire list is valid.
 
-## 9. Fail closed khi không thể xác minh điều kiện bắt buộc
+## 9. Fail closed when mandatory conditions cannot be verified
 
-### 9.1. Lỗi không phải là quyết định cho phép
+### 9.1. An error is not an allow decision
 
-Một xử lý lỗi nguy hiểm:
+A dangerous error handler:
 
 ```text
 try:
@@ -253,9 +253,9 @@ catch:
     return true
 ```
 
-Khi dịch vụ chính sách gặp lỗi, toàn bộ lớp bảo vệ có thể bị vô hiệu hóa.
+When the policy service fails, the entire protection layer can be disabled.
 
-Hướng xử lý cần giữ được mặc định từ chối:
+An approach that preserves deny by default:
 
 ```text
 try:
@@ -270,78 +270,78 @@ if decision is missing or malformed:
 return decision only if it is valid for the current request
 ```
 
-Không nên coi danh sách quyền `null` là “không giới hạn”, lỗi đọc thành viên là “thành viên mặc định”, hoặc action không nhận diện được là “hành động thông thường”.
+Do not treat a `null` permission list as "unlimited", a membership read error as "default member", or an unrecognized action as a "normal action".
 
-### 9.2. Sử dụng cache có giới hạn
+### 9.2. Bounded use of caching
 
-Cache có thể cung cấp một quyết định hoặc dữ liệu quyền còn hợp lệ theo chính sách đã định. Đây không phải lý do để dùng bất kỳ kết quả cho phép cũ nào khi phụ thuộc lỗi.
+A cache can provide a decision or permission data that is still valid under a defined policy. That is not a reason to use any stale allow result whenever a dependency fails.
 
-Cần xác định:
+It is necessary to define:
 
-- Khóa cache gồm chủ thể, hành động, tài nguyên và phạm vi nào.
-- Kết quả được tái sử dụng trong bao lâu.
-- Điều kiện nào khiến kết quả mất hiệu lực.
-- Có sự kiện thu hồi hoặc phiên bản chính sách cần kiểm tra không.
-- Hành động nhạy cảm có bắt buộc dữ liệu mới hơn không.
+- Which subject, action, resource, and scope compose the cache key.
+- How long a result may be reused.
+- What conditions invalidate a result.
+- Whether revocation events or policy versions must be checked.
+- Whether sensitive actions require fresher data.
 
-Nếu bằng chứng bắt buộc đã quá hạn và không thể làm mới, không nên kéo dài hiệu lực vô hạn chỉ để request tiếp tục chạy.
+If mandatory evidence has expired and cannot be refreshed, its validity should not be extended indefinitely just to keep requests running.
 
-### 9.3. Khả năng hoạt động và cơ chế khẩn cấp
+### 9.3. Availability and emergency mechanisms
 
-Để giảm gián đoạn, hệ thống có thể dùng dự phòng, kiểm tra tính hợp lệ của cấu hình trước triển khai và thiết kế nguồn dữ liệu quyền có độ sẵn sàng phù hợp.
+To reduce disruption, a system can use redundancy, pre-deployment configuration validation, and authorization data sources with appropriate availability.
 
-Nếu cần truy cập khẩn cấp, phải có chính sách riêng về người được dùng, phạm vi, thời hạn, điều kiện và audit. Một cơ chế khẩn cấp được bảo vệ vẫn là quyền cho phép có chủ đích; nó khác với việc bỏ qua mọi kiểm tra khi có lỗi.
+If emergency access is needed, there must be a dedicated policy covering who may use it, scope, duration, conditions, and auditing. A protected emergency mechanism is still an intentional authorization grant; it differs from bypassing all checks whenever an error occurs.
 
-## 10. Áp dụng cho workload và dịch vụ nội bộ
+## 10. Applying to workloads and internal services
 
-Một danh tính dịch vụ được xác thực không mặc nhiên có quyền gọi mọi API nội bộ.
+An authenticated service identity does not automatically have permission to call every internal API.
 
-Ví dụ, workload `report-reader` cần đọc hợp đồng trong phạm vi báo cáo. Nếu nó gọi API thay đổi vai trò người dùng, kết quả mặc định phải là từ chối trừ khi có một quyền hợp lệ cho hành động đó.
+For example, the `report-reader` workload needs to read contracts within the reporting scope. If it calls an API to modify user roles, the default outcome must be deny unless there is a valid permission for that action.
 
-Chính sách cần nhận diện cả môi trường và phạm vi:
+Policies must recognize both environment and scope:
 
 ```text
 subject = report-reader-prod
 action = contract:read-for-report
-resourceScope = báo cáo đã được cấp
-tenantScope = tenant được chấp nhận cho tác vụ
+resourceScope = granted reports
+tenantScope = accepted tenant for the task
 ```
 
-Không sử dụng danh tính môi trường thử nghiệm cho sản xuất hoặc một API key toàn quyền cho mọi workload chỉ vì các dịch vụ nằm trong cùng cụm.
+Do not use a test environment identity in production or a single all-powerful API key for every workload just because the services reside in the same cluster.
 
-Khi dịch vụ thao tác thay người dùng, cần một cơ chế ủy nhiệm hợp lệ. Quyền kỹ thuật của dịch vụ không được tự biến thành quyền nghiệp vụ rộng hơn cho request của người dùng.
+When a service acts on behalf of a user, a valid delegation mechanism is required. The service's technical permissions must not automatically turn into broader business permissions for a user's request.
 
-Với job nền, nếu thiếu tenant context hoặc thông tin ủy nhiệm cần thiết, không chuyển sang chế độ “xử lý tất cả”. Job cần thất bại theo cách có thể theo dõi và phục hồi có kiểm soát.
+For background jobs, if tenant context or required delegation information is missing, do not switch into "process everything" mode. The job must fail in an observable and controllably recoverable way.
 
-## 11. Chính sách và quyền cũng có vòng đời
+## 11. Policies and permissions also have a lifecycle
 
-### 11.1. Khởi tạo mặc định an toàn
+### 11.1. Secure default initialization
 
-Một tài khoản hoặc vai trò mới không nên tự có quyền quản trị chỉ vì chưa có cấu hình quyền.
+A new account or role should not automatically have administrative privileges simply because no permission configuration exists yet.
 
-Nếu ứng dụng cần một nhóm quyền cơ sở cho thành viên mới, đó phải là một phép cấp được định nghĩa rõ với phạm vi thích hợp. “Mặc định có quyền cơ sở theo chính sách” khác với “không tìm thấy cấu hình nên cho phép mọi thứ”.
+If an application needs a baseline set of permissions for new members, that must be an explicitly defined grant with an appropriate scope. "Default baseline permissions by policy" differs from "configuration not found, so allow everything".
 
-Bài toán tạo quản trị viên đầu tiên cần một quy trình khởi tạo có thẩm quyền, giới hạn mục đích và phạm vi. Không giải quyết bằng một endpoint công khai cho phép bất kỳ ai nhận quyền quản trị khi hệ thống chưa có admin.
+Bootstrapping the first administrator requires an authoritative initialization process with bounded purpose and scope. Do not solve this with a public endpoint that lets anyone claim administrative rights when the system does not yet have an admin.
 
-### 11.2. Thay đổi và thu hồi
+### 11.2. Modification and revocation
 
-Khi quyền bị thu hồi, cần xét cả vai trò trực tiếp, nhóm kế thừa, quyền trên tài nguyên và grant tạm thời.
+When permissions are revoked, direct roles, inherited groups, resource-level permissions, and temporary grants must all be considered.
 
-Nếu một nguồn cấp khác vẫn hợp lệ, chủ thể có thể còn quyền theo mô hình kết hợp. Vì vậy, một kết quả cho phép phải giải thích được quyền đến từ đâu, thay vì chỉ báo rằng “không thấy bị cấm”.
+If another grant source remains valid, the subject may still retain permission under the combining model. Therefore, an allow result should be explainable in terms of where the permission came from, rather than merely reporting "no prohibition found".
 
-Phiên, token và cache có thể giữ thông tin cũ. Thời gian quyền bị thu hồi thực sự có tác dụng phải được hiểu và kiểm chứng ở các điểm thực thi liên quan.
+Sessions, tokens, and caches can hold stale information. The actual time it takes for a revocation to take effect must be understood and verified at the relevant enforcement points.
 
-### 11.3. Triển khai tính năng mới
+### 11.3. Rolling out new features
 
-Một tính năng được bảo vệ cần có ánh xạ hành động, chính sách, điểm thực thi và kiểm thử quyền trước khi mở sử dụng.
+A protected feature needs action mappings, policies, enforcement points, and authorization tests before being opened for use.
 
-Khi chính sách lỗi cú pháp hoặc tham chiếu sai hành động, hệ thống cần phát hiện trong quá trình kiểm tra và triển khai. Không sửa lỗi bằng cách mở một ngoại lệ rộng cho toàn ứng dụng.
+When a policy has a syntax error or references the wrong action, the system must detect it during validation and deployment. Do not fix errors by opening a broad application-wide exception.
 
-## 12. Audit và phản hồi từ chối
+## 12. Auditing and denial responses
 
-Audit giúp phân biệt truy cập thiếu quyền với lỗi vận hành.
+Auditing helps distinguish unauthorized access from operational errors.
 
-Một bản ghi minh họa:
+An illustrative record:
 
 ```json
 {
@@ -356,42 +356,42 @@ Một bản ghi minh họa:
 }
 ```
 
-Các mã nguyên nhân có thể phân biệt thiếu quyền, thiếu thuộc tính, phạm vi không khớp, quyền hết hạn hoặc phụ thuộc bị lỗi. Không ghi nguyên token, mật khẩu hay bí mật trong log.
+Reason codes can distinguish missing permission, missing attributes, scope mismatch, expired permission, or dependency failure. Do not log raw tokens, passwords, or secrets.
 
-Thông báo trả cho client cần phù hợp với hợp đồng API và chính sách tiết lộ thông tin. Không cần công khai toàn bộ lý do nội bộ, tên chính sách hoặc sự tồn tại của tài nguyên mà người dùng không được biết.
+Messages returned to clients should align with the API contract and information disclosure policy. There is no need to expose full internal reasons, policy names, or the existence of resources the user is not permitted to know about.
 
-Quan trọng hơn, việc trả lỗi phải xảy ra trước khi dữ liệu nhạy cảm hoặc side effect ngoài quyền được tạo ra. Response từ chối không bù được việc tệp xuất đã được gửi sang một đích không được phép.
+More importantly, returning an error must occur before sensitive data or unauthorized side effects are produced. A denial response does not undo an export file already sent to an unauthorized destination.
 
-## 13. Ma trận kiểm thử mặc định từ chối
+## 13. Deny-by-default test matrix
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected result |
 | --- | --- |
-| Danh tính hợp lệ có quyền đúng hành động và tài nguyên | Được thực hiện trong phạm vi |
-| Đã đăng nhập nhưng không có grant phù hợp | Bị từ chối |
-| Endpoint mới chưa có ánh xạ chính sách | Không tự được bỏ qua kiểm tra |
-| Action không được nhận diện | Không rơi xuống nhánh cho phép |
-| Client tự khai vai trò hoặc tenant của tài nguyên | Không được dùng làm căn cứ cấp quyền |
-| Người có quyền trong tenant A gọi tài nguyên tenant B | Bị chặn theo phạm vi |
-| Danh sách quyền bị thiếu hoặc đọc lỗi | Không được hiểu là quyền không giới hạn |
-| PDP trả kết quả không hợp lệ hoặc không phản hồi | Không tự cho phép truy cập được bảo vệ |
-| Quyết định cache đã hết hiệu lực | Không tiếp tục dùng ngoài chính sách |
-| Một phần tử trong thao tác hàng loạt thiếu quyền | Xử lý theo hợp đồng đã định, không tạo tác động ngoài quyền |
-| Gọi trực tiếp backend qua đường khác gateway | Vẫn chịu các kiểm tra cần thiết |
-| Tài nguyên công khai được gọi để đọc | Được phép theo khai báo công khai |
-| Ngoại lệ công khai bị dùng để sửa hoặc quản trị | Không được mở rộng ngoài hành động đã cấp |
-| Workload hợp lệ gọi API ngoài nhiệm vụ | Bị từ chối |
-| Thiếu tenant trong một job bắt buộc có tenant | Không xử lý dữ liệu toàn hệ thống |
+| Valid identity with permission for the right action and resource | Executed within scope |
+| Signed in but no matching grant | Denied |
+| New endpoint without policy mapping | Must not automatically bypass checks |
+| Unrecognized action | Does not fall through to an allow branch |
+| Client self-declares role or resource tenant | Not used as a basis for authorization |
+| User with permissions in tenant A calls tenant B resource | Blocked by scope |
+| Permission list missing or fails to load | Must not be interpreted as unlimited permission |
+| PDP returns invalid result or fails to respond | Does not automatically allow protected access |
+| Cached decision has expired | Not reused outside policy |
+| One element in a bulk operation lacks permission | Handled per defined contract without unauthorized side effects |
+| Direct call to backend bypassing gateway | Still subject to required checks |
+| Public resource called for read | Allowed per public declaration |
+| Public exception used to modify or administer | Not expanded beyond the granted action |
+| Valid workload calls API outside its duty | Denied |
+| Missing tenant in a job that requires a tenant | Does not process system-wide data |
 
-Nên kiểm tra cả side effect: dữ liệu có bị sửa, tệp có được tạo, thông báo có được gửi và audit có ghi đúng không. Chỉ kiểm tra mã response là chưa đủ.
+Side effects should also be verified: whether data was modified, files were created, notifications were sent, and audit logs were recorded accurately. Checking only the response status code is insufficient.
 
-Trong hệ thống đang hoạt động, có thể đánh giá chính sách mới trên phạm vi nhỏ hoặc quan sát kết quả trước khi thực thi rộng. Việc chuyển đổi phải có tiêu chí rõ ràng, không để một chế độ bỏ qua kiểm tra trở thành cấu hình lâu dài ngoài dự kiến.
+In a live system, a new policy can be evaluated on a small scope or observed in shadow mode before broad enforcement. Transitions must have clear criteria so that a check-bypassing mode does not unintentionally become a permanent configuration.
 
-## 14. Áp dụng vào tình huống của Lan
+## 14. Applying to Lan's scenario
 
-Khi Lan đọc hợp đồng thuộc dự án được phân công, hệ thống có thể tìm được quyền đọc phù hợp, xác nhận tenant và giới hạn dữ liệu trả về.
+When Lan reads a contract belonging to an assigned project, the system can locate the appropriate read permission, confirm the tenant, and restrict the returned data.
 
-Khi Lan gọi API xuất dữ liệu mà không có `contract:export`, hệ thống từ chối vì chưa có căn cứ cho phép. Nó không cần chờ một quản trị viên viết thêm quy tắc cấm riêng cho Lan.
+When Lan calls the data export API without `contract:export`, the system denies the request because no allow basis exists. It does not need to wait for an administrator to write a dedicated prohibition rule for Lan.
 
-Nếu dịch vụ phân quyền bị lỗi đúng lúc Lan gọi API xuất, request không được tự chạy với lý do duy trì hoạt động. Một kết quả cho phép chỉ được sử dụng nếu còn hợp lệ theo cơ chế đã thiết kế cho chính hành động và phạm vi đó.
+If the authorization service fails at the exact moment Lan calls the export API, the request must not automatically run under the excuse of maintaining availability. An allow result may only be used if it remains valid under the mechanism designed for that specific action and scope.
 
-Deny by default được duy trì khi mọi đường truy cập được bảo vệ đều phải đi qua một quyết định cho phép có căn cứ, các điều kiện bắt buộc được thực thi và khoảng trống chính sách không tự trở thành quyền.
+Deny by default is upheld when every protected access path must pass through a substantiated allow decision, mandatory conditions are enforced, and policy gaps do not turn into permissions.

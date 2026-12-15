@@ -1,132 +1,132 @@
-# Resource server trong OAuth 2.0 và OIDC: bảo vệ API và thực thi quyền truy cập
+# Resource Servers in OAuth 2.0 and OIDC: Protecting APIs and Enforcing Access Permissions
 
-> **Chương:** OAuth và OIDC  
-> **Bài:** Resource server  
+> **Chapter:** OAuth and OIDC  
+> **Lesson:** Resource Server  
 > **Module:** `SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE`  
-> **Bối cảnh:** Quản lý vòng đời danh tính theo **Joiner–Mover–Leaver (JML)**, từ xác minh và tạo tài khoản đến cấp, điều chỉnh và thu hồi quyền. Nội dung liên kết **IdP, SSO, SCIM, RBAC/ABAC, tài khoản dịch vụ, kiểm toán** và giảm quyền truy cập tồn dư.
+> **Context:** Identity lifecycle management under **Joiner–Mover–Leaver (JML)**, from identity verification and account creation to granting, adjusting, and revoking permissions. Content connects **IdP, SSO, SCIM, RBAC/ABAC, service accounts, auditing**, and reducing residual access.
 
-## 1. Resource server là gì?
+## 1. What Is a Resource Server?
 
-Giả sử nhân viên Mai đăng nhập ứng dụng quản lý hóa đơn. Mai nhìn thấy giao diện web và muốn tải danh sách hóa đơn của chi nhánh Hà Nội. Trình duyệt hoặc backend của ứng dụng có thể gọi API `GET /invoices`. Để đáp ứng yêu cầu, API cần trả lời ít nhất hai câu hỏi:
+Suppose employee Mai logs into an invoice management application. Mai sees the web UI and wants to load the list of invoices for the Hanoi branch. The browser or application backend may call the API `GET /invoices`. To serve the request, the API must answer at least two questions:
 
-1. Yêu cầu có mang **bằng chứng ủy quyền hợp lệ dành cho API này** hay không?
-2. Chủ thể trong bằng chứng đó **có được phép xem các hóa đơn cụ thể đang yêu cầu** hay không?
+1. Does the request carry **valid authorization proof intended for this API**?
+2. Is the subject in that proof **permitted to view the specific invoices being requested**?
 
-Trong **OAuth 2.0**, *Resource Server (RS)* là máy chủ lưu trữ hoặc cung cấp **tài nguyên được bảo vệ (protected resources)**, có khả năng tiếp nhận và kiểm tra access token để xử lý yêu cầu phù hợp. Trong thực tế, RS thường là một HTTP API, nhưng khái niệm không bị giới hạn ở một loại phần mềm duy nhất.
+In **OAuth 2.0**, a *Resource Server (RS)* is a server hosting or providing **protected resources**, capable of receiving and validating access tokens to process requests appropriately. In practice, an RS is typically an HTTP API, though the concept is not limited to a single type of software.
 
-**Resource server không phải nơi mặc định xác thực mật khẩu, tạo ID token, đăng ký người dùng hay phát hành access token.** Các trách nhiệm đó thuộc những thành phần khác, chẳng hạn Authorization Server (AS), Identity Provider (IdP) hoặc hệ thống IAM/provisioning, tùy kiến trúc.
+**A resource server is not the default place to verify passwords, mint ID tokens, register users, or issue access tokens.** Those responsibilities belong to other components, such as the Authorization Server (AS), Identity Provider (IdP), or IAM/provisioning system, depending on architecture.
 
-Ví dụ:
+Example:
 
-- `billing-api` là RS cung cấp hóa đơn.
-- `reporting-api` là RS cung cấp báo cáo.
-- Authorization Server phát hành access token cho client được phép gọi API.
-- RS kiểm tra token **đúng issuer, audience, loại token, thời hạn và điều kiện sử dụng**, rồi kiểm tra **quyền trên hành động và tài nguyên thực tế**.
+- `billing-api` is an RS serving invoices.
+- `reporting-api` is an RS serving reports.
+- The Authorization Server issues access tokens to clients permitted to call the API.
+- The RS validates tokens for **correct issuer, audience, token type, lifetime, and usage constraints**, then evaluates **permissions on the actual action and resource**.
 
-Một token hợp lệ chỉ là đầu vào cho quyết định. Không phải mọi token có chữ ký đúng đều được phép gọi mọi API, và không phải mọi người dùng có quyền `invoice.read` đều được xem tất cả hóa đơn.
+A valid token is only an input to the decision. Not every token with a valid signature is permitted to call every API, and not every user with `invoice.read` may view all invoices.
 
-## 2. Phân biệt Resource Server với các thành phần OAuth/OIDC khác
+## 2. Distinguishing Resource Server from Other OAuth/OIDC Components
 
-| Thành phần | Trách nhiệm chính | Không nên nhầm với |
+| Component | Primary Responsibility | Do Not Confuse With |
 |---|---|---|
-| **Resource Owner** | Chủ thể có thẩm quyền đối với việc cho phép truy cập tài nguyên theo mô hình OAuth | Không luôn là người đang trực tiếp gọi API |
-| **Client** | Ứng dụng yêu cầu hoặc dùng token để truy cập RS | Không đương nhiên là Resource Owner |
-| **Authorization Server (AS)** | Xác thực client/điều kiện phù hợp, xử lý authorization grant, phát hành token | Không tự động là API lưu toàn bộ dữ liệu nghiệp vụ |
-| **Identity Provider (IdP)** | Xác thực danh tính và cung cấp kết quả xác thực, thường qua OIDC/SAML | Không thay kiểm soát quyền trên từng hóa đơn |
-| **OpenID Connect Relying Party (RP)** | Client dùng OIDC để xác thực người dùng | Không được dùng ID token như access token API |
-| **Resource Server (RS)** | Nhận access token và bảo vệ endpoint/dữ liệu | Không tự phát token chỉ bằng việc kiểm tra JWT |
-| **Identity Governance / Provisioning** | Quản lý user, group, role và quyền theo JML, có thể dùng SCIM/API | Không đồng nghĩa giao thức OAuth để gọi resource |
-| **Policy Decision Point / Policy Enforcement Point** | Ra quyết định / thực thi authorization, có thể nằm trong API, gateway hoặc dịch vụ policy | Không nhất thiết là hai sản phẩm tách rời |
+| **Resource Owner** | Entity authorized to permit resource access under the OAuth model | Not always the party directly calling the API |
+| **Client** | Application requesting or using tokens to access the RS | Not automatically the Resource Owner |
+| **Authorization Server (AS)** | Authenticates clients/conditions as needed, processes authorization grants, issues tokens | Not automatically the API storing all business data |
+| **Identity Provider (IdP)** | Authenticates identities and delivers authentication results, typically via OIDC/SAML | Does not replace permission checks on individual invoices |
+| **OpenID Connect Relying Party (RP)** | Client using OIDC to authenticate users | Must not use ID tokens as API access tokens |
+| **Resource Server (RS)** | Receives access tokens and protects endpoints/data | Does not self-issue tokens merely by validating JWTs |
+| **Identity Governance / Provisioning** | Manages users, groups, roles, and permissions per JML, possibly using SCIM/APIs | Not the OAuth protocol for calling resources |
+| **Policy Decision Point / Policy Enforcement Point** | Makes / enforces authorization decisions; may sit in the API, gateway, or policy service | Not necessarily two separate products |
 
-Trong OIDC, một Authorization Server có hỗ trợ OIDC cũng đóng vai trò **OpenID Provider (OP)** khi phát hành thông tin xác thực danh tính theo giao thức. Nhưng một RS có thể phục vụ API không hề dùng OIDC, ví dụ API được gọi qua OAuth Client Credentials.
+In OIDC, an Authorization Server supporting OIDC also acts as an **OpenID Provider (OP)** when emitting protocol authentication details. Yet an RS may serve APIs that do not use OIDC at all, such as APIs invoked via OAuth Client Credentials.
 
-### 2.1. OAuth chủ yếu giải quyết ủy quyền, OIDC bổ sung danh tính
+### 2.1. OAuth Primarily Solves Authorization; OIDC Adds Identity
 
-- **OAuth 2.0:** định nghĩa khung ủy quyền để một client nhận và sử dụng access token gọi resource theo phạm vi được phép.
-- **OIDC:** lớp định danh xây trên OAuth 2.0, bổ sung ID token và các quy tắc xác thực user.
-- **RS:** thường quan tâm **access token** và policy truy cập của API; không nên lấy ID token của OIDC để thay thế access token.
+- **OAuth 2.0:** defines an authorization framework for a client to obtain and use access tokens to call resources within granted scopes.
+- **OIDC:** an identity layer built on OAuth 2.0, adding ID tokens and user authentication rules.
+- **RS:** primarily cares about **access tokens** and API access policies; it should not accept OIDC ID tokens in place of access tokens.
 
-OAuth không tự chứng minh một người dùng đã hoàn tất MFA theo mức mong muốn. Nếu quyết định API cần ngữ cảnh xác thực, phải có hợp đồng tin cậy về nguồn và cách truyền/kiểm tra dữ liệu đó, thay vì tự đọc một trường từ trình duyệt.
+OAuth does not by itself prove a user completed MFA to a desired level. If an API decision requires authentication context, there must be a trusted contract regarding the source and how that data is conveyed/checked, rather than reading an arbitrary browser-supplied field.
 
-## 3. Luồng truy cập một Resource Server
+## 3. Flow of Accessing a Resource Server
 
-Giả sử ứng dụng CRM có client `crm-web`, Authorization Server `login.corp.example` và API `crm-api`.
+Suppose a CRM application has client `crm-web`, Authorization Server `login.corp.example`, and API `crm-api`.
 
 ~~~mermaid
 sequenceDiagram
-    participant U as Người dùng
+    participant U as User
     participant C as Client / CRM Web
     participant AS as Authorization Server / IdP
     participant RS as Resource Server / CRM API
-    U->>C: Mở CRM và yêu cầu xem ticket
-    C->>AS: Bắt đầu OAuth/OIDC flow được hỗ trợ
-    AS->>U: Xác thực và kiểm tra điều kiện truy cập
-    U-->>AS: Hoàn tất phương thức được yêu cầu
+    U->>C: Open CRM and request to view tickets
+    C->>AS: Initiate supported OAuth/OIDC flow
+    AS->>U: Authenticate and evaluate access conditions
+    U-->>AS: Complete required method
     AS-->>C: Authorization result
-    C->>AS: Đổi authorization code kèm bằng chứng thích hợp
-    AS-->>C: Access token dành cho CRM API
-    C->>RS: GET /tickets kèm access token
-    RS->>RS: Xác minh token, audience, thời hạn và policy
-    RS->>RS: Kiểm tra quyền trên từng ticket/tenant
-    RS-->>C: 200 dữ liệu được phép hoặc 401/403
+    C->>AS: Exchange authorization code with appropriate proof
+    AS-->>C: Access token for CRM API
+    C->>RS: GET /tickets with access token
+    RS->>RS: Validate token, audience, lifetime, and policy
+    RS->>RS: Check permissions per ticket/tenant
+    RS-->>C: 200 authorized data or 401/403
 ~~~
 
-Đây là mô hình **Authorization Code Flow** đơn giản hóa; trong triển khai công khai, PKCE và các biện pháp bảo vệ flow khác phải theo cấu hình phù hợp. Token có thể được lưu và gửi bởi backend-for-frontend (BFF) thay vì trực tiếp ở trình duyệt, tùy kiến trúc.
+This is a simplified **Authorization Code Flow**; in public deployments, PKCE and other flow protections must follow appropriate configuration. Tokens may be stored and sent by a backend-for-frontend (BFF) instead of directly by the browser, depending on architecture.
 
-### 3.1. Luồng client credentials
+### 3.1. Client Credentials Flow
 
-Không phải lúc nào RS cũng phục vụ yêu cầu đại diện một người dùng. Một ứng dụng định kỳ `invoice-sync` có thể dùng **Client Credentials Grant** để xin token với quyền máy–máy. AS cấp token cho client/workload theo trust và policy; RS phải nhận biết đây là **application principal**, không giả định có nhân viên đang thao tác.
+An RS does not always serve requests on behalf of a user. A scheduled application `invoice-sync` can use the **Client Credentials Grant** to request a token with machine-to-machine permissions. The AS issues a token to the client/workload per trust and policy; the RS must recognize this as an **application principal** rather than assuming an employee is operating.
 
 ~~~mermaid
 sequenceDiagram
     participant W as Workload / Invoice Sync
     participant AS as Authorization Server
     participant RS as Resource Server
-    W->>AS: Token request với client authentication hợp lệ
-    AS->>AS: Xác minh client, scopes, audience và policy
-    AS-->>W: Access token cho billing-api
-    W->>RS: GET /export với access token
-    RS->>RS: Xác minh token và app-only permissions
-    RS-->>W: Dữ liệu đúng phạm vi hoặc từ chối
+    W->>AS: Token request with valid client authentication
+    AS->>AS: Validate client, scopes, audience, and policy
+    AS-->>W: Access token for billing-api
+    W->>RS: GET /export with access token
+    RS->>RS: Validate token and app-only permissions
+    RS-->>W: Scoped data or denial
 ~~~
 
-Không dùng tài khoản cá nhân của nhân viên cùng OTP/MFA tương tác để cho job tự chạy. Workload nên có principal, credential/trust, owner và vòng đời riêng.
+Do not use an employee's personal account and interactive OTP/MFA for automated jobs. Workloads should have dedicated principals, credentials/trusts, owners, and lifecycles.
 
-## 4. Resource server nhận những loại token nào?
+## 4. What Token Types Does a Resource Server Receive?
 
-### 4.1. Access token
+### 4.1. Access Token
 
-**Access token** là credential client xuất trình cho RS khi truy cập tài nguyên được bảo vệ. AS định nghĩa định dạng và các quy tắc xác minh; RS phải dựa vào hợp đồng integration chính thức.
+An **access token** is the credential presented by a client to an RS when accessing protected resources. The AS defines the format and verification rules; the RS must rely on a formal integration contract.
 
-Token có thể là:
+Tokens may be:
 
-- **Opaque/reference token:** chuỗi không có ý nghĩa tự giải mã tại RS; RS thường dùng token introspection hoặc cơ chế xác minh đã được thiết lập.
-- **JWT access token:** token chứa claims có chữ ký và được RS kiểm tra theo profile/hợp đồng của AS.
-- **Sender-constrained token:** token bị ràng buộc với một khóa/chứng chỉ của client như DPoP hoặc mutual TLS, nếu cả AS và RS hỗ trợ.
+- **Opaque/reference token:** a string without self-decoding meaning at the RS; the RS typically uses token introspection or an established validation mechanism.
+- **JWT access token:** a signed token containing claims validated by the RS against an AS profile/contract.
+- **Sender-constrained token:** a token bound to a client key/certificate such as DPoP or mutual TLS, if supported by both AS and RS.
 
-Không mặc định rằng chuỗi có ba đoạn phân cách bằng dấu chấm là **đủ tin cậy**. Token cần được xác minh đầy đủ và đúng loại.
+Never assume a three-segment dot-separated string is **automatically trustworthy**. Tokens must be thoroughly validated and of the right type.
 
-### 4.2. ID token trong OIDC
+### 4.2. ID Token in OIDC
 
-**ID token** chứng minh sự kiện xác thực user cho client/RP được chỉ định theo OIDC. ID token thường có audience là **client ID**. RS không nên chấp nhận ID token để gọi API chỉ vì nó có chữ ký từ cùng IdP.
+An **ID token** proves a user authentication event for a designated OIDC client/RP. Its audience is typically the **client ID**. An RS must not accept an ID token for calling an API merely because it carries a signature from the same IdP.
 
-| Loại token | Bên nhận chính | Mục đích |
+| Token Type | Primary Recipient | Purpose |
 |---|---|---|
-| **ID token** | OIDC client/RP | Thông tin và kết quả xác thực user |
-| **Access token** | Resource Server/API có audience thích hợp | Quyền truy cập tài nguyên được bảo vệ |
-| **Refresh token** | Client tương tác với Authorization Server theo policy | Xin access token mới; thường không gửi cho RS |
+| **ID token** | OIDC client/RP | User authentication info and result |
+| **Access token** | Resource Server/API with matching audience | Authorization to access protected resources |
+| **Refresh token** | Client interacting with Authorization Server per policy | Obtain new access tokens; normally not sent to RS |
 
-API phải từ chối ID token dùng sai mục đích, kể cả khi token chứa email, tên người dùng hoặc nhóm.
+The API must reject misused ID tokens, even if they contain email, username, or groups.
 
-### 4.3. Access token không nhất thiết là JWT
+### 4.3. Access Tokens Need Not Be JWTs
 
-OAuth 2.0 không yêu cầu mọi access token đều có định dạng JWT. Một số nền tảng dùng token tham chiếu; đó không phải lỗi thiết kế. Quan trọng là RS có cách **xác nhận tính hợp lệ, mục đích sử dụng, chủ thể, quyền và trạng thái** đáng tin cậy.
+OAuth 2.0 does not require every access token to use the JWT format. Some platforms use reference tokens; that is not a design flaw. What matters is that the RS has a reliable way to **confirm validity, intended purpose, subject, permissions, and status**.
 
-## 5. Bearer token và việc bảo vệ token trên đường truyền
+## 5. Bearer Tokens and Protecting Tokens in Transit
 
-Với **bearer token**, bất kỳ bên nào sở hữu token hợp lệ đều có thể sử dụng nó trong phạm vi chính sách cho đến khi token hết hạn/bị thu hồi, trừ khi có các biện pháp ràng buộc bổ sung.
+With a **bearer token**, any party possessing a valid token can use it within policy until it expires or is revoked, unless additional binding measures apply.
 
-Ví dụ HTTP đơn giản:
+Simple HTTP example:
 
 ~~~http
 GET /v1/invoices/INV-2048 HTTP/1.1
@@ -135,26 +135,26 @@ Authorization: Bearer <access-token>
 Accept: application/json
 ~~~
 
-Chuỗi `<access-token>` là chỗ giữ chỗ, không phải token thật. Yêu cầu phải dùng **HTTPS/TLS** và biện pháp bảo vệ phù hợp; không đặt token trong URL query để tránh lộ qua log, lịch sử trình duyệt hoặc header tham chiếu.
+`<access-token>` is a placeholder, not a real token. Requests must use **HTTPS/TLS** and appropriate safeguards; never place tokens in URL query parameters to avoid exposure in logs, browser history, or referrer headers.
 
-Các nguyên tắc:
+Principles:
 
-- Không ghi token thô trong log, exception, tracing, analytics hoặc ảnh chụp lỗi.
-- Không cấp token cho client không có quyền hoặc audience không phù hợp.
-- Hạn chế scope, thời hạn và quyền trong token theo nhu cầu.
-- Không truyền access token tùy tiện cho một dịch vụ downstream chỉ vì “cùng nội bộ”.
-- Không dựa vào Base64 decode của JWT để kết luận token đã được xác minh.
-- Khi dùng token sender-constrained, RS còn phải kiểm tra **bằng chứng sở hữu khóa** theo profile, không chỉ kiểm tra signature của access token.
+- Never log raw tokens in logs, exceptions, traces, analytics, or error screenshots.
+- Never issue tokens to unauthorized clients or wrong audiences.
+- Restrict token scopes, lifetimes, and permissions to need.
+- Never arbitrarily pass an access token downstream merely because services are “internal.”
+- Never rely on Base64 decoding a JWT to conclude a token is verified.
+- When using sender-constrained tokens, the RS must also verify **proof of key possession** per profile, not just the access token signature.
 
-### 5.1. Không lấy token từ nhiều vị trí không kiểm soát
+### 5.1. Do Not Accept Tokens from Uncontrolled Locations
 
-Theo kiểu truyền bearer token qua HTTP, header `Authorization: Bearer` là lựa chọn phổ biến. Tránh cho phép đồng thời token từ header, cookie, URL và trường body một cách tùy tiện vì sẽ khó xác định token nào được ưu tiên và tăng nguy cơ rò rỉ.
+For HTTP bearer transport, the `Authorization: Bearer` header is the common choice. Avoid arbitrarily accepting tokens simultaneously from headers, cookies, URLs, and body fields, which makes token precedence ambiguous and increases leakage risk.
 
-Nếu gateway hoặc BFF chuyển danh tính sang backend, phải thiết kế lại trust boundary: backend chỉ tin **thông tin đã được gateway xác thực qua kênh nội bộ bảo vệ**, không tin header `X-User-Role: admin` mà client Internet tự đặt.
+If a gateway or BFF forwards identity to a backend, redesign the trust boundary: the backend trusts only **information verified by the gateway over a protected internal channel**, never an `X-User-Role: admin` header set by an Internet client.
 
-## 6. JWT access token: Resource server cần xác minh những gì?
+## 6. JWT Access Tokens: What Must a Resource Server Verify?
 
-Giả sử Authorization Server phát hành **JWT access token** theo một hợp đồng/profile rõ ràng. Payload minh họa:
+Suppose an Authorization Server issues a **JWT access token** under an explicit contract/profile. Illustrative payload:
 
 ~~~json
 {
@@ -171,49 +171,49 @@ Giả sử Authorization Server phát hành **JWT access token** theo một hợ
 }
 ~~~
 
-Đây là dữ liệu **giả lập** để giải thích claims, không phải access token có giá trị và cũng không biểu diễn mọi claim bắt buộc của một profile cụ thể.
+This is **mock** data explaining claims, not a valid access token, nor does it represent all mandatory claims of any specific profile.
 
-### 6.1. Danh sách kiểm tra tối thiểu
+### 6.1. Minimum Verification Checklist
 
-1. **Thuật toán chữ ký:** chỉ chấp nhận thuật toán được AS và RS cấu hình cho loại token đó; từ chối `alg=none` hoặc thuật toán bất ngờ.
-2. **Chữ ký:** xác minh bằng khóa tin cậy được phân phối qua cấu hình/metadata/JWKS của issuer đã phê duyệt; không tự tin một URL khóa do input token tùy ý dẫn tới.
-3. **Issuer (`iss`):** khớp issuer được phép của đúng môi trường/tenant. Cùng một vendor không có nghĩa mọi tenant đều đáng tin.
-4. **Audience (`aud`):** phải chứa định danh RS/API phù hợp theo hợp đồng; không chấp nhận token phát cho API khác.
-5. **Thời hạn (`exp`, `nbf` và quy tắc thời gian):** token đang trong khoảng hợp lệ, chỉ cho phép clock skew có kiểm soát.
-6. **Loại token/profile:** phân biệt JWT access token với ID token hoặc JWT dùng mục đích khác; nếu có `typ`, chỉ diễn giải theo profile được chấp thuận.
-7. **Subject và client:** giải thích `sub`, `client_id` hoặc claims tương ứng theo ngữ nghĩa issuer, phân biệt delegated user và app-only.
-8. **Scopes/permissions:** chỉ dùng claims đã xác minh, có ngữ nghĩa được hợp đồng hóa và phù hợp action.
-9. **Tenant/resource constraints:** kiểm tra tenant, region, owner và điều kiện đối với tài nguyên được yêu cầu.
-10. **Token binding:** nếu token sender-constrained, kiểm tra DPoP/mTLS proof hoặc chứng chỉ theo cơ chế cấu hình.
+1. **Signature algorithm:** accept only algorithms configured by the AS and RS for that token type; reject `alg=none` or unexpected algorithms.
+2. **Signature:** verify with a trusted key distributed via configuration/metadata/JWKS of an approved issuer; never trust an arbitrary key URL directed by the input token.
+3. **Issuer (`iss`):** match an allowed issuer for the right environment/tenant. Sharing a vendor does not make every tenant trustworthy.
+4. **Audience (`aud`):** must contain the matching RS/API identifier per contract; reject tokens issued for other APIs.
+5. **Lifetime (`exp`, `nbf`, and time rules):** token is within its valid window, allowing only bounded clock skew.
+6. **Token type/profile:** distinguish JWT access tokens from ID tokens or JWTs used for other purposes; if `typ` is present, interpret only per approved profile.
+7. **Subject and client:** interpret `sub`, `client_id`, or equivalent claims per issuer semantics, distinguishing delegated users from app-only.
+8. **Scopes/permissions:** use only verified claims with contracted semantics matching the action.
+9. **Tenant/resource constraints:** validate tenant, region, owner, and conditions on the requested resource.
+10. **Token binding:** if sender-constrained, verify DPoP/mTLS proof or certificate per configured mechanism.
 
-**Không phải tất cả claims minh họa đều bắt buộc có trong mọi access token**, và một số hệ thống dùng `scp`, `roles` hoặc claims riêng thay cho `scope`. Đừng tự áp dụng ngữ nghĩa của một provider lên provider khác.
+**Not all illustrative claims are mandatory in every access token**, and some systems use `scp`, `roles`, or custom claims instead of `scope`. Never assume one provider's claim semantics apply to another.
 
-### 6.2. Cảnh giác token substitution và algorithm confusion
+### 6.2. Guard Against Token Substitution and Algorithm Confusion
 
-Một hệ thống có thể dùng cùng IdP phát hành ID token cho web client và access token cho API. Nếu RS chỉ kiểm tra chữ ký mà bỏ qua audience, token dành cho client khác có thể bị dùng sai mục đích. Đây là **token substitution**.
+A system may use the same IdP to issue ID tokens to web clients and access tokens to APIs. If an RS validates signatures while skipping audience checks, a token meant for another client can be misused. This is **token substitution**.
 
-Tương tự, RS không nên để giá trị `alg`, `kid`, `jku` hoặc URL bất kỳ do token mang theo quyết định một cách không kiểm soát nguồn khóa tin cậy. JWKS phải được lấy từ cấu hình đã xác minh của issuer, có chính sách rotation, caching và xử lý khóa không nhận diện được.
+Similarly, an RS must never let token-carried `alg`, `kid`, `jku`, or arbitrary URLs control trusted key selection without safeguards. JWKS must come from verified issuer configuration, with policies for rotation, caching, and handling unrecognized keys.
 
-### 6.3. Phân biệt `sub` trong token user và app-only
+### 6.3. Distinguish `sub` in User vs. App-Only Tokens
 
-Với delegated user access, `sub` có thể định danh user theo issuer. Với client credentials, tùy authorization server/profile, `sub` có thể đại diện client hoặc một chủ thể kỹ thuật. **Không được suy ra `sub` luôn là employee ID**.
+In delegated user access, `sub` can identify a user per issuer. In client credentials, depending on the authorization server/profile, `sub` may represent a client or technical principal. **Never assume `sub` is always an employee ID**.
 
-Để tránh cấp sai quyền, API nên định nghĩa rõ:
+To avoid mis-granting permissions, an API should clearly define:
 
-- Token nào có user context được AS xác nhận?
-- Token nào là app-only?
-- Scope/role nào dành cho người dùng và scope/role nào dành cho workload?
-- Có được phép impersonation/delegation không và có bằng chứng ủy quyền riêng không?
+- Which tokens carry an AS-confirmed user context?
+- Which tokens are app-only?
+- Which scopes/roles belong to users and which belong to workloads?
+- Is impersonation/delegation allowed, and is there separate authorization evidence?
 
-Không lấy email hoặc tên hiển thị làm identity key để kiểm tra quyền trên database.
+Never use email or display name as an identity key for database permission checks.
 
-## 7. Opaque token và token introspection
+## 7. Opaque Tokens and Token Introspection
 
-Với **opaque access token**, RS thường không tự xác minh bằng chữ ký JWT. Nó cần sử dụng **token introspection** hoặc kênh kiểm tra mà authorization server hỗ trợ và được cấu hình.
+With **opaque access tokens**, an RS typically cannot verify them locally via JWT signatures. It must use **token introspection** or a verification channel supported and configured by the authorization server.
 
-Trong mô hình introspection (ví dụ OAuth 2.0 Token Introspection), RS xác thực với AS theo cơ chế được phê duyệt, hỏi trạng thái token và nhận thông tin phù hợp.
+In introspection (e.g., OAuth 2.0 Token Introspection), the RS authenticates to the AS via an approved mechanism, queries token status, and receives relevant info.
 
-Ví dụ phản hồi introspection **minh họa**:
+**Illustrative** introspection response example:
 
 ~~~json
 {
@@ -227,86 +227,86 @@ Ví dụ phản hồi introspection **minh họa**:
 }
 ~~~
 
-Không coi `active=true` là quyết định cho phép mọi thao tác. RS vẫn cần kiểm tra audience, scope, tenant, user/account state hoặc điều kiện cần thiết theo contract, và thực thi authorization tại tài nguyên.
+Never treat `active=true` as blanket permission for every operation. The RS must still verify audience, scope, tenant, user/account state, or required contract conditions, and enforce resource authorization.
 
-### 7.1. Phản hồi introspection không phải dữ liệu từ client
+### 7.1. Introspection Responses Are Not Client Input
 
-RS chỉ tin phản hồi đến từ endpoint introspection được cấu hình qua kênh bảo vệ và có **client authentication/authorization** đúng. Không cho phép caller tự gửi JSON `{"active":true}` hoặc chọn endpoint introspection tùy ý.
+The RS trusts only responses from the configured introspection endpoint over a protected channel with proper **client authentication/authorization**. Never allow callers to submit `{"active":true}` JSON or choose arbitrary introspection endpoints.
 
-### 7.2. Caching và giới hạn thu hồi
+### 7.2. Caching and Revocation Limits
 
-Introspection có thể cần request mạng mỗi lần hoặc kết quả được cache có hạn. Điều này tạo đánh đổi:
+Introspection may require a network request per call or bounded result caching. This creates trade-offs:
 
-- **Không cache:** có thể cập nhật trạng thái nhanh hơn nhưng tăng độ trễ/phụ thuộc mạng.
-- **Cache có TTL ngắn:** giảm tải, nhưng token đã bị thu hồi có thể còn được chấp nhận đến hết TTL cache.
-- **Cache quá lâu:** làm tăng cửa sổ quyền tồn dư sau Mover/Leaver.
+- **No cache:** reflects status updates faster but increases latency/network dependency.
+- **Short-TTL cache:** reduces load, though a revoked token can remain accepted until cache TTL expires.
+- **Overly long cache:** widens the residual access window after Mover/Leaver.
 
-Quyết định cache nên dựa trên mức rủi ro tài nguyên, thời hạn token, hợp đồng AS và cơ chế xử lý sự cố. Khi introspection không khả dụng, API nhạy cảm không nên mặc định cho phép mọi token chưa được xác minh (*fail-open*).
+Caching decisions should weigh resource risk, token lifetime, AS contract, and incident handling. When introspection is unavailable, sensitive APIs must not default to permitting unverified tokens (*fail-open*).
 
-### 7.3. JWT offline verification cũng có giới hạn
+### 7.3. Offline JWT Verification Also Has Limits
 
-JWT có thể được RS xác minh cục bộ mà không cần hỏi AS mỗi request. Nhưng chữ ký và `exp` hợp lệ **không cho biết** user vừa nghỉ việc hay quyền vừa bị thu hồi, trừ khi RS có thêm cơ chế kiểm tra trạng thái, danh sách thu hồi, token ngắn hạn hoặc policy tái đánh giá phù hợp.
+JWTs can be validated locally by an RS without querying the AS per request. However, a valid signature and `exp` **do not reveal** whether a user just left or had permissions revoked, unless the RS employs additional status checks, revocation lists, short-lived tokens, or appropriate re-evaluation policies.
 
-**JWT vs opaque token không phải cuộc so sánh “cái nào an toàn tuyệt đối”.** Lựa chọn phải đi cùng chiến lược revocation, session, latency, caching và điều kiện authorization.
+**JWT vs. opaque token is not a contest over “which is absolutely secure.”** The choice must pair with strategies for revocation, sessions, latency, caching, and authorization rules.
 
-## 8. Sender-constrained access token: DPoP và mutual TLS
+## 8. Sender-Constrained Access Tokens: DPoP and Mutual TLS
 
-Bearer token có rủi ro bị dùng lại nếu bị đánh cắp. Một số kiến trúc hỗ trợ **sender-constrained tokens**: token ràng buộc với bằng chứng client sở hữu một khóa.
+Bearer tokens risk replay if stolen. Some architectures support **sender-constrained tokens**: tokens bound to proof that the client possesses a key.
 
 ### 8.1. DPoP (Demonstrating Proof of Possession)
 
-Với DPoP, client tạo bằng chứng dạng JWT được ký bằng khóa riêng của mình và gửi kèm yêu cầu. Access token có thể chứa thông tin ràng buộc với public key, ví dụ `cnf.jkt`, theo hợp đồng profile.
+With DPoP, the client creates a JWT-formatted proof signed with its private key and sends it alongside the request. The access token can include binding metadata to the public key, such as `cnf.jkt`, per the profile contract.
 
-Resource server phải kiểm tra phù hợp:
+The resource server must perform appropriate checks:
 
-- DPoP proof có chữ ký đúng với khóa được công bố trong proof.
-- Token được ràng buộc với public key/thumbprint tương ứng.
-- HTTP method và URI đích phù hợp, dựa theo thông tin trong proof.
-- Thời điểm, giá trị nhận diện proof và chống replay (ví dụ `jti`, `iat`, nonce khi áp dụng).
-- Ràng buộc access token với proof theo yêu cầu của profile (như `ath` khi cần).
+- The DPoP proof signature matches the public key published inside the proof.
+- The access token is bound to the matching public key/thumbprint.
+- HTTP method and target URI match the values inside the proof.
+- Timestamps, proof identifiers, and replay protections (e.g., `jti`, `iat`, `nonce` when applicable).
+- Access token binding to the proof per profile requirements (such as `ath` when required).
 
-**Chỉ thấy header `DPoP` không đủ** để nói token có proof-of-possession. Phải xác minh toàn bộ quan hệ giữa proof, access token và request.
+**Merely seeing a `DPoP` header is insufficient** to claim proof-of-possession. The full relationship among proof, access token, and request must be verified.
 
 ### 8.2. Mutual TLS (mTLS)
 
-Với mTLS sender-constrained access token, token có thể ràng buộc với chứng chỉ client theo profile thích hợp, ví dụ thông tin xác nhận `cnf.x5t#S256`. RS phải xác minh kết nối mTLS/chứng chỉ và quan hệ binding với token.
+With mTLS sender-constrained access tokens, tokens can bind to a client certificate per profile, such as `cnf.x5t#S256` confirmation info. The RS must verify the mTLS connection/certificate and its binding to the token.
 
-Nếu TLS chấm dứt tại reverse proxy, phải thiết kế cách truyền chứng cứ chứng chỉ đến RS qua **kênh nội bộ đáng tin**, không tin header chứng chỉ do Internet client tự khai. Khả năng hỗ trợ mTLS giữa gateway, mesh và app cần được xác minh theo deployment.
+If TLS terminates at a reverse proxy, design a **trusted internal channel** to pass certificate evidence to the RS rather than trusting certificate headers supplied by Internet clients. Support for mTLS across gateways, meshes, and apps must be verified per deployment.
 
-### 8.3. Bảo vệ thêm nhưng không thay quyền
+### 8.3. Extra Protection Does Not Replace Authorization
 
-Token sender-constrained giúp giảm một số rủi ro sử dụng token bị đánh cắp. Nó **không** biến một client thành admin, không sửa lỗi IDOR/BOLA và không tự thu hồi quyền sai. Scope, tenant, role và quyền tài nguyên vẫn phải được kiểm tra.
+Sender-constrained tokens mitigate certain stolen-token replay risks. They **do not** elevate a client to admin, fix IDOR/BOLA bugs, or revoke stale permissions. Scopes, tenants, roles, and resource permissions still must be checked.
 
-## 9. Scope, role và quyền trên từng đối tượng
+## 9. Scopes, Roles, and Per-Object Permissions
 
-Resource server phải phân biệt **phạm vi ủy quyền ở access token** với **quyền nghiệp vụ trên tài nguyên thực**.
+Resource servers must distinguish **authorization scopes on an access token** from **business permissions on real resources**.
 
-Ví dụ scope `invoice.read` cho biết client được phép yêu cầu chức năng đọc hóa đơn theo chính sách. Nó **không tự chứng minh** user có quyền đọc hóa đơn của mọi chi nhánh hoặc mọi khách hàng.
+For example, `invoice.read` indicates the client is allowed to invoke invoice-reading functionality per policy. It **does not prove** the user may read invoices of every branch or every customer.
 
-| Lớp kiểm soát | Câu hỏi | Ví dụ |
+| Control Layer | Question | Example |
 |---|---|---|
-| Token validity | Credential dành cho API này có hợp lệ không? | `iss`, signature, `aud`, `exp` |
-| Coarse-grained scope | Client/token có được gọi loại chức năng này? | `invoice.read` |
-| RBAC | Principal có role nghiệp vụ cần thiết không? | `billing.viewer` |
-| ABAC | Thuộc tính subject, object, action, environment có phù hợp không? | `principal.region == invoice.region` |
-| Object-level authorization | User/client có quyền với **hóa đơn cụ thể** không? | `invoice.tenantId == principal.tenantId` |
-| SoD / transaction controls | Có xung đột giữa tạo và phê duyệt không? | Không tự duyệt khoản đã tạo |
-| Auth assurance / step-up | Thao tác có yêu cầu MFA đủ mạnh/mới không? | Duyệt khoản nhạy cảm |
-| Device / context | Thiết bị, mạng hoặc rủi ro có thỏa policy không? | Managed + compliant nếu policy yêu cầu |
+| Token validity | Is the credential valid for this API? | `iss`, signature, `aud`, `exp` |
+| Coarse-grained scope | May the client/token invoke this category of function? | `invoice.read` |
+| RBAC | Does the principal hold the required business role? | `billing.viewer` |
+| ABAC | Do subject, object, action, and environment attributes align? | `principal.region == invoice.region` |
+| Object-level authorization | Is the user/client permitted for the **specific invoice**? | `invoice.tenantId == principal.tenantId` |
+| SoD / transaction controls | Is there a conflict between creation and approval? | Cannot approve own created payment |
+| Auth assurance / step-up | Does the operation require strong/recent MFA? | Approving sensitive disbursements |
+| Device / context | Do device, network, or risk signals satisfy policy? | Managed + compliant if policy requires |
 
-Một token có `scope=invoice.read` không đủ để tải `/invoices/{id}` nếu object thuộc tenant khác. Nếu API bỏ kiểm tra object-level, có nguy cơ **Broken Object Level Authorization (BOLA/IDOR)**.
+A token carrying `scope=invoice.read` is not sufficient to fetch `/invoices/{id}` if the object belongs to another tenant. Skipping object-level checks creates **Broken Object Level Authorization (BOLA/IDOR)** risks.
 
-### 9.1. Authorization thực thi tại RS hoặc tầng tin cậy phù hợp
+### 9.1. Enforcing Authorization at the RS or Appropriate Trust Layer
 
-Có thể dùng gateway kiểm tra token và scope đầu vào; song RS vẫn phải có bảo đảm rằng **quyền trên tài nguyên cụ thể** được kiểm tra. Nếu chính sách nằm tại một dịch vụ trung tâm, RS phải truyền đủ thông tin và nhận quyết định đáng tin, không tự tin rằng gateway đã biết chính xác mọi dữ liệu nghiệp vụ.
+A gateway can handle initial token and scope checks; however, the RS must still ensure **permissions on the specific resource** are enforced. If policies reside in a centralized service, the RS must pass sufficient context and receive trusted decisions rather than assuming the gateway knows every business detail.
 
-### 9.2. Scope không đồng nghĩa đã có consent cho mọi dữ liệu
+### 9.2. Scope Does Not Equal Consent for All Data
 
-Trong OAuth, authorization grant/consent theo client và policy không tự tạo quyền trên một hồ sơ mà resource owner/đơn vị nghiệp vụ không cho phép. API cần kết hợp token scopes với entitlement, ownership và ràng buộc tổ chức.
+In OAuth, a grant/consent for a client and policy does not create access rights to a record forbidden by the resource owner or business unit. APIs must combine token scopes with entitlements, ownership, and organizational constraints.
 
-## 10. Ví dụ xử lý request tại Resource Server
+## 10. Example Request Handling at a Resource Server
 
-Giả sử API có endpoint `GET /v1/invoices/{invoiceId}`. Chúng ta cần kiểm tra token và quyền tại hóa đơn được yêu cầu.
+Suppose an API exposes `GET /v1/invoices/{invoiceId}`. We need to validate the token and authorize access to the requested invoice.
 
 ~~~text
 function getInvoice(request):
@@ -340,33 +340,33 @@ function getInvoice(request):
     return HTTP_200_WITH_ALLOWED_INVOICE_FIELDS(invoice)
 ~~~
 
-Đây là **pseudocode đào tạo**, không phải code production. Trong thực tế:
+This is **training pseudocode**, not production code. In practice:
 
-- Đừng trả ra dữ liệu object trước khi kiểm tra tenant/owner.
-- Không tin `tenantId` hoặc `role` do client tự nhập nếu chưa đối chiếu nguồn tin cậy.
-- Với tài nguyên không thuộc quyền, có thể dùng 404 để tránh tiết lộ sự tồn tại theo chính sách, nhưng phải nhất quán và chống suy luận qua mã lỗi/thời gian.
-- Đối với quyền cao, có thể cần dữ liệu trạng thái mới hơn token claims hoặc xác thực bổ sung.
-- Việc kiểm tra proof của DPoP/mTLS, token type và thông tin phiên phải nằm trong `verifyTokenWithConfiguredIssuer` theo hợp đồng thật.
+- Do not return object data before checking tenant/owner.
+- Never trust client-supplied `tenantId` or `role` without verifying against a trusted source.
+- For out-of-bounds resources, 404 may be used to avoid disclosing existence per policy, provided responses are consistent and resist error/timing inference.
+- High-privilege actions may require fresher state than token claims or additional authentication.
+- Checking DPoP/mTLS proofs, token types, and session details must occur inside `verifyTokenWithConfiguredIssuer` per the real contract.
 
-### 10.1. Tại sao phải kiểm tra mỗi request?
+### 10.1. Why Check Every Request?
 
-Kẻ tấn công có thể bỏ qua giao diện web và gọi API trực tiếp. Ẩn nút “Approve” không có giá trị bảo vệ nếu endpoint `POST /invoices/approve` không thực thi policy phía server.
+Attackers can bypass the web UI and call APIs directly. Hiding an “Approve” button provides zero protection if `POST /invoices/approve` lacks server-side policy enforcement.
 
-Một authorization middleware có thể hỗ trợ kiểm tra chung, nhưng kiểm tra **invoice.owner/tenant/SoD** thường cần dữ liệu nghiệp vụ của endpoint. Tính đúng của quyền không được phụ thuộc vào việc user có đi qua màn hình giao diện nào.
+Authorization middleware can assist with common checks, while **invoice.owner/tenant/SoD** checks typically require endpoint-specific business data. Correct authorization must never depend on which UI screen a user navigated through.
 
-## 11. HTTP 401 và 403: trả lỗi đúng khi truy cập bị chặn
+## 11. HTTP 401 and 403: Returning Proper Errors When Blocked
 
-Resource Server dùng mã HTTP để thể hiện điều kiện lỗi, không làm lộ thông tin nhạy cảm.
+Resource Servers use HTTP status codes to signal error conditions without leaking sensitive information.
 
-| Tình huống | Mã thường dùng | Ý nghĩa |
-|---|---:|---|
-| Không có credential truy cập phù hợp | **401 Unauthorized** | Cần cơ chế xác thực/ủy quyền truy cập hợp lệ |
-| Access token không hợp lệ hoặc hết hạn | **401** | Token không thể được chấp nhận |
-| Token hợp lệ nhưng thiếu scope cần thiết | **403 Forbidden** | Có credential nhưng không đủ quyền |
-| Token hợp lệ nhưng principal không được phép xem object | **403** hoặc **404** theo chính sách | Từ chối quyền và cân nhắc không tiết lộ object |
-| Endpoint tồn tại nhưng caller bị cấm theo policy | **403** | Quyền nghiệp vụ không đủ |
+| Situation | Typical Code | Meaning |
+|---|---|---|
+| No suitable access credential supplied | **401 Unauthorized** | Valid access authentication/authorization credential required |
+| Access token invalid or expired | **401** | Token cannot be accepted |
+| Valid token, missing required scope | **403 Forbidden** | Credential present, insufficient permissions |
+| Valid token, principal not allowed to view object | **403** or **404** per policy | Access denied and consider avoiding object disclosure |
+| Endpoint exists, caller forbidden by policy | **403** | Insufficient business permissions |
 
-Với bearer token theo profile tương ứng, RS có thể trả `WWW-Authenticate`:
+With bearer tokens under applicable profiles, an RS may return `WWW-Authenticate`:
 
 ~~~http
 HTTP/1.1 401 Unauthorized
@@ -376,7 +376,7 @@ Content-Type: application/json
 {"error":"unauthorized"}
 ~~~
 
-Khi thiếu scope, ví dụ minh họa:
+When missing a scope, illustrative example:
 
 ~~~http
 HTTP/1.1 403 Forbidden
@@ -386,11 +386,11 @@ Content-Type: application/json
 {"error":"forbidden"}
 ~~~
 
-Chỉ sử dụng `WWW-Authenticate`, mã và thuộc tính theo hợp đồng/giao thức được hỗ trợ. Không đưa token, chi tiết chính sách nội bộ hay dữ liệu người dùng vào thông báo lỗi công khai. **401 trong HTTP có tên lịch sử “Unauthorized” nhưng thường có nghĩa credential xác thực truy cập chưa hợp lệ**; 403 biểu thị không đủ quyền.
+Use `WWW-Authenticate`, error codes, and attributes only per supported protocol/contract. Never expose tokens, internal policy details, or user data in public error messages. **HTTP 401 is historically named “Unauthorized” but typically signifies an invalid/missing access credential**; 403 indicates insufficient authorization.
 
-## 12. Resource Server, API Gateway và hệ thống microservices
+## 12. Resource Servers, API Gateways, and Microservices
 
-Một hệ thống lớn có thể gồm nhiều Resource Server, ví dụ `billing-api`, `customer-api`, `reporting-api`. Gateway có thể xác minh một số điều kiện chung nhưng phải xác định ranh giới tin cậy.
+A large system may comprise multiple Resource Servers, such as `billing-api`, `customer-api`, and `reporting-api`. A gateway can validate common conditions, yet trust boundaries must be defined.
 
 ~~~mermaid
 flowchart LR
@@ -406,248 +406,248 @@ flowchart LR
     AS -->|Issuer config / token validation| R
 ~~~
 
-### 12.1. Gateway không thay kiểm tra ở backend một cách mặc định
+### 12.1. A Gateway Does Not Replace Backend Checks by Default
 
-Nếu gateway chỉ biết `scope=invoice.read`, nó không nhất thiết biết hóa đơn thuộc tenant nào. Backend cần tiếp tục kiểm tra quyền object-level, hoặc sử dụng một cơ chế policy đáng tin đã được chứng minh bao quát dữ liệu đó.
+If a gateway only sees `scope=invoice.read`, it does not necessarily know which tenant owns a given invoice. The backend must continue checking object-level permissions or rely on a trusted policy mechanism proven to cover that data.
 
-Nếu backend tin header `X-Authenticated-User` từ gateway, cần bảo đảm:
+If a backend trusts an `X-Authenticated-User` header from a gateway, ensure:
 
-- Không có đường Internet gọi trực tiếp backend để chèn header giả.
-- Gateway loại bỏ hoặc viết lại header do client tự gửi.
-- Kênh gateway–backend có xác thực và bảo vệ toàn vẹn.
-- Backend kiểm tra danh tính gateway, scope của thông tin chuyển tiếp và giới hạn tin cậy.
+- No direct Internet path reaches the backend to spoof headers.
+- The gateway strips or overwrites client-supplied headers.
+- The gateway–backend channel is authenticated and integrity-protected.
+- The backend verifies the gateway's identity, forwarded data scope, and trust boundaries.
 
-### 12.2. Không chuyển tiếp token nguyên trạng sang mọi API
+### 12.2. Do Not Forward Raw Tokens Across Every API
 
-Token phát cho `billing-api` không nên được `reporting-api` chấp nhận chỉ vì cùng issuer. Các API phải có audience và quyền riêng. Khi backend A cần gọi backend B, hãy chọn thiết kế phù hợp:
+A token issued for `billing-api` should not be accepted by `reporting-api` merely because they share an issuer. APIs must have distinct audiences and permissions. When backend A must call backend B, choose a proper design:
 
-- Token dành riêng cho API B qua cơ chế OAuth tương thích.
-- OAuth token exchange hoặc on-behalf-of flow khi AS hỗ trợ và có quyền ủy quyền rõ.
-- Client credentials của workload A nếu hành động thuộc trách nhiệm riêng của ứng dụng.
-- Giới hạn lại quyền/scope tại API B và tránh truyền danh tính user không có căn cứ.
+- A token specifically scoped/targeted for API B via a compatible OAuth mechanism.
+- OAuth token exchange or on-behalf-of flow when supported by the AS with explicit delegation rights.
+- Workload A's client credentials if the action is part of the application's own responsibilities.
+- Narrowing permissions/scopes at API B and avoiding ungrounded user identity forwarding.
 
-Không làm “đường tắt” bằng cách tắt kiểm tra audience.
+Never take a “shortcut” by disabling audience checks.
 
-### 12.3. Resource indicators và audience hạn chế
+### 12.3. Resource Indicators and Restricted Audience
 
-Một số hệ thống hỗ trợ **resource indicators** để client yêu cầu access token cho một RS cụ thể. Thiết kế nên tránh token “dùng được khắp nơi” khi API có ranh giới dữ liệu và mức rủi ro khác nhau. Việc sử dụng `resource` parameter hay audience cụ thể phải theo hỗ trợ của AS.
+Some systems support **resource indicators** so clients request access tokens targeting a specific RS. Design should avoid “works-everywhere” tokens when APIs have distinct data boundaries and risk profiles. Usage of the `resource` parameter or specific audiences depends on AS support.
 
-## 13. Multi-tenant Resource Server
+## 13. Multi-Tenant Resource Servers
 
-Một RS có thể phục vụ nhiều công ty hoặc tenant. Đây là nơi dễ xảy ra rò rỉ dữ liệu dù token hợp lệ.
+A single RS may serve multiple companies or tenants. This is an easy place for data leaks despite valid tokens.
 
-Ví dụ `billing-api` phục vụ `tenant-A` và `tenant-B`. Một user thuộc `tenant-A` có scope `invoice.read` không được xem `tenant-B` bằng cách đổi invoice ID trong URL.
+For example, `billing-api` serves `tenant-A` and `tenant-B`. A `tenant-A` user with `invoice.read` must not view `tenant-B` invoices by changing the invoice ID in the URL.
 
-Các yêu cầu chính:
+Key requirements:
 
-1. Token được phát bởi issuer/tenant nằm trong danh sách được cho phép.
-2. Account hoặc service principal được liên kết với tenant đúng theo nguồn có thẩm quyền.
-3. Đường dẫn, query, header `tenantId` do client cung cấp được đối chiếu, không tự tin.
-4. Repository/database query áp dụng tenant filtering có kiểm soát và không cho bypass.
-5. Role/entitlement phải gắn với tenant/resource phù hợp, không dùng một role `admin` không namespace cho mọi tenant.
-6. Nếu có B2B federation, external group không tự thành quyền quản trị nội bộ.
-7. Audit ghi lại cả principal, tenant được yêu cầu và tenant thực tế của resource theo chính sách bảo vệ dữ liệu.
+1. Tokens are issued by an allowlisted issuer/tenant.
+2. Accounts or service principals are bound to the proper tenant per an authoritative source.
+3. Client-supplied paths, queries, or `tenantId` headers are verified, never trusted blindly.
+4. Repository/database queries enforce tenant filtering safely without bypasses.
+5. Roles/entitlements bind to the appropriate tenant/resource rather than using an un-namespaced `admin` role across all tenants.
+6. In B2B federation, external groups never automatically become internal admin rights.
+7. Audits log principal, requested tenant, and actual resource tenant per data protection policy.
 
-### 13.1. Tránh nhầm cùng `sub` giữa issuer
+### 13.1. Avoid Confusing Identical `sub` Values Across Issuers
 
-Hai issuer có thể cùng phát `sub=123`. Resource server hoặc dịch vụ ánh xạ danh tính cần phân biệt theo **`(trusted issuer, subject)`**, không nối hồ sơ chỉ bằng `sub`, email hoặc tên hiển thị.
+Two issuers can both emit `sub=123`. Resource servers or identity mapping services must key by **`(trusted issuer, subject)`**, never matching records solely by `sub`, email, or display name.
 
-### 13.2. Không lấy role từ một token không đúng audience
+### 13.2. Do Not Read Roles from a Wrong-Audience Token
 
-Ngay cả role/grant từ một issuer đáng tin cũng có thể có ý nghĩa khác nhau giữa API. RS cần **hợp đồng claims/permission riêng**. Claim `roles=["admin"]` dành cho portal A không nên được hiểu là quyền admin trên billing API B.
+Even roles/grants from a trusted issuer can have different meanings across APIs. Each RS needs **its own claims/permission contract**. A `roles=["admin"]` claim meant for portal A must not be interpreted as admin permission on billing API B.
 
-## 14. Resource Server trong Joiner lifecycle
+## 14. Resource Server in the Joiner Lifecycle
 
-Trong Joiner, nhân viên mới phải được xác minh, tạo account, cấp đúng quyền và có thể truy cập API sau ngày hiệu lực.
+During Joiner, a new employee must be verified, provisioned an account, granted the right permissions, and able to call APIs after their effective date.
 
-Một luồng minh họa:
+Illustrative flow:
 
-1. **Nguồn có thẩm quyền** tạo employee identity với ID ổn định, trạng thái và ngày bắt đầu.
-2. **IdP/AS** đăng ký danh tính và cấu hình cơ chế xác thực (SSO/MFA phù hợp).
-3. **IAM/IG** tính group, role và entitlement theo công việc, tenant và người duyệt.
-4. **SCIM/API provisioning** có thể tạo account/đồng bộ nhóm sang hệ thống đích, nếu sản phẩm hỗ trợ.
-5. **Authorization Server** chỉ phát access token với audience/scope phù hợp theo policy, không cấp một token quyền cao mặc định.
-6. **Resource Server** kiểm tra token và cả quyền nghiệp vụ/tài nguyên khi có request.
-7. **Đối soát** xác minh user được phép gọi đúng API hợp lệ và bị từ chối các endpoint/tenant ngoài quyền.
-8. **Audit** lưu sự kiện Joiner, approval, thời điểm hiệu lực và kết quả kiểm tra.
+1. **Authoritative source** creates an employee identity with a stable ID, status, and start date.
+2. **IdP/AS** registers the identity and configures authentication (appropriate SSO/MFA).
+3. **IAM/IGA** computes groups, roles, and entitlements per job, tenant, and approvers.
+4. **SCIM/API provisioning** can create accounts/sync groups to target systems, if supported.
+5. **Authorization Server** issues access tokens only with appropriate audience/scope per policy, avoiding high-privilege defaults.
+6. **Resource Server** checks both the token and business/resource permissions on incoming requests.
+7. **Reconciliation** confirms the user can call permitted APIs and is denied unauthorized endpoints/tenants.
+8. **Audit** stores the Joiner event, approvals, effective timestamp, and verification outcomes.
 
-**Không nhầm SCIM và OAuth:** SCIM chủ yếu giúp đồng bộ tài khoản/nhóm; OAuth access token dùng khi truy cập RS. Một account mới được tạo qua SCIM không đồng nghĩa user đã có quyền đọc mọi bản ghi trên API.
+**Do not confuse SCIM and OAuth:** SCIM primarily syncs accounts/groups; OAuth access tokens are used when calling an RS. A new account created via SCIM does not mean the user already has permission to read all records in an API.
 
-### 14.1. Tài khoản được tạo trước ngày vào làm
+### 14.1. Accounts Created Before the Start Date
 
-Có thể chuẩn bị account và chính sách trước ngày bắt đầu, nhưng **RS hoặc nguồn policy phải bảo đảm access chỉ có hiệu lực đúng thời điểm**. Nếu token được phát sớm hoặc role được đồng bộ sớm, API nhạy cảm cần xem điều kiện ngày hiệu lực theo thiết kế.
+Accounts and policies may be staged ahead of the start date, but **the RS or policy source must ensure access takes effect only at the right time**. If tokens are issued early or roles synced early, sensitive APIs must enforce effective-date rules per design.
 
-## 15. Resource Server trong Mover lifecycle
+## 15. Resource Server in the Mover Lifecycle
 
-Mover xảy ra khi user đổi vị trí, phạm vi, quyền duyệt hoặc team. Một quyền cũ có thể không còn hợp lệ trong khi user vẫn active.
+Mover occurs when a user changes position, scope, approval rights, or team. Prior permissions may become invalid while the user remains active.
 
-Ví dụ, nhân viên An chuyển từ chi nhánh Hà Nội sang Đà Nẵng:
+For example, employee An transfers from the Hanoi branch to Da Nang:
 
-| Thuộc tính/quyền | Trước Mover | Sau Mover được duyệt | RS cần bảo đảm |
+| Attribute/Permission | Before Mover | Approved After Mover | What RS Must Ensure |
 |---|---|---|---|
-| `region` | HN | DN | Không cho đọc hóa đơn HN nếu không còn quyền |
-| `invoice.read` | Có | Có | Scope có thể giữ nhưng object-level filter phải thay |
-| `invoice.approve` | Có | Không | Từ chối endpoint duyệt ở API |
-| `accountStatus` | ACTIVE | ACTIVE | Không khóa toàn bộ tài khoản nếu vẫn làm việc |
-| Phiên/token cũ | Có thể chứa claim HN/approve | Không còn hợp lệ cho quyền cũ | Làm mới/thu hồi hoặc kiểm tra policy mới theo thiết kế |
+| `region` | HN | DN | Deny reading HN invoices if no longer authorized |
+| `invoice.read` | Yes | Yes | Scope may remain, yet object-level filter must change |
+| `invoice.approve` | Yes | No | Deny approval endpoint at API |
+| `accountStatus` | ACTIVE | ACTIVE | Do not lock the entire account while still employed |
+| Old sessions/tokens | May contain HN/approve claims | No longer valid for old permissions | Refresh/revoke or check new policy per design |
 
-Nếu RS dựa hoàn toàn vào JWT sống nhiều giờ có `region=HN`, user có thể tiếp tục xem dữ liệu cũ cho đến khi token hết hạn. Đây là **quyền truy cập tồn dư sau Mover**.
+If the RS relies entirely on a multi-hour JWT carrying `region=HN`, the user can keep viewing old data until token expiration. This is **residual access after Mover**.
 
-Các biện pháp thường cân nhắc:
+Measures commonly considered:
 
-- Token thời hạn ngắn theo rủi ro.
-- Kiểm tra entitlement/trạng thái hiện tại tại RS hoặc Policy Decision Point đối với thao tác nhạy cảm.
-- Introspection hoặc event-driven invalidation nếu kiến trúc hỗ trợ.
-- Cơ chế phiên/revocation phù hợp với AS và gateway.
-- Đối soát trạng thái trên API và target sau khi entitlement được thay đổi.
+- Risk-appropriate short token lifetimes.
+- Checking current entitlements/status at the RS or Policy Decision Point for sensitive operations.
+- Introspection or event-driven invalidation if architecture supports it.
+- Session/revocation mechanisms aligned with AS and gateway.
+- Reconciling state on APIs and targets after entitlements change.
 
-### 15.1. Quyền hiệu lực không chỉ nằm trong scope
+### 15.1. Effective Permissions Are Not Solely Inside Scopes
 
-Nếu scope `invoice.read` không thay đổi khi user chuyển chi nhánh, **điều kiện tenant/region phải được kiểm tra ở backend**. Token không mang region không nhất thiết sai; RS có thể lấy thuộc tính quyền từ nguồn đáng tin khác. Vấn đề là nguồn và độ mới của policy, không chỉ cấu trúc claims.
+If the `invoice.read` scope does not change when a user switches branches, **tenant/region conditions must still be enforced at the backend**. A token omitting `region` is not necessarily flawed; the RS can fetch permission attributes from another trusted source. What matters is the source and freshness of policy, not just claim structure.
 
-### 15.2. Step-up khi Mover sang vai trò nhạy cảm
+### 15.2. Step-Up When Moving into a Sensitive Role
 
-Khi nhân viên được giao quyền duyệt thanh toán, RS có thể cần bằng chứng **mức xác thực cao hơn** hoặc **lần xác thực đủ mới**. Điều kiện này nên được IdP/AS hỗ trợ theo hợp đồng rõ; RS không tự biến một HTTP header do client đặt thành chứng nhận MFA.
+When an employee receives payment approval rights, the RS may require proof of **higher assurance** or a **sufficiently fresh authentication**. This condition should be backed by the IdP/AS under a clear contract; the RS must never turn a client-set HTTP header into MFA verification.
 
-**Có token hợp lệ + scope duyệt chưa chắc đủ:** phải thỏa role, hạn mức, SoD, tenant, thời điểm hiệu lực và assurance yêu cầu.
+**Having a valid token + approval scope is not enough on its own:** role, limits, SoD, tenant, effective timing, and required assurance must all pass.
 
-## 16. Resource Server trong Leaver lifecycle và thu hồi token
+## 16. Resource Server in the Leaver Lifecycle and Token Revocation
 
-Khi nhân viên nghỉ, tổ chức thường muốn chấm dứt quyền truy cập càng sát thời điểm hiệu lực càng tốt theo rủi ro. Nhưng các thành phần có thể độc lập:
+When an employee leaves, the organization usually aims to terminate access as close to the effective timestamp as risk requires. Yet components can operate independently:
 
-- IdP/AS ngăn xác thực và phát token mới.
-- SCIM/API ngừng account và gỡ group/role tại ứng dụng.
-- RS có thể vẫn nhận **access token đã phát hành**.
-- SaaS có thể giữ session cục bộ.
-- Workload hoặc API key từng do nhân viên quản lý có thể tiếp tục tồn tại.
+- IdP/AS blocks new authentication and token issuance.
+- SCIM/API disables accounts and removes groups/roles in applications.
+- RS may still receive **already-issued access tokens**.
+- SaaS apps may retain local sessions.
+- Workloads or API keys previously managed by the employee may persist.
 
-### 16.1. Vấn đề “token còn hạn”
+### 16.1. The “Unexpired Token” Problem
 
-Giả sử Bình có JWT access token hết hạn 17:30; Bình nghỉ việc lúc 17:00. Nếu RS chỉ kiểm tra chữ ký và `exp`, token có thể còn được chấp nhận trong khoảng đến 17:30 dù account đã bị disable ở IdP.
+Suppose Binh holds a JWT access token expiring at 17:30; Binh leaves at 17:00. If the RS checks only signature and `exp`, the token can continue working until 17:30 even though the IdP account is disabled.
 
-Điều này không chứng minh RS làm sai một profile JWT, mà là **thiết kế lifecycle chưa đáp ứng thời gian thu hồi quyền mong muốn** nếu chính sách yêu cầu chặn ngay.
+This does not mean the RS broke a JWT profile, rather that **the lifecycle design does not meet desired revocation timing** if policy demands immediate blocking.
 
-Giải pháp tùy nền tảng gồm:
+Platform-dependent solutions include:
 
-- Access token ngắn hạn với TTL tương xứng rủi ro.
-- Introspection hoặc revocation/status checks đối với API nhạy cảm.
-- Kiểm tra trạng thái account/entitlement hiện hành trong authorization.
-- Token binding để giảm khả năng tái sử dụng token bị đánh cắp.
-- Chấm dứt session và refresh token nhằm chặn tạo credential mới.
-- Cơ chế khóa khẩn cấp hoặc containment tại gateway/API khi có sự cố.
+- Short-lived access tokens with TTLs proportional to risk.
+- Introspection or revocation/status checks for sensitive APIs.
+- Checking current account/entitlement status during authorization.
+- Token binding to reduce replayability of stolen tokens.
+- Terminating sessions and refresh tokens to block minting new credentials.
+- Emergency locking or containment at the gateway/API during incidents.
 
-### 16.2. Không nhầm các trạng thái
+### 16.2. Do Not Confuse States
 
-| Trạng thái | Điều đã đạt | Điều chưa tự bảo đảm |
+| State | What Is Achieved | What Is Not Automatically Guaranteed |
 |---|---|---|
-| `IDP_DISABLED` | Đường xác thực/cấp token mới qua IdP được chặn theo cấu hình | Access token, session hoặc local login cũ đã mất hiệu lực |
-| `SCIM_USER_INACTIVE` | Account đích đã được cập nhật theo provider | Tất cả session/API key/role local đã thu hồi |
-| `REFRESH_TOKEN_REVOKED` | Client không dùng refresh token bị thu hồi để lấy token mới | Access token cũ đã hết hạn |
-| `JWT_EXPIRED` | JWT đó không còn hợp lệ theo `exp` | Mọi credential khác đã hết |
-| `RESOURCE_ACCESS_DENIED` | Một thử nghiệm được RS chặn | Mọi endpoint/tenant/đường credential khác cũng bị chặn |
-| `VERIFIED_DEPROVISIONED` | Có bằng chứng trạng thái các target theo tiêu chí đóng | Chỉ đúng với phạm vi và thời điểm kiểm tra đã định nghĩa |
+| `IDP_DISABLED` | New auth/token issuance via IdP blocked per config | Old access tokens, sessions, or local logins invalidated |
+| `SCIM_USER_INACTIVE` | Target account updated per provider | All local sessions/API keys/roles revoked |
+| `REFRESH_TOKEN_REVOKED` | Client cannot use revoked refresh token to obtain new tokens | Old access tokens expired |
+| `JWT_EXPIRED` | That specific JWT is no longer valid per `exp` | All other credentials gone |
+| `RESOURCE_ACCESS_DENIED` | One test request blocked by RS | All other endpoints/tenants/credential paths blocked |
+| `VERIFIED_DEPROVISIONED` | Target status evidence meets closure criteria | Valid only for the defined scope and verification timestamp |
 
-### 16.3. Deprovisioning thất bại ở RS
+### 16.3. Deprovisioning Failure at the RS
 
-Khi IAM gửi lệnh gỡ role nhưng backend vẫn cho phép thao tác, cần điều tra:
+When IAM sends a role removal yet the backend still permits the action, investigate:
 
-1. RS đang dùng token cũ có claim quyền trước Mover/Leaver?
-2. Quyền còn từ một group lồng nhau hoặc direct grant?
-3. Policy cache có TTL quá dài?
-4. API đang thiếu kiểm tra status hoặc object-level permission?
-5. Connector SCIM có cập nhật đúng account ID không?
-6. Một client khác đang dùng service account/API key độc lập?
-7. Gateway đã cập nhật nhưng service nội bộ có đường bypass?
+1. Is the RS accepting an old token with pre-Mover/Leaver claims?
+2. Does permission persist via a nested group or direct grant?
+3. Does the policy cache have an overly long TTL?
+4. Is the API missing status or object-level permission checks?
+5. Did the SCIM connector update the right account ID?
+6. Is another client using a separate service account/API key?
+7. Was the gateway updated while an internal service still has a bypass path?
 
-Không đóng ticket chỉ vì lệnh revoke trả HTTP 200. Readback và kiểm thử quyền trên tài nguyên phải phù hợp mức rủi ro và quyền thực hiện.
+Do not close a ticket simply because a revoke call returned HTTP 200. Readback and resource permission testing must match risk and effective rights.
 
-## 17. Service account, workload và app-only access
+## 17. Service Accounts, Workloads, and App-Only Access
 
-Một Resource Server có thể nhận access token không đại diện cho người dùng tương tác. Với **Client Credentials**, token biểu diễn quyền đã được AS cấp cho client/service principal theo hợp đồng.
+A Resource Server can receive access tokens not representing an interactive user. With **Client Credentials**, the token represents permissions granted by the AS to a client/service principal under contract.
 
-Ví dụ một job `report-generator` cần quyền đọc thống kê:
+Consider a `report-generator` job needing permission to read statistics:
 
-| Thành phần | Ví dụ minh họa | Kiểm soát |
+| Component | Illustrative Example | Control |
 |---|---|---|
-| Workload principal | `svc-report-generator-prod` | Owner rõ, không dùng chung tài khoản nhân viên |
-| Authorization method | Client Credentials + client authentication mạnh | Secret/khóa/chứng chỉ/federation được bảo vệ |
-| Target audience | `reporting-api` | Không dùng token cho billing API |
-| Scope | `report.aggregate.read` | Chỉ cho chức năng cần thiết |
-| Allowed dataset | Tenant/report đã duyệt | API kiểm tra tài nguyên thực |
-| Credential lifecycle | Rotation/expiry/revoke | Không giữ secret tĩnh vô thời hạn |
-| Audit | Client ID và workload context | Không gắn nhầm thành hành động của nhân viên |
+| Workload principal | `svc-report-generator-prod` | Clear owner, never shared with employee accounts |
+| Authorization method | Client Credentials + strong client authentication | Protected secrets/keys/certificates/federation |
+| Target audience | `reporting-api` | Token not usable for billing API |
+| Scope | `report.aggregate.read` | Restricted to necessary functionality |
+| Allowed dataset | Approved tenants/reports | API verifies actual resources |
+| Credential lifecycle | Rotation/expiry/revoke | No indefinite static secrets |
+| Audit | Client ID and workload context | Never misattributed as an employee's action |
 
-### 17.1. Không nhầm client authentication với xác thực user
+### 17.1. Do Not Confuse Client Authentication with User Authentication
 
-Một client có thể chứng minh danh tính bằng mTLS, private-key JWT hoặc cơ chế client authentication khác. Điều đó không chứng minh có một người dùng đã qua MFA. Nếu API được gọi theo **delegated user**, cần flow và claims phù hợp, không tự biến app-only token thành user token.
+A client can prove its identity with mTLS, private-key JWT, or another client authentication method. That does not prove a human passed MFA. If an API is called on a **delegated user** basis, use appropriate flows and claims rather than turning an app-only token into a user token.
 
-### 17.2. Không tự nâng quyền từ danh tính dịch vụ
+### 17.2. Do Not Self-Escalate from a Service Identity
 
-Một service principal có quyền `report.aggregate.read` không nên được phép gọi endpoint `user.delete` chỉ vì nó hoạt động trong cùng cluster. Least privilege cần áp dụng cả với **máy với máy**.
+A service principal with `report.aggregate.read` must not be allowed to call `user.delete` merely because it runs in the same cluster. Least privilege applies equally to **machine-to-machine** traffic.
 
-### 17.3. JML cho workload
+### 17.3. JML for Workloads
 
-- **Joiner:** đăng ký principal, owner, audience, scope, trust và giới hạn credential.
-- **Mover:** dịch vụ đổi môi trường/API/owner, đánh giá quyền cũ và quyền mới, tránh chồng lấn quá hạn.
-- **Leaver:** thu hồi secret/khóa, access grants, trust bindings, client registration và role; xác minh ở AS và RS.
+- **Joiner:** register principal, owner, audience, scope, trust, and credential limits.
+- **Mover:** service changes environment/API/owner; assess old vs. new permissions to avoid lingering overlap.
+- **Leaver:** revoke secrets/keys, access grants, trust bindings, client registration, and roles; verify at AS and RS.
 
-Khi một kỹ sư nghỉ việc, không xóa mọi workload đang chạy chỉ vì họ từng là owner. Tổ chức cần **bàn giao ownership**, thu hồi credential cá nhân và xử lý service principal theo nhu cầu nghiệp vụ.
+When an engineer leaves, do not delete every running workload just because they once owned it. **Hand over ownership**, revoke the engineer's personal credentials, and manage the service principal independently per business need.
 
-## 18. Vận hành: hiệu năng, JWKS, introspection và lỗi phụ thuộc
+## 18. Operations: Performance, JWKS, Introspection, and Dependency Failures
 
-Resource Server phải bảo vệ API nhưng cũng phải duy trì khả năng phục vụ ổn định.
+A Resource Server must protect APIs while maintaining reliable availability.
 
-### 18.1. JWKS rotation và caching
+### 18.1. JWKS Rotation and Caching
 
-Với JWT, AS thường công bố khóa công khai qua JWKS theo hợp đồng. RS cần:
+With JWTs, the AS typically publishes public keys via JWKS per contract. The RS must:
 
-- Pin issuer và nguồn JWKS hợp lệ theo cấu hình.
-- Cache khóa có giới hạn và làm mới theo chính sách.
-- Xử lý `kid` mới an toàn khi AS luân chuyển khóa.
-- Không cho header từ token đưa RS đến URL JWKS không được tin.
-- Có cơ chế loại khóa hết hạn/thu hồi, tránh giữ trust quá lâu.
-- Giám sát lỗi xác minh chữ ký sau khi rotation.
+- Pin valid issuers and JWKS sources per configuration.
+- Cache keys with bounded lifetimes and refresh per policy.
+- Handle new `kid` values safely when the AS rotates keys.
+- Never let a token header redirect the RS to an untrusted JWKS URL.
+- Retire expired/revoked keys rather than retaining trust indefinitely.
+- Monitor signature verification errors after rotations.
 
-Nếu khóa mới chưa được phân phối, RS có thể từ chối token hợp lệ tạm thời. Cần rollout có kế hoạch giữa AS và RS; **không giải quyết bằng việc tắt chữ ký**.
+If a new key has not yet propagated, the RS may temporarily reject valid tokens. Coordinate rollouts between AS and RS; **never fix it by disabling signature checks**.
 
-### 18.2. Introspection và sự cố mạng
+### 18.2. Introspection and Network Outages
 
-Khi introspection bị gián đoạn:
+When introspection is disrupted:
 
-- Tách lỗi xác thực token khỏi lỗi kết nối AS để log/giám sát.
-- Áp dụng timeout, circuit breaker/retry có giới hạn và quota phù hợp.
-- Đặt mức cache TTL dựa trên chính sách; không tự kéo dài hạn token.
-- Với tài nguyên nhạy cảm, không cho token chưa xác minh đi qua chỉ để giữ “uptime”.
-- Trả lỗi máy chủ/thử lại khi hệ thống không thể xác minh, thay vì công bố token chắc chắn sai nếu bằng chứng không đủ.
+- Separate token validation errors from AS connectivity errors in logs/monitoring.
+- Apply timeouts, bounded circuit breakers/retries, and appropriate quotas.
+- Set cache TTLs based on policy; never artificially extend token lifetimes.
+- For sensitive resources, never let unverified tokens through just to preserve “uptime.”
+- Return server/retry errors when verification is impossible, rather than falsely claiming a token is definitely invalid without evidence.
 
-### 18.3. Độ mới của policy
+### 18.3. Policy Freshness
 
-Ngay cả khi JWT hợp lệ, dữ liệu quyền có thể chậm thay đổi. Mỗi quyết định cần xác định chính sách lấy từ đâu và được cache bao lâu.
+Even when a JWT is valid, permission data can lag. Every decision must define where policy comes from and how long it is cached.
 
-Ví dụ, API quản trị production có thể yêu cầu kiểm tra role/approval gần thời điểm thao tác, trong khi endpoint đọc bản tin nội bộ dùng thông tin session/cache theo khoảng thời gian dài hơn. Không có TTL duy nhất phù hợp mọi tài nguyên.
+For example, a production admin API may require checking roles/approvals near execution time, whereas an internal news endpoint may rely on longer-lived session/cache windows. No single TTL fits every resource.
 
-### 18.4. Clock skew và time validation
+### 18.4. Clock Skew and Time Validation
 
-Một độ lệch đồng hồ nhỏ có thể cần được cho phép theo policy khi kiểm tra `exp`/`nbf`, nhưng không được mở cửa sổ lớn đến mức token hết hạn vẫn được chấp nhận quá lâu. Hệ thống phải đồng bộ thời gian và giám sát bất thường.
+A small clock skew allowance may be needed per policy when checking `exp`/`nbf`, but never widen the window so far that expired tokens remain accepted too long. Systems must synchronize clocks and monitor anomalies.
 
-## 19. Kiểm toán và observability của Resource Server
+## 19. Auditing and Observability of the Resource Server
 
-Một RS cần có thể giải thích **vì sao cho phép hoặc từ chối một request** mà không làm lộ token/dữ liệu nhạy cảm.
+An RS must be able to explain **why a request was allowed or denied** without leaking tokens or sensitive data.
 
-| Trường/nhóm | Công dụng | Lưu ý |
+| Field/Category | Purpose | Notes |
 |---|---|---|
-| Correlation/request ID | Ghép request qua client, gateway, API và IAM | Không dùng token làm ID |
-| API/resource/action | Xác định thao tác được yêu cầu | Tránh log payload dữ liệu nhạy cảm |
-| Trusted issuer, audience | Theo dõi nguồn credential và API nhận | Không ghi dữ liệu user không cần thiết |
-| Principal ID / client ID | Truy dấu user/app đúng loại | Dùng định danh chuẩn hoặc pseudonym theo policy |
-| Token reference / `jti` khi phù hợp | Hỗ trợ điều tra và revoke theo thiết kế | Không log access token nguyên dạng |
-| Policy version | Giải thích RBAC/ABAC/SoD đã xét | Cần versioning có owner |
-| Decision/result | ALLOW, DENY, STEP_UP hoặc lỗi xác minh | Phân biệt 401/403, policy denial, system failure |
-| Tenant/resource scope | Phát hiện truy cập chéo tenant | Giảm log dữ liệu cá nhân theo mục đích |
-| Auth context/device risk | Giải thích yêu cầu bảo đảm | Chỉ từ nguồn đã tin cậy và cần thiết |
-| Lifecycle event | Liên hệ với Joiner/Mover/Leaver | Phát hiện truy cập sau thời điểm kết thúc |
+| Correlation/request ID | Correlate requests across client, gateway, API, and IAM | Never use the token as an ID |
+| API/resource/action | Identify the requested operation | Avoid logging sensitive data payloads |
+| Trusted issuer, audience | Track credential source and target API | Avoid logging unnecessary user data |
+| Principal ID / client ID | Trace user/app of the right type | Use standard IDs or pseudonyms per policy |
+| Token reference / `jti` when suitable | Support investigation and revocation per design | Never log verbatim access tokens |
+| Policy version | Explain evaluated RBAC/ABAC/SoD | Needs owned versioning |
+| Decision/result | `ALLOW`, `DENY`, `STEP_UP`, or verification error | Distinguish 401/403, policy denial, system failure |
+| Tenant/resource scope | Detect cross-tenant access | Minimize personal data logging per purpose |
+| Auth context/device risk | Explain assurance requirements | Only from trusted sources when needed |
+| Lifecycle event | Correlate with Joiner/Mover/Leaver | Detect access after termination timestamps |
 
-Ví dụ JSON **minh họa**, không phải schema chuẩn:
+**Illustrative** JSON example, not a mandatory schema:
 
 ~~~json
 {
@@ -668,142 +668,142 @@ Ví dụ JSON **minh họa**, không phải schema chuẩn:
 }
 ~~~
 
-Nếu request bị từ chối do JWT không hợp lệ, có thể log một mã lỗi phân loại **mà không** ghi token, public claim không cần thiết hoặc mật khẩu. Audit phải có cơ chế bảo vệ quyền xem/chỉnh sửa, retention và phát hiện can thiệp phù hợp.
+If a request is rejected due to an invalid JWT, log a categorized error code **without** recording the token, unnecessary public claims, or passwords. Audits require read/write access protection, retention rules, and tamper detection.
 
-### 19.1. Những chỉ số đáng theo dõi
+### 19.1. Metrics Worth Tracking
 
-- Tỷ lệ 401 do thiếu/sai token, phân biệt lỗi tích hợp và hành vi bất thường.
-- Tỷ lệ 403 thiếu scope/role/tenant, theo endpoint và mức rủi ro.
-- Số request dùng token có audience sai hoặc issuer chưa được phê duyệt.
-- Độ trễ xác minh JWT/introspection và tỷ lệ lỗi phụ thuộc AS/JWKS.
-- Request nhạy cảm sau sự kiện Mover/Leaver, so với quyền kỳ vọng tại thời điểm đó.
-- Số kết quả authorization từ cache đã quá độ mới chính sách.
-- Số service principal/API token không có owner hoặc đã quá hạn.
-- Tỷ lệ đối soát deprovisioning tại RS thành công có bằng chứng.
+- 401 rate from missing/invalid tokens, separating integration errors from anomalous behavior.
+- 403 rate from missing scope/role/tenant, segmented by endpoint and risk tier.
+- Requests using tokens with wrong audiences or unapproved issuers.
+- JWT/introspection validation latency and AS/JWKS dependency error rates.
+- Sensitive requests after Mover/Leaver events compared against expected permissions at that time.
+- Authorization outcomes served from caches exceeding policy freshness.
+- Ownerless or expired service principals/API tokens.
+- Verified RS deprovisioning reconciliation rate.
 
-Không coi mọi 401/403 là tấn công. Chúng cũng có thể phát sinh từ user không được cấp quyền hợp lệ, token đã hết hạn bình thường hoặc cấu hình ứng dụng chưa đúng.
+Do not treat every 401/403 as an attack. They can also result from unauthorized users, normal token expiration, or application misconfigurations.
 
-## 20. Những lỗi bảo mật phổ biến tại Resource Server
+## 20. Common Security Mistakes at Resource Servers
 
-| Lỗi thiết kế | Ví dụ | Cách phòng tránh |
+| Design Flaw | Example | Prevention |
 |---|---|---|
-| Chấp nhận ID token như API access token | Web client gửi ID token để đọc hóa đơn | Phân biệt loại token và audience, xác minh profile |
-| Bỏ kiểm tra audience | Token của CRM được dùng gọi billing API | API kiểm tra `aud` chính xác |
-| Tin mọi issuer cùng vendor | Tenant bên ngoài phát JWT hợp lệ | Allowlist issuer/tenant cụ thể |
-| Decode JWT mà không verify | Dùng claim `role=admin` chưa kiểm chữ ký | Thư viện xác minh đáng tin và cấu hình algorithm/key |
-| Tin claims từ client | Header `X-Role: admin` | Trust boundary bảo vệ, không lấy quyền từ client tự khai |
-| Chỉ kiểm tra scope | `invoice.read` cho phép xem hóa đơn mọi tenant | Object-level authorization theo tenant/owner |
-| Chỉ ẩn nút UI | API approve không có authorization | Enforcement tại server/API |
-| Token quá dài hạn | Mover đã thu quyền nhưng JWT cũ còn nhiều giờ | TTL phù hợp, revocation/status checks theo rủi ro |
-| Introspection fail-open | AS lỗi mạng → cho phép mọi bearer token | Fail-closed cho tài nguyên được bảo vệ |
-| Dùng group/role đã lỗi thời | IdP gỡ group nhưng RS vẫn tin cache cũ | Policy freshness, readback và kiểm soát phiên |
-| Bỏ qua DPoP/mTLS proof | Chấp nhận sender-constrained token như bearer thường | Verify binding và proof/chứng chỉ |
-| Truyền token qua URL/log | Log proxy chứa access token | Authorization header/TLS, che dữ liệu |
-| Tự chuyển tiếp token nhiều API | Billing token đi đến reporting API | Audience riêng, token exchange khi được phép |
-| App-only token được xem như user token | Service identity có “user admin” role | Phân biệt principal type và scopes |
-| Quên quyền cũ sau Leaver | API vẫn cho truy cập bằng token/session cũ | Deprovisioning và kiểm tra quyền hiệu lực |
+| Accepting ID tokens as API access tokens | Web client sends ID token to read invoices | Distinguish token types and audiences, validate profiles |
+| Skipping audience validation | CRM token used to call billing API | API verifies exact `aud` |
+| Trusting all issuers from same vendor | External tenant mints valid JWT | Allowlist specific issuers/tenants |
+| Decoding JWT without verification | Using `role=admin` claim without signature check | Trusted verification library and algorithm/key config |
+| Trusting client-supplied claims | Header `X-Role: admin` | Protected trust boundary, never take rights from client assertions |
+| Checking only scope | `invoice.read` lets user view any tenant's invoices | Object-level authorization by tenant/owner |
+| Hiding only UI buttons | Approve API lacks authorization | Server/API enforcement |
+| Overly long token lifetime | Mover lost rights yet old JWT lasts hours | Appropriate TTL, risk-based revocation/status checks |
+| Fail-open introspection | AS network failure → allow all bearer tokens | Fail-closed for protected resources |
+| Using stale groups/roles | IdP removes group yet RS trusts stale cache | Policy freshness, readback, and session control |
+| Ignoring DPoP/mTLS proofs | Accepting sender-constrained token as plain bearer | Verify binding and proof/certificate |
+| Passing tokens in URLs/logs | Proxy logs contain access tokens | `Authorization` header/TLS, redact data |
+| Forwarding tokens across APIs indiscriminately | Billing token sent to reporting API | Separate audiences, token exchange when permitted |
+| Treating app-only token as user token | Service identity holds “user admin” role | Separate principal types and scopes |
+| Forgetting old access after Leaver | API still allows access via old tokens/sessions | Deprovisioning and effective permission checks |
 
-### 20.1. Một token không phải chứng chỉ “đáng tin mãi”
+### 20.1. A Token Is Not a “Forever Trusted” Certificate
 
-RS phải biết token có còn phù hợp **tại thời điểm request**. Signature hợp lệ không chứng minh người dùng hiện active, môi trường vẫn compliant, role chưa thu hồi hay dữ liệu yêu cầu thuộc quyền.
+The RS must know whether a token remains appropriate **at request time**. A valid signature does not prove the user is currently active, the environment remains compliant, the role has not been revoked, or the requested data belongs to them.
 
-### 20.2. Authorization phải chống cả thiếu quyền và vượt quyền
+### 20.2. Authorization Must Prevent Both Under-Privilege and Over-Privilege
 
-Từ chối toàn bộ request hợp lệ gây gián đoạn; cho phép request vượt quyền gây rò rỉ. Kiểm thử nên bao phủ cả hai hướng: **positive tests** cho hành vi đúng và **negative tests** cho token/quyền sai.
+Blocking valid requests causes outages; allowing over-privileged requests causes leaks. Testing should cover both directions: **positive tests** for valid behavior and **negative tests** for invalid tokens/permissions.
 
-## 21. Case study: API hóa đơn qua ba giai đoạn JML
+## 21. Case Study: Invoices API Across Three JML Phases
 
-### 21.1. Joiner — được phép đọc hóa đơn Hà Nội
+### 21.1. Joiner — Allowed to Read Hanoi Invoices
 
-Nhân viên Mai gia nhập bộ phận kế toán chi nhánh Hà Nội. HRIS xác nhận identity và ngày hiệu lực. IAM/IdP cấp account, xác thực phù hợp và role `billing.viewer` trong tenant của công ty.
+Employee Mai joins the Hanoi accounting branch. HRIS confirms identity and effective date. IAM/IdP provisions her account, appropriate authentication, and the `billing.viewer` role within the company tenant.
 
-Khi Mai dùng web client gọi `GET /v1/invoices/INV-HN-01`:
+When Mai uses the web client to call `GET /v1/invoices/INV-HN-01`:
 
-1. AS phát access token với audience `billing-api` và scope `invoice.read` theo policy.
-2. RS xác minh token hợp lệ, issuer/tenant được chấp nhận, thời hạn và binding nếu có.
-3. RS kiểm tra `billing.viewer`, tenant và region của hóa đơn.
-4. API chỉ trả những trường dữ liệu Mai được phép xem.
+1. AS issues an access token with audience `billing-api` and scope `invoice.read` per policy.
+2. RS validates the token, accepted issuer/tenant, lifetime, and binding if any.
+3. RS verifies `billing.viewer`, tenant, and invoice region.
+4. API returns only the data fields Mai is permitted to view.
 
-**Negative test:** đổi invoice ID sang hóa đơn Đà Nẵng phải bị từ chối hoặc không tiết lộ theo policy dù token không đổi.
+**Negative test:** switching the invoice ID to a Da Nang invoice must be denied or non-disclosed per policy even with the same token.
 
-### 21.2. Mover — chuyển sang Đà Nẵng
+### 21.2. Mover — Transferring to Da Nang
 
-Mai chuyển chi nhánh. IAM cập nhật `region=DN`, role/group và quyền theo ngày hiệu lực, đồng thời thu hồi quyền Hà Nội.
+Mai transfers branches. IAM updates `region=DN`, roles/groups, and permissions per effective date while revoking Hanoi permissions.
 
-Nếu token cũ vẫn chứa HN, RS phải áp dụng chiến lược đã thiết kế: token ngắn hạn, kiểm tra entitlement mới hoặc cơ chế invalidation/revocation. Không chỉ thêm group DN và để Mai xem cả hai chi nhánh mãi.
+If the old token still carries HN, the RS must apply its designed strategy: short-lived tokens, fresh entitlement checks, or invalidation/revocation mechanisms. Never simply add the DN group and leave Mai able to view both branches indefinitely.
 
-**Negative test:** token/phiên cũ không được tiếp tục mở dữ liệu HN trái chính sách sau thời điểm phải thu hồi theo SLA đã cam kết.
+**Negative test:** old tokens/sessions must not continue opening HN data in violation of policy beyond the SLA-committed revocation window.
 
-### 21.3. Leaver — kết thúc quyền trên API
+### 21.3. Leaver — Terminating API Access
 
-Mai nghỉ việc. IdP khóa đăng nhập mới, provisioning engine vô hiệu hóa account ở ứng dụng đích, thu hồi group/role và xử lý session/credential.
+Mai leaves the company. The IdP locks new logins, the provisioning engine disables target application accounts, removes groups/roles, and handles sessions/credentials.
 
-RS phải có cơ chế chặn quyền sau thời điểm hiệu lực phù hợp risk policy; nếu chưa thể kiểm chứng ngay, workflow phản ánh `PENDING_VERIFICATION` hoặc `PARTIAL`, không đánh dấu hoàn tất.
+The RS must block permissions after the effective timestamp aligned with risk policy; if immediate verification is not yet possible, the workflow reflects `PENDING_VERIFICATION` or `PARTIAL` rather than marking complete.
 
-**Negative test:** request dùng token còn hạn hoặc một phiên cũ vẫn phải bị xử lý theo chính sách Leaver, không được âm thầm giữ quyền chỉ vì signature JWT đúng.
+**Negative test:** requests using unexpired tokens or old sessions must still be handled per Leaver policy, never silently keeping access merely because the JWT signature verifies.
 
-### 21.4. Một workload vẫn hoạt động
+### 21.4. Keeping a Workload Running
 
-Job `invoice-reporting-prod` phục vụ công ty có owner nghiệp vụ và service principal riêng. Khi Mai nghỉ việc, **không tự xóa service principal chỉ vì Mai từng quản lý job**. Cần bàn giao owner, thu hồi credential riêng của Mai và đánh giá vòng đời workload độc lập.
+The `invoice-reporting-prod` job serving the company has a business owner and its own service principal. When Mai leaves, **do not automatically delete the service principal just because Mai previously managed the job**. Hand over ownership, revoke Mai's personal credentials, and evaluate the workload lifecycle independently.
 
-## 22. Ma trận kiểm thử cho Resource Server
+## 22. Test Matrix for Resource Servers
 
-| Tình huống | Kết quả cần kiểm tra |
+| Scenario | Expected Outcome to Verify |
 |---|---|
-| Không gửi access token | 401 hoặc xử lý theo hợp đồng bảo vệ endpoint |
-| JWT giả mạo chữ ký | Từ chối |
-| `alg`/key không được chấp thuận | Từ chối |
-| Issuer lạ hoặc tenant ngoài allowlist | Từ chối |
-| Audience của API khác | Từ chối |
-| Gửi ID token thay access token | Từ chối |
-| Token hết hạn hoặc chưa có hiệu lực | Từ chối |
-| Token thiếu scope phù hợp | 403 |
-| Có scope nhưng thiếu role | 403 |
-| Có role nhưng truy cập hóa đơn khác tenant | Từ chối; không rò rỉ dữ liệu |
-| User bị disable sau Leaver | Chặn theo policy thu hồi và thời hạn yêu cầu |
-| Role bị hạ sau Mover | Không được thực hiện quyền cũ sau thời điểm cần thu hồi |
-| Token app-only yêu cầu endpoint user-only | Từ chối nếu không hỗ trợ app-only |
-| Token yêu cầu DPoP nhưng thiếu/sai proof | Từ chối theo profile DPoP |
-| mTLS-bound token với chứng chỉ khác | Từ chối |
-| Introspection trả `active=false` | Từ chối |
-| Introspection/JWKS unavailable | Xử lý an toàn theo chính sách, không fail-open |
-| Gateway đã xác minh nhưng backend bị gọi trực tiếp | Backend không tin header giả |
-| Group/claim role không nhận diện được | Không tự cấp admin |
-| SCIM đã gỡ user nhưng direct grant còn | Phát hiện/thu hồi đường quyền tồn dư |
-| BFF gọi API downstream với audience sai | Không bỏ qua audience; chọn luồng token phù hợp |
-| Token cũ mang tenant/region trước Mover | Không vượt quyền theo policy hiện hành |
-| Scope hợp lệ, object thuộc quyền, account active | Cho phép đúng dữ liệu và audit phù hợp |
+| No access token sent | 401 or handled per endpoint protection contract |
+| Forged JWT signature | Reject |
+| Unapproved `alg`/key | Reject |
+| Unknown issuer or non-allowlisted tenant | Reject |
+| Audience of another API | Reject |
+| ID token sent instead of access token | Reject |
+| Expired or not-yet-valid token | Reject |
+| Token missing required scope | 403 |
+| Has scope, lacks role | 403 |
+| Has role, accesses another tenant's invoice | Reject; no data leak |
+| User disabled after Leaver | Block per revocation policy and required SLA |
+| Role downgraded after Mover | Cannot exercise old permissions after revocation milestone |
+| App-only token hits user-only endpoint | Reject if app-only unsupported |
+| Token requires DPoP, proof missing/invalid | Reject per DPoP profile |
+| mTLS-bound token with different certificate | Reject |
+| Introspection returns `active=false` | Reject |
+| Introspection/JWKS unavailable | Handle safely per policy, never fail-open |
+| Gateway validated, backend called directly | Backend does not trust spoofed headers |
+| Unrecognized group/role claim | Never auto-grant admin |
+| SCIM removed user, direct grant remains | Detect/revoke residual access path |
+| BFF calls downstream API with wrong audience | Do not bypass audience; select proper token flow |
+| Old token carries pre-Mover tenant/region | No privilege bypass against current policy |
+| Valid scope, owned object, active account | Return exact authorized data and audit appropriately |
 
-Thử nghiệm cần dùng tài khoản/test resource được cấp phép, không gửi token thật lên công cụ ghi log công khai. Với quyền dữ liệu nhạy cảm, test quyền nên kiểm tra **hành vi thực tế của API**, không chỉ inspection của token.
+Tests must use authorized test accounts/resources, never sending real tokens to public logging tools. For sensitive data permissions, test **actual API behavior**, not just token inspection.
 
-## 23. Checklist triển khai Resource Server
+## 23. Resource Server Implementation Checklist
 
-Khi xây dựng hoặc kiểm tra một API nhận OAuth access token:
+When building or auditing an API that accepts OAuth access tokens:
 
-1. **Xác định RS:** API nào đang bảo vệ tài nguyên gì, ai là owner và mức độ nhạy cảm?
-2. **Định nghĩa trust:** chỉ issuer/tenant/authorization server nào được chấp nhận?
-3. **Token type:** hỗ trợ JWT, opaque, bearer hay sender-constrained theo profile nào?
-4. **Signature và keys:** JWT có xác minh thuật toán, chữ ký, issuer và JWKS từ nguồn tin cậy?
-5. **Audience:** access token có đúng `aud` của API, không dùng ID token hoặc token dành cho API khác?
-6. **Lifetime:** kiểm tra `exp`, `nbf`, độ lệch thời gian và trạng thái phù hợp?
-7. **Introspection:** nếu dùng opaque token, kênh xác minh có bảo vệ, cache và retry an toàn?
-8. **Proof-of-possession:** DPoP/mTLS có được kiểm tra đầy đủ khi token yêu cầu binding?
-9. **Scopes:** API có mapping rõ hành động nào yêu cầu scope nào?
-10. **RBAC/ABAC:** quyền trên tenant, region, object, owner, SoD có được xét ở server?
-11. **Principal type:** phân biệt delegated user và app-only client, không gộp role?
-12. **SSO/OIDC:** không dùng ID token làm token gọi API; auth context có hợp đồng rõ?
-13. **SCIM:** có phân biệt provisioning tài khoản/nhóm với kiểm tra quyền runtime tại RS?
-14. **Joiner:** role/entitlement có hiệu lực đúng thời điểm và có positive/negative tests?
-15. **Mover:** quyền cũ, group, claim trong token/cache được xử lý và kiểm chứng?
-16. **Leaver:** chặn đăng nhập mới, token/session còn hạn và quyền ở target theo SLA rủi ro?
-17. **Backend/gateway:** không có đường bypass và không tin header do client giả mạo?
-18. **Multi-tenant:** kiểm tra issuer namespace, tenant và object-level ownership?
-19. **Workload:** service principal có audience/scope/owner, credential rotation và deprovision?
-20. **Observability:** có metric 401/403, validation failures, stale policy, post-Leaver access?
-21. **Audit:** không log token/secret; lưu event, policy version, kết quả authorization và correlation?
-22. **Sự cố:** nếu AS/JWKS/introspection không khả dụng, có fail-safe và escalation phù hợp?
-23. **Readback:** có thể xác minh quyền hiệu lực tại RS thay vì chỉ tin lệnh IAM đã gửi?
+1. **Identify RS:** Which API protects which resources, who is the owner, and what is the sensitivity level?
+2. **Define trust:** Which issuers/tenants/authorization servers alone are accepted?
+3. **Token type:** Which profiles for JWT, opaque, bearer, or sender-constrained tokens are supported?
+4. **Signatures and keys:** Does JWT validation check algorithms, signatures, issuers, and JWKS from trusted sources?
+5. **Audience:** Does the access token carry the API's exact `aud`, rejecting ID tokens or tokens meant for other APIs?
+6. **Lifetime:** Are `exp`, `nbf`, clock skew, and status verified appropriately?
+7. **Introspection:** If using opaque tokens, is the verification channel protected with safe caching and retries?
+8. **Proof-of-possession:** Are DPoP/mTLS fully verified when tokens require binding?
+9. **Scopes:** Does the API map clearly which actions require which scopes?
+10. **RBAC/ABAC:** Are tenant, region, object, owner, and SoD permissions enforced server-side?
+11. **Principal type:** Are delegated users and app-only clients separated without conflating roles?
+12. **SSO/OIDC:** Are ID tokens excluded from API calls; is there a clear contract for auth context?
+13. **SCIM:** Is account/group provisioning separated from runtime RS permission checks?
+14. **Joiner:** Do roles/entitlements take effect at the right time with positive/negative tests?
+15. **Mover:** Are old permissions, groups, and claims in tokens/caches handled and verified?
+16. **Leaver:** Are new logins, unexpired tokens/sessions, and target permissions blocked within risk SLA?
+17. **Backend/gateway:** Are bypass paths closed and spoofed client headers rejected?
+18. **Multi-tenant:** Are issuer namespaces, tenants, and object-level ownership verified?
+19. **Workload:** Do service principals have audiences/scopes/owners, credential rotation, and decommissioning?
+20. **Observability:** Are metrics tracked for 401/403, validation failures, stale policy, and post-Leaver access?
+21. **Audit:** Are tokens/secrets kept out of logs while recording events, policy versions, authorization outcomes, and correlations?
+22. **Incidents:** If AS/JWKS/introspection are unavailable, are fail-safe behavior and escalation defined?
+23. **Readback:** Can effective permissions be verified at the RS rather than blindly trusting dispatched IAM commands?
 
 ---
 
-**Ghi nhớ:** **Resource Server là nơi bảo vệ tài nguyên và thực thi quyết định truy cập của API** trong OAuth 2.0. Nó phải xác minh access token đúng issuer, audience, thời hạn, kiểu token và bằng chứng ràng buộc nếu áp dụng; sau đó kiểm tra **scope kết hợp RBAC/ABAC và quyền trên tài nguyên thực tế**. OIDC giúp xác thực người dùng, SCIM giúp provisioning danh tính và nhóm, nhưng cả hai **không thay thế authorization tại RS**. Khi kết nối kiểm soát RS với **Joiner–Mover–Leaver**, cơ chế cập nhật/thu hồi token, session, quyền và audit/readback, hệ thống mới giảm được nguy cơ cấp quyền quá rộng và **quyền truy cập tồn dư**.
+**Key Takeaway:** **The Resource Server is where resources are protected and API access decisions are enforced** in OAuth 2.0. It must verify access tokens for the right issuer, audience, lifetime, token type, and binding proof if applicable; then evaluate **scopes combined with RBAC/ABAC and permissions on the actual resource**. OIDC handles user authentication and SCIM handles identity and group provisioning, yet neither **replaces authorization at the RS**. Only by linking RS controls with **Joiner–Mover–Leaver**, token/session/entitlement update and revocation mechanisms, and auditing/readback can a system reduce over-provisioning and **residual access**.

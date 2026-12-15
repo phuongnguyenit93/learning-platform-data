@@ -1,222 +1,222 @@
-# Compromise notification — Thông báo khi tài khoản có dấu hiệu bị chiếm đoạt
+# Compromise notification — Notifying when an account shows signs of compromise
 
-## 1. Vai trò trong luồng khôi phục tài khoản
+## 1. Role in the account recovery flow
 
-Compromise notification là thông báo giúp chủ tài khoản nhận biết một sự kiện có thể liên quan đến truy cập trái phép và biết cách phản hồi an toàn. Trong khôi phục tài khoản, sự kiện đó có thể là yêu cầu thay MFA không quen thuộc, thêm passkey sau recovery, đổi địa chỉ khôi phục hoặc xác nhận một phiên truy cập do kẻ tấn công kiểm soát.
+A compromise notification is a notification that helps the account owner recognize an event potentially linked to unauthorized access and know how to respond safely. In account recovery, that event could be an unfamiliar MFA change request, adding a passkey after recovery, changing a recovery address, or confirming an access session controlled by an attacker.
 
-Một thông báo hữu ích phải trả lời được bốn câu hỏi:
+A useful notification must answer four questions:
 
-1. Điều gì đã xảy ra, vào thời điểm nào?
-2. Hệ thống biết chắc điều gì và còn nghi ngờ điều gì?
-3. Biện pháp bảo vệ nào đã có hiệu lực?
-4. Người nhận nên làm gì nếu họ không thực hiện thao tác?
+1. What happened, and at what time?
+2. What does the system know for certain, and what remains suspected?
+3. What protective measures have taken effect?
+4. What should the recipient do if they do not perform the action?
 
-Thông báo là một lớp phát hiện và phối hợp ứng phó. Nó không tự chứng minh người đọc là chủ tài khoản, không thay thế xác minh danh tính và không tự thu hồi session hay phương thức xác thực.
+Notifications are a detection and response-coordination layer. They do not themselves prove the reader is the account owner, do not replace identity verification, and do not themselves revoke sessions or authentication methods.
 
-**Ví dụ:** Một người mất điện thoại yêu cầu khôi phục MFA. Nếu một passkey mới được thêm sau khi recovery hoàn tất, chủ tài khoản cần có cơ hội phát hiện việc thêm đó qua kênh thông báo phù hợp. Chỉ hiển thị “khôi phục thành công” trong trình duyệt đang thực hiện recovery sẽ bỏ sót chủ tài khoản khi chính trình duyệt ấy do kẻ tấn công điều khiển.
+**Example:** Someone loses their phone and requests MFA recovery. If a new passkey is added after recovery completes, the account owner needs an opportunity to detect that addition via an appropriate notification channel. Displaying only “recovery succeeded” in the browser executing recovery will miss the account owner if that very browser is controlled by an attacker.
 
-NIST SP 800-63B-4 mô tả thông báo độc lập cho các sự kiện như gắn phương thức xác thực và khôi phục tài khoản; thông báo cần có hướng dẫn cùng thông tin liên hệ để người nhận phản đối sự kiện. Khi áp dụng chuẩn này, cần đọc đầy đủ yêu cầu về địa chỉ và phương thức gửi trong [Account Notifications](https://pages.nist.gov/800-63-4/sp800-63b/events/#account-notifications).
+NIST SP 800-63B-4 describes independent notifications for events such as authenticator binding and account recovery; notifications need instructions along with contact information for the recipient to repudiate the event. When applying this standard, read the full requirements on notification addresses and delivery methods in [Account Notifications](https://pages.nist.gov/800-63-4/sp800-63b/events/#account-notifications).
 
-Các mô hình sự kiện, mẫu câu và cách tổ chức hàng đợi dưới đây là phương án thiết kế minh họa cho dịch vụ khôi phục tài khoản, không phải schema bắt buộc của chuẩn.
+The event models, sample phrasing, and queue organization below are illustrative design options for an account recovery service, not mandatory schemas of the standard.
 
-## 2. Phân biệt sự kiện với kết luận chiếm đoạt
+## 2. Distinguishing an event from a compromise conclusion
 
-Cùng một thao tác có thể xuất hiện trong recovery hợp lệ hoặc trong tấn công. Thông báo nên tách **sự kiện quan sát được**, **đánh giá rủi ro** và **kết quả xử lý**.
+The same operation can appear in legitimate recovery or in an attack. Notifications should separate **observed event**, **risk assessment**, and **handling outcome**.
 
-| Tình huống | Điều đã biết | Cách diễn đạt phù hợp |
+| Situation | What is known | Appropriate phrasing |
 | --- | --- | --- |
-| Có yêu cầu khôi phục mật khẩu | Có người gửi yêu cầu; chưa xác định người gửi | “Đã có yêu cầu khôi phục mật khẩu.” |
-| Recovery xuất hiện tín hiệu bất thường | Hệ thống phát hiện dấu hiệu cần kiểm tra | “Chúng tôi phát hiện hoạt động khôi phục cần bạn kiểm tra.” |
-| Phương thức MFA được thay thế | Thay đổi đã được ghi nhận thành công | “Phương thức xác thực hai bước đã được thay đổi.” |
-| Chủ tài khoản báo không thực hiện thao tác | Có phản hồi phủ nhận; cần xử lý theo độ tin cậy của phản hồi | “Chúng tôi đã tiếp nhận báo cáo hoạt động không được bạn cho phép.” |
-| Có bằng chứng xác định truy cập trái phép | Sự kiện đã được xác nhận trong phạm vi bằng chứng | “Chúng tôi xác nhận đã có truy cập không được phép vào tài khoản.” |
+| Password recovery request exists | Someone submitted a request; sender unidentified | “A password recovery request was made.” |
+| Recovery shows unusual signals | System detected indicators requiring review | “We detected recovery activity that needs your review.” |
+| MFA method was replaced | Change was recorded successfully | “Your two-step verification method was changed.” |
+| Account owner reports not making the action | Repudiation feedback received; handle per feedback trustworthiness | “We received your report of activity you did not authorize.” |
+| Evidence establishes unauthorized access | Event confirmed within scope of evidence | “We confirmed unauthorized access occurred on your account.” |
 
-Không suy từ một địa chỉ IP lạ, trình duyệt mới hoặc vị trí khác thường thành kết luận chắc chắn “tài khoản đã bị hack”. VPN, mạng di động và thiết bị mới có thể tạo ra tín hiệu tương tự.
+Do not jump from an unfamiliar IP address, new browser, or unusual location to a definite conclusion that “your account was hacked”. VPNs, mobile networks, and new devices can produce similar signals.
 
-Ngược lại, nếu đã xác nhận có truy cập trái phép, câu “có một hoạt động nhỏ” làm giảm mức độ nghiêm trọng và khiến người dùng không hiểu vì sao cần hành động.
+Conversely, if unauthorized access is already confirmed, saying “there was minor activity” downplays severity and keeps users from understanding why action is needed.
 
-Mỗi thông báo nên bám vào một sự kiện chính. Nếu có nhiều bước liên quan, trình bày dòng thời gian trong trung tâm bảo mật, thay vì ghép chúng thành một câu mơ hồ như “tài khoản có thay đổi”.
+Each notification should stick to one primary event. If multiple related steps occurred, present a timeline in the security center instead of merging them into a vague sentence like “account had changes”.
 
-## 3. Tách thông báo công khai khỏi cảnh báo gửi chủ tài khoản
+## 3. Separating public notifications from alerts sent to the account owner
 
-Màn hình nhập email khôi phục thường chưa xác thực người dùng. Phản hồi ở đây không được trở thành công cụ kiểm tra một email có tài khoản hay không.
+The recovery email entry screen typically has not authenticated the user. Responses here must not become a tool to check whether an email has an account.
 
-Ví dụ phản hồi công khai:
+Example public response:
 
-> Nếu thông tin bạn nhập phù hợp với tài khoản có thể khôi phục, chúng tôi sẽ gửi hướng dẫn qua kênh đã đăng ký.
+> If the information you entered matches a recoverable account, we will send instructions through your registered channel.
 
-Nội dung cảnh báo chi tiết chỉ đi qua kênh thông báo đã được lựa chọn hoặc giao diện có quyền truy cập phù hợp. Không hiển thị trên màn hình công khai rằng “tài khoản này đang bị điều tra”, “người dùng có ba passkey” hoặc “email dự phòng là…”.
+Detailed alert content goes only through selected notification channels or interfaces with appropriate access permissions. Do not display on a public screen that “this account is under investigation”, “the user has three passkeys”, or “the backup email is…”.
 
-OWASP khuyến nghị phản hồi nhất quán cho yêu cầu quên mật khẩu và kiểm soát việc gửi hàng loạt để tránh dò tài khoản, gây ngập hộp thư. Xem [Forgot Password Request](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html#forgot-password-request).
+OWASP recommends consistent responses for forgot-password requests and controlling bulk sending to prevent account enumeration and inbox flooding. See [Forgot Password Request](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html#forgot-password-request).
 
-Việc gửi một cảnh báo cũng không đồng nghĩa hệ thống đã chấp nhận yêu cầu recovery. Trong nội dung cần phân biệt rõ:
+Sending an alert also does not mean the system accepted the recovery request. Content must clearly distinguish:
 
-- **Đã nhận yêu cầu:** chưa thay mật khẩu hoặc phương thức xác thực.
-- **Đang chờ xử lý:** còn bước xác minh hoặc khoảng chờ theo chính sách.
-- **Đã hoàn tất thay đổi:** trạng thái mới đã có hiệu lực.
-- **Đã áp dụng bảo vệ:** chỉ mô tả những hành động hệ thống thực sự hoàn tất.
+- **Request received:** password or authentication methods have not yet changed.
+- **Pending processing:** verification steps or policy waiting periods remain.
+- **Change completed:** new state has taken effect.
+- **Protection applied:** describe only actions the system actually completed.
 
-## 4. Chọn kênh khi thông tin liên hệ cũng có thể bị chiếm đoạt
+## 4. Choosing channels when contact info might also be compromised
 
-Một kẻ tấn công có thể đổi email hoặc số điện thoại trước khi thực hiện recovery. Nếu cảnh báo chỉ gửi tới địa chỉ vừa được thay, chính người cần được bảo vệ sẽ không nhận được nó.
+An attacker might change the email or phone number before performing recovery. If alerts go only to the newly changed address, the very person needing protection will not receive them.
 
-Khi thiết kế lựa chọn kênh, cần lưu được nguồn gốc và lịch sử thay đổi địa chỉ thông báo: địa chỉ được xác minh khi nào, thay bằng giao dịch nào, đã bị người dùng báo mất quyền kiểm soát hay chưa. Việc “đang nằm trong hồ sơ” không tự chứng minh kênh đó còn an toàn.
+When designing channel selection, record the provenance and change history of notification addresses: when the address was verified, which transaction changed it, and whether the user reported losing control of it. Merely “being on file” does not itself prove a channel is still safe.
 
-| Kênh | Giá trị sử dụng | Giới hạn cần tính đến |
+| Channel | Practical value | Limitations to account for |
 | --- | --- | --- |
-| Email thông báo đã đăng ký | Tiếp cận người dùng ngoài phiên đang recovery | Hộp thư có thể bị chiếm quyền hoặc có quy tắc chuyển tiếp |
-| Push tới thiết bị đã đăng ký | Có thể tiếp cận thiết bị khác với thiết bị đang recovery | Thiết bị có thể bị mất; nội dung có thể hiện trên màn hình khóa |
-| SMS tới số đã đăng ký | Hữu ích khi người dùng không có phiên ứng dụng | Có thể bị SIM swap, chuyển tiếp hoặc tái cấp số |
-| Trung tâm bảo mật trong ứng dụng | Hiển thị lịch sử và trạng thái mới nhất | Người dùng đã mất toàn bộ quyền truy cập có thể không mở được |
+| Registered notification email | Reaches user outside the active recovery session | Mailbox may be compromised or have forwarding rules |
+| Push to registered device | Can reach a different device from the one performing recovery | Device may be lost; content may show on lock screen |
+| SMS to registered number | Useful when user lacks an app session | Vulnerable to SIM swap, forwarding, or number recycling |
+| In-app security center | Displays history and latest status | Users who lost all access may be unable to open it |
 
-Nhiều kênh chỉ đem lại lợi ích độc lập nếu chúng không cùng phụ thuộc vào một điểm đã mất kiểm soát. Email và ứng dụng email trên cùng điện thoại bị đánh cắp không mặc nhiên tạo thành hai đường liên lạc độc lập.
+Multiple channels provide independent benefit only if they do not all depend on a single lost point of control. Email and an email app on the same stolen phone do not automatically form two independent communication paths.
 
-Trong ví dụ triển khai, hệ thống chụp danh sách kênh thông báo phù hợp trước một thay đổi nhạy cảm, đồng thời áp dụng chính sách hiện hành về địa chỉ nhận. Cần kiểm tra lại các dấu hiệu kênh không an toàn trước mỗi lần gửi lại. Snapshot giúp giữ bằng chứng về lựa chọn ban đầu, nhưng không cho phép bỏ qua thông tin mới.
+In an implementation example, the system snapshots eligible notification channels before a sensitive change while applying current policy on destination addresses. Indicators of an unsafe channel must be re-checked before every resend. Snapshots preserve evidence of the initial choice, yet do not justify ignoring new information.
 
-Không gửi tùy tiện đến mọi địa chỉ lịch sử: một email cũ có thể đã bị thu hồi hoặc thuộc người khác. Việc giữ địa chỉ cũ để cảnh báo một thay đổi và việc khôi phục địa chỉ đó thành phương thức recovery là hai quyết định có rủi ro khác nhau.
+Do not arbitrarily send to every historical address: an old email may have been deactivated or belong to someone else. Retaining an old address to alert about a change and restoring that address as a recovery method are two decisions with different risks.
 
-Nếu không còn kênh có thể dùng an toàn, ghi nhận tình trạng này và chuyển sang luồng hỗ trợ phù hợp. Không tự hạ mức xác minh chỉ vì cảnh báo không gửi được.
+If no channel remains safe to use, record this status and transition to an appropriate support flow. Do not automatically lower verification standards just because an alert could not be delivered.
 
-## 5. Nội dung tối thiểu và mức tiết lộ
+## 5. Minimum content and disclosure level
 
-Một cấu trúc thông báo thực dụng gồm năm phần:
+A practical notification structure has five parts:
 
-1. **Tiêu đề mô tả sự kiện:** đủ rõ để nhận biết, tránh gây hoảng loạn.
-2. **Sự kiện và thời gian:** thao tác nào, đã xảy ra hay còn chờ, kèm múi giờ.
-3. **Ngữ cảnh nhận diện vừa đủ:** loại thiết bị, trình duyệt hoặc khu vực gần đúng nếu có ích.
-4. **Trạng thái bảo vệ:** việc đã xong, việc đang chờ và giới hạn còn lại.
-5. **Hướng dẫn phản hồi:** đường vào ứng dụng chính thức và cách báo không nhận ra hoạt động.
+1. **Event-describing subject:** clear enough to recognize, avoiding panic.
+2. **Event and time:** which operation, already happened or pending, with timezone.
+3. **Sufficient recognition context:** device type, browser, or approximate region if helpful.
+4. **Protection status:** what is finished, what is pending, and remaining limits.
+5. **Response instructions:** path into the official app and how to report unrecognized activity.
 
-Thời gian nên phản ánh lúc sự kiện xảy ra, không thay bằng thời gian thư được gửi. Một thư bị chậm cần cho phép người nhận phân biệt hai thời điểm.
+The time should reflect when the event occurred, not be replaced by when the email was sent. A delayed email needs to let recipients distinguish the two timestamps.
 
-Thông tin thiết bị và địa điểm chỉ hỗ trợ nhận diện. Tên thiết bị do người dùng đặt có thể không đáng tin; dữ liệu vị trí từ IP có thể sai. Cần chuẩn hóa, giới hạn độ dài và escape nội dung đưa vào HTML để dữ liệu đầu vào không biến thành nội dung giả trong thông báo.
+Device and location details only aid recognition. User-set device names may be untrustworthy; IP-derived location data may be inaccurate. Normalize, bound length, and escape content put into HTML so input data cannot turn into spoofed instructions inside the notification.
 
-Không đưa mật khẩu, OTP, mã recovery, bí mật TOTP, token session, tài liệu định danh hoặc liên kết cấp quyền khôi phục vào cảnh báo sự cố. Nếu quy trình có thư cấp mã recovery riêng, phân biệt rõ mục đích của thư đó với cảnh báo.
+Do not put passwords, OTPs, recovery codes, TOTP secrets, session tokens, identity documents, or recovery-granting links into incident alerts. If the flow has a separate email issuing recovery codes, clearly distinguish that email's purpose from an alert.
 
-Mức chi tiết có thể thay đổi theo bề mặt:
+Detail levels can vary by surface:
 
-| Bề mặt hiển thị | Nội dung minh họa |
+| Display surface | Illustrative content |
 | --- | --- |
-| Màn hình khóa | “Có hoạt động bảo mật cần kiểm tra. Mở ứng dụng để xem.” |
-| Email cảnh báo | Loại thay đổi, thời điểm, trạng thái bảo vệ và hướng dẫn vào trung tâm bảo mật |
-| Trung tâm bảo mật có kiểm soát truy cập | Dòng thời gian, phương thức bị ảnh hưởng, các lựa chọn xử lý được cấp phép |
+| Lock screen | “Security activity needs review. Open the app to view.” |
+| Alert email | Change type, timestamp, protection status, and guidance to enter security center |
+| Access-controlled security center | Timeline, affected methods, authorized handling options |
 
-Che một phần email giúp giảm tiết lộ nhưng không bảo đảm ẩn danh. Mã sự kiện cũng chỉ nên là mã tra cứu không mang quyền, không phải ID tuần tự có thể dùng để xem hồ sơ của người khác.
+Partially masking an email reduces disclosure yet does not guarantee anonymity. Event IDs should also be non-privileged lookup references, not sequential IDs usable to inspect another person's case.
 
-## 6. Hai nhánh hướng dẫn cho người nhận
+## 6. Two guidance branches for the recipient
 
-### Khi người nhận đã thực hiện thao tác
+### When the recipient performed the action
 
-Hướng dẫn nên ngắn và nêu điều kiện cụ thể:
+Guidance should be brief and state specific conditions:
 
-> Nếu bạn đã thay phương thức xác thực vào thời điểm trên, hãy mở ứng dụng để kiểm tra phương thức mới. Bạn không cần trả lời thư này.
+> If you changed your authentication method at the time above, open the app to verify the new method. You do not need to reply to this email.
 
-Nếu còn bước bắt buộc, cần nói rõ. Ví dụ, không thể ghi “không cần làm gì” khi người dùng vẫn phải thiết lập lại MFA hoặc hoàn tất xác minh.
+If mandatory steps remain, state them clearly. For example, do not write “no action needed” when the user still must set up MFA again or finish verification.
 
-### Khi người nhận không thực hiện hoặc không chắc chắn
+### When the recipient did not perform it or is unsure
 
-Đưa ra một hành động chính, dễ tìm:
+Provide one primary, easy-to-find action:
 
-> Hãy mở ứng dụng từ biểu tượng quen thuộc, vào Bảo mật → Hoạt động gần đây và chọn “Tôi không thực hiện thao tác này”.
+> Open the app from your familiar icon, go to Security → Recent Activity, and select “I did not do this”.
 
-Nếu người dùng không đăng nhập được, phải có đường hỗ trợ từ trang chính thức. Không buộc họ dùng đúng phương thức MFA vừa bị mất để báo rằng tài khoản có thể đang bị chiếm đoạt.
+If the user cannot sign in, there must be a support path from the official site. Do not force them to use the very MFA method they just lost in order to report that their account may be compromised.
 
-Tiếp nhận báo cáo và cấp quyền thay đổi tài khoản có thể có mức xác minh khác nhau. Có thể nhận thông tin nghi vấn trước, nhưng việc đổi email, gỡ phương thức xác thực hoặc chuyển quyền tài khoản cần đáp ứng chính sách tương ứng. Người có một bản sao email cảnh báo không mặc nhiên được làm các việc đó.
+Receiving a report and granting account change privileges can have different verification levels. Suspicion reports can be accepted first, while changing emails, removing authentication methods, or transferring account authority must meet corresponding policies. Someone holding a copy of an alert email is not automatically allowed to do those things.
 
-Tránh lời đe dọa như “bấm ngay trong 30 giây nếu không tài khoản sẽ bị xóa”. Nếu tồn tại thời hạn thật, trình bày thời hạn tuyệt đối, múi giờ và hậu quả đúng với trạng thái hệ thống.
+Avoid threats like “click within 30 seconds or your account will be deleted”. If a real deadline exists, present the absolute deadline, timezone, and consequences accurate to system state.
 
-## 7. Nút “Tôi không thực hiện” không được trở thành lỗ hổng mới
+## 7. The “I did not do this” button must not become a new vulnerability
 
-Liên kết trong thư có thể bị hệ thống quét thư, trình xem trước hoặc trình duyệt truy cập tự động. Vì vậy, một yêu cầu GET mở trang cảnh báo không nên tự đổi trạng thái tài khoản.
+Links in emails can be accessed automatically by mail scanners, previewers, or browsers. Therefore, a GET request opening an alert page should not itself alter account state.
 
-Một luồng minh họa:
+An illustrative flow:
 
 ~~~mermaid
 flowchart TD
-    A[Người nhận mở cảnh báo] --> B[Trang thông tin trên tên miền chính thức]
-    B --> C[Chọn báo không nhận ra hoạt động]
-    C --> D[Tiếp nhận báo cáo và đánh giá độ tin cậy]
-    D --> E{Loại hành động}
-    E --> F[Biện pháp bảo vệ giới hạn theo rủi ro]
-    E --> G[Xác minh bổ sung cho thay đổi nhạy cảm]
-    F --> H[Ghi sự kiện và phản hồi trạng thái]
+    A[Recipient opens alert] --> B[Info page on official domain]
+    B --> C[Select report unrecognized activity]
+    C --> D[Receive report and assess trustworthiness]
+    D --> E{Action type}
+    E --> F[Risk-scoped protective measure]
+    E --> G[Additional verification for sensitive changes]
+    F --> H[Record event and respond with status]
     G --> H
 ~~~
 
-Nếu sản phẩm có token riêng cho việc báo sự cố, token đó cần tách khỏi token recovery, giới hạn mục đích, thời hạn và số lần sử dụng. Mở trang không tiêu thụ token hay thực hiện thay đổi; hành động xác nhận diễn ra qua yêu cầu riêng, được bảo vệ phù hợp với cách xác thực của endpoint.
+If the product has a dedicated token for reporting incidents, that token must be separate from recovery tokens, scoped by purpose, expiration, and usage count. Opening the page does not consume the token or make changes; the confirmation action happens via a separate request protected appropriately for the endpoint's authentication mechanism.
 
-Token báo sự cố có thể cho phép gửi một tín hiệu hoặc yêu cầu bảo vệ giới hạn. Nó không nên cho phép chọn mật khẩu mới, thêm passkey hay thay địa chỉ nhận mã. Cũng không được đổi token đó thành session đăng nhập đầy đủ.
+An incident report token may allow sending a signal or requesting scoped protection. It should not allow choosing a new password, adding a passkey, or changing code-receiving addresses. Nor may that token be exchanged for a full sign-in session.
 
-Một biện pháp tạm ngưng ít tác động vẫn cần đánh giá nguy cơ bị lạm dụng gây từ chối dịch vụ. Một người ngoài gửi báo cáo không được tùy ý khóa vĩnh viễn tài khoản của người khác. Mức bảo vệ tự động phải dựa trên bằng chứng, tác động và khả năng phục hồi.
+Even a low-impact temporary suspension still needs evaluation for denial-of-service abuse risk. An outsider submitting reports must not arbitrarily lock someone else's account permanently. Automated protection levels must be grounded in evidence, impact, and recoverability.
 
-Sau khi tiếp nhận, giao diện cần phân biệt “đã nhận báo cáo” với “đã thu hồi quyền truy cập”. Không hiển thị kết quả thứ hai khi mới tạo một công việc trong hàng đợi.
+After intake, the UI must distinguish “report received” from “access revoked”. Do not display the latter when only a background job has been queued.
 
-## 8. Mẫu thông báo theo trạng thái
+## 8. Notification templates by state
 
-Các tên sản phẩm, thời điểm và mã sự kiện dưới đây chỉ để minh họa. Trạng thái bảo vệ trong mẫu chỉ được sử dụng khi đúng với kết quả thực tế.
+Product names, timestamps, and event IDs below are illustrative only. Protective statuses in templates may be used only when matching actual results.
 
-### Mẫu A — Thay đổi MFA đã hoàn tất, chưa có kết luận chiếm đoạt
-
-~~~text
-Tiêu đề: Phương thức xác thực hai bước đã được thay đổi
-
-Vào 14:10 ngày 23/11/2026 (UTC+07:00), phương thức xác thực
-hai bước của tài khoản p***@example.com đã được thay đổi.
-
-Nếu bạn đã thực hiện thao tác, hãy mở ứng dụng để kiểm tra
-phương thức mới.
-
-Nếu bạn không thực hiện hoặc không chắc chắn, hãy mở ứng dụng
-từ biểu tượng quen thuộc, vào Bảo mật → Hoạt động gần đây
-và chọn “Tôi không thực hiện thao tác này”.
-
-Nếu không đăng nhập được, hãy vào mục Trợ giúp trên trang chính
-thức của dịch vụ để báo sự cố. Đội hỗ trợ không yêu cầu bạn đọc
-OTP, mật khẩu hay mã recovery qua thư hoặc điện thoại.
-
-Mã sự kiện: SEC-R8M4
-Mã này chỉ dùng để tra cứu khi liên hệ hỗ trợ.
-~~~
-
-OWASP xem việc thay MFA là thao tác rủi ro cao, khuyến nghị xác thực lại và gửi thông báo qua kênh ngoài giao dịch. Cảnh báo trong mẫu không thay thế các kiểm soát đó. Xem [Changing MFA Factors](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html#changing-mfa-factors).
-
-### Mẫu B — Đã xác nhận sự cố, một phần xử lý còn đang chạy
+### Template A — MFA change completed, no compromise conclusion yet
 
 ~~~text
-Tiêu đề: Cần kiểm tra bảo mật sau truy cập không được phép
+Subject: Two-step verification method changed
 
-Chúng tôi xác nhận có truy cập không được phép vào tài khoản
-của bạn vào 14:18 ngày 23/11/2026 (UTC+07:00).
+At 14:10 on 23/11/2026 (UTC+07:00), the two-step verification
+method for account p***@example.com was changed.
 
-Passkey được thêm trong sự kiện này đã bị vô hiệu hóa.
-Việc kết thúc các phiên truy cập cũ đang được xử lý.
-Bạn có thể xem trạng thái mới nhất trong Trung tâm bảo mật.
+If you performed this action, open the app to review
+your new method.
 
-Hãy mở ứng dụng chính thức và làm theo hướng dẫn khôi phục
-tài khoản. Nếu bạn không truy cập được, sử dụng mục Trợ giúp
-trên trang chính thức và cung cấp mã sự kiện SEC-K2V7.
+If you did not perform it or are unsure, open the app
+from your familiar icon, go to Security → Recent Activity,
+and select “I did not do this”.
 
-Không gửi mật khẩu, OTP hoặc mã recovery cho người liên hệ
-tự nhận là nhân viên hỗ trợ.
+If you cannot sign in, visit Help on the service's official
+site to report the incident. Support staff will never ask you
+for OTPs, passwords, or recovery codes via email or phone.
+
+Event ID: SEC-R8M4
+Use this ID only for reference when contacting support.
 ~~~
 
-Mẫu B không hứa “tài khoản đã hoàn toàn an toàn”. Vô hiệu hóa một passkey không tự chứng minh rằng các session, refresh token, phương thức recovery và quyền truy cập khác đều đã được xử lý.
+OWASP considers changing MFA a high-risk operation and recommends re-authentication and out-of-band notification. The alert in the template does not replace those controls. See [Changing MFA Factors](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html#changing-mfa-factors).
 
-Mỗi dịch vụ có phạm vi session và token khác nhau. Thông báo chỉ được nói “đã kết thúc tất cả phiên” khi cơ chế thu hồi thực tế đáp ứng lời khẳng định đó, kể cả các giới hạn phân tán hoặc token còn hiệu lực.
+### Template B — Incident confirmed, partial handling still running
 
-## 9. Ghép trạng thái bảo vệ với việc gửi thông báo
+~~~text
+Subject: Security check needed after unauthorized access
 
-Trong một thiết kế hướng sự kiện, dữ liệu tối thiểu có thể được chia thành ba lớp:
+We confirmed unauthorized access to your account at
+14:18 on 23/11/2026 (UTC+07:00).
 
-| Lớp | Ví dụ dữ liệu | Mục đích |
+The passkey added during this event has been disabled.
+Ending old access sessions is currently processing.
+You can view the latest status in Security Center.
+
+Open the official app and follow the account recovery
+instructions. If you cannot access it, use Help on the
+official site and provide event ID SEC-K2V7.
+
+Never send passwords, OTPs, or recovery codes to anyone
+contacting you claiming to be support staff.
+~~~
+
+Template B does not promise “your account is completely safe”. Disabling one passkey does not itself prove that other sessions, refresh tokens, recovery methods, and access privileges have all been handled.
+
+Each service has different session and token scopes. Notifications may say “ended all sessions” only when the actual revocation mechanism fulfills that assertion, including distributed limits or still-valid tokens.
+
+## 9. Pairing protection state with notification delivery
+
+In an event-driven design, minimal data can be split into three layers:
+
+| Layer | Data examples | Purpose |
 | --- | --- | --- |
-| Sự kiện bảo mật | eventId, accountId nội bộ, occurredAt, loại sự kiện, mức xác nhận | Ghi lại điều đã xảy ra |
-| Hành động bảo vệ | loại hành động, trạng thái, completedAt, phạm vi | Xác định điều được phép khẳng định |
-| Lần gửi thông báo | kênh, người nhận nội bộ, templateVersion, attempt, providerStatus | Theo dõi việc truyền tải |
+| Security event | eventId, internal accountId, occurredAt, event type, confirmation level | Record what happened |
+| Protective action | action type, status, completedAt, scope | Determine what is permitted to be asserted |
+| Notification delivery | channel, internal recipient, templateVersion, attempt, providerStatus | Track transmission |
 
-Một sự kiện có thể có nhiều hành động bảo vệ và nhiều lần gửi. Không dùng một biến “success” chung cho cả thay đổi tài khoản, thu hồi session và gửi email.
+One event can have multiple protective actions and multiple deliveries. Do not use a single shared “success” variable for account changes, session revocation, and sending emails.
 
-Ví dụ giả mã dưới đây minh họa transactional outbox khi thay đổi trạng thái và bản ghi outbox cùng nằm trong một cơ sở dữ liệu:
+The pseudocode example below illustrates a transactional outbox when state changes and outbox records reside in the same database:
 
 ~~~text
 transaction:
@@ -238,72 +238,72 @@ dispatcher:
     recordProviderOutcome()
 ~~~
 
-Outbox giúp tránh trường hợp thay đổi đã commit nhưng tiến trình chết trước khi ghi việc cần gửi. Nó không bảo đảm thư chỉ xuất hiện đúng một lần và không đưa thao tác của dịch vụ bên ngoài vào cùng giao dịch cơ sở dữ liệu.
+An outbox prevents the case where changes committed yet the process died before recording what needs sending. It does not guarantee emails appear exactly once and does not bring external service operations into the same database transaction.
 
-Nếu thu hồi session ở một dịch vụ khác, kết quả ban đầu có thể là “đang xử lý”. Chỉ sau khi có bằng chứng hoàn tất mới tạo cập nhật trạng thái tương ứng. Không trì hoãn cảnh báo quan trọng chỉ để chờ mọi biện pháp kết thúc; có thể thông báo ngay kết quả hiện có rồi cập nhật sau.
+If revoking sessions in another service, the initial outcome may be “processing”. Only after completion evidence exists is the corresponding status update generated. Do not delay critical alerts just to wait for every measure to finish; current outcomes can be notified immediately and updated later.
 
-Một khóa chống trùng minh họa là:
+An illustrative deduplication key is:
 
 ~~~text
 (eventId, recipientInternalId, channel, notificationPurpose, protectionVersion)
 ~~~
 
-Khóa này giúp phân biệt gửi lại cùng thông báo với cập nhật có ý nghĩa. Nó không nên dùng địa chỉ liên hệ thô làm dữ liệu quan sát công khai. Nếu nhà cung cấp không hỗ trợ chống trùng và xảy ra timeout sau khi nhận thư, vẫn có thể xuất hiện bản gửi trùng; cần thiết kế nội dung để trường hợp đó không gây hiểu nhầm thành một sự cố mới.
+This key distinguishes resending the same notification from a meaningful update. It should not use raw contact addresses as publicly observable data. If the provider does not support deduplication and a timeout occurs after accepting the message, duplicates can still occur; content must be designed so that case is not mistaken for a new incident.
 
-Thông báo đến trễ nên hiển thị thời điểm sự kiện và chỉ dẫn xem trạng thái mới nhất. Không gửi lại mẫu “đang xử lý” như thể đó là trạng thái hiện tại khi hệ thống đã có kết quả mới.
+Delayed notifications should display the event timestamp and direct users to view the latest status. Do not resend a “processing” template as if it were the current state when the system already has a new outcome.
 
-## 10. Gửi thất bại, chống ngập và quan sát vận hành
+## 10. Delivery failures, flood prevention, and operational observability
 
-Không đồng nhất các trạng thái truyền tải:
+Do not conflate transmission states:
 
-- **Đã xếp hàng:** có công việc cần gửi.
-- **Nhà cung cấp đã chấp nhận:** nhà cung cấp nhận yêu cầu.
-- **Có tín hiệu chuyển phát:** nhận callback hoặc kết quả tương ứng.
-- **Người dùng phản hồi:** có hành động được ghi nhận qua luồng sản phẩm.
+- **Queued:** there is a job to send.
+- **Provider accepted:** the provider received the request.
+- **Delivery signal received:** callback or corresponding result received.
+- **User responded:** action recorded through the product flow.
 
-Ngay cả tín hiệu chuyển phát cũng không chứng minh chủ tài khoản đã đọc. Việc tải ảnh theo dõi hoặc nhấp liên kết có thể do proxy và bộ quét tự động thực hiện; không dùng chúng làm bằng chứng xác minh danh tính.
+Even a delivery signal does not prove the account owner read it. Loading tracking pixels or clicking links can be triggered by proxies and automated scanners; do not use them as identity verification evidence.
 
-Với lỗi tạm thời, có thể retry với backoff, jitter và giới hạn. Với địa chỉ không hợp lệ hoặc kênh đã bị báo mất quyền kiểm soát, cần chuyển sang trạng thái xử lý phù hợp thay vì lặp vô hạn. Callback của nhà cung cấp phải được xác thực; dữ liệu callback không có quyền sửa trạng thái bảo vệ tài khoản.
+For temporary errors, retry with backoff, jitter, and bounds. For invalid addresses or channels reported compromised, transition to an appropriate handling state instead of looping indefinitely. Provider callbacks must be authenticated; callback data has no authority to alter account protection state.
 
-Chống ngập cần tách hai nhóm:
+Flood prevention needs to separate two groups:
 
-| Nhóm | Cách kiểm soát minh họa |
+| Group | Illustrative control |
 | --- | --- |
-| Yêu cầu recovery chưa xác thực, lặp lại | Hạn chế theo tài khoản, nguồn và mẫu hành vi; gộp thông báo phù hợp |
-| Sự kiện đã xác nhận hoặc thay đổi nhạy cảm mới | Ưu tiên riêng; tránh bị hạn mức của nhóm yêu cầu lặp che khuất |
+| Unauthenticated, repeated recovery requests | Limit by account, source, and behavior pattern; coalesce notifications appropriately |
+| Confirmed events or new sensitive changes | Dedicated priority; avoid being masked by the repeated-request quota |
 
-Kẻ tấn công có thể gửi hàng loạt yêu cầu nhẹ để làm người dùng bỏ qua cảnh báo thật. Vì vậy, một hạn mức chung kiểu “mỗi tài khoản chỉ nhận một thư mỗi ngày” có thể khiến sự kiện quan trọng không được thông báo.
+Attackers can send floods of low-stakes requests to make users ignore real alerts. Therefore, a blanket quota like “one email per account per day” can cause critical events not to be notified.
 
-Các chỉ số vận hành hữu ích gồm độ trễ từ sự kiện đến lúc xếp hàng, độ trễ gửi, tỷ lệ lỗi theo kênh, số công việc gửi quá hạn và số báo cáo phủ nhận chưa được xử lý. Mục tiêu thời gian cần được định nghĩa theo mức rủi ro của dịch vụ; không coi một mốc minh họa là yêu cầu chung cho mọi sản phẩm.
+Useful operational metrics include latency from event to queuing, send latency, failure rate by channel, overdue send jobs, and unhandled repudiation reports. Time targets must be defined per service risk level; do not treat an illustrative milestone as a universal requirement for every product.
 
-Log nên ghi mã sự kiện, phiên bản mẫu và trạng thái xử lý. Hạn chế ghi nguyên nội dung thư, địa chỉ đầy đủ hoặc chi tiết điều tra; không ghi bí mật xác thực. Quyền xem log và thời gian lưu cần phù hợp với dữ liệu được thu thập.
+Logs should record event IDs, template versions, and handling status. Restrict logging full message bodies, full addresses, or investigation details; never log authentication secrets. Log access permissions and retention periods must match the data collected.
 
-## 11. Ví dụ xuyên suốt: recovery bị lợi dụng để thêm passkey
+## 11. End-to-end example: recovery abused to add a passkey
 
-Giả sử Mai mất điện thoại. Trong lúc Mai tìm cách khôi phục tài khoản, một người khác giành quyền vào hộp thư của cô và thực hiện recovery để thêm passkey mới.
+Suppose Mai loses her phone. While Mai is trying to recover her account, someone else gains access to her mailbox and runs recovery to add a new passkey.
 
-**Bước 1 — Nhận yêu cầu:** Màn hình công khai trả phản hồi thống nhất. Nội bộ ghi nhận yêu cầu và tín hiệu rủi ro, chưa khẳng định có chiếm đoạt và chưa coi yêu cầu đó là lý do đủ để đổi MFA.
+**Step 1 — Request received:** The public screen returns a consistent response. Internally, the request and risk signals are recorded, without yet asserting takeover and without treating that request as sufficient reason to change MFA.
 
-**Bước 2 — Có thay đổi nhạy cảm:** Sau khi quy trình cho phép thêm passkey, hệ thống tạo sự kiện gắn phương thức xác thực. Việc cảnh báo được xử lý riêng với giao dịch thêm passkey; chỉ thông báo trong chính phiên đó sẽ không giúp Mai phát hiện.
+**Step 2 — Sensitive change occurs:** Once the flow allows adding a passkey, the system generates an authenticator-binding event. Alerting is handled separately from the passkey-addition transaction; notifying only inside that same session will not help Mai detect it.
 
-**Bước 3 — Liên hệ qua kênh phù hợp:** Nếu một thiết bị khác vẫn có kênh push an toàn, Mai có thể nhận cảnh báo ở đó. Email đang bị kiểm soát không được coi là bằng chứng độc lập chỉ vì thư đã được chuyển phát thành công.
+**Step 3 — Contact via appropriate channel:** If another device still has a secure push channel, Mai can receive the alert there. The compromised email is not treated as independent evidence simply because the email delivered successfully.
 
-**Bước 4 — Mai báo không thực hiện:** Báo cáo được tiếp nhận với mã sự kiện. Hệ thống đánh giá bằng chứng để áp dụng biện pháp bảo vệ; việc trả quyền sở hữu và thay lại phương thức recovery vẫn đi qua quy trình xác minh phù hợp.
+**Step 4 — Mai reports she did not do it:** The report is accepted with an event ID. The system evaluates evidence to apply protective measures; returning ownership and replacing recovery methods still go through appropriate verification workflows.
 
-**Bước 5 — Thông báo tiến trình:** Nếu passkey đã vô hiệu hóa nhưng session cũ chưa được thu hồi xong, nội dung phải phản ánh hai trạng thái khác nhau. Khi hoàn tất, trung tâm bảo mật cập nhật kết quả và hướng dẫn kiểm tra những thay đổi liên quan.
+**Step 5 — Progress notification:** If the passkey is disabled yet old sessions have not finished revoking, content must reflect the two distinct states. When finished, the security center updates the outcome and guides reviewing related changes.
 
-Ví dụ này cho thấy một thông báo rõ ràng chỉ phát huy tác dụng khi có đường phản hồi sử dụng được và trạng thái phía máy chủ đáng tin. Chủ tài khoản đã mất quyền đăng nhập vẫn cần một cách báo sự cố; người đang giữ session cũng không tự được coi là chủ tài khoản hợp lệ.
+This example shows that a clear notification works only when there is a usable response path and trustworthy server-side state. An account owner who lost sign-in access still needs a way to report incidents; someone holding a session is also not automatically treated as the legitimate account owner.
 
-## 12. Những quyết định cần ghi rõ trong thiết kế
+## 12. Decisions that must be documented in the design
 
-Để người viết nội dung và người triển khai hiểu cùng một hợp đồng, tài liệu thiết kế nên xác định:
+So that writers and implementers share the same contract, the design document should specify:
 
-- Sự kiện nào kích hoạt cảnh báo, mức xác nhận nào được phép dùng từng cách diễn đạt.
-- Chính sách chọn người nhận và xử lý địa chỉ vừa thay đổi, địa chỉ cũ, kênh bị nghi xâm phạm.
-- Những trạng thái bảo vệ nào được phép khẳng định là hoàn tất.
-- Đường báo không nhận ra hoạt động cho người còn đăng nhập và người đã mất quyền truy cập.
-- Quyền cụ thể của liên kết báo sự cố, cùng cách ngăn hành động ngoài ý muốn do bộ quét thư.
-- Cách xử lý gửi chậm, gửi trùng, gửi thất bại và cập nhật trạng thái sau cảnh báo đầu tiên.
-- Mức dữ liệu được phép xuất hiện trên từng kênh và trong log vận hành.
+- Which events trigger alerts, and which confirmation levels allow each wording.
+- Policy for selecting recipients and handling recently changed addresses, old addresses, and suspected compromised channels.
+- Which protective states are permitted to be asserted as completed.
+- The path to report unrecognized activity for signed-in users and users who lost access.
+- Exact permissions of incident-reporting links, along with ways to prevent unintended actions by mail scanners.
+- How to handle delayed sends, duplicates, delivery failures, and state updates after the initial alert.
+- What level of data is permitted on each channel and in operational logs.
 
-Các quyết định này nối nội dung thông báo với hành vi thật của dịch vụ khôi phục. Người dùng cần biết điều đã xảy ra, điều đã được bảo vệ và bước tiếp theo họ có thể thực hiện một cách an toàn.
+These decisions connect notification content to the actual behavior of the recovery service. Users need to know what happened, what has been protected, and what next step they can take safely.

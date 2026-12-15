@@ -1,88 +1,88 @@
 # Risk context
 
-## 1. Ngữ cảnh rủi ro trong quyết định truy cập
+## 1. Risk context in access decisions
 
-**Risk context** là tập thông tin liên quan đến rủi ro của một yêu cầu truy cập tại thời điểm đánh giá. Nó kết hợp những gì hệ thống biết về danh tính, phiên, thiết bị, ứng dụng, hành động, tài nguyên và môi trường để quyết định có tiếp tục cho phép truy cập hay cần biện pháp khác.
+**Risk context** is the set of information related to the risk of an access request at evaluation time. It combines what the system knows about identity, session, device, application, action, resource, and environment to decide whether to continue allowing access or apply other measures.
 
-Một nhân viên có vai trò đọc báo cáo có thể truy cập từ máy công ty đang đáp ứng chính sách vào buổi sáng. Buổi chiều, cùng tài khoản đó yêu cầu xuất toàn bộ dữ liệu từ một thiết bị chưa biết, trong khi hệ thống vừa nhận cảnh báo phiên bị đánh cắp. Danh tính và tên vai trò có thể chưa đổi, nhưng ngữ cảnh của hai yêu cầu khác nhau đáng kể.
+An employee with report-reading permissions may access from a policy-compliant company machine in the morning. In the afternoon, the same account requests exporting all data from an unknown device while the system has just received a stolen-session alert. Identity and role name may be unchanged, yet the contexts of the two requests differ significantly.
 
-Trong Zero Trust, vị trí trong mạng nội bộ hoặc việc thiết bị thuộc doanh nghiệp không tự tạo ra sự tin cậy mặc định. NIST SP 800-207 đặt trọng tâm bảo vệ vào người dùng, tài sản và tài nguyên thay vì chỉ dựa trên ranh giới mạng. [NIST SP 800-207: Zero Trust Architecture](https://csrc.nist.gov/pubs/sp/800/207/final).
+In Zero Trust, sitting on the internal network or using a corporate-owned device does not by itself create default trust. NIST SP 800-207 focuses protection on users, assets, and resources rather than relying solely on network perimeters. [NIST SP 800-207: Zero Trust Architecture](https://csrc.nist.gov/pubs/sp/800/207/final).
 
-Risk context giúp đưa các thông tin đang thay đổi vào quyết định IAM. Nó không phải giấy phép bỏ qua kiểm tra quyền cơ bản, và cũng không đồng nghĩa phải yêu cầu MFA cho mọi lời gọi API.
+Risk context helps bring changing information into IAM decisions. It is neither a license to skip baseline permission checks nor a mandate to prompt MFA on every API call.
 
-## 2. Phân biệt quyền, bằng chứng xác thực và rủi ro
+## 2. Distinguishing permissions, authentication evidence, and risk
 
-Ba câu hỏi sau có liên quan nhưng không thay thế nhau:
+The following three questions are related yet do not replace one another:
 
-| Câu hỏi | Thông tin chính | Ví dụ |
+| Question | Primary information | Example |
 |---|---|---|
-| Chủ thể đã chứng minh danh tính thế nào? | Bằng chứng xác thực và phiên | Token hợp lệ, phương thức xác thực, thời điểm xác thực |
-| Chủ thể được phép làm gì? | Role, grant, scope, tenant và chính sách tài nguyên | Được đọc báo cáo của dự án A |
-| Yêu cầu hiện tại có điều gì đáng lo? | Risk context | Thiết bị không đạt yêu cầu, dấu hiệu token replay, thao tác bất thường |
+| How did the principal prove identity? | Authentication evidence and session | Valid token, authentication method, authentication timestamp |
+| What is the principal allowed to do? | Roles, grants, scopes, tenant, and resource policy | Permitted to read reports of project A |
+| Is there anything concerning about the current request? | Risk context | Non-compliant device, signs of token replay, anomalous behavior |
 
-Một tài khoản rủi ro thấp nhưng không có quyền xóa dự án vẫn phải bị từ chối xóa. Một tài khoản có quyền xuất dữ liệu vẫn có thể bị chặn khi phiên đã bị thu hồi hoặc có bằng chứng bị chiếm quyền.
+A low-risk account lacking project-deletion permission must still be denied deletion. An account holding export permission can still be blocked when the session has been revoked or evidence of compromise exists.
 
-Có thể diễn đạt quan hệ này ở mức khái niệm:
+This relationship can be expressed conceptually:
 
 ```text
-Quyền có thể sử dụng lúc này
-  = quyền được cấp trong phạm vi tài nguyên
-    chịu các điều kiện xác thực, trạng thái và ngữ cảnh đang áp dụng
+Usable permissions right now
+  = permissions granted within resource scope
+    subject to currently applicable authentication, state, and context conditions
 ```
 
-Không dùng điểm rủi ro để tạo thêm entitlement. Kết quả “low risk” không biến người đọc thành quản trị viên, không cấp quyền ở tenant khác và không mở tài nguyên chưa được chia sẻ.
+Do not use risk scores to create extra entitlements. A "low risk" result does not turn a reader into an administrator, grant permissions in another tenant, or open unshared resources.
 
-Ngược lại, “đã MFA” cũng không chứng minh mọi rủi ro đã được xử lý. MFA là bằng chứng về một bước xác thực; nó không sửa malware trên thiết bị, khôi phục token bị lộ hoặc làm một tài khoản đã đình chỉ trở lại hợp lệ.
+Conversely, "completed MFA" does not prove all risks are resolved. MFA is evidence of one authentication step; it does not remediate malware on a device, recover leaked tokens, or make a suspended account valid again.
 
-## 3. Những nhóm tín hiệu tạo thành risk context
+## 3. Signal groups forming risk context
 
-| Nhóm tín hiệu | Ví dụ | Câu hỏi cần đặt ra |
+| Signal group | Example | Question to ask |
 |---|---|---|
-| Danh tính | Tài khoản bị đình chỉ, credential có dấu hiệu lộ, thay đổi recovery gần đây | Chủ thể hoặc cách khôi phục tài khoản có đang bị kiểm soát trái phép không? |
-| Xác thực và phiên | Thời điểm xác thực, phương thức đã dùng, phiên bị thu hồi, dấu hiệu replay | Bằng chứng còn phù hợp với yêu cầu hiện tại không? |
-| Thiết bị | Mức tuân thủ, trạng thái quản lý, bản vá, cảnh báo endpoint | Thiết bị đang sử dụng có đáp ứng chính sách không? |
-| Mạng và vị trí | IP, ASN, proxy, vị trí suy đoán, thay đổi mạng | Đây là ngữ cảnh quen thuộc hay một dấu hiệu cần kết hợp thêm? |
-| Hành vi | Lượng tải tăng mạnh, chuỗi thao tác mới, truy cập ngoài mẫu thông thường | Hoạt động có phù hợp với hành vi và nghiệp vụ dự kiến không? |
-| Tài nguyên và hành động | Dữ liệu nhạy cảm, xuất hàng loạt, sửa IAM, tạo credential | Nếu cho phép sai, hậu quả có thể lớn đến đâu? |
-| Ứng dụng và workload | Client ID, nơi chạy workload, phiên bản triển khai, credential vừa thay | Lời gọi có đến từ ứng dụng và môi trường đã được chấp thuận không? |
-| Tình báo và điều tra | Chỉ dấu tấn công, xác nhận tài khoản bị xâm phạm, sự cố đang xử lý | Có căn cứ cần chặn ngay hay điều tra thêm không? |
+| Identity | Account suspended, credential leak indicators, recent recovery change | Is the principal or account recovery under unauthorized control? |
+| Authentication and session | Authentication time, method used, revoked session, replay signs | Does the evidence still suit the current request? |
+| Device | Compliance level, management state, patches, endpoint alerts | Does the device in use meet policy? |
+| Network and location | IP, ASN, proxy, inferred location, network change | Is this familiar context or a signal needing further combination? |
+| Behavior | Sharp volume spike, new action sequence, access outside normal patterns | Does activity align with expected behavior and business need? |
+| Resource and action | Sensitive data, bulk export, editing IAM, creating credentials | If wrongly allowed, how severe could the impact be? |
+| Application and workload | Client ID, workload runtime location, deployment version, rotated credential | Does the call come from an approved app and environment? |
+| Intelligence and investigation | Attack indicators, confirmed account compromise, active incident | Is there basis to block immediately or investigate further? |
 
-Các tín hiệu không có giá trị như nhau. IP mới có thể là kết quả người dùng chuyển mạng di động. Một cảnh báo endpoint đã được xác minh là thiết bị nhiễm mã độc mang ý nghĩa khác với vị trí địa lý ước lượng chưa chắc chắn.
+Not all signals carry equal weight. A new IP may result from a user switching to cellular data. A verified endpoint alert indicating device malware carries different meaning from an uncertain geolocation estimate.
 
-Một thuộc tính cũng có thể giữ nhiều vai trò. Quốc gia truy cập có thể là điều kiện cứng của một chính sách tài nguyên hoặc chỉ là tín hiệu bổ sung trong phát hiện bất thường. Cần định nghĩa rõ ngữ nghĩa khi sử dụng, thay vì coi mọi thuộc tính đều phải được chuyển thành cùng một điểm số.
+An attribute can also play multiple roles. Access country may be a hard condition in a resource policy or merely a supplementary signal in anomaly detection. Define semantics clearly when using it rather than forcing every attribute into the same numeric score.
 
-Hành động và mức nhạy cảm của tài nguyên là một phần quan trọng của ngữ cảnh. Đọc một thông báo công khai và tạo credential quản trị không nên được đánh giá như cùng một thao tác chỉ vì đến từ một người dùng.
+The action and resource sensitivity are vital parts of context. Reading a public announcement and creating administrative credentials should not be evaluated as the same operation just because they come from one user.
 
-## 4. Phân biệt các loại rủi ro và mức độ chắc chắn
+## 4. Distinguishing risk types and confidence levels
 
-Risk context có thể chứa đánh giá ở nhiều cấp:
+Risk context can include evaluations at multiple levels:
 
-- **Rủi ro lần đăng nhập:** mức nghi ngờ đối với một lần xác thực cụ thể.
-- **Rủi ro tài khoản:** dấu hiệu danh tính có thể bị xâm phạm, được tổng hợp từ nhiều sự kiện.
-- **Rủi ro thiết bị hoặc workload:** dấu hiệu môi trường thực thi không còn đáp ứng điều kiện an toàn.
-- **Rủi ro phiên hoặc yêu cầu:** điều bất thường phát sinh trong quá trình sử dụng, sau khi đăng nhập đã hoàn tất.
+- **Sign-in risk:** suspicion level regarding a specific authentication event.
+- **Account risk:** indicators that an identity may be compromised, aggregated across multiple events.
+- **Device or workload risk:** indicators that the execution environment no longer meets safety conditions.
+- **Session or request risk:** anomalies arising during usage after login completed.
 
-Một lần đăng nhập bình thường không tự xóa cảnh báo tài khoản đang bị chiếm quyền. Thiết bị đạt tuân thủ hôm qua cũng không chứng minh phiên hôm nay không bị đánh cắp.
+One normal login does not automatically clear an account-compromise alert. A device compliant yesterday also does not prove today's session has not been stolen.
 
-Microsoft Entra phân biệt sign-in risk và user risk: loại thứ nhất liên quan tới lần xác thực, loại thứ hai liên quan tới khả năng tài khoản bị xâm phạm. Đây là thuật ngữ của sản phẩm cụ thể; khi tích hợp cần giữ đúng phạm vi của kết quả đánh giá. [Microsoft Learn: Risk-based access policies](https://learn.microsoft.com/en-us/entra/id-protection/concept-identity-protection-policies).
+Microsoft Entra distinguishes sign-in risk from user risk: the former relates to the authentication attempt, the latter to the likelihood of account compromise. These are product-specific terms; when integrating, preserve the exact scope of each evaluation result. [Microsoft Learn: Risk-based access policies](https://learn.microsoft.com/en-us/entra/id-protection/concept-identity-protection-policies).
 
-Không quy đổi tùy tiện `medium` của một nhà cung cấp thành một xác suất cụ thể hoặc đồng nhất với `medium` của nguồn khác. Thang điểm, dữ liệu quan sát, khả năng phát hiện và cách hiệu chỉnh có thể khác nhau.
+Do not arbitrarily convert one provider's `medium` into a concrete probability or equate it with `medium` from another source. Scales, observed data, detection capabilities, and calibration can differ.
 
-Cần phân biệt ít nhất ba khái niệm:
+Distinguish at least three concepts:
 
-| Khái niệm | Ý nghĩa |
+| Concept | Meaning |
 |---|---|
-| Mức rủi ro | Nhận định về khả năng hoặc mức đáng ngại của tình huống theo mô hình đang dùng |
-| Độ tin cậy của đánh giá | Mức vững chắc của bằng chứng hoặc kết luận, nếu nguồn có cung cấp |
-| Tác động của hành động | Thiệt hại tiềm tàng nếu cho phép sai |
+| Risk level | Assessment of the likelihood or severity of concern under the model in use |
+| Assessment confidence | Strength of the evidence or conclusion, if supplied by the source |
+| Action impact | Potential damage if wrongly allowed |
 
-Không có cảnh báo không đồng nghĩa không có rủi ro. Nguồn dữ liệu chưa quan sát được thiết bị mới có thể trả về unknown, chứ chưa có căn cứ để trả về low.
+No alerts does not mean no risk. A data source that has not yet observed a new device may return unknown rather than having a basis to return low.
 
-## 5. Một tín hiệu phải có nguồn, thời gian và đối tượng ràng buộc
+## 5. A signal needs provenance, timestamp, and entity binding
 
-Một giá trị `deviceCompliant=true` không đủ nếu không biết nó đến từ đâu, được quan sát khi nào và nói về thiết bị nào.
+A `deviceCompliant=true` value is insufficient without knowing where it came from, when it was observed, and which device it describes.
 
-Ví dụ một snapshot ngữ cảnh được chuẩn hóa:
+Example of a normalized context snapshot:
 
 ```json
 {
@@ -108,52 +108,52 @@ Ví dụ một snapshot ngữ cảnh được chuẩn hóa:
 }
 ```
 
-Schema, tên trạng thái và thời hạn năm phút ở đây chỉ để minh họa thiết kế, không phải chuẩn hoặc ngưỡng dùng chung. Khoảng thời gian chấp nhận phải phù hợp nguồn dữ liệu, loại hành động và mục tiêu vận hành.
+Schemas, state names, and the five-minute lifetime here only illustrate design, not universal standards or thresholds. Acceptable durations must fit the data source, action type, and operational goals.
 
-Một tín hiệu chỉ được sử dụng khi hệ thống xác minh nguồn, tính toàn vẹn, phạm vi tenant, đối tượng liên quan và độ mới cần thiết. Tín hiệu hợp lệ của thiết bị A không được áp dụng cho thiết bị B chỉ vì cùng người dùng đăng nhập.
+A signal should only be used once the system verifies source, integrity, tenant scope, bound entity, and required freshness. A valid signal for device A must not be applied to device B simply because the same user logged in.
 
-Client có thể gửi thông tin để hỗ trợ đánh giá, nhưng không được tự quyết định trạng thái đáng tin. Header `X-Device-Compliant: true` do người dùng tùy ý đặt không tương đương kết quả từ dịch vụ quản lý thiết bị. Nếu gateway cung cấp thuộc tính, phải bảo vệ đường truyền nội bộ và loại bỏ khả năng giả mạo header từ bên ngoài.
+Clients may send information to aid evaluation, yet they must not decide trusted status on their own. An `X-Device-Compliant: true` header arbitrarily set by a user is not equivalent to a result from the device management service. If a gateway supplies attributes, protect the internal transport and eliminate external header spoofing.
 
-Tương tự, `X-Forwarded-For` chỉ có ý nghĩa khi ứng dụng biết proxy nào được tin cậy và cách xác định địa chỉ gốc. Một IP lấy sai từ header có thể khiến toàn bộ phân tích vị trí và hành vi dựa trên dữ liệu do kẻ gọi chọn.
+Similarly, `X-Forwarded-For` is meaningful only when the application knows which proxies are trusted and how to determine the originating address. Pulling the wrong IP from headers can base all location and behavioral analysis on caller-chosen data.
 
-Với event đến trễ, cần phân biệt thời điểm sự kiện xảy ra, thời điểm nhận và thời điểm đánh giá. Một event cũ đến sau không được làm mất trạng thái đình chỉ hoặc kết luận mới hơn mà không có quy tắc xử lý phiên bản rõ ràng.
+For late-arriving events, distinguish event occurrence time, ingestion time, and evaluation time. An older event arriving late must not erase a suspension state or newer conclusion without clear versioning rules.
 
-## 6. Chuyển ngữ cảnh thành quyết định truy cập
+## 6. Turning context into access decisions
 
-Luồng xử lý có thể tổ chức như sau:
+The processing flow can be organized as follows:
 
 ```mermaid
 flowchart LR
-    A[Yêu cầu và danh tính đã xác minh] --> B[Kiểm tra quyền và phạm vi]
-    B --> C[Thu thập và kiểm chứng ngữ cảnh]
-    C --> D[Đánh giá chính sách]
-    D --> E[Điểm thực thi quyết định]
-    E --> F[Permit có điều kiện]
-    E --> G[Challenge hoặc giới hạn]
-    E --> H[Deny hoặc chấm dứt phiên]
-    I[Sự kiện thay đổi rủi ro] --> C
+    A[Request and verified identity] --> B[Check permissions and scope]
+    B --> C[Collect and verify context]
+    C --> D[Evaluate policy]
+    D --> E[Decision enforcement point]
+    E --> F[Conditional Permit]
+    E --> G[Challenge or restrict]
+    E --> H[Deny or terminate session]
+    I[Risk change event] --> C
 ```
 
-Các tầng có thể được tối ưu hoặc sắp xếp khác để giảm chi phí, nhưng không được làm mất những điều kiện bắt buộc. Ví dụ, việc đánh giá risk trước để chặn sớm không có nghĩa có thể bỏ authorization khi risk thấp.
+Layers can be optimized or reordered to reduce cost, yet mandatory conditions must never be lost. For instance, evaluating risk first to fail fast does not mean skipping authorization when risk is low.
 
-Một chính sách minh họa cho ứng dụng nội bộ:
+An illustrative policy for an internal application:
 
-| Điều kiện | Hành động dự kiến |
+| Condition | Expected action |
 |---|---|
-| Token không hợp lệ, chủ thể bị đình chỉ hoặc không có quyền với tài nguyên | Từ chối |
-| Phiên bị thu hồi hoặc có kết luận bắt buộc chặn theo chính sách | Từ chối và xử lý phiên liên quan |
-| Thiếu đánh giá thiết bị còn mới trong khi thao tác bắt buộc dùng thiết bị đạt yêu cầu | Chưa cho thực hiện thao tác; yêu cầu khắc phục hoặc đánh giá lại |
-| Có quyền, nhưng mức xác thực chưa đáp ứng yêu cầu cho thao tác nhạy cảm | Yêu cầu xác thực bổ sung phù hợp |
-| Ngữ cảnh đáp ứng chính sách và quyền vẫn hợp lệ | Cho phép trong phạm vi và thời gian đã định |
-| Chỉ được dùng chế độ hạn chế trong ngữ cảnh hiện tại | Cho phép đúng chế độ hạn chế nếu điểm thực thi hỗ trợ |
+| Invalid token, suspended principal, or no permission on resource | Deny |
+| Revoked session or mandatory blocking finding per policy | Deny and handle related session |
+| Missing fresh device assessment when operation mandates compliant device | Do not execute operation yet; require remediation or re-evaluation |
+| Has permission, yet authentication level fails requirement for sensitive operation | Request appropriate additional authentication |
+| Context satisfies policy and permissions remain valid | Allow within defined scope and duration |
+| Only restricted mode permitted under current context | Allow exact restricted mode if enforcement point supports it |
 
-Kết quả có thể gồm Permit, Deny, Challenge hoặc Permit kèm nghĩa vụ. Nghĩa vụ như “chỉ đọc”, “không tải xuống” hay “giới hạn lượng export” phải có cơ chế thực thi thật sự. Nếu API không hỗ trợ loại nghĩa vụ được yêu cầu, không được trả dữ liệu đầy đủ rồi chỉ thêm một nhãn cảnh báo.
+Outcomes can include Permit, Deny, Challenge, or Permit with obligations. Obligations such as "read-only," "no download," or "limit export volume" must have real enforcement mechanisms. If the API does not support the required obligation, do not return full data with just a warning label attached.
 
-MFA bổ sung phù hợp khi thiếu bằng chứng xác thực có thể được bù bằng một phương thức thích hợp. Nếu vấn đề là thiết bị không đạt yêu cầu hoặc tài khoản đang bị chặn, hoàn thành MFA không tự làm các điều kiện đó trở thành đạt.
+Additional MFA fits when missing authentication evidence can be supplemented by an appropriate method. If the issue is a non-compliant device or a blocked account, completing MFA does not make those conditions pass.
 
-## 7. Ví dụ đánh giá trong backend
+## 7. Backend evaluation example
 
-Đoạn mã giả Java sau minh họa thứ tự lập luận cho một yêu cầu xuất báo cáo. Các kiểu và phương thức là thành phần giả định của ứng dụng, không phải API có thể chạy nguyên trạng.
+The Java pseudocode below illustrates the reasoning order for a report export request. Types and methods are hypothetical application components, not runnable APIs.
 
 ```java
 AccessDecision evaluateExport(
@@ -192,73 +192,73 @@ AccessDecision evaluateExport(
 }
 ```
 
-Ví dụ này giả định export bắt buộc có đánh giá thiết bị còn mới. Đây không phải yêu cầu mặc định cho mọi hệ thống. `loadAndValidate` cần giữ được trạng thái thiếu hoặc lỗi; không chuyển lỗi kết nối thành một context rỗng được coi là an toàn.
+This example assumes export mandates a fresh device assessment. That is not a default requirement for every system. `loadAndValidate` must preserve missing or error states; do not turn connection errors into an empty context treated as safe.
 
-Điểm thực thi chỉ thực hiện export khi kết quả cuối cùng là Permit và mọi nghĩa vụ đều đáp ứng được. Challenge là trạng thái chưa được phép thực hiện yêu cầu, không phải Allow kèm một hộp thoại tùy chọn.
+The enforcement point executes export only when the final decision is Permit and all obligations can be satisfied. Challenge means execution is not yet permitted, not Allow accompanied by an optional dialog.
 
-Sau khi người dùng hoàn thành challenge, hệ thống phải kiểm tra bằng chứng mới và đánh giá lại yêu cầu. Kết quả cần ràng buộc đúng principal, phiên, tenant, hành động và tài nguyên. Không dùng một lần MFA cho thao tác A như phê duyệt không giới hạn cho mọi thao tác B sau đó.
+After the user completes the challenge, the system must verify the new evidence and re-evaluate the request. Outcomes must bind to the exact principal, session, tenant, action, and resource. Do not treat one MFA completion for operation A as unlimited approval for all subsequent operations B.
 
-Với job export chạy nền, cần chính sách về thời điểm kiểm tra lại quyền và ngữ cảnh. Một quyết định Permit ngắn hạn lúc tạo job không mặc nhiên còn hiệu lực sau nhiều giờ chờ trong hàng đợi.
+For background export jobs, establish policy on when to re-check permissions and context. A short-lived Permit decision at job creation time does not automatically remain valid after hours waiting in a queue.
 
-## 8. Ngữ cảnh thay đổi sau đăng nhập
+## 8. Context changes after login
 
-Đánh giá tại lúc đăng nhập là một snapshot. Trong quá trình sử dụng, thiết bị có thể nhận cảnh báo, tài khoản bị đình chỉ, membership thay đổi hoặc token có dấu hiệu bị sử dụng lại ở nơi khác.
+Evaluation at login is a snapshot. During usage, a device may receive an alert, an account may be suspended, membership may change, or a token may show signs of reuse elsewhere.
 
-Một timeline minh họa:
+An illustrative timeline:
 
 ```text
-09:00  Đăng nhập hợp lệ, ngữ cảnh đáp ứng chính sách đọc báo cáo.
-09:10  Endpoint phát hiện dấu hiệu nghiêm trọng trên thiết bị.
-09:11  Dịch vụ chính sách nhận và xác minh sự kiện.
-09:12  Yêu cầu export bị chặn theo trạng thái mới.
-Sau đó Phiên hoặc credential liên quan được xử lý theo quy trình sự cố.
+09:00  Valid login, context meets report-reading policy.
+09:10  Endpoint detects a critical indicator on the device.
+09:11  Policy service receives and verifies the event.
+09:12  Export requests are blocked under the new state.
+Later  Related session or credentials are handled per incident process.
 ```
 
-Các thời điểm chỉ minh họa; không mô tả độ trễ đảm bảo của một sản phẩm. Hiệu quả thực tế phụ thuộc tốc độ phát hiện, truyền event, invalidation và nơi thực thi quyền.
+Timestamps are illustrative only; they do not describe guaranteed latency of a product. Actual effectiveness depends on detection speed, event propagation, invalidation, and enforcement points.
 
-Có thể đánh giá lại theo yêu cầu nhạy cảm, khi đổi tài nguyên hoặc tenant, khi nhận sự kiện, hoặc sau một khoảng thời gian. Không nhất thiết gọi mọi nguồn telemetry từ xa cho từng request; có thể dùng snapshot được kiểm chứng, cache có giới hạn và sự kiện invalidation.
+Re-evaluation can occur on sensitive requests, when switching resources or tenants, upon receiving events, or after a time interval. Calling every remote telemetry source on every request is not required; verified snapshots, bounded caches, and invalidation events can be used.
 
-Tuy nhiên, access token tự chứa không tự nhận biết tài khoản đã bị khóa sau khi token phát hành. Nếu backend chỉ kiểm tra chữ ký và thời hạn, trạng thái mới chưa chắc có hiệu lực ngay. Thiết kế cần xác định cửa sổ chấp nhận và cơ chế phù hợp như kiểm tra trạng thái trực tuyến, token ngắn hạn hoặc cơ chế đánh giá lại được nền tảng hỗ trợ.
+However, a self-contained access token does not automatically learn that an account was locked after issuance. If the backend only checks signature and expiration, the new state may not take effect immediately. The design must define acceptable windows and suitable mechanisms such as online state checks, short-lived tokens, or platform-supported re-evaluation mechanisms.
 
-Đối với WebSocket, stream hoặc kết nối dài, kiểm tra khi mở kết nối chưa đủ cho mọi chính sách. Cần xác định khi nào đánh giá lại, cách ngừng gửi dữ liệu và cách chấm dứt phiên khi có kết luận bắt buộc chặn.
+For WebSockets, streams, or long-lived connections, checking only at connection open is insufficient for many policies. Specify when to re-evaluate, how to stop sending data, and how to terminate sessions upon a mandatory blocking finding.
 
-## 9. Xử lý unknown, lỗi nguồn dữ liệu và cache
+## 9. Handling unknown, data-source errors, and caches
 
-Nên phân biệt ít nhất các trạng thái sau trong hợp đồng ngữ cảnh:
+Distinguish at least these states in the context contract:
 
-| Trạng thái | Ý nghĩa | Ví dụ |
+| State | Meaning | Example |
 |---|---|---|
-| Fresh | Đánh giá còn đủ mới theo chính sách | Posture được xác minh trong thời hạn chấp nhận |
-| Stale | Có dữ liệu nhưng quá hạn sử dụng | Kết quả thiết bị từ nhiều giờ trước |
-| Unknown | Chưa có đủ căn cứ đánh giá | Thiết bị chưa từng được quan sát |
-| Unavailable | Không lấy được đánh giá cần thiết | Dịch vụ context đang lỗi |
-| Invalid | Bằng chứng không qua kiểm chứng | Sai đối tượng, sai chữ ký hoặc nguồn không được chấp nhận |
+| Fresh | Assessment remains fresh enough per policy | Posture verified within acceptable window |
+| Stale | Data exists but passed usability limit | Device result from hours ago |
+| Unknown | Insufficient basis for assessment | Device never observed before |
+| Unavailable | Could not retrieve required assessment | Context service is failing |
+| Invalid | Evidence failed verification | Wrong entity, invalid signature, or unaccepted source |
 
-Unknown không phải một loại Low. Unavailable cũng không có nghĩa High theo mọi mô hình; đây là trạng thái vận hành cần chính sách xử lý riêng. Nếu một điều kiện là bắt buộc để cho phép thao tác, chưa chứng minh được điều kiện đó thì chưa cho phép thao tác.
+Unknown is not a kind of Low. Unavailable also does not mean High across all models; it is an operational state needing its own handling policy. If a condition is mandatory to allow an operation, failing to prove that condition means not allowing the operation yet.
 
-Có thể thiết kế chế độ suy giảm được phê duyệt cho một số nghiệp vụ ít nhạy cảm, chẳng hạn giữ một số chức năng đọc hạn chế với context gần nhất còn trong giới hạn cho phép. Chế độ đó phải có phạm vi, thời hạn, giám sát và điểm dừng; không được âm thầm biến thành bỏ qua mọi kiểm tra khi dịch vụ risk lỗi.
+An approved degraded mode can be designed for certain less sensitive business operations, such as preserving limited read functions with the most recent context still within permitted bounds. That mode must have scope, duration, monitoring, and a stop point; it must never silently turn into skipping all checks when the risk service fails.
 
-Cache quyết định cần giữ ràng buộc với principal, phiên hoặc thiết bị liên quan, tenant, hành động, tài nguyên, phiên bản chính sách và các tín hiệu ảnh hưởng tới quyết định. Một Permit trên thiết bị công ty không được tái sử dụng cho thiết bị lạ chỉ vì cùng tài khoản.
+Decision caches must stay bound to principal, relevant session or device, tenant, action, resource, policy version, and signals influencing the decision. A Permit on a corporate device must not be reused for an unrecognized device just because it shares the same account.
 
-Thời hạn Permit phải không vượt giới hạn hiệu lực của những điều kiện dùng để cấp quyền. Khi có event bắt buộc chặn, cần xử lý cả cache đang tồn tại; TTL ngắn giúp giới hạn độ trễ nhưng không thay thế mọi cơ chế thu hồi khẩn cấp.
+Permit lifetimes must not exceed the validity bounds of the conditions used to grant access. Upon a mandatory blocking event, existing caches must also be addressed; short TTLs help bound latency yet do not replace all emergency revocation mechanisms.
 
-## 10. Các giới hạn khi diễn giải tín hiệu
+## 10. Limits when interpreting signals
 
-**Vị trí và mạng.** VPN, NAT, mạng di động và proxy có thể làm vị trí thay đổi mà người dùng không di chuyển. Một dấu hiệu “di chuyển bất khả thi” nên được xem trong tập bằng chứng thích hợp, không tự được coi là kết luận chắc chắn trong mọi hệ thống. Ngược lại, dùng IP nội bộ không chứng minh chủ thể an toàn.
+**Location and network.** VPNs, NAT, cellular networks, and proxies can change location without the user moving. An "impossible travel" indicator should be viewed within an appropriate evidence set rather than treated automatically as a definitive conclusion in every system. Conversely, using an internal IP does not prove the principal is safe.
 
-**Thiết bị được quản lý.** Được quản lý và đang tuân thủ là những thuộc tính khác nhau. Một thiết bị đã đăng ký có thể thiếu bản vá hoặc có cảnh báo. Device ID tự khai cũng không chứng minh người gọi đang sử dụng đúng thiết bị đó.
+**Managed devices.** Being managed and being compliant are different attributes. An enrolled device may lack patches or carry alerts. A self-declared Device ID also does not prove the caller is using that exact device.
 
-**Hành vi bất thường.** Cuối tháng, người dùng có thể xuất nhiều dữ liệu do nghiệp vụ hợp lệ. Nhưng một người có quyền export vẫn có thể bị chiếm tài khoản. Phải phân biệt sự khác thường, bằng chứng xâm phạm và yêu cầu nghiệp vụ được xác nhận.
+**Anomalous behavior.** At month-end, users may export large amounts of data for legitimate business reasons. Yet an authorized exporter can still have their account compromised. Distinguish anomalies, compromise evidence, and confirmed business needs.
 
-**Điểm số tổng hợp.** Cộng nhiều tín hiệu tương quan có thể đếm lặp cùng một sự kiện. Ví dụ, IP mới, vị trí mới và ASN mới có thể đều bắt nguồn từ một lần đổi mạng. Không dùng trung bình điểm số để làm loãng một điều kiện chặn cứng như tài khoản đã bị đình chỉ.
+**Composite scores.** Summing correlated signals can double-count the same event. For instance, a new IP, new location, and new ASN may all stem from one network switch. Do not use score averaging to dilute a hard-blocking condition like a suspended account.
 
-**Ngoại lệ.** Khi có ngoại lệ cho hoạt động hợp lệ, cần giới hạn theo người, tài nguyên, điều kiện và thời gian. Không đưa cả tổ chức hoặc mọi tài khoản quản trị ra khỏi đánh giá chỉ để giải quyết một cảnh báo nhầm.
+**Exceptions.** When exceptions are granted for legitimate activity, scope them by person, resource, condition, and time. Never exclude an entire organization or all admin accounts from evaluation just to work around one false positive.
 
-**Danh tính workload.** Không thể yêu cầu một tiến trình nền bấm MFA như người dùng. Ngữ cảnh cần phù hợp với workload: môi trường chạy được chấp thuận, danh tính phát hành, credential, audience, hành động và mẫu sử dụng. Khi cần khắc phục, có thể phải chặn workload, đổi credential hoặc sửa cấu hình thay vì gửi challenge tương tác.
+**Workload identities.** You cannot ask a background process to tap MFA like a human user. Context must fit workloads: approved runtime environment, issued identity, credentials, audience, actions, and usage patterns. Remediation may require blocking the workload, rotating credentials, or fixing configuration rather than sending interactive challenges.
 
-## 11. Kiểm toán và triển khai có thể quan sát
+## 11. Auditing and observable deployment
 
-Một quyết định dựa trên risk context nên giải thích được mình dựa vào điều gì. Log có thể lưu:
+A decision based on risk context should be able to explain what it relied on. Logs may store:
 
 ```json
 {
@@ -275,26 +275,26 @@ Một quyết định dựa trên risk context nên giải thích được mình
 }
 ```
 
-Không cần chép toàn bộ telemetry vào mọi log quyết định. Tham chiếu tới assessment có kiểm soát truy cập có thể giúp điều tra mà giảm lặp dữ liệu. Không ghi raw token, secret, mật khẩu hoặc dữ liệu thiết bị vượt nhu cầu vận hành.
+It is unnecessary to copy full telemetry into every decision log. Access-controlled references to assessments can aid investigation while reducing data duplication. Do not log raw tokens, secrets, passwords, or device data beyond operational needs.
 
-Nên theo dõi tỷ lệ challenge, tỷ lệ từ chối, nguồn context bị lỗi, dữ liệu quá hạn, thời gian từ event đến thực thi và phản hồi về cảnh báo nhầm. Chỉ đếm số lần chặn không cho biết chính sách có đang bảo vệ đúng hay làm gián đoạn người dùng hợp lệ.
+Track challenge rates, denial rates, failing context sources, stale data, event-to-enforcement latency, and false-positive feedback. Simply counting blocks does not reveal whether policy is protecting properly or disrupting legitimate users.
 
-Trước khi mở rộng một chính sách mới, có thể dùng chế độ quan sát hoặc report-only nếu hệ thống hỗ trợ, sau đó áp dụng trên phạm vi đại diện. Chế độ quan sát không thay thế các kiểm tra quyền đang có và không nên ghi nhận rằng yêu cầu đã bị chặn khi thực tế nó chỉ được đánh dấu trong báo cáo.
+Before rolling out a new policy broadly, an observation or report-only mode can be used if supported, followed by rollout across a representative scope. Observation mode does not replace existing permission checks and must not report a request as blocked when it was actually only flagged in reports.
 
-| Tình huống cần kiểm chứng | Kết quả mong đợi |
+| Scenario to verify | Expected outcome |
 |---|---|
-| Risk thấp nhưng không có entitlement | Từ chối |
-| Có entitlement nhưng tài khoản bị đình chỉ | Từ chối, không dùng risk thấp để mở lại |
-| Client tự gửi header thiết bị tuân thủ | Không coi là bằng chứng đã xác minh |
-| Kết quả posture của thiết bị khác hoặc tenant khác | Không sử dụng cho yêu cầu hiện tại |
-| Nguồn context lỗi khi điều kiện đó bắt buộc | Áp dụng chính sách unavailable, không mặc định Allow |
-| MFA hoàn tất nhưng thiết bị vẫn không đạt yêu cầu | Không bỏ qua điều kiện thiết bị |
-| Có event thu hồi sau khi cache Permit được tạo | Quyết định mới và phiên liên quan thay đổi theo cơ chế đã thiết kế |
-| Challenge hoàn tất cho hành động khác | Không tự xem là phê duyệt cho yêu cầu hiện tại |
-| Workload không hỗ trợ tương tác | Áp dụng chính sách dành cho workload, không mở quyền do không thể MFA |
+| Low risk yet no entitlement | Deny |
+| Has entitlement yet account is suspended | Deny; do not use low risk to reopen |
+| Client sends compliant device header on its own | Not treated as verified evidence |
+| Posture result from another device or another tenant | Not used for current request |
+| Context source fails when that condition is mandatory | Apply unavailable policy; do not default to Allow |
+| MFA completes yet device still fails requirements | Do not bypass device condition |
+| Revocation event arrives after Permit cache was created | New decisions and related sessions update per designed mechanism |
+| Challenge completed for another action | Not treated as approval for current request |
+| Workload does not support interaction | Apply workload policy; do not open access because MFA is impossible |
 
-## 12. Điểm cần ghi nhớ
+## 12. Key takeaways
 
-Risk context là bằng chứng có phạm vi và thời hạn phục vụ một quyết định truy cập, không phải nhãn đáng tin vĩnh viễn gắn vào người dùng. Một context hữu ích phải cho biết nguồn nào cung cấp tín hiệu, tín hiệu áp dụng cho ai, mới đến mức nào và còn điều gì chưa biết.
+Risk context is scoped, time-bound evidence serving an access decision, not a permanent trust label attached to a user. A useful context must indicate which source supplied the signal, whom it applies to, how fresh it is, and what remains unknown.
 
-Kết hợp quyền được cấp với ngữ cảnh đã kiểm chứng giúp IAM quyết định khi nào được tiếp tục truy cập, khi nào cần xác thực hoặc khắc phục thêm và khi nào phải chặn. Giá trị của Zero Trust nằm ở việc những quyết định đó được thực thi đúng tại tài nguyên và được cập nhật khi bằng chứng thay đổi.
+Combining granted permissions with verified context helps IAM decide when to continue allowing access, when additional authentication or remediation is needed, and when to block. Zero Trust's value lies in enforcing those decisions properly at the resource and updating them when evidence changes.

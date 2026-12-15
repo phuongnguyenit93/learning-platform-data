@@ -1,46 +1,46 @@
-# Không nhúng secret client vào JavaScript
+# Never Embed Client Secrets in JavaScript
 
-> **Chương:** Browser security
-> **Phạm vi:** Token security fundamentals — hiểu mô hình tin cậy giữa trình duyệt, OAuth 2.0/OIDC, máy chủ xác thực và API; bảo vệ vòng đời token từ lúc phát hành đến khi hết hạn hoặc bị thu hồi.
+> **Chapter:** Browser security
+> **Scope:** Token security fundamentals — understanding the trust model between browsers, OAuth 2.0/OIDC, authorization servers, and APIs; protecting the token lifecycle from issuance through expiration or revocation.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích vì sao **trình duyệt không thể giữ bí mật thay cho ứng dụng** và phân biệt `client_id` với `client_secret`.
-2. Nhận diện các cách vô tình đưa bí mật vào JavaScript, bundle, source map, cấu hình public và request từ trình duyệt.
-3. Chọn giữa **SPA public client + Authorization Code/PKCE**, **Backend for Frontend (BFF)** và **backend confidential client**.
-4. Giải thích vai trò của access token, refresh token, JWT/opaque token, scope và audience trong kiến trúc đã chọn.
-5. Kiểm tra, khắc phục và ứng phó khi phát hiện `client_secret` hoặc khóa ký token đã bị lộ.
+1. Explain why **browsers cannot keep secrets on behalf of an application** and distinguish `client_id` from `client_secret`.
+2. Identify ways secrets accidentally enter JavaScript, bundles, source maps, public configuration, and browser requests.
+3. Choose between **SPA public client + Authorization Code/PKCE**, **Backend for Frontend (BFF)**, and **backend confidential client**.
+4. Explain the roles of access tokens, refresh tokens, JWT/opaque tokens, scopes, and audiences in the chosen architecture.
+5. Audit, remediate, and respond when a `client_secret` or token signing key has been exposed.
 
-## 2. Tư duy nền tảng: ai giữ được bí mật?
+## 2. Foundational Mindset: Who Can Keep a Secret?
 
-Một ứng dụng web có ít nhất ba miền tin cậy:
+A web application spans at least three trust domains:
 
-- **Trình duyệt của người dùng:** chạy JavaScript do ứng dụng cung cấp, nhưng chính người dùng và các phần mềm trên máy người dùng có thể xem, sao chép và sửa mã, request, response. Mọi byte gửi xuống trình duyệt phải được coi là có thể bị quan sát.
-- **Backend do tổ chức vận hành:** có thể giữ credential ngoài tầm truy cập trực tiếp của người dùng, áp dụng kiểm soát truy cập và liên lạc máy chủ với máy chủ.
-- **Authorization Server (AS)/Identity Provider (IdP):** xác thực người dùng, chấp nhận các yêu cầu OAuth/OIDC hợp lệ và phát hành token theo chính sách.
+- **The user's browser:** executes application-supplied JavaScript, yet the user and software on the user's machine can inspect, copy, and modify code, requests, and responses. Every byte delivered to the browser must be treated as observable.
+- **Organization-operated backend:** can hold credentials outside direct user access, enforce access controls, and communicate server-to-server.
+- **Authorization Server (AS) / Identity Provider (IdP):** authenticates users, accepts valid OAuth/OIDC requests, and issues tokens per policy.
 
-Trong OAuth 2.0, **public client** là client *không có khả năng bảo vệ credential riêng một cách đáng tin cậy*, chẳng hạn SPA chạy trong trình duyệt hoặc ứng dụng mobile cài trên máy người dùng. **Confidential client** là client có khả năng bảo vệ credential, điển hình là backend vận hành trên máy chủ đáng tin cậy. Đây là phân loại theo khả năng giữ bí mật, không phải theo việc ứng dụng có đăng nhập người dùng hay không.
+In OAuth 2.0, a **public client** is a client *incapable of reliably protecting its own credentials*, such as an SPA running in a browser or a mobile app installed on a user's device. A **confidential client** is capable of protecting credentials, typically a backend operating on trusted servers. This classification rests on secret-keeping capability, not on whether the app logs in end users.
 
-| Thành phần | Ý nghĩa | Có thể xuất hiện trong JavaScript công khai? |
+| Component | Meaning | Can Appear in Public JavaScript? |
 | --- | --- | --- |
-| `client_id` | Định danh ứng dụng đã đăng ký với AS; **không phải mật khẩu** | **Có**; public client cần gửi `client_id` |
-| `client_secret` | Credential bí mật để xác thực **confidential client** với AS | **Không** |
-| Private key dùng để xác thực client hoặc ký JWT | Khóa riêng chỉ bên sở hữu được giữ; ví dụ `private_key_jwt`, khóa ký token | **Không** |
-| Public key/JWKS | Khóa công khai phục vụ xác minh chữ ký | **Có**, nếu đúng là khóa công khai |
-| Access token | Credential mà bên sở hữu trình ra để truy cập API | Có thể phải tồn tại tạm thời trong SPA, nhưng **rất nhạy cảm**; cần hạn chế khả năng bị đánh cắp |
-| Refresh token | Credential dùng xin access token mới; thường sống lâu hơn | Hạn chế tối đa trong trình duyệt; ưu tiên lưu phía backend hoặc dùng cơ chế an toàn do AS hỗ trợ |
-| API key | Khóa do hệ thống phát hành; có thể là định danh công khai hoặc credential có quyền truy cập | Nếu là **credential bí mật** thì **không**; phải xem chính sách thực tế của API |
+| `client_id` | Application identifier registered with the AS; **not a password** | **Yes**; public clients must send `client_id` |
+| `client_secret` | Secret credential authenticating a **confidential client** to the AS | **No** |
+| Private key for client auth or JWT signing | Private key held strictly by its owner; e.g., `private_key_jwt`, token signing keys | **No** |
+| Public key / JWKS | Public key used for signature verification | **Yes**, if it is genuinely the public key |
+| Access token | Credential presented by the holder to access an API | May temporarily exist in an SPA, yet **highly sensitive**; minimize theft exposure |
+| Refresh token | Credential used to obtain new access tokens; typically longer-lived | Strictly minimize in the browser; prefer server-side storage or AS-supported protections |
+| API key | System-issued key; may be a public identifier or an access-granting credential | If it is a **secret credential**, **no**; check the API's actual policy |
 
-**Quy tắc cốt lõi:** bất cứ thứ gì được nhúng vào HTML, JavaScript, CSS, cấu hình tải từ trình duyệt, hoặc response mà JavaScript đọc được đều không thể được xem là một server-side secret.
+**Core rule:** anything embedded in HTML, JavaScript, CSS, browser-loaded config, or responses readable by JavaScript can never be treated as a server-side secret.
 
-## 3. Tại sao nhúng `client_secret` vào JavaScript là lỗi bảo mật?
+## 3. Why Embedding `client_secret` in JavaScript Is a Security Flaw
 
-Giả sử nhóm phát triển đăng ký một ứng dụng OAuth có `client_id = shop-web` và một `client_secret`. Nếu đưa cả hai giá trị vào mã frontend:
+Suppose a team registers an OAuth app with `client_id = shop-web` and a `client_secret`. Placing both in frontend code:
 
 ```javascript
-// SAI: mã này sẽ được tải xuống và chạy trên máy người dùng.
+// WRONG: this code is downloaded and executed on the user's machine.
 const clientId = "shop-web";
 const clientSecret = "super-secret-value";
 
@@ -55,61 +55,61 @@ await fetch("https://id.example.test/oauth2/token", {
 });
 ```
 
-Một người dùng hoặc kẻ tấn công có thể:
+Any user or attacker can:
 
-1. Mở **Developer Tools → Sources/Network** để xem bundle hoặc request.
-2. Tải tệp JavaScript được công khai qua CDN hoặc hosting; tìm literal, cấu hình khởi tạo và chuỗi đã được biến đổi.
-3. Đọc **source map** hoặc biến được thay thế ở **build time**, nếu chúng được triển khai công khai.
-4. Sao chép request gửi đến token endpoint, kể cả credential trong body hoặc header `Authorization: Basic ...`.
+1. Open **Developer Tools → Sources/Network** to inspect bundles or requests.
+2. Download publicly hosted JavaScript files from CDNs or static hosting and extract literals, init configs, and transformed strings.
+3. Read **source maps** or **build-time** substituted variables if deployed publicly.
+4. Copy requests sent to the token endpoint, including credentials in the body or `Authorization: Basic ...` header.
 
-Không cần khai thác XSS để đọc một secret được phân phối công khai. **Minify, obfuscation, Base64, mã hóa kèm khóa giải mã nằm trong frontend và ẩn bằng biến môi trường không tạo ra ranh giới tin cậy.**
+No XSS exploit is needed to read a publicly distributed secret. **Minification, obfuscation, Base64, client-side encryption with a key in the frontend, and environment-variable hiding do not create a trust boundary.**
 
-Ví dụ thường gặp:
+Common mistake:
 
 ```javascript
-// Vẫn SAI với SPA: nhiều công cụ build thay thế giá trị khi tạo bundle.
+// Still WRONG for an SPA: build tools inline these values into the bundle.
 const secret = import.meta.env.VITE_OAUTH_CLIENT_SECRET;
 const otherSecret = process.env.REACT_APP_OAUTH_CLIENT_SECRET;
 ```
 
-Tiền tố public như `VITE_`, `REACT_APP_`, `NEXT_PUBLIC_` biểu thị dữ liệu có thể xuất hiện trong client bundle. Một biến môi trường chỉ giữ được bí mật khi nó **chỉ được đọc bởi runtime phía server** và không được tuần tự hóa vào response cho trình duyệt.
+Public prefixes like `VITE_`, `REACT_APP_`, and `NEXT_PUBLIC_` indicate values intended for inclusion in the client bundle. An environment variable remains secret only when **read solely by the server-side runtime** and never serialized into browser responses.
 
-**Hậu quả tùy thuộc quyền được gắn với credential:**
+**Consequences depend on the privileges attached to the credential:**
 
-- Nếu AS cho dùng `client_credentials`, kẻ tấn công có thể giả danh ứng dụng để xin token theo quyền máy chủ đã cấp cho client.
-- Nếu client dùng secret khi đổi authorization code, secret bị lộ làm mất ý nghĩa xác thực confidential client. Tuy nhiên, **chỉ có client secret không mặc nhiên thay thế được đăng nhập của người dùng, authorization code hoặc PKCE verifier**.
-- Nếu lộ **khóa ký JWT** hoặc khóa riêng client authentication, tác động có thể nghiêm trọng hơn: tùy cấu hình, kẻ tấn công có thể ký thông điệp/token giả hoặc giả danh client.
-- Nếu token, refresh token cũng bị lộ, chúng có thể bị sử dụng lại trong thời hạn và phạm vi quyền tương ứng; đây là rủi ro khác với việc lộ `client_secret`.
+- If the AS permits `client_credentials`, an attacker can impersonate the application and mint tokens with server-level client permissions.
+- If the client uses the secret when exchanging authorization codes, leaking it destroys confidential client authentication. However, **having the client secret alone does not bypass user login, the authorization code, or the PKCE verifier**.
+- If a **JWT signing key** or client-authentication private key leaks, impact can be far worse: depending on configuration, attackers may forge tokens/messages or impersonate the client.
+- If access or refresh tokens also leak, they can be replayed within their lifetimes and scopes—a separate risk from `client_secret` exposure.
 
-## 4. Ba kiến trúc đúng và khi nào sử dụng
+## 4. Three Proper Architectures and When to Use Each
 
-### 4.1. SPA là public client: Authorization Code + PKCE
+### 4.1. SPA as a Public Client: Authorization Code + PKCE
 
-Với SPA thuần chạy trong trình duyệt, đăng ký nó là **public client** và dùng **OAuth 2.0 Authorization Code Flow cùng PKCE (S256)**. SPA chỉ biết `client_id`, redirect URI, authorization/token endpoints và scope được phép yêu cầu. Không tạo hay gửi `client_secret` từ frontend.
+For a pure browser-based SPA, register it as a **public client** and use **OAuth 2.0 Authorization Code Flow with PKCE (S256)**. The SPA knows only `client_id`, redirect URI, authorization/token endpoints, and permitted scopes. Never embed or send `client_secret` from the frontend.
 
 ```mermaid
 sequenceDiagram
-    participant U as Trình duyệt / SPA
+    participant U as Browser / SPA
     participant AS as Authorization Server
     participant API as Resource Server / API
-    U->>U: Tạo code_verifier, code_challenge, state
+    U->>U: Generate code_verifier, code_challenge, state
     U->>AS: Authorization request (client_id, scope, redirect_uri, state, challenge)
-    AS->>U: Đăng nhập / đồng ý, redirect về code + state
-    U->>U: Đối chiếu state, lấy code_verifier đã lưu tạm
+    AS->>U: Login / consent, redirect with code + state
+    U->>U: Verify state, retrieve temporarily stored code_verifier
     U->>AS: Token request (code, redirect_uri, client_id, code_verifier)
-    AS->>AS: Xác minh code + PKCE + chính sách client
-    AS-->>U: Access token (và token khác nếu được cấp)
+    AS->>AS: Verify code + PKCE + client policy
+    AS-->>U: Access token (and other tokens if permitted)
     U->>API: Authorization: Bearer access_token
-    API->>API: Kiểm tra token, issuer, audience, hạn, quyền
-    API-->>U: Dữ liệu được phép truy cập
+    API->>API: Validate token, issuer, audience, expiry, permissions
+    API-->>U: Authorized data
 ```
 
-**PKCE giải quyết điều gì?** SPA tạo một `code_verifier` đủ ngẫu nhiên và chỉ gửi `code_challenge` trong yêu cầu đăng nhập. Khi đổi `code` lấy token, nó trình `code_verifier`. Nếu một bên khác chặn được authorization code nhưng không có verifier, bên đó không đổi được code thành token. PKCE **không biến SPA thành confidential client**, không che giấu token trước JavaScript độc hại/XSS, và không thay thế kiểm tra `state` hay cấu hình redirect URI.
+**What does PKCE solve?** The SPA generates a high-entropy `code_verifier` and sends only `code_challenge` during login. When exchanging `code` for tokens, it presents `code_verifier`. If another party intercepts the authorization code without the verifier, they cannot redeem it for tokens. PKCE **does not turn an SPA into a confidential client**, does not hide tokens from malicious JavaScript/XSS, and does not replace `state` verification or strict redirect URI configuration.
 
-Ví dụ ngắn minh họa việc **tạo yêu cầu đăng nhập**, không nhúng client secret:
+Short illustrative snippet for **initiating login** without embedding a client secret:
 
 ```javascript
-// Chạy ở frontend; các giá trị sau là định danh/cấu hình công khai.
+// Runs on frontend; these values are public identifiers/config.
 const clientId = "shop-spa";
 const redirectUri = "https://shop.example.test/callback";
 const authorizationEndpoint = "https://id.example.test/oauth2/authorize";
@@ -146,7 +146,7 @@ url.search = new URLSearchParams({
 location.assign(url.toString());
 ```
 
-Ở `/callback`, ứng dụng phải so khớp `state` nhận về với giá trị tạm đã lưu, kiểm tra lỗi OAuth và chỉ đổi `code` hợp lệ:
+At `/callback`, the app must match the returned `state` against the stored temporary value, check for OAuth errors, and exchange only a valid `code`:
 
 ```javascript
 const params = new URLSearchParams(location.search);
@@ -161,10 +161,10 @@ if (
   !expectedState ||
   params.get("state") !== expectedState
 ) {
-  throw new Error("OAuth callback không hợp lệ");
+  throw new Error("Invalid OAuth callback");
 }
 
-// Dùng một lần, xóa cả khi token request thất bại.
+// Single-use; remove even if token request fails.
 sessionStorage.removeItem("oauth:state");
 sessionStorage.removeItem("oauth:pkce");
 
@@ -180,18 +180,18 @@ const tokenResponse = await fetch("https://id.example.test/oauth2/token", {
   }),
 });
 
-if (!tokenResponse.ok) throw new Error("Token exchange thất bại");
+if (!tokenResponse.ok) throw new Error("Token exchange failed");
 const tokens = await tokenResponse.json();
 history.replaceState({}, "", "/callback");
-// Giữ access token trong bộ nhớ và đưa vào Authorization header khi gọi API;
-// không ghi token ra console, URL, telemetry hay kho lưu trữ bền vững.
+// Hold access token in memory and send in Authorization header when calling APIs;
+// never write tokens to console, URLs, telemetry, or persistent storage.
 ```
 
-Đoạn mã trên nhằm giải thích cơ chế; khi làm sản phẩm thực tế hãy ưu tiên **OAuth/OIDC SDK đã được kiểm thử**, xử lý callback, lỗi, đồng bộ tab, renewal, CORS tại token endpoint và kiểm tra ID token/nonce nếu dùng OIDC. Lưu tạm PKCE verifier trong `sessionStorage` chỉ tránh tồn tại lâu hơn một phiên/tab; nó vẫn có thể bị JavaScript độc hại đọc khi có XSS. Access token có mặt trong SPA cần được bảo vệ trước XSS và có thời hạn ngắn.
+This snippet illustrates the mechanism; production applications should use a **vetted OAuth/OIDC SDK** handling callbacks, errors, multi-tab sync, renewal, token-endpoint CORS, and ID token/`nonce` validation for OIDC. Holding the PKCE verifier temporarily in `sessionStorage` avoids persistence beyond the tab session, yet malicious JavaScript can still read it under XSS. Access tokens present in an SPA require XSS defenses and short lifetimes.
 
-### 4.2. BFF: browser giữ session cookie, backend giữ token và secret
+### 4.2. BFF: Browser Holds Session Cookie, Backend Holds Tokens and Secrets
 
-Nếu cần giới hạn việc token xuất hiện trong JavaScript, hãy cân nhắc **Backend for Frontend (BFF)**. Browser đăng nhập thông qua backend. BFF là confidential client: nó quản lý `client_secret` (nếu AS yêu cầu), đổi authorization code, giữ token ở phía server và tạo session được đại diện bằng cookie.
+To keep tokens out of JavaScript, consider a **Backend for Frontend (BFF)**. The browser logs in through the backend. The BFF is a confidential client: it manages `client_secret` (if required by the AS), exchanges authorization codes, stores tokens server-side, and establishes a cookie-backed session.
 
 ```mermaid
 sequenceDiagram
@@ -200,28 +200,28 @@ sequenceDiagram
     participant AS as Authorization Server
     participant R as Resource Server
     B->>F: GET /login
-    F->>AS: Authorization request (code + PKCE/state theo cấu hình)
-    AS-->>B: Redirect về callback trên BFF với code
+    F->>AS: Authorization request (code + PKCE/state per config)
+    AS-->>B: Redirect to BFF callback with code
     B->>F: GET /login/oauth2/code/app?code=...&state=...
-    F->>AS: Đổi code lấy token, xác thực client trên server
+    F->>AS: Exchange code for tokens, authenticate client on server
     AS-->>F: Access token / refresh token
     F-->>B: Set-Cookie: session=...; HttpOnly; Secure; SameSite=Lax
-    B->>F: GET /api/orders cùng session cookie
-    F->>R: Bearer access token từ kho server
-    R-->>F: Kết quả đã phân quyền
-    F-->>B: JSON kết quả phù hợp
+    B->>F: GET /api/orders with session cookie
+    F->>R: Bearer access token from server store
+    R-->>F: Authorized result
+    F-->>B: Filtered JSON response
 ```
 
-Chú ý các ranh giới sau:
+Note these boundaries:
 
-- Cookie **HttpOnly** giúp JavaScript không đọc trực tiếp session cookie; **Secure** yêu cầu HTTPS; **SameSite** giảm một số bối cảnh gửi cookie chéo site. Cookie/session vẫn cần kiểm soát **CSRF**, đặc biệt đối với request thay đổi dữ liệu.
-- BFF phải xác thực người dùng, kiểm tra quyền cho từng endpoint và bảo vệ session; chỉ thêm một proxy chuyển tiếp tùy ý mà không có kiểm soát truy cập có thể tạo ra một **open proxy**.
-- BFF cần lưu `client_secret` và refresh token bằng cơ chế server-side phù hợp, tránh in log. Browser không được nhận lại chúng qua JSON, HTML hay cấu hình runtime.
+- **HttpOnly** cookies prevent JavaScript from reading the session cookie directly; **Secure** requires HTTPS; **SameSite** restricts certain cross-site cookie sends. Cookie sessions still require **CSRF** defenses, especially for state-changing requests.
+- The BFF must authenticate users, enforce authorization per endpoint, and protect sessions; blindly adding an unrestricted forwarding proxy creates an **open proxy**.
+- The BFF must store `client_secret` and refresh tokens in secure server-side storage without logging them. Never return them to the browser in JSON, HTML, or runtime configs.
 
-Ví dụ cấu hình Spring Boot cho **backend confidential client**:
+Example Spring Boot configuration for a **backend confidential client**:
 
 ```yaml
-# application.yml — chỉ deploy cho server, không công bố qua frontend.
+# application.yml — deploy solely on server, never expose to frontend.
 spring:
   security:
     oauth2:
@@ -238,104 +238,104 @@ spring:
             issuer-uri: https://id.example.test
 ```
 
-Biến `OAUTH_CLIENT_SECRET` phải được cấp **cho tiến trình backend**, ví dụ qua secret manager hoặc secret được bảo vệ của nền tảng triển khai; hạn chế quyền đọc và luân chuyển định kỳ. Ví dụ này giả định IdP hỗ trợ discovery/OIDC và đăng ký confidential client tương ứng. Không sao chép cấu hình này vào tệp public hoặc inject bí mật vào một biến `NEXT_PUBLIC_...`, `VITE_...`.
+`OAUTH_CLIENT_SECRET` must be injected into the **backend process** via a secret manager or protected platform secrets, with restricted read access and periodic rotation. This example assumes the IdP supports discovery/OIDC and matching confidential client registration. Never copy this config into public files or inject secrets into `NEXT_PUBLIC_...` or `VITE_...` variables.
 
-### 4.3. Gọi máy chủ với máy chủ: confidential client
+### 4.3. Server-to-Server Calls: Confidential Client
 
-Khi một backend hoặc worker cần gọi API **nhân danh chính ứng dụng** (không nhân danh người dùng), OAuth **Client Credentials Grant** có thể phù hợp nếu AS/API hỗ trợ. Chỉ backend gửi `client_secret` hoặc phương thức xác thực client mạnh hơn đến token endpoint. API xác thực access token và giới hạn đúng scope/audience.
+When a backend or worker needs to call an API **on behalf of the application itself** (not a user), OAuth **Client Credentials Grant** fits if supported by the AS/API. Only the backend sends `client_secret` or stronger client authentication to the token endpoint. The API validates the access token and enforces exact scopes/audiences.
 
-Không dùng `client_credentials` trực tiếp trong SPA để làm thay quyền của người dùng. Chúng ta không nên cấp cho browser một token dịch vụ có quyền rộng chỉ vì cần gọi một API có khóa riêng.
+Never use `client_credentials` directly inside an SPA to act on a user's behalf. Never issue a broad-privilege service token to the browser merely to call an API that requires authentication.
 
-| Nhu cầu | Kiểu client/flow phù hợp | Bí mật nằm ở đâu? | Điểm cần kiểm soát |
+| Requirement | Suitable Client/Flow | Where Does the Secret Live? | Key Controls |
 | --- | --- | --- | --- |
-| SPA thuần đăng nhập và gọi API | Public client + Authorization Code/PKCE | Không có `client_secret` | XSS, callback, CORS, scope/audience, thời hạn token |
-| Web app muốn giấu token khỏi JavaScript | BFF/confidential client + Authorization Code (PKCE khi áp dụng) | Backend/secret manager | Session cookie, CSRF, phân quyền, lưu token server |
-| Backend gọi API dịch vụ | Confidential client + Client Credentials | Backend/secret manager | Quyền service account, xoay khóa, token theo audience |
-| Mobile/native app | Public client + Authorization Code/PKCE | Không nhúng `client_secret` vào app | Redirect qua system browser, secure storage phù hợp nền tảng |
+| Pure SPA login and API calls | Public client + Authorization Code/PKCE | No `client_secret` | XSS, callbacks, CORS, scope/audience, token lifetime |
+| Web app keeping tokens out of JS | BFF/confidential client + Authorization Code (PKCE where applicable) | Backend/secret manager | Session cookies, CSRF, authorization, server token storage |
+| Backend calling service APIs | Confidential client + Client Credentials | Backend/secret manager | Service account privileges, key rotation, audience-bound tokens |
+| Mobile/native app | Public client + Authorization Code/PKCE | Do not embed `client_secret` in app | System browser redirects, platform secure storage |
 
-## 5. Gắn vấn đề với vòng đời token
+## 5. Connecting This to the Token Lifecycle
 
-Việc không nhúng `client_secret` giải quyết **bảo vệ credential của client**, nhưng kiến trúc token vẫn cần các lớp kiểm soát độc lập:
+Avoiding embedded `client_secret` solves **client credential protection**, yet token architecture still requires independent control layers:
 
-**Phát hành:** AS xác định client, flow, người dùng (nếu có), scope và audience. Public client sử dụng `client_id` + PKCE; confidential client sử dụng phương thức xác thực server-side thích hợp. Chỉ yêu cầu scope thực sự cần.
+**Issuance:** The AS identifies the client, flow, user (if any), scope, and audience. Public clients use `client_id` + PKCE; confidential clients use appropriate server-side client authentication. Request only needed scopes.
 
-**Truyền token:** Access token là bearer credential phổ biến: ai giữ token hợp lệ có thể gọi tài nguyên được phép, trừ khi có ràng buộc bổ sung như sender-constrained token. Dùng HTTPS; ưu tiên header `Authorization: Bearer ...`; tránh đưa token vào query string, log, link hoặc công cụ phân tích.
+**Transmission:** Access tokens are commonly bearer credentials: anyone holding a valid token can invoke permitted resources unless additional bindings like sender constraints apply. Use HTTPS; prefer the `Authorization: Bearer ...` header; avoid putting tokens into query strings, logs, links, or analytics.
 
-**Kiểm tra tại API:** API phải xác minh token do AS tin cậy phát hành, chưa hết hạn, đúng **issuer (`iss`)**, **audience (`aud`)**, quyền/scope cần thiết và các điều kiện khác. Không coi `client_id` hoặc sự hiện diện của chuỗi JWT là bằng chứng đã phân quyền.
+**API validation:** APIs must verify tokens are issued by a trusted AS, unexpired, match **issuer (`iss`)**, **audience (`aud`)**, required permissions/scopes, and other constraints. Never treat `client_id` or the mere presence of a JWT string as proof of authorization.
 
-- Với **JWT access token**, API kiểm tra chữ ký bằng khóa tin cậy/ JWKS, thuật toán cho phép, thời hạn và claims. API không lấy một secret tùy ý từ browser để "xác thực JWT".
-- Với **opaque access token**, API thường dùng introspection hoặc tra cứu server-side để biết token có đang hoạt động và có quyền gì.
-- **ID token (OIDC)** cho biết thông tin về lần xác thực dành cho OIDC client; không sử dụng ID token thay access token để gọi API. Client OIDC cần kiểm tra ID token, `nonce` khi có yêu cầu, audience và issuer theo đặc tả/thư viện.
-- **Refresh token** phục vụ xin access token mới; nếu cấp cho browser-based public client, AS cần các biện pháp như **refresh token rotation** hoặc sender-constraining cùng giới hạn thời gian/chính sách phù hợp. BFF có thể giữ refresh token ở phía server.
+- For **JWT access tokens**, the API verifies the signature using trusted keys/JWKS, allowed algorithms, expiry, and claims. APIs never accept an arbitrary secret from the browser to "validate a JWT."
+- For **opaque access tokens**, the API typically uses introspection or server-side lookup to check active status and permissions.
+- **ID tokens (OIDC)** convey authentication details to the OIDC client; never use an ID token instead of an access token to call APIs. OIDC clients must validate ID tokens, `nonce` when required, audience, and issuer per spec/library.
+- **Refresh tokens** obtain fresh access tokens; if issued to browser-based public clients, the AS must apply protections such as **refresh token rotation** or sender-constraining alongside appropriate lifetimes/policies. A BFF can keep refresh tokens server-side.
 
-**Hết hạn và thu hồi:** Access token thường ngắn hạn. Khi có dấu hiệu bị đánh cắp, cần thu hồi/đình chỉ refresh token hoặc session và áp dụng cơ chế revoke/introspection/denylist nếu mô hình token hỗ trợ; JWT tự chứa đã phát hành có thể còn hiệu lực đến lúc hết hạn nếu API chỉ kiểm tra chữ ký offline.
+**Expiration and revocation:** Access tokens should be short-lived. On signs of compromise, revoke/suspend refresh tokens or sessions and enforce revocation/introspection/denylists if supported; self-contained JWTs remain valid until expiry if APIs verify signatures offline only.
 
-**Phòng phát lại:** PKCE bảo vệ lần đổi authorization code; `state` chống callback không khớp; HTTPS bảo vệ đường truyền; token rotation, DPoP hoặc mTLS (nơi được hỗ trợ) giảm một số rủi ro token replay. Chúng giải quyết các lớp nguy cơ khác nhau và không khiến một `client_secret` công khai trở nên an toàn.
+**Replay defense:** PKCE protects authorization code redemption; `state` prevents mismatched callbacks; HTTPS protects transport; token rotation, DPoP, or mTLS (where supported) mitigate certain replay risks. These address distinct threat layers and never make a publicly shipped `client_secret` safe.
 
-## 6. Các kiểm soát browser đi kèm
+## 6. Accompanying Browser Controls
 
-Không nhúng secret là điều kiện nền tảng; các kiểm soát dưới đây giảm nguy cơ mất token/session:
+Keeping secrets out of JS is foundational; the controls below reduce token/session theft risk:
 
-- **Phòng XSS:** encode/escape đầu ra đúng ngữ cảnh, tránh chèn HTML không tin cậy, kiểm soát dependency, thiết lập CSP phù hợp và cân nhắc Trusted Types. CSP giúp giảm một số kiểu thực thi script nhưng **không bảo vệ một secret đã nằm trong bundle**.
-- **CORS:** cấu hình origin cụ thể cho token endpoint/API, tránh mở bừa thông tin có credential. CORS là cơ chế giới hạn đọc response giữa các origin trên browser, **không phải cách bảo vệ client secret**; request HTTP từ công cụ ngoài browser vẫn có thể được gửi.
-- **Session/CSRF với BFF:** cookie `HttpOnly; Secure; SameSite` theo bối cảnh, kiểm tra CSRF token hoặc Origin/Referer đối với request thay đổi dữ liệu, session fixation, timeout và logout.
-- **Redirect URI:** đăng ký chính xác URI được phép; không dùng wildcard rộng hoặc open redirect trong login/callback. Kiểm tra `state`; với OIDC, dùng `nonce` và xác minh ID token theo SDK.
-- **Quyền tối thiểu:** tách scope đọc/ghi; không phát token quyền admin/service cho giao diện người dùng; dùng audience riêng theo API khi có thể.
-- **Giảm bề mặt lộ:** không để secret/token trong log, error report, URL, screenshot debug, source map cấu hình nhạy cảm, analytics, repository hoặc response public.
+- **XSS prevention:** contextually encode/escape outputs, avoid injecting untrusted HTML, audit dependencies, deploy a strict CSP, and consider Trusted Types. CSP reduces script execution paths but **cannot protect a secret already bundled into frontend code**.
+- **CORS:** configure explicit allowed origins for token endpoints/APIs and avoid overly permissive credentialed access. CORS limits browser cross-origin response reads, **not client secret theft**; non-browser HTTP clients still issue requests freely.
+- **Sessions/CSRF in BFFs:** `HttpOnly; Secure; SameSite` cookies suited to context, CSRF tokens or Origin/Referer checks on state changes, session fixation defense, timeouts, and logout.
+- **Redirect URIs:** register exact allowed URIs; avoid broad wildcards or open redirects on login/callback. Validate `state`; with OIDC, enforce `nonce` and verify ID tokens via vetted libraries.
+- **Least privilege:** separate read/write scopes; never issue admin/service tokens to user interfaces; scope tokens to dedicated API audiences where feasible.
+- **Minimize exposure:** keep secrets/tokens out of logs, error reports, URLs, debug screenshots, public source maps containing sensitive config, analytics, repositories, or public responses.
 
-## 7. Tình huống thực tế và cách xử lý
+## 7. Real-World Scenario and Remediation
 
-Một SPA bán hàng cần gọi API vận chuyển. API này dùng OAuth `client_credentials` với scope `shipping.write`. Nhóm phát triển đặt `client_secret` vào `VITE_SHIPPING_SECRET` rồi gọi token endpoint từ trình duyệt. Kẻ tấn công tải bundle, đọc secret, xin access token với phạm vi `shipping.write` và gửi yêu cầu giả.
+An e-commerce SPA needs to call a shipping API secured with OAuth `client_credentials` and scope `shipping.write`. Developers place `client_secret` in `VITE_SHIPPING_SECRET` and call the token endpoint from the browser. An attacker downloads the bundle, reads the secret, requests a `shipping.write` token, and submits forged requests.
 
-Cách sửa phù hợp:
+Proper remediation:
 
-1. Chuyển thao tác cần credential dịch vụ sang endpoint backend, ví dụ `POST /api/shipments`.
-2. Backend **xác thực người dùng**, kiểm tra người đó được phép tạo vận đơn cho đơn hàng tương ứng; sau đó mới xin hoặc sử dụng lại service access token.
-3. Credential được lưu trong secret manager của backend; AS cấp token với scope/audience tối thiểu; backend giới hạn tốc độ, kiểm toán và chống gọi lặp không chủ ý khi cần.
-4. **Thu hồi/rotate client secret đã lộ**, đánh giá token đang tồn tại và lịch sử sử dụng. Gỡ secret khỏi bundle là chưa đủ vì bản cũ có thể còn trong CDN, cache, source map, release và git history.
+1. Move operations requiring service credentials to a backend endpoint, e.g., `POST /api/shipments`.
+2. The backend **authenticates the user** and verifies authorization to create a shipment for that specific order before requesting or reusing the service access token.
+3. Store credentials in the backend's secret manager; have the AS issue tokens with minimal scope/audience; enforce rate limits, auditing, and idempotency on the backend as needed.
+4. **Revoke/rotate the exposed client secret**, and audit active tokens and usage history. Removing the secret from the latest bundle is insufficient because older builds can persist in CDNs, caches, source maps, releases, and git history.
 
-Nếu phát hiện sự cố ngoài thực tế, thứ tự xử lý là **cô lập quyền truy cập → thu hồi/rotate credential → kiểm tra token, log và hành vi bất thường → sửa kiến trúc → triển khai và giám sát**. Cần phối hợp với chủ sở hữu AS/API vì việc xoay secret có thể làm backend đang sử dụng credential cũ ngừng hoạt động. Không đưa secret thực vào ticket, log hoặc trao đổi công khai.
+In a live incident, follow the sequence: **isolate access → revoke/rotate credentials → inspect tokens, logs, and anomalous activity → fix architecture → deploy and monitor**. Coordinate with AS/API owners because secret rotation will break backends still using the old credential. Never paste real secrets into tickets, logs, or public channels.
 
-## 8. Checklist review trước khi phát hành
+## 8. Pre-Release Review Checklist
 
-- [ ] Không có `client_secret`, API key bí mật, private key/JWT signing key trong source frontend, HTML, JSON public, bundle, source map hoặc network response.
-- [ ] Phân loại đúng public/confidential client; SPA dùng Authorization Code + **PKCE S256**, không dùng implicit flow hay `client_credentials` trong browser.
-- [ ] `client_id` được xem là định danh công khai; AS không dựa vào một client secret phân phối công khai để xác thực SPA.
-- [ ] Redirect URI đăng ký chặt chẽ; callback xác minh `state`; OIDC kiểm tra `nonce` và ID token bằng thư viện phù hợp.
-- [ ] Backend giữ secret trong secret manager/cấu hình runtime riêng; không đưa bí mật qua tiền tố biến môi trường public.
-- [ ] API xác minh access token: chữ ký hoặc introspection, issuer, audience, expiry, scope/quyền; tách ID token khỏi access token.
-- [ ] Hạn chế lưu token phía browser; chống XSS; nếu dùng BFF thì session cookie bảo mật và có chống CSRF.
-- [ ] Đã có quy trình rotate/revoke credential và xử lý trường hợp token/secret từng bị xuất bản.
+- [ ] No `client_secret`, secret API keys, or private/JWT signing keys in frontend source, HTML, public JSON, bundles, source maps, or network responses.
+- [ ] Clients properly classified as public vs. confidential; SPAs use Authorization Code + **PKCE S256**, never implicit flow or browser-side `client_credentials`.
+- [ ] `client_id` treated as a public identifier; AS never relies on a publicly distributed client secret to authenticate an SPA.
+- [ ] Redirect URIs strictly registered; callbacks validate `state`; OIDC verifies `nonce` and ID tokens via vetted libraries.
+- [ ] Backends keep secrets in a secret manager/private runtime config; secrets never use public env-var prefixes.
+- [ ] APIs validate access tokens: signature or introspection, issuer, audience, expiry, scope/permissions; ID tokens separated from access tokens.
+- [ ] Browser token storage minimized; XSS mitigated; BFFs protect session cookies and enforce CSRF defenses.
+- [ ] Procedures exist to rotate/revoke credentials and respond if secrets/tokens were ever published.
 
-## 9. Câu hỏi tự kiểm tra
+## 9. Knowledge Check
 
-**1. “Đưa secret vào `.env` của Vite là an toàn vì `.env` không commit lên Git?”**
+**1. "Putting the secret in Vite's `.env` is safe because `.env` isn't committed to Git, right?"**
 
-Không. Nếu mã client đọc qua `import.meta.env.VITE_...`, công cụ build có thể nhúng giá trị vào bundle công khai. Không commit chỉ giải quyết một đường rò rỉ, không giải quyết việc phân phối cho browser.
+No. If client code reads `import.meta.env.VITE_...`, the bundler embeds the value into the public bundle. Not committing avoids source-repo leaks, not browser distribution.
 
-**2. “`client_id` cũng hiện trong DevTools; như vậy OAuth bị lộ?”**
+**2. "`client_id` also appears in DevTools; doesn't that expose OAuth?"**
 
-Không. `client_id` là định danh dự kiến được nhìn thấy. OAuth bảo vệ bằng redirect URI, PKCE, các bước xác thực/ủy quyền, chính sách AS và việc giữ kín những credential thực sự cần bí mật.
+No. `client_id` is an intentionally public identifier. OAuth protects flows via redirect URIs, PKCE, user authentication/consent, AS policies, and keeping truly secret credentials confidential.
 
-**3. “Có PKCE rồi, tôi có thể để `client_secret` trong SPA?”**
+**3. "Now that we use PKCE, can we keep `client_secret` in the SPA?"**
 
-Không. PKCE chống việc đổi authorization code bị chặn mà thiếu verifier; nó không che client secret. SPA vẫn là public client.
+No. PKCE prevents exchanging an intercepted authorization code without the verifier; it does not protect a client secret. The SPA remains a public client.
 
-**4. “Dùng HTTPS, CORS và minify có đủ giấu secret không?”**
+**4. "Are HTTPS, CORS, and minification enough to hide a secret?"**
 
-Không. HTTPS bảo vệ đường truyền khỏi bên thứ ba trên mạng; CORS giới hạn hành vi của trình duyệt; minify làm mã khó đọc hơn. Người dùng cuối vẫn nhận và có thể xem dữ liệu trong chính ứng dụng của họ.
+No. HTTPS protects transit from third parties on the network; CORS restricts browser cross-origin reads; minification only hinders casual reading. End users still receive and can inspect everything sent to their own client.
 
-**5. “Vì sao BFF tốt hơn trong trường hợp cần bảo vệ refresh token?”**
+**5. "Why is a BFF better when refresh tokens need strong protection?"**
 
-BFF có thể giữ refresh token và access token phía server, chỉ phát session cookie `HttpOnly` cho browser. Đổi lại BFF phải thực hiện đúng quản lý session, phân quyền và chống CSRF.
+A BFF holds refresh and access tokens server-side, issuing only an `HttpOnly` session cookie to the browser. In return, the BFF must implement proper session management, authorization, and CSRF defenses.
 
-**6. “Đã lỡ public secret nhưng xóa khỏi commit mới nhất là xong?”**
+**6. "We accidentally published a secret, then deleted it in the newest commit. Are we done?"**
 
-Không. Secret có thể còn trong build/CDN/cache/git history và đã bị sao chép. Cần rotate/revoke và điều tra theo phạm vi quyền của credential.
+No. The secret may remain in build artifacts, CDNs, caches, and git history, and may have already been copied. Rotate/revoke it and investigate activity within that credential's permission scope.
 
-## 10. Bài tập ứng dụng
+## 10. Applied Exercise
 
-Bạn nhận pull request với đoạn mã sau:
+You review a pull request containing:
 
 ```typescript
 const oauth = {
@@ -345,14 +345,14 @@ const oauth = {
 };
 
 export async function loadOrders() {
-  // Frontend xin token bằng client_credentials rồi gọi /orders.
+  // Frontend requests a token via client_credentials, then calls /orders.
 }
 ```
 
-Hãy mô tả: (a) dữ liệu nào được phép để ở frontend, (b) cách attacker lấy secret, (c) vì sao không thể sửa chỉ bằng cách mã hóa chuỗi trong bundle, (d) sơ đồ kiến trúc thay thế cho chức năng xem đơn hàng của người dùng và chức năng đồng bộ đơn hàng giữa các backend, (e) quy trình ứng phó nếu bản build chứa secret đã được phát hành.
+Describe: (a) which values may reside on the frontend, (b) how an attacker retrieves the secret, (c) why encrypting the string inside the bundle does not fix it, (d) an alternative architecture diagram for viewing user orders vs. backend-to-backend order synchronization, and (e) the response workflow if a build with the secret was already shipped.
 
-**Gợi ý đáp án:** `clientId`/endpoint có thể công khai; `clientSecret` phải loại khỏi frontend. Xem đơn hàng người dùng dùng SPA public client + PKCE với API kiểm tra token/scope/audience, hoặc BFF có session. Đồng bộ giữa backend dùng confidential client và `client_credentials` phía server. Secret đã lộ cần rotate/revoke, rà soát token/log và phát hành lại ứng dụng đã sửa.
+**Suggested answer:** `clientId`/endpoints can be public; `clientSecret` must be removed from the frontend. User order viewing should use an SPA public client + PKCE with an API validating token/scope/audience, or a session-backed BFF. Backend synchronization uses a confidential client with server-side `client_credentials`. An exposed secret must be rotated/revoked, tokens/logs audited, and a clean build redeployed.
 
 ---
 
-**Ghi nhớ:** Trong token security, `client_secret` là **bằng chứng xác thực của confidential client**. JavaScript chạy trên trình duyệt không thể bảo vệ bằng chứng đó. Thiết kế OAuth phải đi từ **ranh giới tin cậy** trước, rồi mới quyết định loại client, flow, nơi lưu token, cách kiểm tra claims và cơ chế thu hồi.
+**Key takeaway:** In token security, `client_secret` is **authentication proof of a confidential client**. JavaScript executing in a browser can never protect that proof. OAuth design must start from **trust boundaries**, then decide client type, flow, token storage, claim validation, and revocation mechanisms.

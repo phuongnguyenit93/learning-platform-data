@@ -1,154 +1,154 @@
 # Identity Assurance Level
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Một người có thể tạo tài khoản bằng tên bất kỳ rồi đăng nhập bằng MFA. Hệ thống có thể có bằng chứng tốt về quyền kiểm soát tài khoản, nhưng vẫn chưa có cơ sở tương ứng để khẳng định tên trong hồ sơ là danh tính ngoài đời thực của người đó.
+A person can create an account under any name and then sign in with MFA. The system may have good evidence of account control, yet still lack an appropriate basis to assert that the name on the profile is that person's real-world identity.
 
-**Identity Assurance Level — IAL** mô tả mức bảo đảm của quá trình thẩm tra danh tính: danh tính được khai báo có tồn tại ngoài đời thực và người đang làm thủ tục có gắn với danh tính đó đến mức nào. Bài học sử dụng **NIST SP 800-63A-4**, thuộc bộ Digital Identity Guidelines Revision 4, làm khung tham chiếu. [NIST SP 800-63A-4](https://pages.nist.gov/800-63-4/sp800-63a.html)
+**Identity Assurance Level — IAL** describes the assurance level of the identity proofing process: to what extent the claimed identity exists in the real world and how strongly the applicant is bound to that identity. This lesson uses **NIST SP 800-63A-4**, part of the Digital Identity Guidelines Revision 4 suite, as its reference framework. [NIST SP 800-63A-4](https://pages.nist.gov/800-63-4/sp800-63a.html)
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt IAL với mức bảo đảm xác thực và liên kết danh tính.
-- Nhận diện khác biệt quan trọng giữa cách dùng IAL1 ở Revision 3 và Revision 4.
-- Giải thích các mục tiêu của resolution, validation và verification.
-- Chọn yêu cầu thẩm tra dựa trên rủi ro của dịch vụ và nhóm người dùng.
-- Sử dụng kết quả thẩm tra trong IAM mà không biến nó thành quyền truy cập tự động.
+- Distinguish IAL from authentication assurance and federation assurance.
+- Identify the key difference between how IAL1 is used in Revision 3 and Revision 4.
+- Explain the objectives of resolution, validation, and verification.
+- Select proofing requirements based on the risk of the service and user population.
+- Use proofing results in IAM without turning them into automatic access permissions.
 
-## 1. IAL trả lời câu hỏi nào?
+## 1. What Question Does IAL Answer?
 
-IAL liên quan đến **identity proofing**, tức quá trình thu thập và kiểm tra căn cứ cho danh tính được khai báo. Nó khác với việc người dùng tự điền tên vào hồ sơ hoặc chứng minh có thể nhận một email.
+IAL relates to **identity proofing**, the process of collecting and checking evidence for a claimed identity. It differs from a user self-entering a name into a profile or proving they can receive an email.
 
-Ví dụ, tài khoản `principal-801` đang khai tên “Nguyễn Mai”. Có ít nhất ba câu hỏi riêng:
+For example, account `principal-801` currently claims the name "Nguyễn Mai". There are at least three separate questions:
 
-1. Có căn cứ nào gắn tài khoản này với danh tính ngoài đời mà người đăng ký khai báo?
-2. Người đang đăng nhập có kiểm soát phương tiện xác thực gắn với tài khoản không?
-3. Tài khoản đó được đọc, sửa hoặc duyệt tài nguyên nào?
+1. Is there any basis linking this account to the real-world identity claimed by the applicant?
+2. Does the person signing in control the authenticator bound to the account?
+3. Which resources is that account allowed to read, modify, or approve?
 
-IAL tập trung vào câu hỏi thứ nhất. Một kết quả thẩm tra không tự trả lời đầy đủ hai câu hỏi còn lại.
+IAL focuses on the first question. A proofing result does not by itself fully answer the other two questions.
 
-### Mức bảo đảm không phải phần trăm xác suất
+### Assurance Level Is Not a Probability Percentage
 
-Không nên diễn giải `IAL2` thành “chắc chắn 99% đây là đúng người” nếu không có một mô hình đo lường riêng làm căn cứ. Đây là mức được định nghĩa bằng yêu cầu đối với quy trình và các kiểm soát tương ứng, không phải một điểm số tùy ý của ứng dụng.
+`IAL2` should not be interpreted as "99% certain this is the right person" without a separate measurement model as a basis. It is a level defined by requirements on the process and corresponding controls, not an arbitrary application score.
 
-Tương tự, không suy ra số mức từ số lượng bước giao diện: chụp giấy tờ, chụp khuôn mặt và nhập OTP không tự biến một flow thành IAL3. Điều cần đánh giá là các yêu cầu của khung tham chiếu có thực sự được đáp ứng hay không.
+Similarly, do not infer a level number from the number of UI steps: photographing a document, taking a face photo, and entering an OTP do not automatically turn a flow into IAL3. What must be evaluated is whether the requirements of the reference framework are actually met.
 
-## 2. IAL, AAL và FAL là ba trục khác nhau
+## 2. IAL, AAL, and FAL Are Three Different Axes
 
-| Trục | Câu hỏi chính | Thành phần được xem xét |
+| Axis | Primary Question | Component Examined |
 |---|---|---|
-| IAL — Identity Assurance Level | Người đăng ký gắn với danh tính khai báo đến mức nào? | Quy trình thẩm tra và đăng ký danh tính |
-| AAL — Authentication Assurance Level | Lần xác thực cho thấy quyền kiểm soát authenticator đến mức nào? | Phương tiện và giao dịch xác thực |
-| FAL — Federation Assurance Level | Việc chuyển và sử dụng phát biểu danh tính giữa các bên được bảo vệ đến mức nào? | Giao thức federation và assertion |
+| IAL — Identity Assurance Level | To what extent is the applicant bound to the claimed identity? | Identity proofing and enrollment process |
+| AAL — Authentication Assurance Level | To what extent does the authentication event demonstrate control of the authenticator? | Authenticator and authentication transaction |
+| FAL — Federation Assurance Level | To what extent are the transfer and use of identity assertions between parties protected? | Federation protocol and assertion |
 
-AAL được trình bày trong [NIST SP 800-63B-4](https://pages.nist.gov/800-63-4/sp800-63b.html); FAL được trình bày trong [NIST SP 800-63C-4](https://pages.nist.gov/800-63-4/sp800-63c.html).
+AAL is covered in [NIST SP 800-63B-4](https://pages.nist.gov/800-63-4/sp800-63b.html); FAL is covered in [NIST SP 800-63C-4](https://pages.nist.gov/800-63-4/sp800-63c.html).
 
-Ba mức không cần có cùng số. Tăng mức xác thực bằng một bước xác thực bổ sung không tự hoàn thành phần thẩm tra danh tính còn thiếu. Bảo vệ tốt đường truyền assertion cũng không tự cải thiện chất lượng bằng chứng mà nguồn danh tính đã dùng trước đó.
+The three levels do not need to have the same number. Increasing authentication strength with an additional authentication step does not automatically complete a missing identity proofing process. Strongly protecting the assertion transport path also does not automatically improve the quality of evidence previously used by the identity source.
 
-Ví dụ thiết kế:
+Design examples:
 
-- Một diễn đàn có thể cho dùng bút danh nhưng vẫn bảo vệ đăng nhập bằng MFA.
-- Một tài khoản đã được thẩm tra có thể bị chiếm nếu đường khôi phục tài khoản yếu.
-- Một IdP có quy trình tốt vẫn cần một quan hệ federation được bên nhận cấu hình và kiểm tra đúng.
-- Một chủ thể đáp ứng các yêu cầu assurance vẫn có thể không được cấp vai trò quản trị.
+- A forum can allow pseudonyms while still protecting sign-in with MFA.
+- A proofed account can still be compromised if the account recovery path is weak.
+- An IdP with a strong process still needs a federation relationship properly configured and validated by the relying party.
+- A subject who meets assurance requirements can still be denied an administrative role.
 
-Trong tài liệu thiết kế, nên ghi riêng yêu cầu cho từng trục, kèm phiên bản khung tham chiếu, thay vì dùng một nhãn chung như “tài khoản xác thực mức 2”.
+In design documentation, requirements should be recorded separately for each axis, along with the framework version, instead of using a generic label like "level 2 authenticated account".
 
-## 3. Điểm thay đổi cần nhớ: IAL1 ở Revision 3 và Revision 4
+## 3. Key Change to Remember: IAL1 in Revision 3 and Revision 4
 
-Trong Revision 3, IAL1 không yêu cầu gắn người đăng ký với một danh tính ngoài đời thực; thuộc tính có thể được tự khai. Đây là cách diễn giải thường gặp trong tài liệu cũ. [NIST SP 800-63A, Revision 3, mục 2.2](https://pages.nist.gov/800-63-3/sp800-63a.html#sec2)
+In Revision 3, IAL1 does not require binding the applicant to a real-world identity; attributes may be self-asserted. This is a common interpretation found in older documentation. [NIST SP 800-63A, Revision 3, Section 2.2](https://pages.nist.gov/800-63-3/sp800-63a.html#sec2)
 
-Revision 4 tách trường hợp **không thẩm tra danh tính** khỏi IAL1. IAL1 của Revision 4 có hoạt động thẩm tra; không thể dùng việc tạo tài khoản tự khai để tự kết luận đã đạt IAL1. [NIST SP 800-63A-4, Identity Assurance Levels](https://pages.nist.gov/800-63-4/sp800-63a.html)
+Revision 4 separates the **no identity proofing** case from IAL1. IAL1 in Revision 4 involves proofing activities; self-asserted account creation cannot be used to automatically conclude that IAL1 has been achieved. [NIST SP 800-63A-4, Identity Assurance Levels](https://pages.nist.gov/800-63-4/sp800-63a.html)
 
-Vì vậy, một bản ghi chỉ có `ial=1` là thiếu ngữ cảnh. Khi tích hợp hệ thống cũ hoặc đối tác, cần biết mức đó thuộc phiên bản nào, do quy trình nào tạo ra và bên nhận đã chấp nhận cách diễn giải nào.
+Therefore, a record containing only `ial=1` lacks context. When integrating legacy systems or partners, it is necessary to know which revision the level belongs to, which process produced it, and which interpretation the relying party has accepted.
 
-Nếu sản phẩm dùng nhãn nội bộ như “chưa xác minh” hoặc “Level 0”, phải ghi rõ đây là trạng thái của sản phẩm, không tự coi nó là một mức IAL chuẩn của NIST.
+If a product uses internal labels such as "unverified" or "Level 0", it must clearly state that this is a product state and not automatically treat it as a standard NIST IAL.
 
-## 4. Các mức IAL trong Revision 4
+## 4. IAL Levels in Revision 4
 
-| Mức | Điểm chính |
+| Level | Key Points |
 |---|---|
-| IAL1 | Có kiểm tra bằng chứng, thuộc tính cốt lõi và sự gắn kết với người đăng ký |
-| IAL2 | Tăng yêu cầu về bằng chứng, validation và verification; có nhiều pathway, không bắt buộc mọi trường hợp đều dùng đối sánh sinh trắc học tự động |
-| IAL3 | Thẩm tra on-site attended, với yêu cầu bổ sung về sinh trắc học và quy trình |
+| IAL1 | Includes checks on evidence, core attributes, and binding to the applicant |
+| IAL2 | Increased requirements for evidence, validation, and verification; has multiple pathways and does not mandate automated biometric comparison in all cases |
+| IAL3 | On-site attended proofing, with additional biometric and process requirements |
 
-Tại IAL3, người thẩm tra có thể cùng địa điểm với người đăng ký hoặc tương tác qua kiosk hay thiết bị do bên cung cấp dịch vụ danh tính (CSP) kiểm soát. Một cuộc gọi video bất kỳ từ nhà không tự đáp ứng mô hình này. Bảng chỉ định hướng khái niệm; yêu cầu chi tiết nằm trong [NIST SP 800-63A-4, mục 4](https://pages.nist.gov/800-63-4/sp800-63a/ial/).
+At IAL3, the proofing agent may be physically co-located with the applicant or interact via a kiosk or device controlled by the Credential Service Provider (CSP). A random video call from home does not automatically satisfy this model. The table provides conceptual orientation; detailed requirements are in [NIST SP 800-63A-4, Section 4](https://pages.nist.gov/800-63-4/sp800-63a/ial/).
 
-### Không gán mức chỉ từ công nghệ được nhìn thấy
+### Do Not Assign a Level Based Solely on Visible Technology
 
-Những tên chức năng như “eKYC”, “AI nhận diện khuôn mặt”, “quét giấy tờ” hay “video xác minh” không đủ để xác định một IAL. Chúng có thể là thành phần của quy trình, nhưng bên triển khai còn phải đánh giá nguồn bằng chứng, cách phát hiện gian lận, cách ràng buộc kết quả với tài khoản và các yêu cầu liên quan.
+Feature names such as "eKYC", "AI facial recognition", "document scanning", or "verification video" are not sufficient to determine an IAL. They may be components of a process, but the deployer must also evaluate evidence sources, fraud detection, how results are bound to the account, and related requirements.
 
-Một nhà cung cấp có tính năng selfie không có nghĩa mọi cấu hình, đường xử lý ngoại lệ hoặc khách hàng của họ đều dùng cùng một quy trình. Bên tích hợp cần biết chính xác gói dịch vụ và cấu hình nào tạo ra kết quả mà mình sẽ dựa vào.
+A vendor offering a selfie feature does not mean every configuration, exception handling path, or customer of theirs uses the same process. The integrator needs to know the exact service tier and configuration producing the result they will rely on.
 
-## 5. Resolution, validation, verification và enrollment
+## 5. Resolution, Validation, Verification, and Enrollment
 
-NIST mô tả ba trách nhiệm thẩm tra:
+NIST describes three proofing responsibilities:
 
-- **Resolution:** thu thập dữ kiện phù hợp để phân biệt danh tính trong quần thể được phục vụ.
-- **Validation:** kiểm tra tính xác thực, chính xác và hợp lệ của bằng chứng, thuộc tính.
-- **Verification:** kiểm tra người trình bằng chứng gắn với danh tính mà bằng chứng thể hiện.
+- **Resolution:** collecting appropriate information to distinguish an identity within the served population.
+- **Validation:** checking the authenticity, accuracy, and validity of evidence and attributes.
+- **Verification:** checking that the person presenting the evidence is bound to the identity represented by the evidence.
 
-Sau đó, enrollment thiết lập tài khoản và liên kết authenticator với danh tính đã được thẩm tra theo quy trình. [NIST SP 800-63A-4, Identity Proofing Overview](https://pages.nist.gov/800-63-4/sp800-63a/proofing/)
+Subsequently, enrollment establishes the account and binds an authenticator to the proofed identity according to the process. [NIST SP 800-63A-4, Identity Proofing Overview](https://pages.nist.gov/800-63-4/sp800-63a/proofing/)
 
 ```mermaid
 flowchart TD
-    A[Nhận danh tính được khai báo] --> B[Resolution: phân biệt danh tính]
-    B --> C[Validation: kiểm tra bằng chứng và thuộc tính]
-    C --> D[Verification: gắn người đăng ký với danh tính]
-    D --> E{Đáp ứng quy trình mục tiêu?}
-    E -->|Không| F[Không công nhận mức yêu cầu]
-    E -->|Có| G[Enrollment và liên kết tài khoản]
-    G --> H[Xác thực ở các lần truy cập sau]
-    H --> I[Đánh giá quyền cho từng tài nguyên]
+    A[Receive claimed identity] --> B[Resolution: distinguish identity]
+    B --> C[Validation: check evidence and attributes]
+    C --> D[Verification: bind applicant to identity]
+    D --> E{Meets target process?}
+    E -->|No| F[Do not recognize required level]
+    E -->|Yes| G[Enrollment and account binding]
+    G --> H[Authenticate on subsequent accesses]
+    H --> I[Evaluate permissions per resource]
 ```
 
-Sơ đồ trình bày trách nhiệm logic, không bắt buộc mọi sản phẩm phải có đúng từng màn hình theo thứ tự đó.
+The diagram presents logical responsibilities; it does not require every product to have exact screens in that order.
 
-### Ví dụ phân biệt lỗi
+### Examples Distinguishing Failures
 
-Các ví dụ sau giúp phân tích thiết kế, không phải danh sách kiểm tra đầy đủ của một IAL:
+The following examples aid design analysis and are not an exhaustive checklist for an IAL:
 
-| Tình huống | Trách nhiệm có thể bị thiếu |
+| Scenario | Responsibility Possibly Missing |
 |---|---|
-| Hai hồ sơ cùng tên bị coi là cùng một người | Phân biệt danh tính và xử lý xung đột |
-| Hình ảnh tài liệu bị sửa nhưng được chấp nhận | Kiểm tra tính hợp lệ của bằng chứng |
-| Dữ kiện hợp lệ của người khác được dùng để đăng ký | Kiểm tra quan hệ giữa người đăng ký và danh tính |
-| Quy trình thẩm tra đúng nhưng kết quả bị gắn sang tài khoản khác | Liên kết kết quả với principal và giao dịch |
-| Tài khoản đã thẩm tra bị tiếp quản qua khôi phục yếu | Bảo vệ vòng đời authenticator và tài khoản |
+| Two profiles with the same name are treated as the same person | Identity resolution and conflict handling |
+| An altered document image is accepted | Checking evidence validity |
+| Valid data belonging to someone else is used to register | Checking the relationship between the applicant and the identity |
+| Proofing process succeeds, but the result is attached to another account | Binding the result to the principal and transaction |
+| A proofed account is taken over via weak recovery | Protecting the authenticator and account lifecycle |
 
-Tải lên một ảnh không đồng nghĩa ảnh đã được kiểm tra. Kiểm tra được ảnh tài liệu cũng không tự chứng minh người gửi là đúng người mà tài liệu mô tả.
+Uploading an image does not mean the image has been validated. Validating a document image also does not automatically prove that the submitter is the person described by the document.
 
-## 6. Chọn mức theo rủi ro và nhu cầu thật
+## 6. Selecting Levels Based on Risk and Real Need
 
-Phương pháp quản lý rủi ro của NIST xem xét cả tác hại khi nhận nhầm người và rủi ro do chính hệ thống danh tính tạo ra, như dữ liệu bị lộ hoặc người hợp lệ không hoàn tất được quy trình. Việc lựa chọn cần xét dịch vụ, nhóm người dùng và chức năng tương ứng. [NIST SP 800-63-4, Digital Identity Risk Management](https://pages.nist.gov/800-63-4/sp800-63/dirm/)
+NIST's risk management approach considers both the harm of misidentifying a person and the risks created by the identity system itself, such as data exposure or legitimate users being unable to complete the process. Selection must consider the corresponding service, user population, and functions. [NIST SP 800-63-4, Digital Identity Risk Management](https://pages.nist.gov/800-63-4/sp800-63/dirm/)
 
-Khi thiết kế một ứng dụng, có thể đặt các câu hỏi:
+When designing an application, you can ask:
 
-1. Chức năng có cần biết danh tính ngoài đời thực hay chỉ cần một tài khoản ổn định?
-2. Nếu người A dùng danh tính người B, người dùng và tổ chức bị ảnh hưởng như thế nào?
-3. Những thuộc tính nào thực sự cần được kiểm chứng?
-4. Dữ liệu bổ sung tạo ra gánh nặng bảo vệ và lưu trữ nào?
-5. Người dùng hợp lệ có thể gặp rào cản gì, và có đường hỗ trợ được kiểm soát không?
+1. Does the function need to know a real-world identity, or just a stable account?
+2. If person A uses person B's identity, how are users and the organization affected?
+3. Which attributes genuinely need to be verified?
+4. What protection and storage burdens does additional data create?
+5. What barriers might legitimate users face, and is there a controlled support path?
 
-Không mặc định mọi tài khoản phải chịu cùng một quy trình. Cũng không tự gán “administrator thì luôn IAL3” mà bỏ qua phân tích nhu cầu thẩm tra và các trục assurance khác.
+Do not default all accounts to the same process. Also do not automatically assign "administrators are always IAL3" while skipping analysis of proofing needs and other assurance axes.
 
-### Ví dụ: cổng học tập cấp chứng nhận
+### Example: Certificate-Issuing Learning Portal
 
-Giả sử một nền tảng có các nhóm chức năng sau. Bảng dưới đây là phân tích nghiệp vụ minh họa, không tự tuyên bố hệ thống đạt chuẩn:
+Suppose a platform has the following function groups. The table below is an illustrative business analysis, not a declaration of system compliance:
 
-| Chức năng | Nhu cầu cần xem xét |
+| Function | Need to Consider |
 |---|---|
-| Đọc nội dung công khai | Có thể không cần tài khoản hoặc danh tính ngoài đời |
-| Lưu tiến độ học cá nhân | Cần phân biệt tài khoản và bảo vệ truy cập; chưa chắc cần thẩm tra danh tính ngoài đời |
-| Cấp chứng nhận gắn với tên đã kiểm chứng | Cần một quy trình thẩm tra được chọn và đánh giá theo rủi ro nhận nhầm người |
-| Quản trị danh sách chứng nhận | Cần quyền quản trị, xác thực phù hợp và kiểm toán; yêu cầu thẩm tra được đánh giá riêng |
+| Reading public content | May not require an account or real-world identity |
+| Saving personal learning progress | Requires distinguishing accounts and protecting access; not necessarily real-world identity proofing |
+| Issuing a certificate bound to a verified name | Requires a proofing process selected and evaluated according to misidentification risk |
+| Administering the certificate list | Requires administrative permissions, appropriate authentication, and auditing; proofing requirements are evaluated separately |
 
-Nếu tổ chức quyết định chức năng cấp chứng nhận cần IAL2 theo Revision 4, đó mới là yêu cầu mục tiêu. Đội triển khai phải chọn hoặc xây dựng quy trình phù hợp rồi có căn cứ xác nhận kết quả, thay vì thêm một trường `ial=2` vào hồ sơ.
+If the organization decides the certificate-issuing function requires IAL2 under Revision 4, that is only the target requirement. The implementation team must select or build a suitable process and have a basis to confirm the result, rather than simply adding an `ial=2` field to the profile.
 
-## 7. Lưu kết quả assurance có nguồn gốc
+## 7. Storing Assurance Results with Provenance
 
-Một ứng dụng cần sử dụng kết quả thẩm tra như dữ kiện có nguồn, ngữ nghĩa và vòng đời. Một trường boolean `identityVerified=true` khó giải thích đã kiểm tra điều gì và theo quy trình nào.
+An application needs to use proofing results as facts with provenance, semantics, and a lifecycle. A boolean field `identityVerified=true` makes it hard to explain what was checked and under which process.
 
-Mô hình sau là ví dụ thiết kế ứng dụng, không phải schema chuẩn của NIST:
+The following model is an application design example, not a standard NIST schema:
 
 ```text
 IdentityProofingRecord
@@ -165,43 +165,43 @@ IdentityProofingRecord
   evidence_reference
 ```
 
-Các điểm cần làm rõ:
+Points to clarify:
 
-- `principal_id` gắn kết quả với đúng chủ thể nội bộ.
-- `framework` và `framework_revision` ngăn trộn các mức khác ngữ nghĩa.
-- `achieved_level` chỉ ghi mức có căn cứ, tách khỏi mức đang được yêu cầu.
-- `status` phân biệt đang xử lý, hoàn tất, không thành công hoặc không còn được chấp nhận theo chính sách.
-- `proofing_provider` và `process_version` giúp xác định nguồn và quy trình.
-- `evidence_reference` có thể trỏ đến hồ sơ được bảo vệ, không yêu cầu mọi API giữ bản sao giấy tờ.
+- `principal_id` binds the result to the exact internal subject.
+- `framework` and `framework_revision` prevent mixing levels with different semantics.
+- `achieved_level` records only the substantiated level, separate from the requested level.
+- `status` distinguishes in-progress, completed, unsuccessful, or no longer accepted under policy.
+- `proofing_provider` and `process_version` identify the source and process.
+- `evidence_reference` can point to a protected record, without requiring every API to hold copies of identity documents.
 
-Không có nghĩa mọi IAL đều có một thời hạn hết hiệu lực cố định giống nhau. Việc rà soát lại, cập nhật thuộc tính hoặc thẩm tra lại phải được xác định theo khung áp dụng và chính sách dịch vụ, thay vì tự đặt một con số rồi coi là yêu cầu phổ quát.
+Not all IALs have the same fixed expiration period. Re-review, attribute updates, or re-proofing must be determined according to the applicable framework and service policy, rather than picking an arbitrary number and treating it as a universal requirement.
 
-### Tách trạng thái xử lý khỏi kết quả đạt được
+### Separating Processing State from Achieved Outcome
 
 ```text
 requested_level = IAL2
 workflow_status = PENDING
-achieved_level = chưa có kết quả được chấp nhận
+achieved_level = no accepted result yet
 ```
 
-Yêu cầu IAL2 không chứng minh đã đạt IAL2. Một callback thành công về mặt truyền tin cũng không chứng minh kết quả thẩm tra là thành công. Bên nhận cần kiểm tra nội dung, nguồn, principal liên quan và giao dịch đang chờ.
+Requesting IAL2 does not prove IAL2 was achieved. A transport-level callback success also does not prove the proofing outcome succeeded. The receiver must verify the content, source, associated principal, and pending transaction.
 
-## 8. Sử dụng IAL trong quyết định truy cập
+## 8. Using IAL in Access Decisions
 
-IAL có thể là một điều kiện bổ sung cho quyền nghiệp vụ. Nó không thay thế membership, vai trò, quan hệ với tài nguyên hoặc trạng thái tài khoản.
+IAL can serve as an additional condition for business permissions. It does not replace membership, roles, resource relationships, or account status.
 
-Ví dụ, một chức năng cho phép yêu cầu phát hành chứng nhận chỉ khi:
+For example, a function allows requesting certificate issuance only when:
 
 ```text
-Tài khoản đang hoạt động
-VÀ người dùng có quyền yêu cầu phát hành
-VÀ điều kiện học tập được đáp ứng
-VÀ kết quả identity proofing đáp ứng chính sách
-VÀ phiên hiện tại đáp ứng yêu cầu xác thực
-VÀ yêu cầu nằm trong đúng phạm vi tenant.
+Account is active
+AND user has permission to request issuance
+AND learning conditions are met
+AND identity proofing result satisfies policy
+AND current session satisfies authentication requirements
+AND request is within the proper tenant scope.
 ```
 
-Giả mã trách nhiệm:
+Responsibility pseudocode:
 
 ```text
 function requestCertificate(request):
@@ -227,63 +227,63 @@ function requestCertificate(request):
     createCertificateRequest(principal, course, proofing.recordId)
 ```
 
-`meetsIdentityProofingRequirement` phải xét framework, phiên bản, nguồn được chấp nhận, trạng thái và quan hệ với principal. Không chỉ chuyển chuỗi `IAL2` thành số rồi so sánh với dữ liệu do client gửi.
+`meetsIdentityProofingRequirement` must evaluate framework, version, accepted source, status, and relationship to the principal. Do not simply parse the string `IAL2` as a number and compare it against client-sent data.
 
-Trong hệ thống thật, các trạng thái quan trọng phải được kiểm tra nhất quán trước khi ghi kết quả nghiệp vụ. Ví dụ này không mô tả toàn bộ xử lý đồng thời, lỗi dịch vụ hoặc kiểm soát chống lạm dụng.
+In a real system, critical states must be checked consistently before committing business results. This example does not describe full concurrency handling, service failures, or anti-abuse controls.
 
-### Step-up authentication không thay cho proofing
+### Step-Up Authentication Does Not Replace Proofing
 
-Nếu người dùng thiếu kết quả thẩm tra phù hợp, yêu cầu nhập thêm OTP không tự bổ sung bằng chứng về danh tính ngoài đời. Ngược lại, gửi người dùng đi thẩm tra lại cũng không tự chứng minh phiên đang có chưa bị chiếm đoạt.
+If a user lacks an appropriate proofing result, prompting for an additional OTP does not add evidence about real-world identity. Conversely, sending a user through re-proofing does not automatically prove the existing session has not been hijacked.
 
-Ứng dụng cần phản hồi đúng loại thiếu hụt: yêu cầu thực hiện quy trình proofing, xác thực lại, xin quyền hoặc từ chối theo chính sách. Không gộp tất cả thành một nút “xác minh thêm” mà không xác định mục tiêu.
+The application must respond with the right type of deficit: require executing the proofing process, re-authenticating, requesting permissions, or denying per policy. Do not lump everything into a single "verify more" button without defining the goal.
 
-## 9. IAL khi dùng SSO và liên kết danh tính
+## 9. IAL in SSO and Identity Federation
 
-Trong một thiết kế federation, ứng dụng có thể nhận kết quả hoặc tham chiếu assurance từ nhà cung cấp đã được chấp nhận. Bên nhận cần biết nguồn nào có thẩm quyền xác nhận quy trình, dữ kiện đó được ràng buộc với subject nào và hợp đồng tin cậy diễn giải nó ra sao.
+In a federation design, an application may receive assurance results or references from an accepted provider. The relying party needs to know which source has authority to confirm the process, which subject the data is bound to, and how the trust agreement interprets it.
 
-Không mặc định:
+Do not assume by default that:
 
-- Mọi người dùng đăng nhập qua cùng một IdP đều có cùng kết quả proofing.
-- Một email có trạng thái đã xác nhận đồng nghĩa danh tính ngoài đời đã được thẩm tra.
-- Giá trị `acr` hoặc `amr` bất kỳ trong OIDC tự ánh xạ thành một IAL của NIST.
-- Token có chữ ký hợp lệ làm mọi phát biểu về mức bảo đảm trở nên phù hợp với chính sách của ứng dụng.
+- Every user signing in through the same IdP has the same proofing result.
+- A confirmed email status equates to a proofed real-world identity.
+- Any `acr` or `amr` value in OIDC automatically maps to a NIST IAL.
+- A token with a valid signature makes every assertion about assurance level compliant with the application's policy.
 
-Đây là các yêu cầu phân tích tích hợp: kiểm tra đúng giao thức là một phần, còn việc chấp nhận ý nghĩa assurance cần cấu hình và thỏa thuận rõ. Nếu một profile cụ thể dùng claim để biểu diễn thông tin bổ sung, phải dùng chính định nghĩa của profile đó.
+These are integration analysis requirements: validating the protocol properly is one part, while accepting assurance semantics requires explicit configuration and agreement. If a specific profile uses claims to represent additional information, the exact definition of that profile must be used.
 
-Quan hệ subject ngoài và principal nội bộ cũng phải chính xác. Một kết quả proofing tốt nhưng bị liên kết nhầm sang tài khoản khác sẽ không bảo vệ được chức năng cần đúng người.
+The relationship between the external subject and the internal principal must also be accurate. A good proofing result linked to the wrong account will not protect a function that requires the right person.
 
-## 10. Vòng đời, quyền riêng tư và giới hạn áp dụng
+## 10. Lifecycle, Privacy, and Scope Limits
 
-### Bảo vệ sau thời điểm thẩm tra
+### Protection After Proofing
 
-Một tài khoản đã hoàn tất proofing vẫn có thể gặp rủi ro do lộ credential, liên kết thêm phương thức đăng nhập yếu, quy trình khôi phục không phù hợp hoặc thay đổi dữ liệu sai thẩm quyền.
+An account that has completed proofing still faces risks from leaked credentials, linking weak sign-in methods, improper recovery processes, or unauthorized data changes.
 
-Hệ thống cần quản lý các sự kiện này với căn cứ và lưu vết thích hợp. Khi có nghi ngờ gian lận hoặc ánh xạ sai, có thể cần giới hạn chức năng, xem xét hồ sơ hoặc thẩm tra lại theo chính sách. Không tự khẳng định một kết quả cũ bảo đảm mọi phiên tương lai đều thuộc đúng người.
+The system must manage these events with proper justification and audit trails. When fraud or mis-mapping is suspected, it may be necessary to restrict functionality, review records, or re-proof according to policy. Do not assert that an old result guarantees every future session belongs to the right person.
 
-### Giảm dữ liệu tại các điểm không cần thiết
+### Minimizing Data Where Unnecessary
 
-API chỉ cần biết kết quả được chấp nhận có thể không cần nhận ảnh giấy tờ hay mẫu sinh trắc học. Phân tách kho bằng chứng khỏi API nghiệp vụ giúp giảm phạm vi người và hệ thống có thể xem dữ liệu nhạy cảm.
+An API that only needs to know an accepted result may not need to receive document images or biometric templates. Separating the evidence store from business APIs reduces the scope of people and systems that can view sensitive data.
 
-Cần xác định ai được xem hồ sơ, ai được sửa trạng thái, cách bảo vệ dữ liệu lưu và thời hạn lưu phù hợp. Log có thể ghi mã hồ sơ, kết quả, nguồn và principal thay vì ghi nguyên bằng chứng, token hoặc dữ liệu xác thực bí mật.
+It is necessary to define who can view records, who can modify statuses, how stored data is protected, and appropriate retention periods. Logs can record record IDs, results, sources, and principals rather than raw evidence, tokens, or secret authentication data.
 
-Các đường hỗ trợ người gặp lỗi cần có quy trình và trách nhiệm rõ ràng. Không để nhân viên hỗ trợ tự đổi `achieved_level` chỉ vì nhận được một yêu cầu qua email.
+Support paths for users encountering errors must have clear processes and responsibilities. Do not allow support staff to arbitrarily change `achieved_level` just because they received an email request.
 
-### Không tự gán IAL của con người cho workload hoặc device
+### Do Not Assign Human IAL to Workloads or Devices
 
-Phạm vi identity proofing của SP 800-63A-4 là cá nhân. Không nên gọi một dịch vụ có chứng chỉ hợp lệ là “IAL2” chỉ từ cơ chế xác thực máy. [Phạm vi NIST SP 800-63A-4](https://pages.nist.gov/800-63-4/sp800-63a.html)
+The identity proofing scope of SP 800-63A-4 is individuals. A service with a valid certificate should not be called "IAL2" based solely on machine authentication mechanisms. [Scope of NIST SP 800-63A-4](https://pages.nist.gov/800-63-4/sp800-63a.html)
 
-Với workload hoặc device, hãy mô tả riêng nguồn cấp danh tính, bằng chứng, quy trình đăng ký, bảo vệ khóa và chính sách quyền. Các đặc tính đó quan trọng cho IAM nhưng không tự tương đương một mức thẩm tra con người.
+For workloads or devices, separately describe the identity issuer, evidence, enrollment process, key protection, and authorization policy. Those properties are important for IAM, but they do not automatically equate to a human proofing level.
 
-## 11. Những tình huống cần tự phân tích
+## 11. Scenarios to Analyze Yourself
 
-| Tình huống | Kết luận cần tránh | Cách phân tích phù hợp |
+| Scenario | Conclusion to Avoid | Appropriate Analysis |
 |---|---|---|
-| Người dùng bật MFA | Tự nâng IAL | Phân biệt thay đổi cơ chế xác thực với kết quả proofing |
-| Tài khoản có nhãn `IAL1` từ hệ thống cũ | Coi cùng nghĩa với mọi phiên bản | Kiểm tra framework, revision và quy trình nguồn |
-| Người dùng tải lên ảnh giấy tờ | Coi đã hoàn tất thẩm tra | Xác định bước kiểm tra nào đã thực sự hoàn thành |
-| API nhận `ial=2` trong body | Dùng để mở chức năng nhạy cảm | Đọc kết quả có thẩm quyền gắn đúng principal |
-| Người đã được thẩm tra bị chiếm phiên | Coi IAL cao là đủ an toàn | Kiểm tra phiên, authenticator và cơ chế khôi phục |
-| Người có kết quả assurance phù hợp nhưng thiếu vai trò | Tự cấp quyền vì đã biết đúng người | Thực thi RBAC, ABAC và phạm vi tài nguyên riêng |
-| Nhà cung cấp quảng bá có eKYC | Coi mọi flow của họ đạt cùng mức | Kiểm tra dịch vụ, cấu hình và căn cứ của quy trình được dùng |
+| User enables MFA | Automatically raising IAL | Distinguish authentication mechanism changes from proofing results |
+| Account has an `IAL1` label from a legacy system | Treating it as identical across all revisions | Check framework, revision, and source process |
+| User uploads a document image | Treating proofing as complete | Identify which verification checks actually completed |
+| API receives `ial=2` in the body | Using it to unlock sensitive features | Read authoritative results bound to the right principal |
+| A proofed user suffers session hijacking | Assuming high IAL is sufficient security | Check sessions, authenticators, and recovery mechanisms |
+| User has suitable assurance results but lacks a role | Granting permissions automatically because the person is known | Enforce RBAC, ABAC, and resource scopes separately |
+| Vendor advertises eKYC | Assuming all their flows achieve the same level | Inspect the specific service, configuration, and process evidence used |
 
-Khi dùng IAL trong thiết kế IAM, hãy gắn mức với framework, phiên bản, quy trình và đúng principal. Sau đó kết hợp kết quả đó với xác thực, federation và quyền truy cập phù hợp, thay vì coi một nhãn assurance là sự bảo đảm cho toàn bộ tài khoản.
+When using IAL in IAM design, tie the level to the framework, revision, process, and exact principal. Then combine that result with appropriate authentication, federation, and access control, rather than treating an assurance label as a guarantee for the entire account.

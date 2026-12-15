@@ -1,27 +1,27 @@
-# Resource attribute trong ABAC: Phân quyền theo thuộc tính tài nguyên và vòng đời danh tính
+# Resource Attributes in ABAC: Resource-Based Authorization and Identity Lifecycle
 
-Một nhân viên thuộc phòng Finance đăng nhập thành công qua SSO và có quyền `report.read`. Tuy nhiên, trong hệ thống báo cáo có cả dữ liệu Finance, HR và các báo cáo của những tenant khác nhau. Chỉ kiểm vai trò `report-reader` sẽ không đủ: ứng dụng phải biết **báo cáo cụ thể đang được yêu cầu thuộc đơn vị nào, có độ nhạy ra sao, do ai sở hữu, đang ở trạng thái nào và có điều kiện hạn chế gì**.
+A Finance employee successfully signs in via SSO and holds the `report.read` permission. However, the reporting system contains Finance data, HR data, and reports from different tenants. Checking only the `report-reader` role will not suffice: the application must know **which unit the specifically requested report belongs to, how sensitive it is, who owns it, what state it is in, and what restrictions apply**.
 
-Những dữ kiện mô tả tài nguyên đó được gọi là **resource attributes (thuộc tính tài nguyên)**. Trong **Attribute-Based Access Control (ABAC)**, resource attributes là một nhóm đầu vào quyết định quyền, cùng với thuộc tính chủ thể (subject), hành động (action) và ngữ cảnh môi trường (environment). Chúng giúp câu hỏi “người dùng có quyền đọc báo cáo không?” trở thành câu hỏi chính xác hơn: **“chủ thể này được đọc báo cáo này, của tenant này, ở mức phân loại này, trong điều kiện hiện tại không?”**
+Those facts describing the resource are called **resource attributes**. Within **Attribute-Based Access Control (ABAC)**, resource attributes form one input group for authorization decisions alongside subject, action, and environment context attributes. They turn the question “Does the user have permission to read reports?” into a more precise question: **“Is this subject allowed to read this specific report, of this tenant, at this classification level, under current conditions?”**
 
-Bài học thuộc chương **ABAC** của mô-đun **Identity Lifecycle**. Nội dung tập trung vào cách định nghĩa, lấy, xác minh, cập nhật và dùng **resource attribute** để kiểm soát truy cập, kết nối với **Joiner–Mover–Leaver (JML)**, **IdP, SSO, SCIM, RBAC/ABAC, tài khoản dịch vụ, kiểm toán** và mục tiêu giảm **quyền truy cập tồn dư (residual access)**.
+This lesson belongs to the **ABAC** chapter of the **Identity Lifecycle** module. It focuses on defining, retrieving, verifying, updating, and using **resource attributes** for access control, connecting with **Joiner–Mover–Leaver (JML)**, **IdP, SSO, SCIM, RBAC/ABAC, service accounts, auditing**, and the goal of reducing **residual access**.
 
-> **Nguyên tắc quan trọng:** Resource attribute dùng để mở hoặc chặn quyền phải được lấy từ **nguồn có thẩm quyền đối với tài nguyên**, có độ mới phù hợp và không được tin chỉ vì client đưa nó vào request.
+> **Key Principle:** Resource attributes used to allow or block access must come from an **authoritative source for the resource**, have appropriate freshness, and must never be trusted solely because the client placed them in the request.
 
-## 1. Resource attribute là gì?
+## 1. What Is a Resource Attribute?
 
-**Resource** là đối tượng mà subject muốn truy cập hoặc thay đổi, ví dụ:
+A **resource** is an object a subject wants to access or modify, for example:
 
-- Một tài liệu, hóa đơn, báo cáo, hồ sơ khách hàng.
-- Một repository, dự án, dashboard, bảng dữ liệu.
-- Một API endpoint, bản ghi nghiệp vụ hoặc đối tượng lưu trữ.
-- Một secret, cloud bucket, virtual machine hoặc workload.
-- Một account, nhóm quyền hoặc policy mà quản trị viên định sửa.
-- Một dữ liệu được quản lý trong tenant hoặc vùng pháp lý cụ thể.
+- A document, invoice, report, or customer record.
+- A repository, project, dashboard, or data table.
+- An API endpoint, business record, or storage object.
+- A secret, cloud bucket, virtual machine, or workload.
+- An account, permission group, or policy that an administrator intends to modify.
+- Data governed within a specific tenant or legal jurisdiction.
 
-**Resource attribute** là thuộc tính mô tả resource và có thể ảnh hưởng đến việc **cho phép, từ chối hoặc yêu cầu điều kiện bổ sung** khi thực hiện hành động với resource đó.
+A **resource attribute** is a property describing a resource that can affect **allowing, denying, or requiring additional conditions** when performing an action on that resource.
 
-Ví dụ một báo cáo:
+Example of a report:
 
 ```json
 {
@@ -37,116 +37,116 @@ Ví dụ một báo cáo:
 }
 ```
 
-Đây là **schema minh họa**. Không có bộ tên trường bắt buộc áp dụng cho mọi doanh nghiệp; hệ thống cần định nghĩa rõ ý nghĩa, giá trị hợp lệ, nguồn lưu và vòng đời từng trường.
+This is an **illustrative schema**. There is no mandatory set of field names applicable to every enterprise; systems must clearly define the meaning, valid values, storage source, and lifecycle of each field.
 
-Một chính sách có thể nói:
+A policy might state:
 
 ```text
-ALLOW report.read nếu:
+ALLOW report.read if:
   subject.lifecycleState == ACTIVE
   AND subject.tenantId == resource.tenantId
   AND subject.department == resource.ownerDepartment
-  AND subject.roles chứa report-reader
-  AND subject.clearance đủ cho resource.classification
+  AND subject.roles contains report-reader
+  AND subject.clearance suffices for resource.classification
 ```
 
-Đây là **pseudocode** để giải thích ý tưởng, không phải cú pháp chính thức của một policy engine. Quyết định dựa trên **cả subject lẫn resource**, thay vì chỉ kiểm role.
+This is **pseudocode** to explain the concept, not the formal syntax of a policy engine. The decision relies on **both subject and resource**, rather than checking a role alone.
 
-### 1.1. Phân biệt bốn nhóm thuộc tính trong ABAC
+### 1.1. Distinguishing the Four Attribute Groups in ABAC
 
-| Nhóm | Mô tả | Ví dụ |
+| Group | Description | Examples |
 |---|---|---|
-| **Subject attributes** | Thuộc tính của người dùng, service principal hoặc workload. | `department`, `lifecycleState`, `clearance`, `tenantId`. |
-| **Resource attributes** | Thuộc tính của đối tượng đích được truy cập. | `ownerDepartment`, `classification`, `tenantId`, `state`. |
-| **Action attributes** | Loại thao tác hoặc tính chất của yêu cầu. | `read`, `export`, `approve`, `delete`. |
-| **Environment attributes** | Điều kiện liên quan tới yêu cầu hoặc phiên. | Thời điểm, tình trạng thiết bị, mức bảo đảm phiên, môi trường production. |
+| **Subject attributes** | Properties of the user, service principal, or workload. | `department`, `lifecycleState`, `clearance`, `tenantId`. |
+| **Resource attributes** | Properties of the target object being accessed. | `ownerDepartment`, `classification`, `tenantId`, `state`. |
+| **Action attributes** | Type of operation or nature of the request. | `read`, `export`, `approve`, `delete`. |
+| **Environment attributes** | Conditions related to the request or session. | Timestamp, device posture, session assurance level, production environment. |
 
-Một dữ kiện có thể xuất hiện ở nhiều mô hình, nhưng phải phân biệt **đối tượng mà nó mô tả**. Ví dụ `department=FINANCE` của nhân viên là **subject attribute**; `ownerDepartment=FINANCE` của một báo cáo là **resource attribute**. Policy so sánh hai giá trị, nhưng không được hoán đổi nguồn của chúng.
+A piece of data may appear in multiple places, so distinguish **which entity it describes**. For instance, `department=FINANCE` of an employee is a **subject attribute**; `ownerDepartment=FINANCE` of a report is a **resource attribute**. Policies compare the two values, but their sources must not be swapped.
 
-### 1.2. Resource attribute khác resource ID và permission
+### 1.2. Resource Attributes vs. Resource ID and Permission
 
-- **Resource ID:** định danh tài nguyên, ví dụ `invoice-811`; là khóa truy vấn, không tự chứng minh quyền.
-- **Resource attribute:** dữ kiện của tài nguyên, ví dụ `tenantId=tenant-a`, `state=PENDING`.
-- **Permission:** quyền trừu tượng, ví dụ `invoice.approve`; một role có thể chứa permission này.
-- **Policy decision:** kết quả đánh giá permission **trên resource cụ thể**, với thuộc tính và điều kiện hiện hành.
+- **Resource ID:** resource identifier, such as `invoice-811`; a lookup key, not proof of permission on its own.
+- **Resource attribute:** facts about the resource, such as `tenantId=tenant-a`, `state=PENDING`.
+- **Permission:** abstract permission, such as `invoice.approve`; a role may contain this permission.
+- **Policy decision:** result of evaluating permission **on a specific resource**, with current attributes and conditions.
 
-Việc một request chứa đúng `invoiceId` không có nghĩa caller được phép đọc hay duyệt hóa đơn đó. Đây là điểm rất quan trọng để phòng ngừa lỗi **Broken Object Level Authorization (BOLA)/IDOR**.
+The fact that a request includes a valid `invoiceId` does not mean the caller is allowed to read or approve that invoice. This is crucial for preventing **Broken Object Level Authorization (BOLA)/IDOR**.
 
-## 2. Những resource attributes thường gặp
+## 2. Common Resource Attributes
 
-### 2.1. Nhóm định danh và phân vùng
+### 2.1. Identification and Partitioning Group
 
-| Attribute | Ví dụ | Vai trò |
+| Attribute | Example | Role |
 |---|---|---|
-| `resourceId` | `doc-1001` | Xác định đúng đối tượng đích. |
-| `resourceType` | `DOCUMENT`, `INVOICE` | Chọn nhóm policy phù hợp. |
-| `tenantId` | `tenant-a` | Cô lập dữ liệu giữa các khách hàng/đơn vị. |
-| `organizationId` | `org-27` | Ràng buộc miền tổ chức. |
-| `projectId` | `project-42` | Giới hạn quyền theo dự án. |
-| `parentResourceId` | `folder-08` | Hỗ trợ kế thừa quan hệ/thuộc tính có kiểm soát. |
+| `resourceId` | `doc-1001` | Identifies the exact target object. |
+| `resourceType` | `DOCUMENT`, `INVOICE` | Selects the appropriate policy group. |
+| `tenantId` | `tenant-a` | Isolates data between customers/units. |
+| `organizationId` | `org-27` | Constrains organizational domain. |
+| `projectId` | `project-42` | Restricts permissions by project. |
+| `parentResourceId` | `folder-08` | Supports controlled inheritance of relationships/attributes. |
 
-**Tenant isolation** thường là một trong những điều kiện nhạy cảm nhất. Một role `admin` tại tenant A không được mặc nhiên cấp quyền truy cập tài nguyên của tenant B.
+**Tenant isolation** is often among the most sensitive conditions. An `admin` role in tenant A must not automatically grant access to tenant B resources.
 
-### 2.2. Nhóm sở hữu và trách nhiệm
+### 2.2. Ownership and Accountability Group
 
-| Attribute | Ví dụ | Điều cần làm rõ |
+| Attribute | Example | What Must Be Clarified |
 |---|---|---|
-| `ownerId` | `person-1045` | Owner là người tạo, chủ nghiệp vụ hay người quản trị? |
-| `ownerTeam` | `finance-platform` | Nguồn nào quản lý team và thành viên hiện hành? |
-| `ownerDepartment` | `FINANCE` | Có thay đổi khi Mover hoặc chuyển ownership không? |
-| `createdBy` | `person-0123` | Có được dùng để kiểm SoD không? |
-| `custodianId` | `person-0999` | Custodian quản trị kỹ thuật khác business owner thế nào? |
-| `dataSteward` | `data-office` | Ai phê duyệt sửa classification và retention? |
+| `ownerId` | `person-1045` | Is owner the creator, business owner, or administrator? |
+| `ownerTeam` | `finance-platform` | Which source manages the team and current members? |
+| `ownerDepartment` | `FINANCE` | Does it change on Mover or ownership transfer? |
+| `createdBy` | `person-0123` | Is it used for SoD checks? |
+| `custodianId` | `person-0999` | How does technical custodian differ from business owner? |
+| `dataSteward` | `data-office` | Who approves changes to classification and retention? |
 
-**Người tạo không nhất thiết là chủ sở hữu hiện hành.** Nếu dùng `createdBy` thay cho `ownerId` khi người tạo đã nghỉ việc, hệ thống có thể vô tình chặn công việc hợp lệ hoặc giữ quyền của người không còn nhiệm vụ.
+**The creator is not necessarily the current owner.** Using `createdBy` in place of `ownerId` when the creator has left can inadvertently block valid work or retain permissions for someone no longer in that role.
 
-### 2.3. Nhóm độ nhạy và phân loại dữ liệu
+### 2.3. Sensitivity and Data Classification Group
 
-| Attribute | Ví dụ | Ảnh hưởng tới policy |
+| Attribute | Example | Impact on Policy |
 |---|---|---|
-| `classification` | `PUBLIC`, `INTERNAL`, `CONFIDENTIAL`, `RESTRICTED` | Giới hạn người được xem và thao tác. |
-| `containsPersonalData` | `true` | Có thể kích hoạt quy tắc bảo vệ thông tin cá nhân. |
-| `dataCategory` | `FINANCIAL_RECORD` | Áp dụng kiểm soát nghiệp vụ hoặc pháp lý phù hợp. |
-| `residencyRegion` | `VN` | Kiểm ràng buộc vị trí xử lý/lưu trữ khi chính sách yêu cầu. |
-| `retentionClass` | `BUSINESS_RECORD` | Kiểm thao tác xóa/lưu trữ theo quy định. |
-| `legalHold` | `true` | Có thể chặn xóa hoặc sửa dữ liệu thuộc phạm vi bảo toàn. |
+| `classification` | `PUBLIC`, `INTERNAL`, `CONFIDENTIAL`, `RESTRICTED` | Limits who may view and act. |
+| `containsPersonalData` | `true` | Can trigger personal-data protection rules. |
+| `dataCategory` | `FINANCIAL_RECORD` | Applies corresponding business or legal controls. |
+| `residencyRegion` | `VN` | Enforces processing/storage locality constraints where policy requires. |
+| `retentionClass` | `BUSINESS_RECORD` | Governs deletion/archival operations per regulation. |
+| `legalHold` | `true` | Can block deletion or modification of preserved data. |
 
-Các label trong bảng **không phải tiêu chuẩn phân loại chung**. Tổ chức phải công bố tập giá trị, thứ tự độ nhạy (nếu dùng quan hệ thứ bậc), quyền quản trị và hành vi khi thiếu nhãn.
+The labels in the table **are not a universal classification standard**. The organization must publish the value set, sensitivity ordering (if hierarchical comparison is used), governance rights, and behavior when labels are missing.
 
-### 2.4. Nhóm trạng thái và vòng đời tài nguyên
+### 2.4. Resource State and Lifecycle Group
 
-Resource có vòng đời riêng, khác với lifecycle của người dùng:
+Resources have their own lifecycle, distinct from a user's lifecycle:
 
 ```text
 DRAFT -> IN_REVIEW -> APPROVED -> PUBLISHED -> ARCHIVED
 ```
 
-Một số điều kiện:
+Some conditions:
 
-- `invoice.approve` chỉ hợp lệ khi `state=PENDING_APPROVAL`.
-- `document.update` bị từ chối khi `state=LOCKED`.
-- `report.export` có thể bị hạn chế khi `classification=RESTRICTED`.
-- `resource.delete` bị từ chối khi `legalHold=true`.
-- `secret.read` chỉ được dùng trong phạm vi workload và môi trường hợp lệ.
+- `invoice.approve` is valid only when `state=PENDING_APPROVAL`.
+- `document.update` is denied when `state=LOCKED`.
+- `report.export` may be restricted when `classification=RESTRICTED`.
+- `resource.delete` is denied when `legalHold=true`.
+- `secret.read` is permitted only within valid workload and environment scope.
 
-Không nên viết một policy “mặc định cho phép nếu state không có” khi resource mới được tạo nhưng chưa được phân loại.
+Avoid writing a policy that “allows by default if state is absent” when a resource is newly created and unclassified.
 
-## 3. Resource attributes mang ý nghĩa gì trong RBAC và ABAC?
+## 3. What Do Resource Attributes Mean in RBAC and ABAC?
 
-### 3.1. RBAC chỉ theo role
+### 3.1. Role-Only RBAC
 
-Một ứng dụng có thể dùng:
+An application might use:
 
 ```text
 role = report-reader
 permission = report.read
 ```
 
-Điều này cho biết loại hành động mà role hỗ trợ, nhưng chưa xác định **đối tượng nào thuộc phạm vi role**.
+This states the kind of action the role supports, yet does not define **which objects fall within the role's scope**.
 
-### 3.2. RBAC có scope theo tài nguyên
+### 3.2. Resource-Scoped RBAC
 
-Một quyền gán với scope:
+A role granted with a scope:
 
 ```yaml
 subjectId: person-1045
@@ -157,109 +157,109 @@ scope:
 approvedAt: "2026-11-23T09:00:00+07:00"
 ```
 
-Một PEP có thể kiểm role, tenant và project của resource. Cách này vẫn có yếu tố RBAC nhưng đã yêu cầu **resource context** rõ ràng.
+A PEP can verify the role, tenant, and project of the resource. This approach still has RBAC elements yet already demands explicit **resource context**.
 
-### 3.3. ABAC so sánh thuộc tính ở nhiều phía
+### 3.3. ABAC Comparing Attributes Across Sides
 
-Ví dụ:
+Example:
 
 ```text
-PERMIT report.read khi:
+PERMIT report.read when:
   subject.lifecycleState == ACTIVE
-  AND subject.roles chứa report-reader
+  AND subject.roles contains report-reader
   AND subject.tenantId == resource.tenantId
   AND subject.department == resource.ownerDepartment
   AND subject.clearance >= resource.classification
   AND resource.state == PUBLISHED
 ```
 
-Ký hiệu `>=` chỉ có ý nghĩa khi clearance/classification được định nghĩa bằng **một quan hệ thứ tự do policy quản lý**; không được so sánh thứ tự từ điển của các nhãn chuỗi tùy ý.
+The `>=` operator only makes sense when clearance/classification are defined by a **policy-managed ordering relation**; arbitrary string lexicographical comparison must not be used.
 
-### 3.4. Permission không được trộn với attribute
+### 3.4. Permissions Must Not Be Mixed with Attributes
 
-| Nội dung | Ví dụ | Câu hỏi |
+| Item | Example | Question |
 |---|---|---|
-| Role/entitlement | `finance-reader` | Subject được phép làm loại hành động gì? |
-| Resource attribute | `ownerDepartment=FINANCE` | Tài nguyên thuộc phạm vi nào? |
-| Context | `sessionAssurance=MFA` | Yêu cầu hiện tại đáp ứng điều kiện nào? |
-| Policy | `role=finance-reader AND department match` | Khi nào một hành động được cho phép? |
+| Role/entitlement | `finance-reader` | What type of action is the subject allowed to perform? |
+| Resource attribute | `ownerDepartment=FINANCE` | Which scope does the resource belong to? |
+| Context | `sessionAssurance=MFA` | Which conditions does the current request satisfy? |
+| Policy | `role=finance-reader AND department match` | When is an action allowed? |
 
-Nếu role đã được cấp rộng nhưng resource chưa có tenant/classification đáng tin, policy không nên tự suy ra rằng mọi tài nguyên đều truy cập được.
+If a broad role has been granted yet the resource lacks trusted tenant/classification data, the policy must not infer that all resources are accessible.
 
-## 4. Nguồn có thẩm quyền của resource attributes
+## 4. Authoritative Sources for Resource Attributes
 
-Một vấn đề trung tâm của ABAC là **attribute được lấy từ đâu và ai được phép sửa**.
+A central question in ABAC is **where attributes come from and who is permitted to change them**.
 
-### 4.1. Resource attributes nên do hệ thống quản lý tài nguyên phát hành
+### 4.1. Resource Attributes Should Come from Resource-Managing Systems
 
-Ví dụ:
+Examples:
 
-| Thuộc tính | Nguồn thường phù hợp | Ai được phép thay đổi? |
+| Attribute | Typically Suitable Source | Who May Modify? |
 |---|---|---|
-| `invoice.tenantId` | Database nghiệp vụ/tenant registry. | Luồng tạo/chuyển tài nguyên được kiểm soát. |
-| `invoice.amount` | Hệ thống kế toán. | Luồng sửa chứng từ có phê duyệt. |
-| `invoice.createdBy` | Audit khi tạo tài nguyên. | Thường không cho client sửa trực tiếp. |
-| `document.classification` | Data catalog/DLP hoặc metadata được steward quản lý. | Data owner/steward theo policy. |
-| `document.ownerTeam` | Resource catalog hoặc repository. | Quy trình chuyển ownership được ủy quyền. |
-| `resource.state` | State machine nghiệp vụ. | Những hành động chuyển trạng thái được cho phép. |
-| `bucket.environment` | Cloud inventory/IaC registry. | Pipeline/governance có thẩm quyền. |
-| `secret.ownerWorkload` | Secrets manager và service catalog. | Owner của workload theo quy trình. |
+| `invoice.tenantId` | Business database / tenant registry. | Controlled resource creation/transfer flows. |
+| `invoice.amount` | Accounting system. | Approved document amendment workflow. |
+| `invoice.createdBy` | Audit recorded at creation. | Usually disallowed from direct client edits. |
+| `document.classification` | Data catalog/DLP or steward-managed metadata. | Data owner/steward per policy. |
+| `document.ownerTeam` | Resource catalog or repository. | Authorized ownership transfer workflow. |
+| `resource.state` | Business state machine. | Permitted state-transition actions. |
+| `bucket.environment` | Cloud inventory/IaC registry. | Authoritative pipeline/governance. |
+| `secret.ownerWorkload` | Secrets manager and service catalog. | Workload owner per workflow. |
 
-Không phải mọi product có đầy đủ nguồn tương tự. Quan trọng là có **authoritative source per attribute** thay vì coi toàn bộ metadata đều đáng tin ngang nhau.
+Not every product has all equivalent sources. What matters is having an **authoritative source per attribute** rather than treating all metadata as equally trustworthy.
 
-### 4.2. Client-supplied attribute không mặc nhiên đáng tin
+### 4.2. Client-Supplied Attributes Are Not Trusted by Default
 
-Giả sử API nhận:
+Suppose an API receives:
 
 ```http
 PATCH /api/reports/report-2107 HTTP/1.1
 Content-Type: application/json
 
 {
-  "title": "Báo cáo quý",
+  "title": "Quarterly report",
   "tenantId": "tenant-b",
   "classification": "PUBLIC",
   "ownerId": "person-other"
 }
 ```
 
-Nếu client chỉ có quyền sửa `title`, server **không được** chép cả `tenantId`, `classification` và `ownerId` vào database. Đây là rủi ro **mass assignment/property-level authorization**: người dùng thay metadata được policy dùng để mở rộng quyền.
+If the client only has permission to edit `title`, the server **must not** copy `tenantId`, `classification`, and `ownerId` into the database. This is a **mass assignment/property-level authorization** risk: a user alters metadata used by policy to expand permissions.
 
-Biện pháp:
+Countermeasures:
 
-1. Dùng DTO/schema cho từng loại action, chỉ chứa thuộc tính người dùng được phép sửa.
-2. Truy xuất resource hiện hành từ nguồn server-side.
-3. Kiểm authorization cho **hành động thay đổi từng thuộc tính nhạy cảm**.
-4. Áp dụng validation và rule chuyển trạng thái.
-5. Lưu audit giá trị trước/sau ở mức cần thiết.
-6. Tái đánh giá quyền khi metadata mới ảnh hưởng ranh giới truy cập.
+1. Use per-action DTOs/schemas containing only fields the user is permitted to edit.
+2. Fetch the current resource from a server-side source.
+3. Check authorization for **the action of modifying each sensitive attribute**.
+4. Apply validation and state-transition rules.
+5. Audit before/after values as needed.
+6. Re-evaluate permissions when new metadata affects access boundaries.
 
-**Một người được sửa nội dung tài liệu không mặc nhiên được hạ classification hoặc chuyển owner.**
+**Someone allowed to edit document content is not automatically allowed to lower classification or transfer owner.**
 
-### 4.3. Phân biệt attribute đã xác minh và attribute tự khai
+### 4.3. Distinguishing Verified Attributes from Self-Asserted Attributes
 
-Không phải thuộc tính nào cũng dùng để quyết định quyền:
+Not all attributes are used to decide permissions:
 
-- `displayTitle`: có thể do người dùng nhập, chủ yếu để hiển thị.
-- `tags`: có thể giúp tìm kiếm, nhưng chưa chắc đủ bảo đảm cho ABAC.
-- `classification`: nếu ảnh hưởng quyền, cần policy gán nhãn và quản trị nguồn.
-- `tenantId`: là ranh giới quan trọng, nên được xác lập và bảo vệ phía server.
-- `businessOwner`: cần nguồn/approval khi chuyển.
+- `displayTitle`: may be user-entered, mainly for display.
+- `tags`: may assist search, yet not necessarily trustworthy enough for ABAC.
+- `classification`: if affecting permissions, requires labeling policy and source governance.
+- `tenantId`: critical boundary, should be established and protected server-side.
+- `businessOwner`: requires source/approval upon transfer.
 
-Nếu tổ chức muốn dùng tag do người dùng tự tạo làm chính sách bảo mật, trước hết phải thiết kế **quyền sửa tag** và cơ chế phân loại đáng tin.
+If an organization wants to use user-created tags in security policies, it must first design **tag-modification permissions** and a trusted classification mechanism.
 
-## 5. Kiến trúc đánh giá resource attribute
+## 5. Resource Attribute Evaluation Architecture
 
-Trong mô hình policy-based access control, có thể phân chia trách nhiệm:
+In a policy-based access control model, responsibilities can be separated into:
 
-- **Policy Enforcement Point (PEP):** điểm thực thi quyết định trên API/gateway/service.
-- **Policy Decision Point (PDP):** đánh giá policy và trả quyết định.
-- **Policy Information Point (PIP):** cung cấp subject/resource/environment attributes.
-- **Policy Administration Point (PAP):** quản lý chính sách, phiên bản và phê duyệt.
+- **Policy Enforcement Point (PEP):** enforces decisions at API/gateway/service.
+- **Policy Decision Point (PDP):** evaluates policies and returns decisions.
+- **Policy Information Point (PIP):** supplies subject/resource/environment attributes.
+- **Policy Administration Point (PAP):** manages policies, versions, and approvals.
 
-Các thuật ngữ trên là **vai trò logic**; một ứng dụng đơn khối có thể thực hiện nhiều vai trò trong cùng mã nguồn.
+These terms represent **logical roles**; a monolithic application can implement multiple roles within the same codebase.
 
-### 5.1. Luồng đánh giá một yêu cầu
+### 5.1. Request Evaluation Flow
 
 ```mermaid
 sequenceDiagram
@@ -271,64 +271,64 @@ sequenceDiagram
     participant AU as Audit
 
     C->>API: GET /reports/report-2107
-    API->>API: Xác minh token/session và principal
-    API->>RES: Đọc report theo ID và tenant boundary
+    API->>API: Verify token/session and principal
+    API->>RES: Read report by ID and tenant boundary
     RES-->>API: Resource attributes + version
-    API->>IAM: Đọc trạng thái subject / entitlements
-    IAM-->>API: Context có nguồn và độ mới
+    API->>IAM: Read subject status / entitlements
+    IAM-->>API: Context with source and freshness
     API->>PDP: subject, action, resource, environment
     PDP-->>API: PERMIT / DENY / INDETERMINATE
     alt PERMIT
-        API->>API: Thực thi với đúng resource/scope
-        API-->>C: Dữ liệu được phép
-    else Không PERMIT
-        API-->>C: Từ chối theo chính sách
+        API->>API: Execute with exact resource/scope
+        API-->>C: Permitted data
+    else Not PERMIT
+        API-->>C: Deny per policy
     end
     API->>AU: Decision ID, policy version, evidence refs
 ```
 
-**Đọc resource attribute sau khi cho phép mà không kiểm lại** có thể khiến PDP quyết định dựa vào đối tượng khác với đối tượng thực thi. Cần ràng buộc resource được kiểm tra với resource được truy cập.
+**Reading resource attributes after permitting without re-checking** can lead the PDP to decide based on a different object than the one executed upon. The checked resource must be bound to the accessed resource.
 
-### 5.2. Không kiểm riêng UI rồi bỏ qua backend
+### 5.2. Do Not Check Only in UI and Skip Backend
 
-Một giao diện có thể ẩn nút `Delete` với tài nguyên `classification=RESTRICTED`, nhưng người dùng vẫn có thể gọi API trực tiếp.
+A UI may hide the `Delete` button for `classification=RESTRICTED` resources, yet a user can still call the API directly.
 
-- UI giúp trải nghiệm nhưng **không phải điểm bảo vệ đủ tin cậy**.
-- Backend phải lấy resource attributes và kiểm action tại PEP.
-- Với API truy cập nhiều bản ghi, phải áp policy cho từng object hoặc filter an toàn.
-- Các service nội bộ cũng cần enforcement phù hợp, không chỉ gateway bên ngoài.
+- UI improves UX but **is not a sufficiently trusted protection point**.
+- Backend must fetch resource attributes and check actions at the PEP.
+- For APIs accessing multiple records, apply policy per object or filter safely.
+- Internal services also require appropriate enforcement, not only external gateways.
 
-### 5.3. Kết quả đánh giá
+### 5.3. Evaluation Outcomes
 
-| Outcome | Ý nghĩa | PEP nên làm gì? |
+| Outcome | Meaning | What Should PEP Do? |
 |---|---|---|
-| **PERMIT/ALLOW** | Policy cho phép trong phạm vi context đã xét. | Thực thi đúng resource/action/scope và các obligation. |
-| **DENY** | Có điều kiện cấm hoặc không đủ quyền. | Từ chối, lưu audit tối thiểu. |
-| **NOT_APPLICABLE** | Rule cụ thể không áp dụng. | Kết hợp policy theo chiến lược cấu hình. |
-| **INDETERMINATE** | Thiếu dữ kiện hoặc lỗi đánh giá. | Không tự cho phép truy cập nhạy cảm; cảnh báo/khắc phục. |
+| **PERMIT/ALLOW** | Policy allows within the evaluated context. | Execute exact resource/action/scope and obligations. |
+| **DENY** | Blocking condition holds or insufficient permissions. | Deny, record minimal audit. |
+| **NOT_APPLICABLE** | Specific rule does not apply. | Combine policies per configured strategy. |
+| **INDETERMINATE** | Missing facts or evaluation error. | Do not grant sensitive access automatically; alert/remediate. |
 
-Nhãn kết quả phụ thuộc engine. Điều quan trọng là **không biến lỗi đọc classification/owner/tenant thành một giá trị giúp ALLOW**.
+Result labels depend on the engine. What matters is **never turning a failure to read classification/owner/tenant into a value that enables ALLOW**.
 
-## 6. Thiết kế schema cho resource attributes
+## 6. Designing Schemas for Resource Attributes
 
-Resource attributes cần **ngữ nghĩa ổn định**, không chỉ có một bảng key–value tự do.
+Resource attributes need **stable semantics**, not just a freeform key–value table.
 
-### 6.1. Quy định dữ liệu tối thiểu
+### 6.1. Minimum Data Specifications
 
-Mỗi thuộc tính ảnh hưởng quyền nên có:
+Each permission-affecting attribute should specify:
 
-1. **Tên chuẩn:** ví dụ `resource.tenantId`.
-2. **Kiểu dữ liệu:** chuỗi ID, enum, số, timestamp, Boolean, tập hợp.
-3. **Phạm vi:** tổ chức, tenant, project, resource hay sub-resource.
-4. **Nguồn có thẩm quyền:** database, data catalog, cloud API, resource owner registry.
-5. **Người/quy trình được sửa:** phân quyền thay thuộc tính.
-6. **Giá trị hợp lệ:** enum, validation và trạng thái không xác định.
-7. **Giá trị mặc định:** có được mặc định không, đặc biệt với thuộc tính nhạy cảm.
-8. **Tính kế thừa:** có kế thừa từ folder/project/tenant không.
-9. **Thời hạn và phiên bản:** thay đổi khi nào, có cần giữ lịch sử không.
-10. **Ảnh hưởng policy:** những hành động bị ảnh hưởng khi attribute đổi.
+1. **Canonical name:** e.g., `resource.tenantId`.
+2. **Data type:** ID string, enum, number, timestamp, Boolean, set.
+3. **Scope:** organization, tenant, project, resource, or sub-resource.
+4. **Authoritative source:** database, data catalog, cloud API, resource owner registry.
+5. **Who/which workflow may modify:** permission to change the attribute.
+6. **Valid values:** enum, validation, and unknown state.
+7. **Default value:** whether a default is permitted, especially for sensitive attributes.
+8. **Inheritance:** whether inherited from folder/project/tenant.
+9. **Expiration and versioning:** when changes occur, whether history must be retained.
+10. **Policy impact:** which actions are affected when the attribute changes.
 
-### 6.2. Ví dụ mô hình metadata
+### 6.2. Metadata Model Example
 
 ```json
 {
@@ -351,116 +351,116 @@ Mỗi thuộc tính ảnh hưởng quyền nên có:
 }
 ```
 
-Đây là cấu trúc tham khảo để giải thích **provenance** (nguồn gốc), **version** và **freshness** (độ mới); không phải schema của sản phẩm cụ thể. Một hệ thống có thể quản lý từng thuộc tính từ nguồn khác nhau thay vì cùng một record.
+This is a reference structure to explain **provenance**, **version**, and **freshness**; it is not the schema of a specific product. A system can manage attributes from different sources rather than in a single record.
 
-### 6.3. Immutable, mutable và derived attributes
+### 6.3. Immutable, Mutable, and Derived Attributes
 
-| Nhóm | Ví dụ | Rủi ro cần kiểm |
+| Group | Example | Risks to Control |
 |---|---|---|
-| **Immutable hoặc gần bất biến** | `resourceId`, lịch sử `createdBy`. | Định nghĩa rõ việc migrate hoặc xóa/tạo lại đối tượng. |
-| **Mutable** | `ownerTeam`, `state`, `classification`. | Ai có quyền sửa, khi nào invalidation xảy ra? |
-| **Derived** | `effectiveClassification` tính từ folder cha hoặc loại dữ liệu. | Rule kế thừa có đầy đủ không, cache có mới không? |
-| **External** | `residencyRegion` từ resource inventory/cloud provider. | Tính tin cậy và thay đổi ngoài ứng dụng. |
-| **Computed per request** | `isOwnedByRequester` từ quan hệ principal-resource. | Có được tính từ dữ liệu tin cậy và đúng account không? |
+| **Immutable or near-immutable** | `resourceId`, historical `createdBy`. | Clearly define migration or delete/recreate behavior. |
+| **Mutable** | `ownerTeam`, `state`, `classification`. | Who may edit, and when does invalidation occur? |
+| **Derived** | `effectiveClassification` computed from parent folder or data type. | Are inheritance rules complete, is the cache fresh? |
+| **External** | `residencyRegion` from resource inventory/cloud provider. | Trustworthiness and changes outside the application. |
+| **Computed per request** | `isOwnedByRequester` from principal–resource relationship. | Computed from trusted data and the right account? |
 
-Không nên lưu một cờ `isAccessible=true` vô thời hạn như resource attribute nếu nó thực chất là **kết quả policy phụ thuộc vào subject, action và thời điểm**.
+Do not store an indefinite `isAccessible=true` flag as a resource attribute when it is actually a **policy result depending on subject, action, and time**.
 
-## 7. Resource classification và clearance
+## 7. Resource Classification and Clearance
 
-Phân loại dữ liệu là một use case phổ biến của resource attributes.
+Data classification is a common use case for resource attributes.
 
-### 7.1. Xây dựng thứ bậc phân loại
+### 7.1. Establishing a Classification Hierarchy
 
-Ví dụ nội bộ giả định:
+Hypothetical internal example:
 
 ```text
 PUBLIC < INTERNAL < CONFIDENTIAL < RESTRICTED
 ```
 
-Khi tổ chức có một thứ bậc được phê duyệt, policy có thể yêu cầu **clearance của subject đáp ứng classification của resource**. Nhưng đây không phải quy tắc tự động cho mọi dữ liệu: có thể còn **need-to-know, tenant, purpose và điều kiện nghiệp vụ**.
+When an organization has an approved hierarchy, policies can require **subject clearance to meet resource classification**. Yet this is not an automatic rule for all data: **need-to-know, tenant, purpose, and business conditions** may still apply.
 
-Ví dụ:
+Example:
 
 ```text
-PERMIT document.read nếu:
+PERMIT document.read if:
   subject.tenantId == resource.tenantId
   AND subject.clearance dominates resource.classification
-  AND subject nằm trong tập người có nhu cầu hợp lệ
-  AND account đủ điều kiện theo lifecycle
+  AND subject is within the valid need-to-know set
+  AND account meets lifecycle requirements
 ```
 
-Từ `dominates` đại diện cho quan hệ mà policy định nghĩa, không phải phép so sánh chuỗi thông thường.
+The term `dominates` represents a policy-defined relation, not ordinary string comparison.
 
-### 7.2. Phân loại thay đổi thì quyền phải thay đổi
+### 7.2. When Classification Changes, Permissions Must Change
 
-Một tài liệu từ `INTERNAL` được phân loại lại thành `RESTRICTED`. Nếu ứng dụng vẫn cache ALLOW cũ theo session, người dùng có thể tiếp tục đọc dữ liệu không còn phù hợp.
+A document is reclassified from `INTERNAL` to `RESTRICTED`. If the application still caches the old ALLOW in a session, users can keep reading data that is no longer appropriate.
 
-Cần:
+Required actions:
 
-- Ghi version và thời điểm classification change.
-- Phát sự kiện invalidation tới bộ đánh giá/cache.
-- Tái kiểm quyền cho request nhạy cảm.
-- Áp dụng quy tắc xử lý khi classification chưa rõ.
-- Kiểm tra link chia sẻ, bản export hoặc quyền ứng dụng liên quan theo khả năng.
-- Audit người thực hiện phân loại lại và approval nếu policy yêu cầu.
+- Record the version and time of the classification change.
+- Emit invalidation events to evaluators/caches.
+- Re-check permissions for sensitive requests.
+- Apply handling rules when classification is unknown.
+- Check sharing links, exported copies, or related application permissions as feasible.
+- Audit who performed the reclassification and approval if required by policy.
 
-### 7.3. Phân loại mặc định khi tạo resource
+### 7.3. Default Classification on Resource Creation
 
-Nếu một tài liệu mới chưa được gắn classification:
+If a new document has not yet been assigned a classification:
 
-- Không tự mặc định là `PUBLIC` chỉ để thuận tiện.
-- Có thể đặt trạng thái **UNCLASSIFIED/REVIEW_REQUIRED** và hạn chế thao tác theo policy.
-- Có cơ chế xác định classification dựa trên loại dữ liệu, vị trí lưu hoặc data steward.
-- Khi phân loại hoàn tất, cập nhật policy context và các bản cache liên quan.
+- Do not default to `PUBLIC` merely for convenience.
+- Set a **UNCLASSIFIED/REVIEW_REQUIRED** state and restrict operations per policy.
+- Provide a mechanism to determine classification from data type, storage location, or data steward.
+- Once classification completes, update policy context and related caches.
 
-**Missing attribute** khác với giá trị `PUBLIC`. Đây là khác biệt dễ gây fail-open.
+**Missing attribute** differs from `PUBLIC`. This distinction easily causes fail-open vulnerabilities.
 
-## 8. Tenant, owner và scope của tài nguyên
+## 8. Resource Tenant, Owner, and Scope
 
-### 8.1. Tenant ID là ranh giới truy cập
+### 8.1. Tenant ID as an Access Boundary
 
-Đối với SaaS nhiều khách hàng, policy thường cần điều kiện:
+For multi-tenant SaaS, policies often require:
 
 ```text
 subject.tenantId == resource.tenantId
 ```
 
-Resource tenant ID cần được lấy từ database/resource registry, không phải từ URL do client tự khai mà không kiểm chứng.
+The resource tenant ID must be fetched from the database/resource registry, not from an unverified client-supplied URL.
 
-Ví dụ request:
+Example request:
 
 ```http
 GET /tenants/tenant-a/reports/report-2107 HTTP/1.1
 Authorization: Bearer <test-token>
 ```
 
-Nếu resource `report-2107` thực tế thuộc `tenant-b`, server không được cho truy cập chỉ vì path ghi `tenant-a`. Cần kiểm **resource ID → tenant thực tế** và principal scope.
+If `report-2107` actually belongs to `tenant-b`, the server must not grant access just because the path says `tenant-a`. Check **resource ID → actual tenant** and principal scope.
 
-### 8.2. Owner khác creator
+### 8.2. Owner Differs from Creator
 
-Một hồ sơ do nhân viên An tạo, nhưng sau đó đã chuyển ownership cho nhóm Finance. Khi An nghỉ việc:
+A record was created by employee An, and ownership was later transferred to the Finance team. When An leaves:
 
-- `createdBy=person-an` có thể giữ để kiểm toán.
-- `ownerTeam=finance-ops` đại diện trách nhiệm hiện hành.
-- Quyền theo `creator` không nên tiếp tục cho An nếu không còn điều kiện hợp lệ.
-- Quyền theo `ownerTeam` cần đánh giá thành viên nhóm và role hiệu lực.
+- `createdBy=person-an` may be kept for auditing.
+- `ownerTeam=finance-ops` represents current responsibility.
+- Permissions based on `creator` should not continue for An if valid conditions no longer hold.
+- Permissions based on `ownerTeam` must evaluate group members and effective roles.
 
-Không nên dùng điều kiện “`createdBy == subjectId` → luôn ALLOW” mà bỏ qua Leaver, tenant, classification và trạng thái tài nguyên.
+Never use “`createdBy == subjectId` → always ALLOW” while skipping Leaver, tenant, classification, and resource state.
 
-### 8.3. Thay owner là một hành động nhạy cảm
+### 8.3. Changing Owner Is a Sensitive Action
 
-Đổi `ownerId` hoặc `ownerTeam` có thể:
+Changing `ownerId` or `ownerTeam` can:
 
-- Cấp quyền truy cập cho nhóm mới.
-- Thu hồi quyền của owner cũ.
-- Thay người có quyền phê duyệt/xóa tài nguyên.
-- Ảnh hưởng retention, workflow, trách nhiệm kiểm toán.
+- Grant access to a new group.
+- Revoke access from the old owner.
+- Change who may approve/delete the resource.
+- Affect retention, workflows, and audit accountability.
 
-Do đó `resource.transferOwnership` cần policy riêng, phê duyệt và readback phù hợp; không nên cho user tự đặt `ownerId` tùy ý trong payload cập nhật bình thường.
+Therefore `resource.transferOwnership` needs a dedicated policy, approval, and readback; users should not be able to set `ownerId` arbitrarily inside normal update payloads.
 
-## 9. Thuộc tính tài nguyên kế thừa từ phân cấp
+## 9. Resource Attributes Inherited from Hierarchies
 
-Nhiều hệ thống có cấu trúc:
+Many systems have hierarchical structures:
 
 ```text
 Tenant A
@@ -470,66 +470,66 @@ Tenant A
               └── Document D2
 ```
 
-Nếu D1 không có `classification` riêng, policy có thể quy định **kế thừa phân loại từ folder**.
+If D1 has no separate `classification`, policy can specify **inheriting classification from the folder**.
 
-### 9.1. Các câu hỏi phải định nghĩa rõ
+### 9.1. Questions to Define Clearly
 
-1. Thuộc tính nào được kế thừa? `tenantId`, `classification`, `ownerTeam`?
-2. Resource con được phép ghi đè thuộc tính cha không?
-3. Khi cha và con khác classification, quy tắc nào thắng?
-4. Di chuyển document sang folder khác làm quyền thay đổi thế nào?
-5. Khi parent bị xóa hoặc move, resource con còn mapping hợp lệ không?
-6. Cache effective attributes được invalidation ra sao?
-7. Có được phép kế thừa quyền **mở rộng** hay chỉ kế thừa các hạn chế?
+1. Which attributes are inherited? `tenantId`, `classification`, `ownerTeam`?
+2. May a child resource override a parent attribute?
+3. When parent and child differ in classification, which rule wins?
+4. How does moving a document to another folder alter permissions?
+5. When a parent is deleted or moved, do child resources retain valid mappings?
+6. How are caches of effective attributes invalidated?
+7. Is **broadening** inheritance allowed, or only inheriting restrictions?
 
-Ví dụ chính sách có thể chọn **classification hiệu lực là mức hạn chế nhất** của resource và các cấp cha, trừ khi có quy trình thay đổi được phê duyệt. Đây là **một lựa chọn thiết kế**, không phải quy tắc ABAC bắt buộc.
+For example, policy may choose **effective classification as the most restrictive level** of the resource and its ancestors unless an approved change workflow says otherwise. This is **a design choice**, not a mandatory ABAC rule.
 
-### 9.2. Không trộn tính kế thừa metadata với membership
+### 9.2. Do Not Mix Metadata Inheritance with Membership
 
-Một folder `RESTRICTED` và nhóm `finance-readers` là hai loại dữ liệu khác nhau:
+A `RESTRICTED` folder and a `finance-readers` group are two different types of data:
 
-- Folder classification quyết định yêu cầu bảo vệ.
-- Group/role xác định một dạng quyền của subject.
-- Quan hệ subject–project xác định phạm vi cần biết.
-- Policy kết hợp chúng để ra quyết định.
+- Folder classification determines protection requirements.
+- Group/role defines a form of subject permission.
+- Subject–project relationship defines need-to-know scope.
+- Policy combines them to reach a decision.
 
-Một người thuộc nhóm được phép xem nội dung Finance vẫn phải bị từ chối nếu tài liệu thuộc tenant khác hoặc classification vượt điều kiện policy.
+Someone in a group allowed to read Finance content must still be denied if the document belongs to another tenant or its classification exceeds policy conditions.
 
-## 10. Resource state và điều kiện chuyển trạng thái
+## 10. Resource State and State-Transition Conditions
 
-Resource attribute có thể là trạng thái nghiệp vụ, không chỉ metadata tĩnh.
+Resource attributes can be business states, not just static metadata.
 
-### 10.1. Ví dụ phê duyệt hóa đơn
+### 10.1. Invoice Approval Example
 
 ```text
-Hóa đơn:
+Invoice:
   state = PENDING_APPROVAL
   amount = 72000000
   createdBy = person-1045
   ownerDepartment = FINANCE
 
-PERMIT invoice.approve nếu:
+PERMIT invoice.approve if:
   subject.active
-  AND subject có quyền approve phù hợp hạn mức
+  AND subject has approve permission matching amount limit
   AND invoice.state == PENDING_APPROVAL
   AND subject.id != invoice.createdBy
   AND subject.tenantId == invoice.tenantId
 ```
 
-Điều kiện `subject.id != invoice.createdBy` là một ví dụ **Separation of Duties (SoD)**. Hệ thống không nên chỉ kiểm role mà bỏ qua người đã tạo hóa đơn.
+The condition `subject.id != invoice.createdBy` is an example of **Separation of Duties (SoD)**. The system must not check only the role while ignoring who created the invoice.
 
-### 10.2. Attribute quyết định action có thể thay đổi sau khi kiểm tra
+### 10.2. Decision Attributes Can Change After Checking
 
-Ví dụ hai request cùng duyệt một hóa đơn:
+Example of two requests approving the same invoice concurrently:
 
-1. Request A đọc `state=PENDING_APPROVAL`.
-2. Request B cũng đọc `state=PENDING_APPROVAL`.
-3. B duyệt và chuyển `state=APPROVED`.
-4. A vẫn thực thi do kết quả kiểm quyền cũ.
+1. Request A reads `state=PENDING_APPROVAL`.
+2. Request B also reads `state=PENDING_APPROVAL`.
+3. B approves and transitions `state=APPROVED`.
+4. A still executes using the stale authorization result.
 
-Đây là một dạng **Time-of-Check to Time-of-Use (TOCTOU)**. Nếu trạng thái resource là điều kiện an toàn, PEP phải gắn việc thực thi với version/state đã đánh giá.
+This is a form of **Time-of-Check to Time-of-Use (TOCTOU)**. If resource state is a security condition, the PEP must bind execution to the evaluated version/state.
 
-### 10.3. Conditional update minh họa
+### 10.3. Illustrative Conditional Update
 
 ```sql
 UPDATE invoices
@@ -541,172 +541,172 @@ WHERE id = :invoiceId
   AND version = :expectedVersion;
 ```
 
-Đây là ví dụ **kiểm soát đồng thời**; chưa thay thế toàn bộ chính sách authorization. Ứng dụng cần kiểm subject, permission, SoD, hạn mức và kết quả số dòng cập nhật, trong ranh giới transaction phù hợp.
+This illustrates **concurrency control**; it does not replace the full authorization policy. The application must verify subject, permission, SoD, amount limit, and updated row count within an appropriate transaction boundary.
 
-Nếu resource owner/classification thay đổi giữa lúc PDP PERMIT và lúc ghi, cần **revalidate điều kiện bảo mật hoặc đồng bộ transaction** để không commit hành động trái policy.
+If resource owner/classification changes between PDP PERMIT and write time, **revalidate security conditions or synchronize transactions** so policy-violating actions are not committed.
 
-## 11. Resource attributes trong vòng đời Joiner–Mover–Leaver
+## 11. Resource Attributes in the Joiner–Mover–Leaver Lifecycle
 
-**Vòng đời danh tính** và **vòng đời tài nguyên** có liên quan nhưng không giống nhau.
+**Identity lifecycle** and **resource lifecycle** are related, yet distinct.
 
-### 11.1. Joiner — cấp quyền vào đúng nhóm tài nguyên
+### 11.1. Joiner — Grant Access to the Right Resource Group
 
-Khi nhân viên mới gia nhập:
+When a new employee joins:
 
-1. HRIS/nguồn có thẩm quyền xác minh danh tính, đơn vị và ngày hiệu lực.
-2. IAM/IGA tạo account và tính role/entitlement cơ sở.
-3. IdP/SSO hỗ trợ đăng nhập theo điều kiện cho phép.
-4. Policy ABAC so **subject attributes mới** với **resource attributes hiện có**.
-5. Nhân viên chỉ được truy cập tài nguyên đúng tenant, department, project và classification.
-6. Những tài nguyên chưa được phân loại hoặc thiếu owner cần xử lý theo policy, không tự mở rộng quyền.
-7. Audit lưu quyết định và kết quả.
+1. HRIS/authoritative source verifies identity, unit, and effective date.
+2. IAM/IGA creates the account and computes baseline roles/entitlements.
+3. IdP/SSO supports sign-in per permitted conditions.
+4. ABAC policy compares **new subject attributes** with **existing resource attributes**.
+5. The employee may access only resources matching tenant, department, project, and classification.
+6. Unclassified or ownerless resources must be handled per policy, not automatically opened.
+7. Audits record decisions and outcomes.
 
-Ví dụ, người mới thuộc Support không được xem bảng lương Finance chỉ vì có role `document-reader` rộng.
+For example, a new hire in Support must not view Finance payroll solely because they have a broad `document-reader` role.
 
-### 11.2. Mover — subject đổi nhưng resource có thể không đổi
+### 11.2. Mover — Subject Changes While Resource May Stay Unchanged
 
-Một người chuyển Support → Finance:
+Someone moves Support → Finance:
 
-- `subject.department` thay từ `SUPPORT` sang `FINANCE`.
-- Tài liệu Support vẫn có `resource.ownerDepartment=SUPPORT`.
-- Tài liệu Finance vẫn có `resource.ownerDepartment=FINANCE`.
-- Sau Mover, điều kiện department match cần **từ chối** tài liệu Support nếu không có ngoại lệ hợp lệ.
-- Role/grant trực tiếp và session claims cũ phải được xử lý riêng.
+- `subject.department` changes from `SUPPORT` to `FINANCE`.
+- Support documents still have `resource.ownerDepartment=SUPPORT`.
+- Finance documents still have `resource.ownerDepartment=FINANCE`.
+- After Mover, the department match condition must **deny** Support documents unless a valid exception applies.
+- Old direct roles/grants and session claims must be handled separately.
 
-**Không cần sửa toàn bộ resource attributes khi một người chuyển bộ phận.** Thường cần cập nhật subject context và entitlement, sau đó đánh giá lại quyền dựa trên resource còn giữ nguyên. Tuy nhiên nếu người đó là **owner của tài nguyên**, có thể phải chuyển ownership hoặc role quản lý.
+**There is no need to modify all resource attributes when a person changes departments.** Typically, update subject context and entitlements, then re-evaluate permissions against unchanged resources. However, if that person was a **resource owner**, ownership or management roles may need transfer.
 
-### 11.3. Leaver — giữ tài nguyên nhưng thu hồi quyền người nghỉ việc
+### 11.3. Leaver — Preserve Resources While Revoking the Departed Person's Access
 
-Một nhân viên Leaver có thể là người tạo hoặc owner của nhiều tài liệu:
+A Leaver employee may be the creator or owner of many documents:
 
-- **Tài liệu cần giữ** theo retention/hoạt động nghiệp vụ.
-- **Account cá nhân cần bị chặn** theo thời điểm hiệu lực.
-- **Ownership có thể cần bàn giao** cho manager/team có thẩm quyền.
-- `createdBy` có thể được giữ phục vụ audit, không phải quyền vĩnh viễn.
-- Các link chia sẻ, role trực tiếp, token và session cũ cần được xem xét.
-- Resource policy không nên dựa vào việc account Leaver vẫn xuất hiện làm owner để tự cho người đó truy cập.
+- **Documents must be retained** per retention/business operations.
+- **Personal accounts must be blocked** at the effective time.
+- **Ownership may need handover** to an authorized manager/team.
+- `createdBy` may be kept for auditing, not as permanent permission.
+- Sharing links, direct roles, tokens, and old sessions must be reviewed.
+- Resource policies should not rely on the Leaver account still appearing as owner to keep granting them access.
 
-Leaver **không đồng nghĩa xóa mọi resource do người nghỉ việc tạo**. Bảo toàn tài sản nghiệp vụ và chặn quyền cá nhân là hai mục tiêu phải phối hợp.
+Leaver **does not mean deleting every resource created by the departing employee**. Preserving business assets and blocking personal access are two goals that must work together.
 
-### 11.4. Bảng tác động JML tới resource ABAC
+### 11.4. JML Impact Table for Resource ABAC
 
-| Sự kiện | Subject/entitlement thay đổi | Resource attributes liên quan | Điều cần xác minh |
+| Event | Subject/Entitlement Changes | Related Resource Attributes | What to Verify |
 |---|---|---|---|
-| Joiner | ACTIVE và role tối thiểu. | Tenant, department, classification. | Không truy cập vượt scope. |
-| Mover | Department, role, project membership. | Owner team, project ID giữ nguyên hoặc đổi theo nghiệp vụ. | Quyền cũ bị DENY, quyền mới đúng. |
-| Leaver | Account không đủ tư cách truy cập. | Owner/creator, tài nguyên cần bàn giao. | Không còn đường truy cập cá nhân; dữ liệu hợp lệ được giữ. |
-| Contractor hết hạn | Sponsor/contract grant hết hiệu lực. | Resource/project được tài trợ. | Không còn quyền sau mốc hợp đồng. |
-| Tái tuyển dụng | Identity và quyền được xét lại. | Ownership lịch sử có thể tồn tại. | Không tự phục hồi mọi quyền cũ. |
-| Workload ngừng hoạt động | Service principal bị deprovision. | Secret/bucket/job gắn workload. | Thu hồi credential/quyền, chuyển owner khi cần. |
+| Joiner | ACTIVE and minimal roles. | Tenant, department, classification. | No out-of-scope access. |
+| Mover | Department, role, project membership. | Owner team, project ID unchanged or updated per business. | Old permissions DENIED, new ones right. |
+| Leaver | Account ineligible for access. | Owner/creator, resources needing handover. | No personal access paths left; valid data retained. |
+| Contractor expiration | Sponsor/contract grant expires. | Sponsored resource/project. | No access past contract cutoff. |
+| Rehire | Identity and permissions re-evaluated. | Historical ownership may exist. | Do not auto-restore all old permissions. |
+| Workload retirement | Service principal deprovisioned. | Secrets/buckets/jobs tied to workload. | Revoke credentials/permissions, transfer owner if needed. |
 
-## 12. Resource ownership trong Mover và Leaver
+## 12. Resource Ownership in Mover and Leaver
 
-### 12.1. Bàn giao tài nguyên là một workflow riêng
+### 12.1. Resource Handover Is a Dedicated Workflow
 
-Ví dụ một kỹ sư quản trị repository và deployment pipeline nghỉ việc. Hệ thống cần:
+Suppose an engineer administering repositories and deployment pipelines leaves. The system must:
 
-1. Xác định repository, project, job và secret mà họ sở hữu hoặc quản lý.
-2. Phân biệt **creator**, **current owner**, **administrator** và **custodian**.
-3. Bàn giao owner sang team/identity có thẩm quyền.
-4. Kiểm tra quyền trực tiếp của người nghỉ việc còn ở resource hay không.
-5. Revoke account, credential, session và quyền JIT cá nhân theo chính sách.
-6. Readback trạng thái owner/permissions tại repo/cloud/CI-CD.
-7. Giữ audit về người tạo và thay đổi ownership.
+1. Identify repositories, projects, jobs, and secrets they own or manage.
+2. Distinguish **creator**, **current owner**, **administrator**, and **custodian**.
+3. Hand over owner to an authorized team/identity.
+4. Check whether direct permissions of the departing person remain on the resources.
+5. Revoke personal accounts, credentials, sessions, and JIT privileges per policy.
+6. Read back owner/permissions state at repo/cloud/CI-CD.
+7. Retain audit records of creator and ownership changes.
 
-Một workflow chỉ cập nhật `ownerTeam` ở catalog mà không sửa resource policy thực tế có thể **báo thành công giả**; cần đối soát ở hệ thống thực thi.
+A workflow that updates only `ownerTeam` in a catalog without updating actual resource policies can give a **false success**; reconcile at enforcement systems.
 
-### 12.2. Resource có owner là service account
+### 12.2. Resources Owned by a Service Account
 
-Nếu resource được sở hữu bởi service principal:
+If a resource is owned by a service principal:
 
-- Owner quản trị thường nên là **một team có trách nhiệm**, không chỉ là account máy.
-- Machine identity có thể là acting principal tạo tài nguyên, nhưng không tự phản ánh người chịu trách nhiệm.
-- Khi kỹ sư tạo service account Leaver, phải chuyển custodian/ownership nếu cần.
-- Không xóa service principal còn phục vụ workload hợp lệ.
-- Nếu workload decommission, phải xử lý resource còn tồn tại, secret và quyền trên hệ thống đích.
+- Administrative owner should normally be an **accountable team**, not only a machine account.
+- A machine identity may be the acting principal creating the resource, yet does not itself reflect human accountability.
+- When the engineer who created the service account Leavers, transfer custodian/ownership if needed.
+- Do not delete a service principal still serving a valid workload.
+- If the workload is decommissioned, handle remaining resources, secrets, and permissions on target systems.
 
-## 13. ABAC, IdP/SSO và SCIM: ai cung cấp thuộc tính nào?
+## 13. ABAC, IdP/SSO, and SCIM: Who Supplies Which Attributes?
 
-### 13.1. IdP/SSO chủ yếu giúp xác thực subject
+### 13.1. IdP/SSO Primarily Helps Authenticate the Subject
 
-IdP có thể phát SAML assertion hoặc OIDC ID Token có những subject claims được phép dùng. Nhưng **resource attributes thường nằm ở ứng dụng đích**, không nằm trong ID Token.
+An IdP can issue SAML assertions or OIDC ID Tokens carrying permitted subject claims. Yet **resource attributes usually live in the target application**, not in the ID Token.
 
-Ví dụ:
+Example:
 
 ```text
-OIDC ID Token (đã xác minh):
+OIDC ID Token (verified):
   subject.id = person-1045
   tenant = tenant-a
   department = FINANCE
 
-Ứng dụng tài liệu:
+Document Application:
   resource.id = doc-501
   resource.tenantId = tenant-a
   resource.classification = RESTRICTED
   resource.ownerDepartment = HR
 
 PDP:
-  Kiểm subject + action + resource + environment
-  -> DENY theo policy
+  Checks subject + action + resource + environment
+  -> DENY per policy
 ```
 
-**Xác thực OIDC/SAML hợp lệ** không cho phép client tự gán classification hoặc owner cho resource. Nếu frontend gửi `classification=PUBLIC` trong request, backend vẫn phải dùng dữ liệu tin cậy của resource.
+**Valid OIDC/SAML authentication** does not allow the client to assign classification or owner to a resource. If the frontend sends `classification=PUBLIC` in the request, the backend must still use trusted resource data.
 
-### 13.2. SCIM quản lý User/Group, không phải kho mọi resource attributes
+### 13.2. SCIM Manages Users/Groups, Not a Store of All Resource Attributes
 
-**SCIM** thường được dùng để provision và đồng bộ User/Group khi sản phẩm hỗ trợ. Nó **không mặc nhiên cập nhật classification, owner hoặc state của từng tài liệu**.
+**SCIM** is commonly used to provision and synchronize Users/Groups where products support it. It **does not automatically update per-document classification, owner, or state**.
 
-Ví dụ:
+Examples:
 
-- SCIM gỡ Group Support sau Mover.
-- ABAC ở ứng dụng vẫn cần đọc `resource.ownerDepartment` và tính điều kiện theo subject hiện hành.
-- Một role trực tiếp tại ứng dụng có thể còn tồn tại ngoài phạm vi SCIM.
-- Một session hoặc API token có thể tiếp tục mang claims cũ.
+- SCIM removes the Support Group after a Mover.
+- Application ABAC still needs to read `resource.ownerDepartment` and evaluate conditions against the current subject.
+- A direct role inside the application can persist outside SCIM's scope.
+- A session or API token can continue carrying old claims.
 
-Vì thế **SCIM User/Group synchronization** và **resource attribute governance** là hai tuyến kiểm soát phối hợp nhưng khác nhau.
+Therefore **SCIM User/Group synchronization** and **resource attribute governance** are two cooperating yet distinct lines of control.
 
-### 13.3. Directory và source-of-authority
+### 13.3. Directories and Source-of-Authority
 
-Directory có thể chứa `department`, nhóm và account state của subject. Nhưng resource owner/classification thường nằm ở **resource management system**. Nếu công ty đồng bộ nhãn resource vào directory, cần giải thích:
+A directory can hold `department`, groups, and subject account state. However, resource owner/classification usually live in the **resource management system**. If the company syncs resource labels into a directory, clarify:
 
-- Directory là **nguồn chuẩn** hay chỉ là bản sao?
-- Update resource metadata được đẩy theo cơ chế nào?
-- Policy consumer đọc bản nào?
-- Có version và độ trễ như thế nào?
-- Ai được phép thay nhãn?
+- Is the directory the **system of record** or just a copy?
+- How are resource metadata updates pushed?
+- Which copy do policy consumers read?
+- What are the version and propagation latency?
+- Who is allowed to change labels?
 
-Không nên tự coi một LDAP group hay một SCIM attribute là nguồn đúng cho mọi quyết định phân loại tài liệu.
+Do not assume an LDAP group or SCIM attribute is the authoritative source for all document classification decisions.
 
-## 14. Freshness, caching và quyền truy cập tồn dư
+## 14. Freshness, Caching, and Residual Access
 
-### 14.1. Resource attribute có thể thay đổi khi session còn sống
+### 14.1. Resource Attributes Can Change While a Session Is Alive
 
-Một tài liệu từ `INTERNAL` được gắn nhãn `RESTRICTED` lúc 10:00. Một người dùng có session từ 09:00 đã được phép xem tài liệu khi classification cũ.
+A document is relabeled from `INTERNAL` to `RESTRICTED` at 10:00. A user with a session from 09:00 had been allowed to view the document under the old classification.
 
-Nếu PDP/PEP cache quyết định ALLOW không có invalidation, người đó có thể tiếp tục xem sau khi nhãn đã thay đổi.
+If the PDP/PEP caches the ALLOW decision without invalidation, that user may continue viewing after the label changed.
 
-Các nguồn stale context có thể gồm:
+Sources of stale context can include:
 
-- Caching metadata ở API.
-- Cache quyết định PDP.
-- CDN hoặc lớp proxy giữ dữ liệu.
-- Claims trong session/token.
-- Bản sao resource catalog chưa đồng bộ.
-- Client-side cache hoặc pre-signed URL còn hạn theo cơ chế riêng.
+- Metadata caching in the API.
+- PDP decision caches.
+- CDNs or proxy layers holding data.
+- Claims inside sessions/tokens.
+- Out-of-sync resource catalog replicas.
+- Client-side caches or pre-signed URLs valid under separate mechanisms.
 
-Đổi classification tại database **không tự xóa mọi bản sao đã xuất ra**; cần xem các đường truy cập và khả năng revoke.
+Changing classification in the database **does not automatically delete already-exported copies**; examine all access paths and revocation capabilities.
 
-### 14.2. Cache key phải phản ánh resource
+### 14.2. Cache Keys Must Reflect the Resource
 
-Ví dụ nguy hiểm:
+Dangerous example:
 
 ```text
 cacheKey = subjectId + action
 ```
 
-Một kết quả ALLOW cho tài liệu A có thể bị tái sử dụng khi truy cập tài liệu B.
+An ALLOW result for document A can be reused when accessing document B.
 
-Cách tiếp cận khái niệm:
+Conceptual approach:
 
 ```text
 cacheKey = hash(
@@ -721,53 +721,53 @@ cacheKey = hash(
 )
 ```
 
-Không phải mọi hệ thống cần dùng đúng key này; có thể thay bằng **invalidation đáng tin** hoặc không cache quyết định rủi ro cao. Điều không thể bỏ qua là **kết quả ALLOW không được tái sử dụng ngoài phạm vi context đã kiểm**.
+Not every system needs this exact key; it can be replaced with **reliable invalidation** or no caching of high-risk decisions. What cannot be skipped is that **an ALLOW result must never be reused outside the checked context**.
 
-### 14.3. Quy tắc TTL theo độ nhạy
+### 14.3. Sensitivity-Based TTL Rules
 
-| Attribute | Rủi ro nếu stale | Hướng xử lý |
+| Attribute | Risk If Stale | Handling Direction |
 |---|---|---|
-| `displayName` | Thường thấp. | TTL dài hơn nếu chỉ hiển thị. |
-| `classification` | Có thể cao. | Invalidation khi gắn nhãn lại, TTL phù hợp. |
-| `tenantId` | Rất cao khi chuyển resource/tenant. | Kiểm từ nguồn server-side và ràng buộc chặt. |
-| `ownerTeam` | Cao khi transfer ownership. | Gắn version/update event. |
-| `legalHold` | Cao với hành động xóa. | Đọc/kiểm lại khi thực hiện hành động nhạy cảm. |
-| `state` | Cao nếu quyết định chuyển trạng thái. | Conditional update/transaction. |
-| `residencyRegion` | Tùy yêu cầu tuân thủ. | Phân biệt giá trị khai báo và vị trí thực tế. |
+| `displayName` | Usually low. | Longer TTL if display-only. |
+| `classification` | Can be high. | Invalidation on relabeling, appropriate TTL. |
+| `tenantId` | Very high when moving resources/tenants. | Check server-side source and bind tightly. |
+| `ownerTeam` | High during ownership transfer. | Attach version/update events. |
+| `legalHold` | High for delete actions. | Read/recheck when executing sensitive actions. |
+| `state` | High if deciding state transitions. | Conditional updates/transactions. |
+| `residencyRegion` | Depends on compliance requirements. | Distinguish declared value from actual location. |
 
-Không có **TTL số cố định** phù hợp mọi resource; phải dựa trên chính sách, loại hành động, kỹ thuật hệ thống và rủi ro.
+There is no **fixed numeric TTL** fitting every resource; base it on policy, action type, system mechanics, and risk.
 
-### 14.4. Không chỉ kiểm account state
+### 14.4. Do Not Check Account State Alone
 
-Sau Leaver, directory hoặc IdP có thể đã đánh dấu account disabled, nhưng:
+After a Leaver, a directory or IdP may mark the account disabled, yet:
 
-- Role trực tiếp của SaaS vẫn còn.
-- Session của SP vẫn còn hiệu lực.
-- API token tự chứa chưa bị resource server từ chối.
-- Link chia sẻ hoặc credential riêng của ứng dụng vẫn hoạt động.
-- Cache ALLOW theo resource vẫn tồn tại.
+- Direct SaaS roles still remain.
+- SP sessions remain valid.
+- Self-contained API tokens are not yet rejected by the resource server.
+- Application-specific sharing links or credentials still work.
+- Per-resource ALLOW caches persist.
 
-Resource ABAC nên phối hợp với **lifecycle state hiện hành** và cơ chế revocation tại target; không tự tuyên bố “mọi quyền đã hết” từ một bản ghi directory.
+Resource ABAC should coordinate with **current lifecycle state** and target revocation mechanisms; never declare “all permissions are gone” from a single directory record.
 
-## 15. Đánh giá danh sách tài nguyên: filter trước hay check từng object?
+## 15. Evaluating Resource Lists: Filter First or Check Per Object?
 
-Kiểm quyền một tài liệu đơn lẻ khác với truy vấn danh sách 100.000 tài liệu.
+Authorizing a single document differs from querying a list of 100,000 documents.
 
-### 15.1. Lỗi lọc UI sau khi đã trả dữ liệu
+### 15.1. Mistake of Filtering in UI After Returning Data
 
-Một API làm:
+An API does:
 
 ```text
 1. SELECT * FROM documents
-2. Trả tất cả cho browser
-3. Browser ẩn các tài liệu không phù hợp quyền
+2. Return everything to browser
+3. Browser hides unauthorized documents
 ```
 
-Đây **không phải kiểm soát truy cập an toàn**; dữ liệu đã rời server trước khi được ẩn.
+This **is not secure access control**; the data already left the server before being hidden.
 
-### 15.2. Lọc ở backend theo context đáng tin
+### 15.2. Filtering in Backend with Trusted Context
 
-Ví dụ SQL khái niệm:
+Conceptual SQL example:
 
 ```sql
 SELECT id, title, classification
@@ -777,35 +777,35 @@ WHERE tenant_id = :trustedTenantId
   AND state = 'PUBLISHED';
 ```
 
-Truy vấn này chỉ minh họa **lọc theo resource attributes**. Policy thật có thể còn xét clearance, project membership, legal hold, role và nhiều điều kiện khác. Không được dùng câu SQL đơn giản thay cho policy đầy đủ khi nó thiếu các điều kiện đó.
+This query only illustrates **filtering by resource attributes**. Real policies may also check clearance, project membership, legal hold, roles, and more. Never substitute a simple SQL query for the full policy when it omits those conditions.
 
-### 15.3. Hai chiến lược phổ biến
+### 15.3. Two Common Strategies
 
-| Chiến lược | Phù hợp | Cần lưu ý |
+| Strategy | Suitable When | What to Watch |
 |---|---|---|
-| **Filter-before-fetch** | Danh sách lớn, predicate có thể đưa xuống database/search engine. | Policy phải chuyển đổi chính xác; kiểm quyền lại cho thao tác nhạy cảm. |
-| **Fetch-then-check trên server** | Số lượng nhỏ, điều kiện khó biểu diễn trong query. | Tránh đọc/quét lượng dữ liệu quá lớn; không gửi dữ liệu chưa được lọc cho client. |
-| **Kết hợp** | Thực tế nhiều hệ thống. | Dùng filter thô an toàn rồi PDP kiểm từng resource. |
+| **Filter-before-fetch** | Large lists where predicates can be pushed to database/search engine. | Policy must translate accurately; recheck permissions for sensitive actions. |
+| **Fetch-then-check on server** | Small counts, conditions hard to express in queries. | Avoid reading/scanning huge volumes; never send unfiltered data to client. |
+| **Hybrid** | Common in real systems. | Use safe coarse filtering, then PDP checks each resource. |
 
-Cần phân biệt **bảo vệ dữ liệu trả về** và **bảo vệ thao tác ghi**. Kể cả API list đã lọc tốt, endpoint `PATCH /documents/{id}` vẫn phải kiểm authorization riêng.
+Distinguish **protecting returned data** from **protecting write operations**. Even when a list API filters well, `PATCH /documents/{id}` must still enforce its own authorization.
 
-### 15.4. Tổng số bản ghi và pagination có thể làm lộ thông tin
+### 15.4. Total Counts and Pagination Can Leak Information
 
-Nếu response trả `totalCount=120000` dù user chỉ được xem 20 bản ghi, thông tin này có thể tiết lộ quy mô tài nguyên ngoài quyền. Tùy yêu cầu bảo mật, cần tính count/filter/pagination theo **tập tài nguyên caller có quyền thấy**, tránh để endpoint tìm kiếm trở thành kênh suy luận.
+If a response returns `totalCount=120000` even though the user can view only 20 records, that count can disclose resource scale outside their permissions. Depending on security requirements, compute count/filter/pagination over the **set of resources the caller is allowed to see**, preventing search endpoints from becoming inference channels.
 
-## 16. Khi resource attribute thiếu hoặc sai
+## 16. When Resource Attributes Are Missing or Wrong
 
-### 16.1. Phân biệt ba trạng thái
+### 16.1. Distinguishing Three States
 
-| Trạng thái | Ý nghĩa | Cách xử lý |
+| State | Meaning | How to Handle |
 |---|---|---|
-| **KNOWN_VALID** | Có giá trị đã xác minh từ nguồn phù hợp. | Đánh giá policy bình thường. |
-| **UNKNOWN/MISSING** | Không có giá trị hoặc không thể đọc. | Theo policy, thường không cho hành động nhạy cảm cần thuộc tính đó. |
-| **INVALID/CONFLICTING** | Giá trị không hợp lệ hoặc hai nguồn mâu thuẫn. | Mở quy trình xác minh và xử lý, không tự chọn giá trị giúp ALLOW. |
+| **KNOWN_VALID** | Verified value exists from an appropriate source. | Evaluate policy normally. |
+| **UNKNOWN/MISSING** | No value or unreadable. | Per policy, usually disallow sensitive actions needing that attribute. |
+| **INVALID/CONFLICTING** | Invalid value or two sources disagree. | Open verification and remediation workflow; do not pick an ALLOW-enabling value. |
 
-Ví dụ `classification` thiếu khác với `classification=PUBLIC`; `ownerId` không tồn tại khác với `ownerId=NONE` theo schema đã định nghĩa.
+For example, missing `classification` differs from `classification=PUBLIC`; nonexistent `ownerId` differs from `ownerId=NONE` under a defined schema.
 
-### 16.2. Quy tắc thiếu dữ liệu nên rõ ràng
+### 16.2. Missing-Data Rules Should Be Explicit
 
 ```text
 if resource.classification is UNKNOWN:
@@ -813,64 +813,64 @@ if resource.classification is UNKNOWN:
     record "CLASSIFICATION_UNVERIFIED"
 ```
 
-Đây là ví dụ về **fail closed** cho thao tác nhạy cảm. Với tác vụ ít rủi ro như xem thông tin công khai đã định danh, tổ chức có thể đặt policy khác; nhưng không nên vô tình chọn default ALLOW chỉ vì code không đọc được thuộc tính.
+This is an example of **fail closed** for a sensitive operation. For low-risk actions such as viewing identified public info, the organization can set a different policy; never accidentally fall back to default ALLOW simply because code failed to read an attribute.
 
-### 16.3. Conflict giữa các nguồn
+### 16.3. Conflicts Between Sources
 
-Ví dụ:
+Example:
 
-- Document catalog báo `classification=CONFIDENTIAL`.
-- Search index giữ nhãn `INTERNAL`.
-- API đọc search index và cho phép export.
+- Document catalog reports `classification=CONFIDENTIAL`.
+- Search index holds label `INTERNAL`.
+- API reads the search index and allows export.
 
-Cần quy định rõ authority của classification và cách giải quyết conflict. Cho tới khi hội tụ, một hành động nhạy cảm không nên được quyết định chỉ dựa trên **bản sao cũ hoặc nguồn thiếu tin cậy**.
+Clearly define classification authority and conflict resolution. Until convergence, a sensitive action should not be decided solely from a **stale copy or less trusted source**.
 
-## 17. Bảo vệ resource attributes khỏi thao túng
+## 17. Protecting Resource Attributes from Tampering
 
-Các kiểu sai lệch và tấn công thường gặp:
+Common failure modes and attacks:
 
-| Rủi ro | Ví dụ | Kiểm soát |
+| Risk | Example | Control |
 |---|---|---|
-| **Mass assignment** | User đổi `classification` thành PUBLIC trong payload sửa tiêu đề. | DTO allowlist và property-level authorization. |
-| **IDOR/BOLA** | User thay `documentId` để xem tài liệu tenant khác. | PEP kiểm resource thật và scope của principal. |
-| **Tenant spoofing** | Client gửi `tenantId` giả. | Tenant từ token/session đã xác minh và database. |
-| **Metadata tampering** | User tự đổi `ownerId` để thành owner. | Kiểm quyền transfer ownership và audit. |
-| **Stale classification** | Cache giữ label trước khi nâng độ nhạy. | Version/TTL/invalidation. |
-| **Confused deputy** | Service có quyền rộng dùng thay người không đủ quyền. | Phân biệt acting principal và delegated subject/scope. |
-| **TOCTOU** | Resource đổi trạng thái sau PDP PERMIT. | Transaction/version/conditional write. |
-| **Cross-tenant mapping** | ID trùng giữa các tenant. | Namespace, tenant-aware lookup và authorization. |
-| **Unsafe inheritance** | Tài liệu RESTRICTED bị ghi đè nhãn bởi folder ít hạn chế. | Kế thừa và precedence policy rõ. |
-| **Missing attribute fail-open** | Không đọc được classification thì coi PUBLIC. | UNKNOWN và default xử lý an toàn. |
-| **Out-of-order events** | Event ownership cũ ghi đè quyết định mới. | Version/event ordering và authoritative revalidation. |
-| **Overbroad admin role** | Admin của một project sửa metadata mọi tenant. | Role scope/resource boundary và SoD. |
+| **Mass assignment** | User changes `classification` to PUBLIC in title-update payload. | DTO allowlists and property-level authorization. |
+| **IDOR/BOLA** | User swaps `documentId` to view another tenant's document. | PEP checks actual resource and principal scope. |
+| **Tenant spoofing** | Client sends fake `tenantId`. | Tenant from verified token/session and database. |
+| **Metadata tampering** | User changes `ownerId` to become owner. | Authorize ownership transfers and audit. |
+| **Stale classification** | Cache retains label from before sensitivity upgrade. | Version/TTL/invalidation. |
+| **Confused deputy** | Over-privileged service used on behalf of an unauthorized user. | Distinguish acting principal from delegated subject/scope. |
+| **TOCTOU** | Resource changes state after PDP PERMIT. | Transaction/version/conditional write. |
+| **Cross-tenant mapping** | Colliding IDs across tenants. | Namespacing, tenant-aware lookups, and authorization. |
+| **Unsafe inheritance** | RESTRICTED document overwritten by less restrictive folder label. | Clear inheritance and precedence policies. |
+| **Missing attribute fail-open** | Unreadable classification treated as PUBLIC. | UNKNOWN and safe default handling. |
+| **Out-of-order events** | Old ownership event overwrites newer decision. | Versioning/event ordering and authoritative revalidation. |
+| **Overbroad admin role** | Single-project admin edits metadata across all tenants. | Role scope/resource boundaries and SoD. |
 
-### 17.1. Tách quyền sử dụng và quyền thay thuộc tính
+### 17.1. Separate Usage Permissions from Attribute-Modification Permissions
 
-Một chính sách tốt phân biệt:
+A good policy distinguishes:
 
-- `document.read`: đọc nội dung theo scope.
-- `document.update-content`: sửa nội dung.
-- `document.change-classification`: thay nhãn bảo mật.
-- `document.transfer-ownership`: đổi owner.
-- `document.change-retention`: thay điều kiện giữ/xóa.
-- `document.delete`: xóa tài liệu nếu đủ điều kiện.
+- `document.read`: read content within scope.
+- `document.update-content`: edit content.
+- `document.change-classification`: change security label.
+- `document.transfer-ownership`: change owner.
+- `document.change-retention`: change retention/deletion rules.
+- `document.delete`: delete document if eligible.
 
-Gộp tất cả vào quyền `document.edit` có thể làm cho người sửa nội dung **tự giảm yêu cầu bảo mật** để mở truy cập trái chính sách.
+Lumping all of these into `document.edit` lets a content editor **lower security requirements** to open access against policy.
 
-## 18. Resource attribute cho tài khoản dịch vụ và workload
+## 18. Resource Attributes for Service Accounts and Workloads
 
-Không phải mọi resource đều là tài liệu do người dùng sở hữu. Với cloud và service-to-service authorization, resource có thể là:
+Not every resource is a user-owned document. In cloud and service-to-service authorization, a resource can be:
 
 - Cloud bucket, database, secret, queue, topic.
-- API service và endpoint.
+- API service and endpoint.
 - Project/namespace/cluster.
-- Artifact, repository hoặc pipeline.
-- Key và certificate.
-- IAM role hoặc policy được quản lý.
+- Artifact, repository, or pipeline.
+- Key and certificate.
+- Managed IAM role or policy.
 
-### 18.1. Resource labels trong môi trường cloud
+### 18.1. Resource Labels in Cloud Environments
 
-Một bucket có thể có:
+A bucket may have:
 
 ```json
 {
@@ -884,7 +884,7 @@ Một bucket có thể có:
 }
 ```
 
-Một policy mẫu có thể yêu cầu workload đọc bucket khi:
+A sample policy might allow a workload to read the bucket when:
 
 ```text
 subject.type == WORKLOAD
@@ -896,46 +896,46 @@ AND action == object.read
 AND credential.audience == approved-storage-service
 ```
 
-Ví dụ chỉ minh họa. Với nền tảng cloud thực tế, cần xác minh **những tag/attribute nào policy engine thật sự hỗ trợ**, nơi áp dụng, cách ngăn sửa tag và hành vi khi thiếu tag.
+This example is illustrative only. On real cloud platforms, verify **which tags/attributes the policy engine actually supports**, where they apply, how tag modification is prevented, and missing-tag behavior.
 
-### 18.2. Không tin label do workload tự gửi
+### 18.2. Do Not Trust Workload-Supplied Labels
 
-Nếu workload có thể tự gắn `environment=development` cho resource production để đi qua policy ít hạn chế, resource label không còn là bằng chứng bảo mật tin cậy.
+If a workload can tag a production resource with `environment=development` to pass a less restrictive policy, resource labels are no longer trustworthy security evidence.
 
-Cần quản lý quyền:
+Govern permissions for:
 
-- Ai có quyền tạo resource?
-- Ai có quyền đặt/sửa security-sensitive tags?
-- Có thể đổi tag sau khi được cấp quyền không?
-- Thay tag có cần approval hoặc qua IaC pipeline?
-- Policy được kiểm ở resource thật hay chỉ ở request metadata?
-- Có readback sau khi đổi nhãn không?
+- Who may create resources?
+- Who may set/edit security-sensitive tags?
+- Can tags be changed after access is granted?
+- Does changing tags require approval or go through an IaC pipeline?
+- Is policy checked against the real resource or only request metadata?
+- Is there readback after relabeling?
 
-### 18.3. Owner của workload nghỉ việc
+### 18.3. When a Workload Owner Leaves
 
-Một kỹ sư tạo một service principal và nhiều resource trước khi Leaver. Khi họ nghỉ:
+An engineer created a service principal and multiple resources before leaving. Upon their departure:
 
-1. Thu hồi quyền **cá nhân** tại cloud, vault, CI/CD và resource.
-2. Kiểm resource còn phục vụ workload hợp lệ nào.
-3. Bàn giao owner/team đối với resource còn hoạt động.
-4. Đánh giá secret/token mà kỹ sư từng có thể truy cập.
-5. Không tự xóa resource hoặc service principal production nếu workload còn cần.
-6. Gỡ các grant không còn hợp lệ, ghi audit và đối soát kết quả.
+1. Revoke **personal** permissions across cloud, vault, CI/CD, and resources.
+2. Check which valid workloads the resources still serve.
+3. Hand over owner/team for active resources.
+4. Assess secrets/tokens the engineer could previously access.
+5. Do not auto-delete production resources or service principals if the workload still needs them.
+6. Remove grants no longer valid, audit, and reconcile results.
 
-Service identity có vòng đời riêng, không được coi `employeeStatus` của người tạo là trạng thái duy nhất của resource hoặc workload.
+Service identities have their own lifecycle; the creator's `employeeStatus` must not be treated as the sole state of the resource or workload.
 
-## 19. Thực hành chính sách resource attribute trong Java
+## 19. Practicing Resource Attribute Policies in Java
 
-Một dịch vụ Java có thể tách:
+A Java service can separate:
 
-1. Authentication để lấy principal đã xác minh.
-2. Resource repository để đọc thuộc tính hiện hành.
-3. Context builder chuẩn hóa các dữ kiện.
-4. Policy engine để ra quyết định.
-5. Enforcement và transaction của nghiệp vụ.
-6. Audit log để lưu bằng chứng.
+1. Authentication to obtain the verified principal.
+2. Resource repository to read current attributes.
+3. Context builder normalizing facts.
+4. Policy engine to make decisions.
+5. Business enforcement and transactions.
+6. Audit logging to store evidence.
 
-### 19.1. Kiểu dữ liệu minh họa
+### 19.1. Illustrative Data Types
 
 ```java
 record ResourceAttributes(
@@ -962,9 +962,9 @@ record AuthorizationInput(
 ) {}
 ```
 
-Các `record` là ví dụ Java, chưa có validation, enum, null handling, provenance hoặc logic authorization hoàn chỉnh. Production nên dùng kiểu dữ liệu bảo đảm consistency và tránh so sánh chuỗi tự do cho label nhạy cảm.
+These `record` definitions are Java examples without validation, enums, null handling, provenance, or complete authorization logic. Production should use types ensuring consistency and avoid raw string comparisons for sensitive labels.
 
-### 19.2. Pseudocode kiểm quyền tại backend
+### 19.2. Backend Authorization Check Pseudocode
 
 ```text
 readReport(httpRequest, reportId):
@@ -998,12 +998,12 @@ readReport(httpRequest, reportId):
     )
 ```
 
-Đây là **pseudocode khái niệm**, không phải hệ thống hoàn chỉnh. Cần xác định error semantics, resource data scope, concurrent changes, tenant enforcement trong truy vấn, masking và các obligation nếu policy trả về.
+This is **conceptual pseudocode**, not a complete system. Error semantics, resource data scope, concurrency changes, tenant enforcement in queries, masking, and policy obligations must be defined.
 
-### 19.3. Ví dụ sai: tin nhãn tài nguyên do client gửi
+### 19.3. Anti-Pattern: Trusting Client-Sent Resource Labels
 
 ```java
-// Không an toàn: classification và tenant do request tự khai.
+// Unsafe: classification and tenant are self-asserted by the request.
 boolean canRead(
     String tokenRole,
     String requestedTenant,
@@ -1014,95 +1014,95 @@ boolean canRead(
 }
 ```
 
-Đoạn mã này không biết **resource thật** thuộc tenant nào, classification nào, subject có đúng scope hay không, và tokenRole đã được xác minh hay chưa.
+This snippet does not know which tenant or classification the **actual resource** has, whether the subject has proper scope, or whether `tokenRole` was verified.
 
-Cách đúng ở mức thiết kế là lấy **principal đã xác thực** và **resource attributes từ server**, rồi đánh giá policy và bảo vệ ngay tại nơi thực thi.
+The right design-level approach fetches the **authenticated principal** and **server-side resource attributes**, then evaluates policies and protects at the point of execution.
 
-### 19.4. Ràng buộc authorization với transaction
+### 19.4. Binding Authorization to Transactions
 
-Đối với action sửa/xóa dữ liệu quan trọng:
+For important modify/delete actions:
 
-- Đọc attribute và version hiện hành.
-- Đánh giá quyền trong transaction hoặc gắn kết quả với version.
-- Kiểm tra điều kiện khi commit.
-- Nếu owner/classification/state đổi trong lúc xử lý, retry/re-evaluate phù hợp.
-- Ghi audit decision + write outcome, không nhầm PERMIT với write đã thành công.
+- Read current attributes and version.
+- Evaluate authorization within the transaction or bind the outcome to the version.
+- Verify conditions on commit.
+- If owner/classification/state changed during processing, retry/re-evaluate appropriately.
+- Log decision + write outcome, never confusing PERMIT with a successful write.
 
-## 20. Kiểm thử resource attributes trong ABAC
+## 20. Testing Resource Attributes in ABAC
 
-### 20.1. Ma trận test cốt lõi
+### 20.1. Core Test Matrix
 
-| Test ID | Resource/subject condition | Expected |
+| Test ID | Resource/Subject Condition | Expected |
 |---|---|---|
-| `RES-01` | Subject ACTIVE, đúng role, cùng tenant, classification phù hợp. | PERMIT trong scope hợp lệ. |
-| `RES-02` | Cùng role nhưng resource thuộc tenant khác. | DENY. |
-| `RES-03` | Resource có classification cao hơn clearance. | DENY. |
-| `RES-04` | Classification thiếu hoặc không xác minh được. | Không tự PERMIT tài nguyên nhạy cảm. |
-| `RES-05` | Client cố sửa classification bằng API chỉ cho đổi title. | Từ chối/không áp dụng trường cấm. |
-| `RES-06` | Client đổi ownerId để tự thành owner. | DENY nếu không có quyền transfer ownership. |
-| `RES-07` | Resource chuyển từ INTERNAL sang RESTRICTED khi còn session. | Quyền bị đánh giá lại, không dùng ALLOW cũ. |
-| `RES-08` | Subject Mover không còn department phù hợp resource cũ. | DENY hành động cũ theo policy. |
-| `RES-09` | Subject Leaver nhưng token SSO cũ còn hạn. | DENY theo chính sách thu hồi. |
-| `RES-10` | Owner team chuyển khi người quản lý Leaver. | Owner mới hợp lệ; owner cũ không còn quyền ngoài policy. |
-| `RES-11` | Resource ở trạng thái LOCKED. | Action sửa bị DENY. |
-| `RES-12` | Invoice được tạo bởi chính approver. | DENY theo SoD. |
-| `RES-13` | Legal hold đang hiệu lực. | Delete bị DENY theo chính sách. |
-| `RES-14` | Classification kế thừa từ folder RESTRICTED. | Không hạ mức vì tài liệu thiếu nhãn riêng. |
-| `RES-15` | Search/list trả nhiều tài nguyên thuộc tenant khác nhau. | Chỉ trả đối tượng được phép, gồm count/pagination phù hợp. |
-| `RES-16` | Attribute PIP không sẵn sàng. | INDETERMINATE hoặc từ chối theo policy, không fail-open. |
-| `RES-17` | Resource state/tenant đổi sau lúc PDP PERMIT. | Transaction/version check ngăn thực thi sai. |
-| `RES-18` | Service principal đúng workload nhưng resource ngoài scope. | DENY. |
-| `RES-19` | Cache PERMIT cho resource A được dùng với B. | Không tái sử dụng kết quả ngoài scope. |
-| `RES-20` | Tag cloud bị sửa bởi principal không có quyền quản trị metadata. | Bị từ chối và audit. |
+| `RES-01` | ACTIVE subject, right role, same tenant, suitable classification. | PERMIT within valid scope. |
+| `RES-02` | Same role, resource in different tenant. | DENY. |
+| `RES-03` | Resource has higher classification than clearance. | DENY. |
+| `RES-04` | Classification missing or unverified. | Do not auto-PERMIT sensitive resource. |
+| `RES-05` | Client attempts to modify classification via title-only API. | Reject/ignore forbidden field. |
+| `RES-06` | Client changes ownerId to make self owner. | DENY without transfer-ownership permission. |
+| `RES-07` | Resource moves from INTERNAL to RESTRICTED during live session. | Permissions re-evaluated, no stale ALLOW used. |
+| `RES-08` | Mover subject no longer matches resource's old department. | DENY old action per policy. |
+| `RES-09` | Leaver subject holds unexpired old SSO token. | DENY per revocation policy. |
+| `RES-10` | Owner team transferred when manager Leavers. | New owner valid; old owner has no out-of-policy access. |
+| `RES-11` | Resource in LOCKED state. | Modify action DENIED. |
+| `RES-12` | Invoice created by approver themselves. | DENY per SoD. |
+| `RES-13` | Legal hold in effect. | Delete DENIED per policy. |
+| `RES-14` | Classification inherited from RESTRICTED folder. | Not downgraded because document lacks its own label. |
+| `RES-15` | Search/list spans resources across multiple tenants. | Return only permitted objects, including accurate count/pagination. |
+| `RES-16` | PIP attribute unavailable. | INDETERMINATE or deny per policy, never fail-open. |
+| `RES-17` | Resource state/tenant changes after PDP PERMIT. | Transaction/version check blocks incorrect execution. |
+| `RES-18` | Service principal has right workload, out-of-scope resource. | DENY. |
+| `RES-19` | Cached PERMIT for resource A tried against B. | Result not reused out of scope. |
+| `RES-20` | Cloud tag modified by principal lacking metadata admin rights. | Rejected and audited. |
 
-**Test âm tính PASS khi truy cập sai bị từ chối.** Một test chỉ kiểm trường metadata trên giao diện mà không gọi API/resource không đủ chứng minh authorization hiệu lực.
+**Negative tests PASS when unauthorized access is denied.** A test checking only UI metadata fields without invoking the API/resource does not prove effective authorization.
 
-### 20.2. Kiểm thử ranh giới thời gian
+### 20.2. Time-Boundary Testing
 
-Với owner/classification/tenant có thể thay đổi, nên kiểm:
+Where owner/classification/tenant can change, test:
 
-- Trước và sau thời điểm thay đổi thuộc tính.
-- Request đang chạy khi thuộc tính chuyển trạng thái.
-- Session/token được phát hành trước update.
-- Cache tại nhiều instance chưa cùng phiên bản.
-- Event đến sai thứ tự hoặc bị gửi lặp lại.
-- Resource di chuyển giữa project/folder/tenant.
-- Query danh sách khi đang có dữ liệu được phân loại lại.
+- Before and after the attribute change timestamp.
+- Requests in flight during attribute transition.
+- Sessions/tokens issued prior to the update.
+- Multi-instance caches not yet on the same version.
+- Out-of-order or duplicated events.
+- Resources moved between projects/folders/tenants.
+- List queries while data is being reclassified.
 
-Đối với dữ liệu nhạy cảm, cần xác định **thời gian tối đa được phép dùng thuộc tính cũ** và kiểm ngưỡng này.
+For sensitive data, define the **maximum allowable duration for stale attributes** and test that threshold.
 
-## 21. Reconciliation, audit và quản trị sai lệch resource attribute
+## 21. Reconciliation, Auditing, and Resource Attribute Drift Governance
 
-### 21.1. Reconciliation không chỉ là so role
+### 21.1. Reconciliation Is More Than Comparing Roles
 
-IAM thường so **desired entitlements** và **actual entitlements**. Với ABAC, cần thêm dữ liệu resource:
+IAM typically compares **desired entitlements** and **actual entitlements**. With ABAC, include resource data:
 
-- Resource có đúng tenant, owner, classification và state không?
-- Resource metadata có khác data catalog/source-of-truth không?
-- Người dùng có role/department hợp lệ theo JML không?
-- Access decision thực tế đang PERMIT hay DENY?
-- Có cache/claim cũ tạo quyền ngoài chính sách không?
-- Resource có owner là Leaver hoặc workload đã bị dừng không?
+- Do resources have accurate tenant, owner, classification, and state?
+- Does resource metadata diverge from the data catalog/source-of-truth?
+- Do users have valid roles/departments per JML?
+- Is the effective access decision actually PERMIT or DENY?
+- Do stale caches/claims create out-of-policy access?
+- Are resources owned by Leavers or decommissioned workloads?
 
-**Một resource classification sai** có thể gây quyền truy cập quá rộng dù mọi role ở IdP đều đúng.
+**A wrong resource classification** can create overly broad access even when all IdP roles are accurate.
 
-### 21.2. Các loại finding mẫu
+### 21.2. Sample Finding Types
 
-| Finding | Dấu hiệu | Xử lý gợi ý |
+| Finding | Signal | Suggested Remediation |
 |---|---|---|
-| `RESOURCE_CLASSIFICATION_MISSING` | Tài nguyên nhạy cảm chưa có nhãn. | Giới hạn quyền cần thiết, bổ sung phân loại có authority. |
-| `RESOURCE_OWNER_STALE` | Owner là người đã Leaver hoặc team giải thể. | Bàn giao ownership; không cấp lại quyền cá nhân. |
-| `CROSS_TENANT_METADATA_MISMATCH` | Resource thuộc tenant B nhưng index báo tenant A. | Ngăn truy cập sai, sửa nguồn/index và readback. |
-| `UNEXPECTED_RESOURCE_ACCESS` | Resource server cho phép ngoài policy. | Ưu tiên theo rủi ro, kiểm PEP/cache. |
-| `RESOURCE_ATTRIBUTE_DRIFT` | Metadata target khác nguồn chuẩn. | Đồng bộ có kiểm soát và xác minh. |
-| `LEGAL_HOLD_NOT_ENFORCED` | Delete vẫn được phép khi hold còn hiệu lực. | Chặn hành động, điều tra workflow. |
-| `METADATA_WRITE_OVERPRIVILEGED` | User thường có thể đổi classification/owner. | Giảm quyền sửa thuộc tính, kiểm audit. |
-| `RESOURCE_ATTRIBUTE_UNKNOWN` | Query lỗi hoặc thiếu quyền đọc. | Ghi coverage gap và khắc phục nguồn. |
-| `POST_MOVER_STALE_ACCESS` | Subject đã chuyển role nhưng resource cũ vẫn PERMIT. | Thu hồi grant, invalidation, readback. |
+| `RESOURCE_CLASSIFICATION_MISSING` | Sensitive resource lacks label. | Restrict needed permissions, add authoritative classification. |
+| `RESOURCE_OWNER_STALE` | Owner is a Leaver or dissolved team. | Hand over ownership; do not re-grant personal rights. |
+| `CROSS_TENANT_METADATA_MISMATCH` | Resource belongs to tenant B, index reports tenant A. | Block wrong access, fix source/index and read back. |
+| `UNEXPECTED_RESOURCE_ACCESS` | Resource server allows beyond policy. | Prioritize by risk, inspect PEP/cache. |
+| `RESOURCE_ATTRIBUTE_DRIFT` | Target metadata differs from authoritative source. | Controlled sync and verification. |
+| `LEGAL_HOLD_NOT_ENFORCED` | Delete still permitted while hold is active. | Block action, investigate workflow. |
+| `METADATA_WRITE_OVERPRIVILEGED` | Regular users can change classification/owner. | Reduce attribute-edit rights, check audits. |
+| `RESOURCE_ATTRIBUTE_UNKNOWN` | Query error or missing read rights. | Record coverage gap and fix source. |
+| `POST_MOVER_STALE_ACCESS` | Subject moved roles yet old resource still PERMITS. | Revoke grant, invalidate, read back. |
 
-Tên finding là **đề xuất mô hình vận hành**, không phải bộ mã chuẩn chung.
+Finding names are **operational model suggestions**, not a universal standard code set.
 
-### 21.3. Audit một quyết định theo resource attributes
+### 21.3. Auditing a Resource-Attribute Decision
 
 ```json
 {
@@ -1122,30 +1122,30 @@ Tên finding là **đề xuất mô hình vận hành**, không phải bộ mã 
 }
 ```
 
-Ví dụ không chứa bí mật. Audit thực tế nên giảm dữ liệu nhạy cảm: không ghi toàn bộ nội dung resource, access token, session cookie, private key hoặc metadata nhân sự không cần thiết.
+Example contains no secrets. Real audits should minimize sensitive data: do not log full resource contents, access tokens, session cookies, private keys, or unnecessary HR metadata.
 
-### 21.4. KPI liên quan tài nguyên
+### 21.4. Resource-Related KPIs
 
-| Chỉ số | Câu hỏi |
+| Metric | Question |
 |---|---|
-| **Classification coverage** | Bao nhiêu resource nhạy cảm có nhãn đã xác minh? |
-| **Owner coverage** | Bao nhiêu resource có owner/team hợp lệ và còn hoạt động? |
-| **Cross-tenant access violations** | Có request được cho phép sai tenant không? |
-| **Attribute freshness violations** | Bao nhiêu quyết định dùng metadata quá cũ? |
-| **Policy-denied changes to sensitive tags** | Có hành vi thay label/owner trái quyền không? |
-| **Post-Mover effective access drift** | Quyền với resource cũ còn tồn tại bao lâu? |
-| **Post-Leaver access-block latency** | Sau Leaver bao lâu tài nguyên thực sự từ chối? |
-| **Resource orphan backlog** | Bao nhiêu resource mất owner hợp lệ? |
-| **Metadata update verification rate** | Bao nhiêu thay đổi thuộc tính đã được readback? |
-| **Unknown resource attribute checks** | Phần nào không đủ bằng chứng để kết luận? |
+| **Classification coverage** | How many sensitive resources have verified labels? |
+| **Owner coverage** | How many resources have valid, active owners/teams? |
+| **Cross-tenant access violations** | Were requests allowed across wrong tenants? |
+| **Attribute freshness violations** | How many decisions used overly stale metadata? |
+| **Policy-denied changes to sensitive tags** | Were unauthorized label/owner edits attempted? |
+| **Post-Mover effective access drift** | How long does access to old resources persist? |
+| **Post-Leaver access-block latency** | How soon after Leaver do resources actually deny? |
+| **Resource orphan backlog** | How many resources lack valid owners? |
+| **Metadata update verification rate** | How many attribute updates were read back? |
+| **Unknown resource attribute checks** | Which areas lack evidence to conclude? |
 
-Một tỷ lệ resource có nhãn cao không chứng minh nhãn **đúng**. Cần đo cả chất lượng nguồn, phân quyền sửa nhãn và khả năng thực thi policy.
+A high rate of labeled resources does not prove labels are **accurate**. Measure source quality, label-editing permissions, and policy enforcement as well.
 
-## 22. Tình huống xuyên suốt: báo cáo Finance sau Mover
+## 22. End-to-End Scenario: Finance Reports After a Mover
 
-### 22.1. Bối cảnh
+### 22.1. Context
 
-Nhân viên Linh đang thuộc Support và có role `support-reader`. Ngày 01/12/2026, Linh chuyển sang Finance, được cấp `finance-report-reader`. Ứng dụng báo cáo có hai tài nguyên:
+Employee Linh is in Support with the `support-reader` role. On 01/12/2026, Linh transfers to Finance and receives `finance-report-reader`. The reporting app has two resources:
 
 ```yaml
 resources:
@@ -1161,17 +1161,17 @@ resources:
     state: PUBLISHED
 ```
 
-Dữ liệu là ví dụ minh họa. Các thuộc tính resource chưa đổi vì không có việc chuyển ownership báo cáo.
+The data is illustrative. Resource attributes did not change because no report ownership transfer occurred.
 
-### 22.2. Trước Mover
+### 22.2. Before Mover
 
-- Linh có department Support và role Support phù hợp.
-- Policy cho phép báo cáo Support trong scope.
-- Policy từ chối báo cáo Finance vì department và/hoặc role không phù hợp.
+- Linh has department Support and matching Support role.
+- Policy permits Support reports within scope.
+- Policy denies Finance reports due to mismatched department and/or role.
 
-### 22.3. Sau Mover
+### 22.3. After Mover
 
-IAM nhận sự kiện có thẩm quyền và tính lại quyền:
+IAM receives the authoritative event and recalculates permissions:
 
 ```json
 {
@@ -1184,121 +1184,121 @@ IAM nhận sự kiện có thẩm quyền và tính lại quyền:
 }
 ```
 
-Sau thời điểm hiệu lực:
+After the effective time:
 
-| Request | Subject context hiện hành | Resource attribute | Expected |
+| Request | Current Subject Context | Resource Attribute | Expected |
 |---|---|---|---|
-| Read Support report | Department Finance. | OwnerDepartment Support. | DENY, trừ ngoại lệ hợp lệ. |
-| Read Finance report | Department Finance, đúng role. | OwnerDepartment Finance, CONFIDENTIAL. | PERMIT **chỉ nếu** clearance/scope đủ. |
-| Export Finance report | Department Finance. | Classification CONFIDENTIAL. | Theo policy export riêng; có thể DENY hoặc step-up. |
-| Read report tenant B | Tenant A. | Resource tenant B. | DENY. |
+| Read Support report | Finance Department. | OwnerDepartment Support. | DENY, barring valid exception. |
+| Read Finance report | Finance Department, right role. | OwnerDepartment Finance, CONFIDENTIAL. | PERMIT **only if** clearance/scope suffice. |
+| Export Finance report | Finance Department. | Classification CONFIDENTIAL. | Per separate export policy; may DENY or step-up. |
+| Read tenant B report | Tenant A. | Resource tenant B. | DENY. |
 
-### 22.4. Lỗi có thể xảy ra
+### 22.4. Potential Failure Modes
 
-- IdP cập nhật department nhưng session cũ còn giữ Support.
-- SCIM chưa gỡ role Support tại target.
-- Resource catalog chứa ownerDepartment sai.
-- Report API chỉ kiểm role mà bỏ department và tenant.
-- Classification bị sửa xuống PUBLIC bởi người thiếu thẩm quyền.
-- Cache quyết định ALLOW từ trước Mover còn hiệu lực.
+- IdP updated department, yet old session still holds Support.
+- SCIM has not removed Support role at target.
+- Resource catalog contains wrong ownerDepartment.
+- Report API checks only role while omitting department and tenant.
+- Classification was lowered to PUBLIC by an unauthorized person.
+- Cached ALLOW decision from pre-Mover remains active.
 
-Giải pháp là **đọc resource attributes từ nguồn chuẩn, kiểm subject hiện hành, xử lý invalidation và thử effective access**. Việc cấp quyền mới cho Finance không đủ chứng minh quyền Support cũ đã được thu hồi.
+The solution is **reading resource attributes from authoritative sources, checking current subject, handling invalidation, and testing effective access**. Granting new Finance access does not prove old Support access was revoked.
 
-## 23. Bài tập tình huống
+## 23. Scenario Exercises
 
-### Tình huống A — Hạ nhãn để đọc tài liệu
+### Scenario A — Downgrading a Label to Read a Document
 
-Người dùng có quyền sửa tiêu đề nhưng không có quyền đọc tài liệu RESTRICTED. API nhận payload chứa cả `title` và `classification=PUBLIC`; ứng dụng cập nhật cả hai trường rồi cho phép đọc.
+A user has permission to edit titles, yet lacks permission to read RESTRICTED documents. The API accepts a payload containing both `title` and `classification=PUBLIC`; the application updates both fields and then allows reading.
 
-**Câu hỏi:** Sai lầm chính ở đâu?
+**Question:** What is the main flaw?
 
-**Gợi ý:** mass assignment và thiếu property-level authorization. Việc sửa nội dung/tiêu đề khác việc thay nhãn bảo mật; classification phải được quản trị qua action riêng.
+**Hint:** Mass assignment and lack of property-level authorization. Editing content/titles differs from changing security labels; classification must be governed via a dedicated action.
 
-### Tình huống B — Cùng role, khác tenant
+### Scenario B — Same Role, Different Tenant
 
-Hai người đều có role `project-admin`. Người ở tenant A dùng API với `resourceId` của project tenant B và API cho phép.
+Two users both hold `project-admin`. A user in tenant A calls the API with a `resourceId` of a tenant B project and the API permits it.
 
-**Câu hỏi:** Resource attribute nào bị bỏ qua?
+**Question:** Which resource attributes were ignored?
 
-**Gợi ý:** resource tenant và role scope. Backend phải đọc tenant thực của resource và so với principal, không tin path do client tự khai.
+**Hint:** Resource tenant and role scope. The backend must read the resource's real tenant and compare it with the principal, never trusting client-supplied paths.
 
-### Tình huống C — Owner đã nghỉ việc
+### Scenario C — Departed Owner
 
-Một repository production có `ownerId` là nhân viên đã Leaver. Nhóm vận hành muốn xóa repository để “dọn dữ liệu nhân sự”.
+A production repository has `ownerId` set to a Leaver employee. The ops team wants to delete the repository to “clean up HR data.”
 
-**Câu hỏi:** Có an toàn không?
+**Question:** Is that safe?
 
-**Gợi ý:** không tự xóa tài nguyên nghiệp vụ vì owner Leaver. Cần chuyển owner/custodian, thu hồi quyền cá nhân, kiểm secret và giữ audit theo chính sách.
+**Hint:** Do not automatically delete business resources because the owner is a Leaver. Transfer owner/custodian, revoke personal permissions, check secrets, and retain audits per policy.
 
-### Tình huống D — Cache nhãn cũ
+### Scenario D — Stale Label Cache
 
-Một document từ INTERNAL thành RESTRICTED. Một ứng dụng đọc qua API vẫn cho mọi người trong tenant thấy tài liệu bằng cache từ trước.
+A document changes from INTERNAL to RESTRICTED. An app reading via API still shows the document to everyone in the tenant using an earlier cache.
 
-**Câu hỏi:** Cần sửa gì?
+**Question:** What needs fixing?
 
-**Gợi ý:** quản lý resource attribute version, invalidation/TTL, kiểm quyền tại API và kiểm hiệu lực của cache/đường export.
+**Hint:** Manage resource attribute versions, invalidation/TTL, authorize at the API, and check cache/export path validity.
 
-### Tình huống E — Group đã gỡ nhưng vẫn có quyền
+### Scenario E — Group Removed Yet Access Persists
 
-Nhân viên Mover đã bị gỡ group Support ở IdP. Tài liệu Support giữ nguyên ownerDepartment Support nhưng API vẫn cho truy cập vì user còn direct grant.
+A Mover employee had their Support group removed in the IdP. Support documents retain ownerDepartment Support, yet the API still permits access because the user holds a direct grant.
 
-**Câu hỏi:** Điều này cho thấy giới hạn nào của SCIM và ABAC?
+**Question:** What limitation of SCIM and ABAC does this show?
 
-**Gợi ý:** gỡ group không đồng nghĩa mọi entitlement đã hết. Cần policy và reconciliation effective access tại target; ABAC phải xét cả subject và resource hiện hành.
+**Hint:** Removing a group does not mean all entitlements are gone. Target effective-access policy and reconciliation are needed; ABAC must evaluate both current subject and resource.
 
-### Tình huống F — Service principal không có HRIS identity
+### Scenario F — Service Principal Lacks HRIS Identity
 
-Một workload cần đọc bucket production. Policy yêu cầu subject phải có `employeeStatus=ACTIVE`, nên job thất bại dù workload có owner hợp lệ.
+A workload needs to read a production bucket. Policy requires the subject to have `employeeStatus=ACTIVE`, so the job fails despite having a valid owner.
 
-**Câu hỏi:** Có nên tạo hồ sơ nhân viên giả cho service account không?
+**Question:** Should a fake employee record be created for the service account?
 
-**Gợi ý:** không. Dùng subject type WORKLOAD, owner team, workload state, issuer/audience và resource attributes theo mô hình service identity.
+**Hint:** No. Use subject type WORKLOAD, owner team, workload state, issuer/audience, and resource attributes under a service identity model.
 
-### Tình huống G — Legal hold xuất hiện giữa lúc xóa
+### Scenario G — Legal Hold Appears Mid-Deletion
 
-API đánh giá `legalHold=false` và cho phép xóa. Ngay sau đó hệ thống quản trị dữ liệu bật legal hold, nhưng API vẫn xóa resource.
+An API evaluates `legalHold=false` and permits deletion. Moments later the data governance system turns on legal hold, yet the API still deletes the resource.
 
-**Câu hỏi:** Lỗi gì và cần bảo vệ ở đâu?
+**Question:** What is the bug and where must protection sit?
 
-**Gợi ý:** TOCTOU. Cần kiểm điều kiện bảo toàn gần lúc commit và dùng transaction/version/conditional update nếu khả thi, phối hợp quy trình legal hold.
+**Hint:** TOCTOU. Check hold conditions near commit time and use transactions/versions/conditional updates where feasible, coordinated with legal hold workflows.
 
-## 24. Checklist thiết kế Resource Attribute trong ABAC
+## 24. Checklist for Designing Resource Attributes in ABAC
 
-1. Đã phân biệt **subject attributes, resource attributes, action và environment**?
-2. Mọi resource có **ID và tenant/scope** xác định rõ theo nguồn tin cậy?
-3. Các thuộc tính ảnh hưởng quyền có **schema, kiểu dữ liệu và giá trị hợp lệ**?
-4. Đã xác định **source-of-truth per attribute**, không mặc định mọi metadata đều tin cậy?
-5. Ai có quyền thay `classification`, `ownerTeam`, `tenantId`, `retentionClass`?
-6. API có chặn **mass assignment** và property-level privilege escalation?
-7. Tenant/owner/resource state có được đọc từ **server-side source**, không tin body/header tự khai?
-8. Role và permission có bị giới hạn bởi **tenant/project/resource scope**?
-9. Classification có thứ tự và policy clearance được định nghĩa rõ, không so chuỗi tùy ý?
-10. Khi thiếu nhãn, có trạng thái **UNKNOWN** thay vì mặc định PUBLIC?
-11. Có cơ chế duyệt, audit và invalidation khi phân loại lại tài nguyên?
-12. Những thuộc tính kế thừa từ folder/project có quy tắc precedence rõ?
-13. Khi resource di chuyển, có xét ảnh hưởng tới owner, tenant, classification và quyền?
-14. Có kiểm **state machine** và không cho action trái trạng thái?
-15. Có bảo vệ **TOCTOU** bằng transaction/version/conditional write cho thao tác quan trọng?
-16. PEP có chạy tại **API/resource**, không chỉ kiểm giao diện?
-17. PDP/PIP có thể truy xuất nguồn và thời điểm của resource attributes được dùng?
-18. Khi PIP lỗi hoặc metadata không đủ, policy có xử lý không fail-open ở hành động nhạy cảm?
-19. Cache ALLOW có ràng buộc resource, tenant, attribute/policy version hoặc invalidation tương đương?
-20. Search/list có lọc trước khi trả dữ liệu và tránh lộ count ngoài quyền?
-21. **Joiner** có chỉ vào được resource phù hợp với role, tenant, classification và ngày hiệu lực?
-22. **Mover** có làm mất quyền tài nguyên phòng ban cũ, kể cả qua session/direct grant?
-23. **Leaver** có bị chặn truy cập nhưng resource vẫn được bàn giao/lưu theo retention?
-24. Owner đã Leaver có được chuyển ownership qua quy trình có thẩm quyền?
-25. **IdP/SSO** chỉ cung cấp subject claims đã xác minh, không bị nhầm với resource authority?
-26. Có biết **SCIM User/Group** không tự quản trị mọi resource attributes và token/session?
-27. Service accounts có owner/workload riêng, không bị xóa chỉ vì người tạo nghỉ?
-28. Có test IDOR/BOLA, cross-tenant, metadata tampering, stale classification và TOCTOU?
-29. Audit có decision ID, resource version, policy version và lý do nhưng **không lộ secrets**?
-30. Reconciliation có so resource metadata, actual permission, lifecycle state và ghi **coverage gap**?
-31. Những resource thiếu nhãn/owner có owner xử lý, thời hạn và readback?
-32. Tiêu chí thành công có bao gồm **truy cập sai bị DENY** chứ không chỉ quyền hợp lệ được ALLOW?
+1. Have **subject attributes, resource attributes, action, and environment** been distinguished?
+2. Does every resource have a clearly defined **ID and tenant/scope** from a trusted source?
+3. Do permission-affecting attributes have **schemas, data types, and valid values**?
+4. Has **source-of-truth per attribute** been established rather than trusting all metadata by default?
+5. Who may change `classification`, `ownerTeam`, `tenantId`, `retentionClass`?
+6. Does the API block **mass assignment** and property-level privilege escalation?
+7. Are tenant/owner/resource states read from **server-side sources**, never trusting client-asserted bodies/headers?
+8. Are roles and permissions constrained by **tenant/project/resource scope**?
+9. Do classification ordering and clearance policies have clear definitions without arbitrary string comparisons?
+10. When labels are missing, is there an **UNKNOWN** state instead of defaulting to PUBLIC?
+11. Are there approval, audit, and invalidation mechanisms upon resource reclassification?
+12. Do attributes inherited from folders/projects have clear precedence rules?
+13. When a resource moves, are impacts on owner, tenant, classification, and access evaluated?
+14. Are **state machines** checked so actions incompatible with state are blocked?
+15. Is **TOCTOU** prevented via transactions/versions/conditional writes for important operations?
+16. Does the PEP execute at the **API/resource**, not only in the UI?
+17. Can PDP/PIP trace the source and timestamp of used resource attributes?
+18. When the PIP fails or metadata is insufficient, does policy avoid failing open on sensitive actions?
+19. Are ALLOW caches bound to resource, tenant, attribute/policy version, or equivalent invalidation?
+20. Does search/list filter before returning data and avoid leaking out-of-scope counts?
+21. Can **Joiner** access only resources matching role, tenant, classification, and effective date?
+22. Does **Mover** remove access to old-department resources, including via sessions/direct grants?
+23. Is **Leaver** blocked from access while resources are handed over/retained per retention?
+24. Are departed owners transferred via an authoritative ownership-transfer workflow?
+25. Does **IdP/SSO** supply only verified subject claims without being mistaken for resource authority?
+26. Is it understood that **SCIM Users/Groups** do not automatically govern all resource attributes and tokens/sessions?
+27. Do service accounts have separate owners/workloads rather than being deleted just because the creator left?
+28. Are IDOR/BOLA, cross-tenant, metadata tampering, stale classification, and TOCTOU tested?
+29. Do audits record decision ID, resource version, policy version, and reason **without leaking secrets**?
+30. Does reconciliation compare resource metadata, actual permissions, and lifecycle state and log **coverage gaps**?
+31. Do resources lacking labels/owners have remediation owners, deadlines, and readback?
+32. Do success criteria include **unauthorized access being DENIED**, not only valid rights being ALLOWED?
 
-## Kết luận
+## Conclusion
 
-**Resource attribute** là nhóm dữ kiện mô tả tài nguyên được dùng trong **ABAC** để quyết định ai được thực hiện hành động nào trên đối tượng cụ thể. Những thuộc tính như **tenant, owner, classification, project, trạng thái, vùng dữ liệu và retention** có thể giới hạn quyền chính xác hơn một role chung. Nhưng resource attribute chỉ có giá trị bảo mật khi được quản trị **đúng nguồn, đúng quyền sửa, đúng phạm vi, đúng thời điểm** và được kiểm tại điểm thực thi thực sự.
+**Resource attributes** are facts describing resources used in **ABAC** to decide who may perform which action on a specific object. Attributes such as **tenant, owner, classification, project, state, data region, and retention** constrain permissions more accurately than a generic role. Yet resource attributes deliver security value only when governed with **right source, right edit permissions, right scope, right timing**, and enforced at true execution points.
 
-Trong **Identity Lifecycle**, ABAC cần kết hợp **subject state và entitlement sau Joiner–Mover–Leaver** với **resource context còn hiệu lực**. **IdP/SSO** giúp xác thực và truyền subject claims; **SCIM/connector** giúp đồng bộ User/Group; **RBAC/ABAC** tạo policy theo quyền và thuộc tính; còn **audit/reconciliation** xác minh kết quả ở hệ thống đích. Khi ứng dụng chống được việc giả mạo nhãn, kiểm tenant/owner tại backend, xử lý cache và TOCTOU, rồi bàn giao tài nguyên đúng quy trình Leaver, tổ chức giảm được **quyền truy cập tồn dư** mà không làm mất dữ liệu và tài sản nghiệp vụ hợp lệ.
+In **Identity Lifecycle**, ABAC must combine **post-Joiner–Mover–Leaver subject state and entitlements** with **valid resource context**. **IdP/SSO** authenticates and conveys subject claims; **SCIM/connectors** synchronize Users/Groups; **RBAC/ABAC** express role- and attribute-based policies; and **audit/reconciliation** verify target outcomes. When applications block label spoofing, verify tenant/owner in the backend, handle caching and TOCTOU, and hand over resources properly during Leaver, organizations reduce **residual access** without losing valid business data and assets.

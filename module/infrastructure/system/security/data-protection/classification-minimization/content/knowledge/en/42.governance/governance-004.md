@@ -1,93 +1,93 @@
-# Privacy officer role: vai trò phụ trách quyền riêng tư trong quản trị phân loại và tối thiểu hóa dữ liệu
+# Privacy officer role: The role of privacy governance in data classification and minimization
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học này, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích **privacy officer** làm gì trong quản trị dữ liệu, phân biệt chức năng điều phối quyền riêng tư với người ra quyết định nghiệp vụ, security engineer, data steward, legal counsel và **Data Protection Officer (DPO)** theo quy định áp dụng.
-2. Xây dựng **mandate, authority, reporting lines, independence, conflicts-of-interest rules, escalation và RACI** cho vai trò privacy officer theo quy mô và loại hình tổ chức.
-3. Gắn trách nhiệm privacy officer với **data inventory, classification, labels, processing purposes, data minimization, lawful processing review, access, masking, retention, deletion, third-party sharing, logs, backups và test data**.
-4. Biết cách thực hiện hoặc điều phối **privacy by design, data protection impact/risk assessment, change review và exception management**, phân định ai đánh giá, ai chấp nhận rủi ro và ai triển khai control.
-5. Thiết kế workflow cho **yêu cầu của chủ thể dữ liệu, sự cố quyền riêng tư, vendor/subprocessor assessment, cross-border processing và data lifecycle**, không suy mọi yêu cầu có cùng kết quả hoặc hạn xử lý.
-6. Áp dụng phương pháp **evidence-based governance**: policy register, decision records, data maps, control owners, attestation, audit trail, exception expiry và limits of verification.
-7. Phát hiện các tình huống **conflict of interest, rubber-stamp approval, shadow data flows, missing ownership, stale purpose và policy–runtime drift**.
-8. Dùng **RACI, decision tables, SQL, YAML, Spring Boot-style pseudocode, Mermaid, Gherkin và test matrix** để mô phỏng một mô hình governance có thể triển khai.
-9. Xác định các **metrics/SLIs/SLOs và báo cáo định kỳ** giúp lãnh đạo biết rủi ro thật thay vì chỉ đếm số chính sách đã ký.
-10. Xử lý tình huống phức tạp khi privacy officer **không có đủ bằng chứng hoặc không có quyền quyết định cuối cùng**, bằng escalation, risk owner assignment và ghi rõ hạn chế.
+1. Explain what a **privacy officer** does in data governance, distinguishing the privacy coordination function from business decision-makers, security engineers, data stewards, legal counsel, and a **Data Protection Officer (DPO)** under applicable law.
+2. Establish the **mandate, authority, reporting lines, independence, conflicts-of-interest rules, escalation, and RACI** for the privacy officer role based on organization size and structure.
+3. Connect privacy officer responsibilities to **data inventory, classification, labels, processing purposes, data minimization, lawful processing reviews, access, masking, retention, deletion, third-party sharing, logs, backups, and test data**.
+4. Execute or coordinate **privacy by design, data protection impact/risk assessments, change reviews, and exception management**, distinguishing who assesses, who accepts risk, and who implements controls.
+5. Design workflows for **data subject requests, privacy incidents, vendor/subprocessor assessments, cross-border processing, and data lifecycle**, without assuming every request shares the same outcome or deadline.
+6. Apply **evidence-based governance**: policy registers, decision records, data maps, control owners, attestations, audit trails, exception expiries, and verification limits.
+7. Detect **conflicts of interest, rubber-stamp approvals, shadow data flows, missing ownership, stale purposes, and policy–runtime drift**.
+8. Use **RACI, decision tables, SQL, YAML, Spring Boot-style pseudocode, Mermaid, Gherkin, and a test matrix** to model an implementable governance framework.
+9. Define **metrics/SLIs/SLOs and periodic reporting** that reveal real risk to leadership rather than merely counting signed policies.
+10. Handle complex cases where the privacy officer **lacks sufficient evidence or final decision authority**, via escalation, risk owner assignment, and explicit documentation of limitations.
 
-> **Nguyên tắc:** Privacy officer không đơn thuần là người ký duyệt “đã tuân thủ”. Vai trò này giúp tổ chức **xác định đúng việc xử lý dữ liệu, phản biện tính cần thiết, thiết kế cơ chế kiểm soát, phối hợp các bên và theo dõi kết quả thực tế**. Trách nhiệm cuối cùng của tổ chức, controller/process owner, người quản lý hệ thống hoặc các vai trò theo luật không tự biến mất vì đã bổ nhiệm một privacy officer.
+> **Principle:** The privacy officer is not simply a rubber-stamp approver of “compliance achieved”. This role helps the organization **properly define data processing, challenge necessity, design control mechanisms, coordinate stakeholders, and monitor actual outcomes**. Ultimate accountability of the organization, controller/process owners, system administrators, or statutory roles does not disappear simply by appointing a privacy officer.
 
-Bài thuộc chương **Governance** của module **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION** — module thiết kế chính sách phân loại và tối thiểu hóa dữ liệu từ kiểm kê, gắn nhãn nhạy cảm đến xác định mục đích, phạm vi chia sẻ, áp dụng masking, hạn chế thu thập, retention, xóa dữ liệu, bảo vệ logs, bản sao và dữ liệu thử nghiệm trong toàn bộ vòng đời.
+This lesson belongs to the **Governance** chapter of module **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION** — a module focused on designing data classification and minimization policies from inventory and sensitivity labeling through defining intended purposes and sharing scope, applying masking, collection limitation, retention, data deletion, and protecting logs, copies, and test data across the entire lifecycle.
 
-**Lưu ý pháp lý và tổ chức:** “Privacy officer” là tên vai trò thường dùng trong nội bộ; quyền hạn, tính độc lập, nghĩa vụ báo cáo và điều kiện bổ nhiệm có thể khác theo luật, ngành, hợp đồng, cơ cấu doanh nghiệp và jurisdiction. **Không mặc định privacy officer = DPO được chỉ định chính thức**, cũng không suy tất cả tổ chức đều có nghĩa vụ pháp lý bổ nhiệm một DPO. Ví dụ thời hạn, chính sách và sơ đồ dưới đây nhằm đào tạo, cần được pháp chế và người có thẩm quyền kiểm tra khi triển khai thật.
+**Legal and organizational note:** “Privacy officer” is an internal role title commonly used in practice; authority, independence, reporting duties, and appointment conditions vary by law, industry, contract, corporate structure, and jurisdiction. **Do not assume privacy officer = formally designated statutory DPO**, nor assume every organization is legally required to appoint a DPO. Sample timelines, policies, and diagrams below are for training purposes and must be reviewed by legal counsel and authorized decision-makers during real deployment.
 
-## 1. Privacy officer là ai?
+## 1. Who Is the Privacy Officer?
 
-Privacy officer là người hoặc chức năng trong tổ chức được giao phụ trách **điều phối, giám sát, tư vấn và thúc đẩy chương trình quản lý quyền riêng tư**. Tùy mô hình, người này có thể phụ trách chính sách, đăng ký hoạt động xử lý dữ liệu, hỗ trợ business owners, rà soát các dự án mới, đánh giá rủi ro và chuẩn bị báo cáo lãnh đạo.
+A privacy officer is the individual or function designated within an organization to **coordinate, oversee, advise on, and drive the privacy management program**. Depending on the operating model, this role may oversee policies, maintain processing activity registers, support business owners, review new initiatives, assess risks, and prepare executive reports.
 
-### 1.1. Privacy officer có thể là một vai trò, không nhất thiết một chức danh duy nhất
+### 1.1. Privacy Officer Can Be a Role, Not Necessarily a Single Job Title
 
-Một doanh nghiệp nhỏ có thể giao trách nhiệm cho privacy lead kiêm một số vai trò phù hợp; doanh nghiệp lớn có thể có privacy office, regional officers, privacy champions và DPO được bổ nhiệm riêng. Cơ cấu nên phản ánh loại dữ liệu, quy mô, tổ chức và nghĩa vụ thực sự.
+A small enterprise may assign privacy responsibilities to a privacy lead alongside other compatible duties; a large enterprise may operate a privacy office, regional officers, privacy champions, and a separately appointed DPO. Structure should reflect data types, scale, organizational complexity, and actual obligations.
 
-### 1.2. Các công việc cốt lõi
+### 1.2. Core Responsibilities
 
-- Hiểu dữ liệu nào đang được thu thập, ở đâu, ai sở hữu và vì mục đích gì.
-- Đánh giá xem data fields và copies có thực sự cần thiết cho purpose đã duyệt.
-- Tư vấn nhãn nhạy cảm, mức bảo vệ, chia sẻ, retention và deletion.
-- Tạo/check privacy requirements trước khi thêm feature, vendor hoặc model.
-- Theo dõi owner có khắc phục control gaps và drift không.
-- Phối hợp xử lý data subject requests và privacy incidents khi áp dụng.
-- Báo rủi ro, exceptions, unknowns và decisions lên đúng cấp.
+- Understand which data is collected, where it resides, who owns it, and for what purpose.
+- Evaluate whether data fields and copies are genuinely necessary for the approved purpose.
+- Advise on sensitivity labels, protection levels, sharing, retention, and deletion.
+- Define/verify privacy requirements before introducing a new feature, vendor, or model.
+- Track whether owners remediate control gaps and drift.
+- Coordinate handling of data subject requests and privacy incidents where applicable.
+- Report risks, exceptions, unknowns, and decisions to the appropriate governance tier.
 
-### 1.3. Privacy officer không phải thay mọi data owner
+### 1.3. The Privacy Officer Does Not Replace Every Data Owner
 
-Privacy officer có thể chất vấn “vì sao cần thu số định danh?”, nhưng business/process owner phải chứng minh necessity và chịu trách nhiệm mục đích/nghiệp vụ theo phân quyền. Engineering phải xây controls thực tế; security đánh giá threat/controls; legal xác định nghĩa vụ khi cần.
+The privacy officer can challenge “why must we collect a national ID number?”, yet the business/process owner must prove necessity and remain accountable for business purpose under delegated authority. Engineering must build effective controls; security assesses threats/controls; legal determines statutory obligations where required.
 
-### 1.4. Không đồng nhất privacy với security
+### 1.4. Do Not Equate Privacy with Security
 
-Encryption, MFA, firewall là biện pháp security có thể hỗ trợ privacy; nhưng một hệ thống được mã hóa tốt vẫn có thể thu thập dữ liệu không cần hoặc dùng sai purpose. Privacy officer phải xem **tính hợp lệ và cần thiết của hoạt động xử lý**, không chỉ có vulnerability scan.
+Encryption, MFA, and firewalls are security controls that can support privacy; however, a strongly encrypted system can still collect unnecessary data or misuse data for an unauthorized purpose. The privacy officer must examine **the validity and necessity of processing**, not just vulnerability scan results.
 
-### 1.5. Vai trò không tự có quyền truy cập toàn bộ dữ liệu
+### 1.5. The Role Does Not Automatically Grant Access to All Data
 
-Để kiểm tra nghĩa vụ privacy, privacy officer thường chỉ cần metadata, policy, sample đã minimize hoặc protected evidence trong phạm vi được phép. Không tự được READ_ALL vào mọi hồ sơ cá nhân chỉ vì chức danh privacy.
+To oversee privacy obligations, a privacy officer typically needs only metadata, policies, minimized samples, or protected evidence within an authorized scope. The role should never receive automatic `READ_ALL` across all personal records merely because of the privacy title.
 
-### 1.6. Trách nhiệm của cả tổ chức vẫn tồn tại
+### 1.6. Organization-Wide Accountability Remains
 
-Bổ nhiệm một privacy officer không chuyển toàn bộ legal accountability sang cá nhân đó. Điều kiện trách nhiệm, delegation và quyền được quyết định phải xác định bằng policy/appointment cụ thể.
+Appointing a privacy officer does not transfer all legal liability onto that individual. Liability terms, delegations, and decision authority must be defined explicitly in policies and appointment charters.
 
-## 2. Privacy officer so với Data Protection Officer (DPO)
+## 2. Privacy Officer vs. Data Protection Officer (DPO)
 
-### 2.1. Cùng liên quan privacy nhưng không cùng phạm vi pháp lý
+### 2.1. Related to Privacy, Yet Distinct in Legal Scope
 
-Một tổ chức có thể dùng từ privacy officer cho người điều hành chương trình và DPO cho chức danh được chỉ định theo khuôn khổ pháp lý phù hợp. DPO có thể có yêu cầu riêng về vị trí, nguồn lực, độc lập, tham vấn và báo cáo — phụ thuộc luật áp dụng.
+An organization may use “privacy officer” for the person running the privacy program and “DPO” for a role formally designated under an applicable legal framework. A DPO may carry specific statutory requirements regarding placement, resources, independence, consultation, and reporting — depending on applicable law.
 
-### 2.2. Bảng phân biệt vận hành
+### 2.2. Operational Comparison Table
 
-| Tiêu chí | Privacy officer nội bộ | DPO khi được chỉ định theo luật áp dụng |
+| Criterion | Internal privacy officer | Statutory DPO (when appointed under applicable law) |
 |---|---|---|
-| Nguồn thẩm quyền | Appointment, policy, job description | Appointment và yêu cầu của luật tương ứng |
-| Trọng tâm | Quản trị, phối hợp, kiểm soát chương trình | Nhiệm vụ độc lập/giám sát/tư vấn theo khung áp dụng |
-| Independence | Cần phù hợp chức năng và xung đột lợi ích | Có thể có yêu cầu bắt buộc nghiêm ngặt hơn |
-| Reporting line | Theo governance charter | Có thể được quy định cụ thể |
-| Decision on purpose | Thường là tư vấn/challenge, tùy mandate | Không tự là business controller quyết định purposes |
-| Legal tasks | Phối hợp với legal/DPO khi có | Theo phạm vi được chỉ định và luật áp dụng |
-| Access to data | Least-privilege cho công việc | Được hỗ trợ phù hợp nhiệm vụ, không tự miễn confidentiality |
-| Conflict of interest | Phải quản lý | Có thể phải tránh các xung đột được luật xác định |
-| Operational implementation | Phối hợp owners, teams | Tư vấn/giám sát; không tự viết mọi control |
+| Source of authority | Appointment, policy, job description | Formal appointment and corresponding statutory requirements |
+| Focus | Program governance, coordination, operational oversight | Independent monitoring/advisory duties under applicable framework |
+| Independence | Must fit functional duties and conflict rules | May carry stricter mandatory statutory safeguards |
+| Reporting line | Per governance charter | May be legally specified |
+| Purpose decisions | Typically advisory/challenge, depending on mandate | Does not act as the business controller deciding purposes |
+| Legal tasks | Coordinates with legal/DPO if present | Within appointed mandate and applicable law |
+| Access to data | Least-privilege for job duties | Supported as needed for tasks, not exempt from confidentiality |
+| Conflict of interest | Must be managed | May require avoiding legally defined conflicts |
+| Operational implementation | Coordinates owners and teams | Advises/monitors; does not personally implement every control |
 
-### 2.3. Khi một người giữ cả hai vai trò
+### 2.3. When One Person Holds Both Roles
 
-Cần rà soát **tính tương thích chức năng, độc lập, nguồn lực và conflict-of-interest** theo luật và policy. Một người vừa quyết định mục đích/means của hoạt động xử lý vừa giám sát độc lập chính hoạt động đó có thể tạo xung đột.
+Review **functional compatibility, independence, resourcing, and conflicts of interest** against law and policy. Having the same person decide the purposes/means of processing while independently overseeing that exact processing creates a conflict.
 
-### 2.4. Không tự khẳng định quyền của DPO áp mọi nơi
+### 2.4. Do Not Assume DPO Rules Apply Universally
 
-Ví dụ dưới GDPR khi áp dụng, DPO có các yêu cầu riêng về nhiệm vụ, độc lập và báo cáo; nhưng nghĩa vụ của doanh nghiệp tại jurisdiction khác có thể khác. Không dùng bài học để thay việc phân tích luật hiện hành.
+For example, under GDPR when applicable, a DPO carries specific rules on tasks, independence, and reporting; obligations in other jurisdictions may differ. Never use this lesson as a substitute for analyzing applicable local laws.
 
-### 2.5. Khi không có DPO chính thức
+### 2.5. When There Is No Formal DPO
 
-Privacy officer vẫn có thể thiết lập inventory, training, review và escalation. Nếu luật yêu cầu chính thức bổ nhiệm một vai trò nào đó, cần người có thẩm quyền đánh giá và bổ nhiệm đúng, không gọi nội bộ “privacy officer” để coi đã đáp ứng nghĩa vụ.
+A privacy officer can still build inventories, training, reviews, and escalations. If law requires formal appointment of a specific statutory role, qualified legal authority must assess and complete a proper designation rather than labeling someone “privacy officer” internally and assuming statutory compliance is met.
 
-### 2.6. Cách viết trong governance charter
+### 2.6. How to Write It in a Governance Charter
 
 ~~~text
 Role designation: PRIVACY_OFFICER_INTERNAL
@@ -100,61 +100,61 @@ Escalation: designated governance executive or board channel
 Evidence: versioned decisions and scoped audit trail
 ~~~
 
-## 3. Mandate: vai trò có quyền làm gì?
+## 3. Mandate: What Is the Role Authorized to Do?
 
-### 3.1. Nếu không có mandate thì khó quản trị
+### 3.1. Governance Fails Without a Mandate
 
-Một privacy officer có thể phát hiện project thu thập sensitive fields quá mức nhưng không có quyền truy cập tài liệu, không được tham gia review và không có escalation path. Kết quả là role mang tính danh nghĩa.
+A privacy officer may discover a project over-collecting sensitive fields yet lack document access, review participation, and an escalation path. The role then becomes purely symbolic.
 
-### 3.2. Charter tối thiểu
+### 3.2. Minimum Charter Components
 
-| Thành phần | Nội dung cần có |
+| Component | Required content |
 |---|---|
-| Scope | Hệ thống, dữ liệu, vendors, regions, activities |
-| Authority to advise | Được đưa ý kiến vào thiết kế sản phẩm và data processing |
-| Right to information | Được yêu cầu inventory, purpose, flows và evidence hợp lệ |
-| Participation | Tham gia change review khi có privacy impact |
-| Escalation | Khi ý kiến không được xử lý, báo ai và theo thời hạn nào |
-| Access | Metadata và protected evidence với least privilege |
-| Reporting | Báo cáo risk và unresolved gaps đến lãnh đạo |
-| Independence | Tránh bị buộc hợp thức hóa quyết định sai |
-| Resourcing | Thời gian, công cụ, training, legal/security support |
-| Records | Decisions, exceptions, reviews và review expiry |
+| Scope | Systems, data categories, vendors, regions, activities |
+| Authority to advise | Right to provide input into product design and data processing |
+| Right to information | Authority to request valid inventories, purposes, flows, and evidence |
+| Participation | Involvement in change reviews with privacy impact |
+| Escalation | Whom to notify and within what SLA when advice goes unaddressed |
+| Access | Metadata and protected evidence under least privilege |
+| Reporting | Reporting risks and unresolved gaps to executive leadership |
+| Independence | Protection against pressure to rubber-stamp improper decisions |
+| Resourcing | Dedicated time, tooling, training, legal/security support |
+| Records | Decisions, exceptions, reviews, and review expirations |
 | Collaboration | Data owners, engineering, IT/security, legal, vendors |
-| Limitations | Ai quyết định cuối cùng và nghĩa vụ không thuộc role này |
+| Limitations | Who holds final decision authority and what lies outside this role |
 
-### 3.3. Advisory khác veto
+### 3.3. Advisory Authority Differs from Veto Power
 
-Một charter có thể giao privacy officer quyền yêu cầu review hoặc khuyến nghị tạm dừng một data flow chưa được phê duyệt. Quyền **veto**, ký release hay chấp nhận rủi ro phải được tổ chức quy định rõ, không suy từ title.
+A charter may grant the privacy officer authority to require a review or recommend pausing an unapproved data flow. **Veto power**, release sign-off, or risk acceptance must be explicitly defined by the organization rather than inferred from a title.
 
-### 3.4. Authority không được vượt luật hoặc role khác
+### 3.4. Authority Cannot Override Law or Other Roles
 
-Privacy officer không thể tự hợp thức hóa data transfer trái luật bằng chữ ký internal exception; legal risk acceptance không thay lawful basis, hợp đồng hoặc quyền của subject.
+A privacy officer cannot legitimize an unlawful data transfer via an internal exception signature; internal risk acceptance never replaces a lawful basis, contract, or subject rights.
 
-### 3.5. Quyền truy cập phục vụ review
+### 3.5. Access Rights for Reviews
 
-Cho phép xem data maps, field catalogs, code-level contracts, system settings và audit summaries đã được bảo vệ. Chỉ truy cập raw samples khi thật cần, có approval, purpose và retention.
+Grant access to data maps, field catalogs, code-level contracts, system configurations, and protected audit summaries. Access raw samples only when strictly necessary, with approval, scoped purpose, and retention limits.
 
-### 3.6. Mandate phải có tính liên tục
+### 3.6. Mandate Must Maintain Continuity
 
-Thay personnel, reorg, outsource vendor hay M&A có thể làm reporting lines đổi. Charter cần version, effective dates và ownership succession để workflow không mất người chịu trách nhiệm.
+Personnel turnover, reorganizations, outsourcing, or M&A can alter reporting lines. The charter needs versioning, effective dates, and role succession so workflows never lose accountability.
 
-## 4. Tính độc lập và xung đột lợi ích
+## 4. Independence and Conflicts of Interest
 
-### 4.1. Independence là điều kiện làm việc, không là quyền làm mọi thứ
+### 4.1. Independence Is a Working Condition, Not Unlimited Power
 
-Privacy review có giá trị khi có thể trình bày rủi ro và bất đồng mà không bị ép sửa findings cho phù hợp timeline. Nhưng reviewer phải có bằng chứng, hiểu business context và tôn trọng ranh giới trách nhiệm.
+Privacy reviews have value only when reviewers can surface risks and dissent without being pressured to rewrite findings to match a launch date. At the same time, reviewers must rely on evidence, understand business context, and respect role boundaries.
 
-### 4.2. Các conflict phổ biến
+### 4.2. Common Conflicts of Interest
 
-- Người quyết định thu thêm dữ liệu cũng là người tuyên bố mọi lần thu đều cần thiết.
-- Người chịu KPI doanh thu bằng behavioral targeting tự phê duyệt không có privacy risk.
-- Technical lead thiết kế exception READ_ALL tự đóng finding về access policy.
-- Vendor manager ký hợp đồng rồi tự tuyên bố đã kiểm toàn bộ onward use.
-- Privacy officer bị tính KPI hoàn toàn theo số feature được duyệt thay vì risk visibility.
-- Người giữ chức năng DPO theo luật lại đồng thời quyết định purposes/means tạo xung đột theo luật áp dụng.
+- The person deciding to collect additional data also certifies every collection is necessary.
+- An executive carrying revenue KPIs tied to behavioral targeting self-approves zero privacy risk.
+- A technical lead who designed a `READ_ALL` exception closes the access policy finding themselves.
+- A vendor manager signs a contract and unilaterally declares all onward uses checked.
+- A privacy officer's KPI is tied purely to number of features approved rather than risk visibility.
+- A statutory DPO simultaneously determines processing purposes/means, creating a legal conflict.
 
-### 4.3. Separation of duties
+### 4.3. Separation of Duties
 
 ~~~mermaid
 flowchart TD
@@ -169,21 +169,21 @@ flowchart TD
     V --> R["Reporting, exceptions, follow-up"]
 ~~~
 
-### 4.4. Khi tổ chức nhỏ không đủ người
+### 4.4. When Small Organizations Lack Staff
 
-Áp compensating controls: external advisor, periodic independent review, documented conflict, executive escalation, read-only audit và random sample verification. Không tuyên bố hoàn toàn độc lập khi cùng người tự quyết và tự kiểm.
+Apply compensating controls: external advisors, periodic independent reviews, documented conflict disclosures, executive escalation, read-only audits, and random sample verification. Never claim full independence when the same individual decides and verifies.
 
-### 4.5. Tranh luận phải được ghi nhận
+### 4.5. Disagreements Must Be Recorded
 
-Privacy officer có thể khuyến nghị chỉ thu email, business owner muốn thêm birthdate. Nếu quyết định cuối cùng khác khuyến nghị, ghi rationale, legal constraints, data minimization alternatives, risk owner và follow-up; không xóa dấu vết bất đồng.
+The privacy officer may recommend collecting only email while the business owner wants birthdate too. If the final decision diverges from privacy advice, record the rationale, legal constraints, data minimization alternatives, risk owner, and follow-up; never erase records of dissent.
 
-### 4.6. Không phụ thuộc một người
+### 4.6. Avoid Single-Person Dependency
 
-Tạo privacy champions, data stewards và role backups, nhưng giữ một accountability chain rõ. Distributed responsibility không được biến thành “mọi người chịu trách nhiệm” nên cuối cùng không ai chịu.
+Build privacy champions, data stewards, and backup roles while preserving a clear accountability chain. Distributed responsibility must never devolve into “everyone is responsible” where nobody actually answers.
 
-## 5. RACI: ai chịu trách nhiệm thực sự?
+## 5. RACI: Who Truly Owns Each Responsibility?
 
-Các vai trò giả định:
+Illustrative roles:
 - **PO:** Privacy officer.
 - **BO:** Business/process owner.
 - **DO:** Data owner/steward.
@@ -192,22 +192,22 @@ Các vai trò giả định:
 - **LEG:** Legal/compliance.
 - **VEND:** Vendor/procurement.
 - **EXEC:** Executive/risk authority.
-- **DPO:** Statutory DPO nếu có và đúng thẩm quyền.
+- **DPO:** Statutory DPO if present and within authority.
 
-**R** = Responsible thực hiện; **A** = Accountable chịu trách nhiệm quyết định/kết quả; **C** = Consulted; **I** = Informed.
+**R** = Responsible for execution; **A** = Accountable for decision/outcome; **C** = Consulted; **I** = Informed.
 
-### 5.1. RACI minh họa
+### 5.1. Illustrative RACI
 
-| Hoạt động | A | R | C | I |
+| Activity | A | R | C | I |
 |---|---|---|---|---|
-| Xác định purpose nghiệp vụ | BO | BO | PO, LEG, DO | ENG, SEC |
-| Kiểm kê hệ thống và lineage | DO/BO theo charter | ENG, DO | PO, SEC | EXEC |
+| Define business purpose | BO | BO | PO, LEG, DO | ENG, SEC |
+| Inventory systems and lineage | DO/BO per charter | ENG, DO | PO, SEC | EXEC |
 | Classification/field labeling | DO | DO, ENG | PO, SEC | BO |
 | Data necessity/minimization review | BO | BO, ENG | PO, DO, LEG | SEC |
-| Legal basis/notice determination | Thẩm quyền theo tổ chức | LEG/BO | PO, DPO nếu có | ENG |
+| Legal basis/notice determination | Organizational authority | LEG/BO | PO, DPO if present | ENG |
 | Access/masking controls | ENG/SEC owner | ENG | DO, PO, SEC | BO |
-| Retention schedule approval | BO/LEG theo policy | DO, LEG, ENG | PO, SEC | EXEC |
-| Delete implementation | ENG/lifecycle owner | ENG | PO, LEG, DO | BO |
+| Retention schedule approval | BO/LEG per policy | DO, LEG, ENG | PO, SEC | EXEC |
+| Deletion implementation | ENG/lifecycle owner | ENG | PO, LEG, DO | BO |
 | Vendor processing agreement | VEND/LEG authority | LEG, VEND | PO, SEC, BO | ENG |
 | Privacy change assessment | BO/risk decision owner | PO, BO | LEG, SEC, ENG | EXEC |
 | Incident technical containment | SEC/incident lead | SEC, ENG | PO, LEG | EXEC |
@@ -215,61 +215,61 @@ Các vai trò giả định:
 | Monitoring and issue reporting | PO governance owner | PO, SEC, DO | ENG | EXEC |
 | Risk acceptance/exception | Authorized EXEC/risk owner | Requesting BO | PO, LEG, SEC | Audit |
 
-RACI này không là chuẩn pháp lý; việc chọn A đúng phải tương thích charter, luật và operational ownership. Nếu một row có nhiều A trong sơ đồ nội bộ, xác định chính xác một accountable authority **theo quyết định cụ thể**, không để hai người cùng tưởng bên kia chịu trách nhiệm.
+This RACI is not a legal standard; assigning **A** correctly must match the organizational charter, law, and operational ownership. If a row lists multiple candidate A roles in an internal draft, designate exactly one accountable authority **per specific decision**, preventing two teams from assuming the other owns it.
 
-### 5.2. Privacy officer không phải người luôn phê duyệt cuối
+### 5.2. The Privacy Officer Is Not Always the Final Approver
 
-Người xác định purpose/means hoặc chấp nhận risk theo governance có thể là process owner hoặc executive; privacy officer làm **challenge, review, evidence và escalation**. Các tổ chức có thể phân quyền mạnh hơn nhưng phải ghi rõ.
+Depending on governance, the party determining purpose/means or accepting risk may be the process owner or an executive; the privacy officer performs **challenge, review, evidence tracking, and escalation**. Organizations may grant stronger authority, provided it is documented clearly.
 
-### 5.3. Cần owner cho từng data flow, không chỉ phòng ban
+### 5.3. Owners Are Needed per Data Flow, Not Just per Department
 
-Một order-status event có thể đi qua app, queue, BI và vendor. Mỗi processing activity/copy cần operational owner và privacy contact; một department label chung không đủ.
+An order-status event may traverse an app, queue, BI warehouse, and vendor. Every processing activity/copy needs an operational owner and privacy contact; a broad department name is insufficient.
 
-### 5.4. Review separation
+### 5.4. Separation of Reviews
 
-Requester/approver và verifier không nên là cùng người cho high-risk exceptions; nếu bắt buộc kiêm nhiệm, ghi conflict và bổ sung audit độc lập.
+Requester/approver and verifier should not be the same person for high-risk exceptions; if dual roles are unavoidable, document the conflict and add independent audit checks.
 
-### 5.5. DPO nếu có
+### 5.5. Statutory DPO (If Present)
 
-Không ép DPO phải chịu A cho mọi control technical. DPO duties phải được map theo applicable requirements và role charter; organizational accountability vẫn thuộc appropriate controller/processor.
+Do not force a DPO to hold **A** for every technical control. DPO duties must align with applicable statutory requirements and the role charter; organizational accountability remains with the appropriate controller/processor.
 
-### 5.6. Kiểm RACI bằng tình huống thực
+### 5.6. Stress-Testing RACI with Real Scenarios
 
-Nếu unclassified support notes bị xuất sang model provider, ai có quyền dừng egress, ai rà lawful processing, ai dọn copies, ai báo lãnh đạo và ai xác minh remediation? Nếu bảng không trả lời được, governance chưa vận hành.
+If unclassified support notes leak to a model provider, who has authority to halt egress, who reviews lawful processing, who cleans up copies, who briefs executives, and who verifies remediation? If the table cannot answer, governance is not yet operational.
 
-## 6. Hệ thống quản trị privacy nằm ở đâu trong tổ chức?
+## 6. Where Does Privacy Governance Sit in the Organization?
 
-### 6.1. Mô hình tập trung
+### 6.1. Centralized Model
 
-Một privacy office điều phối policy, risk assessments, vendor reviews và reporting. Ưu điểm là tính nhất quán; rủi ro là bottleneck nếu mọi thay đổi nhỏ đều cần một người duyệt.
+A central privacy office coordinates policy, risk assessments, vendor reviews, and reporting. Advantage: consistency; risk: becoming a bottleneck if every minor change awaits one approver.
 
-### 6.2. Mô hình liên kết
+### 6.2. Federated Model
 
-Privacy officer trung tâm + privacy champions trong product/engineering + data stewards. Dễ scale nhưng cần taxonomy, metrics, escalation và quality gates chung.
+A central privacy officer works with privacy champions embedded in product/engineering and data stewards. Scales well, provided shared taxonomy, metrics, escalations, and quality gates exist.
 
-### 6.3. Mô hình theo khu vực/nhóm sản phẩm
+### 6.3. Regional / Product-Group Model
 
-Regional privacy leads tham gia business context/laws; central policy giữ baseline. Cần ownership khi cross-border flows, SaaS account hoặc shared platform liên quan nhiều đơn vị.
+Regional privacy leads supply business context and local legal knowledge; central policy sets the baseline. Clear ownership is vital when cross-border flows, SaaS accounts, or shared platforms cross business units.
 
-### 6.4. Three-lines kiểu chức năng
+### 6.4. Functional Three-Lines Reference
 
-Product/data/engineering vận hành controls; privacy/risk/compliance chức năng thứ hai tư vấn/challenge và monitor; independent internal audit chức năng khác kiểm chứng. Đây là mô hình tham khảo, không bắt buộc mọi tổ chức phải áp y hệt.
+Product/data/engineering operate controls; privacy/risk/compliance in the second function advise, challenge, and monitor; independent internal audit provides separate assurance. This is a reference model, not mandatory identically for every organization.
 
-### 6.5. Không tự khẳng định internal audit đã xác minh
+### 6.5. Never Claim Internal Audit Verified Self-Assessments
 
-Một report của privacy officer có thể chứa self-assessment; nếu chưa có independent review, ghi rõ “self-reported/control-owner attested”, không gọi là independently audited.
+A privacy officer report may contain self-assessments; if independent verification has not occurred, label it “self-reported/control-owner attested”, never “independently audited”.
 
-### 6.6. Privacy trong SDLC
+### 6.6. Privacy in the SDLC
 
-Nên có privacy acceptance criteria tại product design, schema change, API contract, analytics/AI integration và release gate, để không đợi cuối quý mới phát hiện data đã chia sẻ.
+Embed privacy acceptance criteria at product design, schema change, API contracts, analytics/AI integration, and release gates rather than discovering unapproved sharing at quarter-end.
 
-## 7. Data inventory: privacy officer cần nhìn thấy điều gì?
+## 7. Data Inventory: What Must the Privacy Officer See?
 
-### 7.1. Không thể quản trị thứ không biết tồn tại
+### 7.1. You Cannot Govern What You Do Not Know Exists
 
-Inventory nên nêu source systems, datasets/fields, data categories, data subject types, business purposes, owners, recipients, regions, retention anchors, labels và copies.
+The inventory should document source systems, datasets/fields, data categories, data subject types, business purposes, owners, recipients, regions, retention anchors, labels, and copies.
 
-### 7.2. Data flow graph
+### 7.2. Data Flow Graph
 
 ~~~mermaid
 flowchart LR
@@ -289,200 +289,200 @@ flowchart LR
     P --> T
 ~~~
 
-### 7.3. Privacy officer nên yêu cầu các thông tin nào?
+### 7.3. What Metadata Should the Privacy Officer Require?
 
-| Metadata | Quyết định hỗ trợ |
+| Metadata | Decision supported |
 |---|---|
-| Asset and field IDs | Biết dữ liệu nào tồn tại |
-| Classification and label version | Xác định mức bảo vệ |
-| Purpose and legal review reference | Có lý do xử lý nào |
-| Data owner/business process | Ai giải trình necessity |
-| Source and derived lineage | Các bản sao ở đâu |
-| Recipients and subprocessors | Chia sẻ với ai |
-| Data-subject categories | Ai có thể bị ảnh hưởng |
-| Region/access and transfer paths | Dữ liệu xử lý ở đâu |
-| Retention trigger and exceptions | Khi nào giữ/xóa |
-| Security controls and gaps | Protection effective chưa |
-| Last inventory verification | Metadata còn đáng tin không |
-| Evidence/source of assertion | Ai xác nhận và lúc nào |
+| Asset and field IDs | Know what data exists |
+| Classification and label version | Determine protection tier |
+| Purpose and legal review reference | Identify valid processing basis |
+| Data owner/business process | Who accounts for necessity |
+| Source and derived lineage | Where copies live |
+| Recipients and subprocessors | With whom data is shared |
+| Data-subject categories | Who may be impacted |
+| Region/access and transfer paths | Where data is processed |
+| Retention trigger and exceptions | When to retain or delete |
+| Security controls and gaps | Whether protections are effective |
+| Last inventory verification | Whether metadata stays trustworthy |
+| Evidence/source of assertion | Who confirmed it and when |
 
-### 7.4. Discovery độc lập với catalog
+### 7.4. Discovery Independent of the Catalog
 
-Nếu catalog chỉ chứa 1.000 assets đã được đăng ký, coverage 100% nhãn không nói gì về 200 assets chưa được discover. Privacy officer cần **data map completeness metrics** và unreachable-source list.
+If the catalog lists only 1,000 registered assets, 100% label coverage says nothing about 200 undiscovered assets. The privacy officer needs **data map completeness metrics** and an unreachable-source list.
 
-### 7.5. Inventory không là full raw copy
+### 7.5. An Inventory Is Not a Full Raw Copy
 
-Không yêu cầu teams đưa toàn production data vào governance spreadsheet để kiểm. Metadata-first, least privilege và scoped protected sampling khi cần.
+Do not ask teams to dump production data into a governance spreadsheet for review. Metadata-first, least privilege, and scoped protected sampling where necessary.
 
-### 7.6. Kiểm kê theo vòng đời
+### 7.6. Inventorying Across the Lifecycle
 
-Create/collect, store, access, use, share, derive, log, cache, backup, restore, return, delete. Một dữ liệu không còn ở primary có thể vẫn trong SaaS export, DLQ hoặc backup.
+Create/collect, store, access, use, share, derive, log, cache, backup, restore, return, delete. Data removed from primary storage can linger in SaaS exports, DLQs, or backups.
 
-## 8. Phân loại dữ liệu và data labeling: trách nhiệm privacy officer
+## 8. Data Classification and Labeling: Privacy Officer Responsibilities
 
-### 8.1. Privacy officer không nhất thiết tự gắn mọi label
+### 8.1. The Privacy Officer Need Not Manually Label Every Field
 
-Data steward/owner biết semantics của dữ liệu; security góp control definitions; privacy officer đảm bảo taxonomy và policy nhất quán với sensitivity, purpose và subject impacts.
+Data stewards/owners understand data semantics; security defines technical controls; the privacy officer ensures taxonomy and policies align consistently with sensitivity, purpose, and subject impact.
 
-### 8.2. Taxonomy minh họa
+### 8.2. Illustrative Taxonomy
 
-| Nhãn | Ý nghĩa minh họa | Governance expectation |
+| Label | Illustrative meaning | Governance expectation |
 |---|---|---|
-| PUBLIC_APPROVED | Được công bố trong scope cụ thể | Verify public release purpose |
-| INTERNAL | Nội bộ, chưa công bố | Role/recipient controls |
-| CONFIDENTIAL | Thông tin nhạy cảm của tổ chức/cá nhân | Need-to-know and sharing restrictions |
-| RESTRICTED_PERSONAL | Data subject-sensitive theo policy | Stronger field/record/purpose controls |
-| HIGHLY_RESTRICTED | Rủi ro cao cần bảo vệ bổ sung | Explicit approvals, rigorous access/monitoring |
-| UNKNOWN/UNLABELED | Chưa có quyết định đáng tin | Restrict/review, not auto PUBLIC |
-| EXEMPT_APPROVED | Được miễn yêu cầu cụ thể có phạm vi | Scope/owner/expiry, not PUBLIC |
+| PUBLIC_APPROVED | Approved for release in defined scope | Verify public release purpose |
+| INTERNAL | Internal, not public | Role/recipient controls |
+| CONFIDENTIAL | Sensitive organizational/personal info | Need-to-know and sharing restrictions |
+| RESTRICTED_PERSONAL | Subject-sensitive per policy | Stronger field/record/purpose controls |
+| HIGHLY_RESTRICTED | High risk needing extra safeguards | Explicit approvals, rigorous access/monitoring |
+| UNKNOWN/UNLABELED | No trustworthy decision yet | Restrict/review, never auto PUBLIC |
+| EXEMPT_APPROVED | Exempt from specific rule with scope | Scope/owner/expiry, not PUBLIC |
 
-Taxonomy thực tế có thể khác; không tự coi các nhãn trên là phân loại theo một đạo luật cụ thể.
+Real taxonomies vary; never treat these labels as statutory classifications under any specific law.
 
-### 8.3. Nhãn cần xuất hiện ở field và copy
+### 8.3. Labels Must Persist Across Fields and Copies
 
-Một table có label RESTRICTED nhưng new JSON field không có classification; một dataset xuất CSV có thể mất nhãn. Privacy officer nên kiểm **lineage, propagation rules và unknown handling**.
+A table may be labeled `RESTRICTED`, yet a new JSON field lacks classification; a CSV export may drop labels. The privacy officer should verify **lineage, propagation rules, and unknown handling**.
 
-### 8.4. Classification không thay purpose
+### 8.4. Classification Does Not Replace Purpose
 
-Một field đã được gắn INTERNAL không tự cho phép dùng làm marketing analytics. Policy cần kiểm both **sensitivity** và **permitted use**.
+A field labeled `INTERNAL` is not automatically authorized for marketing analytics. Policies must check both **sensitivity** and **permitted use**.
 
-### 8.5. Sai nhãn và mất nhãn phải có remediation
+### 8.5. Mislabeling and Missing Labels Require Remediation
 
-Nếu field có actual PII nhưng gắn PUBLIC, cần review past disclosures/exports, không chỉ sửa catalog. Nếu detection rule false positive, kiểm approved oracle và vẫn bảo vệ các categories khác.
+If a field holding actual PII is labeled `PUBLIC`, review historical disclosures/exports as well, not just the catalog entry. If a detection rule fires a false positive, verify against an approved oracle while keeping other categories protected.
 
-### 8.6. Chủ trương dữ liệu UNKNOWN
+### 8.6. Stance on UNKNOWN Data
 
-Không tự downgrade UNKNOWN → PUBLIC để giảm ticket. Tạo owner review, safe interim controls, exception approval và kiểm việc label mới có hiệu lực ở runtime.
+Never auto-downgrade `UNKNOWN -> PUBLIC` just to clear ticket queues. Require owner review, safe interim controls, exception approval, and runtime verification of new labels.
 
-## 9. Data minimization: câu hỏi privacy officer cần hỏi
+## 9. Data Minimization: Questions the Privacy Officer Must Ask
 
-### 9.1. Không chỉ hỏi “có thu được không?”
+### 9.1. Beyond “Can We Collect It?”
 
-Cần hỏi:
-- Mục đích nghiệp vụ cụ thể là gì?
-- Field này là **necessary**, optional hay collected “phòng khi cần”?
-- Có thể hoàn thành bằng reference/token/aggregate thay raw?
-- Có cần thu từ toàn bộ subjects hay chỉ subset?
-- Cần giữ bao lâu, dựa time anchor nào?
-- Ai cần read/write/export và ở môi trường nào?
-- Có cần chia sẻ cho third party không?
-- Có thể giảm precision/granularity hoặc compute tại nguồn không?
-- Nếu field bị bỏ, chức năng quan trọng nào thực sự hỏng?
-- Dữ liệu có tồn tại trong logs, test artifacts, backups và AI context không?
+Ask:
+- What is the specific business purpose?
+- Is this field **necessary**, optional, or collected “just in case”?
+- Can a reference, token, or aggregate replace raw data?
+- Does it need to be collected from all subjects or only a subset?
+- How long must it be kept, and from what time anchor?
+- Who needs read/write/export access, and in which environments?
+- Does it need to be shared with third parties?
+- Can precision/granularity be reduced or computed at the source?
+- If the field is omitted, which core function genuinely breaks?
+- Does the data end up in logs, test artifacts, backups, and AI contexts?
 
-### 9.2. Necessity matrix minh họa
+### 9.2. Illustrative Necessity Matrix
 
-| Use case | Cần | Không mặc nhiên cần |
+| Use case | Needed | Not needed by default |
 |---|---|---|
-| Order status notice | orderRef, status, approved channel | Full customer profile, tax ID |
-| Assigned delivery | Minimal stop/contact approved | Fraud notes, unrelated history |
-| Customer support | Assigned ticket and relevant excerpt | Full tenant DB |
-| Revenue KPI | Time bucket, totals/aggregates | Raw names/contact |
-| Security audit | Opaque actor/action/time/reason | Full request payload |
-| QA test | Synthetic scenario with valid relations | Raw customer records |
-| Incident forensics | Scoped evidence under authority | Unbounded copy of production |
+| Order status notice | `orderRef`, status, approved channel | Full customer profile, tax ID |
+| Assigned delivery | Minimal approved stop/contact details | Fraud notes, unrelated history |
+| Customer support | Assigned ticket and relevant excerpt | Entire tenant DB |
+| Revenue KPI | Time bucket, totals/aggregates | Raw names/contacts |
+| Security audit | Opaque actor/action/time/reason | Full request payloads |
+| QA testing | Synthetic scenarios with valid relations | Raw customer records |
+| Incident forensics | Scoped evidence under authority | Unbounded production copy |
 
-### 9.3. Privacy officer cần thách thức giả định
+### 9.3. The Privacy Officer Must Challenge Assumptions
 
-“Sales cần toàn bộ birthdates để phân khúc” chưa đủ. Yêu cầu outcome, alternative, lawful review, data class, recipients và retention. Nếu chỉ cần age band được phê duyệt, không thu full date by default.
+“Sales needs full birthdates for segmentation” is not enough. Ask for the intended outcome, alternatives, lawful review, data classes, recipients, and retention. If an approved age band suffices, do not collect full dates by default.
 
-### 9.4. Minimize trước khi chuyển
+### 9.4. Minimize Before Transferring
 
-Gửi raw source sang analytics vendor rồi yêu cầu vendor lọc có thể đã tạo disclosure. Ưu tiên source-side aggregate/projection và recipient/purpose gate.
+Shipping raw source records to an analytics vendor and asking the vendor to filter may already constitute over-disclosure. Favor source-side aggregation/projection and recipient/purpose gates.
 
-### 9.5. Thử nghiệm hiệu quả nghiệp vụ
+### 9.5. Test Business Utility Too
 
-Data minimization phải có positive functionality tests. Một tính năng không chạy vì bỏ hết fields không là kết quả hoàn hảo; tìm minimal necessary set được phê duyệt.
+Data minimization requires positive functionality tests. Breaking a feature by stripping all fields is not success; find the approved minimum necessary set.
 
-### 9.6. Chú ý derived data
+### 9.6. Watch Derived Data
 
-Hash, tokens, embeddings và scores có thể linkable. Privacy officer cần lifecycle/recipient review cho derivatives, không mặc định dữ liệu transform là anonymous.
+Hashes, tokens, embeddings, and scores can remain linkable. The privacy officer must review lifecycle and recipients for derivatives rather than assuming transformed data is anonymous.
 
-## 10. Processing purposes và legal review: ai quyết định?
+## 10. Processing Purposes and Legal Review: Who Decides?
 
-### 10.1. Purpose phải cụ thể và có owner
+### 10.1. Purposes Must Be Specific and Owned
 
-“Improve service” quá rộng để kết luận mọi use đều được phép. Cần phân biệt operational reliability, support, analytics, marketing, profiling, AI evaluation/training và security events.
+“Improve service” is too vague to justify every use. Distinguish operational reliability, support, analytics, marketing, profiling, AI evaluation/training, and security events.
 
-### 10.2. Purpose khác legal basis, consent và role
+### 10.2. Purpose Differs from Legal Basis, Consent, and Role
 
-| Khái niệm | Câu hỏi |
+| Concept | Question |
 |---|---|
-| Business purpose | Xử lý để đạt kết quả cụ thể nào? |
-| Lawful basis/other legal condition | Có căn cứ/yêu cầu hợp lệ theo luật áp dụng không? |
-| Consent/notice | Cần thông báo/chấp thuận hay cơ chế khác khi áp dụng? |
-| Processing role | Ai quyết định purposes/means, ai xử lý theo instructions? |
-| Authorization | Principal nào được thực hiện action nào? |
-| Data minimization | Những fields nào thật cần? |
-| Retention | Dữ liệu còn cần/được phép giữ bao lâu? |
-| Contract purpose | Bên nhận được làm gì và bị cấm làm gì? |
+| Business purpose | Processed to achieve which concrete outcome? |
+| Lawful basis/other legal condition | Is there a valid ground/requirement under applicable law? |
+| Consent/notice | Is notice/consent or another mechanism required when applicable? |
+| Processing role | Who determines purposes/means, and who processes under instructions? |
+| Authorization | Which principal may perform which action? |
+| Data minimization | Which fields are genuinely needed? |
+| Retention | How long is data needed/permitted to be kept? |
+| Contract purpose | What may the recipient do and what is prohibited? |
 
-Một approval cho purpose không tự trả lời các câu hỏi còn lại.
+Approving a purpose does not automatically answer the remaining questions.
 
-### 10.3. Privacy officer thường điều phối và phản biện
+### 10.3. The Privacy Officer Coordinates and Challenges
 
-Business owner xác định mục đích và necessity; legal/DPO nếu có đánh giá nghĩa vụ; privacy officer giúp bảo đảm tài liệu và controls khớp nhau, escalates khi purpose creep.
+Business owners define purpose and necessity; legal/DPO (when present) assess obligations; the privacy officer ensures documentation and controls match and escalates purpose creep.
 
-### 10.4. Purposes phải versioned
+### 10.4. Purposes Must Be Versioned
 
-Khi feature CRM bổ sung AI summary, data categories/recipients và training/evaluation terms có thể đổi. Không tự mở rộng prior approval; có change review với effective date và owners.
+When a CRM feature adds AI summarization, data categories, recipients, and training/evaluation terms may shift. Never silently stretch an earlier approval; run a change review with effective dates and owners.
 
-### 10.5. Consent/restriction có lifecycle
+### 10.5. Consent/Restriction Has a Lifecycle
 
-Nếu use case phụ thuộc consent hoặc eligibility và trạng thái đổi, future processing may need stop, queues/caches may need handling. Không tự coi rút consent xóa mọi statutory/security records — xử lý theo luật/policy áp dụng.
+If a use case relies on consent or eligibility and status changes, future processing may need to halt and queues/caches handled. Never assume withdrawing consent deletes statutory or security records — handle according to applicable law and policy.
 
-### 10.6. Không tự viết legal conclusion bằng mã
+### 10.6. Do Not Encode Legal Conclusions as Code Flags
 
-Một field policy như lawfulBasis=TRUE do developer ghi không tạo legal authorization. Cần authoritative approved decision/terms, audit và current controls.
+A policy field such as `lawfulBasis=TRUE` entered by a developer does not create legal authorization. Authoritative approved decisions/terms, audit trails, and live controls are required.
 
-## 11. Privacy by design: tham gia từ lúc nào?
+## 11. Privacy by Design: When to Engage?
 
-### 11.1. Review từ thiết kế, không chỉ trước phát hành
+### 11.1. Review at Design Time, Not Just Before Launch
 
-Một thay đổi API thêm birthdate hoặc một pipeline gửi ticket text sang AI provider cần được đánh giá trước khi copy raw data. Nếu privacy chỉ tham gia sau go-live, việc thu hồi từ logs, backups và vendors khó hơn.
+An API change adding `birthdate` or a pipeline streaming ticket text to an AI provider needs evaluation before raw copying begins. Engaging privacy only post-go-live makes purging logs, backups, and vendor copies far harder.
 
-### 11.2. Các checkpoints
+### 11.2. Checkpoints
 
-| Giai đoạn | Privacy officer cần hỏi/yêu cầu |
+| Phase | What the privacy officer asks / requires |
 |---|---|
-| Product discovery | Business outcome và alternatives ít dữ liệu hơn? |
+| Product discovery | Business outcome and lower-data alternatives? |
 | Data design | Field categories, minimization, source owner |
 | Architecture | Data flow, recipients, isolation, copies, retention |
-| Threat/privacy risk | Linkability, inference, unexpected use, subject impact |
-| API/schema review | Typed DTO, unknown fields, purpose enforcement |
+| Threat/privacy risk | Linkability, inference, unexpected use, subject harm |
+| API/schema review | Typed DTOs, unknown fields, purpose enforcement |
 | Implementation | Masking, access policies, default settings |
 | Test | Synthetic fixtures, positive/negative privacy regression |
 | Release | Approved review scope, blockers/known gaps |
 | Operations | Monitoring, incident/DSAR/deletion readiness |
-| Change | New fields/AI/vendors/terms triggers |
+| Change | Triggers for new fields/AI/vendors/terms |
 
-### 11.3. Design question mẫu
+### 11.3. Sample Design Question
 
-Một feature recommendation muốn raw order history ba năm. Privacy officer nên hỏi có thể dùng recent purchases, product category aggregates hoặc on-device computation không; audit outcomes và retention impact của từng phương án.
+A recommendation feature asks for three years of raw order history. The privacy officer should ask whether recent purchases, product category aggregates, or on-device computation suffice; examine audit outcomes and retention impacts of each option.
 
-### 11.4. Default settings
+### 11.4. Default Settings
 
-Một optional analytics/AI setting có thể thay mục đích, recipients hoặc retention. Privacy officer cần review defaults và customer-facing controls trong plan/version thực; không suy mọi SaaS mặc định train hoặc không train.
+An optional analytics/AI toggle can alter purposes, recipients, or retention. The privacy officer must check defaults and customer-facing controls in the actual plan/version; never assume every SaaS trains—or never trains—by default.
 
-### 11.5. Feature flags không thay policy
+### 11.5. Feature Flags Do Not Replace Policy
 
-Một feature được tắt trong UI nhưng SDK vẫn gửi metadata; test actual serialized bytes và provider paths, logs/observability, error cases.
+A feature turned off in UI may still emit SDK metadata; test actual serialized bytes, provider paths, logs/observability, and error paths.
 
-### 11.6. Không chỉ xây biểu mẫu
+### 11.6. Do Not Just Build Checklists
 
-A checklist “privacy reviewed” không chứng minh gateway chặn raw fields. Privacy acceptance criteria phải quan sát được tại PEP, source, copy và external sink, có verifier.
+A “privacy reviewed” checkbox does not prove the gateway blocks raw fields. Privacy acceptance criteria must be observable at PEPs, sources, copies, and external sinks, backed by a verifier.
 
-## 12. Privacy impact/risk assessment và DPIA khi áp dụng
+## 12. Privacy Impact/Risk Assessments and DPIA When Applicable
 
-### 12.1. Mục đích của assessment
+### 12.1. Purpose of Assessment
 
-Xác định hoạt động xử lý, necessity/proportionality, tác động đến subjects, rủi ro và các biện pháp giảm thiểu. Privacy officer có thể điều phối/tư vấn; các nghĩa vụ về DPIA, nội dung và trách nhiệm cuối cùng tùy luật.
+Identify processing activities, necessity/proportionality, impacts on individuals, risks, and mitigations. The privacy officer may coordinate or advise; formal DPIA obligations, contents, and final accountability depend on applicable law.
 
-### 12.2. Screening không mặc định thay full assessment
+### 12.2. Screening Does Not Automatically Replace Full Assessment
 
-Một intake questionnaire giúp nhận diện triggers như sensitive categories, profiling, large-scale processing, systematic monitoring, new AI uses, cross-border/third parties hoặc vulnerable groups. Nếu high risk, escalates đến review sâu hơn phù hợp quy định.
+An intake questionnaire catches triggers such as sensitive categories, profiling, large-scale processing, systematic monitoring, new AI uses, cross-border/third parties, or vulnerable groups. High-risk triggers escalate to deeper assessment as required.
 
-### 12.3. Assessment outline
+### 12.3. Assessment Outline
 
 ~~~text
 Assessment reference and effective version
@@ -500,44 +500,44 @@ Review, mitigation, decision and escalation
 Change triggers, expiry and re-review
 ~~~
 
-### 12.4. Tách risk to individuals khỏi risk to business
+### 12.4. Separate Risk to Individuals from Business Risk
 
-Mất doanh thu, regulatory sanctions hoặc downtime là yếu tố quan trọng, nhưng privacy impact assessment cũng xem mất quyền kiểm soát dữ liệu, profiling sai, linkability, discrimination, identity exposure hoặc harm khác với subjects.
+Lost revenue, regulatory sanctions, or downtime matter, yet a privacy impact assessment must also examine loss of data control, flawed profiling, linkability, discrimination, identity exposure, or other harms to data subjects.
 
-### 12.5. Privacy officer không tự chấp nhận mọi residual risk
+### 12.5. The Privacy Officer Does Not Unilaterally Accept All Residual Risk
 
-Ai được sign off tùy charter và nghĩa vụ. Với các trường hợp cần prior consultation/approval theo luật, internal business risk acceptance không tự thay quy trình bắt buộc.
+Who signs off depends on the charter and obligations. Where law requires prior consultation/approval, internal business risk acceptance cannot substitute for mandatory statutory procedures.
 
-### 12.6. Khi chưa đủ dữ liệu
+### 12.6. When Evidence Is Insufficient
 
-Mark UNKNOWN, owner, request for evidence, interim restrictions và decision deadline. Không điền LOW RISK chỉ để complete assessment.
+Mark `UNKNOWN`, assign an owner, request evidence, impose interim restrictions, and set a decision deadline. Never fill in `LOW RISK` merely to complete a form.
 
-## 13. Từ risk assessment đến control ownership
+## 13. From Risk Assessment to Control Ownership
 
-### 13.1. Mỗi risk cần control cụ thể
+### 13.1. Every Risk Needs a Concrete Control
 
-“Rủi ro chia sẻ quá mức cho analytics” không được giải quyết bằng một câu “will ensure privacy”. Phải gắn với source-side field allowlist, recipient gate, event topic separation, purpose approvals, tests và monitoring.
+“Risk of over-sharing with analytics” is not solved by writing “will ensure privacy”. It must bind to a source-side field allowlist, recipient gate, topic separation, purpose approvals, tests, and monitoring.
 
-### 13.2. Risk-to-control matrix
+### 13.2. Risk-to-Control Matrix
 
 | Risk | Control | Owner | Evidence |
 |---|---|---|---|
-| API gửi thừa contact | Typed minimal DTO + serializer test | API team | Actual test bytes |
+| API emits extra contact fields | Typed minimal DTO + serializer test | API team | Actual test bytes |
 | Cross-tenant access | Resource/tenant authorization | App/security | BOLA/DB tests |
-| Unclassified new field | Schema-label gate | Data platform | Drift finding |
+| Unclassified new field | Schema-label gate | Data platform | Drift findings |
 | DLP false negative | Positive sensitive fixtures | Detector team | Recall regression |
-| Too-broad masking | Safe field projection | Feature owner | Positive business test |
-| Old data in test | Synthetic-first/sanitization | QA/data owner | Data provenance |
+| Over-broad masking | Safe field projection | Feature owner | Positive business test |
+| Live data in tests | Synthetic-first/sanitization | QA/data owner | Data provenance |
 | Raw telemetry | Safe logging config | Platform/SRE | Test sink checks |
 | Unbounded vendor logs | Service-specific terms/config | Procurement/vendor owner | Contract/config evidence |
 | Delete only primary | Copy graph + cleanup orchestration | Lifecycle owner | Per-target status |
 | Backup restore resurrection | Current restriction reconcile | DR owner | Isolated restore test |
 
-### 13.3. Control owner phải được xác định ở mức thực thi
+### 13.3. Control Owners Must Be Defined at Execution Granularity
 
-Privacy officer có thể đề xuất “dùng RBAC” nhưng team engineering phải chỉ rõ endpoint, DB role, service identity, source policy và testcase, thay vì “IAM is managed by IT”.
+The privacy officer may recommend “use RBAC”, yet engineering must specify endpoints, DB roles, service identities, source policies, and test cases rather than saying “IAM is managed by IT”.
 
-### 13.4. Evidence levels
+### 13.4. Evidence Levels
 
 - Policy documented.
 - Control configured.
@@ -547,34 +547,34 @@ Privacy officer có thể đề xuất “dùng RBAC” nhưng team engineering 
 - Third-party attested behavior.
 - Unverified/unknown areas.
 
-Không đánh đồng các levels. Một contract clause không chứng minh backup đã physically erased; API 200 không chứng minh không có raw logs.
+Never equate these tiers. A contract clause does not prove backups were physically erased; HTTP 200 does not prove raw logs were avoided.
 
-### 13.5. Control drift
+### 13.5. Control Drift
 
-Policy YAML có DENY_UNKNOWN nhưng API gateway production chạy phiên bản cũ. Privacy officer yêu cầu configuration/effective tests, không chỉ approved document.
+Policy YAML sets `DENY_UNKNOWN`, yet the live API gateway runs an older version. The privacy officer asks for configuration/effective tests, not just the approved document.
 
-### 13.6. Residual risk
+### 13.6. Residual Risk
 
-Sau mitigation, remaining probability/impact cần được ghi và accepted bởi authority nếu được phép. Không tự gọi ZERO risk khi còn unavoidable copies hoặc third-party visibility limits.
+After mitigation, remaining likelihood/impact must be recorded and accepted by authorized roles if permissible. Never label risk `ZERO` when unavoidable copies or third-party visibility gaps remain.
 
-## 14. Access governance: privacy officer nên tham gia thế nào?
+## 14. Access Governance: How Should the Privacy Officer Engage?
 
-### 14.1. Access control gắn với purpose/necessity
+### 14.1. Access Control Tied to Purpose and Necessity
 
-Một support agent được đọc assigned case summary không tự được READ_ALL customers, export fraud notes hoặc view old tenant tickets. Privacy officer đặt yêu cầu data minimization/access need; security/engineering xác minh enforcement.
+A support agent allowed to read an assigned case summary does not gain `READ_ALL` across customers, export of fraud notes, or viewing old tenant tickets. The privacy officer sets minimization/access requirements; security/engineering verify enforcement.
 
-### 14.2. Vài lớp controls
+### 14.2. Layered Controls
 
-- Verified identity và workload principal.
+- Verified identity and workload principals.
 - Tenant/record relationship checks.
-- Field-level selection và approved masking.
+- Field-level selection and approved masking.
 - Purpose- and recipient-bound permissions.
-- JIT/conditional access cho exceptional cases.
-- Restrictions khi consent/assignment thay đổi.
-- Least privilege cho direct DB, views, backups, test clones.
-- Safe audit và review of privileged actions.
+- JIT/conditional access for exceptional cases.
+- Restrictions when consent or assignments change.
+- Least privilege for direct DBs, views, backups, and test clones.
+- Safe auditing and review of privileged actions.
 
-### 14.3. Thiết lập access review
+### 14.3. Structuring Access Reviews
 
 ~~~text
 Role/Principal
@@ -588,73 +588,73 @@ Evidence of actual effective access
 Reviewer and review date
 ~~~
 
-### 14.4. Authorized access không cho export tùy ý
+### 14.4. Authorized Read Access Does Not Grant Arbitrary Export
 
-Một person có quyền READ UI có thể vẫn không được EXPORT_CSV, SHARE_EXTERNALLY hoặc RESTORE. Privacy officer cần tách actions trong policy matrix.
+Someone permitted to view UI records may still be barred from `EXPORT_CSV`, `SHARE_EXTERNALLY`, or `RESTORE`. The privacy officer separates actions in the policy matrix.
 
-### 14.5. Break-glass
+### 14.5. Break-Glass
 
-Emergency access có legitimate use nhưng phải case/timebox/approval/audit đúng yêu cầu, no raw copy ngoài scope. Privacy officer có thể review aggregate break-glass patterns và escalates misuse.
+Emergency access has legitimate uses yet requires case/timebox/approval/audit rules and no out-of-scope raw copying. The privacy officer may review aggregate break-glass patterns and escalate misuse.
 
-### 14.6. Chính privacy officer cũng phải least-privilege
+### 14.6. The Privacy Officer Must Also Follow Least Privilege
 
-Không cấp superuser hoặc readonly toàn production mặc định cho chức danh này. Truy cập protected evidence qua request/scoped workflow là lựa chọn thường tốt hơn.
+Do not grant superuser or production-wide read access by default to the privacy title. Accessing protected evidence through scoped request workflows is generally the better design.
 
-## 15. Masking, redaction, pseudonymization và tokenization governance
+## 15. Masking, Redaction, Pseudonymization, and Tokenization Governance
 
-### 15.1. Mục đích của biện pháp
+### 15.1. Purpose of Measures
 
-Giảm exposure ở UI, support, logs, exports, test data và sharing mà vẫn giữ utility cho use case đã phê duyệt. Chọn kỹ thuật theo sensitivity/linkability/recipient, không chỉ dựa độ dài string.
+Reduce exposure in UIs, support, logs, exports, test data, and sharing while keeping utility for approved use cases. Choose techniques based on sensitivity, linkability, and recipient—not merely string length.
 
-### 15.2. Quy trình review
+### 15.2. Review Sequence
 
-1. Xác định raw source, owner, field class.
-2. Xác định approved viewer/purpose và required utility.
-3. Chọn omit nếu field không cần.
-4. Nếu cần một phần dữ liệu, cân nhắc masking/redaction phù hợp.
-5. Nếu cần stable join, đánh giá tokenization/pseudonymization và mapping vault.
-6. Test re-identification/linkage risk nếu derived output được chia sẻ.
-7. Xác định retention của source và mapping.
-8. Thử failure paths: logs, error messages, headers, support captures.
+1. Identify raw source, owner, and field class.
+2. Identify approved viewer/purpose and needed utility.
+3. Omit the field if unnecessary.
+4. If partial data is required, choose appropriate masking/redaction.
+5. If stable joins are required, evaluate tokenization/pseudonymization and a mapping vault.
+6. Test re-identification/linkage risk if derived outputs are shared.
+7. Define retention for both source and mapping.
+8. Test failure paths: logs, error messages, headers, support captures.
 
-### 15.3. Masking không giải quyết wrong purpose
+### 15.3. Masking Does Not Fix an Invalid Purpose
 
-Một dataset đã băm IDs vẫn có thể không được phép dùng marketing profiling. Privacy officer phải giữ purpose controls bên cạnh transform.
+A dataset with hashed IDs may still be barred from marketing profiling. The privacy officer must enforce purpose controls alongside transforms.
 
-### 15.4. Overmasking cũng cần đo
+### 15.4. Over-Masking Must Be Measured Too
 
-Nếu orderReference cần cho legitimate support nhưng bị redactor che hoàn toàn, nghiệp vụ hỏng. Test false positives/positive functionality, nhưng không disable masking cho sensitive fields khác.
+If `orderReference` is required for valid support yet redactors hide it completely, business workflows break. Test false positives and positive utility without disabling masking for genuinely sensitive fields.
 
-### 15.5. Pseudonyms vẫn có thể linkable
+### 15.5. Pseudonyms Can Still Be Linkable
 
-Stable hashes/identifiers có thể kết nối cross datasets; key/mapping là tài sản nhạy cảm. Không auto classify anonymized/public khi chưa đánh giá phương pháp và khả năng tái định danh.
+Stable hashes/identifiers can connect across datasets; keys/mappings are sensitive assets. Never automatically classify output as anonymized/public without evaluating methodology and re-identification risk.
 
-### 15.6. Evidence an toàn
+### 15.6. Safe Evidence
 
-Privacy officer xem kết quả synthetic tests, policy config và safe field paths. Không cần copy raw customer data vào slide báo cáo governance.
+The privacy officer inspects synthetic test outputs, policy configs, and safe field paths. There is no need to paste raw customer data into governance slide decks.
 
-## 16. Retention policy: privacy officer phối hợp xác định thời hạn
+## 16. Retention Policy: Coordinating Retention Schedules
 
-### 16.1. Retention không đơn thuần là một con số
+### 16.1. Retention Is More Than a Single Number
 
-Cần xác định: **purpose + data category + time anchor + exception + copy type + disposition**. Một order record, security audit log, support attachment và immutable backup có thể có anchors khác nhau.
+Define: **purpose + data category + time anchor + exceptions + copy type + disposition**. An order record, security audit log, support attachment, and immutable backup can carry different anchors.
 
 ### 16.2. Responsibilities
 
-- Business owner chứng minh còn cần dữ liệu cho nghiệp vụ.
-- Legal xác định nghĩa vụ giữ/xóa khi áp dụng.
-- Data owner phân loại và xác nhận dataset/copies.
-- Technical owner thực thi TTL/cleanup/backup semantics.
-- Privacy officer điều phối policy, so mismatch và theo dõi evidence.
-- Risk/authority sign off exceptions theo charter.
+- Business owner proves ongoing business necessity.
+- Legal identifies statutory retention/deletion obligations where applicable.
+- Data owner classifies and confirms datasets/copies.
+- Technical owner implements TTLs/cleanup/backup semantics.
+- Privacy officer coordinates policy, flags mismatches, and tracks evidence.
+- Risk/authority signs off on exceptions per charter.
 
-### 16.3. Retention register
+### 16.3. Retention Register
 
-| Field | Ví dụ minh họa |
+| Field | Illustrative example |
 |---|---|
 | DatasetRef | SUPPORT_TICKET_ATTACHMENT |
 | PurposeRef | CASE_RESOLUTION |
-| Start anchor | Ticket closedAt |
+| Start anchor | Ticket `closedAt` |
 | RetentionRuleRef | APPROVED_CASE_RETENTION_V2 |
 | Exceptions | Legal hold, specific security investigation |
 | Copy types | Active, support SaaS, logs, backups, exports |
@@ -663,21 +663,21 @@ Cần xác định: **purpose + data category + time anchor + exception + copy t
 | EffectiveVersion | V2 |
 | Evidence | Cleanup results + unverified copy list |
 
-### 16.4. Legal hold
+### 16.4. Legal Holds
 
-Nếu valid hold tồn tại, preserve đúng case/record scope; ordinary reuse bị restrict. Privacy officer kiểm hold không bị dùng như exception giữ toàn bộ raw data vô thời hạn.
+Where a valid hold exists, preserve strictly the scoped cases/records while restricting ordinary reuse. The privacy officer ensures holds are not abused to retain all raw data indefinitely.
 
 ### 16.5. Backups
 
-Một backup immutable có thể không hỗ trợ granular delete. Retention policy phải mô tả recovery window, restoration restrictions, deletion propagation và honest residual evidence, không hứa physical erase mọi bytes ngay.
+An immutable backup may not support granular deletion. Retention policy must specify recovery windows, restoration restrictions, deletion propagation, and honest residual evidence—never promising instant physical wipe of all bytes.
 
-### 16.6. Re-review khi purpose đổi
+### 16.6. Re-Review When Purpose Changes
 
-Một dữ liệu ban đầu phục vụ support sau được đề xuất analytics/AI training cần purpose/retention review riêng, không tự reset retention clock vì đã copy sang hệ thống mới.
+Support data later proposed for analytics or AI training needs its own purpose/retention review; never reset the retention clock just because data was copied to a new system.
 
-## 17. Deletion và data lifecycle: trách nhiệm không kết thúc ở DELETE API
+## 17. Deletion and Data Lifecycle: Responsibility Does Not End at a DELETE API
 
-### 17.1. Nhiều tầng dữ liệu
+### 17.1. Multiple Data Layers
 
 ~~~text
 Primary database and replicas
@@ -692,40 +692,40 @@ Backups, snapshots, PITR and restore staging
 Offline files/downloads
 ~~~
 
-### 17.2. Privacy officer cần kiểm những gì?
+### 17.2. What Must the Privacy Officer Check?
 
-- Delete request có authority/purpose và xác minh identity.
-- Targets được định nghĩa từ inventory và lineage.
-- Legal holds/retention exceptions được kiểm đúng phạm vi.
-- New ingestion/replay không hồi sinh bản đã xóa.
-- Active read paths ngừng phục vụ dữ liệu cần restrict.
-- Per-target outcomes: REQUESTED, ACK, VERIFIED, PARTIAL, UNKNOWN.
-- Provider/backups có residual window và conditions.
-- Audit evidence không chứa raw subject records.
+- Deletion request has valid authority/purpose and verified identity.
+- Targets are derived from inventory and lineage.
+- Legal holds/retention exceptions are checked strictly within scope.
+- New ingestion/replay does not resurrect deleted records.
+- Active read paths stop serving restricted data.
+- Per-target outcomes: `REQUESTED`, `ACK`, `VERIFIED`, `PARTIAL`, `UNKNOWN`.
+- Provider/backups document residual windows and conditions.
+- Audit evidence contains no raw subject records.
 
-### 17.3. Delete thành công có nhiều mức nghĩa
+### 17.3. Successful Deletion Has Multiple Meanings
 
-Một API trả 202 hoặc 404 chỉ chứng minh một hành vi trong scope của API, không xác nhận mọi physical replica đã xóa. Cần bằng chứng phân tầng và rõ unverified.
+An API returning 202 or 404 only demonstrates behavior within that API's scope, not physical erasure across all replicas. Layered evidence and explicit reporting of unverified targets are required.
 
-### 17.4. Subject request và deletion khác nhau
+### 17.4. Subject Requests Differ from General Deletion
 
-Yêu cầu xóa của chủ thể, đóng hợp đồng vendor, end-of-purpose và incident cleanup có legal/processing conditions khác. Không dùng global hard-delete cho tất cả nếu nghĩa vụ preservation tồn tại.
+Subject erasure requests, vendor contract termination, end-of-purpose cleanup, and incident remediation carry distinct legal and operational conditions. Never run blind global hard-delete if valid preservation duties exist.
 
-### 17.5. Restoration reconciliation
+### 17.5. Restoration Reconciliation
 
-Restore snapshot cũ có thể phục hồi revoked grants hoặc deleted records. Privacy officer cần yêu cầu DR owner apply current deletion/consent/retention state trước serving.
+Restoring an old snapshot can bring back revoked grants or deleted records. The privacy officer must require DR owners to re-apply current deletion/consent/retention states prior to serving.
 
-### 17.6. Closing evidence
+### 17.6. Closing Evidence
 
-Chỉ đánh dấu CLOSED_VERIFIED khi scope required được kiểm xong; nếu provider internal backup chưa quan sát được, ghi ATTESTED/BACKUP_RESIDUAL/UNKNOWN theo evidence, không tự PASS_ALL.
+Mark `CLOSED_VERIFIED` only once required scope is checked; if internal vendor backups are unobservable, record `ATTESTED`/`BACKUP_RESIDUAL`/`UNKNOWN` honestly rather than `PASS_ALL`.
 
-## 18. Logs, telemetry và monitoring: privacy officer kiểm cái gì?
+## 18. Logs, Telemetry, and Monitoring: What Does the Privacy Officer Check?
 
-### 18.1. Observability có thể tự thành nguồn rủi ro
+### 18.1. Observability Itself Can Become a Risk Source
 
-Ứng dụng có thể tránh log customerEmail ở success path nhưng khi exception lại dump full JSON, SQL parameters hoặc Authorization header. Privacy officer review log fieldsets và retention/purpose của monitoring SaaS.
+An application may avoid logging `customerEmail` on success paths yet dump full JSON, SQL parameters, or `Authorization` headers upon exceptions. The privacy officer reviews log fieldsets and monitoring SaaS retention/purposes.
 
-### 18.2. Safe audit metadata
+### 18.2. Safe Audit Metadata
 
 ~~~json
 {
@@ -740,29 +740,29 @@ Chỉ đánh dấu CLOSED_VERIFIED khi scope required được kiểm xong; nế
 }
 ~~~
 
-### 18.3. Metrics labels không nên có personal identifiers
+### 18.3. Metric Labels Should Avoid Personal Identifiers
 
-Dùng rule/source/category/severity/policy version thay email, phone, bearer token hoặc full names. Cảnh báo đến Slack/ticket nên có opaque refs, không raw content.
+Use rule/source/category/severity/policy version instead of emails, phones, bearer tokens, or full names. Slack/ticket alerts should carry opaque refs, never raw content.
 
-### 18.4. Privacy monitoring không chỉ DLP
+### 18.4. Privacy Monitoring Is Not Only DLP
 
-Theo dõi unlabeled fields, wrong-purpose exports, access anomalies, expired retention, vendor changes, DSAR backlog, external egress drift, test-data copies và detection health.
+Track unlabeled fields, wrong-purpose exports, access anomalies, expired retention, vendor changes, DSAR backlogs, external egress drift, test-data copies, and detector health.
 
-### 18.5. Zero finding khi scanner down không là green
+### 18.5. Zero Findings While Scanners Are Down Is Not Green
 
-Cần connector health, last successful scan, scope/denominator, known unreachable sources và synthetic canary. Privacy officer cần biết **điều gì chưa được kiểm**.
+Track connector health, last successful scan, scope/denominators, known unreachable sources, and synthetic canaries. The privacy officer needs visibility into **what has not been checked**.
 
-### 18.6. Incident evidence access
+### 18.6. Incident Evidence Access
 
-Nếu cần raw snippets để forensic, dùng protected evidence store, case-based approvals, minimal retention và audit. Không tạo một governance spreadsheet chứa full subject data.
+If raw snippets are necessary for forensics, use a protected evidence store with case-based approvals, minimal retention, and auditing. Never build a shared governance spreadsheet of live subject data.
 
-## 19. Data subject requests và privacy operations
+## 19. Data Subject Requests and Privacy Operations
 
-### 19.1. Không có một workflow áp mọi quyền
+### 19.1. No Single Workflow Fits Every Right
 
-Tùy luật và tình huống, người liên quan có thể đưa yêu cầu access, correction, deletion, restriction, objection, portability hoặc giải thích về xử lý. Các quyền, điều kiện, exceptions và deadlines khác nhau.
+Depending on law and context, individuals may request access, correction, deletion, restriction, objection, portability, or explanations of processing. Rights, conditions, exceptions, and deadlines vary.
 
-### 19.2. Privacy officer có thể điều phối
+### 19.2. Coordination Flow for the Privacy Officer
 
 ~~~mermaid
 flowchart TD
@@ -775,103 +775,103 @@ flowchart TD
     N --> C["Record closure, limitations and follow-up"]
 ~~~
 
-### 19.3. Identity verification phải cân đối
+### 19.3. Identity Verification Must Be Proportionate
 
-Không thu thêm identifiers nhạy cảm vô lý để trả lời yêu cầu quyền dữ liệu. Dùng methods phù hợp sensitivity/risk và tránh tự tạo bản sao ID documents vào support tickets.
+Do not demand sensitive extra IDs unnecessarily to answer a rights request. Use methods matched to sensitivity and risk, avoiding copying ID documents into support tickets.
 
-### 19.4. Access response không được lộ người khác
+### 19.4. Access Responses Must Not Expose Others
 
-Một export có thể chứa data của subject khác, confidential business information hoặc privileged notes. Cần filtering/redaction khi quy định cho phép/yêu cầu, không tự dump toàn DB.
+An export might include third-party subjects, confidential business secrets, or privileged notes. Apply filtering/redaction where permitted or required by rule rather than dumping an entire database.
 
-### 19.5. Deletion request có ngoại lệ
+### 19.5. Deletion Requests Have Exceptions
 
-Một số dữ liệu có thể phải giữ vì nghĩa vụ hợp lệ, nhưng ordinary use phải bị hạn chế theo policy. Ghi lý do, scope, owner, review date và response như phù hợp luật.
+Certain records may need retention under valid obligations while ordinary processing is restricted per policy. Document rationale, scope, owner, review date, and appropriate response.
 
-### 19.6. Deadline tracking
+### 19.6. Deadline Tracking
 
-SLA/luật áp dụng có thể khác nhau, nên privacy officer dùng configurable deadline engine theo request type/jurisdiction, không hardcode một số ngày chung và xem nó là mọi nơi.
+Applicable SLAs and statutory clocks differ, so the privacy officer relies on a configurable deadline engine keyed by request type and jurisdiction—never hardcoding one universal number of days.
 
-## 20. Privacy incident response: phối hợp chứ không tự điều tra tất cả
+## 20. Privacy Incident Response: Coordinate Rather Than Investigate Alone
 
-### 20.1. Security incident có thể là privacy incident, nhưng không phải lúc nào cũng giống nhau
+### 20.1. Security Incidents Can Overlap Privacy, Yet Differ
 
-Một database outage không nhất thiết làm lộ personal data; một provider sử dụng customer content cho mục đích ngoài contract có thể tạo privacy risk dù không có hacking. Privacy officer giúp đánh giá data subject impact và obligations với legal/security.
+A database outage does not automatically expose personal data; conversely, a provider using customer content outside contractual scope creates privacy risk even without an intrusion. The privacy officer evaluates subject impact and obligations alongside legal and security.
 
-### 20.2. Một playbook phối hợp
+### 20.2. Coordinated Playbook
 
-1. Tiếp nhận alert/suspected misuse, không chờ full proof.
-2. Xác định systems, data categories, subjects, purpose, recipients, timestamp.
-3. Security/technical owners containment: revoke overbroad grants, stop unsafe egress, rotate exposed credentials khi cần.
-4. Privacy/legal đánh giá thực tế exposure, applicable obligations, affected rights và response options.
-5. Preserve case-scoped evidence có authority, tránh nhân raw data sang chat.
-6. Đối chiếu downstream copies, logs, backup, vendors và affected controls.
-7. Khắc phục, kiểm thử lại bằng synthetic fixtures và actual sinks.
-8. Báo confirmed, suspected, unknown và residual risk cho executive/authority theo yêu cầu.
-9. Xử lý communication/notification đúng thẩm quyền và thời hạn khi áp dụng.
-10. Update catalog/policy/runbooks, owner và regression tests.
+1. Intake alerts or suspected misuse without waiting for absolute proof.
+2. Identify systems, data categories, subjects, purposes, recipients, and timestamps.
+3. Security/technical owners contain: revoke overbroad grants, stop unsafe egress, rotate exposed credentials where needed.
+4. Privacy/legal assess actual exposure, applicable duties, affected rights, and response options.
+5. Preserve case-scoped evidence under authority without duplicating raw data into chat.
+6. Reconcile downstream copies, logs, backups, vendors, and affected controls.
+7. Remediate and re-test using synthetic fixtures and actual sinks.
+8. Report confirmed, suspected, unknown facts and residual risk to executives/authorities as required.
+9. Handle authorized communications/notifications within applicable deadlines.
+10. Update catalogs, policies, runbooks, owners, and regression tests.
 
-### 20.3. Không tự tuyên bố mọi mislabel là breach
+### 20.3. Not Every Mislabeling Is a Breach
 
-Unlabeled data có thể là governance gap chưa có confirmed disclosure. Nhưng nếu external export đã xảy ra, escalates theo policy. Evidence xác định loại incident, không chỉ tên ticket.
+Unlabeled data may be a governance gap without confirmed disclosure. Yet if unauthorized external export occurred, escalate per policy. Evidence—not ticket names—determines incident classification.
 
-### 20.4. Không auto thông báo mọi nơi
+### 20.4. Do Not Auto-Notify Everywhere
 
-Breach notification rules phụ thuộc factual context và jurisdiction. Privacy officer phối hợp legal/DPO khi cần; bài học không thay legal advice và không tự đưa universal deadlines.
+Breach notification thresholds depend on facts and jurisdiction. The privacy officer coordinates with legal/DPO where needed; this lesson is not legal advice and specifies no universal statutory deadlines.
 
-### 20.5. Root cause có thể ở governance
+### 20.5. Root Causes Often Live in Governance
 
-Một field được share vì business owner không xác định purpose, contract chưa update, DLP exception hết hạn, hoặc pipeline bỏ label. Khắc phục không chỉ sửa firewall nếu nguyên nhân là process.
+A field leaks because no business owner defined purpose, a contract stayed unupdated, a DLP exception expired, or a pipeline stripped labels. Remediation cannot stop at firewall rules if the root cause is process failure.
 
-### 20.6. After-action review
+### 20.6. After-Action Review
 
-Tổng hợp timeline, affected data, decisions, policy/control failures, verified fixes, owners, evidence gaps và recurrence prevention. Không yêu cầu full raw dumps làm report chung.
+Document timeline, affected data, decisions, policy/control gaps, verified fixes, owners, evidence limitations, and recurrence prevention—without pasting raw dumps into a general report.
 
-## 21. Third-party governance: nhà cung cấp không tự nằm ngoài trách nhiệm
+## 21. Third-Party Governance: Vendors Are Not Outside Accountability
 
-### 21.1. Khi dữ liệu rời hệ thống nội bộ
+### 21.1. When Data Leaves Internal Systems
 
-Vendor có thể là processor/subprocessor, independent recipient hoặc cùng quyết định một số processing purposes tùy hoạt động thực tế. Privacy officer phối hợp legal/vendor owner để phân tích **từng data flow**, không áp một nhãn cho mọi dịch vụ của một tập đoàn.
+Depending on actual operations, a vendor may be a processor/subprocessor, independent recipient, or joint decision-maker for certain purposes. The privacy officer coordinates with legal and vendor owners to inspect **each data flow** rather than applying one blanket label to a vendor conglomerate.
 
-### 21.2. Vendor review matrix
+### 21.2. Vendor Review Matrix
 
-| Câu hỏi | Evidence cần |
+| Question | Required evidence |
 |---|---|
-| Vendor/feature nào? | Contract + effective service description |
-| Purpose cụ thể? | Purpose schedule and business owner |
+| Which vendor/feature? | Contract + effective service description |
+| Specific purpose? | Purpose schedule and business owner |
 | Data categories, subjects, fields? | Necessity/fieldset registry |
-| Actions allowed/prohibited? | Receiving, storing, combining, training, exporting |
+| Permitted/prohibited actions? | Receiving, storing, combining, training, exporting |
 | Onward recipients/subprocessors? | Lists, change procedures, applicable terms |
-| Locations/transfer? | Service/feature-specific information |
-| Access and support? | Human case access, IAM and logs |
+| Locations/transfers? | Service/feature-specific details |
+| Access and support? | Human case access, IAM, and logs |
 | Retention and deletion? | Active/log/backup/derived copy handling |
-| Security and assurance? | Scope/date/product of evidence |
+| Security and assurance? | Scope/date/product covered by evidence |
 | AI/analytics secondary use? | Feature-specific terms and settings |
 | Changes? | Notice, effective date, approval/versioning |
 | Exit? | Return, cleanup, outstanding copies |
 
-### 21.3. Một DPA chung không thay feature review
+### 21.3. A General DPA Does Not Replace Feature Review
 
-Provider đã được duyệt cho transactional messaging không tự được nhận raw support transcripts để train model. Privacy officer kiểm approved feature/purpose/recipients và runtime egress.
+A provider approved for transactional messaging does not gain permission to ingest raw support transcripts for model training. The privacy officer checks approved features/purposes/recipients and runtime egress.
 
-### 21.4. Onward sharing
+### 21.4. Onward Sharing
 
-Subprocessor có thể giữ operational logs, support attachments hoặc backups. Nếu independent recipient do customer trực tiếp cài, trách nhiệm yêu cầu xóa/return có thể tách. Không hứa một API call xóa toàn chain nếu không có evidence.
+Subprocessors may keep operational logs, support attachments, or backups. If an independent recipient is connected directly by a customer, deletion/return obligations may separate. Never promise one API call erases the entire chain without evidence.
 
-### 21.5. Change notification không phải một email để lưu trữ
+### 21.5. Change Notices Are Not Emails to File Away
 
-Khi vendor thêm subprocessor hoặc chuyển region, cần owner review: data categories, role, transfer, purposes, contractual rights, risk, effective configuration và go/no-go decisions.
+When a vendor adds subprocessors or changes regions, trigger owner review: data categories, processing role, transfers, purposes, contractual rights, risks, live settings, and go/no-go decisions.
 
-### 21.6. Không suy vendor train AI từ nhãn “AI provider”
+### 21.6. Do Not Infer AI Training from the Label “AI Provider”
 
-Training, inference, logging, evaluation và product improvement là processing activities khác nhau. Privacy officer xác minh actual product plan/config/terms, không khẳng định mọi vendor đều train hoặc không train.
+Training, inference, logging, evaluation, and product improvement are distinct processing activities. Verify actual product plans, configs, and terms rather than assuming all vendors do or do not train.
 
-## 22. Cross-border processing: vai trò điều phối, không tự kết luận pháp luật
+## 22. Cross-Border Processing: Coordinating Without Guessing Law
 
-### 22.1. Địa điểm lưu khác mục đích sử dụng
+### 22.1. Storage Location Differs from Processing Scope
 
-Một SaaS lưu data tại region đã duyệt vẫn có thể gửi telemetry/support content nơi khác. Purpose đúng cũng không tự giải quyết yêu cầu transfer. Privacy officer yêu cầu data-flow mapping riêng.
+A SaaS storing primary data in an approved region may still route telemetry or support access elsewhere. A valid purpose does not resolve transfer rules by itself. Separate data-flow mapping is required.
 
-### 22.2. Các chiều cần ghi
+### 22.2. Dimensions to Record
 
 ~~~text
 Primary storage location
@@ -886,106 +886,106 @@ Data categories and current purposes
 Verified customer configuration and scope
 ~~~
 
-### 22.3. Hạn chế của region picker
+### 22.3. Limitations of Region Pickers
 
-Một provider có region setting cho customer content nhưng logs/backups/AI model feature theo terms khác. Không kết luận từ một screenshot về toàn bộ product.
+A provider may offer a region selector for customer content while logs, backups, or AI model features follow different terms. Never generalize from one UI screenshot across an entire product suite.
 
-### 22.4. Vai trò các bộ phận
+### 22.4. Divisional Responsibilities
 
-Legal xác định cơ chế/điều kiện áp dụng; vendor owner làm việc về terms; security/engineering kiểm effective flows; privacy officer điều phối assessment, evidence và escalation.
+Legal identifies applicable transfer mechanisms and conditions; vendor owners negotiate terms; security/engineering inspect actual flows; the privacy officer coordinates assessments, evidence, and escalation.
 
-### 22.5. Khi chưa biết subprocessor location
+### 22.5. When Subprocessor Locations Are Unknown
 
-Ghi UNKNOWN và risk owner; cân nhắc giảm data, không bật sensitive feature hoặc chọn khác khi cần. Không điền location tùy ý để biểu mẫu hoàn tất.
+Record `UNKNOWN` and a risk owner; consider minimizing data, disabling sensitive features, or selecting an alternative vendor where needed. Never invent a region just to finish a form.
 
-### 22.6. Không đồng nhất data residency với security certificate
+### 22.6. Do Not Equate Residency with Security Certifications
 
-Một assurance report về security có scope hữu hạn; không tự chứng minh transfer lawfulness, full data minimization hay quyền của data subjects.
+A security assurance report covers a bounded scope; it does not prove lawful transfers, full minimization, or subject-rights readiness.
 
-## 23. Analytics, AI và sản phẩm mới: privacy officer theo dõi purpose creep
+## 23. Analytics, AI, and New Products: Watching for Purpose Creep
 
-### 23.1. Một feature có nhiều activities
+### 23.1. One Feature Encompasses Multiple Activities
 
-| Activity | Câu hỏi của privacy officer |
+| Activity | Privacy officer question |
 |---|---|
-| AI inference | Dữ liệu nào trong prompt/context, recipient nào? |
-| Prompt/completion logging | Có giữ raw? Ai đọc? Bao lâu? |
-| Model evaluation | Dữ liệu thật/test? Separate permission? |
-| Training/fine-tuning | Có quyền dùng records để train? |
-| RAG indexing | Source labels, chunks, embeddings, ACL? |
-| Agent tool calling | Tool được truy cập records/fields nào? |
-| Analytics KPI | Có thể aggregate tại nguồn không? |
-| Personalized profiling | Subject impacts, notice/permission? |
+| AI inference | What enters prompts/context, and who receives it? |
+| Prompt/completion logging | Are raw contents stored, who reads them, and for how long? |
+| Model evaluation | Live or synthetic data, and separate permissions? |
+| Training/fine-tuning | Is there authorization to train on these records? |
+| RAG indexing | Source labels, chunks, embeddings, ACLs? |
+| Agent tool calling | Which records/fields can tools access? |
+| Analytics KPIs | Can metrics aggregate at the source? |
+| Personalized profiling | Subject impact, notice/permissions? |
 | Cross-customer benchmarking | Re-identification/confidentiality risk? |
-| Marketing enrichment | Purpose/recipient và legal conditions? |
+| Marketing enrichment | Purposes/recipients and legal conditions? |
 
-### 23.2. Điều khoản “improve services” cần review
+### 23.2. “Improve Services” Clauses Need Scrutiny
 
-Có thể bao gồm reliability telemetry tối thiểu, usage analytics, benchmarking hoặc raw-content training. Privacy officer yêu cầu định nghĩa được kiểm theo product/feature/contract, không coi toàn bộ là một purpose.
+This phrase can mask minimal reliability telemetry, usage analytics, benchmarking, or raw-content training. Inspect definitions at product/feature/contract granularity rather than treating it as one unified purpose.
 
-### 23.3. RAG boundary
+### 23.3. RAG Boundaries
 
-Một user được quyền hỏi summary ticket T không tự được retrieve chunks của tenant B từ vector index. Privacy officer yêu cầu source classification, retrieval ACL, field minimization, deletion/retention và synthetic cross-tenant tests.
+A user permitted to summarize ticket T must not retrieve chunks from tenant B via a vector index. Require source classification, retrieval ACLs, field minimization, retention/deletion, and synthetic cross-tenant tests.
 
-### 23.4. Derived copies cần lifecycle
+### 23.4. Derived Copies Need Lifecycles
 
-Embeddings, features, summaries, evaluation artifacts và cached completions có thể tồn tại lâu sau raw source. Không coi “không thấy email dạng rõ” là không còn dữ liệu nhạy cảm.
+Embeddings, features, summaries, evaluation artifacts, and cached completions can outlive the raw source. Absence of plaintext emails does not guarantee absence of sensitive personal data.
 
-### 23.5. Training và deletion khó bảo đảm
+### 23.5. Training and Deletion Are Hard to Guarantee
 
-Nếu data đã vào model training pipeline/checkpoints, delete raw source không tự chứng minh model đã “quên”. Privacy officer yêu cầu vendor/tool owner mô tả capabilities, lineage, remediation và mức assurance thực, không tự phát hành chứng nhận unsupported.
+Once data enters model training pipelines or checkpoints, deleting the source record does not prove the model “forgot” it. Require vendor/tool owners to state capabilities, lineage, remediation, and real assurance limits rather than issuing unsupported guarantees.
 
-### 23.6. Safe PoC
+### 23.6. Safe PoCs
 
-Dùng synthetic tickets, fake customers và nonfunctional secrets. Một thử nghiệm AI với account cá nhân chưa duyệt không được dùng raw production data.
+Use synthetic tickets, fake customers, and nonfunctional credentials. Never paste live production data into an unapproved personal AI trial account.
 
-## 24. Test data, staging và developer privacy
+## 24. Test Data, Staging, and Developer Privacy
 
-### 24.1. TEST là môi trường, không là classification
+### 24.1. TEST Is an Environment, Not a Classification
 
-Một database được restore từ production vào staging vẫn có thể chứa raw personal data. Test user role không tự được READ_ALL vì chạy “QA”.
+A staging database restored from production can still carry live personal data. A QA role does not earn `READ_ALL` simply because it runs in staging.
 
-### 24.2. Synthetic-first policy
+### 24.2. Synthetic-First Policy
 
-- Tạo fake subjects/tenants/records.
-- Đảm bảo identifiers không trùng live accounts.
-- Giữ relational integrity và edge cases.
-- Kiểm positive functionality với business scenarios.
-- Dùng fake domains/endpoints, test credentials không hoạt động.
-- Không tải dữ liệu real vào CI artifacts.
+- Generate fake subjects, tenants, and records.
+- Ensure identifiers never collide with live accounts.
+- Preserve relational integrity and realistic edge cases.
+- Validate positive functionality with realistic business flows.
+- Use fake domains/endpoints and nonfunctional credentials.
+- Keep live data out of CI artifacts.
 
-### 24.3. Khi bắt buộc production-derived subset
+### 24.3. When a Production-Derived Subset Is Unavoidable
 
-Privacy officer yêu cầu necessity justification, data owner approval, field/row scope, source-side transform, proof of sanitization, isolated environment, retention và secure cleanup.
+Require necessity justification, data owner approval, field/row scope, source-side transformation, proof of sanitization, isolated environments, retention limits, and secure cleanup.
 
-### 24.4. Privacy regression testing
+### 24.4. Privacy Regression Testing
 
-Kiểm absence of fake forbidden markers trong API responses/logs/headers/queues, actual sink activation, cross-tenant authorization, unknown field egress và backlog retention.
+Verify absence of fake forbidden markers across API responses, logs, headers, and queues, verify actual sink behavior, cross-tenant authorization, unknown-field egress blocking, and backlog retention.
 
-### 24.5. False positives/false negatives
+### 24.5. False Positives vs. False Negatives
 
-Over-masking có thể làm QA mất business identifiers hợp lệ; under-masking lộ fake sensitive fixtures. Privacy officer cần quan tâm utility và confidentiality, không khuyến khích deny-all dễ đạt KPI.
+Over-masking can strip valid business identifiers needed by QA; under-masking exposes fake sensitive fixtures. Balance utility and protection rather than hitting KPIs through blind deny-all rules.
 
-### 24.6. Test evidence
+### 24.6. Test Evidence
 
-Unit tests qua mock không chứng minh cloud provider internals. Report checked boundaries, policy versions, synthetic provenance, unverified copy types và owners.
+Mocked unit tests do not prove live cloud provider internals. Report checked boundaries, policy versions, synthetic provenance, unverified copy types, and owners.
 
-## 25. Privacy governance trong release/change management
+## 25. Privacy Governance in Release and Change Management
 
-### 25.1. Những change triggers thường gặp
+### 25.1. Common Change Triggers
 
-- New schema field/JSON path/unstructured attachment.
-- New data subject category or larger collection volume.
-- New purpose/AI/analytics/marketing feature.
-- New vendor, subprocessor or external recipient.
-- New cloud region or support access model.
-- IAM/role/tenant boundary change.
-- New logging/tracing/SDK feature.
-- Retention/deletion/backup policy change.
-- New export/CDC/event consumer.
-- Material incident, audit finding or subject rights change.
+- New schema fields, JSON paths, or unstructured attachments.
+- New data subject categories or broader collection volume.
+- New purposes, AI features, analytics, or marketing flows.
+- New vendors, subprocessors, or external recipients.
+- New cloud regions or remote support access models.
+- IAM/role/tenant boundary changes.
+- New logging, tracing, or SDK features.
+- Retention, deletion, or backup policy changes.
+- New exports, CDC feeds, or event consumers.
+- Material incidents, audit findings, or rights-rule updates.
 
-### 25.2. Change review flow
+### 25.2. Change Review Flow
 
 ~~~mermaid
 flowchart TD
@@ -1003,29 +1003,29 @@ flowchart TD
     R --> M["Runtime drift and lifecycle monitoring"]
 ~~~
 
-### 25.3. Không phải mọi change cần full assessment
+### 25.3. Not Every Change Requires a Full Assessment
 
-Risk-based lightweight screening cho changes nhỏ; deeper assessment cho changes có privacy implications. Quy tắc và triggers phải do governance approved và legal obligations khi áp dụng.
+Use risk-based lightweight screening for minor updates and deeper assessments for high-impact privacy changes. Criteria and triggers must be governance-approved and reflect applicable legal duties.
 
-### 25.4. Version binding
+### 25.4. Version Binding
 
-Ghi purposeScheduleVersion, dataFieldsetVersion, riskAssessmentRef, approved recipients, policyVersion, effectiveAt và approver. Nếu runtime feature bật khác signed terms, tạo drift finding.
+Record `purposeScheduleVersion`, `dataFieldsetVersion`, `riskAssessmentRef`, approved recipients, `policyVersion`, `effectiveAt`, and approvers. If a live toggle differs from signed terms, raise a drift finding.
 
-### 25.5. Deployment approval không xóa risk
+### 25.5. Release Sign-Off Does Not Eliminate Ongoing Risk
 
-Một release pass chỉ nói tests trong scope; không đảm bảo provider backups đã dọn hoặc mọi user permission sau này vẫn đúng. Continuous monitoring và periodic review vẫn cần.
+Passing release checks verifies only tested scope; it does not prove vendor backups cleared or future permissions stay sound. Continuous monitoring and periodic reviews remain mandatory.
 
-### 25.6. Late-stage project pressure
+### 25.6. Late-Stage Schedule Pressure
 
-Nếu PM muốn bypass review vì deadline, privacy officer có thể đề xuất safe synthetic launch/minimal feature, escalation và documented decision. Không ký cho xong để tránh chậm dự án.
+If a PM pushes to bypass review due to a deadline, propose a safe synthetic pilot or minimal launch scope, escalate, and document the decision. Never sign off merely to keep a launch date green.
 
-## 26. Exception management: khi nào được lệch khỏi chuẩn?
+## 26. Exception Management: When May Standard Controls Be Waived?
 
-### 26.1. Exception không là lối tắt mặc định
+### 26.1. Exceptions Are Not Default Shortcuts
 
-Một team có thể đề nghị giữ logs dài hơn, export raw report hoặc dùng support debug dump trong incident. Trước exception, xem có thể đạt mục tiêu bằng minimize/aggregate/protected enclave thay thế không.
+Teams may ask for longer log retention, raw exports, or debug dumps during an incident. First ask whether minimization, aggregation, or an isolated enclave can solve the need safely.
 
-### 26.2. Exception record nên có
+### 26.2. What an Exception Record Should Contain
 
 ~~~text
 Exception reference
@@ -1043,42 +1043,42 @@ Revocation and cleanup plan
 Evidence and monitoring expectations
 ~~~
 
-### 26.3. Không có ngoại lệ cho hoạt động trái luật
+### 26.3. No Internal Exception Overrides Unlawful Processing
 
-Một executive ký “risk accepted” không tự hợp thức hóa processing thiếu lawful condition hoặc không tuân mandatory rights. Legal/privacy review cần được thực hiện đúng luật áp dụng.
+An executive signing “risk accepted” cannot legitimize processing without a lawful basis or violating mandatory rights. Legal/privacy review must satisfy applicable law.
 
 ### 26.4. Timeboxing
 
-Một exception tạm cho incident debug không nên tồn tại vô hạn. Theo dõi expiration, reapproval, action auto-disable nơi có thể và báo overdue.
+Temporary incident debug exceptions must not become permanent. Track expiries, require re-approval, auto-disable where feasible, and surface overdue items.
 
-### 26.5. Separation of duties
+### 26.5. Separation of Duties
 
-Requester không nên là người duyệt cuối ngoại lệ nhạy cảm của chính mình; privacy officer cung cấp independent challenge và lưu ý kiến, risk authority quyết định nếu hợp lệ.
+The requester must not be the final approver for their own high-risk exception; the privacy officer supplies independent challenge and records advice while valid risk authority decides.
 
-### 26.6. Closure evidence
+### 26.6. Closure Evidence
 
-“Exception expired” trên spreadsheet không chứng minh API key, IAM grant hay vendor download đã revoke. Kiểm effective controls, queued jobs và historical copies.
+Marking “Exception expired” on a spreadsheet does not prove API keys, IAM grants, or vendor downloads were revoked. Check live controls, queued jobs, and historical copies.
 
-## 27. Issue tracking, risk register và evidence: tránh green dashboard giả
+## 27. Issue Tracking, Risk Registers, and Evidence: Avoiding Fake Green Dashboards
 
-### 27.1. Các loại finding
+### 27.1. Finding Categories
 
-| Issue type | Ví dụ |
+| Issue type | Example |
 |---|---|
-| Unlabeled data | New taxId field không nhãn |
-| Overcollection | Form thu birthdate khi không cần |
-| Wrong purpose | Contact data bị dùng analytics ngoài approval |
-| Excessive access | SUPPORT role có READ_ALL |
-| Logging leak | Error middleware ghi raw tokens |
-| Retention gap | Logs không có time anchor |
-| Deletion incomplete | Cache hoặc provider export còn |
-| Vendor uncertainty | Training terms của feature chưa rõ |
-| Test-data exposure | Production clone không sanitized |
-| Unverified control | Scanner bị 403 nhưng dashboard xanh |
-| Policy drift | Signed scope khác runtime toggle |
-| Conflict of interest | Người tự sign off risk do mình tạo |
+| Unlabeled data | New `taxId` field lacks classification |
+| Overcollection | Form captures `birthdate` without need |
+| Wrong purpose | Contact details routed to analytics without approval |
+| Excessive access | `SUPPORT` role holds `READ_ALL` |
+| Logging leak | Error middleware logs raw tokens |
+| Retention gap | Logs lack a start time anchor |
+| Deletion incomplete | Cache or vendor exports remain |
+| Vendor uncertainty | Feature AI training terms unclear |
+| Test-data exposure | Production clone lacks sanitization |
+| Unverified control | Scanner hits 403 while dashboard stays green |
+| Policy drift | Signed terms differ from runtime toggles |
+| Conflict of interest | Creator self-approves risk they introduced |
 
-### 27.2. Issue lifecycle
+### 27.2. Issue Lifecycle
 
 ~~~text
 DETECTED
@@ -1095,100 +1095,100 @@ PARTIAL_OR_UNKNOWN
 REOPENED_ON_CHANGE
 ~~~
 
-Không đóng issue chỉ vì ticket được chuyển qua DONE nếu chưa có evidence control thực thi.
+Never close an issue merely because a ticket moved to DONE without live enforcement evidence.
 
-### 27.3. Risk register phải hữu ích
+### 27.3. Making the Risk Register Useful
 
-Ghi cause, data categories, subjects, affected systems, exposure/recipients, likelihood/impact rationale, owner, mitigations, due date, exception, residual risk và status proof.
+Record root cause, data categories, subjects, affected systems, exposure/recipients, likelihood/impact rationale, owner, mitigations, due dates, exceptions, residual risk, and verification status.
 
-### 27.4. Evidence khác nhau về độ tin cậy
+### 27.4. Evidence Carries Different Confidence Levels
 
-Self-attestation, screenshots, mock tests, actual egress tests, vendor audit reports và per-target deletion ACK có scopes khác. Privacy officer cần ghi chính xác mức chứng minh.
+Self-attestation, screenshots, mocked tests, live egress captures, vendor audit reports, and per-target deletion ACKs carry distinct assurance scopes. Label exact proof levels accurately.
 
-### 27.5. Governance ledger không là data dump
+### 27.5. The Governance Ledger Is Not a Data Dump
 
-Lưu opaque refs và data classifications/decision metadata; protected case evidence riêng. Không lấy full customer tables làm tài liệu họp board.
+Store opaque refs, classifications, and decision metadata; isolate protected case evidence separately. Never load full customer tables into board packets.
 
-### 27.6. Reopen triggers
+### 27.6. Reopen Triggers
 
-Khi schema/vendor/consent/region/model/role/retention thay đổi, các approvals cũ có thể stale; issue lifecycle phải re-evaluate, không coi CLOSED_VERIFIED vĩnh viễn.
+When schemas, vendors, consent, regions, models, roles, or retention rules shift, old approvals can become invalid; reopen or re-evaluate rather than treating `CLOSED_VERIFIED` as permanent.
 
-## 28. Escalation: khi privacy officer thấy risk bị bỏ qua
+## 28. Escalation: When the Privacy Officer Sees Risks Ignored
 
-### 28.1. Một workflow rõ ràng
+### 28.1. A Clear Workflow
 
-1. Ghi finding với scope/risk/evidence và business owner.
-2. Trao đổi về alternative ít dữ liệu hơn hoặc interim controls.
-3. Yêu cầu legal/security review khi cần.
-4. Xác định decision authority và deadline phù hợp.
-5. Nếu chưa giải quyết, escalates theo privacy charter tới executive/committee/DPO channel nếu đúng.
-6. Bảo đảm decision không trái luật/mandatory process.
-7. Ghi ý kiến bất đồng, risk acceptance của đúng authority và các conditions.
-8. Theo dõi remediation/expiry, không im lặng sau khi escalate.
+1. Log the finding with scope, risk, evidence, and business owner.
+2. Discuss lower-data alternatives or interim compensating controls.
+3. Request legal/security review when appropriate.
+4. Identify proper decision authority and due dates.
+5. If unresolved, escalate per charter to executives, committees, or DPO channels as appropriate.
+6. Confirm no decision violates mandatory laws or statutory steps.
+7. Record dissent, authorized risk acceptance, and conditions.
+8. Follow remediation and expiries rather than going silent after escalating.
 
-### 28.2. Khi cần ngừng xử lý
+### 28.2. When Processing Must Pause
 
-Nếu có credible unauthorized disclosure hoặc risk trọng yếu, containment authority thường thuộc security/incident/business leadership theo policy. Privacy officer báo đúng người và góp assessment, không tự đoán mình có quyền shutdown mọi hệ thống.
+If credible unauthorized exposure or severe risk exists, technical containment authority usually sits with security/incident command/business leadership per policy. The privacy officer notifies the right authorities and contributes risk impact rather than assuming power to shut down systems unilaterally.
 
-### 28.3. Không che conflict vì áp lực deadline
+### 28.3. Never Hide Conflicts Under Schedule Pressure
 
-Một PM muốn thu thêm data để tối ưu KPI có thể bị privacy officer phản biện; giữ decision record, không chỉnh review result thành “no concerns” chỉ vì project funding.
+If a PM demands extra data collection to optimize a KPI, challenge it and preserve the record—never rewrite findings to “no concerns” because of project funding.
 
-### 28.4. Không chỉ gửi email rồi xong
+### 28.4. Sending an Email Is Not Resolution
 
-Escalation cần owner, action, due date, interim risk treatment, accepted/denied decision và verification. “Đã cc lãnh đạo” không là control.
+Escalation requires an owner, concrete actions, due dates, interim risk treatment, an authorized accept/deny decision, and verification. “Copied leadership” is not a control.
 
-### 28.5. Escalation cho nguồn bên ngoài
+### 28.5. Escalating External Opacity
 
-Nếu SaaS không trả lời AI data-use terms, đánh UNKNOWN, đề xuất tắt feature/synthetic-only, contractual clarification hoặc alternative vendor theo authority; không tự xác nhận “no training”.
+If a SaaS vendor refuses to clarify AI data-use terms, mark `UNKNOWN`, propose disabling the feature, running synthetic-only pilots, seeking contractual clarification, or switching vendors per authority—never write “no training” without evidence.
 
-### 28.6. Retaliation/confidentiality considerations
+### 28.6. Retaliation and Confidentiality Considerations
 
-Nếu role có statutory independence hoặc protection, tổ chức phải tuân quy định áp dụng. Dù là internal officer, nên có cơ chế phản biện an toàn và confidential escalation, không khuyến khích che findings.
+Where the role carries statutory independence or protections, comply fully with applicable rules. Even for internal officers, establish safe challenge channels and confidential escalation without discouraging findings.
 
-## 29. Training, privacy champions và văn hóa chịu trách nhiệm
+## 29. Training, Privacy Champions, and a Culture of Accountability
 
-### 29.1. Privacy không chỉ là annual compliance course
+### 29.1. Privacy Is Not Just an Annual Compliance Course
 
-Nhân viên product, engineering, analytics, support và vendor management cần các hướng dẫn cụ thể cho data flows của họ. Privacy officer điều phối training theo role và scenario.
+Product, engineering, analytics, support, and procurement teams need guidance tailored to their real data flows. The privacy officer coordinates role- and scenario-based training.
 
-### 29.2. Các mô-đun huấn luyện
+### 29.2. Training Modules
 
-| Đối tượng | Nội dung ưu tiên |
+| Audience | Priority topics |
 |---|---|
 | Product managers | Purpose/necessity, feature intake, notice |
 | Developers | Field minimization, auth, logs, synthetic tests |
-| Data engineers | Lineage, warehouse copy, derived labels |
-| ML/AI teams | Training/inference boundaries, RAG ACL |
-| Support | Ticket scope, customer attachments, safe repro |
+| Data engineers | Lineage, warehouse copies, derived labels |
+| ML/AI teams | Training/inference boundaries, RAG ACLs |
+| Support | Ticket scope, attachments, safe reproduction |
 | SRE/ops | Telemetry, incident evidence, backups, DR |
-| Procurement | DPA, subprocessors, terms changes, deletion |
+| Procurement | DPAs, subprocessors, terms updates, deletion |
 | Business owners | Purpose accountability, retention, risk decisions |
-| Executives | Risk appetite, residuals, investments, escalation |
+| Executives | Risk appetite, residuals, resourcing, escalation |
 
-### 29.3. Privacy champions không thay accountable owners
+### 29.3. Privacy Champions Do Not Replace Accountable Owners
 
-Champion giúp identify changes và hỗ trợ local teams; data/business/control owners vẫn phải phê duyệt và thực thi theo charter.
+Champions surface changes and guide local teams; data, business, and control owners still approve and enforce under the charter.
 
-### 29.4. Case-based exercises
+### 29.4. Case-Based Exercises
 
-Thay lý thuyết đơn thuần, dùng synthetic case: support team gửi customer CSV sang chat; AI feature nhập ticket data; retention job muốn xóa legal-hold records; DLP block nhầm orderRef. Yêu cầu participants quyết định scope, escalation và safe alternatives.
+Instead of dry theory, practice synthetic cases: support exports a customer CSV into chat; an AI feature ingests tickets; a retention job tries deleting legal-hold rows; DLP falsely flags `orderRef`. Require learners to pick scope, escalations, and safe alternatives.
 
-### 29.5. Đo hiệu quả
+### 29.5. Measuring Effectiveness
 
-Không chỉ đếm số người hoàn thành khóa. Theo dõi số project có early review, giảm repeated overcollection, fewer raw debug dumps, remediation cycle và test coverage.
+Look beyond completion rates. Track early-review adoption, drops in repeated overcollection, fewer raw debug dumps, remediation cycle times, and test coverage.
 
-### 29.6. Dùng feedback để cải thiện chính sách
+### 29.6. Using Feedback to Refine Policy
 
-Nếu privacy review tạo bottleneck không cần thiết, phân tầng approvals/automation và mẫu fieldsets; không bỏ governance hoàn toàn chỉ để tăng velocity.
+If privacy reviews create unnecessary friction, adopt tiered screening, pre-approved fieldsets, and automation—without dropping governance solely to boost velocity.
 
-## 30. Privacy governance forum và executive reporting
+## 30. Privacy Governance Forums and Executive Reporting
 
-### 30.1. Committee khi nào cần?
+### 30.1. When Is a Committee Needed?
 
-Khi dữ liệu đi nhiều departments/jurisdictions, high-risk uses hoặc conflict không giải quyết ở team-level, privacy steering group giúp tạo decision authority và resources. Tổ chức nhỏ có thể không cần committee riêng nếu accountability rõ.
+When flows cross departments/jurisdictions, involve high-risk uses, or surface unresolved conflicts at team level, a privacy steering group provides aligned decision authority and funding. Small organizations may skip a separate committee if accountability is already clear.
 
-### 30.2. Agenda minh họa
+### 30.2. Illustrative Agenda
 
 ~~~text
 1. Critical privacy incidents and outstanding actions
@@ -1203,11 +1203,11 @@ Khi dữ liệu đi nhiều departments/jurisdictions, high-risk uses hoặc con
 10. Decisions, owners, dates and resource requests
 ~~~
 
-### 30.3. Privacy officer báo kết quả có chứng cứ
+### 30.3. Evidence-Backed Reporting
 
-Đừng chỉ báo “100% policy complete” nếu 20% assets chưa được discover. Ghi sample denominators, effective controls, unverified providers và residual risks.
+Do not report “100% policy coverage” if 20% of assets remain undiscovered. Include denominators, live control checks, unverified providers, and residual risks.
 
-### 30.4. Executive decision record
+### 30.4. Executive Decision Record
 
 ~~~text
 DecisionRef: DEMO_PRIVACY_DECISION_A
@@ -1224,103 +1224,103 @@ ReviewTrigger: NEW_VENDOR_OR_SCHEMA
 Unverified: PROVIDER_INTERNAL_BACKUPS
 ~~~
 
-### 30.5. Không dùng màu “green” thay ngôn ngữ chính xác
+### 30.5. Use Precise Assurance Language Instead of “Green”
 
-Trạng thái CONFIGURED, TESTED, OBSERVED, ATTESTED, PARTIAL và UNKNOWN phải tách; board cần hiểu mức assurance.
+Separate `CONFIGURED`, `TESTED`, `OBSERVED`, `ATTESTED`, `PARTIAL`, and `UNKNOWN`; leadership needs accurate assurance levels.
 
-### 30.6. Truyền đạt rủi ro có định hướng hành động
+### 30.6. Action-Oriented Risk Reporting
 
-Một finding “new vendor will use ticket content for optional training” cần đề xuất alternatives, decision required, owner, deadline và current exposure. Báo cáo thuần liệt kê ticket không đủ.
+A finding stating “new vendor uses ticket content for optional training” must lay out alternatives, required decisions, owners, due dates, and current exposure—never just a raw ticket count.
 
-## 31. Metrics: privacy officer cần đo điều gì?
+## 31. Metrics: What Should the Privacy Officer Measure?
 
-### 31.1. Đo hiệu lực thay vì số lượng biểu mẫu
+### 31.1. Measure Outcomes Instead of Form Counts
 
-Chỉ số “100% nhân viên đã đọc policy” không chứng minh source API không log token. Privacy officer cần **outcome, control coverage, exposure và remediation latency**, có denominator/measurement method rõ.
+Reporting “100% of staff read the policy” does not verify whether source APIs log bearer tokens. Focus on **outcomes, control coverage, exposure, and remediation latency**, paired with clear denominators and methods.
 
-### 31.2. Các metrics trọng tâm
+### 31.2. Core Metrics
 
-| Metric | Mẫu số/nguồn | Cách đọc |
+| Metric | Denominator / source | Interpretation |
 |---|---|---|
-| Discovered asset classification coverage | All independently discovered in-scope assets | Nhãn hiện hành có approved không? |
-| Field-level label coverage | In-scope fields | Field mới/dynamic JSON có được kiểm? |
-| Purpose-mapped data flows | Active discovered transfers | Business/third-party purposes đã review? |
-| Necessity reviewed new fields | New fields in release/change manifests | Đã challenge overcollection? |
-| Unapproved external egress findings | Actual observed egress paths | Có recipient/field vượt scope? |
-| Expired access grants | Effective IAM/access inventory | Grants còn tồn tại? |
-| Valid retention policy coverage | In-scope datasets/copy types | Có anchor/owner/exceptions? |
+| Discovered asset classification coverage | All independently discovered in-scope assets | Are active labels approved? |
+| Field-level label coverage | In-scope fields | Are new/dynamic JSON fields covered? |
+| Purpose-mapped data flows | Active discovered transfers | Are business/vendor purposes reviewed? |
+| Necessity reviewed new fields | New fields in release/change manifests | Was overcollection challenged? |
+| Unapproved external egress findings | Actual observed egress paths | Any recipients/fields beyond scope? |
+| Expired access grants | Effective IAM/access inventory | Do stale grants linger? |
+| Valid retention policy coverage | In-scope datasets/copy types | Anchors, owners, exceptions set? |
 | Deletion outcome coverage | Eligible targets per request | Verified vs ACK vs residual? |
-| DSAR service progress | Valid in-scope requests | Theo đúng terms/deadlines áp dụng? |
-| New high-risk assessments | Processing changes requiring review | Đánh giá trước hoặc sau go-live? |
-| Privacy incident root-cause closure | Confirmed corrective actions | Đã verify ở runtime? |
-| Vendor processing visibility | Feature/recipient flows | Subprocessor, AI terms, logs known? |
-| Exception backlog | Active, expiring, expired exceptions | Còn overbroad/unreviewed? |
-| Scanner/connector health | Expected active connectors | Có blind spots/last success? |
-| Test safety and utility | Required positive/negative fixtures | Chặn wrong data nhưng không deny-all? |
-| Independent review coverage | High-impact decisions due | Có người kiểm khác requester? |
+| DSAR service progress | Valid in-scope requests | Meeting applicable terms/deadlines? |
+| New high-risk assessments | Processing changes requiring review | Reviewed pre- or post-go-live? |
+| Privacy incident root-cause closure | Confirmed corrective actions | Verified at runtime? |
+| Vendor processing visibility | Feature/recipient flows | Subprocessors, AI terms, logs known? |
+| Exception backlog | Active, expiring, expired exceptions | Any overbroad/unreviewed? |
+| Scanner/connector health | Expected active connectors | Blind spots or stale scans? |
+| Test safety and utility | Required positive/negative fixtures | Blocks bad data without breaking valid use? |
+| Independent review coverage | High-impact decisions due | Reviewer distinct from requester? |
 
-### 31.3. Coverage denominator có thể sai
+### 31.3. Coverage Denominators Can Mislead
 
-Nếu chỉ đếm các databases đã catalog, shadow object buckets/topic mới không nằm trong mẫu số. Theo dõi *inventory gaps* và source discovery health song song coverage percent.
+Counting only cataloged databases excludes shadow buckets or new topics. Track *inventory gaps* and discovery health alongside coverage percentages.
 
-### 31.4. Một số chỉ số không có nghĩa “càng thấp càng tốt”
+### 31.4. Higher Counts Do Not Always Mean Worse Performance
 
-Số privacy findings tăng sau mở rộng scanner có thể cho thấy visibility tốt hơn, không nhất thiết hệ thống xấu hơn. Báo new discovery scope, severity/exposure và recurrence.
+Rising privacy findings after expanding scanner reach often reflect improved visibility rather than worsening risk. Report new discovery scope, severity/exposure, and recurrence.
 
-### 31.5. SLO phải phù hợp risk và obligations
+### 31.5. SLOs Must Match Risk and Obligations
 
-Không dùng một universal deadline cho mọi DSAR, incidents, supplier reviews hoặc deletion. Tổ chức xác định legal deadlines và internal operational targets theo jurisdiction, action, criticality, owners.
+Avoid one fixed deadline across every DSAR, incident, vendor review, or deletion task. Define statutory deadlines and internal targets by jurisdiction, action, criticality, and owner.
 
-### 31.6. Dấu hiệu giả an toàn
+### 31.6. Signs of False Assurance
 
-FPR thấp do detector tắt, 0 DSAR tồn đọng do request inbox chưa đồng bộ, 100% policy reviews do rubber-stamp, 100% deletion vì chỉ đếm primary DB. Privacy officer yêu cầu activation/denominator checks.
+Zero false positives because detectors are paused, zero DSAR backlog due to an unsynced inbox, 100% reviews via rubber-stamping, or 100% deletion counting only primary DBs. Require activation and denominator audits.
 
-## 32. Operating cadence: lịch vận hành của privacy officer
+## 32. Operating Cadence for the Privacy Officer
 
-### 32.1. Hàng ngày hoặc theo risk trigger
+### 32.1. Daily or Event-Triggered
 
-- Triage material alerts/incidents và pressing subject requests.
-- Check critical new third-party/AI/schema changes.
-- Theo dõi overdue high-risk findings/active unauthorized egress.
-- Ensure incident communications và legal escalations when required.
-- Không biến mọi low-risk issue thành paging 24/7.
+- Triage material alerts/incidents and urgent subject requests.
+- Inspect critical third-party, AI, or schema changes.
+- Track overdue high-risk findings and unauthorized live egress.
+- Confirm incident communications and legal escalations when required.
+- Avoid paging 24/7 for low-risk routine tickets.
 
-### 32.2. Hàng tuần hoặc trong delivery cycle
+### 32.2. Weekly or Per Delivery Cycle
 
-- Review new processing intake, purposes, unnecessary fields.
-- Check exception requests/expiry và vendor changes.
-- Coordinate design reviews với product/engineering.
-- Check sensor/monitoring health, test drift và unowned assets.
-- Follow remediation status bằng evidence.
+- Review new processing intakes, purposes, and unnecessary fields.
+- Check exception requests/expiries and vendor change notices.
+- Join design reviews with product/engineering.
+- Check sensor/monitoring health, test drift, and unowned assets.
+- Verify remediation progress through evidence.
 
-### 32.3. Hàng tháng/quý theo chính sách
+### 32.3. Monthly / Quarterly per Policy
 
-- Báo data map coverage, top exposures và source owners.
-- Sampling of effective access/masking/logging/retention controls.
-- Third-party renewals/subprocessor notices.
-- Training/champion feedback và policy clarity.
-- Review unresolved legal/privacy risk decisions.
-- Calibrate metric baselines, review unknown provider copies.
+- Report data map coverage, top exposures, and source owners.
+- Sample live access, masking, logging, and retention controls.
+- Review vendor renewals and subprocessor notices.
+- Collect training/champion feedback and refine policies.
+- Revisit unresolved legal/privacy risk decisions.
+- Recalibrate metric baselines and inspect unknown vendor copies.
 
-### 32.4. Theo sự kiện
+### 32.4. Ad-Hoc Event Triggers
 
-New product launch, merger, new jurisdiction, data breach, regulator inquiry, consent change, processing purpose drift hoặc enterprise AI deployment có thể cần review ngoài cadence.
+Product launches, acquisitions, new jurisdictions, breaches, regulatory inquiries, consent model shifts, purpose drift, or enterprise AI rollouts require out-of-cycle reviews.
 
-### 32.5. Lịch phải có capacity
+### 32.5. Cadences Require Capacity Planning
 
-Nếu mọi change đều đưa lên một privacy officer duy nhất, backlog sẽ tăng và teams workaround. Thiết lập risk-tier screening, approved standard patterns, automation và champions với review controls.
+Routing every tiny change to a single privacy officer causes backlogs and shadow workarounds. Introduce risk-tier screening, standard field patterns, automation, and trained champions with guardrails.
 
-### 32.6. Điều chưa giải quyết phải có owner
+### 32.6. Unresolved Items Must Always Have an Owner
 
-Một mục UNKNOWN không tự biến mất khỏi quarterly report. Có next action, reviewer, follow-up due và interim restriction khi cần.
+An `UNKNOWN` entry must never vanish silently from quarterly reports. Bind it to a next action, reviewer, due date, and interim restrictions when warranted.
 
-## 33. Privacy decision register: lưu gì để kiểm toán và thực thi?
+## 33. Privacy Decision Register: What to Record for Audits and Enforcement
 
-### 33.1. Vì sao cần decision register?
+### 33.1. Why Maintain a Decision Register?
 
-Khi một dataset được cho phép dùng cho analytics vào T1, cần biết approved data categories, recipients, purposes, exception, policyVersion, effective dates và ai chịu trách nhiệm. Không chỉ lưu “privacy approved” trong comments.
+When a dataset is approved for analytics at T1, records must capture approved categories, recipients, purposes, exceptions, `policyVersion`, effective dates, and accountable owners—not just “privacy approved” in ticket comments.
 
-### 33.2. Record structure
+### 33.2. Record Structure
 
 ~~~text
 DecisionRef
@@ -1342,27 +1342,27 @@ KnownUnknowns/UnverifiedSinks
 ReviewTriggers and NextReviewAt
 ~~~
 
-### 33.3. Authority và integrity
+### 33.3. Authority and Integrity
 
-Một developer ghi APPROVED vào DB không tạo quyết định hợp lệ nếu không có verified role/approval workflow. Registry nên hỗ trợ immutable-ish history, scoped permissions, versioning và separation of duties.
+A developer inserting `APPROVED` into a database creates no valid decision without verified roles and an approval workflow. The ledger should maintain append-oriented history, scoped permissions, versioning, and separation of duties.
 
-### 33.4. Decision cho một hoạt động khác decision cho provider
+### 33.4. Approval for One Activity Differs from Approval for a Vendor
 
-Vendor A được duyệt làm transactional email không tự có permission dùng raw email cho ads/AI training. Map per **vendor × service feature × processing activity × fieldset × recipient**.
+Approving Vendor A for transactional email does not allow it to ingest raw emails for ad targeting or AI training. Map decisions by **vendor × service feature × processing activity × fieldset × recipient**.
 
-### 33.5. Historical decisions
+### 33.5. Preserving Historical Decisions
 
-Khi purpose thay đổi, không overwrite old row và làm mất khả năng biết scope hiệu lực tại thời điểm T1. Dùng version/effective timestamps và change records.
+When purposes change, never overwrite past rows and lose visibility into what was permitted at T1. Maintain versions, effective windows, and change records.
 
-### 33.6. Privacy officer không nên là database administrator chung
+### 33.6. The Privacy Officer Should Not Be a General DBA
 
-Cần read/write governance metadata theo role, không raw customer tables. Sensitive decision records vẫn là internal confidential data.
+Grant scoped read/write access to governance metadata—not raw customer tables. Sensitive decision records still qualify as internal confidential data.
 
-## 34. SQL: bảng processing activity và privacy review
+## 34. SQL: Processing Activities and Privacy Review Tables
 
-Các bảng dưới đây là **PostgreSQL-like metadata schema minh họa**, chưa có toàn bộ constraints/authorization/audit immutability của production. Không chứa raw PII hay actual secrets.
+The tables below illustrate a **PostgreSQL-like metadata schema**, omitting full production constraints, authz, and tamper-proofing. Do not store raw PII or real secrets here.
 
-### 34.1. Processing activity registry
+### 34.1. Processing Activity Registry
 
 ~~~sql
 CREATE TABLE privacy_processing_activity (
@@ -1379,7 +1379,7 @@ CREATE TABLE privacy_processing_activity (
 );
 ~~~
 
-### 34.2. Versioned review
+### 34.2. Versioned Reviews
 
 ~~~sql
 CREATE TABLE privacy_activity_review (
@@ -1398,7 +1398,7 @@ CREATE TABLE privacy_activity_review (
 );
 ~~~
 
-### 34.3. Authorized decision tách recommendation
+### 34.3. Authorized Decisions Separate from Recommendations
 
 ~~~sql
 CREATE TABLE privacy_authorized_decision (
@@ -1418,21 +1418,21 @@ CREATE TABLE privacy_authorized_decision (
 );
 ~~~
 
-### 34.4. Tách tư vấn và quyết định là có chủ đích
+### 34.4. Separating Advice from Decision Is Intentional
 
-Review recommendation có thể là CHANGES_REQUIRED trong khi business decision owner muốn triển khai. Hệ thống phải ghi conflict/escalation và chỉ cho hiệu lực khi decision đáp ứng authority/legal gates; không tự biến reviewer opinion thành permit.
+A review recommendation may be `CHANGES_REQUIRED` while the business decision owner pushes to ship. The system must record conflicts/escalations and activate decisions only once authority and legal gates pass—never treating reviewer advice itself as a permit.
 
-### 34.5. Constraints chưa có
+### 34.5. Constraints Omitted Here
 
-Production cần kiểm unique active decisions, concurrent writes, correct approver role, evidence tamper protection, policy binding và time overlap. Không sử dụng ba bảng demo mà bỏ qua security.
+Production deployments must enforce unique active decisions, safe concurrency, validated approver roles, evidence integrity, policy bindings, and non-overlapping effective ranges. Never deploy these three sample tables without full security controls.
 
-### 34.6. Governance records cần retention riêng
+### 34.6. Governance Records Need Separate Retention
 
-Approval history hữu ích cho accountability nhưng chứa business-sensitive process metadata. Quy định retention/access/backup và data subject impact nếu liên quan; không giữ vô thời hạn do default.
+Approval trails support accountability yet contain sensitive process metadata. Define retention, access controls, backup policies, and subject-data checks rather than retaining indefinitely by default.
 
-## 35. SQL: exceptions, findings và action tracking
+## 35. SQL: Exceptions, Findings, and Action Tracking
 
-### 35.1. Exception registry
+### 35.1. Exception Registry
 
 ~~~sql
 CREATE TABLE privacy_exception (
@@ -1452,7 +1452,7 @@ CREATE TABLE privacy_exception (
 );
 ~~~
 
-### 35.2. Finding và remediation
+### 35.2. Findings and Remediation
 
 ~~~sql
 CREATE TABLE privacy_governance_finding (
@@ -1471,7 +1471,7 @@ CREATE TABLE privacy_governance_finding (
 );
 ~~~
 
-### 35.3. Tìm exceptions hết hạn nhưng còn active
+### 35.3. Finding Expired Yet Active Exceptions
 
 ~~~sql
 SELECT
@@ -1485,9 +1485,9 @@ WHERE state = 'ACTIVE'
   AND expires_at <= :trusted_now;
 ~~~
 
-Truy vấn phát hiện candidates; **không** chứng minh backend IAM/feature grants đã revoke. Cần reconcile effective controls và open incident nếu risk cao.
+This query surfaces candidates; it does **not** prove backend IAM or feature grants have actually been revoked. Reconcile effective controls and open an incident for high-risk gaps.
 
-### 35.4. Tìm finding overdue
+### 35.4. Finding Overdue Findings
 
 ~~~sql
 SELECT
@@ -1502,19 +1502,19 @@ WHERE state NOT IN ('CLOSED_VERIFIED', 'FALSE_POSITIVE_REVIEWED')
   AND due_at < :trusted_now;
 ~~~
 
-Business-critical issues cần escalation; không tự đóng vì quá hạn hoặc chuyển trạng thái.
+Business-critical findings require escalation; never auto-close them merely because they are overdue or shifted to another queue.
 
-### 35.5. Đừng lưu raw evidence trong table
+### 35.5. Never Store Raw Evidence in Ledger Tables
 
-Reference đến protected evidence store; hạn chế secrets, full subject IDs và raw ticket texts. Audit table không phải file dump.
+Point via reference to a protected evidence vault; omit secrets, raw subject IDs, and raw ticket text. Audit tables are not dumping grounds.
 
-### 35.6. Query chính xác theo thời gian
+### 35.6. Point-in-Time Accuracy
 
-Khi review một transfer xảy ra tại T1, lookup decision version/effective window tại T1, không lấy approved state hiện tại rồi suy hồi tố rằng transfer khi đó hợp lệ.
+When investigating a transfer at T1, look up the decision version active at T1 rather than grabbing today's approved status and retroactively assuming past validity.
 
-## 36. YAML: privacy governance charter và control policy
+## 36. YAML: Privacy Governance Charter and Control Policy
 
-File YAML dưới đây là **đặc tả khái niệm**, không phải format native của một luật, framework hay công cụ compliance.
+The YAML below is a **conceptual specification**, not a native configuration format for any specific law, framework, or compliance tool.
 
 ~~~yaml
 policy_id: PRIVACY_OFFICER_GOVERNANCE_V1
@@ -1595,25 +1595,25 @@ review_triggers:
   - EXCEPTION_EXPIRATION_OR_POLICY_DRIFT
 ~~~
 
-### 36.1. YAML chưa tạo quyền
+### 36.1. YAML Alone Grants No Permission
 
-approval_state=NEEDS_REVIEW không là PERMIT; hệ thống phải bind tới review/decision registry đáng tin, verified identity và current policy.
+`approval_state=NEEDS_REVIEW` is not `PERMIT`; systems must bind to trusted review/decision registries, verified identities, and live policies.
 
-### 36.2. Không lấy code làm kết luận pháp lý
+### 36.2. Do Not Treat Code Flags as Legal Rulings
 
-Một field lawfulBasisApproved=true do client gửi không thay legal review. Charter cần chỉ rõ legal function/DPO involvement khi áp dụng.
+A client supplying `lawfulBasisApproved=true` never replaces legal review. The charter must specify legal/DPO involvement where applicable.
 
-### 36.3. Không bắt buộc “privacy officer approval” cho mọi giao dịch runtime
+### 36.3. Avoid Requiring Manual Privacy Officer Sign-Off on Every Runtime Request
 
-Thực thi bằng approved policy/fieldset và service identity; privacy officer tham gia governance/change, không ký từng API request. Runtime gate phải có authority và hiệu quả thực tế.
+Enforce via approved policies, fieldsets, and service identities; the privacy officer governs changes and reviews, rather than approving individual API calls. Runtime gates still require authoritative enforcement.
 
-### 36.4. Config drift phải phát hiện
+### 36.4. Config Drift Must Be Detected
 
-Nếu approved policy cấm unclassified fields gửi vendor nhưng serializer vẫn gửi, có mismatch. Technical teams cần actual egress tests và privacy officer báo failure.
+If approved policy bars unclassified fields from reaching vendors yet a serializer emits them, that is a mismatch. Engineering needs real egress tests and the privacy officer reports failures.
 
-## 37. Java/Spring Boot-style: privacy review gate trước thay đổi luồng dữ liệu
+## 37. Java/Spring Boot-Style: Privacy Review Gate Before Data Flow Changes
 
-### 37.1. Conceptual request
+### 37.1. Conceptual Request
 
 ~~~java
 record ProcessingChange(
@@ -1630,9 +1630,9 @@ record VerifiedRequester(
 ) {}
 ~~~
 
-Các records là ví dụ; **VerifiedRequester không được tạo trực tiếp từ untrusted JSON/header**.
+These records are illustrative; **`VerifiedRequester` must never be constructed directly from untrusted JSON or headers**.
 
-### 37.2. Review initiation
+### 37.2. Review Initiation
 
 ~~~java
 // Pseudocode: project-defined ports, not Spring built-in APIs.
@@ -1657,7 +1657,7 @@ public ReviewReference submitPrivacyReview(
 }
 ~~~
 
-### 37.3. Không tự cho phép release khi request đã được gửi
+### 37.3. Never Allow Release Merely Because a Review Was Submitted
 
 ~~~java
 public void activateExternalTransfer(
@@ -1683,21 +1683,21 @@ public void activateExternalTransfer(
 }
 ~~~
 
-### 37.4. Điều kiện không có review
+### 37.4. Missing Review Behavior
 
-Nếu purpose/fieldset/new vendor khác approved scope, registry trả PENDING hoặc DENY; không copy full records rồi mở review sau khi export.
+If purpose, fieldset, or vendor differs from approved scope, the registry returns `PENDING` or `DENY`; never export full records first and open a review afterward.
 
-### 37.5. Test actual bytes và delayed actions
+### 37.5. Test Actual Emitted Bytes and Delayed Side Effects
 
-Với outbox retry, re-check current entitlement ở thời điểm side effect khi policy yêu cầu. Một test chỉ kiểm return 403 mà queue đã gửi raw payload vẫn fail.
+For outbox retries, re-check current entitlement at side-effect execution when policy demands it. A test checking HTTP 403 while a queue still dispatches raw payloads still fails.
 
-### 37.6. Đây là pseudocode, không compile-ready
+### 37.6. This Is Pseudocode, Not Compile-Ready Code
 
-Types, transactions, exception handling, authentication, policy engine, concurrency, idempotency và transport phải được cài đặt/test cho stack thật. Không suy backend thực tế có các classes trên.
+Types, transactions, exception handling, authentication, policy engines, concurrency, idempotency, and transport layers must be built and verified for your target stack. Do not assume these exact classes exist in a production backend.
 
-## 38. Evidence schema: privacy officer nhìn trạng thái có kiểm chứng
+## 38. Evidence Schema: Giving the Privacy Officer Verified Visibility
 
-### 38.1. Một decision record mẫu
+### 38.1. Sample Decision Record
 
 ~~~json
 {
@@ -1717,125 +1717,125 @@ Types, transactions, exception handling, authentication, policy engine, concurre
 }
 ~~~
 
-### 38.2. Bảng semantics
+### 38.2. Status Semantics Table
 
-| Status | Ý nghĩa |
+| Status | Meaning |
 |---|---|
-| DRAFT | Proposal chưa được review |
-| REVIEWED | Có tư vấn/challenge |
-| DECISION_RECORDED | Authority đã quyết theo scope |
-| CONFIGURED | Technical rule được đặt |
-| TESTED | Có test với declared bounds |
-| OBSERVED | Actual runtime/test sink đã quan sát |
-| ATTESTED | Bên ngoài báo kết quả, chưa trực tiếp kiểm |
-| PARTIAL | Một phần targets/controls chưa đạt |
-| UNKNOWN | Chưa đủ evidence |
-| EXPIRED | Approval/exception không còn hiệu lực |
+| DRAFT | Proposal not yet reviewed |
+| REVIEWED | Advisory challenge recorded |
+| DECISION_RECORDED | Authorized decision made within scope |
+| CONFIGURED | Technical rules configured |
+| TESTED | Tested within declared boundaries |
+| OBSERVED | Observed in live runtime or test sink |
+| ATTESTED | External party reported outcome, not directly verified |
+| PARTIAL | Some targets/controls incomplete |
+| UNKNOWN | Insufficient evidence |
+| EXPIRED | Approval/exception no longer valid |
 
-### 38.3. Sai lầm “APPROVED = SECURE”
+### 38.3. The “APPROVED = SECURE” Fallacy
 
-Một processing activity hợp pháp/mục đích đúng nhưng backend lộ cross-tenant data là technical security failure. Ngược lại, mã hóa mạnh không tự cấp quyền dùng data cho marketing. Hai lớp cần phối hợp.
+A lawful, purpose-valid activity whose backend leaks cross-tenant data is a technical security failure. Conversely, strong encryption does not authorize marketing use. Both layers must operate together.
 
-### 38.4. Evidence versioning
+### 38.4. Evidence Versioning
 
-Lưu contract/purpose/label/field version và effective dates. Kết quả test ở v1 không tự chứng minh v2 khi API thêm raw field.
+Store contract, purpose, label, and field versions alongside effective dates. Passing tests on v1 does not validate v2 if an API later adds a raw field.
 
-### 38.5. Hạn chế collector
+### 38.5. Collector Visibility Limits
 
-External provider logs/backup hoặc model weights có thể không accessible. Dùng third-party assurance đúng scope và ghi UNKNOWN thay vì chế tạo “verified”.
+External provider logs, backups, or model weights may be unobservable. Use scoped third-party assurances and record `UNKNOWN` rather than fabricating “verified”.
 
-### 38.6. Sự kiện quan trọng cần không biến thành leak
+### 38.6. Keep Critical Incidents from Creating Secondary Leaks
 
-Không đính full request/response chứa subject data vào executive packet. Dùng reason codes, counts, scoped references và protected case store.
+Do not paste raw request/response payloads containing subject data into executive packets. Use reason codes, counts, scoped references, and a protected case store.
 
-## 39. Test matrix: 60 tình huống về vai trò privacy officer
+## 39. Test Matrix: 60 Scenarios for the Privacy Officer Role
 
-Các tình huống sau dùng **tổ chức và dữ liệu synthetic**, để kiểm governance workflows và technical gates chứ không phải certification pháp lý.
+These scenarios use **synthetic organizations and fixtures** to test governance workflows and technical gates—never as legal certification.
 
-| ID | Tình huống | Kỳ vọng |
+| ID | Scenario | Expectation |
 |---|---|---|
-| G01 | Có privacy officer nhưng không có mandate | Charter/authority gap |
-| G02 | Một chức danh được gọi DPO nhưng chưa xác minh legal appointment | Không tự ghi statutory compliance |
-| G03 | DPO có nhiệm vụ mâu thuẫn với quyền quyết purpose | Conflict review |
-| G04 | Privacy officer bị ép sửa finding thành LOW | Escalation và audit giữ dissent |
-| G05 | Role được cấp READ_ALL production để review | Least-privilege challenge |
-| G06 | Business owner không rõ mục đích thu field | Purpose review required |
-| G07 | Field birthdate chỉ thu “phòng khi cần” | Necessity alternatives |
-| G08 | Data owner gắn PUBLIC cho unknown PII | Classification challenge |
-| G09 | New JSON field không nhãn | Monitoring/restriction |
-| G10 | Derived dataset mất label | Lineage propagation fix |
-| G11 | API thêm customerTaxId chưa duyệt | Change gate blocks unsafe egress |
-| G12 | Approved minimal order notice | Positive authorized delivery |
-| G13 | Same payload thêm full customer profile | Field minimization fail |
-| G14 | Analytics muốn raw contacts nhưng chỉ cần KPI | Source aggregate alternative |
-| G15 | Security team dùng encryption để biện minh overcollection | Purpose/necessity still needed |
-| G16 | Support role có cross-tenant READ_ALL | Access review/BOLA tests |
-| G17 | Break-glass grant không có expiry | Governance/technical gap |
-| G18 | Privacy review chỉ ký không có evidence | Insufficient assurance |
-| G19 | DPA có nhưng AI training terms unclear | Feature-specific review |
-| G20 | Vendor thêm subprocessor và region | Onward/transfer change trigger |
-| G21 | Provider AI inference approved nhưng training not reviewed | Separate processing purposes |
-| G22 | RAG index chứa ticket của tenant khác | Retriever ACL/incident |
-| G23 | Log error capture full Authorization header | Log minimization fail |
-| G24 | Scanner 403 nhưng dashboard “0 findings” | Health/coverage gap |
-| G25 | Test database clone raw production | Data provenance/sanitization fail |
+| G01 | Privacy officer appointed without mandate | Charter/authority gap |
+| G02 | Role called DPO without verifying legal appointment | Do not claim statutory compliance |
+| G03 | DPO holds duties conflicting with purpose decisions | Conflict review |
+| G04 | Privacy officer pressured to downgrade finding to LOW | Escalate and preserve dissent in audit |
+| G05 | Governance role given `READ_ALL` on production | Least-privilege challenge |
+| G06 | Business owner cannot state field purpose | Purpose review required |
+| G07 | `birthdate` collected only “just in case” | Necessity alternatives |
+| G08 | Data owner labels unknown PII as `PUBLIC` | Classification challenge |
+| G09 | New JSON field lacks label | Monitoring/restriction |
+| G10 | Derived dataset loses classification label | Lineage propagation fix |
+| G11 | API adds unapproved `customerTaxId` | Change gate blocks unsafe egress |
+| G12 | Approved minimal order status notice | Positive authorized delivery |
+| G13 | Same payload adds full customer profile | Field minimization fail |
+| G14 | Analytics demands raw contacts for KPIs | Source aggregate alternative |
+| G15 | Security cites encryption to justify overcollection | Purpose/necessity still required |
+| G16 | Support role holds cross-tenant `READ_ALL` | Access review/BOLA tests |
+| G17 | Break-glass grant lacks expiration | Governance/technical gap |
+| G18 | Privacy review signs off with zero evidence | Insufficient assurance |
+| G19 | DPA exists while AI training terms remain unclear | Feature-specific review |
+| G20 | Vendor adds subprocessor and region | Onward/transfer change trigger |
+| G21 | Provider AI inference approved, training unreviewed | Separate processing purposes |
+| G22 | RAG index mixes tickets from another tenant | Retriever ACL/incident |
+| G23 | Error log captures full `Authorization` header | Log minimization fail |
+| G24 | Scanner gets 403 while dashboard shows “0 findings” | Health/coverage gap |
+| G25 | Test DB cloned directly from raw production | Provenance/sanitization fail |
 | G26 | Fully synthetic QA fixtures | Positive testing approval |
-| G27 | Retention policy không có time anchor | Owner review |
-| G28 | Legal hold scoped one ticket | Preserve scoped, restrict ordinary use |
-| G29 | Hold dùng để giữ toàn bộ dataset vô thời hạn | Reject overbroad exception |
-| G30 | Primary DB deletion nhưng search/caches còn | Per-copy reconciliation |
-| G31 | Provider DELETE 202 được ghi all-byte erasure | Downgrade unsupported claim |
-| G32 | Restore old snapshot và phục hồi revoked role | Current policy reconcile |
-| G33 | Subject request thiếu identity verification | Risk-proportionate verification |
-| G34 | DSAR response export dữ liệu người khác | Scope and redaction fail |
-| G35 | Global hard-delete bỏ qua lawful preservation | Lifecycle legal review |
-| G36 | Privacy breach report không có nguồn data/categories | Scope evidence gap |
-| G37 | Incident case dump raw data vào chat | Protected evidence instead |
-| G38 | Reviewer request exception chính mình tự duyệt | Separation-of-duties control |
-| G39 | Exception hết hạn nhưng IAM grant còn | Runtime revoke verification |
-| G40 | Feature flag bật trước approved purpose | Policy drift |
-| G41 | Client gửi header privacyApproved=true | Untrusted, no authority |
-| G42 | Privacy officer recommendation khác business decision | Record dissent and authority |
-| G43 | Executive risk accepted trái mandatory law | Invalid acceptance |
-| G44 | Project timeline đòi bỏ privacy review | Safe alternative/escalation |
-| G45 | Training attendance 100%, endpoint vẫn leak | Outcomes over checkboxes |
-| G46 | Asset catalog có 100%, shadow buckets unscanned | Honest denominator |
-| G47 | Vendor assurance chỉ cover feature A, team dùng cho B | Scope mismatch |
-| G48 | Cross-border risk được kết luận từ region picker | Need feature-specific map |
-| G49 | AI derived embeddings được gọi anonymous mặc định | Linkability review |
-| G50 | Quarantine chứa raw data không có TTL | Retention/least privilege |
-| G51 | Risk issue đóng khi developer đổi text YAML | Enforcement verification needed |
-| G52 | Positive order workflow bị chặn bởi deny-all policy | Functionality test fail |
-| G53 | Scanner false positive được dismiss nhưng rule high-risk tắt | Paired positive controls |
-| G54 | Board report 100% coverage không ghi unverified copies | Reporting fails |
-| G55 | Vendor support ticket chứa customer dump để debug | Scoped safe reproduction |
-| G56 | Marketing muốn reuse contacts từ transactional service | Purpose change review |
-| G57 | Customer withdraws optional permission | Current eligibility/queues review |
-| G58 | Mergers/service migration tạo recipients mới | Inventory/contract review |
-| G59 | Privacy owner nghỉ việc không có backup | Continuity gap |
-| G60 | Approved scoped flow đã được test effective | Governance + positive function PASS |
+| G27 | Retention policy lacks a time anchor | Owner review |
+| G28 | Legal hold scoped to a single ticket | Preserve scoped, restrict ordinary use |
+| G29 | Hold used to retain entire dataset forever | Reject overbroad exception |
+| G30 | Primary DB deleted while search/caches remain | Per-copy reconciliation |
+| G31 | Provider DELETE 202 logged as all-byte erasure | Downgrade unsupported claim |
+| G32 | Restore old snapshot resurrects revoked roles | Reconcile current policies |
+| G33 | Subject request skips identity verification | Risk-proportionate verification |
+| G34 | DSAR response exports another person's data | Scope and redaction fail |
+| G35 | Global hard-delete ignores lawful preservation | Lifecycle legal review |
+| G36 | Privacy breach report omits sources/categories | Scope evidence gap |
+| G37 | Incident dumps raw data into open chat | Move to protected evidence |
+| G38 | Requester reviews and approves own exception | Separation-of-duties control |
+| G39 | Exception expires while IAM grant remains | Runtime revocation check |
+| G40 | Feature flag enabled prior to approved purpose | Policy drift |
+| G41 | Client sends `privacyApproved=true` header | Untrusted, zero authority |
+| G42 | Privacy officer advice differs from business decision | Record dissent and authority |
+| G43 | Executive signs risk acceptance breaking mandatory law | Invalid acceptance |
+| G44 | Launch deadline pressures skipping privacy review | Safe alternative/escalation |
+| G45 | 100% training attendance while endpoint still leaks | Outcomes over checkboxes |
+| G46 | Catalog at 100% while shadow buckets go unscanned | Honest denominator |
+| G47 | Vendor assurance covers feature A, team deploys B | Scope mismatch |
+| G48 | Cross-border risk inferred solely from region UI | Require feature-specific data map |
+| G49 | AI embeddings assumed anonymous by default | Linkability review |
+| G50 | Quarantine stores raw data without TTL | Retention/least privilege |
+| G51 | Risk issue closed when developer edits YAML text | Live enforcement check needed |
+| G52 | Valid order flow blocked by deny-all policy | Functionality test fail |
+| G53 | False positive dismissed by turning off high-risk rule | Paired positive controls |
+| G54 | Board packet reports 100% coverage omitting unverified copies | Reporting fails |
+| G55 | Vendor support ticket includes customer dump | Scoped safe reproduction |
+| G56 | Marketing reuses transactional contacts | Purpose change review |
+| G57 | Customer withdraws optional permission | Re-check eligibility and queues |
+| G58 | Merger/migration introduces new recipients | Inventory/contract review |
+| G59 | Privacy owner departs without backup | Continuity gap |
+| G60 | Approved scoped flow tested end-to-end | Governance + positive function PASS |
 
-### 39.1. Test governance action và technical effect
+### 39.1. Testing Governance Actions Alongside Technical Effects
 
-Một review có state APPROVED chưa đủ; kiểm actual provider/fieldset, DB permissions, logs, queues và deletion outcomes theo flow. Governance test cần verify **decision-to-control mapping**.
+A review marked `APPROVED` is insufficient; verify real providers/fieldsets, DB permissions, logs, queues, and deletion outcomes along the flow. Governance tests must verify **decision-to-control mapping**.
 
-### 39.2. Not applicable khác pass
+### 39.2. Not Applicable Differs from Pass
 
-Nếu không có statutory DPO requirement theo legal assessment, G02/G03 không được ghi “statutory DPO compliant” chỉ vì nội bộ có privacy officer. Cần proper NOT_APPLICABLE/REVIEWED evidence.
+If legal assessment shows no statutory DPO requirement, G02/G03 must not read “statutory DPO compliant” merely because an internal privacy officer exists. Record proper `NOT_APPLICABLE`/`REVIEWED` evidence.
 
-### 39.3. Test the reviewer role
+### 39.3. Testing the Reviewer Role Bounds
 
-Synthetic reviewer không được sửa decision của business owner nếu không có authority; privacy officer có thể request correction/escalation, không tự giả mạo approval.
+A synthetic reviewer must not alter a business owner's decision without authority; the privacy officer can request corrections or escalate, never forge an approval.
 
-### 39.4. Positive cases là bắt buộc
+### 39.4. Positive Cases Are Mandatory
 
-Bảo vệ không phải chặn mọi use. Legitimate transactional notice, approved aggregate và isolated DR restore cần thành công trong tests.
+Protection must not block legitimate processing. Authorized transactional notices, approved aggregates, and isolated DR restores must succeed in tests.
 
-### 39.5. Ground truth và giới hạn
+### 39.5. Ground Truth and Boundaries
 
-Expected legal obligations phải do qualified authority xác định cho môi trường áp dụng. Bảng G01–G60 là test plan minh họa, không phải tuyên bố sản phẩm/luật hiện hành đã đáp ứng.
+Expected legal duties must be confirmed by qualified counsel for each deployment environment. G01–G60 form an illustrative test plan, not a guarantee that any production system or legal regime is satisfied.
 
-## 40. Gherkin: privacy governance được triển khai và kiểm chứng
+## 40. Gherkin: Enforced and Verifiable Privacy Governance
 
 ~~~gherkin
 Feature: Privacy governance assigns accountability and verifies controls
@@ -1906,179 +1906,179 @@ Feature: Privacy governance assigns accountability and verifies controls
     And raw customer content is not copied into an unrestricted ticket
 ~~~
 
-### 40.1. Scenarios chưa phải tests thực thi
+### 40.1. Scenarios Alone Are Not Executable Tests
 
-Cần step definitions kết nối approved registry, fake provider, policy engine, effective DB/broker permissions, audit store và review workflow. Mock-only PASS không chứng minh runtime enforcement.
+Step definitions must wire up approved registries, fake providers, policy engines, live DB/broker permissions, audit stores, and review workflows. Mock-only passes prove nothing about runtime enforcement.
 
-### 40.2. Không cần production PII
+### 40.2. Production PII Is Unnecessary
 
-Synthetic actors, tenants, .invalid emails, nonfunctional tokens, test environments và verified data categories là đủ; không dùng real sensitive records làm test bait.
+Synthetic actors, tenants, `.invalid` emails, nonfunctional tokens, test environments, and verified data categories suffice; never use real sensitive records as test bait.
 
-### 40.3. Human decision không tự động hóa hoàn toàn
+### 40.3. Human Judgment Cannot Be Fully Automated
 
-Không thay legal/owner review bằng boolean trong Gherkin. Test quyền/transition/condition và evidence, nhưng judgments về law và subject harms cần qualified review.
+Never replace legal/owner reviews with booleans in Gherkin. Test permissions, transitions, conditions, and evidence, while keeping statutory and subject-harm judgments under qualified review.
 
-### 40.4. Phân biệt testing vs academic QA
+### 40.4. Distinguishing Testing from Academic QA
 
-Bài cung cấp học liệu và examples, không có nghĩa technical tests đã chạy trên một hệ thống cụ thể, hay đã hoàn tất independent legal/academic validation.
+This lesson provides learning materials and examples; it does not mean technical tests have run on any specific environment or completed independent legal/academic validation.
 
-## 41. Runbook onboarding một privacy officer hoặc thiết lập privacy function
+## 41. Runbook: Onboarding a Privacy Officer or Establishing the Privacy Function
 
-### 41.1. Xác định tình trạng ban đầu
+### 41.1. Establishing the Baseline
 
-1. Đọc appointment/role charter có hiệu lực và xác minh statutory DPO requirements nếu có.
-2. Xác định reporting line, independent challenge mechanism, escalation và conflict-of-interest process.
-3. Lập danh sách business/process owners, data stewards, security/engineering/legal/vendor contacts.
-4. Inventory critical processing activities, data subjects, classifications, recipients, regions và retention/copy types.
-5. Xem unresolved incidents, subject requests, exceptions, audit findings và launch blockers.
-6. Kiểm chương trình privacy by design, change intake và release gates.
-7. Xác định tool scopes, evidence access, privacy champions và backups cho key roles.
-8. Chốt measures, metrics denominators, health checks và cadence.
+1. Read active appointment charters and verify statutory DPO requirements if applicable.
+2. Confirm reporting lines, independent challenge mechanisms, escalation channels, and conflict-of-interest processes.
+3. Map business/process owners, data stewards, and security/engineering/legal/vendor contacts.
+4. Inventory critical processing activities, subjects, classifications, recipients, regions, retention rules, and copies.
+5. Review open incidents, subject requests, exceptions, audit findings, and launch blockers.
+6. Inspect privacy-by-design checkpoints, change intake, and release gates.
+7. Define tool scopes, evidence access, privacy champions, and backups for key roles.
+8. Establish metrics, denominators, health checks, and operating cadence.
 
-### 41.2. 30–60–90-day plan là minh họa tổ chức, không phải deadline pháp lý
+### 41.2. 30–60–90-Day Plan Is Organizational Guidance, Not a Legal Deadline
 
-| Giai đoạn minh họa | Ưu tiên |
+| Illustrative phase | Priorities |
 |---|---|
-| Ngày 1–30 | Mandate, accountabilities, critical inventory, urgent risks |
-| Ngày 31–60 | Risk-based reviews, owner assignment, high-risk controls, metrics baseline |
-| Ngày 61–90 | Controlled gates, operating cadence, training, evidence and independent sampling |
+| Days 1–30 | Mandate, accountabilities, critical inventory, urgent risks |
+| Days 31–60 | Risk-based reviews, owner assignment, high-risk controls, metric baselines |
+| Days 61–90 | Controlled gates, operating cadence, training, evidence, and independent sampling |
 
-Mốc số ngày chỉ để gợi ý lập kế hoạch onboarding, không phải yêu cầu bắt buộc cho DPO hoặc legal assessments.
+Day counts serve only as planning suggestions for onboarding, not mandatory targets for statutory DPO duties or legal assessments.
 
-### 41.3. Bước kiểm tính thực tế
+### 41.3. Practicality Check
 
-Một privacy officer mới được bổ nhiệm nhưng không có quyền tham gia product roadmap hoặc yêu cầu evidence có thể không đủ hiệu quả. Escalate resource/process gap qua reporting line.
+A newly appointed privacy officer denied access to product roadmaps or evidence requests cannot operate effectively. Escalate resourcing or process gaps through reporting lines.
 
-### 41.4. Không lấy full raw data để “hiểu hệ thống”
+### 41.4. Do Not Pull Raw Data to “Understand the System”
 
-Bắt đầu bằng data maps, schemas, sample synthetic và scope-limited protected review. Không tạo central raw copies của toàn tổ chức.
+Start with data maps, schemas, synthetic samples, and scoped protected reviews. Never create centralized raw copies across the enterprise.
 
-### 41.5. Document handover
+### 41.5. Document Handovers
 
-Khi privacy officer đổi vai, lưu charter, pending decisions, urgent risks, evidence indexes, exceptions/expiry, owners và upcoming regulator/customer deadlines. Không đặt secrets và full personal records trong handover document.
+When the privacy officer rotates out, hand over the charter, open decisions, urgent risks, evidence indexes, expiring exceptions, owners, and upcoming regulator/customer dates. Keep secrets and full personal records out of handover notes.
 
-## 42. Runbook review một processing activity mới
+## 42. Runbook: Reviewing a New Processing Activity
 
-### 42.1. Ví dụ: thêm feature phân tích hành vi
+### 42.1. Example: Adding a Behavioral Analytics Feature
 
-1. Business owner mô tả mục tiêu và measurable outcome.
-2. Data owner đưa data map/fields/subjects/volume.
-3. Privacy officer đặt câu hỏi necessity, alternative, expected benefit, subject impact.
-4. Legal/DPO nếu cần đánh giá legal obligations, notices/consent/rights.
-5. Security xem threats, unauthorized sharing, isolation và identity.
-6. Technical owner đề xuất source-side minimization, access, retention, logs, copies.
-7. Vendor owner kiểm provider feature, subprocessors/terms, transfers/AI use.
-8. Risk assessment lưu residuals và controls có owner.
-9. Authorized decision owner ghi go/no-go/conditional scope.
-10. Engineering map decision sang versioned fieldset/recipient gate.
-11. QA chạy synthetic positive/negative controls ở actual egress boundaries.
-12. Privacy officer review evidence, unknowns, expiry và follow-up.
-13. Controlled release, monitoring, periodic reevaluation.
+1. Business owner describes the goal and measurable outcome.
+2. Data owner supplies data maps, fields, subjects, and volume.
+3. Privacy officer challenges necessity, alternatives, expected utility, and subject impact.
+4. Legal/DPO (where needed) evaluates statutory obligations, notices, consent, and rights.
+5. Security inspects threats, unauthorized sharing, isolation, and identity.
+6. Technical owner proposes source-side minimization, access, retention, safe logs, and copy controls.
+7. Vendor owner checks provider features, subprocessors/terms, transfers, and AI terms.
+8. Risk assessment records residuals and assigned control owners.
+9. Authorized decision owner logs go/no-go/conditional scope.
+10. Engineering translates the decision into versioned fieldsets and recipient gates.
+11. QA runs positive/negative synthetic checks at live egress boundaries.
+12. Privacy officer reviews evidence, unknowns, expiries, and follow-ups.
+13. Controlled rollout, monitoring, and periodic re-evaluation.
 
-### 42.2. Câu hỏi khó phải trả lời
+### 42.2. Tough Questions That Must Be Answered
 
-- Dữ liệu nào **bắt buộc** và dữ liệu nào chỉ “nice to have”?
-- Điều gì sẽ xảy ra nếu không thu đủ field?
-- Có thể gửi aggregates thay row-level records không?
-- Người bị ảnh hưởng có biết hoặc có lựa chọn nào theo luật/policy áp dụng?
-- Bản sao ở log, retry, backup, BI, AI prompt/cache và vendor đâu?
-- Ai truy cập, vì mục đích nào, trong bao lâu?
-- Nếu data subject requests/consent thay đổi, pipeline đáp ứng thế nào?
-- Ai chịu trách nhiệm nếu privacy recommendation bị bác?
+- Which data is **mandatory** vs. merely “nice to have”?
+- What breaks if a field is omitted?
+- Can aggregates replace row-level exports?
+- Are affected individuals informed or offered choices under applicable rules/policies?
+- Where do copies live across logs, retries, backups, BI, AI prompts/caches, and vendors?
+- Who accesses data, for what purpose, and for how long?
+- How does the pipeline respond if subject requests or consent change?
+- Who bears responsibility if privacy advice is overruled?
 
-### 42.3. Review result không là risk acceptance tự động
+### 42.3. Review Results Are Not Automatic Risk Acceptance
 
-Privacy officer có thể khuyến nghị DENY_RAW_EXPORT/ALLOW_AGGREGATE. Business/authorized risk owner phải quyết theo charter và legal conditions; technical release chỉ sau authoritative approval.
+The privacy officer may recommend `DENY_RAW_EXPORT`/`ALLOW_AGGREGATE`. Business or authorized risk owners must decide per charter and law; technical release proceeds only after authoritative approval.
 
-### 42.4. Khi evidence incomplete
+### 42.4. When Evidence Is Incomplete
 
-Nếu model provider chưa làm rõ retention/training terms, không tự ghi “no training”; cân nhắc synthetic-only trial, feature disable hoặc vendor alternative đến khi review.
+If a model provider has not clarified retention/training terms, never mark “no training”; consider synthetic-only trials, disabling the feature, or picking another vendor pending review.
 
-### 42.5. Post-release review
+### 42.5. Post-Release Reviews
 
-Monitor actual new fields/recipients/schema drift, errors, access exceptions, logs và retention/deletion viability, không chỉ kiểm một lần trước launch.
+Monitor live new fields/recipients/schema drift, errors, access exceptions, logs, and deletion viability—never rely solely on pre-launch checks.
 
-## 43. Runbook xử lý bất đồng hoặc quyền riêng tư chưa được bảo đảm
+## 43. Runbook: Handling Disagreements or Unassured Privacy
 
-### 43.1. Tình huống
+### 43.1. Scenario
 
-Product team muốn lưu toàn bộ ticket attachments vĩnh viễn để phục vụ “future analytics”. Privacy officer cho rằng chưa có purpose, necessity, retention anchor và legal review đủ.
+The product team wants to keep all ticket attachments indefinitely for “future analytics”. The privacy officer flags missing purpose, necessity, retention anchor, and legal review.
 
-### 43.2. Quy trình
+### 43.2. Procedure
 
-1. Ghi proposal và source of request, không phán đoán động cơ.
-2. Làm rõ desired output, data subject/categories/volumes.
-3. Đề xuất alternatives: aggregate, sampling với consent/authority, data removal, synthetic analysis hoặc shorter retention.
-4. Xin data owner/legal/security đánh giá độc lập khi phù hợp.
-5. Ghi privacy advice, uncertainty, mitigating controls và affected rights.
-6. Nếu decision owner muốn tiếp tục, xác định legal constraints và authority thật.
-7. Nếu không đáp ứng mandatory conditions, không dùng “risk accepted” để tự hợp thức hóa; escalate.
-8. Nếu exception được phép, scope/timebox/owner/test/cleanup cụ thể.
-9. Monitor actual processing, third-party copies và expiry.
-10. Ghi follow-up decision sau có evidence hoặc luật/terms thay đổi.
+1. Log the proposal and requester without assuming motives.
+2. Clarify desired output alongside data subjects, categories, and volumes.
+3. Propose alternatives: aggregation, authorized sampling, redaction, synthetic modeling, or shorter retention.
+4. Seek independent assessment from data owners/legal/security as appropriate.
+5. Record privacy advice, uncertainty, compensating controls, and affected rights.
+6. If the decision owner insists on proceeding, verify legal constraints and true approval authority.
+7. If mandatory conditions fail, never use “risk accepted” to bypass them; escalate.
+8. If an exception is permissible, define strict scope, timebox, owner, tests, and cleanup.
+9. Monitor live processing, third-party copies, and expiration.
+10. Record follow-up decisions once evidence arrives or laws/terms change.
 
-### 43.3. Không biến consultation thành veto vô hình
+### 43.3. Do Not Turn Consultation into a Silent Veto
 
-Privacy officer phải rõ mình có quyền advisory, temporary hold, release approval hay formal escalation theo charter. Không âm thầm trì hoãn không báo lý do và deadline.
+The privacy officer must operate transparently within charter-defined powers—advisory, temporary hold, release approval, or formal escalation—without quietly stalling teams lacking rationale or SLAs.
 
-### 43.4. Không biến governance thành “ký lại cùng một form”
+### 43.4. Do Not Turn Governance into Re-Signing the Same Form
 
-Nếu business owner repeatedly không trả lời necessity, policy nên có clear stop/review criteria và escalation, không tự điền LOW RISK cho xong.
+If a business owner repeatedly omits necessity proof, policy needs clear pause/review gates and escalation rather than auto-marking `LOW RISK` out of fatigue.
 
-### 43.5. Tối thiểu hóa evidence trong conflict case
+### 43.5. Minimize Evidence Inside Dispute Records
 
-Ghi references/decision rationale, không đính raw sensitive tickets vào biên bản cuộc họp mở rộng.
+Capture references and rationale; never paste raw sensitive tickets into broad meeting minutes.
 
-## 44. Runbook external incident hoặc data subject request
+## 44. Runbook: External Incidents or Data Subject Requests
 
-### 44.1. Khi có suspected external disclosure
+### 44.1. Upon Suspected External Disclosure
 
-- Xác định eventRef/data categories, affected tenants/subjects, providers.
-- Chuyển tới incident command/security owner để containment.
-- Privacy/legal đánh giá processing roles, notification duties, rights và jurisdiction.
-- Làm rõ source, copied logs, uploads, downstream recipients, retention.
-- Giữ case evidence có quyền hẹp, không tạo raw duplicates.
-- Phối hợp vendor cleanup/remediation và factual communications.
-- Báo confirmed/suspected/unknown, decisions, owners và dates.
-- Rerun synthetic regression, update policies, training và risk register.
+- Record `eventRef`, data categories, affected tenants/subjects, and providers.
+- Route to incident command/security owners for containment.
+- Privacy/legal evaluate processing roles, notification duties, rights, and jurisdictions.
+- Trace sources, copied logs, uploads, downstream recipients, and retention.
+- Keep case evidence tightly restricted without spawning duplicate raw copies.
+- Coordinate vendor cleanup/remediation and factual communications.
+- Report confirmed, suspected, and unknown facts with owners and dates.
+- Re-run synthetic regressions; update policies, training, and the risk register.
 
-### 44.2. Khi nhận subject request
+### 44.2. Upon Receiving a Subject Request
 
-- Ghi request/case reference và channel.
-- Verify identity phù hợp risk mà không overcollect.
-- Xác định request type/legal applicability/authorized response.
-- Map systems, data fields, copies và providers.
-- Execute scope với technical owners, follow exceptions/holds.
-- Review exports/redactions để không lộ người khác.
-- Track relevant deadlines theo luật và policy; escalate blockers.
-- Record per-target outcomes và communicate theo authority.
-- Close với clear residuals/reviews, không tuyên bố unsupported erase.
+- Log request/case reference and intake channel.
+- Verify identity proportionately to risk without overcollection.
+- Determine request type, legal applicability, and authorized response rules.
+- Map systems, fields, copies, and providers.
+- Execute scoped actions with technical owners while honoring holds/exceptions.
+- Inspect exports and redactions so third parties are not exposed.
+- Track deadlines per applicable law and policy; escalate blockers.
+- Record per-target outcomes and communicate under authorized guidance.
+- Close with explicit residuals/reviews, never claiming unverified erasure.
 
-### 44.3. Timing và notification
+### 44.3. Timing and Notifications
 
-Không có universal deadline duy nhất cho mọi legal regimes, incidents và subject requests. Privacy officer dùng current authoritative legal guidance và triage priority, không đoán con số.
+No single universal deadline fits every legal regime, incident, and subject request. Rely on current authoritative legal counsel and triage priority rather than guessing numbers.
 
-### 44.4. Incident privacy vs security
+### 44.4. Privacy vs. Security Incidents
 
-Một role misuse không cần external attacker mới tạo privacy risk. Ngược lại một security alert không có personal data involvement cần đánh giá trước khi gọi privacy breach.
+Role misuse requires no external hacker to create privacy harm. Conversely, a security alert touching zero personal data needs evaluation before being declared a privacy breach.
 
-### 44.5. Restoration/forensic limits
+### 44.5. Restoration and Forensic Limits
 
-Không xóa dữ liệu thuộc legal hold để làm đẹp dashboard; preserve đúng scope và restrict ordinary use. Các copies không thể xác minh phải nêu rõ.
+Never delete legally held records merely to turn dashboards green; preserve narrowly and block ordinary reuse. Explicitly note any unverified copies.
 
-## 45. Case study: Privacy officer tham gia dự án AI hỗ trợ khách hàng
+## 45. Case Study: Privacy Officer in a Customer Support AI Project
 
-### 45.1. Bối cảnh
+### 45.1. Context
 
-Một **Order Platform** giả định có tenants A/B, Orders DB, CRM ticketing SaaS, Kafka events, object attachments, Redis-like cache, analytics warehouse, log/APM provider và AI summarization feature.
+A hypothetical **Order Platform** runs tenants A/B, an Orders DB, CRM ticketing SaaS, Kafka events, object attachments, a Redis-like cache, an analytics warehouse, a log/APM provider, and an AI summarization feature.
 
-Các dữ liệu, vendors, hợp đồng, roles và outcomes bên dưới hoàn toàn **synthetic**, dùng để học governance chứ không mô tả sản phẩm hay công ty thật.
+All data, vendors, contracts, roles, and outcomes below are completely **synthetic**, designed to teach governance rather than describe any real product or company.
 
-### 45.2. Đề nghị ban đầu
+### 45.2. Initial Proposal
 
-Support team muốn bật AI summary cho **mọi ticket** để giảm thời gian xử lý, đề xuất gửi raw ticket texts/attachments, full customer profiles và entire order histories cho model provider. Contract SaaS có câu “service improvement”, nhưng chưa xác định rõ training/evaluation rights của AI feature.
+Support wants AI summaries on **all tickets** to cut handle time, proposing sending raw ticket text/attachments, full customer profiles, and complete order histories to the model provider. The SaaS agreement includes “service improvement” wording without clarifying AI training/evaluation rights.
 
-### 45.3. Privacy officer đặt vấn đề
+### 45.3. Questions Raised by the Privacy Officer
 
 ~~~text
 Is summarization required for all tickets or only active assigned cases?
@@ -2094,7 +2094,7 @@ How will data subject restrictions and deletion propagate?
 Who approves business purpose, legal conditions and residual risk?
 ~~~
 
-### 45.4. Initial data map
+### 45.4. Initial Data Map
 
 ~~~mermaid
 flowchart LR
@@ -2111,7 +2111,7 @@ flowchart LR
     G --> M
 ~~~
 
-### 45.5. Necessity matrix
+### 45.5. Necessity Matrix
 
 | Data | Proposed | Privacy challenge | Candidate decision |
 |---|---|---|---|
@@ -2126,20 +2126,20 @@ flowchart LR
 | User's consent/preference | Depends on policy | Check applicable conditions | Review |
 | Prompt/completion logs | Provider feature | Purpose/retention/access | Vendor-specific review |
 
-### 45.6. Governance review sequence
+### 45.6. Governance Review Sequence
 
-1. Support BO xác định mục đích CASE_SUMMARY_ASSISTANCE.
-2. Data owner phân loại ticket fields/attachments và lineage.
-3. Privacy officer yêu cầu minimal context và role-specific access.
-4. Legal/privacy xác định required notices, contractual purposes và transfer conditions.
-5. Vendor management xác minh provider training/evaluation/logging/subprocessors.
-6. Security đánh giá prompt injection, tool access, tenant isolation và secrets.
-7. Engineering thiết kế source-side projection, RAG ACL, safe logging và derived-copy lifecycle.
-8. Authorized decision owner phê duyệt **inference only với approved fields** nếu conditions pass, không tự phê duyệt training.
-9. QA chạy cross-tenant negative tests và approved summary positive tests.
-10. Privacy officer theo dõi known unknowns, model/provider version changes và deletion readiness.
+1. Support BO defines purpose `CASE_SUMMARY_ASSISTANCE`.
+2. Data owner classifies ticket fields, attachments, and lineage.
+3. Privacy officer requires minimal context and role-specific access.
+4. Legal/privacy assess required notices, contractual purposes, and transfers.
+5. Vendor management verifies provider training, evaluation, logging, and subprocessors.
+6. Security evaluates prompt injection, tool access, tenant isolation, and secrets.
+7. Engineering builds source-side projections, RAG ACLs, safe logging, and derived-copy lifecycles.
+8. Authorized decision owner approves **inference only on approved fields** if conditions pass—never auto-approving training.
+9. QA runs negative cross-tenant tests and positive summary tests.
+10. Privacy officer monitors unknowns, model/provider changes, and deletion readiness.
 
-### 45.7. Policy quyết định minh họa
+### 45.7. Illustrative Policy Decision
 
 ~~~text
 ActivityRef: SUPPORT_CASE_SUMMARY
@@ -2158,7 +2158,7 @@ Exceptions: authorized narrow case only
 CurrentEntitlement: required before retrieval and egress
 ~~~
 
-### 45.8. Technical enforcement
+### 45.8. Technical Enforcement
 
 ~~~java
 // Conceptual pseudocode, not a runnable Spring application.
@@ -2182,24 +2182,24 @@ public Summary generateScopedSummary(
 }
 ~~~
 
-### 45.9. Test scenario
+### 45.9. Test Scenarios
 
-- AGENT_A thuộc tenant A đọc assigned ticket A1 summary.
-- AGENT_B không assigned A1 không retrieve A1 chunks.
-- AGENT_A không retrieve tenant B attachments dù prompt yêu cầu.
-- Prompt không chứa fake contact/secret markers ngoài approved fields.
-- AI training endpoint không nhận raw context nếu chưa có authorization.
-- Error logs và cache không chứa raw forbidden markers.
-- Approved assigned support workflow vẫn tạo summary hữu ích.
-- Khi ticket bị reassigned, delayed job tuân current entitlement.
-- Khi source deletion/restriction xảy ra, cached/derived copies được xử lý theo lifecycle approved.
-- Provider internal training/log retention chỉ được báo theo terms/config/attestation có scope.
+- `AGENT_A` in tenant A reads the summary of assigned ticket A1.
+- `AGENT_B` not assigned A1 cannot retrieve A1 chunks.
+- `AGENT_A` cannot retrieve tenant B attachments even when prompted.
+- Prompts exclude fake contact/secret markers outside approved fields.
+- AI training endpoints never receive raw context without authorization.
+- Error logs and caches contain no forbidden markers.
+- Approved support flows still produce useful summaries.
+- When a ticket is reassigned, delayed jobs respect live entitlements.
+- Upon source deletion/restriction, cached/derived copies follow approved lifecycle rules.
+- Provider internal training/log retention is reported strictly within scoped terms/configs/attestations.
 
-### 45.10. Lãnh đạo muốn bật feature ngay
+### 45.10. When Leadership Wants Immediate Launch
 
-Privacy officer có thể đề xuất synthetic pilot, no raw attachments, minimal excerpt và disable unreviewed training, để không phải chọn giữa feature nguyên bản quá rộng và chặn toàn bộ innovation.
+The privacy officer can recommend a synthetic pilot, zero raw attachments, minimal excerpts, and disabling unreviewed training—avoiding an all-or-nothing choice between shipping the broad original request and blocking innovation completely.
 
-### 45.11. Báo cáo trung thực
+### 45.11. Honest Reporting
 
 ~~~text
 Privacy recommendation: APPROVE_SCOPED_INFERENCE_ONLY
@@ -2213,81 +2213,81 @@ Negative cross-tenant test: REQUIRED
 Status for full production enablement: NOT_YET_VERIFIED
 ~~~
 
-### 45.12. Kết luận case study
+### 45.12. Case Study Conclusion
 
-Privacy officer phát huy vai trò khi biến một đề nghị **“gửi tất cả ticket cho AI”** thành mục đích rõ, dữ liệu tối thiểu, recipient được duyệt, technical checks và accountable decisions. Privacy không chỉ là ngăn cản mà còn giúp thiết kế feature hợp lý, có bằng chứng và khả năng thay đổi.
+The privacy officer adds value by turning **“send all tickets to AI”** into a bounded purpose, minimal fields, approved recipient, technical checks, and accountable decisions. Privacy governance does more than block—it enables sound, evidential, adaptable feature design.
 
-## 46. Những sai lầm thường gặp về vai trò privacy officer
+## 46. Common Mistakes About the Privacy Officer Role
 
-| Sai lầm | Rủi ro | Cách khắc phục |
+| Mistake | Risk | Mitigation |
 |---|---|---|
-| Cứ gọi privacy officer là statutory DPO | Sai nghĩa vụ/vị trí | Legal role designation review |
-| Appointment xong là organization compliant | Controls chưa có | Charter + effective evidence |
-| Privacy officer chịu trách nhiệm thay mọi business owners | Accountability mơ hồ | RACI |
-| Privacy officer có READ_ALL mặc định | Secondary privacy exposure | Least privilege |
-| DPO/PO đồng thời quyết purpose và tự audit không kiểm conflict | Independence problem | Conflict assessment |
-| Legal approval là runtime auth | Data vẫn có thể leak | Technical PEP tests |
-| Encryption giải quyết overcollection | Xử lý vẫn unnecessary | Necessity challenge |
-| Consent giải thích mọi purpose | Sai legal model | Activity-specific analysis |
-| Một DPA cho mọi SaaS feature | AI/analytics khác purpose | Feature schedule |
-| Region picker chứng minh mọi transfers | Control-plane/support khác | Data map |
-| Data label INTERNAL cho phép dùng mọi mục đích | Purpose creep | Purpose and recipient gates |
-| NULL classification là public | Fail-open | Unknown-restrict |
-| Masking làm data anonymous | Linkability | Risk/transform review |
-| AI inference được duyệt nghĩa train allowed | Secondary use | Separate authorization |
-| Test trial với production tickets | Provider/test risk | Synthetic-first |
-| Logs để debug giữ vô hạn | Over-retention | Category and time anchor |
-| Storage expiry bằng delete trên primary | Copies còn | Per-target lifecycle |
-| Backup DELETE 202 là physical erase | Unsupported assurance | Evidence levels |
-| Legal hold giữ tất cả data mãi | Overbroad preservation | Scoped case |
-| Đóng risk ticket khi đổi YAML | Runtime chưa sửa | Actual test evidence |
-| 100% catalog coverage khi nguồn chưa discover | False green | Independent inventory |
-| Scanner 403 báo 0 incidents | Blind spot | Health and unknowns |
-| Privacy approval là checkbox cuối sprint | Late costly fixes | Early design review |
-| User complaint đủ kết luận DLP FP | Có thể true positive | Independent oracle |
-| Requester tự approve exception | Conflict/abuse | Separation of duties |
-| Risk accepted nghĩa lawful | Sai nghĩa vụ | Legal constraints |
-| Không ghi dissent của privacy reviewer | Che risk | Versioned decision trail |
-| Privacy report chứa raw customer examples | New data copies | Safe references |
-| Ghi mọi unknown là PASS | False assurance | UNKNOWN with owner |
-| One-time review đủ cho data lifecycle | Drift | Review triggers |
-| Training completion bằng privacy maturity | Effective controls chưa đo | Outcome metrics |
-| Không có deputy/owner khi nghỉ việc | Continuity failure | Role succession |
-| Privacy officer một mình xử lý security incident | Chậm containment | Incident command partnership |
-| Universal DSAR deadline | Có thể sai law | Configured applicable requirements |
-| Model/provider “không bao giờ training” không evidence | Unsupported claim | Feature-specific verification |
-| Board chỉ nhìn green/red status | Mất scope/denominator | Evidence-aware reporting |
-| Developer trust client header approved=true | Fake authority | Server registry/identity |
-| Hợp đồng kết thúc nghĩa mọi copy biến mất | Backups/exports còn | Offboarding reconciliation |
+| Calling any privacy officer a statutory DPO | Wrong obligations/standing | Legal role designation review |
+| Treating appointment as compliance | Controls missing | Charter + live evidence |
+| Making the privacy officer answerable for all business owners | Blurred accountability | RACI |
+| Granting privacy officers default `READ_ALL` | Secondary privacy exposure | Least privilege |
+| DPO/PO decides purpose and self-audits without conflict checks | Independence issue | Conflict assessment |
+| Treating legal sign-off as runtime auth | Data can still leak | Technical PEP tests |
+| Claiming encryption fixes overcollection | Processing stays unnecessary | Necessity challenge |
+| Using consent to explain every purpose | Wrong legal model | Activity-specific analysis |
+| One DPA covering every SaaS feature | AI/analytics differ in purpose | Feature schedules |
+| Assuming region UI proves all transfers | Control-plane/support differ | Data map |
+| Letting `INTERNAL` justify all purposes | Purpose creep | Purpose and recipient gates |
+| Treating NULL classification as public | Fail-open | Unknown-restrict |
+| Assuming masking equals anonymization | Linkability remains | Risk/transform review |
+| Treating approved AI inference as training permission | Secondary misuse | Separate authorization |
+| Running trials on live tickets | Provider/test exposure | Synthetic-first |
+| Keeping debug logs forever | Over-retention | Category and time anchors |
+| Equating primary DB delete with storage expiry | Copies survive | Per-target lifecycle |
+| Treating vendor DELETE 202 as physical erase | Unsupported claim | Evidence levels |
+| Holding all data forever under legal hold | Overbroad preservation | Scoped cases |
+| Closing risk tickets on YAML edits | Runtime still broken | Live test evidence |
+| Reporting 100% catalog coverage with shadow buckets | False green | Independent inventory |
+| Scanner 403 reported as 0 findings | Blind spots | Health and unknowns |
+| Making privacy sign-off an end-of-sprint checkbox | Late costly fixes | Early design review |
+| Treating user complaints as proof of DLP FP | May be true positive | Independent oracle |
+| Letting requesters self-approve exceptions | Conflict/abuse | Separation of duties |
+| Treating risk acceptance as lawful | Violates rules | Legal constraints |
+| Dropping privacy reviewer dissent | Risk hidden | Versioned decision trail |
+| Including raw customer examples in governance reports | New data copies | Safe references |
+| Marking unknowns as PASS | False assurance | `UNKNOWN` with owner |
+| Relying on one-time lifecycle reviews | Drift | Review triggers |
+| Equating training attendance with privacy maturity | Controls unverified | Outcome metrics |
+| Leaving vacant seats without deputies | Continuity failure | Role succession |
+| Privacy officer handling security containment solo | Slow containment | Incident command partnership |
+| Assuming one universal DSAR deadline | May breach local law | Configured applicable requirements |
+| Claiming “never trains” without proof | Unsupported claim | Feature-specific verification |
+| Board seeing only green/red status | Loses scope/denominators | Evidence-aware reporting |
+| Developer trusting `approved=true` headers | Fake authority | Server registry/identity |
+| Assuming contract termination wipes all copies | Backups/exports linger | Offboarding reconciliation |
 
-## 47. Bài tập thực hành: xây privacy governance cho hệ thống nhiều dữ liệu
+## 47. Practical Exercise: Building Privacy Governance for a Data-Rich System
 
-**Bối cảnh:** Một nền tảng learning-commerce giả định dùng Customers, Orders, SupportTickets, EventBus, Warehouse, CRM SaaS, AI ticket summary, object uploads và backup/DR. Doanh nghiệp muốn bổ nhiệm một privacy officer để quản trị phân loại và tối thiểu hóa dữ liệu.
+**Context:** A hypothetical learning-commerce platform uses Customers, Orders, SupportTickets, EventBus, Warehouse, CRM SaaS, AI ticket summaries, object uploads, and backup/DR. The company wants to appoint a privacy officer to govern data classification and minimization.
 
-### 47.1. Nhiệm vụ
+### 47.1. Tasks
 
-1. Viết role charter: mandate, access, reporting, independence, escalation và limitations.
-2. Xác định liệu có statutory DPO requirement hay không là câu hỏi legal cần phân tích theo facts; không tự suy đáp án.
-3. Lập RACI cho purpose, label, retention, third party, DSAR, incident và exception.
-4. Liệt kê data assets, fields, copies và independent inventory sources.
-5. Đặt policy UNKNOWN classification không tự PUBLIC.
-6. Tạo purpose-to-field necessity matrix cho order status, support, analytics.
-7. Đề xuất cách loại bỏ dữ liệu không cần trước khi thu thập.
-8. Thiết kế support case access và masking với positive/negative tests.
-9. Xác định retention anchors cho ticket attachment, security logs và backups.
-10. Tạo data deletion targets, bao gồm queues, caches, vendor copies và restore.
-11. Lập vendor review questionnaire cho CRM và optional AI.
-12. Phân biệt inference, training, prompt logging, evaluation và RAG indexing.
-13. Thiết kế change trigger khi schema thêm phoneNumber vào event.
-14. Viết registry SQL cho activity, review, decision và exceptions.
-15. Viết YAML governance policy gắn với actual runtime gates.
-16. Chọn một exception risk cao và ghi expiry, authority, reviewer.
-17. Lập dashboard metrics có denominator, scanner health và unknowns.
-18. Viết synthetic Gherkin cases cho unauthorized raw export và approved minimal delivery.
-19. Mô tả xử lý conflict khi product manager muốn bypass privacy review.
-20. Lập case-study report cho lãnh đạo, ghi khuyến nghị, decisions, controls và unverified.
+1. Draft the role charter: mandate, access, reporting, independence, escalation, and limits.
+2. Flag whether a statutory DPO is needed as a fact-dependent legal question; do not invent an answer.
+3. Build a RACI for purposes, labels, retention, third parties, DSARs, incidents, and exceptions.
+4. Inventory data assets, fields, copies, and independent discovery sources.
+5. Define policy ensuring `UNKNOWN` classification never defaults to `PUBLIC`.
+6. Build a purpose-to-field necessity matrix for order status, support, and analytics.
+7. Recommend ways to drop unnecessary fields prior to collection.
+8. Design support case access and masking with positive/negative tests.
+9. Set retention anchors for ticket attachments, security logs, and backups.
+10. Map deletion targets covering queues, caches, vendor copies, and restores.
+11. Draft a vendor review questionnaire for CRM and optional AI.
+12. Distinguish inference, training, prompt logging, evaluation, and RAG indexing.
+13. Design a change trigger when a schema adds `phoneNumber` to an event.
+14. Write SQL tables for activities, reviews, decisions, and exceptions.
+15. Author YAML governance policy tied to runtime gates.
+16. Pick one high-risk exception and specify expiry, authority, and reviewer.
+17. Define dashboard metrics including denominators, scanner health, and unknowns.
+18. Write synthetic Gherkin cases for unauthorized raw export and approved minimal delivery.
+19. Describe conflict handling when a PM tries bypassing privacy review.
+20. Produce an executive case-study briefing listing advice, decisions, controls, and unverified items.
 
-### 47.2. Gợi ý đáp án
+### 47.2. Suggested Answer Outline
 
 ~~~text
 Mandate:
@@ -2313,89 +2313,89 @@ Evidence:
   residual risks, owner and follow-up.
 ~~~
 
-### 47.3. Tiêu chí nghiệm thu
+### 47.3. Acceptance Criteria
 
-- Role charter không đồng nhất statutory DPO nếu chưa phân tích nghĩa vụ.
-- Accountability/RACI không đẩy mọi quyết định sang privacy officer.
-- Có quyền độc lập challenge, conflict management và escalation.
-- Inventory/copy coverage được đo trung thực.
-- Data necessity/purpose/recipient và classification tách biệt.
-- Khả năng thực thi/tối thiểu hóa dữ liệu được kiểm tại source/egress.
-- DSAR/incident/vendors/retention có operational owners.
-- Exceptions không tự thay luật và có hạn/cleanup.
-- Synthetic test evidence có positive và negative scenarios.
-- Báo cáo ghi limitations, provider/internal copies và unknowns.
+- Role charter does not equate to statutory DPO without analyzing obligations.
+- Accountability/RACI does not offload every decision onto the privacy officer.
+- Clear rights for independent challenge, conflict resolution, and escalation.
+- Inventory/copy coverage measured honestly.
+- Necessity, purpose, recipient, and classification remain distinct.
+- Enforcement/minimization verified at source and egress boundaries.
+- DSARs, incidents, vendors, and retention have clear operational owners.
+- Exceptions cannot override law and carry expiries and cleanup.
+- Synthetic test evidence covers both positive and negative scenarios.
+- Reports explicitly list limitations, internal/vendor copies, and unknowns.
 
-## 48. Checklist triển khai vai trò Privacy officer
+## 48. Privacy Officer Implementation Checklist
 
-- [ ] Có charter và appointment scope hợp lệ.
-- [ ] Đã kiểm khi nào statutory DPO được yêu cầu theo khuôn khổ áp dụng.
-- [ ] Không mặc định internal privacy officer là DPO chính thức.
-- [ ] Reporting line, authority và escalation được ghi.
-- [ ] Đánh giá conflict of interest và independence.
-- [ ] Có nguồn lực, backup role và continuity.
-- [ ] Business/data owner chịu trách nhiệm purposes và datasets.
-- [ ] Legal/security/engineering/vendor responsibilities có RACI.
-- [ ] Privacy office có quyền tiếp cận metadata/evidence phù hợp least privilege.
-- [ ] Không cấp READ_ALL raw data mặc định cho governance role.
-- [ ] Có inventory độc lập và data-flow lineage.
-- [ ] Data classification/label coverage ở asset/field/copy.
-- [ ] UNKNOWN/UNLABELED không tự được PUBLIC.
-- [ ] Processing purpose có owner và versioned scope.
-- [ ] Legal basis/consent/notice được review khi áp dụng.
-- [ ] Purposes khác IAM, labels, retention và contracts được phân biệt.
-- [ ] Privacy by design tham gia trước khi data transfer.
-- [ ] Có risk/impact screening và deeper assessment triggers.
-- [ ] Necessity matrix loại bỏ unnecessary data fields.
-- [ ] Source-side minimization/aggregate trước external egress khi phù hợp.
-- [ ] Access policy kiểm tenant, resource, field, purpose, recipient.
-- [ ] Masking/redaction không overexpose và không overmask không cần.
-- [ ] Logging/telemetry không giữ full raw payload bừa bãi.
-- [ ] Retention có trigger, owner, exceptions và copy types.
-- [ ] Deletion targets gồm cache, index, warehouse, queues, vendors, backups.
-- [ ] Restore áp current restrictions/roles/labels.
-- [ ] Legal holds có authority, scope và release review.
-- [ ] Vendor onboarding có feature-specific purpose/data review.
-- [ ] Subprocessors/online terms/new regions có change triggers.
-- [ ] AI training/evaluation không tự thừa kế inference approval.
-- [ ] AI/RAG/derived data có ACL, lineage và lifecycle.
-- [ ] Test/staging synthetic-first và provenance rõ.
-- [ ] Subject rights workflow có identity verification phù hợp.
-- [ ] Subject request deadline xác định theo luật/policy áp dụng.
-- [ ] Incident process kết nối privacy, legal, security và business.
-- [ ] Privacy alerts và audit dùng safe evidence references.
-- [ ] Có policy-change review khi thêm fields/features/vendors.
-- [ ] Decision register tách advice khỏi approved authority.
-- [ ] Exceptions có risk owner, scope, expiry và revalidation.
-- [ ] Không cho requester tự phê duyệt high-risk exception.
-- [ ] Có process escalation và ghi dissent.
-- [ ] Privacy champions/training theo role và thực tế công việc.
-- [ ] Báo cáo executive gồm risks, controls, owner, deadlines.
-- [ ] Metrics có denominator, source coverage và health.
-- [ ] Không báo ZERO findings khi connector không chạy.
-- [ ] Status APPROVED, CONFIGURED, TESTED, OBSERVED, ATTESTED tách biệt.
-- [ ] Provider/internal copies không kiểm được ghi UNKNOWN/limitations.
-- [ ] Có positive test đảm bảo nghiệp vụ được phép chạy.
-- [ ] Có negative tests chặn raw/unauthorized access/recipient.
-- [ ] Có protected mechanism cho raw incident evidence nếu thật cần.
-- [ ] Quy trình onboarding/handover cho privacy role hoạt động.
-- [ ] Không coi việc viết bài này là kết luận tuân thủ luật hay QA chuyên sâu.
+- [ ] Valid charter and appointment scope established.
+- [ ] Assessed when a statutory DPO is required under applicable frameworks.
+- [ ] Internal privacy officer not assumed equivalent to formal DPO.
+- [ ] Reporting lines, authority, and escalation documented.
+- [ ] Conflicts of interest and independence assessed.
+- [ ] Resourcing, role backup, and continuity established.
+- [ ] Business/data owners accountable for purposes and datasets.
+- [ ] RACI covers legal, security, engineering, and vendor duties.
+- [ ] Privacy office receives metadata/evidence access under least privilege.
+- [ ] No default `READ_ALL` raw data grant for governance roles.
+- [ ] Independent inventory and data-flow lineage maintained.
+- [ ] Asset, field, and copy classification coverage tracked.
+- [ ] `UNKNOWN`/`UNLABELED` never defaults to `PUBLIC`.
+- [ ] Processing purposes have owners and versioned scope.
+- [ ] Legal basis, consent, and notice reviewed where applicable.
+- [ ] Purposes kept distinct from IAM, labels, retention, and contracts.
+- [ ] Privacy by design engaged prior to data transfers.
+- [ ] Risk/impact screening and deeper assessment triggers defined.
+- [ ] Necessity matrix strips unneeded data fields.
+- [ ] Source-side minimization/aggregation applied prior to egress where appropriate.
+- [ ] Access policies verify tenant, resource, field, purpose, and recipient.
+- [ ] Masking/redaction avoids both overexposure and unnecessary over-masking.
+- [ ] Logging/telemetry avoids indiscriminate raw payload capture.
+- [ ] Retention defines anchors, owners, exceptions, and copy types.
+- [ ] Deletion targets span caches, indexes, warehouses, queues, vendors, and backups.
+- [ ] Restores re-apply live restrictions, roles, and labels.
+- [ ] Legal holds specify authority, scope, and release reviews.
+- [ ] Vendor onboarding includes feature-specific purpose/data checks.
+- [ ] Subprocessors, updated online terms, and region moves trigger reviews.
+- [ ] AI training/evaluation never inherit inference approvals.
+- [ ] AI/RAG/derived data enforce ACLs, lineage, and lifecycles.
+- [ ] Test/staging stay synthetic-first with tracked provenance.
+- [ ] Subject rights workflows enforce risk-proportionate identity checks.
+- [ ] Subject request deadlines follow applicable laws/policies.
+- [ ] Incident response connects privacy, legal, security, and business.
+- [ ] Privacy alerts and audits rely on safe evidence references.
+- [ ] Policy-change reviews trigger on new fields, features, or vendors.
+- [ ] Decision register separates advice from authorized approvals.
+- [ ] Exceptions record risk owner, scope, expiry, and revalidation.
+- [ ] Requesters cannot self-approve high-risk exceptions.
+- [ ] Escalation and dissent-recording processes operate cleanly.
+- [ ] Privacy champions and role-specific practical training exist.
+- [ ] Executive briefings include risks, controls, owners, and due dates.
+- [ ] Metrics include denominators, source coverage, and health.
+- [ ] Disconnected scanners never report zero findings.
+- [ ] Statuses `APPROVED`, `CONFIGURED`, `TESTED`, `OBSERVED`, `ATTESTED` separated.
+- [ ] Uninspectable internal/vendor copies recorded as `UNKNOWN`/limitations.
+- [ ] Positive tests confirm permitted business flows continue working.
+- [ ] Negative tests block raw/unauthorized access and recipients.
+- [ ] Protected workflow exists for raw incident evidence if strictly required.
+- [ ] Onboarding/handover runbooks operate for privacy roles.
+- [ ] Completing this lesson is not mistaken for legal compliance or deep QA sign-off.
 
-## 49. Tổng kết
+## 49. Summary
 
-**Privacy officer role** là chức năng nối **chính sách quyền riêng tư, quyết định của business owner, yêu cầu pháp lý, thiết kế kỹ thuật và vận hành thật**. Vai trò này hữu ích khi có mandate rõ, độc lập phản biện phù hợp, quyền tiếp cận evidence tối thiểu cần thiết, RACI, escalation và cơ chế theo dõi risk/controls đến khi xác minh được kết quả.
+The **privacy officer role** connects **privacy policy, business owner decisions, legal requirements, technical design, and live operations**. The role becomes effective when backed by a clear mandate, appropriate independence to challenge, least-privilege evidence access, RACI, escalation, and tracking of risks/controls until verified outcomes are achieved.
 
-Mười điểm ghi nhớ:
+Ten key takeaways:
 
-1. **Phân biệt vai trò.** Privacy officer nội bộ không tự đồng nghĩa statutory DPO; xác định legal designation khi áp dụng.
-2. **Đặt accountability đúng chỗ.** Business/processing owners quyết định purpose, engineering thực thi controls, legal đánh giá nghĩa vụ, risk authority chấp nhận rủi ro hợp lệ.
-3. **Có quyền challenge và escalation.** Một chữ ký privacy không nên dùng để hợp thức hóa quyết định chưa có evidence.
-4. **Biết dữ liệu tồn tại ở đâu.** Inventory, fields, labels, lineage, recipients, backups và derived copies là cơ sở.
-5. **Ưu tiên tối thiểu hóa từ nguồn.** Chỉ thu và chuyển dữ liệu cần thiết cho purpose/recipient đã duyệt.
-6. **Kiểm soát toàn vòng đời.** Access, masking, logs, retention, deletion, holds và restore phải có owners và tests.
-7. **Theo sát changes.** AI training, new SaaS features, schema/region/vendor changes không tự kế thừa approval cũ.
-8. **Giám sát bằng chứng thay vì biểu mẫu.** Policy documented khác effective runtime enforcement hoặc provider attestation.
-9. **Báo rủi ro có tính hành động.** Denominators, unknowns, due dates, owners, interim controls và escalation giúp lãnh đạo quyết đúng.
-10. **Bảo đảm privacy và chức năng hợp lệ cùng tồn tại.** Test negative disclosure và positive legitimate flows, không chỉ deny-all.
+1. **Distinguish roles.** Internal privacy officers are not automatically statutory DPOs; confirm formal legal designations where applicable.
+2. **Place accountability properly.** Business/processing owners own purposes, engineering enforces controls, legal evaluates obligations, and risk authorities approve valid risk acceptance.
+3. **Preserve challenge and escalation authority.** A privacy signature must never rubber-stamp unverified decisions.
+4. **Know where data lives.** Inventories, fields, labels, lineage, recipients, backups, and derived copies form the foundation.
+5. **Favor source-side minimization.** Collect and share only data needed for approved purposes and recipients.
+6. **Govern the full lifecycle.** Access, masking, logs, retention, deletion, holds, and restores all require owners and tests.
+7. **Track every change.** AI training, new SaaS features, schema/region/vendor changes never inherit old approvals silently.
+8. **Govern by evidence, not forms.** Documented policies differ from live runtime enforcement or third-party attestations.
+9. **Report actionable risk.** Denominators, unknowns, due dates, owners, interim controls, and escalations drive sound leadership decisions.
+10. **Enable safe business alongside privacy.** Verify negative disclosure blocks and positive legitimate flows rather than relying on deny-all rules.
 
-**Ghi nhớ:** Khi một dự án hỏi privacy officer **“có thể duyệt nhanh việc gửi dữ liệu sang hệ thống mới không?”**, câu trả lời hữu ích không chỉ là **“được” hoặc “không”**. Cần làm rõ **“mục đích cụ thể là gì, ai quyết định, dữ liệu nào thực sự cần, ai sẽ nhận và dùng tiếp, controls nào thực thi ở nguồn, dữ liệu/copies tồn tại bao lâu, quyền của subjects xử lý thế nào, bằng chứng gì đã quan sát và ai chịu trách nhiệm rủi ro còn lại?”**. Khi các câu hỏi đó có owner, quyết định có thẩm quyền, kiểm soát thực tế và bằng chứng phù hợp, vai trò privacy officer trở thành **năng lực quản trị liên tục**, không chỉ một chức danh trong sơ đồ tổ chức.
+**Remember:** When a project asks the privacy officer **“can you quickly approve sending data to this new system?”**, a helpful answer is never simply **“yes” or “no”**. Instead, clarify: **“what is the exact purpose, who decides, which data is truly necessary, who receives and reuses it, which controls enforce at the source, how long do data and copies survive, how are subject rights handled, what evidence was actually observed, and who owns residual risk?”** Once those questions have owners, authorized decisions, real controls, and fitting evidence, the privacy officer role operates as a **continuous governance capability** rather than just a box on an org chart.

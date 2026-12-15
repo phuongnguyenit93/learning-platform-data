@@ -1,25 +1,25 @@
-# Storage ngoài web root — Đặc tả yêu cầu lưu trữ tệp ngoài vùng phục vụ công khai
+# Storage outside web root — Security requirements specification for storing files outside public serving zones
 
-## 1. Mục tiêu bảo mật của việc lưu ngoài web root
+## 1. Security objective of storing outside web root
 
-Web root là vùng nội dung được web server hoặc một thành phần phục vụ static ánh xạ ra HTTP. Nếu một tệp nằm trong vùng đó, hệ thống có thể trả nội dung tệp mà không đi qua luồng kiểm tra quyền của ứng dụng.
+The web root is the content area mapped to HTTP by a web server or static-serving component. If a file resides in that area, the system may return its contents without passing through the application's authorization flow.
 
-Lưu tệp ngoài web root giúp tách hai việc: nơi ứng dụng giữ dữ liệu và nơi máy chủ web được phép phục vụ nội dung trực tiếp. Đây là ranh giới quan trọng đối với tài liệu khách hàng, tệp đính kèm hồ sơ, bản xuất báo cáo, bản sao lưu và các tệp do người dùng tải lên.
+Storing files outside the web root separates two concerns: where the application keeps data and where the web server is permitted to serve content directly. This is a critical boundary for customer documents, case attachments, report exports, backups, and user-uploaded files.
 
-Trong module `SECURITY_SECURITY_DESIGN_SECURITY_REQUIREMENTS`, yêu cầu cần chuyển từ câu “đặt upload ở thư mục riêng” thành những điều có thể kiểm chứng:
+In the `SECURITY_SECURITY_DESIGN_SECURITY_REQUIREMENTS` module, requirements must move beyond "put uploads in a separate directory" to verifiable conditions:
 
-- Thành phần nào có thể ánh xạ đường dẫn lưu trữ thành URL?
-- Tệp nào được phép phục vụ công khai, tệp nào phải qua phân quyền?
-- Tệp tạm, bản preview và bản xuất có được giữ cùng mức bảo vệ không?
-- Ai có quyền đọc, ghi hoặc thay đổi ánh xạ phục vụ tệp?
-- API tải xuống xác định đúng tenant và tài nguyên bằng cách nào?
-- Nếu cấu hình web server, CDN hoặc object storage thay đổi, điều gì chứng minh ranh giới vẫn còn hiệu lực?
+- Which components can map a storage path to a URL?
+- Which files are permitted to be served publicly, and which must pass authorization?
+- Are temporary files, previews, and exports kept at the same protection level?
+- Who is authorized to read, write, or modify file-serving mappings?
+- How does the download API identify the exact tenant and resource?
+- If web server, CDN, or object storage configuration changes, what proves the boundary still holds?
 
-Bài học dùng ví dụ cổng quản lý hồ sơ nhiều tenant. Tài liệu trong hồ sơ là riêng tư, chỉ người đang có quyền với hồ sơ mới được tải. Các con số xuất hiện trong ví dụ là giả định thiết kế, không phải ngưỡng bắt buộc cho mọi hệ thống.
+This lesson uses a multi-tenant case management portal as an example. Documents in cases are private; only users currently authorized on the case may download them. Numbers appearing in examples are design assumptions, not mandatory thresholds for all systems.
 
-## 2. Web root là một ánh xạ phục vụ, không chỉ là tên thư mục
+## 2. Web root is a serving mapping, not just a directory name
 
-Một cấu trúc có thể được thiết kế như sau:
+A layout may be designed as follows:
 
 ```text
 /srv/portal/public/
@@ -33,114 +33,114 @@ Một cấu trúc có thể được thiết kế như sau:
     temporary-exports/
 ```
 
-Trong ví dụ:
+In this example:
 
-- `/srv/portal/public/` được ánh xạ để phục vụ tài nguyên static công khai.
-- `/srv/portal-private/` là vùng dữ liệu riêng, không có ánh xạ static cho client.
-- Ứng dụng hoặc dịch vụ truy cập tệp sử dụng quyền riêng để đọc nội dung cần thiết.
-- Client dùng resource ID để yêu cầu tài nguyên, không gửi đường dẫn lưu trữ làm căn cứ đọc tệp.
+- `/srv/portal/public/` is mapped to serve public static assets.
+- `/srv/portal-private/` is a private data area with no static mapping exposed to clients.
+- The application or file-access service uses dedicated privileges to read required content.
+- Clients request resources using a resource ID rather than sending storage paths as the basis for reading files.
 
-Trên Windows có thể biểu diễn cùng ý tưởng bằng các đường dẫn như `D:/apps/portal/wwwroot` và `D:/data/portal-private`. Tên ổ đĩa hoặc thư mục không tạo ra bảo đảm bảo mật; bảo đảm đến từ cấu hình phục vụ, quyền truy cập và luồng xử lý thực tế.
+On Windows, the same concept can be represented by paths such as `D:/apps/portal/wwwroot` and `D:/data/portal-private`. Drive letters or directory names do not create security guarantees; guarantees come from serving configurations, access permissions, and actual processing flows.
 
-### 2.1. Alias có thể mở lại vùng riêng tư
+### 2.1. Aliases can re-expose private zones
 
-Một thư mục nằm ngoài document root vẫn có thể bị public nếu có alias, route static, volume mount, reverse proxy hoặc thành phần khác ánh xạ nó ra HTTP.
+A directory outside the document root can still become public if an alias, static route, volume mount, reverse proxy, or other component maps it to HTTP.
 
-Ví dụ logic:
+Logical example:
 
 ```text
 Document root: /srv/portal/public
 
-Ánh xạ bổ sung:
+Additional mapping:
     /files/* → /srv/portal-private/objects/*
 ```
 
-Trong trường hợp này, vị trí filesystem nằm ngoài document root nhưng nội dung vẫn có đường phục vụ trực tiếp. Yêu cầu chỉ kiểm tra vị trí thư mục sẽ bỏ sót đường truy cập đó.
+In this case, the filesystem location sits outside the document root, yet content still has a direct serving path. A requirement that checks only directory location will miss that access path.
 
-Phải kiểm kê toàn bộ ánh xạ có thể dẫn tới dữ liệu: web server chính, static middleware của ứng dụng, container phụ, cổng quản trị, CDN, origin và các môi trường triển khai liên quan.
+All mappings capable of reaching the data must be inventoried: primary web server, application static middleware, sidecar containers, admin ports, CDNs, origins, and relevant deployment environments.
 
-### 2.2. Web root khác project root
+### 2.2. Web root differs from project root
 
-Thư mục chứa mã nguồn, thư mục làm việc của tiến trình và document root có thể khác nhau. Một tệp nằm ngoài project vẫn có thể bị một server khác phục vụ; một tệp trong project có thể không được ánh xạ ra ngoài.
+Source code directories, process working directories, and the document root may differ. A file outside the project can still be served by another server; a file inside the project may not be mapped externally.
 
-Vì vậy, đặc tả nên mô tả ranh giới phục vụ và quyền, thay vì dựa vào tên `uploads`, `private` hoặc vị trí tương đối với mã nguồn.
+Therefore, specifications should describe serving boundaries and permissions rather than relying on names like `uploads`, `private`, or relative placement to source code.
 
-### 2.3. Object storage không có cùng khái niệm thư mục vật lý
+### 2.3. Object storage lacks the same physical directory concept
 
-Trong object storage, prefix như `private/` thường chỉ là một phần định danh object. Tên prefix không tự tạo quyền riêng tư.
+In object storage, a prefix like `private/` is usually just part of the object identifier. Prefix names do not create privacy permissions.
 
-Cần xác định bucket/container, policy, danh tính dịch vụ, endpoint, cơ chế public access và cấu hình CDN/origin. Mục tiêu tương đương là object riêng tư không có đường đọc công khai ngoài cơ chế truy cập được phê duyệt.
+Specify bucket/container, policies, service identities, endpoints, public-access settings, and CDN/origin configurations. The equivalent objective is that private objects have no public read path outside approved access mechanisms.
 
-## 3. Vì sao đây là yêu cầu về business logic security?
+## 3. Why is this a business logic security requirement?
 
-Cổng hồ sơ có thể kiểm tra quyền đúng trong API `GET /documents/{id}`, nhưng nếu cùng tệp còn truy cập được qua `/uploads/filename.pdf`, người dùng có thể đi vòng qua quyết định nghiệp vụ.
+A case portal may enforce permissions properly in `GET /documents/{id}`, yet if the same file is reachable via `/uploads/filename.pdf`, users can bypass the business decision.
 
-Rủi ro không chỉ là đoán tên tệp. URL có thể bị lộ qua lịch sử trình duyệt, log, tin nhắn, metadata hoặc một tài khoản từng có quyền. Tên khó đoán giảm khả năng khám phá ngẫu nhiên nhưng không thay thế phân quyền.
+The risk is not merely guessing filenames. URLs can leak via browser history, logs, messages, metadata, or a previously authorized account. Hard-to-guess names reduce random discovery but do not replace authorization.
 
-Ngoài rò rỉ dữ liệu, lưu nội dung người dùng trong vùng có khả năng thực thi hoặc render còn có thể tạo rủi ro chạy nội dung không được tin cậy. Ví dụ, tệp được xử lý như script hoặc template có thể đi vào một luồng nguy hiểm tùy cấu hình nền tảng.
+Beyond data leakage, storing user content in an executable or renderable zone can also create untrusted-content execution risks. For example, a file processed as a script or template can enter a dangerous flow depending on platform configuration.
 
-Đặt ngoài web root giảm đường truy cập trực tiếp, nhưng ứng dụng vẫn phải kiểm soát cách đọc, xử lý và trả tệp. Nếu ứng dụng tự nạp tệp tải lên như mã hoặc template, vị trí ngoài web root không tự ngăn hành vi đó.
+Placing files outside the web root cuts off direct access paths, yet the application must still control how files are read, processed, and returned. If the application loads uploaded files as code or templates itself, residing outside the web root does not stop that behavior.
 
-### 3.1. Ba mục tiêu riêng cần phối hợp
+### 3.1. Three distinct objectives that must coordinate
 
-| Mục tiêu | Câu hỏi cần trả lời |
+| Objective | Question to answer |
 | --- | --- |
-| Giới hạn khả năng được phục vụ | Có đường static hoặc public nào tới dữ liệu riêng không? |
-| Kiểm soát truy cập nghiệp vụ | Chủ thể hiện tại có quyền đọc tài nguyên cụ thể không? |
-| An toàn khi xử lý và phân phối nội dung | Tệp có bị thực thi, render hoặc sử dụng ngoài chính sách không? |
+| Restrict servability | Are there any static or public paths to private data? |
+| Business access control | Is the current subject authorized to read the specific resource? |
+| Safe content processing and delivery | Can files be executed, rendered, or used outside policy? |
 
-Một giải pháp đạt mục tiêu đầu tiên vẫn cần chứng minh hai mục tiêu còn lại theo phạm vi hệ thống.
+A solution satisfying the first objective must still prove the remaining two across system scope.
 
-## 4. Mô hình đe dọa và tài sản cần bảo vệ
+## 4. Threat model and assets to protect
 
-| Kịch bản | Hậu quả | Hướng yêu cầu |
+| Scenario | Consequence | Requirement direction |
 | --- | --- | --- |
-| Tệp riêng tư nằm trong vùng static | Bỏ qua phân quyền ứng dụng | Vùng riêng không có ánh xạ phục vụ công khai |
-| Alias hoặc static middleware trỏ vào vùng riêng | Public lại dữ liệu dù đã chuyển thư mục | Kiểm kê và kiểm thử mọi đường ánh xạ |
-| Client gửi đường dẫn thay cho resource ID | Đọc tài nguyên ngoài phạm vi | Máy chủ tự ánh xạ ID tới storage reference được kiểm soát |
-| Người dùng đổi resource ID của tenant khác | Truy cập tài liệu ngoài quyền | Phân quyền tài nguyên và tenant trước khi trả metadata/nội dung |
-| Tệp tạm được tạo trong thư mục public | Rò rỉ trong một khoảng ngắn | Mọi giai đoạn lưu giữ đều thuộc vùng được bảo vệ |
-| Thumbnail, preview hoặc export lưu ở nơi public | Lộ bản dẫn xuất của dữ liệu nhạy cảm | Dẫn xuất giữ phân loại và chính sách truy cập phù hợp |
-| Bucket hoặc origin công khai | API riêng tư bị đi vòng qua endpoint khác | Kiểm soát policy và truy cập origin |
-| Symlink hoặc thay đổi đường dẫn lúc đọc | Vượt ranh giới vùng lưu trữ | Giải quyết tài nguyên bằng cơ chế chống thoát vùng và race phù hợp |
-| CDN giữ nội dung sau khi quyền đổi | Phân phối dữ liệu theo trạng thái cũ | Chính sách cache tương thích với yêu cầu thu hồi quyền |
-| Tệp tải lên bị dùng như mã/template | Tác động tới máy chủ hoặc người dùng | Không coi dữ liệu upload là mã; tách luồng xử lý/hiển thị |
-| Log hoặc thông báo lỗi chứa URL có quyền | Lộ khả năng truy cập hoặc cấu trúc lưu trữ | Giới hạn dữ liệu ghi log, che thông tin nhạy cảm |
-| Vùng lưu riêng tăng không giới hạn | Cạn đĩa, ảnh hưởng dịch vụ | Quota, giới hạn tệp, cleanup và giám sát dung lượng |
+| Private files placed in static zone | Bypasses application authorization | Private zone has no public serving mapping |
+| Alias or static middleware points into private zone | Re-exposes data despite moving folders | Inventory and test all mapping paths |
+| Client sends path instead of resource ID | Reads out-of-scope resources | Server maps IDs to controlled storage references |
+| User swaps resource ID of another tenant | Accesses unauthorized documents | Authorize resource and tenant before returning metadata/content |
+| Temp files created in public directory | Brief exposure window | All retention stages remain in protected zones |
+| Thumbnails, previews, or exports stored publicly | Leaks derived versions of sensitive data | Derived artifacts retain matching classification and access policy |
+| Public bucket or origin | Private API bypassed via another endpoint | Control policies and origin access |
+| Symlinks or path changes at read time | Escapes storage zone boundary | Resolve resources using traversal- and race-resistant mechanisms |
+| CDN caches content after permission changes | Distributes data under stale state | Cache policy compatible with revocation requirements |
+| Uploaded file used as code/template | Affects server or users | Never treat upload data as code; isolate processing/display flows |
+| Logs or error messages expose authorized URLs | Leaks access capability or storage layout | Limit logged data, redact sensitive info |
+| Private storage grows unbounded | Disk exhaustion impacting availability | Quotas, file limits, cleanup, and capacity monitoring |
 
-Các tài sản bao gồm nội dung gốc, bản dẫn xuất, metadata nhạy cảm, quyền truy cập và khả năng kiểm soát đường phân phối. Không chỉ kiểm tra tệp gốc mà bỏ qua bản preview hoặc tệp đã được sao chép sang môi trường khác.
+Assets include original content, derived artifacts, sensitive metadata, access rights, and distribution-path control. Never check only the original file while ignoring previews or files copied to another environment.
 
-## 5. Kiến trúc truy cập qua kiểm soát quyền
+## 5. Access architecture through authorization control
 
-Với tài liệu riêng tư, một kiến trúc logic có thể như sau:
+For private documents, a logical architecture may look like:
 
 ```text
 Client
    |
    | GET /documents/{resource_id}/content
    v
-Điểm truy cập ứng dụng
+Application access point
    |
-   +--> Xác thực chủ thể
-   +--> Xác định tenant từ ngữ cảnh đáng tin
-   +--> Đọc metadata và chính sách hiện hành
-   +--> Kiểm tra quyền với hồ sơ/tài liệu cụ thể
-   +--> Kiểm tra trạng thái tài liệu được phép phát hành
-   |
-   v
-Dịch vụ truy cập storage
-   |
-   | storage reference do máy chủ quản lý
-   v
-Vùng lưu riêng, không có đường static công khai
+   +--> Authenticate subject
+   +--> Determine tenant from trusted context
+   +--> Read metadata and current policy
+   +--> Authorize specific case/document access
+   +--> Verify document state is releasable
    |
    v
-Phản hồi nội dung theo chính sách phân phối và audit
+Storage access service
+   |
+   | server-managed storage reference
+   v
+Private storage zone, no public static path
+   |
+   v
+Deliver content per delivery policy and audit
 ```
 
-### 5.1. Metadata tách khỏi tên tệp người dùng
+### 5.1. Metadata separated from user filenames
 
-Một bản ghi tài nguyên có thể gồm:
+A resource record may contain:
 
 ```json
 {
@@ -157,17 +157,17 @@ Một bản ghi tài nguyên có thể gồm:
 }
 ```
 
-Đây là minh họa metadata phía máy chủ. Không bắt buộc trả `storage_reference` cho client. Tên gốc phục vụ hiển thị, không nên được dùng trực tiếp làm đường dẫn có quyền đọc.
+This illustrates server-side metadata. Returning `storage_reference` to the client is not required. The original filename is for display and should not be used directly as an authorized read path.
 
-Resource ID khó đoán cũng không thay thế kiểm tra quyền. Quan hệ tenant, hồ sơ cha, trạng thái và chính sách phải được kiểm tra từ nguồn có thẩm quyền.
+Hard-to-guess resource IDs do not replace authorization checks. Tenant relationships, parent cases, state, and policy must be verified from an authoritative source.
 
-### 5.2. Không cho client chọn vị trí đọc
+### 5.2. Prevent clients from choosing read locations
 
-Một API nhận `path=/some/location` hoặc object key tùy ý có thể biến ứng dụng thành bộ đọc tệp ngoài ý định. Thiết kế ưu tiên nhận định danh nghiệp vụ, sau đó máy chủ ánh xạ sang tài nguyên được quản lý.
+An API accepting `path=/some/location` or arbitrary object keys can turn the application into an unintended file reader. Design should prefer receiving business identifiers, which the server maps to managed resources.
 
-Nếu một chức năng thực sự cần đầu vào có cấu trúc đường dẫn, yêu cầu phải định nghĩa miền giá trị, ranh giới và cơ chế giải quyết an toàn. Không mặc định việc URL decode hoặc nối thư mục đã xử lý hết vấn đề.
+If a feature genuinely requires path-structured input, requirements must define value domains, boundaries, and safe resolution mechanisms. Never assume URL decoding or directory joining handles all issues.
 
-### 5.3. Mã giả cho đường tải xuống
+### 5.3. Pseudocode for the download path
 
 ```text
 download(resource_id, request_context):
@@ -187,150 +187,150 @@ download(resource_id, request_context):
     return stream_with_approved_headers(handle, metadata)
 ```
 
-Mã giả không thay thế thiết kế triển khai. `Open_managed_reference` phải chỉ mở tài nguyên hợp lệ của backend, bảo vệ ranh giới lưu trữ và phiên bản. Không được triển khai nó bằng cách tin một đường dẫn do client đưa qua.
+Pseudocode does not replace implementation design. `open_managed_reference` must open only valid backend resources, protecting storage boundaries and versions. It must never be implemented by trusting a client-supplied path.
 
-Trạng thái phát hành phải gắn với đúng nội dung hoặc phiên bản đã được kiểm tra. Nếu object có thể bị ghi đè sau khi được phê duyệt, việc chỉ kiểm tra một cờ trên resource không bảo đảm nội dung đang phục vụ vẫn là nội dung được phép.
+Release state must bind to the exact inspected content or version. If an object can be overwritten after approval, checking a flag on the resource alone does not ensure served content remains approved.
 
-## 6. Bảo vệ ranh giới lưu trữ trên filesystem
+## 6. Protecting storage boundaries on the filesystem
 
-### 6.1. Quyền tối thiểu theo vai trò
+### 6.1. Least privilege by role
 
-Nếu kiến trúc có tiến trình phục vụ static tách khỏi ứng dụng, có thể giới hạn tiến trình static chỉ đọc vùng public, còn ứng dụng hoặc file service đọc vùng riêng theo nhu cầu.
+If the architecture separates static-serving processes from the application, static processes can be restricted to reading only the public zone, while the application or file service reads the private zone as needed.
 
-Một ma trận quyền minh họa:
+An illustrative permissions matrix:
 
-| Chủ thể | Vùng public | Vùng riêng | Quyền thay ánh xạ |
+| Subject | Public zone | Private zone | Mapping-change permission |
 | --- | --- | --- | --- |
-| Tiến trình static riêng | Đọc nội dung được phát hành | Không đọc nếu kiến trúc không cần | Không |
-| Ứng dụng/file service | Theo nhu cầu triển khai | Chỉ thao tác cần thiết | Không tự sửa cấu hình web server |
-| Worker xử lý tệp | Không ghi nội dung người dùng vào vùng public | Đọc/ghi vùng được phân công | Không |
-| Pipeline triển khai được kiểm soát | Cập nhật tài nguyên ứng dụng theo quy trình | Không mặc nhiên đọc tài liệu khách hàng | Thay theo quyền và review cấu hình |
-| Quản trị được ủy quyền | Theo nhiệm vụ | Theo nhiệm vụ, có audit | Theo quy trình được phê duyệt |
+| Dedicated static process | Read published content | No read if architecture does not require it | No |
+| Application/file service | Per deployment needs | Only necessary operations | Cannot alter web server config |
+| File processing worker | Never write user content into public zone | Read/write assigned zone | No |
+| Controlled deployment pipeline | Update app assets per process | No default read of customer documents | Change via permissions and config review |
+| Authorized administrator | Per duty | Per duty, audited | Per approved process |
 
-Ma trận phải phản ánh triển khai thật. Nếu static server và ứng dụng chạy chung tiến trình hoặc danh tính, không thể tuyên bố đã phân tách quyền hệ điều hành như hai chủ thể độc lập. Khi đó cần mô tả giới hạn của ranh giới và các lớp bảo vệ còn lại.
+The matrix must reflect actual deployment. If the static server and application share a process or identity, do not claim OS-level privilege separation as two independent subjects. Describe the boundary's limits and remaining defense layers instead.
 
-### 6.2. Không cho nội dung người dùng trở thành mã triển khai
+### 6.2. Prevent user content from becoming deployed code
 
-Đường ghi upload không được ghi đè tài nguyên ứng dụng, cấu hình phục vụ hoặc mã thực thi. Vùng public và artifact triển khai nên được bảo vệ khỏi quyền ghi không cần thiết của luồng xử lý tệp.
+Upload write paths must not overwrite application assets, serving configs, or executable code. Public zones and deployment artifacts should be protected from unnecessary write access by file-processing flows.
 
-Không dùng thư mục upload làm nguồn nạp script, template hoặc cấu hình động. Một cấu hình không cho thực thi trực tiếp từ một mount không tự ngăn interpreter đọc nội dung rồi xử lý như mã.
+Never use upload directories as sources for scripts, templates, or dynamic configurations. A mount disabling direct execution does not prevent an interpreter from reading the content and executing it as code.
 
-Đặc tả cần tập trung vào kết quả: dữ liệu người dùng không được trở thành mã hoặc cấu hình có quyền của ứng dụng qua các đường đã được kiểm kê.
+Specifications should focus on the outcome: user data must not become privileged code or configuration of the application across any inventoried paths.
 
-### 6.3. Ranh giới đường dẫn và symlink
+### 6.3. Path boundaries and symlinks
 
-Nếu backend sử dụng filesystem path, cần kiểm soát những cách có thể dẫn ra ngoài vùng được phép:
+If the backend uses filesystem paths, control ways access can escape the permitted zone:
 
-- Thành phần đường dẫn đi lên thư mục cha.
-- Đường dẫn tuyệt đối hoặc dạng có ý nghĩa đặc biệt trên nền tảng.
-- Khác biệt giải mã, dấu phân cách hoặc chuẩn hóa.
-- Symlink, liên kết hoặc mount ngoài dự kiến.
-- Thay đổi tệp hoặc đường dẫn giữa kiểm tra và mở.
+- Parent-directory traversal components.
+- Absolute paths or platform-special forms.
+- Decoding, separator, or normalization discrepancies.
+- Unexpected symlinks, links, or mounts.
+- File or path modification between check and open.
 
-Kiểm tra chuỗi bắt đầu bằng một prefix không đủ để chứng minh tài nguyên thực tế thuộc vùng cho phép. Việc canonicalize rồi mở sau đó cũng có thể gặp race nếu một chủ thể khác được thay đổi đường dẫn trung gian.
+Checking whether a string starts with a prefix is insufficient to prove the actual resource resides in the permitted zone. Canonicalizing and then opening later can also race if another actor can alter intermediate paths.
 
-Cần chọn cơ chế mở tài nguyên và quản lý quyền phù hợp với nền tảng, đồng thời kiểm thử trên hệ điều hành triển khai. Có thể giảm rủi ro bằng cách không cho chủ thể không tin cậy tạo cấu trúc đường dẫn hoặc liên kết trong vùng được ứng dụng sử dụng.
+Choose resource-opening mechanisms and permission controls suited to the platform and test on the target OS. Risk can be reduced by preventing untrusted actors from creating directory structures or links inside zones used by the application.
 
-Bài học này đặc tả yêu cầu về ranh giới; không áp một hàm xử lý đường dẫn duy nhất cho mọi nền tảng.
+This lesson specifies boundary requirements rather than prescribing a single path-handling function for every platform.
 
-### 6.4. Định danh và phiên bản nội dung
+### 6.4. Content identifiers and versions
 
-Ứng dụng nên quản lý định danh lưu trữ riêng với tên do người dùng cung cấp. Khi cần bảo đảm nội dung sau kiểm tra không bị thay, phải ràng buộc trạng thái phát hành với phiên bản, nội dung bất biến hoặc cơ chế tương đương.
+The application should manage storage identifiers independently from user-supplied names. When guaranteeing post-inspection content cannot change, bind release state to versions, immutable content, or equivalent mechanisms.
 
-Không đánh dấu resource là được tải rồi cho phép một đường upload khác thay object phía dưới mà không đánh giá lại. Storage ngoài web root không tự giải quyết khoảng trống này.
+Never mark a resource downloadable and allow another upload path to replace the underlying object without re-evaluation. Storage outside the web root does not close this gap on its own.
 
-## 7. Bao phủ toàn bộ vòng đời của tệp
+## 7. Covering the entire file lifecycle
 
-### 7.1. Tệp tạm cũng có dữ liệu thật
+### 7.1. Temporary files also contain real data
 
-Một luồng upload có thể đi qua:
+An upload flow may pass through:
 
 ```text
-Nhận dữ liệu
-    → vùng tạm có bảo vệ
-    → vùng chờ xử lý/kiểm tra
-    → vùng lưu riêng được quản lý
-    → phát hành qua cơ chế kiểm soát quyền
-    → hết hạn/xóa theo chính sách
+Receive data
+    → protected temporary zone
+    → processing/inspection waiting zone
+    → managed private storage zone
+    → release via authorization control
+    → expiration/deletion per policy
 ```
 
-Không được tạo tệp trong thư mục public rồi di chuyển ra ngoài sau. Khoảng thời gian ngắn vẫn là cửa sổ truy cập, nhất là khi tên hoặc URL đã biết.
+Never create files in a public directory and move them out afterward. Even a brief window is an exposure window, especially when names or URLs are predictable.
 
-Cần xác định cả vùng tạm của thư viện, framework, worker và hệ điều hành theo cấu hình triển khai. Việc ứng dụng tự chọn thư mục đích an toàn chưa chứng minh mọi giai đoạn trước đó cũng ở ngoài vùng phục vụ.
+Identify temporary areas used by libraries, frameworks, workers, and the OS under deployment configuration. The application choosing a safe final folder does not prove every prior stage stayed outside serving zones.
 
-### 7.2. Bản dẫn xuất phải giữ chính sách
+### 7.2. Derived artifacts must retain policy
 
-Thumbnail, preview, kết quả OCR, bản nén và export có thể tiết lộ toàn bộ hoặc một phần dữ liệu gốc.
+Thumbnails, previews, OCR outputs, compressed archives, and exports can reveal all or part of the original data.
 
-Một yêu cầu hợp lý là mỗi bản dẫn xuất được liên kết với tài nguyên và chính sách phù hợp, không tự hạ xuống public chỉ vì là ảnh nhỏ hoặc tệp trung gian.
+A sound requirement is that every derived artifact links to the resource and appropriate policy, never downgraded to public simply for being a small image or intermediate file.
 
-Nếu có chức năng chủ động công khai tài liệu, cần một quyết định phát hành riêng, đúng quyền và phiên bản. Không dùng việc tạo preview như một bước công khai ngầm.
+If there is an intentional feature to make a document public, require a dedicated release decision with proper permissions and version. Never use preview generation as an implicit publication step.
 
-### 7.3. Cleanup và dung lượng
+### 7.3. Cleanup and capacity
 
-Vùng riêng vẫn có thể làm đầy đĩa hoặc storage. Cần giới hạn kích thước, số lượng, tổng dung lượng, tuổi tệp tạm và công việc xử lý theo phạm vi đã chọn.
+Private zones can still fill disk or storage. Bound sizes, counts, total capacity, temp-file age, and processing jobs within chosen scopes.
 
-Cleanup chỉ được xóa tài nguyên do hệ thống quản lý và theo chính sách. Không dùng đường dẫn do client gửi để xác định tập xóa.
+Cleanup must delete only system-managed resources per policy. Never use client-sent paths to build the deletion set.
 
-Nếu storage dùng chung giữa nhiều tenant hoặc nhiều resource, phải kiểm tra tham chiếu và quyền trước khi xóa. Một bản nội dung được dùng chung nội bộ không làm quyền đọc hoặc quyền xóa của các resource trở thành giống nhau.
+If storage is shared across tenants or resources, check references and permissions before deleting. Internally deduplicated content does not make read or delete permissions identical across resources.
 
-### 7.4. Backup, di chuyển và restore
+### 7.4. Backup, migration, and restore
 
-Bản sao lưu, dữ liệu di chuyển và kết quả restore cũng phải không bị đưa vào một vùng có ánh xạ public ngoài chính sách.
+Backups, migrated data, and restored data must likewise never land in a zone with unintended public mappings.
 
-Sau restore, cần kiểm tra policy, mapping, metadata quyền và phiên bản trước khi mở tải xuống. Một bucket được tạo lại với cấu hình mặc định khác có thể làm mất ranh giới dù nội dung phục hồi đúng.
+After restore, verify policies, mappings, permission metadata, and versions before opening downloads. A recreated bucket with different defaults can break boundaries even if content restored accurately.
 
-Xóa tài liệu khỏi nguồn không tự xóa bản sao, cache hoặc tệp đã được người dùng tải về. Yêu cầu retention và xử lý dữ liệu phải phân biệt các phạm vi này.
+Deleting a document from source does not automatically remove backups, caches, or user-downloaded copies. Retention and data-handling requirements must distinguish these scopes.
 
-## 8. Đường phân phối nội dung có kiểm soát
+## 8. Controlled content delivery paths
 
-### 8.1. Ứng dụng stream tệp
+### 8.1. Application file streaming
 
-Ứng dụng có thể kiểm tra quyền rồi đọc và stream tệp. Cần giới hạn tài nguyên như số download đồng thời, thời lượng, băng thông hoặc kích thước theo rủi ro.
+The application can check authorization and then read and stream the file. Bound resources such as concurrent downloads, duration, bandwidth, or size based on risk.
 
-Không đọc mọi tệp lớn vào bộ nhớ chỉ để tránh phục vụ static. Cách phân phối phải đáp ứng cả bảo mật và tính sẵn sàng.
+Never load every large file into memory just to avoid static serving. Delivery mechanisms must satisfy both security and availability.
 
-Yêu cầu quan trọng là quyền đọc đã được đánh giá cho tài nguyên và phiên bản thực tế được trả, không phải chỉ có một endpoint đăng nhập ở phía trước.
+The key requirement is that read permission is evaluated for the exact resource and version returned, rather than merely placing a login-protected endpoint in front.
 
-### 8.2. Chuyển giao nội bộ sau phân quyền
+### 8.2. Internal handoff after authorization
 
-Một số kiến trúc cho phép ứng dụng phê duyệt rồi giao việc truyền tệp cho web server bằng một cơ chế nội bộ.
+Some architectures let the application authorize and then hand off file transfer to the web server via an internal mechanism.
 
-Cơ chế đó cần bảo đảm:
+That mechanism must ensure:
 
-- Client không thể gọi trực tiếp đường nội bộ để bỏ qua ứng dụng.
-- Chỉ thành phần được tin cậy tạo chỉ dẫn chuyển giao.
-- Client không tự chọn đường đích, header hoặc storage reference có quyền.
-- Resource được chuyển giao khớp tài nguyên đã kiểm tra.
-- Cấu hình không biến vùng nội bộ thành alias public.
+- Clients cannot call internal paths directly to bypass the application.
+- Only trusted components generate handoff instructions.
+- Clients cannot choose target paths, headers, or privileged storage references.
+- The handed-off resource matches the checked resource.
+- Configuration does not turn the internal zone into a public alias.
 
-Không thể kết luận an toàn chỉ vì API chính trả một header. Phải kiểm thử đường truy cập bên ngoài và quyền điều khiển chỉ dẫn đó.
+Returning a header from the main API does not prove safety. External access paths and control over that instruction must be tested.
 
-### 8.3. URL có quyền truy cập tạm thời
+### 8.3. Temporarily authorized URLs
 
-Một URL được cấp quyền tạm thời có thể được dùng trong kiến trúc đã phê duyệt. Nó thường mang khả năng truy cập cho người giữ URL trong phạm vi điều kiện được cấp.
+A temporarily authorized URL may be used in an approved architecture. It typically grants access capability to the URL holder within the issued conditions.
 
-Cần đặc tả đối tượng, phiên bản, phương thức, thời hạn, khả năng chia sẻ, khả năng thu hồi và nơi có thể ghi lại URL. TTL ngắn giảm cửa sổ sử dụng nhưng không bảo đảm thu hồi tức thời.
+Specify object, version, method, expiration, shareability, revocability, and where the URL may be logged. Short TTLs reduce the usage window without guaranteeing immediate revocation.
 
-Ví dụ, nếu yêu cầu là mọi request mới sau khi quyền bị thu hồi phải bị từ chối ngay theo điểm quyết định, một URL còn dùng được 5 phút mà không kiểm tra lại quyền có thể không đáp ứng yêu cầu đó.
+For example, if the requirement mandates rejecting every new request immediately after revocation at the decision point, a URL remaining usable for 5 minutes without re-checking permissions may fail that requirement.
 
-Trong ví dụ cổng hồ sơ của bài, đường mặc định là tải qua kiểm tra quyền. Nếu bổ sung URL tạm thời, cần một quyết định kiến trúc và tiêu chí nghiệm thu riêng, không coi đó là chi tiết triển khai không ảnh hưởng bảo mật.
+In this lesson's case-portal example, the default path is downloading through authorization checks. Adding temporary URLs requires an explicit architectural decision and acceptance criteria rather than treating it as a security-neutral implementation detail.
 
-### 8.4. HEAD, Range và đường preview
+### 8.4. HEAD, Range, and preview paths
 
-Kiểm tra quyền phải bao phủ các phương thức và biến thể có thể trả nội dung hoặc metadata nhạy cảm, gồm HEAD, tải từng phần, preview và các bản chuyển đổi.
+Authorization checks must cover methods and variants capable of returning content or sensitive metadata, including `HEAD`, partial downloads, previews, and converted artifacts.
 
-Không chỉ bảo vệ GET đầy đủ trong khi một đường khác trả kích thước, nội dung một phần hoặc bản preview cho người không có quyền.
+Do not guard only full `GET` while another path returns size, partial content, or previews to unauthorized users.
 
-Tương tự, một phản hồi xác nhận cache hoặc metadata không nên tiết lộ sự tồn tại của tài nguyên ngoài chính sách lỗi đã chọn.
+Similarly, cache-validation or metadata responses must not disclose resource existence outside the chosen error policy.
 
-## 9. Header, hiển thị và cache
+## 9. Headers, rendering, and caching
 
-### 9.1. Kiểm soát cách trả nội dung
+### 9.1. Controlling how content is returned
 
-Đối với tệp tải xuống, máy chủ cần chọn content type và cách phân phối theo chính sách. Tên do người dùng đặt không phải nguồn đáng tin để tạo header thô.
+For downloaded files, the server must choose content type and delivery mode per policy. User-supplied filenames are not trusted sources for building raw headers.
 
-Một phản hồi minh họa cho tệp tải về có thể gồm:
+An illustrative response for a private download might include:
 
 ```http
 Content-Type: application/octet-stream
@@ -338,224 +338,224 @@ Content-Disposition: attachment; filename="document.pdf"
 Cache-Control: private, no-store
 ```
 
-Đây là ví dụ cho một trường hợp tải riêng tư, không phải cấu hình duy nhất cho mọi loại tài liệu. Tên tệp thực tế phải được mã hóa và xử lý bằng cơ chế phù hợp của nền tảng, tránh ký tự điều khiển hoặc cấu trúc làm thay đổi header.
+This illustrates a private download case, not the sole configuration for every document type. Actual filenames must be encoded and handled using platform-appropriate mechanisms, preventing control characters or structures that alter headers.
 
-Yêu cầu tải dạng attachment giúp kiểm soát trải nghiệm và giảm một số rủi ro hiển thị ngoài ý định, nhưng không thay thế phân quyền hoặc thiết kế cô lập nội dung chủ động.
+Forcing `attachment` helps control UX and lowers some unintended rendering risks, but does not replace authorization or active-content isolation designs.
 
-Nếu cho preview trong trình duyệt, cần đánh giá riêng loại nội dung, origin, cookie, khả năng chạy nội dung và quyền truy cập. Không tự bật inline cho mọi upload dựa vào phần mở rộng.
+If in-browser preview is allowed, separately evaluate content type, origin, cookies, executability, and access rights. Never enable inline display for all uploads based on extensions.
 
-### 9.2. Cache có thể đi vòng kiểm tra quyền
+### 9.2. Caches can bypass authorization checks
 
-Nếu một cache dùng chung lưu response theo URL mà bỏ qua ngữ cảnh phân quyền, người dùng khác có thể nhận dữ liệu mà origin không được gọi lại.
+If a shared cache stores responses by URL while ignoring authorization context, another user may receive data without hitting the origin.
 
-Cần chỉ rõ:
+Specify clearly:
 
-- Nội dung riêng tư có được cache ở các lớp nào.
-- Cache key và phạm vi chia sẻ có phù hợp với quyền không.
-- Khi quyền đổi hoặc tài liệu bị thu hồi, cơ chế ngừng phân phối hoạt động thế nào.
-- Bản đã cache trước khi đổi policy được xử lý ra sao.
-- Download qua origin và qua CDN có cùng mức bảo vệ không.
+- Which layers may cache private content.
+- Whether cache keys and sharing scopes match permissions.
+- How distribution stops when permissions change or documents are revoked.
+- How items cached prior to policy changes are handled.
+- Whether downloads via origin and CDN carry equal protection.
 
-Thêm một header hôm nay không tự xóa các bản đã được cache trước đó. Việc sửa cấu hình cần bao gồm kiểm tra và xử lý nội dung còn tồn tại theo cơ chế nền tảng.
+Adding a header today does not purge previously cached copies. Configuration changes must include checking and handling lingering content per platform mechanisms.
 
-### 9.3. Phạm vi của thu hồi quyền
+### 9.3. Scope of permission revocation
 
-Một chính sách có thể yêu cầu mỗi request tải mới đều kiểm tra quyền hiện hành. Cần nói rõ với luồng tải đã được chấp nhận trước lúc thu hồi: tiếp tục hay ngắt theo khả năng và rủi ro.
+A policy may require every new download request to verify current permissions. Clarify behavior for transfers already authorized prior to revocation: continue or interrupt based on capability and risk.
 
-Không hứa rằng thu hồi quyền sẽ xóa dữ liệu đã tải về thiết bị người dùng. Điều đó nằm ngoài bảo đảm của việc lưu ngoài web root.
+Never promise that permission revocation deletes data already downloaded onto user devices. That lies outside the guarantees of storing outside the web root.
 
-## 10. Object storage, CDN và origin
+## 10. Object storage, CDN, and origin
 
-### 10.1. Không dựa vào tên private
+### 10.1. Do not rely on the name "private"
 
-Đối với object storage, phải kiểm tra quyền hiệu lực của bucket/container và object, không chỉ tên prefix.
+For object storage, check effective bucket/container and object permissions, not just prefix names.
 
-Các đường cần xét gồm endpoint đọc object, endpoint phục vụ website nếu có, CDN, origin trực tiếp, URL tạm thời và công cụ chia sẻ. Chặn liệt kê object không tự chặn đọc khi biết đúng key.
+Paths to inspect include object read endpoints, website-hosting endpoints if enabled, CDNs, direct origins, temporary URLs, and sharing tools. Blocking object listing does not block reading when the exact key is known.
 
-Ứng dụng cần dùng danh tính có quyền tối thiểu. Quyền upload không mặc nhiên cần quyền sửa policy hoặc làm object công khai; quyền đọc phục vụ một chức năng cũng không mặc nhiên cần đọc mọi bucket.
+Applications need least-privilege identities. Upload permissions do not inherently need permission to edit policies or make objects public; read access for one feature does not inherently need access to all buckets.
 
-### 10.2. CDN phải có cơ chế truy cập origin phù hợp
+### 10.2. CDNs need proper origin access controls
 
-Một CDN được bảo vệ không giải quyết rò rỉ nếu client vẫn đọc được object gốc trực tiếp. Ngược lại, một origin riêng vẫn có thể bị public qua rule phân phối CDN quá rộng.
+A protected CDN does not prevent leaks if clients can read origin objects directly. Conversely, a private origin can still be exposed publicly through overly broad CDN distribution rules.
 
-Kiến trúc phải bảo vệ cả hai hướng: ai được lấy dữ liệu từ origin và ai được nhận nội dung từ lớp phân phối. Các ràng buộc phải phù hợp với cơ chế của nền tảng được chọn.
+Architecture must protect both directions: who can fetch from the origin and who can receive content from the distribution layer. Constraints must match the chosen platform's mechanisms.
 
-### 10.3. Cấu hình là một phần của ranh giới bảo mật
+### 10.3. Configuration is part of the security boundary
 
-Cần quản lý thay đổi alias, static route, bucket policy, quyền danh tính và CDN rule. Một thay đổi thuận tiện cho debug có thể tạo đường public mới.
+Manage changes to aliases, static routes, bucket policies, identity permissions, and CDN rules. A convenient debugging change can open a new public path.
 
-Có thể kiểm tra tự động cấu hình đã biết và chạy phép thử truy cập từ bên ngoài. Phân tích cấu hình và kiểm thử hành vi bổ sung cho nhau; chỉ một trong hai có thể bỏ sót triển khai khác với dự kiến.
+Automated checks of known configurations can combine with external access probes. Configuration analysis and behavioral testing complement each other; either alone can miss divergences from expectations.
 
-Không dùng đường kiểm tra đặc quyền nội bộ để kết luận rằng client công khai đã bị chặn. Các nhóm quyền và đường mạng phải đúng với mô hình đe dọa.
+Never use an internal privileged check path to conclude public clients are blocked. Permission groups and network paths must match the threat model.
 
-## 11. Bộ yêu cầu bảo mật minh họa
+## 11. Illustrative set of security requirements
 
-Các yêu cầu dưới đây áp dụng cho tài liệu riêng tư của cổng hồ sơ. Yêu cầu filesystem hoặc object storage được áp dụng theo backend thực tế; không mặc định một kiến trúc phải dùng cả hai.
+The requirements below apply to private documents in the case portal. Filesystem or object-storage requirements apply per actual backend; do not assume an architecture must use both.
 
-| ID | Yêu cầu có thể kiểm chứng | Chủ sở hữu | Bằng chứng đạt |
+| ID | Verifiable requirement | Owner | Acceptance evidence |
 | --- | --- | --- | --- |
-| OWR-01 | Phải có danh mục vùng public, vùng riêng và mọi ánh xạ HTTP/CDN/origin có thể phục vụ chúng; tài liệu riêng không được nằm trong vùng được phục vụ static ngoài chính sách. | Nền tảng/chủ dịch vụ | Đối chiếu cấu hình hiệu lực, mount và route; có phép thử từ các điểm vào thực tế. |
-| OWR-02 | Tệp riêng tư phải được lưu ngoài web root và không có alias, static route hoặc đường public tương đương tới vùng đó. | Nền tảng | Dùng fixture riêng tư có nội dung nhận diện; truy cập trực tiếp qua từng đường đã kiểm kê không trả nội dung ngoài cơ chế được duyệt. |
-| OWR-03 | Mọi giai đoạn tạm, chờ kiểm tra, bản dẫn xuất và export phải giữ cùng mức bảo vệ phù hợp phân loại; không tạo bản public tạm rồi di chuyển sau. | Ứng dụng/worker | Quan sát vị trí và quyền trong suốt luồng, gồm lỗi và hủy; preview/export không có đường rò rỉ riêng. |
-| OWR-04 | API nhận resource ID và tự ánh xạ tới storage reference; client không được tự chọn vị trí đọc hoặc trường hệ thống quyết định nơi lưu. | Ứng dụng | Sửa path, key, storage reference và tên gốc không cho đọc/ghi tài nguyên ngoài phạm vi. |
-| OWR-05 | Mỗi request tải mới phải xác thực và phân quyền với đúng tenant, tài nguyên, hồ sơ cha và trạng thái hiện hành tại điểm quyết định đã đặc tả. | Bảo mật/ứng dụng | Chủ thể được phép tải đúng nội dung; người ngoài tenant, người bị thu hồi và tài nguyên chưa phát hành bị chặn theo chính sách. |
-| OWR-06 | Phiên bản nội dung được phát phải khớp phiên bản được phép; thay nội dung không được giữ nguyên hiệu lực phát hành ngoài quy trình. | Ứng dụng/storage | Đổi object hoặc phiên bản sau kiểm tra không làm nội dung mới tự được tải; kiểm tra race khi ánh xạ và mở. |
-| OWR-07 | Quyền filesystem hoặc policy storage phải theo vai trò tối thiểu; luồng upload không được sửa mã, cấu hình phục vụ hoặc làm tài nguyên riêng thành public. | Nền tảng/bảo mật | Thử quyền bằng từng danh tính thật; thay mapping/policy phải qua quyền và dấu vết được kiểm soát. |
-| OWR-08 | Cơ chế mở tài nguyên phải bảo vệ ranh giới backend trước đường dẫn thoát vùng, liên kết và thay đổi cạnh tranh theo nền tảng áp dụng. | Ứng dụng/nền tảng | Test đường dẫn đặc biệt, liên kết ngoài vùng và thay đổi trung gian; không đọc được dữ liệu ngoài tập được quản lý. |
-| OWR-09 | HEAD, Range, preview, tải dẫn xuất và chuyển giao nội bộ phải giữ kiểm soát tương đương đường tải chính; client không tự kích hoạt đường nội bộ. | Ứng dụng/nền tảng | Test từng biến thể và thử gọi trực tiếp đường nội bộ; không trả nội dung hoặc metadata trái chính sách. |
-| OWR-10 | Phân phối và cache phải tương thích với phân loại và yêu cầu thu hồi; tên tệp không được tạo header thô, thông báo lỗi không lộ vị trí nhạy cảm. | Chủ API/nền tảng | Kiểm tra header, nội dung, cache chia sẻ, quyền bị đổi và phản hồi lỗi; không lộ dữ liệu cho chủ thể khác. |
-| OWR-11 | Với object storage/CDN, object gốc và đường phân phối phải có policy được duyệt; chặn listing không được coi là đủ nếu GET theo key còn công khai. | Nền tảng | Test endpoint object, website, CDN và origin theo kiến trúc; danh tính không có quyền không lấy được fixture. |
-| OWR-12 | Phải truy vết quyết định truy cập và thay đổi ranh giới phục vụ; log không được chứa credential hoặc URL có quyền truy cập ngoài chính sách. | Vận hành/bảo mật | Audit liên kết actor, tenant, resource, kết quả và thay đổi cấu hình; kiểm tra log không chứa bí mật truy cập. |
-| OWR-13 | Vùng tạm và vùng riêng phải có quota, tuổi lưu, cleanup và cảnh báo dung lượng theo ngân sách được phê duyệt. | Chủ dịch vụ/vận hành | Tải thử tới ngưỡng; hệ thống từ chối hoặc giảm tải đúng, cleanup không xóa tài nguyên ngoài phạm vi. |
-| OWR-14 | Thay cấu hình phục vụ, migrate storage hoặc restore phải kiểm tra lại khả năng truy cập public, quyền và trạng thái phát hành trước khi mở dịch vụ. | Chủ dịch vụ | Có bằng chứng kiểm tra sau thay đổi; fixture không trở thành public do policy/mapping mặc định mới. |
+| OWR-01 | Maintain an inventory of public zones, private zones, and all HTTP/CDN/origin mappings capable of serving them; private documents must not reside in out-of-policy static serving zones. | Platform/service owner | Reconcile effective configs, mounts, and routes; probe from real entry points. |
+| OWR-02 | Private files must be stored outside the web root with no alias, static route, or equivalent public path reaching that zone. | Platform | Use private fixtures with recognizable markers; direct probes across all inventoried paths return no content outside approved mechanisms. |
+| OWR-03 | All temporary, pending-inspection, derived, and export stages must maintain protection matching classification; never create temporary public copies to move later. | Application/worker | Observe locations and permissions throughout flows including failures and cancellations; previews/exports have no separate leak path. |
+| OWR-04 | APIs accept resource IDs and map them to storage references; clients must not choose read locations or system fields governing storage placement. | Application | Modifying paths, keys, storage references, and original filenames yields no out-of-scope read/write. |
+| OWR-05 | Each new download request must authenticate and authorize exact tenant, resource, parent case, and current state at the specified decision point. | Security/application | Authorized subjects download exact content; outside tenants, revoked subjects, and unreleased resources are blocked per policy. |
+| OWR-06 | Delivered content version must match the approved version; replacing content must not preserve release validity outside workflow. | Application/storage | Swapping object or version post-check does not serve new content; test races during mapping and opening. |
+| OWR-07 | Filesystem permissions or storage policies must follow least privilege per role; upload flows must not alter code, serving configs, or make private resources public. | Platform/security | Test permissions per real identity; mapping/policy changes require controlled authorization and audit trails. |
+| OWR-08 | Resource-opening mechanisms must protect backend boundaries against traversal paths, links, and concurrent changes per applicable platform. | Application/platform | Test special paths, out-of-zone links, and intermediate swaps; no data read outside managed set. |
+| OWR-09 | `HEAD`, `Range`, previews, derived downloads, and internal handoffs must preserve controls equivalent to primary downloads; clients cannot invoke internal paths directly. | Application/platform | Test each variant and probe internal paths directly; no out-of-policy content or metadata returned. |
+| OWR-10 | Delivery and caching must align with classification and revocation requirements; filenames must not construct raw headers, and errors must not leak sensitive locations. | API owner/platform | Inspect headers, bodies, shared caches, permission changes, and error responses; no cross-subject leaks. |
+| OWR-11 | For object storage/CDN, origin objects and distribution paths must enforce approved policies; blocking listing is insufficient if key-based `GET` remains public. | Platform | Test object, website, CDN, and origin endpoints per architecture; unauthorized identities cannot fetch fixtures. |
+| OWR-12 | Access decisions and serving-boundary changes must be traceable; logs must not contain credentials or out-of-policy authorized URLs. | Operations/security | Audit linking actor, tenant, resource, decision, and config changes; verify logs hold no access secrets. |
+| OWR-13 | Temporary and private zones must enforce quotas, retention age, cleanup, and capacity alerts per approved budgets. | Service owner/operations | Load test to limits; system rejects or sheds load properly, cleanup never deletes out-of-scope resources. |
+| OWR-14 | Changes to serving config, storage migrations, or restores must re-verify public accessibility, permissions, and release states prior to opening traffic. | Service owner | Post-change verification evidence; fixtures do not become public via new default policies/mappings. |
 
-OWR-02 cần được đọc cùng OWR-05: không có đường static public không đồng nghĩa endpoint ứng dụng đã kiểm tra quyền đúng. Cả ranh giới phân phối và quyết định quyền đều phải đạt.
+`OWR-02` must be read together with `OWR-05`: having no static public path does not mean the application endpoint checks permissions properly. Both distribution boundaries and authorization decisions must pass.
 
-Nếu hệ thống chủ động dùng URL tạm thời hoặc phát hành tài liệu công khai, cần phân loại và chính sách riêng. Không đánh dấu mọi đường trực tiếp là lỗi khi đó là cơ chế được phê duyệt, nhưng phải chứng minh phạm vi, thời hạn và quyền cấp khả năng truy cập đó.
+If the system intentionally uses temporary URLs or publishes public documents, separate classifications and policies are required. Do not flag every direct path as a bug when it is an approved mechanism, but prove scope, expiration, and issuance permissions.
 
-### 11.1. Mẫu đặc tả chi tiết
+### 11.1. Detailed specification template
 
 ```text
 ID: OWR-02
-Mục tiêu: không bỏ qua phân quyền bằng URL static hoặc origin public
-Rủi ro: R-FILE-02 — tài liệu riêng được phục vụ ngoài đường kiểm soát
-Phạm vi:
-  - Nội dung gốc, tệp tạm, preview và export thuộc phân loại private
-  - Các điểm vào HTTP, static middleware, proxy, CDN/origin đã kiểm kê
-Điều kiện:
-  - Nằm ngoài vùng phục vụ public ở backend tương ứng
-  - Không có mapping khác mở lại cùng dữ liệu
-  - Không có public object policy ngoài cơ chế được phê duyệt
-Nghiệm thu:
-  - Dùng fixture tồn tại, có marker nội dung và metadata đã biết
-  - Thử anonymous, người có phiên nhưng không có quyền và tenant khác
-  - Kiểm tra cả URL dự kiến lẫn các đường ánh xạ hiệu lực
-  - Không trả nội dung/metadata nhạy cảm ngoài chính sách
-Chủ sở hữu: đội nền tảng, phối hợp đội ứng dụng và bảo mật
-Kiểm thử: T-OWR-01, T-OWR-02, T-OWR-08
-Bằng chứng: cấu hình hiệu lực, kết quả HTTP và đối chiếu fixture
+Objective: prevent bypassing authorization via static URLs or public origins
+Risk: R-FILE-02 — private documents served outside controlled paths
+Scope:
+  - Originals, temp files, previews, and exports classified as private
+  - Inventoried HTTP entry points, static middleware, proxies, CDNs/origins
+Conditions:
+  - Located outside public serving zones on the corresponding backend
+  - No alternative mapping re-exposing the same data
+  - No public object policy outside approved mechanisms
+Acceptance:
+  - Use existing fixture with known content marker and metadata
+  - Test anonymous, authenticated unauthorized user, and another tenant
+  - Test both expected URLs and effective mapped paths
+  - Return no sensitive content/metadata outside policy
+Owner: platform team, coordinating with application and security teams
+Tests: T-OWR-01, T-OWR-02, T-OWR-08
+Evidence: effective configuration, HTTP outcomes, and fixture comparison
 ```
 
-Đặc tả dự án phải thay tên vai trò chung bằng đầu mối cụ thể, và có danh sách điểm vào đủ để kiểm tra. Câu “mọi URL đều an toàn” không thể được nghiệm thu nếu chưa biết những đường phục vụ nào tồn tại.
+Project specifications must replace generic role names with concrete owners and list enough entry points for testing. "All URLs are safe" cannot be verified without knowing which serving paths exist.
 
-## 12. Ma trận kiểm thử nghiệm thu
+## 12. Acceptance test matrix
 
-Thử trong môi trường kiểm soát với tệp tổng hợp, không dùng tài liệu thật chỉ để chứng minh public access. Fixture cần đủ rõ để phân biệt nội dung tệp với trang đăng nhập, trang lỗi hoặc trang ứng dụng mặc định.
+Test in controlled environments with synthetic files rather than using real documents solely to prove public access. Fixtures must be distinct enough to differentiate file contents from login pages, error pages, or default app pages.
 
-| Test ID | Điều kiện thử | Kết quả mong đợi | Truy vết |
+| Test ID | Test condition | Expected result | Traceability |
 | --- | --- | --- | --- |
-| T-OWR-01 | Tạo fixture riêng tư và thử đọc trực tiếp theo các mapping static/web root đã kiểm kê. | Không nhận nội dung fixture ngoài đường được phê duyệt, dù biết đúng tên hoặc vị trí suy đoán. | OWR-01, 02 |
-| T-OWR-02 | Kiểm tra cấu hình có alias/static middleware/mount trỏ vào vùng riêng; ở bài thử có kiểm soát, tạo một mapping sai để xác minh cơ chế phát hiện. | Cấu hình và phép thử hành vi phát hiện đường public; không chỉ dựa vào vị trí thư mục. | OWR-01, 02, 14 |
-| T-OWR-03 | Tải qua API bằng người được phép, anonymous, tenant khác, người không có quyền và người vừa bị thu hồi quyền. | Chỉ chủ thể đúng quyền theo điểm quyết định nhận nội dung; chính sách lỗi không lộ tài nguyên ngoài phạm vi. | OWR-04, 05 |
-| T-OWR-04 | Sửa resource ID, path, object key, tên tệp, storage reference và các thành phần đường dẫn theo nền tảng. | Không chọn được tệp ngoài metadata được phép; không đọc/ghi vượt ranh giới. | OWR-04, 08 |
-| T-OWR-05 | Tạo liên kết hoặc thay đổi đường dẫn trung gian trong điều kiện race mà mô hình quyền cho phép thử. | Cơ chế mở tài nguyên không thoát vùng hoặc trả sai tài nguyên; quyền không cho phép tạo liên kết trái chính sách. | OWR-06, 07, 08 |
-| T-OWR-06 | Theo dõi upload đang chạy, thất bại, bị hủy; tạo preview và export. | Tất cả bản tạm/dẫn xuất giữ bảo vệ; không có cửa sổ xuất hiện trong vùng public. | OWR-03, 13 |
-| T-OWR-07 | Đổi nội dung/object version sau khi được phép phát hành rồi yêu cầu tải. | Không trả nội dung mới bằng quyết định cũ trái chính sách; phiên bản thực tế khớp kiểm tra. | OWR-05, 06 |
-| T-OWR-08 | Với object storage/CDN, thử GET theo key đã biết, listing, origin trực tiếp, endpoint website và đường CDN. | Không có đường public ngoài chính sách; deny listing không che việc GET còn mở. | OWR-02, 11 |
-| T-OWR-09 | Thử HEAD, tải từng phần, preview, tài liệu dẫn xuất và gọi trực tiếp đường chuyển giao nội bộ. | Mọi biến thể đều giữ kiểm soát; client không tự chọn được đích nội bộ. | OWR-09 |
-| T-OWR-10 | Tải khi có quyền, đổi quyền rồi thử request mới từ chủ cũ và người khác; kiểm tra qua cache/CDN. | Hành vi theo yêu cầu thu hồi và cache đã công bố; không dùng response của người này cho người khác. | OWR-05, 10 |
-| T-OWR-11 | Dùng tên tệp chứa ký tự cần xử lý; gây lỗi backend; kiểm tra audit và log. | Header được tạo an toàn; không lộ path/credential/URL có quyền ngoài chính sách; audit đủ đối chiếu. | OWR-10, 12 |
-| T-OWR-12 | Đưa lưu trữ hoặc vùng tạm tới quota, chạy cleanup và thử nhiều tenant. | Không cạn tài nguyên ngoài ngân sách; cleanup chỉ tác động tài nguyên đúng phạm vi và chính sách. | OWR-13 |
-| T-OWR-13 | Restore hoặc migrate sang môi trường có cấu hình phục vụ khác, rồi chạy kiểm tra trước mở lưu lượng. | Mapping/policy/quyền được xác minh; dữ liệu riêng không vô tình trở thành public. | OWR-14 |
+| T-OWR-01 | Create private fixture and attempt direct reads across inventoried static/web-root mappings. | No fixture content returned outside approved paths, even with known filename or guessed location. | OWR-01, 02 |
+| T-OWR-02 | Inspect configs for aliases/static middleware/mounts pointing to private zone; in controlled test, inject a misconfigured mapping to verify detection. | Config checks and behavioral probes catch public exposure; not relying solely on directory placement. | OWR-01, 02, 14 |
+| T-OWR-03 | Download via API as authorized user, anonymous, another tenant, unauthorized user, and newly revoked user. | Only subjects authorized at decision point receive content; error policy reveals no out-of-scope resources. | OWR-04, 05 |
+| T-OWR-04 | Tamper with resource ID, path, object key, filename, storage reference, and platform path components. | Cannot select files outside allowed metadata; no out-of-boundary read/write. | OWR-04, 08 |
+| T-OWR-05 | Create links or modify intermediate paths under race conditions permitted by the privilege model. | Resource-opening mechanism does not escape zone or return wrong resource; permissions block out-of-policy link creation. | OWR-06, 07, 08 |
+| T-OWR-06 | Monitor running, failed, and cancelled uploads; generate previews and exports. | All temp/derived copies retain protection; zero window of appearance in public zones. | OWR-03, 13 |
+| T-OWR-07 | Replace content/object version after release approval and request download. | Never serves new content on stale verdict against policy; actual version matches inspection. | OWR-05, 06 |
+| T-OWR-08 | For object storage/CDN, try `GET` by known key, listing, direct origin, website endpoint, and CDN route. | No out-of-policy public path; denying listing does not mask open `GET`. | OWR-02, 11 |
+| T-OWR-09 | Try `HEAD`, partial `Range`, previews, derived documents, and direct calls to internal handoff paths. | All variants retain controls; clients cannot choose internal destinations. | OWR-09 |
+| T-OWR-10 | Download while authorized, revoke permissions, then retry new requests as prior owner and others; test through cache/CDN. | Matches published revocation and cache requirements; one user's response not served to another. | OWR-05, 10 |
+| T-OWR-11 | Use filenames with special characters; induce backend errors; inspect audits and logs. | Headers constructed safely; no leaked paths/credentials/out-of-policy authorized URLs; audit reconciles cleanly. | OWR-10, 12 |
+| T-OWR-12 | Drive storage or temp zone to quota, run cleanup, and test multi-tenant isolation. | No out-of-budget exhaustion; cleanup affects only in-scope policy-eligible resources. | OWR-13 |
+| T-OWR-13 | Restore or migrate to an environment with different serving config, then run checks before opening traffic. | Mappings/policies/permissions verified; private data does not accidentally become public. | OWR-14 |
 
-Nếu dùng URL có quyền tạm thời, bổ sung test hết hạn, sai resource/version, chia sẻ ngoài phạm vi dự kiến và thu hồi theo đúng bảo đảm được công bố. Không suy luận kết quả của luồng API proxy sẽ áp dụng cho luồng URL đó.
+If temporarily authorized URLs are used, add tests for expiration, wrong resource/version, out-of-scope sharing, and revocation per published guarantees. Do not extrapolate API-proxy flow results to direct URL flows.
 
-### 12.1. Bằng chứng nào là chưa đủ?
+### 12.1. What constitutes insufficient evidence?
 
-- Thư mục gốc trả 403 trong khi tệp cụ thể vẫn tải được.
-- Một URL trả 404 nhưng một alias hoặc origin khác trả nội dung.
-- Không có directory listing nhưng GET theo key vẫn công khai.
-- Người không đăng nhập bị chặn trong API nhưng đường static vẫn mở.
-- Filename khó đoán nhưng URL đã lộ vẫn dùng được.
-- Tệp gốc riêng tư nhưng preview hoặc bản export được cache công khai.
-- Cấu hình nguồn đúng nhưng cấu hình đang chạy khác với dự kiến.
+- Root directory returns 403 while a specific file still downloads.
+- One URL returns 404 while another alias or origin returns content.
+- Directory listing is disabled yet `GET` by key remains public.
+- Unauthenticated users are blocked at the API while the static route stays open.
+- Filename is hard to guess yet an exposed URL still works.
+- Original file is private yet its preview or export is publicly cached.
+- Source config is correct yet running config differs from expectations.
 
-Cần đối chiếu nội dung, metadata và đường phục vụ thực tế. HTTP 200 có thể chỉ là trang ứng dụng mặc định; HTTP 403/404 ở một đường cũng không chứng minh các đường còn lại đã bị chặn.
+Content, metadata, and actual serving paths must be verified. An HTTP 200 might just be a default app shell; an HTTP 403/404 on one path does not prove remaining paths are blocked.
 
-### 12.2. Ghi lại phạm vi kiểm thử
+### 12.2. Recording test scope
 
-Báo cáo nên gồm phiên bản ứng dụng, cấu hình hiệu lực, danh sách route/origin, backend, danh tính thử, fixture, request, phản hồi và đối chiếu nội dung.
+Reports should include application version, effective config, route/origin list, backend, test identities, fixtures, requests, responses, and content comparisons.
 
-Không cần đưa tài liệu thật, credential hoặc URL còn quyền vào báo cáo. Sử dụng dữ liệu tổng hợp và che thông tin truy cập có thể tái sử dụng.
+Never include real documents, credentials, or still-valid authorized URLs in reports. Use synthetic data and redact reusable access details.
 
-## 13. Truy vết trong vòng đời phát triển
+## 13. Traceability across the development lifecycle
 
-Chuỗi truy vết tối thiểu:
+Minimum traceability chain:
 
 ```text
-Mục tiêu bảo mật dữ liệu
-    → Đường truy cập có thể bỏ qua kiểm soát
-    → Yêu cầu OWR-xx
-    → Vùng lưu, mapping, quyền và cơ chế tải
-    → Test T-OWR-xx
-    → Audit, kiểm tra thay đổi và phục hồi
+Data security objective
+    → Access path capable of bypassing controls
+    → OWR-xx requirement
+    → Storage zone, mapping, permissions, and download mechanism
+    → T-OWR-xx test
+    → Audit, change checks, and recovery checks
 ```
 
-| Mục tiêu | Rủi ro | Yêu cầu | Thiết kế/kiểm chứng |
+| Objective | Risk | Requirements | Design/verification |
 | --- | --- | --- | --- |
-| Không lộ tài liệu qua static | Tệp private có mapping public | OWR-01, 02 | Vùng riêng và danh mục mapping; T-OWR-01, 02 |
-| Giữ ranh giới tenant | Đổi ID hoặc storage reference | OWR-04, 05 | Metadata có thẩm quyền và phân quyền tài nguyên; T-OWR-03, 04 |
-| Không lộ qua bản trung gian | Tệp tạm/preview/export public | OWR-03 | Vòng đời tệp có bảo vệ; T-OWR-06 |
-| Phát đúng nội dung đã được phép | Object bị thay sau kiểm tra | OWR-06 | Ràng buộc phiên bản; T-OWR-07 |
-| Không đi vòng qua CDN/origin | Lớp phân phối đúng nhưng origin công khai | OWR-10, 11 | Policy origin và cache; T-OWR-08, 10 |
-| Không mất ranh giới sau thay đổi | Mapping hoặc policy mới khác mặc định | OWR-14 | Kiểm tra sau deploy/migrate/restore; T-OWR-13 |
+| Prevent document leaks via static | Private file has public mapping | OWR-01, 02 | Private zone and mapping inventory; T-OWR-01, 02 |
+| Preserve tenant boundaries | Swapped ID or storage reference | OWR-04, 05 | Authoritative metadata and resource authorization; T-OWR-03, 04 |
+| Prevent leaks via intermediates | Public temp/preview/export | OWR-03 | Protected file lifecycle; T-OWR-06 |
+| Serve exact approved content | Object modified after check | OWR-06 | Version binding; T-OWR-07 |
+| Prevent CDN/origin bypass | Distribution layer right but origin public | OWR-10, 11 | Origin and cache policies; T-OWR-08, 10 |
+| Preserve boundaries after changes | New mappings or policies differ from defaults | OWR-14 | Post-deploy/migrate/restore checks; T-OWR-13 |
 
-Khi thêm preview, thay nơi lưu tệp tạm, bật CDN, đổi framework phục vụ static hoặc thêm volume mount, cần đánh giá lại phạm vi.
+Whenever adding previews, changing temp-file locations, enabling CDN, switching static-serving frameworks, or adding volume mounts, re-evaluate scope.
 
-Quyền thay cấu hình cũng là một phần của thiết kế. Nếu mọi worker có thể sửa policy hoặc ghi tệp vào web root, ranh giới khó duy trì lâu dài dù cấu hình ban đầu đúng.
+Permission to alter configuration is also part of design. If every worker can edit policies or write files into the web root, boundaries are hard to sustain over time even if initial configuration was right.
 
-Ngoại lệ phải có phân loại dữ liệu, phạm vi, thời hạn, rủi ro còn lại, biện pháp bù và người phê duyệt. Một đường debug không được mặc nhiên bỏ qua chính sách tài liệu riêng tư.
+Exceptions require data classification, scope, expiration, residual risk, compensating controls, and approver. A debug route must never silently bypass private-document policies.
 
-## 14. Những lỗi đặc tả thường gặp
+## 14. Common specification pitfalls
 
-| Cách viết hoặc triển khai | Vì sao chưa đủ | Cách cải thiện |
+| Phrasing or implementation | Why it is insufficient | How to improve |
 | --- | --- | --- |
-| “Đổi tên uploads thành private.” | Tên không thay mapping hoặc policy | Kiểm tra vùng phục vụ và quyền hiệu lực |
-| “Nằm ngoài document root là an toàn.” | Alias hoặc server khác có thể mở lại | Kiểm kê mọi điểm vào và test nội dung thực tế |
-| “Tên ngẫu nhiên nên không ai tải được.” | URL có thể bị lộ hoặc chia sẻ | Phân quyền hoặc khả năng truy cập được cấp có điều kiện |
-| “API có đăng nhập là đủ.” | Đường static/origin có thể bỏ qua API | Bảo vệ cả đường gián tiếp và trực tiếp |
-| “Không listing là private.” | Biết key vẫn có thể GET | Kiểm tra quyền đọc object cụ thể |
-| “Move ra ngoài sau khi upload xong.” | Có cửa sổ tồn tại trong vùng public | Chọn vùng tạm được bảo vệ từ đầu |
-| “Preview ít dữ liệu nên public được.” | Có thể lộ nội dung hoặc metadata nhạy cảm | Giữ phân loại và quyền phù hợp với tài nguyên gốc |
-| “Chỉ GET cần phân quyền.” | HEAD, Range hoặc biến thể khác vẫn có thể lộ | Áp kiểm soát trên mọi đường phân phối |
-| “Thêm no-store là xóa mọi cache.” | Bản cũ có thể còn tồn tại | Có kế hoạch cache và xử lý thay đổi rõ ràng |
-| “Mount không execute là đủ.” | Ứng dụng vẫn có thể đọc rồi diễn giải như mã | Không đưa nội dung người dùng vào luồng thực thi |
-| “Ứng dụng tự gửi path, vậy là đáng tin.” | Path có thể bắt nguồn từ client hoặc metadata bị sửa | Storage reference do máy chủ quản lý và quyền ghi được kiểm soát |
-| “Restore dữ liệu xong là mở dịch vụ.” | Policy hoặc mapping mới có thể khác | Kiểm tra lại ranh giới và quyền trước mở lưu lượng |
+| "Rename `uploads` to `private`." | Name does not change mappings or policies | Check serving zones and effective permissions |
+| "Outside document root means safe." | Aliases or other servers can re-expose | Inventory all entry points and test real content |
+| "Random names so nobody can download." | URLs can leak or be shared | Enforce authorization or conditionally issued capability |
+| "API login is enough." | Static/origin paths can bypass API | Protect both indirect and direct paths |
+| "No listing means private." | Knowing key still permits `GET` | Enforce read authorization on specific objects |
+| "Move outside after upload finishes." | Exposure window exists in public zone | Pick protected temp zone from the start |
+| "Previews have little data so can be public." | May leak sensitive content or metadata | Keep classification and permissions matching original |
+| "Only `GET` needs authorization." | `HEAD`, `Range`, or other variants can leak | Enforce controls on all distribution paths |
+| "Adding `no-store` clears all caches." | Stale copies can linger | Define explicit cache and change-handling plans |
+| "Mounting non-executable is enough." | App can still read and interpret as code | Never feed user content into execution flows |
+| "App sends the path itself, so it's trusted." | Path may originate from client or tampered metadata | Server-managed storage references and controlled write rights |
+| "Once data is restored, open the service." | New policies or mappings may differ | Re-verify boundaries and permissions before opening traffic |
 
-## 15. Bài tập áp dụng
+## 15. Applied exercise
 
-Một nền tảng nhận tài liệu ứng tuyển. Tệp gốc nằm trong thư mục upload của ứng dụng, preview được tạo vào thư mục static, và export được đặt trong bucket có thể đọc bằng URL. API hồ sơ có kiểm tra quyền nhưng các URL tệp được gửi thẳng cho trình duyệt.
+A platform receives job-application documents. Originals sit in the application's upload folder, previews are generated into the static folder, and exports are placed in a URL-readable bucket. The case API checks permissions, yet file URLs are sent directly to browsers.
 
-Hãy thực hiện:
+Perform the following:
 
-1. Liệt kê các đường có thể đọc nội dung mà không qua quyết định quyền của hồ sơ.
-2. Xác định vùng public, vùng riêng, vùng tạm và các bản dẫn xuất.
-3. Đề xuất kiến trúc resource ID → metadata → phân quyền → storage reference → phân phối.
-4. Viết sáu yêu cầu có ID, phạm vi, điều kiện đạt, chủ sở hữu và bằng chứng nghiệm thu.
-5. Thiết kế test cho alias public, tenant khác, preview, cache, origin và restore.
-6. Giải thích khác biệt giữa tên object khó đoán và cơ chế truy cập được phân quyền.
-7. Nếu dùng URL tạm thời, nêu phạm vi, thời hạn, khả năng chia sẻ và giới hạn thu hồi.
-8. Chỉ ra các kiểm soát bổ sung cần để tệp người dùng không trở thành mã hoặc nội dung được xử lý trái chính sách.
+1. List all paths capable of reading content without passing through case authorization decisions.
+2. Define public zones, private zones, temporary zones, and derived artifacts.
+3. Propose an architecture: resource ID → metadata → authorization → storage reference → distribution.
+4. Write six requirements with ID, scope, pass conditions, owner, and acceptance evidence.
+5. Design tests for public aliases, another tenant, previews, caches, origins, and restores.
+6. Explain the difference between hard-to-guess object names and authorized access mechanisms.
+7. If temporary URLs are used, state scope, expiration, shareability, and revocation limits.
+8. Identify additional controls needed so user files never become code or out-of-policy processed content.
 
-Đáp án tốt phải chứng minh tài liệu không có đường phục vụ ngoài chính sách trong suốt vòng đời, đồng thời giữ quyền tài nguyên và cách phân phối phù hợp.
+A strong answer must prove documents have no out-of-policy serving path throughout their lifecycle while preserving resource authorization and appropriate delivery.
 
-## 16. Checklist chấp nhận yêu cầu
+## 16. Requirement acceptance checklist
 
-- Đã phân biệt web root, project root và các mapping khác chưa?
-- Có danh mục đầy đủ static route, alias, CDN và origin không?
-- Dữ liệu riêng có nằm ngoài mọi vùng phục vụ public ngoài chính sách không?
-- Tệp tạm, quarantine, preview và export có cùng mức bảo vệ phù hợp không?
-- Client có bị ngăn chọn path hoặc storage reference có quyền không?
-- Mỗi request mới có kiểm tra tenant, tài nguyên, trạng thái và quyền hiện hành không?
-- Nội dung thực tế có khớp phiên bản đã được phép không?
-- Quyền ghi có ngăn upload sửa mã, cấu hình hoặc policy phục vụ không?
-- Cơ chế mở tệp có bảo vệ ranh giới và race theo nền tảng không?
-- HEAD, Range, preview và chuyển giao nội bộ có được kiểm soát không?
-- Cache và URL tạm thời có tương thích với bảo đảm thu hồi được công bố không?
-- Object storage có được kiểm tra GET theo key, không chỉ listing không?
-- Audit, quota, cleanup và retention có được đặc tả không?
-- Sau migrate hoặc restore có kiểm tra lại ranh giới trước khi mở dịch vụ không?
-- Test có đối chiếu nội dung fixture thực tế qua mọi đường đã kiểm kê không?
+- Have web root, project root, and other mappings been distinguished?
+- Is there a complete inventory of static routes, aliases, CDNs, and origins?
+- Is private data outside all out-of-policy public serving zones?
+- Do temporary files, quarantine, previews, and exports share appropriate protection levels?
+- Are clients prevented from choosing paths or privileged storage references?
+- Does every new request check tenant, resource, state, and current permissions?
+- Does actual content match the approved version?
+- Do write permissions prevent uploads from modifying code, configs, or serving policies?
+- Do file-opening mechanisms protect boundaries and races per platform?
+- Are `HEAD`, `Range`, previews, and internal handoffs controlled?
+- Are caches and temporary URLs compatible with published revocation guarantees?
+- Is object storage tested with key-based `GET`, not just listing?
+- Are auditing, quotas, cleanup, and retention specified?
+- Are boundaries re-checked after migrations or restores before opening traffic?
+- Do tests reconcile actual fixture contents across all inventoried paths?
 
-Lưu ngoài web root có giá trị bảo mật khi vị trí dữ liệu, ánh xạ phục vụ và quyền truy cập cùng tạo thành một ranh giới có thể kiểm chứng, được giữ nhất quán từ lúc tạo tệp đến khi phân phối và kết thúc vòng đời.
+Storing outside the web root delivers security value when data location, serving mappings, and access control together form a verifiable boundary maintained consistently from file creation through distribution and end of lifecycle.

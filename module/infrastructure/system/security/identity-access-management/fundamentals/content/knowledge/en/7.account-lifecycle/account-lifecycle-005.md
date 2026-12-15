@@ -1,59 +1,59 @@
-# Account lock — Khóa tài khoản trong vòng đời IAM
+# Account lock in the IAM lifecycle
 
-Khóa tài khoản là biện pháp làm gián đoạn một hoặc nhiều khả năng xác thực, sử dụng phiên hoặc truy cập của một danh tính theo chính sách đã xác định. Khi thấy thông báo “tài khoản bị khóa”, người vận hành cần biết rõ: khóa do nguyên nhân nào, có hiệu lực ở đâu, ai có quyền gỡ và điều kiện nào cho phép gỡ.
+Account lock is a control that interrupts one or more authentication, session-usage, or access capabilities of an identity according to a defined policy. When seeing an "account locked" message, operators need to know clearly: why it was locked, where it takes effect, who has authority to release it, and which conditions allow release.
 
-Trong nền tảng quản lý danh tính và quyền truy cập (IAM), account lock nằm ở giao điểm giữa xác thực, vòng đời tài khoản và vận hành bảo mật. Một người dùng có thể vẫn là nhân viên đang làm việc, vẫn được gán vai trò đúng, nhưng tạm thời không được đăng nhập vì xuất hiện nhiều lần xác thực thất bại. Ngược lại, một danh tính đã bị đình chỉ do quyết định quản trị không được hoạt động trở lại chỉ vì thời gian khóa chống đoán mật khẩu đã hết.
+In an identity and access management (IAM) platform, account lock sits at the intersection of authentication, account lifecycle, and security operations. A user may remain an active employee with the right roles assigned, yet be temporarily unable to sign in due to multiple failed authentication attempts. Conversely, an identity suspended by an administrative decision must not become active again merely because a password-guessing lock duration expired.
 
-Bài học tập trung vào cách xác định phạm vi khóa, thiết kế điều kiện khóa và mở khóa, xử lý phiên đang tồn tại, đồng bộ với SSO và ghi nhận trách nhiệm kiểm toán. Các mô hình dữ liệu, thời gian và ngưỡng trong ví dụ là lựa chọn minh họa để giải thích thiết kế, không phải cấu hình chuẩn cho mọi hệ thống.
+This lesson focuses on defining lock scopes, designing lock and unlock conditions, handling active sessions, synchronizing with SSO, and recording audit accountability. Data models, durations, and thresholds in examples are illustrative choices to explain design, not standard configurations for every system.
 
-## 1. Khóa tài khoản khác gì với các thao tác vòng đời khác?
+## 1. How does account lock differ from other lifecycle operations?
 
-Các hệ thống có thể đặt tên trạng thái khác nhau. Điều cần thống nhất là ý nghĩa nghiệp vụ của từng thao tác.
+Systems may name states differently. What must be aligned is the business meaning of each operation.
 
-| Thao tác | Mục đích chính | Khả năng phục hồi | Điều cần chú ý |
+| Operation | Primary purpose | Recoverability | Key considerations |
 | --- | --- | --- | --- |
-| Khóa tạm thời do xác thực thất bại | Giảm tốc độ thử bí mật trực tuyến | Có thể tự hết hạn hoặc được gỡ theo quy trình | Không chứng minh tài khoản đã bị chiếm đoạt |
-| Khóa bảo mật | Ngăn tiếp tục sử dụng danh tính đang bị nghi xâm phạm | Chỉ gỡ sau khi đáp ứng điều kiện xử lý sự cố | Có thể cần chặn cả phiên và token đã cấp |
-| Khóa quản trị | Thực thi một quyết định có thẩm quyền | Do người hoặc quy trình được phân quyền xử lý | Không tự hết hạn nếu chính sách không quy định |
-| Vô hiệu hóa hoặc đình chỉ | Tạm ngừng tư cách hoạt động của tài khoản | Phải có quyết định kích hoạt lại | Bộ đếm đăng nhập không quyết định trạng thái này |
-| Thu hồi một authenticator | Ngừng chấp nhận một phương tiện xác thực, như khóa bảo mật hoặc mật khẩu | Có thể cần đăng ký phương tiện thay thế | Không nhất thiết khóa toàn bộ danh tính |
-| Thu hồi quyền | Loại bỏ role, group hoặc entitlement | Theo quy trình cấp quyền | Người dùng có thể vẫn đăng nhập được |
-| Xóa hoặc kết thúc tài khoản | Kết thúc một phần vòng đời danh tính | Phụ thuộc chính sách lưu giữ và khôi phục | Không nên được dùng thay cho biện pháp khóa tạm thời |
+| Temporary lock due to failed authentication | Slow down online secret guessing | May auto-expire or be released via workflow | Does not prove the account was compromised |
+| Security lock | Prevent continued use of a suspected compromised identity | Released only after incident-handling conditions are met | May require blocking issued sessions and tokens too |
+| Administrative lock | Enforce an authorized decision | Handled by authorized people or workflows | Does not auto-expire unless policy specifies |
+| Disable or suspend | Temporarily halt the account's active status | Requires a reactivation decision | Login counters do not govern this state |
+| Revoke an authenticator | Stop accepting a specific authentication factor, such as a security key or password | May require enrolling a replacement factor | Does not necessarily lock the entire identity |
+| Revoke permissions | Remove roles, groups, or entitlements | Follows permission-granting workflow | User may still be able to sign in |
+| Delete or close account | End part of the identity lifecycle | Depends on retention and recovery policies | Should not be used as a substitute for temporary locking |
 
-**Ví dụ:** Lan nhập sai mật khẩu trên cổng nhân sự và bị khóa phương thức mật khẩu trong một khoảng thời gian ngắn. Việc này không tự xóa vai trò `EMPLOYEE`. Nếu Lan nghỉ việc, quy trình kết thúc tài khoản phải thu hồi quyền và các khả năng truy cập liên quan; không thể thay bằng một thời điểm `locked_until` rồi chờ nó hết hạn.
+**Example:** Lan enters the wrong password on the HR portal and gets locked out of the password method for a short duration. This does not automatically delete the `EMPLOYEE` role. If Lan resigns, the offboarding workflow must revoke permissions and related access capabilities; it cannot be replaced with a `locked_until` timestamp waiting for expiration.
 
-Khóa cũng không thay thế RBAC hoặc ABAC. Sau khi xác thực được phép tiếp tục, mỗi hành động vẫn phải được kiểm tra quyền trên tài nguyên đích.
+Locking also does not replace RBAC or ABAC. After authentication is allowed to proceed, every action must still be authorized against the target resource.
 
-## 2. Một quyết định khóa cần có những chiều nào?
+## 2. What dimensions does a lock decision require?
 
-### 2.1. Nguyên nhân và chủ thể ra quyết định
+### 2.1. Cause and deciding principal
 
-Tách nguyên nhân giúp hệ thống lựa chọn cách phục hồi đúng:
+Separating causes helps the system choose the right recovery path:
 
-- `AUTH_FAILURE`: vượt ngưỡng xác thực thất bại của một chính sách.
-- `SECURITY_HOLD`: nghi ngờ chiếm đoạt, lộ bí mật hoặc hoạt động bất thường cần điều tra.
-- `ADMIN_HOLD`: yêu cầu quản trị đã được phê duyệt.
+- `AUTH_FAILURE`: exceeded the failed-authentication threshold of a policy.
+- `SECURITY_HOLD`: suspected compromise, leaked secret, or anomalous activity requiring investigation.
+- `ADMIN_HOLD`: approved administrative request.
 
-Không nên dùng một trường boolean `locked` làm toàn bộ thông tin về khóa. Giá trị `true` không cho biết khóa có được tự hết hạn hay không, nhân viên hỗ trợ có được gỡ hay không và có cần xử lý sự cố trước khi mở lại hay không.
+Do not use a single boolean field `locked` as the entirety of lock information. A `true` value does not show whether the lock can auto-expire, whether support staff may clear it, or whether incident handling is required before reopening.
 
-### 2.2. Phạm vi thực thi
+### 2.2. Enforcement scope
 
-Một quyết định khóa có thể áp dụng cho:
+A lock decision may apply to:
 
-| Phạm vi | Ví dụ | Kết quả mong muốn |
+| Scope | Example | Desired outcome |
 | --- | --- | --- |
-| Một phương thức xác thực | Tạm chặn mật khẩu của tài khoản A | Phương thức thay thế chỉ được dùng nếu chính sách cho phép và đạt mức bảo đảm yêu cầu |
-| Một ứng dụng hoặc tenant | Khóa quyền sử dụng cổng quản trị của tổ chức X | Không tự tác động tới tài khoản cùng tên trong tổ chức Y |
-| Toàn bộ đăng nhập của danh tính | Chặn mọi đường đăng nhập của A | Mật khẩu, SSO và đường thay thế đều phải chịu kiểm tra tương ứng |
-| Phiên và token | Chặn tiếp tục sử dụng danh tính đang bị chiếm đoạt | Cần cơ chế thu hồi hoặc từ chối tại nơi sử dụng phiên/token |
+| A single authentication method | Temporarily block password login for account A | Alternative methods may only be used if policy permits and meets required assurance |
+| A single application or tenant | Lock access to organization X's admin portal | Must not automatically affect an account with the same name in organization Y |
+| All sign-ins for the identity | Block every login path for A | Password, SSO, and fallback paths must all undergo corresponding checks |
+| Sessions and tokens | Block continued use of a suspected compromised identity | Requires revocation or rejection mechanisms where sessions/tokens are used |
 
-Khóa tên đăng nhập trên một màn hình không đồng nghĩa khóa danh tính trên mọi ứng dụng. Thiết kế phải chỉ rõ điểm nào ra quyết định và điểm nào cưỡng chế quyết định đó.
+Locking a username on one screen does not mean locking the identity across every application. The design must specify where decisions are made and where those decisions are enforced.
 
-### 2.3. Thời hạn và điều kiện giải phóng
+### 2.3. Duration and release conditions
 
-Một khóa tạm thời có thể có `expires_at`. Khóa cần điều tra có thể không có thời điểm tự hết hạn. Ngoài thời gian, điều kiện mở lại có thể gồm xác minh chủ tài khoản, thay bí mật bị lộ, đăng ký lại MFA, thu hồi phiên hoặc quyết định của người phụ trách sự cố.
+A temporary lock may have `expires_at`. A lock requiring investigation may have no automatic expiration time. Beyond time, reopening conditions may include verifying the account owner, rotating exposed secrets, re-enrolling MFA, revoking sessions, or a decision from the incident handler.
 
-Một bản ghi minh họa:
+An illustrative record:
 
 ```text
 lock_id          = lock-7f2
@@ -70,182 +70,182 @@ policy_version   = password-policy-7
 case_reference   = null
 ```
 
-`subject_id` là định danh ổn định sau khi hệ thống đã phân giải tên đăng nhập. Các bí danh hợp lệ như email và username cần quy về cùng danh tính theo quy tắc định danh của hệ thống. Không tự ý viết thường hoặc biến đổi mọi loại định danh nếu nhà cung cấp danh tính không quy định như vậy.
+`subject_id` is the stable identifier after the system resolves the login name. Valid aliases such as email and username must resolve to the same identity per system identity rules. Never arbitrarily lowercase or transform identifier types unless the identity provider specifies so.
 
-## 3. Đừng gộp trạng thái vòng đời và khóa vào cùng một công tắc
+## 3. Do not collapse lifecycle state and locks into one switch
 
-Một mô hình đơn giản là giữ ba nhóm dữ liệu độc lập:
+A simple model keeps three independent data groups:
 
 ```text
 lifecycle_status: ACTIVE | SUSPENDED | TERMINATED
-lock_records: nhiều khóa có nguyên nhân, phạm vi và điều kiện riêng
-access_grants: role, group, entitlement và thuộc tính phục vụ chính sách
+lock_records: multiple locks with distinct reasons, scopes, and conditions
+access_grants: roles, groups, entitlements, and policy attributes
 ```
 
-Tại thời điểm đăng nhập, có thể diễn đạt một phần điều kiện cho phép như sau:
+At sign-in time, part of the allow condition can be expressed as:
 
 ```text
-được tiếp tục xác thực
-    = vòng đời cho phép
-      AND không có khóa còn hiệu lực bao phủ phương thức đang dùng
-      AND phương thức còn được phép sử dụng
-      AND yêu cầu vượt qua các kiểm soát lưu lượng liên quan
+allowed_to_continue_authentication
+    = lifecycle_allows
+      AND no_active_lock_covers_current_method
+      AND method_is_still_allowed
+      AND request_passes_relevant_rate_controls
 ```
 
-Đây mới là điều kiện để tiếp tục quá trình xác thực, chưa phải kết luận đã xác thực thành công hoặc đã có quyền truy cập tài nguyên.
+This is only the condition to continue the authentication process, not a conclusion that authentication succeeded or that resource access is granted.
 
 ```mermaid
 flowchart TD
-    A[Yêu cầu đăng nhập] --> B{Vòng đời cho phép?}
-    B -- Không --> X[Từ chối theo chính sách]
-    B -- Có --> C{Có khóa quản trị hoặc bảo mật bao phủ?}
-    C -- Có --> X
-    C -- Không --> D{Có khóa tạm thời còn hiệu lực?}
-    D -- Có --> E[Trả phản hồi chung và hướng phục hồi]
-    D -- Không --> F[Kiểm tra lưu lượng và thực hiện xác thực]
-    F --> G{Hoàn tất các bước bắt buộc?}
-    G -- Không --> H[Ghi nhận kết quả theo loại lỗi]
-    G -- Có --> I[Kiểm tra lại trạng thái trước khi cấp phiên]
+    A[Sign-in request] --> B{Lifecycle allows?}
+    B -- No --> X[Deny per policy]
+    B -- Yes --> C{Covering admin or security lock?}
+    C -- Yes --> X
+    C -- No --> D{Active temporary lock?}
+    D -- Yes --> E[Return generic response and recovery path]
+    D -- No --> F[Check rate limits and authenticate]
+    F --> G{All mandatory steps completed?}
+    G -- No --> H[Record outcome by error type]
+    G -- Yes --> I[Re-check status before issuing session]
 ```
 
-Nếu một danh tính đồng thời có khóa tạm thời và `SECURITY_HOLD`, việc hết hạn khóa tạm thời chỉ làm mất hiệu lực khóa đó. `SECURITY_HOLD` vẫn tiếp tục chặn truy cập trong phạm vi của nó. Lệnh mở khóa phải nhắm tới bản ghi và nguyên nhân cụ thể, tránh thao tác chung kiểu “đặt tài khoản thành ACTIVE”.
+If an identity simultaneously has a temporary lock and a `SECURITY_HOLD`, expiration of the temporary lock only invalidates that lock. `SECURITY_HOLD` continues blocking access within its scope. Unlock commands must target specific records and causes, avoiding generic actions like "set account to ACTIVE."
 
-## 4. Khóa chống đoán bí mật và rủi ro bị lợi dụng
+## 4. Brute-force lockouts and abuse risks
 
-Các cuộc thử đăng nhập có hình dạng khác nhau:
+Login attempts take different shapes:
 
-| Kiểu hoạt động | Dấu hiệu cơ bản | Hạn chế của một bộ đếm đơn lẻ |
+| Activity type | Basic signal | Limitation of a single counter |
 | --- | --- | --- |
-| Brute force vào một tài khoản | Thử nhiều bí mật cho cùng một danh tính | Đếm theo IP có thể bị vượt qua bằng nhiều nguồn |
-| Password spraying | Thử ít mật khẩu phổ biến trên nhiều tài khoản | Mỗi tài khoản có thể chưa chạm ngưỡng khóa |
-| Credential stuffing | Thử cặp tên đăng nhập và mật khẩu đã lộ | Một số lần thử có thể thành công ngay |
-| Cố tình gây khóa | Thử sai vào tài khoản mục tiêu để chặn chủ tài khoản | Khóa quá dễ kích hoạt trở thành công cụ từ chối dịch vụ |
-| Lỗi cấu hình ứng dụng | Thiết bị hoặc job tiếp tục dùng bí mật cũ | Khóa lặp lại ngay sau khi hỗ trợ vừa mở |
+| Brute force on one account | Trying many secrets for the same identity | Counting by IP can be bypassed using multiple sources |
+| Password spraying | Trying a few common passwords across many accounts | Each individual account may stay below its lock threshold |
+| Credential stuffing | Trying leaked username/password pairs | Some attempts may succeed immediately |
+| Deliberate lockout (DoS) | Failing intentionally against a target account to block the owner | Overly sensitive locks become a denial-of-service tool |
+| Application misconfiguration | Devices or jobs keep using an old secret | Lock recurs right after support unlocks it |
 
-Theo OWASP, chính sách lockout cần xác định ngưỡng thất bại, cửa sổ quan sát và thời gian khóa; bộ đếm gắn với tài khoản giúp xử lý việc thay đổi IP. Chính sách đồng thời phải cân nhắc khả năng kẻ tấn công gây khóa người dùng hợp lệ. Xem [OWASP Authentication Cheat Sheet — Account Lockout](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html#account-lockout).
+Per OWASP, lockout policies must define failure thresholds, observation windows, and lock durations; account-bound counters help address IP rotation. Policies must also weigh the risk of attackers locking out legitimate users. See [OWASP Authentication Cheat Sheet — Account Lockout](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html#account-lockout).
 
-Từ các tình huống trên, thiết kế cho cổng nhân sự trong bài dùng nhiều lớp: giới hạn lưu lượng trước khi chạy thao tác kiểm tra bí mật tốn tài nguyên, theo dõi theo danh tính, đồng thời quan sát mẫu thử trên nhiều danh tính. IP và thiết bị là tín hiệu hỗ trợ; một IP có thể đại diện cho cả văn phòng hoặc mạng di động, còn địa chỉ nguồn có thể bị phân tán trên nhiều máy.
+From these scenarios, the HR portal design in this lesson uses multiple layers: rate-limiting traffic before running expensive secret verification, tracking per identity, and observing attempt patterns across multiple identities. IP and device are supporting signals; one IP may represent an entire office or mobile carrier, while source addresses may be distributed across many machines.
 
-Khóa không chữa được việc đánh cắp một phiên đã tồn tại hoặc việc sử dụng ngay một mật khẩu đúng đã bị lộ. Vì vậy, khi nguyên nhân là nghi chiếm đoạt, cần chuyển sang luồng xử lý sự cố thay vì chỉ tăng thời gian khóa chống thử sai.
+Locking does not cure theft of an existing session or immediate use of a leaked valid password. Therefore, when suspected compromise is the cause, transition to incident response rather than merely extending brute-force lock durations.
 
-## 5. Thiết kế chính sách khóa tạm thời
+## 5. Designing a temporary lock policy
 
-### 5.1. Các tham số phải có ý nghĩa rõ ràng
+### 5.1. Parameters must have clear semantics
 
-Ví dụ dưới đây mô tả một chính sách phục vụ học tập:
+The example below illustrates a policy for educational purposes:
 
-| Thành phần | Giá trị minh họa | Ý nghĩa |
+| Component | Illustrative value | Meaning |
 | --- | --- | --- |
-| Ngưỡng | 5 lần thất bại | Lần thất bại thứ 5 kích hoạt khóa trong phạm vi đang xét |
-| Cửa sổ quan sát | 10 phút trượt | Chỉ tính các thất bại thuộc 10 phút gần nhất |
-| Thời gian khóa | 10 phút | Được tính từ lúc khóa được kích hoạt |
-| Đường bị khóa | Đăng nhập bằng mật khẩu | Không tự kết luận mọi phương thức khác bị cấm |
-| Yêu cầu trong lúc khóa | Bị từ chối, ghi nhận riêng | Không tự kéo dài thời hạn khóa bằng mỗi yêu cầu mới |
-| Khi khóa hết hạn | Mở lại đường mật khẩu nếu không còn chặn khác | Không tự cấp phiên hoặc phục hồi quyền đã thu hồi |
+| Threshold | 5 failures | The 5th failure triggers the lock within the evaluated scope |
+| Observation window | 10-minute sliding | Counts only failures within the most recent 10 minutes |
+| Lock duration | 10 minutes | Measured from when the lock was triggered |
+| Locked path | Password login | Does not imply all other methods are banned |
+| Requests during lock | Rejected, logged separately | Must not auto-extend lock duration with every new attempt |
+| When lock expires | Reopen password path if no other block remains | Must not auto-issue sessions or restore revoked permissions |
 
-Cửa sổ trượt khác cửa sổ cố định. Nếu dùng các khoảng cố định 10 phút, một đợt thử có thể dồn ở cuối khoảng trước và đầu khoảng sau. Nếu tài liệu gọi là “10 phút trượt” nhưng triển khai chỉ xóa bộ đếm vào các mốc tròn, ý nghĩa chính sách đã thay đổi.
+A sliding window differs from a fixed window. With fixed 10-minute intervals, a burst of attempts can cluster at the end of one interval and the start of the next. If documentation says "10-minute sliding" but implementation resets counters on clock boundaries, the policy semantics have changed.
 
-Một cách giảm tốc độ khác là backoff tăng dần, chẳng hạn tăng thời gian phải chờ tới một giới hạn trên. Thiết kế vẫn cần giới hạn tổng số lần thử và định nghĩa khi nào được đặt lại bộ đếm; chỉ thêm khoảng chờ không đủ để diễn đạt mọi yêu cầu bảo vệ authenticator.
+Another throttling approach is progressive backoff, such as increasing wait times up to an upper cap. The design still needs an overall cap on attempts and must define when counters reset; adding wait delays alone does not express every authenticator protection requirement.
 
-### 5.2. Khóa tạm thời khác vô hiệu hóa authenticator
+### 5.2. Temporary lock vs. disabling an authenticator
 
-NIST SP 800-63B-4, mục 3.2.2, quy định giới hạn số lần xác thực thất bại liên tiếp bằng một authenticator cụ thể; trừ yêu cầu riêng, giới hạn trên là 100 và khi vượt giới hạn phải vô hiệu hóa authenticator đó. Authenticator bị vô hiệu hóa cần được gắn lại theo quy trình phù hợp trước khi sử dụng tiếp. Đây là giới hạn trên trong phạm vi tiêu chuẩn, không phải lời khuyên đặt ngưỡng 100 cho mọi ứng dụng. Xem [NIST SP 800-63B-4 — Rate Limiting](https://pages.nist.gov/800-63-4/sp800-63b.html#rate-limiting).
+NIST SP 800-63B-4, section 3.2.2, specifies limiting consecutive failed authentication attempts using a specific authenticator; unless otherwise required, the upper limit is 100 and exceeding it must disable that authenticator. A disabled authenticator must be rebound through an appropriate process before further use. This is an upper bound within the standard's scope, not a recommendation to set a threshold of 100 for every application. See [NIST SP 800-63B-4 — Rate Limiting](https://pages.nist.gov/800-63-4/sp800-63b.html#rate-limiting).
 
-Vì vậy, bộ đếm cửa sổ ngắn trong ví dụ và bộ đếm thất bại liên tiếp phục vụ chính sách authenticator có thể là hai dữ liệu khác nhau. Hết 10 phút rồi xóa mọi dấu vết thất bại sẽ không tự đáp ứng yêu cầu về giới hạn thất bại liên tiếp. Một bản thiết kế cần nêu rõ từng bộ đếm bảo vệ điều gì.
+Therefore, the short-window counter in the example and the consecutive-failure counter for authenticator policy may be two separate data points. Wiping all failure traces after 10 minutes will not automatically satisfy consecutive-failure limit requirements. A design specification must clarify what each counter protects.
 
-### 5.3. Xác định đúng sự kiện được đếm
+### 5.3. Identifying the exact events counted
 
-Đừng gộp mọi kết quả lỗi thành “sai mật khẩu”:
+Do not lump every error outcome under "wrong password":
 
-- Mật khẩu sai được ghi vào luồng thất bại của phương thức mật khẩu.
-- OTP sai được tính theo chính sách của bước OTP và authenticator tương ứng.
-- Lỗi kết nối tới IdP hoặc timeout của kho bí mật là lỗi phụ thuộc, không phải bằng chứng người dùng nhập sai.
-- Yêu cầu bị chặn trước xác thực do giới hạn lưu lượng được đo riêng.
-- Gửi lại cùng một yêu cầu do retry cần có cách nhận diện phù hợp để tránh xử lý trùng kết quả.
+- Wrong passwords are recorded in the password method's failure stream.
+- Wrong OTPs are counted per the OTP step and corresponding authenticator policy.
+- Connection errors to the IdP or secret-store timeouts are dependency failures, not evidence the user entered a wrong secret.
+- Requests blocked before authentication by rate limits are measured separately.
+- Resent identical requests from retries need identification to avoid double-counting outcomes.
 
-Tương tự, mật khẩu đúng chưa có nghĩa toàn bộ đăng nhập thành công nếu MFA vẫn bắt buộc. Việc đặt lại bộ đếm nào sau một bước thành công phải được nêu rõ; không được dùng thành công của bước mật khẩu để liên tục xóa bộ đếm OTP rồi cho phép đoán không giới hạn.
+Similarly, a right password does not mean full login succeeded if MFA remains mandatory. Specify which counter resets after a successful step; never let password success continuously clear the OTP counter and allow unlimited OTP guessing.
 
-## 6. Luồng xử lý đăng nhập và tính nhất quán
+## 6. Login processing flow and consistency
 
-Trong một ứng dụng có nhiều instance, biến đếm trong bộ nhớ của từng tiến trình không tạo thành giới hạn chung. Đường web, ứng dụng di động và các đường đăng nhập khác cũng có thể cùng xác thực một danh tính.
+In a multi-instance application, in-memory counters per process do not form a shared limit. Web paths, mobile apps, and other login channels may also authenticate the same identity.
 
-Luồng minh họa:
+Illustrative flow:
 
 ```text
-1. Áp dụng kiểm soát lưu lượng trước xác thực.
-2. Phân giải tenant và định danh theo quy tắc của hệ thống.
-3. Đọc trạng thái vòng đời, khóa và chính sách áp dụng.
-4. Nếu đường xác thực bị chặn, trả phản hồi chung.
-5. Thực hiện kiểm tra authenticator được phép sử dụng.
-6. Ghi nhận kết quả bằng thao tác nhất quán theo danh tính/phương thức.
-7. Nếu chưa hoàn tất MFA, chỉ tạo trạng thái xác thực trung gian có giới hạn.
-8. Trước khi cấp phiên đầy đủ, kiểm tra lại các điều kiện đang có hiệu lực.
-9. Chỉ phát hành phiên nếu quyết định cuối cùng vẫn cho phép.
+1. Apply pre-authentication rate controls.
+2. Resolve tenant and identifier per system rules.
+3. Read lifecycle state, locks, and applicable policy.
+4. If the authentication path is blocked, return a generic response.
+5. Verify the allowed authenticator.
+6. Record the outcome via a consistent per-identity/method operation.
+7. If MFA is incomplete, create only a scoped intermediate auth state.
+8. Before issuing a full session, re-check currently active conditions.
+9. Issue the session only if the final decision still permits.
 ```
 
-Đây là mô hình xử lý, không phải mã máy chủ hoàn chỉnh. Việc quản lý bí mật, chống replay, bảo vệ trạng thái MFA trung gian và xác minh giao thức cần cơ chế riêng của hệ thống xác thực.
+This is a processing model, not complete server code. Secret management, replay protection, securing intermediate MFA states, and protocol verification require dedicated authentication mechanisms.
 
-### 6.1. Cập nhật bộ đếm và khóa phải nguyên tử
+### 6.1. Counter and lock updates must be atomic
 
-Giả sử bộ đếm là 4 và ngưỡng là 5. Hai instance cùng đọc giá trị 4 rồi cùng ghi 5 có thể làm mất một sự kiện. Một instance khác có thể quyết định cấp phiên dựa trên trạng thái đã cũ.
+Suppose the counter is 4 and the threshold is 5. Two instances reading 4 and both writing 5 can lose an event. Another instance might decide to issue a session based on stale state.
 
-Các thao tác ghi nhận thất bại, xác định vượt ngưỡng và tạo khóa cần có tính nguyên tử phù hợp. Có thể dùng giao dịch tại kho dữ liệu, thao tác nguyên tử của kho trạng thái dùng chung hoặc cơ chế tuần tự hóa theo danh tính. Khóa định danh cần bao gồm tenant khi các tenant có không gian tài khoản riêng.
+Recording failures, detecting threshold breaches, and creating locks require appropriate atomicity. Use database transactions, atomic operations in a shared state store, or per-identity serialization. Identity keys must include tenant when tenants have separate account spaces.
 
-Nếu yêu cầu sản phẩm là tuyệt đối không cho thêm lần kiểm tra bí mật nào sau ngưỡng, phải kiểm soát cả yêu cầu đang xử lý bằng cơ chế admission hoặc tuần tự hóa. Chỉ tăng bộ đếm nguyên tử sau khi kiểm tra xong vẫn có thể cho một số yêu cầu đồng thời đi qua bước kiểm tra trước khi khóa được tạo.
+If product requirements strictly prohibit any further secret verification attempts after the threshold, control in-flight requests via admission control or serialization. Atomically incrementing only after verification finishes can still let concurrent requests pass verification before the lock is created.
 
-Không giữ một giao dịch cơ sở dữ liệu kéo dài qua toàn bộ cuộc gọi tới IdP hoặc quá trình xác minh mật khẩu tốn tài nguyên. Có thể kiểm tra bí mật ngoài giao dịch ngắn, sau đó dùng phiên bản trạng thái để xác nhận kết quả vẫn áp dụng được. Nếu credential đã bị thay hoặc tài khoản vừa nhận khóa bảo mật, kết quả từ ảnh chụp cũ không được tự động cấp phiên.
+Do not hold a long database transaction across an entire external IdP call or expensive password verification. Secret verification can run outside a short transaction, followed by using a state version to confirm the result still applies. If the credential changed or the account just received a security lock, results from a stale snapshot must not auto-issue a session.
 
-### 6.2. Cấp phiên và thay đổi trạng thái có thể cạnh tranh
+### 6.2. Session issuance and state changes can race
 
-Tình huống cần xử lý:
+Scenario to handle:
 
 ```text
-T1: yêu cầu A xác minh thành công trên dữ liệu cũ
-T2: SOC tạo SECURITY_HOLD cho cùng danh tính
-T3: yêu cầu A chuẩn bị phát hành phiên
+T1: request A verifies successfully against old data
+T2: SOC creates SECURITY_HOLD for the same identity
+T3: request A prepares to issue a session
 ```
 
-Tại T3, hệ thống cần nhìn thấy quyết định ở T2 hoặc có cơ chế khiến phiên vừa cấp không thể được dùng sau điểm có hiệu lực đã cam kết. Kiểm tra trạng thái chỉ ở đầu yêu cầu là chưa đủ.
+At T3, the system must observe T2's decision or have a mechanism making the newly issued session unusable after the committed effective point. Checking status only at the start of a request is insufficient.
 
-Một lựa chọn thiết kế là gắn phiên với phiên bản bảo mật của danh tính và kiểm tra phiên bản tại nơi sử dụng. Lựa chọn khác là kho phiên tập trung và thu hồi có kiểm soát. Mỗi lựa chọn cần mô tả độ trễ áp dụng và hành vi khi không đọc được trạng thái; không nên hứa “khóa ngay lập tức trên toàn hệ thống” nếu các điểm cưỡng chế chỉ đồng bộ định kỳ.
+One design option binds sessions to an identity security version and checks that version at enforcement points. Another option is a centralized session store with controlled revocation. Each option must describe enforcement latency and behavior when status cannot be read; never promise "system-wide instant lock" if enforcement points only sync periodically.
 
-### 6.3. Hết hạn phải có hiệu lực ngay trong phép kiểm tra
+### 6.3. Expiration must take effect immediately in checks
 
-Với khóa có thời hạn, điều kiện còn hiệu lực có thể là:
+For time-bounded locks, the active condition can be:
 
 ```text
 state == OPEN
-AND (expires_at chưa được đặt OR thời_gian_máy_chủ < expires_at)
+AND (expires_at is unset OR server_time < expires_at)
 ```
 
-Đồng hồ phía máy chủ hoặc kho dữ liệu là nguồn tham chiếu; không dùng đồng hồ do trình duyệt gửi lên. Job nền có thể chuyển các bản ghi hết hạn sang trạng thái phục vụ báo cáo, nhưng việc cho phép đăng nhập không nên phụ thuộc hoàn toàn vào việc job có chạy đúng phút hay không.
+Server or data-store clocks serve as the reference; never use clocks sent by the browser. Background jobs may transition expired records for reporting, but allowing login must not depend entirely on whether a job ran on that exact minute.
 
-## 7. Mở khóa là một thao tác có phân quyền
+## 7. Unlocking is an authorized operation
 
-Mở khóa thay đổi khả năng sử dụng danh tính, nên cần xác định rõ ai được thao tác và bằng chứng nào được chấp nhận.
+Unlocking changes the usability of an identity, so define clearly who may act and which evidence is accepted.
 
-| Chủ thể | Phạm vi ví dụ | Giới hạn cần thực thi |
+| Principal | Example scope | Limits to enforce |
 | --- | --- | --- |
-| Người dùng | Tự phục hồi khóa tạm thời qua đường đã đăng ký | Phải hoàn tất xác minh; không được tự gỡ khóa điều tra |
-| Nhân viên hỗ trợ | Gỡ `AUTH_FAILURE` cho người dùng thuộc tenant được giao | Không tự cấp lại role, tắt MFA hoặc sửa trạng thái nghỉ việc |
-| Nhân viên SOC | Giải phóng `SECURITY_HOLD` trong vụ việc phụ trách | Cần căn cứ xử lý sự cố và kiểm toán tương ứng |
-| Quản trị danh tính | Xử lý khóa quản trị trong phạm vi được cấp | Tài khoản đặc quyền có thể cần người phê duyệt độc lập |
-| Policy engine | Cho khóa tạm thời hết hiệu lực theo thời gian | Không được gỡ khóa có nguyên nhân khác |
+| User | Self-recover temporary lock via registered channel | Must complete verification; cannot self-clear investigation locks |
+| Support agent | Clear `AUTH_FAILURE` for users in assigned tenants | Cannot self-grant roles, disable MFA, or modify termination status |
+| SOC analyst | Release `SECURITY_HOLD` in assigned incidents | Requires incident-handling basis and corresponding audit |
+| Identity administrator | Handle administrative locks within granted scope | Privileged accounts may require an independent approver |
+| Policy engine | Expire temporary locks by time | Must not release locks with other causes |
 
-RBAC có thể cung cấp quyền như `account.lock.release.auth_failure`. ABAC có thể bổ sung điều kiện người thực hiện thuộc đúng tổ chức, tài khoản đích thuộc phạm vi quản lý và vụ việc đang ở trạng thái được xử lý. Có một role hỗ trợ không đồng nghĩa được phép mở mọi tài khoản trong mọi tenant.
+RBAC can provide permissions like `account.lock.release.auth_failure`. ABAC can add conditions that the actor belongs to the right organization, the target account is within managed scope, and the case is under active handling. Holding a support role does not imply permission to unlock every account across every tenant.
 
-### 7.1. Quy trình mở khóa thủ công
+### 7.1. Manual unlock procedure
 
-1. Xác thực nhân viên thực hiện và kiểm tra quyền trên tài khoản đích.
-2. Đọc lại khóa hiện tại, nguyên nhân, phạm vi và phiên bản bản ghi.
-3. Xác minh yêu cầu phục hồi theo quy trình; không coi việc biết email hoặc mã nhân viên là đủ bằng chứng sở hữu tài khoản.
-4. Xử lý nguyên nhân còn tồn tại, ví dụ một thiết bị vẫn dùng mật khẩu cũ hoặc một phiên nghi bị đánh cắp.
-5. Giải phóng đúng khóa đủ điều kiện, ghi nhận người thực hiện và căn cứ.
-6. Thông báo qua kênh đã xác minh và yêu cầu đăng nhập lại theo chính sách.
+1. Authenticate the acting staff member and verify permissions on the target account.
+2. Re-read the current lock, cause, scope, and record version.
+3. Verify the recovery request per procedure; never treat knowing an email or employee ID as sufficient proof of account ownership.
+4. Remediate ongoing causes, such as a device still using an old password or a suspected stolen session.
+5. Release only the eligible lock, recording actor and justification.
+6. Notify via verified channel and require re-authentication per policy.
 
-Nếu một khóa mới xuất hiện trong lúc nhân viên hỗ trợ thao tác, lệnh cũ không được vô tình xóa khóa mới. Điều kiện cập nhật theo `lock_id`, tenant và `revision` giúp phát hiện tình huống đó.
+If a new lock appears while support is acting, the stale command must not accidentally erase the new lock. Conditional updates matching `lock_id`, tenant, and `revision` catch that situation.
 
-Ví dụ SQL dưới đây chỉ thể hiện **tự giải phóng một khóa chống thử sai đã hết hạn**; không phải API mở khóa đầy đủ:
+The SQL example below only illustrates **auto-releasing an expired brute-force lock**; it is not a complete unlock API:
 
 ```sql
 UPDATE account_lock
@@ -263,86 +263,86 @@ WHERE lock_id = :lock_id
   AND expires_at <= CURRENT_TIMESTAMP;
 ```
 
-Phía gọi phải kiểm tra số dòng cập nhật. Nếu không có dòng nào, đọc lại trạng thái và xác định nguyên nhân; không mặc nhiên báo mở khóa thành công. Việc giải phóng một khóa cũng không chứng minh toàn bộ tài khoản đã được phép truy cập, vì có thể còn khóa khác hoặc trạng thái vòng đời không cho phép.
+The caller must check affected row counts. If zero rows updated, re-read status and determine why; never blindly report unlock success. Releasing one lock also does not prove the entire account is allowed access, because other locks or disallowing lifecycle states may remain.
 
-### 7.2. Tự phục hồi không được trở thành đường vượt khóa
+### 7.2. Self-recovery must not become a lock-bypass path
 
-Với thiết kế minh họa, token mở khóa có thể gắn với tài khoản, mục đích, bản ghi khóa hoặc phiên bản trạng thái. Token hết hiệu lực sau khi dùng hoặc khi điều kiện liên quan đã thay đổi. Một token phát hành trước lúc xuất hiện khóa bảo mật không được gỡ khóa bảo mật mới.
+In an illustrative design, an unlock token can bind to the account, purpose, lock record, or state version. Tokens expire after use or when relevant conditions change. A token issued before a security lock appeared must not clear the new security lock.
 
-Đối với cơ chế dùng token qua email hoặc kênh phục hồi, OWASP yêu cầu chú ý tính khó đoán, thời hạn, sử dụng một lần và kiểm soát lưu lượng. Việc gửi yêu cầu quên mật khẩu không nên tự làm tài khoản bị khóa, vì người ngoài có thể lợi dụng để gây gián đoạn. Xem [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html).
+For mechanisms using tokens via email or recovery channels, OWASP requires attention to unpredictability, expiration, single-use, and rate controls. Submitting a forgot-password request should not automatically lock the account, as outsiders could abuse it to cause disruption. See [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html).
 
-Đổi mật khẩu và mở khóa là hai kết quả khác nhau. Quy trình có thể kết hợp chúng khi được thiết kế rõ, nhưng đổi mật khẩu không tự gỡ quyết định đình chỉ, không tự tắt MFA và không tự khôi phục quyền đã thu hồi.
+Changing a password and unlocking are two distinct outcomes. Workflows may combine them when clearly designed, but changing a password does not automatically lift a suspension decision, disable MFA, or restore revoked permissions.
 
-## 8. Khóa ảnh hưởng thế nào tới phiên và token?
+## 8. How do locks affect sessions and tokens?
 
-Có ít nhất ba quyết định độc lập:
+There are at least three independent decisions:
 
-1. Có cho bắt đầu hoặc hoàn tất đăng nhập mới không?
-2. Có cho sử dụng phiên hoặc access token đã cấp không?
-3. Có cho dùng refresh token để tiếp tục nhận token mới không?
+1. Allow starting or completing new sign-ins?
+2. Allow using already-issued sessions or access tokens?
+3. Allow using refresh tokens to keep obtaining new tokens?
 
-Một cờ khóa chỉ được đọc tại màn hình đăng nhập không xử lý hai quyết định sau.
+A lock flag read only at the login screen fails to address the latter two decisions.
 
-| Tình huống | Cách xử lý minh họa | Điều phải đánh giá |
+| Scenario | Illustrative handling | Aspect to evaluate |
 | --- | --- | --- |
-| Gõ sai mật khẩu nhiều lần, chưa có dấu hiệu xâm phạm | Chặn đường mật khẩu; có thể giữ phiên hợp lệ hiện hữu | Việc hủy mọi phiên có thể giúp kẻ gây khóa mở rộng tác động |
-| Nghi tài khoản bị chiếm đoạt | Chặn đăng nhập theo phạm vi sự cố, thu hồi phiên và refresh token liên quan | Access token còn hiệu lực ở API nào và trong bao lâu? |
-| Khóa chỉ trong một ứng dụng | Cưỡng chế tại ứng dụng và API liên quan | Các ứng dụng khác có thuộc phạm vi quyết định không? |
-| Khóa danh tính đặc quyền | Hạn chế truy cập quản trị và xử lý các phiên đặc quyền | Có đường quản trị dự phòng được kiểm soát khi cần xử lý sự cố không? |
+| Multiple wrong passwords, no signs of compromise | Block password path; may keep existing valid sessions | Killing all sessions could let a lock-inducing attacker widen impact |
+| Suspected account compromise | Block sign-in per incident scope, revoke related sessions and refresh tokens | On which APIs and for how long do access tokens remain valid? |
+| Lock within one application only | Enforce at that application and related APIs | Are other applications within the decision's scope? |
+| Privileged identity lock | Restrict admin access and handle privileged sessions | Is there a controlled backup admin path for incident response? |
 
-Thu hồi phiên cần hành động ở phía máy chủ hoặc tại điểm kiểm tra phiên. Xóa cookie trên một trình duyệt không làm mất hiệu lực bản sao của một thông tin phiên đã bị lấy cắp. Xem [OWASP Session Management Cheat Sheet — Session Expiration](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html#session-expiration).
+Session revocation requires server-side action or action at the session validation point. Deleting a cookie on one browser does not invalidate copies of stolen session data. See [OWASP Session Management Cheat Sheet — Session Expiration](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html#session-expiration).
 
-Với JWT được API kiểm tra hoàn toàn ngoại tuyến, thay đổi trạng thái tài khoản không tự sửa token đã ký. Thiết kế có thể phối hợp access token sống ngắn, kiểm tra trạng thái trực tuyến, danh sách thu hồi hoặc phiên bản bảo mật có nguồn trạng thái được cập nhật. Nhúng một con số phiên bản vào token mà API không đối chiếu với trạng thái hiện tại thì chưa tạo ra cơ chế thu hồi.
+For JWTs verified completely offline by APIs, account state changes do not automatically edit signed tokens. Designs may combine short-lived access tokens, online status checks, revocation lists, or security versions backed by updated state sources. Embedding a version number into a token that the API never checks against current state provides no revocation mechanism.
 
-Một chỉ tiêu vận hành có ích là “thời gian từ lúc khóa bảo mật được chấp nhận tới lúc các điểm truy cập liên quan từ chối”. Chỉ tiêu này phải gắn với đường kiểm tra thực tế, thời hạn cache và khả năng phát hiện lỗi đồng bộ.
+A useful operational metric is "time from accepting a security lock until relevant access points reject requests." This metric must tie to actual verification paths, cache lifetimes, and sync-failure detection.
 
-## 9. Account lock trong SSO và liên kết danh tính
+## 9. Account lock in SSO and identity federation
 
-Trong SSO, IdP xác thực người dùng và ứng dụng dựa vào kết quả xác thực đó. Hai hệ thống có thể có trạng thái hoạt động riêng:
+In SSO, the IdP authenticates the user and the application relies on that authentication result. The two systems may hold separate operational states:
 
-- IdP chưa khóa người dùng nhưng ứng dụng đang khóa tài khoản cục bộ của người đó.
-- IdP đã khóa người dùng nhưng ứng dụng vẫn giữ một phiên từ trước.
-- Ứng dụng cho phép cả SSO và mật khẩu cục bộ, trong khi lệnh khóa mới được áp dụng ở một đường.
+- The IdP has not locked the user, but the application is locking that person's local account.
+- The IdP has locked the user, yet the application still holds an earlier session.
+- The application permits both SSO and local passwords, while a new lock was applied on only one path.
 
-Kết quả OIDC hợp lệ chỉ chứng minh kết quả xác thực theo giao thức và các điều kiện đã kiểm tra. Ứng dụng vẫn cần quyết định tài khoản cục bộ có được hoạt động hay không trước khi cấp phiên của mình. Callback SSO không được trở thành đường bỏ qua khóa toàn danh tính hoặc trạng thái `SUSPENDED`.
+A valid OIDC result only proves authentication per protocol and checked conditions. The application must still decide whether the local account is allowed to operate before issuing its own session. SSO callbacks must never become a bypass around identity-wide locks or `SUSPENDED` status.
 
-Ngược lại, một khóa chỉ có phạm vi `PASSWORD_LOGIN` có thể cho phép authenticator thay thế đã đăng ký tiếp tục hoạt động nếu chính sách chấp nhận. Đây phải là quyết định rõ ràng dựa trên mức bảo đảm, không phải hệ quả ngẫu nhiên vì một đường đăng nhập quên đọc trạng thái khóa.
+Conversely, a lock scoped solely to `PASSWORD_LOGIN` may allow an enrolled alternative authenticator to continue operating if policy accepts it. This must be an explicit decision based on assurance level, not an accidental side effect of one login path forgetting to read lock status.
 
-Với tài khoản có nhiều danh tính liên kết, cần xác định khóa áp dụng cho tài khoản nội bộ hay chỉ cho một liên kết. Trong các hệ thống OIDC, thông tin như cặp issuer và subject giúp phân biệt danh tính từ nhà phát hành; không dùng email trùng nhau làm căn cứ duy nhất để kết luận hai danh tính là một.
+For accounts with multiple federated identities, define whether locks apply to the internal account or only one link. In OIDC systems, information like the issuer and subject pair distinguishes identities from an issuer; never use matching emails as the sole basis to conclude two identities are the same.
 
-Thông báo khóa giữa IdP và ứng dụng có thể giúp đồng bộ, nhưng cần tính tới sự kiện trễ, mất hoặc đến sai thứ tự. Mỗi bên phải biết nguồn có thẩm quyền cho từng loại trạng thái và thực thi quyết định trong phạm vi của mình.
+Lock notifications between IdP and applications can assist synchronization, but must account for delayed, lost, or out-of-order events. Each side must know the authoritative source for each state type and enforce decisions within its own scope.
 
-## 10. Danh tính workload và tài khoản đặc quyền
+## 10. Workload identities and privileged accounts
 
-### 10.1. Workload có thể bị khóa liên tục bởi chính quá trình retry
+### 10.1. Workloads can be repeatedly locked by their own retries
 
-Giả sử một dịch vụ đồng bộ vẫn dùng mật khẩu cũ sau đợt xoay bí mật. Mỗi instance retry làm tăng thất bại và có thể liên tục khóa tài khoản dịch vụ. Mở khóa mà không sửa cấu hình sẽ chỉ lặp lại sự cố.
+Suppose a sync service keeps using an old password after a secret rotation. Each instance retry increments failures and can repeatedly lock the service account. Unlocking without fixing configuration merely repeats the outage.
 
-Luồng xử lý phù hợp với tình huống này gồm xác định workload phát sinh lỗi, dừng hoặc giới hạn retry, thay cấu hình dùng bí mật mới, kiểm tra credential bị lộ nếu có và chỉ sau đó giải phóng khóa đủ điều kiện. Chủ sở hữu workload phải được xác định từ trước; không dùng quy trình “gửi email cho chủ tài khoản để đặt lại mật khẩu” như đối với người dùng cuối.
+Suitable handling for this scenario includes identifying the failing workload, stopping or throttling retries, updating configuration with the new secret, checking for exposed credentials if applicable, and only then releasing eligible locks. The workload owner must be pre-identified; never apply an end-user "email the account owner to reset password" flow.
 
-Nơi hạ tầng hỗ trợ, danh tính workload với credential ngắn hạn và phạm vi quyền hẹp giúp giảm phụ thuộc vào một mật khẩu dùng chung lâu dài. Dù dùng cơ chế nào, cần biết thao tác khóa sẽ làm gián đoạn những job hoặc dịch vụ nào.
+Where infrastructure supports it, workload identities with short-lived credentials and narrow permission scopes reduce reliance on a shared long-lived password. Regardless of mechanism, know which jobs or services a lock operation will disrupt.
 
-### 10.2. Đặc quyền cao cần kiểm soát quyền mở khóa chặt hơn
+### 10.2. High privileges require stricter unlock authorization
 
-Người có thể mở khóa tài khoản quản trị có khả năng phục hồi một đường truy cập nhạy cảm. Phân quyền theo nguyên tắc ít quyền nhất cần áp dụng cho cả thao tác này: phạm vi tài khoản đích, nguyên nhân khóa được xử lý và mức xác minh bổ sung.
+Anyone who can unlock an administrative account can restore a sensitive access path. Least-privilege authorization applies to this operation as well: scoped target accounts, permitted lock reasons, and additional verification levels.
 
-Một tổ chức có thể yêu cầu phê duyệt độc lập cho việc giải phóng khóa bảo mật của quản trị viên. Nếu có tài khoản truy cập khẩn cấp, đường đó cần được bảo vệ, kiểm toán và diễn tập riêng; sự tồn tại của nó không phải lý do bỏ mọi kiểm soát khóa cho các tài khoản quản trị thông thường.
+An organization may require independent approval to release a security lock on an administrator. If emergency access accounts exist, those paths must be protected, audited, and rehearsed separately; their existence is no excuse to drop all lock controls on regular admin accounts.
 
-## 11. Thông báo cho người dùng và kiểm toán
+## 11. User notifications and auditing
 
-### 11.1. Phản hồi công khai và thông tin vận hành có mục tiêu khác nhau
+### 11.1. Public responses and operational details have different goals
 
-Trước khi chứng minh quyền kiểm soát tài khoản, một thông báo chi tiết như “email tồn tại và đang bị SOC khóa” có thể tiết lộ thông tin về danh tính. Có thể dùng thông báo chung:
+Before proving account control, a detailed message like "email exists and is locked by SOC" leaks identity information. A generic message may be used:
 
-> Không thể hoàn tất đăng nhập. Hãy thử lại sau hoặc sử dụng kênh hỗ trợ khôi phục tài khoản.
+> Unable to complete sign-in. Please try again later or use the account recovery support channel.
 
-Thông tin phục hồi cụ thể hơn được cung cấp qua kênh phù hợp sau xác minh. Thiết kế cũng cần xét khác biệt trong mã trạng thái, nội dung phản hồi và thời gian xử lý; chỉ đổi một dòng chữ chưa bao quát mọi khả năng suy đoán trạng thái tài khoản.
+More specific recovery information is provided through appropriate channels after verification. Design must also inspect differences in status codes, response payloads, and processing times; changing one text string alone does not cover all account-state inference vectors.
 
-Khi cần mô phỏng kiểm tra mật khẩu cho định danh không tồn tại để giảm khác biệt thời gian, vẫn phải có giới hạn lưu lượng và chi phí. Không nên biến cơ chế bảo vệ chống dò tài khoản thành điểm tiêu tốn tài nguyên không giới hạn.
+When simulating password checks for nonexistent identifiers to reduce timing differences, maintain rate and cost limits. Do not turn anti-enumeration protection into an unbounded resource-consumption vector.
 
-### 11.2. Sự kiện kiểm toán cần trả lời được ai, làm gì, vì sao
+### 11.2. Audit events must answer who, what, and why
 
-Ví dụ sự kiện mở một khóa tạm thời:
+Example event releasing a temporary lock:
 
 ```json
 {
@@ -362,48 +362,48 @@ Ví dụ sự kiện mở một khóa tạm thời:
 }
 ```
 
-Sự kiện trên chỉ khẳng định một khóa đã được giải phóng. Không suy diễn `outcome: RELEASED` thành “tài khoản chắc chắn đăng nhập được”, vì còn các điều kiện khác.
+The event above only confirms a lock was released. Do not interpret `outcome: RELEASED` as "the account can definitely sign in," because other conditions remain.
 
-Với thao tác thủ công, thêm định danh nhân viên, căn cứ hoặc mã vụ việc và phê duyệt nếu chính sách yêu cầu. Không ghi mật khẩu, OTP, recovery token hoặc token phiên nguyên vẹn vào log. Quyền đọc log và thời hạn lưu giữ cũng cần phù hợp với dữ liệu danh tính được ghi nhận.
+For manual actions, include staff identifier, justification or case ID, and approval if required by policy. Never log passwords, OTPs, recovery tokens, or raw session tokens. Log read permissions and retention periods must also match the recorded identity data.
 
-Nếu việc thay đổi trạng thái và phát sự kiện đi qua hai hệ thống khác nhau, cần xử lý khả năng một bên thành công còn bên kia thất bại. Có thể ghi trạng thái và bản ghi sự kiện vào cùng giao dịch, sau đó chuyển sự kiện bằng cơ chế outbox. Consumer cần xử lý trùng và kiểm tra phiên bản để tránh một sự kiện mở khóa cũ lấn át khóa mới.
+If state changes and event emission cross two systems, handle the possibility of one succeeding while the other fails. State and event records can be written in the same transaction, then delivered via an outbox mechanism. Consumers must handle duplicates and check versions to prevent an old unlock event from overriding a newer lock.
 
-### 11.3. Chỉ số giúp phân biệt tấn công và lỗi vận hành
+### 11.3. Metrics to distinguish attacks from operational errors
 
-Theo dõi số lần khóa theo nguyên nhân, tỷ lệ người dùng bị ảnh hưởng, thời gian phục hồi, số lần khóa lặp lại sau khi mở và độ trễ cưỡng chế khóa bảo mật. Một đợt khóa tập trung ở tài khoản workload sau thời điểm triển khai có thể gợi ý lỗi cấu hình; một mẫu thất bại rải trên nhiều người dùng có thể cần điều tra password spraying.
+Track lock counts by cause, percentage of affected users, recovery time, repeat locks after unlock, and security-lock enforcement latency. A cluster of locks on workload accounts after a deployment may suggest a misconfiguration; a failure pattern spread across many users may warrant password-spraying investigation.
 
-Số lần khóa cao không tự chứng minh chính sách tốt. Có thể chính sách đang gây gián đoạn cho người dùng hợp lệ. Các chỉ số phải được đọc cùng kết quả xác minh, lưu lượng thất bại và tình hình hỗ trợ.
+High lock counts do not automatically prove a policy is good. The policy may be disrupting legitimate users. Metrics must be read alongside verification outcomes, failure traffic, and support volume.
 
-## 12. Ví dụ xuyên suốt: một tài khoản có hai nguyên nhân bị chặn
+## 12. End-to-end example: an account with two blocking reasons
 
-Cổng nhân sự của công ty dùng SSO và một đường mật khẩu phục hồi được quản lý riêng. Mai có tài khoản vòng đời `ACTIVE` và role `EMPLOYEE`.
+The company HR portal uses SSO and a separately managed recovery password path. Mai has an `ACTIVE` lifecycle account and the `EMPLOYEE` role.
 
-| Thời điểm | Sự kiện | Trạng thái và cách xử lý |
+| Time | Event | State and handling |
 | --- | --- | --- |
-| 09:00–09:04 | Có 5 lần sai mật khẩu trong cửa sổ minh họa | Tạo khóa `AUTH_FAILURE` cho `PASSWORD_LOGIN` tới 09:14 |
-| 09:06 | SOC nhận bằng chứng một phiên của Mai đã bị đánh cắp | Tạo `SECURITY_HOLD` bao phủ truy cập; xử lý phiên và token liên quan |
-| 09:08 | Mai liên hệ hỗ trợ để mở khóa | Hỗ trợ xác minh yêu cầu nhưng không có quyền gỡ khóa bảo mật |
-| 09:14 | Khóa tạm thời hết thời hạn | Đường mật khẩu hết khóa thử sai; tài khoản vẫn bị `SECURITY_HOLD` chặn |
-| 09:20 | Quy trình xử lý sự cố hoàn tất các điều kiện cần thiết | SOC giải phóng đúng khóa bảo mật, ghi nhận căn cứ và người thực hiện |
-| 09:22 | Mai đăng nhập lại và hoàn tất MFA | Ứng dụng kiểm tra vòng đời, khóa và quyền hiện tại trước khi cho truy cập |
+| 09:00–09:04 | 5 wrong passwords within the illustrative window | Create `AUTH_FAILURE` lock for `PASSWORD_LOGIN` until 09:14 |
+| 09:06 | SOC receives evidence that one of Mai's sessions was stolen | Create `SECURITY_HOLD` covering access; handle related sessions and tokens |
+| 09:08 | Mai contacts support to unlock | Support verifies request but lacks permission to clear security locks |
+| 09:14 | Temporary lock expires | Password brute-force lock clears; account remains blocked by `SECURITY_HOLD` |
+| 09:20 | Incident response workflow completes required conditions | SOC releases only the security lock, recording justification and actor |
+| 09:22 | Mai signs in again and completes MFA | Application checks lifecycle, locks, and current permissions before granting access |
 
-Nếu chỉ dùng một trường `locked_until`, hệ thống có thể tự mở mọi đường truy cập lúc 09:14 dù sự cố chưa được xử lý. Nếu nhân viên hỗ trợ có nút “mở mọi khóa” không phân biệt nguyên nhân, cùng một sai sót có thể xảy ra sớm hơn.
+With only a `locked_until` field, the system could automatically reopen all access paths at 09:14 even though the incident remained unresolved. If support staff had an undifferentiated "clear all locks" button, the same mistake could happen even earlier.
 
-Role `EMPLOYEE` không được tự thêm lại bởi thao tác mở khóa. Nếu trong thời gian đó quyền của Mai đã thay đổi theo một quy trình khác, quyết định truy cập phải dùng dữ liệu quyền hiện tại.
+The `EMPLOYEE` role is not re-added by the unlock operation. If Mai's permissions changed via another workflow in the meantime, access decisions must use current permission data.
 
-## 13. Những lỗi thiết kế thường gặp
+## 13. Common design mistakes
 
-| Lỗi | Hệ quả | Cách diễn đạt thiết kế rõ hơn |
+| Mistake | Consequence | Clearer design formulation |
 | --- | --- | --- |
-| Chỉ lưu `locked = true/false` | Không phân biệt được nguyên nhân và quyền giải phóng | Lưu nguyên nhân, phạm vi, thời hạn và chủ thể chịu trách nhiệm |
-| Cứ có yêu cầu mới là gia hạn khóa | Kẻ ngoài có thể giữ tài khoản bị khóa liên tục | Định nghĩa riêng cách xử lý yêu cầu trong lúc khóa |
-| Chỉ đếm theo từng IP | Không thấy một danh tính bị thử từ nhiều nguồn | Kết hợp trạng thái theo danh tính với kiểm soát nguồn và hành vi |
-| Mỗi instance có một bộ đếm | Giới hạn bị chia nhỏ theo số instance | Dùng trạng thái chung và thao tác cập nhật nhất quán |
-| Mở khóa bằng cách đặt vòng đời thành `ACTIVE` | Có thể kích hoạt lại tài khoản đã bị đình chỉ | Chỉ giải phóng đúng bản ghi khóa được phép |
-| Tắt MFA để “giúp người dùng vào nhanh” | Hạ mức bảo đảm của quá trình phục hồi | Xử lý mở khóa và thay authenticator bằng các điều kiện riêng |
-| Chỉ chặn màn hình đăng nhập mật khẩu | SSO hoặc đường thay thế có thể bỏ qua khóa toàn danh tính | Áp dụng phạm vi khóa tại mọi đường có liên quan |
-| Khóa tài khoản nhưng giữ nguyên mọi phiên khi nghi xâm phạm | Phiên bị đánh cắp vẫn có thể hoạt động | Định nghĩa hành vi thu hồi và thời gian cưỡng chế |
-| Tự mở khóa mà không điều tra retry từ workload | Khóa tái xuất hiện và dịch vụ tiếp tục gián đoạn | Xử lý nguồn dùng credential lỗi trước khi mở |
-| Ghi nhận thành công dù cập nhật không tác động dòng nào | Báo cáo khác trạng thái thực tế | Kiểm tra kết quả cập nhật và đọc lại khi có xung đột |
+| Storing only `locked = true/false` | Cannot distinguish causes or release authority | Store cause, scope, duration, and accountable actor |
+| Extending lock on every new request | Outsiders can keep an account locked indefinitely | Define separately how requests during a lock are handled |
+| Counting only per IP | Misses one identity being probed from many sources | Combine per-identity state with source and behavioral controls |
+| Per-instance in-memory counters | Limits fragment across instance counts | Use shared state and consistent atomic updates |
+| Unlocking by setting lifecycle to `ACTIVE` | May reactivate suspended accounts | Release only the specific authorized lock record |
+| Disabling MFA to "help users get in fast" | Lowers recovery assurance | Handle unlocking and authenticator replacement under separate conditions |
+| Blocking only the password login screen | SSO or fallback paths can bypass identity-wide locks | Enforce lock scope across all relevant paths |
+| Locking account yet keeping all sessions on compromise | Stolen sessions can keep operating | Define revocation behavior and enforcement window |
+| Auto-unlocking without investigating workload retries | Lock reappears and service outage continues | Fix the source using faulty credentials before unlocking |
+| Recording success when zero rows updated | Reports diverge from actual state | Check update row counts and re-read on conflict |
 
-Account lock hiệu quả cần một quyết định có nguyên nhân, phạm vi và điều kiện phục hồi rõ ràng. Khi thực hiện đúng, cơ chế này hạn chế khả năng lạm dụng mà vẫn giữ được trách nhiệm vận hành: khóa nào còn hiệu lực, ai có quyền giải phóng, phiên nào phải bị chặn và bằng chứng nào chứng minh thay đổi đã được thực thi.
+An effective account lock requires a decision with clear cause, scope, and recovery conditions. Done properly, this mechanism curbs abuse while preserving operational accountability: which locks are active, who has authority to release them, which sessions must be blocked, and what evidence proves the change was enforced.

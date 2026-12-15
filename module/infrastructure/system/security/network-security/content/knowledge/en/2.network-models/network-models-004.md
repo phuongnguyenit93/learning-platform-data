@@ -1,251 +1,251 @@
-# North–south traffic và ranh giới hệ thống
+# North–south traffic and system boundaries
 
-Bài học thuộc chương **Mô hình mạng** của lĩnh vực **bảo mật mạng**. Việc nhận diện ranh giới giúp nối kiến thức phân đoạn, firewall, VPN, xác thực kết nối, bảo vệ DNS, giám sát xâm nhập và kiến trúc cloud thành một cách nhìn thống nhất về đường đi và độ tin cậy của lưu lượng.
+This lesson belongs to the **Network Models** chapter of the **network security** domain. Identifying boundaries unifies segmentation, firewalls, VPNs, connection authentication, DNS protection, intrusion monitoring, and cloud architecture into a consistent view of traffic paths and trust levels.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Trong bảo mật mạng, một kiến trúc tốt không chỉ trả lời “gói tin đi qua thiết bị nào?” mà còn phải trả lời **ai được kết nối tới đâu, bằng giao thức gì, dựa trên mức độ tin cậy nào và bằng chứng nào cho thấy chính sách đang được thực thi**. Sau bài này, bạn có thể:
+In network security, a sound architecture not only answers "which devices does a packet pass through?" but also **who may connect where, using which protocol, based on what level of trust, and what evidence shows the policy is enforced**. After this lesson, you will be able to:
 
-- Phân biệt *north–south traffic* (lưu lượng đi vào/đi ra ranh giới hệ thống) với *east–west traffic* (lưu lượng giữa các thành phần bên trong một phạm vi đang xét).
-- Nhận diện các **ranh giới mạng** và **ranh giới tin cậy** trong hạ tầng on-premise, cloud, môi trường hybrid và Kubernetes.
-- Lần theo đường đi của một kết nối từ Internet vào ứng dụng và từ ứng dụng ra dịch vụ bên ngoài; xác định các điểm kiểm soát ingress, egress và các bước chuyển vùng.
-- Xây dựng ma trận luồng kết nối tối thiểu, đề xuất các lớp phòng vệ và xác định log cần thu thập để giám sát, điều tra.
-- Tránh những giả định sai như “nằm trong mạng riêng là đáng tin”, “có NAT là đã có firewall”, hoặc “đã đặt WAF thì toàn bộ hệ thống được bảo vệ”.
+- Distinguish *north–south traffic* (traffic entering or leaving a system boundary) from *east–west traffic* (traffic between components inside a given scope).
+- Identify **network boundaries** and **trust boundaries** across on-premises infrastructure, cloud, hybrid environments, and Kubernetes.
+- Trace a connection from the Internet into an application and from the application out to external services; identify ingress, egress, and zone-crossing steps.
+- Build a minimal connection-flow matrix, propose defense layers, and determine which logs to collect for monitoring and investigation.
+- Avoid flawed assumptions such as "inside a private network means trusted," "having NAT means having a firewall," or "deploying a WAF protects the entire system."
 
-## 2. North–south traffic là gì?
+## 2. What is north–south traffic?
 
-**North–south traffic** là lưu lượng đi **qua ranh giới của một hệ thống hoặc vùng mạng đang được bảo vệ**, thường giữa mạng bên ngoài (Internet, đối tác, người dùng từ xa) và dịch vụ bên trong. Có hai chiều quan trọng:
+**North–south traffic** is traffic crossing **the boundary of a protected system or network zone**, typically between external networks (Internet, partners, remote users) and internal services. There are two primary directions:
 
-- **Ingress (inbound):** lưu lượng từ bên ngoài **đi vào** vùng được bảo vệ, ví dụ khách hàng truy cập API công khai qua HTTPS.
-- **Egress (outbound):** lưu lượng từ bên trong **đi ra** vùng bên ngoài, ví dụ máy chủ ứng dụng gọi API thanh toán của bên thứ ba.
+- **Ingress (inbound):** traffic **entering** the protected zone from outside, e.g., a customer accessing a public API over HTTPS.
+- **Egress (outbound):** traffic **leaving** from inside to the outside zone, e.g., an application server calling a third-party payment API.
 
-**East–west traffic** là lưu lượng giữa các thành phần nằm trong phạm vi đang xét, ví dụ API gọi dịch vụ nghiệp vụ hoặc cơ sở dữ liệu nằm cùng mạng ứng dụng. East–west vẫn có thể vượt **ranh giới tin cậy**; không được mặc nhiên coi nó an toàn.
+**East–west traffic** is traffic between components inside the scope under consideration, e.g., an API calling a business service or a database within the application network. East–west traffic can still cross **trust boundaries**; it must never be assumed safe by default.
 
-| Luồng kết nối | Cách phân loại khi xem toàn bộ hệ thống | Vấn đề bảo mật chính |
+| Connection flow | Classification when viewing the whole system | Primary security concern |
 |---|---|---|
-| Người dùng Internet → API công khai | North–south ingress | Bề mặt tấn công công khai, xác thực, DDoS, lạm dụng API |
-| Backend → API của nhà cung cấp ngoài | North–south egress | Rò rỉ dữ liệu, SSRF, tên miền/đích đến được phép |
-| API → database nội bộ | East–west | Phân đoạn, danh tính dịch vụ, quyền truy cập dữ liệu |
-| Nhân viên qua VPN → ứng dụng nội bộ | North–south tại ranh giới truy cập từ xa | Danh tính thiết bị/người dùng, phân quyền sau VPN |
-| Pod A → Pod B trong một cluster | East–west khi xét cluster | Chính sách pod-to-pod, service identity, mTLS |
-| Mạng chi nhánh → mạng trung tâm | Qua ranh giới giữa hai mạng; thường được quản trị như north–south tại điểm vào | Chính sách liên vùng, đường hầm và định tuyến |
+| Internet user → public API | North–south ingress | Public attack surface, authentication, DDoS, API abuse |
+| Backend → external provider API | North–south egress | Data exfiltration, SSRF, allowed domains/destinations |
+| API → internal database | East–west | Segmentation, service identity, data access permissions |
+| Employee via VPN → internal app | North–south at remote-access boundary | Device/user identity, post-VPN authorization |
+| Pod A → Pod B in a cluster | East–west relative to the cluster | Pod-to-pod policy, service identity, mTLS |
+| Branch network → central network | Crosses boundary between two networks; often governed as north–south at entry point | Inter-zone policy, tunnels, and routing |
 
-> **Lưu ý về hệ quy chiếu:** “North–south” và “east–west” là cách mô tả *hướng lưu lượng tương đối với ranh giới được chọn*, không phải thuộc tính cố định của một gói tin. Một kết nối giữa hai VPC có thể được xem là east–west ở quy mô toàn doanh nghiệp nhưng đi qua ranh giới ingress/egress của từng VPC. Vì vậy, khi phân loại, luôn nói rõ **đang xét hệ thống/vùng nào**.
+> **Note on frame of reference:** "North–south" and "east–west" describe *traffic direction relative to the chosen boundary*, not a fixed property of a packet. A connection between two VPCs may be viewed as east–west at enterprise scale while crossing the ingress/egress boundary of each individual VPC. Therefore, when classifying, always state **which system/zone is being evaluated**.
 
-Trong một số tài liệu về SDN, “northbound/southbound interface” lại mô tả giao diện giữa bộ điều khiển và các tầng khác. Thuật ngữ đó không đồng nhất với north–south traffic trong phân tích luồng bảo mật.
+In some SDN literature, "northbound/southbound interface" instead describes interfaces between a controller and other layers. That terminology is not synonymous with north–south traffic in security flow analysis.
 
-## 3. Ranh giới mạng khác ranh giới tin cậy như thế nào?
+## 3. How does a network boundary differ from a trust boundary?
 
-**Ranh giới mạng (network boundary)** là nơi thay đổi phạm vi kết nối hoặc chính sách định tuyến: Internet ↔ VPC, subnet công khai ↔ subnet riêng, VLAN người dùng ↔ VLAN máy chủ, mạng chi nhánh ↔ trung tâm dữ liệu, namespace/workload ↔ thành phần khác trong cluster. Thiết bị hoặc dịch vụ ở ranh giới có thể là router, firewall, security group, proxy, load balancer, API gateway hoặc VPN gateway.
+A **network boundary** is where connectivity scope or routing policy changes: Internet ↔ VPC, public subnet ↔ private subnet, user VLAN ↔ server VLAN, branch network ↔ data center, namespace/workload ↔ other components in a cluster. Devices or services at the boundary can include routers, firewalls, security groups, proxies, load balancers, API gateways, or VPN gateways.
 
-**Ranh giới tin cậy (trust boundary)** là nơi các giả định về **danh tính, quyền hạn, dữ liệu hoặc khả năng kiểm soát** thay đổi. Một packet có thể đi trong cùng subnet nhưng vẫn vượt ranh giới tin cậy, chẳng hạn ứng dụng thường truy cập hệ thống lưu trữ chứa dữ liệu nhạy cảm. Ngược lại, một tunnel VPN mã hóa có thể vượt mạng công cộng nhưng **không tự động** làm thiết bị hoặc người dùng phía bên kia đáng tin.
+A **trust boundary** is where assumptions about **identity, privileges, data sensitivity, or control** change. A packet may stay within the same subnet yet still cross a trust boundary — for instance, a general application accessing a storage system holding sensitive data. Conversely, an encrypted VPN tunnel may cross a public network yet **does not automatically** make the remote device or user trustworthy.
 
-Ví dụ mô hình hóa các vùng:
+Example zone modeling:
 
-| Vùng | Đặc điểm | Quy tắc thường áp dụng |
+| Zone | Characteristics | Typical rules applied |
 |---|---|---|
-| Internet / mạng không quản lý | Danh tính nguồn và thiết bị chưa được xác minh | Chỉ mở endpoint công khai có chủ đích; hạn chế tấn công ở edge |
-| Edge / DMZ | Nhận kết nối ngoài, đứng trước ứng dụng | Chỉ cho phép các luồng cụ thể vào backend; giới hạn quyền quản trị |
-| Vùng ứng dụng riêng | Chạy dịch vụ nghiệp vụ | Chỉ nhận từ gateway/dịch vụ được phép; tách quyền cho từng workload |
-| Vùng dữ liệu hạn chế | Database, lưu trữ thông tin nhạy cảm | Không cho Internet truy cập trực tiếp; giới hạn nguồn và tài khoản |
-| Vùng quản trị | Bastion, thiết bị quản lý, kênh vận hành | SSO/MFA, phân quyền, ghi lại hoạt động; giới hạn đích quản trị |
-| Vùng egress | Proxy/firewall/DNS resolver điều phối kết nối ra ngoài | Allowlist, kiểm soát tên miền, ghi log và cảnh báo bất thường |
+| Internet / unmanaged networks | Source and device identities unverified | Expose only intentional public endpoints; mitigate attacks at the edge |
+| Edge / DMZ | Receives external connections, sits in front of applications | Allow only specific flows into backend; restrict management access |
+| Private application zone | Runs business services | Accept traffic only from permitted gateways/services; isolate privileges per workload |
+| Restricted data zone | Databases, sensitive data stores | Disallow direct Internet access; restrict sources and accounts |
+| Management zone | Bastion, management hosts, operational channels | SSO/MFA, authorization, session recording; restrict admin targets |
+| Egress zone | Proxy/firewall/DNS resolver mediating outbound connections | Allowlists, domain control, logging, and anomaly alerting |
 
-Các vùng trên là mô hình logic. Chúng có thể được triển khai bằng VLAN, subnet, security group, firewall policy, Kubernetes NetworkPolicy và cơ chế phân quyền ứng dụng. **Một subnet “private” chỉ mô tả khả năng định tuyến/địa chỉ theo thiết kế; không thay thế xác thực và phân quyền**.
+These zones are logical models. They can be implemented using VLANs, subnets, security groups, firewall policies, Kubernetes NetworkPolicies, and application authorization mechanisms. **A "private" subnet describes routing/addressing reachability by design; it does not replace authentication and authorization.**
 
-## 4. Đọc đường đi của lưu lượng qua ranh giới
+## 4. Tracing traffic paths across boundaries
 
 ```mermaid
 flowchart TB
-    U["Người dùng / đối tác trên Internet"]
-    X["API / SaaS bên ngoài"]
-    subgraph EDGE["Vùng edge / DMZ"]
-        D["Chống DDoS / CDN (nếu có)"]
+    U["External users / partners on Internet"]
+    X["External API / SaaS"]
+    subgraph EDGE["Edge / DMZ zone"]
+        D["DDoS protection / CDN (if used)"]
         W["WAF / reverse proxy"]
         G["Load balancer / API gateway"]
         E["Egress proxy / firewall"]
     end
-    subgraph APP["Vùng ứng dụng riêng"]
-        S["Dịch vụ ứng dụng"]
+    subgraph APP["Private application zone"]
+        S["Application service"]
     end
-    subgraph DATA["Vùng dữ liệu hạn chế"]
+    subgraph DATA["Restricted data zone"]
         DB[("Database")]
     end
     U -->|"Ingress: HTTPS 443"| D
     D -->|"HTTPS"| W
-    W -->|"Chuyển tiếp yêu cầu"| G
-    G -->|"Kết nối được phép"| S
-    S -->|"East–west: cổng DB"| DB
-    S -->|"Egress theo chính sách"| E
-    E -->|"HTTPS tới đích cho phép"| X
+    W -->|"Forward request"| G
+    G -->|"Permitted connection"| S
+    S -->|"East–west: DB port"| DB
+    S -->|"Policy-governed egress"| E
+    E -->|"HTTPS to allowed target"| X
 ```
 
-Sơ đồ là mô hình minh họa, **không phải yêu cầu bắt buộc** phải có từng thiết bị. WAF có thể tích hợp vào CDN hoặc gateway; load balancer có thể chấm dứt TLS hoặc chỉ chuyển tiếp kết nối; proxy và firewall có thể là dịch vụ quản lý. Với mỗi đường nối, hãy ghi rõ:
+The diagram is an illustrative model, **not a mandatory requirement** to deploy every listed appliance separately. A WAF may be integrated into a CDN or gateway; a load balancer may terminate TLS or pass connections through; proxies and firewalls may be managed services. For every link, document:
 
-1. **Nguồn và đích:** workload, nhóm máy, subnet, danh tính người dùng/dịch vụ; tránh chỉ ghi “internal”.
-2. **Giao thức và cổng:** TCP/443, UDP/53, kết nối database, VPN tunnel…; ở tầng ứng dụng cần biết HTTP method/path hoặc API nào được phép.
-3. **Điểm xác thực/ủy quyền:** nơi xác thực user, workload, certificate hoặc token; ai quyết định quyền truy cập tài nguyên.
-4. **Điểm áp dụng chính sách:** firewall, security group, network policy, gateway, proxy, ứng dụng.
-5. **Điểm quan sát:** flow log, access log, DNS log, WAF event, audit log và trace.
-6. **Người sở hữu chính sách và mục đích nghiệp vụ:** để kiểm tra một rule còn cần thiết hay không.
+1. **Source and destination:** workload, host group, subnet, user/service identity; avoid writing only "internal."
+2. **Protocol and port:** TCP/443, UDP/53, database connection, VPN tunnel, etc.; at the application layer, specify allowed HTTP methods/paths or APIs.
+3. **Authentication/authorization point:** where user, workload, certificate, or token is verified; who decides resource access permissions.
+4. **Policy enforcement point:** firewall, security group, network policy, gateway, proxy, application.
+5. **Observation point:** flow logs, access logs, DNS logs, WAF events, audit logs, and traces.
+6. **Policy owner and business purpose:** to review whether a rule is still required.
 
-## 5. Hành trình ingress: từ Internet vào ứng dụng
+## 5. Ingress journey: from the Internet into the application
 
-Xét yêu cầu `GET https://api.example.com/orders` gửi từ điện thoại của khách hàng:
+Consider the request `GET https://api.example.com/orders` sent from a customer's phone:
 
-1. **Phân giải DNS:** thiết bị tìm địa chỉ IP của endpoint công khai. DNS điều hướng đến CDN, load balancer hoặc IP edge; bản ghi DNS không phải là cơ chế cấp quyền.
-2. **Đến edge:** lớp chống DDoS/CDN (nếu triển khai) xử lý lưu lượng lớn, bot hoặc giới hạn tần suất theo khả năng của sản phẩm. Firewall tầng mạng chỉ mở các cổng cần thiết, thông thường HTTPS/TCP 443.
-3. **Thiết lập TLS:** chứng chỉ giúp client kiểm tra danh tính server theo tên miền; dữ liệu được bảo vệ trên chặng TLS đó. Nếu TLS kết thúc tại proxy/WAF, chặng từ proxy tới ứng dụng phải được bảo vệ riêng theo yêu cầu rủi ro, thường bằng TLS hoặc mTLS.
-4. **Kiểm soát tầng ứng dụng:** WAF xử lý một số mẫu tấn công HTTP; API gateway hoặc ứng dụng kiểm tra token, quota, schema và chính sách truy cập. WAF không thay thế kiểm tra quyền trên đối tượng `orders`.
-5. **Chuyển vào vùng riêng:** backend chỉ nhận kết nối từ gateway/load balancer hoặc nguồn đã xác định qua cổng dịch vụ. Không công bố trực tiếp IP/cổng của máy ứng dụng hay database.
-6. **Ứng dụng truy cập dữ liệu:** luồng từ API đến database là east–west trong mô hình này, nhưng vẫn cần firewall/ACL riêng, tài khoản DB ít quyền, TLS nếu cần và log truy cập phù hợp.
-7. **Trả kết quả:** với firewall có trạng thái (*stateful*), gói phản hồi của kết nối đã được cho phép thường được theo dõi qua bảng trạng thái. Không cần mở một rule ingress rộng cho toàn bộ traffic phản hồi.
+1. **DNS resolution:** the device resolves the IP address of the public endpoint. DNS directs traffic to a CDN, load balancer, or edge IP; DNS records are not an authorization mechanism.
+2. **Reaching the edge:** the DDoS/CDN layer (if deployed) handles volumetric traffic, bots, or rate limiting per product capabilities. Network-layer firewalls open only necessary ports, typically HTTPS/TCP 443.
+3. **TLS establishment:** the certificate lets the client verify the server's identity for the domain; data is protected over that TLS leg. If TLS terminates at a proxy/WAF, the leg from the proxy to the application must be protected separately according to risk requirements, commonly with TLS or mTLS.
+4. **Application-layer controls:** the WAF filters certain HTTP attack patterns; the API gateway or application checks tokens, quotas, schemas, and access policies. A WAF does not replace object-level authorization checks on `orders`.
+5. **Entering the private zone:** the backend accepts connections only from the gateway/load balancer or identified sources on the service port. Never expose application host or database IPs/ports directly.
+6. **Application accessing data:** the API-to-database flow is east–west in this model, yet still requires dedicated firewall/ACLs, least-privilege DB accounts, TLS if needed, and appropriate access logs.
+7. **Returning the response:** with a *stateful* firewall, return packets for an allowed connection are typically tracked via the state table. There is no need to open a broad ingress rule for all return traffic.
 
-**Điểm dễ bỏ sót:** nếu ứng dụng gốc (*origin*) vẫn có địa chỉ công khai và chấp nhận truy cập trực tiếp, kẻ tấn công có thể bỏ qua CDN/WAF. Cần giới hạn nguồn vào origin theo cơ chế được nhà cung cấp hỗ trợ, kiểm tra host/TLS hợp lệ và xác nhận không có đường vòng qua IP/port khác.
+**Easy-to-miss detail:** if the *origin* application still has a public address and accepts direct traffic, attackers can bypass the CDN/WAF. Restrict inbound sources to the origin using provider-supported mechanisms, validate host/TLS headers, and verify no bypass path exists over other IPs or ports.
 
-**Địa chỉ IP của client qua proxy:** backend thường chỉ nhìn thấy IP của reverse proxy. Các header như `X-Forwarded-For` có thể bị client giả mạo nếu chấp nhận tùy tiện. Chỉ tin metadata từ proxy đã xác thực/được phép, cấu hình proxy ghi đè hoặc chuẩn hóa header đầu vào và xác định đúng chuỗi proxy tin cậy.
+**Client IP through a proxy:** the backend usually sees only the reverse proxy's IP. Headers such as `X-Forwarded-For` can be spoofed by clients if accepted blindly. Trust metadata only from authenticated/authorized proxies, configure the proxy to overwrite or normalize incoming headers, and accurately define the trusted proxy chain.
 
-## 6. Hành trình egress: từ ứng dụng ra Internet
+## 6. Egress journey: from the application out to the Internet
 
-Một backend cần gọi API thanh toán của nhà cung cấp. Dù backend không mở cổng công khai, kết nối outbound vẫn tạo ra bề mặt rủi ro:
+A backend needs to call a provider's payment API. Even though the backend exposes no public ports, outbound connections still create risk surface:
 
-1. **Xác định nhu cầu nghiệp vụ:** dịch vụ nào gọi, endpoint nào, giao thức gì, dữ liệu nào được gửi và tần suất dự kiến.
-2. **Phân giải tên:** ưu tiên DNS resolver được quản lý; ghi DNS log và kiểm soát truy vấn bất thường. Chặn các đường DNS ngoài chính sách khi phù hợp, nhưng nhớ rằng riêng việc kiểm soát DNS không đủ để giới hạn mọi kết nối IP hoặc tên miền.
-3. **Định tuyến ra ngoài:** subnet riêng có thể đi qua egress gateway, firewall, proxy và NAT. NAT dịch địa chỉ nguồn để kết nối ra Internet; **NAT tự nó không phải chính sách cho phép/chặn**. Kiểm soát phải có ở firewall, proxy, ACL và/hoặc cơ chế có khả năng thực thi rule.
-4. **Áp dụng allowlist:** chỉ cho phép dịch vụ gọi tới nhà cung cấp đã phê duyệt, đúng cổng/giao thức. Với SaaS dùng IP thay đổi hoặc CDN, có thể cần proxy hỗ trợ chính sách theo tên miền và kiểm tra danh tính đích qua TLS. Allowlist IP đơn thuần có giới hạn và phải được bảo trì.
-5. **Bảo vệ dữ liệu/danh tính:** xác thực certificate của server, dùng credential theo nguyên tắc ít quyền, quản lý secret, giới hạn dữ liệu gửi đi và đặt timeout/retry phù hợp.
-6. **Ghi nhận kết quả:** log các kết nối được phép/bị chặn, đích, lưu lượng, nguyên nhân từ chối và định danh workload; tránh ghi token, payload nhạy cảm hoặc thông tin cá nhân không cần thiết.
+1. **Define the business requirement:** which service calls, which endpoint, which protocol, what data is sent, and expected frequency.
+2. **Name resolution:** prefer a managed DNS resolver; capture DNS logs and monitor anomalous queries. Block out-of-policy DNS paths where appropriate, keeping in mind that DNS control alone cannot constrain all IP or domain connections.
+3. **Outbound routing:** a private subnet may go through an egress gateway, firewall, proxy, and NAT. NAT translates source addresses for Internet connectivity; **NAT itself is not an allow/deny policy**. Controls must reside at firewalls, proxies, ACLs, and/or rule-enforcing mechanisms.
+4. **Apply an allowlist:** allow the service to call only approved providers on the exact port/protocol. For SaaS using dynamic IPs or CDNs, a proxy supporting domain-based policies and TLS destination verification may be needed. IP-only allowlists have limitations and require maintenance.
+5. **Protect data and identity:** verify the server's certificate, use least-privilege credentials, manage secrets, minimize outbound data, and configure appropriate timeouts/retries.
+6. **Record outcomes:** log allowed/blocked connections, destinations, traffic volume, denial reasons, and workload identity; avoid logging tokens, sensitive payloads, or unnecessary personal data.
 
-Egress quan trọng khi phòng **SSRF**: nếu ứng dụng cho phép gọi URL do người dùng kiểm soát, nó có thể bị lợi dụng truy cập dịch vụ nội bộ hoặc metadata endpoint của cloud. Cần xác thực URL/đích tại ứng dụng, cấm các đích đặc quyền (loopback, link-local, địa chỉ nội bộ không được phép, metadata service), kiểm tra lại sau DNS resolution/redirect và áp dụng chính sách egress độc lập ở mạng.
+Egress matters greatly for defending against **SSRF**: if an application allows calling user-controlled URLs, it can be abused to reach internal services or cloud metadata endpoints. Validate URLs/destinations in the application, block privileged targets (loopback, link-local, unauthorized internal addresses, metadata services), re-check after DNS resolution/redirects, and enforce independent egress policies at the network layer.
 
-Đừng nhầm “mở TCP/443 ra Internet” với “chỉ được gọi API thanh toán”: trên cùng cổng HTTPS có rất nhiều tên miền và dịch vụ khác nhau. Ngược lại, khi có TLS (đặc biệt với TLS hiện đại), firewall chỉ nhìn thấy một phần metadata; nội dung HTTP thường không thể phân tích nếu không có điểm giải mã được phép.
+Do not equate "opening TCP/443 to the Internet" with "only allowing calls to the payment API": many unrelated domains and services share HTTPS on the same port. Conversely, when TLS is active (especially modern TLS), a firewall sees only limited metadata; HTTP contents generally cannot be inspected without an authorized decryption point.
 
-## 7. Tạo ma trận lưu lượng và chính sách tối thiểu
+## 7. Building a traffic matrix and minimal policy
 
-Giả sử hệ thống bán hàng có API công khai, service backend, PostgreSQL riêng, một cổng egress và kênh quản trị qua VPN. Ma trận thiết kế tham khảo:
+Suppose a retail system has a public API, a backend service, a private PostgreSQL instance, an egress gateway, and an admin channel via VPN. Reference design matrix:
 
-| Nguồn → Đích | Hướng / ranh giới | Giao thức | Quyết định | Ghi chú |
+| Source → Destination | Direction / boundary | Protocol | Decision | Notes |
 |---|---|---|---|---|
-| Internet → Edge/API gateway | Ingress vào DMZ | TCP/443 | **Allow** | HTTPS, WAF/rate limiting theo nhu cầu |
-| API gateway → Backend | DMZ → vùng ứng dụng | TCP/8443 | **Allow** | Chỉ nguồn gateway; TLS/mTLS nếu triển khai |
-| Backend → PostgreSQL | East–west, vượt ranh giới dữ liệu | TCP/5432 | **Allow** | Chỉ identity/subnet backend, DB ít quyền |
-| Backend → Egress proxy | Vùng ứng dụng → vùng egress | TCP/8443 (ví dụ) | **Allow** | Dịch vụ proxy xác thực và có log |
-| Egress proxy → API nhà cung cấp | Egress → bên ngoài | TCP/443 | **Allow có điều kiện** | Chỉ đích nhà cung cấp đã duyệt |
-| Máy quản trị qua VPN → Bastion | Qua ranh giới quản trị | Theo giao thức quản trị được phê duyệt | **Allow có điều kiện** | MFA, kiểm tra thiết bị, phân quyền |
-| Internet → Backend/PostgreSQL | Truy cập trực tiếp vùng riêng | Mọi cổng | **Deny** | Không cấp đường vào trực tiếp |
-| Backend → Internet trực tiếp, ngoài proxy | Egress không qua kiểm soát | Mọi cổng | **Deny** | Ngăn đường đi vòng |
-| Các luồng chưa được định nghĩa | Mọi ranh giới | Mọi cổng | **Deny mặc định** | Tạo ngoại lệ có hạn, có chủ sở hữu |
+| Internet → Edge/API gateway | Ingress into DMZ | TCP/443 | **Allow** | HTTPS, WAF/rate limiting as needed |
+| API gateway → Backend | DMZ → application zone | TCP/8443 | **Allow** | Gateway source only; TLS/mTLS if deployed |
+| Backend → PostgreSQL | East–west, crossing data boundary | TCP/5432 | **Allow** | Backend identity/subnet only, least-privilege DB |
+| Backend → Egress proxy | Application zone → egress zone | TCP/8443 (example) | **Allow** | Authenticated proxy service with logging |
+| Egress proxy → Provider API | Egress → external | TCP/443 | **Conditional allow** | Approved provider destinations only |
+| Admin host via VPN → Bastion | Across admin boundary | Approved admin protocol | **Conditional allow** | MFA, device checks, authorization |
+| Internet → Backend/PostgreSQL | Direct access to private zone | Any port | **Deny** | No direct inbound path |
+| Backend → Internet directly, bypassing proxy | Uncontrolled egress | Any port | **Deny** | Prevent bypass paths |
+| Undefined flows | Any boundary | Any port | **Default deny** | Grant time-bound exceptions with owners |
 
-Các cổng ở trên chỉ là **ví dụ kiến trúc**, không phải cấu hình áp dụng ngay cho mọi sản phẩm. Một policy thực tế phải xác định đúng nguồn/đích theo workload, subnet, security group hoặc service identity, hướng rule, mức ưu tiên, môi trường, thời hạn ngoại lệ và hình thức ghi log. Kiểm tra cả IPv4 lẫn IPv6 nếu được bật; quên IPv6 có thể tạo đường vượt chính sách chỉ áp dụng cho IPv4.
+The ports above are **architectural examples**, not drop-in configurations for every product. A real policy must specify exact sources/destinations by workload, subnet, security group, or service identity, rule direction, priority, environment, exception expiration, and logging format. Check both IPv4 and IPv6 if enabled; forgetting IPv6 can create a bypass around IPv4-only policies.
 
-**Nguyên tắc triển khai:** bắt đầu bằng danh sách luồng cần có từ nghiệp vụ; dùng *default deny* tại các ranh giới thích hợp; chỉ mở theo nguyên tắc ít quyền; đo thực tế trước và sau thay đổi. Tránh cấu hình `0.0.0.0/0` trên cổng quản trị hoặc mở tất cả cổng “cho dễ chạy”.
+**Implementation principles:** start from the list of business-required flows; use *default deny* at appropriate boundaries; open only under least privilege; measure reality before and after changes. Avoid `0.0.0.0/0` on management ports or opening all ports "just to make it work."
 
-## 8. Chọn lớp phòng vệ phù hợp với từng ranh giới
+## 8. Choosing defense layers for each boundary
 
-| Kiểm soát | Thấy/kiểm tra được gì | Vai trò và giới hạn |
+| Control | What it sees / checks | Role and limitations |
 |---|---|---|
-| Router, route table, subnet | Đường đi IP | Quyết định *có tuyến*; không tự xác thực user hay API |
-| Firewall L3/L4, security group, NACL | IP, cổng, giao thức, trạng thái (tùy công cụ) | Giới hạn kết nối; ít ngữ cảnh về HTTP hoặc quyền nghiệp vụ |
-| VPN / ZTNA | Kênh truy cập, danh tính, posture tùy giải pháp | Bảo vệ truy cập từ xa; sau khi kết nối vẫn phải phân quyền theo tài nguyên |
-| TLS / mTLS | Mã hóa, xác minh một hoặc hai đầu kết nối | Bảo vệ chặng kết nối; chưa xác định user được phép đọc/sửa dữ liệu nào |
-| Reverse proxy, API gateway | HTTP route, xác thực, quota, policy | Tập trung ingress; cần bảo vệ backend khỏi bypass |
-| WAF | Một phần nội dung/yêu cầu HTTP khi có thể xử lý | Giảm một số lớp tấn công web; không thay kiểm tra quyền ứng dụng |
-| IDS / IPS, NDR | Metadata và mẫu lưu lượng; có thể xem payload nếu không mã hóa hoặc được giải mã hợp lệ | Phát hiện/chặn dấu hiệu tấn công; phải điều chỉnh cảnh báo sai và độ phủ quan sát |
-| Egress proxy / DNS security | Đích, tên miền, luồng outbound theo khả năng hệ thống | Giới hạn gọi ra ngoài, hỗ trợ điều tra; không thay chống SSRF trong mã ứng dụng |
-| Logging, SIEM, flow telemetry | Sự kiện, xu hướng, tương quan liên nguồn | Cung cấp bằng chứng và cảnh báo; cần định danh đúng, đồng bộ thời gian, retention |
+| Router, route table, subnet | IP paths | Determines *reachability*; does not authenticate users or APIs |
+| L3/L4 firewall, security group, NACL | IP, port, protocol, state (tool-dependent) | Restricts connections; little context on HTTP or business permissions |
+| VPN / ZTNA | Access channel, identity, posture depending on solution | Protects remote access; post-connection resource authorization is still required |
+| TLS / mTLS | Encryption, verifying one or both connection endpoints | Protects the transport leg; does not define which data a user may read/modify |
+| Reverse proxy, API gateway | HTTP routes, authentication, quotas, policies | Centralizes ingress; must protect backend from bypass |
+| WAF | Portions of HTTP content/requests where inspectable | Reduces certain web attack classes; does not replace application auth checks |
+| IDS / IPS, NDR | Metadata and traffic patterns; may inspect payload if unencrypted or lawfully decrypted | Detects/blocks attack indicators; requires tuning false positives and visibility coverage |
+| Egress proxy / DNS security | Destinations, domains, outbound flows per system capability | Restricts outbound calls, aids investigation; does not replace anti-SSRF in app code |
+| Logging, SIEM, flow telemetry | Events, trends, cross-source correlation | Provides evidence and alerts; requires accurate identity, time sync, retention |
 
-**Phòng vệ nhiều lớp** nghĩa là nếu một lớp bị vượt qua, lớp khác vẫn giới hạn phạm vi thiệt hại. Ví dụ WAF có thể bỏ sót lỗi kiểm soát truy cập ở API; ứng dụng phải tự xác minh user có quyền xem đơn hàng; database còn phải giới hạn credential. Tương tự, IPS không kiểm tra được nội dung TLS chưa giải mã chỉ từ bản sao packet trên đường truyền.
+**Defense in depth** means that if one layer is bypassed, other layers still limit impact. For example, a WAF may miss an API access-control flaw; the application itself must verify the user is authorized to view an order; the database must further restrict credentials. Likewise, an IPS cannot inspect un-decrypted TLS contents solely from mirrored wire packets.
 
-## 9. Đặc thù cloud, Kubernetes và môi trường hybrid
+## 9. Cloud, Kubernetes, and hybrid specifics
 
 ### Cloud/VPC
 
-- **Public subnet** thường có route phù hợp tới Internet gateway và địa chỉ công khai cho tài nguyên cần được truy cập; **private subnet** tránh truy cập inbound trực tiếp từ Internet theo thiết kế. Tuy nhiên, tên subnet không bảo đảm tài nguyên được bảo vệ nếu security group, load balancer hay route sai.
-- **Security group** thường dùng cho giới hạn lưu lượng đến/từ tài nguyên (nhiều nền tảng là stateful); **network ACL** ở subnet có thể có hành vi stateless. Cần đọc hành vi cụ thể của nhà cung cấp trước khi đặt rule và cổng phản hồi.
-- **NAT gateway** cho phép máy trong subnet riêng khởi tạo kết nối ra ngoài theo định tuyến; muốn chặn theo domain/identity hoặc giám sát sâu vẫn cần giải pháp bổ sung.
-- **Private endpoint/service endpoint** có thể giảm nhu cầu đi qua Internet cho dịch vụ cloud, song vẫn cần policy truy cập dịch vụ, quyền IAM và kiểm soát dữ liệu.
-- Không quên các đường vào khác như load balancer thứ hai, IP public trên instance, peering/transit hub, VPN, private link hoặc kết nối giữa account/project.
+- **Public subnets** normally have an appropriate route to an Internet gateway and public addresses for resources meant to be reachable; **private subnets** avoid direct inbound access from the Internet by design. However, a subnet's name does not guarantee resources are protected if security groups, load balancers, or routes are misconfigured.
+- **Security groups** typically restrict traffic to/from resources (stateful on many platforms); subnet **network ACLs** may behave statelessly. Read provider-specific behavior before writing rules and return-port entries.
+- A **NAT gateway** allows hosts in private subnets to initiate outbound connections per routing; blocking by domain/identity or deep monitoring still requires additional controls.
+- **Private endpoints/service endpoints** can reduce the need to traverse the Internet for cloud services, yet still require service access policies, IAM permissions, and data controls.
+- Do not overlook other entry paths such as secondary load balancers, public IPs on instances, peering/transit hubs, VPNs, private links, or cross-account/project connections.
 
 ### Kubernetes
 
-- Kubernetes **Ingress/Gateway API** mô tả cách định tuyến lưu lượng vào Service; bản thân resource định tuyến không đồng nghĩa đã có WAF, xác thực hoặc firewall.
-- **NetworkPolicy** có thể giới hạn lưu lượng giữa pod/namespace và luồng ra ngoài nếu CNI thực thi hỗ trợ; phải kiểm tra cả ingress và egress policy, và cách DNS hoạt động khi dùng default deny.
-- **Service mesh/mTLS** có thể xác minh danh tính workload và mã hóa giữa các service; vẫn cần authorization và chính sách egress cho lưu lượng đi ngoài mesh.
-- Một pod gọi Internet vẫn là north–south ở ranh giới cluster/VPC dù traffic ban đầu đi qua Service hoặc node nội bộ. Quan sát tại pod, node và gateway có thể cho các địa chỉ nguồn khác nhau do SNAT.
+- Kubernetes **Ingress/Gateway API** describes how traffic routes to a Service; the routing resource itself does not imply a WAF, authentication, or firewall is present.
+- **NetworkPolicy** can restrict traffic between pods/namespaces and outbound flows if the CNI enforces it; check both ingress and egress policies, as well as how DNS works under default deny.
+- **Service mesh/mTLS** can verify workload identity and encrypt service-to-service traffic; authorization and egress policies for traffic leaving the mesh are still required.
+- A pod calling the Internet is still north–south at the cluster/VPC boundary even if traffic initially passes through a Service or internal node. Observing at the pod, node, and gateway can show different source addresses due to SNAT.
 
-### Hybrid và truy cập từ xa
+### Hybrid and remote access
 
-Tunnel site-to-site VPN hoặc đường riêng kết nối các mạng, nhưng hai bên vẫn có quyền sở hữu và mức tin cậy khác nhau. Phải quy định CIDR/route được công bố, dịch vụ nào được truy cập, policy hai chiều, đường phản hồi và log tại điểm tập trung. Người dùng vào qua VPN/ZTNA chỉ nên được cấp đúng ứng dụng cần sử dụng, tránh mặc định toàn quyền trên mạng nội bộ.
+Site-to-site VPN tunnels or dedicated links connect networks, yet both sides still have different ownership and trust levels. Specify advertised CIDRs/routes, accessible services, bidirectional policies, return paths, and centralized logging. Users entering via VPN/ZTNA should be granted access only to the exact applications they need rather than default full access to the corporate network.
 
-### Mạng không dây
+### Wireless networks
 
-Wi-Fi khách và Wi-Fi doanh nghiệp là hai vùng với mức tin cậy khác nhau, dù cùng dùng hạ tầng điểm truy cập. Mạng khách thường chỉ nên được định tuyến ra Internet và bị chặn truy cập mạng quản trị/nội bộ; mạng doanh nghiệp có thể áp dụng xác thực 802.1X, phân quyền theo người dùng hoặc thiết bị và chính sách truy cập tới từng ứng dụng. Khi khách truy cập Internet, đó là **egress của vùng Wi-Fi khách**; khi thiết bị kết nối ứng dụng nội bộ, lưu lượng đã vượt ranh giới truy cập từ thiết bị đầu cuối vào mạng dịch vụ. Bảo mật Wi-Fi và phân đoạn đều cần thiết vì một thiết bị đã tham gia SSID vẫn có thể bị xâm nhập.
+Guest Wi-Fi and corporate Wi-Fi are two zones with different trust levels even when sharing the same access-point infrastructure. Guest networks should typically route only to the Internet and be blocked from internal/management networks; corporate networks can enforce 802.1X authentication, user/device authorization, and per-application access policies. When a guest accesses the Internet, that is **egress from the guest Wi-Fi zone**; when a device connects to an internal application, traffic crosses the access boundary from endpoint into the service network. Both Wi-Fi security and segmentation are necessary because a device that joined an SSID can still be compromised.
 
-## 10. Mô hình hóa mối đe dọa tại các điểm giao cắt
+## 10. Threat modeling at intersection points
 
-Khi vẽ kiến trúc, đánh dấu mỗi lần lưu lượng đi từ một vùng sang vùng khác và hỏi: “Điều gì xảy ra nếu **nguồn bị chiếm quyền**, **yêu cầu bị giả mạo**, hoặc **dịch vụ trung gian cấu hình sai**?”
+When diagramming an architecture, mark every point where traffic moves from one zone to another and ask: "What happens if **the source is compromised**, **the request is forged**, or **an intermediate service is misconfigured**?"
 
-| Kịch bản | Đường tấn công | Biện pháp chính | Điều cần kiểm chứng |
+| Scenario | Attack path | Primary control | What to verify |
 |---|---|---|---|
-| Quét cổng, khai thác dịch vụ công khai | Internet → edge hoặc origin | Chỉ xuất bản cổng cần thiết, hardening, WAF nếu phù hợp | Backend/DB không thể bị truy cập trực tiếp |
-| DDoS và bot gây cạn tài nguyên | Internet → endpoint công khai | Chống DDoS, rate limit, cache, autoscaling có giới hạn | Khả năng chịu tải và phương án ứng cứu |
-| Truy cập đơn hàng của người khác | Client → API hợp lệ | Authentication + authorization theo object | API kiểm quyền trên từng tài nguyên |
-| Giả mạo IP qua forwarding header | Client → reverse proxy → backend | Chỉ tin proxy được chỉ định, chuẩn hóa header | Backend không tin header client tự gửi |
-| SSRF gọi metadata hoặc mạng quản trị | Backend → đích không mong muốn | Kiểm tra URL/redirect/DNS, deny egress, bảo vệ metadata | Không gọi được địa chỉ đặc quyền |
-| Dữ liệu bị gửi tới domain lạ | Workload → Internet | Egress allowlist, DLP theo nhu cầu, log | Cảnh báo đích mới/lưu lượng tăng đột biến |
-| Kẻ tấn công di chuyển từ web sang DB | Backend bị chiếm → vùng dữ liệu | Phân đoạn east–west, quyền DB tối thiểu, audit | Chỉ cổng/credential cần thiết hoạt động |
-| Lưu lượng đi vòng lớp kiểm soát | Internet hoặc backend → đường phụ | Rà soát public IP, route, peering, IPv6, policy | Không tồn tại đường bypass WAF/egress |
+| Port scanning, exploiting public services | Internet → edge or origin | Publish only required ports, hardening, WAF if suitable | Backend/DB cannot be reached directly |
+| DDoS and bots exhausting resources | Internet → public endpoint | DDoS protection, rate limiting, caching, bounded autoscaling | Load resilience and incident response plan |
+| Accessing another user's order | Client → legitimate API | Authentication + object-level authorization | API enforces per-resource permissions |
+| IP spoofing via forwarding headers | Client → reverse proxy → backend | Trust only designated proxies, normalize headers | Backend ignores client-supplied forwarding headers |
+| SSRF calling metadata or management network | Backend → unintended target | Validate URL/redirects/DNS, deny egress, harden metadata | Privileged addresses cannot be called |
+| Data sent to unknown domains | Workload → Internet | Egress allowlist, DLP as needed, logging | Alerts on new destinations/traffic spikes |
+| Attacker pivots from web to DB | Compromised backend → data zone | East–west segmentation, least-privilege DB, audit | Only required ports/credentials work |
+| Traffic bypassing control layers | Internet or backend → side path | Audit public IPs, routes, peering, IPv6, policies | No WAF/egress bypass path exists |
 
-Đánh giá rủi ro không kết thúc tại ranh giới “Internet → DMZ”. Những kết nối **east–west** sau khi ứng dụng bị xâm nhập thường quyết định khả năng lan rộng và mức độ mất dữ liệu. Do đó, cần xây cả ingress, egress và phân đoạn nội bộ như một hệ thống chính sách thống nhất.
+Risk assessment does not end at the "Internet → DMZ" boundary. **East–west** connections after an application is compromised often determine blast radius and data loss severity. Therefore, ingress, egress, and internal segmentation must be built as one unified policy system.
 
-## 11. Quan sát và xử lý sự cố
+## 11. Observing and troubleshooting
 
-Một bản ghi flow lý tưởng cho điều tra có: timestamp, vùng/nguồn/đích, IP và cổng nguồn/đích, giao thức, action (allow/deny), rule ID, số byte/gói, danh tính workload khi có, trạng thái/kết quả và nơi thu thập. Với HTTP, bổ sung host/path (phù hợp chính sách bảo vệ dữ liệu), request ID, status code, thời gian xử lý, user/service identity. Với DNS, ghi tên truy vấn và kết quả; với TLS có thể ghi phiên bản/chứng chỉ/SNI **nếu thông tin đó quan sát được**.
+An ideal flow record for investigation contains: timestamp, source/destination zone, source and destination IPs and ports, protocol, action (allow/deny), rule ID, bytes/packets, workload identity when available, status/outcome, and collection point. For HTTP, add host/path (consistent with data-protection policy), request ID, status code, processing time, and user/service identity. For DNS, record queried name and result; for TLS, version/certificate/SNI may be logged **if observable**.
 
-Ví dụ khi API public trả lỗi kết nối:
+Example when a public API returns connection errors:
 
-1. Xác minh DNS trỏ tới edge đúng, rồi kiểm tra TLS và chứng chỉ ở từng chặng.
-2. Đối chiếu access log CDN/WAF/gateway với request ID; tìm rule chặn, HTTP status và upstream timeout.
-3. Kiểm tra route table, firewall/security group/network policy giữa gateway và backend; xác minh cổng đích thực sự lắng nghe.
-4. Nếu backend kết nối tới bên thứ ba thất bại, kiểm tra DNS resolver, egress proxy, NAT, allowlist và kết nối TLS outbound.
-5. So sánh log ở **trước và sau ranh giới**; lưu ý SNAT/DNAT làm thay đổi IP/port quan sát được. Đồng bộ đồng hồ giữa các thành phần để nối chuỗi sự kiện.
+1. Verify DNS points to the right edge, then check TLS and certificates at each leg.
+2. Correlate CDN/WAF/gateway access logs by request ID; look for blocking rules, HTTP status codes, and upstream timeouts.
+3. Check route tables, firewalls/security groups/network policies between gateway and backend; verify the destination port is actually listening.
+4. If the backend fails to reach a third party, check DNS resolvers, egress proxies, NAT, allowlists, and outbound TLS connectivity.
+5. Compare logs **before and after the boundary**; remember SNAT/DNAT changes observed IP/ports. Synchronize clocks across components to reconstruct the event timeline.
 
-Trên máy Linux trong **môi trường lab được phép**, có thể quan sát tuyến và metadata kết nối:
+On a Linux host in an **authorized lab environment**, paths and connection metadata can be observed:
 
 ```bash
-# Kiểm tra tuyến đi tới một IP đích ví dụ
+# Check expected route to an example destination IP
 ip route get 1.1.1.1
 
-# Quan sát DNS thông thường và TCP/443 tại host
-# (cần quyền phù hợp; HTTPS không hiện nội dung HTTP đã mã hóa)
+# Observe ordinary DNS and TCP/443 on the host
+# (requires appropriate privileges; HTTPS does not reveal encrypted HTTP content)
 sudo tcpdump -ni any 'udp port 53 or tcp port 443'
 ```
 
-Các công cụ này chỉ thấy lưu lượng tại điểm bắt gói. Trong cloud/Kubernetes, packet có thể bị thay đổi địa chỉ hoặc xử lý ở hạ tầng mạng ngoài host; cần đối chiếu với flow log của nền tảng. Khi lưu PCAP, giới hạn phạm vi, thời gian, quyền truy cập và bảo vệ dữ liệu nhạy cảm.
+These tools see traffic only at the capture point. In cloud/Kubernetes environments, packets may undergo address translation or off-host network processing; correlate with platform flow logs. When saving PCAPs, restrict scope, duration, access rights, and protect sensitive data.
 
-**Chỉ số nên theo dõi:** số kết nối bị từ chối theo rule/zone, lượng request ingress và mã lỗi, latency qua gateway, số đích egress mới, traffic outbound bất thường, tỷ lệ cảnh báo WAF/IPS sai và các kết nối trái với ma trận đã duyệt. Một rule có log “allow” không chứng minh ứng dụng đã xác thực người dùng thành công; phải tương quan cả log ứng dụng.
+**Metrics to monitor:** denied connection counts by rule/zone, ingress request volume and error codes, latency across gateways, new egress destinations, anomalous outbound volume, WAF/IPS false-positive rates, and connections deviating from the approved matrix. A firewall log showing "allow" does not prove the application authenticated the user; correlate application logs as well.
 
-## 12. Bài tập thiết kế: dịch vụ đặt hàng
+## 12. Design exercise: ordering service
 
-Hệ thống gồm bốn thành phần: ứng dụng web công khai, API trong subnet riêng, PostgreSQL trong vùng dữ liệu và dịch vụ thanh toán bên thứ ba. Nhóm vận hành kết nối từ xa.
+A system has four components: a public web application, an API in a private subnet, PostgreSQL in a data zone, and a third-party payment service. Operations staff connect remotely.
 
-**Yêu cầu:** người dùng chỉ truy cập HTTPS; database không được kết nối trực tiếp từ Internet; API chỉ gọi API thanh toán đã được duyệt; quản trị viên truy cập qua kênh có xác thực mạnh. Hãy thực hiện:
+**Requirements:** users access only over HTTPS; the database must not accept direct Internet connections; the API calls only the approved payment API; administrators connect through a strongly authenticated channel. Complete the following:
 
-1. Vẽ sơ đồ các vùng Internet, edge, ứng dụng, dữ liệu, egress và quản trị; đánh dấu mọi ranh giới tin cậy.
-2. Lập ma trận với nguồn/đích, cổng, danh tính, quyết định allow/deny, rule owner và log cần có.
-3. Chỉ rõ nơi TLS kết thúc, nơi token được xác minh, cách giới hạn quyền database và cách tránh truy cập origin bỏ qua WAF.
-4. Liệt kê các test tích cực và tiêu cực: HTTPS vào edge hoạt động; Internet không tới DB; API không gọi được domain ngoài allowlist; user A không đọc được đơn hàng của user B; thiết bị không đủ điều kiện không thể vào kênh quản trị.
-5. Xác định log nào giúp chứng minh từng test; giải thích vì sao NAT, VPN hoặc một rule security group đơn lẻ chưa đủ để đáp ứng mọi yêu cầu.
+1. Draw a diagram with Internet, edge, application, data, egress, and management zones; mark all trust boundaries.
+2. Build a matrix with source/destination, port, identity, allow/deny decision, rule owner, and required logs.
+3. Specify where TLS terminates, where tokens are verified, how database privileges are restricted, and how direct-to-origin access bypassing the WAF is prevented.
+4. List positive and negative tests: HTTPS to edge succeeds; Internet cannot reach DB; API cannot call domains outside the allowlist; user A cannot read user B's order; non-compliant devices cannot enter the management channel.
+5. Identify which logs prove each test; explain why NAT, a VPN, or a single security group rule alone is insufficient to satisfy all requirements.
 
-**Gợi ý đáp án:** Internet → HTTPS edge/gateway → API riêng → PostgreSQL riêng; API → proxy/firewall egress → nhà cung cấp; người vận hành → VPN/ZTNA → bastion/ứng dụng quản trị được phân quyền. Rule mở theo nguồn và đích cụ thể; chặn direct-origin, direct-to-DB và direct egress; xác thực/ủy quyền vẫn thực hiện tại ứng dụng và DB. Kiểm chứng bằng access log, authentication/audit log, flow log, DNS log và log egress tương ứng.
+**Suggested answer:** Internet → HTTPS edge/gateway → private API → private PostgreSQL; API → egress proxy/firewall → provider; operators → VPN/ZTNA → bastion/authorized management app. Rules open by specific source and destination; block direct-origin, direct-to-DB, and direct egress; authentication/authorization still occur at the application and DB. Verify with access logs, authentication/audit logs, flow logs, DNS logs, and egress logs accordingly.
 
-## 13. Những lỗi tư duy thường gặp và ghi nhớ
+## 13. Common thinking traps and takeaways
 
-- **“Có firewall biên là đủ”:** ingress chỉ là một phần; egress, kết nối east–west và quyền truy cập ứng dụng cũng cần kiểm soát.
-- **“Tất cả lưu lượng trong VPC đều tin cậy”:** mạng riêng không bảo đảm danh tính hoặc mục đích của workload; nguy cơ di chuyển ngang vẫn tồn tại.
-- **“NAT hoặc VPN tương đương policy bảo mật”:** NAT xử lý địa chỉ; VPN xử lý kết nối/tunnel; rule truy cập, xác thực và phân quyền là các việc riêng.
-- **“443 nghĩa là HTTPS an toàn”:** cổng không chứng minh ứng dụng hoặc đích hợp lệ; cần kiểm tra TLS, danh tính, chính sách đích và quyền nghiệp vụ.
-- **“WAF nhìn thấy mọi yêu cầu”:** phụ thuộc vị trí chấm dứt TLS, đường traffic thực tế và cấu hình; cần chống bypass và kiểm soát ở ứng dụng.
-- **“Chỉ cần log ở firewall”:** điều tra thường phải tương quan route, NAT, proxy, DNS, WAF, danh tính và application audit.
+- **"A perimeter firewall is enough":** ingress is only one part; egress, east–west connections, and application permissions also require control.
+- **"All traffic inside a VPC is trusted":** a private network does not guarantee workload identity or intent; lateral movement risk still exists.
+- **"NAT or VPN equals a security policy":** NAT handles addressing; VPN handles connectivity/tunnels; access rules, authentication, and authorization are separate concerns.
+- **"443 means secure HTTPS":** a port does not prove a valid application or destination; verify TLS, identity, destination policy, and business permissions.
+- **"The WAF sees every request":** depends on TLS termination placement, actual traffic paths, and configuration; prevent bypass and enforce controls in the application.
+- **"Firewall logs alone are enough":** investigations often require correlating routes, NAT, proxies, DNS, WAF, identity, and application audits.
 
-Khi đánh giá một luồng north–south, hãy luôn trả lời được **năm câu hỏi**: *Nó bắt đầu ở đâu? Đi qua ranh giới nào? Ai được phép thực hiện? Kiểm soát nằm ở đâu? Log nào chứng minh kết quả?* Đây là nền tảng để phân tích lưu lượng, mô hình hóa mối đe dọa, giám sát xâm nhập và thiết kế kiến trúc mạng an toàn từ firewall, VPN, IDS/IPS đến cloud và hạ tầng ứng dụng hiện đại.
+When evaluating any north–south flow, always be able to answer **five questions**: *Where does it start? Which boundary does it cross? Who is permitted to perform it? Where is the control enforced? Which logs prove the outcome?* This is the foundation for traffic analysis, threat modeling, intrusion monitoring, and designing secure network architectures from firewalls, VPNs, and IDS/IPS to cloud and modern application infrastructure.

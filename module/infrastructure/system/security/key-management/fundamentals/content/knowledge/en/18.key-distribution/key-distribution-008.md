@@ -1,32 +1,32 @@
-# Key distribution giữa region — Phân phối khóa mật mã an toàn giữa các vùng
+# Cross-Region Key Distribution — Securely Distributing Cryptographic Keys Across Regions
 
-Trong chương **Key distribution** của module **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS**, **key distribution giữa region** là quá trình làm cho một khóa mật mã, khả năng sử dụng khóa, hoặc vật liệu khóa **đã được bảo vệ** có thể phục vụ các ứng dụng tại **nhiều vùng triển khai (region)** theo một chính sách đã được phê duyệt. Bài toán này phổ biến khi xây dựng hệ thống đa vùng để giảm độ trễ, mở rộng năng lực, bảo đảm tính sẵn sàng và khôi phục thảm họa.
+In the **Key distribution** chapter of the `SECURITY_KEY_MANAGEMENT_FUNDAMENTALS` module, **cross-region key distribution** is the process of enabling a cryptographic key, key-usage capability, or **protected** key material to serve applications across **multiple deployment regions** under an approved policy. This problem arises commonly when building multi-region systems to cut latency, scale capacity, ensure availability, and support disaster recovery.
 
-Tuy nhiên, từ “phân phối khóa” rất dễ gây hiểu nhầm. **Không phải mọi khóa đều nên được copy thành cùng một secret ở nhiều nơi**. Đôi khi chỉ cần phân phối **public verification key**; đôi khi cần cho phép region B **unwrap một DEK** bằng KEK tại B; có hệ KMS hỗ trợ bản sao khóa liên vùng được quản lý; có HSM không cho export private key ở dạng rõ; có hệ thống chỉ được phép lưu và xử lý khóa trong một vùng pháp lý xác định.
+However, the phrase "key distribution" is easily misunderstood. **Not every key should be copied as the identical secret to multiple locations.** Sometimes only the **public verification key** needs distribution; sometimes region B needs permission to **unwrap a DEK** using a KEK in B; some KMS platforms support managed cross-region key replicas; some HSMs disallow exporting private keys in plaintext; and some systems may store and process keys only inside a specific legal jurisdiction.
 
-**Nguyên tắc trung tâm:** lựa chọn cách phân phối phụ thuộc vào **loại khóa, mục đích, exportability, trust boundary, data residency, IAM, cryptoperiod và mô hình dự phòng**. Một khóa được bảo vệ tốt trong HSM/KMS vẫn có thể bị lạm dụng nếu tài khoản đa vùng có quyền `Sign` hoặc `Decrypt` quá rộng. Một bản sao được truyền bằng TLS cũng không tự an toàn nếu bên nhận không được xác thực hoặc khóa bị import vào một miền yếu hơn.
+**Central principle:** choosing a distribution approach depends on **key type, purpose, exportability, trust boundary, data residency, IAM, cryptoperiod, and failover model**. A well-protected key in an HSM/KMS can still be abused if a multi-region account holds overly broad `Sign` or `Decrypt` permissions. A copy sent over TLS is not secure either if the recipient is unauthenticated or the key is imported into a weaker domain.
 
-Bài học kết nối phân phối khóa giữa các region với **vòng đời khóa từ tạo, cấp phát, lưu trữ, sử dụng, xoay vòng, thu hồi đến hủy**, mật mã đối xứng/bất đối xứng, chữ ký số, KMS/HSM, **envelope encryption**, phân quyền và kiểm toán trong thiết kế hệ thống bảo vệ khóa.
+This lesson connects cross-region key distribution with the **key lifecycle from generation, provisioning, storage, usage, rotation, and revocation to destruction**, symmetric/asymmetric cryptography, digital signatures, KMS/HSM, **envelope encryption**, authorization, and auditing in key-protection system design.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After completing this lesson, you will be able to:
 
-- Phân biệt **replication của dữ liệu**, **replication của key material**, **rewrap DEK**, **key import/export**, **phân phối public key** và **ủy quyền sử dụng một khóa từ xa**.
-- Chọn giữa **managed multi-region key**, **KEK độc lập theo region**, **key reference từ xa** và **HSM key ceremony** theo yêu cầu.
-- Giải thích sự khác nhau giữa **DEK**, **KEK**, **private signing key**, **public verification key**, **HMAC key** và **key handle** khi phân phối.
-- Mô tả luồng **regional rewrap** mà không xuất plaintext KEK/private key, cùng các giới hạn API/provider.
-- Thiết kế xác thực giữa hệ thống, **mTLS, workload identity, IAM/ABAC, encryption context, key provenance** và metadata có integrity.
-- Xử lý các vấn đề **version drift, rotation, revocation, failover, split-brain, replication lag, cache và AES-GCM nonce uniqueness** giữa nhiều region.
-- Xác định **data/key residency**, phạm vi pháp lý, yêu cầu audit, backup/DR và điều kiện hủy key version cũ.
-- Đọc ví dụ **Java 17** mô phỏng policy gate cho yêu cầu phân phối khóa và biết giới hạn của nó.
-- Lập runbook và kiểm thử âm tính cho **key distribution đa vùng**.
+- Distinguish **data replication**, **key material replication**, **DEK rewrap**, **key import/export**, **public-key distribution**, and **remote key-usage delegation**.
+- Choose between **managed multi-region keys**, **region-independent KEKs**, **remote key references**, and **HSM key ceremonies** based on requirements.
+- Explain differences among **DEKs**, **KEKs**, **private signing keys**, **public verification keys**, **HMAC keys**, and **key handles** during distribution.
+- Describe a **regional rewrap** flow without exporting plaintext KEKs/private keys, along with API/provider limitations.
+- Design inter-system authentication, **mTLS, workload identities, IAM/ABAC, encryption context, key provenance**, and integrity-protected metadata.
+- Handle **version drift, rotation, revocation, failover, split-brain, replication lag, caches, and AES-GCM nonce uniqueness** across regions.
+- Determine **data/key residency**, legal scopes, audit requirements, backup/DR, and conditions for destroying old key versions.
+- Read a **Java 17** example simulating a policy gate for cross-region key distribution requests and recognize its limitations.
+- Establish runbooks and negative tests for **multi-region key distribution**.
 
-## 2. Region là gì và phân phối cái gì?
+## 2. What Is a Region and What Is Being Distributed?
 
-Trong ngữ cảnh này, một **region** là một đơn vị triển khai tương đối độc lập về hạ tầng, mạng, failure domain, quyền vận hành hoặc địa lý. Một region cloud có thể chứa nhiều availability zone; một trung tâm dữ liệu tự quản cũng có thể được coi là một vùng vận hành. **Ranh giới region không nhất thiết trùng biên giới quốc gia**.
+In this context, a **region** is a relatively independent deployment unit regarding infrastructure, networking, failure domains, operational permissions, or geography. A cloud region can contain multiple availability zones; a self-managed data center can also serve as an operational region. **Region boundaries do not necessarily match national borders.**
 
-Một hệ thống có thể đặt dữ liệu ở:
+A system might place data in:
 
 ```text
 Region A — primary writer
@@ -35,194 +35,194 @@ Region A — primary writer
 Region B — warm standby
   App-B, DataStore-B, KMS-B, KeyRegistry-B
 
-Region C — analytics hoặc audit
-  App-C, DataStore-C, policy quyền riêng
+Region C — analytics or audit
+  App-C, DataStore-C, separate permission policies
 ```
 
-Từ đây phát sinh ít nhất **sáu đối tượng phân phối** khác nhau:
+This introduces at least **six distinct objects of distribution**:
 
-| Đối tượng | Có phải key material bí mật? | Ví dụ | Cách xử lý thường gặp |
+| Object | Secret key material? | Example | Typical handling |
 | --- | --- | --- | --- |
-| **Ciphertext của dữ liệu** | Không phải key; nội dung vẫn nhạy cảm. | File hóa đơn đã mã hóa. | Replicate object/database theo data policy. |
-| **Wrapped/encrypted DEK** | DEK đã bảo vệ, vẫn là tài sản bảo mật. | `wrappedDek` trong envelope. | Có thể replicate kèm ciphertext hoặc rewrap theo region. |
-| **KEK/root key material** | **Có, nhạy cảm cao.** | KEK của KMS-A. | Không export raw mặc định; dùng replica được provider hỗ trợ hoặc key riêng ở B. |
-| **Private signing/recipient key** | **Có, rất nhạy cảm.** | Private Ed25519/RSA. | HSM/KMS capability hoặc backup/import được phê duyệt; tránh copy file. |
-| **Public key/certificate/JWKS** | Không phải bí mật, nhưng cần trust. | Public verification key của issuer. | Phân phối qua kênh đáng tin, kiểm tra nguồn gốc/phiên bản. |
-| **Key reference và policy metadata** | Không phải raw secret; là metadata nhạy cảm. | Key ID, version, tenant, purpose. | Đồng bộ có xác thực, chống rollback và phân quyền. |
+| **Data ciphertext** | Not a key; content remains sensitive. | Encrypted invoice file. | Replicate object/database per data policy. |
+| **Wrapped/encrypted DEK** | Protected DEK; still a security asset. | `wrappedDek` in envelope. | Can replicate with ciphertext or rewrap by region. |
+| **KEK/root key material** | **Yes, high sensitivity.** | KMS-A's KEK. | Never raw-export by default; use provider-supported replicas or dedicated keys in B. |
+| **Private signing/recipient key** | **Yes, very sensitive.** | Ed25519/RSA private key. | HSM/KMS capability or approved backup/import; avoid copying files. |
+| **Public key/certificate/JWKS** | Not secret, yet requires trust. | Issuer's public verification key. | Distribute via trusted channel; verify provenance/version. |
+| **Key reference and policy metadata** | Not raw secrets; sensitive metadata. | Key ID, version, tenant, purpose. | Synchronize with authentication, anti-rollback, and access control. |
 
-**Một bản dữ liệu được replicate sang B không có nghĩa B đã có quyền giải mã nó**. Ngược lại, nếu B được cấp quyền gọi `Decrypt` tới KEK ở A qua mạng, B có khả năng đọc dữ liệu **mà không cần có bản sao KEK tại B**. Hai kiến trúc có yêu cầu availability và residency rất khác nhau.
+**Data replicated to B does not mean B has permission to decrypt it.** Conversely, if B is authorized to call `Decrypt` against A's KEK over the network, B can read the data **without holding a KEK copy in B**. The two architectures have very different availability and residency profiles.
 
-### 2.1. Đặt câu hỏi trước khi chọn kỹ thuật
+### 2.1. Questions to Ask Before Choosing a Technique
 
-1. Region B cần **mã hóa mới**, **giải mã lịch sử**, **ký mới**, **verify** hay chỉ giữ ciphertext để phục hồi?
-2. Khóa cần phân phối là **DEK, KEK, private key, public key, HMAC secret hay một reference**?
-3. Secret có được phép **export/import** không? Cấu hình KMS/HSM có hỗ trợ **managed replica** không?
-4. Ràng buộc **quốc gia, tenant, hợp đồng, data residency và key sovereignty** cho phép thao tác gì?
-5. Sau khi A mất hoàn toàn, B phải hoạt động độc lập trong bao lâu? Mục tiêu **RTO/RPO** ra sao?
-6. Nếu một region bị xâm nhập, có chấp nhận **cùng key material** làm tăng blast radius trên các vùng còn lại không?
-7. Policy có yêu cầu quorum/dual control, local approval hoặc tách key admin khỏi crypto user không?
-8. Khi thu hồi quyền ở A, B phải dừng sử dụng khóa trong khoảng thời gian tối đa nào?
+1. Does Region B need **new encryption**, **historical decryption**, **new signing**, **verification**, or only cold ciphertext storage for recovery?
+2. Is the distributed key a **DEK, KEK, private key, public key, HMAC secret, or reference**?
+3. May the secret be **exported/imported**? Does the KMS/HSM configuration support **managed replicas**?
+4. What do **country, tenant, contract, data residency, and key sovereignty** constraints allow?
+5. After complete loss of A, how long must B operate independently? What are the **RTO/RPO** targets?
+6. If one region is compromised, is **sharing identical key material** acceptable given the blast radius on other regions?
+7. Does policy require quorum/dual control, local approval, or separating key admins from crypto users?
+8. When revoking permissions in A, within what maximum timeframe must B stop using the key?
 
-Các câu trả lời quyết định mô hình phân phối; không bắt đầu bằng câu “hãy copy keystore sang tất cả region”.
+The answers dictate the distribution model; never start with "let's copy the keystore to every region".
 
-## 3. Bốn mô hình kiến trúc phổ biến
+## 3. Four Common Architectural Models
 
-### 3.1. Mô hình A — Managed multi-region key / key replica
+### 3.1. Model A — Managed Multi-Region Key / Key Replica
 
-Một số KMS hỗ trợ một **nhóm khóa logic có bản sao tại nhiều vùng** theo khả năng cụ thể của provider. Provider chịu trách nhiệm tạo/đồng bộ material hoặc duy trì quan hệ replica. Cách triển khai và những thuộc tính có thể đồng bộ **không giống nhau giữa các nhà cung cấp**.
+Some KMS platforms support a **logical key group with replicas across multiple regions** per specific provider capabilities. The provider generates/synchronizes material or maintains the replica relationship. Implementations and synchronized attributes **differ across vendors**.
 
 ```mermaid
 flowchart LR
     MA["Application Region A"] --> KA["KMS Region A: Key A"]
     MB["Application Region B"] --> KB["KMS Region B: Key B / managed replica"]
-    KA <-->|"Managed key material relationship nếu provider hỗ trợ"| KB
+    KA <-->|"Managed key material relationship if provider-supported"| KB
     DA["Ciphertext A"] --> DB["Data replica B"]
-    KB --> RB["Decrypt/Sign theo policy B"]
+    KB --> RB["Decrypt/Sign per Policy B"]
 ```
 
-**Ưu điểm có thể có:** hoạt động cryptographic locally, giảm phụ thuộc network giữa vùng, hỗ trợ failover thuận tiện.
+**Potential advantages:** local cryptographic operations, reduced cross-region network dependency, convenient failover.
 
-**Rủi ro và điều kiện:** phải xác minh **key material có thực sự giống nhau không**, identity của key, algorithm, quyền IAM, state, alias, rotation và policy **được replicate hay cần cấu hình riêng**. Không mặc định disable/deny ở A **tức thời** áp dụng cho B. Nếu key material trùng nhau, **compromise material** có thể ảnh hưởng tất cả replicas.
+**Risks and conditions:** verify **whether key material is genuinely identical**, and whether key identities, algorithms, IAM permissions, states, aliases, rotations, and policies **replicate automatically or require per-region setup**. Never assume disabling/denying in A **instantly** takes effect in B. If key material is shared, **material compromise** can impact all replicas.
 
-**Điểm kiểm chứng:** security policy/provider docs của đúng dịch vụ, vùng, API, mode, key type và trạng thái thực tế; không dùng cụm từ “multi-region” làm bằng chứng tính năng.
+**Verification point:** security policies/provider docs for the exact service, region, API, mode, key type, and live state; never treat the phrase "multi-region" as proof of capability.
 
-### 3.2. Mô hình B — KEK độc lập theo region + regional rewrap
+### 3.2. Model B — Region-Independent KEKs + Regional Rewrap
 
-Mỗi region giữ một **KEK khác nhau**; ciphertext dữ liệu dùng DEK, còn DEK được bọc theo KEK mà region cần sử dụng.
+Each region maintains a **separate KEK**; data ciphertext uses a DEK, and the DEK is wrapped under whichever KEK the region uses.
 
 ```mermaid
 flowchart LR
-    D["Payload: AEAD(DEK, data)"] --> OA["Envelope A: wrapped DEK dưới KEK-A"]
+    D["Payload: AEAD(DEK, data)"] --> OA["Envelope A: wrapped DEK under KEK-A"]
     OA --> BR["Authorized rewrap bridge / KMS workflow"]
-    BR --> OB["Envelope B: wrapped DEK dưới KEK-B"]
+    BR --> OB["Envelope B: wrapped DEK under KEK-B"]
     KA["KMS-A: KEK-A"] --> BR
     KB["KMS-B: KEK-B"] --> BR
-    OB --> R["Region B decrypt payload bằng cùng DEK"]
+    OB --> R["Region B decrypts payload using same DEK"]
 ```
 
-**Ưu điểm:** tách KEK theo vùng, policy/owner và quyền rõ ràng; có thể giữ **ciphertext payload không đổi** khi chỉ rewrap cùng DEK.
+**Advantages:** isolates KEKs by region with clear policies/owners/permissions; can leave **data ciphertext unchanged** when only rewrapping the same DEK.
 
-**Điều kiện:** phải có **đường chuyển DEK được bảo vệ thực sự**. Không được suy rằng một API `ReEncrypt` của provider tự động chuyển ciphertext giữa **hai KMS khác region hoặc khác tài khoản**. Một số dịch vụ hỗ trợ chuyển đổi trong phạm vi nhất định; ở trường hợp khác cần thiết kế một **secure rewrap bridge**, ví dụ KMS/HSM-to-HSM protected key transfer, key wrapping bằng public key được xác thực của đích, hoặc một workflow đã được đánh giá. **Không export plaintext KEK** và không truyền DEK rõ qua các hệ thống trung gian không được phép.
+**Conditions:** requires a **genuinely protected DEK transfer path**. Never assume a provider's `ReEncrypt` API automatically converts ciphertexts across **different KMS regions or accounts**. Some services support conversions within defined scopes; elsewhere, design a **secure rewrap bridge**, such as KMS/HSM-to-HSM protected key transfer, wrapping with an authenticated target public key, or an evaluated workflow. **Never export plaintext KEKs** and never route plaintext DEKs through unauthorized intermediaries.
 
-**Lưu ý:** B có thể có DEK rõ trong RAM khi decrypt payload theo quyền, dù KEK-B vẫn non-exportable.
+**Note:** B may hold the plaintext DEK in RAM when authorized to decrypt payloads, even though KEK-B stays non-exportable.
 
-### 3.3. Mô hình C — Không replicate secret; sử dụng KMS/HSM từ xa
+### 3.3. Model C — Do Not Replicate Secrets; Use Remote KMS/HSM
 
-Region B giữ **key reference** và gọi crypto operations qua KMS/HSM đặt ở A.
+Region B holds a **key reference** and invokes cryptographic operations against KMS/HSM located in A.
 
 ```text
 App-B  -- authenticated API / policy --> KMS/HSM-A
   |
-  +-- không có local KEK copy
-  +-- vẫn có khả năng Sign/Decrypt nếu được cấp quyền
+  +-- no local KEK copy
+  +-- still able to Sign/Decrypt if granted permission
 ```
 
-**Ưu điểm:** không mở rộng số bản sao material; phù hợp khi chính sách yêu cầu **khóa chỉ tồn tại ở một miền**.
+**Advantages:** avoids multiplying material copies; fits policies requiring **keys to reside in a single domain**.
 
-**Đánh đổi:** region B phụ thuộc vào kết nối tới A, latency, quota, availability và chính sách cross-border processing. Trong một số trường hợp, B có thể đọc plaintext sau API ở A, nghĩa là **data residency/compliance** vẫn cần xem xét dù key material không rời A.
+**Trade-offs:** Region B depends on connectivity to A, latency, quotas, availability, and cross-border processing rules. In some cases, B receives plaintext after calling A's API, meaning **data residency/compliance** still needs review even though key material never left A.
 
-### 3.4. Mô hình D — Chỉ phân phối public key, certificate hoặc signed trust manifest
+### 3.4. Model D — Distribute Only Public Keys, Certificates, or Signed Trust Manifests
 
-Trong hệ thống xác minh chữ ký, nhiều region chỉ cần **public verification key**, không cần private signing key.
+In signature-verification systems, multiple regions need only the **public verification key**, never the private signing key.
 
 ```text
 Signer (Region A):
   private signing key -> HSM/KMS-A
 
 Verifiers (A, B, C):
-  public key/certificate/JWKS từ nguồn tin cậy
+  public key/certificate/JWKS from trusted source
   verify signature, issuer, algorithm, key version
 ```
 
-**Ưu điểm:** không phải replicate private signing key, giảm blast radius. **Yêu cầu:** bảo vệ tính xác thực, integrity và freshness của public key/trust. Nếu attacker tráo JWKS/trust anchor ở B, họ có thể khiến B chấp nhận chữ ký sai nguồn.
+**Advantages:** avoids replicating private signing keys, shrinking blast radius. **Requirement:** protect authenticity, integrity, and freshness of public keys/trust. If an attacker tampers with JWKS/trust anchors in B, they can trick B into accepting forged signatures.
 
-### 3.5. Bảng lựa chọn nhanh
+### 3.5. Quick Selection Table
 
-| Yêu cầu | Mô hình thường cân nhắc | Điều kiện giới hạn |
+| Requirement | Model typically considered | Limiting conditions |
 | --- | --- | --- |
-| Hai region phải decrypt locally, provider có managed replication phù hợp. | **A — managed replica**. | Xác nhận policy, key states và material relationship của provider. |
-| Muốn KEK tách theo từng region, ciphertext payload giữ nguyên. | **B — regional rewrap**. | Phải có cơ chế chuyển DEK được bảo vệ, IAM và metadata. |
-| Key material không được rời một HSM/vùng. | **C — remote cryptographic operations** nếu compliance cho phép. | Tính sẵn sàng, latency và quyền truy cập từ vùng khác. |
-| Region B chỉ verify JWT/artifact. | **D — public key/trust distribution**. | Nguồn public key, issuer và revocation freshness. |
-| HSM private key cực nhạy, cần DR local. | **A hoặc backup/key ceremony chuyên biệt** nếu module hỗ trợ và policy cho phép. | Không thể tự copy plaintext private key. |
-| Region B chỉ giữ cold ciphertext backup. | **Replicate ciphertext + wrapped DEK + metadata**. | Xác minh đường khôi phục KEK/DEK sau thảm họa. |
+| Both regions must decrypt locally; provider has suitable managed replication. | **A — managed replica**. | Verify provider policies, key states, and material relationships. |
+| Want region-isolated KEKs while keeping data ciphertext unchanged. | **B — regional rewrap**. | Requires protected DEK transfer, IAM, and metadata. |
+| Key material must not leave one HSM/region. | **C — remote cryptographic operations** if compliance permits. | Availability, latency, and cross-region access controls. |
+| Region B only verifies JWTs/artifacts. | **D — public key/trust distribution**. | Public key provenance, issuer, and revocation freshness. |
+| Highly sensitive HSM private key needing local DR. | **A or dedicated backup/key ceremony** if module supports and policy allows. | Cannot simply copy plaintext private key. |
+| Region B only holds cold ciphertext backups. | **Replicate ciphertext + wrapped DEK + metadata**. | Verify post-disaster KEK/DEK recovery path. |
 
-## 4. Nguyên tắc bảo mật khi truyền khóa qua trust boundary
+## 4. Security Principles When Transferring Keys Across Trust Boundaries
 
-“Region A và Region B cùng thuộc một công ty” **không có nghĩa mọi máy hai vùng thuộc cùng miền tin cậy**. Phân phối khóa là một **hành động đặc quyền**, cần xác định bên gửi, bên nhận, loại material và ranh giới được phép.
+"Region A and Region B belong to the same company" **does not mean every host in both regions shares the same trust domain**. Key distribution is a **privileged action** requiring explicit sender, recipient, material type, and allowed boundaries.
 
-### 4.1. Sáu thuộc tính cần bảo đảm
+### 4.1. Six Properties to Guarantee
 
-- **Confidentiality:** DEK/KEK/private key không bị bên thứ ba đọc trong transit hoặc tại endpoint.
-- **Integrity:** key material và metadata không bị sửa hoặc tráo trong quá trình chuyển.
-- **Authentication:** nguồn và đích được xác thực; không tin endpoint chỉ qua tên DNS/region.
-- **Authorization:** principal được phép chuyển **đúng key, đúng purpose, đúng region, đúng operation**.
-- **Freshness/anti-replay:** không chấp nhận bản phân phối cũ đã thu hồi hoặc key version sai.
-- **Audit/provenance:** biết ai phê duyệt, sử dụng API nào, key origin và kết quả ở region đích.
+- **Confidentiality:** DEKs/KEKs/private keys are unreadable by third parties in transit or at endpoints.
+- **Integrity:** key material and metadata cannot be altered or swapped during transfer.
+- **Authentication:** source and target are verified; never trust an endpoint solely by DNS/region name.
+- **Authorization:** principal is permitted to transfer **the exact key, purpose, region, and operation**.
+- **Freshness/anti-replay:** reject revoked historical distributions or wrong key versions.
+- **Audit/provenance:** track who approved, which API was used, key origin, and outcome in the target region.
 
-### 4.2. Transport security là cần nhưng chưa đủ
+### 4.2. Transport Security Is Necessary but Insufficient
 
-**TLS 1.3/mTLS** có thể giúp bảo vệ kênh truyền và xác thực service, nhưng:
+**TLS 1.3/mTLS** protects channels and authenticates services, yet:
 
-- Nếu endpoint bị chiếm, attacker có thể lấy plaintext mà endpoint xử lý.
-- Nếu private key mTLS bị lộ, attacker có thể giả danh service nếu không có kiểm soát bổ sung.
-- TLS không tạo quyền nghiệp vụ trên mọi key.
-- Lưu secret sau khi tải về vẫn cần KMS/HSM hoặc secret storage/OS security.
-- Không được nhầm “traffic đã TLS” với “được phép export private key từ HSM”.
+- If an endpoint is compromised, attackers can steal plaintext processed there.
+- If an mTLS private key leaks, attackers can impersonate the service absent additional controls.
+- TLS does not confer business permissions on every key.
+- Storing secrets post-download still requires KMS/HSM or secret storage/OS security.
+- Never confuse "traffic uses TLS" with "permitted to export private keys from HSM".
 
-**Bảo vệ material ở tầng ứng dụng**, ví dụ dùng **destination wrapping key** và metadata có xác thực, có thể giảm rủi ro từ các hops trung gian. Nhưng khi dùng recipient public key để wrap, phải xác thực **public key thuộc đúng HSM/service của region B**, có purpose, version, attestation/provenance theo mức yêu cầu.
+**Application-layer material protection**, such as using a **destination wrapping key** and authenticated metadata, mitigates risks from intermediate hops. Yet when wrapping with a recipient public key, verify that the **public key belongs to the exact HSM/service in Region B**, with required purpose, version, and attestation/provenance.
 
-### 4.3. Không dùng các kênh phân phối không kiểm soát
+### 4.3. Never Use Uncontrolled Distribution Channels
 
-Không nên gửi raw DEK/KEK/private key qua:
+Never send raw DEKs/KEKs/private keys via:
 
-- Ticket, chat, email, spreadsheet hoặc file share thông thường.
-- URL query string, command-line arguments, build log hoặc telemetry.
-- Một Kubernetes Secret YAML đưa vào repository mà chỉ có Base64 encoding.
-- Container image, package artifact, config snapshot hoặc sao lưu chung không có bảo vệ riêng.
-- Một API “admin download key” không có IAM, approval, key scope và audit.
-- SSH/SCP thủ công giữa hosts mà người vận hành không kiểm soát nơi file nằm, quyền file và bản sao còn sót.
+- Tickets, chat, email, spreadsheets, or ordinary file shares.
+- URL query strings, command-line arguments, build logs, or telemetry.
+- A Kubernetes Secret YAML committed to a repository with only Base64 encoding.
+- Container images, package artifacts, config snapshots, or unprotected shared backups.
+- An "admin download key" API lacking IAM, approval, key scoping, and auditing.
+- Manual SSH/SCP between hosts where operators lack control over file placement, permissions, and leftover copies.
 
-**Một keystore có mật khẩu cũng không được coi an toàn nếu passphrase được phân phối qua cùng kênh và cùng quyền đọc.**
+**A password-protected keystore is also insecure if the passphrase is distributed over the same channel with the same read permissions.**
 
-## 5. Key distribution theo từng loại khóa
+## 5. Key Distribution by Key Type
 
-| Loại khóa | Điều có thể phân phối | Điều cần tránh |
+| Key type | What may be distributed | What to avoid |
 | --- | --- | --- |
-| **AES DEK** | Wrapped/encrypted DEK hoặc DEK qua secure import protocol được phép. | Ghi raw DEK vào log/object store, dùng DEK cho quá nhiều tenant. |
-| **Symmetric KEK** | Managed replica, HSM backup/import theo policy; tốt hơn là KEK riêng từng vùng khi phù hợp. | Export KEK plaintext để copy giữa KMS instances. |
-| **HMAC key** | Secret được bảo vệ bằng kênh quản lý secret/wrap theo phiên bản và principal. | Chia sẻ cùng HMAC secret qua mọi tenant/region không có lý do. |
-| **Private signing key** | Provider-managed replica hoặc secure HSM transfer theo capability; thường nên giữ ở vùng ký. | Copy file PEM ra các verifier chỉ để kiểm tra chữ ký. |
-| **Public verification key** | Certificate, JWKS, signed trust manifest. | Tin mọi public key do client tự cung cấp hoặc endpoint bị thay. |
-| **Recipient private key / KEM secret key** | Protected backup/import khi scheme/provider cho phép. | Nhầm key agreement public key với secret key; bỏ qua migration ciphertext cũ. |
-| **KMS key ID/alias** | Metadata cấu hình có provenance và version. | Coi key ID là bằng chứng quyền hoặc alias là ref bất biến. |
-| **Root/CA signing key** | Key ceremony/HSM backup theo các kiểm soát đặc biệt. | Dùng quy trình rollout như secret của ứng dụng thường. |
+| **AES DEK** | Wrapped/encrypted DEK or DEK via approved secure import protocol. | Logging raw DEKs or writing to object stores; sharing one DEK across too many tenants. |
+| **Symmetric KEK** | Managed replica, HSM backup/import per policy; preferably region-specific KEKs where appropriate. | Exporting plaintext KEKs to copy across KMS instances. |
+| **HMAC key** | Secret protected via secret-management channels/wrapping by version and principal. | Sharing one HMAC secret across all tenants/regions unnecessarily. |
+| **Private signing key** | Provider-managed replica or secure HSM transfer per capability; ideally keep in signing region. | Copying PEM files to verifiers solely to verify signatures. |
+| **Public verification key** | Certificates, JWKS, signed trust manifests. | Trusting arbitrary client-supplied public keys or hijacked endpoints. |
+| **Recipient private key / KEM secret key** | Protected backup/import when supported by scheme/provider. | Confusing key agreement public keys with secret keys; neglecting old ciphertext migration. |
+| **KMS key ID/alias** | Provenance-verified, versioned config metadata. | Treating key ID as proof of access or aliases as immutable refs. |
+| **Root/CA signing key** | Key ceremonies/HSM backups under special controls. | Rolling out like ordinary app secrets. |
 
-### 5.1. Public key không bí mật nhưng là đối tượng tấn công
+### 5.1. Public Keys Are Not Secret, Yet Are Attack Targets
 
-Một hệ thống có thể đưa public key vào JWKS hoặc certificate store tại tất cả region. Nguy cơ không phải **lộ public key**, mà là **thay public key bằng khóa do attacker kiểm soát** hoặc phát lại một key cũ đã bị thu hồi.
+A system can publish public keys to JWKS or certificate stores in every region. The risk is not **exposing the public key**, but **substituting it with an attacker-controlled key** or replaying a revoked old key.
 
-Với JWT/signature verifier, phải kiểm tra:
+JWT/signature verifiers must check:
 
-1. **Issuer/trust anchor** được cấu hình đáng tin.
-2. **Algorithm allowlist** và key type đúng.
-3. `kid` chỉ là **gợi ý chọn khóa**, không tự xác minh danh tính.
-4. Key version, certificate validity/revocation theo protocol và policy.
-5. Trust update có version, bảo vệ chống rollback và caching đúng thời hạn.
+1. Configured trusted **issuer/trust anchor**.
+2. **Algorithm allowlist** and exact key type.
+3. `kid` is only a **lookup hint**, never identity proof on its own.
+4. Key versions and certificate validity/revocation per protocol and policy.
+5. Versioned trust updates with rollback protection and bounded cache TTLs.
 
-Không tự động tải public key từ URL không tin cậy chỉ vì token tự chứa trường dẫn tới URL đó.
+Never auto-fetch public keys from untrusted URLs just because a token carries a field pointing there.
 
-### 5.2. HMAC distribution đặc biệt hơn public-key crypto
+### 5.2. HMAC Distribution Differs From Public-Key Crypto
 
-Với HMAC, **tất cả bên có cùng secret đều có thể tạo MAC hợp lệ**. Nếu cả A và B cùng giữ HMAC secret, sự cố ở B có thể cho phép giả mạo thông điệp có vẻ đến từ A, trừ khi giao thức có ràng buộc sender/key scope khác.
+With HMAC, **every party holding the same secret can create valid MACs**. If both A and B hold the HMAC secret, a compromise in B can forge messages appearing to come from A, unless the protocol enforces other sender/key-scope bindings.
 
-Nên dùng **secret riêng theo partner, tenant, direction hoặc region** khi threat model yêu cầu, và có rotation/overlap giới hạn. Không mặc định một shared HMAC secret dùng cho mọi vùng làm giảm rủi ro chỉ vì nó được bọc trong KMS.
+Prefer **dedicated secrets per partner, tenant, direction, or region** when required by the threat model, with bounded rotation/overlap. Never assume a single cross-region shared HMAC secret reduces risk merely because it is wrapped in KMS.
 
-## 6. Envelope encryption và phân phối DEK giữa region
+## 6. Envelope Encryption and Cross-Region DEK Distribution
 
-Đây là tình huống phổ biến: data ciphertext đã được replicate từ A sang B, nhưng wrapped DEK ban đầu được bảo vệ bởi KEK-A.
+Common scenario: data ciphertext replicated from A to B, while the wrapped DEK was originally protected by KEK-A.
 
-### 6.1. Phân biệt các đối tượng
+### 6.1. Distinguishing the Objects
 
 ```text
 Region A:
@@ -230,17 +230,17 @@ Region A:
   DEK-42   -- Wrap(KEK-A)     --> wrappedDEK-A
 
 Region B:
-  có thể nhận dataCiphertext-42 và wrappedDEK-A
-  nhưng có mở được hay không tùy KEK availability và quyền
+  may receive dataCiphertext-42 and wrappedDEK-A
+  yet decryptability depends on KEK availability and permissions
 
 Regional migration:
   DEK-42   -- Wrap(KEK-B)     --> wrappedDEK-B
-  dữ liệu đã mã hóa có thể KHÔNG ĐỔI
+  encrypted data can STAY UNCHANGED
 ```
 
-B là một miền bảo vệ mới. **Không được phép mặc định** B có thể unwrap `wrappedDEK-A` bằng `KEK-B`. Điều đó thường **không đúng** khi KEKs khác material, trừ khi provider thiết kế quan hệ đặc biệt.
+B is a new protection domain. **Never assume** B can unwrap `wrappedDEK-A` using `KEK-B`. That is normally **false** when KEKs differ in material, unless the provider explicitly implements a special key relationship.
 
-### 6.2. Luồng regional rewrap được kiểm soát
+### 6.2. Controlled Regional Rewrap Flow
 
 ```mermaid
 sequenceDiagram
@@ -263,20 +263,20 @@ sequenceDiagram
     Registry-->>Owner: Audit outcome, dependencies, replication state
 ```
 
-**Sơ đồ mô tả hợp đồng bảo mật**, không khẳng định mọi KMS có sẵn một API “protected transfer result”. Tùy provider, một số bước sẽ là thao tác re-encrypt nội bộ, wrapping bằng khóa công khai của đích, HSM import/export được bảo vệ hoặc một migration service được phê duyệt. Có sản phẩm **không hỗ trợ chuyển material theo cách yêu cầu**, khi đó cần đổi kiến trúc hoặc **re-encrypt payload** trong miền tin cậy phù hợp.
+**This diagram describes a security contract**, not a claim that every KMS exposes a built-in "protected transfer result" API. Depending on the provider, some steps will be internal re-encrypt calls, wrapping under a target public key, protected HSM import/export, or an approved migration service. Some products **do not support transferring material in the required way**, necessitating an architecture change or **re-encrypting payloads** inside a suitable trust domain.
 
-### 6.3. Rewrap không đồng nghĩa thay DEK
+### 6.3. Rewrap Does Not Mean Replacing the DEK
 
-- **Rewrap:** cùng DEK được bọc dưới KEK mới; data ciphertext có thể giữ nguyên.
-- **Re-encrypt:** dùng DEK mới để mã hóa lại payload với nonce/tag và metadata mới.
-- **Copy envelope:** mang nguyên wrapped DEK cũ sang B; vẫn cần đúng KEK hoặc key replica có khả năng unwrap nó.
-- **Replicate KEK:** nếu provider thực sự hỗ trợ cùng material và scheme, B có thể unwrap ciphertext được tạo dưới một key tương thích; phải kiểm tra key IDs và API semantics.
+- **Rewrap:** the same DEK is wrapped under a new KEK; data ciphertext can remain unchanged.
+- **Re-encrypt:** a new DEK re-encrypts the payload with fresh nonce/tag and metadata.
+- **Copy envelope:** carries the old wrapped DEK unchanged to B; still needs the exact KEK or key replica able to unwrap it.
+- **Replicate KEK:** if the provider genuinely supports identical material and schemes, B can unwrap ciphertexts created under a compatible key; verify key IDs and API semantics.
 
-Nếu **DEK đã lộ**, rewrap dưới KEK mới **không khôi phục confidentiality** của ciphertext lịch sử. Nếu **KEK-A đã lộ**, các wrapped DEK attacker có thể thu thập dưới KEK-A cần được đánh giá; chỉ tạo KEK-B mới không chữa được rủi ro quá khứ.
+If the **DEK was exposed**, rewrapping under a new KEK **does not restore confidentiality** of historical ciphertexts. If **KEK-A was exposed**, wrapped DEKs attackers could capture under KEK-A must be evaluated; simply creating a new KEK-B does not cure past exposure.
 
-### 6.4. Bản ghi envelope ở region B cần những gì?
+### 6.4. What Does an Envelope Record in Region B Need?
 
-Ví dụ schema **minh họa**, không phải định dạng chuẩn của nhà cung cấp:
+**Illustrative** example schema, not a vendor standard format:
 
 ```json
 {
@@ -299,11 +299,11 @@ Ví dụ schema **minh họa**, không phải định dạng chuẩn của nhà 
 }
 ```
 
-Cần xác thực **tenant/object/dataKeyId/contentVersion** và so với registry; `originRegion`, `targetKekRef`, `wrapRevision` và `migrationId` phải có **provenance/integrity** của migration, không tin JSON client. Khi region B đọc, expected identity và target key policy đến từ hệ thống tin cậy.
+Verify **tenant/object/dataKeyId/contentVersion** against the registry; `originRegion`, `targetKekRef`, `wrapRevision`, and `migrationId` must carry migration **provenance/integrity**, never trusting client JSON. When Region B reads, expected identity and target key policy come from a trusted system.
 
-### 6.5. Hai lớp AAD cần tách biệt
+### 6.5. Separating Two AAD Layers
 
-Đối với AEAD payload:
+For AEAD payloads:
 
 ```text
 dataAAD = canonicalEncode(
@@ -312,7 +312,7 @@ dataAAD = canonicalEncode(
 )
 ```
 
-Đối với wrapped DEK (nếu dùng AEAD/key wrapping hỗ trợ context):
+For wrapped DEKs (if using AEAD/key wrapping supporting context):
 
 ```text
 wrapAAD = canonicalEncode(
@@ -322,78 +322,78 @@ wrapAAD = canonicalEncode(
 )
 ```
 
-**Tại sao không đưa `targetKekRef` vào data AAD?** Khi rewrap sang region B, `targetKekRef` thay đổi, trong khi payload không đổi. Nếu data AAD buộc vào KEK reference, quá trình rewrap có thể khiến data authentication tag không còn khớp và phải xử lý lại payload. Vì vậy **data AAD dùng các trường bất biến của nội dung**, còn **wrap AAD gắn với miền bọc khóa**.
+**Why keep `targetKekRef` out of data AAD?** When rewrapping to Region B, `targetKekRef` changes while the payload does not. Binding data AAD to the KEK reference would cause rewrapping to invalidate the data authentication tag, forcing payload reprocessing. Thus **data AAD uses immutable content fields**, whereas **wrap AAD binds the key-wrapping domain**.
 
-**Ngoại lệ có chủ ý:** một hệ thống có thể muốn payload bị ràng buộc cryptographically với đúng region; khi đó migration có thể yêu cầu **re-encrypt hoặc retag hợp lệ**, không được tuyên bố rewrap độc lập. Thiết kế phải nêu rõ invariant mong muốn.
+**Intentional exception:** a system may intentionally want payloads cryptographically bound to an exact region; in that case, migration must require **re-encryption or valid retagging**, never claiming independent rewrap. The design must explicitly document the intended invariant.
 
-## 7. Secure key transfer và key provenance
+## 7. Secure Key Transfer and Key Provenance
 
-Khi không có managed key replication, việc chuyển key material giữa trust boundaries cần một giao thức/khả năng đã được thiết kế, thay vì “giải mã ra file rồi copy”.
+Without managed key replication, moving key material across trust boundaries requires a purposeful protocol/capability rather than "decrypting to a file and copying".
 
-### 7.1. Destination wrapping key và public key trust
+### 7.1. Destination Wrapping Key and Public Key Trust
 
-Một mẫu có thể dùng khóa công khai của đích:
+A pattern using the target's public key:
 
-1. HSM/KMS-B cung cấp **public wrapping key** hoặc certificate có thể xác minh thuộc đúng đích, đúng key usage và hạn hiệu lực.
-2. A kiểm tra **identity, trust chain, fingerprint/attestation** khi policy yêu cầu.
-3. A bảo vệ vật liệu được phép export bằng **approved key wrapping mechanism** phù hợp với public key của B.
-4. Chỉ B có private wrapping key tương ứng mới có thể unwrap/import theo chính sách.
-5. B tạo **actual target key ID**, ghi origin/provenance, policy và kết quả.
-6. A/B cùng lưu audit, migration ID, approvals và bằng chứng hoàn tất.
+1. HSM/KMS-B provides a **public wrapping key** or verifiable certificate belonging to the exact target, with right key usage and validity window.
+2. A verifies **identity, trust chain, and fingerprint/attestation** as required by policy.
+3. A protects export-permitted material with an **approved key wrapping mechanism** compatible with B's public key.
+4. Only B holds the matching private wrapping key to unwrap/import per policy.
+5. B assigns an **actual target key ID** and records origin/provenance, policy, and outcome.
+6. A and B record audits, migration ID, approvals, and completion evidence.
 
-Không tự kết luận **mTLS certificate** là public wrapping key hợp lệ. Key usage/algorithm, API và trust có thể khác. Cũng không dùng raw RSA encryption không padding; với RSA phải dùng **scheme phù hợp như OAEP** trong giao thức có đặc tả, còn KEM phải có KDF/AEAD và xác thực recipient.
+Never assume an **mTLS certificate** is a valid public wrapping key; key usage/algorithm, APIs, and trust can differ. Also never use unpadded raw RSA encryption; for RSA use an **appropriate scheme like OAEP** per protocol spec, and KEMs require KDF/AEAD and recipient authentication.
 
-### 7.2. Imported key và HSM non-exportable
+### 7.2. Imported Keys and Non-Exportable HSMs
 
-Nếu key nguồn đánh dấu **non-exportable**, cần hiểu ý nghĩa theo module/provider:
+If a source key is marked **non-exportable**, understand the module/provider semantics:
 
-- Có thể **không có đường xuất** raw key và không hỗ trợ chuyển sang một HSM bên ngoài.
-- Có thể hỗ trợ **backup/clone/replication được kiểm soát** mà không lộ key rõ, tùy security policy.
-- Có thể chỉ cho **remote operations** qua API chứ không chuyển material.
-- Một số cơ chế chuyển bảo vệ có thể yêu cầu phiên bản firmware, key attributes và mối tin cậy module cụ thể.
+- There may be **no raw export path** and no support for moving to an external HSM.
+- Controlled **backup/clone/replication** without exposing plaintext keys may exist, depending on security policy.
+- It may allow only **remote operations** via API rather than transferring material.
+- Some protected transfer mechanisms require specific firmware versions, key attributes, and module trust relationships.
 
-**Không “đi vòng” bằng cách đọc memory dump, export keystore hoặc tắt policy** để copy key non-exportable. Nếu không có đường chuyển được phép, phải thiết kế phương án khác: **sinh key riêng ở đích**, re-encrypt dữ liệu trong miền được phép, hoặc chấp nhận phụ thuộc từ xa theo RTO/RPO.
+**Never "work around" non-exportability via memory dumps, keystore exports, or disabling policies.** If no permitted transfer path exists, design an alternative: **generate a dedicated key at target**, re-encrypt data inside an authorized domain, or accept remote dependency per RTO/RPO.
 
-### 7.3. Provenance và chain of custody
+### 7.3. Provenance and Chain of Custody
 
-Bản ghi phân phối nên chứa:
+Distribution records should include:
 
-| Trường | Chứng minh |
+| Field | What it proves |
 | --- | --- |
-| `migrationId` / change ID | Tác vụ cụ thể đã được phê duyệt. |
-| `sourceKeyId/sourceVersion` | Vật liệu hoặc bản bọc nguồn có danh tính nào. |
-| `destinationKeyId/version` | Khóa/bản bọc đã ghi nhận tại region B. |
-| `sourceRegion/destinationRegion` | Ranh giới đã chuyển. |
-| `algorithm/keyPurpose` | Không bị đổi purpose/algorithm ngoài kế hoạch. |
-| `actor/approverIds` | Ai yêu cầu, phê duyệt, thực thi và làm chứng. |
-| `providerOperationId` | Tham chiếu thao tác thật trong KMS/HSM. |
-| `policyVersion` | Điều kiện tại thời điểm chuyển. |
-| `objectCount/hash/manifestRef` | Những data objects phụ thuộc đã được migrate. |
-| `status/timestamp/result` | Kết quả và thời điểm của các bước. |
+| `migrationId` / change ID | Exact approved task. |
+| `sourceKeyId/sourceVersion` | Identity of source material or wrapped blob. |
+| `destinationKeyId/version` | Key/wrapped blob recorded in Region B. |
+| `sourceRegion/destinationRegion` | Crossed boundary. |
+| `algorithm/keyPurpose` | Purpose/algorithm did not drift off-plan. |
+| `actor/approverIds` | Who requested, approved, executed, and witnessed. |
+| `providerOperationId` | Reference to real KMS/HSM operation. |
+| `policyVersion` | Policy conditions at transfer time. |
+| `objectCount/hash/manifestRef` | Dependent data objects migrated. |
+| `status/timestamp/result` | Outcomes and timestamps of steps. |
 
-Không ghi raw DEK, KEK, private key, HMAC secret, PIN, wrapped key bytes không cần thiết hoặc bearer tokens vào audit. Một **key fingerprint** của public key có thể hỗ trợ nhận dạng; **không tự hash raw secret rồi công bố fingerprint** nếu chưa được đánh giá vì có thể lộ thêm thông tin trong một số bối cảnh.
+Never log raw DEKs, KEKs, private keys, HMAC secrets, PINs, unnecessary wrapped key bytes, or bearer tokens in audit logs. A **key fingerprint** of a public key aids identification; **never hash raw secrets and publish fingerprints** without review because doing so can leak information in certain contexts.
 
-## 8. Data residency, key sovereignty và quy định vùng
+## 8. Data Residency, Key Sovereignty, and Regional Regulations
 
-**Data residency** thường nói về vị trí xử lý/lưu dữ liệu; **key residency** nói về vị trí vật liệu khóa hoặc dịch vụ quản lý khóa; **key sovereignty** liên quan quyền kiểm soát, phạm vi pháp lý và khả năng can thiệp vào khóa. Đây là các thuộc tính **liên quan nhưng không đồng nhất**.
+**Data residency** generally concerns where data is processed/stored; **key residency** concerns where key material or key-management services live; **key sovereignty** relates to control, legal jurisdiction, and intervention rights over keys. These properties are **related yet distinct**.
 
-### 8.1. Những điều phải phân biệt
+### 8.1. Distinctions to Make
 
-| Câu hỏi | Ví dụ | Rủi ro nếu nhầm |
+| Question | Example | Risk if confused |
 | --- | --- | --- |
-| Ciphertext có thể replicate sang region B không? | Backup mã hóa đặt tại vùng dự phòng. | Vi phạm yêu cầu dữ liệu nếu ciphertext cũng bị hạn chế lưu trú. |
-| KEK material có được copy sang B? | Multi-region key replica cùng material. | Vi phạm chính sách key residency. |
-| B có thể gọi KMS-A từ xa? | Remote unwrap để phục hồi. | Cross-border processing, latency hoặc access không được phép. |
-| Plaintext DEK có thể xuất hiện trong RAM ở B? | B giải mã hóa đơn tại địa điểm khác. | Một chính sách “key không rời A” chưa chắc đủ. |
-| Ai có quyền quản trị key ở B? | Role tổ chức khác hoặc nhà cung cấp khác. | Quyền gián tiếp/supply-chain control vượt giới hạn. |
-| Backup HSM có được chuyển vùng? | Disaster recovery key ceremony. | Secret copy/approval không được kiểm soát. |
+| Can ciphertext replicate to Region B? | Encrypted backups stored in a DR region. | Violates data requirements if ciphertext is also residency-restricted. |
+| Can KEK material be copied to B? | Multi-region key replica sharing material. | Violates key residency policies. |
+| Can B call KMS-A remotely? | Remote unwrap for recovery. | Cross-border processing, latency, or unauthorized access. |
+| Can plaintext DEK appear in RAM in B? | B decrypts invoices in another location. | A "keys never leave A" policy may be insufficient. |
+| Who holds key admin rights in B? | Different organizational role or vendor. | Indirect/supply-chain control exceeds boundaries. |
+| Can HSM backups cross regions? | Disaster recovery key ceremony. | Uncontrolled secret copies/approvals. |
 
-**Không suy ra yêu cầu pháp lý cụ thể chỉ từ tên quốc gia/region.** Khi thiết kế thật, Security/Legal/Compliance cần xác định quy tắc áp dụng theo dữ liệu, hợp đồng, lĩnh vực, nhà cung cấp và các nghĩa vụ hiện hành.
+**Never deduce specific legal requirements solely from country/region names.** In real designs, Security/Legal/Compliance must define applicable rules by data, contracts, industry, provider, and current obligations.
 
-### 8.2. Phân loại dữ liệu và key-policy trước khi phân phối
+### 8.2. Data Classification and Key Policy Before Distribution
 
 ```text
-Key policy (ví dụ logic):
+Key policy (logical example):
   keyId: billing/kek-a-v5
   purpose: wrap-billing-dek
   classification: confidential
@@ -405,29 +405,29 @@ Key policy (ví dụ logic):
   residencyPolicyVersion: 7
 ```
 
-Đây **không phải schema KMS chuẩn**. Thuộc tính cho phép/chặn phải được thực thi bằng **IAM/KMS policy, key-transfer workflow và organizational guardrails** đáng tin. Nếu chỉ viết vào JSON mà có đường API bypass, policy không có giá trị cưỡng chế.
+This is **not a standard KMS schema**. Allow/deny attributes must be enforced through trusted **IAM/KMS policies, key-transfer workflows, and organizational guardrails**. Simply writing them in JSON while leaving API bypass paths offers zero enforcement.
 
-## 9. IAM, key policy và separation of duties giữa region
+## 9. IAM, Key Policies, and Separation of Duties Across Regions
 
-Tại một hệ thống đa vùng, mỗi region có thể có **IAM role, key policy, grant, service account, workload identity và administrator** riêng. Đừng giả định quyền cấp ở A tự tồn tại hoặc tự bị thu hồi ở B.
+In a multi-region system, each region may have distinct **IAM roles, key policies, grants, service accounts, workload identities, and administrators**. Never assume permissions granted in A automatically exist or automatically revoke in B.
 
-### 9.1. Tách control plane và data plane
+### 9.1. Separating Control Plane and Data Plane
 
-Áp dụng **least privilege** (nguyên tắc đặc quyền tối thiểu) theo từng region: một operator chỉ được thực hiện đúng key-management action và key scope đã duyệt; một workload được phép `Decrypt` ở region B không mặc nhiên có quyền `ExportKey`, thay grant, sửa key policy hoặc đọc dữ liệu tenant khác. Quyền đặc biệt cần được cấp có thời hạn, có audit và không có đường bypass trực tiếp tới KMS/HSM.
+Enforce **least privilege** per region: an operator can execute only approved key-management actions and scopes; a workload permitted to `Decrypt` in Region B does not automatically hold `ExportKey`, grant modification, key policy edits, or cross-tenant data access. Special privileges must be time-bound, audited, and free of direct KMS/HSM bypasses.
 
-| Nhiệm vụ | Ai nên thực hiện? | Hạn chế |
+| Task | Who should perform it? | Restrictions |
 | --- | --- | --- |
-| Phê duyệt region đích/mục đích | Key Owner + Security/Compliance. | Không do migration process tự quyết. |
-| Tạo KEK ở B | Regional key operator/CO. | Không tự động có `Decrypt` mọi dữ liệu. |
-| Cấu hình grant/role | IAM/KMS admin theo approval. | Không tự cấp quyền export và xóa audit. |
-| Chuyển protected DEK | Migration bridge có scope, TTL. | Không giữ plaintext DEK lâu và không truy cập mọi tenant. |
-| Mã hóa/giải mã payload | Workload được cấp quyền theo object. | Không sửa policy, grant, replication topology. |
-| Ký giao dịch | Signing service sau business authorization. | Không mặc định do CO/key admin thực hiện. |
-| Đối soát/kiểm toán | Auditor độc lập. | Không có quyền đọc raw secret hoặc xóa logs. |
+| Approve target region/purpose | Key Owner + Security/Compliance. | Not self-decided by the migration process. |
+| Create KEK in B | Regional key operator/CO. | Does not automatically hold `Decrypt` on all data. |
+| Configure grants/roles | IAM/KMS admin per approval. | Cannot self-grant export and delete audits. |
+| Transfer protected DEK | Scoped, TTL-bound migration bridge. | Does not retain plaintext DEKs or access all tenants. |
+| Encrypt/decrypt payloads | Object-authorized workloads. | Cannot modify policies, grants, or replication topology. |
+| Sign transactions | Signing service post business authorization. | Not performed by CO/key admins by default. |
+| Reconcile/audit | Independent auditor. | Cannot read raw secrets or delete logs. |
 
-### 9.2. Phân quyền theo thuộc tính vùng
+### 9.2. Region-Attributed Authorization
 
-Một chính sách có thể yêu cầu:
+A policy may require:
 
 ```text
 principal.role              == "RegionalKeyMigrationOperator"
@@ -441,136 +441,136 @@ registry.keyState           == "APPROVED_FOR_MIGRATION"
 policyVersion               == currentApprovedVersion
 ```
 
-Tất cả giá trị quan trọng phải đến từ **nguồn đã xác thực**; không tin trực tiếp trường `role`, `approved=true` hoặc `destinationRegion` do client gửi. Kiểm tra cả **effective permissions** trên KMS thật, không chỉ policy ở registry.
+All critical values must come from **authenticated sources**; never trust client-supplied `role`, `approved=true`, or `destinationRegion`. Inspect **effective permissions** on the real KMS, not just registry policies.
 
-### 9.3. Dual control và key ceremony
+### 9.3. Dual Control and Key Ceremonies
 
-Những hành động nhạy cảm có thể yêu cầu **hai người phê duyệt độc lập** hoặc quorum **M-of-N**:
+Sensitive actions may require **two independent approvers** or an **M-of-N** quorum:
 
-- Replica/import KEK có phạm vi ảnh hưởng lớn.
-- Phục hồi root/CA signing key sang HSM khác.
-- Bật quyền export/protected backup.
-- Chuyển key ra khỏi security domain hoặc pháp lý.
-- Hủy KEK nguồn sau khi migrate.
+- Replicating/importing high-impact KEKs.
+- Restoring root/CA signing keys to another HSM.
+- Enabling export/protected backup rights.
+- Moving keys across security domains or legal jurisdictions.
+- Destroying source KEKs after migration.
 
-**Quorum approval** không mặc nhiên tương đương **secret sharing**. Nếu HSM yêu cầu M-of-N cho import/export, phải tuân thủ đúng tính năng và chứng từ của thiết bị; không tự tạo cơ chế chia secret kiểu cắt chuỗi byte.
+**Quorum approval** does not automatically equal **secret sharing**. If an HSM requires M-of-N for import/export, follow the exact device capability and ceremony procedures; never improvise secret splitting by slicing byte strings.
 
-## 10. Key versioning, replication lag và consistency
+## 10. Key Versioning, Replication Lag, and Consistency
 
-Trong hệ đa vùng, **độ trễ đồng bộ** là rủi ro bảo mật, không chỉ rủi ro availability.
+In multi-region systems, **synchronization lag** is a security risk, not just an availability concern.
 
-### 10.1. Chuyện gì xảy ra khi hai region dùng phiên bản khác nhau?
+### 10.1. What Happens When Two Regions Use Different Versions?
 
 ```text
 T0: Region A active KEK-v6.
-T1: Region A rotate sang KEK-v7.
-T2: Region B vẫn có policy/alias trỏ v6.
-T3: Writer B tiếp tục wrap DEK mới dưới v6.
-T4: Operator ở A tưởng không còn ai dùng v6 và lên lịch hủy.
+T1: Region A rotates to KEK-v7.
+T2: Region B still has policy/alias pointing to v6.
+T3: Writer B keeps wrapping new DEKs under v6.
+T4: Operator in A assumes no one uses v6 anymore and schedules deletion.
 ```
 
-Hậu quả: dữ liệu mới của B có thể bị bọc dưới key sắp retire; khi v6 bị hủy, dữ liệu/backup có thể mất khả năng giải mã.
+Consequence: B's new data gets wrapped under a retiring key; once v6 is destroyed, data/backups can become undecryptable.
 
-### 10.2. Invariant nên thiết kế
+### 10.2. Invariants to Design
 
-- Mỗi ciphertext/wrapped DEK ghi **actual key ID/version**, không chỉ alias động.
-- Quyền **new wrap** bị kiểm soát theo **key state/policy tại enforcement point** trong từng region.
-- Writer chỉ chuyển sang key version được phép khi đã có **rollout marker** đáng tin.
-- Một **global hoặc authoritative registry** giữ trạng thái migration/version theo policy; region có cache phải có TTL và semantics khi stale.
-- Các thao tác phá hủy yêu cầu **dependency inventory** từ mọi region, backup và offline consumers.
-- Nếu không thể đạt consistency cần thiết trong outage, quyết định rõ **fail closed** cho new sensitive operations.
+- Every ciphertext/wrapped DEK records the **actual key ID/version**, never just a mutable alias.
+- **New wrap** rights are controlled by **key state/policy at the enforcement point** in each region.
+- Writers switch to an allowed key version only after a reliable **rollout marker**.
+- A **global or authoritative registry** holds migration/version state per policy; regions with caches must enforce TTLs and stale-state semantics.
+- Destructive operations require a **dependency inventory** across all regions, backups, and offline consumers.
+- If required consistency cannot be met during an outage, explicitly **fail closed** for new sensitive operations.
 
-### 10.3. Chống rollback metadata
+### 10.3. Metadata Anti-Rollback
 
-Một envelope cũ có **AEAD tag hợp lệ** vẫn có thể bị attacker replay. Khi replicate, cần tránh việc region B chấp nhận **key policy cũ, trust manifest cũ hoặc revoked key version**.
+An old envelope with a **valid AEAD tag** can still be replayed by attackers. Across replication, prevent Region B from accepting **old key policies, old trust manifests, or revoked key versions**.
 
-Giải pháp có thể gồm:
+Solutions include:
 
-- Monotonic revision/counter hoặc minimum accepted version lưu ở miền tin cậy.
-- Signed/verified manifests, key-state proofs, không tin solely object metadata.
-- Conditional update/CAS cho active version và migration completion.
-- Audit có liên kết event ID, change ID và origin region.
-- Explicit handling khi B chưa nhận được sự kiện revocation.
+- Monotonic revisions/counters or minimum accepted versions stored in a trusted domain.
+- Signed/verified manifests and key-state proofs rather than trusting object metadata alone.
+- Conditional updates/CAS for active versions and migration completion.
+- Audits linking event ID, change ID, and origin region.
+- Explicit handling when B has not yet received a revocation event.
 
-**Không thể tuyên bố “thu hồi toàn cầu tức thì” nếu replication thực tế bất đồng bộ và các region có thể hoạt động offline.** Chính sách phải nêu giới hạn độ trễ, khả năng stale read và mức giảm chức năng cho phép.
+**You cannot claim "instant global revocation" if replication is asynchronous and regions can run disconnected.** Policies must define latency bounds, stale-read exposure, and acceptable degradation.
 
-## 11. Khác biệt active-active và active-passive
+## 11. Active-Active vs. Active-Passive Differences
 
-### 11.1. Active-passive
+### 11.1. Active-Passive
 
-A xử lý request bình thường; B chỉ nhận dữ liệu/khóa cần thiết và sẵn sàng failover.
+A handles normal requests; B receives necessary data/keys and stands ready for failover.
 
-**Ưu điểm:** dễ giữ một nguồn writer, đơn giản hơn về nonce và sequence, hạn chế split-brain.
+**Advantages:** easier to preserve a single writer, simpler nonce and sequence control, reduces split-brain.
 
-**Điều kiện:** B phải có đủ key access và có thể khôi phục trong **RTO**, với dữ liệu và key state đạt **RPO**. B có thể còn thiếu một wrapped DEK hoặc approval event nếu replication lag.
+**Conditions:** B must have sufficient key access and recover within **RTO**, with data and key state meeting **RPO**. B might still lag behind a recent wrapped DEK or approval event during replication lag.
 
-### 11.2. Active-active
+### 11.2. Active-Active
 
-A và B cùng mã hóa hoặc ký dữ liệu mới.
+Both A and B concurrently encrypt or sign new data.
 
-**Thêm rủi ro:**
+**Additional risks:**
 
-- Hai writer cùng dùng **một DEK** có thể tạo trùng **AES-GCM nonce** nếu không có cơ chế cấp phát toàn cục hoặc chia miền.
-- Alias `current` có thể trỏ khác phiên bản ở hai vùng.
-- Revocation và policy update có thể tới hai vùng khác thời điểm.
-- Hai region tạo key version/ID khác nhau nhưng cùng ghi một logical object.
-- Event ordering, replay/idempotency và split-brain có thể làm mất tính đúng đắn của state.
+- Two writers sharing **one DEK** can produce colliding **AES-GCM nonces** without global allocation or space partitioning.
+- The `current` alias may point to different versions in each region.
+- Revocations and policy updates can reach each region at different times.
+- Two regions may generate different key versions/IDs while writing to the same logical object.
+- Event ordering, replay/idempotency, and split-brain can corrupt state correctness.
 
-**Thiết kế ưu tiên:** key scope rõ theo region/writer hoặc dùng **DEK riêng theo object/region**, nonce strategy đã được kiểm chứng, authoritative versioning và conflict policy. Không dùng lại cùng DEK với bộ đếm nonce khởi đầu từ 0 độc lập trên hai region.
+**Preferred design:** clear key scoping per region/writer or **per-object/per-region DEKs**, proven nonce strategies, authoritative versioning, and conflict policies. Never reuse the same DEK with nonce counters starting independently at 0 in two regions.
 
-### 11.3. RPO/RTO cho cả dữ liệu lẫn khóa
+### 11.3. RPO/RTO for Both Data and Keys
 
-- **RPO — Recovery Point Objective:** mức dữ liệu/metadata/key-state thay đổi được chấp nhận có thể mất sau sự cố.
-- **RTO — Recovery Time Objective:** khoảng thời gian tối đa để khôi phục dịch vụ theo mục tiêu.
+- **RPO — Recovery Point Objective:** acceptable amount of data/metadata/key-state changes lost in an outage.
+- **RTO — Recovery Time Objective:** maximum target time to restore service.
 
-Khi tính RPO, không chỉ xét database replica mà còn **wrapped DEK, actual KEK ref, IAM/grants, key versions, certificate/trust state và migration approvals**. Khi tính RTO, không chỉ tính thời gian bật App-B mà còn **KMS-B availability, HSM quorum, rewrap/restore, workload identity và verification**.
+When calculating RPO, count not only database replicas, but also **wrapped DEKs, actual KEK refs, IAM/grants, key versions, certificate/trust state, and migration approvals**. When calculating RTO, count not only booting App-B, but also **KMS-B availability, HSM quorums, rewrap/restore, workload identities, and verification**.
 
-## 12. Key rotation, revocation và phân phối key state
+## 12. Key Rotation, Revocation, and Distributing Key State
 
-### 12.1. Xoay KEK đa vùng
+### 12.1. Multi-Region KEK Rotation
 
-Một runbook an toàn có thể theo thứ tự:
+A safe runbook order:
 
-1. Inventory tất cả **data objects, wrapped DEK, regions, KEKs và backups**.
-2. Key Owner/Security duyệt key version mới, scope và kế hoạch quay lui.
-3. Tạo/activate KEK mới hoặc managed replica theo provider policy.
-4. Cấp grants đúng cho từng workload và region, không dùng wildcard.
-5. Với new writes, chuyển writer từng region sang key mới có **versioned rollout**.
-6. Ngăn thao tác **new wrap** dưới KEK cũ tại mọi enforcement point có liên quan.
-7. Rewrap các DEK cũ nếu cần; đối chiếu data AAD, metadata và restore test.
-8. Kiểm tra replication lag, offline consumers, cold backups và lỗi.
-9. Chỉ khi dependencies được giải quyết mới archive/destroy key cũ theo approval.
-10. Audit kết quả từng region thay vì chỉ trạng thái ở primary.
+1. Inventory all **data objects, wrapped DEKs, regions, KEKs, and backups**.
+2. Key Owner/Security approve the new key version, scope, and rollback plan.
+3. Create/activate the new KEK or managed replica per provider policy.
+4. Grant exact permissions per workload and region without wildcards.
+5. For new writes, move regional writers to the new key via a **versioned rollout**.
+6. Block **new wrap** operations under the old KEK at all relevant enforcement points.
+7. Rewrap legacy DEKs as needed; verify data AAD, metadata, and restore tests.
+8. Inspect replication lag, offline consumers, cold backups, and errors.
+9. Archive/destroy old keys with approval only once dependencies are cleared.
+10. Audit results per region, not merely primary status.
 
-### 12.2. Signing-key rotation và public-key distribution
+### 12.2. Signing-Key Rotation and Public-Key Distribution
 
-Một hệ thống JWT hoặc artifact signing có thể chọn:
+A JWT or artifact-signing system can choose to:
 
-- **Giữ private signer ở A** và phân phối **public key** sang B/C.
-- **Có signing key replica** trong HSM/KMS đa vùng nếu policy và provider hỗ trợ.
-- **Tách signing keys theo issuer/region** để giảm blast radius, với verifier nhận diện issuer/key ID đúng.
+- **Keep the private signer in A** and distribute **public keys** to B/C.
+- **Maintain signing key replicas** in multi-region HSM/KMS if policy and provider support it.
+- **Separate signing keys by issuer/region** to shrink blast radius, with verifiers matching exact issuer/key IDs.
 
-Quy trình thường cần **publish public key trước khi signer sử dụng key mới**, giữ public verification key cũ trong khoảng cần xác minh chữ ký lịch sử. **Không giữ private signing key cũ chỉ vì cần `Verify`**. Nếu private key bị lộ, một số verifier offline có thể vẫn tin khóa cũ; cần quy trình **trust revocation/freshness**, không chỉ disable API `Sign`.
+Workflows usually require **publishing public keys before the signer switches to the new key**, retaining old public verification keys while historical signatures need verification. **Never retain old private signing keys solely because `Verify` is needed.** If a private key is exposed, offline verifiers might still trust the old key; implement **trust revocation/freshness**, not just disabling the `Sign` API.
 
-### 12.3. Revocation khi region bị cô lập
+### 12.3. Revocation When a Region Is Partitioned
 
-Nếu B không kết nối được authoritative policy service:
+If B cannot reach the authoritative policy service:
 
-- Có được tiếp tục `Decrypt` dữ liệu cũ không?
-- Có được tiếp tục tạo chữ ký/AEAD ciphertext mới không?
-- Thời gian chấp nhận **stale permissions** tối đa là bao nhiêu?
-- Có cơ chế emergency deny list được ký/xác thực ở B không?
-- Khi reconnect, xử lý các operations đã diễn ra thế nào?
+- May it continue `Decrypt` on legacy data?
+- May it continue issuing new signatures/AEAD ciphertexts?
+- What is the maximum acceptable **stale-permissions** duration?
+- Does B hold a signed/authenticated emergency deny list?
+- Upon reconnection, how are interim operations reconciled?
 
-Không có câu trả lời chung; phải lựa chọn **availability versus security** theo threat model và loại thao tác. Với thao tác ký giao dịch nhạy cảm hoặc wrap mới, policy thường cần giới hạn mạnh hơn so với verify public signatures.
+There is no single answer; weigh **availability versus security** per threat model and operation type. Sensitive transaction signing or new key wrapping normally requires stricter bounds than verifying public signatures.
 
-## 13. Nonce uniqueness và usage budget trên nhiều region
+## 13. Nonce Uniqueness and Usage Budgets Across Regions
 
-Một nguy cơ khó thấy là **key material đã được replicate đúng** nhưng **nonce state không được phân phối đúng**.
+A subtle danger is **key material replicated properly** while **nonce state is not distributed properly**.
 
-### 13.1. AES-GCM và cùng DEK đa vùng
+### 13.1. AES-GCM and Shared DEKs Across Regions
 
-Nếu A và B dùng **cùng DEK** để mã hóa nhiều thông điệp:
+If A and B use the **same DEK** to encrypt multiple messages:
 
 ```text
 Region A:
@@ -579,39 +579,39 @@ Region A:
 Region B:
   DEK-X, nonce = 000000000001, message-2
 
-Cùng DEK + cùng nonce => VI PHẠM uniqueness của AES-GCM
+Same DEK + same nonce => VIOLATION of AES-GCM uniqueness
 ```
 
-Hệ quả có thể nghiêm trọng đối với **confidentiality và integrity**. Điều này không được chữa bằng việc đặt file ciphertext ở vùng khác hay thay KEK chỉ bọc DEK.
+Consequences can be severe for **confidentiality and integrity**. Moving ciphertext files across regions or rotating the KEK wrapping the DEK does not fix this.
 
-### 13.2. Một số phương án kiểm soát
+### 13.2. Control Options
 
-| Phương án | Ý tưởng | Cần kiểm tra |
+| Option | Idea | What to check |
 | --- | --- | --- |
-| **DEK riêng mỗi object** | Mỗi object dùng DEK mới; nonce dùng theo scheme phù hợp. | Không reuse DEK ngoài policy, kiểm tra RNG. |
-| **DEK riêng mỗi region/writer** | Tách khóa để nonce namespace độc lập. | Key lifecycle/rewrap và metadata rõ. |
-| **Nonce counter có partition** | Mỗi writer/region có miền giá trị nonce duy nhất. | Không collision, không reset sau failover/snapshot, giới hạn bit. |
-| **Central allocation** | Cấp vùng nonce/counter từ coordinator. | Outage, split-brain, hiệu năng và độ bền state. |
-| **AEAD scheme khác phù hợp** | Sử dụng thư viện/format đã được thiết kế với nonce policy phù hợp. | Interop/algorithm approval và phân tích bảo mật cụ thể. |
+| **Per-object DEK** | Every object gets a fresh DEK; nonces follow suitable scheme. | Do not reuse DEKs off-policy; verify RNG. |
+| **Per-region/per-writer DEK** | Isolate keys so nonce namespaces stay independent. | Clear key lifecycle/rewrap and metadata. |
+| **Partitioned nonce counters** | Each writer/region owns a disjoint nonce value range. | No collisions, no resets after failover/snapshots, bit bounds. |
+| **Central allocation** | Allocate nonce ranges/counters from a coordinator. | Outages, split-brain, performance, and state durability. |
+| **Alternative suitable AEAD scheme** | Use libraries/formats designed with matching nonce policies. | Interop/algorithm approval and specific security analysis. |
 
-Không tự tuyên bố nonce 96 bit ngẫu nhiên “không thể trùng”. Phải đánh giá số lần mã hóa/usage budget và phương pháp cấp phát. **Một DEK được dùng chỉ để giải mã tại B không tạo thêm nonce encryption**, nhưng khi B trở thành writer sau failover, cần chiến lược đúng từ trước.
+Never claim random 96-bit nonces "cannot collide". Evaluate encryption counts/usage budgets and allocation methods. **A DEK used solely for decryption in B consumes no encryption nonces**, yet once B promotes to writer on failover, a sound strategy must already be in place.
 
-### 13.3. Key version và encryption context
+### 13.3. Key Version and Encryption Context
 
-Một số provider cho phép thêm **encryption context** gắn với tenant, object hoặc region. Điều này giúp **binding/authorization** nếu được API hỗ trợ, nhưng **không tự giải quyết nonce uniqueness** của phép AES-GCM do ứng dụng thực hiện. Phải kiểm tra tách rời hai vấn đề.
+Some providers support attaching an **encryption context** bound to tenant, object, or region. This aids **binding/authorization** where API-supported, yet **does not solve AES-GCM nonce uniqueness** executed by the application. Verify both issues separately.
 
-## 14. Java 17: policy gate cho phân phối khóa sang region khác
+## 14. Java 17: Policy Gate for Cross-Region Key Distribution
 
-Ví dụ dưới đây minh họa **lớp ra quyết định** trước khi workflow gọi KMS/HSM:
+The example below illustrates a **decision layer** prior to a workflow calling KMS/HSM:
 
-- Key asset phải có type, region nguồn, allowed destinations, inventory revision và policy.
-- Chỉ cho phép ba mode đã được thiết kế: `MANAGED_REPLICA`, `REGIONAL_REWRAP`, `PUBLIC_REFERENCE`.
-- Không có mode `EXPORT_PLAINTEXT_KEY`.
-- Kiểm tra provider capability, role của executor, key scope, change ID, TTL và phê duyệt độc lập.
-- Phân biệt **key loại `WRAPPED_DEK` cần rewrap** với **`PUBLIC_KEY` chỉ cần public distribution**.
-- Demo chỉ trả **policy decision**, không xử lý raw key material.
+- Key assets must carry type, source region, allowed destinations, inventory revision, and policy.
+- Permits only three designed modes: `MANAGED_REPLICA`, `REGIONAL_REWRAP`, `PUBLIC_REFERENCE`.
+- Has no `EXPORT_PLAINTEXT_KEY` mode.
+- Checks provider capabilities, executor role, key scope, change ID, TTL, and independent approvals.
+- Distinguishes **`WRAPPED_DEK` keys needing rewrap** from **`PUBLIC_KEY` needing only public distribution**.
+- The demo returns only a **policy decision**, touching no raw key material.
 
-**Đây là ví dụ chạy độc lập trên Java 17, không phải một implementation thực thi API KMS.** `Approval` và `KeyAsset` phải được lấy từ **nguồn đáng tin phía server**, không nhận từ client tự khai.
+**This is a standalone Java 17 example, not a KMS API execution implementation.** `Approval` and `KeyAsset` must come from **trusted server-side sources**, never self-asserted client inputs.
 
 ```java
 import java.time.Clock;
@@ -724,9 +724,9 @@ public final class RegionalKeyDistributionPolicyDemo {
             return false;
         }
 
-        // Hai nhóm phê duyệt, hai danh tính khác nhau và không
-        // trùng executor/requester; xác thực quyền approver ở
-        // workflow thực tế, không dựa vào chuỗi role client gửi.
+        // Two approval groups, two distinct identities, and neither
+        // matching executor/requester; authenticate approver authority in
+        // real workflows, never relying on client-supplied role strings.
         Set<String> securityApprovers = new HashSet<>();
         Set<String> residencyApprovers = new HashSet<>();
 
@@ -823,7 +823,7 @@ public final class RegionalKeyDistributionPolicyDemo {
 }
 ```
 
-Đầu ra dự kiến:
+Expected output:
 
 ```text
 Approved migration: true
@@ -832,80 +832,80 @@ Unsupported transfer mode: false
 Stale inventory revision: false
 ```
 
-### 14.1. Điều ví dụ làm rõ
+### 14.1. What the Example Clarifies
 
-- `actualKeyId` được kiểm tra thay vì chỉ tin alias hoặc tên service.
-- `permittedDestinations` và `residencyApproved` buộc request phù hợp scope đã duyệt.
-- `expectedInventoryRevision` minh họa kiểm tra **optimistic concurrency/version** để giảm nguy cơ phân phối theo inventory cũ.
-- `ProviderCapabilities` chặn một mode không được hệ thống hỗ trợ, thay vì tự fallback bằng việc export plaintext.
-- `REGIONAL_REWRAP` chỉ nhận asset loại `WRAPPED_DEK`; `PUBLIC_REFERENCE` chỉ nhận `PUBLIC_KEY`.
-- `MANAGED_REPLICA` yêu cầu provider có khả năng, **nhưng chưa chứng minh một key/private key cụ thể được phép replicate** — còn cần policy và provider-specific checks.
-- Hai approver **Security** và **Residency** phải là **hai danh tính khác nhau** và không trùng operator/requester.
+- `actualKeyId` is checked instead of merely trusting aliases or service names.
+- `permittedDestinations` and `residencyApproved` constrain requests to approved scopes.
+- `expectedInventoryRevision` illustrates **optimistic concurrency/version** checking to reduce distribution based on stale inventory.
+- `ProviderCapabilities` blocks unsupported modes rather than silently falling back to plaintext export.
+- `REGIONAL_REWRAP` accepts only `WRAPPED_DEK`; `PUBLIC_REFERENCE` accepts only `PUBLIC_KEY`.
+- `MANAGED_REPLICA` requires provider support, **yet does not prove a specific key/private key is allowed to replicate**—policy and provider-specific checks remain necessary.
+- Both **Security** and **Residency** approvers must be **two distinct identities** separate from the operator/requester.
 
-### 14.2. Các hạn chế phải giải quyết trước production
+### 14.2. Limitations to Address Before Production
 
-1. **Trust của đầu vào:** `Approval`, role, revision, residency và provider capabilities phải lấy từ IAM/registry/workflow đáng tin; demo nhận records giả lập.
-2. **Effective permissions:** policy gate chỉ trả boolean; KMS/HSM và transport bridge vẫn cần IAM/permission boundary thực sự để ngăn gọi API bypass.
-3. **Dual control:** hai account có thể do cùng một người kiểm soát; identity governance phải bảo đảm độc lập thật.
-4. **TOCTOU:** key state, permissions, inventory, residency policy hoặc approval có thể đổi sau khi kiểm tra; cần **recheck tại commit/execution** với revision/transaction.
-5. **Replay/idempotency:** change ID/approval phải có single-use hoặc idempotent semantics, revision, TTL và đúng key version.
-6. **Provider capability:** kiểm tra key type/algorithm, material origin, exportability, region availability và replica policy thật; boolean demo chưa đủ.
-7. **Cryptographic transfer:** code **không chuyển key material**. Cơ chế rewrap/import phải dùng API/phương thức được đánh giá.
-8. **Atomic publish:** phải publish target wrapped DEK, key ref, metadata và registry state nhất quán; không để reader thấy bản ghi nửa chuyển.
-9. **Failure recovery:** nếu KMS B thành công nhưng registry fail, phải reconcile orphan/provisional artifacts, không đánh dấu hoàn tất.
-10. **Audit:** lưu operation IDs, actor, context và kết quả nhưng không ghi raw key.
-11. **Break-glass:** nếu cần emergency distribution, phải có runbook riêng, scope hẹp, log/alert và hậu kiểm; không tự cấp quyền mọi vùng.
-12. **Residency:** một flag đơn `residencyApproved` không thay thế đánh giá hợp đồng/pháp lý; phải version policy theo mục đích và môi trường.
-13. **Data authenticity:** controller còn cần xác minh dữ liệu/ciphertext và AAD sau migration, không chỉ grant key.
-14. **Cleanup:** tệp/secret tạm, session và grants phải được thu hồi đúng thời hạn, có chứng cứ.
+1. **Input trust:** `Approval`, roles, revisions, residency, and provider capabilities must come from trusted IAM/registries/workflows; the demo uses mocked records.
+2. **Effective permissions:** the policy gate returns only a boolean; KMS/HSM and transport bridges still need real IAM/permission boundaries to block API bypasses.
+3. **Dual control:** two accounts might be controlled by one individual; identity governance must enforce real independence.
+4. **TOCTOU:** key state, permissions, inventory, residency policies, or approvals can change after checking; **recheck at commit/execution** via revisions/transactions.
+5. **Replay/idempotency:** change IDs/approvals need single-use or idempotent semantics, revisions, TTLs, and exact key versions.
+6. **Provider capabilities:** inspect real key types/algorithms, material origin, exportability, regional availability, and replica policies; demo booleans are insufficient.
+7. **Cryptographic transfer:** the code **moves no key material**. Rewrap/import mechanisms must use vetted APIs/methods.
+8. **Atomic publish:** target wrapped DEKs, key refs, metadata, and registry state must publish consistently; never expose half-migrated records to readers.
+9. **Failure recovery:** if KMS B succeeds yet registry update fails, reconcile orphan/provisional artifacts rather than marking complete.
+10. **Audit:** record operation IDs, actors, context, and outcomes without logging raw keys.
+11. **Break-glass:** if emergency distribution is needed, maintain a dedicated runbook, narrow scope, logging/alerts, and post-review; never grant all-region access.
+12. **Residency:** a single `residencyApproved` flag does not replace contractual/legal assessment; version policies by purpose and environment.
+13. **Data authenticity:** controllers must also verify data/ciphertext and AAD post-migration, not merely key grants.
+14. **Cleanup:** temporary files/secrets, sessions, and grants must be revoked on schedule with evidence.
 
-**Kết luận từ demo:** **“Policy cho phép phân phối”** chưa đồng nghĩa **“khóa đã được chuyển, dữ liệu đã khôi phục được và hệ thống đã an toàn”**.
+**Demo conclusion:** **"Policy permits distribution"** does not mean **"the key was transferred, data is recoverable, and the system is secure"**.
 
-## 15. Reliability và disaster recovery cho khóa đa vùng
+## 15. Reliability and Disaster Recovery for Multi-Region Keys
 
-### 15.1. DR phải phục hồi được cả dữ liệu và khả năng giải mã
+### 15.1. DR Must Recover Both Data and Decryption Capability
 
-Một bản backup ciphertext ở B mà không có KEK hoặc đường unwrap phù hợp chỉ là **dữ liệu chưa thể sử dụng**. DR plan phải kiểm tra:
+A ciphertext backup in B without a matching KEK or unwrap path is merely **unusable data**. DR plans must verify:
 
-- Ciphertext/object store và wrapped DEK cùng phiên bản.
-- Key ref thực tế, provider/region, encryption context và thuật toán.
-- IAM/workload identity, grants, policy, key state, TTL.
-- Public key/certificate/trust state của signer/verifier khi liên quan.
-- Khả năng khôi phục key material hoặc key replica theo thiết bị.
-- Nguồn entropy, nonce counter/usage state nếu B trở thành writer.
-- Runbook quorum/dual control và khả năng tiếp cận người phê duyệt.
-- Backup và replication state của chính key registry/audit.
+- Ciphertext/object stores and wrapped DEKs of the same version.
+- Actual key refs, provider/region, encryption context, and algorithms.
+- IAM/workload identities, grants, policies, key states, and TTLs.
+- Signer/verifier public key/certificate/trust state where relevant.
+- Ability to restore key material or key replicas per device.
+- Entropy sources and nonce counters/usage state if B promotes to writer.
+- Quorum/dual-control runbooks and availability of approvers.
+- Backup and replication state of the key registry/audit logs themselves.
 
-### 15.2. Những sự cố cần diễn tập
+### 15.2. Incidents to Rehearse
 
-| Sự cố | Câu hỏi bắt buộc |
+| Incident | Mandatory question |
 | --- | --- |
-| **Region A mất hoàn toàn** | B có thể decrypt/serve trong RTO mà không cần A online? |
-| **Network partition** | B dùng key/policy cũ tới khi nào? Có fail-closed với new wraps/signs không? |
-| **KMS B outage** | Có đường phục hồi được phê duyệt hay chỉ retry/backoff? |
-| **Source KEK disabled** | Các wrapped DEK cũ còn mở được để migrate không? |
-| **Target KEK replica stale** | B có khả năng verify đúng key version/permission? |
-| **Region B bị chiếm** | Có thể revoke riêng B mà không phá dữ liệu của A? |
-| **Split brain active-active** | Nonce và object version có thể trùng/xung đột không? |
-| **Cold backup cũ** | Có cần KEK-A để đọc hay đã rewrap theo policy? |
-| **HSM quorum holder không có mặt** | Recovery có kế hoạch thay thế hợp lệ và an toàn không? |
-| **Resumption sau failover** | Làm sao trả quyền ghi về A mà không dùng lại state/nonce cũ? |
+| **Total loss of Region A** | Can B decrypt/serve within RTO without A online? |
+| **Network partition** | How long can B use stale keys/policies? Does it fail closed on new wraps/signs? |
+| **KMS B outage** | Is there an approved recovery path or only retry/backoff? |
+| **Source KEK disabled** | Can old wrapped DEKs still be opened to migrate? |
+| **Stale target KEK replica** | Can B verify exact key versions/permissions? |
+| **Region B compromised** | Can B be revoked independently without breaking A's data? |
+| **Active-active split brain** | Can nonces and object versions collide/conflict? |
+| **Old cold backups** | Do they require KEK-A to read or were they rewrapped per policy? |
+| **HSM quorum holder unavailable** | Does recovery have a valid, secure substitution plan? |
+| **Failback after failover** | How do we return write authority to A without reusing old state/nonces? |
 
-### 15.3. KMS outage không phải lý do bỏ encryption
+### 15.3. KMS Outages Are No Excuse to Drop Encryption
 
-Nếu KMS không sẵn sàng:
+If KMS is unavailable:
 
-- Không sinh “fallback KEK” từ timestamp/password dễ đoán.
-- Không ghi plaintext hoặc DEK rõ để chờ KMS khôi phục.
-- Không cố dùng một key version bị thu hồi chỉ vì có trong cache.
-- Retry có backoff/quota, dùng DR replica đã kiểm chứng và fail-closed theo mức rủi ro.
-- Nếu dùng cache DEK, giới hạn TTL, byte/message budget, tenant scope và tình huống revocation. **Cache có thể mở rộng rủi ro khi principal bị thu hồi**.
+- Never generate a "fallback KEK" from timestamps/guessable passwords.
+- Never write plaintext or raw DEKs while waiting for KMS recovery.
+- Never use a revoked key version merely because it sits in cache.
+- Retry with backoff/quotas, use tested DR replicas, and fail closed by risk level.
+- If using DEK caches, bound TTL, byte/message budgets, tenant scopes, and revocation behavior. **Caches expand exposure when principals are revoked.**
 
-## 16. Kiểm toán xuyên region và đối soát
+## 16. Cross-Region Auditing and Reconciliation
 
-Audit của hệ thống đa vùng thường phân tán; cần liên kết chúng bằng **trace/correlation IDs** và key references nhất quán mà không làm lộ secret.
+Multi-region audits are typically distributed; link them using **trace/correlation IDs** and consistent key references without exposing secrets.
 
-### 16.1. Các sự kiện nên có
+### 16.1. Events to Include
 
 ```text
 KEY_DISTRIBUTION_REQUESTED
@@ -922,195 +922,195 @@ SOURCE_KEY_DESTRUCTION_COMPLETED
 DISTRIBUTION_DENIED / FAILED / ROLLED_BACK
 ```
 
-Các tên là **event mẫu**, không phải API log chuẩn của provider.
+These names are **sample events**, not standard provider log APIs.
 
-### 16.2. Trường audit quan trọng
+### 16.2. Key Audit Fields
 
-| Trường | Lý do |
+| Field | Reason |
 | --- | --- |
-| `migrationId/changeId` | Nối quyết định với thao tác kỹ thuật. |
-| `actor/workloadIdentity` | Ai thực thi tại A/B. |
-| `sourceRegion/targetRegion` | Ranh giới thay đổi. |
-| `sourceKeyId/targetKeyId` | Truy vết key versions thật. |
-| `keyType/algorithm/purpose` | Phát hiện chuyển sai loại/sai mục đích. |
-| `policyVersion/approvalRefs` | Kiểm tra thẩm quyền. |
-| `providerOperationId` | Đối chiếu với KMS/HSM thực. |
-| `envelopeRevision/dataRevision` | Kiểm tra migration atomic và rollback. |
-| `result/reasonCode/timestamp` | Phân tích lỗi, incident và SLO. |
+| `migrationId/changeId` | Links decisions to technical operations. |
+| `actor/workloadIdentity` | Who executed in A/B. |
+| `sourceRegion/targetRegion` | Crossed boundary. |
+| `sourceKeyId/targetKeyId` | Traces real key versions. |
+| `keyType/algorithm/purpose` | Detects wrong-type/wrong-purpose transfers. |
+| `policyVersion/approvalRefs` | Verifies authority. |
+| `providerOperationId` | Reconciles with real KMS/HSM. |
+| `envelopeRevision/dataRevision` | Verifies atomic migration and rollback. |
+| `result/reasonCode/timestamp` | Error analysis, incidents, and SLOs. |
 
-**Không log raw private key, KEK, DEK, HMAC secret, plaintext data, mật khẩu/PIN hoặc bearer token**. Các key IDs/tenant names vẫn có thể nhạy cảm về metadata; áp dụng quyền xem và retention cho audit.
+**Never log raw private keys, KEKs, DEKs, HMAC secrets, plaintext data, passwords/PINs, or bearer tokens.** Key IDs/tenant names can still be sensitive metadata; apply view permissions and retention to audits.
 
-### 16.3. Reconciliation định kỳ
+### 16.3. Periodic Reconciliation
 
-Một job đối soát nên kiểm tra:
+A reconciliation job should check:
 
-1. **Số lượng bản ghi** ở các region theo cùng data snapshot/version.
-2. Mỗi wrapped DEK có actual KEK ref tồn tại và được phép unwrap theo policy.
-3. Key state/alias/cryptoperiod không lệch quá mức chấp nhận.
-4. Không còn new wraps/signs bằng key đã hết protection period.
-5. KMS grants tại B đúng key scope, không mở rộng ngoài plan.
-6. Public verification keys và trust manifest có version hợp lệ.
-7. Backup/DR có thể khôi phục vài object mẫu ở mỗi region.
-8. Các migration bị dừng giữa chừng hoặc orphan target keys được phát hiện.
-9. Key versions cần giữ vì retention/legal hold được đánh dấu rõ.
-10. Không có credential hoặc grants tạm sau khi job hoàn tất.
+1. **Record counts** across regions for identical data snapshots/versions.
+2. Each wrapped DEK has an existing actual KEK ref permitted to unwrap per policy.
+3. Key states/aliases/cryptoperiods have not drifted past acceptable tolerances.
+4. No new wraps/signs occur using keys past their protection period.
+5. KMS grants in B match exact key scopes without expanding off-plan.
+6. Public verification keys and trust manifests carry valid versions.
+7. Backups/DR can restore representative sample objects in every region.
+8. Halted migrations or orphan target keys are detected.
+9. Key versions retained for retention/legal holds are clearly marked.
+10. No leftover temporary credentials or grants remain after jobs finish.
 
-## 17. Kiểm thử bảo mật và lỗi âm tính
+## 17. Security Testing and Negative Failure Cases
 
-| Kiểm thử | Kết quả mong muốn |
+| Test | Expected result |
 | --- | --- |
-| Copy wrapped DEK-A sang B nhưng chỉ có KEK-B độc lập | Không unwrap được; không fallback sang plaintext. |
-| Target region không nằm trong allowlist | Từ chối trước khi thao tác KMS. |
-| Source key version không khớp inventory | Từ chối/reconcile, không dùng alias động. |
-| Destination public wrapping key bị tráo | Certificate/trust/provenance validation fail. |
-| Không có approval độc lập | Từ chối. |
-| Provider không hỗ trợ cross-region protected transfer | Từ chối mode; không tự export raw KEK. |
-| KMS B import thành công nhưng registry update thất bại | Không publish như hoàn tất; workflow idempotent/reconcile. |
-| AAD tenant/object khác expected | Decrypt/tag hoặc policy check fail. |
-| B nhận envelope cũ với key version bị revoke | Anti-rollback/state policy fail. |
-| B được cấp `Decrypt` nhưng caller không có quyền object | Business authorization từ chối plaintext. |
-| Key policy của B chưa đồng bộ | New sensitive operation bị chặn hoặc xử lý theo stale-policy budget. |
-| Active-active cùng DEK/counter nonce trùng | Test kiểm soát phát hiện/chặn cấu hình nguy hiểm. |
-| B failover sau khi A dùng nonce N | B không tái dùng N dưới cùng DEK. |
-| Old KEK bị disable trong khi cold backup còn dùng | Restore drill phát hiện dependency trước khi destroy. |
-| Signing key v2 chưa tới verifier B | Signer chỉ chuyển khi publish-before-use đạt điều kiện. |
-| KMS A bị compromise nhưng B có key replica cùng material | Incident đánh giá blast radius xuyên vùng. |
-| KMS A outage trong mô hình remote access | RTO/availability test thể hiện đúng phụ thuộc. |
-| Offboarding regional operator | IAM grants, HSM tokens và credentials bị thu hồi tại mọi vùng. |
-| Rewrap thành công nhưng payload ciphertext bị hỏng | End-to-end AEAD/restore test phát hiện. |
-| Bị replay migration request đã hoàn tất | Idempotency/change revision ngăn phân phối trùng. |
+| Copy `wrappedDEK-A` to B having only independent `KEK-B` | Unwrap fails; no fallback to plaintext. |
+| Target region not in allowlist | Rejected prior to KMS operations. |
+| Source key version mismatches inventory | Rejected/reconciled; never use mutable aliases. |
+| Destination public wrapping key tampered | Certificate/trust/provenance validation fails. |
+| Missing independent approval | Rejected. |
+| Provider lacks cross-region protected transfer | Mode rejected; never raw-export KEK. |
+| KMS B import succeeds yet registry update fails | Not published as complete; workflow idempotent/reconciled. |
+| AAD tenant/object differs from expected | Decrypt/tag or policy check fails. |
+| B receives old envelope with revoked key version | Anti-rollback/state policy fails. |
+| B granted `Decrypt` while caller lacks object permission | Business authorization denies plaintext. |
+| B's key policy not yet synchronized | New sensitive operations blocked or handled within stale-policy budget. |
+| Active-active sharing DEK/colliding counter nonces | Control tests detect/block dangerous config. |
+| B fails over after A used nonce N | B never reuses N under the same DEK. |
+| Old KEK disabled while cold backups still use it | Restore drill catches dependency before destruction. |
+| Signing key v2 has not reached verifier B | Signer switches only once publish-before-use completes. |
+| KMS A compromised while B holds material replica | Incident assesses cross-region blast radius. |
+| KMS A outage under remote access model | RTO/availability tests reflect actual dependency. |
+| Regional operator offboarding | IAM grants, HSM tokens, and credentials revoked across all regions. |
+| Rewrap succeeds yet payload ciphertext corrupted | End-to-end AEAD/restore tests detect it. |
+| Completed migration request replayed | Idempotency/change revision prevents duplicate distribution. |
 
-**Đừng đánh giá kết quả phân phối chỉ bằng “API trả 200 OK”.** Kiểm tra **khả năng giải mã đúng, dữ liệu toàn vẹn, quyền được giới hạn, trạng thái versions nhất quán và khả năng phục hồi khi nguồn không còn online**.
+**Never evaluate distribution success solely by "API returned 200 OK".** Verify **accurate decryption, data integrity, scoped permissions, consistent version states, and recoverability when the source is offline**.
 
-## 18. Tình huống thực tế: nền tảng hóa đơn chạy hai region
+## 18. Real-World Scenario: Two-Region Invoice Platform
 
-Giả sử dịch vụ hóa đơn ở region A đang dùng:
+Suppose the invoice service in Region A uses:
 
-- **DEK AES-256-GCM riêng cho mỗi invoice**.
-- **KEK-A** trong KMS-A, non-exportable theo policy.
-- Data ciphertext và `wrappedDEK-A` lưu trong object store.
-- **Region B** phải sẵn sàng khôi phục độc lập khi A mất, nhưng policy yêu cầu **KEK-B riêng**.
+- **Dedicated AES-256-GCM DEK per invoice**.
+- **KEK-A** in KMS-A, non-exportable per policy.
+- Data ciphertext and `wrappedDEK-A` stored in object storage.
+- **Region B** must recover independently if A is lost, while policy requires a **separate KEK-B**.
 
-### 18.1. Phương án triển khai
+### 18.1. Implementation Approach
 
-**Giai đoạn 1 — Chuẩn bị**
+**Phase 1 — Preparation**
 
-- Security/Key Owner xác nhận B là destination được phép, loại dữ liệu có thể replicate và RTO/RPO.
-- CO tạo **KEK-B** với key purpose và cryptoperiod đúng, cấp role migration hẹp.
-- Thiết kế **protected DEK rewrap path** đã được provider hoặc giao thức kiểm chứng hỗ trợ.
-- Khởi tạo authoritative manifest/registry theo object ID, source/target key references và revisions.
+- Security/Key Owner confirm B is an approved destination, replicable data types, and RTO/RPO.
+- CO creates **KEK-B** with exact key purpose and cryptoperiod, granting a narrow migration role.
+- Design a **protected DEK rewrap path** supported by the provider or vetted protocol.
+- Initialize an authoritative manifest/registry by object ID, source/target key references, and revisions.
 
-**Giai đoạn 2 — Migrate**
+**Phase 2 — Migration**
 
-- Replicate ciphertext, data nonce/tag và metadata ổn định.
-- Với từng wrapped DEK-A, dùng workflow đã duyệt để tạo **wrappedDEK-B** dưới KEK-B.
-- Bind target tenant/object/version/KEK ref vào wrap context, không đổi **data AAD** khi payload không đổi.
-- Publish envelope B và registry state theo transaction/idempotency.
-- Kiểm tra random/sample hoặc toàn bộ restore theo mức bảo đảm yêu cầu.
+- Replicate ciphertext, data nonce/tag, and stable metadata.
+- For each `wrappedDEK-A`, run the approved workflow to generate **`wrappedDEK-B`** under `KEK-B`.
+- Bind target tenant/object/version/KEK ref in wrap context without altering **data AAD** while payload is unchanged.
+- Publish envelope B and registry state transactionally/idempotently.
+- Verify random/sample or full restores per required assurance level.
 
-**Giai đoạn 3 — Failover readiness**
+**Phase 3 — Failover Readiness**
 
-- B được thử decrypt **khi KMS-A không truy cập được**.
-- Workload B dùng chính xác IAM/tenant authz và key references ở B.
-- Khi B trở thành writer, tạo **DEK mới per-invoice** để tránh nonce state dùng chung không kiểm soát.
-- B chỉ cho phép new writes khi policy, grants và crypto profiles có revision hợp lệ.
-- Các trust keys, certificate, JWT verifiers và audit cũng được cập nhật.
+- Test decryption in B **while KMS-A is unreachable**.
+- Workload B uses exact IAM/tenant authz and key references in B.
+- Once B promotes to writer, generate a **fresh per-invoice DEK** to avoid uncontrolled shared nonce state.
+- B allows new writes only when policies, grants, and crypto profiles carry valid revisions.
+- Trust keys, certificates, JWT verifiers, and audits are updated as well.
 
-**Giai đoạn 4 — Rotation/retire**
+**Phase 4 — Rotation/Retirement**
 
-- KEK-A và KEK-B có lịch rotation riêng theo policy.
-- Không hủy KEK-A chỉ vì B đã có bản sao dữ liệu; phải kiểm tra backup và mọi wrapped DEK còn phụ thuộc A.
-- Khi xóa KEK cũ, cần dual approval, legal hold review và destruction evidence.
+- `KEK-A` and `KEK-B` follow independent rotation schedules per policy.
+- Never destroy `KEK-A` solely because B holds a data copy; check backups and any wrapped DEKs still depending on A.
+- Deleting old KEKs requires dual approval, legal hold review, and destruction evidence.
 
-### 18.2. Vì sao không copy thẳng KEK-A sang B?
+### 18.2. Why Not Copy `KEK-A` Directly to B?
 
-Có thể vì **KEK-A non-exportable**, hoặc policy muốn tách blast radius, IAM và key residency. Copy plaintext KEK-A không chỉ làm suy yếu nguồn mà còn có thể vi phạm yêu cầu HSM/module security policy.
+Perhaps `KEK-A` is **non-exportable**, or policy requires isolating blast radius, IAM, and key residency. Copying plaintext `KEK-A` weakens the source and can violate HSM/module security policies.
 
-### 18.3. Khi nào nên cân nhắc managed replica thay vì KEK riêng?
+### 18.3. When to Consider a Managed Replica Instead of a Separate KEK?
 
-Nếu provider hỗ trợ đúng **algorithm, key type, key material relationship, region, IAM/rotation semantics và residency**, một managed replica có thể giảm phức tạp rewrap và hỗ trợ availability tốt. Nhưng cần biết rõ **những thuộc tính được đồng bộ, những thuộc tính quản trị riêng và rủi ro compromise cùng material**. Không chọn managed replica chỉ vì tên tính năng.
+If the provider supports the exact **algorithm, key type, key material relationship, regions, IAM/rotation semantics, and residency**, a managed replica can reduce rewrap complexity and improve availability. Yet know **which attributes synchronize, which stay region-managed, and the risk of shared-material compromise**. Never pick a managed replica on feature name alone.
 
-## 19. Những lỗi thiết kế phổ biến
+## 19. Common Design Mistakes
 
-| Sai lầm | Hệ quả | Cách phòng ngừa |
+| Mistake | Consequence | Prevention |
 | --- | --- | --- |
-| Replicate ciphertext rồi tuyên bố B có thể đọc. | Không có KEK/unwrap path phù hợp. | Thử restore/decrypt ở B độc lập. |
-| Copy raw KEK/private key qua file share. | Mở rộng rủi ro lộ key material và vi phạm policy. | Managed replica/secure transfer/KMS-HSM theo khả năng. |
-| Coi mTLS là đủ cho mọi key transfer. | Không kiểm tra quyền, endpoint hay dữ liệu sau khi tới. | IAM, wrapping, provenance, audit, storage policy. |
-| Coi KMS `ReEncrypt` luôn hỗ trợ cross-account/cross-region. | Migration thiết kế trên capability không tồn tại. | Xác minh API/provider và dùng đường được duyệt. |
-| Cho mọi region cùng HMAC secret không hạn scope. | Một vùng bị chiếm có thể giả mạo vùng khác. | Phân tách secrets/purpose và authentication. |
-| Phân phối private signing key cho verifier. | Tăng nguy cơ chữ ký giả. | Chỉ phân phối public key/trust. |
-| Tin public key từ token/JWKS URL tự khai. | Key substitution. | Trusted issuer/configuration và algorithm allowlist. |
-| Dùng alias động làm key ID lịch sử. | Unwrap sai sau rotation. | Lưu actual key ID/version. |
-| Giữ cùng DEK cho active-active nhưng nonce counter mỗi vùng bắt đầu 0. | Nonce reuse AES-GCM. | DEK riêng hoặc nonce allocation được chứng minh unique. |
-| B tiếp tục new wraps với key đã revoked do lag. | Bảo vệ mới bằng key không còn hợp lệ. | State synchronization và fail-closed theo policy. |
-| Chỉ đồng bộ key material, quên IAM/key policies. | Quyền B rộng/hẹp bất ngờ. | Kiểm tra effective permissions mỗi vùng. |
-| Coi tag/AAD đúng là đã chống rollback. | Envelope/key policy cũ hợp lệ vẫn có thể bị replay. | Trusted monotonic version/state. |
-| Rewrap DEK rồi tuyên bố đã thay DEK. | Đánh giá sai lộ khóa. | Phân biệt rewrap và re-encrypt payload. |
-| KEK bị lộ mà chỉ rotate alias. | Wrapped DEK cũ có thể tiếp tục bị khai thác. | Incident scope và đánh giá re-encrypt. |
-| Hủy KEK nguồn khi còn cold backup. | Không thể giải mã dữ liệu lịch sử. | Dependency inventory và DR drill. |
-| Bảo vệ key theo region nhưng plaintext xử lý qua biên giới không xét policy. | Sai đánh giá residency. | Xét cả key/data processing boundaries. |
-| Thao tác import vào HSM không lưu provenance. | Không biết origin/owner của key sau chuyển. | Audit, ceremony và verified manifests. |
-| Hai accounts “độc lập” do cùng một người quản lý. | Dual control trên giấy. | Identity governance và approver separation. |
-| Không có idempotency cho migration. | Retry tạo bản ghi/key thừa hoặc trạng thái xung đột. | Migration IDs, CAS, reconciliation. |
-| Chỉ kiểm thử khi A vẫn online. | DR thất bại khi primary thật sự mất. | Diễn tập B độc lập và đối chiếu RTO/RPO. |
-| Disable key cũ mà không biết API chặn cả unwrap. | Outage và mất quyền đọc backup. | Kiểm tra provider semantics trước state transition. |
-| Log DEK/KEK để đối chiếu bản sao. | Rò secret qua telemetry. | Key IDs, public evidence và provider operations. |
+| Replicating ciphertext and claiming B can read. | Lacks matching KEK/unwrap path. | Test restore/decrypt in B independently. |
+| Copying raw KEKs/private keys over file shares. | Widens key exposure risk and breaks policy. | Managed replicas/secure transfer/KMS-HSM per capability. |
+| Treating mTLS as sufficient for all key transfers. | Fails to check permissions, endpoints, or data post-arrival. | IAM, wrapping, provenance, auditing, storage policy. |
+| Assuming KMS `ReEncrypt` always works cross-account/cross-region. | Migration built on nonexistent capability. | Verify API/provider and use approved paths. |
+| Sharing one unscoped HMAC secret across all regions. | One compromised region can spoof others. | Separate secrets/purposes and authentication. |
+| Distributing private signing keys to verifiers. | Elevates forged-signature risk. | Distribute only public keys/trust. |
+| Trusting public keys from self-asserted token/JWKS URLs. | Key substitution. | Trusted issuers/configuration and algorithm allowlists. |
+| Using mutable aliases as historical key IDs. | Wrong unwrap after rotation. | Store actual key ID/version. |
+| Sharing one DEK in active-active with per-region nonce counter starting at 0. | AES-GCM nonce reuse. | Dedicated DEKs or provably unique nonce allocation. |
+| B keeps wrapping with a revoked key due to lag. | New protection under invalid key. | State synchronization and fail-closed per policy. |
+| Syncing key material while forgetting IAM/key policies. | Unexpectedly broad or narrow permissions in B. | Check effective permissions in each region. |
+| Assuming valid tag/AAD stops rollback. | Valid old envelopes/key policies can still replay. | Trusted monotonic versions/state. |
+| Rewrapping DEK and claiming DEK was rotated. | Misjudges key exposure. | Distinguish rewrap vs. payload re-encryption. |
+| Rotating only alias after KEK compromise. | Old wrapped DEKs remain exploitable. | Incident scope and re-encryption assessment. |
+| Destroying source KEK while cold backups remain. | Historical data becomes undecryptable. | Dependency inventory and DR drills. |
+| Protecting keys per region while processing plaintext across borders unreviewed. | Flawed residency assessment. | Evaluate both key and data processing boundaries. |
+| Importing into HSM without provenance. | Unknown key origin/owner post-transfer. | Audits, ceremonies, and verified manifests. |
+| Two "independent" accounts managed by one individual. | Dual control on paper only. | Identity governance and approver separation. |
+| No idempotency on migration. | Retries create extra records/keys or conflicting states. | Migration IDs, CAS, reconciliation. |
+| Testing only while A stays online. | DR fails when primary actually drops. | Rehearse B independently and check RTO/RPO. |
+| Disabling old keys unaware the API blocks unwrap too. | Outages and lost backup readability. | Check provider semantics before state changes. |
+| Logging DEKs/KEKs to reconcile copies. | Secrets leak via telemetry. | Key IDs, public evidence, and provider operations. |
 
-## 20. Checklist triển khai phân phối khóa giữa region
+## 20. Cross-Region Key Distribution Implementation Checklist
 
-1. **Phân loại tài sản:** dữ liệu, wrapped DEK, KEK, private key, public key hay key reference?
-2. **Purpose:** region đích cần decrypt, encrypt, sign, verify, store-only hay DR?
-3. **Allowed regions:** có approval về data/key residency và owner/tenant scope?
-4. **Key origin:** generated/imported/derived ở đâu; thuật toán và exportability của provider?
-5. **Mô hình:** managed replica, independent KEK + rewrap, remote KMS hoặc public-only distribution?
-6. **Capability:** provider hỗ trợ chính xác cơ chế chuyển, key type, region và phiên bản không?
-7. **Secret protection:** raw KEK/private key có được giữ non-exportable, tránh file/log không kiểm soát?
-8. **Transport:** mTLS/workload identity, destination key trust, chống replay và audit?
-9. **IAM:** key admin, migration bridge, crypto user và auditor có tách quyền?
-10. **Approval:** import/replica/destructive migration có dual control/quorum khi yêu cầu?
-11. **Envelope:** data ciphertext/tag, wrapped DEK, algorithm, actual KEK ref/version đầy đủ?
-12. **AAD:** data AAD bất biến; wrap AAD chứa destination/key context và có canonicalization?
-13. **Integrity:** xác minh đúng key/tenant/object/version và provenance từ trusted registry?
-14. **Anti-rollback:** policy, public-key trust và active key versions không bị replay khi B lag?
-15. **Consistency:** version/alias state có quy trình đồng bộ, conflict resolution và fail closed?
-16. **Nonce:** nếu active-active, tránh reuse cùng DEK/nonce ở mọi writer?
-17. **Cryptoperiod:** thời hạn tạo bảo vệ mới tách khỏi historical decrypt/verify?
-18. **Rotation:** có rollout theo vùng, rewrap/migration và chặn dùng key cũ tại enforcement point?
-19. **Availability:** B có thể hoạt động độc lập với A trong RTO/RPO yêu cầu?
-20. **Backup:** cold backups còn cần KEK nào, có manifest và restore drill?
-21. **Revocation:** quyền/khóa bị thu hồi được áp dụng tại mọi region trong giới hạn đã định?
-22. **Logging:** lưu operation refs, actor, approvals, policy/versions, không log raw key?
-23. **Incident:** có chiến lược khi một vùng/KEK/DEK bị compromise và đánh giá blast radius?
-24. **Destruction:** chỉ hủy source key khi không còn dependencies, retention/legal hold và có approval?
-25. **Testing:** có negative tests cho sai key, sai region, stale policy, split-brain, KMS outage và rollback?
+1. **Asset classification:** data, wrapped DEK, KEK, private key, public key, or key reference?
+2. **Purpose:** does target region need decrypt, encrypt, sign, verify, store-only, or DR?
+3. **Allowed regions:** are there approvals for data/key residency and owner/tenant scopes?
+4. **Key origin:** where was it generated/imported/derived; provider algorithms and exportability?
+5. **Model:** managed replica, independent KEK + rewrap, remote KMS, or public-only distribution?
+6. **Capabilities:** does the provider support the exact transfer mechanism, key type, regions, and versions?
+7. **Secret protection:** are raw KEKs/private keys kept non-exportable, out of uncontrolled files/logs?
+8. **Transport:** mTLS/workload identity, destination key trust, anti-replay, and auditing?
+9. **IAM:** are key admins, migration bridges, crypto users, and auditors separated?
+10. **Approvals:** do imports/replicas/destructive migrations have dual control/quorum when required?
+11. **Envelope:** data ciphertext/tag, wrapped DEK, algorithm, actual KEK ref/version complete?
+12. **AAD:** immutable data AAD; wrap AAD holds destination/key context with canonicalization?
+13. **Integrity:** verify exact key/tenant/object/version and provenance from trusted registry?
+14. **Anti-rollback:** policies, public-key trust, and active key versions protected from replay during lag in B?
+15. **Consistency:** version/alias states have sync workflows, conflict resolution, and fail closed?
+16. **Nonces:** if active-active, prevent colliding DEK/nonce pairs across all writers?
+17. **Cryptoperiod:** origination period separated from historical decrypt/verify?
+18. **Rotation:** regional rollout, rewrap/migration, and blocking old key usage at enforcement points?
+19. **Availability:** can B run independently of A within required RTO/RPO?
+20. **Backups:** which KEKs do cold backups still need; are manifests and restore drills ready?
+21. **Revocation:** revoked permissions/keys enforced across all regions within defined bounds?
+22. **Logging:** log operation refs, actors, approvals, policies/versions, never raw keys?
+23. **Incidents:** strategy if one region/KEK/DEK is compromised, assessing blast radius?
+24. **Destruction:** destroy source keys only when zero dependencies, retention/legal holds, and approvals remain?
+25. **Testing:** negative tests for wrong keys, wrong regions, stale policies, split-brain, KMS outages, and rollback?
 
-## 21. Câu hỏi tự kiểm tra
+## 21. Self-Check Questions
 
-1. “Key distribution giữa region” có đồng nghĩa copy cùng một private key sang mọi region không? Vì sao?
-2. Khác nhau giữa **replicate ciphertext**, **replicate key material**, **rewrap DEK** và **remote KMS usage**?
-3. Khi KEK-A và KEK-B khác material, B có thể unwrap trực tiếp `wrappedDEK-A` không?
-4. Managed multi-region key cần xác minh những thuộc tính provider nào trước khi sử dụng?
-5. Vì sao copy một keystore encrypted qua TLS chưa chắc đáp ứng yêu cầu non-exportable hoặc residency?
-6. Lý do nên phân phối **public verification key** thay vì private signing key đến các verifier?
-7. Một public JWKS bị tráo có thể gây nguy cơ gì, dù public key không bí mật?
-8. Phân phối HMAC secret cho hai region ảnh hưởng thế nào tới khả năng quy trách nhiệm nguồn tạo MAC?
-9. Tại sao data AAD không nên buộc vào `targetKekRef` nếu thiết kế muốn rewrap không đổi payload?
-10. KMS encryption context giúp gì và có thay business authorization hay không?
-11. Làm sao chứng minh destination wrapping public key thực sự thuộc HSM ở region B?
-12. Nếu HSM đánh dấu private key non-exportable, có nên dùng memory dump/keystore export để chuyển không?
-13. Vì sao data residency, key residency và nơi xử lý plaintext là những câu hỏi khác nhau?
-14. Tại sao thao tác `DisableKey` có thể làm dữ liệu backup lịch sử không giải mã được?
-15. Trong active-active, hai region cùng dùng DEK nhưng nonce counter khởi đầu 0 nguy hiểm ra sao?
-16. Tại sao thay KEK không xử lý được trường hợp DEK đã bị lộ từ trước?
-17. Một key version bị revoked ở A nhưng B chưa nhận event thì nên xử lý theo những thông số policy nào?
-18. RPO/RTO của key distribution cần xét những metadata/rights nào bên cạnh ciphertext?
-19. Java 17 policy gate minh họa những kiểm tra nào, và tại sao `true` không chứng minh material đã tới region B?
-20. Trong provider không hỗ trợ protected rewrap cross-region, những chiến lược khác có thể được xét?
-21. Tại sao một migration cần idempotency, inventory revision và atomic publish?
-22. Những bằng chứng nào giúp kiểm toán chuyển KEK/DEK mà không log raw secret?
-23. Khi A mất hoàn toàn, một phép thử DR nào có giá trị hơn kiểm tra “tệp backup tồn tại ở B”?
-24. Nếu một replica cùng material ở B bị compromise, A có còn được xem hoàn toàn độc lập về key confidentiality không?
-25. Bạn sẽ thiết kế kế hoạch phân phối cho ba loại khóa: **AES DEK hóa đơn**, **JWT signing key** và **HMAC webhook secret** như thế nào để giảm blast radius?
+1. Does "cross-region key distribution" mean copying the same private key to every region? Why or why not?
+2. What is the difference between **replicating ciphertext**, **replicating key material**, **rewrapping DEKs**, and **remote KMS usage**?
+3. When `KEK-A` and `KEK-B` hold different material, can B directly unwrap `wrappedDEK-A`?
+4. Which provider attributes must be verified before using a managed multi-region key?
+5. Why might copying an encrypted keystore over TLS still fail non-exportability or residency requirements?
+6. Why distribute **public verification keys** rather than private signing keys to verifiers?
+7. What risk can a tampered public JWKS cause, even though public keys are not secrets?
+8. How does distributing an HMAC secret across two regions affect attributing who created a MAC?
+9. Why should data AAD avoid binding `targetKekRef` if the design wants rewrap without changing payloads?
+10. What does KMS encryption context help with, and does it replace business authorization?
+11. How do you prove a destination wrapping public key genuinely belongs to an HSM in Region B?
+12. If an HSM marks a private key non-exportable, should memory dumps/keystore exports be used to move it?
+13. Why are data residency, key residency, and where plaintext is processed separate questions?
+14. Why can `DisableKey` render historical backup data undecryptable?
+15. In active-active, why is sharing a DEK across regions with nonce counters starting at 0 dangerous?
+16. Why does changing the KEK not remediate a previously exposed DEK?
+17. If a key version is revoked in A while B has not received the event yet, which policy parameters govern handling?
+18. Which metadata/permissions beyond ciphertext must be considered in key distribution RPO/RTO?
+19. What checks does the Java 17 policy gate illustrate, and why does `true` not prove material reached Region B?
+20. On providers lacking protected cross-region rewrap, which alternative strategies can be considered?
+21. Why does a migration require idempotency, inventory revisions, and atomic publishing?
+22. What evidence helps audit KEK/DEK transfers without logging raw secrets?
+23. When A is completely lost, what DR test is more valuable than checking "backup files exist in B"?
+24. If a shared-material replica in B is compromised, can A still be considered fully independent for key confidentiality?
+25. How would you design a distribution plan for three key types—**invoice AES DEK**, **JWT signing key**, and **webhook HMAC secret**—to minimize blast radius?
 
-**Ghi nhớ:** **Phân phối khóa giữa region là thiết kế lại ranh giới sử dụng và bảo vệ khóa, không chỉ copy bytes từ A sang B**. Với envelope encryption, có thể **replicate ciphertext và wrapped DEK**, rồi **rewrap DEK dưới KEK riêng của đích** nếu có cơ chế chuyển được bảo vệ; hoặc dùng managed key replica/remote crypto operation khi phù hợp và provider hỗ trợ. Phải xác minh **data/key residency, IAM, provenance, AAD/key ID, nonce uniqueness, policy consistency, rotation, revocation, audit và DR**. Một vùng chỉ thực sự dự phòng được nếu nó **mở được dữ liệu đúng quyền khi nguồn mất**, đồng thời không mở rộng bí mật hoặc cho phép khóa cũ bị lạm dụng ngoài chính sách.
+**Remember:** **Cross-region key distribution means redesigning key usage and protection boundaries, not just copying bytes from A to B.** With envelope encryption, you can **replicate ciphertext and wrapped DEKs**, then **rewrap DEKs under the destination's dedicated KEK** if a protected transfer mechanism exists; or use managed key replicas/remote crypto operations where appropriate and provider-supported. Verify **data/key residency, IAM, provenance, AAD/key IDs, nonce uniqueness, policy consistency, rotation, revocation, auditing, and DR**. A backup region truly serves as DR only when it can **decrypt authorized data while the source is down**, without exposing secrets or allowing old keys to be abused off-policy.

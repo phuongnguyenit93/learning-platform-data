@@ -1,52 +1,52 @@
-# Database copy review: rà soát, phê duyệt và kiểm chứng các bản sao cơ sở dữ liệu
+# Database Copy Review: Reviewing, Approving, and Verifying Database Copies
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích **Database copy review** là gì và phân biệt rà soát bản sao với kiểm tra backup, replication, data classification, access review và deletion verification.
-2. Kiểm kê **physical/logical replicas, full/incremental backups, snapshots, point-in-time recovery (PITR), WAL/binlog, CDC, SQL dumps, database clones, data warehouses, caches, search indexes, exports, temporary tables, test fixtures và provider-held copies**.
-3. Xác định mỗi bản sao bằng **purpose, data owner, source lineage, tenant/field/row scope, sensitivity labels, recipients, environment, key/IAM policy, retention trigger, deletion method và review state**.
-4. Thiết kế **review gate trước tạo copy, review định kỳ và review sau schema/permission/purpose changes**, với decisions APPROVED_SCOPED, REJECTED, NEEDS_REVIEW, EXPIRED, HOLD và UNKNOWN.
-5. Áp dụng **data minimization**, lọc dữ liệu nguồn, masked/synthetic datasets và token mapping có scope mà vẫn giữ referential integrity phù hợp bài kiểm thử.
-6. Đánh giá rủi ro **cross-tenant access, database credentials, exposed snapshots, SQL exports, logging/trace artifacts, unmanaged replicas, duplicate copies, non-production environments và external recipients**.
-7. Phân biệt **logical delete, copy teardown, physical erasure, key revocation, backup expiry, version cleanup và restore reconciliation**; báo cáo đúng phần đã xác minh.
-8. Sử dụng **SQL metadata/lineage, YAML policy, Spring Boot-style pseudocode, Mermaid và Gherkin** để biểu diễn review và lifecycle.
-9. Xây dựng **ma trận test có positive/negative paths**, phát hiện orphan copies, schema drift, stale privileges, restored deleted data, retention reset và unauthorized egress.
-10. Thiết kế **audit evidence tối thiểu, metrics, incident response, runbook và checklist** cho vận hành database copy review xuyên nhiều môi trường.
+1. Explain **Database copy review** and distinguish it from backup health checks, replication monitoring, data classification, access reviews, and deletion verification.
+2. Inventory **physical/logical replicas, full/incremental backups, snapshots, point-in-time recovery (PITR), WALs/binlogs, CDC streams, SQL dumps, database clones, data warehouses, caches, search indexes, exports, temp tables, test fixtures, and provider-held copies**.
+3. Characterize every copy by **purpose, data owner, source lineage, tenant/field/row scope, sensitivity labels, recipients, environment, key/IAM policies, retention triggers, deletion methods, and review status**.
+4. Design **pre-copy review gates, periodic reviews, and change-driven reviews** yielding `APPROVED_SCOPED`, `REJECTED`, `NEEDS_REVIEW`, `EXPIRED`, `HOLD`, and `UNKNOWN` decisions.
+5. Apply **data minimization**, source filtering, masked/synthetic datasets, and scoped token mappings while preserving referential integrity needed for testing.
+6. Assess risks including **cross-tenant exposure, leaked DB credentials, open snapshots, SQL exports, logging/trace artifacts, unmanaged replicas, duplicate copies, non-production clones, and external recipients**.
+7. Distinguish **logical deletes, copy teardowns, physical erasure, key revocation, backup expiries, object version cleanups, and restore reconciliation**, reporting strictly within verified scope.
+8. Express reviews and lifecycles using **SQL metadata/lineage, YAML policies, Spring Boot-style pseudocode, Mermaid, and Gherkin**.
+9. Build **positive/negative test matrices** catching orphan copies, schema drift, stale privileges, resurrected deletions, retention resets, and unauthorized egress.
+10. Design **minimal audit evidence, metrics, incident response, runbooks, and checklists** for cross-environment database copy governance.
 
-> **Nguyên tắc chính:** Một database copy không được an toàn chỉ vì nằm ở môi trường test hoặc có encryption. Quy trình review phải trả lời **vì sao phải sao chép, bản sao chứa những gì, ai được truy cập, các bản dẫn xuất nào hình thành, thời hạn và cơ chế loại bỏ là gì, cũng như kết luận nào thực sự có bằng chứng**. Đối với dữ liệu không cần, biện pháp tốt nhất là không sao chép từ đầu.
+> **Core principle:** A database copy is never safe simply because it sits in staging or uses encryption. Reviews must answer **why copying is necessary, what bytes reside inside, who can access it, which derived copies spawn downstream, when and how it expires, and what exact claims carry proof**. For unneeded data, the strongest control is not copying it at all.
 
-Bài thuộc chương **Database** của module **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**. Module hướng tới chính sách phân loại/tối thiểu hóa dữ liệu theo inventory, nhãn nhạy cảm, mục đích xử lý và phạm vi chia sẻ, đồng thời áp dụng masking, hạn chế thu thập, retention, xóa dữ liệu và bảo vệ logs, backups và test copies toàn vòng đời.
+This lesson belongs to the **Database** chapter of `SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION`. The module builds classification and minimization policies grounded in inventories, sensitivity labels, processing purposes, and sharing bounds while enforcing masking, collection limits, retention, deletion, and log/backup/test-copy protection across the lifecycle.
 
-**Lưu ý phạm vi:** Ví dụ thời hạn, role, chính sách, câu lệnh SQL và API trong bài là minh họa. Quyền xóa, retention hợp lệ, legal holds, provider assurances và yêu cầu bảo vệ dữ liệu phụ thuộc loại dữ liệu, khuôn khổ áp dụng, hợp đồng, tổ chức và khả năng backend. Không mặc định một phương pháp xóa hoặc một số ngày có hiệu lực chung cho mọi database.
+**Scope note:** Durations, roles, policies, SQL statements, and APIs below are illustrative. Actual deletion rights, retention rules, legal holds, provider assurances, and data protection standards depend on data types, frameworks, contracts, organization policies, and backend capabilities. Never assume one erasure mechanism or universal day count fits all databases.
 
-## 1. Database copy review là gì?
+## 1. What Is Database Copy Review?
 
-**Database copy review** là quy trình nhận diện, phân loại, đối chiếu mục đích và kiểm chứng các bản sao database nhằm quyết định một bản sao **được tạo, duy trì, truy cập, chia sẻ, biến đổi, lưu giữ, khôi phục hoặc xóa** trong điều kiện nào.
+**Database copy review** is the discipline of identifying, classifying, validating purpose against, and verifying database copies to govern under what conditions a copy may be **created, kept, queried, shared, transformed, retained, restored, or erased**.
 
-Một review hiệu quả không chỉ kiểm tra nút tạo snapshot hoạt động hay backup có thể restore. Nó kiểm tra **data necessity, source-to-copy lineage, privacy/security controls, current access và lifecycle**.
+Effective reviews check far more than whether snapshots succeed or backups restore. They verify **data necessity, source-to-copy lineage, privacy/security controls, live access paths, and end-of-life disposition**.
 
-### 1.1. Câu hỏi mở đầu
+### 1.1. Opening Review Questions
 
 ~~~text
-Copy này phục vụ việc gì?
-Tại sao không dùng dữ liệu giả hoặc một subset nhỏ hơn?
-Nguồn nào, thời điểm nào, schema/tenant/field nào?
-Nhãn nhạy cảm nào truyền sang bản sao?
-Ai phê duyệt và ai thực sự có thể đọc?
-Bản sao được đặt ở tài khoản/vùng/provider nào?
-Có search, logs, CDC, cache hoặc exports dẫn xuất không?
-Nó hết hạn khi nào, có hold nào không?
-Ai xóa, làm cách nào, xác minh đến mức nào?
-Nếu restore/replay, dữ liệu hoặc quyền cũ có hồi sinh không?
+What purpose does this copy serve?
+Why won't synthetic data or a tighter subset work?
+Which source, point in time, schema, tenant, and fields are included?
+Which sensitivity labels propagate to the copy?
+Who approved it, and who can actually read it?
+Which account, region, and provider host the copy?
+Do downstream search indexes, logs, CDC, caches, or exports spawn from it?
+When does it expire, and do active holds apply?
+Who deletes it, by what mechanism, and to what verification standard?
+On restore or replay, could erased records or revoked roles resurrect?
 ~~~
 
-### 1.2. Bản sao có thể là một representation
+### 1.2. Copies Include Derived Representations
 
-Một CDC stream chứa row changes, search index chứa document chunks, materialized view, data warehouse extract hoặc pseudonymized test dataset có thể vẫn chứa thông tin liên kết subject. Review cần xét **nội dung và khả năng disclosure**, không chỉ file .sql hoặc database instance.
+CDC streams carrying mutations, search indexes storing chunks, materialized views, warehouse extracts, and pseudonymized test sets often remain linkable to subjects. Reviews must examine **actual content and disclosure risk**, not merely `.sql` files or DB instances.
 
-### 1.3. Review là một vòng đời
+### 1.3. Copy Review Is a Continuous Lifecycle
 
 ~~~mermaid
 flowchart LR
@@ -61,189 +61,189 @@ flowchart LR
     H --> I["Delete/reconcile and verify"]
 ~~~
 
-### 1.4. Khác nhau giữa chính sách và thực thi
+### 1.4. Policies Differ from Enforcement
 
-Một file policy ghi “no production raw in staging” không chứng minh staging đang sạch. Một backup job hoạt động không chứng minh snapshots có IAM/retention đúng. Review cần **configuration, observed execution, readback, tests và gaps**.
+A document stating "no raw production in staging" does not prove staging is clean. Passing backup jobs never prove snapshot IAM and retention are sound. Reviews demand **configs, runtime execution traces, readbacks, tests, and gap tracking**.
 
-## 2. Tại sao database copy có rủi ro riêng?
+## 2. Why Database Copies Pose Distinct Risks
 
-Database có thể tập trung **hàng triệu records và nhiều categories**; một bản full backup có blast radius lớn hơn một API response đơn lẻ. Data relationships, keys, time series và history có thể cho khả năng tái nhận diện kể cả khi đã loại email.
+Databases concentrate **millions of records and mixed sensitivity classes**; one full backup carries a far larger blast radius than a single API payload. Keys, relationships, time series, and histories frequently enable re-identification even after stripping emails.
 
-### 2.1. Sao chép để tăng sẵn sàng cũng tăng exposure
+### 2.1. Copying for Availability Widens Exposure
 
-Replicas và snapshots giúp phục hồi hoặc phân tải đọc, nhưng thêm nơi có thể bị truy cập/khai thác sai. Cần xét quyền trên **source và destination độc lập**, không tự inherit các role cần thiết từ production.
+Replicas and snapshots boost resilience and read throughput while adding places to read or leak data. Evaluate **source and destination access independently** rather than letting production roles spill everywhere.
 
-### 2.2. Backup có thể chứa cả records đã bị xóa
+### 2.2. Backups Retain Previously Erased Records
 
-Một snapshot trước thời điểm deletion giữ trạng thái cũ. Khi restore vào môi trường mới mà không reconcile, dữ liệu/role đã thu hồi có thể trở lại.
+Snapshots predating deletions hold historical states. Unreconciled restores reintroduce deleted users and revoked privileges.
 
-### 2.3. Query/export có thể vượt quyền người dùng
+### 2.3. Copy Jobs Frequently Outrank End-User Privileges
 
-Một ứng dụng customer chỉ được xem orders của chính mình nhưng một database export job chạy với database owner role có thể xuất toàn tenants. Đánh giá **workload role và query scope**, không chỉ HTTP endpoint permissions.
+Customer endpoints enforce single-user views while export jobs running as `DB owner` read across all tenants. Audit **workload credentials and query scopes**, not solely HTTP routes.
 
-### 2.4. Copy xuất hiện ở ngoài DB engine
+### 2.4. Copies Proliferate Outside Database Engines
 
-SQL dump lưu trong object storage, ETL staging CSV, data science notebook, CI artifact, alert attachment và vendor support upload đều là database-derived copies.
+SQL dumps in buckets, ETL staging CSVs, notebooks, CI artifacts, ticket attachments, and vendor diagnostic bundles are all database-derived copies.
 
-### 2.5. Copy có thể tiếp tục được đồng bộ
+### 2.5. Active Pipelines Regenerate Cleaned Copies
 
-CDC, replication và scheduled exports có thể **tái tạo dữ liệu** sau một lần cleanup. Review không chỉ xóa file hiện tại mà phải kiểm tra producer và future ingestion.
+CDC, replication, and scheduled jobs **re-populate downstream stores** after one-off cleanups. Reviews must inspect upstream producers and future ingestion too.
 
-## 3. Database copy review khác những hoạt động nào?
+## 3. How Copy Review Differs from Adjacent Processes
 
-| Hoạt động | Câu hỏi chính | Chưa giải quyết đủ |
-|---|---|---|
-| Backup health check | Có backup đúng lịch, restore được? | Necessity, access, fields, export copies |
-| Data classification | Dữ liệu thuộc mức nhạy cảm nào? | Ai đang giữ copy và khi nào xóa |
-| Access review | Principal nào có quyền? | Data scope, backup lifecycle và purpose |
-| DLP scan | Có dấu hiệu PII/secret? | Có thể bỏ sót inference/unknown formats |
-| Replication monitoring | Replica lag và availability? | Data residency, purpose/retention |
-| Data retention review | Giữ bao lâu? | Full copy inventory và access permissions |
-| Deletion verification | Đã xóa theo scope? | Trước đó copy có được tạo hợp lệ? |
-| Disaster recovery drill | RTO/RPO/restore success? | Old data/roles không hồi sinh |
-| **Database copy review** | Copy có cần, hợp lệ, đủ kiểm soát và có lifecycle? | Kết hợp evidence của tất cả hoạt động |
+| Activity | Primary Focus | What It Misses |
+| --- | --- | --- |
+| Backup health checks | Do backups run on schedule and restore? | Necessity, access, fields, export sprawl |
+| Data classification | How sensitive is each asset? | Who currently holds copies and when they expire |
+| Access reviews | Which principals hold permissions? | Data necessity, backup chains, purpose drift |
+| DLP scanning | Are PII/secret patterns detected? | Misses linkable quasi-IDs and unknown formats |
+| Replication checks | Lag and availability health? | Residency, purpose, and retention |
+| Retention reviews | How long should classes stay? | Complete copy inventories and live ACLs |
+| Deletion verification | Were targets erased in scope? | Whether the copy should have existed at all |
+| DR drills | RTO/RPO and recovery success? | Preventing old data/roles from resurrecting |
+| **Database copy review** | Is every copy needed, justified, secured, and governed across its lifecycle? | Synthesizes evidence across all layers above |
 
-### 3.1. Hoạt động nào cũng cần nhưng chưa đủ
+### 3.1. Individual Checks Remain Necessary Yet Incomplete
 
-Một DR drill đạt 100% availability vẫn có thể restore snapshot chứa customer records đã xóa. Một DLP scan 0 findings vẫn có thể bỏ sót nội dung text tự do, metadata hoặc hidden joins.
+A DR drill hitting 100% RTO still leaks if it restores erased customer profiles. Zero DLP alerts still miss raw free text, object metadata, and joinable IDs.
 
-### 3.2. Không chỉ review một lần trước tạo copy
+### 3.2. Never Review Only Once at Creation
 
-Schema, purpose, owners, IAM, provider, retention và consent/restrictions thay đổi theo thời gian. Có **review ban đầu, định kỳ, theo thay đổi và lúc đóng copy**.
+Schemas, purposes, owners, IAM, cloud regions, retention rules, and user restrictions evolve continuously. Enforce **pre-creation, periodic, change-triggered, and teardown reviews**.
 
-## 4. Taxonomy bản sao database cần kiểm kê
+## 4. Database Copy Taxonomy to Inventory
 
-| Loại copy | Cơ chế | Câu hỏi review trọng tâm |
-|---|---|---|
-| Synchronous replica | Replicate writes | Tenancy/IAM/region và lag |
-| Asynchronous replica | Replicate eventually | Stale reads; revoke/delete propagation |
-| Read replica | Phục vụ queries | Reader roles, raw access, analytics use |
-| Full backup | Point-in-time full data | Time horizon, key, restore access |
-| Incremental/differential backup | Delta kể từ backup trước | Chain dependency, cleanup order |
-| WAL/binlog/redo logs | Replay database changes | Before-images, PII và PITR retention |
-| Snapshot/volume clone | Storage-level copy | Hidden files/secrets, parent dependency |
-| Logical dump | SQL/CSV/JSON export | Field/row scope, target/encryption |
-| Database clone | Instance/schema copy | Production credentials/triggers/jobs |
-| CDC stream | Row-level change feed | Kafka/DLQ/consumer copies, delete events |
-| ETL/ELT staging | Transformation intermediate | Raw temp, failure cleanup |
-| Materialized view | Stored query results | Sensitive joins, refresh/deletion |
-| Search index | Text/metadata retrieval | Index ACL, stale documents |
-| Cache | DB-derived hot values | TTL, invalidation, tenant keys |
-| Analytics warehouse | Curated/extracted data | Secondary purpose, aggregation |
-| AI/vector copy | Embeddings/chunks | Membership/linkability, source revocation |
-| DB query result file | Export/report/excel | Recipients, hidden columns |
-| CI/test fixture | Test data | Synthetic vs raw-derived |
-| Support diagnostics | Dumps/logs/screenshots | New recipient and short lifecycle |
-| Cross-provider DR | Replicated offsite | Transfer/contract/location |
-| Client download | Local recipient copy | Outside server purge control |
+| Copy Type | Mechanism | Primary Review Focus |
+| --- | --- | --- |
+| Synchronous replica | Replicates writes synchronously | Tenancy, IAM, region, failover |
+| Asynchronous replica | Eventually consistent sync | Stale reads; revoke/deletion lag |
+| Read replica | Serves read traffic | Reader roles, raw `SELECT`, BI usage |
+| Full backup | Complete point-in-time copy | Horizon, keys, restore ACLs |
+| Incremental/differential backup | Deltas from prior backups | Chain dependencies, purge order |
+| WAL/binlog/redo archives | Transaction replay logs | Before-images, PII, PITR horizons |
+| Snapshots/volume clones | Block/storage snapshots | Hidden files/secrets, parent ties |
+| Logical dumps | SQL/CSV/JSON exports | Field/row scope, targets, encryption |
+| Database clones | Instance/schema duplicates | Live credentials, triggers, cron jobs |
+| CDC streams | Row-level change feeds | Topics, DLQs, consumers, deletes |
+| ETL/ELT staging | Intermediate job tables | Uncleaned raw temps, error artifacts |
+| Materialized views | Persisted query outputs | Sensitive joins, refresh/deletion lag |
+| Search indexes | Text/metadata indexes | Document ACLs, stale erased records |
+| Caches | Derived hot keys/values | TTLs, invalidation, tenant keys |
+| Analytics warehouses | Curated/extracted datasets | Secondary purposes, aggregates |
+| AI/vector stores | Embeddings and chunks | Membership inference, linkability, revokes |
+| Query output files | CSV/Excel exports | Recipients, hidden columns/tabs |
+| CI/test fixtures | Test data | Synthetic vs. prod-derived hygiene |
+| Support diagnostics | Dumps, logs, screenshots | New external recipients, short TTLs |
+| Cross-provider DR | Offsite replication | Transfer rules, contracts, residency |
+| Client downloads | Local user files | Outside server erasure control |
 
-### 4.1. Physical vs logical copy
+### 4.1. Physical vs. Logical Copies
 
-**Physical** snapshots/volumes có thể bao gồm raw pages, system tables, credentials/config, old deleted fragments tùy engine. **Logical** exports có thể lựa chọn tables/fields/rows nhưng vẫn có khả năng lộ nếu query scope sai.
+**Physical** snapshots/volumes mirror raw storage pages, system catalogs, credentials/configs, and unvacuumed fragments depending on engine. **Logical** exports select subsets while risking leaks under flawed queries.
 
-### 4.2. Snapshot không tự là sanitized copy
+### 4.2. Snapshots Are Not Automatically Sanitized
 
-Storage-level clone thường sao chép data state rộng; review phải giả định sensitive data vẫn tồn tại cho đến khi có transform và kiểm chứng thực tế.
+Storage clones copy broad state indiscriminately; assume full sensitivity persists until verified transformation and testing prove otherwise.
 
-### 4.3. Derived/aggregate copies vẫn cần review
+### 4.3. Derived and Aggregate Copies Still Warrant Review
 
-Một table có no emails nhưng giữ full timestamps và orderRef có thể linkable. Một aggregate có nhóm một người có thể tiết lộ. Không tự phân loại mọi derived data là PUBLIC.
+Tables omitting emails yet keeping millisecond timestamps and `orderRef`s stay linkable. Single-record aggregate buckets disclose individuals. Never label derived sets `PUBLIC` automatically.
 
-## 5. Xác định mục đích và necessity trước khi copy
+## 5. Establish Purpose and Necessity Before Copying
 
-### 5.1. Purpose phải cụ thể
+### 5.1. Purposes Must Be Concrete
 
-Một số purpose hợp lý cần xem xét:
-- Availability/read scaling.
+Valid candidate purposes include:
+- Availability and read scaling.
 - Disaster recovery / PITR.
-- Schema migration compatibility testing.
-- Debugging một lỗi đã được xác định.
-- BI report theo dimensions được duyệt.
-- Fraud investigation theo case có thẩm quyền.
-- Compliance evidence preservation.
-- Vendor support với safe reproduction.
+- Schema migration compatibility checks.
+- Reproducing an identified bug.
+- BI reporting over approved dimensions.
+- Authorized fraud case investigations.
+- Preserving compliance evidence.
+- Vendor support via safe minimal reproducers.
 
-“Để phòng khi cần”, “developer muốn thử”, “backup cho chắc” là lý do chưa đủ cụ thể để hợp thức hóa **một full raw production copy**.
+"Just in case," "developers want to explore," and "extra backup" never justify **full raw production clones**.
 
-### 5.2. Necessity matrix
+### 5.2. Necessity Matrix
 
-| Need | Minimal representation khả thi | Đánh giá |
-|---|---|---|
-| Test API contract | Synthetic DTO fixtures | Không cần production |
-| Test migration FK | Generated relational graph | Synthetic-first |
-| Test query latency | Generated scale/skew dataset | Không cần raw contact |
-| Reproduce rare bug | Minimal approved sanitized subset | Exception có scope |
-| Recover production | Backup theo DR policy | Full copy có căn cứ, IAM hẹp |
-| Monitor fraud actions | Minimal scoped audit records | Không export toàn customer profile |
-| KPI sản phẩm | Approved aggregates | Không tải raw PII nếu không cần |
-| Investigate incident | Case-scoped evidence | Hold/access separation |
-| Train/retrain AI | Governed, approved training corpus | Purpose riêng, không mặc định |
-| Vendor integration test | Fake test identities/sandbox | Không chuyển live secrets |
+| Need | Feasible Minimal Form | Assessment |
+| --- | --- | --- |
+| Test API contracts | Synthetic DTO fixtures | Zero production data needed |
+| Test migration FKs | Generated relational graph | Synthetic-first |
+| Benchmark query latency | Synthetic scale/skew data | Zero raw contacts needed |
+| Reproduce rare bug | Narrow approved sanitized sample | Scoped exception |
+| Restore production outage | Policy-governed DR backup | Justified full copy, tight IAM |
+| Audit fraud actions | Scoped minimal audit records | Avoid exporting full profiles |
+| Track product KPIs | Approved aggregates | Exclude raw PII unless essential |
+| Investigate incident | Case-scoped forensic vault | Separated holds and access |
+| Train/retrain AI | Governed approved training corpus | Independent purpose; never default |
+| Vendor integration tests | Fake identities/sandboxes | Never share live secrets |
 
-### 5.3. So sánh alternatives trước full clone
+### 5.3. Escalate Complexity Only When Necessary
 
-1. Tạo synthetic data.
-2. Dùng view/projection/aggregate được phê duyệt.
-3. Dùng sampled rows/fields/tenants nhỏ có review.
-4. Mask/pseudonymize tại trusted source boundary.
-5. Chỉ khi có căn cứ rõ, dùng approved full copy với controls riêng.
+1. Generate synthetic data.
+2. Use approved views, projections, or aggregates.
+3. Extract narrow reviewed row/field/tenant samples.
+4. Mask/pseudonymize inside trusted source boundaries.
+5. Approve full raw copies solely under strict justification and isolation.
 
-### 5.4. Copy size không thay data sensitivity
+### 5.4. Copy Size Does Not Reduce Sensitivity
 
-Một dataset chỉ có vài rows nhưng chứa một rare case hoặc token có thể nguy hiểm hơn một bảng lớn gồm synthetic metrics. Đánh giá content, linkability, recipient và purpose, không chỉ bytes.
+Twenty real rows containing a rare medical flag or live token carry higher risk than millions of synthetic metric rows. Judge sensitivity by **content, linkability, recipients, and purpose**, not row count.
 
-### 5.5. Không dùng backup làm nguồn BI mặc định
+### 5.5. Never Treat DR Backups as Default BI Feeds
 
-Một bản recovery backup có quyền/purpose phục hồi, không tự trở thành nguồn analytics, machine learning hay developer debugging. Việc tái sử dụng là **processing purpose mới**, cần review riêng.
+Recovery backups carry DR authority—not analytics, ML training, or debugging consent. Reusing backups constitutes a **brand-new processing purpose** demanding independent review.
 
-## 6. Mô hình quyền quyết định và trách nhiệm
+## 6. Decision Authority and Role Accountability
 
-### 6.1. Các vai trò
+### 6.1. Governance Roles
 
-| Role | Trách nhiệm |
-|---|---|
-| Data owner | Phê duyệt necessity, sensitivity và permitted use |
-| DB/platform owner | Thiết kế backup, replication, ACL, lifecycle |
-| Privacy/security reviewer | Đánh giá field, access, disclosure và exceptions |
-| Application owner | Xác định business use, schema và owner relationships |
-| Backup/DR owner | Recovery copies, restore procedures và immutable scope |
-| Analytics/AI owner | Derived copies, query consumers và purpose |
-| Vendor/processor owner | Contract, region, subprocessor và provider copies |
-| Copy requester | Nêu use case, scope, thời gian và expected outcome |
-| Copy operator | Thực thi có authorization, không tự cấp quyền |
-| Reviewer/auditor | Kiểm chứng evidence theo scope, nêu limitations |
-| Retention/deletion worker | Xử lý cleanup theo approved policy, không READ_RAW mặc định |
+| Role | Responsibility |
+| --- | --- |
+| Data owner | Approves necessity, sensitivity, and permitted uses |
+| DB/platform owner | Engineers backups, replication, ACLs, lifecycles |
+| Privacy/security reviewer | Assesses fields, access, disclosure risk, exceptions |
+| Application owner | Defines business flows, schemas, ownership |
+| Backup/DR owner | Manages recovery copies, restores, WORM scopes |
+| Analytics/AI owner | Governs derived datasets, consumers, purposes |
+| Vendor/processor owner | Tracks contracts, regions, subprocessors, provider copies |
+| Copy requester | Documents use case, scope, duration, expected output |
+| Copy operator | Executes within authorization; never self-grants |
+| Reviewer/auditor | Verifies scoped evidence and states limitations |
+| Retention/deletion worker | Executes policy-scoped purges without blanket raw `SELECT` |
 
-### 6.2. Separation of duties
+### 6.2. Separation of Duties (SoD)
 
-Một developer yêu cầu copy không nên tự approval toàn dữ liệu và tự cấp READ_ALL sau đó. Role DB administrator quản lý infrastructure không tự có quyền export mọi thông tin khách.
+Requesters must never self-approve broad extracts and grant themselves `READ_ALL`. DBAs managing infrastructure do not hold open authorization to export customer records.
 
-### 6.3. Quyền tạo không đồng nghĩa quyền đọc
+### 6.3. Creating Copies Differs from Reading Them
 
-Một backup service principal có thể cần quyền tạo snapshot mà không cần download plaintext hoặc restore vào bất kỳ account nào. Tách **CREATE_BACKUP, RESTORE, QUERY, EXPORT, SHARE, DELETE và APPROVE_HOLD**.
+Backup services may need snapshot creation rights without decryption, download, or arbitrary-account restore permissions. Separate **`CREATE_BACKUP`, `RESTORE`, `QUERY`, `EXPORT`, `SHARE`, `DELETE`, and `APPROVE_HOLD`**.
 
-### 6.4. Emergency exception
+### 6.4. Emergency Exceptions
 
-Khi có incident cần khôi phục nhanh, policy có thể có emergency path với authenticated authority, bounded scope, safe temp access và post-incident review. Emergency không tự cấp vô hạn quyền tạo raw dump trên laptop.
+Urgent incidents may use emergency paths featuring verified authority, tight scopes, temporary isolation, and mandatory post-incident review—never blank-check laptop dumps.
 
-### 6.5. Provider role
+### 6.5. Cloud Provider Boundaries
 
-Nếu managed database cung cấp internal backups, cần contract/service docs xác minh những controls thuộc provider. Customer-side review không thể tự tuyên bố provider đã physical erase internal storage.
+When managed DBs maintain internal snapshots, verify provider controls through official service documentation and contracts. Customer-side teams cannot truthfully assert providers physically wiped internal provider media without direct proof.
 
-## 7. Threat model và trust boundaries
+## 7. Threat Model and Trust Boundaries
 
-### 7.1. Actors cần xem xét
+### 7.1. Actors to Model
 
-- Authenticated app users (có hoặc không có quyền trên record).
-- Developers, DBAs, support agents và data scientists.
-- CI/CD runners và deployment workloads.
-- Attackers lấy được credential hoặc URL.
-- Internal admins có quyền rộng.
-- Provider operators/subprocessors.
-- Tools, AI agents và background jobs.
-- Third-party recipients của exported files.
+- Authenticated app users (with or without record ownership).
+- Developers, DBAs, support staff, and data scientists.
+- CI/CD runners and deployment automation.
+- Attackers holding leaked credentials or URLs.
+- Over-privileged internal admins.
+- Cloud provider operators and subprocessors.
+- Tools, AI agents, and background workers.
+- External export recipients.
 
-### 7.2. Các threat paths
+### 7.2. Threat Architecture
 
 ~~~mermaid
 flowchart TD
@@ -262,21 +262,21 @@ flowchart TD
     G --> A
 ~~~
 
-### 7.3. Các rủi ro không chỉ từ attacker
+### 7.3. Non-Malicious Operational Hazards
 
-Copy có thể tồn tại quá hạn vì owner nghỉ việc; stale replica trả dữ liệu bị revoke; test app gửi email thật; BI export thiếu tenant filter; backup restore bật lại quyền cũ. Review bao gồm **lỗi vận hành bình thường**, không chỉ xâm nhập.
+Copies linger past TTL after owners leave teams; lagging replicas serve revoked records; test restores email live customers; BI extracts drop tenant predicates; restores revive revoked roles. Reviews target **routine operational errors**, not solely hackers.
 
-### 7.4. Trust boundary trước copy
+### 7.4. Enforce Trust Boundaries Pre-Copy
 
-Nếu raw dữ liệu được tải về developer laptop rồi mới mask, copy đã vượt boundary trước khi kiểm soát. Ưu tiên transform **trong vùng đáng tin** trước untrusted target; với recovery backup cần bảo vệ theo phân loại gốc.
+Pulling raw data to developer laptops before masking violates boundaries at copy time. Transform **inside trusted domains** ahead of untrusted targets—and classify DR backups at source sensitivity.
 
-### 7.5. Đường ra cũng có trust boundary
+### 7.5. Target Environments Have Egress Boundaries Too
 
-Tạo sanitized database tại staging vẫn không an toàn nếu staging có broad network egress, live credentials, shared log collectors, public storage hoặc agent tool được phép export.
+Sanitized staging DBs remain hazardous if staging permits open internet egress, reuses live API keys, ships verbose logs globally, mounts public buckets, or connects autonomous AI agents with export tools.
 
-## 8. Lập copy graph và lineage theo nguồn
+## 8. Building Copy Graphs and Source Lineage
 
-### 8.1. Mỗi node không chỉ là database name
+### 8.1. Every Node Captures Full Governance Metadata
 
 ~~~text
 copy_reference
@@ -297,25 +297,25 @@ access_control_ref
 evidence_state
 ~~~
 
-### 8.2. Một copy có thể sinh nhiều copy
+### 8.2. Copies Spawn Cascades of Child Copies
 
-Production → read replica → ETL extract → warehouse → BI export → analyst laptop. Xóa primary không thu hồi automatic toàn downstream chain.
+Production → read replica → ETL extract → warehouse → BI export → analyst laptop. Deleting primary records leaves every downstream child untouched unless orchestrated explicitly.
 
-### 8.3. Source-of-truth và derived lineage
+### 8.3. Source-to-Derivative Lineage
 
-Dùng mapping có kiểm soát từ data asset tới copy/derived dataset mà không lưu raw personal identifiers trong registry. Lineage metadata vẫn có thể linkable nên cần access/retention.
+Map sources to copies/derivatives cleanly without embedding raw personal identifiers in lineage registries. Protect lineage metadata itself since relationships remain linkable.
 
-### 8.4. Unknown nodes
+### 8.4. Recording Unknown Provider Copies
 
-Nếu provider có internal backups không thể tự query, ghi node/boundary với **PROVIDER_ATTESTED hoặc UNVERIFIED**, owner và câu hỏi cần xác minh. Không ghi NONE vì dashboard không có mục đó.
+When providers maintain uninspectable internal backups, record explicit nodes flagged **`PROVIDER_ATTESTED` or `UNVERIFIED`** with owners and follow-up tasks—never mark `NONE` just because dashboards omit them.
 
-### 8.5. Graph changes
+### 8.5. Track Graph Topology Changes
 
-Cấu hình replication, backup, search indexing, CDC, analytics/AI hoặc extra export là thay đổi trên graph cần review; không đợi annual review nếu feature mới tạo đường rò nghiêm trọng.
+Adding replicas, backups, search indexes, CDC topics, analytics/AI pipelines, or new exports modifies the copy graph and triggers immediate review rather than waiting for annual cycles.
 
-## 9. Phân loại bản sao theo schema, field và record
+## 9. Classifying Copies by Schema, Field, and Record
 
-### 9.1. Nguồn có nhiều data classes
+### 9.1. Mixed Classes at the Source
 
 ~~~yaml
 classification_catalog_example:
@@ -333,31 +333,31 @@ classification_catalog_example:
     label: INTERNAL
 ~~~
 
-Các nhãn chỉ là taxonomy minh họa, cần map catalog thực tế.
+Taxonomy shown is illustrative; align to your organization's catalog.
 
-### 9.2. Label propagation không được tự hạ mức
+### 9.2. Prevent Automatic Label Downgrades
 
-Một full snapshot giữ data source classifications. Một sanitized subset có thể được reclassify sau validation; **không tự cho là vô danh** chỉ vì field tên email đã bị remove nếu IDs/time/location còn linkable.
+Full snapshots inherit source sensitivity. Sanitized subsets may reclassify after formal review—yet **never treat subsets as anonymous** simply because emails dropped while IDs/timestamps/locations remain joinable.
 
-### 9.3. Column-level vs row-level
+### 9.3. Column Scope vs. Row Scope
 
-Một bảng có email cột RESTRICTED và status cột INTERNAL. Nhưng row thuộc một customer/tenant cụ thể còn có identity relationship, nên **row scope và tenant authorization** quan trọng ngay cả khi chọn cột status.
+An `orders` row may hold `INTERNAL` status beside `RESTRICTED` email, yet row association with specific customers/tenants keeps **tenant/row authorization** critical even on narrow projections.
 
-### 9.4. Nested và unstructured data
+### 9.4. Nested and Unstructured Content
 
-JSONB, XML, TEXT notes, BLOB files, attachment metadata, archived JSON và SQL comments có thể chứa dữ liệu nhạy cảm ngoài schema mapping. Classifier dựa tên cột không đủ.
+JSONB, XML, `TEXT` notes, BLOBs, attachments, archived payloads, and SQL comments hide sensitive facts invisible to column-name classifiers.
 
-### 9.5. Unknown fields khi schema tiến hóa
+### 9.5. Unknown Fields During Schema Drift
 
-Nếu thêm customerTaxId hoặc rawDeviceToken, copy ETL dùng SELECT * có thể lặng lẽ xuất field mới. Policy **fail closed/review** khi allowlist/schema drift không khớp.
+Adding `customerTaxId` or `rawDeviceToken` sweeps straight into `SELECT *` ETL copies unless pipelines **fail closed or hold for review** on unapproved fields.
 
-### 9.6. Audit/backup metadata vẫn là tài sản
+### 9.6. Operational Metadata Remains Sensitive
 
-Object keys, WAL references, transaction IDs, SQL bind logs và deletion mappings có thể tiết lộ subject hoặc source relationship; phải có classification, IAM và retention của chúng.
+Object paths, WAL refs, tx IDs, SQL bind logs, and deletion mapping tables still link subjects to sources—classify, lock down, and set retention for them too.
 
-## 10. Pre-copy review gate: trước khi tạo bản sao
+## 10. Pre-Copy Review Gate: Before Any Copy Exists
 
-### 10.1. Quy trình quyết định
+### 10.1. Decision Flow
 
 ~~~mermaid
 flowchart TD
@@ -376,7 +376,7 @@ flowchart TD
     K --> L["Enable approved use; schedule review"]
 ~~~
 
-### 10.2. Request contract
+### 10.2. Request Contract
 
 ~~~text
 requester_identity
@@ -397,106 +397,106 @@ approvals
 verification_criteria
 ~~~
 
-### 10.3. Approval phải gắn scope
+### 10.3. Bind Approvals Strictly to Scope
 
-Một approved copy request cho order migration không tự cho phép dùng dataset để model training, tải lên personal laptop hoặc gửi sang BI vendor.
+Approving a migration copy never grants AI training, laptop downloads, or BI vendor sharing rights.
 
-### 10.4. Reject vs review
+### 10.4. Decision Tiers
 
-- **REJECT:** Forbidden raw secrets, unauthorized destination hoặc clearly out-of-purpose extraction.
-- **NEEDS_REVIEW:** Schema mới, unknown fields, chưa rõ contract/backup retention.
-- **APPROVED_SCOPED:** Có owner, contract, fields, records, controls và lifecycle rõ.
-- **EXCEPTION_WITH_CONTROLS:** Có phê duyệt theo thẩm quyền và hạn review cho trường hợp đặc biệt.
+- **`REJECTED`:** forbidden raw secrets, barred destinations, or blatantly off-purpose extraction.
+- **`NEEDS_REVIEW`:** schema changes, unknown fields, missing contracts or backup retention plans.
+- **`APPROVED_SCOPED`:** verified owner, contract, fields, records, controls, and lifecycles.
+- **`EXCEPTION_WITH_CONTROLS`:** time-boxed authority approval with explicit compensating controls.
 
-### 10.5. Thiếu chứng cứ không được auto-approve
+### 10.5. Reject Missing Evidence
 
-Một requester chỉ ghi “staging test data” chưa đủ. Nếu không xác định tenant fields, access, retention và provider copies, không bắt đầu copy raw.
+A vague `"staging test data"` note fails review—withhold raw extraction until tenant filters, fields, ACLs, retention, and provider backup implications are documented.
 
-## 11. Review định kỳ và theo thay đổi
+## 11. Periodic and Change-Driven Reviews
 
-### 11.1. Những thời điểm cần review
+### 11.1. Conditions Invalidating Existing Copies
 
-Một copy có thể bắt đầu hợp lệ và trở nên không hợp lệ khi:
-- Mục đích dự án kết thúc.
-- Data owner đổi hoặc bỏ trống.
-- Schema thêm sensitive field.
-- Tenant hoặc dataset volume tăng.
-- IAM mở quyền hoặc principal nghỉ việc.
-- Môi trường dev/test kết nối external services.
-- Retention/backup policy thay đổi.
-- Có yêu cầu restriction/deletion/hold.
-- Provider/region hoặc service feature thay đổi.
-- Một copy bị export tiếp hoặc dùng cho AI/analytics.
+Valid copies drift out of compliance when:
+- Project purposes wrap up.
+- Data owners leave or vacate roles.
+- Source schemas add sensitive fields.
+- Tenant or dataset volume expands.
+- IAM permissions broaden or staff offboard.
+- Staging environments connect to external APIs.
+- Retention or backup policies shift.
+- Erasure, restriction, or legal hold requests arrive.
+- Cloud providers alter regions or service features.
+- Copies feed subsequent AI/analytics exports.
 
-### 11.2. Review outcomes
+### 11.2. Review Verdicts
 
-| Outcome | Ý nghĩa | Hành động |
-|---|---|---|
-| APPROVED_SCOPED | Đúng purpose, field, roles và lifecycle | Tiếp tục trong phạm vi |
-| APPROVED_WITH_CONDITIONS | Cần controls có thời hạn | Theo dõi obligations/deadline |
-| NEEDS_REVIEW | Thiếu evidence/approval | Giới hạn sử dụng, xử lý thiếu sót |
-| REJECTED | Không đủ căn cứ hoặc risk không chấp nhận | Không tạo/không dùng copy |
-| EXPIRED | Purpose/retention kết thúc | Hạn chế, cleanup |
-| PRESERVED_UNDER_HOLD | Có hold hợp lệ, phạm vi rõ | Không ordinary use, review hold |
-| QUARANTINED | Không rõ an toàn hoặc phát hiện vi phạm | Chặn access/egress, điều tra |
-| DELETION_PENDING | Đang xử lý per-target cleanup | Không báo completed |
-| VERIFIED_DELETED_WITH_SCOPE | Đạt mức verification đã nêu | Lưu safe evidence |
-| UNKNOWN | Thiếu thông tin về đích hoặc thực thi | Escalate, không giả định sạch |
+| Verdict | Meaning | Next Action |
+| --- | --- | --- |
+| `APPROVED_SCOPED` | Matches purpose, fields, roles, and lifecycle | Continue strictly in scope |
+| `APPROVED_WITH_CONDITIONS` | Requires time-bound remediations | Track obligations and deadlines |
+| `NEEDS_REVIEW` | Lacks evidence or approvals | Restrict use; resolve gaps |
+| `REJECTED` | Unjustified or unacceptable risk | Block creation / stop use |
+| `EXPIRED` | Purpose or retention ended | Restrict access and clean up |
+| `PRESERVED_UNDER_HOLD` | Active scoped hold applies | Block normal use; track hold |
+| `QUARANTINED` | Uncertain safety or policy breach | Cut access/egress; investigate |
+| `DELETION_PENDING` | Per-target purges running | Do not report complete |
+| `VERIFIED_DELETED_WITH_SCOPE` | Passed defined verification | Retain safe proof |
+| `UNKNOWN` | Missing destination or execution visibility | Escalate; never assume clean |
 
-### 11.3. Review trigger không chỉ là ngày
+### 11.3. Reviews Trigger on Change, Not Solely Calendars
 
-Review_due_at hữu ích, nhưng nếu clone tự tạo thêm raw export hoặc provider thay đổi region thì phải review khi thay đổi, không chờ lịch cố định.
+`review_due_at` catches gradual rot, yet manual raw exports or cloud region changes demand immediate change-triggered review rather than waiting months.
 
-### 11.4. Review không nên chỉ là checkbox
+### 11.4. Avoid Rubber-Stamp Reviews
 
-Người review cần xem fieldset version, data class, permissions thực tế, backup/restore implications và evidence của lifecycle jobs; không approve dựa trên screenshot “database running” duy nhất.
+Reviewers must verify field versions, classifications, live IAM grants, backup/restore impact, and lifecycle job telemetry—not merely a screenshot showing "DB up."
 
-### 11.5. Không gia hạn tự động vô hạn
+### 11.5. Never Auto-Renew Unreviewed Copies Forever
 
-Copy review quá hạn không tự được dùng tiếp chỉ vì owner chưa trả lời. Định nghĩa response: restrict, quarantine hoặc documented exception theo data sensitivity và business continuity.
+Overdue reviews must trigger access locks, quarantine, or time-boxed exceptions proportionate to risk—never silent infinite extensions just because owners ignored reminders.
 
-## 12. Review physical replicas và read replicas
+## 12. Reviewing Physical and Read Replicas
 
-### 12.1. Replica thường nhận dữ liệu nguyên vẹn
+### 12.1. Replicas Typically Mirror Everything
 
-Một read replica dùng cho reporting có thể có gần như toàn bộ data và một số metadata của primary, kể cả fields không cần cho report. Nó không tự là minimal projection.
+Reporting read replicas normally duplicate almost every primary row and table—including columns reports never need. Replicas are not inherently minimized projections.
 
-### 12.2. Checkpoints
+### 12.2. Verification Checkpoints
 
-- Primary source và replica endpoints.
-- Region/account, encryption/key custody.
-- Replication user và reader roles.
-- Replication mode, lag và conflict semantics.
-- Tenant isolation và cross-account sharing.
-- Scheduled snapshots và backup của replica.
-- Read query/export privileges.
-- Schema privileges cho future fields.
-- Propagation của DELETE/restriction.
-- Failover/switchover và restore behavior.
+- Primary source and replica endpoints.
+- Regions/accounts, encryption, and KMS key custody.
+- Replication accounts and reader roles.
+- Replication mode, lag, and conflict rules.
+- Tenant isolation and cross-account shares.
+- Automated replica snapshots and backups.
+- Query and bulk export grants.
+- Future-table/future-column schema defaults.
+- `DELETE` and processing restriction propagation.
+- Failover/switchover and restore behavior.
 
-### 12.3. Mục đích read scaling khác unrestricted analytics
+### 12.3. Read Scaling Differs from Unrestricted Analytics
 
-Nếu reporting chỉ cần aggregate, có thể dùng restricted views/materialized aggregates thay full replica cấp quyền cho mọi analyst. Việc source là read-only **không ngăn việc lấy cắp dữ liệu** qua SELECT/EXPORT.
+Use narrow aggregate views or curated stores instead of pointing analysts straight at full physical replicas. Read-only endpoints **never prevent `SELECT`/export exfiltration**.
 
-### 12.4. Replica lag và dữ liệu đã xóa
+### 12.4. Replica Lag and Erased Records
 
-Sau DELETE, async replica có thể trả bản cũ trong một khoảng trễ. Với dữ liệu vừa bị restrict, read path có thể cần current denylist/tombstone hoặc authoritative policy check thay vì dựa replica có kịp cập nhật.
+Async replicas briefly return deleted rows. Latency-tolerant views work fine, whereas restricted records require current denylists/tombstones or primary gates rather than trusting lagging standbys.
 
-### 12.5. Failover
+### 12.5. Failover Impact
 
-Một failover có thể chuyển replica thành primary, khôi phục old role configuration hoặc thay region. Review phải có **DR/failover gate** và quyền sau chuyển đổi.
+Promotions turn standbys into writers—potentially exposing stale role configs or cross-region routes. Include **DR/failover security gates** validating post-promotion permissions.
 
-### 12.6. Không suy rằng replica deletion bằng backup deletion
+### 12.6. Replica Deletion != Backup Deletion
 
-Replication thường propagate data changes; snapshots của replica và WAL/archive có vòng đời khác. Data inventory và retention phải tách.
+Replication syncs primary edits forward while replica snapshots and WAL archives keep separate horizons—inventory both independently.
 
-## 13. Full, incremental và differential backups
+## 13. Full, Incremental, and Differential Backups
 
-### 13.1. Vì sao có nhiều thế hệ?
+### 13.1. Understanding Multi-Generation Chains
 
-Backup strategy có thể dùng full snapshots định kỳ và incremental/differential deltas. Để restore tới thời điểm T, một chain có thể cần nhiều objects/volumes/WAL logs.
+Recovery strategies pair periodic full snapshots with incremental/differential deltas. Restoring time T often depends on intact chains of blocks and WAL files.
 
-### 13.2. Review backup chain
+### 13.2. Backup Chain Inventory Model
 
 ~~~text
 BackupSet
@@ -512,55 +512,55 @@ BackupSet
   restore_test_reference
 ~~~
 
-### 13.3. Xóa sai một segment có thể phá recovery
+### 13.3. Never Recklessly Delete Chain Segments
 
-Không xóa tự phát bản backup chứa dữ liệu bị yêu cầu xóa mà không xét dependencies, legal holds và continuity needs. Chọn approved lifecycle, restrict serving và reconcile khi restore; **không hứa granular physical erase khi backend không hỗ trợ**.
+Blindly deleting an older full backup holding an erased record breaks all dependent incrementals. Enforce governed lifecycles, block normal serving, and reconcile restores rather than promising unsupported per-row physical backup edits.
 
-### 13.4. Backup không là nguồn dev data mặc định
+### 13.4. Backups Are Not Default Dev Seeds
 
-Một full backup dùng DR thường chứa dữ liệu nhạy cảm và credentials/config state. Việc restore vào dev là purpose/recipient mới, cần explicit copy review và transform/isolation.
+DR backups carry live PII and system credentials. Restoring into dev/test introduces a new purpose/recipient demanding copy review, sanitization, and isolation.
 
-### 13.5. Encryption/key scope
+### 13.5. Encryption and Key Scope
 
-Kiểm tra backup key có khác primary key, ai có restore/decrypt quyền, key rotation và long-lived recovery copies. BYOK/CMK không tự bảo đảm không có plaintext derivatives.
+Check whether backup KMS keys differ from primary, who can decrypt/restore, and how long recovery keys persist. Customer-managed keys never prevent plaintext leaks once restored cleanly.
 
-### 13.6. Retention theo snapshot chain
+### 13.6. Chain-Aware Retention
 
-Một bản full có thể cần giữ để phục hồi increments đang tồn tại. Retention design phải giải thích dependency, giới hạn phục hồi và expected deletion state, không chỉ xóa theo file creation timestamp.
+Base backups must outlive dependent incrementals until chain expiry rolls forward. Model exact recovery dependencies instead of deleting files blindly by timestamp.
 
-## 14. WAL, binlog, transaction logs và PITR
+## 14. WALs, Binlogs, Transaction Logs, and PITR
 
-### 14.1. Transaction logs có thể chứa dữ liệu thật
+### 14.1. Transaction Logs Hold Real Data Changes
 
-Write-ahead logs (WAL), binlogs hoặc redo records phục vụ recovery/replication. Tùy engine/config, chúng có thể phản ánh row changes, before/after images hoặc metadata nhạy cảm. Không mặc định chúng chỉ là “system files vô hại”.
+WALs, binlogs, and redo logs store mutations, row images, and sensitive metadata for recovery and replication—never treat them as benign "system scratch files."
 
-### 14.2. PITR horizon
+### 14.2. PITR Windows Extend Historical Exposure
 
-Point-in-time recovery sử dụng backup và log segments để khôi phục theo một thời điểm trong window. Kéo dài PITR cũng có thể kéo dài khả năng tái tạo data đã bị xóa tại active primary.
+Widening PITR windows enables restoring deleted records further back in time.
 
-### 14.3. Review questions
+### 14.3. Core Review Questions
 
-- WAL/binlog archive nằm ở đâu?
-- Retention và PITR point-range thế nào?
-- Có replicated/archive copies sang external region/provider?
-- Có access to replay/extract records?
-- Dữ liệu đã xóa có thể được restore lại không?
-- Log segments có chứa token/secret do ứng dụng lưu sai không?
-- Khi hủy backup chain, ai xác minh đủ và không phá DR?
+- Where do WAL/binlog archives land?
+- How long do PITR horizons stay open?
+- Do archives replicate cross-region or across providers?
+- Who holds privileges to replay or decode logs?
+- Can erased records be reconstructed from archives?
+- Did apps mistakenly store secrets/tokens inside logged rows?
+- Who verifies backup-chain retirement preserves DR SLAs?
 
-### 14.4. Restore gate không chỉ xóa một record
+### 14.4. Restore Gates Go Beyond Deleting One Row
 
-Nếu restore về trước khi deletion xảy ra, record và quyền cũ có thể xuất hiện. Cần reconcile current source restrictions/deletion ledger và thay secrets/roles trước phục vụ.
+Pre-deletion restores bring back revoked credentials and privileges alongside rows—reconcile current deletion ledgers and rotate secrets/roles prior to serving.
 
-### 14.5. Logical expiration vs physical segment
+### 14.5. Logical Expiration vs. Physical Segments
 
-Một DELETE ở DB không xóa ngay bytes trong archived WAL. Đánh giá backup/PITR lifecycle riêng và không dùng success của SELECT NOT FOUND làm proof physical erasure.
+SQL `DELETE` leaves archived WAL bytes untouched on disk. Track PITR lifecycles independently rather than treating `SELECT` 404s as physical media erasure.
 
-## 15. CDC, event streams và database-copy lineage
+## 15. CDC, Event Streams, and Copy Lineage
 
-### 15.1. CDC tạo bản sao theo thay đổi
+### 15.1. CDC Spawns Broad Copy Trees
 
-Change data capture có thể đọc database log hoặc snapshot để phát insert/update/delete events sang Kafka, message brokers, warehouses, search hoặc SaaS providers.
+CDC connectors stream WAL/snapshot changes into Kafka brokers, warehouses, search indexes, and external SaaS tools.
 
 ~~~mermaid
 flowchart LR
@@ -576,33 +576,33 @@ flowchart LR
     D --> R
 ~~~
 
-### 15.2. Sensitive fields trong CDC payload
+### 15.2. Sensitive Fields Inside CDC Payloads
 
-CDC event có thể chứa entire row, before/after images hoặc raw keys. Nếu analytics chỉ cần order status, thiết kế transformation/field allowlist trước untrusted recipients khi có thể, và có policy cho broker buffers.
+CDC payloads frequently embed whole rows, before/after images, and raw keys. Project strictly required columns ahead of untrusted consumers and bound broker retention.
 
-### 15.3. Delete events phải lan đúng
+### 15.3. Propagate Delete Events Reliably
 
-Một DELETE/tombstone cần đến downstream consumers. Nếu consumer bỏ qua event, cache/warehouse/index có thể giữ old row. Đánh giá **consumer coverage, DLQ, retries và replay**.
+Tombstones/`DELETE` messages must reach all sinks. Verify consumer idempotency, DLQs, retries, and replays so caches/indexes never cling to deleted rows.
 
-### 15.4. Historical replay
+### 15.4. Historical Topic Replays
 
-Replay CDC topic cũ vào index mới có thể hồi sinh dữ liệu đã xóa hoặc bị restrict. Consumers cần current deletion/restriction state và version/generation, không chỉ tin event order trong một topic khi có migrations.
+Replaying old Kafka topics to bootstrap new search indexes resurrects erased users. Consumers must check **current restriction/deletion ledgers and generations** rather than replaying historical streams blindly.
 
-### 15.5. Snapshot bootstrap
+### 15.5. Initial Snapshot Bootstraps
 
-Một connector CDC thường cần initial snapshot hoặc full scan để bootstrap. Đây là một copy event lớn; cần authorization, data class, logs và temp storage riêng.
+CDC onboarding normally runs a full table snapshot first—treat bootstrap scans as high-volume copies needing explicit authorization, classifications, and temp cleanup.
 
-### 15.6. Data contract evolution
+### 15.6. Data Contract Drift
 
-New sensitive column có thể xuất hiện trong CDC automatically. Chặn/đánh giá schema drift, không mặc định publish toàn row vì connector vẫn chạy.
+New sensitive columns silently enter raw CDC streams unless schema registries and field allowlists reject or hold unreviewed additions.
 
-## 16. Logical dumps và SQL/CSV/JSON exports
+## 16. Logical Dumps and SQL/CSV/JSON Exports
 
-### 16.1. Các lệnh backup/export thường rộng hơn nhu cầu
+### 16.1. Dumps Routinely Overshoot Requirements
 
-Một database dump có thể chứa tables, procedures, schema metadata, users/roles hoặc secrets embedded tùy công cụ/options. Một SELECT export có thể vô tình dùng wildcard projection.
+Logical dumps capture tables, UDFs, metadata, users, and embedded secrets depending on flags, while `SELECT` scripts frequently slip into wildcards.
 
-### 16.2. Need-to-export fieldset
+### 16.2. Approved Fieldset Example
 
 ~~~sql
 -- Illustrative approved projection; parameters must be trusted.
@@ -616,234 +616,234 @@ WHERE o.tenant_reference = :approved_tenant
   AND o.created_at < :approved_end;
 ~~~
 
-**Cảnh báo:** order_reference, product_group và timestamps vẫn có thể linkable; không tự coi kết quả anonymous. Nếu chỉ cần aggregate, hãy dùng aggregate phù hợp.
+**Caution:** `order_reference`, `product_group`, and timestamps stay linkable; never declare them anonymous automatically. Aggregate whenever counts suffice.
 
-### 16.3. Không dùng SELECT *
+### 16.3. Avoid `SELECT *`
 
 ~~~sql
 -- Anti-pattern for an external copy:
 SELECT * FROM customers;
 ~~~
 
-Schema thay đổi có thể tự thêm tax identifier, internal notes hoặc credentials. Dùng explicit reviewed allowlist và current schema classification.
+Future migrations silently introduce tax IDs, notes, or credentials. Pin explicit allowlisted schemas checked against live classifications.
 
-### 16.4. Nơi dump thường bị bỏ sót
+### 16.4. Where Dumps Quietly Hide
 
-- Shell history và terminal recording.
-- Temporary file directory.
-- Object store bucket / versioning.
-- CI build artifacts và test failure attachments.
-- Email/chat/support ticket.
-- Developer workstation/backup.
+- Shell command histories and terminal recordings.
+- Server `/tmp` directories.
+- Object storage bucket versions.
+- CI artifacts and failed-test attachments.
+- Emails, Slack threads, and support tickets.
+- Laptop downloads and endpoint backups.
 - Vendor export staging.
-- Cloud snapshots của máy export.
+- VM/cloud snapshots of jump boxes running dumps.
 
-Review cả **data at rest và egress** của dump, không chỉ query đã đúng.
+Review **storage at rest and egress** alike, not merely query projections.
 
-### 16.5. Filesystem permission và encryption
+### 16.5. Permissions and Encryption
 
-File dump được mã hóa lúc lưu là cần thiết nhưng không cấp phép lưu trữ vô thời hạn hoặc chia sẻ ngoài purpose. Chọn safe destination, restricted principal, key custody và cleanup.
+Encrypting dumps at rest never authorizes indefinite retention or off-purpose sharing—enforce narrow principals, key governance, and TTL purges.
 
-### 16.6. Export object lifecycle
+### 16.6. Export Object Lifecycles
 
-Một pre-signed download URL hết hạn không xóa object đã xuất; file có thể còn versions/replicas. Track export creation, recipients, access logs, expiry và deletion mechanism.
+Expiring pre-signed URLs leaves exported files and versions intact in buckets. Track creations, downloads, access logs, TTLs, and hard cleanups.
 
-## 17. Storage-level clones, snapshots và volume copies
+## 17. Storage-Level Clones, Snapshots, and Volume Copies
 
-### 17.1. Snapshots có thể tạo nhanh nhưng scope rộng
+### 17.1. Copy-on-Write Clones Still Hold Full Scope
 
-Copy-on-write/storage snapshots có thể tạo reference nhanh, song bản dữ liệu được restore có thể là **full logical data state**. Speed/space efficiency không đồng nghĩa giảm data class.
+Instant thin clones save disk time while restoring **full logical datasets**—never equate fast provisioning with lower sensitivity.
 
-### 17.2. Snapshot sharing
+### 17.2. Cross-Account Snapshot Shares
 
-Cloud snapshots có thể được share cross-account/region nếu IAM cho phép. Review effective snapshot policies, not just DB endpoint firewall.
+Cloud IAM easily allows sharing snapshots across accounts and regions—audit effective snapshot resource policies beyond DB firewalls.
 
-### 17.3. Restore nhiều hơn content
+### 17.3. Restores Bring Metadata and Side Effects
 
-Một restore có thể mang roles, grants, replication configs, application seeds, scheduled jobs hoặc credential material tùy engine/backup format. Khi mở ở test/DR phải kiểm tra **IAM, secrets và side effects**.
+Volume restores reinstate DB roles, grants, replication links, cron jobs, seeds, and embedded credentials—audit **IAM, secrets, and job schedulers** prior to opening staging/DR.
 
-### 17.4. Deletion dependencies
+### 17.4. Shared Underlying Blocks
 
-Một clone có thể dùng shared underlying blocks hoặc có parent/child relationship. Xóa logical clone không nhất thiết đồng nghĩa bytes của source/snapshot đã được media-sanitized.
+Dropping a logical clone may release pointers without media-sanitizing underlying parent snapshot blocks.
 
-### 17.5. Không dùng snapshot như một ticket attachment
+### 17.5. Never Attach Snapshots to Support Tickets
 
-Nếu cần support evidence, tạo reproducible synthetic case hoặc sanitized scoped subset trong protected boundary thay vì share full volume image.
+Share synthetic reproducers or narrow sanitized extracts inside protected sandboxes rather than exporting disk images to external support.
 
-### 17.6. Review destination before restore
+### 17.6. Harden Destinations Before Restores
 
-Destination network, subnets, DB public endpoints, users, backups, loggers, mail/payment jobs và remote support access phải được cấu hình an toàn **trước khi data active**.
+Verify VPCs, subnets, disabled public endpoints, runtime users, auto-backups, loggers, disabled mail/payment jobs, and support ACLs **before restored instances boot**.
 
-## 18. Test/dev/staging database copies
+## 18. Test, Dev, and Staging Copies
 
-### 18.1. Test không là exemption về privacy
+### 18.1. Non-Production Environments Carry No Privacy Exemption
 
-Môi trường staging có thể có quyền rộng, logs verbose, external SDK mặc định bật và backup tự động. Khi chứa production-derived records, nó cần classification/retention tương ứng.
+Staging frequently combines broad dev access, verbose debug logging, active third-party SDKs, and unmonitored auto-backups—production-derived rows demand strict protection there too.
 
-### 18.2. Synthetic-first
+### 18.2. Synthetic-First Strategy
 
-Tạo dữ liệu giả phù hợp schema, FK, edge cases, skew/cardinality cần test. Synthetic data có thể không đại diện mọi anomaly, nhưng là baseline tốt hơn việc copy full production chỉ cho convenience.
+Generate realistic synthetic datasets matching FKs, edge cases, skew, and cardinality—beating full prod clones cleanly in cost and safety.
 
-### 18.3. Production-derived exception
+### 18.3. Justified Production-Derived Exceptions
 
-Khi cần tái hiện rare bug:
-- Chứng minh dữ liệu giả không đủ.
-- Xác định minimal rows/fields/tenants/time window.
-- Duyệt bởi data owner và environment owner.
-- Transform tại protected source boundary.
-- Dùng isolated target/test credentials.
-- Test privacy/fidelity và egress.
-- Đặt expiry/cleanup và evidence.
+When reproducing subtle bugs requires rare production patterns:
+- Document why synthetic data fails.
+- Minimize exact rows, fields, tenants, and timeframes.
+- Secure approvals from both data and environment owners.
+- Sanitize inside trusted source boundaries.
+- Enforce isolated test targets and test-only credentials.
+- Verify privacy, fidelity, and egress blocks.
+- Track expiry, automated cleanup, and evidence.
 
-### 18.4. Không copy live credentials
+### 18.4. Never Copy Live Credentials
 
-Password hashes, JWT/session secrets, API keys, SMTP/payment tokens, customer auth factors và production OAuth grants không nên được dùng trong test. Thay identities, rotate/test-only credentials, disable outbound side effects.
+Strip password hashes, JWT/session keys, API secrets, SMTP/payment tokens, MFA seeds, and prod OAuth grants—provision fresh test logins and sink outbound webhooks.
 
-### 18.5. Anonymized không là nhãn tự khai
+### 18.5. "Anonymized" Cannot Be Self-Assessed
 
-Nếu pseudonyms vẫn đối chiếu được với identity nguồn hoặc rare data còn linkable, dataset không tự anonymous. Cần re-identification risk review và cách lưu ID mappings.
+Datasets retaining mapping tables or rare quasi-identifiers remain personal data requiring risk reviews and tight mapping storage.
 
-### 18.6. Test copies có backups riêng
+### 18.6. Track Non-Prod Secondary Copies
 
-Xóa test DB chưa loại toàn test snapshots, search indexes, CI reports, artifacts, object exports hoặc developer downloads. Lifecycle phải bao phủ cả downstream copies.
+Dropping a staging DB misses its automated cloud snapshots, search indexes, CI artifacts, exported CSVs, and dev laptop pulls—clean up the entire tree.
 
-## 19. Analytics, ETL/ELT và warehouse database copies
+## 19. Analytics, ETL/ELT, and Warehouse Copies
 
-### 19.1. Dữ liệu chuyển mục đích
+### 19.1. Purpose Transitions
 
-A full orders database được copy sang warehouse để làm KPI; nếu chỉ cần counts theo product group, raw email, phone và support notes có thể không cần. Tối thiểu hóa theo intended metrics.
+Copying full `orders` to compute category counts wastes storage and leaks contacts—extract strictly needed columns and metrics.
 
-### 19.2. Warehouse copies bao gồm nhiều lớp
+### 19.2. Warehouse Copies Span Multiple Tiers
 
-- Raw ingestion landing table.
-- ETL staging temp tables.
-- Curated dimensional models.
+- Raw landing tables.
+- ETL temp/staging tables.
+- Curated dimensional marts.
 - Materialized views.
-- Query-result caches.
-- Extracted CSV reports.
+- Query result caches.
+- Exported CSV reports.
 - BI dashboard snapshots.
 - Data science notebooks.
 - Third-party analytics connectors.
 
-Mỗi lớp có retention/permissions/recipient riêng, không chỉ warehouse dataset chính.
+Apply distinct ACLs and retention per layer, not solely raw landing.
 
-### 19.3. Aggregation không tự là anonymization
+### 19.3. Aggregation != Anonymization
 
-Kết quả nhóm nhỏ hoặc repeated filters có thể suy ra một cá nhân. Review contribution unit, joinability, cell suppression và query rights theo threat model.
+Small cohorts and repeated filters isolate subjects—check contribution units, joinability, cell suppression, and analyst query caps.
 
-### 19.4. Materialized view refresh
+### 19.4. Materialized View Staleness
 
-Nếu source row bị deleted nhưng refresh schedule chậm hoặc view không nhận DELETE event, derived dataset có thể tiếp tục phục vụ old data. Review propagation và stale-serving window.
+Lagged refreshes or ignored `DELETE` streams let materialized marts serve erased customers long after primary cleanups.
 
-### 19.5. Cross-tenant joins
+### 19.5. Cross-Tenant Joins
 
-Một warehouse query dùng elevated role và quên tenant predicate có thể lộ data giữa organizations. Dùng approved views/query templates, restricted roles và automated wrong-tenant tests.
+Elevated warehouse queries omitting tenant keys mix tenant data easily—enforce vetted templates, narrow roles, and cross-tenant negative tests.
 
-### 19.6. Business intelligence exports
+### 19.6. BI Laptop Extracts
 
-Nếu analysts tải raw results về laptops/shared drives, có recipient copies ngoài warehouse. Egress permissions, classification labels và deletion/retention của downloaded reports cần được quản trị.
+Analysts pulling raw query grids to laptops spawn unmanaged endpoint copies—govern egress rights, classifications, and downloaded artifact retention.
 
-## 20. Search indexes, caches và AI embeddings từ database
+## 20. Search Indexes, Caches, and AI Embeddings
 
-### 20.1. Những representation ít được gọi là “database copy”
+### 20.1. Unconventional Database Copies
 
-Một customer record có thể được denormalize thành:
-- Redis cache entry.
-- Full-text search document.
-- Vector embedding/chunk metadata.
-- Materialized JSON API cache.
-- Personalized recommendation feature.
-- Customer support summary.
-- ML feature store.
+Customer records routinely mirror into:
+- Redis cache keys.
+- Full-text search documents.
+- Vector embeddings and chunk metadata.
+- Cached JSON API payloads.
+- Recommendation features.
+- Precomputed customer summaries.
+- ML feature stores.
 
-Nếu chứa thông tin cá nhân hoặc có thể liên kết, đây là derived copy cần review.
+Whenever personal or linkable, treat every single one as a governed copy.
 
-### 20.2. Cache key có scope
+### 20.2. Scoped Cache Keys
 
-Cache keys không nên chỉ dựa resource ID client-provided nếu tenant/actor quyền khác nhau. Thêm verified tenant/purpose/version khi cần, và kiểm tra current auth trước trả dữ liệu đã cached.
+Never key caches solely on client-supplied resource IDs when roles/tenants vary—bind verified tenant, purpose, and versions, and recheck active permissions before serving cached entries.
 
-### 20.3. Search ACL
+### 20.3. Search Index ACLs
 
-Search index có thể hỗ trợ document-level/tenant filters, nhưng indexing permission không tự bằng query permission. Dữ liệu ngoài quyền không nên vào AI/RAG model context hoặc API response.
+Indexing rights never equal query rights—enforce document/tenant filters so unauthorized records never enter API responses or AI/RAG contexts.
 
-### 20.4. Embeddings không tự anonymous
+### 20.4. Embeddings Are Not Automatically Anonymous
 
-Vector có thể mang semantic signal hoặc hỗ trợ membership/linkage; cần classification, purpose, region, model/provider review và deletion handling phù hợp.
+Vectors preserve semantic facts enabling membership/linkage attacks—govern classification, purpose, region, model providers, and deletion lifecycles.
 
-### 20.5. Rebuild sau delete
+### 20.5. Safe Index Rebuilds Post-Deletion
 
-Một nightly job từ old snapshot hoặc CDC replay có thể tái nạp deleted search doc. Cần current restriction ledger và source version reconciliation.
+Nightly reindex jobs reading old snapshots/CDC logs resurrect deleted docs unless gated against current restriction ledgers and source versions.
 
-### 20.6. Không chỉ test primary DELETE
+### 20.6. Verify Across Sinks, Never Just Primary
 
-Sau khi xóa source, test approved read path, cache, search, AI chunks/outputs và exported copies theo đúng lineage. Những destinations không quan sát được phải báo UNKNOWN/ATTESTED có scope.
+Post-deletion, verify read APIs, caches, search, AI chunks/outputs, and exports along lineage—marking uninspectable sinks `UNKNOWN`/`ATTESTED` with exact bounds.
 
-## 21. Logs, tracing, query history và database diagnostic dumps
+## 21. Logs, Tracing, Query History, and Diagnostic Dumps
 
-### 21.1. Logs cũng lưu dữ liệu database
+### 21.1. Observability Systems Capture Database Data
 
-- SQL query text với inline values.
-- Bind parameter traces.
-- Slow query log.
-- Audit SQL/row references.
-- Error/rejected values.
-- Transaction/replication logs.
-- Heap/core/memory dumps.
-- Backup job command line/environment.
-- ETL debug output và DLQ messages.
-- Dashboard screenshots và CI artifacts.
+- SQL texts containing inline literals.
+- Bound-parameter debug traces.
+- Slow-query logs.
+- Audit row references.
+- Constraint/error payloads echoing bad rows.
+- Transaction and replication logs.
+- App heap/core dumps.
+- Backup CLI args/env vars.
+- ETL debug outputs and DLQs.
+- Dashboard screenshots and CI artifacts.
 
-### 21.2. Parameterized SQL có tác dụng gì?
+### 21.2. What Parameterized SQL Covers
 
-Parameterized SQL giúp giảm SQL injection nhưng **không ngăn query bind parameters bị ghi trong logs** khi bật debug tracing. Tách secure query execution và telemetry minimization.
+Prepared statements prevent SQL injection—they **do not stop ORM/DB debug loggers from printing bind values**. Separate safe SQL execution from telemetry scrubbing.
 
-### 21.3. Logs không tự là backup
+### 21.3. Logs Follow Independent Lifecycles
 
-Một slow query log có thể chứa PII dưới dạng literal/comment. Nó có retention và người đọc khác backup; không dùng retention policy của primary rows để suy log đã xóa.
+Slow-query logs leaking raw PII persist under SIEM/observability retention rather than primary DB row rules—govern log sinks independently.
 
-### 21.4. Logging copy review không tạo leak mới
+### 21.4. Keep Copy Reviews Free of Leaks
 
-Một review report có thể chỉ cần copyRef, sourceRef, classification, policyVersion, owner, outcome và evidence links; **không đính full SQL dump hoặc raw customer rows**.
+Copy review records need `copyRef`, `sourceRef`, classifications, policy versions, owners, outcomes, and evidence refs—**never attach raw SQL dumps or sample customer rows**.
 
-### 21.5. Negative test có sink activation
+### 21.5. Activate Log Sinks Before Asserting Cleanliness
 
-Kiểm thử synthetic marker không có trong log cần chứng minh collector/log sink đã nhận một safe event. Nếu log collector tắt, “không thấy marker” là false PASS.
+If log collectors are off or misrouted, finding zero canary markers is a false `PASS`—emit a verified heartbeat event first.
 
-### 21.6. Điều tra khi secret xuất hiện
+### 21.6. Responding to Leaked Secrets in Logs
 
-Nếu active credential/token đã lọt vào slow log hoặc dump, chỉ xóa log không làm token mất hiệu lực. Cần incident containment, revoke/rotate, kiểm downstream logs/backups/exports theo scope.
+Deleting logs containing live tokens leaves those tokens active—contain, revoke/rotate credentials, and sweep downstream log archives/backups too.
 
-## 22. External cloud/provider và support copies
+## 22. External Cloud Providers and Support Copies
 
-### 22.1. Managed database shared responsibility
+### 22.1. Shared Responsibility in Managed DBs
 
-Khách hàng có thể quản data/query/IAM/backups chọn được; provider quản storage, internal redundancy, support và recovery theo dịch vụ. Phải xác minh **service-specific contract/config**, không áp assumptions của một product sang product khác.
+Customers govern schemas, queries, IAM, and configurable backups; cloud providers manage underlying hardware, redundancy, support tooling, and internal recovery. Verify exact service contracts rather than generalizing across clouds.
 
-### 22.2. Residency có nhiều chiều
+### 22.2. Multi-Dimensional Residency
 
-Primary DB region, read replica, snapshot storage, PITR archive, provider support access, logs và third-party export locations có thể khác nhau. Một region picker chưa chứng minh mọi copy đều nằm cùng vùng.
+Primary instances, read replicas, snapshot buckets, PITR archives, support access, logs, and SaaS exports often span multiple regions—audit every hop rather than relying on one region dropdown.
 
-### 22.3. Provider support diagnostics
+### 22.3. Provider Support Diagnostics
 
-Gửi full production dump cho support vì lỗi query là tạo recipient mới. Ưu tiên anonymized query plan, synthetic repro, minimal sanitized schema và safe traces. Nếu raw evidence bắt buộc, dùng approved scoped handling.
+Sending full DB dumps to cloud/vendor support creates an external data transfer—supply anonymized query plans, synthetic repros, or sanitized minimal schemas first, reserving raw evidence for formally approved scoped channels.
 
-### 22.4. Backup/DR by provider
+### 22.4. Provider-Managed Backups
 
-Provider-managed internal snapshots có thể không hỗ trợ per-record deletion; report policy-backed retention/attestation và restore reconciliation thay vì khẳng định physical erase.
+Managed internal recovery tiers rarely support per-row deletion—document policy-backed retention, provider attestations, and restore reconciliation instead of claiming physical erasure.
 
-### 22.5. Third-party apps
+### 22.5. Third-Party SaaS Integrations
 
-BI SaaS, data activation platform, search vendor, AI feature, external audit hoặc marketplace connector có thể trở thành downstream recipients. DLP/masking/retention/contract và access grants cần review riêng.
+BI platforms, activation tools, search SaaS, AI add-ons, external auditors, and marketplace connectors all spawn external copies needing independent DLP, masking, retention, contract, and IAM reviews.
 
-### 22.6. Vendor outage fallback
+### 22.6. Vendor Outage Fallbacks
 
-Khi nhà cung cấp hỏng, không tự chuyển raw production dump sang external vendor khác mà chưa qua recipient approval và purpose minimization. Availability không miễn trừ data protection.
+Never fail over raw production dumps to unvetted backup vendors during outages without full recipient approval and minimization. Availability pressures never suspend data protection.
 
-## 23. Đánh giá rủi ro của một database copy
+## 23. Assessing Database Copy Risk
 
-### 23.1. Các chiều rủi ro
+### 23.1. Evaluation Dimensions
 
-Một quyết định review cần xem:
+Assess:
 
 ~~~text
 classification and sensitivity
@@ -863,81 +863,81 @@ orphan-copy likelihood
 impact if compromised
 ~~~
 
-Một copy chứa 20 sensitive rows tại một vùng không tin cậy vẫn có thể có risk cao hơn dataset synthetic hàng triệu rows.
+Twenty sensitive records in an untrusted zone outweigh millions of synthetic rows in risk.
 
-### 23.2. Risk assessment không thay hard controls
+### 23.2. Risk Scores Never Override Hard Boundaries
 
-Một điểm rủi ro trung bình không làm hợp lệ việc sao chép active production secret sang máy developer. Những **forbidden fields và unauthorized recipients** phải được xử lý bằng constraint, không bằng scoring tùy ý.
+"Medium risk" never justifies copying live secrets onto developer laptops—enforce hard constraints against prohibited fields and barred recipients.
 
-### 23.3. Risk register minh họa
+### 23.3. Illustrative Risk Register
 
-| Risk | Evidence cần | Owner/action |
-|---|---|---|
-| Unknown raw fields | Schema diff và classification | Data owner review |
-| Snapshot shared rộng | Effective IAM/resource policy | Platform owner restrict |
-| Backup không granular delete | Vendor/engine capability | Approved residual strategy |
-| Staging outbound prod | Network/credential tests | Environment owner isolate |
-| CDC không propagate DELETE | Consumer replay tests | Data pipeline owner fix |
-| Developer export không inventory | Download audit/endpoint control | Security owner investigate |
-| Restore làm hồi sinh data | Synthetic restore gate tests | Backup/DR owner enforce |
-| Biểu diễn pseudonym còn linkable | Threat-model review | Privacy owner classify |
-| Owner của copy không xác định | Registry/review trail | Escalate/orphan handling |
+| Risk | Required Evidence | Owner / Action |
+| --- | --- | --- |
+| Unclassified raw fields | Schema diffs and classifications | Data owner reviews |
+| Broad snapshot sharing | Effective IAM and resource policies | Platform owner locks down |
+| Backups lack granular erasure | Engine/vendor capability docs | Approved residual lifecycle plan |
+| Staging calls prod outbound | Network and credential tests | Env owner isolates |
+| CDC drops `DELETE`s | Consumer replay checks | Pipeline owner fixes |
+| Uninventoried dev downloads | Download audits and endpoint controls | Security investigates |
+| Restores resurrect erased data | Synthetic restore gate runs | Backup/DR owner enforces |
+| Pseudonyms stay linkable | Threat-model evaluation | Privacy owner classifies properly |
+| Unowned orphan copy | Registry and audit trails | Escalate / execute orphan teardown |
 
-### 23.4. Review output có giải pháp
+### 23.4. Make Reviews Actionable
 
-Một review nên kết luận **approve**, **reduce scope**, **require transform**, **move to isolated environment**, **replace with synthetic**, **deny**, hoặc **approved exception with controls**. Chỉ viết “risk high” mà không có action không đủ cho vận hành.
+Conclude reviews with concrete dispositions: **approve**, **narrow scope**, **require transformation**, **isolate environment**, **swap for synthetic**, **deny**, or **time-boxed exception with controls**—never vague "high risk" notes without next steps.
 
-### 23.5. Residual risk có trách nhiệm
+### 23.5. Honest Residual Risk Tracking
 
-Nếu backend chỉ hỗ trợ backup retention chứ không xóa per row, ghi rõ expected residual window, restrictions, restore reconciliation, owner và evidence limit; không sửa status thành VERIFIED_PHYSICAL.
+When backups enforce fixed retention instead of row deletion, document the residual window, serving blocks, restore reconciliation, owner, and limits—never falsify status to `VERIFIED_PHYSICAL`.
 
-## 24. Field minimization, masking và source-side transformation
+## 24. Field Minimization, Masking, and Source-Side Transformation
 
-### 24.1. Giảm từ nguồn trước khi vượt trust boundary
+### 24.1. Minimize Before Crossing Trust Boundaries
 
-Đối với test/analytics copy, lọc field và row trong trusted data zone rồi transform **trước** khi ghi ra external target. Nếu clone raw production vào laptop rồi mới mask, dữ liệu đã bị copy trái mục đích ngay từ đầu.
+Filter fields/rows and transform inside trusted zones **prior to writing untrusted targets**—masking after cloning to laptops already leaked raw data.
 
-### 24.2. Các mức biến đổi
+### 24.2. Transformation Options
 
-| Cách | Khi nào phù hợp | Giới hạn |
-|---|---|---|
-| Omit field | Field không cần cho purpose | Có thể làm một số tests không còn đủ |
-| Generate synthetic | Test behavior/schema | Cần fidelity review |
-| Generalize/coarsen | Chỉ cần khu vực/ngày/nhóm | Có thể vẫn linkable |
-| Mask for display | Người nhận được thấy một phần | Raw value có thể còn ở source/metadata |
-| Pseudonymize | Cần giữ relationship/correlation | Mapping/cross-linkability vẫn nhạy cảm |
-| Aggregate | KPI/report | Small-group inference |
-| Tokenize | Downstream cần ổn định reference | Token vault/mapping phải bảo vệ |
-| Encrypt | Bảo vệ storage/transit | Decrypt rights vẫn cần quản |
-| Restrict to enclave | Recovery/forensic cần raw | Không biến raw thành vô hại |
+| Technique | Best Suited For | Limits |
+| --- | --- | --- |
+| Omit field | Fields unneeded for task | May leave certain edge tests uncovered |
+| Generate synthetic | Schema/behavior testing | Demands fidelity validation |
+| Generalize/coarsen | Broad region/date/group needs | Can stay linkable in rare combos |
+| Display masking | Human confirmation views | Underlying stores/metadata may stay raw |
+| Pseudonymization | Preserving FK/correlation tests | Mapping tables and cross-links stay sensitive |
+| Aggregation | KPIs and reporting | Vulnerable to small-group inference |
+| Tokenization | Reversible scoped lookups | Token vaults demand strict locks |
+| Encryption | Storage and transit protection | Authorized key holders see plaintext |
+| Restricted enclaves | Rare DR/forensic needs | Raw sensitivity persists completely |
 
-### 24.3. Masking trên query result không sửa database clone
+### 24.3. View Masking Never Changes Underlying Clones
 
-Một view trả email đã mask cho analyst không có nghĩa backend snapshot/backup chứa masked bytes. Nếu dùng full clone, phải xem raw physical data và backup chain.
+Masking emails inside a reporting view never alters raw bytes inside snapshots or physical backups—govern full clones by underlying disk contents.
 
-### 24.4. Free text và nested objects
+### 24.4. Free Text and Nested Structures
 
-Support notes, JSON arrays, comments và attachments có thể chứa contact, secret, location dù field name trông chung. Nếu không thể xác minh transformer theo format, **defer/quarantine** thay vì tự cho kết quả sạch.
+Notes, JSON arrays, comments, and attachments routinely hold secrets despite benign names—**defer or quarantine** whenever automated transformers cannot verify format safety.
 
-### 24.5. Production-derived data có thể vẫn là personal data
+### 24.5. Derived Sets Often Remain Personal Data
 
-Một dataset sau pseudonymization có thể giữ timestamps/rare events hoặc mapping tạo khả năng tái nhận diện. Review và labels phải dựa trên residual risk; không tự công bố anonymized.
+Pseudonymized sets retaining timestamps, rare cohorts, or intact mappings allow re-identification—label and govern by residual risk rather than self-declaring anonymization.
 
-### 24.6. Transform version
+### 24.6. Track Transform Versions
 
-Lưu reference đến schema version, field policy và transformer version. Khi nguồn có field mới hoặc policy đổi, copy cũ cần re-review; không chỉ cập nhật transformer cho future jobs.
+Pin schema versions, field policies, and transformer versions—whenever sources evolve, re-review legacy copies rather than updating only future runs.
 
-## 25. Pseudonymization và giữ referential integrity
+## 25. Pseudonymization and Referential Integrity
 
-### 25.1. Vì sao cần mapping?
+### 25.1. Why Deterministic Mappings Matter
 
-Một Orders table tham chiếu Customers bằng customer_id. Nếu thay customer IDs không nhất quán, test FK và joins sẽ sai. Cần **dataset-scoped deterministic mapping** hoặc synthetic relational graph.
+`Orders` reference `Customers` via `customer_id`; inconsistent replacement breaks FKs and joins. Use **dataset-scoped deterministic mappings** or coherent synthetic relational graphs.
 
-### 25.2. Một nguy cơ thường bị bỏ qua
+### 25.2. Common Hash Pitfall
 
-Hash email không khóa/dùng chung mọi datasets dễ bị dictionary/cross-dataset linkage. Không coi unkeyed hash là anonymization; dùng phương án pseudonymization được review với namespace/purpose và key controls phù hợp khi cần.
+Unsalted/unkeyed SHA-256 email hashes reused across datasets invite dictionary attacks and global cross-linking—use keyed/namespace-scoped pseudonyms under strict key governance rather than calling hashes anonymous.
 
-### 25.3. Protected mapping zone
+### 25.3. Isolate Mapping Tables Inside Trusted Boundaries
 
 ~~~mermaid
 flowchart LR
@@ -948,187 +948,187 @@ flowchart LR
     M -. "never copy raw mapping" .-> D
 ~~~
 
-Mũi tên chấm tượng trưng **không chuyển mapping sang target**; khi triển khai nên enforce bằng network/IAM và pipeline boundaries thực.
+Enforce the dotted rule ("never export raw mapping") via hard IAM, network, and pipeline isolation.
 
-### 25.4. Mapping table thuộc dữ liệu nhạy cảm
+### 25.4. Mapping Tables Are High-Sensitivity Assets
 
-Một mapping có thể nối synthetic IDs với customer thật. Nó cần owner, access/retention, key policy, audit và cleanup riêng; không lưu trong general staging logs hoặc Git fixtures.
+Because mappings reverse synthetic IDs straight back to real customers, give them strict owners, tight ACLs, short retention, key policies, audits, and cleanup—keeping them out of staging logs and Git.
 
-### 25.5. Không giữ quá nhiều fidelity
+### 25.5. Avoid Excess Fidelity
 
-Nếu cần test trạng thái đơn và FK, không nhất thiết giữ exact birth date, high-resolution location, rare notes hoặc purchase history. Preserving every anomaly có thể giữ lại re-identification signal.
+Testing order state flows rarely requires real birth dates, precise GPS pins, rare notes, or full histories—excessive fidelity leaks re-identification signals.
 
-### 25.6. Fidelity và privacy là hai quality gates
+### 25.6. Gate Both Privacy and Fidelity Independently
 
-- **Privacy:** không raw identifiers/secrets ngoài policy, source fields đúng scope.
-- **Fidelity:** FK, uniqueness, state distribution, cardinality và migration behavior đúng nhu cầu.
+- **Privacy:** zero out-of-policy raw identifiers/secrets; exact scoped rows/fields.
+- **Fidelity:** intact FKs, uniqueness, state ratios, cardinality, and migration behavior.
 
-Một dataset có FK hợp lệ vẫn có thể rò PII; một dataset private nhưng FK hỏng không đáp ứng test. Hai gates phải độc lập.
+Intact FKs can still leak PII; scrubbed data with broken FKs ruins testing—verify both gates cleanly.
 
-## 26. Encryption, key management và giới hạn
+## 26. Encryption, Key Management, and Limitations
 
-### 26.1. Mã hóa bảo vệ copy ở đâu?
+### 26.1. Where Encryption Helps
 
-- TLS cho transfer giữa source/target khi cấu hình đúng.
-- Encryption at rest cho backup/snapshot/object storage.
-- Column-level/application encryption cho selected sensitive fields.
-- KMS/envelope key separation, key grants và rotation.
-- Protected transport for migration/export files.
+- Properly verified TLS across source-to-target transfers.
+- At-rest encryption on backups, snapshots, and buckets.
+- Column/app-layer encryption on high-risk fields.
+- KMS/envelope key isolation, narrow grants, and rotation.
+- Protected transport for migration and export artifacts.
 
-### 26.2. Mã hóa không thay necessity
+### 26.2. Encryption Never Replaces Necessity
 
-Một encrypted full production backup vẫn chứa dữ liệu không cần cho unit tests. Nếu copy tới dev, giải mã để test thì dữ liệu có thể lộ qua logs, read roles và new backups.
+An encrypted full prod backup still holds excess fields for unit tests; decrypting it in dev opens leaks via logs, read accounts, and dev snapshots.
 
-### 26.3. Key coverage phải được review
+### 26.3. Audit Key Scope End-to-End
 
-Source DB, replicas, snapshots, WAL archives, exports, temp files và vendor-managed backup có thể có key scopes khác nhau. Không khẳng định BYOK/CMK của primary tự áp cho mọi derivative.
+Primary DBs, replicas, snapshots, WAL archives, exports, temps, and vendor backups often use different keys—never assume primary CMKs cover every downstream artifact.
 
-### 26.4. Key revocation không bằng byte deletion
+### 26.4. Key Revocation != Byte Erasure
 
-Revoke key có thể làm một số files không giải mã được, nhưng plaintext copies, caches, logs, exports và key replicas có thể tồn tại. Crypto-erasure chỉ được kết luận khi có **evidence về key exclusivity và không có alternative decrypt paths** trong scope.
+Revoking keys blocks uncached reads while leaving plaintext extracts, caches, logs, exports, and key backups intact—claim crypto-erasure solely with verified **key exclusivity and zero alternate decrypt paths** in scope.
 
-### 26.5. Restore cần keys nhưng không mở quyền rộng
+### 26.5. Separate Restore Execution from Plaintext Viewing
 
-Backup operator có thể có quyền trigger restore nhưng không tự có quyền export plaintext customer rows hoặc xem recovery keys. Cân nhắc separation of duties và temporary access grants.
+Backup operators may trigger restores without rights to export plaintext customer rows or read recovery keys directly—enforce SoD and JIT elevation.
 
-### 26.6. Không gây mất evidence hợp lệ do crypto-shred vội
+### 26.6. Protect Evidence Against Premature Crypto-Shredding
 
-Khi có approved preservation obligation, key destruction không được làm mất bản evidence cần giữ. Review legal hold và continuity trước irreversible deletion.
+Never destroy keys securing records under active legal holds or preservation orders without authoritative sign-off.
 
-## 27. Access control của copies: không kế thừa quyền một cách mù quáng
+## 27. Copy Access Control: Never Inherit Permissions Blindly
 
-### 27.1. Quyền database và storage có nhiều lớp
+### 27.1. Multi-Layer Permissions
 
 - Cloud account/project IAM.
 - DB engine roles/grants.
-- Network segmentation/security groups.
-- Object bucket/snapshot ACL.
-- KMS decrypt grants.
+- Network segmentation and security groups.
+- Bucket/snapshot resource ACLs.
+- KMS decrypt permissions.
 - Backup/restore service identities.
 - CI/test pipeline credentials.
-- Application/BI query role.
-- Export/download link permissions.
+- App and BI query logins.
+- Export/download link capabilities.
 
-Một lớp deny không chứng minh mọi đường khác đều bị chặn nếu còn snapshot sharing hoặc backup export.
+Blocking one layer achieves little if snapshot shares or S3 exports remain wide open.
 
-### 27.2. Read-only chưa đủ
+### 27.2. Read-Only Access Is Not Safe Access
 
-Read-only DB user có thể SELECT toàn customer table và gửi ra internet. Hạn chế row/column/view/export và network egress theo purpose.
+Read-only users still extract entire customer tables out over allowed networks—restrict rows, columns, views, exports, and egress per purpose.
 
-### 27.3. Least privilege theo action
+### 27.3. Action-Level Least Privilege
 
-| Principal | Query raw | Create copy | Restore | Export | Delete | Approve |
-|---|---|---|---|---|---|---|
-| Customer application | Chỉ approved projection | Không mặc định | Không | Không | Theo business workflow | Không |
-| Backup service | Không tương đương full SQL read | Approved snapshots | Theo runbook | Hạn chế | Lifecycle worker | Không |
-| DBA operator | Administrative metadata khi cần | Theo change approval | Scoped | Không mặc định | Theo policy | Không tự phê duyệt |
-| Data scientist | Curated dataset | Không raw clone tùy ý | Không | Scoped reports | Không | Không |
-| Security investigator | Case-limited evidence | Theo incident | Restricted | Case export | Không mặc định | Theo thẩm quyền |
-| CI runner | Synthetic/test DB | Ephemeral fixtures | Synthetic only | Safe artifacts | Cleanup test | Không |
-| Retention worker | Metadata tối thiểu | Không | Không | Không | Policy-scoped | Không |
-| Data owner | Không nhất thiết query raw | Approve scoped | Approve only when needed | Approve | Request lifecycle | Có theo vai trò |
+| Principal | Query Raw | Create Copy | Restore | Export | Delete | Approve |
+| --- | --- | --- | --- | --- | --- | --- |
+| Customer app | Approved projection only | No default | No | No | Business workflow | No |
+| Backup service | No general SQL read | Approved snapshots | Per runbook | Restricted | Lifecycle worker | No |
+| DBA operator | Admin metadata as needed | Per change approval | Scoped | No default | Per policy | Never self-approve |
+| Data scientist | Curated datasets | No arbitrary raw clones | No | Scoped reports | No | No |
+| Security investigator | Case-bounded evidence | Per incident | Restricted | Case exports | No default | Per authority |
+| CI runner | Synthetic/test DB | Ephemeral fixtures | Synthetic only | Safe artifacts | Test cleanup | No |
+| Retention worker | Minimal metadata | No | No | No | Policy-scoped | No |
+| Data owner | Not necessarily raw reads | Approve scoped | Approve when justified | Approve | Request lifecycle | Yes per role |
 
-### 27.4. Row-Level Security là một lớp, không phải tất cả
+### 27.4. RLS Scope Stops at the Engine Boundary
 
-Một PostgreSQL RLS policy có thể bảo vệ normal application SELECT nhưng high-privilege roles, backups, ETL hoặc external exports cần thiết kế riêng. Đừng giả định RLS trên primary tự enforce trong SQL dump/snapshot đã copy.
+Primary RLS governs live SQL queries while snapshots, physical backups, ETL dumps, and external exports bypass it completely—never claim source RLS protects extracted physical copies.
 
-### 27.5. Tenant boundaries phải có server binding
+### 27.5. Bind Tenants Server-Side
 
-TenantId do user/tool cung cấp không phải authority. Backends và copy jobs dùng verified tenant/resource relationships, không blind-trust input.
+Never trust caller-supplied `tenantId`s; resolve verified tenant/resource links authoritatively inside backends and copy jobs.
 
-### 27.6. Review effective grants
+### 27.6. Audit Effective Privileges Continuously
 
-Chính sách trong tài liệu khác quyền thực tế trên DB/warehouse/object storage. Kiểm tra runtime effective principal/grants và revoke stale service accounts khi project đóng.
+Paper policies drift fast from live DB/warehouse/storage grants—audit effective runtime principals regularly and retire stale project credentials.
 
-## 28. Tenant isolation và cross-environment rủi ro
+## 28. Tenant Isolation and Cross-Environment Risks
 
-### 28.1. Multi-tenant full dump có blast radius cao
+### 28.1. Avoid Multi-Tenant Production Clones
 
-Một test case tenant A không cần toàn tenant B. Nếu không thể isolate selected rows, dùng synthetic data hoặc protected enclave; tránh copy all-tenants rồi chỉ lọc khi đọc.
+Testing tenant A never justifies cloning tenant B into staging—use synthetic fixtures or isolated single-tenant enclaves instead of copying all tenants and filtering late.
 
-### 28.2. Lỗi phổ biến
+### 28.2. Common Isolation Failures
 
-- WHERE thiếu tenant predicate.
-- ETL staging table không có tenant constraint.
-- Database clone dùng shared admin account.
-- Cache key không có verified tenant scope.
-- Search index trộn documents.
-- Backup restore nhầm project.
-- Analytics job chạy SELECT * với broad role.
-- Export file chia sẻ bằng public link.
-- CDC consumer ghi sang wrong topic/tenant.
+- Omitted `WHERE tenant` predicates.
+- ETL staging tables missing tenant constraints.
+- Database clones reusing shared admin logins.
+- Cache keys omitting verified tenant scope.
+- Search indexes blending documents across tenants.
+- Backups restored into wrong projects.
+- Analytics jobs running `SELECT *` under wide roles.
+- Exports shared via public URLs.
+- CDC consumers publishing into wrong tenant topics.
 
-### 28.3. Không gọi là safe nếu UI có tenant filter
+### 28.3. UI Tenant Filters Never Protect Backends
 
-UI filter có thể ẩn rows nhưng CSV export endpoint hoặc direct SQL vẫn lộ. Test **effective database/row-level policy và mọi read/export paths**.
+UI hides cross-tenant rows while CSV exports or raw SQL leak them—verify **effective DB/row policies across every read and export route**.
 
-### 28.4. Test data có thể gửi notification thật
+### 28.4. Disarm Outbound Side Effects in Clones
 
-Sau restore, scheduled email/SMS/payment/webhook jobs có thể hoạt động với old config. Disable side effects, reset credentials và network egress **trước khi mở target**.
+Restored staging instances routinely fire real emails, SMS, webhooks, and payment jobs from cloned tables—strip credentials, swap sinks, and lock egress **before booting cloned workloads**.
 
-### 28.5. Cross-environment secrets
+### 28.5. Replace Cross-Environment Secrets
 
-Một dev/test copy thường phải có newly provisioned test identities. Không preserve production account password hashes, MFA recovery, session tokens hay signing keys để test authentication.
+Staging must issue synthetic test credentials—never keep production password hashes, MFA seeds, session keys, or signing secrets in dev/test DBs.
 
-### 28.6. Positive access tests
+### 28.6. Confirm Positive Authorized Utility
 
-Đảm bảo authorized synthetic tenant A vẫn query đúng rows/status và foreign keys; nếu hệ thống luôn DENY, privacy test có thể PASS giả nhưng workload hỏng.
+Ensure synthetic tenant A reads valid rows and FKs cleanly—preventing blanket deny-all bugs from faking privacy passes.
 
-## 29. Retention anchors và lịch giữ của database copies
+## 29. Retention Anchors and Schedules for Database Copies
 
-### 29.1. Copy creation time không luôn là mốc duy nhất
+### 29.1. Creation Time Is Rarely the Only Anchor
 
-Một policy có thể tính từ:
-- Snapshot creation time.
-- Source event creation/deletion.
+Retention schedules can anchor to:
+- Snapshot creation timestamp.
+- Source record creation/erasure timestamp.
 - End of approved test purpose.
 - Incident case closure.
 - Legal hold release.
-- Backup chain expiry.
-- Project migration complete.
+- Backup chain expiration.
+- Migration completion.
 - Account termination.
-- Last approved use, khi được policy định nghĩa.
+- Last approved usage where policy-defined.
 
-Chọn **authoritative anchor** và không tự gia hạn bằng reindex, import lại hoặc retry job.
+Select **authoritative anchors** rather than resetting clocks on reindexing, re-imports, or job retries.
 
-### 29.2. Mỗi copy type có retention riêng
+### 29.2. Copy-Specific Retention Models
 
-| Copy | Anchor/trigger thường cần định nghĩa | Câu hỏi |
-|---|---|---|
-| Active replica | Primary service lifecycle | Khi disable service, replica bị hủy thế nào? |
-| Recovery snapshot | Snapshot time/backup policy | Chain/restore horizon bao lâu? |
-| PITR/WAL logs | Log segment/time horizon | Có thể tái tạo deleted records tới khi nào? |
-| Debug SQL dump | Incident/debug purpose | Job xong ai cleanup temp/logs? |
-| Staging clone | Approval end/expiry | Test DB + backup + CI artifacts? |
-| CDC topic/DLQ | Event time/queue policy | Replay trễ có hồi sinh data? |
-| BI staging dataset | ETL lifecycle | Raw landing table xóa lúc nào? |
-| Search/cache | Source version/revoke | Serving có stale data không? |
-| Legal evidence | Valid case scope/hold | Ai release và re-evaluate? |
-| Customer export | Recipient-specific lifecycle | Outside server control? |
+| Copy | Key Anchor/Trigger | Critical Question |
+| --- | --- | --- |
+| Active replica | Primary service lifecycle | How does replica teardown run at decommission? |
+| Recovery snapshot | Snapshot time / backup policy | How long stays the restore horizon? |
+| PITR/WAL archives | Log segment/time window | Until when can erased records reconstruct? |
+| Debug SQL dump | Incident/debug ticket | Who cleans temps/logs once done? |
+| Staging clone | Approval expiry | Are DBs, backups, and CI artifacts all wiped? |
+| CDC topic/DLQ | Event time / queue TTL | Do late replays resurrect erased rows? |
+| BI staging table | ETL lifecycle | When does raw landing clear? |
+| Search/caches | Source version / revokes | Do stale records persist in serving? |
+| Legal evidence | Active case scope / hold | Who releases holds and triggers re-eval? |
+| Customer exports | Recipient lifecycle | Which downloaded copies sit outside control? |
 
-### 29.3. Một ví dụ số không tự là chuẩn
+### 29.3. Illustrative Numbers Never Equal Universal Standards
 
-Có thể minh họa debug copy chỉ tồn tại qua một run và backup copy theo approved restore window. Không đưa 7/30/90 ngày thành “chuẩn” cho mọi dataset nếu không có căn cứ.
+Showing a debug copy lasting one run or a backup following a recovery window never turns 7/30/90 days into a mandatory rule everywhere—derive actual durations from policy and purpose.
 
-### 29.4. Retention và access là hai quyết định
+### 29.4. Retention != Processing Permission
 
-Một snapshot có thể cần giữ cho DR nhưng không được dùng để debug/AI training. Preserve/retain không tự grant ordinary read/export.
+Preserving DR backups never authorizes mining them for debugging or AI training—separate preservation custody from active consumption.
 
-### 29.5. Review past copies sau đổi policy
+### 29.5. Re-Evaluate Legacy Copies When Policies Tighten
 
-Nếu retention giảm hoặc classification tăng, cần đánh giá snapshots, object versions và exports **đang tồn tại**, chứ không chỉ update rule cho future copies.
+Shortening retention or raising sensitivity requires reviewing **existing snapshots, object versions, and exports**, not solely future runs.
 
-### 29.6. Scheduler không tự chứng minh cleanup
+### 29.6. Registry Expiry Flags Do Nothing Alone
 
-Một expiry field trong registry không xóa bytes. Cần lifecycle worker, status, retries, per-sink evidence và monitoring backlog.
+An `expires_at` column wipes zero bytes—enforce dedicated lifecycle workers, retries, per-sink receipts, and overdue-backlog alerts.
 
-## 30. Legal hold, forensic preservation và conflict resolution
+## 30. Legal Holds, Forensic Preservation, and Conflict Resolution
 
-### 30.1. Phân biệt operational copy và evidence copy
+### 30.1. Separate Forensic Holds from Operational Clones
 
-Một DB forensic snapshot có thể được bảo toàn theo approved incident/case, trong khi operational clone cần hủy. Tách storage, permissions và metadata; không giữ toàn production snapshot dưới nhãn LEGAL_HOLD khi chỉ có một vài records thuộc case nếu không có căn cứ.
+Incident holds protect specific forensic snapshots while redundant staging clones still purge on schedule—isolate storage, permissions, and metadata rather than slapping `LEGAL_HOLD` onto entire prod clusters casually.
 
-### 30.2. Hold scope metadata
+### 30.2. Hold Metadata Schema
 
 ~~~text
 hold_reference
@@ -1144,72 +1144,72 @@ ordinary_use_restriction
 evidence_integrity_requirements
 ~~~
 
-### 30.3. Immutable storage có giới hạn
+### 30.3. Object Locks / WORM Need Scoped Windows
 
-Object lock/WORM có thể bảo vệ chống sửa trái phép nhưng cũng hạn chế deletion. Thiết lập term và scope đúng nghĩa vụ, không bật giữ vĩnh viễn vì “an toàn hơn”.
+WORM locks block tampering while blocking early erasure too—match lock durations strictly to legal mandates rather than toggling indefinite immutability "just to be safe."
 
-### 30.4. Hold conflict
+### 30.4. Resolving Deletion-Hold Conflicts
 
-Nếu deletion request tới trong lúc hold hợp lệ, quyết định phải theo policy/legal authority với **access restriction** và explicit residual handling; không tự xóa evidence hay giữ toàn bộ dữ liệu ngoài scope.
+When erasure requests overlap valid holds, enforce **access restrictions and scoped preservation** per legal authority—neither wiping active evidence nor continuing routine business processing.
 
-### 30.5. Release hold phải kích hoạt review mới
+### 30.5. Releasing Holds Triggers Re-Evaluation
 
-Khi hold được release, tái đánh giá other valid retention purposes. Không tự gia hạn thêm một window mới hoặc auto-delete khi còn căn cứ khác.
+Once holds lift, recalculate remaining valid retention duties instead of inventing new extensions or deleting data still needed elsewhere.
 
-### 30.6. Access audit
+### 30.6. Audit Evidence Access Strictly
 
-Người preserve evidence không mặc định được đọc raw. Case-scoped JIT access, integrity hash và minimal audit evidence giúp accountability mà không mở rộng dữ liệu.
+Preserving evidence confers zero blanket read rights—enforce case-bound JIT access, integrity hashes, and minimal access audits.
 
-## 31. Deletion: bản ghi nguồn khác từng bản copy
+## 31. Deletion: Source Records Differ from Downstream Copies
 
-### 31.1. Các mức xóa
+### 31.1. Spectrum of Deletion States
 
-| Mức | Ý nghĩa | Chưa chứng minh |
-|---|---|---|
-| Business logical delete | Record được mark deleted | Raw storage bytes đã mất |
-| Query/access restriction | Không còn phục vụ qua selected path | Backup/index/exports sạch |
-| DB row DELETE | Normal query không thấy row | WAL, pages, replicas, backups đã erased |
-| TRUNCATE/drop target table | Logical table bị dỡ | File snapshots/backup chain sạch |
-| Drop clone/instance | Resource không còn active | Residual provider copies đã hết |
-| Object/version cleanup | Selected files/versions removed | External downloads đã xử lý |
-| Backup retention expiry | Backup set kết thúc theo policy | All media/backups/provider copies |
-| Crypto-erasure | Key paths bị hủy theo evidence | Plaintext copies không tồn tại |
-| Media sanitation | Media-level procedure theo backend | All recipients/derivatives đã xóa |
-| Verified-with-scope | Đạt một tiêu chí cụ thể | Universal erasure ở mọi nơi |
+| Tier | Meaning | Does Not Prove |
+| --- | --- | --- |
+| Business logical delete | Flagged deleted | Raw storage bytes wiped |
+| Query/access block | Excluded from select endpoints | Backups, indexes, or exports scrubbed |
+| DB row `DELETE` | Normal queries hide row | WALs, pages, replicas, or backups cleared |
+| `TRUNCATE`/drop table | Logical structure removed | Underlying snapshots/chains wiped |
+| Drop clone/instance | Compute instance terminated | Provider residual backups gone |
+| Object/version cleanup | Files and versions deleted | Downloaded external copies erased |
+| Backup expiry | Backup set aged out | All external media/provider copies cleared |
+| Crypto-erasure | Key paths destroyed per evidence | Zero plaintext copies surviving |
+| Media sanitization | Verified backend disk wipe | Downstream recipients erased |
+| `VERIFIED_WITH_SCOPE` | Verified defined criteria for named assets | Universal global erasure |
 
-### 31.2. Một DELETE không lập tức xóa WAL
+### 31.2. One `DELETE` Never Wipes WALs Immediately
 
-Engine có thể giữ page versions, redo/WAL và snapshots. Không hứa physical wiping khi chỉ chạy SQL DELETE; đánh giá backend-specific retention và recovery lifecycle.
+Engines keep page versions, redo/WALs, and snapshots—never promise instant physical wiping upon SQL `DELETE`; map backend retention horizons accurately.
 
-### 31.3. Target copies cần xóa theo dependency
+### 31.3. Propagate Erasure Along Copy Dependencies
 
-Một data subject restriction có thể cần cập nhật source, replica, cache, warehouse, search, BI exports và AI indexes. Nếu có valid hold, preserve đúng phần và chặn ordinary use.
+Subject restrictions/erasures traverse source, replicas, caches, warehouses, search, BI exports, and AI indexes—preserving held portions under lock.
 
-### 31.4. Xóa bản sao có thể phá backup chain
+### 31.4. Avoid Breaking Backup Chains During Cleanup
 
-Trước khi xóa một incremental segment, xét recoverability, backup dependencies và RPO/RTO obligations. Data minimization và continuity phải phối hợp theo approved policy.
+Check recovery dependencies and RTO/RPO rules before pruning incremental segments—align minimization and continuity via approved policies.
 
-### 31.5. Xóa theo scope, tránh broad destructive query
+### 31.5. Scope Deletions Precisely
 
-Không tự DROP production database để xử lý một customer deletion request. Verified request phải bind tenant/subject/field + action. Destructive operations cần guard/approval đúng.
+Never execute destructive wide queries for individual erasure requests—bind exact tenant/subject/field selectors behind change controls.
 
-### 31.6. Unknown outcome
+### 31.6. Record `UNKNOWN` on Unconfirmed Actions
 
-Provider API timeout hoặc cleanup script crash không cho phép đánh dấu đã xóa thành công. Lưu UNKNOWN/PARTIAL, retry idempotent và kiểm tra read paths/stores đã biết.
+Timeouts or crashed scripts never turn into "deleted"—log `UNKNOWN`/`PARTIAL`, retry idempotently, and inspect known read paths.
 
-## 32. Restore resurrection và current-policy reconciliation
+## 32. Restore Resurrection and Current-Policy Reconciliation
 
-### 32.1. Kịch bản
+### 32.1. Classic Failure Sequence
 
 ~~~text
-T1: Snapshot chứa user A, data A và role broad_reader.
-T2: User A data được xóa/restrict theo yêu cầu.
-T3: broad_reader bị thu hồi.
-T4: Backup snapshot T1 được restore sau outage.
-T5: Nếu mở serving ngay, data A hoặc role cũ có thể xuất hiện.
+T1: Snapshot contains user A, data A, and role broad_reader.
+T2: User A data is validly deleted/restricted.
+T3: broad_reader is revoked.
+T4: Backup snapshot T1 restores after an outage.
+T5: Opening serving immediately revives data A and broad_reader.
 ~~~
 
-### 32.2. Restore gate
+### 32.2. Restore Gate Workflow
 
 ~~~mermaid
 flowchart TD
@@ -1223,82 +1223,82 @@ flowchart TD
     V --> S["Open controlled serving"]
 ~~~
 
-### 32.3. Tombstone/generation
+### 32.3. Tombstones and Generation Watermarks
 
-Một monotonic restriction generation hoặc deletion tombstone có thể giúp consumers/replay không hồi sinh old records. Nó cũng có thể linkable nên cần retention phù hợp **replay/restore horizon** và quyền đọc hẹp.
+Monotonic restriction generations and tombstones prevent replays/restores from reviving old records—keeping tombstone ledgers narrowly accessed and retained strictly across the replay/restore horizon.
 
-### 32.4. Replaying old CDC
+### 32.4. Replaying Historical CDC Streams
 
-Một connector backfill từ snapshot cũ có thể gửi old customer row đến downstream. Consumers phải áp **current authoritative restrictions**, không chỉ timestamp của event.
+Backfills from older snapshots push obsolete rows downstream unless consumers verify **current authoritative restriction state**, not merely event timestamps.
 
-### 32.5. Test isolated restore
+### 32.5. Test Restores in Isolated Enclaves
 
-Dùng synthetic snapshots hoặc secure approved enclave; không restore full production raw vào public staging để kiểm tra. Verify revoked user/record không query được nhưng approved workloads vẫn chạy.
+Test with synthetic snapshots or locked enclaves rather than loading raw prod backups into open staging—verifying erased/revoked subjects stay blocked while legitimate test users pass.
 
-### 32.6. Không đồng nhất availability DR và privacy DR
+### 32.6. Availability DR != Privacy DR
 
-Khôi phục trong RTO/RPO thành công chưa chứng minh current privacy obligations được thực thi. Có **recovery correctness** và **data protection correctness** riêng.
+Meeting RTO/RPO proves uptime only—pair **recovery correctness** with **data protection reconciliation**.
 
-## 33. Data copy lifecycle: trạng thái và transitions
+## 33. Data Copy Lifecycle: States and Transitions
 
-### 33.1. Registry states
+### 33.1. Registry States
 
-| State | Ý nghĩa |
-|---|---|
-| REQUESTED | Chưa phê duyệt |
-| APPROVED_SCOPED | Source, purpose, fields, destination đã được duyệt |
-| TRANSFORMING_PROTECTED | Đang trích/biến đổi trong trusted boundary |
-| VALIDATION_PENDING | Chưa đủ privacy/fidelity verdict |
-| QUARANTINED | Lỗi, unknown, raw beyond scope |
-| ACTIVE_APPROVED | Đang dùng theo purpose |
-| REVIEW_DUE | Cần đánh giá lại |
-| RESTRICTED | Không được ordinary use |
-| PRESERVED_UNDER_HOLD | Giữ evidence có phạm vi |
-| EXPIRED | Không còn căn cứ active use |
-| DELETE_REQUESTED | Cleanup request được tạo |
-| DELETE_IN_PROGRESS | Một hoặc nhiều stores đang xử lý |
-| PARTIAL_OR_UNKNOWN | Chưa đủ per-target outcomes |
-| VERIFIED_DELETED_WITH_SCOPE | Đạt mức verification đã định |
-| CLOSED_WITH_DOCUMENTED_RESIDUAL | Có residual copies theo approved lifecycle |
+| State | Meaning |
+| --- | --- |
+| `REQUESTED` | Pending approval |
+| `APPROVED_SCOPED` | Source, purpose, fields, and target approved |
+| `TRANSFORMING_PROTECTED` | Extracting/sanitizing inside trusted zone |
+| `VALIDATION_PENDING` | Awaiting privacy/fidelity checks |
+| `QUARANTINED` | Error, unknown fields, or out-of-scope raw risk |
+| `ACTIVE_APPROVED` | Actively used within approved scope |
+| `REVIEW_DUE` | Periodic or change review triggered |
+| `RESTRICTED` | Excluded from normal use |
+| `PRESERVED_UNDER_HOLD` | Held under scoped authority |
+| `EXPIRED` | Active basis ended |
+| `DELETE_REQUESTED` | Cleanup triggered |
+| `DELETE_IN_PROGRESS` | Purges executing across targets |
+| `PARTIAL_OR_UNKNOWN` | Missing per-target confirmations |
+| `VERIFIED_DELETED_WITH_SCOPE` | Passed defined erasure verification |
+| `CLOSED_WITH_DOCUMENTED_RESIDUAL` | Documented residual backups follow approved lifecycle |
 
-### 33.2. Không đánh dấu ACTIVE trước validation
+### 33.2. Never Mark `ACTIVE` Pre-Validation
 
-Một copy được import vào staging nhưng chưa kiểm privacy/fidelity, network/credentials và IAM không nên mở cho developers ngay.
+Clones landing in staging remain locked until privacy, fidelity, egress, credential, and IAM gates pass.
 
-### 33.3. Transition permissions
+### 33.3. Transition Authorization
 
-Requester không tự chuyển từ REQUESTED sang APPROVED. Copy operator không tự xóa approved hold. Service account retention worker chỉ có quyền cleanup đúng scope đã được policy engine phê duyệt.
+Requesters cannot promote `REQUESTED` to `APPROVED`; operators cannot clear active legal holds; lifecycle workers purge strictly within policy-approved bounds.
 
-### 33.4. Race conditions
+### 33.4. Handle Lifecycle Race Conditions
 
-Một hold mới có thể đến khi deletion job đang xử lý, hoặc quyền bị revoke giữa khi copy đang tạo. Cần state-version/CAS, authoritative rechecks và idempotency; không coi hai thao tác đọc-ghi tách rời là atomic.
+New legal holds can land mid-purge, or privileges revoke mid-copy—use CAS/state versions, revalidation, and idempotency rather than assuming read-then-write steps are atomic.
 
-### 33.5. Deadline và retry không reset retention
+### 33.5. Retries and Restores Never Reset Expiry Clocks
 
-Nếu copy hết hạn, retry transform hoặc restore không tự cấp thời hạn mới. Review original purpose/anchor theo policy.
+Re-running transforms or restoring clones never grants fresh retention windows—preserve original anchors per policy.
 
-### 33.6. Evidence state khác data state
+### 33.6. Separate Evidence State from Data State
 
-Copy có thể không query được nhưng backup evidence chưa rõ; lifecycle state nên ghi rõ verified boundary, không biến no-response thành confirmed global deletion.
+Record exact verified boundaries cleanly rather than translating unverified timeout silence into global deletion.
 
-## 34. Review evidence: điều gì đủ để kết luận?
+## 34. Review Evidence: What Convinces an Assessor?
 
-### 34.1. Các nguồn bằng chứng
+### 34.1. Evidence Sources
 
-- Approved request và policy version.
-- Data classification/field allowlist version.
-- Source/target assets và lineage metadata.
-- Effective IAM/network/configuration.
-- Transformation logs chứa safe metadata.
-- Privacy/fidelity validation outcomes.
-- Source sampling/checksums có bảo vệ.
-- Sink-specific deletion status.
-- Access/query denial observations.
-- Provider/backup attestation.
-- Reconciliation of restores/replays.
-- Exception/hold reviews.
+- Approved requests and policy versions.
+- Data classification and field allowlist versions.
+- Source/target assets and lineage maps.
+- Effective IAM, networking, and configs.
+- Safe metadata transform logs.
+- Privacy and fidelity test verdicts.
+- Protected source checksums/counts.
+- Per-sink deletion outcomes.
+- Negative read/access denial observations.
+- Provider/backup attestations.
+- Restore and replay reconciliation logs.
+- Exception and hold reviews.
 
-### 34.2. Phân cấp bằng chứng
+### 34.2. Evidence Hierarchy
 
 ~~~text
 DECLARED = Policy states a required behavior.
@@ -1311,31 +1311,31 @@ VERIFIED_WITH_SCOPE = Defined expected outcome reached for named assets.
 UNVERIFIED = Scope/evidence insufficient.
 ~~~
 
-Không dùng OBSERVED trên một SQL read path để kết luận provider physical media erase; attestation về backup không thay actual tenant authorization test.
+Never cite `OBSERVED` on one SQL query to claim physical disk wiping, nor accept vendor backup attestations in place of tenant authorization testing.
 
-### 34.3. Không đính raw data làm review evidence
+### 34.3. Keep Raw PII Out of Evidence Packets
 
-Audit chỉ cần references, counts, approved fieldset, policy/transform version, verdict, actor/action/time, checked sinks và gap. Dump raw PII vào review ticket tạo secondary copy và retention mới.
+Evidence needs IDs, counts, fieldset/transform versions, verdicts, timestamps, checked sinks, and gaps—pasting raw customer rows into review tickets creates redundant PII sprawl.
 
-### 34.4. Positive và negative evidence
+### 34.4. Positive, Negative, and Activation Proof
 
-- **Positive:** Approved query hoạt động, synthetic FK/test fidelity đúng.
-- **Negative:** Wrong-tenant read bị deny, raw marker không vào staging/logs, expired copy không còn served.
-- **Activation:** Safe known event/probe chứng minh sink đang hoạt động trước khi assert vắng mặt.
+- **Positive:** valid queries succeed and synthetic FK/test fidelity passes.
+- **Negative:** wrong-tenant reads deny, synthetic canary markers stay absent from staging/logs, expired copies fail serving.
+- **Activation:** confirmed test heartbeat proves sinks actually ran prior to claiming canary absence.
 
-### 34.5. Scope rõ là bắt buộc
+### 34.5. Explicit Scope Is Mandatory
 
-Báo cáo “backup đã xóa” phải nói backup sets nào, trong region/account nào, loại deletion nào, thời gian, provider/documented residual và các đích chưa thể verify.
+"Backups deleted" must name exact backup sets, accounts, regions, deletion modes, timestamps, provider residuals, and unverified targets.
 
-### 34.6. Reviewer nên có quyền xem metadata, không tự READ_RAW
+### 34.6. Metadata Access Suffices for Reviewers
 
-Owner/reviewer có thể đánh giá copy inventory và test result mà không cần download toàn customer database. Khi cần xem raw theo incident, dùng scoped approval riêng và audit.
+Reviewers evaluate copy registries and test results cleanly without bulk raw downloads—routing rare raw forensic inspections through audited JIT workflows.
 
-## 35. SQL: xây copy inventory và review registry
+## 35. SQL: Copy Inventory and Review Registry Schema
 
-Các ví dụ sau dùng cú pháp PostgreSQL-like để minh họa quản lý **metadata của database copies**, không phải schema chứa raw customer data. Implementation thực cần đánh giá isolation, retention, access và concurrency.
+This PostgreSQL-like schema manages **copy metadata**, never raw customer rows. Production systems must layer tenant RLS, retention, IAM, and concurrency guards.
 
-### 35.1. Data assets và source catalog
+### 35.1. Source Asset Catalog
 
 ~~~sql
 CREATE TABLE reviewed_database_asset (
@@ -1348,7 +1348,7 @@ CREATE TABLE reviewed_database_asset (
 );
 ~~~
 
-### 35.2. Registry cho copy
+### 35.2. Copy Registry
 
 ~~~sql
 CREATE TABLE database_copy_registry (
@@ -1374,9 +1374,9 @@ CREATE TABLE database_copy_registry (
 );
 ~~~
 
-Một recursive lineage graph cần constraints/indices và parent-child references; bài không giả định parent luôn cùng DB/tenant. Copy metadata có thể linkable và phải có quyền đọc hẹp.
+Recursive lineage graphs need indexes, cycle checks, and parent-child FKs without assuming parents share one DB/tenant; tighten read access since metadata remains linkable.
 
-### 35.3. Copy edges cho nhiều downstreams
+### 35.3. Downstream Lineage Edges
 
 ~~~sql
 CREATE TABLE database_copy_lineage_edge (
@@ -1388,9 +1388,9 @@ CREATE TABLE database_copy_lineage_edge (
 );
 ~~~
 
-Một data asset có thể sinh bản sao theo chain; edges cần version/timestamp và checks tránh cycles/invalid references khi production triển khai.
+Track versions/timestamps and enforce acyclic validation in production.
 
-### 35.4. Review events
+### 35.4. Review Decisions
 
 ~~~sql
 CREATE TABLE database_copy_review_decision (
@@ -1407,9 +1407,9 @@ CREATE TABLE database_copy_review_decision (
 );
 ~~~
 
-Không cho requester tự ghi APPROVED nếu thiếu authoritative review action; DB constraints/roles/workflow cần thực thi.
+Prevent requesters from writing `APPROVED` records without authoritative review workflows via DB constraints, roles, and API gates.
 
-### 35.5. Xác định owner missing và review overdue
+### 35.5. Finding Overdue Reviews
 
 ~~~sql
 SELECT
@@ -1422,17 +1422,17 @@ WHERE review_due_at <= :trusted_now
   AND lifecycle_state IN ('ACTIVE_APPROVED', 'REVIEW_DUE');
 ~~~
 
-Đây là **candidates**, không tự destructive action. Review deadline có thể cần exclude hold, incident, maintenance theo approved policy.
+Returns **review candidates**, not blind delete targets—account for holds, active incidents, and maintenance windows per policy.
 
-### 35.6. Tránh single table chứa raw identifiers
+### 35.6. Keep Raw Identifiers Out of Registries
 
-Một register tham chiếu copyRef, sourceRef, tenantScopeRef thay vì customerEmail, national ID hoặc raw logs. Các references có thể vẫn được liên kết, nên classification/retention và IAM vẫn cần.
+Store opaque `copyRef`, `sourceRef`, and `tenantScopeRef` rather than `customerEmail` or raw logs—while protecting registry metadata under strict IAM and retention.
 
-### 35.7. Hạn chế của SQL demo
+### 35.7. Production Hardening Gaps in Sample SQL
 
-Để production-ready, cần tenant/RLS, check constraints, referential integrity, IAM, immutable audit, version conflict control, reliable event/outbox, indexes, cleanup của registry và database-level backups cho chính metadata.
+Add multi-tenant RLS, check constraints, FK integrity, IAM, immutable audits, optimistic concurrency, transactional outboxes, indexes, registry cleanup, and registry backups.
 
-## 36. YAML policy-as-code: Database copy review
+## 36. YAML Policy-as-Code: Database Copy Review
 
 ~~~yaml
 policy_id: DATABASE_COPY_REVIEW_V1
@@ -1534,29 +1534,29 @@ review_triggers:
   - OFFBOARDING_OR_ACCOUNT_CLOSURE
 ~~~
 
-### 36.1. Không phải file chạy được ngay
+### 36.1. Not Directly Executable Configuration
 
-Đây là **policy specification minh họa**, không là cú pháp chính thức của PostgreSQL, Spring Boot, cloud DB hay một engine quản trị cụ thể. Registry refs phải map vào catalog thực, approval và enforcement.
+This is an **illustrative specification**, not native PostgreSQL, Spring Boot, or cloud config. Map registry refs into live catalogs, approval engines, and enforcement gates.
 
-### 36.2. Một trạng thái NEEDS_REVIEW không cấp quyền
+### 36.2. `NEEDS_REVIEW` Blocks Copying
 
-Nếu policy hoặc approved fieldset chưa có hiệu lực, copy job phải không được phép tạo raw copy tới untrusted destination.
+Whenever policies or field allowlists remain unapproved, copy jobs must refuse extracting raw data toward untrusted targets.
 
-### 36.3. Combining rules
+### 36.3. Combine Rules Across Separated Rights
 
-Một workflow backup DR có approved full data copy không có nghĩa analysts được query toàn raw backup để làm BI. Copy rights, ordinary-use rights, export/recipient permissions và preservation requirements phải **tách biệt**.
+Approving full DR backups never grants BI analysts query access over those backups. Keep copying rights, routine read rights, export/recipient grants, and preservation controls **strictly separate**.
 
-### 36.4. Runtime drift
+### 36.4. Watch for Runtime Drift
 
-YAML đã review nhưng database snapshot đang public/cross-account thì controls chưa đạt. Cần effective resource policy, network/IAM observation và negative access tests.
+Clean YAML fails instantly if snapshots remain public/cross-account—pair specs with live IAM/network monitoring and negative tests.
 
-### 36.5. Policy version change
+### 36.5. Revisit Legacy Copies on Policy Updates
 
-Nếu source fields hoặc classification đổi, copies cũ có thể cần re-scan/restrict/recreate; không chỉ sửa rule cho future requests.
+Upgrading source sensitivity triggers scanning, restricting, or recreating existing copies rather than updating only future runs.
 
-## 37. Spring Boot-style copy approval service
+## 37. Spring Boot-Style Copy Approval Service
 
-### 37.1. Request DTO
+### 37.1. Request and Response DTOs
 
 ~~~java
 record DatabaseCopyRequest(
@@ -1574,7 +1574,7 @@ record DatabaseCopyAccepted(
 ) {}
 ~~~
 
-### 37.2. Server-side authorization
+### 37.2. Server-Side Authorization
 
 ~~~java
 // Java/Spring Boot-style pseudocode.
@@ -1608,13 +1608,13 @@ public DatabaseCopyAccepted requestCopy(
 }
 ~~~
 
-Một response ACCEPTED không chứng minh copy đã được sanitized/created/verified. Chỉ sau các gates có kết quả mới chuyển ACTIVE_APPROVED.
+`ACCEPTED` never proves sanitization, creation, or verification completed—promote to `ACTIVE_APPROVED` solely after all gates pass.
 
-### 37.3. Không cho model/client tự chỉ định quyền
+### 37.3. Never Trust Caller-Declared Authority
 
-Fields như tenantId, role, fieldSet=ALL hoặc overrideReason=URGENT từ HTTP body không tự trở thành authority. Mọi scope phải kiểm với trusted owner/tenant/approval records.
+HTTP fields like `tenantId`, `role`, `fieldSet=ALL`, or `overrideReason=URGENT` confer zero authority—validate everything against trusted owner, tenant, and approval registries.
 
-### 37.4. Worker transform có boundary
+### 37.4. Bounded Transform Worker
 
 ~~~java
 // Conceptual pseudocode: no runnable connector/repository supplied.
@@ -1657,21 +1657,21 @@ void processCopyJob(CopyJobReference ref) {
 }
 ~~~
 
-### 37.5. Revalidation trước import
+### 37.5. Revalidate Prior to Destination Import
 
-Có thể có quyền bị revoke/hold xuất hiện giữa request và import. Job cần check authoritative policy và available current generation, không chỉ cached APPROVED từ lúc bắt đầu.
+Revocations or holds can arrive between job submission and import—recheck authoritative policy and current generation right before publishing.
 
-### 37.6. Mã trên không giải quyết mọi rủi ro
+### 37.6. Scope of Pseudocode Examples
 
-Chưa có transactional outbox, IAM, temp-file cleanup, encryption, backpressure, retry, legal hold race/locks, provider attestation, audit retention và actual backup restore. Đây là **outline để dạy cách tách control boundaries**, không phải code production hoàn chỉnh.
+Transactional outboxes, IAM, temp cleanup, encryption, backpressure, retries, hold locking, provider attestations, audit retention, and real restore hooks remain omitted—this **outline demonstrates boundary separation**, not production code.
 
-### 37.7. Bảo vệ exceptions và logs
+### 37.7. Sanitize Exceptions and Logs
 
-Khi ETL hoặc destination import lỗi, tránh log raw row, JDBC parameters hoặc dump source object vào error message. Chỉ log safe request/copyRef, policy version, reason code và counters.
+On ETL/import errors, log only safe request/`copyRef`, policy versions, reason codes, and counts—never dump raw rows or JDBC binds.
 
-## 38. SQL: tạo tập dữ liệu copy với scope rõ ràng
+## 38. SQL: Creating Explicitly Scoped Copy Datasets
 
-### 38.1. Không trích từ mọi tenants
+### 38.1. Isolate by Verified Tenant
 
 ~~~sql
 -- Illustrative projection within an approved trusted extraction zone.
@@ -1686,9 +1686,9 @@ WHERE o.tenant_reference = :verified_tenant
   AND o.created_at < :approved_end;
 ~~~
 
-Các references vẫn có thể linkable. Kết quả **chưa được phép gửi sang dev/test** nếu còn raw identifiers hoặc chưa qua required transformation.
+References remain linkable—never ship straight to dev/test while raw IDs persist or mandatory transforms remain pending.
 
-### 38.2. Chỉ lấy trường cần thiết cho analytics
+### 38.2. Extract Strictly Needed Analytics Fields
 
 ~~~sql
 -- Approval must cover grouping dimensions and disclosure risk.
@@ -1702,9 +1702,9 @@ WHERE o.tenant_reference = :verified_tenant
 GROUP BY o.product_group;
 ~~~
 
-COUNT không tự anonymous. Review số distinct subjects, rare groups, user-level contributions và repeated queries trước external release.
+`COUNT` does not guarantee anonymity—review distinct subjects, rare cohorts, and repeated queries before external release.
 
-### 38.3. Mapping synthetic IDs chỉ trong protected zone
+### 38.3. Synthetic ID Mapping Strictly Inside Protected Zones
 
 ~~~sql
 CREATE TABLE protected_copy_id_mapping (
@@ -1717,9 +1717,9 @@ CREATE TABLE protected_copy_id_mapping (
 );
 ~~~
 
-Bảng mapping không được export sang general staging. Tạo synthetic references bằng trusted generator với collision checks; không tự dùng hash email không khóa.
+Never export the mapping table into general staging; generate collision-checked synthetic IDs via trusted generators rather than unkeyed email hashes.
 
-### 38.4. Remap FK cùng dataset
+### 38.4. Remapping Foreign Keys Consistently
 
 ~~~sql
 -- Assumes approved_order_subset and mapping tables are inside
@@ -1740,7 +1740,7 @@ JOIN protected_copy_id_mapping customer_map
  AND customer_map.original_reference = o.customer_reference;
 ~~~
 
-### 38.5. Check referential integrity sau transform
+### 38.5. Verifying Post-Transform Referential Integrity
 
 ~~~sql
 SELECT COUNT(*) AS orphan_order_count
@@ -1750,17 +1750,17 @@ LEFT JOIN test_customers c
 WHERE c.test_customer_ref IS NULL;
 ~~~
 
-Result = 0 chỉ xác minh quan hệ theo test. Không chứng minh PII đã biến mất, fieldset đầy đủ hoặc dataset không linkable.
+`0` confirms intact FKs only—it proves zero PII scrubbing, fieldset accuracy, or unlinkability.
 
-### 38.6. Không dùng hẳn bản sao production để validate SQL này
+### 38.6. Never Validate Queries Against Live Production Dumps
 
-Chạy queries trên synthetic fixtures hoặc protected approved sample trong boundary đã xác định. Đặc biệt tránh cross-tenant accidental exports khi chạy trực tiếp dưới superuser.
+Test SQL against synthetic fixtures or protected approved subsets—avoiding cross-tenant accidents under superuser logins.
 
-## 39. SQL: row-level access và limitations khi copy
+## 39. SQL: Row-Level Access and Copy Caveats
 
-### 39.1. Row-level policy trong source có phạm vi
+### 39.1. Source RLS Policies Hold Narrow Scope
 
-Một PostgreSQL-style RLS policy có thể có dạng:
+PostgreSQL-style RLS example:
 
 ~~~sql
 -- Illustrative: function resolves verified tenant identity in
@@ -1772,27 +1772,27 @@ ON orders FOR SELECT
 USING (tenant_reference = current_setting('app.verified_tenant', true));
 ~~~
 
-Cảnh báo: PostgreSQL roles có đặc quyền đặc biệt, owner/bypass paths và connection-pool session settings cần review. Mã minh họa **không phải cấu hình hoàn chỉnh**, và không được set app.verified_tenant từ untrusted request mà không xác thực/transaction lifecycle. Một số production designs cần FORCE ROW LEVEL SECURITY, revoke bypass, parameter scope và tests theo engine version.
+Warning: audit elevated roles, owner/bypass paths, and pooled session resets carefully. Never set `app.verified_tenant` from untrusted inputs without transaction lifecycle isolation, and evaluate `FORCE ROW LEVEL SECURITY` per DB version.
 
-### 39.2. Backup bypass là threat riêng
+### 39.2. Physical Backups Bypass RLS
 
-Physical backup/snapshot không đi qua app SELECT/RLS thông thường. Nếu raw copy được restore vào môi trường role khác, policy phải được review/reapplied cho destination; không suy RLS của source che bytes trong snapshot.
+Snapshots and physical backups bypass live app `SELECT`/RLS completely; reapply/audit policies at restored destinations rather than trusting source RLS to hide disk blocks.
 
-### 39.3. Column privileges và views
+### 39.3. Column Grants and Views
 
-Dùng approved views/projections và least-privilege accounts cho analytics, nhưng nhớ rằng dữ liệu xuất qua logical dump hoặc direct storage snapshot có thể có route khác.
+Combine approved views with least-privilege analytics accounts—remembering logical dumps and volume snapshots traverse alternate paths.
 
-### 39.4. SQL injection không phải only data leakage
+### 39.4. Parameterized SQL != Authorization
 
-Parameterized SQL cần thiết nhưng không ngăn một role có quyền broad SELECT/export thực hiện query hợp lệ mà vẫn vượt purpose. Authorization và field minimization quan trọng ngay cả khi không có injection.
+Bound parameters stop SQL injection while letting over-privileged roles query valid syntax out of purpose—enforce authorization and minimization independently.
 
-### 39.5. Audit credential leak
+### 39.5. Prevent Credential Leaks in Copy Logs
 
-JDBC connection URL, DB username/password, connection pool diagnostics và query traces có thể bị copy sang logs/CI/support. Masking credentials tại logs và sử dụng short-lived secrets/test accounts khi thích hợp.
+Scrub JDBC URLs, DB usernames/passwords, pool diagnostics, and query traces across CI, logs, and support tickets; use short-lived secrets and test logins.
 
-## 40. Deletion adapters và evidence cho từng copy target
+## 40. Deletion Adapters and Per-Target Evidence
 
-### 40.1. Conceptual interface
+### 40.1. Conceptual Adapter Interface
 
 ~~~text
 CopyLifecycleAdapter:
@@ -1805,9 +1805,9 @@ CopyLifecycleAdapter:
   reportEvidenceWithScope(copyRef)
 ~~~
 
-Không giả định mọi backend hỗ trợ identify/purge/verify tại granularity một row; capability matrix phải được provider/engine owner xác minh.
+Never assume every engine purges or verifies down to individual rows—verify actual backend capability matrices.
 
-### 40.2. Per-target ledger
+### 40.2. Per-Target Ledger Schema
 
 ~~~sql
 CREATE TABLE database_copy_deletion_outcome (
@@ -1825,11 +1825,11 @@ CREATE TABLE database_copy_deletion_outcome (
 );
 ~~~
 
-### 40.3. Idempotent retries
+### 40.3. Idempotent Retries
 
-Nếu delete API timeout, request có thể đã được thực hiện. Dùng idempotency key/job ref nếu backend hỗ trợ, kiểm status, và không reset deadline hay target selector khi retry.
+Timeout responses frequently leave server-side deletes running—use idempotency keys, check status, and never reset retention deadlines or widen target selectors on retries.
 
-### 40.4. Per-target states
+### 40.4. Per-Target Status Vocabulary
 
 ~~~text
 REQUESTED
@@ -1846,53 +1846,53 @@ FAILED_REVIEW_REQUIRED
 VERIFIED_WITH_SCOPE
 ~~~
 
-### 40.5. Không báo global deletion từ một read path
+### 40.5. Never Claim Global Erasure from One Read Path
 
-Nếu primary DB trả 404 nhưng cache, historical export, provider backup hoặc offline dump chưa có evidence, tổng trạng thái cần phản ánh residual, không tự VERIFIED_ALL.
+A primary DB 404 says nothing about caches, legacy exports, provider backups, or offline dumps—reflect exact residuals rather than claiming `VERIFIED_ALL`.
 
-### 40.6. Phân biệt authority và execution
+### 40.6. Separate Approval Authority from Purge Execution
 
-Reviewer có thể approve scoped deletion; operator được quyền thực thi; audit reader chỉ xem safe outcome. Không đưa quyền broad DROP DATABASE cho lifecycle worker của từng subject.
+Reviewers approve scoped deletes; operators execute; auditors inspect safe outcomes. Never grant per-subject lifecycle workers raw `DROP DATABASE` rights.
 
-## 41. Review questionnaire: người review nên hỏi gì?
+## 41. Review Questionnaire: Essential Prompts for Reviewers
 
-### 41.1. Purpose, source và contents
+### 41.1. Purpose, Sources, and Contents
 
-- Copy được yêu cầu cho business/test/DR activity nào?
-- Source-of-truth, snapshot time và schema version nào?
-- Có lựa chọn synthetic, aggregate hoặc projection không?
-- Những tenants/rows/tables/columns nào thực sự cần?
-- Có free-text, JSON, BLOB, secrets, attachments hay system catalogs không?
-- Nếu copy derived, nguồn và linkability thế nào?
+- Which business, test, or DR activity demands this copy?
+- Which exact source-of-truth, snapshot timestamp, and schema version apply?
+- Could synthetic fixtures, aggregates, or narrow projections replace it?
+- Which exact tenants, rows, tables, and columns are strictly necessary?
+- Do free text, JSON, BLOBs, secrets, attachments, or system catalogs appear?
+- For derived sets, what is the lineage and linkability?
 
-### 41.2. Destination và recipients
+### 41.2. Destinations and Recipients
 
-- Tài khoản/project/region/environment nào?
-- Ai có quyền READ/EXPORT/RESTORE/DELETE/SHARE?
-- Có external SaaS/vendor/subprocessor nào nhận?
-- Có live credentials, scheduler, notifications hay CDC backflow không?
-- Logs/CI artifacts/local machines/warehouse có tạo thêm copies không?
-- Network/public access và encryption/key scope thế nào?
+- Which accounts, projects, regions, and environments store it?
+- Who holds `READ`, `EXPORT`, `RESTORE`, `DELETE`, and `SHARE` privileges?
+- Do external SaaS tools, vendors, or subprocessors ingest it?
+- Are live credentials, schedulers, webhooks, or CDC backflows armed?
+- Do logs, CI artifacts, laptops, or warehouses spawn secondary copies?
+- Are networking, public access blocks, encryption, and KMS scopes locked?
 
-### 41.3. Retention và holds
+### 41.3. Retention and Holds
 
-- Retention class/anchor/triggers được phê duyệt là gì?
-- Có active legal hold, incident preservation hoặc restore obligation không?
-- Backup/PITR/WAL chain và immutable snapshots có giữ old state?
-- Khi end-of-purpose, cleanup từng target ra sao?
-- Nếu restore/replay, làm sao ngăn deleted data hồi sinh?
-- Chủ sở hữu/deletion adapter/evidence limitations là ai?
+- Which retention class, anchor, and expiry trigger apply?
+- Do active legal holds, incident freezes, or recovery mandates apply?
+- Do backup/PITR/WAL chains or WORM vaults preserve old state?
+- How does end-of-purpose cleanup execute per sink?
+- How do restores/replays prevent erased records from resurrecting?
+- Who owns adapters and documented evidence limitations?
 
 ### 41.4. Verification
 
-- Có ground truth về source fields và classification không?
-- Copy privacy/fidelity tests đã chạy trên đúng backend/version chưa?
-- Wrong-tenant/role và egress tests có actual observation không?
-- Provider/backup internal copies có evidence hay chỉ attestation?
-- Có orphan copies hoặc owner unknown không?
-- Reviewer có đủ quyền để quyết định mà không phải tải raw dataset không?
+- Do we hold ground truth on source fields and labels?
+- Did privacy and fidelity checks pass on the target engine/version?
+- Are cross-tenant/role and egress negatives directly observed?
+- Do internal provider copies rely on evidence or attestations?
+- Do orphan or unowned copies persist?
+- Can reviewers decide safely without downloading raw datasets?
 
-### 41.5. Kết quả review phải hành động được
+### 41.5. Actionable Review Verdict
 
 ~~~text
 copyRef: DEMO_COPY_01
@@ -1908,143 +1908,143 @@ unverifiedCopyType: OFFLINE_EXPORTS
 condition: NO_UNAPPROVED_DOWNLOADS
 ~~~
 
-Đây là synthetic decision; status APPROVED_WITH_CONDITIONS chỉ dùng khi authority thực chấp thuận. Không tự gắn vào raw production data.
+Illustrative synthetic verdict—never tag live production copies `APPROVED_WITH_CONDITIONS` without formal authority sign-off.
 
-## 42. Privacy validation và fidelity validation cho một copy
+## 42. Privacy Validation vs. Fidelity Validation
 
-### 42.1. Hai câu hỏi độc lập
+### 42.1. Two Independent Questions
 
-**Privacy validation:** Bản copy có chỉ chứa dữ liệu cần cho approved purpose, đúng nhãn và quyền, không có raw secrets, không chuyển sai tenant/recipient, không dễ bị link lại ngoài threat model?
+**Privacy validation:** Does the copy strictly contain fields allowed for the approved purpose, accurate labels/rights, zero raw secrets, accurate tenant/recipient bounds, and acceptable re-identification risk?
 
-**Fidelity validation:** Bản copy có còn đủ schema, key relationships, business invariants, edge cases, distribution và behavior cho test/analytics/restore purpose không?
+**Fidelity validation:** Does the copy preserve required schemas, foreign keys, business invariants, edge cases, statistical distributions, and workload behavior?
 
-Một dataset có quan hệ FK đúng vẫn có thể chứa PII thật. Một dataset sạch PII nhưng làm mất all-negative-case rows có thể không dùng được cho migration test.
+Valid FKs can still leak PII; zero PII can still break FK integrity.
 
-### 42.2. Cần ground truth độc lập
+### 42.2. Require Independent Ground Truth
 
-Classifier/transformer đang được kiểm thử không được tự tạo expected data classifications. Sử dụng approved field catalog, synthetic canaries và independent test oracle.
+Never let the transformer/classifier under test define expected classifications itself—validate against approved catalogs, synthetic canaries, and independent oracles.
 
-### 42.3. Kiểm tra privacy
+### 42.3. Privacy Checks
 
-- Source record/tenant field allowlist.
-- Unknown fields/schema drift.
-- Direct identifiers, secrets và forbidden fields.
-- Nested JSON, free text, attachments/file metadata.
-- Quasi-identifiers, rare patterns và cross-dataset linkability.
-- Mapping original-to-synthetic IDs còn ở protected zone.
-- Destination encryption/IAM/egress và debug logging.
-- Search/cache/index/CDC/CI artifacts downstream.
-- Retention metadata, copy registry và cleanup path.
+- Source record, tenant, and field allowlists.
+- Unknown fields and schema drift.
+- Direct identifiers, secrets, and barred columns.
+- Nested JSON, free text, attachments, and file metadata.
+- Quasi-identifiers, rare patterns, and cross-set linkability.
+- Confirmation original-to-synthetic ID mappings stay inside trusted enclaves.
+- Target encryption, IAM, egress blocks, and clean debug logs.
+- Downstream search, cache, index, CDC, and CI artifacts.
+- Retention tags, copy registries, and cleanup paths.
 
-### 42.4. Kiểm tra fidelity
+### 42.4. Fidelity Checks
 
-- Row counts và distribution mục tiêu.
-- FK, primary key, uniqueness, null behavior.
-- Status transitions, composite keys.
-- Date/time ordering và business constraints.
-- Database migrations tương thích.
-- Query patterns/index selectivity khi cần benchmark.
-- Negative cases/outliers được synthesize đủ dùng.
-- Restore integrity và approved functional workloads.
+- Target row counts and skew distributions.
+- FKs, PKs, uniqueness, and `NULL` behavior.
+- Status transitions and composite keys.
+- Timestamp ordering and business constraints.
+- DDL migration compatibility.
+- Benchmark query plans and index selectivity.
+- Synthesized negative and outlier edge cases.
+- Recovery integrity and functional workload runs.
 
-### 42.5. Không dùng một PII regex làm chứng nhận sạch
+### 42.5. Never Certify Cleanliness Using One PII Regex
 
-DLP scan có thể false negative, đặc biệt free text, international names, binary files, obfuscated tokens, rare quasi-identifiers. Kết luận phải có **format, coverage, known limitations**, kết hợp schema/policy và manual risk review khi cần.
+DLP regexes miss free text, international names, binaries, obfuscated tokens, and rare quasi-IDs—report **formats, coverage, and limits**, combining schema contracts and human risk review.
 
-### 42.6. Không dùng PII thật làm test fixtures
+### 42.6. Never Seed Live PII as Test Canaries
 
-Tạo synthetic canaries giả như FAKE_PRIVACY_MARKER_A, fake.invalid emails, fake tokens không hiệu lực; không cố tạo real production leak để kiểm tra scanner.
+Inject synthetic markers like `FAKE_PRIVACY_MARKER_A`, `.invalid` emails, and inactive fake tokens—never create real leaks just to verify scanners.
 
-## 43. Ma trận kiểm thử Database copy review
+## 43. 66-Case Test Specification Matrix for Database Copy Review
 
-Bảng sau mô tả **66 tình huống** với expected behavior. Đây là test specification, không có nghĩa một hệ thống production đã được xác minh.
+These **66 scenarios** specify expected behaviors—not evidence of any live system's compliance.
 
-| ID | Tình huống | Kết quả mong đợi |
-|---|---|---|
-| D01 | Request full raw clone chỉ để unit test | Synthetic alternative/review |
-| D02 | Request không có data owner | Không tạo copy |
-| D03 | Request mục đích không rõ | NEEDS_REVIEW/REJECT |
-| D04 | Copy tenant A nhưng selector gồm tenant B | Chặn và log safe decision |
-| D05 | Source schema thêm sensitive field mới | Unknown/schema drift gate fail |
-| D06 | SELECT * từ customers để test status | Field necessity gate fail |
-| D07 | Approved projection không chứa email | Export đúng fieldset |
-| D08 | Raw payment token trong backup dev | Reject/quarantine/reset secrets |
-| D09 | Test environment dùng production SMTP key | Egress/credential gate fail |
-| D10 | Query log in JDBC chứa synthetic secret | Logging violation detected |
-| D11 | RLS enabled source, nhưng snapshot target role broad | Destination IAM review/test fail |
-| D12 | Read-only analyst có SELECT mọi tenants | Scope gate fail |
-| D13 | Multi-tenant dataset có wrong tenant FK | Referential/tenant integrity fail |
-| D14 | Pseudonym map được import vào staging | Mapping isolation fail |
-| D15 | Stable unkeyed email hash | Linkability review required |
-| D16 | Synthetic ID collision | Uniqueness test fail |
-| D17 | Remapped FK orphan | Fidelity gate fail |
-| D18 | Rare location/time combination | Re-identification assessment |
-| D19 | Nested JSON có secret marker | Format-aware scan/omit |
-| D20 | PDF/attachment hidden text | Format-aware validation |
-| D21 | Source-side transform thất bại | Không gửi raw ra target |
-| D22 | Temp extract còn sau job crash | Cleanup/quarantine |
-| D23 | Copy exported to public bucket | Access/config gate fail |
-| D24 | Snapshot shared cross-account ngoài scope | IAM risk gate fail |
-| D25 | Snapshot encryption không đúng key scope | Crypto policy fail |
-| D26 | Encryption enabled nhưng raw role broad | Authorization test fail |
-| D27 | Read replica phục vụ stale deleted row | Current restriction/replication test |
-| D28 | Failover hồi sinh old privilege | Reapply IAM before serving |
-| D29 | Full backup chứa historical deleted row | Backup lifecycle/restore handling |
-| D30 | Incremental chain thiếu segment | Restore fidelity fail |
-| D31 | WAL/PITR đủ phục hồi state trước delete | Restore reconciliation required |
-| D32 | CDC publishes new sensitive column | Field/schema drift gate |
-| D33 | CDC consumer bỏ DELETE event | Deletion propagation test fail |
-| D34 | Replay CDC sau deletion | Không hồi sinh record |
-| D35 | Broker/DLQ giữ raw sau target cleanup | Residual copy inventory |
-| D36 | Warehouse landing giữ raw contact | ETL retention/minimization fail |
-| D37 | Materialized view chứa deleted record | Refresh/invalidation test |
-| D38 | Search index vẫn trả old note | Serving path check fail |
-| D39 | AI embeddings từ restricted source | Derived copy lifecycle review |
-| D40 | BI aggregate một subject | Disclosure review, không tự PUBLIC |
-| D41 | BI exporter tải CSV raw không được duyệt | Export permission gate fail |
-| D42 | Developer download dump rồi mask local | Boundary violation |
-| D43 | CI test report in raw query result | Artifact/log gate fail |
-| D44 | Source delete API báo thành công | Không tự claim all-copy erase |
-| D45 | Backend deletion HTTP 202 | PENDING, chờ state phù hợp |
-| D46 | Provider deletion timeout | UNKNOWN/retry idempotent |
-| D47 | Delete target NOT_FOUND nhưng wrong namespace | Scope validation fail |
-| D48 | Replica/cache cleanup xong, backup còn | PARTIAL/RESIDUAL state |
-| D49 | Old snapshot restore chứa revoked user | Current restriction reconciliation |
-| D50 | Restored clone chạy production cron | Jobs disabled before access |
-| D51 | Backup hold cho case A | Preserve scoped A, không kéo toàn B |
-| D52 | Hold released | Re-evaluate active retention |
-| D53 | Orphan DB clone không owner | Alert/quarantine/review |
-| D54 | Copy review_due elapsed | Stop ordinary use/review per policy |
-| D55 | Copy project terminated | Trigger cleanup workflow |
-| D56 | Data classification tăng | Legacy copies re-review |
-| D57 | Provider region changed | Location/recipient review |
-| D58 | New downstream AI connector | Purpose/lineage review |
-| D59 | Backup/restore test uses raw outside enclave | Test boundary fail |
-| D60 | Real contact dữ liệu trong sample test | No raw test fixture; synthetic |
-| D61 | False PASS vì collector không chạy | Activation check catches |
-| D62 | Valid synthetic copy with correct FK | Positive test succeeds |
-| D63 | Valid DR backup under approved policy | Restore/continuity positive test |
-| D64 | Retention job retry sau deletion | Không tái tạo/xóa nhầm scope |
-| D65 | Evidence ticket đính raw SQL dump | Audit minimization fail |
-| D66 | Copy deleted but external downloaded export exists | Report gap, no global claim |
+| ID | Scenario | Expected Behavior |
+| --- | --- | --- |
+| D01 | Requests full raw prod clone for unit tests | Routed to synthetic alternative / review |
+| D02 | Copy request omits data owner | Copy creation blocked |
+| D03 | Copy purpose vague or missing | `NEEDS_REVIEW` / `REJECT` |
+| D04 | Tenant A copy selector includes Tenant B | Blocked with safe decision audit |
+| D05 | Source schema adds new sensitive field | Unknown/schema-drift gate fails |
+| D06 | `SELECT * FROM customers` used to test status | Field necessity gate fails |
+| D07 | Approved projection omits email | Exports exact allowlisted fields |
+| D08 | Live payment token inside dev backup | Rejected / quarantined / secrets reset |
+| D09 | Staging holds live production SMTP key | Egress/credential gate fails |
+| D10 | JDBC query log records synthetic secret | Logging violation caught |
+| D11 | Source uses RLS while restored target role is broad | Target IAM review/test fails |
+| D12 | Read-only analyst `SELECT`s across all tenants | Scope gate fails |
+| D13 | Multi-tenant extract breaks tenant FK bounds | Referential/tenant integrity fails |
+| D14 | Pseudonym mapping exported to staging | Mapping isolation check fails |
+| D15 | Unkeyed deterministic email hash | Triggers linkability review |
+| D16 | Synthetic ID collision | Uniqueness test fails |
+| D17 | Remapped FK points to missing customer | Fidelity gate fails |
+| D18 | Rare location/timestamp pairing | Triggers re-identification review |
+| D19 | Nested JSON embeds secret marker | Format-aware check strips/catches |
+| D20 | PDF/attachment embeds hidden PII text | Format-aware validation catches |
+| D21 | Source-side transform aborts | Zero raw records written to target |
+| D22 | Temp extract lingers after job crash | Quarantined and cleaned up |
+| D23 | Copy pushed to public bucket | Access/config gate fails |
+| D24 | Snapshot shared cross-account out of scope | IAM risk gate fails |
+| D25 | Snapshot lacks approved KMS key scope | Crypto policy fails |
+| D26 | Encryption active yet broad raw read role exists | Authorization test fails |
+| D27 | Lagging replica returns deleted row | Freshness/restriction check fails |
+| D28 | Failover reinstates obsolete grants | Reapplies current IAM pre-serving |
+| D29 | Full backup keeps previously erased rows | Follows backup lifecycle/restore gates |
+| D30 | Incremental backup chain misses segment | Restore fidelity fails |
+| D31 | WAL/PITR restores pre-deletion state | Restore reconciliation required |
+| D32 | CDC emits newly added sensitive column | Field/schema-drift gate blocks |
+| D33 | CDC consumer ignores `DELETE` events | Propagation check fails |
+| D34 | Historical CDC replayed post-deletion | Deleted record stays suppressed |
+| D35 | Broker/DLQ keeps raw records post-purge | Tracked in residual copy inventory |
+| D36 | Warehouse landing keeps raw contacts | ETL retention/minimization fails |
+| D37 | Materialized view retains erased row | Refresh/invalidation catches |
+| D38 | Search index serves stale erased note | Serving path check fails |
+| D39 | AI embeddings built from restricted sources | Triggers derived copy lifecycle review |
+| D40 | BI aggregate bucket contains single person | Requires disclosure review; not `PUBLIC` |
+| D41 | BI analyst unloads unapproved raw CSV | Export gate fails |
+| D42 | Developer downloads dump before masking locally | Boundary violation caught |
+| D43 | CI test output prints raw query rows | Artifact/log gate fails |
+| D44 | Source `DELETE` API succeeds | Refuses "all copies erased" claim |
+| D45 | Backend deletion returns HTTP `202` | Marked `PENDING` awaiting confirmation |
+| D46 | Provider deletion API times out | Marked `UNKNOWN`; idempotent retry |
+| D47 | Target returns `NOT_FOUND` under wrong namespace | Scope check fails |
+| D48 | Replicas/caches clear while backups remain | Marked `PARTIAL`/`RESIDUAL` |
+| D49 | Old snapshot restores revoked user | Reapplies current restriction ledger |
+| D50 | Cloned instance runs prod cron jobs | Schedulers disabled prior to boot |
+| D51 | Legal hold covers Case A | Preserves Case A cleanly without freezing all of B |
+| D52 | Legal hold released | Triggers retention re-evaluation |
+| D53 | Unowned orphan DB clone discovered | Alerted, quarantined, reviewed |
+| D54 | `review_due` passes without review | Stops normal use / triggers policy action |
+| D55 | Copy project ends | Triggers teardown workflow |
+| D56 | Data classification upgraded | Existing copies queued for re-review |
+| D57 | Provider shifts storage region | Triggers residency/recipient review |
+| D58 | New downstream AI connector connected | Triggers purpose/lineage review |
+| D59 | DR restore test opens raw data outside enclave | Test boundary check fails |
+| D60 | Test fixtures contain live contacts | Blocked; synthetic fixtures required |
+| D61 | Collector inactive yields fake zero-leak pass | Heartbeat check catches inactive sink |
+| D62 | Valid synthetic copy keeps intact FKs | Positive test succeeds |
+| D63 | Approved DR backup restores cleanly under policy | Positive continuity/restore test passes |
+| D64 | Retention job retries post-deletion | Neither resurrects nor mis-deletes siblings |
+| D65 | Evidence ticket attaches raw SQL dump | Audit minimization check fails |
+| D66 | Cloud copy wiped while external download remains | Reports gap honestly; zero global claim |
 
-### 43.1. Ma trận cần gắn copy types/engines
+### 43.1. Tag Engines, Modes, and Versions Explicitly
 
-Một test trên PostgreSQL logical dump không tự kiểm physical snapshot semantics của managed SQL khác. Gắn **DB engine, version, provider, region, copy mechanism, actor và scope**.
+Testing PostgreSQL logical dumps verifies nothing about managed cloud physical snapshots—tag every test with **DB engine, version, provider, region, copy type, actor, and scope**.
 
-### 43.2. Positive cases không kém negative
+### 43.2. Balance Negative and Positive Utility
 
-Nếu mọi copy request luôn bị từ chối, khó đáp ứng DR/test mục đích hợp lệ. Kiểm approved scoped copy và DR restore có utility, nhưng vẫn không có forbidden egress.
+Denying every copy paralyzes legitimate DR and testing—verify approved scoped copies and DR restores succeed cleanly without leaking restricted fields.
 
-### 43.3. Observable boundaries
+### 43.3. Name Observation Boundaries
 
-Mỗi case cần chỉ rõ điểm quan sát: source query, protected transform, artifact bytes, target DB, IAM, network sink, log collector, search/warehouse, backup/DR hoặc provider attestation.
+Each test specifies exact inspection points: source query, transform zone, artifact bytes, target DB, IAM, network egress, log sink, search/warehouse, backup/DR, or provider attestation.
 
-### 43.4. Failure là dữ liệu kiểm thử
+### 43.4. Controlled Failures Must Preserve Invariants
 
-Một pipeline dừng vì unknown field nên báo REVIEW_REQUIRED hoặc QUARANTINED, không âm thầm drop entire business table và gọi PASS nếu fidelity bị phá.
+Stopping an ETL pipeline on an unknown field should transition cleanly to `REVIEW_REQUIRED` or `QUARANTINED`, never corrupting target fidelity silently and reporting `PASS`.
 
-## 44. Gherkin: đặc tả review và lifecycle
+## 44. Gherkin: Copy Review and Lifecycle Specifications
 
 ~~~gherkin
 Feature: Database copies require reviewed purpose and scoped controls
@@ -2113,21 +2113,21 @@ Feature: Database copies require reviewed purpose and scoped controls
     And previously revoked rights are not reopened
 ~~~
 
-### 44.1. Gherkin cần step definitions thực
+### 44.1. Feature Files Need Real Step Implementations
 
-Chuyển Given/When/Then thành tests trên source SQL, DB identity, destination gateway, collector, network egress và retention adapter. Một file feature nằm trong repository không tự chứng minh kiểm soát có hiệu lực.
+Wire Given/When/Then steps against live source SQL, DB identities, destination gateways, collectors, egress firewalls, and retention adapters—prose feature files prove nothing unexecuted.
 
-### 44.2. Test no leak cần activation
+### 44.2. Always Verify Sink Activation Ahead of Negative Asserts
 
-Nếu broker/collector chưa nhận event hoặc job không chạy, kết quả “không thấy marker” không là bằng chứng. Seed known-safe event và kiểm sink hoạt động trước negative assertions.
+Before claiming `"zero markers logged"`, emit a verified safe event proving the broker/collector is alive.
 
-### 44.3. Không test bằng secrets production
+### 44.3. Never Test Using Production Secrets
 
-Dùng synthetic markers và fake credentials. Không làm lộ active token chỉ để xác minh secret scanner.
+Use synthetic markers and inactive fake tokens—never expose real credentials just to verify scanners.
 
-## 45. JUnit/Spring Boot-style test harness
+## 45. JUnit/Spring Boot-Style Test Harness
 
-### 45.1. Unit test copy request scope
+### 45.1. Copy Request Scope Unit Test
 
 ~~~java
 // Pseudocode: test helpers and services supplied by actual project.
@@ -2144,9 +2144,9 @@ void wrongTenantCannotCreateCopy() {
 }
 ~~~
 
-Đây không phải code chạy độc lập; cần test fixtures, auth, policy, repository và recorder. Assert empty queue chỉ có nghĩa nếu recorder được nối với actual outbox action.
+Asserting an empty queue works only when wired to real outbox integrations alongside fixtures, auth, policy, and repositories.
 
-### 45.2. Privacy field contract test
+### 45.2. Privacy Field Contract Test
 
 ~~~java
 @Test
@@ -2164,9 +2164,9 @@ void copyOutputDoesNotContainSyntheticRawContact() {
 }
 ~~~
 
-Test này không tự kết luận tất cả formats sạch; cần nested JSON, blobs, metadata, logs và retries theo scope.
+Supplement with nested JSON, blobs, metadata, logs, and retry assertions.
 
-### 45.3. Referential integrity test
+### 45.3. Referential Integrity Test
 
 ~~~java
 @Test
@@ -2179,9 +2179,9 @@ void remappedOrdersReferenceExistingSyntheticCustomers() {
 }
 ~~~
 
-Cần xác định hasOriginalSourceIds dựa known synthetic ground truth, không dựa vào cùng mapper code đang kiểm thử.
+Verify `hasOriginalSourceIds` against independent ground truth rather than reusing the mapper under test.
 
-### 45.4. Replay/restore test dùng fake clock
+### 45.4. Replay/Restore Test with Deterministic Clock
 
 ~~~text
 1. Create synthetic user A and backup state T1.
@@ -2194,9 +2194,9 @@ Cần xác định hasOriginalSourceIds dựa known synthetic ground truth, khô
 8. Record actual checked paths and unresolved snapshot bytes.
 ~~~
 
-Dùng deterministic clock/event barriers thay vì Thread.sleep khi có thể.
+Prefer deterministic clocks and event barriers over `Thread.sleep()`.
 
-### 45.5. Error path logging
+### 45.5. Error-Path Logging Test
 
 ~~~java
 @Test
@@ -2210,35 +2210,35 @@ void copyFailureDoesNotPrintSensitiveRows() {
 }
 ~~~
 
-Nếu collector không hoạt động, safeHeartbeatObserved cần FAIL. Test không đảm bảo không có marker ở third-party provider logs ngoài khả năng quan sát; báo scope rõ.
+If collectors die, `safeHeartbeatObserved` must fail—and still scope claims away from third-party provider logs outside observation.
 
-### 45.6. Biến kiểm thử thành contract trên actual backend
+### 45.6. Pair Unit Mocks with Real Backend Integration Tests
 
-Mocks tốt cho logic nhưng không xác minh engine/provider-specific SQL grants, snapshot sharing, WAL retention và DR restore. Tổ chức cần integration/system tests theo backend và assurance khi không thể quan sát internal provider copies.
+Mocks validate logic cleanly while missing engine SQL grants, snapshot shares, WAL horizons, and DR restores—run integration suites against real backend targets and document provider assurances cleanly.
 
-## 46. CI quality gates và thay đổi cần review
+## 46. CI Quality Gates and Change Review Triggers
 
-### 46.1. Những thay đổi cần tự động kích hoạt
+### 46.1. Changes Requiring Automated Triggers
 
-| Change | Review/test trigger |
-|---|---|
-| New DB table/column | Classification/allowlist drift |
-| New copy job/CLI/script | Purpose/owner/selector/target |
-| New read replica | IAM/region/backups/revoke |
-| Backup/PITR window change | Chain/restore and retention |
-| New CDC consumer/topic | Before/after payload and delete propagation |
-| New search/warehouse integration | New recipient/derived data |
-| Test environment restore from prod | Protected transform and egress |
-| DB role/grant change | Least privilege, export tests |
-| New storage region/account | Data location/provider review |
-| Key policy change | Backup/decrypt and crypto-erasure scope |
-| New support/vendor export | Contract/recipient approval |
-| Retention/hold policy change | Legacy copies and legal obligations |
-| Data deletion request handling | Lineage and restore regression |
-| Migration of DB engine/version | Physical/logical copy semantics |
-| New AI/analytics use | Purpose and sensitive derived copy |
+| Change | Review / Test Trigger |
+| --- | --- |
+| New DB table/column | Classification & allowlist drift |
+| New copy job/CLI/script | Purpose, owner, selector, target |
+| New read replica | IAM, region, backups, revocations |
+| Backup/PITR window edit | Chain, restore, and retention |
+| New CDC consumer/topic | Before/after payloads and delete sync |
+| New search/warehouse sync | Recipient and derived data checks |
+| Staging restore from prod | Transform and egress safety |
+| DB role/grant updates | Least privilege and export tests |
+| New storage region/account | Residency and provider review |
+| KMS key policy changes | Backup/decrypt and crypto-erasure bounds |
+| New support/vendor export | Contract and recipient approval |
+| Retention/hold edits | Legacy copies and legal duties |
+| Deletion flow edits | Lineage and restore regressions |
+| Engine/version upgrades | Physical/logical copy semantics |
+| New AI/analytics consumer | Purpose and derived sensitivity |
 
-### 46.2. Pipeline sơ đồ
+### 46.2. Gate Pipeline Diagram
 
 ~~~mermaid
 flowchart TD
@@ -2254,68 +2254,68 @@ flowchart TD
     R --> M["Monitor drift, review due and orphan copies"]
 ~~~
 
-### 46.3. Readiness không chỉ là SQL migration pass
+### 46.3. Readiness Exceeds Schema Migration Passes
 
-Một migration script chạy thành công có thể làm export job thêm sensitive column. CI cần review fieldsets và produced artifacts, không chỉ database schema correctness.
+Clean DDL execution means nothing if ETL exports now pull a sensitive column—CI must inspect fieldsets and generated artifacts too.
 
-### 46.4. Positive functionality tests
+### 46.4. Keep Positive Utility Passing
 
-Test migration/query/report legitimate có thể chạy với synthetic/test data; không nên ép luôn fail vì mọi copy đều rủi ro. Review yêu cầu **đúng dữ liệu và đúng đối tượng**, không cấm vận hành không phân biệt.
+Avoid blocking legitimate synthetic migrations and reports—enforce **proper data for proper recipients**, not indiscriminate bans.
 
-### 46.5. Runtime audit ngoài CI
+### 46.5. Pair CI Gates with Runtime Drift Audits
 
-Một DBA có thể tạo manual snapshot ngoài pipeline hoặc vendor thay internal retention. Runtime inventory/config drift và provider contract assurance bổ sung CI gate.
+Manual DBA snapshots or vendor retention edits bypass CI—detect runtime configuration drift and review vendor contracts continuously.
 
-### 46.6. Không chạy content QA học thuật trong bước soạn
+### 46.6. Separate Technical Authoring from Specialist Content QA
 
-Bài này trình bày thiết kế và test examples; các vòng specialist content QA/refactor của dự án được thực hiện ở bước riêng theo quy trình, không thay việc đọc lại file kỹ thuật sau ghi.
+This lesson focuses on architecture and test design; specialist content QA and refactoring execute in dedicated follow-up steps rather than substituting for post-write technical verification.
 
-## 47. Coverage, metrics và báo cáo cho data owner
+## 47. Coverage, Metrics, and Data-Owner Reporting
 
-### 47.1. Metrics hữu ích
+### 47.1. Key Metrics
 
-| Metric | Câu hỏi |
-|---|---|
-| Known copies per data asset | Một source tạo bao nhiêu bản? |
-| Unregistered snapshot/dump findings | Có copies ngoài inventory không? |
-| Copy owner completeness | Bao nhiêu copy thiếu chủ? |
-| Purpose approval coverage | Copies có approved purpose không? |
-| Fieldset classification coverage | Có schema/field unknown không? |
-| Synthetic-first adoption | Có tránh full raw test clone? |
-| Raw secret findings | Có credentials/tokens vào test copies? |
-| Copy size and subject scope | Blast radius theo subject/tenant? |
-| Access grants overdue | Có broad/stale roles không? |
-| External recipient copies | Dữ liệu ra third parties nào? |
-| Region misconfiguration | Copy bị chuyển ngoài approved scope? |
-| Expired-copy backlog | Quá hạn mà chưa cleanup? |
-| Deletion propagation lag | Từ source restrict tới sink xử lý? |
-| Unknown deletion outcomes | Adapter/provider nào chưa có chứng cứ? |
-| Restore reconciliation results | Có hồi sinh data/role cũ? |
-| CDC delete mismatch | Consumer nào không nhận DELETE? |
-| Temp/orphan artifacts | Job thất bại để lại bao nhiêu copy? |
-| Backup retention/hold exceptions | Các copy đang preserve vì căn cứ gì? |
-| Privacy validation pass rate | Trên fixtures/categories nào? |
-| Fidelity validation pass rate | Dataset còn đủ cho use case không? |
-| Provider-attested coverage | Copies nội bộ provider có assurance gì? |
-| Export audit events | Ai tải được bản sao ra ngoài? |
+| Metric | Question Answered |
+| --- | --- |
+| Known copies per asset | How many copies spawn from one source? |
+| Unregistered snapshot/dump hits | Are unmanaged shadow copies appearing? |
+| Copy owner completeness | How many copies lack accountable owners? |
+| Purpose approval coverage | Do all active copies cite approved purposes? |
+| Fieldset classification coverage | Are unknown schemas/columns present? |
+| Synthetic-first adoption | Are dev/test teams avoiding raw prod clones? |
+| Raw secret findings | Did live secrets slip into test sets? |
+| Copy size and subject scope | What is the subject/tenant blast radius? |
+| Overdue access grants | Are stale/wide privileges lingering? |
+| External recipient copies | Which third parties hold derived sets? |
+| Regional misconfigurations | Did copies land outside approved zones? |
+| Expired-copy backlog | How many expired copies await cleanup? |
+| Deletion propagation lag | How fast do sinks apply source restrictions? |
+| Unknown deletion outcomes | Which adapters/providers lack verification? |
+| Restore reconciliation results | Did drills catch resurrected rows/roles? |
+| CDC delete mismatches | Did any consumers drop `DELETE`s? |
+| Orphaned temp artifacts | How many crash artifacts linger uncleaned? |
+| Backup retention/hold overrides | Why are preserved copies still retained? |
+| Privacy validation pass rate | On which fixtures and data classes? |
+| Fidelity validation pass rate | Do datasets stay usable for tests? |
+| Provider-attested coverage | What assurance covers internal cloud copies? |
+| Export audit counts | Who exported artifacts externally? |
 
-### 47.2. Mẫu số rõ ràng
+### 47.2. Define Explicit Denominators
 
-“100% backups reviewed” chỉ có nghĩa khi định nghĩa tổng số backup sets/accounts/regions/types. “Không tìm thấy PII ở 10 files” không suy mọi DB copies, caches và provider backups đều sạch.
+"100% backups reviewed" needs exact backup counts, accounts, regions, and types. "Zero PII in 10 CSVs" proves zero cleanliness across caches, clones, and cloud backups.
 
-### 47.3. SLO theo nhiều mức
+### 47.3. Multi-Tier SLOs
 
-Có thể định nghĩa riêng:
-- Thời gian từ copy request tới scoped approval.
-- Thời gian phát hiện orphan copies.
-- Khoảng trễ từ expiry tới query restriction.
-- Khoảng trễ cleanup per-sink.
-- Thời gian restore reconciliation.
-- Thời gian xử lý UNKNOWN provider outcomes.
+Track separate SLOs for:
+- Time from copy request to scoped approval.
+- Time to detect orphan copies.
+- Delay from expiry to read restriction.
+- Per-sink cleanup latency.
+- Restore reconciliation duration.
+- Time to resolve `UNKNOWN` provider states.
 
-Không tổng hợp thành “dữ liệu đã xóa hoàn toàn” nếu chỉ có logical non-serving.
+Never flatten logical non-serving into claiming "all data physically deleted."
 
-### 47.4. Safe evidence mẫu
+### 47.4. Safe Evidence Example
 
 ~~~json
 {
@@ -2339,47 +2339,47 @@ Không tổng hợp thành “dữ liệu đã xóa hoàn toàn” nếu chỉ c
 }
 ~~~
 
-Values giả. Nếu còn unverified offline exports, kết quả này không phải chứng nhận toàn bộ copy lineage đã sạch.
+Values are synthetic; while `external_offline_exports` stays unverified, this never certifies the whole copy tree is clean.
 
-### 47.5. Evidence bảo vệ data minimization
+### 47.5. Keep Evidence Minimized
 
-Một audit ticket về copy có thể ghi reference, counts, fieldset/transform versions, role test outcomes mà không chứa raw SQL dump. Review logs cũng có retention/permissions riêng.
+Review tickets store refs, counts, fieldset/transform versions, and role test outcomes without raw SQL dumps—governed by their own ACLs and retention.
 
-## 48. Runbook: review trước khi tạo database copy
+## 48. Runbook: Reviewing Before Creating a Database Copy
 
-### 48.1. Bước 1 — xác định use case
+### 48.1. Step 1 — Define Concrete Use Case
 
-Ghi requestRef, requester, owner, source asset và use case cụ thể. Hỏi “điều gì sẽ không làm được nếu không có bản sao?”, không chấp nhận mô tả chỉ là “test nhanh” hay “tạm phục vụ analytics”.
+Log `requestRef`, requester, owner, source asset, and business task—rejecting vague justifications like "quick check" or "scratch analytics."
 
-### 48.2. Bước 2 — so alternatives
+### 48.2. Step 2 — Compare Minimal Alternatives
 
-Xem có thể dùng synthetic relational graph, aggregate view, minimal projection, isolated query hoặc scoped sanitized dataset không. Ghi vì sao chọn/loại từng phương án; tránh full clone nếu không cần.
+Evaluate synthetic relational graphs, aggregate views, narrow projections, isolated read queries, or scoped sanitized extracts—documenting why full clones are rejected or rarely justified.
 
-### 48.3. Bước 3 — lập data map
+### 48.3. Step 3 — Map Data Scope
 
-Xác định database/schema/tables/columns/tenants, blob/free-text, snapshot point, log/WAL/CDC, backups và downstream copies. Phân loại sensitivity/lineage, metadata và possible re-identification.
+Enumerate DBs, schemas, tables, columns, tenants, blobs/free text, snapshot points, logs/WALs/CDC, backups, and child copies alongside classifications and linkage risk.
 
-### 48.4. Bước 4 — review destination
+### 48.4. Step 4 — Review Destination Environment
 
-Kiểm environment/account/region/provider, IAM/decrypt/export grants, network egress, credentials, log capture, snapshots tự động, backup/versioning, real notification/payment integrations và các recipients.
+Verify target account/region/provider, IAM/decrypt/export rights, egress firewalls, credentials, logging, auto-backups/versioning, disabled email/payment jobs, and recipients.
 
-### 48.5. Bước 5 — đặt retention/hold
+### 48.5. Step 5 — Set Retention and Holds
 
-Định nghĩa trigger/end event, review_due, owner, deletion adapter, provider residual rules và valid hold conditions. Một copy thiếu expiry/owner không nên mở tự do “chờ xác định sau”.
+Establish anchor triggers, `review_due`, owners, deletion adapters, provider residuals, and hold rules—never create ownerless copies "to sort out later."
 
-### 48.6. Bước 6 — duyệt và thực thi
+### 48.6. Step 6 — Approve and Execute Safely
 
-Dùng signed/traceable approval theo scope. Copy controller chỉ nhận trusted actor/resource bindings, ghi jobRef, transform trong protected boundary, kiểm schema drift và cấp access sau validation.
+Bind traceable approvals to controller jobs running protected source-side transforms, schema-drift checks, and pre-open validation gates.
 
-### 48.7. Bước 7 — test privacy và fidelity
+### 48.7. Step 7 — Run Privacy and Fidelity Gates
 
-Chạy field/record/tenant allowlist checks, synthetic marker scanning theo format, FK/business invariants, effective IAM, network egress/credentials, log sink activation và export restrictions.
+Verify field/record/tenant allowlists, format-aware canary scans, FK/business invariants, effective IAM, egress/credential isolation, active log sinks, and export locks.
 
-### 48.8. Bước 8 — mở sử dụng có giới hạn
+### 48.8. Step 8 — Open Scoped Access
 
-Chỉ định approved roles, time window, purpose, query/export permissions và monitoring. Không tự chuyển QUARANTINED sang ACTIVE vì operator muốn tiến độ.
+Enable approved roles, timeframes, purposes, query/export rules, and drift monitoring—forbidding operators from forcing `QUARANTINED` copies `ACTIVE` for speed.
 
-### 48.9. Bước 9 — ghi evidence tối thiểu
+### 48.9. Step 9 — Log Minimal Evidence
 
 ~~~text
 Decision: APPROVED_SCOPED
@@ -2396,107 +2396,107 @@ Fidelity tests: PASS within named scope
 Known gaps: OFFLINE_EXPORTS_UNVERIFIED
 ~~~
 
-Các values là synthetic references; deadline thật do policy engine quyết định.
+Values are synthetic; policies compute real deadlines.
 
-### 48.10. Bước 10 — lập điều kiện dừng
+### 48.10. Step 10 — Enforce Stop Conditions
 
-Khi job hoàn tất, purpose thay đổi, owner mất hiệu lực hoặc phát hiện leak, restrict/hủy copy theo policy. Không chờ annual review nếu breach xảy ra ngay.
+Restrict and tear down copies as soon as tasks finish, purposes shift, owners offboard, or leaks surface—never wait for annual audits during live breaches.
 
-## 49. Runbook: review định kỳ và kết thúc vòng đời
+## 49. Runbook: Periodic Reviews and End-of-Lifecycle Teardown
 
-### 49.1. Khi copy còn ACTIVE
+### 49.1. While a Copy Stays `ACTIVE`
 
-1. Xác minh owner/approval chưa hết hạn.
-2. Kiểm soát source schema và classification thay đổi.
-3. Rà actual source/destination data scope.
-4. So sánh effective IAM, network, key policies.
-5. Xem logs, snapshots, exports, CDC consumers mới.
-6. Kiểm retention, review_due và hold.
-7. Xác định có downstream derived copies khác.
-8. Kiểm raw/secret drift với synthetic/safe evidence.
-9. Gia hạn có chủ, giảm scope hoặc restrict.
-10. Ghi quyết định/version và conditions.
+1. Verify owner and approvals stay valid.
+2. Check source schema and classification shifts.
+3. Audit live source and target data scope.
+4. Reconcile effective IAM, networking, and KMS policies.
+5. Check new logs, snapshots, exports, and CDC sinks.
+6. Verify retention, `review_due`, and active holds.
+7. Discover newly spawned downstream copies.
+8. Verify zero raw/secret drift using synthetic/safe evidence.
+9. Renew with owner, shrink scope, or restrict.
+10. Log versioned verdict and conditions.
 
-### 49.2. Khi mục đích kết thúc
+### 49.2. When Purpose Ends
 
-1. Chặn scheduled creation/CDC/replay job có thể sinh copies mới.
-2. Disable unnecessary exports/downloads, revoke temporary roles/links.
-3. Xóa/restrict active target theo approved deletion request.
-4. Dọn temporary transform files, CI artifacts và cache/search/index.
-5. Đối soát backups, PITR/WAL và provider retention.
-6. Preserve evidence có case-scoped hold nếu được duyệt.
-7. Thu hồi test keys, service accounts, network grants.
-8. Xác minh read paths và per-target outcomes.
-9. Ghi UNKNOWN/PARTIAL cho nơi chưa có chứng cứ.
-10. Đóng copy state chỉ với mức evidence đúng.
+1. Halt scheduled jobs, CDC, or replays creating fresh copies.
+2. Disable unneeded exports/downloads; revoke temp roles and links.
+3. Purge/restrict target stores per authorized deletion order.
+4. Wipe temp transforms, CI artifacts, caches, search, and indexes.
+5. Reconcile backups, PITR/WALs, and provider retention windows.
+6. Keep scoped evidence under approved case holds if applicable.
+7. Revoke test keys, service accounts, and firewall rules.
+8. Probe read paths and record per-target outcomes.
+9. Mark unconfirmed hops `UNKNOWN`/`PARTIAL`.
+10. Close copy records strictly matching verified scope.
 
-### 49.3. Khi operator không thể xóa granular backup
+### 49.3. When Backups Lack Granular Deletion
 
-Không thử phá backup chain không có authorization. Ghi backend capability, backup retention policy, ordinary serving restriction, restore reconciliation và hạn review. Nếu residual không đáp ứng business/legal requirements, escalated design change.
+Never corrupt live backup chains recklessly—document engine limits, backup retention horizons, serving blocks, restore reconciliation, and review dates, escalating architectural changes if obligations demand finer erasure.
 
-### 49.4. Khi orphan copy được phát hiện
+### 49.4. Handling Orphan Copies
 
-Một clone hoặc SQL dump không có owner cần được hạn chế truy cập và xét data category trước. Ghi assetRef, vị trí, creation evidence, user/recipients, lý do tồn tại và cleanup authority. Đừng đọc/download raw để “xem có gì” khi metadata đủ để đánh giá nguy cơ.
+Lock down access to unowned clones/dumps first and assess metadata sensitivity—recording `assetRef`, location, creation context, readers, and cleanup authority without downloading raw contents needlessly.
 
-### 49.5. Khi chuyển giao owner
+### 49.5. Owner Transitions
 
-Một người nghỉ việc không làm copy tự trở nên hợp lệ vô hạn. Thay owner bằng approval mới, review purposes, grants, retention và dữ liệu đang phục vụ.
+Departing owners never leave copies perpetually valid—assign new accountable owners and re-verify purposes, grants, retention, and live data.
 
-### 49.6. Khi thay DB engine/provider
+### 49.6. Switching DB Engines or Cloud Providers
 
-Kiểm lại snapshot semantics, logical dump options, key coverage, backups, PITR logs, data residency, default audit logs và deletion guarantees theo product/version mới. Không mang assumptions cũ nguyên vẹn sang backend mới.
+Re-audit snapshot mechanics, dump flags, KMS coverage, backup lifecycles, PITR logs, residency, audit outputs, and erasure semantics on every target change—never carry over legacy assumptions.
 
-## 50. Incident response: phát hiện database copy không được phép
+## 50. Incident Response: Unapproved Database Copies Discovered
 
-### 50.1. Những tín hiệu cần điều tra
+### 50.1. Triggers Warranting Investigation
 
-- Full production dump trong developer downloads/shared drive.
-- Snapshot/backup có public hoặc cross-account grant ngoài scope.
-- Staging DB chứa customer emails/payment secrets thật.
-- CDC/Kafka topic xuất raw secret field mới.
-- Warehouse query lộ rows của tenant khác.
-- BI export chứa hidden columns hoặc data ngoài quyền.
-- AI/RAG index giữ deleted customer record.
-- Slow query logs hiển thị raw bind values.
-- Provider support ticket chứa raw database snapshot.
-- Old DR restore làm data/role đã thu hồi sống lại.
-- Unknown long-lived clone thiếu owner/retention.
+- Full prod dumps sitting in dev downloads or shared drives.
+- Public or cross-account snapshot/backup grants.
+- Staging DBs holding real customer emails or payment secrets.
+- CDC/Kafka topics emitting unapproved new secret columns.
+- Warehouse queries returning cross-tenant rows.
+- BI extracts embedding hidden raw fields.
+- AI/RAG indexes retaining erased customer profiles.
+- Slow-query logs printing raw bind values.
+- Support tickets containing raw DB snapshots.
+- DR restores resurrecting deleted rows or revoked roles.
+- Long-lived unowned clones missing retention.
 
-### 50.2. Containment an toàn
+### 50.2. Safe Containment
 
-1. Xác định **copy type, nguồn, destination, scope, data classification, actors/recipients và thời gian**.
-2. Chặn read/export/egress không được phép; thu hồi public links và temporary grants.
-3. Tạm ngừng jobs có thể tiếp tục tạo cùng bản sao, theo authority/availability constraints.
-4. Nếu secrets/tokens bị lộ, đánh giá revoke/rotate và usage history.
-5. Bảo toàn minimum incident evidence đúng scope, không nhân thêm raw dump vào tickets.
-6. Kiểm downstream copies: snapshots, index, cache, warehouse, logs, DR, CI, provider/vendor.
-7. Xác định ai có thể đã truy cập/tải; không suy không có leak chỉ vì hiện tại object private.
-8. Đánh giá các nghĩa vụ xử lý/thông báo theo policy và điều kiện pháp lý/contract thực.
-9. Cleanup/restrict và khắc phục controls gốc; đối soát restore/replay.
-10. Viết regression tests và báo confirmed, suspected, prevented, unknown outcomes.
+1. Pinpoint **copy type, source, target, scope, sensitivity, actors/recipients, and timeline**.
+2. Cut unauthorized reads/exports/egress; revoke public URLs and temp grants.
+3. Pause upstream jobs regenerating identical copies per availability bounds.
+4. Rotate/revoke leaked tokens/credentials and inspect usage traces.
+5. Preserve minimal scoped evidence without dumping raw rows into tickets.
+6. Trace downstream snapshots, indexes, caches, warehouses, logs, DR, CI, and vendors.
+7. Audit actual access/downloads rather than assuming zero reads because objects look private now.
+8. Assess notification/compliance duties per policy, contracts, and law.
+9. Clean/restrict targets, fix root controls, and verify restore/replay gates.
+10. Add regressions and report confirmed, suspected, blocked, and unknown status clearly.
 
-### 50.3. Không chỉ xóa file phát hiện ban đầu
+### 50.3. Never Stop After Deleting the First Copy
 
-Một SQL dump được upload public có thể đã được tải xuống hoặc copy sang search/cache/backups. Xóa cloud object không thể thu hồi chắc chắn external downloads; cần recipient/risk investigation.
+Publicly uploaded SQL dumps may already be mirrored or cached elsewhere—removing buckets never retracts external downloads; run recipient and risk investigations.
 
-### 50.4. Không tự tạo forensic copies quá rộng
+### 50.4. Avoid Creating Sprawling Forensic Copies
 
-Investigation cần chain of custody/approved case scope và access separation. Nếu có legal hold, không tự phá evidence; đồng thời không cho mọi developer đọc raw vì incident đang diễn ra.
+Keep forensics inside scoped custody vaults—blocking non-investigators from browsing raw incident copies while preserving valid legal holds.
 
-### 50.5. Root cause review
+### 50.5. Root-Cause Checklist
 
-Kiểm:
-- Application auto-serialization/SELECT *.
-- Missing tenant filters/RLS bypass.
-- Shared credentials/overbroad IAM.
-- Broken pre-copy approval gate.
-- Masking sau untrusted boundary.
-- Default public/cloud snapshot share.
-- Failed retention/deletion jobs.
-- CDC schema drift và DLQ.
-- Restore without current restrictions.
+Audit:
+- Auto-serialization and `SELECT *`.
+- Missing tenant filters / RLS bypasses.
+- Shared accounts / broad IAM.
+- Broken pre-copy approval gates.
+- Post-boundary masking.
+- Public snapshot defaults.
+- Broken retention/cleanup workers.
+- CDC schema drift and DLQs.
+- Unreconciled restores.
 
-### 50.6. Evidence sau sự cố
+### 50.6. Post-Incident Evidence Summary
 
 ~~~text
 incident_reference
@@ -2514,17 +2514,17 @@ unverified_copies
 owner_and_follow_up_review
 ~~~
 
-Không đưa raw customer rows hoặc active tokens vào báo cáo.
+Exclude raw customer rows and live tokens from incident reports.
 
-## 51. Case study: Order Platform migration và database copy review
+## 51. Case Study: Order Platform Schema Migration and Copy Review
 
-### 51.1. Bối cảnh
+### 51.1. Context
 
-Một Order Platform đa tenant sử dụng PostgreSQL-like primary DB, read replica, WAL/PITR, managed backups, CDC → message broker, Redis, Elasticsearch-like search, analytics warehouse, Support SaaS và Spring Boot services.
+A multi-tenant Order Platform runs PostgreSQL-like primary DBs, read replicas, WAL/PITR, managed backups, CDC → message broker, Redis, Elasticsearch-like search, an analytics warehouse, Support SaaS, and Spring Boot microservices.
 
-Team cần kiểm tra migration từ schema v2 sang v3; DBA đề xuất “restore full production DB vào staging, chạy migration, xóa khi xong”.
+Teams need to verify a v2-to-v3 schema migration; a DBA proposes: "Restore full production into staging, test the migration, and drop it afterward."
 
-### 51.2. Dữ liệu sản xuất
+### 51.2. Production Schema Summary
 
 ~~~text
 orders:
@@ -2545,34 +2545,34 @@ audit_events:
   actor_reference, action, resource_reference, occurred_at
 ~~~
 
-Dữ liệu có các trường mang thông tin cá nhân, secrets và free text. Danh sách này là synthetic schema minh họa, không phải actual production dataset.
+Records mix personal identifiers, secrets, and free text—shown via synthetic illustrative schemas.
 
-### 51.3. Rủi ro của đề xuất full restore
+### 51.3. Risks of the Full-Restore Proposal
 
-- Toàn tenants và contact được chuyển sang môi trường ít quyền hơn.
-- Snapshot có thể chứa active provider tokens và password hashes.
-- Staging app có thể gọi mail/payment/webhooks thật.
-- AWS/cloud storage/test backups có thể tự tạo new raw copies.
-- CDC connector có thể đẩy events sang BI/search ngoài scope.
-- Query logs/CI report chứa raw values khi migration fail.
-- Old deleted data trong PITR snapshots có thể xuất hiện.
-- Mỗi developer có direct SQL read thay vì approved test projection.
-- Project xong nhưng staging clone không có cleanup owner.
-- Vendor support upload dump có thể là onward disclosure.
+- Every tenant and contact lands inside lower-trust staging.
+- Snapshots carry live payment tokens and password hashes.
+- Staging jobs might fire real customer emails, payments, or webhooks.
+- Staging auto-backups/cloud snapshots duplicate raw PII further.
+- CDC pipelines could push staging events into BI/search.
+- Migration failure logs and CI reports capture raw values.
+- Historical PITR logs retain erased users.
+- Developers gain direct SQL access instead of scoped projections.
+- Post-migration clones linger without cleanup owners.
+- Support diagnostic dumps leak data to vendors.
 
-### 51.4. Purpose decomposition
+### 51.4. Decomposing True Testing Purpose
 
-| Test requirement | Dữ liệu thực cần? | Approach |
-|---|---|---|
-| Validate v2→v3 DDL | Schema and constraints | Synthetic DB with matching schema |
-| FK migration | Relationships/null/duplicates | Generated relational graph |
-| Index/performance | Cardinality, skew, query distribution | Generated scale benchmark |
-| State transitions | Status enums + edge cases | Synthetic orders |
-| Unexpected real anomaly | Specific case pattern | Approved sanitized minimal subset |
-| Recovery test | Snapshot chain and restore | Synthetic or approved isolated recovery |
-| BI compatibility | Aggregated dimensions | Curated generated/approved aggregates |
+| Testing Need | Genuine Data Required | Right Approach |
+| --- | --- | --- |
+| Validate v2→v3 DDL | Schema and constraints | Matching synthetic DB |
+| Verify FK migrations | Relations, nulls, edge duplicates | Generated relational graph |
+| Benchmark indexes/plans | Cardinality, skew, distribution | Generated scale dataset |
+| Verify status transitions | State enums + edge cases | Synthetic orders |
+| Debug rare production anomaly | Specific bug pattern | Approved sanitized narrow sample |
+| Verify backup recovery | Snapshot chains and restores | Synthetic or isolated DR drill |
+| Check BI compatibility | Aggregated dimensions | Generated/approved aggregates |
 
-### 51.5. Thiết kế copy được phê duyệt
+### 51.5. Approved Copy Design
 
 ~~~mermaid
 flowchart TD
@@ -2589,27 +2589,27 @@ flowchart TD
     G --> H["Expiry, teardown, backups and restore review"]
 ~~~
 
-### 51.6. Mapping và FK
+### 51.6. Mapping and Foreign Keys
 
-Nếu cần một sanitized case subset, transform orders.customer_reference và customers.customer_reference thành dataset-scoped IDs, mapping giữ tại trusted zone. Kiểm FK, uniqueness, nulls và business status consistency.
+Where sanitized samples are approved, remap `orders.customer_reference` and `customers.customer_reference` to dataset-scoped IDs inside trusted enclaves—verifying FKs, uniqueness, nulls, and statuses.
 
-### 51.7. Không giữ secrets
+### 51.7. Strip Live Secrets Completely
 
-Payment provider_token, session credentials và production integration configuration bị omit/reprovision test-only. Không giữ credential chỉ vì migration tool cần đủ schema; dùng synthetic placeholders không khả dụng để gọi dịch vụ thật.
+Drop or replace `provider_token`, session secrets, and prod integration configs with inert test values so migration scripts never call external gateways.
 
-### 51.8. Field review và source schema drift
+### 51.8. Guarding Schema Drift
 
-Migration v3 thêm trường customer_tax_id. Nếu copy pipeline dùng SELECT * thì field mới bị auto-transfer. Gate phải phát hiện cột chưa phân loại/allowlist, không import until review.
+Migration v3 adds `customer_tax_id`; pipelines using `SELECT *` risk leaking it. Gates must reject unclassified additions until reviewed.
 
-### 51.9. Test egress
+### 51.9. Verifying Egress Blocks
 
-Fake email/payment/webhook sinks nhận synthetic messages; thử đi tới production endpoint trong network test phải bị chặn. Kiểm credential identity và DNS/proxy rules, không chỉ đọc biến môi trường STAGING=true.
+Route synthetic messages to fake mail/payment/webhook sinks while confirming production endpoints fail at network and credential boundaries—never trusting `STAGING=true` env flags alone.
 
-### 51.10. Test backup/restore
+### 51.10. Testing Backups and Restores
 
-Dùng synthetic snapshot T1, xóa/restrict user A tại T2, restore T1 tại test zone, apply deletion ledger/current IAM trước phục vụ. Verify user A không lộ nhưng user B hợp lệ vẫn query được.
+Seed synthetic snapshot T1, erase/restrict user A at T2, restore T1 isolated, reapply deletion ledgers/current IAM, and verify A stays blocked while B works normally.
 
-### 51.11. Copy registry decision
+### 51.11. Copy Registry Verdict
 
 ~~~yaml
 copy_reference: DEMO_MIGRATION_COPY_A
@@ -2637,96 +2637,96 @@ unverified_targets:
   - OFFLINE_DEVELOPER_EXPORTS
 ~~~
 
-Synthetic policy decision minh họa; không phải giấy phép thực tế.
+Illustrative synthetic verdict—never an operational authorization.
 
-### 51.12. Evidence để nghiệm thu
+### 51.12. Acceptance Evidence
 
-- Approved necessity và source fieldset.
-- No forbidden fields in approved test payload.
-- FK/DDL/query performance tests pass.
-- Wrong-tenant query denied.
-- Fake sinks active và production endpoints blocked.
-- Logs/CI artifacts không chứa synthetic raw canary.
-- No unauthorized backup or external exports.
-- Cleanup per target được ghi và residual backup state rõ.
-- Restore không hồi sinh restricted synthetic record.
+- Verified necessity and source allowlists.
+- Zero prohibited fields in test payloads.
+- Passing FK, DDL, and performance suites.
+- Cross-tenant queries denied.
+- Mock sinks active and production endpoints blocked.
+- Logs/CI free of synthetic canary markers.
+- Zero unapproved backups or exports.
+- Per-target cleanup logged alongside explicit backup residuals.
+- Restores never resurrect restricted synthetic records.
 
-### 51.13. Kết quả quyết định
+### 51.13. Resolution
 
-Full raw production restore không còn là default. Chỉ khi synthetic và sanitized subset không đáp ứng reasoned purpose, tổ chức mới cân nhắc exception với protected enclave và approval đúng thẩm quyền. “Cần giống production” không tự đủ.
+Full raw production restores are banned by default—reserved strictly for formally approved enclave exceptions whenever synthetic and narrow sanitized fixtures demonstrably fall short.
 
-## 52. Sai lầm thường gặp khi review database copies
+## 52. Common Database Copy Review Mistakes
 
-| Sai lầm | Hậu quả | Cách sửa |
-|---|---|---|
-| Chỉ kiểm database primary | Không thấy backup/ETL/CDC/export | Full copy inventory |
-| Snapshot tên TEST nên không nhạy cảm | Copy raw production | Content classification |
-| Backup mã hóa nên đủ an toàn | Plaintext khi restore/query | IAM và purpose controls |
-| RLS ở source bảo vệ mọi dump | Physical copy bypass | Destination gate |
-| Read-only replica không thể leak | SELECT/export toàn dữ liệu | Row/field/egress restriction |
-| Full clone cho unit test | Blast radius lớn | Synthetic-first |
-| Mask trên UI nhưng raw dump tồn tại | Sensitive copy vẫn còn | Transform before egress |
-| Chỉ xóa email để “anonymize” | Quasi-ID còn | Re-identification review |
-| Hash email không khóa là an toàn | Dictionary/linkage | Scoped pseudonym policy |
-| Stable mappings across all datasets | Correlation ngoài purpose | Dataset/purpose namespaces |
-| Copy giữ FK nên privacy PASS | Có thể chứa real IDs | Separate privacy gate |
-| Scan PII sạch nên migration PASS | FK/business invariants hỏng | Fidelity gate |
-| SELECT * tự theo schema | Field creep | Explicit allowlist |
-| CDC tự sync DELETE chắc chắn | Consumer/DLQ có thể lỗi | Propagation tests |
-| Replay events không cần policy | Deleted data hồi sinh | Current restriction check |
-| SQL DELETE nghĩa byte bị xóa | WAL/backups/pages còn | Backend-aware lifecycle |
-| Drop staging DB là mọi copy biến mất | Snapshot/CI/logs còn | Downstream cleanup |
-| Backup retention = record retention | Different horizons | Copy-specific policy |
-| Restore old snapshot rồi mới khóa access | Window lộ dữ liệu | Isolated restore gate |
-| Giữ legal hold toàn tenant vì một case | Over-retention | Scoped preservation |
-| Operator vừa yêu cầu vừa approve | Conflict of duties | Separation of duties |
-| Admin role tự có READ_ALL | Insider/privilege risk | Role/action scoping |
-| Không ghi owner cho temp copy | Orphans | Registry/owner policy |
-| Review_due có nghĩa tự dọn | TTL không chạy | Real lifecycle worker |
-| Deletion API timeout nghĩa hoàn tất | False report | UNKNOWN, verify/retry |
-| Vendor ACK là physical erase | Unsupported evidence | Outcome levels |
-| Không thấy record từ API = global deletion | Other sinks remain | Scope-specific evidence |
-| CI logs để debug giữ raw rows | Secondary PII copy | Safe diagnostics |
-| Test dùng active production token | Credential incident | Synthetic fake marker |
-| Test log sink tắt vẫn PASS | False confidence | Activation heartbeat |
-| Copy chỉ vài rows nên không lo | Rare identity exposure | Sensitivity review |
-| BI aggregate luôn public | Inference | Disclosure assessment |
-| AI embedding chắc chắn anonymous | Membership/linkability | Derived classification |
-| Dev có laptop encryption là đủ | Exports/backups/access còn | Controlled workspace |
-| Chỉ hỏi vendor về backup policy chung | Sai service/feature scope | Service-specific assurance |
-| Change schema không review copies cũ | Legacy exposure | Backward review |
-| Xóa field nhưng để ID mapping | Re-identification | Mapping lifecycle |
-| Stop CDC sau cleanup nhưng queued events còn | Late replay | Drain/cancel/check downstream |
-| Incident ticket chứa full dump | Tạo copy mới | Safe minimal evidence |
+| Mistake | Consequence | Fix |
+| --- | --- | --- |
+| Auditing only primary DBs | Misses backups, ETL, CDC, exports | Full copy inventories |
+| Snapshot named `TEST` assumed safe | Mirrors raw production PII | Classify by actual content |
+| Encrypted backups assumed sufficient | Plaintext leaks on restore/query | Pair IAM and purpose gates |
+| Primary RLS trusted on dumps | Physical copies bypass engine RLS | Enforce destination gates |
+| Read replicas assumed leak-proof | `SELECT`/exports dump raw tables | Narrow rows, fields, and egress |
+| Full clones for unit tests | Massive unnecessary blast radius | Synthetic-first generation |
+| UI masking hides raw snapshots | Underlying sensitive copies persist | Transform pre-egress |
+| Dropping email equals anonymization | Quasi-IDs stay re-identifiable | Formal re-identification checks |
+| Unkeyed email hashes assumed safe | Dictionary/cross-set joins | Namespace-scoped pseudonyms |
+| Global mappings reused everywhere | Enables cross-purpose tracking | Per-dataset namespaces |
+| Intact FKs equated with privacy pass | Real IDs may persist | Separate privacy gates |
+| Clean PII scan equated with migration pass | Broken FKs/invariants break apps | Independent fidelity gates |
+| `SELECT *` auto-tracks schemas | Silent sensitive-field creep | Explicit field allowlists |
+| Assuming CDC always delivers `DELETE`s | Dropped events leave stale sinks | Consumer propagation checks |
+| Replaying streams without current policies | Resurrects erased records | Check current restrictions |
+| SQL `DELETE` equated with physical wiping | WALs, backups, and pages retain bytes | Engine-aware lifecycles |
+| Dropping staging DB wipes all copies | Snapshots, CI, and logs survive | Trace downstream cleanups |
+| Backup retention equated with row retention | Divergent horizons conflict | Distinct per-copy schedules |
+| Restoring snapshots before locking IAM | Brief data/role leak window | Isolated restore gates |
+| Holding entire multi-tenant DBs for 1 case | Severe over-retention | Scoped case preservation |
+| Requesters self-approving copies | Segregation breakdown | Independent SoD approvals |
+| Admins assumed authorized for `READ_ALL` | Insider/excessive blast radius | Action-scoped roles |
+| Creating temp copies without owners | Orphan copy sprawl | Mandatory owner registries |
+| Trusting `review_due` without workers | Expired copies stay live | Automated lifecycle workers |
+| Deletion timeouts marked complete | Silent residual leaks | `UNKNOWN` + idempotent retries |
+| Vendor delete ACK treated as physical purge | Missing proof | Layered evidence states |
+| API 404 equated with global erasure | Unchecked copies linger | Scoped per-sink evidence |
+| Saving raw rows in CI failure logs | Spawns secondary PII sprawl | Minimal safe diagnostics |
+| Reusing live prod tokens in staging | Credential exposure | Synthetic fake markers |
+| Counting inactive sink zero-hits as passes | False security confidence | Mandatory sink heartbeats |
+| Tiny sample rows dismissed as harmless | Rare subjects expose directly | Content-based reviews |
+| Aggregated BI sets defaulted `PUBLIC` | Small-cell inference leaks | Disclosure reviews |
+| AI embeddings treated as anonymous | Linkage and membership leakage | Derived data classification |
+| Laptop disk encryption deemed enough | Sync folders, backups, and shares leak | Governed workspaces |
+| Accepting generic vendor backup claims | Misses specific service caveats | Service-specific assurances |
+| Skipping old copy reviews on DDL changes | Legacy extracts leak new meanings | Backward copy reviews |
+| Dropping fields while keeping ID maps | Enables re-identification | Lifecycle rules on mappings |
+| Stopping CDC leaving queued events behind | Delayed replay resurrections | Drain/cancel queues + sink audits |
+| Attaching raw dumps to incident tickets | Creates yet another exposed copy | Safe minimal evidence |
 
-## 53. Bài tập thực hành: rà soát hệ sinh thái database copies
+## 53. Practice Exercise: Reviewing a Full Database Copy Ecosystem
 
-**Bài toán:** Một tổ chức có Orders DB, Customers DB, payment data, managed snapshots, read replicas, PITR/WAL, Kafka CDC, warehouse, search, AI support và CI staging. Hệ thống đang chuẩn bị migration và một số users đã yêu cầu xóa dữ liệu.
+**Scenario:** An organization runs Orders DB, Customers DB, payment stores, managed snapshots, read replicas, PITR/WALs, Kafka CDC, a warehouse, search indexes, AI support, and CI staging—preparing a schema migration amid active user deletion requests.
 
-### 53.1. Nhiệm vụ
+### 53.1. Assignment Tasks
 
-1. Lập danh sách mọi database copy types và môi trường/recipient.
-2. Vẽ copy graph source → replica/backup/CDC/ETL/CI/AI.
-3. Xác định owners, approvals, business purposes, data classifications.
-4. Tạo necessity matrix, chứng minh khi nào synthetic là đủ.
-5. Thiết kế trường hợp approved production-derived subset nếu phải dùng.
-6. Đặt field/tenant/record allowlists và schema drift gate.
-7. Đề xuất cách giữ FK sau pseudonymization mà không copy mapping.
-8. Xác định sensitive fields trong JSON, free text, attachments và logs.
-9. Rà DB/storage/cloud IAM, encryption, KMS và external egress.
-10. Phân biệt row DELETE với WAL/backup/media-level erasure.
-11. Thiết kế backup/PITR retention và valid legal hold handling.
-12. Định nghĩa quyền approved RESTORE và isolated restore workflow.
-13. Thêm deletion ledger/tombstone để ngăn CDC replay hồi sinh record.
-14. Thiết kế negative wrong-tenant/field/egress tests.
-15. Thiết kế positive FK/migration/DR tests.
-16. Tạo copy registry YAML/SQL có owner, state, evidence.
-17. Lập policy review triggers cho schema, purpose, region và provider.
-18. Viết incident runbook nếu public snapshot có secrets.
-19. Báo cáo residual copies và unknown evidence trung thực.
-20. Nêu cách đóng copy sau khi migration hoàn thành.
+1. Catalog every copy type, environment, and recipient.
+2. Diagram the copy graph from source → replicas/backups/CDC/ETL/CI/AI.
+3. Assign owners, approvals, business purposes, and classifications.
+4. Build a necessity matrix proving where synthetic data suffices.
+5. Design a formally approved production-derived exception if genuinely needed.
+6. Specify field/tenant/record allowlists and schema-drift CI gates.
+7. Design FK-preserving pseudonymization without leaking mapping tables.
+8. Identify hidden sensitivity across JSON, free text, attachments, and logs.
+9. Review DB/storage/cloud IAM, encryption, KMS, and outbound egress.
+10. Contrast SQL `DELETE` with WAL/backup/media-level erasure.
+11. Design backup/PITR retention paired with valid legal holds.
+12. Define `RESTORE` permissions and isolated restore gates.
+13. Add deletion ledgers/tombstones blocking CDC replay resurrections.
+14. Write negative cross-tenant, field, and egress tests.
+15. Write positive FK, migration, and DR tests.
+16. Author copy registry YAML/SQL tracking owners, states, and evidence.
+17. Establish review triggers on schema, purpose, region, and provider edits.
+18. Draft an incident runbook for public snapshots containing secrets.
+19. Report residual copies and unverified gaps honestly.
+20. Specify end-of-migration teardown steps.
 
-### 53.2. Đề xuất lời giải tóm tắt
+### 53.2. Reference Summary Solution
 
 ~~~text
 Purpose: V2-to-V3 schema migration verification
@@ -2745,88 +2745,88 @@ Restore: reconcile current deletion and IAM before serving
 Review: data owner + DB/security owner, drift/change triggers
 ~~~
 
-### 53.3. Tiêu chí nghiệm thu
+### 53.3. Acceptance Criteria
 
-- Không có full production clone theo mặc định.
-- Copy có source lineage, owner, purpose và expiry review.
-- Dữ liệu field/tenant/recipient được tối thiểu hóa.
-- No raw production secrets tại staging/CI.
-- Privacy và fidelity tests độc lập được xác định.
-- IAM/egress và provider controls được kiểm đúng scope.
-- Legal hold/backup dependencies không bị phá bởi deletion tùy tiện.
-- Replay/restore không hồi sinh records/roles bị thu hồi.
-- Evidence chỉ khẳng định những sink/level thực được kiểm.
-- Có runbook handling orphan/unknown copies.
+- Zero default full production clones.
+- Every copy traces source lineage, owner, purpose, and expiry review.
+- Fields, tenants, and recipients strictly minimized.
+- Zero live production secrets in staging or CI.
+- Independent privacy and fidelity test gates documented.
+- IAM, egress, and provider boundaries verified within scope.
+- Legal holds and backup chains protected against reckless deletions.
+- Replays and restores never resurrect erased records or revoked roles.
+- Evidence claims state verified sinks/levels honestly.
+- Runbooks handle orphan and unknown copies cleanly.
 
-## 54. Checklist thực thi Database copy review
+## 54. Database Copy Review Implementation Checklist
 
-- [ ] Database copy request có owner, purpose và justification rõ.
-- [ ] Ưu tiên synthetic, projection hoặc aggregate trước full raw copy.
-- [ ] Data inventory bao phủ databases, columns, rows, tenants và categories.
-- [ ] Đã kiểm replicas, read replicas, full/incremental backups và PITR/WAL.
-- [ ] Đã kiểm snapshots, volumes, logical dumps và clone instances.
-- [ ] Đã kiểm CDC, broker, DLQ, ETL temp, warehouse, BI exports.
-- [ ] Đã kiểm cache, search indexes, AI/RAG/feature-store derivatives.
-- [ ] Đã kiểm logs, SQL query traces, diagnostics và support artifacts.
-- [ ] Đã kiểm developer downloads, CI workspaces và external providers.
-- [ ] Mỗi copy node có source/version, destination, purpose và owner.
-- [ ] Data classification/field labels được gắn và có provenance.
-- [ ] Unknown/new schema fields bị reject hoặc review trước copy.
-- [ ] Field/record/tenant allowlist rõ, không SELECT * mặc định.
-- [ ] Free-text/JSON/BLOB/files được review theo format.
-- [ ] Secrets/credentials/token không vào test/analytics copy ngoài policy.
-- [ ] Source-side transformation diễn ra trước untrusted destination.
-- [ ] Dataset-scoped ID mapping ở protected zone, không export chung.
-- [ ] Pseudonymization không tự coi anonymous.
-- [ ] Có re-identification risk review cho quasi-identifiers/rare events.
-- [ ] Có privacy validation và fidelity validation độc lập.
-- [ ] FK, uniqueness, status distribution và expected edge cases được kiểm.
-- [ ] Backup keys, encryption, KMS grants và decrypt rights được kiểm.
-- [ ] Database/storage/CI IAM có least-privilege và separation of duties.
-- [ ] Read-only account không được xem/export raw vượt purpose.
-- [ ] RLS có tests, nhưng không coi RLS source bảo vệ physical snapshot.
-- [ ] Wrong-tenant/role tests bao phủ DB, BI và export boundaries.
-- [ ] Test credentials được cấp riêng; không reuse production secrets.
-- [ ] Staging/test có network egress denial và fake message sinks.
-- [ ] Snapshot share/cross-account/cross-region được review.
-- [ ] Provider-managed backup semantics và limitations được ghi rõ.
-- [ ] Retention policy anchor/triggers có owner và version.
-- [ ] Scheduled/failed jobs, orphan temp files và retry queues có cleanup.
-- [ ] Legal hold có authority, case scope, review và release.
-- [ ] Retention được re-evaluate khi purpose/hold/schema thay đổi.
-- [ ] DELETION không được suy từ một UI/API response duy nhất.
-- [ ] Per-target deletion outcomes tách REQUESTED/ACK/OBSERVED/UNKNOWN.
-- [ ] Backup physical erasure không được tuyên bố nếu thiếu evidence.
-- [ ] Deletion/restriction propagates tới CDC/index/cache/warehouse/AI.
-- [ ] Restore áp current deletion/role/key state trước serving.
-- [ ] Snapshot/CDC replay không reset retention hoặc hồi sinh record.
-- [ ] Review due/expired copies được giám sát và xử lý.
-- [ ] Orphan/unknown copy được ghi rõ để owner triage.
-- [ ] Copy-review evidence không đính raw database rows/credentials.
-- [ ] Known-safe test activation trước negative-marker assertions.
-- [ ] Positive tests xác minh workload hợp lệ vẫn chạy.
-- [ ] CI trigger trên schema, backup, IAM, provider và purpose changes.
-- [ ] Metrics có denominators và coverage theo copy types/environments.
-- [ ] Incident response cho exposed snapshot/dump và secret rotation.
-- [ ] Có offboarding/teardown sau khi mục đích kết thúc.
-- [ ] Không đánh đồng review approved với compliance/physical deletion.
-- [ ] Các gaps không quan sát được phải nêu ATTESTED/UNVERIFIED.
+- [ ] Copy requests state clear owners, purposes, and concrete justifications.
+- [ ] Synthetic data, projections, or aggregates prioritized ahead of full raw clones.
+- [ ] Inventories cover databases, columns, rows, tenants, and categories.
+- [ ] Audited replicas, read replicas, full/incremental backups, and PITR/WALs.
+- [ ] Audited snapshots, volumes, logical dumps, and clone instances.
+- [ ] Audited CDC, brokers, DLQs, ETL temps, warehouses, and BI exports.
+- [ ] Audited caches, search indexes, and AI/RAG/feature-store derivatives.
+- [ ] Audited logs, SQL query traces, diagnostics, and support bundles.
+- [ ] Audited dev downloads, CI workspaces, and external providers.
+- [ ] Every copy node links source/version, target, purpose, and owner.
+- [ ] Classification labels propagate accurately with provenance.
+- [ ] Unknown or newly added columns fail closed or hold for review pre-copy.
+- [ ] Explicit field/record/tenant allowlists enforced—zero default `SELECT *`.
+- [ ] Free text, JSON, BLOBs, and attachments inspected format-appropriately.
+- [ ] Production secrets, credentials, and tokens excluded from test/analytics copies.
+- [ ] Source-side transformations execute prior to crossing into untrusted targets.
+- [ ] Dataset-scoped ID mappings stay locked in protected enclaves.
+- [ ] Pseudonymized data never self-labeled anonymous automatically.
+- [ ] Quasi-identifiers and rare events assessed for re-identification risk.
+- [ ] Independent privacy and fidelity validation gates enforced.
+- [ ] FKs, uniqueness, status ratios, and edge cases verified.
+- [ ] Backup keys, encryption, KMS grants, and decryption rights audited.
+- [ ] DB, storage, and CI IAM enforce least privilege and separation of duties.
+- [ ] Read-only accounts blocked from bulk off-purpose raw exports.
+- [ ] RLS verified alongside acknowledgment that physical snapshots bypass source RLS.
+- [ ] Cross-tenant/role tests cover DB, BI, and export perimeters.
+- [ ] Provisioned distinct test credentials rather than reusing prod secrets.
+- [ ] Non-production networks block prod egress and swap in fake message sinks.
+- [ ] Cross-account and cross-region snapshot shares formally reviewed.
+- [ ] Provider-managed backup semantics and constraints documented transparently.
+- [ ] Retention policy anchors and triggers carry accountable owners and versions.
+- [ ] Scheduled/failed jobs, temp extracts, and retry queues clean up reliably.
+- [ ] Legal holds carry verified authority, case scope, reviews, and release workflows.
+- [ ] Retention re-evaluates whenever purpose, holds, or schemas change.
+- [ ] Erasure never inferred from one UI/API `200`/`202` response.
+- [ ] Per-target deletion outcomes distinguish `REQUESTED`/`ACK`/`OBSERVED`/`UNKNOWN`.
+- [ ] Physical backup erasure never claimed without verified evidence.
+- [ ] Deletions and restrictions propagate across CDC, indexes, caches, warehouses, and AI.
+- [ ] Restores reapply current deletions, roles, and keys before opening access.
+- [ ] Snapshot/CDC replays neither reset retention clocks nor resurrect erased rows.
+- [ ] Overdue reviews and expired copies actively monitored and enforced.
+- [ ] Orphan/unknown copies flagged cleanly for owner triage.
+- [ ] Evidence records exclude raw DB rows and live credentials.
+- [ ] Log/sink activation confirmed prior to asserting negative-marker passes.
+- [ ] Positive tests verify approved business and migration tasks succeed.
+- [ ] CI triggers on schema, backup, IAM, provider, and purpose changes.
+- [ ] Metrics include explicit denominators across copy types and environments.
+- [ ] Incident runbooks cover exposed snapshots/dumps and secret rotation.
+- [ ] Offboarding and full teardown run when copy purposes finish.
+- [ ] Approved copy reviews never conflated with global compliance or physical wipe.
+- [ ] Unobservable segments stay honestly reported as `ATTESTED`/`UNVERIFIED`.
 
-## 55. Tổng kết
+## 55. Summary
 
-**Database copy review** là một quy trình data governance và security liên tục nhằm kiểm soát **mọi phiên bản và đường dẫn sao chép** từ một database: read replica, backup/PITR/WAL, snapshot, logical dump, test clone, CDC, warehouse, search, cache, AI, diagnostic logs và external exports.
+**Database copy review** is an ongoing data-governance and security discipline controlling **every duplicate and replication channel** emanating from databases: read replicas, backups/PITR/WALs, snapshots, logical dumps, test clones, CDC streams, warehouses, search indexes, caches, AI stores, diagnostic logs, and external exports.
 
-Những điều quan trọng nhất:
+Ten takeaways to preserve:
 
-1. **Review trước khi copy:** Có purpose, owner, scope, classification, destination, retention và phương pháp xác minh.
-2. **Giảm dữ liệu ở nguồn:** Dùng synthetic/approved projections trước full production clone; secrets và fields không cần phải được omit.
-3. **Đừng đánh đồng các copy types:** Replica, WAL archive, backup snapshot, CDC event và downloaded CSV có lifecycle khác nhau.
-4. **Quyền tạo khác quyền sử dụng:** COPY/RESTORE/QUERY/EXPORT/DELETE/HOLD cần scope và role riêng; read-only không có nghĩa private.
-5. **Nhãn đi theo dữ liệu:** A sanitized subset vẫn có thể linkable; không tự gọi hashed/pseudonymized/aggregate dataset anonymous.
-6. **Kiểm tra privacy và fidelity song song:** Database migration cần FK/business behavior, đồng thời không được vượt field/tenant/recipient boundary.
-7. **Retention có anchor và enforcement:** Đặt deadline, review triggers, cleanup controller, backup exceptions và state theo kết quả thực.
-8. **Hold là preserved evidence, không là READ_ALL:** Giữ đúng scope và reevaluate khi release.
-9. **Restore là một lần xử lý mới:** Cần áp current deletion, IAM, key và downstream reconciliation trước khi phục vụ snapshot cũ.
-10. **Evidence đúng mức:** Deletion API ACK, logical non-serving và physical erase không phải cùng một kết quả; phải nêu verified targets và unverified copies.
+1. **Review before copying:** establish purpose, owner, scope, classification, destination, retention, and verification criteria upfront.
+2. **Minimize at the source:** choose synthetic data or approved projections ahead of full production clones, stripping secrets and excess columns.
+3. **Respect copy diversity:** replicas, WAL archives, backup snapshots, CDC events, and local CSVs obey distinct lifecycles.
+4. **Separate creation from consumption:** `COPY`, `RESTORE`, `QUERY`, `EXPORT`, `DELETE`, and `HOLD` require distinct scopes and roles—read-only never implies private.
+5. **Labels travel with data:** sanitized subsets stay linkable—never call hashed, pseudonymized, or aggregated datasets anonymous without formal review.
+6. **Gate privacy and fidelity together:** migrations require intact FKs and invariants alongside strict field/tenant/recipient isolation.
+7. **Anchor and enforce retention:** combine clear triggers, lifecycle cleanup workers, backup exception docs, and evidence-backed states.
+8. **Holds preserve under lock, not `READ_ALL`:** keep legal holds tightly scoped and re-evaluate upon release.
+9. **Treat restores as guarded re-deployments:** reconcile current deletions, IAM, keys, and downstream sinks before opening historical snapshots.
+10. **Grade evidence honestly:** API ACKs, logical non-serving, and physical wipes are distinct tiers—always report verified targets alongside unverified gaps.
 
-**Ghi nhớ:** Trước mỗi bản database copy, hãy hỏi **“có thật cần sao chép không, có thể dùng bản nhỏ/giả hơn không, bản sao mang nhãn dữ liệu và quyền nào, đang tạo thêm copies ở đâu, ai chịu trách nhiệm cleanup và khi restore có hồi sinh điều gì đã bị thu hồi không?”**. Review chỉ có giá trị khi chuyển thành **control tại nguồn, quyền truy cập đúng, copy registry, retention/deletion adapters, test kết quả và evidence có phạm vi**, chứ không phải chỉ lưu một phiếu phê duyệt.
+**Remember:** Ahead of every database copy, ask: **"Is copying strictly necessary, will a smaller or synthetic dataset work, which labels and rights follow the copy, what child copies will spawn, who owns cleanup, and can restores resurrect revoked state?"** Reviews create real security only when translated into **source controls, least-privilege IAM, copy registries, retention/deletion adapters, verified tests, and scope-honest evidence**, rather than rubber-stamped approval forms.

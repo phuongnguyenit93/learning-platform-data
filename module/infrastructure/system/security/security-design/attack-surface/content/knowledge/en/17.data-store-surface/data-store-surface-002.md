@@ -1,41 +1,41 @@
-# Database credential: bề mặt tấn công của thông tin xác thực cơ sở dữ liệu
+# Database credentials: attack surface of database authentication secrets
 
-**Database credential** là thông tin hoặc bằng chứng danh tính mà một người dùng, ứng dụng hay workload cung cấp để xác thực khi kết nối đến cơ sở dữ liệu. Credential có thể là mật khẩu, username/password trong connection string, certificate, client key, token ngắn hạn, cloud IAM identity hoặc thông tin workload identity được ánh xạ sang database principal.
+A **database credential** is information or proof of identity provided by a user, application, or workload to authenticate when connecting to a database. Credentials may include passwords, username/password pairs in connection strings, certificates, client keys, short-lived tokens, cloud IAM identities, or workload identity attributes mapped to a database principal.
 
-Credential cơ sở dữ liệu thường có giá trị cao vì nó mở đường đến dữ liệu nghiệp vụ, thông tin cá nhân, giao dịch, cấu hình và đôi khi cả dữ liệu xác thực khác. Một credential của ứng dụng có thể được dùng trong hàng nghìn request và tồn tại lâu hơn vòng đời của một container. Nếu credential bị lộ qua source code, image, CI/CD, log, backup hoặc máy phát triển, attacker có thể truy cập database từ một đường mạng khác, trích xuất dữ liệu, sửa bản ghi hoặc tạo persistence bằng tài khoản mới.
+Database credentials are typically high-value targets because they unlock access to business data, personal data, transactions, configurations, and sometimes other authentication data. An application credential may be used across thousands of requests and outlive a single container's lifecycle. If credentials leak via source code, images, CI/CD, logs, backups, or developer machines, an attacker can access the database over another network path, extract data, modify records, or establish persistence with a new account.
 
-Trong quản lý data-store attack surface, cần kiểm kê **ai hoặc workload nào kết nối đến database**, credential được cấp ở đâu, lưu và phân phối như thế nào, database principal có quyền gì, kết nối đi qua mạng nào, credential được xoay vòng/thu hồi ra sao và những bản sao nào có thể chứa secret. Mục tiêu là để mỗi workload có danh tính riêng, quyền tối thiểu, credential có vòng đời rõ ràng và khả năng phát hiện/ứng phó khi thông tin xác thực bị lộ.
+In managing the data-store attack surface, organizations must inventory **who or which workload connects to the database**, where credentials are issued, how they are stored and distributed, what permissions the database principal holds, which network paths connections traverse, how credentials are rotated/revoked, and which copies might contain secrets. The goal is for every workload to have a distinct identity, least privilege, clear credential lifecycle management, and the ability to detect and respond when credentials are exposed.
 
-## Database credential bao gồm những gì?
+## What do database credentials include?
 
-Credential là phần dùng để chứng minh danh tính khi kết nối. Nó khác với authorization policy, dù hai phần phối hợp để quyết định truy cập.
+Credentials are the proof used to establish identity when connecting. They differ from authorization policies, even though both work together to determine access.
 
-| Loại credential | Ví dụ | Điểm cần kiểm soát |
+| Credential Type | Examples | Control Points |
 |---|---|---|
-| Password-based | Username và password của database role | Độ mạnh, lưu trữ, phân phối, rotation và reuse |
-| Connection string | Chuỗi gồm host, database, username, password và tham số TLS | Không log nguyên chuỗi; che secret và giới hạn quyền truy cập cấu hình |
-| Client certificate | Certificate và private key dùng cho mutual TLS hoặc client authentication | CA tin cậy, private key, expiry, rotation và revocation |
-| Short-lived access token | Token được cấp bởi cloud IAM hoặc identity provider | Issuer, audience, scope, expiry và khả năng refresh/thu hồi |
-| Workload identity | Service account, cloud role hoặc danh tính workload | Trust relationship, quyền đổi token và ánh xạ sang DB principal |
-| Kerberos / integrated authentication | Ticket hoặc danh tính hệ thống | Realm, delegation, ticket lifetime và quyền của service account |
-| SSH tunnel / proxy credential | Credential để vào bastion hoặc database proxy | Phân tách quyền tunnel với quyền DB; audit và giới hạn đích |
+| Password-based | Username and password of a database role | Strength, storage, distribution, rotation, and reuse |
+| Connection string | String containing host, database, username, password, and TLS parameters | Do not log raw strings; mask secrets and restrict config access |
+| Client certificate | Certificate and private key used for mutual TLS or client authentication | Trusted CA, private key protection, expiry, rotation, and revocation |
+| Short-lived access token | Token issued by cloud IAM or an identity provider | Issuer, audience, scope, expiry, and refresh/revocation capability |
+| Workload identity | Service account, cloud role, or workload identity | Trust relationships, token exchange permissions, and mapping to DB principals |
+| Kerberos / integrated authentication | System ticket or identity | Realm, delegation, ticket lifetime, and service account privileges |
+| SSH tunnel / proxy credential | Credential to access a bastion or database proxy | Separate tunnel privileges from DB privileges; audit and restrict targets |
 
-Một số hệ thống kết hợp nhiều lớp. Ví dụ, workload dùng cloud identity để lấy token ngắn hạn, kết nối qua private endpoint và xác thực với database bằng token đó. Một hệ thống khác dùng mTLS đến proxy, sau đó proxy ánh xạ workload identity sang database role. Cần ghi nhận từng lớp, không gom tất cả thành một trường “password”.
+Some systems combine multiple layers. For example, a workload uses a cloud identity to obtain a short-lived token, connects through a private endpoint, and authenticates to the database with that token. Another system uses mTLS to a proxy, which maps the workload identity to a database role. Record each layer separately rather than collapsing everything into a single "password" field.
 
-### Credential, principal và permission
+### Credential, principal, and permission
 
-- **Credential:** bằng chứng được gửi hoặc trình bày để xác thực.
-- **Principal:** danh tính mà hệ thống xác định sau khi xác thực, ví dụ DB role, user, service account hoặc workload identity.
-- **Permission:** hành động principal được phép thực hiện, như connect, select, insert, update, execute hoặc quản trị.
-- **Secret store:** hệ thống lưu và phân phối credential hoặc secret có kiểm soát.
-- **Rotation:** thay credential bằng giá trị hoặc khóa mới theo quy trình có kiểm soát.
-- **Revocation:** vô hiệu hóa credential hoặc quyền để ngăn sử dụng tiếp.
+- **Credential:** proof sent or presented for authentication.
+- **Principal:** identity determined by the system after authentication, such as a DB role, user, service account, or workload identity.
+- **Permission:** actions the principal is permitted to perform, such as connect, select, insert, update, execute, or administer.
+- **Secret store:** system storing and distributing credentials or secrets under access control.
+- **Rotation:** replacing a credential with a new value or key through a controlled process.
+- **Revocation:** invalidating a credential or privilege to prevent further use.
 
-Credential hợp lệ không đồng nghĩa principal được phép đọc mọi bảng. Ngược lại, policy quyền hẹp không giúp ích nếu credential bị chia sẻ và attacker có thể giả danh workload. Cần quản lý xác thực và phân quyền như hai lớp riêng.
+A valid credential does not mean the principal should read every table. Conversely, narrow permission policies do not help if credentials are shared and an attacker can impersonate a workload. Manage authentication and authorization as two distinct layers.
 
-## Database credential nằm ở đâu trong kiến trúc?
+## Where do database credentials reside in the architecture?
 
-Một ứng dụng có thể có nhiều đường kết nối đến cùng một database: API runtime, worker, migration job, reporting service, backup agent, monitoring tool, data pipeline và nhân viên vận hành. Mỗi đường cần principal và quyền phù hợp.
+One application may have multiple connection paths to the same database: API runtime, workers, migration jobs, reporting services, backup agents, monitoring tools, data pipelines, and operations staff. Each path needs an appropriate principal and permissions.
 
 ~~~mermaid
 flowchart LR
@@ -52,150 +52,150 @@ flowchart LR
     AUDIT -. observe .-> DB
 ~~~
 
-Sơ đồ là mô hình khái quát. Có thể không cần secret manager nếu nền tảng cấp credential ngắn hạn trực tiếp cho workload; cũng có thể có proxy hoặc database gateway ở giữa. Khi lập bản đồ, cần xác định nơi credential được tạo, nơi được trao đổi, nơi xuất hiện dưới dạng plaintext trong bộ nhớ và nơi database thực sự xác minh principal.
+This diagram is a conceptual model. A secret manager may not be needed if the platform issues short-lived credentials directly to workloads; there may also be a proxy or database gateway in between. When mapping, identify where credentials are created, where they are exchanged, where they appear in plaintext in memory, and where the database actually verifies the principal.
 
-## Các loại principal và đường truy cập cần kiểm kê
+## Types of principals and access paths to inventory
 
-Không nên dùng một tài khoản DB chung cho mọi thành phần. Các principal thường gặp:
+Do not use a single shared DB account across all components. Common principals:
 
-| Principal / consumer | Mục đích | Quyền nên xem xét |
+| Principal / Consumer | Purpose | Permissions to Review |
 |---|---|---|
-| Application runtime | Xử lý request nghiệp vụ | Chỉ thao tác trên schema/table/row cần thiết |
-| Background worker | Xử lý job bất đồng bộ | Chỉ quyền cần cho loại job được giao |
-| Migration role | Thay đổi schema và migration | Quyền DDL riêng, chỉ dùng trong pipeline hoặc cửa sổ triển khai |
-| Read-only/reporting | Truy vấn báo cáo | SELECT trên view/schema được phép; giới hạn export |
-| Backup service | Sao lưu và khôi phục | Quyền backup/restore theo nền tảng; bảo vệ bản sao |
-| Monitoring agent | Thu thập health/metrics | Chỉ quyền đọc metadata và thống kê cần thiết |
-| Replication user | Đồng bộ dữ liệu hoặc replica | Quyền replication riêng, giới hạn source và mục đích |
-| DBA/operator | Quản trị database | Danh tính cá nhân, MFA, quyền tạm thời và audit |
-| Data pipeline / ETL | Import, export hoặc transform | Quyền theo dataset, job và thời hạn |
-| Third-party integration | Kết nối từ đối tác | Principal riêng, scope hẹp, rotation và kiểm soát nguồn |
+| Application runtime | Handling business requests | Only operations on required schemas/tables/rows |
+| Background worker | Processing asynchronous jobs | Only permissions needed for assigned job types |
+| Migration role | Schema changes and migrations | Dedicated DDL privileges, used only in pipelines or deployment windows |
+| Read-only/reporting | Reporting queries | SELECT on permitted views/schemas; export limits |
+| Backup service | Backup and restore | Platform-specific backup/restore privileges; protect copies |
+| Monitoring agent | Collecting health/metrics | Read-only access to required metadata and statistics |
+| Replication user | Data synchronization or replicas | Dedicated replication privileges, restricted by source and purpose |
+| DBA/operator | Database administration | Personal identity, MFA, temporary privileges, and auditing |
+| Data pipeline / ETL | Import, export, or transformation | Permissions scoped by dataset, job, and duration |
+| Third-party integration | Partner connections | Dedicated principal, narrow scope, rotation, and source controls |
 
-Một số công cụ cần quyền cao để bootstrap hoặc bảo trì. Những quyền đó nên được cấp cho principal riêng, chỉ sử dụng trong thời gian cần thiết và có audit. Không nên để ứng dụng runtime kế thừa quyền DBA hoặc quyền tạo user/role chỉ vì migration từng chạy bằng cùng connection string.
+Some tools need elevated privileges to bootstrap or maintain databases. Grant those privileges to a separate principal, use them only when needed, and audit their use. Never let the application runtime inherit DBA privileges or user/role creation rights simply because migrations once ran with the same connection string.
 
-## Nguồn hình thành credential và nơi có thể bị lộ
+## Where credentials originate and where they can leak
 
-Credential có thể xuất hiện ở nhiều giai đoạn: thiết kế, build, deploy, runtime, vận hành, backup và điều tra sự cố.
+Credentials can appear across many stages: design, build, deploy, runtime, operations, backup, and incident investigation.
 
-| Vị trí | Cách credential có thể xuất hiện | Kiểm soát |
+| Location | How Credentials Can Appear | Controls |
 |---|---|---|
-| Source code | Password hoặc connection string được hardcode | Secret scanning, review và thu hồi credential đã commit |
-| Git history | Secret đã xóa khỏi file nhưng còn trong commit cũ | Rotate ngay; xử lý lịch sử theo quy trình và kiểm tra fork/cache |
-| CI/CD variable | Pipeline variable hoặc build log chứa secret | Protected variable, masking, scope theo environment và short-lived identity |
-| Container image | Secret được copy vào layer, config hoặc build argument | Multi-stage build, không đưa secret vào image/layer và scan artifact |
-| Deployment manifest | Secret viết trực tiếp trong YAML hoặc Helm values | Secret reference, external secret integration và RBAC |
-| Kubernetes Secret | Dữ liệu base64 trong object hoặc manifest | Encryption at rest, RBAC tối thiểu, secret store và audit |
-| Environment variable | Secret nằm trong process environment | Hạn chế process inspection, crash dump, debug endpoint và log |
-| Mounted file | Credential trong file được mount vào container | Permission, read-only mount, lifecycle và giới hạn container có thể đọc |
-| Application config | Connection string trong config file hoặc template | Secret reference, file permission và không ghi vào diagnostic output |
-| Application log | Driver hoặc exception in connection string | Redaction, log review và không log secret |
-| APM / trace | Span attribute hoặc error context chứa DB URL | Scrub dữ liệu, allowlist field và kiểm tra agent config |
-| Crash dump / heap dump | Secret trong memory snapshot | Hạn chế dump, mã hóa, quyền truy cập và retention |
-| Backup / snapshot | Secret trong config, database dump hoặc image | Encryption, access policy, retention và disposal |
-| Developer workstation | File .env, shell history, IDE, local DB client | Device security, secret manager và credential cá nhân |
-| Ticket / chat / documentation | Secret được dán để debug | Không chia sẻ secret; dùng reference và thu hồi khi lộ |
-| Third-party tool | Plugin, migration tool hoặc monitoring agent lưu credential | Vendor review, scope riêng, rotation và audit |
+| Source code | Hardcoded passwords or connection strings | Secret scanning, review, and revoking committed credentials |
+| Git history | Secrets removed from current files but still in old commits | Rotate immediately; handle history per procedure and check forks/caches |
+| CI/CD variables | Pipeline variables or build logs containing secrets | Protected variables, masking, environment scoping, and short-lived identities |
+| Container images | Secrets copied into layers, configs, or build arguments | Multi-stage builds, avoid embedding secrets in images/layers, scan artifacts |
+| Deployment manifests | Secrets written directly in YAML or Helm values | Secret references, external secret integration, and RBAC |
+| Kubernetes Secrets | Base64 data in objects or manifests | Encryption at rest, least-privilege RBAC, secret stores, and auditing |
+| Environment variables | Secrets residing in process environments | Restrict process inspection, crash dumps, debug endpoints, and logs |
+| Mounted files | Credentials in files mounted into containers | Permissions, read-only mounts, lifecycle, and limiting readable containers |
+| Application configs | Connection strings in config files or templates | Secret references, file permissions, and avoiding diagnostic output |
+| Application logs | Drivers or exceptions printing connection strings | Redaction, log reviews, and avoiding secret logging |
+| APM / traces | Span attributes or error contexts containing DB URLs | Data scrubbing, field allowlists, and agent config reviews |
+| Crash / heap dumps | Secrets in memory snapshots | Restrict dumps, encryption, access permissions, and retention |
+| Backups / snapshots | Secrets in configs, database dumps, or images | Encryption, access policies, retention, and disposal |
+| Developer workstations | `.env` files, shell history, IDEs, local DB clients | Device security, secret managers, and personal credentials |
+| Tickets / chat / docs | Secrets pasted for debugging | Never share secrets; use references and revoke if exposed |
+| Third-party tools | Plugins, migration tools, or monitoring agents storing credentials | Vendor review, separate scopes, rotation, and auditing |
 
-Việc xóa secret khỏi file hiện tại không làm credential cũ hết hiệu lực. Nếu credential từng được commit, in log hoặc đưa vào image, cần đánh giá nơi nó đã lan tới và rotate/revoke theo mức độ ảnh hưởng.
+Removing a secret from the current file does not invalidate the old credential. If a credential was ever committed, printed to logs, or baked into an image, assess where it spread and rotate/revoke based on impact.
 
-## Static credential và short-lived credential
+## Static credentials vs. short-lived credentials
 
-### Static credential
+### Static Credentials
 
-Static credential thường là password hoặc key tồn tại cho đến khi được thay đổi thủ công hoặc theo lịch. Ưu điểm là dễ tích hợp với nhiều database và driver; nhược điểm là dễ bị sao chép, tồn tại lâu và khó xác định nơi còn đang sử dụng.
+Static credentials are usually passwords or keys that remain valid until changed manually or on a schedule. Their advantage is easy integration across many databases and drivers; their disadvantage is that they are easy to copy, long-lived, and hard to track across all consumers.
 
-Rủi ro tăng khi:
+Risk increases when:
 
-- Một password được dùng bởi nhiều service hoặc nhiều môi trường.
-- Credential không có owner hoặc ngày hết hạn.
-- Secret nằm trong image, repository hoặc máy phát triển.
-- Không có audit để xác định ai đã sử dụng.
-- Rotation yêu cầu thay đổi thủ công trên nhiều deployment.
-- Credential có quyền rộng và không bị giới hạn theo mạng.
+- One password is shared across multiple services or environments.
+- Credentials have no owner or expiration date.
+- Secrets reside in images, repositories, or developer machines.
+- No audit exists to identify who used them.
+- Rotation requires manual updates across many deployments.
+- Credentials hold broad privileges without network restrictions.
 
-Nếu phải dùng password dài hạn, cấp riêng cho từng workload, lưu trong secret manager, giới hạn quyền DB, bảo vệ đường truyền và đặt lịch rotation có kiểm thử.
+If long-lived passwords must be used, issue them per workload, store them in a secret manager, restrict DB privileges, protect transport, and establish a tested rotation schedule.
 
-### Short-lived credential và workload identity
+### Short-Lived Credentials and Workload Identity
 
-Credential ngắn hạn được cấp theo danh tính workload và hết hạn sau một khoảng thời gian. Nó giúp giảm thời gian hữu dụng của secret bị lộ và có thể tránh lưu password dài hạn trong ứng dụng.
+Short-lived credentials are issued based on workload identity and expire after a set duration. They reduce the usable window of an exposed secret and can eliminate storing long-lived passwords in applications.
 
-Ví dụ cơ chế:
+Example mechanisms:
 
-- Cloud workload identity được đổi lấy token có audience phù hợp với database.
-- Database IAM authentication phát hành token kết nối có thời hạn ngắn.
-- Certificate client được cấp tự động và rotate theo vòng đời workload.
-- Identity-aware proxy xác minh workload rồi cấp quyền kết nối.
+- Cloud workload identities exchanged for tokens with an audience scoped to the database.
+- Database IAM authentication issuing short-lived connection tokens.
+- Client certificates automatically issued and rotated with the workload lifecycle.
+- Identity-aware proxies verifying workloads and granting connection access.
 
-Short-lived không tự động an toàn. Cần bảo vệ quyền cấp token, trust relationship, audience, private key và metadata endpoint. Nếu workload bị xâm phạm, attacker có thể sử dụng token hiện tại hoặc yêu cầu token mới trong phạm vi quyền của workload. Cần giảm quyền của identity nguồn và có khả năng thu hồi hoặc chặn cấp mới.
+Short-lived does not automatically mean secure. Protect token issuance permissions, trust relationships, audiences, private keys, and metadata endpoints. If a workload is compromised, an attacker can still use current tokens or request new ones within the workload's scope. Minimize the source identity's privileges and maintain the ability to revoke or block new issuance.
 
-## Secret manager và phân phối credential
+## Secret managers and credential distribution
 
-Secret manager hoặc cloud key management ecosystem giúp lưu secret có kiểm soát, audit việc đọc và hỗ trợ rotation. Khi thiết kế, cần trả lời:
+A secret manager or cloud key management ecosystem provides controlled secret storage, read auditing, and rotation support. During design, answer:
 
-- Ai có quyền tạo, cập nhật, đọc, xóa và khôi phục secret?
-- Workload xác thực với secret manager bằng danh tính nào?
-- Secret có được tách theo ứng dụng, môi trường, account và database không?
-- Secret có thể được đọc bởi mọi pod trong namespace hay chỉ workload cụ thể?
-- Có version, rotation state, expiry và owner không?
-- Ứng dụng nhận secret qua API, sidecar, agent hay file mount?
-- Secret được cache bao lâu và khi rotate thì consumer cập nhật ra sao?
-- Audit log có ghi principal, secret version và kết quả truy cập không?
+- Who can create, update, read, delete, and recover secrets?
+- Which identity does a workload use to authenticate to the secret manager?
+- Are secrets separated by application, environment, account, and database?
+- Can a secret be read by every pod in a namespace, or only specific workloads?
+- Are version, rotation state, expiry, and owner tracked?
+- Do applications receive secrets via API, sidecar, agent, or file mount?
+- How long are secrets cached, and how do consumers update upon rotation?
+- Do audit logs record the principal, secret version, and access outcome?
 
-### Phân tách quyền secret store và database
+### Separating Secret Store and Database Permissions
 
-Quyền đọc secret manager không nên tự động cấp quyền quản trị database. Một workload chỉ cần đọc secret của chính nó; một operator có thể quản lý metadata nhưng không cần đọc plaintext; một key administrator có thể quản lý encryption key nhưng không cần quyền query dữ liệu. Tách nhiệm vụ giúp giảm nguy cơ một tài khoản bị xâm phạm có thể vừa lấy credential vừa xóa dấu vết.
+Permission to read a secret manager should not automatically grant database administrative privileges. A workload only needs to read its own secrets; an operator may manage metadata without reading plaintext; a key administrator may manage encryption keys without querying data. Separation of duties reduces the risk that a single compromised account can both obtain credentials and erase traces.
 
-### Environment variable và mounted file
+### Environment Variables and Mounted Files
 
-Environment variable là cách phổ biến để truyền cấu hình, nhưng secret trong environment có thể xuất hiện trong process inspection, crash dump, debug output hoặc child process tùy hệ điều hành và quyền. Mounted file có thể giảm một số rủi ro nhưng vẫn cần permission, read-only mount và kiểm soát container/process có thể đọc.
+Environment variables are a common way to pass configuration, but secrets in the environment can appear in process inspection, crash dumps, debug outputs, or child processes depending on OS and permissions. Mounted files can mitigate some risks but still require strict permissions, read-only mounts, and controls over which containers/processes can read them.
 
-Không có một cơ chế phân phối phù hợp mọi nền tảng. Ưu tiên workload identity hoặc secret manager integration có rotation; nếu dùng file mount, giới hạn quyền và theo dõi cập nhật; nếu dùng environment variable, tránh log environment và giảm quyền truy cập process.
+No single distribution mechanism fits all platforms. Prefer workload identities or secret manager integrations with rotation; if using file mounts, restrict permissions and watch for updates; if using environment variables, avoid logging environments and limit process access.
 
-### Kubernetes Secret
+### Kubernetes Secrets
 
-Kubernetes Secret được biểu diễn trong API dưới dạng dữ liệu mã hóa base64 khi hiển thị/serialize theo định dạng thông thường; base64 không phải encryption. Cần:
+Kubernetes Secrets are represented in the API as base64-encoded data when displayed or serialized in standard formats; base64 is not encryption. Ensure you:
 
-- Bật encryption at rest cho dữ liệu Secret trong etcd theo cấu hình cluster.
-- Hạn chế RBAC để chỉ service account cần thiết được get/list/watch Secret cụ thể.
-- Tránh cấp quyền list/watch toàn bộ Secret trong namespace nếu không cần.
-- Không commit Secret plaintext hoặc base64 vào Git.
-- Dùng external secret manager hoặc CSI integration nếu phù hợp.
-- Giới hạn pod có thể mount từng Secret và tránh mount rộng vào mọi container.
-- Bảo vệ etcd backup, API audit và control plane.
-- Theo dõi thay đổi Secret, service account và role binding.
+- Enable encryption at rest for Secret data in etcd per cluster configuration.
+- Restrict RBAC so only required service accounts can get/list/watch specific Secrets.
+- Avoid granting list/watch permissions on all Secrets in a namespace unnecessarily.
+- Never commit plaintext or base64 Secrets into Git.
+- Use an external secret manager or CSI integration where appropriate.
+- Limit which pods can mount each Secret and avoid mounting broadly across containers.
+- Protect etcd backups, API audits, and the control plane.
+- Monitor changes to Secrets, service accounts, and role bindings.
 
-Kubernetes Secret vẫn cần được xem là secret cần bảo vệ. Quyền tạo pod trong namespace có thể gián tiếp cho phép mount Secret mà pod creator được quyền tham chiếu, tùy RBAC/admission và policy. Cần đánh giá quyền tạo/sửa workload cùng quyền đọc Secret.
+Kubernetes Secrets must still be treated as sensitive secrets. Permission to create pods in a namespace can indirectly permit mounting Secrets that the pod creator can reference, depending on RBAC/admission controls and policies. Assess workload creation/modification rights alongside Secret read permissions.
 
-## Database authentication và TLS
+## Database authentication and TLS
 
-Credential không nên được gửi qua kết nối không được bảo vệ. Với database qua mạng, cần xác minh:
+Credentials should never be transmitted over unprotected connections. For networked databases, verify:
 
-- TLS được yêu cầu cho client connection khi dữ liệu hoặc credential đi qua network.
-- Client xác minh certificate chain và hostname/server identity.
-- Không tắt certificate verification để khắc phục lỗi tạm thời.
-- CA bundle được phân phối và rotate có kiểm soát.
-- mTLS/client certificate được ánh xạ đúng principal nếu database hỗ trợ.
-- Proxy hoặc pooler không làm mất thông tin identity cần cho audit.
-- TLS termination point và các hop phía sau được ghi rõ.
+- TLS is required for client connections whenever data or credentials traverse a network.
+- Clients verify certificate chains and hostnames/server identities.
+- Certificate verification is never disabled as a temporary workaround.
+- CA bundles are distributed and rotated under control.
+- mTLS/client certificates map to the correct principals if supported by the database.
+- Proxies or poolers do not strip identity information needed for auditing.
+- TLS termination points and downstream hops are clearly documented.
 
-Chỉ bật tùy chọn “SSL” chưa chắc đủ nếu client không xác minh server certificate. Một kết nối được mã hóa nhưng không xác minh đích vẫn có thể bị chuyển đến server giả mạo trong một số threat model.
+Simply enabling an "SSL" option is insufficient if the client does not verify the server certificate. An encrypted connection without destination verification can still connect to an impersonating server in certain threat models.
 
-## Least privilege ở database principal
+## Least privilege for database principals
 
-Credential chỉ có phạm vi an toàn khi principal tương ứng có quyền phù hợp. Không nên dùng tài khoản owner hoặc superuser làm tài khoản ứng dụng runtime.
+A credential has a safe blast radius only when its corresponding principal holds appropriate permissions. Never use owner or superuser accounts as application runtime accounts.
 
-Các nguyên tắc:
+Principles:
 
-1. Tách runtime, migration, reporting, backup, replication và admin principal.
-2. Chỉ cấp quyền connect đến database cần thiết.
-3. Giới hạn schema, table, view, sequence, stored procedure và column theo nhu cầu.
-4. Dùng read-only role cho luồng chỉ đọc.
-5. Hạn chế quyền CREATE, ALTER, DROP, CREATE ROLE, SUPERUSER hoặc quyền tương đương.
-6. Giới hạn quyền theo tenant/object ở application layer hoặc cơ chế database phù hợp.
-7. Định kỳ rà soát quyền không còn sử dụng và role membership.
-8. Không dùng một DB credential chung giữa dev, staging và production.
+1. Separate runtime, migration, reporting, backup, replication, and admin principals.
+2. Grant CONNECT only to necessary databases.
+3. Restrict schemas, tables, views, sequences, stored procedures, and columns by need.
+4. Use read-only roles for read-only workflows.
+5. Restrict CREATE, ALTER, DROP, CREATE ROLE, SUPERUSER, or equivalent privileges.
+6. Enforce tenant/object permissions at the application layer or via appropriate database mechanisms.
+7. Periodically review unused privileges and role memberships.
+8. Never share one DB credential across dev, staging, and production.
 
-Ví dụ PostgreSQL minh họa tách runtime role và quyền theo schema/table:
+PostgreSQL example illustrating separation of a runtime role and schema/table grants:
 
 ~~~sql
 CREATE ROLE orders_runtime LOGIN;
@@ -205,35 +205,35 @@ GRANT SELECT, INSERT, UPDATE ON TABLE app.orders TO orders_runtime;
 GRANT USAGE, SELECT ON SEQUENCE app.orders_id_seq TO orders_runtime;
 ~~~
 
-Đây là ví dụ quyền tham khảo; cần điều chỉnh theo schema, bảng, sequence và hành vi thực tế. Nếu runtime không cần sửa mọi cột, có thể dùng column-level privilege hoặc stored procedure. Không cấp quyền tạo object hoặc quản trị role cho runtime chỉ để migration hoạt động.
+This is a reference privilege example; adjust to actual schemas, tables, sequences, and behavior. If runtime does not need to modify all columns, use column-level privileges or stored procedures. Never grant object creation or role management privileges to runtime merely so migrations can run.
 
-Migration nên dùng principal riêng với quyền DDL cần thiết trong pipeline được bảo vệ. Sau khi migration hoàn tất, credential đó không cần nằm trong runtime container.
+Migrations should use a dedicated principal with required DDL rights inside a protected pipeline. Once migration finishes, that credential does not belong in the runtime container.
 
-## Connection string, pool và credential trong bộ nhớ
+## Connection strings, pools, and in-memory credentials
 
-Connection string thường chứa host, port, database, username, password, TLS options và đôi khi cả tham số proxy. Nó là secret nếu có password, token hoặc thông tin kết nối nhạy cảm. Cần tránh:
+Connection strings typically contain host, port, database, username, password, TLS options, and sometimes proxy parameters. A connection string is a secret if it contains passwords, tokens, or sensitive connection details. Avoid:
 
-- In connection string nguyên văn khi startup hoặc exception.
-- Đưa connection string vào metric label, trace attribute hoặc crash report.
-- Đặt connection string trong command-line argument dễ bị liệt kê.
-- Dùng connection string chung cho nhiều service.
-- Lưu trong file cấu hình được đóng gói vào image.
-- Dùng URL parser không đúng khiến password có ký tự đặc biệt bị decode sai hoặc bị log.
+- Printing raw connection strings at startup or in exceptions.
+- Putting connection strings into metric labels, trace attributes, or crash reports.
+- Passing connection strings via command-line arguments where they can be listed.
+- Sharing connection strings across multiple services.
+- Storing them in config files baked into images.
+- Using improper URL parsers that misdecode special characters in passwords or log them.
 
-Connection pool giữ kết nối đã xác thực trong một khoảng thời gian. Vì vậy, rotation password hoặc certificate không nhất thiết đóng các kết nối đang tồn tại. Cần hiểu:
+Connection pools hold authenticated connections open for a period of time. Consequently, rotating a password or certificate does not necessarily close existing connections. Understand:
 
-- Pool tạo kết nối mới khi nào?
-- Credential được đọc một lần khi khởi động hay refresh định kỳ?
-- Kết nối đang mở được đóng khi credential bị thu hồi không?
-- Pool có thể tạo lại connection sau khi secret version đổi không?
-- Có timeout, max lifetime và retry hợp lý không?
-- Một pool dùng chung cho nhiều tenant hoặc principal có làm lẫn identity không?
+- When does the pool open new connections?
+- Are credentials read once at startup or refreshed periodically?
+- Are open connections closed when credentials are revoked?
+- Can the pool recreate connections when a secret version changes?
+- Are reasonable timeouts, max lifetimes, and retries configured?
+- Does a pool shared across multiple tenants or principals mix identities?
 
-Credential ngắn hạn có thể hết hạn trong khi connection pool vẫn giữ kết nối đã mở; hành vi phụ thuộc database và cơ chế xác thực. Cần thiết kế pool lifetime và refresh theo token/certificate lifetime, xử lý lỗi xác thực khi mở connection mới và tránh retry vô hạn bằng credential hết hạn.
+Short-lived credentials can expire while a connection pool still holds open connections; exact behavior depends on the database and authentication mechanism. Align pool lifetimes and refreshes with token/certificate lifetimes, handle authentication errors when opening new connections, and avoid infinite retries with expired credentials.
 
-## Ví dụ kết nối bằng secret provider và TLS
+## Example connecting with a secret provider and TLS
 
-Ví dụ Node.js dưới đây minh họa một adapter secret provider nội bộ trả về credential hiện hành. Đây không phải API của một nhà cung cấp cụ thể; adapter cần xác thực bằng workload identity và không ghi secret ra log.
+The Node.js example below illustrates an internal secret provider adapter returning current credentials. This is not a specific vendor API; the adapter must authenticate via workload identity and never log secrets.
 
 ~~~javascript
 const { Pool } = require("pg");
@@ -258,285 +258,285 @@ async function createDatabasePool(secretProvider) {
 }
 ~~~
 
-Trong ứng dụng thực tế, cần xử lý secret version, refresh, pool replacement và đóng pool cũ khi rotation. Không log object credential hoặc toàn bộ cấu hình pool. CA file cần được bảo vệ và cập nhật theo vòng đời certificate. Nếu database hỗ trợ IAM token hoặc workload identity trực tiếp, có thể dùng cơ chế đó thay password dài hạn.
+In production applications, handle secret versions, refreshes, pool replacement, and closing old pools during rotation. Never log the credential object or full pool configuration. Protect the CA file and update it according to the certificate lifecycle. If the database supports IAM tokens or workload identities directly, prefer those mechanisms over long-lived passwords.
 
-## Rotation: thay credential không gây gián đoạn
+## Rotation: replacing credentials without disruption
 
-Rotation là quá trình thay credential hiện tại bằng credential mới và ngừng sử dụng credential cũ. Rotation tốt cần đồng bộ database, secret manager, workload, connection pool, job, migration, backup và công cụ vận hành.
+Rotation is the process of replacing the current credential with a new one and retiring the old credential. Effective rotation coordinates the database, secret manager, workloads, connection pools, jobs, migrations, backups, and operational tooling.
 
-### Quy trình rotation tham khảo
+### Reference Rotation Workflow
 
-1. Xác định owner, principal, consumer, secret version và mọi nơi đang sử dụng credential.
-2. Kiểm tra khả năng tạo credential mới song song hoặc dùng cơ chế overlap.
-3. Tạo credential mới với quyền tương đương hoặc hẹp hơn; không mở rộng quyền trong lúc rotate.
-4. Cập nhật secret manager hoặc identity binding với version mới.
-5. Triển khai consumer theo đợt; xác minh kết nối mới thành công qua TLS và đúng DB principal.
-6. Theo dõi connection pool, lỗi authentication, latency, retry và query behavior.
-7. Chờ các kết nối cũ hết vòng đời hoặc đóng pool cũ theo kế hoạch.
-8. Thu hồi credential cũ, kiểm tra không còn caller hợp lệ sử dụng.
-9. Ghi audit, version, thời gian và bằng chứng; cập nhật inventory.
+1. Identify the owner, principal, consumers, secret version, and all places using the credential.
+2. Check whether parallel credentials or overlap mechanisms are supported.
+3. Create the new credential with equal or narrower privileges; never expand privileges during rotation.
+4. Update the secret manager or identity binding with the new version.
+5. Roll out consumers in waves; verify new connections succeed over TLS with the intended DB principal.
+6. Monitor connection pools, authentication errors, latency, retries, and query behavior.
+7. Wait for old connections to age out or drain old pools on schedule.
+8. Revoke the old credential and verify no legitimate callers still use it.
+9. Record audit details, versions, timestamps, and evidence; update the inventory.
 
-### Hai credential song song
+### Two Parallel Credentials
 
-Nếu database cho phép, có thể tạo principal hoặc password mới trong khi credential cũ còn hiệu lực. Consumer chuyển dần sang credential mới; sau khi xác minh mọi consumer, thu hồi credential cũ. Cần tránh để hai credential cùng có quyền rộng hơn cần thiết hoặc tồn tại vô thời hạn.
+If the database permits, create a new principal or password while the old credential remains valid. Gradually migrate consumers to the new credential; after verifying all consumers, revoke the old credential. Avoid leaving both credentials with broader privileges than necessary or active indefinitely.
 
-Một số database không cho cùng role có nhiều password đồng thời hoặc có giới hạn rotation riêng. Khi đó có thể dùng hai role tạm thời với quyền tương đương, proxy hỗ trợ rotation hoặc cơ chế IAM token. Cần đánh giá transaction, ownership và default privilege trước khi đổi role.
+Some databases do not allow multiple simultaneous passwords on the same role or impose specific rotation limits. In those cases, use two temporary roles with equivalent permissions, a rotation-aware proxy, or IAM tokens. Evaluate transactions, object ownership, and default privileges before switching roles.
 
-### Rotation certificate và token
+### Rotating Certificates and Tokens
 
-Certificate cần overlap giữa trust bundle cũ/mới nếu có thay CA; client và server cần cập nhật theo thứ tự để không làm mất kết nối. Token ngắn hạn thường được refresh tự động, nhưng cần kiểm soát quyền cấp token và audience. Rotation không giống revocation: rotation thay giá trị theo kế hoạch, còn revocation vô hiệu hóa khi credential bị lộ hoặc không còn được phép.
+Certificate rotation requires overlap between old and new trust bundles when changing CAs; clients and servers must update in order to avoid dropping connections. Short-lived tokens typically refresh automatically, but token issuance rights and audiences must be tightly controlled. Rotation differs from revocation: rotation is a planned replacement, whereas revocation invalidates credentials when exposed or no longer authorized.
 
-## Revocation và ứng phó khi credential bị lộ
+## Revocation and responding to compromised credentials
 
-Khi nghi ngờ credential bị lộ, cần giảm khả năng sử dụng ngay và xác định phạm vi ảnh hưởng. Quy trình cụ thể phụ thuộc database và mức độ sự cố, nhưng thường gồm:
+When credential exposure is suspected, immediately limit further use and determine the blast radius. Specific steps depend on the database and incident severity, typically including:
 
-- Xác định credential, principal, DB endpoint, secret version và consumer liên quan.
-- Chặn hoặc thu hồi credential; disable role hoặc certificate khi cần.
-- Thu hồi token, cloud session, key grant và quyền secret manager liên quan.
-- Chặn network path nếu cần cô lập khẩn cấp.
-- Đóng connection pool hoặc session cũ nếu credential thu hồi không tự ngắt kết nối.
-- Kiểm tra login, query audit, role changes, export, replication và data access bất thường.
-- Xác định secret có trong Git, image, CI log, backup, dump, trace hoặc máy phát triển không.
-- Tạo credential mới và triển khai qua kênh tin cậy sau khi loại bỏ nguyên nhân.
-- Đánh giá dữ liệu bị đọc/sửa/xóa và nghĩa vụ thông báo theo quy trình tổ chức.
-- Bảo toàn bằng chứng và ghi lại timeline, principal, IP, query/action và kết quả.
+- Identify the affected credential, principal, DB endpoint, secret version, and consumers.
+- Block or revoke the credential; disable the role or certificate if needed.
+- Revoke related tokens, cloud sessions, key grants, and secret manager access.
+- Block network paths if emergency isolation is required.
+- Terminate connection pools or existing sessions if revoking the credential does not automatically sever active connections.
+- Inspect logins, query audits, role changes, exports, replication, and anomalous data access.
+- Check whether the secret appeared in Git, images, CI logs, backups, dumps, traces, or developer machines.
+- Issue new credentials and deploy via a trusted channel after removing the root cause.
+- Assess read/modified/deleted data and notification obligations per organizational policy.
+- Preserve evidence and document the timeline, principal, IPs, queries/actions, and outcomes.
 
-Đổi password mà không thu hồi session, token hoặc credential ở secret store có thể không chấm dứt được truy cập. Tương tự, xóa một secret khỏi CI variable không làm credential cũ vô hiệu. Cần xử lý cả danh tính, phiên kết nối, quyền và bản sao secret.
+Changing a password without revoking sessions, tokens, or secret-store copies may fail to terminate unauthorized access. Similarly, removing a secret from a CI variable does not invalidate the old credential. Address identities, active sessions, privileges, and secret copies together.
 
-## Cloud IAM authentication và managed database
+## Cloud IAM authentication and managed databases
 
-Managed database có thể tích hợp với IAM của cloud provider để workload dùng identity thay vì password dài hạn. Cách này có thể giảm secret sprawl nhưng cần cấu hình trust và quyền chính xác.
+Managed databases often integrate with cloud provider IAM so workloads use identities instead of long-lived passwords. This reduces secret sprawl but requires accurate trust and permission configuration.
 
-Các câu hỏi:
+Questions to answer:
 
-- Workload identity nào được phép tạo token kết nối?
-- Token có audience, scope và thời hạn phù hợp không?
-- Database principal được ánh xạ từ cloud principal như thế nào?
-- Role có quyền đúng database/schema/table không?
-- Token được tạo ở đâu và có bị log hoặc cache quá lâu không?
-- Workload có thể lấy credential của node hoặc role khác qua metadata không?
-- Có quyền cross-account/project không và điều kiện trust ra sao?
-- Khi workload bị xóa hoặc role bị thu hồi, quyền DB có mất hiệu lực đúng hạn không?
+- Which workload identities are permitted to generate connection tokens?
+- Do tokens have appropriate audience, scope, and lifetime?
+- How are database principals mapped from cloud principals?
+- Do roles hold permissions only on the right databases/schemas/tables?
+- Where are tokens generated, and can they be logged or cached too long?
+- Can a workload obtain another node's or role's credentials via metadata endpoints?
+- Are cross-account/project permissions allowed, and what are the trust conditions?
+- When a workload is deleted or a role revoked, do DB privileges expire promptly?
 
-Không giả định IAM authentication tự động tạo least privilege ở database. Cloud IAM có thể cho phép “connect”, trong khi DB role vẫn quyết định truy vấn nào được phép. Cần rà soát cả hai lớp và đảm bảo token không được dùng cho service khác.
+Do not assume IAM authentication automatically enforces least privilege inside the database. Cloud IAM may authorize "connect," while DB roles still govern which queries are allowed. Review both layers and ensure tokens cannot be used against other services.
 
-## Backup, replica, migration và data pipeline
+## Backups, replicas, migrations, and data pipelines
 
-Database credential không chỉ phục vụ ứng dụng runtime. Các tác vụ dữ liệu phụ trợ thường có quyền rộng và tồn tại ít được chú ý:
+Database credentials do not serve application runtimes alone. Auxiliary data tasks often carry broad privileges and receive less scrutiny:
 
-- Backup agent có thể đọc hoặc export toàn bộ database.
-- Restore job có thể ghi đè dữ liệu hoặc tạo database mới.
-- Replication user có thể đọc luồng thay đổi và dữ liệu rộng.
-- Migration pipeline có thể ALTER/DROP schema.
-- ETL/export tool có thể đọc nhiều bảng và ghi sang hệ thống khác.
-- Monitoring agent có thể đọc metadata, query statistics hoặc system catalog.
-- Data science notebook có thể lưu credential trong file hoặc output.
+- Backup agents can read or export the entire database.
+- Restore jobs can overwrite data or create new databases.
+- Replication users can read change streams and broad datasets.
+- Migration pipelines can ALTER/DROP schemas.
+- ETL/export tools can read many tables and write to external systems.
+- Monitoring agents can read metadata, query statistics, or system catalogs.
+- Data science notebooks can save credentials inside files or outputs.
 
-Mỗi thành phần cần principal riêng, quyền và thời hạn phù hợp. Credential backup không nên được dùng bởi ứng dụng; migration credential không nên nằm trong image runtime; reporting role không nên có quyền ghi dữ liệu nghiệp vụ. Backup, snapshot, dump và artifact cần encryption, access policy, retention và quy trình xóa an toàn.
+Each component requires a dedicated principal, narrow permissions, and appropriate lifetime. Backup credentials must not be used by applications; migration credentials must not reside in runtime images; reporting roles must not hold write access to business data. Backups, snapshots, dumps, and artifacts need encryption, access policies, retention, and secure disposal.
 
-## Các đường tấn công thường gặp qua database credential
+## Common attack paths via database credentials
 
-| Đường tấn công | Điều kiện làm tăng rủi ro | Kiểm soát |
+| Attack Path | Risk-Increasing Conditions | Controls |
 |---|---|---|
-| Hardcoded secret | Password/connection string nằm trong source | Secret scanning, rotate và chuyển sang secret provider |
-| Git history exposure | Secret đã commit vẫn còn trong lịch sử hoặc fork | Thu hồi credential, rà soát bản sao và xử lý lịch sử |
-| CI/CD leakage | Build log, artifact hoặc variable bị truy cập rộng | Protected variables, short-lived identity và log masking |
-| Container image leakage | Secret được copy vào layer hoặc image config | Không build secret vào image; scan artifact và rebuild |
-| Kubernetes Secret exposure | RBAC rộng, base64 bị hiểu nhầm là encryption | Encryption at rest, RBAC, external secret và audit |
-| Environment/log leakage | Process env, trace, exception hoặc dump chứa secret | Redaction, permission và hạn chế dump |
-| Shared DB account | Nhiều workload dùng cùng principal | Identity riêng, role riêng và audit theo caller |
-| Excessive DB privilege | Runtime dùng owner/superuser | Least privilege và tách migration/admin |
-| Stale credential | Credential không owner hoặc không rotate | Inventory, expiry, rotation và revocation |
-| Metadata credential theft | SSRF hoặc pod truy cập metadata/node role | Workload identity, metadata protection và egress policy |
-| Connection string exposure | URL DB nguyên văn trong log/ticket | Masking và secret reference |
-| Backup/snapshot leakage | Bản sao chứa config/credential hoặc dữ liệu nhạy cảm | Encryption, access control và retention |
-| Cross-environment reuse | Cùng password ở dev/staging/prod | Tách principal và secret theo environment |
-| Token replay | Token dài hạn hoặc audience quá rộng | Short lifetime, audience restriction và revocation |
-| Unauthorized secret read | Workload có quyền đọc secret của service khác | Secret ACL theo workload và audit |
-| Session persistence | Password đã đổi nhưng connection/session cũ còn hoạt động | Đóng session/pool và xác minh revocation |
+| Hardcoded secrets | Passwords/connection strings in source code | Secret scanning, rotation, and migrating to a secret provider |
+| Git history exposure | Committed secrets remain in history or forks | Revoke credentials, inspect copies, and clean/handle history |
+| CI/CD leakage | Broadly accessible build logs, artifacts, or variables | Protected variables, short-lived identities, and log masking |
+| Container image leakage | Secrets copied into layers or image configs | Never bake secrets into images; scan artifacts and rebuild |
+| Kubernetes Secret exposure | Broad RBAC; base64 mistaken for encryption | Encryption at rest, RBAC, external secrets, and auditing |
+| Environment/log leakage | Process env, traces, exceptions, or dumps containing secrets | Redaction, permissions, and restricting dumps |
+| Shared DB accounts | Multiple workloads using the same principal | Separate identities, separate roles, and per-caller auditing |
+| Excessive DB privileges | Runtime using owner/superuser | Least privilege and separating migration/admin |
+| Stale credentials | Credentials lacking owner or rotation | Inventory, expiry, rotation, and revocation |
+| Metadata credential theft | SSRF or pods reaching metadata/node roles | Workload identity, metadata protection, and egress policies |
+| Connection string exposure | Raw DB URLs in logs/tickets | Masking and secret references |
+| Backup/snapshot leakage | Copies containing configs/credentials or sensitive data | Encryption, access control, and retention |
+| Cross-environment reuse | Same password across dev/staging/prod | Separate principals and secrets per environment |
+| Token replay | Long-lived tokens or overly broad audiences | Short lifetimes, audience restrictions, and revocation |
+| Unauthorized secret reads | Workloads permitted to read other services' secrets | Per-workload secret ACLs and auditing |
+| Session persistence | Password changed while old connections/sessions stay active | Close sessions/pools and verify revocation |
 
-## Thiết kế Database credential inventory
+## Designing a database credential inventory
 
-Mỗi credential hoặc principal cần có bản ghi để biết owner, consumer, quyền và vòng đời. Không lưu giá trị secret trong inventory.
+Every credential or principal needs a record tracking owner, consumers, privileges, and lifecycle. Never store actual secret values in the inventory.
 
-| Trường | Nội dung cần ghi |
+| Field | Details to Record |
 |---|---|
-| Credential ID | Định danh tham chiếu, không phải secret value |
-| Database / endpoint | Hệ quản trị, cluster, database và môi trường |
-| Principal | DB role, user, workload identity hoặc certificate identity |
-| Credential type | Password, token, certificate, IAM hoặc integrated auth |
-| Owner | Nhóm kỹ thuật/nghiệp vụ và người chịu trách nhiệm |
-| Consumers | API, worker, migration, backup, monitoring hoặc operator |
-| Secret source | Secret manager, workload identity provider hoặc certificate authority |
-| Delivery method | API, agent, sidecar, file mount, environment hoặc proxy |
-| Permissions | CONNECT, schema/table/column, procedure, admin và role membership |
-| Network path | Private endpoint, proxy, subnet, TLS hop và allowed source |
-| TLS / certificate | CA, hostname verification, client cert và expiry |
-| Rotation | Chu kỳ, trigger, overlap, automation và last rotated |
-| Revocation | Disable role, revoke token/cert, terminate session và owner |
-| Exposure locations | Repo, CI/CD, image, log, dump, backup và workstation |
-| Audit / monitoring | Login, failed auth, role change, query audit và alert |
-| Lifecycle | Proposed, active, rotating, revoked hoặc retired |
-| Evidence / last verified | Secret reference, policy, test, audit và ngày xác minh |
+| Credential ID | Reference identifier, not the secret value |
+| Database / endpoint | Engine, cluster, database, and environment |
+| Principal | DB role, user, workload identity, or certificate identity |
+| Credential type | Password, token, certificate, IAM, or integrated auth |
+| Owner | Technical/business team and accountable individual |
+| Consumers | API, worker, migration, backup, monitoring, or operator |
+| Secret source | Secret manager, workload identity provider, or certificate authority |
+| Delivery method | API, agent, sidecar, file mount, environment, or proxy |
+| Permissions | CONNECT, schema/table/column, procedures, admin, and role memberships |
+| Network path | Private endpoint, proxy, subnet, TLS hops, and allowed sources |
+| TLS / certificate | CA, hostname verification, client cert, and expiry |
+| Rotation | Cadence, trigger, overlap, automation, and last rotated |
+| Revocation | Disable role, revoke token/cert, terminate sessions, and owner |
+| Exposure locations | Repos, CI/CD, images, logs, dumps, backups, and workstations |
+| Audit / monitoring | Logins, failed auth, role changes, query audits, and alerts |
+| Lifecycle | Proposed, active, rotating, revoked, or retired |
+| Evidence / last verified | Secret reference, policy, test, audit, and verification date |
 
-Không ghi password, token, private key, connection string nguyên văn hoặc nội dung secret. Dùng secret identifier/version và tham chiếu đến hệ thống được bảo vệ. Nếu credential dùng chung giữa nhiều consumer, ghi rõ dependency và kế hoạch tách; không che vấn đề bằng một owner chung.
+Never record passwords, tokens, private keys, raw connection strings, or secret contents. Use secret identifiers/versions and references to protected systems. If a credential is shared across multiple consumers, document dependencies and a separation plan; do not hide the issue behind a single generic owner.
 
-## Quy trình khám phá và đánh giá database credential
+## Workflow for discovering and assessing database credentials
 
-### 1. Xác định phạm vi data store
+### 1. Define Data Store Scope
 
-Liệt kê database cluster, instance, endpoint, account/project, region, môi trường, replica và proxy. Xác định loại dữ liệu, owner và các hệ thống kết nối. Bao gồm managed database, self-hosted database, cache hoặc data service có cơ chế credential riêng nếu nằm trong phạm vi.
+List database clusters, instances, endpoints, accounts/projects, regions, environments, replicas, and proxies. Identify data types, owners, and connecting systems. Include managed databases, self-hosted databases, caches, or data services with separate credential mechanisms if in scope.
 
-### 2. Khám phá principal và consumer
+### 2. Discover Principals and Consumers
 
-Đối chiếu DB users/roles, cloud IAM binding, secret manager, application config, deployment manifest, CI/CD, migration, backup và monitoring. Ghi principal nào được dùng bởi workload nào. Không chỉ dựa vào tên role hoặc tên secret; xác minh bằng cấu hình và audit.
+Cross-check DB users/roles, cloud IAM bindings, secret managers, application configs, deployment manifests, CI/CD, migrations, backups, and monitoring. Record which principal is used by which workload. Do not rely solely on role or secret names; verify via configurations and audits.
 
-### 3. Truy vết nguồn và đường phân phối secret
+### 3. Trace Secret Sources and Distribution Paths
 
-Xác định credential được tạo ở đâu, ai có quyền đọc, cách đưa vào runtime, cache bao lâu và những nơi có thể ghi ra bản sao. Kiểm tra source repository, image build, deployment, environment, file mount, logs, traces và backup theo quyền được phê duyệt.
+Determine where credentials are created, who can read them, how they enter runtime, how long they are cached, and where copies may be written. Inspect source repositories, image builds, deployments, environments, file mounts, logs, traces, and backups under approved permissions.
 
-### 4. Đánh giá authentication và network
+### 4. Assess Authentication and Network Paths
 
-Xác minh password/token/certificate, issuer, audience, expiry, TLS, hostname verification, private endpoint và proxy. Kiểm tra credential có thể được dùng từ mạng hoặc workload ngoài dự kiến không.
+Verify passwords/tokens/certificates, issuers, audiences, expirations, TLS, hostname verification, private endpoints, and proxies. Check whether credentials can be used from unintended networks or workloads.
 
-### 5. Đánh giá quyền DB
+### 5. Assess DB Privileges
 
-Đối chiếu role membership, CONNECT, schema/table/column, procedure, DDL, replication, admin và quyền tạo role. So sánh quyền với nhiệm vụ thực tế của consumer. Xác định runtime có dùng migration hoặc DBA credential không.
+Review role memberships, CONNECT, schema/table/column grants, procedures, DDL, replication, admin, and role-creation rights. Compare privileges against actual consumer tasks. Check whether runtime uses migration or DBA credentials.
 
-### 6. Kiểm tra rotation và revocation
+### 6. Inspect Rotation and Revocation
 
-Xem last rotated, expiry, owner, overlap, secret version, connection pool và session lifetime. Xác minh quy trình khi secret bị lộ, workload bị xóa hoặc principal không còn sử dụng. Kiểm tra credential cũ đã bị vô hiệu hóa sau rotation chưa.
+Review last rotated date, expiry, owner, overlap, secret versions, connection pools, and session lifetimes. Verify procedures for exposed secrets, deleted workloads, or retired principals. Confirm old credentials are disabled after rotation.
 
-### 7. Kiểm thử an toàn
+### 7. Safe Testing
 
-Dùng principal và database thử nghiệm. Xác minh consumer chỉ kết nối bằng identity được cấp, chỉ đọc/ghi đối tượng cần thiết, TLS xác minh server, token hết hạn bị từ chối và credential bị thu hồi không thể tạo kết nối mới. Không thử đoán password, trích xuất dữ liệu thật hoặc dùng credential production ngoài phạm vi.
+Use test principals and test databases. Confirm consumers connect only with issued identities, read/write only required objects, TLS verifies the server, expired tokens are rejected, and revoked credentials cannot open new connections. Never guess passwords, extract real data, or use production credentials out of scope.
 
-### 8. Ghi nhận, ưu tiên và cập nhật inventory
+### 8. Document, Prioritize, and Update the Inventory
 
-Ghi credential ID, principal, consumer, secret source, permission, network, rotation, exposure location, owner, evidence và mức ưu tiên. Theo dõi remediation và cập nhật khi thêm service, đổi database, thay secret provider hoặc điều chỉnh quyền.
+Record credential ID, principal, consumers, secret source, permissions, network, rotation, exposure locations, owner, evidence, and priority. Track remediation and update whenever adding services, changing databases, switching secret providers, or adjusting permissions.
 
-## Ví dụ: tách credential cho Orders API và migration
+## Example: separating credentials for Orders API and migrations
 
-Một nền tảng SaaS có Orders API xử lý request và một pipeline triển khai schema. Cả hai kết nối đến PostgreSQL nhưng có mục đích khác nhau.
+A SaaS platform has an Orders API serving requests and a pipeline deploying schema changes. Both connect to PostgreSQL for different purposes.
 
-| Thành phần | Danh tính | Quyền | Nơi cấp credential |
+| Component | Identity | Permissions | Credential Source |
 |---|---|---|---|
-| Orders API runtime | orders_runtime | CONNECT, quyền DML tối thiểu trên bảng nghiệp vụ | Workload identity/secret provider của runtime |
-| Migration pipeline | orders_migrator | DDL cần thiết trong cửa sổ triển khai | CI/CD deploy identity và secret ngắn hạn |
-| Reporting worker | orders_report | SELECT trên view báo cáo được phép | Workload identity riêng |
-| DBA | Danh tính cá nhân | Quyền quản trị theo JIT/approval | Identity provider với MFA |
+| Orders API runtime | orders_runtime | CONNECT, minimal DML on business tables | Runtime workload identity/secret provider |
+| Migration pipeline | orders_migrator | Required DDL during deployment windows | CI/CD deploy identity and short-lived secret |
+| Reporting worker | orders_report | SELECT on approved reporting views | Dedicated workload identity |
+| DBA | Personal identity | Administrative privileges via JIT/approval | Identity provider with MFA |
 
-Luồng runtime:
+Runtime flow:
 
-1. Orders API chạy bằng workload identity riêng.
-2. Workload identity được phép lấy credential/token chỉ dành cho database orders.
-3. DB client kết nối qua private endpoint và TLS có xác minh certificate.
-4. Database xác thực principal orders_runtime.
-5. Role chỉ được thao tác trên schema/table cần thiết.
-6. Ứng dụng không log connection string hoặc secret.
-7. Connection pool được refresh/đóng theo vòng đời credential.
+1. Orders API runs under its own workload identity.
+2. That workload identity is authorized to fetch credentials/tokens scoped solely to the orders database.
+3. The DB client connects over a private endpoint with TLS and certificate verification.
+4. The database authenticates the `orders_runtime` principal.
+5. The role can access only required schemas/tables.
+6. The application never logs connection strings or secrets.
+7. Connection pools refresh/close in line with credential lifetimes.
 
-Luồng migration:
+Migration flow:
 
-1. Pipeline được kích hoạt bởi release đã được phê duyệt.
-2. CI/CD identity lấy credential migration trong thời gian ngắn.
-3. Migration job chạy với role DDL riêng.
-4. Job ghi audit migration ID, actor, version và kết quả.
-5. Credential hết hạn hoặc bị thu hồi sau cửa sổ triển khai.
-6. Runtime không được đọc hoặc sử dụng migration secret.
+1. The pipeline is triggered by an approved release.
+2. The CI/CD identity obtains short-lived migration credentials.
+3. The migration job runs under a dedicated DDL role.
+4. The job logs an audit trail of migration ID, actor, version, and result.
+5. The credential expires or is revoked after the deployment window.
+6. Runtime cannot read or use migration secrets.
 
-Thiết kế này giảm khả năng một lỗi trong API runtime biến thành quyền sửa schema hoặc quản trị database. Cần kiểm tra rằng role migration không được gắn nhầm vào deployment runtime và pipeline không lưu credential trong artifact.
+This design reduces the chance that a bug in the API runtime escalates into schema modification or database administration privileges. Verify that the migration role is not accidentally attached to the runtime deployment and that the pipeline does not persist credentials in artifacts.
 
-## Ưu tiên rủi ro database credential
+## Prioritizing database credential risks
 
-Các yếu tố cần xem xét khi xếp hạng:
+Factors to consider when ranking:
 
-- Credential có quyền superuser, owner, DDL, replication hoặc đọc toàn bộ dữ liệu không?
-- Credential được dùng bởi Internet-facing service, workload có SSRF hoặc máy phát triển không?
-- Secret có trong Git, image, log, backup hoặc ticket không?
-- Có nhiều consumer dùng chung principal hoặc password không?
-- Credential có thời hạn dài, không owner hoặc không rotation không?
-- Secret manager/IAM policy có cho phép workload đọc secret của service khác không?
-- DB endpoint có thể truy cập từ mạng không cần thiết không?
-- TLS verification có bị tắt hoặc trust bundle không được quản lý không?
-- Có audit login, role change, query hoặc secret access không?
-- Credential đã rotate nhưng session/pool cũ vẫn tồn tại không?
+- Does the credential hold superuser, owner, DDL, replication, or full-read access?
+- Is the credential used by an Internet-facing service, a workload vulnerable to SSRF, or developer machines?
+- Is the secret present in Git, images, logs, backups, or tickets?
+- Do multiple consumers share a principal or password?
+- Is the credential long-lived, ownerless, or unrotated?
+- Do secret manager/IAM policies allow a workload to read other services' secrets?
+- Is the DB endpoint reachable from unnecessary networks?
+- Is TLS verification disabled or the trust bundle unmanaged?
+- Are logins, role changes, queries, and secret accesses audited?
+- Was the credential rotated while old sessions/pools remain active?
 
-| Mức ưu tiên | Dấu hiệu gợi ý | Hành động |
+| Priority | Indicative Signals | Action |
 |---|---|---|
-| Khẩn cấp | Credential đặc quyền bị lộ hoặc principal không xác định có thể truy cập dữ liệu nhạy cảm | Thu hồi/disable, đóng session cần thiết, điều tra audit và đánh giá dữ liệu bị ảnh hưởng |
-| Cao | Runtime dùng credential chung/quyền rộng, secret nằm trong repo/image/log hoặc không có owner | Tách principal, chuyển secret provider, giảm quyền và rotate |
-| Trung bình | Rotation, TLS, inventory hoặc audit chưa đầy đủ nhưng chưa thấy exposure trực tiếp | Hoàn thiện kiểm soát và xác minh theo thời hạn |
-| Thấp | Identity riêng, quyền tối thiểu, credential ngắn hạn/được quản lý và có audit | Duy trì rà soát định kỳ |
+| Critical | Privileged credential exposed or unknown principal able to access sensitive data | Revoke/disable, close necessary sessions, investigate audits, and assess impacted data |
+| High | Runtime uses shared/broad credentials, secret in repo/image/logs, or no owner | Separate principals, migrate to secret provider, reduce privileges, and rotate |
+| Medium | Rotation, TLS, inventory, or auditing incomplete without direct exposure observed | Complete controls and verify on schedule |
+| Low | Dedicated identity, least privilege, short-lived/managed credentials, and auditing in place | Maintain periodic reviews |
 
-Đây là khung tham khảo. Mức ưu tiên thực tế cần dựa trên độ nhạy dữ liệu, quyền hiệu lực, khả năng truy cập, bằng chứng sử dụng credential và phạm vi bản sao secret.
+This is a reference framework. Actual prioritization should reflect data sensitivity, effective privileges, reachability, evidence of credential use, and the spread of secret copies.
 
-## Kiểm thử và xác minh sau khắc phục
+## Testing and verification after remediation
 
-Kiểm thử nên chứng minh cả authentication, authorization và vòng đời credential:
+Testing should prove authentication, authorization, and credential lifecycle controls:
 
-- Principal hợp lệ kết nối được đến đúng database/endpoint.
-- Principal không được cấp quyền bị từ chối.
-- Runtime không thể dùng migration hoặc DBA credential.
-- Role không thể đọc/ghi bảng, schema hoặc tenant ngoài quyền.
-- Token sai issuer/audience, hết hạn hoặc certificate không hợp lệ bị từ chối.
-- Client xác minh server certificate và hostname.
-- Secret không xuất hiện trong source, image layer, log, trace, command line hoặc artifact.
-- Workload chỉ đọc được secret được gán cho nó.
-- Rotation chuyển consumer sang credential mới và credential cũ bị thu hồi.
-- Connection pool tạo connection mới bằng credential mới và xử lý session cũ theo kế hoạch.
-- Revocation ngăn kết nối mới; session đang mở được xử lý theo chính sách sự cố.
-- Backup, dump, DLQ hoặc snapshot chứa credential được bảo vệ và có retention.
-- Audit cho phép truy vết principal, thời điểm, nguồn kết nối và thay đổi quyền.
+- Valid principals connect to the intended database/endpoint.
+- Unauthorized principals are rejected.
+- Runtime cannot use migration or DBA credentials.
+- Roles cannot read/write tables, schemas, or tenants outside their grants.
+- Tokens with wrong issuer/audience, expired tokens, or invalid certificates are rejected.
+- Clients verify server certificates and hostnames.
+- Secrets do not appear in source, image layers, logs, traces, command lines, or artifacts.
+- Workloads can read only secrets assigned to them.
+- Rotation transitions consumers to new credentials and revokes old ones.
+- Connection pools open new connections with new credentials and handle existing sessions as planned.
+- Revocation blocks new connections; active sessions are handled per incident policy.
+- Backups, dumps, DLQs, or snapshots containing credentials are protected and under retention.
+- Audits trace principal, timestamp, connection source, and privilege changes.
 
-Dùng database thử nghiệm, principal giả lập và dữ liệu không nhạy cảm. Không thử brute force, password spraying hoặc trích xuất dữ liệu production. Nếu phát hiện secret production trong repository/log, không sao chép nó vào báo cáo; ghi vị trí tham chiếu, thu hồi theo quy trình và bảo toàn bằng chứng cần thiết.
+Use test databases, mock principals, and non-sensitive data. Never run brute-force attacks, password spraying, or production data extraction. If a production secret is discovered in a repository or log, do not copy it into reports; record the reference location, revoke it per procedure, and preserve necessary evidence.
 
-## Duy trì inventory theo vòng đời
+## Maintaining the inventory across the lifecycle
 
-Database credential thay đổi khi thêm service, thay database, di chuyển cloud, thay secret manager hoặc điều chỉnh role. Cần cập nhật inventory khi:
+Database credentials change when services are added, databases change, workloads move clouds, secret managers change, or roles are adjusted. Update the inventory when:
 
-- Thêm database, replica, proxy, schema hoặc endpoint.
-- Thêm hoặc xóa workload, migration job, backup agent, reporting consumer hoặc integration.
-- Tạo principal/role mới hoặc thay role membership.
-- Thay password, certificate, token issuer, audience hoặc workload identity.
-- Thay secret manager, CSI driver, Kubernetes Secret hoặc cách phân phối credential.
-- Thay quyền DB, network route, private endpoint hoặc TLS policy.
-- Thay connection pool, token refresh, session lifetime hoặc proxy.
-- Phát hiện secret trong Git, image, CI log, dump, trace hoặc workstation.
-- Rotate, revoke, disable hoặc retire credential.
+- Adding databases, replicas, proxies, schemas, or endpoints.
+- Adding or removing workloads, migration jobs, backup agents, reporting consumers, or integrations.
+- Creating new principals/roles or modifying role memberships.
+- Changing passwords, certificates, token issuers, audiences, or workload identities.
+- Changing secret managers, CSI drivers, Kubernetes Secrets, or credential delivery methods.
+- Changing DB privileges, network routes, private endpoints, or TLS policies.
+- Changing connection pools, token refreshes, session lifetimes, or proxies.
+- Discovering secrets in Git, images, CI logs, dumps, traces, or workstations.
+- Rotating, revoking, disabling, or retiring credentials.
 
-Đưa secret scanning, dependency review và permission review vào CI/CD. Không chỉ kiểm tra file hiện tại; cần theo dõi Git history và artifact. Khi một service ngừng hoạt động, thu hồi DB role, secret access, IAM binding, certificate và network rule; xác minh không còn session hoặc consumer hợp lệ.
+Integrate secret scanning, dependency reviews, and permission reviews into CI/CD. Do not check only current files; monitor Git history and artifacts. When a service is retired, revoke its DB roles, secret access, IAM bindings, certificates, and network rules; verify no active sessions or consumers remain.
 
-Các chỉ số hữu ích gồm tỷ lệ credential có owner, tỷ lệ workload có principal riêng, tỷ lệ dùng short-lived identity, số credential đặc quyền, số credential quá hạn rotation, số secret phát hiện trong repository/image/log, số consumer dùng credential chung, thời gian thu hồi sau sự cố và tỷ lệ database connection dùng TLS verification.
+Useful metrics include percentage of credentials with owners, percentage of workloads with dedicated principals, percentage using short-lived identities, count of privileged credentials, count of overdue rotations, secrets detected in repos/images/logs, consumers sharing credentials, revocation time after incidents, and percentage of database connections enforcing TLS verification.
 
-## Những nhầm lẫn thường gặp
+## Common misconceptions
 
-- **Credential chỉ là password.** Certificate, token, IAM identity, Kerberos ticket và connection string cũng có thể là credential hoặc chứa secret.
-- **Secret nằm trong private repository là an toàn.** Người có quyền đọc repository, fork, CI hoặc backup vẫn có thể lấy secret; Git history giữ bản cũ.
-- **Base64 là mã hóa.** Base64 chỉ là encoding; Kubernetes Secret cần encryption at rest và RBAC.
-- **Đổi password là đã thu hồi mọi truy cập.** Session, connection pool, token hoặc bản sao secret có thể vẫn còn hiệu lực.
-- **Một tài khoản DB dùng chung dễ quản lý hơn.** Nó làm mất khả năng quy trách nhiệm và tăng phạm vi ảnh hưởng khi credential bị lộ.
-- **Ứng dụng chỉ cần quyền DBA để tránh lỗi quyền.** Runtime nên có quyền nghiệp vụ tối thiểu; migration/admin dùng principal riêng.
-- **TLS bật nghĩa là server đã được xác minh.** Client cần xác minh certificate chain và hostname.
-- **Secret manager tự động làm workload an toàn.** Workload identity và policy đọc secret vẫn có thể quá rộng.
-- **Short-lived token không thể bị lạm dụng.** Token vẫn có thể bị đánh cắp và dùng trong thời hạn hiệu lực; audience và quyền phải hẹp.
-- **Rotation chỉ là thay giá trị secret.** Cần đồng bộ consumer, pool, session, backup, job và credential cũ.
-- **Không log password thì không thể lộ credential.** Connection string, token, certificate material, environment dump và trace cũng có thể tiết lộ thông tin.
-- **Database nội bộ không cần kiểm soát credential chặt.** SSRF, workload bị xâm phạm và credential trên máy phát triển có thể tạo đường truy cập.
+- **Credentials are just passwords.** Certificates, tokens, IAM identities, Kerberos tickets, and connection strings can also be credentials or contain secrets.
+- **Secrets in a private repository are safe.** Anyone with read access to the repo, forks, CI, or backups can still obtain them; Git history retains old versions.
+- **Base64 is encryption.** Base64 is only encoding; Kubernetes Secrets still need encryption at rest and RBAC.
+- **Changing a password revokes all access.** Active sessions, connection pools, tokens, or secret copies may remain valid.
+- **One shared DB account is easier to manage.** It destroys accountability and widens blast radius when credentials leak.
+- **Applications need DBA privileges to avoid permission errors.** Runtime should hold minimal business permissions; migrations/admin use separate principals.
+- **Enabling TLS means the server is verified.** Clients must verify the certificate chain and hostname.
+- **A secret manager automatically makes workloads secure.** Workload identities and secret read policies can still be overly broad.
+- **Short-lived tokens cannot be abused.** Tokens can still be stolen and used within their validity window; audiences and privileges must be narrow.
+- **Rotation is just changing the secret value.** Consumers, pools, sessions, backups, jobs, and old credentials must all be coordinated.
+- **Not logging passwords prevents credential leaks.** Connection strings, tokens, certificate material, environment dumps, and traces can also leak secrets.
+- **Internal databases do not need strict credential controls.** SSRF, compromised workloads, and developer machine credentials can create access paths.
 
-## Tự kiểm tra
+## Self-check
 
-1. Phân biệt credential, principal và permission trong kết nối database.
-2. Những vị trí nào trong vòng đời ứng dụng có thể làm lộ database credential?
-3. Static credential và short-lived workload identity có ưu/nhược điểm gì?
-4. Vì sao cần tách runtime role khỏi migration và DBA role?
-5. Kubernetes Secret base64 có ý nghĩa gì và cần thêm những kiểm soát nào?
-6. TLS encryption khác server certificate verification như thế nào?
-7. Vì sao rotation cần xử lý connection pool và session cũ?
-8. Revocation khác rotation ở mục đích và thời điểm nào?
-9. Những trường nào cần có trong Database credential inventory mà không lưu secret value?
-10. Khi phát hiện credential bị lộ, những lớp nào cần được thu hồi hoặc điều tra?
+1. Distinguish credential, principal, and permission in database connections.
+2. Where in the application lifecycle can database credentials leak?
+3. What are the pros and cons of static credentials versus short-lived workload identities?
+4. Why should runtime roles be separated from migration and DBA roles?
+5. What does base64 in Kubernetes Secrets mean, and what additional controls are required?
+6. How does TLS encryption differ from server certificate verification?
+7. Why must rotation account for connection pools and existing sessions?
+8. How does revocation differ from rotation in purpose and timing?
+9. Which fields belong in a Database Credential Inventory without storing secret values?
+10. When a credential leak is detected, which layers must be revoked or investigated?
 
-## Kết luận
+## Conclusion
 
-Database credential là đường truy cập trực tiếp đến data store và có thể xuất hiện ở nhiều thành phần từ source code, CI/CD, container, secret manager đến runtime, log và backup. Quản lý an toàn cần xác định principal và consumer, tách credential theo workload, giới hạn quyền database, bảo vệ kênh TLS, phân phối secret có kiểm soát và vận hành rotation/revocation đồng bộ với connection pool và session. Kết hợp workload identity, secret manager, least privilege, audit và inventory theo vòng đời giúp giảm khả năng credential bị lộ, bị dùng lại hoặc mở rộng thành truy cập dữ liệu ngoài phạm vi.
+Database credentials are direct access paths to data stores and can appear across many components from source code, CI/CD, containers, and secret managers to runtime, logs, and backups. Secure management requires identifying principals and consumers, isolating credentials per workload, restricting database permissions, protecting TLS channels, distributing secrets under control, and operating rotation/revocation in sync with connection pools and sessions. Combining workload identity, secret managers, least privilege, auditing, and lifecycle inventory reduces the likelihood of credentials leaking, being reused, or escalating into out-of-scope data access.

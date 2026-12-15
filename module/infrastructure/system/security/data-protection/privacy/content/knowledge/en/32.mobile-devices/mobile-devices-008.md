@@ -1,154 +1,154 @@
-# Xóa dữ liệu khi đăng xuất
+# Deleting Data on Logout
 
-> **Chương:** Ứng dụng di động và thiết bị  
-> **Module:** `SECURITY_DATA_PROTECTION_PRIVACY` — bảo vệ quyền riêng tư trong toàn bộ vòng đời dữ liệu cá nhân, từ xác định mục đích, giảm thu thập, thông báo minh bạch và quyền của chủ thể dữ liệu đến Privacy by Design, quản lý chia sẻ, lưu giữ, xóa dữ liệu và đánh giá tác động quyền riêng tư.
+> **Chapter:** Mobile Applications and Devices  
+> **Module:** `SECURITY_DATA_PROTECTION_PRIVACY` — protecting privacy across the entire personal data lifecycle, from purpose specification, data minimization, transparent notice, and data subject rights to Privacy by Design, sharing management, retention, deletion, and privacy impact assessment.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt **đăng xuất**, **thu hồi phiên**, **xóa dữ liệu trên thiết bị** và **yêu cầu xóa dữ liệu cá nhân khỏi hệ thống**.
-2. Kiểm kê dữ liệu thuộc một tài khoản trong ứng dụng di động: token, cơ sở dữ liệu, file, cache, hình ảnh, WebView, notification và dữ liệu do SDK khác tạo.
-3. Thiết kế luồng đăng xuất an toàn cho cả **online, offline, nhiều tài khoản** và trường hợp ứng dụng đang có yêu cầu mạng hoặc tác vụ nền.
-4. Thực hiện xóa dữ liệu đúng **phạm vi tài khoản** trên Android/iOS, giảm khả năng phục hồi dữ liệu sau đăng xuất.
-5. Xử lý những giới hạn của backup, đồng bộ đám mây, khóa mã hóa và dữ liệu đã gửi tới bên thứ ba.
-6. Viết tiêu chí kiểm thử chứng minh người dùng trước không còn dữ liệu trong ứng dụng sau khi đăng xuất hoặc chuyển tài khoản.
+1. Distinguish **logout**, **session revocation**, **on-device data deletion**, and **personal data deletion requests across the system**.
+2. Inventory account-owned data in a mobile app: tokens, databases, files, caches, images, WebViews, notifications, and SDK-generated data.
+3. Design safe logout flows covering **online, offline, multi-account**, and active network requests or background tasks.
+4. Execute **account-scoped** data deletion on Android/iOS, reducing post-logout data recovery risks.
+5. Address limitations of backups, cloud sync, encryption keys, and data already sent to third parties.
+6. Write test criteria proving a previous user's data no longer remains accessible in the app after logout or account switching.
 
-## 2. Hiểu đúng ý nghĩa của đăng xuất
+## 2. Understanding What Logout Truly Means
 
-Đăng xuất (*logout/sign-out*) là hành động **kết thúc quyền sử dụng một phiên trong ứng dụng**. Với thiết bị có thể được chia sẻ, bị thất lạc hoặc chuyển chủ, đăng xuất còn cần khiến dữ liệu cá nhân thuộc phiên cũ **không tiếp tục hiển thị hoặc truy cập được qua ứng dụng**.
+Logout (*sign-out*) is the action of **ending authority to use a session inside an application**. On devices that may be shared, lost, or transferred, logout must also ensure personal data from the prior session **is no longer displayed or accessible through the app**.
 
-Cần phân biệt bốn thao tác:
+Distinguish four operations:
 
-| Thao tác | Mục tiêu | Có xóa toàn bộ dữ liệu người dùng ở máy chủ không? |
+| Operation | Goal | Does It Delete All User Data on the Server? |
 |---|---|---|
-| **Đăng xuất cục bộ** | Ngừng sử dụng tài khoản trên thiết bị; xóa hoặc vô hiệu dữ liệu phiên và bản sao cục bộ | Không |
-| **Thu hồi phiên/token** | Máy chủ từ chối refresh token, session ID hoặc credential bị thu hồi theo chính sách | Không; chủ yếu thay đổi quyền xác thực |
-| **Xóa dữ liệu cá nhân trên thiết bị** | Loại bỏ cache, database, file, khóa, thông báo và bản sao gắn với tài khoản | Không tự động |
-| **Xóa tài khoản / thực hiện quyền xóa dữ liệu** | Xử lý dữ liệu trên backend, bên xử lý và các bản sao theo căn cứ, ngoại lệ và pháp luật áp dụng | Có thể bao gồm xóa, hạn chế hoặc giữ phần có căn cứ; cần quy trình riêng |
+| **Local logout** | Stop using the account on the device; delete or invalidate session data and local copies | No |
+| **Session / token revocation** | Server rejects revoked refresh tokens, session IDs, or credentials per policy | No; primarily changes authentication state |
+| **On-device personal data deletion** | Remove caches, databases, files, keys, notifications, and copies tied to the account | Not automatically |
+| **Account deletion / exercising erasure rights** | Process data across backends, processors, and copies per legal bases, exceptions, and applicable law | May include deletion, restriction, or justified retention; requires a separate workflow |
 
-**Một lỗi thiết kế thường gặp:** chỉ xóa màn hình hoặc chuyển về trang đăng nhập rồi gọi đó là logout. Token vẫn còn trong `Keychain`, `SharedPreferences` hoặc cơ sở dữ liệu; cache vẫn có danh sách giao dịch và ảnh nhạy cảm; tác vụ nền có thể tiếp tục tải dữ liệu hoặc hiển thị push.
+**A common design flaw:** merely clearing the UI or navigating back to the login screen and calling it logout. Tokens linger in `Keychain`, `SharedPreferences`, or databases; caches retain transaction lists and sensitive photos; background tasks keep fetching data or displaying pushes.
 
-**Một nhầm lẫn khác:** “Đăng xuất” đồng nghĩa “xóa tài khoản”. Đây là hai chức năng có ý nghĩa khác nhau và phải được giải thích minh bạch trong giao diện, chính sách lưu giữ và hướng dẫn quyền chủ thể dữ liệu.
+**Another confusion:** equating "logout" with "account deletion". These are distinct features with different meanings and must be transparently explained in the UI, retention policies, and data subject rights guides.
 
-### 2.1. Ví dụ thực tế
+### 2.1. Real-World Example
 
-Người A đăng nhập ứng dụng ngân hàng thử nghiệm trên một máy tính bảng dùng chung. Sau khi bấm Đăng xuất, ứng dụng trở về trang đăng nhập. Người B mở lại ứng dụng hoặc trình xem tệp cục bộ và thấy ảnh chứng từ, lịch sử giao dịch, thông báo cũ hoặc dữ liệu gợi ý tìm kiếm của A.
+User A logs into a banking demo app on a shared tablet. After tapping Logout, the app returns to the login screen. User B reopens the app or a local file viewer and sees A's receipt photos, transaction history, old notifications, or search suggestions.
 
-Mặc dù giao diện không còn đăng nhập, việc xử lý dữ liệu khi đăng xuất **chưa hoàn tất**. Yêu cầu của bài này là đánh giá dữ liệu qua **mọi nơi lưu và mọi luồng thực thi**, không chỉ trạng thái của một màn hình.
+Although the UI appears signed out, logout data handling is **incomplete**. This lesson requires assessing data across **every storage location and execution path**, not just a single screen's state.
 
-## 3. Mô hình đe dọa và phạm vi bảo vệ
+## 3. Threat Model and Protection Scope
 
-Trước khi chọn API xóa, hãy xác định điều kiện cần bảo vệ:
+Before choosing deletion APIs, define what must be protected:
 
-- **Người dùng kế tiếp cùng thiết bị:** không thấy dữ liệu tài khoản trước qua UI, cache, lịch sử màn hình, file đã tải hoặc thông báo.
-- **Ứng dụng bị đóng hoặc mất mạng khi logout:** sau khi khởi động lại, hệ thống không tự vào lại phiên cũ chỉ vì trạng thái chưa đồng bộ.
-- **Yêu cầu mạng đến muộn:** response, callback và tác vụ nền thuộc phiên trước không ghi lại dữ liệu sau khi đã xóa.
-- **Thiết bị bị mất hoặc người không có quyền truy cập:** giảm nguy cơ dùng lại token và đọc dữ liệu được lưu ở vùng ứng dụng.
-- **Ứng dụng có nhiều tài khoản:** đăng xuất A không làm lộ A cho B, đồng thời không xóa dữ liệu hợp lệ của B nếu sản phẩm hỗ trợ nhiều tài khoản.
-- **Dữ liệu đã tới backend và đối tác:** ứng dụng cần giới hạn kết nối và xử lý quyền của người dùng theo quy trình; xóa trên thiết bị không làm biến mất dữ liệu phía server.
+- **Next user on the same device:** sees none of the previous account's data via UI, caches, screen history, downloaded files, or notifications.
+- **App closed or offline during logout:** upon restart, the system never auto-resumes the old session due to unsynced state.
+- **Late-arriving network requests:** responses, callbacks, and background tasks from the old session never re-write data after deletion.
+- **Lost device or unauthorized holder:** lowers risks of token reuse and reading data stored in app areas.
+- **Multi-account apps:** logging out A never exposes A to B, while preserving B's valid data if multi-account is supported.
+- **Data already sent to backends and partners:** the app must bound connections and honor user rights via workflows; local deletion does not erase server data.
 
-Phạm vi an toàn còn tùy khả năng truy cập của đối tượng: người dùng thường, người có quyền hệ điều hành, thiết bị đã root/jailbreak, bản sao lưu hoặc công cụ phân tích pháp chứng. **Không cam kết xóa vật lý tuyệt đối khỏi mọi chip nhớ** nếu không có cơ chế và bằng chứng phù hợp. Mục tiêu thực tế là **loại bỏ dữ liệu qua API hệ thống được hỗ trợ, hủy khóa mã hóa khi thích hợp, thu hồi truy cập và kiểm soát bản sao**.
+Security scope also depends on adversary access: ordinary users, OS-privileged actors, rooted/jailbroken devices, backups, or forensic tools. **Never promise absolute physical erasure from every memory chip** without matching mechanisms and proof. The practical goal is **removing data via supported OS APIs, destroying encryption keys when appropriate, revoking access, and controlling copies**.
 
-## 4. Kiểm kê dữ liệu thuộc một tài khoản
+## 4. Inventorying Account-Owned Data
 
-Dữ liệu có thể nằm ở nhiều lớp; xóa token là chưa đủ. Bảng sau giúp xác định nơi lưu và chủ chịu trách nhiệm.
+Data spans many layers; deleting tokens alone is insufficient. The table below identifies storage places and responsibilities.
 
-| Nơi lưu / kênh | Ví dụ dữ liệu | Cần làm gì khi đăng xuất? |
+| Storage / Channel | Data Examples | What to Do on Logout? |
 |---|---|---|
-| Bộ nhớ ứng dụng (in-memory state) | Profile, đơn hàng, tìm kiếm gần đây, nội dung form | Xóa state và tham chiếu; chuyển UI tới trạng thái chưa xác thực |
-| Vùng lưu thông tin xác thực | Access/refresh token, session ID, khóa bí mật, credential của SDK | Thu hồi phía server khi có thể; xóa đúng mục trong Android Keystore/Keychain hoặc kho tương ứng |
-| Cấu hình cục bộ | `SharedPreferences`, Jetpack DataStore, `UserDefaults` | Xóa khóa gắn với tài khoản; giữ tùy chọn chung không nhạy cảm nếu thích hợp |
-| Cơ sở dữ liệu | Room/SQLite, Core Data, SwiftData, Realm | Xóa các hàng thuộc tài khoản hoặc database riêng cho tài khoản; xử lý WAL/shm, bản sao và khóa |
-| File riêng của ứng dụng | PDF, ảnh, video, file tạm, tài liệu tải xuống | Xóa theo namespace/account và kiểm tra file tạm/bản xuất |
-| Cache | Ảnh, HTTP cache, thumbnail, offline pages, search cache | Xóa cache gắn với tài khoản; không để dữ liệu A hiển thị với B |
-| WebView/embedded browser | Cookie, localStorage, IndexedDB, website data | Xóa session và dữ liệu site liên quan theo phạm vi; tính đến SSO và các origin khác |
-| Công việc nền | Upload/download, đồng bộ, retry queue, background fetch | Hủy hoặc ngăn tác vụ tiếp tục dùng credential; chặn ghi lại dữ liệu sau logout |
-| Thông báo | Nội dung push, local notification, badge, màn hình khóa | Hủy thông báo liên quan, làm sạch nội dung cũ và cập nhật ánh xạ push trên server |
-| Dịch vụ/SDK bên thứ ba | Analytics ID, crash breadcrumbs, hỗ trợ khách hàng, chat, map | Gọi logout/reset nếu SDK hỗ trợ; tránh định danh cũ gắn với tài khoản mới |
-| Bộ nhớ nằm ngoài vùng riêng ứng dụng | File chia sẻ, Downloads, media gallery, share sheet | Xác định quyền kiểm soát thật; dọn file do ứng dụng tạo trong phạm vi được cấp và giải thích giới hạn |
-| Backup/sync | Cloud backup, backup hệ điều hành, bản sao do SDK tạo | Áp dụng quy tắc loại khỏi backup, mã hóa và xử lý restore khi có trạng thái logout |
+| In-memory app state | Profiles, orders, recent searches, form contents | Clear state and references; switch UI to unauthenticated state |
+| Credential storage | Access/refresh tokens, session IDs, secret keys, SDK credentials | Revoke server-side when possible; delete exact entries in Android Keystore/Keychain or equivalent |
+| Local config | `SharedPreferences`, Jetpack DataStore, `UserDefaults` | Delete account-linked keys; keep non-sensitive global settings if appropriate |
+| Databases | Room/SQLite, Core Data, SwiftData, Realm | Delete account rows or per-account DB; handle WAL/shm, copies, and keys |
+| App-private files | PDFs, photos, videos, temp files, downloads | Delete by account namespace and check temp/exported files |
+| Caches | Images, HTTP cache, thumbnails, offline pages, search cache | Delete account-linked caches; never show A's data to B |
+| WebView / embedded browser | Cookies, localStorage, IndexedDB, website data | Clear relevant session and site data in scope; account for SSO and other origins |
+| Background work | Uploads/downloads, sync, retry queues, background fetch | Cancel or isolate tasks using old credentials; block post-logout writes |
+| Notifications | Push content, local notifications, badges, lock screen | Cancel related notifications, clear stale content, update push mapping on server |
+| Third-party services / SDKs | Analytics IDs, crash breadcrumbs, support chat, maps | Call logout/reset if SDK supports it; prevent old IDs attaching to new accounts |
+| Storage outside app-private area | Shared files, Downloads, media gallery, share sheets | Determine real control; clean app-created files within permitted scope and explain limits |
+| Backup / sync | Cloud backups, OS backups, SDK-created copies | Apply backup exclusions, encryption, and handle restore in logged-out state |
 
-**Quan trọng:** không có API “xóa sạch mọi dữ liệu của tài khoản A” dùng chung cho tất cả SDK và hệ điều hành. Phải quản lý **inventory dữ liệu** theo nền tảng, phiên bản ứng dụng và các tích hợp đang hoạt động.
+**Important:** there is no universal "wipe all of Account A's data" API across every SDK and OS. Maintain a **data inventory** per platform, app version, and active integration.
 
-### 4.1. Nhãn sở hữu và phạm vi xóa
+### 4.1. Ownership Labels and Deletion Scope
 
-Mỗi nhóm dữ liệu nên được phân loại:
+Classify every data group:
 
-- **`account-scoped`:** chỉ thuộc tài khoản hiện tại; xóa hoặc không cho đọc sau logout tài khoản đó.
-- **`session-scoped`:** chỉ thuộc lần đăng nhập, ví dụ token, khóa tạm và trạng thái form; hủy khi phiên kết thúc.
-- **`device-scoped`:** cấu hình giao diện không nhận dạng người dùng hoặc đăng ký thiết bị; chỉ giữ khi không làm lộ tài khoản.
-- **`shared-but-sensitive`:** cache hoặc SDK có thể chứa dữ liệu nhiều tài khoản; cần xóa theo tài khoản hoặc thiết kế tách vùng từ đầu.
-- **`server-retained`:** dữ liệu đã gửi lên backend có vòng đời và căn cứ riêng; không nằm trong hiệu lực của một lệnh xóa file local.
+- **`account-scoped`:** belongs solely to the current account; delete or block reads after that account logs out.
+- **`session-scoped`:** belongs only to one login session, e.g., tokens, ephemeral keys, and form state; destroy when session ends.
+- **`device-scoped`:** non-identifying UI settings or device registrations; retain only if they do not expose accounts.
+- **`shared-but-sensitive`:** caches or SDKs that may hold multi-account data; purge by account or isolate namespaces upfront.
+- **`server-retained`:** data already sent to backends has separate lifecycles and bases; unaffected by a local file deletion call.
 
-Một khóa tên `last_opened_profile` có thể nhìn giống device preference nhưng thật ra chứa ID và tên người dùng. **Phân loại theo nội dung và khả năng liên kết**, không theo tên khóa.
+A key named `last_opened_profile` might look like a device preference yet actually hold a user ID and name. **Classify by content and linkability**, not key name.
 
-## 5. Thiết kế nguyên tắc cốt lõi cho logout
+## 5. Core Design Principles for Logout
 
-1. **Chặn truy cập ngay:** khi người dùng yêu cầu logout, chuyển trạng thái xác thực sang `logging_out` hoặc `signed_out` để UI không hiển thị dữ liệu mới.
-2. **Ngắt đường tạo dữ liệu mới:** hủy hoặc cô lập request, stream, subscription và task nền của phiên cũ.
-3. **Thu hồi quyền phía server:** gọi endpoint thu hồi phiên/refresh token khi có kết nối và thiết kế hỗ trợ.
-4. **Xóa local theo phạm vi:** token, khóa, database, file, cache, WebView, notification và state thuộc tài khoản.
-5. **Ngăn phục hồi ngoài ý muốn:** khi request cũ hoàn tất, không được ghi lại dữ liệu; khi app khởi động, không tự phục hồi tài khoản đã logout.
-6. **Ghi nhận lỗi phù hợp:** nếu không thể thu hồi phiên phía server do offline, vẫn khóa và xóa dữ liệu local; thông báo chính xác về giới hạn thay vì tuyên bố đã thu hồi ở mọi thiết bị.
-7. **Kiểm tra đường đi khác:** đổi tài khoản, phiên hết hạn, remote logout, vô hiệu tài khoản hoặc rút quyền cũng phải dùng cơ chế dọn dữ liệu tương đương.
+1. **Block access immediately:** when logout is requested, transition auth state to `logging_out` or `signed_out` so UI renders no more account data.
+2. **Cut off new data creation:** cancel or isolate requests, streams, subscriptions, and background tasks from the old session.
+3. **Revoke server-side authority:** call session/refresh-token revocation endpoints when connected and supported by design.
+4. **Scoped local deletion:** purge tokens, keys, databases, files, caches, WebViews, notifications, and account state.
+5. **Prevent accidental resurrection:** late requests must not write data back; app restarts must not auto-restore logged-out accounts.
+6. **Handle errors honestly:** if offline prevents server revocation, still lock and wipe local data; report limits accurately instead of claiming global revocation.
+7. **Cover alternate paths:** account switching, session expiry, remote logout, account disablement, or permission revocation must trigger equivalent cleanup.
 
-### 5.1. Luồng tham khảo
+### 5.1. Reference Flow
 
 ```mermaid
 sequenceDiagram
-    actor User as Người dùng
-    participant UI as Ứng dụng/UI
+    actor User as User
+    participant UI as App / UI
     participant Session as Session Coordinator
     participant API as Backend Auth
     participant Local as Local Data Stores
     participant BG as Background Workers / SDK
-    User->>UI: Nhấn Đăng xuất
+    User->>UI: Taps Logout
     UI->>Session: logout(accountId)
-    Session->>Session: Đánh dấu phiên cũ không còn hợp lệ
-    Session->>UI: Xóa dữ liệu hiển thị, khóa màn hình riêng tư
-    Session->>BG: Hủy/cô lập tác vụ và subscription
-    Session->>API: Thu hồi phiên/token nếu có kết nối
-    alt Server xác nhận
-        API-->>Session: Phiên đã vô hiệu
-    else Offline / lỗi mạng
-        API--xSession: Chưa có xác nhận thu hồi
-        Note over Session: Bảo đảm logout local, xử lý trạng thái server riêng
+    Session->>Session: Mark old session invalid
+    Session->>UI: Clear displayed data, lock private screens
+    Session->>BG: Cancel/isolate tasks and subscriptions
+    Session->>API: Revoke session/token if online
+    alt Server confirms
+        API-->>Session: Session invalidated
+    else Offline / network error
+        API--xSession: Revocation unconfirmed
+        Note over Session: Ensure local logout, handle server state separately
     end
-    Session->>Local: Xóa credential, DB/cache/file/WebView liên quan
-    Session->>BG: Reset định danh SDK, notification và mapping
-    Session->>UI: Trạng thái chưa đăng nhập
+    Session->>Local: Delete credentials, related DB/cache/files/WebView
+    Session->>BG: Reset SDK identity, notifications, and mappings
+    Session->>UI: Unauthenticated state
 ```
 
-**Thứ tự trong thực tế có thể khác.** Ví dụ sản phẩm cần gọi revoke khi token còn tồn tại, nhưng quá trình gọi mạng không được khiến UI tiếp tục đọc dữ liệu trong lúc đợi. Nếu network lỗi, phải hoàn thành **logout cục bộ** và quản lý rủi ro token server theo cơ chế hỗ trợ. Không giữ credential vô thời hạn để “thử lại lần sau”.
+**Execution order may vary in practice.** For instance, a product may need to call revoke while the token still exists, yet network latency must never let the UI keep reading data while waiting. On network failure, complete **local logout** and manage server token risk via supported mechanisms. Never retain credentials indefinitely to "retry later".
 
-### 5.2. Invariant cần bảo đảm
+### 5.2. Invariants to Guarantee
 
-Một bộ invariant tốt để kiểm thử:
+A strong test invariant set:
 
-- Sau thời điểm logout được chấp nhận, màn hình riêng tư **không hiển thị** dữ liệu của phiên trước.
-- Mọi tác vụ của **generation/epoch phiên cũ** không còn quyền ghi vào vùng dữ liệu của tài khoản đang hoạt động.
-- Sau khi dọn xong, không còn credential hợp lệ của tài khoản trong các kho local mà ứng dụng quản lý.
-- Khi khởi động lại, app không tự đăng nhập bằng credential cũ.
-- Khi đăng nhập tài khoản B, cache, ảnh, push và analytics identity của A không xuất hiện trong B.
-- Endpoint server từ chối credential đã thu hồi khi thu hồi thành công.
-- Lỗi xóa dữ liệu được phát hiện và xử lý có kiểm soát; ứng dụng không âm thầm báo “xong” khi vẫn giữ dữ liệu nhạy cảm.
+- Once logout is accepted, private screens **never display** previous-session data.
+- Tasks from an **old session generation/epoch** lose all ability to write into active account storage.
+- After cleanup finishes, zero valid account credentials remain in app-managed local stores.
+- On relaunch, the app does not auto-authenticate using stale credentials.
+- When logging into Account B, A's caches, photos, pushes, and analytics identity never appear in B.
+- Server endpoints reject revoked credentials once revocation succeeds.
+- Deletion failures are detected and handled safely; the app never silently reports "done" while keeping sensitive data.
 
-## 6. Đăng xuất không chỉ là xóa access token
+## 6. Logout Is More Than Deleting an Access Token
 
-### 6.1. Access token, refresh token và session server
+### 6.1. Access Tokens, Refresh Tokens, and Server Sessions
 
-**Access token** thường có thời hạn ngắn và dùng để gọi API. **Refresh token** hoặc session có thể cấp token mới. Chỉ xóa access token trên thiết bị nhưng giữ refresh token thì ứng dụng vẫn có thể đăng nhập lại không mong muốn.
+**Access tokens** are typically short-lived and authorize API calls. **Refresh tokens** or sessions mint new access tokens. Deleting only the access token locally while leaving the refresh token intact lets the app silently log back in unintentionally.
 
-Cần xác định:
+Verify:
 
-- Token nào nằm trong bộ nhớ và kho bền vững.
-- Token được sao chép trong HTTP client/interceptor, WebView, nền tảng thông báo hoặc SDK không.
-- Server có endpoint thu hồi refresh token/session không; token đã cấp có bị từ chối ngay hay chỉ hết hạn tự nhiên.
-- Cách xử lý **nhiều phiên trên nhiều thiết bị**: logout trên thiết bị này hay “logout tất cả thiết bị” là hai phạm vi khác nhau.
-- Phiên liên kết SSO/OIDC có cơ chế đăng xuất của nhà cung cấp danh tính riêng hay không.
+- Which tokens live in memory and persistent storage.
+- Whether tokens are copied in HTTP clients/interceptors, WebViews, notification layers, or SDKs.
+- Whether the server offers refresh token/session revocation endpoints; whether issued tokens are rejected immediately or expire naturally.
+- Handling **multiple sessions across devices**: logging out this device vs. "log out all devices" are distinct scopes.
+- Whether SSO/OIDC federated sessions require an identity provider end-session flow.
 
-Ví dụ API minh họa:
+Illustrative API example:
 
 ```http
 POST /v1/sessions/revoke
@@ -161,36 +161,36 @@ Content-Type: application/json
 }
 ```
 
-Response thành công có thể chỉ cho biết **phiên được yêu cầu đã bị thu hồi**. Không nên ghi access token, refresh token hoặc credential trong log ứng dụng và log gateway.
+A success response may simply confirm **the requested session was revoked**. Never log access tokens, refresh tokens, or credentials in app or gateway logs.
 
-**Không kết luận “logout toàn cầu”** nếu endpoint chỉ thu hồi đúng một session. Với bearer access token tự chứa, thiết kế cần cân nhắc thời hạn ngắn, kiểm tra trạng thái thu hồi khi cần và chính sách chấp nhận token phía server.
+**Do not claim "global logout"** if the endpoint revokes only one session. With self-contained bearer access tokens, designs should use short lifetimes, session status checks/introspection where needed, and server token acceptance policies.
 
-### 6.2. Biến thể: logout khi offline
+### 6.2. Variant: Logout While Offline
 
-Trong môi trường không có mạng, ứng dụng nên:
+Without network connectivity, the app should:
 
-1. Ngay lập tức đóng quyền truy cập nội dung tài khoản trong UI và chặn hoạt động của phiên cũ.
-2. Dừng worker/queue có khả năng dùng lại credential.
-3. Xóa thông tin xác thực và dữ liệu local theo chính sách an toàn.
-4. Không hiển thị xác nhận **“đã thu hồi phiên trên máy chủ”** khi chưa có phản hồi.
-5. Dựa vào thời hạn token ngắn, khả năng revocation phía backend và quy trình ứng phó phù hợp để giới hạn rủi ro phần credential đã cấp.
+1. Immediately close UI access to account content and halt old-session activity.
+2. Stop workers/queues capable of reusing credentials.
+3. Delete credentials and local data per security policy.
+4. Never display **"session revoked on server"** without confirmation.
+5. Rely on short token lifetimes, backend revocation capabilities, and response workflows to bound risks of issued credentials.
 
-Nếu thiết kế yêu cầu thử thu hồi sau khi có mạng, phải cân nhắc **làm sao thử lại mà không giữ bí mật có thể dùng để đăng nhập**. Có thể dùng một tác vụ thu hồi giới hạn bởi backend và dữ liệu tham chiếu phi bí mật đã được thiết kế riêng, nếu backend cho phép; không mặc định lưu refresh token trong queue chờ mạng sau khi người dùng logout.
+If design requires attempting revocation upon reconnect, evaluate **how to retry without retaining a login-capable secret**. A bounded server-supported revocation job using dedicated non-login reference data may work if backend supports it; never keep refresh tokens in a retry queue by default after logout.
 
-## 7. Rủi ro bất đồng bộ: dữ liệu bị ghi trở lại sau khi xóa
+## 7. Asynchronous Risk: Data Re-Written After Deletion
 
-Đây là một trong những lỗi khó thấy nhất:
+This is one of the subtlest bugs:
 
-1. Tại `t0`, ứng dụng bắt đầu `GET /me/orders`.
-2. Tại `t1`, người dùng nhấn Đăng xuất; database và cache được xóa.
-3. Tại `t2`, response cũ trả về.
-4. Callback của request lưu lại đơn hàng vào database hoặc UI vì không kiểm tra phiên.
+1. At `t0`, the app starts `GET /me/orders`.
+2. At `t1`, the user taps Logout; database and cache are wiped.
+3. At `t2`, the stale response arrives.
+4. The request callback writes the orders back into the database or UI because it skipped checking the session.
 
-**Kết quả:** dữ liệu đã xóa lại xuất hiện; nếu người B đăng nhập ngay sau đó, B có thể thấy dữ liệu A.
+**Result:** deleted data reappears; if User B logs in immediately afterward, B may see A's data.
 
-### 7.1. Giải pháp: session generation và kho tách theo tài khoản
+### 7.1. Solution: Session Generation and Account-Partitioned Stores
 
-Mỗi phiên hoạt động có một **generation ID** hoặc số phiên nội bộ. Tác vụ phải mang generation này; trước khi cập nhật UI hay database, kiểm tra nó vẫn là phiên hiện hành.
+Every active session gets a **generation ID** or internal epoch number. Tasks capture this generation; before updating UI or databases, verify it remains the active session.
 
 ```text
 onLogin(account):
@@ -203,9 +203,9 @@ fetchOrders():
     result = await api.fetchOrders(capturedAccount)
 
     if currentAccount != capturedAccount:
-        return  // Có thể đã chuyển tài khoản
+        return  // Account may have switched
     if currentGeneration != capturedGeneration:
-        return  // Kết quả thuộc phiên cũ
+        return  // Result belongs to stale session
 
     accountScopedStore(capturedAccount).save(result)
 
@@ -216,43 +216,43 @@ logout():
     purgePreviousAccountData()
 ```
 
-Đoạn trên là **pseudocode về nguyên tắc**. Trong triển khai thực tế, thao tác kiểm tra phiên và ghi dữ liệu cần phối hợp an toàn trước cạnh tranh (*race*) — ví dụ dùng một session coordinator tuần tự, transaction phù hợp hoặc guard được kiểm tra tại đúng điểm commit. Chỉ kiểm tra một lần rồi chờ thêm một lệnh `await` trước khi ghi vẫn có thể bị race.
+This is **conceptual pseudocode**. Real implementations must synchronize session checks and writes safely against races—for example using a serialized session coordinator, transactions, or commit-time guards. Checking once and then awaiting another operation before writing can still race.
 
-**Không dựa duy nhất vào hủy request.** Cancellation có thể đến sau khi response đã được xử lý, SDK có callback riêng hoặc worker đang ghi file. Kết hợp cancellation với generation guard và dữ liệu được phân vùng theo tài khoản.
+**Never rely solely on request cancellation.** Cancellation may arrive after response processing, SDKs have independent callbacks, or workers may be mid-write. Combine cancellation with generation guards and account-partitioned storage.
 
-### 7.2. Tác vụ nền và hàng đợi offline
+### 7.2. Background Tasks and Offline Queues
 
-Các nguồn cần rà soát:
+Sources to audit:
 
-- Android WorkManager/Foreground Service, periodic work, download manager, coroutine còn chạy.
-- iOS BackgroundTasks, background URLSession, operation queue, Combine/async tasks còn tồn tại.
-- Push callback, socket, SSE, WebSocket và database observer.
-- Retry queue, upload ảnh, lịch đồng bộ, cache prefetch, tác vụ gửi analytics hoặc crash breadcrumbs.
+- Android WorkManager / Foreground Services, periodic work, download managers, running coroutines.
+- iOS BackgroundTasks, background URLSessions, operation queues, lingering Combine/async tasks.
+- Push callbacks, sockets, SSE, WebSockets, and database observers.
+- Retry queues, photo uploads, sync schedules, cache prefetchers, analytics or crash breadcrumb senders.
 
-Khi logout, **hủy đúng tác vụ của tài khoản** và chặn những callback đến muộn. Nếu một ứng dụng cho phép nhiều tài khoản, `cancelAllWork()` hoặc xóa cache toàn bộ ứng dụng có thể làm gián đoạn người dùng khác; ưu tiên **tên công việc và storage namespace theo account**.
+On logout, **cancel tasks scoped to that account** and block late callbacks. In multi-account apps, calling `cancelAllWork()` or wiping app-wide caches disrupts other users; prefer **account-scoped job tags and storage namespaces**.
 
-## 8. Android: các nơi lưu và thao tác cần có
+## 8. Android: Storage Locations and Required Cleanup
 
-Android cung cấp nhiều lựa chọn lưu dữ liệu. Tên API bên dưới chỉ có tính định hướng; thiết kế thực tế phải xét phiên bản Android, thư viện và quyền của ứng dụng.
+Android offers diverse storage options. API names below are directional; real designs depend on Android versions, libraries, and app permissions.
 
-### 8.1. Bảng xử lý trên Android
+### 8.1. Android Handling Table
 
-| Thành phần | Ví dụ | Hướng xử lý |
+| Component | Examples | Handling Approach |
 |---|---|---|
-| In-memory state / ViewModel | Thông tin profile trong `StateFlow`, ViewModel, singleton | Đặt trạng thái đã logout, hủy account scope, xóa state và tham chiếu |
-| SharedPreferences / DataStore | Email đã dùng, metadata phiên, cài đặt của tài khoản | Xóa khóa theo tài khoản; giữ cài đặt chung nếu không nhạy cảm |
-| Keystore / kho credential | Khóa mã hóa, secret được bảo vệ bởi khóa hệ thống | Xóa alias/entry đúng và material được mã hóa gắn với tài khoản; không xóa khóa toàn ứng dụng nếu còn user khác |
-| Room/SQLite | Bản ghi offline, lịch sử tìm kiếm, giao dịch | Xóa hàng theo account hoặc database riêng; xử lý kết nối, WAL, file tạm |
-| App-private files / cache | Ảnh hồ sơ, attachment, bản nháp | Xóa các file thuộc account, bao gồm thư mục tạm đã kiểm kê |
-| WebView / CookieManager | Phiên web, localStorage trong trang nhúng | Xóa cookie và storage liên quan có kiểm soát; lưu ý cookie có thể dùng chung giữa các WebView |
-| WorkManager | Đồng bộ nền, retry upload | Hủy công việc theo tag/unique work của tài khoản, kiểm tra trạng thái khi worker chạy |
-| NotificationManager | Nội dung thông báo cũ trên thiết bị | Hủy thông báo liên quan tới tài khoản; dùng ID/tag để không ảnh hưởng tài khoản khác |
-| External/shared storage | File do ứng dụng xuất sang Downloads/media | Dọn trong phạm vi quyền được cấp; không mặc định có quyền xóa file người dùng đã lưu/chia sẻ |
-| Auto Backup / device transfer | Bản sao app data do hệ điều hành khôi phục | Loại dữ liệu nhạy cảm phù hợp khỏi backup, xem xét cấu hình backup/restore và phiên đăng nhập |
+| In-memory state / ViewModels | Profile info in `StateFlow`, ViewModels, singletons | Set logged-out state, cancel account scope, clear state and references |
+| SharedPreferences / DataStore | Last email, session metadata, account settings | Remove account-scoped keys; retain global non-sensitive prefs if suitable |
+| Keystore / credential store | Encryption keys, OS-key-protected secrets | Delete exact alias/entry and encrypted material tied to account; do not wipe app-wide keys if other users remain |
+| Room / SQLite | Offline records, search history, transactions | Delete account rows or per-account DB; close connections, handle WAL, temp files |
+| App-private files / caches | Profile photos, attachments, drafts | Delete files under account namespace, including inventoried temp folders |
+| WebView / CookieManager | Web sessions, localStorage in embedded pages | Clear scoped cookies and site storage; note cookies may share across WebViews |
+| WorkManager | Background sync, upload retries | Cancel jobs by account tag/unique name; re-check state inside workers |
+| NotificationManager | Old notification content on device | Cancel account notifications; use IDs/tags to avoid affecting other accounts |
+| External / shared storage | App-exported files in Downloads/media | Clean within granted permissions; never assume authority to delete user-saved/shared files |
+| Auto Backup / device transfer | OS-restored app data copies | Exclude sensitive data appropriately; review backup/restore config and login state |
 
-### 8.2. Ví dụ Kotlin: dọn vùng dữ liệu tài khoản
+### 8.2. Kotlin Example: Cleaning an Account Storage Scope
 
-Ví dụ minh họa một **hàm dọn local**. Các hàm `cancelAccountWork`, `deleteAccountCredentials` và `closeAndDeleteAccountDatabase` là API do ứng dụng tự triển khai, cần đặt trong kiến trúc quản lý phiên của sản phẩm.
+This example illustrates a **local cleanup function**. `cancelAccountWork`, `deleteAccountCredentials`, and `closeAndDeleteAccountDatabase` are app-implemented interfaces placed within the product's session architecture.
 
 ```kotlin
 suspend fun clearAccountData(
@@ -263,65 +263,65 @@ suspend fun clearAccountData(
     files: AccountFileStore,
     notifications: AccountNotificationStore,
 ) {
-    // Coordinator cần đánh dấu account này đã logout
-    // trước khi gọi hàm để chặn request đến muộn.
+    // Coordinator must mark this account logged out
+    // before calling this function to block late requests.
     work.cancelAccountWork(accountId)
 
-    // Đóng database và ngăn writer cũ trước khi xóa.
+    // Close DB connections and stop stale writers before deleting.
     database.closeAndDeleteAccountDatabase(accountId)
 
-    // Chỉ xóa file/cache nằm trong namespace của account.
+    // Delete only files/caches inside this account's namespace.
     files.deleteAccountFilesAndCache(accountId)
 
-    // Xóa credential/khóa sau khi đã dùng chúng cho thao tác cần thiết.
+    // Delete credentials/keys after using them for needed operations.
     credentials.deleteAccountCredentials(accountId)
 
     notifications.cancelForAccount(accountId)
 }
 ```
 
-**Đây là mẫu điều phối, không phải code có thể chạy độc lập:** các interface trong chữ ký là thành phần ứng dụng phải định nghĩa. Hàm gọi cần xử lý lỗi từng bước và kiểm tra hậu điều kiện; nếu một bước thất bại, không được khôi phục trạng thái đã đăng nhập hoặc bỏ qua dữ liệu còn sót.
+**This is an orchestration pattern, not standalone runnable code:** interface signatures must be defined by the app. Callers must handle per-step errors and verify postconditions; if a step fails, never restore logged-in state or ignore leftover data.
 
-**Lưu ý với SharedPreferences:** `edit().clear()` chỉ phù hợp nếu file preferences đó dành riêng cho tài khoản cần xóa. Nếu dùng chung, hãy xóa đúng key/namespace. Với DataStore, cập nhật dữ liệu theo transaction và bảo đảm worker khác không tái ghi dữ liệu.
+**Note on SharedPreferences:** `edit().clear()` is appropriate only if that preferences file belongs exclusively to the account being deleted. If shared, delete exact keys/namespaces. With DataStore, update transactionally and ensure other workers do not re-write data.
 
-**Lưu ý với database:** không xóa file SQLite khi kết nối/coroutine vẫn đang ghi; nên đóng các kết nối đúng cách và dùng cơ chế được thư viện hỗ trợ. Nếu dữ liệu nhiều tài khoản nằm trong một database, không xóa toàn bộ database khi chỉ logout một tài khoản.
+**Note on databases:** never delete SQLite files while connections/coroutines are still writing; close connections cleanly using library-supported methods. If multiple accounts share one database, never delete the entire DB file when logging out a single account.
 
-### 8.3. Backup và restore trên Android
+### 8.3. Backup and Restore on Android
 
-Ứng dụng có thể được hệ điều hành sao lưu/khôi phục theo cấu hình và điều kiện của thiết bị. Nếu lưu token hoặc cơ sở dữ liệu nhạy cảm trong vùng được đưa vào backup, dữ liệu có thể quay lại khi app được cài lại hoặc đổi thiết bị.
+OSes may back up/restore app data depending on device config and conditions. Storing tokens or sensitive DBs in backed-up areas allows data to return upon reinstall or device migration.
 
-Cần:
+Ensure you:
 
-- Rà soát cấu hình **backup/data extraction rules** theo các phiên bản Android được hỗ trợ.
-- Không sao lưu credential có thể tái sử dụng hoặc dữ liệu phiên nhạy cảm chỉ vì nằm trong `SharedPreferences` hay thư mục database mặc định.
-- Xác minh rằng cơ chế mã hóa và khóa còn hợp lệ sau restore; không dựa vào khả năng khôi phục khóa tùy tiện.
-- Khi khởi chạy sau restore, kiểm tra trạng thái phiên phía server và **không tự mở dữ liệu nhạy cảm** nếu chưa xác thực lại.
-- Thử kịch bản logout rồi backup/restore và restore một bản backup được tạo **trước logout**: dữ liệu không được tái sử dụng trái phép sau restore.
+- Review **backup / data extraction rules** across supported Android versions.
+- Never back up reusable credentials or sensitive session data merely because they sit in default `SharedPreferences` or DB folders.
+- Verify encryption mechanisms and keys remain valid post-restore; never rely on arbitrary key recovery.
+- On launch after restore, check server session status and **never auto-open sensitive data** without re-authentication.
+- Test logout followed by backup/restore, and restoring a backup taken **before logout**: restored data must not be reused improperly.
 
-**Không chỉ dựa vào việc xóa file trên thiết bị gốc**; bản backup cũ có thể còn tồn tại theo chính sách nền tảng.
+**Do not rely solely on deleting files on the original device**; older backups may persist per platform policy.
 
-## 9. iOS/iPadOS: Keychain, UserDefaults, file và WebKit
+## 9. iOS/iPadOS: Keychain, UserDefaults, Files, and WebKit
 
-### 9.1. Những thành phần cần rà soát
+### 9.1. Components to Audit
 
-| Thành phần | Dữ liệu có thể nằm trong đó | Hướng xử lý |
+| Component | Data That May Reside There | Handling Approach |
 |---|---|---|
-| Keychain | Refresh token, credential, khóa đối xứng/khóa dùng chung | Xóa đúng item theo service/account/access group khi logout |
-| UserDefaults | Cài đặt, account ID gần đây, state phiên | Xóa khóa gắn với tài khoản; tránh để token ở đây |
-| Core Data / SwiftData / SQLite | Nội dung offline, hàng đã đồng bộ, profile | Xóa record/store theo tài khoản, xử lý context và cache |
-| Documents / Library / Caches / tmp | File download, thumbnail, dữ liệu tạm | Xóa bản thuộc tài khoản, kiểm tra file đã export |
-| URLCache / custom image cache | Response được cache, hình ảnh hoặc payload | Xóa cache riêng thuộc account hoặc thiết kế chia vùng |
-| WKWebView / WKWebsiteDataStore | Cookie, LocalStorage, IndexedDB của trang nhúng | Xóa website data tương ứng; phân biệt kho persistent và nonpersistent |
-| Background URLSession / BGTaskScheduler | Download/upload và tác vụ nền | Cancel/disable theo phiên, chặn callback đến muộn |
-| UserNotifications | Nội dung thông báo cũ, badge | Hủy delivered/pending notifications liên quan tới tài khoản |
-| Shared containers / App Groups | Dữ liệu chia sẻ với widget/extension | Dọn dữ liệu và khóa chung theo đúng phạm vi, đồng bộ extension |
-| Backup/restore | Bản app data và một số item theo đặc tính hệ thống | Đánh giá chính sách, mã hóa, khả năng restore và trạng thái đăng nhập |
+| Keychain | Refresh tokens, credentials, symmetric/shared keys | Delete exact items by service/account/access group on logout |
+| UserDefaults | Settings, recent account IDs, session state | Remove account-linked keys; keep tokens out of UserDefaults |
+| Core Data / SwiftData / SQLite | Offline content, synced rows, profiles | Delete records/stores per account; clear contexts and caches |
+| Documents / Library / Caches / tmp | Downloads, thumbnails, temp data | Delete account copies; inspect exported files |
+| URLCache / custom image caches | Cached responses, images, or payloads | Purge account-specific caches or enforce partitioned keys |
+| WKWebView / WKWebsiteDataStore | Cookies, LocalStorage, IndexedDB from embedded pages | Clear corresponding website data; distinguish persistent vs. nonpersistent stores |
+| Background URLSession / BGTaskScheduler | Downloads/uploads and background tasks | Cancel/disable per session; block late callbacks |
+| UserNotifications | Old notification content, badges | Cancel delivered/pending notifications linked to account |
+| Shared containers / App Groups | Data shared with widgets/extensions | Clean shared data and keys in scope; sync extensions |
+| Backup / restore | App data snapshots and certain items per system behavior | Review policies, encryption, restore behavior, and auth state |
 
-**Đặc biệt với Keychain:** item Keychain có thể có vòng đời khác file sandbox của ứng dụng; không nên dựa vào “gỡ ứng dụng rồi cài lại sẽ luôn xóa token”. Ứng dụng phải chủ động xóa đúng mục khi logout, và xử lý tình huống khôi phục/cài lại theo thiết kế bảo mật.
+**Especially for Keychain:** Keychain items can have a different lifecycle from app sandbox files; never assume "uninstalling and reinstalling always wipes tokens". Apps must explicitly delete items on logout and handle restore/reinstall securely.
 
-### 9.2. Swift: xóa Keychain item theo phạm vi
+### 9.2. Swift: Scoped Keychain Item Deletion
 
-Mẫu Swift sử dụng `Security.framework`, minh họa xóa một item `kSecClassGenericPassword` gắn với service và account được biết trước:
+This Swift sample uses `Security.framework`, showing deletion of a `kSecClassGenericPassword` item matching a known service and account:
 
 ```swift
 import Security
@@ -344,69 +344,69 @@ func deleteRefreshToken(accountKey: String) throws {
 }
 ```
 
-**Giới hạn:** chỉ xóa item khớp query, không tự xóa access token trong memory, credential SDK khác, file được mã hóa bằng khóa khác hoặc session trên server. Sản phẩm cần kiểm tra **Keychain access group** nếu ứng dụng và extension chia sẻ credential. Không xóa toàn bộ Keychain nếu ứng dụng hỗ trợ nhiều tài khoản hoặc nhiều mục đích sử dụng.
+**Limitations:** deletes only items matching the query; does not clear in-memory access tokens, other SDK credentials, files encrypted with other keys, or server sessions. Check **Keychain access groups** if the app and extensions share credentials. Never wipe the whole Keychain if multiple accounts or purposes are supported.
 
-### 9.3. Dữ liệu WebView trên iOS
+### 9.3. WebView Data on iOS
 
-`WKWebView` có thể lưu cookie và dữ liệu website độc lập với kho Keychain của ứng dụng. Một ứng dụng kết hợp native login và website đăng nhập có thể phải logout **cả hai ngữ cảnh**.
+`WKWebView` stores cookies and website data independently of the app's Keychain. Apps combining native login and web login may need to log out **both contexts**.
 
-Khi dọn `WKWebsiteDataStore`, hãy xác định:
+When clearing `WKWebsiteDataStore`, identify:
 
-- Origin nào là trang đăng nhập hoặc dữ liệu tài khoản.
-- Cookie nào là phiên và cookie nào phục vụ chức năng khác.
-- Store đang persistent hay nonpersistent.
-- WebView/extension nào dùng chung store.
-- Việc xóa toàn bộ website data có làm hỏng phiên của tài khoản khác hay chức năng hợp lệ không.
+- Which origins host login pages or account data.
+- Which cookies are session cookies vs. functional cookies.
+- Whether the store is persistent or nonpersistent.
+- Which WebViews/extensions share the store.
+- Whether wiping all website data breaks another account's session or legitimate functionality.
 
-**SSO:** đăng xuất ở app không mặc nhiên đăng xuất khỏi phiên trình duyệt hệ thống hoặc nhà cung cấp định danh ngoài. Nếu sản phẩm yêu cầu end-session liên kết, cần thực hiện luồng hỗ trợ của nhà cung cấp theo thiết kế và mô tả đúng phạm vi logout cho người dùng.
+**SSO:** logging out of the app does not automatically log out of system browser sessions or external identity providers. If federated end-session is required, run the provider's supported flow and accurately describe logout scope to users.
 
-## 10. Ảnh, tài liệu, thông báo và dữ liệu không nằm trong database chính
+## 10. Photos, Documents, Notifications, and Data Outside the Main Database
 
-### 10.1. Ảnh và file tải về
+### 10.1. Downloaded Photos and Files
 
-Dữ liệu nhạy cảm có thể xuất hiện ở:
+Sensitive data can appear in:
 
-- Ảnh hồ sơ và thumbnail được tải và cache bởi thư viện UI.
-- Hóa đơn PDF, ảnh chụp giấy tờ hoặc file đính kèm đã tải.
-- Bản nháp chờ upload và file chuyển đổi/thu nhỏ ảnh trong thư mục tạm.
-- File chia sẻ qua ứng dụng khác hoặc người dùng lưu vào Downloads/Photos.
-- File mà SDK hoặc WebView lưu trong vùng riêng của mình.
+- Profile photos and thumbnails downloaded and cached by UI image libraries.
+- PDF invoices, document photos, or downloaded attachments.
+- Pending upload drafts and resized/converted files in temp directories.
+- Files shared to other apps or saved by the user to Downloads/Photos.
+- Files stored by SDKs or WebViews inside their own directories.
 
-**Thiết kế tốt:** namespace file theo account, ví dụ `private/account-A/documents/` thay vì `private/recent/`; dùng API lưu trữ an toàn, mã hóa khi phù hợp và TTL rõ ràng. Dọn đúng namespace khi logout, tránh xóa mất dữ liệu của tài khoản B.
+**Sound design:** namespace files by account, e.g., `private/account-A/documents/` instead of `private/recent/`; use secure storage APIs, encrypt when appropriate, and enforce clear TTLs. Clean the exact namespace on logout to avoid deleting Account B's files.
 
-Nếu người dùng đã chủ động chia sẻ file sang ứng dụng khác hoặc thư mục do họ quản lý, app thường **không có quyền bảo đảm thu hồi mọi bản sao**. Cần truyền thông rõ ràng và tránh tuyên bố “mọi dữ liệu đã bị xóa khỏi thiết bị” khi chưa chứng minh được phạm vi đó.
+If the user explicitly shared a file to another app or user-managed folder, the app usually **cannot guarantee recalling every copy**. Communicate clearly and avoid claiming "all data has been erased from the device" without proving that scope.
 
-### 10.2. Notification và push token
+### 10.2. Notifications and Push Tokens
 
-Token push như APNs/FCM thường xác định **đích nhận thông báo của ứng dụng/thiết bị**, không phải credential đăng nhập người dùng. Cần phân biệt:
+Push tokens like APNs/FCM typically identify the **app/device notification destination**, not user login credentials. Distinguish:
 
-1. **Thông báo đã hiển thị:** xóa/hủy những notification chứa thông tin của tài khoản logout.
-2. **Đăng ký phía server:** gỡ liên kết giữa tài khoản A và đích push của thiết bị, tránh đẩy dữ liệu của A cho thiết bị đã logout.
-3. **Lệnh gửi đang chờ:** quản lý sự kiện push đã queue, độ trễ và phản hồi; chỉ hủy local notification không chặn được mọi push từ server.
-4. **Nhiều tài khoản:** nếu B tiếp tục dùng app trên cùng thiết bị, không mặc định xóa token push của cả ứng dụng; cập nhật mapping account–device theo thiết kế.
+1. **Displayed notifications:** remove/cancel notifications holding the logged-out account's info.
+2. **Server registration:** unbind Account A from the device's push target so A's data is not pushed after logout.
+3. **Pending sends:** manage queued push events, delays, and responses; canceling local notifications alone cannot stop server pushes.
+4. **Multiple accounts:** if B keeps using the app on the same device, do not delete the app's push token globally; update account–device mappings per design.
 
-Một thông báo kiểu “Bạn vừa nhận kết quả xét nghiệm...” có thể lộ thông tin trên màn hình khóa **ngay cả khi app đã logout** nếu hệ thống chưa hủy thông báo trước đó hoặc backend vẫn gửi thông báo mới. Cân nhắc **nội dung push tối thiểu** và yêu cầu xác thực lại trước khi mở chi tiết.
+A notification reading "You just received lab results..." can leak info on the lock screen **even after app logout** if prior alerts were not canceled or the backend keeps sending new ones. Prefer **minimal push content** and require re-authentication before opening details.
 
-### 10.3. Recent apps, screenshot và bàn phím
+### 10.3. Recent Apps, Screenshots, and Keyboards
 
-Logout có thể dọn dữ liệu trong app nhưng ảnh chụp màn hình trong giao diện tác vụ gần đây vẫn còn hình ảnh của màn hình cũ trong một số ngữ cảnh. Ứng dụng cần thiết kế màn hình riêng tư, chính sách snapshot/blur khi chuyển nền phù hợp và ẩn dữ liệu trước khi chuyển tới trạng thái đăng nhập.
+Logout may wipe in-app data, yet a recent-apps task switcher snapshot might still show the old screen in some contexts. Apps need privacy overlay screens, snapshot/blur policies on backgrounding, and must hide data before transitioning to logged-out states.
 
-Không thể mặc định app xóa được:
+Apps cannot automatically delete:
 
-- Screenshot người dùng đã chủ động chụp và lưu vào thư viện.
-- Nội dung đã được người dùng sao chép sang ứng dụng khác.
-- Dữ liệu bộ gõ, autofill hoặc clipboard do hệ thống/ứng dụng khác quản lý ngoài phạm vi quyền.
-- Tệp đã được chia sẻ cho bên thứ ba.
+- Screenshots users actively captured and saved to their gallery.
+- Content users copied into other apps.
+- Keyboard, autofill, or clipboard data managed by the OS or external apps outside app control.
+- Files already shared to third parties.
 
-Hãy **giảm phát tán từ đầu** và minh bạch về giới hạn kiểm soát.
+**Minimize exposure upfront** and be transparent about control limits.
 
-## 11. Thiết kế lưu trữ để việc xóa khả thi
+## 11. Designing Storage to Make Deletion Feasible
 
-Nếu dữ liệu của nhiều tài khoản bị trộn trong một cơ sở dữ liệu, cache hay tên file không phân loại, logout sẽ tốn nhiều bước và dễ bỏ sót. Khả năng xóa nên được thiết kế **khi xây luồng lưu trữ**, không chờ tới lúc người dùng bấm đăng xuất.
+If multiple accounts' data mixes inside one database, cache, or uncategorized filenames, logout becomes error-prone and misses items. Deletability must be designed **when building storage flows**, not postponed until logout is wired up.
 
-### 11.1. Phân vùng theo tài khoản
+### 11.1. Partitioning by Account
 
-Mô hình tham khảo:
+Reference layout:
 
 ```text
 private-app-storage/
@@ -423,99 +423,99 @@ private-app-storage/
       image-cache/
 ```
 
-**Không dùng ID người dùng chưa được kiểm tra làm path trực tiếp.** Tên thư mục phải được chuyển sang định danh nội bộ an toàn và có mapping được kiểm soát, tránh traversal hoặc đụng đường dẫn. Nếu ứng dụng chỉ hỗ trợ một tài khoản tại một thời điểm, vẫn cần gắn metadata của cache với phiên để không bị dùng lại khi đăng nhập tài khoản khác.
+**Never use unvalidated user IDs directly as filesystem paths.** Map folder names to safe internal identifiers with controlled lookups to avoid path traversal or collisions. If the app supports only one account at a time, still tag cache metadata with the session so it is never reused by the next account.
 
-### 11.2. Mã hóa dữ liệu và hủy khóa
+### 11.2. Data Encryption and Key Destruction
 
-Với dữ liệu cục bộ nhạy cảm, có thể mã hóa bằng **khóa riêng theo tài khoản** được lưu/bao bọc trong cơ chế bảo mật nền tảng. Khi logout:
+For sensitive local data, encrypt using **per-account keys** stored/wrapped in platform security mechanisms. On logout:
 
-1. Chặn truy cập và ngừng tác vụ nền.
-2. Xóa file/cache/database thuộc tài khoản hoặc đặt không thể truy cập.
-3. Hủy khóa có quyền giải mã dữ liệu liên quan khi phù hợp.
-4. Đảm bảo không còn bản khóa khả dụng trong memory, backup, extension hoặc ở server làm vô hiệu mục tiêu hủy khóa.
-5. Kiểm tra restore/reinstall và đường phục hồi được thiết kế.
+1. Block access and stop background tasks.
+2. Delete account files/caches/databases or render them inaccessible.
+3. Destroy keys capable of decrypting related data when appropriate.
+4. Ensure no usable key copies remain in memory, backups, extensions, or servers that would defeat key destruction.
+5. Test restore/reinstall and designed recovery paths.
 
-**Crypto-erasure** (hủy khóa mã hóa) có thể làm dữ liệu mã hóa không thể đọc bằng khóa đã hủy, nhưng chỉ khi **mọi bản sao còn lại đều được mã hóa đúng và không có khóa thay thế**. Nó không xóa bản plaintext trong file tạm, screenshot, log hoặc tài liệu đã xuất.
+**Crypto-erasure** (key destruction) renders encrypted data unreadable with the destroyed key, yet only when **every remaining copy is properly encrypted and no alternate key exists**. It does not erase plaintext in temp files, screenshots, logs, or exported documents.
 
-**Xóa file thông thường** không nhất thiết đảm bảo mọi byte trên flash/backup bị ghi đè và không thể phục hồi bằng kỹ thuật pháp chứng. Vì vậy, không hứa “xóa vật lý vĩnh viễn khỏi mọi nơi” trừ khi tổ chức có cơ chế bảo đảm phù hợp.
+**Standard file deletion** does not guarantee every byte on flash storage or backups is overwritten and unrecoverable forensically. Never promise "permanent physical erasure everywhere" unless the organization enforces verifiable mechanisms.
 
-### 11.3. Phân biệt cache chung và cache riêng
+### 11.3. Separating Shared Caches From Private Caches
 
-Cache HTTP hoặc ảnh có thể dùng khóa chỉ là URL. Nếu hai tài khoản cùng gọi `/users/me/avatar` và thư viện dùng URL làm khóa, B có thể thấy ảnh A sau khi đổi tài khoản.
+HTTP or image caches may key purely on URL. If two accounts both call `/users/me/avatar` and the library keys by URL, B may see A's photo after switching accounts.
 
-Giải pháp có thể gồm:
+Solutions include:
 
-- Tránh cache payload nhạy cảm không cần thiết.
-- Gắn **account/session namespace** vào cache key một cách an toàn.
-- Không sử dụng cache giữa các principal có quyền khác nhau.
-- Xóa đúng cache sau logout hoặc khi thay tài khoản.
-- Kiểm tra response headers, SDK, browser cache và CDN khi nội dung có thể riêng tư.
+- Avoid caching sensitive payloads unnecessarily.
+- Safely include an **account/session namespace** in cache keys.
+- Never share caches across principals with differing privileges.
+- Purge relevant caches on logout or account switch.
+- Audit response headers, SDKs, browser caches, and CDNs for private content.
 
-Không đưa raw access token, email hoặc số giấy tờ vào cache key/log.
+Keep raw access tokens, emails, or ID numbers out of cache keys and logs.
 
-## 12. Multi-account, shared device và remote logout
+## 12. Multi-Account, Shared Devices, and Remote Logout
 
-### 12.1. Khi ứng dụng hỗ trợ nhiều tài khoản
+### 12.1. When Apps Support Multiple Accounts
 
-Một số ứng dụng cho phép A và B cùng đăng nhập và chuyển nhanh. Cần xác định rõ hai hành động:
+Some apps let A and B stay signed in and switch quickly. Clearly separate two actions:
 
-- **Logout A:** chỉ xóa credential/dữ liệu và vô hiệu phiên của A; vẫn giữ B nếu sản phẩm hỗ trợ.
-- **Remove all accounts:** xóa hết dữ liệu account-scoped và credential tương ứng theo phạm vi yêu cầu.
+- **Logout A:** purge only A's credentials/data and invalidate A's session; preserve B if supported.
+- **Remove all accounts:** wipe all account-scoped data and corresponding credentials within requested scope.
 
-Thiết kế phải kiểm soát việc chuyển tài khoản khi:
+Designs must control account switching when:
 
-- Request của A trả về sau khi B đã được chọn.
-- SDK analytics/crash report chưa reset `userId` của A.
-- Push B tới khi A còn màn hình cũ, hoặc push A đến trên thiết bị sau khi logout.
-- Cache key chung khiến B thấy tài liệu/ảnh A.
-- Widget, notification và app extension vẫn giữ nội dung người dùng cũ.
+- A's request returns after B was selected.
+- Analytics/crash SDKs have not reset A's `userId`.
+- B's push arrives while A's screen is still open, or A's push arrives post-logout.
+- Shared cache keys expose A's docs/photos to B.
+- Widgets, notifications, and app extensions still show the previous user's content.
 
-### 12.2. Shared device và kiosk
+### 12.2. Shared Devices and Kiosks
 
-Với máy dùng chung, logout nên đồng thời đưa UI về **màn hình không hiển thị dữ liệu của người trước**. Đánh giá việc nhớ tên tài khoản gần đây: ở thiết bị cá nhân có thể thuận tiện, ở thiết bị dùng chung có thể lộ danh tính.
+On shared devices, logout should return UI to a **screen showing zero previous-user data**. Re-evaluate "remember last username": convenient on personal devices, yet identity-exposing on shared ones.
 
-Khi có tính năng khóa ứng dụng bằng sinh trắc học, **khóa màn hình ứng dụng không đồng nghĩa logout**. Sinh trắc học có thể chỉ mở lại một session vẫn hợp lệ. Cần thiết kế và mô tả riêng các chức năng **khóa ứng dụng**, **đăng xuất** và **xóa dữ liệu tài khoản**.
+With biometric app lock, **locking the app screen is not logout**. Biometrics may simply unlock an active valid session. Design and label **app lock**, **logout**, and **delete account data** separately.
 
-### 12.3. Remote logout
+### 12.3. Remote Logout
 
-Nếu server thu hồi phiên từ thiết bị khác, lần kiểm tra phiên tiếp theo hoặc một tín hiệu push/real-time có thể khiến app dọn local. Cần có cơ chế khi thiết bị **offline**: nếu dữ liệu đã được cache, nó có thể vẫn còn ở máy cho tới khi app nhận biết hoặc tới khi có chính sách hết hạn local. Với dữ liệu rủi ro cao, cân nhắc yêu cầu xác thực lại sau một thời gian offline và giới hạn truy cập offline.
+If the server revokes a session from another device, the next session check or push/real-time signal triggers local cleanup. Handle **offline** devices: cached data may remain on the phone until the app learns of revocation or local expiry hits. For high-risk data, require re-authentication after an offline window and restrict offline access.
 
-## 13. Dữ liệu phía server, đối tác và quyền chủ thể dữ liệu
+## 13. Server-Side Data, Partners, and Data Subject Rights
 
-Xóa khi đăng xuất chỉ xử lý **một phần vòng đời dữ liệu**. Backend vẫn có thể giữ hồ sơ, đơn hàng, dữ liệu hỗ trợ, log, analytics và backup theo mục đích hợp lệ.
+Cleanup on logout addresses only **one part of the data lifecycle**. Backends may still retain profiles, orders, support records, logs, analytics, and backups under valid purposes.
 
-| Câu hỏi | Quyết định cần rõ |
+| Question | Decision to Clarify |
 |---|---|
-| Dữ liệu nào được lưu trên thiết bị, dữ liệu nào trên server? | Data inventory, nơi có bản sao, thời hạn và trách nhiệm |
-| Logout có thu hồi phiên nào? | Phiên hiện tại, mọi thiết bị hoặc chỉ credential của ứng dụng |
-| Có vô hiệu hóa đăng ký push của tài khoản không? | Mapping thiết bị–tài khoản và các hàng đợi gửi |
-| SDK analytics/chat có nhận dạng người dùng không? | Cần reset/logout identity, kiểm tra tài khoản mới |
-| Người dùng muốn xóa toàn bộ tài khoản thì sao? | Quy trình quyền chủ thể riêng, xác thực yêu cầu, căn cứ giữ/xóa và xử lý đối tác |
-| Bản sao lưu được xử lý thế nào? | Backup retention, điều kiện restore, ngăn tái xuất dữ liệu |
-| Có cần đánh giá tác động quyền riêng tư không? | Phụ thuộc tính nhạy cảm, quy mô, công nghệ, rủi ro và quy định áp dụng |
+| Which data stays on-device vs. server? | Data inventory, copy locations, retention limits, and ownership |
+| Which sessions does logout revoke? | Current session, all devices, or app credentials only |
+| Does it deactivate account push bindings? | Device–account mappings and outbound queues |
+| Do analytics/chat SDKs identify users? | Reset/logout identity, verify next account |
+| What if the user wants full account deletion? | Separate data subject rights workflow, identity verification, retention/deletion bases, vendor handling |
+| How are backups handled? | Backup retention, restore conditions, preventing data re-exposure |
+| Is a privacy impact assessment needed? | Depends on sensitivity, scale, technology, risk, and applicable law |
 
-**Minh bạch:** nút “Đăng xuất” nên thể hiện tác dụng đúng phạm vi, ví dụ “Kết thúc phiên trên thiết bị này”. Nếu người dùng muốn **xóa dữ liệu khỏi hệ thống**, sản phẩm cần đường dẫn yêu cầu tương ứng và thông tin về quyền chủ thể dữ liệu theo chính sách/pháp luật áp dụng.
+**Transparency:** the "Logout" button should state its exact scope, e.g., "End session on this device". If users want to **delete data from the system**, provide the appropriate request path and info on data subject rights per applicable policy/law.
 
-**Không giữ bản sao vì tiện:** log đăng xuất, crash report và hệ thống chống gian lận cần **tối thiểu hóa** trường dữ liệu, bảo vệ quyền truy cập và thời hạn lưu rõ. Không log refresh token hoặc payload nhạy cảm để “debug lỗi logout”.
+**Never retain copies for convenience:** logout logs, crash reports, and anti-fraud systems must **minimize** fields, restrict access, and enforce clear retention. Never log refresh tokens or sensitive payloads to "debug logout failures".
 
-## 14. Thiết kế xử lý lỗi và tính nhất quán
+## 14. Designing Error Handling and Consistency
 
-Một luồng logout nhiều bước có thể thất bại một phần. Ví dụ server đã thu hồi nhưng file local không xóa được; hoặc local đã xóa nhưng mạng không khả dụng.
+Multi-step logout flows can partially fail—e.g., server revoked yet local file deletion failed; or local wiped while network was unavailable.
 
-### 14.1. Ma trận xử lý
+### 14.1. Handling Matrix
 
-| Tình huống | Hành động ưu tiên | Không nên làm |
+| Scenario | Priority Action | What Not to Do |
 |---|---|---|
-| Server revoke thành công, xóa local thất bại | Giữ trạng thái logged-out, hạn chế truy cập dữ liệu, retry/quy trình xử lý an toàn và ghi nhận lỗi | Đăng nhập lại để “trở về trạng thái bình thường” |
-| Server revoke thất bại do offline, local xóa thành công | Hoàn thành logout local và mô tả đúng giới hạn phía server; dùng chính sách token ngắn hạn/thu hồi phù hợp | Giữ refresh token trong cache không hạn để chờ |
-| Worker cũ hoàn tất sau logout | Kiểm tra generation và bỏ kết quả; chặn ghi và dọn dữ liệu nếu cần | Ghi vào database chung hoặc UI của phiên mới |
-| Xóa data A nhưng user B đang hoạt động | Tách account namespace và tránh tác động B | Xóa toàn bộ file/preference/cookie bất kể phạm vi |
-| App bị kill giữa quá trình dọn | Khởi động lại ở trạng thái chưa xác thực, hoàn thành cleanup còn thiếu theo dấu trạng thái phi bí mật | Dùng dữ liệu credential cũ để tự khôi phục phiên |
-| SDK không hỗ trợ reset identity đúng cách | Tắt/khởi tạo lại theo API hỗ trợ hoặc thay SDK/thiết kế; đánh giá đường truyền dữ liệu | Tuyên bố đã xóa ID dù SDK vẫn gửi ID cũ |
+| Server revoke succeeds, local wipe fails | Keep logged-out state, block data access, run safe retry/remediation, log error | Re-login to "return to a clean state" |
+| Server revoke fails (offline), local wipe succeeds | Complete local logout and state server limits accurately; rely on short tokens/revocation policies | Hold refresh token in cache indefinitely waiting |
+| Old worker finishes post-logout | Check generation and discard result; block writes and clean if needed | Write into shared DB or new session's UI |
+| Delete A's data while B is active | Isolate account namespaces and avoid touching B | Wipe all files/prefs/cookies indiscriminately |
+| App killed mid-cleanup | Relaunch in unauthenticated state, resume missing cleanup via non-secret state markers | Use old credentials to auto-restore session |
+| SDK lacks clean identity reset | Disable/re-init via supported APIs or replace SDK/design; audit network traffic | Claim ID is deleted while SDK keeps sending old ID |
 
-### 14.2. Cleanup có thể tiếp tục sau crash
+### 14.2. Resumable Cleanup After Crash
 
-Nên thiết kế **trạng thái logout có thể phục hồi**:
+Design a **recoverable logout state**:
 
 ```text
 state = LOGGING_OUT
@@ -535,37 +535,37 @@ else:
     retryOrEscalateCleanup()
 ```
 
-Trạng thái “cleanup required” phải lưu bằng **metadata không chứa credential** và không tạo đường để đăng nhập lại phiên cũ. Khi ứng dụng khởi động, trạng thái này buộc hoàn thành dọn dữ liệu trước khi cho phép sử dụng các vùng có dữ liệu nhạy cảm.
+"Cleanup required" state must use **non-credential metadata** and never provide a path back into the old session. On app launch, this state forces cleanup completion before permitting access to areas containing sensitive data.
 
-**Tính idempotent:** xóa một file đã được xóa hoặc thu hồi một session đã bị thu hồi nên được xử lý theo cách không làm hỏng quy trình; thiết kế phù hợp với khả năng retry và crash.
+**Idempotency:** deleting an already-deleted file or revoking an already-revoked session must succeed gracefully without breaking the flow; design cleanly for retries and crashes.
 
-## 15. Kiểm thử: chứng minh dữ liệu không bị lộ sau logout
+## 15. Testing: Proving Data Does Not Leak Post-Logout
 
-Không chỉ kiểm tra “đã hiện màn hình đăng nhập”. Cần thử **từng nguồn dữ liệu và những tình huống cạnh tranh**.
+Do not just verify "the login screen appeared". Test **every data source and race condition**.
 
-### 15.1. Ma trận kiểm thử
+### 15.1. Test Matrix
 
-| Kịch bản | Kỳ vọng |
+| Scenario | Expectation |
 |---|---|
-| Đăng nhập, tải profile/ảnh/file rồi logout | Không hiển thị lại dữ liệu người cũ khi mở app, điều hướng ngược hoặc xem cache |
-| Kill app giữa logout và mở lại | App vào trạng thái chưa xác thực hoặc dọn tiếp, không tự vào lại phiên cũ |
-| Offline trước khi logout | UI và dữ liệu local được dọn; thông báo đúng về khả năng server revoke |
-| Request dữ liệu trả về sau logout | Không lưu dữ liệu phiên cũ vào DB/cache/UI |
-| Đang upload/download trong nền | Tác vụ được hủy/cô lập; không khôi phục nội dung sau logout |
-| Logout A rồi login B | Không có hồ sơ, ảnh, thông báo, SDK identity, cache và dữ liệu A trong B |
-| Chuyển tài khoản nhiều lần | Không dùng lại credential hoặc repository state sai account |
-| Server revoke thành công | Credential bị thu hồi không còn gọi API thành công theo hợp đồng |
-| Token còn sống trong HTTP client interceptor | Client không thể âm thầm tái xác thực hoặc retry cho phiên cũ |
-| WebView có phiên web | Không còn quyền sử dụng phiên cũ trong WebView theo phạm vi logout |
-| Push từ tài khoản cũ | Không hiển thị nội dung nhạy cảm A sau khi gỡ mapping server; kiểm tra push đang queue |
-| File đã tải, export, thumbnail | File trong vùng ứng dụng và cache thuộc A bị xóa; ghi nhận giới hạn file đã chia sẻ bên ngoài |
-| Backup/restore và cài lại app | Không tự khôi phục dữ liệu phiên đã logout trái kỳ vọng |
-| Thiết bị dùng chung | Recent apps, notification và những trang mở lại không tiết lộ thông tin người trước |
-| Lỗi một bước dọn | Có trạng thái an toàn và đường xử lý lỗi; không báo hoàn tất sai |
+| Login, load profile/photos/files, then logout | No old user data shown on relaunch, back navigation, or cache inspection |
+| Kill app mid-logout and reopen | App starts unauthenticated or resumes cleanup; never re-enters old session |
+| Go offline before logout | UI and local data cleared; accurate notice about server revocation limits |
+| Data request returns after logout | Old-session data is not saved to DB/cache/UI |
+| Background upload/download running | Tasks canceled/isolated; contents not restored post-logout |
+| Logout A then login B | None of A's profiles, photos, alerts, SDK identity, caches, or data appear in B |
+| Switch accounts multiple times | No reuse of wrong account's credentials or repository state |
+| Server revocation succeeds | Revoked credentials fail API calls per contract |
+| Token still cached in HTTP interceptor | Client cannot silently re-auth or retry for old session |
+| WebView holds web session | Old WebView session no longer usable within logout scope |
+| Pushes from old account | No sensitive A content shown after unbinding server mapping; check queued pushes |
+| Downloaded files, exports, thumbnails | App-area files and caches for A deleted; note limits for externally shared files |
+| Backup/restore and reinstall | Logged-out session data does not unexpectedly restore |
+| Shared device | Recent apps, notifications, and reopened pages reveal no prior user info |
+| One cleanup step fails | Safe blocked state and error path; no false success report |
 
-### 15.2. Kiểm thử cạnh tranh (*race test*)
+### 15.2. Concurrency Testing (*Race Test*)
 
-Pseudocode để kiểm chứng yêu cầu đến muộn:
+Pseudocode to verify late-arriving responses:
 
 ```text
 given account A logged in
@@ -582,100 +582,100 @@ assert accountStore(B) contains no data from A
 assert no accountStore(A) was recreated
 ```
 
-Test bổ sung: để response về **đúng lúc** database đang bị đóng hoặc xóa, và để worker cũ chạy sau khi logout. Dùng tài khoản thử và dữ liệu giả, không dùng credential hoạt động trong log test.
+Additional tests: let responses arrive **exactly** while the DB is closing or deleting, and let old workers run post-logout. Use test accounts and synthetic data; never put active credentials in test logs.
 
-### 15.3. Test quyền riêng tư theo vòng đời
+### 15.3. Lifecycle Privacy Tests
 
-- Kiểm tra danh sách dữ liệu cục bộ trước/sau logout theo từng phiên bản ứng dụng.
-- Kiểm tra SDK và mạng: analytics/crash/support có còn gửi định danh A sau khi B đăng nhập?
-- Kiểm tra backup và restore với bản backup được tạo **trước khi logout**, vì dữ liệu sau logout có thể sạch nhưng dữ liệu backup cũ vẫn còn.
-- Kiểm tra thông báo đã hiển thị và push server đang queue.
-- Kiểm tra logout từ xa và hết hạn phiên trong thời gian offline.
-- Đối chiếu kết quả với **data inventory** và thời hạn lưu; ghi nhận ngoại lệ có căn cứ.
+- Diff local data inventories before/after logout across app versions.
+- Inspect SDKs and traffic: do analytics/crash/support still emit A's ID after B signs in?
+- Test backup and restore using a backup taken **before logout**, since post-logout storage may look clean while older backups retain data.
+- Inspect displayed notifications and queued server pushes.
+- Test remote logout and session expiry during offline periods.
+- Reconcile results against the **data inventory** and retention limits; document justified exceptions.
 
-Để đánh giá điều kiện xóa dữ liệu trên lưu trữ flash, không suy từ việc một truy vấn SQLite trả 0 hàng rằng byte đã được loại khỏi mọi snapshot, WAL hoặc backup. Đánh giá cơ chế xóa và mã hóa theo mô hình đe dọa đã chọn.
+To assess deletion on flash storage, never infer from a zero-row SQLite query that bytes were erased from all snapshots, WAL files, or backups. Evaluate deletion and encryption against your chosen threat model.
 
-## 16. Tình huống thực hành: ứng dụng y tế trên máy tính bảng gia đình
+## 16. Practical Scenario: Healthcare App on a Family Tablet
 
-**Bối cảnh:** ứng dụng hiển thị lịch khám và kết quả xét nghiệm. Hai người trong gia đình cùng dùng một máy tính bảng. Ứng dụng có đăng nhập bằng email, hiển thị file PDF, cache ảnh và push thông báo lịch hẹn.
+**Context:** an app displays clinic appointments and lab results. Two family members share one tablet. The app uses email login, displays PDFs, caches photos, and pushes appointment alerts.
 
-**Thiết kế ban đầu:** nút Đăng xuất chỉ xóa `isLoggedIn=true`. API client vẫn giữ refresh token; file PDF nằm trong thư mục `documents/recent/`; thông báo có nội dung chi tiết. Sau logout tài khoản A, người B đăng nhập và có thể mở PDF của A trong mục “gần đây”.
+**Initial design:** the Logout button merely clears `isLoggedIn=true`. The API client keeps the refresh token; PDFs live in `documents/recent/`; notifications carry detailed text. After Account A logs out, Person B logs in and can open A's PDF under "recent".
 
-**Cách cải thiện:**
+**Improvements:**
 
-1. Xác định dữ liệu nhạy cảm cần bảo vệ và người nào được dùng thiết bị.
-2. Dùng kho xác thực được hệ điều hành bảo vệ và cơ chế thu hồi session server; không lưu token trong preference thông thường.
-3. Phân vùng database, file và image cache theo account; hạn chế dữ liệu offline nếu không cần.
-4. Khi logout, chặn UI, hủy tác vụ nền, reset state, thu hồi phiên trong khả năng, xóa token, dữ liệu offline và file/thumbnail của account.
-5. Gỡ liên kết push của A trên server và hủy notification local liên quan; tối thiểu hóa nội dung nhạy cảm trên màn hình khóa.
-6. Chặn callback phiên A dùng lại repository của B; đảm bảo logout vẫn an toàn nếu mất mạng hoặc app bị kill.
-7. Kiểm thử đổi tài khoản, restore từ backup và tải response đến muộn.
-8. Giải thích trong giao diện rằng logout kết thúc phiên và xóa bản sao cục bộ theo chính sách; chức năng yêu cầu xóa hồ sơ y tế trên hệ thống là quy trình riêng có điều kiện pháp lý.
+1. Identify sensitive data needing protection and who may use the device.
+2. Use OS-protected credential storage and server session revocation; keep tokens out of ordinary preferences.
+3. Partition databases, files, and image caches by account; restrict offline data if unneeded.
+4. On logout, lock UI, cancel background tasks, reset state, revoke session where possible, and delete account tokens, offline data, and files/thumbnails.
+5. Unbind A's push mapping on the server and cancel local notifications; minimize sensitive lock screen content.
+6. Prevent A's callbacks from writing into B's repository; ensure logout remains safe offline or if killed.
+7. Test account switching, backup restores, and late responses.
+8. Explain in UI that logout ends the session and clears local copies per policy; requesting server medical record deletion is a separate legally governed workflow.
 
-**Kết quả mong đợi:** dữ liệu A không còn truy cập được qua ứng dụng khi B dùng thiết bị; hệ thống vẫn có thể giữ thông tin y tế trên server theo căn cứ áp dụng, với phân quyền và vòng đời riêng.
+**Expected outcome:** A's data becomes inaccessible via the app when B uses the tablet; the system can still retain medical records server-side under valid bases with separate authorization and lifecycle controls.
 
-## 17. Những ngộ nhận thường gặp
+## 17. Common Misconceptions
 
-| Ngộ nhận | Cách hiểu đúng |
+| Misconception | Correct Understanding |
 |---|---|
-| “Ẩn màn hình profile là đã logout.” | Token, cache, DB, file và worker vẫn có thể hoạt động. |
-| “Xóa access token là đủ.” | Refresh token, session server, WebView và SDK có thể vẫn giữ quyền. |
-| “Đăng xuất tức là xóa hồ sơ trên server.” | Logout, thu hồi phiên và quyền xóa dữ liệu là các quy trình khác nhau. |
-| “Chỉ cần hủy request đang chạy.” | Callback có thể đến muộn; cần session generation guard tại điểm ghi. |
-| “Xóa file là không thể phục hồi về mặt vật lý.” | Flash storage, snapshot và backup có đặc tính khác; mã hóa và hủy khóa cần được đánh giá. |
-| “Gỡ ứng dụng sẽ luôn xóa mọi Keychain/backup.” | Vòng đời Keychain và bản backup không giống vùng app sandbox; phải kiểm thử thực tế. |
-| “Đăng xuất thì luôn xóa sạch mọi dữ liệu toàn ứng dụng.” | Ứng dụng nhiều tài khoản cần xóa theo phạm vi, tránh ảnh hưởng tài khoản khác. |
-| “Xóa local notification là push ngừng gửi.” | Cần cập nhật đăng ký push phía server và xét thông báo đang queue. |
-| “Logout offline luôn thu hồi server ngay.” | Offline có thể chỉ bảo đảm logout local; phải báo trạng thái đúng và thiết kế giới hạn rủi ro. |
-| “Xóa DB chính là xóa mọi thông tin.” | Thumbnail, export, log, SDK, WebView, App Groups, cache và backup cũng cần rà soát. |
+| "Hiding the profile screen means logged out." | Tokens, caches, DBs, files, and workers can keep operating. |
+| "Deleting the access token is enough." | Refresh tokens, server sessions, WebViews, and SDKs may still hold access. |
+| "Logout means deleting server records." | Logout, session revocation, and data erasure rights are distinct workflows. |
+| "Just cancel in-flight requests." | Callbacks can arrive late; session generation guards are needed at write points. |
+| "Deleting a file makes it physically unrecoverable." | Flash storage, snapshots, and backups behave differently; encryption and key destruction matter. |
+| "Uninstalling always deletes all Keychain/backups." | Keychain and backup lifecycles differ from app sandboxes; test on real devices. |
+| "Logout always wipes the entire app's data." | Multi-account apps must delete per-scope to avoid disrupting other accounts. |
+| "Clearing local notifications stops pushes." | Server push bindings must be updated and queued pushes accounted for. |
+| "Offline logout always revokes on the server immediately." | Offline may guarantee local logout only; report status accurately and bound risk. |
+| "Deleting the main DB erases all info." | Thumbnails, exports, logs, SDKs, WebViews, App Groups, caches, and backups also need review. |
 
-## 18. Checklist trước khi phát hành
+## 18. Pre-Release Checklist
 
-- [ ] Đã xác định ý nghĩa và **phạm vi** nút Đăng xuất: thiết bị hiện tại hay tất cả thiết bị.
-- [ ] Đã liệt kê dữ liệu trong memory, secure storage, DB, file, cache, WebView, SDK, push, backup.
-- [ ] Đã tách `account-scoped`, `session-scoped` và `device-scoped`; có namespace tránh lẫn tài khoản.
-- [ ] UI được khóa khỏi dữ liệu nhạy cảm **ngay khi bắt đầu logout**.
-- [ ] Refresh token/session/các credential liên quan được thu hồi/xóa theo thiết kế; server không chấp nhận phiên đã thu hồi.
-- [ ] Background worker, stream, queue, callback và request cũ không thể ghi trở lại dữ liệu phiên trước.
-- [ ] Dữ liệu offline, tệp đính kèm, thumbnail và cache đúng tài khoản bị xóa/hạn chế.
-- [ ] WebView, SSO và SDK liên quan được logout/reset phù hợp; không còn định danh A trong B.
-- [ ] Đăng ký push phía server và notification chứa dữ liệu của tài khoản logout được xử lý.
-- [ ] App an toàn khi offline, bị kill giữa chừng, lỗi xóa hoặc nhận event cũ sau logout.
-- [ ] Backup/restore, đổi thiết bị, cài lại và dữ liệu extension đã được kiểm thử theo mô hình đe dọa.
-- [ ] Dữ liệu và quyền chủ thể phía server được quản lý độc lập với thao tác logout local.
-- [ ] Thông báo, lựa chọn, lưu giữ và đánh giá tác động quyền riêng tư được rà soát theo mục đích xử lý.
-- [ ] Có test tự động hoặc kiểm tra có bằng chứng cho các đường dữ liệu quan trọng; sai sót được theo dõi để khắc phục.
+- [ ] Defined the meaning and **scope** of Logout: current device vs. all devices.
+- [ ] Inventoried data across memory, secure storage, DBs, files, caches, WebViews, SDKs, push, and backups.
+- [ ] Separated `account-scoped`, `session-scoped`, and `device-scoped` data; namespaced to prevent cross-account mixing.
+- [ ] UI locks out sensitive data **immediately when logout begins**.
+- [ ] Refresh tokens/sessions/related credentials are revoked/deleted per design; server rejects revoked sessions.
+- [ ] Background workers, streams, queues, callbacks, and stale requests cannot re-write prior session data.
+- [ ] Account-specific offline data, attachments, thumbnails, and caches are deleted/restricted.
+- [ ] WebView, SSO, and relevant SDKs log out/reset properly; none of A's IDs leak into B.
+- [ ] Server push registrations and notifications carrying logged-out account data are handled.
+- [ ] App stays safe when offline, killed mid-flow, failing deletion steps, or receiving stale events post-logout.
+- [ ] Backup/restore, device switching, reinstall, and extension data tested against threat model.
+- [ ] Server data and subject rights are governed independently from local logout.
+- [ ] Notices, choices, retention, and privacy impact assessments reviewed per processing purpose.
+- [ ] Automated tests or evidenced checks cover critical data paths; defects tracked to fix.
 
-## 19. Tự kiểm tra
+## 19. Self-Check
 
-**Câu 1.** Ứng dụng Android đăng xuất bằng `prefs.edit().remove("access_token")`, nhưng refresh token vẫn nằm trong Keystore-backed store. Điều gì có thể xảy ra?
+**Q1.** An Android app logs out using `prefs.edit().remove("access_token")`, yet the refresh token remains in a Keystore-backed store. What can happen?
 
-**Gợi ý:** Ứng dụng hoặc SDK có thể cấp access token mới và tái đăng nhập. Cần thu hồi phiên phù hợp và xóa mọi credential liên quan trong kho được bảo vệ.
+**Hint:** The app or SDK can mint new access tokens and re-authenticate. Revoke sessions appropriately and delete all related credentials from protected stores.
 
-**Câu 2.** Sau logout A và login B, callback `GET /profile(A)` trả về và cập nhật màn hình B. Phòng vệ nào còn thiếu?
+**Q2.** After logging out A and logging in B, a `GET /profile(A)` callback returns and updates B's screen. What defense is missing?
 
-**Gợi ý:** Chặn kết quả của phiên cũ bằng generation/epoch guard, tách dữ liệu theo account và kiểm tra an toàn tại điểm ghi, đồng thời hủy request/worker khi có thể.
+**Hint:** Block stale-session results using a generation/epoch guard, partition data by account, validate safely at write points, and cancel requests/workers where possible.
 
-**Câu 3.** Vì sao xóa file SQLite không đủ để tuyên bố “mọi dữ liệu cá nhân đã bị xóa khỏi thiết bị”?
+**Q3.** Why is deleting the SQLite file insufficient to claim "all personal data has been removed from the device"?
 
-**Gợi ý:** Có thể còn cache, WAL, file tạm, ảnh, WebView, thông báo, backup, bản xuất và dữ liệu trong SDK. Khả năng phục hồi trên flash còn tùy lưu trữ và mã hóa.
+**Hint:** Caches, WAL files, temp files, photos, WebViews, notifications, backups, exports, and SDK stores may remain. Physical recoverability on flash also depends on storage and encryption.
 
-**Câu 4.** Người dùng logout khi offline. Ứng dụng có nên giữ refresh token để đợi mạng rồi thu hồi không?
+**Q4.** A user logs out while offline. Should the app keep the refresh token to wait for connectivity and revoke later?
 
-**Gợi ý:** Không mặc định. Cần kết thúc phiên cục bộ, xóa credential an toàn, quản lý rủi ro token chưa thu hồi với thời hạn/phương án backend phù hợp. Việc giữ bí mật để retry phải được đánh giá rất chặt.
+**Hint:** Not by default. End the local session, delete credentials securely, and bound unrevoked token risk using short lifetimes/backend controls. Retaining secrets for retries requires strict scrutiny.
 
-**Câu 5.** Ứng dụng có A và B cùng đăng nhập; logout A gọi hàm xóa toàn bộ dữ liệu ứng dụng. Vấn đề gì xảy ra?
+**Q5.** An app has both A and B signed in; logging out A calls a function wiping all app data. What goes wrong?
 
-**Gợi ý:** Có thể xóa dữ liệu hợp lệ của B và làm hỏng session. Cần namespace theo account và kiểm soát phạm vi xóa. Nếu sản phẩm cố ý chỉ hỗ trợ một tài khoản, phạm vi logout phải được thiết kế rõ.
+**Hint:** It deletes B's valid data and breaks B's session. Use account namespaces and scoped deletion. If the product intentionally supports only one account, define logout scope clearly.
 
-**Câu 6.** Xóa notification local nhưng máy chủ vẫn ánh xạ push token với A. Khi B dùng thiết bị, điều gì có thể xảy ra?
+**Q6.** Local notifications are cleared, yet the server still maps the push token to A. When B uses the device, what can happen?
 
-**Gợi ý:** Máy vẫn nhận push dành cho A, có thể lộ dữ liệu. Cần hủy ánh xạ tài khoản–thiết bị và kiểm soát nội dung/thông báo đang chờ.
+**Hint:** The device keeps receiving pushes intended for A, risking exposure. Unbind account–device mappings and govern queued notifications.
 
-**Câu 7.** Sau khi logout, người dùng yêu cầu xóa tài khoản và lịch sử bệnh án trên server. Có thể lấy xác nhận logout làm bằng chứng đã thực hiện yêu cầu xóa không?
+**Q7.** After logging out, a user requests deletion of their account and medical history on the server. Can a logout confirmation serve as proof the deletion request was fulfilled?
 
-**Gợi ý:** Không. Phải có quy trình xác minh và xử lý quyền chủ thể dữ liệu riêng, đánh giá căn cứ lưu giữ hợp lệ, dữ liệu tại bên nhận và bản sao theo quy định áp dụng.
+**Hint:** No. A separate data subject rights verification and fulfillment workflow is needed, assessing valid retention bases, recipient data, and copies per applicable law.
 
-### Ghi nhớ cốt lõi
+### Core Takeaways
 
-**Xóa dữ liệu khi đăng xuất** là một luồng quản lý phiên và dữ liệu xuyên suốt ứng dụng: **chặn truy cập ngay, ngừng tác vụ cũ, thu hồi quyền khi có thể, dọn credential và bản sao cục bộ đúng tài khoản, ngăn dữ liệu hồi sinh, kiểm chứng kết quả**. Đăng xuất trên thiết bị là một phần của Privacy by Design, có quan hệ với nhưng **khác** quyền xóa dữ liệu cá nhân trên hệ thống. Chất lượng triển khai được đánh giá bằng việc **người dùng kế tiếp không thể xem dữ liệu phiên trước và hệ thống xử lý đúng mọi đường lưu, gửi, khôi phục và chia sẻ dữ liệu**.
+**Deleting data on logout** is an app-wide session and data management flow: **block access immediately, stop stale tasks, revoke server authority when possible, purge account-scoped credentials and local copies, prevent data resurrection, and verify outcomes**. On-device logout is part of Privacy by Design—related to, yet **distinct from**, personal data erasure rights across the system. Implementation quality is measured by ensuring **the next user cannot see prior-session data and the system handles every storage, transmission, recovery, and sharing path properly**.

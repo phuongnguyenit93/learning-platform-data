@@ -1,384 +1,384 @@
-# Đổi passphrase không nhất thiết đổi DEK: Rewrap khóa thay vì mã hóa lại dữ liệu
+# Changing a passphrase does not necessarily change the DEK: Rewrapping keys instead of re-encrypting data
 
-> **Chương:** KDF và mật khẩu  
-> **Bài học:** Đổi passphrase không nhất thiết đổi DEK  
-> **Module:** `SECURITY_KEY_MANAGEMENT_FUNDAMENTALS` — quản lý khóa từ tạo, cấp phát, lưu trữ, sử dụng, xoay vòng, thu hồi đến hủy; liên kết mật mã đối xứng, bất đối xứng, KMS/HSM, envelope encryption, phân quyền và kiểm toán.
+> **Chapter:** KDFs and Passwords  
+> **Lesson:** Changing a passphrase does not necessarily change the DEK  
+> **Module:** `SECURITY_KEY_MANAGEMENT_FUNDAMENTALS` — key management across generation, provisioning, storage, usage, rotation, revocation, and destruction; linking symmetric/asymmetric cryptography, KMS/HSM, envelope encryption, authorization, and auditing.
 
-## 1. Bài toán: Người dùng đổi passphrase nhưng dữ liệu vẫn phải đọc được
+## 1. The problem: user changes passphrase, yet data must remain readable
 
-Giả sử một ứng dụng lưu trữ tài liệu cho phép người dùng nhập **passphrase** để mở kho dữ liệu cá nhân. Trong kho có 100 GB tài liệu đã mã hóa. Người dùng muốn đổi từ passphrase cũ sang passphrase mới.
+Suppose a document storage application lets users enter a **passphrase** to unlock a personal encrypted vault containing 100 GB of encrypted documents. The user wants to change from their old passphrase to a new one.
 
-Một cách nghĩ trực giác nhưng tốn kém là:
+An intuitive—yet costly—approach is:
 
-1. Dùng passphrase cũ giải mã toàn bộ 100 GB.
-2. Tạo khóa mới từ passphrase mới.
-3. Mã hóa lại 100 GB bằng khóa mới.
-4. Ghi đè toàn bộ file, đồng bộ bản sao và backup.
+1. Use the old passphrase to decrypt all 100 GB.
+2. Derive a new key from the new passphrase.
+3. Re-encrypt all 100 GB under the new key.
+4. Overwrite every file and sync all replicas and backups.
 
-Cách này **không phải lúc nào cũng cần thiết**, vì hệ thống có thể đã thiết kế phân tách **khóa mã hóa dữ liệu (DEK)** và **khóa bảo vệ DEK (KEK)**.
+This is **not always necessary**, because the system can separate the **data encryption key (DEK)** from the **key-protecting key (KEK)**.
 
-Với kiến trúc đó:
+Under that architecture:
 
-- **DEK – Data Encryption Key** là khóa ngẫu nhiên mã hóa nội dung tài liệu bằng AES-GCM hoặc AEAD phù hợp.
-- **KEK – Key Encryption Key** là khóa khác, ở đây được **dẫn xuất từ passphrase** bằng một password-based KDF với salt và tham số chi phí.
-- DEK được mã hóa/wrap bằng KEK rồi lưu ở dạng **wrapped DEK**.
-- Dữ liệu được mã hóa bằng DEK và lưu dưới dạng ciphertext riêng.
+- **DEK – Data Encryption Key:** a random key encrypting document content with AES-GCM or suitable AEAD.
+- **KEK – Key Encryption Key:** another key, here **derived from the passphrase** via a password-based KDF with salt and cost parameters.
+- The DEK is encrypted/wrapped by the KEK and stored as a **wrapped DEK**.
+- Data is encrypted by the DEK and stored separately as ciphertext.
 
-Khi người dùng đổi passphrase, ứng dụng có thể **mở DEK bằng KEK cũ và bọc lại chính DEK đó bằng KEK mới**. Ciphertext của tài liệu không cần thay đổi.
+When the user changes their passphrase, the app can **unwrap the DEK with the old KEK and rewrap that exact DEK with the new KEK**. The document ciphertext does not need to change.
 
 ```text
-Trước khi đổi:
-  passphrase_cũ + salt_cũ
+Before change:
+  old_passphrase + old_salt
            |
         Password KDF
            |
-         KEK_cũ ---- unwrap ----> DEK ---- AES-GCM ----> dữ liệu mã hóa
+         old_KEK ---- unwrap ----> DEK ---- AES-GCM ----> encrypted data
            ^
            |
-      wrapped_DEK_cũ
+      old_wrapped_DEK
 
-Sau khi đổi:
-  passphrase_mới + salt_mới
+After change:
+  new_passphrase + new_salt
            |
         Password KDF
            |
-         KEK_mới ---- wrap(DEK) ----> wrapped_DEK_mới
+         new_KEK ---- wrap(DEK) ----> new_wrapped_DEK
 
-  DEK: giữ nguyên
-  dữ liệu mã hóa bằng DEK: giữ nguyên
-  chỉ bản wrapped DEK, salt, nonce và metadata bảo vệ thay đổi
+  DEK: unchanged
+  DEK-encrypted data: unchanged
+  only wrapped DEK, salt, nonce, and protection metadata change
 ```
 
-**Luận điểm chính:** *Đổi passphrase không đồng nghĩa đổi DEK*. Ta có thể đổi **quyền mở khóa dữ liệu** mà không thay đổi **khóa đang trực tiếp bảo vệ nội dung**, nếu có cơ chế quản lý khóa nhiều tầng đúng cách.
+**Main thesis:** *Changing a passphrase does not automatically mean changing the DEK.* You can change **who/what unlocks the data** without changing the **key directly protecting the content**, given a proper multi-tier key management design.
 
-Tuy nhiên, rewrap **không sửa được tình huống DEK đã bị lộ** và **không xóa được rủi ro từ các bản wrapped DEK cũ đã bị sao chép**. Điều kiện an toàn phải được đánh giá trước khi chọn giải pháp.
+However, rewrapping **does not fix a compromised DEK** and **does not remove risk from previously copied old wrapped DEKs**. Security preconditions must be evaluated before choosing this approach.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt passphrase, password-based KDF, salt, KEK, DEK, wrapped DEK và ciphertext.
-2. Giải thích cơ chế **rewrap/re-encrypt key** so với **re-encrypt data**.
-3. Xác định lúc nào đổi passphrase **chỉ cần rewrap** và lúc nào **phải tạo DEK mới, mã hóa lại dữ liệu**.
-4. Thiết kế quy trình đổi passphrase an toàn khi người dùng còn khóa cũ hoặc sử dụng recovery mechanism.
-5. Viết ví dụ Java 17 sử dụng PBKDF2-HMAC-SHA-256 và AES-GCM để minh họa thay passphrase mà ciphertext không đổi.
-6. Nhận diện giới hạn chống đoán mật khẩu offline, rollback, backup/snapshot, dữ liệu nhiều thiết bị và quyền KMS/HSM.
+1. Distinguish passphrase, password-based KDF, salt, KEK, DEK, wrapped DEK, and ciphertext.
+2. Explain **key rewrapping/re-encryption** versus **data re-encryption**.
+3. Identify when changing a passphrase **only needs rewrapping** and when it **requires generating a new DEK and re-encrypting data**.
+4. Design a safe passphrase-change flow when the user has the old key or uses a recovery mechanism.
+5. Write a Java 17 example using PBKDF2-HMAC-SHA-256 and AES-GCM demonstrating passphrase rotation with unchanged ciphertext.
+6. Recognize limitations around offline guessing, rollback, backups/snapshots, multi-device data, and KMS/HSM permissions.
 
 ---
 
-## 2. Từ passphrase tới DEK: hiểu đúng các tầng
+## 2. From passphrase to DEK: understanding the layers properly
 
-### 2.1. Những thành phần của hệ thống
+### 2.1. Components of the system
 
-| Thành phần | Định nghĩa | Có cần bí mật? | Khi đổi passphrase |
+| Component | Definition | Must be secret? | When changing passphrase |
 |---|---|---|---|
-| **Passphrase** | Bí mật do người dùng biết/nhập để mở dữ liệu. | **Có.** | Thay giá trị cũ bằng mới. |
-| **Salt** | Giá trị bổ trợ được tạo ngẫu nhiên/độc lập cho password-based KDF. | Thường không. | Nên tạo **salt mới** cho lần dẫn xuất mới. |
-| **KDF parameters** | Thuật toán, số vòng lặp hoặc chi phí bộ nhớ/thời gian, độ dài đầu ra. | Không. | Có thể cập nhật theo chính sách và version. |
-| **KEK** | Khóa dùng mã hóa/wrap DEK, được dẫn xuất từ passphrase trong ví dụ. | **Có.** | Được dẫn xuất lại từ passphrase mới và salt mới. |
-| **DEK** | Khóa ngẫu nhiên dùng mã hóa dữ liệu ứng dụng. | **Có.** | **Có thể giữ nguyên** nếu chưa bị lộ và chính sách cho phép. |
-| **Wrapped DEK** | DEK ở dạng được mã hóa/xác thực dưới KEK. | Không phải raw secret, nhưng phải bảo vệ toàn vẹn và metadata. | **Phải thay** bằng bản mới dưới KEK mới. |
-| **Content ciphertext** | Tài liệu/bản ghi được mã hóa bằng DEK. | Thường không cần cất như plaintext, nhưng vẫn phải kiểm soát quyền và metadata. | Có thể **giữ nguyên từng byte**. |
-| **Key ID/version** | Tham chiếu tới đúng cách diễn giải khóa và bản wrapped DEK. | Thường không. | Cần quản lý cập nhật nguyên tử và chống rollback. |
+| **Passphrase** | User-known/entered secret unlocking data. | **Yes.** | Replace old value with new one. |
+| **Salt** | Randomly/independently generated auxiliary value for the password-based KDF. | Usually no. | Generate a **fresh salt** for the new derivation. |
+| **KDF parameters** | Algorithm, iteration count or memory/time cost, output length. | No. | Can be upgraded per policy and version. |
+| **KEK** | Key used to encrypt/wrap the DEK, derived from the passphrase in this example. | **Yes.** | Re-derived from the new passphrase and fresh salt. |
+| **DEK** | Random key encrypting application data. | **Yes.** | **Can remain unchanged** if uncompromised and policy allows. |
+| **Wrapped DEK** | DEK encrypted/authenticated under the KEK. | Not raw secret, yet integrity and metadata must be protected. | **Must be replaced** with a new wrap under the new KEK. |
+| **Content ciphertext** | Documents/records encrypted by the DEK. | Usually safe to store outside plaintext boundaries, yet access and metadata still require control. | Can **remain byte-for-byte identical**. |
+| **Key ID/version** | Reference to how keys and wrapped DEKs are interpreted. | Usually no. | Requires atomic updates and rollback protection. |
 
-**Passphrase không nên được dùng trực tiếp làm byte AES key.** Con người chọn passphrase có entropy biến thiên và thường thấp hơn khóa ngẫu nhiên do CSPRNG sinh. Password-based KDF giúp tăng chi phí đoán passphrase, nhưng **không biến một passphrase yếu thành bí mật có entropy cao**.
+**A passphrase should never be used directly as raw AES key bytes.** Human-chosen passphrases have variable entropy, typically lower than CSPRNG-generated random keys. A password-based KDF raises guessing cost, yet **never turns a weak passphrase into a high-entropy secret**.
 
-### 2.2. Hai kiểu thiết kế khác nhau
+### 2.2. Two distinct design patterns
 
-**Kiểu A — dùng khóa dẫn xuất từ passphrase để mã hóa thẳng dữ liệu:**
+**Pattern A — using a passphrase-derived key directly to encrypt data:**
 
 ```text
 passphrase + salt -> password KDF -> K_direct
 K_direct + plaintext + nonce -> AEAD ciphertext
 ```
 
-Đổi passphrase làm thay đổi `K_direct`. Nếu muốn file tiếp tục được bảo vệ dưới khóa dẫn xuất mới, cần giải mã và mã hóa lại nội dung (hoặc thay đổi kiến trúc sang kiểu B).
+Changing the passphrase changes `K_direct`. Keeping the file protected under the newly derived key requires decrypting and re-encrypting the content (or migrating to Pattern B).
 
-**Kiểu B — envelope encryption, passphrase chỉ bảo vệ DEK:**
+**Pattern B — envelope encryption where passphrase protects only the DEK:**
 
 ```text
 passphrase + salt -> password KDF -> KEK
-DEK ngẫu nhiên + KEK -> wrapped DEK
+random DEK + KEK -> wrapped DEK
 
 DEK + plaintext + nonce -> AEAD ciphertext
 ```
 
-Đổi passphrase chỉ cần tạo `KEK_mới`, mở/bọc lại DEK và cập nhật `wrapped DEK`. **Dữ liệu vẫn được mã hóa dưới DEK cũ**, nên không cần mã hóa lại theo mặc định.
+Changing the passphrase only requires deriving `new_KEK`, unwrapping/rewrapping the DEK, and updating `wrapped DEK`. **Data stays encrypted under the existing DEK**, so no bulk re-encryption is required by default.
 
-Kiểu B là nền tảng của nhiều mô hình quản lý khóa có nhiều cách mở khóa: passphrase, recovery key, thiết bị tin cậy hoặc KMS. Nhưng số lượng đường mở khóa cũng làm tăng bề mặt tấn công và cần được kiểm soát.
+Pattern B underpins many key-management designs supporting multiple unlock methods: passphrase, recovery key, trusted devices, or KMS. Yet multiple unlock paths also expand the attack surface and must be controlled.
 
-### 2.3. Vì sao dùng hai tầng khóa?
+### 2.3. Why use a two-tier key hierarchy?
 
-| Lợi ích | Giải thích | Giới hạn |
+| Benefit | Explanation | Limitation |
 |---|---|---|
-| **Đổi passphrase nhanh** | Rewrap một DEK nhỏ thay vì mã hóa lại nhiều GB dữ liệu. | Nếu có hàng triệu DEK thì vẫn phải xử lý từng bản cần rewrap. |
-| **Tách vòng đời** | Passphrase/KEK thay đổi độc lập với DEK và payload. | Phải quản lý key version, metadata và backup. |
-| **Nhiều cơ chế mở khóa** | Một DEK có thể có nhiều bản wrap bởi các KEK khác nhau. | Phải thu hồi/kiểm soát **mọi** đường mở khóa còn hiệu lực. |
-| **Giới hạn vùng ảnh hưởng** | DEK riêng từng file/nhóm có thể giảm phạm vi rò rỉ. | Nếu một KEK mở được mọi DEK, quyền dùng KEK vẫn rất nhạy cảm. |
-| **Tích hợp KMS/HSM** | KEK có thể là khóa KMS thay vì khóa sinh từ passphrase. | Mô hình tin cậy thay đổi; nhà cung cấp/workload có thể có quyền decrypt. |
+| **Fast passphrase change** | Rewrap one tiny DEK instead of re-encrypting gigabytes of data. | With millions of distinct DEKs, every affected wrap still needs updating. |
+| **Decoupled lifecycles** | Passphrase/KEK rotates independently of DEK and payloads. | Must manage key versions, metadata, and backups. |
+| **Multiple unlock mechanisms** | One DEK can have multiple wrapped copies under different KEKs. | Must revoke/control **every** active unlock path. |
+| **Contained blast radius** | Per-file/group DEKs limit leak scope. | If one KEK unlocks every DEK, KEK access remains highly sensitive. |
+| **KMS/HSM integration** | KEK can be a KMS key rather than passphrase-derived. | Trust model shifts; operator/workload may hold decrypt rights. |
 
-## 3. Password-based KDF đóng vai trò gì?
+## 3. What role does the password-based KDF play?
 
-### 3.1. Tại sao không dùng `SHA-256(passphrase)`?
+### 3.1. Why not use `SHA-256(passphrase)`?
 
 ```text
-K = SHA256(UTF8(passphrase))    # Không nên dùng trực tiếp làm password KEK
+K = SHA256(UTF8(passphrase))    # Never use directly as a password KEK
 ```
 
-SHA-256 được thiết kế để xử lý rất nhanh. Nếu kẻ tấn công có `wrapped DEK` và metadata xác thực, họ có thể thử rất nhiều passphrase offline. Dùng một hàm băm nhanh khiến việc đoán mật khẩu rẻ hơn nhiều.
+SHA-256 is built for speed. If an attacker holds `wrapped DEK` and authentication metadata, they can test vast numbers of passphrases offline. A fast hash makes guessing far cheaper.
 
-**Password-based KDF** được thiết kế để tăng chi phí mỗi lần thử, dùng salt và tham số được cấu hình phù hợp. Những lựa chọn phổ biến tùy môi trường:
+**Password-based KDFs** intentionally raise per-guess cost using salts and tunable parameters. Common choices by environment:
 
-- **Argon2id:** KDF thiên về chi phí bộ nhớ, phù hợp nhiều thiết kế hiện đại khi có triển khai đáng tin cậy.
-- **scrypt:** password-based KDF có yêu cầu bộ nhớ và CPU.
-- **PBKDF2-HMAC-SHA-256:** thường được hỗ trợ rộng, kể cả Java JCA; cần tham số số vòng lặp đủ mạnh, hiệu chỉnh theo chính sách và môi trường.
+- **Argon2id:** memory-cost-focused KDF suited for modern designs where trusted implementations exist.
+- **scrypt:** password-based KDF with tunable memory and CPU cost.
+- **PBKDF2-HMAC-SHA-256:** broadly supported, including Java JCA; requires strong iteration counts calibrated to policy and hardware.
 
-Không có một con số vòng lặp/chi phí duy nhất đúng mãi: mức khuyến nghị thay đổi theo phần cứng, mô hình đe dọa và tiêu chuẩn. **Đo thời gian thực tế, đặt giới hạn DoS và có kế hoạch nâng tham số**.
+No single cost number stays adequate forever: recommendations shift with hardware, threat models, and standards. **Benchmark real timings, set DoS caps, and plan parameter upgrades.**
 
-### 3.2. Salt không phải secret
+### 3.2. Salt is not a secret
 
-Ví dụ mỗi lần dẫn xuất KEK:
+Example per KEK derivation:
 
 ```text
-KEK_cũ = PBKDF2(passphrase_cũ, salt_cũ, cost_cũ, 32 byte)
-KEK_mới = PBKDF2(passphrase_mới, salt_mới, cost_mới, 32 byte)
+old_KEK = PBKDF2(old_passphrase, old_salt, old_cost, 32 bytes)
+new_KEK = PBKDF2(new_passphrase, new_salt, new_cost, 32 bytes)
 ```
 
-Salt thường được lưu công khai cùng wrapped DEK. Nó giúp việc thử mật khẩu chống lại nhiều bản ghi không được tái sử dụng bảng tính sẵn và tránh các passphrase giống nhau luôn tạo cùng KEK khi tham số giống nhau.
+Salt is usually stored publicly alongside the wrapped DEK. It prevents reusing precomputed tables across multiple records and stops identical passphrases from yielding identical KEKs when parameters match.
 
-**Không dùng lại salt cũ như một thói quen** khi đổi passphrase; sinh salt mới độc lập theo giao thức. Salt mới không phải là biện pháp đủ để đối phó passphrase yếu hoặc bản wrapped DEK cũ bị lộ.
+**Do not habitually reuse the old salt** when changing passphrases; generate a fresh independent salt per protocol. A fresh salt alone is not enough to offset a weak passphrase or leaked old wrapped DEKs.
 
-### 3.3. Password hashing và password-derived KEK không giống nhau
+### 3.3. Password hashing vs. password-derived KEKs
 
-Cả hai có thể sử dụng một password-based KDF nhưng mục đích lưu trữ rất khác:
+Both can use a password-based KDF, yet their persisted outputs serve different purposes:
 
-| Nhu cầu | Đầu ra được lưu | Khi xác minh/đổi |
+| Need | Stored output | When verifying / changing |
 |---|---|---|
-| **Xác thực đăng nhập** | Password verifier/hash một chiều, salt và tham số. | Đối chiếu mật khẩu nhập, có thể reset theo chính sách. |
-| **Mở khóa dữ liệu bằng passphrase** | DEK đã wrap, salt và metadata của KEK. | Phải tạo đúng KEK để **unwrap DEK**, rồi dùng DEK giải mã dữ liệu. |
+| **Login authentication** | One-way password verifier/hash, salt, parameters. | Compare against submitted password; can reset per policy. |
+| **Unlocking data via passphrase** | Wrapped DEK, salt, KEK metadata. | Must derive exact KEK to **unwrap DEK**, then decrypt data with DEK. |
 
-Một ứng dụng có thể cho người dùng **đổi mật khẩu đăng nhập** mà không cần thay DEK, nếu khóa dữ liệu được quản lý độc lập bằng KMS/workload identity. Nhưng trong thiết kế **zero-knowledge/end-to-end** nơi DEK chỉ được wrap bằng passphrase người dùng, việc quên passphrase cũ có thể khiến dữ liệu **không thể mở** nếu không có cơ chế recovery được tạo từ trước.
+An application can let users **reset their login password** without altering DEKs if data keys are independently governed by KMS/workload identity. In a **zero-knowledge/end-to-end** design where DEKs are wrapped solely under a user passphrase, forgetting the old passphrase makes data **unopenable** unless a pre-established recovery path exists.
 
-Phân biệt hai thao tác: `resetPasswordForLogin()` không nhất thiết có quyền hay vật liệu để gọi `rewrapDataKey()`.
+Keep the operations separate: `resetPasswordForLogin()` should not automatically possess the permissions or material to invoke `rewrapDataKey()`.
 
-### 3.4. HKDF không phải password KDF thay thế
+### 3.4. HKDF is not a substitute password KDF
 
-**HKDF** phù hợp để dẫn xuất khóa từ vật liệu đầu vào có entropy thích hợp, ví dụ shared secret từ ECDH. HKDF được xây trên HMAC và có `salt`, `info`, nhưng **không được thiết kế để làm chi phí đoán mật khẩu chậm như Argon2id/scrypt/PBKDF2**.
+**HKDF** is suited for deriving keys from high-entropy input material such as an ECDH shared secret. HKDF is built on HMAC with `salt` and `info`, yet **is not designed to slow password guessing like Argon2id/scrypt/PBKDF2**.
 
-Không chuyển sang `HKDF(passphrase, salt)` rồi cho rằng mức chống đoán offline giống password KDF chuyên dụng.
+Never switch to `HKDF(passphrase, salt)` and assume it provides offline guessing resistance comparable to a dedicated password KDF.
 
 ---
 
-## 4. Mô hình chính xác: Đổi KEK, không đổi DEK
+## 4. Exact model: rotate the KEK, keep the DEK
 
-### 4.1. Trước khi thay passphrase
+### 4.1. Before changing the passphrase
 
 ```mermaid
 flowchart TB
-    Old["Passphrase cũ"] --> KDF1["Password KDF + salt cũ + cost"]
-    KDF1 --> KEK1["KEK cũ"]
-    KEK1 --> Wrap1["Wrapped DEK cũ"]
-    DEK["DEK ngẫu nhiên, bí mật"] --> Wrap1
-    DEK --> AEAD["AES-GCM: mã hóa nội dung"]
-    Plain["Plaintext tài liệu"] --> AEAD
+    Old["Old passphrase"] --> KDF1["Password KDF + old salt + cost"]
+    KDF1 --> KEK1["Old KEK"]
+    KEK1 --> Wrap1["Old wrapped DEK"]
+    DEK["Random, secret DEK"] --> Wrap1
+    DEK --> AEAD["AES-GCM: encrypt content"]
+    Plain["Document plaintext"] --> AEAD
     AEAD --> C["Content ciphertext + tag"]
 ```
 
-Các bản ghi phải chứa đủ metadata để ứng dụng biết dùng KDF nào, salt/nonce nào và khóa nào. **Raw DEK và raw KEK không được lưu cùng ciphertext trong cơ sở dữ liệu.**
+Records must carry sufficient metadata so the application knows which KDF, salt/nonce, and key to use. **Raw DEKs and raw KEKs must never be stored in the database alongside ciphertext.**
 
-### 4.2. Trong khi đổi passphrase
+### 4.2. During passphrase change
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng
-    participant App as Ứng dụng
-    participant Store as Kho metadata
-    U->>App: Passphrase cũ + passphrase mới (kênh an toàn)
-    App->>Store: Đọc wrapped DEK và KDF metadata phiên bản hiện tại
-    Store-->>App: Wrapped DEK cũ, salt cũ, nonce cũ, version
-    Note over App: KEK cũ = KDF(pass cũ, salt cũ)
-    Note over App: DEK = AEAD-Decrypt(KEK cũ, wrapped DEK cũ)
-    Note over App: Sinh salt mới, nonce mới, dẫn xuất KEK mới
-    Note over App: Wrapped DEK mới = AEAD-Encrypt(KEK mới, DEK)
-    App->>App: Kiểm thử unwrap bằng passphrase mới
-    App->>Store: Thay wrapper + metadata atomically nếu version chưa đổi
-    Store-->>App: Thành công / version conflict
-    App-->>U: Kết quả, không trả DEK rõ
+    participant U as User
+    participant App as Application
+    participant Store as Metadata store
+    U->>App: Old passphrase + new passphrase (secure channel)
+    App->>Store: Fetch current wrapped DEK and KDF metadata
+    Store-->>App: Old wrapped DEK, old salt, old nonce, version
+    Note over App: old KEK = KDF(old pass, old salt)
+    Note over App: DEK = AEAD-Decrypt(old KEK, old wrapped DEK)
+    Note over App: Generate fresh salt, fresh nonce, derive new KEK
+    Note over App: new wrapped DEK = AEAD-Encrypt(new KEK, DEK)
+    App->>App: Test unwrapping with new passphrase
+    App->>Store: Atomically swap wrapper + metadata if version unchanged
+    Store-->>App: Success / version conflict
+    App-->>U: Outcome, never return plaintext DEK
 ```
 
-Trong suốt quy trình, **DEK dùng để mã hóa tài liệu có thể vẫn giữ nguyên**. Không cần truy xuất hoặc ghi lại hàng GB ciphertext chỉ để cập nhật passphrase.
+Throughout this flow, **the DEK encrypting documents can remain untouched**. You do not read or rewrite gigabytes of ciphertext just to update the passphrase.
 
-### 4.3. Sau khi đổi
+### 4.3. After the change
 
 ```text
-KDF(passphrase_mới, salt_mới) = KEK_mới
-AEAD-Decrypt(KEK_mới, wrapped_DEK_mới) = DEK_cũ
+KDF(new_passphrase, new_salt) = new_KEK
+AEAD-Decrypt(new_KEK, new_wrapped_DEK) = old_DEK
 
-AES-GCM ciphertext(data, DEK_cũ) = vẫn như trước
+AES-GCM ciphertext(data, old_DEK) = unchanged
 ```
 
-Để tránh nhầm lẫn trong tài liệu thiết kế, nên dùng thuật ngữ:
+To avoid ambiguity in design docs, use precise terminology:
 
-- **Passphrase rotation:** thay bí mật người dùng dùng để mở khóa.
-- **KEK rotation:** đổi khóa bọc DEK (ở đây là kết quả KDF từ passphrase).
-- **DEK rewrap:** bọc lại **cùng DEK** dưới KEK khác.
-- **DEK rotation + data re-encryption:** sinh DEK mới và mã hóa lại payload.
+- **Passphrase rotation:** changing the user secret that unlocks access.
+- **KEK rotation:** changing the key wrapping the DEK (here derived from the passphrase).
+- **DEK rewrap:** rewrapping the **same DEK** under a different KEK.
+- **DEK rotation + data re-encryption:** generating a new DEK and re-encrypting the payload.
 
-Câu “đã rotate key” không đủ rõ; phải chỉ ra **tầng khóa nào đã thay**, và dữ liệu nào còn phụ thuộc khóa cũ.
+Saying "we rotated the key" is too vague; specify **which key tier changed** and which data still depends on older keys.
 
 ---
 
-## 5. Khi nào chỉ cần rewrap, khi nào phải re-encrypt?
+## 5. When is rewrapping DEKs enough vs. when must you re-encrypt?
 
-| Tình huống | Chỉ rewrap DEK có thể đủ? | Lý do và hành động |
+| Scenario | Is rewrapping DEKs alone sufficient? | Rationale and action |
 |---|---|---|
-| Người dùng đổi passphrase định kỳ; không có dấu hiệu lộ DEK/passphrase cũ. | **Thường có.** | Thay KEK/password wrapper, giữ DEK và dữ liệu mã hóa. |
-| Chính sách yêu cầu tăng chi phí KDF. | **Thường có.** | Unwrap bằng thông số cũ; rewrap với salt/tham số mới, dữ liệu giữ nguyên. |
-| Chuyển passphrase từ thiết bị A sang thiết bị B được ủy quyền. | **Có thể**, nếu rewrap an toàn và cùng quyền dữ liệu. | Tạo bản wrap riêng dưới KEK phù hợp cho thiết bị B. |
-| Cần thay KMS KEK nhưng DEK vẫn an toàn. | **Có thể.** | Rewrap DEK dưới KEK mới, giữ dữ liệu mã hóa. |
-| Passphrase cũ bị lộ **nhưng attacker chưa có old wrapped DEK và không còn bản sao cũ có thể truy cập**. | **Có thể giảm rủi ro tương lai**, với điều kiện kiểm chứng chặt. | Thu hồi đường mở cũ, rà cache, thiết bị và backup. Không vội khẳng định an toàn tuyệt đối. |
-| Attacker đã có passphrase cũ **và snapshot chứa old wrapped DEK + ciphertext**. | **Không giải quyết được lộ dữ liệu quá khứ.** | Rewrap không làm snapshot cũ mất khả năng giải mã; cần phản ứng sự cố và bảo vệ dữ liệu tương lai. |
-| **Raw DEK bị lộ**. | **Không.** | Phải sinh DEK mới và mã hóa lại dữ liệu thuộc phạm vi bị lộ nếu muốn bảo vệ các phiên bản tương lai. |
-| AES-GCM đã bị tái sử dụng nonce với cùng DEK. | **Không đủ.** | Phải điều tra dữ liệu bị ảnh hưởng, tạo khóa/nonce mới và mã hóa lại theo kế hoạch. |
-| Thuật toán mã hóa dữ liệu không còn đáp ứng chính sách. | **Không.** | Migration dữ liệu sang AEAD/khóa phù hợp; đổi wrapper đơn thuần không thay thuật toán nội dung. |
-| Có hàng triệu DEK khác nhau dưới cùng một KEK. | **Cần rewrap từng DEK**, nếu không có tầng khóa trung gian. | Vẫn tránh mã hóa lại nội dung nhưng công việc không còn O(1). |
-| Quên passphrase cũ, không có recovery key hoặc đường mở khóa khác. | **Không thực hiện được theo giả định mã hóa an toàn.** | Không thể lấy DEK từ wrapped DEK chỉ bằng passphrase mới. |
+| User rotates passphrase periodically; no sign of DEK/old passphrase leak. | **Usually yes.** | Swap KEK/password wrapper, retain DEK and encrypted data. |
+| Policy requires increasing KDF cost. | **Usually yes.** | Unwrap using old parameters; rewrap with fresh salt/new params; data untouched. |
+| Transferring access from authorized device A to device B. | **Potentially**, if rewrapped safely with equivalent authorization. | Create separate wrapped copy under device B's appropriate KEK. |
+| Need to rotate KMS KEK while DEK remains safe. | **Potentially.** | Rewrap DEK under new KEK, retain encrypted data. |
+| Old passphrase leaked **yet attacker lacks old wrapped DEK and accessible old copies**. | **May reduce future risk**, subject to strict verification. | Revoke old unlock paths, purge caches, devices, and backups. Never overclaim absolute safety. |
+| Attacker captured old passphrase **and a snapshot containing old wrapped DEK + ciphertext**. | **Does not fix past exposure.** | Rewrapping cannot prevent decryption of the stolen snapshot; run incident response and protect future data. |
+| **Raw DEK leaked**. | **No.** | Must generate a new DEK and re-encrypt exposed data to protect future versions. |
+| AES-GCM nonce was reused under the same DEK. | **Insufficient.** | Investigate affected data, generate fresh keys/nonces, and re-encrypt per plan. |
+| Data encryption algorithm no longer meets policy. | **No.** | Migrate data to approved AEAD/keys; changing the wrapper does not change payload encryption. |
+| Millions of distinct DEKs under one KEK. | **Requires rewrapping every DEK**, absent an intermediate key tier. | Still avoids payload re-encryption, though no longer O(1). |
+| Old passphrase forgotten, no recovery key or alternate unlock path. | **Impossible under sound cryptography.** | Cannot extract DEK from wrapped DEK using only a new passphrase. |
 
-### 5.1. Ranh giới quan trọng khi passphrase cũ bị lộ
+### 5.1. Crucial boundary when the old passphrase leaks
 
-Giả sử attacker đã tải về:
+Suppose an attacker downloaded:
 
 ```text
-Backup ngày T0:
+Backup on day T0:
   encryptedData = AES-GCM(DEK-A, ...)
   wrappedDEK_T0 = AEAD-Encrypt(KEK_OLD, DEK-A, ...)
   salt_T0, nonce_T0, KDF params
 ```
 
-Sau đó chủ tài khoản đổi passphrase và ứng dụng tạo `wrappedDEK_T1` dưới KEK mới. **Backup T0 mà attacker giữ không tự thay đổi.** Nếu họ biết hoặc đoán được passphrase cũ, họ có thể mở DEK-A từ snapshot T0 và giải mã dữ liệu T0.
+Later the owner changes their passphrase and the app writes `wrappedDEK_T1` under the new KEK. **The T0 backup held by the attacker does not change.** If they know or guess the old passphrase, they can unwrap DEK-A from snapshot T0 and decrypt T0 data.
 
-Vì vậy:
+Therefore:
 
-- **Rewrap không thể thu hồi bản sao dữ liệu đã được lấy đi**, không thể làm attacker “quên” DEK đã biết.
-- Sinh DEK mới và mã hóa lại dữ liệu có thể bảo vệ **bản dữ liệu mới trong hệ thống**, nhưng không thể biến snapshot T0 đã lộ thành bí mật.
-- Việc thu hồi nên bao gồm các kênh truy cập, cache, backup có thể kiểm soát, thiết bị ngoại tuyến, phiên đăng nhập và hoạt động của attacker.
-- Không cam kết “đổi mật khẩu là dữ liệu cũ đã an toàn” khi không xác định được phạm vi ảnh hưởng.
+- **Rewrapping cannot revoke copies of data already taken**, nor make an attacker "forget" a known DEK.
+- Generating a new DEK and re-encrypting protects **new data in the system**, yet cannot make a leaked T0 snapshot secret again.
+- Revocation should cover access channels, caches, controllable backups, offline devices, active sessions, and adversary activity.
+- Never promise "changing the password made old data safe" without scoping exposure.
 
-### 5.2. Quy tắc quyết định ngắn
+### 5.2. Short decision rule
 
 ```mermaid
 flowchart TD
-    A["Yêu cầu đổi passphrase"] --> B{"DEK có bị lộ hoặc cơ chế content encryption đã bị phá?"}
-    B -->|Có| C["DEK mới + mã hóa lại dữ liệu, điều tra bản sao cũ"]
-    B -->|Không| D{"Còn mở được DEK qua pass cũ hoặc recovery được phép?"}
-    D -->|Không| E["Không thể rewrap; phục hồi chỉ nếu có đường hợp lệ"]
-    D -->|Có| F["Dẫn xuất KEK mới; rewrap DEK"]
-    F --> G["Cập nhật wrapper atomically; vô hiệu hóa đường mở cũ"]
-    G --> H["Rà snapshot/backup/thiết bị, audit và rollback"]
+    A["Passphrase change request"] --> B{"Was DEK compromised or content encryption broken?"}
+    B -->|Yes| C["New DEK + re-encrypt data, investigate old copies"]
+    B -->|No| D{"Can DEK still be opened via old pass or approved recovery?"}
+    D -->|No| E["Cannot rewrap; recover only if valid path exists"]
+    D -->|Yes| F["Derive new KEK; rewrap DEK"]
+    F --> G["Atomically update wrapper; disable old unlock path"]
+    G --> H["Audit snapshots/backups/devices, logging, and rollback"]
 ```
 
 ---
 
-## 6. Điều kiện bắt buộc để rewrap an toàn
+## 6. Mandatory preconditions for safe rewrapping
 
-### 6.1. Có khả năng mở DEK bằng một đường tin cậy
+### 6.1. Ability to open the DEK via a trusted path
 
-Hệ thống cần một trong các nguồn hợp lệ:
+The system needs one of these valid sources:
 
-1. Người dùng cung cấp **passphrase cũ** để dẫn xuất KEK cũ.
-2. Một **recovery key** độc lập đã được tạo và lưu an toàn trước đó có khả năng unwrap DEK.
-3. Một **KMS/HSM KEK** hoặc khóa tổ chức được cấp quyền để mở DEK theo thiết kế.
-4. Một thiết bị đang có DEK hợp lệ trong vùng bảo vệ và được policy cho phép di chuyển/wrap lại, với kiểm soát chống lạm dụng.
+1. User supplies the **old passphrase** to derive the old KEK.
+2. A pre-created, securely stored independent **recovery key** capable of unwrapping the DEK.
+3. An authorized **KMS/HSM KEK** or organizational key configured to unlock DEKs per design.
+4. A device holding the valid DEK inside a protected enclave, authorized by policy to migrate/rewrap with abuse controls.
 
-Nếu chỉ còn wrapped DEK và passphrase cũ đã mất, mật mã được thiết kế đúng **không có nút “reset passphrase” thần kỳ**. Việc cho quản trị viên lấy lại DEK mà không cần bí mật người dùng là **một quyết định kiến trúc recovery**, làm thay đổi giả định zero-knowledge và quyền riêng tư.
+If only the wrapped DEK remains and the old passphrase is lost, sound cryptography **has no magical "reset passphrase" button**. Allowing admins to recover DEKs without user secrets is an **architectural recovery decision** that alters zero-knowledge and privacy assumptions.
 
-### 6.2. Xác minh passphrase cũ trước khi commit
+### 6.2. Verify the old passphrase before committing
 
-Có thể xác minh đúng passphrase cũ bằng cách **giải mã có xác thực** wrapped DEK dưới KEK cũ, chẳng hạn AES-GCM có tag. Passphrase sai, metadata sai hoặc bản ghi bị thay đổi phải dẫn tới lỗi xác thực.
+You can verify the old passphrase via **authenticated decryption** of the wrapped DEK under the old KEK—such as AES-GCM with its tag. A wrong passphrase, altered metadata, or corrupted record must trigger an authentication error.
 
-Tuy nhiên, tag hợp lệ không tự chứng minh ứng dụng đã lấy đúng tenant/DEK: cần xác định `ownerId`, `objectId`, `keyVersion` và AAD từ **ngữ cảnh đã được xác thực**.
+However, a valid tag alone does not prove the app fetched the right tenant/DEK: verify `ownerId`, `objectId`, `keyVersion`, and AAD against **authenticated context**.
 
-Không sử dụng một thông báo lỗi riêng kiểu “sai byte thứ N của passphrase”; trả lỗi chung phù hợp và bảo vệ endpoint khỏi brute force. Nếu attacker có bản wrapped DEK thì họ có thể thử offline; **rate limit API không chặn được việc thử offline**.
+Never return granular error details like "wrong Nth byte of passphrase"; return a safe generic error and defend the endpoint against brute force. If an attacker holds the wrapped DEK, they can test offline; **API rate limits cannot stop offline guessing**.
 
-### 6.3. KDF parameters là metadata được kiểm soát
+### 6.3. KDF parameters are governed metadata
 
-Một bản `wrapped DEK` nên có:
+A `wrapped DEK` record should include:
 
 ```text
 wrapperFormatVersion
 ownerId/keyId
-passwordKdf = Argon2id hoặc PBKDF2WithHmacSHA256
+passwordKdf = Argon2id or PBKDF2WithHmacSHA256
 salt
 cost/iterations/memory/parallelism
-wrapAlgorithm = AES-GCM hoặc cơ chế wrap được chuẩn hóa
+wrapAlgorithm = AES-GCM or standardized wrapping mechanism
 wrapNonce
 wrappedDekAndTag
 wrapperVersion
 ```
 
-Phải có **allowlist thuật toán**, giới hạn tham số và chính sách migration. Không để dữ liệu không tin cậy yêu cầu `iterations=1` hoặc giá trị chi phí vô hạn gây DoS. Các trường metadata liên quan đến quyền, mục đích và phiên bản nên được **ràng buộc bằng AAD** hoặc bảo vệ tính toàn vẹn tương đương.
+Enforce an **algorithm allowlist**, parameter bounds, and migration policies. Never let untrusted data specify `iterations=1` or unbounded DoS costs. Bind authorization, purpose, and version metadata via **AAD** or equivalent integrity protection.
 
-### 6.4. Rewrap không được làm mất bản DEK duy nhất
+### 6.4. Rewrapping must never lose the only copy of the DEK
 
-Nếu hệ thống ghi đè wrapped DEK cũ **trước khi** chắc chắn bản mới mở được, một lỗi ghi đĩa, mất mạng, crash hoặc KDF mismatch có thể khiến dữ liệu không thể mở.
+If the system overwrites the old wrapped DEK **before** confirming the new one opens cleanly, a disk error, network drop, crash, or KDF mismatch can permanently lock the data.
 
-Quy trình nên:
+The flow should:
 
-1. Đọc version hiện tại và xác minh passphrase cũ.
-2. Tạo KEK mới và wrapped DEK mới ở vùng tạm.
-3. **Tự kiểm tra** unwrap bản mới thu được DEK mong đợi.
-4. Ghi **nguyên tử** `(wrapper, metadata, version)` theo điều kiện `expectedVersion`.
-5. Xác nhận commit rồi mới loại đường mở cũ theo policy.
-6. Dọn bản tạm và bộ nhớ bí mật hợp lý.
+1. Read current version and verify old passphrase.
+2. Compute new KEK and new wrapped DEK in staging memory.
+3. **Self-verify** unwrapping the new wrapper yields the expected DEK.
+4. Write `(wrapper, metadata, version)` **atomically** conditioned on `expectedVersion`.
+5. Confirm commit before retiring old unlock paths per policy.
+6. Clear temporary buffers and secret memory appropriately.
 
-Không có transaction nào bao phủ mọi hệ thống trong mọi kiến trúc. Với object storage hoặc nhiều dịch vụ, cần mô hình commit/version, checksum và khả năng khôi phục được thiết kế rõ ràng.
+No single transaction spans every distributed store across all architectures. Across object storage or multi-service setups, design explicit commit/versioning, checksums, and recovery workflows.
 
-### 6.5. Đừng nhầm nonce của wrap với nonce của data
+### 6.5. Never confuse the wrap nonce with the data nonce
 
-Nếu cả hai lớp dùng AES-GCM:
+If both tiers use AES-GCM:
 
-- **Content nonce:** dùng với DEK để mã hóa nội dung.
-- **Wrapper nonce:** dùng với KEK để mã hóa DEK.
-- **KDF salt:** dùng để dẫn xuất KEK từ passphrase.
+- **Content nonce:** used with the DEK to encrypt payload data.
+- **Wrapper nonce:** used with the KEK to encrypt the DEK.
+- **KDF salt:** used to derive the KEK from the passphrase.
 
-Ba giá trị này **có vai trò khác nhau**. KDF salt thường không bí mật; nonce AES-GCM phải **không được lặp với cùng khóa**. Thay salt/KEK trong rewrap không yêu cầu đổi content nonce vì không có lần content encryption mới.
+These three values **serve distinct roles**. KDF salt is usually non-secret; AES-GCM nonces **must never repeat under the same key**. Changing salt/KEK during rewrapping does not require changing the content nonce because no new content encryption occurred.
 
-Khi **mã hóa lại nội dung** dưới DEK mới, phải tạo nonce mới theo đúng chiến lược của khóa mới và định dạng AEAD.
+When **re-encrypting content** under a new DEK, generate fresh nonces following the new key's strategy and AEAD format.
 
-## 7. Một ví dụ quy mô thực tế
+## 7. A practical scale example
 
-Giả sử người dùng có:
+Suppose a user owns:
 
-- 1.000 file, mỗi file 10 MB.
-- Mỗi file được mã hóa AES-GCM bằng một DEK riêng.
-- Các DEK được wrap bởi một KEK dẫn xuất từ passphrase.
+- 1,000 files, 10 MB each.
+- Each file encrypted with AES-GCM under its own DEK.
+- Those DEKs wrapped under a single passphrase-derived KEK.
 
-Tổng nội dung đã mã hóa xấp xỉ **10 GB**. Nếu đổi passphrase:
+Total encrypted content is roughly **10 GB**. When changing the passphrase:
 
-| Cách làm | Công việc chính | Tác động |
+| Approach | Main work | Impact |
 |---|---|---|
-| **Re-encrypt data** | Đọc/giải mã/mã hóa/ghi lại khoảng 10 GB, cập nhật tag/nonce. | Nặng I/O, CPU; tốn băng thông đồng bộ. |
-| **Rewrap DEKs** | Mở và bọc lại **1.000 DEK**, mỗi DEK thường 32 byte, cộng metadata. | Tránh xử lý lại nội dung; vẫn cần quản lý batch/transaction và kiểm tra đầy đủ. |
-| **Thêm một tầng root key** | Một root/collection key bảo vệ DEK của các file; rewrap root/collection key. | Có thể giảm số bản wrap phải đổi, nhưng root key có phạm vi ảnh hưởng lớn hơn và đòi hỏi thiết kế tin cậy. |
+| **Re-encrypt data** | Read/decrypt/re-encrypt/write ~10 GB, update tags/nonces. | Heavy I/O and CPU; high sync bandwidth. |
+| **Rewrap DEKs** | Unwrap and rewrap **1,000 DEKs** (typically 32 bytes each) plus metadata. | Avoids touching content payloads; still needs batch/transaction handling and full verification. |
+| **Add an intermediate root key tier** | One root/collection key protects file DEKs; rewrap the root/collection key. | Shrinks number of wrappers updated, though a shared root key expands blast radius and requires careful trust design. |
 
-**“Không cần mã hóa lại 10 GB” không đồng nghĩa “chỉ cần một thao tác”**. Số lần rewrap phụ thuộc số lượng DEK và thiết kế phân cấp khóa. Nếu tất cả DEK dùng một KEK bọc trực tiếp, việc đổi passphrase có thể phải duyệt từng wrapper.
+**"No need to re-encrypt 10 GB" does not mean "only one operation."** Rewrap work scales with DEK count and key-hierarchy design. If every DEK is wrapped directly by the user KEK, rotating the passphrase still iterates over each wrapper.
 
-Thiết kế key hierarchy phải cân bằng hiệu năng rotation, phân quyền từng đối tượng, khả năng recovery và tác động khi lộ khóa cấp cao.
+Key hierarchy design balances rotation efficiency, per-object access isolation, recoverability, and high-tier key compromise impact.
 
 ---
 
-## 8. Java 17: PBKDF2 + AES-GCM để đổi passphrase mà không đổi dữ liệu
+## 8. Java 17: PBKDF2 + AES-GCM to change passphrase without changing data
 
-Đoạn mã sau minh họa cách:
+The following code demonstrates how to:
 
-1. Sinh DEK AES-256 ngẫu nhiên.
-2. Mã hóa nội dung bằng DEK và AES-GCM.
-3. Dẫn xuất KEK từ passphrase cũ qua `PBKDF2WithHmacSHA256`.
-4. Wrap DEK với KEK cũ bằng AES-GCM.
-5. Đổi passphrase: unwrap DEK bằng KEK cũ, rewrap cùng DEK bằng KEK mới.
-6. Kiểm tra **ciphertext nội dung không thay đổi** và vẫn giải mã được với DEK sau rewrap.
+1. Generate a random AES-256 DEK.
+2. Encrypt content using the DEK and AES-GCM.
+3. Derive a KEK from the old passphrase via `PBKDF2WithHmacSHA256`.
+4. Wrap the DEK under the old KEK using AES-GCM.
+5. Change passphrase: unwrap DEK with old KEK, rewrap same DEK with new KEK.
+6. Verify **content ciphertext stays identical** and decrypts cleanly with the DEK after rewrapping.
 
-**Giới hạn:** Đây là minh họa Java 17 sử dụng JCA có sẵn, không thay thế việc lựa chọn Argon2id/scrypt/PBKDF2 theo chính sách và đánh giá thực tế. Số vòng lặp ví dụ là cấu hình demo cần hiệu chỉnh và version hóa; chưa có lưu trữ transaction, authentication, KMS/HSM hoặc bảo vệ chống snapshot rollback.
+**Limitations:** This is a Java 17 illustration using built-in JCA; it does not replace selecting Argon2id/scrypt/PBKDF2 based on current policy and real benchmarks. The example iteration count is a demo value needing calibration and versioning; it omits transactional storage, authentication, KMS/HSM, and snapshot rollback protection.
 
 ```java
 import java.io.ByteArrayOutputStream;
@@ -448,7 +448,7 @@ public final class ChangePassphraseWithoutChangingDek {
         return dek;
     }
 
-    // DEK này chỉ được dùng cho một DataRecord trong demo.
+    // This DEK is used for only one DataRecord in the demo.
     public static DataRecord encryptData(
             byte[] dek, String tenantId, String objectId,
             byte[] plaintext) throws GeneralSecurityException, IOException {
@@ -525,7 +525,7 @@ public final class ChangePassphraseWithoutChangingDek {
                     new GCMParameterSpec(TAG_BITS, wrapper.nonce()));
             aes.updateAAD(wrapAad(expectedOwnerId));
 
-            // Sai passphrase, tag hoặc metadata -> exception.
+            // Wrong passphrase, tag, or metadata -> exception.
             return aes.doFinal(wrapper.ciphertextAndTag());
         } finally {
             Arrays.fill(kek, (byte) 0);
@@ -542,7 +542,7 @@ public final class ChangePassphraseWithoutChangingDek {
             WrappedDek updated =
                     wrapDek(dek, newPassphrase, expectedOwnerId);
 
-            // Kiểm tra bản wrap mới mở lại đúng DEK cũ.
+            // Verify the new wrapper unwraps back to the exact old DEK.
             byte[] check = unwrapDek(
                     updated, newPassphrase, expectedOwnerId);
             try {
@@ -562,7 +562,7 @@ public final class ChangePassphraseWithoutChangingDek {
     private static byte[] deriveKek(
             char[] passphrase, byte[] salt, int iterations)
             throws GeneralSecurityException {
-        // Production: kiểm soát version/KDF parameters, cost và DoS.
+        // Production: enforce version/KDF parameters, cost, and DoS bounds.
         PBEKeySpec spec = new PBEKeySpec(
                 passphrase, salt, iterations, DEK_BYTES * 8);
         try {
@@ -617,9 +617,9 @@ public final class ChangePassphraseWithoutChangingDek {
                     "Run in a terminal with System.console()");
         }
 
-        char[] oldPass = console.readPassword("Passphrase cu: ");
-        char[] newPass = console.readPassword("Passphrase moi: ");
-        byte[] plaintext = "Tai lieu duoc bao ve"
+        char[] oldPass = console.readPassword("Old passphrase: ");
+        char[] newPass = console.readPassword("New passphrase: ");
+        byte[] plaintext = "Protected document"
                 .getBytes(StandardCharsets.UTF_8);
 
         byte[] originalDek = newDek();
@@ -631,7 +631,7 @@ public final class ChangePassphraseWithoutChangingDek {
             WrappedDek oldWrapper =
                     wrapDek(originalDek, oldPass, "owner-42");
 
-            // Main không cần raw DEK ban đầu nữa.
+            // Main no longer needs the initial raw DEK.
             Arrays.fill(originalDek, (byte) 0);
 
             WrappedDek newWrapper = changePassphrase(
@@ -666,87 +666,87 @@ public final class ChangePassphraseWithoutChangingDek {
 }
 ```
 
-### 8.1. Code chứng minh điều gì?
+### 8.1. What does the code prove?
 
-Khi chạy trong terminal tương tác và nhập passphrase cũ/mới:
+When run in an interactive terminal and supplied old/new passphrases:
 
 ```text
 Data unchanged: true
 Decryption successful: true
 ```
 
-- `DataRecord` được mã hóa một lần dưới DEK ban đầu.
-- `WrappedDek` được thay bằng wrapper mới, gồm salt/nonce mới.
-- `changePassphrase()` **không gọi `encryptData()`**, không thay content nonce/ciphertext.
-- `unwrapDek(newWrapper, newPass, ...)` trả về cùng DEK và giải mã được record cũ.
-- `MessageDigest.isEqual` ở phần kiểm tra minh họa dùng để đối chiếu byte, không có nghĩa đây là chứng cứ chống rollback.
+- `DataRecord` is encrypted once under the initial DEK.
+- `WrappedDek` is replaced with a fresh wrapper containing a new salt and nonce.
+- `changePassphrase()` **does not call `encryptData()`**, leaving the content nonce and ciphertext untouched.
+- `unwrapDek(newWrapper, newPass, ...)` returns the exact same DEK and decrypts the existing record.
+- `MessageDigest.isEqual` in the demo check compares bytes; it does not imply rollback protection.
 
-**Đây là mô hình một DEK – một record.** Nếu một DEK mã hóa nhiều record phải có chiến lược nonce duy nhất dưới cùng DEK và giới hạn số lần sử dụng; nếu một tài khoản có nhiều DEK cần rewrap đúng toàn bộ các khóa liên quan.
+**This is a one-DEK-per-record model.** If a single DEK encrypts multiple records, enforce unique nonces under that DEK and cap total usages; if an account owns many DEKs, rewrap all relevant keys.
 
-### 8.2. Tại sao sử dụng PBKDF2 trong ví dụ?
+### 8.2. Why use PBKDF2 in the example?
 
-`PBKDF2WithHmacSHA256` có trong API Java/JCA phổ biến nên thích hợp để minh họa ngay trên Java 17. Trong ứng dụng mới, nếu không có ràng buộc tương thích hoặc chứng nhận, nên **đánh giá Argon2id hoặc scrypt** và chọn tham số dựa trên chính sách an ninh được cập nhật.
+`PBKDF2WithHmacSHA256` is built into standard Java/JCA, making it convenient to demonstrate directly on Java 17. For new applications without compatibility or certification constraints, **evaluate Argon2id or scrypt** and tune parameters based on current security policy.
 
-`ITERATIONS = 600_000` chỉ là **giá trị ví dụ**, không phải mức được chứng nhận đúng cho mọi máy/ứng dụng vào mọi thời điểm. Password-based KDF tiêu tốn tài nguyên để tăng chi phí tấn công offline; ứng dụng cũng phải đặt giới hạn số lần thử, timeout và bảo vệ DoS.
+`ITERATIONS = 600_000` is purely an **illustrative value**, not a certified setting for every machine, application, and era. Password-based KDFs spend resources to raise offline attack cost; applications must also enforce attempt limits, timeouts, and DoS defenses.
 
-### 8.3. Những gì ví dụ chưa giải quyết
+### 8.3. What the example leaves unsolved
 
-- **Không có database transaction:** `newWrapper` chưa được ghi nguyên tử thay cho bản cũ. Production phải có compare-and-swap/version và recovery khi crash.
-- **Không có multi-device sync:** chưa xử lý cache DEK, bản wrap cũ ở thiết bị khác hay backup.
-- **Không có user authentication/authorization:** `ownerId` minh họa; trong thực tế phải suy ra từ session/workload đáng tin.
-- **Không có recovery:** quên passphrase cũ sẽ không thể `changePassphrase()` trừ khi có đường mở DEK khác được thiết kế từ trước.
-- **Không bảo đảm zeroization toàn bộ:** `Arrays.fill` chỉ xóa mảng đã biết; `SecretKeySpec`, `Cipher`, provider, heap/dump có thể giữ bản sao.
-- **Không có Argon2id hoặc hệ quản lý KDF parameters nhiều version:** ví dụ pin một format để dễ đọc; production cần migration và giữ tương thích.
-- **Không có IAM/KMS/HSM:** không xét quyền phân cấp của hệ thống quản lý khóa.
-- **Không ngăn đoán passphrase offline:** attacker có wrapped DEK vẫn có thể thử candidate ngoài API, tốc độ bị hạn chế bởi KDF và sức mạnh passphrase.
-- **Không cung cấp chống rollback:** attacker giữ old wrapper có thể cố khôi phục bản ghi cũ nếu hệ thống không bảo vệ version.
+- **No database transactions:** `newWrapper` is not atomically persisted in place of the old one. Production needs compare-and-swap/versioning and crash recovery.
+- **No multi-device sync:** does not handle cached DEKs, old wrappers on other devices, or backups.
+- **No user authentication/authorization:** `ownerId` is illustrative; in reality derive it from a trusted session/workload.
+- **No recovery:** forgetting the old passphrase prevents calling `changePassphrase()` unless another DEK unlock path was designed upfront.
+- **No total zeroization guarantee:** `Arrays.fill` wipes only known arrays; `SecretKeySpec`, `Cipher`, providers, and heap/dumps can hold copies.
+- **No Argon2id or multi-version KDF parameter management:** the example pins one format for readability; production needs migration and backwards compatibility.
+- **No IAM/KMS/HSM:** omits tiered permissions of a key management system.
+- **Does not prevent offline guessing:** an attacker holding a wrapped DEK can still test candidates outside the API, throttled only by KDF cost and passphrase strength.
+- **Does not provide rollback protection:** an attacker holding an old wrapper could try restoring the older record unless versions are protected.
 
-Trong thực tế không ghi passphrase dưới dạng `String` cố định trong source code. `Console.readPassword()` giảm nguy cơ đưa passphrase qua `String` nhập thông thường, nhưng **không bảo đảm bí mật không còn trong mọi bản sao bộ nhớ**.
+In production, never hard-code passphrases as `String` literals in source code. `Console.readPassword()` lowers the risk of putting passphrases into ordinary input `String`s, yet **does not guarantee zero memory copies remain**.
 
 ---
 
-## 9. Thay passphrase an toàn ở tầng lưu trữ
+## 9. Safe passphrase changes at the storage layer
 
-### 9.1. Không chỉ thay một cột `wrapped_dek`
+### 9.1. Do not swap just a single `wrapped_dek` column
 
-Một bảng lưu trữ thường cần các nhóm dữ liệu:
+Storage tables typically need these data groups:
 
-| Nhóm | Trường minh họa | Nguyên tắc |
+| Group | Example fields | Rule |
 |---|---|---|
-| **Data encryption** | `dataCiphertext`, `dataNonce`, `dataAlgorithm`, `dataKeyId`, `dataFormatVersion` | Dữ liệu có thể giữ nguyên khi chỉ rewrap DEK. |
-| **Password-derived wrapping** | `wrappedDek`, `wrapNonce`, `kdfSalt`, `kdfAlgorithm`, `kdfParams` | Thay **cùng một transaction/phiên bản**. |
-| **Ownership/context** | `tenantId`, `ownerId`, `objectId`, `purpose` | Phải ràng buộc với AAD/quyền nghiệp vụ. |
-| **Revision/control** | `wrapperVersion`, `updatedAt`, `rotationEventId` | Dùng optimistic concurrency, audit và chống khôi phục bản cũ. |
+| **Data encryption** | `dataCiphertext`, `dataNonce`, `dataAlgorithm`, `dataKeyId`, `dataFormatVersion` | Data can stay untouched when merely rewrapping the DEK. |
+| **Password-derived wrapping** | `wrappedDek`, `wrapNonce`, `kdfSalt`, `kdfAlgorithm`, `kdfParams` | Update **together in the same transaction/version**. |
+| **Ownership/context** | `tenantId`, `ownerId`, `objectId`, `purpose` | Must bind to AAD and business permissions. |
+| **Revision/control** | `wrapperVersion`, `updatedAt`, `rotationEventId` | Supports optimistic concurrency, auditing, and anti-rollback. |
 
-Không được tự cập nhật `salt` mà không cập nhật `wrappedDek` tương ứng; làm vậy KEK được dẫn xuất khác, dẫn đến dữ liệu không thể mở.
+Never update `salt` without updating its matching `wrappedDek`; doing so derives a different KEK and locks out the data.
 
-### 9.2. Quy trình transaction đề xuất
+### 9.2. Recommended transaction workflow
 
 ```text
 BEGIN
   SELECT wrapper, version WHERE ownerId = X
-  Kiểm tra quyền người gọi và trạng thái khóa
-  UNWRAP DEK bằng passphrase cũ
-  WRAP cùng DEK bằng passphrase mới + salt mới
-  Tự kiểm tra wrapper mới
+  Check caller authorization and key status
+  UNWRAP DEK with old passphrase
+  WRAP same DEK with new passphrase + fresh salt
+  Self-verify new wrapper
   UPDATE wrapper, salt, nonce, params, version=version+1
          WHERE ownerId = X AND version = expectedVersion
-  Nếu 0 row -> version conflict -> không commit dữ liệu cũ
+  If 0 rows -> version conflict -> do not commit stale data
 COMMIT
 ```
 
-**Lưu ý:** không nên giữ database transaction mở trong suốt một phép KDF tốn tài nguyên, đặc biệt dưới tải cao. Một triển khai thực tế có thể đọc bản ghi/version, tính rewrap ngoài transaction, rồi dùng **conditional update** ngắn. Khi phiên bản thay đổi trong lúc tính, phải hủy kết quả tạm, đọc lại và quyết định retry theo chính sách.
+**Note:** avoid holding a database transaction open across an expensive KDF computation, especially under heavy load. Practical implementations read the record/version, perform the KDF and rewrap outside the transaction, and then execute a short **conditional update**. If the version changed during computation, discard the staged result, reload, and decide whether to retry per policy.
 
-Cần đảm bảo:
-- Wrapper và metadata đi kèm được cập nhật **như một đơn vị logic**.
-- Không có trạng thái đã commit mà salt mới đi với wrapped DEK cũ.
-- Tất cả thao tác ghi đều ràng buộc owner/context và version.
-- Có cơ chế xử lý crash, transaction timeout và retry an toàn.
-- Sau khi thay, **passphrase cũ không còn được chấp nhận** bởi mọi đường mở khóa còn trong phạm vi kiểm soát.
+Ensure that:
+- Wrapper and accompanying metadata update **as a single logical unit**.
+- No committed state ever pairs a new salt with an old wrapped DEK.
+- All writes bind owner/context and version.
+- Crashes, transaction timeouts, and safe retries are handled.
+- After the change, **the old passphrase is no longer accepted** by any unlock path remaining under your control.
 
-### 9.3. Nhiều thiết bị, nhiều bản wrap
+### 9.3. Multiple devices, multiple wrappers
 
-Một DEK có thể có nhiều bản wrap:
+One DEK can have multiple wrapped copies:
 
 ```text
 DEK
@@ -756,93 +756,93 @@ DEK
  └─ wrapped_by_enterprise_KMS
 ```
 
-Đổi passphrase của một bản wrap **không tự động thu hồi các bản còn lại**. Thiết kế cần quyết định:
+Changing the passphrase on one wrapper **does not automatically revoke the other wrappers**. Designs must decide:
 
-- Passphrase có dùng chung mọi thiết bị không?
-- Thiết bị ngoại tuyến đang giữ DEK và old wrapper phải được đồng bộ/thu hồi thế nào?
-- Recovery key có quyền mở cùng DEK không?
-- Khi đóng tài khoản hoặc phát hiện bị chiếm quyền, phải vô hiệu hóa những grant/thiết bị nào?
-- Bản sao encrypted dữ liệu và wrapper ở cache/backup sẽ được xử lý theo thời gian lưu giữ nào?
+- Is the passphrase shared across all devices?
+- How must offline devices holding DEKs and old wrappers sync or be revoked?
+- Can the recovery key unwrap the same DEK?
+- When closing an account or detecting compromise, which grants/devices must be invalidated?
+- Under what retention schedule are cached/backed-up encrypted data and old wrappers purged?
 
-Một hệ thống quảng bá “zero-knowledge” cần giải thích minh bạch các đường recovery/enterprise access có tồn tại hay không.
+Any system claiming "zero-knowledge" must transparently document whether recovery or enterprise access paths exist.
 
-## 10. Recovery khi quên passphrase: bài toán riêng biệt
+## 10. Recovery when passphrase is forgotten: a separate problem
 
-### 10.1. Có old passphrase thì rewrap tương đối thẳng
+### 10.1. With the old passphrase, rewrapping is straightforward
 
-Người dùng cung cấp passphrase cũ hợp lệ. Ứng dụng có thể unwrap DEK rồi wrap bằng KEK mới.
+The user supplies the valid old passphrase. The application unwraps the DEK and rewraps it under the new KEK.
 
-### 10.2. Quên old passphrase nhưng có recovery key
+### 10.2. Forgotten old passphrase with a recovery key
 
-Nếu hệ thống đã tạo một **recovery key độc lập**, DEK có thể được wrap thêm dưới khóa recovery:
+If the system previously generated an **independent recovery key**, the DEK may also be wrapped under it:
 
 ```text
 wrappedDEK_user = Wrap(KDF(passphrase_user), DEK)
 wrappedDEK_recovery = Wrap(recoveryKEK, DEK)
 ```
 
-Khi người dùng quên passphrase, recovery flow xác thực và dùng recovery key để mở DEK rồi tạo `wrappedDEK_user` mới.
+When the user forgets their passphrase, the recovery flow authenticates them and uses the recovery key to unwrap the DEK and generate a new `wrappedDEK_user`.
 
-Rủi ro:
+Risks:
 
-- Recovery key phải được tạo, lưu, cấp phát và thu hồi an toàn.
-- Người có quyền dùng recovery key có thể là một đường truy cập tới dữ liệu.
-- Tổ chức giữ recovery key làm thay đổi mô hình tin cậy của người dùng.
-- Recovery có thể cần MFA, phê duyệt nhiều bên, giới hạn thời gian, audit và thông báo.
+- The recovery key must be generated, stored, provisioned, and revoked securely.
+- Anyone permitted to use the recovery key holds an access path to the data.
+- Organizational custody of recovery keys alters user trust assumptions.
+- Recovery may require MFA, multi-party approval, time bounds, auditing, and notifications.
 
-### 10.3. Không có old passphrase và không có recovery
+### 10.3. No old passphrase and no recovery path
 
-Nếu thuật toán và hệ thống đúng, không còn bí mật hợp lệ để khôi phục DEK. **Reset password đăng nhập không giải mã được dữ liệu cũ.**
+If the algorithm and system are sound, no valid secret remains to recover the DEK. **Resetting the login password cannot decrypt historical data.**
 
-Không nên triển khai một “backdoor reset” bí mật hoặc giữ bản rõ DEK trong database chỉ để hỗ trợ trường hợp quên passphrase. Nếu doanh nghiệp cần recovery, phải đưa nó vào kiến trúc và mô hình rủi ro từ đầu.
+Never plant a hidden "admin reset backdoor" or store plaintext DEKs in the database solely to support forgotten passphrases. If the business requires recovery, design it explicitly into the architecture and risk model from day one.
 
-## 11. Snapshot, backup và rollback: góc khuất của rewrap
+## 11. Snapshots, backups, and rollback: hidden corners of rewrapping
 
-### 11.1. Old wrapper còn tồn tại ở đâu?
+### 11.1. Where do old wrappers linger?
 
-Sau khi đổi passphrase, bản cũ có thể còn trong:
+After changing a passphrase, old wrappers can still reside in:
 
-- Backup cơ sở dữ liệu.
-- Snapshot object storage.
-- Cache giữa các instance.
-- Thiết bị ngoại tuyến.
-- Hàng đợi sự kiện, dead-letter queue hoặc event sourcing.
-- Bản sao ở vùng disaster recovery.
-- Log/debug không được redact.
-- Bản xuất dữ liệu do người dùng tải xuống.
+- Database backups.
+- Object storage snapshots.
+- Cross-instance caches.
+- Offline devices.
+- Event queues, dead-letter queues, or event sourcing logs.
+- Disaster recovery replicas.
+- Unredacted debug logs.
+- User-downloaded data exports.
 
-**Thay wrapper trong bảng dữ liệu chính không xóa các bản sao đó.** Nếu old passphrase bị lộ, người có old wrapper vẫn có thể cố mở DEK.
+**Replacing the wrapper in the primary table does not erase those copies.** If the old passphrase leaked, anyone holding an old wrapper can still attempt to open the DEK.
 
-### 11.2. Chống rollback cần trạng thái đáng tin cậy
+### 11.2. Rollback defense requires trusted external state
 
-Kẻ tấn công có quyền ghi storage có thể khôi phục `wrappedDEK_v1` cùng metadata cũ. Nếu verifier chỉ đọc record bị thay thế mà không có version được kiểm tra ở nơi tin cậy, hệ thống có thể chấp nhận lại bản cũ.
+An attacker with storage write access can restore `wrappedDEK_v1` along with its old metadata. If the verifier simply reads the swapped record without checking an external trusted version, the system may accept the old wrapper again.
 
-Để chống rollback nghiêm ngặt cần:
+Strict rollback protection requires:
 
-- **Monotonic version/counter** hoặc checkpoint được bảo vệ ngoài vùng dữ liệu có thể bị rollback.
-- Ghi audit/rotation event có bằng chứng toàn vẹn.
-- Kiểm tra phiên bản wrapper hiện hành trước khi cấp quyền giải mã.
-- Với hệ thống phân tán, đảm bảo kiểm tra version nhất quán qua vùng/instance.
+- A **monotonic version/counter** or checkpoint protected outside the rollback-vulnerable storage region.
+- Integrity-protected audit/rotation logs.
+- Checking the active wrapper version before granting decryption.
+- Consistent cross-region/instance version verification in distributed systems.
 
-Một version nằm **trong chính blob có thể bị thay toàn bộ** không đủ để chống rollback. AAD AES-GCM bảo vệ tính toàn vẹn một lần mã hóa, **không tự ngăn việc thay bằng một bản mã hợp lệ cũ hơn**.
+A version embedded **solely inside the replaceable blob** cannot stop rollback. AES-GCM AAD protects the integrity of one encryption, **not against substituting an entire older valid ciphertext**.
 
-### 11.3. Có nên xóa backup cũ?
+### 11.3. Should old backups be deleted?
 
-Quyết định phải cân bằng an toàn, khả năng khôi phục, nghĩa vụ lưu giữ và khả năng vận hành. Không tùy tiện xóa mọi backup khi đổi passphrase mà chưa phân tích tác động.
+Decisions must balance security, recoverability, retention obligations, and operations. Never blindly purge all backups on passphrase change without impact analysis.
 
-Nếu nghi ngờ lộ khóa cũ:
+On suspected old-key compromise:
 
-1. Kiểm kê các backup/snapshot còn giữ wrapper cũ.
-2. Giới hạn quyền truy cập và bảo vệ backup độc lập.
-3. Xem xét re-encrypt/rekey backup có thể kiểm soát và quy trình expiration.
-4. Bảo đảm DR không khôi phục trạng thái yếu mà không có kiểm tra version.
-5. Ghi lại phạm vi không thể thu hồi (ví dụ snapshot đã bị kẻ tấn công sao chép).
+1. Inventory backups/snapshots holding old wrappers.
+2. Restrict access and protect backups independently.
+3. Consider controlled backup re-encryption/rekeying and expiration workflows.
+4. Ensure DR restores cannot reinstate weak states without version checks.
+5. Document unrecoverable exposure (e.g., snapshots already exfiltrated by an attacker).
 
-**Không thể xóa từ xa một bản backup đã nằm ngoài quyền kiểm soát.**
+**You cannot remotely delete a backup already outside your control.**
 
 ---
 
-## 12. Đổi passphrase khác với rotate DEK
+## 12. Changing a passphrase differs from rotating a DEK
 
 ### 12.1. Rewrap
 
@@ -852,15 +852,15 @@ C = AEAD_Encrypt(DEK_A, plaintext, nonceA, dataAAD)
 oldWrapped = AEAD_Encrypt(KEK_OLD, DEK_A, nonceOld, wrapAAD)
 newWrapped = AEAD_Encrypt(KEK_NEW, DEK_A, nonceNew, wrapAAD)
 
-Sau:
-  C không đổi
-  DEK_A không đổi
-  oldWrapped bị thay trong hệ thống đang kiểm soát
+Afterward:
+  C unchanged
+  DEK_A unchanged
+  oldWrapped replaced inside controlled systems
 ```
 
-Phù hợp khi cần thay phương pháp mở khóa/KEK mà **DEK vẫn được tin cậy**.
+Appropriate when changing the unlock method/KEK while the **DEK remains trusted**.
 
-### 12.2. Re-encrypt dữ liệu
+### 12.2. Re-encrypting data
 
 ```text
 plaintext = AEAD_Decrypt(DEK_A, C, nonceA, dataAAD)
@@ -871,267 +871,267 @@ C2 = AEAD_Encrypt(DEK_B, plaintext, nonceB, dataAAD)
 newWrapped = Wrap(KEK_NEW, DEK_B)
 ```
 
-Phù hợp khi **DEK bị lộ**, thuật toán mã hóa cần migration hoặc chính sách bắt buộc thay khóa dữ liệu. Cần quản lý plaintext tạm thời, ghi dữ liệu có transaction, backup và yêu cầu giữ/khôi phục dữ liệu cũ.
+Appropriate when the **DEK is compromised**, encryption algorithms must migrate, or policy mandates rotating data keys. Requires handling transient plaintext, transactional writes, backups, and legacy retention/recovery.
 
-### 12.3. Một hệ thống có thể vừa rewrap vừa re-encrypt
+### 12.3. A system may need both rewrapping and re-encryption
 
-Ví dụ tổ chức nâng cấp KDF đồng thời thay AES mode:
+For example, when upgrading KDFs while switching AES modes:
 
-1. Mở DEK theo đường cũ được phép.
-2. Giải mã toàn bộ dữ liệu cũ đúng thuật toán.
-3. Tạo DEK mới và mã hóa lại bằng AEAD được chọn.
-4. Tạo KEK mới từ passphrase mới/KMS và wrap DEK mới.
-5. Chuyển đổi các metadata/record theo version mới một cách có kiểm soát.
-6. Chỉ dừng khả năng đọc dữ liệu cũ sau khi kiểm thử phục hồi và hoàn tất migration.
+1. Unwrap the DEK via an approved legacy path.
+2. Decrypt all historical data under the legacy algorithm.
+3. Generate a new DEK and re-encrypt using the chosen AEAD.
+4. Derive/obtain a new KEK from the new passphrase/KMS and wrap the new DEK.
+5. Transition metadata/records to the new version in a controlled manner.
+6. Retire legacy reading paths only after restore testing and full migration.
 
-Điều quan trọng là **định danh rõ việc nào thay password/KEK, việc nào thay DEK và nội dung**, không dùng chung thuật ngữ “rotate” để che mất phạm vi sửa đổi.
+The key is **explicitly identifying what changes passwords/KEKs versus what changes DEKs and payloads**, avoiding vague "rotation" labels that obscure scope.
 
-## 13. Mô hình có KMS/HSM: Có thể không cần passphrase cho DEK
+## 13. KMS/HSM model: DEKs may not need a passphrase at all
 
-Trong hệ thống backend, DEK thường được bảo vệ bởi KEK do KMS quản lý, không phải khóa trực tiếp suy ra từ passphrase:
+In backend systems, DEKs are usually protected by KMS-managed KEKs rather than passphrase-derived keys:
 
 ```mermaid
 flowchart TB
-    Login["User password / IdP: xác thực người dùng"] --> Auth["Authorization ứng dụng"]
-    Auth --> App["Workload được cấp quyền"]
-    KMS["KMS/HSM giữ KEK"] -->|GenerateDataKey / Decrypt| App
-    App --> DEK["DEK rõ tồn tại ngắn hạn trong runtime"]
-    DEK --> AES["AES-GCM dữ liệu"]
+    Login["User password / IdP: user authentication"] --> Auth["Application authorization"]
+    Auth --> App["Authorized workload"]
+    KMS["KMS/HSM holds KEK"] -->|GenerateDataKey / Decrypt| App
+    App --> DEK["Short-lived plaintext DEK in runtime"]
+    DEK --> AES["AES-GCM over data"]
     AES --> Store["Ciphertext + wrapped DEK"]
 ```
 
-Trong mô hình này, **đổi mật khẩu đăng nhập người dùng không nhất thiết phải thay KEK, DEK hay ciphertext**. Mật khẩu chỉ xác thực danh tính; IAM của workload và chính sách KMS kiểm soát đường sử dụng khóa.
+In this model, **changing a user's login password does not necessarily alter KEKs, DEKs, or ciphertexts**. Passwords authenticate identity; workload IAM and KMS policies govern key usage.
 
-Đổi password ở IdP có thể cần thu hồi session/token, nhưng bản dữ liệu mã hóa vẫn sử dụng DEK/KMS như trước.
+Changing an IdP password may require revoking sessions/tokens, while encrypted data continues using the existing DEK/KMS setup.
 
-### 13.1. Phân biệt hai câu hỏi
+### 13.1. Separating two questions
 
-- **Ai được đăng nhập?** → password verifier, MFA, IdP, session, access token.
-- **Ai có thể mở DEK?** → KEK/KMS policy, workload identity hoặc user passphrase-derived KEK, tùy kiến trúc.
+- **Who may log in?** → password verifier, MFA, IdP, sessions, access tokens.
+- **Who can unlock the DEK?** → KEK/KMS policies, workload identity, or user passphrase-derived KEK, depending on architecture.
 
-Nếu ứng dụng gộp hai cơ chế, phải ghi rõ sự phụ thuộc. Ví dụ yêu cầu “reset password” có thể chỉ cập nhật IdP, còn dữ liệu zero-knowledge vẫn không thể giải mã nếu mất passphrase dùng cho KDF.
+If an application couples the two, document dependencies clearly. For example, "reset password" might update only the IdP while zero-knowledge data remains undecryptable if the KDF passphrase is lost.
 
-### 13.2. Khi dùng KMS symmetric KEK
+### 13.2. When using a symmetric KMS KEK
 
-Các API dạng `GenerateDataKey`, `Encrypt`, `Decrypt`, wrap/unwrap khác nhau giữa nhà cung cấp. KMS có thể quản lý key version, chính sách, audit và ranh giới vật liệu KEK trong HSM.
+APIs such as `GenerateDataKey`, `Encrypt`, `Decrypt`, and wrap/unwrap vary across providers. KMS can manage key versions, policies, auditing, and KEK boundaries inside an HSM.
 
-Trong nhiều thiết kế, thao tác **rewrap DEK** có thể thực hiện bằng dịch vụ phù hợp mà không phải gửi nội dung dữ liệu lớn qua KMS. Nhưng phải kiểm tra:
+In many designs, **DEK rewrapping** can happen through an appropriate service without streaming large payloads through KMS. Verify:
 
-- KMS có hỗ trợ re-encrypt/wrap trực tiếp không?
-- Có trả raw DEK cho ứng dụng hay giữ trong HSM?
-- Quyền nào cho phép `Decrypt`/`ReEncrypt`?
-- Metadata/encryption context có được bảo vệ đúng không?
-- Khi đổi KEK, dữ liệu và wrapped DEK cũ còn khôi phục được không?
-- Thời gian xoay vòng và backup/DR có đáp ứng không?
+- Does the KMS support direct re-encrypt/wrap?
+- Does it return raw DEKs to the app or keep them inside the HSM?
+- Which permissions govern `Decrypt`/`ReEncrypt`?
+- Are metadata/encryption contexts properly protected?
+- After rotating the KEK, remain old data and wrapped DEKs recoverable?
+- Do rotation latency and backup/DR meet requirements?
 
-Không giả định mọi KMS có cùng API hoặc mọi thao tác rotation tự động thay wrapper trong database.
+Never assume every KMS shares identical APIs or automatically updates database wrappers upon rotation.
 
-### 13.3. HSM không giải quyết passphrase yếu một cách tự động
+### 13.3. An HSM does not automatically fix a weak passphrase
 
-Nếu khóa bọc được dẫn xuất từ passphrase yếu và wrapped DEK bị lấy, attacker có thể tấn công offline theo tính chất định dạng/kịch bản. Việc lưu thêm một số khóa gốc trong HSM không tự cải thiện đường mở khóa từ password yếu nếu đường đó vẫn tồn tại.
+If a wrapping key is derived from a weak passphrase and the wrapped DEK is stolen, attackers can mount offline attacks based on the format/scenario. Storing unrelated root keys inside an HSM does not strengthen a weak password path if that path still exists.
 
-Ngược lại, nếu **chỉ HSM/KMS** có quyền unwrap dưới KEK không xuất được và ứng dụng không có bản wrap phù hợp cho đoán offline, mô hình tấn công sẽ khác. Cần đánh giá dựa trên **chính xác vật liệu mà attacker có thể lấy được**.
+Conversely, if **only the HSM/KMS** can unwrap under a non-exportable KEK and the app holds no offline-crackable password wrap, the threat model shifts. Evaluate security against the **exact materials an attacker can actually obtain**.
 
-## 14. Kiểm soát truy cập và audit
+## 14. Access control and auditing
 
-### 14.1. Quyền tối thiểu
+### 14.1. Least privilege
 
-| Vai trò | Được phép | Tránh cấp |
+| Role | Permitted | Avoid granting |
 |---|---|---|
-| Người dùng sở hữu dữ liệu | Đổi passphrase cho DEK của chính mình sau khi xác thực và có đường mở khóa hợp lệ. | Đổi wrapper của tenant khác. |
-| Data service | Đọc/ghi ciphertext, dùng DEK trong phạm vi được cấp. | Đọc raw DEK của mọi tenant hoặc sửa chính sách KEK. |
-| Key administrator | Quản lý key version, KDF/KEK policy theo quy trình. | Tự đọc plaintext nghiệp vụ khi không cần. |
-| Recovery operator | Thực hiện recovery trong phạm vi và thời hạn được phê duyệt. | Quyền recovery không kiểm toán hoặc tự mở hàng loạt DEK. |
-| Auditor | Xem metadata, log thay đổi wrapper và kết quả kiểm tra. | Đọc passphrase/raw DEK, xóa/sửa audit log. |
+| Data-owning user | Change passphrase on own DEK after auth and valid unlock path. | Modifying another tenant's wrapper. |
+| Data service | Read/write ciphertext, use DEKs within granted scope. | Reading raw DEKs for all tenants or altering KEK policies. |
+| Key administrator | Manage key versions, KDF/KEK policies per process. | Reading business plaintext unnecessarily. |
+| Recovery operator | Perform recovery within approved scope and time window. | Unaudited recovery rights or bulk DEK unwrapping. |
+| Auditor | Inspect metadata, wrapper-change logs, and test outcomes. | Reading passphrases/raw DEKs, editing/deleting audit logs. |
 
-Khi đổi passphrase, không nên dựa vào `ownerId` do client tự khai. Người gọi phải được xác thực, rồi server kiểm tra quyền sở hữu record và trạng thái trước khi cập nhật wrapper.
+On passphrase change, never rely on a client-supplied `ownerId`. Authenticate the caller, then verify record ownership and state server-side before updating wrappers.
 
-### 14.2. Audit những gì?
+### 14.2. What to audit
 
-- Chủ thể yêu cầu đổi passphrase, thời gian, phương thức xác thực (không ghi bí mật).
-- `ownerId`, `dataKeyId`, `wrapperVersion` trước/sau và kết quả.
-- KDF/wrap algorithm version, không ghi raw password/KEK/DEK.
-- Các lần đổi thất bại, vượt số lần thử hoặc conflict do concurrent update.
-- Sự kiện recovery, cấp/xóa grant, thay key policy hoặc disable key.
-- Tình trạng backup/DR và dấu hiệu rollback trong quá trình đồng bộ.
+- Actor requesting the passphrase change, timestamp, and auth method (never log secrets).
+- `ownerId`, `dataKeyId`, before/after `wrapperVersion`, and outcome.
+- KDF/wrap algorithm versions—never raw passwords/KEKs/DEKs.
+- Failed change attempts, attempt-limit breaches, or concurrent-update conflicts.
+- Recovery events, grant issuances/removals, key policy updates, or key disabling.
+- Backup/DR status and rollback indicators during sync.
 
-**Không log** password, passphrase, byte KEK/DEK, plaintext, recovery code hoặc thông số KDF kèm dữ liệu nhạy cảm ngoài mức cần thiết. Salt và nonce thường không phải secret nhưng cũng không phải lý do log tràn lan mọi metadata.
+**Never log** passwords, passphrases, KEK/DEK bytes, plaintext, recovery codes, or unnecessary sensitive KDF inputs. Salt and nonces are usually non-secret, yet that is no reason to dump every metadata blob indiscriminately into logs.
 
-### 14.3. Rate limiting và tấn công offline
+### 14.3. Rate limiting and offline attacks
 
-Một endpoint cho phép thử passphrase cũ phải có rate limit, backoff và kiểm soát abuse. Nhưng nếu attacker **đã tải được wrapped DEK, salt, KDF params và authentication tag**, họ có thể thử passphrase trực tiếp trên máy của mình. Thế nên:
+An endpoint accepting old passphrase checks must enforce rate limits, backoff, and abuse controls. Still, once an attacker **captures the wrapped DEK, salt, KDF params, and authentication tag**, they can test passphrases offline on their own hardware. Therefore:
 
-- Password-based KDF phải đủ chi phí theo khả năng phần cứng mục tiêu.
-- Passphrase người dùng phải đủ mạnh, không bị tái sử dụng dễ đoán.
-- Dữ liệu lưu trữ và wrapped DEK vẫn cần IAM, mã hóa, giám sát và hạn chế xuất.
-- Có thể dùng thêm secret/pepper ở phía server hay KMS, nhưng điều này thay đổi kiến trúc recovery và khả năng triển khai offline/zero-knowledge.
-- Không coi MFA tại trang đăng nhập là biện pháp **duy nhất** chống giải mã offline nếu attacker có bản wrap và biết hoặc đoán được passphrase.
+- Password-based KDFs must impose sufficient cost for target attacker hardware.
+- User passphrases must be strong and not easily guessable/reused.
+- Storage and wrapped DEKs still need IAM, encryption, monitoring, and export controls.
+- Server/KMS peppers can be added, though this alters recovery and offline/zero-knowledge capabilities.
+- Never treat login-page MFA as the **sole** defense against offline decryption if attackers obtain wrappers and know or guess the passphrase.
 
 ---
 
-## 15. Các lỗi thường gặp khi thay passphrase
+## 15. Common mistakes when changing passphrases
 
-| Sai lầm | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Dùng `SHA256(passphrase)` làm AES key. | Chi phí đoán passphrase rẻ, khó nâng cấp. | Password KDF được chuẩn hóa, salt và cost phù hợp. |
-| Không có DEK riêng, mã hóa trực tiếp dữ liệu bằng KDF key rồi khẳng định chỉ cần rewrap. | Không có tầng DEK để bọc; đổi passphrase làm đổi khóa nội dung. | Thiết kế envelope encryption từ đầu hoặc migration có re-encrypt. |
-| Rewrap nhưng raw DEK đã bị lộ. | Attacker vẫn giải mã dữ liệu dưới DEK cũ. | Tạo DEK mới, mã hóa lại và xử lý sự cố. |
-| Đổi passphrase nhưng giữ old wrapper ở thiết bị/backup không kiểm soát. | Old passphrase vẫn có thể mở dữ liệu từ bản sao. | Kiểm kê, thu hồi/giới hạn đường cũ, kiểm soát snapshot. |
-| Cập nhật salt và wrapped DEK ở hai transaction khác nhau. | Không mở được DEK nếu chỉ một phần được ghi. | Atomic update/version và kiểm tra trước commit. |
-| Không có version/compare-and-swap. | Hai lần đổi đồng thời gây lost update hoặc khóa mới bị ghi đè. | Conditional write theo expected version. |
-| Quên mật khẩu cũ rồi chỉ reset login password mà quảng bá dữ liệu cũng mở được. | Không còn bí mật unwrap DEK. | Phân biệt login/recovery, mô tả đúng mô hình tin cậy. |
-| Dùng lại AES-GCM nonce với cùng KEK. | Phá vỡ tính bí mật và xác thực GCM. | Nonce mới duy nhất cho mỗi lần encrypt theo khóa. |
-| Lấy AAD từ `tenantId` do attacker tự đưa. | Có thể vượt ranh giới tenant dù tag vẫn hợp lệ. | Dùng expected identity/context đã xác thực. |
-| Tự thay `kdfIterations=1` theo metadata không tin cậy. | Hạ chi phí đoán hoặc tạo lỗi vận hành. | Allowlist và giới hạn thuật toán/params; versioning. |
-| Không thử unwrap wrapper mới trước khi xóa wrapper cũ. | Khóa dữ liệu có thể mất khả năng phục hồi. | Verify round-trip trước conditional commit. |
-| Không chống rollback metadata. | Attacker có thể khôi phục wrapper cũ hợp lệ. | Version đáng tin, audit/checkpoint ngoài vùng rollback. |
-| Chỉ đổi KEK tại KMS và cho rằng DEK trong database đã tự được rewrap. | Data cũ vẫn phụ thuộc key version cũ. | Kiểm tra semantics KMS, rewrap theo kế hoạch. |
-| Mặc định rewrap luôn chỉ một bước. | Hệ thống có nhiều DEK vẫn cần duyệt nhiều wrapper. | Kiểm kê key hierarchy và lập batch/transaction. |
-| Log old/new passphrase trong debug exception. | Lộ trực tiếp bí mật người dùng. | Redaction và kiểm soát logging/telemetry. |
+| Using `SHA256(passphrase)` as an AES key. | Cheap passphrase guessing, hard to upgrade. | Standardized password KDF with proper salt and cost. |
+| Having no separate DEK, encrypting directly with KDF key, yet claiming rewrap suffices. | No wrapped DEK tier exists; changing passphrase forces changing payload key. | Design envelope encryption upfront or migrate via re-encryption. |
+| Rewrapping even though raw DEK leaked. | Attackers still decrypt data under the old DEK. | Generate a new DEK, re-encrypt, and run incident response. |
+| Changing passphrase while leaving old wrappers on uncontrolled devices/backups. | Old passphrase still unlocks data from old copies. | Inventory, revoke/limit old paths, control snapshots. |
+| Updating salt and wrapped DEK in two separate transactions. | Cannot open DEK if only one part commits. | Atomic update/versioning and pre-commit verification. |
+| Omitting versioning / compare-and-swap. | Concurrent changes cause lost updates or overwrite newer keys. | Conditional writes matching expected version. |
+| Resetting login password after forgetting old one and claiming data remains unlockable. | No secret left to unwrap the DEK. | Separate login vs. recovery; describe trust model honestly. |
+| Reusing an AES-GCM nonce under the same KEK. | Breaks GCM confidentiality and authenticity. | Fresh unique nonce per encryption under that key. |
+| Taking AAD `tenantId` from attacker-controlled inputs. | Cross-tenant bypass despite valid GCM tags. | Source expected identity/context from authenticated state. |
+| Accepting `kdfIterations=1` from untrusted metadata. | Downgrades guessing cost or causes operational flaws. | Algorithm/param allowlists and bounds; versioning. |
+| Deleting old wrapper before verifying the new wrapper unwraps. | Data may become permanently locked. | Verify round-trip before conditional commit. |
+| Lacking metadata rollback protection. | Attackers restore valid older wrappers. | Trusted versioning, checkpoints/audits outside rollback scope. |
+| Rotating KEK in KMS and assuming DB-stored DEKs auto-rewrapped. | Old data still depends on old key versions. | Check KMS semantics; rewrap per plan. |
+| Assuming rewrap is always a single step. | Systems with many DEKs must iterate over wrappers. | Inventory key hierarchy and plan batching/transactions. |
+| Logging old/new passphrases in debug exceptions. | Direct leakage of user secrets. | Redaction and strict logging/telemetry controls. |
 
-## 16. Case study: Kho tài liệu nhiều thiết bị
+## 16. Case study: Multi-device document vault
 
-### 16.1. Bối cảnh
+### 16.1. Context
 
-Một ứng dụng Java cho phép người dùng:
+A Java application lets users:
 
-- Mã hóa nhiều tài liệu với DEK riêng từng thư mục.
-- Mở dữ liệu bằng passphrase cá nhân.
-- Đăng nhập từ laptop và điện thoại.
-- Đổi passphrase mà không phải tải lại hàng chục GB dữ liệu.
-- Có tùy chọn recovery được thiết kế rõ ràng.
-- Có audit và cơ chế kiểm soát thiết bị bị mất.
+- Encrypt multiple documents using per-folder DEKs.
+- Unlock data with a personal passphrase.
+- Sign in from laptops and phones.
+- Change passphrases without re-uploading tens of GB of data.
+- Support a clearly designed optional recovery path.
+- Provide auditing and controls for lost devices.
 
-### 16.2. Thiết kế khóa
+### 16.2. Key design
 
 ```mermaid
 flowchart TB
-    Pass["Passphrase người dùng"] --> KDF["Argon2id/scrypt/PBKDF2 theo policy"]
-    Salt["Salt riêng + parameters"] --> KDF
+    Pass["User passphrase"] --> KDF["Policy Argon2id/scrypt/PBKDF2"]
+    Salt["Unique salt + parameters"] --> KDF
     KDF --> UserKEK["User KEK"]
     UserKEK --> W1["Wrapped Folder DEK A"]
     UserKEK --> W2["Wrapped Folder DEK B"]
-    W1 --> DA["DEK A -> mã hóa file thư mục A"]
-    W2 --> DB["DEK B -> mã hóa file thư mục B"]
-    Recovery["Recovery key riêng, nếu có"] --> RW["Recovery wrappers độc lập"]
+    W1 --> DA["DEK A -> encrypts folder A files"]
+    W2 --> DB["DEK B -> encrypts folder B files"]
+    Recovery["Separate recovery key, if enabled"] --> RW["Independent recovery wrappers"]
     RW --> W1
     RW --> W2
 ```
 
-Sơ đồ mô tả các đường mở DEK về mặt logic. Recovery wrapper **không nên phụ thuộc** vào việc biết passphrase hiện tại nếu muốn hỗ trợ reset khi passphrase bị quên.
+The diagram shows logical DEK unlock paths. Recovery wrappers **must not depend** on knowing the current passphrase if forgotten-passphrase recovery is required.
 
-### 16.3. Quy trình thay passphrase
+### 16.3. Passphrase change workflow
 
-1. Xác thực tài khoản và yêu cầu cung cấp old passphrase hoặc recovery factor phù hợp.
-2. Kiểm tra quyền thay wrapper của các DEK liên quan.
-3. Liệt kê danh sách wrapper phiên bản hiện hành, khóa đang được cấp cho các thiết bị.
-4. Với mỗi DEK, unwrap bằng đường cũ được phép; tạo salt mới, KEK mới và wrapper mới.
-5. Kiểm thử bản wrap mới; ghi version và metadata bằng batch/transaction có khả năng tiếp tục khi lỗi.
-6. Không động đến ciphertext của file nếu DEK chưa bị lộ và không có yêu cầu migration thuật toán.
-7. Thu hồi đường cũ trong phạm vi kiểm soát, cập nhật thiết bị/phiên và checkpoint chống rollback.
-8. Ghi audit, thông báo đổi passphrase, đánh giá bản sao offline/backup.
-9. Kiểm thử mở file cũ từ thiết bị hợp lệ sau khi đồng bộ.
+1. Authenticate the account and require the old passphrase or an approved recovery factor.
+2. Verify authorization to modify wrappers for the affected DEKs.
+3. Enumerate active wrapper versions and locks held across devices.
+4. For each DEK, unwrap via an approved old path; generate a fresh salt, new KEK, and new wrapper.
+5. Verify the new wrapper; persist versions and metadata in resumable batches/transactions.
+6. Leave file ciphertexts untouched if DEKs are uncompromised and no algorithm migration is required.
+7. Revoke old paths under your control, sync devices/sessions, and update anti-rollback checkpoints.
+8. Log audit events, notify of the passphrase change, and review offline copies/backups.
+9. Test opening existing files from a valid device after sync.
 
-**Nếu thiết bị bị đánh cắp đã giữ DEK dạng rõ**, chỉ đổi passphrase có thể không giúp giữ bí mật những file mà thiết bị đã có quyền mở. Cần xem xét khóa thiết bị, khóa phiên, phạm vi dữ liệu, revoke access và DEK rotation khi phù hợp.
+**If a stolen device cached plaintext DEKs**, changing the passphrase alone may not keep files that device could already open confidential. Revoke device/session access, evaluate data scope, and rotate DEKs where appropriate.
 
 ### 16.4. Threat model
 
-| Cuộc tấn công | Rewrap giúp gì? | Giới hạn/cần thêm gì? |
+| Attack | How does rewrapping help? | Limitations / what else is needed? |
 |---|---|---|
-| Attacker thử mật khẩu đăng nhập qua API | Không phải vai trò trực tiếp của rewrap. | IdP rate limit, MFA, khóa phiên, xác thực mạnh. |
-| Attacker lấy wrapped DEK nhưng chưa biết passphrase | KDF và AEAD làm tăng chi phí/khó khôi phục DEK. | Passphrase mạnh, KDF memory-hard/cost, bảo vệ storage. |
-| Attacker lấy old wrapped DEK + old passphrase | **Không cứu được snapshot cũ**. | Incident response, đánh giá dữ liệu đã lộ, bảo vệ bản tương lai. |
-| Attacker lấy raw DEK qua thiết bị bị chiếm | **Không giúp** cho dữ liệu do DEK đó bảo vệ. | DEK mới + re-encrypt tương ứng, kiểm soát thiết bị/cache. |
-| Attacker khôi phục wrapper từ backup cũ | Không tự ngăn rollback. | Version/checkpoint đáng tin, backup policy, sync. |
-| Thay passphrase gây crash giữa lúc ghi | Có thể gây mất khả năng mở khóa nếu cập nhật không nguyên tử. | Verify round-trip, CAS, transaction hoặc cơ chế recovery. |
-| KMS recovery role bị chiếm quyền | Attacker có thể mở DEK nếu policy cho phép. | Least privilege, approval, audit, hạn chế recovery. |
+| Attacker guesses login password via API | Not directly rewrapping's role. | IdP rate limits, MFA, session locks, strong auth. |
+| Attacker steals wrapped DEK without knowing passphrase | KDF and AEAD raise cost/difficulty of recovering DEK. | Strong passphrase, memory-hard/costly KDF, storage protection. |
+| Attacker obtains old wrapped DEK + old passphrase | **Does not rescue old snapshots**. | Incident response, scope leaked data, protect future versions. |
+| Attacker extracts raw DEK from compromised device | **Does not protect** data encrypted under that DEK. | New DEK + re-encrypt affected data, device/cache controls. |
+| Attacker restores wrapper from old backup | Does not stop rollback alone. | Trusted version/checkpoint, backup policy, sync. |
+| Crash mid-write during passphrase change | Non-atomic updates risk locking data. | Round-trip verify, CAS, transactions, or recovery path. |
+| KMS recovery role compromised | Attacker may unwrap DEKs if policy permits. | Least privilege, approvals, audits, limit recovery scope. |
 
-## 17. Checklist production
+## 17. Production checklist
 
-### Thiết kế mật mã
+### Cryptographic design
 
-- [ ] Có **DEK ngẫu nhiên độc lập** dùng mã hóa nội dung, không dùng trực tiếp password-derived KEK cho toàn bộ file nếu cần rewrap.
-- [ ] Password-based KDF được chọn và hiệu chỉnh phù hợp (Argon2id/scrypt/PBKDF2 theo chính sách).
-- [ ] Salt mới và tham số có version khi thay passphrase.
-- [ ] Wrapped DEK được bảo vệ bằng cơ chế mã hóa/wrapping có xác thực, không dùng Base64 như mã hóa.
-- [ ] AES-GCM/AEAD dùng nonce mới đúng quy tắc duy nhất với mỗi khóa.
-- [ ] AAD ràng buộc owner/tenant/object/purpose từ ngữ cảnh tin cậy.
-- [ ] DEK/KEK không nằm trong source, database plaintext, log hay telemetry.
+- [ ] Independent **random DEKs** encrypt content, avoiding direct passphrase-derived KEKs for bulk files when rewrapping is needed.
+- [ ] Password-based KDF selected and tuned appropriately (Argon2id/scrypt/PBKDF2 per policy).
+- [ ] Fresh salt and versioned parameters on passphrase changes.
+- [ ] Wrapped DEKs protected via authenticated encryption/wrapping, never treating Base64 as encryption.
+- [ ] AES-GCM/AEAD uses fresh unique nonces per key.
+- [ ] AAD binds owner/tenant/object/purpose from trusted context.
+- [ ] DEKs/KEKs never appear in source code, plaintext DB columns, logs, or telemetry.
 
-### Đổi passphrase
+### Passphrase changes
 
-- [ ] Người yêu cầu có identity và authorization hợp lệ cho khóa/đối tượng.
-- [ ] Có đường unwrap được phép: old passphrase hoặc recovery được thiết kế trước.
-- [ ] Rewrap giữ nguyên DEK khi không có dấu hiệu DEK bị lộ.
-- [ ] Có kiểm thử mở lại DEK bằng passphrase mới trước khi commit.
-- [ ] Wrapper, salt, nonce, params, version được cập nhật nguyên tử.
-- [ ] Có compare-and-swap/version kiểm soát đổi đồng thời.
-- [ ] Biết rõ có bao nhiêu DEK phải rewrap trong key hierarchy.
-- [ ] Thiết bị, cache, session, đường recovery và bản wrapper cũ được xử lý theo policy.
-- [ ] Không coi rewrap là phương pháp khắc phục khi raw DEK đã lộ.
-- [ ] Không nhầm “đổi passphrase thành công” với “mọi snapshot cũ đã an toàn”.
+- [ ] Caller has valid identity and authorization for the key/object.
+- [ ] Authorized unwrap path exists: old passphrase or pre-designed recovery.
+- [ ] Rewrapping preserves the DEK when there is no sign of DEK compromise.
+- [ ] Verified opening the DEK with the new passphrase before committing.
+- [ ] Wrapper, salt, nonce, params, and version updated atomically.
+- [ ] Compare-and-swap/versioning guards concurrent changes.
+- [ ] Known how many DEKs require rewrapping across the key hierarchy.
+- [ ] Devices, caches, sessions, recovery paths, and old wrappers handled per policy.
+- [ ] Never treating rewrapping as a remedy when raw DEKs leaked.
+- [ ] Never confusing "passphrase changed successfully" with "all old snapshots are safe."
 
-### Vận hành và khôi phục
+### Operations and recovery
 
-- [ ] Backup có kế hoạch phục hồi các key version/metadata còn hợp lệ.
-- [ ] Có kiểm tra rollback/phiên bản ngoài vùng dữ liệu có thể bị thay.
-- [ ] Có audit đổi key wrapper, KDF migration, quyền recovery và các thao tác thất bại.
-- [ ] Có rate limit cho endpoint, nhưng cũng có biện pháp chống đoán offline.
-- [ ] Có quy trình quên passphrase, mô tả trung thực giới hạn zero-knowledge/recovery.
-- [ ] Có runbook khi lộ old passphrase, old wrapper, raw DEK hoặc thiết bị người dùng.
-- [ ] KMS/HSM policy và quyền decrypt được kiểm toán, có phương án mất kết nối.
-- [ ] Đã kiểm thử dữ liệu cũ giải mã được sau passphrase rotation và DR.
+- [ ] Backups include recovery plans for valid key versions and metadata.
+- [ ] Rollback/version checks enforced outside tamperable storage regions.
+- [ ] Auditing covers key wrapper updates, KDF migrations, recovery grants, and failed attempts.
+- [ ] Endpoint rate limits paired with offline guessing mitigations.
+- [ ] Forgotten-passphrase workflow honestly communicates zero-knowledge/recovery limits.
+- [ ] Runbooks ready for leaked old passphrases, old wrappers, raw DEKs, or user devices.
+- [ ] KMS/HSM policies and decrypt permissions audited, with outage plans.
+- [ ] Tested decrypting historical data after passphrase rotation and DR.
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-check questions
 
-**Câu 1.** Khi đổi passphrase, vì sao có thể không cần mã hóa lại 100 GB tài liệu?
+**Question 1.** When changing a passphrase, why might you avoid re-encrypting 100 GB of documents?
 
-**Gợi ý:** tài liệu được mã hóa dưới DEK độc lập. Passphrase chỉ dẫn xuất KEK để wrap DEK; thay KEK và wrapper không làm DEK/ciphertext thay đổi.
+**Hint:** documents are encrypted under an independent DEK. The passphrase only derives a KEK wrapping the DEK; replacing the KEK and wrapper leaves the DEK and ciphertext unchanged.
 
-**Câu 2.** Trong mô hình passphrase → KDF → AES key mã hóa trực tiếp file, có thể chỉ rewrap không?
+**Question 2.** In a passphrase → KDF → AES key model encrypting files directly, can you simply rewrap?
 
-**Gợi ý:** không có DEK độc lập được bọc để rewrap. Đổi khóa từ passphrase có thể buộc phải re-encrypt file hoặc migration kiến trúc.
+**Hint:** there is no independent wrapped DEK to rewrap. Changing the passphrase-derived key forces re-encrypting the files or migrating the architecture.
 
-**Câu 3.** Attacker đã có old passphrase và snapshot old wrapped DEK. Sau khi người dùng đổi passphrase, snapshot cũ còn giải mã được không?
+**Question 3.** An attacker already holds the old passphrase and an old wrapped DEK snapshot. After the user changes their passphrase, can the old snapshot still be decrypted?
 
-**Gợi ý:** có thể vẫn được. Rewrap trên server không thay đổi snapshot mà attacker giữ.
+**Hint:** likely yes. Server-side rewrapping does not alter snapshots already held by the attacker.
 
-**Câu 4.** Nếu raw DEK đã bị lộ, đổi passphrase mới có ngăn đọc ciphertext vẫn dùng DEK đó không?
+**Question 4.** If the raw DEK leaked, will setting a new passphrase stop reading ciphertexts encrypted under that DEK?
 
-**Gợi ý:** không. Cần tạo DEK mới và mã hóa lại dữ liệu tương ứng, đồng thời xử lý dữ liệu lịch sử có thể đã bị lấy.
+**Hint:** no. You must generate a new DEK and re-encrypt the corresponding data, while addressing already-exfiltrated historical data.
 
-**Câu 5.** Vì sao cần tạo salt mới và bọc lại DEK bằng AEAD, không chỉ đổi một trường `password`?
+**Question 5.** Why must you generate a fresh salt and rewrap the DEK with AEAD instead of just updating a `password` field?
 
-**Gợi ý:** passphrase mới tạo KEK mới theo KDF; phải tạo bản wrapped DEK tương ứng và đủ metadata để giải mã về sau.
+**Hint:** a new passphrase produces a new KEK per the KDF; you must produce the matching wrapped DEK and metadata so future decryption works.
 
-**Câu 6.** Người dùng quên passphrase và không có recovery key. Có thể “reset” để giải mã dữ liệu cũ không?
+**Question 6.** A user forgets their passphrase and has no recovery key. Can a "reset" decrypt their old data?
 
-**Gợi ý:** nếu không có đường mở DEK nào khác, không thể khôi phục theo giả định mật mã an toàn.
+**Hint:** with no other DEK unlock path, recovery is impossible under sound cryptographic assumptions.
 
-**Câu 7.** Nonce của AES-GCM dùng wrap DEK có cần trùng content nonce để giữ DEK cũ không?
+**Question 7.** Does the AES-GCM nonce used to wrap the DEK have to match the content nonce to preserve the old DEK?
 
-**Gợi ý:** không. Nonce wrap thuộc lớp KEK, nonce content thuộc lớp DEK; khi rewrap cần nonce wrap mới theo chiến lược phù hợp.
+**Hint:** no. The wrap nonce belongs to the KEK tier and the content nonce belongs to the DEK tier; rewrapping requires a fresh wrap nonce per strategy.
 
-**Câu 8.** Vì sao chỉ lưu `wrapperVersion=2` trong một blob không đủ chống rollback?
+**Question 8.** Why is storing `wrapperVersion=2` inside a single blob insufficient to prevent rollback?
 
-**Gợi ý:** attacker có thể thay cả blob bằng phiên bản cũ hợp lệ. Cần checkpoint/version được bảo vệ bên ngoài vùng có thể bị rollback.
+**Hint:** an attacker can swap the entire blob with a valid older version. You need trusted checkpoints/versions stored outside the rollback-vulnerable boundary.
 
-**Câu 9.** Trong backend dùng KMS KEK, người dùng đổi password đăng nhập. Có nhất thiết phải rotate KEK/DEK không?
+**Question 9.** In a backend using KMS KEKs, a user changes their login password. Do KEKs and DEKs necessarily need rotating?
 
-**Gợi ý:** không, nếu password chỉ dùng xác thực người dùng và quyền KMS độc lập. Cần thu hồi phiên đăng nhập/token theo chính sách.
+**Hint:** no, if the password strictly authenticates the user and KMS permissions are independent. Revoke login sessions/tokens per policy.
 
-## 19. Ghi nhớ cốt lõi
+## 19. Core takeaways
 
-**Đổi passphrase không nhất thiết đổi DEK** khi dữ liệu được mã hóa bằng DEK độc lập và passphrase chỉ dùng để tạo KEK bảo vệ DEK. Quy trình đúng là **unwrap bằng KEK cũ → derive KEK mới bằng password KDF và salt mới → rewrap cùng DEK → kiểm thử → commit wrapper/metadata atomically**. Ciphertext của dữ liệu có thể giữ nguyên từng byte.
+**Changing a passphrase does not necessarily change the DEK** when data is encrypted under an independent DEK and the passphrase merely derives a KEK protecting that DEK. The proper flow is **unwrap with old KEK → derive new KEK via password KDF and fresh salt → rewrap the same DEK → verify → commit wrapper and metadata atomically**. Data ciphertexts can stay byte-for-byte unchanged.
 
-Nhưng **rewrap là đổi lớp bảo vệ khóa**, không phải cách khắc phục mọi sự cố. Nếu DEK đã bị lộ, cần DEK mới và re-encrypt dữ liệu. Nếu attacker đã giữ old wrapper, ciphertext và old passphrase, thay passphrase hôm nay không thể thu hồi khả năng đọc snapshot cũ. Quy trình an toàn phải quản lý cả **KDF, version, nonce, AAD, recovery, backup, cache, quyền KMS/HSM, audit và chống rollback**.
+Yet **rewrapping changes the key-protection layer**, not a cure-all for every incident. If a DEK leaked, you need a new DEK and data re-encryption. If an attacker already holds old wrappers, ciphertexts, and the old passphrase, changing the passphrase today cannot revoke access to old snapshots. Safe operations must manage **KDFs, versions, nonces, AAD, recovery, backups, caches, KMS/HSM permissions, auditing, and rollback protection**.
 
-### Tài liệu nền
+### Foundational references
 
-- **NIST SP 800-57 Part 1**, *Recommendation for Key Management* — phân loại, vòng đời, rotation, thu hồi và hủy khóa.
-- **NIST SP 800-132**, *Recommendation for Password-Based Key Derivation: Part 1: Storage Applications* — password-based key derivation cho lưu trữ.
-- **RFC 8018**, *PKCS #5: Password-Based Cryptography Specification Version 2.1* — PBKDF2 và password-based encryption.
-- **RFC 9106**, *Argon2 Memory-Hard Function for Password Hashing and Proof-of-Work Applications* — Argon2 và các tham số chi phí.
-- **RFC 5869**, *HMAC-based Extract-and-Expand Key Derivation Function (HKDF)* — phân biệt dẫn xuất từ IKM entropy cao với password KDF.
-- **NIST SP 800-38D**, *Recommendation for Galois/Counter Mode (GCM) and GMAC* — quy tắc nonce/IV, AAD và authentication tag.
-- **OWASP Password Storage Cheat Sheet**, **Cryptographic Storage Cheat Sheet** và **Key Management Cheat Sheet** — hướng dẫn xây dựng hệ thống lưu trữ và quản lý khóa an toàn.
+- **NIST SP 800-57 Part 1**, *Recommendation for Key Management* — key classification, lifecycle, rotation, revocation, and destruction.
+- **NIST SP 800-132**, *Recommendation for Password-Based Key Derivation: Part 1: Storage Applications* — password-based key derivation for storage.
+- **RFC 8018**, *PKCS #5: Password-Based Cryptography Specification Version 2.1* — PBKDF2 and password-based encryption.
+- **RFC 9106**, *Argon2 Memory-Hard Function for Password Hashing and Proof-of-Work Applications* — Argon2 and cost parameters.
+- **RFC 5869**, *HMAC-based Extract-and-Expand Key Derivation Function (HKDF)* — contrasting high-entropy IKM derivation with password KDFs.
+- **NIST SP 800-38D**, *Recommendation for Galois/Counter Mode (GCM) and GMAC* — nonce/IV, AAD, and authentication tag rules.
+- **OWASP Password Storage Cheat Sheet**, **Cryptographic Storage Cheat Sheet**, and **Key Management Cheat Sheet** — guidance for building secure storage and key management systems.

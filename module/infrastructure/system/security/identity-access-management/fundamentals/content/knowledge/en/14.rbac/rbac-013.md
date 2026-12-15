@@ -1,39 +1,39 @@
-# RBAC trong ứng dụng — Từ role nghiệp vụ đến kiểm soát truy cập tại backend
+# RBAC in applications — From business roles to backend access control
 
-## 1. RBAC phải trở thành hành vi của ứng dụng
+## 1. RBAC must become application behavior
 
-Một ứng dụng có cột `role` trong bảng user chưa chắc đã thực thi Role-Based Access Control, viết tắt RBAC. Điều cần xác định là role đem lại permission nào, được cấp trong phạm vi nào và backend dùng thông tin đó để kiểm soát thao tác ở đâu.
+An application having a `role` column in its user table does not mean it enforces Role-Based Access Control, abbreviated RBAC. What must be determined is which permissions a role confers, in which scope it is granted, and where the backend uses that information to control operations.
 
-Trong mô hình RBAC, permission được liên kết với role, còn user được liên kết với role. Ứng dụng có thể thêm constraint và kiểm tra quan hệ với tài nguyên để đáp ứng nghiệp vụ. Nguồn nền tảng: [NIST RBAC — FAQs](https://csrc.nist.gov/projects/role-based-access-control/faqs).
+In the RBAC model, permissions are linked to roles, and users are linked to roles. Applications can add constraints and resource-relationship checks to satisfy business requirements. Foundational source: [NIST RBAC — FAQs](https://csrc.nist.gov/projects/role-based-access-control/faqs).
 
-Bài học dùng một hệ thống hỗ trợ khách hàng nhiều tenant làm ví dụ. Mỗi tenant là một tổ chức có dữ liệu ticket riêng. Hệ thống có người gửi yêu cầu, nhân viên xử lý, người quản lý hỗ trợ và người quản trị phân quyền.
+This lesson uses a multi-tenant customer support system as an example. Each tenant is an organization with its own ticket data. The system has requesters, support agents, support managers, and access administrators.
 
-Một kết quả triển khai cần trả lời được:
+An implementation must be able to answer:
 
-- Lan đang hoạt động trong tenant nào và có role nào còn hiệu lực ở đó?
-- Những role đó cung cấp permission nào?
-- Permission có áp dụng cho ticket cụ thể đang được yêu cầu không?
-- Nếu quyền thay đổi, các request tiếp theo nhận biết thay đổi trong khoảng thời gian nào?
-- Ai được cấp hoặc thu hồi role, và thay đổi được kiểm toán ra sao?
+- Which tenant is Lan operating in, and which roles are currently effective for her there?
+- Which permissions do those roles provide?
+- Does the permission apply to the specific ticket being requested?
+- If permissions change, within what timeframe do subsequent requests observe the change?
+- Who is allowed to grant or revoke roles, and how are changes audited?
 
-Đăng nhập, SSO hay xác minh access token giúp thiết lập danh tính. Chúng không tự trả lời toàn bộ các câu hỏi trên.
+Signing in, SSO, or verifying an access token establishes identity. They do not by themselves answer all of the questions above.
 
-## 2. Thiết kế role và permission từ nghiệp vụ
+## 2. Designing roles and permissions from business operations
 
-### 2.1. Role gom trách nhiệm, permission diễn tả thao tác
+### 2.1. Roles group responsibilities; permissions express operations
 
-Với sản phẩm minh họa, nhóm phát triển thống nhất các role:
+For the illustrative product, the development team agrees on these roles:
 
-| Role | Trách nhiệm |
+| Role | Responsibility |
 | --- | --- |
-| REQUESTER | Gửi yêu cầu và theo dõi ticket do mình tạo |
-| SUPPORT_AGENT | Đọc, xử lý ticket được giao |
-| SUPPORT_MANAGER | Xem ticket trong tenant, phân công và đóng ticket |
-| ACCESS_ADMIN | Quản lý việc cấp role trong phạm vi được giao |
+| REQUESTER | Submit requests and track tickets they created |
+| SUPPORT_AGENT | Read and handle assigned tickets |
+| SUPPORT_MANAGER | View tickets in the tenant, assign and close tickets |
+| ACCESS_ADMIN | Manage role assignments within delegated scope |
 
-Đây là thiết kế của ví dụ, không phải bộ role chuẩn cho mọi hệ thống. Chức danh trong sơ đồ tổ chức có thể giúp tìm trách nhiệm, nhưng không nên tự động biến mọi chức danh thành role có quyền rộng.
+This is the example's design, not a standard role set for every system. Titles on an org chart can help discover responsibilities, yet should not automatically turn every title into a broad role.
 
-Các permission được đặt tên theo khả năng của sản phẩm:
+Permissions are named after product capabilities:
 
 ```text
 ticket:create
@@ -47,50 +47,50 @@ access:role:assign
 access:role:revoke
 ```
 
-Hậu tố `own`, `assigned` và `tenant` là quy ước của ứng dụng để diễn đạt phạm vi. Dấu hai chấm không mang ngữ nghĩa bảo mật tự động; code phải thực thi đúng ý nghĩa đã định.
+The suffixes `own`, `assigned`, and `tenant` are application conventions expressing scope. Colons carry no automatic security semantics; code must enforce the defined meaning.
 
-Ví dụ, `ticket:read:assigned` chỉ cho phép đọc ticket mà user hiện hành là người được giao. Không thể kiểm tra chuỗi permission rồi bỏ qua quan hệ assignment của ticket.
+For example, `ticket:read:assigned` only permits reading tickets where the current user is the assignee. You cannot merely check the permission string and ignore the ticket's assignment relationship.
 
-### 2.2. Ma trận role–permission
+### 2.2. Role–permission matrix
 
-Một ma trận nhỏ làm hợp đồng giữa nghiệp vụ, backend và kiểm thử:
+A small matrix serves as a contract between business owners, backend engineers, and testing:
 
 | Permission | REQUESTER | SUPPORT_AGENT | SUPPORT_MANAGER | ACCESS_ADMIN |
 | --- | --- | --- | --- | --- |
-| ticket:create | Có | Không | Không | Không |
-| ticket:read:own | Có | Không | Không | Không |
-| ticket:read:assigned | Không | Có | Không | Không |
-| ticket:read:tenant | Không | Không | Có | Không |
-| ticket:update:assigned | Không | Có | Không | Không |
-| ticket:assign | Không | Không | Có | Không |
-| ticket:close | Không | Không | Có | Không |
-| access:role:assign | Không | Không | Không | Có |
-| access:role:revoke | Không | Không | Không | Có |
+| ticket:create | Yes | No | No | No |
+| ticket:read:own | Yes | No | No | No |
+| ticket:read:assigned | No | Yes | No | No |
+| ticket:read:tenant | No | No | Yes | No |
+| ticket:update:assigned | No | Yes | No | No |
+| ticket:assign | No | No | Yes | No |
+| ticket:close | No | No | Yes | No |
+| access:role:assign | No | No | No | Yes |
+| access:role:revoke | No | No | No | Yes |
 
-Trong ma trận này, ACCESS_ADMIN không mặc nhiên được xem nội dung ticket. Nếu cùng một người cần làm cả quản trị quyền và hỗ trợ, sản phẩm có thể cấp thêm role phù hợp.
+In this matrix, ACCESS_ADMIN cannot automatically view ticket contents. If the same person needs to perform both access administration and support, the product can assign the additional appropriate role.
 
-Ví dụ cũng không mặc định SUPPORT_MANAGER kế thừa SUPPORT_AGENT. Quyền của quản lý được chỉ định theo ma trận. Nếu thực tế muốn kế thừa, cần khai báo và kiểm tra hierarchy có chủ đích.
+The example also does not assume SUPPORT_MANAGER inherits SUPPORT_AGENT. Manager permissions are specified explicitly by the matrix. If inheritance is actually desired, declare and test the hierarchy deliberately.
 
-### 2.3. Tránh rải tên role khắp nghiệp vụ
+### 2.3. Avoid scattering role names across business logic
 
-Một cách dễ làm nhưng khó duy trì:
+An easy-to-write but hard-to-maintain pattern is:
 
 ```text
 if user.role == "SUPPORT_MANAGER":
-    cho phép phân công ticket
+    allow assigning tickets
 ```
 
-Khi tổ chức đổi tên role hoặc có một role khác cũng được phân công, nhiều vị trí code phải thay đổi.
+When the organization renames a role or adds another role allowed to assign tickets, many code locations must change.
 
-Với ma trận trên, service nghiệp vụ có thể kiểm tra `ticket:assign`, còn cấu hình RBAC quyết định role nào có permission đó. Đây vẫn là RBAC vì permission được suy ra qua role, không phải tự cấp tùy ý cho từng user.
+With the matrix above, business services can check `ticket:assign`, while RBAC configuration determines which roles carry that permission. This remains RBAC because permissions are derived through roles, not granted arbitrarily per user.
 
-Không phải mọi kiểm tra tên role đều sai. Một quy tắc quản trị có thể cần nói chính xác về role được phép cấp. Điều cần tránh là dùng tên role như lối tắt cho mọi điều kiện nghiệp vụ.
+Not every role-name check is wrong. An administrative governance rule might need to speak precisely about which roles may be granted. What to avoid is using role names as shortcuts for every business condition.
 
-## 3. Role assignment phải có phạm vi
+## 3. Role assignments must be scoped
 
-### 3.1. Cùng người, khác tenant, khác quyền
+### 3.1. Same person, different tenants, different permissions
 
-Giả sử:
+Suppose:
 
 ```text
 Lan:
@@ -98,37 +98,37 @@ Lan:
     tenant-b -> REQUESTER
 ```
 
-Lan được xem ticket trong tenant A theo permission quản lý, nhưng không được dùng quyền đó để xem mọi ticket của tenant B.
+Lan can view tickets across tenant A per manager permissions, yet must not use that permission to view all tickets in tenant B.
 
-Vì vậy, một role assignment thường cần ít nhất bộ thông tin:
+Therefore, a role assignment usually requires at least this tuple:
 
 ```text
-principal + role + scope + trạng thái hiệu lực
+principal + role + scope + validity status
 ```
 
-Trong ví dụ, scope là tenant. Một ứng dụng khác có thể dùng project, kho hàng hoặc đơn vị kinh doanh. Không gộp quyền của mọi scope thành một tập permission toàn cục rồi dùng cho mọi tài nguyên.
+In the example, scope is the tenant. Another application might use projects, warehouses, or business units. Never merge permissions across all scopes into one global permission set and apply it to every resource.
 
-OWASP hướng dẫn thiết lập context tenant đáng tin và thực thi cách ly dữ liệu xuyên suốt các lớp ứng dụng. Nguồn: [OWASP Multi-Tenant Security](https://cheatsheetseries.owasp.org/cheatsheets/Multi_Tenant_Security_Cheat_Sheet.html).
+OWASP guides establishing trusted tenant context and enforcing data isolation across all application layers. Source: [OWASP Multi-Tenant Security](https://cheatsheetseries.owasp.org/cheatsheets/Multi_Tenant_Security_Cheat_Sheet.html).
 
-### 3.2. Tenant từ request là lựa chọn cần xác minh
+### 3.2. Tenant from the request is a choice to verify
 
-Một URL có thể là:
+A URL might look like:
 
 ```text
 GET /api/tenants/tenant-b/tickets/ticket-204
 ```
 
-`tenant-b` trong URL mô tả tenant client muốn truy cập. Backend phải kiểm tra user được hoạt động ở tenant đó và ticket thực sự nằm trong phạm vi tương ứng.
+`tenant-b` in the URL indicates the tenant the client wants to access. The backend must verify that the user is permitted to operate in that tenant and that the ticket actually belongs to the corresponding scope.
 
-Không lấy header `X-Tenant-Id` làm bằng chứng quyền chỉ vì tên header trông như dữ liệu nội bộ. Có thể dùng header trong một kiến trúc đã thiết lập ranh giới tin cậy, nhưng phải xác minh nguồn và quan hệ với principal.
+Do not treat an `X-Tenant-Id` header as proof of permission merely because the header name looks internal. Headers can be used inside architectures with established trust boundaries, yet origin and relationship to the principal must still be verified.
 
-Trong mô hình ví dụ, lựa chọn tenant được giải quyết trước khi tạo context permission dùng cho request. Context đó được gắn với đúng tenant và không được tái sử dụng cho tenant khác.
+In the example model, tenant selection is resolved before creating the permission context used for the request. That context binds strictly to that tenant and must not be reused for another tenant.
 
-## 4. Mô hình dữ liệu RBAC của ví dụ
+## 4. RBAC data model for the example
 
-### 4.1. Các quan hệ chính
+### 4.1. Key relationships
 
-Một schema logic đơn giản:
+A simple logical schema:
 
 ```text
 app_users
@@ -136,7 +136,7 @@ app_users
 
 tenant_memberships
     user_id, tenant_id, status
-    khóa duy nhất: (user_id, tenant_id)
+    unique key: (user_id, tenant_id)
 
 roles
     id, code, enabled
@@ -146,27 +146,27 @@ permissions
 
 role_permissions
     role_id, permission_code
-    khóa duy nhất: (role_id, permission_code)
+    unique key: (role_id, permission_code)
 
 role_assignments
     user_id, tenant_id, role_id
     status, valid_from, valid_until
-    khóa duy nhất trong ví dụ: (user_id, tenant_id, role_id)
+    unique key in example: (user_id, tenant_id, role_id)
 
 tickets
     id, tenant_id, requester_id, assignee_id
     status, version
 ```
 
-Đây là schema logic để giải thích quan hệ, chưa phải migration database hoàn chỉnh. Cần bổ sung kiểu dữ liệu, khóa ngoại, index và constraint phù hợp khi triển khai.
+This is a logical schema explaining relationships, not a complete database migration. Appropriate data types, foreign keys, indexes, and constraints must be added during implementation.
 
-Trong thiết kế này, role definitions và permission catalog được quản lý chung. Tenant nhận các assignment theo role có sẵn. Nếu cho mỗi tenant tạo custom role, model phải bổ sung ownership của role và kiểm soát role nào được dùng trong tenant nào.
+In this design, role definitions and the permission catalog are centrally managed. Tenants receive assignments referencing existing roles. If each tenant can create custom roles, the model must add role ownership and control which roles can be used in which tenants.
 
-Một role assignment nên tham chiếu membership và role tồn tại. Các lần gia hạn hoặc thu hồi cần có lịch sử riêng nếu nghiệp vụ yêu cầu truy vết; không suy ra lịch sử chỉ từ bản ghi hiện hành.
+A role assignment should reference an existing membership and role. Renewals or revocations need separate history if business rules require auditing; do not infer history solely from the current row.
 
-### 4.2. Tính permission có hiệu lực
+### 4.2. Computing effective permissions
 
-Truy vấn minh họa cho mô hình chưa sử dụng role activation theo phiên:
+Illustrative query for a model not yet using session-based role activation:
 
 ```sql
 SELECT DISTINCT p.code
@@ -196,71 +196,71 @@ WHERE a.user_id = :authenticated_user_id
   );
 ```
 
-User ID phải được ánh xạ từ danh tính đã xác thực. Tenant được yêu cầu là tham số truy vấn, còn membership và assignment trong nguồn dữ liệu có thẩm quyền quyết định quyền có hiệu lực. Thời điểm đánh giá do backend kiểm soát.
+The user ID must be mapped from the authenticated identity. The requested tenant is a query parameter, while memberships and assignments in authoritative data determine effective permissions. Evaluation time is controlled by the backend.
 
-Ví dụ giả định tenant hiện hành đã được kiểm tra còn hoạt động. Nếu trạng thái tenant ảnh hưởng quyền, nó phải tham gia context hoặc điều kiện tra cứu tương ứng.
+The example assumes the current tenant was already verified as active. If tenant status affects permissions, it must participate in the context or corresponding lookup conditions.
 
-Quyền từ nhiều assignment được hợp theo ma trận của ví dụ. Model này không định nghĩa explicit deny. Nếu thêm deny, phải quy định thứ tự ưu tiên và cách kết hợp, không tự cho rằng mọi thư viện RBAC đều có cùng ngữ nghĩa.
+Permissions from multiple assignments are unioned per the example matrix. This model does not define explicit deny. If adding deny, define precedence and combining rules explicitly rather than assuming all RBAC libraries share the same semantics.
 
-### 4.3. Cần biết permission đến từ đâu
+### 4.3. Know where permissions come from
 
-Chỉ trả về một tập chuỗi đủ để thực hiện một số kiểm tra đơn giản, nhưng khi điều tra có thể cần biết:
+Returning only a set of strings suffices for some basic checks, yet investigations may need to know:
 
 ```text
 ticket:read:tenant
-    đến từ role SUPPORT_MANAGER
-    qua assignment của Lan trong tenant-a
-    có hiệu lực từ thời điểm được phê duyệt
+    comes from role SUPPORT_MANAGER
+    via Lan's assignment in tenant-a
+    effective from approved time
 ```
 
-Có thể lưu hoặc truy vấn nguồn cấp quyền để giải thích quyết định. Không nhất thiết nhét toàn bộ bằng chứng vào token hay log của mỗi request.
+Grant provenance can be stored or queried to explain decisions. It is not necessary to stuff all evidence into every request's token or log.
 
-Nếu sản phẩm có session chọn active roles, bước tính permission phải giới hạn theo active roles được chấp nhận. Không gộp toàn bộ role được gán rồi cho rằng chức năng chọn role trên giao diện đã thực thi constraint động.
+If the product supports session-based active role selection, permission calculation must restrict to accepted active roles. Never union all assigned roles and assume a UI role selector enforced dynamic constraints.
 
-## 5. Luồng xử lý một request trong ứng dụng
+## 5. Request processing flow in the application
 
 ```mermaid
 flowchart TD
-    A["Client gửi request"] --> B["Xác thực credential hoặc phiên"]
-    B --> C["Ánh xạ về principal nội bộ"]
-    C --> D["Xác minh tenant và lấy permission còn hiệu lực"]
-    D --> E["Kiểm tra hành động tại ranh giới backend"]
-    E --> F["Đọc tài nguyên trong phạm vi đúng"]
-    F --> G["Kiểm tra quan hệ, trạng thái và trường dữ liệu"]
-    G --> H{"Được phép?"}
-    H -->|Không| I["Dừng và trả lỗi thích hợp"]
-    H -->|Có| J["Thực thi, trả dữ liệu được phép và ghi dấu vết"]
+    A["Client sends request"] --> B["Authenticate credential or session"]
+    B --> C["Map to internal principal"]
+    C --> D["Verify tenant and retrieve effective permissions"]
+    D --> E["Check action at backend boundary"]
+    E --> F["Read resource within right scope"]
+    F --> G["Check relationships, state, and data fields"]
+    G --> H{"Permitted?"}
+    H -->|No| I["Stop and return appropriate error"]
+    H -->|Yes| J["Execute, return allowed data, and record trail"]
 ```
 
-Luồng này thể hiện trách nhiệm, không buộc mọi ứng dụng dùng đúng số lớp như sơ đồ. Một truy vấn theo phạm vi có thể kết hợp bước tìm tài nguyên và xác định tập tài nguyên được phép.
+This flow depicts responsibilities; it does not force every application to use the exact same number of layers. A scoped query can combine locating the resource with enforcing the allowed resource set.
 
-### 5.1. Xác thực và ánh xạ danh tính
+### 5.1. Authentication and identity mapping
 
-Ứng dụng có thể sử dụng phiên phía server hoặc access token từ IdP. Với danh tính liên kết, cần ánh xạ issuer và subject về user nội bộ theo hợp đồng tin cậy.
+Applications may use server-side sessions or access tokens from an IdP. For federated identities, map issuer and subject to an internal user under trust contracts.
 
-Không tự chọn email client gửi làm user ID cho quyết định quyền. Email có thể thay đổi; các issuer khác nhau cũng có thể cung cấp chuỗi subject trùng nhau.
+Never use a client-sent email as the user ID for authorization decisions. Emails can change, and different issuers can supply colliding subject strings.
 
-Sau SSO, user có thể được nhận diện hợp lệ nhưng chưa có membership hoặc role tại tenant đang yêu cầu. Khi đó, không tự cấp SUPPORT_AGENT chỉ để tránh màn hình trống.
+After SSO, a user may be validly identified yet hold no membership or role in the requested tenant. In that case, never auto-grant SUPPORT_AGENT just to avoid an empty screen.
 
-### 5.2. Điểm thực thi ở backend
+### 5.2. Backend enforcement points
 
-Backend cần quyết định quyền trước khi trả dữ liệu nhạy cảm hoặc tạo tác động được bảo vệ. Các đường REST, message handler, công cụ quản trị và job nền phải có kiểm soát phù hợp với cách chúng gọi nghiệp vụ.
+The backend must make authorization decisions before returning sensitive data or causing protected side effects. REST endpoints, message handlers, admin tools, and background jobs must enforce controls matching how they invoke business logic.
 
-OWASP khuyến nghị deny by default và kiểm tra quyền trên mọi request. Nguồn: [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html).
+OWASP recommends deny by default and checking permissions on every request. Source: [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html).
 
-Trong ví dụ, thêm endpoint tải toàn bộ ticket thành CSV cần quyền cùng phạm vi dữ liệu được định nghĩa riêng. Không mặc định quyền đọc một ticket tự bao gồm mọi hình thức xuất dữ liệu.
+In the example, adding an endpoint to download all tickets as CSV requires a separately defined permission and data scope. Never assume reading one ticket automatically authorizes every form of bulk export.
 
-### 5.3. Quyền thao tác là điều kiện cần, không phải toàn bộ quyết định
+### 5.3. Action permission is necessary, not the entire decision
 
-Người có `ticket:update:assigned` chỉ được cập nhật ticket được giao cho mình theo quy tắc của sản phẩm. Nếu ticket đã bị khóa hoặc thao tác chỉ được sửa một số trường, backend còn phải kiểm tra các điều kiện đó.
+Someone holding `ticket:update:assigned` may only update tickets assigned to them per product rules. If the ticket is locked or the operation only allows editing specific fields, the backend must check those conditions too.
 
-Khi kết hợp role với quan hệ requester, assignee và trạng thái đối tượng, hệ thống đang dùng RBAC cùng các ràng buộc ở mức tài nguyên. Đây là mô hình thường cần để diễn đạt chính xác nghiệp vụ; không nên tuyên bố một nhãn role đơn lẻ giải quyết mọi quyền đối tượng.
+Combining roles with requester, assignee, and object-state checks means the system is using RBAC alongside resource-level constraints. This is usually needed to express business rules accurately; never claim a single role label solves all object-level authorization.
 
-## 6. Ví dụ Java: kiểm tra quyền đọc đúng ticket
+## 6. Java example: checking permission to read the right ticket
 
-### 6.1. Context được tạo từ nguồn đáng tin
+### 6.1. Context created from trusted sources
 
-Đoạn Java sau minh họa phần quyết định quyền đọc. Nó dùng snapshot permission đã được giải quyết cho đúng user và tenant. Snapshot phải đáp ứng yêu cầu hiệu lực do ứng dụng thiết kế.
+The following Java snippet illustrates the read-authorization decision. It uses a permission snapshot already resolved for the right user and tenant. The snapshot must satisfy validity requirements designed by the application.
 
 ```java
 import java.util.Objects;
@@ -269,7 +269,7 @@ import java.util.UUID;
 
 public final class TicketReadPolicy {
 
-    // Chỉ tạo sau khi đã xác minh user, tenant và nguồn permission.
+    // Construct only after verifying user, tenant, and permission source.
     public record Context(
             UUID userId,
             UUID tenantId,
@@ -282,7 +282,7 @@ public final class TicketReadPolicy {
         }
     }
 
-    // Metadata đọc từ nguồn tài nguyên có thẩm quyền.
+    // Metadata loaded from authoritative resource store.
     public record Ticket(
             UUID id,
             UUID tenantId,
@@ -316,27 +316,27 @@ public final class TicketReadPolicy {
 }
 ```
 
-Code sử dụng record của Java 17. Nó không triển khai cơ chế xác thực, truy vấn role, session hay mapping lỗi HTTP.
+The code uses Java 17 records. It does not implement authentication, role queries, sessions, or HTTP error mapping.
 
-Các record không biến dữ liệu client thành đáng tin. Không deserialize JSON do client gửi trực tiếp thành `Context` rồi dùng làm bằng chứng quyền.
+Records do not make client data trustworthy. Never deserialize client-sent JSON directly into `Context` and treat it as proof of permission.
 
-### 6.2. Kết quả theo ma trận ví dụ
+### 6.2. Outcomes per example matrix
 
-| Context và ticket | Kết quả dự kiến |
+| Context and ticket | Expected outcome |
 | --- | --- |
-| Lan có ticket:read:own, ticket do Lan tạo trong tenant hiện hành | Cho phép |
-| Lan có ticket:read:own, ticket của Minh trong cùng tenant | Từ chối |
-| Minh có ticket:read:assigned, ticket đang giao cho Minh | Cho phép |
-| Minh có ticket:read:assigned, ticket đã chuyển cho người khác | Từ chối theo metadata được đánh giá |
-| Huy có ticket:read:tenant, ticket cùng tenant | Cho phép |
-| Huy có ticket:read:tenant ở tenant A, ticket thuộc tenant B | Từ chối |
-| An chỉ có access:role:assign | Không tự có quyền đọc ticket |
+| Lan has ticket:read:own, ticket created by Lan in current tenant | Allow |
+| Lan has ticket:read:own, Minh's ticket in the same tenant | Deny |
+| Minh has ticket:read:assigned, ticket currently assigned to Minh | Allow |
+| Minh has ticket:read:assigned, ticket reassigned to someone else | Deny per evaluated metadata |
+| Huy has ticket:read:tenant, ticket in same tenant | Allow |
+| Huy has ticket:read:tenant in tenant A, ticket belongs to tenant B | Deny |
+| An has only access:role:assign | Does not automatically get ticket read rights |
 
-Hàm trả về allow chỉ giải quyết quyền đọc đối tượng trong mô hình đã nêu. Response vẫn cần chỉ chứa các trường được phép trả cho loại người dùng đó.
+Returning allow only resolves object-level read permission in the stated model. The response must still include only fields permitted for that user type.
 
-### 6.3. Đặt việc gọi policy vào service
+### 6.3. Placing policy calls inside services
 
-Một mảnh ghép Java/Spring minh họa:
+An illustrative Java/Spring snippet:
 
 ```java
 @Service
@@ -369,17 +369,17 @@ public class TicketService {
 }
 ```
 
-`TrustedContexts`, `TicketRepository`, `TicketView` và exception miền nghiệp vụ là các thành phần ứng dụng cần cung cấp. Repository trong ví dụ trả metadata phù hợp với `TicketReadPolicy.Ticket`; ví dụ chưa trình bày persistence entity và mapping đầy đủ.
+`TrustedContexts`, `TicketRepository`, `TicketView`, and domain exceptions are application components to provide. The repository in the example returns metadata matching `TicketReadPolicy.Ticket`; full persistence entities and mappings are omitted for brevity.
 
-`requireForTenant` phải kiểm tra user, membership, scope và dữ liệu permission đúng yêu cầu hiệu lực. Nó không chỉ sao chép tenant ID từ URL.
+`requireForTenant` must verify user, membership, scope, and permission data meeting validity requirements. It must not merely copy the tenant ID from the URL.
 
-Annotation ở đây chỉ yêu cầu danh tính được xác thực. Quyết định RBAC có scope và quyền trên ticket nằm ở context cùng policy. Nếu bỏ phần kiểm tra policy, method vẫn chưa đáp ứng yêu cầu đọc của ma trận.
+The annotation here only requires an authenticated identity. The scoped RBAC and ticket-level decision sit in the context and policy. Omitting the policy check would leave the method short of the matrix's read requirements.
 
-## 7. Tích hợp với Spring Security
+## 7. Integrating with Spring Security
 
-### 7.1. Method security cần được bật
+### 7.1. Method security must be enabled
 
-Để các annotation bảo vệ method được xử lý, ứng dụng phải cấu hình method security:
+For method-protection annotations to be processed, the application must configure method security:
 
 ```java
 @Configuration
@@ -388,76 +388,76 @@ public class MethodSecurityConfig {
 }
 ```
 
-Các annotation tương ứng thuộc Spring Framework và Spring Security. Method được bảo vệ cần nằm trên bean do Spring quản lý và được gọi qua cơ chế bảo vệ thích hợp. Spring Boot Starter Security không tự bật method authorization. Nguồn: [Spring Security — Method Security](https://docs.spring.io/spring-security/reference/servlet/authorization/method-security.html).
+Corresponding annotations belong to Spring Framework and Spring Security. Protected methods must sit on Spring-managed beans and be invoked through the appropriate protection mechanism. Spring Boot Starter Security does not enable method authorization automatically. Source: [Spring Security — Method Security](https://docs.spring.io/spring-security/reference/servlet/authorization/method-security.html).
 
-Ví dụ `TicketService` ở trên giả định điều kiện này đã được đáp ứng. Việc tạo đối tượng service bằng `new` trong một đường xử lý khác không tự gắn interceptor bảo mật cho nó.
+The `TicketService` example above assumes this condition is met. Instantiating a service object via `new` on another execution path does not attach security interceptors to it.
 
-Trong cấu hình Spring AOP dựa trên proxy, lời gọi từ một method sang method khác trên chính đối tượng qua `this` đi vòng qua proxy. Không dùng self-invocation làm bằng chứng annotation đã được thực thi. Nguồn: [Spring Framework — Proxying Mechanisms](https://docs.spring.io/spring-framework/reference/core/aop/proxying.html).
+In proxy-based Spring AOP configurations, calls from one method to another on the same object via `this` bypass the proxy. Do not treat self-invocation as evidence that annotations were enforced. Source: [Spring Framework — Proxying Mechanisms](https://docs.spring.io/spring-framework/reference/core/aop/proxying.html).
 
-### 7.2. Phân biệt role, authority và permission ứng dụng
+### 7.2. Distinguishing role, authority, and application permission
 
-Spring Security biểu diễn quyền đã cấp thông qua `GrantedAuthority`. Theo mặc định, `hasRole("SUPPORT_MANAGER")` tìm authority có tiền tố `ROLE_`; `hasAuthority` kiểm tra chuỗi authority được chỉ định. Nguồn: [Spring Security — Authorization Architecture](https://docs.spring.io/spring-security/reference/servlet/authorization/architecture.html).
+Spring Security represents granted permissions via `GrantedAuthority`. By default, `hasRole("SUPPORT_MANAGER")` looks for an authority prefixed with `ROLE_`; `hasAuthority` checks the exact specified authority string. Source: [Spring Security — Authorization Architecture](https://docs.spring.io/spring-security/reference/servlet/authorization/architecture.html).
 
-| Biểu thức | Ý nghĩa theo cấu hình mặc định liên quan |
+| Expression | Meaning under related default configuration |
 | --- | --- |
-| hasRole("SUPPORT_MANAGER") | Tìm ROLE_SUPPORT_MANAGER |
-| hasAuthority("ROLE_SUPPORT_MANAGER") | Tìm đúng chuỗi ROLE_SUPPORT_MANAGER |
-| hasAuthority("ticket:assign") | Tìm đúng chuỗi ticket:assign |
+| hasRole("SUPPORT_MANAGER") | Looks for ROLE_SUPPORT_MANAGER |
+| hasAuthority("ROLE_SUPPORT_MANAGER") | Looks for exact string ROLE_SUPPORT_MANAGER |
+| hasAuthority("ticket:assign") | Looks for exact string ticket:assign |
 
-Nếu ứng dụng ánh xạ permission miền nghiệp vụ thành authorities, có thể dùng `hasAuthority("ticket:assign")` như một phần kiểm soát. Tuy nhiên, tập authority phải giữ đúng scope, hoặc có guard riêng kiểm tra scope trước tác động.
+If the application maps domain permissions into authorities, `hasAuthority("ticket:assign")` can serve as part of control. However, the authority set must preserve exact scope, or a dedicated guard must check scope before side effects.
 
-Một authority tên SUPPORT_MANAGER không tự chứa tenant. Nếu đã gộp role quản lý của tenant A vào principal toàn cục, biểu thức role đơn lẻ có thể cho kết quả quá rộng khi endpoint xử lý tenant B.
+An authority named SUPPORT_MANAGER does not carry tenant information on its own. If tenant A's manager role was flattened onto a global principal, a bare role expression can evaluate too broadly when an endpoint processes tenant B.
 
-Ví dụ của bài học giữ quyết định scoped permission trong `TrustedContexts` và policy để làm rõ ranh giới đó.
+The lesson example keeps scoped permission decisions inside `TrustedContexts` and policy to highlight that boundary.
 
-### 7.3. JWT scope không tự trở thành permission nội bộ
+### 7.3. JWT scopes do not automatically become internal permissions
 
-Resource Server của Spring Security mặc định ánh xạ OAuth scope sang authority có tiền tố `SCOPE_`. Claim tùy chỉnh như `roles` không tự có đúng ý nghĩa của ma trận permission nội bộ nếu chưa cấu hình ánh xạ tương ứng. Nguồn: [Spring Security — OAuth 2.0 Resource Server JWT](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/jwt.html#oauth2resourceserver-jwt-authorization).
+Spring Security's Resource Server maps OAuth scopes to authorities prefixed with `SCOPE_` by default. Custom claims like `roles` do not automatically carry internal permission-matrix semantics without configuring corresponding mappings. Source: [Spring Security — OAuth 2.0 Resource Server JWT](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/jwt.html#oauth2resourceserver-jwt-authorization).
 
-Có thể chọn:
+Options include:
 
-- IdP phát role hoặc permission theo hợp đồng đáng tin và ứng dụng ánh xạ có kiểm soát.
-- Ứng dụng nhận danh tính đã xác thực rồi tra cứu role assignment nội bộ.
-- Một mô hình kết hợp, với nguồn chuẩn và quy tắc nhất quán rõ ràng cho từng loại quyền.
+- IdP issues roles or permissions under a trusted contract and the application maps them under control.
+- Application receives the verified identity and looks up internal role assignments locally.
+- A hybrid model, with clear sources of truth and consistency rules for each entitlement type.
 
-Đây là các lựa chọn kiến trúc, không phải lý do để tin mọi claim do client trình bày. Cơ chế xác minh access token, issuer, audience và các điều kiện profile vẫn phải được cấu hình phù hợp.
+These are architectural choices, not reasons to trust arbitrary claims presented by a client. Verification of access tokens, issuer, audience, and profile conditions must still be configured properly.
 
-SSO trả lời việc ai đã đăng nhập. Một group IdP có tên “Support” chỉ được biến thành role hỗ trợ nếu quan hệ ánh xạ đó đã được hệ thống quản lý và chấp nhận.
+SSO answers who signed in. An IdP group named "Support" turns into a support role only if that mapping relationship is governed and accepted by the system.
 
-### 7.4. Rules HTTP cần bao phủ endpoint
+### 7.4. HTTP rules must cover endpoints
 
-Cấu hình request authorization nên khai báo rõ endpoint công khai, endpoint cần bảo vệ và hành vi với đường chưa được cho phép. Cơ chế HTTP bảo vệ cửa vào; service giữ các điều kiện nghiệp vụ có scope và đối tượng.
+Request authorization configuration should declare public endpoints, protected endpoints, and behavior for unmatched paths. HTTP controls guard the perimeter; services hold scoped and object-level business conditions.
 
-Không chỉ bảo vệ `GET /tickets/{id}` rồi quên file đính kèm, API tìm kiếm, export hoặc phiên bản API cũ. Endpoint quản trị role cũng là tài nguyên cần phân quyền, không phải vùng được miễn kiểm soát vì nằm trong giao diện quản trị.
+Do not protect only `GET /tickets/{id}` while forgetting attachments, search APIs, exports, or legacy API versions. Role-administration endpoints are also resources needing authorization, not exempt merely because they live inside an admin portal.
 
-## 8. Truy vấn dữ liệu, cập nhật và giao diện
+## 8. Data queries, updates, and the UI
 
-### 8.1. Danh sách phải phản ánh đúng phạm vi
+### 8.1. Lists must reflect exact scope
 
-Với REQUESTER, danh sách là ticket do user đó tạo trong tenant được phép. Với SUPPORT_AGENT, danh sách là ticket được giao. Với SUPPORT_MANAGER, danh sách có thể gồm mọi ticket trong tenant theo ma trận.
+For REQUESTER, lists show tickets created by that user in the permitted tenant. For SUPPORT_AGENT, lists show assigned tickets. For SUPPORT_MANAGER, lists can include all tickets in the tenant per the matrix.
 
-Backend nên xác định tập dữ liệu được phép trước khi tính count, phân trang và export. Lấy toàn bộ dữ liệu rồi chỉ ẩn dòng trên giao diện sẽ làm lộ dữ liệu hoặc metadata.
+The backend should determine the permitted dataset before computing counts, pagination, and exports. Fetching all data and only hiding rows in the UI leaks data or metadata.
 
-Một biểu thức phạm vi khái niệm:
+A conceptual scope predicate:
 
 ```text
 tenant_id = authorizedTenant
 AND (
-    có ticket:read:tenant
-    OR (có ticket:read:own AND requester_id = actor)
-    OR (có ticket:read:assigned AND assignee_id = actor)
+    has ticket:read:tenant
+    OR (has ticket:read:own AND requester_id = actor)
+    OR (has ticket:read:assigned AND assignee_id = actor)
 )
 ```
 
-Các điều kiện “có permission” phải được backend tính từ context đáng tin. Không đưa cờ `canReadTenant=true` từ request vào truy vấn.
+The "has permission" predicates must be computed by the backend from a trusted context. Never pass a `canReadTenant=true` flag from the request into queries.
 
-Nếu quan hệ chia sẻ phức tạp hơn, biểu thức cần thay đổi tương ứng. Không mở rộng thành “mọi ticket cùng tenant” chỉ vì truy vấn theo quan hệ khó hơn.
+If sharing relationships become more complex, adjust the predicate accordingly. Never broaden to "all tickets in the same tenant" merely because relationship queries are harder to write.
 
-### 8.2. Cập nhật phải giữ điều kiện ở ranh giới ghi
+### 8.2. Updates must enforce conditions at the write boundary
 
-Quyền `ticket:update:assigned` không được biến thành quyền sửa mọi field của entity. Ví dụ, DTO cập nhật nội dung không nên đồng thời cho phép đổi `tenant_id`, requester hoặc assignee.
+Permission `ticket:update:assigned` must not turn into permission to modify all fields of the entity. For example, a content-update DTO should not also permit altering `tenant_id`, requester, or assignee.
 
-Giả sử ticket được chuyển cho người khác sau khi request đã đọc metadata. Một lệnh cập nhật cần xử lý điều kiện cạnh tranh phù hợp:
+Suppose a ticket was reassigned after a request read its metadata. An update statement needs to handle concurrency conditions appropriately:
 
 ```sql
 UPDATE tickets
@@ -470,15 +470,15 @@ WHERE id = :ticket_id
   AND version = :expected_version;
 ```
 
-Câu lệnh minh họa giả định chỉ cho sửa bản nháp khi ticket đang xử lý. Nó không thay thế kiểm tra permission `ticket:update:assigned` hay trạng thái tài khoản.
+This illustrative statement assumes drafts can only be edited while the ticket is in progress. It does not replace checking `ticket:update:assigned` or account status.
 
-Version của ticket không tự phát hiện role vừa bị thu hồi ở một nơi khác. Hệ thống cần xử lý độ mới của dữ liệu quyền bằng cơ chế riêng phù hợp.
+Ticket `version` does not automatically detect that a role was revoked elsewhere. The system must handle permission data freshness with its own appropriate mechanism.
 
-### 8.3. Giao diện sử dụng capability để hỗ trợ người dùng
+### 8.3. UI uses capabilities to assist users
 
-Frontend có thể hỏi backend người dùng được thực hiện thao tác nào trong tenant hiện hành, rồi ẩn hoặc vô hiệu hóa nút không phù hợp.
+The frontend can ask the backend which operations the user can perform in the current tenant, and then hide or disable inapplicable buttons.
 
-Ví dụ response minh họa:
+Illustrative example response:
 
 ```json
 {
@@ -490,118 +490,118 @@ Ví dụ response minh họa:
 }
 ```
 
-Danh sách này giúp điều hướng và trải nghiệm. Nó không thay thế quyết định tại request thao tác, cũng chưa chứng minh quyền trên mọi ticket.
+This list aids navigation and user experience. It does not replace decisions at action-request time, nor prove permissions on every ticket.
 
-Khi đổi tenant, frontend cần làm mới capability và dữ liệu liên quan. Backend vẫn phải tự kiểm tra scope ngay cả khi frontend có lỗi hoặc client gọi API trực tiếp.
+When switching tenants, the frontend must refresh capabilities and related data. The backend must still verify scope even if the frontend has a bug or a client calls APIs directly.
 
-## 9. Quản trị và vòng đời role
+## 9. Role administration and lifecycle
 
-### 9.1. Cấp role cũng là một thao tác đặc quyền
+### 9.1. Assigning roles is also a privileged operation
 
-Có `access:role:assign` không nên được hiểu là có thể cấp mọi role cho bất kỳ ai ở bất kỳ tenant nào.
+Holding `access:role:assign` must not be interpreted as ability to grant every role to anyone in any tenant.
 
-Trong ví dụ, policy quản trị cần xác định:
+In the example, administrative policy must define:
 
 ```text
-Ai được cấp?
-Được cấp role nào?
-Cho principal nào?
-Trong tenant hoặc scope nào?
-Trong khoảng thời gian nào?
-Có cần người khác phê duyệt không?
+Who may assign?
+Which roles may be assigned?
+To which principals?
+In which tenant or scope?
+For what time window?
+Is someone else's approval required?
 ```
 
-Danh sách role được cấp có thể được giới hạn theo trách nhiệm của người quản trị. Không để client tự khai báo tên role mới hoặc thêm permission vào role rồi dùng quyền assign để tự nâng đặc quyền.
+The grantable role list can be bounded by the administrator's responsibility. Never let clients self-declare new role names or add permissions to a role and then use assignment rights to escalate their own privileges.
 
-Tách quyền sửa định nghĩa role khỏi quyền gán role là một lựa chọn có ích khi mức độ ảnh hưởng khác nhau. Chỉnh một role đang có nhiều người dùng có thể mở rộng quyền cho tất cả assignment liên quan.
+Separating role-definition editing from role assignment is helpful when impact levels differ. Editing a role held by many users can expand access for all linked assignments.
 
-### 9.2. Quy trình cấp và thu hồi minh họa
+### 9.2. Illustrative grant and revocation workflow
 
-Một luồng cấp role:
+A role assignment flow:
 
-1. Xác minh actor và scope quản trị.
-2. Kiểm tra principal đích cùng membership hợp lệ.
-3. Kiểm tra role đích thuộc danh sách được phép cấp.
-4. Áp dụng điều kiện phê duyệt hoặc phân tách nhiệm vụ nếu có.
-5. Ghi assignment với thời điểm hiệu lực.
-6. Cập nhật hoặc vô hiệu hóa dữ liệu quyền dẫn xuất.
-7. Ghi audit event có actor, target, scope, lý do và kết quả.
+1. Verify actor and administrative scope.
+2. Check target principal and valid membership.
+3. Check target role is in the assignable list.
+4. Apply approval or separation-of-duties rules if applicable.
+5. Persist assignment with effective timestamps.
+6. Update or invalidate derived permission data.
+7. Write an audit event with actor, target, scope, reason, and outcome.
 
-Thu hồi cần thay đổi nguồn chuẩn và làm cho các điểm thực thi nhận biết trong yêu cầu hiệu lực đã chọn. Xóa role khỏi một màn hình quản trị chưa chứng minh token hoặc cache ở service đã mất quyền.
+Revocation must update the source of truth and make enforcement points aware within the chosen validity target. Removing a role on an admin screen does not prove tokens or caches in services have dropped the permission.
 
-### 9.3. Onboarding, chuyển vị trí và offboarding
+### 9.3. Onboarding, transfers, and offboarding
 
-Khi user mới vào tổ chức, nên cấp role theo trách nhiệm được xác nhận. Không lấy role của một nhân viên cũ làm mẫu rồi sao chép nguyên mọi ngoại lệ.
+When a new user joins, assign roles based on confirmed duties. Do not copy an existing employee's roles as a template along with all their historical exceptions.
 
-Khi chuyển nhóm, cần xem xét cả quyền mới và quyền cũ. Chỉ thêm role mới sẽ tích lũy quyền theo thời gian.
+When transferring teams, review both new and old permissions. Only adding new roles accumulates privileges over time.
 
-Khi user rời tổ chức, cần xử lý khả năng đăng nhập, membership, role assignment, phiên và các grant liên quan. Vô hiệu hóa đăng nhập không tự xóa mọi quyền đã được cấp trước; thu hồi role cũng không tự đóng mọi credential theo mọi kiến trúc.
+When a user leaves the organization, handle sign-in capability, memberships, role assignments, sessions, and related grants. Disabling login does not automatically delete previously granted entitlements; revoking roles also does not close every credential across every architecture.
 
-Workload có vòng đời riêng. Một service account xử lý ticket không nên dùng chung credential với nhân viên hoặc được cấp SUPPORT_MANAGER chỉ vì thuận tiện. Nên xác định chính xác thao tác, scope và quan hệ đại diện mà workload cần.
+Workloads have their own lifecycle. A service account processing tickets should not share credentials with staff or receive SUPPORT_MANAGER merely for convenience. Define the exact operations, scope, and delegation relationships the workload needs.
 
-## 10. Cache, token và độ trễ thu hồi
+## 10. Caches, tokens, and revocation latency
 
-### 10.1. Lưu quyền ở đâu là một quyết định có hệ quả
+### 10.1. Where permissions are stored is a consequential decision
 
-| Cách cung cấp quyền | Lợi ích của cách làm | Điều cần thiết kế |
+| Provisioning approach | Benefit | What must be designed |
 | --- | --- | --- |
-| Tra cứu từ nguồn có thẩm quyền khi đánh giá | Dễ liên hệ với trạng thái hiện hành | Độ trễ, khả dụng và độ mới thực tế của nguồn |
-| Cache hoặc bản sao cục bộ | Giảm chi phí tra cứu | Key đúng scope, vô hiệu hóa, theo dõi độ trễ |
-| Role hoặc permission trong access token | Mang được snapshot đến service | Thời hạn, thu hồi và giới hạn của claim cũ |
-| Context phiên phía server | Có điểm quản lý trạng thái tập trung hơn | Đồng bộ nhiều instance, cập nhật context và hành vi khi lỗi |
+| Live lookup from authoritative source at evaluation | Easy to correlate with current state | Latency, availability, and true source freshness |
+| Cache or local replica | Reduces lookup cost | Properly scoped keys, invalidation, latency monitoring |
+| Roles or permissions in access tokens | Carries snapshot to services | Lifetimes, revocation, and stale-claim limits |
+| Server-side session context | More centralized state control | Multi-instance sync, context updates, and failure behavior |
 
-Độ sẵn có không đồng nghĩa độ mới. OWASP khuyến nghị xác định nguồn chuẩn, yêu cầu hiệu lực và hành vi khi không thể có dữ liệu đủ tin cậy cho quyết định. Nguồn: [Authorization Policy and Data Distribution](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Policy_And_Data_Distribution_Cheat_Sheet.html).
+Availability does not equal freshness. OWASP recommends defining sources of truth, freshness requirements, and behavior when trustworthy decision data is unavailable. Source: [Authorization Policy and Data Distribution](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Policy_And_Data_Distribution_Cheat_Sheet.html).
 
-### 10.2. Một tình huống thực tế của ví dụ
+### 10.2. A practical scenario from the example
 
 ```text
-09:00  Lan có SUPPORT_MANAGER tại tenant-a.
-09:05  Service lưu cache permission của Lan.
-09:10  Quyền SUPPORT_MANAGER bị thu hồi.
-09:11  Lan gửi request xem danh sách mọi ticket.
+09:00  Lan holds SUPPORT_MANAGER in tenant-a.
+09:05  Service caches Lan's permissions.
+09:10  SUPPORT_MANAGER permission is revoked.
+09:11  Lan sends request to list all tickets.
 ```
 
-Nếu cache cũ vẫn được dùng, request 09:11 có thể được cho phép theo snapshot trước khi thu hồi. Việc mỗi request đều gọi hàm kiểm tra permission không tự chứng minh permission đã được làm mới.
+If the stale cache is still used, the 09:11 request can be permitted under the pre-revocation snapshot. Every request calling a permission-check function does not prove permissions were refreshed.
 
-Sản phẩm cần chọn giới hạn hiệu lực và cơ chế đáp ứng nó. Có thể dùng cập nhật theo sự kiện, tra cứu bổ sung cho thao tác nhạy cảm, version quyền hoặc các phương án phù hợp khác.
+Products need target validity limits and mechanisms to meet them. Event-driven updates, supplemental live lookups for sensitive actions, permission versions, or other fitting options can be used.
 
-Không tự gia hạn mãi một kết quả allow cũ khi kho quyền lỗi. Nếu dữ liệu không đáp ứng điều kiện bắt buộc, thao tác bị ảnh hưởng phải được xử lý theo chính sách lỗi đã thiết kế.
+Never renew a stale allow result indefinitely when the permission store fails. If data fails mandatory freshness requirements, affected operations must follow the designed failure policy.
 
-### 10.3. Cache key cần gắn đúng người và scope
+### 10.3. Cache keys must bind to the right person and scope
 
-Một cache permission chỉ theo user ID có thể lấy quyền quản lý của tenant A để áp dụng cho tenant B. Cache quyết định chỉ theo ticket ID có thể dùng kết quả của Lan cho Minh.
+A permission cache keyed only by user ID can pull tenant A's manager rights into tenant B. A decision cache keyed only by ticket ID can reuse Lan's outcome for Minh.
 
-Thiết kế cần xét những chiều thực sự quyết định kết quả, như principal, tenant, action, tài nguyên và phiên bản dữ liệu liên quan. Có thể dùng key, invalidation hoặc bỏ cache cho một số quyết định, miễn bảo đảm đúng hợp đồng hiệu lực.
+Design must include dimensions that actually determine the outcome, such as principal, tenant, action, resource, and relevant data versions. Keys, invalidation, or bypassing cache for certain decisions can be used, as long as the freshness contract holds.
 
-Đừng bỏ quên cache response. Một nội dung ticket được phép trả cho quản lý không được chia sẻ cho người khác chỉ vì URL giống nhau.
+Do not overlook response caching. Ticket contents allowed for a manager must not be served to someone else just because the URL matches.
 
-## 11. Giới hạn RBAC và cách mở rộng có kiểm soát
+## 11. Limits of RBAC and controlled extensions
 
-### 11.1. Role không thay thế quan hệ với tài nguyên
+### 11.1. Roles do not replace resource relationships
 
-Trong ví dụ, SUPPORT_AGENT chỉ đọc ticket được giao. Nếu tạo một role riêng cho mỗi ticket để diễn tả quan hệ đó, số lượng role sẽ tăng theo tài nguyên và khó quản lý.
+In the example, SUPPORT_AGENT reads only assigned tickets. Creating a separate role for every ticket to express that relationship causes role counts to grow with resources and become unmanageable.
 
-Có thể giữ role mô tả trách nhiệm ổn định, còn quan hệ assignee là dữ liệu tài nguyên được kiểm tra tại policy. Với sản phẩm cần chia sẻ, nhóm dự án hoặc nhiều thuộc tính ngữ cảnh, có thể kết hợp kiểm soát theo quan hệ hoặc thuộc tính.
+Keep roles representing stable responsibilities, while treating assignee relations as resource data checked by policy. For products needing sharing, project teams, or rich context attributes, combine relationship-based or attribute-based controls.
 
-Đó là mở rộng chính sách theo nhu cầu cụ thể. Không cần biến mọi điều kiện thành role và cũng không cần thay toàn bộ hệ thống chỉ vì một endpoint cần thêm quan hệ.
+That is extending policy for concrete needs. You neither have to turn every condition into a role nor replace the entire system just because one endpoint needs a relationship check.
 
-### 11.2. Hierarchy cần được rà soát theo quyền hiệu lực
+### 11.2. Hierarchies must be reviewed by effective permissions
 
-Nếu khai báo MANAGER kế thừa AGENT, quyền thêm vào AGENT có thể xuất hiện ở MANAGER. Tác động của thay đổi permission không còn giới hạn ở một hàng trong ma trận.
+If MANAGER is declared to inherit AGENT, permissions added to AGENT can appear on MANAGER. Permission changes are no longer confined to one row of the matrix.
 
-Cần xác định hướng kế thừa, phát hiện chu kỳ theo model và kiểm tra tập quyền hiệu lực. Không suy rằng một role có tên cao hơn về tổ chức luôn nên có mọi quyền của role khác.
+Specify inheritance direction, detect cycles per model, and verify effective permission sets. Never assume a role higher in organizational naming should always hold every permission of another role.
 
-### 11.3. Phân tách nhiệm vụ là constraint riêng
+### 11.3. Separation of duties is a distinct constraint
 
-Nếu người quản trị không được tự phê duyệt việc cấp role cho mình, phải mô hình hóa điều kiện đó tại luồng cấp quyền. Việc user có hai role khác tên không tự bảo đảm hai người độc lập tham gia.
+If administrators cannot self-approve role assignments for themselves, model that condition in the assignment workflow. A user holding two differently named roles does not guarantee two independent humans participated.
 
-Tương tự, nếu sản phẩm có role activation theo phiên và cấm một số tổ hợp active roles, điểm thực thi phải dùng đúng tập kích hoạt. Đây là điều kiện bổ sung cho model của ví dụ, không được tự suy ra từ ma trận role–permission.
+Similarly, if a product uses session-based role activation and forbids certain active role combinations, enforcement points must evaluate the exact activated set. This is an extra condition on top of the example model, not implied automatically by the role–permission matrix.
 
-## 12. Kiểm toán và kiểm chứng triển khai
+## 12. Auditing and implementation verification
 
-### 12.1. Dấu vết cấp role
+### 12.1. Role-grant audit trail
 
-Một event minh họa:
+An illustrative event:
 
 ```text
 event_type: ROLE_ASSIGNMENT_GRANTED
@@ -616,51 +616,51 @@ result: SUCCESS
 correlation_id: request-reference
 ```
 
-Nên phân biệt người yêu cầu, người phê duyệt và hệ thống thực thi nếu workflow có các chủ thể khác nhau. Không ghi token, cookie hoặc mật khẩu vào event.
+Distinguish requester, approver, and executing system if workflows involve different actors. Never log tokens, cookies, or passwords in events.
 
-Khi điều tra một request, cần phân biệt quyết định allow với kết quả nghiệp vụ thành công. Một request được phép cập nhật vẫn có thể thất bại do version của ticket đã thay đổi.
+When investigating a request, distinguish an allow decision from successful business execution. A request permitted to update can still fail due to a changed ticket version.
 
-### 12.2. Ma trận tình huống
+### 12.2. Scenario matrix
 
-Bảng dưới đây là tiêu chí kiểm chứng một implementation, không phải báo cáo đã chạy thử ứng dụng:
+The table below sets verification criteria for an implementation, not a test report from a running application:
 
-| Tình huống | Điều cần chứng minh |
+| Scenario | What to prove |
 | --- | --- |
-| REQUESTER đọc ticket do mình tạo | Được phép theo các trường dữ liệu đã định |
-| REQUESTER thay ID sang ticket người khác | Không được đọc ngoài quan hệ cho phép |
-| AGENT đọc ticket đang được giao | Được phép trong đúng tenant |
-| Ticket được chuyển sang AGENT khác | Quan hệ mới được áp dụng theo yêu cầu hiệu lực |
-| MANAGER tenant A truy cập ticket tenant B | Không vượt scope bằng cách đổi URL hoặc header |
-| ACCESS_ADMIN gọi API đọc ticket | Không tự nhận quyền đọc do tên role quản trị |
-| Assignment hết hạn hoặc membership bị khóa | Không tiếp tục cung cấp permission trái chính sách |
-| Client gửi thêm role hoặc canReadTenant trong JSON | Không làm thay đổi context quyền đáng tin |
-| User có nhiều role trong một tenant | Kết quả phản ánh đúng quy tắc kết hợp đã công bố |
-| Role definition được sửa | Hiểu và kiểm tra được tác động đến user liên quan |
-| Endpoint export, file đính kèm hoặc API cũ | Có kiểm soát quyền phù hợp |
-| Batch chứa tài nguyên của nhiều tenant | Không vượt ranh giới qua một phần tử trong batch |
-| Method được gọi qua self-invocation hoặc đối tượng tạo bằng new | Không giả định annotation vẫn được thực thi |
-| Token có scope nhưng thiếu permission nội bộ cần thiết | Không tự đồng nhất hai khái niệm |
-| Cache còn quyền cũ sau thu hồi | Hành vi đạt giới hạn hiệu lực đã cam kết |
-| Kho quyền lỗi | Không tự cấp role mặc định hoặc mở rộng allow |
-| Admin thử tự cấp role ngoài phạm vi quản lý | Bị chặn theo chính sách quản trị |
-| Job chạy thay người dùng | Giữ được phạm vi và danh tính đại diện cần thiết |
+| REQUESTER reads a ticket they created | Permitted for defined data fields |
+| REQUESTER swaps ID to another's ticket | Cannot read outside allowed relationship |
+| AGENT reads an assigned ticket | Permitted in right tenant |
+| Ticket reassigned to another AGENT | New relationship applies per freshness requirements |
+| MANAGER of tenant A accesses tenant B ticket | Cannot bypass scope by changing URL or header |
+| ACCESS_ADMIN calls ticket read API | Does not gain read rights from admin role name |
+| Expired assignment or locked membership | Stops providing permissions per policy |
+| Client sends extra role or canReadTenant in JSON | Does not alter trusted permission context |
+| User holds multiple roles in one tenant | Result reflects published combination rules |
+| Role definition edited | Impact on related users is understood and verified |
+| Export endpoints, attachments, or legacy APIs | Have matching permission enforcement |
+| Batch contains resources from multiple tenants | Does not leak across boundaries via one batch element |
+| Method called via self-invocation or object created with new | Do not assume annotations still execute |
+| Token carries scope yet lacks needed internal permission | Do not equate the two concepts |
+| Cache retains stale rights after revocation | Behavior meets committed freshness limits |
+| Permission store fails | Does not auto-grant default roles or widen allows |
+| Admin tries granting roles outside managed scope | Blocked per administrative policy |
+| Job runs on behalf of a user | Preserves necessary scope and delegated identity |
 
-Kiểm tra hàm policy giúp phát hiện sai điều kiện. Kiểm tra tích hợp qua đường API và persistence giúp phát hiện việc chưa gọi policy, mapping authority sai hoặc truy vấn thiếu tenant.
+Testing policy functions catches logic bugs in conditions. Integration tests through APIs and persistence catch missing policy calls, bad authority mappings, or queries lacking tenant filters.
 
-Cần có cả trường hợp cho phép và từ chối. Một hệ thống chặn mọi request không đáp ứng ma trận nghiệp vụ dù không trả dữ liệu ra ngoài.
+Both positive and negative cases are needed. A system that blocks every request fails the business matrix even if it leaks no data.
 
-## 13. Bài tập triển khai
+## 13. Implementation exercise
 
-Một hệ thống hiện lưu `role = ADMIN` trên user và kiểm tra role đó ở frontend. API nhận `tenantId` từ header, sau đó dùng `findById(ticketId)` để trả ticket. Nhân viên chuyển bộ phận chỉ được thêm role mới, còn quyền cũ vẫn giữ.
+A system currently stores `role = ADMIN` on users and checks that role in the frontend. The API reads `tenantId` from a header, then calls `findById(ticketId)` to return tickets. Staff changing departments only receive new roles while old permissions remain.
 
-Hãy đề xuất lại thiết kế để đáp ứng các yêu cầu:
+Propose a redesigned architecture to meet these requirements:
 
-1. Một user có thể có vai trò khác nhau ở hai tenant.
-2. Nhân viên chỉ đọc ticket được giao; người gửi chỉ đọc ticket của mình.
-3. Người quản trị role không mặc nhiên được xem nội dung ticket.
-4. Thu hồi role có giới hạn hiệu lực rõ ràng.
-5. API quản trị, export và job nền cùng tuân theo phạm vi được phép.
+1. A user can hold different roles in two tenants.
+2. Agents read only assigned tickets; requesters read only their own tickets.
+3. Role administrators cannot automatically view ticket contents.
+4. Role revocation has explicit freshness bounds.
+5. Admin APIs, exports, and background jobs all obey allowed scopes.
 
-Một hướng giải cần có ma trận role–permission, role assignment có scope, context danh tính đáng tin, điểm kiểm soát tại backend, truy vấn giới hạn dữ liệu và quy trình cấp/thu hồi có kiểm toán.
+A solution needs a role–permission matrix, scoped role assignments, trusted identity context, backend enforcement points, scoped data queries, and an audited grant/revocation workflow.
 
-Với mỗi yêu cầu, hãy chỉ ra dữ liệu nào là bằng chứng và đoạn xử lý nào thực thi quyết định. Thiết kế chỉ thêm tên role hoặc ẩn nút trên giao diện chưa đủ chứng minh RBAC đã hoạt động trong ứng dụng.
+For each requirement, specify which data serves as evidence and which processing step enforces the decision. Designs that only add role names or hide UI buttons do not prove RBAC is operating in the application.

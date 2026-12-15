@@ -1,51 +1,51 @@
-# Credential leak — Ứng phó khi credential bị lộ
+# Credential leak — Responding when credentials are exposed
 
-## 1. Credential leak là gì?
+## 1. What Is a Credential Leak?
 
-**Credential leak** là sự cố trong đó bí mật hoặc vật liệu xác thực bị tiết lộ cho người không được phép, hoặc được lưu/truyền ở nơi không còn bảo đảm quyền kiểm soát. Credential bị lộ có thể là mật khẩu, TOTP seed, recovery code, API key, client secret, private key, certificate bundle, refresh token, session cookie hoặc dữ liệu khôi phục có khả năng cấp lại quyền truy cập.
+A **credential leak** is an incident in which a secret or authentication material is disclosed to an unauthorized party, or is stored/transmitted in a place where access control is no longer assured. Leaked credentials may include passwords, TOTP seeds, recovery codes, API keys, client secrets, private keys, certificate bundles, refresh tokens, session cookies, or recovery data capable of re-granting access.
 
-Ví dụ: một developer vô tình commit API key vào repository công khai. Dù commit đã bị xóa sau vài phút, key có thể đã được bot quét và sao chép. Xóa dòng code không thu hồi bí mật đã lộ. Đội ứng phó cần xác định key thuộc workload nào, scope và quyền gì, thời điểm có thể bị truy cập, dịch vụ nào đang dùng key, rồi revoke/rotate và điều tra hoạt động trước khi thay thế.
+Example: a developer accidentally commits an API key to a public repository. Even though the commit is deleted minutes later, the key may already have been scanned and copied by bots. Deleting the line of code does not revoke the exposed secret. Responders must identify which workload the key belongs to, its scopes and permissions, when it could have been accessed, which services use the key, and then revoke/rotate it and investigate prior activity before replacement.
 
-Trong chương **Incident response** của module **SECURITY_AUTHENTICATION_FUNDAMENTALS**, chủ đề credential leak kết nối credential, mật khẩu, MFA, passkey, chứng chỉ, token, session, liên kết danh tính và khôi phục tài khoản. Người học cần biết mô hình hóa ranh giới tin cậy, chống phishing, replay và lạm dụng đăng nhập; quan trọng hơn, phải biến phát hiện rò rỉ thành quy trình containment, thu hồi, khôi phục và giảm nguy cơ tái diễn.
+In the **Incident response** chapter of the **SECURITY_AUTHENTICATION_FUNDAMENTALS** module, the credential leak topic connects credentials, passwords, MFA, passkeys, certificates, tokens, sessions, identity linking, and account recovery. Learners need to know how to model trust boundaries and defend against phishing, replay, and login abuse; more importantly, they must turn leak detection into a concrete workflow of containment, revocation, recovery, and recurrence reduction.
 
-**Credential leak không đồng nghĩa mọi lần lộ dữ liệu đều đã bị sử dụng**, nhưng cũng không thể coi một bí mật đã công khai là an toàn chỉ vì chưa thấy đăng nhập bất thường. Xử lý cần dựa trên loại credential, phạm vi quyền, thời gian phơi lộ, khả năng truy cập của attacker và bằng chứng sử dụng.
+**A credential leak does not mean every exposed secret has already been used**, nor can a publicly exposed secret be assumed safe merely because no anomalous login has been observed. Handling must depend on credential type, privilege scope, exposure duration, attacker reachability, and evidence of use.
 
-## 2. Phân biệt exposure, leak, compromise và misuse
+## 2. Distinguishing Exposure, Leak, Compromise, and Misuse
 
-Các thuật ngữ này mô tả những mức độ khác nhau:
+These terms describe different severity levels:
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Term | Meaning | Example |
 | --- | --- | --- |
-| **Exposure** | Credential xuất hiện ở vị trí hoặc ngữ cảnh có thể không được bảo vệ đúng, nhưng chưa xác định ai đã truy cập. | Secret nằm trong log nội bộ có quyền đọc rộng. |
-| **Leak** | Credential đã được tiết lộ ra ngoài phạm vi người được phép hoặc xuất hiện ở nơi không kiểm soát. | API key được push lên repository công khai. |
-| **Compromise** | Có bằng chứng hoặc cơ sở đáng tin rằng attacker đã chiếm được khả năng sử dụng credential hoặc quyền liên quan. | Key bị dùng từ workload lạ để gọi API. |
-| **Misuse** | Credential được sử dụng trái phép, dù nguồn rò rỉ có thể chưa rõ. | Session hợp lệ truy cập dữ liệu ngoài mục đích. |
-| **Credential theft** | Attacker chủ động lấy credential bằng phishing, malware, dump hoặc social engineering. | Người dùng nhập mật khẩu vào trang giả. |
+| **Exposure** | A credential appears in a location or context that may lack proper protection, without knowing who accessed it. | A secret sits in an internal log with broad read permissions. |
+| **Leak** | A credential has been disclosed outside authorized boundaries or appears in an uncontrolled location. | An API key is pushed to a public repository. |
+| **Compromise** | There is evidence or a credible basis that an attacker obtained the ability to use the credential or associated privileges. | A key is used from an unfamiliar workload to call APIs. |
+| **Misuse** | A credential is used without authorization, even if the leak source is not yet clear. | A valid session accesses data outside intended purpose. |
+| **Credential theft** | An attacker actively obtains a credential via phishing, malware, dumps, or social engineering. | A user enters their password on a fake page. |
 
-Không cần đợi chứng minh misuse mới containment. Với private key, refresh token hoặc API key có quyền cao đã công khai, khả năng sao chép thường đủ để kích hoạt rotation/revocation theo policy. Với exposure giới hạn trong hệ thống đã kiểm soát, có thể cần xác minh phạm vi trước khi chọn hành động.
+Do not wait to prove misuse before containing. For exposed private keys, refresh tokens, or high-privilege API keys, the mere possibility of copying is usually enough to trigger rotation/revocation per policy. For exposure confined within controlled systems, scoping may be needed before choosing an action.
 
-## 3. Mục tiêu ứng phó sự cố credential leak
+## 3. Objectives of Credential Leak Incident Response
 
-Một quy trình tốt cần đạt các mục tiêu:
+A sound process must achieve these objectives:
 
-1. **Protect people and systems:** bảo vệ người dùng, dữ liệu và dịch vụ đang bị ảnh hưởng.
-2. **Contain access:** ngăn credential bị lộ tiếp tục cấp quyền.
-3. **Preserve evidence:** giữ chứng cứ cần cho điều tra mà không sao chép thêm secret.
-4. **Determine scope:** xác định credential, account, tenant, service, token family và dữ liệu liên quan.
-5. **Eradicate persistence:** tìm và loại bỏ session, key, federation link hoặc cơ chế truy cập attacker đã tạo.
-6. **Recover safely:** cấp credential thay thế và khôi phục hoạt động theo assurance phù hợp.
-7. **Communicate clearly:** thông báo đúng người, đúng mức và không tiết lộ bí mật mới.
-8. **Learn and improve:** sửa nguyên nhân gốc, kiểm soát phòng ngừa và khả năng phát hiện.
+1. **Protect people and systems:** safeguard affected users, data, and services.
+2. **Contain access:** stop the exposed credential from continuing to grant access.
+3. **Preserve evidence:** retain evidence required for investigation without making additional copies of the secret.
+4. **Determine scope:** identify related credentials, accounts, tenants, services, token families, and data.
+5. **Eradicate persistence:** locate and remove sessions, keys, federation links, or access mechanisms created by the attacker.
+6. **Recover safely:** issue replacement credentials and restore operations with appropriate assurance.
+7. **Communicate clearly:** notify the right people at the right level without disclosing new secrets.
+8. **Learn and improve:** fix root causes, preventive controls, and detection capabilities.
 
-Ứng phó không chỉ là đổi mật khẩu. Nếu attacker đã dùng credential để tạo session, thêm passkey, phát hành API key khác hoặc thay recovery channel, những đường truy cập đó phải được điều tra và xử lý riêng.
+Response is not just changing a password. If an attacker used the credential to create sessions, add a passkey, issue another API key, or alter recovery channels, those access paths must be investigated and handled individually.
 
-## 4. Ranh giới tin cậy trong xử lý credential leak
+## 4. Trust Boundaries in Credential Leak Handling
 
-Sự cố thường đi qua nhiều thành phần:
+Incidents typically traverse multiple components:
 
 ~~~mermaid
 flowchart TD
-    SRC["Nguồn phát hiện<br/>user, scanner, SIEM, provider"]
+    SRC["Detection sources<br/>user, scanner, SIEM, provider"]
     TRIAGE["Incident triage<br/>classify + scope"]
     AUTH["Identity / credential authority"]
     SECRETS["Secret manager / KMS / PKI"]
@@ -63,283 +63,283 @@ flowchart TD
     TRIAGE --> COMMS
 ~~~
 
-Incident commander điều phối phạm vi và quyết định theo severity. Identity/credential authority là nơi có thể suspend hoặc revoke credential. Secret manager, KMS và PKI quản lý key/secret tương ứng. Session/token service xử lý các phiên và token đã phát hành. Downstream service phải xác minh trạng thái mới. Evidence store cần tách khỏi môi trường có thể đang bị attacker kiểm soát.
+The incident commander coordinates scope and decisions by severity. The identity/credential authority is where credentials can be suspended or revoked. Secret managers, KMS, and PKI manage keys/secrets respectively. Session/token services handle issued sessions and tokens. Downstream services must verify the updated state. The evidence store must be separated from environments the attacker may control.
 
-Không để người phát hiện sự cố tự gửi credential bản rõ qua email, chat hoặc ticket. Hãy dùng secret reference, loại credential, vị trí phát hiện và thời gian. Chỉ người/role được phê duyệt mới truy cập evidence cần thiết.
+Do not let the person discovering the incident send plaintext credentials over email, chat, or tickets. Use a secret reference, credential type, discovery location, and timestamp. Only approved people/roles may access necessary evidence.
 
-## 5. Nguồn phát hiện credential leak
+## 5. Sources of Credential Leak Detection
 
-Sự cố có thể được phát hiện từ nhiều nguồn:
+Incidents may be detected from many sources:
 
-- Secret scanning phát hiện key trong source code, commit, artifact hoặc image.
-- Nhà cung cấp cloud/IdP cảnh báo credential được dùng từ nguồn lạ.
-- SIEM phát hiện login, token exchange hoặc API usage bất thường.
-- Người dùng báo đã nhập mật khẩu vào trang phishing.
-- Developer hoặc nhân viên gửi nhầm file chứa secret.
-- Log/APM/crash report chứa token hoặc cookie.
-- Repository, package registry, object storage hoặc backup bị công khai.
-- Endpoint detection phát hiện malware đánh cắp browser/session credential.
-- Certificate authority hoặc KMS cảnh báo key export/operation bất thường.
-- Nhà cung cấp bên thứ ba thông báo sự cố dữ liệu.
+- Secret scanning detects a key in source code, commits, artifacts, or images.
+- Cloud/IdP providers alert that a credential was used from an unfamiliar source.
+- SIEM detects anomalous logins, token exchanges, or API usage.
+- Users report entering a password into a phishing site.
+- Developers or employees accidentally send files containing secrets.
+- Logs/APMs/crash reports contain tokens or cookies.
+- Repositories, package registries, object storage, or backups become public.
+- Endpoint detection finds malware stealing browser/session credentials.
+- Certificate authorities or KMS alert on unusual key exports/operations.
+- Third-party vendors notify of a data breach.
 
-Mỗi nguồn có độ tin cậy và độ trễ khác nhau. Scanner tìm thấy secret không chứng minh key đã bị sử dụng; nhưng repository public có thể đã bị crawl trước lúc phát hiện. Cảnh báo từ provider có thể xác nhận usage nhưng cần kiểm tra đúng account, region và credential.
+Each source has different reliability and latency. A scanner finding a secret does not prove the key was used; however, a public repository may have been crawled before detection. Provider alerts may confirm usage, but require verifying the exact account, region, and credential.
 
-## 6. Triage: xác định loại credential và mức độ
+## 6. Triage: Identifying Credential Type and Severity
 
-Thông tin tối thiểu cần thu thập:
+Minimum information to collect:
 
-- Loại credential và định danh/reference của nó.
-- Principal, tenant, application, workload hoặc service owner.
-- Quyền, scope, audience và tài nguyên credential có thể truy cập.
-- Nơi credential xuất hiện và ai có thể đọc.
-- Thời điểm tạo, thời điểm phơi lộ và thời điểm phát hiện.
-- Credential còn active hay đã hết hạn/revoke.
-- Có bằng chứng sử dụng bất thường hay không.
-- Các session, token, key con hoặc liên kết được tạo từ credential.
-- Khả năng rotate/revoke và tác động tới dịch vụ.
+- Credential type and its identifier/reference.
+- Principal, tenant, application, workload, or service owner.
+- Permissions, scope, audience, and resources the credential can access.
+- Where the credential appeared and who could read it.
+- Creation time, exposure time, and detection time.
+- Whether the credential is still active or already expired/revoked.
+- Whether there is evidence of anomalous usage.
+- Derived sessions, tokens, child keys, or links created from the credential.
+- Feasibility of rotation/revocation and service impact.
 
-Không đưa secret bản rõ vào báo cáo triage. Nếu cần xác định một secret cụ thể, dùng credential ID, key version hoặc fingerprint an toàn theo quy trình nội bộ.
+Do not include plaintext secrets in triage reports. To identify a specific secret, use a credential ID, key version, or safe fingerprint per internal procedure.
 
-### Ma trận severity tham khảo
+### Reference Severity Matrix
 
-| Mức | Dấu hiệu | Hướng xử lý |
+| Level | Indicators | Handling Direction |
 | --- | --- | --- |
-| **Critical** | Private key/credential đặc quyền bị công khai; xác nhận attacker sử dụng; ảnh hưởng nhiều tenant hoặc control plane. | Incident commander, containment khẩn cấp, revoke và điều tra phạm vi rộng. |
-| **High** | Password, refresh token, API key hoặc certificate có quyền nhạy cảm bị lộ ngoài trust boundary. | Suspend/revoke sớm, đánh giá session/token và downstream access. |
-| **Medium** | Secret trong vùng nội bộ có quyền đọc rộng hoặc exposure giới hạn, chưa có bằng chứng misuse. | Hạn chế truy cập, xác minh audience, rotation theo risk và theo dõi. |
-| **Low** | Placeholder, test credential vô hiệu hoặc dữ liệu không thể dùng để xác thực. | Xác minh không phải secret thật, ghi nhận và sửa nguồn phát. |
+| **Critical** | Privileged private key/credential exposed publicly; confirmed attacker use; multi-tenant or control-plane impact. | Incident commander, emergency containment, revocation, and broad-scope investigation. |
+| **High** | Password, refresh token, API key, or certificate with sensitive privileges exposed outside trust boundaries. | Early suspension/revocation, assess sessions/tokens and downstream access. |
+| **Medium** | Secret in internal space with broad read permissions or limited exposure, no misuse evidence yet. | Restrict access, verify audience, risk-based rotation, and monitoring. |
+| **Low** | Placeholder, disabled test credential, or data unusable for authentication. | Confirm not a real secret, record, and remediate emission source. |
 
-Severity phải dựa trên impact và khả năng khai thác, không chỉ tên loại credential. Một API key chỉ đọc dữ liệu công khai khác với key có quyền quản trị identity; một test token đã bị vô hiệu khác với refresh token production.
+Severity must be based on impact and exploitability, not solely on the name of the credential type. An API key reading only public data differs from one with identity admin rights; a disabled test token differs from a production refresh token.
 
-## 7. Điều phối và kích hoạt incident response
+## 7. Coordinating and Triggering Incident Response
 
-Khi xác định sự cố đủ nghiêm trọng:
+When an incident is determined to be sufficiently severe:
 
-1. Tạo incident ID và chỉ định incident commander.
-2. Xác định owner của account/service/credential.
-3. Chọn kênh liên lạc out-of-band đã được xác minh.
-4. Ghi timeline và các quyết định containment.
-5. Phân công nhóm identity, platform, endpoint, cloud, legal/privacy hoặc customer support theo phạm vi.
-6. Đặt tiêu chí escalation và thời điểm cập nhật tình hình.
-7. Hạn chế quyền truy cập evidence và secret.
+1. Create an incident ID and assign an incident commander.
+2. Identify the owner of the account/service/credential.
+3. Choose verified out-of-band communication channels.
+4. Record the timeline and containment decisions.
+5. Assign identity, platform, endpoint, cloud, legal/privacy, or customer support teams based on scope.
+6. Set escalation criteria and status update cadence.
+7. Restrict access to evidence and secrets.
 
-Không yêu cầu người dùng gửi mật khẩu, OTP hoặc token để chứng minh bị lộ. Không chia sẻ secret qua ticket/chat để “cùng kiểm tra”. Nếu cần kiểm tra, dùng scanner hoặc thao tác trực tiếp trong secret manager với quyền tối thiểu.
+Never ask users to send passwords, OTPs, or tokens to prove exposure. Never share secrets in tickets/chat to “verify together.” If verification is needed, use a scanner or operate directly within the secret manager under least privilege.
 
-## 8. Bảo toàn chứng cứ trước và trong containment
+## 8. Preserving Evidence Before and During Containment
 
-Containment cần nhanh, nhưng một số bằng chứng có thể biến mất khi revoke hoặc xóa tài nguyên. Thu thập tối thiểu những dữ liệu có giá trị:
+Containment must be fast, yet some evidence can disappear when revoking or deleting resources. Collect at least high-value data:
 
-- Credential reference, type, owner và status.
-- Vị trí phơi lộ, URL/repository/path hoặc system reference.
-- Commit ID, artifact digest hoặc object version nếu có.
-- Timestamp phát hiện và nguồn phát hiện.
-- Audit events về create, read, use, rotate, revoke.
-- Login/session/token/API activity trong cửa sổ liên quan.
+- Credential reference, type, owner, and status.
+- Exposure location, URL/repository/path, or system reference.
+- Commit ID, artifact digest, or object version if applicable.
+- Detection timestamp and detection source.
+- Audit events for creation, reads, uses, rotation, and revocation.
+- Login/session/token/API activity within the relevant window.
 - KMS/PKI/secret manager access metadata.
-- Các thay đổi account, MFA, recovery, role và federation.
+- Account, MFA, recovery, role, and federation changes.
 
-Không lưu bản secret lộ vào evidence nếu không cần. Nếu buộc phải giữ để forensic, đặt trong evidence vault được mã hóa, quyền rất hạn chế, access audit và retention có chủ đích. Thường chỉ cần fingerprint, metadata và bản sao đã redact.
+Do not store exposed secrets in evidence if unnecessary. If forensic retention is strictly required, place them in an encrypted evidence vault with highly restricted permissions, access auditing, and purposeful retention. Usually a fingerprint, metadata, and redacted copy suffice.
 
-### Chain of custody
+### Chain of Custody
 
-Với chứng cứ cần bảo toàn:
+For evidence requiring preservation:
 
-- Ghi người thu thập, thời điểm, nguồn và phương pháp.
-- Tạo hash cho artifact/log export và ghi hash vào evidence manifest.
-- Lưu bản gốc read-only; phân tích trên bản sao.
-- Ghi mọi lần truy cập, chuyển giao và export.
-- Đồng bộ thời gian và giữ cả occurred time lẫn collection time.
-- Không sửa log gốc để loại secret; tạo bản redacted riêng.
+- Record collector, timestamp, source, and method.
+- Hash exported artifacts/logs and record hashes in an evidence manifest.
+- Keep originals read-only; analyze copies.
+- Log every access, transfer, and export.
+- Synchronize clocks and retain both occurred time and collection time.
+- Do not modify original logs to strip secrets; create a separate redacted copy.
 
-## 9. Containment: ngăn credential tiếp tục được sử dụng
+## 9. Containment: Stopping Further Credential Use
 
-Containment phụ thuộc loại credential và mức độ compromise. Có thể:
+Containment depends on credential type and compromise level. Options include:
 
-- Suspend hoặc revoke credential tại authority.
-- Disable account hoặc tạm hạn chế authentication method bị ảnh hưởng.
-- Revoke session, refresh token family và grant liên quan.
-- Rotate secret/key và cập nhật consumer.
-- Chặn issuer, certificate hoặc API principal bị lạm dụng.
-- Giảm scope/quyền tạm thời.
-- Chặn nguồn tấn công theo risk policy, không dựa duy nhất vào IP.
-- Tạm dừng workflow nhạy cảm trong khi xác minh.
+- Suspend or revoke the credential at the authority.
+- Disable the account or temporarily restrict the affected authentication method.
+- Revoke related sessions, refresh token families, and grants.
+- Rotate secrets/keys and update consumers.
+- Block abused issuers, certificates, or API principals.
+- Temporarily reduce scopes/permissions.
+- Block attack sources per risk policy, without relying solely on IPs.
+- Pause sensitive workflows during verification.
 
-Containment cần được xác nhận ở mọi verifier. Một credential bị revoke ở IdP nhưng resource server dùng cache cũ vẫn có thể chấp nhận token. Hãy xác định propagation SLA và kiểm tra thực tế sau khi thay đổi.
+Containment must be confirmed at every verifier. A credential revoked at the IdP may still be accepted by a resource server using stale caches. Determine propagation SLAs and verify empirically after changes.
 
-## 10. Password leak
+## 10. Password Leaks
 
-Khi mật khẩu bị lộ:
+When a password is exposed:
 
-1. Đánh giá account, tenant, quyền và khả năng password reuse ở dịch vụ khác.
-2. Buộc reset password qua luồng chính thức; không yêu cầu người dùng gửi mật khẩu mới cho support.
-3. Kiểm tra và revoke session/refresh token theo policy, đặc biệt nếu có dấu hiệu login thành công.
-4. Tăng security epoch hoặc logout all sessions nếu cần.
-5. Kiểm tra MFA, recovery channel, passkey và email/phone có bị thay đổi không.
-6. Kiểm tra credential stuffing hoặc login từ nguồn lạ sau thời điểm lộ.
-7. Khuyến nghị password duy nhất và password manager; kiểm tra password bị lộ theo cách bảo vệ privacy.
+1. Assess the account, tenant, privileges, and possibility of password reuse on other services.
+2. Force a password reset via an official flow; never ask users to send new passwords to support.
+3. Inspect and revoke sessions/refresh tokens per policy, especially if there are signs of successful login.
+4. Increment the security epoch or log out all sessions if needed.
+5. Check whether MFA, recovery channels, passkeys, and email/phone were modified.
+6. Check for credential stuffing or logins from unfamiliar sources after the exposure time.
+7. Recommend unique passwords and a password manager; check exposed passwords in a privacy-preserving manner.
 
-Đổi mật khẩu không tự thu hồi session đã tạo trước đó. Nếu attacker đã thêm authenticator hoặc thay recovery email, cần xử lý các credential và liên kết đó. Với tài khoản đặc quyền, step-up và xác minh độc lập có thể cần thiết trước khi mở lại.
+Changing a password does not automatically revoke previously created sessions. If the attacker added an authenticator or changed the recovery email, those credentials and links must be addressed. For privileged accounts, step-up and independent verification may be required before reopening.
 
-## 11. Passkey và security key bị lộ hoặc mất
+## 11. Exposed or Lost Passkeys and Security Keys
 
-Passkey/WebAuthn private key thường được giữ trong authenticator. “Lộ passkey” có thể mang nghĩa thiết bị bị mất, tài khoản sync bị chiếm, authenticator bị điều khiển hoặc credential backup/sync bị compromise.
+Passkey/WebAuthn private keys are typically kept inside an authenticator. A “passkey leak” may mean a lost device, a compromised sync account, a controlled authenticator, or compromised credential backup/sync.
 
-Ứng phó:
+Response:
 
-- Xác định credential ID và loại authenticator: device-bound hay syncable.
-- Suspend/revoke credential bị ảnh hưởng tại relying party.
-- Nếu thiết bị mất, revoke binding/credential và session liên quan theo policy.
-- Nếu tài khoản sync của nền tảng bị chiếm, xử lý cả account đó và các thiết bị được đồng bộ.
-- Kiểm tra enrollment mới, sign-in và recovery event bất thường.
-- Dùng authenticator dự phòng hoặc recovery đủ assurance để đăng ký passkey mới.
-- Không cố trích xuất private key hoặc sao chép key không exportable.
+- Identify the credential ID and authenticator type: device-bound or syncable.
+- Suspend/revoke the affected credential at the relying party.
+- If a device is lost, revoke related bindings/credentials and sessions per policy.
+- If a platform sync account is compromised, handle both that account and all synced devices.
+- Inspect new enrollments, sign-ins, and unusual recovery events.
+- Use a backup authenticator or sufficient-assurance recovery to register a new passkey.
+- Do not attempt to extract private keys or copy non-exportable keys.
 
-Public key đã lưu ở server không phải bí mật; private key hoặc khả năng sử dụng authenticator mới là tài sản cần bảo vệ. Việc thu hồi credential phải dựa trên credential ID và trạng thái ở RP.
+The public key stored on the server is not a secret; the private key or ability to use the authenticator is the asset to protect. Credential revocation must rely on the credential ID and state at the RP.
 
-## 12. TOTP, push MFA và recovery code
+## 12. TOTP, Push MFA, and Recovery Codes
 
-### TOTP secret
+### TOTP Secrets
 
-Nếu TOTP seed bị lộ, attacker có thể tạo mã hợp lệ. Revoke binding cũ, tạo secret mới sau khi xác minh người dùng và kiểm tra các lần sử dụng bất thường. Không chỉ đổi mật khẩu rồi giữ TOTP secret đã lộ.
+If a TOTP seed is exposed, the attacker can generate valid codes. Revoke the old binding, generate a new secret after verifying the user, and check for anomalous usages. Do not merely change the password while keeping an exposed TOTP secret.
 
-### Push authenticator
+### Push Authenticators
 
-Nếu thiết bị push bị mất hoặc bị kiểm soát, thu hồi binding và kiểm tra các approval gần thời điểm compromise. Nếu có dấu hiệu MFA fatigue, xem xét login transaction, số push, deny/approve và risk context.
+If a push device is lost or controlled, revoke the binding and inspect approvals near the compromise time. If there are signs of MFA fatigue, examine login transactions, push counts, denials/approvals, and risk context.
 
-### Recovery code
+### Recovery Codes
 
-Nếu recovery code bị lộ, consume/revoke toàn bộ bộ mã còn hiệu lực và cấp bộ mới sau khi xác minh. Trạng thái consumed phải cập nhật nguyên tử để chống hai lần dùng đồng thời. Không gửi bộ mã mới qua email hoặc chat.
+If recovery codes are exposed, atomically consume/revoke the entire active code set and issue a new set after verification. Consumed state must update atomically to prevent concurrent double-use. Never send the new code set via email or chat.
 
-### Không hạ assurance khi recovery
+### Do Not Downgrade Assurance During Recovery
 
-Nếu phương thức MFA chính bị compromise, không tự động fallback sang SMS/email yếu chỉ để khôi phục nhanh. Chọn bằng chứng độc lập theo risk và account sensitivity; với tài khoản đặc quyền, cần quy trình dual control hoặc xác minh bổ sung.
+If the primary MFA method is compromised, do not automatically fall back to weak SMS/email merely for quick recovery. Choose independent evidence matching the risk and account sensitivity; for privileged accounts, dual control or additional verification is required.
 
-## 13. API key và client secret bị lộ
+## 13. Exposed API Keys and Client Secrets
 
-API key/client secret thường có thể được sử dụng ngay bởi bên nắm giữ. Khi phát hiện:
+API keys/client secrets can usually be used immediately by anyone holding them. Upon detection:
 
-1. Xác định key ID, owner, scope, tenant, environment và consumer.
-2. Kiểm tra usage log từ thời điểm sớm nhất có thể bị lộ.
-3. Tạo key mới qua secret manager nếu cần duy trì dịch vụ.
-4. Cập nhật consumer theo quy trình triển khai an toàn.
-5. Xác minh consumer dùng key mới.
-6. Revoke key cũ và kiểm tra verifier đã nhận trạng thái.
-7. Rà soát key con, token exchange hoặc credential được tạo bằng key cũ.
-8. Điều tra dữ liệu đã đọc, sửa, export hoặc xóa.
+1. Identify the key ID, owner, scope, tenant, environment, and consumers.
+2. Inspect usage logs from the earliest possible exposure time.
+3. Generate a new key via the secret manager if service continuity is needed.
+4. Update consumers through a secure deployment process.
+5. Verify consumers use the new key.
+6. Revoke the old key and verify verifiers received the state.
+7. Review child keys, token exchanges, or credentials created using the old key.
+8. Investigate data read, modified, exported, or deleted.
 
-Không chỉ xóa key khỏi repository. Git history, fork, cache, build artifact, container image và log có thể vẫn chứa secret. Dùng secret scanning trên toàn bộ nơi có thể đã sao chép.
+Do not merely delete the key from the repository. Git history, forks, caches, build artifacts, container images, and logs may still contain the secret. Run secret scanning across all locations where it may have been copied.
 
-Với workload có nhiều consumer, rotation có thể dùng overlap ngắn có kiểm soát: cấp key mới, chuyển consumer, xác nhận, rồi revoke key cũ. Overlap phải có deadline, monitoring và không áp dụng nếu key cũ đang bị attacker sử dụng tích cực.
+For workloads with many consumers, rotation can use a brief, controlled overlap: issue the new key, migrate consumers, confirm, then revoke the old key. Overlap must have a deadline, monitoring, and must not be used if the old key is actively exploited by an attacker.
 
-## 14. Certificate và private key bị lộ
+## 14. Exposed Certificates and Private Keys
 
-Certificate công khai không phải secret; private key tương ứng mới là bí mật có thể cho phép ký, xác thực client hoặc giải mã tùy mục đích.
+A public certificate is not a secret; its corresponding private key is the secret that may allow signing, client authentication, or decryption depending on key usage.
 
-Nếu private key bị compromise:
+If a private key is compromised:
 
-- Xác định certificate serial, issuer, key usage, subject/SAN và relying parties.
-- Revoke certificate tại CA theo PKI policy và công bố trạng thái qua CRL/OCSP hoặc cơ chế tương ứng.
-- Tạo key pair mới; không tái sử dụng private key bị lộ.
-- Issue certificate mới và cập nhật workload/client.
-- Kiểm tra cache trust/revocation ở gateway và downstream.
-- Rà soát chữ ký hoặc client authentication được thực hiện trong cửa sổ compromise.
-- Nếu là CA signing key, kích hoạt quy trình incident PKI chuyên biệt và đánh giá toàn bộ certificate chain bị ảnh hưởng.
+- Identify certificate serial, issuer, key usage, subject/SAN, and relying parties.
+- Revoke the certificate at the CA per PKI policy and publish status via CRL/OCSP or equivalent mechanism.
+- Generate a new key pair; do not reuse an exposed private key.
+- Issue a new certificate and update workloads/clients.
+- Inspect trust/revocation caches at gateways and downstream services.
+- Audit signatures or client authentications made during the compromise window.
+- If it is a CA signing key, trigger dedicated PKI incident procedures and assess the entire affected certificate chain.
 
-Nếu certificate hết hạn nhưng private key chưa bị lộ, sự cố có thể chỉ là vận hành. Nếu private key đã công khai, chờ hết hạn không đủ; phải xử lý revocation và downstream trust.
+If a certificate expired without private key exposure, the incident may simply be operational. If the private key became public, waiting for expiry is insufficient; revocation and downstream trust must be handled.
 
-## 15. Token, session cookie và refresh token bị lộ
+## 15. Exposed Tokens, Session Cookies, and Refresh Tokens
 
-Bearer token/cookie có thể cho phép attacker truy cập mà không cần biết mật khẩu:
+Bearer tokens/cookies can allow attackers access without knowing the password:
 
-- Xác định token type, issuer, audience, scope, expiry và principal.
-- Revoke token hoặc grant nếu hệ thống hỗ trợ.
-- Revoke refresh token family để ngăn cấp token mới.
-- Invalidate server-side session và security epoch khi cần.
-- Kiểm tra token exchange, delegated grant và downstream session được tạo.
-- Với JWT tự chứa, kiểm tra resource server có introspection, denylist, version check hoặc expiry ngắn không.
-- Kiểm tra cache revocation và propagation ở mọi region.
+- Identify token type, issuer, audience, scope, expiry, and principal.
+- Revoke the token or grant if supported by the system.
+- Revoke the refresh token family to stop issuing new tokens.
+- Invalidate server-side sessions and security epochs when needed.
+- Inspect token exchanges, delegated grants, and created downstream sessions.
+- For self-contained JWTs, check whether resource servers support introspection, denylists, version checks, or short expiries.
+- Check revocation caches and propagation across all regions.
 
-Xóa cookie trên thiết bị người dùng không vô hiệu hóa bản sao attacker đã lấy. Logout server-side và revocation phải diễn ra tại authority/resource server. Với sender-constrained token, vẫn kiểm tra khóa ràng buộc và trạng thái credential; proof-of-possession không thay thế xử lý key compromise.
+Deleting a cookie on the user's device does not invalidate the copy the attacker took. Server-side logout and revocation must happen at the authority/resource server. For sender-constrained tokens, still verify the bound key and credential status; proof-of-possession does not substitute for handling key compromise.
 
-## 16. Phạm vi ảnh hưởng và lateral movement
+## 16. Blast Radius and Lateral Movement
 
-Một credential có thể là điểm khởi đầu cho nhiều đường truy cập. Điều tra cần mở rộng theo quan hệ:
+One credential can be the starting point for many access paths. Investigation must expand along relationships:
 
-- Account và tenant sở hữu credential.
-- Session và refresh token family được tạo.
-- API key, certificate hoặc workload identity khác được cấp.
-- Passkey/MFA/recovery method được thêm hoặc thay đổi.
-- OAuth grant, federation link và delegated permission.
-- Role, group, service account và privilege escalation.
-- Resource, data set hoặc tenant đã bị truy cập.
-- CI/CD pipeline, repository, artifact và secret store nơi key xuất hiện.
+- Account and tenant owning the credential.
+- Created sessions and refresh token families.
+- Other issued API keys, certificates, or workload identities.
+- Added or modified passkeys/MFA/recovery methods.
+- OAuth grants, federation links, and delegated permissions.
+- Roles, groups, service accounts, and privilege escalation.
+- Accessed resources, datasets, or tenants.
+- CI/CD pipelines, repositories, artifacts, and secret stores where the key appeared.
 
-Đừng dừng điều tra ở credential đầu tiên. Attacker có thể tạo persistence bằng cách thêm passkey, đổi email recovery, tạo API key mới hoặc cấp OAuth consent. Hãy tìm hành động sau thời điểm compromise và thu hồi cả đường truy cập phát sinh.
+Do not stop investigating at the first credential. The attacker may establish persistence by adding a passkey, changing recovery email, creating a new API key, or granting OAuth consent. Look for post-compromise actions and revoke derived access paths as well.
 
-## 17. Phân tích timeline và xác định thời gian phơi lộ
+## 17. Timeline Analysis and Determining Exposure Duration
 
-Thời gian bắt đầu exposure có thể sớm hơn thời điểm phát hiện:
+Exposure start time may precede detection time:
 
-1. Xác định lần đầu secret được tạo hoặc ghi vào nguồn.
-2. Tìm commit, artifact, backup, log hoặc bản sao đầu tiên.
-3. Xác định thời điểm repository/storage trở nên public hoặc quyền truy cập thay đổi.
-4. Tìm lần đầu có thể bị crawl/download.
-5. Tìm các lần sử dụng credential và hoạt động sau xác thực.
-6. Xác định thời điểm containment có hiệu lực trên từng verifier.
-7. Xác nhận không còn session/token hoặc credential con active trái phép.
+1. Determine when the secret was first created or written to the source.
+2. Find the earliest commit, artifact, backup, log, or copy.
+3. Determine when the repository/storage became public or permissions changed.
+4. Find the earliest time it could have been crawled/downloaded.
+5. Find all credential uses and post-authentication activities.
+6. Determine when containment took effect on each verifier.
+7. Confirm no unauthorized active sessions/tokens or child credentials remain.
 
-Phân biệt occurred time, ingestion time và thời gian provider ghi nhận. Đồng hồ lệch và log đến trễ có thể làm timeline sai. Dùng correlation ID, event version và nhiều nguồn độc lập để xác minh.
+Distinguish occurred time, ingestion time, and provider-recorded time. Clock skew and delayed logs can distort timelines. Use correlation IDs, event versions, and multiple independent sources to verify.
 
-## 18. Recovery và cấp lại credential
+## 18. Recovery and Reissuing Credentials
 
-Sau containment, chỉ khôi phục khi có thể xác định trạng thái đáng tin:
+After containment, recover only when a trusted state can be established:
 
-- Xác minh danh tính qua phương thức độc lập còn tin cậy.
-- Re-enroll credential mới trên thiết bị/secret store đã kiểm soát.
-- Tạo key/secret mới bằng CSPRNG hoặc KMS/HSM phù hợp.
-- Gắn credential với đúng principal, tenant, audience và scope.
-- Kiểm tra enrollment proof và step-up khi cần.
-- Thu hồi credential cũ, session và token liên quan.
-- Kiểm tra recovery channel và federation link.
-- Thông báo qua kênh đã xác minh trước đó.
-- Theo dõi đăng nhập, token exchange và API usage sau recovery.
+- Verify identity via an independent method still deemed trustworthy.
+- Re-enroll new credentials on controlled devices/secret stores.
+- Generate new keys/secrets using an appropriate CSPRNG or KMS/HSM.
+- Bind credentials to the right principal, tenant, audience, and scope.
+- Check enrollment proofs and step-up when needed.
+- Revoke old credentials, sessions, and related tokens.
+- Inspect recovery channels and federation links.
+- Notify via pre-verified channels.
+- Monitor logins, token exchanges, and API usage post-recovery.
 
-Không restore credential đã bị compromise từ backup. Backup có thể khôi phục metadata hoặc trạng thái cần thiết, nhưng secret bị lộ phải rotate/reissue. Với private key non-exportable, tạo key mới và cập nhật public key/certificate.
+Do not restore compromised credentials from backup. Backups may restore necessary metadata or state, but exposed secrets must be rotated/reissued. For non-exportable private keys, generate a new key and update public keys/certificates.
 
-## 19. Truyền thông với người dùng và tổ chức
+## 19. Communicating with Users and the Organization
 
-Thông báo sự cố cần chính xác, hữu ích và không tạo thêm rủi ro:
+Incident notifications must be accurate, helpful, and avoid introducing additional risk:
 
-- Nêu loại hoạt động hoặc credential bị ảnh hưởng ở mức phù hợp.
-- Hướng dẫn người dùng hành động qua ứng dụng/website chính thức.
-- Không yêu cầu gửi password, OTP, recovery code hoặc token.
-- Không đưa secret mới vào email/SMS.
-- Nói rõ liệu người dùng cần reset password, re-enroll MFA hoặc revoke session.
-- Cung cấp kênh hỗ trợ đã xác minh và cách báo cáo hoạt động lạ.
-- Không khẳng định dữ liệu đã bị đánh cắp nếu chưa có bằng chứng.
-- Phối hợp legal/privacy/compliance theo nghĩa vụ áp dụng.
+- State the type of affected activity or credential at an appropriate level.
+- Instruct users to act via the official app/website.
+- Never ask users to send passwords, OTPs, recovery codes, or tokens.
+- Never include new secrets in emails/SMS.
+- Clarify whether users must reset passwords, re-enroll MFA, or revoke sessions.
+- Provide verified support channels and instructions for reporting suspicious activity.
+- Do not assert data was stolen without evidence.
+- Coordinate with legal/privacy/compliance per applicable obligations.
 
-Nếu credential của workload hoặc đối tác bị ảnh hưởng, thông báo owner kỹ thuật và các consumer cần rotate. Không công khai chi tiết có thể giúp attacker tái sử dụng key hoặc xác định hệ thống còn yếu.
+If workload or partner credentials are affected, notify technical owners and consumers that need to rotate. Do not disclose details publicly that could help an attacker reuse keys or locate still-weak systems.
 
-## 20. Monitoring sau containment
+## 20. Post-Containment Monitoring
 
-Sau khi revoke/rotate, tiếp tục theo dõi:
+After revoking/rotating, continue monitoring:
 
-- Thử sử dụng credential cũ.
-- Login/token exchange từ session hoặc refresh family đã revoke.
-- Credential mới được tạo ngoài quy trình.
-- Thay đổi recovery channel, passkey hoặc MFA.
-- API usage bất thường sau khi key cũ bị thu hồi.
-- Access tới resource/tenant liên quan.
-- Revocation propagation delay và cache stale.
-- Lỗi dịch vụ do consumer chưa chuyển sang key mới.
-- Các bản sao secret còn trong repository, artifact, log hoặc backup.
+- Attempts to use old credentials.
+- Logins/token exchanges from revoked sessions or refresh families.
+- New credentials created outside normal processes.
+- Changes to recovery channels, passkeys, or MFA.
+- Anomalous API usage after the old key was revoked.
+- Access to related resources/tenants.
+- Revocation propagation delay and stale caches.
+- Service errors caused by consumers not yet switched to the new key.
+- Remaining copies of the secret in repositories, artifacts, logs, or backups.
 
-Không đóng incident ngay sau khi API báo revoke thành công. Xác minh mọi verifier và downstream service từ chối credential cũ, và hệ thống mới hoạt động bằng credential thay thế.
+Do not close the incident immediately after an API reports revocation succeeded. Verify every verifier and downstream service rejects the old credential, and new operations work with replacement credentials.
 
-## 21. Mã giả: điều phối containment
+## 21. Pseudocode: Coordinating Containment
 
-Đây là mã giả khái niệm. Hành động thực tế phải đi qua authority có thẩm quyền và approval phù hợp:
+This is conceptual pseudocode. Real actions must pass through an authorized authority and proper approvals:
 
 ~~~text
 respondToCredentialLeak(finding):
@@ -384,145 +384,145 @@ respondToCredentialLeak(finding):
     documentEvidenceDecisionsAndLessons(incident)
 ~~~
 
-Trong triển khai thật:
+In real implementations:
 
-- Không truyền secret bản rõ vào incident object, log hoặc notification.
-- Dùng credential reference và authority API có authorization.
-- Có idempotency cho revoke/rotate để retry không tạo trạng thái mơ hồ.
-- Ghi nhận trạng thái từng bước: requested, approved, executed, propagated và verified.
-- Nếu revoke service không sẵn sàng, không tuyên bố containment hoàn tất.
-- Phân biệt hành động tự động và hành động cần phê duyệt của con người.
+- Never pass plaintext secrets into incident objects, logs, or notifications.
+- Use credential references and authorized authority APIs.
+- Ensure idempotency for revoke/rotate so retries do not create ambiguous states.
+- Record each step's status: requested, approved, executed, propagated, and verified.
+- If the revocation service is unavailable, do not declare containment complete.
+- Distinguish automated actions from actions requiring human approval.
 
-## 22. Tình huống thực tế: API key production bị commit công khai
+## 22. Real-World Scenario: Production API Key Committed Publicly
 
-Một nhóm phát triển phát hiện API key production trong commit của repository public. Key thuộc service đồng bộ hồ sơ người dùng, có quyền đọc và cập nhật một số thuộc tính account. Commit được xóa khỏi nhánh chính nhưng vẫn còn trong lịch sử Git.
+A development team discovers a production API key in a commit of a public repository. The key belongs to a user-profile sync service with permissions to read and update certain account attributes. The commit was removed from the main branch, yet remains in Git history.
 
 ### Triage
 
-1. Xác định key ID, owner, scope, tenant và tất cả consumer.
-2. Xác định commit đầu tiên, thời gian public và các fork/cache có thể tồn tại.
-3. Kiểm tra audit/API logs từ thời điểm phơi lộ.
-4. Tìm request từ nguồn lạ, volume bất thường, resource export và thay đổi account.
-5. Xác định key có thể tạo token hoặc credential con hay không.
+1. Identify key ID, owner, scope, tenant, and all consumers.
+2. Identify the earliest commit, public duration, and potential forks/caches.
+3. Inspect audit/API logs from the exposure start time.
+4. Search for requests from unfamiliar sources, unusual volume, resource exports, and account changes.
+5. Determine whether the key can mint tokens or child credentials.
 
-### Containment và recovery
+### Containment and Recovery
 
-1. Nếu có thể, tạo key mới trong secret manager và cập nhật consumer được kiểm soát.
-2. Xác nhận consumer dùng key mới, sau đó revoke key cũ; nếu đang bị khai thác, ưu tiên revoke ngay và chấp nhận gián đoạn có kiểm soát.
-3. Invalidate cache/API gateway credential state.
-4. Tìm session, token hoặc credential được tạo bằng key cũ và thu hồi theo policy.
-5. Rà soát dữ liệu đã đọc/sửa và các account bị ảnh hưởng.
-6. Quét toàn bộ Git history, fork, CI logs, artifacts, container images và backup.
-7. Xóa secret khỏi nguồn phát để tránh lặp lại, nhưng coi key cũ đã compromise cho tới khi revoke được xác minh.
-8. Cập nhật secret scanning, pre-commit/CI controls và quyền repository.
+1. If feasible, generate a new key in the secret manager and update consumers in a controlled rollout.
+2. Confirm consumers use the new key, then revoke the old key; if actively exploited, prioritize immediate revocation and accept controlled disruption.
+3. Invalidate credential caches/API gateway state.
+4. Find sessions, tokens, or credentials created using the old key and revoke per policy.
+5. Audit read/modified data and affected accounts.
+6. Scan all Git history, forks, CI logs, artifacts, container images, and backups.
+7. Remove the secret from the emission source to prevent recurrence, while treating the old key as compromised until revocation is verified.
+8. Update secret scanning, pre-commit/CI controls, and repository permissions.
 
-### Tiêu chí đóng incident
+### Incident Closure Criteria
 
-- Key cũ bị từ chối ở mọi verifier.
-- Consumer hợp lệ đã chuyển sang key mới.
-- Không còn session/token hoặc credential con không rõ nguồn gốc.
-- Đã xác định phạm vi dữ liệu và account bị truy cập.
-- Các bản sao secret đã được xử lý theo khả năng và policy.
-- Có bằng chứng, timeline, owner và hành động phòng ngừa.
+- The old key is rejected at all verifiers.
+- Legitimate consumers have switched to the new key.
+- No unexplained sessions/tokens or child credentials remain.
+- Scope of accessed data and accounts has been determined.
+- Secret copies have been handled as feasible and per policy.
+- Evidence, timeline, owners, and preventive actions are documented.
 
-## 23. Các lỗi ứng phó thường gặp
+## 23. Common Response Mistakes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Chỉ xóa secret khỏi source | Bản sao trong history, fork, artifact vẫn dùng được. | Revoke/rotate trước, sau đó dọn các bản sao. |
-| Chỉ đổi password | Session, refresh token, MFA hoặc passkey attacker thêm vẫn active. | Kiểm tra toàn bộ access path và revoke liên quan. |
-| Không xác định scope key | Key thay thế có thể thiếu quyền hoặc quá quyền; bỏ sót consumer. | Inventory owner, scope, audience và consumer. |
-| Revoke nhưng không kiểm tra propagation | Cache/downstream vẫn chấp nhận credential cũ. | Verify rejection tại mọi verifier. |
-| Gửi secret qua ticket/chat | Tạo thêm bản sao và người có thể truy cập. | Dùng reference, secret manager và evidence vault. |
-| Restore secret đã lộ từ backup | Credential compromise sống lại. | Reissue key/secret mới; giữ tombstone/revocation state. |
-| Xóa log trước khi thu thập | Mất timeline và bằng chứng misuse. | Preserve metadata/evidence theo chain of custody. |
-| Chờ có misuse mới xử lý key public | Attacker có thể sử dụng trước khi phát hiện. | Risk-based containment ngay khi leak được xác nhận. |
-| Thu hồi mọi credential không phân biệt | Gián đoạn rộng, mất khả năng recovery. | Scope theo quan hệ và risk; có thứ tự ưu tiên. |
-| Thông báo chứa link/token bí mật | Notification trở thành đường chiếm tài khoản. | Link chính thức, token one-time và không log URL. |
-| Không tìm credential con/persistence | Attacker giữ quyền sau khi key gốc bị revoke. | Tìm session, grant, key mới, recovery và role changes. |
+| Only deleting the secret from source | Copies in history, forks, and artifacts remain usable. | Revoke/rotate first, then clean up copies. |
+| Only changing the password | Attacker-added sessions, refresh tokens, MFA, or passkeys stay active. | Check all access paths and revoke related items. |
+| Failing to determine key scope | Replacement key may lack or over-provision permissions; missed consumers. | Inventory owner, scope, audience, and consumers. |
+| Revoking without checking propagation | Caches/downstream still accept old credentials. | Verify rejection at every verifier. |
+| Sending secrets in tickets/chat | Creates more copies and widens access. | Use references, secret manager, and evidence vault. |
+| Restoring exposed secret from backup | Compromised credential returns to life. | Reissue new keys/secrets; enforce tombstone/revocation state. |
+| Deleting logs before collection | Loss of timeline and misuse evidence. | Preserve metadata/evidence per chain of custody. |
+| Waiting for misuse before acting on public keys | Attacker can use them before detection. | Risk-based containment immediately on confirmed leak. |
+| Indiscriminately revoking all credentials | Broad outage, loss of recovery capability. | Scope by relationships and risk; prioritize order. |
+| Notifications containing secret links/tokens | Notification becomes an account takeover vector. | Official links, one-time tokens, and no URL logging. |
+| Not hunting for child credentials/persistence | Attacker keeps access after original key is revoked. | Search sessions, grants, new keys, recovery, and role changes. |
 
-## 24. Kiểm thử playbook credential leak
+## 24. Testing the Credential Leak Playbook
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected Result |
 | --- | --- |
-| Password bị phishing | Reset qua luồng tin cậy; session/token và recovery changes được rà soát. |
-| API key trong repository public | Key được xác định owner/scope, revoke/rotate và xác minh từ chối. |
-| Refresh token bị lấy | Token family bị revoke; reuse và session downstream được điều tra. |
-| Session cookie bị đánh cắp | Server-side session bị revoke; xóa cookie phía client không được coi là đủ. |
-| TOTP secret bị lộ | Binding cũ bị revoke và secret mới được enroll sau xác minh. |
-| Recovery code bị lộ | Bộ mã cũ bị consume/revoke nguyên tử; bộ mới cấp sau recovery. |
-| Passkey device bị mất | Credential/binding cụ thể bị revoke; credential dự phòng dùng để re-enroll. |
-| Private key certificate bị lộ | Certificate revoke, key pair mới và downstream trust cập nhật. |
-| Secret bị lộ trong log/APM | Log access bị giới hạn, bản sao được xử lý, credential rotate và pipeline được sửa. |
-| Attacker đã thêm passkey | Credential lạ, session, recovery và notification event được nối để điều tra. |
-| Revoke service timeout | Incident chưa được đánh dấu contained; retry/alternate control được kích hoạt. |
-| Cache vẫn active sau revoke | Alert propagation; verifier không được coi containment hoàn tất. |
-| Consumer key rotation bị lỗi | Theo dõi consumer chưa chuyển; không để key cũ active vô thời hạn. |
-| Snapshot backup cũ chứa key revoked | Tombstone/revocation state thắng; không restore key thành active. |
-| Evidence export | Hash, provenance, owner và chain of custody được ghi. |
-| Thông báo người dùng | Không chứa secret; gửi qua kênh đã xác minh và nội dung rõ ràng. |
+| Phished password | Reset via trusted flow; sessions/tokens and recovery changes reviewed. |
+| API key in public repository | Key owner/scope identified, revoked/rotated, and rejection verified. |
+| Stolen refresh token | Token family revoked; reuse and downstream sessions investigated. |
+| Stolen session cookie | Server-side session revoked; client-side cookie deletion treated as insufficient. |
+| Exposed TOTP secret | Old binding revoked and new secret enrolled after verification. |
+| Exposed recovery codes | Old code set consumed/revoked atomically; new set issued post-recovery. |
+| Lost passkey device | Specific credential/binding revoked; backup credential used to re-enroll. |
+| Exposed certificate private key | Certificate revoked, new key pair generated, downstream trust updated. |
+| Secret exposed in logs/APM | Log access restricted, copies handled, credential rotated, pipeline fixed. |
+| Attacker added passkey | Unfamiliar credential, sessions, recovery, and notification events correlated for investigation. |
+| Revoke service timeout | Incident not marked contained; retries/alternate controls triggered. |
+| Cache still active after revocation | Propagation alert fires; verifier not considered containment-complete. |
+| Consumer key rotation fails | Unmigrated consumers tracked; old key not left active indefinitely. |
+| Old backup snapshot contains revoked key | Tombstone/revocation state wins; key not restored to active. |
+| Evidence export | Hash, provenance, owner, and chain of custody recorded. |
+| User notification | Secret-free; sent via verified channel with clear content. |
 
-### Diễn tập định kỳ
+### Periodic Drills
 
-- Chạy tabletop exercise cho password, API key, passkey và certificate leak.
-- Diễn tập revoke trên nhiều region và xác minh propagation.
-- Thử key rotation khi một số consumer offline.
-- Kiểm tra secret scanning trên Git history, artifacts, logs và backup.
-- Đo thời gian detect, contain, rotate và verify.
-- Rà soát false positive để không tạo rotation hàng loạt không cần thiết.
-- Kiểm tra runbook, on-call, escalation và quyền truy cập evidence.
+- Run tabletop exercises for password, API key, passkey, and certificate leaks.
+- Drill multi-region revocation and verify propagation.
+- Test key rotation while some consumers are offline.
+- Test secret scanning across Git history, artifacts, logs, and backups.
+- Measure time to detect, contain, rotate, and verify.
+- Review false positives to avoid unnecessary mass rotations.
+- Audit runbooks, on-call, escalation, and evidence access permissions.
 
-## 25. Checklist ứng phó credential leak
+## 25. Credential Leak Response Checklist
 
-- [ ] Ghi incident ID, owner, thời điểm phát hiện và nguồn phát hiện.
-- [ ] Xác định loại credential, principal, tenant, scope, audience và consumer.
-- [ ] Phân biệt exposure, leak, compromise và misuse.
-- [ ] Đánh giá severity theo khả năng truy cập và impact.
-- [ ] Không đưa secret bản rõ vào chat, ticket, log hoặc notification.
-- [ ] Bảo toàn audit metadata, source reference và chain of custody.
-- [ ] Xác định thời điểm đầu tiên có thể bị truy cập, không chỉ thời điểm phát hiện.
-- [ ] Suspend/revoke credential tại authority có thẩm quyền.
-- [ ] Thu hồi session, refresh token family, grant và credential con liên quan.
-- [ ] Kiểm tra propagation/cache tại mọi verifier và downstream service.
-- [ ] Rotate/reissue key mới; không tái sử dụng secret đã compromise.
-- [ ] Điều tra account, tenant, resource, data access và persistence.
-- [ ] Kiểm tra recovery channel, passkey/MFA, federation link và role change.
-- [ ] Thông báo qua kênh đã xác minh, không gửi secret.
-- [ ] Xác minh consumer hợp lệ đã chuyển sang credential mới.
-- [ ] Quét repository history, artifact, image, log, backup và fork.
-- [ ] Theo dõi reuse của credential cũ và hành vi bất thường sau containment.
-- [ ] Ghi nguyên nhân gốc, timeline, impact và hành động phòng ngừa.
+- [ ] Record incident ID, owner, detection timestamp, and detection source.
+- [ ] Identify credential type, principal, tenant, scope, audience, and consumers.
+- [ ] Distinguish exposure, leak, compromise, and misuse.
+- [ ] Assess severity based on reachability and impact.
+- [ ] Never place plaintext secrets in chat, tickets, logs, or notifications.
+- [ ] Preserve audit metadata, source references, and chain of custody.
+- [ ] Determine the earliest possible access time, not only detection time.
+- [ ] Suspend/revoke the credential at the authoritative authority.
+- [ ] Revoke related sessions, refresh token families, grants, and child credentials.
+- [ ] Check propagation/caches at every verifier and downstream service.
+- [ ] Rotate/reissue a new key; do not reuse compromised secrets.
+- [ ] Investigate accounts, tenants, resources, data access, and persistence.
+- [ ] Check recovery channels, passkeys/MFA, federation links, and role changes.
+- [ ] Notify via verified channels without sending secrets.
+- [ ] Verify legitimate consumers have switched to the new credential.
+- [ ] Scan repository history, artifacts, images, logs, backups, and forks.
+- [ ] Monitor for reuse of old credentials and anomalous behavior post-containment.
+- [ ] Document root cause, timeline, impact, and preventive actions.
 
-## 26. Câu hỏi tự kiểm tra
+## 26. Self-Check Questions
 
-**Câu 1.** Vì sao xóa API key khỏi repository chưa đủ xử lý credential leak?
+**Question 1.** Why is deleting an API key from a repository insufficient to handle a credential leak?
 
-**Gợi ý:** Secret có thể còn trong Git history, fork, artifact, cache hoặc đã bị sao chép. Phải revoke/rotate và xác minh verifier từ chối key cũ.
+**Hint:** The secret may remain in Git history, forks, artifacts, caches, or already be copied. You must revoke/rotate and verify verifiers reject the old key.
 
-**Câu 2.** Đổi mật khẩu có tự thu hồi session đã được tạo trước đó không?
+**Question 2.** Does changing a password automatically revoke previously created sessions?
 
-**Gợi ý:** Không mặc định. Cần session/token revocation hoặc security epoch theo policy và xác minh propagation.
+**Hint:** Not by default. Session/token revocation or a security epoch per policy and propagation verification are required.
 
-**Câu 3.** Vì sao cần điều tra credential được tạo sau thời điểm leak?
+**Question 3.** Why must credentials created after the leak time be investigated?
 
-**Gợi ý:** Attacker có thể tạo passkey, API key, OAuth grant hoặc recovery channel để duy trì persistence.
+**Hint:** An attacker may create a passkey, API key, OAuth grant, or recovery channel to maintain persistence.
 
-**Câu 4.** Khi private key của certificate bị lộ, có thể tiếp tục dùng key cũ sau khi cấp certificate mới không?
+**Question 4.** When a certificate's private key is exposed, can the old key continue to be used after issuing a new certificate?
 
-**Gợi ý:** Không. Cần key pair mới, revoke certificate cũ và cập nhật trust/revocation ở relying party.
+**Hint:** No. A new key pair is required, the old certificate must be revoked, and trust/revocation must be updated at relying parties.
 
-**Câu 5.** Vì sao không nên gửi secret bản rõ trong incident ticket?
+**Question 5.** Why should plaintext secrets not be sent in incident tickets?
 
-**Gợi ý:** Ticket có thể được chia sẻ, index, export và lưu lâu; nó tạo thêm bản sao và mở rộng số người có thể truy cập.
+**Hint:** Tickets can be shared, indexed, exported, and retained long-term; this creates more copies and expands who can access them.
 
-**Câu 6.** Khi nào có thể coi containment hoàn tất?
+**Question 6.** When can containment be considered complete?
 
-**Gợi ý:** Khi credential cũ bị từ chối ở mọi verifier, session/token liên quan được xử lý, consumer đã chuyển và không còn đường truy cập trái phép chưa được kiểm soát.
+**Hint:** When the old credential is rejected at all verifiers, related sessions/tokens are handled, consumers have migrated, and no uncontrolled unauthorized access paths remain.
 
-**Câu 7.** Backup có thể được dùng để khôi phục một API key đã lộ không?
+**Question 7.** Can backups be used to restore an exposed API key?
 
-**Gợi ý:** Không nên. Backup có thể khôi phục metadata, nhưng secret đã compromise cần rotate/reissue; revocation tombstone phải thắng snapshot cũ.
+**Hint:** No. Backups may restore metadata, but a compromised secret must be rotated/reissued; revocation tombstones must override old snapshots.
 
-## 27. Ghi nhớ
+## 27. Key Takeaways
 
-**Credential leak là sự cố về quyền kiểm soát danh tính, không chỉ là một chuỗi bí mật xuất hiện sai chỗ.** Ứng phó cần xác định loại credential, owner, scope, thời gian phơi lộ và các đường truy cập phát sinh; bảo toàn chứng cứ; revoke/suspend tại authority; xử lý session, refresh token, grant, passkey, MFA và credential con; sau đó rotate/reissue và xác minh mọi verifier từ chối credential cũ. Không gửi secret qua ticket/chat, không coi xóa source là containment và không restore credential đã compromise từ backup. Incident chỉ có thể đóng khi phạm vi được đánh giá, quyền truy cập cũ đã bị vô hiệu hóa, hoạt động hợp lệ được khôi phục và nguyên nhân gốc có biện pháp phòng ngừa.
+**A credential leak is an identity access control incident, not merely a secret string appearing in the wrong place.** Response must determine credential type, owner, scope, exposure duration, and derived access paths; preserve evidence; revoke/suspend at the authority; address sessions, refresh tokens, grants, passkeys, MFA, and child credentials; then rotate/reissue and verify all verifiers reject the old credential. Never send secrets via tickets/chat, never treat source deletion as containment, and never restore compromised credentials from backup. An incident may be closed only when scope is assessed, old access is disabled, legitimate operations are restored, and the root cause has preventive measures.

@@ -1,485 +1,485 @@
-# Resilience — Khả năng chống chịu và phục hồi
+# Resilience
 
-## 1. Resilience bảo vệ khả năng tiếp tục phục vụ
+## 1. Resilience protects the ability to continue serving
 
-Một hệ thống có thể hoạt động ổn định trong điều kiện bình thường nhưng mất khả năng phục vụ khi một phụ thuộc ngừng phản hồi, hàng đợi tăng nhanh, tài khoản bị chiếm quyền hoặc dữ liệu bị phá hoại. Việc khởi động lại một tiến trình không giải quyết được mọi tình huống này.
+A system may run stably under normal conditions yet lose service capability when a dependency stops responding, queues spike rapidly, an account is compromised, or data is corrupted. Restarting a process does not solve all of these scenarios.
 
-**Resilience**, hay **khả năng chống chịu và phục hồi**, là khả năng chuẩn bị, chịu tác động, duy trì chức năng thiết yếu ở mức chấp nhận được, phục hồi có kiểm soát và điều chỉnh sau sự cố.
+**Resilience** is the ability to prepare for, withstand impacts, maintain essential functions at an acceptable level, recover in a controlled manner, and adapt after incidents.
 
-Trong bối cảnh bảo mật, hệ thống còn phải giữ những thuộc tính bảo vệ quan trọng khi chịu áp lực. Tiếp tục trả dữ liệu bằng cách bỏ kiểm tra quyền không đáp ứng mục tiêu chống chịu an toàn. Phục hồi nhanh nhưng dùng dữ liệu đã bị sửa hoặc cấp lại quyền đã bị thu hồi cũng chưa đạt mục tiêu.
+In a security context, the system must also uphold critical protective properties under stress. Continuing to return data by skipping permission checks does not meet safe resilience objectives. Recovering quickly while using tampered data or re-granting revoked permissions also fails the objective.
 
-Yêu cầu resilience cần trả lời:
+Resilience requirements must answer:
 
-- Những chức năng nào phải được ưu tiên khi nguồn lực suy giảm?
-- Hệ thống cần chịu được những loại sự cố hoặc hành vi tấn công nào?
-- Có thể giảm chất lượng hoặc tạm dừng chức năng nào?
-- Những giới hạn bảo mật nào vẫn phải giữ?
-- Khi nào được xác nhận đã tiếp nhận một yêu cầu?
-- Mất dữ liệu và gián đoạn tới mức nào được chấp nhận?
-- Bằng chứng nào xác nhận việc phục hồi đủ an toàn để tiếp tục phục vụ?
+- Which functions must be prioritized when resources degrade?
+- Which types of incidents or attack behaviors must the system withstand?
+- Which functions may degrade in quality or be temporarily suspended?
+- Which security boundaries must still hold?
+- When is a request confirmed as accepted?
+- What degree of data loss and disruption is acceptable?
+- What evidence confirms recovery is safe enough to resume service?
 
-Sau bài học này, người học có thể chuyển mục tiêu chống chịu thành yêu cầu về xác thực, phân quyền, dữ liệu, logging và phục hồi; liên kết chúng với rủi ro, kiến trúc và tiêu chí kiểm chứng.
+After this lesson, learners can translate resilience objectives into requirements for authentication, authorization, data, logging, and recovery; linking them to risks, architecture, and verification criteria.
 
-## 2. Phân biệt resilience với các khái niệm liên quan
+## 2. Distinguishing resilience from related concepts
 
-| Khái niệm | Trọng tâm | Ví dụ | Giới hạn cần hiểu |
+| Concept | Focus | Example | Limits to understand |
 |---|---|---|---|
-| Availability — tính sẵn sàng | Chức năng có sử dụng được khi cần không? | Người dùng mở được yêu cầu hỗ trợ | Một tỷ lệ sẵn sàng chung không mô tả đầy đủ cách ứng xử khi bị tấn công |
-| Reliability — độ tin cậy vận hành | Hệ thống thực hiện đúng chức năng trong điều kiện và khoảng thời gian xác định | Tác vụ xử lý yêu cầu hoàn tất ổn định | Cần bổ sung kịch bản bất thường và hành vi có chủ đích |
-| Redundancy — dự phòng | Có thành phần thay thế | Hai máy chủ API | Cả hai vẫn có thể cùng hỏng do cấu hình, tài khoản hoặc phụ thuộc chung |
-| Backup — sao lưu | Có bản sao dữ liệu theo chính sách | Bản sao lưu cơ sở dữ liệu | Chưa chứng minh khôi phục được hoặc bản sao không chứa dữ liệu bị phá hoại |
-| Disaster recovery — phục hồi sau thảm họa | Khôi phục chức năng và dữ liệu sau gián đoạn lớn | Đưa dịch vụ sang môi trường phục hồi | Cần phối hợp với phát hiện, cô lập, quyền truy cập và kiểm tra dữ liệu |
-| Resilience — chống chịu và phục hồi | Chuẩn bị, chịu tác động, phục vụ có giới hạn, phục hồi và thích nghi | Dừng thông báo phụ, tiếp nhận yêu cầu bền vững, khôi phục dịch vụ có kiểm chứng | Phải xác định rõ kịch bản, mức phục vụ và giới hạn bảo mật |
+| Availability | Can functions be used when needed? | Users can open support requests | A general availability percentage does not fully describe behavior under attack |
+| Reliability | System performs functions properly under defined conditions and intervals | Request-processing jobs complete steadily | Abnormal scenarios and intentional behaviors must be added |
+| Redundancy | Alternative components exist | Two API servers | Both can still fail together due to shared config, accounts, or dependencies |
+| Backup | Data copies exist per policy | Database backups | Does not prove recoverability or that backups lack corrupted data |
+| Disaster recovery | Restoring functions and data after major disruption | Moving service to a recovery environment | Must coordinate with detection, containment, access permissions, and data checks |
+| Resilience | Preparing, withstanding impact, serving within bounds, recovering, and adapting | Pausing secondary notices, durably accepting requests, restoring service with verification | Scenarios, service levels, and security limits must be explicitly defined |
 
-Các biện pháp dự phòng và sao lưu góp phần tạo resilience. Chúng cần được lựa chọn theo mô hình sự cố và mô hình đe dọa, thay vì chỉ dựa vào số lượng máy chủ.
+Redundancy and backup measures contribute to resilience. They must be selected according to incident models and threat models, rather than relying solely on server counts.
 
-Ví dụ, bản sao dữ liệu đồng bộ có thể sao chép rất nhanh một thao tác xóa trái phép. Dự phòng giúp chịu lỗi phần cứng nhưng không tự bảo vệ khỏi cùng một hành động phá hoại lan sang mọi bản sao.
+For example, synchronous data replication can replicate an unauthorized deletion very quickly. Redundancy handles hardware faults yet does not automatically protect against a single destructive action propagating to all replicas.
 
-## 3. Bắt đầu từ chức năng thiết yếu và tác động nghiệp vụ
+## 3. Starting from essential functions and business impact
 
-### 3.1. Xác định hành trình cần bảo vệ
+### 3.1. Identifying journeys to protect
 
-Đơn vị phân tích nên là chức năng hoặc hành trình nghiệp vụ cụ thể. Câu “hệ thống phải luôn hoạt động” không cho biết điều gì cần phục hồi trước.
+The unit of analysis should be specific functions or business journeys. The phrase "the system must always work" does not say what needs recovering first.
 
-Xét một cổng hỗ trợ cho nhiều tổ chức, gồm:
+Consider a multi-organization support portal comprising:
 
-- Đăng nhập và xác định quyền truy cập.
-- Xem yêu cầu hỗ trợ trong tổ chức.
-- Tiếp nhận yêu cầu mới và cấp mã biên nhận.
-- Xử lý tác vụ nền, phân công và cập nhật trạng thái.
-- Lưu tệp đính kèm.
-- Gửi thông báo.
-- Ghi nhận kiểm toán và phục hồi dữ liệu.
+- Login and access permission determination.
+- Viewing support requests within an organization.
+- Accepting new requests and issuing receipt IDs.
+- Background processing, assignment, and status updates.
+- Storing file attachments.
+- Sending notifications.
+- Audit recording and data recovery.
 
-Gửi thông báo có thể chậm hơn trong một số tình huống. Tiếp nhận yêu cầu mới có thể tiếp tục khi tác vụ phân công tạm dừng, nếu yêu cầu được lưu bền vững và việc tồn đọng còn trong giới hạn. Xem dữ liệu của tổ chức khác thì vẫn phải bị từ chối.
+Sending notifications may tolerate delay in certain situations. Accepting new requests may continue while assignment jobs pause, provided requests are persisted durably and backlogs remain within limits. Viewing another organization's data must still be denied.
 
-### 3.2. Xác định mức phục vụ tối thiểu
+### 3.2. Defining minimum service levels
 
-Mức phục vụ tối thiểu là tập chức năng cùng chất lượng và bảo vệ cần có trong chế độ suy giảm. Ví dụ:
+The minimum service level is the set of functions along with quality and protections required in degraded mode. Example:
 
-> Người dùng đã được xác thực và có quyền vẫn có thể xem yêu cầu của tổ chức mình và gửi yêu cầu mới trong giới hạn tải đã xác định. Yêu cầu mới phải được lưu bền vững trước khi xác nhận tiếp nhận. Thông báo và phân công tự động có thể được xử lý muộn. Phân quyền và kiểm toán cho thao tác thuộc phạm vi vẫn được duy trì.
+> Authenticated and authorized users can still view their organization's requests and submit new requests within defined load limits. New requests must be durably stored prior to confirming acceptance. Notifications and automatic assignment may be processed with delay. Authorization and auditing for in-scope operations remain maintained.
 
-Mô tả phải chỉ rõ đối tượng, chức năng, điều kiện tải, giới hạn thời gian và phần được phép chậm. Nếu một chức năng không thể thực hiện an toàn, cần có hành vi từ chối hoặc tạm dừng rõ ràng.
+Descriptions must state target actors, functions, load conditions, time limits, and parts allowed to lag. If a function cannot run safely, clear denial or suspension behavior is needed.
 
-### 3.3. Phân loại tác động và ưu tiên
+### 3.3. Classifying impact and priority
 
-| Chức năng | Tác động nếu gián đoạn | Khả năng giảm chức năng minh họa |
+| Function | Impact if disrupted | Illustrative degradation capability |
 |---|---|---|
-| Xem yêu cầu hỗ trợ | Người dùng thiếu thông tin xử lý | Có thể phục vụ dữ liệu ở điểm nhất quán được chấp thuận, với quyền truy cập còn phù hợp |
-| Tiếp nhận yêu cầu mới | Nhu cầu không được ghi nhận | Tiếp nhận vào kho bền vững khi còn đủ khả năng xử lý tồn đọng |
-| Thay đổi quyền quản trị | Quyết định quyền có thể sai khi phụ thuộc lỗi | Tạm dừng nếu không xác minh được điều kiện an toàn |
-| Phân công tự động | Tăng thời gian chờ | Xếp hàng hoặc chuyển sang quy trình thủ công được kiểm soát |
-| Gửi thông báo | Người dùng nhận tin muộn | Thử lại có giới hạn và hiển thị trạng thái trong ứng dụng |
-| Ghi kiểm toán bắt buộc | Thiếu khả năng truy vết | Dùng bản ghi bền vững theo thiết kế; dừng thao tác liên quan nếu không còn đáp ứng chính sách |
+| View support requests | Users lack handling info | May serve data at an approved consistency point, with still-valid access permissions |
+| Accept new requests | Demand goes unrecorded | Accept into durable storage while capacity to handle backlog remains |
+| Admin permission changes | Permission decisions may err under dependency failure | Pause if safe conditions cannot be verified |
+| Auto-assignment | Increased wait time | Queue or switch to controlled manual workflow |
+| Send notifications | Users receive updates late | Bounded retries and display status inside app |
+| Mandatory audit logging | Loss of traceability | Use durable records per design; halt related operations if policy can no longer be met |
 
-Các lựa chọn trên cần được chủ sở hữu nghiệp vụ, dữ liệu và vận hành thống nhất. Một chế độ suy giảm phải được thiết kế trước để nhóm không phải tự tạo chính sách trong lúc sự cố.
+These choices must be agreed upon by business, data, and operations owners. Degraded modes must be designed upfront so the team does not improvise policies during an incident.
 
-## 4. Chọn kịch bản sự cố và mô hình đe dọa
+## 4. Choosing incident scenarios and threat models
 
-### 4.1. Kịch bản cần cụ thể
+### 4.1. Scenarios must be specific
 
-Một yêu cầu như “chịu được mọi cuộc tấn công” không xác định được phạm vi kiểm chứng. Cần chọn các kịch bản có tác động và điều kiện rõ ràng:
+A requirement like "withstand all attacks" does not define a verifiable scope. Choose scenarios with clear impacts and conditions:
 
-- Một tiến trình hoặc nút ứng dụng ngừng hoạt động.
-- Tác vụ nền ngừng xử lý trong một khoảng thời gian.
-- Nhà cung cấp danh tính hoặc dịch vụ thông báo không phản hồi.
-- Một tổ chức gửi lượng yêu cầu vượt mức sử dụng đã thống nhất.
-- Kênh logging gián đoạn hoặc kho lưu đệm gần đầy.
-- Tài khoản ứng dụng bị chiếm quyền.
-- Dữ liệu bị xóa, mã hóa trái phép hoặc sửa âm thầm.
-- Mất môi trường chính, cần phục hồi ở môi trường khác.
+- An application process or node stops running.
+- Background jobs stop processing for a period of time.
+- Identity provider or notification service is unresponsive.
+- An organization sends request volume exceeding agreed usage limits.
+- Logging pipeline is interrupted or buffer storage is nearly full.
+- Application account is compromised.
+- Data is deleted, encrypted without authorization, or silently altered.
+- Loss of primary environment, requiring recovery in another environment.
 
-Với mỗi kịch bản, ghi điểm bắt đầu, thành phần bị ảnh hưởng, đặc quyền của tác nhân, thời gian kéo dài và những phụ thuộc vẫn hoạt động.
+For each scenario, document starting points, impacted components, actor privileges, duration, and dependencies remaining operational.
 
-### 4.2. Miền lỗi và miền quyền phải được xem xét cùng nhau
+### 4.2. Fault domains and privilege domains must be examined together
 
-**Miền lỗi** là nhóm thành phần có thể cùng bị ảnh hưởng bởi một nguyên nhân, như nguồn điện, vùng triển khai, dịch vụ danh tính hoặc cấu hình dùng chung.
+A **fault domain** is a group of components that can be affected together by one cause, such as power, deployment zone, identity service, or shared config.
 
-**Miền quyền** thể hiện phạm vi mà một danh tính có thể tác động. Hai kho sao lưu ở hai vị trí khác nhau vẫn có thể cùng bị xóa nếu một tài khoản có quyền quản trị cả hai.
+A **privilege domain** represents the scope an identity can impact. Two backup stores in separate locations can still be deleted together if one account holds admin permissions over both.
 
-Nhóm cần hỏi:
+The team must ask:
 
-- Bản sao dự phòng có phụ thuộc cùng tài khoản quản trị không?
-- Môi trường phục hồi có dùng lại bí mật có thể đã bị lộ không?
-- Cấu hình sai có được triển khai đồng thời tới mọi bản sao không?
-- Việc cô lập một thành phần có làm mất luôn kênh quản trị cần phục hồi không?
-- Kênh giám sát có cùng phụ thuộc với hệ thống nó đang theo dõi không?
+- Do standby copies depend on the same admin account?
+- Does the recovery environment reuse secrets that might have been compromised?
+- Are bad configs deployed simultaneously to all replicas?
+- Does isolating one component also sever the admin channel needed for recovery?
+- Does the monitoring pipeline share dependencies with the system it monitors?
 
-Nhãn “khác môi trường” hoặc “đã dự phòng” cần được xác nhận bằng thiết kế, quyền và diễn tập.
+Labels like "different environment" or "redundant" must be confirmed through design, permissions, and drills.
 
-## 5. Chuyển mục tiêu thành thước đo có nghĩa
+## 5. Translating objectives into meaningful metrics
 
-### 5.1. Đặt thời gian phục hồi theo phạm vi chức năng
+### 5.1. Setting recovery times by functional scope
 
-**RTO — Recovery Time Objective** là thời gian mục tiêu để khôi phục dịch vụ tới mức hoạt động đã thống nhất. Phải xác định mốc bắt đầu, mốc kết thúc và cách kiểm tra chức năng đã phục hồi.
+**RTO — Recovery Time Objective** is the target time to restore service to an agreed operational level. Start milestone, end milestone, and checks verifying restored functions must be specified.
 
-Ví dụ:
+Example:
 
-> Với kịch bản mất môi trường chính, trong vòng 30 phút kể từ mốc gián đoạn được ghi nhận, cổng hỗ trợ phải cung cấp lại mức phục vụ tối thiểu gồm xem và tiếp nhận yêu cầu, với xác thực, phân quyền và kiểm toán theo chính sách. Khôi phục đầy đủ các tác vụ phụ có mục tiêu riêng là 2 giờ.
+> For the primary environment loss scenario, within 30 minutes of the recorded disruption milestone, the support portal must restore the minimum service level comprising viewing and accepting requests, with authentication, authorization, and auditing per policy. Full restoration of secondary jobs has a separate target of 2 hours.
 
-Thời điểm ứng dụng khởi động xong chưa chắc là mốc kết thúc. Cần kiểm tra các hành trình, dữ liệu và điều kiện bảo mật thuộc phạm vi.
+When the application finishes starting is not necessarily the end milestone. In-scope journeys, data, and security conditions must be verified.
 
-### 5.2. Đặt giới hạn mất dữ liệu theo từng kịch bản
+### 5.2. Setting data-loss limits per scenario
 
-**RPO — Recovery Point Objective** là giới hạn mất dữ liệu được chấp nhận, thường diễn đạt bằng khoảng thời gian giữa điểm dữ liệu khôi phục được và thời điểm gián đoạn.
+**RPO — Recovery Point Objective** is the acceptable data-loss limit, typically expressed as the time interval between the recoverable data point and the disruption point.
 
-Ví dụ đặt RPO không quá 5 phút cho kịch bản mất môi trường chính trong khi dữ liệu sao lưu không bị ảnh hưởng về toàn vẹn.
+For example, setting RPO to at most 5 minutes for primary environment loss while backup data integrity remains intact.
 
-Kịch bản phá hoại dữ liệu cần phân tích riêng. Nếu bản sao gần nhất đã chứa dữ liệu sai, điểm sạch có thể cũ hơn nhiều. Nhóm phải báo cáo khoảng dữ liệu chưa xác nhận và cách đối soát, thay vì dùng một bản sao mới nhưng sai để tuyên bố đạt RPO.
+Data corruption scenarios require separate analysis. If the newest backup already contains bad data, the clean point may be much older. Teams must report the unconfirmed data interval and reconciliation methods, rather than using a recent yet corrupted backup to claim RPO was met.
 
-Nếu nghiệp vụ yêu cầu không mất bất kỳ yêu cầu đã xác nhận nào trong một kịch bản, cần ghi thành yêu cầu riêng và thiết kế độ bền dữ liệu phù hợp với miền lỗi đó. Một RPO cho phép mất 5 phút không đồng nghĩa với bảo đảm không mất dữ liệu đã tiếp nhận.
+If business requires zero loss of confirmed requests in a scenario, write that as a separate requirement and design data durability matched to that fault domain. An RPO allowing 5 minutes of loss does not imply a guarantee against losing accepted data.
 
-### 5.3. Đo phát hiện, tồn đọng và phục hồi an toàn
+### 5.3. Measuring detection, backlog, and safe recovery
 
-| Thước đo | Điều cần định nghĩa |
+| Metric | What to define |
 |---|---|
-| Thời gian phát hiện | Từ tín hiệu hoặc hành vi nào đến lúc cảnh báo nào được tạo |
-| Thời gian tiếp nhận xử lý | Từ cảnh báo đến khi người hoặc quy trình có trách nhiệm bắt đầu xử lý |
-| Thời gian phục hồi | Chức năng nào, mốc đo nào, tiêu chí an toàn nào |
-| Tuổi công việc tồn đọng | Từ lúc tiếp nhận đến lúc xử lý hoặc chuyển trạng thái xác định |
-| Tỷ lệ tiếp nhận thành công | Loại yêu cầu hợp lệ, tải đầu vào và điều kiện phụ thuộc |
-| Giới hạn mất dữ liệu | Kịch bản, điểm dữ liệu kiểm chứng và cách đối soát |
-| Mức bao phủ diễn tập | Những kịch bản, quyền và hành trình thực sự đã kiểm chứng |
+| Time to detect | From which signal or behavior until which alert is generated |
+| Time to acknowledge/engage | From alert until an accountable person or process starts handling |
+| Recovery time | Which functions, measurement milestones, and safety criteria |
+| Backlog job age | From intake until processing or reaching a defined state |
+| Acceptance success rate | Valid request types, input load, and dependency conditions |
+| Data-loss limit | Scenario, verified data point, and reconciliation method |
+| Drill coverage | Which scenarios, permissions, and journeys were actually verified |
 
-Khi dùng một chỉ số trung bình, cần ghi rõ cách tính và vẫn theo dõi từng sự cố. Một thời gian trung bình thấp có thể che khuất kịch bản nghiêm trọng chưa khôi phục được.
+When using averages, state the calculation method and still track individual incidents. A low average time can mask a severe unrecovered scenario.
 
-### 5.4. Các con số phải đi cùng điều kiện thử
+### 5.4. Numbers must accompany test conditions
 
-Ví dụ yêu cầu về tiếp nhận:
+Example intake requirement:
 
-> Trong kịch bản tác vụ nền dừng 5 phút, với tối đa 20 yêu cầu mới mỗi giây, kích thước nội dung không quá 256 KiB và các phụ thuộc được nêu vẫn hoạt động, API phải tiếp nhận bền vững trong giới hạn dung lượng đã cấp. Độ trễ p95 của những yêu cầu hợp lệ được tiếp nhận không quá 3 giây.
+> During a scenario where background jobs halt for 5 minutes, with up to 20 new requests per second, payload size at most 256 KiB, and listed dependencies operational, the API must durably accept requests within provisioned capacity. The p95 latency of accepted valid requests must not exceed 3 seconds.
 
-Cần ghi thêm dung lượng ban đầu, ngưỡng từ chối tải, cách đo lỗi và hành vi khi hết khả năng tiếp nhận. Tệp đính kèm lớn cần có bài kiểm chứng riêng nếu không nằm trong phạm vi này.
+Also specify initial capacity, load-shedding thresholds, error measurement, and behavior when intake capacity runs out. Large attachments require separate verification tests if outside this scope.
 
-Tỷ lệ lỗi và số yêu cầu bị từ chối phải được báo cáo cùng độ trễ. Chỉ đo những yêu cầu nhanh thành công có thể tạo ra kết quả không phản ánh mức phục vụ thực tế.
+Error rates and rejected request counts must be reported alongside latency. Measuring only fast successful requests produces results not reflecting actual service levels.
 
-Tất cả con số trong các ví dụ của bài là lựa chọn minh họa, cần được thay bằng mục tiêu phù hợp với nghiệp vụ.
+All numbers in this lesson's examples are illustrative choices and must be replaced with business-appropriate targets.
 
-## 6. Thiết kế các trạng thái vận hành rõ ràng
+## 6. Designing explicit operational states
 
 ```mermaid
 stateDiagram-v2
     [*] --> NORMAL
-    NORMAL --> DEGRADED: Phát hiện gián đoạn hoặc quá tải
-    NORMAL --> CONTAINED: Phát hiện nguy cơ xâm nhập
-    DEGRADED --> CONTAINED: Có dấu hiệu cần cô lập
-    DEGRADED --> VALIDATING: Đã xử lý nguyên nhân
-    CONTAINED --> RECOVERING: Chọn phương án phục hồi
-    RECOVERING --> VALIDATING: Khôi phục trong môi trường kiểm soát
-    VALIDATING --> NORMAL: Đạt tiêu chí chức năng và bảo mật
-    VALIDATING --> RECOVERING: Kiểm tra chưa đạt
+    NORMAL --> DEGRADED: Disruption or overload detected
+    NORMAL --> CONTAINED: Intrusion risk detected
+    DEGRADED --> CONTAINED: Signs requiring isolation appear
+    DEGRADED --> VALIDATING: Root cause addressed
+    CONTAINED --> RECOVERING: Recovery plan selected
+    RECOVERING --> VALIDATING: Restored in controlled environment
+    VALIDATING --> NORMAL: Functional and security criteria met
+    VALIDATING --> RECOVERING: Verification failed
 ```
 
-- **NORMAL:** phục vụ theo mục tiêu thông thường.
-- **DEGRADED:** giảm chức năng hoặc chất lượng theo chính sách.
-- **CONTAINED:** cô lập phạm vi bị ảnh hưởng để hạn chế thiệt hại.
-- **RECOVERING:** phục hồi dữ liệu, thành phần và cấu hình.
-- **VALIDATING:** kiểm tra trước khi đưa về phục vụ đầy đủ.
+- **NORMAL:** serving per normal objectives.
+- **DEGRADED:** reducing functions or quality per policy.
+- **CONTAINED:** isolating affected scope to limit damage.
+- **RECOVERING:** restoring data, components, and configurations.
+- **VALIDATING:** verifying prior to returning to full service.
 
-Không phải mọi sự cố đều cần đi qua tất cả trạng thái. Điểm quan trọng là có tiêu chí vào, ra, người có quyền chuyển và hành vi của từng chức năng.
+Not every incident must pass through every state. What matters is having entry criteria, exit criteria, authorized transition roles, and per-function behavior.
 
-Ví dụ, khi dịch vụ thông báo lỗi, cổng hỗ trợ có thể ở DEGRADED. Khi phát hiện tài khoản ứng dụng bị lạm dụng để sửa dữ liệu, việc tự động chuyển toàn bộ lưu lượng sang một bản sao có cùng quyền có thể không đủ; cần xem xét cô lập và xử lý danh tính liên quan.
+For example, when the notification service fails, the support portal may enter DEGRADED. When an application account is found abused to modify data, automatically shifting all traffic to a replica holding the same permissions may be insufficient; isolation and handling of related identities must be considered.
 
-## 7. Đặc tả yêu cầu bảo mật khi giảm chức năng
+## 7. Specifying security requirements under functional degradation
 
-### 7.1. Xác thực và phân quyền vẫn có hiệu lực
+### 7.1. Authentication and authorization remain effective
 
-**RES-AUTH-01:** Khi phụ thuộc danh tính hoặc chính sách quyền gián đoạn, mỗi hành động phải áp dụng chính sách hiệu lực quyền đã được phê duyệt. Không tự cấp quyền chỉ vì không kiểm tra được phụ thuộc.
+**RES-AUTH-01:** When identity or permission-policy dependencies are disrupted, each action must apply approved permission-validity policies. Do not auto-grant permissions merely because dependencies cannot be checked.
 
-Có thể đặc tả rằng:
+It can be specified that:
 
-- Hành động thay đổi quyền hoặc truy cập đặc quyền cần xác minh mới theo chính sách, nếu không thì tạm dừng.
-- Một số hành động đọc được dùng phiên hoặc dữ liệu quyền đã xác minh trong thời hạn hữu hạn, nếu rủi ro đó được chấp nhận.
-- Khi dữ liệu quyền hết hạn hoặc không xác định được tổ chức, yêu cầu bị từ chối.
-- Truy cập khẩn cấp sử dụng cơ chế đã chuẩn bị, có phạm vi, thời hạn, thẩm quyền và kiểm toán riêng.
+- Permission-changing actions or privileged access require fresh verification per policy, otherwise pause.
+- Some read actions may use verified sessions or permission data within a finite lifetime, if that risk is accepted.
+- When permission data expires or the organization cannot be identified, requests are denied.
+- Emergency access uses prepared mechanisms with dedicated scope, duration, authority, and auditing.
 
-**Tiêu chí chấp nhận:** thử phụ thuộc không phản hồi, quyền hết hạn, quyền đã thu hồi và hành động đặc quyền; không có trường hợp vượt chính sách hiệu lực.
+**Acceptance criteria:** test unresponsive dependencies, expired permissions, revoked permissions, and privileged actions; no cases bypass validity policies.
 
-**Bằng chứng:** ma trận hành động theo chế độ vận hành, cấu hình phiên hoặc bộ nhớ đệm và kết quả kiểm thử lỗi phụ thuộc.
+**Evidence:** action matrix by operational mode, session or cache configs, and dependency-failure test results.
 
-### 7.2. Cách ly tổ chức khi quá tải
+### 7.2. Isolating organizations under overload
 
-**RES-LIMIT-01:** Tải vượt chính sách của một tổ chức không được tiêu thụ toàn bộ nguồn lực đã dành cho các tổ chức khác trong kịch bản đã xác định. Cơ chế giới hạn phải bao phủ các tài nguyên liên quan như kết nối, công việc nền và dung lượng lưu.
+**RES-LIMIT-01:** Out-of-policy load from one organization must not exhaust resources allocated to other organizations in defined scenarios. Limiting mechanisms must cover relevant resources such as connections, background jobs, and storage capacity.
 
-**Tiêu chí chấp nhận:** tạo tải vượt mức từ A, đồng thời đo hành trình hợp lệ của B theo mục tiêu đã chọn; xác nhận dữ liệu và quyền vẫn được cách ly.
+**Acceptance criteria:** generate excessive load from A while measuring B's valid journeys against chosen targets; confirm data and permissions remain isolated.
 
-**Bằng chứng:** cấu hình giới hạn, tải thử, độ trễ, lỗi, độ dài hàng đợi và mức sử dụng tài nguyên theo tổ chức.
+**Evidence:** limit configs, test loads, latencies, errors, queue depths, and per-organization resource usage.
 
-Việc giới hạn chỉ ở giao diện tiếp nhận có thể chưa đủ nếu công việc đắt tiền đã đi vào hàng đợi hoặc kho dữ liệu.
+Limiting only at the intake interface may be insufficient if expensive jobs already entered queues or data stores.
 
-### 7.3. Tiếp nhận bền vững và trạng thái minh bạch
+### 7.3. Durable intake and transparent state
 
-**RES-DATA-01:** Hệ thống chỉ xác nhận đã tiếp nhận yêu cầu sau khi dữ liệu cần thiết được ghi bền vững theo bảo đảm của kịch bản đã nêu. Phản hồi phải phân biệt tiếp nhận với xử lý hoàn tất.
+**RES-DATA-01:** The system must confirm request intake only after required data is durably persisted per the stated scenario guarantees. Responses must distinguish intake from completed processing.
 
-**Tiêu chí chấp nhận:**
+**Acceptance criteria:**
 
-- Sau lỗi tiến trình thuộc phạm vi chịu lỗi, yêu cầu đã xác nhận vẫn có trạng thái tra cứu được.
-- Nếu chưa lưu được theo bảo đảm đã chọn, hệ thống không trả xác nhận tiếp nhận thành công.
-- Khi mất phản hồi sau khi đã ghi dữ liệu, khách có thể gửi lại hoặc tra cứu bằng định danh theo hợp đồng.
-- Yêu cầu lặp không tạo tác động nghiệp vụ trùng.
-- Không có trạng thái “đã hoàn tất” khi công việc mới chỉ được xếp hàng.
+- After process failures within fault-tolerance scope, confirmed requests remain queryable by status.
+- If not persisted per chosen guarantees, the system does not return intake success confirmation.
+- When responses are lost after persisting data, clients can resend or query by contract ID.
+- Repeated requests do not create duplicate business side effects.
+- No "completed" status exists when work is merely queued.
 
-**Bằng chứng:** kiểm thử mất phản hồi, dừng tiến trình, khởi động lại và đối chiếu định danh yêu cầu.
+**Evidence:** lost-response tests, process stops, restarts, and request-ID reconciliations.
 
-Bảo đảm bền vững phải ghi rõ miền lỗi. Việc chịu được lỗi một tiến trình không tự chứng minh chịu được mất toàn bộ nơi lưu dữ liệu.
+Durability guarantees must state fault domains. Surviving one process failure does not automatically prove surviving loss of the entire data store.
 
-### 7.4. Hàng đợi và thử lại có giới hạn
+### 7.4. Bounded queues and retries
 
-**RES-QUEUE-01:** Công việc tồn đọng và số lần thử lại phải có giới hạn được cấu hình, với chính sách hết hạn, xử lý thất bại và cảnh báo. Khi không còn khả năng tiếp nhận an toàn, hệ thống áp dụng hành vi từ chối hoặc giảm chức năng đã công bố.
+**RES-QUEUE-01:** Backlogged jobs and retry counts must have configured limits, with expiration, failure handling, and alerting policies. When safe intake capacity is exhausted, the system applies published rejection or degradation behaviors.
 
-**Tiêu chí chấp nhận:**
+**Acceptance criteria:**
 
-- Phụ thuộc không phản hồi không làm số công việc hoặc kết nối tăng vô hạn.
-- Thử lại không tạo tác động trùng và không vượt ngân sách thời gian đã định.
-- Công việc không thể xử lý được đưa tới trạng thái có thể theo dõi.
-- Khi phụ thuộc trở lại, tốc độ xử lý tồn đọng không làm sập thành phần vừa phục hồi.
+- Unresponsive dependencies do not cause unbounded growth in jobs or connections.
+- Retries do not create duplicate side effects or exceed defined time budgets.
+- Unprocessable jobs transition to trackable states.
+- When dependencies return, backlog processing rate does not crash the newly recovered component.
 
-**Bằng chứng:** kiểm thử gián đoạn kéo dài và khôi phục phụ thuộc, số lần thử, tuổi công việc và mức sử dụng tài nguyên.
+**Evidence:** extended outage and dependency recovery tests, attempt counts, job ages, and resource utilization.
 
-### 7.5. Logging tiếp tục phục vụ điều tra
+### 7.5. Logging continues supporting investigation
 
-**RES-LOG-01:** Các sự kiện kiểm toán bắt buộc phải được lưu bền vững theo thiết kế ngay cả khi kênh log tập trung gián đoạn. Dung lượng lưu đệm, thời gian giữ, cảnh báo và hành vi khi hết khả năng lưu phải được xác định.
+**RES-LOG-01:** Mandatory audit events must be durably stored per design even when the central log pipeline is disrupted. Buffer capacity, retention time, alerts, and behavior upon exhausting storage capacity must be defined.
 
-**Tiêu chí chấp nhận:**
+**Acceptance criteria:**
 
-- Có thể truy vết thay đổi đặc quyền và thao tác quan trọng trong kịch bản mất kênh.
-- Dữ liệu lưu đệm được bảo vệ khỏi truy cập, sửa hoặc xóa trái phép.
-- Chuyển tiếp sau phục hồi có thể nhận diện sự kiện lặp.
-- Không ghi token, mật khẩu hoặc toàn bộ nội dung nhạy cảm chỉ để chẩn đoán.
-- Khi không lưu được sự kiện bắt buộc, thao tác chịu ràng buộc đó được xử lý đúng chính sách đã chọn.
+- Privileged changes and critical operations remain traceable during pipeline-loss scenarios.
+- Buffered data is protected against unauthorized access, edits, or deletion.
+- Post-recovery forwarding can recognize duplicate events.
+- Do not log tokens, passwords, or full sensitive content merely for diagnostics.
+- When mandatory events cannot be stored, constrained operations follow the chosen policy.
 
-**Bằng chứng:** sự kiện trước, trong và sau gián đoạn; quyền truy cập; kiểm tra dung lượng và chuyển tiếp.
+**Evidence:** events before, during, and after disruption; access permissions; capacity and forwarding checks.
 
-Không nên áp dụng cùng một hành vi cho mọi log. Cần phân biệt sự kiện kiểm toán bắt buộc với dữ liệu chẩn đoán có thể lấy mẫu hoặc giảm mức thu thập theo chính sách.
+Do not apply the exact same behavior to all logs. Distinguish mandatory audit events from diagnostic data that may be sampled or reduced in collection volume per policy.
 
-## 8. Kiến trúc minh họa để thực hiện yêu cầu
+## 8. Illustrative architecture to implement requirements
 
 ```mermaid
 flowchart LR
-    U["Người dùng"]
-    I["Dịch vụ danh tính và chính sách"]
-    N["Dịch vụ thông báo"]
-    M["Kho log tập trung"]
+    U["Users"]
+    I["Identity and policy service"]
+    N["Notification service"]
+    M["Central log store"]
 
-    subgraph PRIMARY["Môi trường phục vụ chính"]
-        A["API với giới hạn tải và thời gian chờ"]
-        D[("Yêu cầu và bản ghi chờ xử lý bền vững")]
-        Q["Kênh công việc có giới hạn"]
-        W["Tác vụ xử lý"]
-        L["Bản ghi kiểm toán bền vững"]
+    subgraph PRIMARY["Primary serving environment"]
+        A["API with load and timeout limits"]
+        D[("Durable requests and pending records")]
+        Q["Bounded job channel"]
+        W["Processing jobs"]
+        L["Durable audit records"]
     end
 
-    subgraph RECOVERY["Miền phục hồi có kiểm soát"]
-        B[("Kho sao lưu được bảo vệ")]
-        R["Môi trường phục hồi và kiểm tra"]
+    subgraph RECOVERY["Controlled recovery domain"]
+        B[("Protected backup store")]
+        R["Recovery and verification environment"]
     end
 
     U --> A
-    A <-->|"Xác minh theo chính sách"| I
-    A -->|"Ghi trước khi xác nhận"| D
-    D -->|"Chuyển công việc theo thiết kế"| Q
+    A <-->|"Verify per policy"| I
+    A -->|"Persist before confirming"| D
+    D -->|"Dispatch jobs per design"| Q
     Q --> W
     W --> D
-    W -->|"Tác vụ phụ có thể chậm"| N
+    W -->|"Secondary tasks may lag"| N
     A --> L
     W --> L
-    L -->|"Chuyển tiếp có theo dõi"| M
-    D -->|"Sao lưu theo chính sách"| B
+    L -->|"Tracked forwarding"| M
+    D -->|"Backup per policy"| B
     B --> R
 ```
 
-Sơ đồ chỉ minh họa quan hệ trách nhiệm. Cần mô tả thêm dữ liệu tệp, khóa, cấu hình và những phụ thuộc khác nếu chúng cần để phục hồi chức năng.
+The diagram illustrates only responsibility relationships. Describe file data, keys, configurations, and other dependencies as well if required to restore functions.
 
-Một cách triển khai là ghi yêu cầu và bản ghi công việc chờ chuyển tiếp trong cùng giao dịch cục bộ, rồi gửi công việc tới kênh xử lý sau commit. Nếu chọn cách này, phải quản lý tồn đọng, chuyển tiếp lặp và tính nhất quán của trạng thái.
+One implementation approach persists the request and pending-forwarding job record in the same local transaction, then dispatches work to the processing channel after commit. If chosen, manage backlogs, duplicate forwarding, and state consistency.
 
-Đặt kho sao lưu trong một ô riêng không tự tạo ra cách ly. Cần kiểm tra quyền truy cập, khả năng xóa, phụ thuộc danh tính, khóa và tác động của một tài khoản bị chiếm quyền.
+Putting backup storage in a separate box does not automatically create isolation. Check access permissions, deletion capabilities, identity dependencies, keys, and the impact of a compromised account.
 
-### 8.1. Giới hạn thời gian chờ và ngân sách thử lại
+### 8.1. Timeouts and retry budgets
 
-Mỗi lời gọi phụ thuộc cần thời gian chờ hữu hạn. Tổng thời gian xử lý phải xét cả thời gian chờ và thử lại ở nhiều lớp.
+Every dependency call needs finite timeouts. Total processing duration must account for wait times and retries across multiple layers.
 
-Thử lại có thể hữu ích với lỗi tạm thời, nhưng cần giới hạn số lần, khoảng chờ phù hợp và độ lệch giữa các khách để tránh đồng loạt gọi lại. Hành động được thử lại phải có cơ chế tránh tác động nghiệp vụ trùng.
+Retries can help with transient faults, yet require attempt caps, appropriate backoff intervals, and jitter across clients to avoid synchronized retry storms. Retried actions must include mechanisms preventing duplicate business side effects.
 
-Nếu API, thư viện và tác vụ đều tự thử lại mà không phối hợp, số lời gọi có thể tăng mạnh khi phụ thuộc đang yếu.
+If APIs, libraries, and jobs all retry independently without coordination, call volume can spike sharply when a dependency is struggling.
 
-### 8.2. Tạm ngừng gọi phụ thuộc đang lỗi
+### 8.2. Temporarily pausing calls to failing dependencies
 
-Một cơ chế có thể tạm dừng gọi phụ thuộc sau ngưỡng lỗi, chờ một khoảng rồi thử phục hồi có kiểm soát. Cách này giúp bảo vệ nguồn lực của bên gọi và tránh tiếp tục gây tải không có ích.
+A mechanism can pause calls to a dependency after a failure threshold, wait an interval, and probe recovery in a controlled manner. This helps protect caller resources and avoids generating futile load.
 
-Phải quy định dữ liệu hoặc chức năng thay thế nào được phép cung cấp trong thời gian đó. Không dùng một cơ chế giảm lỗi mạng để vô tình bỏ xác thực, bỏ phân quyền hoặc trả dữ liệu cũ ngoài chính sách.
+Specify which alternative data or functions may be served meanwhile. Do not use a network-fault mitigation mechanism to inadvertently bypass authentication, skip authorization, or return stale data outside policy.
 
-### 8.3. Cô lập nguồn lực và bảo vệ năng lực dự phòng
+### 8.3. Isolating resources and protecting reserve capacity
 
-Có thể tách hàng đợi, nhóm xử lý hoặc hạn mức theo loại công việc và tổ chức để hạn chế sự lan truyền của quá tải.
+Queues, worker pools, or quotas can be separated by job type and organization to limit overload propagation.
 
-Năng lực dành cho quản trị, giám sát và phục hồi cũng cần được xem xét. Nếu mọi nguồn lực đều bị công việc người dùng chiếm hết, nhóm có thể không còn kênh quan sát hoặc thao tác khắc phục.
+Capacity reserved for administration, monitoring, and recovery must also be considered. If user jobs consume all resources, the team may lose observability or remediation channels.
 
-## 9. Phục hồi sau sự cố bảo mật
+## 9. Recovering after security incidents
 
-### 9.1. Cô lập trước khi đưa dữ liệu trở lại
+### 9.1. Contain before bringing data back
 
-Với lỗi vận hành thuần túy, chuyển sang bản sao có thể phù hợp. Với dấu hiệu xâm nhập, nhóm còn cần đánh giá phạm vi tài khoản, mã, cấu hình và dữ liệu bị ảnh hưởng.
+For pure operational faults, failing over to a replica may suit. With signs of intrusion, teams must also assess impacted accounts, code, configs, and data scope.
 
-Quy trình phục hồi cần chỉ rõ:
+The recovery procedure must specify:
 
-1. Cách nhận diện và giới hạn phạm vi sự cố.
-2. Người được quyền cô lập, phục hồi và cho phép mở lại dịch vụ.
-3. Bằng chứng phải giữ để điều tra.
-4. Cách chọn dữ liệu và thành phần có căn cứ tin cậy.
-5. Cách xử lý thông tin xác thực có thể đã bị lộ.
-6. Cách kiểm tra trước khi kết nối lại môi trường phục vụ.
+1. How to identify and bound incident scope.
+2. Who is authorized to contain, restore, and authorize reopening service.
+3. Evidence that must be preserved for investigation.
+4. How to select data and components with trustworthy provenance.
+5. How to handle potentially compromised credentials.
+6. Checks prior to reconnecting serving environments.
 
-Việc thay đổi bí mật cần theo phạm vi ảnh hưởng và thứ tự phụ thuộc đã được đánh giá. Sao chép nguyên cấu hình cũ từ bản sao lưu có thể mang trở lại quyền hoặc thông tin xác thực không còn được chấp nhận.
+Credential rotation must follow assessed impact scope and dependency order. Copying old configurations verbatim from backups can reintroduce permissions or credentials no longer accepted.
 
-### 9.2. Xác minh dữ liệu và các kiểm soát
+### 9.2. Verifying data and controls
 
-**RES-REC-01:** Trước khi phục vụ trở lại, hệ thống phải xác minh dữ liệu, quan hệ nghiệp vụ và những kiểm soát bảo mật thuộc mức phục vụ cần khôi phục.
+**RES-REC-01:** Before resuming service, the system must verify data, business relationships, and security controls belonging to the service level being restored.
 
-Tiêu chí có thể gồm:
+Criteria may include:
 
-- Dữ liệu của các tổ chức vẫn được cách ly.
-- Quan hệ giữa yêu cầu, trạng thái và công việc không bị sai lệch.
-- Quyền đã thu hồi không tự có hiệu lực trở lại do phục hồi bản cũ.
-- Tài khoản dịch vụ và khóa truy cập phù hợp với chính sách hiện hành.
-- Kênh logging và cảnh báo cần thiết hoạt động.
-- Công việc tồn đọng được nhận diện, thử lại hoặc đối soát theo quy trình.
-- Các hành trình thiết yếu đạt mức tải và chất lượng đã thống nhất.
+- Organizations' data remains isolated.
+- Relationships among requests, states, and jobs are consistent.
+- Revoked permissions do not automatically reactivate due to restoring older copies.
+- Service accounts and access keys align with current policies.
+- Required logging and alerting pipelines operate.
+- Backlogged jobs are identified, retried, or reconciled per procedure.
+- Essential journeys meet agreed load and quality levels.
 
-**Bằng chứng:** báo cáo phục hồi, kiểm tra dữ liệu, kiểm thử quyền và kết quả hành trình nghiệp vụ.
+**Evidence:** recovery reports, data checks, permission tests, and business journey outcomes.
 
-### 9.3. Không đồng nhất dữ liệu khôi phục với dữ liệu đầy đủ
+### 9.3. Do not equate restored data with complete data
 
-Nếu phục hồi tới điểm cũ, một số yêu cầu người dùng từng nhìn thấy có thể chưa hiện diện. Cần xác định khoảng chưa xác nhận, công bố trạng thái phù hợp và có quy trình đối soát bằng mã biên nhận hoặc nguồn bằng chứng được phép.
+If restoring to an earlier point, some requests users previously saw may be absent. Identify the unconfirmed interval, publish appropriate status, and establish reconciliation procedures using receipt IDs or permitted evidence sources.
 
-Nếu một thông báo đã gửi ra ngoài trước sự cố, việc quay lui cơ sở dữ liệu không thu hồi được thông báo đó. Những tác động bên ngoài cần được đối soát riêng trước khi phát lại công việc.
+If a notification was sent externally prior to the incident, rolling back the database does not recall that notification. External side effects must be reconciled separately before replaying jobs.
 
-## 10. Kiểm chứng resilience bằng kịch bản có giới hạn
+## 10. Verifying resilience with bounded scenarios
 
-### 10.1. Ma trận kiểm chứng minh họa
+### 10.1. Illustrative verification matrix
 
-| Kịch bản | Điều cần quan sát | Thuộc tính bảo mật phải giữ |
+| Scenario | What to observe | Security properties to preserve |
 |---|---|---|
-| Dừng một tiến trình API | Yêu cầu đang xử lý, thử lại và khả năng tiếp tục phục vụ | Không mất ngữ cảnh quyền hoặc tạo dữ liệu trùng trái chính sách |
-| Dừng tác vụ nền | Tiếp nhận bền vững, độ dài hàng đợi và tuổi công việc | Không báo hoàn tất trước khi xử lý |
-| Dịch vụ thông báo lỗi | Giới hạn thử lại và mức ảnh hưởng tới chức năng chính | Không lộ dữ liệu qua thông báo lỗi |
-| Hệ thống danh tính không phản hồi | Chính sách phiên, quyền còn hiệu lực và hành động bị tạm dừng | Không tự mở quyền khi không xác minh được |
-| Một tổ chức tạo tải vượt hạn mức | Tài nguyên của tổ chức khác và phản hồi từ chối | Cách ly dữ liệu và công bằng theo chính sách |
-| Mất kênh log tập trung | Lưu đệm, cảnh báo, chuyển tiếp và nhận diện trùng | Bảo vệ sự kiện và bí mật |
-| Mất môi trường chính | Mốc RTO, điểm RPO và mức phục vụ phục hồi | Quyền truy cập, dữ liệu và kiểm toán được xác nhận |
-| Bản sao chứa dữ liệu bị sửa | Khả năng nhận diện và chọn điểm phù hợp | Không đưa dữ liệu chưa xác minh vào phục vụ |
-| Tài khoản ứng dụng bị lạm dụng | Phạm vi ảnh hưởng và khả năng bảo vệ sao lưu | Quyền ứng dụng không mặc nhiên cho xóa mọi bằng chứng |
-| Phục hồi xong và xử lý tồn đọng | Tốc độ xử lý, trạng thái và tác động lặp | Không thực hiện lại hành động ngoài chính sách |
+| Stop one API process | In-flight requests, retries, and continued service | No loss of permission context or out-of-policy duplicate data |
+| Stop background jobs | Durable intake, queue length, and job age | Never report completion prior to processing |
+| Notification service fails | Retry bounds and impact on core functions | No data exposure via error messages |
+| Identity system unresponsive | Session policy, active permissions, and paused actions | Do not auto-open permissions when unverifiable |
+| One organization generates over-quota load | Other organizations' resources and denial responses | Data isolation and fairness per policy |
+| Loss of central log pipeline | Buffering, alerts, forwarding, and deduplication | Protection of events and secrets |
+| Loss of primary environment | RTO milestone, RPO point, and restored service level | Access permissions, data, and auditing confirmed |
+| Backup contains tampered data | Detection capability and selecting suitable point | Do not serve unverified data |
+| Application account abused | Impact scope and backup protection capability | Application permissions do not implicitly allow deleting all evidence |
+| Post-recovery backlog processing | Processing rate, states, and duplicate side effects | Do not re-execute actions outside policy |
 
-Thử nghiệm cần có phạm vi, điều kiện dừng, quan sát và phương án khôi phục phù hợp. Đối với diễn tập có thể ảnh hưởng dịch vụ thật, tổ chức phải áp dụng quy trình vận hành và thẩm quyền tương ứng.
+Tests require scope, stop conditions, observations, and proper rollback plans. For drills capable of affecting live services, organizations must apply corresponding operational procedures and authorities.
 
-Kiểm chứng dữ liệu bị phá hoại có thể sử dụng dữ liệu thử và môi trường cô lập. Mục tiêu là kiểm tra khả năng phát hiện và phục hồi trong kịch bản đã thiết kế.
+Verifying corrupted data can use test data and isolated environments. The goal is testing detection and recovery capabilities under designed scenarios.
 
-### 10.2. Cách ghi một kịch bản đo RTO
+### 10.2. How to document an RTO measurement scenario
 
 ```text
-Mã: TEST-RES-REC-01
-Kịch bản: Mất môi trường chính; kho phục hồi không bị ảnh hưởng.
+ID: TEST-RES-REC-01
+Scenario: Primary environment lost; recovery store unaffected.
 
-Điều kiện:
-- Có tập dữ liệu thử gồm nhiều tổ chức và trạng thái công việc.
-- Có dữ liệu đánh dấu thời gian để xác định điểm phục hồi.
-- Có người và quy trình phụ trách phục hồi.
-- Định nghĩa sẵn mức phục vụ tối thiểu và mốc bắt đầu đo.
+Conditions:
+- Test dataset containing multiple organizations and job states exists.
+- Timestamped marker data exists to determine the recovery point.
+- Personnel and procedures owning recovery exist.
+- Pre-defined minimum service level and measurement start milestone.
 
-Thực hiện:
-1. Ghi nhận mốc gián đoạn theo quy tắc của kịch bản.
-2. Thực hiện quy trình phục hồi ở môi trường đã chọn.
-3. Kiểm tra dữ liệu và các phụ thuộc cần thiết.
-4. Kiểm tra xác thực, phân quyền và logging.
-5. Chạy hành trình xem và tiếp nhận yêu cầu.
-6. Ghi nhận mốc đạt toàn bộ tiêu chí tối thiểu.
-7. Đo mục tiêu phục hồi đầy đủ và xử lý tồn đọng riêng.
+Execution:
+1. Record disruption milestone per scenario rules.
+2. Execute recovery procedure in the chosen environment.
+3. Verify required data and dependencies.
+4. Verify authentication, authorization, and logging.
+5. Run request viewing and intake journeys.
+6. Record milestone meeting all minimum criteria.
+7. Measure full recovery objective and backlog handling separately.
 
-Bằng chứng:
-- Dòng thời gian và quyết định.
-- Điểm dữ liệu khôi phục.
-- Kết quả kiểm tra dữ liệu và quyền.
-- Kết quả hành trình và tải.
-- Sai lệch, công việc tồn đọng và người xử lý.
+Evidence:
+- Timeline and decisions.
+- Recovered data point.
+- Data and permission check results.
+- Journey and load results.
+- Discrepancies, backlogged jobs, and handlers.
 ```
 
-Một diễn tập chỉ đo thời gian khởi động máy chủ chưa đủ để kết luận đạt RTO của dịch vụ. Cũng không nên suy từ kết quả một kịch bản rằng mọi kiểu mất dữ liệu hoặc xâm nhập đều đã được kiểm chứng.
+A drill measuring only server startup time is insufficient to conclude the service's RTO is met. Nor extrapolate from one scenario's results that all data-loss or intrusion types have been verified.
 
-## 11. Truy vết rủi ro, yêu cầu và quyết định kiến trúc
+## 11. Tracing risks, requirements, and architectural decisions
 
-| Rủi ro | Yêu cầu | Quyết định kiến trúc cần làm rõ | Bằng chứng |
+| Risk | Requirement | Architectural decision to clarify | Evidence |
 |---|---|---|---|
-| Phụ thuộc quyền lỗi làm mở truy cập | RES-AUTH-01 | Chính sách phiên, dữ liệu quyền và hành vi từng hành động | Kiểm thử phụ thuộc lỗi và thu hồi quyền |
-| Một tổ chức chiếm hết tài nguyên | RES-LIMIT-01 | Giới hạn, cách ly và ưu tiên công việc | Kiểm thử tải theo tổ chức |
-| Mất yêu cầu đã xác nhận trong phạm vi chịu lỗi | RES-DATA-01 | Điểm ghi bền vững và cách trả biên nhận | Kiểm thử dừng tiến trình và mất phản hồi |
-| Thử lại tạo quá tải hoặc tác động trùng | RES-QUEUE-01 | Ngân sách thử lại, trạng thái và cơ chế xử lý lặp | Kiểm thử gián đoạn và phục hồi phụ thuộc |
-| Mất bằng chứng trong lúc sự cố | RES-LOG-01 | Bản ghi bền vững, quyền và giới hạn lưu đệm | Kiểm tra logging trước, trong và sau lỗi |
-| Khôi phục dịch vụ với dữ liệu hoặc quyền sai | RES-REC-01 | Miền phục hồi, kiểm tra và điều kiện mở lại | Diễn tập có kiểm chứng chức năng và bảo mật |
+| Permission dependency failure opens access | RES-AUTH-01 | Session policy, permission data, and per-action behavior | Dependency-failure and permission-revocation tests |
+| One organization consumes all resources | RES-LIMIT-01 | Limits, isolation, and job prioritization | Per-organization load tests |
+| Loss of confirmed requests within fault scope | RES-DATA-01 | Durable persistence point and receipt method | Process-stop and lost-response tests |
+| Retries cause overload or duplicate effects | RES-QUEUE-01 | Retry budget, state, and idempotency mechanism | Outage and dependency-recovery tests |
+| Evidence lost during incident | RES-LOG-01 | Durable records, permissions, and buffer limits | Logging checks before, during, and after failure |
+| Restoring service with wrong data or permissions | RES-REC-01 | Recovery domain, checks, and reopen conditions | Drills with functional and security verification |
 
-Mỗi yêu cầu cần người chịu trách nhiệm thực hiện và người xác nhận mục tiêu nghiệp vụ. Một số yêu cầu phụ thuộc nhiều nhóm; trách nhiệm phối hợp phải rõ, không chỉ ghi chung “đội vận hành”.
+Each requirement needs an implementation owner and a business-objective validator. Some requirements span multiple teams; coordination duties must be explicit rather than vaguely stating "operations team."
 
-Bằng chứng cần gắn với phiên bản mã, cấu hình, dữ liệu thử, môi trường và mô hình kịch bản. Thay đổi nhà cung cấp danh tính, cơ chế lưu trữ hoặc quyền phục hồi có thể khiến kết quả cũ cần được xem xét lại.
+Evidence must tie to code version, config, test data, environment, and scenario model. Changing identity providers, storage mechanisms, or recovery permissions may require re-evaluating previous results.
 
-## 12. Duy trì resilience trong vòng đời phát triển
+## 12. Maintaining resilience in the development lifecycle
 
-### 12.1. Khi phân tích và thiết kế
+### 12.1. During analysis and design
 
-Xác định hành trình thiết yếu, tác động, kịch bản và mức phục vụ trước khi chọn biện pháp dự phòng. Mô hình đe dọa cần bao gồm quyền quản trị, dữ liệu sao lưu và các phụ thuộc dùng chung.
+Identify essential journeys, impacts, scenarios, and service levels before choosing redundancy controls. Threat models must cover admin privileges, backup data, and shared dependencies.
 
-Những mục tiêu chưa có con số hoặc chưa xác định được bằng chứng cần được ghi thành vấn đề mở có người giải quyết.
+Objectives lacking numbers or verifiable evidence must be logged as open issues with assigned owners.
 
-### 12.2. Khi triển khai và kiểm thử
+### 12.2. During implementation and testing
 
-Đưa yêu cầu về lỗi phụ thuộc, thử lại, xử lý lặp, lưu bền vững và kiểm toán vào công việc phát triển. Rà soát cả mã và cấu hình thực tế.
+Incorporate requirements for dependency failures, retries, idempotency, durable storage, and auditing into development work. Review both code and actual configurations.
 
-Các kiểm thử lặp lại có thể được tự động hóa. Những diễn tập cần phối hợp con người, phục hồi hoặc đánh giá dữ liệu vẫn phải có kịch bản và bằng chứng phù hợp.
+Repeatable tests can be automated. Drills requiring human coordination, recovery, or data evaluation still require appropriate scenarios and evidence.
 
-### 12.3. Khi phát hành và vận hành
+### 12.3. During release and operations
 
-Trước phát hành, xác nhận cấu hình giới hạn, quyền, kênh cảnh báo, bản sao lưu và người tiếp nhận sự cố. Runbook, tức hướng dẫn thao tác vận hành, phải đủ để người được phân công thực hiện trong điều kiện áp lực.
+Before release, confirm limit configs, permissions, alert channels, backups, and incident responders. Runbooks—operational action guides—must suffice for assigned personnel to execute under pressure.
 
-Theo dõi các dấu hiệu như tuổi công việc, dung lượng lưu đệm, lỗi phụ thuộc và tình trạng diễn tập. Một cảnh báo chỉ hữu ích khi có người tiếp nhận và hành động dự kiến.
+Monitor signals such as job age, buffer capacity, dependency errors, and drill status. An alert is useful only when it has a responder and expected actions.
 
-### 12.4. Sau sự cố và khi có thay đổi
+### 12.4. Post-incident and upon changes
 
-Rút ra thay đổi cụ thể từ sự cố:
+Extract concrete changes from incidents:
 
-- Giả định nào sai hoặc chưa được kiểm tra?
-- Mục tiêu nào không đạt và ảnh hưởng là gì?
-- Kiểm soát nào bị bỏ qua trong chế độ suy giảm?
-- Quy trình nào thiếu quyền, dữ liệu hoặc thông tin liên hệ?
-- Yêu cầu, thiết kế và kịch bản kiểm chứng nào phải cập nhật?
+- Which assumptions were wrong or untested?
+- Which objectives were missed and what was the impact?
+- Which controls were bypassed in degraded mode?
+- Which procedures lacked permissions, data, or contact info?
+- Which requirements, designs, and verification scenarios must be updated?
 
-Việc thêm vùng triển khai, thay nhà cung cấp, thay chính sách giữ dữ liệu hoặc mở rộng đặc quyền đều cần đánh giá lại phạm vi chống chịu. Mức resilience phải được duy trì cùng sự thay đổi của hệ thống.
+Adding deployment zones, changing vendors, modifying data-retention policies, or expanding privileges all require re-evaluating resilience scope. Resilience levels must be maintained alongside system changes.
 
-## 13. Những sai lệch thường gặp
+## 13. Common mistakes
 
-| Sai lệch | Hậu quả | Cách điều chỉnh |
+| Mistake | Consequence | How to fix |
 |---|---|---|
-| Viết “không được gián đoạn” | Không xác định được mức đạt hoặc chi phí | Chọn kịch bản, chức năng, thời gian và giới hạn dữ liệu |
-| Chỉ tăng số bản sao ứng dụng | Vẫn cùng hỏng do quyền hoặc phụ thuộc chung | Phân tích miền lỗi và miền quyền |
-| Bỏ kiểm tra quyền khi phụ thuộc lỗi | Duy trì truy cập nhưng vi phạm bảo vệ dữ liệu | Đặc tả chế độ suy giảm theo từng hành động |
-| Thử lại vô hạn | Tăng tồn đọng và làm phụ thuộc khó phục hồi | Giới hạn thời gian, số lần, tải và tác động lặp |
-| Xác nhận trước khi dữ liệu đủ bền vững | Người dùng tin rằng yêu cầu đã được nhận nhưng dữ liệu mất | Gắn biên nhận với điểm lưu bền vững đã xác định |
-| Dùng bản sao mới nhất dù dữ liệu sai | Phục hồi nhanh nhưng đưa sai lệch trở lại | Xác minh toàn vẹn và chọn điểm phù hợp |
-| Chỉ đo thời gian khởi động | Tuyên bố phục hồi khi quyền, dữ liệu hoặc logging chưa sẵn sàng | Đo hành trình cùng điều kiện bảo mật |
-| Dùng một RPO cho mọi kịch bản | Che khuất nguy cơ phá hoại và phát hiện muộn | Tách kịch bản mất nơi phục vụ và mất toàn vẹn |
-| Có kế hoạch nhưng chưa diễn tập | Không biết thiếu khóa, quyền hay phụ thuộc nào | Diễn tập có giới hạn và giữ bằng chứng |
-| Xử lý tồn đọng ngay ở tốc độ tối đa | Làm sập hệ thống vừa phục hồi | Điều tiết tốc độ và giám sát giai đoạn mở lại |
+| Writing "must never go down" | Cannot determine passing bar or cost | Choose scenarios, functions, timings, and data limits |
+| Only increasing application replicas | Still fail together due to shared permissions or dependencies | Analyze fault domains and privilege domains |
+| Skipping permission checks on dependency error | Maintains access while violating data protection | Specify degraded modes per action |
+| Infinite retries | Grows backlogs and prevents dependency recovery | Bound time, attempts, load, and duplicate effects |
+| Confirming before data is durable enough | Users believe requests were accepted while data is lost | Tie receipts to defined durable persistence points |
+| Using newest backup despite bad data | Fast recovery yet brings corruption back | Verify integrity and select appropriate point |
+| Measuring only startup time | Claims recovery while permissions, data, or logging are unready | Measure journeys alongside security conditions |
+| Using one RPO for all scenarios | Hides corruption risk and late detection | Separate serving-loss scenarios from integrity-loss scenarios |
+| Having plans without drills | Unaware of missing keys, permissions, or dependencies | Conduct bounded drills and keep evidence |
+| Processing backlogs immediately at max speed | Crashes newly recovered systems | Throttle rate and monitor reopening phase |
 
-## 14. Bài tập áp dụng
+## 14. Practice exercise
 
-Một dịch vụ cho phép khách hàng gửi yêu cầu xuất báo cáo. API ghi yêu cầu, tác vụ nền tạo tệp, dịch vụ ngoài gửi thông báo và người dùng tải tệp qua kiểm tra quyền. Hệ thống có kho log và môi trường phục hồi riêng.
+A service allows customers to submit report-export requests. The API records requests, background jobs generate files, an external service sends notifications, and users download files via permission checks. The system has separate log storage and recovery environments.
 
-Hãy thực hiện:
+Perform the following:
 
-1. Xác định mức phục vụ thông thường và mức phục vụ tối thiểu khi suy giảm.
-2. Chọn ba kịch bản: tác vụ nền dừng, phụ thuộc danh tính lỗi và dữ liệu bị phá hoại.
-3. Đặt mục tiêu thời gian, dữ liệu và tải cho từng kịch bản; giải thích phạm vi áp dụng.
-4. Viết yêu cầu về xác thực, phân quyền, tiếp nhận bền vững, logging và phục hồi.
-5. Nêu cách xử lý khi công việc tồn đọng vượt giới hạn và khi không thể xác minh quyền.
-6. Viết tiêu chí chấp nhận cho gửi lại sau mất phản hồi và phục hồi công việc chưa hoàn tất.
-7. Chỉ ra một phụ thuộc hoặc đặc quyền dùng chung có thể làm mất tác dụng của dự phòng.
-8. Mô tả bằng chứng cần có để cho phép phục vụ trở lại và cách cập nhật yêu cầu sau diễn tập.
+1. Define normal service levels and minimum service levels when degraded.
+2. Choose three scenarios: background job halt, identity dependency failure, and data corruption.
+3. Set timing, data, and load targets for each scenario; explain applicable scope.
+4. Write requirements for authentication, authorization, durable intake, logging, and recovery.
+5. State handling when backlogs exceed limits and when permissions cannot be verified.
+6. Write acceptance criteria for resending after lost responses and recovering incomplete jobs.
+7. Identify one shared dependency or shared privilege capable of defeating redundancy.
+8. Describe evidence required to authorize resuming service and how to update requirements after drills.
 
-Đặc tả cần đủ rõ để người phát triển biết hành vi khi lỗi, người kiểm thử đo được mức đạt và người vận hành biết điều kiện chuyển chế độ, phục hồi và mở lại dịch vụ.
+Specifications must be clear enough for developers to know failure behaviors, testers to measure pass levels, and operators to know mode-transition, recovery, and service-reopening conditions.

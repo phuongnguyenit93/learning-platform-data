@@ -1,119 +1,119 @@
-# Giới hạn tần suất cấp phát và ghi nhận sự kiện an toàn
+# Rate Limiting Token Issuance and Secure Event Logging
 
-> **Module:** `SECURITY_TOKEN_SECURITY_JWT` — **Security - JSON Web Token (JWT)**. **Chương:** Cấp phát token. Bài viết áp dụng cho hệ thống JWT nói chung, không phụ thuộc ngôn ngữ lập trình, nền tảng hoặc framework.
+> **Module:** `SECURITY_TOKEN_SECURITY_JWT` — **Security - JSON Web Token (JWT)**. **Chapter:** Token Issuance. This article applies to JWT systems in general, independent of programming language, platform, or framework.
 
-## 1. Vì sao endpoint cấp phát token cần được bảo vệ?
+## 1. Why Do Token Issuance Endpoints Need Protection?
 
-Endpoint phát hành hoặc làm mới token là điểm nhạy cảm trong hệ thống xác thực và ủy quyền. Một yêu cầu thành công có thể tạo credential mới; một yêu cầu thất bại liên tục có thể tiêu tốn CPU, truy vấn identity provider, policy engine, kho khóa hoặc hệ thống lưu trạng thái. Nếu không giới hạn và giám sát phù hợp, endpoint này có thể bị lợi dụng để:
+Token issuance or renewal endpoints are sensitive points in authentication and authorization systems. A successful request can mint a new credential; continuous failed requests can consume CPU, query identity providers, policy engines, key stores, or state stores. Without proper rate limiting and monitoring, these endpoints can be abused to:
 
-- thử mật khẩu, mã OTP, client secret hoặc refresh token;
-- tạo lượng lớn JWT để gây tải cho issuer và resource server;
-- lạm dụng refresh token để duy trì quyền truy cập hoặc dò tìm trạng thái phiên;
-- khai thác endpoint cấp token làm điểm khuếch đại request tới dịch vụ phụ thuộc;
-- tạo nhiều phiên hoặc token bất thường để che giấu hành vi chiếm đoạt;
-- gây từ chối dịch vụ bằng cách khóa nhầm tài khoản hoặc làm cạn quota của người dùng khác.
+- brute-force passwords, OTP codes, client secrets, or refresh tokens;
+- mint large volumes of JWTs to overload the issuer and resource servers;
+- abuse refresh tokens to sustain access or probe session state;
+- exploit token endpoints as amplification points toward downstream dependencies;
+- create numerous anomalous sessions or tokens to mask account takeover;
+- cause denial of service by falsely locking accounts or exhausting other users' quotas.
 
-Hai biện pháp bổ trợ nhau:
+Two controls complement each other:
 
-1. **Rate limiting / abuse control:** giới hạn tốc độ và quy mô yêu cầu theo danh tính, client, nguồn truy cập, grant và tài nguyên.
-2. **Security event logging / monitoring:** ghi nhận sự kiện có cấu trúc để phát hiện bất thường, điều tra, kiểm toán và cải thiện chính sách.
+1. **Rate limiting / abuse control:** bounding request velocity and volume by identity, client, access source, grant, and resource.
+2. **Security event logging / monitoring:** recording structured events to detect anomalies, investigate incidents, audit, and tune policies.
 
-Rate limit giúp ngăn hoặc làm chậm hành vi lạm dụng; log giúp hiểu điều gì đã xảy ra. Cả hai phải được thiết kế theo rủi ro, không chỉ thêm một bộ đếm IP và ghi toàn bộ request vào file.
+Rate limits prevent or slow abuse; logs explain what happened. Both must be risk-driven, not just adding an IP counter and dumping full requests into a file.
 
-## 2. Xác định những luồng cần giới hạn
+## 2. Identifying Flows That Need Rate Limiting
 
-Không phải mọi endpoint trong hệ thống token có cùng chi phí hoặc cùng rủi ro. Cần phân loại luồng:
+Not every endpoint in a token system carries the same cost or risk. Classify flows:
 
-| Luồng | Rủi ro chính | Điều cần kiểm soát |
+| Flow | Primary Risk | Controls Needed |
 | --- | --- | --- |
-| Đăng nhập / password grant ở hệ thống legacy | Thử mật khẩu, credential stuffing | Tốc độ thử sai, nguồn truy cập, tài khoản, client, MFA |
-| Client authentication | Dò client ID/secret hoặc lạm dụng workload | Client identity, credential, nguồn và quota riêng |
-| Authorization code / đổi code | Code replay, dò code, lạm dụng callback | Client, code một lần, redirect URI, PKCE và trạng thái giao dịch |
-| Refresh token | Dò token, reuse, tạo access token liên tục | Token family/grant, client binding, rotation, reuse detection |
-| Token exchange / delegation | Mở rộng quyền hoặc chuỗi exchange bất thường | Actor, subject, audience, grant và độ sâu delegation |
-| Client credentials | Tạo token hàng loạt bằng workload | Service identity, audience, scope và quota của workload |
-| Token dùng một lần | Thử mã xác minh/reset hoặc replay | Chủ thể, mục đích, giao dịch và trạng thái đã dùng |
-| JWKS/metadata và endpoint hỗ trợ | Request flood làm tăng tải phụ thuộc | Cache, giới hạn tải và bảo vệ endpoint công khai |
+| Login / password grant in legacy systems | Password guessing, credential stuffing | Failure velocity, access source, account, client, MFA |
+| Client authentication | Probing client ID/secret or workload abuse | Client identity, credentials, source, and dedicated quota |
+| Authorization code / code exchange | Code replay, code guessing, callback abuse | Client, single-use code, redirect URI, PKCE, and transaction state |
+| Refresh token | Token probing, reuse, continuous access token minting | Token family/grant, client binding, rotation, reuse detection |
+| Token exchange / delegation | Privilege expansion or abnormal exchange chains | Actor, subject, audience, grant, and delegation depth |
+| Client credentials | Bulk token minting by workloads | Service identity, audience, scope, and workload quota |
+| Single-use tokens | Guessing verification/reset codes or replay | Subject, purpose, transaction, and used-state tracking |
+| JWKS/metadata and helper endpoints | Request floods increasing dependency load | Caching, load caps, and public endpoint protection |
 
-Rate limit phải được áp dụng ở những tầng phù hợp: gateway/edge, authorization server, dịch vụ xác thực và kho trạng thái. Một giới hạn ở gateway không thay thế kiểm soát trong issuer, vì request có thể đi qua đường nội bộ khác hoặc đến trực tiếp dịch vụ.
+Rate limits must be enforced at appropriate layers: gateway/edge, authorization server, authentication service, and state store. A gateway limit does not replace controls inside the issuer, as requests may arrive via internal paths or hit the service directly.
 
-## 3. Chọn chiều giới hạn phù hợp
+## 3. Selecting Appropriate Limiting Dimensions
 
-Một bộ đếm chỉ theo địa chỉ IP thường không đủ. Người dùng hợp lệ có thể dùng chung IP qua NAT, mạng doanh nghiệp hoặc nhà mạng; kẻ tấn công có thể phân tán request qua nhiều IP. Cần kết hợp nhiều chiều và chọn khóa dựa trên dữ liệu đã được xác minh.
+A counter keyed solely by IP address is rarely enough. Legitimate users share IPs behind NATs, corporate networks, or ISPs; attackers distribute requests across many IPs. Combine multiple dimensions and select keys based on verified data.
 
-| Chiều giới hạn | Dùng khi nào | Lưu ý |
+| Limiting Dimension | When to Use | Notes |
 | --- | --- | --- |
-| IP / network prefix | Trước xác thực, giảm flood và dò quét | Chỉ tin IP do proxy/gateway tin cậy xác định; NAT có thể tạo false positive |
-| Account / subject | Đăng nhập, MFA, refresh và thao tác theo người dùng | Chỉ dùng định danh đã chuẩn hóa; không để client tự khai subject quyết định quota |
-| Client ID | Client credentials, authorization code, token exchange | Client ID phải gắn với client đã xác thực hoặc được đăng ký |
-| Credential / key fingerprint | Phát hiện một credential bị thử hoặc lạm dụng | Không log hoặc dùng secret nguyên bản làm khóa; dùng fingerprint/HMAC có kiểm soát |
-| Session / grant / refresh family | Refresh, token exchange và phiên người dùng | Phải gắn với trạng thái grant đã xác minh |
-| Tenant / organization | Giới hạn tổng mức tiêu thụ và tránh một tenant chiếm tài nguyên | Kiểm tra membership; không tin tenant từ request |
-| Device / risk context | Khi có tín hiệu thiết bị đáng tin cậy | Không dùng fingerprint yếu làm danh tính duy nhất |
-| Endpoint / operation class | Phân biệt request rẻ và request tốn tài nguyên | Tách quota cho password verification, signing, introspection và refresh |
+| IP / network prefix | Pre-authentication, mitigating floods and scanning | Trust only IPs determined by trusted proxies/gateways; NAT can cause false positives |
+| Account / subject | Login, MFA, refresh, and user-level operations | Use only normalized identifiers; never let client-asserted subjects dictate quotas |
+| Client ID | Client credentials, authorization code, token exchange | Client ID must belong to an authenticated or registered client |
+| Credential / key fingerprint | Detecting a probed or abused credential | Never log or key with raw secrets; use controlled fingerprints/HMACs |
+| Session / grant / refresh family | Refresh, token exchange, and user sessions | Must bind to verified grant state |
+| Tenant / organization | Capping aggregate consumption and preventing noisy-neighbor exhaustion | Verify membership; do not trust request tenant blindly |
+| Device / risk context | When reliable device signals exist | Do not use weak fingerprints as sole identity |
+| Endpoint / operation class | Separating cheap requests from expensive operations | Separate quotas for password verification, signing, introspection, and refresh |
 
-### 3.1. Kết hợp quota thay vì chọn một khóa duy nhất
+### 3.1. Combining Quotas Rather Than Picking a Single Key
 
-Một yêu cầu có thể phải thỏa mãn đồng thời:
+A single request may need to satisfy simultaneously:
 
-- quota tổng cho endpoint;
-- quota theo client;
-- quota theo account/subject hoặc grant;
-- quota theo IP/network;
-- quota theo tenant;
-- quota riêng cho thao tác đắt tiền.
+- overall endpoint quota;
+- per-client quota;
+- per-account/subject or grant quota;
+- per-IP/network quota;
+- per-tenant quota;
+- dedicated quota for expensive operations.
 
-Ví dụ, một client hợp lệ không được vượt quota tổng của chính nó dù gửi từ nhiều IP; một IP gây flood không được làm mọi tài khoản sau NAT bị khóa lâu dài. Chính sách kết hợp cần có mức giới hạn và hành vi riêng cho từng chiều.
+For instance, a valid client must not exceed its own aggregate quota even if sending from multiple IPs; one flooding IP must not permanently lock out every account behind a NAT. Combined policies need distinct thresholds and behaviors per dimension.
 
-### 3.2. Không tin định danh trước khi xác thực
+### 3.2. Do Not Trust Identifiers Before Authentication
 
-Ở endpoint đăng nhập, `account_id` hoặc `username` trong request chưa phải định danh đã xác minh. Có thể dùng giá trị đã chuẩn hóa làm một chiều chống brute force, nhưng phải giới hạn độ dài, canonicalization và nguy cơ kẻ tấn công cố ý tạo nhiều khóa khác nhau. Sau khi xác thực, bổ sung quota theo subject ID ổn định.
+At a login endpoint, `account_id` or `username` in a request is not yet a verified identity. Normalized values can serve as one anti-brute-force dimension, but enforce length limits, canonicalization, and defenses against attackers generating countless distinct keys. Once authenticated, apply quotas by stable subject ID.
 
-Với client credentials, chỉ áp quota theo client ID sau khi client đã được xác thực hoặc khi ID đã được tra cứu trong registry có kiểm soát. Không cho phép gửi một client ID bất kỳ để làm tăng quota hoặc khóa client khác.
+For client credentials, enforce per-client-ID quotas only after client authentication or once the ID is validated in a controlled registry. Never let arbitrary client IDs inflate quotas or lock out other clients.
 
-## 4. Chọn thuật toán rate limiting
+## 4. Choosing a Rate-Limiting Algorithm
 
-Các thuật toán khác nhau có trade-off về độ chính xác, độ phức tạp và khả năng chịu burst.
+Different algorithms trade off accuracy, complexity, and burst tolerance.
 
-| Thuật toán | Cách hoạt động | Ưu điểm | Hạn chế |
+| Algorithm | How It Works | Advantages | Limitations |
 | --- | --- | --- | --- |
-| Fixed window | Đếm request trong từng khoảng thời gian cố định | Đơn giản, dễ triển khai | Có thể burst lớn ở ranh giới hai cửa sổ |
-| Sliding log | Lưu thời điểm từng request trong cửa sổ trượt | Chính xác theo từng request | Tốn bộ nhớ và thao tác lưu trữ |
-| Sliding window counter | Kết hợp cửa sổ hiện tại và trước đó | Gần đúng cửa sổ trượt, tiết kiệm hơn | Kết quả phụ thuộc cách ước lượng |
-| Token bucket | Token trong bucket được nạp theo tốc độ; mỗi request tiêu thụ token | Cho phép burst có giới hạn và kiểm soát tốc độ dài hạn | Cần quản lý trạng thái bucket và thời gian |
-| Leaky bucket / queue | Request được xử lý theo tốc độ thoát ổn định | Làm mượt tải | Có thể tăng độ trễ và cần quản lý hàng đợi |
+| Fixed window | Counts requests in fixed time intervals | Simple, easy to implement | Allows double bursts at window boundaries |
+| Sliding log | Stores timestamp of each request in a sliding window | Exact per-request enforcement | High memory and storage overhead |
+| Sliding window counter | Combines current and previous windows | Approximates sliding window efficiently | Accuracy depends on estimation |
+| Token bucket | Tokens replenish at steady rate; each request consumes tokens | Allows bounded bursts while capping long-term rate | Requires managing bucket state and timestamps |
+| Leaky bucket / queue | Processes requests at a steady outflow rate | Smooths load spikes | Can add latency and requires queue management |
 
-Token bucket thường là lựa chọn thực tế cho endpoint cần cho phép một lượng burst nhỏ nhưng vẫn giới hạn tốc độ trung bình. Ví dụ bucket có dung lượng 10 và nạp 1 token/giây có thể cho phép tối đa 10 request ngay khi đầy, sau đó trung bình 1 request/giây. Đây chỉ là ví dụ minh họa; giá trị thật cần được đo và điều chỉnh theo năng lực dịch vụ.
+Token bucket is often a practical choice for endpoints needing small bursts while capping average throughput. For example, a bucket with capacity 10 refilling at 1 token/second allows up to 10 requests immediately when full, then an average of 1 request/second. This is purely illustrative; real values must be measured and tuned to service capacity.
 
-### 4.1. Chọn giới hạn theo chi phí và rủi ro
+### 4.1. Setting Limits by Cost and Risk
 
-Không nên dùng cùng một quota cho mọi thao tác:
+Do not apply the same quota to every operation:
 
-- Password verification có thể tốn CPU do thuật toán băm mật khẩu.
-- MFA verification có thể gọi dịch vụ ngoài hoặc gửi thông báo.
-- Token signing có thể sử dụng HSM/KMS và bị giới hạn throughput.
-- Refresh token có thể cần đọc/ghi trạng thái, rotation và reuse detection.
-- Token exchange có thể gọi nhiều hệ thống và thực hiện policy evaluation.
+- Password verification can be CPU-intensive due to password hashing.
+- MFA verification may call external services or dispatch notifications.
+- Token signing may use HSM/KMS and face throughput limits.
+- Refresh tokens may require state reads/writes, rotation, and reuse detection.
+- Token exchange may invoke multiple systems and evaluate policies.
 
-Có thể dùng cost unit: một request đăng nhập tiêu thụ nhiều đơn vị hơn request đọc metadata; hoặc tách hẳn quota theo operation. Rate limit phải phản ánh tài nguyên bị tiêu thụ, không chỉ số lượng HTTP request.
+Cost units can be used: a login request consumes more units than a metadata read; or separate quotas can be assigned per operation. Rate limits must reflect consumed resources, not just HTTP request counts.
 
-## 5. Thiết lập ngưỡng và phản hồi khi vượt giới hạn
+## 5. Setting Thresholds and Responses When Limits Are Exceeded
 
-Ngưỡng nên được xác định từ baseline lưu lượng hợp lệ, năng lực hạ tầng, chi phí xử lý và threat model. Không có một con số chuẩn dùng cho mọi issuer.
+Thresholds should be derived from legitimate traffic baselines, infrastructure capacity, processing cost, and threat models. No single standard number fits every issuer.
 
-Một chính sách nên định nghĩa:
+A policy should define:
 
-- giới hạn burst;
-- tốc độ nạp lại hoặc cửa sổ thời gian;
-- quota theo client, subject, IP, tenant và operation;
-- mức tăng cường khi có tín hiệu rủi ro;
-- thời gian cooldown và điều kiện phục hồi;
-- ngoại lệ có kiểm soát cho workload quan trọng;
-- cách phản hồi, ghi log và cảnh báo.
+- burst limit;
+- refill rate or time window;
+- quotas by client, subject, IP, tenant, and operation;
+- tightening rules when risk signals appear;
+- cooldown duration and recovery conditions;
+- controlled exceptions for critical workloads;
+- response format, logging, and alerting.
 
-Khi vượt giới hạn, endpoint thường trả HTTP `429 Too Many Requests` và có thể kèm `Retry-After` cho biết thời điểm client nên thử lại. Response không nên tiết lộ thông tin nhạy cảm như tài khoản có tồn tại, trạng thái khóa nội bộ hoặc ngưỡng chống gian lận cụ thể.
+When limits are exceeded, endpoints typically return HTTP `429 Too Many Requests`, optionally with `Retry-After` indicating when the client should retry. Responses must not leak sensitive details such as whether an account exists, internal lock states, or exact anti-fraud thresholds.
 
-Ví dụ response:
+Example response:
 
 ~~~http
 HTTP/1.1 429 Too Many Requests
@@ -127,103 +127,103 @@ Cache-Control: no-store
 }
 ~~~
 
-Giá trị 30 giây chỉ là minh họa. Thời gian thực tế có thể là số giây hoặc HTTP-date theo định dạng được hỗ trợ. Không trả `Retry-After` quá dài hoặc quá ngắn một cách tùy tiện; cần đồng bộ với cơ chế cooldown.
+The 30-second value is illustrative. Actual values can be seconds or an HTTP-date in a supported format. Never return arbitrarily long or short `Retry-After` values; keep them aligned with cooldown mechanisms.
 
-### 5.1. Không tạo điều kiện cho account lockout DoS
+### 5.1. Avoid Enabling Account Lockout DoS
 
-Nếu chỉ cần gửi nhiều request tới một username để khóa tài khoản, kẻ tấn công có thể cố tình làm người dùng hợp lệ mất quyền đăng nhập. Cần cân nhắc:
+If merely sending many requests for a username locks an account, an attacker can deliberately lock legitimate users out. Consider:
 
-- giới hạn theo nhiều chiều, không chỉ account;
-- dùng progressive delay hoặc yêu cầu MFA/challenge theo rủi ro;
-- tránh khóa cứng tài khoản chỉ dựa trên số lần request từ nguồn không đáng tin;
-- giữ thông báo lỗi bên ngoài chung, tránh xác nhận tài khoản có tồn tại;
-- có cơ chế phục hồi và hỗ trợ người dùng hợp lệ;
-- phát hiện nhiều tài khoản bị thử từ một nguồn và một tài khoản bị thử từ nhiều nguồn.
+- limiting across multiple dimensions, not account alone;
+- using progressive delays or risk-based MFA/challenges;
+- avoiding hard account locks solely from unverified-source request counts;
+- keeping external error messages generic to avoid confirming account existence;
+- providing recovery and support paths for legitimate users;
+- detecting credential spraying (many accounts probed from one source) and distributed brute force (one account probed from many sources).
 
-Rate limit nên làm giảm khả năng brute force mà không trở thành công cụ từ chối dịch vụ đối với nạn nhân.
+Rate limiting should hinder brute-force attacks without becoming a denial-of-service weapon against victims.
 
-## 6. Triển khai rate limit trong hệ thống phân tán
+## 6. Implementing Rate Limits in Distributed Systems
 
-Nếu issuer chạy nhiều instance, bộ đếm trong bộ nhớ từng instance có thể bị vượt qua bằng cách phân tán request. Ví dụ mỗi node cho phép 10 request/phút; với 5 node, client có thể nhận tổng cộng 50 request/phút nếu không có điều phối chung.
+If an issuer runs multiple instances, per-instance in-memory counters can be bypassed by distributing requests. For example, if each node allows 10 requests/minute across 5 nodes, a client could achieve 50 requests/minute without shared coordination.
 
-Các lựa chọn:
+Options:
 
-- kho trạng thái dùng chung với thao tác tăng/kiểm tra nguyên tử;
-- gateway phân phối quota tập trung;
-- phân vùng quota theo client/tenant và cấp lease có giới hạn cho từng node;
-- thuật toán approximate counter khi yêu cầu cho phép sai số;
-- kết hợp local limiter để bảo vệ tức thời và global limiter để bảo vệ quota tổng.
+- shared state store with atomic increment/check operations;
+- gateway enforcing centralized quota distribution;
+- partitioning quotas per client/tenant and granting bounded leases to each node;
+- approximate counter algorithms when slight inaccuracy is acceptable;
+- combining local limiters for immediate protection and global limiters for aggregate quotas.
 
-### 6.1. Tính nguyên tử và đồng hồ
+### 6.1. Atomicity and Clocks
 
-Cập nhật bộ đếm phải tránh race condition. Hai request đồng thời không được cùng đọc quota còn một lượt rồi cả hai đều được chấp nhận. Token bucket cần cập nhật số token và timestamp theo thao tác nguyên tử hoặc script giao dịch phù hợp.
+Counter updates must avoid race conditions. Two concurrent requests must not both read 1 remaining unit and both be accepted. Token buckets must update token counts and timestamps via atomic operations or appropriate transactional scripts.
 
-Trong môi trường phân tán:
+In distributed environments:
 
-- dùng nguồn thời gian nhất quán hoặc thời gian do kho trạng thái cung cấp;
-- xử lý clock drift và reset counter;
-- đặt TTL cho key bộ đếm để tránh tăng trưởng vô hạn;
-- bảo vệ kho rate limit khỏi request flood và truy cập trái phép;
-- xử lý cache eviction, failover và partition theo chính sách;
-- không dùng một khóa toàn cục duy nhất gây hot key nếu tải lớn.
+- use a consistent time source or timestamps provided by the state store;
+- handle clock drift and counter resets;
+- set TTLs on counter keys to prevent unbounded growth;
+- protect the rate-limit store from request floods and unauthorized access;
+- handle cache eviction, failover, and network partitions per policy;
+- avoid a single global key creating hot-key bottlenecks under heavy load.
 
-### 6.2. Fail-open hay fail-closed?
+### 6.2. Fail-Open or Fail-Closed?
 
-Nếu kho rate limit không truy cập được, hệ thống phải có chính sách theo loại endpoint:
+If the rate-limit store becomes unreachable, the system needs an endpoint-specific policy:
 
-| Endpoint / rủi ro | Hướng xử lý thường phù hợp |
+| Endpoint / Risk | Typical Appropriate Handling |
 | --- | --- |
-| Endpoint công khai, chi phí thấp | Có thể dùng local fallback có giới hạn và cảnh báo |
-| Password/MFA verification | Ưu tiên bảo vệ tài nguyên xác thực; tránh bỏ toàn bộ giới hạn |
-| Token issuance quyền cao | Cân nhắc từ chối tạm thời hoặc giới hạn chặt khi không kiểm tra được quota |
-| Refresh token / reuse detection | Không bỏ qua kiểm tra bảo mật bắt buộc chỉ để duy trì tính sẵn sàng |
-| Metadata công khai đã cache | Có thể phục vụ từ cache theo chính sách |
+| Public, low-cost endpoint | Bounded local fallback with alerting may be used |
+| Password/MFA verification | Prioritize protecting auth resources; avoid dropping all limits |
+| High-privilege token issuance | Consider temporary rejection or strict caps when quotas cannot be checked |
+| Refresh token / reuse detection | Never skip mandatory security checks solely for availability |
+| Cached public metadata | Can be served from cache per policy |
 
-Không có một lựa chọn fail-open/fail-closed áp dụng cho mọi trường hợp. Quyết định phải dựa trên thiệt hại nếu bỏ qua giới hạn, thời gian outage, khả năng fallback và yêu cầu sẵn sàng. Nếu dùng local fallback, cần giới hạn tổng mức cho phép để nhiều node không cộng dồn thành quota lớn ngoài dự kiến.
+No single fail-open/fail-closed choice fits every scenario. Decisions must weigh the harm of bypassing limits, outage duration, fallback capability, and availability requirements. When using local fallbacks, bound per-node allowances so multiple nodes do not sum to an unexpectedly high aggregate quota.
 
-## 7. Progressive throttling và phát hiện hành vi bất thường
+## 7. Progressive Throttling and Anomaly Detection
 
-Rate limiting có thể thích ứng theo mức rủi ro thay vì chỉ dùng một ngưỡng cố định:
+Rate limiting can adapt to risk levels instead of relying solely on static thresholds:
 
-- tăng delay sau nhiều lần xác thực thất bại;
-- yêu cầu MFA hoặc challenge bổ sung khi có tín hiệu bất thường;
-- hạ quota cho client có tỷ lệ lỗi cao hoặc hành vi khác baseline;
-- giới hạn refresh khi phát hiện reuse hoặc nhiều thiết bị/địa điểm bất thường;
-- tạm dừng client credential có dấu hiệu bị lộ;
-- tăng giám sát khi có nhiều request tới nhiều account hoặc nhiều audience trong thời gian ngắn.
+- increase delays after repeated authentication failures;
+- require MFA or additional challenges when anomaly signals appear;
+- lower quotas for clients with high error rates or behavior deviating from baseline;
+- restrict refreshes when reuse or abnormal devices/locations are detected;
+- temporarily suspend client credentials showing signs of compromise;
+- heighten monitoring when rapid requests hit many accounts or many audiences.
 
-Tín hiệu có thể bao gồm số lần thất bại, tốc độ, phân bố IP/network, client, thiết bị đã xác minh, tỷ lệ refresh, số grant được tạo, phạm vi audience/scope và các sự kiện thu hồi. Tín hiệu phải được diễn giải trong bối cảnh; ví dụ nhiều người dùng cùng IP ở văn phòng không tự động là tấn công.
+Signals can include failure counts, velocity, IP/network distribution, client, verified devices, refresh ratios, grant creation counts, audience/scope breadth, and revocation events. Signals must be interpreted in context; for example, many users sharing an office IP is not automatically an attack.
 
-Không nên để một mô hình rủi ro tự động khóa tài khoản hàng loạt mà không có ngưỡng, audit và cơ chế phục hồi. Với hành động có ảnh hưởng lớn, cần policy rõ ràng và có thể cần phê duyệt/điều tra.
+Never let a risk model automatically mass-lock accounts without thresholds, audits, and recovery mechanisms. High-impact actions require clear policies and potentially review/investigation.
 
-## 8. Ghi nhận sự kiện an toàn trong quy trình token
+## 8. Secure Event Logging in Token Workflows
 
-Log bảo mật cần cho biết ai/điều gì đã yêu cầu token, quyết định ra sao, vì sao bị từ chối và token được cấp trong ngữ cảnh nào. Không phải mọi request đều cần ghi toàn bộ dữ liệu; cần phân loại sự kiện.
+Security logs should show who/what requested a token, what decision was made, why it was denied, and in what context a token was issued. Not every request needs full data logged; categorize events.
 
-| Sự kiện | Trường hợp ghi nhận |
+| Event | When to Record |
 | --- | --- |
-| Token issuance attempt | Có yêu cầu cấp token mới |
-| Token issuance success | Issuer đã ký và trả token |
-| Token issuance denied | Xác thực, client, grant, policy hoặc rate limit từ chối |
-| Authentication failure | Bằng chứng xác thực không hợp lệ |
-| Rate limit exceeded | Vượt quota theo một chiều được xác định |
-| Refresh success / denied | Refresh được chấp nhận hoặc từ chối |
-| Refresh token reuse detected | Token đã rotation bị sử dụng lại |
-| Grant/session revoked | Grant hoặc phiên bị thu hồi |
-| Scope/audience denied | Yêu cầu vượt quyền hoặc resource không được phép |
-| Signing/key error | KMS/HSM hoặc khóa ký gặp lỗi |
-| Suspicious issuance pattern | Mẫu phát hành bất thường được phát hiện |
-| Configuration/policy change | Thay đổi quota, issuer, scope hoặc chính sách phát hành |
+| Token issuance attempt | A new token request is received |
+| Token issuance success | Issuer signed and returned a token |
+| Token issuance denied | Authentication, client, grant, policy, or rate limit rejected |
+| Authentication failure | Authentication evidence was invalid |
+| Rate limit exceeded | Quota exceeded on an identified dimension |
+| Refresh success / denied | Refresh was accepted or rejected |
+| Refresh token reuse detected | A rotated token was used again |
+| Grant/session revoked | Grant or session was revoked |
+| Scope/audience denied | Over-privileged request or disallowed resource |
+| Signing/key error | KMS/HSM or signing key encountered an error |
+| Suspicious issuance pattern | Anomalous issuance pattern detected |
+| Configuration/policy change | Quota, issuer, scope, or issuance policy modified |
 
-Nên phân biệt:
+Distinguish:
 
-- **Audit log:** bằng chứng về hành động và quyết định quan trọng, cần tính toàn vẹn và khả năng truy vết.
-- **Security telemetry:** số liệu và tín hiệu để phát hiện hành vi bất thường, thường được tổng hợp theo thời gian.
-- **Application/debug log:** hỗ trợ xử lý lỗi vận hành; không nên dùng thay audit log cho quyết định bảo mật.
+- **Audit log:** evidence of critical actions and decisions, requiring integrity and traceability.
+- **Security telemetry:** metrics and signals for anomaly detection, typically aggregated over time.
+- **Application/debug log:** aids operational troubleshooting; should not replace audit logs for security decisions.
 
-## 9. Thiết kế cấu trúc security event
+## 9. Designing Security Event Structure
 
-Log nên là sự kiện có cấu trúc, dễ lọc và liên kết giữa các thành phần. Ví dụ:
+Logs should be structured events that are easy to filter and correlate across components. Example:
 
 ~~~json
 {
@@ -245,198 +245,197 @@ Log nên là sự kiện có cấu trúc, dễ lọc và liên kết giữa các
 }
 ~~~
 
-Đây là ví dụ schema nội bộ, không phải định dạng bắt buộc. Các trường có thể thay đổi theo chính sách quyền riêng tư và hệ thống logging.
+This is an illustrative internal schema, not a mandatory format. Fields may vary per privacy policies and logging systems.
 
-Những nguyên tắc thiết kế:
+Design principles:
 
-- dùng event name và reason code ổn định, có tài liệu;
-- timestamp ở UTC và có độ chính xác phù hợp;
-- ghi correlation/request ID để nối sự kiện giữa gateway, issuer và dịch vụ phụ thuộc;
-- ghi client, issuer, audience, grant và kết quả ở mức cần thiết;
-- lưu scope yêu cầu và scope được cấp khi phục vụ audit, nhưng tránh log nội dung nhạy cảm không cần thiết;
-- phân biệt lý do từ chối nội bộ với thông báo lỗi chung trả cho client;
-- ghi dimension bị giới hạn mà không tiết lộ ngưỡng bí mật hoặc quy tắc chống gian lận.
+- use stable, documented event names and reason codes;
+- record timestamps in UTC with appropriate precision;
+- log correlation/request IDs to link events across gateway, issuer, and dependencies;
+- record client, issuer, audience, grant, and outcome at necessary detail;
+- log requested and granted scopes for audit while avoiding unnecessary sensitive content;
+- separate internal denial reasons from generic error messages returned to clients;
+- record the rate-limiting dimension without leaking secret thresholds or anti-fraud rules.
 
-### 9.1. Ghi nhận sự kiện thành công và thất bại
+### 9.1. Logging Both Successes and Failures
 
-Không chỉ log lỗi. Sự kiện thành công giúp xác định hành vi phát hành bất thường, chẳng hạn một client tạo nhiều token mới hoặc một subject nhận token cho nhiều audience trong thời gian ngắn.
+Do not log only failures. Success events help spot abnormal issuance behavior, such as one client minting many new tokens or one subject obtaining tokens for numerous audiences in a short window.
 
-Tuy nhiên, ghi mọi request ở mức chi tiết có thể tạo lượng log lớn. Có thể kết hợp:
+However, logging every request in full detail can generate huge log volumes. Combine:
 
-- audit đầy đủ cho phát hành thành công, thu hồi, thay đổi policy và sự kiện đặc quyền;
-- log đầy đủ các quyết định bị từ chối quan trọng;
-- metric tổng hợp cho lưu lượng thông thường;
-- sampling có kiểm soát cho debug/telemetry, nhưng không làm mất các sự kiện audit bắt buộc.
+- full audit logging for successful issuances, revocations, policy changes, and privileged events;
+- full logging for significant denial decisions;
+- aggregated metrics for normal traffic;
+- controlled sampling for debug/telemetry without dropping mandatory audit events.
 
-Không sampling các sự kiện quan trọng như refresh reuse, signing key compromise hoặc policy change nếu chúng cần được lưu đầy đủ.
+Never sample critical events such as refresh reuse, signing key compromise, or policy changes when full retention is required.
 
-## 10. Không ghi token, secret hoặc dữ liệu xác thực nguyên vẹn
+## 10. Never Log Raw Tokens, Secrets, or Authentication Credentials
 
-Một lỗi nghiêm trọng là log request/response nguyên bản ở endpoint token. Access token, refresh token, authorization code, client secret, password, OTP, private key hoặc proof có thể được sử dụng lại nếu bị lộ.
+A serious mistake is logging raw requests/responses at token endpoints. Access tokens, refresh tokens, authorization codes, client secrets, passwords, OTPs, private keys, or proofs can be replayed if exposed.
 
-Không ghi các dữ liệu sau vào log thông thường:
+Do not write the following into standard logs:
 
-- JWT nguyên vẹn hoặc chuỗi bearer authorization;
-- refresh token và token exchange input;
-- mật khẩu, OTP, recovery code;
-- client secret, API key, private key hoặc secret HMAC;
-- authorization code, PKCE verifier;
-- toàn bộ payload có dữ liệu cá nhân hoặc thông tin nghiệp vụ nhạy cảm;
-- header/cookie có session credential.
+- raw JWTs or bearer authorization strings;
+- refresh tokens and token exchange inputs;
+- passwords, OTPs, recovery codes;
+- client secrets, API keys, private keys, or HMAC secrets;
+- authorization codes, PKCE verifiers;
+- full payloads containing personal data or sensitive business details;
+- headers/cookies containing session credentials.
 
-Thay thế bằng:
+Replace them with:
 
-- định danh subject đã giả danh hóa (pseudonymized) hoặc ID nội bộ được phép;
-- fingerprint/HMAC của credential nếu thật sự cần correlation, với khóa HMAC quản lý riêng;
-- `jti` hoặc token reference khi có nhu cầu audit và chính sách cho phép;
-- reason code thay cho raw exception chứa dữ liệu nhạy cảm;
-- scope/audience ở mức cần thiết để phân tích quyền.
+- pseudonymized subject identifiers or permitted internal IDs;
+- credential fingerprints/HMACs if correlation is truly necessary, using a separately managed HMAC key;
+- `jti` or token reference when needed for audit and permitted by policy;
+- reason codes instead of raw exceptions containing sensitive data;
+- scopes/audiences at the granularity needed for privilege analysis.
 
-Nếu cần lưu fingerprint token, không dùng hash yếu hoặc một giá trị có thể bị dò offline khi token có entropy thấp; nên dùng HMAC với khóa riêng được bảo vệ và giới hạn quyền truy cập. Không bao giờ ghi token để “debug cho dễ”.
+If storing token fingerprints, never use weak hashes or values susceptible to offline guessing when tokens have low entropy; use HMAC with a protected secret key and restricted access. Never log tokens "to make debugging easier."
 
-### 10.1. Chống log injection và rò rỉ
+### 10.1. Preventing Log Injection and Leakage
 
-Dữ liệu như username, client name, user-agent hoặc error description có thể chứa newline, delimiter hay chuỗi điều khiển. Trước khi log:
+Data such as username, client name, user-agent, or error descriptions can contain newlines, delimiters, or control characters. Before logging:
 
-- serialize theo định dạng có cấu trúc thay vì ghép chuỗi;
-- escape ký tự điều khiển;
-- giới hạn chiều dài field;
-- loại bỏ hoặc che thông tin không cần thiết;
-- không đưa raw exception/stack trace có secret vào event;
-- không để dữ liệu client điều khiển event type, severity hoặc audit identity.
+- serialize in a structured format rather than concatenating strings;
+- escape control characters;
+- enforce field length limits;
+- strip or redact unnecessary details;
+- never put raw exceptions/stack traces containing secrets into events;
+- never let client data control event type, severity, or audit identity.
 
-## 11. Bảo vệ kho log và thời gian lưu
+## 11. Protecting Log Stores and Retention Periods
 
-Log bảo mật có giá trị điều tra nhưng cũng là mục tiêu có thể chứa dữ liệu nhạy cảm. Cần bảo vệ cả tính bí mật, toàn vẹn và khả dụng:
+Security logs hold high investigative value yet are also targets that may contain sensitive data. Protect confidentiality, integrity, and availability:
 
-- phân quyền đọc/ghi theo vai trò; dịch vụ phát hành chỉ được ghi, không tự sửa/xóa audit đã gửi;
-- truyền log qua kênh xác thực và mã hóa;
-- dùng storage có kiểm soát sửa/xóa, append-only hoặc cơ chế tamper-evident khi phù hợp;
-- đồng bộ thời gian hệ thống để ghép chuỗi sự kiện;
-- backup và kiểm tra khả năng khôi phục;
-- đặt retention theo mục đích, pháp lý, quyền riêng tư và nhu cầu điều tra;
-- xóa hoặc tổng hợp dữ liệu khi hết thời hạn lưu;
-- giám sát việc log pipeline bị dừng, trễ hoặc mất sự kiện.
+- enforce role-based read/write permissions; the issuance service should only write, never modify/delete emitted audit records;
+- transmit logs over authenticated and encrypted channels;
+- use storage with edit/delete controls, append-only logs, or tamper-evident mechanisms where appropriate;
+- synchronize system clocks to correlate event sequences;
+- back up logs and test restoration capability;
+- set retention per purpose, legal, privacy, and investigative requirements;
+- delete or aggregate data once retention expires;
+- monitor for log pipeline stalls, lag, or dropped events.
 
-Không giữ log vô thời hạn chỉ vì có thể hữu ích trong tương lai. Dữ liệu định danh và địa chỉ mạng cần được bảo vệ, giới hạn người truy cập và lưu trong thời gian cần thiết.
+Do not retain logs indefinitely merely because they might be useful someday. Identifiers and network addresses must be protected, access-restricted, and retained only as long as necessary.
 
-### 11.1. Đảm bảo sự kiện không bị mất khi phát hành
+### 11.1. Ensuring Events Are Not Lost During Issuance
 
-Có thể xảy ra tình huống issuer ký token thành công nhưng hệ thống audit không ghi được sự kiện, hoặc audit ghi thành công nhưng response trả token thất bại. Cần định nghĩa mức bảo đảm:
+Situations can occur where the issuer signs a token successfully but the audit system fails to record the event, or the audit succeeds while returning the token fails. Define assurance guarantees:
 
-- Với sự kiện bắt buộc cho kiểm toán, cân nhắc transactional outbox hoặc hàng đợi bền vững để tránh mất event giữa các bước.
-- Nếu không thể ghi audit bắt buộc, chính sách có thể yêu cầu dừng phát hành hoặc chuyển sang trạng thái degraded có kiểm soát.
-- Không để logging outage làm sập toàn bộ hệ thống nếu sự kiện chỉ là telemetry không bắt buộc; có thể buffer và cảnh báo.
-- Gắn event với request/correlation ID và trạng thái phát hành, tránh ghi hai sự kiện thành công cho một token do retry.
-- Không lưu token nguyên vẹn trong outbox hoặc message queue.
+- For audit-mandatory events, consider a transactional outbox or durable queue to avoid dropping events between steps.
+- If mandatory audits cannot be written, policy may require halting issuance or entering a controlled degraded state.
+- Do not let a logging outage bring down the entire system for non-mandatory telemetry; buffer and alert instead.
+- Tag events with request/correlation IDs and issuance outcomes to avoid recording two success events for one token on retries.
+- Never store raw tokens inside outboxes or message queues.
 
-Cách xử lý phụ thuộc yêu cầu tuân thủ và mức rủi ro. Phải quyết định rõ sự kiện nào là bắt buộc, sự kiện nào có thể trì hoãn và cách phục hồi khi pipeline trở lại.
+Handling depends on compliance requirements and risk level. Explicitly decide which events are mandatory, which can be deferred, and how to recover when the pipeline returns.
 
-## 12. Metrics, cảnh báo và phản ứng
+## 12. Metrics, Alerting, and Response
 
-Log chỉ hữu ích khi có khả năng phát hiện và hành động. Nên theo dõi các metric tổng hợp:
+Logs are useful only when paired with detection and action. Track aggregated metrics:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| Token issuance requests / success / denied | Lưu lượng và tỷ lệ quyết định |
-| Rate limit hits theo dimension | Chiều quota thường xuyên bị vượt |
-| Authentication failure rate | Tín hiệu brute force hoặc credential stuffing |
-| Refresh requests / reuse detected | Hành vi refresh bất thường |
-| Tokens per client / subject / audience | Phát hiện client hoặc subject tạo token bất thường |
-| Scope/audience denial rate | Phát hiện yêu cầu vượt quyền hoặc cấu hình sai |
-| Signing latency / KMS errors | Tình trạng khóa và năng lực ký |
-| Rate-limit store latency/errors | Khả năng thực thi giới hạn |
-| Audit pipeline lag/drop | Nguy cơ mất dữ liệu điều tra |
-| 429 rate and Retry-After | Tác động của throttling tới client |
+| Token issuance requests / success / denied | Traffic volume and decision ratios |
+| Rate limit hits by dimension | Quota dimensions frequently exceeded |
+| Authentication failure rate | Signals of brute force or credential stuffing |
+| Refresh requests / reuse detected | Abnormal refresh behavior |
+| Tokens per client / subject / audience | Detecting clients or subjects minting abnormal token volumes |
+| Scope/audience denial rate | Detecting over-privileged requests or misconfigurations |
+| Signing latency / KMS errors | Key health and signing capacity |
+| Rate-limit store latency/errors | Ability to enforce limits |
+| Audit pipeline lag/drop | Risk of losing investigative data |
+| 429 rate and Retry-After | Impact of throttling on clients |
 
-Tránh dùng subject ID, token ID hoặc IP làm label có cardinality rất cao trong metric thời gian thực. Dùng log/event để tra cứu chi tiết và metric tổng hợp theo client class, endpoint, region hoặc reason code.
+Avoid using subject IDs, token IDs, or IPs as high-cardinality labels in real-time metrics. Use logs/events for detailed lookup and aggregate metrics by client class, endpoint, region, or reason code.
 
-### 12.1. Tín hiệu cảnh báo ví dụ
+### 12.1. Example Alert Signals
 
-- Tỷ lệ xác thực thất bại tăng đột biến ở một client hoặc network.
-- Một client phát hành token nhanh hơn baseline hoặc cho quá nhiều audience.
-- Refresh token reuse xảy ra nhiều lần hoặc trên nhiều subject.
-- Nhiều account bị thử từ cùng một nguồn.
-- Một account bị thử từ nhiều nguồn phân tán.
-- Tỷ lệ 429 tăng bất thường sau một lần thay đổi cấu hình.
-- KMS/HSM lỗi hoặc signing latency tăng cao.
-- Audit event bị mất, trễ hoặc không thể truy cập.
+- Sudden spike in authentication failure rate for a client or network.
+- A client issuing tokens faster than baseline or across too many audiences.
+- Repeated refresh token reuse or reuse across multiple subjects.
+- Many accounts probed from a single source.
+- One account probed from many distributed sources.
+- Abnormal jump in 429 rates after a configuration change.
+- KMS/HSM errors or elevated signing latency.
+- Dropped, delayed, or inaccessible audit events.
 
-Alert phải có ngưỡng, thời gian duy trì, mức độ nghiêm trọng và người/nhóm chịu trách nhiệm. Không cảnh báo mỗi lần 429 đơn lẻ; cần phát hiện xu hướng và mức tác động.
+Alerts must have thresholds, sustained durations, severity levels, and assigned owners. Do not alert on every isolated 429; detect trends and impact.
 
-### 12.2. Quy trình phản ứng sự cố
+### 12.2. Incident Response Process
 
-Khi phát hiện lạm dụng:
+When abuse is detected:
 
-1. Xác định endpoint, client, subject/grant và chiều quota bị ảnh hưởng.
-2. Phân biệt lỗi client hợp lệ, cấu hình sai và hành vi tấn công.
-3. Tăng giới hạn bảo vệ hoặc áp dụng progressive throttling theo chính sách.
-4. Nếu credential/grant bị xâm phạm, thu hồi hoặc vô hiệu hóa theo phạm vi; không chỉ tăng rate limit.
-5. Bảo toàn audit event và log liên quan; kiểm tra xem token đã phát hành có bị sử dụng trái phép không.
-6. Khôi phục quyền truy cập cho người dùng hợp lệ bị ảnh hưởng bởi false positive.
-7. Điều chỉnh chính sách, cập nhật baseline và ghi lại kết quả xử lý.
+1. Identify affected endpoints, clients, subjects/grants, and quota dimensions.
+2. Distinguish legitimate client bugs, misconfigurations, and malicious attacks.
+3. Tighten protective limits or apply progressive throttling per policy.
+4. If credentials/grants are compromised, revoke or disable them at the appropriate scope; do not rely solely on raising rate limits.
+5. Preserve audit events and related logs; investigate whether issued tokens were used unauthorizedly.
+6. Restore access for legitimate users affected by false positives.
+7. Tune policies, update baselines, and document remediation outcomes.
 
-Không khóa hàng loạt tài khoản hoặc client chỉ dựa trên một IP chung. Hành động phải có phạm vi, thời hạn và khả năng hoàn tác.
+Never mass-lock accounts or clients solely based on a shared IP. Actions must be scoped, time-bounded, and reversible.
 
-## 13. Quy trình tham khảo cho endpoint phát hành token
+## 13. Reference Workflow for Token Issuance Endpoints
 
 ~~~mermaid
 flowchart TD
-    A["Nhận yêu cầu token"] --> B["Kiểm tra quota tổng / IP / endpoint"]
-    B --> C{"Vượt giới hạn?"}
-    C -- "Có" --> L["Ghi rate_limit_exceeded"]
-    L --> R["Trả 429 / Retry-After"]
-    C -- "Không" --> D["Xác thực client và bằng chứng"]
-    D --> E["Áp dụng quota subject / client / grant"]
-    E --> F{"Được phép tiếp tục?"}
-    F -- "Không" --> G["Ghi authentication/policy denial"]
-    G --> H["Trả lỗi chung theo giao thức"]
-    F -- "Có" --> I["Đánh giá grant, scope, audience và rủi ro"]
-    I --> J{"Policy cho phép phát hành?"}
-    J -- "Không" --> G
-    J -- "Có" --> K["Ký token và ghi issuance event"]
-    K --> M["Trả token qua kênh an toàn"]
+    A["Receive token request"] --> B["Check aggregate / IP / endpoint quotas"]
+    B --> C{"Limit exceeded?"}
+    C -- "Yes" --> L["Log rate_limit_exceeded"]
+    L --> R["Return 429 / Retry-After"]
+    C -- "No" --> D["Authenticate client and evidence"]
+    D --> E["Apply subject / client / grant quotas"]
+    E --> F{"Permitted to proceed?"}
+    F -- "No" --> G["Log authentication/policy denial"]
+    G --> H["Return generic protocol error"]
+    F -- "Yes" --> I["Evaluate grant, scope, audience, and risk"]
+    I --> J{"Policy permits issuance?"}
+    J -- "No" --> G
+    J -- "Yes" --> K["Sign token and log issuance event"]
+    K --> M["Return token via secure channel"]
 ~~~
 
-Luồng thực tế có thể ghi nhận attempt trước khi xác thực, sau đó ghi outcome. Các sự kiện cần cùng correlation ID để ghép được một giao dịch. Quota theo subject chỉ nên dùng sau khi subject đã được xác minh; quota IP/client ở tầng trước có thể bảo vệ dịch vụ trước khi xác thực.
+Actual flows may log attempts before authentication, then log outcomes. Events must share a correlation ID to reconstruct a single transaction. Subject quotas should apply only after the subject is verified; earlier IP/client quotas can shield services prior to authentication.
 
-## 14. Checklist triển khai
+## 14. Implementation Checklist
 
 **Rate limiting:**
 
-- [ ] Đã phân loại endpoint theo chi phí và mức rủi ro.
-- [ ] Có giới hạn tổng, client, subject/grant, IP và tenant phù hợp.
-- [ ] Không dùng định danh chưa xác minh làm nguồn quyết định quota đặc quyền.
-- [ ] Chọn thuật toán phù hợp burst, throughput và độ chính xác.
-- [ ] Bộ đếm phân tán có cập nhật nguyên tử và TTL.
-- [ ] Có phản hồi 429/Retry-After rõ ràng, không lộ thông tin nhạy cảm.
-- [ ] Có kiểm soát account lockout DoS và false positive.
-- [ ] Có chính sách fail-open/fail-closed theo endpoint.
-- [ ] Có progressive throttling và cơ chế phục hồi.
-- [ ] Kiểm thử đồng thời, nhiều node, cache failure và retry.
+- [ ] Endpoints classified by cost and risk level.
+- [ ] Appropriate aggregate, client, subject/grant, IP, and tenant limits configured.
+- [ ] Unverified identifiers are not used to dictate privileged quotas.
+- [ ] Algorithm chosen to fit burst, throughput, and accuracy needs.
+- [ ] Distributed counters use atomic updates and TTLs.
+- [ ] Clear 429/Retry-After responses without leaking sensitive information.
+- [ ] Controls in place for account lockout DoS and false positives.
+- [ ] Endpoint-specific fail-open/fail-closed policies defined.
+- [ ] Progressive throttling and recovery mechanisms implemented.
+- [ ] Tested under concurrency, multiple nodes, cache failures, and retries.
 
 **Security event logging:**
 
-- [ ] Có event schema và reason code ổn định.
-- [ ] Ghi nhận attempt, success, denial, refresh, reuse, revoke và key/policy events phù hợp.
-- [ ] Có correlation ID và timestamp UTC.
-- [ ] Không log JWT, refresh token, password, OTP, client secret hoặc private key.
-- [ ] Có pseudonymization, redaction và giới hạn kích thước field.
-- [ ] Chống log injection.
-- [ ] Kho log có kiểm soát truy cập, toàn vẹn, backup và retention.
-- [ ] Có cảnh báo khi log pipeline lỗi hoặc mất event.
-- [ ] Có dashboard/alert cho issuance, 429, auth failure, refresh reuse và signing errors.
-- [ ] Có quy trình điều tra, thu hồi và khôi phục sau false positive.
+- [ ] Stable event schema and reason codes defined.
+- [ ] Attempt, success, denial, refresh, reuse, revoke, and key/policy events logged appropriately.
+- [ ] Correlation IDs and UTC timestamps included.
+- [ ] Never log JWTs, refresh tokens, passwords, OTPs, client secrets, or private keys.
+- [ ] Pseudonymization, redaction, and field size limits applied.
+- [ ] Log injection prevented.
+- [ ] Log store enforces access control, integrity, backups, and retention.
+- [ ] Alerts configured for log pipeline failures or dropped events.
+- [ ] Dashboards/alerts cover issuance, 429s, auth failures, refresh reuse, and signing errors.
+- [ ] Investigation, revocation, and false-positive recovery processes documented.
 
-## 15. Tài liệu tham khảo
+## 15. References
 
-- [RFC 6749 — The OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749): endpoint token, grant và response lỗi OAuth.
-- [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700): bảo vệ authorization server, refresh token và các luồng OAuth.
-- [RFC 6585 — Additional HTTP Status Codes](https://www.rfc-editor.org/rfc/rfc6585): định nghĩa HTTP 429 Too Many Requests.
-- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): ngữ nghĩa HTTP, bao gồm header Retry-After.
-- [OWASP Automated Threats to Web Applications](https://owasp.org/www-project-automated-threats-to-web-applications/): phân loại và kiểm soát các hành vi tự động lạm dụng ứng dụng.
-- [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): thiết kế log bảo mật, dữ liệu không nên ghi và bảo vệ log.
-- [NIST SP 800-92 — Guide to Computer Security Log Management](https://csrc.nist.gov/pubs/sp/800/92/final): quản lý, lưu trữ và phân tích log an toàn.
+- [RFC 6749 — The OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749): token endpoint, grants, and OAuth error responses.
+- [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700): protecting authorization servers, refresh tokens, and OAuth flows.
+- [RFC 6585 — Additional HTTP Status Codes](https://www.rfc-editor.org/rfc/rfc6585): definition of HTTP 429 Too Many Requests.
+- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): HTTP semantics, including the Retry-After header.
+- [OWASP Automated Threats to Web Applications](https://owasp.org/www-project-automated-threats-to-web-applications/): classifying and controlling automated application abuse.
+- [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): secure log design, data not to log, and log protection.
+- [NIST SP 800-92 — Guide to Computer Security Log Management](https://csrc.nist.gov/pubs/sp/800/92/final): secure log management, storage, and analysis.
 
-**Ghi nhớ:** Giới hạn tần suất phải được áp dụng theo nhiều chiều và theo chi phí/rủi ro của từng luồng; sự kiện bảo mật phải đủ để truy vết nhưng không làm lộ credential hoặc dữ liệu nhạy cảm. Rate limit bảo vệ năng lực phát hành, còn audit, metrics và cảnh báo giúp phát hiện, điều tra và xử lý hành vi lạm dụng.
-
+**Remember:** Rate limiting must be applied across multiple dimensions aligned with the cost and risk of each flow; security events must suffice for traceability without exposing credentials or sensitive data. Rate limits protect issuance capacity, while audits, metrics, and alerts help detect, investigate, and mitigate abuse.

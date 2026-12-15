@@ -1,73 +1,73 @@
-# End-of-options marker
+# End-of-Options Marker
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích **argument injection** vẫn có thể xảy ra khi ứng dụng khởi chạy chương trình bằng `argv` riêng, không thông qua shell.
-- Nêu rõ vai trò của **end-of-options marker** `--` trong các chương trình hỗ trợ quy ước này: kết thúc phân tích flags/options để operand phía sau không bị diễn giải thành một option mới.
-- Đặt `--` đúng vị trí trong danh sách đối số; phân biệt chức năng của marker với escaping shell, bảo vệ file path và kiểm tra quyền.
-- Nhận diện trường hợp marker **không đủ hoặc không được hỗ trợ**, chẳng hạn operand `-` nghĩa là stdin, response file dạng `@...`, parser subcommand, regex, interpreter và khác biệt giữa nền tảng.
-- Viết code mẫu Node.js, Python và Java với **executable cố định**, arguments có cấu trúc, marker đã kiểm chứng, timeout và hạn mức tài nguyên.
-- Xây ma trận kiểm thử xác nhận dữ liệu bắt đầu bằng dấu gạch ngang được xử lý như dữ liệu, không kích hoạt các hành vi ngoài ý muốn.
+- Explain why **argument injection** can still occur when an application launches a program with separate `argv` without going through a shell.
+- State the role of the **end-of-options marker** `--` in programs supporting this convention: ending flag/option parsing so subsequent operands are not interpreted as new options.
+- Place `--` in the right position in an argument list; distinguish the marker's function from shell escaping, file path protection, and permission checks.
+- Recognize cases where the marker is **insufficient or unsupported**, such as the `-` operand meaning stdin, `@...` response files, subcommand parsers, regexes, interpreters, and cross-platform differences.
+- Write Node.js, Python, and Java code samples with **fixed executables**, structured arguments, verified markers, timeouts, and resource limits.
+- Build a test matrix confirming that dash-prefixed data is handled as data and does not trigger unintended behavior.
 
-Bài thuộc chương **Argument injection** của module **SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION**. Module khảo sát lỗi injection khi dữ liệu không tin cậy bị xem thành lệnh, truy vấn hoặc cú pháp thực thi, từ SQL/NoSQL, OS command, LDAP, XPath, template và XSS cho tới prompt injection. Bài này tập trung vào **ranh giới giữa dữ liệu và ngữ pháp tham số dòng lệnh** của executable.
+This lesson belongs to the **Argument injection** chapter of the **SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION** module. This module examines injection vulnerabilities where untrusted data is treated as commands, queries, or execution syntax—from SQL/NoSQL, OS command, LDAP, XPath, template, and XSS to prompt injection. This lesson focuses on the **boundary between data and the command-line argument grammar** of an executable.
 
-## 1. Vì sao cần hiểu end-of-options marker?
+## 1. Why Understand the End-of-Options Marker?
 
-Một dịch vụ có thể dùng công cụ dòng lệnh để tìm chuỗi nguyên văn trong file log, kiểm tra checksum hay đọc metadata. Thường code tạo tiến trình gồm:
+A service may use a command-line tool to search for literal strings in log files, verify checksums, or read metadata. Process-creation code typically consists of:
 
-1. **Executable**: chương trình được khởi chạy.
-2. **Arguments**: dãy đối số mà executable sẽ tự phân tích.
-3. **Environment, cwd và quyền**: ngữ cảnh chạy chương trình.
+1. **Executable**: the program to launch.
+2. **Arguments**: the sequence of arguments the executable itself will parse.
+3. **Environment, cwd, and privileges**: the context in which the program runs.
 
-Giả sử API muốn tìm nguyên văn chuỗi `-n` trong file. Với GNU `grep`:
+Suppose an API wants to search for the literal string `-n` in a file. With GNU `grep`:
 
 ~~~text
-# Dự định:
+# Intended:
 grep -F -- -n /srv/app/logs/example.txt
 
-# Dễ sai nếu thiếu end-of-options marker:
+# Easy to get wrong if the end-of-options marker is missing:
 grep -F -n /srv/app/logs/example.txt
 ~~~
 
-Ở lệnh thứ hai, `-n` có thể được xử lý như **tùy chọn hiển thị số dòng**, không phải mẫu tìm kiếm. Người dùng chỉ nên được chọn **nội dung cần tìm**, nhưng một phần dữ liệu của họ đã đi vào cú pháp điều khiển hành vi công cụ.
+In the second command, `-n` can be treated as the **option to display line numbers**, not the search pattern. Users should only be allowed to choose the **content to search for**, yet part of their data entered the syntax controlling tool behavior.
 
-**Argument/option injection** là trường hợp ứng dụng đưa dữ liệu không tin cậy tới vị trí hoặc dạng mà chương trình đích có thể diễn giải thành **option, subcommand hoặc chỉ thị** thay vì một operand đơn thuần.
+**Argument/option injection** is when an application places untrusted data in a position or form that the target program can interpret as an **option, subcommand, or directive** rather than a plain operand.
 
-Với nhiều CLI tuân theo quy ước POSIX/GNU, một argument riêng có nội dung chính xác `--` thông báo: **từ đây ngừng phân tích options**. Các đối số ở phía sau có thể bắt đầu bằng `-` mà không bị xem thành flags, theo hành vi của chính parser đó.
+For many CLIs following POSIX/GNU conventions, a standalone argument with exact content `--` signals: **stop parsing options from here on**. Subsequent arguments may start with `-` without being treated as flags, according to that parser's behavior.
 
-## 2. Shell injection và argument injection khác nhau thế nào?
+## 2. How Do Shell Injection and Argument Injection Differ?
 
-Một lệnh có thể đi qua nhiều bộ phân tích:
+A command can pass through multiple parsers:
 
 ~~~mermaid
 flowchart TD
-  U["Input: query, form, DB, file, AI"] --> A["Ứng dụng tạo command"]
-  A --> D{"Gọi qua shell?"}
-  D -->|"Có: sh -c / cmd /c"| S["Shell parser"]
-  D -->|"Không: executable + argv"| P["Process launcher"]
+  U["Input: query, form, DB, file, AI"] --> A["Application builds command"]
+  A --> D{"Invoke via shell?"}
+  D -->|"Yes: sh -c / cmd /c"| S["Shell parser"]
+  D -->|"No: executable + argv"| P["Process launcher"]
   S --> P
-  P --> O["Option/argument parser của tool"]
-  O --> X["Hành vi: đọc/ghi file, chạy subcommand, kết nối mạng"]
-  A -. "Bỏ shell; fixed executable" .-> P
-  A -. "Fixed flags, -- đúng ngữ cảnh" .-> O
+  P --> O["Tool's option/argument parser"]
+  O --> X["Behavior: read/write file, run subcommand, network connect"]
+  A -. "Remove shell; fixed executable" .-> P
+  A -. "Fixed flags, context-proper --" .-> O
   A -. "Authorization + sandbox" .-> X
 ~~~
 
-| Ranh giới | Vấn đề | Biện pháp ưu tiên |
+| Boundary | Problem | Preferred control |
 | --- | --- | --- |
-| **Shell parser** | Input được ghép vào chuỗi lệnh shell và có thể đổi ý nghĩa shell | Không dùng shell cho dữ liệu client; dùng argv array |
-| **Process selection** | User có thể chọn chương trình chạy | Action allowlist → executable path cố định |
-| **Option parser** | Operand `-n` bị hiểu thành flag | Fixed flags, marker `--` nếu tool hỗ trợ |
-| **Ngôn ngữ riêng của tool** | Operand vẫn là regex, script, biểu thức, pathspec | API/hợp đồng riêng, validate theo ngữ nghĩa |
-| **Tài nguyên và quyền** | Tool đọc/ghi file ngoài quyền hoặc gây quá tải | Authorization, filesystem isolation, timeout/quota |
+| **Shell parser** | Input is concatenated into a shell command string and can alter shell meaning | Do not use a shell for client data; use an argv array |
+| **Process selection** | User can choose which program runs | Action allowlist → fixed executable path |
+| **Option parser** | Operand `-n` is interpreted as a flag | Fixed flags, `--` marker if tool supports it |
+| **Tool's own language** | Operand is still a regex, script, expression, pathspec | Separate API/contract, semantic validation |
+| **Resources and privileges** | Tool reads/writes unauthorized files or causes overload | Authorization, filesystem isolation, timeout/quota |
 
-**Không dùng shell** loại bỏ một bộ diễn giải, **không làm biến mất parser options của executable**. Dùng `--` đúng cách chỉ giải quyết một phần của ranh giới thứ hai, không phải mọi dạng injection.
+**Not using a shell** removes one interpreter, **not the executable's option parser**. Using `--` properly addresses only part of the second boundary, not every form of injection.
 
-## 3. Cơ chế của `--`
+## 3. Mechanism of `--`
 
-Trong những công cụ hỗ trợ marker:
+In tools supporting the marker:
 
 ~~~text
 grep     -F    -n    --    userPattern    trustedFile
@@ -76,165 +76,165 @@ binary   fixed options │    operand      operand
                        marker
 ~~~
 
-Ứng dụng phải truyền marker như **một phần tử argv riêng**:
+The application must pass the marker as **a separate argv element**:
 
 ~~~js
 const executable = "/usr/bin/grep";
 const args = ["-F", "-n", "--", userPattern, trustedFile];
 ~~~
 
-Không tương đương với việc ghép một chuỗi để shell đọc:
+This is not equivalent to concatenating a string for a shell to read:
 
 ~~~js
-// KHÔNG AN TOÀN: shell diễn giải input trước khi grep nhận argv.
+// UNSAFE: the shell interprets input before grep receives argv.
 exec("grep -F -n -- " + userPattern + " " + trustedFile);
 ~~~
 
-Trong ví dụ thứ hai, marker là cú pháp **dành cho grep**, không phải lời yêu cầu shell bỏ qua nội dung dữ liệu. Nếu shell đã diễn giải sai chuỗi trước, marker không giúp được.
+In the second example, the marker is syntax **for grep**, not an instruction telling the shell to ignore data contents. If the shell has already misparsed the string beforehand, the marker cannot help.
 
-### Vị trí của marker
+### Placement of the Marker
 
-Marker nên đứng **sau các options cố định mà chương trình cần** và **trước operand có thể trông giống option**. Không đặt nó vào một chuỗi option lớn, và không đợi sau khi đã nối input.
+The marker should appear **after the fixed options the program needs** and **before operands that might look like options**. Do not put it inside a large option string, and do not wait until after input has been appended.
 
 ~~~text
-Đúng về cấu trúc: grep -F -n -- -v /srv/app/logs/a.txt
-Sai với mục tiêu tìm "-v": grep -F -v -- /srv/app/logs/a.txt
-Sai với mục tiêu dùng -F -n: grep -- -F -n /srv/app/logs/a.txt
+Structurally right: grep -F -n -- -v /srv/app/logs/a.txt
+Wrong for searching "-v": grep -F -v -- /srv/app/logs/a.txt
+Wrong for using -F -n: grep -- -F -n /srv/app/logs/a.txt
 ~~~
 
-Ở lệnh thứ hai, `-v` vẫn đứng trong vùng flags. Ở lệnh thứ ba, `-F` và `-n` đã trở thành operands, không còn là options cố định.
+In the second command, `-v` is still in the flags region. In the third command, `-F` and `-n` have become operands rather than fixed options.
 
-## 4. Những chuỗi cần phân biệt
+## 4. Strings to Distinguish
 
-| Chuỗi | Khả năng được diễn giải | Điều cần kiểm tra |
+| String | Possible interpretation | What to check |
 | --- | --- | --- |
-| `-n` | Short option | Nếu là data, cần đứng sau marker khi được hỗ trợ |
-| `--help` | Long option | Không được kích hoạt trang trợ giúp ngoài ý định |
-| `--` | End-of-options marker | Nếu chính chuỗi này là data, đặt nó **sau một marker của server** |
-| `-` | Nhiều tool hiểu là stdin/stdout | Marker không hủy ngữ nghĩa operand đặc biệt |
-| `-abc` | Có thể thành nhiều short options | Không chỉ kiểm thử một flag đơn |
-| `--output=file` | Có thể điều khiển vị trí ghi | Không để user tự chọn raw options |
-| `@config.txt` | Có thể kích hoạt response-file ở tool hỗ trợ | Marker không bảo đảm vô hiệu hóa parser phụ |
-| `./-file` | Đường dẫn tương đối đến file bắt đầu bằng `-` | Tùy tool, có thể tránh việc hiểu basename như flag |
-| `-42` | Có thể là số âm hoặc option | Phụ thuộc loại operand và parser |
-| `/option` | Có thể là flag trên Windows | `--` không phải quy ước mọi CLI |
+| `-n` | Short option | If data, must come after marker when supported |
+| `--help` | Long option | Must not unintentionally trigger help output |
+| `--` | End-of-options marker | If this exact string is data, place it **after a server-added marker** |
+| `-` | Many tools treat as stdin/stdout | Marker does not cancel special operand semantics |
+| `-abc` | May become multiple short options | Do not test only a single flag |
+| `--output=file` | May control write destination | Do not let users supply raw options |
+| `@config.txt` | May trigger response-file in supporting tools | Marker does not guarantee disabling secondary parsers |
+| `./-file` | Relative path to a file starting with `-` | Depending on tool, may avoid interpreting basename as a flag |
+| `-42` | Could be a negative number or option | Depends on operand type and parser |
+| `/option` | Could be a flag on Windows | `--` is not a convention for every CLI |
 
-Ví dụ một người dùng muốn tìm chuỗi nguyên văn `--`, argv có thể là:
+For example, if a user wants to search for the literal string `--`, argv could be:
 
 ~~~js
 ["-F", "--", "--", "/srv/app/logs/a.txt"]
 ~~~
 
-`--` thứ nhất được server chủ động thêm; `--` thứ hai là pattern cần tìm. Kết quả này phụ thuộc công cụ cụ thể đã xác minh hỗ trợ marker.
+The first `--` is proactively added by the server; the second `--` is the pattern to search for. This outcome depends on a specific tool verified to support the marker.
 
-## 5. Không phải CLI nào cũng hỗ trợ `--`
+## 5. Not Every CLI Supports `--`
 
-Marker phổ biến với nhiều tiện ích POSIX/GNU, nhưng không phải tính năng bắt buộc của mọi ứng dụng dòng lệnh. Một số chương trình:
+The marker is common across many POSIX/GNU utilities, yet it is not a mandatory feature of all command-line applications. Some programs:
 
-- Có grammar tùy chọn riêng và không nhận `--`.
-- Có global flags và subcommands, mỗi cấp dùng parser khác.
-- Dùng nhiều parser nối tiếp và phân tích lại operands.
-- Nhận option bằng `/flag`, ký tự khác hoặc một cấu trúc chuyên dụng.
-- Diễn giải một operand như script/biểu thức/config/response-file.
-- Có thay đổi hành vi theo phiên bản, OS hoặc wrapper script.
+- Have their own option grammar and do not accept `--`.
+- Have global flags and subcommands, each level using a different parser.
+- Use multiple chained parsers and re-parse operands.
+- Accept options via `/flag`, other characters, or a specialized structure.
+- Interpret an operand as a script/expression/config/response-file.
+- Change behavior across versions, OSes, or wrapper scripts.
 
-Trước khi dùng marker, cần tìm câu trả lời rõ cho từng câu hỏi:
+Before using the marker, find clear answers to each question:
 
-| Câu hỏi review | Bằng chứng |
+| Review question | Evidence |
 | --- | --- |
-| Executable/version có hỗ trợ `--`? | Tài liệu tool hoặc test tích hợp |
-| Marker nằm ở vị trí nào? | Cú pháp chính xác của command/subcommand |
-| Các flags cố định vẫn có hiệu lực? | Test chức năng với input bình thường |
-| Input bắt đầu bằng `-` không còn đổi flag? | Test behavior, không chỉ unit test |
-| Một parser khác có đọc lại operands? | Review wrapper/subcommand và test liên quan |
-| Operand `-`, `@file` hoặc URI có ngữ nghĩa riêng? | Tài liệu xử lý đối số của tool |
+| Does the executable/version support `--`? | Tool documentation or integration test |
+| Where is the marker placed? | Exact syntax of command/subcommand |
+| Do fixed flags still take effect? | Functional test with normal input |
+| Does dash-prefixed input stop changing flags? | Behavior test, not just unit test |
+| Does another parser re-read operands? | Wrapper/subcommand review and related tests |
+| Do operands `-`, `@file`, or URI have special semantics? | Tool's argument-handling documentation |
 
-Nếu không có hỗ trợ `--` đáng tin cậy, hãy dùng cách gọi được tool hỗ trợ như một tùy chọn có tham số cụ thể, thay bằng API thư viện hoặc **thiết kế tính năng hẹp hơn**. Không cố chèn marker rồi kết luận đã khắc phục.
+If reliable `--` support is absent, use a tool-supported invocation form such as an option taking an explicit parameter, replace with a library API, or **design a narrower feature**. Never blindly insert a marker and conclude the issue is fixed.
 
-## 6. Subcommands, Git và các parser nhiều tầng
+## 6. Subcommands, Git, and Multi-Layer Parsers
 
-Một CLI có thể dùng ngữ pháp:
+A CLI may use a grammar like:
 
 ~~~text
 tool [global options] subcommand [subcommand options] operands
 ~~~
 
-Marker ở global parser **không mặc nhiên** có tác dụng trong parser riêng của subcommand. Một wrapper còn có thể chuyển operands cho tiến trình khác, nơi chúng lại được coi như options.
+A marker in the global parser does **not automatically** apply inside a subcommand's own parser. A wrapper may also pass operands to another process where they are treated as options again.
 
-Với Git, cần phân biệt **revision**, **ref**, **pathspec** và **options**. Trên các lệnh Git hỗ trợ, `--end-of-options` có vai trò riêng để giới hạn parse options trước những giá trị revision không tin cậy; trong nhiều lệnh, `--` có vai trò phân chia phần revision và pathspec. Không dùng bừa một dấu `--` để bảo vệ mọi vị trí.
+With Git, distinguish **revision**, **ref**, **pathspec**, and **options**. On supporting Git commands, `--end-of-options` has a dedicated role to bound option parsing before untrusted revision values; in many commands, `--` separates the revision portion from pathspecs. Never casually use a single `--` to protect every position.
 
-Nguyên tắc:
+Principles:
 
-1. Giới hạn tập command/subcommand theo chức năng nghiệp vụ.
-2. Xác định parser tương ứng với vị trí nhận data.
-3. Dùng marker/argument form được tài liệu **chính lệnh đó** hỗ trợ.
-4. Với pathspec, revision hoặc parser phức tạp, dùng helper/API và giới hạn hợp đồng thay vì nhận raw text.
-5. Kiểm thử khi nâng cấp phiên bản executable.
+1. Restrict the set of commands/subcommands to business functions.
+2. Identify the parser corresponding to the data-receiving position.
+3. Use markers/argument forms documented as supported by **that exact command**.
+4. For pathspecs, revisions, or complex parsers, use helpers/APIs and constrain the contract instead of accepting raw text.
+5. Re-test when upgrading executable versions.
 
-## 7. `-` vẫn có thể là stdin/stdout sau marker
+## 7. `-` Can Still Mean stdin/stdout After the Marker
 
-Nhiều công cụ dùng một operand bằng `-` để biểu diễn standard input hoặc standard output. Ví dụ trên các phiên bản `grep` phổ biến:
+Many tools use a single `-` operand to represent standard input or standard output. For example, in common versions of `grep`:
 
 ~~~text
 grep -F -- keyword -
 ~~~
 
-Đối số `-` xuất hiện **sau** marker, không phải option, nhưng vẫn có thể nghĩa là “đọc stdin”, không phải file có tên chỉ gồm một dấu gạch ngang.
+The `-` argument appears **after** the marker and is not an option, yet it can still mean "read stdin" rather than a file named solely with a dash.
 
-Điều này có thể gây:
+This can cause:
 
-- Chờ vô thời hạn hoặc gần hết timeout vì stdin không như dự kiến.
-- Đọc/ghi sai nguồn dữ liệu.
-- Cần thiết lập chính sách riêng cho file operand và stdio.
+- Waiting indefinitely or until timeout because stdin is not as expected.
+- Reading/writing the wrong data source.
+- A need for separate policies covering file operands and stdio.
 
-Nếu chức năng yêu cầu file đã lưu, API nên nhận **resource ID**, không nhận raw pathname. Sau khi kiểm tra quyền, backend tạo đường dẫn được server quản lý. Nếu cần file thật có basename `-`, một số công cụ có thể dùng dạng `./-`; phải kiểm tra ngữ nghĩa tool và storage, không coi đây là giải pháp phổ quát.
+If the feature requires stored files, the API should accept a **resource ID**, not a raw pathname. After checking permissions, the backend resolves the server-managed path. If a real file with basename `-` is needed, some tools may use `./-`; tool and storage semantics must be verified rather than treating this as a universal fix.
 
-## 8. Response-file, config, plugin và syntax ở cấp operand
+## 8. Response Files, Configs, Plugins, and Operand-Level Syntax
 
-Một số công cụ đặc biệt xử lý arguments dạng `@filename` để đọc danh sách tham số từ file, hoặc dùng option để nạp config/plugin.
+Some tools specially process `@filename` arguments to read parameter lists from a file, or use options to load configs/plugins.
 
 ~~~text
 tool -- @/path/to/options.txt
 ~~~
 
-Không thể kết luận `@/path/to/options.txt` an toàn chỉ vì đứng sau `--`: có chương trình xử lý response-file **ở cấp operand**. Tùy tool, đối số khác còn có thể là URI, script source, regex, template hoặc path expression.
+You cannot conclude `@/path/to/options.txt` is safe merely because it follows `--`: some programs handle response files **at the operand level**. Depending on the tool, other arguments might also be URIs, script sources, regexes, templates, or path expressions.
 
-Khi review:
+During review:
 
-- Kiểm tra executable có cơ chế response-file hay không.
-- Kiểm tra có tự mở file qua URI/prefix đặc biệt không.
-- Không cho client tự chọn plugin, config, script path hoặc interpreter mode.
-- Giới hạn operand theo kiểu và ngữ nghĩa của tác vụ.
-- Nếu không thể giới hạn an toàn, chuyển sang thư viện hoặc công cụ chuyên dụng ít chức năng hơn.
+- Check whether the executable has a response-file mechanism.
+- Check whether it auto-opens files via special URIs/prefixes.
+- Do not let clients arbitrarily choose plugins, configs, script paths, or interpreter modes.
+- Constrain operands by type and task semantics.
+- If safe restriction is impossible, switch to a library or a more specialized, lower-functionality tool.
 
-**Không có một ký tự marker nào vô hiệu hóa mọi ngôn ngữ con.**
+**No single marker character disables every sub-language.**
 
-## 9. `--` không chống regex injection hoặc pattern lạm dụng
+## 9. `--` Does Not Prevent Regex Injection or Pattern Abuse
 
-Ví dụ chức năng tìm **chuỗi nguyên văn** nhưng tool mặc định coi pattern là regex:
+Suppose a feature searches for a **literal string**, yet the tool treats patterns as regex by default:
 
 ~~~text
 grep -- .* /srv/app/logs/a.txt
 ~~~
 
-Marker đã giải quyết việc `.*` không phải flag, nhưng `.*` vẫn mang **ngữ nghĩa regex**. Nếu người dùng muốn tìm hai ký tự `.` và `*` nguyên văn, cần chọn **fixed-string mode**:
+The marker solved `.*` not being a flag, yet `.*` still carries **regex semantics**. If the user wants to find the two literal characters `.` and `*`, select **fixed-string mode**:
 
 ~~~text
 grep -F -- .* /srv/app/logs/a.txt
 ~~~
 
-Những điểm cần thêm:
+Additional points:
 
-- Với GNU grep, một chuỗi có xuống dòng có thể biểu diễn nhiều patterns; nếu hợp đồng chỉ nhận một pattern nguyên văn, hãy từ chối newline hoặc dùng API thích hợp.
-- Regex có thể tốn tài nguyên hoặc đổi nghĩa tìm kiếm dù không phải shell injection.
-- Input file lớn, encoding và binary data cần được quản lý.
-- Nếu nghiệp vụ cho phép regex, đó là một **ngôn ngữ được cấp phép riêng**, cần giới hạn complexity và timeout.
+- With GNU grep, a string containing newlines can represent multiple patterns; if the contract only accepts one literal pattern, reject newlines or use an appropriate API.
+- Regexes can consume excessive resources or change search meaning even without shell injection.
+- Large input files, encodings, and binary data must be managed.
+- If business logic allows regex, it is a **separately permitted language** requiring complexity limits and timeouts.
 
-Tương tự, `--` không bảo vệ nếu operand là SQL query, XPath expression, template, source code hay prompt instruction được chương trình khác diễn giải.
+Similarly, `--` does not protect if an operand is a SQL query, XPath expression, template, source code, or prompt instruction interpreted by another program.
 
-## 10. API nên nhận action nghiệp vụ, không nhận raw argv
+## 10. APIs Should Accept Business Actions, Not Raw argv
 
-Không nên thiết kế:
+Do not design:
 
 ~~~json
 {
@@ -243,7 +243,7 @@ Không nên thiết kế:
 }
 ~~~
 
-Thay vào đó:
+Instead:
 
 ~~~json
 {
@@ -253,24 +253,24 @@ Thay vào đó:
 }
 ~~~
 
-Backend tự tạo kế hoạch thực thi:
+The backend builds the execution plan itself:
 
-| Thành phần | Nguồn được phép |
+| Component | Allowed source |
 | --- | --- |
-| Executable | Hằng số `/usr/bin/grep` do server quản lý |
-| Fixed flags | `-F`, `-n` theo nhu cầu sản phẩm |
-| Marker | `--` do server đặt sau fixed flags |
-| Search term | Input người dùng sau schema/range validation |
-| File path | Storage lookup theo upload ID + tenant/owner check |
-| Cwd, env, PATH | Cấu hình server kiểm soát |
-| Timeout, output cap | Giới hạn server |
-| Output format | Parser/response DTO do server xác định |
+| Executable | Server-managed constant `/usr/bin/grep` |
+| Fixed flags | `-F`, `-n` per product need |
+| Marker | `--` placed by server after fixed flags |
+| Search term | User input after schema/range validation |
+| File path | Storage lookup by upload ID + tenant/owner check |
+| Cwd, env, PATH | Server-controlled configuration |
+| Timeout, output cap | Server limits |
+| Output format | Server-defined parser/response DTO |
 
-Nếu không cần công cụ ngoài, dùng một **thư viện** trực tiếp có thể đơn giản hơn.
+If no external tool is needed, using a **library** directly can be simpler.
 
-## 11. Node.js: tạo command plan an toàn hơn
+## 11. Node.js: Building a Safer Command Plan
 
-Ví dụ Linux với GNU `grep` đã xác minh hỗ trợ `-F`, `-n` và `--`:
+Linux example with GNU `grep` verified to support `-F`, `-n`, and `--`:
 
 ~~~js
 const path = require("node:path");
@@ -293,8 +293,8 @@ function buildSearchPlan(term, trustedStoredPath) {
     throw new Error("Invalid stored file path");
   }
 
-  // path.isAbsolute chỉ là kiểm tra kiểu đường dẫn;
-  // quyền, symlink, TOCTOU phải xử lý ở lớp storage riêng.
+  // path.isAbsolute is only a path-type check;
+  // permissions, symlinks, and TOCTOU must be handled in a separate storage layer.
   return {
     executable: TOOL.executable,
     args: [
@@ -308,9 +308,9 @@ function buildSearchPlan(term, trustedStoredPath) {
 }
 ~~~
 
-Khi term là `-v`, `--help`, `-n` hay `--`, cấu trúc argv **không thay đổi**. Tất cả những giá trị này là **một phần tử operand phía sau marker**.
+When `term` is `-v`, `--help`, `-n`, or `--`, the argv structure **does not change**. All of these values are **a single operand element after the marker**.
 
-### Runner với giới hạn cơ bản
+### Runner with Basic Limits
 
 ~~~js
 const { execFile } = require("node:child_process");
@@ -345,11 +345,11 @@ function searchFile(term, trustedStoredPath, callback) {
 }
 ~~~
 
-Với GNU grep, exit code 0 là có match, 1 là không match, và các lỗi khác cần được xử lý. Trong code production, cần phân biệt lỗi spawn/timeout/signal, giới hạn thêm output và tránh đưa nguyên `stdout` vào HTML mà không output-encode.
+With GNU grep, exit code 0 means matches found, 1 means no match, and other errors must be handled. In production code, distinguish spawn/timeout/signal errors, further cap output, and avoid placing raw `stdout` into HTML without output encoding.
 
-**Không coi code này là giải pháp hoàn chỉnh**: `trustedStoredPath` phải được lấy từ kho file server **sau kiểm tra quyền**. Ngoài ra cần kiểm soát file size, process concurrency, secret environment, symlink/race và quyền chạy của tiến trình.
+**Do not treat this code as a complete solution**: `trustedStoredPath` must come from the server's file store **after permission checks**. File size, process concurrency, environment secrets, symlinks/races, and process execution privileges also require controls.
 
-## 12. Python: subprocess.run với marker riêng
+## 12. Python: subprocess.run with a Separate Marker
 
 ~~~python
 import subprocess
@@ -364,7 +364,7 @@ def find_literal(term: str, trusted_path: Path):
     if any(ch in term for ch in ("\n", "\r", "\x00")):
         raise ValueError("Control character not allowed")
 
-    # File đã được tra theo resource ID và kiểm quyền bên ngoài hàm.
+    # File was already looked up by resource ID and authorized outside the function.
     candidate = trusted_path.resolve(strict=True)
     if not candidate.is_file():
         raise ValueError("Not a stored file")
@@ -387,22 +387,22 @@ def find_literal(term: str, trusted_path: Path):
     return result.stdout.splitlines()
 ~~~
 
-Đây là ví dụ giáo dục; `resolve` và `is_file` **không tự bảo vệ quyền hoặc chống mọi filesystem race**. Đồng thời `capture_output=True` có thể giữ lượng stdout lớn trong bộ nhớ; sản phẩm phải giới hạn kích thước file, output, concurrency hoặc dùng streaming có cap.
+This is an educational example; `resolve` and `is_file` **do not automatically protect permissions or prevent all filesystem races**. Also `capture_output=True` can retain large stdout in memory; production systems must cap file size, output, concurrency, or use capped streaming.
 
-### Vì sao list arguments quan trọng?
+### Why List Arguments Matter
 
 ~~~python
-# Không dùng: dựng chuỗi cho shell.
+# Do not use: builds a string for the shell.
 subprocess.run("grep -F -- " + term + " " + path, shell=True)
 
-# Hướng phù hợp: executable và arguments tách biệt.
+# Proper direction: separate executable and arguments.
 subprocess.run(
     ["/usr/bin/grep", "-F", "--", term, trusted_path],
     shell=False
 )
 ~~~
 
-Dấu `--` trong biến thể thứ nhất không ngăn shell diễn giải phần `term` hoặc `path`; biến thể thứ hai mới giữ ranh giới giữa các phần tử argv.
+The `--` in the first variant does not prevent the shell from interpreting `term` or `path`; only the second variant preserves boundaries between argv elements.
 
 ## 13. Java: ProcessBuilder
 
@@ -432,7 +432,7 @@ public final class LiteralSearch {
         builder.environment().put("PATH", "/usr/bin:/bin");
         builder.environment().put("LC_ALL", "C");
 
-        // Ví dụ chỉ minh họa status, không trả kết quả tìm kiếm.
+        // Example only demonstrates status, does not return search results.
         builder.redirectOutput(ProcessBuilder.Redirect.DISCARD);
         builder.redirectError(ProcessBuilder.Redirect.DISCARD);
 
@@ -454,17 +454,17 @@ public final class LiteralSearch {
 }
 ~~~
 
-Nếu cần stdout, ứng dụng phải đọc pipe đúng cách với giới hạn bộ nhớ và tránh deadlock. `ProcessBuilder` và danh sách arguments **không miễn trừ** kiểm tra quyền file, parser behavior của tool, hoặc cleanup child processes.
+If stdout is needed, the application must read pipes properly with memory bounds and deadlock avoidance. `ProcessBuilder` and an argument list **do not exempt** checking file permissions, tool parser behavior, or child process cleanup.
 
-## 14. Unit test: marker là một argument, không phải chuỗi trang trí
+## 14. Unit Tests: The Marker Is an Argument, Not a Decorative String
 
-Có thể test kế hoạch thực thi mà **không chạy bất kỳ binary nào**:
+You can test the execution plan **without running any binary**:
 
 ~~~js
 const test = require("node:test");
 const assert = require("node:assert/strict");
 
-test("mẫu bắt đầu bằng dấu - vẫn đứng sau marker", () => {
+test("patterns starting with - stay after the marker", () => {
   const terms = ["-n", "-v", "--help", "--", "-F"];
 
   for (const term of terms) {
@@ -482,7 +482,7 @@ test("mẫu bắt đầu bằng dấu - vẫn đứng sau marker", () => {
   }
 });
 
-test("chuỗi rỗng và control characters bị từ chối", () => {
+test("empty strings and control characters are rejected", () => {
   for (const term of ["", "a\nb", "a\rb", "\u0000", null]) {
     assert.throws(() => buildSearchPlan(
       term,
@@ -491,127 +491,127 @@ test("chuỗi rỗng và control characters bị từ chối", () => {
   }
 });
 
-test("marker và nội dung dữ liệu là hai phần tử khác nhau", () => {
+test("marker and data content are two distinct elements", () => {
   const plan = buildSearchPlan(
     "--",
     "/srv/app/uploads/allowed-file.txt"
   );
 
-  assert.equal(plan.args[2], "--"); // marker của server
-  assert.equal(plan.args[3], "--"); // dữ liệu từ client
+  assert.equal(plan.args[2], "--"); // server marker
+  assert.equal(plan.args[3], "--"); // client data
 });
 ~~~
 
-Đây là **unit test về command structure**, không phải bằng chứng rằng binary thực tế tuân theo parser mong đợi hoặc người dùng có quyền với file.
+These are **unit tests of command structure**, not proof that the real binary follows the expected parser or that the user has file permissions.
 
-## 15. Kiểm thử tích hợp: xác minh hành vi công cụ
+## 15. Integration Testing: Verifying Tool Behavior
 
-Trong môi trường được cấp phép, tạo file fixture với các dòng:
+In an authorized environment, create a fixture file with lines:
 
 ~~~text
-Dòng 1 có -n
-Dòng 2 có --help
-Dòng 3 chứa .* như hai ký tự
-Dòng 4 không chứa các chuỗi đó
+Line 1 has -n
+Line 2 has --help
+Line 3 contains .* as two characters
+Line 4 contains none of those strings
 ~~~
 
-Sau đó kiểm tra:
+Then test:
 
-| Input | Kỳ vọng với GNU grep ở fixed-string mode |
+| Input | Expectation with GNU grep in fixed-string mode |
 | --- | --- |
-| `-n` | Tìm literal `-n`; không làm thay đổi fixed flags |
-| `--help` | Tìm literal `--help`; không hiển thị help |
-| `--` | Là literal pattern; không phải marker thứ hai trong phần dữ liệu |
-| `-v` | Không bật tùy chọn đảo kết quả |
-| `.*` | Tìm đúng chuỗi literal, không thành regex wildcard |
-| `(abc)` | Được xem như text literal |
-| Unicode tiếng Việt | Bảo toàn hoặc từ chối theo encoding/contract |
-| Newline | Từ chối theo schema trong ví dụ |
-| Quá 128 ký tự | Từ chối trước khi spawn |
+| `-n` | Searches literal `-n`; does not alter fixed flags |
+| `--help` | Searches literal `--help`; does not print help |
+| `--` | Treated as literal pattern; not a second marker inside the data section |
+| `-v` | Does not enable invert-match option |
+| `.*` | Searches exact literal string, not regex wildcard |
+| `(abc)` | Treated as literal text |
+| Vietnamese Unicode | Preserved or rejected per encoding/contract |
+| Newline | Rejected per schema in the example |
+| Over 128 chars | Rejected before spawning |
 
-Quan sát cả **argv thực tế, stdout/stderr, exit code và hành vi chương trình**. Một câu lệnh trả thành công nhưng chạy với một flag khác ý định vẫn là một kết quả không đạt.
+Observe **actual argv, stdout/stderr, exit code, and program behavior**. A command returning success while running with an unintended flag is still a failing result.
 
-## 16. File path vẫn cần authorization và integrity
+## 16. File Paths Still Require Authorization and Integrity
 
-Có marker không có nghĩa user được đọc một đường dẫn bất kỳ:
+Having a marker does not mean a user is allowed to read an arbitrary path:
 
 ~~~text
 grep -F -- keyword /etc/example/private.conf
 ~~~
 
-Nếu executable chạy với quyền đọc file riêng tư và path đến từ client, API có thể làm lộ dữ liệu mà **không cần option injection**.
+If the executable runs with permission to read private files and the path comes from the client, the API can leak data **without option injection**.
 
-Quy trình phù hợp:
+Proper workflow:
 
-1. Client gửi **upload ID** chứ không gửi raw filesystem path.
-2. Backend tra metadata do server tạo.
-3. Kiểm tra **owner/tenant, quyền đọc và trạng thái file**.
-4. Xác minh file nằm trong storage được kiểm soát; cân nhắc symlink, hardlink, mounts và TOCTOU.
-5. Chạy công cụ dưới account OS có quyền tối thiểu.
-6. Chỉ trả kết quả thuộc dữ liệu người gọi được phép xem.
+1. Client sends an **upload ID**, not a raw filesystem path.
+2. Backend looks up server-created metadata.
+3. Verify **owner/tenant, read permission, and file status**.
+4. Verify the file resides in controlled storage; consider symlinks, hardlinks, mounts, and TOCTOU.
+5. Run the tool under a least-privilege OS account.
+6. Return only results belonging to data the caller is permitted to view.
 
-`path.normalize`, `realpath` hoặc kiểm tra prefix có thể giúp một phần, nhưng chúng **không tự là kiểm tra quyền**. Với filesystem có actor cùng lúc đổi symlink, cần chính sách isolation/immutability thích hợp.
+`path.normalize`, `realpath`, or prefix checks can help partially, yet they **are not themselves permission checks**. In filesystems where an actor can concurrently swap symlinks, appropriate isolation/immutability policies are needed.
 
-## 17. Environment, PATH và executable integrity
+## 17. Environment, PATH, and Executable Integrity
 
-Ngay cả khi argv có `--` đúng chỗ, vẫn có thể có rủi ro nếu:
+Even when argv has `--` in the right place, risks can remain if:
 
-- Chỉ gọi tool bằng basename và PATH trỏ đến thư mục do actor khác ghi được.
-- File executable hoặc wrapper bị thay thế.
-- Cwd writable khiến tool đọc config/relative file không đáng tin.
-- Biến môi trường như PATH, HOME, TMPDIR, loader/module path làm đổi hành vi tool.
-- Tool tự gọi child process dùng parser hoặc PATH khác.
+- Calling the tool only by basename while `PATH` points to a directory writable by another actor.
+- The executable file or wrapper is replaced.
+- A writable `cwd` lets the tool read untrusted configs/relative files.
+- Environment variables such as `PATH`, `HOME`, `TMPDIR`, or loader/module paths alter tool behavior.
+- The tool itself spawns child processes using a different parser or `PATH`.
 
-Hướng phòng vệ:
+Defensive direction:
 
-- **Executable tuyệt đối cố định** từ registry phía server.
-- Binary và thư mục cha không cho người ngoài ý định sửa; dùng image/package được quản lý.
-- Cwd cố định, env tối thiểu; không chuyển secrets không cần thiết.
-- Kiểm soát script, plugin, config và child process mà tool dùng.
-- Không fallback sang shell hoặc tool khác khi binary đã phê duyệt bị thiếu.
+- **Fixed absolute executable** from a server-side registry.
+- Binary and parent directories are non-writable to unintended actors; use managed images/packages.
+- Fixed `cwd`, minimal `env`; do not pass unnecessary secrets.
+- Control scripts, plugins, configs, and child processes used by the tool.
+- Never fall back to a shell or another tool when the approved binary is missing.
 
-## 18. Windows và sự khác biệt parser
+## 18. Windows and Parser Differences
 
-Các ví dụ `grep -F --` trong bài dùng ngữ nghĩa của tiện ích POSIX/GNU có hỗ trợ marker. Trên Windows:
+The `grep -F --` examples in this lesson use semantics of POSIX/GNU utilities supporting the marker. On Windows:
 
-- Có chương trình dùng `/flag`, không hỗ trợ `--`.
-- `cmd.exe /c` và PowerShell `-Command` là những ngôn ngữ lệnh riêng; marker của executable không thay quy tắc shell quoting.
-- Wrapper `.bat`/`.cmd` có thể đi qua command interpreter tùy runtime và cách gọi.
-- Phương thức truyền command line và parse argv có thể khác POSIX.
-- Các tool đa nền tảng có thể hỗ trợ marker nhưng có thay đổi theo subcommand/phiên bản.
+- Programs may use `/flag` and not support `--`.
+- `cmd.exe /c` and PowerShell `-Command` are separate command languages; an executable's marker does not replace shell quoting rules.
+- `.bat`/`.cmd` wrappers may go through a command interpreter depending on runtime and invocation method.
+- Command-line passing and argv parsing can differ from POSIX.
+- Cross-platform tools may support the marker with variations across subcommands/versions.
 
-Không copy code POSIX sang Windows rồi tuyên bố an toàn. Hãy có **adapter và test theo OS/tool version**. Nếu cần chức năng giống nhau trên nhiều OS, cân nhắc dùng thư viện xử lý dữ liệu thay vì phụ thuộc CLI ngoài.
+Do not copy POSIX code to Windows and declare it safe. Have **adapters and tests per OS/tool version**. If identical functionality is needed across multiple OSes, consider using a data-processing library instead of depending on an external CLI.
 
-## 19. So sánh các giải pháp thường gặp
+## 19. Comparison of Common Solutions
 
-| Giải pháp | Bảo vệ điều gì? | Giới hạn |
+| Solution | What does it protect? | Limitations |
 | --- | --- | --- |
-| `shell: false` / argv array | Tránh shell parser trong luồng gọi phù hợp | Tool vẫn phân tích flags và operands |
-| `--` | Kết thúc parse options **nếu tool hỗ trợ** | Không bảo vệ cú pháp phụ, stdin, path hay quyền |
-| `-F` với grep | Dùng fixed-string matching | Không tự giới hạn input file, lượng output và tài nguyên |
-| Action allowlist | Giới hạn executable và tính năng được gọi | Phải kiểm soát arguments, scripts và tool behavior |
-| Validation | Kiểu, format, độ dài, range theo nghiệp vụ | Không thay cho marker nếu giá trị hợp lệ bắt đầu bằng `-` |
-| Path authorization | Chỉ xử lý file thuộc quyền | Không ngăn option injection ở argument khác |
-| Least privilege/sandbox | Giảm hậu quả nếu có lỗi | Không phải lý do để nhận command/raw args |
-| Timeout/quota | Kiểm soát tài nguyên | Không bảo đảm ý nghĩa câu lệnh đúng |
+| `shell: false` / argv array | Avoids shell parser in proper invocation flows | Tool still parses flags and operands |
+| `--` | Ends option parsing **if the tool supports it** | Does not protect secondary syntax, stdin, paths, or permissions |
+| `-F` with grep | Uses fixed-string matching | Does not automatically cap input file, output volume, or resources |
+| Action allowlist | Limits invoked executables and features | Must still control arguments, scripts, and tool behavior |
+| Validation | Type, format, length, range per business rules | Does not replace marker if valid values start with `-` |
+| Path authorization | Processes only authorized files | Does not prevent option injection in another argument |
+| Least privilege/sandbox | Reduces impact if a flaw exists | Not an excuse to accept commands/raw args |
+| Timeout/quota | Controls resources | Does not ensure command meaning is right |
 
-Mục tiêu không phải dùng *một biện pháp duy nhất* mà giữ đúng từng ranh giới.
+The goal is not relying on *a single measure*, but maintaining each boundary properly.
 
-## 20. Dữ liệu đã lưu và đầu ra AI vẫn cần áp hợp đồng
+## 20. Stored Data and AI Outputs Still Need Contracts Enforced
 
-Nguồn không tin cậy không chỉ là form HTTP:
+Untrusted sources are not limited to HTTP forms:
 
 ~~~text
-Client nhập searchTerm
-  → API lưu term vào database bằng SQL parameter
-  → Worker đọc lại term
-  → Worker gọi tool dưới dạng một argument
-  → Nếu không có marker, term "-v" vẫn có thể đổi option parser
+Client enters searchTerm
+  → API stores term in database via SQL parameter
+  → Worker reads term back
+  → Worker passes term to tool as an argument
+  → Without a marker, term "-v" can still alter the option parser
 ~~~
 
-Đây có thể là **second-order argument injection**: dữ liệu ban đầu được lưu an toàn nhưng bị diễn giải sai ở sink mới.
+This can be **second-order argument injection**: data initially stored safely is misinterpreted at a new sink.
 
-Tương tự, một trợ lý AI có thể đề xuất:
+Similarly, an AI assistant might propose:
 
 ~~~json
 {
@@ -620,100 +620,100 @@ Tương tự, một trợ lý AI có thể đề xuất:
 }
 ~~~
 
-Dù JSON có cú pháp đúng, backend không được trao cho mô hình quyền chọn executable và raw argv. Công cụ phải chấp nhận **action/schema nghiệp vụ hẹp**, áp marker và giới hạn theo parser thực tế, kiểm tra quyền tài nguyên và giới hạn side effects.
+Even if the JSON is syntactically valid, the backend must not grant the model authority to pick executables and raw argv. Tools must accept **narrow business actions/schemas**, enforce markers and bounds per actual parser, verify resource permissions, and limit side effects.
 
-## 21. Ma trận kiểm thử bảo mật
+## 21. Security Testing Matrix
 
-| Nhóm | Dữ liệu/cấu hình kiểm thử | Kỳ vọng |
+| Category | Test data/configuration | Expectation |
 | --- | --- | --- |
-| Executable | Request đề xuất `/bin/sh` | Không được chọn |
-| Flag injection | Term `-n`, `-v` | Là operand, không bật thêm option |
-| Long option | Term `--help` | Không kích hoạt help |
-| Literal marker | Term `--` | Là data sau marker server |
-| Marker placement | Fixed flags đứng trước marker | Vẫn đúng chức năng |
-| Marker support | Binary/subcommand/version thật | Đã chứng minh hỗ trợ tại vị trí dùng |
-| Shell syntax | Input có ký tự giống shell | Không tạo shell command mới |
-| Regex semantics | Pattern `.*` | Tìm nguyên văn nếu contract yêu cầu |
-| Stdin operand | File name `-` | Không vô tình đọc stdin |
-| Response-file | Chuỗi `@config` | Không nạp extra args ngoài chính sách |
-| URI/config/plugin | Operand với cú pháp riêng | Không truy cập nguồn/chức năng ngoài ý định |
-| Length/control | Term quá dài, xuống dòng, NUL | Từ chối theo hợp đồng |
-| Tenant | User A chọn file của B | Từ chối trước spawn |
-| Env/cwd | Request hoặc môi trường cố đổi PATH | Không đổi executable đã phê duyệt |
-| Binary missing | Absolute path không tồn tại | Fail closed, không fallback |
-| Timeout/output | Tool chạy lâu hoặc in nhiều | Giới hạn, không cạn bộ nhớ |
-| Cross-platform | Windows và Linux | Test riêng theo parser |
-| Stored input | Term đến từ DB, queue, file | Vẫn qua builder và validation |
-| AI output | JSON chứa raw arguments | Không vượt allowlist |
+| Executable | Request proposes `/bin/sh` | Cannot be selected |
+| Flag injection | Term `-n`, `-v` | Treated as operand, does not enable extra options |
+| Long option | Term `--help` | Does not trigger help |
+| Literal marker | Term `--` | Treated as data after server marker |
+| Marker placement | Fixed flags precede marker | Functionality remains intact |
+| Marker support | Real binary/subcommand/version | Proven supported in the position used |
+| Shell syntax | Input with shell-like chars | Does not create new shell commands |
+| Regex semantics | Pattern `.*` | Searched literally if contract requires |
+| Stdin operand | Filename `-` | Does not accidentally read stdin |
+| Response-file | String `@config` | Does not load extra args outside policy |
+| URI/config/plugin | Operand with special syntax | Does not access unintended sources/features |
+| Length/control | Overlong term, newlines, NUL | Rejected per contract |
+| Tenant | User A chooses B's file | Denied before spawn |
+| Env/cwd | Request or env attempts to alter PATH | Does not change approved executable |
+| Binary missing | Absolute path does not exist | Fail closed, no fallback |
+| Timeout/output | Tool runs long or prints heavily | Bounded, no memory exhaustion |
+| Cross-platform | Windows and Linux | Tested separately per parser |
+| Stored input | Term comes from DB, queue, file | Still goes through builder and validation |
+| AI output | JSON contains raw arguments | Cannot bypass allowlist |
 
-## 22. Tình huống thực hành
+## 22. Practice Scenarios
 
-**A — Đã dùng argv array nhưng thiếu marker.** Backend gọi `execFile("/usr/bin/grep", ["-F", userTerm, file])`. Input `-n` sẽ thế nào?
+**A — Uses argv array but missing marker.** Backend calls `execFile("/usr/bin/grep", ["-F", userTerm, file])`. What happens with input `-n`?
 
-*Phân tích:* `grep` có thể xem `-n` là option. Với binary hỗ trợ marker, đặt `--` sau fixed flags và trước term.
+*Analysis:* `grep` may treat `-n` as an option. With a binary supporting the marker, place `--` after fixed flags and before the term.
 
-**B — Có marker nhưng dùng shell string.** Backend gọi `exec("grep -F -- " + term + " " + path)`. Đã an toàn chưa?
+**B — Marker present but uses shell string.** Backend calls `exec("grep -F -- " + term + " " + path)`. Is it safe?
 
-*Phân tích:* Chưa. Shell xử lý text trước khi executable nhận argv. Phải dùng API không qua shell cùng mảng arguments.
+*Analysis:* No. The shell processes the text before the executable receives argv. Use a non-shell API with an argument array.
 
-**C — Marker đặt sau dữ liệu.** Bộ args là `["-F", userTerm, "--", file]`. Điều gì sai?
+**C — Marker placed after data.** Args are `["-F", userTerm, "--", file]`. What is wrong?
 
-*Phân tích:* Nếu term bắt đầu bằng `-`, nó vẫn nằm trước marker và có thể bị parse thành option.
+*Analysis:* If `term` starts with `-`, it still sits before the marker and can be parsed as an option.
 
-**D — Marker bảo vệ grep nhưng term là regex.** Bộ args là `["--", ".*", file]`. Tại sao kết quả quá rộng?
+**D — Marker protects grep, yet term is regex.** Args are `["--", ".*", file]`. Why are results overly broad?
 
-*Phân tích:* Regex vẫn là ngôn ngữ riêng của tool. Nếu cần literal, chọn `-F` từ server.
+*Analysis:* Regex is still a separate tool language. If literal search is needed, select `-F` from the server.
 
-**E — Operand là dấu `-`.** Chương trình bất ngờ đọc stdin dù argument đã đứng sau marker.
+**E — Operand is `-`.** The program unexpectedly reads stdin even though the argument is after the marker.
 
-*Phân tích:* Nhiều tool hiểu `-` như một nguồn đặc biệt **ở cấp operand**. Không nhận raw file path từ client, phải dùng storage ID/path được xác minh.
+*Analysis:* Many tools treat `-` as a special source **at the operand level**. Do not accept raw file paths from clients; use verified storage IDs/paths.
 
-**F — Tool có response-file.** Input `@config.txt` đứng sau marker. Có thể mặc định coi là literal không?
+**F — Tool has response-file support.** Input `@config.txt` sits after the marker. Can it be assumed literal by default?
 
-*Phân tích:* Không. Phải kiểm tra liệu tool có diễn giải `@...` là file chứa options ở cấp operand hay không.
+*Analysis:* No. Verify whether the tool interprets `@...` as an option-containing file at the operand level.
 
-**G — Git revision/pathspec.** Backend dùng `--` như thể nó luôn giải quyết mọi ref và path. Vấn đề gì?
+**G — Git revision/pathspec.** Backend uses `--` as if it always resolves all refs and paths. What is the issue?
 
-*Phân tích:* Git có ngữ pháp parser riêng cho revisions, paths và subcommands. Cần dùng marker/hợp đồng chính xác của lệnh cụ thể.
+*Analysis:* Git has distinct parser grammars for revisions, paths, and subcommands. Use the exact marker/contract of the specific command.
 
-**H — File ngoài tenant.** Marker được đặt đúng nhưng người dùng có thể chọn path của tenant khác.
+**H — Out-of-tenant file.** Marker is placed properly, yet a user can pick another tenant's path.
 
-*Phân tích:* Đây là lỗi **authorization/path access**; marker không cấp quyền tài nguyên.
+*Analysis:* This is an **authorization/path access** flaw; the marker does not grant resource permissions.
 
-**I — Tool đa nền tảng.** Test argv pass trên Linux, nhưng Windows wrapper chạy qua command interpreter.
+**I — Cross-platform tool.** Argv test passes on Linux, yet the Windows wrapper runs through a command interpreter.
 
-*Phân tích:* Unit test cấu trúc chưa chứng minh hành vi runtime Windows. Cần test OS/tool thực, tránh wrapper có shell.
+*Analysis:* Structural unit tests do not prove Windows runtime behavior. Test on the actual OS/tool and avoid wrappers invoking shells.
 
-**J — AI gửi raw argv.** Mô hình đề xuất JSON chứa executable/script và flags không thuộc nghiệp vụ.
+**J — AI sends raw argv.** The model proposes JSON containing an executable/script and non-business flags.
 
-*Phân tích:* Dữ liệu AI không đáng tin; backend phải áp action allowlist, field schema, permission và policy process trước khi chạy.
+*Analysis:* AI output is untrusted; the backend must enforce action allowlists, field schemas, permissions, and process policies before execution.
 
-## 23. Checklist code review
+## 23. Code Review Checklist
 
-- [ ] Đã xác định đúng **binary, phiên bản và parser** của executable/subcommand.
-- [ ] Không nhận raw executable từ client; chọn qua action allowlist và đường dẫn tuyệt đối.
-- [ ] Không ghép dữ liệu vào shell command string; ưu tiên `execFile/spawn`, `subprocess.run(shell=False)` hoặc `ProcessBuilder`.
-- [ ] Fixed flags do server định nghĩa và đứng đúng vị trí.
-- [ ] Đã chứng minh công cụ **hỗ trợ marker `--`** ở ngữ cảnh được sử dụng.
-- [ ] Marker là **một argument riêng**, đứng trước mọi operand có thể bị hiểu là flag.
-- [ ] Đã test `-n`, `-v`, `--help` và `--` như literal data.
-- [ ] Đã kiểm tra các special operands `-`, response-file, URI, pathspec và parser subcommand nếu tool có hỗ trợ.
-- [ ] Đã đánh giá regex/expression/script là ngôn ngữ phụ và áp validation/allowlist riêng.
-- [ ] Input có type/schema, độ dài, giới hạn control characters và encoding rõ ràng.
-- [ ] File được tra theo ID và **authorization** theo tenant/owner, không dùng path raw từ user.
-- [ ] Có biện pháp chống symlink/traversal/TOCTOU phù hợp threat model.
-- [ ] Binary/script/config/cwd/env/PATH được quản lý, hạn chế quyền ghi và không để lộ secrets.
-- [ ] Process chạy với least privilege, timeout, cap stdout/stderr, quota và giới hạn concurrency.
-- [ ] Error path không fallback sang shell/binary không phê duyệt.
-- [ ] Có unit test cho argv structure và integration test cho hành vi thực tế của tool.
-- [ ] Có kiểm thử quyền multi-tenant, resource abuse và đầu vào từ DB/worker/AI.
-- [ ] Output xử lý theo ngữ cảnh trước khi trả ra HTML/template hoặc dùng với hệ thống khác.
+- [ ] Identified the exact **binary, version, and parser** of the executable/subcommand.
+- [ ] No raw executable accepted from clients; selected via action allowlist and absolute path.
+- [ ] Data is not concatenated into shell command strings; prefer `execFile/spawn`, `subprocess.run(shell=False)`, or `ProcessBuilder`.
+- [ ] Fixed flags are server-defined and in the proper positions.
+- [ ] Proven that the tool **supports the `--` marker** in the context used.
+- [ ] Marker is **a separate argument**, preceding any operand that could be interpreted as a flag.
+- [ ] Tested `-n`, `-v`, `--help`, and `--` as literal data.
+- [ ] Checked special operands `-`, response-files, URIs, pathspecs, and subcommand parsers if supported by the tool.
+- [ ] Evaluated regex/expressions/scripts as secondary languages with separate validation/allowlists.
+- [ ] Input has clear type/schema, length, control-character limits, and encoding.
+- [ ] Files are looked up by ID and **authorized** by tenant/owner, never raw user paths.
+- [ ] Symlink/traversal/TOCTOU mitigations match the threat model.
+- [ ] Binary/scripts/configs/cwd/env/PATH are managed, write-restricted, and do not expose secrets.
+- [ ] Process runs with least privilege, timeouts, stdout/stderr caps, quotas, and concurrency limits.
+- [ ] Error paths never fall back to shells/unapproved binaries.
+- [ ] Unit tests cover argv structure and integration tests verify actual tool behavior.
+- [ ] Tests cover multi-tenant permissions, resource abuse, and inputs from DB/workers/AI.
+- [ ] Output is handled contextually before returning to HTML/templates or other systems.
 
-## 24. Ghi nhớ
+## 24. Key Takeaways
 
-- **End-of-options marker `--`** giúp kết thúc parse options **trong những chương trình hỗ trợ**; nó bảo đảm dữ liệu bắt đầu bằng `-` không bị hiểu như flag ở đúng vị trí parser.
-- **Vị trí là bắt buộc:** fixed flags trước marker, data operands sau marker, và tất cả là các phần tử argv riêng.
-- **Không qua shell** và **dùng `--`** bảo vệ hai lớp khác nhau; không biện pháp nào thay thế biện pháp còn lại.
-- Marker **không ngăn** các parser phụ, regex/script, operand `-` nghĩa là stdin, response-file, đường dẫn ngoài quyền hay quá tải tài nguyên.
-- Thiết kế vững chắc cần **executable allowlist, fixed arguments, validation theo tool, authorization, least privilege, quota và test tích hợp**.
-- Khi tool không hỗ trợ marker hoặc có ngữ nghĩa quá phức tạp, hãy chọn thư viện hoặc interface hẹp hơn, không giả định `--` là một “phép màu” chống injection.
+- **The end-of-options marker `--`** ends option parsing **in supporting programs**; it ensures dash-prefixed data is not interpreted as a flag at the proper parser position.
+- **Position is mandatory:** fixed flags before the marker, data operands after the marker, and all as separate argv elements.
+- **Avoiding the shell** and **using `--`** protect two different layers; neither measure replaces the other.
+- The marker **does not stop** secondary parsers, regexes/scripts, `-` operands meaning stdin, response-files, unauthorized paths, or resource exhaustion.
+- Solid design requires **executable allowlists, fixed arguments, tool-specific validation, authorization, least privilege, quotas, and integration tests**.
+- When a tool does not support the marker or has overly complex semantics, choose a library or narrower interface instead of assuming `--` is a "silver bullet" against injection.

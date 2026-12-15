@@ -1,79 +1,79 @@
-# Key import: đưa khóa mật mã vào hệ thống an toàn và có thể kiểm chứng
+# Key Import: Bringing Cryptographic Keys Into a System Safely and Verifiably
 
-## 1. Tại sao cần import key thay vì luôn tạo khóa mới?
+## 1. Why Import a Key Instead of Always Generating a New One?
 
-Một nền tảng Java đang chuyển các dịch vụ mã hóa thanh toán từ trung tâm dữ liệu tự quản sang một dịch vụ **KMS/HSM**. Dữ liệu cũ được mã hóa bằng các DEK nằm dưới **KEK do tổ chức tự quản lý**. Để tiếp tục giải mã các bản sao lưu, tổ chức không thể chỉ sinh một KEK ngẫu nhiên rồi thay tên của khóa cũ: ciphertext lịch sử vẫn phụ thuộc **vật liệu khóa gốc**.
+A Java platform is migrating payment encryption services from a self-managed data center to a **KMS/HSM** service. Legacy data was encrypted with DEKs under a **self-managed KEK**. To continue decrypting backups, the organization cannot simply generate a random new KEK and reuse the old key's name: historical ciphertexts still depend on the **original key material**.
 
-Ở một trường hợp khác, doanh nghiệp muốn giữ quyền quyết định quá trình tạo vật liệu khóa, sau đó **import** nó vào KMS cloud theo cơ chế **Bring Your Own Key (BYOK)**. Đây có thể là yêu cầu vận hành, hợp đồng hoặc quản trị nội bộ. Tuy nhiên, nếu đội kỹ thuật gửi raw KEK qua HTTP, lưu nó trong file tạm trên máy cá nhân hoặc không xác minh khóa công khai dùng để bọc khóa nhập, chính quy trình import có thể phá hỏng ranh giới an toàn.
+In another scenario, an enterprise wants to retain control over generating key material, then **import** it into a cloud KMS under **Bring Your Own Key (BYOK)**. This may be an operational, contractual, or internal governance requirement. However, if engineers send a raw KEK over HTTP, save it in temporary files on a personal laptop, or fail to verify the public key used to wrap the imported key, the import process itself can compromise the security boundary.
 
-**Key import** là quy trình đưa **vật liệu khóa mật mã đã được sinh hoặc sở hữu ở một ranh giới khác** vào một hệ thống quản lý hoặc sử dụng khóa đích, cùng với **metadata, mục đích, quyền sử dụng, bằng chứng nguồn gốc và kế hoạch vòng đời** cần thiết.
+**Key import** is the process of bringing **cryptographic key material generated or owned in another boundary** into a target key-management or usage system, along with the required **metadata, purpose, usage permissions, provenance evidence, and lifecycle plan**.
 
-Key import **không chỉ là copy file PEM hay gọi một API**. Quy trình tốt phải chứng minh được:
+Key import **is not just copying a PEM file or calling an API**. A sound workflow must prove:
 
-1. **Đúng vật liệu khóa** từ nguồn được phê duyệt.
-2. **Đúng hệ thống đích**, key reference, tenant, environment và security boundary.
-3. Khóa được bảo vệ **bí mật và toàn vẹn trong quá trình vận chuyển**.
-4. Key type, algorithm, key size, usage và exportability khớp **chính sách mật mã**.
-5. Không có quyền hoặc bản sao nào ngoài dự kiến sau import.
-6. Khóa được **kiểm tra chức năng** bằng cơ chế phù hợp trước khi kích hoạt.
-7. Owner, custodian, IAM, audit, backup, expiry và recovery đã có kế hoạch.
-8. Khi import thất bại, không bị **lộ raw key** hoặc vô tình làm dữ liệu cũ không thể giải mã.
+1. **Exact key material** from an approved source.
+2. **Exact target system**, key reference, tenant, environment, and security boundary.
+3. The key is protected for **confidentiality and integrity in transit**.
+4. Key type, algorithm, key size, usage, and exportability match **cryptographic policy**.
+5. No unintended permissions or copies remain after import.
+6. The key is **functionally verified** via an appropriate mechanism before activation.
+7. Owner, custodian, IAM, auditing, backup, expiry, and recovery are planned.
+8. When an import fails, it neither **exposes raw keys** nor accidentally renders legacy data undecryptable.
 
-Trong mô-đun **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS**, key import nằm giữa **key generation**, **key distribution**, **KMS/HSM custody**, **envelope encryption**, **rotation**, **recovery** và **key destruction**.
+In the **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS** module, key import bridges **key generation**, **key distribution**, **KMS/HSM custody**, **envelope encryption**, **rotation**, **recovery**, and **key destruction**.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After completing this lesson, you will be able to:
 
-- Phân biệt **key generation, key import, key export, key wrapping, key rewrap, key migration và key rotation**.
-- Giải thích khác biệt giữa **import public key**, **import symmetric/private secret** và **import key reference**.
-- Thiết kế luồng BYOK/KMS/HSM có **trusted destination wrapping key**, transport protection, import policy và audit.
-- Nhận diện vai trò của **RSA-OAEP, AES-KW/AES-KWP, AEAD, PKCS#8, SPKI/X.509, PKCS#12, PKCS#11** mà không nhầm định dạng với cơ chế bảo vệ.
-- Đánh giá **provenance, entropy, type, usage, size, key pair consistency, non-exportability và key ownership**.
-- Hiểu giới hạn của tuyên bố **“imported key đã trở thành non-exportable”** khi nguồn vẫn giữ một bản raw key.
-- Kiểm tra rủi ro **key substitution, replay, wrong-region import, shared material, thiếu key version và expiry của imported material**.
-- Thiết kế Java 17 demo dùng **trusted RSA-OAEP recipient public key** để chuyển AES-256 key đã sinh tại nguồn tới bên nhận, kèm negative tests.
-- Lập **import acceptance gates, audit evidence, IAM/SoD, incident response và rollback plan**.
-- Phân biệt việc import được key với việc **có quyền sử dụng key để Decrypt/Unwrap/Sign**.
+- Distinguish **key generation, key import, key export, key wrapping, key rewrap, key migration, and key rotation**.
+- Explain the difference between **importing a public key**, **importing a symmetric/private secret**, and **importing a key reference**.
+- Design BYOK/KMS/HSM flows with **trusted destination wrapping keys**, transport protection, import policies, and auditing.
+- Identify the roles of **RSA-OAEP, AES-KW/AES-KWP, AEAD, PKCS#8, SPKI/X.509, PKCS#12, and PKCS#11** without confusing formats with protection mechanisms.
+- Evaluate **provenance, entropy, type, usage, size, key pair consistency, non-exportability, and key ownership**.
+- Understand the limitations of claiming **"the imported key is now non-exportable"** when the source still retains a raw copy.
+- Assess risks of **key substitution, replay, wrong-region import, shared material, missing key versions, and expiration of imported material**.
+- Design a Java 17 demo using a **trusted RSA-OAEP recipient public key** to transfer an AES-256 key generated at the source to a recipient, with negative tests.
+- Establish **import acceptance gates, audit evidence, IAM/SoD, incident response, and rollback plans**.
+- Distinguish being able to import a key from **having permission to use the key for Decrypt/Unwrap/Sign**.
 
-## 2. Những thuật ngữ dễ bị nhầm lẫn
+## 2. Terms Frequently Confused
 
-| Thuật ngữ | Bản chất | Điều cần ghi nhớ |
+| Term | Nature | Key takeaway |
 | --- | --- | --- |
-| **Key generation** | Tạo key material mới từ nguồn sinh được phê duyệt | Key mới không thể tự giải ciphertext tạo dưới key cũ |
-| **Key import** | Đưa material đã tồn tại từ nguồn khác vào ranh giới đích | Cần bảo vệ material trên đường đi và kiểm tra đúng identity/purpose |
-| **Key export** | Đưa key material ra khỏi hệ quản lý ban đầu | Có thể bị cấm; non-exportable key không được “xuất tạm” cho tiện |
-| **Key wrapping** | Bảo vệ key material bằng KEK hoặc public wrapping key | Cần confidentiality, integrity và đúng recipient/context |
-| **Unwrap** | Khôi phục key material trong boundary được phép | Có thể không trả raw key về application nếu KMS/HSM nhập trực tiếp |
-| **Key reference import** | Đăng ký ID/handle/certificate/public key vào một service | Chưa chắc đã nhập secret material |
-| **Key migration** | Chuyển use case, keys và dữ liệu giữa systems/providers | Thường cần metadata, permissions, key version, backup và cutover |
-| **Rewrap** | Thay lớp bảo vệ DEK bằng KEK khác | Có thể giữ nguyên ciphertext dữ liệu |
-| **Re-encrypt** | Giải mã rồi mã hóa data dưới DEK khác | Thay data ciphertext; dùng khi DEK cần thay |
-| **Key rotation** | Chuyển sang dùng key version/material mới cho operations theo policy | Không đồng nghĩa import hoặc xóa vật liệu cũ |
-| **BYOK** | Tổ chức tạo/kiểm soát nguồn material rồi đưa vào provider | Không đồng nghĩa toàn bộ vận hành/usage đều nằm ngoài provider |
-| **HYOK** | “Hold Your Own Key” trong một số thiết kế sản phẩm | Semantics tùy nhà cung cấp; không xem là tên giao thức chuẩn chung |
+| **Key generation** | Creating new key material from an approved generator | A new key cannot automatically decrypt ciphertexts created under an old key |
+| **Key import** | Bringing existing material from another source into a target boundary | Requires protecting material in transit and verifying identity/purpose |
+| **Key export** | Moving key material out of its original management system | May be prohibited; non-exportable keys must not be "temporarily exported" for convenience |
+| **Key wrapping** | Protecting key material with a KEK or public wrapping key | Requires confidentiality, integrity, and exact recipient/context |
+| **Unwrap** | Recovering key material inside an authorized boundary | May not return raw keys to applications if KMS/HSM imports directly |
+| **Key reference import** | Registering an ID/handle/certificate/public key in a service | Does not necessarily import secret material |
+| **Key migration** | Moving use cases, keys, and data across systems/providers | Often requires metadata, permissions, key versions, backups, and cutover |
+| **Rewrap** | Replacing a DEK's protection layer with another KEK | Can leave data ciphertext unchanged |
+| **Re-encrypt** | Decrypting and re-encrypting data under a different DEK | Changes data ciphertext; used when the DEK must change |
+| **Key rotation** | Switching to a new key version/material for operations per policy | Does not equate to importing or deleting old material |
+| **BYOK** | Organization generates/controls source material then imports into provider | Does not mean all operations/usage stay outside the provider |
+| **HYOK** | "Hold Your Own Key" in certain product designs | Semantics vary by vendor; do not treat as a universal protocol name |
 
-**Đặc biệt:** Import **KEK** khác import **DEK**. KEK thường là key bảo vệ nhiều DEKs, có blast radius và recovery phụ thuộc lớn hơn. Import **private signing key** lại có yêu cầu identity và non-repudiation/issuer controls khác import một khóa AES.
+**Specifically:** Importing a **KEK** differs from importing a **DEK**. A KEK usually protects many DEKs, carrying a larger blast radius and recovery dependency. Importing a **private signing key** carries identity and non-repudiation/issuer controls distinct from importing an AES key.
 
-### 2.1. Import vật liệu khác import bí danh
+### 2.1. Importing Material Differs from Importing an Alias
 
-Đăng ký một **public verification key**, thêm một certificate vào trust store hoặc khai báo KMS key ID là thao tác **đăng ký/nhập tham chiếu**; nó không có nghĩa đã nhập **private key**. Trong tài liệu dự án, luôn xác định:
+Registering a **public verification key**, adding a certificate to a trust store, or declaring a KMS key ID is **registering/importing a reference**; it does not mean a **private key** was imported. In project documentation, always distinguish:
 
-- **Imported public material:** public RSA/Ed25519/ECDSA key, certificate hoặc JWKS.
-- **Imported secret material:** AES/HMAC/KEK, private signing key hoặc static agreement secret.
-- **Imported wrapped blob:** key material đang được bảo vệ dưới wrapping key; destination phải hiểu và xử lý đúng format.
-- **Imported handle/reference:** chỉ là địa chỉ API tới khóa nằm trong provider khác.
+- **Imported public material:** public RSA/Ed25519/ECDSA key, certificate, or JWKS.
+- **Imported secret material:** AES/HMAC/KEK, private signing key, or static agreement secret.
+- **Imported wrapped blob:** key material protected under a wrapping key; destination must understand and handle the format accurately.
+- **Imported handle/reference:** merely an API address to a key residing in another provider.
 
-Nhầm lẫn bốn trường hợp này dễ khiến team dùng sai kiểu API hoặc đánh giá thấp rủi ro lộ secrets.
+Confusing these four cases easily leads teams to use the wrong API type or underestimate secret exposure risks.
 
-## 3. Vì sao phải có ranh giới nguồn – vận chuyển – đích?
+## 3. Why Separate Source – Transfer – Destination Boundaries?
 
 ~~~mermaid
 flowchart LR
-    S["Nguồn đã phê duyệt: KMS/HSM/key ceremony"] --> E["Export/wrap theo quyền và policy"]
+    S["Approved source: KMS/HSM/key ceremony"] --> E["Export/wrap per permissions and policy"]
     E --> CH["Protected transfer: authenticated recipient + wrapped key"]
-    CH --> V["KMS/HSM đích: verify import parameters"]
-    V --> I["Import key material trong secure boundary"]
+    CH --> V["Target KMS/HSM: verify import parameters"]
+    V --> I["Import key material inside secure boundary"]
     I --> T["Validate key attrs/PCT + approve usage"]
     T --> A["Activate key for approved workload"]
     P["Policy + owner/custodian + SoD"] --> E
@@ -83,370 +83,371 @@ flowchart LR
     L --- T
 ~~~
 
-Có ít nhất ba nơi cần phân tích:
+There are at least three places to analyze:
 
-**Nguồn (source):** Ai đã sinh key? Có bằng chứng về CSPRNG/HSM, key attributes và người giữ khóa? Material có thể export hợp pháp và hợp policy không? Có bao nhiêu bản sao ngoài dự kiến?
+**Source:** Who generated the key? Is there evidence of CSPRNG/HSM, key attributes, and custodians? May the material be exported legally and per policy? How many unintended copies exist?
 
-**Kênh chuyển (transfer):** Material được **wrap cho đúng đích** bằng public key/KEK đáng tin, có bảo vệ integrity và freshness không? Có bị ghi vào log, ticket, clipboard, email, CI artifacts hay shell history không?
+**Transfer channel:** Is the material **wrapped for the right destination** with a trusted public key/KEK, with integrity and freshness protection? Is it written to logs, tickets, clipboards, emails, CI artifacts, or shell history?
 
-**Đích (destination):** KMS/HSM có thực sự import vào **đúng key ID, đúng account/region/partition**, type/usage và chính sách không? Import token, wrapping key, expiration và attestation có được xác minh? Ai được dùng key sau khi import?
+**Destination:** Does KMS/HSM actually import into the **right key ID, account/region/partition**, type/usage, and policy? Are the import token, wrapping key, expiration, and attestation verified? Who may use the key after import?
 
-Một lớp TLS bảo vệ **giao tiếp client–server** nhưng không tự kiểm tra rằng **nội dung key blob** đúng recipient/key type, hoặc không bị sao chép ở endpoints. Vì vậy với secret material thường cần **key wrapping được chứng thực ở tầng ứng dụng/protocol** bên cạnh transport security, tùy thiết kế của KMS/HSM.
+A TLS layer protects **client–server communication**, but does not verify that the **key blob contents** match the right recipient/key type, nor prevent copying at endpoints. Therefore, secret material typically requires **authenticated key wrapping at the application/protocol layer** alongside transport security, depending on KMS/HSM design.
 
-### 3.1. Threat model theo từng boundary
+### 3.1. Threat Model by Boundary
 
-| Threat | Ví dụ | Kiểm soát cần có |
+| Threat | Example | Required control |
 | --- | --- | --- |
-| **Key exfiltration tại nguồn** | Kỹ sư xuất AES KEK ra file chung | Export authorization, HSM wrapping, custody, evidence |
-| **Recipient substitution** | Attacker thay public wrapping key của KMS | Trust anchor/pinning/attestation/verified provider response |
-| **Key blob tampering** | Wrapped blob bị sửa trong lưu chuyển | OAEP/key-wrap integrity, authenticated import protocol |
-| **Replay / wrong target** | Gửi blob của account A sang account B | Bind key ID, request/token/context, freshness, policy |
-| **Wrong key type/size** | Nhập 128-bit key khi profile yêu cầu 256-bit | Structural validation và explicit import metadata |
-| **Unauthorized usage** | Import thành công nhưng role reporting có Decrypt | IAM effective-permission review, least privilege |
-| **Source copy remains** | Raw KEK vẫn trên backup laptop | Copy inventory, secure deletion policy, incident readiness |
-| **Availability loss** | Imported material hết hạn, KMS không Decrypt nữa | Expiry monitoring, re-import/recovery/rollback plan |
-| **Wrong old key mapping** | Alias trỏ key mới, backup cần key cũ | Key version mapping, rewrap/restore testing |
-| **Trust store takeover** | Public key verifier bị thay | Approval, key fingerprint, certificate/JWKS provenance |
-| **Transport logging** | Secret nằm trong HTTP debug trace | No secret logging, restricted evidence refs |
-| **Cross-tenant import** | Tenant B import key vào namespace tenant A | Strong identity/resource scope, authorization |
+| **Key exfiltration at source** | Engineer exports AES KEK to a shared file | Export authorization, HSM wrapping, custody, evidence |
+| **Recipient substitution** | Attacker swaps KMS public wrapping key | Trust anchor/pinning/attestation/verified provider response |
+| **Key blob tampering** | Wrapped blob modified in transit | OAEP/key-wrap integrity, authenticated import protocol |
+| **Replay / wrong target** | Sending account A's blob to account B | Bind key ID, request/token/context, freshness, policy |
+| **Wrong key type/size** | Importing 128-bit key when profile requires 256-bit | Structural validation and explicit import metadata |
+| **Unauthorized usage** | Import succeeds yet reporting role holds Decrypt | IAM effective-permission review, least privilege |
+| **Source copy remains** | Raw KEK remains on backup laptop | Copy inventory, secure deletion policy, incident readiness |
+| **Availability loss** | Imported material expires, KMS stops Decrypting | Expiry monitoring, re-import/recovery/rollback plan |
+| **Wrong old key mapping** | Alias points to new key, backup needs old key | Key version mapping, rewrap/restore testing |
+| **Trust store takeover** | Verifier public key gets replaced | Approval, key fingerprint, certificate/JWKS provenance |
+| **Transport logging** | Secret appears in HTTP debug traces | No secret logging, restricted evidence refs |
+| **Cross-tenant import** | Tenant B imports key into tenant A's namespace | Strong identity/resource scope, authorization |
 
-### 3.2. Không suy diễn từ tên “secure transfer”
+### 3.2. Do Not Infer Security From an API Named "Secure Transfer"
 
-Một API đặt tên **ImportKeyMaterial** chưa tự chứng minh hệ thống an toàn. Reviewer cần biết:
+An API named **ImportKeyMaterial** does not prove the system is secure. Reviewers need to know:
 
-- Material gửi đi là plaintext, wrapped bytes hay key block?
-- Public wrapping key có được xác thực là của **đích đúng**?
-- Wrapping algorithm có phù hợp key type/size và không downgrade?
-- Transport dùng TLS với identity validation?
-- Import operation có gắn **target key ID/version và authorization**?
-- Material được unwrap ở **đâu**, có bị lộ trong application RAM không?
-- Thành công có làm phát sinh **phiên bản/key reference mới** hay ghi đè key cũ?
-- Provider có giới hạn import key type/region, origin/expiry hoặc re-import?
-- Có audit trail và rollback nếu destination import sai?
+- Is the transmitted material plaintext, wrapped bytes, or a key block?
+- Is the public wrapping key authenticated as belonging to the **right destination**?
+- Does the wrapping algorithm fit the key type/size without downgrade?
+- Does transport use TLS with identity validation?
+- Is the import operation bound to **target key ID/version and authorization**?
+- **Where** is the material unwrapped; is it exposed in application RAM?
+- Does success create a **new version/key reference** or overwrite an old key?
+- Does the provider restrict import key types/regions, origin/expiry, or re-import?
+- Are there audit trails and rollback if destination import fails?
 
-Không có câu trả lời cho các câu này thì chưa thể khẳng định “khóa đã phân phối an toàn”.
+Without answers to these questions, you cannot claim "the key was distributed securely".
 
-## 4. Những kiểu khóa có thể import và khác biệt rủi ro
+## 4. Importable Key Types and Risk Differences
 
-### 4.1. Symmetric key: AES, DEK và KEK
+### 4.1. Symmetric Keys: AES, DEK, and KEK
 
-AES key material thường là một chuỗi byte bí mật có độ dài hợp lệ cho profile AES. Nhưng nhận **đúng 32 byte** chưa chứng minh đó là key có 256 bit entropy: nó có thể sinh từ seed yếu hoặc đã bị lộ.
+AES key material is typically a secret byte sequence of valid length for the AES profile. Yet receiving **exactly 32 bytes** does not prove it has 256 bits of entropy: it could come from a weak seed or already be exposed.
 
-Cần đánh giá:
+Evaluate:
 
-- Nguồn entropy/CSPRNG và thời điểm sinh.
-- Key type, key length, use case, **DEK hay KEK**.
-- Quyền Encrypt, Decrypt, Wrap, Unwrap của destination.
-- Raw material có thể export/re-import không.
+- Entropy/CSPRNG source and generation timestamp.
+- Key type, key length, use case, **DEK vs. KEK**.
+- Destination's Encrypt, Decrypt, Wrap, Unwrap permissions.
+- Whether raw material can be exported/re-imported.
 - Key ID/version, ownership, data/backup dependencies.
-- Nonce usage limits nếu imported key từng dùng AES-GCM trước đó.
+- Nonce usage limits if the imported key was previously used with AES-GCM.
 
-**Cảnh báo về nonce reuse:** Khi import **cùng AES-GCM key** vào hai dịch vụ, cả hai có thể độc lập sinh nonce rồi tình cờ lặp **nonce dưới cùng key**. Import đúng material **không đồng nghĩa có chiến lược nonce liên hệ giữa các replicas**. Đặc biệt với DEK dùng nhiều lần, cần định nghĩa nonce allocation và usage bounds xuyên các nơi dùng khóa.
+**Warning on nonce reuse:** When importing the **same AES-GCM key** into two services, both may independently generate nonces and accidentally **collide under the same key**. Importing identical material **does not automatically coordinate nonce strategies across replicas**. Especially for reused DEKs, define nonce allocation and usage bounds across all consumers.
 
-### 4.2. KEK và root/derivation key
+### 4.2. KEKs and Root/Derivation Keys
 
-Import KEK/root có **blast radius** lớn vì một key có thể bọc hoặc dẫn xuất nhiều DEKs. Cần:
+Importing a KEK/root carries a large **blast radius** because one key can wrap or derive many DEKs. Require:
 
-- Source provenance, escrow/recovery materials và tất cả bản sao.
-- Key purpose separation: root/KEK không bị dùng để encrypt data trực tiếp ngoài policy.
-- Non-exportable policy ở destination và quyền Wrap/Unwrap/DeriveKey.
-- SoD/quorum/dual control cho export/import.
-- KMS/HSM attributes và evidence sau import.
-- Dependency index: những wrapped DEKs hoặc ciphertext phiên bản cũ có cần material này?
-- Điều kiện destroy/suspend khi source bản copy bị compromise.
+- Source provenance, escrow/recovery materials, and all copies.
+- Key purpose separation: root/KEK must not encrypt data directly outside policy.
+- Non-exportable policy at destination and Wrap/Unwrap/DeriveKey permissions.
+- SoD/quorum/dual control for export/import.
+- KMS/HSM attributes and post-import evidence.
+- Dependency index: which wrapped DEKs or old ciphertext versions depend on this material?
+- Destroy/suspend conditions if a source copy is compromised.
 
-Nếu imported root key **từng bị lộ**, việc đặt bản sao trong HSM đích không làm nó trở lại bí mật. Có thể cần tạo root mới và tái dẫn xuất/đổi khóa dữ liệu liên quan.
+If an imported root key **was previously exposed**, placing a copy inside the target HSM does not make it secret again. You may need to generate a new root and re-derive/rekey affected data.
 
-### 4.3. Private signing key
+### 4.3. Private Signing Keys
 
-Import private Ed25519/ECDSA/RSA signing key có rủi ro **giả mạo danh tính**:
+Importing an Ed25519/ECDSA/RSA private signing key carries **identity spoofing** risk:
 
-- Có được phép chuyển private signer giữa HSM partitions không?
-- Xuất khóa khỏi nguồn có phá yêu cầu non-exportable hoặc chứng nhận không?
-- Public key/certificate hiện tại có thực sự khớp private key sau import?
-- Sign PCT/challenge có được thử theo quyền phù hợp?
-- Key purpose và allowed payload/algorithm có khớp?
-- Signatures lịch sử, trust chain, certificate serial/key usage và issuer có được duy trì?
-- Có cần đổi identity/certificate hoặc revoke khi nguồn key không còn an toàn?
+- Is moving the private signer across HSM partitions permitted?
+- Does exporting from source violate non-exportability or certification requirements?
+- Does the current public key/certificate actually match the private key after import?
+- Is a Sign PCT/challenge tested under appropriate permissions?
+- Do key purpose and allowed payloads/algorithms match?
+- Are historical signatures, trust chains, certificate serial/key usages, and issuers maintained?
+- Must identity/certificate be replaced or revoked if the source key is no longer secure?
 
-**Một cặp ký Verify=true chưa chứng minh issuer identity** nếu public key được đưa từ nguồn chưa tin cậy. Review cả **private Sign access** và **trusted verification key registry**.
+**A signing pair returning Verify=true does not prove issuer identity** if the public key came from an untrusted source. Review both **private Sign access** and the **trusted verification key registry**.
 
-### 4.4. HMAC secret
+### 4.4. HMAC Secrets
 
-Một hệ thống webhook legacy có thể import HMAC key để tiếp tục xác minh chữ ký MAC. Khác chữ ký số, **mọi bên sở hữu raw HMAC key đều có thể GenerateMac**. Cân nhắc provider hỗ trợ **GenerateMac và VerifyMac qua API** mà không xuất secret cho các verifier nếu cần tách quyền.
+A legacy webhook system might import an HMAC key to continue verifying MAC tags. Unlike digital signatures, **any party holding the raw HMAC key can GenerateMac**. Consider whether the provider supports **GenerateMac and VerifyMac via API** without exporting secrets to verifiers when role separation is needed.
 
-Khi import phải định nghĩa **old/new key IDs, cửa sổ chấp nhận tag cũ, event timestamp/id chống replay, rate limits và raw key copies**. HMAC không có public verification key theo nghĩa bất đối xứng.
+On import, define **old/new key IDs, acceptance windows for old tags, event timestamp/ID anti-replay, rate limits, and raw key copies**. HMAC has no public verification key in the asymmetric sense.
 
-### 4.5. Asymmetric public keys và certificate
+### 4.5. Asymmetric Public Keys and Certificates
 
-**Public key không cần bí mật**, nên việc nhập nó có thể đơn giản hơn nhập private key. Tuy nhiên **đúng nguồn trust** vẫn là điều bắt buộc:
+**Public keys do not require confidentiality**, so importing them can be simpler than importing private keys. Yet **trusted origin** remains mandatory:
 
-- RSA/EC/Ed25519 key parsed đúng thuật toán, định dạng và parameters.
-- Key đi kèm certificate chain hoặc registry entry được xác thực.
-- Fingerprint được phân phối theo nguồn tin cậy, không chỉ qua chính payload cần xác minh.
-- Key usage/extended key usage, issuer/audience/hostname và expiration được kiểm tra theo protocol.
-- Revocation và rollover public keys đã có chính sách.
-- Không để attacker chỉ định **URL/JWKS tùy ý** rồi coi public key tải được là đáng tin.
+- RSA/EC/Ed25519 key parsed with exact algorithm, format, and parameters.
+- Key accompanied by an authenticated certificate chain or registry entry.
+- Fingerprint distributed via a trusted source, never solely via the payload being verified.
+- Key usage/extended key usage, issuer/audience/hostname, and expiration verified per protocol.
+- Revocation and rollover policies for public keys defined.
+- Never allow attackers to specify **arbitrary URLs/JWKS** and treat fetched public keys as trusted.
 
-### 4.6. Ephemeral agreement/session keys
+### 4.6. Ephemeral Agreement/Session Keys
 
-Thông thường các key ephemeral của TLS 1.3 hoặc X25519/ECDH nên được tạo và sử dụng theo **giao thức/key schedule được phê duyệt**, không lưu rồi import lại như một key dài hạn. Việc vận chuyển **session secrets** ra nhiều hệ thống có thể phá kỳ vọng **forward secrecy**.
+Typically, TLS 1.3 or X25519/ECDH ephemeral keys should be generated and used per an **approved protocol/key schedule**, never stored and re-imported as long-term keys. Transporting **session secrets** across systems can break **forward secrecy** expectations.
 
-Nếu use case có **PSK/shared secret dài hạn** cần phân phối, phải dùng protocol/cơ chế bảo vệ phù hợp và cân nhắc replay, expiration, identity và compromise blast radius. **ECDH shared secret** không tự trở thành AES key nếu chưa qua KDF/profile phù hợp.
+If a use case involves long-lived **PSK/shared secrets** to distribute, use an appropriate protocol/protection mechanism and account for replay, expiration, identity, and compromise blast radius. An **ECDH shared secret** does not become an AES key automatically without passing through an appropriate KDF/profile.
 
-## 5. Key import, BYOK và quyền kiểm soát thực sự
+## 5. Key Import, BYOK, and Actual Control
 
-**BYOK** có nghĩa tổ chức kiểm soát hoặc tham gia giai đoạn tạo vật liệu khóa rồi nhập vào dịch vụ đích. Nó **không tự đồng nghĩa**:
+**BYOK** means the organization controls or participates in generating key material and then imports it into the target service. It **does not automatically mean**:
 
-- Provider không thể vận hành mọi thao tác với key.
-- Tất cả bí mật chỉ thuộc về khách hàng và không bao giờ nằm trong RAM của service.
-- Key có thể được thu hồi ngay khỏi mọi cache/backup.
-- Source không còn bản copy sau import.
-- KMS đích hỗ trợ export hoặc migration reverse theo cách tương đương.
-- Một key imported được phép dùng cho mọi thuật toán/công cụ.
-- Một claim “FIPS/HSM” bao phủ cả ứng dụng và IAM.
+- The provider cannot execute operations with the key.
+- All secrets belong exclusively to the customer and never enter service RAM.
+- The key can be immediately purged from all caches/backups.
+- The source retains no copies after import.
+- The target KMS supports equivalent reverse export or migration.
+- An imported key is usable for every algorithm/tool.
+- A "FIPS/HSM" claim covers the application and IAM as well.
 
-### 5.1. Các mô hình thường gặp
+### 5.1. Common Models
 
-| Mô hình | Key được sinh ở đâu? | Bên nào vận hành operations? | Rủi ro/câu hỏi chính |
+| Model | Where is the key generated? | Who executes operations? | Key risks/questions |
 | --- | --- | --- | --- |
-| **Provider-generated key** | Trong KMS/HSM đích | Provider/KMS trong boundary được cung cấp | Kiểm soát nguồn, privileges, recovery và provider policy |
-| **BYOK import into KMS** | Bên ngoài KMS đích | KMS đích sau import | Transfer path, source copies, expiry, re-import và policy |
-| **External key store / HYOK-like** | Trong key store bên ngoài theo mô hình cụ thể | Có thể đòi external key manager tham gia mỗi operation | Availability/network/trust/dependency giữa hai hệ |
-| **HSM-to-HSM secure migration** | Nguồn HSM | Đích HSM sau transfer đã được phê duyệt | Supported key block/wrapping domain, attestation, quorum |
-| **Application key loading** | File/keystore/provider khác | JVM/provider ứng dụng | Plaintext material trong process, keystore password, host compromise |
+| **Provider-generated key** | Inside target KMS/HSM | Provider/KMS within offered boundary | Source control, privileges, recovery, and provider policy |
+| **BYOK import into KMS** | Outside target KMS | Target KMS after import | Transfer path, source copies, expiry, re-import, and policy |
+| **External key store / HYOK-like** | External key store per specific model | May require external key manager per operation | Availability/network/trust/dependency between two systems |
+| **HSM-to-HSM secure migration** | Source HSM | Target HSM after approved transfer | Supported key blocks/wrapping domains, attestation, quorum |
+| **Application key loading** | File/keystore/other provider | Application JVM/provider | Plaintext material in process, keystore passwords, host compromise |
 
-Tên sản phẩm và hỗ trợ cụ thể thay đổi theo provider; khi thiết kế phải đọc **tài liệu chính thức của chính phiên bản KMS/HSM đang dùng**, không áp dụng một chuỗi API duy nhất cho mọi hệ thống.
+Product names and exact support vary by provider; when designing, read the **official documentation for your exact KMS/HSM version**, rather than applying a single API sequence to all systems.
 
-### 5.2. “Non-exportable after import” có giới hạn gì?
+### 5.2. What Are the Limits of "Non-Exportable After Import"?
 
-KMS/HSM đích có thể đánh dấu key imported là **non-exportable**, nghĩa là **đích** không cho xuất material qua các API theo ranh giới được bảo đảm. Nhưng nếu nguồn **đã có raw AES key** và còn backup, nó vẫn có thể bị lộ từ nguồn. Do đó:
+The target KMS/HSM may mark an imported key as **non-exportable**, meaning the **destination** blocks exporting material via its boundary APIs. However, if the source **already held the raw AES key** and still keeps backups, it can still be exposed at the source. Therefore:
 
-1. Inventory nơi vật liệu từng tồn tại trong quá trình sinh/export/import.
-2. Chứng minh access controls trên nguồn, temporary storage và cleanup.
-3. Xác định liệu các bản sao nguồn **cần giữ theo recovery policy** hay phải hủy theo approval.
-4. Nếu cần key độc quyền tồn tại trong HSM đích từ lúc sinh, **provider-generated non-exportable** hoặc quy trình secure generation phù hợp có thể đáp ứng hơn BYOK raw material.
-5. Không dùng một nhãn non-exportable của đích để khẳng định “khóa chưa từng tồn tại ngoài HSM”.
+1. Inventory everywhere the material existed during generation/export/import.
+2. Verify access controls at source, temporary storage, and cleanup.
+3. Decide whether source copies **must be retained per recovery policy** or destroyed under approval.
+4. If keys must exist exclusively inside the target HSM from birth, **provider-generated non-exportable** or an appropriate secure generation workflow may fit better than raw-material BYOK.
+5. Never use a destination non-exportable label to claim "the key never existed outside an HSM".
 
-### 5.3. Re-import và expiry có thể gây mất availability
+### 5.3. Re-Import and Expiry Can Cause Availability Loss
 
-Một số cơ chế imported material dùng **import token/wrapping key có thời hạn**, key material expiration hoặc thao tác **re-import** riêng theo provider. Những thông số này phải được kiểm tra khi thiết kế:
+Some imported-material mechanisms use **expiring import tokens/wrapping keys**, key material expiration, or provider-specific **re-import** operations. Verify these parameters during design:
 
-- Token hết hạn có ảnh hưởng **chỉ đến thao tác import** hay đến key material đã nhập?
-- Material có được đặt **expiration** trong KMS không?
-- Re-import có yêu cầu **đúng key material**, key ID hoặc scheme không?
-- Nếu material bị xóa khỏi KMS nhưng ứng dụng vẫn có ciphertext, có thể khôi phục từ source backup được không?
-- Provider có hỗ trợ import key types, key versions và cross-region replication như mong muốn không?
-- Có thể thay đổi origin/exportability sau creation không?
+- Does token expiration affect **only the import operation** or the already-imported key material?
+- Is **expiration** set on the material inside KMS?
+- Does re-import require the **exact same key material**, key ID, or scheme?
+- If material is purged from KMS while the app still holds ciphertexts, can it be recovered from source backups?
+- Does the provider support desired import key types, key versions, and cross-region replication?
+- Can origin/exportability be changed after creation?
 
-**Không giả định imported key luôn tồn tại vĩnh viễn trong KMS.** Theo dõi key material expiration và recovery dependency như một rủi ro vận hành riêng.
+**Do not assume imported keys persist forever in KMS.** Monitor key material expiration and recovery dependencies as a dedicated operational risk.
 
-## 6. Giai đoạn 0: quyết định có nên import hay không
+## 6. Phase 0: Deciding Whether to Import at All
 
-Trước khi chạm vào key material, trả lời:
+Before touching key material, answer:
 
-1. **Use case:** Vì sao không thể generate key mới ở destination? Có phải để đọc dữ liệu cũ hay vì governance?
-2. **Data dependency:** Ciphertext, wrapped DEKs, signatures hoặc backups nào đang phụ thuộc key cũ?
-3. **Key type:** DEK, KEK, HMAC, signing, root, public verification hay certificate?
-4. **Algorithm/length/usage:** Destination có hỗ trợ profile tương thích không?
-5. **Source custody:** Ai giữ key, nó có được phép export không, có HSM migration mechanism không?
-6. **Destination custody:** Ai sở hữu KMS key ID/account/region, ai có quyền import, Sign/Decrypt?
-7. **Transfer profile:** Approved wrapping scheme, recipient binding và provenance là gì?
-8. **Lifecycle:** Key đang active, decrypt-only, verify-only, expired, revoked hay compromised?
-9. **Rollback/recovery:** Import thất bại thì dữ liệu hiện tại có tiếp tục đọc được không?
-10. **Risk decision:** Có tạo thêm bản sao secret hoặc mở rộng blast radius không?
+1. **Use case:** Why cannot a new key be generated at the destination? Is it to read legacy data or for governance?
+2. **Data dependency:** Which ciphertexts, wrapped DEKs, signatures, or backups depend on the old key?
+3. **Key type:** DEK, KEK, HMAC, signing, root, public verification, or certificate?
+4. **Algorithm/length/usage:** Does destination support a compatible profile?
+5. **Source custody:** Who holds the key, is export allowed, is there an HSM migration mechanism?
+6. **Destination custody:** Who owns the target KMS key ID/account/region, and who can import or Sign/Decrypt?
+7. **Transfer profile:** What are the approved wrapping scheme, recipient binding, and provenance?
+8. **Lifecycle:** Is the key active, decrypt-only, verify-only, expired, revoked, or compromised?
+9. **Rollback/recovery:** If import fails, can existing data still be read?
+10. **Risk decision:** Does this create extra secret copies or widen the blast radius?
 
-### 6.1. Khi nên chọn generate-and-migrate
+### 6.1. When to Choose Generate-and-Migrate
 
-Nếu key không thể export hoặc đã bị compromise, thay vì cố import raw material cần cân nhắc:
+If a key cannot be exported or was compromised, instead of forcing raw material import, consider:
 
-- Tạo **KEK mới** bên KMS đích.
-- Mở dữ liệu tại **source boundary đã được phê duyệt**.
-- **Rewrap DEKs** bằng destination KEK mà không lộ plaintext key ngoài ranh giới cần thiết.
-- Nếu DEK yếu/bị lộ, tạo **DEK mới và re-encrypt data**.
-- Giữ source key để restore ciphertext cũ đến khi hoàn tất migration, theo policy.
-- Kiểm tra tính nhất quán và cutover before retirement.
+- Creating a **new KEK** in the target KMS.
+- Opening data inside an **approved source boundary**.
+- **Rewrapping DEKs** with the destination KEK without exposing plaintext keys beyond necessary boundaries.
+- If the DEK is weak/exposed, generating a **new DEK and re-encrypting data**.
+- Retaining the source key to restore legacy ciphertexts until migration completes, per policy.
+- Verifying consistency and cutover before retirement.
 
-**Không phá một key non-exportable bằng cách xuất private key trái chính sách** chỉ để giảm số bước migration.
+**Never break a non-exportable key by exporting the private key against policy** just to reduce migration steps.
 
-### 6.2. Khi chỉ cần import public key
+### 6.2. When Only Public Key Import Is Needed
 
-Nếu mục tiêu là xác minh webhook hoặc chữ ký của đối tác, thường chỉ cần **public verification key hoặc certificate** đã được xác thực. Không yêu cầu đối tác đưa private signing key vào hệ thống của mình.
+If the goal is verifying webhooks or partner signatures, usually only an authenticated **public verification key or certificate** is needed. Do not ask partners to hand over their private signing key into your system.
 
-Nguyên tắc **lấy ít quyền/vật liệu nhất cần thiết** có giá trị ngay từ giai đoạn quyết định import.
+The principle of **acquiring the least privilege/material required** applies right from the import decision stage.
 
-## 7. Chuẩn bị key material: nguồn gốc, phân loại và tính hợp lệ
+## 7. Preparing Key Material: Provenance, Classification, and Validity
 
-### 7.1. Nguồn sinh phải có bằng chứng
+### 7.1. Generation Source Must Have Evidence
 
-Không thể chứng minh entropy chỉ bằng cách kiểm tra chuỗi byte trông “ngẫu nhiên”. Nên thu:
+You cannot prove entropy simply by inspecting a byte sequence that "looks random". Collect:
 
-- Key generation mechanism: HSM/provider/CSPRNG approved path.
-- Algorithm, parameters, key length và module version khi chính sách yêu cầu.
-- Creation timestamp và key ceremony/ticket references.
-- Owner, custodian và export authorizers.
-- Key copy inventory và mục đích mỗi bản sao.
-- Original usage history nếu key đã được dùng.
-- Key state, cryptoperiod, data dependencies và compromise status.
+- Key generation mechanism: approved HSM/provider/CSPRNG path.
+- Algorithm, parameters, key length, and module version if required by policy.
+- Creation timestamp and key ceremony/ticket references.
+- Owner, custodian, and export authorizers.
+- Key copy inventory and purpose of each copy.
+- Original usage history if the key was already used.
+- Key state, cryptoperiod, data dependencies, and compromise status.
 
-**Một key 32 byte có thể chỉ chứa rất ít entropy** nếu sinh từ timestamp hoặc mật khẩu yếu. Import và wrap bằng RSA-OAEP không làm tăng entropy của nó.
+**A 32-byte key may contain very little entropy** if derived from a timestamp or weak password. Importing and wrapping it with RSA-OAEP does not add entropy.
 
-### 7.2. Kiểm tra định dạng theo loại khóa
+### 7.2. Format Validation by Key Class
 
-| Key class | Điều kiện cấu trúc cần kiểm tra | Lưu ý |
+| Key class | Structural conditions to check | Notes |
 | --- | --- | --- |
-| **AES** | Độ dài 128/192/256 bit theo profile, usage và origin | Không tự coi byte length là entropy |
-| **HMAC** | Độ dài/algorithm/entropy theo profile và semantics MAC | Key raw không nên cấp cho bên chỉ cần Verify khi có API phù hợp |
-| **RSA public** | Modulus/exponent, SPKI X.509 encoding, params | Dùng đúng OAEP/PSS purpose; không chấp nhận key bất kỳ |
-| **RSA private** | Private key format, matching public key, import policy | Non-exportable source có thể không cho export; tránh plaintext PEM |
-| **EC public/private** | Named curve, point/domain validation và pairwise consistency | Khác nhau giữa ECDSA/ECDH và X25519 |
-| **Ed25519** | Named parameter set, public/private pair mapping | Không dùng như X25519 key agreement |
-| **X25519** | Key format, public input handling và all-zero shared secret check | Không tự coi shared secret là AES key |
-| **KEK/root** | Key type/purpose/length/custody và wrapping/derivation semantics | Blast radius lớn, nên có SoD/quorum |
-| **Wrapped key blob** | Wrapping profile, recipient ID, context, integrity | Không unwrap bằng fallback mode khi lỗi |
+| **AES** | 128/192/256-bit length per profile, usage, and origin | Never equate byte length with entropy |
+| **HMAC** | Length/algorithm/entropy per profile and MAC semantics | Raw keys should not go to verify-only parties when APIs exist |
+| **RSA public** | Modulus/exponent, SPKI X.509 encoding, params | Match OAEP/PSS purpose; reject arbitrary keys |
+| **RSA private** | Private key format, matching public key, import policy | Non-exportable source may block export; avoid plaintext PEM |
+| **EC public/private** | Named curve, point/domain validation, and pairwise consistency | Distinct across ECDSA/ECDH and X25519 |
+| **Ed25519** | Named parameter set, public/private pair mapping | Do not use as X25519 key agreement |
+| **X25519** | Key format, public input handling, and all-zero shared secret check | Do not treat shared secret directly as an AES key |
+| **KEK/root** | Key type/purpose/length/custody and wrapping/derivation semantics | High blast radius, enforce SoD/quorum |
+| **Wrapped key blob** | Wrapping profile, recipient ID, context, integrity | Never fall back to alternate unwrap modes on error |
 
-### 7.3. Những định dạng hay gặp
+### 7.3. Common Formats
 
-- **SPKI / X.509 SubjectPublicKeyInfo:** định dạng chuẩn hóa để biểu diễn public key, thường được JCA đọc qua **X509EncodedKeySpec**.
-- **PKCS#8:** định dạng private key; **PKCS#8 DER chưa mã hóa là material bí mật**, không phải cơ chế truyền an toàn.
-- **Encrypted PKCS#8:** thêm lớp bảo vệ private key theo cấu hình được phê duyệt; chất lượng phụ thuộc password/KDF/algorithm.
-- **PKCS#12:** container có thể bảo vệ private key/certificate theo password; phải đánh giá password protection và cách load vào process.
-- **PEM:** cách biểu diễn Base64 với header/footer; **PEM tự nó không mã hóa**.
-- **PKCS#11:** API để ứng dụng dùng keys trong token/HSM; **không phải file format để paste raw key**.
-- **JWK/JWKS:** biểu diễn keys trong JSON; nhiều trường public, nhưng **JWK chứa private parameters là secret**.
-- **KMS key blob/provider key block:** thường opaque và gắn với provider/algorithm/target; không giả định có thể chuyển trực tiếp giữa mọi providers.
+- **SPKI / X.509 SubjectPublicKeyInfo:** standardized format representing public keys, typically read in JCA via `X509EncodedKeySpec`.
+- **PKCS#8:** private key format; **unencrypted PKCS#8 DER is secret material**, not a secure transport mechanism.
+- **Encrypted PKCS#8:** adds a protection layer to private keys per approved configuration; quality depends on password/KDF/algorithm.
+- **PKCS#12:** container that can password-protect private keys/certificates; evaluate password protection and how it loads into processes.
+- **PEM:** Base64 representation with headers/footers; **PEM itself does not encrypt**.
+- **PKCS#11:** API for apps to use keys in tokens/HSMs; **not a file format for pasting raw keys**.
+- **JWK/JWKS:** JSON key representation; many fields are public, yet **a JWK containing private parameters is a secret**.
+- **KMS key blob/provider key block:** usually opaque and tied to provider/algorithm/target; never assume direct portability across providers.
 
-**Nhớ phân biệt “format” với “protection”**: một private key ở dạng PKCS#8/PEM hợp lệ vẫn có thể đang tồn tại plaintext.
+**Remember to separate "format" from "protection"**: a valid PKCS#8/PEM private key can still exist in plaintext.
 
-### 7.4. Key check value (KCV) không phải chứng nhận an toàn
+### 7.4. Key Check Value (KCV) Is Not a Security Certification
 
-Một số ngành dùng **KCV** hoặc fingerprint giới hạn để đối soát cùng key material sau vận chuyển. Nhưng:
+Some industries use a **KCV** or limited fingerprint to reconcile identical key material after transfer. However:
 
-- KCV không chứng minh **entropy, nguồn gốc, recipient trust hoặc key usage**.
-- KCV không thay một MAC/chữ ký số bảo vệ toàn bộ thông điệp import.
-- Cách tạo/độ dài KCV có thể làm lộ thông tin hoặc không phù hợp key type; phải tuân thủ profile đã được thẩm định.
-- Không được tự thiết kế “KCV = vài byte của AES encrypt zero block” rồi coi là bằng chứng cryptographic authentication đầy đủ.
+- KCV does not prove **entropy, provenance, recipient trust, or key usage**.
+- KCV does not replace a MAC/digital signature protecting the full import message.
+- KCV generation/length may leak information or fail to suit the key type; follow vetted profiles.
+- Never invent `"KCV = a few bytes of AES-encrypting a zero block"` and treat it as complete cryptographic authentication proof.
 
-Ưu tiên **provider-verified integrity, signed attestation, trusted key IDs và functional checks** theo import protocol. KCV nếu có là tín hiệu bổ trợ, không là điều kiện duy nhất.
+Prefer **provider-verified integrity, signed attestation, trusted key IDs, and functional checks** per the import protocol. KCV, if used, is a supplementary signal, never the sole condition.
 
-## 8. Giai đoạn 1: nhận diện và xác thực đích import
+## 8. Phase 1: Identifying and Authenticating the Import Target
 
-Một lỗi cực kỳ nguy hiểm là bọc một secret cho **public key không đúng người nhận**. Attacker có thể thay public wrapping key trong response rồi lấy wrapped blob, giải mã bằng private key của họ.
+An extremely dangerous bug is wrapping a secret for the **wrong recipient's public key**. An attacker can swap the public wrapping key in a response, capture the wrapped blob, and decrypt it with their own private key.
 
-### 8.1. Chứng minh recipient key thuộc đúng KMS/HSM
+### 8.1. Proving the Recipient Key Belongs to the Right KMS/HSM
 
-Tùy API, nguồn bằng chứng có thể là:
+Depending on the API, evidence sources can include:
 
-- TLS peer identity/certificate và provider endpoint được cấu hình trước.
-- Provider API trả **public wrapping key + import token** theo một request có key ID.
-- Certificate/attestation của HSM hoặc token có chữ ký và trust chain được kiểm tra.
-- Fingerprint của public wrapping key được phê duyệt **ngoài kênh**.
-- Account/region/partition/key ID được so với approved request, không lấy từ input chưa tin.
-- Freshness/expiration của import token hoặc challenge khi provider hỗ trợ.
+- Pre-configured provider endpoints with TLS peer identity/certificate verification.
+- Provider API returning **public wrapping key + import token** for a key-ID request.
+- HSM or token certificate/attestation with verified signature and trust chain.
+- Out-of-band approved **fingerprint** of the public wrapping key.
+- Account/region/partition/key ID matched against the approved request, never taken from untrusted input.
+- Freshness/expiration of the import token or challenge if supported by the provider.
 
-**Không tự chọn public key từ email, log hoặc request body của đối tác** để bọc DEK/KEK nếu chưa có trust binding. RSA-OAEP bảo vệ secret **với người nắm private key tương ứng**, nhưng nếu recipient public key thuộc attacker thì cơ chế vẫn thực hiện đúng toán học trong khi bảo mật thất bại.
+**Never take a public key from an email, log, or partner request body** to wrap a DEK/KEK without trust binding. RSA-OAEP protects the secret **for whoever holds the corresponding private key**, so if the recipient public key belongs to an attacker, the math succeeds while security fails.
 
-### 8.2. Gắn import request với đúng key slot
+### 8.2. Binding the Import Request to the Exact Key Slot
 
-Một số KMS yêu cầu trước:
+Some KMS services require first:
 
-1. Tạo/đăng ký **key resource đích** với origin/import mode phù hợp.
-2. Yêu cầu wrapping public key và import token cho **đúng key ID**.
-3. Bọc material bằng wrapping algorithm được provider hỗ trợ.
-4. Gửi wrapped material, token, expiry option và target key ID.
-5. Kiểm tra key state/attributes sau khi nhập.
+1. Creating/registering the **target key resource** with appropriate origin/import mode.
+2. Requesting a wrapping public key and import token for the **exact key ID**.
+3. Wrapping the material with a provider-supported wrapping algorithm.
+4. Submitting wrapped material, token, expiry option, and target key ID.
+5. Inspecting key state/attributes after import.
 
-Đây là **mô hình khái niệm**, không phải API contract của mọi cloud KMS. Có nền tảng HSM cung cấp secure key block import với cơ chế khác. Không sao chép nguyên tên field hoặc dùng token của key A để import vào key B khi nhà cung cấp không cho phép.
+This is a **conceptual model**, not the API contract of every cloud KMS. Some HSM platforms offer secure key block imports with different mechanics. Never copy field names verbatim or reuse key A's token to import into key B if prohibited by the vendor.
 
-## 9. Giai đoạn 2: bọc khóa bằng thuật toán phù hợp
+## 9. Phase 2: Wrapping the Key with the Right Algorithm
 
-### 9.1. Tại sao cần key wrapping chứ không chỉ Base64/TLS?
+### 9.1. Why Key Wrapping Instead of Just Base64/TLS?
 
-**Base64/PEM** chỉ là encoding. Dữ liệu encoded vẫn là secret nếu chứa raw key. TLS bảo vệ kênh trong quá trình truyền nhưng hai endpoints và loggers vẫn có thể xử lý raw bytes.
+**Base64/PEM** is only encoding. Encoded data remains a secret if it contains a raw key. TLS protects the channel in transit, yet endpoints and loggers can still touch raw bytes.
 
-Một **wrapping protocol** được phê duyệt có thể giới hạn người nhận cuối cùng của secret, bảo vệ integrity của blob và giảm exposure của material ở các hệ thống trung gian. Tuy vậy, nếu nguồn đã có plaintext key trong memory, wrapping **không xóa được bản sao ở nguồn**.
+An approved **wrapping protocol** limits the final recipient of the secret, protects blob integrity, and reduces exposure of material across intermediate systems. Still, if the source already held the plaintext key in memory, wrapping **does not erase the source copy**.
 
-### 9.2. Những lựa chọn phổ biến
+### 9.2. Common Options
 
-| Cơ chế | Mục đích | Điều cần đánh giá |
+| Mechanism | Purpose | What to evaluate |
 | --- | --- | --- |
-| **RSA-OAEP** | Bọc secret nhỏ dưới recipient public key | Recipient trust, modulus/profile, hash/MGF1/label, payload size, token binding |
-| **AES-KW** | Wrap key material bằng shared KEK | KEK phân phối thế nào, key wrap integrity, access control |
-| **AES-KWP** | Wrap key material với padding | Đúng length/profile, phân biệt với CBC/ECB padding |
-| **AEAD (ví dụ AES-GCM)** | Mã hóa key bytes dưới KEK + AAD | Nonce uniqueness dưới KEK, tag verification, context binding |
-| **HSM secure key block/protocol** | Import/export giữa boundaries với key usage/attributes | Supported mechanism, approved wrapping domains, quorum, attestation |
-| **Provider import API** | KMS nhận wrapped blob và token theo policy | Algorithm và key material constraints của provider cụ thể |
+| **RSA-OAEP** | Wrap small secrets under recipient public key | Recipient trust, modulus/profile, hash/MGF1/label, payload size, token binding |
+| **AES-KW** | Wrap key material using shared KEK | How KEK was distributed, key-wrap integrity, access control |
+| **AES-KWP** | Wrap key material with padding | Right length/profile, distinguish from CBC/ECB padding |
+| **AEAD (e.g., AES-GCM)** | Encrypt key bytes under KEK + AAD | Nonce uniqueness under KEK, tag verification, context binding |
+| **HSM secure key block/protocol** | Import/export across boundaries with key usage/attributes | Supported mechanisms, approved wrapping domains, quorum, attestation |
+| **Provider import API** | KMS accepts wrapped blob and token per policy | Specific provider's algorithm and key material constraints |
 
-**Không bao giờ lấy tên “RSA” làm đủ:** encryption scheme, hash, MGF, label, key size và provider API phải đồng bộ. **RSA-PSS là cho chữ ký, RSA-OAEP là cho mã hóa/bọc dữ liệu nhỏ**, không thay thế nhau.
+**Never treat the name "RSA" alone as sufficient:** encryption scheme, hash, MGF, label, key size, and provider API must align. **RSA-PSS is for signatures; RSA-OAEP is for encrypting/wrapping small payloads**—they are not interchangeable.
 
-**RSA-OAEP không tự xác thực người gửi.** Nó bảo vệ key material cho người nắm private key đích; danh tính và quyền của bên gửi phải được xác minh bằng **provenance, authenticated workflow, approval và audit** độc lập. Không lấy việc unwrap thành công làm bằng chứng rằng material đến từ key owner được ủy quyền.
+**RSA-OAEP does not authenticate the sender.** It protects key material for the holder of the target private key; sender identity and authority must be verified via independent **provenance, authenticated workflow, approval, and auditing**. Never treat unwrap success as proof that material came from an authorized key owner.
 
-### 9.3. RSA-OAEP và công thức giới hạn input
+### 9.3. RSA-OAEP and the Input Size Formula
 
-Với RSA modulus có độ dài \(k\) byte và OAEP dùng hash output dài \(hLen\) byte, plaintext phải có chiều dài:
+For an RSA modulus of length \(k\) bytes and OAEP using a hash output of length \(hLen\) bytes, plaintext length must satisfy:
 
 \[
 mLen \le k - 2hLen - 2.
 \]
 
-Ví dụ RSA 3072-bit có \(k=384\) byte, SHA-256 có \(hLen=32\) byte, nên giới hạn về mặt OAEP là:
+For example, RSA 3072-bit has \(k=384\) bytes and SHA-256 has \(hLen=32\) bytes, giving an OAEP limit of:
 
 \[
-mLen \le 384 - 64 - 2 = 318\ \text{byte}.
+mLen \le 384 - 64 - 2 = 318\ \text{bytes}.
 \]
 
-Một AES-256 key raw dài 32 byte phù hợp với giới hạn này. **Không dùng RSA-OAEP trực tiếp mã hóa file lớn**; dùng envelope/hybrid encryption.
+A raw 32-byte AES-256 key fits comfortably within this limit. **Never use RSA-OAEP to encrypt large files directly**; use envelope/hybrid encryption.
 
-### 9.4. Import RSA-OAEP phải thống nhất tham số
+### 9.4. RSA-OAEP Imports Must Agree on Parameters
 
-Một điểm dễ sai trong Java/provider: tên transformation **OAEPWithSHA-256AndMGF1Padding** không đủ để suy ra mọi provider dùng cùng hash **MGF1**. Khi lập giao thức, nên quy định **digest, MGF digest, label/PSource và key type** rõ ràng và đối chiếu chính xác tài liệu đích.
+A common pitfall in Java/providers: the transformation name `OAEPWithSHA-256AndMGF1Padding` does not guarantee every provider uses the same **MGF1** hash. When defining a protocol, specify **digest, MGF digest, label/PSource, and key type** explicitly and match the target's exact documentation.
 
-Một profile minh họa:
+An illustrative profile:
 
 ~~~text
-Recipient key: RSA 3072-bit public encryption key đã xác thực
+Recipient key: Verified RSA 3072-bit public encryption key
 OAEP main digest: SHA-256
 MGF: MGF1 with SHA-256
-OAEP label: empty nếu approved protocol yêu cầu
-Material: exact 32-byte AES-256 key của ví dụ
-Recipient binding: trusted key ID + account/region + import token ở workflow
+OAEP label: empty if required by approved protocol
+Material: exact 32-byte AES-256 key in example
+Recipient binding: trusted key ID + account/region + workflow import token
 ~~~
 
-Nếu KMS yêu cầu profile khác, **phải dùng chính profile đó**, không ép đoạn mã minh họa thành cơ chế phổ quát.
+If the KMS requires a different profile, **you must use that exact profile** instead of forcing an illustrative snippet into a universal mechanism.
 
-### 9.5. AEAD wrapping cần hai domain riêng
+### 9.5. AEAD Wrapping Requires Two Separate Domains
 
-Nếu KEK dùng AES-GCM để wrap DEK và DEK dùng AES-GCM để mã hóa data:
+If a KEK uses AES-GCM to wrap a DEK and the DEK uses AES-GCM to encrypt data:
 
 ~~~text
-Tầng key:
+Key layer:
   KEK + nonceWrap + AADWrap -> wrappedDEK + tagWrap
 
-Tầng data:
+Data layer:
   DEK + nonceData + AADData -> ciphertext + tagData
 ~~~
 
-- **KEK và DEK là hai vật liệu khóa khác nhau**.
-- Nonce ở **mỗi tầng** phải duy nhất theo **khóa của chính tầng đó**.
-- AADWrap ràng buộc purpose, recipient, key class, tenant hoặc object/version theo policy.
-- AADData ràng buộc resource, tenant, schema/purpose theo use case.
-- KMS encryption context là API-specific; **không mặc nhiên giống AADData**.
-- Tag hợp lệ không tự ngăn **replay/rollback** của một bản wrapped blob hợp lệ cũ.
+- **KEK and DEK are two distinct key materials.**
+- Nonces at **each layer** must be unique under **that layer's own key**.
+- `AADWrap` binds purpose, recipient, key class, tenant, or object/version per policy.
+- `AADData` binds resource, tenant, and schema/purpose per use case.
+- KMS encryption context is API-specific; **do not assume it equals `AADData`**.
+- A valid tag does not prevent **replay/rollback** of an older valid wrapped blob.
 
-### 9.6. Không tự fallback khi import bị từ chối
+### 9.6. Do Not Fall Back When Import Is Rejected
 
-Khi unwrap OAEP/tag/key-block verification không hợp lệ:
+When OAEP unwrap/tag/key-block verification fails:
 
-- Không thử RSA PKCS#1 v1.5, ECB/CBC hoặc các mode khác chỉ để “đọc được”.
-- Không nhận key size bất kỳ và “bổ sung zero bytes”.
-- Không lấy material từ logs hoặc file khác rồi import thử không có approval.
-- Không tự hủy key resource đang có dữ liệu nếu import thất bại.
-- Ghi error code/audit metadata, đưa blob vào **quarantine có kiểm soát** nếu retention cho phép.
+- Never try RSA PKCS#1 v1.5, ECB/CBC, or other modes just to "read it".
+- Never accept an arbitrary key size and "pad with zero bytes".
+- Never pull material from logs or other files to retry import without approval.
+- Never destroy an existing key resource holding data when import fails.
+- Log error code/audit metadata and place the blob in **controlled quarantine** if retention allows.
 
-**Integrity failure phải fail closed.** Nếu cần migration legacy, đó phải là **workflow riêng có scope, owner và thời hạn**, không là fallback trên lỗi bảo mật.
-## 10. Giai đoạn 3: thực hiện import và kiểm tra trạng thái đích
+**Integrity failures must fail closed.** If legacy migration is needed, it must be a **separate workflow with scope, owner, and deadline**, not a fallback on security errors.
 
-### 10.1. Luồng BYOK kiểu KMS khái niệm
+## 10. Phase 3: Executing Import and Verifying Target State
+
+### 10.1. Conceptual KMS-Style BYOK Flow
 
 ~~~mermaid
 sequenceDiagram
@@ -471,63 +472,63 @@ sequenceDiagram
     Note over C,K: Production implementation may keep key material inside approved HSM boundaries
 ~~~
 
-**Lưu ý:** Trong một số HSM-to-HSM workflows, source có thể wrap material **trực tiếp** cho import wrapping key của destination, nên ứng dụng không bao giờ nhìn raw key. Trong các mô hình BYOK khác, source client có thể tạm nắm plaintext key để wrap; đây là rủi ro cần đánh giá, không được che bằng sơ đồ “tất cả đều an toàn trong HSM”.
+**Note:** In some HSM-to-HSM workflows, the source can wrap material **directly** for the destination's import wrapping key, so the application never sees the raw key. In other BYOK models, a source client temporarily holds the plaintext key to wrap it; this risk must be evaluated rather than hidden behind a diagram implying "everything stays safe inside the HSM".
 
-### 10.2. Các giai đoạn cụ thể
+### 10.2. Specific Steps
 
-**Bước 1 — Tạo/chuẩn bị target resource.** Xác định target key ID hoặc import slot, key spec/usage, origin, account/region và approval. Kiểm tra destination hỗ trợ nhập loại material đó.
+**Step 1 — Create/prepare target resource.** Identify target key ID or import slot, key spec/usage, origin, account/region, and approval. Verify destination supports importing that material type.
 
-**Bước 2 — Thu wrapping parameters đáng tin.** Lấy recipient public key/token/algorithm theo provider, kiểm tra nguồn TLS/identity, binding với target và expiration. Nếu không thể xác thực wrapping key, **dừng**.
+**Step 2 — Obtain trusted wrapping parameters.** Fetch recipient public key/token/algorithm per provider, verifying TLS/identity source, binding to target, and expiration. If the wrapping key cannot be authenticated, **stop**.
 
-**Bước 3 — Xuất hoặc chuẩn bị material ở nguồn.** Chỉ khi policy cho phép, sử dụng HSM secure wrapping/key ceremony hoặc export path được ủy quyền. Không đặt raw key vào chat, email, clipboard, ticket hoặc CI variables lâu dài.
+**Step 3 — Export or prepare material at source.** Only if permitted by policy, use HSM secure wrapping/key ceremony or an authorized export path. Never place raw keys in chat, email, clipboard, tickets, or long-lived CI variables.
 
-**Bước 4 — Wrap cho destination.** Dùng cơ chế được hỗ trợ, đúng OAEP/AES-KW/secure key block profile. Không đổi thuật toán theo phản hồi từ blob không tin cậy.
+**Step 4 — Wrap for destination.** Use a supported mechanism with exact OAEP/AES-KW/secure key block profile. Never switch algorithms based on feedback from an untrusted blob.
 
-**Bước 5 — Import trong boundary đích.** Gửi wrapped payload và các parameters/token bắt buộc. Theo dõi lỗi và audit, không tự retry bằng cách xuất plaintext key ra nơi khác.
+**Step 5 — Import inside destination boundary.** Send wrapped payload and mandatory parameters/tokens. Monitor errors and audit without retrying by exporting plaintext keys elsewhere.
 
-**Bước 6 — Verify actual material/attributes.** Đọc key state, algorithm, origin, exportability, allowed operations, imported material expiry, key reference và region. Khi cần, thực hiện **functional test hoặc pairwise consistency** trong phạm vi cho phép.
+**Step 6 — Verify actual material/attributes.** Inspect key state, algorithm, origin, exportability, allowed operations, imported material expiry, key reference, and region. When appropriate, perform a **functional test or pairwise consistency** within permitted scope.
 
-**Bước 7 — Đăng ký và phê duyệt activation.** Ghi inventory, owner/custodian, cryptoperiod, recovery/re-import obligations, IAM scope và evidence.
+**Step 7 — Register and approve activation.** Record inventory, owner/custodian, cryptoperiod, recovery/re-import obligations, IAM scope, and evidence.
 
-**Bước 8 — Cutover có kiểm soát.** Chỉ cho workload mới sử dụng key sau acceptance. Với dữ liệu cũ, test decrypt/verify/unwrap đúng key version; không retire source sớm.
+**Step 8 — Controlled cutover.** Allow new workloads to use the key only after acceptance. For legacy data, test decrypt/verify/unwrap with exact key versions; do not retire the source prematurely.
 
-### 10.3. Nếu nhận được thông báo Import thành công
+### 10.3. When Receiving "Import Succeeded"
 
-Một câu trả lời thành công chỉ cho biết provider chấp nhận một thao tác trong phạm vi API. Nó **không tự xác nhận**:
+A success response only indicates the provider accepted an operation within its API scope. It **does not automatically confirm**:
 
-- Material đến từ CSPRNG tốt hoặc chưa từng bị lộ.
-- Khóa nhập đúng purpose nghiệp vụ trong toàn hệ thống.
-- Trường exportability luôn đúng như kỳ vọng.
-- IAM grants chỉ cấp cho đối tượng cần thiết.
-- Có recovery copy đủ tin cậy cho expiry/mất region.
-- Các ciphertext cũ dùng đúng key material này.
-- Public verification identity đã được xác thực.
-- Các bản sao ở nguồn đã được quản lý/xóa đúng.
+- The material came from a good CSPRNG or was never exposed.
+- The imported key matches the business purpose across the whole system.
+- Exportability fields behave as expected.
+- IAM grants are restricted only to necessary principals.
+- A reliable recovery copy exists for expiry/region loss.
+- Legacy ciphertexts use this exact key material.
+- Public verification identities are authenticated.
+- Copies at the source have been properly managed/deleted.
 
-Cần **post-import acceptance**, không chỉ kiểm tra exit code hoặc HTTP 200.
+You need **post-import acceptance**, not just checking an exit code or HTTP 200.
 
-### 10.4. Không sửa trạng thái cũ bằng import bừa
+### 10.4. Do Not Overwrite Active State with Reckless Re-Imports
 
-Với key đã ACTIVE hoặc có dữ liệu lịch sử, import lần hai có thể tạo **new version**, **ghi vào một target slot**, hoặc **bị provider từ chối**. Không được giả định re-import luôn “thay key material của key ID hiện tại” mà không ảnh hưởng ciphertext. Phải kiểm tra semantics và backup/rollback của provider cụ thể.
+For a key already ACTIVE or holding historical data, a second import might create a **new version**, **write to a target slot**, or **be rejected by the provider**. Never assume re-import always "replaces the key material of the current key ID" without impacting ciphertexts. Verify exact provider semantics and backup/rollback behavior.
 
-## 11. Ví dụ Java 17: import AES-256 key bằng RSA-OAEP với người nhận đã xác thực
+## 11. Java 17 Example: Importing an AES-256 Key via RSA-OAEP with an Authenticated Recipient
 
-### 11.1. Bài toán minh họa
+### 11.1. Illustrative Problem
 
-Giả sử một bên **Source** đã sinh một AES-256 key cho mục đích học tập. Bên **Destination** có cặp RSA 3072-bit làm **transport/wrapping key pair** để nhận key material. Source phải:
+Suppose a **Source** generated an AES-256 key for educational demonstration. The **Destination** holds an RSA 3072-bit **transport/wrapping key pair** to receive key material. Source must:
 
-1. Nhận public key của destination từ nguồn được tin.
-2. Kiểm tra **SHA-256 fingerprint** với giá trị đã được phê duyệt ở kênh đáng tin.
-3. Kiểm tra RSA modulus và import target ID.
-4. Dùng **RSA-OAEP với SHA-256 + MGF1(SHA-256)** để bọc 32 byte AES key.
-5. Destination dùng private key tương ứng để unwrap, xác minh kích cỡ.
-6. Thử **AES-GCM encrypt/decrypt** với key trước/sau chuyển.
-7. Sửa wrapped blob hoặc dùng private key người khác phải **không thể import thành công**.
-8. Không in raw keys và xóa best-effort các mảng byte tạm.
+1. Obtain the destination's public key from a trusted source.
+2. Verify the **SHA-256 fingerprint** against a value approved over a trusted channel.
+3. Verify RSA modulus size and import target ID.
+4. Use **RSA-OAEP with SHA-256 + MGF1(SHA-256)** to wrap the 32-byte AES key.
+5. Destination uses its corresponding private key to unwrap and verify size.
+6. Test **AES-GCM encrypt/decrypt** with the key before/after transfer.
+7. Modifying the wrapped blob or using another recipient's private key must **fail to import**.
+8. Never print raw keys and best-effort zeroize temporary byte arrays.
 
-**Mục đích:** Minh họa cơ chế vận chuyển có xác thực người nhận ở cấp **key material** và phép kiểm tra chức năng. Ví dụ này **không phải SDK KMS/HSM**, không triển khai issuer certificate validation thực hay quy trình audit/approval production. Hơn nữa, source AES key là một khóa local được phép export, **không phải non-exportable KEK**.
+**Purpose:** Demonstrates recipient-authenticated transport at the **key material** level and functional checks. This example **is not a KMS/HSM SDK**, does not implement real issuer certificate validation, nor production approval/audit workflows. Furthermore, the source AES key is an exportable local key, **not a non-exportable KEK**.
 
-### 11.2. Mã nguồn hoàn chỉnh
+### 11.2. Complete Source Code
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -587,9 +588,9 @@ public final class KeyImportDemo {
         return MessageDigest.getInstance("SHA-256").digest(input);
     }
 
-    // Demo: fingerprint đến từ trusted local registration.
-    // Production: pin/fetch fingerprint bằng nguồn độc lập đáng tin
-    // và xác minh certificate/attestation/import token theo provider.
+    // Demo: fingerprint comes from trusted local registration.
+    // Production: pin/fetch fingerprint via an independent trusted source
+    // and verify certificate/attestation/import token per provider.
     private static PublicKey validatedRecipientKey(
             byte[] receivedSpkiDer,
             byte[] trustedFingerprint) throws Exception {
@@ -638,8 +639,8 @@ public final class KeyImportDemo {
                 sourceAesKey.getAlgorithm()),
             "Only AES source keys are allowed");
 
-        // getEncoded chỉ dành cho khóa exportable của demo.
-        // Không xuất raw key từ HSM/KeyStore bị policy cấm.
+        // getEncoded is only for the demo's exportable key.
+        // Never export raw keys from HSM/KeyStore when forbidden by policy.
         byte[] material = sourceAesKey.getEncoded();
         require(material != null,
             "Demo source key material is not exportable");
@@ -686,7 +687,7 @@ public final class KeyImportDemo {
             require(material.length == AES_BYTES,
                 "Imported key is not AES-256 material");
 
-            // Local demo: SecretKeySpec sẽ copy raw key bytes.
+            // Local demo: SecretKeySpec copies raw key bytes.
             // Production HSM should import inside its boundary.
             return new SecretKeySpec(material, "AES");
         } finally {
@@ -723,14 +724,14 @@ public final class KeyImportDemo {
     }
 
     public static void main(String[] args) throws Exception {
-        // Hai identity được giả lập trong cùng process cho demo.
-        // Thực tế chúng thuộc hai security boundaries khác nhau.
+        // Two identities simulated in the same process for demo.
+        // In reality they belong to two different security boundaries.
         KeyPair destination = createRecipientKeyPair();
         KeyPair unrelated = createRecipientKeyPair();
         SecretKey sourceKey = newAesKey();
 
-        // Trusted fingerprint được đăng ký trực tiếp từ key do
-        // destination đã được phép đưa vào registry.
+        // Trusted fingerprint registered directly from the key
+        // authorized by destination into the registry.
         byte[] destinationSpki =
             destination.getPublic().getEncoded();
         byte[] trustedFingerprint = sha256(destinationSpki);
@@ -762,7 +763,7 @@ public final class KeyImportDemo {
         System.out.println("RSA-OAEP key import: PASS");
         System.out.println("AES-GCM test after import: PASS");
 
-        // Negative test: người có private key KHÁC không unwrap.
+        // Negative test: holder of a DIFFERENT private key cannot unwrap.
         try {
             importAtDestination(packet, unrelated.getPrivate(),
                 TARGET_ID, PURPOSE);
@@ -772,7 +773,7 @@ public final class KeyImportDemo {
             System.out.println("Wrong recipient private key: REJECTED");
         }
 
-        // Negative test: thay ciphertext RSA-OAEP bị từ chối.
+        // Negative test: modifying RSA-OAEP ciphertext is rejected.
         byte[] tampered = packet.wrappedMaterial().clone();
         tampered[tampered.length - 1] ^= 1;
         ImportPacket modified =
@@ -786,7 +787,7 @@ public final class KeyImportDemo {
             System.out.println("Tampered wrapped key: REJECTED");
         }
 
-        // Negative test: target sai bị từ chối trước khi unwrap.
+        // Negative test: wrong target is rejected before unwrapping.
         try {
             importAtDestination(packet, destination.getPrivate(),
                 "some-other-import-key", PURPOSE);
@@ -795,12 +796,12 @@ public final class KeyImportDemo {
             System.out.println("Wrong target ID: REJECTED");
         }
 
-        // Không ghi raw AES key hoặc RSA private key vào log.
+        // Never log raw AES key or RSA private key.
     }
 }
 ~~~
 
-Kết quả dự kiến:
+Expected output:
 
 ~~~text
 Trusted recipient check: PASS
@@ -811,87 +812,87 @@ Tampered wrapped key: REJECTED
 Wrong target ID: REJECTED
 ~~~
 
-### 11.3. Những tính chất ví dụ minh họa
+### 11.3. Properties Demonstrated by the Example
 
-1. **SPKI X.509** được parse thành RSA public key qua JCA.
-2. **Fingerprint** được đối chiếu trước khi dùng recipient public key.
-3. RSA 3072-bit dùng để vận chuyển khóa **AES-256 32 byte**, không encrypt file.
-4. **OAEP main hash và MGF1 hash** đều được chỉ định SHA-256 qua OAEPParameterSpec.
-5. **OAEP label** ràng buộc target/purpose trong phạm vi demo; không tự đưa label này vào KMS import thực.
-6. **Private key người nhận** cần tương ứng public key đã được tin cậy.
-7. Destination kiểm tra material length trước khi tạo SecretKeySpec.
-8. AES-GCM sanity test cho thấy secret sau import tương ứng secret trước import.
-9. Wrong recipient, wrong target ID và wrapped ciphertext bị sửa đều được từ chối.
-10. Không phải xuất RSA private key hoặc in raw AES material để kiểm tra.
-11. Raw byte[] tạm được xóa **best-effort**, nhưng JCA/provider có thể có bản sao.
-12. Đường import không tự cấp IAM quyền dùng AES key cho mọi caller.
+1. **SPKI X.509** is parsed into an RSA public key via JCA.
+2. **Fingerprint** is verified before using the recipient public key.
+3. 3072-bit RSA is used to transport a **32-byte AES-256 key**, not to encrypt files.
+4. **Both OAEP main hash and MGF1 hash** are explicitly specified as SHA-256 via `OAEPParameterSpec`.
+5. **OAEP label** binds target/purpose within the demo scope; do not invent this label for real KMS imports.
+6. **Recipient private key** must match the trusted public key.
+7. Destination checks material length before constructing `SecretKeySpec`.
+8. AES-GCM sanity test confirms the imported secret matches the pre-import secret.
+9. Wrong recipient, wrong target ID, and tampered wrapped ciphertext are all rejected.
+10. No need to export the RSA private key or print raw AES material for testing.
+11. Temporary raw `byte[]` arrays are cleared **best-effort**, though JCA/providers may retain copies.
+12. The import path does not automatically grant IAM rights to use the AES key to all callers.
 
-### 11.4. Điều ví dụ tuyệt đối không chứng minh
+### 11.4. What the Example Absolutely Does Not Prove
 
-- **Không có remote trust enrollment thực:** trusted fingerprint trong main được tạo từ một keypair cùng JVM. Production phải lấy pin/certificate/attestation qua **nguồn tin cậy đã cấu hình**; lấy fingerprint và public key từ cùng request chưa tin rồi so chúng không có giá trị xác thực.
-- **Không có KMS import token hoặc key state:** không ràng buộc token, expiration, account, region, provider key resource, import quota.
-- **Không có HSM boundary:** plaintext AES key tồn tại trong RAM ở source và destination; nguồn/dích cùng JVM chỉ là mô phỏng.
-- **Không chứng minh entropy:** SHA-256 fingerprint và OAEP chỉ kiểm tra/bao bọc dữ liệu; AES key vẫn cần nguồn CSPRNG đáng tin.
-- **Không có provider audit/approval:** không ghi owner/custodian, IAM, SoD, recovery, expiry hoặc incident logs.
-- **Không kiểm tra vật liệu nguồn đã từng bị lộ hay chưa.**
-- **Không có state replay/copy tracking** cho nhiều lần import cùng vật liệu.
-- **Không chứng minh rằng AES key sau import có tính non-exportable.**
-- **Không kiểm tra nonce uniqueness xuyên các ứng dụng có cùng AES key**; sanity test chỉ tạo một nonce.
-- **Không chứng minh data cipher hợp lệ trên mọi dữ liệu lịch sử**; chỉ test một message vô hại.
-- **Không đảm bảo xóa key tuyệt đối khỏi heap/native memory**.
-- **Không áp dụng HSM-specific key block format, PKCS#11 import hoặc real BYOK SDK**.
+- **No real remote trust enrollment:** the trusted fingerprint in `main` is generated from a keypair in the same JVM. Production must fetch pins/certificates/attestation from a **configured trusted source**; taking both fingerprint and public key from the same untrusted request and comparing them has zero authentication value.
+- **No KMS import token or key state:** does not bind tokens, expiration, account, region, provider key resource, or import quotas.
+- **No HSM boundary:** plaintext AES key exists in RAM at source and destination; same-JVM source/destination is a simulation only.
+- **Does not prove entropy:** SHA-256 fingerprint and OAEP only check/wrap data; the AES key still needs a trusted CSPRNG source.
+- **No provider audit/approval:** does not record owner/custodian, IAM, SoD, recovery, expiry, or incident logs.
+- **Does not check whether source material was previously exposed.**
+- **No state replay/copy tracking** for multiple imports of the same material.
+- **Does not prove the AES key is non-exportable after import.**
+- **Does not verify nonce uniqueness across applications sharing the same AES key**; the sanity test creates only one nonce.
+- **Does not prove data cipher validity across all historical data**; tests only one benign message.
+- **Does not guarantee complete key erasure from heap/native memory**.
+- **Does not apply HSM-specific key block formats, PKCS#11 imports, or real BYOK SDKs**.
 
-Nếu khóa đích phải **non-exportable**, sản phẩm thật thường cần **HSM/KMS-native ImportKey/UnwrapKey** bên trong boundary, thay vì xây SecretKeySpec từ raw bytes như demo.
+If the target key must be **non-exportable**, real products usually need **HSM/KMS-native ImportKey/UnwrapKey** inside the boundary, rather than constructing `SecretKeySpec` from raw bytes as in the demo.
 
-## 12. Java KeyStore, PKCS#11 và import certificate: dùng đúng lớp abstraction
+## 12. Java KeyStore, PKCS#11, and Certificate Import: Using the Right Abstraction Layer
 
-### 12.1. Import public key với JCA
+### 12.1. Importing a Public Key with JCA
 
-Một public key RSA ở dạng **SubjectPublicKeyInfo DER** có thể được parse qua:
+An RSA public key in **SubjectPublicKeyInfo DER** form can be parsed via:
 
 ~~~java
 import java.security.KeyFactory;
 import java.security.PublicKey;
 import java.security.spec.X509EncodedKeySpec;
 
-// bytes DER của SPKI đã được lấy từ nguồn đáng tin.
-// Parse đúng cấu trúc chưa đồng nghĩa tin đúng danh tính.
+// SPKI DER bytes obtained from a trusted source.
+// Valid structural parsing does not mean trusted identity.
 PublicKey publicKey = KeyFactory.getInstance("RSA")
     .generatePublic(new X509EncodedKeySpec(trustedSpkiDer));
 ~~~
 
-**Không bỏ qua trust binding.** Nếu cần certificate chain, hostname/issuer/usage validation, dùng **PKI/X.509 validation phù hợp use case**. Việc parse key bằng KeyFactory **không tự xác nhận CA/certificate**.
+**Do not skip trust binding.** If certificate chain, hostname/issuer/usage validation is required, use **PKI/X.509 validation appropriate for the use case**. Parsing a key with `KeyFactory` **does not validate a CA/certificate**.
 
-### 12.2. Khi dùng KeyStore
+### 12.2. When Using KeyStore
 
-JCA KeyStore cung cấp abstraction cho keys/certificates, có thể dùng provider **PKCS12** hoặc HSM-backed provider. Nhưng:
+JCA `KeyStore` provides an abstraction for keys/certificates, using **PKCS12** or HSM-backed providers. However:
 
-- **PKCS#12** là container; việc được bảo vệ bởi password phụ thuộc algorithm/PBE và secret handling.
-- **Encrypted private key** không thể coi là an toàn nếu password lưu hard-code cùng file.
-- **PKCS#8 DER chưa mã hóa** chứa private key material dạng rõ; không đưa vào source repository.
-- Import một private key vào **software KeyStore** có thể khiến nó tồn tại trong RAM/application process; không đồng nghĩa key non-exportable.
-- Certificate trong KeyStore cần trust/issuer policy rõ: một self-signed cert được “add vào trust store” có thể trở thành trust anchor của ứng dụng.
+- **PKCS#12** is a container; password protection depends on algorithm/PBE and secret handling.
+- An **encrypted private key** cannot be considered secure if the password is stored hardcoded alongside the file.
+- **Unencrypted PKCS#8 DER** holds plaintext private key material; never put it in a source repository.
+- Importing a private key into a **software KeyStore** can place it in RAM/application process; it does not mean the key is non-exportable.
+- Certificates in a KeyStore require explicit trust/issuer policies: a self-signed cert "added to the trust store" can become an application trust anchor.
 
-**Không tự coi mọi KeyStore trong Java là HSM.** Chọn provider và xác minh key handle/attributes theo môi trường.
+**Do not assume every KeyStore in Java is an HSM.** Choose the provider and verify actual key handles/attributes per environment.
 
 ### 12.3. PKCS#11
 
-**PKCS#11** mô tả interface tới cryptographic tokens/HSM. Với nhà cung cấp JCA hỗ trợ PKCS#11, ứng dụng có thể sử dụng **key handles** để gọi Sign/Decrypt/Unwrap mà không cần raw key bytes.
+**PKCS#11** defines an interface to cryptographic tokens/HSMs. With a PKCS#11-capable JCA provider, applications can use **key handles** to call Sign/Decrypt/Unwrap without raw key bytes.
 
-Tuy nhiên:
+However:
 
-- Setup provider và token/PIN/session là **vendor- and environment-specific**.
-- Cơ chế import/wrap được phép phụ thuộc HSM mechanism list và key attributes.
-- Một key non-extractable **không thể tự nhiên bị chuyển thành extractable** bằng cách gọi getEncoded().
-- HSM may require **dual control/quorum** hoặc secure key block format.
-- Không đặt HSM PIN/credential trong Java source, logs hoặc test fixtures.
-- Cần review quyền tạo object, import/wrap/unwrap, export, destroy và audit.
+- Provider setup and token/PIN/session handling are **vendor- and environment-specific**.
+- Permitted import/wrap mechanisms depend on the HSM's mechanism list and key attributes.
+- A non-extractable key **cannot magically become extractable** by calling `getEncoded()`.
+- HSMs may require **dual control/quorum** or secure key block formats.
+- Never place HSM PINs/credentials in Java source, logs, or test fixtures.
+- Review permissions for object creation, import/wrap/unwrap, export, destroy, and auditing.
 
-**PKCS#11 là interface**, không là một chuẩn duy nhất đảm bảo mọi loại key có thể được import vào mọi HSM bằng cùng lệnh.
+**PKCS#11 is an interface**, not a single standard guaranteeing every key type can be imported into every HSM with the same command.
 
-### 12.4. Imported private key dùng để ký
+### 12.4. Imported Private Keys Used for Signing
 
-Với private signing key, sau import có thể cần **pairwise consistency check**:
+For private signing keys, post-import may require a **pairwise consistency check**:
 
 ~~~text
 Destination HSM private Sign(test challenge)
@@ -899,254 +900,254 @@ Destination HSM private Sign(test challenge)
           v
 Trusted public verification key + Verify(signature)
           |
-          +-- PASS -> đúng cặp key trong phạm vi operation
-          +-- FAIL -> điều tra alias/version/format/provider
+          +-- PASS -> valid key pair within operation scope
+          +-- FAIL -> investigate alias/version/format/provider
 ~~~
 
-**PCT không chứng minh public key thuộc danh tính đối tác** và không đo entropy. Key certificate/trust distribution cần được duyệt riêng.
+**PCT does not prove the public key belongs to a partner's identity** and does not measure entropy. Key certificate/trust distribution must be approved separately.
 
-## 13. Post-import acceptance gates: không tự kích hoạt key vừa nhập
+## 13. Post-Import Acceptance Gates: Do Not Auto-Activate Newly Imported Keys
 
-### 13.1. Sáu nhóm kiểm tra
+### 13.1. Six Check Categories
 
 ~~~mermaid
 flowchart TD
-    A["Provider import reports success"] --> P{"Policy/profile đúng?"}
+    A["Provider import reports success"] --> P{"Policy/profile valid?"}
     P -->|No| Q["Quarantine + finding"]
-    P -->|Yes| O{"Origin/provenance và transport evidence?"}
+    P -->|Yes| O{"Origin/provenance and transport evidence?"}
     O -->|No| Q
-    O -->|Yes| T{"Key attributes/usage/exportability đúng?"}
+    O -->|Yes| T{"Key attributes/usage/exportability valid?"}
     T -->|No| Q
-    T -->|Yes| F{"Functional check/PCT phù hợp?"}
+    T -->|Yes| F{"Functional check/PCT appropriate?"}
     F -->|No| Q
-    F -->|Yes| IAM{"IAM/owner/custodian/recovery đầy đủ?"}
+    F -->|Yes| IAM{"IAM/owner/custodian/recovery complete?"}
     IAM -->|No| Q
     IAM -->|Yes| E{"Audit evidence + approval?"}
     E -->|No| Q
-    E -->|Yes| ACT["Activate cho approved workload"]
+    E -->|Yes| ACT["Activate for approved workload"]
 ~~~
 
-| Gate | Điều kiện đạt | Ví dụ evidence |
+| Gate | Passing criteria | Example evidence |
 | --- | --- | --- |
-| **Policy** | Key type/algorithm/size/purpose được phép | Approved import request, policy version |
-| **Provenance/transport** | Nguồn, recipient, wrapping/token và integrity đáng tin | Attestation/custody record, provider logs |
-| **Attributes** | Key ID/version, origin, exportability, usage/state đúng | DescribeKey/HSM object metadata |
-| **Function** | Đúng material hoặc pairwise operation theo use case | Wrapped test DEK, challenge signature, test decrypt |
-| **Governance** | Owner, custodian, IAM least privilege, expiration/recovery | Inventory, effective grants, recovery plan |
-| **Approval/audit** | Bằng chứng có provenance, người duyệt có thẩm quyền | Audit event, change ticket, immutable manifest |
+| **Policy** | Key type/algorithm/size/purpose permitted | Approved import request, policy version |
+| **Provenance/transport** | Source, recipient, wrapping/token, and integrity trustworthy | Attestation/custody record, provider logs |
+| **Attributes** | Key ID/version, origin, exportability, usage/state accurate | DescribeKey/HSM object metadata |
+| **Function** | Exact material or pairwise operation fits use case | Wrapped test DEK, challenge signature, test decrypt |
+| **Governance** | Owner, custodian, least-privilege IAM, expiration/recovery | Inventory, effective grants, recovery plan |
+| **Approval/audit** | Provenance evidence, authorized approvers | Audit event, change ticket, immutable manifest |
 
-**Key import thành công không mặc nhiên chuyển khóa sang ACTIVE ở tầng nghiệp vụ.** Nếu KMS đích tạo key trạng thái Enabled, application/KMS policy vẫn phải giới hạn quyền production cho đến khi các gates đạt.
+**Successful key import does not automatically move the key to ACTIVE at the business layer.** Even if the target KMS creates keys in an Enabled state, application/KMS policies must restrict production access until all gates pass.
 
-### 13.2. Functional checks theo key type
+### 13.2. Functional Checks by Key Type
 
-| Key type | Test có thể phù hợp | Điều không được suy diễn |
+| Key type | Potentially appropriate test | What must NOT be inferred |
 | --- | --- | --- |
-| **Imported AES DEK** | Giải mã test ciphertext từ nguồn hoặc test challenge có kiểm soát | Không chứng minh entropy hoặc không có bản source copy |
-| **Imported KEK** | Unwrap một **test wrapped DEK** được chuẩn bị đúng provider/profile | Không tự chứng minh toàn bộ backups sẽ restore |
-| **HMAC secret** | Verify test MAC, reject modified message | Không chứng minh key chỉ người Verify nắm |
-| **Private Ed25519/RSA signing key** | Sign challenge và Verify với trusted public mapping | Không chứng minh signer trust chỉ từ Verify=true |
-| **Public verification key** | Parse/profile/trust chain và test signature đúng nguồn | Không cần hay không nên nhập private key |
-| **Root/derivation key** | HSM/provider attestation và allowed DeriveKey test phù hợp | Không cần xuất master secret để kiểm tra |
-| **X25519 static key** | Provider key agreement check trong test được phê duyệt | Không thay peer authentication/protocol review |
+| **Imported AES DEK** | Decrypt a test ciphertext from source or controlled test challenge | Does not prove entropy or absence of source copies |
+| **Imported KEK** | Unwrap a **test wrapped DEK** prepared per provider/profile | Does not prove all backups will restore |
+| **HMAC secret** | Verify test MAC, reject modified message | Does not prove only the verifier holds the key |
+| **Private Ed25519/RSA signing key** | Sign challenge and Verify with trusted public mapping | Does not prove signer trust solely from Verify=true |
+| **Public verification key** | Parse/profile/trust chain and test signature from right source | Should not need or import the private key |
+| **Root/derivation key** | HSM/provider attestation and allowed DeriveKey test where appropriate | Should not export master secret to test |
+| **X25519 static key** | Provider key agreement check in approved test | Does not replace peer authentication/protocol review |
 
-Không phải mọi provider hỗ trợ test raw operations trước activation. Khi thiếu evidence bắt buộc, ghi **NOT_EVALUATED/INSUFFICIENT_EVIDENCE**, không ghi PASS cho đẹp báo cáo.
+Not every provider supports testing raw operations before activation. When mandatory evidence is unavailable, record **NOT_EVALUATED/INSUFFICIENT_EVIDENCE**, never mark PASS just to make reports look clean.
 
-### 13.3. Phân biệt key state ở KMS với business readiness
+### 13.3. Distinguishing KMS Key State from Business Readiness
 
-Ví dụ:
+Example:
 
 ~~~text
-KMS key state       = ENABLED
+KMS key state        = ENABLED
 Application registry = PENDING_VALIDATION
 IAM production       = DENY import target pending approval
 
-Sau acceptance:
-KMS key state       = ENABLED
+After acceptance:
+KMS key state        = ENABLED
 Application registry = ACTIVE
-IAM production       = ALLOW đúng key/action/context
+IAM production       = ALLOW exact key/action/context
 ~~~
 
-Đây là **mẫu kiến trúc**, không phải tên state chung của mọi KMS. Cần bảo đảm application không thể bỏ qua registry bằng cách gọi KMS trực tiếp qua credential quá rộng.
+This is an **architectural pattern**, not universal state names across all KMS products. Ensure applications cannot bypass the registry by calling KMS directly using overly broad credentials.
 
-## 14. IAM, dual control và trách nhiệm khi import
+## 14. IAM, Dual Control, and Responsibilities During Import
 
-### 14.1. Tách người đề xuất, người xuất và người nhập
+### 14.1. Separating Proposer, Exporter, and Importer
 
-| Vai trò | Trách nhiệm | Quyền không nên tự động có |
+| Role | Responsibilities | Permissions they should not hold automatically |
 | --- | --- | --- |
-| **Key owner** | Phê duyệt purpose, target, cryptoperiod và risk | Raw secret hoặc quyền nhập mọi key |
-| **Source custodian** | Quản trị vật liệu nguồn, export/wrapping ceremony, audit | Quyền Decrypt toàn bộ data ở đích |
-| **Destination custodian** | Tạo target resource, import theo runbook, backup/recovery | Tự chấp nhận rủi ro hoặc đọc toàn bộ plaintext |
-| **KMS/HSM administrator** | Cấu hình key policy, key state và IAM theo approval | Tự cấp Decrypt/Sign rồi tự xóa logs |
-| **Application owner** | Xác định workload và quyền cần, kiểm tra use case | Thay private key/trust tùy ý |
-| **Security reviewer** | Thẩm định provenance, transport, attributes, IAM | Phải nắm raw key |
-| **Risk/exception approver** | Chấp nhận ngoại lệ đúng phạm vi/expiry | Bỏ qua audit hoặc phá non-exportable rules |
-| **Auditor** | Xác minh independent evidence và closure | Import/Export trực tiếp nếu không cần |
+| **Key owner** | Approves purpose, target, cryptoperiod, and risk | Raw secrets or permission to import any key |
+| **Source custodian** | Manages source material, export/wrapping ceremony, audit | Permission to Decrypt all data at destination |
+| **Destination custodian** | Creates target resource, imports per runbook, backup/recovery | Self-accept risk or read all plaintext |
+| **KMS/HSM administrator** | Configures key policy, key state, and IAM per approval | Self-grant Decrypt/Sign and delete logs |
+| **Application owner** | Defines workloads and required permissions, tests use cases | Arbitrarily swap private keys/trust |
+| **Security reviewer** | Vets provenance, transport, attributes, IAM | Holding raw keys |
+| **Risk/exception approver** | Accepts scoped/expiring exceptions | Bypassing audit or breaking non-exportable rules |
+| **Auditor** | Verifies independent evidence and closure | Direct Import/Export if unnecessary |
 
-### 14.2. Separation of duties (SoD)
+### 14.2. Separation of Duties (SoD)
 
-Các tổ hợp nguy hiểm:
+Dangerous combinations:
 
-- **Export raw KEK + Import + tự phê duyệt**.
-- **Import private signer + sửa public trust registry + Sign tùy ý**.
-- **Create/UpdateGrant + Decrypt imported key + xóa audit**.
-- **Destroy source key + phá recovery backup + xác nhận migration đã hoàn tất**.
-- **Quản trị key và cùng lúc là approver duy nhất của exception**.
+- **Export raw KEK + Import + self-approve.**
+- **Import private signer + modify public trust registry + arbitrary Sign.**
+- **Create/UpdateGrant + Decrypt imported key + delete audit logs.**
+- **Destroy source key + break recovery backups + mark migration complete.**
+- **Administer keys while acting as sole approver of exceptions.**
 
-Đối với root/KEK/signing key trọng yếu có thể cần **two-person control, split knowledge, M-of-N quorum, protected key ceremony và independent verification** theo thiết kế HSM. **Dual approval** (chia trách nhiệm quyết định) không tự tương đương **split knowledge** (chia vật liệu/khả năng tái tạo secret).
+For critical root/KEK/signing keys, require **two-person control, split knowledge, M-of-N quorum, protected key ceremonies, and independent verification** per HSM design. **Dual approval** (splitting decision authority) is not automatically equivalent to **split knowledge** (splitting material/secret reconstruction capability).
 
-### 14.3. Phân quyền import và quyền sử dụng là hai việc khác nhau
+### 14.3. Import Permission and Usage Permission Are Distinct
 
-Một workload chỉ cần Encrypt/GenerateDataKey có thể không cần quyền ImportKeyMaterial hoặc Unwrap mọi DEK lịch sử. Ngược lại, người được phép import không nên tự nhiên có quyền Sign/Decrypt dưới key đó.
+A workload needing only Encrypt/GenerateDataKey may not need ImportKeyMaterial or Unwrap on all historical DEKs. Conversely, someone authorized to import should not automatically gain Sign/Decrypt rights under that key.
 
-Review effective permissions gồm identity policies, resource key policies, assumed roles, cross-account grants, session policies và administrative escalation paths theo provider.
+Review effective permissions including identity policies, resource key policies, assumed roles, cross-account grants, session policies, and administrative escalation paths per provider.
 
-### 14.4. KMS encryption context không thay business authorization
+### 14.4. KMS Encryption Context Does Not Replace Business Authorization
 
-Nếu nhập KEK phục vụ tenant A và sau đó Unwrap DEK:
+If importing a KEK for tenant A and subsequently Unwrapping DEKs:
 
-- Key policy phải giới hạn **principal/key/action**.
-- Context/AAD của wrapping phải gắn **purpose, tenant, environment** theo provider.
-- Application vẫn xác thực **principal–tenant–object** trước khi gọi KMS.
-- Data ciphertext có thể dùng **AAD-data riêng** để ràng buộc object.
-- Caller không được tự lấy tenant từ header chưa tin rồi coi đã được phân quyền.
+- Key policy must restrict **principal/key/action**.
+- Wrapping context/AAD must bind **purpose, tenant, and environment** per provider.
+- Application still authenticates **principal–tenant–object** before calling KMS.
+- Data ciphertext can use dedicated **data AAD** to bind objects.
+- Callers must never take tenant from untrusted headers and assume authorization.
 
-**Import đúng key vào đúng KMS không bảo đảm mọi use case sau đó tự an toàn.**
+**Importing the right key into the right KMS does not make every subsequent use case safe automatically.**
 
-## 15. Vòng đời của imported material: expiration, re-import, rotation, destruction
+## 15. Lifecycle of Imported Material: Expiration, Re-Import, Rotation, Destruction
 
-### 15.1. Key lifecycle không bắt đầu lại từ số không
+### 15.1. Key Lifecycle Does Not Reset to Zero
 
-Một key đã tồn tại ở source có **tuổi, usage history, cryptoperiod và compromise history**. Import không biến nó thành “new cryptographic key material” với vòng đời hoàn toàn mới.
+A key that already existed at the source carries **age, usage history, cryptoperiod, and compromise history**. Importing does not turn it into "new cryptographic key material" with a brand-new lifecycle.
 
-Ví dụ:
+Example:
 
 ~~~text
-2025: AES KEK-v1 generated tại source HSM
-2025–2026: KEK-v1 Wrap dữ liệu mới theo cryptoperiod
-2026: Import cùng material vào destination KMS
-2026: Destination tiếp tục Unwrap legacy DEKs
-2027: Migration hoàn tất, old KEK có thể retire/destroy
+2025: AES KEK-v1 generated in source HSM
+2025–2026: KEK-v1 wraps new data per cryptoperiod
+2026: Same material imported into destination KMS
+2026: Destination continues Unwrapping legacy DEKs
+2027: Migration complete, old KEK can retire/destroy
 ~~~
 
-Trong ví dụ, năm import **không tự trở thành ngày sinh vật liệu** để kéo dài cryptoperiod. Cần lưu cả **original generation time** và **destination import time**, nếu có thể xác minh.
+In this example, the import year **does not become the material's creation date** to extend its cryptoperiod. Record both **original generation time** and **destination import time**, where verifiable.
 
-### 15.2. Imported material expiry khác wrapping token expiry
+### 15.2. Imported Material Expiry Differs from Wrapping Token Expiry
 
-Một số provider có thể có hai thời hạn:
+Some providers enforce two expirations:
 
-- **Wrapping key/import token expiry:** thời gian mà **một yêu cầu import** còn có thể dùng wrapping parameters đó.
-- **Imported key material expiration:** thời điểm **vật liệu đã nhập** có thể bị vô hiệu/xóa theo cấu hình dịch vụ.
+- **Wrapping key/import token expiry:** how long **an import request** can use those wrapping parameters.
+- **Imported key material expiration:** when **imported material** becomes disabled/deleted per service configuration.
 
-Hai thời hạn không giống nhau. Nếu imported material hết hạn trong KMS và ciphertext còn phụ thuộc, **Unwrap/Decrypt có thể thất bại** dù encrypted data vẫn nguyên.
+The two deadlines are not the same. If imported material expires in KMS while ciphertexts still depend on it, **Unwrap/Decrypt may fail** even though encrypted data remains intact.
 
-Những câu hỏi cần đáp:
+Questions to answer:
 
-1. Provider hỗ trợ expiry options nào?
-2. Có thể gia hạn hoặc re-import không, và cần material nào?
-3. Material backup có còn an toàn và đúng quyền không?
-4. Nếu re-import, key ID/alias/version có đổi?
-5. Nếu source đã hủy, có còn recovery path hợp lệ?
-6. Có cảnh báo trước expiry, chặn deletion và test restore?
+1. Which expiry options does the provider support?
+2. Can it be extended or re-imported, and which material is needed?
+3. Is backup material still secure and properly permissioned?
+4. On re-import, do key ID/alias/version change?
+5. If source was destroyed, does a valid recovery path still exist?
+6. Are there pre-expiry alerts, deletion locks, and restore tests?
 
-Không suy luận provider behavior từ tên field “expiresAt” của một tài liệu không chính thức.
+Do not infer provider behavior from a field named `"expiresAt"` in unofficial documentation.
 
-### 15.3. Import, rewrap và re-encrypt sau migration
+### 15.3. Import, Rewrap, and Re-Encrypt After Migration
 
 ~~~text
 Case A — Import same KEK material:
-    Old wrapped DEKs có thể tiếp tục được mở nếu format/provider
-    tương thích và key references/attributes được ánh xạ đúng.
+    Old wrapped DEKs can continue to be opened if formats/providers
+    are compatible and key references/attributes map properly.
 
 Case B — Create new destination KEK:
-    Unwrap old DEKs ở source, Wrap lại dưới destination KEK.
-    Data ciphertext có thể giữ nguyên -> rewrap.
+    Unwrap old DEKs at source, Wrap again under destination KEK.
+    Data ciphertext can remain unchanged -> rewrap.
 
-Case C — DEK material bị lộ/yếu:
-    Tạo DEK mới, Decrypt + Encrypt data thành ciphertext mới.
+Case C — DEK material exposed/weak:
+    Create new DEK, Decrypt + Encrypt data into new ciphertext.
     -> re-encrypt.
 
-Case D — Private signing key không export được:
-    Tạo signing key đích và cập nhật trust/cert/verification
-    theo policy, không ép xuất private key nguồn.
+Case D — Non-exportable private signing key:
+    Create destination signing key and update trust/cert/verification
+    per policy, instead of forcing source private key export.
 ~~~
 
-Đừng nhầm **đổi KEK** với **đổi DEK**. Rewrap cùng DEK không sửa được sự cố raw DEK đã bị lộ.
+Do not confuse **changing a KEK** with **changing a DEK**. Rewrapping the same DEK does not remediate an exposed raw DEK.
 
-### 15.4. Quy tắc không destroy source quá sớm
+### 15.4. Rule Against Destroying the Source Too Early
 
-Trước khi source KEK/private key bị hủy:
+Before a source KEK/private key is destroyed:
 
-- Inventory dữ liệu/signatures/backup còn phụ thuộc.
-- Đánh giá khả năng key material thật sự chuyển được và **provider compatibility**.
-- Chạy test decrypt/verify/unwrap những mẫu phù hợp.
-- Thử **restore** từ backup cần giữ, gồm wrapped DEK, nonce/tag/AAD và context.
-- Đảm bảo rollback/cutover, concurrent writers và key mapping không lỗi.
-- Có approval của owner/custodian và audit độc lập.
-- Chỉ destroy sau khi không còn phụ thuộc hoặc đã có recovery đã phê duyệt.
+- Inventory remaining dependent data/signatures/backups.
+- Verify key material actually transferred and **provider compatibility**.
+- Run decrypt/verify/unwrap tests on representative samples.
+- Test **restoring** from retained backups, including wrapped DEKs, nonces/tags/AAD, and context.
+- Ensure rollback/cutover, concurrent writers, and key mappings are error-free.
+- Obtain owner/custodian approval and independent audit.
+- Destroy only after zero dependencies remain or approved recovery exists.
 
-**Một encrypted backup có checksum đúng vẫn không dùng được khi mất khóa để unwrap DEK.**
+**An encrypted backup with a valid checksum is unusable if the key to unwrap its DEK is lost.**
 
-## 16. Import KEK trong envelope encryption
+## 16. Importing a KEK in Envelope Encryption
 
-Một trường hợp phổ biến là chuyển một **KEK cũ** sang KMS mới để tiếp tục đọc DEKs lịch sử.
+A common scenario is moving an **old KEK** into a new KMS to continue reading historical DEKs.
 
 ~~~mermaid
 flowchart TD
-    DATA["Old ciphertext AES-GCM"] --> PACKAGE["Envelope: nonce/tag/AAD + wrappedDEK + old KEK ref"]
-    KOLD["Old KEK material tại source"] --> IMPORT["Approved secure key import/migration"]
+    DATA["Old AES-GCM ciphertext"] --> PACKAGE["Envelope: nonce/tag/AAD + wrappedDEK + old KEK ref"]
+    KOLD["Old KEK material at source"] --> IMPORT["Approved secure key import/migration"]
     IMPORT --> KNEW["Destination KMS key / key reference"]
     PACKAGE --> RESOLVE["Trusted mapping old ref -> destination key"]
-    KNEW --> UN["KMS Unwrap old wrapped DEK nếu compatible"]
+    KNEW --> UN["KMS Unwrap old wrapped DEK if compatible"]
     RESOLVE --> UN
-    UN --> DEK["DEK trong authorized boundary"]
+    UN --> DEK["DEK inside authorized boundary"]
     DEK --> READ["AES-GCM Decrypt + expected AAD"]
     READ --> VALID["Authenticated plaintext only"]
 ~~~
 
-### 16.1. Tính tương thích không tự đến từ việc key bytes giống nhau
+### 16.1. Compatibility Does Not Automatically Follow From Identical Key Bytes
 
-Để unwrap một blob cũ, cần có:
+To unwrap an old blob, you need:
 
-- **Đúng KEK material** hoặc migration path hợp lệ.
-- **Đúng wrapping algorithm**, IV/nonce/tag, padding/label hoặc provider-specific format.
-- **Đúng key ID/version mapping** và encryption context.
-- **Đúng key permissions và key state**.
-- **Đúng key attributes/purpose** cho Unwrap.
-- Metadata đầy đủ để dựng context đúng.
-- Kiểm soát input không cho untrusted blob chọn key tùy ý.
+- **Exact KEK material** or a valid migration path.
+- **Exact wrapping algorithm**, IV/nonce/tag, padding/label, or provider-specific format.
+- **Exact key ID/version mapping** and encryption context.
+- **Proper key permissions and key state**.
+- **Exact key attributes/purpose** for Unwrap.
+- Sufficient metadata to reconstruct the exact context.
+- Input controls preventing untrusted blobs from picking keys arbitrarily.
 
-Một blob được tạo bởi provider A có thể là **opaque/provider-specific**, không chắc có thể Unwrap bởi provider B chỉ vì nhập cùng raw KEK. Đôi khi cần **Unwrap tại source rồi Wrap tại destination** dưới một workflow được phê duyệt, thay vì import nguyên bytes.
+A blob created by provider A may be **opaque/provider-specific**, and might not unwrap in provider B just by importing the same raw KEK bytes. Sometimes you must **Unwrap at source and Wrap at destination** under an approved workflow rather than importing raw bytes.
 
-### 16.2. Rewrap có thể tránh import raw KEK
+### 16.2. Rewrap Can Avoid Importing a Raw KEK
 
-Nếu source HSM không cho xuất root/KEK, giải pháp có thể là:
+If the source HSM blocks exporting roots/KEKs, a solution can be:
 
-1. Source HSM **Unwrap DEK** trong boundary được cho phép.
-2. Chuyển DEK sang destination bằng secure key transfer hoặc approved rewrap path.
-3. Destination KMS **Wrap DEK** dưới KEK mới.
-4. Thay metadata envelope có tính nhất quán.
-5. Giữ data ciphertext/nonce/tag không đổi.
-6. Kiểm tra khả năng Decrypt và backup/rollback.
+1. Source HSM **Unwraps the DEK** inside an authorized boundary.
+2. Transfer the DEK to destination via secure key transfer or an approved rewrap path.
+3. Destination KMS **Wraps the DEK** under a new KEK.
+4. Update envelope metadata consistently.
+5. Keep data ciphertext/nonce/tag unchanged.
+6. Verify Decrypt capability and backup/rollback.
 
-Đây vẫn là một quy trình **key distribution cho DEKs**, nhưng tránh cố export source KEK non-exportable. Không giả định mọi cặp HSMs có thể chuyển DEK mà không từng lộ plaintext ở trung gian; cần xác minh design thực tế.
+This remains a **key distribution workflow for DEKs**, while avoiding forcing export of a non-exportable source KEK. Never assume every pair of HSMs can transfer DEKs without exposing plaintext in between; verify the actual design.
 
-### 16.3. Bảo vệ dữ liệu nhiều tenant
+### 16.3. Protecting Multi-Tenant Data
 
-Một KEK dùng chung có thể bọc DEKs của nhiều tenants. Import nó sang một KMS mới **không tự tạo tenant isolation**. Xem xét:
+A shared KEK can wrap DEKs for multiple tenants. Importing it into a new KMS **does not automatically create tenant isolation**. Consider:
 
-- KEK per-tenant hoặc key scopes được IAM ràng buộc khi threat model cần.
-- Business authorization principal→tenant→object.
-- Trusted mapping từ envelope đến key resource.
-- Context/AAD theo tenant/object.
-- Audit Decrypt/Unwrap usage và rate limits.
-- Không cache plaintext DEKs xuyên tenant không có isolation.
+- Per-tenant KEKs or IAM-bound key scopes where required by the threat model.
+- Business authorization `principal→tenant→object`.
+- Trusted mapping from envelopes to key resources.
+- Per-tenant/object context/AAD.
+- Auditing Decrypt/Unwrap usage and rate limits.
+- Never caching plaintext DEKs across tenants without isolation.
 
-**KMS encryption context, AES-GCM data AAD và IAM/business authorization là ba kiểm soát bổ trợ, không thay thế nhau.**
+**KMS encryption context, AES-GCM data AAD, and IAM/business authorization are three complementary controls, not substitutes for one another.**
 
-## 17. Audit và key inventory sau import
+## 17. Auditing and Key Inventory After Import
 
-### 17.1. Một bản ghi key inventory minh họa
+### 17.1. Illustrative Key Inventory Record
 
 ~~~yaml
 keyId: imported-billing-kek-example
@@ -1176,11 +1177,11 @@ dependentDataIndexRef: "inventory://wrapped-dek-index"
 status: PENDING_APPROVAL
 ~~~
 
-Đây là **metadata giả định**. Không đưa **raw AES/KEK/DEK, private signing key, HMAC secret, HSM recovery shares, password hoặc import secret token còn dùng được** vào inventory.
+This is **hypothetical metadata**. Never put **raw AES/KEK/DEK, private signing keys, HMAC secrets, HSM recovery shares, passwords, or usable secret import tokens** into the inventory.
 
-### 17.2. Evidence manifest cho một lần import
+### 17.2. Evidence Manifest for an Import
 
-| Sự kiện | Bằng chứng cần lưu theo quyền |
+| Event | Evidence to retain per permissions |
 | --- | --- |
 | Request/approval | Key class, purpose, target ID, policy version, owner |
 | Source generation/ownership | Source key reference, custody, provider/health evidence |
@@ -1188,50 +1189,51 @@ status: PENDING_APPROVAL
 | Recipient wrapping key | Trusted fingerprint/attestation, target, token expiry metadata |
 | Import API call | Actor, target key ID, environment, success/error, request ID |
 | Post-import attributes | Algorithm/size/usage/exportability/origin/state |
-| PCT/functional test | Test ID/result trên dữ liệu giả, không raw key |
+| PCT/functional test | Test ID/result on synthetic data, no raw keys |
 | IAM grants | Effective access snapshot, approver, least privilege |
 | Backup/recovery | Source copies, expiry monitoring, restore-test outcome |
 | Activation/cutover | Policy decision, workload routing, rollback plan |
-| Revoke/destroy | Dependency check, approval và destruction evidence |
+| Revoke/destroy | Dependency check, approval, and destruction evidence |
 
-### 17.3. Không làm rò key khi cố chứng minh “chúng tôi đã import đúng”
+### 17.3. Do Not Leak Keys Trying to Prove "We Imported Properly"
 
-Không nên đính kèm:
+Never attach:
 
-- File private key PEM/PKCS#8 chưa mã hóa vào ticket.
-- Dòng log chứa hex/base64 AES KEK.
-- Import token có giá trị sử dụng thực tế và authentication credentials.
-- Certificate private key hoặc HSM recovery shares.
-- Dump bộ nhớ của JVM chứa raw DEK/KEK.
-- Plaintext data để minh họa Decrypt thành công.
-- ECDH shared secrets hoặc session traffic keys.
+- Unencrypted PEM/PKCS#8 private key files to tickets.
+- Log lines containing hex/base64 AES KEKs.
+- Live usable import tokens and authentication credentials.
+- Certificate private keys or HSM recovery shares.
+- JVM memory dumps containing raw DEKs/KEKs.
+- Plaintext data to prove Decrypt succeeded.
+- ECDH shared secrets or session traffic keys.
 
-Thay bằng **opaque key reference, provider signed/immutable audit, key attributes, test identifiers, redacted metadata, approval và evidence integrity**.
+Instead use **opaque key references, provider signed/immutable audits, key attributes, test identifiers, redacted metadata, approvals, and evidence integrity**.
 
-Một **Key Check Value** hoặc hash/fingerprint nếu dùng phải theo scheme phù hợp, không thay chứng cứ nguồn gốc và không được tiết lộ quá mức cần thiết.
+A **Key Check Value** or hash/fingerprint, if used, must follow an appropriate scheme, does not replace provenance evidence, and must not disclose excessive information.
 
-### 17.4. Sự kiện phải cảnh báo sau import
+### 17.4. Post-Import Events That Must Trigger Alerts
 
-- Import vào account/region/partition không đúng policy.
-- Grant Decrypt/Unwrap/Sign mở rộng khi key trở thành ACTIVE.
-- Imported material hoặc import token sắp hết hạn.
-- Key ID/alias đổi đích không có approval.
-- Source key còn raw copies ở những nơi không được quản lý.
-- Decrypt/Unwrap volume đột biến sau migration.
-- Wrapped DEK legacy không còn mở được khi restore.
-- Provider key state chuyển DISABLED/PENDING_DELETION ngoài kế hoạch.
-- Public signing/verification key registry bị thay trái phép.
-- Re-import, export, destroy hoặc key material deletion ngoài change window.
+- Import into an account/region/partition outside policy.
+- Broad Decrypt/Unwrap/Sign grants added when key becomes ACTIVE.
+- Imported material or import token nearing expiration.
+- Key ID/alias target changed without approval.
+- Source key still has raw copies in unmanaged locations.
+- Sudden Decrypt/Unwrap volume spikes after migration.
+- Legacy wrapped DEKs failing to unwrap on restore.
+- Provider key state moving to DISABLED/PENDING_DELETION unexpectedly.
+- Unauthorized modifications to public signing/verification key registries.
+- Re-import, export, destruction, or key material deletion outside change windows.
 
-**Key import phải đi kèm giám sát vòng đời**, không kết thúc ở lần đầu provider báo thành công.
-## 18. Import thất bại hoặc nghi bị lộ key: xử lý ra sao?
+**Key import must come with lifecycle monitoring**, not end the first time the provider reports success.
 
-### 18.1. Phân loại failure trước khi retry
+## 18. Failed Imports or Suspected Key Exposure: How to Respond?
+
+### 18.1. Triage Failure Before Retrying
 
 ~~~mermaid
 flowchart TD
     F["Import failure / suspicious event"] --> B["Stop activation + preserve metadata/audit"]
-    B --> D{"Loại vấn đề?"}
+    B --> D{"Issue category?"}
     D -->|"Wrong algorithm/size/format"| FORMAT["Check approved profile; reject invalid material"]
     D -->|"OAEP/tag/recipient mismatch"| TRANS["Check trusted recipient, token, wrapping params"]
     D -->|"IAM/approval mismatch"| IAM["Restrict grants, verify role and target"]
@@ -1251,135 +1253,135 @@ flowchart TD
     A -->|"No"| HOLD
 ~~~
 
-Một import operation lỗi **không tự có nghĩa material đã lộ**, nhưng cũng không tự chứng minh không có sự cố. Cần tìm bằng chứng trước khi quyết định:
+A failed import operation **does not automatically mean material was exposed**, nor does it prove no incident occurred. Gather evidence before deciding:
 
-- **Key mismatch:** có thể do sai wrapping public key, OAEP params/label, import token hoặc key material.
-- **Expired token:** có thể chỉ cần request wrapping parameters mới; không phải tự nhiên raw key bị compromise.
-- **Unsupported key type:** không thể sửa bằng cách đổi nhãn; phải chọn mechanism/provider được phê duyệt.
-- **BadPadding/AEAD tag failure:** xem blob integrity/recipient binding, không được fallback sang insecure padding.
-- **Wrong account/region:** tạm cô lập key ở đích sai, kiểm tra IAM và sự tồn tại của mọi bản copy.
-- **Source secret unexpectedly visible:** xem xét key material compromise, ứng phó sự cố, rekey/re-encrypt.
-- **Re-import bị từ chối:** kiểm tra provider constraints, source backup, key ID/versions và recovery workflow.
-- **Data decrypt sau import fail:** có thể do key material sai, envelope format, AAD/context, nonce/tag hoặc wrong key mapping.
+- **Key mismatch:** may stem from wrong wrapping public key, OAEP params/label, import token, or key material.
+- **Expired token:** may simply require requesting fresh wrapping parameters; does not automatically imply raw key compromise.
+- **Unsupported key type:** cannot be fixed by renaming labels; must select an approved mechanism/provider.
+- **BadPadding/AEAD tag failure:** inspect blob integrity/recipient binding; never fall back to insecure padding.
+- **Wrong account/region:** quarantine the key at the wrong target, check IAM, and inventory any existing copies.
+- **Source secret unexpectedly visible:** treat as potential key material compromise; respond, rekey/re-encrypt.
+- **Re-import rejected:** check provider constraints, source backups, key ID/versions, and recovery workflow.
+- **Post-import data decrypt failure:** may be wrong key material, envelope format, AAD/context, nonce/tag, or wrong key mapping.
 
-### 18.2. Điều không nên làm khi import thất bại
+### 18.2. What NOT to Do When Import Fails
 
-Không:
+Never:
 
-1. Thử truyền **raw key trực tiếp** qua API không đúng policy.
-2. Paste key hex/Base64 vào ticket để nhờ đội khác kiểm tra.
-3. Chuyển từ RSA-OAEP sang RSA PKCS#1 v1.5 chỉ vì provider đang trả lỗi.
-4. Tắt certificate validation để fetch wrapping public key.
-5. Thử mọi alias/KEKs trong production cho tới khi một key giải mã được.
-6. Tự tái sử dụng import token đã hết hạn hoặc thuộc target khác.
-7. Xóa source key vì “đích đã import thành công” mà không restore test.
-8. Dùng cùng nguyên liệu khóa đã nghi lộ để tiếp tục bảo vệ dữ liệu mới.
-9. Giữ temporary import files và build artifacts chứa raw secrets trên CI.
-10. Kết luận PASS khi chưa có đủ evidence về origin, recipient và usage.
+1. Try sending the **raw key directly** via an off-policy API.
+2. Paste hex/Base64 keys into tickets asking another team to inspect.
+3. Switch from RSA-OAEP to RSA PKCS#1 v1.5 simply because the provider returned an error.
+4. Disable certificate validation to fetch the wrapping public key.
+5. Brute-force every alias/KEK in production until one decrypts.
+6. Reuse an expired import token or one belonging to another target.
+7. Delete the source key because "destination import succeeded" without a restore test.
+8. Keep using suspected compromised key material to protect new data.
+9. Leave temporary import files and CI build artifacts containing raw secrets.
+10. Declare PASS without sufficient evidence of origin, recipient, and usage.
 
-### 18.3. Quy trình nếu raw material có thể đã bị lộ
+### 18.3. Workflow If Raw Material May Have Been Exposed
 
-Nếu raw KEK/DEK/private signer đã xuất hiện trong logs, file share hoặc endpoint bị chiếm:
+If a raw KEK/DEK/private signer appeared in logs, file shares, or a compromised endpoint:
 
-- **Containment:** cô lập principals, tạm dừng import/use và bảo vệ evidence.
-- **Inventory:** xác định nơi key material được tạo, xuất, wrap, nhập và sao lưu.
-- **Scope:** tìm dữ liệu/ciphertext, wrapped DEKs, signatures, tickets và backups phụ thuộc.
-- **Risk:** key đó là DEK, KEK, root, signing hay HMAC? Nguồn lộ có cho phép attacker đọc/giả mạo gì?
-- **Remediation:** có thể cần **new DEK + re-encrypt**, **new KEK + rewrap**, **signing key rotation/trust update** hoặc **HMAC key replacement**, tùy scope.
-- **Credential control:** sửa IAM/grants/transport pipeline đã làm material lộ.
-- **Recovery:** tránh destroy key cũ nếu chưa có đường restore dữ liệu hợp lệ.
-- **Audit:** lưu bằng chứng và người ra quyết định, không tiếp tục phát tán raw secret.
+- **Containment:** isolate principals, pause import/usage, and preserve evidence.
+- **Inventory:** identify where key material was generated, exported, wrapped, imported, and backed up.
+- **Scope:** locate dependent data/ciphertexts, wrapped DEKs, signatures, tickets, and backups.
+- **Risk:** is the key a DEK, KEK, root, signing, or HMAC key? What can the exposure let attackers read/forge?
+- **Remediation:** may require **new DEK + re-encrypt**, **new KEK + rewrap**, **signing key rotation/trust update**, or **HMAC key replacement**, depending on scope.
+- **Credential control:** fix the IAM/grants/transport pipeline that leaked the material.
+- **Recovery:** avoid destroying old keys before valid data restore paths exist.
+- **Audit:** record evidence and decision-makers without spreading raw secrets further.
 
-**Rewrap một DEK đã bị lộ dưới KEK mới không làm DEK đó an toàn trở lại.** Tương tự, import một raw KEK nghi lộ vào HSM đích không xóa rủi ro với ciphertext và wrapped DEKs đã bị sao chép.
+**Rewrapping an exposed DEK under a new KEK does not make that DEK secure again.** Similarly, importing a suspected compromised raw KEK into a target HSM does not remove risks to copied ciphertexts and wrapped DEKs.
 
-## 19. Tình huống thực tế A: attacker thay public wrapping key
+## 19. Real-World Scenario A: Attacker Substitutes Public Wrapping Key
 
-### 19.1. Bối cảnh
+### 19.1. Context
 
-Một đội đang thực hiện BYOK import KEK từ source HSM sang cloud KMS. Script tải public wrapping key từ một URL do tham số deployment chỉ định, không xác thực hostname/certificate đúng cách. Attacker có thể sửa endpoint hoặc response, cung cấp RSA public key của chính họ.
+A team is performing a BYOK import of a KEK from a source HSM to a cloud KMS. The script fetches the public wrapping key from a URL specified by a deployment parameter without properly verifying hostname/certificate. An attacker alters the endpoint or response, serving their own RSA public key.
 
-Script dùng RSA-OAEP để wrap KEK. Phép toán thành công và có ciphertext hợp lệ, nhưng **đã wrap cho attacker**.
+The script uses RSA-OAEP to wrap the KEK. The operation succeeds and yields valid ciphertext, **yet wrapped it for the attacker**.
 
-### 19.2. Phân tích sự cố
+### 19.2. Incident Analysis
 
-- **RSA-OAEP có thể hoạt động chính xác:** OAEP không tự quyết định ai là recipient đáng tin.
-- **TLS sai trust:** script tin endpoint không hợp lệ, mở đường key substitution.
-- **Raw secret có thể đã lộ cho attacker** khi attacker nhận ciphertext và có matching private key.
-- KMS thật có thể từ chối blob, nhưng việc nó từ chối **không xóa việc key đã được wrap cho attacker**.
+- **RSA-OAEP worked properly:** OAEP does not decide who the trusted recipient is.
+- **Broken TLS trust:** the script trusted an invalid endpoint, enabling key substitution.
+- **Raw secret may be exposed to the attacker** if the attacker receives the ciphertext and holds the matching private key.
+- The genuine KMS may reject the blob, yet its rejection **does not undo the key having been wrapped for the attacker**.
 
-### 19.3. Thiết kế đúng
+### 19.3. Proper Design
 
-1. Chỉ lấy wrapping params từ **provider endpoint/SDK đã xác thực**, đúng account/region/key ID.
-2. Kiểm tra token/attestation hoặc public key fingerprint bằng **nguồn tin cậy độc lập**.
-3. Ràng buộc target/purpose/wrapping profile trước khi xuất vật liệu nguồn.
-4. Không gửi wrapped blob tới endpoint bất kỳ chưa được duyệt.
-5. Thu chứng cứ receipt/response và source/destination audit.
-6. Nếu nghi recipient substitution đã xảy ra, **coi secret có khả năng compromised** và xử lý theo incident scope; không chỉ retry import.
+1. Fetch wrapping params only from **authenticated provider endpoints/SDKs** matching the right account/region/key ID.
+2. Verify token/attestation or public key fingerprint via an **independent trusted source**.
+3. Bind target/purpose/wrapping profile before exporting source material.
+4. Never send wrapped blobs to unapproved endpoints.
+5. Collect receipt/response evidence and source/destination audits.
+6. If recipient substitution is suspected, **treat the secret as potentially compromised** and handle within incident scope; do not just retry the import.
 
-**Bài học:** “Đã mã hóa secret trước khi gửi” là chưa đủ; phải biết chính xác **secret được mã hóa cho ai**.
+**Lesson:** "Encrypted the secret before sending" is not enough; you must know precisely **for whom the secret was encrypted**.
 
-## 20. Tình huống thực tế B: imported KEK hết hạn trong khi backup vẫn phụ thuộc
+## 20. Real-World Scenario B: Imported KEK Expires While Backups Still Depend on It
 
-### 20.1. Bối cảnh
+### 20.1. Context
 
-Một tổ chức dùng imported KEK để mở wrapped DEKs của dữ liệu nhiều năm. Khi import, team đặt **expiration** quá ngắn vì nhầm với thời hạn wrapping token. Key hoạt động ổn ở ngày đầu, sau đó material hết hiệu lực trong KMS.
+An organization uses an imported KEK to unwrap DEKs for multi-year data. During import, the team sets an overly short **expiration** by confusing it with the wrapping token validity. The key works fine on day one, then the material expires in KMS.
 
-Đến khi cần khôi phục backup, hệ thống vẫn có:
+When backup recovery is needed later, the system still has:
 
 ~~~text
 data ciphertext + nonce/tag + AAD schema
 wrapped DEK + KEK reference
-backup checksum valid
+valid backup checksum
 ~~~
 
-Nhưng thiếu **KEK material có thể dùng để Unwrap** tại destination.
+Yet lacks **usable KEK material to Unwrap** at the destination.
 
-### 20.2. Hướng xử lý và phòng ngừa
+### 20.2. Resolution and Prevention
 
-- Phân biệt **import token expiration** với **key material expiration**.
-- Giữ source material backup theo policy, hoặc xác định provider re-import path đã được thử.
-- Đặt cảnh báo trước expiry và kiểm soát pending deletion.
-- Duy trì **key dependency map** tới datasets/backups/retention.
-- Thử restore từ backup đại diện, không chỉ kiểm tra hash.
-- Không hủy source HSM key khi chưa xác nhận destination recovery và dữ liệu lịch sử.
-- Nếu material có thể bị xóa, thiết kế giải pháp **migrate/rewrap** trước mốc đó.
+- Distinguish **import token expiration** from **key material expiration**.
+- Retain source backup material per policy, or verify a tested provider re-import path.
+- Set pre-expiry alerts and protect against pending deletion.
+- Maintain a **key dependency map** to datasets/backups/retention.
+- Test restoring from representative backups, not just verifying hashes.
+- Do not destroy the source HSM key until destination recovery and historical data are verified.
+- If material can be purged, design a **migrate/rewrap** solution prior to that deadline.
 
-Một import “đúng và an toàn” vẫn có thể là sự cố **availability** nếu không kiểm tra vòng đời material.
+An "accurate and secure" import can still become an **availability** incident if material lifecycle is neglected.
 
-## 21. Tình huống thực tế C: private signing key không thể export
+## 21. Real-World Scenario C: Non-Exportable Private Signing Key
 
-### 21.1. Bối cảnh
+### 21.1. Context
 
-ReleaseService dùng private Ed25519 signing key non-exportable trong HSM nguồn. Đội triển khai muốn chuyển sang cloud KMS, nhưng KMS không có một workflow tương thích để đưa **raw private key** từ HSM nguồn sang đích mà giữ nguyên ranh giới non-exportability.
+ReleaseService uses a non-exportable Ed25519 private signing key in a source HSM. The deployment team wants to move to a cloud KMS, yet the KMS offers no compatible workflow to transfer the **raw private key** from source HSM to destination while preserving the non-exportability boundary.
 
-### 21.2. Không nên phá policy chỉ để giữ khóa cũ
+### 21.2. Do Not Break Policy Just to Keep the Old Key
 
-Không nên:
+Never:
 
-- Giả mạo một đường raw export từ HSM.
-- Ghi private key ra PKCS#8 PEM không mã hóa trên laptop.
-- Tắt non-extractable attribute và coi đó là thay đổi vô hại.
-- Dùng shared credential để export key ngoài approval.
-- Nhập public key rồi tuyên bố đã import private signer.
+- Forge a raw export path out of the HSM.
+- Write the private key to an unencrypted PKCS#8 PEM on a laptop.
+- Turn off the non-extractable attribute and treat it as a harmless change.
+- Use shared credentials to export keys outside approval.
+- Import the public key and claim the private signer was imported.
 
-### 21.3. Các chiến lược hợp lý
+### 21.3. Reasonable Strategies
 
-| Lựa chọn | Khi nào phù hợp? | Điều phải giải quyết |
+| Option | When appropriate? | What must be addressed |
 | --- | --- | --- |
-| **Giữ HSM nguồn để Sign** | Cần giữ identity cũ và provider tương thích vẫn có thể vận hành | Latency, IAM, audit, availability, expiry |
-| **Secure HSM-to-HSM migration** | Cả hai hỗ trợ mechanism/attributes được phê duyệt | Quorum, key block/trust, attestation, không lộ raw material ngoài boundary |
-| **Tạo signing key mới ở đích** | Không thể hoặc không được export private key cũ | Cập nhật trust/certificate/JWKS, key IDs, signed artifacts historical verification |
-| **Chuyển use case theo giai đoạn** | Client cũ chưa cập nhật trust được cùng lúc | New signing key activation, old Verify-only policy, revocation plan |
+| **Keep source HSM for Signing** | Need to keep old identity and compatible provider remains operable | Latency, IAM, auditing, availability, expiry |
+| **Secure HSM-to-HSM migration** | Both support approved mechanisms/attributes | Quorum, key blocks/trust, attestation, no raw material outside boundary |
+| **Generate new signing key at target** | Cannot or may not export old private key | Update trust/certificates/JWKS, key IDs, historical verification of signed artifacts |
+| **Phased use-case transition** | Old clients cannot update trust simultaneously | New signing key activation, old Verify-only policy, revocation plan |
 
-**Signatures lịch sử** có thể cần public verification key/trust evidence của khóa cũ dù private signing key không còn tạo chữ ký mới. Đây là một **vấn đề identity và trust rollover**, không chỉ import bytes.
+**Historical signatures** may still require the old key's public verification key/trust evidence even after the private signing key stops generating new signatures. This is an **identity and trust rollover problem**, not merely importing bytes.
 
-## 22. Tình huống thực tế D: import cùng DEK vào hai nơi, nonce bị trùng
+## 22. Real-World Scenario D: Importing the Same DEK in Two Places, Colliding Nonces
 
-### 22.1. Bối cảnh
+### 22.1. Context
 
-Hai khu vực xử lý dữ liệu độc lập import **cùng AES-256 DEK** để tạo ciphertext. Cả hai nhóm dùng AES-GCM với nonce là counter bắt đầu từ 0, và không có cơ chế phân chia không gian nonce.
+Two independent data processing regions import the **same AES-256 DEK** to create ciphertexts. Both teams use AES-GCM with counter nonces starting at 0, with no nonce-space partitioning.
 
-Khi hai khu vực cùng Encrypt:
+When both regions Encrypt concurrently:
 
 ~~~text
 Region A:
@@ -1388,195 +1390,194 @@ Region B:
     key = shared DEK; nonce = 000...001; plaintext = B
 ~~~
 
-Đây là **nonce reuse dưới cùng key AES-GCM** dù key import, length và provider đều hợp lệ.
+This is **nonce reuse under the same AES-GCM key**, even though the key import, length, and provider are all valid.
 
-### 22.2. Hậu quả và xử lý
+### 22.2. Impact and Remediation
 
-- Trùng nonce có thể làm tổn hại nghiêm trọng **confidentiality và integrity** của GCM.
-- Việc import thành công không kiểm tra được chiến lược nonce toàn hệ thống.
-- Không sửa bằng cách chỉ rotate KEK bọc DEK; raw **data key vẫn là cùng DEK**.
-- Cần đánh giá dữ liệu/ciphertexts affected, tạo **DEKs mới**, re-encrypt khi phù hợp.
-- Kiến trúc nên dùng DEK-per-object/region hoặc chiến lược nonce được thiết kế/chứng minh phù hợp.
-- Theo dõi key usage và giới hạn số Encrypt mỗi DEK.
+- Nonce collision can severely undermine GCM **confidentiality and integrity**.
+- Import success does not validate system-wide nonce strategies.
+- Cannot be fixed merely by rotating the KEK wrapping the DEK; the raw **data key remains the same DEK**.
+- Assess affected data/ciphertexts, generate **new DEKs**, and re-encrypt where appropriate.
+- Architecture should use per-object/per-region DEKs or a provably safe nonce allocation strategy.
+- Monitor key usage and cap Encrypt calls per DEK.
 
-**Bài học:** Imported key material có lịch sử sử dụng và domain sử dụng thực tế. Không thể coi mỗi bản import là một namespace GCM nonce mới.
+**Lesson:** Imported key material carries real usage history and operational domains. Each import cannot be treated as a fresh GCM nonce namespace.
 
-## 23. Các anti-pattern khi triển khai key import
+## 23. Anti-Patterns When Implementing Key Import
 
-| Sai lầm | Vì sao nguy hiểm? | Cách cải thiện |
+| Mistake | Why is it dangerous? | Improvement |
 | --- | --- | --- |
-| **Gửi AES/KEK raw qua email/ticket** | Secret bị lưu nhiều bản, khó thu hồi | Secure wrapping và approved transfer path |
-| **Base64 key rồi gọi là encrypted** | Base64 không bảo vệ bí mật | AEAD/key wrap/RSA-OAEP theo profile |
-| **Tin wrapping public key từ request bất kỳ** | Key được bọc cho attacker | Verified recipient/attestation/pinning |
-| **Tắt TLS certificate validation** | MITM/key substitution | Endpoint identity validation |
-| **OAEP dùng tham số không rõ** | Không tương thích, downgrade, import failure | Explicit hash/MGF/label profile |
-| **Fallback sang ECB/CBC/RSA v1.5** | Có thể tạo key exposure hoặc oracle | Fail closed, migration legacy riêng |
-| **Import key type không được provider hỗ trợ** | Thất bại/không có metadata đúng | Capability check trước khi export |
-| **Gán lại tên key ID để che mismatch** | Ciphertext/trust có thể giải sai key | Validate material, alias/version binding |
-| **Import key nhưng quên history/cryptoperiod** | Dùng quá hạn, bỏ qua compromise history | Original generation/usage refs |
-| **Coi non-exportable đích xóa source copy** | Raw key vẫn có thể lộ tại nguồn | Source custody/copy inventory |
-| **Giữ temporary raw files trên CI** | Artifacts/logs/backup làm lộ key | Controlled in-memory/HSM mechanism |
-| **Người import tự cấp Decrypt rồi tự xóa logs** | Self-escalation và che lạm dụng | SoD, key policy review, immutable audit |
-| **Import key rồi bỏ qua PCT/functional test** | Wrong material hoặc wrong mapping | Test đúng key type và trust |
-| **So KCV rồi coi key an toàn** | KCV không chứng minh entropy/trust | Provenance + cryptographic integrity |
-| **Cho caller chọn tenant/key ID từ header** | Cross-tenant key misuse | Trusted policy/resource mapping |
-| **Import vào mọi region với cùng DEK GCM** | Nonce collisions xuyên region | Key/domain separation hoặc nonce plan |
-| **Không theo dõi imported material expiration** | KMS mất khả năng mở ciphertext | Alert, re-import/recovery |
-| **Xóa source key ngay sau Import=SUCCESS** | Backup/ciphertext cũ chưa verified | Restore + dependency check |
-| **Nhầm import KEK với DEK re-encrypt** | Đánh giá sai rủi ro lộ data key | Tách material import/rewrap/re-encrypt |
-| **Coi transport TLS đủ bảo vệ nội dung key** | Raw key có thể lộ ở endpoint/logs | Wrap cho authenticated recipient, minimize copies |
-| **Public key parse được thì đáng tin** | Chấp nhận signer giả | Certificate/JWKS provenance và issuer binding |
-| **Import private key PEM vào source repository** | Secrets bị nhân bản và khó xóa | HSM/secure keystore với lifecycle/approval |
-| **Import lỗi rồi thử mọi alias cho đến khi mở được** | Key confusion và oracle | Trusted key mapping, quarantine |
-| **Không có cutover/rollback plan** | Mất availability, inconsistent versions | Staged migration, atomic updates |
-| **Key acceptance chỉ nhìn HTTP 200** | Bỏ IAM/provenance/recovery gaps | Multi-gate post-import review |
+| **Sending raw AES/KEK via email/ticket** | Secret stored in multiple copies, hard to revoke | Secure wrapping and approved transfer paths |
+| **Base64-encoding a key and calling it encrypted** | Base64 provides no confidentiality | AEAD/key wrap/RSA-OAEP per profile |
+| **Trusting wrapping public key from arbitrary requests** | Key wrapped for attacker | Verified recipient/attestation/pinning |
+| **Disabling TLS certificate validation** | MITM/key substitution | Endpoint identity validation |
+| **Using ambiguous OAEP parameters** | Incompatibility, downgrade, import failures | Explicit hash/MGF/label profile |
+| **Falling back to ECB/CBC/RSA v1.5** | Can cause key exposure or oracles | Fail closed, separate legacy migration |
+| **Importing a key type unsupported by provider** | Failure/missing proper metadata | Capability check before export |
+| **Renaming key IDs to hide mismatches** | Ciphertext/trust may resolve wrong key | Validate material, alias/version binding |
+| **Importing a key while forgetting history/cryptoperiod** | Expired usage, ignored compromise history | Original generation/usage refs |
+| **Thinking destination non-exportable erases source copy** | Raw key can still leak at source | Source custody/copy inventory |
+| **Leaving temporary raw files on CI** | Artifacts/logs/backups leak keys | Controlled in-memory/HSM mechanisms |
+| **Importer self-grants Decrypt and deletes logs** | Self-escalation and covering abuse | SoD, key policy reviews, immutable audits |
+| **Importing keys and skipping PCT/functional tests** | Wrong material or wrong mapping | Test exact key type and trust |
+| **Comparing KCV and assuming key is safe** | KCV does not prove entropy/trust | Provenance + cryptographic integrity |
+| **Letting callers select tenant/key ID from headers** | Cross-tenant key misuse | Trusted policy/resource mapping |
+| **Importing same GCM DEK across all regions** | Cross-region nonce collisions | Key/domain separation or nonce plan |
+| **Not tracking imported material expiration** | KMS loses ability to open ciphertexts | Alerts, re-import/recovery |
+| **Deleting source key immediately after Import=SUCCESS** | Old backups/ciphertexts unverified | Restore + dependency checks |
+| **Confusing KEK import with DEK re-encryption** | Misjudges data-key exposure risk | Separate material import/rewrap/re-encrypt |
+| **Assuming TLS transport protects key contents** | Raw keys can still leak at endpoints/logs | Wrap for authenticated recipient, minimize copies |
+| **Assuming parseable public key means trusted** | Accepts fake signers | Certificate/JWKS provenance and issuer binding |
+| **Importing PEM private key into source repository** | Secrets duplicated and hard to purge | HSM/secure keystore with lifecycle/approvals |
+| **On import error, trying every alias until one works** | Key confusion and oracles | Trusted key mapping, quarantine |
+| **No cutover/rollback plan** | Availability loss, inconsistent versions | Staged migration, atomic updates |
+| **Accepting keys based solely on HTTP 200** | Misses IAM/provenance/recovery gaps | Multi-gate post-import review |
 
-## 24. Checklist triển khai key import an toàn
+## 24. Secure Key Import Implementation Checklist
 
-### Quyết định và xác minh nguồn
+### Decision and Source Verification
 
-1. Xác định **vì sao phải import** thay vì generate key mới tại đích?
-2. Key class là **DEK, KEK, root, HMAC, private signer, public key** hay handle?
-3. Có phân biệt **secret material import** và đăng ký public key/reference?
-4. Owner/custodian và source generation provenance đã được phê duyệt?
-5. Material được sinh qua CSPRNG/HSM phù hợp, không dùng seed yếu?
-6. Có kiểm tra algorithm, key length, curve, usage, format và cryptoperiod?
-7. Có biết material từng được dùng để Encrypt/Sign/Wrap ở những nơi nào?
-8. Source key có thể export đúng policy hay cần HSM-secure migration?
-9. Có kiểm kê các raw copies, backup, escrow, temporary files tại nguồn?
-10. Có impact analysis nếu source key đã nghi lộ hoặc bị revoke?
+1. Clarified **why import is necessary** instead of generating a new key at the destination?
+2. Identified key class as **DEK, KEK, root, HMAC, private signer, public key**, or handle?
+3. Distinguished **secret material import** from registering a public key/reference?
+4. Approved owner/custodian and source generation provenance?
+5. Verified material was generated via appropriate CSPRNG/HSM, with no weak seeds?
+6. Verified algorithm, key length, curve, usage, format, and cryptoperiod?
+7. Known where the material was previously used to Encrypt/Sign/Wrap?
+8. Verified whether source key can be exported per policy or requires HSM-secure migration?
+9. Inventoried raw copies, backups, escrow, and temporary files at source?
+10. Performed impact analysis if the source key is suspected exposed or revoked?
 
-### Đích, transport và wrapping
+### Destination, Transport, and Wrapping
 
-11. Có xác minh **KMS/HSM destination account/region/partition/key ID**?
-12. Destination có hỗ trợ import loại khóa và profile đó?
-13. Public wrapping key/attestation được lấy từ **nguồn đáng tin**?
-14. Có so recipient fingerprint/chain/token với target được duyệt?
-15. Có kiểm tra import token/wrapping key freshness và binding?
-16. Có dùng đúng AES-KW/KWP, RSA-OAEP hoặc provider secure key block?
-17. OAEP hash, MGF1, label và wrapping parameters được nêu rõ?
-18. Có tránh Base64/PEM raw secret qua chat/ticket/CI artifacts?
-19. Có TLS peer authentication và bảo vệ endpoint/logging/credentials?
-20. Có confidentiality, integrity và replay/target binding theo protocol?
-21. Import failure có fail-closed, không fallback cipher/padding yếu?
-22. Hệ thống không yêu cầu xuất raw non-exportable key trái chính sách?
+11. Verified **target KMS/HSM account/region/partition/key ID**?
+12. Confirmed destination supports importing that key type and profile?
+13. Fetched public wrapping key/attestation from a **trusted source**?
+14. Matched recipient fingerprint/chain/token against the approved target?
+15. Checked import token/wrapping key freshness and binding?
+16. Used exact AES-KW/KWP, RSA-OAEP, or provider secure key block?
+17. Explicitly specified OAEP hash, MGF1, label, and wrapping parameters?
+18. Avoided Base64/PEM raw secrets over chat/tickets/CI artifacts?
+19. Enforced TLS peer authentication and endpoint/logging/credential protection?
+20. Enforced confidentiality, integrity, and replay/target binding per protocol?
+21. Failed closed on import failures without falling back to weak ciphers/padding?
+22. Ensured the system does not demand exporting raw non-exportable keys against policy?
 
-### Acceptance và quyền truy cập
+### Acceptance and Access Controls
 
-23. Key import thành công được xác minh bằng metadata từ provider?
-24. Algorithm, size, origin, exportability, allowed operations đúng profile?
-25. Có PCT/functional sanity test phù hợp, bằng dữ liệu test?
-26. Với private signer, có xác minh trusted public key mapping?
-27. Với public verification key, có issuer/trust/expiry/revocation validation?
-28. Có owner/custodian, service purpose, key ID/version trong inventory?
-29. IAM effective grants chỉ cấp **principal–key–operation** cần thiết?
-30. Quyền Import/Export/CreateGrant/ChangePolicy có SoD?
-31. Imported material expiration/re-import obligations được theo dõi?
-32. Business authorization principal–tenant–object vẫn được thực thi?
-33. Có phân biệt KMS wrapping context với data AAD?
-34. Key không bị route production traffic trước approval?
-35. Evidence có source/time/scope/integrity, không chứa raw secrets?
+23. Verified successful key import using provider metadata?
+24. Confirmed algorithm, size, origin, exportability, and allowed operations match profile?
+25. Ran appropriate PCT/functional sanity test using synthetic test data?
+26. For private signers, verified trusted public key mapping?
+27. For public verification keys, validated issuer/trust/expiry/revocation?
+28. Recorded owner/custodian, service purpose, and key ID/version in inventory?
+29. Scoped IAM effective grants strictly to required **principal–key–operation**?
+30. Enforced SoD across Import/Export/CreateGrant/ChangePolicy?
+31. Tracked imported material expiration/re-import obligations?
+32. Enforced `principal–tenant–object` business authorization?
+33. Distinguished KMS wrapping context from data AAD?
+34. Prevented routing production traffic to the key prior to approval?
+35. Retained evidence with source/time/scope/integrity, containing no raw secrets?
 
-### Migration và vòng đời
+### Migration and Lifecycle
 
-36. Data/backup/signature dependencies của source key đã được thống kê?
-37. Có phân biệt **same material import**, **DEK rewrap**, **DEK re-encrypt**?
-38. Nếu KEK đã lộ cùng wrapped DEKs, có đánh giá data/DEK compromise?
-39. Nếu DEK yếu/lộ, có kế hoạch tạo DEK mới và re-encrypt phù hợp?
-40. AES-GCM nonce uniqueness được kiểm soát xuyên các nơi dùng cùng key?
-41. Cutover/rollback, alias/version và concurrent writers được kiểm thử?
-42. Có restore test với đúng KEK/version, context, nonce/tag/AAD?
-43. Không destroy source key trước khi migration/recovery được xác minh?
-44. Có audit key import, Unwrap, usage, grants, expiration và destruction?
-45. Có runbook quarantine/incident nếu key bị gửi tới recipient sai?
+36. Cataloged source key's data/backup/signature dependencies?
+37. Distinguished **same-material import**, **DEK rewrap**, and **DEK re-encrypt**?
+38. Assessed data/DEK compromise if a KEK and wrapped DEKs were exposed?
+39. Planned generating new DEKs and re-encrypting if DEKs are weak/exposed?
+40. Controlled AES-GCM nonce uniqueness across all locations sharing a key?
+41. Tested cutover/rollback, aliases/versions, and concurrent writers?
+42. Tested restore with exact KEK/version, context, and nonce/tag/AAD?
+43. Prevented destroying source keys before migration/recovery is verified?
+44. Audited key import, Unwrap, usage, grants, expiration, and destruction?
+45. Prepared quarantine/incident runbooks if keys are sent to the wrong recipient?
 
-## 25. Câu hỏi tự kiểm tra
+## 25. Self-Check Questions
 
-**Câu 1.** Key import khác key generation như thế nào?
+**Question 1.** How does key import differ from key generation?
 
-**Đáp án:** Generation tạo key material mới; import đưa **material đã có** vào ranh giới đích. Import không tự thay key bytes, không xóa compromise history hoặc làm lại cryptoperiod từ đầu.
+**Answer:** Generation creates new key material; import brings **existing material** into a target boundary. Import does not change key bytes, erase compromise history, or reset the cryptoperiod from zero.
 
-**Câu 2.** Vì sao một key AES-256 dài đúng 32 byte vẫn chưa đủ điều kiện import vào production?
+**Question 2.** Why is an AES-256 key that is exactly 32 bytes long still not qualified for production import on its own?
 
-**Đáp án:** Độ dài không chứng minh **nguồn entropy, quyền sở hữu, purpose, lịch sử lộ/usage, allowed operations, non-exportability và recovery**. Cần provenance và policy acceptance.
+**Answer:** Byte length does not prove **entropy source, ownership, purpose, exposure/usage history, allowed operations, non-exportability, or recovery**. Provenance and policy acceptance are required.
 
-**Câu 3.** Private signing key và public verification key có cần cùng quy trình import không?
+**Question 3.** Should private signing keys and public verification keys follow the same import workflow?
 
-**Đáp án:** Không. Public key không cần bảo mật bí mật nhưng cần **trust/identity binding**; private key là secret cần secure transfer/custody, quyền Sign và pairwise consistency theo policy.
+**Answer:** No. Public keys do not require secrecy, yet need **trust/identity binding**; private keys are secrets needing secure transfer/custody, Sign permissions, and pairwise consistency per policy.
 
-**Câu 4.** BYOK có nghĩa imported key chỉ còn một bản trong KMS không?
+**Question 4.** Does BYOK mean only a single copy of the imported key exists inside KMS?
 
-**Đáp án:** Không. Source có thể vẫn giữ material/backup. Non-exportable ở đích chỉ bảo vệ theo boundary của đích; phải quản lý **source copies và custody**.
+**Answer:** No. The source may still retain material/backups. Non-exportability at the destination only protects within the destination's boundary; **source copies and custody** must still be managed.
 
-**Câu 5.** RSA-OAEP có bảo vệ raw KEK khi attacker thay public wrapping key không?
+**Question 5.** Does RSA-OAEP protect a raw KEK if an attacker substitutes the public wrapping key?
 
-**Đáp án:** Không. OAEP mã hóa cho private key tương ứng với public key được dùng. Nếu key đó là của attacker, attacker có thể unwrap. Phải **xác thực recipient** trước khi wrap.
+**Answer:** No. OAEP encrypts for the private key corresponding to the public key used. If that key belongs to an attacker, the attacker can unwrap it. Always **authenticate the recipient** before wrapping.
 
-**Câu 6.** Vì sao cần xác định OAEP hash và MGF1 hash riêng?
+**Question 6.** Why must OAEP hash and MGF1 hash be specified separately?
 
-**Đáp án:** Hai thành phần có thể được cấu hình độc lập theo provider. Sai profile làm import không tương thích và có thể dẫn đến fallback nguy hiểm. Cần thỏa thuận **thuật toán chính xác**, bao gồm label.
+**Answer:** Both components can be configured independently across providers. Parameter mismatches cause incompatible imports and can lead to dangerous fallbacks. Agree on **exact algorithms**, including the label.
 
-**Câu 7.** Một file private key định dạng PEM đã được mã hóa chưa?
+**Question 7.** Is a PEM-formatted private key file necessarily encrypted?
 
-**Đáp án:** Chưa chắc. PEM chỉ là encoding/container thể hiện bằng Base64 và headers; một PEM có thể chứa **raw private key chưa mã hóa**. Cần kiểm tra đúng format và protection mechanism.
+**Answer:** Not necessarily. PEM is merely a Base64 encoding/container with headers; a PEM can hold an **unencrypted raw private key**. Check exact format and protection mechanisms.
 
-**Câu 8.** Import KEK vào KMS mới có bảo đảm mở được wrapped DEKs từ provider cũ không?
+**Question 8.** Does importing a KEK into a new KMS guarantee it can unwrap wrapped DEKs from the old provider?
 
-**Đáp án:** Không. Ngoài raw material còn cần **wrapping algorithm, padding/IV/tag, provider-specific blob format, context và key version**. Một blob opaque có thể không portable.
+**Answer:** No. Beyond raw material, you need **exact wrapping algorithm, padding/IV/tag, provider-specific blob format, context, and key version**. Opaque blobs may not be portable.
 
-**Câu 9.** Khi nào nên rewrap thay vì import KEK cũ?
+**Question 9.** When should you rewrap instead of importing an old KEK?
 
-**Đáp án:** Khi có thể **Unwrap DEK ở source và Wrap lại bằng destination KEK** theo workflow được phép, nhất là khi source KEK non-exportable hoặc không muốn nhân thêm bản sao KEK. Data ciphertext có thể giữ nguyên.
+**Answer:** When you can **Unwrap DEKs at the source and Wrap them again under the destination KEK** via an authorized workflow, especially when the source KEK is non-exportable or to avoid multiplying KEK copies. Data ciphertexts can stay unchanged.
 
-**Câu 10.** Rewrap DEK cũ bằng KEK mới có giúp xử lý việc raw DEK đã lộ không?
+**Question 10.** Does rewrapping an old DEK under a new KEK remediate an exposed raw DEK?
 
-**Đáp án:** Không. Attacker có raw DEK vẫn có thể giải mã ciphertext cũ. Cần đánh giá **tạo DEK mới và re-encrypt**, không chỉ thay lớp wrapping.
+**Answer:** No. An attacker holding the raw DEK can still decrypt old ciphertexts. Evaluate **creating a new DEK and re-encrypting**, not just replacing the wrapping layer.
 
-**Câu 11.** KMS trả Import=SUCCESS có chứng minh key được sinh từ CSPRNG tốt không?
+**Question 11.** Does KMS returning `Import=SUCCESS` prove the key came from a good CSPRNG?
 
-**Đáp án:** Không. KMS chỉ xác nhận thao tác theo contract. Nguồn entropy/provenance cần có bằng chứng riêng.
+**Answer:** No. KMS only confirms the operation per its API contract. Entropy/provenance requires separate evidence.
 
-**Câu 12.** Import token hết hạn có đồng nghĩa imported material trong KMS bị xóa không?
+**Question 12.** Does an expired import token mean the imported material inside KMS is deleted?
 
-**Đáp án:** Không nhất thiết. Token expiry và **material expiration** là hai khái niệm khác; semantics cụ thể phải xác minh từ provider.
+**Answer:** Not necessarily. Token expiry and **material expiration** are distinct concepts; exact semantics must be verified against the provider.
 
-**Câu 13.** Có thể dùng cùng AES-GCM DEK ở hai region, mỗi region bắt đầu nonce counter từ 0 không?
+**Question 13.** Can the same AES-GCM DEK be used in two regions, each starting its nonce counter at 0?
 
-**Đáp án:** Không an toàn. Cùng key + nonce trùng giữa các phép Encrypt tạo rủi ro nghiêm trọng. Cần tách key/domain hoặc nonce allocation được thiết kế đúng.
+**Answer:** Unsafe. Same key + colliding nonces across Encrypt calls create severe risk. Isolate keys/domains or use a properly designed nonce allocation strategy.
 
-**Câu 14.** Vì sao một verifier có thể import public key mà không yêu cầu private key?
+**Question 14.** Why can a verifier import a public key without needing the private key?
 
-**Đáp án:** Chữ ký số được **Verify bằng public key** và Sign bằng private key. Bên chỉ xác minh không nên được giao secret signing material; vẫn phải kiểm tra source trust/identity.
+**Answer:** Digital signatures are **Verified with the public key** and Signed with the private key. Verify-only parties must never receive secret signing material; still check source trust/identity.
 
-**Câu 15.** KMS non-exportable có chặn toàn bộ lạm dụng key không?
+**Question 15.** Does non-exportable KMS prevent all key abuse?
 
-**Đáp án:** Không. Principal có quyền **Decrypt/Unwrap/Sign/GenerateMac** có thể yêu cầu KMS thực hiện thao tác trái phép. Cần least privilege, business authorization và audit.
+**Answer:** No. A principal holding **Decrypt/Unwrap/Sign/GenerateMac** permissions can ask KMS to run unauthorized operations. Least privilege, business authorization, and auditing are required.
 
-**Câu 16.** Một KCV khớp có chứng minh khóa không bị lộ trên đường đi không?
+**Question 16.** Does a matching KCV prove the key was not exposed in transit?
 
-**Đáp án:** Không. KCV chủ yếu là tín hiệu đối soát theo profile, không thay **recipient authentication, transport integrity, source custody và incident checks**.
+**Answer:** No. A KCV is primarily a reconciliation signal per profile; it does not replace **recipient authentication, transport integrity, source custody, or incident checks**.
 
-**Câu 17.** Tại sao không xóa source key ngay khi đích báo import thành công?
+**Question 17.** Why should the source key not be deleted as soon as destination reports import succeeded?
 
-**Đáp án:** Dữ liệu/backups cũ có thể còn phụ thuộc key, import có thể chưa được kiểm tra thực tế, và recovery ở đích có thể thiếu. Cần **restore tests, key dependency inventory và owner approval**.
+**Answer:** Legacy data/backups may still depend on the key, the import may not yet be functionally tested, and recovery at destination might be missing. Require **restore tests, key dependency inventory, and owner approval**.
 
-**Câu 18.** Một private signing key nguồn non-exportable cần chuyển sang cloud. Có bắt buộc export raw key không?
+**Question 18.** A non-exportable source private signing key needs to move to the cloud. Must raw key export be forced?
 
-**Đáp án:** Không. Có thể **giữ Sign tại source, dùng HSM-to-HSM secure migration nếu hỗ trợ, hoặc tạo signing key mới** và chuyển trust/certificate/JWKS theo kế hoạch được duyệt.
+**Answer:** No. You can **keep Sign at source, use HSM-to-HSM secure migration if supported, or generate a new signing key** and transition trust/certificates/JWKS under an approved plan.
 
-**Câu 19.** Vì sao một Java KeyStore lưu private key không mặc nhiên là HSM?
+**Question 19.** Why is a Java KeyStore holding a private key not automatically an HSM?
 
-**Đáp án:** KeyStore là abstraction; software PKCS#12 có thể chứa private material trong file/RAM. Một HSM-backed provider có boundary và attributes riêng. Cần xác minh **provider và khả năng export** thực tế.
+**Answer:** `KeyStore` is an abstraction; software PKCS#12 can hold private material in files/RAM. An HSM-backed provider enforces distinct boundaries and attributes. Verify the actual **provider and exportability**.
 
-**Câu 20.** Thế nào là một key import được nghiệm thu?
+**Question 20.** What constitutes an accepted key import?
 
-**Đáp án:** Import có **đúng source/recipient/algorithm/target**, actual key attributes phù hợp; key function/trust được kiểm tra trong phạm vi, IAM và owner/custodian đúng, expiry/recovery/backup có kế hoạch, audit evidence và approval hợp lệ. HTTP success không đủ.
+**Answer:** An import with **verified source/recipient/algorithm/target**, valid actual key attributes, scoped functional/trust checks, accurate IAM and owner/custodian, planned expiry/recovery/backups, and valid audit evidence and approvals. HTTP success alone is not enough.
 
-## 26. Kết luận
+## 26. Conclusion
 
-**Key import là quá trình chuyển quyền quản lý và/hoặc vị trí sử dụng của vật liệu khóa đã tồn tại**, không phải một thao tác tải tệp đơn giản. Nó đòi hỏi bảo đảm **nguồn gốc, recipient trust, cơ chế wrapping, key type/usage, provenance, tính toàn vẹn, IAM, audit, recovery và lifecycle**.
+**Key import is the process of transferring management authority and/or usage location of existing key material**, not a simple file upload. It demands assurances over **provenance, recipient trust, wrapping mechanisms, key types/usages, integrity, IAM, auditing, recovery, and lifecycle**.
 
-Trong ứng dụng Java, JCA/JCE có thể mô phỏng **RSA-OAEP wrapping AES-256 key, import key bytes tại destination và AES-GCM functional test**, nhưng không thay **KMS/HSM-native key import, attestation, import token, key custody hoặc bảo đảm non-exportable**. Với **KEK/DEK envelope encryption**, phải phân biệt import cùng vật liệu khóa, rewrap DEK và re-encrypt dữ liệu; một lỗi ở key version/context hoặc premature destruction có thể khiến backup không thể phục hồi.
+In Java applications, JCA/JCE can simulate **RSA-OAEP wrapping of an AES-256 key, importing key bytes at the destination, and AES-GCM functional testing**, yet cannot replace **KMS/HSM-native key import, attestation, import tokens, key custody, or non-exportable guarantees**. In **KEK/DEK envelope encryption**, distinguish importing identical key material, rewrapping DEKs, and re-encrypting data; mistakes in key versions/context or premature destruction can render backups unrecoverable.
 
-**Một khóa chỉ được import an toàn khi biết chính xác nó đến từ đâu, được bọc cho ai, đã đi qua những ranh giới nào, có quyền sử dụng ra sao và hệ thống vẫn kiểm chứng được khả năng bảo vệ cũng như khôi phục dữ liệu sau khi chuyển.**
-
+**A key is imported securely only when you know exactly where it came from, for whom it was wrapped, which boundaries it crossed, how its usage is governed, and the system can still verify both protection and data recoverability after the transfer.**

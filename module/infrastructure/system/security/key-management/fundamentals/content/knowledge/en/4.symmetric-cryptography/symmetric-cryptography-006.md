@@ -1,68 +1,68 @@
-# Authenticated encryption: Mã hóa có xác thực
+# Authenticated encryption
 
-> **Chương:** Mật mã đối xứng  
-> **Chủ đề:** Authenticated encryption  
-> **Phạm vi:** SECURITY_KEY_MANAGEMENT_FUNDAMENTALS — tìm hiểu bảo vệ dữ liệu bằng mật mã đối xứng kết hợp quản lý vòng đời khóa, KMS/HSM, envelope encryption, kiểm soát truy cập và kiểm toán.
+> **Chapter:** Symmetric Cryptography  
+> **Topic:** Authenticated encryption  
+> **Scope:** SECURITY_KEY_MANAGEMENT_FUNDAMENTALS — exploring data protection with symmetric cryptography combined with key lifecycle management, KMS/HSM, envelope encryption, access control, and auditing.
 
-## 1. Tại sao chỉ mã hóa thôi chưa đủ?
+## 1. Why is encryption alone not enough?
 
-Giả sử hệ thống thương mại điện tử mã hóa địa chỉ giao hàng trước khi lưu vào cơ sở dữ liệu. Nhờ có khóa bí mật, người lấy được bản mã không dễ đọc nội dung. Nhưng ứng dụng còn phải trả lời một câu hỏi quan trọng: **bản mã có bị ai đó sửa trước khi giải mã hay không?**
+Suppose an e-commerce system encrypts shipping addresses before storing them in a database. Thanks to a secret key, someone capturing the ciphertext cannot easily read the contents. Yet the application must still answer a critical question: **did anyone tamper with the ciphertext before decryption?**
 
-Nếu dùng một chế độ mã hóa chỉ cung cấp tính bí mật, việc sửa các byte bản mã có thể dẫn tới kết quả giải mã sai, thay đổi nội dung có chủ đích hoặc lỗi xử lý khó lường. Một số chế độ mã hóa còn cho phép thao túng bản rõ theo cách có cấu trúc mà không cần biết khóa.
+Using an encryption mode that provides only confidentiality means modifying ciphertext bytes can produce corrupted decryption output, targeted content alterations, or unpredictable processing errors. Certain modes even enable structured plaintext manipulation without knowing the key.
 
-**Authenticated encryption (AE)** là cơ chế mã hóa kết hợp **tính bí mật (confidentiality)** với **tính toàn vẹn và xác thực nguồn gốc thông điệp theo khóa (integrity and authenticity)**. Nói thực tế: bên giải mã chỉ chấp nhận bản rõ khi bằng chứng xác thực mật mã hợp lệ. Nếu bản mã hoặc dữ liệu được xác thực bị sửa, thao tác giải mã phải thất bại.
+**Authenticated encryption (AE)** combines **confidentiality** with **cryptographic integrity and key-based message authenticity**. Practically speaking: the decryptor accepts plaintext only when cryptographic authentication proof is valid. If ciphertext or authenticated data is altered, decryption must fail.
 
-Dạng phổ biến nhất là **Authenticated Encryption with Associated Data (AEAD)**. AEAD cho phép bảo vệ cùng lúc:
+The most common form is **Authenticated Encryption with Associated Data (AEAD)**. AEAD simultaneously protects:
 
-- **Plaintext:** nội dung cần giữ bí mật, ví dụ địa chỉ giao hàng.
-- **Associated data (AAD):** ngữ cảnh không cần mã hóa nhưng cần chống bị sửa hoặc bị tráo, ví dụ `tenantId`, `objectId`, phiên bản định dạng.
-- **Authentication tag:** bằng chứng mật mã được tạo từ khóa, nonce, plaintext/ciphertext và AAD theo thuật toán.
+- **Plaintext:** content to keep confidential, such as a shipping address.
+- **Associated data (AAD):** context that does not require encryption but must resist tampering or swapping, such as `tenantId`, `objectId`, or format version.
+- **Authentication tag:** cryptographic proof computed from the key, nonce, plaintext/ciphertext, and AAD per the algorithm.
 
-Ví dụ, `tenantId=company-A` có thể nằm ngoài bản mã để hệ thống định tuyến bản ghi. Nếu giá trị tenant được đưa vào AAD, việc sửa thành `company-B` sẽ khiến xác thực thất bại **khi bên giải mã sử dụng đúng ngữ cảnh tenant mong đợi**.
+For instance, `tenantId=company-A` may sit outside the ciphertext so the system can route records. If the tenant value is included in AAD, altering it to `company-B` causes verification to fail **when the decryptor supplies the expected tenant context**.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt mã hóa thông thường, MAC, chữ ký số và AEAD.
-2. Giải thích khóa, nonce/IV, AAD, ciphertext và authentication tag trong AES-GCM.
-3. Mô tả vì sao trùng nonce với cùng khóa là lỗi nghiêm trọng.
-4. Sử dụng AES-GCM đúng cách với Java 17, xử lý lỗi xác thực mà không trả bản rõ.
-5. Kết hợp AEAD với DEK/KEK, KMS/HSM, envelope encryption, phân quyền và kiểm toán.
-6. Thiết kế chính sách rotation, chống phát lại và khôi phục dữ liệu mã hóa.
+1. Distinguish plain encryption, MACs, digital signatures, and AEAD.
+2. Explain key, nonce/IV, AAD, ciphertext, and authentication tag in AES-GCM.
+3. Describe why repeating a nonce with the same key is a severe flaw.
+4. Use AES-GCM properly in Java 17, handling authentication errors without returning plaintext.
+5. Combine AEAD with DEK/KEK, KMS/HSM, envelope encryption, access control, and auditing.
+6. Design rotation, anti-replay, and encrypted-data recovery policies.
 
 ---
 
-## 2. AE và AEAD thực sự bảo đảm điều gì?
+## 2. What do AE and AEAD actually guarantee?
 
-### 2.1. Ba thuộc tính thường được nhắc đến
+### 2.1. Three commonly cited properties
 
-| Thuộc tính | Câu hỏi | AEAD hỗ trợ ra sao? |
+| Property | Question | How does AEAD help? |
 |---|---|---|
-| **Confidentiality – tính bí mật** | Người không có khóa có đọc được plaintext không? | Mã hóa nội dung thành ciphertext dưới khóa phù hợp. |
-| **Integrity – tính toàn vẹn** | Bản mã hoặc AAD có bị sửa mà không phát hiện không? | Tag được kiểm tra khi giải mã; sai tag phải từ chối. |
-| **Message authenticity – xác thực thông điệp** | Thông điệp có được tạo bởi bên có khả năng dùng khóa đúng không? | Tag hợp lệ tạo bằng chứng theo khóa bí mật chung, trong các giả định bảo mật của thuật toán. |
+| **Confidentiality** | Can someone without the key read plaintext? | Encrypts content into ciphertext under the proper key. |
+| **Integrity** | Can ciphertext or AAD be modified undetected? | Tag is checked on decryption; an invalid tag must be rejected. |
+| **Message authenticity** | Was the message created by a party capable of using the right key? | A valid tag provides proof under the shared secret key, within the algorithm's security assumptions. |
 
-**AEAD không tự xác thực danh tính người dùng cuối.** Nếu hai dịch vụ cùng nắm một DEK, cả hai đều có thể tạo ciphertext hợp lệ. Tag chỉ nói rằng dữ liệu được tạo hoặc chỉnh sửa bởi một bên có quyền sử dụng khóa, chứ không tự phân biệt người nào đã thao tác.
+**AEAD does not by itself authenticate end-user identity.** If two services both hold the same DEK, either can produce valid ciphertext. The tag only indicates data was created or modified by a party authorized to use the key—not which specific individual acted.
 
-**AEAD không tự chống phát lại (replay).** Một ciphertext từng hợp lệ vẫn có thể được gửi hoặc ghi lại lần nữa, và xác thực mật mã vẫn thành công nếu các đầu vào phù hợp. Muốn ngăn replay hoặc rollback, hệ thống phải quản lý thêm số thứ tự, phiên bản, nonce giao thức, idempotency, trạng thái lưu trữ hoặc mốc thời gian đã được kiểm soát.
+**AEAD does not automatically prevent replay.** A previously valid ciphertext can be resent or re-stored, and cryptographic verification still succeeds if inputs match. To prevent replay or rollback, systems must additionally manage sequence numbers, versions, protocol nonces, idempotency, storage state, or controlled timestamps.
 
-**AEAD không cung cấp chữ ký số.** Người xác minh AEAD thường cần cùng khóa bí mật; một bên có khóa cũng có thể tạo dữ liệu hợp lệ. Khi cần xác minh công khai, phân tách người ký và người kiểm tra hoặc bằng chứng có tính pháp lý, có thể cần chữ ký số và PKI theo mô hình phù hợp.
+**AEAD does not provide digital signatures.** An AEAD verifier usually needs the same secret key; a party with that key can also forge valid data. When public verification, separation of signer and verifier, or legal-grade proof is needed, digital signatures and PKI under an appropriate model may be required.
 
-### 2.2. Những điều AEAD không thay thế được
+### 2.2. Things AEAD cannot replace
 
-| Nhu cầu | Cần bổ sung |
+| Need | What must be added |
 |---|---|
-| Biết người dùng được phép xem đơn hàng nào | Authentication và authorization nghiệp vụ. |
-| Biết bản ghi mới nhất, không bị khôi phục phiên bản cũ | Version/sequence được quản lý đáng tin cậy, điều kiện cập nhật nguyên tử. |
-| Chống gửi lại lệnh thanh toán hợp lệ | Nonce/request ID, idempotency, kiểm tra trạng thái giao dịch. |
-| Giữ an toàn DEK/KEK | KMS/HSM, phân quyền, vòng đời khóa và bảo vệ runtime. |
-| Xác minh văn bản do một cá nhân/tổ chức ký | Chữ ký số, khóa riêng và cơ chế xác minh danh tính tương ứng. |
-| Ngăn xâm nhập vào máy chủ đang giải mã | Bảo mật ứng dụng, hệ điều hành, quyền truy cập, giám sát và hạn chế lộ plaintext. |
+| Knowing which orders a user is allowed to view | Business authentication and authorization. |
+| Knowing a record is the latest, not an old restored copy | Reliably managed version/sequence numbers, atomic update conditions. |
+| Preventing resubmission of a valid payment command | Nonce/request ID, idempotency, transaction state checks. |
+| Keeping DEKs/KEKs safe | KMS/HSM, access control, key lifecycle, and runtime hardening. |
+| Verifying a document signed by an individual/organization | Digital signatures, private keys, and corresponding identity verification. |
+| Stopping compromise of a server actively decrypting data | Application/OS security, permissions, monitoring, and minimizing plaintext exposure. |
 
-Một hệ thống có thể sử dụng AES-256-GCM đúng tiêu chuẩn mà vẫn mất dữ liệu nếu khóa bị lộ, role có quyền giải mã quá rộng hoặc endpoint bỏ qua quyền truy cập theo tenant.
+A system can use standard AES-256-GCM correctly and still lose data if keys leak, a role has overly broad decryption permissions, or an endpoint skips tenant access checks.
 
-## 3. Mã hóa thuần túy, MAC và authenticated encryption
+## 3. Plain encryption, MAC, and authenticated encryption
 
 ### 3.1. Encryption-only
 
@@ -71,20 +71,20 @@ plaintext -- Encrypt(Kenc, IV) --> ciphertext
 ciphertext -- Decrypt(Kenc, IV) --> plaintext
 ```
 
-Mã hóa bảo vệ tính bí mật theo giả định của thuật toán và chế độ sử dụng. Không nên suy ra tính toàn vẹn chỉ từ việc ciphertext khó đọc. Các chế độ như CTR hoặc CBC **không tự cung cấp xác thực**; cấu trúc bị sửa có thể gây ra những vấn đề khác nhau tùy chế độ.
+Encryption protects confidentiality under the algorithm and mode assumptions. Never infer integrity just because ciphertext looks unreadable. Modes like CTR or CBC **do not provide authentication by themselves**; modified structures can cause distinct vulnerabilities depending on the mode.
 
 ### 3.2. MAC-only
 
 ```text
 message + Kmac -- MAC --> tag
-message + tag + Kmac -- Verify --> hợp lệ / không hợp lệ
+message + tag + Kmac -- Verify --> valid / invalid
 ```
 
-MAC như HMAC-SHA-256 giúp bảo vệ tính toàn vẹn và xác thực thông điệp theo khóa, **không giấu nội dung message**.
+A MAC like HMAC-SHA-256 protects integrity and key-based message authenticity, **without hiding message contents**.
 
-### 3.3. Kết hợp Encrypt-then-MAC
+### 3.3. Combining Encrypt-then-MAC
 
-Trong một thiết kế kết hợp hai cơ chế được phân tích bảo mật phù hợp:
+In a properly analyzed combined construction:
 
 ```text
                  +----------------+
@@ -94,11 +94,11 @@ plaintext ------>| Encrypt(Kenc)  |------> ciphertext
 AAD + nonce + ciphertext --------+----> MAC(Kmac) ---> tag
 ```
 
-Bên nhận kiểm tra tag trước khi dùng kết quả giải mã. Cần dùng khóa và định dạng riêng, ràng buộc đúng nonce/IV, metadata và chiều dài các trường. Tự thiết kế tổ hợp mã hóa–MAC rất dễ sai, vì vậy đối với ứng dụng mới nên **ưu tiên AEAD đã được chuẩn hóa và thư viện đã được kiểm chứng**.
+The receiver verifies the tag before using decryption output. Separate keys and formats are required, properly binding nonce/IV, metadata, and field lengths. Hand-rolling encryption–MAC combinations is highly error-prone, so new applications should **prefer standardized AEAD algorithms and vetted libraries**.
 
-Ba cấu trúc lịch sử thường gặp là *Encrypt-then-MAC*, *MAC-then-Encrypt* và *Encrypt-and-MAC*. Chúng không mặc nhiên có bảo đảm như nhau. Tính an toàn phụ thuộc vào thuật toán, thứ tự thao tác, kiểu tấn công và cách xác định các byte được bảo vệ. Không tự thay thế một cấu trúc bằng cấu trúc khác trong một giao thức có sẵn.
+Three historical compositions are *Encrypt-then-MAC*, *MAC-then-Encrypt*, and *Encrypt-and-MAC*. They do not inherently provide equivalent guarantees. Security depends on algorithms, operation order, attack models, and exact authenticated byte framing. Never swap one composition for another inside an existing protocol.
 
-### 3.4. AEAD tích hợp
+### 3.4. Integrated AEAD
 
 ```text
                key + nonce + plaintext + AAD
@@ -111,47 +111,47 @@ Ba cấu trúc lịch sử thường gặp là *Encrypt-then-MAC*, *MAC-then-Enc
                               |
                           AEAD-Decrypt
                               |
-                   plaintext hoặc lỗi xác thực
+                   plaintext or verification error
 ```
 
-AEAD hỗ trợ **một giao diện mật mã thống nhất**. Hai thuật toán thực tế phổ biến là AES-GCM và ChaCha20-Poly1305.
+AEAD supports **one unified cryptographic interface**. Two common practical algorithms are AES-GCM and ChaCha20-Poly1305.
 
 ---
 
-## 4. Các thành phần của một lần mã hóa AEAD
+## 4. Components of an AEAD operation
 
-| Thành phần | Vai trò | Có cần bí mật? | Yêu cầu bảo mật quan trọng |
+| Component | Role | Secret? | Key security requirements |
 |---|---|---|---|
-| **Key (DEK)** | Khóa đối xứng để mã hóa và xác thực. | **Có.** | Đúng độ dài/thuật toán, entropy mạnh, không lộ và được xoay vòng hợp lý. |
-| **Nonce/IV** | Giá trị dùng để phân biệt các lần mã hóa dưới cùng khóa. | Thường **không**. | Phải đáp ứng quy tắc duy nhất/không tái sử dụng của thuật toán. |
-| **Plaintext** | Nội dung cần bảo vệ. | Tùy loại dữ liệu. | Không lưu/log ngoài phạm vi cần thiết. |
-| **AAD** | Dữ liệu ngoài ciphertext nhưng cần xác thực. | **Không mặc nhiên.** | Giải mã phải dùng AAD đúng; không nhầm lẫn định dạng/ngữ cảnh. |
-| **Ciphertext** | Dữ liệu mã hóa. | Không cần giấu theo cùng cách với khóa, nhưng vẫn có thể mang thông tin nhạy cảm về metadata/độ dài. | Bảo toàn, đúng phiên bản và nguồn. |
-| **Authentication tag** | Giá trị xác thực do thuật toán tạo ra. | Thường không. | Phải được kiểm tra đầy đủ, không bị bỏ qua hoặc rút ngắn tùy tiện. |
+| **Key (DEK)** | Symmetric key for encryption and authentication. | **Yes.** | Correct length/algorithm, high entropy, protected from exposure, rotated appropriately. |
+| **Nonce/IV** | Value distinguishing encryption calls under the same key. | Usually **no**. | Must satisfy the algorithm's uniqueness/non-reuse rule. |
+| **Plaintext** | Content to protect. | Depends on data type. | Do not store/log beyond necessary scope. |
+| **AAD** | Data outside ciphertext that still needs authentication. | **Not inherently.** | Decryption must use exact AAD; avoid ambiguity in format/context. |
+| **Ciphertext** | Encrypted data. | Does not need key-level secrecy, though metadata/length can leak info. | Keep intact with correct version and origin. |
+| **Authentication tag** | Verification value generated by the algorithm. | Usually no. | Must be checked in full, never skipped or arbitrarily truncated. |
 
-### 4.1. Nonce/IV không phải một loại khóa
+### 4.1. Nonce/IV is not another key
 
-Một **nonce** thường được lưu cạnh ciphertext. Với AES-GCM, lựa chọn phổ biến là nonce/IV **96 bit (12 byte)**. Yêu cầu quan trọng nhất là **không dùng lại cùng nonce với cùng một khóa**.
+A **nonce** is typically stored alongside ciphertext. For AES-GCM, the common choice is a **96-bit (12-byte)** nonce/IV. The foremost requirement is **never reusing the same nonce with the same key**.
 
-Sai lầm nghiêm trọng:
+Severe mistake:
 
 ```text
 AES-GCM(K, nonce-123, plaintext-A, aad-A) -> ciphertext-A
-AES-GCM(K, nonce-123, plaintext-B, aad-B) -> ciphertext-B  # SAI
+AES-GCM(K, nonce-123, plaintext-B, aad-B) -> ciphertext-B  # WRONG
 ```
 
-Việc tái sử dụng nonce trong GCM dưới cùng khóa có thể làm lộ quan hệ giữa các plaintext và tạo điều kiện giả mạo tag, phá vỡ các bảo đảm bảo mật cốt lõi. Việc hai lời gọi có AAD khác nhau **không khắc phục** lỗi nonce trùng.
+Reusing a nonce in GCM under the same key can reveal plaintext relationships and enable tag forgery, breaking core security guarantees. Having different AAD on the two calls **does not fix** a colliding nonce.
 
-Có thể quản lý nonce theo hai hướng, tùy quy mô:
+Nonces can be managed in two ways depending on scale:
 
-- **Sinh ngẫu nhiên an toàn:** phù hợp khi mỗi DEK được sử dụng ít lần và hệ thống kiểm soát xác suất va chạm; với dữ liệu nhiều, số lần dùng lớn, xác suất trùng tăng theo hiệu ứng ngày sinh.
-- **Cấp nonce có cấu trúc/bộ đếm:** bảo đảm không trùng trong phạm vi khóa, nhưng cần phối hợp nhiều instance, xử lý restart/rollback và phân vùng bộ đếm đúng thiết kế.
+- **Secure random generation:** fits when each DEK is used sparingly and collision probability is controlled; at high volume, collision probability grows via the birthday effect.
+- **Structured/counter allocation:** guarantees uniqueness within a key's scope, but requires multi-instance coordination, restart/rollback resilience, and proper counter partitioning.
 
-Không đặt nonce cố định bằng 0 cho mọi lần gọi. Không cho nhiều instance dùng một key và cùng bộ đếm bắt đầu từ 0 nếu không có phân vùng bảo đảm duy nhất.
+Never hardcode a fixed zero nonce across calls. Never let multiple instances share a key with counters starting at 0 without guaranteed unique partitioning.
 
-### 4.2. AAD cần có một định dạng nhất quán
+### 4.2. AAD needs a consistent format
 
-Ví dụ muốn ràng buộc bản mã với tenant và đơn hàng:
+For example, binding ciphertext to a tenant and order:
 
 ```text
 tenantId = "tenant-42"
@@ -160,31 +160,31 @@ purpose  = "shipping-address"
 version  = 1
 ```
 
-Có thể tạo AAD bằng một định dạng **không nhập nhằng**, ví dụ các trường có tiền tố độ dài. Không nối chuỗi tùy tiện như `tenantId + orderId`: các cặp `("ab","c")` và `("a","bc")` đều thành `"abc"`.
+Build AAD using an **unambiguous** format, such as length-prefixed fields. Never concatenate strings arbitrarily like `tenantId + orderId`: pairs `("ab","c")` and `("a","bc")` both produce `"abc"`.
 
-AAD không được mã hóa. Không đưa mật khẩu, bearer token, private key, dữ liệu cá nhân nhạy cảm hoặc bản rõ DEK vào AAD hay encryption context KMS nếu chúng có thể bị ghi log hoặc lưu kèm ciphertext.
+AAD is not encrypted. Never put passwords, bearer tokens, private keys, sensitive personal data, or plaintext DEKs into AAD or KMS encryption contexts if they may be logged or stored with ciphertext.
 
-**AAD phải đến từ ngữ cảnh được tin cậy.** Nếu kẻ tấn công đổi đồng thời `tenantId` trong record và giá trị AAD mà ứng dụng dựa vào, việc AEAD xác thực thành công vẫn không chứng minh rằng người gọi có quyền xem tenant đó. Ứng dụng cần truyền `expectedTenantId` lấy từ phiên đã xác thực khi giải mã và kiểm tra quyền trước đó.
+**AAD must come from trusted context.** If an attacker alters both `tenantId` in the record and the AAD value the application uses, successful AEAD verification does not prove the caller has permission for that tenant. The application must pass `expectedTenantId` from the authenticated session during decryption and check permissions beforehand.
 
-### 4.3. Tag phải được kiểm tra trước khi tin plaintext
+### 4.3. The tag must be checked before trusting plaintext
 
-Với AES-GCM trong Java/JCA, `Cipher.doFinal()` ở chế độ decrypt thường ném `AEADBadTagException` khi xác thực thất bại. Ứng dụng phải coi đây là **thất bại giải mã**, không trả plaintext một phần và không tự bỏ qua lỗi để cố giải mã tiếp.
+With AES-GCM in Java/JCA, `Cipher.doFinal()` in decrypt mode typically throws `AEADBadTagException` when verification fails. Applications must treat this as a **decryption failure**, returning no partial plaintext and never swallowing the error to continue.
 
-Một số API giải mã có chế độ streaming trả byte trước khi kiểm tra tag. **Không được chuyển các byte này đến người dùng hoặc dùng trong nghiệp vụ trước khi toàn bộ tag đã được xác thực.** Trong Java demo bên dưới, dùng `doFinal()` trên payload hoàn chỉnh để tránh rủi ro này.
+Some streaming decryption APIs emit bytes before tag verification finishes. **Never forward these bytes to users or business logic until the full tag is authenticated.** In the Java demo below, `doFinal()` runs over the full payload to avoid this risk.
 
-## 5. AES-GCM hoạt động thế nào?
+## 5. How does AES-GCM work?
 
-**AES-GCM** là chế độ AEAD kết hợp:
+**AES-GCM** is an AEAD mode combining:
 
-- **AES trong dạng counter** để biến plaintext thành ciphertext.
-- **GHASH** và quy tắc GCM để tạo/kiểm tra authentication tag trên ciphertext, AAD và thông tin chiều dài theo đặc tả.
+- **AES in counter mode** to convert plaintext into ciphertext.
+- **GHASH** and GCM rules to produce/verify an authentication tag over ciphertext, AAD, and length fields per specification.
 
-Mô hình khái niệm:
+Conceptual model:
 
 ```mermaid
 flowchart LR
     K["AES key"] --> E["AES-GCM"]
-    N["Nonce duy nhất với key"] --> E
+    N["Nonce unique to key"] --> E
     P["Plaintext"] --> E
     A["AAD"] --> E
     E --> C["Ciphertext"]
@@ -194,107 +194,107 @@ flowchart LR
     N --> D
     K --> D
     A --> D
-    D --> O["Plaintext hoặc lỗi xác thực"]
+    D --> O["Plaintext or authentication error"]
 ```
 
-Một số đặc điểm:
+Key characteristics:
 
-1. **Khóa AES:** thường dùng 128 bit hoặc 256 bit, tùy yêu cầu bảo mật, nền tảng và chính sách.
-2. **Nonce:** 96 bit là kích thước phổ biến, có đường xử lý hiệu quả trong GCM.
-3. **Tag:** dùng độ dài đủ mạnh theo đặc tả/chính sách; tag 128 bit là lựa chọn thông dụng trong hệ thống hiện đại.
-4. **AAD:** có thể rỗng, nhưng nếu thiết kế dùng AAD, hai phía phải truyền đúng cùng byte và thứ tự.
-5. **Ciphertext và tag:** thường được đóng gói thành một byte array trong các thư viện như Java/JCA, nhưng một số thư viện tách tag thành trường riêng.
-6. **Giới hạn mỗi khóa/nonce và độ dài thông điệp:** phải tuân thủ đặc tả và giới hạn triển khai; không giả định một DEK có thể mã hóa vô hạn dữ liệu.
+1. **AES key:** typically 128 or 256 bits depending on security needs, platform, and policy.
+2. **Nonce:** 96 bits is the standard size, with an efficient processing path in GCM.
+3. **Tag:** use full sufficient length per spec/policy; 128-bit tags are standard in modern systems.
+4. **AAD:** can be empty, but if used, both sides must supply identical bytes and ordering.
+5. **Ciphertext and tag:** often bundled into one byte array in libraries like Java/JCA, though some libraries return the tag separately.
+6. **Per-key/nonce and message-length limits:** must obey spec and implementation caps; never assume one DEK can encrypt unlimited data.
 
-**Không dùng AES/ECB/PKCS5Padding** để “cho đơn giản”; ECB không che được mẫu dữ liệu lặp và không cung cấp xác thực. **AES/CBC/PKCS5Padding** riêng lẻ cũng không phải AEAD và dễ gặp rủi ro nếu không có cơ chế xác thực đúng cách.
+**Never use AES/ECB/PKCS5Padding** "for simplicity"; ECB fails to hide repeating data patterns and provides no authentication. **AES/CBC/PKCS5Padding** alone is also not AEAD and is prone to flaws without proper authentication.
 
-### 5.1. Vì sao nonce trùng đặc biệt nguy hiểm với GCM?
+### 5.1. Why are colliding nonces especially dangerous in GCM?
 
-GCM sử dụng phần mã hóa kiểu CTR; lặp lại nonce với cùng khóa làm lặp lại dòng khóa. Hai ciphertext có thể tiết lộ quan hệ XOR giữa các plaintext. Đồng thời, cấu trúc xác thực GCM có thể bị suy yếu nghiêm trọng, tạo nguy cơ giả mạo bản mã/tag. Vì vậy **đừng coi nonce chỉ là dữ liệu tùy ý**.
+GCM uses a CTR-style cipher for encryption; repeating a nonce with the same key repeats the keystream. Two ciphertexts reveal the XOR of their plaintexts. At the same time, GCM's authentication structure becomes severely weakened, creating ciphertext/tag forgery risks. Thus **never treat a nonce as arbitrary filler**.
 
-Ngay cả khi tag đủ 128 bit và key AES dài 256 bit, **sử dụng lại nonce vẫn làm hỏng thiết kế**. Tăng độ dài khóa không sửa được lỗi này.
+Even with a full 128-bit tag and 256-bit AES key, **reusing a nonce breaks the design**. Increasing key length does not repair this flaw.
 
-### 5.2. Có nên tái sử dụng DEK?
+### 5.2. Should DEKs be reused?
 
-Có thể, nhưng phải kiểm soát **phạm vi dùng khóa**, tổng số lần mã hóa, cách cấp nonce và giới hạn của thuật toán. Trong envelope encryption, dùng **DEK mới cho từng object hoặc nhóm nhỏ** giúp giảm nguy cơ nonce trùng giữa các object và giới hạn phạm vi ảnh hưởng nếu DEK bị lộ.
+Yes, provided **key scope**, total encryption counts, nonce allocation, and algorithm limits are controlled. In envelope encryption, using a **fresh DEK per object or small group** lowers per-key nonce collision risks and bounds exposure if a DEK leaks.
 
-Nếu dùng một DEK chung trong thời gian dài cho hàng tỷ bản ghi, cần một kiến trúc quản lý nonce có bằng chứng không trùng và kế hoạch thay khóa trước khi chạm giới hạn; nonce ngẫu nhiên 96 bit không tự tạo lời bảo đảm tuyệt đối ở quy mô đó.
+If a shared long-lived DEK encrypts billions of records, a provably unique nonce architecture and scheduled rotation before reaching limits are required; random 96-bit nonces do not provide absolute guarantees at that scale.
 
-## 6. ChaCha20-Poly1305 và lựa chọn thuật toán
+## 6. ChaCha20-Poly1305 and algorithm selection
 
-**ChaCha20-Poly1305** là AEAD tiêu chuẩn hóa kết hợp stream cipher ChaCha20 với MAC Poly1305. Biến thể IETF trong RFC 8439 sử dụng khóa 256 bit và nonce 96 bit. Giống AES-GCM, nó yêu cầu **không tái sử dụng nonce dưới cùng khóa**.
+**ChaCha20-Poly1305** is a standardized AEAD combining the ChaCha20 stream cipher with the Poly1305 MAC. The IETF variant in RFC 8439 uses a 256-bit key and 96-bit nonce. Like AES-GCM, it requires **never reusing a nonce under the same key**.
 
-| Tiêu chí | AES-GCM | ChaCha20-Poly1305 |
+| Criterion | AES-GCM | ChaCha20-Poly1305 |
 |---|---|---|
-| Dạng cơ chế | AES dạng counter kết hợp xác thực GCM. | ChaCha20 stream cipher kết hợp Poly1305. |
-| Khóa phổ biến | 128 hoặc 256 bit. | 256 bit. |
-| Nonce thông dụng | 96 bit. | 96 bit trong biến thể IETF. |
-| AAD | Có. | Có. |
-| Tag thông dụng | 128 bit. | 128 bit. |
-| Hiệu năng | Có thể rất cao với tăng tốc AES phần cứng. | Thường phù hợp phần mềm không có tăng tốc AES chuyên dụng. |
-| Điều cần tránh | Lặp nonce với cùng khóa, bỏ qua tag, sai AAD. | Lặp nonce với cùng khóa, bỏ qua tag, sai AAD. |
+| Mechanism type | AES counter mode combined with GCM authentication. | ChaCha20 stream cipher combined with Poly1305. |
+| Common keys | 128 or 256 bits. | 256 bits. |
+| Common nonce | 96 bits. | 96 bits in IETF variant. |
+| AAD | Yes. | Yes. |
+| Common tag | 128 bits. | 128 bits. |
+| Performance | Can be very fast with AES hardware acceleration. | Often suited for software without dedicated AES acceleration. |
+| What to avoid | Nonce reuse with same key, skipping tag, wrong AAD. | Nonce reuse with same key, skipping tag, wrong AAD. |
 
-Java 17 cung cấp các API JCA/JCE cho `AES/GCM/NoPadding` và, tùy provider được cài đặt, `ChaCha20-Poly1305`. Khi chọn thuật toán, cần kiểm tra chính sách hệ thống, provider hỗ trợ, định dạng trao đổi dữ liệu, phần cứng, khả năng tương tác và hệ thống KMS/HSM liên quan.
+Java 17 provides JCA/JCE APIs for `AES/GCM/NoPadding` and, depending on installed providers, `ChaCha20-Poly1305`. When choosing an algorithm, inspect system policies, provider support, data exchange formats, hardware, interoperability, and KMS/HSM support.
 
-Một lựa chọn khác là **AES-GCM-SIV** (RFC 8452), có đặc tính chịu lỗi tái sử dụng nonce tốt hơn AES-GCM trong những giả định/giới hạn cụ thể. Tuy nhiên nó là **thuật toán khác**, không được suy ra từ tên `AES/GCM/NoPadding`, không mặc nhiên có trong Java provider và không thay thế yêu cầu thiết kế nonce đúng cách.
+Another option is **AES-GCM-SIV** (RFC 8452), offering stronger resistance to accidental nonce reuse within specific assumptions/bounds. However, it is a **distinct algorithm**, cannot be inferred from `AES/GCM/NoPadding`, is not guaranteed in all Java providers, and does not eliminate the requirement for proper nonce design.
 
-Không tự “chế” thuật toán bằng cách sửa tag, nonce hoặc trộn các phép toán theo trực giác.
+Never "invent" algorithms by tweaking tags, nonces, or combining primitives by intuition.
 
 ---
 
-## 7. Quy trình mã hóa và giải mã AEAD
+## 7. AEAD encryption and decryption workflow
 
-### 7.1. Khi ghi một bản ghi
+### 7.1. Writing a record
 
 ```mermaid
 sequenceDiagram
-    participant App as Ứng dụng
-    participant Key as KMS hoặc Key Store
-    participant DB as Cơ sở dữ liệu
-    App->>Key: Xin DEK hoặc lấy quyền dùng khóa
-    Key-->>App: DEK được phép sử dụng
-    Note over App: Chuẩn bị plaintext và AAD từ ngữ cảnh tin cậy
-    Note over App: Tạo nonce chưa từng dùng với DEK
+    participant App as Application
+    participant Key as KMS or Key Store
+    participant DB as Database
+    App->>Key: Request DEK or key usage permission
+    Key-->>App: Authorized DEK
+    Note over App: Prepare plaintext and AAD from trusted context
+    Note over App: Generate nonce never used with this DEK
     Note over App: AEAD-Encrypt(DEK, nonce, plaintext, AAD)
-    App->>DB: Lưu ciphertext, tag, nonce, metadata và wrapped DEK nếu có
+    App->>DB: Store ciphertext, tag, nonce, metadata, and wrapped DEK if any
 ```
 
-Các bước cốt lõi:
+Core steps:
 
-1. Kiểm tra ứng dụng đang thao tác trên đúng tenant và đối tượng.
-2. Chọn DEK có mục đích và phạm vi phù hợp.
-3. Tạo nonce theo chiến lược **không trùng với cùng DEK**.
-4. Mã hóa bằng AEAD và sử dụng AAD có định dạng cố định.
-5. Lưu ciphertext, nonce, tag, định danh khóa, phiên bản format và các trường cần thiết.
-6. Hạn chế thời gian giữ plaintext và DEK dạng rõ trong bộ nhớ.
+1. Verify the application is operating on the right tenant and object.
+2. Select a DEK with suitable purpose and scope.
+3. Generate a nonce using a strategy guaranteeing **no collision with the same DEK**.
+4. Encrypt via AEAD using consistently formatted AAD.
+5. Persist ciphertext, nonce, tag, key identifier, format version, and required fields.
+6. Minimize how long plaintext and plaintext DEKs remain in memory.
 
-### 7.2. Khi đọc một bản ghi
+### 7.2. Reading a record
 
 ```mermaid
 sequenceDiagram
-    participant User as Người dùng/API
-    participant App as Ứng dụng
-    participant DB as Cơ sở dữ liệu
-    participant Key as KMS hoặc Key Store
-    User->>App: Yêu cầu xem bản ghi
-    Note over App: Xác thực và kiểm tra quyền của user
-    App->>DB: Lấy payload đã mã hóa
+    participant User as User/API
+    participant App as Application
+    participant DB as Database
+    participant Key as KMS or Key Store
+    User->>App: Request to view record
+    Note over App: Authenticate and authorize user permissions
+    App->>DB: Fetch encrypted payload
     DB-->>App: Ciphertext + tag + nonce + metadata
-    App->>Key: Lấy DEK phù hợp theo quyền workload
-    Key-->>App: DEK nếu được phép
-    Note over App: AEAD-Decrypt(ciphertext, AAD mong đợi)
-    alt Tag hợp lệ
-        App-->>User: Plaintext được phép truy cập
-    else Tag không hợp lệ
-        App-->>User: Từ chối; không trả plaintext
+    App->>Key: Retrieve matching DEK per workload permissions
+    Key-->>App: DEK if allowed
+    Note over App: AEAD-Decrypt(ciphertext, expected AAD)
+    alt Tag valid
+        App-->>User: Authorized plaintext
+    else Tag invalid
+        App-->>User: Reject; return no plaintext
     end
 ```
 
-**Không được tự tạo AAD từ mỗi trường không tin cậy trong ciphertext record rồi coi xác thực thành công là đủ.** Phải kiểm tra quyền người dùng và ràng buộc các trường định danh với giá trị mong đợi được xác thực ở tầng ứng dụng.
+**Never construct AAD solely from untrusted fields inside the ciphertext record and treat verification success as sufficient.** Enforce user permissions and validate identifier fields against expected authenticated values at the application layer.
 
-### 7.3. Định dạng record nên chứa gì?
+### 7.3. What should a record format contain?
 
-Ví dụ minh họa cách đóng gói:
+Illustrative packaging example:
 
 ```json
 {
@@ -310,21 +310,21 @@ Ví dụ minh họa cách đóng gói:
 }
 ```
 
-Đây chỉ là định dạng mẫu, không phải bản mã có thể giải mã. `wrappedDek` là **DEK đã mã hóa bằng KEK**, không phải raw DEK. Việc lưu `wrappedDek` cùng ciphertext là thông thường trong envelope encryption, khi KEK và quyền unwrap được bảo vệ tốt.
+This is a sample format only, not a decryptable record. `wrappedDek` is a **DEK encrypted by a KEK**, not a raw DEK. Storing `wrappedDek` alongside ciphertext is standard in envelope encryption when KEKs and unwrap permissions are properly guarded.
 
-Thiết kế thực tế cần xác định rõ:
+Real designs must specify:
 
-- `formatVersion` dùng để chọn cách parse và cách tạo AAD.
-- `algorithm` phải được **giới hạn bằng allowlist từ cấu hình tin cậy**. Không cho record tùy ý yêu cầu chế độ kém an toàn.
-- `kmsKeyId` và `wrappedDek` phải được ràng buộc với key mà ứng dụng được phép dùng; thay đổi trái phép không được mở rộng quyền.
-- `nonce` có độ dài đúng và **không bị dùng trùng khi mã hóa dưới cùng DEK**.
-- `ciphertextAndTag` gồm những byte nào, tag được nối cuối hay lưu tách, cách Base64 và giới hạn kích thước.
-- AAD chứa những metadata cần xác thực; serialization phải nhất quán giữa các phiên bản.
-- Bản ghi cũ phải được đọc đúng khi xoay vòng khóa và thay đổi định dạng.
+- `formatVersion` to determine parsing and AAD construction rules.
+- `algorithm` must be **restricted via an allowlist from trusted configuration**. Never let a record arbitrarily request weaker modes.
+- `kmsKeyId` and `wrappedDek` must be bound to keys the application is permitted to use; unauthorized edits must not escalate access.
+- `nonce` has the proper length and **is never reused when encrypting under the same DEK**.
+- Which bytes comprise `ciphertextAndTag`, whether the tag is appended or separate, Base64 framing, and size limits.
+- Which metadata fields belong in AAD; serialization must stay consistent across versions.
+- Old records must remain readable across key rotations and format upgrades.
 
-## 8. Java 17: AES-GCM hoàn chỉnh với AAD và kiểm tra tag
+## 8. Java 17: complete AES-GCM with AAD and tag verification
 
-Ví dụ bên dưới dùng Java 17, `javax.crypto` và `SecureRandom`. Nó minh họa AEAD tại tầng ứng dụng với một DEK đã được cung cấp. Trong hệ thống thật, DEK có thể được tạo/bảo vệ bằng KMS và **phải có chiến lược không trùng nonce nếu một DEK được dùng cho nhiều lần mã hóa**.
+The example below uses Java 17, `javax.crypto`, and `SecureRandom`. It demonstrates application-layer AEAD given a provided DEK. In production, DEKs are created/protected via KMS and **must have a non-colliding nonce strategy if one DEK performs multiple encryptions**.
 
 ```java
 import java.io.ByteArrayOutputStream;
@@ -341,8 +341,8 @@ import javax.crypto.spec.GCMParameterSpec;
 
 public final class AesGcmRecordCrypto {
     private static final SecureRandom RANDOM = new SecureRandom();
-    private static final int IV_SIZE_BYTES = 12;    // nonce GCM 96 bit
-    private static final int TAG_SIZE_BITS = 128;   // tag 128 bit
+    private static final int IV_SIZE_BYTES = 12;    // 96-bit GCM nonce
+    private static final int TAG_SIZE_BITS = 128;   // 128-bit tag
     private static final int FORMAT_VERSION = 1;
 
     public record EncryptedRecord(
@@ -381,8 +381,8 @@ public final class AesGcmRecordCrypto {
             byte[] plaintext)
             throws GeneralSecurityException, IOException {
 
-        // Chỉ phù hợp khi số lần mã hóa với mỗi DEK được giới hạn.
-        // Ở tải cao, dùng chiến lược cấp IV duy nhất đã được thiết kế.
+        // Suitable only when encryption count per DEK is bounded.
+        // At high volume, use a designed unique-IV allocation strategy.
         byte[] iv = new byte[IV_SIZE_BYTES];
         RANDOM.nextBytes(iv);
 
@@ -412,7 +412,7 @@ public final class AesGcmRecordCrypto {
             String expectedObjectId)
             throws GeneralSecurityException, IOException {
 
-        // Giá trị expected... phải đến từ context đã được xác thực.
+        // expected... values must come from authenticated context.
         if (record.formatVersion() != FORMAT_VERSION
                 || !expectedKeyId.equals(record.keyId())
                 || !expectedTenantId.equals(record.tenantId())
@@ -435,8 +435,8 @@ public final class AesGcmRecordCrypto {
         cipher.updateAAD(
                 aad(expectedKeyId, expectedTenantId, expectedObjectId));
 
-        // Nếu ciphertext, tag hoặc AAD sai, doFinal sẽ báo lỗi xác thực.
-        // Không trả plaintext nào cho caller trước khi doFinal thành công.
+        // If ciphertext, tag, or AAD is wrong, doFinal throws authentication error.
+        // Return no plaintext to caller before doFinal succeeds.
         return cipher.doFinal(record.ciphertextAndTag());
     }
 
@@ -465,7 +465,7 @@ public final class AesGcmRecordCrypto {
 }
 ```
 
-Cách gọi tối giản:
+Minimal invocation:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -481,7 +481,7 @@ AesGcmRecordCrypto.EncryptedRecord record =
                 "order-1024",
                 "Giao đến địa chỉ A".getBytes(StandardCharsets.UTF_8));
 
-// Ở hệ thống thật, trước dòng này phải kiểm tra quyền đọc order-1024.
+// In a real system, check read permission for order-1024 before this line.
 byte[] decrypted = AesGcmRecordCrypto.decrypt(
         dek, record,
         "dek-order-1024",
@@ -491,72 +491,72 @@ byte[] decrypted = AesGcmRecordCrypto.decrypt(
 System.out.println(new String(decrypted, StandardCharsets.UTF_8));
 ```
 
-### 8.1. Vì sao ví dụ an toàn hơn một lệnh `Cipher.doFinal()` đơn lẻ?
+### 8.1. Why is this example safer than a bare `Cipher.doFinal()` call?
 
-- Dùng `AES/GCM/NoPadding`, tức một cơ chế AEAD.
-- Tạo nonce 12 byte từ `SecureRandom` cho mỗi lượt mã hóa. **Chưa phải bằng chứng bảo đảm duy nhất ở mọi quy mô**; khóa dùng nhiều lần phải có giới hạn/chiến lược nonce phù hợp.
-- Đặt tag 128 bit.
-- AAD chứa mục đích, key ID, tenant ID và object ID, có tiền tố độ dài để tránh nhập nhằng.
-- Khi giải mã, kiểm tra metadata record với giá trị **mong đợi**, sau đó tính AAD từ giá trị đã được tin cậy.
-- `doFinal` chỉ trả plaintext khi xác thực GCM thành công; thay đổi AAD, ciphertext hay tag phải dẫn tới lỗi.
-- Sao chép mảng `iv`/`ciphertextAndTag` trong record để hạn chế trường hợp bên gọi vô tình sửa byte lưu trữ qua một tham chiếu mảng.
+- Uses `AES/GCM/NoPadding`, an AEAD mechanism.
+- Generates a 12-byte nonce from `SecureRandom` per encryption. **Not a universal uniqueness guarantee at all scales**; keys reused frequently require limits and an appropriate nonce strategy.
+- Configures a 128-bit tag.
+- AAD binds purpose, key ID, tenant ID, and object ID with length prefixes to eliminate ambiguity.
+- On decryption, validates record metadata against **expected** values, then computes AAD from trusted values.
+- `doFinal` returns plaintext only when GCM verification passes; modifying AAD, ciphertext, or tag throws an error.
+- Defensively clones `iv`/`ciphertextAndTag` arrays inside the record to prevent external callers from mutating stored bytes through array references.
 
-### 8.2. Những gì ví dụ chưa làm
+### 8.2. What the example does not yet do
 
-Đoạn mã **chưa phải thiết kế production hoàn chỉnh**:
+This code is **not a complete production design**:
 
-- `createDemoDataKey()` tạo DEK trong một tiến trình; không có KMS, không wrap DEK hoặc lưu khóa an toàn để phục hồi.
-- Không ghi/lưu định dạng record vào database, không có serializer Base64/binary với giới hạn độ dài.
-- Không triển khai authentication, authorization, kiểm soát tenant hoặc audit request.
-- Không có nonce allocator cho lượng lớn ciphertext dưới cùng DEK; với tải cao cần chiến lược bảo đảm duy nhất.
-- Chưa triển khai version migration, key rotation, retry KMS, quota hay tính sẵn sàng đa vùng.
-- Các đối tượng `SecretKey`, plaintext và bản sao dữ liệu trong bộ nhớ vẫn có thể tồn tại cho đến khi JVM dọn dẹp; không được giả định có zeroization tuyệt đối.
-- Không có chống replay/rollback: một record AES-GCM hợp lệ cũ vẫn có thể giải mã thành công.
+- `createDemoDataKey()` creates a DEK inside one process; no KMS, no DEK wrapping, and no durable key storage for recovery.
+- Does not persist record format to a database, and has no Base64/binary serializer with size bounds.
+- Does not implement authentication, authorization, tenant checks, or request auditing.
+- Has no nonce allocator for high ciphertext volume under the same DEK; high load needs a provably unique strategy.
+- Does not cover version migration, key rotation, KMS retries, quotas, or multi-region availability.
+- `SecretKey` objects, plaintext, and copies in memory may remain until JVM garbage collection; absolute zeroization cannot be assumed.
+- Has no anti-replay/rollback protection: a valid old AES-GCM record can still decrypt successfully.
 
-Khi kiểm tra lỗi, có thể bắt `AEADBadTagException` để ghi nhận kiểu lỗi và trả một mã lỗi ứng dụng chung, nhưng **không log plaintext, raw key hay dữ liệu có thể nhạy cảm**.
+When handling errors, catch `AEADBadTagException` to record the failure category and return a generic application error, but **never log plaintext, raw keys, or potentially sensitive data**.
 
-### 8.3. Tự kiểm tra việc chỉnh sửa bản mã
+### 8.3. Self-test ciphertext tampering
 
-Với bản mã hợp lệ `record`, thử thay một byte trong `ciphertextAndTag`, giữ nguyên khóa, nonce và AAD. Giải mã phải thất bại. Tương tự, thay `expectedTenantId` từ `tenant-42` sang `tenant-43` phải bị từ chối.
+Given a valid `record`, try flipping one byte in `ciphertextAndTag` while keeping key, nonce, and AAD intact. Decryption must fail. Similarly, changing `expectedTenantId` from `tenant-42` to `tenant-43` must be rejected.
 
-Lưu ý: bài tập này chỉ kiểm tra **đường lỗi xác thực** và ràng buộc AAD. Nó không thay thế kiểm thử nonce uniqueness, xử lý lỗi, kiểm soát quyền hoặc toàn bộ giao thức.
+Note: this exercise tests only the **authentication failure path** and AAD binding. It does not replace testing nonce uniqueness, error handling, access control, or the full protocol.
 
-## 9. Authentication failure: xử lý đúng khi tag sai
+## 9. Authentication failure: handling bad tags properly
 
-Một sai tag có thể xuất phát từ:
+A tag mismatch can originate from:
 
-- Ciphertext/tag bị sửa hoặc cắt cụt.
-- AAD sai, khác serialization, version hoặc tenant/object.
-- Dùng nhầm DEK, dùng sai `keyId`/key version.
-- IV/nonce bị thay đổi hoặc record bị hỏng.
-- Lỗi lưu trữ, truyền tải hoặc triển khai.
+- Modified or truncated ciphertext/tag.
+- Wrong AAD, differing serialization, version, or tenant/object.
+- Wrong DEK, wrong `keyId`/key version.
+- Altered IV/nonce or corrupted record.
+- Storage, network, or deployment bugs.
 
-**Đừng tự suy ra mọi sai tag đều là tấn công có chủ đích**; có thể là lỗi kỹ thuật. Nhưng phải xử lý nó như một tình trạng dữ liệu **không còn được xác thực**.
+**Do not automatically assume every bad tag is a malicious attack**; it may be a technical bug. Treat it, however, as data that is **no longer authenticated**.
 
-Cách làm:
+Proper handling:
 
-1. Dừng giải mã; không trả plaintext một phần.
-2. Trả lỗi tổng quát cho caller, tránh tiết lộ chi tiết nhạy cảm.
-3. Ghi audit metadata tối thiểu: correlation ID, loại record, key ID cho phép, mã lỗi và môi trường.
-4. Đo tỷ lệ lỗi; cảnh báo khi tăng đột biến hoặc tập trung vào một tenant/key.
-5. Khi điều tra, xác minh phiên bản format, serialization của AAD, rotation và khả năng lỗi lưu trữ trước khi kết luận.
+1. Abort decryption; return no partial plaintext.
+2. Return a generic error to the caller, avoiding leaking sensitive details.
+3. Log minimal audit metadata: correlation ID, record type, allowed key ID, error code, and environment.
+4. Measure error rates; alert on spikes or clustering around a tenant/key.
+5. During investigation, verify format versions, AAD serialization, rotation state, and potential storage corruption before drawing conclusions.
 
-**Không fallback sang giải mã AES-CBC/ECB hoặc trả ciphertext như plaintext** khi tag sai. Chính sách chuyển đổi thuật toán phải dựa vào format đáng tin và migration có kiểm soát.
+**Never fall back to AES-CBC/ECB decryption or return ciphertext as plaintext** when a tag fails. Algorithm migration policies must rely on trusted formats and controlled migration.
 
-## 10. AEAD và envelope encryption trong quản lý khóa
+## 10. AEAD and envelope encryption in key management
 
-Trong hệ thống cần xử lý nhiều đối tượng dữ liệu, AEAD thường kết hợp **envelope encryption**:
+In systems managing many data objects, AEAD is commonly combined with **envelope encryption**:
 
-- **DEK (Data Encryption Key):** khóa AES-GCM dùng mã hóa và xác thực payload.
-- **KEK (Key Encryption Key):** khóa cấp trên dùng wrap/unwrap DEK.
-- **KMS:** quản lý KEK, chính sách, IAM, rotation và audit thao tác khóa.
-- **HSM:** có thể cung cấp ranh giới phần cứng để bảo vệ KEK hoặc khóa cấp cao tùy kiến trúc.
+- **DEK (Data Encryption Key):** AES-GCM key encrypting and authenticating payloads.
+- **KEK (Key Encryption Key):** higher-tier key wrapping/unwrapping DEKs.
+- **KMS:** manages KEKs, policies, IAM, rotation, and key operation audits.
+- **HSM:** can provide a hardware boundary protecting KEKs or higher-level keys depending on architecture.
 
 ```mermaid
 flowchart TD
-    H["KMS/HSM quản lý KEK"] --> W["Wrap/Unwrap DEK"]
-    W --> D["DEK được cấp cho ứng dụng theo quyền"]
-    D --> A["AES-GCM với nonce và AAD"]
+    H["KMS/HSM manages KEK"] --> W["Wrap/Unwrap DEK"]
+    W --> D["DEK provisioned to application per permissions"]
+    D --> A["AES-GCM with nonce and AAD"]
     P["Plaintext"] --> A
     AAD["AAD: tenant + object + purpose"] --> A
     A --> C["Ciphertext + tag"]
@@ -565,7 +565,7 @@ flowchart TD
     ED --> S
 ```
 
-### 10.1. Luồng ghi với KMS
+### 10.1. Write flow with KMS
 
 ```mermaid
 sequenceDiagram
@@ -573,280 +573,280 @@ sequenceDiagram
     participant KMS
     participant Store as Storage
     App->>KMS: GenerateDataKey(KEK, context)
-    KMS-->>App: DEK rõ + wrapped DEK
-    Note over App: AES-GCM(DEK, nonce mới, plaintext, AAD)
+    KMS-->>App: Plaintext DEK + wrapped DEK
+    Note over App: AES-GCM(DEK, fresh nonce, plaintext, AAD)
     App->>Store: ciphertext, tag, nonce, wrapped DEK, key ID
-    Note over App: Hạn chế thời gian lưu DEK rõ
+    Note over App: Minimize plaintext DEK lifetime
 ```
 
-### 10.2. Luồng đọc với KMS
+### 10.2. Read flow with KMS
 
 ```mermaid
 sequenceDiagram
     participant App as Application
     participant Store as Storage
     participant KMS
-    App->>App: Xác thực người dùng và quyền đọc record
-    App->>Store: Đọc payload mã hóa
+    App->>App: Authenticate user and record read permissions
+    App->>Store: Read encrypted payload
     Store-->>App: Ciphertext, tag, nonce, wrapped DEK, metadata
-    App->>KMS: Decrypt/Unwrap DEK với context phù hợp
-    KMS-->>App: DEK rõ nếu policy cho phép
-    App->>App: AES-GCM-Decrypt với AAD tin cậy
-    App-->>App: Chỉ sử dụng bản rõ nếu tag hợp lệ
+    App->>KMS: Decrypt/Unwrap DEK with matching context
+    KMS-->>App: Plaintext DEK if policy allows
+    App->>App: AES-GCM-Decrypt with trusted AAD
+    App-->>App: Use plaintext only if tag is valid
 ```
 
-Trong cách làm này, database thường chỉ chứa **wrapped DEK**, không chứa raw DEK. Nếu database bị lộ, người tấn công chưa tự động có quyền giải mã. Tuy nhiên nếu workload bị chiếm quyền và có API `Decrypt` quá rộng, kẻ tấn công vẫn có thể yêu cầu KMS unwrap một lượng lớn DEK.
+With this pattern, the database typically holds only the **wrapped DEK**, not the raw DEK. If the database is leaked, attackers do not automatically gain decryption access. However, if a workload is compromised and has overly broad `Decrypt` API access, an attacker can ask KMS to unwrap large volumes of DEKs.
 
-**KMS không thay thế authorization nghiệp vụ.** Quyền gọi KMS chỉ xác định workload có được dùng KEK hay không; người dùng cuối có được xem đúng bản ghi đó hay không vẫn do ứng dụng kiểm tra.
+**KMS does not replace business authorization.** KMS permissions only determine whether a workload may use a KEK; whether an end user may view a specific record remains the application's check.
 
-### 10.3. KEK rotation không đồng nghĩa DEK rotation
+### 10.3. KEK rotation is not DEK rotation
 
-Giả sử `ciphertext-A` được mã hóa bằng `DEK-A`, còn `DEK-A` được wrap dưới `KEK-v1`:
+Suppose `ciphertext-A` is encrypted with `DEK-A`, and `DEK-A` is wrapped under `KEK-v1`:
 
 ```text
-Ban đầu:
+Initial:
   C = AES-GCM-Encrypt(DEK-A, P, nonce-A, AAD)
   W1 = Wrap(KEK-v1, DEK-A)
 
-Xoay vòng KEK, rewrap:
-  C vẫn giữ nguyên
+Rotate KEK, rewrap:
+  C remains unchanged
   W2 = Wrap(KEK-v2, DEK-A)
 
-Nếu DEK-A đã bị lộ:
-  Sinh DEK-B, nonce-B chưa dùng với DEK-B
+If DEK-A was exposed:
+  Generate DEK-B, unused nonce-B with DEK-B
   C2 = AES-GCM-Encrypt(DEK-B, P, nonce-B, AAD)
   W2 = Wrap(KEK-v2, DEK-B)
 ```
 
-Chỉ đổi alias KEK không tự đảm bảo DEK cũ đã được rewrap, cũng không biến DEK bị lộ thành an toàn. **Nếu DEK bị lộ, cần đánh giá phạm vi dữ liệu và mã hóa lại bằng DEK mới**.
+Merely switching a KEK alias neither guarantees old DEKs have been rewrapped nor makes a leaked DEK safe. **If a DEK is compromised, assess data scope and re-encrypt using a new DEK.**
 
-Khi rotation, hệ thống phải giữ khả năng xác định đúng KEK/phiên bản để giải mã dữ liệu cũ, cho đến khi migration/rewrap được kiểm chứng hoàn tất.
-
----
-
-## 11. Vòng đời khóa AEAD từ tạo đến hủy
-
-| Giai đoạn | Câu hỏi thiết kế | Kiểm soát nên có |
-|---|---|---|
-| **Tạo khóa** | Sinh DEK/KEK từ đâu, entropy ra sao? | CSPRNG, KMS/HSM, thuật toán và độ dài phù hợp; tách mục đích sử dụng. |
-| **Cấp phát** | Workload nào được dùng DEK? | IAM, TLS, workload identity, chính sách khóa và encryption context. |
-| **Lưu trữ** | Raw DEK có bị ghi vào database/log không? | Chỉ lưu wrapped DEK khi dùng envelope encryption; hạn chế bản sao secret. |
-| **Sử dụng** | Nonce có trùng không? AAD có đúng ngữ cảnh? | AEAD chuẩn, giới hạn số lần dùng DEK, xử lý tag sai an toàn. |
-| **Xoay vòng** | KEK hay DEK cần thay? Dữ liệu cũ có đọc được? | Key version, rewrap, re-encrypt khi cần, kiểm thử migration. |
-| **Thu hồi quyền** | Ai không còn được decrypt? | Revoke role/grant, disable key phù hợp, xử lý cache DEK đã được cấp. |
-| **Hủy khóa** | Có gây mất dữ liệu hoặc tạo khoảng trống trong backup? | Xác minh phụ thuộc dữ liệu, backup, DR và quy trình xóa có phê duyệt. |
-
-### 11.1. KMS/HSM không tự xóa DEK đã cache
-
-Khi DEK dạng rõ đã được ứng dụng nhận về, nó có thể còn ở heap, native buffer, dump hoặc cache. **Disable KEK trong KMS không làm DEK dạng rõ đã cấp biến mất.** Cache DEK phải có phạm vi, TTL, cơ chế xử lý sự cố và chính sách rõ ràng.
-
-Nếu cần hủy dữ liệu bằng hủy khóa (*cryptographic erasure*), phải xác nhận không còn bản sao vật liệu khóa, plaintext hoặc con đường phục hồi trái mong muốn. Xóa duy nhất một bản ghi key ID không bảo đảm đã hủy an toàn.
-
-### 11.2. Backup và phục hồi
-
-Để phục hồi bản ghi AES-GCM, cần đủ:
-
-- Ciphertext và tag nguyên vẹn.
-- Nonce/IV đúng.
-- AAD có thể dựng lại **đúng từng byte** và đúng ngữ cảnh.
-- DEK đúng hoặc wrapped DEK và KEK/phiên bản có thể unwrap.
-- Metadata định dạng, thuật toán và key ID.
-- Quyền truy cập của workload ở môi trường khôi phục.
-
-Một bản backup có đủ ciphertext nhưng không còn KEK hay không biết cách dựng AAD sẽ **không thể giải mã**. Thử nghiệm DR phải thực hiện giải mã và kiểm tra tag thực tế, thay vì chỉ xác minh file backup tồn tại.
-
-## 12. AEAD, kiểm soát truy cập và audit
-
-### 12.1. Nguyên tắc quyền tối thiểu
-
-| Chủ thể | Quyền hợp lý | Tránh cấp mặc định |
-|---|---|---|
-| Dịch vụ ghi đơn hàng | `GenerateDataKey` hoặc mã hóa trong miền đơn hàng. | Quản trị policy, xóa KEK, giải mã toàn bộ tenant. |
-| Dịch vụ đọc đơn hàng | Unwrap DEK cho dữ liệu được phép, sau kiểm tra quyền nghiệp vụ. | Quyền decrypt mọi miền dữ liệu/môi trường. |
-| Người quản trị khóa | Tạo/rotate/disable theo quy trình. | Quyền tự đọc plaintext của khách hàng. |
-| Kiểm toán viên | Xem key metadata và log. | Raw key, `Decrypt` và quyền xóa log. |
-| Hệ thống ứng cứu sự cố | Quyền khẩn cấp có thời hạn, ghi nhận đầy đủ. | Quyền rộng và tồn tại vĩnh viễn. |
-
-**Một ciphertext có tag hợp lệ vẫn có thể thuộc tenant khác.** AEAD chỉ xác thực nội dung so với AAD mà bên kiểm tra cung cấp; API phải xác thực người yêu cầu và kiểm tra họ có quyền đối với `tenantId`, `objectId` trước khi gọi giải mã.
-
-### 12.2. Nên kiểm toán điều gì?
-
-Ghi nhận ở mức phù hợp:
-
-- Principal/workload gọi KMS, thời gian, key ID và API (`GenerateDataKey`, `Decrypt`, `DisableKey`...).
-- Thao tác đổi quyền, rotation, disable, xóa khóa và cấp grant.
-- Tỷ lệ lỗi tag/định dạng tăng bất thường theo dịch vụ hoặc tenant.
-- Tần suất decrypt vượt dự kiến, access denied và truy cập ngoài vùng.
-- Correlation ID và trạng thái nghiệp vụ không nhạy cảm.
-
-**Không log raw DEK, plaintext, private key, bearer token hoặc encryption context chứa secret.** Các trường nhạy cảm có thể vô tình bị ghi nếu sử dụng log debug cho SDK hoặc thông điệp lỗi của ứng dụng; cần kiểm tra cả logging và telemetry.
-
-### 12.3. Hành vi lỗi khi KMS không sẵn sàng
-
-- KMS timeout hoặc throttling: retry có giới hạn, backoff/jitter nếu phép toán có thể retry an toàn.
-- Sai quyền: từ chối và kiểm tra cấu hình; không tự fallback sang khóa toàn cục rộng quyền hơn.
-- Không unwrap được DEK cũ: kiểm tra phiên bản khóa, rotation và kế hoạch khôi phục.
-- Sai tag GCM: từ chối bản rõ, không bỏ qua xác thực.
-- Không còn khả năng gọi KMS: chấp nhận giảm sẵn sàng nếu chính sách yêu cầu **fail closed**; không tự lưu plaintext để “chạy tạm”.
-
-## 13. Bốn sai lầm trong thiết kế AEAD
-
-### 13.1. Dùng lại nonce với cùng khóa
-
-Một nhóm phát triển đặt nonce bằng timestamp tính theo giây. Hai request đến trong cùng giây dùng chung DEK sẽ trùng nonce. Đây là lỗi nguy hiểm dù **timestamp thường tăng**, vì không bảo đảm duy nhất dưới tải đồng thời.
-
-**Sửa:** thiết kế nonce duy nhất cho phạm vi khóa: cấp phát nguyên tử, phân vùng instance, hoặc sinh DEK mới đủ thường xuyên kết hợp nonce ngẫu nhiên trong giới hạn được kiểm soát.
-
-### 13.2. AAD bị lấy hoàn toàn từ dữ liệu không tin cậy
-
-Một bản ghi có `tenantId` và ciphertext hợp lệ. Người dùng tenant B thay tham số URL để yêu cầu đọc tenant A. Ứng dụng lấy AAD từ record rồi giải mã, không kiểm tra quyền tenant. Tag vẫn có thể hợp lệ, nhưng dữ liệu đã bị tiết lộ vì authorization sai.
-
-**Sửa:** xác minh tenant và quyền đọc từ session/workload đã xác thực; so sánh record metadata với giá trị mong đợi trước khi giải mã; tạo AAD từ các giá trị đã tin cậy.
-
-### 13.3. Bỏ qua lỗi tag hoặc dùng plaintext trước khi xác thực hoàn tất
-
-Một streaming API trả byte sớm. Ứng dụng xử lý dữ liệu từng phần trước khi đọc đến tag cuối. Kẻ tấn công có thể khiến hệ thống xử lý plaintext chưa được xác thực.
-
-**Sửa:** giữ plaintext trong vùng đệm/tầng xử lý đáng tin cho đến khi toàn bộ authentication tag được xác minh. Nếu dữ liệu quá lớn để đệm, thiết kế **chunked AEAD** với mỗi chunk có nonce duy nhất, tag riêng và metadata liên kết thứ tự/chunk count/tổng thể theo giao thức được thiết kế chuẩn.
-
-### 13.4. Tin rằng mã hóa bảo vệ dữ liệu khi khóa bị đánh cắp
-
-Ứng dụng lưu DEK rõ trong cùng bảng với ciphertext. Khi database lộ, kẻ tấn công có đủ cả hai. AEAD vẫn thực hiện đúng phép toán, nhưng thiết kế key management đã thất bại.
-
-**Sửa:** bảo vệ KEK trong KMS/HSM, lưu wrapped DEK, cấp quyền decrypt theo workload và giảm thời gian giữ DEK rõ.
-
-## 14. Các rủi ro ít hiển nhiên nhưng quan trọng
-
-| Rủi ro | Vì sao AEAD vẫn có thể không đủ? | Hướng xử lý |
-|---|---|---|
-| **Replay/rollback record hợp lệ** | Tag hợp lệ với dữ liệu cũ; AEAD không biết bản ghi mới nhất. | Version/counter/transaction state được quản lý đáng tin cậy. |
-| **Lộ thông tin qua kích thước** | Ciphertext thường làm lộ xấp xỉ độ dài plaintext. | Đánh giá metadata/traffic analysis; padding/batching nếu mô hình đe dọa yêu cầu. |
-| **Thay đổi format/AAD khi triển khai** | Dữ liệu cũ không giải mã được dù khóa còn. | Version hóa format và AAD, migration và compatibility test. |
-| **DEK dùng sai tenant** | KMS role rộng có thể unwrap dữ liệu nhiều tenant. | IAM, key scope, encryption context và authorization nghiệp vụ. |
-| **Mất KEK/phiên bản cũ** | Wrapped DEK không thể mở, dữ liệu mất. | Lập kế hoạch rotation/rewrap và kiểm thử DR trước khi xóa. |
-| **Khóa và nonce xuất hiện trong log** | Raw DEK bị lộ; nonce không cần giấu nhưng log có thể lộ ngữ cảnh. | Redact secret, kiểm toán logging và telemetry. |
-| **Cùng DEK/nonce ở nhiều vùng** | Hai vùng cấp IV trùng sau failover hoặc restore. | Nonce allocator với phân vùng duy nhất và chống rollback. |
-| **Quá nhiều ciphertext trên một khóa** | Rủi ro xác suất và giới hạn thuật toán tích lũy. | Giới hạn số lần dùng, giám sát, tạo DEK theo phạm vi hẹp. |
-| **Dùng AEAD thay chữ ký số** | Mọi bên có khóa chung có thể tạo bản mã/tag hợp lệ. | Thêm chữ ký số nếu cần xác minh bằng public key hoặc tách danh tính bên ký. |
-
-### 14.1. AEAD có bảo vệ tính toàn vẹn của metadata không?
-
-**Chỉ những gì được đưa vào đầu vào xác thực mới được bảo vệ.** Nếu `algorithm`, `recordVersion`, `tenantId` hoặc `purpose` nằm ngoài AAD và nằm ngoài ciphertext, kẻ tấn công có thể đổi chúng mà không nhất thiết khiến kiểm tra AEAD thất bại theo cách thiết kế mong đợi.
-
-Không nhất thiết đưa toàn bộ metadata vào AAD, nhưng các trường có ảnh hưởng quyết định thuật toán, ngữ nghĩa, quyền và cách diễn giải bản rõ cần có **ràng buộc đáng tin cậy**.
-
-### 14.2. Nonce duy nhất không đồng nghĩa chống replay
-
-Một ciphertext hợp lệ có nonce duy nhất vẫn có thể được phát lại nguyên trạng. Khi record bị replay, nonce vẫn là nonce đã dùng trước đó nhưng **không phải một lần mã hóa mới**; kiểm tra tag vẫn thành công. Chống replay là nhiệm vụ khác với **bảo đảm không dùng trùng nonce khi encrypt**.
+During rotation, the system must retain the ability to resolve the right KEK/version to decrypt old data until migration/rewrap is verified complete.
 
 ---
 
-## 15. Case study: bảo vệ địa chỉ giao hàng trong hệ thống nhiều tenant
+## 11. AEAD key lifecycle from generation to destruction
 
-Giả sử một nền tảng thương mại điện tử lưu thông tin giao hàng của nhiều cửa hàng. Yêu cầu:
-
-- Nhân viên chỉ xem dữ liệu của cửa hàng được phân quyền.
-- Người quản trị database không tự đọc được dữ liệu.
-- Có thể xoay vòng khóa mà vẫn đọc được đơn hàng cũ.
-- Có thể phát hiện dữ liệu bị sửa hoặc bị gắn nhầm sang tenant khác.
-- Có audit và khả năng khôi phục sau sự cố.
-
-### 15.1. Thiết kế đề xuất
-
-**Bước 1.** Ứng dụng quản lý danh tính workload theo môi trường. KMS lưu KEK `orders-prod` với policy giới hạn `GenerateDataKey`/`Decrypt`.
-
-**Bước 2.** Mỗi đơn hàng có DEK riêng hoặc theo phạm vi nhỏ phù hợp. Ứng dụng nhận DEK rõ qua kênh an toàn và wrapped DEK từ KMS.
-
-**Bước 3.** Ứng dụng mã hóa `shippingAddress` bằng AES-256-GCM, nonce mới, AAD chứa `formatVersion`, `tenantId`, `orderId` và `purpose=shipping-address` trong định dạng không nhập nhằng.
-
-**Bước 4.** Lưu ciphertext+tag, nonce, wrapped DEK, key ID và metadata có phiên bản. Không lưu DEK rõ.
-
-**Bước 5.** Khi xem đơn, API xác thực user, kiểm tra tenant và quyền đọc cụ thể rồi mới lấy DEK từ KMS và giải mã với AAD được tạo từ dữ liệu mong đợi.
-
-**Bước 6.** Rotation KEK dùng phiên bản khóa và kế hoạch rewrap. Khi DEK bị lộ, đánh giá tái mã hóa bằng DEK mới.
-
-**Bước 7.** Audit các lần gọi KMS, lỗi tag, truy cập trái quyền và thay đổi policy; diễn tập DR cả ciphertext lẫn key version.
-
-### 15.2. Phân tích ba tình huống
-
-| Tình huống | Điều gì được bảo vệ? | Cần thêm gì? |
+| Phase | Design question | Recommended controls |
 |---|---|---|
-| Database bị đọc trái phép | Ciphertext và wrapped DEK không tự tiết lộ plaintext khi KMS/DEK chưa bị lộ. | Chính sách KMS, giữ kín KEK/DEK, giám sát truy cập. |
-| Attacker sửa tenant ID trong record | Tag thất bại nếu tenant ID được ràng buộc bằng AAD mong đợi. | Authorization tenant từ session, không tin metadata tự khai. |
-| Attacker thay record bằng bản mã hợp lệ nhưng cũ hơn | AES-GCM vẫn xác minh hợp lệ. | Version/rollback guard nằm ngoài bản ghi có thể bị thay thế. |
+| **Generation** | Where are DEKs/KEKs generated, with what entropy? | CSPRNG, KMS/HSM, approved algorithm and length; separate usage purposes. |
+| **Provisioning** | Which workloads may use the DEK? | IAM, TLS, workload identity, key policies, and encryption context. |
+| **Storage** | Can raw DEKs be written to DBs/logs? | Store only wrapped DEKs under envelope encryption; minimize secret copies. |
+| **Usage** | Can nonces collide? Is AAD bound to context? | Standard AEAD, cap DEK usage counts, handle tag failures safely. |
+| **Rotation** | Does KEK or DEK need replacing? Is old data readable? | Key versioning, rewrap, re-encrypt when needed, migration testing. |
+| **Revocation** | Who may no longer decrypt? | Revoke roles/grants, disable keys appropriately, handle cached DEKs. |
+| **Destruction** | Will it cause data loss or backup gaps? | Verify data dependencies, backups, DR, and approved deletion workflow. |
 
-**Kết luận kiến trúc:** AEAD bảo vệ mỗi payload dưới khóa và ngữ cảnh xác thực; KMS bảo vệ quyền sử dụng khóa; ứng dụng bảo vệ danh tính, quyền đọc và tính mới của trạng thái nghiệp vụ. Ba lớp phải phối hợp.
+### 11.1. KMS/HSM does not automatically erase cached DEKs
 
-## 16. Checklist triển khai AEAD trong production
+Once a plaintext DEK reaches the application, it can reside in heap, native buffers, dumps, or caches. **Disabling a KEK in KMS does not make already-issued plaintext DEKs vanish.** DEK caches must have clear scope, TTL, incident revocation handling, and policies.
 
-### Thuật toán và dữ liệu
+If data deletion requires key destruction (*cryptographic erasure*), verify no copies of key material, plaintext, or unintended recovery paths survive. Deleting a single key ID row does not guarantee secure erasure.
 
-- [ ] Dùng AEAD chuẩn được thư viện hỗ trợ, ví dụ AES-GCM hoặc ChaCha20-Poly1305.
-- [ ] Không dùng AES-ECB hoặc AES-CBC đơn lẻ cho dữ liệu cần xác thực.
-- [ ] Xác định chính xác độ dài key, nonce và tag theo thuật toán.
-- [ ] Có cơ chế **không lặp nonce với cùng DEK**, kể cả nhiều thread, instance, vùng và sau restore.
-- [ ] Đặt giới hạn số lần mã hóa/khối dữ liệu trên mỗi DEK theo đặc tả và mô hình đe dọa.
-- [ ] Ràng buộc metadata quan trọng bằng AAD có định dạng không nhập nhằng và có version.
-- [ ] Kiểm tra tag đầy đủ; không dùng plaintext trước khi xác thực thành công.
-- [ ] Không tin thuật toán/key ID tùy ý do payload không đáng tin cậy yêu cầu.
+### 11.2. Backup and recovery
 
-### Quản lý khóa
+To recover an AES-GCM record, all of the following are needed:
 
-- [ ] DEK sinh bằng CSPRNG hoặc KMS; KEK được bảo vệ theo chính sách KMS/HSM.
-- [ ] Tách DEK khỏi KEK và tách mục đích khóa khỏi khóa MAC/ký số khác.
-- [ ] Lưu wrapped DEK và key ID nếu dùng envelope encryption; không lưu DEK rõ cạnh ciphertext.
-- [ ] Kiểm soát danh tính workload và quyền KMS tối thiểu.
-- [ ] Có kế hoạch rotation/rewrap/re-encrypt và khả năng đọc dữ liệu cũ.
-- [ ] Quản lý DEK cache, vòng đời bộ nhớ, log, dump và khôi phục.
-- [ ] Có quy trình disable, revoke, destroy và kiểm tra backup trước khi hủy khóa.
+- Intact ciphertext and tag.
+- Correct nonce/IV.
+- AAD reconstructible **byte-for-byte** in the right context.
+- Right DEK, or wrapped DEK plus KEK/version able to unwrap it.
+- Format, algorithm, and key ID metadata.
+- Workload access permissions in the recovery environment.
 
-### Ứng dụng và vận hành
+A backup containing intact ciphertext but missing the KEK or lacking how to reconstruct AAD is **undecryptable**. DR drills must execute real decryption and tag checks rather than only verifying backup files exist.
 
-- [ ] Kiểm tra authentication và authorization nghiệp vụ trước khi giải mã.
-- [ ] Không nhầm AAD với chính sách quyền truy cập.
-- [ ] Có cơ chế chống replay/rollback khi dữ liệu yêu cầu tính mới.
-- [ ] Giới hạn kích thước bản mã và xử lý lỗi tag an toàn.
-- [ ] Ghi audit KMS và cảnh báo dấu hiệu bất thường, không ghi secret.
-- [ ] Kiểm thử DR: ciphertext, nonce, AAD, wrapped DEK, key version và quyền decrypt.
-- [ ] Kiểm thử sửa byte ciphertext/tag/AAD, sai tenant, sai khóa, mất khóa và lỗi KMS.
+## 12. AEAD, access control, and auditing
 
-## 17. Câu hỏi tự kiểm tra
+### 12.1. Least privilege principle
 
-**Câu 1.** AES-GCM cung cấp những thuộc tính gì và không cung cấp thuộc tính gì?
+| Principal | Reasonable permissions | Avoid granting by default |
+|---|---|---|
+| Order-writing service | `GenerateDataKey` or encrypt within the orders domain. | Policy administration, KEK deletion, decrypting all tenants. |
+| Order-reading service | Unwrap DEK for authorized data after business permission check. | Decrypt across every data domain/environment. |
+| Key administrator | Create/rotate/disable per workflow. | Implicit permission to read customer plaintext. |
+| Security auditor | Read key metadata and logs. | Raw keys, `Decrypt`, and log deletion rights. |
+| Incident responder | Time-bound emergency permissions, fully logged. | Broad, permanent permissions. |
 
-**Gợi ý:** bảo vệ tính bí mật, tính toàn vẹn và xác thực thông điệp theo khóa với các giả định sử dụng đúng. Không tự cung cấp authorization người dùng, chống replay/rollback hoặc chữ ký số.
+**A ciphertext with a valid tag can still belong to another tenant.** AEAD only validates content against the AAD provided by the verifier; the API must authenticate the caller and verify authorization for `tenantId` and `objectId` before calling decryption.
 
-**Câu 2.** Có thể công khai nonce và AAD không?
+### 12.2. What should be audited?
 
-**Gợi ý:** thông thường có. Nonce phải đáp ứng yêu cầu duy nhất với cùng khóa; AAD không được mã hóa nhưng được xác thực, nên không chứa thông tin cần giữ kín.
+Log at an appropriate level:
 
-**Câu 3.** Hai request AES-GCM dùng cùng key và nonce, nhưng AAD khác nhau. Có an toàn không?
+- Principal/workload calling KMS, timestamp, key ID, and API (`GenerateDataKey`, `Decrypt`, `DisableKey`, etc.).
+- Permission changes, rotations, disables, key deletions, and grant issuance.
+- Unusual spikes in tag/format failures by service or tenant.
+- Unexpected decryption rates, access denials, and out-of-region access.
+- Correlation IDs and non-sensitive business states.
 
-**Gợi ý:** không. AAD khác không sửa được lỗi lặp nonce trong GCM.
+**Never log raw DEKs, plaintext, private keys, bearer tokens, or secret-bearing encryption contexts.** Sensitive fields can accidentally leak via SDK debug logs or application error messages; inspect both logging and telemetry.
 
-**Câu 4.** Một người dùng tenant B lấy ciphertext của tenant A. Nếu tag hợp lệ thì có được trả plaintext không?
+### 12.3. Failure behavior when KMS is unavailable
 
-**Gợi ý:** không. API phải kiểm tra quyền đọc và ràng buộc AAD với tenant mong đợi từ ngữ cảnh đáng tin cậy.
+- KMS timeout or throttling: bounded retries with backoff/jitter if the operation is safely retryable.
+- Permission denied: reject and inspect configuration; never fall back to a broader global key.
+- Unable to unwrap old DEK: check key version, rotation state, and recovery plan.
+- Bad GCM tag: reject plaintext, never skip verification.
+- Unreachable KMS: accept reduced availability if policy requires **fail closed**; never store plaintext temporarily "to keep running."
 
-**Câu 5.** Rotate KEK có buộc phải mã hóa lại payload bằng DEK mới không?
+## 13. Four common AEAD design mistakes
 
-**Gợi ý:** không tự động. Rewrap DEK có thể đủ khi DEK vẫn an toàn; nếu DEK bị lộ, cần đánh giá tái mã hóa dữ liệu bằng DEK mới.
+### 13.1. Reusing a nonce with the same key
 
-**Câu 6.** Vì sao mã hóa một file với AES-GCM đúng cách vẫn không tự phát hiện bản file cũ được khôi phục?
+A development team sets the nonce to the current timestamp in seconds. Two requests arriving within the same second using a shared DEK collide on nonce. This is a dangerous flaw even though **timestamps generally increase**, because concurrency breaks uniqueness.
 
-**Gợi ý:** ciphertext cũ và tag cũ vẫn hợp lệ. Cần phiên bản/trạng thái mới nhất ở nguồn tin cậy để chống rollback.
+**Fix:** design per-key unique nonces: atomic allocation, instance partitioning, or rotating DEKs frequently enough alongside bounded random nonces.
 
-## 18. Ghi nhớ cốt lõi
+### 13.2. Building AAD solely from untrusted data
 
-**Authenticated encryption** kết hợp mã hóa dữ liệu với kiểm tra tính toàn vẹn và xác thực theo khóa. **AEAD** mở rộng cơ chế đó bằng khả năng xác thực dữ liệu liên kết **AAD** mà không cần mã hóa AAD. Với AES-GCM, việc dùng **key, nonce, AAD, ciphertext và tag đúng cách** quyết định tính an toàn thực tế; đặc biệt không được lặp nonce với cùng khóa và không được bỏ qua lỗi xác thực.
+A record holds a `tenantId` and valid ciphertext. A tenant B user alters a URL parameter to request tenant A's record. The application pulls AAD from the record and decrypts without verifying tenant permissions. The tag still validates, but data is exposed due to broken authorization.
 
-Trong một hệ thống bảo vệ khóa, **AEAD giải quyết tính an toàn của từng payload**, còn KMS/HSM và envelope encryption giải quyết việc sinh, lưu, phân quyền, xoay vòng và khôi phục khóa. Authentication, authorization, kiểm toán và kiểm soát replay/rollback vẫn cần thiết ở những lớp còn lại. Thiết kế an toàn đến từ việc kết hợp đầy đủ các lớp này và kiểm thử cả đường lỗi.
+**Fix:** verify tenant and read rights from the authenticated session/workload; compare record metadata against expected values before decryption; build AAD from trusted values.
 
-### Tài liệu tham khảo
+### 13.3. Ignoring tag errors or using plaintext before verification finishes
 
-- **NIST SP 800-38D**, *Recommendation for Block Cipher Modes of Operation: Galois/Counter Mode (GCM) and GMAC* — chế độ GCM, tag, IV và giới hạn sử dụng.
-- **RFC 5116**, *An Interface and Algorithms for Authenticated Encryption* — mô hình AEAD, API và quy ước nonce.
-- **RFC 8439**, *ChaCha20 and Poly1305 for IETF Protocols* — AEAD ChaCha20-Poly1305.
-- **RFC 8452**, *AES-GCM-SIV: Nonce Misuse-Resistant Authenticated Encryption* — dạng AEAD chịu lỗi nonce hơn trong giới hạn được mô tả.
-- **NIST SP 800-57 Part 1**, *Recommendation for Key Management* — vòng đời, phân loại và chính sách khóa.
-- **OWASP Cryptographic Storage Cheat Sheet** và **OWASP Key Management Cheat Sheet** — áp dụng mật mã và bảo vệ khóa trong ứng dụng.
+A streaming API emits bytes early. The application processes partial chunks before reaching the trailing tag. An attacker can force the system to act on unauthenticated plaintext.
+
+**Fix:** buffer plaintext in a trusted boundary until the full authentication tag is verified. If data is too large to buffer, design **chunked AEAD** where each chunk has a unique nonce, its own tag, and metadata binding sequence/chunk count/entirety per a vetted protocol.
+
+### 13.4. Assuming encryption protects data when keys are stolen
+
+An application stores plaintext DEKs in the same database table as ciphertext. When the DB is breached, the attacker takes both. AEAD executed its math properly, yet key management failed.
+
+**Fix:** protect KEKs in KMS/HSM, store wrapped DEKs, grant decrypt rights per workload, and minimize plaintext DEK lifetime.
+
+## 14. Less obvious but important risks
+
+| Risk | Why might AEAD still fall short? | Remediation |
+|---|---|---|
+| **Replay/rollback of valid records** | Tag is valid for old data; AEAD does not know which record is latest. | Reliably managed versions/counters/transaction states. |
+| **Size side-channel leakage** | Ciphertext roughly reveals plaintext length. | Assess metadata/traffic analysis; pad/batch if threat model requires. |
+| **Format/AAD changes across deployments** | Old data fails to decrypt even with intact keys. | Version formats and AAD, plan migrations and compatibility tests. |
+| **Cross-tenant DEK misuse** | Broad KMS role can unwrap multi-tenant data. | IAM, key scoping, encryption context, and business authorization. |
+| **Loss of KEK/old versions** | Wrapped DEKs cannot open, causing data loss. | Plan rotation/rewrap and test DR before deletion. |
+| **Keys and nonces appearing in logs** | Raw DEK exposed; nonces aren't secret but logs reveal context. | Redact secrets, audit logging and telemetry. |
+| **Same DEK/nonce across regions** | Two regions issue colliding IVs after failover or restore. | Nonce allocator with unique partitions and anti-rollback. |
+| **Too many ciphertexts per key** | Cumulative probabilistic and algorithmic limits. | Cap invocations, monitor, narrow DEK scope. |
+| **Using AEAD in place of digital signatures** | Any party holding the shared key can create valid ciphertext/tags. | Add digital signatures if public-key proof or signer attribution is needed. |
+
+### 14.1. Does AEAD protect metadata integrity?
+
+**Only what enters the authenticated input is protected.** If `algorithm`, `recordVersion`, `tenantId`, or `purpose` sits outside AAD and outside ciphertext, an attacker can alter them without causing AEAD verification to fail in the intended way.
+
+Not every piece of metadata belongs in AAD, but fields governing algorithm selection, semantics, permissions, and plaintext interpretation need **trusted binding**.
+
+### 14.2. Unique nonces do not equal anti-replay
+
+A valid ciphertext with a unique nonce can still be replayed verbatim. When a record is replayed, the nonce is a previously used nonce rather than **a fresh encryption operation**; tag verification still succeeds. Anti-replay is a separate responsibility from **ensuring unique nonces at encryption time**.
+
+---
+
+## 15. Case study: protecting shipping addresses in a multi-tenant system
+
+Suppose an e-commerce platform stores shipping info for multiple stores. Requirements:
+
+- Staff may view only data belonging to authorized stores.
+- Database administrators cannot directly read the data.
+- Keys can rotate while older orders remain readable.
+- Tampering or cross-tenant record swapping is detectable.
+- Auditing and incident recovery are supported.
+
+### 15.1. Proposed design
+
+**Step 1.** The application manages workload identities by environment. KMS holds KEK `orders-prod` with policies restricting `GenerateDataKey`/`Decrypt`.
+
+**Step 2.** Each order has its own DEK or an appropriately small-scoped DEK. The application receives an ephemeral plaintext DEK over a secure channel plus a wrapped DEK from KMS.
+
+**Step 3.** The application encrypts `shippingAddress` with AES-256-GCM, a fresh nonce, and AAD containing `formatVersion`, `tenantId`, `orderId`, and `purpose=shipping-address` in an unambiguous encoding.
+
+**Step 4.** Store ciphertext+tag, nonce, wrapped DEK, key ID, and versioned metadata. Never store plaintext DEKs.
+
+**Step 5.** When viewing an order, the API authenticates the user, checks tenant and specific read rights, then retrieves the DEK from KMS and decrypts with AAD built from expected trusted data.
+
+**Step 6.** KEK rotation uses key versions and a rewrap plan. If a DEK leaks, assess re-encrypting with a new DEK.
+
+**Step 7.** Audit KMS calls, tag failures, unauthorized access, and policy changes; rehearse DR across both ciphertext and key versions.
+
+### 15.2. Analyzing three scenarios
+
+| Scenario | What is protected? | What else is needed? |
+|---|---|---|
+| Unauthorized DB read | Ciphertext and wrapped DEK do not leak plaintext while KMS/DEKs stay uncompromised. | KMS policies, protecting KEK/DEK, access monitoring. |
+| Attacker modifies tenant ID in record | Tag fails if tenant ID is bound via expected AAD. | Session-based tenant authorization; never trust self-declared metadata. |
+| Attacker replaces record with a valid older ciphertext | AES-GCM still verifies successfully. | Version/rollback guard outside the replaceable record. |
+
+**Architectural conclusion:** AEAD protects individual payloads under a key and authenticated context; KMS protects key usage rights; the application protects identity, read authorization, and business-state freshness. All three layers must work together.
+
+## 16. Production AEAD implementation checklist
+
+### Algorithms and data
+
+- [ ] Use standard library-supported AEAD, such as AES-GCM or ChaCha20-Poly1305.
+- [ ] Never use AES-ECB or bare AES-CBC for data needing authentication.
+- [ ] Specify exact key, nonce, and tag lengths per algorithm.
+- [ ] Enforce **non-repeating nonces per DEK** across threads, instances, regions, and restores.
+- [ ] Cap encryption invocations/data blocks per DEK per specification and threat model.
+- [ ] Bind critical metadata via unambiguously formatted, versioned AAD.
+- [ ] Verify tags in full; never use plaintext before verification completes.
+- [ ] Never trust arbitrary algorithms/key IDs requested by untrusted payloads.
+
+### Key management
+
+- [ ] DEKs generated via CSPRNG or KMS; KEKs protected per KMS/HSM policies.
+- [ ] Separate DEKs from KEKs and isolate encryption keys from MAC/signing keys.
+- [ ] Store wrapped DEKs and key IDs for envelope encryption; never store plaintext DEKs alongside ciphertext.
+- [ ] Control workload identities and least-privilege KMS permissions.
+- [ ] Plan rotation/rewrap/re-encrypt and maintain readability for old data.
+- [ ] Manage DEK caches, memory lifetime, logs, dumps, and recovery.
+- [ ] Define disable, revoke, and destroy workflows, checking backups before destruction.
+
+### Application and operations
+
+- [ ] Check business authentication and authorization prior to decryption.
+- [ ] Do not confuse AAD with access-control policies.
+- [ ] Include anti-replay/rollback mechanisms when data requires freshness.
+- [ ] Bound ciphertext sizes and handle tag errors safely.
+- [ ] Emit KMS audit logs and anomaly alerts without logging secrets.
+- [ ] Test DR: ciphertext, nonce, AAD, wrapped DEK, key versions, and decrypt permissions.
+- [ ] Test tampering ciphertext/tag/AAD bytes, wrong tenant, wrong key, missing key, and KMS outages.
+
+## 17. Self-check questions
+
+**Question 1.** Which properties does AES-GCM provide, and which does it not provide?
+
+**Hint:** protects confidentiality, integrity, and key-based message authenticity under proper usage assumptions. Does not by itself provide user authorization, anti-replay/rollback, or digital signatures.
+
+**Question 2.** Can nonces and AAD be public?
+
+**Hint:** normally yes. Nonces must satisfy per-key uniqueness; AAD is unencrypted yet authenticated, so keep confidential details out of AAD.
+
+**Question 3.** Two AES-GCM requests use the same key and nonce, but different AADs. Is this safe?
+
+**Hint:** no. Distinct AADs do not repair nonce reuse in GCM.
+
+**Question 4.** A tenant B user obtains tenant A's ciphertext. If the tag is valid, should plaintext be returned?
+
+**Hint:** no. The API must verify read authorization and bind AAD to the expected tenant from trusted context.
+
+**Question 5.** Does rotating a KEK force re-encrypting payloads with a new DEK?
+
+**Hint:** not automatically. Rewrapping the DEK can suffice if the DEK remains secure; if the DEK was compromised, evaluate re-encrypting data with a new DEK.
+
+**Question 6.** Why does properly encrypting a file with AES-GCM not automatically detect restoration of an older file version?
+
+**Hint:** the old ciphertext and old tag remain valid. A trusted external version/state check is needed to prevent rollback.
+
+## 18. Core takeaways
+
+**Authenticated encryption** combines data encryption with integrity checking and key-based authenticity. **AEAD** extends this capability to authenticate associated data (**AAD**) without encrypting the AAD. With AES-GCM, proper handling of **key, nonce, AAD, ciphertext, and tag** dictates real security; in particular, never repeat a nonce under the same key and never ignore authentication errors.
+
+In a key-protection system, **AEAD secures each individual payload**, while KMS/HSM and envelope encryption handle key generation, storage, access control, rotation, and recovery. Authentication, authorization, auditing, and anti-replay/rollback controls remain essential across the remaining layers. Security comes from integrating all these layers properly and testing failure paths as well.
+
+### References
+
+- **NIST SP 800-38D**, *Recommendation for Block Cipher Modes of Operation: Galois/Counter Mode (GCM) and GMAC* — GCM mode, tags, IVs, and usage limits.
+- **RFC 5116**, *An Interface and Algorithms for Authenticated Encryption* — AEAD model, API, and nonce conventions.
+- **RFC 8439**, *ChaCha20 and Poly1305 for IETF Protocols* — ChaCha20-Poly1305 AEAD.
+- **RFC 8452**, *AES-GCM-SIV: Nonce Misuse-Resistant Authenticated Encryption* — an AEAD variant more tolerant of nonce errors within documented bounds.
+- **NIST SP 800-57 Part 1**, *Recommendation for Key Management* — lifecycle, classification, and key policies.
+- **OWASP Cryptographic Storage Cheat Sheet** and **OWASP Key Management Cheat Sheet** — applying cryptography and protecting keys in applications.

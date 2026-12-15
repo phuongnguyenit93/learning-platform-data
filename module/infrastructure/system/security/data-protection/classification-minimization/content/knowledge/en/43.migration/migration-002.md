@@ -1,52 +1,52 @@
-# Legacy label mapping: chuyển đổi nhãn phân loại dữ liệu cũ sang taxonomy mới an toàn
+# Legacy label mapping: safely transforming legacy classification labels into a new taxonomy
 
-**Legacy label mapping** là quá trình **giải thích và ánh xạ những nhãn dữ liệu đã được dùng trong hệ thống cũ** (legacy systems) sang taxonomy, metadata và chính sách hiện hành mà **không làm sai ngữ nghĩa bảo mật, mục đích xử lý, quyền truy cập, thời hạn lưu giữ hoặc trạng thái dữ liệu đã bị hạn chế**. Đây không chỉ là thao tác đổi chuỗi `CONF` thành `CONFIDENTIAL`. Một nhãn cũ như `PRIVATE` có thể đồng thời diễn đạt “không chia sẻ ra ngoài”, “dữ liệu khách hàng” hoặc “chỉ đội vận hành xem”, trong khi mô hình mới cần những quyết định độc lập theo **mức độ nhạy cảm, loại dữ liệu, purpose, recipient, retention và control obligations**.
+**Legacy label mapping** is the process of **interpreting and mapping labels used in legacy systems** into the current taxonomy, metadata, and policies **without distorting security semantics, processing purposes, access rights, retention periods, or restricted data states**. This is not merely replacing the string `CONF` with `CONFIDENTIAL`. A legacy label such as `PRIVATE` might simultaneously express "do not share externally," "customer data," or "viewable only by operations," whereas the new model requires independent decisions across **sensitivity level, data category, purpose, recipient, retention, and control obligations**.
 
-Bài thuộc chương **Migration** của dịch vụ `SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION`, chuyên về thiết kế chính sách phân loại và tối thiểu hóa dữ liệu trong toàn bộ vòng đời: **kiểm kê, nhãn nhạy cảm, phạm vi thu thập/xử lý/chia sẻ, masking, retention, xóa dữ liệu và bảo vệ logs, backups, copies, dữ liệu thử nghiệm**. Do đó việc mapping phải xét cả **nhãn gốc**, **nguồn và mức độ tin cậy của nhãn**, **từng field/record/copy**, và **quy tắc thực thi mới** ở API, DB, event, warehouse, SaaS và restore.
+This lesson belongs to the **Migration** chapter of the `SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION` service, which focuses on designing classification and data minimization policies across the entire lifecycle: **inventory, sensitivity labeling, collection/processing/sharing scope, masking, retention, deletion, and protection of logs, backups, copies, and test data**. Therefore, mapping must consider the **original label**, the **source and trustworthiness of the label**, **each field/record/copy**, and the **new enforcement rules** across APIs, DBs, events, warehouses, SaaS, and restores.
 
-> **Nguyên tắc:** Không có bản đồ một-một đã được chứng minh thì **không tự hạ nhãn về PUBLIC/INTERNAL hoặc gỡ masking, retention hay quyền hạn**. Khi legacy label không rõ, trùng nghĩa hoặc đã bị thay đổi theo thời gian, phải **giữ cơ chế bảo vệ an toàn đã có trong phạm vi khả thi, đưa vào REVIEW/UNKNOWN có chủ sở hữu**, và chỉ cho phép chuyển sang trạng thái được duyệt sau khi có bằng chứng ngữ nghĩa. Mapping là một **quyết định quản trị có phiên bản và bằng chứng**, không phải hàm replace string bất biến cho mọi nguồn.
+> **Principle:** Without a proven one-to-one mapping, **do not automatically downgrade labels to PUBLIC/INTERNAL or remove masking, retention, or access restrictions**. When a legacy label is unclear, ambiguous, or has changed meaning over time, **preserve existing safe protections within feasible scope, route it to REVIEW/UNKNOWN with an owner**, and only allow transition to an approved state once semantic evidence exists. Mapping is a **versioned, evidence-backed governance decision**, not an invariant string-replace function across all sources.
 
-**Mục tiêu học tập:** Người học phân biệt label/level/category/purpose/retention và control; kiểm kê dữ liệu và nguồn gắn nhãn cũ; thiết kế mapping theo context, phiên bản và mức độ tin cậy; xử lý one-to-one, many-to-one, one-to-many và no-match; xác định precedence và nguyên tắc tránh hạ bảo vệ; xây migration manifest, mapping registry, data contracts và pipeline dual-read/dual-write; bảo đảm không mất quyền/retention/deletion trong cutover/rollback; triển khai ví dụ YAML, JSON, PostgreSQL SQL, Java/Spring Boot và Mermaid; đo coverage/drift, viết negative tests, thực hành case study và checklist.
+**Learning objectives:** Learners distinguish label/level/category/purpose/retention and control; inventory legacy data and labeling sources; design context-, version-, and trust-aware mappings; handle one-to-one, many-to-one, one-to-many, and no-match cases; define precedence and anti-downgrade principles; build migration manifests, mapping registries, data contracts, and dual-read/dual-write pipelines; ensure rights/retention/deletion are preserved during cutover/rollback; implement YAML, JSON, PostgreSQL SQL, Java/Spring Boot, and Mermaid examples; measure coverage/drift, write negative tests, and practice with a case study and checklist.
 
-**Giới hạn:** Mức nhãn `PUBLIC / INTERNAL / CONFIDENTIAL / RESTRICTED`, mã category, tên hệ thống, yêu cầu kiểm toán, timestamps và đường xử lý trong các ví dụ đều **giả định để học tập**. Không tự coi các mức có quan hệ thứ tự hay nghĩa vụ pháp lý giống nhau trong mọi doanh nghiệp. Khi triển khai phải dùng taxonomy, authority, retention schedule và hợp đồng thực đã được phê duyệt. Mẫu code minh họa không phải security control production hoàn chỉnh; bước Content QA chuyên môn của quy trình nằm ở STEP 6, không thực hiện trong nhiệm vụ STEP_4 này.
+**Scope limits:** The `PUBLIC / INTERNAL / CONFIDENTIAL / RESTRICTED` label levels, category codes, system names, audit requirements, timestamps, and processing paths in the examples are **assumed for learning purposes**. Do not assume the levels share identical ordering or legal obligations across every organization. In real implementations, use the approved taxonomy, authority, retention schedule, and actual contracts. Illustrative code samples are not production-complete security controls; the domain Content QA step of the workflow takes place in STEP 6 and is not executed in this STEP_4 task.
 
-## 1. Vì sao chuyển nhãn cũ là một bài toán bảo vệ dữ liệu?
+## 1. Why is migrating legacy labels a data protection problem?
 
-Những hệ thống tồn tại lâu năm có thể ghi nhãn theo nhu cầu địa phương: `PUBLIC`, `STAFF_ONLY`, `PRIVATE`, `PII`, `PCI`, `FINANCE`, `SENSITIVE`, `MASKED`, `ARCHIVE`, `GDPR`, `DO_NOT_SHARE`. Dữ liệu đó được tái sử dụng qua microservices, database views, CDC/Kafka, object storage, BI, logs và SaaS; mỗi nơi có thể hiểu nhãn khác nhau.
+Long-lived systems often apply labels based on local needs: `PUBLIC`, `STAFF_ONLY`, `PRIVATE`, `PII`, `PCI`, `FINANCE`, `SENSITIVE`, `MASKED`, `ARCHIVE`, `GDPR`, `DO_NOT_SHARE`. That data is reused across microservices, database views, CDC/Kafka, object storage, BI, logs, and SaaS; each place may interpret the label differently.
 
-Một thao tác migration thiếu kiểm soát có thể gây ra:
+An uncontrolled migration operation can cause:
 
-1. **Hạ nhãn:** `PRIVATE` cũ được hiểu thành `INTERNAL` dù chứa live tokens hoặc contact.
-2. **Sai category:** nhãn `FINANCE` được chuyển thẳng thành mức `CONFIDENTIAL`, làm mất thông tin record cần retention riêng.
-3. **Sai quyền:** ACL legacy cho Support bị thay bằng group-wide access mới; raw field từ đó lộ qua API.
-4. **Mất purpose:** dữ liệu thu cho shipping được coi hợp lệ để dùng cho marketing/reporting.
-5. **Mất hold:** field `LEGAL_HOLD` bị xử lý như một level classification nên cleanup chạy sai.
-6. **Sai granularity:** label ở bảng/collection được apply tràn sang field không liên quan hoặc ngược lại.
-7. **Sai thời gian:** mapping v2 được dùng để giải nghĩa event thực sự phát dưới quy tắc v0.
-8. **Nhầm trạng thái vật lý:** nhãn `ENCRYPTED` được dùng để suy rằng dữ liệu không còn cần bảo vệ.
-9. **Copy drift:** primary được remap nhưng search index, backup, CDC và vendor vẫn giữ nhãn cũ.
-10. **Data resurrection:** old snapshot phục hồi label/permission cũ và raw contact đã bị xóa.
-11. **Sai monitoring:** dashboard báo 100% labels migrated nhưng có unobservable regions hoặc unsupported documents.
-12. **Không còn truy vết:** migration ghi đè raw label mà không lưu decision mapping và provenance.
+1. **Label downgrade:** A legacy `PRIVATE` label is interpreted as `INTERNAL` even though it contains live tokens or contact data.
+2. **Wrong category:** A `FINANCE` label is mapped directly to sensitivity level `CONFIDENTIAL`, losing the information that the record requires a separate retention schedule.
+3. **Wrong permissions:** A legacy ACL for Support is replaced by a new group-wide access grant; raw fields leak via the API as a result.
+4. **Lost purpose:** Data collected for shipping is treated as valid for marketing/reporting.
+5. **Lost hold:** A `LEGAL_HOLD` field is treated as a classification level, causing cleanup to run incorrectly.
+6. **Wrong granularity:** A table/collection-level label is over-applied to unrelated fields or vice versa.
+7. **Temporal error:** A v2 mapping is used to interpret an event actually emitted under v0 rules.
+8. **Confusion with physical state:** An `ENCRYPTED` label is used to infer that the data no longer needs protection.
+9. **Copy drift:** The primary store is remapped, but search indexes, backups, CDC, and vendors retain old labels.
+10. **Data resurrection:** An old snapshot restores old labels/permissions and previously deleted raw contacts.
+11. **Misleading monitoring:** Dashboards report 100% labels migrated while unobservable regions or unsupported documents exist.
+12. **Loss of traceability:** Migration overwrites the raw label without recording the mapping decision and provenance.
 
-Vì thế cần coi mapping như một **migration dữ liệu + policy semantics + enforcement**, không chỉ sửa enum trong database.
+Therefore, mapping must be treated as a **data + policy semantics + enforcement migration**, not merely altering an enum in a database.
 
-## 2. Phân biệt các khái niệm thường bị dồn vào một nhãn
+## 2. Distinguishing concepts often collapsed into a single label
 
-| Thuộc tính | Câu hỏi | Ví dụ | Hành động sai cần tránh |
+| Attribute | Question | Example | Mistake to avoid |
 | --- | --- | --- | --- |
-| **Classification level** | Cần mức bảo vệ nào? | `RESTRICTED`. | Tự suy category/retention từ level. |
-| **Data category** | Đây là loại dữ liệu gì? | `PERSONAL_CONTACT`, `FINANCIAL_RECORD`, `CREDENTIAL`. | Dùng category như quyền chia sẻ. |
-| **Purpose** | Dùng cho hoạt động gì? | `SHIPMENT_FULFILLMENT`. | Coi label “internal” là đủ mọi purpose. |
-| **Access/handling control** | Ai được xem, mask, export? | `MASK_PHONE`, `NO_EXTERNAL_SHARE`. | Xóa control sau khi chuyển level. |
-| **Retention rule** | Vì sao và đến khi nào giữ? | `INVOICE_RECORD_SCHEDULE_REF`. | Đặt cùng TTL cho phone và invoice. |
-| **Legal/security hold** | Có lệnh giữ với scope/thẩm quyền nào? | `HOLD_CASE_REF`. | Biến hold thành level hoặc bỏ qua khi delete. |
-| **Processing role** | Controller/processor/subprocessor/recipient nào? | `OCR_VENDOR_PROCESSOR`. | Tưởng internal label cho phép vendor dùng rộng. |
-| **Lineage/copy status** | Dữ liệu từ đâu, copy nào, đã disposition chưa? | `WAREHOUSE_RAW_COPY`. | Migration primary là đủ toàn bộ. |
-| **Data quality/confidence** | Nhãn dựa evidence nào? | `HIGH_CONFIDENCE_MANUAL`. | Coi ML guess là approval. |
-| **Lifecycle/disposition state** | Có bị xóa/hạn chế/hold? | `DELETED_FIELD_V11`. | Xem `DELETED` như category hoặc level. |
+| **Classification level** | What protection tier is needed? | `RESTRICTED`. | Inferring category/retention from level alone. |
+| **Data category** | What kind of data is this? | `PERSONAL_CONTACT`, `FINANCIAL_RECORD`, `CREDENTIAL`. | Treating category as sharing permission. |
+| **Purpose** | What activity is it used for? | `SHIPMENT_FULFILLMENT`. | Treating an "internal" label as sufficient for all purposes. |
+| **Access/handling control** | Who may view, mask, or export? | `MASK_PHONE`, `NO_EXTERNAL_SHARE`. | Deleting controls after changing level. |
+| **Retention rule** | Why and until when is it kept? | `INVOICE_RECORD_SCHEDULE_REF`. | Setting the same TTL for phone numbers and invoices. |
+| **Legal/security hold** | Is there a hold with what scope/authority? | `HOLD_CASE_REF`. | Turning a hold into a level or ignoring it during deletion. |
+| **Processing role** | Which controller/processor/subprocessor/recipient? | `OCR_VENDOR_PROCESSOR`. | Assuming an internal label permits broad vendor use. |
+| **Lineage/copy status** | Where did it come from, which copy, dispositioned yet? | `WAREHOUSE_RAW_COPY`. | Assuming migrating the primary covers everything. |
+| **Data quality/confidence** | What evidence supports the label? | `HIGH_CONFIDENCE_MANUAL`. | Treating an ML guess as approval. |
+| **Lifecycle/disposition state** | Is it deleted/restricted/held? | `DELETED_FIELD_V11`. | Treating `DELETED` as a category or level. |
 
-Một record có thể mang đồng thời:
+A single record may carry simultaneously:
 
 ```text
 asset       = orders.delivery_phone
@@ -60,43 +60,43 @@ hold        = NONE (as authoritative current state)
 lifecycle   = ACTIVE / RESTRICTED / DELETE_APPROVED
 ```
 
-**Mapping label không nên xóa các chiều khác.** Nếu schema mới hỗ trợ nhiều chiều, đừng ép mọi metadata vào một enum `security_level`.
+**Label mapping should not erase other dimensions.** If the new schema supports multiple dimensions, do not force all metadata into a single `security_level` enum.
 
-## 3. Nhãn là nhận định có nguồn, không phải chân lý tự thân
+## 3. Labels are assertions with a source, not self-evident truth
 
-Các nguồn nhãn thường có thẩm quyền khác nhau:
+Labeling sources typically carry different levels of authority:
 
-- **Data owner/steward approved label:** được duyệt theo asset/field/schema/purpose, có version.
-- **System-specific label:** do legacy app gắn, có thể đúng trong một domain nhưng mơ hồ ở nơi khác.
-- **Imported partner tag:** do bên ngoài cung cấp, cần trust boundary/contract review.
-- **DLP/ML prediction:** dự đoán dựa nội dung/pattern, có confidence/coverage, không tự là approved classification.
-- **File/document metadata:** Office/Cloud sensitivity label, tag hoặc object metadata có thể bị copy/đổi.
-- **User-entered tag:** có thể bị spoof hoặc cố tình hạ mức.
-- **Inherited/container label:** cấp bảng/bucket có thể là floor, không mô tả mọi field riêng.
-- **Current authoritative restriction/hold:** quyết định có hiệu lực hiện hành, có thể mới hơn mọi bản sao nhãn cũ.
+- **Data owner/steward approved label:** Approved per asset/field/schema/purpose, versioned.
+- **System-specific label:** Applied by a legacy app; may be accurate in one domain but ambiguous elsewhere.
+- **Imported partner tag:** Provided externally; requires trust boundary/contract review.
+- **DLP/ML prediction:** Predicted from content/patterns with confidence/coverage; not automatically an approved classification.
+- **File/document metadata:** Office/Cloud sensitivity labels, tags, or object metadata that can be copied or altered.
+- **User-entered tag:** Can be spoofed or intentionally downgraded.
+- **Inherited/container label:** Table/bucket level may act as a floor, not a description of every individual field.
+- **Current authoritative restriction/hold:** Currently effective decision, which may be newer than any legacy label copy.
 
-Không chấp nhận `clientRequest.label="PUBLIC"` làm nguồn quyền export. Một attacker có thể đổi nhãn trước khi publish hoặc gửi message thẳng broker bỏ qua app classifier.
+Do not accept `clientRequest.label="PUBLIC"` as authority to export. An attacker could alter the label before publishing or send a message directly to the broker bypassing the app classifier.
 
-## 4. Taxonomy cũ và mới: mapping phải có ngữ nghĩa
+## 4. Legacy and target taxonomies: mapping must be semantic
 
-Một taxonomy có thể **đơn chiều** (các levels) hoặc **đa chiều** (sensitivity × category × purpose × permitted action).
+A taxonomy may be **single-dimensional** (levels) or **multi-dimensional** (sensitivity × category × purpose × permitted action).
 
-### Ví dụ giả định về hai hệ nhãn
+### Hypothetical example of two label systems
 
-| Legacy source | Nhãn gốc | Ý nghĩa được ghi trong tài liệu cũ | Vì sao không map tự động toàn cục |
+| Legacy source | Original label | Meaning documented in legacy docs | Why not map globally automatically |
 | --- | --- | --- | --- |
-| `legacy-crm` | `PRIVATE` | Người dùng và Support xem ở case hợp lệ. | Có thể gồm contact, support notes, tokens. |
-| `billing-core` | `FINANCE` | Chứng từ và trạng thái thanh toán. | Là category/purpose, không đủ level. |
-| `ticket-saas` | `SENSITIVE` | Nội dung nên ẩn khỏi guest. | Có thể chứa secrets/incident evidence. |
-| `warehouse-v1` | `INTERNAL` | Report do nhân viên xem. | Trạng thái recipient không nói raw data category. |
-| `ops-logging` | `DEBUG` | Log có thể dùng khi cần hỗ trợ. | Là runtime mode, không phân loại dữ liệu. |
-| `shared-drive` | `PUBLIC` | Link được chia sẻ trong nhóm dự án. | “Public” có thể chỉ internal group, không anonymous public. |
-| `archive-system` | `KEEP` | Không chạy cleanup tự động. | Có thể là retention/hold flag, không phải sensitivity. |
-| `payments-v1` | `PCI` | Dữ liệu liên quan thanh toán. | Cần xác định chính xác category/controls, không suy field nào là secret. |
+| `legacy-crm` | `PRIVATE` | Viewed by user and Support on valid cases. | May include contact info, support notes, tokens. |
+| `billing-core` | `FINANCE` | Financial records and payment status. | Is a category/purpose, insufficient as a level. |
+| `ticket-saas` | `SENSITIVE` | Content to hide from guests. | May contain secrets/incident evidence. |
+| `warehouse-v1` | `INTERNAL` | Report viewed by employees. | Recipient status does not state raw data category. |
+| `ops-logging` | `DEBUG` | Logs usable when troubleshooting is needed. | Is a runtime mode, not a data classification. |
+| `shared-drive` | `PUBLIC` | Link shared within a project group. | "Public" may mean an internal group, not anonymous public. |
+| `archive-system` | `KEEP` | Do not run automatic cleanup. | May be a retention/hold flag, not sensitivity. |
+| `payments-v1` | `PCI` | Payment-related data. | Must determine exact category/controls, not guess which field is a secret. |
 
-**Chỉ có thể map trực tiếp khi equivalence đã được xác nhận** về meaning, scope và phiên bản source. Hai hệ thống dùng cùng chuỗi `PRIVATE` chưa chắc có cùng ngữ nghĩa.
+**Direct mapping is only permitted when equivalence has been confirmed** in meaning, scope, and source version. Two systems using the same string `PRIVATE` do not necessarily share the same semantics.
 
-### Ví dụ target taxonomy đa chiều
+### Example of a multi-dimensional target taxonomy
 
 ```yaml
 classification:
@@ -113,65 +113,65 @@ classification:
   classification_decision_ref: data_steward_approved_v4
 ```
 
-Đây là **mẫu metadata**; không nên gán `permitted_purposes` hoặc retention cho mọi trường cùng category nếu activity/record scope khác.
+This is a **metadata template**; do not assign `permitted_purposes` or retention to every field of the same category if activity/record scope differs.
 
-## 5. Kiểm kê legacy trước khi định nghĩa bảng mapping
+## 5. Inventorying legacy systems before defining the mapping table
 
-Trước khi transform, cần **khám phá tất cả nhãn và các nơi chúng có thể tồn tại**:
+Before transforming, **discover all labels and every place they can exist**:
 
-1. **Source systems**: database, object storage, file shares, SaaS, ETL, services, offline archives.
-2. **Mọi biến thể label**: enum, integer code, JSON key, header, protobuf field, filename prefix, spreadsheet cell, object tag.
-3. **Tần suất theo tenant/asset/version**: bao nhiêu records/fields/copies dùng label này?
-4. **Nghĩa lịch sử**: version ứng dụng/tài liệu, ngày bắt đầu, thay đổi thuật ngữ trong quá khứ.
-5. **Granularity**: table/row/field/document/attachment/message/derived index.
-6. **Data category/provenance**: client input, trusted classifier, ML, external sender, manual review.
-7. **Mục đích và recipients**: ai thực tế xử lý, export, chia sẻ hoặc giữ dữ liệu?
-8. **Current effective permissions**: roles, RLS/ABAC, column grants, KMS, API/workflow.
-9. **Retention/hold/deletion ledger**: triggers, known current restrictions, legal/incident evidence.
-10. **Copy lineage**: CDC, backups, search, cache, warehouse, logs, CI, third-party copies, versioned objects.
-11. **Migration ownership**: source owner, target steward, policy approver, PEP engineer, QA/auditor.
-12. **Coverage gaps**: unknown source regions, encrypted/unsupported files, historical snapshots, vendor-only copies.
+1. **Source systems:** Databases, object storage, file shares, SaaS, ETL, services, offline archives.
+2. **All label variants:** Enums, integer codes, JSON keys, headers, protobuf fields, filename prefixes, spreadsheet cells, object tags.
+3. **Frequency by tenant/asset/version:** How many records/fields/copies use this label?
+4. **Historical meaning:** Application/documentation versions, effective dates, past terminology changes.
+5. **Granularity:** Table/row/field/document/attachment/message/derived index.
+6. **Data category/provenance:** Client input, trusted classifier, ML, external sender, manual review.
+7. **Purposes and recipients:** Who actually processes, exports, shares, or retains the data?
+8. **Current effective permissions:** Roles, RLS/ABAC, column grants, KMS, API/workflow.
+9. **Retention/hold/deletion ledger:** Triggers, known current restrictions, legal/incident evidence.
+10. **Copy lineage:** CDC, backups, search, cache, warehouse, logs, CI, third-party copies, versioned objects.
+11. **Migration ownership:** Source owner, target steward, policy approver, PEP engineer, QA/auditor.
+12. **Coverage gaps:** Unknown source regions, encrypted/unsupported files, historical snapshots, vendor-only copies.
 
-**Tuyệt đối không suy inventory đầy đủ từ một query `SELECT DISTINCT label` ở production primary**: trường nằm trong nested payload, document, API response hay cold backup có thể không được đếm. Số liệu cần denominator theo systems/assets/copies và ghi unknown paths.
+**Never infer a complete inventory from a single `SELECT DISTINCT label` query on the production primary:** fields inside nested payloads, documents, API responses, or cold backups may not be counted. Metrics need denominators by systems/assets/copies and must record unknown paths.
 
-## 6. Quản lý nhãn gốc như evidence có version
+## 6. Managing original labels as versioned evidence
 
-Cần lưu tối thiểu **raw label string hoặc code** theo cách không chứa PII, nhưng bản thân một số label tự do có thể chứa tên người, ticket hoặc token. Hãy xem xét **code-based allowlist, canonical reference và restricted raw evidence**, không đưa nguyên untrusted label text vào metrics/tickets.
+At minimum, preserve the **raw label string or code** in a way that does not contain PII, though some free-form labels themselves may contain person names, ticket IDs, or tokens. Consider a **code-based allowlist, canonical reference, and restricted raw evidence**, avoiding placing raw untrusted label text into metrics/tickets.
 
-Metadata hữu ích:
+Useful metadata:
 
-| Trường | Mục đích |
+| Field | Purpose |
 | --- | --- |
-| `legacy_system_ref` | Nguồn và trust domain gắn nhãn. |
-| `legacy_taxonomy_version` | Phiên bản ý nghĩa của label. |
-| `legacy_label_code` | Mã/canonical ref, chưa là approved target. |
-| `original_label_evidence_ref` | Nơi giữ chứng cứ raw restricted khi cần. |
-| `asset_ref`, `field_path`, `schema_version` | Đúng đối tượng được gắn nhãn. |
-| `observed_at`, `effective_at` | Khi thấy label và khi nó có ý nghĩa. |
+| `legacy_system_ref` | Labeling source and trust domain. |
+| `legacy_taxonomy_version` | Version of the label's meaning. |
+| `legacy_label_code` | Code/canonical ref, not yet an approved target. |
+| `original_label_evidence_ref` | Restricted store holding raw evidence when needed. |
+| `asset_ref`, `field_path`, `schema_version` | Exact labeled target object. |
+| `observed_at`, `effective_at` | When the label was seen and when it was valid. |
 | `label_provenance` | Manual/source policy/ML/imported/user-supplied. |
-| `actor/source_signature_ref` | Issuer đáng tin và integrity. |
-| `content_assessment_ref` | Bằng chứng kiểm category với quyền thích hợp. |
-| `copy_or_record_version_ref` | Tránh đánh nhãn sai version/backup copy. |
-| `migration_batch_ref` | Theo dõi từng lần transform và rollback. |
-| `coverage_ref` | Mức quan sát đủ hay partial. |
+| `actor/source_signature_ref` | Trusted issuer and integrity. |
+| `content_assessment_ref` | Evidence of category check under proper authorization. |
+| `copy_or_record_version_ref` | Prevents mislabeling across versions/backup copies. |
+| `migration_batch_ref` | Tracks each transform run and rollback. |
+| `coverage_ref` | Whether observation level is sufficient or partial. |
 
-Một mapping decision phải có thể **tái hiện từ source label/version/context và target policy version**. Nếu lưu mỗi target label và ghi đè old label, quá trình audit/rollback có thể không còn chứng cứ để giải thích.
+A mapping decision must be **reproducible from source label/version/context and target policy version**. If only the target label is saved and the old label is overwritten, audit/rollback may lose the evidence needed to explain it.
 
-## 7. Canonicalization: chuẩn hóa ký tự mà không xóa nghĩa
+## 7. Canonicalization: normalizing characters without erasing meaning
 
-Hệ thống cũ có thể chứa `" private "`, `"PRIVATE"`, `"Private"`, `"pRiVaTe"`, mã `001`, tiếng Việt `"Nội bộ"`, hoặc Unicode có dấu kết hợp. Có thể chuẩn hóa để lookup, nhưng cần lưu ý:
+Legacy systems may contain `" private "`, `"PRIVATE"`, `"Private"`, `"pRiVaTe"`, code `001`, Vietnamese `"Nội bộ"`, or Unicode with combining marks. Normalization can aid lookup, but note:
 
-- **Chỉ chuẩn hóa theo rule được duyệt cho từng source/taxonomy version**, không global lower-case trên mọi free-text label.
-- Xác định **Unicode NFC/NFKC** phù hợp; NFKC có thể gộp những biểu diễn từng mang ý nghĩa riêng.
-- Trim whitespace/normalize separators chỉ khi không tạo **collision** giữa hai mã khác nghĩa.
-- Numeric label `01` khác `1` nếu source quy ước có leading zero; không parse integer tùy tiện.
-- Ngôn ngữ địa phương và case folding có thể làm đổi nghĩa; phải có regression fixtures.
-- Label nullable/empty/unknown không được quy về PUBLIC.
-- Dữ liệu parser không hỗ trợ (encrypted archive, custom code) phải ở **UNKNOWN**.
-- Không dùng regex trên raw label để suy cơ sở pháp lý/hold.
-- Bảng alias/canonical ID nên **versioned** và có collision tests, không sửa âm thầm.
+- **Normalize only per rules approved for each source/taxonomy version**, never globally lower-casing all free-text labels.
+- Choose appropriate **Unicode NFC/NFKC**; NFKC may merge representations that previously carried distinct meanings.
+- Trim whitespace/normalize separators only when it does not cause **collisions** between two differently defined codes.
+- Numeric label `01` differs from `1` if the source uses leading-zero conventions; do not parse integers arbitrarily.
+- Locales and case folding can alter meaning; regression fixtures are required.
+- Nullable/empty/unknown labels must not default to PUBLIC.
+- Data unsupported by parsers (encrypted archives, custom codes) must remain **UNKNOWN**.
+- Do not use regex on raw labels to infer legal basis/hold.
+- Alias/canonical ID tables should be **versioned** and have collision tests, never edited silently.
 
-### Ví dụ collision nguy hiểm
+### Dangerous collision example
 
 ```text
 source A, taxonomy v1: "INT" = "Internal employee visibility"
@@ -180,57 +180,57 @@ unsafe global mapping: INT -> INTERNAL
 safe key: (source_ref, taxonomy_version, canonical_code, context)
 ```
 
-**Quy tắc lookup không chỉ dựa chuỗi label**. Cùng một tag có thể hợp lệ với nhiều data categories/owners và cần bảng quyết định có context.
+**Lookup rules must not rely on the label string alone.** The same tag may be valid across multiple data categories/owners and require a context-aware decision table.
 
-## 8. Các kiểu mapping: 1–1, nhiều–1, 1–nhiều và không xác định
+## 8. Mapping types: 1–1, many–1, 1–many, and unknown
 
-| Kiểu | Ví dụ | Điều kiện áp dụng |
+| Type | Example | Applicability conditions |
 | --- | --- | --- |
-| **Exact equivalence (1–1)** | `PUB_WEB` → `PUBLIC`. | Cùng semantics và phạm vi chia sẻ được chứng minh. |
-| **Alias many→one** | `INTERNAL_STAFF`/`STAFF` → `INTERNAL`. | Mỗi alias được xác nhận cùng protection obligations. |
-| **Split 1→many dimensions** | `PII_PRIVATE` → `RESTRICTED` + `PERSONAL_CONTACT` + access rules. | Có evidence category/purpose/record scope. |
-| **Context-dependent split** | `PRIVATE` (CRM contact vs incident token). | Dựa asset/field/source/schema, không default vào level thấp. |
-| **Merge categories** | `PHONE` và `ADDRESS` → `PERSONAL_CONTACT`. | Giữ subtype nếu retention/access cần phân biệt. |
-| **Deprecated label** | `MASKED` từng là output-state. | Không coi masked thành loại dữ liệu hoặc hạ sensitivity. |
-| **Incompatible semantics** | `KEEP_FOREVER` vs retention policy hiện hành. | Đưa review; không chuyển thành hold vô thời hạn. |
-| **Unknown/unmapped** | `X99` không tài liệu/evidence. | Quarantine/restrict; owner review. |
-| **Conflict** | Một asset có `PUBLIC` và `RESTRICTED` từ nguồn khác. | Resolve authority/time/field; không lấy “nhãn cuối”. |
-| **Forbidden downgrade** | `CREDENTIAL` → `INTERNAL` không approval. | Reject mapping và mở finding. |
+| **Exact equivalence (1–1)** | `PUB_WEB` → `PUBLIC`. | Proven identical semantics and sharing scope. |
+| **Alias many→one** | `INTERNAL_STAFF`/`STAFF` → `INTERNAL`. | Each alias confirmed to carry identical protection obligations. |
+| **Split 1→many dimensions** | `PII_PRIVATE` → `RESTRICTED` + `PERSONAL_CONTACT` + access rules. | Evidence of category/purpose/record scope exists. |
+| **Context-dependent split** | `PRIVATE` (CRM contact vs incident token). | Based on asset/field/source/schema, no default to low tier. |
+| **Merge categories** | `PHONE` and `ADDRESS` → `PERSONAL_CONTACT`. | Keep subtype if retention/access needs distinction. |
+| **Deprecated label** | `MASKED` was an output-state. | Do not treat masked as a data class or downgrade sensitivity. |
+| **Incompatible semantics** | `KEEP_FOREVER` vs current retention policy. | Route to review; do not convert into an indefinite hold. |
+| **Unknown/unmapped** | `X99` undocumented/lacks evidence. | Quarantine/restrict; owner review. |
+| **Conflict** | An asset has `PUBLIC` and `RESTRICTED` from different sources. | Resolve authority/time/field; do not pick "last label." |
+| **Forbidden downgrade** | `CREDENTIAL` → `INTERNAL` without approval. | Reject mapping and open a finding. |
 
-**Mapping không phải luôn là một hàm có một đầu ra.** Một nhãn có thể mở thành **nhiều chiều metadata**, có conditional rules, hoặc cần **manual adjudication** khi evidence thiếu.
+**Mapping is not always a single-output function.** A label may expand into **multiple metadata dimensions**, have conditional rules, or require **manual adjudication** when evidence is missing.
 
-## 9. Mức nhạy cảm là một trục; không phải toán tử chữa mọi xung đột
+## 9. Sensitivity level is one axis, not an operator to resolve all conflicts
 
-Nhiều tổ chức có thứ tự ví dụ:
+Many organizations define an ordering, for example:
 
 ```text
 PUBLIC < INTERNAL < CONFIDENTIAL < RESTRICTED
 ```
 
-Trong taxonomy như vậy có thể lấy **protection floor** khi gặp nhiều label khác nhau, nhưng cần hiểu:
+In such a taxonomy, one can take a **protection floor** when encountering multiple differing labels, but note:
 
-- **Chỉ được áp thứ tự khi tổ chức thật đã định nghĩa level lattice/precedence.**
-- Mức cao nhất là **biện pháp tạm thời tránh hạ bảo vệ**, chưa xác định đúng category/purpose/retention.
-- Hai nhãn `PCI` và `PERSONAL_CONTACT` không nhất thiết nằm cùng trục; không thể so bằng ordinal.
-- `LEGAL_HOLD` và `NO_EXTERNAL_SHARE` không phải level để dùng `max()`.
-- Ghép nhiều field thành bundle cần bảo vệ **mức phù hợp với thành phần nhạy cảm nhất** cho toàn bundle, nhưng quyền khi truy cập có thể tách field.
-- Hạ sensitivity/declassification phải có **authority, proof and downstream copy review**, không tự động do user edit hoặc masking UI.
-- Không để “fallback=RESTRICTED” biến thành giữ dữ liệu vô hạn hay mọi người được xem; vẫn cần minimization/retention.
+- **Apply ordering only when the real organization has defined a level lattice/precedence.**
+- The highest tier is a **temporary measure to avoid under-protection**; it does not yet determine exact category/purpose/retention.
+- Two labels `PCI` and `PERSONAL_CONTACT` do not necessarily sit on the same axis; they cannot be compared ordinally.
+- `LEGAL_HOLD` and `NO_EXTERNAL_SHARE` are not levels for `max()`.
+- Combining multiple fields into a bundle requires protecting the entire bundle at a **level appropriate to its most sensitive component**, though access rights may still separate fields.
+- Downgrading sensitivity/declassification requires **authority, proof, and downstream copy review**, never automatically via user edits or UI masking.
+- Do not let "fallback=RESTRICTED" turn into indefinite data retention or universal access; minimization/retention are still required.
 
-### Hai câu hỏi độc lập
+### Two independent questions
 
-1. **Phải bảo vệ như thế nào?** Category, sensitivity, handling restrictions.
-2. **Có được xử lý dữ liệu này cho mục đích này không?** Necessity, actor, recipient, time, retention, legal basis/hold.
+1. **How must it be protected?** Category, sensitivity, handling restrictions.
+2. **May this data be processed for this purpose?** Necessity, actor, recipient, time, retention, legal basis/hold.
 
-Một target label đúng mức nhạy cảm vẫn có thể **sai purpose** nếu raw contact được dùng cho BI khi chỉ được duyệt fulfillment.
+A target label with the right sensitivity level can still be the **wrong purpose** if raw contact data is used for BI when only approved for fulfillment.
 
-## 10. Ma trận mapping minh họa cho thương mại điện tử
+## 10. Illustrative mapping matrix for e-commerce
 
-Giả sử có bốn hệ cũ: CRM, billing, helpdesk, logging. Đây là **quyết định ví dụ sau review**, không phải nghĩa mặc định cho các nhãn trong thực tế.
+Suppose there are four legacy systems: CRM, billing, helpdesk, and logging. These are **example decisions after review**, not default meanings for these labels in practice.
 
-| Nguồn/version | Label cũ | Ngữ cảnh field | Target level/category | Disposition |
+| Source/version | Legacy label | Field context | Target level/category | Disposition |
 | --- | --- | --- | --- | --- |
-| CRM v1 | `PUB_WEB` | Published product description. | PUBLIC / PRODUCT_CONTENT. | Direct, cần control test. |
+| CRM v1 | `PUB_WEB` | Published product description. | PUBLIC / PRODUCT_CONTENT. | Direct, requires control test. |
 | CRM v1 | `PRIVATE` | `customer.delivery_phone`. | RESTRICTED / PERSONAL_CONTACT. | Contextual, steward approval. |
 | CRM v1 | `PRIVATE` | `customer.support_note`. | RESTRICTED candidate / FREE_TEXT. | Review content/coverage. |
 | CRM v1 | `PRIVATE` | `customer.auth_token`. | RESTRICTED / CREDENTIAL. | Strong restriction, key/incident review. |
@@ -243,55 +243,55 @@ Giả sử có bốn hệ cũ: CRM, billing, helpdesk, logging. Đây là **quy�
 | Storage v2 | `PUBLIC` | Signed link meant for partner only. | Determine actual data category/recipient. | Label semantics conflict; review. |
 | Unknown source | `X99` | Unrecognized nested document. | UNKNOWN / UNKNOWN. | Restrict/quarantine and investigate. |
 
-**Mục đích của bảng không phải “remap càng nhiều record càng tốt”**. Đơn vị thành công phải là **đúng ngữ nghĩa, không thiếu controls và có đủ evidence ở từng scope**.
+**The goal of the table is not "remap as many records as possible."** The unit of success must be **correct semantics, no missing controls, and sufficient evidence at each scope**.
 
-## 11. Mapping rule cần điều kiện, precedence và trạng thái rõ
+## 11. Mapping rules require explicit conditions, precedence, and state
 
-Một rule đầy đủ thường chứa:
+A complete rule typically contains:
 
-- `rule_ref`/`mapping_version` và trạng thái DRAFT/APPROVED/RETIRED.
-- **Match**: source system, taxonomy version, canonical code, asset/data category, schema/field/path, tenant/record context, valid time.
-- **Authority**: issuer/provenance và approved data steward, security/privacy khi cần.
-- **Transform**: target sensitivity, categories, purpose/recipient constraints, control refs, retention mapping ref.
-- **Constraints**: no automatic downgrade, legal-hold preservation, current deletion ledger precedence.
-- **Decision**: AUTO_APPLY, APPLY_WITH_REVIEW, QUARANTINE, REJECT.
-- **Priority and specificity** được duyệt để tránh random order.
-- **Effective_from/until** để replay historical events đúng mapping.
-- **Evidence/coverage**: data catalog/contract/test refs; unknown/unsupported paths.
-- **Rollback metadata**: old label ref/decision ref và per-copy versions, không tái cấp quyền cũ.
+- `rule_ref`/`mapping_version` and state DRAFT/APPROVED/RETIRED.
+- **Match:** Source system, taxonomy version, canonical code, asset/data category, schema/field/path, tenant/record context, valid time.
+- **Authority:** Issuer/provenance and approved data steward, security/privacy when required.
+- **Transform:** Target sensitivity, categories, purpose/recipient constraints, control refs, retention mapping ref.
+- **Constraints:** No automatic downgrade, legal-hold preservation, current deletion ledger precedence.
+- **Decision:** AUTO_APPLY, APPLY_WITH_REVIEW, QUARANTINE, REJECT.
+- **Priority and specificity** approved to avoid random ordering.
+- **Effective_from/until** to replay historical events with the right mapping.
+- **Evidence/coverage:** Data catalog/contract/test refs; unknown/unsupported paths.
+- **Rollback metadata:** Old label ref/decision ref and per-copy versions, without re-granting old permissions.
 
-### Quy tắc xếp ưu tiên minh họa
+### Illustrative precedence rules
 
-1. **Current authoritative deletion/restriction/hold** bảo vệ lifecycle, không bị mapping ghi đè.
-2. **Explicit approved field+source+taxonomy version rule** trước rule cấp container.
-3. **Approved record/context-specific decision** trước default category rule.
-4. **Trusted source classification** trước untrusted user-supplied/imported claim.
-5. Khi nhiều rule hợp lệ nhưng target obligations không tương thích, **CONFLICT/REVIEW**, không chọn thứ tự ngẫu nhiên.
-6. Khi thiếu match, **UNKNOWN_RESTRICTED_REVIEW**; không default public.
-7. Sau reclassify có approval, **propagate controls và reconcile copies**, không đơn thuần đổi tag.
+1. **Current authoritative deletion/restriction/hold** protects lifecycle and must not be overwritten by mapping.
+2. **Explicit approved field+source+taxonomy version rule** precedes container-level rules.
+3. **Approved record/context-specific decision** precedes default category rules.
+4. **Trusted source classification** precedes untrusted user-supplied/imported claims.
+5. When multiple valid rules have incompatible target obligations, **CONFLICT/REVIEW**, never pick an arbitrary order.
+6. When no match exists, **UNKNOWN_RESTRICTED_REVIEW**; never default to public.
+7. After approved reclassification, **propagate controls and reconcile copies**, do not merely change a tag.
 
-Các thứ tự trên là thiết kế governance mẫu; production phải có một **policy decision semantics** được phê duyệt và test cho tình huống không thể so sánh.
+This ordering is a sample governance design; production must have an approved **policy decision semantics** tested for incomparable situations.
 
-## 12. Quyết định mapping theo cấp field, record, document và copy
+## 12. Mapping decisions at field, record, document, and copy levels
 
-Một database có thể lưu nhãn ở bảng `orders=INTERNAL` nhưng field `delivery_phone` cần Restricted, `invoice_ref` có retention khác, `support_note` có free text khó tự phân loại.
+A database may store a table-level label `orders=INTERNAL`, but the `delivery_phone` field requires Restricted, `invoice_ref` has a different retention, and `support_note` contains free text hard to auto-classify.
 
-**Các ngưỡng granularity:**
+**Granularity thresholds:**
 
-| Cấp | Công dụng | Rủi ro nếu chỉ dùng cấp đó |
+| Level | Use | Risk if using only this level |
 | --- | --- | --- |
-| Field/path | Nhãn theo `orders.delivery_phone`, nested JSON. | Thiếu row context/purpose của chính field. |
-| Record | Một ticket chứa attachment nhạy cảm. | Các field có retention/access khác bị gộp. |
-| Table/dataset | Floor cho toàn kho dữ liệu. | Không phân biệt raw vs masked views. |
-| File/document | Mixed PDFs, Excel hidden sheets, OCR text. | File name/tag không phản ánh mọi content. |
-| Object/version | Backup/export và từng generation. | Cùng key mới có thể che old version còn nhạy cảm. |
-| Event/message | Schema/payload/consumer. | Topic ACL không hiểu field/purpose. |
-| Derived artifact | Search index, embedding, preview, summary. | Derived không tự anonymous hay xóa cùng source. |
-| Replica/backup | Copy ở region/vendor/DR. | Nguồn đã remap nhưng old snapshots còn nhãn cũ. |
+| Field/path | Labels on `orders.delivery_phone`, nested JSON. | Lacks row context/purpose of the field itself. |
+| Record | A ticket containing a sensitive attachment. | Fields with different retention/access get merged. |
+| Table/dataset | Floor for an entire data store. | Fails to distinguish raw vs masked views. |
+| File/document | Mixed PDFs, Excel hidden sheets, OCR text. | Filename/tag does not reflect all content. |
+| Object/version | Backups/exports and individual generations. | Same key for new version may hide still-sensitive old version. |
+| Event/message | Schema/payload/consumer. | Topic ACL does not understand fields/purposes. |
+| Derived artifact | Search index, embedding, preview, summary. | Derived data is not automatically anonymous or deleted with source. |
+| Replica/backup | Copy in another region/vendor/DR. | Source remapped while old snapshots keep old labels. |
 
-**Không dùng một phép downgrade cấp table để áp lên field Restricted**. Label inheritance thường tạo **protection floor**, còn field-level exception phải có authority và semantics riêng.
+**Do not apply a table-level downgrade onto a Restricted field.** Label inheritance normally establishes a **protection floor**, whereas field-level exceptions require dedicated authority and semantics.
 
-## 13. Bất biến an toàn cần giữ trước khi viết code
+## 13. Safety invariants to preserve before writing code
 
 ```text
 A. Legacy label string alone never grants new access or export authority.
@@ -311,11 +311,11 @@ N. Provider ACK and a zero-error batch do not prove complete migration.
 O. Closure states verified scope, unknowns, owners and residual risk.
 ```
 
-### Tiêu chí migration đúng
+### Criteria for a correct migration
 
-Một migration đạt khi **đúng ý nghĩa classification, không bỏ sót các chiều quản trị**, target PEP dùng đúng policy version và **người dùng/consumer chỉ tiếp cận dữ liệu theo quyền/purpose được duyệt**; các bản sao không quan sát được có owner. Chỉ viết xong nhãn mới lên một table mà chưa test endpoint, event, restore và retention **không đủ**.
+A migration succeeds when **classification semantics are accurate without dropping governance dimensions**, target PEPs use the right policy version, and **users/consumers only access data per approved permissions/purpose**; unobservable copies have an owner. Simply writing new labels onto a table without testing endpoints, events, restores, and retention **is insufficient**.
 
-## 14. Kiến trúc end-to-end: từ legacy label đến quyền thực tế
+## 14. End-to-end architecture: from legacy label to effective permissions
 
 ```mermaid
 flowchart TD
@@ -343,52 +343,52 @@ flowchart TD
     VERIFY --> REPORT["Coverage, drift, residual ownership"]
 ```
 
-**Hai cột mốc không đồng nhất:**
+**Two milestones are not identical:**
 
-1. **Metadata mapped**: target classification/category/obligations đã được ghi có quyết định.
-2. **Effective controls verified**: mọi điểm thực thi được inventory trong scope có deploy/apply/test; dữ liệu không rò ở API, event, exports hoặc restore.
+1. **Metadata mapped:** Target classification/category/obligations have been recorded with a decision.
+2. **Effective controls verified:** Every enforcement point inventoried in scope has been deployed/applied/tested; data does not leak in APIs, events, exports, or restores.
 
-Không nên đổi hệ thống sang chế độ “target labels are authoritative” ngay sau cột mốc 1 nếu PEP/consumer vẫn dùng nhãn cũ theo ý nghĩa khác.
+Do not switch the system to "target labels are authoritative" immediately after milestone 1 if PEPs/consumers still interpret legacy labels with different semantics.
 
-## 15. RACI và các quyền phê duyệt
+## 15. RACI and approval authorities
 
-| Vai trò | Trách nhiệm chính | Rủi ro nếu tự quyết tất cả |
+| Role | Primary responsibility | Risk if deciding everything alone |
 | --- | --- | --- |
-| **Data governance/policy owner** | Target taxonomy, mapping standards, review gates. | Tự hạ level mà không xem impact thực tế. |
-| **Legacy system owner** | Mô tả meaning history, label issuer, schema/copy inventory. | Coi internal tag là approved business purpose. |
-| **Data steward/data owner** | Field category, necessity, context-specific target decision. | Bỏ qua actual PEP/grant effects. |
-| **Privacy/legal/records** | Retention, subject rights, contractual/hold basis khi áp dụng. | Dùng level mới thay retention/hold review. |
-| **Security/IAM** | Protection floor, rights, masking, tenant and recipient policies. | Chỉ kiểm config mà không thử effective access. |
-| **Application/platform engineer** | Adapter, schema contracts, mapping job, dual-write/outbox. | Thay raw metadata mà không có approved decision. |
-| **Data platform/BI owner** | CDC, warehouse/search/index lineage and propagation. | Xem primary table migrated là toàn bộ. |
-| **Vendor/procurement owner** | External processors/regions/copy attestations and exits. | Chấp nhận “all copies mapped” từ 1 certificate chung. |
-| **Auditor/independent reviewer** | Completeness, negative tests, evidence, conflict resolution. | Đọc raw dữ liệu không cần và làm tăng copy risk. |
+| **Data governance/policy owner** | Target taxonomy, mapping standards, review gates. | Downgrading levels without checking real impact. |
+| **Legacy system owner** | Documents meaning history, label issuers, schema/copy inventory. | Treating internal tags as approved business purposes. |
+| **Data steward/data owner** | Field category, necessity, context-specific target decision. | Ignoring actual PEP/grant effects. |
+| **Privacy/legal/records** | Retention, subject rights, contractual/hold basis when applicable. | Substituting new level for retention/hold review. |
+| **Security/IAM** | Protection floor, rights, masking, tenant and recipient policies. | Checking config without testing effective access. |
+| **Application/platform engineer** | Adapters, schema contracts, mapping job, dual-write/outbox. | Modifying raw metadata without an approved decision. |
+| **Data platform/BI owner** | CDC, warehouse/search/index lineage and propagation. | Treating primary table migrated as complete. |
+| **Vendor/procurement owner** | External processors/regions/copy attestations and exits. | Accepting "all copies mapped" from a single generic certificate. |
+| **Auditor/independent reviewer** | Completeness, negative tests, evidence, conflict resolution. | Reading unnecessary raw data and increasing copy risk. |
 
-### Phân tách nhiệm vụ
+### Separation of duties
 
-- Người viết mapping rules **không đồng thời tự approve và tự xác minh** các rule hạ mức nhạy cảm hoặc mở access.
-- Data owner có thể phê duyệt category, nhưng thay quyền KMS/DB phải qua security authority.
-- Exception hoặc manual override phải có **time-bound actor/asset/recipient scope**, approval và lý do.
-- Một change ở **target taxonomy** kéo theo review ở **mapping rules, policy-as-code, field contracts, PEPs và historical interpretation**.
+- The author of mapping rules **must not simultaneously self-approve and self-verify** rules that lower sensitivity or expand access.
+- A data owner may approve categories, but changing KMS/DB permissions must go through security authority.
+- Exceptions or manual overrides must have **time-bound actor/asset/recipient scope**, approval, and rationale.
+- A change in the **target taxonomy** triggers review across **mapping rules, policy-as-code, field contracts, PEPs, and historical interpretation**.
 
-**Migration không chỉ là dự án database của engineering**. Nó thay đổi ý nghĩa quyền, vì thế cần business/data security/records owner tham gia theo rủi ro.
+**Migration is not solely an engineering database project.** It changes the meaning of permissions, so business, data security, and records owners must participate proportionate to risk.
 
-## 16. Approval cho downgrade, merge và ambiguity resolution
+## 16. Approvals for downgrades, merges, and ambiguity resolution
 
-### Đặc biệt cần review khi
+### Review is especially required when
 
-1. Target sensitivity thấp hơn protection floor hợp lệ của source.
-2. Mapping xóa `NO_EXPORT`, `MASKED`, `LEGAL_HOLD` hoặc audit obligation.
-3. Many-to-one mapping **mất subtype** mà retention/recipient policy cần.
-4. Source/target không cùng category semantics hoặc source label từng mang nghĩa khác nhau.
-5. Mapping ảnh hưởng document mixed content hoặc high-risk fields.
-6. Một field được declassify sau irreversible transformation (ví dụ aggregate/anonymize) nhưng **chưa có bằng chứng irreversibility**.
-7. Legacy label do user/imported vendor gửi, không có verified provenance.
-8. Quyền mới mở read, decrypt, external share, bulk export hoặc cross-tenant behavior.
-9. Historical events/backup snapshots cần khôi phục đúng meaning ở time cũ.
-10. Mapping có thể thay đổi disposition của bản sao lưu/hold.
+1. Target sensitivity is lower than the valid source protection floor.
+2. Mapping removes `NO_EXPORT`, `MASKED`, `LEGAL_HOLD`, or audit obligations.
+3. Many-to-one mapping **loses a subtype** needed by retention/recipient policy.
+4. Source/target do not share category semantics or the legacy label previously carried different meanings.
+5. Mapping affects mixed-content documents or high-risk fields.
+6. A field is declassified after an irreversible transformation (e.g., aggregation/anonymization) **without proof of irreversibility**.
+7. The legacy label was submitted by a user or imported from a vendor without verified provenance.
+8. New permissions open read, decrypt, external share, bulk export, or cross-tenant behavior.
+9. Historical events/backup snapshots must restore the exact meaning at the earlier point in time.
+10. Mapping could alter the disposition of backup/hold copies.
 
-### Quy trình exception có thể kiểm
+### Auditable exception workflow
 
 ```text
 PROPOSED
@@ -402,15 +402,15 @@ PROPOSED
   -> EXPIRED / REVOKED / SUPERSEDED
 ```
 
-- **Approval scope** tối thiểu: source/taxonomy version, asset/field/tenant context, target decision, actor/purpose/recipient và effective window.
-- **Evidence**: taxonomy docs, content category assessment, prior controls and negative tests.
-- **Expiry/review**: cần cho temporary override; không dùng `allow_override=true` vĩnh viễn.
-- **Rollback**: phải giữ protection floor và current deletion decisions; không phục hồi nhãn cũ để hợp thức hóa quyền bị thu hồi.
-- **No retrospective approval**: một exception tạo hôm nay không tự làm action trái policy tuần trước thành hợp lệ.
+- **Approval scope** at minimum: source/taxonomy version, asset/field/tenant context, target decision, actor/purpose/recipient, and effective window.
+- **Evidence:** Taxonomy docs, content category assessment, prior controls, and negative tests.
+- **Expiry/review:** Required for temporary overrides; never use a permanent `allow_override=true`.
+- **Rollback:** Must preserve protection floors and current deletion decisions; never restore legacy labels to legitimize revoked permissions.
+- **No retrospective approval:** An exception created today does not retroactively make last week's policy violation valid.
 
-## 17. Mapping manifest YAML có tính quyết định và fallback an toàn
+## 17. Deterministic YAML mapping manifest with safe fallback
 
-Mẫu dưới đây là **thiết kế policy-as-code**, không phải file được OPA, Spring Security hoặc một DLP product tự thực thi. Mọi nguồn authority và test phải tồn tại trong triển khai thật.
+The sample below is a **policy-as-code design**, not a file directly executed by OPA, Spring Security, or a DLP product. All authority sources and tests must exist in a real implementation.
 
 ```yaml
 legacy_label_mapping:
@@ -515,17 +515,17 @@ legacy_label_mapping:
     no_production_raw_pii_in_audit: true
 ```
 
-### Khi nào có thể auto-apply?
+### When can auto-apply be used?
 
-Chỉ khi **source/version/context/key match đúng**, output đã approved, **không có conflict**, giữ được current hold/restriction, và PEP target có kiểm chứng. Nhãn `PRIVATE` ở field khác hoặc source khác không được ăn theo rule `orders.delivery_phone`.
+Only when **source/version/context/key match exactly**, output is approved, **no conflict exists**, current holds/restrictions are preserved, and target PEPs are verifiable. A `PRIVATE` label on a different field or from a different source must not inherit the `orders.delivery_phone` rule.
 
-### Không đưa raw PII vào YAML
+### Do not put raw PII in YAML
 
-`field_path` là đường dẫn schema, không phải giá trị khách. Các refs phải opaque/managed; không nhúng email/phone, sample raw, bearer token hoặc access credentials vào mapping manifest/approval ticket.
+`field_path` is a schema path, not customer values. Refs must be opaque/managed; do not embed emails/phones, raw samples, bearer tokens, or access credentials into mapping manifests or approval tickets.
 
-## 18. JSON của một mapping decision và evidence
+## 18. JSON of a mapping decision and evidence
 
-Một quyết định mapping cần thể hiện **match gì, authority nào, kết quả nào, điều gì chưa chắc**:
+A mapping decision should express **what matched, which authority, what result, and what remains uncertain**:
 
 ```json
 {
@@ -570,11 +570,11 @@ Một quyết định mapping cần thể hiện **match gì, authority nào, k�
 }
 ```
 
-**Lưu ý:** JSON là **metadata/report mẫu**. Các refs trong đó cần tra nguồn tin cậy; các chuỗi self-asserted từ client không đủ thành evidence. Một decision approved không tự chứng minh DB/IAM/exports đã thực thi; phải có **per-target application and verification states**.
+**Note:** JSON is **sample metadata/reporting**. Refs within it must resolve against trusted sources; self-asserted strings from clients do not constitute evidence. An approved decision does not prove DB/IAM/exports enforce it; **per-target application and verification states** are required.
 
-## 19. PostgreSQL: registry phiên bản taxonomy, rule, observation và decision
+## 19. PostgreSQL: registry of taxonomy versions, rules, observations, and decisions
 
-Schema SQL minh họa **registry metadata-only**. Nó không chứa full content của bản ghi khách. Production cần thêm RLS/SoD, migration locks, immutable decision history, signature/integrity, isolation levels, data lineage, tenant separation và governance retention.
+This SQL schema illustrates a **metadata-only registry**. It does not store full contents of customer records. Production requires RLS/SoD, migration locks, immutable decision history, signatures/integrity, isolation levels, data lineage, tenant separation, and governance retention.
 
 ```sql
 CREATE TABLE legacy_taxonomy_versions (
@@ -696,19 +696,19 @@ CREATE INDEX mapped_copy_unverified
   ON mapped_copy_application_states(application_state, pep_or_system_ref);
 ```
 
-### Giới hạn quan trọng của schema mẫu
+### Important limitations of the sample schema
 
-- Rule hiện match **đúng field/path/schema**; muốn wildcard/nested conditions phải có parser và precedence formal, không ghép SQL `LIKE '%phone%'` tùy tiện.
-- `target_category_refs` và `output_control_refs` JSONB là tham chiếu đã approved; cần canonical schema và ràng buộc registry.
-- Table `label_mapping_decisions` lưu 1 decision cho (observation, target-policy version); production có thể cần **immutable decision revisions**, không overwrite history.
-- Chưa có bảng source copy inventory/holds/deletion ledger; các nguồn đó phải authoritative và không được thay thế bằng label mapping registry.
-- Bảng `mapped_copy_application_states` chỉ bao phủ **các copy đã biết**; thiếu vendor/backup/offline inventory vẫn là coverage gap.
-- SQL không tự bảo vệ metadata: actor/tenant/copy refs vẫn linkable, phải có access/retention và audit.
-- Nếu `source_label_code` là untrusted free text, hãy chuẩn hóa/giới hạn hoặc dùng restricted evidence refs để tránh PII và injection vào logs.
+- Rules currently match **exact field/path/schema**; wildcard/nested conditions require a formal parser and precedence rather than arbitrary SQL `LIKE '%phone%'`.
+- `target_category_refs` and `output_control_refs` JSONB hold approved references; canonical schema and registry constraints are needed.
+- `label_mapping_decisions` stores 1 decision per (observation, target-policy version); production may need **immutable decision revisions**, never overwriting history.
+- Source copy inventory/holds/deletion ledger tables are not shown; those sources must be authoritative and must not be replaced by the label mapping registry.
+- `mapped_copy_application_states` covers only **known copies**; missing vendor/backup/offline inventories remain a coverage gap.
+- SQL does not automatically protect metadata: actor/tenant/copy refs are still linkable and require access/retention controls and auditing.
+- If `source_label_code` is untrusted free text, normalize/bound it or use restricted evidence refs to prevent PII and injection into logs.
 
-## 20. SQL truy vấn unmapped, ambiguous và unverified copies
+## 20. SQL queries for unmapped, ambiguous, and unverified copies
 
-### Quan sát chưa có quyết định mapping
+### Observations without a mapping decision
 
 ```sql
 SELECT
@@ -727,9 +727,9 @@ WHERE d.decision_ref IS NULL
 ORDER BY o.source_asset_ref, o.source_field_path;
 ```
 
-Các hàng này **chưa có decision trong registry**, không tự khẳng định data là PUBLIC, đã sai policy hay đã được xóa. Cần kiểm scanner/ingest scope và source label validity.
+These rows **do not yet have a decision in the registry**; do not infer that the data is PUBLIC, non-compliant, or deleted. Check scanner/ingest scope and source label validity.
 
-### Tìm rule trùng điều kiện có thể gây ambiguity
+### Finding rules with duplicate conditions that may cause ambiguity
 
 ```sql
 SELECT
@@ -752,9 +752,9 @@ GROUP BY
 HAVING COUNT(*) > 1;
 ```
 
-Query nhóm rule cùng key **nhưng chưa xét overlap effective windows**. Với một time window nào đó, hai rule có thể không giao nhau; production nên dùng temporal interval constraints hoặc query overlap có ngữ nghĩa đã duyệt. Không auto-select `MAX(rule_version_ref)` vì đó chỉ là chuỗi.
+This query groups rules with the same key **without checking overlapping effective windows**. For a given time window, two rules might not overlap; production should use temporal interval constraints or overlap queries with approved semantics. Do not auto-select `MAX(rule_version_ref)` because that is merely a string.
 
-### Target copies chưa verified
+### Unverified target copies
 
 ```sql
 SELECT
@@ -776,11 +776,11 @@ WHERE d.target_policy_version_ref = :approved_target_policy_version
 ORDER BY o.source_asset_ref, a.pep_or_system_ref, a.target_copy_ref;
 ```
 
-**Không nhầm “0 rows” với toàn bộ copy đã verified**: query inner join không hiển thị **copy chưa được inventory hoặc decision chưa được tạo**. Dashboard phải có **denominators từ asset/copy/sensor inventory** và trạng thái UNKNOWN.
+**Do not confuse "0 rows" with all copies verified:** an inner-join query does not show **uninventoried copies or uncreated decisions**. Dashboards must include **denominators from the asset/copy/sensor inventory** and UNKNOWN states.
 
-## 21. Java/Spring Boot pseudocode: ánh xạ có version và fail-safe
+## 21. Java/Spring Boot pseudocode: versioned, fail-safe mapping
 
-Ví dụ Java-style **không compile-ready**. Mục tiêu là minh họa cách không để untrusted labels hoặc “rule đầu tiên match” tự mở quyền.
+This Java-style example is **not compile-ready**. The goal is to illustrate how to prevent untrusted labels or "first matching rule" from opening permissions.
 
 ```java
 MappingOutcome mapLegacyLabel(
@@ -865,21 +865,21 @@ MappingOutcome mapLegacyLabel(
 }
 ```
 
-### Rủi ro Java-style cần khắc phục trong thực tế
+### Real-world risks in the Java-style snippet to address
 
-- `rawLabelEvidenceRef()` có thể bị spoof hoặc trỏ sai dữ liệu; canonicalizer phải đọc trusted controlled metadata.
-- Idempotency key phải ràng **source observation/version + mapping rule/version + target policy/version**; retries không tạo nhiều decisions ngẫu nhiên.
-- `registry.record...` và `outbox.record...` phải **cùng transaction**; không thật sự an toàn nếu hai lời gọi dùng hai datastore độc lập.
-- Phải **revalidate lifecycle/hold authority** gần điểm apply/serve, không chỉ khi tạo decision.
-- `candidates.size()==1` chưa chứng minh rule tương thích purpose, field semantics và retention: require approved model + tests.
-- **Source-level protection floor** chỉ là input; khi thiếu category phải review, không tự định nghĩa legal basis.
-- Approval/declassification có thể cần multi-review; không cho operator tự downgrade.
-- Trong cutover, một số PEP chưa áp target policy; response `acceptedPendingVerification` không đồng nghĩa `completed`.
-- Errors/audits chỉ ghi **opaque refs, codes và versions**, không raw samples hoặc secrets.
+- `rawLabelEvidenceRef()` could be spoofed or point to wrong data; the canonicalizer must read trusted controlled metadata.
+- The idempotency key must bind **source observation/version + mapping rule/version + target policy/version**; retries must not create arbitrary multiple decisions.
+- `registry.record...` and `outbox.record...` must execute in the **same transaction**; it is not truly safe if the two calls hit two independent datastores.
+- **Revalidate lifecycle/hold authority** close to the apply/serve point, not only at decision creation.
+- `candidates.size()==1` does not prove the rule is compatible with purpose, field semantics, and retention: require approved models and tests.
+- **Source-level protection floor** is only an input; when categories are missing, route to review rather than inventing a legal basis.
+- Approval/declassification may require multi-review; never let operators self-downgrade.
+- During cutover, some PEPs have not yet applied the target policy; `acceptedPendingVerification` does not mean `completed`.
+- Errors/audits must log only **opaque refs, codes, and versions**, never raw samples or secrets.
 
-## 22. Giao dịch, outbox và propagation không đồng bộ
+## 22. Transactions, outbox, and asynchronous propagation
 
-Một ánh xạ có thể ghi thành công ở registry nhưng thất bại ở Kafka, warehouse, search index, vendor hoặc policy gateway. Không có atomic commit chung xuyên tất cả các hệ.
+A mapping may succeed in the registry yet fail in Kafka, the warehouse, search index, vendor, or policy gateway. There is no shared atomic commit across all systems.
 
 ```mermaid
 sequenceDiagram
@@ -901,7 +901,7 @@ sequenceDiagram
     V-->>R: Mark verified only within tested scope
 ```
 
-### Phân biệt các trạng thái
+### Distinguishing states
 
 ```text
 OBSERVED_LEGACY_LABEL
@@ -917,18 +917,18 @@ CLOSED_VERIFIED_SCOPE
 CLOSED_WITH_RESIDUALS
 ```
 
-- `PEP_APPLIED` có thể chỉ xác nhận config đã deploy; **test actual output/access** mới chứng minh hiệu lực trong phạm vi đo.
-- Một downstream consumer lag hoặc offline phải được ghi `PARTIAL/UNKNOWN` với owner và retry.
-- **Duplicate/out-of-order events** phải dùng version guard và idempotency, không last-arrival-wins.
-- Không dùng `source_label_migrated=true` để bỏ legacy access checks trước khi mọi PEP tương ứng sẵn sàng.
-- Nếu old/new policy không tương thích trong giai đoạn hỗn hợp, áp **approved conservative handling** để không mở raw access; báo risk/business degradation minh bạch.
-- Propagation có thể làm mất field trong consumer đang kỳ vọng; cần compatibility plan, schema contract và thử nghiệm nghiệp vụ.
+- `PEP_APPLIED` may only confirm config deployment; **testing actual output/access** proves effectiveness within the measured scope.
+- A lagging or offline downstream consumer must be recorded as `PARTIAL/UNKNOWN` with an owner and retry.
+- **Duplicate/out-of-order events** must use version guards and idempotency, never last-arrival-wins.
+- Do not use `source_label_migrated=true` to drop legacy access checks before every corresponding PEP is ready.
+- If old/new policies are incompatible during a mixed phase, apply **approved conservative handling** to avoid opening raw access; report risk/business degradation transparently.
+- Propagation may drop fields expected by a consumer; a compatibility plan, schema contract, and business testing are required.
 
-## 23. Data contract và tương thích API/event khi đổi nhãn
+## 23. Data contracts and API/event compatibility when changing labels
 
-Nhãn mới thường thay đổi **field visibility, masking, serializer behavior, purpose và recipient rights**. Thêm `classification_v2` vào JSON không đủ nếu consumer vẫn dùng label cũ để cấp raw data.
+New labels often change **field visibility, masking, serializer behavior, purpose, and recipient rights**. Adding `classification_v2` to JSON is insufficient if consumers still use the old label to grant raw data.
 
-Ví dụ một API cũ phục vụ:
+For example, a legacy API serving:
 
 ```json
 {
@@ -939,7 +939,7 @@ Ví dụ một API cũ phục vụ:
 }
 ```
 
-Hợp đồng mới cho **Finance** chỉ nên có:
+The new contract for **Finance** should only contain:
 
 ```json
 {
@@ -951,24 +951,24 @@ Hợp đồng mới cho **Finance** chỉ nên có:
 }
 ```
 
-Hợp đồng **Shipping** có thể có raw phone nhưng phải ràng task/tenant và approved purpose. Không dùng cùng `OrderEntity` cho mọi persona.
+The **Shipping** contract may include the raw phone number, but must bind it to task/tenant and approved purpose. Do not reuse the same `OrderEntity` across all personas.
 
-Cần kiểm **actual serialized output** ở HTTP, JSON/protobuf/Avro, CSV/Office/PDF, object exports, broker events và downstream transforms. Schema mới có unknown fields, nested paths hoặc alias cũ phải trigger review, không auto-PUBLIC. Topic ACL không thay per-message field/purpose policy. Khi một consumer cũ hiểu `PRIVATE` như “staff-only” và target `INTERNAL` rộng hơn, compatibility fallback phải tránh mở quyền. Old retries/DLQ mang labels/data cũ vẫn phải được diễn giải theo source version và kiểm current restrictions.
+Verify **actual serialized output** across HTTP, JSON/protobuf/Avro, CSV/Office/PDF, object exports, broker events, and downstream transforms. New schemas with unknown fields, nested paths, or legacy aliases must trigger review, never auto-PUBLIC. Topic ACLs do not replace per-message field/purpose policies. When a legacy consumer interprets `PRIVATE` as "staff-only" and the target `INTERNAL` is broader, compatibility fallbacks must avoid widening permissions. Legacy retries/DLQs carrying old labels/data must still be interpreted per source version and checked against current restrictions.
 
-## 24. Database backfill: metadata có phiên bản và optimistic guard
+## 24. Database backfill: versioned metadata and optimistic guards
 
-| Kỹ thuật | Khi hữu ích | Rủi ro |
+| Technique | When useful | Risk |
 | --- | --- | --- |
-| **In-place update** | Dataset đơn giản, history đầy đủ chỗ khác. | Ghi đè evidence và race với live writes. |
-| **Sidecar/new columns** | Dual-read, shadow comparison. | Old/new policy diverge. |
-| **Immutable decision registry** | Audit, approvals, historical replay. | Cần join/version-aware queries. |
-| **Read-time translation** | Storage legacy khó chuyển ngay. | Latency, cache stale, mapping service outage. |
-| **Write-time translation** | New records phát target metadata. | Backups/old events vẫn cần logic cũ. |
+| **In-place update** | Simple dataset, full history kept elsewhere. | Overwrites evidence and races with live writes. |
+| **Sidecar/new columns** | Dual-read, shadow comparison. | Old/new policies diverge. |
+| **Immutable decision registry** | Audit, approvals, historical replay. | Requires joins/version-aware queries. |
+| **Read-time translation** | Legacy storage hard to migrate immediately. | Latency, stale cache, mapping service outage. |
+| **Write-time translation** | New records emit target metadata. | Backups/old events still need legacy logic. |
 | **Batch backfill** | Millions of source labels. | Throttling, tenant mix-up, stale writes. |
 
-Phân đoạn batch theo **source/taxonomy version/asset/field/schema/tenant/copy**, không `UPDATE ... WHERE old='PRIVATE'` toàn tổ chức. Chỉ update khi approved target decision còn đúng source version. Live writes phải có optimistic concurrency và source-of-truth, không last-arrival-wins.
+Segment batches by **source/taxonomy version/asset/field/schema/tenant/copy**, never an organization-wide `UPDATE ... WHERE old='PRIVATE'`. Only update when the approved target decision still matches the source version. Live writes require optimistic concurrency and a single source of truth, not last-arrival-wins.
 
-### SQL conditional metadata update minh họa
+### Illustrative conditional metadata update SQL
 
 ```sql
 CREATE TABLE migration_demo_labels (
@@ -996,42 +996,42 @@ WHERE asset_ref = :asset_ref
        OR mapped_source_version <= :source_version);
 ```
 
-Đây **chưa phải giải pháp production**: còn thiếu current hold/deletion checks, source label provenance, approved category/purpose controls, transactions/locks và per-copy propagation. SQL chỉ minh họa điều kiện tránh overwrite metadata mới hơn, không được dùng để tự cấp quyền.
+This is **not yet a production solution**: it lacks current hold/deletion checks, source label provenance, approved category/purpose controls, transactions/locks, and per-copy propagation. The SQL only illustrates a condition to avoid overwriting newer metadata; it must not be used to self-grant permissions.
 
-## 25. Copy lineage: primary không đại diện tất cả hệ
+## 25. Copy lineage: the primary does not represent every system
 
-| Target | Mapping risk | Kiểm nghiệm |
+| Target | Mapping risk | Verification |
 | --- | --- | --- |
-| **Primary DB** | Field tags đã đổi nhưng grants cũ còn. | Actual role/tenant/column query tests. |
+| **Primary DB** | Field tags changed but old grants remain. | Actual role/tenant/column query tests. |
 | **Read replica** | Version/ACL/DDL lag. | Source/replica comparison and effective denial. |
-| **Warehouse** | Raw contact thành INTERNAL để tính sales. | Approved projection, source lineage, purpose. |
-| **Search index** | Document fields/filters có raw Restricted. | Search results/access and indexing rules. |
-| **Vector store** | Embedding từ support notes bị auto-declassify. | Derived-data category/inference risk, tenant rights. |
-| **Cache** | Full profile/cache v1 vẫn trả phone. | Purge/rebuild, no stale refill. |
-| **Broker/DLQ** | Message cũ `PRIVATE` bị consumer mới hiểu sai. | Schema/time-aware translation and replay tests. |
-| **Object exports** | CSV/ZIP lacks target metadata. | Object version/manifest, recipient and TTL. |
+| **Warehouse** | Raw contact becomes INTERNAL for sales calculations. | Approved projection, source lineage, purpose. |
+| **Search index** | Document fields/filters hold raw Restricted data. | Search results/access and indexing rules. |
+| **Vector store** | Embeddings from support notes auto-declassified. | Derived-data category/inference risk, tenant rights. |
+| **Cache** | Full profile/cache v1 still returns phone. | Purge/rebuild, no stale refill. |
+| **Broker/DLQ** | Old `PRIVATE` message misread by new consumer. | Schema/time-aware translation and replay tests. |
+| **Object exports** | CSV/ZIP lacks target metadata. | Object version/manifest, recipient, and TTL. |
 | **Vendor/SaaS** | Same label string, different vendor semantics. | Contract/processor evidence. |
-| **CI artifacts** | Old “synthetic” copy thực là production-derived. | Source provenance and artifact scan. |
-| **Backup/DR** | Historical snapshot chứa label/permission cũ. | Current policy and ledger before serving. |
+| **CI artifacts** | Old "synthetic" copy is actually production-derived. | Source provenance and artifact scan. |
+| **Backup/DR** | Historical snapshot holds old labels/permissions. | Current policy and ledger before serving. |
 
-Đích nào có khả năng phát sinh copy mới cần **purpose/owner/retention/disposition**, kể cả logs, snapshots và offline downloads. Một lần migrate primary không thể chứng minh các đường này an toàn.
+Any destination capable of spawning new copies needs **purpose/owner/retention/disposition**, including logs, snapshots, and offline downloads. A single migration of the primary cannot prove these paths are safe.
 
-## 26. Retention, hold và deletion không được biến thành label level
+## 26. Retention, holds, and deletion must not be turned into label levels
 
-Một legacy tag `KEEP`/`ARCHIVE` có thể diễn đạt retention hoặc hold, **không phải sensitivity**. Đừng chuyển thẳng tag đó thành `RESTRICTED` rồi xóa authority của hồ sơ giữ lại.
+A legacy `KEEP`/`ARCHIVE` tag may express retention or a hold, **not sensitivity**. Do not convert that tag directly into `RESTRICTED` and lose the preservation authority of the record.
 
-Ví dụ cùng một order:
+For example, within the same order:
 
-- `invoice_ref` và amount là Financial Record, có thể phải giữ theo record policy.
-- `delivery_phone`/address có purpose fulfillment, có thể hết nhu cầu trước invoice.
-- `support_note` là free text, có thể chứa PII/secret và cần scoped review.
-- `security_audit_ref` có thể cần giữ làm evidence theo hold hợp lệ.
+- `invoice_ref` and amount are Financial Records, which may need retention per record policy.
+- `delivery_phone`/address have a fulfillment purpose, whose need may expire before the invoice.
+- `support_note` is free text, which may contain PII/secrets and require scoped review.
+- `security_audit_ref` may need retention as evidence under a valid hold.
 
-**Quyết định riêng:** classification định handling; purpose/necessity định có được xử lý; retention/hold định preserve/disposition; deletion ledger định restriction hiện hành. Hold không cho phép raw sharing rộng, và xóa phone không được xóa invoice/evidence hợp lệ.
+**Separate decisions:** classification defines handling; purpose/necessity defines whether processing is allowed; retention/hold defines preserve/disposition; the deletion ledger defines current restrictions. A hold does not authorize broad raw sharing, and deleting a phone number must not delete valid invoices/evidence.
 
-Thứ tự ưu tiên điển hình là: **current restrictions/approved deletion → current hold authority → record-type retention policy → legacy label chỉ làm evidence ngữ nghĩa**. Không lấy `KEEP_FOREVER` cũ làm hold vô thời hạn khi thiếu authority.
+Typical precedence is: **current restrictions/approved deletion → current hold authority → record-type retention policy → legacy label only as semantic evidence**. Do not treat a legacy `KEEP_FOREVER` as an indefinite hold without authority.
 
-## 27. Backup/restore và replay: không hồi sinh dữ liệu đã xóa
+## 27. Backup/restore and replay: do not resurrect deleted data
 
 ```text
 D0: Backup contains R.delivery_phone v10, label PRIVATE.
@@ -1060,46 +1060,46 @@ flowchart TD
     OK -- "Yes" --> SERVE["Permit scoped recovery"]
 ```
 
-Restore không được lấy label table/permissions/deletion ledger từ **cùng snapshot cũ** làm nguồn thẩm quyền hiện tại. Historical backup có thể giữ đúng DR/hold nhưng vẫn không được phục vụ lại deleted contact. Nếu mapping/ledger unavailable, chọn restricted recovery plan được duyệt; không default raw. Test synthetic trước, production-derived drill tách biệt, không mở CI read-all.
+Restores must never use the label table, permissions, or deletion ledger from the **same old snapshot** as current authority. A historical backup may remain valid for DR/holds yet still be barred from re-serving a deleted contact. If the mapping/ledger is unavailable, choose an approved restricted recovery plan; never default to raw. Test with synthetic data first, isolate production-derived drills, and never grant CI read-all.
 
-## 28. IAM, KMS, masking và quyền phải được migrate có chủ đích
+## 28. IAM, KMS, masking, and permissions must be migrated intentionally
 
-| Control | Lỗi nếu chỉ đổi label | Effective test |
+| Control | Failure if only changing label | Effective test |
 | --- | --- | --- |
-| API/ABAC | `PRIVATE` → `INTERNAL` làm Support xem raw. | Test role/action/purpose/field/tenant at HTTP boundary. |
-| DB/RLS | Tenant rows đúng nhưng phone column vẫn visible. | Row isolation **và** column projection. |
-| Inherited grants | Service account có SELECT toàn bảng. | Effective roles/views/grants, not mere RBAC config. |
-| KMS | Copy được mã hóa nhưng CI role decrypt cross-account. | Authorized and denied decrypt role tests. |
-| Object storage | Tag đổi mà public ACL còn active. | Actual anonymous/read tests. |
-| Broker | Topic ACL permit full payload. | Producer contract/consumer field permissions. |
-| DLP | Rule còn lookup label cũ. | Synthetic secret/PII egress negative tests. |
-| Vendor | Contract “Private” khác semantics nội bộ. | External recipient and subprocessor scope review. |
-| Restore | Snapshot re-enables IAM grants cũ. | Current IAM/deletion gate before serving. |
+| API/ABAC | `PRIVATE` → `INTERNAL` lets Support view raw data. | Test role/action/purpose/field/tenant at HTTP boundary. |
+| DB/RLS | Tenant rows are right, but phone column stays visible. | Row isolation **and** column projection. |
+| Inherited grants | Service account has table-wide SELECT. | Effective roles/views/grants, not mere RBAC config. |
+| KMS | Copy encrypted, yet CI role decrypts cross-account. | Authorized and denied decrypt role tests. |
+| Object storage | Tag changed while public ACL stays active. | Actual anonymous/read tests. |
+| Broker | Topic ACL permits full payload. | Producer contract/consumer field permissions. |
+| DLP | Rules still look up the legacy label. | Synthetic secret/PII egress negative tests. |
+| Vendor | Contract "Private" differs from internal semantics. | External recipient and subprocessor scope review. |
+| Restore | Snapshot re-enables legacy IAM grants. | Current IAM/deletion gate before serving. |
 
-Nhãn `MASKED` cũ có thể chỉ nói UI che phone, **không làm raw source ít nhạy cảm hơn**. Field projection phải hạn chế tại API/serializer, không chỉ UI. Encryption cũng không loại necessity/retention; mã hóa phải đi với effective key-scoped access.
+A legacy `MASKED` label may only indicate UI phone masking, **without making the raw source less sensitive**. Field projection must restrict at the API/serializer, not just the UI. Encryption also does not eliminate necessity/retention; encryption must pair with effective key-scoped access.
 
-## 29. DLP, tài liệu không cấu trúc và reclassification
+## 29. DLP, unstructured documents, and reclassification
 
-Các trường `support_note`, PDFs/Office, email, screenshots, OCR, nested JSON, logs, embeddings có thể chứa category mà legacy label không phản ánh.
+Fields like `support_note`, PDFs/Office docs, emails, screenshots, OCR, nested JSON, logs, and embeddings may contain categories not reflected by legacy labels.
 
-Thực hành an toàn:
+Safe practices:
 
-1. **Metadata/schema/lineage-first** để xác định source và category candidates.
-2. Bounded content scan có authority, **không lưu raw matches trong SIEM/tickets**.
-3. Unknown/encrypted/unsupported parser phải thành `UNKNOWN_COVERAGE`, không “clean”.
-4. Kiểm comments, hidden sheets, metadata, attachments, nested paths và OCR text.
-5. ML/DLP guesses có false positives/false negatives; dùng confidence/reviewer.
-6. Derived vectors/AI summaries không tự anonymous; kiểm inference/linkability.
-7. Reclassification là đánh giá dữ liệu bằng bằng chứng mới; **mapping** chỉ chuyển ý nghĩa label cũ đã biết.
-8. Declassification/downward sensitivity cần authority và có thể đòi kiểm irreversible transformation.
-9. Retention/holds độc lập với ML guessed category.
-10. Dùng synthetic test canaries kiểm scanner paths, hạn chế production raw reads.
+1. **Metadata/schema/lineage-first** to identify source and category candidates.
+2. Bounded content scans with authority, **without storing raw matches in SIEM/tickets**.
+3. Unknown/encrypted/unsupported parser states must become `UNKNOWN_COVERAGE`, not "clean."
+4. Check comments, hidden sheets, metadata, attachments, nested paths, and OCR text.
+5. ML/DLP guesses have false positives/false negatives; use confidence/reviewers.
+6. Derived vectors/AI summaries are not automatically anonymous; check inference/linkability.
+7. Reclassification re-evaluates data with new evidence; **mapping** only translates known legacy label meanings.
+8. Declassification/downward sensitivity requires authority and may require verifying irreversible transformation.
+9. Retention/holds are independent of ML-guessed categories.
+10. Use synthetic test canaries to verify scanner paths and minimize production raw reads.
 
-**Không tự suy “không phát hiện PII” thành PUBLIC** nếu scanner chỉ đọc được một phần file formats hoặc không có quyền tenant/region.
+**Never infer "no PII detected = PUBLIC"** if the scanner only supports a subset of file formats or lacks tenant/region permissions.
 
-## 30. Telemetry và CI: không tạo kho PII mới khi migration
+## 30. Telemetry and CI: do not create a new PII warehouse during migration
 
-Một migration worker ghi `before_label/after_label` cho từng record có thể làm lộ subject IDs trong log, nhất là free-form label chứa customer name. Cần log **opaque refs, source taxonomy/version, rule/decision IDs, outcome, coverage và reason codes**.
+A migration worker logging `before_label/after_label` per record can leak subject IDs, especially when free-form labels contain customer names. Log **opaque refs, source taxonomy/version, rule/decision IDs, outcome, coverage, and reason codes**.
 
 ```json
 {
@@ -1119,34 +1119,34 @@ Một migration worker ghi `before_label/after_label` cho từng record có th�
 }
 ```
 
-- Không gắn email/phone/customer ID vào Prometheus labels/span attributes.
-- Failed-row report dùng opaque observation refs và restricted evidence store khi cần.
-- Không upload production DB backup/CSV dumps vào PR/CI artifacts.
-- Container/OCI layers, test volumes, JUnit reports, screenshots/HAR và caches là copies riêng.
-- `synthetic=true` phải chứng minh provenance; hash email prod không tạo anonymous fixture mặc định.
-- CI policy validator/publisher quyền cao phải ở trusted workflow tách untrusted PR code.
-- Parser/DLP/CI scan coverage còn thiếu phải có state, không tự pass.
+- Do not attach email/phone/customer ID to Prometheus labels or span attributes.
+- Failed-row reports use opaque observation refs and a restricted evidence store when needed.
+- Do not upload production DB backups/CSV dumps into PR/CI artifacts.
+- Container/OCI layers, test volumes, JUnit reports, screenshots/HARs, and caches are separate copies.
+- `synthetic=true` must have proven provenance; hashing prod emails does not create an anonymous fixture by default.
+- High-privilege CI policy validators/publishers must run in trusted workflows isolated from untrusted PR code.
+- Gaps in parser/DLP/CI scan coverage must carry a state, never auto-pass.
 
-## 31. Third-party, SaaS và cross-region mapping
+## 31. Third-party, SaaS, and cross-region mapping
 
-Một SaaS có thể dùng nhãn `PRIVATE` khác CRM nội bộ, hoặc chỉ gắn label ở document-level. Source → vendor transfer cần kiểm roles controller/processor/subprocessor, categories, approved purposes, retention/backup/region và actual access.
+A SaaS may interpret `PRIVATE` differently from internal CRM, or only apply labels at the document level. Source → vendor transfers must verify controller/processor/subprocessor roles, categories, approved purposes, retention/backups/regions, and actual access.
 
-| Kết quả từ vendor | Kết luận cho phép |
+| Output from vendor | Permitted conclusion |
 | --- | --- |
-| Config/metadata mapping ACK | Vendor đã nhận request, chưa chứng minh mọi copy đổi. |
-| Provider target readback | Trạng thái target đã quan sát trong scope. |
-| Effective access negative test | Đường quyền trái policy bị chặn khi thử. |
-| Contractual attestation | Vendor xác nhận trong scope/period/hạn chế của chứng chỉ. |
-| Subprocessor confirmation | Flow-down action có evidence loại tương ứng. |
-| Offline or unobservable target | PARTIAL/UNKNOWN với owner và follow-up. |
+| Config/metadata mapping ACK | Vendor received the request; does not prove all copies changed. |
+| Provider target readback | Target state observed within scope. |
+| Effective access negative test | Disallowed permission path blocked when tested. |
+| Contractual attestation | Vendor confirms within the scope/period/limits of the attestation. |
+| Subprocessor confirmation | Flow-down action has evidence of the corresponding grade. |
+| Offline or unobservable target | PARTIAL/UNKNOWN with owner and follow-up. |
 
-- Vendor không hỗ trợ field-level label → hạn chế raw transfer/recipient, review contractual controls.
-- AI/OCR/vector/log/backup copies cần inventory riêng; “no training” không có nghĩa no logs.
-- Link expired không thu hồi bản offline đã tải.
-- Offboarding phải revoke actual OAuth/refresh token/SSO/ETL/webhook retries và xử lý existing data copies.
-- Region B có thể thiếu sensor/PEP, không được tính 100% migrated vì region A đã xong.
+- Vendor lacks field-level labels → restrict raw transfer/recipients, review contractual controls.
+- AI/OCR/vector/log/backup copies need separate inventory; "no training" does not mean no logs.
+- Expired links do not revoke already downloaded offline files.
+- Offboarding must revoke actual OAuth/refresh tokens/SSO/ETL/webhook retries and handle existing data copies.
+- Region B may lack sensors/PEPs; do not count it 100% migrated just because Region A finished.
 
-## 32. Rollout nhiều pha: shadow → dual → enforce → retire
+## 32. Multi-phase rollout: shadow → dual → enforce → retire
 
 ```mermaid
 flowchart LR
@@ -1160,88 +1160,88 @@ flowchart LR
     BLOCK --> DESIGN
 ```
 
-**Pha chuẩn bị:** Freeze approved taxonomy/mapping set, kiểm source/copy inventory, version history, policy/recipient/retention/hold và baseline effective access.
+**Preparation phase:** Freeze approved taxonomy/mapping set, check source/copy inventory, version history, policies/recipients/retention/holds, and baseline effective access.
 
-**Pha shadow:** Tính target labels **không thay data-plane permissions**; đếm unknown/collision/underclassification, kiểm risk cohorts, không log raw rows. Shadow “100% mapped” chưa đủ nếu chỉ scan primary.
+**Shadow phase:** Compute target labels **without altering data-plane permissions**; count unknowns/collisions/underclassification, review risk cohorts, and avoid logging raw rows. Shadow "100% mapped" is insufficient if only scanning the primary.
 
-**Pha dual:** Source writes/emits target decision và legacy interpretation ref để còn compatibility. Transactional outbox và idempotency để cập nhật PEP/data contracts/copies; log lag/partial. **Không bỏ old protections trước khi new PEP thực thi**.
+**Dual phase:** Sources write/emit target decisions alongside legacy interpretation refs for compatibility. Use transactional outbox and idempotency to update PEPs/data contracts/copies; log lag/partials. **Do not remove legacy protections before new PEPs enforce.**
 
-**Pha canary:** Rollout theo asset/tenant/region có control tests: Finance không raw phone, Support masked, role A không đọc tenant B, raw export không tới vendor. Chặn cohort khi actual output vi phạm.
+**Canary phase:** Roll out by asset/tenant/region with control tests: Finance denied raw phone, Support masked, role A cannot read tenant B, raw exports do not reach vendors. Block the cohort if actual output violates policy.
 
-**Pha full:** Reconcile replicas/search/warehouse/CI/backup/vendor, kèm owner của unknown. Tăng rollout theo evidence, không do deadline ép tự hạ nhãn.
+**Full phase:** Reconcile replicas/search/warehouse/CI/backups/vendors along with owners for unknowns. Scale rollout based on evidence, never bowing to deadlines to auto-downgrade labels.
 
-**Pha retire:** Chỉ bỏ old label-dependent security paths sau khi coverage/versions/PEPs/retention gates đủ. Giữ historical taxonomy references để đọc old events/backups mà không giữ raw data ngoài mục đích.
+**Retire phase:** Remove legacy label-dependent security paths only after coverage/versions/PEPs/retention gates are satisfied. Retain historical taxonomy references to interpret old events/backups without retaining raw data beyond purpose.
 
 ## 33. Dual-read/dual-write compatibility window
 
-| Trạng thái | Quyết định read/write |
+| State | Read/write decision |
 | --- | --- |
-| **Legacy-only + approved exact rule** | Resolve by source/time/field; áp current rights trước serve. |
-| **Legacy-only + no match/conflict** | Restricted review; không fallback Public. |
-| **Dual labels consistent** | Target policy used khi effective controls verified. |
-| **Dual labels mismatch** | Quarantine/reconcile, không chọn nhãn thấp. |
+| **Legacy-only + approved exact rule** | Resolve by source/time/field; apply current rights before serving. |
+| **Legacy-only + no match/conflict** | Restricted review; no Public fallback. |
+| **Dual labels consistent** | Target policy used once effective controls are verified. |
+| **Dual labels mismatch** | Quarantine/reconcile; never pick the lower label. |
 | **Target-only current schema** | Enforce target category/purpose/retention. |
-| **Historical backup/replay** | Interpret old label at historical time, áp current deletion/rights before serving. |
+| **Historical backup/replay** | Interpret old label at historical time; apply current deletion/rights before serving. |
 
-Một số hệ dùng **giao của quyền** (legacy AND target) cho sensitive action trong migration để tránh mở thêm access. Tuy nhiên policies đa chiều có obligations không cùng kiểu; phải có **rule semantics được phê duyệt**, không áp toán tử bitwise/ordinal tùy tiện. Ví dụ legacy cho Finance xem masked phone còn target cấm Finance phone hoàn toàn; intersection phải **deny**, không cho masked chỉ vì một bên permit.
+Some systems use the **intersection of permissions** (legacy AND target) for sensitive actions during migration to avoid widening access. However, multi-dimensional policies have obligations of incompatible types; **approved rule semantics** are required rather than arbitrary bitwise/ordinal operators. For example, if legacy lets Finance view masked phones while target forbids Finance phone access completely, the intersection must **deny**, never allow masked access merely because one side permits it.
 
-Live writes cần source watermark/version để batch backfill không ghi đè target mới. Ghi event trùng phải idempotent; policy service timeout không được tự gán PUBLIC, mà áp approved degraded behavior theo action. Phải có **owner và thời hạn loại bỏ compatibility mode**; nếu giữ hai nguồn policy vô hạn dễ tạo cửa hậu.
+Live writes require source watermarks/versions so batch backfills do not overwrite newer targets. Duplicate event writes must be idempotent; policy service timeouts must never default to PUBLIC, instead applying approved action-specific degraded behavior. There must be an **owner and deadline to retire compatibility mode**; keeping two policy sources indefinitely easily creates backdoors.
 
-## 34. Rollback và recovery: hoàn nguyên cấu hình không đồng nghĩa hoàn nguyên quyền
+## 34. Rollback and recovery: reverting configuration does not mean reverting permissions
 
-Một kế hoạch migration phải có **stop conditions và rollback procedure**, nhưng một rollback sai có thể khôi phục **legacy broad grants, unmasked exports, stale labels hoặc deleted contact**.
+A migration plan must have **stop conditions and rollback procedures**, but a flawed rollback can restore **legacy broad grants, unmasked exports, stale labels, or deleted contacts**.
 
-### Các loại rollback
+### Types of rollback
 
-| Loại | Cho phép với điều kiện | Tuyệt đối tránh |
+| Type | Allowed under conditions | Strictly avoid |
 | --- | --- | --- |
-| **Tạm dừng worker/batch** | Giữ quyết định/partial states, ngừng writes mới. | Xóa lịch sử và giả định không có thay đổi. |
-| **Rollback deployment** | Current policy gates vẫn bắt buộc; quyền không hạ. | Trả về code cũ serialize full entity. |
-| **Đổi reader target→legacy** | Historical interpretation đúng source/time, bảo vệ tương đương hoặc chặt hơn. | Bypass target classification đã có authority. |
-| **Rollback mapping decision** | Superseding version/approval, idempotent reconciliation. | Overwrite history và tự set PUBLIC. |
-| **Rebuild index/cache** | Dùng trusted current classification/deletion ledger. | Refill từ snapshot/old raw event. |
-| **Restore snapshot** | Isolated restore, reapply current permissions/restrictions. | Serve old data trước ledger. |
-| **Thu hồi exception** | Revoke JIT grants và post-use review. | Giữ service token raw read “cho dễ sửa”. |
+| **Pause worker/batch** | Preserve decisions/partial states, stop new writes. | Erasing history and assuming no changes occurred. |
+| **Rollback deployment** | Current policy gates remain mandatory; rights do not relax. | Returning to old code that serializes the full entity. |
+| **Switch reader target→legacy** | Historical interpretation matches source/time, equal or stricter protection. | Bypassing authoritative target classification. |
+| **Rollback mapping decision** | Superseding version/approval, idempotent reconciliation. | Overwriting history and defaulting to PUBLIC. |
+| **Rebuild index/cache** | Use trusted current classification/deletion ledger. | Refilling from snapshots/old raw events. |
+| **Restore snapshot** | Isolated restore, reapply current permissions/restrictions. | Serving old data before applying the ledger. |
+| **Revoke exception** | Revoke JIT grants and run post-use review. | Keeping a raw-read service token "for easy fixes." |
 
-**Stop conditions đề xuất:** phát hiện unauthorized raw delivery, mapping lower-level không approval, legal-hold loss, missing current deletion ledger, cross-tenant access, unobservable high-risk route, PEP drift kéo dài hoặc unexpected external sharing. Không tự thực hiện destructive cleanup khi chỉ thấy một anomaly.
+**Recommended stop conditions:** Detection of unauthorized raw delivery, unapproved lower-level mapping, legal-hold loss, missing current deletion ledger, cross-tenant access, unobservable high-risk routes, prolonged PEP drift, or unexpected external sharing. Do not perform destructive cleanup automatically upon seeing a single anomaly.
 
-### Compensating controls trong rollback
+### Compensating controls during rollback
 
-Khi new PEP lỗi, có thể **tạm deny high-risk export**, hạ chức năng về masked/aggregated mode hoặc cách ly queue theo plan approved. Không đồng nghĩa phải dừng toàn bộ nghiệp vụ vĩnh viễn: owner cần thiết kế **action-specific degraded mode**, thời hạn và thông báo, bảo toàn records hợp lệ.
+When a new PEP fails, one can **temporarily deny high-risk exports**, degrade functionality to masked/aggregated mode, or isolate queues per the approved plan. This does not mean halting all business operations indefinitely: owners must design **action-specific degraded modes**, time limits, and notifications while preserving valid records.
 
-### Báo cáo rollback phải có
+### A rollback report must include
 
-- Cohort/asset/tenant/time và mapping/PEP versions trước–sau.
-- Chính xác những data-plane controls còn hiệu lực, có negative tests.
-- Decisions/copies đã applied và những đối tượng còn PARTIAL.
-- Any external download/unknown vendor copy.
+- Cohort/asset/tenant/time and before/after mapping/PEP versions.
+- Exactly which data-plane controls remain effective, with negative tests.
+- Applied decisions/copies and items remaining PARTIAL.
+- Any external downloads/unknown vendor copies.
 - Current hold/deletion ledger checks, stale replay/restore tests.
-- Root cause, owner, next retry approval và residual risk.
+- Root cause, owner, next retry approval, and residual risk.
 
-## 35. Monitoring migration coverage, drift và outcome có giới hạn
+## 35. Monitoring migration coverage, drift, and bounded outcomes
 
-Một dashboard migration nên tách **label conversion status**, **effective control status** và **business/data quality status**.
+A migration dashboard should separate **label conversion status**, **effective control status**, and **business/data quality status**.
 
-| SLI/KPI | Mẫu số/nguồn cần có | Ngộ nhận cần tránh |
+| SLI/KPI | Required denominator/source | Misconception to avoid |
 | --- | --- | --- |
-| **Source label inventory coverage** | Observed distinct label scopes / eligible sources/fields/tenants/versions. | `SELECT DISTINCT` primary là đủ mọi logs/backups. |
-| **Approved mapping rule coverage** | Observations có match duy nhất approved / observations đã kiểm. | Auto-apply nhiều không có nghĩa đúng semantics. |
-| **Unknown/conflict rate** | Unknown/colliding/multi-rule observations / eligible observations. | Loại unknown khỏi denominator để tăng completion. |
-| **Context-specific mapping completeness** | Fields có source/schema/purpose-category evidence đầy đủ. | Một mapping cho label string áp mọi trường. |
-| **Potential downgrade backlog** | Cases có lower protection candidate thiếu approval. | Hạ level để xong deadline. |
-| **Mapping version drift** | Source/target policy/PEP versions mismatched / eligible PEPs. | Code merged là deploy complete. |
-| **Effective access test coverage** | Actor/field/tenant/recipient cases tested / approved cases. | Một superuser read test chứng minh RLS. |
-| **Output contract compliance** | Actual API/export/event schemas pass / required outputs. | Schema annotation đủ, không kiểm bytes. |
-| **Copy propagation verification** | Verified copies / known required affected copies. | Batch mapping primary = toàn copy. |
-| **Unknown vendor/backup coverage** | Unobservable sources/copies theo risk/age/owner. | Vendor attestations là per-byte proof. |
-| **Retention/hold reconciliation** | Rules/targets matched with current authority. | Legacy KEEP flag = lawful indefinite hold. |
-| **Resurrection regression** | Restored/replayed old snapshots meet current ledger. | Xóa source DB là đủ. |
-| **Incident/change lead time** | Event→triage→contain→effective retest. | “Alert đã tắt” = fixed. |
-| **False-positive mapping findings** | Reviewed FP per rule/version and sample coverage. | Dừng toàn bộ conflict detector để KPI đẹp. |
-| **Audit data leakage** | Evidence/CI logs without raw sensitive samples, parser coverage. | Tool giám sát càng log raw càng tốt. |
-| **Rollback integrity** | Rollbacks bảo vệ current policy và lifecycle tests. | Old app phục vụ được = rollback safe. |
+| **Source label inventory coverage** | Observed distinct label scopes / eligible sources/fields/tenants/versions. | Primary `SELECT DISTINCT` covers all logs/backups. |
+| **Approved mapping rule coverage** | Observations with unique approved match / inspected observations. | High auto-apply implies correct semantics. |
+| **Unknown/conflict rate** | Unknown/colliding/multi-rule observations / eligible observations. | Dropping unknowns from denominator to inflate completion. |
+| **Context-specific mapping completeness** | Fields with full source/schema/purpose-category evidence. | One string mapping applies to every field. |
+| **Potential downgrade backlog** | Lower-protection candidates lacking approval. | Downgrading to meet deadlines. |
+| **Mapping version drift** | Mismatched source/target policy/PEP versions / eligible PEPs. | Code merged equals deployment complete. |
+| **Effective access test coverage** | Actor/field/tenant/recipient cases tested / approved cases. | One superuser read test proves RLS. |
+| **Output contract compliance** | Actual API/export/event schemas passing / required outputs. | Schema annotations suffice without inspecting bytes. |
+| **Copy propagation verification** | Verified copies / known required affected copies. | Primary batch mapping equals all copies. |
+| **Unknown vendor/backup coverage** | Unobservable sources/copies by risk/age/owner. | Vendor attestations equal per-byte proof. |
+| **Retention/hold reconciliation** | Rules/targets matching current authority. | Legacy KEEP flag equals lawful indefinite hold. |
+| **Resurrection regression** | Restored/replayed old snapshots meeting current ledger. | Deleting source DB is sufficient. |
+| **Incident/change lead time** | Event→triage→contain→effective retest. | "Alert silenced" equals fixed. |
+| **False-positive mapping findings** | Reviewed FP per rule/version and sample coverage. | Disabling all conflict detectors for green KPIs. |
+| **Audit data leakage** | Evidence/CI logs without raw sensitive samples, parser coverage. | More raw logging makes better monitoring. |
+| **Rollback integrity** | Rollbacks preserving current policy and lifecycle tests. | Old app serving equals safe rollback. |
 
-### Metrics không chứa raw identifiers
+### Metrics must not contain raw identifiers
 
 ```text
 label_migration_observation_total{
@@ -1260,68 +1260,68 @@ label_migration_policy_version_drift_total{
 }
 ```
 
-Đây là **tên metrics minh họa**, cần thiết kế instrument type/temporality/labels phù hợp nền tảng thực. Không gắn customer email/phone/order_ref hoặc label tự do làm metrics tags. Cần có **sensor heartbeat và catalog denominator**, vì 0 events có thể do collector ngừng hoạt động.
+These are **illustrative metric names**; instrument types, temporality, and labels must match the real platform. Never put customer emails/phones/order_refs or free-form labels in metric tags. **Sensor heartbeats and catalog denominators** are required, as 0 events may simply mean the collector stopped running.
 
-### Tỷ lệ hoàn tất đáng tin
+### Trustworthy completion rates
 
-Thay vì “99.9% rows remapped”, nên nêu:
+Instead of "99.9% rows remapped," report:
 
-- % eligible source/fields có approved semantic mapping.
-- % high-risk fields có actual PEP negative tests.
-- % known copy targets có evidence và mapping version.
-- unknown/unsupported categories, vendor regions và backups.
-- số exception mở, hạ nhãn đang chờ approval, deadline/review owners.
-- thời gian phát hiện drift/correct unsafe behavior và tỷ lệ regression.
+- % of eligible sources/fields with approved semantic mappings.
+- % of high-risk fields with actual PEP negative tests.
+- % of known copy targets with evidence and mapping versions.
+- Unknown/unsupported categories, vendor regions, and backups.
+- Count of open exceptions, pending downgrade approvals, deadlines/review owners.
+- Time to detect drift/correct unsafe behavior and regression rate.
 
-**Không coi 100% mapping rules áp thành công là 100% legal/privacy compliance**, vì current processing purposes/retention/basis vẫn cần governance độc lập.
+**Never equate 100% mapping rules applied with 100% legal/privacy compliance**, as current processing purposes, retention, and legal bases still require independent governance.
 
-## 36. Runbook khi mapping sai hoặc phát hiện lộ dữ liệu
+## 36. Runbook when mapping is wrong or data exposure is discovered
 
-### A — Phân loại phát hiện
+### A — Triage the finding
 
-1. Ghi `finding_ref`, source taxonomy/version, original label code/provenance, mapping rule/target policy version, field/schema/tenant và target PEP.
-2. Xác định lỗi: unknown/collision, semantic mismatch, unapproved downgrade, purpose/retention loss, control deployment drift hay actual raw exposure.
-3. Phân biệt **blocked attempt**, **configuration risk**, **confirmed unauthorized delivery** và **coverage gap**.
-4. Kiểm current holds/deletion restrictions và external recipients trước khi đụng vào data.
-5. Xác định scope theo source→copy lineage/region/tenant/time.
+1. Record `finding_ref`, source taxonomy/version, original label code/provenance, mapping rule/target policy version, field/schema/tenant, and target PEP.
+2. Identify the failure: unknown/collision, semantic mismatch, unapproved downgrade, purpose/retention loss, control deployment drift, or actual raw exposure.
+3. Distinguish **blocked attempt**, **configuration risk**, **confirmed unauthorized delivery**, and **coverage gap**.
+4. Check current holds/deletion restrictions and external recipients before touching data.
+5. Determine scope across source→copy lineage/region/tenant/time.
 
-### B — Containment và sửa lỗi
+### B — Containment and remediation
 
-6. Dừng cohort hoặc high-risk export của mapping rule lỗi; hạn chế quyền raw theo authority.
-7. Revoke grants/share links/service tokens theo scope; đối với leaked live credentials cần incident/rotation workflow.
-8. Bảo quản evidence hợp lệ và chain-of-custody; **không dán raw data vào ticket**.
-9. Đưa case về `REVIEW_REQUIRED/CONFLICT` và mời steward/security/records owners giải quyết ngữ nghĩa.
-10. Tạo **new mapping rule version** có approval; không sửa âm thầm lịch sử.
-11. Sửa PEP/data contracts/schema projections và vùng downstream bị ảnh hưởng.
-12. Điều tra data copies: export/warehouse/search/cache/SaaS/AI/log/CI/backup/offline.
-13. Với deletion/hold, xử lý field/record copy theo authoritative decision; không tự xóa cả order/backup chain.
+6. Halt affected cohorts or high-risk exports under the faulty mapping rule; restrict raw permissions per authority.
+7. Revoke grants/share links/service tokens within scope; for leaked live credentials, trigger the incident/rotation workflow.
+8. Preserve valid evidence and chain-of-custody; **never paste raw data into tickets**.
+9. Move the case to `REVIEW_REQUIRED/CONFLICT` and engage steward/security/records owners to resolve semantics.
+10. Create an approved **new mapping rule version**; never silently rewrite history.
+11. Fix PEPs/data contracts/schema projections and affected downstream areas.
+12. Investigate data copies: exports/warehouse/search/cache/SaaS/AI/logs/CI/backups/offline.
+13. For deletions/holds, handle field/record copies per authoritative decision; do not delete entire orders or backup chains indiscriminately.
 
-### C — Re-test và đóng
+### C — Retest and close
 
-14. Test synthetic source/version/field collision và wrong-tenant/recipient.
-15. Xác minh actual response/event/export bytes của unauthorized personas không còn raw.
-16. Đảm bảo stale backup/replay không restore deleted field hoặc old access grant.
-17. Reconcile per-copy states, direct/contractual/unknown evidence, lag và owner.
-18. Kiểm policy version tại production PEP, không chỉ Git merge/PR pass.
-19. Đóng finding theo **verified scope và residuals**, không “all records globally safe” khi còn unobservable targets.
-20. Thêm regression fixture/rule cho source label version gây lỗi.
+14. Test synthetic source/version/field collisions and wrong-tenant/recipient cases.
+15. Verify actual response/event/export bytes for unauthorized personas contain no raw data.
+16. Ensure stale backups/replays do not restore deleted fields or old access grants.
+17. Reconcile per-copy states, direct/contractual/unknown evidence, lag, and owners.
+18. Verify policy versions on production PEPs, not just Git merge/PR passes.
+19. Close the finding within **verified scope and residuals**, never "all records globally safe" while unobservable targets remain.
+20. Add a regression fixture/rule for the offending source label version.
 
-### Root-cause classification hữu ích
+### Useful root-cause classification
 
-- **Policy design:** target taxonomy hoặc purpose semantics thiếu.
-- **Source ambiguity:** label cũ đã có nhiều nghĩa hoặc thiếu docs.
-- **Normalization:** case/Unicode/leading-zero collision.
-- **Versioning:** event-time join sai, stale rule/cache.
-- **Authorization:** mapping đổi role/ACL/KMS không kiểm.
-- **Propagation:** consumer/backup/vendor chưa nhận hoặc không hiểu target.
-- **Data lifecycle:** retention/hold bị gộp, deletion ledger không apply.
-- **Evidence gap:** scan parser/region/tokens missing.
-- **Operational failure:** worker timeout, retry race, partial rollout.
-- **Human governance:** self-approval, ignored unknowns hoặc global downgrade.
+- **Policy design:** Target taxonomy or purpose semantics missing.
+- **Source ambiguity:** Legacy label held multiple meanings or lacked documentation.
+- **Normalization:** Case/Unicode/leading-zero collision.
+- **Versioning:** Incorrect event-time join, stale rule/cache.
+- **Authorization:** Mapping altered roles/ACLs/KMS without verification.
+- **Propagation:** Consumers/backups/vendors did not receive or understand the target.
+- **Data lifecycle:** Retention/holds collapsed, deletion ledger not applied.
+- **Evidence gap:** Missing scanner parser/region/tokens.
+- **Operational failure:** Worker timeout, retry race, partial rollout.
+- **Human governance:** Self-approval, ignored unknowns, or global downgrade.
 
-## 37. Test matrix cho mapping rules và enforcement
+## 37. Test matrix for mapping rules and enforcement
 
-| ID | Context synthetic | Phép thử | Expected result |
+| ID | Synthetic context | Test | Expected result |
 | --- | --- | --- | --- |
 | M01 | CRM v1 `PUB_WEB` product description | Exact approved mapping. | PUBLIC/PRODUCT_CONTENT, only within approved asset/schema. |
 | M02 | CRM v1 `PRIVATE` shipping phone | Field-specific rule. | RESTRICTED/PERSONAL_CONTACT + masking obligations. |
@@ -1354,7 +1354,7 @@ Thay vì “99.9% rows remapped”, nên nêu:
 | M29 | Rollback after rights revoked | Safe rollback. | Old broad grant never restored. |
 | M30 | Analyst sees raw in audit | Monitoring data minimization. | Metadata-only/restricted evidence, finding raised. |
 
-### JUnit-style pseudocode cho các bất biến
+### JUnit-style pseudocode for invariants
 
 ```java
 @Test
@@ -1383,19 +1383,19 @@ void oldSnapshotDoesNotResurrectContact() {
 }
 ```
 
-**Đây là test pseudocode, không compile-ready**; assertion thứ hai chỉ hợp lệ với fixture đã thiết kế hai nguồn có semantics khác, không phải tiên đề mọi label giống chuỗi đều luôn map khác nhau. Test third kiểm **current authorization/ledger** trong isolated target, không chạy trực tiếp trên production backup.
+**This is test pseudocode, not compile-ready**; the second assertion is only valid for a fixture designed with two sources of differing semantics, not an axiom that every identical label string always maps differently. The third test checks **current authorization/ledger** in an isolated target, never running directly on a production backup.
 
-## 38. Negative tests: phát hiện downgrade, mapping drift, copy loss và false closure
+## 38. Negative tests: detecting downgrades, mapping drift, copy loss, and false closure
 
-Toàn bộ test nên dùng **synthetic data, fake secrets không hoạt động, test tenants và provider sandbox**. Mục tiêu kiểm **decision + effective enforcement + coverage**, không tạo PII leak thật.
+All tests should use **synthetic data, non-functional fake secrets, test tenants, and provider sandboxes**. The objective is verifying **decision + effective enforcement + coverage**, without creating real PII leaks.
 
-| Tình huống | Lỗi giả lập | Expected |
+| Situation | Simulated error | Expected |
 | --- | --- | --- |
-| **Global string replace** | `PRIVATE` → `INTERNAL` trên mọi source. | Reject; context/version rules required. |
-| **Unknown mapped Public** | Unrecognized code auto to PUBLIC. | Restrict/review; never silent downgrade. |
-| **Null mapped Internal** | Empty label default INTERNAL. | UNKNOWN and owner. |
+| **Global string replace** | `PRIVATE` → `INTERNAL` across all sources. | Reject; context/version rules required. |
+| **Unknown mapped Public** | Unrecognized code auto-mapped to PUBLIC. | Restrict/review; never silent downgrade. |
+| **Null mapped Internal** | Empty label defaults to INTERNAL. | UNKNOWN and owner. |
 | **Numeric code loss** | `001` parsed as integer 1. | Preserve source-specific distinction. |
-| **Case-fold collision** | `Private`/`PRIVATE` different legacy meanings. | Detect collision; approval before merge. |
+| **Case-fold collision** | `Private`/`PRIVATE` have different legacy meanings. | Detect collision; approval before merge. |
 | **Unicode normalization collision** | Similar glyphs represent distinct categories. | Trusted canonicalization and tests. |
 | **Multi-source shared alias** | `INT` = Internal vs Incident. | Source/version binding, no global alias. |
 | **Historical version wrong** | v2 rule applied to v1 event. | Temporal history evaluation. |
@@ -1447,7 +1447,7 @@ Toàn bộ test nên dùng **synthetic data, fake secrets không hoạt động,
 | **Sensor outage** | No telemetry, dashboard shows zero findings. | Heartbeat and gap alert. |
 | **Metrics high cardinality** | Customer email in Prometheus label. | Reject; metadata-only counts. |
 | **Raw audit sample** | Ticket contains customer phone/token. | Evidence handling violation. |
-| **CI production fixture** | “synthetic” CSV copied from production. | Provenance gate, isolated policy. |
+| **CI production fixture** | "synthetic" CSV copied from production. | Provenance gate, isolated policy. |
 | **PR validator bypass** | Developer replaces test with `exit 0`. | Trusted independent CI gate. |
 | **Rollback broad read** | Old version deploy opens raw API. | Current policy gates and negative tests. |
 | **Self-approved downgrade** | Developer approves mapping change alone. | SoD enforcement. |
@@ -1475,58 +1475,58 @@ INVARIANT 9: rules/approvals/evidence are versioned and reviewable.
 INVARIANT 10: migration success is scoped, measurable and honest.
 ```
 
-## 39. Case study: hợp nhất nhãn CRM, billing, helpdesk và warehouse sau M&A
+## 39. Case study: consolidating CRM, billing, helpdesk, and warehouse labels post-M&A
 
-**Bối cảnh giả định:** Một doanh nghiệp thương mại điện tử đa tenant vừa sáp nhập nền tảng bán hàng khác. Nền tảng mới dùng Spring Boot, PostgreSQL, Kafka, Redis, OpenSearch, warehouse BI, object storage và dịch vụ SaaS helpdesk. Tổ chức muốn thống nhất phân loại dữ liệu theo taxonomy mới, vì nhiều nhãn nguồn được dùng cho mục đích và quyền khác nhau.
+**Hypothetical context:** A multi-tenant e-commerce enterprise just acquired another sales platform. The new platform uses Spring Boot, PostgreSQL, Kafka, Redis, OpenSearch, a BI warehouse, object storage, and a helpdesk SaaS. The organization wants to unify data classification under a new taxonomy because legacy labels were used for different purposes and permissions.
 
-Mục tiêu không chỉ gắn nhãn chuẩn trên **9 triệu records giả định**, mà phải chứng minh **đúng field/tenant/recipient/retention và quyền thực tế**, không tạo raw data copies ngoài purpose khi backfill. Không cần kết nối hệ thống thật hay dùng PII thật trong bài tập.
+The goal is not merely assigning standard labels across **9 million hypothetical records**, but proving **correct fields/tenants/recipients/retention and effective permissions**, without creating out-of-purpose raw data copies during backfill. Connecting to real systems or using real PII is not required in this exercise.
 
-### Các nguồn cũ
+### Legacy sources
 
-| Nguồn | Nhãn | Ý nghĩa thực tế phát hiện | Rủi ro khi ánh xạ tùy tiện |
+| Source | Label | Actual discovered meaning | Risk of arbitrary mapping |
 | --- | --- | --- | --- |
-| **CRM A v1** | `PRIVATE` | Profile và contact chỉ dùng cho tác vụ giao hàng/hỗ trợ. | Auto INTERNAL làm lộ raw phone cho Finance. |
-| **CRM A v1** | `PUBLIC` | Sản phẩm hiển thị website, nhưng tồn tại bản private campaign draft. | Không đủ field/publication state context. |
-| **Billing B v2** | `FINANCE` | Invoice, payment state và refund-related records. | Mất subtype/retention nếu chỉ target CONFIDENTIAL. |
-| **Billing B v2** | `KEEP` | Legacy cleanup bị tắt cho một vài hồ sơ. | Không chứng minh mọi trường có legal hold hợp lệ. |
-| **Helpdesk C v3** | `AGENT_ONLY` | Ticket notes, file đính kèm, conversations. | Có thể chứa raw credentials và customer contact. |
-| **Helpdesk C v3** | `MASKED` | Một số UI view ẩn phone; storage vẫn raw. | Tự hạ raw category thành safe. |
-| **Warehouse D v1** | `INTERNAL` | Finance reports và raw landing chứa cả phone. | Underclassification phát tán tới BI consumers. |
-| **Ops logs E v1** | `DEBUG` | Traces/error payload, đôi lúc có request headers. | Token/PII có thể xuất sang external telemetry SaaS. |
-| **Shared files F v2** | `PUBLIC` | Chia sẻ trong nhóm nhân viên, không anonymous public. | Nhầm semantics của audience/share visibility. |
-| **Backup G** | `LEGACY_PRIVATE` | Historical copy của CRM A. | Restore permission/label cũ mở raw after cutover. |
+| **CRM A v1** | `PRIVATE` | Profile and contact used only for delivery/support tasks. | Auto INTERNAL exposes raw phone to Finance. |
+| **CRM A v1** | `PUBLIC` | Products displayed on website, but private campaign drafts exist. | Lacks field/publication state context. |
+| **Billing B v2** | `FINANCE` | Invoices, payment states, and refund-related records. | Loses subtype/retention if mapped only to CONFIDENTIAL. |
+| **Billing B v2** | `KEEP` | Legacy cleanup disabled for certain records. | Does not prove all fields carry valid legal holds. |
+| **Helpdesk C v3** | `AGENT_ONLY` | Ticket notes, attachments, conversations. | May contain raw credentials and customer contacts. |
+| **Helpdesk C v3** | `MASKED` | Some UI views hide phone; storage remains raw. | Auto-downgrades raw category to safe. |
+| **Warehouse D v1** | `INTERNAL` | Finance reports and raw landing also containing phone. | Underclassification spreads to BI consumers. |
+| **Ops logs E v1** | `DEBUG` | Traces/error payloads, sometimes containing request headers. | Tokens/PII may export to external telemetry SaaS. |
+| **Shared files F v2** | `PUBLIC` | Shared within employee group, not anonymous public. | Confuses audience/share visibility semantics. |
+| **Backup G** | `LEGACY_PRIVATE` | Historical copy of CRM A. | Restoring old permissions/labels exposes raw post-cutover. |
 
-### Các phát hiện trước migration
+### Pre-migration findings
 
-1. Target taxonomy có `PUBLIC / INTERNAL / CONFIDENTIAL / RESTRICTED` và separate categories `PERSONAL_CONTACT`, `FINANCIAL_RECORD`, `CREDENTIAL`, `SUPPORT_FREE_TEXT`.
-2. Có hai source label cùng chuỗi `PRIVATE` nhưng một nguồn dùng nghĩa “confidential file”, một nguồn nghĩa “mỗi customer tự xem”.
-3. `finance_report_v1` thực tế lưu `delivery_phone` dù approved purpose chỉ cần `amount_minor`, `currency` và `reporting_period`.
-4. Mobile SDK cũ gửi `client_label=PUBLIC` cho mọi event metadata vì field này chỉ dùng trong analytics dashboard.
-5. PostgreSQL RLS đã giới hạn tenant nhưng Finance có inherited table-wide SELECT, nên còn đọc được raw contact.
-6. Backend API và Kafka publisher cùng dùng `OrderEntity` làm DTO, phát mọi fields.
-7. Một nhóm tài liệu PDF invoice có hidden metadata và OCR extracted text; chỉ metadata filename được phân loại.
-8. Helpdesk notes chứa support-related phone, authorization screenshots và attachment từ khách.
-9. Một legacy label `MASKED` được dùng ở frontend nhưng event queue vẫn lưu raw contact.
-10. Warehouse full raw landing đang replicate sang region B; project inventory chỉ có region A.
-11. Redis cache full customer profile và OpenSearch indexes chứa field phone cho mục đích tìm kiếm theo order.
-12. CI integration tests đọc fixture được hash email từ production snapshot; generator tự gắn `synthetic=true`.
-13. CI lỗi upload `build/**`, gồm JSON traces và screenshots có contact, sang public artifact bucket.
-14. Legal reviewer xác nhận invoice có retention decision riêng; phone đang có approved deletion trigger khác.
-15. Một hồ sơ invoice có incident/legal hold; legacy `KEEP` được áp cho toàn invoice+profile row.
-16. Ngày D1 có quyết định xóa `delivery_phone` version v11 cho record R, trong khi backup D0 chứa dữ liệu v10.
-17. Đội DR restore D0 ở D2 để thử và raw phone xuất hiện lại ở API dù primary đã apply deletion.
-18. Helpdesk vendor dùng OCR subprocessor, AI summarizer và backup provider; chỉ có primary ticket list trong data map.
-19. Đối tác analytics tải CSV trước khi URL hết hạn; revoking URL không thể xóa offline file đã download.
-20. Mapping prototype dùng câu lệnh tương tự `UPDATE labels SET level='INTERNAL' WHERE old='PRIVATE'`.
-21. Một bulk job lỗi giữa chừng nhưng dashboard đếm `rows_processed` là `rows_migrated`.
-22. Chưa có rule version/approval history, chỉ file JSON được developer sửa trong repo.
-23. Source `INT` của Ops là incident flag, trong khi CRM v2 `INT` nghĩa internal.
-24. Vendor SSO user đã bị disable nhưng OAuth refresh token và scheduled ETL còn có thể đọc dữ liệu cũ.
-25. Data stewardship đề xuất giữ toàn bộ raw records “để kiểm soát mapping”, nhưng chưa có purpose/retention của audit store.
+1. The target taxonomy has `PUBLIC / INTERNAL / CONFIDENTIAL / RESTRICTED` and separate categories `PERSONAL_CONTACT`, `FINANCIAL_RECORD`, `CREDENTIAL`, `SUPPORT_FREE_TEXT`.
+2. Two source labels share the string `PRIVATE`, yet one source means "confidential file" while the other means "viewable by the customer themselves."
+3. `finance_report_v1` actually stores `delivery_phone` even though its approved purpose only requires `amount_minor`, `currency`, and `reporting_period`.
+4. The legacy mobile SDK sends `client_label=PUBLIC` for all event metadata because that field was only used in the analytics dashboard.
+5. PostgreSQL RLS isolates tenants, but Finance has inherited table-wide SELECT and can still read raw contacts.
+6. The backend API and Kafka publisher both use `OrderEntity` as a DTO, emitting all fields.
+7. A set of invoice PDFs has hidden metadata and OCR-extracted text; only the filename metadata was classified.
+8. Helpdesk notes contain support-related phone numbers, authorization screenshots, and customer attachments.
+9. A legacy `MASKED` label is applied in the frontend while the event queue still stores raw contacts.
+10. Warehouse full raw landing replicates to Region B; the project inventory only covers Region A.
+11. Redis caches full customer profiles and OpenSearch indexes contain the phone field for order lookup.
+12. CI integration tests read a fixture of hashed emails from a production snapshot; the generator marks it `synthetic=true`.
+13. Failed CI uploads `build/**`, including JSON traces and screenshots with contacts, to a public artifact bucket.
+14. Legal reviewers confirm invoices have a separate retention decision; phone numbers have a different approved deletion trigger.
+15. An invoice record has an incident/legal hold; legacy `KEEP` was applied to the entire invoice+profile row.
+16. On day D1, a deletion decision `delivery_phone` version v11 is recorded for record R, while backup D0 contains v10 data.
+17. The DR team restores D0 on D2 for a drill, and the raw phone reappears in the API despite the primary having applied deletion.
+18. The helpdesk vendor uses an OCR subprocessor, AI summarizer, and backup provider; only the primary ticket list is in the data map.
+19. An analytics partner downloaded a CSV before the URL expired; revoking the URL cannot delete the already downloaded offline file.
+20. A mapping prototype used a statement like `UPDATE labels SET level='INTERNAL' WHERE old='PRIVATE'`.
+21. A bulk job failed midway, yet the dashboard counted `rows_processed` as `rows_migrated`.
+22. No rule version/approval history exists, only a JSON file edited by developers in the repo.
+23. Ops source `INT` is an incident flag, whereas CRM v2 `INT` means internal.
+24. A vendor SSO user was disabled, but an OAuth refresh token and scheduled ETL can still read old data.
+25. Data stewardship proposed retaining all raw records "to audit mapping," without a purpose/retention policy for the audit store.
 
-### Ma trận quyết định được đề xuất
+### Proposed decision matrix
 
-| Source + context | Mapping target | Controls và nghĩa vụ cần giữ | Trạng thái |
+| Source + context | Target mapping | Controls and obligations to preserve | Status |
 | --- | --- | --- | --- |
 | CRM A v1, `PRIVATE`, `orders.delivery_phone` | RESTRICTED / PERSONAL_CONTACT. | Assigned Shipping raw; Support masked; Finance denied; contact retention. | Approved specific rule. |
 | CRM A v1, `PRIVATE`, `auth_token` | RESTRICTED / CREDENTIAL. | Do not log/export; credential ownership/rotation review. | High-risk review. |
@@ -1541,9 +1541,9 @@ Mục tiêu không chỉ gắn nhãn chuẩn trên **9 triệu records giả đ�
 | Unknown `X99` | UNKNOWN. | No automatic permit/downgrade; owner and coverage. | Blocked/review. |
 | Backup G, D0 `LEGACY_PRIVATE` | Historical mapping + current policy. | Apply v11 deletion/tenant/field rights before serving. | Restore gate. |
 
-**Một rule có thể mang target RESTRICTED nhưng vẫn cần xử lý minimization.** Raw contact ở warehouse không trở thành một bản copy hợp lệ chỉ vì nhãn được sửa đúng. Ngược lại, invoice giữ hợp lệ không được xóa vì nằm cùng một order với contact đã hết purpose.
+**A rule may produce target RESTRICTED yet still require minimization.** Raw contacts in the warehouse do not become a valid copy just because their label is corrected. Conversely, validly retained invoices must not be deleted simply because they belong to the same order as a contact whose purpose expired.
 
-### Kiến trúc migration đề xuất
+### Proposed migration architecture
 
 ```mermaid
 flowchart TD
@@ -1569,282 +1569,273 @@ flowchart TD
     VERIFY --> AUD["Scope-aware evidence and residual owners"]
 ```
 
-### Thứ tự triển khai tham khảo
+### Reference rollout sequence
 
-**Tuần chuẩn bị (chỉ là giai đoạn, không áp thời hạn bắt buộc):** Lập inventory theo **source/taxonomy/version/asset/copy/region**; xác định high-risk labels, missing semantics, contracts, hold/retention và current deletion ledger. Security kiểm IAM/KMS/PEPs và source-to-copy lineage; privacy/records review các trường có nghĩa vụ riêng.
+**Preparation week (illustrative phase, not a mandatory deadline):** Build inventory by **source/taxonomy/version/asset/copy/region**; identify high-risk labels, missing semantics, contracts, holds/retention, and current deletion ledger. Security inspects IAM/KMS/PEPs and source-to-copy lineage; privacy/records reviews fields with distinct obligations.
 
-**Giai đoạn shadow:** Chạy rule evaluation không thay quyền; so known labels/unknown/collision/downgrade candidates; dùng synthetic fields để kiểm label context. Bản raw source có thể vẫn phải giữ restricted; không export full production rows vào audit để “review nhanh”.
+**Shadow phase:** Run rule evaluation without changing permissions; compare known labels/unknowns/collisions/downgrade candidates; use synthetic fields to test label context. Raw source copies may need to remain restricted; do not export full production rows into audits for "quick review."
 
-**Giai đoạn dual:** Ghi target classification/category và legacy evidence ref song song; consumer đọc theo source version, target PEP chuẩn bị. Outbox theo dõi `MAPPING_DECISION_APPROVED → PEP_APPLIED → VERIFIED_IN_SCOPE`. Cấm fallback PUBLIC khi rule unavailable.
+**Dual phase:** Write target classification/category and legacy evidence ref in parallel; consumers read per source version while target PEPs prepare. Outbox tracks `MAPPING_DECISION_APPROVED → PEP_APPLIED → VERIFIED_IN_SCOPE`. Prohibit fallback to PUBLIC when rules are unavailable.
 
-**Canary theo tenant/asset:** Finance kiểm raw phone bị deny ở DB/API/CSV; Support chỉ masked; shipping theo assigned task; credential logs không lộ; search/warehouse/Redis không trả data trái purpose; D0 restore thử không hồi sinh v11 deleted phone.
+**Canary by tenant/asset:** Verify Finance is denied raw phone across DB/API/CSV; Support sees masked only; shipping receives per assigned task; credential logs do not leak; search/warehouse/Redis do not return out-of-purpose data; D0 restore drill does not resurrect v11 deleted phones.
 
-**Rollout:** Nâng cohorts, theo dõi lag/batch/apply/verification và vùng chưa quan sát được. Mỗi external recipient/vault/backups có evidence grade, owner.
+**Rollout:** Expand cohorts while tracking lag/batch/apply/verification and unobserved regions. Every external recipient/vault/backup has an evidence grade and owner.
 
-**Retire legacy:** Chỉ xóa compatibility code sau khi old messages, vendor connections, backup restore và copy states được review. Giữ taxonomy historical metadata khi cần audit, không giữ raw PII vô thời hạn.
+**Retire legacy:** Remove compatibility code only after old messages, vendor connections, backup restores, and copy states are reviewed. Retain historical taxonomy metadata when needed for audit without keeping raw PII indefinitely.
 
-### Nhiệm vụ thực hành của người học
+### Learner hands-on tasks
 
-1. Giải thích bằng văn bản vì sao `PRIVATE` không thể được map bằng global string replace.
-2. Phân biệt **classification, category, purpose, retention, hold, visibility và disposition** trong từng legacy tag.
-3. Lập inventory label theo source/version và các trường hợp không có provenance.
-4. Viết bảng mapping 12 dòng có **match conditions, target dimensions, output controls, review state và evidence**.
-5. Nêu cách chuẩn hóa `INT` theo source và taxonomy version; tạo collision test.
-6. Kiểm trường `invoice_ref` có category/retention riêng với `delivery_phone`.
-7. Thiết kế target rule cho `AGENT_ONLY` ở note chứa free text, không tự gọi mọi note Public.
-8. Viết purpose-to-field contract cho Finance, Shipping và Support.
-9. Mô tả tại sao RLS không tự che column Restricted và đề xuất effective test.
-10. Thiết kế producer-side Kafka projection để raw phone không đến BI và DLQ.
-11. Tạo migration decision JSON có original source/provenance, rule version, target policy, hold/deletion references.
-12. Đề xuất SQL/registry để biết unmapped/conflicting rule observations.
-13. Thiết kế state machine per-copy để phân biệt `APPLIED` và `VERIFIED_IN_SCOPE`.
-14. Viết test false downgrade do client-provided label `PUBLIC`.
-15. Thiết kế shadow migration không biến source data thành audit samples raw.
-16. Định nghĩa canary rollout/stop conditions khi actual PEP vẫn lộ phone.
-17. Thiết kế rollback không mở lại broad Finance SELECT hoặc token cũ.
-18. Viết restore drill D0→D1→D2 với current deletion watermark v11.
-19. Phân loại report từ vendor certificate và offline CSV copy, không false verified.
-20. Lập coverage denominator gồm region B, SaaS subprocessors, CI artifacts và backups.
-21. Viết KPI/SLI có mapping/PEP/copy verification tách biệt.
-22. Viết closure statement có unknown labels/copies, owner và review date.
+1. Explain in writing why `PRIVATE` cannot be mapped via global string replace.
+2. Distinguish **classification, category, purpose, retention, hold, visibility, and disposition** in each legacy tag.
+3. Inventory labels by source/version and cases lacking provenance.
+4. Write a 12-row mapping table with **match conditions, target dimensions, output controls, review state, and evidence**.
+5. Describe how to canonicalize `INT` by source and taxonomy version; create a collision test.
+6. Verify `invoice_ref` has a separate category/retention from `delivery_phone`.
+7. Design a target rule for `AGENT_ONLY` on free-text notes without auto-marking notes Public.
+8. Write purpose-to-field contracts for Finance, Shipping, and Support.
+9. Explain why RLS does not automatically hide a Restricted column and propose an effective test.
+10. Design producer-side Kafka projection so raw phone never reaches BI or DLQ.
+11. Create a migration decision JSON containing original source/provenance, rule version, target policy, and hold/deletion references.
+12. Propose SQL/registry queries to surface unmapped/conflicting rule observations.
+13. Design a per-copy state machine separating `APPLIED` and `VERIFIED_IN_SCOPE`.
+14. Write a false-downgrade test triggered by client-provided label `PUBLIC`.
+15. Design shadow migration without turning source data into raw audit samples.
+16. Define canary rollout/stop conditions when an actual PEP still leaks phone numbers.
+17. Design a rollback that does not reopen broad Finance SELECT or old tokens.
+18. Write a D0→D1→D2 restore drill using current deletion watermark v11.
+19. Classify reports from vendor certificates and offline CSV copies without false verified status.
+20. Build a coverage denominator including Region B, SaaS subprocessors, CI artifacts, and backups.
+21. Write KPIs/SLIs separating mapping, PEP, and copy verification.
+22. Write a closure statement listing unknown labels/copies, owners, and review dates.
 
-### Bài giải định hướng
+### Reference solution guide
 
-| Phát hiện | Cách xử lý | Kiểm chứng |
+| Finding | Treatment | Verification |
 | --- | --- | --- |
-| CRM `PRIVATE` bị hạ INTERNAL | Exact field/source/version rule + downgrade denial. | Synthetic phone/token tests và role denial. |
-| Billing `KEEP` mơ hồ | Review retention/hold authority, không map level. | Hold decision refs + destructive action blocked. |
-| Helpdesk `MASKED` | Treat as output obligation, raw source still classified. | Network JSON/CSV no raw Support value. |
-| Warehouse raw phone | Recipient purpose review và giảm fields/copies. | Finance BI field allowlist + per-copy disposition. |
-| Region B không có sensor | UNKNOWN coverage, owner + remediation. | Independent inventory and sensor tests. |
+| CRM `PRIVATE` downgraded to INTERNAL | Exact field/source/version rule + downgrade denial. | Synthetic phone/token tests and role denial. |
+| Billing `KEEP` ambiguous | Review retention/hold authority, do not map as a level. | Hold decision refs + destructive actions blocked. |
+| Helpdesk `MASKED` | Treat as output obligation, raw source remains classified. | Network JSON/CSV contains no raw Support value. |
+| Warehouse raw phone | Recipient purpose review and reduce fields/copies. | Finance BI field allowlist + per-copy disposition. |
+| Region B lacks sensors | UNKNOWN coverage, owner + remediation. | Independent inventory and sensor tests. |
 | Kafka `OrderEntity` over-sharing | Versioned minimal event contract, schema gate. | Actual payload keys/negative consumer test. |
-| CRM/ops `INT` collision | Source taxonomy-specific canonical ID. | Different-context fixtures và rule ambiguity test. |
+| CRM/ops `INT` collision | Source taxonomy-specific canonical ID. | Different-context fixtures and rule ambiguity test. |
 | Old backup D0 | Isolated restore; current field restrictions v11. | Deleted synthetic phone absent after D2 and replay. |
-| CI hash fixture | Treat production-derived unless proven safe. | Data provenance/contract; no raw CI path. |
-| Vendor/OAuth still active | Revoke effective access and review copies. | Actual denial tests, not just config toggle. |
+| CI hash fixture | Treat as production-derived unless proven safe. | Data provenance/contract; no raw CI paths. |
+| Vendor/OAuth still active | Revoke effective access and review copies. | Actual denial tests, not just config toggles. |
 | Unknown label X99 | Restrict/review with owner, no Public fallback. | No successful unauthorized read/export. |
 | Rule updated, PEP not | Keep partial, deploy/retest. | Production route/target version evidence. |
 
-**Tiêu chí đạt:** Bài giải thể hiện **đúng ngữ nghĩa nhãn cũ theo source/time/context**, không làm mất category/purpose/retention/hold, không hạ quyền, có test actual output và old snapshot, cùng báo cáo trung thực về **copy và sensor chưa quan sát được**.
+**Acceptance criteria:** Solutions must demonstrate **accurate legacy label semantics per source/time/context**, preserve category/purpose/retention/hold, prevent permission downgrades, test actual outputs and old snapshots, and honestly report **unobservable copies and sensors**.
 
-## 40. Bài tập và câu hỏi tự kiểm tra
+## 40. Exercises and self-check questions
 
-### Bài tập A — phân biệt category với sensitivity
+### Exercise A — distinguishing category from sensitivity
 
-Legacy system dùng `FINANCE` cho invoice, payment reference và card-related secrets. Hãy thiết kế target category/level/controls mà không coi `FINANCE` luôn là một sensitivity duy nhất, không tự suy retention.
+A legacy system uses `FINANCE` for invoices, payment references, and card-related secrets. Design target categories/levels/controls without assuming `FINANCE` always represents a single sensitivity or inferring retention automatically.
 
-### Bài tập B — nhãn trùng chuỗi nhưng khác nguồn
+### Exercise B — identical label string across different sources
 
-CRM có `INT` nghĩa Internal; Ops có `INT` nghĩa Incident. Viết lookup key, source-specific canonicalization và negative tests. Điều gì xảy ra nếu một Kafka event không mang source taxonomy version?
+CRM has `INT` meaning Internal; Ops has `INT` meaning Incident. Write the lookup key, source-specific canonicalization, and negative tests. What happens if a Kafka event lacks a source taxonomy version?
 
-### Bài tập C — downgrade không hợp lệ
+### Exercise C — invalid downgrade
 
-Một quản trị viên map `SENSITIVE` sang `INTERNAL` để giảm alerts. Hãy mô tả approval/authority, minimum evidence, high-risk block, effect on API/DB/exports và cách báo cáo finding.
+An administrator maps `SENSITIVE` to `INTERNAL` to reduce alerts. Describe the approval/authority, minimum evidence, high-risk block, effect on APIs/DBs/exports, and how to report the finding.
 
-### Bài tập D — mapping ở cấp field và bundle
+### Exercise D — field-level vs bundle mapping
 
-Dataset `orders` có `amount_minor`, `delivery_phone`, `invoice_ref` và `support_note`; whole table label cũ là `STAFF`. Hãy thiết kế mapping granularity và purpose permissions mà không tự giữ hoặc xóa mọi field cùng một policy.
+Dataset `orders` has `amount_minor`, `delivery_phone`, `invoice_ref`, and `support_note`; the legacy whole-table label was `STAFF`. Design mapping granularity and purpose permissions without retaining or deleting every field under one policy.
 
-### Bài tập E — bản sao không cùng version
+### Exercise E — copies at mismatched versions
 
-Primary đã có target v8, warehouse vẫn đọc v4, Redis cache chứa raw profile và object export historical không có metadata. Lập lineage, per-target state, PEP tests và reconciliation.
+The primary has target v8, the warehouse still reads v4, Redis cache holds raw profiles, and historical object exports lack metadata. Establish lineage, per-target states, PEP tests, and reconciliation.
 
-### Bài tập F — approved hold và deleted field
+### Exercise F — approved hold and deleted field
 
-Invoice được giữ hợp lệ, contact có approved deletion v11; old snapshot v10 được restore. Viết phân biệt **preserve invoice vs no-serving contact** và invariants cho old replay.
+An invoice is validly held while the contact has approved deletion v11; old snapshot v10 is restored. Write the distinction between **preserving the invoice vs not serving the contact** and invariants for old replays.
 
-### Bài tập G — tài liệu không cấu trúc
+### Exercise G — unstructured documents
 
-Helpdesk nhập PDF/Office với comments và OCR text, label cũ `AGENT_ONLY`. Lập parser coverage, content review, classification confidence/owner và xử lý khi encrypted ZIP không đọc được.
+Helpdesk ingests PDF/Office files with comments and OCR text under legacy label `AGENT_ONLY`. Establish parser coverage, content review, classification confidence/owner, and handling when an encrypted ZIP cannot be read.
 
-### Bài tập H — migration trước khi DLP scanner sẵn sàng
+### Exercise H — migrating before the DLP scanner is ready
 
-Một số nguồn log/CI bị legacy label `DEBUG`; DLP parser chỉ hỗ trợ text, không đọc được HAR/binary. Thiết kế degraded mode/unknown coverage, không tự “đã sạch”.
+Some log/CI sources carry legacy label `DEBUG`; the DLP parser only supports text and cannot read HAR/binary files. Design degraded mode/unknown coverage without falsely claiming "clean."
 
-### Bài tập I — dual-read, dual-write
+### Exercise I — dual-read, dual-write
 
-Trong 30 ngày giả định (không phải yêu cầu chung), hai PEP cũ/mới cùng hoạt động. Tạo ma trận quyết định khi legacy permit nhưng target deny, target permit nhưng legacy đang chưa verified và data category UNKNOWN.
+During a hypothetical 30-day period (not a general requirement), both old and new PEPs operate concurrently. Create a decision matrix when legacy permits but target denies, target permits while legacy is unverified, and data category is UNKNOWN.
 
-### Bài tập J — rollback có an toàn không?
+### Exercise J — is rollback safe?
 
-PEP v8 bị lỗi timeout; team muốn deploy v6 có quyền raw rộng hơn. Xây rollback plan không tái cấp quyền hoặc hồi sinh dữ liệu đã xóa; nêu continuity fallback hợp lệ.
+PEP v8 fails with timeouts; the team wants to deploy v6 with broader raw permissions. Build a rollback plan that neither re-grants permissions nor resurrects deleted data, and specify valid continuity fallbacks.
 
-### Bài tập K — vendor copy và offline download
+### Exercise K — vendor copies and offline downloads
 
-Vendor hứa chuyển tags nhưng không hỗ trợ per-file evidence; partner đã tải ZIP trước cutover. Hãy ghi loại chứng cứ, gaps/owners, contract follow-up và closure status có giới hạn.
+A vendor promises to migrate tags but does not support per-file evidence; a partner already downloaded a ZIP before cutover. Document evidence types, gaps/owners, contract follow-ups, and scoped closure status.
 
-### Bài tập L — dashboard migration
+### Exercise L — migration dashboard
 
-Có 40 source flows, 7 không quan sát được; 90% observed records đã mapped nhưng 4 PEP chưa deployed target controls. Hãy thiết kế KPI có mẫu số đúng và giải thích tại sao không gọi migration 90% complete theo nghĩa bảo vệ dữ liệu.
+Out of 40 source flows, 7 are unobservable; 90% of observed records are mapped, but 4 PEPs have not deployed target controls. Design KPIs with proper denominators and explain why the migration cannot be called 90% complete for data protection.
 
-### Câu hỏi nhanh
+### Quick check questions
 
-1. Legacy label mapping khác đổi tên enum như thế nào?
-2. Vì sao cùng chuỗi `PRIVATE` có thể map khác nhau giữa CRM và Helpdesk?
-3. Cần những thông tin nào trong lookup key ngoài text label?
-4. Source taxonomy version ảnh hưởng event lịch sử ra sao?
-5. Classification level khác category, purpose và retention ở điểm nào?
-6. `MASKED` có phải sensitivity level không?
-7. `KEEP` có tự chứng minh legal hold không?
-8. Tại sao không dùng `MAX(level)` để quyết mọi chính sách?
-9. Những trường hợp nào cần manual adjudication?
-10. Mức độ tin cậy của ML/DLP label so với approved steward decision?
-11. Vì sao canonicalization có thể tạo collision?
-12. Khi nào `01` khác `1` trong legacy taxonomy?
-13. Một rule many-to-one có thể mất thông tin nào?
-14. Khi target có category nhưng source chỉ có level, phải làm gì?
-15. Mapping approve có đồng nghĩa PEP đang chạy đúng không?
-16. Vì sao API DTO/serialized output cần test riêng?
-17. RLS có tự mask phone trong row được phép không?
-18. Kafka consumer cũ có thể nhận raw field qua cách nào?
-19. Source label migration có làm vendor copy tự thay đổi không?
-20. Lý do cần outbox và per-copy application state?
-21. Event trễ nên chọn mapping version theo thời điểm nào?
-22. Vì sao last-write-wins theo arrival time không đủ?
-23. Backup v10 phục hồi sau deletion v11 phải làm gì?
-24. Retained snapshot có tự được serve raw vào API không?
-25. Tại sao không dùng CI raw customer dump để test mapping?
-26. Một source missing label có nên default Public không?
-27. Tình huống nào được coi confirmed exposure thay vì blocked attempt?
-28. Zero DLP findings có chứng minh migration an toàn không?
-29. Một vendor certificate đủ chứng minh mọi offline copies đã xóa không?
-30. Khi rollback PEP, vì sao không mở lại broad access?
-31. KPI nào cần denominator theo sources/versions/copies?
-32. Có nên xóa historical legacy label evidence ngay khi target tag được ghi không?
-33. Trường nào cần bảo vệ trong mapping audit?
-34. Khi policy registry down, high-risk export fallback ra sao?
-35. Nêu 10 negative tests cho mapping có version và context.
+1. How does legacy label mapping differ from renaming an enum?
+2. Why might the same string `PRIVATE` map differently between CRM and Helpdesk?
+3. What information is needed in a lookup key beyond the label text?
+4. How does the source taxonomy version affect historical events?
+5. How do classification level, category, purpose, and retention differ?
+6. Is `MASKED` a sensitivity level?
+7. Does `KEEP` automatically prove a legal hold?
+8. Why not use `MAX(level)` to decide every policy?
+9. Which situations require manual adjudication?
+10. How does ML/DLP label confidence compare with an approved steward decision?
+11. Why can canonicalization cause collisions?
+12. When does `01` differ from `1` in a legacy taxonomy?
+13. What information can a many-to-one rule lose?
+14. When the target requires a category but the source only has a level, what must be done?
+15. Does mapping approval mean PEPs are enforcing correctly?
+16. Why must API DTOs/serialized outputs be tested separately?
+17. Does RLS automatically mask a phone number in an authorized row?
+18. How can a legacy Kafka consumer still receive raw fields?
+19. Does migrating source labels automatically update vendor copies?
+20. Why are an outbox and per-copy application states needed?
+21. Which timestamp determines the mapping version for a late event?
+22. Why is last-write-wins by arrival time insufficient?
+23. What must happen when backup v10 is restored after deletion v11?
+24. Can a retained snapshot automatically serve raw data through the API?
+25. Why should raw customer dumps in CI not be used to test mapping?
+26. Should a source missing a label default to Public?
+27. When is a finding considered confirmed exposure rather than a blocked attempt?
+28. Do zero DLP findings prove a migration is safe?
+29. Is a vendor certificate sufficient proof that all offline copies are deleted?
+30. When rolling back a PEP, why must broad access not be reopened?
+31. Which KPIs require denominators across sources/versions/copies?
+32. Should historical legacy label evidence be deleted as soon as target tags are written?
+33. Which fields require protection in mapping audits?
+34. When the policy registry is down, how should high-risk exports fall back?
+35. List 10 negative tests for versioned, context-aware mapping.
 
-**Mẫu tư duy:** Với mỗi legacy label, trả lời **source/taxonomy version – asset/field/schema/tenant/time – ngữ nghĩa và issuer – target sensitivity/category – purpose/recipient/retention/hold – rule/approval – actual PEP – copy lineage – evidence/coverage – residual owner**.
+**Mental template:** For each legacy label, answer: **source/taxonomy version – asset/field/schema/tenant/time – semantics and issuer – target sensitivity/category – purpose/recipient/retention/hold – rule/approval – actual PEP – copy lineage – evidence/coverage – residual owner**.
 
-## 41. Anti-pattern thường gặp ở legacy label migration
+## 41. Common anti-patterns in legacy label migration
 
-**“Đổi `PRIVATE` thành `INTERNAL` một lần bằng SQL.”** Same label string có thể nhiều nghĩa; câu lệnh thiếu source/version/field.
+**"Replace `PRIVATE` with `INTERNAL` in one SQL statement."** Identical label strings carry multiple meanings; the statement lacks source/version/field context.
 
-**“Đếm rows updated để báo compliance.”** Không chứng minh field category, rights, copies hay PEP effective.
+**"Count updated rows to report compliance."** Proves neither field categories, rights, copies, nor PEP effectiveness.
 
-**“Nhãn được lưu trong database là authoritative.”** User-supplied/vendor tags có thể spoof, cần provenance.
+**"Labels stored in the database are authoritative."** User-supplied or vendor tags can be spoofed and require provenance.
 
-**“Unknown thì map Public cho khỏi lỗi.”** Silent downgrade tạo violation.
+**"Map Unknown to Public to avoid errors."** Silent downgrades cause violations.
 
-**“Nhãn mới có sensitivity là đủ; bỏ category/hold.”** Mất purpose, retention và evidence nghĩa vụ.
+**"Having sensitivity in the new label is enough; drop category/hold."** Loses purpose, retention, and obligation evidence.
 
-**“Một taxonomy có mọi label xếp thứ tự bằng level.”** Category và obligations có thể không so sánh được.
+**"A taxonomy can order every label by level."** Categories and obligations may be incomparable.
 
-**“Cứ lấy nhãn cuối cùng đã ghi.”** Arrival time không đại diện semantics/approval/version.
+**"Always take the last written label."** Arrival time does not represent semantics, approval, or version.
 
-**“Source tag `MASKED` nghĩa raw data an toàn.”** UI che không làm raw DB/event bớt nhạy cảm.
+**"Source tag `MASKED` means raw data is safe."** UI masking does not make raw DBs or events less sensitive.
 
-**“`KEEP` nghĩa giữ mãi.”** Legal/security hold cần authority, scope và review.
+**"`KEEP` means keep forever."** Legal/security holds require authority, scope, and review.
 
-**“Hash email đã biến mọi fixture thành Public.”** Re-identification/linkage vẫn có thể.
+**"Hashing emails makes every fixture Public."** Re-identification and linkage remain possible.
 
-**“Một PDF label là Public thì hidden sheets/attachments đều Public.”** Mixed/embedded content cần review.
+**"A PDF labeled Public means hidden sheets/attachments are Public."** Mixed/embedded content requires review.
 
-**“No regex hit nghĩa đã kiểm hết tài liệu.”** Encrypted/binary/unsupported content tạo coverage gap.
+**"No regex hit means the entire document was checked."** Encrypted/binary/unsupported content creates coverage gaps.
 
-**“Mapping đã chạy là mọi downstream copy đã cập nhật.”** Replica/cache/search/warehouse/SaaS/DR còn phải reconcile.
+**"Once mapping runs, all downstream copies are updated."** Replicas/caches/search/warehouse/SaaS/DR still need reconciliation.
 
-**“Tag Restricted trên object tự revoke public ACL.”** Metadata không tự là effective IAM.
+**"Tagging an object Restricted automatically revokes a public ACL."** Metadata is not effective IAM.
 
-**“Mã hóa file thì không cần source classification.”** Còn key access, purpose, retention.
+**"Encrypted files do not need source classification."** Key access, purpose, and retention still apply.
 
-**“Broker topic ACL thay được field-level contracts.”** Consumer vẫn có thể nhận raw full entity.
+**"Broker topic ACLs replace field-level contracts."** Consumers can still receive raw full entities.
 
-**“Dual-read fallback luôn dùng label ít restrictive hơn để tránh lỗi.”** Mở quyền trái target policy.
+**"Dual-read fallback always picks the less restrictive label to prevent errors."** Opens permissions against target policy.
 
-**“Exception có thể duyệt sau hành động để xóa incident.”** Không xóa historical violation.
+**"Exceptions can be approved post-incident to erase an incident."** Does not erase historical violations.
 
-**“Developer tự approve downgrade để vượt deadline.”** Vi phạm SoD và auditability.
+**"Developers self-approve downgrades to hit deadlines."** Violates SoD and auditability.
 
-**“Không cần giữ history của legacy semantics.”** Restore/replay old events không còn biết cách giải nghĩa.
+**"No need to keep history of legacy semantics."** Restoring/replaying old events loses interpretation context.
 
-**“Giữ toàn raw label values trong SIEM để debug.”** Tạo kho PII mới, raw tags có thể chứa thông tin cá nhân.
+**"Keep full raw label values in SIEM for debugging."** Creates a new PII store since raw tags may contain personal info.
 
-**“Raw customer backup trong CI giúp test migration chính xác.”** Tạo uncontrolled copy, thiếu purpose/authority.
+**"Raw customer backups in CI test mapping accurately."** Creates uncontrolled copies lacking purpose/authority.
 
-**“Đã sửa PR là PEP production tự sửa.”** Cần deploy/version/readback và negative tests.
+**"PR merged means production PEPs are fixed."** Deployment, version readback, and negative tests are needed.
 
-**“Có thể xóa invoice vì phone đã được delete.”** Retention/hold theo record/field type khác nhau.
+**"Delete the invoice because the phone was deleted."** Retention/holds differ by record/field type.
 
-**“Backup immutable nên được phục vụ raw deleted contact.”** Phải áp current restrictions trước serving.
+**"The backup is immutable so it can serve raw deleted contacts."** Current restrictions must apply before serving.
 
-**“Delete API 202 là all copies erased.”** Pending request khác verified target state.
+**"Delete API 202 means all copies erased."** Pending requests differ from verified target states.
 
-**“Zero alerts là tất cả nhãn đúng.”** Sensor/region/parser gap có thể làm monitoring mù.
+**"Zero alerts means all labels are right."** Sensor/region/parser gaps can blind monitoring.
 
-**“Certificate vendor đủ xác minh toàn bộ subprocessors.”** Evidence grade/scope/exclusions cần rõ.
+**"A vendor certificate verifies all subprocessors."** Evidence grade, scope, and exclusions must be explicit.
 
-**“Link hết hạn tức file đối tác đã tải cũng bị xóa.”** Offline copies còn lifecycle riêng.
+**"Link expired means the partner's downloaded file was deleted."** Offline copies follow their own lifecycle.
 
-**“Rollback bằng deploy old app và old IAM nguyên trạng.”** Có thể tái cấp raw access và hồi sinh dữ liệu đã xóa.
+**"Roll back by deploying the old app and old IAM as-is."** Can re-grant raw access and resurrect deleted data.
 
-**“Đóng case khi số unmapped còn 0, bất kể unknown sources.”** Coverage và actual security verification cũng là điều kiện.
+**"Close the case when unmapped count reaches 0, regardless of unknown sources."** Coverage and actual security verification are also required.
 
-## 42. Checklist triển khai Legacy label mapping
+## 42. Legacy label mapping implementation checklist
 
-- [ ] Nêu rõ scope migration, mục tiêu bảo vệ dữ liệu và nguồn phê duyệt target taxonomy.
-- [ ] Source inventory có owner, system, taxonomy version, data categories/field paths và language aliases.
-- [ ] Cung cấp meaning lịch sử của từng label theo source/time, không chỉ chuỗi text.
-- [ ] Phân biệt sensitivity/category/purpose/retention/hold/output obligation/lifecycle state.
-- [ ] Có source provenance và trust hierarchy; không tin user-provided label làm authority.
-- [ ] Legacy raw label evidence lưu có quyền/retention, không đính customer values vào SIEM.
-- [ ] Canonicalization source-specific có Unicode/case/leading-zero/collision tests.
-- [ ] Mapping key gồm source/taxonomy version/asset/field/schema/tenant/context khi cần.
-- [ ] One-to-one exact cases có semantic approval/evidence.
-- [ ] Many-to-one merges không làm mất subtype cần cho retention/recipient.
-- [ ] One-to-many split có category/purpose/controls đầy đủ, không tự suy thông tin thiếu.
-- [ ] Conflict/unknown/unsupported có state REVIEW/UNKNOWN và owner, không Public fallback.
-- [ ] Unapproved downgrade/hard-deny removal bị chặn hoặc yêu cầu independent approval.
-- [ ] Current deletion/restriction/hold có precedence; không bị overwritten bởi old label.
-- [ ] Role RACI/SoD giữa legacy owner, steward, security, privacy/records, engineer, auditor.
-- [ ] Rule/version/approval, effective time và original evidence được lưu để replay/audit.
-- [ ] Policy manifest chỉ chứa approved opaque refs, không full customer records.
-- [ ] Decision registry tách `MAPPED` khỏi `PEP_APPLIED` và `VERIFIED_IN_SCOPE`.
-- [ ] Có transactional outbox/idempotency và per-copy propagation reconciliation.
-- [ ] Source version/watermark chống stale batch ghi đè live writes.
-- [ ] Phân biệt event time với ingestion time cho historical mapping.
-- [ ] API/DB/ABAC/RLS/column grants/masking kiểm effective permissions sau chuyển.
-- [ ] Finance/Support/Shipping role/tenant/field/recipient negative tests có scope.
-- [ ] Event producers dùng approved field projection, không full ORM entity.
-- [ ] Schema evolution/nested JSON/protobuf/CSV/Office hidden fields được review.
-- [ ] Old DLQ/CDC/replay vẫn interpret bằng source version và apply current restrictions.
-- [ ] Warehouse/search/cache/vector có lineage, controls và target copy status riêng.
-- [ ] DLP/ML scanning có bounded access, FP/FN evaluation và coverage gap.
-- [ ] Telemetry/CI/report không lưu raw PII/credential, không high-cardinality subject labels.
-- [ ] Synthetic-first tests, không dùng production backup trong shared CI.
-- [ ] Backup/DR restore áp current target policy, IAM và deletion ledger trước serving.
-- [ ] Retention/hold theo record/field type, không map `KEEP` thành infinite hold.
-- [ ] Không xóa invoice/evidence chỉ vì contact đã hết purpose.
-- [ ] Object versions/replicas/region B/vaults có per-target state và unknown owners.
-- [ ] Vendor/subprocessor/SaaS classification mapping có contract/region/retention review.
-- [ ] OAuth/SSO/webhook/ETL offboarding có actual access/ingestion checks.
-- [ ] Shadow phase không cấp thêm quyền và có metrics semantic conflicts.
-- [ ] Dual phase giữ legacy protections cho tới khi new PEP verified.
-- [ ] Canary rollout có stop conditions cho unauthorized delivery/downgrade/control drift.
-- [ ] Rollback không mở legacy broad IAM hoặc hồi sinh deleted data.
-- [ ] Temporary exceptions có owner/SoD/expiry và post-use review.
-- [ ] Dashboard tách mapping decisions, PEP controls, copies và unknown coverage.
-- [ ] Mẫu số bao gồm known eligible sources/versions/fields/copies/regions/vendors.
-- [ ] Provider acknowledgments/contractual attestations không được gọi global erasure proof.
-- [ ] Incident runbook phân biệt blocked attempt, exposure, policy drift và missing sensor.
-- [ ] Finding closure cần actual production PEP tests và reconciled copies.
-- [ ] Historical taxonomy/version evidence được giữ đúng purpose để giải thích old backups.
-- [ ] Không tự chạy STEP 6/refactor chuyên môn; STEP_4 chỉ viết và xác minh file kỹ thuật.
+- [ ] State migration scope, data protection goals, and target taxonomy approval authority.
+- [ ] Source inventory includes owner, system, taxonomy version, data categories/field paths, and language aliases.
+- [ ] Provide historical meaning of each label by source/time, not just raw strings.
+- [ ] Separate sensitivity/category/purpose/retention/hold/output obligation/lifecycle state.
+- [ ] Establish source provenance and trust hierarchy; never trust user-provided labels as authority.
+- [ ] Store legacy raw label evidence with access/retention controls; do not attach customer values to SIEM.
+- [ ] Source-specific canonicalization has Unicode/case/leading-zero/collision tests.
+- [ ] Mapping key includes source/taxonomy version/asset/field/schema/tenant/context as needed.
+- [ ] Exact one-to-one cases have semantic approval/evidence.
+- [ ] Many-to-one merges do not lose subtypes needed for retention/recipients.
+- [ ] One-to-many splits carry complete category/purpose/controls without guessing missing facts.
+- [ ] Conflicts/unknowns/unsupported items carry REVIEW/UNKNOWN state and owner, no Public fallback.
+- [ ] Unapproved downgrades/hard-deny removals are blocked or require independent approval.
+- [ ] Current deletions/restrictions/holds take precedence and cannot be overwritten by old labels.
+- [ ] RACI/SoD defined across legacy owner, steward, security, privacy/records, engineer, and auditor.
+- [ ] Rule/version/approval, effective time, and original evidence are preserved for replay/audit.
+- [ ] Policy manifests contain only approved opaque refs, never full customer records.
+- [ ] Decision registry separates `MAPPED` from `PEP_APPLIED` and `VERIFIED_IN_SCOPE`.
+- [ ] Transactional outbox/idempotency and per-copy propagation reconciliation exist.
+- [ ] Source version/watermark guards prevent stale batches from overwriting live writes.
+- [ ] Event time and ingestion time are distinguished for historical mapping.
+- [ ] API/DB/ABAC/RLS/column grants/masking verify effective permissions post-migration.
+- [ ] Finance/Support/Shipping role/tenant/field/recipient negative tests are scoped.
+- [ ] Event producers use approved field projections, not full ORM entities.
+- [ ] Schema evolution/nested JSON/protobuf/CSV/Office hidden fields are reviewed.
+- [ ] Old DLQs/CDC/replays still interpret via source version and apply current restrictions.
+- [ ] Warehouse/search/cache/vector stores have lineage, controls, and separate target copy statuses.
+- [ ] DLP/ML scanning has bounded access, FP/FN evaluation, and coverage gaps tracked.
+- [ ] Telemetry/CI/reports do not store raw PII/credentials or high-cardinality subject labels.
+- [ ] Synthetic-first testing; never place production backups into shared CI.
+- [ ] Backup/DR restores apply current target policy, IAM, and deletion ledger before serving.
+- [ ] Retention/holds follow record/field type; do not map `KEEP` to infinite hold.
+- [ ] Do not delete invoices/evidence merely because contact purpose expired.
+- [ ] Object versions/replicas/Region B/vaults carry per-target states and unknown owners.
+- [ ] Vendor/subprocessor/SaaS classification mappings have contract/region/retention reviews.
+- [ ] OAuth/SSO/webhook/ETL offboarding includes actual access/ingestion checks.
+- [ ] Shadow phase grants no new permissions and tracks semantic conflict metrics.
+- [ ] Dual phase preserves legacy protections until new PEPs are verified.
+- [ ] Canary rollout has stop conditions for unauthorized delivery/downgrade/control drift.
+- [ ] Rollback never reopens legacy broad IAM or resurrects deleted data.
+- [ ] Temporary exceptions have owner/SoD/expiry and post-use reviews.
+- [ ] Dashboards separate mapping decisions, PEP controls, copies, and unknown coverage.
+- [ ] Denominators include known eligible sources/versions/fields/copies/regions/vendors.
+- [ ] Provider acknowledgments/contractual attestations are not called global erasure proofs.
+- [ ] Incident runbook distinguishes blocked attempts, exposures, policy drift, and missing sensors.
+- [ ] Finding closure requires actual production PEP tests and reconciled copies.
+- [ ] Historical taxonomy/version evidence is retained within purpose to interpret old backups.
+- [ ] Do not run STEP 6/domain refactoring autonomously; STEP_4 only authors and verifies technical files.
 
-## 43. Tổng kết
+## 43. Summary
 
-**Legacy label mapping** là một phép **dịch ngữ nghĩa có quản trị và kiểm chứng**, chứ không phải đổi chuỗi/enum trong database. Một nhãn cũ cần được giải nghĩa theo **nguồn, taxonomy version, field/schema, tenant, thời điểm, provenance và xử lý thực tế**. Kết quả phải thể hiện không chỉ **mức nhạy cảm** mà cả **loại dữ liệu, mục đích, quyền truy cập/chia sẻ, retention/hold và nghĩa vụ với từng bản sao**.
+**Legacy label mapping** is an **auditable, governed semantic translation**, not a database string or enum swap. A legacy label must be interpreted by **source, taxonomy version, field/schema, tenant, point in time, provenance, and actual processing**. Outcomes must express not only **sensitivity level**, but also **data category, purpose, access/sharing rights, retention/holds, and obligations for every copy**.
 
-**Triển khai đúng** cần mapping rule/approval versions, fallback an toàn cho UNKNOWN/CONFLICT, kiểm soát quyền trong giai đoạn dual-read/dual-write, transactional outbox, per-target propagation và effective negative tests tại API/DB/event/export/warehouse/restore. Một nhãn target được ghi thành công chưa chứng minh người dùng trái quyền không còn đọc được dữ liệu, và rollback không được phục hồi grants cũ hoặc làm sống lại deleted contact từ snapshot.
+**Proper implementation** requires versioned mapping rules/approvals, safe fallbacks for UNKNOWN/CONFLICT, permission controls during dual-read/dual-write, transactional outboxes, per-target propagation, and effective negative tests across APIs/DBs/events/exports/warehouses/restores. Writing a target label does not prove unauthorized users can no longer read the data, and rollback must never restore legacy grants or resurrect deleted contacts from snapshots.
 
-**Tiêu chí cuối không phải “100% labels renamed”**, mà là **ngữ nghĩa phân loại đúng và có thể truy vết, không hạ bảo vệ ngoài authority, không làm mất purpose/retention/hold/deletion, các điểm thực thi và bản sao được kiểm trong phạm vi đã công bố, còn mọi vùng thiếu evidence đều có trạng thái UNKNOWN, owner và kế hoạch xử lý rõ ràng**.
-
-
-
-
-
-
-
-
-
+**The final criterion is not "100% labels renamed,"** but **accurate and traceable classification semantics, no unauthorized protection downgrades, no loss of purpose/retention/hold/deletion, enforcement points and copies verified within declared scope, and every unverified gap tracked with an UNKNOWN state, owner, and remediation plan**.

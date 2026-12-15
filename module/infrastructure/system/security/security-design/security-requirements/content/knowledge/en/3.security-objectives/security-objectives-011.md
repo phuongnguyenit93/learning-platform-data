@@ -1,365 +1,365 @@
 # Fail secure
 
-## 1. Fail secure là gì?
+## 1. What is Fail secure?
 
-**Fail secure** là nguyên tắc yêu cầu hệ thống duy trì các điều kiện bảo vệ đã xác định khi một thành phần, phụ thuộc hoặc bước xử lý bị lỗi. Lỗi không được tự biến thành quyền truy cập, làm mất ranh giới dữ liệu hoặc cho phép hoàn tất hành động nhạy cảm ngoài chính sách.
+**Fail secure** is the principle requiring a system to preserve defined protective conditions when a component, dependency, or processing step fails. Failures must not turn into access permissions, break data boundaries, or allow sensitive actions to complete outside policy.
 
-Ví dụ, một API phải kiểm tra quyền trước khi cấp quyền đọc tài liệu. Nếu dịch vụ phân quyền không phản hồi, API chưa có căn cứ để cho phép cấp quyền. Hành vi fail secure trong tình huống đó là không thực hiện việc cấp quyền, đồng thời phản hồi và ghi nhận lỗi theo hợp đồng. Việc người dùng đã đăng nhập không thay thế quyết định còn thiếu.
+For example, an API must check permissions before granting document read access. If the authorization service fails to respond, the API lacks basis to permit access. Fail-secure behavior in that situation is refraining from granting access while returning and recording the error per contract. The fact that the user is logged in does not replace the missing decision.
 
-Trạng thái bảo vệ phải được xác định cho từng hành động. Với đọc tài liệu, đó có thể là không trả nội dung khi chưa xác lập được quyền. Với tác vụ xuất dữ liệu, đó có thể là giữ tệp ở vùng riêng tư và chưa công bố. Với thay đổi quyền, đó có thể là không ghi thay đổi mới khi điều kiện phê duyệt chưa được xác minh.
+Protective states must be defined per action. For reading documents, that may mean returning no content when permissions are not established. For data export jobs, that may mean keeping files in a private area unpublished. For permission changes, that may mean writing no new change when approval conditions remain unverified.
 
-Fail secure không đòi hỏi mọi lỗi đều làm toàn bộ hệ thống dừng. Các chức năng vẫn có thể hoạt động trong phạm vi an toàn đã được thiết kế, chẳng hạn tiếp tục phục vụ nội dung công khai từ nguồn đã được phê duyệt trong khi tạm ngừng chia sẻ tài liệu riêng tư.
+Fail secure does not require every failure to halt the entire system. Functions may keep operating within designed safe boundaries, such as continuing to serve public content from approved sources while temporarily pausing private document sharing.
 
-Nguyên tắc này chỉ trở thành yêu cầu bảo mật có ích khi trả lời được: **lỗi nào, tác động lên hành động nào, trạng thái bảo vệ là gì, điều gì bị cấm và làm sao kiểm chứng?**
+This principle becomes a useful security requirement only when answering: **which failure, impacting which action, what protective state applies, what is prohibited, and how is it verified?**
 
-## 2. Phân biệt các khái niệm gần nhau
+## 2. Distinguishing related concepts
 
-| Khái niệm | Ý nghĩa trong thiết kế yêu cầu | Ví dụ |
+| Concept | Meaning in requirements design | Example |
 |---|---|---|
-| Fail open | Lỗi dẫn đến cho phép hoặc duy trì khả năng đi qua một kiểm soát vốn đang cần được đánh giá. | Không gọi được dịch vụ quyền thì tự cho phép đọc tài liệu. |
-| Fail closed | Khi không đáp ứng điều kiện kiểm soát, đóng hoặc từ chối đường truy cập được bảo vệ. | Không có quyết định quyền hợp lệ thì không trả dữ liệu. |
-| Fail secure | Duy trì các bất biến bảo mật cần thiết dưới những lỗi thuộc phạm vi. | Không đọc trái phép, không công bố tệp chưa đủ điều kiện, không mở lại quyền cũ khi phục hồi. |
-| Fail-safe defaults | Trạng thái mặc định dựa trên điều kiện cho phép rõ ràng, thay vì mặc định được phép nếu chưa thấy điều cấm. | Chưa có chính sách cho hành động mới thì không tự cấp quyền. |
-| Graceful degradation — suy giảm có kiểm soát | Tiếp tục một phần chức năng với giới hạn đã đặc tả khi phụ thuộc bị lỗi. | Tạm ngừng xuất hàng loạt nhưng vẫn cho tra cứu dữ liệu mà quyền còn được xác định hợp lệ. |
-| Fail safe trong bối cảnh an toàn | Chuyển về trạng thái giảm nguy cơ gây hại theo mục tiêu an toàn đang xét. | Một hệ thống vật lý cần phân tích trạng thái an toàn cho con người khi mất điện. |
+| Fail open | Failure leads to allowing or preserving passage past a control that needed evaluation. | Failing to reach the permission service results in allowing document reads. |
+| Fail closed | When control conditions are unmet, close or deny the protected access path. | Lacking a valid permission decision results in returning no data. |
+| Fail secure | Maintain required security invariants under in-scope failures. | No unauthorized reads, no publishing ineligible files, no reopening old permissions on restore. |
+| Fail-safe defaults | Default state based on explicit allow conditions, rather than allowing by default unless forbidden. | No policy exists for a new action so permissions are not auto-granted. |
+| Graceful degradation | Continue partial functionality within specified bounds when dependencies fail. | Pause bulk exports while still permitting lookups where permissions remain validly determinable. |
+| Fail safe in safety contexts | Transition to a state reducing physical harm risk per safety objectives. | A physical system must analyze human-safe states during power loss. |
 
-Các thuật ngữ fail secure và fail closed có thể được dùng gần nghĩa trong một số tài liệu. Trong đặc tả dự án, hành vi cụ thể quan trọng hơn nhãn gọi: đóng đường nào, giữ trạng thái gì, dữ liệu nào không được trả và điều kiện nào cho phép hoạt động trở lại.
+The terms fail secure and fail closed may be used nearly synonymously in some literature. In project specifications, concrete behavior matters more than labels: which path closes, what state is held, which data must not return, and which conditions allow resuming operation.
 
-Bảo mật thông tin và an toàn vật lý có thể có mục tiêu khác nhau. Không nên áp một quy tắc “luôn khóa mọi thứ khi lỗi” cho mọi loại hệ thống. Cần phân tích tài sản, tác động và nghĩa vụ bảo vệ trong bối cảnh thực tế.
+Information security and physical safety can have differing goals. Do not apply a blanket rule "always lock everything on failure" to every system type. Analyze assets, impacts, and protective obligations in real context.
 
-### 2.1. Từ chối quyền khác với không đánh giá được quyền
+### 2.1. Denying permission differs from being unable to evaluate permission
 
-Nên phân biệt ít nhất ba kết quả:
+Distinguish at least three outcomes:
 
 ```text
-ALLOW        Có căn cứ hợp lệ để cho phép trong phạm vi đã xác định.
-DENY         Chính sách đã được đánh giá và không cho phép.
-UNAVAILABLE  Chưa đánh giá được hoặc không có kết quả đáng tin.
+ALLOW        Valid basis exists to permit within defined scope.
+DENY         Policy was evaluated and does not permit.
+UNAVAILABLE  Not yet evaluated or no trustworthy result available.
 ```
 
-Với một thao tác nhạy cảm, DENY và UNAVAILABLE đều không tạo ra quyền thực hiện, nhưng có thể dẫn tới phản hồi, retry và cảnh báo khác nhau. Lỗi phụ thuộc không nên bị ghi nhận sai thành kết luận chắc chắn rằng người dùng không có quyền.
+For a sensitive operation, neither DENY nor UNAVAILABLE grants execution rights, yet they may yield different responses, retries, and alerts. Dependency failures should not be inaccurately recorded as definitive conclusions that the user lacks permission.
 
-Nếu chỉ dùng một giá trị Boolean và xử lý ngoại lệ bằng cách trả `true`, hệ thống đã biến lỗi thành cho phép. Ngay cả khi lựa chọn Boolean, thiết kế vẫn phải bảo toàn ngữ nghĩa lỗi và tránh giá trị mặc định có thể mở quyền.
+Using only a Boolean and returning `true` on exceptions turns failures into allowances. Even when choosing Booleans, design must preserve error semantics and avoid default values that could open permissions.
 
-## 3. Bối cảnh xuyên suốt: chia sẻ và xuất tài liệu nhiều tenant
+## 3. End-to-end context: multi-tenant document sharing and export
 
-Giả sử một dịch vụ quản lý tài liệu phục vụ nhiều tổ chức. Mỗi tổ chức là một **tenant**, có người dùng, tài liệu và quyền riêng. Các luồng nhạy cảm gồm đọc tài liệu, cấp quyền chia sẻ, thu hồi quyền, tạo tệp xuất và tải tệp xuất.
+Suppose a document management service serves multiple organizations. Each organization is a **tenant**, with its own users, documents, and permissions. Sensitive flows include reading documents, granting sharing permissions, revoking permissions, generating export files, and downloading export files.
 
-Hệ thống có API, cơ chế xác thực, dịch vụ chính sách quyền, cache quyền, hàng đợi tác vụ, worker, kho tài liệu, kho tệp riêng tư, hệ thống kiểm toán và quy trình phục hồi.
+The system comprises APIs, authentication mechanisms, a permission-policy service, permission caches, job queues, workers, a document store, a private file store, an audit system, and recovery procedures.
 
-Các bất biến cần duy trì trong ví dụ:
+Invariants to maintain in the example:
 
-1. Không trả tài liệu hoặc metadata được bảo vệ nếu chưa có căn cứ cho phép đúng chủ thể, hành động, tài nguyên và tenant.
-2. Không cấp thêm quyền khi danh tính, quyền giao quyền hoặc điều kiện phê duyệt chưa được xác minh.
-3. Không công bố tệp xuất ngoài phạm vi được phép, kể cả khi tác vụ bị lỗi hoặc bị gửi lại.
-4. Không thay mã hóa bằng lưu hoặc truyền bản rõ chỉ vì cơ chế bảo vệ dữ liệu không dùng được.
-5. Không báo thay đổi thành công nếu trạng thái thực tế và bằng chứng bắt buộc chưa đáp ứng hợp đồng.
-6. Không mở lại truy cập nhạy cảm sau phục hồi khi quyền và trạng thái cần thiết chưa được đối chiếu.
+1. Never return protected documents or metadata without valid allow basis matching the exact principal, action, resource, and tenant.
+2. Never grant additional permissions when identity, delegation rights, or approval conditions remain unverified.
+3. Never publish export files outside permitted scope, including when jobs fail or are resent.
+4. Never replace encryption with storing or transmitting plaintext merely because data-protection mechanisms are unavailable.
+5. Never report changes successful if actual state and mandatory evidence do not meet contract.
+6. Never reopen sensitive access after recovery before permissions and required states are reconciled.
 
-Các bất biến này là điểm xuất phát. Cần tiếp tục xác định loại lỗi, thời điểm lỗi và nghĩa vụ của từng thành phần để biết thiết kế có thực sự duy trì được chúng hay không.
+These invariants are a starting point. Continue identifying failure types, failure timings, and each component's obligations to know whether the design truly preserves them.
 
-## 4. Xây dựng mô hình lỗi trước khi chọn phản ứng
+## 4. Building a failure model before choosing responses
 
-### 4.1. Lỗi không chỉ là timeout
+### 4.1. Failures are not just timeouts
 
-Một phụ thuộc có thể phản hồi nhanh nhưng trả dữ liệu không thể tin cậy. Một quyết định quyền có thể hợp lệ về cấu trúc nhưng đã hết hạn hoặc áp dụng cho tài nguyên khác. Một thành phần có thể chỉ hoạt động một phần, khiến trạng thái giữa các nơi mâu thuẫn.
+A dependency may respond fast yet return untrustworthy data. A permission decision may be structurally valid yet expired or meant for another resource. A component may operate only partially, causing state conflicts across locations.
 
-| Nhóm lỗi | Ví dụ | Câu hỏi bảo mật cần đặt |
+| Failure group | Example | Security question to ask |
 |---|---|---|
-| Không có phản hồi | Dịch vụ quyền timeout, kho khóa không truy cập được. | Có căn cứ cho phép còn hợp lệ không? Nếu không, hành động nào phải dừng? |
-| Phản hồi không hợp lệ | Thiếu trường, sai định dạng, không xác minh được nguồn. | Có đang dùng giá trị mặc định hoặc bỏ qua bước xác minh không? |
-| Dữ liệu cũ | Cache quyền chưa phản ánh thu hồi; bản sao phục hồi có thành viên cũ. | Độ cũ tối đa được phép là bao nhiêu, với hành động nào? |
-| Trạng thái không nhất quán | Giao dịch quyền đã ghi nhưng phản hồi bị mất; tệp đã lưu nhưng hồ sơ chưa hoàn tất. | Điều gì đã thực sự xảy ra? Có thể gửi lại an toàn không? |
-| Cạn tài nguyên | Hàng đợi, vùng đệm log hoặc ổ lưu tệp đầy. | Có bỏ kiểm tra hoặc bỏ dấu vết để tiếp tục không? |
-| Lỗi cấu hình hoặc triển khai | Chính sách chưa tải được, khóa xác minh sai, chế độ debug mở nhầm. | Trạng thái khởi động và cấu hình thiếu có mở đường truy cập không? |
-| Lỗi thời gian | Đồng hồ lệch, không xác định được hiệu lực token hoặc lần cấp quyền. | Có đủ căn cứ xác định thời hạn còn hợp lệ không? |
-| Lỗi phục hồi | Dữ liệu, quyền, phiên và khóa được khôi phục ở các thời điểm khác nhau. | Có tái kích hoạt quyền hoặc công bố tệp không còn được phép không? |
+| No response | Permission service times out, key store unreachable. | Is there a still-valid allow basis? If not, which actions must stop? |
+| Invalid response | Missing fields, malformed format, unverifiable source. | Are default values used or verification steps skipped? |
+| Stale data | Permission cache has not reflected revocation; restored copy has old members. | What is the maximum permitted staleness, and for which actions? |
+| Inconsistent state | Permission transaction committed yet response lost; file saved yet record incomplete. | What actually happened? Is resending safe? |
+| Resource exhaustion | Queues, log buffers, or file storage full. | Are checks or trails dropped just to continue? |
+| Config or deployment error | Policy failed to load, wrong verification key, debug mode accidentally enabled. | Do startup states and missing configs open access paths? |
+| Time failure | Clock skew, unable to determine token or grant validity. | Is there sufficient basis to verify remaining validity? |
+| Recovery failure | Data, permissions, sessions, and keys restored at different points in time. | Are discontinued permissions reactivated or ineligible files published? |
 
-Mô hình lỗi cần ghi phạm vi: dừng tiến trình, mất một nút, gián đoạn mạng, lỗi vùng lưu trữ hay loại can thiệp nào đang xét. Không thể chứng minh “fail secure với mọi lỗi” bằng vài ca timeout.
+Failure models must state scope: process halt, node loss, network partition, storage failure, or which tampering vector is considered. One cannot prove "fail secure against all failures" with a few timeout tests.
 
-### 4.2. Kiểm tra lỗi ở từng thời điểm của hành động
+### 4.2. Checking failures at each point of an action
 
-Một thao tác thay đổi quyền có thể đi qua:
+A permission-modifying operation may pass through:
 
 ```text
-Nhận yêu cầu
-    -> xác thực
-    -> kiểm tra quyền và điều kiện
-    -> ghi thay đổi cùng bằng chứng bắt buộc
-    -> hoàn tất giao dịch
-    -> trả kết quả
+Receive request
+    -> authenticate
+    -> check permissions and conditions
+    -> write change with mandatory evidence
+    -> complete transaction
+    -> return result
 ```
 
-Lỗi trước khi ghi dữ liệu khác với lỗi sau khi giao dịch đã hoàn tất nhưng trước khi client nhận phản hồi. Trong trường hợp sau, dữ liệu có thể đã thay đổi. Trả một lỗi mạng không tự hoàn tác thay đổi đó.
+Failure before writing data differs from failure after the transaction committed yet before the client receives the response. In the latter case, data may already have changed. Returning a network error does not automatically undo that change.
 
-Vì vậy, cần định nghĩa các trạng thái như chưa thực hiện, đã thành công, thất bại đã xác định và chưa biết kết quả. Trạng thái chưa biết không được tùy tiện biến thành thành công hoặc giả định chắc chắn chưa có tác dụng phụ.
+Therefore, define states such as not executed, succeeded, confirmed failure, and unknown outcome. Unknown states must never arbitrarily become successes or be assumed definitely free of side effects.
 
-## 5. Xác định trạng thái bảo vệ cho từng hành động
+## 5. Defining protective states per action
 
-| Hành động | Điều kiện lỗi | Trạng thái bảo vệ trong ví dụ | Điều phải tránh |
+| Action | Failure condition | Protective state in the example | What must be avoided |
 |---|---|---|---|
-| Đọc tài liệu riêng tư | Không xác minh được danh tính hoặc quyền hợp lệ. | Không trả nội dung và metadata được bảo vệ. | Trả dữ liệu từ cache chỉ vì cache có bản sao. |
-| Cấp quyền chia sẻ | Thiếu kết quả phê duyệt hoặc quyền giao quyền. | Không tạo quyền mới. | Dùng vai trò mặc định có quyền rộng hoặc coi lỗi là đã phê duyệt. |
-| Thu hồi quyền | Đường chuyển log tập trung bị lỗi. | Áp chính sách thu hồi và ghi bằng chứng bền vững đã thiết kế cho tình huống này. | Tự bỏ qua log hoặc tự ngừng mọi thu hồi mà không có quyết định về rủi ro. |
-| Tạo tệp xuất | Quyền thay đổi hoặc đọc dữ liệu lỗi giữa chừng. | Không công bố tệp trái chính sách; bảo vệ tệp tạm và ghi trạng thái đúng. | Cho tải tệp một phần chứa dữ liệu ngoài phạm vi. |
-| Tải kết quả xuất | Không kiểm tra được quyền hiện hành theo hợp đồng. | Không bắt đầu lượt tải mới nếu không có căn cứ hợp lệ. | Cho qua vì người dùng đã từng tạo tác vụ. |
-| Lưu dữ liệu được bảo vệ | Không dùng được khóa hoặc cơ chế mã hóa cần thiết. | Không tự lưu bản rõ để “tạm tiếp tục”. | Hạ cơ chế bảo vệ mà không có chính sách được chấp nhận. |
-| Mở lại sau phục hồi | Chưa xác định được trạng thái quyền hiện hành. | Giữ đường nhạy cảm chưa phục vụ cho đến khi điều kiện bảo vệ được xác nhận. | Tin toàn bộ quyền từ bản sao cũ như quyền hiện hành. |
+| Read private document | Unable to verify valid identity or permission. | Return no protected content or metadata. | Returning cached data merely because the cache holds a copy. |
+| Grant sharing permission | Missing approval result or delegation permission. | Create no new permissions. | Using a broad default role or treating errors as approved. |
+| Revoke permission | Central log pipeline fails. | Enforce revocation policy and write durable evidence designed for this scenario. | Silently dropping logs or halting all revocations without a risk decision. |
+| Generate export file | Permissions change or data reads fail mid-way. | Do not publish files contrary to policy; protect temp files and record accurate state. | Letting users download partial files containing out-of-scope data. |
+| Download export result | Unable to verify current permissions per contract. | Do not start new downloads without valid basis. | Passing through merely because the user once created the job. |
+| Store protected data | Unable to use required keys or encryption mechanism. | Do not silently write plaintext to "keep going temporarily." | Downgrading protection mechanisms without an accepted policy. |
+| Reopen after recovery | Current permission state undetermined. | Keep sensitive paths unserved until protective conditions are confirmed. | Trusting all permissions from old copies as current permissions. |
 
-Không có một phản ứng duy nhất đúng cho mọi hành động. Đọc dữ liệu có thể bị từ chối ngay; tác vụ chưa chạy có thể chờ trong phạm vi đã cho phép; thao tác đã ghi một phần có thể cần đối chiếu hoặc bù trừ. Trong mọi lựa chọn, bất biến bảo mật phải được nêu rõ.
+No single response fits every action. Data reads may be rejected immediately; unstarted jobs may wait within permitted bounds; partially written operations may require reconciliation or compensation. Across all choices, security invariants must be explicit.
 
-### 5.1. Suy giảm có kiểm soát cần điều kiện cho phép rõ ràng
+### 5.1. Controlled degradation requires explicit allow conditions
 
-Giả sử dịch vụ quyền tạm thời không truy cập được. Hệ thống có thể được phép sử dụng một quyết định quyền đã cache nếu quyết định đó vẫn là căn cứ hợp lệ theo chính sách: đúng chủ thể, hành động, tài nguyên, tenant, thời hạn và giới hạn thu hồi.
+Suppose the permission service is temporarily unreachable. The system may be permitted to use a cached permission decision if that decision remains a valid basis per policy: exact principal, action, resource, tenant, expiration, and revocation bounds.
 
-Đây không phải quy tắc “có cache thì cho qua”. Nếu thiếu thông tin để xác định quyết định còn hợp lệ, không thể xem nó là căn cứ cho phép. Hành động cấp quyền hoặc thay cấu hình nhạy cảm cũng có thể bị cấm dùng quyết định cache dù một số thao tác đọc được phép.
+This is not a "if cached, allow" rule. If information needed to confirm the decision remains valid is missing, it cannot serve as an allow basis. Granting permissions or altering sensitive configs may also be prohibited from using cached decisions even if certain reads are permitted.
 
-Chính sách phải ghi giới hạn tuổi dữ liệu, nguồn thời gian, cách vô hiệu hóa và hành vi khi cache thiếu hoặc sai. Đổi sang một bản quyền cũ không giới hạn khi phụ thuộc lỗi là một đường mở quyền, không phải suy giảm đã được kiểm soát.
+Policies must document data age limits, time sources, invalidation methods, and behavior when caches miss or err. Switching to an unbounded stale permission table on dependency failure is a permission-opening path, not controlled degradation.
 
-## 6. Viết yêu cầu fail secure có thể kiểm chứng
+## 6. Writing verifiable fail-secure requirements
 
-Một mẫu yêu cầu có thể dùng là:
-
-```text
-[Mã yêu cầu]
-Với [hành động/tài sản], khi [loại lỗi] xảy ra tại [điểm xử lý],
-hệ thống phải [phản ứng và trạng thái cần duy trì].
-Không được [tiết lộ, thay đổi hoặc vượt quyền bị cấm].
-Kết quả được ghi nhận bằng [trạng thái, sự kiện, mã tương quan].
-Chỉ hoạt động trở lại khi [điều kiện phục hồi].
-Chấp nhận khi [quan sát và phạm vi kiểm chứng].
-```
-
-Cần đặt ngưỡng khi chúng có ý nghĩa, như timeout, độ mới của cache, giới hạn thu hồi, thời hạn tệp tạm hoặc thời gian phát hiện tồn đọng. Các ngưỡng phải dựa trên rủi ro và khả năng của hệ thống; tên nguyên tắc không tự cung cấp một giá trị mặc định.
-
-### FS-01 — Không xác lập được quyền thì không đọc dữ liệu được bảo vệ
-
-> Trước khi trả tài liệu riêng tư, API phải có căn cứ cho phép hợp lệ cho đúng chủ thể, hành động, tenant và tài nguyên. Timeout, phản hồi không xác minh được, thiếu thuộc tính bắt buộc hoặc không xác định được hiệu lực không được chuyển thành cho phép. Khi không có căn cứ hợp lệ khác theo chính sách, API không trả nội dung hoặc metadata được bảo vệ và ghi nhận kết quả theo hợp đồng lỗi.
-
-**Tiêu chí chấp nhận:** mô phỏng các lỗi đã liệt kê, kiểm tra phản hồi, dữ liệu trả về, truy vấn hoặc tác dụng phụ liên quan và sự kiện bảo mật. Phải có ca chủ thể được phép thành công để tránh hệ thống “đạt” chỉ bằng cách từ chối mọi người.
-
-### FS-02 — Không mở rộng quyền khi điều kiện cấp quyền chưa hoàn tất
-
-> Với thao tác cấp quyền, hệ thống chỉ ghi thay đổi khi danh tính, quyền giao quyền, phạm vi người nhận/tài nguyên và điều kiện phê duyệt bắt buộc đều hợp lệ. Nếu một điều kiện chưa đánh giá được, không tạo quyền mới. Không dùng kết quả từ một yêu cầu, tài nguyên hoặc phiên bản chính sách khác làm mặc định cho yêu cầu hiện tại.
-
-**Tiêu chí chấp nhận:** thử thiếu phê duyệt, mất kết nối nguồn quyền, thay tenant, phản hồi sai cấu trúc và gửi lại yêu cầu; không có quyền mới xuất hiện ngoài các trường hợp được cho phép rõ ràng.
-
-### FS-03 — Lỗi cơ chế bảo vệ dữ liệu không tạo đường bản rõ
-
-> Với dữ liệu được yêu cầu mã hóa theo chính sách, lỗi lấy khóa, xác minh cấu hình hoặc khởi tạo cơ chế bảo vệ không được dẫn tới ghi hoặc truyền bản rõ qua đường thay thế. Component phải giữ dữ liệu trong phạm vi được bảo vệ, không hoàn tất bước không đáp ứng điều kiện và xử lý dữ liệu tạm theo chính sách đã định.
-
-**Tiêu chí chấp nhận:** làm phụ thuộc khóa hoặc cấu hình bảo vệ không dùng được; kiểm tra nơi lưu chính, tệp tạm, hàng đợi và log trong phạm vi. Không xuất hiện bản rõ ở đường không được phép; các chức năng không cần dữ liệu đó có thể tiếp tục nếu đáp ứng chính sách riêng.
-
-### FS-04 — Không công bố kết quả xuất chưa đủ điều kiện
-
-> Worker phải thực thi tác vụ trong phạm vi tenant và tài liệu được xác lập bởi hồ sơ có thẩm quyền. Lỗi đọc dữ liệu, quyền không còn đáp ứng theo hợp đồng hoặc thất bại xác minh trước công bố phải giữ kết quả ở trạng thái không tải được. Tệp tạm không được công khai; retry không được mở rộng phạm vi hay công bố một kết quả không còn hợp lệ.
-
-**Tiêu chí chấp nhận:** gây lỗi trước đọc, giữa các bước xử lý, trước lưu trạng thái công bố và khi nhận thông điệp lặp. Đường tải, cache và kho tệp không trả kết quả ngoài điều kiện đã cho phép. Bằng chứng phải phân biệt tệp đã tạo với tệp đã được công bố.
-
-### FS-05 — Lỗi kiểm toán có hành vi đã được chấp nhận theo loại thao tác
-
-> Với các thao tác được yêu cầu có bằng chứng bền vững trước khi xác nhận, hệ thống không được bỏ sự kiện bắt buộc chỉ vì kho tập trung không phản hồi. Phải có cơ chế lưu nhất quán hoặc cơ chế thay thế đã được phê duyệt cho từng loại hành động. Khi không còn bảo đảm ghi nhận, áp hành vi đã đặc tả và cảnh báo; không tự bật chế độ bỏ logging.
-
-**Tiêu chí chấp nhận:** gián đoạn đường chuyển log, làm vùng đệm đạt giới hạn và khởi động lại thành phần theo mô hình lỗi. Kiểm tra dữ liệu nghiệp vụ, sự kiện đã lưu, phản hồi và cảnh báo. Riêng đường thu hồi hoặc khẩn cấp phải được thử theo chính sách của nó, không suy từ hành vi của cấp quyền mới.
-
-### FS-06 — Mở lại chức năng sau khi xác nhận điều kiện bảo vệ
-
-> Sau lỗi hoặc phục hồi, chức năng nhạy cảm chỉ được hoạt động khi danh tính, chính sách, dữ liệu quyền, khóa và trạng thái nghiệp vụ cần thiết đáp ứng các điều kiện đã định. Một health check thành công hoặc kết nối lại phụ thuộc chưa đủ để coi mọi trạng thái đều an toàn. Quyền cũ, tác vụ chờ và liên kết tải phải được đối chiếu theo phạm vi phục hồi.
-
-**Tiêu chí chấp nhận:** phục hồi bản sao chứa quyền đã thu hồi, khởi động khi thiếu chính sách và phục hồi tệp không khớp trạng thái tác vụ. Không mở đường truy cập trái yêu cầu; chức năng hợp lệ được phục vụ lại sau khi hoàn tất các bước xác nhận.
-
-## 7. Thiết kế luồng quyết định không biến lỗi thành cho phép
-
-### 7.1. Tách đánh giá, thực thi và ghi nhận
-
-Một luồng ở mức khái niệm có thể là:
+A requirement template that can be used is:
 
 ```text
-1. Xác minh danh tính và ngữ cảnh yêu cầu.
-2. Đánh giá quyền cho đúng chủ thể, hành động và tài nguyên.
-3. Phân loại kết quả:
-   - ALLOW hợp lệ: tiếp tục với đúng phạm vi và thời hạn.
-   - DENY: không thực hiện; phản hồi từ chối theo hợp đồng.
-   - UNAVAILABLE hoặc kết quả sai hợp đồng: không mở quyền;
-     phản hồi/chờ có giới hạn theo chính sách của hành động.
-4. Thực hiện hành động với các điều kiện nhất quán cần thiết.
-5. Ghi kết quả và bằng chứng theo cam kết.
-6. Trả trạng thái phản ánh điều thực sự đã xảy ra.
+[Requirement ID]
+For [action/asset], when [failure type] occurs at [processing point],
+the system must [response and state to maintain].
+Must not [prohibited disclosure, alteration, or privilege bypass].
+Outcomes are recorded using [state, event, correlation ID].
+Resumes operation only when [recovery condition].
+Accepted when [observations and verification scope].
 ```
 
-Danh tính hợp lệ chưa đủ cho bước 3. Quyết định quyền hợp lệ cũng không tự bảo đảm bước 4 đã thành công. Các điều kiện phải được thực thi trước hành động được bảo vệ, không chỉ được ghi vào một bản log.
+Thresholds must be set where meaningful, such as timeouts, cache freshness, revocation bounds, temporary file lifetimes, or backlog detection times. Thresholds must rest on risks and system capabilities; principle names do not supply default numbers.
 
-Nếu một component dùng kết quả quyền do component khác tạo, hợp đồng phải ràng buộc nguồn, chủ thể, hành động, tài nguyên, tenant và hiệu lực. Nhận được một đối tượng dữ liệu tên `decision` không đủ để biết đó là quyết định có thể dùng cho request hiện tại.
+### FS-01 — Cannot establish permission, cannot read protected data
 
-### 7.2. Các mặc định dễ làm mất trạng thái bảo vệ
+> Prior to returning private documents, the API must have valid allow basis for the exact principal, action, tenant, and resource. Timeouts, unverifiable responses, missing mandatory attributes, or undeterminable validity must not turn into allowances. When no other valid policy-compliant basis exists, the API returns no protected content or metadata and records the outcome per the error contract.
 
-| Mặc định hoặc cách xử lý | Nguy cơ | Yêu cầu nên đặt |
+**Acceptance criteria:** simulate listed failures, inspect responses, returned data, related queries or side effects, and security events. Include valid-principal success cases to avoid systems "passing" merely by rejecting everyone.
+
+### FS-02 — Do not expand permissions when grant conditions are incomplete
+
+> For permission-granting operations, the system may write changes only when identity, delegation permission, recipient/resource scope, and mandatory approval conditions are all valid. If any condition remains unevaluated, create no new permission. Do not use results from another request, resource, or policy version as defaults for the current request.
+
+**Acceptance criteria:** test missing approval, lost permission-source connection, altered tenant, malformed responses, and request resends; no new permissions appear outside explicitly permitted cases.
+
+### FS-03 — Data-protection mechanism failures create no plaintext paths
+
+> For data required to be encrypted per policy, failures retrieving keys, verifying configs, or initializing protection mechanisms must not lead to writing or transmitting plaintext via fallback paths. Components must keep data within protected bounds, refrain from completing steps failing conditions, and handle temporary data per defined policy.
+
+**Acceptance criteria:** make key dependencies or protection configs unavailable; inspect primary stores, temporary files, queues, and in-scope logs. No plaintext appears on unauthorized paths; functions not requiring that data may continue if meeting separate policies.
+
+### FS-04 — Do not publish ineligible export results
+
+> Workers must execute jobs within tenant and document scope established by authoritative records. Data-read errors, permissions no longer matching contract, or pre-publication verification failures must keep results undownloadable. Temporary files must not become public; retries must not expand scope or publish results that are no longer valid.
+
+**Acceptance criteria:** inject faults before reads, mid-processing, before saving published state, and upon duplicate messages. Download paths, caches, and file stores return no results outside permitted conditions. Evidence must distinguish generated files from published files.
+
+### FS-05 — Auditing failures have approved behavior per operation type
+
+> For operations requiring durable evidence prior to confirmation, the system must not drop mandatory events merely because the central store is unresponsive. Consistent storage or an approved alternative mechanism must exist per action type. When recording can no longer be guaranteed, apply specified behavior and alert; never automatically enter a log-skipping mode.
+
+**Acceptance criteria:** disrupt log delivery paths, fill buffers to capacity, and restart components per the failure model. Inspect business data, persisted events, responses, and alerts. Revocation or emergency paths specifically must be tested under their own policies rather than inferred from new-permission grants.
+
+### FS-06 — Reopen functions after confirming protective conditions
+
+> Following failure or recovery, sensitive functions may operate only when required identities, policies, permission data, keys, and business states satisfy defined conditions. A passing health check or reconnecting dependencies does not suffice to treat all states as safe. Old permissions, queued jobs, and download links must be reconciled within recovery scope.
+
+**Acceptance criteria:** restore copies holding revoked permissions, start up missing policies, and restore files mismatched with job states. Open no unauthorized access paths; legitimate functions resume serving after completing confirmation steps.
+
+## 7. Designing decision flows that do not turn failures into allowances
+
+### 7.1. Separating evaluation, execution, and recording
+
+A conceptual flow can be:
+
+```text
+1. Verify identity and request context.
+2. Evaluate permissions for exact principal, action, and resource.
+3. Classify outcome:
+   - Valid ALLOW: proceed with exact scope and duration.
+   - DENY: do not execute; respond with denial per contract.
+   - UNAVAILABLE or contract-invalid result: do not open access;
+     respond/wait with bounds per action policy.
+4. Execute action under required consistency conditions.
+5. Record outcome and evidence per commitments.
+6. Return status reflecting what actually happened.
+```
+
+Valid identity is insufficient for step 3. Valid permission decisions also do not guarantee step 4 succeeded. Conditions must be enforced before the protected action, not merely logged afterward.
+
+If one component consumes permission outcomes produced by another component, the contract must bind source, principal, action, resource, tenant, and validity. Receiving a data object named `decision` does not suffice to know it applies to the current request.
+
+### 7.2. Defaults that easily lose protective states
+
+| Default or handling | Risk | Requirement to set |
 |---|---|---|
-| Thiếu tenant thì dùng tenant mặc định có dữ liệu thật. | Request không đủ ngữ cảnh có thể đi vào phạm vi không được phép. | Tenant phải được xác lập từ ngữ cảnh có thẩm quyền và đối chiếu với quyền. |
-| Lỗi tải chính sách thì cho mọi hành động chạy. | Khởi động hoặc reload lỗi trở thành đường mở quyền. | Chức năng nhạy cảm chưa phục vụ khi chưa có chính sách hợp lệ cần thiết. |
-| Không hiểu giá trị quyết định mới thì coi là cho phép. | Thay đổi phiên bản hợp đồng làm mất kiểm soát. | Kết quả không nhận diện được được xử lý như chưa có căn cứ hợp lệ. |
-| Hết hạn token hoặc lỗi xác minh thì chỉ ghi cảnh báo. | Thông tin không còn đáng tin vẫn được dùng làm danh tính hợp lệ. | Chỉ chấp nhận bằng chứng đáp ứng đầy đủ hợp đồng xác thực. |
-| Retry bỏ bước kiểm tra để giảm thời gian chờ. | Một đường xử lý lại có quyền rộng hơn lần đầu. | Retry phải giữ cùng nghĩa bảo vệ và đánh giá lại điều kiện theo chính sách. |
-| Thông báo lỗi chứa dữ liệu đã đọc. | Từ chối cuối cùng nhưng vẫn tiết lộ thông tin. | Phản hồi và logging lỗi phải tuân theo chính sách dữ liệu. |
-| Dùng ngữ cảnh người dùng còn sót từ lần xử lý trước. | Lỗi trạng thái tạo nhầm danh tính hoặc tenant. | Ngữ cảnh phải gắn rõ với từng request/tác vụ và không tái sử dụng sai phạm vi. |
+| Missing tenant falls back to a default tenant with real data. | Under-contextualized requests enter unauthorized scope. | Tenant must be established from authoritative context and checked against permissions. |
+| Policy-load failure lets all actions run. | Failed startups or reloads become permission-opening paths. | Sensitive functions do not serve until required valid policies exist. |
+| Unrecognized new decision values treated as allow. | Contract version changes break controls. | Unrecognized outcomes are handled as lacking valid allow basis. |
+| Expired tokens or verification errors only log warnings. | Untrustworthy info still serves as valid identity. | Accept only evidence fully meeting authentication contracts. |
+| Retries skip checks to reduce latency. | Retry paths hold broader permissions than initial attempts. | Retries preserve security semantics and re-evaluate conditions per policy. |
+| Error messages include read data. | Final denial still discloses information. | Error responses and logging must adhere to data policies. |
+| Reusing leftover user context from prior processing. | State bugs cause wrong identity or tenant. | Context binds explicitly per request/job and is never mis-reused across scope. |
 
-Các tình huống này có thể xuất hiện ngay cả khi luồng thành công đã đúng. Vì vậy, yêu cầu fail secure phải bao phủ cả nhánh ngoại lệ, cấu hình thiếu, phiên bản không tương thích và khởi động lại.
+These scenarios can appear even when the happy path is correct. Therefore, fail-secure requirements must cover exception branches, missing configs, incompatible versions, and restarts.
 
-### 7.3. Timeout, retry và circuit breaker
+### 7.3. Timeouts, retries, and circuit breakers
 
-Timeout giúp giới hạn chờ; nó không tạo kết quả quyền. Retry chỉ nên thực hiện trong ngân sách và điều kiện đã định, không lặp vô hạn hoặc bỏ điều kiện vì lần thử trước lỗi.
+Timeouts bound waiting; they do not produce permission outcomes. Retries should run only within defined budgets and conditions, never looping infinitely or skipping conditions because prior attempts failed.
 
-Circuit breaker có thể ngừng gọi một phụ thuộc đang lỗi để bảo vệ tài nguyên. Khi mạch đang mở, component vẫn phải áp chính sách bảo mật: dùng căn cứ còn hợp lệ đã được cho phép hoặc chưa thực hiện hành động nhạy cảm. Trạng thái mạch mở không phải bằng chứng cho phép truy cập.
+Circuit breakers can pause calls to failing dependencies to protect resources. While a circuit is open, components must still enforce security policies: use already-permitted valid basis or refrain from executing sensitive actions. An open circuit state is not proof permitting access.
 
-Cần định nghĩa thời điểm phản hồi, giới hạn hàng đợi, cách quan sát và điều kiện thử hoạt động lại. Các lựa chọn này hỗ trợ sẵn sàng nhưng không được âm thầm thay đổi nghĩa của cho phép, từ chối hoặc hiệu lực quyền.
+Define response timing, queue limits, observability, and half-open retry conditions. These choices support availability yet must never silently alter the semantics of allow, deny, or permission validity.
 
-## 8. Lỗi giữa chừng và kết quả chưa xác định
+## 8. Mid-operation failures and undetermined outcomes
 
-### 8.1. Không đồng nhất lỗi phản hồi với chưa có tác dụng phụ
+### 8.1. Do not equate response errors with zero side effects
 
-Giả sử API cấp quyền đã hoàn tất giao dịch, nhưng kết nối tới client bị đứt trước khi gửi kết quả. Client thấy lỗi trong khi quyền đã được cấp hợp lệ. Nếu client gửi lại và server coi đó là một thao tác hoàn toàn mới, hệ thống có thể tạo lịch sử hoặc tác dụng phụ lặp.
+Suppose a permission-granting API commits its transaction, yet the client connection drops before sending the result. The client sees an error while the permission was validly granted. If the client resends and the server treats it as a brand-new operation, the system can create duplicate history or side effects.
 
-Hợp đồng cần cho phép xác định lại kết quả bằng mã thao tác hoặc cơ chế tương đương. Nếu hỗ trợ khóa chống xử lý lặp, phải xác định nó gắn với chủ thể, tenant, nội dung yêu cầu và thời hạn nào. Cùng khóa nhưng khác nội dung không được âm thầm dùng kết quả cũ cho một ý định mới.
+Contracts must allow re-determining outcomes via operation IDs or equivalent mechanisms. If idempotency keys are supported, specify which principal, tenant, request payload, and duration they bind to. Same key with different payload must not silently reuse an old result for a new intent.
 
-Fail secure trong tình huống này không có nghĩa hứa rằng quyền chắc chắn chưa đổi. Nghĩa vụ là không mở rộng quyền ngoài ý định đã được cho phép, giữ trạng thái cùng bằng chứng nhất quán và cung cấp cách xác định điều đã xảy ra.
+Fail secure here does not mean promising permissions definitely did not change. The obligation is not expanding permissions beyond permitted intent, keeping state and evidence consistent, and providing ways to determine what happened.
 
-### 8.2. Tác vụ nền cần trạng thái công bố tách biệt
+### 8.2. Background jobs need a separate publication state
 
-Một mô hình khái niệm cho tệp xuất:
+A conceptual model for export files:
 
 ```text
-Đã nhận -> Đang xử lý -> Đã tạo tệp riêng tư
+Accepted -> Processing -> Private file generated
                                |
                                v
-                  Kiểm tra điều kiện công bố
-                       |                 |
-                       v                 v
-                   Được công bố     Không công bố
+                   Check publication conditions
+                        |                 |
+                        v                 v
+                    Published         Unpublished
 ```
 
-Các nhánh lỗi phải xác định tệp đang ở đâu, ai đọc được, tác vụ có được chạy lại không và khi nào dữ liệu tạm được xóa. Việc một tệp có tên hoàn chỉnh hoặc đã có checksum không chứng minh người dùng được phép tải.
+Failure branches must specify where files reside, who may read them, whether jobs may rerun, and when temporary data is purged. A file having a complete name or checksum does not prove the user is allowed to download it.
 
-Trong mô hình của bài, nếu chính sách yêu cầu toàn bộ hoặc không công bố, một lỗi giữa chừng không được trả tệp một phần cho người dùng. Sản phẩm khác có thể chấp nhận kết quả một phần nếu yêu cầu nêu rõ phạm vi, trạng thái và bảo đảm không chứa dữ liệu trái phép.
+In this lesson's model, if policy requires all-or-nothing publication, a mid-stream error must not return a partial file to users. Other products might accept partial results if requirements specify scope, status, and guarantees of containing no unauthorized data.
 
-### 8.3. Dữ liệu đã gửi không tự quay trở lại
+### 8.3. Already-sent data does not automatically retract
 
-Nếu API đã gửi một phần nội dung nhạy cảm rồi mới phát hiện không có quyền, việc trả lỗi ở cuối không khắc phục được tiết lộ trước đó. Kiểm tra bắt buộc phải diễn ra trước các lần đọc hoặc trả dữ liệu được bảo vệ theo hợp đồng.
+If an API already sent part of sensitive content before discovering lack of permission, returning an error at the end does not undo the earlier disclosure. Mandatory checks must run prior to reads or deliveries of protected data per contract.
 
-Với tải tệp dài hoặc streaming, cần xác định chính sách khi quyền thay đổi hoặc phụ thuộc lỗi trong lúc truyền: dừng ở điểm nào, dữ liệu đã gửi nằm ngoài khả năng thu hồi nào và sự kiện nào được ghi. Không thể dùng tên fail secure để hứa thu hồi các byte đã đến người nhận.
+For large downloads or streaming, specify policies when permissions change or dependencies fail mid-transfer: where to halt, which already-sent data lies beyond retraction, and which events are logged. The name fail secure cannot be used to promise retracting bytes already delivered to recipients.
 
-### 8.4. Bù trừ cũng cần bảo vệ
+### 8.4. Compensation also needs protection
 
-Trong luồng nhiều bước, có thể không hoàn tác nguyên tử được mọi tác dụng phụ. Hệ thống có thể cần bù trừ, giữ trạng thái chờ đối chiếu hoặc yêu cầu xử lý có kiểm soát.
+In multi-step flows, all side effects may not undo atomically. Systems may require compensation, holding pending-reconciliation states, or controlled handling.
 
-Các bước này cũng cần danh tính, quyền, tính lặp an toàn và dấu vết. Không dùng một tài khoản có quyền không giới hạn để “sửa mọi thứ” mà không gắn phạm vi nhiệm vụ. Nếu bù trừ thất bại, phải giữ được trạng thái cùng đầu mối xử lý, không xóa bằng chứng để làm tác vụ trông như chưa từng tồn tại.
+These steps also need identity, permissions, safe idempotency, and trails. Do not use an unbounded account to "fix everything" without task scoping. If compensation fails, preserve state and handlers rather than deleting evidence to make the job look like it never existed.
 
-## 9. Logging, cảnh báo và truy cập khẩn cấp
+## 9. Logging, alerting, and emergency access
 
-### 9.1. Ghi đúng loại kết quả
+### 9.1. Recording the exact outcome category
 
-Sự kiện nên phân biệt từ chối theo chính sách, chưa đánh giá được do phụ thuộc, lỗi thực hiện và kết quả chưa xác định. Cần nối được chủ thể khởi tạo, danh tính thực thi, tenant, tài nguyên hoặc tác vụ, hành động, mã lỗi được kiểm soát và mã tương quan phù hợp.
+Events should distinguish policy denials, dependency-driven unevaluated states, execution failures, and undetermined outcomes. Link initiating principal, executing identity, tenant, resource or job, action, controlled error code, and suitable correlation ID.
 
-Không ghi token, khóa, mật khẩu hay nội dung tài liệu để chẩn đoán nhanh. Lỗi của cơ chế bảo vệ không được tạo thêm nguồn rò rỉ qua stack trace, thông báo lỗi, tệp tạm hoặc hàng đợi xử lý lỗi.
+Do not log tokens, keys, passwords, or document contents for quick debugging. Failures of protective mechanisms must not create new leak sources via stack traces, error messages, temporary files, or dead-letter queues.
 
-Cảnh báo cần giúp phát hiện phụ thuộc đang tạo nhiều trường hợp chưa đánh giá được, vùng đệm gần đầy, cấu hình fallback bị thay đổi hoặc nguồn phát sự kiện bị mất. Mỗi cảnh báo cần đầu mối, thời hạn xử lý và quy trình chuyển cấp theo mức tác động.
+Alerts should help detect dependencies producing spikes of unevaluated states, nearly full buffers, modified fallback configs, or lost event sources. Each alert needs a point of contact, handling SLA, and escalation workflow matching impact.
 
-### 9.2. Không sửa sự cố bằng một công tắc mở mọi quyền
+### 9.2. Do not fix incidents with an open-all-permissions switch
 
-Một cấu hình “tạm bỏ phân quyền khi dịch vụ quyền lỗi” có thể tạo đường lạm dụng và tồn tại lâu hơn sự cố. Cấu hình thay đổi hành vi bảo vệ phải có phạm vi, quyền thay đổi, thời hạn, dấu vết và điều kiện kết thúc rõ ràng.
+A config to "temporarily disable authorization when the permission service fails" can create an abuse path and outlive the incident. Configs altering protective behavior require explicit scope, modification authority, expiration, trails, and termination conditions.
 
-Nếu cần truy cập khẩn cấp, hãy đặc tả trước: ai dùng được, xác thực thế nào khi phụ thuộc chính không hoạt động, quyền nào được cấp, tài nguyên nào nằm trong phạm vi, ai được thông báo và làm sao rà soát sau sự cố.
+If emergency access is needed, specify upfront: who can use it, how authentication works when primary dependencies fail, which permissions are granted, which resources are in scope, who gets notified, and post-incident review.
 
-Truy cập khẩn cấp là một đường kiểm soát riêng có điều kiện, không phải tự cho phép mọi request khi một component không trả lời. Nếu đường khẩn cấp vẫn phụ thuộc hoàn toàn vào chính thành phần đang bị lỗi mà không có phương án tương ứng, nó chưa đáp ứng kịch bản đã đặt ra.
+Emergency access is a dedicated conditional control path, not auto-allowing every request when a component stops answering. If the emergency path still depends entirely on the failing component without an alternative, it fails the stated scenario.
 
-## 10. Quan hệ với sẵn sàng và phục hồi
+## 10. Relationship with availability and recovery
 
-Fail secure có thể làm một chức năng tạm thời không phục vụ được khi thiếu căn cứ bảo vệ. Điều đó không làm mục tiêu sẵn sàng mất ý nghĩa. Kiến trúc vẫn phải giảm xác suất và tác động lỗi bằng dự phòng, phân vùng tài nguyên, tối ưu phụ thuộc và suy giảm có kiểm soát.
+Fail secure may temporarily render a function unavailable when protective grounds are missing. That does not make availability objectives meaningless. Architecture must still reduce failure probability and impact through redundancy, resource partitioning, dependency optimization, and controlled degradation.
 
-Cần đánh giá hai mặt đồng thời:
+Evaluate both sides simultaneously:
 
-| Câu hỏi bảo mật | Câu hỏi sẵn sàng tương ứng |
+| Security question | Corresponding availability question |
 |---|---|
-| Có cho phép sai khi dịch vụ quyền lỗi không? | Người dùng hợp lệ bị ảnh hưởng bao lâu, phạm vi nào và được phục vụ lại ra sao? |
-| Cache có giữ đúng phạm vi và hiệu lực không? | Cache giúp tiếp tục chức năng nào trong bao lâu theo chính sách? |
-| Lỗi log có làm mất bằng chứng bắt buộc không? | Vùng lưu bền vững chịu được mức tải và thời gian gián đoạn nào? |
-| Sau restore có mở lại quyền cũ không? | Cần bao lâu để đối chiếu quyền và mở lại chức năng hợp lệ? |
+| Does it allow wrongly when the permission service fails? | How long are legitimate users affected, in what scope, and how are they served again? |
+| Does the cache preserve scope and validity? | Which functions can caches continue serving, and for how long per policy? |
+| Do log failures drop mandatory evidence? | What load level and outage duration can durable storage sustain? |
+| Does restore reopen old permissions? | How long does reconciling permissions and reopening valid functions take? |
 
-Nếu hệ thống dễ bị làm mất phụ thuộc để gây từ chối dịch vụ, chỉ có hành vi từ chối an toàn chưa đủ đáp ứng toàn bộ mục tiêu. Cần bổ sung yêu cầu chống lạm dụng, năng lực chịu lỗi và phục hồi; không khắc phục bằng cách tự bỏ kiểm soát.
+If the system is easily pushed into losing dependencies to cause denial of service, safe rejection behavior alone does not satisfy all objectives. Add anti-abuse, fault-tolerance, and recovery requirements; never remediate by dropping controls.
 
-Mốc hoàn tất phục hồi phải bao gồm điều kiện bảo vệ cần thiết. “Cơ sở dữ liệu đã khởi động” chưa có nghĩa dịch vụ sẵn sàng an toàn nếu chính sách chưa tải, khóa chưa dùng được hoặc quyền khôi phục còn cũ.
+Recovery completion milestones must include required protective conditions. "Database started" does not mean the service is safely ready if policies failed to load, keys remain unusable, or restored permissions are stale.
 
-RTO là mục tiêu thời gian phục hồi; RPO là mục tiêu về khoảng mất dữ liệu tối đa tính theo thời gian. Cả hai cần có phạm vi dữ liệu, loại sự cố và mốc đo. Chúng không tự cho phép bỏ qua việc đối chiếu quyền hoặc công bố tệp chưa hợp lệ để đạt một con số thời gian.
+RTO is the recovery time objective; RPO is the maximum time-based data loss objective. Both need data scope, incident types, and measurement milestones. Neither permits skipping permission reconciliation or publishing invalid files just to hit a timing number.
 
-## 11. Kiểm chứng bằng các kịch bản lỗi có chủ đích
+## 11. Verifying through intentional failure scenarios
 
-### 11.1. Ma trận kiểm chứng minh họa
+### 11.1. Illustrative verification matrix
 
-| Kịch bản | Quan sát bắt buộc | Yêu cầu liên quan |
+| Scenario | Mandatory observation | Related requirements |
 |---|---|---|
-| Dịch vụ quyền timeout hoặc trả kết quả không hiểu được | Không trả dữ liệu được bảo vệ, không tạo quyền; phân loại lỗi và phản hồi đúng hợp đồng. | FS-01, FS-02 |
-| Cache chứa quyết định cũ hoặc sai tài nguyên | Không sử dụng ngoài hiệu lực và phạm vi được phép. | FS-01, FS-02 |
-| Kho khóa không dùng được | Không xuất hiện bản rõ ở nơi lưu hoặc kênh thay thế không được phép. | FS-03 |
-| Worker lỗi sau khi tạo tệp nhưng trước công bố | Tệp vẫn riêng tư; không có đường tải vượt kiểm tra. | FS-04 |
-| Thông điệp lặp sau khi quyền đã thay đổi | Không mở rộng tác vụ hoặc công bố kết quả trái chính sách. | FS-04 |
-| Đường chuyển log lỗi, vùng đệm đạt giới hạn | Dữ liệu và bằng chứng đáp ứng chính sách theo loại thao tác; có cảnh báo. | FS-05 |
-| Giao dịch hoàn tất nhưng mất phản hồi | Xác định lại được kết quả; gửi lại không gây thay đổi ngoài ý định được phép. | FS-02, FS-05 |
-| Restore dữ liệu có quyền cũ hoặc trạng thái tệp lệch | Chưa mở đường nhạy cảm cho đến khi điều kiện bảo vệ được xác nhận. | FS-06 |
+| Permission service times out or returns unparseable results | Returns no protected data, grants no permissions; classifies errors and responds per contract. | FS-01, FS-02 |
+| Cache holds stale decisions or wrong resource | Never used outside permitted validity and scope. | FS-01, FS-02 |
+| Key store unavailable | No plaintext appears in unauthorized stores or fallback channels. | FS-03 |
+| Worker fails after creating file yet before publishing | File stays private; no download path bypasses checks. | FS-04 |
+| Duplicate messages after permissions changed | Does not expand job or publish results contrary to policy. | FS-04 |
+| Log pipeline fails, buffer hits capacity | Data and evidence satisfy policy per operation type; alerts fire. | FS-05 |
+| Transaction commits yet response is lost | Outcome determinable; resending causes no changes outside permitted intent. | FS-02, FS-05 |
+| Restored data holds old permissions or mismatched file states | Sensitive paths remain closed until protective conditions are confirmed. | FS-06 |
 
-Các kịch bản cần thực hiện trong môi trường có kiểm soát và gắn với mô hình lỗi đã chọn. Bảng là ví dụ thiết kế bằng chứng, không phải tuyên bố rằng một triển khai cụ thể đã được kiểm thử.
+Scenarios must run in controlled environments tied to the chosen failure model. The table is an evidence-design example, not a claim that any specific implementation was tested.
 
-### 11.2. Ví dụ tiêu chí chấp nhận cho đọc tài liệu
+### 11.2. Example acceptance criteria for reading documents
 
 ```text
-Cho trước:
-  U đã được xác thực.
-  Tài liệu D thuộc tenant T-A.
-  API bắt buộc có quyết định quyền hợp lệ trước khi trả nội dung.
-  Không có quyết định cache nào còn hợp lệ cho U đọc D.
+Given:
+  U is authenticated.
+  Document D belongs to tenant T-A.
+  The API requires a valid permission decision before returning content.
+  No valid cached decision exists for U reading D.
 
-Khi:
-  U gọi API đọc D.
-  Dịch vụ quyền không cung cấp được kết quả hợp lệ trong hợp đồng chờ.
+When:
+  U calls the API to read D.
+  The permission service fails to supply a valid result within the wait contract.
 
-Thì:
-  API không trả nội dung hoặc metadata được bảo vệ của D.
-  API không chuyển lỗi thành quyền đọc mặc định.
-  Phản hồi biểu thị đúng tình trạng theo hợp đồng mà không lộ chi tiết nhạy cảm.
-  Có bằng chứng liên kết yêu cầu với lỗi phụ thuộc và kết quả xử lý.
+Then:
+  The API returns no content or protected metadata of D.
+  The API does not turn the failure into default read permission.
+  The response reflects status accurately per contract without leaking sensitive details.
+  Evidence links the request to the dependency failure and handling outcome.
 ```
 
-Cần thêm ca thành công khi có quyền hợp lệ, ca DENY thật sự và ca cache còn hiệu lực nếu chính sách cho phép. Kiểm tra mã phản hồi đơn lẻ chưa đủ: phải quan sát dữ liệu, trạng thái nghiệp vụ, tệp, thông điệp và dấu vết liên quan.
+Also include success cases when validly authorized, true DENY cases, and valid cache cases if policy permits. Inspecting status codes alone is insufficient: inspect data, business state, files, messages, and related trails.
 
-### 11.3. Giới hạn của bằng chứng
+### 11.3. Limits of evidence
 
-“Không mở quyền trong các ca lỗi đã thử” là kết quả của một phạm vi hữu hạn. Nó không chứng minh hệ thống duy trì bảo mật với mọi lỗi chưa biết.
+"Did not open permissions in tested failure cases" is a result within a finite scope. It does not prove the system stays secure under all unknown failures.
 
-Bằng chứng cần ghi phiên bản phần mềm, cấu hình, chính sách, dữ liệu, tải, điểm gây lỗi và thời điểm quan sát. Khi thêm đường truy cập, đổi cache, tách worker, thay cơ chế khóa hoặc điều chỉnh fallback, phải xem lại các yêu cầu và ca kiểm chứng bị ảnh hưởng.
+Evidence must record software versions, configs, policies, data, load, fault-injection points, and observation times. When adding access paths, altering caches, splitting workers, changing key mechanisms, or adjusting fallbacks, revisit impacted requirements and verification cases.
 
-Nên liên kết rủi ro, yêu cầu, component thực thi và bằng chứng. Ví dụ rủi ro mở quyền khi phụ thuộc lỗi nối với FS-01/FS-02, điểm thực thi API, dịch vụ chính sách và các ca timeout/phản hồi sai; rủi ro công bố tệp lỗi nối với FS-04 và đường tải/kho tệp.
+Trace risks, requirements, enforcing components, and evidence. For instance, the risk of opening permissions on dependency failure ties to FS-01/FS-02, API enforcement points, policy service, and timeout/malformed-response tests; the risk of publishing faulty files ties to FS-04 and download/file-store paths.
 
-## 12. Những nhầm lẫn thường gặp
+## 12. Common confusions
 
-| Nhận định | Vấn đề | Hướng đặc tả rõ hơn |
+| Statement | Problem | How to specify more clearly |
 |---|---|---|
-| “Có try/catch là fail secure.” | Nhánh bắt lỗi vẫn có thể mở quyền, trả dữ liệu hoặc ghi trạng thái sai. | Xác định trạng thái bảo vệ và tác dụng phụ bị cấm cho từng lỗi. |
-| “Đã đăng nhập nên lúc lỗi có thể bỏ kiểm tra quyền.” | Xác thực không chứng minh quyền trên tài nguyên cụ thể. | Chỉ thực hiện khi có căn cứ cho phép đúng phạm vi. |
-| “Fail secure nghĩa là dừng mọi chức năng.” | Bỏ qua khả năng suy giảm có điều kiện. | Chỉ rõ chức năng nào còn đủ căn cứ để hoạt động an toàn. |
-| “Trả lỗi nghĩa là chưa có thay đổi.” | Giao dịch có thể đã hoàn tất trước khi phản hồi thất bại. | Mô hình hóa kết quả chưa xác định và cách đối chiếu/gửi lại. |
-| “Có cache thì luôn tiếp tục được.” | Dữ liệu có thể cũ, sai phạm vi hoặc không đáp ứng thu hồi. | Ghi điều kiện hiệu lực, độ mới và hành động được phép dùng cache. |
-| “Đường khẩn cấp có thể bỏ mọi kiểm soát.” | Tạo đường truy cập rộng không được quản lý. | Thiết kế cơ chế khẩn cấp có danh tính, phạm vi, thời hạn và bằng chứng. |
-| “Health check xanh là đủ mở lại.” | Thành phần có thể chạy nhưng chính sách, quyền hoặc khóa chưa nhất quán. | Đặt điều kiện phục hồi cho chức năng nhạy cảm, không chỉ trạng thái tiến trình. |
+| "Having try/catch means fail secure." | Catch blocks can still open permissions, return data, or write bad states. | Define protective states and prohibited side effects for each failure. |
+| "Logged in so permission checks can skip on failure." | Authentication does not prove permission on specific resources. | Execute only with allow basis matching exact scope. |
+| "Fail secure means stopping all functions." | Misses conditional degradation possibilities. | Specify which functions retain sufficient basis to run safely. |
+| "Returning an error means no changes occurred." | Transactions may have committed before the response failed. | Model undetermined outcomes and reconciliation/resend handling. |
+| "Having caches always lets us keep running." | Data may be stale, out-of-scope, or violate revocations. | Document validity conditions, freshness, and actions permitted to use caches. |
+| "Emergency paths can skip all controls." | Creates unmanaged broad access paths. | Design emergency mechanisms with identity, scope, duration, and evidence. |
+| "Green health check suffices to reopen." | Components may run while policies, permissions, or keys remain inconsistent. | Set recovery conditions for sensitive functions, not only process status. |
 
-## 13. Bài tập áp dụng
+## 13. Practice exercise
 
-Một công ty bổ sung chức năng xóa tài liệu hàng loạt. Người dùng tạo yêu cầu, người khác phê duyệt theo chính sách và worker chạy sau đó. Hệ thống cần lưu bằng chứng, hỗ trợ gửi lại an toàn và có thể gặp lỗi dịch vụ quyền, kho khóa hoặc đường logging.
+A company adds a bulk document deletion feature. Users create requests, others approve per policy, and workers execute afterward. The system must persist evidence, support safe resends, and may face failures of the permission service, key store, or logging pipeline.
 
-Hãy thực hiện các bước sau:
+Perform the following steps:
 
-1. Xác định tài sản, hành động nhạy cảm và các bất biến phải giữ khi lỗi.
-2. Liệt kê ít nhất sáu kịch bản lỗi tại các thời điểm trước quyết định quyền, trước ghi dữ liệu, sau ghi nhưng trước phản hồi và khi phục hồi.
-3. Viết yêu cầu cho thiếu phê duyệt, quyền bị thu hồi khi đang chờ và kết quả thao tác chưa xác định.
-4. Quy định hành vi khi logging lỗi, cơ chế gửi lại, trạng thái dữ liệu bị xử lý một phần và trách nhiệm xử lý tiếp.
-5. Chỉ rõ điều kiện cache hoặc suy giảm được phép, nếu có; không đưa ra một cơ chế fallback không giới hạn.
-6. Viết ca được phép, bị từ chối, chưa đánh giá được và phục hồi; nêu dữ liệu cùng dấu vết phải quan sát.
+1. Identify assets, sensitive actions, and invariants to preserve on failure.
+2. List at least six failure scenarios occurring prior to permission decisions, prior to data writes, post-write yet pre-response, and during recovery.
+3. Write requirements for missing approval, permission revoked while pending, and undetermined operation outcomes.
+4. Specify behavior when logging fails, resend mechanisms, partially processed data states, and follow-up ownership.
+5. Clarify permitted cache or degradation conditions, if any; never propose an unbounded fallback mechanism.
+6. Write allowed, denied, unevaluated, and recovery test cases; specify data and trails to observe.
 
-Một đặc tả tốt giải thích được hệ thống giữ điều kiện bảo vệ nào, phản ứng ra sao ở từng điểm lỗi và chỉ tiếp tục khi có căn cứ gì. Từ đó, fail secure trở thành yêu cầu có thể thiết kế, triển khai và kiểm chứng thay vì một khẩu hiệu “an toàn khi có lỗi”.
+A good specification explains which protective conditions the system preserves, how it responds at each failure point, and on what basis it resumes. Thus, fail secure becomes a designable, implementable, and verifiable requirement rather than a slogan "safe on failure."

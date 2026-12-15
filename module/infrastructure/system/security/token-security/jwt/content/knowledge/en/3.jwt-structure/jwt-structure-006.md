@@ -1,12 +1,12 @@
-# Dữ liệu được ký và ý nghĩa của chuỗi byte gốc
+# Signed Data and the Significance of the Original Byte Sequence
 
-## 1. Chữ ký JWS bảo vệ dữ liệu nào?
+## 1. Which Data Does a JWS Signature Protect?
 
-Trong JWT dạng **JWS Compact**, chữ ký được tính trên một chuỗi byte được gọi là **JWS Signing Input**. Đây là điểm quan trọng để hiểu vì sao hai JSON có cùng ý nghĩa vẫn có thể tạo ra chữ ký khác nhau.
+In a **JWS Compact** JWT, the signature is computed over a byte sequence called the **JWS Signing Input**. This is crucial for understanding why two JSONs with the same meaning can still produce different signatures.
 
-Một JWS Compact có ba phần:
+A JWS Compact has three parts:
 
-Trong các sơ đồ dưới đây, xuống dòng chỉ giúp dễ quan sát; token Compact thực tế được truyền như một chuỗi liền mạch.
+In the diagrams below, line breaks are only for readability; an actual Compact token is transmitted as a single contiguous string.
 
 ~~~text
 BASE64URL(protected-header)
@@ -16,7 +16,7 @@ BASE64URL(payload)
 BASE64URL(signature)
 ~~~
 
-Signing Input được định nghĩa theo dạng:
+The Signing Input is defined as:
 
 ~~~text
 signingInput = ASCII(
@@ -26,44 +26,44 @@ signingInput = ASCII(
 )
 ~~~
 
-Với JWT thông thường, payload là JWT Claims Set được biểu diễn bằng JSON UTF-8. Công thức trên cho thấy JWS ký **chuỗi Base64url của protected header, dấu chấm phân cách và chuỗi Base64url của payload**.
+For a typical JWT, the payload is a JWT Claims Set represented as UTF-8 JSON. The formula above shows that JWS signs **the Base64url string of the protected header, the separating dot, and the Base64url string of the payload**.
 
-JWS không ký một đối tượng JSON trừu tượng sau khi parser đã đọc nó. JWS cũng không lấy toàn bộ chuỗi Compact bao gồm segment signature để làm đầu vào chữ ký. Segment signature được tạo từ Signing Input và được nối vào cuối token sau khi phép ký hoàn tất.
+JWS does not sign an abstract JSON object after a parser has read it. JWS also does not take the entire Compact string including the signature segment as the signature input. The signature segment is generated from the Signing Input and appended to the end of the token after signing completes.
 
-**Ý nghĩa thực tế:** chỉ cần thay đổi một byte làm thay đổi header segment hoặc payload segment thì Signing Input thay đổi. Chữ ký cũ sẽ không còn xác minh được với Signing Input mới, trừ trường hợp giả mạo thành công đối với thuật toán mật mã đang dùng.
+**Practical significance:** changing even a single byte that alters the header segment or payload segment changes the Signing Input. The old signature will no longer verify against the new Signing Input, unless the underlying cryptographic algorithm is successfully forged.
 
-## 2. Từ JSON đến Signing Input: các lớp dữ liệu
+## 2. From JSON to Signing Input: Data Layers
 
-Có thể hình dung quá trình phát hành JWT/JWS qua các lớp sau:
+The JWT/JWS issuance process can be visualized across the following layers:
 
 ~~~mermaid
 flowchart TD
-    A["Header JSON và Claims JSON"] --> B["Serialize thành JSON text"]
-    B --> C["Encode thành UTF-8 bytes"]
-    C --> D["Base64url không padding"]
+    A["Header JSON and Claims JSON"] --> B["Serialize to JSON text"]
+    B --> C["Encode to UTF-8 bytes"]
+    C --> D["Unpadded Base64url"]
     D --> E["headerSegment . payloadSegment"]
     E --> F["ASCII bytes = JWS Signing Input"]
-    F --> G["Ký/MAC bằng thuật toán và khóa"]
+    F --> G["Sign/MAC with algorithm and key"]
     G --> H["Signature bytes"]
     H --> I["Base64url(signature)"]
-    I --> J["Ghép JWS Compact 3 phần"]
+    I --> J["Assemble 3-part JWS Compact"]
 ~~~
 
-Mỗi lớp có một vai trò riêng:
+Each layer has a distinct role:
 
-| Lớp | Dữ liệu | Vai trò |
+| Layer | Data | Role |
 | --- | --- | --- |
-| JSON text | Văn bản thể hiện header hoặc claims | Mô tả cấu trúc và giá trị |
-| UTF-8 bytes | Byte của JSON text | Biểu diễn văn bản thành dữ liệu nhị phân |
-| Base64url segment | Ký tự đại diện cho byte | Đưa dữ liệu vào chuỗi Compact |
-| Signing Input | ASCII của hai segment và dấu chấm giữa chúng | Đầu vào chính xác của thuật toán ký/MAC |
-| Signature | Byte kết quả của thuật toán | Bằng chứng mật mã được đưa vào segment thứ ba |
+| JSON text | Text representing header or claims | Describes structure and values |
+| UTF-8 bytes | Bytes of JSON text | Represents text as binary data |
+| Base64url segment | Characters representing bytes | Places data into the Compact string |
+| Signing Input | ASCII of the two segments and the dot between them | Exact input to the signing/MAC algorithm |
+| Signature | Output bytes of the algorithm | Cryptographic proof placed into the third segment |
 
-Không được nhầm **byte JSON ban đầu** với **byte Signing Input**. JSON UTF-8 được Base64url encode trước; thuật toán JWS nhận byte ASCII của chuỗi segment đã encode và dấu chấm phân cách.
+Do not confuse **the initial JSON bytes** with **the Signing Input bytes**. UTF-8 JSON is Base64url-encoded first; the JWS algorithm receives the ASCII bytes of the encoded segment strings and the separating dot.
 
-## 3. Ví dụ: JSON giống nghĩa nhưng chuỗi byte khác
+## 3. Example: Semantically Identical JSON with Different Byte Sequences
 
-Xét hai cách serialize cùng một object:
+Consider two ways of serializing the same object:
 
 ~~~json
 {"sub":"customer-42","role":"reader"}
@@ -73,9 +73,9 @@ Xét hai cách serialize cùng một object:
 { "sub": "customer-42", "role": "reader" }
 ~~~
 
-Sau khi parse, cả hai đều có thể tạo ra cùng một object với hai thuộc tính sub và role. Nhưng JSON text thứ hai có thêm khoảng trắng, vì vậy chuỗi UTF-8 bytes khác chuỗi thứ nhất.
+After parsing, both can yield the same object with two properties, `sub` and `role`. However, the second JSON text has extra spaces, so its UTF-8 byte sequence differs from the first.
 
-Tương tự, đổi thứ tự thuộc tính:
+Similarly, changing property order:
 
 ~~~json
 {"sub":"customer-42","role":"reader"}
@@ -85,31 +85,31 @@ Tương tự, đổi thứ tự thuộc tính:
 {"role":"reader","sub":"customer-42"}
 ~~~
 
-Ý nghĩa dữ liệu có thể giống nhau, nhưng byte sequence khác nhau. Do đó:
+The data meaning may be identical, but the byte sequences differ. Consequently:
 
-1. JSON text khác nhau.
-2. UTF-8 bytes khác nhau.
-3. Base64url payload segment khác nhau.
-4. JWS Signing Input khác nhau.
-5. Signature được tạo cho đầu vào cũ không xác minh được trên đầu vào mới.
+1. The JSON texts differ.
+2. The UTF-8 bytes differ.
+3. The Base64url payload segments differ.
+4. The JWS Signing Inputs differ.
+5. A signature generated for the old input cannot verify on the new input.
 
-### Một số thay đổi nhỏ vẫn làm thay đổi byte
+### Small Changes That Still Alter Bytes
 
-| Thay đổi | Ví dụ | Vì sao chữ ký thay đổi? |
+| Change | Example | Why does the signature change? |
 | --- | --- | --- |
-| Khoảng trắng | {"sub":"u1"} và { "sub":"u1" } | Byte JSON khác |
-| Thứ tự thuộc tính | {"a":1,"b":2} và {"b":2,"a":1} | Thứ tự byte khác |
-| Escape Unicode | {"name":"ế"} và {"name":"\u1ebf"} | Ký tự trực tiếp và chuỗi escape có byte khác |
-| Unicode normalization | Ký tự dựng sẵn và chuỗi ký tự gốc kết hợp dấu | Code point sequence có thể khác |
-| Cách viết số | 1, 1.0, 1e0 | Văn bản số khác |
-| Escape ký tự | \n và \u000a | Cách biểu diễn JSON khác |
-| Thay giá trị | reader thành admin | Nội dung payload khác |
+| Whitespace | `{"sub":"u1"}` and `{ "sub":"u1" }` | Different JSON bytes |
+| Property order | `{"a":1,"b":2}` and `{"b":2,"a":1}` | Different byte ordering |
+| Unicode escape | `{"name":"ế"}` and `{"name":"\u1ebf"}` | Direct character and escape sequence have different bytes |
+| Unicode normalization | Precomposed character and base character + combining mark | Code point sequence may differ |
+| Number formatting | `1`, `1.0`, `1e0` | Different numeric text |
+| Character escape | `\n` and `\u000a` | Different JSON representation |
+| Changing value | `reader` to `admin` | Different payload content |
 
-JWS không tự động bỏ khoảng trắng, sắp xếp key, chuẩn hóa Unicode hay chuẩn hóa cách viết số trước khi xác minh. Nếu ứng dụng muốn tạo JSON theo một quy tắc thống nhất, quy tắc đó cần được áp dụng **trước khi ký** và phải thống nhất giữa các bên tạo dữ liệu. Khi nhận token, bên xác minh vẫn dùng nguyên segment gốc.
+JWS does not automatically strip whitespace, sort keys, normalize Unicode, or normalize number formatting before verification. If an application wants to generate JSON under a consistent rule, that rule must be applied **prior to signing** and agreed upon by the data-producing parties. Upon receiving a token, the verifier still uses the original segments verbatim.
 
-## 4. Chuỗi byte gốc là gì và vì sao cần giữ nguyên?
+## 4. What Is the Original Byte Sequence and Why Must It Be Preserved?
 
-Trong ngữ cảnh JWS Compact, **chuỗi byte gốc** là byte sequence được hình thành từ hai segment Compact đầu tiên và dấu chấm phân cách theo đúng thứ tự:
+In the context of JWS Compact, the **original byte sequence** is the byte sequence formed by the first two Compact segments and the separating dot in exact order:
 
 ~~~text
 receivedHeaderSegment
@@ -119,13 +119,13 @@ ASCII(".")
 receivedPayloadSegment
 ~~~
 
-Cụ thể, Signing Input là:
+Specifically, the Signing Input is:
 
 ~~~text
 ASCII(receivedHeaderSegment + "." + receivedPayloadSegment)
 ~~~
 
-Ví dụ token nhận được:
+Example received token:
 
 ~~~text
 eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9
@@ -135,9 +135,9 @@ eyJzdWIiOiJjdXN0b21lci00MiJ9
 <signature-segment>
 ~~~
 
-Dù bên nhận có thể decode hai segment đầu để đọc JSON, khi xác minh phải dùng chính hai segment **đã nhận**, không tạo lại segment từ JSON object đã parse.
+Although the recipient can decode the first two segments to read the JSON, when verifying it must use the exact two segments **as received**, without regenerating segments from a parsed JSON object.
 
-### Cách xử lý sai
+### Incorrect Processing
 
 ~~~text
 received token
@@ -149,38 +149,38 @@ Base64url decode
 Parse JSON objects
     |
     v
-Serialize lại JSON (có thể đổi whitespace/order/escape)
+Re-serialize JSON (may alter whitespace/order/escape)
     |
     v
-Base64url encode mới
+New Base64url encode
     |
     v
-Verify chữ ký cũ trên Signing Input mới  <-- sai
+Verify old signature on new Signing Input  <-- incorrect
 ~~~
 
-### Cách xử lý đúng
+### Correct Processing
 
 ~~~text
 received token
     |
     v
-Tách đúng ba segment, giữ nguyên chuỗi gốc
+Split into exact three segments, preserving original strings
     |
     v
-Tạo Signing Input từ headerSegment + "." + payloadSegment
+Build Signing Input from headerSegment + "." + payloadSegment
     |
     v
-Verify signature bằng khóa và thuật toán được phép
+Verify signature with allowed key and algorithm
     |
     v
-Nếu hợp lệ, parse payload để kiểm tra claims
+If valid, parse payload to validate claims
 ~~~
 
-Đọc JSON trước khi xác minh có thể hữu ích để lấy metadata phục vụ chọn khóa hoặc kiểm tra cấu trúc, nhưng mọi giá trị đọc được vẫn phải được xem là **chưa đáng tin** cho đến khi xác minh hoàn tất. Việc parse trước không được làm thay đổi chuỗi gốc dùng để xác minh.
+Reading JSON before verification can be useful to obtain metadata for key selection or structural checks, but any values read must still be considered **untrusted** until verification completes. Parsing beforehand must never modify the original strings used for verification.
 
-## 5. Dấu chấm phân cách cũng là một byte được ký
+## 5. The Separating Dot Is Also a Signed Byte
 
-Một lỗi dễ mắc là nghĩ thuật toán chỉ ký hai segment ghép liền nhau. Thực tế, dấu chấm ASCII **.** ở giữa là một phần của Signing Input.
+A common mistake is thinking the algorithm only signs the two segments concatenated directly. In reality, the ASCII dot **.** in the middle is part of the Signing Input.
 
 ~~~text
 Signing Input = headerSegment + "." + payloadSegment
@@ -189,17 +189,17 @@ Signing Input = headerSegment + "." + payloadSegment
                              byte 0x2E (ASCII ".")
 ~~~
 
-Nếu bỏ dấu chấm, thay bằng ký tự khác hoặc thêm dấu phân cách, byte sequence thay đổi và chữ ký không còn hợp lệ.
+If the dot is omitted, replaced with another character, or an extra delimiter is added, the byte sequence changes and the signature is no longer valid.
 
-Cũng cần phân biệt:
+It is also important to distinguish:
 
-- Dấu chấm giữa header và payload **có nằm trong Signing Input**.
-- Dấu chấm giữa payload và signature **không nằm trong Signing Input**.
-- Segment signature không được đưa ngược vào Signing Input để tự xác minh chính nó.
+- The dot between header and payload **is included in the Signing Input**.
+- The dot between payload and signature **is not included in the Signing Input**.
+- The signature segment is not fed back into the Signing Input to verify itself.
 
-## 6. Signature là byte kết quả, không phải dữ liệu JSON
+## 6. Signature Is Output Bytes, Not JSON Data
 
-Sau khi tạo Signing Input, thuật toán được khai báo và cho phép sẽ tạo ra byte signature hoặc MAC. Các byte này sau đó được Base64url encode thành segment thứ ba.
+After constructing the Signing Input, the declared and permitted algorithm generates signature or MAC bytes. These bytes are then Base64url-encoded into the third segment.
 
 ~~~text
 signingInput = ASCII(headerSegment + "." + payloadSegment)
@@ -218,56 +218,56 @@ jwsCompact =
     signatureSegment
 ~~~
 
-Một số ví dụ về cơ chế ký:
+Some examples of signing mechanisms:
 
-| Thuật toán | Cơ chế | Khóa tạo chữ ký/MAC | Khóa xác minh |
+| Algorithm | Mechanism | Signing/MAC creation key | Verification key |
 | --- | --- | --- | --- |
-| **HS256** | HMAC với SHA-256 | Khóa bí mật dùng chung | Cùng khóa bí mật |
-| **RS256** | RSA PKCS#1 v1.5 với SHA-256 | Khóa riêng tư | Khóa công khai tương ứng |
-| **PS256** | RSA-PSS với SHA-256 | Khóa riêng tư | Khóa công khai tương ứng |
-| **ES256** | ECDSA P-256 với SHA-256 | Khóa riêng tư | Khóa công khai tương ứng |
-| **EdDSA** | Chữ ký Edwards-curve | Khóa riêng tư | Khóa công khai tương ứng |
+| **HS256** | HMAC with SHA-256 | Shared secret key | Same secret key |
+| **RS256** | RSA PKCS#1 v1.5 with SHA-256 | Private key | Corresponding public key |
+| **PS256** | RSA-PSS with SHA-256 | Private key | Corresponding public key |
+| **ES256** | ECDSA P-256 with SHA-256 | Private key | Corresponding public key |
+| **EdDSA** | Edwards-curve signature | Private key | Corresponding public key |
 
-Đừng nhầm HMAC với chữ ký số bất đối xứng. Với HS256, bên xác minh phải có cùng khóa bí mật, vì vậy bên nào có thể xác minh cũng có khả năng tạo MAC mới. Với RS256, ES256 hoặc EdDSA, bên xác minh có thể chỉ giữ khóa công khai, còn khả năng ký thuộc về bên giữ khóa riêng tư.
+Do not confuse HMAC with asymmetric digital signatures. With HS256, the verifier must hold the same secret key, so any party able to verify can also generate a new MAC. With RS256, ES256, or EdDSA, the verifier may hold only the public key, while signing capability belongs to the party holding the private key.
 
-Xác minh thành công cho biết chữ ký/MAC phù hợp với khóa đã dùng. Việc gắn khóa đó với một issuer đáng tin cậy là bước cấu hình và kiểm tra riêng; chữ ký không tự chứng minh mọi phát biểu trong claims là sự thật.
+Successful verification indicates that the signature/MAC matches the key used. Binding that key to a trusted issuer is a separate configuration and validation step; a signature does not automatically prove every assertion in the claims is true.
 
-## 7. Vì sao không nên canonicalize token nhận được trước khi verify?
+## 7. Why Should a Received Token Not Be Canonicalized Before Verification?
 
-**Canonicalization** là quá trình chuyển nhiều cách biểu diễn có thể tương đương về một dạng chuẩn duy nhất. Một số giao thức hoặc định dạng dữ liệu có thể yêu cầu canonicalization, nhưng JWS Compact thông thường không yêu cầu bên nhận canonicalize JSON rồi mới xác minh.
+**Canonicalization** is the process of transforming multiple potentially equivalent representations into a single canonical form. Some protocols or data formats may require canonicalization, but standard JWS Compact does not require the recipient to canonicalize JSON before verifying.
 
-Ví dụ, một bên nhận token có thể:
+For example, a token recipient might:
 
-- Sắp xếp các thuộc tính theo alphabet.
-- Xóa khoảng trắng.
-- Chuyển ký tự Unicode thành escape.
-- Chuẩn hóa Unicode NFC.
-- Chuyển cách viết số 1.0 thành 1.
+- Sort properties alphabetically.
+- Strip whitespace.
+- Convert Unicode characters to escapes.
+- Apply Unicode NFC normalization.
+- Convert number formatting `1.0` to `1`.
 
-Nếu làm những việc này trước khi xác minh, bên nhận tạo ra segment mới khác segment đã được ký. Signature hợp lệ trên token gốc sẽ không khớp với Signing Input mới.
+Doing these before verification produces new segments that differ from the signed segments. A valid signature on the original token will not match the new Signing Input.
 
-**JSON Canonicalization Scheme (JCS, RFC 8785)** có thể được một giao thức ứng dụng sử dụng khi các bên cùng thỏa thuận ký dữ liệu canonical theo JCS. Điều đó không biến JCS thành bước mặc định của JWT/JWS. Với JWS Compact đã nhận, hãy xác minh trên chuỗi gốc theo đặc tả JWS.
+**JSON Canonicalization Scheme (JCS, RFC 8785)** can be used by an application protocol when parties mutually agree to sign canonical data per JCS. That does not make JCS a default step for JWT/JWS. For a received JWS Compact, verify over the original string per the JWS specification.
 
-Nếu ứng dụng cần chuẩn hóa định danh, ví dụ tên tài khoản Unicode, nên xác định chính sách chuẩn hóa tại thời điểm nhập hoặc tạo dữ liệu trước khi phát hành token. Khi đã tạo token, không sửa đổi các byte được ký.
+If an application needs identifier normalization, such as Unicode usernames, define the normalization policy at input time or data creation before issuing the token. Once a token is generated, do not modify the signed bytes.
 
-## 8. JSON được xác minh về byte nhưng vẫn cần kiểm tra về ý nghĩa
+## 8. JSON Is Byte-Verified, Yet Still Needs Semantic Validation
 
-Chữ ký hợp lệ chứng minh rằng byte Signing Input khớp với chữ ký tạo bởi khóa tương ứng. Nó không đảm bảo dữ liệu sau parse có ý nghĩa đúng cho mọi ứng dụng.
+A valid signature proves that the Signing Input bytes match the signature generated by the corresponding key. It does not guarantee the parsed data is semantically valid for every application.
 
-Sau khi verify thành công, ứng dụng vẫn cần:
+After verification succeeds, the application still needs to:
 
-- Parse JSON bằng bộ phân tích tuân thủ định dạng.
-- Kiểm tra kiểu dữ liệu của từng claim.
-- Từ chối hoặc xử lý thống nhất tên thuộc tính trùng lặp.
-- Kiểm tra claim bắt buộc, miền giá trị và độ dài dữ liệu.
-- Kiểm tra iss, aud, exp, nbf và các điều kiện của giao thức.
-- Áp dụng chính sách quyền cho hành động cụ thể.
+- Parse JSON using a specification-compliant parser.
+- Validate the data type of each claim.
+- Reject or consistently handle duplicate property names.
+- Check required claims, value ranges, and data lengths.
+- Validate `iss`, `aud`, `exp`, `nbf`, and protocol conditions.
+- Apply permission policies for the specific action.
 
-Ví dụ, một token có signature hợp lệ vẫn có thể chứa aud không dành cho API đang nhận hoặc exp đã hết hạn. Signature hợp lệ không biến những claim đó thành điều kiện được chấp nhận.
+For example, a token with a valid signature can still contain an `aud` not intended for the receiving API or an expired `exp`. A valid signature does not turn those claims into acceptable conditions.
 
-### Tên thuộc tính trùng lặp
+### Duplicate Property Names
 
-JSON sau có hai thuộc tính cùng tên:
+The following JSON has two properties with the same name:
 
 ~~~json
 {
@@ -276,41 +276,41 @@ JSON sau có hai thuộc tính cùng tên:
 }
 ~~~
 
-Các parser khác nhau có thể xử lý trường hợp trùng tên theo cách khác nhau nếu ứng dụng không có chính sách rõ. Một số parser giữ giá trị đầu tiên, một số giữ giá trị cuối cùng, hoặc có thể báo lỗi. Điều này tạo ra rủi ro khi thành phần xác minh, thành phần ghi log và thành phần phân quyền diễn giải cùng payload khác nhau.
+Different parsers may handle duplicate names differently if the application lacks a clear policy. Some parsers keep the first value, some keep the last value, or they may raise an error. This introduces risk when the verifier component, logging component, and authorization component interpret the same payload differently.
 
-Nên sử dụng parser có hành vi xác định và từ chối tên claim trùng lặp theo chính sách của ứng dụng. Việc signature hợp lệ không loại bỏ rủi ro diễn giải JSON không nhất quán.
+Use a parser with deterministic behavior and reject duplicate claim names according to application policy. A valid signature does not eliminate inconsistent JSON interpretation risks.
 
-## 9. JWE cũng dựa trên byte gốc, nhưng vai trò khác JWS
+## 9. JWE Also Relies on Original Bytes, But Its Role Differs from JWS
 
-Bài này tập trung vào dữ liệu được ký trong JWS. Với JWE Compact, protected header cũng được Base64url encode và được dùng làm **Additional Authenticated Data (AAD)**:
+This lesson focuses on signed data in JWS. For JWE Compact, the protected header is also Base64url-encoded and used as **Additional Authenticated Data (AAD)**:
 
 ~~~text
 AAD = ASCII(protectedHeaderSegment)
 ~~~
 
-Bên nhận phải dùng đúng header segment gốc khi xác thực authentication tag. Không parse JSON header rồi serialize lại để tạo AAD mới.
+The recipient must use the exact original header segment when verifying the authentication tag. Do not parse the header JSON and re-serialize it to generate a new AAD.
 
-Tuy nhiên, JWE không dùng Signing Input ba phần như JWS. JWE sử dụng CEK, IV, ciphertext, tag và AAD theo thuật toán mã hóa có xác thực. Khi nhận JWE, cần xác thực tag và giải mã thành công trước khi dùng plaintext.
+However, JWE does not use a three-part Signing Input like JWS. JWE uses CEK, IV, ciphertext, tag, and AAD under an authenticated encryption algorithm. When receiving a JWE, verify the tag and decrypt successfully before using the plaintext.
 
-| Đặc điểm | JWS Compact | JWE Compact |
+| Characteristic | JWS Compact | JWE Compact |
 | --- | --- | --- |
-| Dữ liệu mật mã gắn với header | Header segment nằm trong Signing Input | Header segment được dùng làm AAD |
-| Dữ liệu nội dung | Payload segment được Base64url encode | Plaintext được mã hóa thành ciphertext |
-| Bằng chứng | Signature hoặc MAC | Authentication Tag |
-| Phần cần giữ nguyên | Header segment, dấu chấm, payload segment | Protected Header segment để tạo AAD và các byte/segment liên quan theo thuật toán |
-| Mục tiêu chính | Toàn vẹn và xác thực theo khóa | Bí mật và toàn vẹn của dữ liệu mã hóa |
+| Cryptographic data bound to header | Header segment is in Signing Input | Header segment is used as AAD |
+| Content data | Payload segment is Base64url-encoded | Plaintext is encrypted into ciphertext |
+| Proof | Signature or MAC | Authentication Tag |
+| Parts to keep verbatim | Header segment, dot, payload segment | Protected Header segment for AAD and algorithm-related bytes/segments |
+| Primary goal | Integrity and key-based authenticity | Confidentiality and integrity of encrypted data |
 
-## 10. Ví dụ: thay đổi whitespace làm signature không còn phù hợp
+## 10. Example: Changing Whitespace Breaks Signature Verification
 
-Giả sử dịch vụ phát hành token từ payload JSON sau:
+Suppose a service issues a token from the following JSON payload:
 
 ~~~json
 {"sub":"customer-42","scope":"orders:read"}
 ~~~
 
-Bên phát hành serialize JSON thành UTF-8, Base64url encode thành payload segment rồi ký Signing Input. Token được gửi đến API.
+The issuer serializes the JSON to UTF-8, Base64url-encodes it into a payload segment, and signs the Signing Input. The token is sent to the API.
 
-Một middleware nhận token, decode payload, parse JSON và serialize lại thành:
+A middleware receives the token, decodes the payload, parses JSON, and re-serializes it as:
 
 ~~~json
 {
@@ -319,82 +319,82 @@ Một middleware nhận token, decode payload, parse JSON và serialize lại th
 }
 ~~~
 
-Dữ liệu sau parse có cùng ý nghĩa, nhưng JSON text và payload segment mới khác dữ liệu gốc. Nếu middleware dùng segment mới để xác minh signature cũ, phép xác minh thất bại. Nếu middleware tạo lại một token mới, nó phải có quyền ký và khóa hợp lệ; việc tự ý tái tạo token chỉ bằng cách encode lại payload không thể bảo toàn chữ ký cũ.
+The parsed data has the same meaning, but the new JSON text and payload segment differ from the original data. If the middleware uses the new segment to verify the old signature, verification fails. If the middleware generates a new token, it must have signing authorization and a valid key; merely re-encoding the payload cannot preserve the old signature.
 
-Thiết kế đúng là giữ nguyên token gốc trong suốt bước xác minh. Sau khi chữ ký hợp lệ, hệ thống có thể parse payload thành object để kiểm tra claim và xử lý nghiệp vụ. Nếu cần phát hành một token mới với serialization khác, bên phát hành phải tạo chữ ký mới bằng khóa được phép.
+The correct design is to keep the original token verbatim throughout the verification step. After the signature is valid, the system can parse the payload into an object to validate claims and handle business logic. If issuing a new token with a different serialization is required, the issuer must generate a new signature using an authorized key.
 
-## 11. Quy trình thực hành khi tạo và xác minh JWS
+## 11. Practical Flow for Creating and Verifying JWS
 
-### Khi phát hành token
+### When Issuing a Token
 
-1. Xác định các claim cần thiết, kiểu dữ liệu, issuer, audience và thời hạn.
-2. Tạo header và claims JSON theo một serialization xác định của bên phát hành.
-3. Encode JSON text thành UTF-8 bytes.
-4. Base64url encode header và payload, không padding theo JOSE Compact.
-5. Ghép đúng headerSegment.payloadSegment.
-6. Chuyển chuỗi đó thành ASCII bytes làm Signing Input.
-7. Ký/MAC bằng thuật toán được phép và khóa phù hợp.
-8. Base64url encode signature bytes và ghép thành token ba phần.
+1. Determine required claims, data types, issuer, audience, and lifetime.
+2. Construct header and claims JSON using a deterministic serialization by the issuer.
+3. Encode JSON text into UTF-8 bytes.
+4. Base64url-encode header and payload, without padding per JOSE Compact.
+5. Join exact `headerSegment.payloadSegment`.
+6. Convert that string into ASCII bytes as the Signing Input.
+7. Sign/MAC using an allowed algorithm and appropriate key.
+8. Base64url-encode signature bytes and assemble the three-part token.
 
-### Khi nhận token
+### When Receiving a Token
 
-1. Giới hạn kích thước và kiểm tra cấu trúc ba segment.
-2. Giữ nguyên chuỗi headerSegment và payloadSegment.
-3. Đọc header ở chế độ chưa tin cậy để đối chiếu thuật toán và chọn khóa từ nguồn tin cậy.
-4. Tạo Signing Input từ hai segment gốc cùng dấu chấm ASCII.
-5. Xác minh signature với thuật toán và khóa được cấu hình.
-6. Nếu thất bại, từ chối token và không dùng claims.
-7. Nếu thành công, parse payload JSON và kiểm tra claim, thời hạn, issuer, audience.
-8. Sau cùng, áp dụng authorization cho hành động và tài nguyên cụ thể.
+1. Bound size and validate the three-segment structure.
+2. Keep `headerSegment` and `payloadSegment` verbatim.
+3. Read the header in untrusted mode to check the algorithm and select a key from a trusted source.
+4. Build the Signing Input from the two original segments and the ASCII dot.
+5. Verify the signature with the configured algorithm and key.
+6. If verification fails, reject the token and do not use claims.
+7. If verification succeeds, parse payload JSON and validate claims, expiration, issuer, and audience.
+8. Finally, apply authorization for the specific action and resource.
 
 ~~~mermaid
 sequenceDiagram
-    participant Issuer as Bên phát hành
-    participant API as Bên nhận
-    Issuer->>Issuer: Serialize JSON thành UTF-8 bytes
-    Issuer->>Issuer: Base64url(header) và Base64url(payload)
-    Issuer->>Issuer: Ghép Signing Input với dấu chấm
-    Issuer->>Issuer: Ký/MAC Signing Input
-    Issuer-->>API: Gửi JWS Compact
-    API->>API: Giữ nguyên 2 segment gốc
-    API->>API: Tạo lại Signing Input từ segment gốc
-    API->>API: Xác minh signature với khóa tin cậy
-    API->>API: Parse JSON và kiểm tra claims
-    API->>API: Áp dụng chính sách quyền
+    participant Issuer as Issuer
+    participant API as Recipient
+    Issuer->>Issuer: Serialize JSON to UTF-8 bytes
+    Issuer->>Issuer: Base64url(header) and Base64url(payload)
+    Issuer->>Issuer: Join Signing Input with dot
+    Issuer->>Issuer: Sign/MAC Signing Input
+    Issuer-->>API: Send JWS Compact
+    API->>API: Preserve original 2 segments
+    API->>API: Reconstruct Signing Input from original segments
+    API->>API: Verify signature with trusted key
+    API->>API: Parse JSON and validate claims
+    API->>API: Apply authorization policy
 ~~~
 
-## 12. Các lỗi thường gặp
+## 12. Common Mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Remediation |
 | --- | --- | --- |
-| Nghĩ rằng JWS ký JSON object sau khi parse | Serialize khác có thể tạo dữ liệu không đúng signing input | Ký và xác minh trên Signing Input theo JWS |
-| Bỏ dấu chấm giữa header và payload | Signing Input không còn đúng | Giữ đúng dấu chấm ASCII |
-| Đưa segment signature vào Signing Input | Xác minh trên dữ liệu sai | Chỉ dùng header segment, dấu chấm và payload segment |
-| Parse rồi serialize lại trước khi verify | Thay đổi byte và làm signature không khớp | Giữ nguyên segment gốc |
-| Canonicalize JSON theo ý bên nhận | Thay đổi serialization không được hai bên thỏa thuận | Chỉ canonicalize nếu giao thức yêu cầu rõ; vẫn tuân thủ JWS |
-| Chỉ kiểm tra signature mà bỏ qua claim | Token có thể sai issuer, audience hoặc hết hạn | Verify xong phải validate claims |
-| Dùng cùng parser nhưng không xử lý duplicate names | Các thành phần có thể hiểu payload khác nhau | Từ chối tên trùng lặp hoặc quy định hành vi parser rõ ràng |
-| Nhầm byte JSON với Signing Input | Tính chữ ký trên byte sai | Phân biệt UTF-8 JSON bytes, Base64url segments và ASCII Signing Input |
+| Thinking JWS signs the parsed JSON object | Different serialization produces data not matching signing input | Sign and verify on Signing Input per JWS |
+| Omitting the dot between header and payload | Signing Input is no longer accurate | Preserve the exact ASCII dot |
+| Including the signature segment in Signing Input | Verifying over wrong data | Use only header segment, dot, and payload segment |
+| Parsing then re-serializing before verify | Alters bytes and causes signature mismatch | Preserve original segments verbatim |
+| Canonicalizing JSON on the recipient's own terms | Changes serialization not agreed upon by both parties | Only canonicalize if explicitly required by protocol; still follow JWS |
+| Checking only signature while ignoring claims | Token may have wrong issuer, audience, or be expired | Validate claims after verifying |
+| Using the same parser without handling duplicate names | Components may interpret payload differently | Reject duplicate names or define clear parser behavior |
+| Confusing JSON bytes with Signing Input | Computes signature over wrong bytes | Distinguish UTF-8 JSON bytes, Base64url segments, and ASCII Signing Input |
 
-## 13. Tự kiểm tra kiến thức
+## 13. Knowledge Self-Check
 
-1. JWS Signing Input được tạo từ những thành phần nào và theo đúng thứ tự nào?
-2. Vì sao JWS không ký trực tiếp JSON object đã parse?
-3. Dấu chấm giữa protected header và payload có vai trò gì trong Signing Input?
-4. Segment signature có được đưa vào Signing Input không? Vì sao?
-5. Hai JSON có cùng dữ liệu nhưng khác khoảng trắng có thể tạo ra chữ ký khác không?
-6. Vì sao không được serialize lại payload trước khi xác minh?
-7. JCS có phải bước mặc định khi xác minh JWT/JWS không?
-8. Chữ ký hợp lệ có chứng minh aud dành cho đúng API không?
-9. Vì sao tên claim trùng lặp có thể tạo rủi ro dù signature hợp lệ?
-10. JWE sử dụng protected header segment trong AAD như thế nào?
+1. Which components make up the JWS Signing Input and in what exact order?
+2. Why does JWS not sign a parsed JSON object directly?
+3. What role does the dot between the protected header and payload play in the Signing Input?
+4. Is the signature segment included in the Signing Input? Why or why not?
+5. Can two JSONs with the same data but different whitespace produce different JWS signatures?
+6. Why must you not re-serialize the payload before verifying?
+7. Is JCS a default step when verifying JWT/JWS?
+8. Does a valid signature prove `aud` targets the right API?
+9. Why can duplicate claim names pose a risk even when the signature is valid?
+10. How does JWE use the protected header segment in AAD?
 
-**Ghi nhớ:** JWS xác minh trên **chuỗi byte Signing Input** được tạo từ header segment, dấu chấm ASCII và payload segment nguyên bản. JSON có thể giống nghĩa nhưng khác byte do khoảng trắng, thứ tự thuộc tính, escape, Unicode hoặc cách viết số; vì thế chữ ký có thể khác. Bên nhận phải giữ nguyên segment gốc khi verify, rồi mới parse JSON và kiểm tra claims, issuer, audience, thời gian cùng quyền truy cập.
+**Key takeaway:** JWS verifies over the **Signing Input byte sequence** formed from the original header segment, ASCII dot, and payload segment. Semantically equivalent JSONs can have different bytes due to whitespace, property order, escaping, Unicode, or number formatting; thus, signatures can differ. The recipient must preserve original segments verbatim during verification, and only then parse JSON and validate claims, issuer, audience, time, and access permissions.
 
-### Tài liệu chuẩn để tra cứu
+### Standard References for Further Reading
 
-- **RFC 7515 — JSON Web Signature (JWS):** định nghĩa Signing Input, Compact Serialization và quy trình xác minh.
-- **RFC 7519 — JSON Web Token (JWT):** JWT Claims Set, registered claims và cách JWT sử dụng JWS/JWE.
-- **RFC 8259 — JSON Data Interchange Format:** cú pháp JSON, Unicode, UTF-8 và cách biểu diễn văn bản.
-- **RFC 8785 — JSON Canonicalization Scheme (JCS):** quy tắc canonicalization JSON khi một giao thức có yêu cầu cụ thể.
-- **RFC 8725 — JSON Web Token Best Current Practices:** khuyến nghị xác minh JWT và tránh cách diễn giải không nhất quán.
+- **RFC 7515 — JSON Web Signature (JWS):** definition of Signing Input, Compact Serialization, and verification procedures.
+- **RFC 7519 — JSON Web Token (JWT):** JWT Claims Set, registered claims, and how JWT uses JWS/JWE.
+- **RFC 8259 — JSON Data Interchange Format:** JSON syntax, Unicode, UTF-8, and text representation.
+- **RFC 8785 — JSON Canonicalization Scheme (JCS):** JSON canonicalization rules when specifically required by a protocol.
+- **RFC 8725 — JSON Web Token Best Current Practices:** recommendations for JWT verification and avoiding inconsistent interpretations.

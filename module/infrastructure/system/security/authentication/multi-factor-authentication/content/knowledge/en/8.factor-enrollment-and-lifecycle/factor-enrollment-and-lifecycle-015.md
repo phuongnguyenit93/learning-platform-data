@@ -1,339 +1,339 @@
-# Xác thực lại khi thêm, thay hoặc xóa phương tiện nhạy cảm
+# Reauthentication When Adding, Replacing, or Removing Sensitive Authenticators
 
-Người dùng đã đăng nhập vào một tài khoản có MFA và mở trang **Quản lý phương thức xác thực**. Họ muốn thêm passkey trên điện thoại mới, thay ứng dụng tạo mã TOTP hoặc xóa khóa bảo mật cũ. Nếu hệ thống chỉ kiểm tra rằng trình duyệt đang có phiên đăng nhập, một kẻ tấn công chiếm được phiên đó có thể **thêm bộ xác thực của mình**, **xóa lớp bảo vệ của chủ tài khoản** hoặc **đổi kênh khôi phục** để duy trì quyền truy cập lâu dài.
+A user is signed into an MFA-protected account and opens **Manage Authentication Methods**. They want to add a passkey on a new phone, replace a TOTP code generator app, or remove an old security key. If the system checks only that the browser holds a sign-in session, an attacker who hijacked that session can **add their own authenticator**, **remove the owner's protections**, or **change recovery channels** to maintain long-term access.
 
-Vì thế, **thêm, thay và xóa phương tiện nhạy cảm phải được xem là thao tác bảo mật có ảnh hưởng đến quyền đăng nhập trong tương lai**, không phải chỉnh sửa thông tin cá nhân thông thường. Hệ thống cần **xác thực lại (*reauthentication*) hoặc nâng mức xác thực (*step-up*)** ở thời điểm phù hợp, xác minh đúng nội dung thay đổi, chứng minh bộ xác thực mới hoạt động và quản lý an toàn các trạng thái trước–sau.
+Therefore, **adding, replacing, and removing sensitive authenticators must be treated as security operations affecting future sign-in rights**, not routine personal profile edits. The system needs **reauthentication or step-up authentication** at the right moment, verification of the exact change details, proof the new authenticator works, and safe management of pre- and post-change states.
 
-Bài thuộc chương **Đăng ký và vòng đời yếu tố** trong module xác thực đa yếu tố. Ở đây, *phương tiện nhạy cảm* chủ yếu chỉ **authenticator và thành phần có thể cấp hoặc khôi phục quyền truy cập**: khóa bảo mật, passkey, ứng dụng OTP, thiết bị phê duyệt push, yếu tố dự phòng, mã khôi phục, email/số điện thoại khôi phục và thiết bị đáng tin. Đây là kiến thức an toàn thông tin chung, không phụ thuộc ngôn ngữ lập trình hoặc sản phẩm.
+This lesson belongs to the **Factor Enrollment and Lifecycle** chapter in the Multi-Factor Authentication module. Here, *sensitive authenticators* primarily refers to **authenticators and components capable of granting or recovering access**: security keys, passkeys, OTP apps, push approval devices, backup factors, recovery codes, recovery emails/phone numbers, and trusted devices. This is general information security knowledge, independent of programming languages or products.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vì sao **phiên đã đăng nhập** chưa đủ để cho phép thay đổi phương thức xác thực.
-2. Phân biệt **xác thực lại**, **step-up**, **kiểm tra quyền quản lý yếu tố** và **chứng minh quyền kiểm soát phương tiện mới**.
-3. Xác định mức kiểm soát khác nhau khi **thêm**, **thay**, **xóa**, **đặt lại** hoặc **đổi kênh khôi phục**.
-4. Thiết kế luồng an toàn khi người dùng **còn yếu tố cũ** và khi **đã mất mọi yếu tố**.
-5. Áp dụng các nguyên tắc: **xác thực gần đây**, **ràng buộc với đúng hành động/tài khoản**, **chống dùng lại**, **ghi audit** và **thông báo thay đổi**.
-6. Phân tích rủi ro với TOTP, passkey/FIDO2, thiết bị push, SMS/email và passkey đồng bộ.
-7. Viết ma trận kiểm thử và runbook ứng cứu khi có dấu hiệu thay đổi authenticator trái phép.
+1. Explain why **being signed in** is insufficient to authorize changing authentication methods.
+2. Distinguish **reauthentication**, **step-up**, **factor-management authorization checks**, and **proving control of the new authenticator**.
+3. Define varying control levels for **adding**, **replacing**, **removing**, **resetting**, or **changing recovery channels**.
+4. Design secure flows both when the user **still has an old factor** and when **all factors are lost**.
+5. Apply principles of **recent authentication**, **binding to the exact action/account**, **anti-reuse**, **auditing**, and **change notifications**.
+6. Analyze risks across TOTP, passkeys/FIDO2, push devices, SMS/email, and synced passkeys.
+7. Write a test matrix and incident response runbook when signs of unauthorized authenticator changes appear.
 
-## 2. Vì sao thao tác quản lý yếu tố là mục tiêu giá trị cao?
+## 2. Why Are Factor-Management Operations High-Value Targets?
 
-Một lần đăng nhập trái phép có thể kết thúc khi phiên hết hạn. Nhưng nếu kẻ tấn công **đăng ký thêm authenticator của mình**, họ có thể quay lại sau khi mật khẩu đã được thay. Nếu họ **xóa yếu tố mạnh** hoặc **đổi kênh recovery**, tài khoản có thể bị hạ bảo đảm lâu dài.
+One unauthorized sign-in may end when the session expires. Yet if an attacker **enrolls an additional authenticator of their own**, they can return even after the password changes. If they **remove strong factors** or **change recovery channels**, the account's assurance can be permanently downgraded.
 
-| Thao tác | Tác động trực tiếp | Rủi ro nếu chỉ dựa vào session |
+| Operation | Direct Impact | Risk If Relying Only on Session |
 | --- | --- | --- |
-| **Thêm passkey/khóa FIDO2** | Cấp thêm đường đăng nhập mới | Kẻ chiếm phiên cài khóa của mình |
-| **Thêm ứng dụng TOTP** | Cấp quyền tạo OTP từ seed mới | Bí mật bị sao chép hoặc gắn nhầm tài khoản |
-| **Thay thiết bị push** | Chuyển điểm phê duyệt MFA | Kẻ gian nhận yêu cầu phê duyệt trên thiết bị riêng |
-| **Xóa authenticator** | Loại bỏ một cơ chế bảo vệ | Xóa yếu tố duy nhất hoặc phương thức kháng phishing |
-| **Thay email/số khôi phục** | Chuyển đường lấy lại tài khoản | Vượt MFA bằng quy trình recovery |
-| **Tạo/xem lại mã dự phòng** | Cấp bí mật thay thế khi mất yếu tố | Bản sao recovery code bị sử dụng sau này |
-| **Bật “tin cậy thiết bị này”** | Có thể giảm yêu cầu xác thực trong các lần sau | Phiên/thiết bị lạ được ghi nhớ không phù hợp |
+| **Add passkey/FIDO2 key** | Grants an additional new sign-in path | Session hijacker installs their own key |
+| **Add TOTP app** | Grants ability to generate OTPs from new seed | Secret copied or bound to wrong account |
+| **Replace push device** | Moves MFA approval endpoint | Attacker receives approval prompts on their own device |
+| **Remove authenticator** | Eliminates a protection mechanism | Removes sole factor or phishing-resistant method |
+| **Change recovery email/phone** | Redirects account recovery path | Bypasses MFA via recovery workflow |
+| **Generate/view backup codes** | Issues replacement secrets for lost factors | Copied recovery codes abused later |
+| **Enable "trust this device"** | May reduce auth prompts on subsequent visits | Unfamiliar session/device remembered improperly |
 
-Những thao tác trên **không có cùng mức rủi ro**, nhưng đều có thể thay đổi ranh giới tin cậy. Chính sách nên xét cả **độ nhạy cảm của tài khoản** lẫn **quyền được tạo ra hoặc bị loại bỏ sau thay đổi**.
+These operations **do not carry identical risk**, yet all can shift trust boundaries. Policy should weigh both **account sensitivity** and **the privileges created or removed by the change**.
 
-## 3. Phân biệt xác thực lại, step-up và xác minh phương tiện mới
+## 3. Distinguishing Reauthentication, Step-Up, and Verifying the New Authenticator
 
-| Hoạt động | Câu hỏi bảo mật | Ví dụ |
+| Activity | Security Question | Example |
 | --- | --- | --- |
-| **Reauthentication** | Người đang yêu cầu có thể chứng minh lại quyền dùng authenticator đã tin cậy không? | Yêu cầu dùng passkey hiện có trước khi xóa khóa cũ |
-| **Step-up** | Bằng chứng hiện tại có đạt mức mạnh hơn mà thao tác này yêu cầu không? | Từ phiên chỉ có mật khẩu sang khóa FIDO2 có UV |
-| **Authorization** | Người đó có quyền thay yếu tố của **tài khoản/tenant này** không? | Người dùng không được xóa MFA của tài khoản khác |
-| **New-authenticator proof** | Authenticator sắp thêm có thực sự được thiết lập và dùng được không? | TOTP nhập mã thử; WebAuthn hoàn tất đăng ký |
-| **Change confirmation** | Người dùng đã chủ động chấp nhận **đúng thao tác** chưa? | Xác nhận “Xóa khóa A”, không phải chỉ “Tiếp tục” |
-| **Recovery verification** | Khi không còn yếu tố cũ, có nguồn tin thay thế nào đủ mạnh để cấp lại quyền? | Quy trình khôi phục được phê duyệt và ghi audit |
+| **Reauthentication** | Can the requester re-prove control of a trusted existing authenticator? | Requiring existing passkey before deleting an old key |
+| **Step-up** | Does current evidence reach the higher level this operation demands? | Upgrading from password-only session to UV-verified FIDO2 key |
+| **Authorization** | Does this person hold rights to alter factors on **this account/tenant**? | Users cannot remove another account's MFA |
+| **New-authenticator proof** | Is the authenticator being added genuinely set up and usable? | Entering TOTP test code; completing WebAuthn registration |
+| **Change confirmation** | Did the user intentionally accept **this exact operation**? | Confirming "Remove key A," not merely "Continue" |
+| **Recovery verification** | When no old factors remain, is there a sufficiently strong alternative trust source? | Approved and audited recovery workflow |
 
-Những bước này **không thay thế nhau**. Đăng ký passkey mới thành công chỉ chứng minh khả năng sử dụng khóa mới theo giao thức; **không tự chứng minh người được phép thêm khóa vào tài khoản**. Ngược lại, nhập lại mật khẩu có thể xác minh một bí mật đang biết nhưng chưa chắc đủ mạnh để cho phép xóa yếu tố chống phishing của tài khoản quản trị.
+These steps **do not replace one another**. Completing a new passkey registration proves only protocol-level control of the new key; **it does not prove the actor is authorized to add a key to the account**. Conversely, re-entering a password verifies a known secret yet may fall short of authorizing removal of a phishing-resistant factor on an admin account.
 
-### 3.1. “Xác thực gần đây” nghĩa là gì?
+### 3.1. What Does "Recent Authentication" Mean?
 
-Một phiên có thể được thiết lập bằng MFA từ nhiều giờ trước. **Recent authentication** yêu cầu xác thực lại đủ gần với thao tác nhạy cảm theo một **khoảng thời gian do chính sách quy định**, dựa trên mức rủi ro và thuộc tính phiên.
+A session might have been established with MFA hours earlier. **Recent authentication** requires re-verifying close enough to the sensitive action within a **policy-defined time window**, based on risk level and session attributes.
 
-Hệ thống cần xem:
+The system must inspect:
 
-- **Thời điểm xác thực thực sự** và phương thức đã dùng, không chỉ thời điểm gửi request gần nhất.
-- Bằng chứng đó có **đạt mức bảo đảm** mà hành động cần không.
-- Người dùng có vừa **đổi thiết bị, địa điểm/ngữ cảnh hoặc bị phát hiện hành vi bất thường** không.
-- Có cần **thao tác xác minh mới** ngay lúc thay đổi hay có thể chấp nhận một xác thực gần đây đã đạt chính sách.
+- **Actual authentication timestamp** and method used, not just the latest request time.
+- Whether that evidence **meets the assurance level** required by the action.
+- Whether the user recently **changed devices, locations/contexts, or triggered anomalous behavior**.
+- Whether a **fresh verification step** is required right at the change, or a sufficiently recent policy-compliant authentication qualifies.
 
-Không lấy thời gian sống của cookie để suy rằng người dùng vừa được xác thực. Cũng không mặc định một mốc phút cố định là tiêu chuẩn chung cho mọi loại tài khoản.
+Never use cookie lifetime to infer the user authenticated recently. Never assume one fixed minute count is a universal standard for all account types.
 
-## 4. Nguyên tắc cốt lõi: xác thực lại trước khi quyền mới có hiệu lực
+## 4. Core Principle: Reauthenticate Before New Privileges Take Effect
 
 ~~~text
-Người dùng đang có phiên
+User holds active session
           |
           v
-Yêu cầu THÊM / THAY / XÓA authenticator
+Requests ADD / REPLACE / REMOVE authenticator
           |
           v
-Xác định account, tenant, action, đối tượng,
-chính sách, trạng thái và rủi ro
+Identify account, tenant, action, target,
+policy, state, and risk
           |
           v
-Đã có bằng chứng xác thực gần đây đủ mạnh?
+Sufficiently strong recent auth proof exists?
          / \
-       Chưa  Có
-        |     |
-        v     |
+       No   Yes
+        |    |
+        v    |
   Reauth/step-up
-        |     |
-        +-----+
+        |    |
+        +----+
           |
           v
-Kiểm tra quyền, ràng buộc action/request,
-chứng minh phương tiện mới nếu cần
+Check authorization, action/request binding,
+and prove new authenticator if needed
           |
           v
-Xác nhận chính xác thay đổi
+Confirm exact change
           |
           v
-Commit trạng thái nhất quán + audit
+Commit consistent state + audit
           |
           v
-Thông báo, xử lý phiên và kiểm chứng kết quả
+Notify, handle sessions, and verify outcome
 ~~~
 
-**Điều kiện bắt buộc:** thất bại ở một bước kiểm tra phải **dừng thay đổi**. Không cho một lỗi hệ thống, timeout xác thực lại hoặc hủy giữa chừng tự chuyển thành thao tác thành công.
+**Mandatory rule:** failing any check must **halt the change**. Never let a system error, reauthentication timeout, or mid-flow cancellation turn into a successful change.
 
-### 4.1. Ràng buộc xác thực lại với đúng ý định
+### 4.1. Binding Reauthentication to Exact Intent
 
-Một lần step-up cho **“Thêm khóa dự phòng A”** không được âm thầm dùng để **“Xóa khóa chính B”**. Dịch vụ nên gắn việc ủy quyền thay đổi với:
+One step-up performed for **"Add backup key A"** must never silently authorize **"Remove primary key B."** Services should bind change authorization to:
 
-- **Tài khoản và tenant** đúng.
-- **Loại thao tác**: thêm, thay, xóa hay đổi recovery.
-- **Đối tượng**: credential ID/thiết bị/kênh cần thay.
-- **Thời gian, request ID/nonce, trạng thái chưa dùng**.
-- Các điều kiện về **mức xác thực, vai trò, rủi ro** và xác nhận người dùng.
+- Exact **account and tenant**.
+- **Operation type**: add, replace, remove, or change recovery.
+- **Target object**: credential ID / device / channel being changed.
+- **Timestamp, request ID/nonce, unused state**.
+- Conditions on **authentication level, role, risk**, and user confirmation.
 
-Không đủ nếu phía client gửi mỗi `reauthenticated=true` hoặc máy chủ cho phép mọi hành động quản lý MFA trong một thời gian dài sau một lần xác thực lại.
+Accepting client-submitted `reauthenticated=true` or allowing all MFA management actions for an extended period after one reauthentication is insufficient.
 
-## 5. Ma trận chính sách theo loại thay đổi
+## 5. Policy Matrix by Change Type
 
-| Thao tác | Bằng chứng trước thay đổi | Bước riêng cần kiểm tra | Quyết định sau thay đổi |
+| Operation | Pre-Change Evidence | Specific Check Needed | Post-Change Decision |
 | --- | --- | --- | --- |
-| **Thêm authenticator dự phòng** | Reauth bằng yếu tố đã tin cậy, đủ mức | Chứng minh authenticator mới, đúng tài khoản | Gắn mới; thông báo, lưu audit |
-| **Thay authenticator khi còn yếu tố cũ** | Reauth với yếu tố hiện còn | Đăng ký/kiểm tra mới trước khi thu hồi cũ | Chuyển đổi có kiểm soát |
-| **Xóa một authenticator còn dự phòng** | Reauth đủ mức và quyền xóa | Xác định đúng credential cần xóa | Thu hồi credential, kiểm tra phương án còn lại |
-| **Xóa yếu tố cuối cùng** | Bằng chứng cao theo chính sách | Kiểm tra hậu quả mất truy cập/hạ cấp | Có thể chặn hoặc yêu cầu đăng ký thay thế trước |
-| **Đổi email/số khôi phục** | Reauth mạnh phù hợp | Xác minh kênh mới, kiểm soát kênh cũ | Thông báo và xử lý rủi ro đổi điểm nhận |
-| **Reset vì mất toàn bộ yếu tố** | Không thể yêu cầu dùng yếu tố đã mất | Recovery verification độc lập, kiểm soát đặc biệt | Thu hồi cũ, đăng ký mới, kiểm tra phiên |
-| **Thay khóa quản trị** | Step-up đủ bảo đảm và quyền được phê duyệt | Có thể cần phê duyệt người thứ hai/quản lý thiết bị | Audit và ngăn fallback yếu |
+| **Add backup authenticator** | Reauth via trusted factor at sufficient level | Prove new authenticator, right account | Bind new; notify, save audit |
+| **Replace authenticator while old remains** | Reauth with existing factor | Enroll/test new before revoking old | Controlled transition |
+| **Remove authenticator while backup remains** | Sufficient reauth and removal rights | Identify exact credential to remove | Revoke credential, check remaining options |
+| **Remove final factor** | High-assurance proof per policy | Evaluate lockout/downgrade consequences | May block or require enrolling replacement first |
+| **Change recovery email/phone** | Strong appropriate reauth | Verify new channel, control old channel | Notify and manage endpoint-change risk |
+| **Reset due to losing all factors** | Cannot demand lost factor | Independent recovery verification, special controls | Revoke old, enroll new, review sessions |
+| **Replace admin key** | Sufficiently assured step-up and approved authority | May need second-person/device-management approval | Audit and block weak fallbacks |
 
-Ma trận là **khung thiết kế**. Yêu cầu chính xác phải theo chính sách rủi ro, tiêu chuẩn xác thực đang áp dụng và khả năng phục hồi thực tế, không coi bảng này là quy định bắt buộc cho mọi dịch vụ.
+This matrix is a **design framework**. Exact requirements must follow risk policies, applicable authentication standards, and practical recoverability—do not treat this table as mandatory rules for every service.
 
-## 6. Thêm authenticator: đừng chỉ xác minh thiết bị mới
+## 6. Adding an Authenticator: Do Not Verify Only the New Device
 
-Ví dụ người dùng đang có mật khẩu và TOTP, muốn thêm một passkey.
+Suppose a user has a password and TOTP, and wants to add a passkey.
 
-**Quy trình an toàn:**
+**Safe workflow:**
 
-1. Xác định tài khoản và nhận diện yêu cầu **“Thêm passkey”**.
-2. Yêu cầu **xác thực lại bằng phương thức hiện có đủ mạnh** nếu phiên chưa đáp ứng chính sách.
-3. Phát hành yêu cầu đăng ký có **challenge mới, thời hạn và account binding**.
-4. Authenticator tạo credential; RP kiểm tra dữ liệu đăng ký theo WebAuthn, gồm challenge, RP ID/origin, UP/UV và chính sách phù hợp.
-5. Chỉ khi đủ cả **quyền đăng ký** và **bằng chứng credential mới**, mới ghi credential ở trạng thái active.
-6. Thông báo đến kênh đã đăng ký, ghi audit và hiển thị danh sách authenticator sau thay đổi.
+1. Identify the account and recognize the **"Add passkey"** request.
+2. Require **reauthentication with an existing sufficiently strong method** if the session does not meet policy.
+3. Issue an enrollment request with a **fresh challenge, expiry, and account binding**.
+4. Authenticator creates the credential; RP validates registration data per WebAuthn including challenge, RP ID/origin, UP/UV, and matching policy.
+5. Only when both **authority to enroll** and **new credential proof** pass, write the credential as active.
+6. Notify pre-registered channels, write audit, and display updated authenticator list.
 
 ~~~text
-Xác thực lại thành công
+Reauthentication succeeds
           |
           v
-Yêu cầu đăng ký mới (pending)
+New enrollment request (pending)
           |
           v
-Authenticator tạo bằng chứng
+Authenticator generates proof
           |
           v
-Verifier kiểm tra và gắn đúng account
+Verifier checks and binds exact account
           |
-          +-- FAIL --> Hủy/đóng pending; không cấp quyền
+          +-- FAIL --> Cancel/close pending; grant no access
           |
-          +-- PASS --> Active; audit + thông báo
+          +-- PASS --> Active; audit + notify
 ~~~
 
-**Không coi một màn hình “Đã tạo passkey” là kết quả cuối** nếu máy chủ chưa xác nhận credential mới được gắn đúng. Một khóa mới do kẻ gian nắm giữ cũng có thể tạo chữ ký hợp lệ; bước reauth trước đó mới là một phần giúp xác nhận **quyền được thêm khóa**.
+**Never treat a "Passkey created" UI screen as final proof** if the server has not confirmed the new credential was properly bound. Even an attacker's key can produce valid signatures; prior reauthentication helps confirm **authority to add the key**.
 
-### 6.1. Với TOTP, seed là bí mật cần bảo vệ
+### 6.1. With TOTP, the Seed Is a Secret Requiring Protection
 
-Khi thêm ứng dụng TOTP:
+When adding a TOTP app:
 
-- Sinh **seed mới** cho yêu cầu đăng ký, bảo vệ QR/URI thiết lập.
-- Chỉ cấp seed trong **phiên enrollment hợp lệ**, không đưa vào log hay công cụ hỗ trợ.
-- Yêu cầu mã kiểm chứng từ seed trước khi bật trạng thái active.
-- Giới hạn số lần thử, hết hạn yêu cầu pending và không tái dùng seed đã nghi lộ.
-- Khi có nhiều authenticator TOTP, phải quản lý **binding và trạng thái từng authenticator**, tránh một mã của A được dùng để kích hoạt B.
+- Generate a **new seed** per enrollment request; protect setup QR/URI.
+- Issue seeds only inside **valid enrollment sessions**, never into logs or support tools.
+- Require a verification code from the seed before enabling active state.
+- Enforce attempt limits, expire pending requests, and never reuse suspected-exposed seeds.
+- When multiple TOTP authenticators exist, manage **per-authenticator bindings and states**, preventing A's code from activating B.
 
-Một mã TOTP đúng chứng minh có khả năng tạo/nhận mã theo seed, **không chứng minh chỉ có một thiết bị vật lý đang giữ seed**.
+A valid TOTP code proves ability to generate/receive codes from the seed, **not that only one physical device holds the seed**.
 
-## 7. Thay authenticator khi người dùng vẫn còn phương thức cũ
+## 7. Replacing an Authenticator While the Old Method Remains
 
-Thay thiết bị được khuyến nghị theo trình tự **“xác minh người yêu cầu → đăng ký mới → kiểm tra mới → thu hồi cũ”**, nếu hoàn cảnh cho phép.
+Device replacement is recommended to follow **"verify requester -> enroll new -> test new -> revoke old"** whenever circumstances allow.
 
 ~~~text
-Auth A đang hoạt động
+Auth A is active
         |
         v
-Reauth bằng A hoặc bằng phương thức đủ mạnh khác
+Reauth with A or another sufficiently strong method
         |
         v
-Đăng ký Auth B trong trạng thái pending
+Enroll Auth B in pending state
         |
         v
-Kiểm tra B thực sự hoạt động
+Verify B actually works
        / \
     FAIL PASS
      |    |
      v    v
-  Giữ A  Kích hoạt B
+  Keep A  Activate B
              |
              v
-       Thu hồi A theo yêu cầu
-       và chính sách chuyển đổi
+       Revoke A per request
+       and transition policy
              |
              v
-       Xác minh trạng thái cuối
+       Verify final state
 ~~~
 
-Trình tự này giúp giảm nguy cơ **khóa nhầm người dùng** khi bộ xác thực mới chưa dùng được.
+This sequence reduces the risk of **accidentally locking out the user** when the new authenticator does not yet work.
 
-### 7.1. Ngoại lệ: yếu tố cũ có thể đã bị xâm nhập
+### 7.1. Exception: Old Factor May Be Compromised
 
-Nếu có dấu hiệu Auth A bị lộ seed, bị mất và không còn tin cậy, không nên tiếp tục sử dụng nó để xác thực lại chỉ vì “đúng quy trình”. Cần **quy trình ứng cứu/recovery** phù hợp: sử dụng phương thức khác đã được đăng ký hoặc thẩm tra chủ tài khoản bằng cơ chế độc lập, rồi thu hồi A và xử lý phiên.
+If signs show Auth A's seed leaked or it was lost and untrusted, do not keep using it for reauthentication solely "by the book." Follow an appropriate **incident/recovery workflow**: use another enrolled method or verify the account owner via an independent mechanism, then revoke A and handle sessions.
 
-**Không có một thứ tự duy nhất cho mọi sự cố.** Với trường hợp chuyển máy bình thường, có thể kiểm tra B trước khi xóa A; với yếu tố bị chiếm, **ưu tiên ngăn sử dụng A trái phép** song song với khôi phục có kiểm soát.
+**No single order fits every incident.** For routine device upgrades, test B before deleting A; for compromised factors, **prioritize stopping unauthorized use of A** alongside controlled recovery.
 
-### 7.2. Kiểm tra đối tượng được thay
+### 7.2. Verifying the Target Being Replaced
 
-Nếu người dùng có ba khóa bảo mật, giao diện phải giúp phân biệt khóa nào đang được thay dựa trên nhãn, ngày đăng ký và thông tin đáng tin nếu có. Tên do người dùng đặt chỉ là **nhãn quản lý**, không phải bằng chứng duy nhất về phần cứng.
+If a user has three security keys, the UI must help distinguish which key is being replaced using labels, enrollment dates, and trustworthy metadata when available. User-assigned names are **management labels**, not unique hardware proof.
 
-Một yêu cầu “Thay khóa A bằng B” cần xác định **credential A**, không thu hồi nhầm khóa C vì hai khóa có tên giống nhau.
+A "Replace key A with B" request must pinpoint **credential A**, avoiding accidentally revoking key C because two keys share similar names.
 
-## 8. Xóa authenticator: bảo vệ thao tác giảm khả năng đăng nhập
+## 8. Removing an Authenticator: Protecting Sign-In-Reducing Actions
 
-Xóa một yếu tố có thể là:
+Removing a factor may be:
 
-- Loại bỏ một thiết bị đã bị mất.
-- Dọn một phương thức không còn được sử dụng.
-- Chuyển từ OTP nhập tay sang passkey mạnh hơn.
-- Hạ cấp tài khoản khi xóa phương thức bắt buộc.
-- Hành động do kẻ tấn công thực hiện để bỏ lớp bảo vệ.
+- Cleaning up a lost device.
+- Retiring an unused method.
+- Migrating from typed OTPs to stronger passkeys.
+- Downgrading an account by removing a mandatory method.
+- An attacker stripping away defense layers.
 
-Vì vậy, **nút “Xóa” là điểm cần kiểm tra reauth, quyền và hậu quả**.
+Hence, **the "Delete" button is a checkpoint for reauth, authorization, and impact**.
 
-### 8.1. Quy trình xóa an toàn
+### 8.1. Safe Removal Workflow
 
-1. Xác định đúng **tài khoản/tenant** và credential mục tiêu.
-2. Kiểm tra người yêu cầu **được phép quản lý** credential đó.
-3. Yêu cầu reauth/step-up đủ mức, tránh xác minh chỉ bằng chính phương thức đang nghi bị chiếm.
-4. Hiển thị rõ: **“Bạn sắp xóa khóa bảo mật X khỏi tài khoản Y”**.
-5. Kiểm tra **chính sách tối thiểu**: sau xóa còn phương thức đăng nhập/recovery hợp lệ không?
-6. Thực hiện vô hiệu hóa credential một cách nhất quán, ngăn đăng nhập mới bằng credential bị xóa.
-7. Thông báo, ghi audit và đánh giá phiên/trusted devices đã được cấp.
+1. Identify the exact **account/tenant** and target credential.
+2. Confirm the requester **is authorized to manage** that credential.
+3. Require sufficient reauth/step-up, avoiding verification solely via the suspected-compromised method itself.
+4. Clearly display: **"You are about to remove security key X from account Y."**
+5. Check **minimum policy**: after removal, do valid sign-in/recovery methods remain?
+6. Invalidate the credential consistently, blocking new logins with the removed credential.
+7. Notify, audit, and evaluate issued sessions/trusted devices.
 
-**Không đủ** nếu hệ thống chỉ xóa nhãn thiết bị trong giao diện còn verifier vẫn chấp nhận chữ ký của credential cũ.
+**Deleting a device label in the UI is insufficient** if the verifier still accepts assertions from the old credential.
 
-### 8.2. Xóa yếu tố cuối cùng
+### 8.2. Removing the Final Factor
 
-Tình huống xóa **authenticator cuối cùng** cần bảo vệ đặc biệt. Hệ thống phải tránh hai cực đoan:
+Removing **the final authenticator** requires special safeguards. Systems must avoid two extremes:
 
-- **Cho phép xóa thoải mái:** tài khoản bị hạ xuống mật khẩu hoặc cơ chế recovery yếu ngoài chính sách.
-- **Chặn vĩnh viễn:** người dùng mất thiết bị không còn con đường hợp lệ để phục hồi.
+- **Allowing unrestricted deletion:** the account downgrades to password-only or weak recovery outside policy.
+- **Permanent lockout:** users losing a device have no valid recovery path.
 
-Thiết kế phù hợp có thể yêu cầu **đăng ký phương thức thay thế trước khi xóa**, hoặc chuyển sang **recovery được quản lý** với bằng chứng đủ mạnh khi người dùng không còn khả năng sử dụng yếu tố cũ.
+Appropriate designs may require **enrolling a replacement method prior to removal**, or routing to **managed recovery** with strong proof when the user can no longer use the old factor.
 
-Không biến thông báo “Bạn chắc chắn muốn xóa?” thành **hàng rào bảo mật duy nhất**.
+Never turn an "Are you sure you want to delete?" prompt into **the sole security barrier**.
 
-## 9. Đổi email, số điện thoại và mã khôi phục cũng cần xác thực lại
+## 9. Changing Email, Phone Number, and Recovery Codes Also Requires Reauthentication
 
-Email hoặc số điện thoại có thể chỉ là **kênh liên lạc**, không phải một yếu tố MFA độc lập. Nhưng nếu chúng được dùng để đặt lại mật khẩu, nhận mã dự phòng hoặc cấp lại authenticator, **thay đổi chúng có thể tương đương cấp quyền truy cập mới**.
+Email or phone numbers may serve only as **contact channels**, not independent MFA factors. Yet if used for password resets, backup codes, or re-issuing authenticators, **altering them can equal granting future access**.
 
-Ví dụ: kẻ tấn công chiếm được phiên, đổi email khôi phục sang email của mình, rồi chờ dùng luồng “Quên mật khẩu”. Người dùng có thể vẫn đăng nhập MFA bình thường hôm nay, nhưng kẻ gian đã tạo **đường chiếm tài khoản trong tương lai**.
+Example: an attacker hijacks a session, swaps the recovery email to their own, and waits to use "Forgot Password." The user keeps signing in via MFA normally today, yet the attacker created a **future account takeover path**.
 
-Để giảm rủi ro:
+To mitigate risk:
 
-- Reauth/step-up trước khi thay thông tin recovery theo mức bảo đảm cần thiết.
-- Kiểm tra quyền kiểm soát **điểm nhận mới** bằng quy trình phù hợp.
-- Thông báo đến **kênh cũ** nếu còn đáng tin; không dùng một email mới vừa nhập làm nguồn xác minh duy nhất.
-- Cân nhắc giữ trạng thái **pending** hoặc áp dụng kiểm soát bổ sung đối với thay đổi có rủi ro cao.
-- Có cách báo cáo thay đổi không do chủ tài khoản thực hiện và đảo ngược/ứng cứu theo chính sách.
+- Reauth/step-up prior to changing recovery details at the required assurance level.
+- Verify control of **the new destination** through a proper flow.
+- Alert **the old channel** if still trusted; never use a newly entered email as sole verification proof.
+- Consider keeping a **pending** state or extra controls for high-risk changes.
+- Provide a way to report changes not performed by the account owner and roll back/respond per policy.
 
-**Xem lại mã dự phòng** hoặc **phát hành bộ mã khôi phục mới** cũng là thao tác nhạy cảm; nếu mã đã được xem hoặc sao chép trái phép, người dùng không thể bảo vệ chúng chỉ bằng cách đổi mật khẩu.
+**Viewing backup codes** or **issuing a new recovery code set** are also sensitive operations; if codes were viewed or copied illicitly, users cannot protect them merely by changing their password.
 
-## 10. Trường hợp mất mọi yếu tố: reauthentication không thể dựa trên thứ đã mất
+## 10. Losing All Factors: Reauthentication Cannot Rely on What Was Lost
 
-Yêu cầu “hãy xác thực lại bằng khóa đã mất” là bế tắc. Khi không còn phương thức cũ đáng tin, phải tách một **quy trình recovery** đủ bảo đảm, không âm thầm bỏ qua kiểm tra.
+Demanding "reauthenticate with the lost key" is a dead end. When no trusted old method remains, separate into a **recovery workflow** with sufficient assurance rather than silently skipping checks.
 
 ~~~text
-Người dùng không còn authenticator
+User has no authenticator left
                |
                v
-Yêu cầu khôi phục có ghi nhận rủi ro
+Recovery request logged with risk
                |
                v
-Xác minh người yêu cầu bằng nguồn tin
-độc lập và chính sách tương ứng
+Verify requester via independent trust
+source and matching policy
           /            \
-      Không đạt       Đạt
-         |             |
-         v             v
-    Từ chối/ghi log   Phê duyệt recovery
-                        |
-                        v
-                  Thu hồi yếu tố cũ
-                  nếu mất/lộ/nghi lộ
-                        |
-                        v
-                  Đăng ký yếu tố mới
-                        |
-                        v
-                  Kiểm thử + xử lý
-                  session + audit
+       Fail            Pass
+         |               |
+         v               v
+   Deny / log      Approve recovery
+                         |
+                         v
+                   Revoke old factors
+                   if lost/leaked/suspected
+                         |
+                         v
+                   Enroll new factor
+                         |
+                         v
+                   Test + handle
+                   sessions + audit
 ~~~
 
-### 10.1. Nguồn tin thay thế phải phù hợp rủi ro
+### 10.1. Alternative Trust Sources Must Match Risk
 
-Một dịch vụ bí danh ít rủi ro có thể sử dụng **authenticator dự phòng hoặc mã khôi phục** đã cấp. Hệ thống doanh nghiệp có thể dùng **nguồn danh tính đã thẩm tra, người quản lý được ủy quyền hoặc quy trình cấp lại khóa**. Tài khoản quản trị đặc quyền có thể cần **kiểm soát nhiều người** hoặc biện pháp xác minh bổ sung.
+A low-risk pseudonymous service may use **backup authenticators or pre-issued recovery codes**. Enterprise systems may use **vetted identity sources, authorized managers, or key re-issuance workflows**. Privileged admin accounts may need **multi-person controls** or extra verification.
 
-Không coi việc biết **ngày sinh, tên phòng ban hay email công khai** là bằng chứng đủ để xóa MFA mạnh. Đồng thời không mặc định mọi tài khoản phải dùng giấy tờ pháp lý; mức xác minh cần dựa vào yêu cầu dịch vụ và các quy định áp dụng.
+Never treat knowing **birth date, department name, or public email** as sufficient proof to remove strong MFA. At the same time, do not force legal ID documents on every account; verification levels must follow service requirements and applicable rules.
 
-### 10.2. Helpdesk không được là đường đi vòng dễ nhất
+### 10.2. Helpdesk Must Not Be the Easiest Bypass
 
-Khi nhân viên hỗ trợ có quyền đặt lại MFA, cần:
+When support staff hold MFA-reset rights, require:
 
-1. Xác định **thẩm quyền của nhân viên** và tài khoản được phép xử lý.
-2. Có quy trình **xác minh người yêu cầu** không chỉ dựa trên dữ liệu dễ tìm.
-3. Ghi **lý do, người duyệt, thời điểm, đối tượng bị thu hồi và credential mới**.
-4. Thông báo qua kênh đã đăng ký và cho phép báo cáo gian lận.
-5. Giới hạn hoặc theo dõi những trường hợp **reset lặp lại** và tài khoản có đặc quyền.
+1. Defining **staff authority** and which accounts they may handle.
+2. **Requester verification** workflows not relying solely on lookup-able details.
+3. Recording **reason, approver, timestamp, revoked target, and new credential**.
+4. Notifications via pre-registered channels and fraud reporting options.
+5. Limits or monitoring on **repeated resets** and privileged accounts.
 
-Recovery là **một lần cấp quyền đăng nhập mới**, không phải một thao tác dịch vụ khách hàng không có hậu quả bảo mật.
+Recovery is **granting new sign-in rights**, not a customer service action free of security consequences.
 
-## 11. Chọn mức xác thực lại dựa trên rủi ro
+## 11. Selecting Reauthentication Level Based on Risk
 
-Một chính sách nhất quán nên xét ít nhất:
+A consistent policy should evaluate at least:
 
-| Tín hiệu | Ví dụ | Tác động đến quyết định |
+| Signal | Example | Impact on Decision |
 | --- | --- | --- |
-| **Độ nhạy cảm tài khoản** | Tài khoản phổ thông hay quản trị | Có thể yêu cầu authenticator mạnh/phê duyệt bổ sung |
-| **Loại thay đổi** | Thêm khóa dự phòng hay xóa MFA cuối cùng | Xóa/yếu tố recovery thường ảnh hưởng lớn hơn |
-| **Phương thức xác thực gần nhất** | Mật khẩu, TOTP, khóa bảo mật có UV | Chấp nhận hay yêu cầu step-up |
-| **Tuổi phiên** | Mới xác thực hay session tồn tại lâu | Có cần thao tác xác minh mới không |
-| **Trạng thái thiết bị/phiên** | Thiết bị quen thuộc, bất thường hoặc nghi bị chiếm | Tăng kiểm soát, đình chỉ hoặc điều tra |
-| **Đường recovery còn lại** | Có khóa dự phòng không, email có đáng tin không | Ngăn khóa tài khoản hoặc hạ bảo đảm |
-| **Nguồn thay đổi** | Giao diện chính chủ, API, helpdesk, IdP | Kiểm tra quyền và bằng chứng tương ứng |
+| **Account sensitivity** | General account vs. administrator | May demand stronger authenticator / extra approval |
+| **Change type** | Adding backup key vs. removing final MFA | Removal/recovery changes usually carry greater impact |
+| **Most recent auth method** | Password, TOTP, UV-enabled security key | Accept or require step-up |
+| **Session age** | Just authenticated vs. long-lived session | Whether a fresh verification step is required |
+| **Device/session state** | Familiar, anomalous, or suspected-hijacked device | Escalate controls, suspend, or investigate |
+| **Remaining recovery paths** | Backup key exists? Email trustworthy? | Prevent lockout or assurance downgrade |
+| **Change source** | Official owner UI, API, helpdesk, IdP | Enforce corresponding permissions and proofs |
 
-### 11.1. Không suy AAL chỉ từ số nút bấm
+### 11.1. Never Infer AAL from Button Counts
 
-Các khung hướng dẫn xác thực như NIST Digital Identity Guidelines phân biệt nhiều **mức bảo đảm xác thực (AAL)**. Đáp ứng yêu cầu mức nào phụ thuộc **authenticator, giao thức, bảo vệ bí mật, phiên, recovery và quy trình**; không thể gắn nhãn mức bảo đảm cao chỉ vì người dùng nhập một OTP hoặc bật push.
+Authentication frameworks such as NIST Digital Identity Guidelines distinguish multiple **Authentication Assurance Levels (AAL)**. Satisfying a level depends on **authenticator, protocol, secret protection, session, recovery, and processes**; high assurance cannot be claimed merely because a user typed an OTP or tapped push.
 
-Với chính sách yêu cầu khả năng **chống phishing**, OTP nhập tay và push có number matching **không mặc nhiên tương đương** WebAuthn/FIDO2 được xác minh đúng. Nhưng dùng WebAuthn để reauth cũng **không tự ràng buộc một giao dịch thay đổi yếu tố**, trừ khi RP thiết kế và kiểm tra ràng buộc yêu cầu/thao tác phù hợp.
+For policies requiring **phishing resistance**, typed OTPs and number-matching push **are not inherently equivalent** to properly verified WebAuthn/FIDO2. Yet using WebAuthn for reauth also **does not automatically bind a factor-change transaction**, unless the RP designs and checks request/operation binding properly.
 
-## 12. Luồng bảo mật kỹ thuật: giữ đúng trạng thái và chống thay đổi chéo
+## 12. Technical Security Flow: Preserving State and Preventing Cross-Changes
 
-Xét yêu cầu “Xóa credential A khỏi tài khoản U”:
+Consider "Remove credential A from account U":
 
 ~~~text
 REQUEST_CREATED
@@ -357,312 +357,312 @@ COMMIT: REVOKE CREDENTIAL A
 VERIFY + AUDIT + NOTIFY
 ~~~
 
-Nếu người dùng hủy, challenge hết hạn hoặc credential A thay đổi trạng thái do một phiên khác, không được hoàn thành thao tác chỉ nhờ **một cờ đã xác thực lại**.
+If the user cancels, the challenge expires, or credential A changes state via another session, the operation must not complete solely due to a **reauthenticated flag**.
 
-### 12.1. Điều kiện phía verifier
+### 12.1. Verifier-Side Conditions
 
-- Request có **ID khó đoán, hạn dùng và trạng thái không tái sử dụng**.
-- Chính sách, account/tenant, action và credential mục tiêu được xác định **phía server**.
-- Reauth/step-up chứng minh bằng chứng **đạt policy và gắn với yêu cầu phù hợp**, không phải một chuỗi do client tự khai.
-- **CSRF, quyền API và kiểm tra phiên** được áp dụng cho mọi đường thay đổi, không chỉ UI chính.
-- Xử lý đồng thời đảm bảo **không ghi đè binding, không xóa nhầm** và không chấp nhận một phê duyệt cho hai yêu cầu.
-- Chỉ thông báo “hoàn tất” khi trạng thái backend được ghi nhận và có khả năng xác minh.
+- Requests hold **unpredictable IDs, lifetimes, and non-reusable states**.
+- Policy, account/tenant, action, and target credential are resolved **server-side**.
+- Reauth/step-up presents proof **meeting policy and bound to the right request**, never a client-declared string.
+- **CSRF, API authorization, and session checks** apply to every change endpoint, not just the main UI.
+- Concurrency handling guarantees **no binding overwrites, no accidental deletions**, and one approval cannot authorize two requests.
+- Report "complete" only once backend state is durably persisted and verifiable.
 
-### 12.2. Một ví dụ trạng thái — không phải API chuẩn
+### 12.2. State Example — Not a Standard API
 
 ~~~yaml
 change_request:
   id: "change-example-018"
-  account_id: "<account-da-xac-minh>"
-  tenant: "<tenant-duoc-phep>"
+  account_id: "<verified-account>"
+  tenant: "<authorized-tenant>"
   action: "remove_authenticator"
-  target_credential_ref: "<credential-id-noi-bo>"
+  target_credential_ref: "<internal-credential-id>"
   policy: "strong-reauth-required"
   reauth_state: "pending"
   change_state: "not_committed"
   expires_at: "<server-timestamp>"
 ~~~
 
-Đây là **mô hình dữ liệu minh họa**. Không lưu session token, mã OTP còn hiệu lực, seed hoặc private key trong bản ghi có thể truy cập tùy ý. Verifier phải tự kiểm tra điều kiện và không tin các trường client gửi như nguồn quyền hạn.
+This is an **illustrative data model**. Never store session tokens, live OTPs, seeds, or private keys in freely accessible records. The verifier must enforce conditions itself without trusting client-sent fields as authority.
 
-## 13. Rủi ro với passkey, FIDO2 và credential đồng bộ
+## 13. Risks with Passkeys, FIDO2, and Synced Credentials
 
-Với passkey/WebAuthn, RP thường lưu **credential ID, public key và trạng thái**. Authenticator giữ hoặc quản lý private key và tạo chữ ký trên challenge.
+With passkeys/WebAuthn, RPs typically store **credential ID, public key, and status**. Authenticators hold or manage private keys and sign challenges.
 
-**Khi thêm passkey:**
+**When adding a passkey:**
 
-- Kiểm tra **quyền được thêm** dựa trên reauth/step-up đủ mạnh.
-- Xác minh đăng ký theo WebAuthn với đúng challenge, RP ID/origin và thuộc tính UP/UV cần thiết.
-- Ghi credential vào **đúng tài khoản/tenant**; tránh một session quản trị khác tự đổi binding.
+- Verify **authority to add** via sufficiently strong reauth/step-up.
+- Validate WebAuthn registration with exact challenge, RP ID/origin, and required UP/UV flags.
+- Bind credential to **exact account/tenant**; prevent another admin session from altering bindings.
 
-**Khi xóa passkey:**
+**When removing a passkey:**
 
-- Reauth và kiểm tra đúng **credential mục tiêu**.
-- RP phải **ngừng chấp nhận credential đã thu hồi** cho đăng nhập mới.
-- Cân nhắc thu hồi phiên/token liên quan theo tình huống rủi ro.
+- Reauth and verify the exact **target credential**.
+- RP must **stop accepting the revoked credential** for new sign-ins.
+- Consider revoking related sessions/tokens per risk scenario.
 
-### 13.1. Với passkey đồng bộ, xóa ở đâu?
+### 13.1. With Synced Passkeys, Where Do You Delete?
 
-Một passkey có thể được đồng bộ trên nhiều thiết bị dưới **cùng một credential**. Vì vậy:
+One passkey can sync across multiple devices under **the same credential**. Therefore:
 
-| Thao tác | Hiệu lực thường có | Không nên mặc định |
+| Action | Usual Effect | Must Not Assume |
 | --- | --- | --- |
-| **RP thu hồi credential** | Các bản sử dụng cùng credential không còn đăng nhập vào RP đó | Private key biến mất khỏi mọi thiết bị |
-| **Xóa passkey trên một thiết bị** | Gỡ bản lưu/khả năng dùng trong phạm vi đó | RP đã xóa binding hay các bản sync khác đã mất |
-| **Gỡ thiết bị khỏi tài khoản đồng bộ** | Giảm/quản trị quyền tham gia đồng bộ theo nhà cung cấp | RP tự thu hồi credential |
-| **Đăng xuất/thu hồi session** | Chấm dứt quyền phiên theo cơ chế dịch vụ | Credential không thể được dùng xác thực mới |
+| **RP revokes credential** | All copies sharing that credential can no longer sign into that RP | Private key vanished from every device |
+| **Delete passkey on one device** | Removes local copy / usability within that scope | RP deleted binding or other synced copies vanished |
+| **Remove device from sync account** | Reduces/manages sync participation per provider | RP automatically revoked credentials |
+| **Logout / revoke session** | Ends session rights per service mechanism | Credential can no longer perform fresh authentication |
 
-Nếu mục tiêu là **loại bỏ một điện thoại bị mất nhưng giữ quyền trên máy tính bảng có cùng credential đồng bộ**, RP thường không có bằng chứng mật mã riêng để **thu hồi chỉ một bản sao** rồi tiếp tục tin cùng credential trên thiết bị kia. Có thể cần **đăng ký credential độc lập mới** và thu hồi credential chung cũ.
+If the goal is **removing a lost phone while keeping access on a tablet sharing that synced credential**, the RP usually lacks separate cryptographic proof to **revoke only one copy** while trusting the same credential on the other device. You may need to **enroll a new independent credential** and revoke the shared old credential.
 
-## 14. TOTP, SMS và push khi thay yếu tố
+## 14. TOTP, SMS, and Push During Factor Replacement
 
 ### 14.1. TOTP
 
-Khi chuyển ứng dụng tạo OTP sang thiết bị mới, có thể xảy ra hai trường hợp:
+When moving an OTP app to a new device, two scenarios arise:
 
-- **Dùng lại/khôi phục seed cũ:** tiện lợi, nhưng thiết bị cũ hoặc bản backup có thể vẫn tạo mã; không thể tuyên bố đã thu hồi thiết bị cũ nếu seed còn dùng được.
-- **Đăng ký seed mới:** sau khi kiểm tra quyền, tạo seed mới, xác minh mã, rồi thu hồi seed cũ theo chính sách. Điều này tách tốt hơn quyền của thiết bị cũ trong các trường hợp nguy cơ.
+- **Reusing/restoring old seed:** convenient, yet old devices or backups can still generate codes; cannot claim the old device is revoked while the seed works.
+- **Enrolling new seed:** after verifying authority, generate new seed, verify code, then revoke old seed per policy. This cleanly separates the old device's rights in risk cases.
 
-Nếu seed cũ **nghi đã bị lộ**, phải xử lý như sự cố; không dùng seed đó làm bằng chứng duy nhất cho quyền thay yếu tố.
+If the old seed is **suspected exposed**, handle as an incident; never use that seed as sole proof for factor-replacement authority.
 
-### 14.2. SMS/thoại và thay số
+### 14.2. SMS/Voice and Changing Numbers
 
-Đổi số điện thoại không chỉ là thay một trường dữ liệu. Nếu số đang dùng nhận OTP hoặc mã khôi phục, thay đổi điểm nhận có thể làm **chuyển quyền tiếp nhận mã**. Cần reauth, xác minh quyền dùng số mới và đánh giá nguy cơ SIM swap/chiếm số, không coi số điện thoại là chứng minh danh tính pháp lý.
+Changing phone numbers is not just editing a data field. If the number receives OTPs or recovery codes, changing the destination can **transfer code-receiving control**. Require reauth, verify control of the new number, and assess SIM swap/hijacking risk—never treat phone numbers as legal identity proof.
 
 ### 14.3. Push
 
-Khi thay ứng dụng phê duyệt push:
+When replacing a push approval app:
 
-1. Xác thực lại quyền được thay thiết bị.
-2. Đăng ký **credential/thiết bị push mới** bằng cơ chế chứng minh quyền kiểm soát phù hợp.
-3. Thử phê duyệt một yêu cầu được ràng buộc đúng tài khoản/ngữ cảnh.
-4. Thu hồi binding của thiết bị cũ khi cần.
+1. Reauthenticate authority to change devices.
+2. Enroll the **new push credential/device** via a suitable proof-of-control mechanism.
+3. Test approving a request bound to the exact account/context.
+4. Revoke the old device's binding as needed.
 
-**Push token** chỉ phục vụ gửi thông báo, không tự là bằng chứng người dùng sở hữu authenticator đã đăng ký. Thông báo đã được giao hoặc nút “Approve” không được thay thế kiểm tra phản hồi có bảo vệ tại verifier.
+**Push tokens** only deliver notifications; they do not prove the user owns an enrolled authenticator. Delivered notifications or "Approve" buttons must never replace verifier-side protected response checks.
 
-## 15. Thông báo, thời gian chờ và phản hồi thay đổi bất thường
+## 15. Notifications, Waiting Periods, and Responding to Anomalous Changes
 
-Thay đổi yếu tố cần **truy vết và khả năng phát hiện gian lận**, không chỉ ngăn chặn ở màn hình thao tác.
+Factor changes need **traceability and fraud detection**, not just UI gates.
 
-| Sự kiện | Thông báo nên làm rõ |
+| Event | What Notifications Should Clarify |
 | --- | --- |
-| Thêm phương thức mới | Tài khoản, loại phương thức, thời điểm, cách báo cáo nếu không phải chủ tài khoản |
-| Xóa credential | Phương thức nào bị xóa, những đường đăng nhập nào bị ảnh hưởng |
-| Thay kênh recovery | Kênh cũ/kênh mới được che phù hợp và hướng xử lý nếu không chủ ý |
-| Reset MFA qua hỗ trợ | Yêu cầu recovery nào, thời gian, liên hệ chính thức để khiếu nại |
-| Phát hiện thay đổi trái phép | Cảnh báo, trạng thái khóa/thu hồi, hướng dẫn từ thiết bị đáng tin |
+| Add new method | Account, method type, timestamp, how to report if not account owner |
+| Remove credential | Which method was removed, which sign-in paths are affected |
+| Change recovery channel | Appropriately masked old/new channels and steps if unintended |
+| MFA reset via support | Which recovery request, time, official contact to dispute |
+| Unauthorized change detected | Alert, lock/revoke status, guidance from a trusted device |
 
-**Gửi thông báo tới kênh đã biết trước thay đổi** có thể hữu ích, đặc biệt khi email/số mới bị kẻ gian kiểm soát. Tuy nhiên, thông báo **không chứng minh người dùng đã đọc** và không phải cơ chế bảo vệ duy nhất.
+**Notifying channels known prior to the change** helps, especially when attackers control the new email/number. However, notifications **do not prove the user read them** and are not the sole protection mechanism.
 
-Một số thay đổi rủi ro cao có thể cần **thời gian chờ hoặc phê duyệt tăng cường** theo chính sách. Không có quy tắc chung rằng mọi thao tác cần cùng một thời gian chờ; phải cân bằng khả năng ngăn gian lận với nhu cầu khôi phục khẩn cấp.
+High-risk changes may warrant **waiting periods or elevated approvals** per policy. No universal waiting period suits every action; balance fraud prevention against emergency recovery needs.
 
-## 16. Quản lý phiên sau khi thay đổi
+## 16. Post-Change Session Management
 
-Sau reauthentication và thay yếu tố, hệ thống cần quyết định xử lý **các phiên đã cấp từ trước**.
+After reauthentication and factor changes, decide how to handle **previously issued sessions**.
 
 ~~~text
-Session S đã được cấp trước đó
+Previously issued Session S
               |
               v
-      Thêm/xóa/thay yếu tố
+      Add/remove/replace factor
               |
               v
-      Có dấu hiệu xâm nhập?
+      Signs of compromise?
         /             \
-      Không             Có
-       |                 |
-       v                 v
-  Áp dụng policy     Thu hồi phiên/token,
-  phiên phù hợp      đánh giá thiết bị và
-                     quyền truy cập liên quan
+      No               Yes
+       |                |
+       v                v
+  Apply suitable    Revoke sessions/tokens,
+  session policy    review devices and
+                    related privileges
 ~~~
 
-Cân nhắc:
+Consider:
 
-- Khi thay một authenticator thông thường, có cần **xác thực lại một số phiên** cho hoạt động nhạy cảm không?
-- Khi nghi bị chiếm tài khoản, có cần **đăng xuất mọi phiên** và thu hồi refresh token không?
-- **Trusted-device cookies** có cho phép bỏ qua MFA sau khi phương thức mạnh bị xóa không?
-- Có thay đổi nào ở **tài khoản quản trị, token API hoặc phiên ứng dụng liên kết** phải xử lý riêng không?
+- During routine authenticator replacement, should **certain sessions reauthenticate** for sensitive actions?
+- When account takeover is suspected, should **all sessions log out** and refresh tokens revoke?
+- Do **trusted-device cookies** let users skip MFA after a strong method was removed?
+- Do **admin accounts, API tokens, or federated app sessions** need separate handling?
 
-**Thu hồi credential ≠ thu hồi phiên.** Một passkey bị xóa khỏi danh sách đăng nhập có thể không ảnh hưởng ngay đến cookie đã cấp trước đó, trừ khi dịch vụ chủ động áp dụng chính sách quản lý phiên liên quan.
+**Revoking credentials != revoking sessions.** Deleting a passkey from the login list may not immediately affect prior cookies unless the service actively applies session management policies.
 
-## 17. Bằng chứng và audit: ghi đủ để điều tra, không lộ bí mật
+## 17. Evidence and Auditing: Record Enough to Investigate Without Leaking Secrets
 
-Một sự kiện quản lý authenticator nên có các trường tham chiếu:
+An authenticator management event should carry reference fields:
 
-| Thông tin | Lý do ghi | Giới hạn an toàn |
+| Info | Reason to Log | Security Boundary |
 | --- | --- | --- |
-| Account/tenant, actor và quyền | Xác định ai quản lý yếu tố của ai | Phân quyền xem dữ liệu định danh |
-| Loại thay đổi và credential tham chiếu | Biết thêm, thay hay xóa đối tượng nào | Không lưu private key hoặc seed |
-| Thời điểm, request ID, trạng thái | Điều tra replay và thao tác đồng thời | Không lưu token có thể tái sử dụng |
-| Phương thức reauth/step-up đã đạt | Chứng minh điều kiện bảo vệ trước thay đổi | Không ghi OTP đang hiệu lực, mật khẩu, sinh trắc thô |
-| Kết quả kiểm tra phương thức mới | Chứng minh enrollment hoàn tất | Chỉ lưu kết quả và tham chiếu đủ dùng |
-| Hành động với session/trusted devices | Biết quyền cũ còn tồn tại không | Không in session token |
-| Thông báo và xử lý recovery | Khả năng truy vết/ứng cứu | Chỉ lưu dữ liệu đúng mục đích |
+| Account/tenant, actor, and permissions | Identify who managed whose factors | Restrict viewing of identity data |
+| Change type and credential reference | Track which object was added, replaced, or removed | Never store private keys or seeds |
+| Timestamp, request ID, status | Investigate replays and concurrent operations | Never store reusable tokens |
+| Reauth/step-up method satisfied | Prove pre-change safeguards passed | Never log live OTPs, passwords, raw biometrics |
+| New-method check outcome | Prove enrollment finished | Store outcome and reference only |
+| Actions on sessions/trusted devices | Know if old rights remain | Never print session tokens |
+| Notifications and recovery handling | Traceability/response | Store purpose-limited data only |
 
-**Không chỉ ghi “MFA changed = success”.** Cần biết **yếu tố nào**, **vì sao được phép**, **chứng minh bằng gì**, **tài khoản nào** và **quyền truy cập hiện tại ra sao**.
+**Never log merely "MFA changed = success."** Record **which factor**, **why allowed**, **proven how**, **which account**, and **current access status**.
 
-## 18. Tình huống phân tích
+## 18. Analysis Scenarios
 
-### Tình huống A — Session bị chiếm để thêm passkey
+### Scenario A — Session Hijacked to Add Passkey
 
-Một người dùng đã đăng nhập từ hôm trước. Kẻ tấn công có quyền sử dụng session cookie và vào trang quản lý bảo mật để thêm passkey. Dịch vụ chỉ kiểm tra session đang hoạt động nên cho phép.
+A user signed in the day before. An attacker uses the session cookie to open security settings and add a passkey. The service checks only for an active session and allows it.
 
-**Điểm yếu:** không có recent-auth/step-up cho thao tác tạo **đường đăng nhập lâu dài**.
+**Weakness:** missing recent-auth/step-up for creating a **persistent login path**.
 
-**Biện pháp:** yêu cầu reauth đủ mạnh trước enrollment; ràng buộc challenge với account/action; thông báo thay đổi; có cơ chế thu hồi credential mới và phiên khi phát hiện bất thường.
+**Remediation:** require strong reauth before enrollment; bind challenges to account/action; send change alerts; provide mechanisms to revoke new credentials and sessions on anomaly.
 
-### Tình huống B — Đổi điện thoại TOTP nhưng để seed cũ hoạt động
+### Scenario B — Changing TOTP Phone While Leaving Old Seed Active
 
-Một người dùng đăng ký cùng seed TOTP trên điện thoại mới rồi xóa ứng dụng ở máy cũ. Dịch vụ không có thông tin nào để phân biệt hai bản seed.
+A user registers the same TOTP seed on a new phone and deletes the app on the old phone. The service cannot distinguish the two seed copies.
 
-**Điểm yếu:** xóa ứng dụng ở thiết bị cũ **không bảo đảm** bản sao seed đã biến mất khỏi mọi nơi.
+**Weakness:** deleting the app on the old device **does not guarantee** copies of the seed disappeared everywhere.
 
-**Biện pháp:** nếu yêu cầu thu hồi khả năng dùng của thiết bị cũ, dùng **seed mới**, xác minh thiết bị mới và thu hồi seed cũ; xử lý nghi ngờ rò rỉ theo runbook.
+**Remediation:** to revoke the old device's capability, use a **new seed**, verify the new device, and revoke the old seed; treat suspected leaks per runbook.
 
-### Tình huống C — Xóa yếu tố cuối cùng làm hạ bảo mật
+### Scenario C — Removing Final Factor Downgrades Security
 
-Một tài khoản quản trị được yêu cầu dùng khóa FIDO2. Người dùng bấm “Xóa khóa cuối cùng”, hệ thống chỉ hỏi lại mật khẩu rồi chuyển tài khoản sang đăng nhập bằng mật khẩu.
+An admin account requires a FIDO2 key. The user clicks "Remove final key," the system asks only for the password, and switches the account to password-only login.
 
-**Điểm yếu:** phương thức mới **không còn đáp ứng chính sách** tài khoản, dù có một bước hỏi lại.
+**Weakness:** the new setup **no longer satisfies account policy**, despite an extra prompt.
 
-**Biện pháp:** yêu cầu khóa thay thế đáp ứng chính sách trước khi xóa, hoặc recovery đặc quyền có phê duyệt và kiểm toán. Không để một mật khẩu đơn lẻ tự hạ cấp yêu cầu bắt buộc.
+**Remediation:** require a policy-compliant replacement key prior to removal, or approved/audited privileged recovery. Never let a password alone downgrade mandatory rules.
 
-### Tình huống D — Đổi email khôi phục trước khi chiếm tài khoản
+### Scenario D — Changing Recovery Email Before Account Takeover
 
-Kẻ gian dùng session bị chiếm để đổi email recovery rồi chờ khi cần đặt lại mật khẩu/MFA. Chủ tài khoản vẫn đăng nhập bình thường nên không nhận ra ngay.
+An attacker uses a stolen session to swap the recovery email and waits to trigger password/MFA reset. The owner keeps signing in normally and does not notice immediately.
 
-**Điểm yếu:** hệ thống coi recovery email như dữ liệu hồ sơ ít nhạy cảm.
+**Weakness:** the system treated recovery email as low-sensitivity profile data.
 
-**Biện pháp:** reauth mạnh, xác minh địa chỉ mới, cảnh báo kênh cũ, phát hiện hành vi bất thường và kiểm soát thời điểm có hiệu lực theo rủi ro.
+**Remediation:** strong reauth, new-address verification, alerts to old channel, anomaly detection, and risk-based effective timing.
 
-## 19. Ma trận kiểm thử trong môi trường được phép
+## 19. Test Matrix in Authorized Environments
 
-Các ca kiểm thử dùng **tài khoản, thiết bị và dịch vụ lab được cấp quyền**, không cố sửa yếu tố của người khác.
+Tests use **authorized lab accounts, devices, and services**, never trying to alter someone else's factors.
 
-| ID | Tình huống | Kết quả cần xác minh |
+| ID | Scenario | Outcome to Verify |
 | --- | --- | --- |
-| **T1** | Thêm authenticator từ session cũ không đạt recent-auth | Bị yêu cầu reauth hoặc từ chối |
-| **T2** | Đạt reauth nhưng chưa chứng minh thiết bị mới | Credential mới vẫn pending, không đăng nhập được |
-| **T3** | Chứng minh authenticator mới nhưng không có quyền thay tài khoản | Không tạo binding |
-| **T4** | Reauth cho thêm A rồi thử dùng kết quả đó để xóa B | Không chấp nhận phê duyệt lệch action/target |
-| **T5** | Đăng ký TOTP mới bằng mã sai/hết hạn | Không active; có giới hạn thử |
-| **T6** | Đăng ký WebAuthn sai challenge hoặc RP/origin | Từ chối và không ghi credential |
-| **T7** | Cố xóa yếu tố cuối cùng dưới mức chính sách | Chặn hoặc yêu cầu thay thế/recovery được duyệt |
-| **T8** | Xóa một credential trong khi vẫn còn phương thức khác đủ mạnh | Chỉ đúng credential bị thu hồi; quyền khác không bị xóa nhầm |
-| **T9** | Hai yêu cầu thay đổi MFA đồng thời | Không dùng chung reauth vô điều kiện, không ghi sai trạng thái |
-| **T10** | Dùng lại request xác thực lại đã consumed/expired | Bị từ chối |
-| **T11** | Thay số/email recovery không qua step-up | Không đổi điểm nhận |
-| **T12** | Thay kênh recovery hợp lệ | Kênh mới được xác minh; thông báo kênh cũ phù hợp |
-| **T13** | Người dùng mất toàn bộ yếu tố | Chỉ vào recovery được phê duyệt, có audit |
-| **T14** | Helpdesk thiếu quyền cố đặt lại MFA quản trị | Không được cấp quyền reset |
-| **T15** | Thu hồi passkey tại RP sau reauth | RP từ chối credential cũ, kể cả khi bản copy còn trên thiết bị |
-| **T16** | Xóa passkey đồng bộ trên một thiết bị | Không mặc định RP hoặc bản sao khác đã thu hồi |
-| **T17** | Nghi session bị chiếm, đã xóa authenticator lạ | Kiểm tra và thu hồi session/token liên quan |
-| **T18** | Client gọi thẳng API quản lý MFA bỏ qua UI | API vẫn áp dụng quyền, reauth và binding |
-| **T19** | Hủy giữa chừng sau reauth | Không ghi thay đổi nhạy cảm chưa hoàn tất |
-| **T20** | Thử quyền trên cùng email ở hai tenant | Không thêm/xóa yếu tố chéo tenant |
+| **T1** | Adding authenticator from stale session failing recent-auth | Prompted for reauth or denied |
+| **T2** | Reauth passed yet new device unproven | New credential remains pending; cannot sign in |
+| **T3** | New authenticator proven yet lacks account-edit rights | No binding created |
+| **T4** | Reauth for adding A reused to delete B | Mismatched action/target approval rejected |
+| **T5** | Enrolling new TOTP with wrong/expired code | Not active; attempt limits enforced |
+| **T6** | WebAuthn registration with wrong challenge or RP/origin | Rejected and credential not saved |
+| **T7** | Attempting to remove final factor below policy | Blocked or requires approved replacement/recovery |
+| **T8** | Removing one credential while another strong method remains | Only target credential revoked; others preserved |
+| **T9** | Two concurrent MFA-change requests | Reauth not shared unconditionally; no corrupted state |
+| **T10** | Reusing consumed/expired reauth request | Rejected |
+| **T11** | Changing recovery phone/email without step-up | Destination unchanged |
+| **T12** | Valid recovery channel change | New channel verified; old channel appropriately alerted |
+| **T13** | User loses all factors | Enters only approved recovery, audited |
+| **T14** | Under-privileged helpdesk attempts resetting admin MFA | Reset denied |
+| **T15** | Passkey revoked at RP post-reauth | RP rejects old credential even if copy stays on device |
+| **T16** | Synced passkey deleted on one device | Does not assume RP or other copies were revoked |
+| **T17** | Suspected hijacked session after removing unfamiliar authenticator | Related sessions/tokens checked and revoked |
+| **T18** | Client calls MFA management API directly bypassing UI | API still enforces permissions, reauth, and binding |
+| **T19** | Cancelled mid-way after reauth | Incomplete sensitive change not committed |
+| **T20** | Testing permissions across same email in two tenants | Cannot add/remove factors cross-tenant |
 
-### 19.1. Những bất biến cần giữ
+### 19.1. Invariants to Uphold
 
-- **Không đủ bằng chứng xác thực lại theo policy** → không thay yếu tố.
-- **Không có quyền quản lý tài khoản/tenant** → không thêm, thay hoặc xóa.
-- **Thiết bị mới chưa chứng minh hoạt động** → không đưa credential vào trạng thái active.
-- **Reauth cho thao tác A** → không tự cho phép thao tác B.
-- **Xóa yếu tố** → verifier thực sự từ chối credential đã thu hồi.
-- **Không còn phương thức bắt buộc** → không tự hạ bảo đảm dưới chính sách.
-- **Đường recovery** → không là lối bỏ qua thiếu xác minh và audit.
-- **Đã xử lý credential** → vẫn đánh giá session/token riêng.
+- **Insufficient reauth proof per policy** -> no factor change.
+- **No account/tenant management rights** -> no add, replace, or remove.
+- **New device not yet proven working** -> credential not moved to active.
+- **Reauth for operation A** -> never automatically authorizes operation B.
+- **Removing a factor** -> verifier genuinely rejects revoked credential.
+- **No mandatory method remaining** -> never auto-downgrade below policy.
+- **Recovery path** -> never an unverified, unaudited bypass.
+- **Credential handled** -> still evaluate sessions/tokens separately.
 
-## 20. Checklist dành cho người thiết kế và vận hành
+## 20. Checklist for Designers and Operators
 
-### Trước thay đổi
+### Before Change
 
-- [ ] Phân loại hành động: thêm, thay, xóa, đổi recovery hay đặt lại do mất yếu tố.
-- [ ] Xác định tài khoản/tenant, quyền thao tác và **authenticator mục tiêu**.
-- [ ] Đánh giá rủi ro, độ mạnh xác thực gần nhất và nhu cầu reauth/step-up.
-- [ ] Không dùng yếu tố **đang nghi bị chiếm** làm bằng chứng duy nhất.
-- [ ] Có đường recovery được quản lý nếu người dùng không thể dùng yếu tố cũ.
+- [ ] Classify action: add, replace, remove, change recovery, or reset due to lost factors.
+- [ ] Identify account/tenant, operation rights, and **target authenticator**.
+- [ ] Assess risk, latest auth strength, and reauth/step-up needs.
+- [ ] Never use a factor **suspected compromised** as sole proof.
+- [ ] Maintain managed recovery paths if users cannot use old factors.
 
-### Trong thay đổi
+### During Change
 
-- [ ] Bằng chứng reauth gắn với account/action/target/request và hạn dùng.
-- [ ] Verifier kiểm tra phía server; không tin cờ thành công do client khai.
-- [ ] Phương thức mới được **thử và chứng minh** trước khi kích hoạt.
-- [ ] Thao tác đồng thời, replay, CSRF và hủy giữa chừng được xử lý an toàn.
-- [ ] Không xóa yếu tố cuối cùng hoặc hạ yêu cầu MFA một cách vô ý.
+- [ ] Bind reauth proof to account/action/target/request and expiry.
+- [ ] Verifier checks server-side; never trust client-declared success flags.
+- [ ] New method is **tested and proven** prior to activation.
+- [ ] Concurrency, replay, CSRF, and mid-flow cancellation are safely handled.
+- [ ] Never remove final factor or lower MFA requirements accidentally.
 
-### Sau thay đổi
+### After Change
 
-- [ ] Xác minh trạng thái credential mới/cũ thực sự đúng tại verifier.
-- [ ] Cập nhật danh sách phương thức và cảnh báo chủ tài khoản.
-- [ ] Đánh giá việc thu hồi session/trusted devices khi rủi ro yêu cầu.
-- [ ] Ghi audit đủ điều tra nhưng không chứa seed, khóa, OTP hoặc token.
-- [ ] Có hướng xử lý khi chủ tài khoản báo **“Không phải tôi”**.
+- [ ] Confirm new/old credential state accurately at verifier.
+- [ ] Update method inventory and alert account owner.
+- [ ] Evaluate session/trusted-device revocation when risk demands.
+- [ ] Write audit sufficient for investigation without secrets, keys, OTPs, or tokens.
+- [ ] Handle cases when the owner reports **"Not me."**
 
-## 21. Bài tập vận dụng
+## 21. Applied Exercises
 
-**Bài 1 — Phân tích thay đổi:** Với một tài khoản có hai khóa FIDO2, hãy thiết kế luồng xóa một khóa, gồm xác thực lại, lựa chọn đúng credential, kiểm tra còn khóa dự phòng và xác minh sau xóa.
+**Exercise 1 — Change analysis:** For an account with two FIDO2 keys, design a flow removing one key, including reauthentication, choosing the right credential, confirming a backup key remains, and post-removal verification.
 
-**Bài 2 — Thay TOTP:** Người dùng còn điện thoại cũ và muốn chuyển sang máy mới. Xây quy trình thay seed, kiểm chứng mã trên máy mới, thu hồi seed cũ và đánh giá phiên đang hoạt động.
+**Exercise 2 — Replacing TOTP:** A user still has their old phone and wants to move to a new phone. Build a workflow for rotating seeds, verifying codes on the new phone, revoking the old seed, and reviewing active sessions.
 
-**Bài 3 — Recovery mất toàn bộ yếu tố:** Mô tả phương án cho tài khoản phổ thông và tài khoản quản trị; chỉ ra vì sao không thể dùng một yêu cầu email thiếu bảo vệ như phương pháp chung.
+**Exercise 3 — Recovery when all factors are lost:** Describe options for general accounts and admin accounts; explain why an unprotected email request cannot serve as a universal approach.
 
-**Bài 4 — Ranh giới step-up:** Một lần reauth hợp lệ cho “Thêm passkey A” được thử tái sử dụng để “Đổi email recovery B”. Xác định các thuộc tính binding và trạng thái cần làm cho phép thử thất bại.
+**Exercise 4 — Step-up boundaries:** Valid reauth for "Add passkey A" is replayed to try "Change recovery email B." Identify the binding attributes and states that must make that attempt fail.
 
-**Bài 5 — Điều kiện xóa cuối cùng:** Tài khoản phải có ít nhất một authenticator kháng phishing. Người dùng muốn xóa credential cuối. Hãy đề xuất thông báo UX, chính sách chặn/thay thế và đường recovery hợp lệ.
+**Exercise 5 — Final removal conditions:** An account requires at least one phishing-resistant authenticator. A user wants to delete the last credential. Propose UX messaging, block/replace policy, and valid recovery paths.
 
-**Bài 6 — Kiểm thử đa tenant:** Một người có hai tài khoản cùng email ở hai tổ chức. Viết ca kiểm thử bảo đảm thao tác thêm khóa trong tổ chức X không ảnh hưởng credential thuộc tổ chức Y.
+**Exercise 6 — Multi-tenant testing:** One person has two accounts with the same email across two organizations. Write a test case ensuring adding a key in organization X does not affect credentials in organization Y.
 
-**Bài 7 — Hồ sơ sự cố:** Soạn bản ghi giả định khi có passkey lạ được thêm từ một session đã bị chiếm, gồm evidence, phạm vi credential, session/token, thu hồi, thông báo và các điều kiện đóng sự cố.
+**Exercise 7 — Incident record:** Draft a hypothetical record when an unfamiliar passkey is added from a hijacked session, covering evidence, credential scope, sessions/tokens, revocation, alerts, and closure criteria.
 
-## 22. Câu hỏi tự kiểm tra
+## 22. Self-Check Questions
 
-**Hỏi:** Người dùng đã đăng nhập bằng MFA rồi, tại sao vẫn phải xác thực lại khi thêm khóa mới?
+**Q:** A user already signed in with MFA; why must they still reauthenticate when adding a new key?
 
-**Đáp:** Phiên có thể đã cũ hoặc bị chiếm. Thêm khóa tạo quyền đăng nhập trong tương lai, nên cần bằng chứng xác thực đủ mạnh và đủ gần thời điểm thay đổi theo policy.
+**A:** The session may be stale or hijacked. Adding a key grants future login rights, so sufficiently strong and recent authentication proof per policy is required.
 
-**Hỏi:** Đăng ký passkey mới hợp lệ có tự chứng minh người đăng ký là chủ tài khoản không?
+**Q:** Does valid new passkey registration automatically prove the enrollee owns the account?
 
-**Đáp:** Không. Nó chứng minh việc tạo/kiểm soát credential mới theo giao thức; hệ thống vẫn phải xác minh **quyền được gắn** credential đó vào đúng tài khoản.
+**A:** No. It proves protocol-level creation/control of the new credential; the system must still verify **authority to bind** that credential to the right account.
 
-**Hỏi:** Có thể dùng một reauth cho tất cả thao tác quản lý yếu tố trong nhiều giờ không?
+**Q:** Can one reauth authorize all factor-management actions for many hours?
 
-**Đáp:** Không nên mặc định. Cần áp dụng hạn dùng và **ràng buộc account/action/đối tượng** theo mức rủi ro, ngăn dùng phê duyệt thao tác A cho thao tác B.
+**A:** Do not allow by default. Enforce expiration and **account/action/target binding** per risk, preventing approval for operation A from covering operation B.
 
-**Hỏi:** Khi mất khóa cũ, yêu cầu reauth bằng chính khóa đó có hợp lý không?
+**Q:** When an old key is lost, is demanding reauth with that exact key reasonable?
 
-**Đáp:** Không. Phải có authenticator dự phòng hoặc quy trình recovery độc lập, có xác minh người yêu cầu và kiểm toán phù hợp.
+**A:** No. A backup authenticator or independent recovery workflow with requester verification and auditing must exist.
 
-**Hỏi:** Vì sao chỉ đổi mật khẩu không đủ khi một passkey lạ đã được đăng ký?
+**Q:** Why is changing the password alone insufficient once an unfamiliar passkey was enrolled?
 
-**Đáp:** Credential WebAuthn có thể tiếp tục đăng nhập theo public key đã được RP chấp nhận. Cần **thu hồi credential lạ**, xử lý phiên và điều tra đường đăng ký trái phép.
+**A:** The WebAuthn credential can keep signing in via the RP-accepted public key. You must **revoke the unfamiliar credential**, handle sessions, and investigate the unauthorized enrollment path.
 
-**Hỏi:** Xóa passkey khỏi điện thoại có đồng nghĩa dịch vụ không chấp nhận nó nữa không?
+**Q:** Does deleting a passkey from a phone mean the service stops accepting it?
 
-**Đáp:** Không mặc định. Xóa bản lưu trên một thiết bị khác với **thu hồi credential tại RP**; với passkey đồng bộ còn có thể tồn tại bản sử dụng ở thiết bị khác.
+**A:** Not by default. Deleting a local copy on one device differs from **revoking the credential at the RP**; synced passkeys may still work on other devices.
 
-**Hỏi:** Đổi email khôi phục có cần được bảo vệ gần như đổi yếu tố đăng nhập không?
+**Q:** Should changing a recovery email be protected nearly as strongly as changing a sign-in factor?
 
-**Đáp:** Có thể cần mức bảo vệ tương đương tùy rủi ro, vì email đó có thể được dùng để **cấp lại yếu tố hoặc reset quyền truy cập**. Cần reauth, xác minh email mới và cảnh báo kênh cũ phù hợp.
+**A:** Equivalent protection may be needed depending on risk, as that email can be used to **re-issue factors or reset access**. Require reauth, verify the new email, and alert the old channel properly.
 
-**Hỏi:** Thu hồi credential có chắc các phiên cũ đã hết hạn không?
+**Q:** Does revoking a credential guarantee old sessions have expired?
 
-**Đáp:** Không. Credential và phiên có vòng đời riêng. Khi có sự cố hoặc thay đổi rủi ro cao, cần đánh giá và thu hồi session/token theo chính sách.
+**A:** No. Credentials and sessions have separate lifecycles. During incidents or high-risk changes, evaluate and revoke sessions/tokens per policy.
 
-**Hỏi:** Giao diện đã hỏi lại mật khẩu rồi thì xóa khóa FIDO2 cuối cùng của quản trị viên có an toàn không?
+**Q:** If the UI re-prompts for a password, is deleting an admin's final FIDO2 key safe?
 
-**Đáp:** Không nếu việc xóa làm tài khoản **không còn đáp ứng chính sách xác thực bắt buộc**. Cần authenticator thay thế đủ mạnh hoặc recovery/phê duyệt đặc biệt có kiểm soát.
+**A:** No if deletion leaves the account **no longer satisfying mandatory authentication policy**. Require a sufficiently strong replacement authenticator or controlled special recovery/approval.
 
-## 23. Tổng kết
+## 23. Summary
 
-Thêm, thay và xóa phương tiện nhạy cảm phải được bảo vệ như **hành động thay đổi quyền truy cập tương lai**. Một quy trình đầy đủ gồm:
+Adding, replacing, and removing sensitive authenticators must be protected as **actions altering future access rights**. A complete workflow includes:
 
-1. **Xác định đúng hành động và đối tượng**: tài khoản/tenant, loại thay đổi, credential hoặc kênh recovery.
-2. **Xác thực lại/step-up theo rủi ro**: căn cứ vào phương thức, thời điểm xác thực gần nhất và trạng thái phiên.
-3. **Bảo vệ binding**: phê duyệt dành cho đúng request/action/target, còn hiệu lực, không bị dùng lại.
-4. **Kiểm chứng phương thức mới** trước khi kích hoạt; không thu hồi bừa phương thức cũ khi chưa có đường tiếp tục hợp lệ.
-5. **Không hạ bảo đảm ngoài policy** khi xóa yếu tố cuối hoặc khôi phục tài khoản.
-6. **Kiểm tra kết quả cuối**, quản lý session/token, gửi cảnh báo và lưu bằng chứng không chứa bí mật.
+1. **Identify exact action and target:** account/tenant, change type, credential, or recovery channel.
+2. **Risk-based reauthentication/step-up:** grounded in method, most recent auth time, and session state.
+3. **Protect bindings:** approvals scoped to exact request/action/target, unexpired, and non-reusable.
+4. **Verify new methods** prior to activation; never carelessly revoke old methods before a valid path continues.
+5. **No assurance downgrade below policy** when removing final factors or recovering accounts.
+6. **Verify final outcome**, manage sessions/tokens, send alerts, and record secret-free evidence.
 
-**Ghi nhớ:** **Một phiên đã đăng nhập không phải giấy phép vĩnh viễn để thay MFA.** Xác thực lại chứng minh quyền của người đang yêu cầu; kiểm chứng authenticator mới chứng minh phương thức mới hoạt động; còn xác nhận hành động và binding giúp ngăn việc thêm/xóa nhầm hoặc bị lợi dụng. Khi yếu tố cũ đã mất, sử dụng **recovery được quản lý**, không âm thầm bỏ xác minh. Chỉ coi thay đổi hoàn tất khi **trạng thái credential, chính sách xác thực, phiên và audit** đều được xử lý phù hợp.
+**Remember:** **A signed-in session is not a permanent license to change MFA.** Reauthentication proves the requester's authority; verifying the new authenticator proves the new method works; action confirmation and binding prevent misbinding or abuse. When old factors are lost, use **managed recovery** rather than silently dropping verification. Consider a change complete only when **credential state, authentication policy, sessions, and auditing** are all properly handled.

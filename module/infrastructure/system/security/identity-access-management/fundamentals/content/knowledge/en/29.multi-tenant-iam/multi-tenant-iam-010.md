@@ -1,37 +1,37 @@
-# Tenant onboarding: khởi tạo tenant và thiết lập IAM ban đầu
+# Tenant onboarding: provisioning tenants and initial IAM setup
 
-## 1. Onboarding tenant là thiết lập một ranh giới tin cậy mới
+## 1. Tenant onboarding establishes a new trust boundary
 
-**Tenant onboarding** là quá trình đưa một tổ chức hoặc một nhóm khách hàng vào hệ thống đa tenant, từ yêu cầu đăng ký đến khi tenant có thể hoạt động với danh tính, quyền và cấu hình bảo mật ban đầu hợp lệ.
+**Tenant onboarding** is the process of bringing an organization or customer group into a multi-tenant system—from registration request until the tenant can operate with valid initial identities, permissions, and security configurations.
 
-Trong phạm vi IAM, quá trình này không chỉ tạo một dòng dữ liệu trong bảng `tenant`. Nó phải trả lời được:
+In IAM scope, this process does more than insert a row into a `tenant` table. It must answer:
 
-- Ai có quyền yêu cầu tạo tenant?
-- Tenant mới có định danh và ranh giới dữ liệu nào?
-- Ai được trở thành quản trị viên đầu tiên, dựa trên bằng chứng nào?
-- Những vai trò, chính sách và thông tin xác thực nào được cấp?
-- Khi nào người dùng và workload được phép sử dụng tài nguyên của tenant?
-- Nếu một bước lỗi hoặc bị gọi lại, hệ thống duy trì trạng thái an toàn ra sao?
+- Who is permitted to request creating a tenant?
+- What identifier and data boundary will the new tenant have?
+- Who becomes the first administrator, and based on what evidence?
+- Which roles, policies, and credentials are provisioned?
+- When are users and workloads allowed to access the tenant's resources?
+- If a step fails or is retried, how does the system maintain a safe state?
 
-Ví dụ, Lan đăng ký một dịch vụ quản lý hợp đồng cho công ty An Bình. Một quy trình onboarding tốt không tự kết luận rằng bất kỳ người nào có email kết thúc bằng `@an-binh.example` đều được quản trị công ty. Nó cũng không cấp quyền quản trị nền tảng cho Lan chỉ vì Lan là người tạo tenant.
+For example, Lan signs up for a contract management service on behalf of An Binh Company. A sound onboarding workflow does not automatically conclude that anyone with an `@an-binh.example` email may administer the company. Nor does it grant Lan platform administration privileges simply because Lan created the tenant.
 
-Kết quả cần đạt là một tenant được nhận diện ổn định, có người quản trị đã được ràng buộc đúng danh tính, có quyền tối thiểu cần thiết và có dấu vết kiểm toán cho toàn bộ quá trình.
+The desired outcome is a stably identified tenant, an initial administrator properly bound to a verified identity, least-privilege initial permissions, and an audit trail covering the entire process.
 
-## 2. Phân biệt tạo tenant, tạo tài khoản và gia nhập tenant
+## 2. Distinguishing tenant creation, account creation, and joining a tenant
 
-Ba thao tác này có quan hệ nhưng không tương đương:
+These three operations are related but not equivalent:
 
-| Thao tác | Đối tượng được tạo hoặc thay đổi | Quyền cần chứng minh |
+| Operation | Object created or modified | Authority to prove |
 | --- | --- | --- |
-| Tạo tài khoản người dùng | Danh tính đăng nhập của một cá nhân | Người đó kiểm soát phương thức đăng nhập theo quy trình đăng ký |
-| Tạo tenant | Một phạm vi khách hàng mới | Chủ thể được phép khởi tạo tenant theo mô hình sản phẩm |
-| Gia nhập tenant | Quan hệ thành viên giữa một danh tính và tenant | Có lời mời, phê duyệt hoặc cơ chế cấp phát thành viên hợp lệ |
+| User account creation | An individual's login identity | The person controls the login method per registration workflow |
+| Tenant creation | A new customer scope | The principal is permitted to initialize a tenant under product model |
+| Joining a tenant | Membership relationship between an identity and a tenant | Valid invitation, approval, or provisioning mechanism exists |
 
-Lan có thể đã có tài khoản để tham gia một tenant khác trước khi đăng ký An Bình. Khi đó, onboarding An Bình tạo thêm tenant và quan hệ thành viên mới, không nhất thiết tạo thêm tài khoản người dùng.
+Lan may already hold an account used in another tenant before registering An Binh. In that case, onboarding An Binh creates an additional tenant and membership without necessarily creating another user account.
 
-Ngược lại, việc một người vừa xác minh email chỉ chứng minh điều kiện của bước xác minh email. Nó không tự chứng minh người đó đại diện hợp lệ cho một doanh nghiệp đã tồn tại trong hệ thống.
+Conversely, verifying an email address only proves the email-verification step. It does not prove the person legitimately represents an enterprise already existing in the system.
 
-Mô hình dữ liệu nên biểu diễn rõ các khái niệm:
+The data model should represent these concepts clearly:
 
 ```text
 User
@@ -55,41 +55,41 @@ RoleAssignment
   roleId
 ```
 
-Quyền quản trị tenant được gắn với quan hệ thành viên trong tenant cụ thể. Nó không trở thành một thuộc tính quản trị toàn cục của `User`.
+Tenant administration rights attach to the membership within a specific tenant. They must never become a global admin attribute on `User`.
 
-## 3. Chọn mô hình onboarding và mức bằng chứng phù hợp
+## 3. Choosing an onboarding model and appropriate evidence level
 
-### 3.1. Đăng ký tự phục vụ
+### 3.1. Self-service signup
 
-Một người dùng đã xác thực được phép tạo một không gian làm việc mới. Người khởi tạo có thể trở thành quản trị viên đầu tiên của chính không gian đó theo chính sách sản phẩm.
+An authenticated user is allowed to create a new workspace. The creator may become the first administrator of that exact workspace per product policy.
 
-Điều này không đồng nghĩa người khởi tạo được quyền tiếp quản một tenant đã tồn tại có cùng tên, hoặc được coi là đại diện đã xác minh của một tổ chức ngoài đời thực.
+This does not allow the creator to take over an existing tenant with the same name, nor does it establish them as a verified representative of a real-world organization.
 
-Hệ thống vẫn cần kiểm soát điều kiện tạo tenant, hạn mức và hành vi lạm dụng. Các điều kiện này do phía server quyết định, không do client gửi cờ `approved=true`.
+The system must still enforce creation eligibility, quotas, and abuse controls. These checks are decided server-side, never via a client-supplied `approved=true` flag.
 
-### 3.2. Onboarding do nền tảng phê duyệt
+### 3.2. Platform-approved onboarding
 
-Nhân viên hoặc một quy trình có thẩm quyền kiểm tra yêu cầu trước khi tạo tenant hoặc trước khi kích hoạt. Việc phê duyệt cần có định danh người thực hiện, phạm vi quyết định và dấu vết kiểm toán.
+Staff or an authorized workflow reviews the request before creating or activating the tenant. Approvals require the actor's identifier, decision scope, and an audit trail.
 
-Tài khoản hỗ trợ tạo tenant không vì vậy nên có quyền truy cập thường trực vào toàn bộ dữ liệu của tenant mới.
+Support accounts that create tenants must not thereby gain standing access to all data inside the newly created tenant.
 
-### 3.3. Onboarding qua lời mời
+### 3.3. Invitation-based onboarding
 
-Nền tảng tạo tenant ở trạng thái chờ rồi mời một người cụ thể nhận quyền quản trị ban đầu.
+The platform creates the tenant in a pending state and invites a specific person to claim initial administrative authority.
 
-Lời mời phải ràng buộc đến đúng tenant, đúng mục đích và đúng người nhận theo cơ chế nhận diện đã định. Người mở được đường dẫn vẫn cần hoàn tất các bước xác thực và xác minh tương ứng; không nên coi một đường dẫn bị chuyển tiếp là bằng chứng đầy đủ cho mọi quyền quản trị.
+Invitations must bind to the exact tenant, purpose, and intended recipient via the defined identification mechanism. Anyone opening a link must still complete authentication and verification steps; never treat a forwarded link as sufficient proof for full admin rights.
 
-### 3.4. Cấp phát qua một hệ thống quản lý khác
+### 3.4. Provisioning via an external management system
 
-Tenant có thể được tạo bởi một hệ thống đối tác hoặc quy trình tự động. Khi đó, phải xác thực bên gọi và kiểm tra phạm vi mà bên gọi được phép khởi tạo.
+A tenant may be created by a partner system or automated workflow. In that case, authenticate the caller and verify the scope that caller is permitted to provision.
 
-Quyền tạo tenant cho một nhóm khách hàng cụ thể không nên được diễn giải thành quyền tạo hoặc sửa mọi tenant trên nền tảng.
+Permission to create tenants for one customer group must never be interpreted as authority to create or modify any tenant on the platform.
 
-Các mô hình có thể kết hợp, nhưng tiêu chí chấp nhận bằng chứng và người chịu trách nhiệm cho từng quyết định phải rõ ràng.
+Models may be combined, provided acceptance criteria and accountability for each decision remain explicit.
 
-## 4. Dùng một vòng đời có trạng thái tường minh
+## 4. Using an explicit stateful lifecycle
 
-Một vòng đời minh họa:
+An illustrative lifecycle:
 
 ```text
 REQUESTED
@@ -107,54 +107,54 @@ PENDING_ACTIVATION
 ACTIVE
 ```
 
-Ý nghĩa các trạng thái cần được định nghĩa trong hệ thống:
+State semantics must be clearly defined in the system:
 
-| Trạng thái | Ý nghĩa về IAM | Khả năng truy cập |
+| State | IAM meaning | Access capability |
 | --- | --- | --- |
-| `REQUESTED` | Yêu cầu đã được tiếp nhận | Chỉ xem hoặc tiếp tục yêu cầu theo quyền của người khởi tạo |
-| `VERIFIED` | Đã đủ bằng chứng cho mô hình onboarding được chọn | Chưa cho sử dụng nghiệp vụ bình thường |
-| `PROVISIONING` | Đang tạo các thành phần và quyền ban đầu | Chỉ các thao tác cấp phát được kiểm soát |
-| `PENDING_ACTIVATION` | Đang chờ các điều kiện kích hoạt còn lại | Chỉ các thao tác hoàn tất onboarding được cấp riêng |
-| `ACTIVE` | Các điều kiện bắt buộc đã thỏa mãn | Được truy cập theo quyền thành viên và chính sách |
+| `REQUESTED` | Request has been received | View or continue only the request per initiator permissions |
+| `VERIFIED` | Sufficient evidence gathered for chosen onboarding model | Not yet open for normal business use |
+| `PROVISIONING` | Creating initial components and permissions | Only controlled provisioning operations |
+| `PENDING_ACTIVATION` | Awaiting remaining activation preconditions | Only separately granted onboarding-completion actions |
+| `ACTIVE` | Mandatory conditions satisfied | Accessible per member permissions and policy |
 
-`VERIFIED` ở đây nghĩa là đạt tiêu chí onboarding của sản phẩm; không mặc nhiên có nghĩa đã xác minh tư cách pháp lý của doanh nghiệp.
+`VERIFIED` here means product onboarding criteria were met; it does not automatically imply legal verification of a corporate entity.
 
-Có thể bổ sung `FAILED`, `CANCELLED` hoặc `EXPIRED` theo thiết kế. Điều quan trọng là lỗi cấp phát không được tự đưa tenant về `ACTIVE`.
+States like `FAILED`, `CANCELLED`, or `EXPIRED` can be added per design. Crucially, a provisioning failure must never automatically move the tenant to `ACTIVE`.
 
-Endpoint nghiệp vụ phải kiểm tra trạng thái tenant ở nơi thích hợp. Một bản ghi tenant tồn tại nhưng chưa kích hoạt không được sử dụng chỉ vì người dùng biết ID của nó.
+Business endpoints must verify tenant state where appropriate. An existing but unactivated tenant record must not be usable merely because a user knows its ID.
 
-Trong thời gian chờ, hệ thống có thể cho người khởi tạo cấu hình SSO hoặc đăng ký MFA. Những khả năng này cần một phạm vi onboarding riêng, không phải bỏ qua toàn bộ kiểm tra quyền vì tenant chưa có quyền hoàn chỉnh.
+While pending, the system may allow the initiator to configure SSO or enroll MFA. Those capabilities require a dedicated onboarding scope rather than skipping all permission checks because the tenant lacks complete setup.
 
-## 5. Tạo định danh tenant và xử lý trùng lặp
+## 5. Creating tenant identifiers and handling duplicates
 
-### 5.1. ID nội bộ ổn định
+### 5.1. Stable internal ID
 
-Server cấp một tenant ID ổn định và dùng nó làm khóa cho quan hệ thành viên, chính sách, cấu hình và tài nguyên.
+The server issues a stable tenant ID and uses it as the key for memberships, policies, configurations, and resources.
 
-Tên hiển thị, tên miền và slug phục vụ đường dẫn có thể thay đổi. Chúng không nên là bằng chứng duy nhất để xác định quyền sở hữu tenant.
+Display names, domains, and URL slugs can change. They should not serve as the sole proof for determining tenant ownership.
 
-Ví dụ:
+Example:
 
 ```text
 tenantId: tenant-8f31
-displayName: Công ty An Bình
+displayName: An Binh Company
 slug: an-binh
 state: PROVISIONING
 ```
 
-Client có thể đề xuất tên hiển thị hoặc slug theo quy định sản phẩm. Nó không được tự chọn một ID đang thuộc tenant khác rồi yêu cầu hệ thống ghi đè hoặc thêm quyền quản trị.
+Clients may propose a display name or slug within product rules. They must never pick an ID belonging to another tenant and ask the system to overwrite or attach admin privileges.
 
-### 5.2. Trùng tên không có nghĩa trùng quyền sở hữu
+### 5.2. Name collisions do not imply shared ownership
 
-Hai tổ chức có thể có tên tương tự. Một yêu cầu đăng ký có cùng tên hoặc tên miền với một tenant hiện có không được tự động liên kết với tenant đó.
+Two organizations can have similar names. A signup request bearing the same name or domain as an existing tenant must never automatically attach to that tenant.
 
-Nếu hệ thống phát hiện khả năng trùng, cần chuyển sang quy trình xác minh hoặc gia nhập tenant phù hợp. Tránh trả thông tin nhạy cảm về tenant hiện có chỉ để hỗ trợ kiểm tra tên.
+When a potential collision is detected, route to an appropriate verification or tenant-joining workflow. Avoid returning sensitive details about existing tenants merely to support name availability checks.
 
-### 5.3. Chống tạo lặp khi retry
+### 5.3. Preventing duplicate creation on retries
 
-Client có thể gửi lại yêu cầu vì mất mạng trong khi server đã tạo tenant. Một khóa idempotency giúp hệ thống nhận diện lại cùng một thao tác tạo.
+Clients may retry requests after network drops while the server has already created the tenant. An idempotency key enables the system to recognize the same creation attempt.
 
-Bản ghi idempotency cần có phạm vi, chẳng hạn người khởi tạo và loại thao tác; có cách đối chiếu nội dung yêu cầu; và được xử lý an toàn khi hai request chạy đồng thời.
+Idempotency records need scope—such as initiator and operation type—a way to validate matching request content, and safe handling when two requests run concurrently.
 
 ```text
 (actorId, operation, idempotencyKey)
@@ -164,31 +164,31 @@ Bản ghi idempotency cần có phạm vi, chẳng hạn người khởi tạo v
     -> resultState
 ```
 
-Cùng khóa và cùng nội dung có thể trả về kết quả của yêu cầu trước. Cùng khóa nhưng nội dung không phù hợp cần bị từ chối theo hợp đồng API.
+Same key and matching content may return the prior request's result. Same key with mismatched content must be rejected per API contract.
 
-Không được để một người dùng dùng lại khóa của người khác để nhận thông tin tenant hoặc tiếp tục quy trình của người đó.
+Never allow one user to reuse another user's key to retrieve tenant details or continue that user's workflow.
 
-## 6. Xác lập quản trị viên đầu tiên mà không tạo cửa hậu
+## 6. Bootstrapping the first administrator without creating a backdoor
 
-Đây là điểm đặc biệt của onboarding: tenant mới chưa có quản trị viên để cấp quyền cho quản trị viên đầu tiên.
+This is the unique bootstrapping challenge of onboarding: a new tenant does not yet have an administrator to grant rights to the first administrator.
 
-Cách giải quyết là một **quyền khởi tạo được giới hạn**, do quy trình onboarding có thẩm quyền cấp. Nó không phải quy tắc “ai đến trước thì được làm admin”.
+The solution is a **bounded bootstrap entitlement**, issued by an authorized onboarding workflow—not a "first-come, first-served admin" rule.
 
-### 6.1. Ràng buộc người nhận quyền
+### 6.1. Binding the recipient
 
-Quy trình cần xác định người nhận quyền dựa trên mô hình đã chọn:
+The workflow must identify the recipient based on the chosen model:
 
-- Trong tự phục vụ: người khởi tạo đã xác thực và đáp ứng điều kiện tạo tenant.
-- Trong mô hình lời mời: danh tính đã xác thực khớp với điều kiện nhận lời mời đã được phê duyệt.
-- Trong mô hình có phê duyệt: người nhận quyền được ghi rõ trong quyết định hợp lệ.
+- In self-service: the authenticated initiator meeting tenant creation rules.
+- In invitation model: an authenticated identity matching approved invitation criteria.
+- In approval model: the recipient explicitly named in the valid approval decision.
 
-Không lấy `ownerUserId`, `role=admin` hoặc `tenantId` do client gửi làm căn cứ duy nhất.
+Never rely solely on client-supplied `ownerUserId`, `role=admin`, or `tenantId`.
 
-Nếu dùng danh tính liên kết, cần nhận diện đúng nhà phát hành và định danh chủ thể tại nhà phát hành đó. Việc một claim chứa email giống nhau chưa đủ để tùy ý hợp nhất với tài khoản có đặc quyền đã tồn tại.
+When using federated identities, verify both the issuer and the subject identifier at that issuer. A matching email claim alone is insufficient to arbitrarily merge with an existing privileged account.
 
-### 6.2. Giới hạn quyền khởi tạo
+### 6.2. Constraining the bootstrap entitlement
 
-Một quyền khởi tạo có thể được ràng buộc bởi:
+A bootstrap entitlement can be constrained by:
 
 ```text
 purpose = BOOTSTRAP_TENANT_OWNER
@@ -199,90 +199,90 @@ expiresAt = ...
 consumedAt = null
 ```
 
-Nếu triển khai bằng token mời hoặc token nhận quyền, cần bảo vệ tính bí mật, giới hạn thời hạn, kiểm tra mục đích và ngăn dùng lại. Với token bí mật dạng ngẫu nhiên, có thể lưu giá trị kiểm chứng thay vì lưu nguyên token.
+If implemented via an invitation or claim token, protect confidentiality, bound lifetime, verify purpose, and prevent reuse. With random secret tokens, storing a verification hash instead of the raw token reduces risk.
 
-Một token chỉ hợp lệ để nhận quyền khởi tạo không được dùng làm access token cho API nghiệp vụ hoặc API quản trị nền tảng.
+A token valid only to claim initial ownership must never serve as an access token for business APIs or platform admin APIs.
 
-### 6.3. Ngăn cuộc đua nhận quyền
+### 6.3. Preventing claim race conditions
 
-Hai request đồng thời có thể cùng thấy “tenant chưa có owner”. Nếu cả hai đều tự cấp quyền, tenant có thể có người quản trị ngoài dự kiến.
+Two concurrent requests could both observe "tenant has no owner yet." If both self-assign permissions, the tenant can end up with unintended administrators.
 
-Kiểm tra trạng thái, tạo thành viên, gán vai trò khởi tạo và đánh dấu quyền đã sử dụng cần có cơ chế nhất quán phù hợp, như giao dịch cùng ràng buộc hoặc cập nhật có điều kiện.
+Checking state, creating membership, assigning the bootstrap role, and marking the entitlement consumed require appropriate consistency controls, such as transactions with constraints or conditional updates.
 
-Nếu chính sách chỉ cho một lần nhận quyền khởi tạo, phải bảo đảm chỉ một lần thành công. Điều này không có nghĩa tenant chỉ được phép có duy nhất một quản trị viên trong toàn bộ vòng đời; các quản trị viên bổ sung được cấp qua quy trình quản trị bình thường sau đó.
+If policy allows only one initial claim, ensure at most one attempt succeeds. That does not restrict the tenant to a single administrator forever; additional administrators are added later through regular administration workflows.
 
-## 7. Cấp phát IAM theo nguyên tắc ít quyền nhất
+## 7. Provisioning IAM under least privilege
 
-Các thành phần ban đầu có thể gồm:
+Initial artifacts may include:
 
-1. Bản ghi tenant và cấu hình bảo mật mặc định.
-2. Quan hệ thành viên của quản trị viên đầu tiên.
-3. Các vai trò tenant cần thiết.
-4. Chính sách phân quyền cơ sở.
-5. Phạm vi lưu trữ hoặc cấu hình phục vụ dữ liệu tenant.
-6. Danh tính workload hoặc tích hợp nếu thực sự cần.
-7. Cấu hình kiểm toán và cơ chế thông báo.
+1. Tenant record and default security configuration.
+2. Membership of the first administrator.
+3. Required tenant roles.
+4. Baseline authorization policies.
+5. Storage scope or configuration for tenant data.
+6. Workload or integration identities if genuinely required.
+7. Auditing configuration and notification hooks.
 
-Không phải tenant nào cũng cần mọi thành phần ngay lập tức. Một tích hợp chưa được sử dụng không nên được cấp sẵn thông tin xác thực có quyền rộng chỉ để “tiện cho sau này”.
+Not every tenant needs every component immediately. An unused integration should not be pre-provisioned with broad credentials "just in case for later."
 
-### 7.1. Tách quyền tenant với quyền nền tảng
+### 7.1. Separating tenant roles from platform roles
 
-Một bộ vai trò minh họa:
+Illustrative role set:
 
-| Vai trò | Phạm vi | Khả năng ban đầu |
+| Role | Scope | Initial capabilities |
 | --- | --- | --- |
-| `tenant_owner` | Một tenant | Quản lý cấu hình và quản trị viên của tenant theo chính sách |
-| `tenant_admin` | Một tenant | Quản lý thành viên hoặc tài nguyên được cho phép |
-| `member` | Một tenant | Sử dụng nghiệp vụ theo quyền được giao |
-| `platform_operator` | Phạm vi nền tảng đã được cấp | Vận hành nền tảng qua cơ chế riêng |
+| `tenant_owner` | One tenant | Manage tenant settings and admins per policy |
+| `tenant_admin` | One tenant | Manage permitted members or resources |
+| `member` | One tenant | Use business capabilities per assigned permissions |
+| `platform_operator` | Granted platform scope | Operate platform via dedicated mechanism |
 
-Không sao chép quyền nền tảng vào vai trò `tenant_owner`. Cũng không tự gán tất cả người dùng thuộc cùng tên miền vào vai trò quản trị viên.
+Never copy platform permissions into `tenant_owner`. Also never auto-assign everyone on the same domain to administrator roles.
 
-### 7.2. Tài nguyên mới phải có chủ sở hữu đúng phạm vi
+### 7.2. New resources must have scoped ownership
 
-Vai trò tùy chỉnh, nhóm, API client và các bản ghi cấu hình được tạo khi onboarding cần gắn đúng tenant ID.
+Custom roles, groups, API clients, and configuration records created during onboarding must carry the exact tenant ID.
 
-Khi dùng mẫu cấu hình, hãy tách cấu hình được phép dùng lại với dữ liệu riêng của tenant. Không sao chép API key, bí mật SSO, danh sách thành viên hay tài khoản hỗ trợ từ tenant mẫu.
+When using configuration templates, separate reusable defaults from tenant-private data. Never copy API keys, SSO secrets, member lists, or support accounts from a template tenant.
 
-### 7.3. Quyền của dịch vụ cấp phát
+### 7.3. Privileges of the provisioning service
 
-Dịch vụ onboarding thường có quyền tạo nhiều loại đối tượng. Đó là một danh tính workload có đặc quyền, cần giới hạn hành động và phạm vi sử dụng.
+An onboarding service typically holds authority to create multiple object types. That makes it a privileged workload identity whose actions and usage scope must be constrained.
 
-Dịch vụ phải kiểm tra yêu cầu đã được chấp nhận trước khi cấp phát. Không để một endpoint công khai kích hoạt tùy ý mọi năng lực mà tài khoản kỹ thuật của dịch vụ sở hữu.
+The service must validate that the request is approved before provisioning. Never expose a public endpoint that arbitrarily triggers all capabilities held by the service's technical account.
 
-## 8. Hoàn tất xác thực ban đầu: MFA, SSO và khôi phục
+## 8. Completing initial authentication: MFA, SSO, and recovery
 
-### 8.1. Đăng ký MFA cho tài khoản có đặc quyền
+### 8.1. Enrolling MFA for privileged accounts
 
-Nếu chính sách yêu cầu MFA cho quản trị viên, bước đăng ký cần hoàn tất trước khi cho phép các thao tác đặc quyền tương ứng.
+If policy mandates MFA for administrators, enrollment must complete before allowing the corresponding privileged operations.
 
-Quy trình cần gắn việc đăng ký phương thức xác thực với đúng tài khoản đang được xác minh. Khi bật MFA, cần có phương án khôi phục được bảo vệ phù hợp để tránh biến mất thiết bị thành mất quyền quản trị vĩnh viễn.
+The flow must bind authenticator registration to the exact verified account. When enabling MFA, provide appropriately protected recovery options so losing a device does not cause permanent administrative lockout.
 
-Không gửi mật khẩu mặc định dùng chung cho mọi tenant. Nếu có bước kích hoạt tài khoản, thông tin dùng để kích hoạt cần giới hạn mục đích, thời hạn và khả năng dùng lại.
+Never send a shared default password across tenants. If an account-activation step exists, activation credentials must have bounded purpose, lifetime, and reuse prevention.
 
-### 8.2. Thiết lập SSO theo từng tenant
+### 8.2. Per-tenant SSO setup
 
-Khi An Bình dùng nhà cung cấp danh tính riêng, cấu hình liên kết phải được gắn với An Bình và chỉ được thay đổi bởi chủ thể có thẩm quyền.
+When An Binh uses its own identity provider, federation settings must be bound to An Binh and modifiable only by authorized principals.
 
-Cần kiểm tra các thành phần của kết nối theo giao thức và thiết kế sử dụng, ví dụ nhà phát hành được chấp nhận, ứng dụng nhận thông tin xác thực và ánh xạ chủ thể. Tránh tin một địa chỉ cấu hình do client bất kỳ gửi vào rồi coi mọi danh tính từ nguồn đó là quản trị viên tenant.
+Verify connection parameters according to the protocol and design in use—such as accepted issuer, receiving client application, and subject mapping. Avoid trusting an arbitrary configuration URL sent by any client and treating every identity from that source as a tenant admin.
 
-Trước khi bắt buộc SSO cho toàn tenant, nên xác nhận kết nối hoạt động với danh tính quản trị dự kiến và có đường khôi phục được kiểm soát. Nếu áp dụng bắt buộc quá sớm, một cấu hình sai có thể khóa chính người quản trị khỏi tenant.
+Before enforcing SSO across the entire tenant, confirm the connection works with the intended admin identity and ensure a controlled recovery path exists. Enforcing too early with a misconfiguration can lock out the administrator themselves.
 
-Đăng nhập SSO thành công cũng chưa tự tạo ra mọi quyền thành viên. Nếu cho phép cấp phát thành viên khi đăng nhập lần đầu, chính sách cần xác định ai được gia nhập và vai trò mặc định có phạm vi nào.
+Successful SSO login also does not automatically create full membership rights. If just-in-time provisioning on first login is enabled, policy must define who may join and which least-privilege default role scope applies.
 
-### 8.3. Xác minh tên miền có ý nghĩa giới hạn
+### 8.3. Domain verification has limited meaning
 
-Xác minh quyền kiểm soát tên miền có thể giúp cấu hình khám phá đăng nhập hoặc chính sách gia nhập. Nó không tự chứng minh danh tính từng người, không tự chuyển quyền sở hữu tenant cũ và không thay thế quyết định gán vai trò.
+Proof of domain control can assist login discovery or joining policies. It does not verify individual user identities, transfer ownership of an old tenant, or replace role-assignment decisions.
 
-Nếu cho phép người dùng cùng tên miền tự gia nhập, cần xác định tenant đích, điều kiện áp dụng, vai trò ít quyền và cách thu hồi. Không dùng quy tắc mơ hồ “cùng tên miền thì là admin”.
+If users sharing a domain are allowed to self-join, define the target tenant, eligibility criteria, least-privilege role, and revocation rules. Never use a vague "same domain equals admin" rule.
 
-## 9. Xử lý giao dịch, lỗi từng phần và khả năng tiếp tục
+## 9. Handling transactions, partial failures, and resumability
 
-Onboarding có thể chạm đến nhiều hệ thống: cơ sở dữ liệu ứng dụng, kho danh tính, dịch vụ lưu trữ và nhà cung cấp email. Không nên giả định mọi thao tác đều nằm trong một giao dịch duy nhất.
+Onboarding can touch multiple systems: application databases, identity stores, storage services, and email providers. Do not assume everything executes inside one atomic transaction.
 
-### 9.1. Ghi nhận từng bước đã hoàn thành
+### 9.1. Recording completed steps
 
-Một bản ghi tiến trình có thể lưu:
+A progress record may track:
 
 ```text
 onboardingRequestId = onboarding-251
@@ -297,27 +297,27 @@ steps:
   activation = NOT_STARTED
 ```
 
-Khi tiếp tục, hệ thống dùng cùng tenant ID và nhận diện các bước đã hoàn thành. Không tạo tenant, owner hoặc API client mới ở mỗi lần retry.
+When resuming, the system uses the same tenant ID and recognizes already completed steps. Do not create a new tenant, owner, or API client on each retry.
 
-Mỗi bước cần xác minh đối tượng đã tồn tại có thực sự thuộc yêu cầu này và đúng cấu hình mong đợi. “Đã có đối tượng cùng tên” không đủ để coi bước đó thành công.
+Each step should verify that an existing object actually belongs to this request and matches expected configuration. "An object with the same name already exists" is insufficient to mark a step succeeded.
 
-### 9.2. Giữ tenant chưa hoạt động cho đến khi đủ điều kiện
+### 9.2. Keep the tenant inactive until preconditions are met
 
-Nếu cấu hình bảo mật bắt buộc chưa được tạo, tenant phải ở trạng thái chưa cho sử dụng bình thường.
+If mandatory security configurations have not been created, the tenant must stay out of normal operational use.
 
-Một email chào mừng không được là bằng chứng rằng toàn bộ quá trình đã thành công. Thông báo thất bại có thể được retry riêng; quyết định kích hoạt phải dựa trên trạng thái có thẩm quyền của quy trình.
+A welcome email must never serve as proof that the whole workflow succeeded. Failed notifications can be retried separately; activation decisions must rest on the workflow's authoritative state.
 
-### 9.3. Bù trừ và thu hồi tài nguyên cấp dở
+### 9.3. Compensation and revoking partially provisioned resources
 
-Nếu không thể hoàn tất, quy trình có thể cần thu hồi quyền khởi tạo, vô hiệu hóa thông tin xác thực hoặc dọn tài nguyên đã tạo.
+If completion is impossible, the workflow may need to revoke bootstrap entitlements, disable credentials, or clean up created resources.
 
-Chỉ được bù trừ những đối tượng được xác nhận do yêu cầu onboarding này tạo và còn thuộc phạm vi xử lý. Không xóa một tài khoản người dùng toàn cục chỉ vì tạo một tenant thất bại; tài khoản đó có thể đang tham gia tenant khác.
+Compensate only objects confirmed to have been created by this onboarding request and still within handling scope. Never delete a global user account solely because creating one tenant failed; that account may belong to other tenants.
 
-Thông tin audit cần được giữ theo chính sách ngay cả khi tài nguyên cấp dở được dọn. Một trạng thái thất bại phải có cách phân biệt lỗi có thể retry với lỗi cần xem xét thủ công.
+Audit records must be retained per policy even when partial resources are cleaned up. Failure states must distinguish retryable errors from failures requiring manual intervention.
 
-## 10. Minh họa luồng xử lý phía server
+## 10. Illustrative server-side processing flow
 
-Mã giả dưới đây nhấn mạnh các điểm kiểm soát, không phải một API có thể triển khai nguyên trạng:
+The pseudocode below highlights control points, not a drop-in API:
 
 ```text
 function requestTenantOnboarding(credential, input, idempotencyKey):
@@ -374,17 +374,17 @@ function activateTenant(requestId):
     recordActivationAndScheduleNotification(request)
 ```
 
-Trong ví dụ này, `completeOwnerBootstrapConsistently` bao gồm kiểm tra quyền khởi tạo chưa bị sử dụng, trạng thái tenant phù hợp, thành viên và phép gán vai trò đúng tenant. Nếu thao tác trải qua nhiều hệ thống, cần một giao thức hoàn tất có trạng thái bền vững thay cho giả định về tính nguyên tử.
+In this example, `completeOwnerBootstrapConsistently` checks that the bootstrap entitlement is unused, tenant state is appropriate, and membership and role assignment belong to the right tenant. When operations span multiple systems, use a durable completion protocol rather than assuming atomicity.
 
-Việc đổi trạng thái cuối cũng phải tương thích với các bước trước đó. Một tiến trình đến muộn không được kích hoạt tenant đã bị hủy chỉ vì nó từng đọc được trạng thái chờ.
+The final state transition must also remain compatible with prior steps. A late-running process must not activate a cancelled tenant merely because it previously read a pending state.
 
-Các thông báo hoặc sự kiện sau kích hoạt nên được phát theo cơ chế có thể phục hồi khi tiến trình bị ngắt. Bên nhận sự kiện cần chịu được việc nhận lại cùng một sự kiện mà không cấp quyền thêm lần nữa.
+Post-activation notifications or events should be emitted via mechanisms recoverable after process interruption. Event consumers must tolerate duplicate deliveries without granting permissions a second time.
 
-## 11. Audit và quan sát quy trình
+## 11. Auditing and observing the workflow
 
-Nhật ký onboarding cần giúp trả lời ai đã yêu cầu, bằng chứng nào đã được chấp nhận, ai nhận quyền và tenant được kích hoạt khi nào.
+Onboarding logs must answer who initiated the request, what evidence was accepted, who received permissions, and when the tenant became active.
 
-Một sự kiện minh họa:
+Illustrative event example:
 
 ```json
 {
@@ -399,49 +399,49 @@ Một sự kiện minh họa:
 }
 ```
 
-Với thao tác do nhân viên thực hiện thay khách hàng, `actorId` là người thao tác thật; `targetUserId` là người nhận quyền. Không ghi đè cả hai thành một danh tính rồi làm mất trách nhiệm giải trình.
+For staff-assisted actions on behalf of a customer, `actorId` is the actual staff actor and `targetUserId` is the recipient. Never collapse both into one identity and obscure accountability.
 
-Những sự kiện đáng theo dõi gồm tạo yêu cầu, phê duyệt, cấp phát thành phần, nhận quyền khởi tạo, thay đổi cấu hình xác thực và kích hoạt hoặc hủy tenant.
+Events worth monitoring include request creation, approval, component provisioning, bootstrap claim, authentication config changes, and tenant activation or cancellation.
 
-Không ghi token lời mời, bí mật client, mật khẩu hay mã khôi phục vào audit. Chỉ ghi định danh tham chiếu và thông tin cần thiết để điều tra.
+Never log invitation tokens, client secrets, passwords, or recovery codes. Log only reference identifiers and information needed for investigation.
 
-Có thể quan sát số yêu cầu bị treo, bước retry nhiều lần, lần nhận quyền bị từ chối hoặc nhiều yêu cầu cùng nhắm đến một tên miền. Chỉ số vận hành cần đi cùng quyền xem phù hợp để dashboard không trở thành nơi lộ thông tin khách hàng.
+Useful operational signals include stuck requests, high retry counts, rejected bootstrap claims, or multiple requests targeting one domain. Operational metrics must carry appropriate viewing permissions so dashboards do not leak customer information.
 
-## 12. Kiểm thử các điều kiện trước và sau kích hoạt
+## 12. Testing preconditions and post-activation behavior
 
-| Tình huống | Hành vi mong đợi |
+| Scenario | Expected behavior |
 | --- | --- |
-| Người chưa được phép gọi API tạo tenant | Không khởi tạo tenant hoặc quyền quản trị |
-| Cùng một yêu cầu được gửi lại với cùng khóa idempotency | Không tạo thêm tenant hoặc cấp thêm quyền |
-| Cùng khóa nhưng nội dung khác | Bị từ chối theo hợp đồng |
-| Hai yêu cầu nhận cùng một quyền khởi tạo chạy đồng thời | Chỉ kết quả được quy trình cho phép mới được xác lập |
-| Người khác sử dụng lời mời không dành cho mình | Không nhận quyền quản trị |
-| Token khởi tạo đã hết hạn hoặc bị thu hồi | Không tạo hoặc nâng quyền thành viên |
-| Client gửi vai trò quản trị nền tảng trong payload | Không được cấp quyền ngoài chính sách |
-| Một bước cấp phát bắt buộc thất bại | Tenant chưa được đưa vào hoạt động |
-| Tiến trình bị ngắt rồi chạy lại | Tiếp tục đúng yêu cầu và tenant đã đặt trước |
-| Người dùng tham gia tenant khác gặp onboarding thất bại | Danh tính và quyền ở tenant khác vẫn được bảo toàn |
-| Tenant đang chờ bị truy cập qua API nghiệp vụ | Không được sử dụng nghiệp vụ bình thường |
-| Cấu hình SSO chưa xác minh nhưng yêu cầu bật bắt buộc | Không bỏ qua điều kiện kích hoạt đã định |
-| Tiến trình cũ cố kích hoạt tenant đã hủy | Không chuyển tenant sang trạng thái hoạt động |
-| Thông báo hoặc sự kiện được gửi lại | Không tạo thêm thành viên hay quyền |
+| Unauthorized user calls tenant creation API | Neither tenant nor admin rights created |
+| Same request retried with the same idempotency key | Does not create an extra tenant or grant extra permissions |
+| Same key with mismatched content | Rejected per contract |
+| Two requests attempt to claim the same bootstrap entitlement concurrently | Only the workflow-permitted outcome is established |
+| Another person uses an invitation not intended for them | Does not receive admin privileges |
+| Expired or revoked bootstrap token | Does not create or elevate membership |
+| Client submits a platform admin role in payload | Out-of-policy privileges not granted |
+| A mandatory provisioning step fails | Tenant is not placed into active operation |
+| Process interrupted and retried | Resumes the same request and reserved tenant |
+| User belonging to another tenant encounters failed onboarding | Identity and permissions in other tenants remain intact |
+| Pending tenant accessed via business APIs | Normal business operations disallowed |
+| Unverified SSO config when mandatory SSO is requested | Defined activation conditions not bypassed |
+| Stale process tries to activate a cancelled tenant | Does not transition tenant to active |
+| Notification or event re-delivered | Does not create duplicate memberships or permissions |
 
-Ngoài trạng thái response, cần kiểm tra những đối tượng thực tế đã được tạo, quyền đã gán, bí mật đã phát hành và trạng thái audit. Một request trả lỗi nhưng đã để lại một quản trị viên ngoài dự kiến vẫn là lỗi onboarding.
+Beyond response status codes, verify the actual objects created, roles assigned, secrets issued, and audit state. A request returning an error while leaving behind an unintended administrator is still an onboarding vulnerability.
 
-## 13. Tình huống áp dụng: An Bình mở tenant mới
+## 13. Applied scenario: An Binh opens a new tenant
 
-Giả sử sản phẩm cho phép tự phục vụ, nhưng yêu cầu quản trị viên có MFA trước khi kích hoạt:
+Suppose the product supports self-service but requires administrator MFA prior to activation:
 
-1. Lan đăng nhập bằng một tài khoản đã được xác minh theo quy trình của sản phẩm.
-2. Server kiểm tra Lan được phép tạo tenant và tiếp nhận yêu cầu có khóa idempotency.
-3. Server đặt trước `tenant-8f31`, tạo cấu hình mặc định và vai trò có phạm vi tenant.
-4. Quy trình ràng buộc quyền nhận quản trị ban đầu với Lan và yêu cầu onboarding này.
-5. Lan hoàn tất MFA rồi nhận vai trò `tenant_owner` trong `tenant-8f31`.
-6. Quy trình xác nhận mọi thành phần bắt buộc đã sẵn sàng, chuyển tenant sang `ACTIVE` và ghi audit.
-7. Lan mời người dùng khác hoặc thiết lập SSO bằng các quyền quản trị tenant thông thường.
+1. Lan logs in using an account verified per product workflow.
+2. Server confirms Lan may create a tenant and accepts the request with an idempotency key.
+3. Server reserves `tenant-8f31`, creates default configuration, and provisions tenant-scoped roles.
+4. Workflow binds the initial admin claim entitlement to Lan and this onboarding request.
+5. Lan completes MFA and claims the `tenant_owner` role in `tenant-8f31`.
+6. Workflow confirms all mandatory components are ready, transitions the tenant to `ACTIVE`, and logs the audit event.
+7. Lan invites other users or configures SSO using standard tenant admin permissions.
 
-Nếu Lan mất kết nối sau bước nhận quyền, lần gọi lại phải nhận ra kết quả đã hoàn tất theo cơ chế retry hợp lệ, không tạo owner mới hoặc mở lại quyền khởi tạo đã tiêu thụ.
+If Lan loses connectivity after the claim step, a retry recognizes the completed outcome per valid retry semantics without creating a new owner or reopening the consumed bootstrap entitlement.
 
-Nếu An Bình muốn bắt buộc SSO về sau, đó là một thay đổi cấu hình cần kiểm tra riêng; việc tạo tenant thành công không chứng minh kết nối SSO mới đã hoạt động.
+If An Binh later decides to enforce SSO, that is a separate configuration change requiring its own verification; creating the tenant successfully does not prove a new SSO connection works.
 
-Một tenant sẵn sàng sử dụng khi ranh giới định danh, người quản trị đầu tiên, quyền tối thiểu và điều kiện xác thực đã được thiết lập nhất quán. Trạng thái hoạt động phải phản ánh những bằng chứng đó, thay vì chỉ phản ánh rằng lệnh tạo bản ghi tenant đã chạy xong.
+A tenant is ready for use once identity boundaries, the first administrator, least-privilege permissions, and authentication conditions are consistently established. Active status must reflect that evidence rather than merely indicating that a tenant-row insert finished.

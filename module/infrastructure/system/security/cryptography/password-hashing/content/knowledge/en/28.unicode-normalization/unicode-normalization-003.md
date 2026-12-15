@@ -1,56 +1,56 @@
-# Canonical equivalence trong Unicode và tác động đến password hashing
+# Canonical Equivalence in Unicode and Its Impact on Password Hashing
 
-> **Chương:** Unicode và chuẩn hóa
+> **Chapter:** Unicode and Normalization
 >
-> **Học phần:** SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING — lưu và xác minh mật khẩu an toàn trước nguy cơ dò đoán ngoại tuyến; phân biệt password hashing với mã hóa thông thường; so sánh Argon2id, bcrypt, scrypt, PBKDF2; thực hành dùng salt, điều chỉnh chi phí tính toán, nâng cấp hash và bảo vệ luồng đăng nhập.
+> **Module:** SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING — storing and verifying passwords securely against offline guessing threats; distinguishing password hashing from standard encryption; comparing Argon2id, bcrypt, scrypt, and PBKDF2; practicing salting, work-factor tuning, hash upgrades, and protecting the login flow.
 >
-> **Mục tiêu:** Hiểu khái niệm **canonical equivalence** của Unicode, phân biệt cách viết *precomposed* và *decomposed* với chuỗi byte UTF-8 thực tế; biết khi nào NFC/NFD làm hai chuỗi tương đương có cùng đầu vào password hashing, tại sao không được tự ý thay đổi quy tắc xử lý mật khẩu đã lưu, và cách triển khai/kiểm thử chính sách Unicode nhất quán trong đăng ký, đăng nhập, đổi và reset mật khẩu.
+> **Objective:** Understand **canonical equivalence** in Unicode and distinguish *precomposed* vs. *decomposed* representations from actual UTF-8 byte sequences; know when NFC/NFD gives equivalent strings identical password hashing inputs, why stored password processing rules must never be altered arbitrarily, and how to implement and test a consistent Unicode policy across registration, login, change, and password reset.
 
-## 1. Canonical equivalence là gì?
+## 1. What Is Canonical Equivalence?
 
-Trong Unicode, một ký tự người đọc thấy trên màn hình không nhất thiết chỉ có **một cách biểu diễn bằng dãy mã Unicode** (*code points*). Một số văn bản có nhiều cách biểu diễn nhưng được chuẩn Unicode xác định là **tương đương chuẩn tắc** (*canonically equivalent*).
+In Unicode, a character a reader sees on screen does not necessarily have only **one representation as a sequence of Unicode codes** (*code points*). Some text has multiple representations that the Unicode standard defines as **canonically equivalent**.
 
-Ví dụ chữ **é** có thể được biểu diễn bằng:
+For example, the letter **é** can be represented by:
 
-- **Dạng ghép sẵn (precomposed):** một code point **U+00E9**, ký tự LATIN SMALL LETTER E WITH ACUTE.
-- **Dạng tách (decomposed):** hai code point liên tiếp **U+0065** (chữ e) và **U+0301** (COMBINING ACUTE ACCENT).
+- **Precomposed form:** a single code point **U+00E9**, LATIN SMALL LETTER E WITH ACUTE.
+- **Decomposed form:** two consecutive code points **U+0065** (letter e) and **U+0301** (COMBINING ACUTE ACCENT).
 
-Hai cách này trông như cùng một chữ **é** trong nhiều phông chữ và đều thuộc cùng lớp **canonical equivalence**, nhưng khi mã hóa UTF-8 chúng trở thành **dãy byte khác nhau**.
+Both forms look like the same letter **é** in many fonts and belong to the same **canonical equivalence** class, yet when UTF-8 encoded they become **different byte sequences**.
 
 ~~~text
-Dạng ghép sẵn:   U+00E9                  -> UTF-8: C3 A9
-Dạng tách:       U+0065 U+0301           -> UTF-8: 65 CC 81
+Precomposed:       U+00E9                  -> UTF-8: C3 A9
+Decomposed:        U+0065 U+0301           -> UTF-8: 65 CC 81
 
-Hiển thị thường thấy: é                     é
-Chuỗi code point:  [U+00E9]              [U+0065, U+0301]
-Số byte UTF-8:    2                      3
+Typical rendering: é                         é
+Code points:       [U+00E9]                [U+0065, U+0301]
+UTF-8 bytes:       2                         3
 ~~~
 
-Trong ngữ cảnh **password hashing**, điều này rất quan trọng: thuật toán Argon2id, bcrypt, scrypt hay PBKDF2 về bản chất nhận **một dãy byte đầu vào**. Nếu ứng dụng không có chính sách chuẩn hóa Unicode, hai chuỗi nhìn giống nhau có thể tạo những password hash khác nhau — và một mật khẩu gõ bằng thiết bị khác có thể bị từ chối.
+In **password hashing**, this matters greatly: Argon2id, bcrypt, scrypt, and PBKDF2 fundamentally take **an input byte sequence**. Without a Unicode normalization policy, two visually identical strings can yield different password hashes — and a password typed on another device may be rejected.
 
-**Canonical equivalence không có nghĩa mọi chuỗi giống nhau về hình thức đều tương đương.** Nó là quan hệ được định nghĩa theo dữ liệu chuẩn hóa Unicode, chứ không phải do font, cảm nhận thị giác hoặc ngôn ngữ tự quyết định.
+**Canonical equivalence does not mean all visually similar strings are equivalent.** It is a relationship defined by Unicode normalization data, not by fonts, visual perception, or language intuition.
 
-## 2. Phân biệt ký tự hiển thị, code point và byte
+## 2. Distinguishing Displayed Characters, Code Points, and Bytes
 
-Ba lớp thường bị đánh đồng:
+Three layers frequently conflated:
 
-| Khái niệm | Ý nghĩa | Ví dụ với é |
+| Concept | Meaning | Example with é |
 | --- | --- | --- |
-| **Grapheme cluster** | Đơn vị văn bản mà người dùng thường xem như một ký tự hiển thị. | Cả hai dạng thường là **một** cụm ký tự hiển thị. |
-| **Unicode code point** | Giá trị U+.... biểu diễn một phần tử Unicode. | Dạng ghép sẵn có **1** code point; dạng tách có **2**. |
-| **Byte UTF-8** | Dữ liệu cụ thể truyền đến thư viện mật mã sau bước encoding. | **C3 A9** hoặc **65 CC 81**. |
+| **Grapheme cluster** | Unit of text a user typically views as one displayed character. | Both forms are usually **one** displayed character cluster. |
+| **Unicode code point** | Value `U+....` representing a Unicode element. | Precomposed has **1** code point; decomposed has **2**. |
+| **UTF-8 byte** | Concrete data passed to the cryptographic library after encoding. | **C3 A9** or **65 CC 81**. |
 
-Hàm kiểm tra độ dài của ứng dụng có thể dùng **byte, code point hoặc grapheme cluster**, dẫn tới các số đo khác nhau. Trong Python, hàm len() trên chuỗi đếm code point (chính xác hơn: các phần tử chuỗi tương ứng code point); len() trên bytes đếm byte. Trong JavaScript, thuộc tính string.length đếm **UTF-16 code units**, vì vậy còn có khác biệt với một số ký tự ngoài BMP.
+An application's length-checking function might use **bytes, code points, or grapheme clusters**, producing different measurements. In Python, `len()` on a string counts code points (more precisely: string elements corresponding to code points); `len()` on `bytes` counts bytes. In JavaScript, `string.length` counts **UTF-16 code units**, creating further differences for characters outside the BMP.
 
-### Kiểm chứng bằng Python
+### Verifying with Python
 
 ~~~python
 import unicodedata
 
 precomposed = "\u00e9"  # U+00E9: é
-decomposed = "e\u0301"  # U+0065 U+0301: e + dấu sắc kết hợp
+decomposed = "e\u0301"  # U+0065 U+0301: e + combining acute accent
 
-assert precomposed != decomposed  # So sánh code point chưa chuẩn hóa.
+assert precomposed != decomposed  # Compare unnormalized code points.
 assert len(precomposed) == 1
 assert len(decomposed) == 2
 
@@ -63,33 +63,33 @@ assert unicodedata.normalize("NFC", precomposed) == \
        unicodedata.normalize("NFC", decomposed)
 ~~~
 
-**Lưu ý:** Kết quả assert thứ nhất ở trên nói rằng **hai chuỗi code point khác nhau**, không phải chúng là hai chữ khác nhau về mặt ngôn ngữ. Sau khi áp cùng dạng chuẩn hóa, ứng dụng có thể biến chúng về cùng biểu diễn.
+**Note:** The first assertion above states that **the two code point sequences differ**, not that they are linguistically different letters. After applying the same normalization form, the application can bring them to the same representation.
 
-### Ví dụ liên quan tiếng Việt
+### Vietnamese Example
 
-Với chữ **ấ**, có thể biểu diễn qua ký tự ghép sẵn hoặc qua chữ cái a và dấu kết hợp:
+For the letter **ấ**, it can be represented via a precomposed character or via the letter `a` and combining marks:
 
 ~~~text
 U+1EA5                      LATIN SMALL LETTER A WITH CIRCUMFLEX AND ACUTE
 U+0061 U+0302 U+0301        a + COMBINING CIRCUMFLEX + COMBINING ACUTE
 
-Một cách thường thấy: ấ
+Typical rendering: ấ
 ~~~
 
-Dạng tách không nhất thiết giữ nguyên thứ tự hoặc số lượng code point sau chuẩn hóa; Unicode có các quy tắc phân rã, **sắp xếp lại combining marks theo canonical combining class**, rồi ghép lại khi phù hợp. Vì vậy **không nên tự viết một bảng thay thế thủ công** chỉ cho vài chữ có dấu tiếng Việt. Dùng hàm normalize của thư viện Unicode chuẩn.
+Decomposed forms do not necessarily preserve the same code point order or count after normalization; Unicode defines decomposition rules, **reorders combining marks by canonical combining class**, and recomposes where appropriate. Therefore, **never hand-write a manual replacement table** just for a few accented Vietnamese letters. Use the standard Unicode library's `normalize` function.
 
-## 3. NFC và NFD bảo toàn canonical equivalence như thế nào?
+## 3. How Do NFC and NFD Preserve Canonical Equivalence?
 
-Unicode Standard Annex #15 định nghĩa các dạng chuẩn hóa phổ biến:
+Unicode Standard Annex #15 defines the common normalization forms:
 
-| Dạng | Tên | Cách xử lý | Ý nghĩa đối với chuỗi tương đương |
+| Form | Name | Processing | Effect on Equivalent Strings |
 | --- | --- | --- | --- |
-| **NFD** | Normalization Form D | Canonical decomposition và sắp xếp dấu kết hợp. | Hai chuỗi canonically equivalent trở thành cùng dạng phân rã. |
-| **NFC** | Normalization Form C | Canonical decomposition, sắp xếp và canonical composition. | Hai chuỗi canonically equivalent trở thành cùng dạng chuẩn hóa kết hợp. |
-| **NFKD** | Normalization Form KD | **Compatibility decomposition** và canonical ordering. | Có thể gộp thêm những chuỗi *không* tương đương chuẩn tắc. |
-| **NFKC** | Normalization Form KC | Compatibility decomposition rồi composition. | Có thể gộp thêm các biểu diễn tương đương tương thích. |
+| **NFD** | Normalization Form D | Canonical decomposition and combining-mark ordering. | Two canonically equivalent strings become the same decomposed form. |
+| **NFC** | Normalization Form C | Canonical decomposition, ordering, and canonical composition. | Two canonically equivalent strings become the same composed normalized form. |
+| **NFKD** | Normalization Form KD | **Compatibility decomposition** and canonical ordering. | Can also merge strings that are *not* canonically equivalent. |
+| **NFKC** | Normalization Form KC | Compatibility decomposition followed by composition. | Can also merge compatibility-equivalent representations. |
 
-**NFC/NFD** dựa trên *canonical equivalence*; **NFKC/NFKD** còn dùng *compatibility equivalence*, nên có thể làm nhiều chuỗi vốn có khác biệt về biểu diễn trở nên giống nhau.
+**NFC/NFD** rely on *canonical equivalence*; **NFKC/NFKD** also apply *compatibility equivalence*, which can make many strings with representational differences become identical.
 
 ~~~python
 import unicodedata
@@ -109,9 +109,9 @@ assert unicodedata.normalize("NFD", a) == \
        unicodedata.normalize("NFD", b)
 ~~~
 
-### Vì sao không tự thay NFC bằng NFKC?
+### Why Not Arbitrarily Replace NFC with NFKC?
 
-Ví dụ ký tự **ﬁ** (U+FB01, LATIN SMALL LIGATURE FI) và chuỗi hai ký tự **fi**:
+For example, the character **ﬁ** (U+FB01, LATIN SMALL LIGATURE FI) and the two-character string **fi**:
 
 ~~~python
 import unicodedata
@@ -126,30 +126,30 @@ assert unicodedata.normalize("NFKC", ligature) == \
        unicodedata.normalize("NFKC", ordinary)
 ~~~
 
-NFKC có thể phù hợp trong **một profile chuẩn hóa mật khẩu đã được lựa chọn và đặc tả rõ**, nhưng điều đó **không đồng nghĩa** ứng dụng nào cũng được tự ý chuyển NFC thành NFKC. Chọn dạng chuẩn hóa là **quyết định về ngữ nghĩa mật khẩu**: thay đổi nó có thể làm mật khẩu hiện tại ngừng hoạt động hoặc làm hai mật khẩu trước đây khác nhau nay được chấp nhận như nhau.
+NFKC can fit within **an explicitly chosen and specified password normalization profile**, but that **does not mean** any application should arbitrarily switch NFC to NFKC. Choosing a normalization form is a **decision about password semantics**: changing it can break existing passwords or cause two previously distinct passwords to be accepted interchangeably.
 
-Ngoài ra, **case folding**, trim, lowercase, loại khoảng trắng, dịch bàn phím và thay thế ký tự nhìn giống nhau **không phải thành phần mặc định của NFC/NFD**. Đừng gộp chúng với normalization như một phép xử lý vô hại.
+In addition, **case folding**, trimming, lowercasing, removing whitespace, keyboard translation, and replacing lookalike characters are **not default parts of NFC/NFD**. Do not bundle them with normalization as if they were harmless preprocessing.
 
-## 4. Hai chuỗi tương đương nhưng hash không giống nhau khi chưa chuẩn hóa
+## 4. Two Equivalent Strings Hash Differently Without Normalization
 
-Một thuật toán password hashing xử lý **byte**, không dựa vào cách chữ hiển thị trên màn hình. Nếu hai chuỗi canonically equivalent được mã hóa khác nhau, đầu vào KDF khác nhau.
+A password hashing algorithm processes **bytes**, not how letters render on screen. If two canonically equivalent strings are encoded differently, the KDF inputs differ.
 
 ~~~text
 Password A: "\u00e9"      -> UTF-8 C3 A9
 Password B: "e\u0301"     -> UTF-8 65 CC 81
 
-Nếu KHÔNG chuẩn hóa:
-    KDF(A, salt, parameters) dùng byte C3 A9
-    KDF(B, salt, parameters) dùng byte 65 CC 81
-    => verifier thông thường không xem chúng là cùng mật khẩu.
+If NOT normalized:
+    KDF(A, salt, parameters) uses bytes C3 A9
+    KDF(B, salt, parameters) uses bytes 65 CC 81
+    => a normal verifier will not treat them as the same password.
 
-Nếu chuẩn hóa cả hai bằng NFC:
+If both are normalized with NFC:
     NFC(A) -> UTF-8 C3 A9
     NFC(B) -> UTF-8 C3 A9
-    => đầu vào byte của KDF giống nhau.
+    => KDF input bytes are identical.
 ~~~
 
-Ví dụ dùng SHA-256 **chỉ để kiểm chứng sự khác biệt của byte**, không phải hướng dẫn lưu mật khẩu bằng SHA-256:
+Example using SHA-256 **solely to inspect byte differences**, not as guidance to store passwords with SHA-256:
 
 ~~~python
 import hashlib
@@ -167,20 +167,20 @@ nfc_b = unicodedata.normalize("NFC", b).encode("utf-8")
 assert nfc_a == nfc_b
 ~~~
 
-**Không được suy rằng đây là một “collision” của hash.** Hai chuỗi tạo cùng dãy byte **sau khi được chuẩn hóa** thì việc chúng cho cùng kết quả dưới cùng salt/cost là hành vi **được thiết kế**, không phải va chạm mật mã. Ngược lại, **hai chuỗi khác byte có thể trông rất giống nhau** nhưng password verifier sẽ coi khác trừ khi ứng dụng quy định một cách xử lý chung.
+**Do not call this a hash "collision."** When two strings yield the same byte sequence **after normalization**, producing the same output under the same salt/cost is **by design**, not a cryptographic collision. Conversely, **two strings with different bytes can look very similar** yet a password verifier treats them as distinct unless the application defines a shared handling rule.
 
-**Với Argon2id có salt ngẫu nhiên**, hai lần gọi hash() trên cùng mật khẩu sau NFC thường vẫn trả về **hai chuỗi PHC khác nhau** do salt khác. Muốn xác minh mật khẩu, phải gọi **verify(stored_hash, candidate)** trên byte đã được chuẩn hóa theo đúng quy tắc, **không** tự tạo hash mới và so chuỗi với stored_hash.
+**With randomly salted Argon2id**, two calls to `hash()` on the same NFC-normalized password still return **two different PHC strings** due to different salts. To verify a password, you must call `verify(stored_hash, candidate)` on bytes normalized according to the rule, **not** generate a new hash and compare strings with `stored_hash`.
 
-## 5. Chọn một chính sách xử lý Unicode cho mật khẩu
+## 5. Choosing a Unicode Handling Policy for Passwords
 
-Có hai cách tiếp cận thiết kế rõ ràng:
+There are two clear design approaches:
 
-- **Bảo toàn chính xác đầu vào (raw UTF-8):** cùng một dãy code point mới là cùng mật khẩu; canonical equivalence **không được xử lý** trong ứng dụng. Ưu điểm là không biến đổi bí mật; nhược điểm là người dùng có thể bị từ chối sau khi nhập một cách biểu diễn tương đương trên thiết bị khác.
-- **Áp dụng một Unicode normalization profile xác định:** ví dụ **NFC rồi UTF-8** ở **mọi điểm tạo và xác minh** mật khẩu. Ưu điểm là các biểu diễn canonically equivalent được coi như cùng một mật khẩu; nhược điểm là thay đổi không gian đầu vào và phải quản lý phiên bản quy tắc.
+- **Preserve exact input (raw UTF-8):** only the exact same code point sequence counts as the same password; canonical equivalence is **not handled** in the application. Advantage: the secret is untouched; drawback: users can be rejected after entering an equivalent representation on another device.
+- **Apply a defined Unicode normalization profile:** e.g., **NFC then UTF-8** at **every password creation and verification point**. Advantage: canonically equivalent representations are treated as the same password; drawback: alters the input space and requires rule versioning.
 
-Một số tiêu chuẩn hoặc profile giao thức dùng **NFC**, trong khi những hướng dẫn xác thực khác có thể đề xuất dạng tương thích như **NFKC/NFKD** tùy bối cảnh và phiên bản yêu cầu. Vì vậy **không có quy tắc “mọi ứng dụng luôn phải dùng NFC”** mà không cần xem xét tiêu chuẩn áp dụng. Bài này chọn **NFC** để minh họa canonical equivalence và nhấn mạnh yêu cầu **nhất quán**; triển khai thực phải quyết định profile theo giao thức, trải nghiệm người dùng, thư viện và nghĩa vụ tuân thủ của hệ thống.
+Some standards or protocol profiles use **NFC**, whereas other authentication guidelines may recommend compatibility forms such as **NFKC/NFKD** depending on context and applicable specification version. Hence **there is no rule that "every application must always use NFC"** without consulting applicable standards. This lesson uses **NFC** to illustrate canonical equivalence and emphasize **consistency**; real implementations must decide the profile according to protocol, UX, libraries, and compliance obligations.
 
-Một chính sách có thể được mô tả tường minh:
+A policy can be stated explicitly:
 
 ~~~text
 password_input_profile = "utf8_nfc_v1"
@@ -193,62 +193,62 @@ create_hash_algorithm   = "argon2id"
 create_hash_salt        = "random per hash"
 ~~~
 
-**Giới hạn phạm vi:** NFC chỉ xử lý canonical equivalence. Nó **không** phát hiện mật khẩu bị lộ, không đoán độ mạnh, không ngăn password reuse, không xác minh danh tính, không thay MFA và không bảo vệ khi session bị đánh cắp.
+**Scope limit:** NFC addresses canonical equivalence only. It **does not** detect breached passwords, gauge strength, prevent password reuse, verify identity, replace MFA, or protect against stolen sessions.
 
-### Điều gì xảy ra nếu không chọn policy rõ ràng?
+### What Happens Without an Explicit Policy?
 
-Sự cố điển hình:
+Typical incident:
 
-1. Ứng dụng đăng ký dùng chuỗi thô rồi chuyển UTF-8 trước Argon2id.
-2. Form đăng nhập trên một thiết bị khác tự chuẩn hóa NFC trước khi gửi.
-3. Dù người dùng nhìn thấy cùng một chữ, dãy byte nhập vào verifier khác bản gốc.
-4. Mật khẩu hợp lệ bị từ chối; người dùng nghĩ tài khoản bị khóa hoặc bị tấn công.
+1. Registration uses the raw string and converts to UTF-8 before Argon2id.
+2. The login form on another device automatically normalizes to NFC before sending.
+3. Even though the user sees the same letters, the byte sequence entering the verifier differs from the original.
+4. Valid passwords are rejected; users think their account is locked or compromised.
 
-Nếu frontend và backend đều có xử lý riêng, **backend phải là nơi quyết định quy tắc xác minh**; client không được khai profile tùy ý để ép backend thử đường yếu hơn. Tránh chuẩn hóa không được tài liệu hóa ở một web component hoặc framework rồi kỳ vọng hệ thống đã an toàn.
+If both frontend and backend have their own logic, **the backend must decide the verification rule**; clients must not declare an arbitrary profile to force the backend down a weaker path. Avoid undocumented normalization inside a web component or framework while assuming the system is safe.
 
-## 6. Thứ tự chuẩn hóa, validation, hashing và lưu trữ
+## 6. Order of Normalization, Validation, Hashing, and Storage
 
-Một thiết kế NFC cho password hashing nên xác định rõ luồng ở **đăng ký/đổi mật khẩu** và **đăng nhập**.
+An NFC design for password hashing should clearly define the flows for **registration/password change** and **login**.
 
 ~~~mermaid
 flowchart TD
-    A["Mật khẩu Unicode người dùng nhập qua TLS"] --> B["Giới hạn kích thước request/raw input"]
-    B --> C["Giải mã Unicode hợp lệ, từ chối input hỏng"]
-    C --> D["Áp profile đã xác định: NFC"]
-    D --> E["Mã hóa UTF-8 nhất quán"]
-    E --> F{"Ngữ cảnh là gì?"}
-    F -- "Tạo/đổi/reset mật khẩu" --> G["Kiểm tra chính sách mật khẩu trên giá trị đã chuẩn bị"]
-    G --> H["Argon2id hash, salt ngẫu nhiên mới và cost hiện hành"]
-    H --> I["Lưu PHC + password_input_profile trong DB"]
-    F -- "Đăng nhập" --> J["Lấy scheme + input_profile đã lưu"]
-    J --> K["Chuẩn bị input theo đúng profile của bản ghi"]
-    K --> L["Verify bằng KDF + salt/cost đã lưu"]
-    L --> M{"Khớp?"}
-    M -- "Không" --> N["Lỗi chung, rate limit"]
-    M -- "Có" --> O["MFA, policy phiên, có thể rehash/migrate an toàn"]
+    A["User enters Unicode password over TLS"] --> B["Cap request/raw input size"]
+    B --> C["Decode valid Unicode, reject malformed input"]
+    C --> D["Apply defined profile: NFC"]
+    D --> E["Consistently UTF-8 encode"]
+    E --> F{"What is the context?"}
+    F -- "Create/change/reset password" --> G["Check password policy on prepared value"]
+    G --> H["Argon2id hash, new random salt and current cost"]
+    H --> I["Store PHC + password_input_profile in DB"]
+    F -- "Login" --> J["Fetch stored scheme + input_profile"]
+    J --> K["Prepare input per the record's exact profile"]
+    K --> L["Verify using stored KDF + salt/cost"]
+    L --> M{"Match?"}
+    M -- "No" --> N["Generic error, rate limit"]
+    M -- "Yes" --> O["MFA, session policy, optional safe rehash/migrate"]
 ~~~
 
-**Lưu ý về sơ đồ:** Với nhiều profile cũ, nhánh đăng nhập phải **tra metadata đã lưu trước khi chuẩn bị input theo profile**. Nếu một ứng dụng chỉ hỗ trợ NFC từ đầu, chuẩn bị NFC rồi verify là đủ. Khi tồn tại legacy raw UTF-8, không được normalize sớm rồi áp cho mọi bản ghi mà làm hỏng tương thích.
+**Diagram note:** With multiple legacy profiles, the login branch must **look up stored metadata before preparing input per profile**. If an application has supported NFC exclusively from day one, preparing NFC then verifying is sufficient. When legacy raw UTF-8 exists, do not normalize eagerly across all records and break compatibility.
 
-**Thứ tự thực hành khuyến nghị:**
+**Recommended execution order:**
 
-1. Giới hạn **kích thước request và raw input** trước khi chạy normalization để tránh xử lý chuỗi bất thường quá lớn.
-2. Xác định input Unicode hợp lệ; với API nhận JSON, kiểm soát decode nhất quán và từ chối chuỗi hỏng (như unpaired surrogates theo ngôn ngữ/runtime).
-3. Áp **một profile có phiên bản** trên server, không để client quyết định.
-4. Mã hóa UTF-8 theo quy tắc đã định nghĩa.
-5. Khi **tạo mật khẩu mới**, kiểm tra chính sách trên giá trị phù hợp (độ dài, mật khẩu đã lộ, giới hạn sau chuẩn hóa), hash bằng Argon2id với **salt mới** và work factor đã benchmark.
-6. Khi **đăng nhập**, chuẩn bị mật khẩu ứng viên theo profile của credential, gọi **API verify** dùng salt/cost trong hash đã lưu. **Không** kiểm tra các điều kiện chính sách mật khẩu mới khắt khe hơn trước khi verify credential legacy nếu có thể khóa nhầm người dùng.
-7. Sau verify thành công, áp dụng MFA, rate limiting và chính sách tài khoản; chỉ khi được phép mới nâng hash/profile bằng cập nhật an toàn.
+1. Cap **request and raw input size** before running normalization to avoid processing abnormally huge strings.
+2. Validate Unicode input; for JSON APIs, enforce consistent decoding and reject malformed strings (such as unpaired surrogates depending on language/runtime).
+3. Apply a **versioned profile** on the server; do not let the client decide.
+4. Encode UTF-8 per the defined rule.
+5. When **creating a new password**, check policy on the appropriate value (length, breached passwords, post-normalization cap), hash with Argon2id using a **fresh salt** and benchmarked work factor.
+6. When **logging in**, prepare the candidate password per the credential's profile and call the **verify API** using the salt/cost in the stored hash. **Do not** enforce stricter new-password rules before verifying legacy credentials if doing so would lock users out erroneously.
+7. After successful verification, enforce MFA, rate limiting, and account policies; only when permitted, upgrade hash/profile via a safe update.
 
-## 7. Ví dụ Python: NFC, UTF-8 và Argon2id
+## 7. Python Example: NFC, UTF-8, and Argon2id
 
-Phần này dùng **unicodedata** của thư viện chuẩn Python và **argon2-cffi** để thực hành. Python cần cài thư viện Argon2id:
+This section uses Python's standard library **unicodedata** and **argon2-cffi** for practice. Python requires installing the Argon2id library:
 
 ~~~bash
 pip install argon2-cffi
 ~~~
 
-Mục tiêu là **chủ động chuẩn bị dãy byte UTF-8** trước khi gọi API hash/verify, nhờ đó chính sách Unicode của ứng dụng được thể hiện rõ. Ví dụ dùng giới hạn vận hành **4.096 byte** cho input thô và sau NFC; đây là số minh họa chống lạm dụng, **không phải giới hạn mật khẩu được tiêu chuẩn hóa cho mọi ứng dụng**.
+The goal is to **explicitly prepare the UTF-8 byte sequence** before calling the hash/verify API, making the application's Unicode policy explicit. The example uses an operational cap of **4,096 bytes** for raw and post-NFC input; this is an anti-abuse illustration, **not a standardized password limit for all applications**.
 
 ~~~python
 import unicodedata
@@ -264,7 +264,7 @@ MAX_PASSWORD_INPUT_BYTES = 4096
 
 hasher = PasswordHasher(
     time_cost=3,
-    memory_cost=65536,  # KiB = 64 MiB; cần benchmark.
+    memory_cost=65536,  # KiB = 64 MiB; requires benchmarking.
     parallelism=1,
     salt_len=16,
     hash_len=32,
@@ -273,7 +273,7 @@ hasher = PasswordHasher(
 
 
 class PasswordInputError(ValueError):
-    """Input không thỏa yêu cầu định dạng/giới hạn."""
+    """Input does not satisfy format/limit requirements."""
 
 
 def prepare_password_utf8_nfc(value: str) -> bytes:
@@ -285,14 +285,14 @@ def prepare_password_utf8_nfc(value: str) -> bytes:
     except UnicodeEncodeError as exc:
         raise PasswordInputError("Invalid Unicode input") from exc
 
-    # Giới hạn trước normalize để giảm nguy cơ xử lý quá lớn.
+    # Cap before normalizing to reduce oversized-processing risk.
     if len(raw_bytes) > MAX_PASSWORD_INPUT_BYTES:
         raise PasswordInputError("Password input too long")
 
     normalized = unicodedata.normalize("NFC", value)
     encoded = normalized.encode("utf-8", errors="strict")
 
-    # Kiểm tra giới hạn trên dữ liệu THỰC SỰ đưa vào KDF.
+    # Enforce limit on data ACTUALLY passed to the KDF.
     if len(encoded) > MAX_PASSWORD_INPUT_BYTES:
         raise PasswordInputError("Prepared password too long")
 
@@ -302,12 +302,12 @@ def prepare_password_utf8_nfc(value: str) -> bytes:
 def create_password_hash(new_password: str) -> str:
     prepared = prepare_password_utf8_nfc(new_password)
 
-    # Đây là guard minh họa; policy thật phải kiểm tra độ dài,
-    # password breach screening, và chính sách đầu vào.
+    # Illustrative guard; real policy must check length,
+    # password breach screening, and input policy.
     if len(prepared) == 0:
         raise PasswordInputError("Password cannot be empty")
 
-    # API của argon2-cffi nhận bytes và tự tạo salt mới.
+    # argon2-cffi API accepts bytes and generates a fresh salt.
     return hasher.hash(prepared)
 
 
@@ -318,29 +318,29 @@ def verify_password_nfc(stored_phc_hash: str, supplied: str) -> bool:
     except VerifyMismatchError:
         return False
     except (InvalidHashError, VerificationError) as exc:
-        # Hệ thống thật báo lỗi record qua kênh vận hành,
-        # không tiết lộ nội dung hash hoặc input.
+        # Real systems report record errors via operational channels,
+        # without exposing hash contents or input.
         raise RuntimeError("Stored hash cannot be verified") from exc
 ~~~
 
-**Giải thích:**
+**Explanation:**
 
-- **unicodedata.normalize("NFC", value)** làm chuỗi tương đương chuẩn tắc trở thành cùng chuỗi Unicode chuẩn hóa.
-- **encode("utf-8", "strict")** xác định một quy tắc byte duy nhất, đồng thời từ chối Unicode không mã hóa hợp lệ thay vì thay bằng ký tự khác.
-- **hasher.hash(prepared)** tạo salt ngẫu nhiên mới và lưu salt, m/t/p, version và digest trong chuỗi PHC.
-- **hasher.verify(stored_hash, prepared)** dùng salt và cost đã lưu trong hash; không tạo một hash mới rồi so chuỗi.
-- Hàm chuẩn bị input **không lowercase, không trim, không NFKC**. Mỗi phép biến đổi bổ sung phải là một phần của profile được xác định và kiểm thử rõ ràng.
-- **Không gửi mật khẩu hoặc prepared bytes vào log**. Chỉ ghi trạng thái/loại lỗi không nhạy cảm phù hợp.
+- **`unicodedata.normalize("NFC", value)`** brings canonically equivalent strings to the same normalized Unicode string.
+- **`encode("utf-8", "strict")`** enforces a single byte rule while rejecting unencodable Unicode rather than substituting another character.
+- **`hasher.hash(prepared)`** generates a fresh random salt and stores salt, m/t/p, version, and digest in the PHC string.
+- **`hasher.verify(stored_hash, prepared)`** uses the salt and cost stored in the hash; it never generates a new hash to compare strings.
+- The input-preparation function **does not lowercase, trim, or apply NFKC**. Any additional transformation must be part of an explicitly defined and tested profile.
+- **Never send passwords or prepared bytes to logs**. Log only appropriate non-sensitive status/error categories.
 
-Nếu hệ thống đang dùng pepper, input profile phải định nghĩa **thứ tự xử lý** giữa NFC, encoding, HMAC với pepper và Argon2id. Không tự đổi thứ tự hoặc sử dụng pepper bị thiếu; đó có thể khiến mọi hash cũ không verify được. Pepper bí mật phải nằm ngoài cơ sở dữ liệu.
+If the system uses a pepper, the input profile must define the **processing order** among NFC, encoding, HMAC with the pepper, and Argon2id. Do not change the order or drop the pepper; doing so can make all existing hashes fail verification. Secret peppers must stay outside the database.
 
-### Kiểm thử equivalence trên cùng mật khẩu
+### Testing Equivalence on the Same Password
 
 ~~~python
 password_a = "Ca ph\u00e9 m\u1edbi 2026!"
 password_b = "Ca phe\u0301 m\u1edbi 2026!"
 
-# Hai chuỗi code point có thể khác, nhưng tương đương theo NFC.
+# The two code point strings differ, yet are equivalent under NFC.
 assert password_a != password_b
 assert prepare_password_utf8_nfc(password_a) == \
        prepare_password_utf8_nfc(password_b)
@@ -350,28 +350,28 @@ assert verify_password_nfc(stored_hash, password_a)
 assert verify_password_nfc(stored_hash, password_b)
 
 other_hash = create_password_hash(password_b)
-assert other_hash != stored_hash  # Salt ngẫu nhiên mới.
+assert other_hash != stored_hash  # Fresh random salt.
 assert verify_password_nfc(other_hash, password_a)
 ~~~
 
-Trong ví dụ này, chữ **é** ở từ *phé* được mã hóa hai cách; các phần còn lại của mật khẩu giống nhau. Đây chỉ là dữ liệu thử nghiệm, không nên dùng làm mật khẩu thật.
+In this example, the letter **é** in *phé* is encoded two ways; the rest of the password is identical. This is test data only and should not be used as a real password.
 
-### Cần test thêm dạng tách của dấu tiếng Việt
+### Also Test Decomposed Vietnamese Diacritics
 
 ~~~python
 composed = "\u1ea5"       # ấ
-decomposed = "a\u0302\u0301"  # a + dấu mũ + dấu sắc
+decomposed = "a\u0302\u0301"  # a + circumflex + acute
 
 assert composed != decomposed
 assert prepare_password_utf8_nfc(composed) == \
        prepare_password_utf8_nfc(decomposed)
 ~~~
 
-Với giao diện thường sử dụng bộ gõ tiếng Việt, hãy kiểm thử nhiều dấu kết hợp, ký tự đa code point, copy/paste từ văn bản khác và thiết bị/OS khác nhau; không chỉ kiểm thử ASCII.
+For interfaces frequently used with Vietnamese keyboards, test multiple combining marks, multi-code-point characters, copy/paste from other documents, and different devices/OSes; do not test ASCII alone.
 
-## 8. Canonical equivalence không phải “trông giống nhau”
+## 8. Canonical Equivalence Is Not "Looking Alike"
 
-Unicode có các cặp ký tự *confusable* — nhìn gần giống nhau nhưng **không canonically equivalent**. Ví dụ chữ Latin **a** (U+0061) và chữ Cyrillic **а** (U+0430) có thể rất giống trong một số font, nhưng NFC không biến chúng thành cùng ký tự.
+Unicode contains *confusable* pairs — characters that look nearly identical yet are **not canonically equivalent**. For example, Latin **a** (U+0061) and Cyrillic **а** (U+0430) can look very similar in some fonts, yet NFC does not turn them into the same character.
 
 ~~~python
 import unicodedata
@@ -383,45 +383,45 @@ assert unicodedata.normalize("NFC", latin_a) != \
        unicodedata.normalize("NFC", cyrillic_a)
 ~~~
 
-Một số chuỗi khác cũng không trở thành giống nhau chỉ nhờ NFC:
+Other strings also do not become identical under NFC alone:
 
-| Hai chuỗi | Có thể khác thế nào? | NFC có tự gộp không? |
+| Two Strings | How Can They Differ? | Does NFC Auto-Merge? |
 | --- | --- | --- |
-| **Password** và **password** | Khác chữ hoa/chữ thường. | **Không**; NFC không casefold. |
-| **páss** và **pass** | Khác dấu. | **Không**; NFC không bỏ dấu. |
-| **mật khẩu** và **mật khẩu** kèm khoảng trắng đầu/cuối | Khác code point khoảng trắng. | **Không**; NFC không trim. |
-| **a** Latin và **а** Cyrillic | Khác hệ chữ nhưng có thể giống hình. | **Không**. |
-| **ﬁ** ligature và **fi** | Compatibility equivalence, không phải canonical equivalence. | **Không** với NFC; NFKC có thể gộp. |
-| Biến thể emoji có variation selector/ZWJ | Các chuỗi code point khác nhau, thay đổi hiển thị. | **Không mặc định** được gộp. |
+| **Password** and **password** | Differ in upper/lower case. | **No**; NFC does not casefold. |
+| **páss** and **pass** | Differ in diacritics. | **No**; NFC does not strip diacritics. |
+| **mật khẩu** and **mật khẩu** with leading/trailing spaces | Differ in whitespace code points. | **No**; NFC does not trim. |
+| Latin **a** and Cyrillic **а** | Different scripts though visually similar. | **No**. |
+| **ﬁ** ligature and **fi** | Compatibility equivalence, not canonical equivalence. | **No** under NFC; NFKC can merge. |
+| Emoji variants with variation selector/ZWJ | Different code point sequences changing rendering. | **Not merged by default**. |
 
-**Lỗi thường gặp:** hệ thống đăng nhập “sửa hộ” chuỗi Unicode bằng lowercasing, bỏ dấu hoặc xóa các ký tự điều khiển để dễ so khớp. Việc đó có thể làm hai bí mật khác nhau trở thành một, khiến hành vi người dùng không đoán trước được. Nếu cần hạn chế một số ký tự do rủi ro xử lý hoặc UI, hãy đưa vào **chính sách đăng ký có giải thích rõ**, không lặng lẽ thay đổi mật khẩu của người dùng.
+**Common mistake:** login systems "fixing" Unicode strings via lowercasing, accent stripping, or deleting control characters to make matching easier. That can collapse two distinct secrets into one and make user behavior unpredictable. If certain characters must be restricted due to processing or UI risks, place that in an **explicitly explained registration policy**, without silently altering the user's password.
 
-Canonical equivalence giải quyết **cách biểu diễn chuẩn tắc**, không phải một cơ chế chống giả mạo ký tự trong tên tài khoản, URL, email, IDN hay giao diện quản trị. **Chuẩn hóa định danh tài khoản** là bài toán riêng và không nên dùng quy tắc email/username để xử lý mật khẩu.
+Canonical equivalence addresses **canonical representation**, not anti-spoofing for characters in usernames, URLs, emails, IDNs, or admin UIs. **Account identifier normalization** is a separate problem, and email/username rules should not be applied to passwords.
 
-## 9. Version hóa profile: bảo vệ mật khẩu legacy
+## 9. Versioning Profiles: Protecting Legacy Passwords
 
-Đây là phần dễ tạo lỗi vận hành nhất. Giả sử ứng dụng từng dùng **raw UTF-8** khi người dùng đặt mật khẩu, sau đó nhóm phát triển thay sang NFC mà không lưu metadata.
+This is the area most prone to operational bugs. Suppose an application used **raw UTF-8** when users set passwords, and the team later switched to NFC without storing metadata.
 
 ~~~text
-Tài khoản cũ:
+Old account:
     input_profile = raw_utf8_v0
     stored_hash = Argon2id(raw_utf8(password_at_registration), salt_old, cost_old)
 
-Code mới:
-    input_profile mặc định = utf8_nfc_v1
+New code:
+    default input_profile = utf8_nfc_v1
     verify(Argon2id, NFC(password_input))
 
-Hệ quả:
-    Nếu password_at_registration được nhập dưới dạng decomposed,
-    nhưng code mới chuẩn hóa NFC => byte ứng viên thay đổi.
-    Mật khẩu đúng trước đây có thể bị từ chối.
+Consequence:
+    If password_at_registration was entered in decomposed form,
+    the new code NFC-normalizes => candidate bytes change.
+    Previously valid passwords can be rejected.
 ~~~
 
-**Đừng làm vậy.** Không thể lấy lại mật khẩu gốc từ digest cũ để “chuẩn hóa toàn bộ DB” chỉ bằng một migration SQL.
+**Do not do that.** You cannot extract original passwords from old digests to "normalize the whole DB" with a single SQL migration.
 
-### Lưu metadata rõ ràng
+### Store Explicit Metadata
 
-Một bản ghi có thể chứa:
+A record may contain:
 
 ~~~text
 password_scheme            = argon2id
@@ -431,32 +431,32 @@ password_revision          = 18
 password_changed_at        = ...
 ~~~
 
-**password_input_profile** không phải Argon2 algorithm version. Hai hash cùng Argon2id v=19 có thể khác **ngữ nghĩa xử lý mật khẩu**. Đổi m/t/p, salt hoặc algorithm version không thay thế việc ghi nhận profile.
+**`password_input_profile`** is not the Argon2 algorithm version. Two hashes both using Argon2id `v=19` can differ in **password input semantics**. Changing `m/t/p`, salt, or algorithm version does not replace recording the profile.
 
-| Profile | Khi verify | Khi ghi hash mới |
+| Profile | On Verify | When Writing New Hash |
 | --- | --- | --- |
-| **raw_utf8_v0** | Giữ code point đúng như người dùng nhập, encode UTF-8 theo logic legacy đã xác nhận. | **Không tạo thêm** cho đăng ký/đổi mật khẩu mới nếu đã chuyển chính sách. |
-| **utf8_nfc_v1** | Chuẩn hóa NFC, encode UTF-8 rồi verify theo encoded hash. | Dùng NFC và Argon2id với salt mới/cost hiện hành. |
-| **Unknown profile** | Không tự thử tất cả kiểu cho đến khi khớp; fail closed. | Yêu cầu quy trình khôi phục/đánh giá dữ liệu. |
+| **raw_utf8_v0** | Keep code points exactly as entered; UTF-8 encode per confirmed legacy logic. | **Do not create new ones** for new signups/password changes once policy moved. |
+| **utf8_nfc_v1** | NFC normalize, UTF-8 encode, then verify against encoded hash. | Use NFC and Argon2id with fresh salt/current cost. |
+| **Unknown profile** | Do not try all forms until one matches; fail closed. | Require recovery / data assessment workflow. |
 
-### Đường chuyển đổi an toàn
+### Safe Transition Path
 
-1. **Kiểm kê dữ liệu thực:** xem phiên bản frontend/backend trước đây đã xử lý chuỗi ra sao; xác định encoding, normalization, trim/casefold và các quy tắc khác.
-2. **Triển khai khả năng đọc trước:** tất cả instance đăng nhập hiểu profile cũ và mới **trước khi** bắt đầu ghi hash profile mới.
-3. **Đăng ký, đổi và reset mật khẩu** mới chỉ dùng profile hiện hành; ghi đồng thời scheme/hash/profile/version.
-4. **Đăng nhập legacy:** chọn đúng profile cũ từ **bản ghi server**, verify đúng byte/salt/cost cũ. Nếu đúng và chính sách cho phép, có thể yêu cầu người dùng tạo mật khẩu mới theo profile hiện hành, hoặc thực hiện migration đã được thiết kế/kiểm chứng.
-5. **Không thử bừa nhiều profile:** việc thử raw rồi NFC rồi NFKC như các phương án fallback có thể chấp nhận chuỗi chưa từng được đặt làm mật khẩu, mở rộng không có kiểm soát tập giá trị hợp lệ và khó kiểm toán.
-6. **CAS khi ghi nâng cấp:** so password_revision hoặc encoded hash cũ để tránh ghi đè thao tác đổi/reset đồng thời.
-7. **Tài khoản không hoạt động** không thể tự nâng được nếu thiếu mật khẩu gốc; cần quy trình reset bảo mật khi ngừng hỗ trợ legacy.
-8. **Rollback** phải đọc được profile/hash mới đã phát sinh; không quay về code chỉ biết raw_UTF8 và khiến tài khoản mới không đăng nhập được.
+1. **Inventory real data:** inspect how past frontend/backend versions handled strings; identify encoding, normalization, trim/casefold, and other rules.
+2. **Deploy read support first:** all login instances must understand both old and new profiles **before** writing any new-profile hashes.
+3. **New registration, change, and password reset** use only the current profile; write scheme/hash/profile/version together.
+4. **Legacy login:** select the old profile from the **server record**, verify with the exact old bytes/salt/cost. Once matched and policy allows, prompt the user to set a new password under the current profile or execute a designed/verified migration.
+5. **Do not blindly try multiple profiles:** falling back from raw to NFC to NFKC can accept strings never chosen as the password, expanding the valid set uncontrollably and hurting auditability.
+6. **CAS when writing upgrades:** match `password_revision` or old encoded hash to avoid overwriting a concurrent change/reset.
+7. **Inactive accounts** cannot be upgraded automatically without the original password; use a secure reset flow when retiring legacy support.
+8. **Rollback** must still read newly created profiles/hashes; do not roll back to raw-UTF-8-only code and lock out newly created accounts.
 
-**Có thể rehash khi login thành công không?** Có, nhưng chuyển profile có thể làm thay đổi tập chuỗi được chấp nhận dù mật khẩu thực của user không đổi. Nếu dùng đúng **mật khẩu vừa được verify theo profile cũ**, ứng dụng có thể chuẩn bị NFC và lưu hash mới theo một quyết định migration đã được kiểm thử, có thông báo/UX phù hợp. Với hệ thống có yêu cầu bảo thủ, **yêu cầu người dùng đặt mật khẩu mới** rõ ràng còn dễ giải thích hơn. Không được rehash **chuỗi hash cũ** để giả làm mật khẩu gốc.
+**Can we rehash on successful login?** Yes, though changing profiles can alter the accepted string set even when the user's real password did not change. Using the exact **candidate password just verified under the old profile**, the app can prepare NFC and save a new hash under a tested migration decision with proper notification/UX. For conservative systems, **prompting the user to explicitly set a new password** is even easier to explain. Never rehash the **old hash string** as if it were the original password.
 
-## 10. Transaction, concurrence và ràng buộc profile
+## 10. Transactions, Concurrency, and Profile Constraints
 
-Giả sử phiên đăng nhập A vừa xác minh hash legacy thành công và chuẩn bị chuyển profile sang NFC, trong khi người dùng trên thiết bị B đang đổi mật khẩu. Nếu A cập nhật hash dựa trên user_id **mà không kiểm tra revision**, hash mới của B có thể bị ghi đè.
+Suppose login session A has just verified a legacy hash and is preparing to migrate its profile to NFC, while the user on device B is changing their password. If A updates the hash by `user_id` **without checking revision**, B's new hash could be overwritten.
 
-Một bản cập nhật có điều kiện:
+A conditional update:
 
 ~~~sql
 UPDATE password_credentials
@@ -471,33 +471,33 @@ WHERE user_id = :user_id
   AND password_revision = :old_password_revision;
 ~~~
 
-Nếu số hàng bị ảnh hưởng bằng **0**, phải nạp lại trạng thái và xử lý theo chính sách; **không** retry UPDATE không điều kiện. Nếu chương trình cần cập nhật thêm session epoch, reset-token revocation hoặc outbox notification, gom các thay đổi liên quan trong **một transaction ngắn** và chỉ commit khi đủ bất biến.
+If the affected row count is **0**, reload state and handle per policy; **never** retry an unconditional `UPDATE`. If the program also needs to update a session epoch, reset-token revocation, or outbox notification, group related updates in **one short transaction** and commit only when all invariants hold.
 
-Password hashing Argon2id tốn CPU/RAM và nên được chuẩn bị **ngoài transaction giữ khóa**, sau khi input đã được chuẩn bị đúng profile. Cần kiểm tra lại trạng thái credential ở điểm commit vì bản ghi có thể đã thay trong lúc KDF chạy.
+Argon2id password hashing is CPU/RAM-intensive and should be computed **outside lock-holding transactions**, after preparing input under the right profile. Re-check credential state at commit time because the record may have changed while the KDF ran.
 
-## 11. Độ dài, nhập liệu và giới hạn tài nguyên
+## 11. Length, Input Handling, and Resource Limits
 
-Canonical equivalence còn ảnh hưởng đến **cách kiểm tra độ dài mật khẩu**. Một chữ có dấu có thể được biểu diễn bằng nhiều code point/byte trước chuẩn hóa. Nếu policy đếm code point trước NFC rồi database/KDF dùng byte sau NFC, người dùng có thể nhận những kết quả thiếu nhất quán.
+Canonical equivalence also affects **how password length is checked**. An accented letter may be represented by multiple code points/bytes before normalization. If policy counts code points before NFC while the database/KDF uses post-NFC bytes, users may get inconsistent results.
 
-### Chọn và ghi rõ đơn vị đo
+### Choose and Document the Measurement Unit
 
-| Phép đo | Ví dụ với é | Điều cần nhớ |
+| Measurement | Example with é | Key Consideration |
 | --- | --- | --- |
-| Grapheme cluster | Thường là 1 đơn vị hiển thị. | Phù hợp cách người dùng cảm nhận độ dài, nhưng phân đoạn Unicode phức tạp. |
-| Python len() của chuỗi | 1 với precomposed, 2 với decomposed. | Đếm code point, không tự biểu diễn canonical equivalence. |
-| UTF-8 byte length | 2 byte hoặc 3 byte trước NFC. | Liên quan giới hạn dữ liệu đầu vào, thư viện và network. |
-| Sau NFC + UTF-8 | Cùng 2 byte trong ví dụ. | Hai chuỗi canonically equivalent được xử lý nhất quán. |
+| Grapheme cluster | Typically 1 displayed unit. | Matches user-perceived length, but Unicode segmentation is complex. |
+| Python `len()` on string | 1 for precomposed, 2 for decomposed. | Counts code points; does not reflect canonical equivalence automatically. |
+| UTF-8 byte length | 2 bytes or 3 bytes before NFC. | Relevant to input data caps, libraries, and network limits. |
+| Post-NFC + UTF-8 | Same 2 bytes in this example. | Canonically equivalent strings are handled consistently. |
 
-**Thực hành tốt:**
+**Best practices:**
 
-- Đặt giới hạn **kích thước raw request** để tránh truyền và phân tích đầu vào khổng lồ.
-- Chuẩn hóa theo profile được chấp nhận.
-- Kiểm tra giới hạn byte cuối cùng **trên dữ liệu đã chuẩn bị** trước KDF.
-- Nếu policy yêu cầu chiều dài tối thiểu theo “ký tự”, xác định đó là code point hay grapheme cluster, rồi áp **đúng cùng cách** ở registration/password change/reset.
-- Không cắt chuỗi bằng số byte gây mất UTF-8, và không âm thầm trim dấu cách đầu/cuối.
-- Kiểm tra các dãy combining mark rất dài, ký tự vô hiệu và sự khác biệt Unicode giữa thiết bị; giới hạn tài nguyên, không giả định normalize luôn rẻ với input tùy ý.
+- Set a **raw request size limit** to prevent transmitting and parsing huge inputs.
+- Normalize according to the accepted profile.
+- Check the final byte limit **on the prepared data** before the KDF.
+- If policy requires a minimum length in "characters," specify whether that means code points or grapheme clusters, and apply the **exact same rule** across registration/password change/reset.
+- Never slice by byte count in a way that corrupts UTF-8, and never silently trim leading/trailing spaces.
+- Test very long combining-mark sequences, invalid characters, and cross-device Unicode differences; cap resources rather than assuming normalization is always cheap on arbitrary input.
 
-Ví dụ:
+Example:
 
 ~~~python
 import unicodedata
@@ -512,54 +512,54 @@ assert len(nfc) == 1
 assert len(nfc.encode("utf-8")) == 2
 ~~~
 
-**Bcrypt đặc biệt cần chú ý giới hạn đầu vào** của nhiều triển khai, thường là **72 byte**. Các ký tự Unicode nhiều byte có thể chạm ngưỡng sớm hơn người dùng nghĩ. Không được tự truncate mật khẩu Unicode để “vừa 72 byte”, vì có thể làm nhiều mật khẩu khác nhau trở thành cùng đầu vào. Nếu cần bcrypt do legacy hoặc tuân thủ, phải biết rõ giới hạn và quy tắc tiền xử lý của thư viện, đồng thời có đường nâng cấp an toàn.
+**Bcrypt requires special attention to input limits** in many implementations, typically **72 bytes**. Multi-byte Unicode characters can hit that threshold sooner than users expect. Never truncate Unicode passwords to "fit 72 bytes," as that can turn multiple distinct passwords into the same input. If bcrypt is required for legacy or compliance reasons, know the library's exact limits and preprocessing rules, and maintain a safe upgrade path.
 
-## 12. Các nguy cơ không được nhầm với canonical equivalence
+## 12. Hazards Not to Confuse with Canonical Equivalence
 
-| Nhầm lẫn | Vì sao không đúng? | Cách xử lý |
+| Misconception | Why It Is False | Correct Handling |
 | --- | --- | --- |
-| “Hai chuỗi nhìn giống thì phải verify giống nhau.” | Font có thể hiển thị confusables, nhưng Unicode canonical equivalence không bao phủ chúng. | Chỉ chuẩn hóa theo profile được quy định; đừng tự sửa ký tự nhìn giống. |
-| “NFC chính là lowercase và bỏ dấu.” | NFC giữ phân biệt hoa/thường và những dấu có ý nghĩa. | Không tự casefold/strip diacritics. |
-| “NFKC giống hệt NFC, đổi không ảnh hưởng.” | NFKC còn compatibility folding như ligature ﬁ. | Chọn profile cụ thể, version hóa khi thay đổi. |
-| “Cứ normalize lúc login là đủ.” | Hash tạo từ input legacy raw có thể ngừng verify. | Tương thích theo profile đã lưu; migration có kiểm soát. |
-| “Chỉ cần sửa trường version trong DB.” | Không thể biến hash cũ thành hash của input đã chuẩn hóa bằng metadata. | Verify đúng bản cũ rồi hash lại mật khẩu vừa nhập hoặc yêu cầu reset. |
-| “Argon2id đã có salt nên Unicode không còn quan trọng.” | Salt giải quyết tấn công tính sẵn, không giải quyết chuỗi có byte khác nhau. | Quy định input profile trước KDF. |
-| “Hai hash PHC của cùng mật khẩu NFC phải giống nhau.” | Salt ngẫu nhiên khiến encoded hash khác nhau. | Gọi verify() với hash đã lưu. |
-| “Chuẩn hóa làm mật khẩu có entropy cao hơn.” | Nó có thể **gộp** nhiều cách biểu diễn thành một lớp và không tạo thêm độ khó đoán. | Vẫn cần passphrase mạnh và KDF cost cao. |
-| “Đổi Unicode profile là một nâng cấp thuật toán hash.” | Profile quy định đầu vào byte; Argon2id v/m/t/p quy định thuật toán. | Quản lý profile riêng với scheme/params. |
-| “Có thể đưa Unicode password vào log để debug.” | Mật khẩu có thể bị lộ qua log/telemetry. | Dùng test vector giả lập, metric không chứa bí mật. |
-| “Rate limiting chặn được offline guessing.” | Đối thủ có DB có thể thử trên máy ngoài server. | Dùng salt, Argon2id/scrypt hoặc KDF phù hợp và bảo vệ DB. |
-| “Cùng quy tắc normalizing email/username và password.” | Định danh và password có chính sách ngữ nghĩa khác nhau. | Thiết kế và kiểm thử riêng từng profile. |
+| "Two strings that look alike must verify identically." | Fonts can display confusables, which Unicode canonical equivalence does not cover. | Normalize only per the defined profile; never alter lookalikes arbitrarily. |
+| "NFC means lowercasing and stripping accents." | NFC preserves case distinctions and meaningful diacritics. | Do not auto-casefold/strip diacritics. |
+| "NFKC is identical to NFC; switching has no effect." | NFKC also does compatibility folding such as ligature `ﬁ`. | Pick a specific profile; version changes. |
+| "Just normalizing at login is enough." | Hashes created from legacy raw inputs can stop verifying. | Maintain compatibility per stored profile; controlled migration. |
+| "Just update the version field in the DB." | Metadata cannot turn an old hash into a hash of normalized input. | Verify against the old version, then rehash verified input or require reset. |
+| "Argon2id already has a salt so Unicode does not matter." | Salts defeat precomputation, not differing input bytes. | Define an input profile before the KDF. |
+| "Two PHC hashes of the same NFC password must be identical." | Random salts make encoded hashes differ. | Call `verify()` against the stored hash. |
+| "Normalization gives passwords higher entropy." | It can **merge** multiple representations into one class and adds no unpredictability. | Still need strong passphrases and high KDF cost. |
+| "Changing the Unicode profile is a hash algorithm upgrade." | Profiles specify byte inputs; Argon2id v/m/t/p specify the algorithm. | Manage profile separately from scheme/params. |
+| "We can log Unicode passwords to debug." | Passwords can leak via logs/telemetry. | Use synthetic test vectors and secret-free metrics. |
+| "Rate limiting stops offline guessing." | An adversary with the DB can guess off-server. | Use salts, Argon2id/scrypt or suitable KDF, and protect the DB. |
+| "Same normalization rules for email/username and password." | Identifiers and passwords have different semantic policies. | Design and test each profile separately. |
 
-### Tránh thuật ngữ “Unicode hash collision”
+### Avoid the Term "Unicode Hash Collision"
 
-Khi hai biểu diễn tương đương được NFC thành **cùng một byte string**, việc hash giống nhau dưới cùng salt không phải collision. Một **cryptographic hash collision** là hai đầu vào **khác nhau** nhưng cho cùng đầu ra hash theo một định nghĩa cụ thể; vấn đề canonical equivalence ở đây là **thay đổi đầu vào trước phép hash**.
+When two equivalent representations become the **same byte string** via NFC, producing the same hash under the same salt is not a collision. A **cryptographic hash collision** occurs when two **different** inputs yield the same hash output under a specific definition; canonical equivalence here is **transforming the input before hashing**.
 
-Khi cân nhắc mức bảo mật, lưu ý normalization có thể làm giảm số lượng chuỗi byte khác biệt được xem là mật khẩu khác nhau. Nó có thể cải thiện **tính nhất quán của trải nghiệm** nhưng không làm mật khẩu mạnh hơn trước dò đoán ngoại tuyến. Đừng xem NFC là biện pháp thay thế kiểm tra password breach, Argon2id hoặc MFA.
+When assessing security strength, note that normalization can reduce the number of distinct byte sequences treated as separate passwords. It can improve **consistency of UX** without making passwords stronger against offline guessing. Never treat NFC as a substitute for breached-password checks, Argon2id, or MFA.
 
-## 13. Ma trận kiểm thử và checklist triển khai
+## 13. Test Matrix and Implementation Checklist
 
-### Test vector cần có
+### Required Test Vectors
 
-| Trường hợp | Kết quả theo profile NFC minh họa |
+| Case | Result Under Illustrative NFC Profile |
 | --- | --- |
-| U+00E9 và U+0065 U+0301 | Sau NFC tạo cùng UTF-8 byte; verify cùng mật khẩu. |
-| U+1EA5 và U+0061 U+0302 U+0301 | Sau NFC tạo cùng chuỗi; có thể xác minh cùng hash. |
-| Chữ hoa/chữ thường khác nhau | **Không tự được coi là cùng mật khẩu.** |
-| Có và không có khoảng trắng đầu/cuối | **Khác nhau**, không trim tự động. |
-| Latin a và Cyrillic а | **Khác nhau**; NFC không xử lý confusable. |
-| Ligature ﬁ và chữ fi | **Khác nhau dưới NFC**, có thể được gộp dưới NFKC. |
-| Emoji có và không có variation selector/ZWJ | Không tự gộp nếu không thuộc canonical equivalence. |
-| Hai lần hash cùng mật khẩu sau NFC | PHC thường **khác nhau do salt**, nhưng cùng password verify thành công. |
-| Password legacy raw UTF-8 | Verify bằng **raw profile**; không tự ép NFC rồi kết luận sai mật khẩu. |
-| Bản ghi có profile không hỗ trợ | **Fail closed**, cung cấp recovery an toàn. |
-| Chuỗi chứa unpaired surrogate/UTF-8 lỗi | Từ chối có kiểm soát, không silently replace. |
-| Chuỗi rất dài hoặc combining mark bất thường | Được kiểm tra giới hạn trước và sau normalization, không cạn tài nguyên. |
-| Đổi mật khẩu hoặc reset theo profile mới | Hash trực tiếp mật khẩu mới, salt mới, lưu input profile đúng. |
-| Đăng nhập đồng thời với reset/profile migration | CAS ngăn ghi đè hash vừa đổi. |
-| Cùng password qua thiết bị/bộ gõ khác nhau | Các dạng canonically equivalent được chấp nhận nhất quán theo profile. |
+| U+00E9 and U+0065 U+0301 | Same UTF-8 bytes after NFC; verify as same password. |
+| U+1EA5 and U+0061 U+0302 U+0301 | Same string after NFC; can verify against same hash. |
+| Different uppercase/lowercase | **Not automatically treated as the same password.** |
+| With and without leading/trailing whitespace | **Different**, not auto-trimmed. |
+| Latin `a` and Cyrillic `а` | **Different**; NFC does not resolve confusables. |
+| Ligature `ﬁ` and letters `fi` | **Different under NFC**, can be merged under NFKC. |
+| Emoji with and without variation selector/ZWJ | Not auto-merged unless canonically equivalent. |
+| Two hashes of the same post-NFC password | PHC strings usually **differ due to salt**, yet same password verifies true. |
+| Legacy raw UTF-8 password | Verify using **raw profile**; do not force NFC and falsely reject. |
+| Record with unsupported profile | **Fail closed**, provide safe recovery. |
+| String with unpaired surrogate / invalid UTF-8 | Reject in a controlled way, never silently replace. |
+| Very long string or abnormal combining marks | Checked by pre- and post-normalization limits, no resource exhaustion. |
+| Password change or reset under new profile | Hash new password directly, fresh salt, store correct input profile. |
+| Login concurrent with reset/profile migration | CAS prevents overwriting newly changed hash. |
+| Same password across different devices/keyboards | Canonically equivalent forms accepted consistently per profile. |
 
-### Kiểm thử tiêu biểu bằng Python
+### Representative Python Tests
 
 ~~~python
 import unicodedata
@@ -586,25 +586,25 @@ for left, right in cases_not_equal_under_nfc:
            unicodedata.normalize("NFC", right)
 ~~~
 
-**Đây là bộ test chức năng của normalization**, không phải bằng chứng về độ mạnh password hash hoặc an toàn của toàn hệ thống. Khi kiểm thử production, cần bổ sung các bản ghi hash thực sự được tạo bằng profile legacy, thử nghiệm với thư viện/OS/framework đang dùng, và xác thực luồng hoàn chỉnh từ request tới database.
+**This is a functional test suite for normalization**, not proof of password hash strength or overall system security. In production testing, include actual hash records generated under legacy profiles, test against the real libraries/OSes/frameworks in use, and validate the full flow from request to database.
 
 ### Checklist
 
-1. **Định nghĩa chính xác** password input profile: NFC, NFD, NFKC/NFKD hoặc raw UTF-8, kèm encoding và phiên bản.
-2. **Áp dụng nhất quán ở backend** cho đăng ký, đổi/reset và verify; không để frontend tự quyết định kiểu normalization.
-3. Phân biệt **canonical equivalence** với compatibility mapping, case folding, bỏ dấu, khoảng trắng và confusables.
-4. Dùng **thư viện Unicode chuẩn**, không tự viết bảng ghép/tách dấu tiếng Việt bằng tay.
-5. Kiểm tra **raw input limit** trước normalization và **prepared byte limit** sau normalization; không truncate.
-6. Password hash mới dùng **Argon2id hoặc KDF chuyên dụng phù hợp**, salt mới mỗi lần, tham số cost được benchmark.
-7. Verify bằng API của KDF, trên **dãy byte đã chuẩn bị đúng profile của hash đã lưu**.
-8. **Version hóa profile** khi có hash legacy; không đổi semantics của toàn bộ credential trong một lần deploy.
-9. Có kế hoạch migration/rehash hoặc reset được kiểm thử, dùng **CAS/transaction** để không ghi đè đổi mật khẩu đồng thời.
-10. Duy trì rate limiting, MFA, bảo vệ phiên, chống account enumeration và chính sách thu hồi token khi đổi/reset password.
-11. Không ghi **password, normalized password bytes, pepper hoặc encoded hash** vào log/telemetry không cần thiết.
-12. Dùng test vector **precomposed/decomposed tiếng Việt**, confusables và emoji trên nhiều thiết bị/ngôn ngữ lập trình; theo dõi lỗi đăng nhập sau rollout.
-13. Thống nhất xử lý Unicode khi qua các service; không để một service normalize và service khác bỏ qua.
-14. Đối chiếu yêu cầu tiêu chuẩn áp dụng và tài liệu thư viện Unicode/KDF trước khi chọn hoặc thay một profile.
+1. **Define accurately** the password input profile: NFC, NFD, NFKC/NFKD, or raw UTF-8, along with encoding and version.
+2. **Apply consistently on the backend** for registration, change/reset, and verify; never let the frontend decide the normalization form.
+3. Distinguish **canonical equivalence** from compatibility mapping, case folding, diacritic stripping, whitespace handling, and confusables.
+4. Use a **standard Unicode library**, not hand-written Vietnamese accent composition/decomposition tables.
+5. Check the **raw input limit** before normalization and the **prepared byte limit** after normalization; never truncate.
+6. New password hashes use **Argon2id or a suitable dedicated KDF**, fresh salt every time, and benchmarked cost parameters.
+7. Verify via the KDF's API on the **byte sequence prepared under the stored hash's exact profile**.
+8. **Version profiles** when legacy hashes exist; never change the semantics of all credentials in a single deploy.
+9. Maintain a tested migration/rehash or reset plan using **CAS/transactions** so concurrent password changes are not overwritten.
+10. Maintain rate limiting, MFA, session protection, anti-account-enumeration, and token revocation on password change/reset.
+11. Never log **passwords, normalized password bytes, peppers, or encoded hashes** in unnecessary logs/telemetry.
+12. Test with **precomposed/decomposed Vietnamese vectors**, confusables, and emojis across multiple devices/languages; monitor login errors after rollout.
+13. Align Unicode handling across services; never let one service normalize while another skips it.
+14. Cross-check applicable standards and Unicode/KDF library documentation before selecting or changing a profile.
 
-**Ghi nhớ:** **Canonical equivalence** cho phép hai chuỗi Unicode khác code point nhưng tương đương theo chuẩn được biến về **một dạng chung** bằng NFC hoặc NFD. Với password hashing, đây là quy tắc **chuẩn bị byte đầu vào trước KDF** — không phải thuộc tính tự động của Argon2id và cũng không phải cách làm mật khẩu mạnh hơn. Chọn profile rõ ràng, áp dụng đồng nhất, version hóa khi có legacy và tiếp tục dùng **salt mới + work factor đủ mạnh + verify đúng cách** để bảo vệ mật khẩu và trải nghiệm đăng nhập.
+**Remember:** **Canonical equivalence** lets two Unicode strings with different code points yet equivalent standard meaning be converted to **one common form** via NFC or NFD. For password hashing, this is an **input-byte preparation rule before the KDF** — not an automatic property of Argon2id and not a way to make passwords stronger. Choose a clear profile, apply it uniformly, version it when legacy records exist, and continue using **fresh salts + strong work factors + proper verification** to protect passwords and the login experience.
 
-**Tài liệu tham khảo:** [Unicode Standard Annex #15 — Unicode Normalization Forms](https://unicode.org/reports/tr15/), [Unicode Standard Annex #29 — Unicode Text Segmentation](https://unicode.org/reports/tr29/), [RFC 8265 — Preparation, Enforcement, and Comparison of Internationalized Strings Representing Usernames and Passwords](https://www.rfc-editor.org/rfc/rfc8265), [Python unicodedata](https://docs.python.org/3/library/unicodedata.html), [OWASP Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html), [NIST SP 800-63B](https://pages.nist.gov/800-63-4/sp800-63b.html), [argon2-cffi API](https://argon2-cffi.readthedocs.io/en/stable/api.html). Khi triển khai cần xác nhận profile phù hợp giao thức, phiên bản thư viện và chính sách bảo mật hiện hành.
+**References:** [Unicode Standard Annex #15 — Unicode Normalization Forms](https://unicode.org/reports/tr15/), [Unicode Standard Annex #29 — Unicode Text Segmentation](https://unicode.org/reports/tr29/), [RFC 8265 — Preparation, Enforcement, and Comparison of Internationalized Strings Representing Usernames and Passwords](https://www.rfc-editor.org/rfc/rfc8265), [Python unicodedata](https://docs.python.org/3/library/unicodedata.html), [OWASP Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html), [NIST SP 800-63B](https://pages.nist.gov/800-63-4/sp800-63b.html), [argon2-cffi API](https://argon2-cffi.readthedocs.io/en/stable/api.html). When implementing, confirm the profile matches the protocol, library versions, and current security policy.

@@ -1,272 +1,272 @@
-# Tách dữ liệu vận hành và phân tích
+# Separating Operational and Analytical Data
 
-Một nền tảng học tập có bảng `students` lưu tài khoản, email, thông tin ghi danh và kết quả học. Ban đầu, bộ phận học vụ dùng bảng này để cấp quyền vào khóa, chấm điểm và cấp chứng chỉ. Sau đó, nhóm phân tích được cấp quyền đọc toàn bộ database để xây dashboard “hiệu quả học tập”; một dashboard khác nối dữ liệu điểm với danh sách CRM để gợi ý bán khóa mới. Báo cáo chạy nhanh, nhưng người tạo biểu đồ đã xem dữ liệu cá nhân vượt nhu cầu, dữ liệu lịch sử được lưu lâu hơn hoạt động gốc và yêu cầu xóa ở hệ thống học tập không đến được kho phân tích.
+A learning platform has a `students` table storing accounts, emails, enrollment details, and learning results. Initially, the academic department used this table to grant course access, grade work, and issue certificates. Later, the analytics team was granted read access to the entire database to build a “learning effectiveness” dashboard; another dashboard joined grade data with CRM lists to recommend new course sales. Reports ran fast, but chart creators viewed personal data beyond their need, historical data was retained longer than the original activity, and deletion requests in the learning system never reached the analytics store.
 
-Vấn đề không chỉ nằm ở một câu SQL thiếu `WHERE`. **Dữ liệu cần để vận hành cho một cá nhân không mặc nhiên là dữ liệu được phép dùng để phân tích mọi mục đích.** Khi cùng kho và cùng quyền phục vụ cả hai nhóm, ranh giới giữa cung cấp dịch vụ, đánh giá chất lượng, thống kê và tiếp thị rất dễ bị xóa nhòa.
+The problem is not merely an SQL query missing a `WHERE` clause. **Data needed to operate for an individual is not inherently data permitted for analysis across every purpose.** When the same store and the same permissions serve both teams, the boundary between service delivery, quality evaluation, statistics, and marketing is easily erased.
 
-Bài thuộc chương **Sử dụng dữ liệu nội bộ** của module **SECURITY_DATA_PROTECTION_PRIVACY**. Trọng tâm **tách dữ liệu vận hành và phân tích** (*operational/analytical data separation*) là thiết kế các ranh giới kỹ thuật và tổ chức để dữ liệu được thu, truyền, truy cập, biến đổi, tổng hợp, lưu giữ và xóa theo **mục đích đã xác định, điều kiện xử lý, mức cần thiết và quyền của chủ thể**. Chủ đề kết nối trực tiếp với Privacy by Design, giới hạn mục đích, giảm thu thập, thông báo minh bạch, đồng ý và lựa chọn khi áp dụng, chia sẻ, quản lý nhà cung cấp, vòng đời dữ liệu và đánh giá tác động quyền riêng tư.
+This lesson belongs to the **Internal Data Use** chapter of the **SECURITY_DATA_PROTECTION_PRIVACY** module. The focus of **separating operational and analytical data** (*operational/analytical data separation*) is designing technical and organizational boundaries so data is collected, transmitted, accessed, transformed, aggregated, retained, and deleted according to **defined purpose, processing conditions, necessity, and data subject rights**. The topic connects directly to Privacy by Design, purpose limitation, collection minimization, transparency notices, consent and choice where applicable, sharing, vendor management, data lifecycle, and privacy impact assessment.
 
-> **Nguyên tắc:** Tách dữ liệu vận hành và phân tích phải tách **khả năng dùng dữ liệu cho mục đích khác**, không đơn thuần tách nơi lưu. Một warehouse đặt trong tài khoản cloud khác nhưng nhận toàn bộ hồ sơ và cho mọi analyst nối dữ liệu tùy ý **chưa phải** phương án bảo vệ quyền riêng tư hiệu quả.
+> **Principle:** Separating operational and analytical data must separate **the ability to use data for a different purpose**, not merely separate storage locations. A warehouse hosted in another cloud account that receives entire profiles and lets every analyst join data at will **is not** an effective privacy protection approach.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt dữ liệu vận hành, dữ liệu phân tích, báo cáo tổng hợp và dữ liệu dẫn xuất; giải thích vì sao cách phân chia **theo mục đích** quan trọng hơn nhãn OLTP/OLAP.
-2. Đánh giá một luồng `source → event/ETL → warehouse → dashboard/AI` theo các câu hỏi: ai, dữ liệu nào, vì sao, bên nhận nào, trong bao lâu và người dùng có quyền gì.
-3. Lựa chọn phương án phân tách vật lý, logic, theo cột/hàng, theo dataset, consumer, tenant và mục đích.
-4. Thiết kế data contract có whitelist trường, purpose ID, source lineage, phân quyền và retention.
-5. Áp dụng aggregation, pseudonymization hoặc anonymization đúng bản chất, không coi `hash(email)` là tự động ẩn danh.
-6. Xây kiến trúc warehouse nhiều vùng: raw được kiểm soát, chuẩn hóa, dataset theo mục đích, bản tổng hợp và xuất dữ liệu có hạn.
-7. Thiết kế quyền truy cập, row-/column-level policy, purpose-bound service accounts và kiểm soát export.
-8. Đối soát sửa, xóa, hạn chế, phản đối và thay đổi/rút sự đồng ý giữa dữ liệu nguồn, cache, event, warehouse, feature store và nhà cung cấp.
-9. Lập kiểm thử âm tính để phát hiện dùng sai mục đích, rò rỉ chéo tenant, tái định danh, replay hoặc dữ liệu quay lại từ backup.
-10. Đánh giá ảnh hưởng tới chủ thể dữ liệu và chứng minh ranh giới thực sự có hiệu lực, thay vì chỉ dựa trên sơ đồ kiến trúc.
+1. Distinguish operational data, analytical data, aggregated reports, and derived data; explain why separating **by purpose** matters more than OLTP/OLAP labels.
+2. Evaluate a `source → event/ETL → warehouse → dashboard/AI` flow by asking: who, which data, why, which recipients, for how long, and what rights users have.
+3. Choose among physical separation, logical separation, column/row separation, and separation by dataset, consumer, tenant, and purpose.
+4. Design data contracts with field allowlists, purpose IDs, source lineage, authorization, and retention.
+5. Apply aggregation, pseudonymization, or anonymization substantively, without treating `hash(email)` as automatically anonymous.
+6. Build a multi-zone warehouse architecture: controlled raw landing, validated core, purpose-specific marts, aggregates, and bounded exports.
+7. Design access permissions, row-/column-level policies, purpose-bound service accounts, and export controls.
+8. Reconcile rectification, erasure, restriction, objection, and consent changes/withdrawals across source data, caches, events, warehouses, feature stores, and vendors.
+9. Write negative tests to detect out-of-purpose use, cross-tenant leakage, re-identification, replay, or data returning from backups.
+10. Assess impacts on data subjects and prove boundaries actually work, rather than relying solely on architecture diagrams.
 
-## 2. Định nghĩa: “vận hành” và “phân tích” không phải nhãn pháp lý
+## 2. Definitions: “Operational” and “Analytical” Are Not Legal Labels
 
-**Dữ liệu vận hành** (*operational data*) phục vụ hoạt động cụ thể của hệ thống: xác thực, ghi danh, lưu bài nộp, chấm điểm, ghi nhận giao dịch, gửi thông báo dịch vụ, hỗ trợ hoặc cấp chứng chỉ. Dữ liệu này thường nằm trong hệ thống OLTP, API và các dịch vụ có độ chính xác theo bản ghi.
+**Operational data** serves specific system operations: authentication, enrollment, storing submissions, grading, recording transactions, sending service notifications, support, or issuing certificates. This data typically resides in OLTP systems, APIs, and services requiring record-level accuracy.
 
-**Dữ liệu phân tích** (*analytical data*) phục vụ đo lường, báo cáo, thống kê, thử nghiệm, tìm xu hướng, lập mô hình hoặc dự đoán. Nó có thể nằm ở warehouse, lakehouse, OLAP database, notebook, BI, feature store hay một bảng vật hóa trong cùng database.
+**Analytical data** serves measurement, reporting, statistics, experimentation, trend discovery, modeling, or prediction. It may reside in a warehouse, lakehouse, OLAP database, notebook, BI tool, feature store, or a materialized table inside the same database.
 
-**Dữ liệu dẫn xuất** gồm các kết quả sinh từ dữ liệu khác: tỷ lệ hoàn thành khóa, “nguy cơ bỏ học”, điểm tương tác, phân khúc khách hàng, embedding hoặc dự báo.
+**Derived data** includes outputs generated from other data: course completion rates, “dropout risk,” engagement scores, customer segments, embeddings, or forecasts.
 
-| Khía cạnh | Vận hành | Phân tích |
+| Dimension | Operational | Analytical |
 | --- | --- | --- |
-| Câu hỏi | “Học viên A đã nộp bài 4 chưa?” | “Tỷ lệ hoàn thành bài 4 theo tuần là bao nhiêu?” |
-| Dữ liệu cần | Bản ghi đúng người, đúng khóa, trạng thái | Trường được chọn, nhiều kỳ, đôi khi chỉ số tổng hợp |
-| Độ tươi | Thường gần thời gian thực | Tùy nhu cầu: giờ, ngày, đợt |
-| Khóa định danh | Có thể cần ID người dùng | Có thể giảm độ định danh hoặc tổng hợp |
-| Quyền điển hình | Theo tác vụ, tài khoản và tenant | Theo dataset, purpose, vai trò, cột và mức chi tiết |
-| Hạn lưu | Theo nghiệp vụ, nghĩa vụ và quyền | Theo mục đích phân tích, có thể khác nguồn |
-| Rủi ro đặc thù | Sai người, sai quyền, sai kết quả | Ghép nhiều nguồn, tái nhận diện, tái sử dụng mục đích |
+| Question | “Has learner A submitted Lesson 4?” | “What is the weekly completion rate for Lesson 4?” |
+| Data needed | Exact person's record, exact course, status | Selected fields, multiple periods, sometimes aggregated metrics only |
+| Freshness | Usually near real-time | Depends on need: hourly, daily, batch |
+| Identifier keys | May require user ID | Can reduce identifiability or aggregate |
+| Typical permissions | By task, account, and tenant | By dataset, purpose, role, column, and granularity |
+| Retention limit | Per business operation, obligations, and rights | Per analytical purpose, may differ from source |
+| Specific risks | Wrong person, wrong permissions, wrong outcome | Joining multiple sources, re-identification, purpose reuse |
 
-**Không được suy ra** rằng dữ liệu vào OLAP thì hết là dữ liệu cá nhân, hoặc “dùng nội bộ” thì có thể xử lý tùy ý. Các dữ liệu mang ID giả danh hoặc dự báo gắn với người học vẫn có thể liên kết đến một cá nhân.
+**Do not infer** that data entering OLAP stops being personal data, or that “internal use” allows arbitrary processing. Data carrying pseudonymous IDs or predictions tied to a learner can still link back to an individual.
 
-## 3. Ba ranh giới phải tách cùng lúc
+## 3. Three Boundaries Must Be Separated Simultaneously
 
-Một thiết kế tốt xét **ba lớp khác nhau**.
+A sound design considers **three distinct layers**.
 
-1. **Ranh giới kỹ thuật:** nguồn, storage, database, schema, data pipeline, network và tài khoản dịch vụ.
-2. **Ranh giới quyền hạn:** ai được đọc trường nào, tại tenant nào, để làm gì, có thể export/join/đưa vào model không.
-3. **Ranh giới mục đích và pháp lý:** một hoạt động phân tích cụ thể có được thực hiện trên nhóm dữ liệu, chủ thể và thời gian đó theo quy định áp dụng không.
+1. **Technical boundary:** sources, storage, databases, schemas, data pipelines, networks, and service accounts.
+2. **Authorization boundary:** who may read which fields, in which tenant, for what purpose, and whether they may export/join/feed into models.
+3. **Purpose and legal boundary:** whether a specific analytical activity may be performed on that dataset, subject group, and timeframe under applicable rules.
 
 ```mermaid
 flowchart TD
-    OP["Operational System: chính xác theo bản ghi"] --> G{"Purpose + Minimization Gate"}
-    G -->|"Phục vụ báo cáo được duyệt"| T["Dataset thu gọn / giảm định danh"]
-    G -->|"Không đủ điều kiện"| X["Không chuyển cho phân tích"]
-    T --> D["Analytical Storage với owner và retention"]
+    OP["Operational System: record-level accuracy"] --> G{"Purpose + Minimization Gate"}
+    G -->|"Serves approved reporting"| T["Minimized / reduced-identifiability dataset"]
+    G -->|"Conditions not met"| X["Do not transfer to analytics"]
+    T --> D["Analytical Storage with owner and retention"]
     D --> A{"Role + Tenant + Purpose Policy"}
-    A --> BI["Dashboard tổng hợp"]
-    A --> R["Phân tích cấp người nếu thật sự cần và được phép"]
-    A --> M["Model/AI nếu đánh giá riêng"]
+    A --> BI["Aggregated dashboard"]
+    A --> R["Person-level analysis if genuinely needed and permitted"]
+    A --> M["Model/AI if separately assessed"]
     OP --> DS["Rights Orchestrator"]
     DS --> D
     DS --> BI
     DS --> M
 ```
 
-Tách database nhưng giữ một tài khoản quản trị truy cập cả nguồn lẫn analytics là **tách vật lý nhưng chưa tách quyền**. Tách quyền nhưng vẫn copy dữ liệu vượt mục đích vào kho phân tích là **tách quyền nhưng chưa tách mục đích**. Nói “chỉ dùng số liệu tổng hợp” nhưng dashboard có drill-down tới email cá nhân là **tách hiển thị bề mặt chứ chưa tách khả năng sử dụng**.
+Separating databases while keeping one admin account that accesses both source and analytics is **physical separation without permission separation**. Separating permissions while still copying out-of-purpose data into the analytics store is **permission separation without purpose separation**. Saying “we only use aggregated figures” while the dashboard supports drill-down to personal emails is **surface display separation without usage-capability separation**.
 
-## 4. Vì sao phải tách? Những tác động cụ thể tới cá nhân
+## 4. Why Separate? Concrete Impacts on Individuals
 
-| Rủi ro | Tình huống | Tác động đối với học viên |
+| Risk | Scenario | Impact on learners |
 | --- | --- | --- |
-| Dùng sai mục đích | Điểm thi phục vụ chứng chỉ được ghép với quảng cáo | Bị phân loại và tiếp thị ngoài kỳ vọng |
-| Thu thừa | Warehouse sao chép cả nội dung ticket/hồ sơ cá nhân | Mất quyền kiểm soát dữ liệu không cần thiết |
-| Tiếp xúc quá rộng | Analyst có quyền tải danh sách kèm email và điểm | Tăng rủi ro tiết lộ, lạm dụng |
-| Liên kết chéo | Dữ liệu từ hai trường nối bằng global ID | Lộ ngữ cảnh học tập giữa tổ chức |
-| Lưu giữ quá hạn | Raw event và export BI giữ vô thời hạn | Dữ liệu tiếp tục được dùng sau hết mục đích |
-| Không chính xác | Profile sửa ở nguồn nhưng score dẫn xuất không đổi | Đánh giá sai năng lực hoặc hành vi |
-| Khó thực hiện quyền | Xóa tại Learning DB nhưng warehouse còn | Yêu cầu quyền bị thực hiện không đầy đủ |
-| Tái nhận diện | Dashboard thống kê nhóm chỉ có 1–2 người | Suy ra điểm của từng học viên |
-| Ảnh hưởng quyết định | Mô hình dùng lịch sử học để sàng lọc học bổng | Rủi ro bất công, thiếu giải thích và sửa sai |
-| Không minh bạch | Thông báo chỉ nói “vận hành khóa học” | Chủ thể không biết có phân tích cá nhân hóa |
+| Out-of-purpose use | Exam scores used for certification are joined with ads | Profiled and marketed to outside expectations |
+| Over-collection | Warehouse copies entire ticket contents/personal profiles | Loss of control over unnecessary data |
+| Over-exposure | Analysts can download lists with emails and scores | Increased risk of disclosure and misuse |
+| Cross-linking | Data from two schools joined via a global ID | Exposes learning context across organizations |
+| Over-retention | Raw events and BI exports kept indefinitely | Data continues to be used after purpose ends |
+| Inaccuracy | Profile corrected at source, but derived score unchanged | Inaccurate evaluation of capability or behavior |
+| Hard to fulfill rights | Deleted in Learning DB, yet remains in warehouse | Rights request is fulfilled incompletely |
+| Re-identification | Group stats dashboard has only 1–2 people | Individual learner's score can be inferred |
+| Decision impact | Model uses learning history to screen scholarships | Risk of unfairness, lack of explanation and redress |
+| Lack of transparency | Notice only mentions “operating courses” | Subjects unaware of personalized analysis |
 
-**Privacy harm không đòi hỏi một vụ tấn công.** Một analyst có quyền truy cập đúng kỹ thuật nhưng sử dụng dữ liệu ngoài hoạt động được phê duyệt cũng có thể gây tác động đáng kể.
+**Privacy harm does not require a cyberattack.** An analyst with technically valid access who uses data outside approved activities can still cause significant impact.
 
-## 5. Căn cứ nguyên tắc theo pháp luật và chuẩn thực hành
+## 5. Legal Principles and Reference Standards
 
-### 5.1. Khung Việt Nam cần đối chiếu
+### 5.1. Vietnam Framework to Check Against
 
-**Luật Bảo vệ dữ liệu cá nhân số 91/2025/QH15** được ban hành ngày 26/06/2025, có hiệu lực từ **01/01/2026**. Khi một tổ chức thu, sử dụng hoặc tổng hợp dữ liệu cá nhân để phân tích, những nguyên tắc cần được rà soát gồm:
+**Personal Data Protection Law No. 91/2025/QH15** was enacted on 26/06/2025 and takes effect on **01/01/2026**. When an organization collects, uses, or aggregates personal data for analytics, the principles that must be reviewed include:
 
-- **Điều 9:** nếu hoạt động dựa trên sự đồng ý, sự đồng ý phải phù hợp yêu cầu về tự nguyện, nội dung, tính rõ ràng và **theo từng mục đích**; không lấy im lặng làm đồng ý.
-- **Điều 11:** về thu thập, phân tích và tổng hợp dữ liệu; khoản 1 quy định việc thu cần sự đồng ý trước, **trừ trường hợp pháp luật có quy định khác**, và khoản 3 liên quan hoạt động phân tích/tổng hợp từ nguồn được phép xử lý.
-- **Điều 19:** các trường hợp xử lý không cần sự đồng ý theo điều kiện của luật; cần đánh giá chính xác, không tự suy rằng “cải tiến sản phẩm” đương nhiên thuộc ngoại lệ.
-- Các điều về quyền của chủ thể, lưu giữ, chia sẻ và đánh giá tác động cùng **Nghị định 356/2025/NĐ-CP** có thể liên quan tùy tổ chức, nhóm dữ liệu và hoạt động.
+- **Article 9:** if an activity relies on consent, consent must satisfy requirements on voluntariness, content, clarity, and **by each specific purpose**; silence cannot be treated as consent.
+- **Article 11:** on collecting, analyzing, and aggregating data; Clause 1 requires prior consent for collection, **unless otherwise provided by law**, and Clause 3 concerns analysis/aggregation activities from sources permitted for processing.
+- **Article 19:** cases of processing without consent under statutory conditions; must be assessed accurately, without assuming “product improvement” automatically qualifies as an exception.
+- Provisions on data subject rights, retention, sharing, and impact assessment alongside **Decree 356/2025/NĐ-CP** may be relevant depending on the organization, data categories, and activities.
 
-Luật không nói rằng “cứ đưa vào database riêng thì được phép dùng cho mọi phân tích”. Phải xem **nguồn dữ liệu có được xử lý hợp lệ, mục đích nào, ai được dùng, cần minh bạch và điều kiện cụ thể nào**.
+The law does not say “putting data into a separate database permits using it for any analysis.” One must examine **whether the source data is validly processed, for which purpose, by whom, with what transparency, and under what specific conditions**.
 
-### 5.2. GDPR của Liên minh châu Âu
+### 5.2. European Union GDPR
 
-Khi **GDPR** thực sự áp dụng:
+When **GDPR** actually applies:
 
-- **Điều 5(1)(a)–(f)**: hợp pháp, công bằng, minh bạch; giới hạn mục đích; tối thiểu hóa; chính xác; lưu giữ giới hạn; toàn vẹn và bảo mật.
-- **Điều 6**: căn cứ xử lý phù hợp và các điều kiện cho hoạt động mới; cần đánh giá tương thích mục đích tiếp theo khi có liên quan, không suy từ việc cùng tổ chức.
-- **Điều 9**: điều kiện riêng khi xử lý các nhóm dữ liệu đặc biệt theo GDPR.
-- **Điều 25**: bảo vệ dữ liệu theo thiết kế và theo mặc định; nêu các biện pháp như pseudonymization và hạn chế lượng, phạm vi xử lý, lưu giữ, khả năng truy cập.
-- **Điều 28/30**: nghĩa vụ liên quan bên xử lý và hồ sơ hoạt động xử lý theo trường hợp.
-- **Điều 35**: DPIA trước khi xử lý khi loại hoạt động có khả năng tạo rủi ro cao.
-- **Điều 89(1)**: biện pháp bảo vệ với xử lý nghiên cứu, thống kê và những mục đích thuộc phạm vi điều này. **Không phải ngoại lệ tổng quát để dùng mọi dữ liệu “cho nghiên cứu”.**
+- **Article 5(1)(a)–(f)**: lawfulness, fairness, transparency; purpose limitation; minimization; accuracy; storage limitation; integrity and confidentiality.
+- **Article 6**: appropriate processing basis and conditions for new activities; compatibility of further processing must be assessed where relevant, rather than inferred from being the same organization.
+- **Article 9**: specific conditions when processing special categories of data under GDPR.
+- **Article 25**: data protection by design and by default; cites measures such as pseudonymization and limiting amount, processing extent, storage, and accessibility.
+- **Articles 28/30**: obligations regarding processors and records of processing activities as applicable.
+- **Article 35**: DPIA prior to processing when the type of activity is likely to result in high risk.
+- **Article 89(1)**: safeguards for research, statistical processing, and purposes within its scope. **Not a blanket exception to use any data “for research.”**
 
-**GDPR và pháp luật Việt Nam có cơ chế, thuật ngữ và phạm vi áp dụng khác nhau.** Mẫu kỹ thuật của bài nhằm triển khai kiểm soát; không tự xác lập lawful basis hay thay thế hồ sơ pháp lý.
+**GDPR and Vietnamese law have different mechanisms, terminology, and scopes of application.** The technical patterns in this lesson implement controls; they do not establish a lawful basis or replace legal documentation.
 
-### 5.3. Khung tham chiếu
+### 5.3. Reference Frameworks
 
-NIST Privacy Framework hỗ trợ quản trị rủi ro privacy theo hoạt động xử lý. Một biện pháp như tách quyền, hạn chế truy vấn hoặc giảm dữ liệu có thể hỗ trợ thực hiện nguyên tắc; **không nên coi việc áp dụng framework là chứng nhận tuân thủ luật**.
+The NIST Privacy Framework supports managing privacy risk by processing activity. Measures such as separating permissions, restricting queries, or reducing data can support implementing principles; **framework adoption should not be treated as legal compliance certification**.
 
-## 6. Bước 1: kiểm kê luồng vận hành trước khi mở phân tích
+## 6. Step 1: Inventory Operational Flows Before Opening Analytics
 
-Trước khi tạo data lake, cần có **data inventory và data-flow map** mô tả:
+Before creating a data lake, build a **data inventory and data-flow map** describing:
 
-| Trường | Ý nghĩa | Ví dụ |
+| Field | Meaning | Example |
 | --- | --- | --- |
-| `sourceSystemId` | Hệ thống vận hành nguồn | `learning_service` |
-| `sourceOfTruth` | Nơi có quyền sửa dữ liệu gốc | `grades_db` |
-| `dataClass` | Nhóm dữ liệu | Điểm, tiến độ, tài khoản, ticket |
-| `sourcePurposeId` | Mục đích hiện tại | `course_delivery` |
-| `analysisPurposeId` | Mục đích phân tích đề xuất | `learning_quality_metrics` |
-| `subjectGroups` | Nhóm người liên quan | Học viên, trẻ em khi có |
-| `identifiers` | Khóa liên kết | `studentId`, `tenantId` |
-| `authorizedRecipients` | Consumer/vai trò đã duyệt | BI service, nhóm học vụ |
-| `dataPath` | Đường truyền và bản sao | DB → outbox → ETL → warehouse |
-| `retentionRuleRef` | Quy tắc vòng đời | Theo mục đích và điều kiện |
-| `rightsMechanism` | Tìm, sửa, hạn chế, xóa | Subject mapping + reconciliation |
-| `policyOwner` | Người phê duyệt/duy trì | Data owner + privacy review |
-| `lastVerifiedAt` | Lần đối soát kiến trúc | Timestamp có nguồn |
+| `sourceSystemId` | Operational source system | `learning_service` |
+| `sourceOfTruth` | Authoritative place allowed to edit source data | `grades_db` |
+| `dataClass` | Data category | Scores, progress, account, tickets |
+| `sourcePurposeId` | Current purpose | `course_delivery` |
+| `analysisPurposeId` | Proposed analytical purpose | `learning_quality_metrics` |
+| `subjectGroups` | Relevant groups of people | Learners, children where applicable |
+| `identifiers` | Linking keys | `studentId`, `tenantId` |
+| `authorizedRecipients` | Approved consumers/roles | BI service, academic team |
+| `dataPath` | Transmission path and copies | DB → outbox → ETL → warehouse |
+| `retentionRuleRef` | Lifecycle rule | By purpose and conditions |
+| `rightsMechanism` | Locate, rectify, restrict, erase | Subject mapping + reconciliation |
+| `policyOwner` | Approver/maintainer | Data owner + privacy review |
+| `lastVerifiedAt` | Last architecture reconciliation | Sourced timestamp |
 
-Bản đồ nên gồm **cache, index, log, dead-letter queue, data export, notebook, model feature và backup**, không chỉ những bảng SQL được vẽ trong sơ đồ kiến trúc chính.
+The map should include **caches, indexes, logs, dead-letter queues, data exports, notebooks, model features, and backups**, not only the SQL tables drawn in the main architecture diagram.
 
-### 6.1. Phải ghi cả *purpose delta*
+### 6.1. Must Record *Purpose Delta* Too
 
-Ví dụ dữ liệu điểm được thu để vận hành và cấp chứng chỉ. Nếu Data Team đề xuất phân tích xem khóa nào có tỷ lệ trượt cao, cần đánh giá phân tích chất lượng ở mức cần thiết. Nếu Marketing đề xuất dùng điểm từng người để quyết định quảng cáo khóa “dành cho người học yếu”, đó là **một mục đích và tác động khác**, không tự được phép chỉ vì cùng dùng trường `score`.
+For instance, grade data is collected for operations and issuing certificates. If the Data Team proposes analyzing which courses have high failure rates, quality analysis must be assessed at the necessary level. If Marketing proposes using individual grades to target ads for courses “for struggling learners,” that is a **different purpose and impact**, not automatically allowed just because both use the `score` field.
 
-## 7. Bước 2: phân loại mục đích phân tích
+## 7. Step 2: Classify Analytical Purposes
 
-Không nên gộp mọi việc vào mã `analytics`.
+Do not lump everything under an `analytics` code.
 
-| Purpose ID minh họa | Câu hỏi nghiệp vụ | Dữ liệu tối thiểu có thể cân nhắc | Dạng đầu ra |
+| Illustrative Purpose ID | Business question | Minimal data to consider | Output format |
 | --- | --- | --- | --- |
-| `course_quality_aggregate` | Bài nào nhiều người chưa hoàn thành? | Course ID, lesson ID, trạng thái, kỳ | Thống kê có ngưỡng bảo vệ |
-| `service_reliability_metrics` | Tỷ lệ lỗi khi nộp bài? | Mã lỗi, thời gian, loại phiên | Metric tổng hợp |
-| `student_progress_support` | Ai cần được hỗ trợ học tập? | ID theo lớp, tiến độ phù hợp | Danh sách người cần hỗ trợ có phân quyền |
-| `fraud_security_monitoring` | Có hành vi bất thường? | Log và tín hiệu cần thiết | Cảnh báo theo quy trình an ninh |
-| `product_experiment_metrics` | Một thay đổi giao diện có cải thiện hiệu quả? | Event mục tiêu, nhóm thử và thời điểm | Metric giảm định danh |
-| `personalized_recommendation` | Nên gợi ý khóa gì cho một người? | Tập feature được đánh giá | Gợi ý liên kết cá nhân |
-| `marketing_segmentation` | Nhóm nào được nhắm quảng cáo? | Điều kiện/phạm vi tiếp thị riêng nếu hợp lệ | Phân khúc, có rủi ro hồ sơ hóa |
-| `research_statistical_study` | Có xu hướng nào phục vụ nghiên cứu? | Dataset và biện pháp bảo vệ theo nghiên cứu | Thống kê hoặc nghiên cứu theo điều kiện |
+| `course_quality_aggregate` | Which lessons have many incomplete learners? | Course ID, lesson ID, status, period | Statistics with protection thresholds |
+| `service_reliability_metrics` | What is the submission error rate? | Error code, timestamp, session type | Aggregated metrics |
+| `student_progress_support` | Who needs learning support? | Class-scoped ID, appropriate progress | Authorized support list |
+| `fraud_security_monitoring` | Are there anomalous behaviors? | Necessary logs and signals | Alerts per security workflow |
+| `product_experiment_metrics` | Did a UI change improve effectiveness? | Target event, experiment group, timestamp | Reduced-identifiability metrics |
+| `personalized_recommendation` | Which courses should be suggested to a person? | Assessed feature set | Person-linked recommendations |
+| `marketing_segmentation` | Which cohort should be targeted with ads? | Separate marketing conditions/scope if valid | Segments, with profiling risks |
+| `research_statistical_study` | What trends serve research? | Research dataset and safeguards | Statistics or study under conditions |
 
-Việc đặt tên mục đích **không tạo căn cứ xử lý**. Trước khi cấp dữ liệu cần xác định điều kiện pháp lý, tính tương thích khi áp dụng, tính cần thiết, thông báo và quyền. Nếu không có đủ điều kiện cho mục đích tiếp thị, **không cấp nguồn chỉ vì analyst dùng tên dataset “quality_metrics”**.
+Naming a purpose **does not create a processing basis**. Before granting data, determine legal conditions, compatibility where applicable, necessity, notices, and rights. If marketing conditions are lacking, **do not grant the source merely because the analyst names the dataset “quality_metrics.”**
 
-## 8. Bước 3: chọn mức dữ liệu thấp nhất còn đáp ứng nhu cầu
+## 8. Step 3: Choose the Lowest Data Level That Meets the Need
 
-Có thể xem thứ tự ưu tiên từ ít liên kết cá nhân đến nhiều hơn:
+Consider a priority order from least to most person-linked:
 
-1. **Chỉ số tổng hợp không gắn người** với ngưỡng nhóm và bảo vệ truy vấn phù hợp.
-2. **Dataset đã giảm định danh** nhưng còn liên kết trong giới hạn, dùng cho mục đích cụ thể.
-3. **Pseudonymous row-level data** cần cho phân tích theo chuỗi, vẫn phải quản lý như dữ liệu cá nhân khi có thể liên kết.
-4. **Row-level có ID cá nhân/nhạy cảm**, chỉ khi nhu cầu đã được chứng minh và đủ điều kiện.
-5. **Full operational replica**, thường là lựa chọn rủi ro cao, đòi chứng minh sự cần thiết đặc biệt; không phải mặc định.
+1. **Unlinked aggregated metrics** with appropriate group thresholds and query protections.
+2. **Reduced-identifiability datasets** that remain linkable only within strict limits for a specific purpose.
+3. **Pseudonymous row-level data** needed for longitudinal analysis, still governed as personal data when linkable.
+4. **Row-level data with personal/sensitive IDs**, only when necessity is proven and conditions are met.
+5. **Full operational replica**, typically a high-risk option requiring special justification of necessity; never the default.
 
-### 8.1. Ví dụ thay dữ liệu bằng metric
+### 8.1. Example: Replacing Raw Data with Metrics
 
-Yêu cầu nghiệp vụ: “Tỷ lệ hoàn thành khóa C trong tháng 11 là bao nhiêu?”
+Business request: “What was the completion rate of Course C in November?”
 
-**Cách rủi ro cao:** xuất tất cả `student_id, full_name, email, score, submission_text, completion_timestamp` cho nhà phân tích, rồi họ tự đếm.
+**High-risk approach:** export all `student_id, full_name, email, score, submission_text, completion_timestamp` to the analyst, and let them count manually.
 
-**Cách giảm:** tính số người đủ điều kiện và số hoàn thành trong lớp/trình tính đã phân quyền; chỉ công bố kết quả nhóm đáp ứng ngưỡng bảo vệ thích hợp. Nếu còn nguy cơ suy ra cá nhân vì nhóm rất nhỏ hoặc truy vấn chồng nhau, phải áp dụng kiểm soát bổ sung.
+**Minimized approach:** compute the count of eligible learners and completions inside an authorized class/calculator; publish only group results meeting appropriate protection thresholds. If individual inference risk remains due to very small cohorts or overlapping queries, apply additional controls.
 
-**Khác biệt quan trọng:** một dataset “chỉ có course ID và count” vẫn có thể bị suy đoán khi lớp chỉ có một học viên hoặc người xem biết chính xác ai thuộc nhóm. Không được lấy việc bỏ email làm bằng chứng chắc chắn đã ẩn danh.
+**Critical distinction:** a dataset with “only course ID and count” can still leak information if a class has only one learner or the viewer knows exactly who belongs to the cohort. Removing emails cannot be taken as definitive proof of anonymization.
 
-## 9. Các mức phân tách kiến trúc
+## 9. Architectural Separation Levels
 
-| Mô hình | Khả năng bảo vệ | Rủi ro/giới hạn |
+| Pattern | Protection capability | Risks/limitations |
 | --- | --- | --- |
-| Cùng DB, các view theo role | Dễ bắt đầu, có kiểm soát mức logic | Owner/DB admin vẫn có thể đọc nhiều; dễ join |
-| Schema vận hành và schema analytics riêng | Tách quyền đọc/ghi, version và retention | Vẫn chung hạ tầng; cross-schema permissions cần kiểm soát |
-| Warehouse tài khoản/schema riêng | Dễ áp least privilege, data contract | Nếu copy full raw và quyền rộng, privacy không cải thiện |
-| Datamart theo purpose | Cấp đúng trường cho từng use case | Nhiều datamart làm phát sinh nhiều bản sao/retention |
-| Aggregate-only service | Hạn chế dữ liệu gắn cá nhân cho báo cáo | Không đáp ứng mọi bài toán row-level; cần chống suy ra người |
-| Tách compute + secure enclave/sandbox | Cách ly workload nhạy cảm | Tốn chi phí, vẫn cần lawful purpose và evidence |
-| Federated query/analysis in place | Tránh nhân bản dữ liệu khi phù hợp | Query runtime có thể vẫn đọc thừa, cần policy mạnh |
-| Privacy-preserving computation khác | Có thể giảm dữ liệu lộ tùy phương pháp | Không tự chứng minh ẩn danh, có giới hạn utility/rủi ro |
+| Same DB, role-based views | Easy to start, logical controls | Owners/DB admins may still read broadly; easy to join |
+| Separate operational and analytics schemas | Separates read/write, versioning, retention | Shared infrastructure; cross-schema permissions need control |
+| Separate account/schema warehouse | Easier to apply least privilege, data contracts | If copying full raw with broad rights, privacy does not improve |
+| Purpose-specific datamarts | Provides exact fields per use case | Multiple datamarts create more copies/retention tracking |
+| Aggregate-only service | Limits person-linked data for reports | Cannot solve all row-level tasks; must guard against inference |
+| Separate compute + secure enclave/sandbox | Isolates sensitive workloads | Higher cost; still needs lawful purpose and evidence |
+| Federated query / analysis in place | Avoids data duplication where appropriate | Runtime queries can still over-read; requires strong policies |
+| Other privacy-preserving computation | Can reduce exposed data depending on method | Does not automatically prove anonymity; utility/risk limits |
 
-Không có mẫu nào tốt cho mọi tổ chức. Câu hỏi đúng là **mức phân tách đủ để ngăn rủi ro cụ thể với nguồn lực, tính năng, pháp luật và khả năng vận hành của mình**.
+No single pattern fits every organization. The right question is **what level of separation suffices to prevent specific risks given our resources, features, laws, and operational capabilities**.
 
-### 9.1. Phân tách lưu trữ khác phân tách mục đích
+### 9.1. Storage Separation Differs from Purpose Separation
 
-Một công ty có thể có hai warehouse độc lập, nhưng analyst giữ token đọc cả hai và có thể kết hợp dữ liệu qua laptop. Để bảo vệ thật sự, cần kiểm soát:
+A company can have two independent warehouses, yet an analyst holds read tokens for both and can join the data on a laptop. True protection requires controlling:
 
-- Quyền theo mục đích, dataset, cột, hàng và tenant;
-- Truy cập export và notebook;
-- Khả năng join với mapping định danh;
-- Service account và credential;
-- Lưu tạm, file chia sẻ và báo cáo;
-- Mục đích downstream khi kết quả được chuyển sang sản phẩm/CRM;
-- Audit và kiểm thử các đường bypass.
+- Permissions by purpose, dataset, column, row, and tenant;
+- Export and notebook access;
+- Ability to join with identity mappings;
+- Service accounts and credentials;
+- Temporary storage, shared files, and reports;
+- Downstream purposes when results flow into products/CRM;
+- Audits and testing of bypass paths.
 
-## 10. Kiến trúc khuyến nghị: operational → governed analytics
+## 10. Recommended Architecture: Operational → Governed Analytics
 
 ```mermaid
 flowchart LR
-    U["Học viên"] --> OP["Operational APIs: Auth/Enrollment/Grades"]
+    U["Learner"] --> OP["Operational APIs: Auth/Enrollment/Grades"]
     OP --> OLTP[("Operational DB")]
-    OP --> OUT["Transactional Outbox có scope"]
-    OUT --> BUS["Event Bus topic hạn chế"]
+    OP --> OUT["Scoped Transactional Outbox"]
+    OUT --> BUS["Restricted Event Bus topic"]
     OLTP --> EX["Approved Extractor / CDC Filter"]
     BUS --> G{"Purpose + Schema + Identity Gate"}
     EX --> G
-    G -->|"Không đạt"| STOP["Dừng/quarantine hợp lệ"]
-    G -->|"Đạt"| Z1[("Restricted Landing Zone")]
+    G -->|"Fails"| STOP["Stop / valid quarantine"]
+    G -->|"Passes"| Z1[("Restricted Landing Zone")]
     Z1 --> Z2["Quality + Minimization"]
     Z2 --> Z3[("Purpose-specific Datamarts")]
     Z3 --> AGG["Aggregate reporting"]
     Z3 --> ROW["Authorized person-level analytics"]
-    Z3 -. "Đánh giá riêng" .-> AI["Feature/AI"]
+    Z3 -. "Separate assessment" .-> AI["Feature/AI"]
     OP --> RIGHTS["Rights Orchestrator"]
     RIGHTS --> Z1
     RIGHTS --> Z3
     RIGHTS --> AI
 ```
 
-**Giải thích:** hệ thống vận hành chịu trách nhiệm nguồn có thẩm quyền; data extraction chỉ chọn trường cần và đúng tenant; landing zone có hạn lưu/owner; các datamart tách mục đích; output bị kiểm soát. Rights orchestrator phải biết mọi nơi đã dùng dữ liệu để cập nhật khi có yêu cầu phù hợp.
+**Explanation:** the operational system serves as the authoritative source; data extraction selects only required fields and the right tenant; the landing zone has retention limits and an owner; datamarts are separated by purpose; outputs are controlled. The Rights orchestrator must know everywhere data was sent so it can update them when valid requests arrive.
 
-### 10.1. Không bắt đầu bằng `SELECT *`
+### 10.1. Do Not Start with `SELECT *`
 
-Một kiến trúc `CDC → raw_lake → mọi consumer` thường được chọn vì “sau này dùng đến”. Nếu chưa xác định mục đích và giới hạn, nó tạo một kho kết hợp dữ liệu cực rộng. Nên ưu tiên **data contract cho từng nhóm trường và mục đích**, không phụ thuộc tên bảng hoặc auto-discovery không có gate.
+A `CDC → raw_lake → every consumer` architecture is often chosen “for future use.” Without defined purposes and boundaries, it builds an expansive data-joining store. Prefer **per-field-group and per-purpose data contracts**, rather than relying on table names or ungated auto-discovery.
 
-## 11. Data lake/lakehouse nên có các vùng với quyền khác nhau
+## 11. Data Lakes/Lakehouses Need Zones with Distinct Permissions
 
-| Vùng | Mục đích | Dữ liệu có thể có | Kiểm soát |
+| Zone | Purpose | Data allowed | Controls |
 | --- | --- | --- | --- |
-| `restricted_landing` | Kiểm tra dữ liệu được phép nhận | Chỉ payload có scope cần thiết | ACL hẹp, TTL, không cho analyst tự do đọc |
-| `validated_core` | Chuẩn hóa dữ liệu đúng nguồn và chất lượng | ID theo scope, field whitelist | Lineage, quality, version và retention |
-| `purpose_marts` | Dataset cho từng mục đích được duyệt | Chỉ trường/kỳ/tenant phù hợp | ABAC/RLS/column masking, account riêng |
-| `aggregate_publication` | Metric ít liên kết đến cá nhân | Group metrics với guardrail | Small-group suppression, query review |
-| `restricted_personal_analytics` | Phân tích theo cá nhân được phép | Pseudonymous hoặc identifiable khi cần | Quyền tạm, purpose, hạn export |
-| `sandbox_experiments` | Thử nghiệm/đánh giá mô hình | Dữ liệu tổng hợp/giả lập ưu tiên | No production export mặc định, TTL |
-| `published_reports` | Báo cáo đến người được phép | Chỉ output đã kiểm tra | Nhóm người nhận, thời hạn và version |
+| `restricted_landing` | Validate permitted incoming data | Only scoped payloads needed | Narrow ACLs, TTL, no free analyst reading |
+| `validated_core` | Standardize data from proper source and quality | Scoped IDs, field allowlist | Lineage, quality, versioning, and retention |
+| `purpose_marts` | Datasets for each approved purpose | Only appropriate fields/periods/tenants | ABAC/RLS/column masking, separate accounts |
+| `aggregate_publication` | Metrics with minimal individual linkability | Group metrics with guardrails | Small-group suppression, query review |
+| `restricted_personal_analytics` | Permitted person-level analysis | Pseudonymous or identifiable when needed | Temporary access, purpose, export limits |
+| `sandbox_experiments` | Model experimentation/evaluation | Synthetic/fake data preferred | No production export by default, TTL |
+| `published_reports` | Reports for authorized recipients | Verified outputs only | Recipient groups, expiry, and versioning |
 
-Đừng cho rằng “raw zone” có thể nhận mọi dữ liệu rồi mới được phép đánh giá. **Bản thân việc copy vào raw cũng là một hoạt động xử lý**, cần điều kiện, dữ liệu và retention phù hợp từ trước.
+Do not assume a “raw zone” can ingest everything and be evaluated later. **The act of copying into raw is itself a processing activity**, requiring appropriate conditions, data limits, and retention upfront.
 
-## 12. Lọc dữ liệu ngay ở điểm xuất: *select before replicate*
+## 12. Filter Data at the Point of Extraction: *Select Before Replicate*
 
-Bài toán: làm dashboard số người hoàn thành theo khóa.
+Problem: build a dashboard of course completions.
 
-**Phản mẫu:**
+**Anti-pattern:**
 
 ```sql
--- Không sử dụng như cách mặc định cho dữ liệu phân tích.
+-- Do not use as the default approach for analytical data.
 CREATE TABLE analytics_raw_students AS
 SELECT * FROM operational.students;
 ```
 
-Cách này xuất mọi trường hiện tại và tự động mang theo các trường mới sau mỗi migration nếu CDC tương tự được bật. Thay vào đó, thiết kế truy vấn/ETL được duyệt:
+This exports every existing column and automatically carries along new columns after every migration if similar CDC is enabled. Instead, design an approved query/ETL:
 
 ```sql
--- Ví dụ minh họa, dựa trên nguồn đã có quyền và purpose hợp lệ.
+-- Illustrative example, based on an authorized source and valid purpose.
 SELECT
     e.tenant_id,
     e.course_id,
@@ -283,95 +283,95 @@ GROUP BY
     DATE_TRUNC('week', e.completed_at);
 ```
 
-**Lưu ý:** ví dụ đếm enrollment, **không đếm số người duy nhất** nếu một người có thể ghi danh lại. Nếu metric phải là số người, cần thiết kế logic loại trùng phù hợp trong vùng có quyền rồi chỉ xuất kết quả. Các biến tenant và khoảng thời gian phải đến từ backend/plan đã phê duyệt; query không tự xác định căn cứ xử lý.
+**Note:** the example counts enrollments, **not unique individuals** if a person can re-enroll. If the metric must count unique people, design appropriate deduplication logic inside the authorized zone and export only the result. Tenant and time-window parameters must come from an approved backend/plan; queries do not establish their own processing basis.
 
-### 12.1. “Giảm trường” không đủ nếu xuất sai mục đích
+### 12.1. “Field Reduction” Is Not Enough If Exported for the Wrong Purpose
 
-Một dataset chỉ có `student_id, completion_status` vẫn có thể dùng cho nhắm quảng cáo theo điểm. Cần kiểm soát **consumer, mục đích downstream và quyền kết hợp**, không chỉ số lượng cột.
+A dataset containing only `student_id, completion_status` can still be used for grade-based ad targeting. **Consumers, downstream purposes, and joining permissions** must be controlled, not just column counts.
 
-## 13. Pseudonymization: hữu ích nhưng không phải ẩn danh
+## 13. Pseudonymization: Useful, Not Anonymous
 
-Có thể thay `student_id` bằng mã scope-specific để giảm tiếp xúc ở datamart. Nhưng dữ liệu vẫn có thể liên kết với người nhờ bảng ánh xạ, khóa liên kết, dữ liệu bổ trợ hoặc cấu trúc hành vi.
+`student_id` can be replaced with a scope-specific code to reduce exposure in datamarts. Yet data can still link back to a person via mapping tables, linking keys, auxiliary data, or behavioral patterns.
 
-| Kỹ thuật | Giảm rủi ro thế nào | Không nên suy ra |
+| Technique | How it reduces risk | What not to infer |
 | --- | --- | --- |
-| Opaque random ID | Không chứa email trực tiếp | Không thể liên kết nếu mapping còn |
-| HMAC với khóa bí mật và context | Khó đoán ID từ email nếu quản trị đúng | Hoàn toàn ẩn danh; cùng scope vẫn liên kết |
-| Salted hash | Giảm đoán trực tiếp trong vài bối cảnh | Email đã mã hóa băm tự hết tính cá nhân |
-| Bucket hóa tuổi/điểm | Giảm chi tiết | Không còn khả năng tái nhận diện |
-| Tổng hợp có ngưỡng nhóm | Giảm suy ra người qua một kết quả | An toàn trước mọi chuỗi truy vấn |
-| Differential privacy được thiết kế phù hợp | Có thể giới hạn tiết lộ thống kê theo mô hình | Không cần phân tích mục đích, epsilon, ngân sách riêng tư |
-| Synthetic data | Tránh dùng trực tiếp hồ sơ thật khi được tạo/đánh giá đúng | Mọi tập tổng hợp chắc chắn không ghi nhớ dữ liệu thật |
+| Opaque random ID | Contains no direct email | Unlinkable while mapping exists |
+| HMAC with secret key and context | Hard to guess ID from email if governed well | Completely anonymous; linkable within same scope |
+| Salted hash | Reduces direct guessing in some contexts | Hashed email stops being personal data |
+| Age/score bucketing | Reduces granularity | Zero re-identification risk |
+| Group-threshold aggregation | Reduces inferring a person from one result | Safe against every query sequence |
+| Properly designed differential privacy | Can bound statistical disclosure per model | Eliminates need to analyze purpose, epsilon, privacy budget |
+| Synthetic data | Avoids direct use of real profiles when built/evaluated properly | Any synthetic set guaranteed not to memorize real data |
 
-### 13.1. Tách ánh xạ định danh khỏi datamart
+### 13.1. Separate Identity Crosswalks from Datamarts
 
 ```mermaid
 flowchart LR
     ID[("Identity Service: student_id")] --> M["Scoped Token Service"]
-    M --> X[("Crosswalk: quyền hẹp + audit")]
+    M --> X[("Crosswalk: narrow access + audit")]
     M --> P["Analytics subject token per purpose/tenant"]
     P --> D[("Datamart: token + metrics")]
-    D --> BI["Biểu đồ đã duyệt"]
+    D --> BI["Approved charts"]
     X --> R["Rights lookup / correction / erasure"]
     R --> D
 ```
 
-Mục tiêu là **nhóm phân tích không có quyền đọc crosswalk mặc định**. Nhưng người xử lý DSAR có thẩm quyền vẫn cần cơ chế tìm các bản ghi liên quan để sửa/xóa khi áp dụng. “Xóa mapping để không ai tìm lại được” có thể phá cơ chế quyền mà không chắc làm dữ liệu ẩn danh thực chất.
+The goal is that **analytics teams lack default read access to the crosswalk**. Yet authorized DSAR handlers still need a mechanism to locate relevant records for rectification/erasure where applicable. “Deleting the mapping so nobody can find records again” can break rights fulfillment without truly anonymizing the data.
 
-### 13.2. Scope token theo mục đích
+### 13.2. Scope Tokens by Purpose
 
-Nếu một token ổn định được dùng cho báo cáo học tập, tiếp thị, nhân sự và chống gian lận, tổ chức vô tình tạo **global correlator**. Khi có thể, chọn token theo **tenant và mục đích**, kiểm soát rekey/reidentification. Nếu cần nối hai nguồn, phải có review rõ thay vì dùng một mã toàn cầu để nối vô điều kiện.
+If one stable token is used across learning reports, marketing, HR, and anti-fraud, the organization inadvertently creates a **global correlator**. Where feasible, generate tokens per **tenant and purpose**, and control rekeying/re-identification. If two sources must be joined, require explicit review rather than using one global ID to join unconditionally.
 
-## 14. Tổng hợp và nguy cơ tiết lộ từ nhóm nhỏ
+## 14. Aggregation and Small-Group Disclosure Risks
 
-Một báo cáo “trung bình điểm ở nhóm có một người” gần như tiết lộ điểm cá nhân. Ngay cả nhóm có vài người cũng có thể suy ra điểm nếu người xem biết những người khác.
+A report showing “average score in a one-person cohort” virtually reveals that person's score. Even a group of a few people can have scores inferred if the viewer knows the others.
 
-Các kỹ thuật cần cân nhắc:
+Techniques to consider:
 
-- Chỉ công bố nhóm đủ lớn theo rủi ro và bối cảnh;
-- Gom khóa, kỳ hoặc địa bàn để tránh nhóm quá nhỏ;
-- Chặn drill-down sang hàng dữ liệu cá nhân nếu không có quyền/điều kiện phù hợp;
-- Hạn chế truy vấn lặp, lọc giao nhau hoặc **differencing attack**;
-- Với thống kê nhạy cảm/khối lượng lớn, cân nhắc differential privacy có đánh giá utility và ngân sách;
-- Kiểm tra dimension và linkability trước khi đưa bảng ra người nhận;
-- Tránh các giá trị “không công bố” có thể suy luận bằng phép trừ từ tổng.
+- Publish only groups large enough relative to risk and context;
+- Merge courses, periods, or regions to avoid tiny cells;
+- Block drill-down to individual data rows without appropriate permission/conditions;
+- Restrict repeated queries, intersecting filters, or **differencing attacks**;
+- For sensitive/high-volume statistics, consider differential privacy with utility and budget evaluation;
+- Check dimensions and linkability before releasing tables to recipients;
+- Avoid “suppressed” values that can be deduced by subtracting from totals.
 
-### 14.1. Ví dụ phép suy đoán qua hai báo cáo
+### 14.1. Example of Inference Across Two Reports
 
-Báo cáo A: “Lớp X có 20 học viên, điểm trung bình 8,0.” Báo cáo B: “Lớp X không tính học viên Y có 19 học viên, điểm trung bình 8,1.” Một người có thể suy ra gần đúng điểm Y từ hiệu hai tổng, dù dashboard không hiện email hoặc điểm từng người.
+Report A: “Class X has 20 learners, average score 8.0.” Report B: “Class X excluding learner Y has 19 learners, average score 8.1.” Someone can deduce Y's approximate score from the difference of the two totals, even though neither dashboard displays emails or individual scores.
 
-**Kích thước nhóm tối thiểu không phải phép chứng minh an toàn tuyệt đối.** Cần xem tập truy vấn, điều người xem biết và mức tác động nếu suy ra thông tin.
+**Minimum group size is not an absolute proof of safety.** Evaluate query sets, what the viewer already knows, and the potential impact of inference.
 
-## 15. Kiểm soát quyền: role, attribute, purpose và tenant
+## 15. Access Controls: Role, Attribute, Purpose, and Tenant
 
-RBAC (*role-based access control*) có thể trả lời “ai là analyst”; nhưng chưa đủ để quyết định “analyst này được xem dữ liệu này **cho mục đích nào và tenant nào**”.
+RBAC (*role-based access control*) answers “who is an analyst”; it is insufficient to decide “which data may this analyst view **for which purpose and which tenant**.”
 
-Một policy có thể dựa trên:
+A policy can evaluate:
 
-- `principalRole`: chức danh và nhiệm vụ;
-- `approvedPurposeId`: mục đích đã được đánh giá;
-- `datasetClass`: mức nhạy cảm và loại dữ liệu;
-- `tenantScope`: phân vùng tổ chức/lớp;
-- `allowedColumns`, `allowedRows`: giới hạn trường/bản ghi;
-- `approvalRef`: phê duyệt hoặc ticket công việc;
-- `accessExpiry`: quyền tạm theo phiên;
-- `outputPolicy`: có được export, publish hoặc join hay không;
-- `legalConditionRef` và trạng thái quyền/consent khi liên quan.
+- `principalRole`: job function and task;
+- `approvedPurposeId`: evaluated purpose;
+- `datasetClass`: sensitivity level and data type;
+- `tenantScope`: organization/class partition;
+- `allowedColumns`, `allowedRows`: field/record limits;
+- `approvalRef`: approval or work ticket;
+- `accessExpiry`: session-bound temporary access;
+- `outputPolicy`: whether export, publishing, or joining is allowed;
+- `legalConditionRef` and rights/consent status where relevant.
 
-**Purpose phải đến từ backend và cơ chế phân quyền tin cậy.** Không chấp nhận người gọi gắn `purposeId="research"` trong HTTP header rồi được đọc mọi dữ liệu.
+**Purpose must come from a trusted backend and authorization mechanism.** Never accept a caller passing `purposeId="research"` in an HTTP header and grant broad read access.
 
-### 15.1. Ranh giới quyền trên nền tảng học nhiều tenant
+### 15.1. Permission Boundaries in a Multi-Tenant Learning Platform
 
-Giảng viên lớp A được xem điểm trong lớp A để đánh giá học tập **không có nghĩa** được mở dashboard của lớp B. Một analyst của trường X có thể xem tỷ lệ hoàn thành của trường X theo thỏa thuận; **không được dùng cùng account để join điểm toàn bộ các trường**.
+An instructor for Class A permitted to view Class A's grades for academic assessment **is not permitted** to open Class B's dashboard. An analyst for School X may view completion rates for School X per agreement; **they must not use the same account to join grades across all schools**.
 
-Không đánh đồng một mã học viên duy nhất toàn cầu với quyền truy cập toàn cục.
+Do not equate a globally unique learner ID with global access permission.
 
-## 16. Ví dụ PostgreSQL: RLS bảo vệ tenant nhưng không tạo lawful purpose
+## 16. PostgreSQL Example: RLS Protects Tenants, Does Not Create a Lawful Purpose
 
-Giả định một datamart có các cột: `tenant_id, analytics_subject_id, course_id, completion_percent`. Kỹ sư có thể sử dụng PostgreSQL Row-Level Security như một lớp:
+Assume a datamart has columns: `tenant_id, analytics_subject_id, course_id, completion_percent`. Engineers can use PostgreSQL Row-Level Security as one layer:
 
 ```sql
--- Ví dụ minh họa: yêu cầu DB role thường không được BYPASSRLS.
+-- Illustrative example: requires a standard DB role without BYPASSRLS.
 ALTER TABLE analytics.course_progress ENABLE ROW LEVEL SECURITY;
 ALTER TABLE analytics.course_progress FORCE ROW LEVEL SECURITY;
 
@@ -390,19 +390,19 @@ GRANT SELECT (
 ) ON analytics.course_progress TO analytics_reader;
 ```
 
-**Giới hạn quan trọng:**
+**Critical limitations:**
 
-- `app.authorized_tenant_id` chỉ an toàn khi giá trị được set bằng **ngữ cảnh xác thực đáng tin** và role ứng dụng không tự thay tenant tùy ý. Một custom GUC có thể được set trong session; production cần kiểm soát cách gán, role, session pooling và đường bypass.
-- Owner, superuser hoặc role có `BYPASSRLS` có thể có quyền khác; cần cấu hình/quy trình kiểm soát thực tế.
-- RLS trên một bảng không bảo vệ file export, search index, cache, BI extract hoặc vendor.
-- Một chính sách theo tenant không kiểm tra purpose. Với dữ liệu chỉ được dùng cho một mục đích, còn cần dataset/role/service authorization và policy tại điểm truy cập.
-- Một người có thể được phép thấy aggregate nhưng không được thấy phân tích cấp cá nhân; hai mức output cần tách thêm.
+- `app.authorized_tenant_id` is only safe when set from a **trusted authentication context** and the application role cannot arbitrarily alter the tenant. A custom GUC can be set within a session; production must control assignment, roles, connection pooling, and bypass paths.
+- Owners, superusers, or roles with `BYPASSRLS` may have different capabilities; actual configuration and operational controls are required.
+- RLS on one table does not protect file exports, search indexes, caches, BI extracts, or vendors.
+- A tenant-based policy does not check purpose. For single-purpose data, dataset/role/service authorization and access-point policies are still required.
+- Someone may be permitted to see aggregates but not person-level analysis; those two output levels must be separated further.
 
-Ví dụ nhằm minh họa **một lớp bảo vệ**, không phải recipe production hoàn chỉnh.
+The example illustrates **one protective layer**, not a complete production recipe.
 
-## 17. Data contract giữa vận hành và phân tích
+## 17. Data Contracts Between Operational and Analytical Teams
 
-Thay vì “đội BI cần quyền đọc database”, hãy ký một **hợp đồng dữ liệu có owner và version**.
+Instead of “the BI team needs DB read access,” sign a **data contract with an owner and version**.
 
 ```yaml
 contractId: learning-quality-aggregate-v3
@@ -449,15 +449,15 @@ changeTriggers:
   - identity_resolution_change
 ```
 
-Đây là mẫu giáo dục. `reviewStatus` do server/process quản trị cung cấp, không phải flag client tự đặt để hợp thức hóa hoạt động. Quyền và dữ liệu thật phải được test ở producer, event, warehouse và output.
+This is an educational sample. `reviewStatus` is supplied by the governance server/process, not a client-set flag to legitimize an activity. Permissions and actual data must be tested at the producer, event, warehouse, and output layers.
 
-## 18. CDC, event bus và ETL: không phát tán dữ liệu thừa
+## 18. CDC, Event Buses, and ETL: Do Not Broadcast Excess Data
 
-**Change Data Capture (CDC)** hoặc event streaming hữu ích để cấp dữ liệu phân tích, nhưng pipeline “phản chiếu mọi thay đổi của bảng vận hành” dễ sao chép các trường không cần.
+**Change Data Capture (CDC)** or event streaming is useful for feeding analytics, but pipelines that “mirror every operational table change” easily copy unneeded fields.
 
-### 18.1. Event schema được giảm
+### 18.1. Minimized Event Schema
 
-**Phản mẫu:**
+**Anti-pattern:**
 
 ```json
 {
@@ -465,14 +465,14 @@ changeTriggers:
   "studentId": "STUDENT-123",
   "studentEmail": "example@sample.test",
   "fullName": "Nguoi Hoc Demo",
-  "supportCaseText": "noi dung rieng tu",
+  "supportCaseText": "private content",
   "courseId": "C-12",
   "score": 85,
   "eventAt": "2026-11-20T10:00:00Z"
 }
 ```
 
-**Ví dụ gần mục đích hơn:**
+**More purpose-aligned example:**
 
 ```json
 {
@@ -487,20 +487,20 @@ changeTriggers:
 }
 ```
 
-Bản sau giúp phân tích xu hướng số sự kiện nhưng **không tự đếm số học viên duy nhất**, và có thể còn rủi ro suy luận trong lớp nhỏ. Nếu thực sự cần đếm người duy nhất, nên tạo phép đếm trong vùng có quyền hoặc dùng khóa giả danh theo scope đã đánh giá. Không tự thêm `studentId` vào mọi event “để tiện”.
+The second version supports analyzing event-count trends, though it **cannot count unique learners**, and inference risks may remain in small classes. If unique-person counts are genuinely needed, compute the count inside an authorized zone or use a scoped pseudonymous key after assessment. Do not automatically add `studentId` to every event “for convenience.”
 
-### 18.2. Chọn sink ngay từ điểm xuất
+### 18.2. Control Sinks from the Extraction Point
 
 ```text
 Operational source:
-  - nghiệp vụ, quyền và tính chính xác theo bản ghi
+  - business logic, permissions, and record-level accuracy
 
 Approved extractor:
   - schema allowlist, purpose, tenant, legal/notice review
-  - giảm cột và độ định danh khi có thể
+  - reduce columns and identifiability where possible
 
 Event/ETL:
-  - ACL theo consumer, TTL/DLQ, dedupe, version, replay policy
+  - per-consumer ACLs, TTL/DLQ, dedupe, versioning, replay policy
 
 Purpose-specific datamart:
   - access controls, lineage, retention, rights propagation
@@ -509,85 +509,85 @@ Reports:
   - aggregate guardrails / restricted personal-level output
 ```
 
-**Topic được mã hóa không thay thế purpose review.** Producer có thể phát sự kiện đúng, nhưng một consumer tiếp thị đọc lại toàn bộ lịch sử sẽ tạo mục đích mới ngoài phạm vi.
+**An encrypted topic does not replace purpose review.** A producer might emit clean events, yet a marketing consumer replaying the entire history creates an out-of-scope new purpose.
 
-## 19. Xử lý dữ liệu cũ khi thêm mục đích phân tích mới
+## 19. Handling Historical Data When Adding a New Analytical Purpose
 
-Một tình huống khó: doanh nghiệp có mười năm dữ liệu vận hành và muốn huấn luyện mô hình dự báo hoàn thành khóa. Việc dữ liệu vẫn còn trong DB không có nghĩa mọi bản ghi được phép dùng tiếp.
+A tough scenario: an enterprise has ten years of operational data and wants to train a course-completion forecasting model. The fact that data remains in the DB does not mean every record may be reused.
 
-Cần đánh giá:
+Assess:
 
-1. **Nguồn thu và thông báo ban đầu:** dữ liệu được thu trong bối cảnh nào?
-2. **Mục đích mới:** có tương thích với mục đích cũ không trong luật áp dụng, hoặc cần điều kiện mới?
-3. **Loại dữ liệu:** có chứa điểm nhạy cảm, dữ liệu trẻ em, ticket, sức khỏe hoặc người thứ ba không?
-4. **Tính cần thiết:** có thể dùng số liệu tổng hợp, giả lập, ít năm hơn hoặc ít cột hơn?
-5. **Tình trạng quyền:** có yêu cầu hạn chế, phản đối, xóa hoặc rút đồng ý liên quan không?
-6. **Bên xử lý/địa lý:** có vendor, cloud hoặc chuyển dữ liệu mới?
-7. **Retention:** dữ liệu gốc và feature có còn được phép giữ?
-8. **Tác động tới con người:** mô hình dùng hỗ trợ hay quyết định ảnh hưởng quyền lợi?
-9. **Minh bạch:** lời giải thích đang công bố có phản ánh hoạt động không?
-10. **Bằng chứng:** quyết định, owner, đánh giá tác động và kiểm thử có ghi lại không?
+1. **Collection source and original notice:** in what context was the data collected?
+2. **New purpose:** is it compatible with the old purpose under applicable law, or are new conditions required?
+3. **Data categories:** does it contain sensitive scores, children's data, tickets, health info, or third parties?
+4. **Necessity:** can aggregated metrics, synthetic data, fewer years, or fewer columns suffice?
+5. **Rights status:** are there related restriction, objection, erasure, or consent-withdrawal requests?
+6. **Processors/geography:** are there new vendors, clouds, or data transfers?
+7. **Retention:** are the source data and features still permitted to be kept?
+8. **Human impact:** is the model assistive or making decisions affecting rights and opportunities?
+9. **Transparency:** do published explanations reflect the activity?
+10. **Evidence:** are decisions, owners, impact assessments, and tests recorded?
 
-Không dùng “data already exists” làm câu trả lời cho bất kỳ câu hỏi nào ở trên.
+Never answer any of the above with “the data already exists.”
 
-### 19.1. Nhắc về phân tích thống kê và nghiên cứu
+### 19.1. Reminder on Statistical Analysis and Research
 
-Trong GDPR có quy định cụ thể về xử lý tiếp cho thống kê/nghiên cứu cùng biện pháp bảo vệ khi các điều kiện liên quan được đáp ứng; **đó không phải quyền miễn mọi nghĩa vụ**. Với Việt Nam phải xem Điều 11 và những quy định tương ứng, không sao chép ngoại lệ hoặc căn cứ của EU sang mọi hoạt động trong nước.
+Under GDPR, specific rules govern further processing for statistics/research alongside safeguards when relevant conditions are met; **it is not a waiver of all obligations**. For Vietnam, examine Article 11 and corresponding provisions rather than copying EU exceptions or bases into every domestic operation.
 
-## 20. Đồng ý, phản đối và điều kiện xử lý khi tách mục đích
+## 20. Consent, Objection, and Processing Conditions When Separating Purposes
 
-Một màn hình “Cho phép đo chất lượng khóa học” không nhất thiết cho phép cả ba hoạt động:
+A screen saying “Allow course quality measurement” does not necessarily authorize all three activities:
 
-1. Đếm số lượt hoàn thành ở mức tổng hợp để cải thiện nội dung.
-2. Dự đoán năng lực học tập của từng cá nhân.
-3. Dùng kết quả học tập để phân khúc quảng cáo.
+1. Counting aggregated completions to improve content.
+2. Predicting individual learning capability.
+3. Using learning results for advertising segmentation.
 
-Ba hoạt động khác nhau về **mục đích, loại dữ liệu, độ định danh, hệ quả đối với cá nhân và có thể cả căn cứ/điều kiện pháp lý**. Bất kỳ hoạt động nào dựa trên consent phải đáp ứng yêu cầu đồng ý cụ thể theo luật áp dụng; hoạt động dùng căn cứ/ngoại lệ khác vẫn cần đánh giá và minh bạch thích hợp.
+The three activities differ in **purpose, data categories, identifiability, individual consequences, and potentially legal basis/conditions**. Any activity relying on consent must meet specific consent requirements under applicable law; activities using another basis/exception still require appropriate evaluation and transparency.
 
-### 20.1. Trạng thái tại điểm xuất và điểm dùng
+### 20.1. Status at Point of Extraction and Point of Use
 
 ```mermaid
 sequenceDiagram
-    participant U as Học viên
+    participant U as Learner
     participant P as Preference/Policy Service
     participant O as Operational Service
     participant E as ETL / Event Consumer
     participant W as Analytical Datamart
-    U->>P: Thay đổi lựa chọn thuộc mục đích A
-    P-->>O: Policy version + hiệu lực
-    P-->>E: Thay đổi trạng thái
-    E->>P: Kiểm tra quyền hiện hành trước khi xử lý
-    alt Đủ điều kiện cho purpose A
-        E->>W: Ghi trường và dòng đúng scope
-    else Không còn đủ điều kiện
-        E-->>W: Ngừng pipeline/mục đích A và xử lý dữ liệu cũ theo quy định
+    U->>P: Change choice for purpose A
+    P-->>O: Policy version + effective state
+    P-->>E: State change
+    E->>P: Check current permission before processing
+    alt Conditions met for purpose A
+        E->>W: Write scoped fields and rows
+    else Conditions no longer met
+        E-->>W: Stop pipeline/purpose A and handle old data per rules
     end
-    W-->>P: Kết quả đối soát trạng thái theo scope
+    W-->>P: Scoped status reconciliation result
 ```
 
-**Chỉ nhận sự kiện `ConsentChanged` không đủ** nếu pipeline không kiểm tra điều kiện có hiệu lực khi chạy, nhất là với queue chậm, retry và backfill. Nếu một hoạt động được phép xử lý theo căn cứ khác, rút consent cho mục đích A cũng **không phải lệnh xóa mọi dữ liệu** ở mục đích B; cần phân biệt phần nào chịu tác động.
+**Receiving a `ConsentChanged` event alone is insufficient** if the pipeline fails to check current active conditions at runtime, especially with slow queues, retries, and backfills. If another activity is permitted under a different basis, withdrawing consent for purpose A **is not a command to delete all data** in purpose B; distinguish which part is affected.
 
-### 20.2. Không trao quyết định pháp lý cho client
+### 20.2. Do Not Delegate Legal Decisions to the Client
 
-Một request có `purposeId="internal_analytics"` do frontend gửi không tự hợp lệ. Producer/ETL phải lấy **purpose được phê duyệt theo hoạt động, quyền thực tế của consumer và trạng thái chủ thể** từ nguồn tin cậy. Analytics Service không được đổi trường purpose trong payload để vượt giới hạn.
+A request with `purposeId="internal_analytics"` sent by the frontend is not automatically valid. Producers/ETL must retrieve **the approved purpose per activity, actual consumer permissions, and subject state** from trusted sources. Analytics Services must not alter the payload's purpose field to bypass limits.
 
-## 21. Quyền của chủ thể ở mô hình nhiều kho dữ liệu
+## 21. Data Subject Rights in a Multi-Store Architecture
 
-Khi dữ liệu vận hành và phân tích được tách, quyền của chủ thể không thể dừng ở hệ thống nguồn.
+When operational and analytical data are separated, data subject rights cannot stop at the source system.
 
-| Quyền/yêu cầu | Hệ thống vận hành | Hệ thống phân tích | Khó khăn đặc thù |
+| Right/request | Operational system | Analytical system | Specific challenges |
 | --- | --- | --- | --- |
-| Truy cập/cung cấp | Tìm hồ sơ, bài nộp, điểm | Tìm datamart, feature, output còn liên kết | Pseudonym hoặc bảng dẫn xuất không có email |
-| Chỉnh sửa | Sửa nguồn có thẩm quyền | Cập nhật bản sao, chỉ số cá nhân và tính lại khi cần | Báo cáo và feature dùng phiên bản cũ |
-| Hạn chế xử lý | Đánh dấu scope hạn chế | Chặn consumer/query, hạn chế export và backfill | Warehouse chỉ biết event cũ |
-| Phản đối | Phân loại mục đích và điều kiện | Ngừng hoặc đánh giá hoạt động theo quyền áp dụng | Nhầm chỉ số chất lượng với tiếp thị |
-| Rút đồng ý | Ghi hiệu lực của lựa chọn theo mục đích | Ngừng hoạt động phụ thuộc consent phù hợp | Worker có snapshot consent cũ |
-| Xóa/kết thúc | Xác định phần được xóa và ngoại lệ giữ | Xử lý row-level, feature, raw, export và processor | Replica, snapshot, backup, mô hình |
-| Yêu cầu giải thích | Cung cấp thông tin xử lý liên quan | Nêu đúng các nhóm dữ liệu, mục đích và bên nhận | Data lineage thiếu hoặc sai |
+| Access/copy | Locate profiles, submissions, scores | Locate linkable datamarts, features, outputs | Pseudonyms or derived tables lacking emails |
+| Rectification | Edit authoritative source | Update copies, personal metrics, recompute if needed | Reports and features using stale versions |
+| Restriction of processing | Mark restricted scope | Block consumers/queries, restrict exports and backfills | Warehouse lacks knowledge of old events |
+| Objection | Classify purpose and conditions | Stop or evaluate activity per applicable right | Confusing quality metrics with marketing |
+| Consent withdrawal | Record effective state of choice by purpose | Stop dependent consent-based activities | Workers holding stale consent snapshots |
+| Erasure/end of life | Identify erasable parts and retention exceptions | Handle row-level, features, raw, exports, and processors | Replicas, snapshots, backups, models |
+| Explanation request | Provide relevant processing info | Accurately list data categories, purposes, and recipients | Missing or inaccurate data lineage |
 
-**Không phải mọi yêu cầu đều dẫn tới xóa tất cả bản sao.** Cần phân tích điều kiện áp dụng, nghĩa vụ giữ, quyền của người khác và hoạt động có mục đích riêng. Nhưng cũng không được viện lý do “warehouse là nội bộ” để loại khỏi phạm vi rà soát.
+**Not every request leads to deleting all copies.** Analyze applicable conditions, retention obligations, rights of others, and activities with distinct purposes. Yet never use “the warehouse is internal” to exclude it from review scope.
 
-### 21.1. Đường tìm dữ liệu theo ID
+### 21.1. ID-Based Data Lookup Path
 
 ```text
 Verified subject identity
@@ -598,62 +598,62 @@ Verified subject identity
   │   ├─ tenant + purpose scoped token
   │   └─ warehouse rows / derived features
   ├─ report exports / BI cache
-  ├─ third-party processor (nếu có)
+  ├─ third-party processor (if any)
   └─ backup / restore rights replay controls
 ```
 
-Chỉ người được giao xử lý quyền mới nên được truy cập công cụ mapping đủ thẩm quyền. **Không cấp crosswalk cho mọi analyst** để thuận tiện join.
+Only staff assigned to rights handling should access authoritative mapping tools. **Do not grant crosswalk access to every analyst** for convenient joins.
 
-## 22. Source of truth, phiên bản và độ chính xác của dữ liệu
+## 22. Source of Truth, Versioning, and Data Accuracy
 
-Dữ liệu nguồn có thể đổi sau khi warehouse đã trích xuất:
+Source data can change after the warehouse has extracted it:
 
-- Học viên sửa tên hiển thị.
-- Giảng viên điều chỉnh điểm do chấm sai.
-- Một bài nộp bị hủy theo kết luận kiểm tra.
-- Khóa học chuyển trạng thái.
-- Một yêu cầu hạn chế xử lý có hiệu lực.
-- Một ID bị merge do trước đây tạo hai tài khoản.
+- A learner updates their display name.
+- An instructor adjusts a grade due to a scoring error.
+- A submission is invalidated following an audit conclusion.
+- A course changes status.
+- A restriction-of-processing request takes effect.
+- Duplicate IDs are merged after a user previously created two accounts.
 
-Nếu analytics không có **version và lineage**, báo cáo có thể dựa trên giá trị đã sai mà người dùng không có cơ chế nhận biết.
+If analytics lacks **versioning and lineage**, reports can rely on incorrect values without users having any way to tell.
 
-### 22.1. Chiến lược đồng bộ phù hợp
+### 22.1. Appropriate Sync Strategies
 
-| Kiểu dữ liệu | Phương án | Lưu ý |
+| Data type | Approach | Notes |
 | --- | --- | --- |
-| Hồ sơ liên hệ | Upsert theo ID ổn định và source version | Tránh email làm khóa duy nhất |
-| Trạng thái ghi danh | Sự kiện đổi trạng thái, thứ tự/version | Không để event cũ ghi ngược |
-| Điểm được đính chính | Source correction event + tính lại chỉ số liên quan | Cần cơ chế audit giá trị lịch sử hợp lệ |
-| Snapshot thống kê | Tính lại theo kỳ khi nguồn thay | Tránh double count và stale cache |
-| Feature cá nhân | Recompute/retire feature với provenance | Model/consumer có thể vẫn dùng feature cũ |
-| Kết quả công bố | Gắn reporting period và data version | Không tự sửa báo cáo đã phát hành nếu quy trình không cho phép |
+| Contact profile | Upsert by stable ID and source version | Avoid using email as the primary key |
+| Enrollment status | State-change events, ordering/version | Prevent stale events from overwriting newer state |
+| Corrected grades | Source correction event + recompute affected metrics | Need audit mechanism for valid historical values |
+| Statistical snapshots | Recompute per period when source changes | Avoid double counting and stale caches |
+| Personal features | Recompute/retire features with provenance | Models/consumers may still use old features |
+| Published results | Tag reporting period and data version | Do not silently alter issued reports if workflow prohibits it |
 
-### 22.2. Phân biệt lịch sử chính xác và dữ liệu lỗi thời
+### 22.2. Distinguish Accurate History from Stale Data
 
-Một hệ thống có thể cần lưu **điểm tại thời điểm cấp chứng chỉ** và **điểm đã được đính chính sau đó** để giải trình. Không tự ghi đè mọi lịch sử hay giữ mọi lịch sử vô hạn; phải xác định mục đích, nguồn thẩm quyền, tính đúng theo thời gian và retention.
+A system may need to retain both **the grade at certificate issuance** and **the subsequently corrected grade** for accountability. Do not blindly overwrite all history or keep all history indefinitely; define purpose, authoritative source, point-in-time accuracy, and retention.
 
-## 23. Retention không được “kế thừa vô hạn” từ nguồn
+## 23. Retention Must Not Be “Inherited Indefinitely” from Source
 
-Một operational DB có thể giữ hồ sơ theo nghĩa vụ học vụ. Datamart phân tích **không mặc nhiên được giữ cùng thời hạn** nếu mục đích khác không cần thời gian đó.
+An operational DB may retain records under academic obligations. Analytical datamarts **do not inherently inherit the same retention period** if the distinct purpose does not need that duration.
 
-| Bản sao | Câu hỏi vòng đời | Hướng kiểm soát |
+| Copy | Lifecycle question | Control direction |
 | --- | --- | --- |
-| Operational row | Còn cần để cung cấp dịch vụ/chứng từ? | Rule theo mục đích và nghĩa vụ |
-| Event broker | Cần replay trong bao lâu? | Topic TTL, consumer ACL, DLQ riêng |
-| Restricted landing | Cần kiểm tra dữ liệu bao lâu? | TTL ngắn đã phê duyệt, xóa file thừa |
-| Validated datamart | Cần lịch sử đến mức nào? | Rolling window hoặc aggregation |
-| Notebook/CSV export | Có thật sự cần tồn tại lâu? | Hạn tải/xuất, vùng quản lý, TTL |
-| BI cache/index | Có thể phục hồi từ nguồn? | TTL, invalidation, quyền xem |
-| Feature store | Feature cũ còn giá trị và hợp lệ? | Version, hạn lưu, rights hook |
-| Model artifact | Có còn liên kết với dữ liệu cá nhân? | Đánh giá training/provenance và nghĩa vụ |
-| Backup/snapshot | Restore có tái xuất hiện dữ liệu không? | Quy trình reapply rights, hạn sao lưu |
-| Third-party processor | Khi kết thúc mục đích xử lý ra sao? | Hợp đồng, xác nhận và đối soát |
+| Operational row | Still needed to deliver service/records? | Rules per purpose and obligations |
+| Event broker | How long is replay needed? | Topic TTL, consumer ACLs, separate DLQs |
+| Restricted landing | How long to validate incoming data? | Approved short TTL, delete excess files |
+| Validated datamart | How much history is needed? | Rolling window or aggregation |
+| Notebook/CSV export | Does it truly need long persistence? | Download/export limits, managed workspace, TTL |
+| BI cache/index | Can it be rebuilt from source? | TTL, invalidation, view permissions |
+| Feature store | Are old features still valid and accurate? | Versioning, retention limits, rights hooks |
+| Model artifact | Still linked to personal data? | Assess training/provenance and obligations |
+| Backup/snapshot | Will restore re-expose data? | Rights re-application workflow, backup retention |
+| Third-party processor | What happens when processing purpose ends? | Contracts, confirmation, and reconciliation |
 
-### 23.1. Xóa ở nguồn chưa là kết thúc
+### 23.1. Deletion at Source Is Not the End
 
 ```mermaid
 flowchart TD
-    A["Quyết định quyền hoặc retention event"] --> B["Operational Source"]
+    A["Rights decision or retention event"] --> B["Operational Source"]
     A --> C["Rights / Lifecycle Registry"]
     C --> D["Event + Retry Policy"]
     C --> E["Datamart + BI Cache"]
@@ -666,129 +666,129 @@ flowchart TD
     F --> I
     G --> I
     H --> I
-    I --> J{"Các đích cần xử lý đã xác minh?"}
-    J -->|"Chưa"| K["Theo dõi partial/failure và khắc phục"]
-    J -->|"Đạt"| L["Phản hồi trung thực theo scope"]
+    I --> J{"All target destinations verified?"}
+    J -->|"Not yet"| K["Track partial/failures and remediate"]
+    J -->|"Verified"| L["Honest response within scope"]
 ```
 
-Không dùng nhãn `completed` cho toàn bộ workflow chỉ vì một lệnh xóa chạy thành công trong OLTP. Cần bằng chứng các đích đã được xử lý theo phạm vi và ngoại lệ áp dụng.
+Do not mark an entire workflow `completed` simply because an OLTP `DELETE` succeeded. Evidence is needed that target destinations were handled per applicable scope and exceptions.
 
-## 24. Replay, backfill và restore: ba nguồn làm dữ liệu “hồi sinh”
+## 24. Replay, Backfill, and Restore: Three Sources of Data “Resurrection”
 
-**Replay** là phát lại message; **backfill** là tái tính hoặc nạp lại dữ liệu lịch sử; **restore** là khôi phục snapshot. Cả ba đều có thể mang lại dữ liệu cá nhân mà trước đó đã được sửa, hạn chế hoặc xóa.
+**Replay** re-processes messages; **backfill** recomputes or reloads historical data; **restore** recovers snapshots. All three can bring back personal data that was previously rectified, restricted, or erased.
 
-Ví dụ:
+Example:
 
-1. Học viên A rút đồng ý cho mục đích phân tích cá nhân hóa.
-2. Consumer tức thời ngừng xử lý.
-3. Một tháng sau team dữ liệu chạy backfill từ bản sao sự kiện cũ.
-4. ETL không kiểm tra trạng thái có hiệu lực và tái tạo profile của A.
-5. Datamart xuất profile sang CRM.
+1. Learner A withdraws consent for personalized analytics.
+2. Real-time consumers stop processing.
+3. One month later, the data team runs a backfill from old event archives.
+4. ETL fails to check active state and recreates A's profile.
+5. The datamart exports the profile to CRM.
 
-Nguyên nhân: **xử lý quyền chỉ gắn với một lần xóa bảng chứ không gắn với quy tắc mọi lần sử dụng tiếp theo**.
+Root cause: **rights handling was tied to a one-time table deletion rather than rules evaluated on every subsequent use**.
 
-### 24.1. Phòng ngừa theo lớp
+### 24.1. Layered Prevention
 
-- Lưu quyết định quyền/consent có version và thời gian hiệu lực theo mục đích.
-- Dùng *point-of-use authorization* trước khi ghi hay gửi dữ liệu mới.
-- Từ chối job có policy version quá cũ hoặc re-evaluate đúng phạm vi.
-- Truy vết bản ghi nào thuộc chủ thể và mục đích nào để giải quyết quyền.
-- Thiết kế quyền/chính sách sau snapshot được phát lại trước khi restore vào production.
-- Đối soát những đích không thể tìm/xóa theo bản ghi thay vì giấu giới hạn.
-- Phân biệt dữ liệu được phép giữ vì nghĩa vụ khác với dữ liệu không được tiếp tục dùng cho một mục đích đã ngừng.
+- Store rights/consent decisions with version and effective timestamps per purpose.
+- Enforce *point-of-use authorization* before writing or sending new data.
+- Reject jobs using stale policy versions or re-evaluate within exact scope.
+- Track which records belong to which subject and purpose to fulfill rights.
+- Design post-snapshot rights/policy replay before restoring into production.
+- Reconcile destinations where record-level lookup/deletion is infeasible rather than hiding limitations.
+- Distinguish data permitted to be kept for another obligation from data barred from continued use for a stopped purpose.
 
-**Tombstone** là một kỹ thuật đánh dấu nhưng bản thân nó có thể chứa định danh cá nhân và cần retention/bảo mật. Dùng tombstone cũng không tự giải quyết việc processor bên ngoài còn bản sao.
+**Tombstones** are a marking technique, but tombstones themselves can contain personal identifiers and require retention/security. Using tombstones also does not automatically address copies held by external processors.
 
-## 25. Sandbox phân tích, notebook, export và chia sẻ kết quả
+## 25. Analytics Sandboxes, Notebooks, Exports, and Result Sharing
 
-Nhiều rủi ro xảy ra **sau** khi datamart đã có policy: analyst tải CSV ra máy cá nhân, copy sang sheet chia sẻ, gửi ảnh chụp dashboard hoặc chạy notebook có log payload.
+Many risks occur **after** a datamart already has policies: analysts download CSVs to personal machines, copy into shared sheets, send dashboard screenshots, or run notebooks that log payloads.
 
-Kiểm soát cần xét:
+Controls to consider:
 
-- Cấp dữ liệu qua workspace được quản lý thay vì gửi file thô;
-- Dùng dữ liệu giả lập/tổng hợp cho phát triển, debug và demo khi phù hợp;
-- Giới hạn download, copy và public share theo loại dữ liệu/mục đích;
-- Cấp quyền tạm theo ticket, role, tenant, owner và expiration;
-- Review truy vấn có nguy cơ join/reidentification hoặc export số lượng lớn;
-- Kiểm tra đường kết nối notebook → bên ngoài, model endpoint, Git repo và object bucket;
-- Không gửi thông tin cá nhân vào log, trace, exception, chat hỗ trợ;
-- Có quy trình xóa notebook/output chứa dữ liệu cá nhân theo vòng đời;
-- Tách quyền khám phá metadata với quyền xem nội dung cá nhân;
-- Giám sát có mục đích và dữ liệu tối thiểu, không theo dõi nhân viên quá mức.
+- Provide data through managed workspaces rather than sending raw files;
+- Use fake/synthetic data for development, debugging, and demos when appropriate;
+- Restrict downloads, copies, and public sharing by data category/purpose;
+- Grant temporary access by ticket, role, tenant, owner, and expiration;
+- Review queries posing join/re-identification risks or bulk exports;
+- Check outbound connections from notebooks → external endpoints, model endpoints, Git repos, and object buckets;
+- Do not send personal info into logs, traces, exceptions, or support chats;
+- Establish lifecycle deletion workflows for notebooks/outputs containing personal data;
+- Separate metadata exploration permissions from permission to view personal contents;
+- Monitor with clear purpose and minimal data, without excessive employee surveillance.
 
-### 25.1. Dataset nghiên cứu khác dataset production
+### 25.1. Research Datasets Differ from Production Datasets
 
-Một phân tích thử nghiệm nên bắt đầu bằng **dữ liệu synthetic** nếu đủ để test logic. Nếu nghiên cứu thực sự cần bản ghi production, việc cấp quyền phải **tương xứng**, có purpose/legal assessment, giới hạn cột/người/kỳ, kiểm soát đầu ra, hạn lưu và review bên nhận. Không biến chữ “research” trong tên notebook thành giấy phép sử dụng vô hạn.
+Exploratory analysis should start with **synthetic data** if sufficient to test logic. If research genuinely needs production records, granting access must be **proportionate**, with purpose/legal assessment, column/person/period limits, output controls, retention limits, and recipient review. Do not turn the word “research” in a notebook's name into an unlimited usage license.
 
-## 26. AI, ML và feature store: mục đích mới có thể ẩn trong output
+## 26. AI, ML, and Feature Stores: New Purposes May Hide in Outputs
 
-Một mô hình đề xuất bài học có thể cần feature “đã hoàn thành kiến thức nền” thay vì toàn bộ điểm, email và nội dung hỗ trợ. Đưa dữ liệu vận hành vào feature store tạo **dữ liệu dẫn xuất** có thể liên kết đến một cá nhân.
+A lesson recommendation model may only need a feature like “completed foundational knowledge” rather than all grades, emails, and support notes. Feeding operational data into a feature store creates **derived data** linkable to an individual.
 
-| Thành phần | Rủi ro | Câu hỏi kiểm soát |
+| Component | Risk | Control questions |
 | --- | --- | --- |
-| Training dataset | Dữ liệu lịch sử khác mục đích | Nguồn, luật, nhóm chủ thể, retention |
-| Feature store | Tạo profile lâu dài | Feature nào thật sự cần, ai đọc, thời hạn |
-| Inference output | Nhãn dự đoán sai | Giải thích, xác minh, sửa hoặc khiếu nại khi áp dụng |
-| Embeddings/vector DB | Có thể tìm ngược tài liệu cá nhân | Metadata, quyền, xóa vector và index |
-| Model logs | Prompt hoặc ID lọt vào công cụ quan sát | Redact trước khi ghi, hạn lưu |
-| Vendor API | Payload đi ngoài tổ chức | Vai trò, mục đích, region, hợp đồng |
-| Re-training/backfill | Dữ liệu bị hạn chế được dùng lại | Review hiệu lực quyền và pipeline |
-| Decision automation | Tác động đến chứng chỉ/học bổng | Đánh giá rủi ro/quyền theo luật áp dụng |
+| Training dataset | Historical data from different purpose | Source, law, subject groups, retention |
+| Feature store | Builds long-lived profiles | Which features truly needed, who reads, expiry |
+| Inference output | Inaccurate prediction labels | Explanation, verification, correction, or appeal where applicable |
+| Embeddings/vector DB | Can trace back to personal documents | Metadata, permissions, deleting vectors and indexes |
+| Model logs | Prompts or IDs leak into observability tools | Redact before logging, retention limits |
+| Vendor API | Payload leaves organization | Role, purpose, region, contract |
+| Re-training/backfill | Restricted data reused | Review rights validity and pipeline |
+| Decision automation | Impact on certificates/scholarships | Risk/rights assessment under applicable law |
 
-**Tách dataset khỏi OLTP không giải quyết tự động rủi ro AI.** Phải xem output và hệ quả trên cá nhân, không chỉ input. Cũng không tự khẳng định có thể “untrain” một mô hình bằng cách xóa một row; cần đánh giá biện pháp và giới hạn kỹ thuật cụ thể.
+**Separating datasets from OLTP does not automatically solve AI risks.** Evaluate outputs and consequences on individuals, not only inputs. Nor can one simply claim to “untrain” a model by deleting one row; evaluate specific technical measures and limitations.
 
-## 27. Bên xử lý và BI/analytics SaaS
+## 27. Processors and External BI/Analytics SaaS
 
-Nếu dùng công cụ BI hoặc analytics SaaS bên ngoài, một dashboard “nội bộ” có thể vẫn gửi dữ liệu tới processor hoặc bên nhận độc lập.
+If using external BI or analytics SaaS tools, an “internal” dashboard may still transmit data to a processor or independent recipient.
 
-Cần ghi:
+Document:
 
-1. Vai trò và quyết định mục đích của từng bên.
-2. Loại dữ liệu gửi đi và cách loại trường thừa.
-3. Nơi lưu/xử lý, quyền hỗ trợ từ xa và subprocessor.
-4. Hợp đồng/chỉ dẫn, mức bảo vệ, retention và offboarding.
-5. Có dùng dữ liệu để phát triển dịch vụ hoặc huấn luyện mô hình không?
-6. Có kênh trả lời DSAR, sửa/hạn chế/xóa và cung cấp evidence không?
-7. Có chuyển dữ liệu tới một controller độc lập cho mục đích khác không?
-8. Có cần đánh giá chuyển dữ liệu xuyên biên giới và thủ tục tương ứng không?
+1. Each party's role and purpose-determination authority.
+2. Data types sent and how excess fields are stripped.
+3. Storage/processing locations, remote support access, and subprocessors.
+4. Contracts/instructions, security protections, retention, and offboarding.
+5. Whether data is used to improve services or train models.
+6. Channels for answering DSARs, rectifying/restricting/erasing, and supplying evidence.
+7. Whether data transfers to an independent controller for another purpose.
+8. Whether cross-border transfer assessments and procedures are required.
 
-Không mặc định “dùng TLS, hợp đồng DPA và region trong nước” giải quyết mọi điều kiện. Cũng không mặc định **mọi vendor được gọi là processor**; phải đánh giá vai trò thực tế.
+Do not assume “TLS, a DPA, and a domestic region” satisfy all conditions. Nor assume **every vendor qualifies as a processor**; assess actual roles.
 
-## 28. Giám sát và chứng minh ranh giới có hiệu lực
+## 28. Monitoring and Proving Boundaries Are Effective
 
-Các chỉ số giúp nhóm quản trị phát hiện drift:
+Metrics help governance teams detect drift:
 
-| Chỉ số | Tác dụng | Giới hạn |
+| Metric | Usefulness | Limitation |
 | --- | --- | --- |
-| Tỷ lệ dataset có purpose/owner | Biết phạm vi governance | Inventory có thể còn thiếu |
-| Số trường data contract không được duyệt | Phát hiện schema creep | Cần quan sát cả raw payload |
-| Số truy vấn vi phạm tenant/column guard | Phát hiện sai quyền | Không đợi tới khi lộ thực tế |
-| Số export chứa ID cá nhân | Kiểm soát output | Metadata phải được bảo vệ |
-| Số consumer mới của topic | Phát hiện purpose drift | Consumer cùng tên có thể đổi mục đích |
-| Tỷ lệ quyền DSAR đã đối soát | Đánh giá khả năng thực hiện quyền | Ticket đóng không đồng nghĩa đủ đích |
-| Dung lượng/tuổi raw và DLQ | Giám sát retention | Dung lượng nhỏ vẫn có thể nhạy cảm |
-| Số dataset nhóm quá nhỏ | Phát hiện disclosure risk | Kích thước nhóm chưa là thước đo đủ |
-| Tỷ lệ runtime payload khớp contract | Phát hiện copy dữ liệu thừa | Cần test schema/field thực tế |
-| Tỷ lệ backfill tôn trọng trạng thái quyền | Kiểm chứng chống data resurrection | Chỉ số cần diễn tập và chứng cứ |
+| % of datasets with purpose/owner | Shows governance coverage | Inventory may still be incomplete |
+| Unapproved data contract fields | Detects schema creep | Must also inspect raw payloads |
+| Queries violating tenant/column guards | Detects permission flaws | Do not wait for real-world leakage |
+| Exports containing personal IDs | Controls outputs | Metadata must also be protected |
+| New consumers on a topic | Detects purpose drift | Same-named consumer can change purpose |
+| DSAR reconciliation completion rate | Assesses rights fulfillment capability | Closed ticket does not equal all sinks |
+| Volume/age of raw zones and DLQs | Monitors retention | Small volumes can still be sensitive |
+| Small-group datasets | Detects disclosure risk | Group size alone is insufficient |
+| Runtime payloads matching contracts | Detects excess data copying | Must test actual schemas/fields |
+| Backfills respecting rights states | Verifies anti-resurrection controls | Requires drills and evidence |
 
-**Không cần thu lịch sử học chi tiết của từng nhân viên phân tích để “đo privacy”.** Ưu tiên audit truy cập có mục đích, thống kê kỹ thuật và quyền xem log hẹp.
+**There is no need to collect detailed learning histories of every analyst to “measure privacy.”** Prefer purposeful access audits, technical metrics, and narrow log access.
 
-### 28.1. Evidence tối thiểu
+### 28.1. Minimal Evidence
 
-Một lần review có thể lưu:
+A review record may store:
 
-- Data map và purpose registry version;
-- Schema/contract version, owner và approval;
+- Data map and purpose registry versions;
+- Schema/contract version, owner, and approvals;
 - ACL/RLS/ABAC test results;
-- Mẫu payload thử nghiệm không có dữ liệu thật;
-- Số row/field, kiểm tra retention và status;
-- Quy trình/quy tắc rights propagation;
-- Phiên bản dashboard, metric definition, publish scope;
-- Risk register, người phê duyệt và hạn rà soát.
+- Sample test payloads without real data;
+- Row/field counts, retention checks, and status;
+- Rights propagation workflows/rules;
+- Dashboard versions, metric definitions, publish scopes;
+- Risk register, approvers, and review due dates.
 
-**Không cần giữ toàn bộ hồ sơ học viên trong audit để chứng minh đã bảo vệ chúng**.
+**Do not retain full learner profiles in audits just to prove you protected them.**
 
-## 29. Mô hình YAML policy: mỗi datamart có một mục đích
+## 29. YAML Policy Model: One Purpose per Datamart
 
 ```yaml
 datasetId: course_quality_aggregate
@@ -832,11 +832,11 @@ reviewTriggers:
 approvalStatus: pending
 ```
 
-Trường `approvalStatus: pending` nhắc rằng **policy không phải căn cứ pháp lý tự thân**. Một hệ thống thực phải đọc policy từ nguồn quản trị đáng tin và từ chối khi chưa đủ điều kiện; không cho consumer tự đổi `purposeId` để được cấp quyền.
+The `approvalStatus: pending` field reminds us that **a policy is not a self-sufficient legal basis**. A real system must read policies from a trusted governance source and deny when conditions are unmet; do not let consumers alter `purposeId` to gain access.
 
-## 30. Ví dụ TypeScript: cổng cho phép analytics theo purpose và cột
+## 30. TypeScript Example: Purpose- and Column-Aware Analytics Gate
 
-Đoạn mã mang tính giáo dục minh họa **phần đánh giá kỹ thuật** trên một quyết định đã được phê duyệt từ backend. Không tự xác định lawful basis hoặc xử lý mọi ngoại lệ.
+This educational snippet illustrates the **technical evaluation portion** over a backend-approved decision. It does not determine lawful basis or handle all exceptions.
 
 ```ts
 type AnalystPrincipal = {
@@ -901,18 +901,18 @@ function authorizeAnalytics(
 }
 ```
 
-### 30.1. Ranh giới bảo mật của ví dụ
+### 30.1. Security Boundaries of the Example
 
-- `principal` phải đến từ authentication/authorization tin cậy; không dùng role/tenant/purpose do client tự khai.
-- `policy` phải được lấy từ registry được phê duyệt, có version và quyền quản trị.
-- `request.columns` chỉ là tên trường; query builder thực tế phải giới hạn danh sách dataset, phép join, filter, SQL injection và đường export.
-- Query cho `aggregate` khác query cho `row-level`: còn cần policy **theo hàng, mức chi tiết, small-group guard và quyền truy xuất dữ liệu cá nhân**.
-- Một policy allow có thể vẫn cần xét trạng thái DSAR, consent/điều kiện processing và retention cho bản ghi/kỳ.
-- Cổng này không tự quản lý dữ liệu khi đã xuất thành file hoặc notebook.
-- Không chuyển `authorizeAnalytics` thành endpoint chung cho phép chạy SQL do người dùng nhập.
-- Code không chứng minh một mục đích hợp pháp; đó là công việc đánh giá độc lập.
+- `principal` must come from trusted authentication/authorization; do not use client-supplied roles/tenants/purposes.
+- `policy` must come from an approved, versioned, access-controlled registry.
+- `request.columns` are only field names; a real query builder must constrain dataset lists, joins, filters, SQL injection, and export paths.
+- `aggregate` queries differ from `row-level` queries: **row-level policies, granularity, small-group guards, and personal-data access rights** are also needed.
+- An allow decision may still need to check DSAR states, consent/processing conditions, and retention for records/periods.
+- This gate does not govern data once exported to files or notebooks.
+- Do not turn `authorizeAnalytics` into a generic endpoint executing arbitrary user-entered SQL.
+- Code does not prove a purpose is lawful; that is an independent assessment task.
 
-## 31. Unit test và kiểm thử tích hợp mẫu
+## 31. Sample Unit and Integration Tests
 
 ```ts
 import { describe, expect, it } from "vitest";
@@ -980,97 +980,97 @@ describe("operational/analytics boundary", () => {
 });
 ```
 
-Đây là test **logic minh họa**, chưa chạy trong repository. Test tích hợp cần kiểm tra backend không cho tùy ý tạo `principal`, database không bypass RLS, consumer không thể đọc topic ngoài scope, dashboard không drill-down, file export không lọt data class mới, replay không hồi sinh bản ghi và trạng thái quyền được đối soát.
+These are **illustrative logic** tests not executed in a repository. Integration tests must verify the backend prevents fabricating `principal`, the DB does not bypass RLS, consumers cannot read out-of-scope topics, dashboards cannot drill down, exports do not leak new data classes, replays do not resurrect records, and rights states are reconciled.
 
-## 32. Ma trận kiểm thử phân tách vận hành – phân tích
+## 32. Operational–Analytical Separation Test Matrix
 
-| ID | Tình huống kiểm thử | Kết quả mong đợi |
+| ID | Test scenario | Expected result |
 | --- | --- | --- |
-| SPLIT-01 | Analyst đọc trực tiếp bảng vận hành `students` | Bị từ chối nếu không có nhiệm vụ/phê duyệt phù hợp |
-| SPLIT-02 | Data mart chỉ cần course count nhưng extractor dùng `SELECT *` | Contract review chặn |
-| SPLIT-03 | Mới thêm cột ngày sinh vào operational schema | Không tự xuất sang analytics |
-| SPLIT-04 | Producer có quyền source nhưng consumer mới chưa duyệt | Topic/dataset ACL chặn |
-| SPLIT-05 | Mục đích báo cáo chất lượng bị đổi nhãn thành tiếp thị | Policy backend không cho đổi mục đích tùy ý |
-| SPLIT-06 | Người dùng chỉ có tenant A truy vấn tenant B | Chặn tại backend và tầng dữ liệu |
-| SPLIT-07 | Cache key BI thiếu tenant | Kiểm thử phát hiện lộ chéo tổ chức |
-| SPLIT-08 | RLS bật nhưng application role có BYPASSRLS | Phát hiện cấu hình vượt ranh giới |
-| SPLIT-09 | Query session cho phép client tự set tenant GUC | Không dùng giá trị client không tin cậy làm quyết định |
-| SPLIT-10 | Dataset bỏ email nhưng giữ token toàn cục | Đánh giá linkability, không tuyên bố ẩn danh |
-| SPLIT-11 | Analyst đọc bảng crosswalk | Từ chối khi không có quyền DSAR/identity cần thiết |
-| SPLIT-12 | Kết quả thống kê nhóm chỉ có một học viên | Không tự công bố giá trị có thể nhận diện |
-| SPLIT-13 | Hai dashboard chồng nhau cho phép suy điểm một người | Review khả năng differencing; giới hạn output |
-| SPLIT-14 | Dashboard có nút drill-down tới từng ID | Quyền cấp hàng khác quyền đọc tổng hợp |
-| SPLIT-15 | Dữ liệu raw nằm ở vùng landing nhưng mọi notebook đọc được | Test fail, thu hẹp quyền |
-| SPLIT-16 | Landing file không có TTL | Retention control báo lỗi |
-| SPLIT-17 | Analyst tải CSV vào laptop ngoài quản lý | Policy/export controls xử lý và phát hiện |
-| SPLIT-18 | BI snapshot giữ lâu hơn mục đích | Phát hiện retention drift |
-| SPLIT-19 | Schema event có thêm `submission_text` | Gate chặn trường ngoài whitelist |
-| SPLIT-20 | DLQ chứa payload nhạy cảm trong lỗi ETL | Redact/ACL/TTL và cleanup phù hợp |
-| SPLIT-21 | Một consumer Marketing subscribe topic tiến độ | Chặn không đủ purpose/recipient approval |
-| SPLIT-22 | Nhân viên đổi purpose ID trong request | Backend từ chối nếu không có quyền/phê duyệt |
-| SPLIT-23 | Gói dữ liệu gửi sang AI vendor ngoài danh mục | Chặn/đánh giá recipient và lawful scope |
-| SPLIT-24 | Crosswalk token dùng chung cho nhiều trường | Đánh giá nguy cơ liên kết chéo và ngăn |
-| SPLIT-25 | Người học đổi email trong operational DB | Datamart không dùng email cũ làm khóa sai |
-| SPLIT-26 | Điểm học được đính chính | Recompute dataset/feature thuộc scope có bằng chứng |
-| SPLIT-27 | Event correction đến trễ | Không ghi đè bản dữ liệu mới bằng version cũ |
-| SPLIT-28 | Học viên yêu cầu xem dữ liệu có thể liên kết trong warehouse | Có identity lookup có kiểm soát và scope |
-| SPLIT-29 | Yêu cầu sửa đã xong ở nguồn, BI vẫn hiển thị lỗi | Không kết luận hoàn tất trước đối soát |
-| SPLIT-30 | Consent cho purpose A bị rút | Ngừng các hoạt động phụ thuộc consent tương ứng |
-| SPLIT-31 | Rút consent mục đích quảng cáo nhưng vẫn có nghĩa vụ lưu chứng chỉ | Không xóa sai dữ liệu hợp lệ ở mục đích khác |
-| SPLIT-32 | Queue job tạo trước thay đổi lựa chọn | Kiểm tra trạng thái hiệu lực tại điểm dùng |
-| SPLIT-33 | Replay dữ liệu lịch sử sau yêu cầu xóa | Không tạo lại xử lý không được phép |
-| SPLIT-34 | Restore backup chứa dữ liệu trước khi sửa/xóa | Reapply quyền sau snapshot trước serving |
-| SPLIT-35 | Model feature được tạo từ dữ liệu bị hạn chế | Review/recompute/retire theo phạm vi áp dụng |
-| SPLIT-36 | Vector index vẫn chứa dữ liệu đã xử lý quyền | Kiểm tra khả năng xóa/update index và bản sao |
-| SPLIT-37 | Raw logging ghi token, email, toàn bài làm | Giảm dữ liệu ở điểm phát log |
-| SPLIT-38 | Tổng hợp sai vì đếm enrollment thay vì học viên duy nhất | Metric definition/test phát hiện |
-| SPLIT-39 | Dữ liệu từ trẻ em được thêm vào dataset quảng cáo | Review điều kiện bảo vệ riêng, không tự đưa vào |
-| SPLIT-40 | Đối tác BI tuyên bố “không lưu” nhưng có backup | Kiểm tra hợp đồng, dữ liệu, retention và evidence |
-| SPLIT-41 | Analyst cấp quyền rộng vì “làm nội bộ” | Least privilege theo nhiệm vụ/tenant/purpose |
-| SPLIT-42 | Hệ thống analytics mới chưa có chủ sở hữu | Release gate yêu cầu owner và data map |
-| SPLIT-43 | Chuyển warehouse sang cloud region khác | Đánh giá region/log/backup và transfer khi liên quan |
-| SPLIT-44 | Dataset đã được ẩn tên nhưng có nhóm hiếm | Không tự tuyên bố anonymized |
-| SPLIT-45 | Đường export gửi dữ liệu cá nhân sang chat hỗ trợ | Phát hiện/chặn ngoài scope |
-| SPLIT-46 | Notebook được dùng để huấn luyện mô hình khác mục đích | Review use case, không hợp thức hóa qua tên “nghiên cứu” |
-| SPLIT-47 | Không có connector DSAR vào feature store | Ghi điểm mù và xử lý trước dùng khi cần |
-| SPLIT-48 | Tất cả unit test pass nhưng runtime có trường mới ra ngoài | Integration/network/data-flow test fail |
-| SPLIT-49 | Phân tích được dùng quyết định cơ hội học bổng | Rà soát accuracy, công bằng, minh bạch và tác động |
-| SPLIT-50 | Tách hai database nhưng tài khoản quản trị và export chung | Không coi là tách ranh giới đầy đủ |
+| SPLIT-01 | Analyst reads operational `students` table directly | Denied without appropriate task/approval |
+| SPLIT-02 | Datamart only needs course count, but extractor uses `SELECT *` | Blocked by contract review |
+| SPLIT-03 | Date-of-birth column added to operational schema | Does not auto-propagate to analytics |
+| SPLIT-04 | Producer has source rights, but new consumer is unapproved | Blocked by topic/dataset ACL |
+| SPLIT-05 | Quality-reporting purpose relabeled as marketing | Backend policy blocks arbitrary purpose switching |
+| SPLIT-06 | User limited to tenant A queries tenant B | Blocked at backend and data layer |
+| SPLIT-07 | BI cache key missing tenant | Test detects cross-organization leakage |
+| SPLIT-08 | RLS enabled, yet application role has BYPASSRLS | Boundary-bypass configuration detected |
+| SPLIT-09 | Query session lets client set tenant GUC directly | Untrusted client value not used for decisions |
+| SPLIT-10 | Dataset removes emails but keeps global token | Assess linkability; do not declare anonymous |
+| SPLIT-11 | Analyst reads crosswalk table | Denied without necessary DSAR/identity permissions |
+| SPLIT-12 | Group statistics result has only one learner | Identifiable value not published automatically |
+| SPLIT-13 | Two overlapping dashboards allow deducing one score | Review differencing risk; constrain output |
+| SPLIT-14 | Dashboard has drill-down button to individual IDs | Row-level access separated from aggregate reading |
+| SPLIT-15 | Raw data in landing zone readable by all notebooks | Test fails; narrow permissions |
+| SPLIT-16 | Landing file lacks TTL | Retention control flags error |
+| SPLIT-17 | Analyst downloads CSV to unmanaged laptop | Export policy/controls detect and handle |
+| SPLIT-18 | BI snapshot retained past purpose end | Retention drift detected |
+| SPLIT-19 | Event schema adds `submission_text` | Gate blocks non-allowlisted fields |
+| SPLIT-20 | DLQ holds sensitive payload from ETL failure | Appropriate redaction/ACLs/TTL and cleanup |
+| SPLIT-21 | Marketing consumer subscribes to progress topic | Blocked for lacking purpose/recipient approval |
+| SPLIT-22 | Employee alters purpose ID in request | Backend rejects without authorization/approval |
+| SPLIT-23 | Data batch sent to unlisted AI vendor | Blocked/reviewed for recipient and lawful scope |
+| SPLIT-24 | Crosswalk token shared across multiple schools | Assess cross-linking risk and prevent |
+| SPLIT-25 | Learner changes email in operational DB | Datamart does not rely on stale email as key |
+| SPLIT-26 | Course grade is corrected | Scoped datasets/features recomputed with evidence |
+| SPLIT-27 | Correction event arrives late | Stale version does not overwrite newer data |
+| SPLIT-28 | Learner requests linkable data in warehouse | Controlled, scoped identity lookup exists |
+| SPLIT-29 | Rectification done at source while BI shows stale error | Not marked complete before reconciliation |
+| SPLIT-30 | Consent for purpose A withdrawn | Corresponding consent-dependent activities halt |
+| SPLIT-31 | Ad consent withdrawn while certificate obligation remains | Valid data for other purposes not mistakenly deleted |
+| SPLIT-32 | Queue job created before choice change | Active status checked at point of use |
+| SPLIT-33 | Replay historical data after erasure request | Does not regenerate unauthorized processing |
+| SPLIT-34 | Backup restore contains data prior to edit/erasure | Rights reapplied post-snapshot before serving |
+| SPLIT-35 | Model features built from restricted data | Reviewed/recomputed/retired per applicable scope |
+| SPLIT-36 | Vector index still holds rights-processed data | Index and copy deletion/update verified |
+| SPLIT-37 | Raw logging captures tokens, emails, full answers | Minimized at log emission point |
+| SPLIT-38 | Bad aggregation counts enrollments instead of unique learners | Caught by metric definition/tests |
+| SPLIT-39 | Children's data added to ad dataset | Special protections reviewed; excluded by default |
+| SPLIT-40 | BI partner claims “no storage” yet keeps backups | Contracts, data, retention, and evidence checked |
+| SPLIT-41 | Analyst granted broad rights because “internal” | Least privilege by task/tenant/purpose |
+| SPLIT-42 | New analytics system lacks an owner | Release gate requires owner and data map |
+| SPLIT-43 | Warehouse moved to another cloud region | Regions/logs/backups and transfers assessed if relevant |
+| SPLIT-44 | Anonymized-name dataset has rare cohorts | Do not declare anonymized automatically |
+| SPLIT-45 | Export path sends personal data to support chat | Detected/blocked as out-of-scope |
+| SPLIT-46 | Notebook used to train out-of-purpose model | Review use case; do not legitimize via “research” name |
+| SPLIT-47 | No DSAR connector into feature store | Log blind spot and remediate before use when needed |
+| SPLIT-48 | All unit tests pass, yet new field leaks at runtime | Integration/network/data-flow tests fail |
+| SPLIT-49 | Analytics used to decide scholarship eligibility | Review accuracy, fairness, transparency, and impact |
+| SPLIT-50 | Two DBs separated, yet admin account and exports shared | Not considered full boundary separation |
 
-**Phương pháp:** Mỗi ca phải chỉ rõ dữ liệu giả lập, purpose và legal review state, actor, tenant, phiên bản policy, câu lệnh/sự kiện, kết quả kỳ vọng, evidence và bước xử lý khi thất bại. Kiểm thử **quyền từ chối** quan trọng không kém kiểm thử đường “happy path”.
+**Method:** Each test case must specify synthetic data, purpose and legal review state, actor, tenant, policy version, command/event, expected outcome, evidence, and failure handling. Testing **denial paths** is just as important as testing happy paths.
 
-## 33. Case study: tách hệ thống học tập và dashboard phân tích
+## 33. Case Study: Separating a Learning System and Analytics Dashboards
 
-### 33.1. Bối cảnh
+### 33.1. Context
 
-Nền tảng A phục vụ nhiều trường, vận hành:
+Platform A serves multiple schools and operates:
 
-- `identity_db`: tài khoản, email và ID;
-- `enrollment_db`: lớp, khóa, trạng thái;
-- `grade_db`: điểm, lịch sử đính chính;
-- `submission_store`: bài làm cá nhân và nhóm;
-- `support_service`: ticket có nội dung tự do.
+- `identity_db`: accounts, emails, and IDs;
+- `enrollment_db`: classes, courses, statuses;
+- `grade_db`: grades, correction history;
+- `submission_store`: individual and group assignments;
+- `support_service`: tickets with free-text contents.
 
-Đội quản lý muốn:
+Management wants:
 
-1. Dashboard tỷ lệ hoàn thành khóa theo trường.
-2. Danh sách học viên có nguy cơ cần hỗ trợ học tập.
-3. Gợi ý khóa mới mang tính cá nhân hóa.
-4. Phân khúc quảng cáo dựa trên tiến độ và điểm.
+1. A school-level course completion rate dashboard.
+2. A list of at-risk learners needing academic support.
+3. Personalized new-course recommendations.
+4. Advertising segments based on progress and grades.
 
-Đề xuất ban đầu là copy mọi bảng vào warehouse, cấp cho analyst quyền `SELECT *` rồi để mỗi dashboard tự join. Thiết kế này **không phù hợp làm mặc định**.
+The initial proposal was to copy every table into a warehouse, grant analysts `SELECT *`, and let each dashboard join freely. That design is **unsuitable as a default**.
 
-### 33.2. Phân tách mục đích
+### 33.2. Separating Purposes
 
-| Mục đích | Có cần nhận diện người? | Phương án kỹ thuật để đánh giá |
+| Purpose | Needs individual identification? | Technical options to assess |
 | --- | --- | --- |
-| Dashboard hoàn thành theo trường | Thường không cần ở output | Count/group theo tenant, kiểm soát nhóm nhỏ |
-| Hỗ trợ học viên chậm tiến độ | Có thể cần, trong phạm vi được phép | Datamart theo lớp/giáo viên, quyền hạn hẹp |
-| Gợi ý khóa | Có thể dùng một số feature | Đánh giá riêng data classes/AI/vendor và lựa chọn |
-| Quảng cáo theo điểm | Mục đích khác, tác động đáng kể | **Không tự bật** từ mục đích học tập; cần review độc lập |
-| Sửa điểm/chứng chỉ | Cần source chính xác | Quyền sửa tại operational DB và đối soát datamart |
+| School completion dashboard | Usually not in output | Count/group by tenant, control small groups |
+| Support lagging learners | Possibly, within permitted scope | Class/instructor datamart, narrow permissions |
+| Course recommendations | May use selected features | Assess data classes/AI/vendors and choice separately |
+| Grade-based advertising | Different purpose, significant impact | **Do not auto-enable** from learning purpose; independent review |
+| Grade/certificate corrections | Needs accurate source | Edit rights in operational DB and reconcile datamarts |
 
-### 33.3. Kiến trúc sau thiết kế lại
+### 33.3. Redesigned Architecture
 
 ```mermaid
 flowchart TD
@@ -1078,188 +1078,188 @@ flowchart TD
     C --> P{"Purpose + Minimization Gate"}
     P --> M1[("Aggregate Quality Mart")]
     P --> M2[("Restricted Learner Support Mart")]
-    P -. "Chỉ khi đánh giá riêng" .-> M3[("Recommendation Features")]
-    P -. "Không tự cho phép" .-> M4["Marketing Segmentation"]
-    M1 --> B1["Dashboard theo trường"]
-    M2 --> B2["Giảng viên/phụ trách được duyệt"]
-    M3 --> B3["Dịch vụ gợi ý khi đủ điều kiện"]
+    P -. "Only if separately assessed" .-> M3[("Recommendation Features")]
+    P -. "Not allowed automatically" .-> M4["Marketing Segmentation"]
+    M1 --> B1["School-level dashboard"]
+    M2 --> B2["Approved instructors/advisors"]
+    M3 --> B3["Recommendation service if conditions met"]
     S --> R["Rights + Source Version Registry"]
     R --> M1
     R --> M2
     R --> M3
 ```
 
-Các đầu ra có owner khác nhau. Mục đích quảng cáo chưa được duyệt **không có datamart hoặc consumer hoạt động**, thay vì tạo trước rồi hứa chỉ dùng khi cần.
+Outputs have distinct owners. The unapproved advertising purpose **has no active datamart or consumer**, rather than building it upfront and promising to use it only when allowed.
 
-### 33.4. Thử nghiệm trước phát hành
+### 33.4. Pre-Release Testing
 
-- Tạo dữ liệu giả gồm hai trường, một học viên thuộc hai khóa, điểm bị đính chính và một lớp có chỉ một người.
-- Đảm bảo báo cáo trường A không đọc/gián tiếp suy dữ liệu trường B.
-- Chứng minh dashboard không hiện email/số điện thoại và có biện pháp với nhóm nhỏ.
-- Chứng minh account BI không thể đọc `submission_store` hoặc bảng crosswalk.
-- Chứng minh `SELECT *`/trường mới bị contract chặn.
-- Chứng minh yêu cầu sửa điểm được cập nhật ở datamart liên quan.
-- Chứng minh job backfill không tái tạo dữ liệu đã bị xử lý quyền không phù hợp.
-- Chứng minh SDK/AI/CRM không nhận payload vượt mục đích.
-- Xác nhận thời hạn giữ của landing, event, warehouse và file export.
-- Đối chiếu thông báo cho học viên với luồng và những bên nhận thật.
+- Generate fake data with two schools, a learner in two courses, corrected grades, and a one-person class.
+- Ensure School A's report cannot read or indirectly infer School B's data.
+- Prove dashboards do not show emails/phone numbers and apply small-group protections.
+- Prove BI accounts cannot read `submission_store` or the crosswalk table.
+- Prove `SELECT *`/new fields are blocked by contracts.
+- Prove grade correction requests update relevant datamarts.
+- Prove backfill jobs do not recreate inappropriately rights-processed data.
+- Prove SDKs/AI/CRM do not receive out-of-purpose payloads.
+- Confirm retention limits for landing, events, warehouse, and exports.
+- Reconcile learner notices with actual flows and recipients.
 
-### 33.5. Điều kiện đóng việc
+### 33.5. Definition of Done
 
-Chỉ nói “đã tách dữ liệu” khi có bằng chứng về **lượng dữ liệu thu, mục đích, quyền, tenant, nguồn, retention, quyền chủ thể và đầu ra**. Hệ thống có thể còn giới hạn kỹ thuật phải ghi rõ; không dùng một sơ đồ đẹp để thay kết quả test.
+Only state “data has been separated” when evidence covers **collected data volume, purposes, permissions, tenants, sources, retention, subject rights, and outputs**. Systems may have remaining technical limitations that must be documented explicitly; never substitute a pretty diagram for test results.
 
-## 34. Quy trình triển khai từng bước cho đội phát triển
+## 34. Step-by-Step Implementation Plan for Development Teams
 
-| Giai đoạn | Việc cần làm | Điều kiện chuyển bước |
+| Phase | Tasks | Exit criteria |
 | --- | --- | --- |
-| 1. Khảo sát | Lập bản đồ operational sources, consumers, purpose và rights | Biết dữ liệu nào, từ đâu, ai dùng |
-| 2. Phân loại | Phân biệt aggregate, per-person support, AI và marketing | Có review điều kiện/tác động cho từng mục đích |
-| 3. Thiết kế | Datamart theo mục đích, schema allowlist, ID scoping | Có chủ sở hữu, version, retention và test plan |
-| 4. Xây kỹ thuật | Producer filter, policy gate, tenant/RLS, audit tối thiểu | Negative tests qua các điểm truy cập |
-| 5. Dữ liệu thử | Synthetic data, tính đúng metric, small-group guard | Không dùng dữ liệu thật ngoài điều kiện |
-| 6. Lifecycle | DSAR mapping, sửa/xóa, replay và restore | Có đối soát và cách xử lý giới hạn |
-| 7. Review | Data owner, privacy/legal/security khi liên quan | Những điều kiện bắt buộc đã đáp ứng |
-| 8. Go-live | Canary/scope đã được phép, phát hành có rollback | Runtime payload khớp contract |
-| 9. Vận hành | Drift monitoring, định kỳ access review/rights test | Rủi ro mới được xử lý đúng owner |
+| 1. Discovery | Map operational sources, consumers, purposes, and rights | Know which data, from where, used by whom |
+| 2. Classification | Separate aggregate, person-level support, AI, and marketing | Condition/impact reviews completed per purpose |
+| 3. Design | Purpose-scoped datamarts, schema allowlists, ID scoping | Owners, versions, retention, and test plans exist |
+| 4. Engineering | Producer filters, policy gates, tenant/RLS, minimal audit | Negative tests pass across access points |
+| 5. Test data | Synthetic data, metric accuracy, small-group guards | No real data used outside conditions |
+| 6. Lifecycle | DSAR mapping, rectification/erasure, replay, and restore | Reconciliation and limitation handling exist |
+| 7. Review | Data owner, privacy/legal/security where relevant | Mandatory conditions satisfied |
+| 8. Go-live | Scoped canary/rollout with rollback | Runtime payloads match contracts |
+| 9. Operations | Drift monitoring, periodic access reviews/rights tests | New risks handled by proper owners |
 
-### 34.1. “Di chuyển sang warehouse” cũng là hoạt động xử lý
+### 34.1. “Moving to a Warehouse” Is Also a Processing Activity
 
-Không lấy lý do “dự án hạ tầng” để bỏ bước đánh giá. Tạo bản sao, cấp quyền, thay khu vực lưu hoặc bật event consumer đều có thể làm thay đổi mục đích, mức tiếp xúc và rủi ro.
+Never use “infrastructure project” as an excuse to skip evaluation. Creating copies, granting access, changing storage regions, or enabling event consumers can alter purposes, exposure, and risks.
 
-## 35. Phản mẫu và cách sửa
+## 35. Anti-Patterns and Fixes
 
-| Phản mẫu | Vì sao sai | Cách sửa |
+| Anti-pattern | Why it is wrong | Fix |
 | --- | --- | --- |
-| “Dữ liệu nội bộ thì được dùng cho mọi việc” | Mục đích và căn cứ không tự mở rộng | Purpose-specific legal/notice review |
-| “Có OLAP riêng là đã đủ privacy” | Quyền/export và dữ liệu vẫn quá rộng | Tách kỹ thuật + quyền + purpose |
-| “Raw zone nhận hết cho linh hoạt” | Copy dữ liệu chưa cần và tăng retention | Lọc trước replicate, whitelist |
-| “Chỉ bỏ email là ẩn danh” | Token/đặc trưng vẫn có thể liên kết | Đánh giá linkability và crosswalk |
-| “Hash student ID toàn cục để tiện join” | Tạo global correlator | Token theo tenant/purpose khi khả thi |
-| “RBAC analyst là đủ” | Vai trò không nói purpose/tenant/row | ABAC/RLS/field/export controls |
-| “Dashboard chỉ có count nên không lộ” | Nhóm nhỏ hoặc phép trừ làm lộ | Aggregation disclosure review |
-| “Sao lưu thì không cần xét DSAR” | Restore có thể làm dữ liệu quay lại | Rights replay và restore drill |
-| “Consent tắt ở UI nghĩa là warehouse đã sạch” | Queue, snapshot, vendor chưa xử lý | Point-of-use policy + reconciliation |
-| “Xóa ở nguồn là đủ” | Datamart và feature còn | Lineage/deletion graph |
-| “Analyst dùng tài khoản admin để chạy báo cáo” | Vượt least privilege | Scoped service account hoặc datamart |
-| “Dữ liệu suy luận không phải dữ liệu cá nhân” | Profile có thể ảnh hưởng người | Đánh giá output/accuracy/rights |
-| “Đặt tên nghiên cứu là được phép” | Mục đích có điều kiện pháp lý | Review hoạt động thật theo luật |
-| “Mã hóa khiến dữ liệu không còn cá nhân” | Khi có khóa/phương tiện nhận diện, vẫn liên kết | Phân loại chính xác |
-| “Đóng notebook là xóa file export” | File, cache và checkpoint vẫn tồn tại | Lưu trong workspace quản lý với retention |
-| “100% pipeline xanh nghĩa là đúng mục đích” | Test thường chỉ nhìn thành công truyền dữ liệu | Negative tests và runtime monitoring |
+| “Internal data can be used for anything” | Purposes and bases do not auto-expand | Purpose-specific legal/notice review |
+| “Separate OLAP means privacy is solved” | Permissions/exports and data remain too broad | Separate tech + permissions + purpose |
+| “Raw zone takes everything for flexibility” | Copies unneeded data and expands retention | Filter before replication, allowlist |
+| “Removing email makes it anonymous” | Tokens/attributes remain linkable | Assess linkability and crosswalks |
+| “Global hash of student ID for easy joins” | Creates global correlator | Scope tokens by tenant/purpose where feasible |
+| “Analyst RBAC is enough” | Role does not specify purpose/tenant/rows | ABAC/RLS/field/export controls |
+| “Dashboard only shows counts so no leaks” | Small groups or subtraction reveal individuals | Aggregation disclosure review |
+| “Backups are exempt from DSARs” | Restores can bring data back | Rights replay and restore drills |
+| “Consent off in UI means warehouse is clean” | Queues, snapshots, vendors unaddressed | Point-of-use policy + reconciliation |
+| “Deleting at source is enough” | Datamarts and features remain | Lineage/deletion graph |
+| “Analysts use admin accounts for reports” | Violates least privilege | Scoped service accounts or datamarts |
+| “Inferred data is not personal data” | Profiles can affect people | Assess outputs/accuracy/rights |
+| “Naming it research makes it allowed” | Purpose carries legal conditions | Review actual activity under law |
+| “Encryption makes data non-personal” | Still linkable with keys/means of identification | Classify accurately |
+| “Closing notebook deletes exports” | Files, caches, and checkpoints persist | Store in managed workspaces with retention |
+| “100% green pipelines mean proper purpose” | Tests often only check data transfer success | Negative tests and runtime monitoring |
 
-## 36. Checklist rà soát phân tách dữ liệu vận hành và phân tích
+## 36. Operational–Analytical Separation Review Checklist
 
-- [ ] Xác định riêng mục đích vận hành và từng mục đích phân tích thực tế.
-- [ ] Xem luật áp dụng, căn cứ/điều kiện xử lý, tương thích mục đích và nghĩa vụ minh bạch.
-- [ ] Không dùng nhãn “nội bộ” hoặc “nghiên cứu” như quyền xử lý mặc định.
-- [ ] Có data inventory/lineage gồm source, event, warehouse, cache, export, AI, backup, bên nhận.
-- [ ] Có producer, consumer, data owner và người phê duyệt cho từng dataset.
-- [ ] Lọc dữ liệu ở điểm xuất; có whitelist schema và không tự `SELECT *`.
-- [ ] Lựa chọn aggregate khi đủ; chỉ dùng per-person khi có nhu cầu/điều kiện.
-- [ ] Có kiểm tra nhóm nhỏ, drill-down và truy vấn chồng lấp để giảm suy ra cá nhân.
-- [ ] Token giả danh được phân quyền, scope theo mục đích/tenant khi phù hợp.
-- [ ] Crosswalk được giữ riêng, không mặc định cấp cho analyst.
-- [ ] Service identity, IAM, RLS/ABAC và row/column masking được kiểm thử với quyền thật.
-- [ ] Client không thể tự đặt purpose/tenant để vượt policy.
-- [ ] Quyền export, notebook, file share, API/model endpoint được giới hạn.
-- [ ] Các vùng landing, validated, datamart, output có retention và owner.
-- [ ] Event/DLQ/log có data minimization và TTL, không ghi payload nhạy cảm vượt phạm vi.
-- [ ] Consumer mới hoặc schema thay đổi phải qua purpose/data contract review.
-- [ ] Không tự đưa dữ liệu học, điểm hoặc ticket vào CRM/quảng cáo.
-- [ ] Nếu sử dụng AI, đánh giá input/output, feature, vendor và tác động tới cá nhân.
-- [ ] Có cơ chế tìm dữ liệu phân tích theo subject khi còn liên kết để phục vụ quyền.
-- [ ] Sửa điểm/email ở nguồn được đối soát với bản sao/dẫn xuất theo scope.
-- [ ] Rút consent/phản đối/hạn chế đúng mục đích và điều kiện, không xóa nhầm dữ liệu khác.
-- [ ] Replay, backfill và restore không tái khởi động xử lý đã bị giới hạn.
-- [ ] Backup, SaaS processor và transfer/region đã được rà soát khi liên quan.
-- [ ] Kiểm thử âm tính cross-tenant, cross-purpose, row-level, export và small-group.
-- [ ] Có bằng chứng chính xác về việc chặn luồng trái mục đích ở runtime.
-- [ ] Có đánh giá tác động privacy khi tính chất/phạm vi/rủi ro hoạt động đòi hỏi.
-- [ ] Có giám sát drift, action owner và kiểm tra định kỳ, không dùng log quá mức.
-- [ ] Bằng chứng tuân thủ giữ dữ liệu tối thiểu, có quyền và retention riêng.
+- [ ] Distinct operational purpose and each actual analytical purpose defined.
+- [ ] Applicable law, processing bases/conditions, purpose compatibility, and transparency obligations reviewed.
+- [ ] “Internal” or “research” labels not used as default processing authorization.
+- [ ] Data inventory/lineage covers sources, events, warehouse, caches, exports, AI, backups, and recipients.
+- [ ] Producer, consumer, data owner, and approver assigned per dataset.
+- [ ] Data filtered at extraction; schema allowlists enforced without automatic `SELECT *`.
+- [ ] Aggregates chosen when sufficient; per-person used only with justified need/conditions.
+- [ ] Small-group, drill-down, and overlapping-query checks mitigate individual inference.
+- [ ] Pseudonymous tokens authorized and scoped by purpose/tenant where appropriate.
+- [ ] Crosswalks kept separate, not granted to analysts by default.
+- [ ] Service identities, IAM, RLS/ABAC, and row/column masking tested with real permissions.
+- [ ] Clients cannot forge purpose/tenant to bypass policy.
+- [ ] Export, notebook, file-share, and API/model endpoint permissions restricted.
+- [ ] Landing, validated, datamart, and output zones have retention and owners.
+- [ ] Events/DLQs/logs apply data minimization and TTL, avoiding out-of-scope sensitive payloads.
+- [ ] New consumers or schema changes pass through purpose/data contract review.
+- [ ] Learning data, grades, and tickets not automatically routed into CRM/ads.
+- [ ] If using AI, inputs/outputs, features, vendors, and individual impacts are assessed.
+- [ ] Mechanism exists to locate linkable analytical data by subject for rights fulfillment.
+- [ ] Grade/email corrections at source reconcile with scoped copies/derivatives.
+- [ ] Consent withdrawal/objection/restriction honors exact purpose and conditions without deleting unrelated data.
+- [ ] Replay, backfill, and restore do not restart restricted processing.
+- [ ] Backups, SaaS processors, and transfers/regions reviewed where relevant.
+- [ ] Negative tests cover cross-tenant, cross-purpose, row-level, exports, and small groups.
+- [ ] Concrete evidence shows out-of-purpose flows are blocked at runtime.
+- [ ] Privacy impact assessments conducted when activity nature/scope/risk requires.
+- [ ] Drift monitoring, action owners, and periodic reviews exist without excessive logging.
+- [ ] Compliance evidence retains minimal data with dedicated access and retention.
 
-## 37. Câu hỏi tự kiểm tra và bài tập thực hành
+## 37. Self-Check Questions and Practice Exercise
 
-### 37.1. Câu hỏi
+### 37.1. Questions
 
-1. Điểm khác nhau giữa operational data, analytical data và derived data là gì?
-2. Vì sao tách hai database không nhất thiết ngăn sử dụng sai mục đích?
-3. Nêu ba ranh giới cần kiểm soát: kỹ thuật, quyền hạn và pháp lý/mục đích.
-4. Bài toán “đếm người hoàn thành” có thể giải quyết mà không xuất email từng học viên không?
-5. Vì sao `SELECT *` trong CDC/ETL là một nguồn rủi ro khi schema thay đổi?
-6. Một mục đích `course_quality_aggregate` có cho phép phân khúc quảng cáo theo điểm không?
-7. Pseudonym ID khác dữ liệu ẩn danh thực sự ở điểm nào?
-8. Vì sao dùng cùng token ở tất cả tenant và mục đích làm tăng linkability?
-9. Một báo cáo có nhóm hai học viên có thể tiết lộ gì, kể cả khi không có tên?
-10. RLS bảo vệ những gì và còn những đường bypass nào cần xét?
-11. Vì sao `purposeId` do client gửi không thể tự quyết định quyền truy vấn?
-12. Một lớp course enrollment có thể có hai bản ghi cho cùng học viên. Metric nào bị ảnh hưởng?
-13. Điều gì xảy ra nếu sửa điểm tại source nhưng không cập nhật feature store?
-14. Rút consent tiếp thị có phải lệnh xóa tất cả chứng chỉ hợp lệ không?
-15. Job backfill phải làm gì để không tái tạo dữ liệu đã xóa/hạn chế sai phạm vi?
-16. Data warehouse không có email nhưng có token và crosswalk: có thể còn dữ liệu cá nhân không?
-17. Một analyst xuất CSV sang laptop; ranh giới nào đã bị vượt qua?
-18. Vì sao AI tạo score theo học viên cần được đánh giá cả output và tác động?
-19. Điều 11 Luật 91/2025/QH15 liên quan thu thập, phân tích, tổng hợp như thế nào?
-20. GDPR Điều 5/25 hỗ trợ nguyên tắc giảm dữ liệu và quyền truy cập mặc định ra sao?
-21. Khi nào phải xem khả năng làm DPIA hoặc hồ sơ đánh giá tác động tương ứng?
-22. Có bằng chứng nào cho thấy một datamart thật sự chỉ phục vụ mục đích được phép?
-23. Vì sao không thể coi “không tìm thấy” trong analytics là bằng chứng không có dữ liệu ở mọi sink?
-24. Làm thế nào để kiểm chứng sau restore rằng quyền của học viên còn hiệu lực?
+1. What is the difference between operational data, analytical data, and derived data?
+2. Why does separating two databases not necessarily prevent out-of-purpose use?
+3. Explain the three boundaries to control: technical, authorization, and legal/purpose.
+4. Can the “count completions” problem be solved without exporting each learner's email?
+5. Why is `SELECT *` in CDC/ETL a risk when schemas evolve?
+6. Does a `course_quality_aggregate` purpose permit grade-based ad segmentation?
+7. How does a pseudonym ID differ from genuinely anonymous data?
+8. Why does reusing the same token across all tenants and purposes increase linkability?
+9. What can a report with a two-learner cohort reveal, even without names?
+10. What does RLS protect, and what bypass paths still need attention?
+11. Why can a client-sent `purposeId` never decide query permissions on its own?
+12. A course enrollment class may hold two records for the same learner. Which metric is affected?
+13. What happens if a grade is corrected at source without updating the feature store?
+14. Is withdrawing marketing consent a command to delete all valid certificates?
+15. What must a backfill job do to avoid regenerating out-of-scope erased/restricted data?
+16. A data warehouse lacks emails but holds tokens and a crosswalk: can personal data still exist?
+17. An analyst exports a CSV to a laptop; which boundaries were crossed?
+18. Why must AI generating per-learner scores be evaluated for both outputs and impact?
+19. How does Article 11 of Law 91/2025/QH15 relate to collection, analysis, and aggregation?
+20. How do GDPR Articles 5/25 support data minimization and default access limits?
+21. When should you evaluate the need for a DPIA or corresponding impact assessment?
+22. What evidence proves a datamart genuinely serves only its permitted purpose?
+23. Why can “not found” in analytics not serve as proof that data is absent across all sinks?
+24. How do you verify after a restore that learners' rights remain in effect?
 
-### 37.2. Bài tập tổng hợp
+### 37.2. Capstone Exercise
 
-Giả sử một nền tảng A có:
+Suppose Platform A has:
 
-- `identity_db` giữ email, thông tin tài khoản;
-- `learning_db` giữ điểm, tiến độ và chứng chỉ;
-- `submission_bucket` giữ bài nộp có thể chứa dữ liệu nhiều người;
-- `support_service` giữ ticket hỗ trợ;
-- `event_broker` ghi sự kiện học tập;
-- `analytics_warehouse` chứa raw events và các bảng tổng hợp;
-- `feature_store` chứa nguy cơ bỏ học dự đoán;
-- `marketing_crm` muốn lấy dữ liệu để giới thiệu khóa nâng cao;
-- `backup_archive` có snapshot theo lịch.
+- `identity_db` holding emails and account info;
+- `learning_db` holding grades, progress, and certificates;
+- `submission_bucket` holding assignments that may contain multi-person data;
+- `support_service` holding support tickets;
+- `event_broker` recording learning events;
+- `analytics_warehouse` holding raw events and aggregated tables;
+- `feature_store` holding predicted dropout risk;
+- `marketing_crm` wanting data to pitch advanced courses;
+- `backup_archive` with scheduled snapshots.
 
-Tổ chức phục vụ nhiều trường, một học viên có thể thuộc hai tenant. Có yêu cầu tạo dashboard hoàn thành theo lớp và hỗ trợ học viên cần can thiệp. Song song, Marketing đề xuất nhắm quảng cáo từ điểm, còn Data Team muốn thử AI trên lịch sử ticket.
+The organization serves multiple schools, and one learner can belong to two tenants. There is a request to build a class completion dashboard and support learners needing intervention. In parallel, Marketing proposes grade-based ad targeting, while the Data Team wants to test AI on ticket history.
 
-**Hãy thực hiện:**
+**Tasks:**
 
-1. Vẽ **before/after data-flow diagram** cho vận hành, thống kê, hỗ trợ cá nhân, AI và marketing.
-2. Lập bảng **purpose → data classes → source → output granularity → consumer → condition/legal review → retention**.
-3. Xác định ít nhất **mười trường dữ liệu** cần loại hoặc giảm ở một trong các luồng đề xuất.
-4. Thiết kế các vùng landing, validated, datamart theo mục đích và báo cáo aggregate; nêu owner.
-5. Phân tích hai lựa chọn: chỉ số tính tại operational DB so với copy row-level vào warehouse.
-6. Thiết kế scoped pseudonym token và quyền crosswalk phục vụ DSAR, không cho mọi analyst tái định danh.
-7. Viết một SQL query cho metric theo tenant **không dùng `SELECT *`**, giải thích đúng đơn vị đếm.
-8. Thiết kế điều kiện chặn query/consumer với purpose không được duyệt.
-9. Xử lý dữ liệu nhóm nhỏ, truy vấn chồng lấp và khả năng suy đoán điểm từng người.
-10. Vẽ deletion/rectification graph cho source, event, warehouse, feature, BI, vendor và backup.
-11. Viết ít nhất **12 test cases** gồm cross-tenant, purpose drift, export, schema mới, consent, replay, restore và quyền chủ thể.
-12. Đề xuất cách giảm phạm vi phát hành nếu chưa thể hợp thức hóa hoặc kiểm soát luồng AI/Marketing.
-13. Chọn các KPI chứng minh phân tách hiệu quả **mà không phải thu thêm hành vi chi tiết của học viên/nhân viên**.
+1. Draw **before/after data-flow diagrams** for operations, statistics, individual support, AI, and marketing.
+2. Build a **purpose → data classes → source → output granularity → consumer → condition/legal review → retention** table.
+3. Identify at least **ten data fields** to drop or reduce in one of the proposed flows.
+4. Design landing, validated, purpose-specific datamart, and aggregate reporting zones; name owners.
+5. Analyze two options: computing metrics at the operational DB versus copying row-level data to the warehouse.
+6. Design scoped pseudonymous tokens and crosswalk permissions for DSARs without letting all analysts re-identify.
+7. Write a tenant-scoped SQL metric query **without `SELECT *`**, explaining the exact counting unit.
+8. Design conditions blocking queries/consumers with unapproved purposes.
+9. Address small-group data, overlapping queries, and per-person score inference risks.
+10. Draw a deletion/rectification graph across sources, events, warehouse, features, BI, vendors, and backups.
+11. Write at least **12 test cases** covering cross-tenant, purpose drift, exports, new schemas, consent, replay, restore, and subject rights.
+12. Propose how to narrow release scope if AI/Marketing flows cannot yet be legitimized or controlled.
+13. Select KPIs proving effective separation **without collecting extra detailed behavior of learners/staff**.
 
-**Tiêu chí:** Một lời giải đạt yêu cầu phải thể hiện **cơ sở/mục đích của từng luồng, dữ liệu ít nhất có thể, khả năng ngăn join/export không thuộc scope, quyền theo tenant, retention và cơ chế thực thi quyền có bằng chứng**. Câu “đã đưa sang warehouse riêng” một mình không đủ.
+**Criteria:** A satisfactory solution must demonstrate **basis/purpose per flow, minimal data, prevention of out-of-scope joins/exports, tenant authorization, retention, and verifiable rights enforcement**. Saying “moved to a separate warehouse” alone is insufficient.
 
-## 38. Ghi nhớ và nguồn đối chiếu
+## 38. Key Takeaways and Reference Sources
 
-- **Tách vận hành và phân tích là tách ranh giới mục đích, quyền và vòng đời**, không chỉ tách database.
-- **Dùng ít dữ liệu nhất phù hợp mục đích:** aggregate trước khi copy, whitelist trường, hạn chế thông tin định danh trực tiếp.
-- **Dữ liệu có pseudonym, embedding hoặc feature vẫn có thể là dữ liệu cá nhân** khi còn khả năng liên kết.
-- **Analytics không tự có quyền dùng lại dữ liệu vận hành cho quảng cáo hoặc mô hình mới**.
-- **Cấp quyền theo role, tenant, purpose, row/column, export và người nhận**, với policy phía server.
-- **Giữ được source lineage và identity mapping có bảo vệ** để sửa, xóa, hạn chế và đối soát khi áp dụng.
-- **Event, DLQ, BI cache, notebook, backup và processor đều có vòng đời**; ngăn backfill hoặc restore làm dữ liệu quay lại.
-- **Đo hiệu quả bằng test đường sai và bằng chứng runtime**, không chỉ status job hoặc ảnh sơ đồ.
+- **Separating operations and analytics means separating purpose, permission, and lifecycle boundaries**, not just databases.
+- **Use the least data fitting the purpose:** aggregate before copying, allowlist fields, restrict direct identifiers.
+- **Pseudonymous, embedded, or feature data can still be personal data** while linkable.
+- **Analytics does not automatically gain rights to reuse operational data for ads or new models.**
+- **Grant permissions by role, tenant, purpose, row/column, export, and recipient**, enforced by server-side policies.
+- **Maintain source lineage and protected identity mappings** for rectification, erasure, restriction, and reconciliation when applicable.
+- **Events, DLQs, BI caches, notebooks, backups, and processors all have lifecycles**; prevent backfills or restores from bringing data back.
+- **Measure effectiveness via failure-path tests and runtime evidence**, not just job statuses or diagram images.
 
-**Tài liệu chính thức để đối chiếu:**
+**Official reference documents:**
 
-1. [Luật Bảo vệ dữ liệu cá nhân số 91/2025/QH15](https://vanban.chinhphu.vn/?docid=214590&pageid=27160) — xem Điều 9, Điều 11, Điều 19 và các quy định liên quan về quyền, hoạt động xử lý, đánh giá tác động.
-2. [Nghị định 356/2025/NĐ-CP](https://vanban.chinhphu.vn/?docid=216387&pageid=27160) — văn bản hướng dẫn thi hành Luật Bảo vệ dữ liệu cá nhân; đối chiếu điều kiện cụ thể theo hoạt động.
-3. [GDPR — Quy định (EU) 2016/679](https://eur-lex.europa.eu/eli/reg/2016/679/oj/eng/) — đặc biệt Điều 5, 6, 9, 25, 28, 30, 35 và 89.
-4. [Ủy ban châu Âu — Principles of the GDPR](https://commission.europa.eu/law/law-topic/data-protection/information-business-and-organisations/principles-gdpr_en) — giải thích nguyên tắc giới hạn mục đích và tối thiểu hóa.
-5. [NIST Privacy Framework](https://www.nist.gov/privacy-framework) — khung tham chiếu tự nguyện về quản trị rủi ro quyền riêng tư.
+1. [Personal Data Protection Law No. 91/2025/QH15](https://vanban.chinhphu.vn/?docid=214590&pageid=27160) — see Articles 9, 11, 19, and related provisions on rights, processing activities, and impact assessment.
+2. [Decree 356/2025/NĐ-CP](https://vanban.chinhphu.vn/?docid=216387&pageid=27160) — implementing decree for the Personal Data Protection Law; verify specific conditions per activity.
+3. [GDPR — Regulation (EU) 2016/679](https://eur-lex.europa.eu/eli/reg/2016/679/oj/eng/) — especially Articles 5, 6, 9, 25, 28, 30, 35, and 89.
+4. [European Commission — Principles of the GDPR](https://commission.europa.eu/law/law-topic/data-protection/information-business-and-organisations/principles-gdpr_en) — explanation of purpose limitation and minimization principles.
+5. [NIST Privacy Framework](https://www.nist.gov/privacy-framework) — voluntary reference framework for privacy risk governance.
 
-Bài là tài liệu **học tập và thiết kế hệ thống**, không phải kết luận pháp lý cho một dataset hoặc tổ chức cụ thể. Trước khi đưa dữ liệu thật vào phân tích, phải xác nhận **luật áp dụng, mục đích, điều kiện xử lý, vai trò các bên và tác động với người học**.
+This lesson is for **learning and system design**, not a legal conclusion for a specific dataset or organization. Before putting real data into analytics, confirm **applicable law, purposes, processing conditions, party roles, and impacts on learners**.
 
-Câu hỏi cuối cùng trước khi mở quyền đọc cho một báo cáo: **“Người xem có thực sự cần dữ liệu cá nhân này để trả lời câu hỏi của họ không, họ có quyền dùng nó cho mục đích này không, và chúng ta có thể chứng minh rằng họ không thể dùng thêm ngoài phạm vi đã duyệt không?”**
+Final question before opening read access to any report: **“Does the viewer genuinely need this personal data to answer their question, do they have authority to use it for this purpose, and can we prove they cannot use it beyond the approved scope?”**

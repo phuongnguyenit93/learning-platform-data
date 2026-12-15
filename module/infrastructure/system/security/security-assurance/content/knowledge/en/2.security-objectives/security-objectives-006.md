@@ -1,148 +1,148 @@
-# Tính riêng tư
+# Privacy
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau khi học bài này, bạn có thể:
+After completing this lesson, you will be able to:
 
-- Giải thích **tính riêng tư (privacy)** như một mục tiêu cần đánh giá trong chương trình **security assurance**, đồng thời phân biệt nó với tính bí mật (confidentiality).
-- Nhận diện dữ liệu cá nhân, dữ liệu có thể liên kết và các rủi ro riêng tư xuyên suốt vòng đời xử lý dữ liệu.
-- Chuyển nguyên tắc riêng tư thành **yêu cầu có thể kiểm chứng**, security/privacy controls và tiêu chí chấp nhận.
-- Xây dựng lập luận **claim – argument – evidence** để chứng minh một yêu cầu riêng tư trong phạm vi đã xác định.
-- Lập kế hoạch kiểm thử, audit, xử lý phát hiện và tái đánh giá khi dữ liệu hoặc hệ thống thay đổi.
+- Explain **privacy** as an objective evaluated within a **security assurance** program, and distinguish it from confidentiality.
+- Identify personal data, linkable data, and privacy risks across the data processing lifecycle.
+- Translate privacy principles into **verifiable requirements**, security/privacy controls, and acceptance criteria.
+- Construct a **claim – argument – evidence** rationale to substantiate a privacy requirement within a defined scope.
+- Plan testing, audits, finding remediation, and reassessment whenever data or systems change.
 
-## 1. Tính riêng tư là gì?
+## 1. What Is Privacy?
 
-**Tính riêng tư** là việc tôn trọng và bảo vệ lợi ích, quyền và kỳ vọng chính đáng của cá nhân liên quan đến **việc thu thập, sử dụng, chia sẻ, lưu giữ và suy luận từ thông tin về họ**. Trong hệ thống phần mềm, mục tiêu này đòi hỏi nhóm phát triển phải trả lời: dữ liệu nào được xử lý, cho mục đích gì, ai có thể sử dụng, trong bao lâu, với mức minh bạch và khả năng kiểm soát nào.
+**Privacy** is respecting and protecting the legitimate interests, rights, and expectations of individuals regarding **the collection, use, sharing, retention, and inference of information about them**. In software systems, this objective requires engineering teams to answer: which data is processed, for what purpose, who may use it, for how long, and with what level of transparency and control.
 
-Tính riêng tư không đồng nghĩa với việc **giữ kín mọi thông tin**. Một người học có thể đồng ý cho giáo viên được phân công xem tiến độ để hỗ trợ học tập nhưng không muốn dữ liệu đó được sử dụng để quảng cáo ngoài mục đích đã công bố. Quyền truy cập được cấp về mặt kỹ thuật vẫn có thể dẫn tới hoạt động xử lý không phù hợp với mục đích ban đầu.
+Privacy does not mean **keeping every piece of information secret**. A learner may consent to an assigned instructor viewing their progress to support learning while not wanting that data used for unrelated advertising. Technically granted access can still result in processing incompatible with the original purpose.
 
-### 1.1. Phân biệt privacy và confidentiality
+### 1.1. Distinguishing Privacy and Confidentiality
 
-| Khía cạnh | Tính bí mật (confidentiality) | Tính riêng tư (privacy) |
+| Aspect | Confidentiality | Privacy |
 | --- | --- | --- |
-| Vấn đề trọng tâm | Ngăn chủ thể không được phép đọc dữ liệu. | Đảm bảo hoạt động xử lý dữ liệu về cá nhân phù hợp mục đích, giới hạn và nghĩa vụ áp dụng. |
-| Loại tài sản | Bí mật kinh doanh, khóa truy cập, thông tin cá nhân, mã nguồn… | Dữ liệu về cá nhân và thông tin có thể dẫn đến nhận biết, theo dõi, suy luận về cá nhân. |
-| Tình huống vi phạm | Học viên A đọc trộm bảng điểm của B. | Một bộ phận được cấp quyền hợp lệ dùng bảng điểm để lập hồ sơ quảng cáo ngoài mục đích đã công bố. |
-| Control điển hình | Xác thực, phân quyền, mã hóa, quản lý khóa. | Giảm thiểu dữ liệu, giới hạn mục đích, thời hạn lưu, minh bạch, quy trình xử lý yêu cầu của chủ thể dữ liệu. |
-| Bằng chứng | Kiểm thử phân quyền, review cấu hình, kết quả kiểm tra rò rỉ. | Data inventory, hồ sơ mục đích, kiểm thử giới hạn sử dụng/lưu giữ, audit luồng chia sẻ, kết quả xử lý yêu cầu của người dùng. |
+| Core focus | Preventing unauthorized principals from reading data. | Ensuring processing of personal data aligns with purpose, limits, and applicable obligations. |
+| Asset types | Trade secrets, access keys, personal info, source code, etc. | Data about individuals and information enabling identification, tracking, or inference about individuals. |
+| Violation scenario | Learner A reads Learner B's grade sheet without permission. | An authorized internal team uses grade sheets to build ad profiles outside the stated purpose. |
+| Typical controls | Authentication, authorization, encryption, key management. | Data minimization, purpose limitation, retention limits, transparency, data subject request workflows. |
+| Evidence | Authorization tests, config reviews, leakage checks. | Data inventory, purpose records, usage/retention limit tests, sharing flow audits, user request handling logs. |
 
-**Confidentiality là một phần quan trọng của privacy, nhưng chưa đủ.** Mã hóa dữ liệu trong cơ sở dữ liệu có thể ngăn một số hình thức đọc trái phép; nó không chứng minh hệ thống chỉ thu thập dữ liệu cần thiết, đã xóa dữ liệu đúng hạn hoặc không chuyển dữ liệu cho bên thứ ba ngoài phạm vi cho phép.
+**Confidentiality is an important part of privacy, yet insufficient on its own.** Encrypting data in a database can prevent certain forms of unauthorized reading; it does not prove the system collects only necessary data, deletes data on schedule, or refrains from sharing data with unauthorized third parties.
 
-Các khái niệm cũng không nên đánh đồng:
+Related terms should also not be conflated:
 
-- **Privacy** là mục tiêu bảo vệ quyền, lợi ích và kỳ vọng hợp lý của cá nhân đối với việc xử lý dữ liệu.
-- **Data protection** là tập hợp nguyên tắc, quy định và biện pháp nhằm bảo vệ dữ liệu cá nhân trong quá trình xử lý; phạm vi nghĩa vụ phụ thuộc pháp luật và bối cảnh áp dụng.
-- **Security** cung cấp nhiều cơ chế kỹ thuật và tổ chức để bảo vệ dữ liệu, đồng thời còn bảo vệ những tài sản không phải dữ liệu cá nhân.
-- **Security assurance** thu thập và đánh giá bằng chứng rằng các mục tiêu bảo vệ, trong đó có mục tiêu riêng tư, đang được đáp ứng.
+- **Privacy** is the objective of protecting individuals' rights, interests, and reasonable expectations regarding data processing.
+- **Data protection** is the set of principles, regulations, and measures safeguarding personal data during processing; obligations depend on jurisdiction and context.
+- **Security** provides technical and organizational mechanisms to protect data, as well as non-personal assets.
+- **Security assurance** gathers and evaluates evidence that protective objectives—including privacy objectives—are actually being met.
 
-## 2. Dữ liệu nào tạo ra rủi ro riêng tư?
+## 2. Which Data Creates Privacy Risk?
 
-Không chỉ họ tên, số điện thoại hoặc địa chỉ email mới liên quan đến riêng tư. Thông tin **nhận dạng trực tiếp** và thông tin **nhận dạng gián tiếp** khi kết hợp với nguồn khác đều có thể gắn với một cá nhân.
+Names, phone numbers, and email addresses are not the only privacy-relevant data. Both **directly identifying** and **indirectly identifying** information, when combined with other sources, can link back to an individual.
 
-Ví dụ trong nền tảng học tập:
+Examples in a learning platform:
 
-| Loại thông tin | Ví dụ | Rủi ro có thể phát sinh |
+| Information Category | Examples | Potential Risks |
 | --- | --- | --- |
-| Định danh trực tiếp | Họ tên, email, mã tài khoản liên kết với danh tính. | Lộ danh tính, liên hệ không mong muốn, giả mạo. |
-| Dữ liệu học tập | Điểm kiểm tra, lịch sử truy cập bài giảng, nhận xét giáo viên. | Suy luận năng lực, thói quen và tình trạng học tập. |
-| Dữ liệu hành vi | Thời điểm đăng nhập, thời lượng học, lượt xem tài liệu. | Theo dõi sinh hoạt, lập hồ sơ hành vi. |
-| Dữ liệu thiết bị và mạng | IP, cookie ID, device identifier, vị trí suy ra từ IP. | Liên kết nhiều phiên truy cập, truy vết cá nhân. |
-| Dữ liệu hỗ trợ | Nội dung yêu cầu trợ giúp, tệp đính kèm, hội thoại với trợ lý học tập. | Rò rỉ thông tin nhạy cảm người học chủ động cung cấp. |
-| Dữ liệu đã biến đổi | Mã người dùng thay tên, điểm tổng hợp của nhóm rất nhỏ. | Tái nhận dạng bằng cách đối chiếu hoặc suy luận từ dữ liệu khác. |
+| Direct identifiers | Full name, email, account ID linked to identity. | Identity exposure, unwanted contact, impersonation. |
+| Learning data | Quiz scores, lecture access history, instructor feedback. | Inferring ability, habits, and academic status. |
+| Behavioral data | Login timestamps, study duration, document views. | Routine tracking, behavioral profiling. |
+| Device and network data | IP address, cookie ID, device identifier, IP-derived location. | Cross-session linking, individual tracking. |
+| Support data | Helpdesk tickets, attachments, conversations with learning assistants. | Leakage of sensitive details voluntarily shared by learners. |
+| Transformed data | User IDs replacing names, aggregate scores of very small cohorts. | Re-identification via cross-referencing or inference from other data. |
 
-**Dữ liệu định danh giả (pseudonymized)** vẫn có thể liên kết lại với cá nhân nếu tồn tại khóa ánh xạ hoặc các thuộc tính hỗ trợ nhận dạng. **Dữ liệu ẩn danh (anonymized)** đòi hỏi xem xét thực tế khả năng nhận dạng lại trong bối cảnh sử dụng; chỉ xóa tên hoặc băm mã tài khoản không tự động khiến dữ liệu trở thành ẩn danh.
+**Pseudonymized data** can still be re-linked to an individual if mapping keys or identifying attributes exist. **Anonymized data** requires evaluating actual re-identification likelihood in the usage context; simply stripping names or hashing account IDs does not automatically make data anonymous.
 
-Ví dụ: một thống kê không chứa tên nhưng công bố rằng “người duy nhất học lúc 02:00 tại lớp X đã trượt bài kiểm tra Y” vẫn có thể làm lộ thông tin nếu cộng đồng biết người đó là ai. Ngay cả báo cáo tổng hợp cũng cần đánh giá kích thước nhóm, khả năng kết hợp tập dữ liệu và các phép truy vấn lặp.
+For example, a nameless statistic publishing that "the sole learner studying at 02:00 in class X failed quiz Y" can still expose an individual if peers know who that is. Even aggregate reports require evaluating group sizes, dataset linkage risks, and repeated-query attacks.
 
-## 3. Privacy là mục tiêu xuyên suốt vòng đời dữ liệu
+## 3. Privacy Across the Entire Data Lifecycle
 
-Một hệ thống phải bảo vệ tính riêng tư ở **mọi điểm dữ liệu đi qua**, kể cả những nơi thường bị bỏ quên như log, backup, hệ thống phân tích, công cụ hỗ trợ khách hàng hoặc nhà cung cấp bên ngoài.
+A system must protect privacy at **every point data passes through**, including often-overlooked areas like logs, backups, analytics platforms, support tools, and external vendors.
 
 ```mermaid
 flowchart LR
-    A["Thu thập"] --> B["Lưu trữ"]
-    B --> C["Sử dụng và suy luận"]
-    C --> D["Chia sẻ / xuất dữ liệu"]
-    D --> E["Lưu giữ và xóa"]
+    A["Collection"] --> B["Storage"]
+    B --> C["Use and inference"]
+    C --> D["Sharing / export"]
+    D --> E["Retention and deletion"]
     C --> E
-    F["Mục đích, quyền và kỳ vọng"] -.-> A
+    F["Purpose, rights, and expectations"] -.-> A
     F -.-> C
     F -.-> D
-    G["Bảo vệ, giám sát, bằng chứng"] -.-> B
+    G["Protection, monitoring, evidence"] -.-> B
     G -.-> D
     G -.-> E
 ```
 
-Ở từng giai đoạn, nhóm thiết kế cần xác định:
+At each stage, design teams must clarify:
 
-1. **Thu thập:** Dữ liệu có thật sự cần cho mục đích đã xác định không? Có trường bắt buộc không hợp lý không?
-2. **Lưu trữ:** Dữ liệu nằm ở hệ thống nào, theo khu vực lưu trữ và phân quyền nào? Có xuất hiện trong log hoặc bản sao kiểm thử không?
-3. **Sử dụng:** Vai trò và tác vụ nào có quyền truy cập? Có giới hạn sử dụng cho mục đích đã được chấp thuận không?
-4. **Chia sẻ:** Dữ liệu được chuyển tới đội nội bộ hoặc nhà cung cấp nào? Các giới hạn xử lý có theo dữ liệu tới nơi nhận không?
-5. **Lưu giữ và xóa:** Thời hạn nào áp dụng cho từng loại dữ liệu? Chính sách có bao gồm dữ liệu dẫn xuất, cache, bản sao lưu và hệ thống bên nhận không?
-6. **Phản hồi yêu cầu:** Cá nhân có thể xem, sửa, yêu cầu xóa hay thực hiện quyền khác theo chính sách và pháp luật áp dụng bằng cách nào?
+1. **Collection:** Is the data genuinely required for the stated purpose? Are any mandatory fields unjustified?
+2. **Storage:** Which systems hold the data, in which regions, and under what permissions? Does it appear in logs or test copies?
+3. **Use:** Which roles and jobs have access? Is usage constrained to approved purposes?
+4. **Sharing:** Which internal teams or external vendors receive the data? Do processing restrictions travel with the data to recipients?
+5. **Retention and deletion:** Which retention period applies to each data category? Does policy cover derived data, caches, backups, and recipient systems?
+6. **Request fulfillment:** How can individuals view, correct, request deletion of, or exercise other rights over data under applicable policies and laws?
 
-Một sơ đồ luồng dữ liệu chỉ mô tả ứng dụng chính mà bỏ qua dịch vụ analytics hoặc hệ thống gửi email sẽ tạo **lỗ hổng trong phạm vi assurance**: kiểm thử API đạt cũng chưa cho thấy bên nhận dữ liệu đang sử dụng chúng đúng mục đích.
+A data flow diagram depicting only the core application while omitting analytics services or email providers creates an **assurance scope gap**: passing API tests does not show that downstream recipients process data within permitted purposes.
 
-## 4. Nguyên tắc thiết kế hướng tới tính riêng tư
+## 4. Privacy-Oriented Design Principles
 
-Các nguyên tắc dưới đây cần được chuyển thành cơ chế và hồ sơ kiểm chứng cụ thể. Phạm vi nghĩa vụ pháp lý có thể khác nhau giữa quốc gia, loại dữ liệu, đối tượng và mục đích xử lý; nhóm sản phẩm cần xác nhận yêu cầu áp dụng trong bối cảnh của mình.
+The principles below must translate into concrete mechanisms and verification records. Legal obligations vary across jurisdictions, data types, subjects, and processing purposes; product teams must confirm the requirements applicable to their context.
 
-| Nguyên tắc | Ý nghĩa triển khai | Câu hỏi assurance |
+| Principle | Implementation Meaning | Assurance Question |
 | --- | --- | --- |
-| **Mục đích xác định và giới hạn sử dụng** | Xác định mục đích trước khi thu thập; xem xét và cho phép riêng khi dùng cho mục đích khác. | Dữ liệu thu thập có gắn mục đích? Luồng sử dụng phụ có được kiểm soát? |
-| **Giảm thiểu dữ liệu** | Chỉ xử lý trường và mức chi tiết cần thiết. | Có trường/telemetry nào không phục vụ mục đích không? |
-| **Minh bạch** | Giải thích cho cá nhân về dữ liệu, mục đích, người nhận và thời hạn theo yêu cầu áp dụng. | Thông báo có phù hợp với data flow thực tế không? |
-| **Cơ sở xử lý phù hợp** | Xác định cơ sở hợp lệ cho từng hoạt động; dùng cơ chế xin và quản lý sự đồng ý ở những trường hợp cần thiết. | Có hồ sơ cơ sở xử lý và tình trạng đồng ý khi áp dụng không? |
-| **Quyền và lựa chọn của cá nhân** | Có khả năng tiếp nhận, xác minh, thực hiện và theo dõi các yêu cầu hợp lệ. | Có kiểm chứng quy trình xem/sửa/xóa hoặc phản đối khi thích hợp không? |
-| **Độ chính xác** | Có cách sửa và cập nhật dữ liệu sai, tránh quyết định dựa trên dữ liệu đã lỗi thời. | Sửa dữ liệu tại nguồn có được phản ánh tới bản sao liên quan không? |
-| **Giới hạn lưu giữ** | Đặt lịch lưu giữ theo từng loại dữ liệu và xóa/ẩn danh khi hết lý do lưu, trừ ngoại lệ được phép. | Có bằng chứng job xóa chạy đúng, kể cả xử lý thất bại không? |
-| **Bảo vệ và trách nhiệm giải trình** | Áp dụng control kỹ thuật và tổ chức; phân công người chịu trách nhiệm và lưu bằng chứng. | Có thể truy vết quyết định, ngoại lệ, audit và khắc phục không? |
+| **Specified purpose and use limitation** | Define purpose before collecting; separately review and authorize any secondary use. | Is collected data tied to a purpose? Are secondary use paths controlled? |
+| **Data minimization** | Process only necessary fields and granularity. | Are there fields or telemetry not serving the stated purpose? |
+| **Transparency** | Inform individuals of data, purposes, recipients, and retention per applicable requirements. | Do notices match actual data flows? |
+| **Appropriate legal/processing basis** | Identify a valid basis per activity; use consent collection and management where required. | Are processing bases and consent states documented when applicable? |
+| **Individual rights and choices** | Support receiving, verifying, executing, and tracking valid requests. | Are view/edit/delete or objection workflows verified where appropriate? |
+| **Accuracy** | Provide ways to fix and update erroneous data, avoiding decisions on stale data. | Do corrections at the source propagate to relevant copies? |
+| **Storage limitation** | Set retention schedules per data category and delete/anonymize once purpose expires, barring valid exceptions. | Is there evidence deletion jobs run properly, including failure handling? |
+| **Security and accountability** | Apply technical and organizational controls; assign owners and retain evidence. | Can decisions, exceptions, audits, and remediations be traced? |
 
-**Privacy by design** nghĩa là suy xét rủi ro riêng tư từ giai đoạn thiết kế, dữ liệu, API, quan hệ với bên xử lý cho đến vận hành. **Privacy by default** nghĩa là mặc định tính năng không thu thập, hiển thị hoặc chia sẻ dữ liệu vượt quá mức cần thiết cho mục đích đã xác định. Ví dụ, trang hồ sơ mặc định không công khai điểm của học viên cho cả lớp.
+**Privacy by design** means accounting for privacy risks from architecture, schemas, APIs, and processor relationships through operations. **Privacy by default** means features by default do not collect, display, or share more data than necessary for the stated purpose. For example, a profile page does not expose a learner's grades to the entire class by default.
 
-Sự đồng ý không phải giải pháp cho mọi trường hợp. Hệ thống có thể có những cơ sở xử lý khác tùy pháp luật áp dụng, và một nút “Tôi đồng ý” không thay thế được nguyên tắc giới hạn mục đích, bảo mật, trách nhiệm giải trình hoặc quyền của cá nhân.
+Consent is not a catch-all solution. Systems may rely on other processing bases depending on applicable law, and an "I Agree" button does not replace purpose limitation, security, accountability, or individual rights.
 
-## 5. Chuyển rủi ro riêng tư thành yêu cầu có thể kiểm chứng
+## 5. Translating Privacy Risks into Verifiable Requirements
 
-Trong security assurance, câu “bảo vệ quyền riêng tư của học viên” quá rộng để kết luận đã đạt hay chưa. Trước hết cần mô tả **tài sản, chủ thể, luồng dữ liệu, mối đe dọa và tác động** rồi mới xác định mục tiêu có tiêu chí đo.
+In security assurance, "protect learner privacy" is too broad to judge pass or fail. First describe **assets, principals, data flows, threats, and impacts**, then define measurable objectives.
 
-### 5.1. Các kịch bản rủi ro điển hình
+### 5.1. Typical Risk Scenarios
 
-| Kịch bản | Nguyên nhân hoặc đường tấn công | Tác động có thể có | Control gợi ý |
+| Scenario | Cause or Attack Path | Potential Impact | Suggested Control |
 | --- | --- | --- | --- |
-| Học viên A xem dữ liệu của B | BOLA/IDOR do chỉ kiểm tra đăng nhập, không kiểm tra quyền theo bản ghi. | Lộ điểm số, tiến độ học tập. | Phân quyền phía server theo tài nguyên và quan hệ chủ sở hữu. |
-| Dữ liệu học tập bị tái sử dụng ngoài mục đích | Dữ liệu chia sẻ với một hệ thống analytics mà không giới hạn mục đích. | Lập hồ sơ người học, sử dụng ngoài kỳ vọng và nghĩa vụ áp dụng. | Data mapping, mục đích được phê duyệt, kiểm soát luồng chia sẻ và bên nhận. |
-| Nhật ký chứa email và token | Log toàn bộ request body/header để debug. | Rò rỉ định danh hoặc thông tin xác thực qua công cụ giám sát. | Log allowlist, che thông tin nhạy cảm, giới hạn quyền và thời hạn log. |
-| Tiến độ học tập bị giữ vô hạn | Không có thời hạn lưu hoặc job xóa chỉ chạy trên cơ sở dữ liệu chính. | Tích lũy dữ liệu không còn cần thiết; tăng tác động khi lộ. | Lịch lưu giữ theo loại dữ liệu, kiểm tra xóa và vòng đời bản sao. |
-| Báo cáo nhóm nhỏ bị tái nhận dạng | Công bố dữ liệu tổng hợp quá chi tiết hoặc cho phép nhiều phép lọc chồng chéo. | Suy luận điểm hoặc hành vi của một cá nhân. | Giới hạn chi tiết, kiểm tra nguy cơ tái nhận dạng và quản lý truy vấn. |
-| Yêu cầu xóa bị xử lý thiếu | Dữ liệu đã xóa ở ứng dụng chính nhưng còn trong hệ thống gửi email hoặc nhà cung cấp. | Yêu cầu của người dùng không được thực thi đầy đủ trong phạm vi áp dụng. | Danh mục hệ thống nhận dữ liệu, quy trình phối hợp và evidence cho từng bước. |
+| Learner A views Learner B's data | BOLA/IDOR from checking login without record-level authorization. | Exposure of grades and learning progress. | Server-side authorization by resource and ownership relation. |
+| Learning data reused outside purpose | Data shared with an analytics platform without purpose restrictions. | Learner profiling, use beyond expectations and applicable obligations. | Data mapping, approved purposes, controls on sharing flows and recipients. |
+| Logs contain emails and tokens | Logging full request bodies/headers for debugging. | Identifiers or credentials leaked via observability tools. | Log allowlists, sensitive-data masking, log access and retention limits. |
+| Learning progress kept indefinitely | No retention limit, or deletion jobs target only the primary database. | Accumulation of unneeded data; higher breach impact. | Per-category retention schedules, deletion checks, copy lifecycle management. |
+| Small-group reports enable re-identification | Publishing overly granular aggregates or allowing overlapping filter queries. | Inferring an individual's grades or behavior. | Granularity caps, re-identification checks, query governance. |
+| Deletion requests handled incompletely | Data deleted in the primary app but left in email systems or vendors. | User request not fulfilled completely within applicable scope. | Inventory of receiving systems, coordination workflow, per-step evidence. |
 
-Có thể dùng phương pháp threat modeling dành cho privacy, chẳng hạn các nhóm nguy cơ liên quan đến **liên kết danh tính, nhận dạng, quan sát, tiết lộ, thiếu minh bạch hoặc thiếu khả năng can thiệp**. Điều quan trọng không phải tên phương pháp mà là việc nhóm bao phủ được những cách dữ liệu ảnh hưởng tới cá nhân, kể cả trường hợp không có hacker và người xử lý vẫn đăng nhập hợp lệ.
+Privacy threat modeling approaches—such as threat categories covering **linkability, identifiability, detectability, disclosure, unawareness, or non-compliance/lack of control**—can help. What matters is not the methodology label, but covering ways data impacts individuals, even with no external hacker and with authenticated operators.
 
-### 5.2. Ví dụ bộ yêu cầu và tiêu chí kiểm chứng
+### 5.2. Example Requirements and Verification Criteria
 
-Giả sử một nền tảng học tập lưu điểm, tiến độ, sự kiện sử dụng và dữ liệu hỗ trợ. Bảng dưới đây là **chính sách ví dụ cho sản phẩm giả định**, không phải thời hạn hay quy tắc pháp luật áp dụng chung.
+Suppose a learning platform stores grades, progress, usage events, and support data. The table below represents **illustrative policy for a hypothetical product**, not universal legal deadlines or rules.
 
-| Mã yêu cầu | Yêu cầu kiểm chứng được | Tiêu chí chấp nhận minh họa |
+| Requirement ID | Verifiable Requirement | Illustrative Acceptance Criteria |
 | --- | --- | --- |
-| `PRIV-01` | Tiến độ học viên chỉ xuất hiện trong tài khoản của người đó và tài khoản giáo viên được phân công theo quy tắc nghiệp vụ. | Test chủ sở hữu/giáo viên hợp lệ thành công; tài khoản khác và phiên chưa đăng nhập bị từ chối. |
-| `PRIV-02` | API tóm tắt tiến độ chỉ trả dữ liệu cần cho giao diện. | Schema response không chứa email, ngày sinh, số điện thoại, nội dung phản hồi nhạy cảm. |
-| `PRIV-03` | Sự kiện analytics chỉ gồm các trường đã được xét duyệt cho mục đích phân tích học tập. | So sánh payload thực tế với danh mục field cho phép; phát hiện thêm field ngoài danh mục làm fail kiểm tra. |
-| `PRIV-04` | Event log kỹ thuật hết hạn sau **90 ngày** theo chính sách giả định, trừ trường hợp có căn cứ giữ lại hợp lệ. | Kiểm tra dữ liệu quá hạn và log thực thi job; trường hợp ngoại lệ có lý do, người duyệt và thời hạn xem lại. |
-| `PRIV-05` | Yêu cầu hợp lệ về dữ liệu cá nhân được ghi nhận, xác minh và xử lý theo quy trình áp dụng. | Test quy trình từ tiếp nhận → xác minh → thực thi ở các hệ thống liên quan → thông báo kết quả, có hồ sơ ngoại lệ. |
-| `PRIV-06` | Dữ liệu gửi cho bên xử lý ngoài hệ thống phải đúng phạm vi và mục đích được phép. | Đối soát danh mục người nhận, payload thực tế, cấu hình quyền và hồ sơ ràng buộc xử lý. |
+| `PRIV-01` | Learner progress appears only in that learner's account and assigned instructors' accounts per business rules. | Tests for valid owner/instructor pass; other accounts and unauthenticated sessions are denied. |
+| `PRIV-02` | Progress summary API returns only fields needed by the UI. | Response schema omits email, birth date, phone number, and sensitive feedback text. |
+| `PRIV-03` | Analytics events include only fields approved for learning analytics. | Compare live payloads against the field allowlist; any unlisted field fails the check. |
+| `PRIV-04` | Technical event logs expire after **90 days** under the hypothetical policy unless a valid retention basis exists. | Check for expired data and job execution logs; exceptions record justification, approver, and review date. |
+| `PRIV-05` | Valid personal data requests are logged, verified, and fulfilled per applicable procedures. | Test end-to-end flow: intake → verification → execution across connected systems → confirmation, including exception records. |
+| `PRIV-06` | Data sent to external processors matches approved scope and purpose. | Reconcile recipient list, live payloads, permission configs, and processing-restriction records. |
 
-Một yêu cầu tốt nên xác định **ai**, **dữ liệu nào**, **hành động nào**, **điều kiện cho phép/từ chối**, **ngoại lệ**, **tiêu chí chấp nhận** và **chủ trách nhiệm**. Mã yêu cầu giúp nối kết với control, test, audit và phát hiện mà không phải suy đoán.
+A good requirement specifies **who**, **which data**, **which action**, **allow/deny conditions**, **exceptions**, **acceptance criteria**, and **owner**. Requirement IDs link cleanly to controls, tests, audits, and findings without guesswork.
 
-## 6. Ví dụ Java/Spring Boot: privacy trong API và dữ liệu
+## 6. Java/Spring Boot Example: Privacy in APIs and Data
 
-Giả sử người học chỉ cần thấy số bài đã hoàn thành và số bài đang học. Việc trả toàn bộ đối tượng `LearnerEntity` có thể vô tình đưa email, ngày sinh, ghi chú nội bộ hoặc cờ hỗ trợ vào response.
+Suppose learners only need to see completed lesson counts and in-progress lesson counts. Returning the entire `LearnerEntity` could inadvertently expose email, date of birth, internal notes, or support flags in the response.
 
-Một thiết kế tốt hơn là **chỉ xuất những trường cần dùng** và lấy danh tính từ ngữ cảnh xác thực phía server:
+A better design **exposes only needed fields** and derives identity from the server-side authentication context:
 
 ```java
-// Chỉ chứa hai số liệu thực sự cần cho trang tổng quan.
+// Contains only the two metrics actually needed for the dashboard.
 public record LearningSummaryView(
         long completedLessons,
         long inProgressLessons
@@ -165,15 +165,15 @@ class LearningSummaryController {
 }
 ```
 
-`PortalPrincipal` là kiểu principal của ứng dụng giả định, trả về ID tài khoản đã được xác thực; `LearningSummaryService` phải truy vấn theo tài khoản đó và chỉ trả dữ liệu được phép. Mọi endpoint phụ trợ, API export và tác vụ chạy nền cũng cần được kiểm tra theo đúng chính sách. Cấu hình Spring Security phải yêu cầu xác thực ở endpoint này và xử lý từ chối truy cập đúng cách.
+`PortalPrincipal` is the hypothetical app's principal type returning the authenticated account ID; `LearningSummaryService` must query scoped to that account and return only authorized data. All auxiliary endpoints, export APIs, and background jobs must undergo checks against the same policy. Spring Security configuration must require authentication on this endpoint and handle access denials properly.
 
-**Vì sao đây chỉ là một phần của privacy control?**
+**Why is this only part of a privacy control?**
 
-- Response DTO hạn chế dữ liệu trả ra nhưng không bảo đảm dữ liệu chưa bị sao chép sang log, event bus hoặc hệ thống analytics.
-- Lấy ID từ principal giúp giảm nguy cơ client tự chỉ định tài khoản khác, nhưng phần lấy dữ liệu phía server vẫn phải ràng buộc đúng tài khoản.
-- Quy tắc phân quyền không giải quyết việc dữ liệu được giữ bao lâu, mục đích phân tích ra sao, hoặc quyền của người dùng được xử lý thế nào.
+- Response DTOs restrict outbound API fields, yet do not guarantee data was not copied to logs, event buses, or analytics systems.
+- Deriving the ID from the principal prevents clients from specifying another account, yet server-side queries must still enforce account binding.
+- Authorization rules do not govern retention duration, analytics purposes, or how individual rights requests are fulfilled.
 
-Trong luồng telemetry, có thể dùng nguyên tắc **allowlist** thay vì tự động serialize toàn bộ request:
+For telemetry, apply an **allowlist** rather than automatically serializing whole requests:
 
 ```json
 {
@@ -183,70 +183,70 @@ Trong luồng telemetry, có thể dùng nguyên tắc **allowlist** thay vì t�
 }
 ```
 
-Payload trên là ví dụ tối giản; ngay cả `lessonId` và `eventTime` vẫn có thể thành dữ liệu liên quan đến cá nhân khi được liên kết với session, IP hoặc tài khoản ở tầng vận chuyển. Do đó cần review **toàn bộ đường truyền và nơi lưu**, không chỉ các field nhìn thấy trong JSON. Nếu cần đo lường theo cá nhân, nhóm phải xác định mục đích, phạm vi liên kết, quyền truy cập và thời hạn thích hợp.
+The payload above is minimal; even `lessonId` and `eventTime` can become personal data when linked to a session, IP, or account at the transport layer. Always review **the entire transmission and storage path**, not merely visible JSON fields. If individual-level measurement is needed, establish purpose, linkage scope, access permissions, and retention limits.
 
-### 6.1. Kiểm thử privacy không chỉ là kiểm thử truy cập
+### 6.1. Privacy Testing Goes Beyond Access Control
 
-| Kiểm thử | Tình huống | Bằng chứng mong đợi |
+| Test | Scenario | Expected Evidence |
 | --- | --- | --- |
-| Phân quyền | A gọi API xem tiến độ B thông qua ID hoặc đường export. | Từ chối theo chính sách; không trả nội dung nhạy cảm. |
-| Giảm thiểu response | Truy xuất summary bằng tài khoản hợp lệ. | Chỉ các field trong schema cho phép xuất hiện; snapshot/schema test có phạm vi rõ. |
-| Giảm thiểu telemetry | Hoàn thành bài học, phát sinh sự kiện và log. | Payload/trace không có trường ngoài allowlist; kiểm tra cả hệ thống nhận. |
-| Thời hạn lưu | Tạo dữ liệu đã quá hạn theo chính sách thử nghiệm, chạy job. | Dữ liệu thuộc diện phải xóa không còn trong phạm vi xử lý; có hồ sơ thực thi. |
-| Xử lý yêu cầu cá nhân | Gửi yêu cầu từ đúng người, người giả mạo, yêu cầu có ngoại lệ lưu giữ. | Có bước xác minh, phân quyền thực thi, dấu vết quyết định và phản hồi phù hợp. |
-| Thay đổi cấu hình | Bật tính năng analytics mới hoặc thêm bên thứ ba. | Chính sách và các phép kiểm liên quan được review lại trước phát hành. |
+| Authorization | A calls API to view B's progress via ID or export path. | Denied per policy; no sensitive content returned. |
+| Response minimization | Retrieve summary with a valid account. | Only schema-approved fields appear; scoped snapshot/schema tests. |
+| Telemetry minimization | Complete a lesson, triggering events and logs. | Payloads/traces contain no non-allowlisted fields; downstream receivers verified. |
+| Retention limits | Create data past test policy expiration and run job. | Data slated for deletion is no longer in processing scope; execution logs retained. |
+| Individual request handling | Submit requests from legitimate user, impersonator, and cases with retention exceptions. | Verification step, execution authorization, decision trail, and proper response. |
+| Configuration changes | Enable a new analytics feature or add a third party. | Policies and relevant checks reviewed before release. |
 
-Với kiểm thử riêng tư, **dữ liệu kiểm thử cũng là tài sản cần bảo vệ**. Ưu tiên dữ liệu tổng hợp hoặc giả lập không thể gắn với cá nhân; khi bắt buộc dùng dữ liệu thật, cần quyền, biện pháp bảo vệ và quy trình sử dụng phù hợp.
+In privacy testing, **test data itself is an asset to protect**. Prefer synthetic or mock data that cannot link to real individuals; when real data is strictly unavoidable, enforce proper authorization, safeguards, and usage procedures.
 
-## 7. Chứng minh mục tiêu riêng tư bằng Claim – Argument – Evidence
+## 7. Substantiating Privacy Objectives with Claim – Argument – Evidence
 
-Security assurance cần trả lời **“Vì sao tin rằng hệ thống đạt mục tiêu riêng tư?”**, chứ không chỉ **“Đã bật những control nào?”**. Chuỗi lập luận nên gắn trực tiếp với yêu cầu, phạm vi và phiên bản hệ thống.
+Security assurance must answer **"Why do we trust the system meets its privacy objectives?"**, not merely **"Which controls were turned on?"** The reasoning chain should bind directly to requirements, scope, and system version.
 
-Ví dụ cho yêu cầu `PRIV-02`:
+Example for requirement `PRIV-02`:
 
-**Claim:** “Trên phiên bản phát hành R, endpoint `GET /api/me/learning-summary` chỉ cung cấp hai trường tổng hợp cần thiết cho người học đã xác thực.”
+**Claim:** "On release R, `GET /api/me/learning-summary` provides only the two required summary fields for authenticated learners."
 
 **Argument:**
 
-1. Server xác định chủ thể qua ngữ cảnh xác thực, không lấy account ID tùy ý từ client.
-2. Service chỉ truy vấn phần dữ liệu cần tính hai trường; controller sử dụng DTO giới hạn output.
-3. Tất cả đường xử lý của endpoint và cấu hình serialization được kiểm tra bằng test, review và kết quả chạy trên build phát hành.
+1. The server identifies the principal via authentication context, never accepting arbitrary account IDs from the client.
+2. The service queries only data needed to compute the two fields; the controller uses an output-limiting DTO.
+3. All endpoint code paths and serialization settings are verified via tests, reviews, and execution results on the release build.
 
-**Evidence:** Review mapping API và data flow; test response schema; test trường hợp chưa xác thực; kết quả kiểm tra các trace/log liên quan; mã commit, bản build, môi trường và người duyệt.
+**Evidence:** API mapping and data-flow reviews; response schema tests; unauthenticated access tests; trace/log inspection results; commit SHA, build ID, environment, and reviewer sign-off.
 
-**Giới hạn:** Claim chỉ áp dụng cho endpoint và phiên bản R. Nó **không** tự chứng minh rằng tất cả dữ liệu học viên trong hệ thống được xử lý đúng mục đích hoặc những endpoint khác đều có schema an toàn.
+**Limitations:** The claim applies only to this endpoint and release R. It **does not** prove all learner data across the system is processed within purpose or that other endpoints have safe schemas.
 
 ```mermaid
 flowchart TD
-    A["Rủi ro: API làm lộ dữ liệu cá nhân không cần thiết"]
-    B["PRIV-02: Chỉ xuất field cần cho trang tổng quan"]
-    C["Control: DTO tối thiểu + truy vấn theo principal"]
-    D["Claim: Response đúng schema trên bản R"]
-    E1["Evidence: Review mapping và data flow"]
-    E2["Evidence: Test schema, xác thực, log"]
-    F{"Kết quả đánh giá"}
-    G["Đạt trong phạm vi + ghi giới hạn"]
-    H["Phát hiện / thiếu bằng chứng"]
-    I["Sửa hoặc bổ sung kiểm chứng; chạy lại"]
+    A["Risk: API leaks unnecessary personal data"]
+    B["PRIV-02: Return only fields needed for dashboard"]
+    C["Control: Minimal DTO + principal-scoped query"]
+    D["Claim: Response matches schema on release R"]
+    E1["Evidence: Mapping and data-flow review"]
+    E2["Evidence: Schema, auth, and log tests"]
+    F{"Assessment outcome"}
+    G["Met within scope + document limitations"]
+    H["Findings / missing evidence"]
+    I["Fix or add verification; re-run"]
     A --> B --> C --> D
     D --> E1 --> F
     D --> E2 --> F
-    F -->|Đủ bằng chứng| G
-    F -->|Chưa đạt| H --> I --> F
+    F -->|Sufficient evidence| G
+    F -->|Not met| H --> I --> F
 ```
 
-Một bản ghi bằng chứng có thể dùng cấu trúc như sau (các ID chỉ là ví dụ):
+An evidence record might follow this structure (IDs are illustrative):
 
 ```yaml
 requirement_id: PRIV-02
-claim: "API learning-summary chỉ trả hai trường tổng hợp được duyệt"
+claim: "The learning-summary API returns only two approved summary fields"
 scope:
   endpoint: "GET /api/me/learning-summary"
   release: "release-example"
-  environment: "staging với security config tương ứng"
+  environment: "staging with matching security config"
 controls:
-  - "Xác thực bằng principal phía server"
-  - "Chỉ xuất DTO LearningSummaryView"
+  - "Server-side principal authentication"
+  - "Output restricted to LearningSummaryView DTO"
 evidence:
   - type: api_schema_test
     result: PASS
@@ -259,75 +259,75 @@ evidence:
     artifact: "reviews/example"
 open_findings: []
 assumptions:
-  - "Endpoint không có đường trả dữ liệu phụ ngoài response đã kiểm"
+  - "Endpoint has no secondary data output path outside the tested response"
 reassess_when:
-  - "Đổi DTO, serializer, authentication hoặc telemetry"
+  - "Changes to DTO, serializer, authentication, or telemetry"
 ```
 
-Trong triển khai thực tế, artifact phải tồn tại, kết quả phải là kết quả chạy thật và cần có thời điểm, người chịu trách nhiệm, build/commit, cấu hình, phạm vi kiểm thử cùng liên kết tới phát hiện. Không được điền `PASS` vì “đã viết test” mà không có kết quả thực thi.
+In real deployments, artifacts must exist, results must come from real runs, and records need timestamps, owners, build/commit IDs, configurations, test scopes, and links to findings. Never mark `PASS` merely because "tests were written" without execution results.
 
-## 8. Các phương pháp đánh giá và giới hạn bằng chứng
+## 8. Assessment Methods and Evidence Limitations
 
-Đánh giá privacy thường cần kết hợp **kiểm tra kỹ thuật** với **xem xét quy trình và nghiệp vụ**:
+Privacy assessment typically combines **technical checks** with **process and business reviews**:
 
-| Phương pháp | Kiểm chứng tốt điều gì? | Không thể tự chứng minh điều gì? |
+| Method | What Does It Verify Well? | What Can It Not Prove Alone? |
 | --- | --- | --- |
-| Data inventory và data-flow review | Dữ liệu được xử lý tại đâu, đi qua hệ thống và người nhận nào, phục vụ mục đích gì. | Cấu hình và hành vi thực tế không sai lệch với sơ đồ nếu chưa kiểm tra. |
-| Privacy threat modeling / privacy impact assessment | Những tác động lên cá nhân, nguy cơ nhận dạng, liên kết, theo dõi, không minh bạch, thiếu quyền kiểm soát. | Tất cả nguy cơ đã được triệt tiêu. |
-| Kiểm thử API/integration/E2E | Các luồng cho phép/từ chối, schema, quyền và hành vi đã có test. | Mọi đường truy cập và mọi trường hợp chưa được đưa vào test. |
-| Quan sát payload, log, trace và cấu hình | Dữ liệu thực sự được truyền, lưu hoặc chia sẻ trong môi trường quan sát. | Hành vi ở mọi môi trường, tại mọi thời điểm khác. |
-| Audit quy trình và nhà cung cấp | Mục đích, chủ trách nhiệm, quyền xử lý, hồ sơ yêu cầu người dùng và ngoại lệ được quản trị. | Không có sai sót kỹ thuật nếu không đánh giá triển khai. |
-| Kiểm tra xóa và lưu giữ | Job xóa, dữ liệu quá hạn và hồ sơ ngoại lệ trong những hệ thống đã kiểm tra. | Mọi bản sao ở bên nhận, backup hay dữ liệu dẫn xuất đã được xử lý nếu chưa nằm trong phạm vi. |
+| Data inventory and data-flow review | Where data is processed, which systems and recipients it touches, and for what purpose. | That live configurations and behavior do not diverge from diagrams without testing. |
+| Privacy threat modeling / privacy impact assessment | Impacts on individuals, risks of identifiability, linkability, tracking, opacity, lack of control. | That every risk has been eliminated. |
+| API / integration / E2E tests | Allow/deny flows, schemas, permissions, and behaviors explicitly tested. | Uncovered access paths or untested edge cases. |
+| Observing payloads, logs, traces, and configs | Data actually transmitted, stored, or shared in observed environments. | Behavior in all other environments or at all other times. |
+| Process and vendor audits | Governance of purposes, owners, processing rights, user request logs, and exceptions. | Absence of technical bugs without implementation testing. |
+| Deletion and retention checks | Deletion jobs, expired data, and exception records in inspected systems. | Copies at downstream recipients, backups, or derived datasets outside scope. |
 
-Ba trạng thái kết quả cần được ghi rõ:
+Three outcome states should be recorded clearly:
 
-- **Đáp ứng trong phạm vi đã đánh giá:** Bằng chứng đủ và còn hiệu lực đối với claim, phiên bản, môi trường và tiêu chí được nêu.
-- **Chưa đủ bằng chứng:** Thiếu quan sát một luồng dữ liệu, kết quả test hoặc hồ sơ bên xử lý; chưa thể kết luận claim đã đạt.
-- **Phát hiện sai lệch:** Một hành vi hoặc tài liệu không đáp ứng tiêu chí; cần ghi nhận, phân loại mức độ ảnh hưởng, giao chủ xử lý và xác minh sau khi sửa.
+- **Satisfied within assessed scope:** Evidence is sufficient and valid for the stated claim, version, environment, and criteria.
+- **Insufficient evidence:** Missing visibility into a data flow, test result, or processor record; cannot yet conclude the claim is met.
+- **Non-conformance / finding:** Observed behavior or documentation fails criteria; log, classify severity, assign owner, and re-verify after fixes.
 
-**Bằng chứng có ngày hết hiệu lực theo ngữ cảnh:** thêm SDK analytics, đổi nhà cung cấp lưu trữ, mở API mới, chuyển dữ liệu sang kho phân tích khác hoặc thay cách tổng hợp thống kê đều có thể làm kết luận cũ không còn đúng. Assurance không phải chứng nhận vĩnh viễn.
+**Evidence expires by context:** adding an analytics SDK, switching storage providers, opening a new API, copying data into a new warehouse, or changing statistical aggregation can all invalidate prior conclusions. Assurance is not a permanent certificate.
 
-## 9. Duy trì privacy assurance liên tục
+## 9. Maintaining Continuous Privacy Assurance
 
-Một chương trình thực hành có thể tổ chức theo vòng lặp:
+A practical program can operate as a continuous loop:
 
-1. **Kiểm kê dữ liệu và xác định trách nhiệm:** Duy trì danh mục loại dữ liệu, mục đích, nguồn, người nhận, thời hạn, hệ thống lưu trữ và đầu mối phụ trách.
-2. **Đánh giá rủi ro:** Xem xét tác động tới cá nhân, khả năng xảy ra và điều kiện khiến dữ liệu bị sử dụng sai hoặc tái nhận dạng; ưu tiên rủi ro theo bối cảnh.
-3. **Chuyển thành yêu cầu có test:** Liên kết privacy objective với requirement, control, tiêu chí nghiệm thu và hồ sơ đánh giá.
-4. **Kiểm tra khi phát triển:** Review thay đổi schema, data flow, thư viện bên thứ ba, tracking/analytics; tự động hóa schema tests, kiểm thử phân quyền và cấu hình khi phù hợp.
-5. **Kiểm soát phát hành:** Yêu cầu bằng chứng còn hiệu lực cho luồng dữ liệu quan trọng; ghi lại ngoại lệ, người phê duyệt và thời hạn khắc phục.
-6. **Giám sát vận hành và audit:** Theo dõi truy cập bất thường, quyền của bên xử lý, việc thực thi retention job, yêu cầu người dùng và phát hiện từ kiểm tra định kỳ.
-7. **Khắc phục và tái đánh giá:** Xác minh phạm vi ảnh hưởng, ngăn tiếp diễn, xử lý dữ liệu đã bị tác động khi cần, kiểm tra lại và cập nhật kết luận assurance.
+1. **Data inventory and ownership:** Maintain a catalog of data categories, purposes, sources, recipients, retention windows, storage systems, and accountable owners.
+2. **Risk assessment:** Evaluate impacts on individuals, likelihood, and conditions leading to misuse or re-identification; prioritize by context.
+3. **Translate into testable requirements:** Link privacy objectives to requirements, controls, acceptance criteria, and assessment records.
+4. **Verify during development:** Review schema changes, data flows, third-party libraries, and tracking/analytics; automate schema, authorization, and config checks where suitable.
+5. **Release gates:** Require valid evidence for critical data flows; document exceptions, approvers, and remediation deadlines.
+6. **Operational monitoring and audits:** Track anomalous access, processor privileges, retention job execution, user requests, and periodic review findings.
+7. **Remediation and reassessment:** Scope impact, stop ongoing exposure, address affected data where needed, retest, and update assurance conclusions.
 
-Các thước đo hữu ích có thể gồm **tỷ lệ luồng dữ liệu quan trọng có data owner và mục đích được phê duyệt**, **tỷ lệ yêu cầu privacy có bằng chứng còn hiệu lực**, **số hệ thống nhận dữ liệu chưa được đối soát**, **số dữ liệu quá hạn chưa xử lý có lý do**, **thời gian khắc phục phát hiện nghiêm trọng** và **tỷ lệ yêu cầu hợp lệ của người dùng được xử lý theo thời hạn áp dụng**.
+Useful metrics include **percentage of critical data flows with a data owner and approved purpose**, **percentage of privacy requirements with valid evidence**, **count of un-reconciled data-receiving systems**, **expired data lacking justified retention**, **remediation time for high-severity findings**, and **percentage of valid user requests fulfilled within applicable deadlines**.
 
-Không dùng riêng chỉ số “0 sự cố riêng tư được báo cáo” để khẳng định an toàn: điều đó có thể do giám sát thiếu, thiếu kênh phản ánh hoặc chưa phát hiện vi phạm. Cũng không dùng số lượng test pass để thay thế đánh giá mục đích xử lý và luồng dữ liệu thực tế.
+Never rely on "0 reported privacy incidents" alone to claim safety: that may stem from missing monitoring, lack of reporting channels, or undetected breaches. Likewise, do not substitute raw passing test counts for evaluating processing purposes and real data flows.
 
-### Những ngộ nhận thường gặp
+### Common Misconceptions
 
-| Ngộ nhận | Cách hiểu đúng |
+| Misconception | Accurate Understanding |
 | --- | --- |
-| “Dữ liệu đã mã hóa nên không còn rủi ro privacy.” | Mã hóa giảm một số nguy cơ truy cập trái phép; sử dụng sai mục đích, giữ quá lâu hoặc suy luận dữ liệu vẫn là rủi ro. |
-| “Chỉ cần bỏ tên là dữ liệu đã ẩn danh.” | Có thể còn khóa ánh xạ hoặc tổ hợp thuộc tính giúp nhận dạng lại. |
-| “Người dùng bấm đồng ý thì hệ thống có thể xử lý mọi thứ.” | Phạm vi và tính hợp lệ của sự đồng ý phải được xem xét, đồng thời vẫn có các yêu cầu khác về mục đích, bảo vệ và quyền của cá nhân. |
-| “API đã phân quyền đúng nên privacy hoàn tất.” | Privacy còn bao gồm thu thập, mục đích, chia sẻ, lưu giữ, quyền và khả năng kiểm soát. |
-| “Đã xóa trong database chính là đã xóa hết.” | Cần kiểm tra cả các bản sao, log, cache, backup và bên nhận tùy chính sách, khả năng kỹ thuật và ngoại lệ áp dụng. |
-| “Audit năm trước đã đạt nên năm nay không cần kiểm tra.” | Mọi thay đổi về data flow, công nghệ hoặc mục đích có thể làm bằng chứng cũ không còn hiệu lực. |
+| "Encrypted data has no privacy risk." | Encryption reduces certain unauthorized-read risks; purpose misuse, over-retention, and inference remain risks. |
+| "Stripping names makes data anonymous." | Mapping keys or attribute combinations may still enable re-identification. |
+| "User clicked agree, so we can process anything." | Scope and validity of consent must be examined, alongside purpose, protection, and individual rights requirements. |
+| "API authorization is right, so privacy is done." | Privacy also covers collection, purpose, sharing, retention, individual rights, and control. |
+| "Deleted from the primary database means completely deleted." | Also check replicas, logs, caches, backups, and recipients per policy, feasibility, and valid exceptions. |
+| "Last year's audit passed, so no checks are needed this year." | Any change to data flows, technology, or purpose can invalidate prior evidence. |
 
-## 10. Tình huống tự luyện
+## 10. Self-Practice Scenario
 
-Nền tảng học tập dự định tích hợp một dịch vụ phân tích bên ngoài để đo tỷ lệ hoàn thành bài học. SDK mặc định gửi email, ID thiết bị, IP, tên bài học và thời điểm học. Tài liệu sản phẩm nói chỉ cần đo **tỷ lệ hoàn thành theo khóa học**; nhóm phát triển đã bật HTTPS và đăng nhập thành công cho người dùng.
+A learning platform plans to integrate an external analytics service to measure lesson completion rates. By default, the SDK sends email, device ID, IP, lesson name, and study timestamp. Product specs state they only need **completion rates per course**; engineering has enabled HTTPS and user authentication.
 
-Hãy thực hiện các yêu cầu:
+Complete the following tasks:
 
-1. Xác định tối thiểu **ba nguy cơ riêng tư** của thiết kế, kể cả nguy cơ phát sinh khi nhà cung cấp hoạt động đúng đặc tả kỹ thuật.
-2. Đề xuất các trường dữ liệu tối thiểu có thể đáp ứng mục đích phân tích và chỉ ra những trường/liên kết vẫn cần đánh giá nguy cơ nhận dạng lại.
-3. Viết một requirement có tiêu chí kiểm chứng về giới hạn payload được gửi ra ngoài và một requirement về retention/chia sẻ.
-4. Phác thảo chuỗi **claim → argument → evidence** cho việc giới hạn dữ liệu gửi đi, trong đó có test payload và review cấu hình SDK.
-5. Nếu bản phát hành sau bật thêm tính năng thống kê theo lớp, nêu những bằng chứng phải được xem xét lại.
+1. Identify at least **three privacy risks** in this design, including risks arising even when the vendor operates strictly as documented.
+2. Propose the minimal data fields needed for the analytics goal, and flag fields/linkages that still require re-identification risk evaluation.
+3. Write one verifiable requirement for outbound payload minimization and one for retention/sharing.
+4. Sketch a **claim → argument → evidence** chain for outbound data minimization, including payload tests and SDK configuration reviews.
+5. If a subsequent release adds per-class statistics, list which evidence must be reassessed.
 
-**Gợi ý tự đối chiếu:** HTTPS chỉ bảo vệ một số tính chất của đường truyền, không quyết định nên gửi dữ liệu gì. Email và device ID có thể không cần thiết cho mục đích tỷ lệ hoàn thành; IP, mốc thời gian và nhóm quá nhỏ vẫn tạo khả năng liên kết cá nhân. Nhóm cần xét duyệt schema, mục đích, cơ sở xử lý, phạm vi bên nhận, thời hạn và trường hợp người dùng thực hiện quyền của mình. Bằng chứng nên gồm data-flow map, cấu hình SDK, payload quan sát thực tế, kiểm thử tự động, hồ sơ review nhà cung cấp và kết quả đánh giá sau thay đổi.
+**Self-check hints:** HTTPS protects certain transport properties, not what data should be sent. Email and device ID may be unnecessary for completion rates; IP, timestamps, and very small cohorts still create individual linkability. Review schemas, purposes, processing bases, recipient scopes, retention periods, and individual rights workflows. Evidence should include data-flow maps, SDK configs, observed live payloads, automated tests, vendor review records, and post-change assessment results.
 
-## Tổng kết
+## Summary
 
-**Tính riêng tư** là một mục tiêu bảo mật liên quan đến cách dữ liệu về cá nhân được thu thập, sử dụng, chia sẻ và lưu giữ, kể cả khi không xảy ra truy cập trái phép. Để có **security assurance** cho mục tiêu này, cần liên kết **rủi ro → yêu cầu riêng tư có thể kiểm chứng → controls → claim/argument → bằng chứng → xử lý phát hiện → tái đánh giá**. Kết luận chỉ đáng tin khi bằng chứng đúng phạm vi, có thể truy vết, còn hiệu lực và phản ánh cả hành vi kỹ thuật lẫn quy trình vận hành.
+**Privacy** is a security objective governing how data about individuals is collected, used, shared, and retained—even without unauthorized access. Achieving **security assurance** for this objective requires linking **risks → verifiable privacy requirements → controls → claims/arguments → evidence → finding remediation → reassessment**. Conclusions are trustworthy only when evidence matches scope, remains traceable and current, and reflects both technical behavior and operational processes.

@@ -1,303 +1,303 @@
-# Account privilege và privileged function
+# Account Privilege and Privileged Function
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Trong chương **Khái niệm PAM**, việc phân biệt *account privilege* và *privileged function* giúp trả lời hai câu hỏi khác nhau: một tài khoản có thể làm gì, và một thao tác cụ thể có thể tác động đến hệ thống như thế nào. Đây là nền tảng để kiểm soát quyền truy cập đặc biệt đối với tài khoản quản trị, tài khoản dịch vụ và hạ tầng nhạy cảm.
+In the **PAM Concepts** chapter, distinguishing *account privilege* and *privileged function* helps answer two different questions: what can an account do, and how can a specific operation impact the system? This is foundational for controlling special access rights across administrative accounts, service accounts, and sensitive infrastructure.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt quyền được cấp, quyền hiệu lực và chức năng đặc quyền.
-- Nhận diện đặc quyền trực tiếp, kế thừa và khả năng giành thêm quyền thông qua tài nguyên trung gian.
-- Liên kết tài khoản, hành động, tài nguyên, điều kiện truy cập và bằng chứng kiểm toán.
-- Chọn biện pháp PAM phù hợp: least privilege, JIT/JEA, vault, luân chuyển credential và giám sát phiên.
+- Distinguish assigned permissions, effective permissions, and privileged functions.
+- Identify direct privileges, inherited privileges, and the ability to gain further privileges via intermediate resources.
+- Link accounts, actions, resources, access conditions, and audit evidence.
+- Choose suitable PAM controls: least privilege, JIT/JEA, vaulting, credential rotation, and session monitoring.
 
-Một nguyên tắc xuyên suốt: đừng chỉ hỏi “đây có phải tài khoản admin không?”. Hãy xác định **chủ thể nào có thể thực hiện hành động nào, trên tài nguyên nào, trong điều kiện nào, với hậu quả gì**.
+An overarching principle: do not merely ask "is this an admin account?". Identify **which principal can perform which action, on which resource, under what conditions, and with what consequences**.
 
-## 2. Account privilege: đặc quyền gắn với tài khoản
+## 2. Account Privilege: Privileges Attached to an Account
 
-### 2.1. Tài khoản, danh tính và quyền
+### 2.1. Account, Identity, and Permission
 
-**Danh tính** đại diện cho một người, dịch vụ hoặc workload. **Tài khoản** là cách một hệ thống biểu diễn danh tính đó để xác thực và gắn quyền. Một người có thể có tài khoản làm việc thông thường và tài khoản quản trị riêng; một ứng dụng có thể dùng nhiều danh tính dịch vụ cho các môi trường khác nhau.
+An **identity** represents a person, service, or workload. An **account** is how a system represents that identity for authentication and permission assignment. A person may have a regular work account and a separate administrative account; an application may use multiple service identities for different environments.
 
-**Account privilege** là quyền hoặc tập quyền cho phép tài khoản thực hiện các hành động nhạy cảm vượt khỏi phạm vi sử dụng thông thường. Tùy hệ thống, quyền có thể được cấp trực tiếp, qua vai trò, nhóm, chính sách hoặc cơ chế ủy quyền.
+**Account privilege** is the permission or set of permissions enabling an account to perform sensitive actions beyond normal usage scope. Depending on the system, permissions may be granted directly, via roles, groups, policies, or delegation mechanisms.
 
-Ví dụ:
+Examples:
 
-- Tài khoản vận hành được phép khởi động lại một dịch vụ trong môi trường sản xuất.
-- Tài khoản quản trị được phép sửa chính sách truy cập của một kho credential.
-- Tài khoản dịch vụ được phép đọc credential cơ sở dữ liệu dành cho ứng dụng của nó.
-- Tài khoản quản lý danh tính được phép thêm thành viên vào nhóm quản trị.
+- An operations account is permitted to restart a service in production.
+- An administrative account is permitted to edit the access policy of a credential vault.
+- A service account is permitted to read database credentials intended for its application.
+- An identity management account is permitted to add members to an administrative group.
 
-Đặc quyền không chỉ là khả năng ghi hoặc thay đổi cấu hình. Quyền đọc bí mật, tải dữ liệu nhạy cảm, xem bản sao lưu hoặc truy cập bộ nhớ chứa credential cũng có thể tạo ra tác động nghiêm trọng.
+Privilege is not limited to write or configuration-change capabilities. Permissions to read secrets, download sensitive data, view backups, or access memory holding credentials can also generate severe impact.
 
-Từ “privilege” có ý nghĩa kỹ thuật riêng trong một số hệ điều hành hoặc sản phẩm. Trong bài này, thuật ngữ được dùng ở mức khái niệm PAM: khả năng truy cập nhạy cảm cần được kiểm soát và truy vết. Khi triển khai, phải ánh xạ khái niệm này sang mô hình quyền thực tế của hệ thống đích.
+The term "privilege" has specific technical meanings in certain operating systems or products. In this lesson, the term is used at the PAM conceptual level: sensitive access capabilities requiring control and traceability. When implementing, this concept must be mapped to the actual permission model of the target system.
 
-### 2.2. Quyền được cấp chưa chắc là quyền đang sử dụng được
+### 2.2. Assigned Permissions Are Not Necessarily Active Permissions
 
-Cần phân biệt ba trạng thái:
+Distinguish three states:
 
-| Trạng thái | Ý nghĩa | Ví dụ |
+| State | Meaning | Example |
 | --- | --- | --- |
-| Quyền được gán | Có bản ghi cấp quyền cho tài khoản, nhóm hoặc vai trò | Tài khoản nằm trong nhóm vận hành |
-| Quyền đủ điều kiện kích hoạt | Có thể yêu cầu kích hoạt khi đáp ứng điều kiện | Kỹ sư có thể xin vai trò xử lý sự cố |
-| Quyền hiệu lực trong ngữ cảnh hiện tại | Có thể thực hiện hành động tại thời điểm xét, sau khi áp dụng các điều kiện và ràng buộc | Vai trò đã kích hoạt, còn hạn, đúng tài nguyên và phiên truy cập được chấp nhận |
+| Assigned permission | An authorization record exists for an account, group, or role | Account is a member of the operations group |
+| Eligible permission | Can be requested for activation when conditions are met | Engineer can request the incident response role |
+| Effective permission in current context | Can perform the action at evaluation time after policies and constraints apply | Role is activated, unexpired, matches the resource, and session is accepted |
 
-**Quyền hiệu lực** có thể phụ thuộc vào quyền trực tiếp, nhóm lồng nhau, vai trò kế thừa, chính sách trên tài nguyên, trạng thái phiên, thời gian và các điều kiện truy cập. Quy tắc kết hợp quyền và quy tắc từ chối khác nhau giữa các nền tảng; không thể mặc định cứ có một quyền cho phép là hành động sẽ thành công.
+**Effective permissions** may depend on direct permissions, nested groups, inherited roles, resource policies, session status, time, and access conditions. Permission combination rules and deny rules vary across platforms; never assume having one allow rule guarantees an action will succeed.
 
-Một tài khoản được gắn nhãn “read-only” vẫn có thể đọc bí mật hoặc dữ liệu nhạy cảm nếu phạm vi được phép quá rộng. Ngược lại, tên tài khoản có chữ “admin” không đủ chứng minh nó hiện có quyền quản trị. Kiểm kê phải dựa vào khả năng thực tế và điều kiện áp dụng.
+An account labeled "read-only" can still read secrets or sensitive data if its permitted scope is too broad. Conversely, an account name containing "admin" is insufficient proof that it currently holds administrative rights. Inventories must rely on actual capabilities and applicable conditions.
 
-## 3. Privileged function: chức năng hoặc thao tác đặc quyền
+## 3. Privileged Function: Sensitive Functions or Operations
 
-**Privileged function** là thao tác có tác động nhạy cảm đến dữ liệu, hoạt động, cấu hình bảo mật hoặc quyền kiểm soát của hệ thống. Nó có thể được thực hiện qua giao diện quản trị, API, lệnh, tác vụ tự động hoặc một quy trình vận hành.
+A **privileged function** is an operation with sensitive impact on data, operations, security configurations, or system controls. It may be executed through an admin UI, API, command, automated job, or operational workflow.
 
-Ví dụ:
+Examples:
 
-| Chức năng | Đối tượng chịu tác động | Tác động cần quan tâm |
+| Function | Affected Target | Impact of Concern |
 | --- | --- | --- |
-| Thêm thành viên vào nhóm quản trị | Hệ thống danh tính | Mở rộng tập chủ thể có quyền cao |
-| Thay đổi quyền truy cập vault | Kho credential | Cho phép đọc hoặc quản lý bí mật |
-| Khởi động lại dịch vụ quan trọng | Dịch vụ sản xuất | Gián đoạn hoặc khôi phục khả năng phục vụ |
-| Đọc credential của ứng dụng | Bí mật xác thực | Có thể mở đường truy cập hệ thống khác |
-| Sửa cấu hình thu thập log bảo mật | Hệ thống giám sát | Làm thay đổi khả năng phát hiện và điều tra |
-| Xuất bản sao lưu chứa dữ liệu nhạy cảm | Dữ liệu và kho lưu trữ | Có thể làm lộ dữ liệu ngoài phạm vi sử dụng |
-| Sửa pipeline triển khai sản xuất | Chuỗi triển khai | Có thể thay đổi mã chạy với quyền của workload |
+| Adding members to an admin group | Identity system | Expands the set of principals holding high permissions |
+| Changing vault access permissions | Credential store | Permits reading or managing secrets |
+| Restarting a critical service | Production service | Disrupts or restores service availability |
+| Reading application credentials | Authentication secrets | Can open access paths to other systems |
+| Editing security log collection config | Monitoring system | Alters detection and investigation capabilities |
+| Exporting backups containing sensitive data | Data and storage repositories | Can expose data outside authorized usage scope |
+| Modifying production deployment pipelines | Deployment chain | Can alter code running under workload permissions |
 
-Một chức năng không cần mang tên “quản trị” mới là đặc quyền. Nút “khôi phục quyền truy cập” của bộ phận hỗ trợ có thể đặc biệt nhạy cảm nếu nó thay đổi phương thức xác thực của người quản trị. Tương tự, quyền sửa một tác vụ tự động có thể quan trọng hơn quyền chạy tác vụ đó.
+A function does not need the word "admin" in its name to be privileged. A support desk's "restore access" button can be highly sensitive if it changes an administrator's authentication method. Similarly, permission to edit an automated job can be more critical than permission to run that job.
 
-Mức độ đặc quyền còn phụ thuộc vào tài nguyên và ngữ cảnh. Khởi động lại một dịch vụ thử nghiệm độc lập và khởi động lại dịch vụ xác thực sản xuất có thể dùng thao tác tương tự nhưng khác đáng kể về tác động. Khi đánh giá, cần xác định rõ môi trường, dữ liệu, phạm vi ảnh hưởng và khả năng phục hồi.
+Privilege severity also depends on the resource and context. Restarting an isolated test service and restarting a production authentication service may use similar operations yet differ substantially in impact. When evaluating, explicitly identify the environment, data, blast scope, and recovery capability.
 
-## 4. Hai khái niệm liên hệ như thế nào?
+## 4. How Do the Two Concepts Relate?
 
-### 4.1. Một bên là khả năng được trao, một bên là hành động cần kiểm soát
+### 4.1. One Is Granted Capability; the Other Is the Action to Control
 
-Có thể mô tả một quyết định truy cập bằng bộ thông tin:
+An access decision can be described with this tuple:
 
-> **Chủ thể → tài khoản hoặc danh tính thực thi → hành động → tài nguyên → điều kiện → kết quả và bằng chứng.**
+> **Principal → executing account or identity → action → resource → conditions → outcome and evidence.**
 
-Account privilege mô tả khả năng mà tài khoản có hoặc có thể kích hoạt. Privileged function mô tả hành động nhạy cảm mà hệ thống cần bảo vệ. Cơ chế phân quyền quyết định tài khoản đó có được thực hiện hành động ấy trong ngữ cảnh hiện tại hay không.
+Account privilege describes the capability an account has or can activate. Privileged function describes the sensitive action the system must protect. Authorization mechanisms decide whether that account may perform that action in the current context.
 
-| Góc nhìn | Câu hỏi chính | Đầu ra hữu ích cho PAM |
-| --- | --- | --- |
-| Tài khoản và quyền | Tài khoản này có thể làm gì? | Danh mục quyền, chủ sở hữu, nguồn cấp quyền, thời hạn |
-| Chức năng | Hành động nào có thể gây tác động nhạy cảm? | Danh mục hành động, phạm vi, yêu cầu kiểm soát |
-| Quan hệ truy cập | Tài khoản nào được thực hiện hành động nào trên đích nào? | Ma trận quyền và điều kiện thực thi |
-| Sử dụng thực tế | Ai đã dùng quyền, khi nào và kết quả ra sao? | Nhật ký, dữ liệu phiên và bằng chứng thay đổi |
+| Perspective | Key Question | Useful PAM Output |
+|---|---|---|
+| Account and permissions | What can this account do? | Permission catalog, owner, permission source, duration |
+| Function | Which actions can cause sensitive impact? | Action catalog, scope, control requirements |
+| Access relationship | Which account may perform which action on which target? | Permission matrix and enforcement conditions |
+| Actual usage | Who used the permission, when, and with what outcome? | Logs, session data, and change evidence |
 
-Một tài khoản có thể có nhiều đặc quyền để thực hiện nhiều chức năng. Một chức năng cũng có thể được cung cấp cho nhiều tài khoản dưới các điều kiện khác nhau. Vì vậy, danh sách tài khoản quản trị và danh sách thao tác nhạy cảm bổ sung cho nhau; mỗi danh sách riêng lẻ đều có thể bỏ sót đường truy cập.
+One account may possess multiple privileges to perform multiple functions. One function may also be exposed to multiple accounts under different conditions. Thus, an admin account list and a sensitive operation list complement each other; either list alone can miss access paths.
 
-### 4.2. Tài khoản thông thường vẫn có thể yêu cầu một chức năng đặc quyền
+### 4.2. Standard Accounts Can Still Request a Privileged Function
 
-Giả sử kỹ sư đăng nhập cổng vận hành bằng tài khoản cá nhân. Cổng cho phép gửi yêu cầu khởi động lại đúng một dịch vụ sau khi được duyệt. Tác vụ thực tế chạy bằng danh tính dịch vụ của hệ thống vận hành.
+Suppose an engineer logs into an operations portal using a personal account. The portal allows submitting a request to restart a single service after approval. The actual job runs under the operations system's service identity.
 
-Ở đây có ít nhất hai lớp cần kiểm soát:
+There are at least two layers requiring control here:
 
-1. **Quyền yêu cầu:** kỹ sư được yêu cầu hành động nào, trên dịch vụ nào, theo điều kiện nào.
-2. **Quyền thực thi:** danh tính dịch vụ có thể thực hiện những gì trên hệ thống đích.
+1. **Request permissions:** which actions, on which services, and under what conditions the engineer may request.
+2. **Execution permissions:** what the service identity can do on the target system.
 
-Nếu hệ thống chỉ ghi danh tính dịch vụ, sẽ khó quy trách nhiệm cho người khởi tạo. Nếu nó chỉ kiểm soát quyền của kỹ sư nhưng để tác vụ nhận tham số tùy ý, người dùng có thể khiến danh tính dịch vụ thực hiện hành động vượt phạm vi được duyệt.
+If the system logs only the service identity, it will be hard to hold the initiator accountable. If it controls only the engineer's permissions while letting the job accept arbitrary parameters, the user can cause the service identity to perform actions beyond the approved scope.
 
-Cần liên kết yêu cầu, người khởi tạo, phê duyệt, tham số đã kiểm tra, danh tính thực thi và kết quả trên tài nguyên đích.
+Link the request, initiator, approval, validated parameters, executing identity, and target resource outcome.
 
-### 4.3. Có đặc quyền không có nghĩa mọi hành động đều là quản trị
+### 4.3. Holding Privileges Does Not Mean Every Action Is Administrative
 
-Một tài khoản có quyền cao vẫn có thể thực hiện thao tác thông thường. Tuy nhiên, phiên đăng nhập của nó vẫn chứa khả năng sử dụng đặc quyền. Việc tách tài khoản làm việc thường ngày và tài khoản quản trị giúp giảm khả năng đặc quyền bị dùng ngoài mục đích, nhưng chưa thay thế được giới hạn hành động và giám sát sử dụng.
+An account with high permissions can still perform routine operations. However, its login session still carries the capability to exercise privileges. Separating daily work accounts from administrative accounts reduces unintended privilege use, though it does not replace action restrictions and usage monitoring.
 
-PAM cần quản lý cả **khả năng đang tồn tại** lẫn **hành động thực sự diễn ra**. Không có hành động nhạy cảm trong log chưa chứng minh rằng tài khoản không có đặc quyền dư thừa.
+PAM must manage both **latent capabilities** and **actions actually occurring**. Seeing no sensitive actions in logs does not prove an account lacks excess privileges.
 
-## 5. Đặc quyền trực tiếp, kế thừa và đường dẫn đến quyền cao
+## 5. Direct, Inherited Privileges, and Paths to High Access
 
-### 5.1. Đặc quyền trực tiếp và kế thừa
+### 5.1. Direct and Inherited Privileges
 
-Đặc quyền trực tiếp xuất hiện khi tài khoản được cấp hành động cụ thể trên tài nguyên. Đặc quyền kế thừa xuất hiện thông qua nhóm, vai trò hoặc quan hệ phân cấp.
+Direct privilege occurs when an account is granted specific actions on a resource. Inherited privilege occurs through groups, roles, or hierarchical relationships.
 
-Ví dụ: một kỹ sư thuộc nhóm trực ca; nhóm trực ca được gắn vai trò vận hành; vai trò vận hành được phép khởi động lại một tập dịch vụ. Việc chỉ kiểm tra quyền gắn trực tiếp vào tài khoản sẽ bỏ sót khả năng này.
+For example: an engineer belongs to the on-call group; the on-call group is assigned an operations role; the operations role is permitted to restart a set of services. Inspecting only permissions attached directly to the account will miss this capability.
 
-Để giải thích vì sao tài khoản có quyền, cần giữ được chuỗi liên hệ:
+To explain why an account holds a permission, preserve the linkage chain:
 
-> Tài khoản → nhóm hoặc vai trò → chính sách cấp quyền → hành động và tài nguyên được phép.
+> Account → group or role → authorization policy → permitted actions and resources.
 
-Nếu quyền chỉ hiệu lực sau khi kích hoạt, cần ghi thêm điều kiện và khoảng thời gian kích hoạt.
+If the permission is active only after activation, also record activation conditions and duration.
 
-### 5.2. Khả năng có được quyền thông qua tài nguyên trung gian
+### 5.2. Gaining Privileges Through Intermediate Resources
 
-Một tài khoản chưa có quyền quản trị trực tiếp vẫn có thể kiểm soát thành phần được sử dụng bởi một danh tính quyền cao. Ví dụ, tài khoản được sửa một tác vụ mà sau đó chạy với quyền quản trị; hoặc nó được đổi chính sách để tự cấp thêm quyền.
+An account lacking direct admin rights can still control a component used by a high-privilege identity. For example, the account can edit a job that later runs with admin permissions; or it can alter a policy to grant itself extra rights.
 
-Các câu hỏi cần kiểm tra gồm:
+Questions to verify include:
 
-- Ai được sửa nội dung tác vụ hoặc pipeline chạy với quyền cao?
-- Ai được thay đổi thành viên nhóm quản trị hoặc cơ chế cấp quyền?
-- Ai được thay đổi phương thức xác thực hay credential của tài khoản đặc quyền?
-- Ai được đọc bí mật cho phép đăng nhập vào một hệ thống nhạy cảm khác?
-- Ai có thể sửa cấu hình thu thập bằng chứng hoặc quy tắc giám sát?
+- Who can edit the content of jobs or pipelines running with high privileges?
+- Who can modify admin group membership or authorization mechanisms?
+- Who can change authentication methods or credentials of privileged accounts?
+- Who can read secrets enabling login to another sensitive system?
+- Who can modify evidence collection configurations or monitoring rules?
 
-Không phải mọi khả năng sửa tài nguyên đều dẫn đến leo thang quyền. Cần xác định điều kiện cụ thể: tài nguyên có thực sự được thực thi không, chạy bằng danh tính nào, có kiểm tra thay đổi hay không, và còn ràng buộc nào ngăn đường truy cập. Mục tiêu của kiểm kê là nhận diện đường dẫn có cơ sở, thay vì suy đoán từ tên quyền.
+Not every ability to modify a resource leads to privilege escalation. Specific conditions must be checked: is the resource actually executed, under what identity does it run, are changes reviewed, and what constraints block the access path? The goal of inventorying is identifying substantiated paths rather than guessing from permission names.
 
-## 6. Từ khái niệm đến một ma trận kiểm kê có ích
+## 6. From Concepts to a Useful Inventory Matrix
 
-Danh mục PAM nên liên kết tài khoản với chức năng và tài nguyên, thay vì chỉ lưu cột “có phải admin”. Một bản ghi tối thiểu nên giải thích được:
+A PAM catalog should link accounts to functions and resources rather than storing only an "is_admin" column. A minimum record should explain:
 
-| Trường | Nội dung cần ghi |
-| --- | --- |
-| Tài khoản và loại danh tính | Tài khoản cá nhân, tài khoản dùng chung có kiểm soát hoặc tài khoản dịch vụ |
-| Chủ sở hữu | Người hoặc nhóm chịu trách nhiệm về nhu cầu và vòng đời quyền |
-| Chức năng đặc quyền | Hành động cụ thể cần được phép |
-| Tài nguyên và môi trường | Dịch vụ, máy chủ, vault hoặc dữ liệu được phép tác động |
-| Nguồn quyền | Cấp trực tiếp, nhóm, vai trò, chính sách hoặc cơ chế ủy quyền |
-| Điều kiện hiệu lực | Thời hạn, kích hoạt, phê duyệt, giới hạn phiên và điều kiện khác |
-| Đường truy cập | Cổng vận hành, API, broker, truy cập trực tiếp hoặc công cụ tự động |
-| Credential và phương thức xác thực | Cách cấp và bảo vệ credential; không ghi giá trị bí mật vào bảng |
-| Bằng chứng | Nơi lưu yêu cầu, thay đổi quyền, hành động và kết quả |
-| Thu hồi và rà soát | Cách kết thúc quyền, xử lý phiên tồn tại và người xác nhận nhu cầu |
+| Field | Content to Record |
+|---|---|
+| Account and identity type | Personal account, controlled shared account, or service account |
+| Owner | Person or group accountable for business need and permission lifecycle |
+| Privileged function | Specific actions needing authorization |
+| Resource and environment | Permitted services, servers, vaults, or data |
+| Privilege source | Direct grant, group, role, policy, or delegation mechanism |
+| Validity conditions | Duration, activation, approval, session limits, and other conditions |
+| Access path | Operations portal, API, broker, direct access, or automation tool |
+| Credential and authentication method | How credentials are issued and protected; do not write secret values into the table |
+| Evidence | Where requests, permission changes, actions, and outcomes are stored |
+| Revocation and review | How permissions end, handling of existing sessions, and who confirms ongoing need |
 
-Ví dụ rút gọn cho một hệ thống giả định:
+Condensed example for a hypothetical system:
 
-| Tài khoản hoặc danh tính | Chức năng | Phạm vi | Cách cấp và kiểm soát |
-| --- | --- | --- | --- |
-| Kỹ sư trực ca | Yêu cầu khởi động lại dịch vụ | Dịch vụ A ở sản xuất | Xác thực bổ sung, yêu cầu sự cố, phê duyệt và thời hạn |
-| Danh tính tác vụ vận hành | Thực hiện khởi động lại | Chỉ dịch vụ A | Quyền giới hạn hành động, kiểm tra tham số, ghi kết quả |
-| Danh tính ứng dụng A | Đọc credential để kết nối dữ liệu | Bí mật riêng của ứng dụng A | Xác thực workload, chính sách đọc hẹp, theo dõi truy xuất |
-| Người quản trị vault | Thay đổi chính sách truy cập | Phân vùng vault được giao | Kích hoạt có thời hạn, kiểm soát thay đổi và lưu bằng chứng |
+| Account or Identity | Function | Scope | Granting and Control Method |
+|---|---|---|---|
+| On-call engineer | Request service restart | Service A in production | Step-up auth, incident request, approval, and duration limit |
+| Operations job identity | Execute restart | Only service A | Action-restricted permissions, parameter validation, outcome logging |
+| Application A identity | Read data connection credentials | Application A's dedicated secrets | Workload auth, narrow read policy, retrieval tracking |
+| Vault administrator | Change access policies | Assigned vault partition | Time-bound activation, change control, and evidence retention |
 
-Bảng này giúp phát hiện quyền quá rộng: nếu danh tính tác vụ chỉ cần khởi động lại dịch vụ A nhưng có thể sửa mọi dịch vụ, account privilege đã vượt nhu cầu của privileged function.
+This table helps spot overly broad permissions: if the job identity only needs to restart service A yet can modify all services, account privilege exceeds the needs of the privileged function.
 
-## 7. Áp dụng các biện pháp PAM đúng lớp
+## 7. Applying PAM Controls at the Right Layers
 
-### 7.1. Least privilege: bắt đầu từ nhu cầu thực hiện chức năng
+### 7.1. Least Privilege: Start from Functional Need
 
-**Least privilege** yêu cầu chỉ cấp những quyền cần thiết cho nhiệm vụ được xác định. Nên mô tả hành động và tài nguyên trước, rồi tìm cách cấp quyền phù hợp.
+**Least privilege** requires granting only the permissions necessary for a defined task. Describe the actions and resources first, then determine how to grant matching permissions.
 
-Ví dụ, nhu cầu “khôi phục dịch vụ A khi gặp sự cố” không tự động đòi hỏi quyền sửa toàn bộ máy chủ, đọc tất cả bí mật hoặc thay đổi nhóm quản trị. Nếu công việc gồm nhiều thao tác, cần xác định tập thao tác thực sự cần thiết và giới hạn tham số tương ứng.
+For example, the need to "recover service A during an incident" does not automatically require editing the whole server, reading all secrets, or changing admin groups. If the job involves multiple operations, determine the truly required set and constrain parameters accordingly.
 
-Đừng chỉ thu hẹp vai trò hiển thị. Cần kiểm tra quyền qua nhóm, khả năng truy cập credential khác và những thành phần tài khoản có thể sửa để mở rộng phạm vi thực thi.
+Do not narrow only visible roles. Check group-based rights, access to other credentials, and components the account can modify to expand execution scope.
 
-### 7.2. JIT giới hạn thời gian; JEA giới hạn khả năng thực hiện
+### 7.2. JIT Limits Time; JEA Limits Execution Capability
 
-**Just-in-time (JIT)** giảm khoảng thời gian đặc quyền có hiệu lực bằng cách kích hoạt khi có nhu cầu và kết thúc sau một khoảng thời gian hoặc điều kiện xác định.
+**Just-in-time (JIT)** reduces how long privileges remain active by activating on demand and terminating after a defined period or condition.
 
-**Just-enough administration (JEA)** giới hạn hành động quản trị và phạm vi cần cho nhiệm vụ. Cách triển khai cụ thể tùy nền tảng; việc giới hạn có thể nằm ở vai trò, API, cổng vận hành hoặc bộ thực thi chỉ cho phép những thao tác đã xác định.
+**Just-enough administration (JEA)** restricts administrative actions and scope to what the task requires. Specific implementation varies by platform; restriction may reside in roles, APIs, operations portals, or executors permitting only predefined operations.
 
-Ví dụ: kỹ sư được phép yêu cầu khởi động lại dịch vụ A trong 20 phút. Khoảng 20 phút minh họa cho JIT; quyền chỉ tác động đến đúng dịch vụ A minh họa cho JEA. Con số này là lựa chọn của tình huống, không phải thời hạn chuẩn cho mọi hệ thống.
+Example: an engineer may request restarting service A for 20 minutes. The 20-minute duration illustrates JIT; restricting impact strictly to service A illustrates JEA. This number is a scenario choice, not a standard duration for every system.
 
-Một quyền rất rộng được cấp trong thời gian ngắn vẫn có thể gây tác động lớn. Một quyền hẹp nhưng tồn tại không cần thiết lâu dài vẫn làm tăng khả năng bị lạm dụng. Hai hướng kiểm soát này hỗ trợ nhau.
+Very broad permissions granted for a short time can still cause major impact. Narrow permissions persisting unnecessarily long still increase abuse potential. These two control directions support each other.
 
-Khi thời hạn kết thúc, cần xem hệ thống thực sự thu hồi điều gì. Xóa vai trò hoặc ngừng cấp credential mới không mặc nhiên chấm dứt mọi phiên, token hoặc kết nối đã được tạo. Cách xử lý phải phù hợp với cơ chế xác thực và phân quyền của hệ thống đích.
+When the duration expires, check what the system actually revokes. Removing a role or halting new credential issuance does not inherently end all created sessions, tokens, or connections. Handling must fit the target system's authentication and authorization mechanisms.
 
-### 7.3. Vault và luân chuyển credential bảo vệ phương tiện truy cập
+### 7.3. Vaults and Credential Rotation Protect Access Mechanisms
 
-Vault giúp quản lý việc lưu giữ và cấp phát credential theo chính sách. Luân chuyển credential giúp giảm thời gian một giá trị bí mật cũ còn hữu dụng. Đây là lớp kiểm soát quan trọng, nhưng phạm vi quyền của tài khoản vẫn phải được thiết kế riêng.
+Vaults help manage storage and issuance of credentials per policy. Credential rotation reduces how long an old secret value remains useful. This is an important control layer, yet the account's permission scope must still be designed separately.
 
-Nếu vault cấp một credential có toàn quyền trên nhiều hệ thống, việc cất giữ credential an toàn không tự làm hẹp các account privilege đó. Tương tự, đổi mật khẩu không tự xóa vai trò hoặc nhóm đã gán cho tài khoản, và có thể không chấm dứt phiên đã xác thực.
+If a vault issues a credential holding full access across multiple systems, securely storing that credential does not automatically narrow those account privileges. Similarly, changing a password does not remove assigned roles or groups and may not terminate already-authenticated sessions.
 
-Với tài khoản dịch vụ, cần xác định ứng dụng lấy credential mới như thế nào, cách xử lý credential cũ và khả năng tiếp tục hoạt động trong quá trình chuyển đổi. Chủ sở hữu dịch vụ phải chịu trách nhiệm cho cả nhu cầu quyền và vòng đời credential.
+For service accounts, determine how applications fetch new credentials, how old credentials are handled, and continuity during cutover. Service owners remain accountable for both permission needs and credential lifecycles.
 
-### 7.4. Giám sát phiên và ghi nhận hành động bổ sung cho nhau
+### 7.4. Session Monitoring and Action Logging Complement Each Other
 
-Giám sát phiên có thể giúp quan sát hoạt động tương tác. Tuy nhiên, privileged function cũng có thể được gọi qua API, pipeline hoặc tác vụ không có màn hình tương tác.
+Session monitoring helps observe interactive activity. However, privileged functions can also be invoked via APIs, pipelines, or non-interactive jobs.
 
-Cần chọn bằng chứng phù hợp với đường truy cập:
+Select evidence matching the access path:
 
-- Phiên tương tác: danh tính người dùng, đích truy cập, thời gian, dữ liệu phiên phù hợp với chính sách.
-- API hoặc tác vụ tự động: danh tính workload, hành động, tài nguyên, tham số an toàn để ghi log, kết quả và mã liên kết yêu cầu.
-- Thay đổi quyền: ai yêu cầu, ai phê duyệt, quyền trước và sau, thời điểm bắt đầu và kết thúc.
+- Interactive sessions: user identity, target, timestamps, policy-compliant session data.
+- APIs or automated jobs: workload identity, action, resource, log-safe parameters, outcome, and request correlation ID.
+- Permission changes: who requested, who approved, permissions before and after, start and end times.
 
-Không ghi credential, token hoặc giá trị bí mật vào log. Khi cần ghi nhận việc đọc bí mật, có thể lưu định danh bí mật, danh tính truy cập và kết quả; nội dung bí mật không phải bằng chứng cần sao chép.
+Do not log credentials, tokens, or secret values. When secret retrieval must be logged, record the secret identifier, accessing identity, and outcome; secret contents are not evidence to copy.
 
-## 8. Ví dụ xuyên suốt: khởi động lại dịch vụ sản xuất
+## 8. End-to-End Example: Restarting a Production Service
 
-### 8.1. Bối cảnh và vấn đề
+### 8.1. Context and Problem
 
-Một nhóm vận hành cần khởi động lại dịch vụ A khi xảy ra sự cố. Cách làm ban đầu là dùng chung một tài khoản có quyền quản trị toàn máy chủ. Tài khoản này vừa khởi động lại dịch vụ, vừa có thể sửa cấu hình bảo mật và đọc dữ liệu không liên quan.
+An operations team needs to restart service A when an incident occurs. The initial approach uses a shared account with full server administrative privileges. This account restarts the service while also being able to edit security configurations and read unrelated data.
 
-Chức năng cần thiết khá hẹp, nhưng account privilege lại rộng và khó quy trách nhiệm. Việc đổi mật khẩu định kỳ chỉ xử lý một phần vòng đời credential; nó không giải quyết được sự chênh lệch giữa nhu cầu và quyền đã cấp.
+The required function is quite narrow, yet account privileges are broad and hard to trace back to individuals. Periodic password changes address only part of the credential lifecycle; they do not resolve the mismatch between needs and granted permissions.
 
-### 8.2. Thiết kế lại quyền yêu cầu và quyền thực thi
+### 8.2. Redesigning Request and Execution Permissions
 
-Một phương án kiểm soát gồm:
+A control approach includes:
 
-1. Kỹ sư đăng nhập bằng danh tính cá nhân và gắn yêu cầu với mã sự cố.
-2. Hệ thống kiểm tra kỹ sư có thuộc phạm vi trực ca được phép hay không.
-3. Người có thẩm quyền phê duyệt hành động trên đúng dịch vụ và môi trường.
-4. Quyền yêu cầu được kích hoạt có thời hạn; tác vụ chỉ nhận dịch vụ đã được cho phép.
-5. Danh tính tác vụ thực thi quyền tối thiểu trên hệ thống đích.
-6. Hệ thống ghi kết quả và kết thúc quyền theo điều kiện đã xác định.
+1. Engineer signs in with a personal identity and links the request to an incident ID.
+2. System checks whether the engineer is within an authorized on-call scope.
+3. Authorized approver approves the action on the specific service and environment.
+4. Request permission is activated with a time limit; the job accepts only the allowed service.
+5. Job identity executes minimum permissions on the target system.
+6. System records the outcome and terminates permissions per defined conditions.
 
-Đặc tả dưới đây chỉ minh họa tư duy thiết kế; đây là mã giả, không phải cấu hình có thể triển khai trực tiếp:
+The specification below illustrates design thinking only; it is pseudocode, not directly deployable configuration:
 
 ```text
-Yêu cầu:
-  người_khởi_tạo = danh_tính_cá_nhân_đã_xác_thực
-  hành_động = khởi_động_lại_dịch_vụ
-  tài_nguyên = dịch_vụ_A
-  môi_trường = sản_xuất
-  lý_do = mã_sự_cố
+Request:
+  initiator = authenticated_personal_identity
+  action = restart_service
+  resource = service_A
+  environment = production
+  reason = incident_id
 
-Chỉ cho phép khi:
-  người_khởi_tạo có quyền yêu cầu trong phạm vi này
-  yêu cầu đã được phê duyệt theo chính sách
-  thời hạn kích hoạt còn hiệu lực
-  hành động và tài nguyên khớp với nội dung đã duyệt
-  danh tính thực thi có quyền tương ứng trên hệ thống đích
+Allow only when:
+  initiator has request rights in this scope
+  request is approved per policy
+  activation window is still valid
+  action and resource match approved content
+  executing identity has matching permissions on target system
 
-Khi thực thi:
-  chỉ nhận tham số thuộc tập đã cho phép
-  từ chối lệnh tùy ý hoặc thay đổi đích ngoài phạm vi
-  ghi người khởi tạo, người duyệt, danh tính thực thi và kết quả
+During execution:
+  accept only parameters from allowed set
+  deny arbitrary commands or out-of-scope target changes
+  log initiator, approver, executing identity, and outcome
 ```
 
-Việc chặn lệnh tùy ý ở cổng là chưa đủ nếu kỹ sư vẫn có một đường đăng nhập trực tiếp với quyền rộng hơn. Cần kiểm tra các đường truy cập còn lại và cơ chế phân quyền tại đích. Nếu có cơ chế truy cập khẩn cấp, nó cũng cần chủ sở hữu, điều kiện sử dụng và bằng chứng riêng.
+Blocking arbitrary commands at the gateway is insufficient if the engineer still has a direct login path with broader permissions. Residual access paths and target authorization mechanisms must be checked. If an emergency access mechanism exists, it too needs an owner, usage conditions, and dedicated evidence.
 
-### 8.3. Bằng chứng cần giữ lại
+### 8.3. Evidence to Retain
 
-Một chuỗi bằng chứng có ích cho kiểm toán và ứng phó sự cố gồm:
+A useful evidence chain for auditing and incident response includes:
 
-- Mã yêu cầu, lý do và tài nguyên được duyệt.
-- Danh tính người khởi tạo, người phê duyệt và danh tính thực thi.
-- Chức năng được phép, thời điểm kích hoạt và thời điểm hết hiệu lực.
-- Hành động thực tế, đích thực tế, kết quả và dấu thời gian.
-- Các thay đổi quyền liên quan, lỗi thu hồi hoặc sự kiện tiếp tục truy cập sau thời hạn.
+- Request ID, reason, and approved resource.
+- Initiator identity, approver identity, and executing identity.
+- Permitted function, activation timestamp, and expiration timestamp.
+- Actual action, actual target, outcome, and timestamps.
+- Related permission changes, revocation errors, or post-expiration access events.
 
-Nhờ chuỗi này, người điều tra có thể kiểm tra hành động thực tế có phù hợp với quyền và mục đích được duyệt hay không. Bản ghi “đăng nhập thành công” riêng lẻ không trả lời được các câu hỏi đó.
+With this chain, investigators can verify whether actual actions aligned with approved permissions and purpose. A standalone "login succeeded" record cannot answer those questions.
 
-## 9. Tài khoản dịch vụ: cùng nguyên tắc, cách thực hiện khác
+## 9. Service Accounts: Same Principles, Different Execution
 
-Tài khoản dịch vụ thường hoạt động liên tục và không có con người thao tác trực tiếp trong từng lần gọi. Không nên áp dụng máy móc một quy trình phê duyệt thủ công cho mọi yêu cầu của ứng dụng.
+Service accounts typically run continuously without a human interacting per call. Do not mechanically apply a manual approval workflow to every application request.
 
-Thay vào đó, cần xác định danh tính workload, chủ sở hữu, tài nguyên cần truy cập và chính sách được duyệt cho hoạt động thường lệ. Có thể dùng danh tính riêng theo dịch vụ và môi trường, giới hạn quyền và credential có thời hạn khi nền tảng hỗ trợ, cùng log cho các hành động nhạy cảm.
+Instead, identify the workload identity, owner, target resources, and pre-approved policy for routine operations. Use dedicated identities per service and environment, time-bound permissions and credentials where supported by the platform, and logs for sensitive actions.
 
-Ví dụ, ứng dụng A cần đọc bí mật kết nối dữ liệu của chính nó. Chức năng này nên được giới hạn vào bí mật đó; nó không kéo theo nhu cầu liệt kê, sửa hoặc xóa toàn bộ vault. Người quản trị thay đổi chính sách truy cập của ứng dụng lại đang thực hiện một privileged function khác, cần được kiểm soát riêng.
+For instance, application A needs to read its own data connection secret. This function should be restricted to that secret; it does not imply needing to list, modify, or delete the entire vault. An administrator altering the application's access policy is performing a different privileged function, requiring separate controls.
 
-Khi dịch vụ ngừng hoạt động, việc thu hồi phải xem xét quyền, credential, token và các kết nối liên quan theo cơ chế của nền tảng. Chỉ xóa một giá trị bí mật khỏi nơi lưu chưa chắc đã kết thúc khả năng truy cập của workload.
+When a service is decommissioned, revocation must evaluate permissions, credentials, tokens, and related connections per platform mechanisms. Simply deleting a secret value from storage does not guarantee ending the workload's access capabilities.
 
-## 10. Những nhầm lẫn thường gặp
+## 10. Common Misconceptions
 
-| Nhầm lẫn | Cách hiểu cần dùng |
+| Misconception | Understanding to Apply |
 | --- | --- |
-| Chỉ tài khoản mang tên admin mới cần PAM | Nhận diện bằng khả năng và tác động, bao gồm danh tính dịch vụ và quyền đọc nhạy cảm |
-| Tài khoản có nhãn read-only thì ít rủi ro | Xem nó đọc dữ liệu gì và dữ liệu đó có mở đường truy cập khác không |
-| Phê duyệt đăng nhập đồng nghĩa phê duyệt mọi thao tác | Xác định riêng chức năng, tài nguyên và điều kiện được phép |
-| Credential đã vào vault thì quyền đã tối thiểu | Quản lý credential và giới hạn quyền là hai công việc liên quan nhưng riêng biệt |
-| Cấp quyền vài phút thì có thể cấp toàn quyền | Quy mô tác động trong vài phút vẫn cần được giới hạn |
-| Vai trò hết hạn thì mọi phiên đều kết thúc | Kiểm tra cơ chế token, phiên và kết nối đang tồn tại |
-| Ghi hình mọi phiên là đủ bằng chứng | Bổ sung log quyền, API, workload, yêu cầu và kết quả tại đích |
-| Quyền yêu cầu tác vụ luôn tương đương quyền của danh tính chạy tác vụ | Phân biệt quyền yêu cầu và quyền thực thi; kiểm tra cách ràng buộc tham số và tài nguyên |
+| Only accounts named admin need PAM | Identify by capability and impact, including service identities and sensitive read rights |
+| Accounts labeled read-only are low risk | Check what data it reads and whether that data opens other access paths |
+| Approving login equals approving all operations | Separately define allowed functions, resources, and conditions |
+| Once credentials are in a vault, permissions are minimal | Credential management and permission restriction are related but distinct tasks |
+| Short-lived grants can safely carry full permissions | Potential impact within minutes must still be bounded |
+| When a role expires, all sessions end | Check mechanisms for tokens, sessions, and existing connections |
+| Recording every session is sufficient evidence | Supplement with permission, API, workload, request, and target outcome logs |
+| Permission to request a job always equals the job runner's permissions | Distinguish request permissions from execution permissions; check parameter and resource constraints |
 
-## 11. Bài tập vận dụng
+## 11. Applied Exercise
 
-Một danh tính pipeline được phép triển khai ứng dụng A vào môi trường sản xuất. Nó đồng thời có quyền đọc mọi bí mật của nhóm và sửa chính sách truy cập vault. Kỹ sư phát triển được sửa pipeline sau một bước phê duyệt mã nguồn.
+A pipeline identity is permitted to deploy application A into production. It simultaneously holds rights to read all team secrets and modify vault access policies. Developers can edit the pipeline after a source-code approval step.
 
-Hãy phân tích theo trình tự:
+Analyze in sequence:
 
-1. Liệt kê riêng các privileged function: triển khai ứng dụng, đọc bí mật và thay đổi chính sách truy cập.
-2. Xác định nguồn quyền và phạm vi hiệu lực của danh tính pipeline đối với từng chức năng.
-3. Xác định ai có thể sửa phần thực thi của pipeline, điều kiện để thay đổi có hiệu lực và danh tính chạy thay đổi đó.
-4. So sánh từng quyền với nhu cầu triển khai ứng dụng A; đánh dấu quyền chưa có nhu cầu nghiệp vụ rõ ràng.
-5. Đề xuất giới hạn tài nguyên, tách trách nhiệm và cách cấp credential phù hợp với nền tảng.
-6. Xác định bằng chứng cần có để nối người sửa, thay đổi được duyệt, lần chạy pipeline và hành động tại hệ thống đích.
+1. Separately list the privileged functions: deploying the app, reading secrets, and altering access policies.
+2. Identify permission sources and effective scope of the pipeline identity for each function.
+3. Determine who can edit the executable portion of the pipeline, conditions for changes to take effect, and the identity executing those changes.
+4. Compare each permission against application A's deployment needs; flag permissions lacking clear business justification.
+5. Propose resource restrictions, separation of duties, and credential issuance methods suited to the platform.
+6. Identify evidence needed to link the editor, approved change, pipeline run, and target system actions.
 
-**Định hướng trả lời:** quyền đọc mọi bí mật và sửa chính sách vault không đương nhiên cần cho việc triển khai một ứng dụng. Khả năng sửa pipeline là một điểm cần xem xét vì nó có thể tác động đến hành động chạy bằng danh tính dịch vụ. Tuy nhiên, phải kiểm tra quy trình phê duyệt, cơ chế bảo vệ phần thực thi và ràng buộc tại đích trước khi kết luận có đường leo thang quyền. Phương án giảm quyền cần bảo đảm tác vụ triển khai hợp lệ vẫn hoàn thành.
+**Answer Guidance:** permissions to read all secrets and edit vault policies are not inherently required to deploy a single application. Pipeline editability requires inspection because it can affect actions running under the service identity. However, check approval workflows, execution protection mechanisms, and target constraints before concluding a privilege escalation path exists. Permission reduction plans must ensure legitimate deployments still succeed.
 
-## 12. Ghi nhớ
+## 12. Takeaways
 
-Account privilege cho biết tài khoản có khả năng gì; privileged function cho biết hành động nhạy cảm nào cần bảo vệ. Mối liên hệ giữa hai khái niệm chỉ đầy đủ khi có tài nguyên, điều kiện hiệu lực và danh tính thực thi.
+Account privilege tells what capabilities an account holds; privileged function tells which sensitive actions need protection. The link between the two is complete only with resources, validity conditions, and executing identities.
 
-Khi xem xét một quyền, hãy lần lượt xác định: nhu cầu nghiệp vụ, chức năng, đích tác động, chủ thể được phép, nguồn quyền, thời hạn, đường truy cập và bằng chứng. Cách nhìn này giúp thiết kế least privilege, JIT/JEA và quản lý credential thành một cơ chế PAM có thể giải thích, kiểm toán và xử lý khi xảy ra sự cố.
+When reviewing a permission, successively establish: business need, function, target of impact, authorized principals, permission source, duration, access path, and evidence. This perspective helps shape least privilege, JIT/JEA, and credential management into a PAM mechanism that can be explained, audited, and acted upon during incidents.

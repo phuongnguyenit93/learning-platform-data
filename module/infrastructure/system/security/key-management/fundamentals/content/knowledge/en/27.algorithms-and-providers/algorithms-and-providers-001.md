@@ -1,285 +1,285 @@
-# Lựa chọn thuật toán mật mã
+# Cryptographic Algorithm Selection
 
-Lựa chọn thuật toán mật mã là quyết định chọn primitive, chế độ hoạt động, tham số và implementation phù hợp với mục đích bảo vệ dữ liệu, threat model, yêu cầu tương thích và vòng đời khóa. Một thuật toán mạnh vẫn có thể tạo ra hệ thống yếu nếu dùng sai mode, tái sử dụng nonce, đặt sai Key Usage, chọn provider không được phép hoặc giữ khóa lâu hơn thời gian cần thiết.
+Cryptographic algorithm selection is the decision of choosing the primitive, mode of operation, parameters, and implementation that fit the data protection purpose, threat model, compatibility requirements, and key lifecycle. A strong algorithm can still produce a weak system if used in the wrong mode, with reused nonces, misconfigured Key Usage, an unapproved provider, or keys retained longer than necessary.
 
-Trong quản lý khóa mật mã, lựa chọn thuật toán phải gắn với cách tạo, lưu trữ, cấp phát, sử dụng, xoay vòng, thu hồi và hủy khóa. AES-GCM cần quản lý nonce theo từng key; RSA-OAEP cần tham số padding/hash rõ ràng; chữ ký số cần phân biệt signing key với encryption key; password hashing cần KDF chuyên dụng; còn HSM/KMS chỉ hỗ trợ một tập mechanism nhất định. Vì vậy, không có một thuật toán duy nhất phù hợp cho mọi thao tác.
+In cryptographic key management, algorithm selection must be tied to how keys are generated, stored, distributed, used, rotated, revoked, and destroyed. AES-GCM requires per-key nonce management; RSA-OAEP requires explicit padding and hash parameters; digital signatures require separating signing keys from encryption keys; password hashing requires dedicated KDFs; and HSMs/KMS only support a specific set of mechanisms. Therefore, no single algorithm fits every operation.
 
-Bài học này xây dựng cách ra quyết định theo use case, so sánh các nhóm thuật toán, giải thích độ dài khóa và tham số, lựa chọn JCA provider trong Java, quản lý tương thích và crypto agility, đồng thời đưa ra ví dụ triển khai và kiểm tra policy. Phạm vi thuộc module SECURITY_KEY_MANAGEMENT_FUNDAMENTALS: bảo vệ khóa trong toàn bộ vòng đời và hiểu rủi ro khi quản lý sai khóa.
+This lesson establishes a use-case-driven decision-making approach, compares algorithm families, explains key lengths and parameters, covers JCA provider selection in Java, addresses compatibility and crypto agility, and provides implementation examples and policy verification. Its scope falls within the SECURITY_KEY_MANAGEMENT_FUNDAMENTALS module: protecting keys throughout their entire lifecycle and understanding the risks of improper key management.
 
-## 1. Thuật toán, mode, provider và protocol là các lớp khác nhau
+## 1. Algorithms, Modes, Providers, and Protocols Are Different Layers
 
-Khi đọc cấu hình mật mã, cần phân biệt các thành phần sau:
+When reading a cryptographic configuration, distinguish the following components:
 
-| Thành phần | Ý nghĩa | Ví dụ |
+| Component | Meaning | Examples |
 |---|---|---|
-| Primitive/algorithm | Phép toán mật mã nền tảng | AES, RSA, SHA-256, ECDSA |
-| Mode hoặc scheme | Cách dùng primitive cho một mục đích cụ thể | GCM, XTS, OAEP, PSS |
-| Parameters | Tham số quyết định hành vi và mức an toàn | Key size, nonce, tag length, curve, salt, iteration count |
-| Protocol | Quy tắc trao đổi thông điệp, chọn thuật toán và xử lý lỗi | TLS 1.3, SSH, CMS, JOSE |
-| Provider/implementation | Phần mềm hoặc module thực thi API mật mã | SunJCE, SunEC, SunPKCS11, provider của HSM |
-| Key object | Vật liệu khóa và metadata được quản lý | AES key version, RSA private key, EC key pair |
+| Primitive/algorithm | Underlying cryptographic operation | AES, RSA, SHA-256, ECDSA |
+| Mode or scheme | How a primitive is used for a specific purpose | GCM, XTS, OAEP, PSS |
+| Parameters | Parameters determining behavior and security level | Key size, nonce, tag length, curve, salt, iteration count |
+| Protocol | Rules for message exchange, algorithm negotiation, and error handling | TLS 1.3, SSH, CMS, JOSE |
+| Provider/implementation | Software or module executing the cryptographic API | SunJCE, SunEC, SunPKCS11, HSM provider |
+| Key object | Managed key material and metadata | AES key version, RSA private key, EC key pair |
 
-Ví dụ `AES/GCM/NoPadding` là transformation trong JCA: AES là primitive, GCM là authenticated encryption mode, `NoPadding` mô tả cách API biểu diễn transformation. Nó vẫn cần key AES, nonce, tag và có thể có Additional Authenticated Data (AAD). Chỉ ghi `AES` vào inventory là chưa đủ để tái tạo chính xác thao tác.
+For example, `AES/GCM/NoPadding` is a transformation in JCA: AES is the primitive, GCM is the authenticated encryption mode, and `NoPadding` describes how the API represents the transformation. It still requires an AES key, a nonce, a tag, and optionally Additional Authenticated Data (AAD). Recording only `AES` in an inventory is insufficient to accurately reproduce the operation.
 
-Tương tự, `SHA256withRSA` là tên dịch vụ ký trong JCA, còn `RSASSA-PSS` là scheme chữ ký với tham số PSS. Provider quyết định implementation nào được dùng; thuật toán trong protocol quyết định cách hai bên trao đổi và diễn giải dữ liệu. Những lớp này cần được ghi nhận riêng trong policy và audit.
+Similarly, `SHA256withRSA` is a signing service name in JCA, whereas `RSASSA-PSS` is a signature scheme with PSS parameters. The provider determines which implementation is used; the protocol's algorithm determines how two parties exchange and interpret data. These layers must be recorded separately in policy and audit logs.
 
-## 2. Bắt đầu từ mục đích và threat model
+## 2. Start from Purpose and Threat Model
 
-Không chọn thuật toán trước khi xác định điều cần bảo vệ. Hãy mô tả dữ liệu, đối tượng đe dọa, tác động khi khóa bị lộ, thời gian cần bảo vệ và môi trường triển khai.
+Do not choose an algorithm before defining what needs protection. Describe the data, threat actors, impact of key compromise, required protection duration, and deployment environment.
 
-Các câu hỏi cần trả lời:
+Questions to answer:
 
-1. Cần bảo vệ confidentiality, integrity, authenticity, non-repudiation hay nhiều thuộc tính cùng lúc?
-2. Dữ liệu là một message, file, volume, backup, stream, password hay key material?
-3. Ai tạo dữ liệu và ai cần đọc, xác minh hoặc giải mã?
-4. Khóa có nằm trong ứng dụng, KMS, HSM, TPM, thiết bị người dùng hay nhiều region?
-5. Dữ liệu cần được bảo vệ trong bao lâu; có cần giải mã hoặc xác minh lịch sử sau khi key rotation không?
-6. Có yêu cầu tiêu chuẩn, chứng nhận, jurisdiction, interoperability hoặc thuật toán bắt buộc không?
-7. Hệ thống có giới hạn CPU, latency, memory, bandwidth, firmware hoặc thiết bị legacy nào?
-8. Nếu provider hoặc thuật toán không khả dụng, hệ thống phải fail closed, chuyển sang implementation dự phòng đã duyệt hay tạm dừng giao dịch?
+1. Do you need to protect confidentiality, integrity, authenticity, non-repudiation, or multiple properties simultaneously?
+2. Is the data a message, file, volume, backup, stream, password, or key material?
+3. Who creates the data, and who needs to read, verify, or decrypt it?
+4. Do the keys reside in the application, KMS, HSM, TPM, user device, or across multiple regions?
+5. How long must the data be protected; is decryption or historical verification needed after key rotation?
+6. Are there standards, certifications, jurisdictions, interoperability requirements, or mandatory algorithms?
+7. Does the system have CPU, latency, memory, bandwidth, firmware, or legacy device constraints?
+8. If a provider or algorithm is unavailable, must the system fail closed, switch to an approved backup implementation, or pause transactions?
 
-Ví dụ, một dịch vụ lưu dữ liệu cần confidentiality và integrity thường dùng AEAD với khóa đối xứng. Một hệ thống ký artifact cần chữ ký số và private signing key có quyền rất hẹp. Một cơ sở dữ liệu password cần password hashing chậm, có salt; không dùng AES hoặc SHA-256 trực tiếp để lưu password. Một HSM có thể giữ KEK nhưng không nhất thiết phải mã hóa toàn bộ payload trong HSM.
+For example, a data storage service needing confidentiality and integrity typically uses AEAD with symmetric keys. An artifact signing system requires digital signatures and a private signing key with very narrow permissions. A password database requires slow, salted password hashing; do not use AES or SHA-256 directly to store passwords. An HSM may hold a KEK without necessarily encrypting the entire payload inside the HSM.
 
-## 3. Ma trận chọn thuật toán theo use case
+## 3. Algorithm Selection Matrix by Use Case
 
-Bảng sau là định hướng ban đầu. Việc triển khai cụ thể phải đối chiếu policy tổ chức, chuẩn áp dụng, khả năng provider và protocol.
+The following table provides initial guidance. Specific implementations must be verified against organizational policy, applicable standards, provider capabilities, and protocols.
 
-| Use case | Lựa chọn thường phù hợp | Điều cần quản lý |
+| Use case | Typically suitable choice | What needs to be managed |
 |---|---|---|
-| Mã hóa message/file có integrity | AES-GCM hoặc ChaCha20-Poly1305 | Nonce không lặp dưới cùng key, tag, AAD, key version |
-| Mã hóa sector/disk | AES-XTS theo chuẩn lưu trữ | Hai key component, data unit/tweak, không dùng cho message tùy ý |
-| Wrap key đối xứng | AES-KW hoặc AES-KWP; hoặc cơ chế wrap được KMS/HSM hỗ trợ | KEK purpose, key attributes, context và backup |
-| Trao đổi khóa trong giao thức | ECDHE/X25519 hoặc cơ chế hybrid đã được protocol hỗ trợ | Ephemeral key, transcript, downgrade protection và KDF |
-| Mã hóa khóa cho tương thích legacy | RSA-OAEP với hash/parameters được chỉ định rõ | RSA key purpose, padding, label, ciphertext size |
-| Chữ ký số | RSA-PSS, ECDSA hoặc Ed25519 tùy hệ sinh thái | Signing key riêng, parameter, certificate EKU, timestamp |
-| MAC cho message có secret chung | HMAC-SHA-256/384 hoặc CMAC trong hệ sinh thái AES | Shared secret, key separation, constant-time compare |
-| Hash dữ liệu công khai | SHA-256, SHA-384, SHA-512 hoặc SHA-3 theo policy | Collision requirement, encoding và domain separation |
-| Dẫn xuất key từ shared secret | HKDF | Salt, info/context và tách key theo purpose |
-| Dẫn xuất key từ password | PBKDF2 theo yêu cầu tương thích; Argon2id/scrypt khi được hỗ trợ | Salt riêng, cost parameters, migration và rate limiting |
-| Sinh số ngẫu nhiên | `SecureRandom` hoặc DRBG được phê duyệt | Entropy source, reseed, provider và fork/process behavior |
+| Message/file encryption with integrity | AES-GCM or ChaCha20-Poly1305 | Non-repeating nonce under the same key, tag, AAD, key version |
+| Sector/disk encryption | AES-XTS per storage standards | Two key components, data unit/tweak; do not use for arbitrary messages |
+| Symmetric key wrapping | AES-KW or AES-KWP; or wrapping mechanism supported by KMS/HSM | KEK purpose, key attributes, context, and backup |
+| Protocol key exchange | ECDHE/X25519 or hybrid mechanism supported by the protocol | Ephemeral key, transcript, downgrade protection, and KDF |
+| Key encryption for legacy compatibility | RSA-OAEP with explicitly specified hash/parameters | RSA key purpose, padding, label, ciphertext size |
+| Digital signatures | RSA-PSS, ECDSA, or Ed25519 depending on ecosystem | Dedicated signing key, parameters, certificate EKU, timestamp |
+| MAC for messages with shared secret | HMAC-SHA-256/384 or CMAC in AES ecosystems | Shared secret, key separation, constant-time compare |
+| Public data hashing | SHA-256, SHA-384, SHA-512, or SHA-3 per policy | Collision requirements, encoding, and domain separation |
+| Key derivation from shared secret | HKDF | Salt, info/context, and key separation by purpose |
+| Key derivation from password | PBKDF2 when compatibility is required; Argon2id/scrypt when supported | Unique salt, cost parameters, migration, and rate limiting |
+| Random number generation | `SecureRandom` or approved DRBG | Entropy source, reseed, provider, and fork/process behavior |
 
-Không chọn một thuật toán chỉ vì nó có tên phổ biến hoặc được một thư viện hỗ trợ. Hãy xác định chính xác primitive, scheme/mode, tham số, key type, provider và cách hệ thống kiểm tra kết quả.
+Do not choose an algorithm merely because it has a popular name or is supported by a library. Specify the exact primitive, scheme/mode, parameters, key type, provider, and how the system verifies results.
 
-Quy trình ra quyết định có thể biểu diễn như sau:
+The decision process can be represented as follows:
 
 ```mermaid
 flowchart TD
-    A[Xác định dữ liệu và threat model] --> B[Chọn mục tiêu: encrypt, sign, MAC, hash hay derive]
-    B --> C[Chọn primitive và scheme/mode chuẩn]
-    C --> D[Chọn key type, size và parameters]
-    D --> E[Đối chiếu policy và thời gian bảo vệ]
-    E --> F[Kiểm tra JCA provider / KMS / HSM]
-    F --> G{Có hỗ trợ đúng profile?}
-    G -->|Không| H[Chọn profile khác đã duyệt hoặc dừng]
-    G -->|Có| I[Kiểm thử positive, negative và interoperability]
-    I --> J[Đăng ký metadata và lifecycle trong inventory]
+    A[Identify data and threat model] --> B[Choose goal: encrypt, sign, MAC, hash, or derive]
+    B --> C[Select standard primitive and scheme/mode]
+    C --> D[Choose key type, size, and parameters]
+    D --> E[Check against policy and protection lifetime]
+    E --> F[Verify JCA provider / KMS / HSM]
+    F --> G{Exact profile supported?}
+    G -->|No| H[Choose another approved profile or stop]
+    G -->|Yes| I[Run positive, negative, and interoperability tests]
+    I --> J[Register metadata and lifecycle in inventory]
 ```
 
-## 4. Mã hóa đối xứng và AEAD
+## 4. Symmetric Encryption and AEAD
 
-Mã hóa đối xứng dùng cùng một secret key hoặc các key liên quan theo scheme để mã hóa và giải mã. Nó phù hợp với lượng dữ liệu lớn vì thường nhanh và dễ triển khai ở mức thông lượng cao. Đổi lại, bên dùng phải bảo vệ key và kiểm soát cách phân phối key tới các thành phần được phép.
+Symmetric encryption uses the same secret key or scheme-related keys to encrypt and decrypt. It suits large data volumes because it is typically fast and easy to deploy at high throughput. In return, users must protect the key and control how keys are distributed to authorized components.
 
 ### 4.1. AES-GCM
 
-AES-GCM là chế độ authenticated encryption with associated data (AEAD). Nó cung cấp confidentiality và kiểm tra integrity/authenticity của ciphertext cùng AAD. AAD không bị mã hóa nhưng được xác thực; có thể chứa tenant ID, record ID, schema version hoặc purpose để ràng buộc ciphertext với ngữ cảnh.
+AES-GCM is an authenticated encryption with associated data (AEAD) mode. It provides confidentiality and checks the integrity/authenticity of both the ciphertext and AAD. AAD is not encrypted but is authenticated; it can contain tenant ID, record ID, schema version, or purpose to bind the ciphertext to its context.
 
-Các yếu tố phải quản lý:
+Factors that must be managed:
 
-- AES key có độ dài được policy cho phép, thường là 128 hoặc 256 bit.
-- Nonce/IV phải duy nhất dưới cùng key theo yêu cầu của GCM. Nonce 96 bit là lựa chọn phổ biến.
-- Authentication tag thường dùng độ dài 128 bit; chỉ giảm độ dài nếu chuẩn và policy cho phép.
-- AAD phải được serialize canonical, không phụ thuộc thứ tự field hoặc cách biểu diễn mơ hồ.
-- Khi xác minh tag thất bại, không trả plaintext một phần cho caller.
-- Phải lưu đủ metadata để giải mã: algorithm ID, key version, nonce, tag/ciphertext representation và AAD context cần tái tạo.
+- AES key with a policy-approved length, typically 128 or 256 bits.
+- Nonce/IV must be unique under the same key per GCM requirements. A 96-bit nonce is a common choice.
+- Authentication tag typically uses a 128-bit length; only shorten it if standards and policy permit.
+- AAD must be canonically serialized, independent of field order or ambiguous representations.
+- When tag verification fails, do not return partial plaintext to the caller.
+- Sufficient metadata must be stored for decryption: algorithm ID, key version, nonce, tag/ciphertext representation, and AAD context required for reconstruction.
 
-Nonce trùng dưới cùng AES-GCM key có thể làm lộ thông tin và phá hỏng bảo đảm xác thực. Không được tạo nonce từ timestamp đơn giản hoặc bộ đếm không có đồng bộ giữa nhiều instance. Random nonce 96 bit có xác suất trùng tăng theo số lần dùng; thiết kế phải tuân theo giới hạn invocation của chuẩn/provider và quy mô dữ liệu. Với hệ thống nhiều writer, cân nhắc counter/sequence được phân vùng an toàn, key riêng theo writer hoặc rotate key trước khi vượt ngưỡng.
+Duplicate nonces under the same AES-GCM key can leak information and break authentication guarantees. Do not generate nonces from a simple timestamp or unsynchronized counters across multiple instances. A random 96-bit nonce has a collision probability that increases with the number of invocations; the design must adhere to standard/provider invocation limits and data scale. For multi-writer systems, consider safely partitioned counters/sequences, per-writer keys, or rotating keys before reaching thresholds.
 
 ### 4.2. ChaCha20-Poly1305
 
-ChaCha20-Poly1305 cũng là AEAD, thường hữu ích trên nền tảng thiếu tăng tốc AES hoặc trong hệ sinh thái protocol đã hỗ trợ. Nonce cũng phải tuân theo yêu cầu duy nhất cho mỗi key. Không tự thay AES-GCM bằng ChaCha20-Poly1305 chỉ bằng cách đổi tên algorithm; format lưu trữ, protocol negotiation, provider và client tương thích phải hỗ trợ.
+ChaCha20-Poly1305 is also an AEAD, often useful on platforms lacking AES hardware acceleration or in protocol ecosystems that support it. Nonces must likewise follow the per-key uniqueness requirement. Do not replace AES-GCM with ChaCha20-Poly1305 merely by changing the algorithm name; storage formats, protocol negotiation, providers, and compatible clients must support it.
 
-### 4.3. Khi nào không dùng AEAD?
+### 4.3. When Is AEAD Not Used?
 
-Trong hệ thống mới, AEAD thường là lựa chọn mặc định cho mã hóa dữ liệu. Nếu phải tương thích với mode không xác thực như CBC, cần thiết kế Encrypt-then-MAC bằng key tách biệt, xác thực ciphertext trước khi giải mã và tránh oracle qua lỗi/pattern phản hồi. Không dùng CBC hoặc CTR đơn lẻ như thể chúng tự bảo vệ integrity.
+In new systems, AEAD is usually the default choice for data encryption. If compatibility with unauthenticated modes such as CBC is required, design Encrypt-then-MAC with a separate key, authenticate the ciphertext before decrypting, and avoid error/response-pattern oracles. Do not use standalone CBC or CTR as if they inherently protect integrity.
 
-### 4.4. AES-XTS và dữ liệu lưu trữ
+### 4.4. AES-XTS and Data at Rest
 
-AES-XTS được thiết kế cho mã hóa sector/block storage. Nó không cung cấp authentication như AEAD, nên không phù hợp để mã hóa message hoặc record tùy ý nếu ứng dụng cần phát hiện sửa đổi. Không dùng cùng một mode cho disk encryption và API payload encryption chỉ để đơn giản hóa cấu hình.
+AES-XTS is designed for sector/block storage encryption. It does not provide authentication like AEAD, so it is unsuitable for encrypting arbitrary messages or records if the application needs to detect tampering. Do not use the same mode for disk encryption and API payload encryption solely to simplify configuration.
 
-## 5. Key wrapping và bảo vệ key material
+## 5. Key Wrapping and Protecting Key Material
 
-Key wrapping bảo vệ một khóa khác khi lưu hoặc truyền. Khóa được bảo vệ thường gọi là target key/DEK; khóa dùng để wrap gọi là KEK. AES-KW và AES-KWP là các cơ chế wrap tiêu chuẩn. KMS/HSM cũng có thể cung cấp thao tác wrap/unwrap riêng theo policy.
+Key wrapping protects another key during storage or transit. The protected key is typically called the target key/DEK; the key used to wrap it is called the KEK. AES-KW and AES-KWP are standard wrapping mechanisms. KMS/HSM may also provide dedicated wrap/unwrap operations per policy.
 
-Chọn cơ chế wrap theo yêu cầu:
+Choose a wrapping mechanism according to requirements:
 
-- AES-KW phù hợp với key material có kích thước và cấu trúc đáp ứng điều kiện của scheme.
-- AES-KWP bổ sung padding để hỗ trợ độ dài đầu vào linh hoạt hơn theo chuẩn.
-- AEAD wrapping có thể hữu ích khi thiết kế cần AAD/context, nhưng phải dùng một format và protocol được định nghĩa rõ, không tự phát minh scheme.
-- RSA-OAEP có thể dùng cho key transport trong môi trường cần public-key encryption, nhưng không phải lựa chọn chung để mã hóa dữ liệu lớn.
+- AES-KW fits key material whose size and structure meet the scheme's conditions.
+- AES-KWP adds padding to support more flexible input lengths per the standard.
+- AEAD wrapping can be useful when the design requires AAD/context, but must use a well-defined format and protocol rather than inventing a custom scheme.
+- RSA-OAEP can be used for key transport in environments requiring public-key encryption, but is not a general choice for encrypting large data.
 
-Không dùng cùng một key cho payload encryption, key wrapping, signing và MAC nếu policy không có thiết kế tách biệt được chứng minh. Mỗi purpose nên có key riêng hoặc key derivation context tách biệt. Metadata phải liên kết wrapped key với KEK ID/version và dữ liệu/context tương ứng.
+Do not use the same key for payload encryption, key wrapping, signing, and MAC unless policy has a proven separation design. Each purpose should have its own key or separate key derivation context. Metadata must link the wrapped key to the KEK ID/version and corresponding data/context.
 
-Với envelope encryption, ứng dụng thường mã hóa payload bằng DEK và wrap DEK bằng KEK trong KMS/HSM. Nếu KEK rotation chỉ yêu cầu thay lớp bảo vệ DEK, có thể rewrap DEK; không nhất thiết phải mã hóa lại payload. Nếu DEK bị compromise hoặc nonce/data encryption có vấn đề, cần đánh giá re-encrypt dữ liệu bằng DEK mới.
+With envelope encryption, the application typically encrypts the payload using a DEK and wraps the DEK using a KEK in KMS/HSM. If KEK rotation only requires replacing the DEK's protection layer, the DEK can be rewrapped; re-encrypting the payload is not strictly necessary. If a DEK is compromised or nonce/data encryption has issues, evaluate re-encrypting the data with a new DEK.
 
-## 6. Mật mã bất đối xứng: encryption và key agreement
+## 6. Asymmetric Cryptography: Encryption and Key Agreement
 
-Mật mã bất đối xứng dùng cặp public/private key. Các use case khác nhau cần scheme khác nhau; không phải mọi RSA/ECC key đều dùng chung cho mã hóa, trao đổi khóa và chữ ký.
+Asymmetric cryptography uses a public/private key pair. Different use cases require different schemes; not every RSA/ECC key is shared across encryption, key exchange, and signatures.
 
 ### 6.1. RSA-OAEP
 
-RSA-OAEP là scheme mã hóa RSA có padding an toàn hơn raw RSA và PKCS#1 v1.5 encryption trong thiết kế mới. Nếu cần dùng vì interoperability, phải xác định hash, MGF1 hash, label và giới hạn kích thước plaintext. Không dùng RSA trực tiếp để mã hóa file hoặc payload lớn; thường dùng hybrid encryption: tạo DEK đối xứng, mã hóa dữ liệu bằng AEAD, rồi bảo vệ DEK bằng RSA-OAEP hoặc cơ chế KMS phù hợp.
+RSA-OAEP is an RSA encryption scheme with safer padding than raw RSA and PKCS#1 v1.5 encryption in new designs. If used for interoperability, specify the hash, MGF1 hash, label, and plaintext size limits. Do not use RSA directly to encrypt large files or payloads; typically use hybrid encryption: generate a symmetric DEK, encrypt data with AEAD, then protect the DEK with RSA-OAEP or an appropriate KMS mechanism.
 
-Không dùng raw RSA. Không dùng một private key ký số để đồng thời giải mã dữ liệu nếu policy và hệ sinh thái có thể tách hai purpose. Certificate Key Usage và inventory phải phản ánh đúng mục đích.
+Do not use raw RSA. Do not use a single private signing key to simultaneously decrypt data if policy and the ecosystem allow separating the two purposes. Certificate Key Usage and inventory must accurately reflect the purpose.
 
-### 6.2. ECDH, ECDHE và X25519
+### 6.2. ECDH, ECDHE, and X25519
 
-Key agreement cho phép hai bên tạo shared secret mà không gửi secret trực tiếp. ECDHE dùng ephemeral key để hỗ trợ forward secrecy trong các protocol phù hợp. X25519 là một lựa chọn key agreement phổ biến trong các hệ sinh thái hỗ trợ.
+Key agreement allows two parties to establish a shared secret without sending the secret directly. ECDHE uses ephemeral keys to support forward secrecy in appropriate protocols. X25519 is a popular key agreement option in supported ecosystems.
 
-Shared secret thô không nên được dùng trực tiếp làm AES key. Hãy đưa nó qua KDF như HKDF, dùng salt/context và `info` để tạo các key riêng cho encryption, MAC hoặc từng chiều giao tiếp. Không tự xây protocol trao đổi khóa nếu có thể dùng TLS hoặc protocol chuẩn đã được triển khai và kiểm tra.
+A raw shared secret should not be used directly as an AES key. Pass it through a KDF such as HKDF, using salt/context and `info` to derive separate keys for encryption, MAC, or each communication direction. Do not build a custom key exchange protocol if TLS or a standard, tested protocol meets requirements.
 
-### 6.3. Hybrid encryption
+### 6.3. Hybrid Encryption
 
-Hybrid encryption kết hợp public-key cryptography để thiết lập/bảo vệ key và symmetric AEAD để mã hóa payload. Đây là mô hình phổ biến vì symmetric encryption xử lý dữ liệu lớn hiệu quả, còn public-key cryptography giải quyết phân phối hoặc thỏa thuận key.
+Hybrid encryption combines public-key cryptography to establish/protect a key and symmetric AEAD to encrypt the payload. This is a common model because symmetric encryption handles large data efficiently, while public-key cryptography solves key distribution or agreement.
 
-Khi chọn hybrid scheme, phải quản lý cả thuật toán public-key, KDF, AEAD, key encapsulation/transport metadata, AAD, version và quá trình rotation. Đừng tự ghép primitive nếu protocol chuẩn như TLS, CMS hoặc HPKE đáp ứng yêu cầu.
+When selecting a hybrid scheme, you must manage the public-key algorithm, KDF, AEAD, key encapsulation/transport metadata, AAD, version, and rotation process. Do not manually stitch primitives together if standard protocols such as TLS, CMS, or HPKE meet requirements.
 
-## 7. Chữ ký số và xác minh
+## 7. Digital Signatures and Verification
 
-Chữ ký số cung cấp authenticity và integrity cho dữ liệu được ký; nó không tự mã hóa dữ liệu. Private signing key phải được bảo vệ, public key/certificate phải được xác minh theo trust policy và định dạng dữ liệu cần ký phải có canonicalization rõ ràng.
+Digital signatures provide authenticity and integrity for signed data; they do not encrypt data on their own. The private signing key must be protected, the public key/certificate must be verified per trust policy, and the data format to be signed must have unambiguous canonicalization.
 
-| Scheme | Đặc điểm | Điều cần chú ý |
+| Scheme | Characteristics | Points of attention |
 |---|---|---|
-| RSA-PSS | Chữ ký RSA với probabilistic salt và tham số rõ | Chọn hash, MGF1, salt length và trailer theo profile |
-| ECDSA | Chữ ký trên elliptic curve | Nonce ký phải an toàn; lỗi random/nonce có thể làm lộ private key |
-| Ed25519 | Chữ ký EdDSA với tham số cố định của scheme | Kiểm tra hỗ trợ của JDK, provider, certificate ecosystem và protocol |
-| RSA PKCS#1 v1.5 signature | Có thể còn cần cho interoperability | Dùng đúng hash và profile; tránh chọn cho hệ thống mới nếu policy yêu cầu PSS |
+| RSA-PSS | RSA signature with probabilistic salt and explicit parameters | Select hash, MGF1, salt length, and trailer per profile |
+| ECDSA | Signature over an elliptic curve | Signing nonce must be secure; random/nonce flaws can leak the private key |
+| Ed25519 | EdDSA signature with fixed scheme parameters | Check support across JDK, provider, certificate ecosystem, and protocol |
+| RSA PKCS#1 v1.5 signature | May still be needed for interoperability | Use correct hash and profile; avoid for new systems if policy requires PSS |
 
-Không nhầm `SHA256withRSA` với RSA-PSS: tên JCA `SHA256withRSA` thường biểu diễn RSASSA-PKCS1-v1_5. Với PSS, dùng `RSASSA-PSS` và cấu hình `PSSParameterSpec` đúng policy. Không dùng cùng key cho signing và encryption chỉ vì cùng thuật toán RSA.
+Do not confuse `SHA256withRSA` with RSA-PSS: the JCA name `SHA256withRSA` typically represents RSASSA-PKCS1-v1_5. For PSS, use `RSASSA-PSS` and configure `PSSParameterSpec` per policy. Do not use the same key for signing and encryption merely because both use RSA.
 
-Với ECDSA, implementation phải bảo đảm nonce ký an toàn, chẳng hạn random nonce chất lượng cao hoặc deterministic nonce theo chuẩn/implementation đã kiểm chứng. Không tự viết ECDSA hoặc tự quản lý nonce trong ứng dụng thông thường.
+With ECDSA, the implementation must ensure secure signing nonces, such as high-quality random nonces or deterministic nonces per verified standards/implementations. Do not implement ECDSA yourself or manage nonces manually in typical applications.
 
-## 8. Hash, MAC và password hashing
+## 8. Hash, MAC, and Password Hashing
 
-Hash, MAC và password hashing đều tạo ra giá trị có độ dài cố định hoặc gần cố định nhưng phục vụ mục đích khác nhau.
+Hash, MAC, and password hashing all produce fixed or nearly fixed-length outputs, yet serve different purposes.
 
-| Primitive | Có secret key? | Dùng cho | Ví dụ |
+| Primitive | Has secret key? | Used for | Examples |
 |---|---|---|---|
-| Cryptographic hash | Không | Digest, integrity reference, fingerprint | SHA-256, SHA-384, SHA-3 |
-| MAC | Có | Integrity/authenticity giữa các bên chia sẻ secret | HMAC-SHA-256, AES-CMAC |
-| Password hashing/KDF | Có thể không cần secret ngoài password và salt | Lưu password chống dò đoán offline | Argon2id, scrypt, PBKDF2 |
+| Cryptographic hash | No | Digest, integrity reference, fingerprint | SHA-256, SHA-384, SHA-3 |
+| MAC | Yes | Integrity/authenticity between parties sharing a secret | HMAC-SHA-256, AES-CMAC |
+| Password hashing/KDF | May not require a secret beyond password and salt | Storing passwords to resist offline guessing | Argon2id, scrypt, PBKDF2 |
 
-### 8.1. Hash function
+### 8.1. Hash Functions
 
-SHA-256, SHA-384, SHA-512 và SHA-3 là các lựa chọn hash phổ biến. MD5 và SHA-1 không phù hợp cho chữ ký số hoặc use case cần collision resistance. Hash đơn thuần không chứng minh nguồn gốc; attacker có thể thay cả dữ liệu lẫn digest nếu không có MAC, chữ ký hoặc kênh tin cậy.
+SHA-256, SHA-384, SHA-512, and SHA-3 are common hash choices. MD5 and SHA-1 are unsuitable for digital signatures or use cases requiring collision resistance. A hash alone does not prove origin; an attacker can alter both the data and the digest without a MAC, signature, or trusted channel.
 
-### 8.2. HMAC và CMAC
+### 8.2. HMAC and CMAC
 
-HMAC kết hợp hash với secret key để tạo MAC. CMAC dùng block cipher như AES. MAC phù hợp khi các bên chia sẻ secret và cần kiểm tra message không bị sửa bởi bên không có key. So sánh MAC phải dùng hàm constant-time phù hợp; không so sánh bằng logic có thể lộ vị trí byte sai.
+HMAC combines a hash with a secret key to produce a MAC. CMAC uses a block cipher such as AES. MAC is suitable when parties share a secret and need to verify a message has not been modified by someone without the key. MAC comparisons must use an appropriate constant-time function; do not compare using logic that can leak the position of a mismatched byte.
 
-Không dùng `SHA256(secret || message)` như một cách thay thế tùy tiện cho HMAC; cấu trúc nối đơn giản có thể mắc length-extension hoặc lỗi encoding/context. Dùng HMAC chuẩn hoặc MAC được protocol chỉ định.
+Do not use `SHA256(secret || message)` as an ad-hoc substitute for HMAC; simple concatenation constructs can suffer from length-extension or encoding/context bugs. Use standard HMAC or a protocol-specified MAC.
 
-### 8.3. Password hashing
+### 8.3. Password Hashing
 
-Password có entropy thấp và thường bị thử đoán hàng loạt. Lưu `SHA-256(password)` không đủ chậm để chống brute force. Dùng password hashing function có salt riêng cho mỗi password và cost parameters được hiệu chỉnh theo khả năng hệ thống. Argon2id hoặc scrypt thường phù hợp cho ứng dụng mới nếu thư viện và policy hỗ trợ; PBKDF2 có thể cần cho môi trường chuẩn hóa hoặc tương thích.
+Passwords have low entropy and are frequently subjected to mass guessing. Storing `SHA-256(password)` is not slow enough to resist brute force. Use a password hashing function with a unique salt per password and cost parameters tuned to system capacity. Argon2id or scrypt are typically suitable for new applications if libraries and policy support them; PBKDF2 may be required for standardized or compatible environments.
 
-Salt không phải bí mật; nó ngăn precomputed/rainbow table dùng chung và làm cho cùng password tạo hash khác nhau. Pepper là secret bổ sung có thể lưu trong KMS/HSM hoặc secret manager; nó không thay thế salt và cần quy trình rotation/recovery. Khi cost parameters thay đổi, nâng cấp hash khi người dùng đăng nhập hoặc theo migration policy.
+Salt is not a secret; it prevents shared precomputed/rainbow tables and causes identical passwords to yield different hashes. Pepper is an additional secret that can be stored in KMS/HSM or a secret manager; it does not replace salt and requires rotation/recovery procedures. When cost parameters change, upgrade hashes upon user login or per migration policy.
 
-## 9. KDF và tách biệt khóa
+## 9. KDF and Key Separation
 
-KDF (Key Derivation Function) biến một input secret thành một hoặc nhiều khóa theo context. Không nên dùng shared secret, password hoặc output hash trực tiếp làm encryption key nếu thiết kế yêu cầu KDF.
+A KDF (Key Derivation Function) transforms an input secret into one or more keys according to context. A shared secret, password, or hash output should not be used directly as an encryption key when the design calls for a KDF.
 
-| KDF | Use case | Lưu ý |
+| KDF | Use case | Notes |
 |---|---|---|
-| HKDF | Dẫn xuất key từ shared secret có entropy cao | Extract/expand, salt và info phải phản ánh context |
-| PBKDF2 | Dẫn xuất key từ password; tương thích hệ thống chuẩn hóa | Iteration count và PRF phải theo policy hiện hành |
-| Argon2id | Password hashing và password-based derivation | Memory/time/parallelism phải được hiệu chỉnh và giới hạn DoS |
-| scrypt | Password-based KDF memory-hard | Cấu hình cost và giới hạn tài nguyên phù hợp |
+| HKDF | Deriving keys from a high-entropy shared secret | Extract/expand, salt, and info must reflect context |
+| PBKDF2 | Deriving keys from passwords; compatibility with standardized systems | Iteration count and PRF must follow current policy |
+| Argon2id | Password hashing and password-based derivation | Memory/time/parallelism must be tuned and DoS-bounded |
+| scrypt | Memory-hard password-based KDF | Configure appropriate cost and resource limits |
 
-`info` hoặc context trong HKDF nên phân biệt purpose, protocol, tenant, direction và version. Không dùng cùng output cho encryption và MAC nếu chưa có key separation. Với password-based KDF, salt cần duy nhất và được lưu cùng kết quả; không dùng KDF chậm cho mỗi packet hoặc request nếu có thể derive key một lần an toàn.
+The `info` or context in HKDF should distinguish purpose, protocol, tenant, direction, and version. Do not use the same output for encryption and MAC without key separation. For password-based KDFs, the salt must be unique and stored with the output; do not run a slow KDF on every packet or request if a key can be safely derived once.
 
-## 10. Độ dài khóa và mức an toàn
+## 10. Key Length and Security Strength
 
-Độ dài khóa không thể so sánh trực tiếp giữa các họ thuật toán. AES-128 và EC P-256 thường tương ứng khoảng 128 bit an toàn cổ điển, trong khi RSA-2048 thường được ước tính khoảng 112 bit. RSA cần key size lớn hơn nhiều để đạt cùng mức an toàn với elliptic curve; hash output length cũng không đồng nghĩa với security strength chính xác.
+Key lengths cannot be compared directly across algorithm families. AES-128 and EC P-256 typically correspond to roughly 128 bits of classical security, whereas RSA-2048 is typically estimated around 112 bits. RSA requires much larger key sizes to achieve the same security level as elliptic curves; hash output length also does not equate exactly to security strength.
 
-Một số mốc thường gặp để định hướng:
+Common reference benchmarks:
 
-| Họ thuật toán | Tham số thường thấy | Ghi chú |
+| Algorithm family | Commonly seen parameters | Notes |
 |---|---|---|
-| AES | 128 hoặc 256 bit | Chọn theo policy, thời gian bảo vệ và yêu cầu hệ sinh thái |
-| RSA | 2048 hoặc 3072 bit trở lên theo policy | RSA-2048 thường được xem là mức tối thiểu phổ biến trong nhiều hệ thống hiện tại; yêu cầu dài hạn có thể cao hơn |
-| ECC | P-256 hoặc P-384 trong hệ sinh thái NIST | Curve và provider phải tương thích; không tự chọn curve không được duyệt |
-| X25519 | Curve25519 trên trường 255-bit | Mức an toàn khoảng 128 bit, không phải 255 bit; dùng theo protocol và policy hỗ trợ |
-| SHA-256 | Digest 256 bit | Collision security xấp xỉ 128 bit theo birthday bound |
-| SHA-384/SHA-512 | Digest 384/512 bit | Chọn theo protocol, signature profile và yêu cầu dài hạn |
+| AES | 128 or 256 bits | Choose based on policy, protection duration, and ecosystem requirements |
+| RSA | 2048 or 3072 bits or higher per policy | RSA-2048 is often viewed as a common minimum in many current systems; long-term requirements may be higher |
+| ECC | P-256 or P-384 in NIST ecosystems | Curve and provider must be compatible; do not choose unapproved curves |
+| X25519 | Curve25519 over a 255-bit field | Roughly 128-bit security level, not 255-bit; use per supported protocol and policy |
+| SHA-256 | 256-bit digest | Collision security approximately 128 bits per birthday bound |
+| SHA-384/SHA-512 | 384/512-bit digest | Choose per protocol, signature profile, and long-term requirements |
 
-Các mốc trên không thay thế policy chính thức. Hãy dùng hướng dẫn hiện hành như NIST SP 800-57/800-131A, yêu cầu ngành và baseline tổ chức để xác định tham số được phép, ngày loại bỏ và thời gian chuyển đổi. Cân nhắc thời gian dữ liệu cần giữ bí mật: dữ liệu có giá trị 20 năm có thể cần mức bảo vệ và kế hoạch hậu lượng tử khác dữ liệu tồn tại vài giờ.
+These benchmarks do not replace formal policy. Consult current guidelines such as NIST SP 800-57/800-131A, industry mandates, and organizational baselines to determine permitted parameters, deprecation dates, and transition timelines. Consider how long data must remain confidential: data valuable for 20 years may require different protection levels and post-quantum plans than data lasting a few hours.
 
-Để so sánh nhanh theo mức an toàn cổ điển, các mốc thường dùng là AES-128 khoảng 128 bit, RSA-2048 khoảng 112 bit, RSA-3072 khoảng 128 bit, EC P-256 khoảng 128 bit và EC P-384 khoảng 192 bit. Đây là ước lượng theo mô hình hiện tại; không dùng bảng này thay cho profile chuẩn hoặc đánh giá hậu lượng tử.
+For quick comparison by classical security strength, common benchmarks are roughly 128 bits for AES-128, roughly 112 bits for RSA-2048, roughly 128 bits for RSA-3072, roughly 128 bits for EC P-256, and roughly 192 bits for EC P-384. These are estimates under current models; do not use this table in place of standard profiles or post-quantum assessments.
 
-## 11. Nonce, IV, salt và AAD
+## 11. Nonce, IV, Salt, and AAD
 
-Các giá trị này thường được lưu cùng ciphertext nhưng có vai trò khác nhau:
+These values are often stored alongside ciphertext but serve different roles:
 
-| Giá trị | Vai trò | Có cần bí mật? | Quy tắc chính |
+| Value | Role | Must be secret? | Core rule |
 |---|---|---|---|
-| Nonce | Giá trị dùng một lần hoặc theo quy tắc của mode | Thường không | Không tái sử dụng theo điều kiện của algorithm/key |
-| IV | Tham số khởi tạo của mode | Thường không | Tạo đúng cách theo chuẩn; không tự giả định mọi IV có thể random tùy ý |
-| Salt | Ngẫu nhiên hóa KDF/password hashing | Không | Duy nhất/đủ ngẫu nhiên theo scheme, lưu cùng kết quả |
-| AAD | Metadata được xác thực nhưng không mã hóa trong AEAD | Không | Canonical và phải tái tạo chính xác khi decrypt |
-| Tag | Bằng chứng xác thực AEAD/MAC | Không | Phải xác minh trước khi chấp nhận plaintext |
+| Nonce | Single-use value or per mode rules | Usually no | Never reuse under the conditions of the algorithm/key |
+| IV | Initialization parameter for a mode | Usually no | Generate properly per standard; do not assume every IV can be arbitrarily random |
+| Salt | Randomizes KDF/password hashing | No | Unique/sufficiently random per scheme, stored with the result |
+| AAD | Metadata authenticated but not encrypted in AEAD | No | Canonical and must be reproduced identically upon decryption |
+| Tag | AEAD/MAC authentication proof | No | Must be verified before accepting plaintext |
 
-Nonce và IV không đồng nghĩa trong mọi scheme. Một số mode yêu cầu IV không lặp, một số yêu cầu unpredictable, một số dùng counter. Hãy tuân thủ đúng chuẩn cụ thể thay vì dùng một hàm tạo chung cho tất cả. Salt của password hashing không phải nonce của AES-GCM.
+Nonce and IV are not synonymous in every scheme. Some modes require non-repeating IVs, some require unpredictable IVs, and some use counters. Follow the specific standard rather than using one generic generator for everything. A password hashing salt is not an AES-GCM nonce.
 
-## 12. Thuật toán không an toàn hoặc cần tránh
+## 12. Insecure Algorithms or Algorithms to Avoid
 
-Các lựa chọn sau không phù hợp cho thiết kế mới hoặc chỉ được giữ lại trong migration có kiểm soát:
+The following choices are unsuitable for new designs or may only be retained during controlled migrations:
 
-- DES và RC4: không còn mức an toàn phù hợp.
-- 3DES/TDEA: đã bị loại bỏ hoặc hạn chế trong nhiều policy hiện đại; không dùng cho hệ thống mới.
-- MD5 và SHA-1: không dùng cho chữ ký số hoặc yêu cầu collision resistance.
-- RSA raw/no padding: không dùng; cần scheme chuẩn như OAEP hoặc PSS.
-- RSA PKCS#1 v1.5 encryption: tránh trong thiết kế mới; nếu legacy buộc dùng, phải có oracle-resistant handling và migration plan.
-- AES-ECB: làm lộ cấu trúc plaintext; không dùng để mã hóa dữ liệu ứng dụng.
-- CBC/CTR không có authentication: không bảo vệ integrity; cần MAC chuẩn và composition an toàn nếu chưa thể chuyển AEAD.
-- Hash password một vòng: quá nhanh, dễ bị dò đoán offline.
-- Custom cipher, custom padding hoặc tự ghép primitive: khó kiểm chứng và dễ tạo lỗi giao thức.
-- `Math.random()` hoặc timestamp làm nguồn key/nonce: không phải CSPRNG phù hợp.
+- DES and RC4: no longer provide adequate security levels.
+- 3DES/TDEA: deprecated or restricted in many modern policies; do not use for new systems.
+- MD5 and SHA-1: do not use for digital signatures or collision-resistance requirements.
+- Raw/no-padding RSA: do not use; standard schemes such as OAEP or PSS are required.
+- RSA PKCS#1 v1.5 encryption: avoid in new designs; if forced by legacy, must have oracle-resistant handling and a migration plan.
+- AES-ECB: leaks plaintext structure; do not use to encrypt application data.
+- Unauthenticated CBC/CTR: does not protect integrity; requires a standard MAC and safe composition if AEAD migration is not yet possible.
+- Single-round password hashing: too fast, vulnerable to offline guessing.
+- Custom ciphers, custom padding, or ad-hoc primitive composition: hard to verify and prone to protocol flaws.
+- `Math.random()` or timestamps as a key/nonce source: not a suitable CSPRNG.
 
-Không chỉ tìm chuỗi tên thuật toán trong source để kết luận an toàn. Cần kiểm tra mode, parameters, provider, key length, nonce generation, fallback, certificate profile và dữ liệu đã mã hóa từ các phiên bản trước.
+Do not merely search for algorithm name strings in source code to conclude security. Inspect the mode, parameters, provider, key length, nonce generation, fallbacks, certificate profiles, and data encrypted by earlier versions.
 
-## 13. Lựa chọn provider trong Java JCA/JCE
+## 13. Provider Selection in Java JCA/JCE
 
-Java cung cấp API mật mã qua JCA/JCE và các provider. `Cipher.getInstance`, `Signature.getInstance`, `Mac.getInstance`, `KeyGenerator.getInstance` và `MessageDigest.getInstance` có thể chọn implementation theo thứ tự provider đã đăng ký nếu không chỉ định provider.
+Java exposes cryptographic APIs through JCA/JCE and providers. `Cipher.getInstance`, `Signature.getInstance`, `Mac.getInstance`, `KeyGenerator.getInstance`, and `MessageDigest.getInstance` may choose an implementation according to registered provider order if no provider is specified.
 
-Một số provider thường gặp:
+Commonly encountered providers:
 
-| Provider | Vai trò khái quát | Điều cần kiểm tra |
+| Provider | General role | What to verify |
 |---|---|---|
-| SunJCE | Nhiều cipher, MAC và key generator phổ biến trong JDK | Thuật toán/mode/parameter có mặt ở JDK đang chạy |
-| SunEC | Elliptic-curve và một số dịch vụ liên quan | Curve, signature/key agreement và JDK version |
-| SUN | Một số digest, signature và dịch vụ nền tảng | Dịch vụ cụ thể và giới hạn runtime |
-| SunPKCS11 | Bridge tới PKCS#11 module/HSM | Native library, slot/token, mechanism mapping và object attributes |
-| Provider bên thứ ba | Bổ sung algorithm hoặc interoperability | Nguồn gốc, version, security review, support và FIPS status nếu cần |
+| SunJCE | Many common ciphers, MACs, and key generators in the JDK | Algorithm/mode/parameters present in the running JDK |
+| SunEC | Elliptic-curve and related services | Curve, signature/key agreement, and JDK version |
+| SUN | Several digests, signatures, and foundational services | Specific services and runtime constraints |
+| SunPKCS11 | Bridge to PKCS#11 modules/HSMs | Native library, slot/token, mechanism mapping, and object attributes |
+| Third-party providers | Additional algorithms or interoperability | Origin, version, security review, support, and FIPS status if required |
 
-Không coi tên provider là chứng nhận an toàn. Yêu cầu FIPS phải xác minh đúng cryptographic module, phiên bản, operational mode, boundary và cấu hình được chứng nhận; việc ứng dụng gọi một provider có chữ “FIPS” trong tên chưa đủ.
+Do not treat a provider's name as a security certification. FIPS requirements must verify the exact cryptographic module, version, operational mode, boundary, and certified configuration; calling a provider with "FIPS" in its name is insufficient.
 
-### 13.1. Provider mặc định và provider chỉ định rõ
+### 13.1. Default Provider vs. Explicitly Specified Provider
 
-Khi gọi `Cipher.getInstance("AES/GCM/NoPadding")`, JCA tìm provider theo thứ tự đăng ký. Điều này thuận tiện nhưng có thể khiến implementation thay đổi khi JDK, dependency hoặc thứ tự provider thay đổi.
+When calling `Cipher.getInstance("AES/GCM/NoPadding")`, JCA searches providers in registration order. While convenient, this can cause the implementation to shift when the JDK, dependencies, or provider order change.
 
-Nếu policy yêu cầu một provider cụ thể, chỉ định provider rõ ràng sau khi kiểm tra nó tồn tại và hỗ trợ transformation. Với HSM, dùng provider đã cấu hình, ví dụ `SunPKCS11-HSM`, và xác minh thao tác thực sự được gửi tới token. Không để ứng dụng âm thầm fallback sang software khi yêu cầu là non-exportable hardware key.
+If policy requires a specific provider, specify it explicitly after checking that it exists and supports the transformation. With an HSM, use the configured provider, e.g., `SunPKCS11-HSM`, and verify operations are actually sent to the token. Do not let the application silently fall back to software when non-exportable hardware keys are required.
 
-Chỉ định provider cứng có thể làm giảm portability; vì vậy deployment nên khai báo provider allowlist theo environment và kiểm tra tương thích khi nâng JDK/HSM firmware. Không thay đổi thứ tự provider toàn JVM một cách tùy tiện vì có thể ảnh hưởng mọi thư viện.
+Hardcoding a provider can reduce portability; therefore, deployments should declare a per-environment provider allowlist and test compatibility when upgrading the JDK or HSM firmware. Do not arbitrarily alter JVM-wide provider order, as it can affect every library.
 
-### 13.2. Provider fallback
+### 13.2. Provider Fallback
 
-Fallback chỉ nên xảy ra giữa các implementation đã được duyệt và có security property tương đương. Nếu HSM không hỗ trợ mechanism bắt buộc, hệ thống nên báo lỗi rõ ràng hoặc dùng một path dự phòng được phê duyệt trước. Không tự động dùng file private key hoặc software provider để “cho dịch vụ chạy tiếp” khi HSM lỗi.
+Fallback should only occur between approved implementations with equivalent security properties. If an HSM does not support a required mechanism, the system should report an explicit error or use a pre-approved backup path. Do not automatically use a private key file or software provider merely to "keep the service running" when the HSM fails.
 
-Fallback còn có thể tạo khác biệt về serialization, signature encoding, error handling hoặc random source. Cần kiểm thử cross-provider interoperability và ghi lại provider/version thực tế trong audit.
+Fallback can also introduce differences in serialization, signature encoding, error handling, or random sources. Test cross-provider interoperability and log the actual provider/version in audits.
 
-## 14. Ví dụ Java: kiểm tra provider và transformation
+## 14. Java Example: Checking Provider and Transformation
 
-Ví dụ sau yêu cầu một provider cụ thể, kiểm tra service trước khi tạo cipher và fail nếu provider không có transformation. Tên `SunJCE` chỉ minh họa cho JDK thường gặp; hệ thống thực cần dùng provider đã được policy phê duyệt.
+The following example requires a specific provider, checks the service before creating the cipher, and fails if the provider lacks the transformation. The name `SunJCE` illustrates a typical JDK provider; real systems must use a policy-approved provider.
 
 ```java
 import java.security.Provider;
@@ -311,11 +311,11 @@ public final class ProviderSelection {
 }
 ```
 
-Việc `getService` trả về service chỉ chứng minh provider khai báo dịch vụ đó. Nó không chứng minh mọi key size, tag length, parameter hoặc HSM mechanism đều hoạt động. Cần khởi tạo với đúng key/parameters và kiểm thử trên runtime thực tế.
+`getService` returning a service only proves the provider advertises that service. It does not prove every key size, tag length, parameter, or HSM mechanism works. Initialize with the exact keys/parameters and test on the actual runtime.
 
-## 15. Ví dụ Java: AES-GCM với AAD
+## 15. Java Example: AES-GCM with AAD
 
-Ví dụ sau tạo key AES cho một lần chạy, mã hóa và giải mã một message bằng AES-GCM. Nó minh họa việc lưu nonce cùng ciphertext và xác thực AAD. Trong production, key phải đến từ KMS/HSM hoặc key management layer; nonce phải được cấp theo bộ quản lý duy nhất dưới mỗi key, không dùng đoạn tạo random đơn giản này làm chiến lược cho workload lớn hoặc nhiều writer.
+The following example generates an AES key for a single run, encrypts, and decrypts a message using AES-GCM. It illustrates storing the nonce with the ciphertext and authenticating AAD. In production, the key must come from KMS/HSM or a key management layer; nonces must be issued by a uniqueness manager per key rather than using this simple random generation snippet as a strategy for heavy workloads or multiple writers.
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -373,13 +373,13 @@ public final class AesGcmExample {
 }
 ```
 
-`Cipher.doFinal` ở chế độ GCM trả ciphertext nối với authentication tag theo API/provider. Nếu AAD, nonce, key hoặc tag sai, giải mã phải thất bại. Không xử lý exception bằng cách trả plaintext rỗng hoặc bỏ qua xác thực.
+`Cipher.doFinal` in GCM mode returns the ciphertext concatenated with the authentication tag per the API/provider. If the AAD, nonce, key, or tag is incorrect, decryption must fail. Do not handle exceptions by returning an empty plaintext or bypassing authentication.
 
-Ví dụ tạo nonce ngẫu nhiên 96 bit phù hợp minh họa một lần mã hóa. Production cần quản lý số lần dùng key, collision probability, phân phối nonce giữa các process và giới hạn của GCM. Nếu không thể bảo đảm uniqueness, hãy tạo key riêng theo writer/partition hoặc dùng nonce allocator có tính nhất quán; rotate key khi đến giới hạn policy.
+Generating a random 96-bit nonce illustrates a single encryption call. Production requires managing key invocation counts, collision probability, cross-process nonce distribution, and GCM limits. If uniqueness cannot be guaranteed, generate per-writer/per-partition keys or use a consistent nonce allocator; rotate keys upon reaching policy limits.
 
-## 16. Ví dụ Java: chữ ký RSA-PSS
+## 16. Java Example: RSA-PSS Signature
 
-Khi cần chữ ký RSA mới, RSA-PSS thường được ưu tiên theo policy thay cho PKCS#1 v1.5. Cần cấu hình hash, MGF1 hash, salt length và trailer field thống nhất giữa bên ký và bên xác minh.
+When a new RSA signature is required, RSA-PSS is typically preferred by policy over PKCS#1 v1.5. Hash, MGF1 hash, salt length, and trailer field must be configured consistently between signer and verifier.
 
 ```java
 import java.security.PrivateKey;
@@ -405,58 +405,58 @@ public final class RsaPssSigning {
 }
 ```
 
-Ví dụ giả định provider hỗ trợ RSASSA-PSS với bộ tham số này và key RSA phù hợp. Nếu private key nằm trong HSM, phải kiểm tra provider và token hỗ trợ mechanism/parameter tương ứng. Không chuyển sang `SHA256withRSA` một cách âm thầm khi PSS không khả dụng; đó là thay đổi scheme cần được policy cho phép.
+The example assumes the provider supports RSASSA-PSS with this parameter set and an appropriate RSA key. If the private key resides in an HSM, verify the provider and token support the corresponding mechanism/parameters. Do not silently switch to `SHA256withRSA` when PSS is unavailable; that is a scheme change requiring policy approval.
 
-## 17. Lựa chọn thuật toán trong KMS/HSM
+## 17. Algorithm Selection in KMS/HSM
 
-KMS/HSM thường giới hạn algorithm, key size, mode, mechanism và key attribute. Trước khi thiết kế ứng dụng, lấy danh sách khả năng từ đúng provider/service, phiên bản API, firmware và region. Không suy ra HSM hỗ trợ mọi thuật toán mà JDK có.
+KMS/HSMs often restrict algorithms, key sizes, modes, mechanisms, and key attributes. Before designing an application, obtain the capability list for the exact provider/service, API version, firmware, and region. Do not assume an HSM supports every algorithm present in the JDK.
 
-Các điểm cần xác minh:
+Points to verify:
 
-- Key type và key size/curve có được hỗ trợ khi generate/import không?
-- Có hỗ trợ đúng mode và parameter không, ví dụ GCM tag length hoặc OAEP MGF1 hash?
-- Có thể tạo key non-exportable và giới hạn sign/decrypt/wrap/unwrap không?
-- HSM có thực hiện AEAD đầy đủ hay chỉ primitive; AAD và nonce được truyền thế nào?
-- Key object có được replication/backup cùng attributes không?
-- Provider có fallback sang software không; làm sao xác nhận operation thực sự ở HSM?
-- Có audit operation ID, key ID/version, principal và result không?
-- Quota, latency, session, throughput và failover có đáp ứng workload không?
+- Are the key type and key size/curve supported for generation/import?
+- Are the exact mode and parameters supported, such as GCM tag length or OAEP MGF1 hash?
+- Can non-exportable keys be created and restricted to sign/decrypt/wrap/unwrap?
+- Does the HSM perform full AEAD or only the primitive; how are AAD and nonces passed?
+- Are key objects replicated/backed up along with their attributes?
+- Does the provider fall back to software; how do you confirm operations actually run in the HSM?
+- Are operation IDs, key ID/version, principal, and results audited?
+- Do quota, latency, sessions, throughput, and failover meet workload demands?
 
-Một số KMS chỉ quản lý KEK và cung cấp wrap/unwrap hoặc encrypt/decrypt API; payload encryption có thể chạy trong ứng dụng bằng DEK. HSM có thể hỗ trợ AES-GCM nhưng giới hạn kích thước message hoặc session. Phải thiết kế theo semantics thực tế, không chỉ theo tên dịch vụ.
+Some KMS services only manage KEKs and offer wrap/unwrap or encrypt/decrypt APIs; payload encryption may run in the application using a DEK. An HSM may support AES-GCM while limiting message or session sizes. Design around actual semantics, not just service names.
 
-## 18. Tách biệt purpose và key hierarchy
+## 18. Purpose Separation and Key Hierarchy
 
-Một khóa nên có purpose rõ ràng và không được dùng tùy tiện cho nhiều giao thức. Tách biệt purpose giảm blast radius và tránh lỗi cross-protocol.
+A key should have a clear purpose and must not be reused arbitrarily across protocols. Purpose separation reduces blast radius and avoids cross-protocol attacks.
 
-Ví dụ phân vai:
+Example role separation:
 
-| Key role | Thuật toán thường gặp | Quyền/operation |
+| Key role | Typical algorithm | Permissions/operations |
 |---|---|---|
-| Data Encryption Key (DEK) | AES-128/256-GCM | Encrypt/decrypt một phạm vi dữ liệu |
-| Key Encryption Key (KEK) | AES-KW/KWP hoặc KMS key | Wrap/unwrap DEK |
-| Signing key | RSA-PSS, ECDSA hoặc Ed25519 | Sign; public key dùng verify |
-| TLS key agreement | ECDHE/X25519 theo protocol | Key agreement, thường ephemeral |
-| MAC key | HMAC-SHA-256/384 hoặc AES-CMAC | MAC generation/verification |
-| Password pepper | Secret key trong KMS/HSM | Kết hợp password hashing theo thiết kế |
-| CA signing key | RSA-PSS/ECDSA theo PKI policy | Ký certificate/CRL theo role CA |
+| Data Encryption Key (DEK) | AES-128/256-GCM | Encrypt/decrypt a data scope |
+| Key Encryption Key (KEK) | AES-KW/KWP or KMS key | Wrap/unwrap DEKs |
+| Signing key | RSA-PSS, ECDSA, or Ed25519 | Sign; public key used to verify |
+| TLS key agreement | ECDHE/X25519 per protocol | Key agreement, typically ephemeral |
+| MAC key | HMAC-SHA-256/384 or AES-CMAC | MAC generation/verification |
+| Password pepper | Secret key in KMS/HSM | Combined with password hashing per design |
+| CA signing key | RSA-PSS/ECDSA per PKI policy | Sign certificates/CRLs per CA role |
 
-Không dùng CA key để ký application artifact, không dùng TLS private key làm key wrapping key, và không dùng một AES key vừa payload encryption vừa KEK. Nếu cần derive nhiều subkey, dùng KDF chuẩn với context khác nhau và ghi lại derivation version.
+Do not use a CA key to sign application artifacts, do not use a TLS private key as a key wrapping key, and do not use one AES key for both payload encryption and as a KEK. If multiple subkeys must be derived, use a standard KDF with distinct contexts and record the derivation version.
 
-## 19. Crypto agility và version hóa
+## 19. Crypto Agility and Versioning
 
-Crypto agility là khả năng thay thuật toán, tham số, provider hoặc key version có kiểm soát khi có lỗ hổng, thay đổi chuẩn, yêu cầu tương thích hoặc tiến bộ mật mã. Nó không có nghĩa ứng dụng tự chọn thuật toán yếu hơn khi gặp lỗi.
+Crypto agility is the controlled ability to change algorithms, parameters, providers, or key versions when vulnerabilities, standard changes, compatibility needs, or cryptographic advances arise. It does not mean an application automatically selects a weaker algorithm upon encountering errors.
 
-Một thiết kế có crypto agility cần:
+A crypto-agile design requires:
 
-- Lưu algorithm ID, mode/scheme, parameter set và format version cùng ciphertext/signature metadata.
-- Lưu key ID và version bất biến; không chỉ lưu alias có thể đổi đích.
-- Tách data format khỏi implementation cụ thể của một provider.
-- Có allowlist thuật toán theo policy và trạng thái active/deprecated/forbidden.
-- Hỗ trợ đọc dữ liệu cũ trong thời hạn được phê duyệt và ghi dữ liệu mới bằng algorithm/key version mới.
-- Có migration plan, test interoperability, rollback và tiêu chí đóng migration.
-- Theo dõi thời hạn cryptoperiod, số lần dùng key và sự kiện compromise.
+- Storing algorithm ID, mode/scheme, parameter set, and format version alongside ciphertext/signature metadata.
+- Storing immutable key ID and version; do not store only an alias whose target can change.
+- Decoupling the data format from a specific provider's implementation.
+- Maintaining a policy-driven algorithm allowlist and active/deprecated/forbidden states.
+- Supporting reading legacy data within an approved window while writing new data with the new algorithm/key version.
+- Having a migration plan, interoperability tests, rollback plan, and migration closure criteria.
+- Tracking cryptoperiod expiration, key invocation counts, and compromise events.
 
-Ví dụ record metadata:
+Example record metadata:
 
 ```json
 {
@@ -472,34 +472,34 @@ Ví dụ record metadata:
 }
 ```
 
-Giá trị nonce trong ví dụ chỉ minh họa cấu trúc metadata, không phải khuyến nghị tái sử dụng một nonce cố định. Production nonce phải được tạo riêng cho mỗi lần encrypt theo policy của mode/key. Không lưu secret key trong metadata; `keyId`/`keyVersion` chỉ là tham chiếu.
+The nonce value in the example illustrates metadata structure only, not a recommendation to reuse a fixed nonce. Production nonces must be freshly generated per encryption per mode/key policy. Never store secret keys in metadata; `keyId`/`keyVersion` are references only.
 
-## 20. Deprecation, compromise và migration
+## 20. Deprecation, Compromise, and Migration
 
-Thuật toán có thể bị loại bỏ do cryptanalysis, tiêu chuẩn thay đổi, provider không còn hỗ trợ hoặc tham số không đạt policy. Cần phân biệt:
+Algorithms may be retired due to cryptanalysis, standard updates, dropped provider support, or parameters failing policy. Distinguish between:
 
-- **Deprecated:** không dùng cho dữ liệu mới; có thể vẫn cần đọc dữ liệu cũ trong giai đoạn chuyển đổi.
-- **Forbidden:** bị cấm; cần chặn sử dụng hoặc có exception được kiểm soát nếu pháp lý/legacy bắt buộc.
-- **Compromised key:** key material hoặc credential bị lộ; phải xử lý theo incident response, không chỉ đổi thuật toán ở lần ghi tiếp theo.
-- **Weak implementation/provider:** primitive có thể ổn nhưng implementation/configuration không an toàn; cần đổi provider hoặc phiên bản.
+- **Deprecated:** do not use for new data; reading legacy data may still be needed during a transition period.
+- **Forbidden:** prohibited; usage must be blocked or placed under a controlled exception if legally/legacy mandated.
+- **Compromised key:** key material or credentials were exposed; must be handled via incident response rather than merely switching algorithms on the next write.
+- **Weak implementation/provider:** the primitive may be sound, but the implementation/configuration is insecure; switch providers or versions.
 
-Khi migration, thường dùng mô hình dual-read/single-write: hệ thống đọc được version cũ và mới nhưng chỉ tạo dữ liệu mới bằng thuật toán/key version đã duyệt. Migration cần kiểm tra ciphertext integrity, AAD, nonce, key reference, backup, replica và retention. Nếu key cũ bị compromise, không được tiếp tục tin dữ liệu mới được mã hóa bằng key đó chỉ vì migration đang diễn ra.
+During migration, a dual-read/single-write model is common: the system reads both old and new versions while only creating new data with the approved algorithm/key version. Migration must verify ciphertext integrity, AAD, nonces, key references, backups, replicas, and retention. If an old key is compromised, do not continue trusting new data encrypted under that key simply because migration is underway.
 
-Không xóa key cũ ngay khi ngừng encrypt. Dữ liệu lịch sử có thể vẫn cần decrypt, chữ ký có thể vẫn cần verify và backup có thể còn phụ thuộc. Xác định rõ trạng thái decrypt-only/verify-only, quyền, hạn cuối và điều kiện destruction.
+Do not delete old keys immediately upon stopping encryption. Historical data may still require decryption, signatures may still require verification, and backups may still depend on them. Clearly define decrypt-only/verify-only states, permissions, deadlines, and destruction conditions.
 
-## 21. Hậu lượng tử và khả năng chuyển đổi
+## 21. Post-Quantum and Transition Readiness
 
-Máy tính lượng tử đủ mạnh trong tương lai có thể ảnh hưởng các hệ thống public-key dựa trên factoring hoặc discrete logarithm như RSA và ECC. Symmetric cryptography và hash bị ảnh hưởng theo cách khác; tăng key size có thể là một phần của chiến lược nhưng không thay thế kế hoạch chuyển đổi public-key.
+Sufficiently powerful future quantum computers may impact public-key systems based on factoring or discrete logarithms, such as RSA and ECC. Symmetric cryptography and hashes are affected differently; increasing key size can be part of a strategy but does not replace a public-key transition plan.
 
-Các tổ chức nên lập inventory những nơi dùng RSA/ECC: TLS, certificate, code signing, document signing, key transport, VPN, SSH, backup và HSM. Phân loại dữ liệu theo thời gian cần giữ bí mật để nhận diện rủi ro “harvest now, decrypt later”.
+Organizations should inventory where RSA/ECC are used: TLS, certificates, code signing, document signing, key transport, VPN, SSH, backups, and HSMs. Classify data by required confidentiality duration to identify "harvest now, decrypt later" risks.
 
-NIST đã chuẩn hóa các thuật toán hậu lượng tử như ML-KEM (FIPS 203) cho key encapsulation, ML-DSA (FIPS 204) và SLH-DSA (FIPS 205) cho chữ ký số. Việc dùng chúng phải dựa trên protocol, provider, HSM, certificate ecosystem và policy đã hỗ trợ. Không tự đưa một thuật toán mới vào production chỉ vì tiêu chuẩn đã được công bố.
+NIST has standardized post-quantum algorithms such as ML-KEM (FIPS 203) for key encapsulation, and ML-DSA (FIPS 204) and SLH-DSA (FIPS 205) for digital signatures. Adopting them must rely on supported protocols, providers, HSMs, certificate ecosystems, and policy. Do not deploy a new algorithm directly into production merely because the standard was published.
 
-Trong giai đoạn chuyển tiếp, có thể cần hybrid key establishment kết hợp classical và post-quantum algorithm theo protocol chuẩn. Không tự ghép hai shared secret hoặc tự thiết kế hybrid handshake; dùng implementation và profile đã được kiểm chứng. Inventory phải ghi version và thuật toán để sau này có thể migrate.
+During the transition, hybrid key establishment combining classical and post-quantum algorithms per standard protocols may be needed. Do not manually concatenate two shared secrets or invent a custom hybrid handshake; use vetted implementations and profiles. Inventory must record versions and algorithms for future migration.
 
-## 22. Chính sách thuật toán dạng cấu hình
+## 22. Configuration-Driven Algorithm Policy
 
-Một policy có thể mô tả thuật toán được phép theo use case, provider và trạng thái. Ví dụ YAML dưới đây minh họa cách tổ chức, không phải schema chuẩn của Java hoặc KMS.
+A policy can describe allowed algorithms by use case, provider, and status. The YAML example below illustrates organization structure, not a standard Java or KMS schema.
 
 ```yaml
 crypto_policy:
@@ -544,119 +544,119 @@ crypto_policy:
     automatic: false
 ```
 
-Policy thật cần version control, approval, test và enforcement tại nhiều lớp. Không dựa vào một YAML file nếu ứng dụng không thực sự đọc và áp dụng nó. Mọi exception phải có owner, lý do, phạm vi, thời hạn và kế hoạch loại bỏ.
+Real policies require version control, approval, testing, and multi-layer enforcement. Do not rely on a YAML file if the application does not actually load and enforce it. Every exception must have an owner, justification, scope, expiration date, and retirement plan.
 
-## 23. Kiểm thử lựa chọn thuật toán
+## 23. Testing Algorithm Selection
 
-Kiểm thử cần chứng minh thuật toán đúng, parameters được kiểm soát, provider đúng và các thao tác sai bị từ chối.
+Testing must prove the right algorithm is used, parameters are controlled, the provider is correct, and invalid operations are rejected.
 
-| Nhóm | Kiểm thử | Kết quả mong đợi |
+| Group | Test | Expected result |
 |---|---|---|
-| Allowlist | Yêu cầu algorithm được duyệt | Khởi tạo và thao tác thành công |
-| Denylist | Yêu cầu DES, RC4, MD5 hoặc mode bị cấm | Fail rõ ràng, không fallback |
-| Provider | Provider được duyệt thiếu transformation | Dừng hoặc dùng fallback đã phê duyệt |
-| Key size | Key size dưới policy | Từ chối khi tạo/import hoặc khi sử dụng |
-| AEAD nonce | Nonce bị lặp dưới cùng key | Nonce allocator ngăn cấp trùng; test phát hiện lỗi |
-| AEAD tag | Ciphertext/tag/AAD bị sửa | Decrypt thất bại và không trả plaintext |
-| Context binding | Đổi tenant/record AAD | Xác thực thất bại |
-| Signature | Thay message hoặc public key | Verify thất bại |
-| PSS parameters | Hash/MGF1/salt length không khớp | Verify thất bại hoặc policy từ chối |
-| KDF | Salt/cost/context sai | Không dùng nhầm profile; migration có kiểm soát |
-| HSM | Mechanism không hỗ trợ | Báo lỗi, không dùng key software ngoài policy |
-| Interoperability | Hai provider/implementation được hỗ trợ | Tạo và xác minh dữ liệu tương thích |
-| Migration | Đọc dữ liệu cũ, ghi dữ liệu mới | Đúng key version và không làm mất khả năng recovery |
-| Audit | Ghi operation metadata | Có key ID/version, algorithm, provider và result; không lộ secret |
+| Allowlist | Request an approved algorithm | Initialization and operation succeed |
+| Denylist | Request DES, RC4, MD5, or forbidden mode | Fail explicitly without fallback |
+| Provider | Approved provider lacks transformation | Stop or use an approved fallback |
+| Key size | Key size below policy | Reject on generation/import or use |
+| AEAD nonce | Repeated nonce under the same key | Nonce allocator prevents reuse; test catches the error |
+| AEAD tag | Modified ciphertext/tag/AAD | Decryption fails and returns no plaintext |
+| Context binding | Altered tenant/record AAD | Authentication fails |
+| Signature | Altered message or public key | Verification fails |
+| PSS parameters | Mismatched hash/MGF1/salt length | Verification fails or policy rejects |
+| KDF | Wrong salt/cost/context | No accidental profile misuse; controlled migration |
+| HSM | Unsupported mechanism | Returns error; does not use software key outside policy |
+| Interoperability | Two supported providers/implementations | Data created and verified compatibly |
+| Migration | Read old data, write new data | Correct key version and no loss of recovery capability |
+| Audit | Log operation metadata | Includes key ID/version, algorithm, provider, and result; leaks no secrets |
 
-Không chỉ kiểm thử đường đi thành công. Negative tests giúp phát hiện fallback ngoài ý muốn, bỏ qua xác thực, downgrade và lỗi context binding.
+Do not test only the happy path. Negative tests uncover unintended fallbacks, bypassed authentication, downgrades, and context-binding bugs.
 
-## 24. Lỗi thường gặp khi chọn thuật toán
+## 24. Common Mistakes in Algorithm Selection
 
-- **Chọn AES nhưng không chọn mode:** primitive không nói rõ confidentiality/integrity được cung cấp thế nào.
-- **Dùng AES-GCM nhưng tái sử dụng nonce:** có thể phá vỡ confidentiality và authenticity.
-- **Dùng CBC/CTR không MAC:** ciphertext bị sửa mà ứng dụng không phát hiện đúng cách.
-- **Dùng SHA-256 cho password:** quá nhanh để chống dò đoán offline.
-- **Dùng hash thay HMAC:** không có secret authentication và có thể gặp lỗi cấu trúc.
-- **Dùng RSA raw hoặc PKCS#1 v1.5 encryption trong thiết kế mới:** scheme không đáp ứng baseline hiện đại.
-- **Dùng cùng key cho signing và encryption:** mở rộng blast radius và gây xung đột policy.
-- **Dùng `Math.random()`:** không phải CSPRNG cho key/nonce.
-- **Chỉ kiểm tra key length:** bỏ qua curve, mode, nonce, tag, parameter và provider.
-- **Dùng provider mặc định mà không inventory:** implementation có thể thay đổi khi runtime thay đổi.
-- **Fallback sang software khi HSM lỗi:** vi phạm boundary mà hệ thống kỳ vọng.
-- **Giả định FIPS chỉ từ tên provider:** bỏ qua module/version/operational mode được chứng nhận.
-- **Không lưu algorithm metadata:** dữ liệu cũ khó giải mã hoặc xác minh sau migration.
-- **Xóa key cũ quá sớm:** dữ liệu lịch sử hoặc chữ ký cũ mất khả năng xử lý.
-- **Tự thiết kế hybrid/PQC protocol:** tạo lỗi interoperability và downgrade mới.
+- **Choosing AES without choosing a mode:** the primitive alone does not specify how confidentiality/integrity are provided.
+- **Using AES-GCM but reusing nonces:** can break confidentiality and authenticity.
+- **Using CBC/CTR without MAC:** ciphertext can be tampered with without proper detection.
+- **Using SHA-256 for passwords:** too fast to resist offline guessing.
+- **Using a hash instead of HMAC:** lacks secret authentication and risks structural flaws.
+- **Using raw RSA or PKCS#1 v1.5 encryption in new designs:** schemes do not meet modern baselines.
+- **Using the same key for signing and encryption:** expands blast radius and causes policy conflicts.
+- **Using `Math.random()`:** not a CSPRNG for keys/nonces.
+- **Checking only key length:** ignores curve, mode, nonce, tag, parameters, and provider.
+- **Using default provider without inventory:** implementation can shift when runtime changes.
+- **Falling back to software on HSM failure:** violates the expected security boundary.
+- **Assuming FIPS from provider name alone:** ignores certified module/version/operational mode.
+- **Not storing algorithm metadata:** legacy data becomes hard to decrypt or verify post-migration.
+- **Deleting old keys too early:** historical data or old signatures lose processing capability.
+- **Inventing hybrid/PQC protocols:** introduces new interoperability and downgrade flaws.
 
-## 25. Tình huống thực tế: chọn thuật toán cho dịch vụ Orders
+## 25. Practical Scenario: Selecting Algorithms for an Orders Service
 
-Một dịch vụ Orders lưu dữ liệu giao dịch, cần mTLS với Inventory, ký một số event quan trọng và bảo vệ DEK bằng KMS. Nhóm không chọn một key dùng cho tất cả chức năng. Họ phân tách thành các vai trò:
+An Orders service stores transaction data, needs mTLS with Inventory, signs several critical events, and protects DEKs with KMS. The team does not pick a single key for all functions. They separate into roles:
 
-- Payload được mã hóa bằng DEK AES-GCM; AAD gắn tenant ID, order ID và schema version.
-- DEK được wrap bằng KEK AES trong KMS; inventory ghi KEK ID/version và wrapped DEK.
-- mTLS dùng certificate workload với key pair riêng; TLS library thực hiện key agreement theo protocol.
-- Event signing dùng signing key riêng, profile RSA-PSS hoặc ECDSA đã được các consumer hỗ trợ.
-- Hash SHA-256 được dùng cho content fingerprint; HMAC-SHA-256 dùng cho message authentication giữa hai thành phần có shared secret.
+- Payloads are encrypted using an AES-GCM DEK; AAD binds tenant ID, order ID, and schema version.
+- DEKs are wrapped using an AES KEK in KMS; inventory records the KEK ID/version and wrapped DEK.
+- mTLS uses workload certificates with a dedicated key pair; the TLS library performs key agreement per protocol.
+- Event signing uses a dedicated signing key with an RSA-PSS or ECDSA profile supported by consumers.
+- SHA-256 hashing is used for content fingerprints; HMAC-SHA-256 is used for message authentication between two components sharing a secret.
 
-Trong review, nhóm phát hiện một consumer cũ chỉ hỗ trợ RSA PKCS#1 v1.5 signature. Họ không âm thầm chuyển signer sang scheme yếu hơn. Thay vào đó, họ lập profile tương thích có thời hạn, tách key, giới hạn consumer và tạo migration plan để chuyển sang PSS. Provider production được allowlist; HSM giữ signing key và KEK; ứng dụng không fallback sang private key file khi HSM unavailable.
+During review, the team discovers one legacy consumer only supports RSA PKCS#1 v1.5 signatures. They do not silently downgrade the signer to a weaker scheme. Instead, they establish a time-bound compatibility profile, isolate the key, restrict the consumer, and create a migration plan to move to PSS. Production providers are allowlisted; the HSM holds signing keys and KEKs; the application does not fall back to a local private key file when the HSM is unavailable.
 
-Khi rotation KEK, nhóm rewrap DEK và giữ payload ciphertext nếu DEK vẫn an toàn. Khi signing key rotation, certificate mới được phát hành, consumer cập nhật trust/verification key và key cũ được giữ ở trạng thái verify-only trong thời hạn cần thiết. Inventory ghi thuật toán, parameter, provider, key version và trạng thái cho từng purpose.
+Upon KEK rotation, the team rewraps DEKs and leaves payload ciphertexts intact if the DEKs remain safe. Upon signing key rotation, a new certificate is issued, consumers update trust/verification keys, and the old key is kept in verify-only state for the required retention window. The inventory records the algorithm, parameters, provider, key version, and status for each purpose.
 
-## 26. Checklist ra quyết định
+## 26. Decision Checklist
 
-- [ ] Mục đích bảo vệ và threat model đã được xác định.
-- [ ] Primitive, mode/scheme, protocol và provider được phân biệt rõ.
-- [ ] Algorithm phù hợp use case: AEAD, signature, MAC, KDF, hash hoặc key wrap.
-- [ ] Key size/curve và parameters đáp ứng policy và thời gian bảo vệ dữ liệu.
-- [ ] Nonce/IV/salt/AAD được quản lý đúng semantics của thuật toán.
-- [ ] Key purpose được tách; DEK, KEK, signing key, MAC key và CA key không bị dùng lẫn.
-- [ ] Provider và version được allowlist; mechanism thực tế đã được kiểm tra.
-- [ ] HSM/KMS có hỗ trợ đúng algorithm, parameters, attributes và throughput.
-- [ ] Không có fallback sang implementation không được duyệt.
-- [ ] FIPS hoặc yêu cầu chứng nhận được xác minh theo đúng module và operational mode.
-- [ ] Algorithm ID, parameters, provider, key ID/version và format version được lưu trong inventory.
-- [ ] Có kế hoạch deprecation, rotation, migration, rollback và destruction.
-- [ ] Dữ liệu lịch sử vẫn có thể decrypt/verify trong thời hạn được phép.
-- [ ] Có kế hoạch crypto agility và đánh giá hậu lượng tử phù hợp thời gian bảo vệ.
-- [ ] Negative tests kiểm tra tag, AAD, signature, provider, key size và fallback.
-- [ ] Audit ghi actor, operation, algorithm, provider, key version và kết quả mà không lộ secret.
+- [ ] Protection goal and threat model are defined.
+- [ ] Primitive, mode/scheme, protocol, and provider are clearly distinguished.
+- [ ] Algorithm matches the use case: AEAD, signature, MAC, KDF, hash, or key wrap.
+- [ ] Key size/curve and parameters meet policy and data protection lifetime.
+- [ ] Nonce/IV/salt/AAD are managed per the algorithm's exact semantics.
+- [ ] Key purposes are separated; DEK, KEK, signing key, MAC key, and CA key are never mixed.
+- [ ] Provider and version are allowlisted; actual mechanisms have been verified.
+- [ ] HSM/KMS supports the exact algorithm, parameters, attributes, and throughput.
+- [ ] No fallback to unapproved implementations exists.
+- [ ] FIPS or certification requirements are verified against the exact module and operational mode.
+- [ ] Algorithm ID, parameters, provider, key ID/version, and format version are recorded in inventory.
+- [ ] Deprecation, rotation, migration, rollback, and destruction plans are in place.
+- [ ] Historical data remains decryptable/verifiable within permitted retention windows.
+- [ ] Crypto agility plan and post-quantum assessment match data protection lifetime.
+- [ ] Negative tests verify tag, AAD, signature, provider, key size, and fallback behavior.
+- [ ] Audits log actor, operation, algorithm, provider, key version, and result without leaking secrets.
 
-## 27. Câu hỏi tự kiểm tra
+## 27. Self-Check Questions
 
-1. Phân biệt primitive, mode, parameter, protocol và provider bằng ví dụ AES-GCM.
-2. Vì sao lựa chọn thuật toán phải bắt đầu từ use case và threat model?
-3. AEAD cung cấp những thuộc tính gì; AAD được xử lý ra sao?
-4. Vì sao nonce AES-GCM không được lặp dưới cùng key?
-5. AES-XTS phù hợp với loại dữ liệu nào và thiếu thuộc tính gì so với AEAD?
-6. Khi nào dùng AES-KW/KWP và vai trò KEK/DEK là gì?
-7. Vì sao không dùng RSA trực tiếp để mã hóa payload lớn?
-8. Phân biệt RSA-OAEP và RSA-PSS.
-9. Vì sao shared secret ECDH cần đi qua HKDF?
-10. Hash, HMAC và password hashing khác nhau như thế nào?
-11. Vì sao SHA-256 trực tiếp không phù hợp để lưu password?
-12. Salt và pepper khác nhau ở điểm nào?
-13. Vì sao độ dài khóa của AES, RSA và ECC không thể so sánh trực tiếp?
-14. Nonce, IV, salt, AAD và tag có vai trò gì?
-15. Provider mặc định trong JCA có thể tạo ra rủi ro gì khi runtime thay đổi?
-16. Khi nào cần chỉ định provider rõ ràng và khi nào fallback phải bị cấm?
-17. Vì sao tên provider không đủ chứng minh FIPS validation?
-18. Crypto agility cần lưu những metadata nào?
-19. Khi key cũ chuyển sang decrypt-only hoặc verify-only, điều kiện destruction là gì?
-20. Tổ chức cần chuẩn bị gì cho chuyển đổi hậu lượng tử?
+1. Distinguish primitive, mode, parameter, protocol, and provider using the AES-GCM example.
+2. Why must algorithm selection start from the use case and threat model?
+3. What properties does AEAD provide, and how is AAD processed?
+4. Why must an AES-GCM nonce never repeat under the same key?
+5. What type of data does AES-XTS suit, and what property does it lack compared to AEAD?
+6. When are AES-KW/KWP used, and what are the roles of KEK and DEK?
+7. Why should RSA not be used directly to encrypt large payloads?
+8. Distinguish RSA-OAEP and RSA-PSS.
+9. Why must an ECDH shared secret pass through HKDF?
+10. How do hash, HMAC, and password hashing differ?
+11. Why is direct SHA-256 unsuitable for storing passwords?
+12. How do salt and pepper differ?
+13. Why can key lengths of AES, RSA, and ECC not be compared directly?
+14. What roles do nonce, IV, salt, AAD, and tag play?
+15. What risks can the default JCA provider create when the runtime changes?
+16. When must a provider be explicitly specified, and when must fallback be prohibited?
+17. Why is a provider name insufficient to prove FIPS validation?
+18. What metadata must crypto agility store?
+19. When an old key transitions to decrypt-only or verify-only, what are the destruction conditions?
+20. What should an organization prepare for post-quantum transition?
 
-## 28. Tài liệu chuẩn để tra cứu
+## 28. Reference Standards
 
-Khi thiết kế hoặc cập nhật policy, cần đọc phiên bản tiêu chuẩn và hướng dẫn hiện hành phù hợp với môi trường:
+When designing or updating policy, read the current versions of standards and guidelines applicable to your environment:
 
-- NIST SP 800-57 Part 1: Recommendation for Key Management — hướng dẫn quản lý khóa và thời gian sử dụng.
-- NIST SP 800-131A: Transitioning the Use of Cryptographic Algorithms and Key Lengths — chuyển đổi thuật toán và độ dài khóa.
-- NIST SP 800-38D: Galois/Counter Mode (GCM) — quy tắc sử dụng AES-GCM.
+- NIST SP 800-57 Part 1: Recommendation for Key Management — guidance on key management and usage lifetimes.
+- NIST SP 800-131A: Transitioning the Use of Cryptographic Algorithms and Key Lengths — transitioning algorithms and key lengths.
+- NIST SP 800-38D: Galois/Counter Mode (GCM) — rules for using AES-GCM.
 - NIST FIPS 197: Advanced Encryption Standard (AES).
 - RFC 5869: HMAC-based Extract-and-Expand Key Derivation Function (HKDF).
-- RFC 8017: PKCS #1 — RSA Cryptography Specifications, gồm OAEP và PSS.
+- RFC 8017: PKCS #1 — RSA Cryptography Specifications, including OAEP and PSS.
 - RFC 8446: The Transport Layer Security (TLS) Protocol Version 1.3.
 - RFC 9106: Argon2 Memory-Hard Function for Password Hashing and Proof-of-Work Applications.
-- NIST FIPS 203, 204 và 205: ML-KEM, ML-DSA và SLH-DSA.
+- NIST FIPS 203, 204, and 205: ML-KEM, ML-DSA, and SLH-DSA.
 
-Tiêu chuẩn cung cấp quy tắc kỹ thuật; tổ chức vẫn phải xác định policy áp dụng, provider được phê duyệt, cách triển khai và thời điểm chuyển đổi. Đừng chỉ lưu tên tiêu chuẩn trong tài liệu mà không kiểm tra phiên bản, profile và cấu hình runtime.
+Standards provide technical rules; the organization must still define applicable policies, approved providers, implementation methods, and transition schedules. Do not merely list standard names in documentation without checking versions, profiles, and runtime configurations.
 
-Lựa chọn thuật toán tốt là một quyết định có thể giải thích, kiểm thử và thay đổi theo thời gian. Khi use case, parameters, provider, key purpose và lifecycle được liên kết trong inventory, tổ chức có thể sử dụng mật mã nhất quán, phát hiện cấu hình yếu, chuyển đổi khi tiêu chuẩn thay đổi và giữ được khả năng giải mã hoặc xác minh dữ liệu lịch sử theo đúng chính sách.
+Good cryptographic algorithm selection is a decision that can be explained, tested, and evolved over time. When use case, parameters, provider, key purpose, and lifecycle are linked in inventory, an organization can use cryptography consistently, detect weak configurations, transition as standards evolve, and retain the ability to decrypt or verify historical data per policy.

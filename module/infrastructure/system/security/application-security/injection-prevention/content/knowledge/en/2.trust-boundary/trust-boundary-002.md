@@ -1,58 +1,58 @@
-# Input từ browser: ranh giới tin cậy đầu tiên của ứng dụng web
+# Input from Browser: The First Trust Boundary of a Web Application
 
-> **Chương:** Trust boundary  
+> **Chapter:** Trust boundary  
 > **Module:** `SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION`  
-> **Trọng tâm:** Hiểu vì sao mọi dữ liệu đi từ browser vào ứng dụng đều cần được xem là không đáng tin cậy, và cách giữ dữ liệu đó không bị diễn giải thành lệnh, truy vấn hoặc cú pháp thực thi.
+> **Focus:** Understanding why all data coming from the browser into an application must be treated as untrusted, and how to prevent that data from being interpreted as commands, queries, or executable syntax.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Xác định những đầu vào mà browser có thể gửi tới server, kể cả những giá trị tưởng như do ứng dụng kiểm soát.
-2. Chỉ ra điểm dữ liệu vượt qua **trust boundary** từ thiết bị người dùng vào hệ thống backend.
-3. Phân biệt kiểm tra đầu vào, xác thực danh tính, phân quyền, tham số hóa truy vấn và mã hóa đầu ra theo ngữ cảnh.
-4. Thiết kế luồng nhận dữ liệu để ngăn SQL/NoSQL injection, OS command injection, template injection và XSS phát sinh từ dữ liệu browser.
-5. Viết các ca kiểm thử để xác nhận server vẫn an toàn khi bỏ qua hoặc sửa đổi giao diện browser.
+1. Identify the inputs a browser can send to a server, including values that appear to be controlled by the application.
+2. Pinpoint where data crosses the **trust boundary** from the user's device into backend systems.
+3. Distinguish between input validation, identity authentication, authorization, query parameterization, and context-aware output encoding.
+4. Design data-intake flows to prevent SQL/NoSQL injection, OS command injection, template injection, and XSS originating from browser data.
+5. Write test cases confirming the server remains secure when the browser UI is bypassed or modified.
 
-## 1. Trust boundary nằm ở đâu?
+## 1. Where Does the Trust Boundary Lie?
 
-**Trust boundary (ranh giới tin cậy)** là điểm dữ liệu chuyển từ một miền có mức kiểm soát này sang miền có mức kiểm soát khác. Với ứng dụng web, browser là một môi trường do người dùng điều khiển: họ có thể thay đổi mã JavaScript chạy trên máy mình, sửa request, gửi request trực tiếp hoặc dùng một chương trình khác thay browser.
+A **trust boundary** is the point where data moves from a domain with one level of control to a domain with a different level of control. For a web application, the browser is a user-controlled environment: users can modify JavaScript running on their machine, alter requests, send requests directly, or use another program instead of a browser.
 
-Vì vậy, **server phải coi dữ liệu nhận từ browser là dữ liệu không tin cậy**, kể cả khi dữ liệu đi qua HTTPS, xuất phát từ trang web chính thức hoặc đã được kiểm tra bằng JavaScript phía client. HTTPS bảo vệ đường truyền; nó không đảm bảo nội dung do người gửi cung cấp là đúng hoặc được phép sử dụng.
+Therefore, **the server must treat data received from the browser as untrusted data**, even when it travels over HTTPS, originates from the official website, or has already been validated by client-side JavaScript. HTTPS protects the transport channel; it does not guarantee that sender-supplied content is valid or permitted.
 
 ```mermaid
 flowchart LR
-    U[Người dùng / browser] -->|form, URL, cookie, header, JSON, file| E[HTTP / WebSocket endpoint]
-    E --> B{Ranh giới tin cậy}
-    B --> P[Giới hạn kích thước, parse, validate]
-    P --> A[Xác thực và phân quyền]
-    A --> S[Logic ứng dụng]
+    U[User / browser] -->|form, URL, cookie, header, JSON, file| E[HTTP / WebSocket endpoint]
+    E --> B{Trust boundary}
+    B --> P[Size limit, parse, validate]
+    P --> A[Authentication and authorization]
+    A --> S[Application logic]
     S --> D[(Database)]
     S --> T[Template / HTML]
-    S --> C[Hệ điều hành / dịch vụ khác]
+    S --> C[OS / other services]
     classDef boundary fill:#fff1db,stroke:#b76a00,color:#3c2b00;
     class B boundary;
 ```
 
-Đường ranh giới không tự làm dữ liệu an toàn. Sau khi vượt qua nó, dữ liệu phải được kiểm soát phù hợp với nơi sẽ sử dụng. Ví dụ, một chuỗi hợp lệ về độ dài vẫn có thể gây SQL injection nếu bị nối trực tiếp vào câu SQL; một chuỗi an toàn khi lưu vào database vẫn có thể gây XSS nếu sau đó được chèn vào HTML không đúng cách.
+The boundary line does not automatically make data safe. After crossing it, data must be controlled appropriately for where it will be used. For instance, a string of valid length can still cause SQL injection if concatenated directly into an SQL statement; a string safe when stored in a database can still cause XSS if later inserted into HTML improperly.
 
-### Browser kiểm soát được những gì?
+### What Can the Browser Control?
 
-| Bề mặt đầu vào | Ví dụ | Điều server cần nhớ |
+| Input Surface | Example | What the Server Must Remember |
 |---|---|---|
-| URL path và query | `/orders/123?sort=created_at` | ID, filter, sort, phân trang đều có thể bị thay đổi. |
-| Form và request body | `email`, `quantity`, `price`, JSON lồng nhau | `readonly`, `disabled`, `min`, `max` và `required` trên UI không bảo đảm dữ liệu gửi lên tuân thủ. |
-| HTTP header | `User-Agent`, `Referer`, `Origin`, header tự tạo | Không dùng header do client cung cấp làm bằng chứng phân quyền. Một số header được browser quản lý nhưng client HTTP khác vẫn có thể tự gửi. |
-| Cookie và token | Session cookie, JWT, tuỳ chọn giao diện | Chỉ tin danh tính sau khi server **xác minh** session/chữ ký token, thời hạn và các ràng buộc liên quan. Nội dung cookie tự đặt không có giá trị chứng minh. |
-| Upload | Tên file, `Content-Type`, file ảnh/tài liệu | Tên và MIME do client khai báo có thể sai; phải kiểm tra kích thước, định dạng thực tế và cách lưu/phục vụ. |
-| WebSocket / realtime message | `{ "type": "send_message", "roomId": "..." }` | Mỗi message là một đầu vào mới, cần validate và kiểm tra quyền đối với room/tài nguyên. |
-| Dữ liệu browser đọc rồi gửi lại | `localStorage`, hidden field, dữ liệu trong DOM | Lưu trong browser không tạo ra tính toàn vẹn hay quyền truy cập. |
+| URL path and query | `/orders/123?sort=created_at` | IDs, filters, sorting, and pagination can all be altered. |
+| Form and request body | `email`, `quantity`, `price`, nested JSON | UI attributes like `readonly`, `disabled`, `min`, `max`, and `required` do not guarantee submitted data complies. |
+| HTTP headers | `User-Agent`, `Referer`, `Origin`, custom headers | Do not use client-supplied headers as authorization proof. Some headers are browser-managed, yet other HTTP clients can still send them arbitrarily. |
+| Cookies and tokens | Session cookie, JWT, UI preferences | Trust identity only after the server **verifies** the session/token signature, expiration, and relevant constraints. Self-set cookie contents prove nothing. |
+| Uploads | Filename, `Content-Type`, image/document files | Client-declared names and MIME types can be false; check size, actual format, and how files are stored/served. |
+| WebSocket / realtime messages | `{ "type": "send_message", "roomId": "..." }` | Each message is a new input requiring validation and permission checks on the room/resource. |
+| Data read by browser and sent back | `localStorage`, hidden fields, data in DOM | Storing data in the browser confers neither integrity nor access rights. |
 
-Ngay cả giá trị do server từng tạo ra nhưng gửi về browser rồi nhận lại, chẳng hạn `orderId`, `accountId`, giá tiền hoặc trạng thái đơn, cũng phải được kiểm tra theo yêu cầu nghiệp vụ ở lần nhận tiếp theo.
+Even values previously generated by the server, sent to the browser, and returned—such as `orderId`, `accountId`, price, or order status—must be re-verified against business requirements on subsequent receipt.
 
-## 2. Vì sao validate phía browser là chưa đủ?
+## 2. Why Is Browser-Side Validation Insufficient?
 
-Giả sử giao diện đặt hàng có ô số lượng với `min="1"`, `max="10"` và một hidden field `unitPrice=100000`. Người dùng bình thường thấy số lượng được giới hạn ở 1–10. Tuy nhiên, request mà server thực sự nhận có thể là:
+Suppose an order form has a quantity field with `min="1"`, `max="10"`, and a hidden field `unitPrice=100000`. A normal user sees quantity restricted to 1–10. However, the request the server actually receives could be:
 
 ```http
 POST /api/orders HTTP/1.1
@@ -66,62 +66,62 @@ Content-Type: application/json
 }
 ```
 
-Nếu backend dùng `unitPrice` hoặc `accountId` từ body làm nguồn sự thật, kẻ gửi request có thể thay đổi số tiền hoặc tác động tới tài khoản khác. Lỗi này là **vi phạm ranh giới tin cậy/kiểm soát nghiệp vụ**, chưa nhất thiết là injection; nhưng cũng bắt đầu từ cùng một giả định sai rằng dữ liệu browser đáng tin.
+If the backend uses `unitPrice` or `accountId` from the body as the source of truth, the requester can alter the payment amount or affect another account. This bug is a **trust boundary / business-control violation**, not necessarily injection; yet it stems from the exact same false assumption that browser data is trustworthy.
 
-Thiết kế đúng là:
+The right design is:
 
-- `productId` và `quantity` là **đề nghị** từ client; server kiểm tra kiểu, giới hạn, tình trạng sản phẩm và số lượng cho phép.
-- Giá sản phẩm được tra từ dữ liệu do server quản lý, không lấy từ `unitPrice` do client gửi.
-- Tài khoản được xác định bằng session/token **đã xác minh**, sau đó kiểm tra quyền trên tài nguyên cụ thể; không lấy trực tiếp `accountId` trong body để quyết định chủ sở hữu.
-- JavaScript phía browser vẫn có thể validate để người dùng nhận lỗi nhanh, nhưng server phải thực hiện lại các kiểm tra quan trọng.
+- `productId` and `quantity` are **proposals** from the client; the server checks type, limits, product availability, and allowed quantity.
+- Product price is looked up from server-managed data, never taken from client-sent `unitPrice`.
+- The account is determined from a **verified** session/token, followed by permission checks on the specific resource; never take `accountId` directly from the body to decide ownership.
+- Browser-side JavaScript can still validate for fast user feedback, but the server must re-run critical checks.
 
-**Phân biệt ba câu hỏi:** “Giá trị có đúng định dạng không?” là *validation*; “Người gửi là ai?” là *authentication*; “Người này được phép làm gì với tài nguyên này?” là *authorization*. Cả ba đều cần thiết ở các tình huống phù hợp và không thay thế cho nhau.
+**Distinguishing three questions:** "Is the value in the right format?" is *validation*; "Who is the sender?" is *authentication*; "What is this person allowed to do with this resource?" is *authorization*. All three are necessary in their proper places and do not substitute for one another.
 
-## 3. Từ dữ liệu browser đến injection
+## 3. From Browser Data to Injection
 
-**Injection** xảy ra khi dữ liệu không tin cậy vượt qua thêm một ranh giới: từ **dữ liệu** sang **cú pháp điều khiển** của SQL, shell, template, HTML/JavaScript hoặc một bộ thông dịch khác.
+**Injection** happens when untrusted data crosses an additional boundary: from **data** into **control syntax** of SQL, shell, template, HTML/JavaScript, or another interpreter.
 
-Ví dụ truy vấn tìm kiếm thiếu an toàn:
+Example of an unsafe search query:
 
 ```js
-// KHÔNG AN TOÀN: dữ liệu từ req.query được nối vào câu SQL.
+// UNSAFE: data from req.query is concatenated into the SQL statement.
 const sql = "SELECT id, name FROM products WHERE name = '" + req.query.name + "'";
 await db.query(sql);
 ```
 
-Lỗi không nằm ở việc người dùng nhập dấu nháy đơn. Lỗi nằm ở chỗ ứng dụng **ghép dữ liệu vào chuỗi có cú pháp SQL** khiến database không còn biết phần nào là giá trị, phần nào là lệnh.
+The bug is not that the user entered a single quote. The bug is that the application **concatenated data into a string containing SQL syntax**, leaving the database unable to tell which part is value and which part is command.
 
 ```js
-// AN TOÀN HƠN: tham số hóa giữ tên sản phẩm ở vị trí dữ liệu.
+// SAFER: parameterization keeps the product name in the data position.
 const sql = "SELECT id, name FROM products WHERE name = $1";
 await db.query(sql, [req.query.name]);
 ```
 
-Trong ví dụ dùng PostgreSQL ở trên, `$1` là placeholder cho giá trị. Database xử lý tham số như dữ liệu, ngay cả khi giá trị chứa dấu nháy, từ khóa SQL hoặc ký tự đặc biệt. **Không tự escape bằng cách thay thế vài ký tự** để thay cho parameterized query.
+In the PostgreSQL example above, `$1` is a value placeholder. The database handles the parameter as data, even if the value contains quotes, SQL keywords, or special characters. **Do not manually escape by replacing a few characters** as a substitute for parameterized queries.
 
-| Đích sử dụng dữ liệu | Ranh giới nguy hiểm | Biện pháp chính |
+| Data Destination | Dangerous Boundary | Primary Control |
 |---|---|---|
-| SQL | Ghép `search`, `id`, `sort` vào câu truy vấn | Bind tham số cho **giá trị**; allowlist cho tên bảng/cột/hướng sắp xếp không bind được. |
-| NoSQL | Nhận nguyên object/filter từ JSON, cho phép toán tử truy vấn của client đi vào database | Chỉ chấp nhận schema và các field đã định nghĩa; dựng query phía server bằng toán tử cố định, không truyền thẳng filter của client. |
-| OS command | Đưa chuỗi tìm kiếm/tên file vào lệnh shell | Tránh shell nếu có API thư viện; nếu cần gọi tiến trình, truyền executable và danh sách đối số tách biệt, giới hạn đầu vào. |
-| Template engine | Diễn giải chuỗi do client gửi làm **mã template** | Chỉ dùng template cố định do ứng dụng kiểm soát; truyền nội dung người dùng làm dữ liệu, bật cơ chế escape phù hợp. |
-| HTML / DOM | Đưa giá trị query, bình luận hoặc tên tài khoản vào HTML/`innerHTML` | Dùng `textContent` hoặc cơ chế output encoding theo đúng ngữ cảnh; sanitize bằng thư viện phù hợp khi thực sự phải cho phép HTML. |
-| LDAP / XPath | Ghép input vào biểu thức lọc hoặc truy vấn | Dùng API tham số hóa nếu có; nếu không, dùng phép escape **đúng loại cú pháp**, giới hạn trường truy vấn và kiểm thử. |
-| Prompt tới mô hình AI | Đưa văn bản browser vào lời nhắc rồi coi như chỉ thị có quyền cao | Phân tách dữ liệu và chỉ thị, giới hạn công cụ/quyền, kiểm tra đầu ra và yêu cầu xác nhận với hành động nhạy cảm. |
+| SQL | Concatenating `search`, `id`, `sort` into queries | Bind parameters for **values**; allowlist for table/column names and sort directions that cannot be bound. |
+| NoSQL | Accepting raw objects/filters from JSON, letting client query operators reach the database | Accept only defined schemas and fields; construct server-side queries with fixed operators, never pass client filters directly. |
+| OS command | Passing search strings/filenames into shell commands | Avoid the shell via library APIs; if spawning a process, pass executable and argument list separately and restrict inputs. |
+| Template engine | Interpreting client-sent strings as **template code** | Use only fixed application-controlled templates; pass user content as data and enable proper escaping. |
+| HTML / DOM | Inserting query values, comments, or account names into HTML/`innerHTML` | Use `textContent` or context-aware output encoding; sanitize with a suitable library when HTML is genuinely required. |
+| LDAP / XPath | Concatenating input into filter or query expressions | Use parameterized APIs if available; otherwise use escaping **specific to the target syntax**, restrict query fields, and test. |
+| Prompts to AI models | Passing browser text into prompts and treating it as high-privilege instructions | Separate data from instructions, restrict tools/permissions, validate outputs, and require confirmation for sensitive actions. |
 
-Việc `input` chỉ chứa chữ và số, hoặc đã `trim()`, không đủ để kết luận an toàn. Phòng vệ phải dựa trên **ngữ cảnh tiêu thụ**: SQL khác HTML, HTML text khác HTML attribute, URL khác JavaScript string.
+An `input` containing only alphanumeric characters, or having been passed through `trim()`, is not enough to conclude safety. Defense must match the **consumption context**: SQL differs from HTML, HTML text differs from HTML attributes, and URLs differ from JavaScript strings.
 
-### Ví dụ XSS từ query string
+### Example: XSS from Query String
 
-Giả sử client lấy tham số `message` trên URL và hiển thị bằng:
+Suppose the client reads a `message` parameter from the URL and displays it using:
 
 ```js
-// KHÔNG AN TOÀN nếu giá trị có thể chứa HTML.
+// UNSAFE if the value can contain HTML.
 document.querySelector("#notice").innerHTML =
   new URLSearchParams(location.search).get("message") ?? "";
 ```
 
-Browser có thể diễn giải giá trị được gán cho `innerHTML` là HTML thay vì văn bản. Nếu mục đích chỉ là hiển thị thông báo, sử dụng:
+The browser may interpret the value assigned to `innerHTML` as HTML rather than plain text. If the intent is only to display a notice, use:
 
 ```js
 const notice = document.querySelector("#notice");
@@ -129,23 +129,23 @@ const message = new URLSearchParams(location.search).get("message") ?? "";
 if (notice) notice.textContent = message;
 ```
 
-XSS có thể là **reflected**, **stored** hoặc **DOM-based**: cùng một dữ liệu từ browser có thể đi qua server, được lưu lại và chỉ gây vấn đề khi một người khác xem nội dung sau đó. Vì vậy, “đã kiểm tra lúc ghi vào database” không thay thế cho escape khi xuất dữ liệu ra trang.
+XSS can be **reflected**, **stored**, or **DOM-based**: the same browser data can pass through the server, get stored, and cause issues only when someone else views the content later. Therefore, "validated on database write" does not replace escaping when outputting data to a page.
 
-## 4. Thiết kế một luồng xử lý an toàn phía server
+## 4. Designing a Safe Server-Side Processing Flow
 
-Với mỗi endpoint nhận dữ liệu từ browser, có thể tách trách nhiệm thành các bước sau:
+For every endpoint receiving data from a browser, responsibilities can be separated into the following steps:
 
-1. **Giới hạn và parse request:** Giới hạn kích thước body, số lượng phần tử, thời gian xử lý; dùng parser phù hợp với `Content-Type`; từ chối JSON hoặc multipart không hợp lệ.
-2. **Validate cấu trúc và ý nghĩa:** Kiểm tra kiểu, tập field cho phép, độ dài, miền giá trị, format ID, quan hệ giữa các trường. Xác định cách xử lý field thiếu, thừa, trùng hoặc nhiều giá trị.
-3. **Xác thực và phân quyền:** Lấy danh tính từ cơ chế server xác minh; kiểm tra quyền trên chính tài nguyên mà request nhắm tới. Không dựa vào field `role`, `userId`, `tenantId` do client gửi.
-4. **Thực hiện nghiệp vụ:** Tính giá, trạng thái, quota và các bất biến ở server; chỉ chuyển vào downstream những field cần thiết.
-5. **Dùng sink an toàn:** Parameterized query, API không qua shell, template cố định, output encoding theo ngữ cảnh; chỉ ghi log thông tin cần thiết, tránh lộ token và dữ liệu nhạy cảm.
+1. **Limit and parse the request:** Cap body size, item count, and processing time; use a parser matching `Content-Type`; reject malformed JSON or multipart payloads.
+2. **Validate structure and semantics:** Check types, allowed field sets, lengths, value ranges, ID formats, and cross-field relationships. Define how missing, extra, duplicate, or multi-valued fields are handled.
+3. **Authenticate and authorize:** Obtain identity from a server-verified mechanism; check permissions on the exact target resource. Do not rely on client-sent `role`, `userId`, or `tenantId` fields.
+4. **Execute business logic:** Compute prices, states, quotas, and invariants on the server; pass only necessary fields downstream.
+5. **Use safe sinks:** Parameterized queries, shell-less APIs, fixed templates, context-aware output encoding; log only necessary details while avoiding leaking tokens and sensitive data.
 
-Quá trình **validate không biến chuỗi thành “an toàn cho mọi nơi”**. Ví dụ mô tả sản phẩm cho phép ký tự `<` và `>` vẫn có thể lưu hợp lệ trong database; khi hiển thị trên website, view phải render thành text hoặc escape HTML tương ứng.
+**Validation does not turn a string into "safe everywhere."** For example, a product description allowing `<` and `>` characters can still be stored validly in the database; when displayed on the site, the view must render it as text or HTML-escape it appropriately.
 
-### Ví dụ Node.js/Express + TypeScript + PostgreSQL
+### Node.js/Express + TypeScript + PostgreSQL Example
 
-Endpoint dưới đây minh họa cách nhận dữ liệu browser để tạo ticket hỗ trợ. Giả định middleware xác thực chạy trước route và chỉ ghi `res.locals.auth` sau khi đã xác minh session/token; middleware đó cần được triển khai trong hệ thống thực tế.
+The endpoint below illustrates receiving browser data to create a support ticket. It assumes an authentication middleware runs before the route and only populates `res.locals.auth` after verifying the session/token; that middleware must be implemented in a real system.
 
 ```ts
 import express from "express";
@@ -159,9 +159,9 @@ app.use(express.json({ limit: "16kb", strict: true }));
 const createTicketSchema = z.object({
   title: z.string().trim().min(1).max(120),
   description: z.string().max(2_000),
-}).strict(); // Từ chối field bất ngờ như role, accountId, status.
+}).strict(); // Reject unexpected fields like role, accountId, status.
 
-// Đặt middleware xác thực của ứng dụng trước route này.
+// Place the application's authentication middleware before this route.
 app.post("/api/tickets", async (req, res, next) => {
   const auth = res.locals.auth as { accountId: string } | undefined;
   if (!auth) return res.status(401).json({ error: "Unauthenticated" });
@@ -182,23 +182,23 @@ app.post("/api/tickets", async (req, res, next) => {
 
     return res.status(201).json({ id: result.rows[0].id });
   } catch (error) {
-    return next(error); // Middleware lỗi xử lý/log an toàn ở tầng chung.
+    return next(error); // Shared error middleware handles/logs safely.
   }
 });
 ```
 
-Những quyết định quan trọng trong ví dụ:
+Key decisions in this example:
 
-- `title` và `description` có schema rõ ràng. Các field không được công bố bị từ chối, giúp giảm nguy cơ **mass assignment** khi client tự thêm `isAdmin`, `status` hoặc `accountId`.
-- `accountId` lấy từ ngữ cảnh xác thực **đã được server xác minh**, không lấy từ JSON body. Điều này còn phải kết hợp với kiểm tra quyền ở các route đọc/sửa/xóa ticket.
-- Câu `INSERT` sử dụng tham số `$1`, `$2`, `$3`. Nội dung title hay description không thể tự đổi cấu trúc SQL thông qua cơ chế bind giá trị.
-- `limit: "16kb"` hạn chế body JSON; hệ thống thật còn cần giới hạn tại proxy/gateway, xử lý rate limit, timeout và error handler thích hợp.
+- `title` and `description` have explicit schemas. Undeclared fields are rejected, helping reduce **mass assignment** risk where a client adds `isAdmin`, `status`, or `accountId`.
+- `accountId` comes from the **server-verified** authentication context, not the JSON body. This must also be paired with permission checks on routes that read, edit, or delete tickets.
+- The `INSERT` statement uses parameters `$1`, `$2`, `$3`. Content in title or description cannot alter SQL structure through value binding.
+- `limit: "16kb"` caps JSON bodies; a real system also needs proxy/gateway limits, rate limiting, timeouts, and a proper error handler.
 
-Code minh họa chỉ tập trung vào đường đi của dữ liệu đầu vào. Để chạy trong ứng dụng thực, cần cấu hình database, middleware xác thực/phân quyền, quản lý lỗi và quy tắc vận hành phù hợp.
+The sample code focuses only on the input data path. To run in production, it requires database configuration, authentication/authorization middleware, error management, and appropriate operational rules.
 
-### Trường hợp không thể bind bằng placeholder: `sort`
+### Case Where Placeholder Binding Is Not Possible: `sort`
 
-Phần lớn driver SQL cho phép bind **giá trị**, nhưng không cho bind tên cột trong `ORDER BY`. Vì vậy, không nối trực tiếp `req.query.sort` vào câu SQL; hãy ánh xạ lựa chọn của người dùng sang một tập cột **cố định trong mã ứng dụng**:
+Most SQL drivers allow binding **values**, but do not allow binding column names in `ORDER BY`. Therefore, never concatenate `req.query.sort` directly into SQL; map the user's selection to a **fixed set of columns in application code**:
 
 ```ts
 const sortSchema = z.enum(["newest", "title"]);
@@ -219,43 +219,43 @@ const sql = `SELECT id, title FROM tickets
 const rows = await db.query(sql, [auth.accountId, 20]);
 ```
 
-Phần được nội suy trong mẫu này chỉ có thể là một trong hai chuỗi SQL hard-code do developer định nghĩa. Người dùng không thể đưa tùy ý câu SQL qua `sort`. Với danh sách cột, filter và hướng sắp xếp phức tạp, nguyên tắc allowlist vẫn giữ nguyên.
+The interpolated part in this pattern can only be one of two hardcoded SQL strings defined by the developer. Users cannot inject arbitrary SQL via `sort`. For complex lists of columns, filters, and sort directions, the allowlist principle remains the same.
 
-## 5. Các lỗi dễ bị bỏ sót tại ranh giới browser → server
+## 5. Easy-to-Miss Mistakes at the Browser → Server Boundary
 
-### 5.1. Nhầm kiểm tra định dạng với kiểm tra quyền
+### 5.1. Confusing Format Validation with Permission Checks
 
-Một `orderId` đúng UUID vẫn có thể trỏ tới đơn hàng của người khác. Endpoint `GET /api/orders/:id` phải kiểm tra đơn hàng thuộc phạm vi tài khoản hoặc quyền của người đang gọi. Validation định dạng chỉ giúp dữ liệu được xử lý nhất quán; **authorization** mới quyết định được truy cập.
+A valid UUID `orderId` can still point to someone else's order. The `GET /api/orders/:id` endpoint must check that the order belongs to the caller's account or permissions. Format validation only keeps data consistent; **authorization** governs access.
 
-### 5.2. Tin dữ liệu do client lặp lại từ server
+### 5.2. Trusting Data Echoed Back by the Client from the Server
 
-Ẩn nút “Xóa” trên UI, dùng `readonly`, lưu `isPremium` trong localStorage hoặc gửi tổng tiền vào hidden input đều không bảo vệ endpoint. Server cần kiểm tra khả năng xóa, quyền lợi gói dịch vụ và cách tính tiền từ nguồn đáng tin của chính mình.
+Hiding a "Delete" button in the UI, using `readonly`, storing `isPremium` in `localStorage`, or putting the total amount in a hidden input does not protect the endpoint. The server must verify delete capability, plan entitlements, and pricing calculation from its own authoritative source.
 
-### 5.3. Chấp nhận toàn bộ JSON thành query hoặc model
+### 5.3. Accepting Entire JSON Payloads as Queries or Models
 
-Mã kiểu `db.collection.find(req.body.filter)` có thể cho phép client tự quyết định toán tử hoặc trường tìm kiếm. Tương tự, cập nhật model bằng `Object.assign(user, req.body)` có thể ghi đè các field server quản lý. Thay bằng schema field cho phép và dựng bộ lọc/bản cập nhật từ các trường đã validate.
+Code like `db.collection.find(req.body.filter)` can let the client choose query operators or search fields. Similarly, updating a model with `Object.assign(user, req.body)` can overwrite server-managed fields. Replace this with an allowed-fields schema and build filters/updates from validated fields.
 
-### 5.4. Sự khác biệt giữa các tầng parse
+### 5.4. Discrepancies Between Parsing Layers
 
-Một request có thể có query trùng tên (`?role=user&role=admin`), JSON có khóa trùng, URL được percent-encode nhiều lớp, kiểu số được biểu diễn bằng chuỗi, hoặc Unicode có nhiều biểu diễn. Nếu gateway, framework và ứng dụng hiểu các giá trị khác nhau, kiểm tra ở một tầng có thể bị bỏ qua ở tầng khác.
+A request may contain duplicate query names (`?role=user&role=admin`), JSON with duplicate keys, multiply percent-encoded URLs, numbers represented as strings, or Unicode with multiple representations. If the gateway, framework, and application interpret values differently, a check at one layer can be bypassed at another.
 
-Quy định rõ: tham số nào chỉ nhận một giá trị, danh sách nào được chấp nhận, có cho phép field lạ không, và chuẩn hóa ở đâu. **Parse một cách nhất quán, rồi validate trên giá trị chuẩn hóa mà nghiệp vụ thực sự sử dụng**; tránh tự decode lặp hoặc tự viết parser khi đã có thư viện/framework phù hợp.
+Specify clearly: which parameters accept only one value, which lists are accepted, whether unknown fields are allowed, and where normalization occurs. **Parse consistently, then validate on the normalized value that business logic actually uses**; avoid repeated manual decoding or writing custom parsers when suitable libraries/frameworks exist.
 
-### 5.5. Upload và dữ liệu nhị phân
+### 5.5. Uploads and Binary Data
 
-Đừng dùng nguyên tên file do browser gửi làm đường dẫn ghi trên server. Hãy dùng tên sinh bởi server, giới hạn kích thước, kiểm tra định dạng thực tế khi cần, lưu ngoài thư mục thực thi và phục vụ qua cơ chế kiểm soát quyền. `Content-Type: image/png` do client gửi không chứng minh file thực sự là ảnh PNG.
+Never use the browser-sent filename directly as a server write path. Use a server-generated name, limit size, verify actual format when needed, store outside executable directories, and serve through access-controlled mechanisms. A client-sent `Content-Type: image/png` does not prove a file is actually a PNG image.
 
-### 5.6. Cookie, CORS và CSRF
+### 5.6. Cookies, CORS, and CSRF
 
-Cookie có thể được browser tự gửi theo chính sách của browser, nên endpoint thay đổi trạng thái dùng cookie xác thực cần xem xét **CSRF token**, `SameSite` và kiểm tra nguồn request theo thiết kế ứng dụng. **CORS không phải cơ chế xác thực hoặc phân quyền**: nó chủ yếu chi phối khả năng trang web ở origin khác đọc response trong browser, không ngăn các client HTTP gửi request tới API.
+Cookies may be automatically attached by the browser according to browser policy, so state-changing endpoints using cookie authentication must evaluate **CSRF tokens**, `SameSite`, and request-origin checks per application design. **CORS is not an authentication or authorization mechanism**: it mainly governs whether another origin's web page can read responses in a browser, and does not stop HTTP clients from sending requests to an API.
 
-### 5.7. Dữ liệu đi qua nhiều bước xử lý
+### 5.7. Data Flowing Through Multiple Processing Steps
 
-Nội dung bình luận được lưu bằng parameterized query vẫn là nội dung không tin cậy lúc hiển thị cho người khác. Tên file đã validate vẫn cần được xử lý an toàn nếu đi vào lệnh hệ thống. Hãy nhận diện **mỗi lần dữ liệu đi vào một bộ thông dịch mới** là một điểm phải áp dụng bảo vệ theo ngữ cảnh.
+A comment stored via a parameterized query remains untrusted content when displayed to others. A validated filename still needs safe handling if passed into a system command. Treat **every time data enters a new interpreter** as a point requiring context-appropriate protection.
 
-## 6. Bài thực hành phân tích trust boundary
+## 6. Trust Boundary Analysis Exercise
 
-Xét API nhận dữ liệu sản phẩm:
+Consider an API receiving product data:
 
 ```http
 PATCH /api/products/p-123 HTTP/1.1
@@ -269,42 +269,42 @@ Content-Type: application/json
 }
 ```
 
-Đội phát triển chỉ muốn người bán sửa `name` và `description`. Hãy xác định:
+The development team only wants sellers to edit `name` and `description`. Identify:
 
-1. **Nguồn không tin cậy:** toàn bộ path, body, header và session token gửi tới endpoint cần được tiếp nhận và kiểm tra đúng vai trò.
-2. **Schema:** cho phép `name`, `description`; từ chối `ownerId`, `isFeatured` nếu client không được chỉnh chúng.
-3. **Quyền:** server phải xác định tài khoản từ session hợp lệ và kiểm tra người gọi có quyền sửa `p-123`.
-4. **Lưu trữ:** tham số hóa câu `UPDATE`, không ghép `name`/`description` vào SQL.
-5. **Hiển thị:** khi người mua xem sản phẩm, render mô tả thành text hoặc HTML đã xử lý an toàn theo chính sách của sản phẩm.
+1. **Untrusted sources:** the entire path, body, headers, and session token sent to the endpoint must be received and checked in their proper roles.
+2. **Schema:** allow `name`, `description`; reject `ownerId`, `isFeatured` if the client is not allowed to edit them.
+3. **Permissions:** the server must determine the account from a valid session and verify the caller has permission to edit `p-123`.
+4. **Storage:** parameterize the `UPDATE` statement; do not concatenate `name`/`description` into SQL.
+5. **Display:** when buyers view the product, render the description as text or HTML safely processed per product policy.
 
-Điểm cốt lõi: không phải mọi request đáng ngờ đều là injection, nhưng cùng một trust boundary yếu có thể dẫn tới sửa dữ liệu trái phép, lộ dữ liệu hoặc injection ở bước xử lý tiếp theo.
+Key point: not every suspicious request is injection, but the same weak trust boundary can lead to unauthorized data modification, data leakage, or injection at a subsequent processing step.
 
-## 7. Kiểm thử server khi không dựa vào UI
+## 7. Testing the Server Without Relying on the UI
 
-| Ca kiểm thử | Điều cần quan sát |
+| Test Case | What to Observe |
 |---|---|
-| Gửi request trực tiếp, bỏ qua validation JavaScript | Server vẫn từ chối dữ liệu sai kiểu, thiếu field, vượt giới hạn. |
-| Gửi thêm field `accountId`, `role`, `isAdmin`, `status` | Field bị từ chối hoặc bỏ qua có chủ đích; không thay đổi quyền/trạng thái server quản lý. |
-| Gửi ID đúng định dạng nhưng thuộc tài khoản khác | Trả kết quả từ chối phù hợp; không để lộ hoặc thay đổi tài nguyên ngoài quyền. |
-| Gửi văn bản chứa dấu nháy, dấu ngoặc, từ khóa truy vấn | Văn bản vẫn được xử lý như giá trị; không làm thay đổi cấu trúc câu query. |
-| Gửi HTML như `<b>hello</b>` trong nội dung hiển thị | UI hiển thị theo chính sách: text được escape hoặc HTML được sanitize đúng cách. |
-| Gửi query trùng khóa, JSON nested sai schema hoặc body quá lớn | Hành vi nhất quán, có giới hạn và có lỗi rõ ràng; không phụ thuộc cách parse ngẫu nhiên. |
-| Đưa tên file có đường dẫn hoặc khai báo MIME sai | Server không ghi/đọc ngoài vùng lưu trữ cho phép và không tin MIME tự khai báo. |
-| Gửi WebSocket message tác động đến room của người khác | Message bị từ chối sau khi kiểm tra định danh và quyền trên room. |
+| Send direct requests bypassing JavaScript validation | Server still rejects wrong types, missing fields, and out-of-bounds values. |
+| Send extra fields `accountId`, `role`, `isAdmin`, `status` | Fields are rejected or intentionally ignored; server-managed privileges/state do not change. |
+| Send a well-formed ID belonging to another account | Returns an appropriate denial; does not expose or modify out-of-scope resources. |
+| Send text with quotes, brackets, and query keywords | Text is still handled as a value; does not alter query structure. |
+| Send HTML like `<b>hello</b>` in display content | UI renders per policy: text is escaped or HTML is properly sanitized. |
+| Send duplicate query keys, malformed nested JSON, or oversized body | Consistent, bounded behavior with clear errors; does not depend on arbitrary parser quirks. |
+| Submit filenames with paths or forged MIME declarations | Server does not read/write outside allowed storage and does not trust self-declared MIME types. |
+| Send a WebSocket message targeting another user's room | Message is rejected after identity and room permission checks. |
 
-Khi kiểm thử, ưu tiên môi trường đã được phép sử dụng và dữ liệu thử nghiệm. Kiểm tra cả phản hồi HTTP lẫn trạng thái dữ liệu thực tế ở backend: API trả `400` không có nghĩa là hệ thống an toàn nếu một side effect đã xảy ra trước khi validate.
+When testing, prefer authorized environments and test data. Inspect both HTTP responses and actual backend data state: an API returning `400` does not mean the system is safe if a side effect already occurred before validation.
 
-## 8. Checklist dùng khi review endpoint
+## 8. Endpoint Review Checklist
 
-- [ ] Đã liệt kê tất cả nguồn dữ liệu từ browser: path, query, body, header, cookie, file, realtime message.
-- [ ] Có giới hạn kích thước/độ sâu/số phần tử và parser thống nhất.
-- [ ] Có schema allowlist cho kiểu, field và quy tắc nghiệp vụ; xử lý rõ giá trị thừa hoặc trùng.
-- [ ] Danh tính đến từ session/token được xác minh; mọi thao tác trên tài nguyên đều có kiểm tra quyền.
-- [ ] Giá, trạng thái, quyền hạn và các bất biến quan trọng được xác định ở server.
-- [ ] SQL/NoSQL, shell, template, HTML/DOM, LDAP/XPath và prompt AI được bảo vệ đúng ngữ cảnh khi nhận dữ liệu.
-- [ ] Dữ liệu lưu trữ vẫn được xem là không tin cậy khi xuất ra một sink khác.
-- [ ] Có kiểm thử request được chỉnh sửa hoặc gửi trực tiếp mà không đi qua browser UI.
+- [ ] Listed all browser data sources: path, query, body, headers, cookies, files, realtime messages.
+- [ ] Enforced size/depth/item-count limits and consistent parsing.
+- [ ] Defined an allowlist schema for types, fields, and business rules; explicitly handled extra or duplicate values.
+- [ ] Identity comes from a verified session/token; every resource operation performs authorization checks.
+- [ ] Prices, states, privileges, and critical invariants are determined on the server.
+- [ ] SQL/NoSQL, shell, templates, HTML/DOM, LDAP/XPath, and AI prompts are protected according to context upon receiving data.
+- [ ] Stored data is still treated as untrusted when output to another sink.
+- [ ] Tested modified requests or direct requests that bypass the browser UI.
 
-## Ghi nhớ
+## Takeaways
 
-**Browser là nơi phát sinh dữ liệu, không phải nơi ra quyết định tin cậy cho backend.** Dữ liệu browser có thể hoàn toàn hợp lệ để lưu giữ và xử lý, nhưng chỉ khi server đã xác minh những gì cần xác minh và giữ dữ liệu khỏi bị diễn giải thành cú pháp thực thi. Hãy xác định ranh giới ở từng bước: **nhận → parse/validate → xác thực/phân quyền → xử lý nghiệp vụ → đưa vào sink an toàn**. Cách tiếp cận này áp dụng xuyên suốt các nhóm SQL/NoSQL injection, OS command injection, LDAP/XPath, template injection, XSS và prompt injection của module.
+**The browser is where data originates, not where trust decisions are made for the backend.** Browser data can be completely valid to store and process, but only once the server has verified what needs verifying and prevented data from being interpreted as executable syntax. Identify boundaries at every step: **receive → parse/validate → authenticate/authorize → process business logic → pass to a safe sink**. This approach applies across SQL/NoSQL injection, OS command injection, LDAP/XPath, template injection, XSS, and prompt injection throughout the module.

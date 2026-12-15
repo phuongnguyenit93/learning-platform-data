@@ -1,53 +1,53 @@
 # PrivateKeyEntry
 
-Trong chương **Java KeyStore** của module SECURITY_KEY_MANAGEMENT_FUNDAMENTALS, bài học này giải thích loại entry PrivateKeyEntry trong Java KeyStore và cách nó liên kết private key với certificate chain tương ứng. Đây là entry quan trọng khi ứng dụng Java cần chứng minh danh tính qua TLS/mTLS, ký dữ liệu hoặc thực hiện thao tác mật mã bằng khóa bất đối xứng. Quản lý đúng PrivateKeyEntry giúp ứng dụng chọn đúng khóa, xác minh đúng chứng thư và bảo vệ private key trong suốt vòng đời sử dụng.
+In the **Java KeyStore** chapter of the SECURITY_KEY_MANAGEMENT_FUNDAMENTALS module, this lesson explains the `PrivateKeyEntry` entry type in Java KeyStore and how it binds a private key with its corresponding certificate chain. This is an essential entry when a Java application needs to prove identity over TLS/mTLS, sign data, or perform cryptographic operations using asymmetric keys. Properly managing `PrivateKeyEntry` helps applications select the right key, verify the right certificate, and protect the private key throughout its usage lifecycle.
 
-## 1. PrivateKeyEntry là gì?
+## 1. What is PrivateKeyEntry?
 
-**PrivateKeyEntry** là một loại entry của Java KeyStore dùng để lưu private key cùng chuỗi chứng thư số tương ứng. Private key là phần bí mật của cặp khóa; certificate chain chứa chứng thư lá có public key tương ứng và có thể gồm các chứng thư CA trung gian nối tới trust anchor.
+**PrivateKeyEntry** is a Java KeyStore entry type used to store a private key along with its corresponding digital certificate chain. The private key is the secret portion of the key pair; the certificate chain contains the leaf certificate holding the matching public key and may include intermediate CA certificates leading up to a trust anchor.
 
-Một PrivateKeyEntry thường có ba thành phần quan trọng:
+A `PrivateKeyEntry` typically has three key components:
 
-- **Private key:** khóa bí mật được ứng dụng dùng để ký, giải mã hoặc thực hiện thao tác theo giao thức.
-- **Certificate chain:** mảng chứng thư gắn với private key. Phần tử đầu tiên thường là chứng thư của chủ thể sở hữu private key; các phần tử tiếp theo là chứng thư issuer/intermediate theo thứ tự đường dẫn.
-- **Alias:** tên định danh entry trong KeyStore để ứng dụng hoặc công cụ quản trị tìm và truy xuất entry.
+- **Private key:** the secret key used by the application to sign, decrypt, or perform protocol operations.
+- **Certificate chain:** an array of certificates attached to the private key. The first element is typically the certificate of the subject owning the private key; subsequent elements are issuer/intermediate certificates in path order.
+- **Alias:** the name identifying the entry in the KeyStore so applications or administrative tools can locate and retrieve it.
 
-Chứng thư trong chain là dữ liệu công khai, có thể được gửi cho peer để xác minh danh tính. Private key phải được bảo vệ và không được đưa vào certificate chain. Khi ứng dụng cần dùng private key, Java provider lấy khóa từ KeyStore hoặc cung cấp một đối tượng PrivateKey đại diện cho khóa trong thiết bị bảo vệ.
+Certificates in the chain are public data and may be sent to peers to verify identity. The private key must be protected and never placed into the certificate chain. When the application needs to use the private key, the Java provider retrieves the key from the KeyStore or supplies a `PrivateKey` object representing the key inside a protected device.
 
-Một PrivateKeyEntry không chỉ là một file chứng thư. Chứng thư đơn lẻ không đủ để thực hiện thao tác ký bằng danh tính đó nếu ứng dụng không có private key tương ứng. Ngược lại, private key không có certificate chain có thể không đáp ứng các giao thức cần chứng minh danh tính qua PKI.
+A `PrivateKeyEntry` is not just a certificate file. A certificate alone is insufficient to perform signing operations under that identity if the application lacks the corresponding private key. Conversely, a private key without a certificate chain may fail to satisfy protocols requiring identity proof via PKI.
 
-## 2. Vị trí của PrivateKeyEntry trong mô hình KeyStore
+## 2. Where PrivateKeyEntry fits in the KeyStore model
 
-Java KeyStore tổ chức dữ liệu thành các entry được truy xuất bằng alias. Các loại entry phổ biến gồm:
+Java KeyStore organizes data into entries retrieved by alias. Common entry types include:
 
-| Loại entry | Nội dung | Mục đích |
+| Entry type | Contents | Purpose |
 |---|---|---|
-| PrivateKeyEntry | Private key và certificate chain tương ứng | Danh tính của ứng dụng/chủ thể; TLS server/client, ký số hoặc giải mã |
-| TrustedCertificateEntry | Một chứng thư tin cậy, không kèm private key | Trust anchor hoặc chứng thư được ứng dụng cấu hình tin cậy |
-| SecretKeyEntry | Khóa bí mật đối xứng | Mã hóa/giải mã dữ liệu hoặc thao tác đối xứng khác |
+| PrivateKeyEntry | Private key and corresponding certificate chain | Application/subject identity; TLS server/client, digital signing, or decryption |
+| TrustedCertificateEntry | A trusted certificate, without a private key | Trust anchor or certificate configured as trusted by the application |
+| SecretKeyEntry | Symmetric secret key | Data encryption/decryption or other symmetric operations |
 
-PrivateKeyEntry thường được dùng trong **identity keystore** của ứng dụng. TrustedCertificateEntry thường được dùng trong **trust store** để xác minh chứng thư của peer. Hai vai trò có thể được lưu trong cùng một file KeyStore, nhưng nên tách theo mục đích và quyền quản trị để tránh nhầm lẫn.
+`PrivateKeyEntry` is typically used in an application's **identity keystore**. `TrustedCertificateEntry` is typically used in a **trust store** to verify peer certificates. Both roles can be stored in the same KeyStore file, but they should be separated by purpose and administrative privileges to prevent confusion.
 
-Ví dụ:
+Example:
 
-| Kho | Entry | Dữ liệu điển hình |
+| Store | Entry | Typical data |
 |---|---|---|
-| Identity keystore của API | PrivateKeyEntry | Private key của API và certificate chain do CA cấp |
-| Trust store của API | TrustedCertificateEntry | Root CA hoặc CA nội bộ mà API dùng để xác minh client |
-| Keystore mã hóa dữ liệu | SecretKeyEntry | AES key nếu ứng dụng lưu khóa đối xứng trong KeyStore |
+| API identity keystore | PrivateKeyEntry | API's private key and CA-issued certificate chain |
+| API trust store | TrustedCertificateEntry | Root CA or internal CA that the API uses to verify clients |
+| Data encryption keystore | SecretKeyEntry | AES key if the application stores symmetric keys in a KeyStore |
 
-Không nên đặt một CA root vào PrivateKeyEntry nếu không có private key CA tương ứng. Tương tự, không nên dùng PrivateKeyEntry của server làm trust anchor để xác minh mọi peer.
+Do not put a root CA into a `PrivateKeyEntry` if there is no corresponding CA private key. Likewise, do not use a server's `PrivateKeyEntry` as a trust anchor to verify all peers.
 
-## 3. Cấu trúc certificate chain trong PrivateKeyEntry
+## 3. Certificate chain structure in PrivateKeyEntry
 
-Certificate chain liên kết public key trong chứng thư lá với các CA phát hành. Thứ tự thường là:
+The certificate chain links the public key in the leaf certificate to the issuing CAs. The typical order is:
 
-1. Chứng thư lá (leaf certificate) có public key khớp với private key trong entry.
-2. Chứng thư CA trung gian đã phát hành leaf certificate.
-3. Các CA trung gian cấp cao hơn, nếu có.
-4. Root CA có thể xuất hiện hoặc không, tùy quy trình đóng gói chain và yêu cầu của nền tảng.
+1. Leaf certificate containing the public key matching the private key in the entry.
+2. Intermediate CA certificate that issued the leaf certificate.
+3. Higher-level intermediate CAs, if any.
+4. Root CA may or may not be present, depending on chain packaging procedures and platform requirements.
 
-Ví dụ:
+Example:
 
 ```text
 PrivateKeyEntry: alias = api-server
@@ -58,46 +58,46 @@ PrivateKeyEntry: alias = api-server
     [2] Example Root CA
 ```
 
-Trong triển khai TLS, server thường gửi leaf certificate và các intermediate certificate cần thiết. Client đã có trust anchor trong trust store nên server thường không cần gửi root certificate. Việc có root trong chain của PrivateKeyEntry không tự động khiến root trở thành trust anchor của client.
+In TLS deployments, the server typically sends the leaf certificate and the necessary intermediate certificates. Because the client already holds the trust anchor in its trust store, the server generally does not need to send the root certificate. Having the root inside the `PrivateKeyEntry` chain does not automatically make the root a trust anchor for the client.
 
-Certificate ở phần tử đầu tiên phải chứa public key tương ứng với private key. Nếu ghép nhầm private key và certificate, thao tác ký hoặc handshake có thể thất bại. Nếu chain thiếu intermediate hoặc sai thứ tự, client có thể không xây dựng được đường dẫn xác minh dù private key vẫn đúng.
+The certificate at the first index must contain the public key corresponding to the private key. If the private key and certificate are mismatched, signing or handshakes may fail. If the chain lacks intermediates or is out of order, the client may fail to build a validation path even when the private key itself is right.
 
-## 4. Alias và định danh entry
+## 4. Aliases and entry identification
 
-Alias là tên ứng dụng dùng để tìm một entry. Ví dụ, một keystore có thể chứa alias api-server, client-auth, document-signing hoặc code-signing. Alias không phải danh tính đã được CA xác thực; danh tính nằm trong certificate subject/SAN và được kiểm tra qua certificate path validation.
+An alias is the name an application uses to look up an entry. For example, a keystore might contain aliases `api-server`, `client-auth`, `document-signing`, or `code-signing`. An alias is not a CA-verified identity; the identity resides in the certificate's subject/SAN and is verified through certificate path validation.
 
-Một số lưu ý khi thiết kế alias:
+Considerations when designing aliases:
 
-- Đặt tên phản ánh mục đích, môi trường hoặc dịch vụ, tránh tên chung như key1 hoặc default.
-- Duy trì alias ổn định nếu cấu hình ứng dụng tham chiếu trực tiếp tới alias.
-- Dùng quy ước nhất quán giữa development, staging và production.
-- Không dùng alias làm nơi lưu mật khẩu, token hoặc bí mật khác.
-- Kiểm tra quy tắc phân biệt chữ hoa/chữ thường của provider; hành vi có thể khác giữa các loại KeyStore.
-- Tránh tái sử dụng alias cho một danh tính khác khi ứng dụng hoặc hệ thống triển khai vẫn giữ tham chiếu cũ.
+- Choose names reflecting purpose, environment, or service; avoid generic names like `key1` or `default`.
+- Keep aliases stable if application configuration directly references the alias.
+- Use consistent conventions across development, staging, and production.
+- Never use an alias to store passwords, tokens, or other secrets.
+- Check the provider's case-sensitivity rules; behavior can differ between KeyStore types.
+- Avoid reusing an alias for a different identity while applications or deployment systems still hold old references.
 
-Alias giúp định vị entry nhưng không thay thế kiểm tra certificate. Ứng dụng vẫn cần kiểm tra SAN, EKU, thời hạn và chain của chứng thư được lấy ra.
+Aliases help locate entries but do not replace certificate checks. Applications still need to validate SAN, EKU, validity period, and chain of the retrieved certificate.
 
-## 5. PrivateKeyEntry trong Java KeyStore API
+## 5. PrivateKeyEntry in the Java KeyStore API
 
-Java cung cấp lớp lồng nhau KeyStore.PrivateKeyEntry để biểu diễn entry có private key và certificate chain. Một số phương thức thường dùng:
+Java provides the nested class `KeyStore.PrivateKeyEntry` to represent an entry holding a private key and certificate chain. Common methods include:
 
-| API | Vai trò |
+| API | Role |
 |---|---|
-| KeyStore.getEntry(alias, protection) | Lấy entry theo alias và thông tin bảo vệ |
-| KeyStore.setEntry(alias, entry, protection) | Ghi entry cùng cơ chế bảo vệ tương ứng |
-| KeyStore.getKey(alias, password) | Lấy key của alias nếu provider cho phép |
-| KeyStore.getCertificate(alias) | Lấy chứng thư đầu tiên của entry |
-| KeyStore.getCertificateChain(alias) | Lấy certificate chain |
-| KeyStore.entryInstanceOf(alias, class) | Kiểm tra alias có thuộc loại entry được chỉ định không |
-| PrivateKeyEntry.getPrivateKey() | Lấy đối tượng PrivateKey |
-| PrivateKeyEntry.getCertificate() | Lấy chứng thư đầu tiên |
-| PrivateKeyEntry.getCertificateChain() | Lấy toàn bộ chain |
+| KeyStore.getEntry(alias, protection) | Retrieves entry by alias and protection information |
+| KeyStore.setEntry(alias, entry, protection) | Writes entry with corresponding protection mechanism |
+| KeyStore.getKey(alias, password) | Retrieves the alias's key if permitted by the provider |
+| KeyStore.getCertificate(alias) | Retrieves the first certificate of the entry |
+| KeyStore.getCertificateChain(alias) | Retrieves the certificate chain |
+| KeyStore.entryInstanceOf(alias, class) | Checks whether the alias belongs to the specified entry type |
+| PrivateKeyEntry.getPrivateKey() | Retrieves the PrivateKey object |
+| PrivateKeyEntry.getCertificate() | Retrieves the first certificate |
+| PrivateKeyEntry.getCertificateChain() | Retrieves the full chain |
 
-Ưu tiên dùng getEntry với PasswordProtection khi cần làm việc theo mô hình Entry API. getKey vẫn hữu ích trong mã cũ hoặc trường hợp cần truy xuất trực tiếp key, nhưng ứng dụng cần xử lý đúng loại khóa và thông tin bảo vệ.
+Prefer `getEntry` with `PasswordProtection` when working with the Entry API model. `getKey` remains useful in legacy code or when directly retrieving a key, though the application must properly handle the key type and protection information.
 
-### Đọc PrivateKeyEntry từ PKCS12
+### Reading PrivateKeyEntry from PKCS12
 
-Ví dụ sau nạp keystore PKCS12 và lấy entry theo alias:
+The following example loads a PKCS12 keystore and retrieves an entry by alias:
 
 ```java
 import java.io.InputStream;
@@ -161,13 +161,13 @@ public final class IdentityKeyLoader {
 }
 ```
 
-Đây là ví dụ minh họa cách nạp và kiểm tra loại entry. Trong ứng dụng thực tế, không in private key, nội dung bí mật hoặc toàn bộ thông tin nhạy cảm ra log. Việc gọi getPrivateKey() trả về đối tượng PrivateKey không bảo đảm key material có thể export; provider HSM có thể trả về đối tượng đại diện/handle thay vì byte của khóa.
+This example illustrates loading and checking entry types. In production applications, never print private keys, secret contents, or full sensitive details to logs. Calling `getPrivateKey()` returning a `PrivateKey` object does not guarantee the key material is exportable; an HSM provider may return a handle/representative object rather than key bytes.
 
-Đoạn mã cũng minh họa việc xóa nội dung các mảng mật khẩu sau khi dùng. Cách này giảm thời gian giữ bản sao trong mảng do ứng dụng quản lý, nhưng không bảo đảm mọi bản sao trong heap hoặc provider đã bị xóa vật lý. Nên lấy mật khẩu từ secret manager hoặc cơ chế bảo vệ tương đương và giới hạn thời gian tồn tại.
+The snippet also illustrates clearing password arrays after use. This reduces how long copies are kept in application-managed arrays, but does not guarantee every copy in the heap or provider has been physically erased. Obtain passwords from a secret manager or equivalent protection mechanism and limit their lifetime.
 
-## 6. Tạo PrivateKeyEntry bằng keytool
+## 6. Creating a PrivateKeyEntry with keytool
 
-Có thể tạo một key pair và entry trong PKCS12 bằng keytool:
+You can generate a key pair and entry in PKCS12 using `keytool`:
 
 ```bash
 keytool -genkeypair \
@@ -181,9 +181,9 @@ keytool -genkeypair \
   -storetype PKCS12
 ```
 
-Lệnh này tạo key pair và chứng thư tự ký ban đầu trong alias api-server. Chứng thư tự ký chỉ phù hợp cho một số môi trường thử nghiệm hoặc mô hình tin cậy được cấu hình rõ; nó không tự động được client bên ngoài tin cậy.
+This command generates a key pair and an initial self-signed certificate under alias `api-server`. Self-signed certificates are only suitable for certain test environments or explicitly configured trust models; external clients do not automatically trust them.
 
-Để yêu cầu CA cấp chứng thư:
+To request a CA to issue a certificate:
 
 ```bash
 keytool -certreq \
@@ -194,7 +194,7 @@ keytool -certreq \
   -storetype PKCS12
 ```
 
-Sau khi CA phát hành certificate reply, import chain vào đúng alias theo hướng dẫn của CA và keytool:
+After the CA issues the certificate reply, import the chain into the exact alias per the CA and `keytool` instructions:
 
 ```bash
 keytool -importcert \
@@ -204,9 +204,9 @@ keytool -importcert \
   -storetype PKCS12
 ```
 
-Khi import certificate reply cho alias đã chứa private key, keytool kiểm tra quan hệ giữa public key trong chứng thư và private key hiện có, rồi cập nhật certificate chain nếu phản hồi hợp lệ. Nếu import một chứng thư không khớp private key, thao tác sẽ thất bại hoặc không tạo được PrivateKeyEntry như mong đợi.
+When importing a certificate reply for an alias that already holds a private key, `keytool` checks the relationship between the public key in the certificate and the existing private key, then updates the certificate chain if the reply is valid. If a certificate that does not match the private key is imported, the operation will fail or fail to produce the expected `PrivateKeyEntry`.
 
-Liệt kê alias và loại entry:
+List aliases and entry types:
 
 ```bash
 keytool -list -v \
@@ -214,44 +214,44 @@ keytool -list -v \
   -storetype PKCS12
 ```
 
-Kết quả cần xác nhận alias có loại PrivateKeyEntry, chain có đúng số lượng và subject/issuer đúng. Trước khi import certificate CA, xác minh nguồn gốc và fingerprint qua kênh độc lập; không tin cậy chứng thư chỉ vì keytool hiển thị lời nhắc import.
+The output should confirm the alias has type `PrivateKeyEntry`, the chain has the expected count, and subject/issuer are accurate. Before importing a CA certificate, verify its provenance and fingerprint through an independent channel; never trust a certificate solely because `keytool` displays an import prompt.
 
-## 7. Mật khẩu bảo vệ keystore và entry
+## 7. Passwords protecting the keystore and entry
 
-KeyStore có thể dùng mật khẩu để bảo vệ nội dung hoặc kiểm tra tính toàn vẹn. PrivateKeyEntry cũng có thể có thông tin bảo vệ riêng khi được đọc hoặc ghi qua Entry API. Cần phân biệt:
+A KeyStore can use passwords to protect its contents or verify integrity. A `PrivateKeyEntry` may also have separate protection information when read or written through the Entry API. Distinguish between:
 
-- **Keystore password:** được dùng khi nạp/lưu keystore và tùy loại store/provider có thể bảo vệ tính toàn vẹn hoặc nội dung kho.
-- **Entry password:** được cung cấp để bảo vệ hoặc mở key entry cụ thể theo cơ chế của provider.
-- **Application secret:** mật khẩu, token hoặc thông tin xác thực mà ứng dụng dùng để lấy quyền truy cập kho; không phải một thành phần của certificate.
+- **Keystore password:** used when loading/saving the keystore and, depending on store/provider type, may protect store integrity or contents.
+- **Entry password:** supplied to protect or unlock a specific key entry according to provider mechanisms.
+- **Application secret:** password, token, or credential used by the application to obtain access rights to the store; not part of the certificate.
 
-Không phải mọi định dạng/provider đều hỗ trợ cùng một mô hình mật khẩu. JKS và PKCS12 có lịch sử triển khai và quy tắc riêng; một số provider yêu cầu entry password giống store password hoặc không hỗ trợ mật khẩu entry độc lập theo cách ứng dụng kỳ vọng. Cần kiểm thử với đúng JDK, provider và định dạng triển khai.
+Not every format/provider supports the same password model. JKS and PKCS12 have distinct implementation histories and rules; some providers require the entry password to match the store password or do not support independent entry passwords the way the application expects. Test with the exact JDK, provider, and deployment format.
 
-Mật khẩu mạnh không thay thế bảo vệ file và quyền truy cập. Nếu kẻ tấn công có thể đọc file keystore và biết hoặc đoán được mật khẩu, private key có thể bị lấy ra. Nếu tiến trình ứng dụng bị chiếm quyền trong lúc khóa được mở, kẻ tấn công có thể gọi thao tác ký/giải mã ngay cả khi không thể export key material.
+A strong password does not replace file protection and access permissions. If an attacker can read the keystore file and knows or guesses the password, the private key can be extracted. If the application process is compromised while the key is unlocked, an attacker can invoke signing/decryption operations even without exporting the key material.
 
-Các nguyên tắc bảo vệ:
+Protection principles:
 
-- Không hard-code mật khẩu trong source code, Dockerfile, image layer hoặc file cấu hình được commit.
-- Lấy bí mật từ secret manager hoặc cơ chế cấp phát danh tính workload.
-- Giới hạn quyền đọc/ghi file keystore cho đúng tài khoản dịch vụ.
-- Bảo vệ thư mục cha, bản backup, artifact và kênh phân phối.
-- Không ghi mật khẩu, private key hoặc nội dung keystore vào log.
-- Tách quyền quản trị keystore khỏi quyền sử dụng private key nếu nền tảng hỗ trợ.
-- Rotate mật khẩu theo policy và xử lý các bản backup có thể vẫn dùng mật khẩu cũ.
+- Never hardcode passwords in source code, Dockerfiles, image layers, or committed configuration files.
+- Obtain secrets from a secret manager or workload identity provisioning mechanism.
+- Restrict read/write permissions on keystore files to the exact service account.
+- Protect parent directories, backups, artifacts, and distribution channels.
+- Never write passwords, private keys, or keystore contents into logs.
+- Separate keystore administration privileges from private-key usage privileges if supported by the platform.
+- Rotate passwords per policy and handle backups that may still use old passwords.
 
-## 8. PKCS12, JKS và lựa chọn định dạng
+## 8. PKCS12, JKS, and format selection
 
-Java hỗ trợ nhiều loại KeyStore thông qua provider. Tên loại store là loại được truyền vào KeyStore.getInstance(), không phải tên của entry.
+Java supports multiple KeyStore types through providers. The store type name is the type passed to `KeyStore.getInstance()`, not the entry's name.
 
-| Loại | Đặc điểm | Lưu ý |
+| Type | Characteristics | Notes |
 |---|---|---|
-| PKCS12 | Định dạng trao đổi khóa/chứng thư tiêu chuẩn, thường dùng cho private key và certificate chain | Là lựa chọn phổ biến cho ứng dụng Java hiện đại; cần kiểm tra tương thích provider và công cụ |
-| JKS | Định dạng keystore truyền thống của Java | Có thể gặp trong hệ thống cũ; nên đánh giá khả năng chuyển đổi theo policy |
-| JCEKS | Provider/định dạng Java hỗ trợ thêm loại secret key entry | Không nên chọn chỉ vì tên; cần đánh giá khả năng tương thích và yêu cầu bảo vệ |
-| PKCS11 | Giao diện tới token/HSM thông qua provider PKCS#11 | Key material có thể nằm trong phần cứng; alias thường ánh xạ tới object/label của token |
+| PKCS12 | Standard key/certificate exchange format, commonly used for private keys and certificate chains | Common choice for modern Java applications; test provider and tool compatibility |
+| JKS | Traditional Java keystore format | May appear in legacy systems; evaluate migration feasibility per policy |
+| JCEKS | Java provider/format additionally supporting secret key entries | Do not choose solely by name; evaluate compatibility and protection requirements |
+| PKCS11 | Interface to a token/HSM via a PKCS#11 provider | Key material can reside in hardware; aliases typically map to token objects/labels |
 
-PKCS12 và JKS là loại KeyStore; PrivateKeyEntry là loại entry bên trong KeyStore. Không nên gọi một file .p12 là “PrivateKeyEntry”: file có thể chứa nhiều alias và nhiều loại entry.
+PKCS12 and JKS are KeyStore types; `PrivateKeyEntry` is an entry type inside a KeyStore. Never refer to a `.p12` file as a "PrivateKeyEntry": the file can hold multiple aliases and multiple entry types.
 
-Khi chuyển JKS sang PKCS12, cần kiểm kê alias, entry type, certificate chain và khả năng truy cập private key trước và sau chuyển đổi. Một lệnh chuyển đổi thường dùng:
+When migrating JKS to PKCS12, inventory aliases, entry types, certificate chains, and private-key accessibility before and after conversion. A commonly used conversion command:
 
 ```bash
 keytool -importkeystore \
@@ -261,35 +261,35 @@ keytool -importkeystore \
   -deststoretype PKCS12
 ```
 
-Sau khi chuyển đổi, phải kiểm tra lại bằng keytool và ứng dụng thực tế. Không xóa bản cũ trước khi xác nhận bản mới chứa đủ entry và có thể được runtime sử dụng.
+After conversion, inspect again with `keytool` and the actual application. Never delete the old copy before confirming the new copy holds all required entries and can be used by the runtime.
 
-## 9. PrivateKeyEntry và HSM/PKCS#11
+## 9. PrivateKeyEntry and HSM/PKCS#11
 
-PrivateKeyEntry không nhất thiết có nghĩa private key được lưu dưới dạng byte trong một file. Với HSM hoặc token, Java provider có thể biểu diễn khóa bằng một đối tượng PrivateKey gắn với key object trong thiết bị. Ứng dụng gọi thao tác ký thông qua provider; private key không cần rời khỏi HSM.
+`PrivateKeyEntry` does not necessarily mean the private key is stored as bytes in a file. With an HSM or token, the Java provider can represent the key using a `PrivateKey` object bound to a key object inside the device. The application invokes signing operations via the provider; the private key never needs to leave the HSM.
 
-Một mô hình thường gặp:
+A common pattern:
 
-1. HSM tạo key pair bên trong thiết bị.
-2. Public key được xuất để tạo CSR.
-3. CA cấp certificate cho public key.
-4. Certificate chain được import hoặc liên kết với key object trong token.
-5. Java KeyStore provider hiển thị alias tương ứng dưới dạng PrivateKeyEntry.
-6. Ứng dụng lấy PrivateKey handle và dùng Signature hoặc TLS provider để thực hiện thao tác.
+1. The HSM generates the key pair inside the device.
+2. The public key is exported to generate a CSR.
+3. The CA issues a certificate for the public key.
+4. The certificate chain is imported or linked with the key object inside the token.
+5. The Java KeyStore provider exposes the corresponding alias as a `PrivateKeyEntry`.
+6. The application retrieves the `PrivateKey` handle and uses `Signature` or a TLS provider to perform operations.
 
-Ví dụ cấu hình provider PKCS#11 phụ thuộc thiết bị và nhà cung cấp. Một số môi trường dùng cấu hình provider trong file, một số dùng API Security.addProvider hoặc cấu hình runtime. Loại store thường là PKCS11 và KeyStore được truy cập qua provider tương ứng.
+Example PKCS#11 provider configuration depends on the device and vendor. Some environments use file-based provider config, while others use `Security.addProvider` or runtime configuration. The store type is usually `PKCS11`, and the KeyStore is accessed via the corresponding provider.
 
-Không phải mọi HSM/provider đều hỗ trợ đầy đủ mọi thao tác KeyStore hoặc cùng quy tắc alias. Cần kiểm tra khả năng tạo key, import certificate chain, lấy PrivateKey handle, ký thuật toán yêu cầu, phân quyền PIN/session và audit theo tài liệu thiết bị.
+Not every HSM/provider supports all KeyStore operations or identical alias rules. Verify support for key generation, certificate chain import, obtaining `PrivateKey` handles, signing required algorithms, PIN/session authorization, and auditing in the device documentation.
 
-HSM bảo vệ key material ở tầng thiết bị nhưng không tự giải quyết mọi rủi ro ứng dụng. Nếu tài khoản dịch vụ có quyền ký tùy ý, tiến trình bị chiếm quyền vẫn có thể lạm dụng HSM như một signing oracle. Cần giới hạn operation, key usage, principal, context và phê duyệt theo yêu cầu.
+An HSM protects key material at the device layer, but does not resolve all application risks on its own. If a service account has unrestricted signing privileges, a compromised process can still abuse the HSM as a signing oracle. Scope operations, key usage, principals, contexts, and approvals as required.
 
-## 10. Sử dụng PrivateKeyEntry trong TLS
+## 10. Using PrivateKeyEntry in TLS
 
-Khi Java server thiết lập TLS, KeyManager thường lấy private key và certificate chain từ identity keystore. TrustManager dùng trust store để xác minh chứng thư của peer. Hai chức năng có vai trò khác nhau:
+When a Java server establishes TLS, `KeyManager` typically retrieves the private key and certificate chain from the identity keystore. `TrustManager` uses the trust store to verify peer certificates. Both components serve distinct roles:
 
-- KeyManager chọn alias/PrivateKeyEntry phù hợp để chứng minh danh tính server hoặc client.
-- TrustManager xác minh certificate chain của peer dựa trên trust anchors và policy.
+- `KeyManager` selects the appropriate alias/`PrivateKeyEntry` to prove server or client identity.
+- `TrustManager` verifies the peer's certificate chain against trust anchors and policies.
 
-Một ví dụ nạp identity keystore vào KeyManagerFactory:
+Example loading an identity keystore into `KeyManagerFactory`:
 
 ```java
 import java.io.InputStream;
@@ -318,13 +318,13 @@ public final class ServerTlsContext {
 }
 ```
 
-Đây là ví dụ rút gọn cho identity keystore. Ứng dụng production cần cấu hình trust managers phù hợp, hostname verification ở client, protocol/cipher policy, quản lý mật khẩu và xử lý lỗi. Nếu keystore chứa nhiều PrivateKeyEntry, cần bảo đảm KeyManager chọn đúng alias theo hostname, thuật toán và mục đích.
+This is an abbreviated example for an identity keystore. Production applications must configure appropriate trust managers, client hostname verification, protocol/cipher policies, password management, and error handling. If the keystore contains multiple `PrivateKeyEntry` entries, ensure `KeyManager` selects the right alias based on hostname, algorithm, and purpose.
 
-Với mTLS, server cũng cần trust store để xác minh client certificate. Nạp identity keystore không tự động khiến server tin cậy mọi client; trust policy là cấu hình riêng.
+With mTLS, the server also requires a trust store to verify client certificates. Loading an identity keystore does not automatically cause the server to trust all clients; trust policy is a separate configuration.
 
-## 11. Dùng PrivateKeyEntry để ký số
+## 11. Using PrivateKeyEntry for digital signing
 
-PrivateKeyEntry cũng thường được dùng khi ứng dụng ký dữ liệu. Java Signature API nhận private key và thực hiện thuật toán ký đã chọn. Ví dụ minh họa:
+`PrivateKeyEntry` is also commonly used when an application signs data. Java's `Signature` API takes a private key and executes the chosen signing algorithm. Illustrative example:
 
 ```java
 import java.security.PrivateKey;
@@ -341,80 +341,80 @@ public final class DocumentSigner {
 }
 ```
 
-Thuật toán phải phù hợp với loại private key, policy và định dạng chữ ký. Với EC, dùng thuật toán chữ ký tương ứng; không dùng tên thuật toán RSA cho EC key. Ứng dụng cần ghi nhận key ID/alias, certificate serial hoặc fingerprint, thời điểm và mục đích ký để hỗ trợ kiểm toán.
+The algorithm must match the private key type, policy, and signature format. For EC, use the corresponding signature algorithm; never use an RSA algorithm name for an EC key. The application should record key ID/alias, certificate serial or fingerprint, timestamp, and signing purpose to support auditing.
 
-Không nên cho phép mọi thành phần ứng dụng tùy ý lấy PrivateKeyEntry rồi ký dữ liệu không giới hạn. Có thể đóng gói thao tác ký trong một service riêng, kiểm tra quyền gọi, loại dữ liệu và policy trước khi dùng khóa.
+Never allow arbitrary application components to retrieve `PrivateKeyEntry` and sign unrestricted data. Encapsulate signing operations in a dedicated service that enforces caller authorization, data type, and policy before using the key.
 
-## 12. Quản lý nhiều PrivateKeyEntry và chọn alias
+## 12. Managing multiple PrivateKeyEntries and selecting aliases
 
-Một keystore có thể chứa nhiều danh tính, chẳng hạn certificate cho API public, API nội bộ, client mTLS và code signing. Ứng dụng cần chọn alias rõ ràng thay vì dựa vào entry đầu tiên hoặc thứ tự liệt kê.
+A keystore can contain multiple identities, such as certificates for public APIs, internal APIs, mTLS clients, and code signing. The application should select aliases explicitly rather than relying on the first entry or enumeration order.
 
-Quy trình lựa chọn nên:
+Selection workflow should:
 
-1. Xác định mục đích và peer cần xác thực.
-2. Lọc entry có private key và certificate chain hợp lệ.
-3. Kiểm tra public key algorithm và key usage phù hợp.
-4. Kiểm tra SAN hoặc subject nếu dùng cho TLS server.
-5. Kiểm tra thời hạn và trạng thái certificate.
-6. Chọn alias theo policy rõ ràng, có log về định danh không bí mật.
+1. Identify the purpose and the peer requiring authentication.
+2. Filter entries that have a valid private key and certificate chain.
+3. Verify suitable public key algorithm and key usage.
+4. Check SAN or subject if used for a TLS server.
+5. Verify certificate validity period and status.
+6. Select the alias per clear policy, logging non-secret identifiers.
 
-Nếu ứng dụng dùng alias cố định trong cấu hình, thay đổi alias trong lần deploy có thể làm TLS handshake thất bại. Khi rotation, cần cập nhật alias hoặc dùng cơ chế chọn entry theo metadata được kiểm soát.
+If the application uses a fixed alias in configuration, changing the alias during a deployment can cause TLS handshakes to fail. During rotation, update the alias or use an entry-selection mechanism driven by controlled metadata.
 
-## 13. Backup, rotation và destruction của PrivateKeyEntry
+## 13. Backup, rotation, and destruction of PrivateKeyEntry
 
-PrivateKeyEntry chứa private key nên việc backup và sao chép phải được quản lý như thao tác đối với key material. Không nên sao chép keystore sang nhiều máy chỉ để đơn giản hóa triển khai nếu có thể dùng HSM/KMS hoặc cơ chế cấp phát khóa phù hợp hơn.
+Because `PrivateKeyEntry` holds a private key, backup and copying must be governed as operations on key material. Do not copy keystores across many machines merely to simplify deployment when an HSM/KMS or suitable key-provisioning mechanism can be used.
 
-Khi backup được phép:
+When backup is permitted:
 
-- Dùng phương thức backup được provider hỗ trợ.
-- Bảo vệ bản sao bằng wrapping key độc lập hoặc cơ chế mã hóa phù hợp.
-- Giới hạn người có quyền restore và sử dụng entry.
-- Lưu backup ở miền lỗi riêng, ghi nhận alias, phiên bản và thời hạn.
-- Diễn tập restore trong môi trường kiểm soát.
-- Xử lý cả backup, replica và bản export khi hủy key.
+- Use backup methods supported by the provider.
+- Protect copies with an independent wrapping key or appropriate encryption mechanism.
+- Restrict who has permission to restore and use the entry.
+- Store backups in a separate fault domain, recording alias, version, and expiration.
+- Rehearse restoration in a controlled environment.
+- Handle backups, replicas, and exported copies when destroying keys.
 
-Khi rotation:
+When rotating:
 
-1. Tạo key pair mới.
-2. Yêu cầu CA cấp certificate mới.
-3. Tạo PrivateKeyEntry mới với alias/version phù hợp.
-4. Kiểm tra certificate chain và private key tương ứng.
-5. Triển khai dần sang entry mới và xác minh mọi endpoint.
-6. Retire entry cũ sau khi không còn phụ thuộc.
-7. Revoke certificate cũ nếu có compromise hoặc policy yêu cầu.
-8. Hủy private key cũ và các bản sao khi không còn nhu cầu lưu giữ.
+1. Generate a new key pair.
+2. Request the CA to issue a new certificate.
+3. Create a new `PrivateKeyEntry` with an appropriate alias/version.
+4. Verify the certificate chain and matching private key.
+5. Roll out gradually to the new entry and verify all endpoints.
+6. Retire the old entry once no dependencies remain.
+7. Revoke the old certificate if compromised or required by policy.
+8. Destroy the old private key and copies when retention is no longer needed.
 
-Không xóa alias cũ ngay sau khi tạo alias mới. Các instance, client pinning hoặc quy trình giải mã lịch sử có thể còn phụ thuộc. Ngược lại, giữ private key cũ không giới hạn thời gian làm tăng bề mặt tấn công.
+Do not delete the old alias immediately after creating a new alias. Existing instances, pinned clients, or historical decryption workflows may still depend on it. Conversely, retaining old private keys indefinitely expands the attack surface.
 
-## 14. Các lỗi thường gặp
+## 14. Common mistakes
 
-- **Alias không tồn tại:** ứng dụng tham chiếu sai tên hoặc file keystore không đúng phiên bản.
-- **Entry không phải PrivateKeyEntry:** alias trỏ tới TrustedCertificateEntry hoặc loại khác, nên không thể lấy private key.
-- **Certificate không khớp private key:** certificate reply được import cho sai key pair hoặc nhầm alias.
-- **Chain thiếu intermediate:** peer không thể xây dựng đường dẫn chứng thư tới trust anchor.
-- **Sai mật khẩu hoặc provider:** keystore không load được hoặc entry không mở được.
-- **Nhầm store password và entry password:** ứng dụng hoạt động với provider này nhưng lỗi khi chuyển định dạng/provider.
-- **Dùng trust store làm identity keystore:** ứng dụng không có private key để chứng minh danh tính.
-- **Chọn alias không xác định:** ứng dụng có thể lấy nhầm certificate khi có nhiều entry.
-- **Hard-code mật khẩu:** bí mật bị lộ qua source code, artifact hoặc log.
-- **Cho rằng HSM ngăn mọi lạm dụng:** ứng dụng vẫn có thể gọi thao tác ký nếu principal bị chiếm quyền.
-- **Sao chép keystore không kiểm soát:** tạo thêm nhiều bản private key ngoài inventory.
-- **Xóa entry nhưng bỏ quên backup:** private key vẫn có thể được phục hồi từ bản sao.
+- **Alias does not exist:** the application references the wrong name or the wrong keystore file version.
+- **Entry is not a PrivateKeyEntry:** the alias points to a `TrustedCertificateEntry` or another type, so the private key cannot be retrieved.
+- **Certificate does not match private key:** a certificate reply was imported for the wrong key pair or wrong alias.
+- **Chain missing intermediate:** peers cannot build a certificate path to the trust anchor.
+- **Wrong password or provider:** the keystore fails to load or the entry fails to open.
+- **Confusing store password and entry password:** the application works with one provider but fails when switching formats/providers.
+- **Using a trust store as an identity keystore:** the application lacks a private key to prove identity.
+- **Non-deterministic alias selection:** the application may pick the wrong certificate when multiple entries exist.
+- **Hardcoding passwords:** secrets are exposed via source code, artifacts, or logs.
+- **Assuming an HSM prevents all misuse:** an application can still invoke signing operations if its principal is compromised.
+- **Uncontrolled keystore copying:** creates extra private key copies outside inventory.
+- **Deleting an entry while forgetting backups:** the private key can still be recovered from copies.
 
-## 15. Checklist vận hành PrivateKeyEntry
+## 15. PrivateKeyEntry operational checklist
 
-- [ ] Alias được đặt tên rõ ràng và được quản lý trong inventory.
-- [ ] Entry được xác nhận đúng loại PrivateKeyEntry.
-- [ ] Private key và public key trong leaf certificate là một cặp tương ứng.
-- [ ] Certificate chain đúng thứ tự và có đủ intermediate cần thiết.
-- [ ] Subject/SAN, EKU, Key Usage, validity và issuer phù hợp mục đích.
-- [ ] Định dạng và provider được chọn rõ ràng, có kiểm thử tương thích.
-- [ ] Store password và entry protection được quản lý an toàn, không hard-code.
-- [ ] Quyền đọc keystore và quyền sử dụng private key được giới hạn.
-- [ ] HSM/KMS được cấu hình đúng nếu private key không exportable.
-- [ ] TLS KeyManager hoặc signing service chọn đúng alias.
-- [ ] Backup, restore, rotation và destruction có quy trình cùng người chịu trách nhiệm.
-- [ ] Audit log không chứa private key hoặc mật khẩu.
-- [ ] Đã kiểm thử lỗi sai alias, sai password, chain thiếu và certificate không khớp.
+- [ ] Alias is clearly named and tracked in inventory.
+- [ ] Entry is confirmed to be of type `PrivateKeyEntry`.
+- [ ] Private key and public key in the leaf certificate form a matching pair.
+- [ ] Certificate chain is in proper order and contains all necessary intermediates.
+- [ ] Subject/SAN, EKU, Key Usage, validity, and issuer match the intended purpose.
+- [ ] Format and provider are explicitly chosen and compatibility-tested.
+- [ ] Store password and entry protection are securely managed, never hardcoded.
+- [ ] Keystore read permissions and private-key usage permissions are restricted.
+- [ ] HSM/KMS is properly configured if the private key is non-exportable.
+- [ ] TLS `KeyManager` or signing service selects the right alias.
+- [ ] Backup, restore, rotation, and destruction have defined procedures and owners.
+- [ ] Audit logs contain no private keys or passwords.
+- [ ] Failure scenarios—wrong alias, wrong password, missing chain, and mismatched certificate—have been tested.
 
-PrivateKeyEntry là cầu nối giữa private key và danh tính công khai được xác nhận bằng certificate chain trong Java KeyStore. Khi ứng dụng quản lý đúng alias, loại entry, thứ tự chain, cơ chế bảo vệ và provider, nó có thể dùng private key đúng mục đích mà vẫn duy trì khả năng xác minh danh tính. Vòng đời của entry cần gắn với vòng đời của key pair và certificate: tạo, cấp, triển khai, sử dụng, backup nếu được phép, rotation, retirement và destruction phải có kiểm soát cùng bằng chứng.
+`PrivateKeyEntry` is the bridge between a private key and a public identity certified by a certificate chain in Java KeyStore. When applications properly manage aliases, entry types, chain order, protection mechanisms, and providers, they can use private keys for their intended purposes while maintaining identity verifiability. An entry's lifecycle must be tied to the key pair and certificate lifecycle: generation, issuance, deployment, usage, permitted backup, rotation, retirement, and destruction must be controlled with evidence.

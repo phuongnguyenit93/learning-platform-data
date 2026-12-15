@@ -1,174 +1,174 @@
-# Service account rotation
+# Service Account Rotation
 
-## 1. Rotation thay credential, không mặc nhiên thay danh tính
+## 1. Rotation Replaces Credentials, Not Automatically Identity
 
-Một service account là danh tính được phần mềm sử dụng để truy cập tài nguyên. Danh tính này có thể tồn tại qua nhiều phiên bản ứng dụng, còn bằng chứng dùng để xác thực nó cần được thay theo vòng đời phù hợp.
+A service account is an identity used by software to access resources. This identity may persist across many application versions, while the proof used to authenticate it must be replaced on an appropriate lifecycle.
 
-**Service account rotation** trong vận hành thường chỉ việc thay credential của tài khoản dịch vụ, chuyển các workload sang credential mới và loại bỏ khả năng sử dụng credential cũ. Credential có thể là mật khẩu, client secret, khóa API, khóa riêng gắn với chứng thư hoặc một loại khóa xác thực khác.
+**Service account rotation** in operations typically refers to replacing a service account's credential, migrating workloads to the new credential, and eliminating usability of the old credential. A credential may be a password, client secret, API key, private key paired with a certificate, or another authentication key.
 
-Ví dụ, dịch vụ Java `invoice-worker` dùng một secret để xác thực trước khi nhận token truy cập API. Rotation thành công không chỉ là tạo secret mới. Các instance phải thực sự sử dụng secret mới, secret cũ phải bị vô hiệu hóa tại bên xác thực và những token đã cấp bằng secret cũ phải được xử lý theo cơ chế của hệ thống.
+For example, the Java service `invoice-worker` uses a secret to authenticate before obtaining an API access token. Successful rotation is not merely creating a new secret. Instances must actually use the new secret, the old secret must be disabled at the authenticator, and tokens already issued using the old secret must be handled according to the system's mechanics.
 
-Thông thường principal, mục đích nghiệp vụ và quyền của tài khoản được giữ ổn định trong lần rotation. Tạo một service account khác rồi chuyển quyền sang đó là **di chuyển danh tính**. Cách này đôi khi cần thiết, nhưng có thêm tác động đến role binding, trust, audit và các tham chiếu theo principal; không nên xem nó giống hệt thay một credential.
+Normally, the principal, business purpose, and account permissions remain stable during rotation. Creating another service account and migrating permissions to it is **identity migration**. This is sometimes necessary, yet carries extra impact on role bindings, trust, auditing, and principal references; it should not be treated as identical to replacing a credential.
 
-## 2. Phân biệt rotation, refresh, expiration và revocation
+## 2. Distinguishing Rotation, Refresh, Expiration, and Revocation
 
-| Khái niệm | Điều xảy ra | Điều không tự được bảo đảm |
+| Concept | What happens | What is not automatically guaranteed |
 |---|---|---|
-| Rotation | Thay credential đang sử dụng bằng credential mới | Credential cũ đã bị thu hồi hoặc mọi consumer đã chuyển xong |
-| Refresh hoặc cấp mới ngắn hạn | Nhận token hay credential mới để tiếp tục hoạt động | Credential gốc dùng để cấp mới đã được thay |
-| Expiration | Credential hết thời hạn hiệu lực | Credential bị lộ sẽ mất tác dụng trước thời điểm hết hạn |
-| Revocation | Bên có thẩm quyền vô hiệu hóa credential hoặc khả năng sử dụng nó | Mọi token dẫn xuất và phiên đang mở đều lập tức kết thúc |
-| Permission review | Đánh giá, điều chỉnh quyền của principal | Credential đã được thay hoặc bản sao credential cũ đã bị xóa |
+| Rotation | Replaces the active credential with a new one | That the old credential is revoked or all consumers have finished switching |
+| Refresh or short-lived re-issuance | Obtains a new token or short-lived credential to continue operating | That the underlying credential used to mint it was rotated |
+| Expiration | Credential reaches the end of its validity period | That a leaked credential loses effectiveness before expiration |
+| Revocation | An authorized party disables a credential or its usability | That all derived tokens and open sessions immediately terminate |
+| Permission review | Evaluates and adjusts a principal's permissions | That credentials were rotated or old credential copies deleted |
 
-Nếu ứng dụng lấy access token mới mỗi lần token cũ gần hết hạn nhưng luôn dùng cùng một client secret trong nhiều năm, đó chưa phải rotation của client secret. Ngược lại, thay secret không tự giảm quyền dư thừa của service account.
+If an application obtains a new access token whenever the old token nears expiration while using the exact same client secret for years, that is not rotation of the client secret. Conversely, rotating a secret does not automatically reduce excessive permissions of the service account.
 
-Một lần rotation đầy đủ phải giải quyết được ba câu hỏi:
+A complete rotation must answer three questions:
 
-1. Credential mới đã được bên xác thực chấp nhận và workload sử dụng chưa?
-2. Credential cũ còn được bên xác thực chấp nhận ở đâu không?
-3. Token, chứng thư hoặc phiên đã tồn tại trước thời điểm thu hồi còn khả năng truy cập nào?
+1. Is the new credential accepted by the authenticator and actively used by the workloads?
+2. Is the old credential still accepted anywhere by the authenticator?
+3. What access capability remains for tokens, certificates, or sessions that existed prior to revocation?
 
-## 3. Vì sao cần rotation?
+## 3. Why Rotate?
 
-Credential có thể bị sao chép vào cấu hình cũ, công cụ hỗ trợ, bản sao lưu hoặc môi trường không còn được kiểm soát như trước. Rotation giúp giới hạn thời gian một credential cụ thể được duy trì và tạo cơ hội kiểm tra lại cách phân phối, sử dụng và thu hồi nó.
+Credentials can be copied into legacy configurations, support tools, backups, or environments no longer controlled as before. Rotation limits how long a given credential remains valid and provides an opportunity to re-verify how it is distributed, used, and revoked.
 
-Rotation cũng là một năng lực ứng phó sự cố. Nếu chỉ biết tạo secret mà chưa từng thực hiện chuyển đổi và thu hồi, khi secret bị lộ nhóm vận hành có thể phải chọn giữa để truy cập nguy hiểm tiếp diễn và làm ứng dụng ngừng hoạt động đột ngột.
+Rotation is also an incident response capability. If a team only knows how to create secrets without ever having executed cutover and revocation, when a secret leaks the operations team may have to choose between letting dangerous access continue or causing an abrupt application outage.
 
-Tần suất rotation cần dựa trên loại credential, mức nhạy cảm, khả năng tự động hóa và yêu cầu thực tế. Không có một chu kỳ duy nhất phù hợp cho mọi mật khẩu, chứng thư và token. Credential bị nghi lộ phải được xử lý theo sự cố, không chờ đến lịch thay định kỳ.
+Rotation cadence should be based on credential type, sensitivity, automation capability, and practical requirements. There is no single schedule suited for all passwords, certificates, and tokens. A credential suspected of compromise must be handled as an incident rather than waiting for a scheduled rotation.
 
-Rotation không thay thế least privilege. Một credential mới có toàn quyền vẫn gây thiệt hại lớn nếu bị chiếm. Nó cũng không loại bỏ rủi ro khi kẻ tấn công còn kiểm soát workload hoặc quyền đọc kho secret: họ có thể lấy credential mới ngay sau khi thay.
+Rotation does not replace least privilege. A new credential with full admin rights still causes major damage if stolen. Nor does it eliminate risk if an attacker still controls the workload or secret-store read permissions: they can grab the new credential right after rotation.
 
-## 4. Kiểm kê trước khi thay
+## 4. Inventorying Before Rotation
 
-Đối tượng cần kiểm kê là toàn bộ đường sử dụng credential, không chỉ deployment đang nhìn thấy trong production.
+The scope of inventory is every path using the credential, not just the visible production deployment.
 
-| Thành phần | Điều cần biết trước rotation |
+| Component | What to know before rotation |
 |---|---|
-| Principal và môi trường | Đúng tài khoản nào, môi trường nào, owner nào chịu trách nhiệm? |
-| Bên xác thực | Hệ thống nào kiểm tra mật khẩu, secret, khóa hoặc chứng thư? |
-| Loại credential | Có thời hạn không, có hỗ trợ nhiều credential đồng thời không? |
-| Consumer | Replica, batch job, pipeline, agent và công cụ nào đang dùng credential? |
-| Nơi phân phối | Secret store, cấu hình triển khai, volume, biến môi trường hoặc cơ chế cấp tự động nào? |
-| Cách nạp cấu hình | Ứng dụng nạp khi khởi động, theo sự kiện hay định kỳ; có cache không? |
-| Credential dẫn xuất | Secret này có được dùng để lấy token, mở phiên hoặc nhận credential khác không? |
-| Điểm thu hồi | Vô hiệu hóa ở đâu, hiệu lực lan truyền và cache ảnh hưởng thế nào? |
-| Tự động hóa | IaC, GitOps, rollback deployment hoặc restore có thể đưa bản cũ trở lại không? |
+| Principal and environment | Which exact account, which environment, and which owner is accountable? |
+| Authenticator | Which system validates the password, secret, key, or certificate? |
+| Credential type | Does it have an expiration, and are multiple simultaneous credentials supported? |
+| Consumers | Which replicas, batch jobs, pipelines, agents, and tools use the credential? |
+| Distribution path | Which secret store, deployment config, volume, env var, or auto-issuance mechanism is used? |
+| Config loading behavior | Does the app load at startup, on events, or periodically; is there caching? |
+| Derived credentials | Is this secret used to obtain tokens, open sessions, or receive other credentials? |
+| Revocation point | Where is it disabled, and how do propagation latency and caches affect it? |
+| Automation | Could IaC, GitOps, deployment rollbacks, or restores reintroduce the old version? |
 
-Job cuối tháng, môi trường dự phòng và pipeline bảo trì rất dễ bị bỏ sót vì không tạo lưu lượng thường xuyên. Không thể kết luận chúng đã chuyển chỉ vì trong giờ quan sát không thấy sử dụng credential cũ.
+Month-end jobs, standby environments, and maintenance pipelines are easily overlooked because they do not generate steady traffic. You cannot conclude they have switched merely because no old-credential traffic appears during a brief observation window.
 
-Mỗi credential nên có một ID hoặc version để theo dõi mà không lộ giá trị bí mật. Tuy nhiên, version trong kho secret và ID credential ở bên xác thực có thể là hai định danh khác nhau. Hồ sơ rotation cần thể hiện quan hệ giữa chúng, thay vì mặc định hai hệ thống dùng cùng số phiên bản.
+Each credential should have an ID or version to track without exposing the secret value. However, the version in a secret store and the credential ID at the authenticator may be two distinct identifiers. The rotation record must capture the mapping between them rather than assuming both systems share the same version number.
 
-## 5. Chọn chiến lược theo khả năng của hệ thống
+## 5. Choosing a Strategy Based on System Capabilities
 
-### 5.1. Cho phép hai credential cùng hoạt động trong thời gian chuyển đổi
+### 5.1. Allowing two credentials active during transition
 
-Nếu bên xác thực hỗ trợ nhiều credential cho cùng principal, có thể tạo credential mới trước khi vô hiệu hóa credential cũ. Khoảng thời gian cả hai được chấp nhận giúp triển khai dần và kiểm chứng mà không buộc mọi instance đổi cùng một thời điểm.
+If the authenticator supports multiple credentials for the same principal, you can create the new credential before disabling the old one. An overlap window where both are accepted enables gradual rollout and verification without forcing every instance to switch simultaneously.
 
 ```mermaid
 flowchart LR
-    A[Credential A đang dùng] --> B[Tạo B và phân phối có kiểm soát]
-    B --> C[Consumer chuyển sang B]
-    C --> D[Xác nhận không còn phụ thuộc A]
-    D --> E[Vô hiệu hóa A tại bên xác thực]
-    E --> F[Kiểm chứng và dọn bản sao A]
+    A[Credential A in use] --> B[Create B and distribute under control]
+    B --> C[Consumers switch to B]
+    C --> D[Confirm no remaining dependency on A]
+    D --> E[Disable A at authenticator]
+    E --> F[Verify and clean up copies of A]
 ```
 
-Khoảng chồng lấp phải có thời hạn và owner. Nếu tạo B nhưng giữ A mãi, số credential hợp lệ tăng lên và mục tiêu rotation chưa đạt.
+The overlap window must have a deadline and an owner. If you create B and keep A forever, the number of valid credentials grows and the goal of rotation is missed.
 
-Hai credential cùng principal thường chịu cùng tập quyền của principal đó, trừ khi nền tảng có cơ chế ràng buộc riêng. Không nên gán quyền rộng hơn cho B chỉ để vượt qua lỗi khi chuyển đổi.
+Two credentials for the same principal typically share the same permission set of that principal, unless the platform has separate constraint mechanisms. Do not grant broader permissions to B just to bypass errors during cutover.
 
-### 5.2. Chỉ có một credential hoạt động
+### 5.2. Only one active credential supported
 
-Một số hệ thống thay mật khẩu là làm credential cũ mất hiệu lực ngay đối với lần xác thực tiếp theo. Khi đó cần phối hợp thời điểm cập nhật bên xác thực với cập nhật consumer, có thể phải dùng cửa sổ bảo trì hoặc một cơ chế chuyển đổi do nền tảng hỗ trợ.
+Some systems immediately invalidate the old password for subsequent authentications upon password change. In that case, updating the authenticator and updating consumers must be coordinated, possibly requiring a maintenance window or a platform-supported transition mechanism.
 
-Chỉ triển khai ứng dụng theo kiểu rolling không tự tạo ra rotation không gián đoạn. Các instance còn dùng A có thể thất bại sau khi mật khẩu đổi sang B; các instance nạp B trước khi bên xác thực chấp nhận B cũng có thể thất bại.
+Simply rolling out application pods does not automatically provide zero-downtime rotation. Instances still holding A may fail once the password switches to B; instances loading B before the authenticator accepts B may also fail.
 
-Nếu phải dùng một principal thay thế để có thời gian chồng lấp, cần quản lý nó như một lần di chuyển danh tính: kiểm tra quyền tương đương cần thiết, ánh xạ audit, consumer và việc thu hồi principal cũ.
+If an alternate principal must be used to gain an overlap window, manage it as an identity migration: check required equivalent permissions, audit mapping, consumers, and retirement of the old principal.
 
-### 5.3. Credential ngắn hạn được cấp tự động
+### 5.3. Automatically issued short-lived credentials
 
-Với cơ chế cấp token hoặc credential ngắn hạn, ứng dụng thường cần một credential provider có khả năng lấy mới trước khi credential hiện tại hết hiệu lực. Trách nhiệm rotation được chia giữa nền tảng và ứng dụng theo cơ chế triển khai.
+With short-lived tokens or credentials, applications typically need a credential provider capable of renewing before the current credential expires. Rotation responsibility is shared between the platform and the application per the deployment model.
 
-Nhóm vận hành vẫn cần biết bên nào quản lý bootstrap credential, trust và quyền nhận credential. Việc token tự đổi không chứng minh một secret dài hạn nằm phía dưới đã được thay, và không chứng minh workload không còn đường nhận credential sau khi bị thu hồi.
+Operators still need to know who manages bootstrap credentials, trust, and credential-issuance permissions. Automatic token renewal does not prove an underlying long-lived secret was rotated, nor does it prove a workload lost its path to obtain credentials after revocation.
 
-## 6. Quy trình rotation có kiểm soát
+## 6. Controlled Rotation Workflow
 
-### Bước 1: Xác định điều kiện bắt đầu và hoàn tất
+### Step 1: Define entry and completion criteria
 
-Ghi rõ principal, môi trường, credential A, phạm vi consumer, người chịu trách nhiệm, chiến lược chuyển đổi và thời điểm phải vô hiệu hóa A. Xác định trước điều kiện dừng khi phát hiện lỗi, đồng thời phân biệt rotation định kỳ với rotation do nghi ngờ bị lộ.
+Specify the principal, environment, credential A, consumer scope, accountable party, cutover strategy, and deadline for disabling A. Define rollback/stop conditions beforehand upon error, and distinguish routine rotation from suspected-compromise rotation.
 
-Điều kiện hoàn tất nên yêu cầu B hoạt động, A không còn được chấp nhận theo phạm vi đã xác định, consumer đã chuyển và ảnh hưởng đến token hoặc phiên cũ đã được xử lý. “Secret store có version mới” chưa đủ.
+Completion criteria should require that B works, A is no longer accepted within the defined scope, consumers have switched, and the impact of old tokens or sessions has been addressed. "Secret store has a new version" is insufficient.
 
-### Bước 2: Tạo credential B ở đúng bên có thẩm quyền
+### Step 2: Create credential B at the authoritative party
 
-Credential mới phải được cấp hoặc đăng ký theo cơ chế mà hệ thống đích thực sự xác thực. Tạo một chuỗi ngẫu nhiên rồi ghi nó vào kho secret không làm bên xác thực tự chấp nhận chuỗi đó.
+The new credential must be issued or registered through the mechanism the target system actually authenticates against. Generating a random string and writing it to a secret store does not make the authenticator accept that string.
 
-Chỉ thành phần có quyền quản lý credential phù hợp mới được tạo, kích hoạt hoặc thu hồi B. Quyền thay credential của một service account nhạy cảm có thể cho phép bên giữ quyền đó hành động dưới danh tính dịch vụ; vì vậy đây là quyền quản trị cần bảo vệ và audit.
+Only components with appropriate credential-management permissions should create, activate, or revoke B. Permission to rotate credentials of a sensitive service account may allow the holder to act under that service identity; hence it is an administrative privilege requiring protection and auditing.
 
-Không thay principal, role và hàng loạt cấu hình không liên quan trong cùng một thao tác chỉ để rotation. Phạm vi thay đổi rõ ràng giúp xác định nguyên nhân nếu ứng dụng gặp lỗi.
+Do not alter the principal, roles, and unrelated configuration in the same change just to perform rotation. A clean change scope helps pinpoint root cause if the application fails.
 
-### Bước 3: Phân phối B mà không lộ giá trị
+### Step 3: Distribute B without exposing its value
 
-Lưu B qua cơ chế secret đã chọn và chỉ cho consumer hợp lệ đọc. Dùng ID hoặc version để triển khai, theo dõi và đối chiếu. Không đưa giá trị B vào log, ticket, ảnh chụp màn hình hoặc tham số có thể bị ghi lại ngoài ý muốn.
+Store B via the chosen secret mechanism and grant read access only to legitimate consumers. Use IDs or versions for deployment, tracking, and reconciliation. Never place B's value into logs, tickets, screenshots, or arguments that could be inadvertently recorded.
 
-Việc cập nhật một secret alias như `current` không bảo đảm tất cả ứng dụng đã nạp bản mới. Cần kiểm tra cơ chế phân phối thực tế: file được cập nhật có thể chưa được tiến trình đọc lại, biến môi trường thường không tự đổi trong tiến trình đang chạy, và cache trong SDK có vòng đời riêng.
+Updating a secret alias like `current` does not guarantee all applications have loaded the new version. Verify actual delivery mechanisms: updated files may not be re-read by running processes, environment variables generally do not change inside running processes, and SDK caches have their own lifecycles.
 
-### Bước 4: Chuyển một nhóm consumer đại diện sang B
+### Step 4: Migrate a representative consumer group to B
 
-Thử trên một instance hoặc một execution phù hợp với kế hoạch triển khai. Kiểm tra việc lấy token hoặc mở kết nối mới, sau đó kiểm tra thao tác nghiệp vụ có quyền tối thiểu cần thiết.
+Test on one instance or an appropriate execution per the rollout plan. Verify obtaining tokens or opening new connections, then verify business operations with the minimum required permissions.
 
-Kiểm tra phải chứng minh B thực sự được dùng. Nếu SDK tự fallback sang A, một yêu cầu thành công chưa chứng minh chuyển đổi thành công. Ưu tiên bằng chứng từ credential ID, audit của bên xác thực hoặc một luồng kiểm tra được cô lập khỏi credential cũ.
+Verification must prove B is actually being used. If an SDK silently falls back to A, a successful request does not prove cutover succeeded. Prefer evidence from credential IDs, authenticator audits, or a test path isolated from the old credential.
 
-Phân biệt lỗi xác thực, lỗi phân quyền và lỗi mạng. Không tăng quyền của service account để xử lý một lỗi chưa được xác định nguyên nhân.
+Distinguish authentication errors, authorization errors, and network errors. Never expand the service account's permissions to work around an undiagnosed error.
 
-### Bước 5: Chuyển toàn bộ consumer và xử lý cache
+### Step 5: Migrate all remaining consumers and handle caches
 
-Mở rộng triển khai đến các replica, region, lịch chạy và môi trường dự phòng thuộc phạm vi. Kiểm tra cả cấu hình dùng cho lần khởi động sau và bản mẫu deployment có thể được rollback.
+Extend rollout to remaining replicas, regions, scheduled jobs, and standby environments in scope. Check both startup configuration and deployment templates that could be rolled back.
 
-Với connection pool, cần biết việc cập nhật credential áp dụng cho kết nối mới hay cả kết nối hiện hữu. Một kết nối database đã xác thực có thể tiếp tục tồn tại sau khi mật khẩu thay đổi, tùy hệ thống. Kiểm tra một truy vấn trên kết nối cũ không chứng minh ứng dụng mở được kết nối mới bằng B.
+For connection pools, determine whether credential updates apply only to new connections or also existing ones. An already-authenticated database connection may persist after a password change depending on the system. Testing a query on an existing connection does not prove the application can open a new connection using B.
 
-Nếu cần tạo lại pool hoặc phiên để kiểm chứng, phải thực hiện theo kế hoạch phù hợp với tải và khả năng chịu lỗi của ứng dụng. Không làm mới đồng loạt mọi kết nối chỉ để tiện quan sát khi điều đó có thể gây gián đoạn.
+If pools or sessions must be recycled to verify, execute according to a plan suited to application load and fault tolerance. Do not flush all connections simultaneously just for observability convenience if that risks outage.
 
-### Bước 6: Vô hiệu hóa A tại bên xác thực
+### Step 6: Disable A at the authenticator
 
-Sau khi xác nhận các consumer hợp lệ đã chuyển theo kế hoạch, vô hiệu hóa hoặc thu hồi A ở hệ thống có thẩm quyền. Xóa version A khỏi kho secret chỉ loại bỏ một nơi lưu bản sao; nó không tự vô hiệu hóa bản đã được sao chép ra ngoài.
+After confirming legitimate consumers have migrated as planned, disable or revoke A at the authoritative system. Deleting version A from the secret store only removes one copy location; it does not disable copies exported elsewhere.
 
-Xác minh trạng thái sau thay đổi và khả năng A còn được chấp nhận ở các điểm liên quan. Xét đến thời gian lan truyền, cache và các kênh xác thực khác được kiểm kê. Không chờ hết hạn tự nhiên nếu đang xử lý credential bị lộ và hệ thống có cách chặn sớm phù hợp.
+Verify post-change state and whether A remains accepted at any relevant endpoint. Account for propagation latency, caches, and other inventoried authentication paths. Do not wait for natural expiration if handling a compromised credential and the system supports early blocking.
 
-### Bước 7: Kiểm chứng, dọn bản sao và kết thúc
+### Step 7: Verify, clean up copies, and close
 
-Xác nhận B tiếp tục hoạt động và những lần sử dụng A bị từ chối vì lý do xác thực hoặc chính sách mong đợi. Thử nghiệm âm tính phải nằm trong phạm vi được phép và không tạo tác động nghiệp vụ.
+Confirm B continues operating and attempts using A are rejected with the expected authentication or policy error. Negative testing must stay within approved scope and cause no business impact.
 
-Dọn các bản sao A trong cấu hình, secret version và tài liệu vận hành theo chính sách lưu giữ. Nếu A từng xuất hiện trong log, artifact hoặc repository, xử lý các nơi đó theo quy trình tương ứng; việc thu hồi tại nguồn vẫn là bước quyết định để ngăn bản sao tiếp tục được sử dụng.
+Clean up copies of A in configurations, secret versions, and operational docs per retention policy. If A ever appeared in logs, artifacts, or repositories, handle those locations per corresponding procedures; revocation at the source remains the decisive step to stop copies from working.
 
-Lưu bằng chứng bằng principal ID, credential ID, version, dấu thời gian, mã triển khai và kết quả kiểm chứng. Không cần giữ giá trị secret cũ trong báo cáo để chứng minh đã thay nó.
+Retain evidence using principal ID, credential ID, version, timestamps, deployment IDs, and verification results. There is no need to retain the old secret value in reports to prove it was replaced.
 
-## 7. Credential cũ bị thu hồi, token cũ có mất hiệu lực không?
+## 7. When the Old Credential Is Revoked, Do Old Tokens Lose Validity?
 
-Câu trả lời phụ thuộc cơ chế xác thực. Hãy xét một client secret được dùng để lấy access token:
+The answer depends on the authentication mechanism. Consider a client secret used to fetch an access token:
 
 ```text
-Client secret A -> Bên cấp token -> Access token T -> API tài nguyên
+Client secret A -> Token issuer -> Access token T -> Resource API
 ```
 
-Thu hồi A có thể chặn lần lấy token mới bằng A. Nhưng token T đã được cấp có thể vẫn hợp lệ đến khi hết hạn nếu API chỉ kiểm tra chữ ký, thời hạn và những ràng buộc trong token, không kiểm tra trạng thái thu hồi liên quan.
+Revoking A may block new token requests using A. However, an already-issued token T may remain valid until expiration if the API only verifies signatures, expiration, and embedded constraints without checking related revocation state.
 
-Vì vậy cần phân biệt hai thời điểm:
+Therefore, distinguish two timestamps:
 
-- Thời điểm A không còn dùng được để xác thực hoặc lấy credential mới.
-- Thời điểm mọi khả năng truy cập dẫn xuất từ A đã bị chặn hoặc hết hiệu lực có kiểm chứng.
+- The time when A can no longer authenticate or obtain new credentials.
+- The time when all derived access from A is verifiably blocked or expired.
 
-Không mặc định hai thời điểm này trùng nhau. Có thể phải thu hồi phiên, dùng cơ chế vô hiệu hóa token mà hệ thống hỗ trợ hoặc áp dụng chặn tại tài nguyên đích. Thời hạn token thực tế, sai lệch đồng hồ cho phép, cache và độ trễ áp dụng chính sách đều có thể ảnh hưởng việc xác nhận.
+Do not assume these two times coincide. You may need to revoke sessions, use system-supported token invalidation mechanisms, or apply blocks at the target resource. Actual token lifetime, allowed clock skew, caches, and policy propagation delay can all affect verification.
 
-Với chứng thư, rotation có thể bao gồm cấp chứng thư mới cùng khóa riêng mới theo yêu cầu. Cần phân biệt thay credential của workload với xoay khóa ký của bên cấp chứng thư hoặc của một identity provider dùng chung. Thay khóa ký dùng chung có phạm vi ảnh hưởng rộng hơn và không nên được dùng tùy tiện để xử lý một service account.
+For certificates, rotation may include issuing a new certificate with a new private key as required. Distinguish rotating a workload's credential from rotating the signing key of a certificate authority or a shared identity provider. Rotating a shared signing key has a much broader blast radius and should not be done casually to address one service account.
 
-Việc có cơ chế thu hồi chứng thư cũng chưa chứng minh mọi bên nhận đang thực thi kiểm tra thu hồi. Phải xác minh cách hệ thống đích chấp nhận danh tính, kể cả các kết nối mTLS đã tồn tại.
+Having a certificate revocation mechanism also does not prove every receiver enforces revocation checks. You must verify how the target system accepts identities, including existing mTLS connections.
 
-## 8. Ví dụ rotation cho một ứng dụng Java có nhiều instance
+## 8. Rotation Example for a Multi-Instance Java Application
 
-Giả sử `invoice-worker-prod` có ba instance thường trực, một batch job cuối tháng và một cấu hình DR. Bên xác thực hỗ trợ hai client secret hoạt động đồng thời. Ứng dụng dùng secret để lấy token gọi API hóa đơn.
+Suppose `invoice-worker-prod` has three always-on instances, one month-end batch job, and one DR configuration. The authenticator supports two active client secrets simultaneously. The application uses the secret to acquire tokens for the invoice API.
 
-Một kế hoạch có thể được biểu diễn như sau. Đây là mô hình vận hành minh họa, không phải schema hay API của một nhà cung cấp:
+A plan can be represented as follows. This is an illustrative operational model, not a provider schema or API:
 
 ```yaml
 principal: invoice-worker-prod
@@ -185,69 +185,69 @@ completion:
   derived_access_handled: required
 ```
 
-Nhóm vận hành tạo B, lưu vào secret store rồi chuyển một instance để kiểm tra. Audit ở bên cấp token xác nhận yêu cầu dùng B. Sau đó nhóm triển khai đến hai instance còn lại, cập nhật mẫu batch job và cấu hình DR.
+The operations team creates B, stores it in the secret store, and switches one instance to test. Audits at the token issuer confirm requests use B. The team then deploys to the remaining two instances, updates the batch job template, and updates the DR config.
 
-Chỉ nhìn thấy ba instance thường trực khỏe mạnh là chưa đủ. Nhóm cần kiểm tra đường lấy credential của batch job và cấu hình sẽ được dùng khi DR khởi động. Có thể thực hiện kiểm tra có kiểm soát phù hợp, không cần chạy toàn bộ nghiệp vụ cuối tháng chỉ để xác minh secret.
+Observing three healthy always-on instances is not enough. The team must check the batch job's credential path and the configuration used when DR starts. Controlled verification can be run without needing to execute full month-end business logic just to validate a secret.
 
-Khi mọi consumer đã chuyển, nhóm vô hiệu hóa A. B tiếp tục lấy token thành công; yêu cầu mới bằng A bị từ chối. Các access token cũ được đánh giá riêng theo chính sách token và cơ chế thu hồi của hệ thống.
+Once all consumers have switched, the team disables A. B continues obtaining tokens successfully; new requests with A are denied. Old access tokens are evaluated separately per the system's token policy and revocation mechanisms.
 
-Hồ sơ rotation ghi ID A và B, version phân phối tương ứng, consumer đã chuyển, thời điểm vô hiệu hóa A và kết quả kiểm chứng. Hồ sơ không chứa giá trị của hai secret.
+The rotation record logs IDs A and B, corresponding distribution versions, migrated consumers, A's disable timestamp, and verification outcomes. The record contains neither secret value.
 
-### Tránh giữ một credential snapshot trong ứng dụng
+### Avoiding holding a credential snapshot in the application
 
-Ứng dụng dùng credential tự làm mới cần phân biệt provider với giá trị credential lấy ra tại một thời điểm:
+Applications using self-refreshing credentials must distinguish the provider from a point-in-time credential value:
 
 ```text
-Sai về mặt thiết kế khi credential có thời hạn:
-    lúc khởi động: token = provider.getToken()
-    mọi yêu cầu về sau: luôn dùng biến token ban đầu
+Design error when credentials expire:
+    at startup: token = provider.getToken()
+    all subsequent requests: always reuse initial token variable
 
-Thiết kế phù hợp hơn:
-    cấu hình client sử dụng credential provider có khả năng refresh
-    provider trả credential còn hiệu lực theo cơ chế của nó
-    theo dõi lỗi refresh và thời hạn thay vì ghi giá trị token
+Better design:
+    configure client to use a refresh-capable credential provider
+    provider returns a valid credential per its mechanism
+    monitor refresh errors and expiration rather than logging token values
 ```
 
-Đây là giả mã về trách nhiệm, không phải hướng dẫn phải gọi bên cấp token cho mỗi request. SDK hoặc provider có thể cache và làm mới an toàn. Cần hiểu hợp đồng của client thực tế, tránh tự triển khai refresh theo cách gây bão yêu cầu hoặc để nhiều luồng đồng thời thay credential không nhất quán.
+This is pseudocode about responsibilities, not an instruction to call the token issuer on every request. An SDK or provider can safely cache and refresh. Understand the actual client contract to avoid implementing refresh in a way that causes request storms or inconsistent concurrent credential updates across threads.
 
-## 9. Rollback và rotation do lộ credential
+## 9. Rollback and Compromise-Driven Rotation
 
-### Rotation định kỳ chưa có dấu hiệu lộ
+### Routine rotation with no signs of compromise
 
-Trong thời gian chuyển đổi, nếu B gặp lỗi và A vẫn được cho phép theo kế hoạch, có thể tạm dừng rollout hoặc quay lại cấu hình trước đó trong giới hạn đã xác định. Phải ghi rõ trạng thái, consumer đã chuyển và thời hạn xử lý, tránh để cả hai credential tồn tại vô thời hạn.
+During transition, if B fails and A remains permitted per plan, you may pause rollout or revert to the prior configuration within defined bounds. Clearly record status, migrated consumers, and resolution deadlines to avoid leaving both credentials active indefinitely.
 
-Khi A đã bị thu hồi, một bản deployment cũ chứa A không còn là rollback khả dụng. Phải sửa cấu hình rollback để dùng credential hợp lệ hoặc cấp credential thay thế theo quy trình. Khả năng khôi phục phiên bản ứng dụng và khả năng khôi phục credential là hai vấn đề khác nhau.
+Once A is revoked, an old deployment containing A is no longer a viable rollback target. Rollback configuration must be updated to use a valid credential or issue a replacement credential per process. Application version rollback and credential recovery are separate concerns.
 
-### Credential bị nghi lộ
+### Credential suspected of compromise
 
-Không giữ A hoạt động chỉ để đạt chuyển đổi không gián đoạn nếu điều đó tiếp tục cho phép truy cập nguy hiểm. Cần ưu tiên containment theo mức rủi ro: chặn A, xử lý token hoặc phiên còn tồn tại và khôi phục dịch vụ bằng credential được phân phối qua môi trường đáng tin cậy.
+Do not keep A active just for zero-downtime transition if doing so permits continued dangerous access. Prioritize containment per risk level: block A, address remaining tokens or sessions, and restore service with credentials distributed through a trusted environment.
 
-Nếu kẻ tấn công còn quyền đọc secret store hoặc sửa workload, chỉ thay A bằng B có thể làm B bị lộ ngay. Cần xử lý đường xâm nhập và quyền liên quan, không coi rotation là toàn bộ quá trình ứng phó.
+If an attacker still holds secret-store read access or workload modification rights, simply swapping A for B may immediately expose B. Address the intrusion vector and related permissions rather than treating rotation as the entire incident response.
 
-Không bật lại credential đã xác định bị lộ để rollback. Nếu cần khôi phục, cấp credential khác và kiểm tra consumer, môi trường triển khai cùng quyền nhận credential.
+Never re-enable a credential confirmed as compromised in order to roll back. If recovery is needed, issue a different credential and inspect consumers, deployment environments, and credential-issuance permissions.
 
-## 10. Tự động hóa rotation cần điều phối được trạng thái
+## 10. Automating Rotation Requires State Coordination
 
-Một tác vụ rotation tự động nên biết đang ở giai đoạn nào: đã tạo B, đã phân phối, đã xác nhận consumer, đã vô hiệu hóa A hay đã hoàn tất kiểm chứng. Nếu job bị dừng giữa chừng, lần chạy lại phải xác định trạng thái thực tế trước khi làm tiếp.
+An automated rotation job should track which stage it is in: B created, distributed, consumers confirmed, A disabled, or verification complete. If the job aborts mid-way, a rerun must determine actual state before continuing.
 
-Đặc biệt cần tránh hai tác vụ rotation cùng thao tác trên một principal. Ví dụ, tác vụ thứ nhất đang chuyển consumer từ A sang B trong khi tác vụ thứ hai tạo C rồi vô hiệu hóa B vì cho rằng B đã cũ. Kết quả là consumer vừa chuyển xong lập tức thất bại.
+In particular, prevent two rotation jobs from operating on the same principal concurrently. For instance, job one migrates consumers from A to B while job two creates C and disables B thinking B is old. The result is consumers that just finished migrating immediately fail.
 
-Cơ chế khóa hoặc điều phối tương đương, định danh lần chạy, giới hạn retry và thao tác có thể chạy lại an toàn giúp giảm rủi ro này. Quyền của hệ thống rotation cũng nên giới hạn đến các principal cần quản lý, không mặc định có toàn quyền IAM.
+Locking or equivalent coordination mechanisms, run identifiers, bounded retries, and idempotent operations mitigate this risk. Permissions of the rotation system should also be scoped to the principals it manages, not granted full IAM admin by default.
 
-Tín hiệu theo dõi hữu ích gồm số lỗi xác thực theo credential ID nếu có, số lần lấy credential mới thất bại, consumer chưa chuyển, credential sắp hết hạn và credential cũ vẫn được sử dụng. Không thu thập giá trị credential để phục vụ dashboard.
+Useful monitoring signals include authentication errors by credential ID where available, failed new-credential fetches, unmigrated consumers, expiring credentials, and old credentials still in use. Do not collect raw credential values for dashboards.
 
-## 11. Các lỗi thường làm rotation chưa hoàn tất
+## 11. Mistakes That Commonly Leave Rotation Incomplete
 
-| Sai lầm | Hậu quả | Cách nhận diện hoặc khắc phục |
+| Mistake | Consequence | How to detect or fix |
 |---|---|---|
-| Chỉ tạo B rồi kết thúc ticket | A vẫn là đường truy cập hợp lệ | Yêu cầu bằng chứng vô hiệu hóa A tại bên xác thực |
-| Chỉ đổi secret version trong kho lưu trữ | Consumer chưa nạp B hoặc nguồn xác thực chưa chấp nhận B | Đối chiếu cả bên xác thực và từng cơ chế nạp cấu hình |
-| Thử thành công nhưng SDK dùng fallback | Tưởng đã chuyển trong khi vẫn phụ thuộc A | Kiểm chứng credential ID hoặc cô lập đường dùng B |
-| Chỉ kiểm tra kết nối cũ trong pool | Không biết kết nối mới có xác thực được không | Kiểm tra một lần xác thực hoặc kết nối mới có kiểm soát |
-| Bỏ quên job thưa và DR | Lỗi xuất hiện rất lâu sau rotation | Kiểm kê consumer và cập nhật cấu hình cho lần chạy tiếp theo |
-| Giữ A vô thời hạn để rollback | Tích lũy credential còn hiệu lực | Đặt hạn chồng lấp và điều kiện thu hồi rõ ràng |
-| Cho rằng thu hồi secret hủy mọi token | Truy cập dẫn xuất vẫn tiếp tục | Đánh giá riêng token, chứng thư và phiên đã cấp |
-| Tăng quyền để làm B chạy được | Rotation trở thành đường mở rộng đặc quyền | Phân loại lỗi và giữ phạm vi quyền đã xác định |
-| Chạy nhiều rotation không điều phối | Credential vừa dùng đã bị tác vụ khác thu hồi | Quản lý trạng thái và quyền sở hữu lần chạy |
+| Creating B and closing the ticket | A remains a valid access path | Require evidence of disabling A at the authenticator |
+| Only changing secret version in store | Consumers have not loaded B or auth source does not accept B | Reconcile both authenticator and each config-loading mechanism |
+| Test succeeds while SDK falls back | False belief cutover worked while still relying on A | Verify credential ID or isolate the path using B |
+| Only testing old connections in a pool | Unknown whether new connections can authenticate | Test a controlled new authentication or connection |
+| Forgetting infrequent jobs and DR | Outages surface long after rotation | Inventory consumers and update configs for next run |
+| Keeping A indefinitely for rollback | Valid credentials accumulate | Set overlap deadlines and clear revocation criteria |
+| Assuming revoking secret kills all tokens | Derived access continues | Evaluate issued tokens, certificates, and sessions separately |
+| Increasing permissions to make B work | Rotation becomes privilege creep | Classify errors and preserve defined permission scope |
+| Running uncoordinated rotations | Active credential gets revoked by another job | Manage state and run ownership |
 
-Một lần rotation có thể được đóng khi credential mới được sử dụng ổn định, credential cũ đã được vô hiệu hóa theo phạm vi, truy cập dẫn xuất đã được xử lý và cấu hình triển khai không còn phụ thuộc vào bản cũ. Bằng chứng phải giúp giải thích các điều kiện đó mà không làm lộ secret. Đây là cách quản lý credential xuyên suốt vòng đời, thay vì chỉ tạo thêm một khóa mới cho service account.
+A rotation can be closed when the new credential operates stably, the old credential is disabled within scope, derived access has been addressed, and deployment configs no longer depend on the old version. Evidence must substantiate those conditions without exposing secrets. That is how credentials are managed across their full lifecycle, rather than merely adding yet another key to a service account.

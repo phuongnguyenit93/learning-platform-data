@@ -1,147 +1,147 @@
 # Image registry
 
-Image registry là dịch vụ lưu trữ, quản lý và phân phối container image cho quy trình build, kiểm thử, triển khai và vận hành. Registry thường lưu OCI image hoặc Docker-compatible image theo repository, tag và digest; đồng thời có thể quản lý quyền truy cập, metadata, chữ ký, provenance, SBOM, vulnerability scan và chính sách retention.
+An image registry is a service that stores, manages, and distributes container images for build, testing, deployment, and operations workflows. A registry typically stores OCI images or Docker-compatible images by repository, tag, and digest; it can also manage access permissions, metadata, signatures, provenance, SBOMs, vulnerability scans, and retention policies.
 
-Trong container và Kubernetes attack surface, registry là ranh giới tin cậy giữa mã nguồn, hệ thống build, artifact và môi trường runtime. Nếu attacker có thể đẩy image độc hại, thay tag đang được triển khai, đọc image private hoặc chiếm credential pull/push, họ có thể tác động tới workload ở nhiều môi trường. Một image được build từ source đáng tin cậy vẫn có thể bị thay thế trong quá trình publish, mirror, promotion hoặc pull nếu chuỗi cung ứng không được bảo vệ xuyên suốt.
+In the container and Kubernetes attack surface, the registry is a trust boundary between source code, build systems, artifacts, and runtime environments. If an attacker can push a malicious image, overwrite a deployed tag, read private images, or steal pull/push credentials, they can impact workloads across multiple environments. An image built from trusted source can still be replaced during publishing, mirroring, promotion, or pulling if the supply chain is not protected end-to-end.
 
-Quản lý registry an toàn cần xác định ai có quyền publish và pull, image đến từ pipeline nào, nội dung được định danh ra sao, cách kiểm tra nguồn gốc và lỗ hổng, cách triển khai theo digest, cũng như cách thu hồi image khi phát hiện compromise. Registry cần được xem như một thành phần production quan trọng, có owner, baseline cấu hình, audit log và kế hoạch phục hồi.
+Secure registry management requires defining who has publish and pull permissions, which pipeline images come from, how contents are identified, how origin and vulnerabilities are verified, how deployments pin by digest, and how images are revoked when compromise is detected. The registry must be treated as a critical production component with an owner, configuration baseline, audit logs, and a recovery plan.
 
-## 1. Vai trò của image registry trong vòng đời container
+## 1. Role of the image registry in the container lifecycle
 
-Một luồng container thường gồm các bước:
+A typical container flow consists of these steps:
 
-1. Developer thay đổi source code và dependency.
-2. CI pipeline kiểm tra source, chạy test và build image.
-3. Build system gắn metadata, tag và digest cho image.
-4. Image được push tới registry.
-5. Registry lưu manifest, config và các layer của image.
-6. Scanner, signer hoặc hệ thống provenance đánh giá artifact.
-7. Quy trình promotion đưa image đã duyệt sang môi trường tiếp theo.
-8. Kubernetes hoặc runtime pull image theo reference được khai báo.
-9. Workload chạy image và được theo dõi trong runtime.
+1. Developers modify source code and dependencies.
+2. The CI pipeline checks source, runs tests, and builds the image.
+3. The build system attaches metadata, tags, and digests to the image.
+4. The image is pushed to the registry.
+5. The registry stores the image manifest, config, and layers.
+6. Scanners, signers, or provenance systems evaluate the artifact.
+7. A promotion workflow advances approved images to the next environment.
+8. Kubernetes or the runtime pulls the image according to the declared reference.
+9. Workloads run the image and are monitored at runtime.
 
-Mỗi bước tạo ra một ranh giới tin cậy. Quyền push vào repository production có thể cho phép thay đổi mã sẽ chạy trong cluster. Quyền pull có thể làm lộ source code, package nội bộ hoặc thông tin nhúng nhầm trong layer. Quyền quản trị registry có thể ảnh hưởng nhiều repository và môi trường.
+Each step creates a trust boundary. Push permission to a production repository can allow changing the code that runs in a cluster. Pull permission can expose source code, internal packages, or information accidentally embedded in layers. Registry admin permissions can affect multiple repositories and environments.
 
-Registry không chỉ là nơi lưu file. Nó tham gia vào kiểm soát nguồn gốc phần mềm, tính toàn vẹn artifact, quyền triển khai và khả năng ứng phó sự cố.
+A registry is not merely file storage. It participates in software origin control, artifact integrity, deployment authorization, and incident response capability.
 
-## 2. Thành phần và thuật ngữ cơ bản
+## 2. Core components and terminology
 
-| Thành phần | Ý nghĩa | Điểm cần bảo vệ |
+| Component | Meaning | Protection points |
 |---|---|---|
-| Registry | Dịch vụ quản lý và phân phối image | Endpoint, identity, cấu hình và audit |
-| Project/namespace | Phạm vi tổ chức repository | Quyền truy cập và ranh giới môi trường |
-| Repository | Nhóm image theo ứng dụng hoặc component | Owner, policy và quyền push/pull |
-| Tag | Tên tham chiếu dễ đọc như v1.4.2 hoặc stable | Có thể bị di chuyển nếu không khóa |
-| Digest | Định danh nội dung dựa trên hash, thường dạng sha256 | Dùng để pin chính xác artifact |
-| Manifest | Mô tả config, layer và platform của image | Tính toàn vẹn và quan hệ giữa các thành phần |
-| Layer | Các lớp filesystem tạo nên image | Secret, package và dữ liệu thừa trong layer |
-| Image index | Tham chiếu nhiều image theo kiến trúc CPU hoặc platform | Đảm bảo mọi platform variant đều được kiểm tra |
-| Robot/service account | Danh tính tự động cho pipeline hoặc workload | Scope, thời hạn và rotation credential |
-| Signature | Bằng chứng mật mã về người hoặc hệ thống ký artifact | Trust root, key và policy xác minh |
-| Attestation/SBOM | Metadata về build hoặc thành phần phần mềm | Nguồn tạo, tính liên kết và khả năng kiểm chứng |
+| Registry | Service managing and distributing images | Endpoints, identities, configuration, and audit |
+| Project/namespace | Scope organizing repositories | Access control and environment boundaries |
+| Repository | Group of images by application or component | Owner, policies, and push/pull permissions |
+| Tag | Human-readable reference name such as `v1.4.2` or `stable` | Can be moved if not locked |
+| Digest | Hash-based content identifier, typically `sha256` format | Used to pin the exact artifact |
+| Manifest | Describes image config, layers, and platform | Integrity and relationships among components |
+| Layer | Filesystem layers making up the image | Secrets, packages, and leftover data in layers |
+| Image index | References multiple images by CPU architecture or platform | Ensures all platform variants are checked |
+| Robot/service account | Automated identity for pipelines or workloads | Scope, lifetime, and credential rotation |
+| Signature | Cryptographic proof of who or which system signed an artifact | Trust roots, keys, and verification policies |
+| Attestation/SBOM | Metadata on build or software components | Origin, binding, and verifiability |
 
-Tag hữu ích cho con người nhưng không phải định danh bất biến. Digest gắn với nội dung cụ thể; khi nội dung thay đổi, digest cũng thay đổi. Đối với triển khai production, image reference theo digest giúp tránh trường hợp tag bị cập nhật sau khi đã được review.
+Tags are useful for humans but are not immutable identifiers. A digest is bound to specific content; when the content changes, the digest changes as well. For production deployments, digest-based image references prevent cases where a tag is updated after review.
 
-## 3. Threat model và ranh giới tin cậy
+## 3. Threat model and trust boundaries
 
-Trước khi thiết kế quyền và policy, hãy xác định các actor và đường tấn công liên quan:
+Before designing permissions and policies, identify the relevant actors and attack paths:
 
-- Developer có quyền thay đổi source hoặc Dockerfile.
-- CI runner có quyền đọc source, lấy dependency và push image.
-- Registry administrator có quyền quản trị repository hoặc cấu hình.
-- Scanner và signer có thể đọc image, tạo report hoặc ký artifact.
-- Deployment controller có quyền chọn image cho workload.
-- Kubernetes node hoặc runtime có credential pull image.
-- Người dùng hoặc đối tác có thể truy cập public repository.
-- Hệ thống mirror hoặc replication có thể chuyển image giữa registry.
+- Developers with permission to modify source or Dockerfiles.
+- CI runners with permission to read source, fetch dependencies, and push images.
+- Registry administrators with repository or configuration management privileges.
+- Scanners and signers that can read images, generate reports, or sign artifacts.
+- Deployment controllers with permission to select images for workloads.
+- Kubernetes nodes or runtimes holding image pull credentials.
+- External users or partners able to access public repositories.
+- Mirroring or replication systems transferring images between registries.
 
-Các kịch bản cần xem xét:
+Scenarios to consider:
 
-- Credential push bị đánh cắp và dùng để publish image độc hại.
-- Tag production bị ghi đè sau khi image đã được phê duyệt.
-- CI runner bị xâm nhập và tạo artifact không đúng source.
-- Image public giả mạo tên hoặc tag gần giống image chính thức.
-- Registry bị cấu hình anonymous pull hoặc push ngoài dự kiến.
-- Image chứa secret trong layer cũ dù file đã bị xóa ở layer sau.
-- Mirror hoặc cache phân phối image không còn được tin cậy.
-- Node dùng credential quá rộng để pull image từ repository không cần thiết.
-- Scanner bỏ sót platform variant hoặc image mới.
-- Image đã bị thu hồi vẫn chạy trong cluster hoặc được cache trên node.
+- Push credentials are stolen and used to publish malicious images.
+- A production tag is overwritten after the image was approved.
+- A CI runner is compromised and produces an artifact not matching source.
+- A public image spoofs a name or tag closely resembling an official image.
+- The registry is configured with unintended anonymous pull or push.
+- An image contains secrets in an old layer even though the file was deleted in a later layer.
+- A mirror or cache distributes an image that is no longer trusted.
+- Nodes use overly broad credentials to pull images from unnecessary repositories.
+- Scanners miss a platform variant or new image.
+- A revoked image continues running in a cluster or remains cached on nodes.
 
-Threat model cần liên kết asset, actor, trust boundary, credential, action và tác động. Với mỗi repository, cần biết image nào được phép chạy ở môi trường nào và ai chịu trách nhiệm phê duyệt.
+The threat model must connect assets, actors, trust boundaries, credentials, actions, and impact. For each repository, it is necessary to know which images are allowed to run in which environments and who is responsible for approvals.
 
-## 4. Phân loại repository và public access
+## 4. Repository classification and public access
 
-Không phải mọi image đều có cùng yêu cầu truy cập. Có thể phân loại repository:
+Not all images have the same access requirements. Repositories can be classified as:
 
-- **Public image:** được chủ động công bố cho cộng đồng hoặc người dùng bên ngoài.
-- **Internal base image:** image nền do tổ chức duy trì và dùng trong nhiều dự án.
-- **Application image:** artifact của từng dịch vụ hoặc sản phẩm.
-- **Build/test image:** công cụ và image dùng trong CI.
-- **Release image:** artifact đã qua kiểm thử và được phép triển khai.
-- **Restricted image:** chứa thành phần hoặc mã thuộc phạm vi truy cập hạn chế.
+- **Public image:** actively published for the community or external users.
+- **Internal base image:** foundational image maintained by the organization and used across multiple projects.
+- **Application image:** artifact of a specific service or product.
+- **Build/test image:** tools and images used in CI.
+- **Release image:** tested artifact permitted for deployment.
+- **Restricted image:** contains components or code under restricted access scope.
 
-Với mỗi repository, cần ghi owner, mục đích, data classification, môi trường sử dụng, người dùng được phép và chính sách public/private. Không dùng một repository dùng chung với quyền rộng cho development, staging và production nếu có thể tách quyền và luồng promotion.
+For each repository, record the owner, purpose, data classification, target environments, authorized users, and public/private policy. Do not use a single shared repository with broad permissions for development, staging, and production if permissions and promotion flows can be separated.
 
-Public pull có thể hợp lệ cho image mã nguồn mở hoặc image phát hành công khai. Public push cần được kiểm soát rất chặt và chỉ nên tồn tại khi có thiết kế publish công khai rõ ràng. Không để anonymous access bật do cấu hình mặc định hoặc thử nghiệm.
+Public pull may be valid for open-source images or publicly released images. Public push must be tightly controlled and should only exist with an explicit public publishing design. Do not leave anonymous access enabled by default configuration or testing.
 
-Cần rà soát cả quyền kế thừa từ project/organization và quyền riêng của repository. Một repository private có thể vẫn được chia sẻ cho account hoặc group bên ngoài thông qua policy khác.
+Review both permissions inherited from projects/organizations and repository-specific permissions. A private repository might still be shared with external accounts or groups via another policy.
 
-## 5. Authentication và phân quyền registry
+## 5. Authentication and registry authorization
 
-Registry cần xác thực danh tính cho thao tác quản trị, push, pull, xóa, tạo repository và thay đổi policy. Phân quyền nên theo least privilege và tách vai trò.
+The registry must authenticate identities for administrative actions, push, pull, delete, repository creation, and policy changes. Authorization should follow least privilege and separation of duties.
 
-Các nguyên tắc:
+Principles:
 
-- Developer không mặc nhiên có quyền push vào repository release hoặc production.
-- CI job chỉ được push vào repository và namespace cần thiết.
-- Deployment system chỉ cần pull image đã được duyệt.
-- Scanner chỉ cần đọc image và ghi kết quả scan vào nơi được phép.
-- Signer chỉ được ký artifact đáp ứng điều kiện pipeline.
-- Registry administrator được quản lý qua nhóm riêng, MFA và audit.
-- Tách quyền xóa image, thay policy, quản lý user và quản lý signing key.
-- Rà soát quyền cross-project, cross-account và external collaborator.
+- Developers do not by default have push permissions to release or production repositories.
+- CI jobs may push only to required repositories and namespaces.
+- Deployment systems only need to pull approved images.
+- Scanners only need to read images and write scan results to permitted locations.
+- Signers may sign only artifacts meeting pipeline conditions.
+- Registry administrators are managed via dedicated groups, MFA, and auditing.
+- Separate permissions for deleting images, changing policies, managing users, and managing signing keys.
+- Review cross-project, cross-account, and external collaborator permissions.
 
-Ưu tiên workload identity hoặc cơ chế credential ngắn hạn thay cho password tĩnh. Nếu phải dùng robot account hoặc service account, hãy tạo danh tính riêng theo pipeline, môi trường hoặc chức năng; đặt scope tối thiểu; lưu secret trong secret manager; giới hạn thời hạn; và xoay vòng khi owner hoặc hệ thống thay đổi.
+Prefer workload identity or short-lived credential mechanisms over static passwords. If robot accounts or service accounts must be used, create separate identities per pipeline, environment, or function; set minimal scope; store secrets in a secret manager; limit lifetimes; and rotate when owners or systems change.
 
-Không chia sẻ một tài khoản push cho nhiều developer hoặc nhiều pipeline. Khi credential bị lộ, danh tính riêng giúp xác định nguồn và thu hồi đúng phạm vi.
+Do not share a single push account across multiple developers or pipelines. When a credential is leaked, distinct identities help pinpoint the source and revoke the exact scope.
 
-## 6. Bảo vệ credential và endpoint registry
+## 6. Protecting registry credentials and endpoints
 
-Credential registry có thể xuất hiện trong CI variable, runner environment, Docker config, Kubernetes Secret, developer workstation hoặc log. Cần kiểm soát toàn bộ nơi lưu và sử dụng credential.
+Registry credentials can appear in CI variables, runner environments, Docker configs, Kubernetes Secrets, developer workstations, or logs. All places where credentials are stored and used must be controlled.
 
-Các biện pháp:
+Measures:
 
-- Không hardcode token hoặc password trong Dockerfile, source code hay script.
-- Không truyền secret qua build argument nếu giá trị có thể lưu trong image metadata hoặc build history.
-- Dùng secret manager hoặc secret mount dành riêng cho build.
-- Mask secret trong CI log và hạn chế quyền đọc log.
-- Không lưu credential trong artifact hoặc cache không cần thiết.
-- Dùng credential riêng cho pull và push.
-- Giới hạn quyền của node hoặc workload theo repository cần thiết.
-- Thu hồi credential khi runner, node hoặc account bị xâm nhập.
-- Kiểm tra developer workstation và automation config khi có sự cố.
+- Do not hardcode tokens or passwords in Dockerfiles, source code, or scripts.
+- Do not pass secrets via build arguments if the value may be saved in image metadata or build history.
+- Use a secret manager or dedicated build secret mounts.
+- Mask secrets in CI logs and restrict log read permissions.
+- Do not store credentials in unnecessary artifacts or caches.
+- Use separate credentials for pull and push.
+- Restrict node or workload permissions to required repositories.
+- Revoke credentials when a runner, node, or account is compromised.
+- Check developer workstations and automation configs during incidents.
 
-Client có thể lưu thông tin đăng nhập trong file cấu hình hoặc credential helper. Cần hiểu cách công cụ mã hóa, lưu hoặc gọi credential store trên từng nền tảng. Không coi việc file config nằm trong home directory là đủ an toàn.
+Clients may store login credentials in config files or credential helpers. Understand how tools encrypt, store, or invoke credential stores on each platform. Do not treat the config file residing in a home directory as sufficiently secure.
 
-Client, CI runner, node và registry trao đổi manifest, layer và credential qua network. Cần dùng HTTPS/TLS, xác minh certificate chain và hostname, quản lý gia hạn/thu hồi certificate, hạn chế endpoint quản trị và không tắt certificate verification để xử lý lỗi tạm thời trong production. Registry nội bộ vẫn cần TLS vì traffic có thể đi qua node, overlay network, VPN hoặc proxy.
+Clients, CI runners, nodes, and registries exchange manifests, layers, and credentials over the network. Use HTTPS/TLS, verify certificate chains and hostnames, manage certificate renewal/revocation, restrict administrative endpoints, and do not disable certificate verification to work around temporary errors in production. Internal registries still require TLS because traffic may traverse nodes, overlay networks, VPNs, or proxies.
 
-## 7. Tag immutability và triển khai theo digest
+## 7. Tag immutability and digest-based deployment
 
-Tag như latest, stable hoặc v1.2.3 là tên tham chiếu. Tùy registry và policy, tag có thể được di chuyển để trỏ tới manifest khác. Điều này có thể khiến cùng một manifest triển khai hôm nay và ngày mai chạy nội dung khác.
+Tags like `latest`, `stable`, or `v1.2.3` are reference names. Depending on the registry and policy, tags can be moved to point to a different manifest. This can cause the same manifest deployed today and tomorrow to run different content.
 
-Các biện pháp:
+Measures:
 
-- Bật immutable tag cho repository release nếu nền tảng hỗ trợ.
-- Dùng tag theo phiên bản hoặc release ID để dễ tra cứu.
-- Pin image production bằng digest.
-- Ghi digest trong deployment manifest, release record và provenance.
-- Không dùng tag floating như latest cho workload production.
-- Khi promote image, giữ nguyên digest thay vì build lại cùng source ở từng môi trường.
-- Nếu cần rebuild, coi đó là artifact mới và chạy lại quy trình kiểm tra, ký và phê duyệt.
-- Kiểm tra tag trùng, tag bị di chuyển và manifest không còn tag.
+- Enable immutable tags for release repositories if supported by the platform.
+- Use version or release ID tags for traceability.
+- Pin production images by digest.
+- Record the digest in deployment manifests, release records, and provenance.
+- Do not use floating tags like `latest` for production workloads.
+- When promoting an image, keep the exact same digest instead of rebuilding the same source in each environment.
+- If a rebuild is necessary, treat it as a new artifact and re-run verification, signing, and approval workflows.
+- Check for duplicate tags, moved tags, and untagged manifests.
 
-Ví dụ image reference theo digest:
+Example of a digest-based image reference:
 
 ~~~yaml
 spec:
@@ -150,145 +150,145 @@ spec:
       image: registry.example.test/platform/orders-api@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
 ~~~
 
-Digest trong ví dụ là giá trị minh họa. Khi triển khai thực tế, lấy digest được registry và pipeline xác nhận. Digest giúp cố định nội dung nhưng không tự chứng minh image an toàn hoặc đến từ source đáng tin cậy; cần kết hợp signature, provenance và policy.
+The digest in this example is an illustrative value. In actual deployments, obtain the digest confirmed by the registry and pipeline. A digest fixes the content but does not by itself prove the image is secure or from a trusted source; signatures, provenance, and policies must also be combined.
 
-## 8. Image signing và xác minh chữ ký
+## 8. Image signing and signature verification
 
-Image signing cung cấp bằng chứng rằng artifact được ký bởi một identity hoặc key được tin cậy và nội dung chưa bị thay đổi sau khi ký. Hệ thống triển khai có thể xác minh chữ ký trước khi cho phép image chạy.
+Image signing provides evidence that an artifact was signed by a trusted identity or key and that its contents have not changed since signing. Deployment systems can verify signatures before allowing images to run.
 
-Thiết kế cần xác định:
+The design must define:
 
-- Ai hoặc pipeline nào được phép ký.
-- Key được quản lý bằng KMS, HSM, keyless identity hay cơ chế phù hợp.
-- Trust root và identity nào được chấp nhận.
-- Chữ ký gắn với digest nào.
-- Cách xác minh certificate, issuer, subject và thời điểm ký.
-- Quy trình rotation và thu hồi signing key.
-- Cách xử lý chữ ký thiếu, không hợp lệ hoặc hết hạn.
-- Nơi lưu signature và cách mirror/replicate chúng cùng image.
+- Who or which pipelines are allowed to sign.
+- Whether keys are managed via KMS, HSM, keyless identity, or another appropriate mechanism.
+- Which trust roots and identities are accepted.
+- Which digest the signature is bound to.
+- How certificates, issuers, subjects, and signing timestamps are verified.
+- Signing key rotation and revocation procedures.
+- How missing, invalid, or expired signatures are handled.
+- Where signatures are stored and how they are mirrored/replicated alongside images.
 
-Công cụ như Sigstore Cosign có thể hỗ trợ ký và xác minh OCI artifact. Dù dùng công cụ nào, policy cần xác minh đúng digest và identity được phép. Chỉ kiểm tra rằng “có chữ ký” là chưa đủ nếu attacker cũng có thể dùng một identity không được tin cậy để ký.
+Tools such as Sigstore Cosign can support signing and verifying OCI artifacts. Regardless of tool, policies must verify the exact digest and authorized identity. Checking only that "a signature exists" is insufficient if an attacker can also sign using an untrusted identity.
 
-Signing không bảo đảm source code không có lỗ hổng. Nó cung cấp bằng chứng về nguồn gốc và tính toàn vẹn theo trust policy; scanner, review và build provenance vẫn cần thiết.
+Signing does not guarantee source code is free of vulnerabilities. It provides evidence of origin and integrity under a trust policy; scanners, reviews, and build provenance remain necessary.
 
-## 9. Provenance, attestation và SBOM
+## 9. Provenance, attestation, and SBOM
 
-Provenance mô tả artifact được tạo ra từ đâu và bằng quy trình nào. Attestation có thể chứa thông tin về source repository, commit, builder identity, build workflow, tham số build và dependency.
+Provenance describes where an artifact was created and through what process. Attestations can contain information about the source repository, commit, builder identity, build workflow, build parameters, and dependencies.
 
-Một provenance hữu ích cần trả lời:
+Useful provenance should answer:
 
-- Source repository và commit nào tạo image?
-- Builder hoặc CI workflow nào thực hiện build?
-- Build có chạy trong môi trường được kiểm soát không?
-- Dependency và base image nào được sử dụng?
-- Artifact digest nào tương ứng với build?
-- Có review và approval cần thiết không?
-- Build có tái lập hoặc xác minh được không?
+- Which source repository and commit produced the image?
+- Which builder or CI workflow performed the build?
+- Did the build run in a controlled environment?
+- Which dependencies and base images were used?
+- Which artifact digest corresponds to the build?
+- Were required reviews and approvals present?
+- Is the build reproducible or verifiable?
 
-Nên tạo provenance trong pipeline đáng tin cậy, ký hoặc bảo vệ attestation và liên kết nó với image digest. Admission policy có thể yêu cầu provenance đáp ứng điều kiện trước khi workload được tạo.
+Generate provenance in a trusted pipeline, sign or protect the attestation, and link it to the image digest. Admission policies can require provenance to satisfy conditions before workloads are created.
 
-Software Bill of Materials (SBOM) liệt kê thành phần phần mềm trong image, chẳng hạn package hệ điều hành, thư viện, runtime và dependency ứng dụng. SBOM giúp xác định image nào bị ảnh hưởng khi một thư viện có CVE hoặc khi license policy thay đổi.
+A Software Bill of Materials (SBOM) lists software components in an image, such as OS packages, libraries, runtimes, and application dependencies. An SBOM helps identify which images are affected when a library receives a CVE or when license policies change.
 
-Cần xác minh issuer, chữ ký, subject digest và policy của provenance/SBOM. Không tin metadata chỉ vì nó nằm cạnh image trong registry. Nếu attacker kiểm soát builder hoặc signing identity, metadata có thể mô tả một build độc hại nhưng vẫn hợp lệ về mặt mật mã.
+Verify the issuer, signature, subject digest, and policy of provenance/SBOMs. Do not trust metadata simply because it sits alongside the image in the registry. If an attacker controls the builder or signing identity, metadata could describe a malicious build while remaining cryptographically valid.
 
-## 10. Vulnerability scanning và base image hygiene
+## 10. Vulnerability scanning and base image hygiene
 
-Image scanning thường kiểm tra:
+Image scanning typically inspects:
 
-- OS package và version.
-- Application dependency.
-- Known vulnerability và mức độ nghiêm trọng.
-- Secret hoặc credential bị nhúng.
-- Malware hoặc nội dung bất thường theo khả năng scanner.
-- Misconfiguration trong image metadata hoặc Dockerfile nếu công cụ hỗ trợ.
-- Base image đã hết hỗ trợ hoặc không còn được cập nhật.
+- OS packages and versions.
+- Application dependencies.
+- Known vulnerabilities and severity levels.
+- Embedded secrets or credentials.
+- Malware or anomalous contents per scanner capability.
+- Misconfigurations in image metadata or Dockerfiles if supported by the tool.
+- End-of-support or unmaintained base images.
 
-Scanning có giới hạn: có thể thiếu dữ liệu package, không phát hiện lỗi logic, không đánh giá runtime behavior và có thể báo false positive. Cần xem xét khả năng khai thác, exposure, quyền của workload, bản vá có sẵn và mức độ quan trọng của ứng dụng.
+Scanning has limits: it may miss package data, fail to detect logic flaws, fail to assess runtime behavior, and produce false positives. Consider exploitability, exposure, workload privileges, available patches, and application criticality.
 
-Tạo SBOM tại build time, gắn với digest và lưu kết quả để truy vấn sau này. Quét lại image định kỳ vì vulnerability database thay đổi ngay cả khi image không thay đổi. Khi phát hiện CVE mới, cần xác định mọi workload đang chạy digest bị ảnh hưởng.
+Generate the SBOM at build time, bind it to the digest, and store results for later queries. Re-scan images periodically because vulnerability databases change even when the image does not. When a new CVE is discovered, identify every workload running an affected digest.
 
-Base image ảnh hưởng trực tiếp tới mọi image dẫn xuất. Ưu tiên base image chính thức hoặc được tổ chức phê duyệt, chọn phiên bản còn hỗ trợ, pin bằng digest khi phù hợp, cập nhật package, dùng multi-stage build và loại bỏ tool không cần thiết khỏi runtime image. Không chỉ cập nhật tag rồi giả định artifact đã được vá; cần rebuild, scan lại, ký lại và promote image mới.
+Base images directly affect every derived image. Prefer official or organization-approved base images, select supported versions, pin by digest where appropriate, update packages, use multi-stage builds, and remove unnecessary tools from runtime images. Do not merely update a tag and assume the artifact is patched; rebuild, re-scan, re-sign, and promote the new image.
 
-## 11. Secret và dữ liệu nhạy cảm trong image layer
+## 11. Secrets and sensitive data in image layers
 
-Xóa file secret trong một layer sau không loại bỏ nội dung khỏi layer trước. Vì image gồm nhiều layer, credential có thể vẫn được khôi phục từ layer history hoặc manifest dù filesystem cuối cùng không hiển thị file đó.
+Deleting a secret file in a later layer does not remove its contents from earlier layers. Because an image consists of multiple layers, credentials can still be recovered from layer history or manifests even if the final filesystem does not show the file.
 
-Các nguồn rò rỉ thường gặp:
+Common leak sources:
 
-- Copy file .env, credential hoặc private key vào build context.
-- Đặt token trong Dockerfile hoặc build argument.
-- Ghi secret trong command history của build.
-- Copy source, test fixture hoặc backup không cần thiết vào runtime image.
-- Để secret trong cache hoặc intermediate layer.
-- Ghi credential vào log build hoặc package config.
-- Đóng gói file cấu hình production vào image.
+- Copying `.env` files, credentials, or private keys into the build context.
+- Putting tokens in Dockerfiles or build arguments.
+- Recording secrets in build command history.
+- Copying unnecessary source, test fixtures, or backups into the runtime image.
+- Leaving secrets in caches or intermediate layers.
+- Writing credentials into build logs or package configs.
+- Packaging production configuration files into the image.
 
-Biện pháp:
+Measures:
 
-- Dùng .dockerignore hoặc cơ chế build context tương đương.
-- Dùng BuildKit secret mount hoặc secret mechanism của builder.
-- Không đưa secret vào layer, environment mặc định hoặc image label.
-- Dùng runtime secret manager hoặc Kubernetes Secret với bảo vệ phù hợp.
-- Quét image và build context trước khi publish.
-- Nếu secret từng được đưa vào image, coi là đã lộ: thu hồi và xoay vòng, sau đó build image sạch.
-- Dùng multi-stage build và chỉ copy artifact runtime cần thiết.
+- Use `.dockerignore` or an equivalent build context mechanism.
+- Use BuildKit secret mounts or the builder's secret mechanism.
+- Do not place secrets in layers, default environment variables, or image labels.
+- Use a runtime secret manager or Kubernetes Secrets with appropriate protections.
+- Scan images and build contexts before publishing.
+- If a secret was ever placed in an image, treat it as exposed: revoke and rotate it, then build a clean image.
+- Use multi-stage builds and copy only needed runtime artifacts.
 
-Không dựa vào việc xóa secret khỏi Dockerfile hoặc tạo image mới để kết luận credential cũ an toàn. Nếu layer cũ từng được push, nó có thể vẫn tồn tại trong registry, mirror, cache hoặc bản sao của người khác.
+Do not rely on removing the secret from the Dockerfile or building a new image to conclude the old credential is safe. If the old layer was ever pushed, it may still exist in registries, mirrors, caches, or other copies.
 
-## 12. CI/CD và quyền publish image
+## 12. CI/CD and image publishing permissions
 
-CI pipeline là một trong những điểm có quyền cao nhất trong chuỗi cung ứng container. Runner có thể đọc source, lấy dependency, truy cập secret, push image và đôi khi cập nhật deployment.
+The CI pipeline is one of the highest-privilege points in the container supply chain. Runners can read source, fetch dependencies, access secrets, push images, and sometimes update deployments.
 
-Cần bảo vệ:
+Protections needed:
 
-- Runner dùng image/toolchain được quản lý và cập nhật.
-- Job chạy với quyền tối thiểu theo repository và branch.
-- Pull request từ fork hoặc source không tin cậy không được tiếp cận secret publish.
-- Tách build/test khỏi release/publish khi cần.
-- Protected branch, required review và approval cho release workflow.
-- Pin action/plugin/dependency quan trọng theo version hoặc digest khi phù hợp.
-- Giới hạn network egress của runner.
-- Bảo vệ cache và artifact giữa các project.
-- Không cho job không tin cậy ghi vào repository release.
-- Ghi audit cho lần push, tag, ký và promotion.
+- Runners use managed and updated images/toolchains.
+- Jobs run with least privilege per repository and branch.
+- Pull requests from forks or untrusted sources cannot access publishing secrets.
+- Separate build/test from release/publish where needed.
+- Protected branches, required reviews, and approvals for release workflows.
+- Pin critical actions/plugins/dependencies by version or digest where appropriate.
+- Restrict runner network egress.
+- Protect caches and artifacts between projects.
+- Prevent untrusted jobs from writing to release repositories.
+- Audit pushes, tags, signing, and promotions.
 
-Credential push nên được cấp ngay trước bước publish và thu hồi hoặc hết hạn sau khi job hoàn tất. Tránh lưu token dài hạn trong runner chung hoặc cho phép mọi pipeline dùng chung một identity có quyền ghi toàn registry.
+Push credentials should be issued right before the publish step and revoked or expired once the job completes. Avoid storing long-lived tokens on shared runners or allowing all pipelines to share a single identity with write access across the entire registry.
 
-## 13. Promotion giữa các môi trường
+## 13. Promotion across environments
 
-Promotion là quá trình đưa cùng một artifact qua các môi trường với mức kiểm soát tăng dần. Cách an toàn thường là build một lần, kiểm tra và promote cùng digest thay vì build lại độc lập cho mỗi môi trường.
+Promotion is the process of moving the same artifact across environments with progressively stricter controls. The secure approach is typically to build once, verify, and promote the same digest rather than rebuilding independently for each environment.
 
-Một luồng tham khảo:
+A reference flow:
 
-1. Build image từ commit đã xác định.
-2. Tạo digest, SBOM và provenance.
-3. Scan image và kiểm tra policy.
-4. Ký digest bằng identity release được phê duyệt.
-5. Deploy vào staging theo digest.
-6. Chạy integration, security và acceptance test.
-7. Ghi approval và promote chính digest đó.
-8. Production admission kiểm tra signature, provenance và policy.
-9. Theo dõi runtime và liên kết workload với digest.
+1. Build the image from a specified commit.
+2. Generate digest, SBOM, and provenance.
+3. Scan the image and evaluate policies.
+4. Sign the digest with an approved release identity.
+5. Deploy to staging by digest.
+6. Run integration, security, and acceptance tests.
+7. Record approval and promote that exact digest.
+8. Production admission verifies signature, provenance, and policy.
+9. Monitor runtime and link workloads to digests.
 
-Nếu registry dùng nhiều repository hoặc mirror, cần bảo đảm digest giữ nguyên và signature/attestation được chuyển tiếp, hoặc được xác minh lại theo cơ chế tương ứng. Không nên copy image rồi thay đổi nội dung nhưng vẫn coi là cùng release.
+If the registry uses multiple repositories or mirrors, ensure the digest remains unchanged and signatures/attestations are forwarded, or re-verified under the corresponding mechanism. Do not copy an image, modify its contents, and still treat it as the same release.
 
-## 14. Kubernetes pull image và imagePullSecrets
+## 14. Kubernetes image pulls and imagePullSecrets
 
-Kubernetes node cần lấy image từ registry trước khi khởi chạy container, trừ khi image đã có sẵn và policy cho phép dùng cache. Credential pull có thể được cấu hình qua imagePullSecrets, service account hoặc cơ chế credential provider của node tùy nền tảng.
+Kubernetes nodes must fetch images from the registry before starting containers, unless the image is already present and policy allows using cache. Pull credentials can be configured via `imagePullSecrets`, service accounts, or node credential provider mechanisms depending on the platform.
 
-Các điểm cần rà soát:
+Points to review:
 
-- Namespace và workload chỉ tham chiếu registry/repository được phép.
-- imagePullSecrets nằm trong đúng namespace và chỉ workload cần thiết được dùng.
-- Service account không có quyền đọc Secret rộng hơn nhu cầu.
-- Kubernetes Secret được mã hóa at rest theo cấu hình cluster và hạn chế RBAC.
-- Credential pull có scope chỉ đọc repository cần thiết.
-- Node role hoặc managed identity không có quyền pull toàn bộ registry nếu không cần.
-- Không nhúng registry password vào manifest, Helm values công khai hoặc Git.
-- Image reference production dùng digest.
-- Admission policy kiểm tra registry allowlist, signature và provenance.
+- Namespaces and workloads reference only permitted registries/repositories.
+- `imagePullSecrets` reside in the correct namespace and are used only by required workloads.
+- Service accounts do not have broader Secret read permissions than needed.
+- Kubernetes Secrets are encrypted at rest per cluster configuration and restricted via RBAC.
+- Pull credentials are scoped to read-only access for required repositories.
+- Node roles or managed identities do not have permission to pull the entire registry unless needed.
+- Registry passwords are not embedded in manifests, public Helm values, or Git.
+- Production image references use digests.
+- Admission policies check registry allowlist, signatures, and provenance.
 
-Ví dụ khai báo image theo digest cùng pull secret:
+Example declaring an image by digest with a pull secret:
 
 ~~~yaml
 apiVersion: apps/v1
@@ -314,131 +314,131 @@ spec:
           imagePullPolicy: IfNotPresent
 ~~~
 
-Ví dụ chỉ minh họa cấu trúc; digest và secret name phải lấy từ hệ thống thật. IfNotPresent có thể dùng cache image đã có trên node; digest vẫn xác định nội dung mong muốn. Chính sách pull cần cân nhắc cách cập nhật image và yêu cầu kiểm tra lại nguồn artifact.
+This example only illustrates structure; digest and secret names must come from the actual system. `IfNotPresent` may use cached images already on the node; the digest still pins the intended content. Pull policies must consider how images are updated and requirements for re-verifying artifact origin.
 
-## 15. Admission control và policy runtime
+## 15. Admission control and runtime policy
 
-Admission control có thể ngăn workload dùng image không đáp ứng policy trước khi object được lưu hoặc chạy. Đây là lớp quan trọng để bảo đảm quy tắc registry được áp dụng nhất quán trên cluster.
+Admission control can prevent workloads from using non-compliant images before objects are persisted or run. This is a critical layer for enforcing registry rules consistently across the cluster.
 
-Các policy có thể yêu cầu:
+Policies can require:
 
-- Chỉ dùng registry hoặc repository trong allowlist.
-- Không dùng tag floating như latest cho workload production.
-- Image phải được pin theo digest.
-- Image phải có signature hợp lệ từ identity được tin cậy.
-- Provenance phải đến từ builder/workflow được phê duyệt.
-- SBOM và scan result phải đáp ứng ngưỡng policy.
-- Image không có CVE vượt ngưỡng hoặc có exception được duyệt.
-- Workload không được dùng image từ repository public ngoài danh sách.
-- Image được dùng phải có owner và release record.
+- Use only registries or repositories on an allowlist.
+- No floating tags like `latest` for production workloads.
+- Images must be pinned by digest.
+- Images must have valid signatures from trusted identities.
+- Provenance must come from an approved builder/workflow.
+- SBOMs and scan results must meet policy thresholds.
+- Images have no CVEs exceeding thresholds or have an approved exception.
+- Workloads cannot use images from unlisted public repositories.
+- Used images must have an owner and release record.
 
-Có thể triển khai bằng admission controller, policy engine hoặc tính năng tương đương của nền tảng. Cần thử nghiệm ở audit mode trước khi enforce để hiểu tác động tới workload hiện có. Exception phải có owner, lý do, thời hạn và biện pháp bù trừ.
+This can be implemented via admission controllers, policy engines, or equivalent platform features. Test in audit mode before enforcing to understand impact on existing workloads. Exceptions must have an owner, justification, expiration, and compensating controls.
 
-Admission control không thay thế runtime security. Image hợp lệ vẫn có thể bị khai thác do cấu hình container, quyền Linux, secret, network policy hoặc lỗi ứng dụng. Cần kết hợp image trust với runtime hardening.
+Admission control does not replace runtime security. A valid image can still be exploited via container configuration, Linux privileges, secrets, network policy, or application bugs. Image trust must be combined with runtime hardening.
 
-## 16. Replication, mirror, cache và retention
+## 16. Replication, mirrors, caching, and retention
 
-Tổ chức có thể dùng registry mirror hoặc cache để giảm latency, hỗ trợ vùng mạng hạn chế hoặc duy trì hoạt động khi registry chính không khả dụng. Những thành phần này tạo thêm trust boundary.
+Organizations may use registry mirrors or caches to reduce latency, support restricted network zones, or maintain availability when the primary registry is unavailable. These components introduce additional trust boundaries.
 
-Cần xác định:
+Determine:
 
-- Mirror lấy image từ registry nào và theo policy nào.
-- Có xác minh digest và signature sau replication không.
-- Cache có giữ image đã bị thu hồi hoặc tag cũ không.
-- Replication có chuyển SBOM, signature và attestation không.
-- Ai có quyền thay đổi upstream, mirror rule và cache policy.
-- Có audit cho pull, push, replication và deletion không.
-- Registry có backup, restore và disaster recovery không.
-- Retention có giữ artifact cần thiết cho rollback và điều tra không.
+- Which registries the mirror pulls from and under what policy.
+- Whether digests and signatures are verified after replication.
+- Whether caches retain revoked images or old tags.
+- Whether replication transfers SBOMs, signatures, and attestations.
+- Who has permission to change upstream, mirror rules, and cache policies.
+- Whether pulls, pushes, replication, and deletions are audited.
+- Whether the registry has backup, restore, and disaster recovery.
+- Whether retention keeps artifacts needed for rollback and investigation.
 
-Mirror không nên tự động tin mọi repository upstream. Dùng allowlist upstream, xác minh digest và provenance, và ghi lại nguồn gốc image. Nếu upstream bị compromise, cần xác định mirror nào đã nhận artifact bị ảnh hưởng.
+Mirrors should not automatically trust all upstream repositories. Use an upstream allowlist, verify digests and provenance, and record image origin. If upstream is compromised, identify which mirrors received affected artifacts.
 
-Registry cần chính sách vòng đời để quản lý dung lượng, nhưng xóa artifact sai có thể phá hỏng rollback, điều tra hoặc phục hồi. Xác định repository nào cần giữ lâu, tag/digest được bảo vệ, ai có quyền xóa, cách garbage collection xử lý manifest/layer, và thời gian lưu signature, SBOM, provenance cùng scan report.
+The registry needs a lifecycle policy to manage capacity, but deleting the wrong artifact can break rollback, investigation, or recovery. Define which repositories need long retention, which tags/digests are protected, who can delete, how garbage collection handles manifests/layers, and retention periods for signatures, SBOMs, provenance, and scan reports.
 
-Không xóa image bị nghi ngờ compromise trước khi bảo toàn bằng chứng cần thiết. Có thể quarantine hoặc chặn pull trước, lưu digest, manifest, signature, scan report và audit event, rồi cleanup theo incident process.
+Do not delete an image suspected of compromise before preserving needed evidence. Quarantine or block pulls first, save the digest, manifest, signature, scan report, and audit events, then clean up per the incident process.
 
-## 17. Xử lý khi image hoặc registry bị compromise
+## 17. Handling compromised images or registries
 
-Khi phát hiện image độc hại, credential bị lộ hoặc registry bị truy cập trái phép, cần xử lý cả artifact lẫn workload đang chạy.
+When a malicious image, exposed credential, or unauthorized registry access is detected, address both artifacts and running workloads.
 
-Quy trình tham khảo:
+Reference procedure:
 
-1. Xác định registry, repository, digest, tag, thời điểm và identity liên quan.
-2. Bảo toàn manifest, layer metadata, signature, provenance, SBOM, scan report và audit log.
-3. Tạm dừng push hoặc pull theo phạm vi cần thiết; quarantine artifact bị nghi ngờ.
-4. Thu hồi credential, token, robot account hoặc signing key có nguy cơ bị lộ.
-5. Xác định pipeline, runner, source commit và upstream dependency tạo artifact.
-6. Tìm digest liên quan trong deployment, pod, node cache và registry mirror.
-7. Chặn rollout mới và thay workload bằng image đã xác minh.
-8. Đánh giá hành vi runtime và dữ liệu có thể đã bị truy cập.
-9. Rebuild từ source và builder đáng tin cậy, scan, ký và promote lại.
-10. Rà soát quyền, policy, runner và trust root để ngăn tái diễn.
+1. Identify the registry, repository, digest, tag, timestamp, and involved identity.
+2. Preserve manifests, layer metadata, signatures, provenance, SBOMs, scan reports, and audit logs.
+3. Pause pushes or pulls within the needed scope; quarantine suspected artifacts.
+4. Revoke potentially exposed credentials, tokens, robot accounts, or signing keys.
+5. Identify the pipeline, runner, source commit, and upstream dependencies that produced the artifact.
+6. Locate related digests across deployments, pods, node caches, and registry mirrors.
+7. Block new rollouts and replace workloads with verified images.
+8. Assess runtime behavior and data that may have been accessed.
+9. Rebuild from trusted source and builder, scan, sign, and re-promote.
+10. Review permissions, policies, runners, and trust roots to prevent recurrence.
 
-Xóa tag không đủ để thu hồi image nếu workload đã pull hoặc digest vẫn tồn tại. Cần phối hợp registry policy, admission control, deployment update và runtime response. Nếu signing key bị lộ, cần xác định phạm vi chữ ký chịu ảnh hưởng và cập nhật trust policy trước khi chấp nhận artifact mới.
+Deleting a tag is insufficient to revoke an image if workloads have already pulled it or the digest still exists. Coordinate registry policy, admission control, deployment updates, and runtime response. If a signing key is exposed, identify the scope of affected signatures and update the trust policy before accepting new artifacts.
 
-## 18. Logging, metrics và checklist
+## 18. Logging, metrics, and checklist
 
-Audit log cần ghi các thao tác có tác động tới tính toàn vẹn và khả năng truy cập image:
+Audit logs must record operations impacting image integrity and accessibility:
 
-- Login, token issuance và authentication failure.
-- Push, pull, tag, retag, delete và manifest update.
-- Tạo hoặc xóa repository.
-- Thay đổi permission, public access và retention.
-- Thay đổi robot account hoặc service credential.
-- Ký image, verify signature và tạo attestation.
-- Scan result và policy decision.
-- Replication, mirror và cache activity.
-- Thay đổi cấu hình registry hoặc signing trust root.
+- Logins, token issuance, and authentication failures.
+- Push, pull, tag, retag, delete, and manifest updates.
+- Repository creation or deletion.
+- Permission, public access, and retention changes.
+- Robot account or service credential changes.
+- Image signing, signature verification, and attestation creation.
+- Scan results and policy decisions.
+- Replication, mirror, and cache activity.
+- Registry configuration or signing trust root changes.
 
-Các tín hiệu cần cảnh báo:
+Signals requiring alerts:
 
-- Push vào repository release từ identity hoặc pipeline không thường lệ.
-- Tag production bị di chuyển hoặc image digest thay đổi ngoài release.
-- Anonymous pull hoặc public access bật bất ngờ.
-- Nhiều lần authentication failure hoặc pull từ nguồn lạ.
-- Image không có provenance hoặc signature bị từ chối nhưng vẫn được deploy.
-- CVE nghiêm trọng xuất hiện trong image đang chạy.
-- Registry admin thay đổi policy, retention hoặc signing configuration.
-- Pull volume tăng đột biến hoặc image được tải từ repository không được duyệt.
-- Credential push được dùng ngoài thời gian pipeline.
-- Mirror nhận digest không khớp hoặc nguồn upstream thay đổi.
+- Push to a release repository from an unusual identity or pipeline.
+- Production tag moved or image digest changed outside a release.
+- Anonymous pull or public access unexpectedly enabled.
+- Repeated authentication failures or pulls from unfamiliar sources.
+- Image without provenance or with a rejected signature still gets deployed.
+- Critical CVE appears in a running image.
+- Registry admin changes policies, retention, or signing configuration.
+- Pull volume spikes or images are downloaded from unapproved repositories.
+- Push credentials used outside pipeline execution windows.
+- Mirror receives a mismatched digest or upstream source changes.
 
-Log không nên chứa token, password, private key hoặc signed URL đầy đủ. Dùng principal ID, repository, digest, action, source, timestamp và request ID để điều tra.
+Logs should not contain tokens, passwords, private keys, or full signed URLs. Use principal ID, repository, digest, action, source, timestamp, and request ID for investigation.
 
-Các chỉ số có thể theo dõi:
+Metrics to track:
 
-- Tỷ lệ repository có owner và mục đích rõ ràng.
-- Tỷ lệ image production được pin theo digest và tag release immutable.
-- Tỷ lệ image có signature hợp lệ, provenance và SBOM.
-- Tỷ lệ image được scan và số image đang chạy có CVE vượt ngưỡng.
-- Số credential registry quá hạn hoặc dùng chung.
-- Tỷ lệ pipeline publish dùng identity ngắn hạn.
-- Số repository public hoặc có quyền write rộng.
-- Thời gian thu hồi image/credential bị compromise.
-- Tỷ lệ workload đáp ứng admission policy.
-- Tỷ lệ mirror và replication có xác minh integrity.
+- Percentage of repositories with clear owners and purposes.
+- Percentage of production images pinned by digest with immutable release tags.
+- Percentage of images with valid signatures, provenance, and SBOMs.
+- Percentage of scanned images and count of running images with CVEs above threshold.
+- Count of expired or shared registry credentials.
+- Percentage of publish pipelines using short-lived identities.
+- Count of public repositories or repositories with broad write permissions.
+- Time to revoke compromised images/credentials.
+- Percentage of workloads meeting admission policy.
+- Percentage of mirrors and replications verifying integrity.
 
-Khi thiết kế hoặc rà soát image registry, hãy kiểm tra:
+When designing or reviewing an image registry, check:
 
-- [ ] Mỗi registry và repository có owner, mục đích, môi trường và classification chưa?
-- [ ] Public/private access được cấu hình rõ ràng và không có anonymous push ngoài thiết kế không?
-- [ ] Quyền admin, push, pull, delete, scan và sign được tách theo least privilege không?
-- [ ] CI, developer, scanner, signer và runtime dùng identity riêng không?
-- [ ] Credential có thời hạn phù hợp, được lưu trong secret manager và có rotation không?
-- [ ] Endpoint registry dùng TLS và client xác minh certificate không?
-- [ ] Tag release có immutable policy và production image được pin theo digest không?
-- [ ] Image được ký bởi identity được tin cậy và chữ ký được xác minh trước deployment không?
-- [ ] Provenance và SBOM gắn đúng digest và có thể kiểm chứng không?
-- [ ] Vulnerability scan có chạy khi build và định kỳ sau khi publish không?
-- [ ] Base image và dependency có owner, version policy và lịch cập nhật không?
-- [ ] Build context, Dockerfile và image layer được kiểm tra secret không?
-- [ ] CI runner, cache và publish workflow có quyền tối thiểu và được bảo vệ không?
-- [ ] Promotion giữ nguyên digest qua staging và production không?
-- [ ] Kubernetes pull secret, service account và node identity chỉ có quyền pull cần thiết không?
-- [ ] Admission policy kiểm tra registry, digest, signature và provenance không?
-- [ ] Mirror, replication, cache và retention có xác minh integrity và vòng đời không?
-- [ ] Audit log ghi push, pull, tag, delete, permission và policy change không?
-- [ ] Có quy trình quarantine, revoke, rebuild và thay workload khi image bị compromise không?
-- [ ] Inventory liên kết digest với source commit, pipeline, release và workload đang chạy không?
+- [ ] Does every registry and repository have an owner, purpose, environment, and classification?
+- [ ] Is public/private access explicitly configured with no unintended anonymous push?
+- [ ] Are admin, push, pull, delete, scan, and sign permissions separated by least privilege?
+- [ ] Do CI, developers, scanners, signers, and runtime use separate identities?
+- [ ] Do credentials have appropriate lifetimes, secret manager storage, and rotation?
+- [ ] Do registry endpoints use TLS and do clients verify certificates?
+- [ ] Do release tags have immutable policies and are production images pinned by digest?
+- [ ] Are images signed by trusted identities and verified before deployment?
+- [ ] Are provenance and SBOM bound to the right digest and verifiable?
+- [ ] Does vulnerability scanning run at build time and periodically after publishing?
+- [ ] Do base images and dependencies have owners, version policies, and update schedules?
+- [ ] Are build contexts, Dockerfiles, and image layers checked for secrets?
+- [ ] Do CI runners, caches, and publish workflows have least privilege and protections?
+- [ ] Does promotion keep the same digest across staging and production?
+- [ ] Do Kubernetes pull secrets, service accounts, and node identities have only necessary pull permissions?
+- [ ] Do admission policies verify registry, digest, signature, and provenance?
+- [ ] Do mirrors, replication, caches, and retention verify integrity and lifecycle?
+- [ ] Do audit logs record push, pull, tag, delete, permission, and policy changes?
+- [ ] Are quarantine, revoke, rebuild, and workload replacement processes in place for compromised images?
+- [ ] Does inventory link digests to source commits, pipelines, releases, and running workloads?
 
-Image registry là một mắt xích có quyền lực trong chuỗi cung ứng container vì nó quyết định artifact nào được lưu, phân phối và đưa vào runtime. Khi quyền registry được tách rõ, credential được bảo vệ, image được định danh bằng digest, nguồn gốc và chữ ký được xác minh, lỗ hổng được theo dõi liên tục và admission policy kiểm soát deployment, tổ chức có thể giảm nguy cơ image bị thay thế, phát hành sai nguồn hoặc tiếp tục được sử dụng sau khi đã bị thu hồi.
+The image registry is a high-leverage link in the container supply chain because it determines which artifacts are stored, distributed, and delivered to runtime. When registry permissions are cleanly separated, credentials are protected, images are identified by digest, origin and signatures are verified, vulnerabilities are continuously tracked, and admission policies gate deployments, organizations can reduce the risk of images being substituted, released from the wrong source, or kept in use after revocation.

@@ -1,427 +1,427 @@
-# Lừa đảo, chuyển tiếp xác thực và tấn công xen giữa AiTM
+# Phishing, Authentication Relay, and Adversary-in-the-Middle (AiTM) Attacks
 
-## 1. Mục tiêu bài học và vấn đề thực tế
+## 1. Lesson Objectives and Real-World Problem
 
-**Xác thực đa yếu tố (MFA)** giúp tài khoản không còn phụ thuộc vào mật khẩu đơn lẻ. Nhưng không phải mọi phương thức MFA đều chống được kẻ tấn công **lừa người dùng xác thực trên một trang giả rồi chuyển tiếp bằng chứng ngay trong thời gian thực**. Một số kiểu tấn công còn nhắm vào **phiên đăng nhập đã được xác thực**, thay vì cố phá thuật toán OTP.
+**Multi-Factor Authentication (MFA)** ensures an account no longer relies on a password alone. However, not every MFA method defends against an attacker who **tricks a user into authenticating on a fake page and relays the proof in real time**. Other attacks target the **already-authenticated session** rather than trying to break an OTP algorithm.
 
-Ví dụ: nhân viên nhận email yêu cầu “xác minh lại tài khoản công việc”, mở đường dẫn giống trang đăng nhập thật, nhập mật khẩu và mã TOTP. Giao diện báo đăng nhập thành công. Ít phút sau, kẻ tấn công có thể truy cập hộp thư dù nhân viên vẫn đang sở hữu điện thoại sinh OTP. Vì sao? Đường dẫn giả có thể đã chuyển tiếp quá trình đăng nhập thật và lấy được **cookie phiên có khả năng sử dụng lại**.
+For example: an employee receives an email asking them to "re-verify your work account," opens a link resembling the real login portal, and enters their password and TOTP code. The page says login succeeded. Minutes later, an attacker accesses the mailbox even though the employee still holds the phone generating OTPs. Why? The fake link may have proxied the real login process and captured a **reusable session cookie**.
 
-Bài học thuộc chương **Mô hình đe dọa** của lĩnh vực xác thực đa yếu tố. Đây là kiến thức **bảo mật chung**, áp dụng cho tài khoản cá nhân, ngân hàng, email, dịch vụ đám mây, đăng nhập doanh nghiệp và ứng dụng web; không phụ thuộc ngôn ngữ lập trình.
+This lesson belongs to the **Threat Modeling** chapter of the multi-factor authentication domain. It covers **general security** knowledge applicable to personal accounts, banking, email, cloud services, enterprise logins, and web applications, independent of programming language.
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt **phishing**, **chuyển tiếp xác thực thời gian thực** và **Adversary-in-the-Middle (AiTM)**.
-2. Mô tả ranh giới tin cậy giữa người dùng, website giả, dịch vụ thật và phiên đăng nhập.
-3. Giải thích vì sao mật khẩu + SMS/TOTP/push **có thể vẫn bị phishing**, dù đúng là MFA.
-4. Hiểu lý do **FIDO2/WebAuthn/passkey với kiểm tra origin đúng** được xem là chống phishing.
-5. Nhận diện bằng chứng, giảm thiểu rủi ro và ứng phó khi nghi ngờ phiên đăng nhập bị chiếm.
+1. Distinguish **phishing**, **real-time authentication relay**, and **Adversary-in-the-Middle (AiTM)**.
+2. Describe trust boundaries between the user, fake website, legitimate service, and login session.
+3. Explain why password + SMS/TOTP/push **can still be phished** even though it is genuine MFA.
+4. Understand why **FIDO2/WebAuthn/passkeys with proper origin checks** are considered phishing-resistant.
+5. Identify evidence, mitigate risks, and respond when a login session is suspected of compromise.
 
-> **Phạm vi an toàn:** Các sơ đồ và tình huống chỉ mô tả hành vi ở mức phòng thủ. Không cần tạo website giả, dựng proxy chiếm phiên, chuyển tiếp OTP thật hoặc thử với tài khoản của người khác. Mọi ví dụ là mô phỏng.
+> **Safety scope:** Diagrams and scenarios describe behavior strictly from a defensive perspective. Never build fake websites, set up session-stealing proxies, relay real OTPs, or test against anyone else's account. All examples are simulated.
 
-## 2. Ba thuật ngữ cần phân biệt
+## 2. Three Terms to Distinguish
 
-| Thuật ngữ | Bản chất | Ví dụ nhận biết | Mục tiêu của kẻ tấn công |
+| Term | Nature | Observable Example | Attacker Goal |
 |---|---|---|---|
-| **Phishing (lừa đảo)** | Dùng thông điệp hoặc giao diện giả để dụ người dùng tiết lộ dữ liệu hay thực hiện hành động | Email, QR, tin nhắn, cuộc gọi giả danh bộ phận hỗ trợ | Lấy mật khẩu, mã OTP, khiến người dùng chấp thuận yêu cầu hoặc mở liên kết độc hại |
-| **Chuyển tiếp xác thực (authentication relay)** | Chuyển bằng chứng/challenge/response giữa nạn nhân và dịch vụ hợp lệ trong thời gian nó còn hiệu lực | Mã OTP nạn nhân vừa nhập được sử dụng gần như ngay lập tức ở phía dịch vụ thật | Hoàn tất xác thực mà không cần tự biết bí mật nền sinh OTP |
-| **AiTM — Adversary-in-the-Middle** | Kẻ tấn công nằm trên **đường tương tác xác thực**, trung gian giữa người dùng và dịch vụ | Trang đăng nhập nhìn giống thật nhưng hoạt động như điểm trung chuyển tới dịch vụ thật | Quan sát/chuyển tiếp thông tin và, trong một số luồng, lấy bằng chứng phiên đã xác thực |
+| **Phishing** | Using deceptive messages or fake interfaces to trick users into revealing data or taking actions | Fake support emails, QR codes, texts, or phone calls | Steal passwords, OTP codes, trick approvals, or open malicious links |
+| **Authentication relay** | Forwarding proof/challenges/responses between a victim and a legitimate service while still valid | An OTP the victim just entered is immediately used against the real service | Complete authentication without knowing the underlying OTP-generation secret |
+| **AiTM — Adversary-in-the-Middle** | Attacker sits on the **authentication interaction path**, acting as intermediary between user and service | A login page looks real while operating as a proxy to the legitimate service | Observe/relay credentials and, in some flows, capture authenticated session proof |
 
-**Quan hệ giữa các thuật ngữ:** Phishing là cách **dụ người dùng**. Chuyển tiếp là một **kỹ thuật lợi dụng bằng chứng xác thực**. AiTM là **vị trí/kiến trúc trung gian** có thể thực hiện chuyển tiếp, lấy dữ liệu hoặc kết quả phiên. Một chiến dịch có thể kết hợp cả ba, nhưng chúng **không đồng nghĩa**.
+**Relationship among the terms:** Phishing is how you **lure the user**. Relay is a **technique for abusing authentication proof**. AiTM is the **intermediary position/architecture** that can perform relay, capture data, or obtain session results. One campaign may combine all three, yet they are **not synonymous**.
 
-Một trang giả chỉ ghi lại mật khẩu, không kết nối tới hệ thống thật, là **phishing lấy credential**; không nhất thiết là AiTM. Ngược lại, một tác nhân trung gian trên luồng xác thực có thể chuyển tiếp challenge/response mà không dùng email phishing, chẳng hạn khi một thành phần trung gian không đáng tin cậy được chèn vào đường truy cập. Cần mô tả **bằng chứng kỹ thuật**, không gộp tất cả thành “hack MFA”.
+A fake page that only logs passwords without connecting to the real system is **credential-harvesting phishing**, not necessarily AiTM. Conversely, an intermediary on the auth path can relay challenges/responses without a phishing email—such as when an untrusted intermediary component is inserted into the access path. Describe **technical evidence** rather than lumping everything together as "hacking MFA."
 
-### 2.1. Khác gì với thuật ngữ MitM?
+### 2.1. How Does This Differ from the Term MitM?
 
-**Man-in-the-Middle (MitM)** hay **Machine-in-the-Middle** là tên gọi truyền thống chỉ tác nhân xen giữa hai bên giao tiếp. **Adversary-in-the-Middle (AiTM)** nhấn mạnh vai trò kẻ tấn công thay vì giới tính hoặc loại thiết bị. Trong bảo mật tài khoản hiện đại, “AiTM phishing” thường chỉ các tình huống **proxy trung gian của luồng đăng nhập**.
+**Man-in-the-Middle (MitM)** or **Machine-in-the-Middle** is the traditional name for an actor positioned between two communicating parties. **Adversary-in-the-Middle (AiTM)** emphasizes the attacker's adversarial role rather than gender or device type. In modern account security, "AiTM phishing" typically refers to **intermediary proxies in login flows**.
 
-**AiTM phishing không nhất thiết phải phá TLS.** Người dùng có thể đang kết nối HTTPS hợp lệ tới **tên miền của kẻ tấn công**, còn trung gian sử dụng một kết nối HTTPS khác tới dịch vụ thật. Mỗi chặng có mã hóa, nhưng **người dùng đã tin sai đầu bên kia**. Vì thế biểu tượng ổ khóa trong trình duyệt chỉ nói về kết nối với hostname đang mở, **không chứng minh đó là website cần đăng nhập**.
+**AiTM phishing does not have to break TLS.** A user can have a valid HTTPS connection to the **attacker's domain**, while the intermediary opens a separate HTTPS connection to the legitimate service. Both legs are encrypted, yet **the user trusted the wrong endpoint**. Therefore, the browser padlock icon only confirms encryption to the currently open hostname; **it does not prove that hostname is the site you intended to sign in to**.
 
-## 3. Mô hình đe dọa: tài sản, tác nhân và ranh giới tin cậy
+## 3. Threat Model: Assets, Actors, and Trust Boundaries
 
-Trước khi chọn biện pháp chống tấn công, hãy xác định thứ cần bảo vệ:
+Before choosing defenses, identify what needs protection:
 
-| Tài sản | Vì sao quan trọng? | Hậu quả nếu bị lộ hoặc bị lạm dụng |
+| Asset | Why It Matters | Consequence if Exposed or Abused |
 |---|---|---|
-| Mật khẩu/passphrase | Yếu tố kiến thức; có thể dùng lại tại nhiều nơi nếu người dùng bất cẩn | Đăng nhập trái phép, thử dùng credential ở dịch vụ khác |
-| TOTP/SMS OTP hoặc câu trả lời xác thực | Bằng chứng chỉ có hiệu lực ngắn nhưng có thể chuyển tiếp ngay | Vượt qua bước MFA nếu dịch vụ chấp nhận mã đang còn hiệu lực |
-| Khóa riêng trong authenticator | Bằng chứng sở hữu mật mã | Bị lạm dụng nếu authenticator/khóa bị xâm phạm hoặc sử dụng trái phép |
-| Session cookie/access token | Cho phép sử dụng phiên/tài nguyên sau khi xác thực | **Chiếm phiên** mà không phải thực hiện lại mọi bước MFA |
-| Quy trình đăng ký/khôi phục MFA | Cho phép gắn, thay hoặc bỏ authenticator | Chiếm tài khoản lâu dài bằng cách gỡ/thêm phương tiện |
-| Quyền truy cập ứng dụng | Email, dữ liệu, giao dịch, quyền quản trị | Rò rỉ dữ liệu, lạm dụng đặc quyền, phát tán phishing tiếp |
+| Password / passphrase | Knowledge factor; may be reused elsewhere if users are careless | Unauthorized login, credential-stuffing attempts elsewhere |
+| TOTP/SMS OTP or auth responses | Short-lived proof that can be relayed immediately | Bypassing the MFA step if the service accepts the still-valid code |
+| Private key in authenticator | Cryptographic proof of possession | Abuse if the authenticator/key is compromised or used unauthorized |
+| Session cookie / access token | Grants session/resource access after authentication | **Session hijacking** without repeating all MFA steps |
+| MFA enrollment/recovery flows | Allows attaching, replacing, or removing authenticators | Persistent account takeover by removing/adding factors |
+| Application access rights | Email, data, transactions, admin privileges | Data leaks, privilege abuse, further phishing propagation |
 
-### 3.1. Các tác nhân
+### 3.1. Actors
 
-- **Người dùng hợp lệ:** có tài khoản và một hoặc nhiều authenticator đã đăng ký.
-- **Dịch vụ/Identity Provider (IdP) hợp lệ:** kiểm tra bằng chứng và cấp phiên.
-- **Kẻ tấn công:** có thể kiểm soát thông điệp lừa đảo, tên miền giả và thành phần trung gian; không nhất thiết có password/TOTP seed từ trước.
-- **Hạ tầng phụ trợ:** trình duyệt, thiết bị, DNS, email, SMS, proxy doanh nghiệp, phần mềm chống mã độc và hệ thống giám sát.
+- **Legitimate user:** owns an account and one or more enrolled authenticators.
+- **Legitimate service / Identity Provider (IdP):** validates proof and issues sessions.
+- **Attacker:** may control phishing messages, lookalike domains, and intermediary components; does not necessarily possess the password or TOTP seed beforehand.
+- **Supporting infrastructure:** browsers, devices, DNS, email, SMS, corporate proxies, anti-malware software, and monitoring systems.
 
-### 3.2. Ba ranh giới không được đánh đồng
+### 3.2. Three Boundaries Not to Conflate
 
-1. **Danh tính website:** người dùng có đang tương tác với đúng dịch vụ/origin không?
-2. **Bằng chứng xác thực:** verifier có nhận được bằng chứng hợp lệ từ authenticator gắn với tài khoản không?
-3. **Quyền sử dụng phiên:** ai đang nắm cookie/token đã được cấp và token đó có bị ràng buộc với thiết bị/kênh không?
+1. **Website identity:** is the user interacting with the right service/origin?
+2. **Authentication proof:** did the verifier receive valid proof from the authenticator bound to the account?
+3. **Session usage rights:** who holds the issued cookie/token and is that token bound to a device/channel?
 
-Một ứng dụng có thể kiểm tra MFA chính xác nhưng vẫn mất an toàn ở **ranh giới số 1** nếu người dùng bị lừa chuyển tiếp mã, hoặc ở **ranh giới số 3** nếu cookie có thể bị sao chép và dùng lại. Đó là lý do số yếu tố không phải phép đo đầy đủ cho độ an toàn đăng nhập.
+An application can validate MFA flawlessly yet still fail at **boundary 1** if the user is tricked into relaying a code, or at **boundary 3** if cookies can be copied and replayed. That is why counting factors is an incomplete measure of login security.
 
-### 3.3. Cây mục tiêu tấn công, ở mức khái niệm
+### 3.3. Conceptual Attack Goal Tree
 
 ```mermaid
 flowchart TD
-    A[Chiếm quyền truy cập tài khoản] --> B[Đánh cắp credential]
-    A --> C[Chuyển tiếp bằng chứng xác thực]
-    A --> D[Chiếm hoặc lạm dụng session]
-    A --> E[Lợi dụng quy trình recovery]
-    B --> F[Trang giả / tin nhắn lừa đảo]
-    C --> G[OTP, push hoặc luồng có thể chuyển tiếp]
-    D --> H[Session token có thể bị dùng lại]
-    E --> I[Thêm authenticator / reset trái phép]
+    A[Gain account access] --> B[Steal credentials]
+    A --> C[Relay authentication proof]
+    A --> D[Hijack or abuse session]
+    A --> E[Exploit recovery workflow]
+    B --> F[Fake page / phishing message]
+    C --> G[Relayable OTP, push, or flow]
+    D --> H[Reusable session token]
+    E --> I[Unauthorized authenticator add / reset]
 ```
 
-Những đường này **khác nhau về bằng chứng và cách phòng vệ**. Không nên mặc định mọi sự cố tài khoản đều là “mật khẩu bị lộ” hoặc “MFA không hoạt động”.
+These paths **differ in evidence and defenses**. Do not default to calling every account incident "leaked password" or "broken MFA."
 
-## 4. Ba kịch bản tấn công ở mức khái niệm
+## 4. Three Conceptual Attack Scenarios
 
-### Kịch bản A — Phishing chỉ lấy mật khẩu
+### Scenario A — Password-Only Phishing
 
-Người dùng mở trang giả, nhập username/password. Trang giả có thể báo lỗi hoặc điều hướng sang dịch vụ thật, nhưng **không thực hiện chuyển tiếp đăng nhập theo thời gian thực**. Kẻ tấn công có một mật khẩu, song nếu tài khoản yêu cầu MFA độc lập và không có đường bỏ qua, mật khẩu có thể **chưa đủ** để đăng nhập.
+A user opens a fake page and enters username/password. The fake page may return an error or redirect to the real service, without **relaying the login in real time**. The attacker gets a password, but if the account requires independent MFA with no bypass, the password alone may be **insufficient** to sign in.
 
-MFA giúp giảm rủi ro của trường hợp này. Tuy nhiên, mật khẩu bị lộ vẫn phải được thay và điều tra vì có thể đã bị dùng lại tại tài khoản khác.
+MFA reduces risk in this scenario. Still, the exposed password must be rotated and investigated because it may have been reused on other accounts.
 
-### Kịch bản B — Chuyển tiếp OTP thời gian thực
+### Scenario B — Real-Time OTP Relay
 
-Người dùng đã nhập mật khẩu trên trang giả, tiếp tục thấy yêu cầu mã OTP. Một luồng trung gian đưa thử thách hoặc yêu cầu OTP của dịch vụ thật tới người dùng, rồi sử dụng mã vừa nhận khi nó còn hiệu lực.
+After entering their password on the fake page, the user is prompted for an OTP code. An intermediary flow passes the real service's challenge or OTP prompt to the user, then submits the returned code while it remains valid.
 
 ```mermaid
 sequenceDiagram
-    actor U as Người dùng
-    participant P as Giao diện giả
-    participant S as Dịch vụ thật
-    U->>P: Nhập thông tin đăng nhập
-    P->>S: Chuyển tiếp dữ liệu xác thực
-    S-->>P: Yêu cầu bước OTP
-    P-->>U: Hiển thị yêu cầu OTP
-    U->>P: Nhập mã đang hiệu lực
-    P->>S: Chuyển tiếp bằng chứng OTP
-    S-->>P: Kết quả xác thực theo chính sách
+    actor U as User
+    participant P as Fake interface
+    participant S as Real service
+    U->>P: Enter login credentials
+    P->>S: Relay authentication data
+    S-->>P: Request OTP step
+    P-->>U: Display OTP prompt
+    U->>P: Enter currently valid code
+    P->>S: Relay OTP proof
+    S-->>P: Authentication result per policy
 ```
 
-Điểm mấu chốt: kẻ tấn công **không cần biết seed TOTP lâu dài** nếu được nạn nhân cung cấp output đúng lúc. Độ ngắn của mã và thời hạn vài chục giây không đủ ngăn chuyển tiếp **ngay lập tức**. Dịch vụ thật có thể ghi nhận “MFA thành công”; bản ghi đó không chứng minh người dùng đã tương tác trực tiếp với đúng website.
+Key point: the attacker **never needs the long-term TOTP seed** if the victim supplies fresh output on cue. Short code lengths and 30-second lifetimes do not stop **immediate** relay. The real service may log "MFA succeeded," yet that log does not prove the user interacted directly with the authentic website.
 
-### Kịch bản C — AiTM phishing và chiếm phiên
+### Scenario C — AiTM Phishing and Session Hijacking
 
-Một giao diện giả đóng vai trò trung gian cho quá trình đăng nhập. Nếu luồng và cách triển khai cho phép, sau khi người dùng hoàn tất password và MFA, dịch vụ thật cấp **session cookie hoặc token**. Trung gian có thể tiếp cận token đó và kẻ tấn công có thể cố sử dụng lại để tiếp tục phiên.
+A fake interface proxies the login process. When the flow and implementation permit, after the user completes password and MFA, the real service issues a **session cookie or token**. The intermediary can access that token, and the attacker can attempt to reuse it to continue the session.
 
 ```mermaid
 sequenceDiagram
-    actor U as Người dùng
-    participant M as Trung gian AiTM
-    participant V as Dịch vụ/IdP thật
-    U->>M: Mở trang giả và xác thực
-    M->>V: Chuyển tiếp luồng đăng nhập
-    V-->>M: Phản hồi sau xác thực
-    Note over M,V: Một số luồng có session credential có thể bị sao chép
-    M-->>U: Trả nội dung/phản hồi trang
-    M-->>V: Kẻ tấn công thử dùng session credential đã lấy
+    actor U as User
+    participant M as AiTM intermediary
+    participant V as Real service / IdP
+    U->>M: Open fake page and authenticate
+    M->>V: Relay login flow
+    V-->>M: Post-authentication response
+    Note over M,V: Some flows issue copyable session credentials
+    M-->>U: Return page content/response
+    M-->>V: Attacker tries using captured session credential
 ```
 
-**Điều kiện quan trọng:** Không phải mọi giao thức, cookie hoặc token đều có thể bị lấy và phát lại theo cách này. Thành công phụ thuộc cách ràng buộc bằng chứng với website, chính sách phiên, khả năng chống sao chép token, và việc trung gian có thật sự nhìn thấy giá trị phiên có thể dùng lại hay không. Ví dụ trong bài minh họa **một rủi ro phổ biến**, không khẳng định mọi lần dùng MFA đều bị chiếm phiên.
+**Important condition:** Not every protocol, cookie, or token can be captured and replayed this way. Success depends on how proof is bound to the website, session policies, token copy-resistance, and whether the intermediary actually sees a reusable session value. This example illustrates a **common risk**, not a claim that every MFA login suffers session hijacking.
 
-### So sánh nhanh
+### Quick Comparison
 
-| Đặc điểm | Phishing mật khẩu | Chuyển tiếp OTP | AiTM chiếm phiên |
+| Characteristic | Password Phishing | OTP Relay | Session-Hijacking AiTM |
 |---|---|---|---|
-| Thời gian thực bắt buộc? | Không nhất thiết | **Thường có** | Thường có trong luồng xác thực |
-| Thông tin chính bị nhắm đến | Mật khẩu | Password và output OTP/approval | Phản hồi xác thực hoặc session credential |
-| MFA bằng TOTP có thể hạn chế? | Có, khi password chưa đủ | Có thể bị vượt nếu mã bị chuyển tiếp | Có thể xác thực thành công rồi mất phiên |
-| Điều tra nên tập trung | Lộ/mượn mật khẩu | Luồng đăng nhập và MFA event bất thường | Session issuance, reuse, token revocation, thiết bị/IP |
+| Real-time required? | Not necessarily | **Usually yes** | Usually yes during auth flow |
+| Primary target | Password | Password and OTP/approval output | Auth response or session credential |
+| Can TOTP MFA limit it? | Yes, when password isn't enough | Can be bypassed if code is relayed | Auth can succeed then session is lost |
+| Investigation focus | Password leak/reuse | Anomalous login and MFA events | Session issuance, reuse, token revocation, device/IP |
 
-## 5. Vì sao HTTPS và MFA có thể cùng “thành công” mà tài khoản vẫn bị chiếm?
+## 5. Why Can HTTPS and MFA Both "Succeed" While an Account Is Still Compromised?
 
-Trong kết nối trực tiếp bình thường, trình duyệt của người dùng kiểm tra chứng chỉ HTTPS đối với **hostname trong thanh địa chỉ**. Trong AiTM qua trang giả, hostname có thể là một tên miền gần giống nhưng **khác** hostname hợp lệ. Kẻ tấn công có thể sở hữu chứng chỉ TLS hợp lệ cho **tên miền của chính họ**.
+In a direct connection, the user's browser validates the HTTPS certificate against the **hostname in the address bar**. In AiTM via a fake site, the hostname may be a lookalike domain **different** from the legitimate hostname. An attacker can obtain a valid TLS certificate for **their own domain**.
 
-Vì vậy:
+Therefore:
 
-- **TLS hợp lệ** chứng minh kết nối mã hóa đúng với hostname đang truy cập, không tự chứng minh hostname đó thuộc nhà cung cấp thật.
-- **MFA thành công** chứng minh verifier chấp nhận bằng chứng, không tự chứng minh người dùng đã nhận diện đúng trang đăng nhập.
-- **Phiên đăng nhập được cấp** không tự có khả năng chống sao chép hoặc phát lại token.
+- **Valid TLS** proves an encrypted connection to the accessed hostname, not that the hostname belongs to the real provider.
+- **MFA success** proves the verifier accepted valid proof, not that the user identified the genuine login page.
+- **An issued session** does not automatically resist token copying or replay.
 
-Một màn hình có ổ khóa, logo đúng màu và mã OTP được dịch vụ thật chấp nhận **vẫn có thể là một trải nghiệm bị trung gian**. Biện pháp phòng vệ phải đi xa hơn việc yêu cầu “thêm một mã” hay “chỉ dùng HTTPS”.
+A screen showing a padlock, accurate branding, and an OTP accepted by the real service **can still be a proxied experience**. Defenses must go beyond "add another code" or "just use HTTPS."
 
-## 6. Phương thức MFA nào đối phó được kiểu đe dọa nào?
+## 6. Which MFA Method Counteracts Which Threat?
 
-| Phương thức xác thực | Giảm tác động khi password lộ? | Chống phishing thời gian thực? | Điều cần hiểu |
+| Authentication Method | Reduces Impact of Leaked Password? | Resists Real-Time Phishing? | What to Understand |
 |---|---|---|---|
-| Chỉ password hoặc password + PIN | Không có yếu tố sở hữu độc lập | **Không** | Hai bí mật kiến thức không tự tạo MFA |
-| Password + SMS OTP | **Có**, nếu kẻ tấn công chỉ có password | **Không** | SMS có thể bị chuyển tiếp, đánh cắp hoặc chiếm qua SIM swap |
-| Password + ứng dụng TOTP | **Có** | **Không** | Mã một lần vẫn có thể được dùng ngay trên dịch vụ thật |
-| Password + token HOTP/TOTP phần cứng | **Có** | **Không** nếu vẫn nhập mã có thể chuyển tiếp | Giữ seed trong phần cứng giúp chống lộ seed, không bảo vệ ngữ cảnh website |
-| Password + chấp thuận push thông thường | **Có**, tùy cách xác nhận | **Không mặc định** | Có rủi ro push fatigue, chấp thuận nhầm; number matching không tự ràng buộc origin |
-| FIDO2/WebAuthn security key hoặc passkey | **Có thể**, theo chính sách xác thực | **Có** với luồng WebAuthn kiểm tra origin/RP ID đúng | Chữ ký gắn với dịch vụ thật, không phải OTP nhập vào trang bất kỳ |
-| Smart card/PKI qua giao thức mutual authentication phù hợp | **Có thể** | **Có thể**, tùy giao thức và cách ràng buộc kênh | Không phải mọi hình thức “đăng nhập bằng chứng chỉ” đều giống nhau |
+| Password only or password + PIN | No independent possession factor | **No** | Two knowledge secrets do not create MFA |
+| Password + SMS OTP | **Yes**, if attacker has only password | **No** | SMS can be relayed, intercepted, or hijacked via SIM swap |
+| Password + TOTP app | **Yes** | **No** | One-time codes can still be used immediately on the real service |
+| Password + hardware HOTP/TOTP token | **Yes** | **No** if typed codes can be relayed | Keeping seed in hardware prevents seed theft, not website-context spoofing |
+| Password + standard push approval | **Yes**, depending on confirmation | **Not by default** | Risks push fatigue and wrong approvals; number matching does not bind origin |
+| FIDO2/WebAuthn security key or passkey | **Can**, per auth policy | **Yes** with proper WebAuthn origin/RP ID checks | Signature binds to real service, not an OTP typed on arbitrary pages |
+| Smart card/PKI via proper mutual auth protocol | **Can** | **Can**, depending on protocol and channel binding | Not all "certificate logins" behave identically |
 
-**Chú ý:** Bảng nói về *một lớp đe dọa phishing/relay cụ thể*, không xếp hạng tuyệt đối mọi phương tiện. Một phương pháp chống phishing có thể vẫn bị ảnh hưởng bởi malware trên máy, chiếm quyền quản trị hệ thống định danh, quy trình khôi phục yếu hoặc token phiên bị trộm qua **đường khác**.
+**Note:** This table evaluates a *specific phishing/relay threat class*, not an absolute ranking of every method. Even a phishing-resistant method can be affected by endpoint malware, identity-system admin compromise, weak recovery workflows, or session tokens stolen via **another path**.
 
-### 6.1. “MFA mạnh” không đồng nghĩa “phishing-resistant MFA”
+### 6.1. "Strong MFA" Does Not Mean "Phishing-Resistant MFA"
 
-Password + TOTP thật sự có thể là hai yếu tố khác nhau và **giúp đáng kể** khi password bị lộ đơn lẻ. Nhưng nếu người dùng chủ động nhập cả password và OTP vào một nơi giả mạo, hai yếu tố có thể bị **chuyển tiếp cùng lúc**.
+Password + TOTP genuinely uses two different factors and **helps significantly** when a password alone leaks. Yet if a user enters both password and OTP into a spoofed site, both factors can be **relayed together**.
 
-Trong khi đó, cơ chế chống phishing phải ràng buộc bằng chứng xác thực với **dịch vụ đích hoặc kênh xác thực cụ thể**. Nói cách khác, chỉ biết “mã đúng” chưa đủ: verifier phải có cơ sở kiểm tra bằng chứng **được tạo cho đúng bên nhận**.
+By contrast, a phishing-resistant mechanism must cryptographically bind authentication proof to the **specific destination service or authentication channel**. Knowing "the code was right" is not enough: the verifier must have evidence that the proof **was generated for the true recipient**.
 
-### 6.2. Vì sao FIDO2/WebAuthn khác OTP?
+### 6.2. Why Is FIDO2/WebAuthn Different from OTP?
 
-Đối với WebAuthn/passkey, authenticator sử dụng khóa riêng để ký thử thách. Trình duyệt và verifier kiểm tra các thuộc tính liên quan đến **origin** và **relying party identifier (RP ID)**. Trong triển khai đúng, một trang ở tên miền của kẻ tấn công không thể đơn giản nhận được chữ ký dùng để xác thực với tên miền thật rồi chuyển tiếp như OTP.
+With WebAuthn/passkeys, the authenticator uses a private key to sign a challenge. The browser and verifier check properties tied to **origin** and **relying party identifier (RP ID)**. When properly implemented, a page on an attacker's domain cannot simply obtain a signature valid for the real domain and relay it like an OTP.
 
 ```text
-OTP thông thường:
-  Người dùng nhìn mã -> nhập vào biểu mẫu -> mã có thể bị chuyển tiếp
+Standard OTP:
+  User reads code -> types into form -> code can be relayed
 
-WebAuthn đúng giao thức:
-  Trình duyệt kiểm tra origin/RP ID
-  Authenticator ký thử thách theo ngữ cảnh dịch vụ
-  Verifier kiểm tra origin, RP ID, challenge và chữ ký
+Proper WebAuthn flow:
+  Browser validates origin/RP ID
+  Authenticator signs challenge scoped to service context
+  Verifier validates origin, RP ID, challenge, and signature
 ```
 
-**Hai lưu ý quan trọng:**
+**Two important notes:**
 
-1. **User presence** (chạm khóa) khác **user verification** (xác minh người dùng cục bộ bằng PIN/sinh trắc). Để một authenticator đáp ứng yêu cầu MFA, phải kiểm tra đúng chính sách và thuộc tính thực sự được xác minh, không chỉ vì sản phẩm mang nhãn passkey.
-2. Phishing-resistant authentication không tự làm cho **mọi session cookie** trở thành token ràng buộc với thiết bị. Nếu phiên đã được cấp bị đánh cắp qua malware, extension độc hại hoặc một lỗ hổng khác, vẫn cần cơ chế bảo vệ và thu hồi phiên.
+1. **User presence** (touching a key) differs from **user verification** (local PIN/biometric check). For one authenticator to satisfy MFA requirements, verify the actual policy and verified flags rather than assuming a "passkey" label suffices.
+2. Phishing-resistant authentication does not turn **every session cookie** into a device-bound token. If an issued session is stolen via malware, a malicious extension, or another flaw, session protection and revocation are still needed.
 
-### 6.3. Number matching, CAPTCHA và kiểm tra IP có đủ không?
+### 6.3. Are Number Matching, CAPTCHA, and IP Checks Enough?
 
-- **Number matching** có thể giảm nguy cơ chấp thuận push nhầm hoặc mệt mỏi vì thông báo, nhưng không tự tạo **origin binding**.
-- **CAPTCHA** chủ yếu giúp phân biệt một số loại tương tác tự động; không phải yếu tố MFA.
-- **IP/địa lý lạ** có thể làm tăng điểm rủi ro và kích hoạt kiểm tra, nhưng không tự chứng minh người dùng sở hữu một authenticator.
-- **Chỉ bật HTTPS** không giải quyết việc người dùng đã truy cập **đúng tên miền giả được mã hóa**.
+- **Number matching** reduces accidental push approvals or prompt fatigue, but does not create **origin binding**.
+- **CAPTCHA** mainly distinguishes certain automated interactions; it is not an MFA factor.
+- **Unfamiliar IP/geolocation** can raise risk scores and trigger checks, but does not prove the user owns an authenticator.
+- **Simply enabling HTTPS** does not solve the case where a user visits an **encrypted fake domain**.
 
-Các biện pháp bổ sung vẫn hữu ích khi kết hợp đúng nơi, nhưng không nên quảng bá chúng là tương đương WebAuthn chống phishing.
+Additional measures remain useful when layered appropriately, but should never be marketed as equivalent to phishing-resistant WebAuthn.
 
-## 7. Chiếm phiên là mối đe dọa riêng sau MFA
+## 7. Session Hijacking Is a Separate Post-MFA Threat
 
-Một phiên đăng nhập thường được duy trì bằng **session cookie** hoặc **access token**. Nhiều hệ thống dùng bearer token: **ai có token hợp lệ có thể thực hiện yêu cầu trong phạm vi quyền của token**. Bước MFA có thể đã hoàn tất từ trước, vì vậy phía server không yêu cầu người gửi token chứng minh TOTP lần nữa ở mỗi request.
+Login sessions are typically maintained using **session cookies** or **access tokens**. Many systems use bearer tokens: **anyone holding a valid token can make requests within the token's scope**. Since MFA already completed at login, the server does not ask the token holder for a TOTP code on every request.
 
-### 7.1. Vì sao dùng lại token có thể vượt qua yêu cầu nhập OTP?
+### 7.1. Why Can Token Reuse Bypass OTP Prompts?
 
-Quy trình bình thường:
+Normal workflow:
 
 ```text
-Người dùng -> password/MFA -> verifier -> cấp session -> gửi request kèm session
+User -> password/MFA -> verifier -> issue session -> send requests with session
 ```
 
-Khi một kẻ tấn công có được token phiên có thể sử dụng lại qua một đường không được phép, điểm kiểm tra tiếp theo có thể là **tính hợp lệ của session**, không phải **MFA ban đầu**. Do đó, nghi vấn chiếm phiên cần được điều tra riêng với nghi vấn password lộ.
+Once an attacker obtains a reusable session token through an unauthorized path, subsequent checks evaluate **session validity**, not **initial MFA**. Suspected session hijacking must therefore be investigated separately from suspected password exposure.
 
-**Không phải tất cả token đều phát lại được ở mọi nơi.** Một số hệ thống ràng buộc token với khóa/thiết bị/kênh, áp dụng thời hạn ngắn, phát hiện phát lại hoặc bắt buộc xác thực lại khi hành động nhạy cảm. Hiệu quả phụ thuộc vào hệ thống cụ thể, không thể kết luận từ tên “cookie” hoặc “JWT” một cách đơn lẻ.
+**Not all tokens are replayable everywhere.** Some systems bind tokens to keys/devices/channels, enforce short lifetimes, detect replay, or require reauthentication for sensitive actions. Effectiveness depends on the exact system, not on calling something a "cookie" or "JWT."
 
-### 7.2. Những kiểm soát phiên có ích nhưng không phải “thuốc chữa” duy nhất
+### 7.2. Useful Session Controls That Are Not Silver Bullets
 
-| Kiểm soát | Giúp giảm rủi ro nào? | Giới hạn cần nhớ |
+| Control | Risk Reduced | Limitation to Remember |
 |---|---|---|
-| Cookie `Secure` | Tránh gửi cookie qua HTTP không mã hóa trong điều kiện phù hợp | Không tự ngăn trung gian ở tên miền giả có phiên hợp lệ |
-| Cookie `HttpOnly` | Giảm khả năng script phía trang đọc cookie | Không ngăn mọi hình thức lộ token qua proxy, malware hoặc hạ tầng khác |
-| `SameSite` và phòng vệ CSRF | Giảm một số tình huống gửi cookie liên trang ngoài ý muốn | Không phải cơ chế chống AiTM hoặc chiếm phiên toàn diện |
-| Thời hạn phiên, idle timeout | Giới hạn thời gian token còn hữu dụng | Phiên vẫn có thể bị lợi dụng trước khi hết hạn |
-| Thu hồi phiên/token | Cắt khả năng tiếp tục dùng token đã bị nghi lộ | Phải thu hồi đúng phiên, mọi thiết bị và refresh token liên quan theo thiết kế |
-| Xác thực lại cho hành động nhạy cảm | Yêu cầu chứng minh mới trước khi đổi email, thêm MFA hoặc chuyển tiền | Phải tránh phương thức reauth có thể bị chuyển tiếp như lần đầu |
-| Ràng buộc phiên với khóa/thiết bị khi khả thi | Giảm giá trị của token khi chỉ bị sao chép | Cần giao thức, client và verifier hỗ trợ; không phải mọi sản phẩm đều có |
-| Giám sát phiên/rủi ro theo ngữ cảnh | Tăng khả năng phát hiện reuse bất thường | IP/địa lý là tín hiệu không chắc chắn, có thể có false positive |
+| `Secure` cookie flag | Prevents sending cookies over unencrypted HTTP where supported | Does not stop an intermediary on a fake domain from holding a valid session |
+| `HttpOnly` cookie flag | Reduces page scripts' ability to read cookies | Does not prevent token exposure via proxies, malware, or other infrastructure |
+| `SameSite` and CSRF protection | Reduces some unintended cross-site cookie submissions | Not a complete defense against AiTM or session hijacking |
+| Session lifetime, idle timeout | Limits how long a token remains useful | Session can still be abused before expiration |
+| Session/token revocation | Cuts off continued use of suspected compromised tokens | Must revoke the right session, all devices, and linked refresh tokens per design |
+| Reauthentication for sensitive actions | Demands fresh proof before changing email, adding MFA, or transferring funds | Must avoid reauth methods that can be relayed like the initial login |
+| Key/device-bound sessions where feasible | Reduces value of merely copied tokens | Requires protocol, client, and verifier support; not available everywhere |
+| Contextual session/risk monitoring | Improves detection of anomalous reuse | IP/geolocation are uncertain signals and can produce false positives |
 
-**Phân biệt: bảo vệ cookie trong trình duyệt và bảo vệ token trên đường đi.** `HttpOnly` rất hữu ích để giảm nguy cơ một số kiểu JavaScript đánh cắp cookie, nhưng không có nghĩa mọi proxy trung gian đã nắm được session đều bị vô hiệu hóa. Hãy xác định **đường lộ token cụ thể** trước khi chọn biện pháp.
+**Distinguish protecting cookies in the browser from protecting tokens in transit.** `HttpOnly` helps reduce certain JavaScript cookie-theft paths, but does not disable an intermediary proxy that already obtained a session. Identify the **exact token-exposure path** before choosing controls.
 
-## 8. Tình huống thực tế giả định: nhân viên nhận “thông báo khẩn”
+## 8. Hypothetical Scenario: Employee Receives an "Urgent Notice"
 
-Một doanh nghiệp sử dụng đăng nhập email bằng password + TOTP. Nhân viên nhận thông báo: “Tài khoản của bạn sẽ bị khóa nếu không xác minh trong hôm nay”, kèm đường dẫn có hình thức gần giống cổng đăng nhập công việc.
+A company uses password + TOTP for email login. An employee gets a message: "Your account will be locked unless verified today," with a link visually resembling the corporate portal.
 
-### Diễn biến giả định
+### Hypothetical Timeline
 
-1. **09:10** — Nhân viên nhận email ngoài luồng thông thường, được yêu cầu mở liên kết ngay.
-2. **09:12** — Nhân viên thấy giao diện và biểu tượng quen thuộc; kiểm tra sơ sài thanh địa chỉ.
-3. **09:13** — Nhân viên nhập password và TOTP; ở phía dịch vụ hợp lệ có một sự kiện MFA thành công.
-4. **09:14** — Giám sát ghi nhận một phiên mới có bối cảnh truy cập bất thường; nhân viên không chủ động mở ứng dụng từ nơi đó.
-5. **09:17** — Có hành động bất thường trên tài khoản, ví dụ đọc lượng lớn dữ liệu hoặc tạo quy tắc chuyển tiếp email.
+1. **09:10** — Employee receives an out-of-band email urging immediate action on a link.
+2. **09:12** — Employee sees a familiar UI and logo; glances superficially at the address bar.
+3. **09:13** — Employee enters password and TOTP; the legitimate service logs a successful MFA event.
+4. **09:14** — Monitoring records a new session in an unusual access context; the employee did not open the app from there.
+5. **09:17** — Unusual account activity occurs, such as bulk data reads or creating an email forwarding rule.
 
-Đây là **tình huống mô phỏng**, không phải bản tin về một sự cố cụ thể. Một khả năng là AiTM đã chuyển tiếp luồng xác thực và lợi dụng phiên; các khả năng khác gồm malware trên thiết bị, tài khoản đã bị chiếm trước đó hoặc sự kiện hợp lệ bị hiểu nhầm. **Không kết luận nguyên nhân chỉ từ một địa chỉ IP lạ.**
+This is a **simulated scenario**, not a report on a specific real-world incident. One possibility is that AiTM relayed the auth flow and hijacked the session; other possibilities include endpoint malware, prior account compromise, or a misunderstood legitimate event. **Never conclude root cause from a strange IP address alone.**
 
-### Phân tích theo mô hình đe dọa
+### Threat-Model Analysis
 
-| Câu hỏi | Nhận định cần kiểm chứng |
+| Question | Assessment to Verify |
 |---|---|
-| Tài sản nào có nguy cơ? | Password, phiên đăng nhập, dữ liệu email và quyền thay đổi cấu hình tài khoản |
-| Điểm vào khả dĩ? | Liên kết phishing và trang đăng nhập có hostname không khớp |
-| MFA có hoạt động không? | Có thể **hoạt động đúng** nhưng output bị chuyển tiếp, hoặc phiên bị lộ sau xác thực |
-| Dấu hiệu nào đáng chú ý? | URL đã truy cập, IdP sign-in log, MFA event, session issuance, hoạt động nhạy cảm bất thường |
-| Việc cần ưu tiên? | Báo sự cố; theo chính sách, thu hồi session/token, bảo vệ tài khoản và thiết bị, lưu chứng cứ |
-| Giải pháp dài hạn? | Phishing-resistant MFA, bảo vệ recovery, kiểm soát session và giảm hiệu quả email giả |
+| Which assets are at risk? | Password, login session, email data, and account settings control |
+| Likely entry point? | Phishing link and login page with mismatched hostname |
+| Did MFA work? | It may have **worked as designed**, yet output was relayed or session leaked post-auth |
+| Notable indicators? | Visited URL, IdP sign-in logs, MFA events, session issuance, unusual sensitive actions |
+| Immediate priority? | Report incident; per policy, revoke sessions/tokens, secure account and device, preserve evidence |
+| Long-term solution? | Phishing-resistant MFA, recovery protection, session controls, reducing fake-email effectiveness |
 
-### Bài học từ tình huống
+### Lesson from the Scenario
 
-**“Nhân viên đã nhập đúng mã TOTP” không mâu thuẫn với “tài khoản bị chiếm”.** MFA và việc người dùng chọn đúng website là hai kiểm tra khác nhau. Cần tập trung **đường tin cậy của xác thực**, **khả năng dùng lại token** và **hành động sau khi đăng nhập**.
+**"The employee entered the right TOTP code" does not contradict "the account was compromised."** MFA and the user choosing the right website are two separate checks. Focus on **authentication trust paths**, **token reusability**, and **post-login actions**.
 
-## 9. Nhận diện và điều tra: dấu hiệu không phải kết luận
+## 9. Detection and Investigation: Indicators Are Not Conclusions
 
-### 9.1. Tín hiệu từ phía người dùng
+### 9.1. User-Side Signals
 
-- Thông điệp gây áp lực: “tài khoản sắp khóa”, “phải xác nhận hóa đơn”, “phải đăng nhập lại để tiếp tục họp”.
-- Đường dẫn có **tên miền khác** dịch vụ thường dùng, dùng ký tự gây nhầm lẫn, địa chỉ rút gọn hoặc QR không rõ nguồn.
-- Trình duyệt yêu cầu nhập lại password và OTP trong hoàn cảnh không bình thường, dù đã có phiên đăng nhập.
-- Thông báo MFA/push xuất hiện khi bản thân người dùng **không bắt đầu đăng nhập**.
-- Sau khi nhập mã, trang chuyển hướng bất thường hoặc người dùng nhận thông báo đăng nhập từ một thiết bị/vị trí không nhận ra.
+- Urgent pressure messages: "account closing soon," "verify invoice," "sign in again to rejoin meeting."
+- Links with a **different domain** from the normal service, lookalike characters, URL shorteners, or unknown QR codes.
+- Browser prompting for password and OTP again under unusual circumstances despite an active session.
+- MFA/push prompts appearing when the user **did not initiate login**.
+- Odd redirects after entering a code, or login alerts from unrecognized devices/locations.
 
-**Không dùng một dấu hiệu đơn lẻ để kết luận bị tấn công.** Chẳng hạn, công ty có thể thay đổi giao diện SSO hoặc nhà mạng cấp IP ở vùng khác. Nhưng khi nghi ngờ, **dừng thao tác tại trang đó**, mở ứng dụng/website bằng đường truy cập đã biết và thông báo bộ phận an toàn thông tin.
+**Never conclude an attack from a single indicator.** For example, a company might update its SSO interface or a carrier might assign an IP in another region. Still, when suspicious, **stop interacting with that page**, open the service via a known path, and notify security.
 
-### 9.2. Tín hiệu từ hệ thống xác thực và ứng dụng
+### 9.2. Authentication System and Application Signals
 
-| Nguồn quan sát | Cần đối chiếu | Giá trị điều tra |
+| Observation Source | What to Correlate | Investigative Value |
 |---|---|---|
-| Email gateway và báo cáo phishing | Sender, URL, thời điểm gửi, số người nhận và người nhấp | Xác định phạm vi chiến dịch |
-| IdP sign-in logs | Tài khoản, giờ, kết quả MFA, phương thức, thiết bị, IP, user agent | Liên hệ các lần xác thực và phiên |
-| Session logs | Session ID được băm/ẩn danh phù hợp, thời điểm cấp, refresh/revoke, các hành động sau xác thực | Phát hiện phiên bị dùng ngoài kỳ vọng |
-| MFA events | Yêu cầu push, số lần từ chối, yếu tố sử dụng, thay đổi phương tiện | Phát hiện MFA fatigue hoặc thay đổi authenticator |
-| Audit logs ứng dụng | Tải dữ liệu lớn, tạo forwarding rule, đổi email, thêm credential, cấp quyền mới | Xác định hành động thực tế sau khi tài khoản bị dùng |
-| EDR/thiết bị | Malware, extension, trình duyệt/ứng dụng bất thường | Phân biệt AiTM trên web với đánh cắp phiên tại endpoint |
+| Email gateway & phishing reports | Sender, URL, send time, recipients, clickers | Determines campaign scope |
+| IdP sign-in logs | Account, time, MFA result, method, device, IP, user agent | Correlates auth attempts and sessions |
+| Session logs | Appropriately hashed/anonymized Session ID, issuance, refresh/revoke, post-auth actions | Detects unexpected session use |
+| MFA events | Push prompts, denial counts, factor used, factor changes | Detects MFA fatigue or authenticator edits |
+| App audit logs | Bulk downloads, forwarding rules, email edits, added credentials, new grants | Identifies actual post-compromise actions |
+| EDR / endpoint | Malware, extensions, anomalous browsers/apps | Distinguishes web AiTM from endpoint session theft |
 
-Ví dụ một **MFA success** sau khi nạn nhân mở URL đáng nghi, liền sau đó xuất hiện session mới và quy tắc chuyển tiếp email trái phép, là chuỗi tín hiệu cần ưu tiên điều tra. Nhưng **IP khác hoặc “impossible travel” một mình** không phải chứng cứ chắc chắn: VPN, mạng di động, proxy doanh nghiệp hoặc định vị IP sai có thể tạo kết quả tương tự.
+For example, an **MFA success** after a victim opened a suspicious URL, followed immediately by a new session and an unauthorized email forwarding rule, is a high-priority investigation chain. Yet **a different IP or "impossible travel" alone** is not conclusive proof: VPNs, cellular networks, corporate proxies, and IP geolocation errors can mimic it.
 
-### 9.3. Kiểm tra có cấu trúc
+### 9.3. Structured Triage
 
-Khi phân tích nghi vấn, giữ một dòng thời gian: **thông điệp lừa đảo → URL người dùng mở → yêu cầu đăng nhập → phương thức MFA → lúc cấp phiên → hoạt động sau đăng nhập → lúc thu hồi**. Đối chiếu chứng cứ từ nhiều nguồn, tránh phát tán mật khẩu, cookie phiên, seed OTP hoặc link reset trong báo cáo.
+When analyzing a suspected incident, keep a timeline: **phishing message → URL opened → login request → MFA method → session issuance → post-login activity → revocation time**. Cross-check evidence across sources without circulating plaintext passwords, session cookies, OTP seeds, or reset links inside reports.
 
-**Không thu thập cookie phiên dưới dạng rõ để gửi qua chat hoặc ticket hỗ trợ.** Nếu cần bảo toàn dữ liệu phục vụ điều tra, chỉ nhóm được ủy quyền sử dụng quy trình chứng cứ/forensics và kiểm soát truy cập phù hợp.
+**Never copy plaintext session cookies into chats or support tickets.** When preserving data for investigation, only authorized responders should handle it using proper forensics procedures and access controls.
 
-## 10. Phòng vệ nhiều lớp, từ người dùng đến hệ thống
+## 10. Defense in Depth, from Users to Systems
 
-### 10.1. Đối với người dùng
+### 10.1. For Users
 
-1. Truy cập dịch vụ qua **bookmark hoặc ứng dụng đã biết**, không đăng nhập từ liên kết khẩn cấp trong email/SMS.
-2. Kiểm tra **hostname đầy đủ**, không chỉ logo, chữ “https” hoặc biểu tượng ổ khóa; cẩn trọng với tên miền gần giống.
-3. Khi nhận push/OTP ngoài dự kiến, **không chấp thuận**, không chia sẻ mã hoặc recovery code qua điện thoại/chat.
-4. Ưu tiên **passkey/security key** khi dịch vụ hỗ trợ và triển khai đúng; đăng ký phương tiện dự phòng theo chính sách.
-5. Nếu đã nhập thông tin vào trang đáng ngờ, **không chờ dấu hiệu thiệt hại**: báo ngay qua kênh chính thức và làm theo hướng dẫn bảo vệ tài khoản.
+1. Access services via **known bookmarks or official apps**, never via urgent email/SMS links.
+2. Check the **full hostname**, not just logos, "https," or the padlock icon; watch for lookalike domains.
+3. Upon receiving unexpected pushes/OTPs, **do not approve**, and never share codes or recovery codes over phone/chat.
+4. Prefer **passkeys/security keys** where supported and properly deployed; enroll backup factors per policy.
+5. If you entered credentials on a suspicious page, **do not wait for signs of harm**: report immediately through official channels and follow account-protection instructions.
 
-Chỉ dựa vào việc người dùng “phải nhận diện URL” là một lớp phòng vệ yếu vì tên miền có thể được trình bày tinh vi. Cần kết hợp **cơ chế xác thực chống phishing** để giảm phụ thuộc vào quyết định của con người.
+Relying solely on users to "spot the URL" is a weak defense because domains can be crafted subtly. Combine it with **phishing-resistant authentication** to reduce reliance on human judgment.
 
-### 10.2. Đối với tổ chức và chủ dịch vụ
+### 10.2. For Organizations and Service Owners
 
-| Lớp kiểm soát | Hành động ưu tiên | Rủi ro được giảm |
+| Control Layer | Priority Actions | Risks Mitigated |
 |---|---|---|
-| Xác thực | Ưu tiên FIDO2/WebAuthn/passkey hoặc phương thức chống phishing đạt chính sách phù hợp | OTP/push bị chuyển tiếp tới website thật |
-| Chính sách MFA | Áp dụng nhất quán cho đăng nhập, thay đổi phương tiện và hành động đặc quyền | Đường vòng qua luồng yếu hơn |
-| Đăng ký/khôi phục | Xác minh trước khi thêm/gỡ authenticator, thông báo thay đổi, audit | Chiếm tài khoản thông qua recovery |
-| Phiên | Cookie flags phù hợp, TTL, revocation, reauthentication, cơ chế ràng buộc token nếu hỗ trợ | Chiếm quyền tiếp tục dùng phiên |
-| Rủi ro truy cập | Giám sát thiết bị, hành vi, địa lý, sự kiện MFA và hành động sau đăng nhập | Phát hiện bất thường, giảm thời gian tồn tại của phiên trái phép |
-| Email và web | Xác thực email domain, lọc URL, cảnh báo tên miền giả, browser protections | Giảm số người tiếp xúc với lừa đảo |
-| Thiết bị | Cập nhật phần mềm, bảo vệ endpoint, quản lý trình duyệt/extension và khóa | Giảm nguy cơ malware đánh cắp cookie/credential |
-| Phản ứng sự cố | Playbook thu hồi phiên, khóa credential, điều tra và thông báo | Giảm tác động sau xâm nhập |
+| Authentication | Prefer FIDO2/WebAuthn/passkeys or compliant phishing-resistant methods | Real-time relay of OTP/push to genuine site |
+| MFA policy | Enforce consistently across logins, factor changes, and privileged actions | Bypassing via weaker flows |
+| Enrollment / recovery | Verify before adding/removing authenticators, notify on changes, audit | Account takeover via recovery |
+| Sessions | Proper cookie flags, TTL, revocation, reauthentication, token binding if supported | Continued hijacked session usage |
+| Access risk | Monitor devices, behavior, geography, MFA events, and post-login actions | Detection, shortening lifetime of rogue sessions |
+| Email & web | Email domain authentication, URL filtering, spoofed-domain warnings, browser protections | Reduces user exposure to phishing |
+| Devices | Software updates, endpoint protection, browser/extension/key management | Reduces malware stealing cookies/credentials |
+| Incident response | Playbooks for session revocation, credential locking, investigation, and alerts | Limits post-compromise impact |
 
-Các cơ chế SPF, DKIM và DMARC có thể giúp xác thực nguồn email và giảm một số kiểu giả mạo, nhưng **không ngăn mọi email phishing**, nhất là khi kẻ tấn công gửi từ một tên miền khác hợp lệ hoặc tài khoản đã bị chiếm. Tương tự, chính sách nhận diện IP lạ không đủ để thay thế xác thực mật mã chống phishing.
+SPF, DKIM, and DMARC help authenticate email sources and reduce certain spoofing types, but **do not stop all phishing emails**, particularly when attackers send from legitimate separate domains or compromised accounts. Similarly, unfamiliar-IP policies cannot replace cryptographic phishing-resistant authentication.
 
-### 10.3. Ưu tiên theo mức độ rủi ro
+### 10.3. Risk-Based Prioritization
 
-Với **tài khoản quản trị, email chính, tài chính và hệ thống có dữ liệu nhạy cảm**, nên ưu tiên phương thức chống phishing và kiểm soát chặt recovery, đặc quyền, session. Khi chỉ có SMS/TOTP, vẫn nên bật MFA thay vì không dùng; đồng thời xác định đây là **bước giảm rủi ro**, không phải trạng thái bảo vệ hoàn tất trước AiTM.
+For **admin accounts, primary email, finance, and sensitive data systems**, prioritize phishing-resistant methods alongside tight controls on recovery, privileges, and sessions. Where only SMS/TOTP is available, still enable MFA rather than leaving it off, while treating it as a **risk-reduction step** rather than complete protection against AiTM.
 
-## 11. Ứng phó khi nghi ngờ đã nhập MFA qua trang giả
+## 11. Responding When You Suspect MFA Was Entered on a Fake Page
 
-Đây là quy trình phòng vệ ở mức tổng quát; khi hệ thống liên quan đến tổ chức, cần tuân thủ chính sách ứng phó sự cố và nhóm chuyên trách.
+This is a general defensive workflow; in organizational environments, follow official incident response policies and designated teams.
 
-### Giai đoạn 1 — Ngay khi nghi ngờ
+### Phase 1 — Immediately Upon Suspicion
 
-1. **Dừng tương tác** với trang nghi vấn, không nhập thêm password/OTP/recovery code và không chấp thuận push mới.
-2. **Báo cáo bằng kênh đã biết**: ứng dụng hỗ trợ chính thức, tổng đài đã xác minh hoặc nhóm bảo mật nội bộ; không dùng số điện thoại trong email đáng ngờ.
-3. Nếu có quyền và quy trình cho phép, sử dụng **thiết bị/đường truy cập đáng tin cậy** để đổi password và **đăng xuất/thu hồi các phiên khác**. Đổi password **một mình có thể không làm mọi session đã cấp hết hiệu lực**.
-4. Kiểm tra thông báo đăng nhập mới, thay đổi phương tiện MFA, email/điện thoại khôi phục và hành động bất thường trên tài khoản.
+1. **Stop interacting** with the suspicious page; enter no further passwords/OTPs/recovery codes and approve no new pushes.
+2. **Report via a known channel**: official support app, verified hotline, or internal security team; never use phone numbers inside a suspicious email.
+3. If authorized and per procedure, use a **trusted device/access path** to change the password and **sign out/revoke other sessions**. Changing a password **alone may not invalidate previously issued sessions**.
+4. Review new login alerts, MFA method changes, recovery email/phone edits, and unusual account actions.
 
-### Giai đoạn 2 — Khoanh vùng và khôi phục
+### Phase 2 — Containment and Recovery
 
-- Nhóm phụ trách xác định phạm vi tài khoản/ứng dụng bị ảnh hưởng, thời điểm và phương thức xác thực.
-- Thu hồi session/refresh token phù hợp; vô hiệu hóa hoặc luân chuyển credential bị nghi lộ, kể cả mật khẩu ứng dụng/API token nếu bị ảnh hưởng.
-- Kiểm tra và đảo các thay đổi trái phép: forwarding rule, quyền ứng dụng đã cấp, recovery email, authenticator mới, giao dịch hoặc dữ liệu đã xuất.
-- Xác định có malware/extension độc hại trên thiết bị không; nếu nghi thiết bị bị chiếm, cần kiểm tra hoặc khôi phục thiết bị theo quy trình trước khi nhập credential mới.
-- Lưu chứng cứ đúng cách và thông báo các bên liên quan theo quy định.
+- Responders identify affected accounts/apps, timestamps, and authentication methods.
+- Revoke relevant sessions/refresh tokens; disable or rotate suspected exposed credentials, including app passwords/API tokens if affected.
+- Inspect and revert unauthorized edits: forwarding rules, granted app permissions, recovery emails, new authenticators, transactions, or exported data.
+- Check the endpoint for malicious software/extensions; if device compromise is suspected, inspect or rebuild the device per procedure before entering new credentials.
+- Preserve evidence properly and notify stakeholders per policy.
 
-### Giai đoạn 3 — Ngăn tái diễn
+### Phase 3 — Preventing Recurrence
 
-Đánh giá đường bị khai thác: lộ password, chuyển tiếp OTP, chiếm session, đăng ký lại authenticator hay tấn công vào endpoint. Từ đó ưu tiên biện pháp phù hợp: chuyển sang phishing-resistant MFA, cải thiện session revocation, siết recovery, giám sát sign-in risk và đào tạo người dùng.
+Evaluate the exploited path: password exposure, OTP relay, session hijacking, rogue authenticator enrollment, or endpoint compromise. Prioritize fitting fixes: migrating to phishing-resistant MFA, improving session revocation, tightening recovery, monitoring sign-in risk, and user training.
 
-**Không coi sự cố đã kết thúc chỉ vì mã TOTP cũ hết hạn.** Nếu session còn hiệu lực hoặc kẻ tấn công đã thêm authenticator/ứng dụng được cấp quyền, tài khoản có thể tiếp tục bị sử dụng trái phép.
+**Never assume an incident is over just because an old TOTP code expired.** If a session remains active or the attacker added an authenticator or authorized app, unauthorized access can continue.
 
-## 12. Bài tập tình huống có lời giải
+## 12. Worked Case Exercises
 
-### Bài 1 — Trang giả có HTTPS
+### Exercise 1 — Fake Page with HTTPS
 
-**Tình huống:** Một người thấy ổ khóa HTTPS trên trang yêu cầu nhập OTP, nhưng tên miền gần giống cổng SSO công ty.
+**Scenario:** Someone sees an HTTPS padlock on a page requesting an OTP, but the domain looks slightly different from the company SSO portal.
 
-**Câu hỏi:** HTTPS có đủ chứng minh an toàn không?
+**Question:** Does HTTPS prove the page is safe?
 
-**Giải:** Không. HTTPS xác thực kết nối với **hostname đang mở**, có thể là hostname hợp lệ của bên lừa đảo. Cần dùng đúng đường vào dịch vụ và phương thức chống phishing.
+**Solution:** No. HTTPS authenticates the connection to the **currently open hostname**, which can legitimately belong to the phisher. Use known bookmarks/entry points and phishing-resistant methods.
 
-### Bài 2 — Mã OTP có hiệu lực 30 giây
+### Exercise 2 — 30-Second OTP Lifetime
 
-**Tình huống:** Người dùng cho rằng TOTP không thể bị lừa vì chỉ có hiệu lực ngắn.
+**Scenario:** A user believes TOTP cannot be phished because it expires quickly.
 
-**Câu hỏi:** Điều gì còn có thể xảy ra?
+**Question:** What can still happen?
 
-**Giải:** Một tác nhân có thể chuyển tiếp mã **trong thời gian còn hiệu lực**. Mã ngắn hạn giúp hạn chế phát lại về sau, không tự ràng buộc mã với đúng website.
+**Solution:** An actor can relay the code **while it is still valid**. Short lifetimes limit delayed replay, not binding a code to the right website.
 
-### Bài 3 — “MFA success” và “account compromise”
+### Exercise 3 — "MFA Success" and "Account Compromise"
 
-**Tình huống:** IdP ghi nhận MFA thành công; sau đó có hoạt động trái phép.
+**Scenario:** The IdP logs a successful MFA event; unauthorized activity follows.
 
-**Câu hỏi:** Có mâu thuẫn không?
+**Question:** Is this a contradiction?
 
-**Giải:** Không. Verifier có thể đã nhận bằng chứng hợp lệ qua một luồng bị chuyển tiếp; hoặc session bị chiếm sau khi MFA hoàn tất. Cần kiểm tra sign-in logs, phiên được cấp và hành động tiếp theo.
+**Solution:** No. The verifier may have accepted valid proof through a relayed flow, or the session was hijacked after MFA completed. Inspect sign-in logs, issued sessions, and subsequent actions.
 
-### Bài 4 — Cookie có `HttpOnly`
+### Exercise 4 — `HttpOnly` Cookies
 
-**Tình huống:** Kỹ sư khẳng định `HttpOnly` loại bỏ toàn bộ nguy cơ chiếm phiên.
+**Scenario:** An engineer claims `HttpOnly` eliminates all session-hijacking risk.
 
-**Câu hỏi:** Đúng không?
+**Question:** Is that true?
 
-**Giải:** Không. `HttpOnly` giảm khả năng script phía trang đọc cookie, nhưng không ngăn mọi kiểu lộ token qua các kênh khác. Cần kết hợp cấu hình cookie, kiểm soát phiên và cơ chế phát hiện/thu hồi.
+**Solution:** No. `HttpOnly` reduces page scripts' ability to read cookies, but does not prevent every form of token exposure across proxies, malware, or other paths. Combine cookie configuration, session controls, and detection/revocation.
 
-### Bài 5 — Passkey vẫn bị đăng nhập trái phép
+### Exercise 5 — Passkey Account Still Sees Unauthorized Login
 
-**Tình huống:** Tài khoản dùng WebAuthn chống phishing nhưng xuất hiện hoạt động trái phép.
+**Scenario:** An account uses phishing-resistant WebAuthn yet shows unauthorized activity.
 
-**Câu hỏi:** Có thể loại trừ mọi nguyên nhân khác không?
+**Question:** Can every other cause be ruled out?
 
-**Giải:** Không. Có thể có session theft bằng malware/extension, đường recovery yếu, thêm authenticator trái phép, hoặc phân quyền bị lạm dụng. Điều tra theo bằng chứng; **không vội kết luận WebAuthn đã bị chuyển tiếp**.
+**Solution:** No. Causes may include session theft via malware/extensions, weak recovery, unauthorized authenticator enrollment, or authorization abuse. Investigate by evidence; **do not jump to concluding WebAuthn was relayed**.
 
-### Bài 6 — Cải tiến nhanh cho tài khoản quản trị
+### Exercise 6 — Quick Improvement for Admin Accounts
 
-**Tình huống:** Công ty dùng password + SMS cho tài khoản quản trị, có nhiều email phishing.
+**Scenario:** A company uses password + SMS for admin accounts amid frequent phishing emails.
 
-**Câu hỏi:** Nên ưu tiên thay đổi gì?
+**Question:** What changes should be prioritized?
 
-**Giải:** Ưu tiên **phương thức phishing-resistant** (chẳng hạn FIDO2/WebAuthn theo policy), tăng kiểm soát enrollment/recovery, thu hồi phiên, audit và bảo vệ thiết bị. SMS có thể tốt hơn chỉ password, nhưng không nên được xem là phòng vệ đầy đủ trước AiTM.
+**Solution:** Prioritize **phishing-resistant methods** (such as policy-compliant FIDO2/WebAuthn), strengthen enrollment/recovery controls, session revocation, auditing, and device protection. SMS beats passwords alone, but should not be treated as complete defense against AiTM.
 
-## 13. Checklist nhận diện và phòng vệ AiTM
+## 13. AiTM Detection and Defense Checklist
 
-- [ ] Phân biệt **phishing**, **chuyển tiếp OTP** và **AiTM trung gian**; không coi chúng luôn là một.
-- [ ] Xác định tài sản có thể bị lấy: password, OTP, session token, quyền thay authenticator hay dữ liệu.
-- [ ] Kiểm tra hostname/origin của dịch vụ, không chỉ biểu tượng ổ khóa HTTPS.
-- [ ] Hiểu rằng TOTP/SMS/push thông thường có thể bị chuyển tiếp và **không mặc định chống phishing**.
-- [ ] Ưu tiên WebAuthn/FIDO2/passkey khi phù hợp; kiểm tra ràng buộc origin/RP ID và yêu cầu user verification.
-- [ ] Không nhầm **MFA thành công** với **không có nguy cơ chiếm phiên**.
-- [ ] Bảo vệ cookie/token bằng chính sách phiên phù hợp, thời hạn, khả năng thu hồi và xác thực lại.
-- [ ] Giám sát sign-in/MFA/session events **cùng hành động sau đăng nhập**, không kết luận chỉ từ IP.
-- [ ] Bảo vệ đường đăng ký, đổi và khôi phục phương tiện MFA.
-- [ ] Có cách báo cáo phishing dễ sử dụng và quy trình thu hồi phiên khi nghi sự cố.
-- [ ] Đã diễn tập tình huống bằng tài khoản lab hoặc mô phỏng được phép, **không thu thập OTP/cookie thật của người khác**.
-- [ ] Tổ chức kiểm tra cả bảo mật endpoint, email, trình duyệt, phân quyền và session.
+- [ ] Distinguish **phishing**, **OTP relay**, and **AiTM intermediary**; never treat them as identical.
+- [ ] Identify assets at risk: passwords, OTPs, session tokens, factor-management rights, and data.
+- [ ] Verify service hostname/origin, not merely the HTTPS padlock icon.
+- [ ] Understand that standard TOTP/SMS/push can be relayed and are **not phishing-resistant by default**.
+- [ ] Prefer WebAuthn/FIDO2/passkeys where appropriate; validate origin/RP ID binding and user verification requirements.
+- [ ] Do not confuse **MFA success** with **zero session-hijacking risk**.
+- [ ] Protect cookies/tokens with sound session policies, lifetimes, revocation, and reauthentication.
+- [ ] Monitor sign-in/MFA/session events **together with post-login actions**, never concluding solely from IP.
+- [ ] Protect MFA enrollment, modification, and recovery flows.
+- [ ] Provide easy phishing reporting and rapid session revocation upon suspected incidents.
+- [ ] Conduct tabletop or lab drills with approved test accounts, **never harvesting real users' OTPs or cookies**.
+- [ ] Inspect endpoint, email, browser, authorization, and session security holistically.
 
-## 14. Tài liệu tham khảo chính thức
+## 14. Official References
 
-- [NIST SP 800-63B — Authentication and Authenticator Management](https://pages.nist.gov/800-63-4/sp800-63b.html): khái niệm authenticator, phishing resistance, chống phát lại và quản lý phiên.
-- [W3C — Web Authentication (WebAuthn)](https://www.w3.org/TR/webauthn-3/): origin, RP ID, challenge, chữ ký, user presence và user verification.
-- [OWASP — Multifactor Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html): phương thức MFA, các mối đe dọa, đăng ký và khôi phục.
-- [OWASP — Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html): xác thực, reauthentication và giám sát rủi ro.
-- [OWASP — Session Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html): cookie/session, thuộc tính bảo mật và vòng đời phiên.
-- [CISA — Phishing-resistant MFA](https://www.cisa.gov/resources-tools/resources/phishing-resistant-mfa): định hướng triển khai MFA có khả năng chống phishing.
-- [MITRE ATT&CK — Adversary-in-the-Middle (T1557)](https://attack.mitre.org/techniques/T1557/): khung phân loại hành vi tác nhân xen giữa; xem các kỹ thuật liên quan và ngữ cảnh cụ thể.
+- [NIST SP 800-63B — Authentication and Authenticator Management](https://pages.nist.gov/800-63-4/sp800-63b.html): authenticator concepts, phishing resistance, replay resistance, and session management.
+- [W3C — Web Authentication (WebAuthn)](https://www.w3.org/TR/webauthn-3/): origin, RP ID, challenge, signatures, user presence, and user verification.
+- [OWASP — Multifactor Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html): MFA methods, threats, enrollment, and recovery.
+- [OWASP — Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html): authentication, reauthentication, and risk monitoring.
+- [OWASP — Session Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html): cookies/sessions, security attributes, and session lifecycle.
+- [CISA — Phishing-resistant MFA](https://www.cisa.gov/resources-tools/resources/phishing-resistant-mfa): guidance on deploying phishing-resistant MFA.
+- [MITRE ATT&CK — Adversary-in-the-Middle (T1557)](https://attack.mitre.org/techniques/T1557/): taxonomy of intermediary actor behavior; review related techniques and specific context.
 
-Đối chiếu tài liệu theo phiên bản và chính sách tổ chức đang sử dụng. Các nguồn có mục tiêu khác nhau: **tiêu chuẩn xác thực**, **hướng dẫn thiết kế ứng dụng**, **khuyến nghị triển khai** và **phân loại hành vi tấn công**; không dùng một thuật ngữ chung để kết luận mức bảo đảm của một sản phẩm.
+Cross-reference resources with your organization's active standard versions and policies. Sources serve different purposes—**authentication standards**, **application design guides**, **deployment recommendations**, and **attack behavior taxonomies**—so never infer a product's assurance level from a single generic label.
 
-## 15. Tổng kết
+## 15. Summary
 
-**Phishing** là cách lừa người dùng tương tác sai nơi; **chuyển tiếp xác thực** lợi dụng bằng chứng còn hiệu lực; **AiTM** đặt tác nhân trung gian vào đường xác thực, đôi khi có thể tiếp cận session credential đã cấp. Chúng có thể phối hợp, nhưng cần được mô tả và điều tra riêng.
+**Phishing** tricks users into interacting in the wrong place; **authentication relay** abuses still-valid proof; **AiTM** places an intermediary along the auth path, sometimes gaining access to issued session credentials. They can work together, but must be described and investigated separately.
 
-MFA dạng password + OTP **vẫn có giá trị**, song không tự chống được chuyển tiếp thời gian thực. **FIDO2/WebAuthn với kiểm tra origin/RP ID đúng** hạn chế mạnh dạng phishing này; hệ thống vẫn phải bảo vệ **phiên, thiết bị, đăng ký/khôi phục và quyền truy cập sau đăng nhập**. Một mô hình đe dọa tốt luôn hỏi không chỉ *người dùng đã xác thực bằng gì*, mà còn *người dùng đã xác thực với ai, bằng chứng đi qua đâu và ai đang sử dụng phiên sau đó*.
+Password + OTP MFA **remains valuable**, yet does not inherently resist real-time relay. **FIDO2/WebAuthn with proper origin/RP ID verification** strongly limits this phishing class; systems must still protect **sessions, devices, enrollment/recovery, and post-login authorization**. A sound threat model always asks not just *what the user authenticated with*, but also *who the user authenticated to, where the proof traveled, and who uses the session afterward*.

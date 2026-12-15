@@ -1,39 +1,39 @@
-# Đo tiến độ migration thuật toán password hashing
+# Measuring Password Hashing Algorithm Migration Progress
 
-> **Chương:** Migration thuật toán
+> **Chapter:** Algorithm Migration
 >
-> **Học phần:** SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING — lưu và xác minh mật khẩu an toàn trước nguy cơ dò đoán ngoại tuyến; phân biệt password hashing với mã hóa thông thường; so sánh Argon2id, bcrypt, scrypt, PBKDF2; dùng salt, điều chỉnh chi phí tính toán, nâng cấp hash và bảo vệ luồng đăng nhập.
+> **Module:** SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING — storing and verifying passwords securely against offline guessing threats; distinguishing password hashing from general encryption; comparing Argon2id, bcrypt, scrypt, and PBKDF2; using salts, tuning computational costs, upgrading hashes, and securing login flows.
 >
-> **Mục tiêu:** Đo được **bao nhiêu password credential thật sự đã đạt chính sách mục tiêu, còn bao nhiêu chưa đạt, vì sao tiến độ chững lại**, và liệu migration có làm suy giảm an toàn hay khả năng đăng nhập không. Biết định nghĩa mẫu số và policy, phân loại credential, đối soát snapshot database với event rehash-on-login, lập dashboard, đo cohort và quyết định thời điểm dừng verifier legacy.
+> **Objective:** Accurately measure **how many password credentials truly meet the target policy, how many still do not, why progress stalls**, and whether migration degrades security or login availability. Define denominators and policies, classify credentials, reconcile database snapshots with rehash-on-login events, build dashboards, measure cohorts, and decide when to retire legacy verifiers.
 
-## 1. Vì sao không thể chỉ đếm số lần gọi hàm hash?
+## 1. Why Can't You Just Count Hash Function Calls?
 
-Một hệ thống chuyển từ bcrypt/PBKDF2 sang Argon2id, hoặc tăng cost cho Argon2id, nhằm làm cho việc thử mật khẩu **ngoại tuyến** từ bản sao database bị đánh cắp trở nên tốn CPU và/hoặc RAM hơn. Migration chỉ thành công khi **credential đang có hiệu lực** đã được tạo bằng thuật toán và tham số được phê duyệt.
+A system transitions from bcrypt/PBKDF2 to Argon2id, or increases Argon2id costs, to make **offline** password guessing from a stolen database copy more CPU- and/or RAM-intensive. Migration succeeds only when **active credentials** have been generated with the approved algorithm and parameters.
 
-Giả sử hệ thống ghi nhận 20.000 lần gọi hàm Argon2id trong tuần. Con số đó chưa cho biết:
+Suppose a system records 20,000 Argon2id calls in a week. That figure alone does not reveal:
 
-- Có bao nhiêu **credential khác nhau** đã được thay đổi?
-- Bao nhiêu lần gọi là **đăng ký mới, reset, đổi mật khẩu** hoặc rehash-on-login?
-- Bao nhiêu hash mới **chưa từng commit**, do transaction rollback hoặc CAS conflict?
-- Bao nhiêu tài khoản vẫn đang **đăng nhập bằng hash cũ**?
-- Hash Argon2id mới có thực sự đạt **m/t/p, format và input profile** mục tiêu không?
-- Có đường đăng nhập legacy hoặc instance chưa hỗ trợ **đọc format mới** không?
-- Tỷ lệ đăng nhập thành công, độ trễ và bộ nhớ KDF có bị ảnh hưởng?
+- How many **distinct credentials** actually changed?
+- How many calls came from **new signups, resets, password changes**, or rehash-on-login?
+- How many new hashes **never committed** due to transaction rollbacks or CAS conflicts?
+- How many accounts still **log in using old hashes**?
+- Do the new Argon2id hashes genuinely match target **m/t/p, format, and input profiles**?
+- Are any legacy login paths or instances still unable to **read the new format**?
+- Were login success rates, latency, and KDF memory impacted?
 
-**Không dùng số lời gọi KDF như bằng chứng hoàn thành migration.** Cần đo song song:
+**Never treat KDF call counts as proof of migration completion.** Measure four dimensions in parallel:
 
-| Loại số liệu | Câu hỏi | Nguồn tốt nhất |
+| Metric Type | Question Answered | Best Source |
 | --- | --- | --- |
-| **Stock / trạng thái** | Hiện có bao nhiêu credential trong scope đạt policy? | Credential database và bộ phân loại đáng tin cậy. |
-| **Flow / thay đổi** | Trong khoảng thời gian đã cố nâng, commit, conflict, lỗi bao nhiêu lần? | Sự kiện ứng dụng/audit/outbox có dedup. |
-| **Health / chất lượng** | Migration có gây login failures, tăng latency, OOM hay rollback không? | Auth metrics, resource metrics, canary test. |
-| **Exposure / tồn đọng** | Nhóm nào còn hash legacy và vẫn có thể login? | Snapshot theo account, loại credential, tuổi lần đăng nhập. |
+| **Stock / state** | How many in-scope credentials currently meet policy? | Credential database and trusted classifier. |
+| **Flow / change** | Over a period, how many upgrades were attempted, committed, conflicted, or failed? | Deduplicated application/audit/outbox events. |
+| **Health / quality** | Is migration causing login failures, latency spikes, OOMs, or rollbacks? | Auth metrics, resource metrics, canary tests. |
+| **Exposure / backlog** | Which cohorts still hold legacy hashes and can still log in? | Snapshots by account, credential type, and last-login age. |
 
-Số liệu trạng thái là **nguồn sự thật cuối cùng** về số password hash còn dùng được; sự kiện giải thích **điều gì đã xảy ra** để đi đến trạng thái đó.
+State metrics are the **final source of truth** on how many usable password hashes exist; event metrics explain **what happened** to reach that state.
 
-## 2. Định nghĩa chuẩn “đã migrate” bằng policy có phiên bản
+## 2. Defining "Migrated" via a Versioned Policy
 
-Một credential chỉ nên được gắn nhãn **compliant** nếu đáp ứng *chính sách mục tiêu* đã được phê duyệt. Ví dụ minh họa:
+A credential should be labeled **compliant** only if it satisfies the approved *target policy*. Illustrative example:
 
 ~~~yaml
 target_policy_id: argon2id-2026-q4
@@ -45,59 +45,59 @@ parallelism: 1
 salt_length_bytes: 16
 digest_length_bytes: 32
 input_profile: utf8_nfc_v1
-pepper_version: key-v3 # Chỉ khi hệ thống có sử dụng pepper
+pepper_version: key-v3 # Only if the system uses a pepper
 ~~~
 
-Các thông số là **ví dụ để giảng dạy**, không phải khuyến nghị cố định cho tất cả ứng dụng. Phải đối chiếu hướng dẫn hiện hành của OWASP/RFC 9106 và benchmark thực tế theo CPU, RAM, tải đồng thời và mục tiêu độ trễ.
+These parameters are **teaching examples**, not fixed recommendations for every application. Cross-check current OWASP/RFC 9106 guidance and run real benchmarks across CPU, RAM, concurrency, and latency targets.
 
-Một bản ghi có tiền tố **argon2id** chưa chắc compliant:
+A record prefixed with **argon2id** is not automatically compliant:
 
-- Có thể dùng **m/t/p quá cũ**, version không hỗ trợ, salt/digest length không đúng profile.
-- Có thể dùng **password input profile** (Unicode normalization/encoding) khác với chính sách mới.
-- Có thể có **pepper version** không còn được phép cho hash mới.
-- Có thể chỉ là một bản sao trong khi ứng dụng vẫn chấp nhận **legacy credential khác** cho cùng tài khoản.
-- Có thể đã bị reset/thu hồi sau lúc assessment chạy.
+- It may use **outdated m/t/p**, an unsupported version, or mismatched salt/digest lengths.
+- It may use a **password input profile** (Unicode normalization/encoding) different from the new policy.
+- It may carry a **pepper version** no longer permitted for new hashes.
+- It may be just one record while the app still accepts **another legacy credential** for the same account.
+- It may have been reset or revoked after the assessment ran.
 
-**Đọc metadata không chứng minh mọi thuộc tính bảo mật.** Độ dài salt trong PHC không tự chứng minh salt đã được sinh bằng CSPRNG. Điều đó được bảo đảm bởi thư viện, quy trình tạo hash và kiểm thử. Cũng không thể suy ra mật khẩu người dùng đủ mạnh, có MFA hay đã từng bị lộ chỉ từ scheme/cost.
+**Reading metadata does not prove all security properties.** Salt length in a PHC string does not prove the salt came from a CSPRNG—that is assured by the library, hashing workflow, and testing. Nor can scheme/cost alone imply passwords are strong, MFA is enabled, or passwords were never leaked.
 
-### Phân biệt các phiên bản
+### Distinguishing Versions
 
-| Version | Phạm vi | Ví dụ |
+| Version | Scope | Example |
 | --- | --- | --- |
-| **Algorithm version** | Biến thể/phiên bản hàm mật mã. | v=19 trong PHC Argon2id. |
-| **KDF policy version** | Cost, độ dài salt/digest, thuật toán cho hash mới. | argon2id-2026-q4. |
-| **Input profile version** | Unicode/UTF-8 và quy tắc tiền xử lý password. | raw_utf8_v0, utf8_nfc_v1. |
-| **Pepper version** | Khóa bí mật bổ sung ngoài DB, nếu có. | key-v3. |
-| **Classifier version** | Logic đánh giá compliant/outdated/invalid. | inventory-classifier-v2. |
-| **Credential revision** | Lần thay đổi bản ghi hash hiện hành. | 17, 18, 19... |
+| **Algorithm version** | Cryptographic function variant/version. | `v=19` in Argon2id PHC. |
+| **KDF policy version** | Cost, salt/digest length, algorithm for new hashes. | `argon2id-2026-q4`. |
+| **Input profile version** | Unicode/UTF-8 and password preprocessing rules. | `raw_utf8_v0`, `utf8_nfc_v1`. |
+| **Pepper version** | Extra secret outside DB, if used. | `key-v3`. |
+| **Classifier version** | Logic classifying compliant/outdated/invalid. | `inventory-classifier-v2`. |
+| **Credential revision** | Mutation sequence of the active hash record. | 17, 18, 19... |
 
-Không nên đồng nhất **phiên bản thư viện** với phiên bản hash hay chính sách. Một bản nâng cấp package có thể không đổi byte format, và đổi policy cũng không tự động tính lại hash cho mọi người dùng.
+Avoid equating **library version** with hash or policy version. Upgrading a package may not alter byte formats, and updating a policy does not automatically recompute hashes for every user.
 
-## 3. Chọn mẫu số: những ai thật sự nằm trong scope?
+## 3. Choosing the Denominator: Who Is Truly in Scope?
 
-**Mẫu số** quyết định ý nghĩa của mọi tỷ lệ. Một cách phổ biến là đếm **password credentials còn được server chấp nhận để đăng nhập**, nhưng cần chốt rõ các trường hợp đặc biệt.
+**The denominator** defines the meaning of every percentage. A common baseline counts **password credentials still accepted by the server for login**, with edge cases explicitly documented.
 
-| Đối tượng | Thuộc scope? | Giải thích |
+| Entity | In Scope? | Explanation |
 | --- | --- | --- |
-| Active user có password credential đang sử dụng | **Có.** | Có bề mặt xác minh mật khẩu. |
-| User không login nhiều tháng nhưng password vẫn hiệu lực | **Có.** | Dormant không có nghĩa hết nguy cơ. |
-| Tài khoản pending activation đã có mật khẩu có thể dùng | Tùy trạng thái xác thực thật, cần ghi quy tắc. | Không dùng một cờ hiển thị UI để suy ra mật khẩu bị vô hiệu. |
-| Tài khoản đã bị vô hiệu hóa **thực sự không thể password-login** | Thường loại khỏi active-login scope, báo cáo riêng. | Hash còn lưu trong backup vẫn có yêu cầu bảo vệ/retention. |
-| User chỉ đăng nhập bằng SSO/passkey và **không có local password** | Không thuộc password KDF scope. | Không có hash cần migrate. |
-| Service account còn dùng local password | **Có**, nên thành cohort riêng. | Cần kế hoạch rotate tránh gián đoạn tích hợp. |
-| Một user có nhiều password credentials hợp lệ | Đếm **cả từng credential lẫn account**. | Một Argon2id hash không bù được legacy verifier vẫn hoạt động. |
-| Password hash đã revoke, chỉ còn lưu để audit | Không thuộc active-login scope, theo dõi retention riêng. | Không được dùng để authenticate. |
+| Active user with usable password credential | **Yes.** | Exposes password verification surface. |
+| User inactive for months whose password stays valid | **Yes.** | Dormant does not mean zero risk. |
+| Pending-activation account with usable password | Depends on actual auth state; document rule. | Never infer password disabled from a UI display flag. |
+| Disabled account **genuinely barred from password login** | Usually excluded from active-login scope, reported separately. | Hashes in backups still carry protection/retention needs. |
+| SSO/passkey-only user with **no local password** | Outside password KDF scope. | No hash to migrate. |
+| Service account still using local password | **Yes**, track as dedicated cohort. | Needs rotation plan avoiding integration breaks. |
+| Single user with multiple valid password credentials | Count **both per credential and per account**. | One Argon2id hash doesn't offset a still-active legacy verifier. |
+| Revoked password hash retained strictly for audit | Outside active-login scope; track retention separately. | Must never authenticate. |
 
-Định nghĩa hai số đo:
+Define two metrics:
 
-1. **Credential-level coverage:** tỷ lệ **tất cả password credentials có thể verify** đáp ứng policy mục tiêu.
-2. **Account-level coverage:** tỷ lệ tài khoản mà **mọi password credential được chấp nhận** đều compliant.
+1. **Credential-level coverage:** share of **all verifiable password credentials** meeting the target policy.
+2. **Account-level coverage:** share of accounts where **every accepted password credential** is compliant.
 
-Nếu một tài khoản có một credential Argon2id và một legacy credential vẫn được chấp nhận, account-level **chưa đạt**, dù credential-level có thể tính một nửa.
+If an account holds one Argon2id credential and one still-accepted legacy credential, account-level **is not compliant**, even if credential-level reads 50%.
 
-**Tuyệt đối không bỏ dormant accounts khỏi scope chỉ để làm tỷ lệ đẹp.** Có thể có dashboard cohort “login trong 30 ngày”, nhưng tổng active exposure vẫn bao gồm mọi mật khẩu còn có thể dùng.
+**Never exclude dormant accounts from scope just to make percentages look better.** You can show a "logged in within 30 days" cohort panel, yet total active exposure must include every still-usable password.
 
-### Ghi scope cùng snapshot
+### Recording Scope Alongside Snapshots
 
 ~~~text
 snapshot_at
@@ -109,25 +109,25 @@ eligible_password_account_count
 assessment_freshness
 ~~~
 
-Nếu chính sách hoặc cách chọn scope đổi, đường biểu đồ sau đó **không còn cùng một phép đo**. Phải ghi mốc thay đổi và/hoặc tính lại baseline.
+If policy or scope rules change, subsequent charts **no longer measure the same thing**. Mark change dates and/or recompute baselines.
 
-## 4. Phân loại credential thành các nhóm loại trừ lẫn nhau
+## 4. Classifying Credentials into Mutually Exclusive Groups
 
-Một classifier đáng tin cậy đọc scheme/metadata và kiểm tra đúng policy, rồi trả **một trạng thái duy nhất**:
+A reliable classifier reads scheme/metadata, validates against policy, and returns **exactly one state**:
 
-| Trạng thái | Ý nghĩa | Hướng xử lý |
+| State | Meaning | Handling |
 | --- | --- | --- |
-| **compliant** | Scheme, parameters, input profile và các điều kiện policy đã kiểm chứng đạt target. | Không cần rehash chỉ vì package version mới. |
-| **legacy_scheme** | bcrypt, scrypt, PBKDF2 hoặc scheme cũ còn được phép verify tạm thời. | Rehash-on-login hoặc password change/reset an toàn. |
-| **outdated_parameters** | Đã dùng scheme mục tiêu nhưng cost/version/profile chưa đáp ứng policy. | Review sự khác biệt và nâng cấp có kiểm soát. |
-| **unsupported_or_invalid** | Hash lỗi, format hỏng, scheme không hỗ trợ hoặc metadata không thể tin cậy. | Fail closed, điều tra và recovery; không bỏ khỏi backlog. |
-| **unclassified** | Chưa kiểm tra hoặc kết quả đánh giá đã stale so với revision/policy. | Phải chạy assessment lại; không mặc định compliant. |
+| **compliant** | Verified scheme, parameters, input profile, and policy conditions meet target. | No rehash needed merely due to newer package versions. |
+| **legacy_scheme** | bcrypt, scrypt, PBKDF2, or older scheme temporarily allowed for verification. | Rehash-on-login or secure password change/reset. |
+| **outdated_parameters** | Uses target scheme, yet cost/version/profile misses policy. | Review differences and upgrade under control. |
+| **unsupported_or_invalid** | Corrupt hash, malformed format, unsupported scheme, or untrusted metadata. | Fail closed, investigate, and recover; never drop from backlog. |
+| **unclassified** | Not yet inspected or assessment is stale relative to revision/policy. | Re-run assessment; never assume compliant. |
 
-**Không được coi mọi parameter khác policy là yếu hơn.** Một Argon2id hash có memory cao hơn nhưng time khác, hoặc bcrypt cost cao hơn cấu hình hiện hành, không nên tự động hạ cấp chỉ vì hàm **check_needs_rehash()** trả true. Cần policy về **allowed profiles** và quyết định migration được duyệt.
+**Never treat every parameter differing from policy as weaker.** An Argon2id hash with higher memory and different time, or higher-cost bcrypt than current defaults, should not automatically downgrade just because **`check_needs_rehash()`** returns true. Maintain an **allowed profiles** policy and approved migration decisions.
 
-**Unsupported/invalid vẫn là tồn đọng.** Việc loại hash lỗi khỏi tổng để được 100% compliant là sai về mặt bảo mật lẫn đo lường.
+**Unsupported/invalid records remain backlog.** Dropping broken hashes from the total to hit 100% compliant falsifies both security and metrics.
 
-Một hệ thống có thể chia nhóm legacy thành bcrypt, scrypt, PBKDF2 và một số biến thể khác, nhưng tổng cuối cùng vẫn phải không trùng nhau:
+A system may break legacy into bcrypt, scrypt, PBKDF2, and sub-variants, provided the grand sum remains non-overlapping:
 
 ~~~text
 compliant + legacy_scheme + outdated_parameters
@@ -135,80 +135,80 @@ compliant + legacy_scheme + outdated_parameters
 = total eligible password credentials
 ~~~
 
-Nếu hai vế không bằng nhau thì pipeline đang bỏ sót, nhân đôi bản ghi hoặc trộn snapshot khác thời điểm.
+If both sides fail to match, the pipeline is dropping records, double-counting, or mixing snapshots across timestamps.
 
-## 5. Công thức tiến độ và ví dụ mẫu
+## 5. Progress Formulas and Illustrative Example
 
-Gọi:
+Let:
 
-- **N(t)**: tất cả password credentials thuộc scope ở thời điểm t.
+- **N(t)**: all in-scope password credentials at time t.
 - **C(t)**: compliant.
 - **L(t)**: legacy_scheme.
 - **P(t)**: outdated_parameters.
 - **E(t)**: unsupported_or_invalid.
 - **X(t)**: unclassified.
 
-Khi mỗi credential đúng một trạng thái:
+When every credential belongs to exactly one state:
 
 \[
 N(t)=C(t)+L(t)+P(t)+E(t)+X(t).
 \]
 
-**Tỷ lệ đạt chính sách:**
+**Policy coverage rate:**
 
 \[
 \operatorname{Coverage}(t)=\frac{C(t)}{N(t)}\times100\%.
 \]
 
-**Tồn đọng tuyệt đối:**
+**Absolute backlog:**
 
 \[
 \operatorname{BacklogCount}(t)=N(t)-C(t).
 \]
 
-**Tỷ lệ tồn đọng:**
+**Backlog rate:**
 
 \[
 \operatorname{BacklogRate}(t)=\frac{L(t)+P(t)+E(t)+X(t)}{N(t)}\times100\%.
 \]
 
-Nếu **N(t) = 0**, trả **N/A**, không tự coi 100% hay thực hiện phép chia cho 0.
+If **N(t) = 0**, report **N/A**—never assume 100% or divide by zero.
 
-### Snapshot minh họa
+### Illustrative Snapshot
 
-| Trạng thái | Credential |
+| State | Credentials |
 | --- | ---: |
-| compliant | 7.200 |
-| legacy_scheme | 2.100 |
+| compliant | 7,200 |
+| legacy_scheme | 2,100 |
 | outdated_parameters | 500 |
 | unsupported_or_invalid | 80 |
 | unclassified | 120 |
-| **Tổng trong scope** | **10.000** |
+| **Total in scope** | **10,000** |
 
-Coverage = **7.200 / 10.000 = 72%**; backlog = **2.800**. Trong backlog có **200 record** lỗi hoặc chưa phân loại, cần triage riêng chứ không xem giống các bcrypt hash hợp lệ.
+Coverage = **7,200 / 10,000 = 72%**; backlog = **2,800**. Within the backlog, **200 records** are invalid or unclassified, needing dedicated triage rather than being treated like valid bcrypt hashes.
 
-### Hai góc nhìn cùng cần thiết
+### Why Both Views Are Necessary
 
-| Snapshot giả lập | Tổng credentials hiện hành | Compliant | Coverage |
+| Simulated Snapshot | Current Total Credentials | Compliant | Coverage |
 | --- | ---: | ---: | ---: |
-| Tuần 0 | 10.000 | 7.200 | 72,0% |
-| Tuần 1 | 10.050 | 7.650 | Khoảng 76,1% |
-| Tuần 2 | 10.120 | 8.120 | Khoảng 80,2% |
+| Week 0 | 10,000 | 7,200 | 72.0% |
+| Week 1 | 10,050 | 7,650 | Approx. 76.1% |
+| Week 2 | 10,120 | 8,120 | Approx. 80.2% |
 
-Có **920 compliant credentials nhiều hơn** nhưng tổng scope cũng tăng 120. Vì vậy nên theo dõi:
+There are **920 more compliant credentials**, while total scope also grew by 120. Therefore track both:
 
-- **Coverage trên scope hiện hành**: thể hiện exposure của hệ thống lúc này.
-- **Coverage của cohort baseline cố định**: những tài khoản/credential có ở đầu chương trình, để đo xử lý tồn đọng cũ.
+- **Coverage on current scope:** shows the system's live exposure right now.
+- **Coverage of fixed baseline cohort:** accounts/credentials present at program start, measuring burn-down of old debt.
 
-Tài khoản bị xóa/chuyển sang SSO-only **không được tự gọi là đã rehash**; sự thay đổi scope phải được ghi nguyên nhân.
+Deleted accounts or accounts switched to SSO-only **must not be reported as rehashed**; scope changes must record their cause.
 
-## 6. Lấy snapshot có thể đối soát từ database
+## 6. Taking Reconcilable Snapshots from the Database
 
-**Credential database** đang được backend sử dụng là nguồn đáng tin cậy cho số lượng compliant hiện tại. Event logs có thể trùng/mất, còn frontend analytics không phản ánh trạng thái credential thật.
+The **credential database** used by the backend is the authoritative source for current compliant counts. Event logs can duplicate or drop events, and frontend analytics never reflect real credential state.
 
-Không nên chạy regex SQL tùy tiện trên hàng triệu PHC strings trong luồng phục vụ login. Có thể dùng một **classification job được kiểm soát** hoặc phân loại khi credential được tạo/sửa, dùng **thư viện đọc parameter đã được phê duyệt** rồi lưu một assessment chỉ chứa metadata cần thiết.
+Never run arbitrary SQL regexes over millions of PHC strings in the live login path. Use a **controlled classification job** or classify on credential creation/mutation using an **approved parameter-reading library**, storing an assessment containing only needed metadata.
 
-Ví dụ cấu trúc assessment:
+Example assessment structure:
 
 ~~~text
 user_id
@@ -220,17 +220,17 @@ inspected_at
 metadata_format_valid
 ~~~
 
-**Assessment phải gắn với credential revision và policy version.** Nếu hash bị đổi sau khi đánh giá hoặc target policy được cập nhật, kết quả cũ **stale** và không được tính compliant.
+**Assessments must bind to credential revision and policy version.** If a hash changes after inspection or the target policy updates, old results go **stale** and must not count as compliant.
 
-### SQL PostgreSQL: đếm trạng thái theo policy
+### PostgreSQL SQL: Counting States by Policy
 
-Giả định **schema minh họa**, không phải schema có sẵn của sản phẩm:
+Assuming an **illustrative schema**, not an existing product schema:
 
 - **users(id, status)**;
 - **password_credentials(user_id, credential_revision, password_login_enabled)**;
 - **password_credential_assessments(user_id, credential_revision_inspected, policy_version_inspected, classification)**.
 
-Ví dụ mỗi user có một password credential đang dùng và assessment được bảo đảm tối đa một dòng/user:
+Assuming one active password credential per user and at most one assessment row per user:
 
 ~~~sql
 WITH eligible AS (
@@ -266,26 +266,26 @@ GROUP BY state
 ORDER BY state;
 ~~~
 
-**Điều kiện cần trước khi dùng:**
+**Prerequisites before use:**
 
-1. Classifier phải do server kiểm soát và đọc đúng scheme, version, m/t/p, bcrypt cost, scrypt N/r/p hoặc PBKDF2 PRF/iterations, salt/digest length, Unicode profile và pepper version nếu có.
-2. Nếu assessment có nhiều dòng/user, JOIN phải chọn **đúng revision/policy** và có constraint hoặc quy tắc chọn deterministic, tránh đếm đôi.
-3. Scope chỉ gồm user **active** theo ví dụ; sản phẩm có pending activation, service accounts, tenant và multi-credential cần **bổ sung rule rõ**.
-4. Query không tự xác minh **chất lượng mật khẩu** hoặc thuộc tính ngẫu nhiên của salt; chúng thuộc phần kiểm soát lúc tạo hash.
-5. Không xuất encoded hash, salt hoặc pepper lên hệ thống dashboard chỉ để tính tỷ lệ.
+1. The classifier must be server-controlled and accurately read scheme, version, m/t/p, bcrypt cost, scrypt N/r/p or PBKDF2 PRF/iterations, salt/digest length, Unicode profile, and pepper version if used.
+2. If assessments hold multiple rows per user, the JOIN must select the **exact revision/policy** with uniqueness constraints or deterministic tie-breakers to prevent double-counting.
+3. Scope includes only **active** users in the example; products with pending activations, service accounts, tenants, and multi-credentials must **add explicit rules**.
+4. Queries do not verify **password quality** or salt randomness; those belong to hash-creation controls.
+5. Never export encoded hashes, salts, or peppers to dashboards solely to compute ratios.
 
-Với dữ liệu lớn, phân loại theo batch/partition có checkpoint, giới hạn tải CPU/DB; định kỳ chạy đối soát để phát hiện event bỏ sót. Theo dõi **snapshot age**, không hiển thị số cũ như hiện tại.
+For large datasets, classify in checkpointed batches/partitions capping CPU/DB load; run periodic reconciliation to catch missed events. Track **snapshot age** so stale counts are never displayed as live.
 
-## 7. Đo rehash-on-login bằng sự kiện đúng ranh giới commit
+## 7. Measuring Rehash-on-Login at Exact Commit Boundaries
 
-Migration thường dựa trên **rehash-on-login**:
+Migration often relies on **rehash-on-login**:
 
-1. Đọc credential và chọn **legacy verifier** đúng scheme/profile.
-2. Verify mật khẩu do người dùng vừa gửi bằng **salt/cost cũ**; không tạo hash mới rồi so chuỗi.
-3. Nếu đúng, policy và account state cho phép, hash **chính mật khẩu ứng viên vừa verify** bằng Argon2id/current policy với salt mới.
-4. Ghi **scheme + encoded hash + profile + revision** bằng compare-and-swap (CAS) hoặc transaction nguyên tử.
-5. Nếu affected rows = 1 và commit thành công, ghi sự kiện migration. Nếu 0 row hoặc rollback, **không** ghi thành công.
-6. Tiếp tục kiểm tra MFA/session policy và trạng thái credential mới nhất trước khi cấp quyền.
+1. Read credential and pick **legacy verifier** matching scheme/profile.
+2. Verify user-submitted password with **old salt/cost**; never compute a new hash and compare strings.
+3. If valid and policy/account state permit, hash **the verified candidate password itself** with Argon2id/current policy and a fresh salt.
+4. Write **scheme + encoded hash + profile + revision** via compare-and-swap (CAS) or atomic transaction.
+5. If affected rows = 1 and commit succeeds, emit migration event. If 0 rows or rollback, **never** emit success.
+6. Continue MFA/session checks and recheck latest credential state before granting access.
 
 ~~~mermaid
 sequenceDiagram
@@ -295,98 +295,98 @@ sequenceDiagram
     participant KDF
     participant Event as Metrics/Outbox
 
-    User->>API: Đăng nhập qua TLS
-    API->>API: Rate limit và kiểm tra input
-    API->>DB: Đọc scheme/hash/revision
+    User->>API: Login over TLS
+    API->>API: Rate limit and input validation
+    API->>DB: Read scheme/hash/revision
     DB-->>API: Legacy credential
-    API->>KDF: Verify theo hash cũ
-    KDF-->>API: Mật khẩu đúng
+    API->>KDF: Verify against old hash
+    KDF-->>API: Password matches
     API->>Event: rehash_eligible
-    API->>KDF: Hash mật khẩu vừa verify, salt mới
-    KDF-->>API: PHC Argon2id mới
-    API->>DB: CAS theo revision/old hash
-    alt Commit thành công
+    API->>KDF: Hash verified password, fresh salt
+    KDF-->>API: New Argon2id PHC
+    API->>DB: CAS on revision/old hash
+    alt Commit succeeded
         DB-->>API: 1 row committed
         API->>Event: rehash_committed
     else Conflict / rollback
-        DB-->>API: 0 rows hoặc lỗi
+        DB-->>API: 0 rows or error
         API->>Event: rehash_conflict/failed
-        API->>API: Đọc lại account state
+        API->>API: Reload account state
     end
-    API-->>User: Kết quả theo MFA/session policy
+    API-->>User: Outcome per MFA/session policy
 ~~~
 
-**Không tăng counter migrated ngay khi hàm hash() chạy thành công.** Transaction có thể rollback, commit thất bại hoặc hash mới đã bị yêu cầu reset khác ghi đè.
+**Never increment migrated counters right when `hash()` finishes.** Transactions can roll back, commits can fail, or concurrent resets can supersede the new hash.
 
-### Bộ sự kiện cần phân biệt
+### Event Set to Distinguish
 
-| Event | Ý nghĩa | Có làm tăng stock compliant ngay? |
+| Event | Meaning | Immediately Increases Compliant Stock? |
 | --- | --- | --- |
-| **rehash_eligible** | Verify hợp lệ và policy kết luận cần nâng. | Không. |
-| **rehash_started** | Bắt đầu tạo hash mới, tiêu thụ CPU/RAM. | Không. |
-| **rehash_committed** | CAS + commit đã được xác nhận thành công. | Có thể, phải đối soát snapshot. |
-| **rehash_cas_conflict** | Một thay đổi credential khác đã đi trước. | Không; có thể là race hợp lệ. |
-| **rehash_failed** | KDF/DB lỗi hoặc rollback. | Không. |
-| **credential_new_policy_committed** | Signup/change/reset ghi credential mới đạt policy. | Có thể tăng compliant, **không phải rehash-on-login**. |
-| **legacy_verify_attempt** | Vẫn còn lượt xác minh qua verifier cũ. | Không. |
-| **legacy_verifier_retired** | Đường legacy đã được gỡ/khóa theo rollout và kiểm thử. | Không tự làm thay đổi hash. |
+| **rehash_eligible** | Valid verify and policy concludes upgrade needed. | No. |
+| **rehash_started** | Starts computing new hash, consuming CPU/RAM. | No. |
+| **rehash_committed** | CAS + commit confirmed successful. | Potentially; reconcile with snapshot. |
+| **rehash_cas_conflict** | Another credential mutation got there first. | No; may be a benign race. |
+| **rehash_failed** | KDF/DB error or rollback. | No. |
+| **credential_new_policy_committed** | Signup/change/reset wrote compliant new credential. | Potentially increases compliant; **not rehash-on-login**. |
+| **legacy_verify_attempt** | Verification still going through an old verifier. | No. |
+| **legacy_verifier_retired** | Legacy path disabled/locked after rollout and tests. | Does not alter hashes on its own. |
 
-Một user login nhiều lần có thể tạo nhiều attempt, nhưng chỉ **một lần chuyển trạng thái credential ở revision cụ thể**. Vì vậy **event count khác distinct credential count**.
+One user logging in repeatedly can generate multiple attempts, yet only **one credential state transition at a given revision**. Thus **event count differs from distinct credential count**.
 
-Nếu dùng **transactional outbox**, worker có thể giao event **at-least-once**; consumer phải deduplicate theo event ID. Event không chứa mật khẩu, encoded hash, raw reset token hoặc pepper. Với lỗi mạng lúc COMMIT, dùng credential revision/snapshot kiểm tra lại trước khi xác nhận trạng thái, không retry thay hash bừa bãi.
+With a **transactional outbox**, workers may deliver events **at-least-once**; consumers must deduplicate by event ID. Events contain no passwords, encoded hashes, raw reset tokens, or peppers. On network errors during COMMIT, verify via credential revision/snapshot before confirming state rather than blindly retrying hash writes.
 
-## 8. Dashboard: hiển thị coverage, backlog và sức khỏe xác thực
+## 8. Dashboard: Showing Coverage, Backlog, and Auth Health
 
-Một dashboard đúng phải đồng thời cho thấy **đã đạt bao nhiêu, còn bao nhiêu, migration có đang tiến triển và đăng nhập có bị hỏng hay không**.
+A proper dashboard shows simultaneously **how much is done, how much remains, whether migration is advancing, and whether logins are breaking**.
 
-### Mẫu bảng điều hành
+### Sample Executive Panel
 
 ~~~text
 TARGET POLICY: argon2id-2026-q4
 SCOPE: Active password credentials
 SNAPSHOT: 2026-11-29 10:00 UTC
-FRESHNESS: 8 phút
+FRESHNESS: 8 minutes
 
-Credential-level coverage       80,2%
-Compliant                       8.120
-Backlog                         2.000
-  legacy_scheme                 1.450
+Credential-level coverage       80.2%
+Compliant                       8,120
+Backlog                         2,000
+  legacy_scheme                 1,450
   outdated_parameters             360
   unsupported_or_invalid           40
   unclassified                    150
-Total in scope                10.120
+Total in scope                 10,120
 
-7-day committed rehash            420
-7-day CAS conflict                 18
-7-day KDF/DB failure                4
-New credential write compliance  99,9%
-Authentication SLO              Trong giới hạn theo dõi
+7-day committed rehashes          420
+7-day CAS conflicts                18
+7-day KDF/DB failures               4
+New credential write compliance 99.9%
+Authentication SLO              Within monitoring bounds
 ~~~
 
-**Toàn bộ số liệu là giả lập**, không phải số thực của hệ thống. Bảng phải cho phép xem **thời điểm snapshot, policy version, cách tính mẫu số và độ tươi dữ liệu**.
+**All figures are simulated**, not live system metrics. Panels must expose **snapshot timestamp, policy version, denominator definition, and data freshness**.
 
-### Những KPI cần có
+### Essential KPIs
 
-| KPI | Cách đọc |
+| KPI | How to Read It |
 | --- | --- |
-| **Credential-level coverage** | Tỷ lệ password credentials in-scope đạt target policy. |
-| **Account-level coverage** | Tỷ lệ tài khoản không còn password credential legacy nào vẫn được chấp nhận. |
-| **Backlog absolute** | Số credential chưa đạt, phân theo legacy/outdated/invalid/unknown. |
-| **Committed rehash events** | Số lần nâng cấp đã commit sau dedup, không phải distinct account. |
-| **Distinct migrated credentials** | Số credential ID thực sự chuyển trạng thái trong khoảng thời gian. |
-| **New write compliance** | Tỷ lệ hash mới từ registration/change/reset/admin đạt policy. |
-| **Legacy verifier traffic** | Số attempt còn phải đi qua bcrypt/scrypt/PBKDF2 hoặc verifier legacy khác. |
-| **Rehash failure/CAS conflict** | Lỗi thật phân biệt với race condition hợp lệ. |
-| **Authentication success rate** | Người dùng có còn đăng nhập được sau rollout? |
-| **KDF p95/p99 latency, peak RAM, concurrency** | Memory-hard KDF có vượt ngân sách tải không? |
-| **Assessment freshness** | Snapshot có còn phản ánh DB/policy hiện hành? |
-| **Legacy dormant exposure** | Bao nhiêu credential cũ còn hiệu lực dù user ít login? |
+| **Credential-level coverage** | Share of in-scope password credentials meeting target policy. |
+| **Account-level coverage** | Share of accounts with zero remaining accepted legacy password credentials. |
+| **Absolute backlog** | Uncompliant credentials split by legacy/outdated/invalid/unknown. |
+| **Committed rehash events** | Deduplicated committed upgrades, not distinct accounts. |
+| **Distinct migrated credentials** | Distinct credential IDs transitioning state over the window. |
+| **New write compliance** | Share of new hashes from signup/change/reset/admin meeting policy. |
+| **Legacy verifier traffic** | Attempts still hitting bcrypt/scrypt/PBKDF2 or other legacy verifiers. |
+| **Rehash failures / CAS conflicts** | True failures separated from normal race conditions. |
+| **Authentication success rate** | Can users still log in post-rollout? |
+| **KDF p95/p99 latency, peak RAM, concurrency** | Is the memory-hard KDF staying within load budgets? |
+| **Assessment freshness** | Does the snapshot still reflect current DB and policy? |
+| **Legacy dormant exposure** | How many old credentials stay valid despite infrequent logins? |
 
-**Không chỉ nhìn biểu đồ phần trăm.** Một cohort có 99% compliant nhưng 1% còn lại là **tài khoản quản trị** có thể nguy hiểm hơn 90% compliant ở hệ thống khác.
+**Look beyond percentage charts.** A cohort at 99% compliant where the remaining 1% are **admin accounts** can be riskier than 90% compliant elsewhere.
 
-## 9. Ví dụ metrics Prometheus và cảnh báo
+## 9. Prometheus Metrics Example and Alerts
 
-Có thể xuất một metric **gauge** với trạng thái đã phân loại theo cùng snapshot:
+Export a **gauge** with classified states from the same snapshot:
 
 ~~~text
 password_migration_credentials{state="compliant",policy="argon2id-2026-q4"} 8120
@@ -396,7 +396,7 @@ password_migration_credentials{state="unsupported_or_invalid",policy="argon2id-2
 password_migration_credentials{state="unclassified",policy="argon2id-2026-q4"} 150
 ~~~
 
-Các **counter** riêng có thể mang nhãn ít biến động như:
+Separate **counters** can carry low-cardinality labels like:
 
 ~~~text
 password_migration_rehash_committed_total{from_scheme="bcrypt"}
@@ -406,9 +406,9 @@ password_migration_new_write_total{compliant="true"}
 password_migration_snapshot_timestamp_seconds
 ~~~
 
-Đây là **tên metric minh họa**, không phải dashboard đã được instrument thực tế. Không đưa **email, user_id, IP, credential ID, encoded hash, reset token** làm label: chúng làm tăng cardinality và rò dữ liệu. Truy vết một user nên nằm trong **audit store được bảo vệ**.
+These are **illustrative metric names**, not a live instrumented dashboard. Never put **email, user_id, IP, credential ID, encoded hash, or reset token** in labels: they explode cardinality and leak data. Per-user tracing belongs in a **secured audit store**.
 
-### PromQL tính phần trăm coverage
+### PromQL for Coverage Percentage
 
 ~~~promql
 100 *
@@ -420,53 +420,53 @@ clamp_min(
 )
 ~~~
 
-clamp_min giúp tránh phép chia cho 0, nhưng **tổng scope bằng 0 phải được hiển thị N/A**, không tự gán ý nghĩa 0% hoặc 100%. Các gauge state cần được xuất từ **cùng một snapshot nhất quán**; nếu không, tổng có thể tạm sai vì metrics cập nhật không đồng thời.
+`clamp_min` avoids division by zero, yet **a zero scope total must display N/A**, never 0% or 100%. State gauges must export from the **same consistent snapshot**; otherwise sums drift temporarily when metrics update asynchronously.
 
-### Nhóm cảnh báo quan trọng
+### Critical Alert Groups
 
-| Điều kiện | Phản ứng phù hợp |
+| Condition | Appropriate Response |
 | --- | --- |
-| **New write compliance** giảm. | Kiểm tra nhánh signup/reset/admin hoặc instance cũ vẫn ghi legacy. |
-| **Unsupported/invalid** tăng. | Điều tra format/parser/dependency và đường recovery. |
-| **Unclassified** tăng hoặc snapshot quá cũ. | Chạy lại inventory, kiểm tra job và policy version. |
-| **Rehash KDF/DB errors** tăng. | Xem exceptions, DB, native binding và lỗi commit. |
-| **Login success giảm, p95/p99 tăng** ngay sau rollout. | Dừng canary/write-new, kiểm tra tương thích và năng lực. |
-| **RAM/CPU/KDF concurrency** vượt ngân sách. | Giới hạn worker/queue và điều chỉnh năng lực, không hạ cấp SHA-256. |
-| **Coverage không tiến triển** lâu ngày. | Phân tích dormant cohort và event/assessment pipeline. |
-| **App cũ không verify hash mới**. | Dừng rollout/rollback không tương thích, khôi phục reader hỗ trợ. |
+| **New write compliance** drops. | Inspect signup/reset/admin paths or stale instances writing legacy. |
+| **Unsupported/invalid** rises. | Investigate format/parser/dependency bugs and recovery paths. |
+| **Unclassified** climbs or snapshot grows stale. | Re-run inventory, inspect jobs and policy versions. |
+| **Rehash KDF/DB errors** rise. | Inspect exceptions, DB, native bindings, and commit failures. |
+| **Login success drops, p95/p99 spikes** right after rollout. | Halt canary/write-new; inspect compatibility and capacity. |
+| **RAM/CPU/KDF concurrency** exceeds budget. | Throttle workers/queues and scale capacity; never downgrade to SHA-256. |
+| **Coverage stalls** for long periods. | Analyze dormant cohorts and event/assessment pipelines. |
+| **Old app fails to verify new hashes**. | Halt rollout / incompatible rollback; restore reader support. |
 
-Ngưỡng phần trăm hay thời gian cảnh báo phải được hiệu chỉnh theo **SLO và dữ liệu nền** của sản phẩm; không coi một ngưỡng minh họa là tiêu chuẩn bắt buộc.
+Percentage thresholds and alert windows must match product **SLOs and baseline traffic**; never treat illustrative thresholds as rigid rules.
 
-## 10. Theo dõi cohort và tài khoản chưa đăng nhập
+## 10. Tracking Cohorts and Un-Logged-In Accounts
 
-**Rehash-on-login** thường tăng nhanh ở người dùng hoạt động thường xuyên rồi chững lại khi còn các tài khoản dormant. Server không thể chuyển trực tiếp hash bcrypt cũ thành hash Argon2id **của mật khẩu gốc** nếu không có mật khẩu ứng viên đã được xác minh.
+**Rehash-on-login** climbs fast among frequent users, then plateaus on dormant accounts. The server cannot directly convert old bcrypt hashes into Argon2id hashes **of the original password** without a verified candidate password.
 
-| Cohort | Câu hỏi chính | Hướng giải quyết |
+| Cohort | Key Question | Resolution |
 | --- | --- | --- |
-| Login trong 7 ngày | Vì sao user active chưa compliant? | Kiểm tra rehash attempts, commit, CAS conflict, old clients. |
-| Login trong 30–90 ngày | Migration có dừng ở phiên bản ứng dụng/tenant nào? | Phân tích deployment và format compatibility. |
-| Không login hơn 180 ngày | Bao nhiêu credential cũ còn có thể login? | Kế hoạch reset-on-next-login và truyền thông. |
-| Tài khoản privileged | Hash cũ còn trên admin/owner account không? | Ưu tiên đánh giá rủi ro, xác thực mạnh và recovery. |
-| Service account | Có thể rotate theo lịch an toàn không? | Rotation có thử nghiệm, tránh gián đoạn tích hợp. |
-| Unsupported/invalid | Có thể recover mà không hạ cấp verifier không? | Triage, fail closed, kênh recovery tin cậy. |
-| Client/runtime legacy | Có nhóm reader chưa hỗ trợ Argon2id mới? | Read-new-before-write-new deployment. |
+| Logged in within 7 days | Why are active users still uncompliant? | Check rehash attempts, commits, CAS conflicts, old clients. |
+| Logged in within 30–90 days | Is migration blocked on a specific app version or tenant? | Analyze deployments and format compatibility. |
+| No login >180 days | How many old credentials can still authenticate? | Plan reset-on-next-login and outreach. |
+| Privileged accounts | Do admin/owner accounts still carry old hashes? | Prioritize risk reviews, strong auth, and recovery. |
+| Service accounts | Can credentials rotate safely on schedule? | Tested rotations avoiding integration downtime. |
+| Unsupported/invalid | Can accounts recover without weakening verifiers? | Triage, fail closed, trusted recovery channels. |
+| Legacy clients/runtimes | Do any readers still lack new Argon2id support? | Read-new-before-write-new deployment. |
 
-**Không được “hoàn thành” bằng cách xóa dormant accounts khỏi mẫu số nếu password của họ vẫn hợp lệ.** Khi policy yêu cầu dừng legacy verifier, cần **đường khôi phục an toàn** cho những người không thể rehash-on-login.
+**Never "finish" by deleting dormant accounts from the denominator while their passwords remain valid.** When policy retires legacy verifiers, provide **safe recovery paths** for users unable to rehash-on-login.
 
-### Các pha xử lý tồn đọng
+### Backlog Remediation Phases
 
-1. **Opportunistic migration:** rehash sau login hợp lệ hoặc khi user đổi/reset mật khẩu.
-2. **Targeted remediation:** liên hệ hợp lý với cohort dormant, hỗ trợ reset qua token có hạn/dùng một lần sau xác minh.
-3. **Controlled deprecation:** hạn chế dần verifier legacy theo policy đã duyệt, không chặn đột ngột toàn bộ account không có đường recovery.
-4. **Retirement:** gỡ đường legacy chỉ sau khi không còn credential hợp lệ yêu cầu nó hoặc có ngoại lệ/recovery được chấp thuận.
+1. **Opportunistic migration:** rehash after valid login or when users change/reset passwords.
+2. **Targeted remediation:** reach out safely to dormant cohorts; support resets via short-lived single-use tokens post-verification.
+3. **Controlled deprecation:** tighten legacy verifiers per approved policy rather than abruptly locking out accounts without recovery.
+4. **Retirement:** remove legacy paths only after no valid credentials need them or approved exceptions/recovery exist.
 
-**Không hash encoded bcrypt/PBKDF2 digest lần nữa** để làm số liệu migration tăng. Đó không tương đương với hash mật khẩu gốc, và có thể phá luồng xác minh.
+**Never re-hash encoded bcrypt/PBKDF2 digests** to inflate migration metrics. That is not equivalent to hashing the original password and can break verification.
 
-## 11. Dự báo tốc độ: tránh hứa ngày đạt 100% quá sớm
+## 11. Forecasting Velocity: Avoid Promising 100% Too Early
 
-Tỷ lệ tăng ở tuần đầu có thể giảm nhanh khi những người hay login đã được migrate. Vì thế cần phân biệt **tiến độ netto** với **số event commit**.
+First-week growth slows quickly once frequent users migrate. Separate **net stock progress** from **commit event volume**.
 
-Với **cùng cohort và policy ổn định**:
+For the **same cohort and stable policy**:
 
 \[
 \operatorname{NetProgress}=C(t_2)-C(t_1),
@@ -476,82 +476,82 @@ Với **cùng cohort và policy ổn định**:
 \operatorname{DailyRate}=\frac{C(t_2)-C(t_1)}{t_2-t_1}.
 \]
 
-Nhưng nếu có đăng ký mới, account bị xóa hoặc scope/policy thay đổi, hiệu **C(t₂)−C(t₁)** không còn chỉ đo số legacy credentials đã rehash.
+Yet with new signups, deleted accounts, or scope/policy edits, **C(t₂) − C(t₁)** no longer measures solely rehashed legacy credentials.
 
-Một phép đối soát nên giải thích:
+A proper reconciliation explains:
 
 ~~~text
 Compliant(t2)
   = Compliant(t1)
-  + legacy/outdated -> compliant (commit thành công)
-  + credentials mới tạo compliant
-  - compliant credentials rời khỏi scope
-  +/- thay đổi scope, policy và classification
+  + legacy/outdated -> compliant (committed upgrades)
+  + newly created compliant credentials
+  - compliant credentials leaving scope
+  +/- scope, policy, and classification changes
 ~~~
 
-**Không ngoại suy tuyến tính từ 7 ngày đầu** để khẳng định một ngày kết thúc chính xác. Dự báo nên phân theo:
+**Never linearly extrapolate from the first 7 days** to promise an exact finish date. Forecast by segment:
 
-- **Active cohort:** số người có khả năng login trong 7/30/90 ngày, tỷ lệ rehash thành công và thực tế login.
-- **Dormant cohort:** số người cần reset/recovery; không tự dịch chuyển bằng tính toán backend.
-- **Service accounts:** thời điểm có thể rotate theo lịch triển khai của hệ thống tích hợp.
-- **Unsupported/invalid:** thời gian triage, không nằm chung tốc độ rehash-on-login.
-- **Policy change:** tạo baseline mới và giải thích sự khác biệt, không nối đồ thị thiếu nhãn.
+- **Active cohort:** expected logins in 7/30/90 days, rehash success rate, and actual login behavior.
+- **Dormant cohort:** accounts needing reset/recovery; they won't convert passively via backend math.
+- **Service accounts:** rotation dates aligned with integrating system release windows.
+- **Unsupported/invalid:** triage effort, independent of rehash-on-login velocity.
+- **Policy changes:** establish a fresh baseline and annotate differences instead of connecting unlabeled trend lines.
 
-Nếu không đủ dữ liệu, báo cáo **“chưa thể dự báo đáng tin cậy”** sẽ chính xác hơn một ngày dự kiến không có cơ sở.
+When data is insufficient, reporting **"cannot yet forecast reliably"** is more accurate than an ungrounded target date.
 
-## 12. Đo migration song hành với an toàn rollout và rollback
+## 12. Measuring Migration Alongside Rollout and Rollback Safety
 
-Một migration an toàn thường có các pha:
+Safe migration typically follows phased gates:
 
 ~~~mermaid
 flowchart TD
-    A["Inventory + chốt target policy/baseline"] --> B["Mọi instance đọc được hash cũ và mới"]
-    B --> C["Canary: bật ghi hash mới trên phạm vi nhỏ"]
-    C --> D["Đo coverage, verify failures, KDF latency/RAM"]
-    D --> E{"Có lỗi vượt gate?"}
-    E -- "Có" --> F["Dừng write-new; giữ reader đọc được hash đã commit"]
-    E -- "Không" --> G["Rollout writer cho toàn hệ thống"]
+    A["Inventory + lock target policy/baseline"] --> B["All instances read old and new hashes"]
+    B --> C["Canary: enable new hash writes on small slice"]
+    C --> D["Measure coverage, verify failures, KDF latency/RAM"]
+    D --> E{"Any gate breached?"}
+    E -- "Yes" --> F["Stop write-new; keep readers verifying committed hashes"]
+    E -- "No" --> G["Roll out writer fleet-wide"]
     G --> H["Rehash-on-login + change/reset + cohort remediation"]
-    H --> I["Kiểm tra còn legacy verifier được sử dụng không"]
-    I --> J["Review exit criteria + dừng legacy an toàn"]
+    H --> I["Check if legacy verifiers still used"]
+    I --> J["Review exit criteria + safely retire legacy"]
 ~~~
 
-**Read-new-before-write-new:** nếu một instance cũ không verify được hash mới nhưng vẫn nhận login, tỷ lệ Argon2id adoption tăng có thể đồng thời làm người dùng **không đăng nhập được**. KPI migration **không được lấn át KPI xác thực**.
+**Read-new-before-write-new:** if an old instance cannot verify new hashes yet still serves logins, rising Argon2id adoption can simultaneously **lock users out**. Migration KPIs **must never override authentication KPIs**.
 
-| Cổng kiểm soát | Bằng chứng cần có |
+| Control Gate | Required Evidence |
 | --- | --- |
-| **Baseline** | Mọi credential in-scope có nhóm phân loại, unknown được báo riêng. |
-| **Reader compatibility** | Test fixture hash cũ/mới trên mọi phiên bản runtime còn phục vụ. |
-| **Canary writer** | Hash mới đúng policy và mọi reader cần thiết verify được. |
-| **Authentication SLO** | Login success, latency, timeout, RAM/KDF concurrency và MFA bình thường. |
-| **Data integrity** | CAS/transaction, revision, event vs snapshot reconciliation. |
-| **Legacy retirement** | Không còn đường password-login cần verifier cũ hoặc có recovery được duyệt. |
-| **Rollback** | Bản rollback vẫn có thể đọc các hash mới **đã commit**. |
+| **Baseline** | Every in-scope credential classified; unknowns reported separately. |
+| **Reader compatibility** | Old/new hash fixtures tested across all active runtime versions. |
+| **Canary writer** | New hashes match policy and verify across all required readers. |
+| **Authentication SLO** | Login success, latency, timeouts, RAM/KDF concurrency, and MFA healthy. |
+| **Data integrity** | CAS/transactions, revisions, event vs. snapshot reconciliation. |
+| **Legacy retirement** | Zero password-login paths still requiring old verifiers, or approved recovery ready. |
+| **Rollback** | Rollback builds still read all **already-committed** new hashes. |
 
-**Rollback mã nguồn không rollback hash đã lưu.** Không thể chuyển hash Argon2id mới trở về bcrypt bằng cách đổi nhãn scheme hoặc hash lại encoded string; nếu bản rollback không đọc được hash mới, phải giữ reader tương thích thay vì ép người dùng vào trạng thái không thể đăng nhập.
+**Rolling back code does not roll back stored hashes.** You cannot revert new Argon2id hashes back to bcrypt by renaming scheme labels or rehashing encoded strings; if rollback builds lack new-format readers, preserve compatible readers rather than trapping users out of their accounts.
 
-## 13. Đừng đánh đổi an toàn để làm dashboard đẹp
+## 13. Do Not Trade Security Away for Pretty Dashboards
 
-Các cách tăng phần trăm nhưng làm sai mục tiêu:
+Ways to boost percentages while defeating the goal:
 
-1. Đếm **calls to hash()** thay vì bản ghi đã commit.
-2. Đổi **scheme label** trong database mà không tạo hash từ mật khẩu thật.
-3. Hash lại **stored bcrypt/PBKDF2 digest** như thể đó là mật khẩu gốc.
-4. Bỏ tài khoản dormant trong khi mật khẩu còn được server chấp nhận.
-5. Hạ **cost policy** hoặc tự động chuyển một profile mạnh hơn thành profile yếu hơn.
-6. Bỏ nhóm unsupported/unclassified khỏi mẫu số.
-7. Chỉ thống kê cột primary hash mà bỏ **legacy login path** vẫn chấp nhận credential cũ.
-8. Tiếp tục tạo hash legacy trong registration/reset/admin tool nhưng chỉ theo dõi login rehash.
-9. Để log **mật khẩu, encoded hash, pepper hoặc reset token** để debug.
-10. Tắt **MFA, rate limiting hoặc global KDF concurrency limit** cho nhanh migration.
+1. Counting **`hash()` calls** instead of committed DB records.
+2. Editing **scheme labels** in DB without hashing real passwords.
+3. Re-hashing **stored bcrypt/PBKDF2 digests** as if they were original passwords.
+4. Dropping dormant accounts from scope while their passwords remain accepted.
+5. Lowering **cost policy** or downgrading stronger profiles to weaker ones.
+6. Excluding unsupported/unclassified records from the denominator.
+7. Measuring only the primary hash column while leaving a **legacy login path** accepting old credentials.
+8. Letting signup/reset/admin tools keep issuing legacy hashes while monitoring only login rehashes.
+9. Logging **passwords, encoded hashes, peppers, or reset tokens** for debugging.
+10. Disabling **MFA, rate limiting, or global KDF concurrency caps** to speed up migration.
 
-**Policy compliance không đồng nghĩa tài khoản an toàn tuyệt đối.** Với Argon2id, salt, m/t/p và việc dùng đúng library vẫn phải đi cùng bảo vệ session, chống credential stuffing, mật khẩu không nằm trong danh sách đã lộ và MFA theo rủi ro.
+**Policy compliance does not equal absolute account security.** Argon2id, salts, m/t/p, and proper libraries must still pair with session protection, anti-credential-stuffing controls, breached-password checks, and risk-based MFA.
 
-Đặc biệt, một hệ thống có **99% compliant** nhưng 1% legacy là các tài khoản quản trị có thể có ưu tiên xử lý cao hơn hệ thống 95% compliant mà tồn đọng còn lại chỉ là tài khoản ít đặc quyền. Luôn theo dõi **mức độ rủi ro của backlog**, không chỉ tỷ lệ.
+In particular, a system at **99% compliant** where the remaining 1% are admin accounts demands higher urgency than 95% compliant where the backlog holds low-privilege accounts. Always track **backlog risk severity**, not raw percentages alone.
 
-## 14. Audit, quyền riêng tư và chất lượng số liệu
+## 14. Auditing, Privacy, and Data Quality
 
-Audit trail có thể ghi:
+Audit trails can record:
 
 ~~~text
 event_id
@@ -566,49 +566,49 @@ reason_code
 timestamp
 ~~~
 
-Nếu cần user_id để điều tra, lưu trong **audit store có phân quyền và retention**, không đặt trong label metrics công khai. Chỉ lưu metadata thật sự cần thiết.
+If `user_id` is needed for investigation, store it in a **permissioned audit store with retention**, never as public metric labels. Retain only necessary metadata.
 
-**Không log:** password bản rõ, prepared/normalized password bytes, encoded PHC/MCF hash, salt/digest đầy đủ, pepper, MFA secret, raw reset token hoặc request body chứa credentials.
+**Never log:** plaintext passwords, prepared/normalized password bytes, encoded PHC/MCF hashes, full salts/digests, peppers, MFA secrets, raw reset tokens, or credential-bearing request bodies.
 
-### Các nguồn sai lệch thường gặp
+### Common Sources of Skew
 
-- Event outbox bị giao **at-least-once**, dẫn tới đếm đôi nếu không dedup.
-- Event bị mất do phát ra ngoài transaction hoặc application chết sau commit.
-- Credential được thay trong DB nhưng **assessment vẫn gắn revision cũ**.
-- Classifier được chạy với **policy version cũ**.
-- Nhiều credential/user làm JOIN nhân đôi nếu thiếu unique key.
-- Mẫu số thay đổi khi chuyển SSO-only, khóa/xóa account hoặc đổi tenant.
-- Counter metric bị reset khi process restart; phải dùng phép tính phù hợp với loại metric, không trừ các giá trị thô tùy ý.
-- Dashboard dùng snapshot stale mà không hiển thị độ trễ.
+- Outbox events delivered **at-least-once**, causing double-counting without deduplication.
+- Events dropped when emitted outside transactions or if app crashes post-commit.
+- DB credential updated while **assessment still points to an old revision**.
+- Classifier executed against an **outdated policy version**.
+- Multiple credentials per user causing JOIN row multiplication without unique keys.
+- Denominator shifts from SSO-only transitions, account locks/deletions, or tenant moves.
+- Counter metrics resetting on process restarts; apply counter-aware math rather than raw subtraction.
+- Dashboards rendering stale snapshots without showing staleness lag.
 
-Phải định kỳ **đối soát event commit đã dedup với chênh lệch stock**, giải thích sự khác biệt do account mới/xóa, password change/reset, conflict và policy/scope change.
+Periodically **reconcile deduplicated commit events against stock deltas**, accounting for signups/deletions, password changes/resets, conflicts, and policy/scope shifts.
 
-## 15. Ma trận kiểm thử pipeline đo tiến độ
+## 15. Progress-Measurement Pipeline Test Matrix
 
-| Tình huống | Kết quả đo mong đợi |
+| Scenario | Expected Measurement Result |
 | --- | --- |
-| Bcrypt hash verify thành công, rehash Argon2id và commit | Backlog giảm một, compliant tăng một, event committed phù hợp. |
-| KDF tạo hash mới nhưng DB rollback | Không tăng stock migrated; ghi attempt/failed riêng. |
-| CAS conflict khi reset đã thay password | Không ghi đè credential mới; conflict không tính success. |
-| User login lại sau khi đã compliant | Không nhân đôi số distinct credentials migrated. |
-| Signup mới dùng Argon2id target | Tổng scope và compliant tăng; không tính là legacy rehash. |
-| Reset credential legacy thành Argon2id | Compliant tăng, source_flow=reset. |
-| Metadata hỏng hoặc scheme không hỗ trợ | Vào unsupported_or_invalid, không bị loại khỏi mẫu số. |
-| Assessment chưa có hoặc stale revision/policy | Vào unclassified, không mặc định compliant. |
-| Một user có hai credentials, một legacy | Account-level chưa đạt; credential-level phân loại từng bản ghi. |
-| Dormant user vẫn có password login | Vẫn thuộc scope, không mất khỏi backlog. |
-| SSO-only, local password đã revoke | Rời active password scope có lý do; không gọi là rehash. |
-| Outbox event bị giao hai lần | Consumer dedup; committed unique không bị nhân đôi. |
-| Policy target được cập nhật | Snapshot cũ được gắn nhãn policy cũ, tạo baseline mới. |
-| Không có credential in-scope | Hiển thị N/A; không chia 0 hoặc tự cho 100%. |
-| Một bản app cũ không đọc hash mới | Canary/rollback gate chặn trước khi phá login. |
-| KDF mới vượt ngân sách RAM/CPU | SLO/alert phát hiện; giới hạn concurrency và kiểm tra capacity. |
-| Login success rate giảm sau rollout | Tạm dừng write-new, điều tra thay vì chỉ khen coverage tăng. |
-| Admin reset path còn tạo hash legacy | New write compliance giảm, được báo riêng. |
+| Bcrypt hash verifies, Argon2id rehashes and commits | Backlog drops by 1, compliant rises by 1, committed event emitted. |
+| KDF builds new hash yet DB rolls back | Migrated stock stays unchanged; logged separately as attempt/failure. |
+| CAS conflict when reset already changed password | Newer credential preserved; conflict not counted as success. |
+| User logs in again after already compliant | Distinct migrated credentials count does not double. |
+| New signup writes target Argon2id | Total scope and compliant rise; not counted as legacy rehash. |
+| Legacy credential reset to Argon2id | Compliant rises, `source_flow=reset`. |
+| Corrupt metadata or unsupported scheme | Classified `unsupported_or_invalid`, kept in denominator. |
+| Missing assessment or stale revision/policy | Classified `unclassified`, never defaulted compliant. |
+| User has two credentials, one legacy | Account-level non-compliant; credential-level classifies each. |
+| Dormant user still allows password login | Stays in scope, stays in backlog. |
+| SSO-only transition, local password revoked | Leaves active password scope with documented reason; not counted as rehash. |
+| Outbox event delivered twice | Consumer deduplicates; unique committed count unchanged. |
+| Target policy updated | Old snapshots stay tagged with old policy; new baseline created. |
+| Zero in-scope credentials | Shows N/A; never divides by zero or fakes 100%. |
+| Old app build fails to read new hash | Canary/rollback gate blocks before breaking logins. |
+| New KDF exceeds RAM/CPU budget | SLO/alerts fire; throttle concurrency and review capacity. |
+| Login success rate drops post-rollout | Pause write-new and investigate instead of celebrating coverage gains. |
+| Admin reset path still writes legacy hash | New write compliance drops, flagged separately. |
 
-### Pseudocode kiểm tra các bất biến của báo cáo
+### Pseudocode Testing Reporting Invariants
 
-Ví dụ dưới chỉ kiểm thử **công thức tổng hợp**, không tự đọc DB, không hash mật khẩu, không thay cho integration tests.
+This snippet tests **aggregation formulas only**—it does not query DBs, hash passwords, or replace integration tests.
 
 ~~~python
 from collections import Counter
@@ -623,7 +623,7 @@ ALLOWED_STATES = {
 
 
 def summarize_states(states: list[str]) -> dict:
-    # Mỗi credential hợp lệ trong scope phải có đúng một state.
+    # Each valid in-scope credential must have exactly one state.
     counts = Counter(states)
     if any(state not in ALLOWED_STATES for state in counts):
         raise ValueError("Unexpected migration classification")
@@ -655,57 +655,57 @@ assert summary["coverage"] == 0.72
 assert summarize_states([])["coverage"] is None
 ~~~
 
-Trong hệ thống thật, database nên aggregate dữ liệu thành các bucket, không cần tải mọi account ID về một list của dashboard. Phải kiểm tra classifier, scope, format và độ tươi assessment độc lập với phép cộng trong ví dụ.
+In real systems, databases should aggregate into buckets directly rather than pulling every account ID into a dashboard list. Validate classifiers, scopes, formats, and assessment freshness independently of the summation logic above.
 
-## 16. Tình huống thực tế: migration dừng ở 92%
+## 16. Real-World Scenario: Migration Stalls at 92%
 
-Một nhóm chuyển từ bcrypt/PBKDF2 sang Argon2id. Sau ba tuần coverage đạt **92%**, nhưng tuần tiếp theo gần như không tăng dù traffic đăng nhập vẫn cao.
+A team migrates from bcrypt/PBKDF2 to Argon2id. After three weeks, coverage hits **92%**, then barely moves the next week despite heavy login traffic.
 
-**Cách điều tra:**
+**How to investigate:**
 
-1. Xem **backlog tuyệt đối** và breakdown theo scheme, policy, tenant, loại tài khoản, ngày login cuối; không chỉ nhìn 92%.
-2. Kiểm tra **new write compliance**: có endpoint nào vẫn tạo bcrypt/PBKDF2 hash không?
-3. Với login vào credential legacy, kiểm tra chuỗi **verify → eligible → hash → CAS → commit**; event nào đang dừng?
-4. Phân biệt **CAS conflict bình thường** với KDF/DB failures. Kiểm tra việc vô tình cấp session dựa vào credential đã bị reset.
-5. Nếu hầu hết 8% còn lại **lâu không đăng nhập**, thừa nhận rehash-on-login đã đạt giới hạn tự nhiên; chuẩn bị kế hoạch reset/recovery.
-6. Kiểm tra **service accounts và admin accounts**, không để nhóm rủi ro cao bị ẩn sau tỷ lệ tổng hợp.
-7. Đối soát snapshot cùng event; kiểm tra classifier/policy version/assessment freshness.
-8. Xác nhận tất cả reader vẫn verify được hash mới, KDF RAM/latency và authentication success không suy giảm.
-9. Chuẩn bị thời điểm **ngừng legacy verifier** chỉ khi phần còn lại có đường xử lý đã được phê duyệt.
+1. Inspect **absolute backlog** broken down by scheme, policy, tenant, account type, and last-login date—not just 92%.
+2. Check **new write compliance**: is an endpoint still writing bcrypt/PBKDF2 hashes?
+3. For logins hitting legacy credentials, trace **verify → eligible → hash → CAS → commit**; where are events stalling?
+4. Separate **normal CAS conflicts** from KDF/DB failures. Check for bugs issuing sessions on reset credentials.
+5. If most of the remaining 8% are **long inactive**, accept that rehash-on-login hit its natural ceiling and prepare reset/recovery.
+6. Audit **service accounts and admin accounts** so high-risk cohorts don't hide inside aggregated ratios.
+7. Reconcile snapshots against events; verify classifier, policy version, and assessment freshness.
+8. Confirm all readers verify new hashes and KDF RAM/latency plus login success remain healthy.
+9. Schedule **legacy verifier retirement** only once remaining accounts have approved remediation paths.
 
-**Không nên:** loại dormant accounts khỏi scope, hash lại bcrypt digest để “đạt chỉ tiêu”, bỏ legacy verifier ngay khi còn người dùng cần nó, hoặc giảm security controls khi migration tăng tải.
+**Avoid:** dropping dormant accounts from scope, re-hashing bcrypt digests to "hit targets," cutting off legacy verifiers while active users rely on them, or relaxing security controls under migration load.
 
-### Exit criteria cần được phê duyệt
+### Approved Exit Criteria Needed
 
-- Mọi đường tạo password hash mới đều dùng target policy, trừ ngoại lệ **có căn cứ và hết hạn**.
-- Không còn password credential active unsupported/invalid chưa triage.
-- Những legacy credentials còn lại được xử lý hoặc có **recovery plan** rõ, đặc biệt nhóm privileged.
-- Không còn **legacy authentication fallback** được phép ngoài ngoại lệ đã phê duyệt.
-- Reader/rollback đã được thử trên toàn bộ format còn được dùng.
-- Login, reset, MFA, rate limit và KDF resource SLO không bị suy giảm trái mục tiêu.
-- Stock metrics đối soát được với DB và event, policy/scope/version được ghi rõ.
+- Every new password hash path enforces target policy, barring **justified, time-bound** exceptions.
+- Zero active un-triaged `unsupported/invalid` password credentials remain.
+- Remaining legacy credentials are resolved or covered by an explicit **recovery plan**, especially privileged accounts.
+- Zero **legacy authentication fallbacks** permitted outside approved exceptions.
+- Readers and rollbacks tested across every active format.
+- Login, reset, MFA, rate limits, and KDF resource SLOs remain intact.
+- Stock metrics reconcile with DB and events; policy, scope, and versions are explicitly recorded.
 
-Không tự định nghĩa “95% tức là hoàn tất” khi 5% còn lại chứa những tài khoản rủi ro cao.
+Never define "95% means done" when the remaining 5% holds high-risk accounts.
 
-## 17. Checklist triển khai đo migration
+## 17. Checklist for Measuring Migration Progress
 
-1. **Chốt target policy có version**, bao gồm scheme, parameters, salt/digest length, input profile và pepper version nếu có.
-2. **Xác định scope chính xác**: mọi password credential vẫn có thể đăng nhập, kể cả dormant.
-3. **Phân loại không bỏ sót**: compliant, legacy, outdated, unsupported/invalid, unclassified.
-4. **Có credential-level và account-level coverage** khi tồn tại nhiều credential hợp lệ.
-5. **Đo trạng thái từ DB**, flow từ event; chỉ ghi committed sau CAS/transaction thành công.
-6. **Assessment gắn credential revision + policy version**, phát hiện stale và có batch reconciliation.
-7. **Theo dõi tất cả writer** (signup/change/reset/admin) để không tiếp tục tạo hash legacy.
-8. **Đo rehash-on-login**: eligible, started, committed, conflict, failed, dedup outbox.
-9. **Báo cáo theo cohort**: active, dormant, privileged, service account, tenant/legacy clients.
-10. **Đo auth SLO và KDF resources**: login success, errors, latency, CPU/RAM, concurrency và rate limit.
-11. **Read-new-before-write-new** khi rolling deploy và kiểm tra rollback không khóa người dùng.
-12. **Không downgrade** thuật toán/cost hoặc chấp nhận hash cũ trái policy để tăng số đo.
-13. **Không đưa mật khẩu, hash, pepper, token vào telemetry**; metrics labels ít biến động, audit có ACL.
-14. **Đối soát event và snapshot**; giải thích thay đổi scope/policy và event duplicate.
-15. **Có đường recovery** cho dormant, legacy không hỗ trợ và tài khoản bị lỗi.
-16. **Có exit criteria được duyệt**, với người chịu trách nhiệm và lịch review tồn đọng.
+1. **Lock a versioned target policy**, covering scheme, parameters, salt/digest lengths, input profile, and pepper version if used.
+2. **Define exact scope**: every password credential still accepted for login, including dormant accounts.
+3. **Classify exhaustively**: compliant, legacy, outdated, unsupported/invalid, unclassified.
+4. **Track both credential-level and account-level coverage** when multiple valid credentials exist.
+5. **Measure stock from DB**, flow from events; emit committed only after CAS/transaction commit.
+6. **Bind assessments to credential revision + policy version**, detect staleness, and run batch reconciliation.
+7. **Monitor all writers** (signup/change/reset/admin) so none keep issuing legacy hashes.
+8. **Measure rehash-on-login**: eligible, started, committed, conflict, failed, outbox dedup.
+9. **Report by cohort**: active, dormant, privileged, service accounts, tenants/legacy clients.
+10. **Track auth SLOs and KDF resources**: login success, errors, latency, CPU/RAM, concurrency, and rate limits.
+11. **Read-new-before-write-new** during rolling deploys, testing rollbacks don't lock out users.
+12. **Never downgrade** algorithms/costs or accept non-compliant hashes to pad metrics.
+13. **Keep passwords, hashes, peppers, and tokens out of telemetry**; low-cardinality metric labels, ACL-protected audits.
+14. **Reconcile events and snapshots**; explain scope/policy changes and duplicate events.
+15. **Provide recovery paths** for dormant, unsupported legacy, and error-state accounts.
+16. **Define approved exit criteria**, accountable owners, and backlog review schedules.
 
-**Ghi nhớ:** Đo tiến độ migration không phải đếm bao nhiêu lần gọi Argon2id, mà là đo **bao nhiêu password credentials vẫn đang được dùng đã đạt đúng policy**, còn bao nhiêu tồn đọng và quá trình nâng cấp có giữ hệ thống đăng nhập an toàn không. Kết hợp **snapshot DB, event sau commit, cohort analysis và auth/KDF SLO**, không làm đẹp tỷ lệ bằng hạ cấp bảo mật, bỏ tài khoản dormant hoặc ghi bí mật vào log.
+**Remember:** Measuring migration progress is not counting Argon2id invocations—it is measuring **how many still-usable password credentials satisfy policy**, what backlog remains, and whether upgrading keeps authentication safe. Combine **DB snapshots, post-commit events, cohort analysis, and auth/KDF SLOs**, never inflating numbers by weakening security, omitting dormant accounts, or logging secrets.
 
-**Tài liệu tham khảo:** [OWASP Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html), [OWASP Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html), [RFC 9106 — Argon2 Memory-Hard Function](https://www.rfc-editor.org/rfc/rfc9106), [argon2-cffi PasswordHasher API](https://argon2-cffi.readthedocs.io/en/stable/api.html), [Prometheus Metric Types](https://prometheus.io/docs/concepts/metric_types/), [Prometheus Querying](https://prometheus.io/docs/prometheus/latest/querying/basics/), [PostgreSQL Transaction Isolation](https://www.postgresql.org/docs/current/transaction-iso.html), [NIST SP 800-63B](https://pages.nist.gov/800-63-4/sp800-63b.html). Đối chiếu chính sách, schema, phiên bản thư viện và hạ tầng thực tế trước khi triển khai.
+**References:** [OWASP Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html), [OWASP Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html), [RFC 9106 — Argon2 Memory-Hard Function](https://www.rfc-editor.org/rfc/rfc9106), [argon2-cffi PasswordHasher API](https://argon2-cffi.readthedocs.io/en/stable/api.html), [Prometheus Metric Types](https://prometheus.io/docs/concepts/metric_types/), [Prometheus Querying](https://prometheus.io/docs/prometheus/latest/querying/basics/), [PostgreSQL Transaction Isolation](https://www.postgresql.org/docs/current/transaction-iso.html), [NIST SP 800-63B](https://pages.nist.gov/800-63-4/sp800-63b.html). Validate against actual policies, schemas, library versions, and infrastructure before deploying.

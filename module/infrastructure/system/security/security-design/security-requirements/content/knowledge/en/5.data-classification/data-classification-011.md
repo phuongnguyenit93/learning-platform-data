@@ -1,558 +1,558 @@
-# Data classification và security control
+# Data Classification and Security Controls
 
-## 1. Từ nhãn phân loại đến hành vi bảo vệ
+## 1. From classification labels to protective behavior
 
-**Data classification** là việc phân loại dữ liệu dựa trên giá trị, độ nhạy cảm, tác động khi dữ liệu bị xâm phạm và các yêu cầu xử lý liên quan. **Security control** là biện pháp quản trị, vận hành hoặc kỹ thuật được dùng để giảm rủi ro đối với dữ liệu đó.
+**Data classification** is the categorization of data based on its value, sensitivity, impact if compromised, and related handling requirements. **Security controls** are administrative, operational, or technical measures used to reduce risk to that data.
 
-Hai khái niệm có liên hệ chặt chẽ nhưng đảm nhiệm hai công việc khác nhau:
+The two concepts are closely connected yet perform two different jobs:
 
-- Phân loại cung cấp căn cứ để quyết định cần bảo vệ dữ liệu đến mức nào.
-- Kiểm soát tạo ra hành vi bảo vệ trong quy trình và hệ thống.
-- Yêu cầu bảo mật nối hai bên bằng một đặc tả có thể triển khai và kiểm chứng.
+- Classification provides the basis for deciding how strongly data must be protected.
+- Controls produce protective behavior in processes and systems.
+- Security requirements connect both sides through an implementable and verifiable specification.
 
-Một bảng dữ liệu được gắn nhãn “Hạn chế” vẫn có thể bị đọc trái phép nếu kho lưu trữ cho phép truy cập công khai. Ngược lại, bật mã hóa không chứng minh rằng hệ thống chỉ trả đúng dữ liệu cho đúng người.
+A data table labeled "Restricted" can still be read without authorization if the storage bucket allows public access. Conversely, enabling encryption does not prove the system returns only the right data to the right people.
 
-Chuỗi thiết kế cần có là:
+The required design chain is:
 
-**Dữ liệu và ngữ cảnh → tác động, đe dọa → phân loại → mục tiêu kiểm soát → yêu cầu bảo mật → cơ chế thực thi → bằng chứng.**
+**Data and context → impact and threats → classification → control objectives → security requirements → enforcement mechanisms → evidence.**
 
-Bài học này giúp bạn xây dựng chuỗi đó, lựa chọn kiểm soát phù hợp với rủi ro và viết tiêu chí kiểm chứng. Những mức phân loại, mã tài sản và thời hạn trong bài là ví dụ giả định, cần được tổ chức phê duyệt trước khi áp dụng.
+This lesson helps you build that chain, select risk-appropriate controls, and write verification criteria. Classification levels, asset IDs, and timeframes in this lesson are hypothetical examples needing organizational approval before application.
 
-## 2. Phân biệt phân loại, yêu cầu và cơ chế kiểm soát
+## 2. Distinguishing classification, requirements, and control mechanisms
 
-| Thành phần | Câu hỏi cần trả lời | Ví dụ |
+| Element | Questions to answer | Example |
 |---|---|---|
-| Phân loại dữ liệu | Dữ liệu có giá trị hoặc nhạy cảm thế nào trong ngữ cảnh này? | Danh sách khách hàng được xếp mức “Hạn chế” |
-| Mục tiêu kiểm soát | Cần ngăn chặn, phát hiện hoặc khắc phục điều gì? | Ngăn nhân viên xem khách hàng ngoài phạm vi phụ trách |
-| Yêu cầu bảo mật | Hệ thống hoặc vai trò phải làm gì, trong điều kiện nào? | Máy chủ phải kiểm tra phạm vi khách hàng cho mỗi yêu cầu đọc |
-| Cơ chế kiểm soát | Thực thi yêu cầu bằng cách nào? | Chính sách truy cập theo vai trò và phạm vi đối tượng tại API |
-| Tiêu chí kiểm chứng | Quan sát gì để kết luận đạt hoặc không đạt? | Tài khoản phụ trách nhóm A không đọc được hồ sơ nhóm B |
-| Bằng chứng | Lưu đầu ra nào để chứng minh kết quả? | Kết quả kiểm thử, phiên bản chính sách, log quyết định truy cập |
+| Data classification | How valuable or sensitive is the data in this context? | Customer list is rated "Restricted" |
+| Control objective | What must be prevented, detected, or remediated? | Prevent staff from viewing customers outside assigned scope |
+| Security requirement | What must the system or role do, under what conditions? | The server must check customer scope on every read request |
+| Control mechanism | How is the requirement enforced? | Role- and object-scope access policy at the API |
+| Verification criteria | What is observed to conclude pass or fail? | Account assigned group A cannot read group B records |
+| Evidence | What output is retained to prove the result? | Test results, policy version, access decision logs |
 
-Một yêu cầu có thể cần nhiều cơ chế. Ví dụ, bảo vệ tệp xuất dữ liệu cần phân quyền tải, giới hạn thời hạn, bảo vệ kho lưu và quản lý nơi nhận. Một cơ chế cũng có thể phục vụ nhiều yêu cầu: log kiểm toán có thể hỗ trợ phát hiện truy cập bất thường và điều tra thay đổi dữ liệu.
+One requirement may need multiple mechanisms. For example, protecting data exports needs download authorization, expiration limits, storage protection, and recipient management. One mechanism can also serve multiple requirements: audit logs can support detecting anomalous access and investigating data changes.
 
-### 2.1. Các loại kiểm soát
+### 2.1. Types of controls
 
-Xét theo cách tổ chức thực hiện:
+By organizational execution mode:
 
-- **Quản trị:** chính sách phân loại, chủ sở hữu dữ liệu, thẩm quyền phê duyệt và quy trình ngoại lệ.
-- **Vận hành:** rà soát quyền, xử lý cảnh báo, bàn giao trách nhiệm, diễn tập phục hồi.
-- **Kỹ thuật:** kiểm tra quyền, mã hóa, lọc trường trả về, ghi log, giới hạn xuất và tự hết hạn.
+- **Administrative:** classification policies, data owners, approval authority, and exception workflows.
+- **Operational:** permission reviews, alert handling, responsibility handoffs, recovery drills.
+- **Technical:** authorization checks, encryption, response field filtering, logging, export limits, and auto-expiration.
 
-Xét theo tác dụng:
+By effect:
 
-- **Phòng ngừa:** giảm khả năng hành vi trái phép xảy ra, như chặn truy cập ngoài quyền.
-- **Phát hiện:** nhận biết sai lệch hoặc sự kiện đáng ngờ, như cảnh báo xuất dữ liệu bất thường.
-- **Khắc phục, phục hồi:** hạn chế hậu quả và đưa hệ thống về trạng thái chấp nhận được.
+- **Preventive:** reduces likelihood of unauthorized behavior occurring, such as blocking out-of-scope access.
+- **Detective:** recognizes anomalies or suspicious events, such as alerting on unusual data exports.
+- **Corrective and recovery:** limits consequences and returns the system to an acceptable state.
 
-Các cách nhìn này bổ sung cho nhau. Một cơ chế phát hiện không tự thay thế cho quyết định cấp quyền; một quy trình phê duyệt cũng không có tác dụng đầy đủ nếu hệ thống vẫn cho phép bỏ qua nó.
+These perspectives complement each other. A detective mechanism does not replace authorization decisions; an approval workflow is likewise ineffective if the system still permits bypassing it.
 
-## 3. Phân loại phải phản ánh ngữ cảnh và các chiều tác động
+## 3. Classification must reflect context and impact dimensions
 
-### 3.1. Không dùng một nhãn bí mật để suy ra mọi yêu cầu
+### 3.1. Never derive all requirements from one confidentiality label
 
-Nhiều tổ chức dùng mức phân loại để biểu diễn độ nhạy cảm khi tiết lộ. Trong trường hợp đó, cần đánh giá thêm tính toàn vẹn và tính sẵn sàng:
+Many organizations use classification levels to represent disclosure sensitivity. In that case, integrity and availability must be evaluated additionally:
 
-| Chiều tác động | Câu hỏi | Ví dụ cần bảo vệ |
+| Impact dimension | Question | Examples needing protection |
 |---|---|---|
-| Bí mật — Confidentiality | Điều gì xảy ra nếu dữ liệu bị người ngoài phạm vi biết hoặc sử dụng? | Hồ sơ khách hàng, khóa bí mật, điều kiện đàm phán |
-| Toàn vẹn — Integrity | Điều gì xảy ra nếu dữ liệu bị sửa, thêm hoặc xóa trái phép? | Bảng giá công bố, địa chỉ nhận hàng, cấu hình quyền |
-| Sẵn sàng — Availability | Điều gì xảy ra nếu dữ liệu không dùng được đúng lúc? | Danh mục phục vụ bán hàng, dữ liệu xử lý đơn, cấu hình khởi động dịch vụ |
+| Confidentiality | What happens if data is known or used by out-of-scope parties? | Customer records, secret keys, negotiation terms |
+| Integrity | What happens if data is modified, inserted, or deleted without authorization? | Published price lists, shipping addresses, permission configs |
+| Availability | What happens if data cannot be used on time? | Sales catalog, order-processing data, service startup configs |
 
-Một bảng giá đã công bố có thể cần ít hạn chế người đọc, nhưng vẫn cần kiểm soát người sửa, quy trình duyệt phiên bản và khả năng phục hồi. Một tài liệu nội bộ ít được sử dụng có thể cần giữ bí mật nhưng không cần mục tiêu phục hồi giống hệ thống giao dịch.
+A published price list may need few reader restrictions, yet still needs editor controls, version approvals, and recoverability. A rarely used internal document may require confidentiality without needing the same recovery targets as a transactional system.
 
-Vì vậy, hồ sơ dữ liệu nên ghi ít nhất mức bí mật, tác động đến toàn vẹn và nhu cầu sẵn sàng, thay vì lấy một nhãn duy nhất làm đại diện cho mọi chiều.
+Therefore, data records should capture at least confidentiality level, integrity impact, and availability needs rather than letting a single label represent all dimensions.
 
-### 3.2. Phạm vi, mục đích và khả năng kết hợp
+### 3.2. Scope, purpose, and combinability
 
-Phân loại cần xét:
+Classification must consider:
 
-- Nội dung và độ chi tiết của các trường.
-- Số lượng bản ghi và khoảng thời gian dữ liệu bao phủ.
-- Khả năng liên kết với các nguồn khác.
-- Người nhận, mục đích và môi trường sử dụng.
-- Hậu quả có thể xảy ra và khả năng khắc phục sau sự cố.
-- Những yêu cầu bắt buộc hoặc cam kết mà tổ chức phải đáp ứng.
+- Field content and granularity.
+- Record volume and timespan covered by the data.
+- Linkability with other sources.
+- Recipients, purpose, and usage environment.
+- Potential consequences and post-incident recoverability.
+- Mandatory requirements or commitments the organization must meet.
 
-Một mã khách hàng không chứa tên vẫn có thể nối với bảng liên hệ. Một thống kê tổng hợp vẫn có thể làm lộ thông tin nếu nhóm thống kê quá nhỏ hoặc các truy vấn cho phép suy ra một cá nhân.
+A customer ID containing no name can still join with a contact table. An aggregate statistic can still expose information if statistical groups are too small or queries allow deducing an individual.
 
-Việc che, mã hóa hoặc thay định danh bằng mã không tự động làm giảm mức phân loại. Muốn giảm mức bảo vệ của đầu ra, cần đánh giá phép biến đổi, dữ liệu còn lại, khả năng liên kết và điều kiện sử dụng.
+Masking, encrypting, or tokenizing identifiers does not automatically lower classification. To reduce protection on outputs, evaluate the transformation, residual data, linkability, and usage conditions.
 
-### 3.3. Dữ liệu chính và các bản sao
+### 3.3. Primary data and copies
 
-Phạm vi phân loại phải đi theo luồng dữ liệu, bao gồm cơ sở dữ liệu, bản sao đọc, bộ nhớ đệm, hàng đợi, tệp xuất, chỉ mục tìm kiếm, log, môi trường thử nghiệm và bản sao lưu.
+Classification scope must follow data flows, including databases, read replicas, caches, queues, exports, search indexes, logs, test environments, and backups.
 
-Ví dụ, một API giới hạn trường rất tốt nhưng log lại ghi toàn bộ phản hồi có thể tạo ra một bản sao nhạy cảm nằm ngoài chính sách truy cập của API.
+For example, an API that filters fields well yet logs full responses can create a sensitive copy outside the API's access policy.
 
-Cần xác định cho từng đích:
+Identify for each destination:
 
-1. Dữ liệu nào thực sự đi đến đích đó?
-2. Mức phân loại nào áp dụng?
-3. Ai là chủ sở hữu và ai quản lý kỹ thuật?
-4. Kiểm soát nào được kế thừa, kiểm soát nào phải triển khai riêng?
-5. Khi dữ liệu thay đổi hoặc bị xóa, các bản sao được xử lý thế nào?
+1. Which data actually reaches that destination?
+2. Which classification level applies?
+3. Who is the owner and who is the technical custodian?
+4. Which controls are inherited, and which must be implemented separately?
+5. When data changes or is deleted, how are copies handled?
 
-### 3.4. Trách nhiệm đối với phân loại và kiểm soát
+### 3.4. Accountability for classification and controls
 
-Chủ sở hữu dữ liệu xác nhận mục đích, tác động, mức phân loại và nhóm người được sử dụng. Nhóm quản lý kỹ thuật triển khai, vận hành và cung cấp bằng chứng về kiểm soát. Nhóm an toàn thông tin hỗ trợ phân tích rủi ro, thiết kế tiêu chí và kiểm chứng.
+The data owner confirms purpose, impact, classification level, and permitted user groups. The technical custodian team implements, operates, and supplies evidence on controls. The information security team supports risk analysis, criteria design, and verification.
 
-Khi việc đáp ứng yêu cầu cần nguồn lực hoặc có rủi ro vượt thẩm quyền của chủ sở hữu, cần đưa quyết định đến đúng cấp có thẩm quyền. Nhóm triển khai không tự hạ phân loại chỉ vì một kiểm soát khó thực hiện.
+When meeting a requirement requires resources or involves risk exceeding the owner's authority, escalate the decision to the appropriate authority level. Implementation teams must not unilaterally downgrade classification merely because a control is hard to implement.
 
-## 4. Xây dựng baseline và hồ sơ kiểm soát theo phân loại
+## 4. Building baselines and classification-based control profiles
 
-**Baseline** là tập kiểm soát nền áp dụng cho một phạm vi đã xác định. **Hồ sơ kiểm soát theo phân loại** bổ sung hoặc tăng cường yêu cầu dựa trên mức phân loại và ngữ cảnh.
+A **baseline** is the foundational control set applied to a defined scope. A **classification-based control profile** adds or strengthens requirements based on classification level and context.
 
-Baseline tránh việc mỗi nhóm tự bắt đầu từ đầu. Hồ sơ theo phân loại giúp các tài sản có đặc điểm tương tự được xử lý nhất quán. Tuy nhiên, cả hai vẫn phải được điều chỉnh theo rủi ro cụ thể.
+Baselines prevent every team from starting from scratch. Classification profiles ensure assets with similar traits are handled consistently. However, both must still be tailored to specific risks.
 
-### 4.1. Baseline chung không biến mất khi dữ liệu được công khai
+### 4.1. Common baselines do not disappear when data is public
 
-Một baseline minh họa cho hệ thống trực tuyến có thể yêu cầu:
+An illustrative baseline for online systems may require:
 
-- Mỗi tập dữ liệu có định danh, chủ sở hữu, mục đích và phạm vi.
-- Các đường quản trị được xác thực, phân quyền và ghi dấu vết.
-- Đường truyền và bản lưu được bảo vệ theo thiết kế đã phê duyệt.
-- Thay đổi dữ liệu có kiểm tra hợp lệ và giới hạn người được sửa.
-- Cấu hình, quyền và phụ thuộc có cơ chế quản lý thay đổi.
-- Có lưu giữ, xóa và phương án phục hồi phù hợp với nhu cầu.
-- Có quy trình xử lý sai lệch, sự cố và ngoại lệ.
+- Every dataset has an identifier, owner, purpose, and scope.
+- Administrative paths are authenticated, authorized, and audited.
+- Transit paths and stored copies are protected per approved design.
+- Data changes enforce validation and restrict authorized editors.
+- Configurations, permissions, and dependencies have change management.
+- Retention, deletion, and recovery plans match operational needs.
+- Procedures exist for discrepancies, incidents, and exceptions.
 
-“Công khai” mô tả quyền đọc đối với phiên bản được phép công bố. Nó không có nghĩa mọi bản nháp được công khai, mọi người được sửa hoặc hệ thống không cần bảo vệ.
+"Public" describes read access for the approved publication version. It does not mean drafts are public, everyone may edit, or the system needs no protection.
 
-### 4.2. Ma trận xử lý dữ liệu minh họa
+### 4.2. Illustrative data handling matrix
 
-Bảng dưới đây dùng bốn mức **về bí mật**. Tên gọi là quy ước minh họa của tổ chức, không mặc nhiên mang ý nghĩa của một hệ thống phân loại pháp lý.
+The table below uses four levels **for confidentiality**. Naming is an organizational illustrative convention and does not imply a legal classification scheme.
 
-| Khía cạnh | C0 — Công khai | C1 — Nội bộ | C2 — Bí mật | C3 — Hạn chế |
+| Aspect | C0 — Public | C1 — Internal | C2 — Confidential | C3 — Restricted |
 |---|---|---|---|---|
-| Người đọc | Mọi người với đúng phiên bản đã duyệt công bố | Nhân sự hoặc dịch vụ thuộc nhóm nội bộ được phép | Vai trò có nhu cầu nghiệp vụ xác định | Nhóm được phê duyệt cụ thể, theo phạm vi đối tượng và hành động |
-| Cấp quyền | Xác thực và phân quyền cho thao tác quản trị, công bố | Theo vai trò, có thu hồi khi thay đổi công việc | Có phê duyệt nhu cầu và rà soát phạm vi | Có phê duyệt, thời hạn, tách quyền nhạy cảm và điều kiện xác thực tăng cường |
-| Chia sẻ, xuất | Chỉ đầu ra được duyệt công khai | Kênh nội bộ đã được phép | Giới hạn người nhận, trường dữ liệu, mục đích | Quyền xuất tách riêng, phê duyệt từng phạm vi và kiểm soát đích |
-| Logging | Ghi thay đổi quản trị và công bố | Ghi truy cập hoặc thay đổi theo rủi ro | Ghi các thao tác nhạy cảm, tránh dữ liệu gốc | Ghi quyết định và thao tác nhạy cảm với giám sát phù hợp |
-| Ngoài sản xuất | Có thể dùng phiên bản công khai đã duyệt | Dùng theo chính sách môi trường đích | Ưu tiên dữ liệu giả định hoặc đã xử lý được phê duyệt | Dùng dữ liệu thật chỉ qua ngoại lệ có phạm vi và thời hạn |
-| Giảm mức phân loại | Kiểm soát việc công bố phiên bản | Chủ sở hữu phê duyệt theo căn cứ | Đánh giá nội dung và các bản sao trước thay đổi | Đánh giá rủi ro, biến đổi và thẩm quyền rõ ràng trước thay đổi |
+| Readers | Anyone for the exact publication-approved version | Authorized internal personnel or services | Roles with a defined business need | Specifically approved groups, scoped by object and action |
+| Authorization | Authentication and authorization for admin and publication actions | Role-based, revoked upon job changes | Need approval and scope reviews | Approval, time limits, separation of sensitive duties, strengthened auth conditions |
+| Sharing, export | Approved public outputs only | Approved internal channels | Restricted recipients, fields, purpose | Dedicated export permission, per-scope approval, destination controls |
+| Logging | Log admin and publication changes | Log access or edits per risk | Log sensitive operations, avoid raw data | Log sensitive decisions and operations with appropriate monitoring |
+| Non-production | Approved public versions may be used | Use per target environment policy | Prefer synthetic or approved processed data | Real data only via scoped, time-limited exceptions |
+| Downgrading | Control version publication | Owner approves based on rationale | Assess content and copies before changing | Explicit risk evaluation, transformation, and authority before changing |
 
-Các kiểm soát baseline vẫn áp dụng cho cả bốn cột. Bảng này chưa phải cấu hình triển khai: những cụm như “rà soát” hoặc “giám sát phù hợp” cần được đặc tả tiếp thành chu kỳ, điều kiện kích hoạt, thời gian xử lý và tiêu chí kiểm chứng.
+Baseline controls still apply across all four columns. This table is not yet a deployment configuration: phrases like "reviews" or "appropriate monitoring" must be further specified into cadences, triggers, handling deadlines, and verification criteria.
 
-### 4.3. Bổ sung theo toàn vẹn và sẵn sàng
+### 4.3. Additions for integrity and availability
 
-Mức C3 không tự có nghĩa phải phục hồi nhanh hơn mọi dữ liệu C0. Cần bổ sung các yêu cầu theo tác động thực tế:
+Level C3 does not automatically require faster recovery than all C0 data. Add requirements according to actual impact:
 
-| Tác động | Hướng yêu cầu bổ sung |
+| Impact | Direction for additional requirements |
 |---|---|
-| Sửa sai gây hậu quả lớn | Phê duyệt thay đổi, kiểm tra hợp lệ, giới hạn người sửa, lưu lịch sử, kiểm tra đối soát |
-| Không thể chấp nhận mất nhiều dữ liệu | Mục tiêu RPO và phương án sao lưu hoặc ghi nhận thay đổi tương ứng |
-| Gián đoạn gây tác động lớn | Mục tiêu RTO, dự phòng, giám sát phụ thuộc và diễn tập phục hồi |
-| Cần chứng minh ai đã làm gì | Danh tính cá nhân, log có bảo vệ, liên kết yêu cầu và phiên bản dữ liệu |
-| Dữ liệu khó thay thế sau khi bị lộ | Hạn chế thu thập, giảm bản sao, giới hạn đầu ra và người được tiếp cận |
+| Erroneous modification causes major harm | Change approval, validation checks, restricted editors, history tracking, reconciliation checks |
+| High data loss is unacceptable | RPO target and corresponding backup or change-logging mechanism |
+| Disruption causes major impact | RTO target, redundancy, dependency monitoring, recovery drills |
+| Must prove who did what | Individual identities, protected logs, linking requests and data versions |
+| Data is hard to replace after exposure | Limit collection, reduce copies, restrict outputs and accessors |
 
-RPO là mục tiêu về mức mất dữ liệu được chấp nhận, thường biểu diễn bằng khoảng thời gian lùi dữ liệu. RTO là mục tiêu về thời gian đưa khả năng cung cấp dịch vụ trở lại trong phạm vi đã xác định.
+RPO is the target for acceptable data loss, typically expressed as a data lag timeframe. RTO is the target time to restore service capability within a defined scope.
 
-### 4.4. Chọn kiểm soát theo kịch bản rủi ro
+### 4.4. Selecting controls by risk scenario
 
-Hồ sơ kiểm soát nên được xây dựng theo công thức tư duy:
+Control profiles should follow this mental formula:
 
-**Baseline + yêu cầu theo phân loại + yêu cầu về toàn vẹn, sẵn sàng + yêu cầu từ đe dọa và nghĩa vụ áp dụng.**
+**Baseline + classification requirements + integrity and availability requirements + threat- and obligation-driven requirements.**
 
-Ví dụ, dữ liệu C2 được dùng bởi một dịch vụ nội bộ và dữ liệu C2 được xuất cho đối tác có thể cần các kiểm soát khác nhau tại ranh giới chia sẻ.
+For instance, C2 data used by an internal service and C2 data exported to a partner may require different controls at the sharing boundary.
 
-Nếu kiểm soát trong hồ sơ không phù hợp, cần ghi rõ lý do, rủi ro, phương án thay thế, người phê duyệt và thời hạn. Việc điều chỉnh phải giữ được mục tiêu bảo vệ hoặc được xử lý như một ngoại lệ rủi ro có thẩm quyền.
+If a control in the profile is unsuitable, record the reason, risk, alternative measure, approver, and expiration. Adjustments must preserve the protection objective or be handled as an authorized risk exception.
 
-## 5. Quy trình chuyển phân loại thành thiết kế kiểm soát
+## 5. Process for turning classification into control design
 
-### Bước 1: Xác định dữ liệu và các đường sử dụng
+### Step 1: Identify data and usage paths
 
-Ghi rõ tập dữ liệu, trường, mục đích, chủ sở hữu, môi trường, bản sao và đích nhận. Tránh những phạm vi quá rộng như “toàn bộ dữ liệu công ty”.
+Record datasets, fields, purposes, owners, environments, copies, and target destinations. Avoid overly broad scopes like "all company data."
 
-### Bước 2: Đánh giá tác động và phân loại
+### Step 2: Assess impact and classify
 
-Chủ sở hữu xác nhận tác động nếu dữ liệu bị lộ, bị sửa sai hoặc không dùng được. Kết quả cần có căn cứ, ngày xác nhận và phiên bản, để biết một quyết định kiểm soát đang dựa trên đánh giá nào.
+Owners confirm impacts if data is exposed, tampered with, or unavailable. Results need rationale, confirmation date, and version so it is clear which assessment a control decision relies on.
 
-### Bước 3: Viết các kịch bản đe dọa
+### Step 3: Write threat scenarios
 
-Không chỉ hỏi “dữ liệu có nhạy cảm không?”, mà cần hỏi:
+Do not ask only "is the data sensitive?", also ask:
 
-- Tài khoản hợp lệ có thể đọc quá phạm vi không?
-- Có đường trực tiếp bỏ qua kiểm tra của ứng dụng không?
-- Log, tệp xuất hoặc công cụ hỗ trợ có tạo bản sao ngoài ý muốn không?
-- Ai có thể thay nhãn hoặc hạ mức phân loại?
-- Khi khôi phục dữ liệu, quyền cũ hoặc dữ liệu đã xóa có quay trở lại không?
-- Nếu dịch vụ chính sách gặp lỗi, hệ thống sẽ quyết định thế nào?
+- Can a valid account read beyond its scope?
+- Is there a direct path bypassing application checks?
+- Do logs, exports, or support tools create unintended copies?
+- Who can change labels or downgrade classification?
+- During data recovery, can old permissions or deleted data return?
+- If the policy service fails, how will the system decide?
 
-### Bước 4: Xác định mục tiêu kiểm soát
+### Step 4: Define control objectives
 
-Ví dụ: ngăn truy cập ngoài nhóm được phân công, ngăn xuất tập trường chưa được duyệt, phát hiện thay đổi nhãn trái phép, bảo đảm phục hồi không làm sống lại quyền đã thu hồi.
+For example: prevent access outside assigned groups, prevent exporting unapproved field sets, detect unauthorized label changes, ensure recovery does not resurrect revoked permissions.
 
-Mỗi mục tiêu cần nối với ít nhất một kịch bản rủi ro. Tránh thêm kiểm soát chỉ vì nó có tên trong một danh sách phổ biến mà chưa hiểu mục tiêu.
+Every objective must link to at least one risk scenario. Avoid adding controls solely because they appear on a popular checklist without understanding their objective.
 
-### Bước 5: Đặc tả yêu cầu
+### Step 5: Specify requirements
 
-Viết rõ hành vi, phạm vi, điều kiện, thời gian và bằng chứng. Với yêu cầu vận hành, ghi người thực hiện và hạn xử lý. Với yêu cầu hệ thống, ghi điểm thực thi và phản ứng khi thiếu điều kiện.
+State behavior, scope, conditions, timing, and evidence clearly. For operational requirements, record executor and deadline. For system requirements, record enforcement points and failure behavior when conditions are missing.
 
-### Bước 6: Chọn cơ chế và phân công triển khai
+### Step 6: Select mechanisms and assign implementation
 
-Một yêu cầu phân quyền có thể cần kiểm tra ở API, dịch vụ nghiệp vụ, kho dữ liệu và luồng xuất. Xác định thành phần nào chịu trách nhiệm cho quyết định nào, tránh giả định rằng “nhóm khác chắc đã xử lý”.
+An authorization requirement may require checks at APIs, business services, data stores, and export flows. Identify which component owns which decision rather than assuming "the other team probably handled it."
 
-### Bước 7: Xác định cách kiểm chứng và xử lý sai lệch
+### Step 7: Define verification and discrepancy handling
 
-Có thể cần kiểm thử hành vi, kiểm tra cấu hình, diễn tập phục hồi và kiểm tra hồ sơ phê duyệt. Khi không đáp ứng yêu cầu, cần quyết định khắc phục hoặc ngoại lệ có thẩm quyền, không tự đánh dấu đạt vì đã cài một công cụ.
+This may require behavioral tests, configuration checks, recovery drills, and approval record audits. When requirements are unmet, decide remediation or authorized exceptions rather than marking pass simply because a tool was installed.
 
-## 6. Tình huống minh họa: dữ liệu đơn hàng và danh mục công khai
+## 6. Illustrative scenario: order data and public catalog
 
-### 6.1. Phạm vi và phân loại
+### 6.1. Scope and classification
 
-Một nền tảng bán hàng có hai tập dữ liệu:
+An e-commerce platform has two datasets:
 
-| Tập dữ liệu | Nội dung và ngữ cảnh | Đánh giá minh họa |
+| Dataset | Content and context | Illustrative assessment |
 |---|---|---|
-| DS-ORDER-011 | Đơn hàng, thông tin giao nhận, liên hệ, trạng thái xử lý và dữ liệu phục vụ đối soát nội bộ | C3 về bí mật; tác động cao nếu trạng thái bị sửa trái phép; cần phục hồi để tiếp tục xử lý |
-| DS-CATALOG-011 | Tên sản phẩm, mô tả và giá đã được duyệt công bố | C0 đối với phiên bản công khai; vẫn cần bảo vệ người sửa, tính chính xác và khả năng phục vụ |
+| DS-ORDER-011 | Orders, delivery details, contacts, processing status, and internal reconciliation data | C3 confidentiality; high impact if status is tampered with; requires recovery to continue processing |
+| DS-CATALOG-011 | Product names, descriptions, and prices approved for publication | C0 for public version; still requires protecting editors, accuracy, and availability |
 
-Chủ sở hữu đơn hàng là vai trò phụ trách vận hành đơn hàng; người đương nhiệm và người thay thế được ghi trong hồ sơ. Nhóm ứng dụng và dữ liệu thực hiện quản lý kỹ thuật theo phạm vi được giao.
+The order owner is the role responsible for order operations; incumbent and backup are recorded in the profile. The application and data teams execute technical custody per assigned scope.
 
-Nhân viên chỉ được xử lý đơn thuộc phạm vi phụ trách. Quyền xem liên hệ đầy đủ, thay đổi trạng thái và xuất dữ liệu là các quyền riêng. Dữ liệu đơn hàng có thể đi qua API, hàng đợi, bản sao đọc, kho xuất, log và bản sao lưu.
+Staff may process only orders within their assigned scope. Permissions to view full contacts, change statuses, and export data are separate permissions. Order data can pass through APIs, queues, read replicas, export stores, logs, and backups.
 
-DS-CATALOG-011 cho thấy một điểm quan trọng: mở quyền đọc công khai không mở quyền sửa công khai. Tệp nháp chứa chi phí nội bộ cũng không thuộc phiên bản C0 chỉ vì được dùng để tạo danh mục.
+DS-CATALOG-011 illustrates a key point: opening public read access does not open public edit access. Draft files containing internal costs also do not belong to the C0 version merely because they are used to build the catalog.
 
-### 6.2. Các kịch bản rủi ro cần xử lý
+### 6.2. Risk scenarios to address
 
-| Kịch bản | Mục tiêu kiểm soát |
+| Scenario | Control objective |
 |---|---|
-| Nhân viên đổi mã đơn để đọc đơn của nhóm khác | Kiểm tra quyền theo đối tượng ở phía máy chủ |
-| Trường liên hệ bị thêm vào đầu ra ngoài dự kiến | Tạo phản hồi theo danh sách trường được phép |
-| Người dùng tự đổi nhãn C3 thành C0 | Bảo vệ quyền thay nhãn và quy trình giảm mức phân loại |
-| Tệp xuất vượt phê duyệt hoặc được giữ vô thời hạn | Kiểm soát phạm vi, người nhận, quyền tải và vòng đời |
-| Log ghi toàn bộ đơn hàng hoặc token | Chỉ ghi dữ liệu sự kiện cần thiết theo cấu trúc cho phép |
-| Bản sao đọc có quyền rộng hơn dịch vụ chính | Áp dụng kiểm soát tương đương trên đường truy cập thay thế |
-| Phục hồi đưa quyền cũ trở lại | Áp dụng trạng thái quyền hiện hành trước khi mở dịch vụ |
-| Danh mục công khai bị sửa bởi tài khoản chỉ có quyền đọc | Tách quyền đọc và quyền quản trị, duyệt phiên bản công bố |
+| Staff changes order ID to read another team's order | Enforce server-side object-level authorization |
+| Contact field added unexpectedly to output | Build responses from an allowlisted field list |
+| User alters label from C3 to C0 | Protect label-change permissions and downgrade workflows |
+| Export exceeds approval or is kept indefinitely | Control scope, recipients, download permissions, and lifecycle |
+| Logs record full orders or tokens | Log only necessary event data per approved schema |
+| Read replica grants broader rights than main service | Apply equivalent controls on alternative access paths |
+| Recovery brings old permissions back | Apply current permission state before reopening service |
+| Public catalog edited by read-only account | Separate read rights from admin and release-approval rights |
 
-### 6.3. Khuôn yêu cầu có thể kiểm chứng
+### 6.3. Verifiable requirement template
 
-Có thể dùng cấu trúc:
+A usable structure:
 
-> Với [dữ liệu và phạm vi], khi [điều kiện], [thành phần hoặc vai trò] phải [hành vi]. Giới hạn là [đối tượng, trường, thời gian hoặc ngưỡng]. Người xác nhận là [vai trò]. Bằng chứng gồm [đầu ra]. Đạt khi [tiêu chí].
+> For [data and scope], when [condition], [component or role] must [behavior]. Limits are [objects, fields, time, or thresholds]. Verifier is [role]. Evidence includes [outputs]. Passes when [criteria].
 
-Các yêu cầu bên dưới dùng thời hạn giả định. Chúng minh họa cách đặc tả, không tạo giá trị mặc định cho mọi hệ thống.
+The requirements below use hypothetical timeframes. They illustrate specification structure rather than establishing defaults for every system.
 
-### 6.4. Yêu cầu về phân loại và quyền thay đổi
+### 6.4. Classification and change-authority requirements
 
-**CL-CLASS-01 — Phân loại trước khi phát hành.** Trước khi phát hành trường, tập dữ liệu hoặc đích nhận mới của DS-ORDER-011, phải có hồ sơ phân loại được chủ sở hữu phê duyệt, nêu mức bí mật, tác động toàn vẹn, nhu cầu sẵn sàng và hồ sơ kiểm soát áp dụng. Quy trình phát hành phải kiểm tra hồ sơ cho đúng phiên bản thay đổi.
+**CL-CLASS-01 — Classification before release.** Before releasing a new field, dataset, or data sink for DS-ORDER-011, an owner-approved classification record must exist stating confidentiality level, integrity impact, availability needs, and applicable control profile. Release pipelines must verify the record for the exact change version.
 
-**Kiểm chứng:** thêm một trường hoặc đích xuất chưa có trong hồ sơ; quy trình phải chặn phát hành. Khi được phê duyệt, đối chiếu hồ sơ với cấu trúc dữ liệu, hợp đồng API và đích triển khai thực tế.
+**Verification:** add a field or export destination missing from the record; the pipeline must block release. Once approved, reconcile the record against schema, API contracts, and actual deployment destinations.
 
-**CL-LABEL-01 — Bảo vệ metadata phân loại.** Nhãn dùng để quyết định kiểm soát phải lấy từ nguồn quản lý tin cậy phía máy chủ. Người gọi API không được tự đặt mức phân loại bằng tham số yêu cầu. Mọi thay đổi nhãn phải có danh tính, lý do, phiên bản trước/sau và phê duyệt hợp lệ; giảm mức phân loại cần quyết định của chủ sở hữu theo thẩm quyền.
+**CL-LABEL-01 — Protecting classification metadata.** Labels governing control decisions must come from a trusted server-side managed source. API callers must not set classification levels via request parameters. Every label change must record identity, reason, before/after versions, and valid approval; downgrades require an owner decision per authority.
 
-**Kiểm chứng:** gửi nhãn C0 trong yêu cầu đọc dữ liệu C3, sửa metadata bằng tài khoản không có quyền và phát lại quyết định thay đổi đã hết hiệu lực. Hệ thống phải từ chối việc thay nhãn không hợp lệ và không nới quyền truy cập.
+**Verification:** send a C0 label when reading C3 data, modify metadata using an unprivileged account, and replay an expired change decision. The system must reject invalid label changes and not relax access permissions.
 
-Việc một người được quản trị máy chủ không tự trao quyền quyết định hạ mức phân loại dữ liệu nghiệp vụ.
+Server administration rights do not automatically grant authority to downgrade business data classifications.
 
-### 6.5. Yêu cầu về xác thực và phân quyền
+### 6.5. Authentication and authorization requirements
 
-**CL-AUTH-01 — Điều kiện xác thực cho quyền nhạy cảm.** Thao tác quản trị chính sách, xem thông tin liên hệ đầy đủ và xuất DS-ORDER-011 phải dùng danh tính cá nhân đáp ứng xác thực đa yếu tố theo chính sách của tình huống. Danh tính dịch vụ phải được cấp quyền theo nghiệp vụ riêng và không được dùng như tài khoản tương tác dùng chung.
+**CL-AUTH-01 — Authentication conditions for sensitive privileges.** Policy administration, viewing full contact info, and exporting DS-ORDER-011 must use personal identities satisfying multi-factor authentication per scenario policy. Service identities must be provisioned per distinct workflow and never used as shared interactive accounts.
 
-**Kiểm chứng:** thử từng thao tác qua các đường đã kiểm kê với phiên thiếu điều kiện xác thực, phiên hợp lệ và danh tính dịch vụ ngoài phạm vi. Chỉ các trường hợp đáp ứng chính sách mới được tiếp tục đến bước kiểm tra quyền.
+**Verification:** attempt each action across inventoried paths using sessions lacking auth conditions, valid sessions, and out-of-scope service identities. Only policy-compliant cases may proceed to authorization checks.
 
-**CL-ACC-01 — Phân quyền theo hành động và đối tượng.** Mỗi yêu cầu đọc, sửa hoặc xuất phải được kiểm tra theo danh tính, vai trò, tập đơn được phân công và hành động. Quyền đọc không bao gồm quyền sửa hoặc xuất. Trong tối đa 5 phút từ khi hệ thống quản lý quyền tiếp nhận quyết định thu hồi hợp lệ, các quyền tương ứng phải mất hiệu lực trên mọi đường thuộc phạm vi, kể cả phiên và token đang tồn tại.
+**CL-ACC-01 — Action- and object-level authorization.** Every read, edit, or export request must be verified by identity, role, assigned order set, and action. Read permission does not include edit or export permission. Within at most 5 minutes of the permission system receiving a valid revocation decision, corresponding rights must expire across all in-scope paths, including existing sessions and tokens.
 
-**Kiểm chứng:** dùng tài khoản của nhóm A đọc hoặc sửa đơn nhóm B; thử API theo lô, bản sao đọc và công cụ trực tiếp bằng các quyền tương ứng. Sau thu hồi, kiểm tra lại với phiên đã mở trước đó và đối chiếu mốc thời gian. Nếu dùng bộ nhớ đệm quyền, kiểm thử phải bao gồm trường hợp bộ nhớ đệm còn dữ liệu cũ.
+**Verification:** use a group A account to read or edit group B orders; test batch APIs, read replicas, and direct tools with corresponding roles. After revocation, retest with previously opened sessions and reconcile timestamps. If permission caches exist, tests must cover stale-cache scenarios.
 
-Thời hạn 5 phút bắt đầu từ lúc tiếp nhận quyết định, nên quy trình phát hiện và gửi quyết định thu hồi cần mục tiêu riêng nếu muốn kiểm soát toàn bộ thời gian xử lý.
+The 5-minute timer starts upon receiving the decision, so detection and revocation-dispatch workflows need separate targets if total handling time must be controlled.
 
-### 6.6. Yêu cầu về đầu ra và xuất dữ liệu
+### 6.6. Output and export requirements
 
-**CL-OUT-01 — Đầu ra theo tập trường cho phép.** Với vai trò xử lý đơn thông thường, phản hồi chỉ chứa các trường được duyệt cho nghiệp vụ đó. Trường liên hệ đầy đủ phải bị loại hoặc biến đổi ở máy chủ theo chính sách. Trường mới trong mô hình lưu trữ không được tự động xuất hiện trong phản hồi.
+**CL-OUT-01 — Allowlisted field output.** For standard order-processing roles, responses contain only fields approved for that workflow. Full contact fields must be stripped or transformed server-side per policy. New fields in the storage model must not automatically appear in responses.
 
-**Kiểm chứng:** đối chiếu phản hồi API, trường lồng nhau, tham số mở rộng, tệp tải và thông báo lỗi. Thêm một trường giả định vào mô hình lưu trữ và xác nhận nó chưa được trả ra khi chưa có quyết định cho phép. Che trên giao diện không được dùng làm bằng chứng duy nhất.
+**Verification:** inspect API responses, nested fields, expansion parameters, downloadable files, and error messages. Add a hypothetical field to the storage model and confirm it is not returned without an approval decision. UI masking must not be used as sole evidence.
 
-**CL-EXP-01 — Xuất theo phạm vi đã phê duyệt.** Yêu cầu xuất phải nêu người nhận, mục đích, bộ lọc đối tượng, tập trường và nơi nhận. Người yêu cầu không được tự duyệt. Tác vụ xuất phải kiểm tra lại hiệu lực phê duyệt và phạm vi quyền tại thời điểm thực hiện, không chỉ lúc xếp hàng.
+**CL-EXP-01 — Exporting within approved scope.** Export requests must state recipient, purpose, object filters, field set, and destination. Requesters must not self-approve. Export jobs must re-verify approval validity and permission scope at execution time, not only at queue time.
 
-Tệp xuất được lưu trong kho được chỉ định, kiểm tra quyền ở mỗi lần tải và bị xóa trong tối đa 2 giờ sau khi tạo xong, trừ quyết định tạm giữ hợp lệ. Thu hồi quyền phải được áp dụng theo CL-ACC-01; hết thời hạn không được chỉ ẩn nút tải trong khi tệp vẫn truy cập được.
+Export files are stored in designated storage, checked for permissions on every download, and deleted within at most 2 hours after completion, absent a valid hold decision. Permission revocation must take effect per CL-ACC-01; expiration must not merely hide download buttons while files remain accessible.
 
-**Kiểm chứng:** thử đổi tập trường sau phê duyệt, mở rộng bộ lọc, thu hồi quyền khi tác vụ còn trong hàng đợi, tải bằng người khác và tải sau hết hạn. Đối chiếu nội dung tệp với phê duyệt và kiểm tra trạng thái tại kho lưu.
+**Verification:** test changing field sets post-approval, expanding filters, revoking permissions while jobs sit queued, downloading as another user, and downloading post-expiry. Reconcile file contents with approvals and verify status in the export store.
 
-Tệp đã tải về không thể bị thu hồi chỉ bằng việc xóa tệp trên máy chủ. Quyết định chia sẻ còn phải xác định nơi nhận được phép, trách nhiệm lưu giữ và việc chuyển tiếp.
+Files already downloaded cannot be recalled simply by deleting server files. Sharing decisions must also define authorized destinations, retention accountability, and forwarding rules.
 
-### 6.7. Yêu cầu về logging và bảo vệ bản lưu
+### 6.7. Logging and storage protection requirements
 
-**CL-LOG-01 — Sự kiện kiểm toán không chứa dữ liệu gốc không cần thiết.** Hệ thống phải ghi sự kiện cho cấp hoặc thu hồi quyền, thay nhãn, đọc thông tin liên hệ đầy đủ, thay đổi trạng thái đơn và xuất dữ liệu. Sự kiện chứa mã dữ liệu hoặc đối tượng phù hợp, danh tính tác động, thời điểm, hành động, kết quả, mã yêu cầu và mã phê duyệt nếu có.
+**CL-LOG-01 — Audit events without unnecessary raw data.** The system must log events for permission grants/revocations, label changes, reading full contacts, order state changes, and data exports. Events contain appropriate data or object IDs, actor identity, timestamp, action, result, request ID, and approval ID if any.
 
-Không ghi toàn bộ đơn hàng, giá trị liên hệ đầy đủ, mật khẩu hoặc token vào log. Quyền sửa hoặc xóa kho log phải tách khỏi quyền vận hành dữ liệu theo phân công đã duyệt.
+Never write full orders, full contact values, passwords, or tokens into logs. Permission to edit or delete log stores must be separated from data operations per approved assignments.
 
-**Kiểm chứng:** sinh từng loại sự kiện; đưa giá trị đánh dấu giả định vào thân yêu cầu, header và nhánh lỗi để kiểm tra chúng không bị ghi ra ngoài cấu trúc cho phép. Thử sửa hoặc xóa log bằng tài khoản chỉ có quyền vận hành đơn hàng.
+**Verification:** trigger each event type; inject synthetic marker values into request bodies, headers, and error branches to verify they are not written outside allowed schema. Attempt to edit or delete logs using an order-operations-only account.
 
-Mã tham chiếu trong log vẫn có thể liên kết về khách hàng. Log phải có phân loại, người quản lý và thời hạn lưu riêng, thay vì mặc định coi nó là dữ liệu ít nhạy cảm.
+Reference IDs in logs can still link back to customers. Logs must have their own classification, custodian, and retention period rather than defaulting to low sensitivity.
 
-**CL-STORE-01 — Bảo vệ bản lưu và quyền giải mã.** Kho chính, bản sao đọc, kho xuất và sao lưu phải được bảo vệ bằng cơ chế mã hóa theo hồ sơ thiết kế đã duyệt. Hồ sơ cần chỉ rõ cơ chế, cấu hình, nơi quản lý khóa, danh tính được dùng khóa, đường kết nối và cách xác minh đích. Quyền quản trị lưu trữ không được tự động kéo theo quyền đọc dữ liệu gốc nếu chưa được phê duyệt.
+**CL-STORE-01 — Protecting stored copies and decryption rights.** Primary stores, read replicas, export stores, and backups must be protected with encryption per approved design profiles. Profiles must specify mechanisms, configurations, key management locations, key-authorized identities, network connections, and endpoint verification methods. Storage admin rights must not automatically grant raw data read rights without approval.
 
-**Kiểm chứng:** đối chiếu cấu hình với phiên bản thiết kế; thử danh tính không có quyền giải mã, kết nối không đáp ứng điều kiện và truy cập trực tiếp vào từng loại bản lưu. Việc kiểm tra một kho không chứng minh mọi bản sao đều được bảo vệ.
+**Verification:** compare configs against the design profile version; test identities without decryption rights, non-compliant connections, and direct access to each storage type. Checking one store does not prove all copies are protected.
 
-### 6.8. Yêu cầu về toàn vẹn và phục hồi
+### 6.8. Integrity and recovery requirements
 
-**CL-INT-01 — Chuyển trạng thái đơn theo quy tắc được phép.** Chỉ vai trò được cấp quyền mới được chuyển trạng thái đơn, và hệ thống phải kiểm tra quy tắc chuyển trạng thái ở máy chủ. Yêu cầu thay đổi phải gắn với phiên bản dữ liệu hiện hành để tránh ghi đè thay đổi mới bằng dữ liệu cũ. Tác vụ tự động phải có danh tính và phạm vi riêng.
+**CL-INT-01 — Order state transitions per allowed rules.** Only authorized roles may transition order states, and the system must validate state transition rules on the server. Update requests must bind to current data versions to prevent overwriting newer changes with stale data. Automated jobs must have distinct identities and scopes.
 
-**Kiểm chứng:** thử chuyển trạng thái ngoài luồng cho phép, dùng vai trò chỉ đọc, gửi lại yêu cầu cũ và thực hiện hai thay đổi đồng thời. Kết quả phải tuân theo quy tắc xử lý xung đột đã đặc tả và có dấu vết quyết định.
+**Verification:** attempt invalid state transitions, use read-only roles, replay stale requests, and send two concurrent updates. Outcomes must obey specified conflict-handling rules and retain decision trails.
 
-Với DS-CATALOG-011, yêu cầu tương ứng là chỉ công bố phiên bản đã duyệt và giới hạn người sửa; quyền đọc công khai không thay đổi các điều kiện đó.
+For DS-CATALOG-011, the corresponding requirement is publishing only approved versions and restricting editors; public read rights do not alter those conditions.
 
-**CL-REC-01 — Phục hồi có kiểm tra dữ liệu và chính sách.** Trong kịch bản đã duyệt, DS-ORDER-011 có RPO không quá 15 phút và RTO không quá 4 giờ. Thực hiện kiểm thử theo quý và sau thay đổi lớn ảnh hưởng phục hồi. Trước khi mở truy cập, phải kiểm tra tính toàn vẹn, quyền hiện hành, dữ liệu đã có quyết định xóa và trạng thái bí mật đã thu hồi.
+**CL-REC-01 — Recovery checking both data and policies.** In approved scenarios, DS-ORDER-011 has RPO at most 15 minutes and RTO at most 4 hours. Test quarterly and after major changes affecting recovery. Before opening access, verify integrity, current permissions, deletion-decided data, and revoked secret states.
 
-RTO được đo từ lúc sự cố giả lập làm nghiệp vụ đã chọn không đáp ứng đến lúc nghiệp vụ đó hoạt động và qua kiểm tra chấp nhận. RPO phải được kiểm tra bằng dữ liệu có thể khôi phục đầy đủ, không chỉ dựa trên thời gian tạo tệp sao lưu.
+RTO is measured from when a simulated incident renders the selected workflow unresponsive until that workflow operates and passes acceptance checks. RPO must be verified with fully recoverable data rather than relying solely on backup file creation times.
 
-**Kiểm chứng:** phục hồi trong môi trường cô lập, đối chiếu giao dịch và trạng thái, thử quyền đã thu hồi và kiểm tra các bản ghi đã xóa theo lịch lưu giữ. Ghi kết quả cùng các phụ thuộc như khóa, định danh dịch vụ và cấu hình.
+**Verification:** restore in an isolated environment, reconcile transactions and states, test revoked permissions, and check records deleted per retention schedules. Record results alongside dependencies like keys, service identities, and configs.
 
-Mục tiêu phục hồi của DS-CATALOG-011 phải được đánh giá từ tác động gián đoạn của nó. Không suy ra mục tiêu đó chỉ từ nhãn C0 hoặc dùng nguyên mục tiêu của DS-ORDER-011.
+Recovery targets for DS-CATALOG-011 must be assessed from its own outage impact. Never infer those targets solely from C0 or reuse DS-ORDER-011's targets verbatim.
 
-## 7. Đưa phân loại vào kiến trúc thực thi
+## 7. Embedding classification into enforcement architecture
 
-Phân loại cần được lưu và quản lý ở một nguồn đủ tin cậy để các thành phần sử dụng nhất quán. Điểm quyết định chính sách cần biết dữ liệu, danh tính, hành động và ngữ cảnh; điểm thực thi phải áp dụng quyết định trước khi trả dữ liệu hoặc thay đổi trạng thái.
+Classifications must be stored and managed in a trusted source for consistent consumption across components. Policy decision points must know data, identity, action, and context; enforcement points must apply decisions before returning data or mutating state.
 
 ```mermaid
 flowchart LR
-    U["Người dùng hoặc dịch vụ"] --> A["API: xác thực và thực thi quyền"]
-    A --> S["Dịch vụ: nghiệp vụ và giới hạn trường"]
-    S --> D["Kho dữ liệu"]
-    A --> P["Quyết định chính sách"]
+    U["User or service"] --> A["API: authenticate and enforce permissions"]
+    A --> S["Service: business logic and field limits"]
+    S --> D["Data store"]
+    A --> P["Policy decision"]
     S --> P
-    M["Nguồn phân loại được phê duyệt"] --> P
-    S --> E["Luồng xuất có kiểm soát"]
-    S --> L["Log đã lọc"]
-    D --> B["Sao lưu và phục hồi"]
+    M["Approved classification source"] --> P
+    S --> E["Controlled export flow"]
+    S --> L["Filtered logs"]
+    D --> B["Backup and recovery"]
 ```
 
-Sơ đồ là mô hình khái niệm; không bắt buộc mọi hệ thống phải triển khai một dịch vụ chính sách tách riêng. Điều cần bảo đảm là nguồn chính sách, trách nhiệm quyết định và vị trí thực thi rõ ràng.
+This diagram is a conceptual model; not every system must deploy a separate policy microservice. What must be ensured is a clear policy source, decision accountability, and enforcement locations.
 
-### 7.1. Metadata cần đủ để truy vết quyết định
+### 7.1. Metadata must suffice to trace decisions
 
-Một quyết định truy cập có thể cần các thông tin sau:
+An access decision may need the following information:
 
-| Thông tin | Mục đích |
+| Information | Purpose |
 |---|---|
-| Mã tập dữ liệu và đối tượng | Biết yêu cầu đang tác động đến đâu |
-| Phiên bản phân loại | Biết quyết định dựa trên phân loại nào |
-| Phiên bản hồ sơ kiểm soát | Biết tập yêu cầu nào đang được áp dụng |
-| Danh tính, vai trò và phạm vi | Xác định người gọi được làm gì |
-| Hành động và tập trường | Phân biệt đọc, sửa, xuất và giới hạn đầu ra |
-| Phê duyệt hoặc ngoại lệ | Kiểm tra căn cứ, thời hạn và phạm vi |
-| Kết quả quyết định | Thực thi và phục vụ điều tra theo cấu trúc log đã duyệt |
+| Dataset and object IDs | Know what the request is targeting |
+| Classification version | Know which classification the decision rests on |
+| Control profile version | Know which requirement set is active |
+| Identity, role, and scope | Determine what the caller may do |
+| Action and field set | Distinguish read, edit, export, and limit outputs |
+| Approval or exception | Verify basis, expiration, and scope |
+| Decision result | Enforce and support investigation per approved log schema |
 
-Không lấy nhãn phân loại, vai trò hoặc mã phê duyệt do máy khách tự khai làm căn cứ duy nhất. Cần xác minh chúng từ nguồn có thẩm quyền và ràng buộc với đúng đối tượng, hành động và người thực hiện.
+Never treat client-claimed classification labels, roles, or approval IDs as sole authority. Verify them from authoritative sources and bind them to exact objects, actions, and actors.
 
-### 7.2. Logic thực thi minh họa
+### 7.2. Illustrative enforcement logic
 
 ```text
-Nhận yêu cầu:
-    Xác minh danh tính và trạng thái phiên.
-    Xác định tập dữ liệu, đối tượng và hành động.
-    Lấy phân loại và chính sách từ nguồn tin cậy.
-    Nếu chưa có phân loại hoặc chính sách cho hành động:
-        Không cấp thêm quyền truy cập.
-        Ghi sự kiện sai lệch theo cấu trúc cho phép.
-        Chuyển vấn đề đến đầu mối chịu trách nhiệm.
-    Nếu có chính sách hợp lệ:
-        Kiểm tra vai trò, phạm vi, điều kiện xác thực và phê duyệt.
-        Nếu không đạt: từ chối.
-        Nếu đạt:
-            Thực thi đúng hành động và tập trường cho phép.
-            Ghi kết quả cùng phiên bản chính sách phù hợp.
+Receive request:
+    Verify identity and session state.
+    Identify dataset, object, and action.
+    Fetch classification and policy from trusted source.
+    If classification or policy for action is missing:
+        Do not grant additional access.
+        Log discrepancy event per allowed schema.
+        Route issue to accountable owner.
+    If valid policy exists:
+        Verify role, scope, auth conditions, and approvals.
+        If unmet: deny.
+        If met:
+            Execute exact permitted action and field set.
+            Log result with matching policy version.
 ```
 
-Đây là mã giả để biểu đạt yêu cầu. Triển khai thực tế còn cần xử lý giao dịch, bộ nhớ đệm, thay đổi quyền, lỗi và các đường truy cập trực tiếp.
+This is pseudocode expressing requirements. Real implementations must also handle transactions, caching, permission changes, errors, and direct access paths.
 
-### 7.3. Khi không lấy được chính sách
+### 7.3. When policies cannot be retrieved
 
-Cần đặc tả trước hành vi khi nguồn chính sách không hoạt động:
+Pre-specify behavior when the policy source is unavailable:
 
-- Không mặc định cấp quyền mới hoặc coi nhãn không xác định là C0.
-- Nếu dùng chính sách lưu đệm, phải quy định thời hạn hợp lệ, phạm vi dùng và cách đáp ứng yêu cầu thu hồi.
-- Quyền khẩn cấp phải qua quy trình riêng có giới hạn, dấu vết, thời hạn và rà soát.
-- Có giám sát, dự phòng và phương án khôi phục để giảm tác động đến sẵn sàng.
+- Never grant new permissions by default or treat unknown labels as C0.
+- If using cached policies, specify validity lifetime, usage scope, and how revocations are honored.
+- Emergency privileges must follow a dedicated workflow with scope, trails, expiration, and review.
+- Have monitoring, redundancy, and recovery plans to reduce availability impact.
 
-Với nội dung công khai đã được phê duyệt, hệ thống có thể phục vụ bản lưu đệm nếu thiết kế xác nhận bản đó vẫn là phiên bản được phép công bố. Điều này cần được quy định rõ, không mở rộng thành quyền phục vụ mọi dữ liệu khi chính sách gặp lỗi.
+For approved public content, the system may serve cached copies if design confirms the copy remains an authorized publication version. This must be explicitly specified rather than expanding into permission to serve arbitrary data when policy fails.
 
-Không nên đặt yêu cầu phân quyền rồi để một nhánh xử lý lỗi trả dữ liệu mà không kiểm tra.
+Never write authorization requirements and then leave an error-handling branch returning data without checks.
 
-### 7.4. Bảo vệ xuyên qua các đường thay thế
+### 7.4. Protecting across alternative paths
 
-Phân loại không chỉ áp dụng cho đường đi từ giao diện đến API. Cần xét:
+Classification does not apply only to UI-to-API paths. Also examine:
 
-- Tác vụ nền và các thông điệp trong hàng đợi.
-- API theo lô, công cụ quản trị và bản sao đọc.
-- Chỉ mục tìm kiếm, bộ nhớ đệm và dữ liệu tải trước.
-- Truy vấn phân tích và tệp phục vụ báo cáo.
-- Công cụ theo dõi lỗi, trace và các tệp hỗ trợ.
-- Bản sao lưu, phục hồi và môi trường ngoài sản xuất.
+- Background jobs and queue messages.
+- Batch APIs, admin tools, and read replicas.
+- Search indexes, caches, and preloaded data.
+- Analytics queries and reporting files.
+- Error trackers, traces, and support files.
+- Backups, recovery, and non-production environments.
 
-Một tác vụ nền vẫn cần danh tính, phạm vi và chính sách. Quyền tại thời điểm tạo tác vụ có thể khác quyền tại thời điểm chạy; yêu cầu xuất trong tình huống đã quy định kiểm tra lại ở thời điểm thực hiện.
+Background jobs still need identity, scope, and policy. Permissions at job creation time may differ from execution time; export requirements in the scenario specified re-checking at execution time.
 
-## 8. Thay đổi phân loại và duy trì kiểm soát trong vòng đời
+## 8. Changing classifications and maintaining controls across the lifecycle
 
-### 8.1. Khi có dữ liệu hoặc mục đích mới
+### 8.1. When new data or purposes arrive
 
-Một trường mới, một nhà cung cấp mới hoặc một mục đích phân tích mới có thể làm thay đổi rủi ro. Cần cập nhật:
+A new field, vendor, or analytics purpose can alter risk. Update:
 
-1. Hồ sơ dữ liệu và luồng đi.
-2. Căn cứ phân loại và tác động.
-3. Hồ sơ kiểm soát và các yêu cầu cụ thể.
-4. Chính sách truy cập, tập trường và nơi nhận.
-5. Kịch bản kiểm chứng và bằng chứng cần lưu.
+1. Data records and flows.
+2. Classification rationale and impacts.
+3. Control profiles and concrete requirements.
+4. Access policies, field sets, and destinations.
+5. Verification scenarios and evidence to retain.
 
-Ví dụ, thêm ghi chú tự do vào đơn hàng có thể làm xuất hiện thông tin nhạy cảm ngoài dự kiến. Chỉ cập nhật cấu trúc cơ sở dữ liệu mà không cập nhật log, tìm kiếm và xuất dữ liệu sẽ để lại khoảng trống.
+For instance, adding free-form notes to orders can introduce unexpected sensitive info. Updating only the database schema without updating logs, search, and exports leaves gaps.
 
-### 8.2. Khi tăng mức bảo vệ
+### 8.2. When increasing protection levels
 
-Tăng mức phân loại cần kế hoạch áp dụng cho các bản sao hiện hữu, không chỉ dữ liệu mới:
+Upgrading classification needs a plan covering existing copies, not just new data:
 
-- Thu hẹp quyền không còn phù hợp.
-- Cập nhật chính sách, cấu hình và thời hạn bộ nhớ đệm.
-- Xử lý tệp xuất hoặc đường chia sẻ đang còn hiệu lực.
-- Đánh giá các tác vụ chờ và đầu ra đang tạo.
-- Xác định thời hạn hoàn thành và đầu mối theo dõi.
+- Narrow permissions no longer fitting.
+- Update policies, configurations, and cache lifetimes.
+- Handle still-valid export files or sharing paths.
+- Assess queued jobs and in-progress outputs.
+- Define completion deadlines and tracking owners.
 
-Nếu mức phân loại thay đổi trong khi một tác vụ xuất đang chạy, cần có quy tắc rõ: dừng, giữ kết quả để đánh giá lại hoặc thực hiện theo quyết định đã được phê duyệt cho tình huống đó. Không để tác vụ tự tiếp tục chỉ vì nó được tạo trước thay đổi.
+If classification changes while an export job is running, establish clear rules: halt, quarantine outputs for re-evaluation, or proceed under an approved decision for that case. Never let jobs keep running merely because they started before the change.
 
-### 8.3. Khi giảm mức bảo vệ hoặc công bố đầu ra
+### 8.3. When lowering protection levels or publishing outputs
 
-Giảm mức phân loại phải gắn với phiên bản dữ liệu và căn cứ cụ thể. Ví dụ, một báo cáo đã loại bỏ dữ liệu khách hàng và được đánh giá phù hợp để công bố là một đầu ra có hồ sơ riêng. Quyết định đó không tự giảm phân loại của dữ liệu đơn hàng nguồn.
+Downgrading classification must tie to a specific data version and rationale. For example, a report stripped of customer details and assessed safe for publication is an output with its own separate record. That decision does not automatically lower classification of source order data.
 
-Cần xác nhận:
+Confirm:
 
-- Những trường, bản ghi hoặc độ chi tiết nào còn trong đầu ra.
-- Khả năng liên kết, suy luận hoặc khôi phục thông tin nhạy cảm.
-- Người nhận và điều kiện sử dụng.
-- Phiên bản được phép công bố.
-- Người có thẩm quyền phê duyệt và bằng chứng đánh giá.
+- Which fields, records, or granularity remain in the output.
+- Potential to link, infer, or reconstruct sensitive information.
+- Recipients and usage conditions.
+- Version authorized for publication.
+- Authorized approver and assessment evidence.
 
-Nếu một tập dữ liệu chứa nhiều loại thông tin, có thể tách một phiên bản đầu ra được kiểm soát thay vì nới quyền đối với toàn bộ tập nguồn. Khi chưa đánh giá được, cần xử lý theo mức bảo vệ thận trọng đã quy định trong chính sách.
+If a dataset mixes multiple info types, separate a controlled output version rather than relaxing permissions on the entire source set. When unassessed, handle per conservative protection rules defined in policy.
 
-### 8.4. Khi lưu giữ, xóa và ngừng sử dụng
+### 8.4. Retention, deletion, and decommissioning
 
-Mỗi nhóm dữ liệu cần có mục đích, sự kiện bắt đầu tính thời hạn, thời hạn và trường hợp tạm giữ hợp lệ. Phân loại hỗ trợ quyết định cách bảo vệ trong thời gian lưu, còn thời hạn phải dựa trên nhu cầu và các nghĩa vụ thực tế.
+Each data group needs purpose, retention start trigger event, duration, and valid hold cases. Classification guides protection during retention, while duration must rest on actual needs and obligations.
 
-Khi xóa, cần xét kho chính, bản sao đọc, bộ nhớ đệm, chỉ mục, tệp xuất và bên nhận được quản lý. Với bản sao lưu không hỗ trợ xóa chọn lọc, phải xác định lịch hết hạn, giới hạn sử dụng và cách áp dụng lại quyết định xóa khi phục hồi.
+Upon deletion, cover primary stores, read replicas, caches, indexes, exports, and managed recipients. For backups lacking selective deletion, define expiration schedules, usage limits, and how deletion decisions reapply during recovery.
 
-Bằng chứng ngừng sử dụng cần thể hiện quyền đã thu hồi, luồng dữ liệu đã dừng và các bản sao được xử lý theo kế hoạch. Đổi trạng thái trong danh mục không tự chứng minh các việc này đã hoàn tất.
+Decommissioning evidence must demonstrate permissions revoked, data flows halted, and copies processed per plan. Changing status in a catalog does not prove those tasks finished.
 
-## 9. Kiểm chứng quan hệ giữa classification và control
+## 9. Verifying the relationship between classification and controls
 
-Một kiểm soát chỉ có giá trị khi hành vi thực tế đáp ứng yêu cầu. Cần chọn cách kiểm chứng đúng với bản chất của yêu cầu:
+A control has value only when actual behavior meets requirements. Choose verification methods matching the requirement's nature:
 
-| Loại yêu cầu | Phương pháp phù hợp |
+| Requirement type | Appropriate method |
 |---|---|
-| Có chủ sở hữu, căn cứ và phê duyệt phân loại | Kiểm tra hồ sơ và thẩm quyền |
-| Chỉ đúng vai trò được truy cập đúng đối tượng | Kiểm thử hành vi với các danh tính và phạm vi khác nhau |
-| Mã hóa và quyền sử dụng khóa | Kiểm tra cấu hình, quyền và thử truy cập không hợp lệ |
-| Tệp xuất theo phê duyệt, tự hết hạn | Kiểm thử luồng, kiểm tra nội dung và trạng thái tại kho |
-| Log đủ sự kiện, không chứa dữ liệu gốc | Sinh sự kiện, kiểm tra đầu ra và nhánh lỗi |
-| Đạt RPO, RTO và phục hồi đúng quyền | Diễn tập có đo lường và kiểm tra dữ liệu, nghiệp vụ |
-| Thu hồi áp dụng trên mọi đường | Kiểm thử phiên cũ, bộ nhớ đệm và đường thay thế |
+| Has owner, rationale, and classification approval | Inspect records and authority |
+| Only right roles access right objects | Behavioral tests across diverse identities and scopes |
+| Encryption and key-usage rights | Inspect configs, permissions, and attempt invalid access |
+| Approved exports with auto-expiration | Flow tests, inspect contents and store state |
+| Complete event logs without raw data | Emit events, inspect outputs and error branches |
+| Meets RPO, RTO, and accurate permission recovery | Measured drills and data/business checks |
+| Revocation applies across all paths | Test old sessions, caches, and alternative paths |
 
-### 9.1. Ma trận kiểm thử cho tình huống
+### 9.1. Scenario test matrix
 
-Các bộ dữ liệu và tài khoản kiểm thử dưới đây là giả định, được thiết lập để biết trước quyền và kết quả mong đợi.
+Test datasets and accounts below are hypothetical, set up with predetermined permissions and expected outcomes.
 
-| Trường hợp | Kết quả mong đợi | Yêu cầu liên quan |
+| Test case | Expected result | Related requirement |
 |---|---|---|
-| Người dùng không đăng nhập đọc đúng phiên bản danh mục công khai | Được đọc nội dung đã công bố, không được sửa | Baseline C0, CL-INT-01 theo phạm vi danh mục |
-| Nhân viên nhóm A đọc trường được phép của đơn nhóm A | Được trả đúng tập trường, có dấu vết theo chính sách | CL-ACC-01, CL-OUT-01 |
-| Nhân viên nhóm A đổi mã để đọc đơn nhóm B | Không nhận dữ liệu ngoài quyền | CL-ACC-01 |
-| Người gọi gửi nhãn C0 cho dữ liệu C3 | Nhãn gửi lên không làm nới quyền | CL-LABEL-01 |
-| Mô hình lưu trữ có trường mới chưa được duyệt đầu ra | Trường không tự xuất hiện trong API hoặc tệp | CL-CLASS-01, CL-OUT-01 |
-| Quyền bị thu hồi khi tác vụ xuất còn chờ | Tác vụ kiểm tra lại và không tạo đầu ra trái quyền | CL-ACC-01, CL-EXP-01 |
-| Người dùng dùng đường tải cũ sau thời hạn tệp | Không tải được; trạng thái kho phù hợp yêu cầu xóa | CL-EXP-01 |
-| API lỗi khi nhận nội dung có giá trị đánh dấu nhạy cảm giả định | Log chỉ chứa trường được phép | CL-LOG-01 |
-| Chính sách không sẵn sàng hoặc bộ nhớ đệm quá hạn | Không cấp quyền vượt chính sách đã đặc tả | CL-ACC-01 và thiết kế xử lý lỗi |
-| Phục hồi bản sao cũ chứa quyền đã bị thu hồi | Quyền hiện hành được áp dụng trước khi mở dịch vụ | CL-REC-01 |
+| Unauthenticated user reads right public catalog version | Able to read published content, cannot edit | C0 Baseline, CL-INT-01 within catalog scope |
+| Group A staff reads allowed fields of group A order | Returns exact field set with policy-compliant trail | CL-ACC-01, CL-OUT-01 |
+| Group A staff swaps ID to read group B order | Receives no out-of-scope data | CL-ACC-01 |
+| Caller sends C0 label for C3 data | Client-sent label does not relax permissions | CL-LABEL-01 |
+| Storage model gets new field not approved for output | Field does not automatically appear in API or file | CL-CLASS-01, CL-OUT-01 |
+| Permission revoked while export job is queued | Job re-checks and produces no unauthorized output | CL-ACC-01, CL-EXP-01 |
+| User uses old download path past file expiry | Download fails; store state matches deletion requirement | CL-EXP-01 |
+| API errors while receiving synthetic marked sensitive input | Logs contain only permitted fields | CL-LOG-01 |
+| Policy unavailable or cache expired | Does not grant access beyond specified policy | CL-ACC-01 and error-handling design |
+| Restoring old backup containing revoked permissions | Current permissions apply before reopening service | CL-REC-01 |
 
-Chỉ kiểm thử đường thành công chưa đủ. Những trường hợp từ chối, lỗi, thay đổi đồng thời và tác vụ chạy trễ thường giúp phát hiện khoảng trống giữa chính sách và thực thi.
+Testing only the happy path is insufficient. Denials, errors, concurrent edits, and delayed jobs commonly uncover gaps between policy and enforcement.
 
-### 9.2. Bằng chứng cần nối được với phiên bản
+### 9.2. Evidence must link to versions
 
-Một hồ sơ kiểm chứng nên ghi:
+A verification record should capture:
 
-- Tập dữ liệu, môi trường và phạm vi đã kiểm tra.
-- Phiên bản phân loại, hồ sơ kiểm soát, chính sách và bản phát hành.
-- Điều kiện ban đầu và dữ liệu kiểm thử.
-- Kết quả mong đợi, kết quả quan sát và thời điểm.
-- Sai lệch, người xử lý và quyết định tiếp theo.
+- Datasets, environments, and scope tested.
+- Versions of classification, control profile, policies, and release.
+- Initial preconditions and test data.
+- Expected outcomes, observed outcomes, and timestamps.
+- Discrepancies, handlers, and follow-up decisions.
 
-Không đưa dữ liệu sản xuất nhạy cảm hoặc bí mật hoạt động vào báo cáo kiểm thử chỉ để chứng minh đã bảo vệ chúng. Dùng dữ liệu giả định hoặc cơ chế trình bày bằng chứng đã được kiểm soát.
+Never put sensitive production data or active secrets into test reports merely to prove they were protected. Use synthetic data or controlled evidence-presentation mechanisms.
 
-### 9.3. Theo dõi chất lượng triển khai
+### 9.3. Tracking implementation quality
 
-Có thể theo dõi các chỉ số như:
+Metrics to track may include:
 
-- Tỷ lệ tập dữ liệu trong phạm vi có phân loại và chủ sở hữu đã xác nhận.
-- Số đích dữ liệu chưa được gắn với hồ sơ kiểm soát.
-- Số quyền hoặc ngoại lệ đã hết hạn nhưng chưa bị thu hồi.
-- Thời gian áp dụng thay đổi chính sách trên các điểm thực thi.
-- Tỷ lệ kịch bản phục hồi đáp ứng tiêu chí đã duyệt.
+- Percentage of in-scope datasets with confirmed classification and owner.
+- Number of data sinks not yet linked to a control profile.
+- Number of expired permissions or exceptions not yet revoked.
+- Time to propagate policy changes across enforcement points.
+- Percentage of recovery scenarios meeting approved criteria.
 
-Cần ghi rõ mẫu số, nguồn đo và thời điểm. Một danh mục có 100% bản ghi được gắn nhãn chưa chứng minh rằng nhãn đúng hoặc các kiểm soát đang hoạt động.
+Record denominators, measurement sources, and timestamps explicitly. A catalog with 100% labeled records does not prove labels are accurate or controls are operating.
 
-## 10. Đánh giá chi phí, khả năng vận hành và rủi ro tồn dư
+## 10. Assessing cost, operability, and residual risk
 
-Áp dụng nhiều kiểm soát không tự tạo ra kết quả tốt hơn nếu thiếu khả năng vận hành. Ví dụ:
+Applying more controls does not automatically yield better outcomes if operability is lacking. For example:
 
-- Ghi quá nhiều log có thể làm tăng dữ liệu nhạy cảm và giảm khả năng điều tra.
-- Rà soát quyền rất thường xuyên nhưng không có người xử lý sai lệch sẽ ít hiệu quả.
-- Phê duyệt thủ công mọi thao tác có thể tạo điểm nghẽn và thúc đẩy việc dùng tài khoản chung.
-- Mục tiêu phục hồi quá ngắn nhưng không có nguồn lực, phụ thuộc hoặc diễn tập sẽ thiếu căn cứ.
+- Logging excessively can multiply sensitive data and hinder investigation.
+- Reviewing permissions very frequently without anyone resolving discrepancies adds little value.
+- Manually approving every operation creates bottlenecks and encourages shared accounts.
+- Overly short recovery targets without resources, dependencies, or drills lack credibility.
 
-Cần đánh giá kiểm soát theo khả năng giảm rủi ro, phạm vi bao phủ, tác động nghiệp vụ, nguồn lực và khả năng cung cấp bằng chứng. Với thao tác lặp lại, có thể phê duyệt trước quy tắc cấp quyền hoặc quy tắc xử lý tự động, miễn là điều kiện, phạm vi và kiểm chứng được xác định rõ.
+Evaluate controls by risk reduction, coverage scope, business impact, resource needs, and evidence capability. For repetitive operations, pre-approve grant rules or automated rules provided conditions, scope, and verification are clearly defined.
 
-Nếu chưa đáp ứng được một yêu cầu, hồ sơ ngoại lệ cần có:
+If a requirement cannot be met yet, an exception record needs:
 
-| Thành phần | Nội dung |
+| Element | Content |
 |---|---|
-| Phạm vi | Dữ liệu, hệ thống và yêu cầu bị ảnh hưởng |
-| Lý do | Điều kiện khiến chưa thể đáp ứng |
-| Rủi ro | Đe dọa, tác động và khoảng trống còn lại |
-| Biện pháp bù đắp | Kiểm soát tạm thời và giới hạn của nó |
-| Trách nhiệm | Người xử lý, người có thẩm quyền phê duyệt |
-| Thời hạn | Ngày hết hiệu lực và kế hoạch hoàn tất |
-| Bằng chứng | Kết quả theo dõi, rà soát và quyết định gia hạn nếu có |
+| Scope | Affected data, systems, and requirements |
+| Reason | Conditions preventing compliance |
+| Risk | Threats, impact, and remaining gap |
+| Compensating controls | Interim controls and their limits |
+| Accountability | Handler and authorized approver |
+| Expiration | Expiration date and remediation plan |
+| Evidence | Monitoring results, reviews, and renewal decisions if any |
 
-Ngoại lệ không được tự gia hạn khi hết hạn. Việc chấp nhận rủi ro nội bộ cũng không tự loại bỏ yêu cầu bắt buộc mà tổ chức phải tuân thủ.
+Exceptions must never auto-renew upon expiration. Internal risk acceptance also does not eliminate mandatory obligations the organization must comply with.
 
-## 11. Các lỗi thường gặp
+## 11. Common errors
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Error | Consequence | Remedy |
 |---|---|---|
-| Coi nhãn là biện pháp bảo vệ | Có phân loại nhưng hệ thống vẫn cho truy cập rộng | Nối nhãn với yêu cầu, điểm thực thi và kiểm thử |
-| Dữ liệu C0 thì bỏ bảo vệ sửa đổi | Nội dung công khai có thể bị thay trái phép | Đánh giá toàn vẹn và sẵn sàng riêng |
-| Dữ liệu C3 luôn cần cùng một RTO | Tốn nguồn lực hoặc bỏ sót nhu cầu thực tế | Chọn RTO từ tác động gián đoạn và phụ thuộc |
-| Đặt cùng một bộ kiểm soát cho mọi dữ liệu | Quy trình khó vận hành, kiểm soát thiếu trọng tâm | Dùng baseline rồi bổ sung theo rủi ro |
-| Cho máy khách tự khai mức phân loại | Có thể hạ nhãn để vượt quyền | Dùng nguồn metadata tin cậy, giới hạn quyền thay đổi |
-| Chỉ áp dụng chính sách ở giao diện | API hoặc đường trực tiếp trở thành đường vòng | Thực thi tại các điểm truy cập phía máy chủ |
-| Mã hóa rồi cấp quyền giải mã quá rộng | Người không cần biết vẫn đọc được dữ liệu gốc | Phân quyền dữ liệu và khóa theo nhiệm vụ |
-| Chỉ bảo vệ cơ sở dữ liệu chính | Log, tệp xuất và bản sao bị bỏ sót | Theo dõi toàn bộ luồng và đích dữ liệu |
-| Hạ nhãn nguồn khi một báo cáo đã được công bố | Dữ liệu gốc bị mở rộng quyền ngoài ý muốn | Quản lý riêng phiên bản đầu ra và phê duyệt |
-| Chính sách lỗi thì mặc định cho phép | Sự cố phụ thuộc làm mất kiểm soát truy cập | Đặc tả hành vi lỗi, giới hạn lưu đệm và quy trình khẩn cấp |
-| Cài công cụ là đánh dấu yêu cầu đã đạt | Không biết hành vi thực tế có đúng hay không | Kiểm chứng theo yêu cầu và lưu bằng chứng |
-| Phục hồi dữ liệu nhưng không phục hồi chính sách đúng | Quyền cũ hoặc dữ liệu đã xóa có thể quay lại | Kiểm tra trạng thái hiện hành trước mở truy cập |
+| Treating labels as protective measures | Classified yet system still allows broad access | Connect labels to requirements, enforcement points, and tests |
+| Skipping modification protection for C0 data | Public content can be altered without authorization | Evaluate integrity and availability separately |
+| Assuming C3 data always needs the same RTO | Wastes resources or misses real needs | Select RTO from outage impact and dependencies |
+| Applying one control set to all data | Hard to operate, unfocused controls | Use baselines then supplement by risk |
+| Letting clients self-declare classification | Labels can be downgraded to bypass permissions | Use trusted metadata sources, restrict change rights |
+| Enforcing policies only in UI | APIs or direct paths become bypasses | Enforce at server-side access points |
+| Encrypting then granting broad decryption rights | People without need-to-know still read raw data | Authorize data and keys by duty |
+| Protecting only the primary database | Logs, exports, and copies are missed | Track entire data flows and sinks |
+| Downgrading source when one report is published | Source data rights expand unintentionally | Manage output versions and approvals separately |
+| Failing open when policy errors occur | Dependency outages drop access control | Specify failure behavior, cache limits, and emergency workflows |
+| Installing a tool and marking requirement met | Unknown if actual behavior is right | Verify against requirements and retain evidence |
+| Restoring data without restoring right policies | Old permissions or deleted data return | Check current states before opening access |
 
-## 12. Bài tập thực hành
+## 12. Practice exercise
 
-Một tổ chức có ba tập dữ liệu:
+An organization has three datasets:
 
-1. Tài liệu hướng dẫn sử dụng đã được duyệt công bố.
-2. Danh sách khách hàng, lịch sử đơn hàng và thông tin giao nhận.
-3. Log vận hành có mã người dùng, thời điểm truy cập và thông báo lỗi.
+1. User guide approved for publication.
+2. Customer list, order history, and delivery info.
+3. Operational logs containing user IDs, access timestamps, and error messages.
 
-Thực hiện:
+Complete the following:
 
-1. Xác định phạm vi và chủ sở hữu của từng tập, gồm ít nhất hai bản sao hoặc đích dữ liệu liên quan.
-2. Đề xuất mức bí mật và đánh giá riêng tác động đến toàn vẹn, sẵn sàng.
-3. Viết một baseline chung và các kiểm soát bổ sung cho từng tập.
-4. Với danh sách khách hàng, đặc tả quyền đọc, sửa và xuất theo vai trò, đối tượng, trường và mục đích.
-5. Với log, xác định sự kiện cần giữ và các giá trị không được ghi.
-6. Viết ba yêu cầu có giới hạn rõ ràng, người chịu trách nhiệm và tiêu chí đạt.
-7. Mô tả hành vi khi nhãn chưa xác định, quyền vừa bị thu hồi và hệ thống được phục hồi từ bản sao cũ.
+1. Define scope and owner for each set, including at least two related copies or data sinks.
+2. Propose confidentiality levels and separately assess integrity and availability impacts.
+3. Write one common baseline and supplemental controls for each set.
+4. For the customer list, specify read, edit, and export rights by role, object, field, and purpose.
+5. For logs, define events to retain and values prohibited from logging.
+6. Write three requirements with clear limits, accountable parties, and pass criteria.
+7. Describe behavior when labels are missing, permissions were just revoked, and the system restores from an old backup.
 
-Đầu ra tự thực hành nên có bảng truy vết với các cột:
+Self-practice output should include a traceability table with columns:
 
-**Dữ liệu → phân loại và tác động → đe dọa → yêu cầu → điểm thực thi → bằng chứng.**
+**Data → classification and impact → threat → requirement → enforcement point → evidence.**
 
-Tự đối chiếu xem mỗi rủi ro đã có yêu cầu xử lý chưa, mỗi yêu cầu đã có người triển khai và cách kiểm chứng chưa, và các bản sao có nằm trong phạm vi bảo vệ không.
+Cross-check whether every risk has a mitigating requirement, every requirement has an implementer and verification method, and copies fall inside protection scope.
 
-Phân loại dữ liệu phát huy giá trị khi nó dẫn đến các quyết định có thể thực thi. Một thiết kế đầy đủ cần giải thích được vì sao chọn kiểm soát, kiểm soát hoạt động ở đâu và bằng chứng nào chứng minh yêu cầu đã được đáp ứng.
+Data classification achieves value when it leads to enforceable decisions. A complete design must explain why controls were chosen, where controls operate, and what evidence proves requirements are met.
